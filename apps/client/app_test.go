@@ -480,6 +480,9 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"portrait_vanguard.jpg",
 		"portrait_cleric.jpg",
 		"portrait_arcanist.jpg",
+		"portrait_vanguard_m.jpg",
+		"portrait_cleric_m.jpg",
+		"portrait_arcanist_m.jpg",
 		"icon_weapon.jpg",
 		"icon_shard.jpg",
 		"icon_potion_hp.jpg",
@@ -492,9 +495,11 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		}
 	}
 	for cls := uint8(0); cls < 3; cls++ {
-		src := classPortraitSource(cls)
-		if len(src.Data) == 0 {
-			t.Fatalf("classPortraitSource(%d) returned empty bytes", cls)
+		for gender := uint8(0); gender < 2; gender++ {
+			src := classPortraitSourceForGender(cls, gender)
+			if len(src.Data) == 0 {
+				t.Fatalf("classPortraitSourceForGender(%d, %d) returned empty bytes", cls, gender)
+			}
 		}
 	}
 	for _, id := range []string{"skyward-blade", "health-potion", "mana-potion", "astral-shard"} {
@@ -594,5 +599,48 @@ func TestWorldMapZoomPinAndSkillBookModal(t *testing.T) {
 	app.Advance(time.Second / 30)
 	if app.Find("id:skill-modal") == nil || app.Find("id:skill-card-5") == nil || app.Find("id:skill-btn-6") == nil {
 		t.Fatalf("expected 6-slot skill book modal and 6-slot action bar to mount cleanly")
+	}
+}
+
+func TestLobbyGenderSelectionSyncsToServer(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "gender-room",
+			name:          "迪卢克",
+			classIdx:      0,
+			gender:        0,
+			fillBots:      false,
+			showLobby:     true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	app.Advance(time.Second / 30)
+	if app.Find("id:lobby-gender-0") == nil || app.Find("id:lobby-gender-1") == nil {
+		t.Fatal("expected female and male gender selector buttons in Lobby")
+	}
+	app.Press("id:lobby-gender-1")
+	app.Advance(time.Second / 30)
+	if state.lobbyGender.Get() != protocol.GenderMale {
+		t.Fatalf("expected lobbyGender == Male (1), got %d", state.lobbyGender.Get())
+	}
+	app.Press("id:lobby-enter-hub")
+	deadline := time.Now().Add(3 * time.Second)
+	syncedMale := false
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if state.session != nil {
+			if snap, ok := state.session.Snapshot(); ok && len(snap.Players) > 0 && snap.Players[0].Gender == protocol.GenderMale {
+				syncedMale = true
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !syncedMale {
+		t.Fatal("expected authoritative server snapshot to reflect chosen Male gender (1)")
 	}
 }

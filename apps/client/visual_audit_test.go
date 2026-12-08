@@ -72,6 +72,17 @@ func TestCaptureVisualAudit(t *testing.T) {
 		room:          "windrise-01",
 		name:          "旅行者",
 		classIdx:      0,
+		gender:        0,
+		fillBots:      true,
+		showLobby:     true,
+		ephemeralSave: true,
+	}, protocol.ZoneHub, true)
+
+	capture("05_lobby_male_genshin", appOptions{
+		room:          "windrise-01",
+		name:          "空",
+		classIdx:      0,
+		gender:        1,
 		fillBots:      true,
 		showLobby:     true,
 		ephemeralSave: true,

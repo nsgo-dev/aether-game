@@ -15,6 +15,7 @@ func main() {
 	room := flag.String("room", "spire-01", "dungeon room tag to join")
 	name := flag.String("name", "旅行者", "character display name")
 	classIdx := flag.Uint("class", 2, "character class index (0=Vanguard, 1=Cleric, 2=Arcanist)")
+	gender := flag.Uint("gender", 0, "character gender (0=Female, 1=Male)")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI companions in local server mode")
 	startHub := flag.Bool("hub", false, "start in the safe Sanctuary Hub plaza before entering the Spire Portal")
 	quick := flag.Bool("quick", false, "skip the 3D character-select lobby and connect immediately")
@@ -27,6 +28,7 @@ func main() {
 		room:       *room,
 		name:       *name,
 		classIdx:   uint8(*classIdx),
+		gender:     uint8(*gender % 2),
 		fillBots:   *fillBots,
 		startInHub: *startHub,
 		showLobby:  !*quick,

@@ -22,17 +22,21 @@ func TestAnimeRigAndSpringBonesRespondToMotion(t *testing.T) {
 		t.Fatalf("JointCount = %d, want %d", got, toonchar.JointCount)
 	}
 
-	// Verify all three class mesh sets validate cleanly against render3d.SkinnedMesh.
+	// Verify all three class mesh sets for both Female and Male validate cleanly against render3d.SkinnedMesh.
 	for cls := uint8(0); cls < 3; cls++ {
-		meshes := toonchar.BuildCharacterMeshes(bundle, cls)
-		for name, m := range map[string]render3d.SkinnedMesh{
-			"body":   meshes.Body,
-			"hair":   meshes.Hair,
-			"face":   meshes.Face,
-			"weapon": meshes.Weapon,
-		} {
-			if err := m.Validate(); err != nil {
-				t.Fatalf("class %d %s SkinnedMesh.Validate: %v", cls, name, err)
+		for gender := uint8(0); gender < 2; gender++ {
+			meshes := toonchar.BuildCharacterMeshesForGender(bundle, cls, gender)
+			for name, m := range map[string]render3d.SkinnedMesh{
+				"body":    meshes.Body,
+				"skin":    meshes.Skin,
+				"accents": meshes.Accents,
+				"hair":    meshes.Hair,
+				"face":    meshes.Face,
+				"weapon":  meshes.Weapon,
+			} {
+				if err := m.Validate(); err != nil {
+					t.Fatalf("class %d gender %d %s SkinnedMesh.Validate: %v", cls, gender, name, err)
+				}
 			}
 		}
 	}

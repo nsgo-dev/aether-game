@@ -706,7 +706,7 @@ func (a *clientApp) hudOverlay() core.Node {
 									core.Image{
 										TestID: "hud-hero-portrait",
 										SourceFunc: func() core.ImageSource {
-											return classPortraitSource(a.activeClassIdx())
+											return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
 										},
 										Style: core.Style{
 											Width:        core.Pt(44),

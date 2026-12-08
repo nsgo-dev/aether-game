@@ -92,6 +92,7 @@ type ProfileSnapshot struct {
 	Version           int                      `json:"version"`
 	Name              string                   `json:"name"`
 	Class             uint8                    `json:"class"`
+	Gender            uint8                    `json:"gender,omitempty"`
 	Level             int                      `json:"level"`
 	XP                int                      `json:"xp"`
 	Clears            int                      `json:"clears"`
@@ -115,6 +116,7 @@ type Profile struct {
 
 	Name              string
 	Class             uint8
+	Gender            uint8
 	Level             int
 	XP                int
 	Clears            int
@@ -764,6 +766,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Version:           SnapshotVersion,
 		Name:              p.Name,
 		Class:             p.Class,
+		Gender:            p.Gender % 2,
 		Level:             p.Level,
 		XP:                p.XP,
 		Clears:            p.Clears,
@@ -805,6 +808,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.stream.SetState(snap.LootStream)
 	p.Name = snap.Name
 	p.Class = snap.Class
+	p.Gender = snap.Gender % 2
 	p.Level = snap.Level
 	p.XP = snap.XP
 	p.Clears = snap.Clears

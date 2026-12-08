@@ -38,6 +38,20 @@ func artImageSource(name string) core.ImageSource {
 }
 
 func classPortraitSource(classIdx uint8) core.ImageSource {
+	return classPortraitSourceForGender(classIdx, 0)
+}
+
+func classPortraitSourceForGender(classIdx, gender uint8) core.ImageSource {
+	if gender%2 == 1 {
+		switch classIdx % 3 {
+		case 0:
+			return artImageSource("portrait_vanguard_m.jpg")
+		case 1:
+			return artImageSource("portrait_cleric_m.jpg")
+		default:
+			return artImageSource("portrait_arcanist_m.jpg")
+		}
+	}
 	switch classIdx % 3 {
 	case 0:
 		return artImageSource("portrait_vanguard.jpg")

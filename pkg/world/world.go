@@ -86,6 +86,7 @@ type NPCDef struct {
 	Name     string
 	YarnNode string
 	ClassIdx uint8
+	Gender   uint8 // 0=Female, 1=Male
 	X, Z     float32
 	Yaw      float32
 }
@@ -174,10 +175,10 @@ var Oculi = []OculusDef{
 
 // TownNPCs lists the 4 interactive NPCs stationed in Sanctuary Town.
 var TownNPCs = []NPCDef{
-	{ID: "forgemaster", Name: "铸星工匠·瓦格纳", YarnNode: "Forgemaster", ClassIdx: 0, X: -5.8, Z: 3.0, Yaw: 0.9},
-	{ID: "questkeeper", Name: "星谕使者·琴", YarnNode: "QuestKeeper", ClassIdx: 1, X: 5.8, Z: 3.0, Yaw: -0.9},
-	{ID: "merchant", Name: "行商·凯瑟琳", YarnNode: "Merchant", ClassIdx: 2, X: -5.8, Z: -3.2, Yaw: 2.2},
-	{ID: "dungeonguide", Name: "副本向导·迪卢克", YarnNode: "DungeonGuide", ClassIdx: 0, X: 5.8, Z: -3.2, Yaw: -2.2},
+	{ID: "forgemaster", Name: "铸星工匠·瓦格纳", YarnNode: "Forgemaster", ClassIdx: 0, Gender: 1, X: -5.8, Z: 3.0, Yaw: 0.9},
+	{ID: "questkeeper", Name: "星谕使者·琴", YarnNode: "QuestKeeper", ClassIdx: 1, Gender: 0, X: 5.8, Z: 3.0, Yaw: -0.9},
+	{ID: "merchant", Name: "行商·凯瑟琳", YarnNode: "Merchant", ClassIdx: 2, Gender: 0, X: -5.8, Z: -3.2, Yaw: 2.2},
+	{ID: "dungeonguide", Name: "副本向导·迪卢克", YarnNode: "DungeonGuide", ClassIdx: 0, Gender: 1, X: 5.8, Z: -3.2, Yaw: -2.2},
 }
 
 // MonsterCamps lists the 24 open-world roaming monsters + 2 World Bosses across all 4 biomes.

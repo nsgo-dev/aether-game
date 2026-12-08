@@ -68,6 +68,7 @@ type playerState struct {
 	peerID        netplay.PeerID
 	name          string
 	classIdx      uint8
+	gender        uint8
 	classDef      data.ClassDef
 	isBot         bool
 	profile       *progression.Profile
@@ -322,20 +323,26 @@ func spawnPosForIndex(idx int) (float32, float32) {
 	return float32(math.Sin(angle) * spawnR), float32(math.Cos(angle) * spawnR)
 }
 
-// AddPlayer spawns or updates a human player entity in the encounter.
+// AddPlayer spawns or updates a human player entity in the encounter using the default female silhouette.
 func (w *World) AddPlayer(peer netplay.PeerID, name string, classIdx uint8) error {
-	if err := w.addParticipant(peer, name, classIdx, false); err != nil {
+	return w.AddPlayerWithGender(peer, name, classIdx, protocol.GenderFemale)
+}
+
+// AddPlayerWithGender spawns or updates a human player entity with an explicit gender (0=Female, 1=Male).
+func (w *World) AddPlayerWithGender(peer netplay.PeerID, name string, classIdx, gender uint8) error {
+	if err := w.addParticipant(peer, name, classIdx, gender%2, false); err != nil {
 		return err
 	}
 	w.syncBots()
 	return nil
 }
 
-func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx uint8, isBot bool) error {
+func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gender uint8, isBot bool) error {
 	if existing, ok := w.players[peer]; ok {
 		if name != "" {
 			existing.name = name
 		}
+		existing.gender = gender % 2
 		return nil
 	}
 	classCount := uint8(len(w.bundle.Classes.Classes))
@@ -362,6 +369,7 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx uint8,
 		peerID:    peer,
 		name:      name,
 		classIdx:  normClass,
+		gender:    gender % 2,
 		classDef:  classDef,
 		isBot:     isBot,
 		maxHealth: classDef.MaxHealth,
@@ -1702,6 +1710,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			PeerID:       p.peerID,
 			Name:         p.name,
 			Class:        p.classIdx,
+			Gender:       p.gender,
 			X:            p.x,
 			Y:            p.y,
 			Z:            p.z,

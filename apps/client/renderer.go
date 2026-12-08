@@ -80,7 +80,7 @@ type toonRenderer struct {
 	defaults  *render3d.MaterialDefaults
 
 	rigBundle        *toonchar.RigBundle
-	classAssets      [3]classGPUAssets
+	classAssets      [3][2]classGPUAssets // [classIdx][gender: 0=Female, 1=Male]
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
 	peerAnims        map[netplay.PeerID]*peerAnimState
@@ -571,26 +571,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 
 	for cls := uint8(0); cls < 3; cls++ {
 		look := looks[cls]
-		meshes := toonchar.BuildCharacterMeshes(rigBundle, cls)
-		var ca classGPUAssets
-		if ca.bodyMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Body, render3d.MeshUpload{Label: look.name + ".body", Retained: true}); err != nil {
-			return err
-		}
-		if ca.skinMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Skin, render3d.MeshUpload{Label: look.name + ".skin", Retained: true}); err != nil {
-			return err
-		}
-		if ca.accentsMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Accents, render3d.MeshUpload{Label: look.name + ".accents", Retained: true}); err != nil {
-			return err
-		}
-		if ca.hairMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Hair, render3d.MeshUpload{Label: look.name + ".hair", Retained: true}); err != nil {
-			return err
-		}
-		if ca.faceMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Face, render3d.MeshUpload{Label: look.name + ".face", Retained: true}); err != nil {
-			return err
-		}
-		if ca.weaponMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Weapon, render3d.MeshUpload{Label: look.name + ".weapon", Retained: true}); err != nil {
-			return err
-		}
 		outfitTex, err := uploadSRGB(look.name+".outfit.tex", toonchar.AnimeOutfitAlbedoImage(cls))
 		if err != nil {
 			return err
@@ -599,40 +579,71 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		if err != nil {
 			return err
 		}
-		if ca.bodyMat, err = makeCharMat(look.name+".body.mat", [3]float32{1, 1, 1}, outfitTex, 0.0018); err != nil {
-			return err
-		}
-		if ca.skinMat, err = makeCharMat(look.name+".skin.mat", [3]float32{0.98, 0.85, 0.77}, nil, 0.0014); err != nil {
-			return err
-		}
-		if ca.accentsMat, err = makeCharMat(look.name+".accents.mat", look.accent, nil, 0.0018); err != nil {
-			return err
-		}
-		if ca.hairMat, err = makeCharMat(look.name+".hair.mat", [3]float32{1, 1, 1}, hairTex, 0.0018); err != nil {
-			return err
-		}
-		if ca.weaponMat, err = makeCharMat(look.name+".weapon.mat", look.weapon, nil, 0.0016); err != nil {
-			return err
-		}
+		for gender := uint8(0); gender < 2; gender++ {
+			gTag := "f"
+			if gender == toonchar.GenderMale {
+				gTag = "m"
+			}
+			prefix := fmt.Sprintf("%s.%s", look.name, gTag)
+			meshes := toonchar.BuildCharacterMeshesForGender(rigBundle, cls, gender)
+			var ca classGPUAssets
+			if ca.bodyMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Body, render3d.MeshUpload{Label: prefix + ".body", Retained: true}); err != nil {
+				return err
+			}
+			if ca.skinMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Skin, render3d.MeshUpload{Label: prefix + ".skin", Retained: true}); err != nil {
+				return err
+			}
+			if ca.accentsMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Accents, render3d.MeshUpload{Label: prefix + ".accents", Retained: true}); err != nil {
+				return err
+			}
+			if ca.hairMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Hair, render3d.MeshUpload{Label: prefix + ".hair", Retained: true}); err != nil {
+				return err
+			}
+			if ca.faceMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Face, render3d.MeshUpload{Label: prefix + ".face", Retained: true}); err != nil {
+				return err
+			}
+			if ca.weaponMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Weapon, render3d.MeshUpload{Label: prefix + ".weapon", Retained: true}); err != nil {
+				return err
+			}
+			if ca.bodyMat, err = makeCharMat(prefix+".body.mat", [3]float32{1, 1, 1}, outfitTex, 0.0018); err != nil {
+				return err
+			}
+			skinTone := [3]float32{0.98, 0.85, 0.77}
+			if gender == toonchar.GenderMale {
+				skinTone = [3]float32{0.95, 0.81, 0.72}
+			}
+			if ca.skinMat, err = makeCharMat(prefix+".skin.mat", skinTone, nil, 0.0014); err != nil {
+				return err
+			}
+			if ca.accentsMat, err = makeCharMat(prefix+".accents.mat", look.accent, nil, 0.0018); err != nil {
+				return err
+			}
+			if ca.hairMat, err = makeCharMat(prefix+".hair.mat", [3]float32{1, 1, 1}, hairTex, 0.0018); err != nil {
+				return err
+			}
+			if ca.weaponMat, err = makeCharMat(prefix+".weapon.mat", look.weapon, nil, 0.0016); err != nil {
+				return err
+			}
 
-		faceAlbedo, err := uploadSRGB(look.name+".face.albedo", toonchar.AnimeFaceAlbedoImage(look.eyeColor))
-		if err != nil {
-			return err
+			faceAlbedo, err := uploadSRGB(prefix+".face.albedo", toonchar.AnimeFaceAlbedoImageForGender(look.eyeColor, gender))
+			if err != nil {
+				return err
+			}
+			faceDef := render3d.DefaultToonMaterial()
+			faceDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
+			faceDef.BaseColorTexture = faceAlbedo
+			faceDef.RampTexture = faceSDFTex
+			faceDef.ShadowColor = [3]float32{0.78, 0.68, 0.72}
+			faceDef.RimColor = [3]float32{0.20, 0.34, 0.48}
+			faceDef.RimThreshold = 0.82
+			faceDef.OutlineColor = [4]float32{0.20, 0.14, 0.18, 1}
+			faceDef.OutlineWidth = 0.0014
+			faceDef.OutlineClipSpace = true
+			if ca.faceMat, err = charPipe.NewMaterial(cx, dev, defaults, faceDef, prefix+".face.mat"); err != nil {
+				return err
+			}
+			r.classAssets[cls][gender] = ca
 		}
-		faceDef := render3d.DefaultToonMaterial()
-		faceDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
-		faceDef.BaseColorTexture = faceAlbedo
-		faceDef.RampTexture = faceSDFTex
-		faceDef.ShadowColor = [3]float32{0.78, 0.68, 0.72}
-		faceDef.RimColor = [3]float32{0.20, 0.34, 0.48}
-		faceDef.RimThreshold = 0.82
-		faceDef.OutlineColor = [4]float32{0.20, 0.14, 0.18, 1}
-		faceDef.OutlineWidth = 0.0014
-		faceDef.OutlineClipSpace = true
-		if ca.faceMat, err = charPipe.NewMaterial(cx, dev, defaults, faceDef, look.name+".face.mat"); err != nil {
-			return err
-		}
-		r.classAssets[cls] = ca
 	}
 
 	if r.matShieldChar, err = makeCharMat("shield.char", [3]float32{0.42, 0.80, 0.98}, nil, 0.0020); err != nil {
@@ -1609,7 +1620,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				if err := animSt.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 					continue
 				}
-				ca := r.classAssets[npc.ClassIdx%3]
+				ca := r.classAssets[npc.ClassIdx%3][npc.Gender%2]
 				r.appendCharacterDraws(ca, ca.bodyMat, animSt.palette, headFwd, headRight)
 			}
 		}
@@ -1873,7 +1884,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				SkinPalette: animState.palette,
 			})
 		} else {
-			ca := r.classAssets[int(p.Class)%len(r.classAssets)]
+			ca := r.classAssets[int(p.Class)%len(r.classAssets)][p.Gender%2]
 			bodyMat := ca.bodyMat
 			if p.Flags&protocol.PlayerFlagShielded != 0 {
 				bodyMat = r.matShieldChar

@@ -139,11 +139,18 @@ var (
 	ErrInvalidFloat = errors.New("protocol: non-finite float value")
 )
 
-// Join requests entry into an optional tagged dungeon room with a display name and class index.
+// Character gender identifiers carried in Join and PlayerSnapshot.
+const (
+	GenderFemale uint8 = 0
+	GenderMale   uint8 = 1
+)
+
+// Join requests entry into an optional tagged dungeon room with a display name, class, and gender.
 type Join struct {
-	Room  string
-	Name  string
-	Class uint8
+	Room   string
+	Name   string
+	Class  uint8
+	Gender uint8
 }
 
 // Welcome acknowledges a Join and reports the assigned room, peer ID, and match parameters.
@@ -190,6 +197,7 @@ type PlayerSnapshot struct {
 	PeerID        netplay.PeerID
 	Name          string
 	Class         uint8
+	Gender        uint8
 	X, Y, Z       float32
 	Yaw           float32
 	HP, MaxHP     int32
@@ -296,11 +304,12 @@ type ProfileUpdate struct {
 func EncodeJoin(m Join) []byte {
 	room := clampStr(m.Room, MaxRoomLen)
 	name := clampStr(m.Name, MaxNameLen)
-	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+1)
+	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+2)
 	buf = append(buf, MsgJoin)
 	buf = appendString(buf, room)
 	buf = appendString(buf, name)
 	buf = append(buf, m.Class)
+	buf = append(buf, m.Gender%2)
 	return buf
 }
 
@@ -325,7 +334,13 @@ func DecodeJoin(data []byte) (Join, error) {
 	if err != nil {
 		return Join{}, err
 	}
-	return Join{Room: room, Name: name, Class: cls}, nil
+	var gender uint8
+	if len(r.b) > 0 {
+		if g, err := r.readU8(); err == nil {
+			gender = g % 2
+		}
+	}
+	return Join{Room: room, Name: name, Class: cls, Gender: gender}, nil
 }
 
 // EncodeWelcome serializes a Welcome reply.
@@ -462,6 +477,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.PeerID))
 		buf = appendString(buf, clampStr(p.Name, MaxNameLen))
 		buf = append(buf, p.Class)
+		buf = append(buf, p.Gender%2)
 		buf = appendF32(buf, p.X)
 		buf = appendF32(buf, p.Y)
 		buf = appendF32(buf, p.Z)
@@ -661,6 +677,11 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		}
 		if p.Class, err = r.readU8(); err != nil {
 			return Snapshot{}, err
+		}
+		if g, err := r.readU8(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.Gender = g % 2
 		}
 		if p.X, err = r.readF32(); err != nil {
 			return Snapshot{}, err

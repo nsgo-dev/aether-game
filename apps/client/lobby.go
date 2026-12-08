@@ -39,6 +39,7 @@ func (a *clientApp) connect(startInHub bool) {
 	room := strings.TrimSpace(a.lobbyRoom.Get())
 	wsURL := strings.TrimSpace(a.lobbyWS.Get())
 	classIdx := a.lobbyClass.Get()
+	gender := a.lobbyGender.Get() % 2
 
 	clsDef := a.bundle.ClassByIndex(classIdx)
 	var defaultSkills [protocol.AbilitySlots]string
@@ -91,9 +92,10 @@ func (a *clientApp) connect(startInHub bool) {
 	a.combatFeed = nil
 	a.vfx = nil
 	a.session = client.NewSession(tr, serverPeer, client.Options{
-		Room:  room,
-		Name:  name,
-		Class: classIdx,
+		Room:   room,
+		Name:   name,
+		Class:  classIdx,
+		Gender: gender,
 	})
 	a.inLobby.Set(false)
 	a.hud.Set(&hudViewModel{
@@ -105,6 +107,7 @@ func (a *clientApp) connect(startInHub bool) {
 
 func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
 	cls := a.lobbyClass.Get()
+	gender := a.lobbyGender.Get() % 2
 	// Gentle heroic showcase sway keeping the anime hero facing the Lobby camera.
 	yaw := float32(0.20 + 0.32*math.Sin(now.Sub(a.startedAt).Seconds()*0.65))
 	return protocol.Snapshot{
@@ -114,6 +117,7 @@ func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
 				PeerID: 1,
 				Name:   a.lobbyName.Get(),
 				Class:  cls,
+				Gender: gender,
 				X:      0,
 				Y:      0,
 				Z:      0,
@@ -160,7 +164,9 @@ func (a *clientApp) lobbyOverlay() core.Node {
 			},
 			Children: []core.Node{
 				core.Image{
-					Source: classPortraitSource(idx),
+					SourceFunc: func() core.ImageSource {
+						return classPortraitSourceForGender(idx, a.lobbyGender.Get())
+					},
 					Style: core.Style{
 						Width:        core.Pt(48),
 						Height:       core.Pt(48),
@@ -225,6 +231,62 @@ func (a *clientApp) lobbyOverlay() core.Node {
 										Content: "AETHER",
 										Style:   core.Style{Color: core.RGB(0xfcd34d), FontSize: 11, FontWeight: core.FontWeightSemibold},
 									},
+								},
+							},
+						},
+					},
+					// Gender Selector (Female / Male — updates 3D showcase rig & all class portraits live).
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 8},
+						Children: []core.Node{
+							base.Button{
+								TestID:   "lobby-gender-0",
+								Selected: func() bool { return a.lobbyGender.Get()%2 == 0 },
+								OnPress:  func(core.PressEvent) { a.lobbyGender.Set(0) },
+								StyleFunc: func() core.Style {
+									bg := core.RGBA(0x1e293b, 0.84)
+									border := core.RGBA(0x475569, 0.55)
+									if a.lobbyGender.Get()%2 == 0 {
+										bg = core.RGBA(0xbe185d, 0.88)
+										border = core.RGB(0xf9a8d4)
+									}
+									return core.Style{
+										FlexGrow:     1,
+										Background:   bg,
+										BorderWidth:  1.1,
+										BorderColor:  border,
+										CornerRadius: 8,
+										Padding:      core.Symmetric(6, 10),
+										AlignItems:   core.AlignCenter,
+									}
+								},
+								Children: []core.Node{
+									core.Text{Content: "女性角色", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+								},
+							},
+							base.Button{
+								TestID:   "lobby-gender-1",
+								Selected: func() bool { return a.lobbyGender.Get()%2 == 1 },
+								OnPress:  func(core.PressEvent) { a.lobbyGender.Set(1) },
+								StyleFunc: func() core.Style {
+									bg := core.RGBA(0x1e293b, 0.84)
+									border := core.RGBA(0x475569, 0.55)
+									if a.lobbyGender.Get()%2 == 1 {
+										bg = core.RGBA(0x0369a1, 0.92)
+										border = core.RGB(0x7dd3fc)
+									}
+									return core.Style{
+										FlexGrow:     1,
+										Background:   bg,
+										BorderWidth:  1.1,
+										BorderColor:  border,
+										CornerRadius: 8,
+										Padding:      core.Symmetric(6, 10),
+										AlignItems:   core.AlignCenter,
+									}
+								},
+								Children: []core.Node{
+									core.Text{Content: "男性角色", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold}},
 								},
 							},
 						},

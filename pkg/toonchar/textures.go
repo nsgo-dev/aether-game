@@ -72,16 +72,33 @@ func FaceSDFImage() *image.NRGBA {
 // AnimeFaceAlbedoImage generates a crisp 256x256 Genshin-style anime face texture:
 // luminous porcelain skin, large expressive almond eyes with swept upper lashes,
 // jewel-like vertical iris gradient + lower crescent glow + twin starlight catchlights,
-// delicate eyebrows, soft coral cheek blush, and a subtle anime smile.
+// AnimeFaceAlbedoImage renders a high-resolution 256x256 Genshin-inspired anime
+// female face texture. Use AnimeFaceAlbedoImageForGender to render male or female faces.
 func AnimeFaceAlbedoImage(eyeColor [3]uint8) *image.NRGBA {
+	return AnimeFaceAlbedoImageForGender(eyeColor, GenderFemale)
+}
+
+// AnimeFaceAlbedoImageForGender renders a 256x256 anime face texture tailored to
+// feminine (larger almond eyes, coral blush) or masculine (sharper brows, crisp narrow eyes) proportions.
+func AnimeFaceAlbedoImageForGender(eyeColor [3]uint8, gender uint8) *image.NRGBA {
+	isMale := gender%2 == GenderMale
 	const size = 256
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 
 	skin := color.NRGBA{R: 254, G: 236, B: 224, A: 255}
+	if isMale {
+		skin = color.NRGBA{R: 248, G: 226, B: 210, A: 255}
+	}
 	lash := color.NRGBA{R: 48, G: 36, B: 58, A: 255}
 	brow := color.NRGBA{R: 92, G: 76, B: 102, A: 255}
+	if isMale {
+		brow = color.NRGBA{R: 62, G: 52, B: 74, A: 255}
+	}
 	blush := color.NRGBA{R: 250, G: 176, B: 176, A: 255}
 	mouth := color.NRGBA{R: 210, G: 126, B: 126, A: 255}
+	if isMale {
+		mouth = color.NRGBA{R: 176, G: 118, B: 112, A: 255}
+	}
 	nose := color.NRGBA{R: 226, G: 190, B: 178, A: 255}
 
 	eyeDeep := color.NRGBA{
@@ -98,58 +115,69 @@ func AnimeFaceAlbedoImage(eyeColor [3]uint8) *image.NRGBA {
 		A: 255,
 	}
 
+	blushAlpha := 0.42
+	eyeRy := 0.086
+	irisRy := 0.072
+	browThick := 0.008
+	if isMale {
+		blushAlpha = 0.08
+		eyeRy = 0.064
+		irisRy = 0.056
+		browThick = 0.0125
+	}
+
 	for y := range size {
 		v := float64(y) / float64(size-1)
 		for x := range size {
 			u := float64(x) / float64(size-1)
 			c := skin
 
-			// Soft warm peach cheek blush under both eyes.
+			// Soft warm peach cheek blush under both eyes (minimal on male face).
 			for _, cx := range [2]float64{0.30, 0.70} {
 				dx := (u - cx) / 0.095
 				dy := (v - 0.62) / 0.038
 				d2 := dx*dx + dy*dy
 				if d2 < 1.0 {
-					w := float32(math.Pow(1.0-d2, 1.5) * 0.42)
+					w := float32(math.Pow(1.0-d2, 1.5) * blushAlpha)
 					c = blendNRGBA(c, blush, w)
 				}
 			}
 
-			// Delicate curved eyebrows.
+			// Eyebrows (delicate curve on female, sharper confident straight brow on male).
 			for idx, cx := range [2]float64{0.34, 0.66} {
 				side := float64(1)
 				if idx == 0 {
 					side = -1
 				}
 				du := u - cx
-				if math.Abs(du) < 0.088 {
+				if math.Abs(du) < 0.092 {
 					archV := 0.375 + 0.014*math.Pow(du/0.088, 2) + side*du*0.04
-					if math.Abs(v-archV) < 0.008 {
-						c = blendNRGBA(c, brow, 0.85)
+					if isMale {
+						archV = 0.398 - side*du*0.08
+					}
+					if math.Abs(v-archV) < browThick {
+						c = blendNRGBA(c, brow, 0.88)
 					}
 				}
 			}
 
-			// Large expressive Genshin almond eyes.
+			// Expressive Genshin almond eyes.
 			for idx, cx := range [2]float64{0.345, 0.655} {
 				side := float64(1)
 				if idx == 0 {
 					side = -1
 				}
-				// Sclera almond silhouette
 				ex := (u - cx) / 0.096
-				ey := (v - 0.51) / 0.086
+				ey := (v - 0.51) / eyeRy
 				if ex*ex+ey*ey <= 1.0 {
-					// Subtle top sclera shadow cast by upper lashes
 					scl := color.NRGBA{R: 252, G: 252, B: 255, A: 255}
 					if v < 0.475 {
 						scl = color.NRGBA{R: 222, G: 228, B: 242, A: 255}
 					}
 					c = scl
 				}
-				// Jewel-gradient iris
-				ix := (u - cx) / 0.066
-				iy := (v - 0.515) / 0.072
+				ix := (u - cx) / 0.064
+				iy := (v - 0.515) / irisRy
 				ir2 := ix*ix + iy*iy
 				if ir2 <= 1.0 {
 					t := float32(math.Max(0, math.Min(1, (v-0.445)/0.14)))

@@ -217,7 +217,9 @@ func (a *clientApp) skillModal() core.Node {
 								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
 								Children: []core.Node{
 									core.Image{
-										SourceFunc: func() core.ImageSource { return classPortraitSource(a.activeClassIdx()) },
+										SourceFunc: func() core.ImageSource {
+											return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
+										},
 										Style: core.Style{
 											Width:        core.Pt(42),
 											Height:       core.Pt(42),

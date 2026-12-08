@@ -47,7 +47,7 @@ func (w *World) syncBots() {
 		needBot := humans < 3 && !coveredClass[cls]
 		_, exists := w.players[botID]
 		if needBot && !exists {
-			_ = w.addParticipant(botID, botNames[cls], cls, true)
+			_ = w.addParticipant(botID, botNames[cls], cls, protocol.GenderFemale, true)
 		} else if !needBot && exists {
 			delete(w.players, botID)
 			if w.boss.targetPeer == botID {

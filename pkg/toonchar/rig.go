@@ -265,10 +265,25 @@ func computeWorldMatrices(rig *anim3d.Rig, pose anim3d.Pose, dst []math3d.Mat4) 
 	}
 }
 
-// BuildCharacterMeshes builds the six sculpted anime submeshes (tailored outfit
-// & pleated skirt, porcelain skin, boots/belt/gloves accents, curved layered hair,
-// anime face for SDF shading, and gracefully angled role weapon).
+const (
+	// GenderFemale selects the feminine anime silhouette (pleated skirt & twin-tails).
+	GenderFemale uint8 = 0
+	// GenderMale selects the masculine anime silhouette (broad knight coat, trousers & layered short hair).
+	GenderMale uint8 = 1
+)
+
+// BuildCharacterMeshes builds the six sculpted anime submeshes for the default
+// feminine silhouette. Use BuildCharacterMeshesForGender to select female or male.
 func BuildCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
+	return BuildCharacterMeshesForGender(bundle, classIdx, GenderFemale)
+}
+
+// BuildCharacterMeshesForGender builds six sculpted anime submeshes tailored to
+// classIdx (0=Vanguard, 1=Cleric, 2=Arcanist) and gender (0=Female, 1=Male).
+func BuildCharacterMeshesForGender(bundle *RigBundle, classIdx, gender uint8) CharacterMeshes {
+	if gender%2 == GenderMale {
+		return buildMaleCharacterMeshes(bundle, classIdx)
+	}
 	var body, skin, accents, hair, weapon skinnedBuilder
 
 	jpos := func(idx int) math3d.Vec3 {
@@ -443,6 +458,171 @@ func BuildCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
 	default: // Arcanist: orbiting astral grimoire prism floating gently right beside palm
 		weapon.addSphere(weap.Add(math3d.Vec3{X: 0.10, Y: 0.16, Z: 0.16}), math3d.Vec3{X: 0.085, Y: 0.13, Z: 0.085}, 8, 10, JointWeapon)
 		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.10, Y: 0.13, Z: 0.16}), weap.Add(math3d.Vec3{X: 0.10, Y: 0.19, Z: 0.16}), 0.15, 0.15, 1, 1, 12, JointWeapon)
+	}
+
+	return CharacterMeshes{
+		Body:    body.build(),
+		Skin:    skin.build(),
+		Accents: accents.build(),
+		Hair:    hair.build(),
+		Face:    face,
+		Weapon:  weapon.build(),
+	}
+}
+
+func buildMaleCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
+	var body, skin, accents, hair, weapon skinnedBuilder
+
+	jpos := func(idx int) math3d.Vec3 {
+		return bundle.RestWorld[idx].TransformPoint(math3d.Vec3{})
+	}
+
+	hips := jpos(JointHips)
+	chest := jpos(JointChest)
+	head := jpos(JointHead).Add(math3d.Vec3{Y: 0.03})
+	armL := jpos(JointArmL).Add(math3d.Vec3{X: -0.025})
+	armR := jpos(JointArmR).Add(math3d.Vec3{X: 0.025})
+	legL := jpos(JointLegL)
+	legR := jpos(JointLegR)
+	cape1 := jpos(JointCape1)
+	cape2 := jpos(JointCape2)
+	weap := jpos(JointWeapon).Add(math3d.Vec3{X: 0.025})
+
+	// --- 1. Body: athletic V-taper Mondstadt knight/mage coat with structured shoulders ---
+	body.addLoft([]loftRing{
+		{pos: hips.Add(math3d.Vec3{Y: -0.02}), rx: 0.165, rz: 0.125, v: 0.56},
+		{pos: hips.Add(math3d.Vec3{Y: 0.16}), rx: 0.158, rz: 0.122, v: 0.40},
+		{pos: chest.Add(math3d.Vec3{Y: -0.02}), rx: 0.195, rz: 0.138, v: 0.22},
+		{pos: chest.Add(math3d.Vec3{Y: 0.10}), rx: 0.215, rz: 0.132, v: 0.08},
+		{pos: chest.Add(math3d.Vec3{Y: 0.16}), rx: 0.115, rz: 0.095, v: 0.02},
+	}, 16, 0, JointChest)
+
+	// Tailored hip coat-flap (straight masculine cut, NOT a flared pleated skirt).
+	body.addLoft([]loftRing{
+		{pos: hips.Add(math3d.Vec3{Y: 0.05}), rx: 0.168, rz: 0.128, v: 0.50},
+		{pos: hips.Add(math3d.Vec3{Y: -0.10}), rx: 0.185, rz: 0.145, v: 0.72},
+		{pos: hips.Add(math3d.Vec3{Y: -0.24}), rx: 0.205, rz: 0.155, v: 0.94},
+	}, 16, 0, JointHips)
+
+	// Full-length structured coat sleeves reaching down to gloved wrists.
+	body.addLoft([]loftRing{
+		{pos: armL.Add(math3d.Vec3{X: 0.02, Y: 0.04}), rx: 0.078, rz: 0.075, v: 0.05},
+		{pos: armL.Add(math3d.Vec3{X: -0.01, Y: -0.09}), rx: 0.072, rz: 0.070, v: 0.24},
+		{pos: armL.Add(math3d.Vec3{X: -0.025, Y: -0.28}), rx: 0.058, rz: 0.058, v: 0.48},
+	}, 12, 0, JointArmL)
+	body.addLoft([]loftRing{
+		{pos: armR.Add(math3d.Vec3{X: -0.02, Y: 0.04}), rx: 0.078, rz: 0.075, v: 0.05},
+		{pos: armR.Add(math3d.Vec3{X: 0.01, Y: -0.09}), rx: 0.072, rz: 0.070, v: 0.24},
+		{pos: armR.Add(math3d.Vec3{X: 0.025, Y: -0.28}), rx: 0.058, rz: 0.058, v: 0.48},
+	}, 12, 0, JointArmR)
+
+	// Flowing masculine long coat-tail / mantle driven by SpringBones (cape_1 -> cape_2).
+	body.addLoft([]loftRing{
+		{pos: cape1.Add(math3d.Vec3{Y: 0.04, Z: 0.01}), rx: 0.185, rz: 0.036, v: 0.28},
+		{pos: cape1.Add(math3d.Vec3{Y: -0.20, Z: -0.04}), rx: 0.220, rz: 0.032, v: 0.56},
+		{pos: cape1.Add(math3d.Vec3{Y: -0.38, Z: -0.07}), rx: 0.235, rz: 0.026, v: 0.74},
+	}, 12, 0.02, JointCape1)
+	body.addLoft([]loftRing{
+		{pos: cape2.Add(math3d.Vec3{Y: 0.02}), rx: 0.225, rz: 0.025, v: 0.74},
+		{pos: cape2.Add(math3d.Vec3{Y: -0.24, Z: -0.04}), rx: 0.245, rz: 0.022, v: 0.90},
+		{pos: cape2.Add(math3d.Vec3{Y: -0.44, Z: -0.08}), rx: 0.210, rz: 0.018, v: 0.99},
+	}, 12, 0.02, JointCape2)
+
+	// --- 2. Skin: athletic neck & lower wrists only (trousers cover full legs) ---
+	skin.addLoft([]loftRing{
+		{pos: chest.Add(math3d.Vec3{Y: 0.14}), rx: 0.072, rz: 0.068, v: 0.5},
+		{pos: chest.Add(math3d.Vec3{Y: 0.29}), rx: 0.064, rz: 0.062, v: 0.5},
+	}, 10, 0, JointNeck)
+	skin.addLoft([]loftRing{
+		{pos: armL.Add(math3d.Vec3{X: -0.025, Y: -0.27}), rx: 0.050, rz: 0.050, v: 0.5},
+		{pos: armL.Add(math3d.Vec3{X: -0.03, Y: -0.34}), rx: 0.046, rz: 0.046, v: 0.5},
+	}, 10, 0, JointArmL)
+	skin.addLoft([]loftRing{
+		{pos: armR.Add(math3d.Vec3{X: 0.025, Y: -0.27}), rx: 0.050, rz: 0.050, v: 0.5},
+		{pos: armR.Add(math3d.Vec3{X: 0.03, Y: -0.34}), rx: 0.046, rz: 0.046, v: 0.5},
+	}, 10, 0, JointArmR)
+
+	// --- 3. Accents: fitted trousers, leather belt, armored pauldrons, gloves & boots ---
+	accents.addLoft([]loftRing{
+		{pos: hips.Add(math3d.Vec3{Y: 0.09}), rx: 0.172, rz: 0.132, v: 0.2},
+		{pos: hips.Add(math3d.Vec3{Y: 0.03}), rx: 0.178, rz: 0.136, v: 0.8},
+	}, 16, 0, JointHips)
+	// Structured knight/mage shoulder pauldrons.
+	accents.addSphere(armL.Add(math3d.Vec3{X: 0.01, Y: 0.05}), math3d.Vec3{X: 0.092, Y: 0.068, Z: 0.095}, 8, 10, JointArmL)
+	accents.addSphere(armR.Add(math3d.Vec3{X: -0.01, Y: 0.05}), math3d.Vec3{X: 0.092, Y: 0.068, Z: 0.095}, 8, 10, JointArmR)
+	// Leather gauntlets / gloved hands.
+	accents.addLoft([]loftRing{
+		{pos: armL.Add(math3d.Vec3{X: -0.03, Y: -0.32}), rx: 0.048, rz: 0.048, v: 0.2},
+		{pos: armL.Add(math3d.Vec3{X: -0.035, Y: -0.47}), rx: 0.040, rz: 0.045, v: 0.9},
+	}, 10, 0, JointArmL)
+	accents.addLoft([]loftRing{
+		{pos: armR.Add(math3d.Vec3{X: 0.03, Y: -0.32}), rx: 0.048, rz: 0.048, v: 0.2},
+		{pos: armR.Add(math3d.Vec3{X: 0.035, Y: -0.47}), rx: 0.040, rz: 0.045, v: 0.9},
+	}, 10, 0, JointArmR)
+	// Full-length fitted trousers tapering smoothly into tall armored boots at Y=0.
+	for _, leg := range []struct {
+		p math3d.Vec3
+		j uint16
+	}{{legL, JointLegL}, {legR, JointLegR}} {
+		accents.addLoft([]loftRing{
+			{pos: leg.p.Add(math3d.Vec3{Y: 0.02}), rx: 0.088, rz: 0.090, v: 0.05},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.34}), rx: 0.072, rz: 0.074, v: 0.42},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.60}), rx: 0.060, rz: 0.064, v: 0.72},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.78}), rx: 0.052, rz: 0.058, v: 0.88},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.88, Z: 0.032}), rx: 0.060, rz: 0.105, v: 0.99},
+		}, 12, 0, leg.j)
+	}
+
+	// --- 4. Hair: sharp layered short anime hair + windswept bangs + low back nape locks (NO twin-tails!) ---
+	hair.addSphere(head.Add(math3d.Vec3{Y: 0.055, Z: -0.025}), math3d.Vec3{X: 0.205, Y: 0.195, Z: 0.205}, 14, 18, JointHead)
+	// Short cropped layered back hair hugging the nape.
+	hair.addLoft([]loftRing{
+		{pos: head.Add(math3d.Vec3{Y: 0.10, Z: -0.05}), rx: 0.192, rz: 0.140, v: 0.18},
+		{pos: head.Add(math3d.Vec3{Y: -0.04, Z: -0.08}), rx: 0.178, rz: 0.125, v: 0.52},
+		{pos: head.Add(math3d.Vec3{Y: -0.16, Z: -0.09}), rx: 0.125, rz: 0.078, v: 0.92},
+	}, 14, 0.05, JointHead)
+	// Dynamic angled Genshin male bangs sweeping across forehead.
+	for _, bx := range []float32{-0.115, -0.045, 0.025, 0.095} {
+		hair.addLoft([]loftRing{
+			{pos: head.Add(math3d.Vec3{X: bx * 0.7, Y: 0.185, Z: 0.09}), rx: 0.044, rz: 0.034, v: 0.14},
+			{pos: head.Add(math3d.Vec3{X: bx + 0.02, Y: 0.115, Z: 0.165}), rx: 0.032, rz: 0.024, v: 0.55},
+			{pos: head.Add(math3d.Vec3{X: bx + 0.045, Y: 0.045, Z: 0.182}), rx: 0.010, rz: 0.010, v: 0.96},
+		}, 8, 0, JointHead)
+	}
+	// Short crisp temple/sideburn spikes.
+	for _, sx := range [2]float32{-1, 1} {
+		hair.addLoft([]loftRing{
+			{pos: head.Add(math3d.Vec3{X: sx * 0.150, Y: 0.10, Z: 0.06}), rx: 0.044, rz: 0.036, v: 0.22},
+			{pos: head.Add(math3d.Vec3{X: sx * 0.165, Y: -0.01, Z: 0.085}), rx: 0.030, rz: 0.026, v: 0.65},
+			{pos: head.Add(math3d.Vec3{X: sx * 0.145, Y: -0.10, Z: 0.075}), rx: 0.010, rz: 0.010, v: 0.98},
+		}, 8, 0, JointHead)
+	}
+	// Stylish crown hair spikes (anime hero silhouette).
+	for _, sp := range [][3]float32{{-0.08, 0.22, -0.04}, {0.06, 0.24, -0.02}, {0.0, 0.23, -0.10}} {
+		hair.addLoft([]loftRing{
+			{pos: head.Add(math3d.Vec3{X: sp[0], Y: sp[1] - 0.05, Z: sp[2]}), rx: 0.050, rz: 0.045, v: 0.2},
+			{pos: head.Add(math3d.Vec3{X: sp[0] * 1.4, Y: sp[1] + 0.04, Z: sp[2] - 0.04}), rx: 0.012, rz: 0.012, v: 0.95},
+		}, 8, 0, JointHead)
+	}
+
+	// --- 5. Face: crisp angular anime male head proportion ---
+	face := buildAnimeFaceMesh(head, 0.176, JointHead)
+
+	// --- 6. Weapon: gripped firmly INSIDE right gloved palm ---
+	switch classIdx % 3 {
+	case 0: // Vanguard: greatsword / Favonius knight blade + forearm buckler
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.05, Z: -0.13}), weap.Add(math3d.Vec3{Y: 0.05, Z: 0.11}), 0.022, 0.024, 1, 1, 8, JointWeapon)
+		weapon.addSphere(weap.Add(math3d.Vec3{Y: -0.06, Z: -0.15}), math3d.Vec3{X: 0.038, Y: 0.038, Z: 0.038}, 6, 8, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: -0.13, Y: 0.06, Z: 0.12}), weap.Add(math3d.Vec3{X: 0.13, Y: 0.06, Z: 0.12}), 0.028, 0.028, 1, 1, 8, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: 0.06, Z: 0.12}), weap.Add(math3d.Vec3{X: 0.04, Y: 0.38, Z: 0.78}), 0.058, 0.040, 1.0, 0.30, 6, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.04, Y: 0.38, Z: 0.78}), weap.Add(math3d.Vec3{X: 0.05, Y: 0.49, Z: 1.02}), 0.040, 0.005, 1.0, 0.30, 6, JointWeapon)
+		weapon.addTaperedCylinder(armL.Add(math3d.Vec3{X: -0.08, Y: -0.45, Z: 0.03}), armL.Add(math3d.Vec3{X: -0.08, Y: -0.15, Z: 0.03}), 0.045, 0.155, 0.24, 1.0, 8, JointArmL)
+	case 1: // Cleric: tall scholar-priest crystal staff
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.44, Z: 0.02}), weap.Add(math3d.Vec3{Y: 0.90, Z: 0.08}), 0.020, 0.026, 1, 1, 8, JointWeapon)
+		weapon.addSphere(weap.Add(math3d.Vec3{Y: 1.04, Z: 0.09}), math3d.Vec3{X: 0.10, Y: 0.14, Z: 0.10}, 8, 10, JointWeapon)
+	default: // Arcanist: orbiting astral catalyst
+		weapon.addSphere(weap.Add(math3d.Vec3{X: 0.11, Y: 0.18, Z: 0.17}), math3d.Vec3{X: 0.09, Y: 0.135, Z: 0.09}, 8, 10, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.11, Y: 0.15, Z: 0.17}), weap.Add(math3d.Vec3{X: 0.11, Y: 0.21, Z: 0.17}), 0.16, 0.16, 1, 1, 12, JointWeapon)
 	}
 
 	return CharacterMeshes{

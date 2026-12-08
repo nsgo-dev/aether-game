@@ -35,6 +35,7 @@ type appOptions struct {
 	room          string
 	name          string
 	classIdx      uint8
+	gender        uint8
 	fillBots      bool
 	startInHub    bool
 	showLobby     bool
@@ -118,9 +119,10 @@ type clientApp struct {
 	inLobby    *core.Signal[bool]
 	lobbyName  *core.Signal[string]
 	lobbyRoom  *core.Signal[string]
-	lobbyWS    *core.Signal[string]
-	lobbyClass *core.Signal[uint8]
-	lobbyError *core.Signal[string]
+	lobbyWS     *core.Signal[string]
+	lobbyClass  *core.Signal[uint8]
+	lobbyGender *core.Signal[uint8]
+	lobbyError  *core.Signal[string]
 
 	bagOpen         *core.Signal[bool]
 	bagTab          *core.Signal[int]
@@ -256,6 +258,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lobbyRoom:       core.NewSignal(cx, opts.room),
 		lobbyWS:         core.NewSignal(cx, opts.wsURL),
 		lobbyClass:      core.NewSignal(cx, opts.classIdx%3),
+		lobbyGender:     core.NewSignal(cx, opts.gender%2),
 		lobbyError:      core.NewSignal(cx, ""),
 		bagOpen:         core.NewSignal(cx, false),
 		bagTab:          core.NewSignal(cx, 0),
@@ -315,6 +318,18 @@ func (a *clientApp) activeClassIdx() uint8 {
 		}
 	}
 	return a.lobbyClass.Get()
+}
+
+func (a *clientApp) activeGender() uint8 {
+	if a.hasSnap && a.session != nil {
+		local := a.session.PeerID()
+		for _, p := range a.lastSnap.Players {
+			if p.PeerID == local {
+				return p.Gender % 2
+			}
+		}
+	}
+	return a.lobbyGender.Get() % 2
 }
 
 func (a *clientApp) closeAllModals() {

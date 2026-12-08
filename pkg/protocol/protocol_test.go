@@ -92,6 +92,7 @@ func TestSnapshotRoundTrip(t *testing.T) {
 				PeerID:       2,
 				Name:         "Vanguard",
 				Class:        0,
+				Gender:       protocol.GenderMale,
 				X:            -4.0,
 				Y:            0,
 				Z:            5.0,
