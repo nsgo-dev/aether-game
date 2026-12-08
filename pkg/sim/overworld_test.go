@@ -1,0 +1,130 @@
+package sim_test
+
+import (
+	"testing"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+)
+
+func TestJumpWindGlidingDashAndStamina(t *testing.T) {
+	w, err := sim.NewWorld(201, 30)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(1)
+	if err := w.AddPlayer(peer, "Traveler", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+
+	// Jump (Space rising edge) launches the character upward into Airborne state.
+	w.ApplyInput(peer, protocol.Input{Flags: protocol.InputFlagJump})
+	w.Step()
+	w.ApplyInput(peer, protocol.Input{})
+	for range 12 {
+		w.Step()
+	}
+	snap := w.Snapshot()
+	if snap.Players[0].Y <= 0.5 || snap.Players[0].Flags&protocol.PlayerFlagAirborne == 0 {
+		t.Fatalf("expected airborne player after jump, got Y=%f flags=%b", snap.Players[0].Y, snap.Players[0].Flags)
+	}
+
+	// Press Jump again while airborne to open Wind Glider and drain stamina slowly.
+	w.ApplyInput(peer, protocol.Input{Flags: protocol.InputFlagJump, MoveZ: -1})
+	w.Step()
+	w.ApplyInput(peer, protocol.Input{MoveZ: -1})
+	for range 5 {
+		w.Step()
+	}
+	snap = w.Snapshot()
+	if snap.Players[0].Flags&protocol.PlayerFlagGliding == 0 {
+		t.Fatalf("expected PlayerFlagGliding after mid-air jump press, flags=%b", snap.Players[0].Flags)
+	}
+	if snap.Players[0].Stamina >= snap.Players[0].MaxStamina {
+		t.Fatalf("expected gliding to consume stamina, got %f/%f", snap.Players[0].Stamina, snap.Players[0].MaxStamina)
+	}
+
+	// Let player land and dash with Shift -> stamina drops by >= 22 and PlayerFlagDashing sets.
+	for range 120 {
+		w.ApplyInput(peer, protocol.Input{})
+		w.Step()
+	}
+	beforeDash := w.Snapshot().Players[0].Stamina
+	w.ApplyInput(peer, protocol.Input{Flags: protocol.InputFlagDash, MoveX: 1})
+	w.Step()
+	afterDash := w.Snapshot().Players[0]
+	if afterDash.Flags&protocol.PlayerFlagDashing == 0 {
+		t.Fatalf("expected PlayerFlagDashing on Shift press, flags=%b", afterDash.Flags)
+	}
+	if afterDash.Stamina > beforeDash-20 {
+		t.Fatalf("expected dash to spend stamina: before=%f after=%f", beforeDash, afterDash.Stamina)
+	}
+}
+
+func TestElementalReactionsMythicScalingAndOverworldMobs(t *testing.T) {
+	w, err := sim.NewWorld(202, 30)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	peer := netplay.PeerID(1)
+	if err := w.AddPlayer(peer, "Mage", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+
+	// Mythic difficulty (2) scales Aether Sentinel from 1800 -> 3960 HP.
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: 2})
+	w.Step()
+	snap := w.Snapshot()
+	if snap.Difficulty != 2 || snap.Boss.MaxHP != 3960 {
+		t.Fatalf("Mythic boss MaxHP = %d (diff=%d), want 3960 (diff=2)", snap.Boss.MaxHP, snap.Difficulty)
+	}
+
+	// Trigger Pyro (Solar Burn, slot 2) then Electro (Arcane Bolt, slot 1) -> Overload reaction!
+	w.ApplyInput(peer, protocol.Input{CastSlot: 2})
+	w.Step()
+	w.ApplyInput(peer, protocol.Input{})
+	for range 45 {
+		w.Step()
+	}
+	if w.Snapshot().Boss.Element != protocol.ElementPyro {
+		t.Fatalf("expected Pyro aura on boss after Solar Burn, got %d", w.Snapshot().Boss.Element)
+	}
+	// Cast Electro (Arcane Bolt, slot 1) to detonate Overload!
+	w.ApplyInput(peer, protocol.Input{CastSlot: 1})
+	w.Step()
+	w.ApplyInput(peer, protocol.Input{})
+	sawReaction := false
+	for range 45 {
+		w.Step()
+		for _, ev := range w.Snapshot().Events {
+			if ev.Kind == protocol.EventReaction && ev.Label == "Overload" {
+				sawReaction = true
+			}
+		}
+	}
+	if !sawReaction {
+		t.Fatal("expected Pyro + Electro to trigger Overload elemental reaction")
+	}
+
+	// Return to Overworld (ZoneHub): verify 10 wild monsters spawn on terrain.
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdReturnHub})
+	w.Step()
+	hubSnap := w.Snapshot()
+	if hubSnap.Zone != protocol.ZoneHub || len(hubSnap.Adds) != len(world.MonsterCamps) {
+		t.Fatalf("expected %d overworld wild monsters, got %d (zone=%d)", len(world.MonsterCamps), len(hubSnap.Adds), hubSnap.Zone)
+	}
+
+	// Invest Lv.1 talent point & buy a potion & teleport to default Sanctuary waypoint.
+	w.DrainProfileUpdates()
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdInvestTalent, Arg: 0})
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdBuyItem, Arg: 0})
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
+	updates := w.DrainProfileUpdates()
+	prof, ok := updates[peer]
+	if !ok || prof.TalentRanks[0] != 1 || prof.Gold != 75 {
+		t.Fatalf("unexpected profile after talent+shop: ok=%v gold=%d ranks=%v", ok, prof.Gold, prof.TalentRanks)
+	}
+}

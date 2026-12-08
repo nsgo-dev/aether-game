@@ -197,16 +197,84 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	}
 	app.Press("id:quest-close")
 
-	// Toggle radar minimap expansion via M key.
+	// Toggle interactive Full World Map via M key and verify Waypoint teleport button mounts.
 	if app.Find("id:minimap-canvas") == nil {
 		t.Fatal("expected real-time radar minimap canvas to mount")
 	}
 	app.KeyDown("m")
 	app.Advance(step)
 	app.KeyUp("m")
-	if !state.mapExpanded.Get() {
-		t.Fatal("expected M key to expand radar minimap")
+	if !state.worldMapOpen.Get() || app.Find("id:worldmap-modal") == nil || app.Find("id:worldmap-wp-0") == nil {
+		t.Fatal("expected M key to open interactive Full World Map with waypoint buttons")
 	}
+	app.Press("id:worldmap-close")
+
+	// Open Talent Tree via N key, invest Lv.1 point into Talent 0, and verify server sync.
+	app.KeyDown("n")
+	app.Advance(step)
+	app.KeyUp("n")
+	if !state.talentOpen.Get() || app.Find("id:talent-modal") == nil {
+		t.Fatal("expected N key to open class Talent Tree modal")
+	}
+	app.Press("id:talent-invest-0")
+	learnedTalent := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if prof, ok := state.session.Profile(); ok && prof.TalentRanks[0] == 1 {
+			learnedTalent = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !learnedTalent {
+		t.Fatal("expected talent investment to sync TalentRanks[0]==1 from server")
+	}
+	app.Press("id:talent-close")
+
+	// Open Merchant Shop via dock button, buy a Health Potion, and verify Gold deducts.
+	app.Press("id:dock-shop")
+	if app.Find("id:shop-modal") == nil {
+		t.Fatal("expected dock-shop to open Merchant Shop modal")
+	}
+	app.Press("id:shop-buy-0")
+	bought := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if prof, ok := state.session.Profile(); ok && prof.Gold == 75 {
+			bought = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !bought {
+		prof, _ := state.session.Profile()
+		t.Fatalf("expected buying 25G potion to leave 75G, got %dG", prof.Gold)
+	}
+	app.Press("id:shop-close")
+
+	// Open Combat DPS/HPS Meter via P key.
+	app.KeyDown("p")
+	app.Advance(step)
+	app.KeyUp("p")
+	if app.Find("id:meter-modal") == nil {
+		t.Fatal("expected P key to open Combat DPS/HPS Meter modal")
+	}
+	app.Press("id:meter-close")
+
+	// Trigger Yarn Spinner NPC Dialogue (Forgemaster) and choose "打开碎片锻造台" -> opens Forge tab!
+	state.startNPCDialogue("Forgemaster")
+	app.Advance(step)
+	if app.Find("id:dialogue-modal") == nil {
+		t.Fatal("expected Yarn Spinner dialogue modal to mount")
+	}
+	app.Press("id:dialogue-continue")
+	app.Press("id:dialogue-choice-1")
+	if !state.bagOpen.Get() || state.bagTab.Get() != 1 {
+		t.Fatalf("expected Yarn <<open_forge>> command to open Forge tab: bagOpen=%v tab=%d", state.bagOpen.Get(), state.bagTab.Get())
+	}
+	app.Press("id:bag-close")
 
 	// Cycle wings with J -> Wing 1 (Frostspire) -> Wing 2 (Astral Citadel).
 	app.KeyDown("j")

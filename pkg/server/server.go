@@ -199,6 +199,14 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		}
 		return room
 
+	case protocol.MsgRoomList:
+		list := s.roomSummaries()
+		raw := protocol.EncodeRoomList(list)
+		if err := sendControl(s.Host.Transport, packet.From, raw); err == nil {
+			s.bytesOut.Add(uint64(len(raw)))
+		}
+		return nil
+
 	default:
 		return nil
 	}
@@ -316,6 +324,23 @@ func (s *Server) pruneClosedTags() {
 	}
 }
 
+func (s *Server) roomSummaries() []protocol.RoomSummary {
+	infos := s.Rooms.List()
+	out := make([]protocol.RoomSummary, 0, len(infos))
+	for _, info := range infos {
+		if info.Private || info.State == gameserver.RoomEnded {
+			continue
+		}
+		out = append(out, protocol.RoomSummary{
+			RoomID:   info.ID,
+			Tag:      info.Label["tag"],
+			Members:  uint8(info.Members),
+			Capacity: uint8(info.Capacity),
+		})
+	}
+	return out
+}
+
 func (s *Server) profileFor(peer netplay.PeerID) peerProfile {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -341,6 +366,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	}
 
 	seated := make(map[netplay.PeerID]struct{})
+	hubAOI := sim.NewHubAOI(32.0, 2) // 160m world partitioned in 32m cells for large hubs
 
 	return &gameserver.Match{
 		Name: fmt.Sprintf("dungeon-%d", roomID),
@@ -408,7 +434,23 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			if len(members) == 0 {
 				return
 			}
-			payload := protocol.EncodeSnapshot(world.Snapshot())
+			fullSnap := world.Snapshot()
+			// In large Sanctuary Hub / Overworld populations (>12 players), apply
+			// netplay.GridInterest spatial AOI filtering per observer.
+			if fullSnap.Zone == protocol.ZoneHub && len(fullSnap.Players) > 12 {
+				hubAOI.PreparePlayers(fullSnap.Players)
+				for _, m := range members {
+					peerSnap := fullSnap
+					peerSnap.Players = hubAOI.FilterPlayers(m, fullSnap.Players)
+					payload := protocol.EncodeSnapshot(peerSnap)
+					if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, payload); err == nil {
+						s.roomSent.Add(1)
+						s.bytesOut.Add(uint64(len(payload)))
+					}
+				}
+				return
+			}
+			payload := protocol.EncodeSnapshot(fullSnap)
 			for _, m := range members {
 				if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, payload); err == nil {
 					s.roomSent.Add(1)

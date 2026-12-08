@@ -68,6 +68,8 @@ var (
 	}
 	zhItemNames = map[string]string{
 		"aether-shard":       "以太碎片",
+		"health-potion":      "生命药剂",
+		"mana-potion":        "法力药剂",
 		"skyward-blade":      "天空之刃",
 		"celestial-staff":    "天穹法杖",
 		"aether-relic-blade": "以太圣遗刃",
@@ -85,6 +87,8 @@ var (
 	}
 	zhItemDisplayNames = map[string]string{
 		"Aether Shard":       "以太碎片",
+		"Health Potion":      "生命药剂",
+		"Mana Potion":        "法力药剂",
 		"Skyward Blade":      "天空之刃",
 		"Celestial Staff":    "天穹法杖",
 		"Aether Relic":       "以太圣遗刃",
@@ -102,6 +106,8 @@ var (
 	}
 	zhItemDescs = map[string]string{
 		"aether-shard":       "副本守护者凝结的以太结晶，可在锻造台定向打造史诗与 5★ 装备。",
+		"health-potion":      "立即恢复 45% 最大生命值（快捷键 Q）。",
+		"mana-potion":        "立即恢复 50% 最大法力值（快捷键 6）。",
 		"skyward-blade":      "轻盈的疾风长剑，适合初探以太尖塔的冒险者。",
 		"celestial-staff":    "共鸣星光的史诗法杖，兼顾生命、法力与法术强度。",
 		"aether-relic-blade": "蕴含星辉之力的 5★ 圣遗武器，大幅提升输出与移速。",
@@ -310,6 +316,38 @@ func zhNotice(raw string) string {
 		return "已返回圣殿主城"
 	case "Need 10+ Aether Shards to forge":
 		return "以太碎片不足（至少需要 10 个碎片锻造）"
+	case "Need more Gold or Aether Shards to enhance":
+		return "金币或以太碎片不足，无法强化"
+	case "No available talent points":
+		return "没有可用的天赋点（升级可获得）"
+	case "Talents reset":
+		return "已重置本职业全部天赋点"
+	case "Not enough Gold":
+		return "金币不足"
+	case "Waypoint not yet unlocked":
+		return "该传送锚点尚未解锁"
+	case "Used Health Potion":
+		return "饮用了生命药剂"
+	case "Used Mana Potion":
+		return "饮用了法力药剂"
+	}
+	if rest, ok := strings.CutPrefix(raw, "Purchased "); ok {
+		return "已购买 " + zhName(rest)
+	}
+	if rest, ok := strings.CutPrefix(raw, "Learned "); ok {
+		return "已研习天赋：" + rest
+	}
+	if rest, ok := strings.CutPrefix(raw, "Enhanced slot "); ok {
+		return "装备槽位已强化至 " + rest
+	}
+	if rest, ok := strings.CutPrefix(raw, "Teleported to "); ok {
+		return "已传送至 " + rest
+	}
+	if rest, ok := strings.CutPrefix(raw, "Unlocked "); ok {
+		return "已解锁传送锚点：" + rest
+	}
+	if rest, ok := strings.CutPrefix(raw, "Difficulty: "); ok {
+		return "副本难度已切换为：" + zhDifficulty(rest)
 	}
 	if rest, ok := strings.CutPrefix(raw, "Forged "); ok {
 		return "已锻造 " + zhName(rest)
@@ -359,5 +397,45 @@ func zhChatText(text string, system bool) string {
 			return fmt.Sprintf("%s 掷出了 %s 点 %s", who, rest[:sp], rest[sp+1:])
 		}
 	}
+	if strings.HasSuffix(text, " is ready for combat!") {
+		return strings.TrimSuffix(text, " is ready for combat!") + " 已做好战斗准备！"
+	}
 	return text
+}
+
+func zhDifficulty(name string) string {
+	switch name {
+	case "Heroic":
+		return "英雄"
+	case "Mythic":
+		return "史诗"
+	default:
+		return "普通"
+	}
+}
+
+func zhDifficultyByID(d uint8) string {
+	switch d {
+	case 1:
+		return "英雄"
+	case 2:
+		return "史诗"
+	default:
+		return "普通"
+	}
+}
+
+func zhElementBadge(elem uint8) string {
+	switch elem {
+	case 1:
+		return " [火]"
+	case 2:
+		return " [冰]"
+	case 3:
+		return " [雷]"
+	case 4:
+		return " [风]"
+	default:
+		return ""
+	}
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/quest"
 )
@@ -120,11 +121,135 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			ToZ:        p.z,
 			Label:      notice,
 		})
+
+	case protocol.CmdEnhanceSlot:
+		if p.profile == nil {
+			return
+		}
+		lvl, err := p.profile.EnhanceSlot(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "Need more Gold or Aether Shards to enhance")
+			return
+		}
+		w.applyProfileStats(p, false)
+		w.persistProfile(p)
+		notice := fmt.Sprintf("Enhanced slot +%d", lvl)
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        p.x,
+			ToZ:        p.z,
+			Label:      notice,
+		})
+
+	case protocol.CmdInvestTalent:
+		if p.profile == nil {
+			return
+		}
+		if cmd.Arg == 255 {
+			p.profile.ResetTalents()
+			w.applyProfileStats(p, false)
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, "Talents reset")
+			return
+		}
+		name, err := p.profile.InvestTalent(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "No available talent points")
+			return
+		}
+		w.applyProfileStats(p, false)
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Learned "+name)
+
+	case protocol.CmdBuyItem:
+		if p.profile == nil {
+			return
+		}
+		name, err := p.profile.BuyShopIndex(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "Not enough Gold")
+			return
+		}
+		w.persistProfile(p)
+		notice := "Purchased " + name
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        p.x,
+			ToZ:        p.z,
+			Label:      notice,
+		})
+
+	case protocol.CmdOpenChest:
+		if p.profile == nil || w.zone != protocol.ZoneHub {
+			return
+		}
+		idx := int(cmd.Arg)
+		if idx < 0 || idx >= len(world.Chests) {
+			return
+		}
+		chest := world.Chests[idx]
+		if math.Hypot(float64(p.x-chest.X), float64(p.z-chest.Z)) > 5.0 {
+			return
+		}
+		opened, err := p.profile.OpenChest(idx)
+		if err != nil {
+			return
+		}
+		w.applyProfileStats(p, false)
+		w.persistProfile(p)
+		notice := fmt.Sprintf("Chest: +%dG +%d Shards", opened.Gold, opened.Shards)
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        chest.X,
+			ToZ:        chest.Z,
+			Value:      int32(opened.Gold),
+			Label:      notice,
+		})
+
+	case protocol.CmdTeleportWaypoint:
+		if p.profile == nil {
+			return
+		}
+		idx := int(cmd.Arg)
+		if idx < 0 || idx >= len(world.Waypoints) {
+			return
+		}
+		wp := world.Waypoints[idx]
+		if !p.profile.UnlockedWaypoints[wp.ID] {
+			w.markProfileDirty(p.peerID, "Waypoint not yet unlocked")
+			return
+		}
+		if w.zone != protocol.ZoneHub {
+			w.returnToHub()
+		}
+		p.x = wp.X
+		p.z = wp.Z
+		p.y = world.GroundHeight(w.terrain, p.x, p.z)
+		p.vy = 0
+		p.gliding = false
+		w.markProfileDirty(p.peerID, "Teleported to "+wp.Name)
+
+	case protocol.CmdSetDifficulty:
+		if cmd.Arg > 2 {
+			cmd.Arg = 2
+		}
+		w.difficulty = cmd.Arg
+		if w.zone == protocol.ZoneDungeon {
+			_ = w.resetEncounter()
+		}
+		diffLabel := [3]string{"Normal", "Heroic", "Mythic"}[w.difficulty]
+		w.markProfileDirty(p.peerID, "Difficulty: "+diffLabel)
 	}
 }
 
 // HandleChat validates and formats an incoming room chat message, executing
-// server-side slash commands such as "/roll" or "/roll <max>".
+// server-side slash commands such as "/roll", "/ready", and "/help".
 func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (protocol.ChatMessage, bool) {
 	p, ok := w.players[peer]
 	if !ok || p.isBot {
@@ -139,6 +264,20 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	}
 
 	lower := strings.ToLower(text)
+	if lower == "/ready" {
+		return protocol.ChatMessage{
+			Sender: "System",
+			Text:   fmt.Sprintf("%s is ready for combat!", p.name),
+			System: true,
+		}, true
+	}
+	if lower == "/help" {
+		return protocol.ChatMessage{
+			Sender: "System",
+			Text:   "Commands: /roll [max], /ready, /help",
+			System: true,
+		}, true
+	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
 		maxVal := 100
 		if fields := strings.Fields(text); len(fields) >= 2 {
@@ -299,7 +438,7 @@ func (w *World) awardVictoryRewards() {
 		if p.isBot || p.profile == nil {
 			continue
 		}
-		res, err := p.profile.OnBossDefeated(enc.BossID, enc.LootTable)
+		res, err := p.profile.OnBossDefeatedWithDifficulty(enc.BossID, enc.LootTable, w.difficulty)
 		if err != nil {
 			continue
 		}
@@ -403,18 +542,28 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		})
 	}
 
+	var enhance [3]uint8
+	for i := range 3 {
+		enhance[i] = uint8(prof.Enhance[i])
+	}
 	return protocol.ProfileUpdate{
-		Level:      uint16(prof.Level),
-		XP:         uint32(prof.XP),
-		NextXP:     uint32(prof.NextLevelXP()),
-		Clears:     uint32(prof.Clears),
-		BonusHP:    int32(math.Round(bonuses.MaxHealth)),
-		BonusPower: int32(math.Round(bonuses.PowerBonus)),
-		BonusSpeed: float32(bonuses.MoveSpeed),
-		Equipped:   equipped,
-		Bag:        bag,
-		Quests:     quests,
-		LastNotice: notice,
+		Level:           uint16(prof.Level),
+		XP:              uint32(prof.XP),
+		NextXP:          uint32(prof.NextLevelXP()),
+		Clears:          uint32(prof.Clears),
+		Gold:            uint32(prof.Gold),
+		BonusHP:         int32(math.Round(bonuses.MaxHealth)),
+		BonusPower:      int32(math.Round(bonuses.PowerBonus)),
+		BonusSpeed:      float32(bonuses.MoveSpeed),
+		Equipped:        equipped,
+		Enhance:         enhance,
+		TalentPoints:    uint8(prof.AvailableTalentPoints()),
+		TalentRanks:     prof.TalentRanksForActiveClass(),
+		OpenedChestMask: prof.OpenedChestMask(),
+		WaypointMask:    prof.WaypointMask(),
+		Bag:             bag,
+		Quests:          quests,
+		LastNotice:      notice,
 	}
 }
 

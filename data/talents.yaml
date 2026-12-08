@@ -1,0 +1,137 @@
+version: 1
+talents:
+  # Vanguard (class 0): Protection & Vengeance branches
+  - id: van-bulwark
+    class: vanguard
+    branch: 0
+    name: 铁壁专精
+    description: 每级提升 +35 最大生命值。
+    maxRank: 3
+    healthBonus: 35
+  - id: van-shield-mastery
+    class: vanguard
+    branch: 0
+    name: 圣佑强化
+    description: 每级提升 +8% 减伤与护盾效能。
+    maxRank: 3
+    damagePct: 0.04
+    healthBonus: 20
+  - id: van-unbreakable
+    class: vanguard
+    branch: 0
+    name: 不屈壁垒
+    description: 每级缩短 6% 技能冷却。
+    maxRank: 3
+    cooldownPct: 0.06
+  - id: van-vengeance
+    class: vanguard
+    branch: 1
+    name: 复仇战意
+    description: 每级提升 +9% 技能伤害与仇恨。
+    maxRank: 3
+    damagePct: 0.09
+  - id: van-precision
+    class: vanguard
+    branch: 1
+    name: 破甲重击
+    description: 每级提升 +5% 暴击率。
+    maxRank: 3
+    critChance: 0.05
+  - id: van-thunder
+    class: vanguard
+    branch: 1
+    name: 雷霆震击
+    description: 每级提升 +12% 元素反应伤害。
+    maxRank: 3
+    reactionPct: 0.12
+
+  # Cleric (class 1): Radiance & Judgment branches
+  - id: clr-radiance
+    class: cleric
+    branch: 0
+    name: 圣光增幅
+    description: 每级提升 +10% 治疗效果。
+    maxRank: 3
+    healPct: 0.10
+  - id: clr-wellspring
+    class: cleric
+    branch: 0
+    name: 法力涌泉
+    description: 每级提升 +25 最大法力与 +20 生命。
+    maxRank: 3
+    manaBonus: 25
+    healthBonus: 20
+  - id: clr-swift-prayer
+    class: cleric
+    branch: 0
+    name: 迅捷祈祷
+    description: 每级缩短 7% 技能冷却。
+    maxRank: 3
+    cooldownPct: 0.07
+  - id: clr-judgment
+    class: cleric
+    branch: 1
+    name: 炽光审判
+    description: 每级提升 +10% 伤害能力。
+    maxRank: 3
+    damagePct: 0.10
+  - id: clr-sacred-crit
+    class: cleric
+    branch: 1
+    name: 晨曦会心
+    description: 每级提升 +6% 暴击率（伤害与治疗）。
+    maxRank: 3
+    critChance: 0.06
+  - id: clr-resonance
+    class: cleric
+    branch: 1
+    name: 圣辉共鸣
+    description: 每级提升 +14% 元素反应伤害。
+    maxRank: 3
+    reactionPct: 0.14
+
+  # Arcanist (class 2): Astral Burst & Elemental Mastery branches
+  - id: arc-astral-power
+    class: arcanist
+    branch: 0
+    name: 星能增幅
+    description: 每级提升 +9% 法术伤害。
+    maxRank: 3
+    damagePct: 0.09
+  - id: arc-arcane-crit
+    class: arcanist
+    branch: 0
+    name: 奥术会心
+    description: 每级提升 +6% 暴击率。
+    maxRank: 3
+    critChance: 0.06
+  - id: arc-haste
+    class: arcanist
+    branch: 0
+    name: 极速咏唱
+    description: 每级缩短 7% 技能冷却。
+    maxRank: 3
+    cooldownPct: 0.07
+  - id: arc-mastery
+    class: arcanist
+    branch: 1
+    name: 元素精通
+    description: 每级提升 +15% 元素反应倍率。
+    maxRank: 3
+    reactionPct: 0.15
+  - id: arc-reservoir
+    class: arcanist
+    branch: 1
+    name: 星海魔力
+    description: 每级提升 +30 最大法力与 +20 生命。
+    maxRank: 3
+    manaBonus: 30
+    healthBonus: 20
+  - id: arc-overload
+    class: arcanist
+    branch: 1
+    name: 星辰超载
+    description: 每级提升 +8% 伤害与 +4% 暴击率。
+    maxRank: 3
+    damagePct: 0.08
+    critChance: 0.04

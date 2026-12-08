@@ -6,6 +6,16 @@ items:
     description: Crystallized resonance dropped by dungeon guardians.
     maxStack: 999
     tags: [currency, material]
+  - id: health-potion
+    name: Health Potion
+    description: Restores 45% of maximum health immediately.
+    maxStack: 20
+    tags: [consumable, potion]
+  - id: mana-potion
+    name: Mana Potion
+    description: Restores 50% of maximum mana immediately.
+    maxStack: 20
+    tags: [consumable, potion]
 
   # Weapons
   - id: skyward-blade

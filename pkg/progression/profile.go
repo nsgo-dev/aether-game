@@ -1,6 +1,8 @@
 // Package progression manages persistent character growth: level & XP,
-// inventory bag & equipment slots (pkg/inventory), pity-protected boss drops
-// (pkg/loot), quest tracking & rewards (pkg/quest), and derived combat bonuses.
+// Gold (Mora), inventory bag & equipment slots (pkg/inventory), equipment
+// enhancement (+0..+10), class talent trees, merchant purchases, overworld
+// chests & teleport waypoints, pity-protected boss drops (pkg/loot),
+// quest tracking & rewards (pkg/quest), and derived combat bonuses.
 package progression
 
 import (
@@ -8,6 +10,7 @@ import (
 	"hash/fnv"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/quest"
@@ -17,53 +20,105 @@ import (
 const (
 	// BagSize is the number of item slots in a character's inventory bag.
 	BagSize = 16
+	// MaxEnhanceLevel is the cap for equipment slot enhancement (+10).
+	MaxEnhanceLevel = 10
 	// SnapshotVersion is the persisted profile schema version.
-	SnapshotVersion = 1
+	SnapshotVersion = 2
 )
 
 // EquipmentSlotNames lists the 3 typed equipment slots in display order.
 var EquipmentSlotNames = [3]string{"weapon", "armor", "trinket"}
 
-// StatBonuses aggregates all passive stat bonuses granted by level and equipped gear.
+// StatBonuses aggregates all passive stat bonuses granted by level, gear,
+// slot enhancement (+0..+10), and invested class talents.
 type StatBonuses struct {
-	MaxHealth  float64
-	MaxMana    float64
-	PowerBonus float64 // raw power points; each 100 power adds +100% damage/healing scaling
-	MoveSpeed  float64
+	MaxHealth    float64
+	MaxMana      float64
+	PowerBonus   float64 // raw power points; each 100 power adds +100% scaling
+	MoveSpeed    float64
+	DamagePct    float64 // additive talent damage multiplier
+	HealPct      float64 // additive talent heal multiplier
+	CritChance   float64 // additive crit probability (base 0.15 + CritChance)
+	CooldownPct  float64 // additive cooldown reduction fraction (capped at 0.35)
+	ReactionPct  float64 // additive elemental reaction bonus multiplier
 }
 
-// RewardSummary reports items, XP, and completed quests earned from one action.
+// DamageMultiplier returns the total combat damage multiplier from Power and Talents.
+func (b StatBonuses) DamageMultiplier() float64 {
+	return (1.0 + b.PowerBonus/100.0) * (1.0 + b.DamagePct)
+}
+
+// HealMultiplier returns the total healing multiplier from Power and Talents.
+func (b StatBonuses) HealMultiplier() float64 {
+	return (1.0 + b.PowerBonus/100.0) * (1.0 + b.HealPct)
+}
+
+// TotalCritChance returns the effective crit probability clamped to [0.15, 0.75].
+func (b StatBonuses) TotalCritChance() float64 {
+	c := 0.15 + b.CritChance
+	if c > 0.75 {
+		c = 0.75
+	}
+	return c
+}
+
+// CooldownScale returns the cooldown duration multiplier (1 - CooldownPct).
+func (b StatBonuses) CooldownScale() float64 {
+	cdr := b.CooldownPct
+	if cdr > 0.35 {
+		cdr = 0.35
+	}
+	return 1.0 - cdr
+}
+
+// ReactionMultiplier returns the elemental reaction scaling multiplier.
+func (b StatBonuses) ReactionMultiplier() float64 {
+	return 1.0 + b.ReactionPct
+}
+
+// RewardSummary reports items, Gold, XP, and completed quests earned from one action.
 type RewardSummary struct {
 	Drops           []loot.Drop
 	CompletedQuests []string
+	GoldGained      int
 	XPGained        int
 	LeveledUp       bool
 }
 
 // ProfileSnapshot is the JSON-serializable save payload for one character.
 type ProfileSnapshot struct {
-	Version    int                      `json:"version"`
-	Name       string                   `json:"name"`
-	Class      uint8                    `json:"class"`
-	Level      int                      `json:"level"`
-	XP         int                      `json:"xp"`
-	Clears     int                      `json:"clears"`
-	Bag        inventory.ContainerState `json:"bag"`
-	Equipment  inventory.EquipmentState `json:"equipment"`
-	Quests     quest.Snapshot           `json:"quests"`
-	LootPity   loot.State               `json:"lootPity"`
-	LootStream random.State             `json:"lootStream"`
+	Version           int                      `json:"version"`
+	Name              string                   `json:"name"`
+	Class             uint8                    `json:"class"`
+	Level             int                      `json:"level"`
+	XP                int                      `json:"xp"`
+	Clears            int                      `json:"clears"`
+	Gold              int                      `json:"gold"`
+	Enhance           [3]int                   `json:"enhance"`
+	Talents           map[string]int           `json:"talents,omitempty"`
+	OpenedChests      map[string]bool          `json:"openedChests,omitempty"`
+	UnlockedWaypoints map[string]bool          `json:"unlockedWaypoints,omitempty"`
+	Bag               inventory.ContainerState `json:"bag"`
+	Equipment         inventory.EquipmentState `json:"equipment"`
+	Quests            quest.Snapshot           `json:"quests"`
+	LootPity          loot.State               `json:"lootPity"`
+	LootStream        random.State             `json:"lootStream"`
 }
 
 // Profile holds one character's mutable progression state.
 type Profile struct {
 	bundle *data.Bundle
 
-	Name   string
-	Class  uint8
-	Level  int
-	XP     int
-	Clears int
+	Name              string
+	Class             uint8
+	Level             int
+	XP                int
+	Clears            int
+	Gold              int
+	Enhance           [3]int
+	Talents           map[string]int
+	OpenedChests      map[string]bool
+	UnlockedWaypoints map[string]bool
 
 	Bag    *inventory.Container
 	Equip  *inventory.Equipment
@@ -107,17 +162,32 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	lootStream := streams.Stream("loot")
 	roller := loot.NewRoller(bundle.Loot, lootStream)
 
-	p := &Profile{
-		bundle: bundle,
-		Name:   name,
-		Class:  classIdx,
-		Level:  1,
-		Bag:    bag,
-		Equip:  equip,
-		Quests: qlog,
-		Loot:   roller,
-		stream: lootStream,
+	wps := make(map[string]bool)
+	for _, wp := range world.Waypoints {
+		if wp.DefaultUnlocked {
+			wps[wp.ID] = true
+		}
 	}
+
+	p := &Profile{
+		bundle:            bundle,
+		Name:              name,
+		Class:             classIdx,
+		Level:             1,
+		Gold:              100,
+		Talents:           make(map[string]int),
+		OpenedChests:      make(map[string]bool),
+		UnlockedWaypoints: wps,
+		Bag:               bag,
+		Equip:             equip,
+		Quests:            qlog,
+		Loot:              roller,
+		stream:            lootStream,
+	}
+
+	// Starter adventurer supply kit: 2 Health Potions and 2 Mana Potions.
+	_, _ = p.Bag.Add("health-potion", 2)
+	_, _ = p.Bag.Add("mana-potion", 2)
 
 	qlog.OnUpdate = func(u quest.Update) {
 		if u.Kind == quest.QuestCompleted {
@@ -130,7 +200,6 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 					_, _ = p.Bag.Add(rew.ID, rew.Quantity())
 				}
 			}
-			// Auto-start newly unlocked follow-up quests.
 			p.Quests.StartReady()
 		}
 	}
@@ -159,14 +228,187 @@ func (p *Profile) AddXP(amount int) bool {
 	return leveled
 }
 
-// StatBonuses sums level scaling and equipped gear stats for combat sheets.
+// AvailableTalentPoints returns unspent talent points for the character's active class.
+func (p *Profile) AvailableTalentPoints() int {
+	cls := p.bundle.ClassByIndex(p.Class)
+	spent := 0
+	for _, td := range p.bundle.TalentsForClass(cls.ID) {
+		spent += p.Talents[td.ID]
+	}
+	avail := p.Level - spent
+	if avail < 0 {
+		return 0
+	}
+	return avail
+}
+
+// TalentRanksForActiveClass returns the 6 invested talent ranks for p.Class.
+func (p *Profile) TalentRanksForActiveClass() [6]uint8 {
+	var out [6]uint8
+	cls := p.bundle.ClassByIndex(p.Class)
+	list := p.bundle.TalentsForClass(cls.ID)
+	for i := range min(6, len(list)) {
+		out[i] = uint8(p.Talents[list[i].ID])
+	}
+	return out
+}
+
+// InvestTalent spends 1 talent point on the active class's indexed talent (0..5).
+func (p *Profile) InvestTalent(idx int) (string, error) {
+	cls := p.bundle.ClassByIndex(p.Class)
+	list := p.bundle.TalentsForClass(cls.ID)
+	if idx < 0 || idx >= len(list) {
+		return "", fmt.Errorf("progression: invalid talent index %d", idx)
+	}
+	if p.AvailableTalentPoints() <= 0 {
+		return "", fmt.Errorf("progression: no available talent points")
+	}
+	td := list[idx]
+	cur := p.Talents[td.ID]
+	if cur >= td.MaxRank {
+		return "", fmt.Errorf("progression: talent %q already at max rank", td.ID)
+	}
+	p.Talents[td.ID] = cur + 1
+	return td.Name, nil
+}
+
+// ResetTalents refunds all talent points spent on the active class.
+func (p *Profile) ResetTalents() {
+	cls := p.bundle.ClassByIndex(p.Class)
+	for _, td := range p.bundle.TalentsForClass(cls.ID) {
+		delete(p.Talents, td.ID)
+	}
+}
+
+// EnhanceCost returns the Gold and Aether Shard cost for the next enhancement on slotIdx.
+func (p *Profile) EnhanceCost(slotIdx int) (goldCost, shardCost int) {
+	if slotIdx < 0 || slotIdx >= 3 {
+		return 0, 0
+	}
+	lvl := p.Enhance[slotIdx]
+	return 40 + lvl*30, 2 + lvl
+}
+
+// EnhanceSlot upgrades equipment slot slotIdx (+1 up to +10), consuming Gold and Aether Shards.
+func (p *Profile) EnhanceSlot(slotIdx int) (int, error) {
+	if slotIdx < 0 || slotIdx >= 3 {
+		return 0, fmt.Errorf("progression: invalid equip slot %d", slotIdx)
+	}
+	if p.Enhance[slotIdx] >= MaxEnhanceLevel {
+		return p.Enhance[slotIdx], fmt.Errorf("progression: slot already at max +%d", MaxEnhanceLevel)
+	}
+	goldCost, shardCost := p.EnhanceCost(slotIdx)
+	if p.Gold < goldCost {
+		return p.Enhance[slotIdx], fmt.Errorf("progression: need %d gold", goldCost)
+	}
+	if p.Bag.Count("aether-shard") < shardCost {
+		return p.Enhance[slotIdx], fmt.Errorf("progression: need %d shards", shardCost)
+	}
+	if err := p.Bag.Remove("aether-shard", shardCost); err != nil {
+		return p.Enhance[slotIdx], err
+	}
+	p.Gold -= goldCost
+	p.Enhance[slotIdx]++
+	return p.Enhance[slotIdx], nil
+}
+
+// BuyShopIndex purchases the merchant item at idx using Gold.
+func (p *Profile) BuyShopIndex(idx int) (string, error) {
+	if idx < 0 || idx >= len(p.bundle.Shop.Items) {
+		return "", fmt.Errorf("progression: invalid shop index %d", idx)
+	}
+	entry := p.bundle.Shop.Items[idx]
+	if p.Gold < entry.Price {
+		return "", fmt.Errorf("progression: not enough gold (need %d)", entry.Price)
+	}
+	if _, err := p.Bag.Add(entry.Item, 1); err != nil {
+		return "", err
+	}
+	p.Gold -= entry.Price
+	if def, ok := p.bundle.Items.Item(entry.Item); ok && def.Name != "" {
+		return def.Name, nil
+	}
+	return entry.Item, nil
+}
+
+// UseConsumable removes 1 stack of itemID from Bag and reports whether it succeeded.
+func (p *Profile) UseConsumable(itemID string) bool {
+	if p.Bag.Count(itemID) <= 0 {
+		return false
+	}
+	return p.Bag.Remove(itemID, 1) == nil
+}
+
+// OpenChest claims an overworld treasure chest once per character.
+func (p *Profile) OpenChest(idx int) (world.ChestDef, error) {
+	if idx < 0 || idx >= len(world.Chests) {
+		return world.ChestDef{}, fmt.Errorf("progression: invalid chest index %d", idx)
+	}
+	c := world.Chests[idx]
+	if p.OpenedChests[c.ID] {
+		return c, fmt.Errorf("progression: chest already opened")
+	}
+	p.OpenedChests[c.ID] = true
+	p.Gold += c.Gold
+	if c.Shards > 0 {
+		_, _ = p.Bag.Add("aether-shard", c.Shards)
+		p.Quests.Handle(quest.Collected{Item: "aether-shard", Amount: c.Shards}.Event())
+	}
+	if c.ItemID != "" {
+		_, _ = p.Bag.Add(c.ItemID, 1)
+	}
+	p.AddXP(45)
+	return c, nil
+}
+
+// UnlockWaypoint unlocks an overworld teleport anchor if not yet unlocked.
+func (p *Profile) UnlockWaypoint(idx int) bool {
+	if idx < 0 || idx >= len(world.Waypoints) {
+		return false
+	}
+	wp := world.Waypoints[idx]
+	if p.UnlockedWaypoints[wp.ID] {
+		return false
+	}
+	p.UnlockedWaypoints[wp.ID] = true
+	p.Gold += 25
+	p.AddXP(30)
+	return true
+}
+
+// OpenedChestMask packs opened chest flags into a wire bitmask.
+func (p *Profile) OpenedChestMask() uint16 {
+	var mask uint16
+	for i, c := range world.Chests {
+		if i < 16 && p.OpenedChests[c.ID] {
+			mask |= 1 << uint(i)
+		}
+	}
+	return mask
+}
+
+// WaypointMask packs unlocked waypoint flags into a wire bitmask.
+func (p *Profile) WaypointMask() uint16 {
+	var mask uint16
+	for i, wp := range world.Waypoints {
+		if i < 16 && p.UnlockedWaypoints[wp.ID] {
+			mask |= 1 << uint(i)
+		}
+	}
+	return mask
+}
+
+// StatBonuses sums level scaling, equipped gear, slot enhancements, and active class talents.
 func (p *Profile) StatBonuses() StatBonuses {
 	b := StatBonuses{
 		MaxHealth:  float64(p.Level-1) * 18,
 		MaxMana:    float64(p.Level-1) * 6,
 		PowerBonus: float64(p.Level-1) * 5,
 	}
-	for _, slot := range EquipmentSlotNames {
+	for i, slot := range EquipmentSlotNames {
+		enh := p.Enhance[i]
+		b.MaxHealth += float64(enh) * 12
+		b.PowerBonus += float64(enh) * 6
 		itemID, ok := p.Equip.Equipped(slot)
 		if !ok {
 			continue
@@ -175,17 +417,27 @@ func (p *Profile) StatBonuses() StatBonuses {
 		if !ok {
 			continue
 		}
-		b.MaxHealth += def.Stats["health"]
-		b.MaxMana += def.Stats["mana"]
-		b.PowerBonus += def.Stats["power"]
+		scale := 1.0 + float64(enh)*0.08
+		b.MaxHealth += def.Stats["health"] * scale
+		b.MaxMana += def.Stats["mana"] * scale
+		b.PowerBonus += def.Stats["power"] * scale
 		b.MoveSpeed += def.Stats["move_speed"]
 	}
+	cls := p.bundle.ClassByIndex(p.Class)
+	for _, td := range p.bundle.TalentsForClass(cls.ID) {
+		rk := float64(p.Talents[td.ID])
+		if rk <= 0 {
+			continue
+		}
+		b.MaxHealth += td.HealthBonus * rk
+		b.MaxMana += td.ManaBonus * rk
+		b.DamagePct += td.DamagePct * rk
+		b.HealPct += td.HealPct * rk
+		b.CritChance += td.CritChance * rk
+		b.CooldownPct += td.CooldownPct * rk
+		b.ReactionPct += td.ReactionPct * rk
+	}
 	return b
-}
-
-// DamageMultiplier returns the combat damage/healing multiplier from PowerBonus.
-func (b StatBonuses) DamageMultiplier() float64 {
-	return 1.0 + b.PowerBonus/100.0
 }
 
 // OnEnterDungeon advances reach objectives when a player enters the spire.
@@ -201,9 +453,32 @@ func (p *Profile) OnEnterDungeon() RewardSummary {
 	}
 }
 
-// OnBossDefeated rolls boss loot (with pity), deposits items into Bag,
-// advances defeat/collect quests, awards XP, and returns a RewardSummary.
+// OnOverworldKill grants Gold, XP, and Aether Shards for defeating an open-world monster.
+func (p *Profile) OnOverworldKill(gold, xp, shards int) RewardSummary {
+	p.pendingCompleted = nil
+	p.pendingXP = 0
+	p.Gold += gold
+	if shards > 0 {
+		_, _ = p.Bag.Add("aether-shard", shards)
+		p.Quests.Handle(quest.Collected{Item: "aether-shard", Amount: shards}.Event())
+	}
+	totalXP := xp + p.pendingXP
+	leveled := p.AddXP(totalXP)
+	return RewardSummary{
+		CompletedQuests: append([]string(nil), p.pendingCompleted...),
+		GoldGained:      gold,
+		XPGained:        totalXP,
+		LeveledUp:       leveled,
+	}
+}
+
+// OnBossDefeated rolls Normal-difficulty boss loot, awards XP & Gold, and advances quests.
 func (p *Profile) OnBossDefeated(bossID, lootTable string) (RewardSummary, error) {
+	return p.OnBossDefeatedWithDifficulty(bossID, lootTable, 0)
+}
+
+// OnBossDefeatedWithDifficulty rolls boss loot with difficulty scaling (0=Normal, 1=Heroic, 2=Mythic).
+func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficulty uint8) (RewardSummary, error) {
 	p.pendingCompleted = nil
 	p.pendingXP = 0
 	p.Clears++
@@ -212,17 +487,24 @@ func (p *Profile) OnBossDefeated(bossID, lootTable string) (RewardSummary, error
 	if err != nil {
 		return RewardSummary{}, fmt.Errorf("progression: roll loot %q: %w", lootTable, err)
 	}
+	bonusShards := int(difficulty) * 3
+	if bonusShards > 0 {
+		drops = append(drops, loot.Drop{Item: "aether-shard", Count: bonusShards})
+	}
 	for _, d := range drops {
 		_, _ = p.Bag.Add(d.Item, d.Count)
 		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
 	}
 	p.Quests.Handle(quest.Defeated{Enemy: bossID, Amount: 1}.Event())
 
-	xp := 90 + p.pendingXP
+	gold := 90 + int(difficulty)*75
+	p.Gold += gold
+	xp := 90 + int(difficulty)*45 + p.pendingXP
 	leveled := p.AddXP(xp)
 	return RewardSummary{
 		Drops:           drops,
 		CompletedQuests: append([]string(nil), p.pendingCompleted...),
+		GoldGained:      gold,
 		XPGained:        xp,
 		LeveledUp:       leveled,
 	}, nil
@@ -330,7 +612,6 @@ func (p *Profile) CraftFirstAvailable() (string, error) {
 	if len(craftable) == 0 {
 		return "", fmt.Errorf("progression: not enough Aether Shards to craft")
 	}
-	// Walk from highest-tier (last) to lowest-tier, preferring an unequipped output.
 	chosen := craftable[len(craftable)-1].Recipe.ID
 	for i := len(craftable) - 1; i >= 0; i-- {
 		r := craftable[i].Recipe
@@ -350,24 +631,41 @@ func (p *Profile) CraftFirstAvailable() (string, error) {
 
 // Snapshot serializes all character progression into a JSON-ready value.
 func (p *Profile) Snapshot() ProfileSnapshot {
+	talents := make(map[string]int, len(p.Talents))
+	for k, v := range p.Talents {
+		talents[k] = v
+	}
+	chests := make(map[string]bool, len(p.OpenedChests))
+	for k, v := range p.OpenedChests {
+		chests[k] = v
+	}
+	wps := make(map[string]bool, len(p.UnlockedWaypoints))
+	for k, v := range p.UnlockedWaypoints {
+		wps[k] = v
+	}
 	return ProfileSnapshot{
-		Version:    SnapshotVersion,
-		Name:       p.Name,
-		Class:      p.Class,
-		Level:      p.Level,
-		XP:         p.XP,
-		Clears:     p.Clears,
-		Bag:        p.Bag.Snapshot(),
-		Equipment:  p.Equip.Snapshot(),
-		Quests:     p.Quests.Snapshot(),
-		LootPity:   p.Loot.State(),
-		LootStream: p.stream.State(),
+		Version:           SnapshotVersion,
+		Name:              p.Name,
+		Class:             p.Class,
+		Level:             p.Level,
+		XP:                p.XP,
+		Clears:            p.Clears,
+		Gold:              p.Gold,
+		Enhance:           p.Enhance,
+		Talents:           talents,
+		OpenedChests:      chests,
+		UnlockedWaypoints: wps,
+		Bag:               p.Bag.Snapshot(),
+		Equipment:         p.Equip.Snapshot(),
+		Quests:            p.Quests.Snapshot(),
+		LootPity:          p.Loot.State(),
+		LootStream:        p.stream.State(),
 	}
 }
 
-// Restore loads a previously persisted ProfileSnapshot into p.
+// Restore loads a previously persisted ProfileSnapshot (v1 or v2) into p.
 func (p *Profile) Restore(snap ProfileSnapshot) error {
-	if snap.Version != SnapshotVersion {
+	if snap.Version != 1 && snap.Version != SnapshotVersion {
 		return fmt.Errorf("progression: unsupported snapshot version %d", snap.Version)
 	}
 	if snap.Level < 1 {
@@ -391,6 +689,25 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.Level = snap.Level
 	p.XP = snap.XP
 	p.Clears = snap.Clears
+	p.Gold = snap.Gold
+	p.Enhance = snap.Enhance
+	p.Talents = make(map[string]int, len(snap.Talents))
+	for k, v := range snap.Talents {
+		p.Talents[k] = v
+	}
+	p.OpenedChests = make(map[string]bool, len(snap.OpenedChests))
+	for k, v := range snap.OpenedChests {
+		p.OpenedChests[k] = v
+	}
+	p.UnlockedWaypoints = make(map[string]bool, len(snap.UnlockedWaypoints))
+	for _, wp := range world.Waypoints {
+		if wp.DefaultUnlocked {
+			p.UnlockedWaypoints[wp.ID] = true
+		}
+	}
+	for k, v := range snap.UnlockedWaypoints {
+		p.UnlockedWaypoints[k] = v
+	}
 	p.Quests.StartReady()
 	return nil
 }

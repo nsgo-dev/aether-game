@@ -8,10 +8,12 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
@@ -71,8 +73,13 @@ type toonRenderer struct {
 	boxOutline    *render3d.GPUMesh
 	discMesh      *render3d.GPUMesh
 	hillRingMesh  *render3d.GPUMesh
+	overworldMesh *render3d.GPUMesh
+	terrain       *world3d.Heightmap
 	sphereMesh    *render3d.GPUMesh
 	sphereOutline *render3d.GPUMesh
+
+	lastViewProj math3d.Mat4
+	hasViewProj  bool
 
 	matFloor       *render3d.GPUToonMaterial
 	matFloorInner  *render3d.GPUToonMaterial
@@ -203,6 +210,17 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	hillRingMesh, err := render3d.UploadMesh(cx, dev, rollingHillRingMesh(sim.DefaultArenaRadius-0.3, sim.DefaultArenaRadius+16.0, 40), render3d.MeshUpload{Label: "aether.hills", Retained: true})
 	if err != nil {
 		return fmt.Errorf("upload hills: %w", err)
+	}
+	terrain := world.OverworldTerrain()
+	tm := terrain.BuildMesh(0, 0, 0, 0)
+	overworldMesh, err := render3d.UploadMesh(cx, dev, render3d.Mesh{
+		Positions: tm.Positions,
+		Normals:   tm.Normals,
+		UVs:       tm.UVs,
+		Indices:   tm.Indices,
+	}, render3d.MeshUpload{Label: "aether.overworld", Retained: true})
+	if err != nil {
+		return fmt.Errorf("upload overworld terrain: %w", err)
 	}
 
 	// Shared stylized anime cel ramp and face SDF textures.
@@ -350,6 +368,8 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	r.sphereOutline = sphereOutline
 	r.discMesh = discMesh
 	r.hillRingMesh = hillRingMesh
+	r.overworldMesh = overworldMesh
+	r.terrain = terrain
 
 	if r.matFloor, err = makeStaticMat("floor", [3]float32{0.56, 0.81, 0.54}, [3]float32{0.36, 0.56, 0.46}, 0); err != nil {
 		return err
@@ -449,7 +469,22 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 	return st, nil
 }
 
-func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, vfx []activeVFX, now time.Time) error {
+func (r *toonRenderer) elementMaterial(elem uint8) *render3d.GPUToonMaterial {
+	switch elem {
+	case protocol.ElementPyro:
+		return r.matBossCast
+	case protocol.ElementCryo:
+		return r.matCrystal
+	case protocol.ElementElectro:
+		return r.matCurse
+	case protocol.ElementAnemo:
+		return r.matHealFX
+	default:
+		return r.matShield
+	}
+}
+
+func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask uint16, vfx []activeVFX, now time.Time) error {
 	if !r.ready() {
 		return nil
 	}
@@ -486,6 +521,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	orbit.SetAngles(camYaw, camPitch)
 	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(w)/float32(h), cameraNear, cameraFar)
 	orbit.Apply(cam)
+	r.lastViewProj = cam.ViewProj()
+	r.hasViewProj = true
 	r.camera.WriteCamera(cam)
 	r.skyPipe.WriteCamera(cam)
 
@@ -510,59 +547,93 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 
 	arenaR := sim.DefaultArenaRadius
-	r.draws = append(r.draws,
-		render3d.ToonDraw{
-			Mesh:      r.hillRingMesh,
-			Material:  floorMat,
-			Transform: math3d.Mat4Identity(),
-		},
-		render3d.ToonDraw{
-			Mesh:      r.discMesh,
-			Material:  floorMat,
-			Transform: math3d.Scale(math3d.Vec3{X: arenaR, Y: 1, Z: arenaR}),
-		},
-		render3d.ToonDraw{
-			Mesh:      r.discMesh,
-			Material:  innerMat,
-			Transform: math3d.Translate(math3d.Vec3{Y: 0.015}).Mul(math3d.Scale(math3d.Vec3{X: arenaR * 0.62, Y: 1, Z: arenaR * 0.62})),
-		},
-	)
+	if snap.Zone == protocol.ZoneHub {
+		r.draws = append(r.draws,
+			render3d.ToonDraw{
+				Mesh:      r.overworldMesh,
+				Material:  floorMat,
+				Transform: math3d.Mat4Identity(),
+			},
+			render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  innerMat,
+				Transform: math3d.Translate(math3d.Vec3{Y: 0.025}).Mul(math3d.Scale(math3d.Vec3{X: 13.5, Y: 1, Z: 13.5})),
+			},
+			render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  r.matShield,
+				Transform: math3d.Translate(math3d.Vec3{X: -16, Y: -0.35, Z: 40}).Mul(math3d.Scale(math3d.Vec3{X: 11.5, Y: 1, Z: 11.5})),
+			},
+		)
+	} else {
+		r.draws = append(r.draws,
+			render3d.ToonDraw{
+				Mesh:      r.hillRingMesh,
+				Material:  floorMat,
+				Transform: math3d.Mat4Identity(),
+			},
+			render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  floorMat,
+				Transform: math3d.Scale(math3d.Vec3{X: arenaR, Y: 1, Z: arenaR}),
+			},
+			render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  innerMat,
+				Transform: math3d.Translate(math3d.Vec3{Y: 0.015}).Mul(math3d.Scale(math3d.Vec3{X: arenaR * 0.62, Y: 1, Z: arenaR * 0.62})),
+			},
+		)
+	}
 	const pillarCount = 8
 	for i := range pillarCount {
 		ang := float64(i) * (2 * math.Pi / pillarCount)
-		px := float32(math.Cos(ang)) * (arenaR - 0.6)
-		pz := float32(math.Sin(ang)) * (arenaR - 0.6)
+		px := float32(math.Cos(ang)) * (arenaR - 3.6)
+		pz := float32(math.Sin(ang)) * (arenaR - 3.6)
+		py := float32(0)
+		if snap.Zone == protocol.ZoneHub {
+			py = world.GroundHeight(r.terrain, px, pz)
+		}
 		r.draws = append(r.draws, render3d.ToonDraw{
 			Mesh:        r.boxMesh,
 			OutlineMesh: r.boxOutline,
 			Material:    r.matPillar,
-			Transform:   math3d.Translate(math3d.Vec3{X: px, Y: 1.9, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 3.8, Z: 1.0})),
+			Transform:   math3d.Translate(math3d.Vec3{X: px, Y: py + 1.9, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 3.8, Z: 1.0})),
 		})
 	}
-	// Six stylized anime trees framing the sanctuary rim.
-	const treeCount = 6
+	treeCount := 6
+	if snap.Zone == protocol.ZoneHub {
+		treeCount = 16
+	}
 	for i := range treeCount {
-		ang := float64(i)*(2*math.Pi/treeCount) + 0.42
-		tx := float32(math.Cos(ang)) * (arenaR + 3.8)
-		tz := float32(math.Sin(ang)) * (arenaR + 3.8)
+		ang := float64(i)*(2*math.Pi/float64(treeCount)) + 0.42
+		dist := arenaR + 3.8
+		if snap.Zone == protocol.ZoneHub && i >= 6 {
+			dist = 30.0 + float32((i%4)*11)
+		}
+		tx := float32(math.Cos(ang)) * dist
+		tz := float32(math.Sin(ang)) * dist
+		ty := float32(0)
+		if snap.Zone == protocol.ZoneHub {
+			ty = world.GroundHeight(r.terrain, tx, tz)
+		}
 		r.draws = append(r.draws,
 			render3d.ToonDraw{
 				Mesh:        r.boxMesh,
 				OutlineMesh: r.boxOutline,
 				Material:    r.matTreeTrunk,
-				Transform:   math3d.Translate(math3d.Vec3{X: tx, Y: 1.8, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: 0.75, Y: 3.6, Z: 0.75})),
+				Transform:   math3d.Translate(math3d.Vec3{X: tx, Y: ty + 1.8, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: 0.75, Y: 3.6, Z: 0.75})),
 			},
 			render3d.ToonDraw{
 				Mesh:        r.sphereMesh,
 				OutlineMesh: r.sphereOutline,
 				Material:    canopyMat,
-				Transform:   math3d.Translate(math3d.Vec3{X: tx, Y: 4.5, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: 2.3, Y: 1.9, Z: 2.3})),
+				Transform:   math3d.Translate(math3d.Vec3{X: tx, Y: ty + 4.5, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: 2.3, Y: 1.9, Z: 2.3})),
 			},
 			render3d.ToonDraw{
 				Mesh:        r.sphereMesh,
 				OutlineMesh: r.sphereOutline,
 				Material:    canopyMat,
-				Transform:   math3d.Translate(math3d.Vec3{X: tx + 1.1, Y: 3.9, Z: tz - 0.7}).Mul(math3d.Scale(math3d.Vec3{X: 1.5, Y: 1.3, Z: 1.5})),
+				Transform:   math3d.Translate(math3d.Vec3{X: tx + 1.1, Y: ty + 3.9, Z: tz - 0.7}).Mul(math3d.Scale(math3d.Vec3{X: 1.5, Y: 1.3, Z: 1.5})),
 			},
 		)
 	}
@@ -659,30 +730,63 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			},
 		)
 
-		// Render the two Sanctuary Hub NPCs as living anime characters with spring-bone physics.
-		hubNPCs := [2]struct {
-			id  netplay.PeerID
-			cls uint8
-			x   float32
-			z   float32
-			yaw float32
-		}{
-			{id: netplay.PeerID(900001), cls: 0, x: sim.HubForgeNPCX, z: sim.HubForgeNPCZ, yaw: 0.9},
-			{id: netplay.PeerID(900002), cls: 1, x: sim.HubQuestNPCX, z: sim.HubQuestNPCZ, yaw: -0.9},
+		// Render the 3 Overworld Teleport Waypoints (azure when unlocked, slate when locked).
+		for i, wp := range world.Waypoints {
+			wy := world.GroundHeight(r.terrain, wp.X, wp.Z)
+			unlocked := waypointMask&(1<<uint(i)) != 0
+			orbMat := r.matPillar
+			if unlocked {
+				orbMat = r.matShield
+			}
+			r.draws = append(r.draws,
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    r.matPillar,
+					Transform:   math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + 1.3, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.55, Y: 2.6, Z: 0.55})),
+				},
+				render3d.ToonDraw{
+					Mesh:        r.sphereMesh,
+					OutlineMesh: r.sphereOutline,
+					Material:    orbMat,
+					Transform:   math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + 3.0 + 0.16*float32(math.Sin(float64(elapsedSec*3.0+float32(i)))), Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.65, Z: 0.42})),
+				},
+			)
 		}
-		for _, npc := range hubNPCs {
-			animSt, err := r.getPeerAnim(dev, npc.id)
+
+		// Render the 6 Overworld Treasure Chests (radiant gold when unopened, dim wood when looted).
+		for i, ch := range world.Chests {
+			cy := world.GroundHeight(r.terrain, ch.X, ch.Z)
+			opened := chestMask&(1<<uint(i)) != 0
+			chestMat := r.matGoldFX
+			if opened {
+				chestMat = r.matTreeTrunk
+			}
+			r.draws = append(r.draws,
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    chestMat,
+					Transform:   math3d.Translate(math3d.Vec3{X: ch.X, Y: cy + 0.42, Z: ch.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 0.72, Z: 0.75})),
+				},
+			)
+		}
+
+		// Render all 4 living Sanctuary Town NPCs with spring-bone physics.
+		for i, npc := range world.TownNPCs {
+			animSt, err := r.getPeerAnim(dev, netplay.PeerID(900001+i))
 			if err != nil {
 				continue
 			}
-			worldMat := math3d.Translate(math3d.Vec3{X: npc.x, Z: npc.z}).Mul(math3d.RotateY(npc.yaw))
+			ny := world.GroundHeight(r.terrain, npc.X, npc.Z)
+			worldMat := math3d.Translate(math3d.Vec3{X: npc.X, Y: ny, Z: npc.Z}).Mul(math3d.RotateY(npc.Yaw))
 			joints, headFwd, headRight := animSt.animator.Evaluate(toonchar.AnimState{
 				Time: elapsedSec,
 			}, worldMat, dt)
 			if err := animSt.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 				continue
 			}
-			ca := r.classAssets[npc.cls]
+			ca := r.classAssets[npc.ClassIdx%3]
 			r.charDraws = append(r.charDraws,
 				toonchar.Draw{Mesh: ca.bodyMesh, Material: ca.bodyMat, SkinPalette: animSt.palette},
 				toonchar.Draw{Mesh: ca.hairMesh, Material: ca.hairMat, SkinPalette: animSt.palette},
@@ -766,21 +870,78 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 	for _, add := range snap.Adds {
-		hover := 1.4 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
-		cMat := math3d.Translate(math3d.Vec3{X: add.X, Y: hover, Z: add.Z}).Mul(math3d.RotateY(elapsedSec * 1.5)).Mul(math3d.RotateZ(0.35))
-		r.draws = append(r.draws,
-			render3d.ToonDraw{
-				Mesh:        r.boxMesh,
-				OutlineMesh: r.boxOutline,
-				Material:    r.matCrystal,
-				Transform:   cMat.Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 1.9, Z: 0.95})),
-			},
-		)
+		elemMat := r.elementMaterial(add.Element)
+		switch add.Kind {
+		case 1:
+			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2 + float32(add.EntityID))))) * 0.45
+			r.draws = append(r.draws, render3d.ToonDraw{
+				Mesh:        r.sphereMesh,
+				OutlineMesh: r.sphereOutline,
+				Material:    elemMat,
+				Transform:   math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.55 + bounce, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.78, Y: 0.62, Z: 0.78})),
+			})
+		case 2:
+			r.draws = append(r.draws,
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    r.matBossP1,
+					Transform:   math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 1.15, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1.6, Z: 0.8})),
+				},
+				render3d.ToonDraw{
+					Mesh:        r.sphereMesh,
+					OutlineMesh: r.sphereOutline,
+					Material:    elemMat,
+					Transform:   math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 2.25, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.45, Y: 0.45, Z: 0.45})),
+				},
+			)
+		case 3:
+			hover := add.Y + 1.25 + 0.18*float32(math.Sin(float64(elapsedSec*3.6+float32(add.EntityID))))
+			r.draws = append(r.draws,
+				render3d.ToonDraw{
+					Mesh:        r.sphereMesh,
+					OutlineMesh: r.sphereOutline,
+					Material:    r.matBossP2,
+					Transform:   math3d.Translate(math3d.Vec3{X: add.X, Y: hover, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: 0.95, Z: 0.72})),
+				},
+				render3d.ToonDraw{
+					Mesh:      r.discMesh,
+					Material:  elemMat,
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.06, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.25, Y: 1, Z: 1.25})),
+				},
+			)
+		case 4:
+			r.draws = append(r.draws,
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    r.matBossP2,
+					Transform:   math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 1.55, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.6, Y: 2.3, Z: 1.2})),
+				},
+				render3d.ToonDraw{
+					Mesh:        r.sphereMesh,
+					OutlineMesh: r.sphereOutline,
+					Material:    r.matGoldFX,
+					Transform:   math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 3.05, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.65, Y: 0.65, Z: 0.65})),
+				},
+			)
+		default:
+			hover := add.Y + 1.4 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
+			cMat := math3d.Translate(math3d.Vec3{X: add.X, Y: hover, Z: add.Z}).Mul(math3d.RotateY(elapsedSec * 1.5)).Mul(math3d.RotateZ(0.35))
+			r.draws = append(r.draws,
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    r.matCrystal,
+					Transform:   cMat.Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 1.9, Z: 0.95})),
+				},
+			)
+		}
 		if localTargetID == add.EntityID {
 			r.draws = append(r.draws, render3d.ToonDraw{
 				Mesh:      r.discMesh,
 				Material:  r.matGoldFX,
-				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: 0.045, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.65, Y: 1, Z: 1.65})),
+				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.05, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.55, Y: 1, Z: 1.55})),
 			})
 		}
 	}
@@ -831,19 +992,37 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			},
 		)
 
+		if p.Flags&protocol.PlayerFlagGliding != 0 {
+			wingBase := worldMat.Mul(math3d.Translate(math3d.Vec3{Y: 1.55, Z: -0.35}))
+			r.draws = append(r.draws,
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    r.matGoldFX,
+					Transform:   wingBase.Mul(math3d.Translate(math3d.Vec3{X: -0.95, Y: 0.12})).Mul(math3d.RotateZ(0.22)).Mul(math3d.RotateY(-0.22)).Mul(math3d.Scale(math3d.Vec3{X: 1.65, Y: 0.08, Z: 0.65})),
+				},
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    r.matGoldFX,
+					Transform:   wingBase.Mul(math3d.Translate(math3d.Vec3{X: 0.95, Y: 0.12})).Mul(math3d.RotateZ(-0.22)).Mul(math3d.RotateY(0.22)).Mul(math3d.Scale(math3d.Vec3{X: 1.65, Y: 0.08, Z: 0.65})),
+				},
+			)
+		}
+
 		// Ground target/shield/curse indicators rendered via static ToonRenderer.
 		if allyTarget != 0 && p.PeerID == allyTarget {
 			r.draws = append(r.draws, render3d.ToonDraw{
 				Mesh:      r.discMesh,
 				Material:  r.matHealFX,
-				Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: 0.035, Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1, Z: 1.15})),
+				Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y + 0.035, Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1, Z: 1.15})),
 			})
 		}
 		if p.Flags&protocol.PlayerFlagShielded != 0 {
 			r.draws = append(r.draws, render3d.ToonDraw{
 				Mesh:      r.discMesh,
 				Material:  r.matShield,
-				Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: 0.03, Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1, Z: 1.0})),
+				Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y + 0.03, Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1, Z: 1.0})),
 			})
 		}
 		if p.Flags&protocol.PlayerFlagCursed != 0 {
@@ -851,7 +1030,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Mesh:        r.sphereMesh,
 				OutlineMesh: r.sphereOutline,
 				Material:    r.matCurse,
-				Transform:   math3d.Translate(math3d.Vec3{X: p.X, Y: 2.35 + 0.10*float32(math.Sin(float64(animT*8))), Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
+				Transform:   math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y + 2.35 + 0.10*float32(math.Sin(float64(animT*8))), Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
 			})
 		}
 	}
@@ -909,6 +1088,17 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Mesh:      r.discMesh,
 				Material:  r.matShield,
 				Transform: math3d.Translate(math3d.Vec3{X: fx.ev.FromX, Y: 0.08, Z: fx.ev.FromZ}).Mul(math3d.Scale(math3d.Vec3{X: rad, Y: 1, Z: rad})),
+			})
+		case protocol.EventReaction, protocol.EventCritHit:
+			burst := 0.8 + 2.2*u
+			mat := r.matGoldFX
+			if fx.ev.Kind == protocol.EventReaction {
+				mat = r.matArcaneFX
+			}
+			r.draws = append(r.draws, render3d.ToonDraw{
+				Mesh:      r.sphereMesh,
+				Material:  mat,
+				Transform: math3d.Translate(math3d.Vec3{X: fx.ev.ToX, Y: 1.8, Z: fx.ev.ToZ}).Mul(math3d.Scale(math3d.Vec3{X: burst, Y: burst * 0.65, Z: burst})),
 			})
 		case protocol.EventLootDrop:
 			height := 4.0 * (1.0 - 0.35*u)

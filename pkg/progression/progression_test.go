@@ -139,3 +139,61 @@ func TestShardCraftingRecipes(t *testing.T) {
 		t.Fatalf("aether-relic-blade count = %d, want 1", got)
 	}
 }
+
+func TestTalentsEnhancementShopChestsAndWaypoints(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	p, err := progression.NewProfile(bundle, "Diluc", 2)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+
+	// Level 1 starts with 1 talent point, 100 Gold, 2 Health Potions, and default Sanctuary Waypoint.
+	if p.AvailableTalentPoints() != 1 || p.Gold != 100 || p.Bag.Count("health-potion") != 2 {
+		t.Fatalf("unexpected starter state: pts=%d gold=%d hpPot=%d", p.AvailableTalentPoints(), p.Gold, p.Bag.Count("health-potion"))
+	}
+	beforeDmg := p.StatBonuses().DamageMultiplier()
+	if _, err := p.InvestTalent(0); err != nil {
+		t.Fatalf("InvestTalent(0): %v", err)
+	}
+	if p.StatBonuses().DamageMultiplier() <= beforeDmg {
+		t.Fatal("expected talent investment to increase DamageMultiplier")
+	}
+
+	// Open overworld chest 0 -> grants gold & shards, cannot be opened twice.
+	c, err := p.OpenChest(0)
+	if err != nil || c.Gold <= 0 {
+		t.Fatalf("OpenChest(0): c=%+v err=%v", c, err)
+	}
+	if _, err := p.OpenChest(0); err == nil {
+		t.Fatal("expected duplicate chest open to fail")
+	}
+	if p.OpenedChestMask()&1 == 0 {
+		t.Fatal("expected chest 0 bit set in OpenedChestMask")
+	}
+
+	// Enhance weapon slot +1 using Gold & Shards.
+	beforePow := p.StatBonuses().PowerBonus
+	lvl, err := p.EnhanceSlot(0)
+	if err != nil || lvl != 1 {
+		t.Fatalf("EnhanceSlot(0): lvl=%d err=%v", lvl, err)
+	}
+	if p.StatBonuses().PowerBonus <= beforePow {
+		t.Fatal("expected slot enhancement to boost PowerBonus")
+	}
+
+	// Buy a Health Potion from shop and consume it.
+	if _, err := p.BuyShopIndex(0); err != nil {
+		t.Fatalf("BuyShopIndex(0): %v", err)
+	}
+	if !p.UseConsumable("health-potion") {
+		t.Fatal("expected UseConsumable(health-potion) to succeed")
+	}
+
+	// Unlock waypoint 1.
+	if !p.UnlockWaypoint(1) || p.WaypointMask()&(1<<1) == 0 {
+		t.Fatal("expected waypoint 1 unlock to set bit 1")
+	}
+}

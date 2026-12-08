@@ -101,10 +101,14 @@ func (a *clientApp) bagModal() core.Node {
 							ContentFunc: func() string {
 								prof := a.profileSig.Get()
 								id := prof.Equipped[slotIdx]
-								if id == "" {
-									return zhEquipSlotNames[slotIdx] + " · 未装备"
+								enh := ""
+								if prof.Enhance[slotIdx] > 0 {
+									enh = fmt.Sprintf(" +%d", prof.Enhance[slotIdx])
 								}
-								return zhItemByID(a.bundle, id)
+								if id == "" {
+									return zhEquipSlotNames[slotIdx] + enh + " · 未装备"
+								}
+								return zhItemByID(a.bundle, id) + enh
 							},
 							Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold},
 						},
@@ -123,6 +127,25 @@ func (a *clientApp) bagModal() core.Node {
 								return rar
 							},
 							Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10, FontWeight: core.FontWeightMedium},
+						},
+					},
+				},
+				base.Button{
+					TestID: fmt.Sprintf("equip-enhance-%d", slotIdx),
+					OnPress: func(core.PressEvent) {
+						if a.session != nil {
+							_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnhanceSlot, Arg: uint8(slotIdx)})
+						}
+					},
+					Style: core.Style{
+						Background:   core.RGBA(0xb45309, 0.88),
+						CornerRadius: 6,
+						Padding:      core.Symmetric(5, 8),
+					},
+					Children: []core.Node{
+						core.Text{
+							Content: "强化",
+							Style:   core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
 						},
 					},
 				},
@@ -357,7 +380,8 @@ func (a *clientApp) bagModal() core.Node {
 											core.Text{
 												TestID: "bag-shard-count",
 												ContentFunc: func() string {
-													return fmt.Sprintf("以太碎片：%d", shardCountInProfile(a.profileSig.Get()))
+													prof := a.profileSig.Get()
+													return fmt.Sprintf("金币：%d  ·  碎片：%d", prof.Gold, shardCountInProfile(prof))
 												},
 												Style: core.Style{Color: core.RGB(0x6ee7b7), FontSize: 11, FontWeight: core.FontWeightBold},
 											},

@@ -20,6 +20,7 @@ const (
 	MsgCommand  byte = 5
 	MsgProfile  byte = 6
 	MsgChat     byte = 7
+	MsgRoomList byte = 8
 )
 
 // Wire limits protecting encoders and decoders against malformed inputs.
@@ -35,8 +36,9 @@ const (
 	MaxBagItems      = 24
 	MaxQuests        = 8
 	MaxPlayers       = 32
-	MaxAdds          = 8
+	MaxAdds          = 16
 	MaxEvents        = 16
+	MaxRoomsList     = 32
 	AbilitySlots     = 4
 )
 
@@ -48,11 +50,26 @@ const (
 
 // Reliable low-frequency client commands carried in MsgCommand.
 const (
-	CmdAutoEquip    uint8 = 1
-	CmdEquipBagSlot uint8 = 2
-	CmdEnterDungeon uint8 = 3
-	CmdReturnHub    uint8 = 4
-	CmdCraft        uint8 = 5 // Arg = recipe index, or 255 for first craftable
+	CmdAutoEquip        uint8 = 1
+	CmdEquipBagSlot     uint8 = 2
+	CmdEnterDungeon     uint8 = 3
+	CmdReturnHub        uint8 = 4
+	CmdCraft            uint8 = 5  // Arg = recipe index, or 255 for first craftable
+	CmdEnhanceSlot      uint8 = 6  // Arg = equip slot 0..2
+	CmdInvestTalent     uint8 = 7  // Arg = talent index 0..5, or 255 to reset
+	CmdBuyItem          uint8 = 8  // Arg = shop item index
+	CmdOpenChest        uint8 = 9  // Arg = overworld chest index
+	CmdTeleportWaypoint uint8 = 10 // Arg = overworld waypoint index
+	CmdSetDifficulty    uint8 = 11 // Arg = 0 Normal, 1 Heroic, 2 Mythic
+)
+
+// Elemental aura identifiers shared by abilities, bosses, monsters, and reactions.
+const (
+	ElementNone    uint8 = 0
+	ElementPyro    uint8 = 1
+	ElementCryo    uint8 = 2
+	ElementElectro uint8 = 3
+	ElementAnemo   uint8 = 4
 )
 
 // Player status bit flags packed into PlayerSnapshot.Flags.
@@ -62,6 +79,9 @@ const (
 	PlayerFlagDown     uint8 = 1 << 2
 	PlayerFlagCursed   uint8 = 1 << 3
 	PlayerFlagBot      uint8 = 1 << 4
+	PlayerFlagAirborne uint8 = 1 << 5
+	PlayerFlagGliding  uint8 = 1 << 6
+	PlayerFlagDashing  uint8 = 1 << 7
 )
 
 // Boss status bit flags packed into BossSnapshot.Flags.
@@ -95,12 +115,18 @@ const (
 	EventPhaseChange  uint8 = 6
 	EventStackResolve uint8 = 7
 	EventLootDrop     uint8 = 8
+	EventReaction     uint8 = 9
+	EventCritHit      uint8 = 10
 )
 
 // Input command bit flags packed into Input.Flags.
 const (
 	InputFlagTabTarget uint8 = 1 << 0
 	InputFlagRestart   uint8 = 1 << 1
+	InputFlagJump      uint8 = 1 << 2
+	InputFlagDash      uint8 = 1 << 3
+	InputFlagUseHP     uint8 = 1 << 4
+	InputFlagUseMP     uint8 = 1 << 5
 )
 
 // Sentinel errors returned on malformed wire packets.
@@ -147,6 +173,7 @@ type BossSnapshot struct {
 	TargetPeer        uint32
 	Phase             uint8
 	Flags             uint8
+	Element           uint8
 	CastName          string
 	CastProgress      float32
 	TelegraphKind     uint8
@@ -165,6 +192,8 @@ type PlayerSnapshot struct {
 	Yaw           float32
 	HP, MaxHP     int32
 	Mana, MaxMana int32
+	Stamina       float32
+	MaxStamina    float32
 	TargetID      uint32
 	AllyTarget    uint32
 	CastingSlot   uint8
@@ -190,9 +219,11 @@ type CombatEvent struct {
 	Label      string
 }
 
-// AddSnapshot describes one active encounter add/crystal targetable via Tab.
+// AddSnapshot describes one active encounter add/crystal or overworld monster targetable via Tab.
 type AddSnapshot struct {
 	EntityID uint32
+	Kind     uint8 // 0=Crystal/Orb, 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite
+	Element  uint8
 	Name     string
 	X, Y, Z  float32
 	HP       int32
@@ -205,6 +236,7 @@ type Snapshot struct {
 	Tick           uint64
 	Zone           uint8
 	EncounterIndex uint8
+	Difficulty     uint8
 	EncounterState uint8
 	EncounterSec   float32
 	Boss           BossSnapshot
@@ -235,17 +267,23 @@ type QuestView struct {
 
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
-	Level      uint16
-	XP         uint32
-	NextXP     uint32
-	Clears     uint32
-	BonusHP    int32
-	BonusPower int32
-	BonusSpeed float32
-	Equipped   [3]string // weapon, armor, trinket item IDs
-	Bag        []BagItemView
-	Quests     []QuestView
-	LastNotice string
+	Level           uint16
+	XP              uint32
+	NextXP          uint32
+	Clears          uint32
+	Gold            uint32
+	BonusHP         int32
+	BonusPower      int32
+	BonusSpeed      float32
+	Equipped        [3]string // weapon, armor, trinket item IDs
+	Enhance         [3]uint8  // +0..+10 enhancement level per equip slot
+	TalentPoints    uint8
+	TalentRanks     [6]uint8
+	OpenedChestMask uint16
+	WaypointMask    uint16
+	Bag             []BagItemView
+	Quests          []QuestView
+	LastNotice      string
 }
 
 // EncodeJoin serializes a Join request.
@@ -372,6 +410,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = binary.LittleEndian.AppendUint64(buf, m.Tick)
 	buf = append(buf, m.Zone)
 	buf = append(buf, m.EncounterIndex)
+	buf = append(buf, m.Difficulty)
 	buf = append(buf, m.EncounterState)
 	buf = appendF32(buf, m.EncounterSec)
 
@@ -386,6 +425,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = binary.LittleEndian.AppendUint32(buf, b.TargetPeer)
 	buf = append(buf, b.Phase)
 	buf = append(buf, b.Flags)
+	buf = append(buf, b.Element)
 	buf = appendString(buf, clampStr(b.CastName, MaxCastNameLen))
 	buf = appendF32(buf, b.CastProgress)
 	buf = append(buf, b.TelegraphKind)
@@ -401,6 +441,8 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = append(buf, uint8(len(adds)))
 	for _, a := range adds {
 		buf = binary.LittleEndian.AppendUint32(buf, a.EntityID)
+		buf = append(buf, a.Kind)
+		buf = append(buf, a.Element)
 		buf = appendString(buf, clampStr(a.Name, MaxNameLen))
 		buf = appendF32(buf, a.X)
 		buf = appendF32(buf, a.Y)
@@ -422,6 +464,8 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.MaxHP))
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Mana))
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.MaxMana))
+		buf = appendF32(buf, p.Stamina)
+		buf = appendF32(buf, p.MaxStamina)
 		buf = binary.LittleEndian.AppendUint32(buf, p.TargetID)
 		buf = binary.LittleEndian.AppendUint32(buf, p.AllyTarget)
 		buf = append(buf, p.CastingSlot)
@@ -474,6 +518,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if out.EncounterIndex, err = r.readU8(); err != nil {
 		return Snapshot{}, err
 	}
+	if out.Difficulty, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
 	if out.EncounterState, err = r.readU8(); err != nil {
 		return Snapshot{}, err
 	}
@@ -516,6 +563,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if b.Flags, err = r.readU8(); err != nil {
 		return Snapshot{}, err
 	}
+	if b.Element, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
 	if b.CastName, err = r.readString(MaxCastNameLen); err != nil {
 		return Snapshot{}, err
 	}
@@ -550,6 +600,12 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		for i := range int(addCount) {
 			a := &out.Adds[i]
 			if a.EntityID, err = r.readU32(); err != nil {
+				return Snapshot{}, err
+			}
+			if a.Kind, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if a.Element, err = r.readU8(); err != nil {
 				return Snapshot{}, err
 			}
 			if a.Name, err = r.readString(MaxNameLen); err != nil {
@@ -629,6 +685,12 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 			return Snapshot{}, err
 		} else {
 			p.MaxMana = int32(v)
+		}
+		if p.Stamina, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.MaxStamina, err = r.readF32(); err != nil {
+			return Snapshot{}, err
 		}
 		if p.TargetID, err = r.readU32(); err != nil {
 			return Snapshot{}, err
@@ -748,12 +810,20 @@ func EncodeProfile(p ProfileUpdate) []byte {
 	buf = binary.LittleEndian.AppendUint32(buf, p.XP)
 	buf = binary.LittleEndian.AppendUint32(buf, p.NextXP)
 	buf = binary.LittleEndian.AppendUint32(buf, p.Clears)
+	buf = binary.LittleEndian.AppendUint32(buf, p.Gold)
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(p.BonusHP))
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(p.BonusPower))
 	buf = appendF32(buf, p.BonusSpeed)
 	for i := range 3 {
 		buf = appendString(buf, clampStr(p.Equipped[i], MaxItemIDLen))
 	}
+	buf = append(buf, p.Enhance[0], p.Enhance[1], p.Enhance[2])
+	buf = append(buf, p.TalentPoints)
+	for i := range 6 {
+		buf = append(buf, p.TalentRanks[i])
+	}
+	buf = binary.LittleEndian.AppendUint16(buf, p.OpenedChestMask)
+	buf = binary.LittleEndian.AppendUint16(buf, p.WaypointMask)
 	buf = append(buf, uint8(len(bag)))
 	for _, item := range bag {
 		buf = append(buf, item.Slot)
@@ -797,6 +867,9 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	if out.Clears, err = r.readU32(); err != nil {
 		return ProfileUpdate{}, err
 	}
+	if out.Gold, err = r.readU32(); err != nil {
+		return ProfileUpdate{}, err
+	}
 	if v, err := r.readU32(); err != nil {
 		return ProfileUpdate{}, err
 	} else {
@@ -814,6 +887,25 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		if out.Equipped[i], err = r.readString(MaxItemIDLen); err != nil {
 			return ProfileUpdate{}, err
 		}
+	}
+	for i := range 3 {
+		if out.Enhance[i], err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+	}
+	if out.TalentPoints, err = r.readU8(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	for i := range 6 {
+		if out.TalentRanks[i], err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+	}
+	if out.OpenedChestMask, err = r.readU16(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	if out.WaypointMask, err = r.readU16(); err != nil {
+		return ProfileUpdate{}, err
 	}
 	bagCount, err := r.readU8()
 	if err != nil {
@@ -914,6 +1006,66 @@ func DecodeChat(b []byte) (ChatMessage, error) {
 		Text:   text,
 		System: sysFlag != 0,
 	}, nil
+}
+
+// RoomSummary describes one active server room returned in a MsgRoomList reply.
+type RoomSummary struct {
+	RoomID   uint64
+	Tag      string
+	Members  uint8
+	Capacity uint8
+}
+
+// EncodeRoomList serializes a room list request (empty slice) or response.
+func EncodeRoomList(rooms []RoomSummary) []byte {
+	if len(rooms) > MaxRoomsList {
+		rooms = rooms[:MaxRoomsList]
+	}
+	buf := make([]byte, 0, 2+len(rooms)*24)
+	buf = append(buf, MsgRoomList, uint8(len(rooms)))
+	for _, rm := range rooms {
+		buf = binary.LittleEndian.AppendUint64(buf, rm.RoomID)
+		buf = appendString(buf, clampStr(rm.Tag, MaxRoomLen))
+		buf = append(buf, rm.Members, rm.Capacity)
+	}
+	return buf
+}
+
+// DecodeRoomList parses a MsgRoomList packet.
+func DecodeRoomList(b []byte) ([]RoomSummary, error) {
+	if len(b) < 2 {
+		return nil, ErrTruncated
+	}
+	if b[0] != MsgRoomList {
+		return nil, fmt.Errorf("%w: got %d want %d", ErrBadMessage, b[0], MsgRoomList)
+	}
+	r := reader{b: b[1:]}
+	n, err := r.readU8()
+	if err != nil {
+		return nil, err
+	}
+	if int(n) > MaxRoomsList {
+		return nil, ErrLimitExceed
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	out := make([]RoomSummary, n)
+	for i := range int(n) {
+		if out[i].RoomID, err = r.readU64(); err != nil {
+			return nil, err
+		}
+		if out[i].Tag, err = r.readString(MaxRoomLen); err != nil {
+			return nil, err
+		}
+		if out[i].Members, err = r.readU8(); err != nil {
+			return nil, err
+		}
+		if out[i].Capacity, err = r.readU8(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
 }
 
 func appendF32(dst []byte, v float32) []byte {

@@ -1,0 +1,247 @@
+package sim
+
+import (
+	"fmt"
+	"math"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/stats"
+)
+
+const (
+	wildMobEntityBase uint32 = 100
+	wildMobRespawnSec        = 18.0
+	wildMobAggroRange        = 10.5
+	wildMobLeashRange        = 18.0
+	wildMobMeleeRange        = 2.6
+)
+
+type wildMobState struct {
+	entityID      uint32
+	camp          world.MonsterCampDef
+	x, y, z       float32
+	sheet         *stats.Sheet
+	element       uint8
+	elementTicks  int
+	attackCD      int
+	respawnTicks  int
+	lastAttacker  netplay.PeerID
+	rewardClaimed bool
+}
+
+func (w *World) initOverworldMobs() {
+	w.wildMobs = make([]*wildMobState, 0, len(world.MonsterCamps))
+	for i, camp := range world.MonsterCamps {
+		sh, err := newCombatSheet(camp.MaxHP, 0, 3.2)
+		if err != nil {
+			continue
+		}
+		y := world.GroundHeight(w.terrain, camp.X, camp.Z)
+		w.wildMobs = append(w.wildMobs, &wildMobState{
+			entityID: wildMobEntityBase + uint32(i),
+			camp:     camp,
+			x:        camp.X,
+			y:        y,
+			z:        camp.Z,
+			sheet:    sh,
+			element:  camp.Element,
+		})
+	}
+}
+
+func (w *World) findAliveWildMob(entityID uint32) *wildMobState {
+	if w.zone != protocol.ZoneHub {
+		return nil
+	}
+	for _, m := range w.wildMobs {
+		if m.entityID == entityID && m.respawnTicks == 0 && m.sheet.Value("health") > 0 {
+			return m
+		}
+	}
+	return nil
+}
+
+func (w *World) nearestAliveWildMob(x, z float32, maxRange float64) *wildMobState {
+	if w.zone != protocol.ZoneHub {
+		return nil
+	}
+	var best *wildMobState
+	bestDist := maxRange
+	for _, m := range w.wildMobs {
+		if m.respawnTicks > 0 || m.sheet.Value("health") <= 0 {
+			continue
+		}
+		d := math.Hypot(float64(m.x-x), float64(m.z-z))
+		if d <= bestDist {
+			best = m
+			bestDist = d
+		}
+	}
+	return best
+}
+
+func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
+	enteredWing := -1
+	for _, id := range peerIDs {
+		p := w.players[id]
+		if p.isBot {
+			continue
+		}
+		w.stepPlayer(p, peerIDs, dt)
+
+		// Auto-unlock overworld Teleport Waypoints on approach.
+		if p.profile != nil {
+			for wpIdx, wp := range world.Waypoints {
+				if math.Hypot(float64(p.x-wp.X), float64(p.z-wp.Z)) <= 4.0 {
+					if p.profile.UnlockWaypoint(wpIdx) {
+						w.applyProfileStats(p, false)
+						w.persistProfile(p)
+						notice := fmt.Sprintf("Unlocked %s", wp.Name)
+						w.markProfileDirty(p.peerID, notice)
+						w.emitEvent(protocol.CombatEvent{
+							Kind:       protocol.EventLootDrop,
+							SourcePeer: uint32(p.peerID),
+							ToX:        wp.X,
+							ToZ:        wp.Z,
+							Label:      notice,
+						})
+					}
+				}
+			}
+		}
+
+		if math.Hypot(float64(p.x-HubPortalX), float64(p.z-HubPortalZ)) <= float64(HubPortalRadius) {
+			enteredWing = 0
+		} else if math.Hypot(float64(p.x-FrostPortalX), float64(p.z-FrostPortalZ)) <= float64(HubPortalRadius) {
+			enteredWing = 1
+		} else if math.Hypot(float64(p.x-AstralPortalX), float64(p.z-AstralPortalZ)) <= float64(HubPortalRadius) {
+			enteredWing = 2
+		}
+	}
+
+	// Step roaming wild monsters outside Sanctuary Town safe zone.
+	w.stepWildMobs(peerIDs, dt)
+
+	if enteredWing >= 0 {
+		w.enterDungeon(uint8(enteredWing))
+	}
+}
+
+func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
+	for _, m := range w.wildMobs {
+		if m.respawnTicks > 0 {
+			m.respawnTicks--
+			if m.respawnTicks == 0 {
+				_ = m.sheet.SetBase("health", m.camp.MaxHP)
+				m.x = m.camp.X
+				m.z = m.camp.Z
+				m.y = world.GroundHeight(w.terrain, m.x, m.z)
+				m.element = m.camp.Element
+				m.elementTicks = 0
+				m.lastAttacker = 0
+				m.rewardClaimed = false
+			}
+			continue
+		}
+
+		m.sheet.Step()
+		if m.sheet.Value("health") <= 0 {
+			if !m.rewardClaimed {
+				m.rewardClaimed = true
+				w.awardWildMobKill(m)
+			}
+			m.respawnTicks = w.secToTicks(wildMobRespawnSec)
+			continue
+		}
+
+		if m.elementTicks > 0 {
+			m.elementTicks--
+			if m.elementTicks == 0 {
+				m.element = m.camp.Element
+			}
+		}
+		if m.attackCD > 0 {
+			m.attackCD--
+		}
+
+		// Find nearest alive human player outside Sanctuary Town safe radius within aggro range.
+		var target *playerState
+		bestDist := wildMobAggroRange
+		for _, id := range peerIDs {
+			p := w.players[id]
+			if p.isBot || p.sheet.Value("health") <= 0 {
+				continue
+			}
+			if math.Hypot(float64(p.x), float64(p.z)) < float64(world.TownSafeRadius) {
+				continue
+			}
+			d := math.Hypot(float64(p.x-m.x), float64(p.z-m.z))
+			if d < bestDist {
+				bestDist = d
+				target = p
+			}
+		}
+
+		homeDist := math.Hypot(float64(m.x-m.camp.X), float64(m.z-m.camp.Z))
+		if target != nil && homeDist < wildMobLeashRange {
+			dx := target.x - m.x
+			dz := target.z - m.z
+			dist := float32(math.Hypot(float64(dx), float64(dz)))
+			if dist > wildMobMeleeRange {
+				spd := float32(3.1)
+				nx := m.x + (dx/dist)*spd*dt
+				nz := m.z + (dz/dist)*spd*dt
+				// Never step inside Sanctuary Town safe zone.
+				if math.Hypot(float64(nx), float64(nz)) >= float64(world.TownSafeRadius) {
+					m.x, m.z = nx, nz
+					m.y = world.GroundHeight(w.terrain, m.x, m.z)
+				}
+			} else if m.attackCD == 0 {
+				m.attackCD = w.secToTicks(1.8)
+				if target.dashTicks <= 0 { // Dodge-dash grants i-frames!
+					dmg := m.camp.Damage * target.sheet.Value("damage_taken")
+					_ = target.sheet.SetBase("health", math.Max(0, target.sheet.Value("health")-dmg))
+					w.emitEvent(protocol.CombatEvent{
+						Kind:     protocol.EventCastHit,
+						TargetID: uint32(target.peerID),
+						FromX:    m.x,
+						FromZ:    m.z,
+						ToX:      target.x,
+						ToZ:      target.z,
+						Value:    int32(math.Round(dmg)),
+						Label:    m.camp.Name,
+					})
+				}
+			}
+		} else if homeDist > 0.6 {
+			// Return smoothly to home camp and regenerate HP.
+			dx := m.camp.X - m.x
+			dz := m.camp.Z - m.z
+			d := float32(homeDist)
+			m.x += (dx / d) * 3.5 * dt
+			m.z += (dz / d) * 3.5 * dt
+			m.y = world.GroundHeight(w.terrain, m.x, m.z)
+			_ = m.sheet.SetBase("health", math.Min(m.camp.MaxHP, m.sheet.Value("health")+20*float64(dt)))
+		}
+	}
+}
+
+func (w *World) awardWildMobKill(m *wildMobState) {
+	if p, ok := w.players[m.lastAttacker]; ok && !p.isBot && p.profile != nil {
+		res := p.profile.OnOverworldKill(m.camp.Gold, m.camp.XP, m.camp.Shards)
+		w.applyProfileStats(p, res.LeveledUp)
+		w.persistProfile(p)
+		notice := fmt.Sprintf("+%dG +%dXP +%d Shard", m.camp.Gold, res.XPGained, m.camp.Shards)
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        m.x,
+			ToZ:        m.z,
+			Value:      int32(m.camp.Gold),
+			Label:      notice,
+		})
+	}
+}

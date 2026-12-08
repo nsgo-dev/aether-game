@@ -129,6 +129,10 @@ func (b *Bank) PlayEvent(ev protocol.CombatEvent) {
 	switch ev.Kind {
 	case protocol.EventCastHit:
 		b.Play(CueHit, 0.55, rate)
+	case protocol.EventCritHit:
+		b.Play(CueHit, 0.78, rate*1.18)
+	case protocol.EventReaction:
+		b.Play(CueInterrupt, 0.80, 1.15)
 	case protocol.EventHeal:
 		b.Play(CueHeal, 0.65, rate)
 	case protocol.EventInterrupt:

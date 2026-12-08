@@ -102,6 +102,30 @@ input:
       bindings:
         - kind: keyCode
           code: KeyE
+    - name: jump
+      bindings:
+        - kind: keyCode
+          code: Space
+    - name: dash
+      bindings:
+        - kind: keyCode
+          code: ShiftLeft
+    - name: use_hp
+      bindings:
+        - kind: keyCode
+          code: KeyQ
+    - name: use_mp
+      bindings:
+        - kind: keyCode
+          code: Digit6
+    - name: talents
+      bindings:
+        - kind: keyCode
+          code: KeyN
+    - name: meter
+      bindings:
+        - kind: keyCode
+          code: KeyP
     - name: chat
       bindings:
         - kind: keyCode

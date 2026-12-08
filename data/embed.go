@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/nsgo-dev/game/pkg/ability"
+	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/quest"
@@ -14,7 +15,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml
+//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml talents.yaml shop.yaml npc.yarn
 var embeddedFS embed.FS
 
 // SkillKind classifies how a skill chooses its target and triggers extra encounter rules.
@@ -99,17 +100,55 @@ type EncounterCatalog struct {
 	Encounters []EncounterDef `yaml:"encounters"`
 }
 
-// Bundle holds all validated static game data tables loaded from embedded YAML.
+// TalentDef describes one investable node in a class's 6-talent skill tree.
+type TalentDef struct {
+	ID          string  `yaml:"id"`
+	Class       string  `yaml:"class"`
+	Branch      int     `yaml:"branch"`
+	Name        string  `yaml:"name"`
+	Description string  `yaml:"description"`
+	MaxRank     int     `yaml:"maxRank"`
+	HealthBonus float64 `yaml:"healthBonus,omitempty"`
+	ManaBonus   float64 `yaml:"manaBonus,omitempty"`
+	DamagePct   float64 `yaml:"damagePct,omitempty"`
+	HealPct     float64 `yaml:"healPct,omitempty"`
+	CritChance  float64 `yaml:"critChance,omitempty"`
+	CooldownPct float64 `yaml:"cooldownPct,omitempty"`
+	ReactionPct float64 `yaml:"reactionPct,omitempty"`
+}
+
+// TalentCatalog is the root document of talents.yaml.
+type TalentCatalog struct {
+	Version int         `yaml:"version"`
+	Talents []TalentDef `yaml:"talents"`
+}
+
+// ShopEntry defines one item sold by the Sanctuary Town Merchant.
+type ShopEntry struct {
+	Item  string `yaml:"item"`
+	Price int    `yaml:"price"`
+}
+
+// ShopCatalog is the root document of shop.yaml.
+type ShopCatalog struct {
+	Version int         `yaml:"version"`
+	Items   []ShopEntry `yaml:"items"`
+}
+
+// Bundle holds all validated static game data tables loaded from embedded YAML & Yarn.
 type Bundle struct {
-	Stats      *stats.File
-	Abilities  *ability.Set
-	Classes    ClassCatalog
-	Encounters EncounterCatalog
-	Effects    map[string]stats.Effect
-	Items      *inventory.Catalog
-	Recipes    *inventory.Book
-	Loot       *loot.Library
-	Quests     *quest.Book
+	Stats       *stats.File
+	Abilities   *ability.Set
+	Classes     ClassCatalog
+	Encounters  EncounterCatalog
+	Talents     TalentCatalog
+	Shop        ShopCatalog
+	NPCDialogue *dialogue.Script
+	Effects     map[string]stats.Effect
+	Items       *inventory.Catalog
+	Recipes     *inventory.Book
+	Loot        *loot.Library
+	Quests      *quest.Book
 }
 
 // Load parses and cross-validates all embedded YAML game data files.
@@ -253,17 +292,69 @@ func Load() (*Bundle, error) {
 		}
 	}
 
+	talentsRaw, err := embeddedFS.ReadFile("talents.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read talents.yaml: %w", err)
+	}
+	var talents TalentCatalog
+	if err := yaml.Unmarshal(talentsRaw, &talents); err != nil {
+		return nil, fmt.Errorf("data: parse talents.yaml: %w", err)
+	}
+	if talents.Version != 1 || len(talents.Talents) == 0 {
+		return nil, fmt.Errorf("data: invalid talents.yaml")
+	}
+
+	shopRaw, err := embeddedFS.ReadFile("shop.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read shop.yaml: %w", err)
+	}
+	var shop ShopCatalog
+	if err := yaml.Unmarshal(shopRaw, &shop); err != nil {
+		return nil, fmt.Errorf("data: parse shop.yaml: %w", err)
+	}
+	if shop.Version != 1 || len(shop.Items) == 0 {
+		return nil, fmt.Errorf("data: invalid shop.yaml")
+	}
+	for _, se := range shop.Items {
+		if !itemsCat.Has(se.Item) || se.Price <= 0 {
+			return nil, fmt.Errorf("data: invalid shop item %q price %d", se.Item, se.Price)
+		}
+	}
+
+	yarnRaw, err := embeddedFS.ReadFile("npc.yarn")
+	if err != nil {
+		return nil, fmt.Errorf("data: read npc.yarn: %w", err)
+	}
+	npcScript, err := dialogue.ParseYarn(string(yarnRaw))
+	if err != nil {
+		return nil, fmt.Errorf("data: parse npc.yarn: %w", err)
+	}
+
 	return &Bundle{
-		Stats:      statsFile,
-		Abilities:  abilitySet,
-		Classes:    classes,
-		Encounters: encounters,
-		Effects:    effectsByName,
-		Items:      itemsCat,
-		Recipes:    recipeBook,
-		Loot:       lootLib,
-		Quests:     questBook,
+		Stats:       statsFile,
+		Abilities:   abilitySet,
+		Classes:     classes,
+		Encounters:  encounters,
+		Talents:     talents,
+		Shop:        shop,
+		NPCDialogue: npcScript,
+		Effects:     effectsByName,
+		Items:       itemsCat,
+		Recipes:     recipeBook,
+		Loot:        lootLib,
+		Quests:      questBook,
 	}, nil
+}
+
+// TalentsForClass returns the ordered talent definitions belonging to classID.
+func (b *Bundle) TalentsForClass(classID string) []TalentDef {
+	var out []TalentDef
+	for _, td := range b.Talents.Talents {
+		if td.Class == classID {
+			out = append(out, td)
+		}
+	}
+	return out
 }
 
 // EncounterByIndex returns the dungeon encounter definition for an indexed wing.

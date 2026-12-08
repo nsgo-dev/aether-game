@@ -105,4 +105,22 @@ func TestLoopbackTwoPlayerDungeonSync(t *testing.T) {
 	if !gotBoth {
 		t.Fatalf("chat/roll did not broadcast to both peers: c1=%+v c2=%+v", c1.ChatLog(), c2.ChatLog())
 	}
+
+	// Verify MsgRoomList returns the active room summary.
+	if err := c1.RequestRoomList(); err != nil {
+		t.Fatalf("RequestRoomList: %v", err)
+	}
+	rlDeadline := time.Now().Add(2 * time.Second)
+	gotRooms := false
+	for time.Now().Before(rlDeadline) {
+		_ = c1.Step(protocol.Input{})
+		if rooms := c1.Rooms(); len(rooms) > 0 && rooms[0].Tag == "spire" && rooms[0].Members == 2 {
+			gotRooms = true
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !gotRooms {
+		t.Fatalf("expected MsgRoomList to report active spire room, got %+v", c1.Rooms())
+	}
 }

@@ -164,6 +164,18 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 		t.Fatalf("DecodeChat system = %+v, want %+v", gotSys, sysChat)
 	}
 
+	rooms := []protocol.RoomSummary{
+		{RoomID: 1, Tag: "spire-01", Members: 3, Capacity: 5},
+		{RoomID: 2, Tag: "astral-mythic", Members: 5, Capacity: 5},
+	}
+	gotRooms, err := protocol.DecodeRoomList(protocol.EncodeRoomList(rooms))
+	if err != nil {
+		t.Fatalf("DecodeRoomList: %v", err)
+	}
+	if !reflect.DeepEqual(gotRooms, rooms) {
+		t.Fatalf("DecodeRoomList = %+v, want %+v", gotRooms, rooms)
+	}
+
 	prof := protocol.ProfileUpdate{
 		Level:      3,
 		XP:         110,

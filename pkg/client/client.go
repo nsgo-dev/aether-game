@@ -39,6 +39,7 @@ type Session struct {
 	profile     protocol.ProfileUpdate
 	hasProfile  bool
 	chatLog     []protocol.ChatMessage
+	rooms       []protocol.RoomSummary
 	seq         uint32
 }
 
@@ -99,6 +100,12 @@ func (s *Session) Poll() {
 				if len(s.chatLog) > 32 {
 					s.chatLog = s.chatLog[len(s.chatLog)-32:]
 				}
+				s.mu.Unlock()
+			}
+		case protocol.MsgRoomList:
+			if list, err := protocol.DecodeRoomList(pkt.Payload); err == nil {
+				s.mu.Lock()
+				s.rooms = list
 				s.mu.Unlock()
 			}
 		}
@@ -174,6 +181,23 @@ func (s *Session) SendChat(text string) error {
 		return nil
 	}
 	return sendReliableOrFallback(s.tr, s.serverPeer, protocol.EncodeChat(protocol.ChatMessage{Text: text}))
+}
+
+// RequestRoomList asks the server for a fresh list of open rooms.
+func (s *Session) RequestRoomList() error {
+	return sendReliableOrFallback(s.tr, s.serverPeer, protocol.EncodeRoomList(nil))
+}
+
+// Rooms returns the most recently received room browser list.
+func (s *Session) Rooms() []protocol.RoomSummary {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.rooms) == 0 {
+		return nil
+	}
+	out := make([]protocol.RoomSummary, len(s.rooms))
+	copy(out, s.rooms)
+	return out
 }
 
 // ChatLog returns a copy of the most recent room chat messages (up to 32).

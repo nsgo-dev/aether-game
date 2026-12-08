@@ -82,25 +82,21 @@ func (a *clientApp) minimapWidget() core.Node {
 				TestID: "minimap-canvas",
 				Label:  "实时小地图",
 				StyleFunc: func() core.Style {
-					sz := core.Pt(146)
-					if a.mapExpanded.Get() {
-						sz = core.Pt(244)
-					}
 					return core.Style{
-						Width:  sz,
-						Height: sz,
+						Width:  core.Pt(146),
+						Height: core.Pt(146),
 					}
 				},
 				OnPress: func(core.PressEvent) {
-					a.mapExpanded.Set(!a.mapExpanded.Get())
+					a.closeAllModals()
+					a.worldMapOpen.Set(true)
 				},
 				Draw: func(d *core.Drawing, size core.Size) {
 					ms := a.minimap.Get()
 					if ms == nil {
 						return
 					}
-					expanded := a.mapExpanded.Get()
-					drawMinimap(d, float32(size.Width), float32(size.Height), *ms, expanded)
+					drawMinimap(d, float32(size.Width), float32(size.Height), *ms, false)
 				},
 			},
 			core.View{

@@ -1,0 +1,12 @@
+version: 1
+items:
+  - item: health-potion
+    price: 25
+  - item: mana-potion
+    price: 25
+  - item: skyward-blade
+    price: 120
+  - item: knight-cuirass
+    price: 120
+  - item: windsong-signet
+    price: 240
