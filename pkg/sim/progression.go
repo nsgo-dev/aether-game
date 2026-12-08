@@ -19,7 +19,17 @@ const (
 	// FrostPortalX and FrostPortalZ locate the Frostspire Sanctum (Wing 1) portal.
 	FrostPortalX    float32 = 6.5
 	FrostPortalZ    float32 = -8.2
+	// AstralPortalX and AstralPortalZ locate the Astral Citadel (Wing 2) portal.
+	AstralPortalX   float32 = -6.5
+	AstralPortalZ   float32 = -8.2
 	HubPortalRadius float32 = 2.8
+
+	// HubForgeNPCX and HubForgeNPCZ locate the Sanctuary Forgemaster NPC in the hub plaza.
+	HubForgeNPCX float32 = -5.8
+	HubForgeNPCZ float32 = 3.0
+	// HubQuestNPCX and HubQuestNPCZ locate the Sanctuary Quest Keeper NPC in the hub plaza.
+	HubQuestNPCX float32 = 5.8
+	HubQuestNPCZ float32 = 3.0
 )
 
 // SetStore injects the persistent progression.Store used for human players.

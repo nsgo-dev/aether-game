@@ -1,18 +1,24 @@
 package sfx
 
 import (
+	"time"
+
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/sound"
 	"github.com/nsgo-dev/nsgo/audio"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// Bank manages procedural combat SFX decoded into NSGo Game's sound.Mixer.
-// On platforms without audio output (such as headless tests), all methods are safe no-ops.
+// Bank manages procedural combat SFX and zone BGM decoded into NSGo Game's
+// sound.Mixer. On platforms without audio output (such as headless tests), all
+// methods are safe no-ops.
 type Bank struct {
-	mixer   *sound.Mixer
-	effects [cueCount]*sound.Effect
-	muted   bool
+	mixer     *sound.Mixer
+	music     *sound.Music
+	effects   [cueCount]*sound.Effect
+	muted     bool
+	inDungeon bool
+	bgmActive bool
 }
 
 // NewBank initializes a sound.Mixer on cx and asynchronously decodes all
@@ -25,7 +31,9 @@ func NewBank(cx *core.Scope) *Bank {
 	m := sound.NewMixer(cx, "aether-sfx")
 	m.SetDefaultMaster(0.8)
 	m.SetDefaultVolume("sfx", 0.7)
+	m.SetDefaultVolume("music", 0.28)
 	b.mixer = m
+	b.music = m.Music("music")
 
 	for _, cue := range AllCues() {
 		c := cue
@@ -39,20 +47,64 @@ func NewBank(cx *core.Scope) *Bank {
 	return b
 }
 
-// SetMuted mutes or unmutes combat SFX playback.
+// SetMuted mutes or unmutes combat SFX and BGM playback.
 func (b *Bank) SetMuted(m bool) {
 	if b == nil {
 		return
 	}
 	b.muted = m
+	if b.music != nil {
+		if m {
+			b.music.Stop(180 * time.Millisecond)
+		} else if b.bgmActive {
+			b.startZoneBGM()
+		}
+	}
 }
 
-// Muted reports whether combat SFX playback is muted.
+// Muted reports whether audio playback is muted.
 func (b *Bank) Muted() bool {
 	if b == nil {
 		return true
 	}
 	return b.muted
+}
+
+// SetZoneBGM crossfades the procedural looping music between Sanctuary Hub and Dungeon.
+func (b *Bank) SetZoneBGM(inDungeon bool) {
+	if b == nil {
+		return
+	}
+	b.inDungeon = inDungeon
+	b.bgmActive = true
+	if b.muted || b.music == nil {
+		return
+	}
+	b.startZoneBGM()
+}
+
+func (b *Bank) startZoneBGM() {
+	if b.music == nil {
+		return
+	}
+	var wav []byte
+	if b.inDungeon {
+		wav = DungeonBGMBytes()
+	} else {
+		wav = HubBGMBytes()
+	}
+	b.music.Play(audio.Source{Data: wav}, 500*time.Millisecond)
+}
+
+// StopBGM fades out and stops active background music.
+func (b *Bank) StopBGM() {
+	if b == nil {
+		return
+	}
+	b.bgmActive = false
+	if b.music != nil {
+		b.music.Stop(200 * time.Millisecond)
+	}
 }
 
 // Play triggers a single procedural cue if loaded and unmuted.

@@ -46,8 +46,28 @@ func TestNilBankIsSafeNoOp(t *testing.T) {
 	var b *sfx.Bank
 	b.Play(sfx.CueHit, 1, 1)
 	b.PlayEvent(protocol.CombatEvent{ID: 1, Kind: protocol.EventLootDrop})
+	b.SetZoneBGM(true)
+	b.StopBGM()
 	b.SetMuted(true)
 	if !b.Muted() {
 		t.Fatal("expected nil bank to report muted")
+	}
+}
+
+func TestSynthesizedBGMLoopsAreValid(t *testing.T) {
+	for name, raw := range map[string][]byte{
+		"hub":     sfx.HubBGMBytes(),
+		"dungeon": sfx.DungeonBGMBytes(),
+	} {
+		if len(raw) <= 44 {
+			t.Fatalf("bgm %s too short (%d bytes)", name, len(raw))
+		}
+		if string(raw[0:4]) != "RIFF" || string(raw[8:12]) != "WAVE" {
+			t.Fatalf("bgm %s invalid RIFF/WAVE header", name)
+		}
+		dataSize := binary.LittleEndian.Uint32(raw[40:44])
+		if int(dataSize) != len(raw)-44 {
+			t.Fatalf("bgm %s data size mismatch: %d vs %d", name, dataSize, len(raw)-44)
+		}
 	}
 }

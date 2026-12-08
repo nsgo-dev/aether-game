@@ -17,13 +17,14 @@ func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
 		state, node = newApp(cx, appOptions{
-			room:     "test-spire",
-			name:     "Lumine",
-			classIdx: 2, // Arcanist; server spawns Tank AI + Healer AI
-			fillBots: true,
+			room:          "test-spire",
+			name:          "Lumine",
+			classIdx:      2, // Arcanist; server spawns Tank AI + Healer AI
+			fillBots:      true,
+			ephemeralSave: true,
 		})
 		return node
-	}, nsgotest.Size(640, 400), nsgotest.NoGPU())
+	}, nsgotest.Size(900, 600), nsgotest.NoGPU())
 
 	const step = time.Second / 30
 	deadline := time.Now().Add(4 * time.Second)
@@ -67,10 +68,11 @@ func TestClientRenders3DToonTrinityScene(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
 		state, node = newApp(cx, appOptions{
-			room:     "render-spire",
-			name:     "Vanguard",
-			classIdx: 0,
-			fillBots: true,
+			room:          "render-spire",
+			name:          "Vanguard",
+			classIdx:      0,
+			fillBots:      true,
+			ephemeralSave: true,
 		})
 		return node
 	}, nsgotest.Size(96, 60), nsgotest.ManualFrames())
@@ -123,14 +125,15 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
 		state, node = newApp(cx, appOptions{
-			room:       "hub-test",
-			name:       "Aether",
-			classIdx:   2,
-			fillBots:   true,
-			startInHub: true,
+			room:          "hub-test",
+			name:          "Aether",
+			classIdx:      2,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
 		})
 		return node
-	}, nsgotest.Size(640, 400), nsgotest.NoGPU())
+	}, nsgotest.Size(960, 620), nsgotest.NoGPU())
 
 	const step = time.Second / 30
 	deadline := time.Now().Add(3 * time.Second)
@@ -146,7 +149,7 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 		t.Fatalf("expected client to start in ZoneHub, got ok=%v zone=%d", ok, snap.Zone)
 	}
 
-	// Press H to travel from Hub into Spire Dungeon, then press B to open the Character/Bag/Quest drawer.
+	// Press H to travel from Hub into Spire Dungeon, then press B to open the graphical Bag/Equipment modal.
 	app.KeyDown("h")
 	app.Advance(step)
 	app.KeyUp("h")
@@ -172,6 +175,60 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 		t.Fatalf("expected Hub->Dungeon transition with synced quest reward profile: zone=%d players=%d bag=%d",
 			cur.Zone, len(cur.Players), len(prof.Bag))
 	}
+
+	// Verify graphical Bag modal, 16 slots, Forge tab, Quest Log modal, and Minimap toggle.
+	if app.Find("id:bag-modal") == nil || app.Find("id:bag-slot-0") == nil || app.Find("id:equip-slot-0") == nil {
+		t.Fatal("expected graphical bag modal with 16 slots and 3 equipment slots")
+	}
+	app.Press("id:bag-slot-0")
+	app.Press("id:bag-tab-forge")
+	if app.Find("id:forge-recipe-0") == nil || app.Find("id:forge-recipe-4") == nil {
+		t.Fatal("expected 5 shard forge recipes in forge tab")
+	}
+	app.Press("id:bag-close")
+	if state.bagOpen.Get() {
+		t.Fatal("expected bag-close button to dismiss bag modal")
+	}
+
+	// Open Quest Log modal via dock button and confirm all 6 quests mount.
+	app.Press("id:dock-quest")
+	if app.Find("id:quest-modal") == nil || app.Find("id:quest-row-conquer-astral") == nil {
+		t.Fatal("expected quest modal showing all 6 quests including Astral Citadel")
+	}
+	app.Press("id:quest-close")
+
+	// Toggle radar minimap expansion via M key.
+	if app.Find("id:minimap-canvas") == nil {
+		t.Fatal("expected real-time radar minimap canvas to mount")
+	}
+	app.KeyDown("m")
+	app.Advance(step)
+	app.KeyUp("m")
+	if !state.mapExpanded.Get() {
+		t.Fatal("expected M key to expand radar minimap")
+	}
+
+	// Cycle wings with J -> Wing 1 (Frostspire) -> Wing 2 (Astral Citadel).
+	app.KeyDown("j")
+	app.Advance(step)
+	app.KeyUp("j")
+	app.KeyDown("j")
+	app.Advance(step)
+	app.KeyUp("j")
+	reachedAstral := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if cur, ok := state.session.Snapshot(); ok && cur.EncounterIndex == 2 && state.hud.Get().bossName == "天穹裁决者" {
+			reachedAstral = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !reachedAstral {
+		cur, _ := state.session.Snapshot()
+		t.Fatalf("expected Wing 2 Astral Citadel (天穹裁决者), got wing=%d boss=%q", cur.EncounterIndex, state.hud.Get().bossName)
+	}
 }
 
 func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
@@ -179,14 +236,15 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
 		state, node = newApp(cx, appOptions{
-			room:      "lobby-test",
-			name:      "Traveler",
-			classIdx:  2,
-			fillBots:  true,
-			showLobby: true,
+			room:          "lobby-test",
+			name:          "Traveler",
+			classIdx:      2,
+			fillBots:      true,
+			showLobby:     true,
+			ephemeralSave: true,
 		})
 		return node
-	}, nsgotest.Size(900, 600), nsgotest.NoGPU())
+	}, nsgotest.Size(960, 620), nsgotest.NoGPU())
 
 	if !state.inLobby.Get() || state.session != nil {
 		t.Fatal("expected app to start in lobby before connecting")
@@ -274,4 +332,51 @@ func absInt(v int) int {
 		return -v
 	}
 	return v
+}
+
+func TestClientRenders3DSanctuaryHubWithPortalsAndNPCs(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "hub-render",
+			name:          "旅行者",
+			classIdx:      2,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(96, 60), nsgotest.ManualFrames())
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if snap, ok := state.session.Snapshot(); ok && snap.Zone == protocol.ZoneHub && state.renderer.frames > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !state.renderer.ready() || state.renderer.frames == 0 {
+		t.Fatalf("hub renderer did not draw: ready=%v frames=%d status=%q",
+			state.renderer.ready(), state.renderer.frames, state.gpuStatus.Get())
+	}
+	if status := state.gpuStatus.Get(); status != "" {
+		t.Fatalf("unexpected Hub GPU status error: %s", status)
+	}
+	img, err := app.GPUReadPixels("id:aether-gpu")
+	if err != nil {
+		t.Fatalf("GPUReadPixels hub: %v", err)
+	}
+	colors := make(map[[3]uint8]struct{})
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := img.RGBAAt(x, y)
+			colors[[3]uint8{c.R, c.G, c.B}] = struct{}{}
+		}
+	}
+	if len(colors) < 10 {
+		t.Fatalf("rendered Sanctuary Hub frame looks empty: distinctColors=%d", len(colors))
+	}
 }

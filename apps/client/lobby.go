@@ -66,6 +66,7 @@ func (a *clientApp) connect(startInHub bool) {
 			TickRate:     sim.DefaultTickRate,
 			FillBots:     a.opts.fillBots,
 			StartInHub:   startInHub,
+			Store:        localProgressionStore(a.opts),
 			HostStep:     2 * time.Millisecond,
 		})
 		ctx, cancel := context.WithCancel(context.Background())
@@ -79,7 +80,7 @@ func (a *clientApp) connect(startInHub bool) {
 
 	if err != nil {
 		a.lobbyError.Set(fmt.Sprintf("连接失败：%v", err))
-		a.hud.Set(hudViewModel{mode: fmt.Sprintf("连接失败：%v", err), skillLabels: defaultSkills})
+		a.hud.Set(&hudViewModel{mode: fmt.Sprintf("连接失败：%v", err), skillLabels: defaultSkills})
 		return
 	}
 
@@ -94,7 +95,7 @@ func (a *clientApp) connect(startInHub bool) {
 		Class: classIdx,
 	})
 	a.inLobby.Set(false)
-	a.hud.Set(hudViewModel{
+	a.hud.Set(&hudViewModel{
 		mode:        zhMode(a.mode),
 		className:   zhClass(clsDef),
 		skillLabels: defaultSkills,

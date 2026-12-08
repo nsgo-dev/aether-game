@@ -69,3 +69,35 @@ tables:
         weight: 1
       - item: aether-aegis-plate
         weight: 1
+  - name: boss-astral
+    rolls:
+      min: 1
+      max: 2
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 7
+          max: 10
+    entries:
+      - item: glacier-blade
+        weight: 2.5
+      - item: frostweave-mantle
+        weight: 2.5
+      - item: celestial-staff
+        weight: 1.5
+      - table: astral-legendary
+        weight: 1.2
+    pity:
+      - name: five-star-astral
+        table: astral-legendary
+        guaranteeAt: 4
+        softFrom: 2
+        softStep: 1.5
+  - name: astral-legendary
+    entries:
+      - item: astral-greatsword
+        weight: 1
+      - item: astral-plate
+        weight: 1
+      - item: crown-of-eternity
+        weight: 1

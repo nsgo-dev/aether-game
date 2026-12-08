@@ -76,11 +76,14 @@ type toonRenderer struct {
 
 	matFloor       *render3d.GPUToonMaterial
 	matFloorInner  *render3d.GPUToonMaterial
-	matFrostFloor  *render3d.GPUToonMaterial
-	matFrostInner  *render3d.GPUToonMaterial
-	matTreeTrunk   *render3d.GPUToonMaterial
-	matTreeCanopy  *render3d.GPUToonMaterial
-	matFrostCanopy *render3d.GPUToonMaterial
+	matFrostFloor   *render3d.GPUToonMaterial
+	matFrostInner   *render3d.GPUToonMaterial
+	matAstralFloor  *render3d.GPUToonMaterial
+	matAstralInner  *render3d.GPUToonMaterial
+	matTreeTrunk    *render3d.GPUToonMaterial
+	matTreeCanopy   *render3d.GPUToonMaterial
+	matFrostCanopy  *render3d.GPUToonMaterial
+	matAstralCanopy *render3d.GPUToonMaterial
 	matCrystal     *render3d.GPUToonMaterial
 	matPillar      *render3d.GPUToonMaterial
 	matBossP1      *render3d.GPUToonMaterial
@@ -411,6 +414,15 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	if r.matGoldFX, err = makeStaticMat("fx.gold", [3]float32{0.98, 0.84, 0.34}, [3]float32{0.66, 0.50, 0.16}, 0); err != nil {
 		return err
 	}
+	if r.matAstralFloor, err = makeStaticMat("astral.floor", [3]float32{0.82, 0.76, 0.64}, [3]float32{0.46, 0.40, 0.54}, 0); err != nil {
+		return err
+	}
+	if r.matAstralInner, err = makeStaticMat("astral.inner", [3]float32{0.94, 0.86, 0.68}, [3]float32{0.60, 0.52, 0.44}, 0); err != nil {
+		return err
+	}
+	if r.matAstralCanopy, err = makeStaticMat("astral.canopy", [3]float32{0.96, 0.78, 0.38}, [3]float32{0.62, 0.42, 0.24}, 0.005); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -437,7 +449,7 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 	return st, nil
 }
 
-func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw float32, vfx []activeVFX, now time.Time) error {
+func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, vfx []activeVFX, now time.Time) error {
 	if !r.ready() {
 		return nil
 	}
@@ -464,8 +476,14 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	orbit := scene3d.NewOrbitController(focus, cameraDistance)
-	orbit.SetAngles(camYaw, cameraPitch)
+	if camDist <= 0 {
+		camDist = cameraDistance
+	}
+	if camPitch <= 0 {
+		camPitch = cameraPitch
+	}
+	orbit := scene3d.NewOrbitController(focus, camDist)
+	orbit.SetAngles(camYaw, camPitch)
 	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(w)/float32(h), cameraNear, cameraFar)
 	orbit.Apply(cam)
 	r.camera.WriteCamera(cam)
@@ -475,8 +493,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	r.charDraws = r.charDraws[:0]
 	animT := float32(snap.Tick) / float32(sim.DefaultTickRate)
 
-	// Stylized Mondstadt/Frostspire arena: outer rolling hills + grass/snow terrace + carved stone plaza + trees + pillars.
+	// Stylized Mondstadt / Frostspire / Astral Citadel arena palettes.
 	isFrost := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 1
+	isAstral := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 2
 	floorMat := r.matFloor
 	innerMat := r.matFloorInner
 	canopyMat := r.matTreeCanopy
@@ -484,6 +503,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		floorMat = r.matFrostFloor
 		innerMat = r.matFrostInner
 		canopyMat = r.matFrostCanopy
+	} else if isAstral {
+		floorMat = r.matAstralFloor
+		innerMat = r.matAstralInner
+		canopyMat = r.matAstralCanopy
 	}
 
 	arenaR := sim.DefaultArenaRadius
@@ -606,10 +629,81 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 		drawPortal(sim.HubPortalX, sim.HubPortalZ, r.matShield, r.matGoldFX)
 		drawPortal(sim.FrostPortalX, sim.FrostPortalZ, r.matCrystal, r.matShield)
+		drawPortal(sim.AstralPortalX, sim.AstralPortalZ, r.matGoldFX, r.matArcaneFX)
+
+		// Sanctuary Hub landmarks & stylized NPC stands (Forgemaster west, Quest Keeper east).
+		r.draws = append(r.draws,
+			// Forgemaster anvil pedestal
+			render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  r.matGoldFX,
+				Transform: math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX, Y: 0.03, Z: sim.HubForgeNPCZ}).Mul(math3d.Scale(math3d.Vec3{X: 1.6, Y: 1, Z: 1.6})),
+			},
+			render3d.ToonDraw{
+				Mesh:        r.boxMesh,
+				OutlineMesh: r.boxOutline,
+				Material:    r.matBossCast,
+				Transform:   math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX - 1.1, Y: 0.55, Z: sim.HubForgeNPCZ}).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 1.1, Z: 0.65})),
+			},
+			// Quest Keeper emerald obelisk
+			render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  r.matHealFX,
+				Transform: math3d.Translate(math3d.Vec3{X: sim.HubQuestNPCX, Y: 0.03, Z: sim.HubQuestNPCZ}).Mul(math3d.Scale(math3d.Vec3{X: 1.6, Y: 1, Z: 1.6})),
+			},
+			render3d.ToonDraw{
+				Mesh:        r.sphereMesh,
+				OutlineMesh: r.sphereOutline,
+				Material:    r.matHealFX,
+				Transform:   math3d.Translate(math3d.Vec3{X: sim.HubQuestNPCX + 1.1, Y: 1.8 + 0.15*float32(math.Sin(float64(elapsedSec*2.5))), Z: sim.HubQuestNPCZ}).Mul(math3d.Scale(math3d.Vec3{X: 0.45, Y: 0.65, Z: 0.45})),
+			},
+		)
+
+		// Render the two Sanctuary Hub NPCs as living anime characters with spring-bone physics.
+		hubNPCs := [2]struct {
+			id  netplay.PeerID
+			cls uint8
+			x   float32
+			z   float32
+			yaw float32
+		}{
+			{id: netplay.PeerID(900001), cls: 0, x: sim.HubForgeNPCX, z: sim.HubForgeNPCZ, yaw: 0.9},
+			{id: netplay.PeerID(900002), cls: 1, x: sim.HubQuestNPCX, z: sim.HubQuestNPCZ, yaw: -0.9},
+		}
+		for _, npc := range hubNPCs {
+			animSt, err := r.getPeerAnim(dev, npc.id)
+			if err != nil {
+				continue
+			}
+			worldMat := math3d.Translate(math3d.Vec3{X: npc.x, Z: npc.z}).Mul(math3d.RotateY(npc.yaw))
+			joints, headFwd, headRight := animSt.animator.Evaluate(toonchar.AnimState{
+				Time: elapsedSec,
+			}, worldMat, dt)
+			if err := animSt.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
+				continue
+			}
+			ca := r.classAssets[npc.cls]
+			r.charDraws = append(r.charDraws,
+				toonchar.Draw{Mesh: ca.bodyMesh, Material: ca.bodyMat, SkinPalette: animSt.palette},
+				toonchar.Draw{Mesh: ca.hairMesh, Material: ca.hairMat, SkinPalette: animSt.palette},
+				toonchar.Draw{Mesh: ca.weaponMesh, Material: ca.weaponMat, SkinPalette: animSt.palette},
+				toonchar.Draw{
+					Mesh:        ca.faceMesh,
+					Material:    ca.faceMat,
+					SkinPalette: animSt.palette,
+					FaceSDF:     true,
+					FaceSoft:    0.06,
+					HeadForward: headFwd,
+					HeadRight:   headRight,
+				},
+			)
+		}
 	} else if snap.Boss.HP > 0 {
 		bossMat := r.matBossP1
 		if isFrost {
 			bossMat = r.matCrystal
+		} else if isAstral {
+			bossMat = r.matGoldFX
 		}
 		if snap.Boss.Phase >= 2 {
 			bossMat = r.matBossP2

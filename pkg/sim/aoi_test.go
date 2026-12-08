@@ -74,3 +74,25 @@ func TestWorldChatRollAndCraftCommand(t *testing.T) {
 		t.Fatalf("expected insufficient-shards notice after CmdCraft, got %+v", updates)
 	}
 }
+
+func TestAstralCitadelWingTwoEncounter(t *testing.T) {
+	w, err := sim.NewWorld(88, 30)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	w.SetFillBots(true)
+	peer := netplay.PeerID(20)
+	if err := w.AddPlayer(peer, "Traveler", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 2})
+	w.Step()
+	snap := w.Snapshot()
+	if snap.Zone != protocol.ZoneDungeon || snap.EncounterIndex != 2 {
+		t.Fatalf("expected ZoneDungeon Wing 2, got zone=%d wing=%d", snap.Zone, snap.EncounterIndex)
+	}
+	if snap.Boss.MaxHP != 2600 {
+		t.Fatalf("Astral Arbiter MaxHP = %d, want 2600", snap.Boss.MaxHP)
+	}
+}

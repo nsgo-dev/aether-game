@@ -90,6 +90,18 @@ input:
       bindings:
         - kind: keyCode
           code: KeyK
+    - name: quest_log
+      bindings:
+        - kind: keyCode
+          code: KeyL
+    - name: minimap
+      bindings:
+        - kind: keyCode
+          code: KeyM
+    - name: interact
+      bindings:
+        - kind: keyCode
+          code: KeyE
     - name: chat
       bindings:
         - kind: keyCode

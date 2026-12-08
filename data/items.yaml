@@ -112,3 +112,34 @@ items:
       health: 90
       mana: 35
       move_speed: 0.7
+
+  # Astral Citadel drops
+  - id: astral-greatsword
+    name: Astral Greatsword
+    description: Five-star celestial greatsword forged from stardust in the Astral Citadel.
+    equip: weapon
+    tags: [legendary, gear, astral]
+    stats:
+      power: 52
+      health: 110
+      move_speed: 0.7
+  - id: astral-plate
+    name: Astral Plate
+    description: Five-star gilded armor resonating with the vault of heaven.
+    equip: armor
+    tags: [legendary, gear, astral]
+    stats:
+      health: 175
+      power: 28
+      mana: 30
+      move_speed: 0.5
+  - id: crown-of-eternity
+    name: Crown of Eternity
+    description: Five-star celestial diadem bestowed upon conquerors of the Astral Arbiter.
+    equip: trinket
+    tags: [legendary, gear, astral]
+    stats:
+      power: 44
+      health: 100
+      mana: 45
+      move_speed: 0.8

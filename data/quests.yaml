@@ -76,3 +76,38 @@ quests:
       - kind: xp
         id: xp
         amount: 550
+  - id: forge-first-gear
+    title: The Sanctuary Forge
+    description: Gather ten Aether Shards to forge epic gear at the Sanctuary Forge.
+    autoStart: true
+    objectives:
+      - id: gather-ten-shards
+        kind: collect
+        target: aether-shard
+        count: 10
+        text: Gather Aether Shards
+    rewards:
+      - kind: item
+        id: windsong-signet
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 200
+  - id: conquer-astral
+    title: Judgment of the Astral Citadel
+    description: Enter the Astral Citadel and overcome the Astral Arbiter.
+    autoStart: true
+    requires: [conquer-frostspire]
+    objectives:
+      - id: defeat-arbiter
+        kind: defeat
+        target: astral-arbiter
+        count: 1
+        text: Defeat Astral Arbiter
+    rewards:
+      - kind: item
+        id: crown-of-eternity
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 750

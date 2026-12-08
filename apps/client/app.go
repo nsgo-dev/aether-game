@@ -15,34 +15,37 @@ import (
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
-	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
 const (
-	windowWidth  = 1120
-	windowHeight = 680
-	dragTurnRate = 0.008
+	windowWidth   = 1120
+	windowHeight  = 680
+	dragTurnRate  = 0.008
+	dragPitchRate = 0.005
 )
 
 type appOptions struct {
-	wsURL      string
-	room       string
-	name       string
-	classIdx   uint8
-	fillBots   bool
-	startInHub bool
-	showLobby  bool
-	transport  netplay.Transport
-	serverPeer netplay.PeerID
+	wsURL         string
+	room          string
+	name          string
+	classIdx      uint8
+	fillBots      bool
+	startInHub    bool
+	showLobby     bool
+	ephemeralSave bool
+	saveDir       string
+	transport     netplay.Transport
+	serverPeer    netplay.PeerID
 }
 
 type hudViewModel struct {
 	connected         bool
 	mode              string
 	zone              uint8
+	encounterIdx      uint8
 	roomID            uint64
 	encounterState    uint8
 	encounterSec      float32
@@ -56,13 +59,13 @@ type hudViewModel struct {
 	bossExposed       bool
 	bossShielded      bool
 	addsLine          string
-	partyLine         string
+	partyMembers      []partyMemberVM
 	feedLine          string
 	chatLine          string
 	bannerLine        string
-	profileOpen       bool
-	profileLine       string
 	questLine         string
+	npcPrompt         string
+	npcKind           uint8 // 0=none, 1=forge NPC, 2=quest NPC
 	className         string
 	skillLabels       [protocol.AbilitySlots]string
 	selfHP            int32
@@ -84,8 +87,10 @@ type clientApp struct {
 	renderer  toonRenderer
 	sfx       *sfx.Bank
 	mode      string
-	hud       *core.Signal[hudViewModel]
-	gpuStatus *core.Signal[string]
+	hud        *core.Signal[*hudViewModel]
+	minimap    *core.Signal[*minimapSnapshot]
+	profileSig *core.Signal[*protocol.ProfileUpdate]
+	gpuStatus  *core.Signal[string]
 
 	inLobby    *core.Signal[bool]
 	lobbyName  *core.Signal[string]
@@ -94,6 +99,13 @@ type clientApp struct {
 	lobbyClass *core.Signal[uint8]
 	lobbyError *core.Signal[string]
 
+	bagOpen         *core.Signal[bool]
+	bagTab          *core.Signal[int]
+	selectedBagSlot *core.Signal[int]
+	questOpen       *core.Signal[bool]
+	mapExpanded     *core.Signal[bool]
+	mutedSig        *core.Signal[bool]
+
 	chatOpen  *core.Signal[bool]
 	chatDraft *core.Signal[string]
 
@@ -101,15 +113,20 @@ type clientApp struct {
 	localDone   chan error
 	startedAt   time.Time
 
-	camYaw      float32
-	dragging    bool
-	lastMouse   core.Point
-	allyTarget  netplay.PeerID
-	profileOpen bool
+	camYaw          float32
+	camPitch        float32
+	camDist         float32
+	dragging        bool
+	lastMouse       core.Point
+	allyTarget      netplay.PeerID
+	pendingCastSlot uint8
 
-	lastSnap    protocol.Snapshot
-	hasSnap     bool
-	seenEventID uint32
+	lastSnap      protocol.Snapshot
+	hasSnap       bool
+	wingCursor    uint8
+	hasWingCursor bool
+	seenEventID   uint32
+	lastBGMZone int
 	vfx         []activeVFX
 	combatFeed  []string
 }
@@ -141,6 +158,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("toggle_zone", input.Key("h"))
 	actions.Bind("next_wing", input.Key("j"))
 	actions.Bind("craft", input.Key("k"))
+	actions.Bind("quest_log", input.Key("l"))
+	actions.Bind("minimap", input.Key("m"))
+	actions.Bind("interact", input.Key("e"))
 	actions.Bind("chat", input.Key("enter"))
 	actions.Bind("cancel", input.Key("escape"))
 	actions.BindAxis("move_x", "left", "right")
@@ -158,21 +178,32 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		bundle:  bundle,
 		actions: actions,
 		sfx:     sfx.NewBank(cx),
-		hud: core.NewSignal(cx, hudViewModel{
+		hud: core.NewSignal(cx, &hudViewModel{
 			mode:        "连接中...",
 			className:   zhClass(clsDef),
 			skillLabels: defaultSkills,
 		}),
-		gpuStatus:  core.NewSignal(cx, ""),
-		inLobby:    core.NewSignal(cx, opts.showLobby),
-		lobbyName:  core.NewSignal(cx, opts.name),
-		lobbyRoom:  core.NewSignal(cx, opts.room),
-		lobbyWS:    core.NewSignal(cx, opts.wsURL),
-		lobbyClass: core.NewSignal(cx, opts.classIdx%3),
-		lobbyError: core.NewSignal(cx, ""),
-		chatOpen:   core.NewSignal(cx, false),
-		chatDraft:  core.NewSignal(cx, ""),
-		startedAt:  time.Now(),
+		minimap:         core.NewSignal(cx, &minimapSnapshot{}),
+		profileSig:      core.NewSignal(cx, &protocol.ProfileUpdate{Level: 1, NextXP: 150}),
+		gpuStatus:       core.NewSignal(cx, ""),
+		inLobby:         core.NewSignal(cx, opts.showLobby),
+		lobbyName:       core.NewSignal(cx, opts.name),
+		lobbyRoom:       core.NewSignal(cx, opts.room),
+		lobbyWS:         core.NewSignal(cx, opts.wsURL),
+		lobbyClass:      core.NewSignal(cx, opts.classIdx%3),
+		lobbyError:      core.NewSignal(cx, ""),
+		bagOpen:         core.NewSignal(cx, false),
+		bagTab:          core.NewSignal(cx, 0),
+		selectedBagSlot: core.NewSignal(cx, 0),
+		questOpen:       core.NewSignal(cx, false),
+		mapExpanded:     core.NewSignal(cx, false),
+		mutedSig:        core.NewSignal(cx, false),
+		chatOpen:        core.NewSignal(cx, false),
+		chatDraft:       core.NewSignal(cx, ""),
+		startedAt:       time.Now(),
+		camPitch:        cameraPitch,
+		camDist:         cameraDistance,
+		lastBGMZone:     -1,
 	}
 
 	if !opts.showLobby {
@@ -181,6 +212,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 
 	cx.Cleanup(func() {
 		stopKeys()
+		app.sfx.StopBGM()
 		app.disconnect()
 	})
 
@@ -194,6 +226,54 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	loop.Run(cx)
 
 	return app, app.view(cx)
+}
+
+func (a *clientApp) toggleHubDungeon() {
+	if a.session == nil {
+		return
+	}
+	if a.hasSnap && a.lastSnap.Zone == protocol.ZoneHub {
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: a.lastSnap.EncounterIndex})
+	} else {
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
+	}
+}
+
+func (a *clientApp) cycleNextWing() {
+	if a.session == nil || len(a.bundle.Encounters.Encounters) == 0 {
+		return
+	}
+	count := uint8(len(a.bundle.Encounters.Encounters))
+	if !a.hasWingCursor && a.hasSnap {
+		a.wingCursor = a.lastSnap.EncounterIndex
+	}
+	a.wingCursor = (a.wingCursor + 1) % count
+	a.hasWingCursor = true
+	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: a.wingCursor})
+}
+
+func (a *clientApp) interactNearbyNPC() {
+	switch a.hud.Get().npcKind {
+	case 1:
+		a.questOpen.Set(false)
+		a.bagTab.Set(1)
+		a.bagOpen.Set(true)
+	case 2:
+		a.bagOpen.Set(false)
+		a.questOpen.Set(true)
+	}
+}
+
+func (a *clientApp) submitChat(text string) {
+	msg := strings.TrimSpace(text)
+	if msg == "" {
+		msg = strings.TrimSpace(a.chatDraft.Get())
+	}
+	if msg != "" && a.session != nil {
+		_ = a.session.SendChat(msg)
+	}
+	a.chatDraft.Set("")
+	a.chatOpen.Set(false)
 }
 
 func (a *clientApp) step() {
@@ -212,7 +292,17 @@ func (a *clientApp) step() {
 		return
 	}
 
+	if a.actions.JustPressed("cancel") {
+		if a.bagOpen.Get() || a.questOpen.Get() || a.mapExpanded.Get() {
+			a.bagOpen.Set(false)
+			a.questOpen.Set(false)
+			a.mapExpanded.Set(false)
+		}
+	}
+
 	if a.actions.JustPressed("chat") {
+		a.bagOpen.Set(false)
+		a.questOpen.Set(false)
 		a.chatOpen.Set(true)
 		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
@@ -238,6 +328,10 @@ func (a *clientApp) step() {
 	worldZ := -rawX*sinY + rawZ*cosY
 
 	var castSlot uint8
+	if a.pendingCastSlot > 0 {
+		castSlot = a.pendingCastSlot
+		a.pendingCastSlot = 0
+	}
 	switch {
 	case a.actions.JustPressed("skill1"):
 		castSlot = 1
@@ -256,24 +350,27 @@ func (a *clientApp) step() {
 		flags |= protocol.InputFlagRestart
 	}
 	if a.actions.JustPressed("bag") {
-		a.profileOpen = !a.profileOpen
+		a.questOpen.Set(false)
+		a.bagOpen.Set(!a.bagOpen.Get())
+	}
+	if a.actions.JustPressed("quest_log") {
+		a.bagOpen.Set(false)
+		a.questOpen.Set(!a.questOpen.Get())
+	}
+	if a.actions.JustPressed("minimap") {
+		a.mapExpanded.Set(!a.mapExpanded.Get())
+	}
+	if a.actions.JustPressed("interact") {
+		a.interactNearbyNPC()
 	}
 	if a.actions.JustPressed("auto_equip") {
 		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
 	}
 	if a.actions.JustPressed("toggle_zone") {
-		if a.hasSnap && a.lastSnap.Zone == protocol.ZoneHub {
-			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: a.lastSnap.EncounterIndex})
-		} else {
-			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
-		}
+		a.toggleHubDungeon()
 	}
 	if a.actions.JustPressed("next_wing") {
-		nextWing := uint8(0)
-		if a.hasSnap && len(a.bundle.Encounters.Encounters) > 0 {
-			nextWing = (a.lastSnap.EncounterIndex + 1) % uint8(len(a.bundle.Encounters.Encounters))
-		}
-		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: nextWing})
+		a.cycleNextWing()
 	}
 	if a.actions.JustPressed("craft") {
 		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdCraft, Arg: 255})
@@ -296,11 +393,25 @@ func (a *clientApp) finishStep() {
 	now := time.Now()
 	a.pruneVFX(now)
 
+	if prof, ok := a.session.Profile(); ok {
+		pCopy := prof
+		a.profileSig.Set(&pCopy)
+	}
 	if snap, ok := a.session.Snapshot(); ok {
+		if a.hasWingCursor && snap.EncounterIndex == a.wingCursor {
+			a.hasWingCursor = false
+		}
 		a.lastSnap = snap
 		a.hasSnap = true
 		a.ingestEvents(snap.Events, now)
-		a.hud.Set(a.buildHUDModel(snap))
+		if int(snap.Zone) != a.lastBGMZone {
+			a.lastBGMZone = int(snap.Zone)
+			a.sfx.SetZoneBGM(snap.Zone == protocol.ZoneDungeon)
+		}
+		ms := buildMinimapSnapshot(snap, a.session.PeerID(), a.allyTarget, a.camYaw)
+		a.minimap.Set(&ms)
+		vm := a.buildHUDModel(snap)
+		a.hud.Set(&vm)
 	}
 }
 
@@ -369,6 +480,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		connected:         true,
 		mode:              zhMode(a.mode),
 		zone:              snap.Zone,
+		encounterIdx:      snap.EncounterIndex,
 		roomID:            snap.RoomID,
 		encounterState:    snap.EncounterState,
 		encounterSec:      snap.EncounterSec,
@@ -383,7 +495,6 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		bossShielded:      snap.Boss.Flags&protocol.BossFlagShielded != 0,
 		feedLine:          strings.Join(a.combatFeed, "\n"),
 		chatLine:          formatChatFeed(a.session.ChatLog()),
-		profileOpen:       a.profileOpen,
 	}
 	if len(snap.Adds) > 0 {
 		var addParts []string
@@ -393,19 +504,14 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		vm.addsLine = "目标 (Tab 切换)：" + strings.Join(addParts, "  ·  ")
 	}
 	if prof, ok := a.session.Profile(); ok {
-		vm.profileLine = a.formatProfileSummary(prof)
 		vm.questLine = formatQuestTracker(prof)
 	}
 
-	var party []string
+	vm.partyMembers = make([]partyMemberVM, 0, len(snap.Players))
 	var totalDmg, totalHeal int32
-	for i, p := range snap.Players {
+	for _, p := range snap.Players {
 		totalDmg += p.DamageDone
 		totalHeal += p.HealingDone
-		prefix := fmt.Sprintf("F%d ", i+1)
-		if p.PeerID == a.allyTarget {
-			prefix = fmt.Sprintf(">F%d ", i+1)
-		}
 		if p.PeerID == localPeer {
 			cls := a.bundle.ClassByIndex(p.Class)
 			vm.className = zhClass(cls)
@@ -421,20 +527,28 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.cooldowns = p.Cooldowns
 			vm.shielded = p.Flags&protocol.PlayerFlagShielded != 0
 			vm.cursed = p.Flags&protocol.PlayerFlagCursed != 0
+			if snap.Zone == protocol.ZoneHub {
+				if math.Hypot(float64(p.X-sim.HubForgeNPCX), float64(p.Z-sim.HubForgeNPCZ)) <= 3.6 {
+					vm.npcKind = 1
+					vm.npcPrompt = "按 E 与铸星工匠对话 · 打开碎片锻造台"
+				} else if math.Hypot(float64(p.X-sim.HubQuestNPCX), float64(p.Z-sim.HubQuestNPCZ)) <= 3.6 {
+					vm.npcKind = 2
+					vm.npcPrompt = "按 E 与星谕使者对话 · 查看任务日志"
+				}
+			}
 		}
-		badges := ""
-		if p.Flags&protocol.PlayerFlagShielded != 0 {
-			badges += " [护盾]"
-		}
-		if p.Flags&protocol.PlayerFlagCursed != 0 {
-			badges += " [诅咒]"
-		}
-		if p.Flags&protocol.PlayerFlagDown != 0 {
-			badges += " [倒地]"
-		}
-		party = append(party, fmt.Sprintf("%s%s  %d/%d  仇:%d%s", prefix, zhName(p.Name), p.HP, p.MaxHP, p.Threat, badges))
+		vm.partyMembers = append(vm.partyMembers, partyMemberVM{
+			peer:     p.PeerID,
+			name:     zhName(p.Name),
+			hp:       p.HP,
+			maxHP:    p.MaxHP,
+			threat:   p.Threat,
+			selected: p.PeerID == a.allyTarget,
+			shielded: p.Flags&protocol.PlayerFlagShielded != 0,
+			cursed:   p.Flags&protocol.PlayerFlagCursed != 0,
+			down:     p.Flags&protocol.PlayerFlagDown != 0,
+		})
 	}
-	vm.partyLine = strings.Join(party, "\n")
 
 	switch snap.EncounterState {
 	case protocol.EncounterVictory:
@@ -443,31 +557,6 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 R 重新挑战", snap.EncounterSec)
 	}
 	return vm
-}
-
-func (a *clientApp) itemName(id string) string {
-	return zhItemByID(a.bundle, id)
-}
-
-func (a *clientApp) formatProfileSummary(prof protocol.ProfileUpdate) string {
-	var lines []string
-	lines = append(lines, fmt.Sprintf("等级 %d  经验 %d/%d  通关 %d", prof.Level, prof.XP, prof.NextXP, prof.Clears))
-	lines = append(lines, fmt.Sprintf("属性加成  +%d 生命  +%d 战力  +%.1f 移速", prof.BonusHP, prof.BonusPower, prof.BonusSpeed))
-	lines = append(lines, fmt.Sprintf("武器：%s", a.itemName(prof.Equipped[0])))
-	lines = append(lines, fmt.Sprintf("防具：%s", a.itemName(prof.Equipped[1])))
-	lines = append(lines, fmt.Sprintf("饰品：%s", a.itemName(prof.Equipped[2])))
-	if len(prof.Bag) > 0 {
-		var items []string
-		for _, bi := range prof.Bag {
-			items = append(items, fmt.Sprintf("%s x%d", a.itemName(bi.ItemID), bi.Count))
-		}
-		lines = append(lines, "背包："+strings.Join(items, "、"))
-	}
-	if prof.LastNotice != "" {
-		lines = append(lines, zhNotice(prof.LastNotice))
-	}
-	lines = append(lines, "锻造 [K]  ·  一键换装 [G]")
-	return strings.Join(lines, "\n")
 }
 
 func formatChatFeed(log []protocol.ChatMessage) string {
@@ -492,11 +581,16 @@ func formatChatFeed(log []protocol.ChatMessage) string {
 func formatQuestTracker(prof protocol.ProfileUpdate) string {
 	var lines []string
 	for _, q := range prof.Quests {
-		mark := "[ ]"
 		if q.Completed {
-			mark = "[x]"
+			continue
 		}
-		lines = append(lines, fmt.Sprintf("%s %s (%s)", mark, zhQuestTitle(q.Title), q.Summary))
+		lines = append(lines, fmt.Sprintf("· %s (%s)", zhQuestTitle(q.Title), zhQuestSummary(q.Summary)))
+		if len(lines) >= 3 {
+			break
+		}
+	}
+	if len(lines) == 0 && len(prof.Quests) > 0 {
+		lines = append(lines, fmt.Sprintf("已完成 %d 项任务 · 按 L 查看", len(prof.Quests)))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -514,6 +608,13 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 	}
 	if a.dragging {
 		a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate
+		a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * dragPitchRate
+		if a.camPitch < 0.18 {
+			a.camPitch = 0.18
+		}
+		if a.camPitch > 1.05 {
+			a.camPitch = 1.05
+		}
 		a.lastMouse = ev.Position
 	}
 }
@@ -521,6 +622,19 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 func (a *clientApp) onMouseUp(ev core.MouseButtonEvent) {
 	if ev.Button == core.MouseButtonLeft {
 		a.dragging = false
+	}
+}
+
+func (a *clientApp) onWheel(ev core.WheelEvent) {
+	if a.bagOpen.Get() || a.questOpen.Get() || a.inLobby.Get() {
+		return
+	}
+	a.camDist += float32(ev.Delta.Y) * 0.02
+	if a.camDist < 6.5 {
+		a.camDist = 6.5
+	}
+	if a.camDist > 18.0 {
+		a.camDist = 18.0
 	}
 }
 
@@ -540,6 +654,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 		OnMouseDown: a.onMouseDown,
 		OnMouseMove: a.onMouseMove,
 		OnMouseUp:   a.onMouseUp,
+		OnWheel:     a.onWheel,
 		Children: []core.Node{
 			gpu.View(cx, gpu.ViewProps{
 				TestID:          "aether-gpu",
@@ -557,7 +672,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					now := time.Now()
 					if a.inLobby.Get() {
 						preview := a.previewSnapshot(now)
-						if err := a.renderer.draw(frame, preview, 1, 0, 0.25, nil, now); err != nil {
+						if err := a.renderer.draw(frame, preview, 1, 0, 0.25, 0.34, 8.8, nil, now); err != nil {
 							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 						}
 						return
@@ -570,7 +685,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 							snap = interp
 						}
 					}
-					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.vfx, now); err != nil {
+					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, a.vfx, now); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 					}
 				},
@@ -583,296 +698,16 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				Then: func(*core.Scope) core.Node { return a.lobbyOverlay() },
 				Else: func(*core.Scope) core.Node { return a.hudOverlay() },
 			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.bagOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.bagModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.questOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.questModal() },
+			},
 		},
 	}
 	a.actions.Attach(&root)
 	return root
-}
-
-func (a *clientApp) hudOverlay() core.Node {
-	panel := core.Style{
-		Background:   core.RGBA(0x0f172a, 0.78),
-		CornerRadius: 10,
-		Padding:      core.Symmetric(8, 12),
-		Gap:          4,
-	}
-	textStyle := func(size core.Points, color core.Color) core.Style {
-		return core.Style{Color: color, FontSize: size, FontWeight: core.FontWeightSemibold}
-	}
-
-	skillSlot := func(idx int) core.Node {
-		return core.View{
-			Style: core.Style{
-				Background:   core.RGBA(0x1e293b, 0.88),
-				CornerRadius: 8,
-				Padding:      core.Symmetric(6, 10),
-				MinWidth:     core.Pt(126),
-			},
-			Children: []core.Node{
-				core.Text{
-					TestID: fmt.Sprintf("skill-%d", idx+1),
-					ContentFunc: func() string {
-						vm := a.hud.Get()
-						label := vm.skillLabels[idx]
-						if cd := vm.cooldowns[idx]; cd > 0.05 {
-							return fmt.Sprintf("%s (%.1fs)", label, cd)
-						}
-						return label
-					},
-					Style: textStyle(12, core.RGB(0xf8fafc)),
-				},
-			},
-		}
-	}
-
-	return core.View{
-		PointerEvents: core.PointerEventsBoxNone,
-		Style: core.Style{
-			Position:       core.Absolute,
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			Left:           core.Pt(0),
-			Padding:        core.All(14),
-			PaddingEnv:     core.EnvAll(core.EnvSafeArea),
-			JustifyContent: core.JustifySpaceBetween,
-		},
-		Children: []core.Node{
-			// Top bar: party frames (left) + boss frame (center) + session & combat feed (right).
-			core.View{
-				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart, Gap: 12},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{AlignItems: core.AlignStart, Gap: 6},
-						Children: []core.Node{
-							core.View{
-								Style: panel,
-								Children: []core.Node{
-									core.Text{
-										TestID: "party-list",
-										ContentFunc: func() string {
-											vm := a.hud.Get()
-											if vm.partyLine == "" {
-												return "正在进入副本..."
-											}
-											return vm.partyLine
-										},
-										Style: textStyle(12, core.RGB(0xe2e8f0)),
-									},
-								},
-							},
-							core.Text{
-								TestID: "quest-tracker",
-								ContentFunc: func() string {
-									return a.hud.Get().questLine
-								},
-								Style: textStyle(11, core.RGB(0xbae6fd)),
-							},
-							core.Text{
-								TestID: "profile-drawer",
-								ContentFunc: func() string {
-									vm := a.hud.Get()
-									if !vm.profileOpen {
-										return ""
-									}
-									return vm.profileLine
-								},
-								Style: textStyle(11, core.RGB(0xfef3c7)),
-							},
-						},
-					},
-					core.View{
-						Style: core.Style{AlignItems: core.AlignCenter, Gap: 6},
-						Children: []core.Node{
-							core.View{
-								Style: panel,
-								Children: []core.Node{
-									core.Text{
-										TestID: "boss-frame",
-										ContentFunc: func() string {
-											vm := a.hud.Get()
-											if !vm.connected {
-												return "以太守卫"
-											}
-											if vm.zone == protocol.ZoneHub {
-												return "圣殿主城  ·  北门：以太尖塔  ·  东门：霜塔圣殿（H / J）"
-											}
-											name := vm.bossName
-											if name == "" {
-												name = "以太守卫"
-											}
-											line := fmt.Sprintf("%s  P%d  %d / %d", name, vm.bossPhase, vm.bossHP, vm.bossMaxHP)
-											if vm.bossShielded {
-												line += "  [护盾减伤 - Tab 击碎冰晶！]"
-											}
-											if vm.bossExposed {
-												line += "  [破防易伤]"
-											}
-											if vm.bossCast != "" {
-												tag := ""
-												if vm.bossInterruptible {
-													tag = " 可打断！"
-												}
-												line += fmt.Sprintf("  [%s %.0f%%%s]", vm.bossCast, vm.bossProg*100, tag)
-											}
-											if vm.addsLine != "" {
-												line += "\n" + vm.addsLine
-											}
-											return line
-										},
-										Style: textStyle(14, core.RGB(0xfca5a5)),
-									},
-								},
-							},
-							core.Text{
-								TestID: "encounter-banner",
-								ContentFunc: func() string {
-									return a.hud.Get().bannerLine
-								},
-								Style: textStyle(13, core.RGB(0xfde047)),
-							},
-						},
-					},
-					core.View{
-						Style: core.Style{AlignItems: core.AlignEnd, Gap: 6},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{
-									Background:   core.RGBA(0x0f172a, 0.78),
-									CornerRadius: 10,
-									Padding:      core.Symmetric(6, 10),
-									Direction:    core.Row,
-									AlignItems:   core.AlignCenter,
-									Gap:          8,
-								},
-								Children: []core.Node{
-									logoMark(20, "hud-logo"),
-									core.Text{
-										TestID: "net-status",
-										ContentFunc: func() string {
-											vm := a.hud.Get()
-											if gpuErr := a.gpuStatus.Get(); gpuErr != "" {
-												return gpuErr
-											}
-											return fmt.Sprintf("房间 %d · %s · %.0f秒", vm.roomID, vm.mode, vm.encounterSec)
-										},
-										Style: textStyle(12, core.RGB(0x93c5fd)),
-									},
-								},
-							},
-							core.Text{
-								TestID: "combat-feed",
-								ContentFunc: func() string {
-									return a.hud.Get().feedLine
-								},
-								Style: textStyle(11, core.RGB(0xfef08a)),
-							},
-						},
-					},
-				},
-			},
-			// Bottom bar: party chat (left) + player vitals & 1-4 skill bar (center).
-			core.View{
-				PointerEvents: core.PointerEventsBoxNone,
-				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignEnd, Gap: 12},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{Width: core.Pt(280), AlignItems: core.AlignStart, Gap: 6},
-						Children: []core.Node{
-							core.View{
-								PointerEvents: core.PointerEventsNone,
-								Style:         panel,
-								Children: []core.Node{
-									core.Text{
-										TestID: "chat-feed",
-										ContentFunc: func() string {
-											if line := a.hud.Get().chatLine; line != "" {
-												return line
-											}
-											return "小队聊天 · 按 Enter 输入"
-										},
-										Style: textStyle(11, core.RGB(0xdbeafe)),
-									},
-								},
-							},
-							core.Show{
-								When: func() bool { return a.chatOpen.Get() },
-								Then: func(*core.Scope) core.Node {
-									return base.Input{
-										TestID:      "chat-input",
-										AutoFocus:   true,
-										MaxLength:   protocol.MaxChatLen,
-										Placeholder: "输入聊天内容或 /roll",
-										Value:       func() string { return a.chatDraft.Get() },
-										Style: core.Style{
-											Width:        core.Pt(260),
-											Background:   core.RGBA(0x0f172a, 0.94),
-											Color:        core.RGB(0xf8fafc),
-											CornerRadius: 8,
-											Padding:      core.Symmetric(6, 10),
-											FontSize:     12,
-										},
-										OnChange: func(v string) { a.chatDraft.Set(v) },
-										OnSubmit: func(text string) {
-											msg := strings.TrimSpace(text)
-											if msg == "" {
-												msg = strings.TrimSpace(a.chatDraft.Get())
-											}
-											if msg != "" && a.session != nil {
-												_ = a.session.SendChat(msg)
-											}
-											a.chatDraft.Set("")
-											a.chatOpen.Set(false)
-										},
-									}
-								},
-							},
-						},
-					},
-					core.View{
-						PointerEvents: core.PointerEventsNone,
-						Style:         core.Style{AlignItems: core.AlignCenter, Gap: 8},
-						Children: []core.Node{
-							core.View{
-								Style: panel,
-								Children: []core.Node{
-									core.Text{
-										TestID: "player-vitals",
-										ContentFunc: func() string {
-											vm := a.hud.Get()
-											status := fmt.Sprintf("%s   生命 %d/%d   法力 %d/%d", vm.className, vm.selfHP, vm.selfMaxHP, vm.selfMana, vm.selfMaxMP)
-											if vm.shielded {
-												status += "   [护盾]"
-											}
-											if vm.cursed {
-												status += "   [诅咒]"
-											}
-											if vm.castSlot > 0 {
-												status += fmt.Sprintf("   吟唱 %s %.0f%%", vm.skillLabels[vm.castSlot-1], vm.castProg*100)
-											}
-											return status
-										},
-										Style: textStyle(13, core.RGB(0xf8fafc)),
-									},
-								},
-							},
-							core.View{
-								Style: core.Style{Direction: core.Row, Gap: 8},
-								Children: []core.Node{
-									skillSlot(0),
-									skillSlot(1),
-									skillSlot(2),
-									skillSlot(3),
-								},
-							},
-						},
-					},
-					core.View{
-						PointerEvents: core.PointerEventsNone,
-						Style:         core.Style{Width: core.Pt(80)},
-					},
-				},
-			},
-		},
-	}
 }

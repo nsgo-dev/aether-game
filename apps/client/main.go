@@ -18,6 +18,7 @@ func main() {
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI companions in local server mode")
 	startHub := flag.Bool("hub", false, "start in the safe Sanctuary Hub plaza before entering the Spire Portal")
 	quick := flag.Bool("quick", false, "skip the 3D character-select lobby and connect immediately")
+	saveDir := flag.String("save-dir", "", "optional character save directory for local mode (defaults to OS user config dir)")
 	flag.Parse()
 
 	opts := appOptions{
@@ -28,6 +29,7 @@ func main() {
 		fillBots:   *fillBots,
 		startInHub: *startHub,
 		showLobby:  !*quick,
+		saveDir:    *saveDir,
 	}
 
 	nsgo.Run(

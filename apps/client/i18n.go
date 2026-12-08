@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 var (
@@ -19,18 +20,18 @@ var (
 		"dps":    "输出",
 	}
 	zhSkillNames = map[string]string{
-		"shield-slam":   "圣盾猛击",
-		"taunt-roar":    "怒吼嘲讽",
-		"aegis-ward":    "圣佑壁垒",
-		"disrupt-bash":  "破法重击",
-		"radiant-bolt":  "圣光矢",
-		"holy-mend":     "神圣愈合",
-		"purify-pulse":  "净化脉冲",
-		"sanctuary":     "圣域庇护",
-		"arcane-bolt":   "奥术飞弹",
-		"solar-burn":    "炽阳灼烧",
-		"counterspell":  "法术反制",
-		"starfall":      "星辰坠落",
+		"shield-slam":       "圣盾猛击",
+		"taunt-roar":        "怒吼嘲讽",
+		"aegis-ward":        "圣佑壁垒",
+		"disrupt-bash":      "破法重击",
+		"radiant-bolt":      "圣光矢",
+		"holy-mend":         "神圣愈合",
+		"purify-pulse":      "净化脉冲",
+		"sanctuary-barrier": "圣域庇护",
+		"arcane-bolt":       "奥术飞弹",
+		"solar-burn":        "炽阳灼烧",
+		"frost-interrupt":   "法术反制",
+		"starfall-burst":    "星辰坠落",
 	}
 	zhSkillLabels = map[string]string{
 		"Shield Slam":  "圣盾猛击",
@@ -47,15 +48,23 @@ var (
 		"Starfall":     "星辰坠落",
 	}
 	zhEncounterNames = map[string]string{
-		"Aether Spire":       "以太尖塔",
-		"Frostspire Sanctum": "霜塔圣殿",
-		"Aether Sentinel":    "以太守卫",
-		"Glacial Sovereign":  "冰霜君主",
-		"Frost Crystal":      "寒冰晶柱",
-		"Solar Nova":         "炽阳新星",
-		"Void Bolt":          "虚空箭",
-		"Aether Convergence": "以太汇聚",
-		"Cryo Resonance":     "霜寒共鸣",
+		"Aether Spire":          "以太尖塔",
+		"Frostspire Sanctum":    "霜塔圣殿",
+		"Astral Citadel":        "苍穹圣殿",
+		"Aether Sentinel":       "以太守卫",
+		"Glacial Sovereign":     "冰霜君主",
+		"Astral Arbiter":        "天穹裁决者",
+		"Frost Crystal":         "寒冰晶柱",
+		"Astral Orb":            "星穹法球",
+		"Solar Nova":            "炽阳新星",
+		"Glacial Ring":          "极寒冰环",
+		"Celestial Nova":        "天穹新星",
+		"Void Bolt":             "虚空箭",
+		"Cryo Resonance":        "霜寒共鸣",
+		"Astral Judgment":       "苍穹裁决",
+		"Aether Convergence":    "以太汇聚",
+		"Frost Convergence":     "极霜汇聚",
+		"Starlight Convergence": "星光汇聚",
 	}
 	zhItemNames = map[string]string{
 		"aether-shard":       "以太碎片",
@@ -70,6 +79,9 @@ var (
 		"glacier-blade":      "冰川之刃",
 		"frostweave-mantle":  "霜织披风",
 		"sovereign-sigil":    "君主冰印",
+		"astral-greatsword":  "苍穹圣剑",
+		"astral-plate":       "星辰圣铠",
+		"crown-of-eternity":  "永昼之冠",
 	}
 	zhItemDisplayNames = map[string]string{
 		"Aether Shard":       "以太碎片",
@@ -84,22 +96,69 @@ var (
 		"Glacier Blade":      "冰川之刃",
 		"Frostweave Mantle":  "霜织披风",
 		"Sovereign Sigil":    "君主冰印",
+		"Astral Greatsword":  "苍穹圣剑",
+		"Astral Plate":       "星辰圣铠",
+		"Crown of Eternity":  "永昼之冠",
+	}
+	zhItemDescs = map[string]string{
+		"aether-shard":       "副本守护者凝结的以太结晶，可在锻造台定向打造史诗与 5★ 装备。",
+		"skyward-blade":      "轻盈的疾风长剑，适合初探以太尖塔的冒险者。",
+		"celestial-staff":    "共鸣星光的史诗法杖，兼顾生命、法力与法术强度。",
+		"aether-relic-blade": "蕴含星辉之力的 5★ 圣遗武器，大幅提升输出与移速。",
+		"knight-cuirass":     "西风骑士制式胸甲，稳固前排承伤能力。",
+		"starweave-robe":     "星纱织就的史诗法袍，提供充沛法力与战力加成。",
+		"aether-aegis-plate": "星穹合金锻造的 5★ 圣盾胸甲，极高生命与攻防兼备。",
+		"windsong-signet":    "轻盈银戒，显著提升移动速度与敏捷走位。",
+		"dawn-emblem":        "以太尖塔征服者专属 5★ 徽记，全面强化战斗属性。",
+		"glacier-blade":      "霜塔圣殿淬炼的极寒利刃，锋芒凌厉。",
+		"frostweave-mantle":  "冰晶丝线织成的史诗披风，高额生命与法力。",
+		"sovereign-sigil":    "冰霜君主掉落的 5★ 寒霜纹章，顶级爆发饰品。",
+		"astral-greatsword":  "苍穹圣殿星尘熔铸的终极 5★ 圣剑，拥有最高战力加成。",
+		"astral-plate":       "天穹圣光加护的 5★ 圣铠，提供顶级生命与全属性。",
+		"crown-of-eternity":  "击败天穹裁决者的 5★ 永昼王冠，全能巅峰饰品。",
 	}
 	zhQuestTitles = map[string]string{
-		"Enter the Aether Spire":    "踏入以太尖塔",
-		"Defeat the Aether Sentinel": "击败以太守卫",
-		"Collect Aether Shards":     "收集以太碎片",
-		"Master of the Spire":       "尖塔征服者",
-		"enter-spire":               "踏入以太尖塔",
-		"slay-sentinel":             "击败以太守卫",
-		"collect-shards":            "收集以太碎片",
-		"master-spire":              "尖塔征服者",
+		"Into the Aether Spire":          "踏入以太尖塔",
+		"Enter the Aether Spire":         "踏入以太尖塔",
+		"Silence the Sentinel":           "平息以太守卫",
+		"Defeat the Aether Sentinel":     "击败以太守卫",
+		"Master of the Spire":            "尖塔征服者",
+		"Shatter the Frostspire":         "击碎霜塔圣殿",
+		"The Sanctuary Forge":            "圣殿锻造初试",
+		"Judgment of the Astral Citadel": "苍穹圣殿的裁决",
+		"enter-spire":                    "踏入以太尖塔",
+		"slay-sentinel":                  "平息以太守卫",
+		"master-spire":                   "尖塔征服者",
+		"conquer-frostspire":             "击碎霜塔圣殿",
+		"forge-first-gear":               "圣殿锻造初试",
+		"conquer-astral":                 "苍穹圣殿的裁决",
+	}
+	zhQuestDescs = map[string]string{
+		"enter-spire":        "穿过圣殿主城北侧传送门，进入以太尖塔副本。",
+		"slay-sentinel":      "击败以太守卫并收集以太碎片。",
+		"master-spire":       "累计通关 3 次以太尖塔，赢取 5★ 晨曦徽记。",
+		"conquer-frostspire": "进入霜塔圣殿并击败冰霜君主。",
+		"forge-first-gear":   "累计收集 10 个以太碎片，在锻造台打造史诗装备。",
+		"conquer-astral":     "挑战苍穹圣殿并战胜终极首领天穹裁决者。",
+	}
+	zhObjectiveText = map[string]string{
+		"Enter the Aether Spire":       "进入以太尖塔",
+		"Defeat Aether Sentinel":       "击败以太守卫",
+		"Defeat Aether Sentinel (3x)":  "击败以太守卫 (3次)",
+		"Collect Aether Shards":        "收集以太碎片",
+		"Gather Aether Shards":         "收集以太碎片",
+		"Defeat Glacial Sovereign":     "击败冰霜君主",
+		"Defeat Astral Arbiter":        "击败天穹裁决者",
 	}
 	zhBotNames = map[string]string{
-		"Vanguard AI": "先锋 AI",
-		"Cleric AI":   "牧师 AI",
-		"Arcanist AI": "秘术师 AI",
+		"Noelle (AI)":  "诺艾尔 (AI)",
+		"Barbara (AI)": "芭芭拉 (AI)",
+		"Mona (AI)":    "莫娜 (AI)",
+		"Vanguard AI":  "先锋 AI",
+		"Cleric AI":    "牧师 AI",
+		"Arcanist AI":  "秘术师 AI",
 	}
+	zhEquipSlotNames = [3]string{"武器", "防具", "饰品"}
 )
 
 func zhClass(cls data.ClassDef) string {
@@ -141,7 +200,7 @@ func zhName(raw string) string {
 
 func zhItemByID(bundle *data.Bundle, id string) string {
 	if id == "" {
-		return "空"
+		return "空槽位"
 	}
 	if s, ok := zhItemNames[id]; ok {
 		return s
@@ -154,11 +213,77 @@ func zhItemByID(bundle *data.Bundle, id string) string {
 	return id
 }
 
+func zhItemDesc(bundle *data.Bundle, id string) string {
+	if s, ok := zhItemDescs[id]; ok {
+		return s
+	}
+	if bundle != nil && bundle.Items != nil {
+		if def, ok := bundle.Items.Item(id); ok {
+			return def.Description
+		}
+	}
+	return ""
+}
+
+func zhItemRarity(bundle *data.Bundle, id string) (label string, border core.Color, bg core.Color) {
+	if bundle == nil || bundle.Items == nil || id == "" {
+		return "空", core.RGBA(0x475569, 0.55), core.RGBA(0x0f172a, 0.65)
+	}
+	def, ok := bundle.Items.Item(id)
+	if !ok {
+		return "普通", core.RGBA(0x64748b, 0.7), core.RGBA(0x1e293b, 0.8)
+	}
+	switch {
+	case def.HasTag("legendary"):
+		return "5★ 传说", core.RGB(0xf59e0b), core.RGBA(0x78350f, 0.45)
+	case def.HasTag("epic"):
+		return "4★ 史诗", core.RGB(0xa855f7), core.RGBA(0x581c87, 0.42)
+	case def.HasTag("rare"):
+		return "3★ 精良", core.RGB(0x38bdf8), core.RGBA(0x0c4a6e, 0.42)
+	default:
+		return "材料", core.RGB(0x34d399), core.RGBA(0x064e3b, 0.40)
+	}
+}
+
+func zhSlotGlyph(bundle *data.Bundle, id string) string {
+	if bundle == nil || bundle.Items == nil || id == "" {
+		return "·"
+	}
+	def, ok := bundle.Items.Item(id)
+	if !ok {
+		return "物"
+	}
+	switch def.Equip {
+	case "weapon":
+		return "武"
+	case "armor":
+		return "甲"
+	case "trinket":
+		return "饰"
+	default:
+		return "晶"
+	}
+}
+
 func zhQuestTitle(title string) string {
 	if s, ok := zhQuestTitles[title]; ok {
 		return s
 	}
 	return title
+}
+
+func zhQuestSummary(summary string) string {
+	parts := strings.Split(summary, " · ")
+	for i, part := range parts {
+		for en, zh := range zhObjectiveText {
+			if strings.HasPrefix(part, en) {
+				part = zh + strings.TrimPrefix(part, en)
+				break
+			}
+		}
+		parts[i] = part
+	}
+	return strings.Join(parts, " · ")
 }
 
 func zhMode(mode string) string {
@@ -227,7 +352,6 @@ func zhChatText(text string, system bool) string {
 	if !system {
 		return text
 	}
-	// Translate server /roll broadcast: "<Name> rolls <N> (1-<M>)" -> "<Name> 掷出了 <N> 点 (1-<M>)"
 	if idx := strings.Index(text, " rolls "); idx > 0 {
 		who := text[:idx]
 		rest := text[idx+len(" rolls "):]

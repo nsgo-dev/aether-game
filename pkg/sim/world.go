@@ -383,6 +383,8 @@ func (w *World) Step() {
 				enteredWing = 0
 			} else if math.Hypot(float64(p.x-FrostPortalX), float64(p.z-FrostPortalZ)) <= float64(HubPortalRadius) {
 				enteredWing = 1
+			} else if math.Hypot(float64(p.x-AstralPortalX), float64(p.z-AstralPortalZ)) <= float64(HubPortalRadius) {
+				enteredWing = 2
 			}
 		}
 		if enteredWing >= 0 {
@@ -1230,21 +1232,30 @@ func (w *World) Snapshot() protocol.Snapshot {
 		switch w.boss.castKind {
 		case bossCastSolarNova:
 			bossCastName = "Solar Nova"
-			if enc.HasAdds {
+			switch enc.Theme {
+			case "frost":
 				bossCastName = "Glacial Ring"
+			case "astral":
+				bossCastName = "Celestial Nova"
 			}
 			telegraphKind = protocol.TelegraphAvoid
 			telegraphRadius = bossNovaRadius
 		case bossCastVoidBolt:
 			bossCastName = "Void Bolt"
-			if enc.HasAdds {
+			switch enc.Theme {
+			case "frost":
 				bossCastName = "Cryo Resonance"
+			case "astral":
+				bossCastName = "Astral Judgment"
 			}
 			bossFlags |= protocol.BossFlagInterruptible
 		case bossCastStack:
 			bossCastName = "Aether Convergence"
-			if enc.HasAdds {
+			switch enc.Theme {
+			case "frost":
 				bossCastName = "Frost Convergence"
+			case "astral":
+				bossCastName = "Starlight Convergence"
 			}
 			telegraphKind = protocol.TelegraphStack
 			telegraphRadius = bossStackRadius

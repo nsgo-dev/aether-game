@@ -19,3 +19,14 @@ encounters:
     addName: Frost Crystal
     addMaxHP: 240
     addCount: 2
+  - id: astral-citadel
+    name: Astral Citadel
+    bossID: astral-arbiter
+    bossName: Astral Arbiter
+    bossMaxHP: 2600
+    lootTable: boss-astral
+    theme: astral
+    hasAdds: true
+    addName: Astral Orb
+    addMaxHP: 280
+    addCount: 2
