@@ -644,3 +644,58 @@ func TestLobbyGenderSelectionSyncsToServer(t *testing.T) {
 		t.Fatal("expected authoritative server snapshot to reflect chosen Male gender (1)")
 	}
 }
+
+func TestLobbyFaceCustomizationSyncsToServer(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "face-room",
+			name:          "樱花骑士",
+			classIdx:      0,
+			gender:        0,
+			fillBots:      false,
+			showLobby:     true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	app.Advance(time.Second / 30)
+	app.Press("id:lobby-customize-toggle")
+	app.Advance(time.Second / 30)
+	if app.Find("id:customize-panel") == nil || !state.lobbyCloseup.Get() {
+		t.Fatal("expected customize-panel to open and switch Lobby camera to Face Close-Up")
+	}
+
+	// Pick High Ponytail (3), Sakura Pink hair (6), Amber Gold eyes (1), Starlight eye style (3), Crimson outfit (4), larger eyes (3).
+	app.Press("id:cust-hair-3")
+	app.Press("id:cust-haircol-6")
+	app.Press("id:cust-eyecol-1")
+	app.Press("id:cust-eyestyle-3")
+	app.Press("id:cust-outfit-4")
+	app.Press("id:cust-eyesize-inc")
+	app.Advance(time.Second / 30)
+
+	want := protocol.Appearance{HairStyle: 3, HairColor: 6, EyeColor: 1, EyeStyle: 3, EyeSize: 3, SkinTone: 0, OutfitColor: 4, BodyScale: 2}
+	if got := state.lobbyAppearance.Get(); got != want {
+		t.Fatalf("lobbyAppearance = %+v, want %+v", got, want)
+	}
+
+	app.Press("id:lobby-enter-hub")
+	deadline := time.Now().Add(3 * time.Second)
+	synced := false
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if state.session != nil {
+			if snap, ok := state.session.Snapshot(); ok && len(snap.Players) > 0 && snap.Players[0].Appearance == want {
+				synced = true
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !synced {
+		t.Fatal("expected authoritative server snapshot to reflect full customized Appearance")
+	}
+}

@@ -47,9 +47,10 @@ func DefaultGuard() *gameserver.Guard {
 }
 
 type peerProfile struct {
-	name   string
-	class  uint8
-	gender uint8
+	name       string
+	class      uint8
+	gender     uint8
+	appearance protocol.Appearance
 }
 
 // Server manages dungeon rooms and runs one authoritative sim.World per active room.
@@ -164,7 +165,12 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			return nil
 		}
 		s.mu.Lock()
-		s.profiles[packet.From] = peerProfile{name: req.Name, class: req.Class, gender: req.Gender % 2}
+		s.profiles[packet.From] = peerProfile{
+			name:       req.Name,
+			class:      req.Class,
+			gender:     req.Gender % 2,
+			appearance: req.Appearance.Normalize(),
+		}
 		s.mu.Unlock()
 
 		joined, err := s.seatPeer(packet.From, req.Room, room)
@@ -379,7 +385,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				active[m] = struct{}{}
 				if _, exists := seated[m]; !exists {
 					prof := s.profileFor(m)
-					_ = world.AddPlayerWithGender(m, prof.name, prof.class, prof.gender)
+					_ = world.AddPlayerWithAppearance(m, prof.name, prof.class, prof.gender, prof.appearance)
 					seated[m] = struct{}{}
 				}
 				for {

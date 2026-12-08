@@ -1,0 +1,328 @@
+package main
+
+import (
+	"fmt"
+	"math/rand/v2"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/nsgo/base"
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+func (a *clientApp) customizePanel() core.Node {
+	updateAp := func(fn func(*protocol.Appearance)) {
+		ap := a.lobbyAppearance.Get()
+		fn(&ap)
+		a.lobbyAppearance.Set(ap.Normalize())
+	}
+
+	sectionTitle := func(text string) core.Node {
+		return core.Text{
+			Content: text,
+			Style:   core.Style{Color: core.RGB(0xfde68a), FontSize: 11, FontWeight: core.FontWeightBold},
+		}
+	}
+
+	swatchRow := func(prefix string, colors []uint32, selected func() uint8, onSelect func(uint8)) core.Node {
+		nodes := make([]core.Node, len(colors))
+		for i, hex := range colors {
+			idx := uint8(i)
+			col := core.RGB(hex)
+			nodes[i] = base.Button{
+				TestID: fmt.Sprintf("%s-%d", prefix, i),
+				OnPress: func(core.PressEvent) {
+					onSelect(idx)
+				},
+				StyleFunc: func() core.Style {
+					border := core.RGBA(0x94a3b8, 0.45)
+					bw := core.Points(1.2)
+					if selected() == idx {
+						border = core.RGB(0xfef08a)
+						bw = 2.2
+					}
+					return core.Style{
+						Width:        core.Pt(28),
+						Height:       core.Pt(24),
+						Background:   col,
+						BorderWidth:  bw,
+						BorderColor:  border,
+						CornerRadius: 12,
+					}
+				},
+			}
+		}
+		return core.View{
+			Style:    core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
+			Children: nodes,
+		}
+	}
+
+	pillBtn := func(testID string, labelFn func() string, activeFn func() bool, onPress func()) core.Node {
+		return base.Button{
+			TestID: testID,
+			OnPress: func(core.PressEvent) {
+				onPress()
+			},
+			StyleFunc: func() core.Style {
+				bg := core.RGBA(0x1e293b, 0.85)
+				border := core.RGBA(0x475569, 0.55)
+				if activeFn() {
+					bg = core.RGBA(0x2563eb, 0.92)
+					border = core.RGB(0x93c5fd)
+				}
+				return core.Style{
+					FlexGrow:     1,
+					Background:   bg,
+					BorderWidth:  1.1,
+					BorderColor:  border,
+					CornerRadius: 7,
+					Padding:      core.Symmetric(5, 6),
+					AlignItems:   core.AlignCenter,
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					ContentFunc: labelFn,
+					Style:       core.Style{Color: core.RGB(0xf8fafc), FontSize: 10, FontWeight: core.FontWeightSemibold},
+				},
+			},
+		}
+	}
+
+	stepControl := func(label, decID, incID string, valueText func() string, onDec, onInc func()) core.Node {
+		stepBtn := func(id, txt string, fn func()) core.Node {
+			return base.Button{
+				TestID: id,
+				OnPress: func(core.PressEvent) {
+					fn()
+				},
+				Style: core.Style{
+					Width:        core.Pt(26),
+					Height:       core.Pt(22),
+					Background:   core.RGBA(0x1e293b, 0.92),
+					BorderWidth:  1,
+					BorderColor:  core.RGBA(0x64748b, 0.6),
+					CornerRadius: 6,
+					AlignItems:   core.AlignCenter,
+					JustifyContent: core.JustifyCenter,
+				},
+				Children: []core.Node{
+					core.Text{Content: txt, Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold}},
+				},
+			}
+		}
+		return core.View{
+			Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+			Children: []core.Node{
+				core.Text{Content: label, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold}},
+				core.View{
+					Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter},
+					Children: []core.Node{
+						stepBtn(decID, "-", onDec),
+						core.Text{
+							ContentFunc: valueText,
+							Style:       core.Style{Color: core.RGB(0x7dd3fc), FontSize: 11, FontWeight: core.FontWeightBold, MinWidth: core.Pt(46)},
+						},
+						stepBtn(incID, "+", onInc),
+					},
+				},
+			},
+		}
+	}
+
+	hairColors := make([]uint32, len(toonchar.HairPalettes))
+	for i, p := range toonchar.HairPalettes {
+		hairColors[i] = p.Hex
+	}
+	eyeColors := make([]uint32, len(toonchar.EyePalettes))
+	for i, p := range toonchar.EyePalettes {
+		eyeColors[i] = p.Hex
+	}
+	skinColors := make([]uint32, len(toonchar.SkinPalettes))
+	for i, p := range toonchar.SkinPalettes {
+		skinColors[i] = p.Hex
+	}
+	outfitColors := make([]uint32, len(toonchar.OutfitPalettes))
+	for i, p := range toonchar.OutfitPalettes {
+		outfitColors[i] = p.Hex
+	}
+
+	hairBtns := make([]core.Node, 4)
+	for i := range 4 {
+		idx := uint8(i)
+		hairBtns[i] = pillBtn(
+			fmt.Sprintf("cust-hair-%d", i),
+			func() string {
+				if a.lobbyGender.Get()%2 == protocol.GenderMale {
+					return toonchar.MaleHairNames[idx]
+				}
+				return toonchar.FemaleHairNames[idx]
+			},
+			func() bool { return a.lobbyAppearance.Get().HairStyle == idx },
+			func() { updateAp(func(ap *protocol.Appearance) { ap.HairStyle = idx }) },
+		)
+	}
+
+	eyeStyleBtns := make([]core.Node, 4)
+	for i := range 4 {
+		idx := uint8(i)
+		eyeStyleBtns[i] = pillBtn(
+			fmt.Sprintf("cust-eyestyle-%d", i),
+			func() string { return toonchar.EyeStyleNames[idx] },
+			func() bool { return a.lobbyAppearance.Get().EyeStyle == idx },
+			func() { updateAp(func(ap *protocol.Appearance) { ap.EyeStyle = idx }) },
+		)
+	}
+
+	return core.View{
+		TestID: "customize-panel",
+		Style: core.Style{
+			Width:        core.Pt(330),
+			Background:   core.RGBA(0x0f172a, 0.88),
+			BorderWidth:  1.3,
+			BorderColor:  core.RGBA(0xf4c45d, 0.45),
+			CornerRadius: 16,
+			Padding:      core.All(16),
+			Gap:          9,
+		},
+		Children: []core.Node{
+			// Header & quick actions
+			core.View{
+				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+				Children: []core.Node{
+					core.Text{
+						Content: "角色捏脸 · 拖拽旋转预览",
+						Style:   core.Style{Color: core.RGB(0xfef3c7), FontSize: 14, FontWeight: core.FontWeightBold},
+					},
+					base.Button{
+						TestID: "customize-close",
+						OnPress: func(core.PressEvent) {
+							a.lobbyCustomizeOpen.Set(false)
+							a.lobbyCloseup.Set(false)
+						},
+						Style: core.Style{Background: core.RGBA(0x334155, 0.9), CornerRadius: 7, Padding: core.Symmetric(4, 9)},
+						Children: []core.Node{
+							core.Text{Content: "完成", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightSemibold}},
+						},
+					},
+				},
+			},
+			// Camera closeup / randomize / reset bar
+			core.View{
+				Style: core.Style{Direction: core.Row, Gap: 6},
+				Children: []core.Node{
+					pillBtn(
+						"customize-cam-toggle",
+						func() string {
+							if a.lobbyCloseup.Get() {
+								return "切回全身"
+							}
+							return "面部特写"
+						},
+						func() bool { return a.lobbyCloseup.Get() },
+						func() { a.lobbyCloseup.Set(!a.lobbyCloseup.Get()) },
+					),
+					pillBtn(
+						"customize-random",
+						func() string { return "随机捏脸" },
+						func() bool { return false },
+						func() {
+							a.lobbyAppearance.Set(protocol.Appearance{
+								HairStyle:   uint8(rand.IntN(4)),
+								HairColor:   uint8(rand.IntN(8)),
+								EyeColor:    uint8(rand.IntN(8)),
+								EyeStyle:    uint8(rand.IntN(4)),
+								EyeSize:     uint8(rand.IntN(5)),
+								SkinTone:    uint8(rand.IntN(4)),
+								OutfitColor: uint8(rand.IntN(6)),
+								BodyScale:   uint8(1 + rand.IntN(3)),
+							})
+						},
+					),
+					pillBtn(
+						"customize-reset",
+						func() string { return "重置默认" },
+						func() bool { return false },
+						func() {
+							a.lobbyAppearance.Set(protocol.DefaultAppearance(a.lobbyClass.Get()))
+						},
+					),
+				},
+			},
+			sectionTitle("发型"),
+			core.View{Style: core.Style{Direction: core.Row, Gap: 5}, Children: hairBtns},
+			sectionTitle("发色"),
+			swatchRow("cust-haircol", hairColors, func() uint8 { return a.lobbyAppearance.Get().HairColor }, func(v uint8) {
+				updateAp(func(ap *protocol.Appearance) { ap.HairColor = v })
+			}),
+			sectionTitle("瞳色"),
+			swatchRow("cust-eyecol", eyeColors, func() uint8 { return a.lobbyAppearance.Get().EyeColor }, func(v uint8) {
+				updateAp(func(ap *protocol.Appearance) { ap.EyeColor = v })
+			}),
+			sectionTitle("眼型"),
+			core.View{Style: core.Style{Direction: core.Row, Gap: 5}, Children: eyeStyleBtns},
+			sectionTitle("肤色"),
+			swatchRow("cust-skin", skinColors, func() uint8 { return a.lobbyAppearance.Get().SkinTone }, func(v uint8) {
+				updateAp(func(ap *protocol.Appearance) { ap.SkinTone = v })
+			}),
+			sectionTitle("时装配色"),
+			swatchRow("cust-outfit", outfitColors, func() uint8 { return a.lobbyAppearance.Get().OutfitColor }, func(v uint8) {
+				updateAp(func(ap *protocol.Appearance) { ap.OutfitColor = v })
+			}),
+			// Fine-tuning sliders: Eye Size & Body Height
+			core.View{
+				Style: core.Style{
+					Background:   core.RGBA(0x1e293b, 0.70),
+					CornerRadius: 9,
+					Padding:      core.Symmetric(8, 10),
+					Gap:          6,
+				},
+				Children: []core.Node{
+					stepControl(
+						"眼眸大小", "cust-eyesize-dec", "cust-eyesize-inc",
+						func() string {
+							pct := 86 + int(a.lobbyAppearance.Get().EyeSize)*7
+							return fmt.Sprintf("%d%%", pct)
+						},
+						func() {
+							updateAp(func(ap *protocol.Appearance) {
+								if ap.EyeSize > 0 {
+									ap.EyeSize--
+								}
+							})
+						},
+						func() {
+							updateAp(func(ap *protocol.Appearance) {
+								if ap.EyeSize < 4 {
+									ap.EyeSize++
+								}
+							})
+						},
+					),
+					stepControl(
+						"身高比例", "cust-height-dec", "cust-height-inc",
+						func() string {
+							pct := 92 + int(a.lobbyAppearance.Get().BodyScale)*4
+							return fmt.Sprintf("%d%%", pct)
+						},
+						func() {
+							updateAp(func(ap *protocol.Appearance) {
+								if ap.BodyScale > 0 {
+									ap.BodyScale--
+								}
+							})
+						},
+						func() {
+							updateAp(func(ap *protocol.Appearance) {
+								if ap.BodyScale < 4 {
+									ap.BodyScale++
+								}
+							})
+						},
+					),
+				},
+			},
+		},
+	}
+}

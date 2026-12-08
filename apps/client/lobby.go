@@ -91,11 +91,13 @@ func (a *clientApp) connect(startInHub bool) {
 	a.seenEventID = 0
 	a.combatFeed = nil
 	a.vfx = nil
+	ap := a.lobbyAppearance.Get().Normalize()
 	a.session = client.NewSession(tr, serverPeer, client.Options{
-		Room:   room,
-		Name:   name,
-		Class:  classIdx,
-		Gender: gender,
+		Room:       room,
+		Name:       name,
+		Class:      classIdx,
+		Gender:     gender,
+		Appearance: &ap,
 	})
 	a.inLobby.Set(false)
 	a.hud.Set(&hudViewModel{
@@ -108,22 +110,27 @@ func (a *clientApp) connect(startInHub bool) {
 func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
 	cls := a.lobbyClass.Get()
 	gender := a.lobbyGender.Get() % 2
-	// Gentle heroic showcase sway keeping the anime hero facing the Lobby camera.
-	yaw := float32(0.20 + 0.32*math.Sin(now.Sub(a.startedAt).Seconds()*0.65))
+	ap := a.lobbyAppearance.Get().Normalize()
+	// Gentle heroic showcase sway keeping the anime hero facing the Lobby camera (still during Face Close-Up).
+	yaw := float32(0.16)
+	if !a.lobbyCloseup.Get() {
+		yaw = float32(0.20 + 0.32*math.Sin(now.Sub(a.startedAt).Seconds()*0.65))
+	}
 	return protocol.Snapshot{
 		Zone: protocol.ZoneHub,
 		Players: []protocol.PlayerSnapshot{
 			{
-				PeerID: 1,
-				Name:   a.lobbyName.Get(),
-				Class:  cls,
-				Gender: gender,
-				X:      0,
-				Y:      0,
-				Z:      0,
-				Yaw:    yaw,
-				HP:     100,
-				MaxHP:  100,
+				PeerID:     1,
+				Name:       a.lobbyName.Get(),
+				Class:      cls,
+				Gender:     gender,
+				Appearance: ap,
+				X:          0,
+				Y:          0,
+				Z:          0,
+				Yaw:        yaw,
+				HP:         100,
+				MaxHP:      100,
 			},
 		},
 	}
@@ -146,7 +153,11 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				return a.lobbyClass.Get() == idx
 			},
 			OnPress: func(core.PressEvent) {
+				prev := a.lobbyClass.Get()
 				a.lobbyClass.Set(idx)
+				if !a.lobbyCustomizeOpen.Get() && a.lobbyAppearance.Get() == protocol.DefaultAppearance(prev) {
+					a.lobbyAppearance.Set(protocol.DefaultAppearance(idx))
+				}
 			},
 			StyleFunc: func() core.Style {
 				bg := core.RGBA(0x1e293b, 0.86)
@@ -197,21 +208,22 @@ func (a *clientApp) lobbyOverlay() core.Node {
 			Right:          core.Pt(0),
 			Bottom:         core.Pt(0),
 			Left:           core.Pt(0),
-			Padding:        core.All(32),
+			Padding:        core.All(28),
 			PaddingEnv:     core.EnvAll(core.EnvSafeArea),
-			JustifyContent: core.JustifyCenter,
-			AlignItems:     core.AlignStart,
+			Direction:      core.Row,
+			JustifyContent: core.JustifySpaceBetween,
+			AlignItems:     core.AlignCenter,
 		},
 		Children: []core.Node{
 			core.View{
 				Style: core.Style{
-					Width:        core.Pt(380),
+					Width:        core.Pt(368),
 					Background:   core.RGBA(0x0f172a, 0.86),
 					BorderWidth:  1.2,
 					BorderColor:  core.RGBA(0xfcd34d, 0.35),
 					CornerRadius: 16,
-					Padding:      core.All(22),
-					Gap:          12,
+					Padding:      core.All(20),
+					Gap:          11,
 				},
 				Children: []core.Node{
 					// Brand header with custom Aether star-crest vector logo.
@@ -287,6 +299,35 @@ func (a *clientApp) lobbyOverlay() core.Node {
 								},
 								Children: []core.Node{
 									core.Text{Content: "男性角色", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+								},
+							},
+							base.Button{
+								TestID:   "lobby-customize-toggle",
+								Selected: func() bool { return a.lobbyCustomizeOpen.Get() },
+								OnPress: func(core.PressEvent) {
+									next := !a.lobbyCustomizeOpen.Get()
+									a.lobbyCustomizeOpen.Set(next)
+									a.lobbyCloseup.Set(next)
+								},
+								StyleFunc: func() core.Style {
+									bg := core.RGBA(0x78350f, 0.88)
+									border := core.RGB(0xfbbf24)
+									if a.lobbyCustomizeOpen.Get() {
+										bg = core.RGBA(0xd97706, 0.96)
+										border = core.RGB(0xfef08a)
+									}
+									return core.Style{
+										FlexGrow:     1,
+										Background:   bg,
+										BorderWidth:  1.2,
+										BorderColor:  border,
+										CornerRadius: 8,
+										Padding:      core.Symmetric(6, 10),
+										AlignItems:   core.AlignCenter,
+									}
+								},
+								Children: []core.Node{
+									core.Text{Content: "捏脸定制", Style: core.Style{Color: core.RGB(0xfef9c3), FontSize: 12, FontWeight: core.FontWeightBold}},
 								},
 							},
 						},
@@ -418,6 +459,10 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						},
 					},
 				},
+			},
+			core.Show{
+				When: func() bool { return a.lobbyCustomizeOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.customizePanel() },
 			},
 		},
 	}

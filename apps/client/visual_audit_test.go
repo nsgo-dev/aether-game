@@ -21,8 +21,12 @@ func TestCaptureVisualAudit(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
+	only := os.Getenv("AETHER_CAPTURE_ONLY")
 	capture := func(name string, opts appOptions, waitZone uint8, isLobby bool) {
 		t.Helper()
+		if only != "" && only != name {
+			return
+		}
 		var state *clientApp
 		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 			var node core.Node
@@ -84,6 +88,28 @@ func TestCaptureVisualAudit(t *testing.T) {
 		classIdx:      0,
 		gender:        1,
 		fillBots:      true,
+		showLobby:     true,
+		ephemeralSave: true,
+	}, protocol.ZoneHub, true)
+
+	customAp := protocol.Appearance{
+		HairStyle:   3, // High Ponytail
+		HairColor:   6, // Sakura Pink
+		EyeColor:    1, // Amber Gold
+		EyeStyle:    3, // Starlight 4-point star pupils
+		EyeSize:     3,
+		SkinTone:    0,
+		OutfitColor: 4, // Crimson Knight
+		BodyScale:   2,
+	}
+	capture("06_face_closeup_custom", appOptions{
+		room:          "windrise-01",
+		name:          "樱花骑士",
+		classIdx:      0,
+		gender:        0,
+		appearance:    &customAp,
+		lobbyCloseup:  true,
+		fillBots:      false,
 		showLobby:     true,
 		ephemeralSave: true,
 	}, protocol.ZoneHub, true)

@@ -399,9 +399,11 @@ func (w *World) initPlayerProfile(p *playerState) {
 			_ = prof.Restore(snap)
 			prof.Class = p.classIdx
 			prof.Gender = p.gender
+			prof.Appearance = p.appearance
 		}
 	}
 	prof.Gender = p.gender
+	prof.Appearance = p.appearance
 	p.profile = prof
 	notice := ""
 	if w.zone == protocol.ZoneDungeon {

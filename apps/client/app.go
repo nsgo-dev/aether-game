@@ -36,6 +36,8 @@ type appOptions struct {
 	name          string
 	classIdx      uint8
 	gender        uint8
+	appearance    *protocol.Appearance
+	lobbyCloseup  bool
 	fillBots      bool
 	startInHub    bool
 	showLobby     bool
@@ -119,10 +121,14 @@ type clientApp struct {
 	inLobby    *core.Signal[bool]
 	lobbyName  *core.Signal[string]
 	lobbyRoom  *core.Signal[string]
-	lobbyWS     *core.Signal[string]
-	lobbyClass  *core.Signal[uint8]
-	lobbyGender *core.Signal[uint8]
-	lobbyError  *core.Signal[string]
+	lobbyWS            *core.Signal[string]
+	lobbyClass         *core.Signal[uint8]
+	lobbyGender        *core.Signal[uint8]
+	lobbyAppearance    *core.Signal[protocol.Appearance]
+	lobbyCustomizeOpen *core.Signal[bool]
+	lobbyCloseup       *core.Signal[bool]
+	lobbyError         *core.Signal[string]
+	lobbyOrbitYaw      float32
 
 	bagOpen         *core.Signal[bool]
 	bagTab          *core.Signal[int]
@@ -236,6 +242,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, zhSkill(clsDef.Skills[i]))
 	}
 
+	startAp := protocol.DefaultAppearance(opts.classIdx)
+	if opts.appearance != nil {
+		startAp = opts.appearance.Normalize()
+	}
+
 	app := &clientApp{
 		opts:    opts,
 		bundle:  bundle,
@@ -256,10 +267,14 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		inLobby:         core.NewSignal(cx, opts.showLobby),
 		lobbyName:       core.NewSignal(cx, opts.name),
 		lobbyRoom:       core.NewSignal(cx, opts.room),
-		lobbyWS:         core.NewSignal(cx, opts.wsURL),
-		lobbyClass:      core.NewSignal(cx, opts.classIdx%3),
-		lobbyGender:     core.NewSignal(cx, opts.gender%2),
-		lobbyError:      core.NewSignal(cx, ""),
+		lobbyWS:            core.NewSignal(cx, opts.wsURL),
+		lobbyClass:         core.NewSignal(cx, opts.classIdx%3),
+		lobbyGender:        core.NewSignal(cx, opts.gender%2),
+		lobbyAppearance:    core.NewSignal(cx, startAp),
+		lobbyCustomizeOpen: core.NewSignal(cx, false),
+		lobbyCloseup:       core.NewSignal(cx, opts.lobbyCloseup),
+		lobbyError:         core.NewSignal(cx, ""),
+		lobbyOrbitYaw:      0.16,
 		bagOpen:         core.NewSignal(cx, false),
 		bagTab:          core.NewSignal(cx, 0),
 		selectedBagSlot: core.NewSignal(cx, 0),
@@ -889,13 +904,17 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 		if math.Hypot(float64(ev.Position.X-a.dragStart.X), float64(ev.Position.Y-a.dragStart.Y)) > 5 {
 			a.dragMoved = true
 		}
-		a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate
-		a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * dragPitchRate
-		if a.camPitch < 0.18 {
-			a.camPitch = 0.18
-		}
-		if a.camPitch > 1.05 {
-			a.camPitch = 1.05
+		if a.inLobby.Get() {
+			a.lobbyOrbitYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate * 1.4
+		} else {
+			a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate
+			a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * dragPitchRate
+			if a.camPitch < 0.18 {
+				a.camPitch = 0.18
+			}
+			if a.camPitch > 1.05 {
+				a.camPitch = 1.05
+			}
 		}
 		a.lastMouse = ev.Position
 	}
@@ -912,7 +931,15 @@ func (a *clientApp) onMouseUp(ev core.MouseButtonEvent) {
 }
 
 func (a *clientApp) onWheel(ev core.WheelEvent) {
-	if a.anyModalOpen() || a.inLobby.Get() {
+	if a.inLobby.Get() {
+		if ev.Delta.Y < -2 {
+			a.lobbyCloseup.Set(true)
+		} else if ev.Delta.Y > 2 {
+			a.lobbyCloseup.Set(false)
+		}
+		return
+	}
+	if a.anyModalOpen() {
 		return
 	}
 	a.camDist += float32(ev.Delta.Y) * 0.02
@@ -958,7 +985,11 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					now := time.Now()
 					if a.inLobby.Get() {
 						preview := a.previewSnapshot(now)
-						if err := a.renderer.draw(frame, preview, 1, 0, 0.16, 0.12, 3.95, 0, 1, 0, nil, now, true, 0, false); err != nil {
+						dist := float32(3.95)
+						if a.lobbyCloseup.Get() {
+							dist = 1.55
+						}
+						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.12, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
 							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 						}
 						return

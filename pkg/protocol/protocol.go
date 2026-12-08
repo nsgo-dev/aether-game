@@ -145,12 +145,55 @@ const (
 	GenderMale   uint8 = 1
 )
 
-// Join requests entry into an optional tagged dungeon room with a display name, class, and gender.
+// Appearance holds compact 8-byte character face & style customization parameters
+// shared across the Lobby 3D preview, wire protocol, and saved profiles.
+type Appearance struct {
+	HairStyle   uint8 `json:"hairStyle"`   // 0..3 (4 distinct 3D hairstyles per gender)
+	HairColor   uint8 `json:"hairColor"`   // 0..7 (8 Genshin anime hair palettes)
+	EyeColor    uint8 `json:"eyeColor"`    // 0..7 (8 jewel iris colors)
+	EyeStyle    uint8 `json:"eyeStyle"`    // 0..3 (0=Almond, 1=Gentle, 2=Sharp, 3=Starlight)
+	EyeSize     uint8 `json:"eyeSize"`     // 0..4 (2 = 1.00x default)
+	SkinTone    uint8 `json:"skinTone"`    // 0..3 (0=Porcelain, 1=Ivory, 2=Peach, 3=Sunlit)
+	OutfitColor uint8 `json:"outfitColor"` // 0..5 (0=Class Default, 1..5 custom palettes)
+	BodyScale   uint8 `json:"bodyScale"`   // 0..4 (2 = 1.00x default height)
+}
+
+// DefaultAppearance returns the canonical starting look for classIdx.
+func DefaultAppearance(classIdx uint8) Appearance {
+	switch classIdx % 3 {
+	case 0: // Vanguard: silver hair, sky-blue eyes
+		return Appearance{HairStyle: 0, HairColor: 0, EyeColor: 0, EyeStyle: 0, EyeSize: 2, SkinTone: 0, OutfitColor: 0, BodyScale: 2}
+	case 1: // Cleric: golden hair, emerald eyes
+		return Appearance{HairStyle: 1, HairColor: 1, EyeColor: 2, EyeStyle: 1, EyeSize: 2, SkinTone: 0, OutfitColor: 0, BodyScale: 2}
+	default: // Arcanist: twilight-violet hair, violet eyes
+		return Appearance{HairStyle: 0, HairColor: 2, EyeColor: 3, EyeStyle: 2, EyeSize: 2, SkinTone: 0, OutfitColor: 0, BodyScale: 2}
+	}
+}
+
+// Normalize clamps every Appearance field to its valid discrete range.
+func (a Appearance) Normalize() Appearance {
+	a.HairStyle %= 4
+	a.HairColor %= 8
+	a.EyeColor %= 8
+	a.EyeStyle %= 4
+	if a.EyeSize > 4 {
+		a.EyeSize = 2
+	}
+	a.SkinTone %= 4
+	a.OutfitColor %= 6
+	if a.BodyScale > 4 {
+		a.BodyScale = 2
+	}
+	return a
+}
+
+// Join requests entry into an optional tagged dungeon room with display name, class, gender, and face appearance.
 type Join struct {
-	Room   string
-	Name   string
-	Class  uint8
-	Gender uint8
+	Room       string
+	Name       string
+	Class      uint8
+	Gender     uint8
+	Appearance Appearance
 }
 
 // Welcome acknowledges a Join and reports the assigned room, peer ID, and match parameters.
@@ -198,6 +241,7 @@ type PlayerSnapshot struct {
 	Name          string
 	Class         uint8
 	Gender        uint8
+	Appearance    Appearance
 	X, Y, Z       float32
 	Yaw           float32
 	HP, MaxHP     int32
@@ -304,12 +348,14 @@ type ProfileUpdate struct {
 func EncodeJoin(m Join) []byte {
 	room := clampStr(m.Room, MaxRoomLen)
 	name := clampStr(m.Name, MaxNameLen)
-	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+2)
+	ap := m.Appearance.Normalize()
+	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+10)
 	buf = append(buf, MsgJoin)
 	buf = appendString(buf, room)
 	buf = appendString(buf, name)
 	buf = append(buf, m.Class)
 	buf = append(buf, m.Gender%2)
+	buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale)
 	return buf
 }
 
@@ -340,7 +386,19 @@ func DecodeJoin(data []byte) (Join, error) {
 			gender = g % 2
 		}
 	}
-	return Join{Room: room, Name: name, Class: cls, Gender: gender}, nil
+	ap := DefaultAppearance(cls)
+	if len(r.b) >= 8 {
+		ap.HairStyle, _ = r.readU8()
+		ap.HairColor, _ = r.readU8()
+		ap.EyeColor, _ = r.readU8()
+		ap.EyeStyle, _ = r.readU8()
+		ap.EyeSize, _ = r.readU8()
+		ap.SkinTone, _ = r.readU8()
+		ap.OutfitColor, _ = r.readU8()
+		ap.BodyScale, _ = r.readU8()
+		ap = ap.Normalize()
+	}
+	return Join{Room: room, Name: name, Class: cls, Gender: gender, Appearance: ap}, nil
 }
 
 // EncodeWelcome serializes a Welcome reply.
@@ -475,9 +533,11 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = append(buf, uint8(len(players)))
 	for _, p := range players {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.PeerID))
+		ap := p.Appearance.Normalize()
 		buf = appendString(buf, clampStr(p.Name, MaxNameLen))
 		buf = append(buf, p.Class)
 		buf = append(buf, p.Gender%2)
+		buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale)
 		buf = appendF32(buf, p.X)
 		buf = appendF32(buf, p.Y)
 		buf = appendF32(buf, p.Z)
@@ -683,6 +743,31 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		} else {
 			p.Gender = g % 2
 		}
+		if p.Appearance.HairStyle, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Appearance.HairColor, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Appearance.EyeColor, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Appearance.EyeStyle, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Appearance.EyeSize, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Appearance.SkinTone, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Appearance.OutfitColor, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Appearance.BodyScale, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		p.Appearance = p.Appearance.Normalize()
 		if p.X, err = r.readF32(); err != nil {
 			return Snapshot{}, err
 		}

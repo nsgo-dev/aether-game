@@ -14,10 +14,11 @@ import (
 
 // Options configures how a Session identifies itself to the server upon joining.
 type Options struct {
-	Room   string
-	Name   string
-	Class  uint8
-	Gender uint8
+	Room       string
+	Name       string
+	Class      uint8
+	Gender     uint8
+	Appearance *protocol.Appearance
 }
 
 // Session drives Join handshake, per-tick Input transmission, Snapshot reception,
@@ -121,11 +122,16 @@ func (s *Session) Step(in protocol.Input) error {
 	s.mu.Lock()
 	if !s.joinSent {
 		s.joinSent = true
+		ap := protocol.DefaultAppearance(s.opts.Class)
+		if s.opts.Appearance != nil {
+			ap = s.opts.Appearance.Normalize()
+		}
 		joinPayload := protocol.EncodeJoin(protocol.Join{
-			Room:   s.opts.Room,
-			Name:   s.opts.Name,
-			Class:  s.opts.Class,
-			Gender: s.opts.Gender % 2,
+			Room:       s.opts.Room,
+			Name:       s.opts.Name,
+			Class:      s.opts.Class,
+			Gender:     s.opts.Gender % 2,
+			Appearance: ap,
 		})
 		s.mu.Unlock()
 		return sendReliableOrFallback(s.tr, s.serverPeer, joinPayload)

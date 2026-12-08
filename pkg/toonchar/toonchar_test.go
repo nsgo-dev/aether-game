@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
@@ -228,6 +229,39 @@ func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {
 	}
 	if _, err := toonchar.LoadCustomAvatarBytes([]byte("not-a-glb")); err == nil {
 		t.Fatalf("expected LoadCustomAvatarBytes to fail on invalid data")
+	}
+}
+
+func TestCustomAppearanceHairstylesAndFaceTextures(t *testing.T) {
+	bundle, err := toonchar.NewAnimeRig()
+	if err != nil {
+		t.Fatalf("NewAnimeRig: %v", err)
+	}
+	for gender := uint8(0); gender < 2; gender++ {
+		for hairStyle := uint8(0); hairStyle < 4; hairStyle++ {
+			ap := protocol.Appearance{
+				HairStyle:   hairStyle,
+				HairColor:   (hairStyle + 2) % 8,
+				EyeColor:    (hairStyle + 3) % 8,
+				EyeStyle:    hairStyle,
+				EyeSize:     hairStyle,
+				SkinTone:    hairStyle,
+				OutfitColor: hairStyle + 1,
+				BodyScale:   hairStyle,
+			}
+			cm := toonchar.BuildCharacterMeshesForAppearance(bundle, hairStyle%3, gender, ap)
+			if err := cm.Hair.Validate(); err != nil {
+				t.Fatalf("gender=%d hairStyle=%d Hair.Validate: %v", gender, hairStyle, err)
+			}
+			faceImg := toonchar.AnimeFaceAlbedoImageCustom(gender, ap)
+			if faceImg.Bounds().Dx() != 256 || faceImg.Bounds().Dy() != 256 {
+				t.Fatalf("unexpected custom face image bounds: %v", faceImg.Bounds())
+			}
+			outfitImg := toonchar.AnimeOutfitAlbedoImageCustom(hairStyle%3, ap.OutfitColor)
+			if outfitImg.Bounds().Dx() != 256 {
+				t.Fatalf("unexpected custom outfit bounds: %v", outfitImg.Bounds())
+			}
+		}
 	}
 }
 

@@ -93,6 +93,7 @@ func TestSnapshotRoundTrip(t *testing.T) {
 				Name:         "Vanguard",
 				Class:        0,
 				Gender:       protocol.GenderMale,
+				Appearance:   protocol.Appearance{HairStyle: 1, HairColor: 3, EyeColor: 1, EyeStyle: 3, EyeSize: 3, SkinTone: 1, OutfitColor: 4, BodyScale: 3},
 				X:            -4.0,
 				Y:            0,
 				Z:            5.0,

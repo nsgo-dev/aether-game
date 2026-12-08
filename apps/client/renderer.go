@@ -67,6 +67,12 @@ type peerAnimState struct {
 	hasPrev  bool
 }
 
+type appearanceKey struct {
+	classIdx uint8
+	gender   uint8
+	ap       protocol.Appearance
+}
+
 type toonRenderer struct {
 	cx        *core.Scope
 	envPipe   *toonchar.EnvRenderer
@@ -80,7 +86,10 @@ type toonRenderer struct {
 	defaults  *render3d.MaterialDefaults
 
 	rigBundle        *toonchar.RigBundle
+	animeRampTex     *render3d.GPUTexture
+	faceSDFTex       *render3d.GPUTexture
 	classAssets      [3][2]classGPUAssets // [classIdx][gender: 0=Female, 1=Male]
+	customLooks      map[appearanceKey]classGPUAssets
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
 	peerAnims        map[netplay.PeerID]*peerAnimState
@@ -169,9 +178,10 @@ type toonRenderer struct {
 
 func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string) error {
 	*r = toonRenderer{
-		cx:        cx,
-		peerAnims: make(map[netplay.PeerID]*peerAnimState),
-		startTime: time.Now(),
+		cx:          cx,
+		peerAnims:   make(map[netplay.PeerID]*peerAnimState),
+		customLooks: make(map[appearanceKey]classGPUAssets),
+		startTime:   time.Now(),
 	}
 
 	cam, err := render3d.NewCameraBuffer(cx, dev)
@@ -873,8 +883,89 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	r.camera = cam
 	r.defaults = defaults
 	r.rigBundle = rigBundle
+	r.animeRampTex = animeRampTex
+	r.faceSDFTex = faceSDFTex
 	r.terrain = terrain
 	return nil
+}
+
+func (r *toonRenderer) resolveCharacterAssets(dev *gpu.Device, classIdx, gender uint8, ap protocol.Appearance) classGPUAssets {
+	cls := classIdx % 3
+	gen := gender % 2
+	ap = ap.Normalize()
+	if ap == protocol.DefaultAppearance(cls) {
+		return r.classAssets[cls][gen]
+	}
+	key := appearanceKey{classIdx: cls, gender: gen, ap: ap}
+	if cached, ok := r.customLooks[key]; ok {
+		return cached
+	}
+	// Cap cache size to prevent unbounded VRAM growth during long face-sculpting sessions.
+	if len(r.customLooks) >= 48 {
+		clear(r.customLooks)
+	}
+	base := r.classAssets[cls][gen]
+	out := base
+
+	makeCharMat := func(label string, col [3]float32, tex *render3d.GPUTexture, outline float32) (*render3d.GPUToonMaterial, error) {
+		m := render3d.DefaultToonMaterial()
+		m.BaseColorFactor = [4]float32{col[0], col[1], col[2], 1}
+		m.BaseColorTexture = tex
+		m.RampTexture = r.animeRampTex
+		m.SpecularColor = [3]float32{0.16, 0.18, 0.22}
+		m.SpecularThreshold = 0.78
+		m.RimColor = [3]float32{0.24, 0.42, 0.66}
+		m.RimThreshold = 0.76
+		m.OutlineColor = [4]float32{0.16, 0.12, 0.20, 1}
+		m.OutlineWidth = outline
+		m.OutlineClipSpace = outline > 0
+		return r.charPipe.NewMaterial(r.cx, dev, r.defaults, m, label)
+	}
+
+	// Custom 3D hairstyle mesh + hair color texture.
+	cm := toonchar.BuildCharacterMeshesForAppearance(r.rigBundle, cls, gen, ap)
+	if hm, err := render3d.UploadSkinnedMesh(r.cx, dev, cm.Hair, render3d.MeshUpload{Label: "custom.hair", Retained: true}); err == nil {
+		out.hairMesh = hm
+	}
+	if ht, err := render3d.UploadTexture(r.cx, dev, toonchar.AnimeHairAlbedoImage(toonchar.HairPalettes[ap.HairColor].RGB), render3d.TextureUpload{Label: "custom.hair.tex", SRGB: true, Retained: true}); err == nil {
+		if hMat, err := makeCharMat("custom.hair.mat", [3]float32{1, 1, 1}, ht, 0.0018); err == nil {
+			out.hairMat = hMat
+		}
+	}
+
+	// Custom skin tone material.
+	if sMat, err := makeCharMat("custom.skin.mat", toonchar.SkinPalettes[ap.SkinTone].MatRGB, nil, 0.0014); err == nil {
+		out.skinMat = sMat
+	}
+
+	// Custom outfit colorway texture.
+	if ap.OutfitColor != 0 {
+		if ot, err := render3d.UploadTexture(r.cx, dev, toonchar.AnimeOutfitAlbedoImageCustom(cls, ap.OutfitColor), render3d.TextureUpload{Label: "custom.outfit.tex", SRGB: true, Retained: true}); err == nil {
+			if bMat, err := makeCharMat("custom.body.mat", [3]float32{1, 1, 1}, ot, 0.0018); err == nil {
+				out.bodyMat = bMat
+			}
+		}
+	}
+
+	// Custom 256x256 anime face (SkinTone + EyeColor + EyeStyle + EyeSize).
+	if ft, err := render3d.UploadTexture(r.cx, dev, toonchar.AnimeFaceAlbedoImageCustom(gen, ap), render3d.TextureUpload{Label: "custom.face.tex", SRGB: true, Retained: true}); err == nil {
+		faceDef := render3d.DefaultToonMaterial()
+		faceDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
+		faceDef.BaseColorTexture = ft
+		faceDef.RampTexture = r.faceSDFTex
+		faceDef.ShadowColor = [3]float32{0.78, 0.68, 0.72}
+		faceDef.RimColor = [3]float32{0.20, 0.34, 0.48}
+		faceDef.RimThreshold = 0.82
+		faceDef.OutlineColor = [4]float32{0.20, 0.14, 0.18, 1}
+		faceDef.OutlineWidth = 0.0014
+		faceDef.OutlineClipSpace = true
+		if fMat, err := r.charPipe.NewMaterial(r.cx, dev, r.defaults, faceDef, "custom.face.mat"); err == nil {
+			out.faceMat = fMat
+		}
+	}
+
+	r.customLooks[key] = out
+	return out
 }
 
 func (r *toonRenderer) ready() bool {
@@ -968,11 +1059,23 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 
 	if lobbyPreview {
-		// Heroic Genshin character-showcase framing: hero clearly on right, sunlit clouds & Mondstadt town behind.
-		focus = math3d.Vec3{X: -0.78, Y: 1.05, Z: 0.0}
-		camDist = 3.95
-		camPitch = 0.12
-		camYaw = 0.16
+		// Heroic Genshin character-showcase framing with live zoom into Face Close-Up for 捏脸定制.
+		if camDist <= 0 {
+			camDist = 3.95
+		}
+		if camDist < 2.35 {
+			// Face Close-Up mode: frame head & bust crisply centered between left Lobby card and right 捏脸 panel.
+			bodySc := float32(1.0)
+			if len(snap.Players) > 0 {
+				bodySc = toonchar.BodyScaleFactor(snap.Players[0].Appearance.BodyScale)
+			}
+			focus = math3d.Vec3{X: 0.0, Y: 1.44 * bodySc, Z: 0.0}
+			camPitch = 0.05
+		} else {
+			// Full-Body Showcase mode: hero clearly framed on sunlit Mondstadt plaza.
+			focus = math3d.Vec3{X: -0.78, Y: 1.05, Z: 0.0}
+			camPitch = 0.12
+		}
 	} else {
 		if camDist <= 0 {
 			camDist = cameraDistance
@@ -1854,7 +1957,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 		r.addSoftShadow(p.X, groundY, p.Z, 0.72)
 
-		worldMat := math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}).Mul(math3d.RotateY(p.Yaw))
+		bodyScale := toonchar.BodyScaleFactor(p.Appearance.BodyScale)
+		worldMat := math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}).
+			Mul(math3d.RotateY(p.Yaw)).
+			Mul(math3d.Scale(math3d.Vec3{X: bodyScale, Y: bodyScale, Z: bodyScale}))
 		joints, headFwd, headRight := animState.animator.Evaluate(toonchar.AnimState{
 			Speed:   speed,
 			Casting: p.CastingSlot > 0,
@@ -1884,7 +1990,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				SkinPalette: animState.palette,
 			})
 		} else {
-			ca := r.classAssets[int(p.Class)%len(r.classAssets)][p.Gender%2]
+			ca := r.resolveCharacterAssets(dev, p.Class, p.Gender, p.Appearance)
 			bodyMat := ca.bodyMat
 			if p.Flags&protocol.PlayerFlagShielded != 0 {
 				bodyMat = r.matShieldChar

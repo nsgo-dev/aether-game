@@ -69,6 +69,7 @@ type playerState struct {
 	name          string
 	classIdx      uint8
 	gender        uint8
+	appearance    protocol.Appearance
 	classDef      data.ClassDef
 	isBot         bool
 	profile       *progression.Profile
@@ -325,24 +326,30 @@ func spawnPosForIndex(idx int) (float32, float32) {
 
 // AddPlayer spawns or updates a human player entity in the encounter using the default female silhouette.
 func (w *World) AddPlayer(peer netplay.PeerID, name string, classIdx uint8) error {
-	return w.AddPlayerWithGender(peer, name, classIdx, protocol.GenderFemale)
+	return w.AddPlayerWithAppearance(peer, name, classIdx, protocol.GenderFemale, protocol.DefaultAppearance(classIdx))
 }
 
 // AddPlayerWithGender spawns or updates a human player entity with an explicit gender (0=Female, 1=Male).
 func (w *World) AddPlayerWithGender(peer netplay.PeerID, name string, classIdx, gender uint8) error {
-	if err := w.addParticipant(peer, name, classIdx, gender%2, false); err != nil {
+	return w.AddPlayerWithAppearance(peer, name, classIdx, gender, protocol.DefaultAppearance(classIdx))
+}
+
+// AddPlayerWithAppearance spawns or updates a human player entity with custom face & style appearance.
+func (w *World) AddPlayerWithAppearance(peer netplay.PeerID, name string, classIdx, gender uint8, ap protocol.Appearance) error {
+	if err := w.addParticipant(peer, name, classIdx, gender%2, ap.Normalize(), false); err != nil {
 		return err
 	}
 	w.syncBots()
 	return nil
 }
 
-func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gender uint8, isBot bool) error {
+func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gender uint8, ap protocol.Appearance, isBot bool) error {
 	if existing, ok := w.players[peer]; ok {
 		if name != "" {
 			existing.name = name
 		}
 		existing.gender = gender % 2
+		existing.appearance = ap.Normalize()
 		return nil
 	}
 	classCount := uint8(len(w.bundle.Classes.Classes))
@@ -367,10 +374,11 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gende
 	sx, sz := spawnPosForIndex(len(w.players))
 	p := &playerState{
 		peerID:    peer,
-		name:      name,
-		classIdx:  normClass,
-		gender:    gender % 2,
-		classDef:  classDef,
+		name:       name,
+		classIdx:   normClass,
+		gender:     gender % 2,
+		appearance: ap.Normalize(),
+		classDef:   classDef,
 		isBot:     isBot,
 		maxHealth: classDef.MaxHealth,
 		maxMana:   classDef.MaxMana,
@@ -1711,6 +1719,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			Name:         p.name,
 			Class:        p.classIdx,
 			Gender:       p.gender,
+			Appearance:   p.appearance,
 			X:            p.x,
 			Y:            p.y,
 			Z:            p.z,

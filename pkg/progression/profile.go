@@ -10,6 +10,7 @@ import (
 	"hash/fnv"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/loot"
@@ -93,6 +94,8 @@ type ProfileSnapshot struct {
 	Name              string                   `json:"name"`
 	Class             uint8                    `json:"class"`
 	Gender            uint8                    `json:"gender,omitempty"`
+	Appearance        protocol.Appearance      `json:"appearance,omitempty"`
+	HasAppearance     bool                     `json:"hasAppearance,omitempty"`
 	Level             int                      `json:"level"`
 	XP                int                      `json:"xp"`
 	Clears            int                      `json:"clears"`
@@ -117,6 +120,7 @@ type Profile struct {
 	Name              string
 	Class             uint8
 	Gender            uint8
+	Appearance        protocol.Appearance
 	Level             int
 	XP                int
 	Clears            int
@@ -181,6 +185,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		bundle:            bundle,
 		Name:              name,
 		Class:             classIdx,
+		Appearance:        protocol.DefaultAppearance(classIdx),
 		Level:             1,
 		Gold:              100,
 		Talents:           make(map[string]int),
@@ -767,6 +772,8 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Name:              p.Name,
 		Class:             p.Class,
 		Gender:            p.Gender % 2,
+		Appearance:        p.Appearance.Normalize(),
+		HasAppearance:     true,
 		Level:             p.Level,
 		XP:                p.XP,
 		Clears:            p.Clears,
@@ -809,6 +816,11 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.Name = snap.Name
 	p.Class = snap.Class
 	p.Gender = snap.Gender % 2
+	if snap.HasAppearance {
+		p.Appearance = snap.Appearance.Normalize()
+	} else {
+		p.Appearance = protocol.DefaultAppearance(snap.Class)
+	}
 	p.Level = snap.Level
 	p.XP = snap.XP
 	p.Clears = snap.Clears
