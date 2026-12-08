@@ -233,7 +233,10 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 	}
 	let lit_rim = material.rim_outline.xyz * rim_factor;
 
-	let rgb = clamp(lit_diffuse + lit_spec + lit_rim, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
+	let raw = max(lit_diffuse + lit_spec + lit_rim, vec3<f32>(0.0));
+	let fa = raw * (raw + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
+	let fb = raw * (0.983729 * raw + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
+	let rgb = clamp(fa / fb, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
 	return vec4<f32>(rgb, albedo.a);
 }
 `

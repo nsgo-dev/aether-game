@@ -233,9 +233,12 @@ func sculptedTreeCanopyMesh() render3d.Mesh {
 	return b.m
 }
 
-// cottageBodyMesh builds a Mondstadt half-timbered medieval house body with porch overhang.
+// cottageBodyMesh builds a Mondstadt half-timbered medieval house body with a
+// deep stone foundation skirt so hillside cottages stay solidly grounded on slopes.
 func cottageBodyMesh() render3d.Mesh {
 	var b meshBuilder
+	// Deep buried stone foundation skirt preventing slope float
+	b.addBox(math3d.Vec3{Y: -0.75}, math3d.Vec3{X: 5.75, Y: 1.65, Z: 4.75})
 	// Ground stone-and-timber story
 	b.addBox(math3d.Vec3{Y: 2.2}, math3d.Vec3{X: 5.6, Y: 4.4, Z: 4.6})
 	// Slightly cantilevered upper Tudor story
@@ -436,4 +439,77 @@ func slashCrescentMesh() render3d.Mesh {
 		m.Indices = append(m.Indices, a, c, b, b, c, d)
 	}
 	return m
+}
+
+// verticalDiscMesh builds a double-sided upright circular disc in the XY plane
+// for ethereal translucent Genshin Domain portal curtains and glowing halo flares.
+func verticalDiscMesh(segments int) render3d.Mesh {
+	n := math3d.Vec3{Z: 1}
+	m := render3d.Mesh{
+		Positions: []math3d.Vec3{{}},
+		Normals:   []math3d.Vec3{n},
+		UVs:       []math3d.Vec2{{X: 0.5, Y: 0.5}},
+	}
+	for i := 0; i <= segments; i++ {
+		ang := float64(i) * (2 * math.Pi / float64(segments))
+		x := float32(math.Cos(ang))
+		y := float32(math.Sin(ang))
+		m.Positions = append(m.Positions, math3d.Vec3{X: x, Y: y})
+		m.Normals = append(m.Normals, n)
+		m.UVs = append(m.UVs, math3d.Vec2{X: 0.5 + x*0.5, Y: 0.5 - y*0.5})
+	}
+	for i := uint32(1); i <= uint32(segments); i++ {
+		m.Indices = append(m.Indices, 0, i, i+1)
+	}
+	return m
+}
+
+// distantMountainRingMesh builds a sweeping Dragonspine-inspired mountain range
+// ringing the far horizon so aerial perspective fog creates vast open-world depth.
+func distantMountainRingMesh(innerR, outerR float32, segments int) render3d.Mesh {
+	var m render3d.Mesh
+	const rings = 3
+	for r := 0; r <= rings; r++ {
+		rf := float32(r) / float32(rings)
+		rad := innerR + (outerR-innerR)*rf
+		for s := 0; s <= segments; s++ {
+			sf := float32(s) / float32(segments)
+			ang := float64(sf) * 2 * math.Pi
+			x := float32(math.Cos(ang)) * rad
+			z := float32(math.Sin(ang)) * rad
+			ridge := float32(math.Abs(math.Sin(ang*4.0+0.4))*11.5 + math.Abs(math.Cos(ang*7.0-0.8))*6.5 + 4.5)
+			y := float32(-3.0)
+			if r == 1 {
+				y = ridge * 0.58
+			} else if r == 2 {
+				y = ridge
+			} else if r == 3 {
+				y = ridge * 0.35
+			}
+			m.Positions = append(m.Positions, math3d.Vec3{X: x, Y: y, Z: z})
+			m.UVs = append(m.UVs, math3d.Vec2{X: sf * 12, Y: rf})
+		}
+	}
+	stride := uint32(segments + 1)
+	for r := uint32(0); r < uint32(rings); r++ {
+		for s := uint32(0); s < uint32(segments); s++ {
+			a := r*stride + s
+			b := a + stride
+			c := b + 1
+			d := a + 1
+			m.Indices = append(m.Indices, a, d, c, a, c, b)
+		}
+	}
+	_ = m.GenerateNormals(true, 0)
+	return m
+}
+
+// bossBladeMesh builds a colossal sculpted runic greatsword held by the Boss.
+func bossBladeMesh() render3d.Mesh {
+	var b meshBuilder
+	b.addFrustum(0.0, 0.55, 0.08, 0.09, 8, 1)
+	b.addBox(math3d.Vec3{Y: 0.58}, math3d.Vec3{X: 0.72, Y: 0.14, Z: 0.18})
+	b.appendTransformed(frustumMesh(0.24, 0.16, 2.35, 4, 1), math3d.Translate(math3d.Vec3{Y: 0.65}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1.0, Z: 0.32})))
+	b.appendTransformed(frustumMesh(0.16, 0.01, 0.75, 4, 1), math3d.Translate(math3d.Vec3{Y: 3.00}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1.0, Z: 0.32})))
+	return b.m
 }

@@ -38,12 +38,16 @@ type RigBundle struct {
 	RestWorld   []math3d.Mat4
 }
 
-// CharacterMeshes holds the four skinned submeshes for one playable class.
+// CharacterMeshes holds the six skinned submeshes for one playable anime class
+// so fabric, skin, leather/gold accents, hair, face SDF, and weapon each use
+// dedicated clean shading without texture stripes bleeding across limbs.
 type CharacterMeshes struct {
-	Body   render3d.SkinnedMesh
-	Hair   render3d.SkinnedMesh
-	Face   render3d.SkinnedMesh
-	Weapon render3d.SkinnedMesh
+	Body    render3d.SkinnedMesh
+	Skin    render3d.SkinnedMesh
+	Accents render3d.SkinnedMesh
+	Hair    render3d.SkinnedMesh
+	Face    render3d.SkinnedMesh
+	Weapon  render3d.SkinnedMesh
 }
 
 // AnimState describes the per-frame locomotion and combat animation inputs.
@@ -90,12 +94,12 @@ func NewAnimeRig() (*RigBundle, error) {
 		{Name: "cape_1", Parent: JointChest, Rest: t(0, 0.04, -0.20)},
 		{Name: "cape_2", Parent: JointCape1, Rest: t(0, -0.36, -0.06)},
 
-		// Limbs and right-hand weapon mount.
-		{Name: "arm_l", Parent: JointChest, Rest: t(-0.26, 0.08, 0)},
-		{Name: "arm_r", Parent: JointChest, Rest: t(0.26, 0.08, 0)},
-		{Name: "weapon", Parent: JointArmR, Rest: t(0.11, -0.42, 0.14)},
-		{Name: "leg_l", Parent: JointHips, Rest: t(-0.12, -0.06, 0)},
-		{Name: "leg_r", Parent: JointHips, Rest: t(0.12, -0.06, 0)},
+		// Limbs and right-hand weapon mount (angled gracefully to the right side).
+		{Name: "arm_l", Parent: JointChest, Rest: t(-0.22, 0.08, 0)},
+		{Name: "arm_r", Parent: JointChest, Rest: t(0.22, 0.08, 0)},
+		{Name: "weapon", Parent: JointArmR, Rest: t(0.10, -0.44, 0.04)},
+		{Name: "leg_l", Parent: JointHips, Rest: t(-0.105, -0.04, 0)},
+		{Name: "leg_r", Parent: JointHips, Rest: t(0.105, -0.04, 0)},
 	}
 
 	rig, err := anim3d.NewRigFromBones(bones)
@@ -261,13 +265,12 @@ func computeWorldMatrices(rig *anim3d.Rig, pose anim3d.Pose, dst []math3d.Mat4) 
 	}
 }
 
-// BuildCharacterMeshes builds the four skinned submeshes (body+cape, anime hair
-// with twin-tails, anime face for SDF shading, and role weapon) bound to the
-// 16-bone skeleton rest pose.
+// BuildCharacterMeshes builds the six sculpted anime submeshes (tailored outfit
+// & pleated skirt, porcelain skin, boots/belt/gloves accents, curved layered hair,
+// anime face for SDF shading, and gracefully angled role weapon).
 func BuildCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
-	var body, hair, weapon skinnedBuilder
+	var body, skin, accents, hair, weapon skinnedBuilder
 
-	// Helper returning bind-pose joint position.
 	jpos := func(idx int) math3d.Vec3 {
 		return bundle.RestWorld[idx].TransformPoint(math3d.Vec3{})
 	}
@@ -287,76 +290,171 @@ func BuildCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
 	hairR2 := jpos(JointHairR2)
 	weap := jpos(JointWeapon)
 
-	// --- Body: sculpted anime proportions (tapered torso, flared pleated skirt, rounded limbs, flowing cape) ---
-	// Slender neck & upper torso.
-	body.addTaperedCylinder(hips.Add(math3d.Vec3{Y: -0.02}), hips.Add(math3d.Vec3{Y: 0.24}), 0.16, 0.135, 1.0, 0.76, 12, JointSpine)
-	body.addTaperedCylinder(chest.Add(math3d.Vec3{Y: -0.14}), chest.Add(math3d.Vec3{Y: 0.13}), 0.145, 0.195, 1.0, 0.74, 12, JointChest)
-	body.addTaperedCylinder(chest.Add(math3d.Vec3{Y: 0.11}), chest.Add(math3d.Vec3{Y: 0.24}), 0.085, 0.068, 1.0, 1.0, 10, JointNeck)
-	// Rounded shoulder pauldrons / puffed sleeves.
-	body.addSphere(armL.Add(math3d.Vec3{X: 0.01, Y: -0.01}), math3d.Vec3{X: 0.095, Y: 0.09, Z: 0.095}, 8, 10, JointArmL)
-	body.addSphere(armR.Add(math3d.Vec3{X: -0.01, Y: -0.01}), math3d.Vec3{X: 0.095, Y: 0.09, Z: 0.095}, 8, 10, JointArmR)
-	// Flared anime coat / pleated skirt around hips.
-	body.addTaperedCylinder(hips.Add(math3d.Vec3{Y: -0.26}), hips.Add(math3d.Vec3{Y: 0.02}), 0.30, 0.165, 1.0, 0.84, 14, JointHips)
-	// Tapered sleeves / arms with subtle cuff flare.
-	body.addTaperedCylinder(armL.Add(math3d.Vec3{X: -0.04, Y: -0.44}), armL.Add(math3d.Vec3{X: -0.01, Y: -0.02}), 0.056, 0.072, 1.0, 1.0, 10, JointArmL)
-	body.addTaperedCylinder(armR.Add(math3d.Vec3{X: 0.04, Y: -0.44}), armR.Add(math3d.Vec3{X: 0.01, Y: -0.02}), 0.056, 0.072, 1.0, 1.0, 10, JointArmR)
-	// Slender anime legs & cuffed riding boots.
-	body.addTaperedCylinder(legL.Add(math3d.Vec3{Y: -0.76}), legL.Add(math3d.Vec3{Y: -0.02}), 0.064, 0.086, 1.0, 1.05, 10, JointLegL)
-	body.addTaperedCylinder(legR.Add(math3d.Vec3{Y: -0.76}), legR.Add(math3d.Vec3{Y: -0.02}), 0.064, 0.086, 1.0, 1.05, 10, JointLegR)
-	body.addSphere(legL.Add(math3d.Vec3{Y: -0.75, Z: 0.04}), math3d.Vec3{X: 0.072, Y: 0.055, Z: 0.11}, 6, 8, JointLegL)
-	body.addSphere(legR.Add(math3d.Vec3{Y: -0.75, Z: 0.04}), math3d.Vec3{X: 0.072, Y: 0.055, Z: 0.11}, 6, 8, JointLegR)
-	// Flowing tapered two-segment cape driven by SpringBones (cape_1 -> cape_2).
-	body.addTaperedCylinder(cape1.Add(math3d.Vec3{Y: -0.34, Z: -0.05}), cape1.Add(math3d.Vec3{Y: 0.02, Z: 0.0}), 0.25, 0.18, 1.0, 0.22, 10, JointCape1)
-	body.addTaperedCylinder(cape2.Add(math3d.Vec3{Y: -0.36, Z: -0.05}), cape2.Add(math3d.Vec3{Y: 0.02, Z: 0.0}), 0.30, 0.24, 1.0, 0.18, 10, JointCape2)
+	// --- 1. Body (tailored anime bodice, flared pleated A-line skirt, sleeves, flowing cape) ---
+	// Slender hourglass waist -> tailored anime chest bodice
+	body.addLoft([]loftRing{
+		{pos: hips.Add(math3d.Vec3{Y: -0.02}), rx: 0.155, rz: 0.120, v: 0.55},
+		{pos: hips.Add(math3d.Vec3{Y: 0.14}), rx: 0.118, rz: 0.095, v: 0.42},
+		{pos: chest.Add(math3d.Vec3{Y: -0.04}), rx: 0.155, rz: 0.128, v: 0.24},
+		{pos: chest.Add(math3d.Vec3{Y: 0.09}), rx: 0.168, rz: 0.115, v: 0.08},
+		{pos: chest.Add(math3d.Vec3{Y: 0.14}), rx: 0.095, rz: 0.085, v: 0.02},
+	}, 16, 0, JointChest)
 
-	// --- Hair: sculpted anime hair dome, tapering layered bangs, and flowing twin-tails ---
-	hair.addSphere(head.Add(math3d.Vec3{Y: 0.06, Z: -0.03}), math3d.Vec3{X: 0.245, Y: 0.23, Z: 0.245}, 12, 16, JointHead)
-	// Back hair bob skirt framing the neck.
-	hair.addTaperedCylinder(head.Add(math3d.Vec3{Y: -0.18, Z: -0.10}), head.Add(math3d.Vec3{Y: 0.08, Z: -0.06}), 0.22, 0.23, 1.0, 0.68, 12, JointHead)
-	// Sculpted tapered side bangs framing the anime face.
-	hair.addTaperedCylinder(head.Add(math3d.Vec3{X: -0.18, Y: -0.16, Z: 0.11}), head.Add(math3d.Vec3{X: -0.15, Y: 0.14, Z: 0.13}), 0.028, 0.068, 1.0, 0.8, 8, JointHead)
-	hair.addTaperedCylinder(head.Add(math3d.Vec3{X: 0.18, Y: -0.16, Z: 0.11}), head.Add(math3d.Vec3{X: 0.15, Y: 0.14, Z: 0.13}), 0.028, 0.068, 1.0, 0.8, 8, JointHead)
-	// Crown fringe locks.
-	hair.addTaperedCylinder(head.Add(math3d.Vec3{X: -0.06, Y: 0.04, Z: 0.21}), head.Add(math3d.Vec3{X: -0.03, Y: 0.22, Z: 0.13}), 0.024, 0.065, 1.2, 0.7, 8, JointHead)
-	hair.addTaperedCylinder(head.Add(math3d.Vec3{X: 0.06, Y: 0.04, Z: 0.21}), head.Add(math3d.Vec3{X: 0.03, Y: 0.22, Z: 0.13}), 0.024, 0.065, 1.2, 0.7, 8, JointHead)
-	// Flowing tapered twin-tail hair locks driven by hair_l1..2 and hair_r1..2 spring bones.
-	hair.addTaperedCylinder(hairL1.Add(math3d.Vec3{X: -0.06, Y: -0.28, Z: -0.04}), hairL1.Add(math3d.Vec3{X: 0.0, Y: 0.04, Z: 0.0}), 0.072, 0.060, 1.0, 0.85, 8, JointHairL1)
-	hair.addTaperedCylinder(hairL2.Add(math3d.Vec3{X: -0.06, Y: -0.34, Z: -0.04}), hairL2.Add(math3d.Vec3{X: 0.0, Y: 0.02, Z: 0.0}), 0.020, 0.068, 1.0, 0.85, 8, JointHairL2)
-	hair.addTaperedCylinder(hairR1.Add(math3d.Vec3{X: 0.06, Y: -0.28, Z: -0.04}), hairR1.Add(math3d.Vec3{X: 0.0, Y: 0.04, Z: 0.0}), 0.072, 0.060, 1.0, 0.85, 8, JointHairR1)
-	hair.addTaperedCylinder(hairR2.Add(math3d.Vec3{X: 0.06, Y: -0.34, Z: -0.04}), hairR2.Add(math3d.Vec3{X: 0.0, Y: 0.02, Z: 0.0}), 0.020, 0.068, 1.0, 0.85, 8, JointHairR2)
+	// Sculpted flared pleated A-line Genshin skirt with wavy hem!
+	body.addLoft([]loftRing{
+		{pos: hips.Add(math3d.Vec3{Y: 0.06}), rx: 0.135, rz: 0.108, v: 0.48},
+		{pos: hips.Add(math3d.Vec3{Y: -0.06}), rx: 0.215, rz: 0.185, v: 0.65},
+		{pos: hips.Add(math3d.Vec3{Y: -0.22}), rx: 0.305, rz: 0.270, v: 0.85},
+		{pos: hips.Add(math3d.Vec3{Y: -0.34}), rx: 0.355, rz: 0.315, v: 0.98},
+	}, 20, 0.055, JointHips)
 
-	// --- Face: dedicated head sphere with clean frontal UV projection for eyes & face SDF ---
-	face := buildAnimeFaceMesh(head, 0.22, JointHead)
+	// Graceful puffed upper sleeves
+	body.addLoft([]loftRing{
+		{pos: armL.Add(math3d.Vec3{Y: 0.03}), rx: 0.065, rz: 0.065, v: 0.08},
+		{pos: armL.Add(math3d.Vec3{X: -0.02, Y: -0.06}), rx: 0.086, rz: 0.082, v: 0.24},
+		{pos: armL.Add(math3d.Vec3{X: -0.03, Y: -0.20}), rx: 0.064, rz: 0.064, v: 0.48},
+	}, 12, 0, JointArmL)
+	body.addLoft([]loftRing{
+		{pos: armR.Add(math3d.Vec3{Y: 0.03}), rx: 0.065, rz: 0.065, v: 0.08},
+		{pos: armR.Add(math3d.Vec3{X: 0.02, Y: -0.06}), rx: 0.086, rz: 0.082, v: 0.24},
+		{pos: armR.Add(math3d.Vec3{X: 0.03, Y: -0.20}), rx: 0.064, rz: 0.064, v: 0.48},
+	}, 12, 0, JointArmR)
 
-	// --- Weapon: sculpted class-distinct fantasy armaments ---
+	// Flowing split swallowtail cape driven by SpringBones (cape_1 -> cape_2)
+	body.addLoft([]loftRing{
+		{pos: cape1.Add(math3d.Vec3{Y: 0.02, Z: 0.02}), rx: 0.16, rz: 0.032, v: 0.30},
+		{pos: cape1.Add(math3d.Vec3{Y: -0.18, Z: -0.03}), rx: 0.21, rz: 0.030, v: 0.56},
+		{pos: cape1.Add(math3d.Vec3{Y: -0.35, Z: -0.06}), rx: 0.24, rz: 0.025, v: 0.72},
+	}, 12, 0.04, JointCape1)
+	body.addLoft([]loftRing{
+		{pos: cape2.Add(math3d.Vec3{Y: 0.02, Z: 0.0}), rx: 0.23, rz: 0.024, v: 0.72},
+		{pos: cape2.Add(math3d.Vec3{Y: -0.20, Z: -0.04}), rx: 0.28, rz: 0.022, v: 0.88},
+		{pos: cape2.Add(math3d.Vec3{Y: -0.38, Z: -0.08}), rx: 0.24, rz: 0.018, v: 0.98},
+	}, 12, 0.05, JointCape2)
+
+	// --- 2. Skin (slender porcelain anime neck, lower arms/hands, upper thighs) ---
+	skin.addLoft([]loftRing{
+		{pos: chest.Add(math3d.Vec3{Y: 0.12}), rx: 0.060, rz: 0.058, v: 0.5},
+		{pos: chest.Add(math3d.Vec3{Y: 0.26}), rx: 0.052, rz: 0.050, v: 0.5},
+	}, 10, 0, JointNeck)
+	skin.addLoft([]loftRing{
+		{pos: armL.Add(math3d.Vec3{X: -0.03, Y: -0.18}), rx: 0.046, rz: 0.046, v: 0.5},
+		{pos: armL.Add(math3d.Vec3{X: -0.04, Y: -0.34}), rx: 0.038, rz: 0.038, v: 0.5},
+	}, 10, 0, JointArmL)
+	skin.addLoft([]loftRing{
+		{pos: armR.Add(math3d.Vec3{X: 0.03, Y: -0.18}), rx: 0.046, rz: 0.046, v: 0.5},
+		{pos: armR.Add(math3d.Vec3{X: 0.04, Y: -0.34}), rx: 0.038, rz: 0.038, v: 0.5},
+	}, 10, 0, JointArmR)
+	// Slender anime thighs visible cleanly between flared skirt & tall boots
+	skin.addLoft([]loftRing{
+		{pos: legL.Add(math3d.Vec3{Y: -0.02}), rx: 0.078, rz: 0.080, v: 0.5},
+		{pos: legL.Add(math3d.Vec3{Y: -0.36}), rx: 0.060, rz: 0.062, v: 0.5},
+	}, 12, 0, JointLegL)
+	skin.addLoft([]loftRing{
+		{pos: legR.Add(math3d.Vec3{Y: -0.02}), rx: 0.078, rz: 0.080, v: 0.5},
+		{pos: legR.Add(math3d.Vec3{Y: -0.36}), rx: 0.060, rz: 0.062, v: 0.5},
+	}, 12, 0, JointLegR)
+
+	// --- 3. Accents (tailored waist belt, cuffs/gloves, knee-high sculpted riding boots) ---
+	accents.addLoft([]loftRing{
+		{pos: hips.Add(math3d.Vec3{Y: 0.09}), rx: 0.140, rz: 0.112, v: 0.2},
+		{pos: hips.Add(math3d.Vec3{Y: 0.04}), rx: 0.150, rz: 0.120, v: 0.8},
+	}, 16, 0, JointHips)
+	// Delicate gloved hands
+	accents.addLoft([]loftRing{
+		{pos: armL.Add(math3d.Vec3{X: -0.04, Y: -0.32}), rx: 0.044, rz: 0.044, v: 0.2},
+		{pos: armL.Add(math3d.Vec3{X: -0.04, Y: -0.45}), rx: 0.036, rz: 0.042, v: 0.9},
+	}, 10, 0, JointArmL)
+	accents.addLoft([]loftRing{
+		{pos: armR.Add(math3d.Vec3{X: 0.04, Y: -0.32}), rx: 0.044, rz: 0.044, v: 0.2},
+		{pos: armR.Add(math3d.Vec3{X: 0.04, Y: -0.45}), rx: 0.036, rz: 0.042, v: 0.9},
+	}, 10, 0, JointArmR)
+	// Sculpted knee-high anime riding boots with flared cuff & slender ankle
+	for _, leg := range []struct {
+		p math3d.Vec3
+		j uint16
+	}{{legL, JointLegL}, {legR, JointLegR}} {
+		accents.addLoft([]loftRing{
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.34}), rx: 0.068, rz: 0.070, v: 0.1},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.52}), rx: 0.056, rz: 0.060, v: 0.5},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.72}), rx: 0.046, rz: 0.052, v: 0.85},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.80, Z: 0.02}), rx: 0.056, rz: 0.095, v: 0.98},
+		}, 12, 0, leg.j)
+	}
+
+	// --- 4. Hair: sculpted silky Genshin hair dome, layered wispy bangs & flowing twin-tails ---
+	hair.addSphere(head.Add(math3d.Vec3{Y: 0.055, Z: -0.035}), math3d.Vec3{X: 0.238, Y: 0.225, Z: 0.242}, 14, 18, JointHead)
+	// Curved back hair mantle
+	hair.addLoft([]loftRing{
+		{pos: head.Add(math3d.Vec3{Y: 0.12, Z: -0.07}), rx: 0.22, rz: 0.16, v: 0.20},
+		{pos: head.Add(math3d.Vec3{Y: -0.04, Z: -0.10}), rx: 0.23, rz: 0.15, v: 0.55},
+		{pos: head.Add(math3d.Vec3{Y: -0.22, Z: -0.12}), rx: 0.18, rz: 0.10, v: 0.95},
+	}, 14, 0.06, JointHead)
+	// Curved wispy forehead bangs parted gracefully above the anime eyes
+	for _, bx := range []float32{-0.13, -0.05, 0.04, 0.12} {
+		hair.addLoft([]loftRing{
+			{pos: head.Add(math3d.Vec3{X: bx * 0.75, Y: 0.21, Z: 0.12}), rx: 0.048, rz: 0.038, v: 0.15},
+			{pos: head.Add(math3d.Vec3{X: bx, Y: 0.12, Z: 0.20}), rx: 0.036, rz: 0.028, v: 0.55},
+			{pos: head.Add(math3d.Vec3{X: bx * 1.12, Y: 0.03, Z: 0.225}), rx: 0.012, rz: 0.012, v: 0.95},
+		}, 8, 0, JointHead)
+	}
+	// Long cheek-framing side hair locks
+	for _, sx := range [2]float32{-1, 1} {
+		hair.addLoft([]loftRing{
+			{pos: head.Add(math3d.Vec3{X: sx * 0.17, Y: 0.12, Z: 0.09}), rx: 0.055, rz: 0.045, v: 0.20},
+			{pos: head.Add(math3d.Vec3{X: sx * 0.195, Y: -0.04, Z: 0.125}), rx: 0.044, rz: 0.035, v: 0.60},
+			{pos: head.Add(math3d.Vec3{X: sx * 0.175, Y: -0.24, Z: 0.11}), rx: 0.014, rz: 0.014, v: 0.98},
+		}, 8, 0, JointHead)
+	}
+	// Flowing curved twin-tail hair locks driven by SpringBones
+	hair.addLoft([]loftRing{
+		{pos: hairL1.Add(math3d.Vec3{Y: 0.03}), rx: 0.062, rz: 0.058, v: 0.25},
+		{pos: hairL1.Add(math3d.Vec3{X: -0.06, Y: -0.14, Z: -0.03}), rx: 0.072, rz: 0.065, v: 0.55},
+		{pos: hairL1.Add(math3d.Vec3{X: -0.08, Y: -0.29, Z: -0.05}), rx: 0.058, rz: 0.052, v: 0.75},
+	}, 10, 0, JointHairL1)
+	hair.addLoft([]loftRing{
+		{pos: hairL2.Add(math3d.Vec3{Y: 0.02}), rx: 0.058, rz: 0.052, v: 0.72},
+		{pos: hairL2.Add(math3d.Vec3{X: -0.05, Y: -0.18, Z: -0.04}), rx: 0.046, rz: 0.042, v: 0.88},
+		{pos: hairL2.Add(math3d.Vec3{X: -0.08, Y: -0.38, Z: -0.06}), rx: 0.010, rz: 0.010, v: 0.99},
+	}, 10, 0, JointHairL2)
+	hair.addLoft([]loftRing{
+		{pos: hairR1.Add(math3d.Vec3{Y: 0.03}), rx: 0.062, rz: 0.058, v: 0.25},
+		{pos: hairR1.Add(math3d.Vec3{X: 0.06, Y: -0.14, Z: -0.03}), rx: 0.072, rz: 0.065, v: 0.55},
+		{pos: hairR1.Add(math3d.Vec3{X: 0.08, Y: -0.29, Z: -0.05}), rx: 0.058, rz: 0.052, v: 0.75},
+	}, 10, 0, JointHairR1)
+	hair.addLoft([]loftRing{
+		{pos: hairR2.Add(math3d.Vec3{Y: 0.02}), rx: 0.058, rz: 0.052, v: 0.72},
+		{pos: hairR2.Add(math3d.Vec3{X: 0.05, Y: -0.18, Z: -0.04}), rx: 0.046, rz: 0.042, v: 0.88},
+		{pos: hairR2.Add(math3d.Vec3{X: 0.08, Y: -0.38, Z: -0.06}), rx: 0.010, rz: 0.010, v: 0.99},
+	}, 10, 0, JointHairR2)
+
+	// --- 5. Face: smooth anime head with frontal UV projection for eyes & face SDF ---
+	face := buildAnimeFaceMesh(head, 0.215, JointHead)
+
+	// --- 6. Weapon: held gracefully angled outward & back at right side (never blocking face!) ---
 	switch classIdx % 3 {
-	case 0: // Vanguard: beveled Favonius claymore in right hand + sculpted kite shield on left arm
-		// Grip & pommel
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.28, Z: 0.20}), weap.Add(math3d.Vec3{Y: -0.08, Z: 0.20}), 0.026, 0.028, 1, 1, 8, JointWeapon)
-		weapon.addSphere(weap.Add(math3d.Vec3{Y: -0.30, Z: 0.20}), math3d.Vec3{X: 0.045, Y: 0.045, Z: 0.045}, 6, 8, JointWeapon)
-		// Sculpted wing crossguard
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: -0.18, Y: -0.07, Z: 0.20}), weap.Add(math3d.Vec3{X: 0.18, Y: -0.07, Z: 0.20}), 0.032, 0.032, 1, 1, 8, JointWeapon)
-		// Tapered diamond-section greatsword blade
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.06, Z: 0.20}), weap.Add(math3d.Vec3{Y: 0.72, Z: 0.20}), 0.068, 0.044, 1.0, 0.35, 6, JointWeapon)
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: 0.72, Z: 0.20}), weap.Add(math3d.Vec3{Y: 0.94, Z: 0.20}), 0.044, 0.004, 1.0, 0.35, 6, JointWeapon)
-		// Heraldic tapered kite shield on left forearm
-		weapon.addTaperedCylinder(armL.Add(math3d.Vec3{X: -0.15, Y: -0.52, Z: 0.10}), armL.Add(math3d.Vec3{X: -0.15, Y: -0.04, Z: 0.10}), 0.06, 0.24, 0.28, 1.0, 8, JointArmL)
-	case 1: // Cleric: ornate sanctuary crescent staff with floating emerald crystal
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.42, Z: 0.16}), weap.Add(math3d.Vec3{Y: 0.88, Z: 0.16}), 0.026, 0.034, 1, 1, 8, JointWeapon)
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: 0.84, Z: 0.16}), weap.Add(math3d.Vec3{Y: 0.96, Z: 0.16}), 0.038, 0.088, 1, 1, 8, JointWeapon)
-		// Diamond-faceted glowing staff orb
-		weapon.addSphere(weap.Add(math3d.Vec3{Y: 1.12, Z: 0.16}), math3d.Vec3{X: 0.12, Y: 0.16, Z: 0.12}, 8, 10, JointWeapon)
-	default: // Arcanist: celestial spire catalyst with floating astral orb & twin rings
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.34, Z: 0.16}), weap.Add(math3d.Vec3{Y: 0.72, Z: 0.16}), 0.024, 0.032, 1, 1, 8, JointWeapon)
-		weapon.addSphere(weap.Add(math3d.Vec3{Y: 0.94, Z: 0.16}), math3d.Vec3{X: 0.13, Y: 0.13, Z: 0.13}, 8, 12, JointWeapon)
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: 0.90, Z: 0.16}), weap.Add(math3d.Vec3{Y: 0.98, Z: 0.16}), 0.21, 0.21, 1, 1, 12, JointWeapon)
+	case 0: // Vanguard: sleek Favonius skyward sword angled gracefully to outer right + light buckler
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.06, Y: -0.14, Z: -0.16}), weap.Add(math3d.Vec3{X: 0.14, Y: 0.06, Z: 0.04}), 0.022, 0.024, 1, 1, 8, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.04, Y: 0.06, Z: 0.04}), weap.Add(math3d.Vec3{X: 0.26, Y: 0.06, Z: 0.04}), 0.026, 0.026, 1, 1, 8, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.15, Y: 0.06, Z: 0.04}), weap.Add(math3d.Vec3{X: 0.34, Y: 0.68, Z: -0.22}), 0.054, 0.036, 1.0, 0.30, 6, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.34, Y: 0.68, Z: -0.22}), weap.Add(math3d.Vec3{X: 0.40, Y: 0.88, Z: -0.30}), 0.036, 0.004, 1.0, 0.30, 6, JointWeapon)
+		// Sleek arm-mounted heraldic kite buckler on outer left forearm
+		weapon.addTaperedCylinder(armL.Add(math3d.Vec3{X: -0.13, Y: -0.46, Z: 0.02}), armL.Add(math3d.Vec3{X: -0.13, Y: -0.12, Z: 0.02}), 0.05, 0.17, 0.24, 1.0, 8, JointArmL)
+	case 1: // Cleric: graceful sanctuary crystal staff held vertically at right side
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.16, Y: -0.40, Z: 0.02}), weap.Add(math3d.Vec3{X: 0.22, Y: 0.86, Z: -0.06}), 0.020, 0.026, 1, 1, 8, JointWeapon)
+		weapon.addSphere(weap.Add(math3d.Vec3{X: 0.23, Y: 1.02, Z: -0.07}), math3d.Vec3{X: 0.10, Y: 0.14, Z: 0.10}, 8, 10, JointWeapon)
+	default: // Arcanist: floating astral catalyst prism hovering beside right hand
+		weapon.addSphere(weap.Add(math3d.Vec3{X: 0.24, Y: 0.28, Z: 0.14}), math3d.Vec3{X: 0.10, Y: 0.15, Z: 0.10}, 8, 10, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.24, Y: 0.25, Z: 0.14}), weap.Add(math3d.Vec3{X: 0.24, Y: 0.31, Z: 0.14}), 0.18, 0.18, 1, 1, 12, JointWeapon)
 	}
 
 	return CharacterMeshes{
-		Body:   body.build(),
-		Hair:   hair.build(),
-		Face:   face,
-		Weapon: weapon.build(),
+		Body:    body.build(),
+		Skin:    skin.build(),
+		Accents: accents.build(),
+		Hair:    hair.build(),
+		Face:    face,
+		Weapon:  weapon.build(),
 	}
 }
 
@@ -570,6 +668,103 @@ func (b *skinnedBuilder) addTaperedCylinder(p0, p1 math3d.Vec3, r0, r1, scaleX, 
 	}
 	addCap(p1, r1, up, false)
 	addCap(p0, r0, up.Scale(-1), true)
+}
+
+type loftRing struct {
+	pos    math3d.Vec3
+	rx, rz float32
+	v      float32
+}
+
+// addLoft builds a smooth outward-wound multi-ring sculpted organic surface with
+// optional skirt pleat ripples and closed top/bottom caps.
+func (b *skinnedBuilder) addLoft(rings []loftRing, slices int, pleatAmp float32, joint uint16) {
+	if len(rings) < 2 || slices < 4 {
+		return
+	}
+	// Ensure rings run top-to-bottom in Y so outward winding is always consistent.
+	if rings[0].pos.Y < rings[len(rings)-1].pos.Y {
+		rev := make([]loftRing, len(rings))
+		for i := range rings {
+			rev[i] = rings[len(rings)-1-i]
+		}
+		rings = rev
+	}
+	base := uint32(len(b.m.Positions))
+	stride := uint32(slices + 1)
+	for ri, rg := range rings {
+		for s := 0; s <= slices; s++ {
+			u := float32(s) / float32(slices)
+			ang := float64(u) * 2 * math.Pi
+			ca, sa := float32(math.Cos(ang)), float32(math.Sin(ang))
+			pleat := float32(1.0)
+			if pleatAmp > 0 {
+				pleat = 1.0 + pleatAmp*float32(math.Cos(ang*10.0))
+			}
+			pos := math3d.Vec3{
+				X: rg.pos.X + ca*rg.rx*pleat,
+				Y: rg.pos.Y,
+				Z: rg.pos.Z + sa*rg.rz*pleat,
+			}
+			// Approximate smooth outward normal incorporating vertical slope.
+			slopeY := float32(0)
+			if ri > 0 && ri < len(rings)-1 {
+				dr := (rings[ri+1].rx - rings[ri-1].rx) * 0.5
+				dy := (rings[ri-1].pos.Y - rings[ri+1].pos.Y) * 0.5
+				if dy > 1e-4 {
+					slopeY = dr / dy
+				}
+			}
+			n := math3d.Vec3{X: ca / max(rg.rx, 0.01), Y: slopeY, Z: sa / max(rg.rz, 0.01)}.Norm()
+			b.m.Positions = append(b.m.Positions, pos)
+			b.m.Normals = append(b.m.Normals, n)
+			b.m.UVs = append(b.m.UVs, math3d.Vec2{X: u, Y: rg.v})
+			b.m.Joints = append(b.m.Joints, [4]uint16{joint, 0, 0, 0})
+			b.m.Weights = append(b.m.Weights, math3d.Vec4{X: 1})
+		}
+	}
+	for ri := uint32(0); ri < uint32(len(rings)-1); ri++ {
+		for s := uint32(0); s < uint32(slices); s++ {
+			t0 := base + ri*stride + s
+			t1 := t0 + 1
+			b0 := t0 + stride
+			b1 := b0 + 1
+			// Outward-facing CCW winding around +Y (right x fwd = -Y -> t0, t1, b0 is outward).
+			b.m.Indices = append(b.m.Indices, t0, t1, b0, t1, b1, b0)
+		}
+	}
+	// Close top and bottom caps cleanly.
+	addRingCap := func(rg loftRing, ny float32, flip bool) {
+		if rg.rx < 0.012 && rg.rz < 0.012 {
+			return
+		}
+		cIdx := uint32(len(b.m.Positions))
+		b.m.Positions = append(b.m.Positions, rg.pos)
+		b.m.Normals = append(b.m.Normals, math3d.Vec3{Y: ny})
+		b.m.UVs = append(b.m.UVs, math3d.Vec2{X: 0.5, Y: rg.v})
+		b.m.Joints = append(b.m.Joints, [4]uint16{joint, 0, 0, 0})
+		b.m.Weights = append(b.m.Weights, math3d.Vec4{X: 1})
+		ringStart := uint32(len(b.m.Positions))
+		for s := 0; s <= slices; s++ {
+			u := float32(s) / float32(slices)
+			ang := float64(u) * 2 * math.Pi
+			ca, sa := float32(math.Cos(ang)), float32(math.Sin(ang))
+			b.m.Positions = append(b.m.Positions, math3d.Vec3{X: rg.pos.X + ca*rg.rx, Y: rg.pos.Y, Z: rg.pos.Z + sa*rg.rz})
+			b.m.Normals = append(b.m.Normals, math3d.Vec3{Y: ny})
+			b.m.UVs = append(b.m.UVs, math3d.Vec2{X: u, Y: rg.v})
+			b.m.Joints = append(b.m.Joints, [4]uint16{joint, 0, 0, 0})
+			b.m.Weights = append(b.m.Weights, math3d.Vec4{X: 1})
+		}
+		for s := uint32(0); s < uint32(slices); s++ {
+			if flip {
+				b.m.Indices = append(b.m.Indices, cIdx, ringStart+s, ringStart+s+1)
+			} else {
+				b.m.Indices = append(b.m.Indices, cIdx, ringStart+s+1, ringStart+s)
+			}
+		}
+	}
+	addRingCap(rings[0], 1, false)
+	addRingCap(rings[len(rings)-1], -1, true)
 }
 
 func (b *skinnedBuilder) build() render3d.SkinnedMesh {

@@ -6,9 +6,9 @@ import (
 	"math"
 )
 
-// AnimeRampImage generates a 64x1 stylized anime cel-shading ramp texture with
-// a cool atmospheric shadow tint, subtle warm peach subsurface terminator line,
-// and bright sunlit highlight band.
+// AnimeRampImage generates a 64x1 stylized Genshin anime cel-shading ramp with
+// a luminous cool-periwinkle shadow tint, warm peach subsurface terminator line,
+// and clean bright sunlit highlight band.
 func AnimeRampImage(shadowTint [3]float32, warmBand [3]float32) *image.NRGBA {
 	const w = 64
 	img := image.NewNRGBA(image.Rect(0, 0, w, 1))
@@ -16,24 +16,20 @@ func AnimeRampImage(shadowTint [3]float32, warmBand [3]float32) *image.NRGBA {
 		u := float32(x) / float32(w-1)
 		var r, g, b float32
 		switch {
-		case u < 0.36:
-			// Deep cool shadow band.
+		case u < 0.38:
 			r, g, b = shadowTint[0], shadowTint[1], shadowTint[2]
-		case u < 0.48:
-			// Warm subsurface scattering terminator line (signature anime skin/fabric glow).
-			t := (u - 0.36) / 0.12
+		case u < 0.50:
+			t := (u - 0.38) / 0.12
 			r = lerp(shadowTint[0], warmBand[0], t)
 			g = lerp(shadowTint[1], warmBand[1], t)
 			b = lerp(shadowTint[2], warmBand[2], t)
-		case u < 0.56:
-			// Crisp transition into lit zone.
-			t := (u - 0.48) / 0.08
+		case u < 0.60:
+			t := (u - 0.50) / 0.10
 			r = lerp(warmBand[0], 0.96, t)
 			g = lerp(warmBand[1], 0.96, t)
 			b = lerp(warmBand[2], 0.97, t)
 		default:
-			// Clean bright lit plateau.
-			t := (u - 0.56) / 0.44
+			t := (u - 0.60) / 0.40
 			r = lerp(0.96, 1.0, t)
 			g = lerp(0.96, 1.0, t)
 			b = lerp(0.97, 1.0, t)
@@ -49,28 +45,22 @@ func AnimeRampImage(shadowTint [3]float32, warmBand [3]float32) *image.NRGBA {
 }
 
 // FaceSDFImage generates a 64x64 stylized anime face shadow threshold map.
-// Higher grayscale values stay lit at steeper side-light angles; lower values
-// enter shadow earlier (temple -> cheek -> nose bridge -> opposite cheek).
-// The shader flips U horizontally when the key light is on the right side.
 func FaceSDFImage() *image.NRGBA {
 	const size = 64
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	for y := range size {
-		v := float64(y) / float64(size-1) // 0=top forehead, 1=chin
+		v := float64(y) / float64(size-1)
 		for x := range size {
-			u := float64(x) / float64(size-1) // 0=left temple, 1=right temple
-
-			// Smooth monotonic horizontal sweep across the face with gentle nose/cheek curvature.
+			u := float64(x) / float64(size-1)
 			cheekCurve := 0.08 * math.Sin(v*math.Pi)
 			noseBump := 0.06 * math.Exp(-math.Pow((u-0.50)/0.08, 2)) * math.Exp(-math.Pow((v-0.54)/0.14, 2))
 			foreheadLift := 0.05 * math.Exp(-math.Pow((v-0.20)/0.18, 2))
-
-			threshold := 0.10 + 0.80*(1.0-u) + cheekCurve + noseBump + foreheadLift
-			if threshold < 0.04 {
-				threshold = 0.04
+			threshold := 0.12 + 0.78*(1.0-u) + cheekCurve + noseBump + foreheadLift
+			if threshold < 0.05 {
+				threshold = 0.05
 			}
-			if threshold > 0.96 {
-				threshold = 0.96
+			if threshold > 0.95 {
+				threshold = 0.95
 			}
 			g := toU8(float32(threshold))
 			img.SetNRGBA(x, y, color.NRGBA{R: g, G: g, B: g, A: 255})
@@ -79,27 +69,32 @@ func FaceSDFImage() *image.NRGBA {
 	return img
 }
 
-// AnimeFaceAlbedoImage generates a 128x128 anime face diffuse texture with
-// clean cel skin, stylized large eyes (iris tinted by eyeColor), bright eye
-// catchlights, gentle cheek blush, and a minimal mouth line.
+// AnimeFaceAlbedoImage generates a crisp 256x256 Genshin-style anime face texture:
+// luminous porcelain skin, large expressive almond eyes with swept upper lashes,
+// jewel-like vertical iris gradient + lower crescent glow + twin starlight catchlights,
+// delicate eyebrows, soft coral cheek blush, and a subtle anime smile.
 func AnimeFaceAlbedoImage(eyeColor [3]uint8) *image.NRGBA {
-	const size = 128
+	const size = 256
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 
-	skin := color.NRGBA{R: 253, G: 232, B: 218, A: 255}
-	lash := color.NRGBA{R: 42, G: 36, B: 58, A: 255}
-	blush := color.NRGBA{R: 248, G: 178, B: 176, A: 255}
-	mouth := color.NRGBA{R: 196, G: 118, B: 116, A: 255}
-	eyeDark := color.NRGBA{
-		R: uint8(int(eyeColor[0]) / 2),
-		G: uint8(int(eyeColor[1]) / 2),
-		B: uint8(int(eyeColor[2]) / 2),
+	skin := color.NRGBA{R: 254, G: 236, B: 224, A: 255}
+	lash := color.NRGBA{R: 48, G: 36, B: 58, A: 255}
+	brow := color.NRGBA{R: 92, G: 76, B: 102, A: 255}
+	blush := color.NRGBA{R: 250, G: 176, B: 176, A: 255}
+	mouth := color.NRGBA{R: 210, G: 126, B: 126, A: 255}
+	nose := color.NRGBA{R: 226, G: 190, B: 178, A: 255}
+
+	eyeDeep := color.NRGBA{
+		R: uint8(int(eyeColor[0]) * 38 / 100),
+		G: uint8(int(eyeColor[1]) * 38 / 100),
+		B: uint8(int(eyeColor[2]) * 48 / 100),
 		A: 255,
 	}
-	eyeBright := color.NRGBA{
-		R: uint8(min(255, int(eyeColor[0])+55)),
-		G: uint8(min(255, int(eyeColor[1])+55)),
-		B: uint8(min(255, int(eyeColor[2])+55)),
+	eyeMid := color.NRGBA{R: eyeColor[0], G: eyeColor[1], B: eyeColor[2], A: 255}
+	eyeGlow := color.NRGBA{
+		R: uint8(min(255, int(eyeColor[0])+95)),
+		G: uint8(min(255, int(eyeColor[1])+95)),
+		B: uint8(min(255, int(eyeColor[2])+95)),
 		A: 255,
 	}
 
@@ -109,59 +104,195 @@ func AnimeFaceAlbedoImage(eyeColor [3]uint8) *image.NRGBA {
 			u := float64(x) / float64(size-1)
 			c := skin
 
-			// Soft cheek blush ellipses under both eyes.
-			for _, cx := range [2]float64{0.31, 0.69} {
-				dx := (u - cx) / 0.085
-				dy := (v - 0.61) / 0.036
+			// Soft warm peach cheek blush under both eyes.
+			for _, cx := range [2]float64{0.30, 0.70} {
+				dx := (u - cx) / 0.095
+				dy := (v - 0.62) / 0.038
 				d2 := dx*dx + dy*dy
 				if d2 < 1.0 {
-					w := float32((1.0 - d2) * 0.45)
+					w := float32(math.Pow(1.0-d2, 1.5) * 0.42)
 					c = blendNRGBA(c, blush, w)
 				}
 			}
 
-			// Stylized anime eyes (left and right).
-			for _, cx := range [2]float64{0.34, 0.66} {
-				// Sclera oval.
-				ex := (u - cx) / 0.095
-				ey := (v - 0.50) / 0.085
+			// Delicate curved eyebrows.
+			for idx, cx := range [2]float64{0.34, 0.66} {
+				side := float64(1)
+				if idx == 0 {
+					side = -1
+				}
+				du := u - cx
+				if math.Abs(du) < 0.088 {
+					archV := 0.375 + 0.014*math.Pow(du/0.088, 2) + side*du*0.04
+					if math.Abs(v-archV) < 0.008 {
+						c = blendNRGBA(c, brow, 0.85)
+					}
+				}
+			}
+
+			// Large expressive Genshin almond eyes.
+			for idx, cx := range [2]float64{0.345, 0.655} {
+				side := float64(1)
+				if idx == 0 {
+					side = -1
+				}
+				// Sclera almond silhouette
+				ex := (u - cx) / 0.096
+				ey := (v - 0.51) / 0.086
 				if ex*ex+ey*ey <= 1.0 {
-					c = color.NRGBA{R: 252, G: 252, B: 255, A: 255}
+					// Subtle top sclera shadow cast by upper lashes
+					scl := color.NRGBA{R: 252, G: 252, B: 255, A: 255}
+					if v < 0.475 {
+						scl = color.NRGBA{R: 222, G: 228, B: 242, A: 255}
+					}
+					c = scl
 				}
-				// Iris oval with vertical anime gradient.
-				ix := (u - cx) / 0.068
-				iy := (v - 0.505) / 0.072
-				if ix*ix+iy*iy <= 1.0 {
-					t := float32(math.Max(0, math.Min(1, (v-0.44)/0.13)))
-					c = blendNRGBA(eyeDark, eyeBright, t)
+				// Jewel-gradient iris
+				ix := (u - cx) / 0.066
+				iy := (v - 0.515) / 0.072
+				ir2 := ix*ix + iy*iy
+				if ir2 <= 1.0 {
+					t := float32(math.Max(0, math.Min(1, (v-0.445)/0.14)))
+					ic := blendNRGBA(eyeDeep, eyeMid, t)
+					// Luminous anime lower iris crescent glow
+					if v > 0.535 && ir2 < 0.72 {
+						glowW := float32((v - 0.535) / 0.055)
+						if glowW > 1 {
+							glowW = 1
+						}
+						ic = blendNRGBA(ic, eyeGlow, glowW*0.75)
+					}
+					// Dark outer iris ring
+					if ir2 > 0.82 {
+						ic = blendNRGBA(ic, lash, 0.65)
+					}
+					c = ic
 				}
-				// Pupil center.
-				px := (u - cx) / 0.026
-				py := (v - 0.505) / 0.030
+				// Soft deep pupil
+				px := (u - cx) / 0.025
+				py := (v - 0.512) / 0.030
 				if px*px+py*py <= 1.0 {
-					c = lash
+					c = eyeDeep
 				}
-				// Upper eyelash arc.
-				lx := (u - cx) / 0.105
-				ly := (v - 0.425) / 0.024
-				if lx*lx+ly*ly <= 1.0 && v < 0.45 {
-					c = lash
+				// Swept dark upper eyelash curve with winged outer corner
+				du := u - cx
+				if math.Abs(du) < 0.105 {
+					lashV := 0.432 + 0.032*math.Pow(du/0.105, 2) - side*du*0.035
+					thick := 0.015 * (1.0 - 0.35*math.Abs(du)/0.105)
+					if math.Abs(v-lashV) < thick {
+						c = lash
+					}
 				}
-				// Bright specular catchlight dot.
-				hx := (u - (cx - 0.026)) / 0.020
-				hy := (v - 0.475) / 0.020
-				if hx*hx+hy*hy <= 1.0 {
+				// Twin crisp anime starlight catchlights
+				h1x := (u - (cx - 0.028)) / 0.021
+				h1y := (v - 0.476) / 0.021
+				h2x := (u - (cx + 0.026)) / 0.011
+				h2y := (v - 0.552) / 0.011
+				if h1x*h1x+h1y*h1y <= 1.0 || h2x*h2x+h2y*h2y <= 1.0 {
 					c = color.NRGBA{R: 255, G: 255, B: 255, A: 255}
 				}
 			}
 
-			// Subtle anime mouth smile.
-			mx := (u - 0.50) / 0.055
-			my := (v - 0.72) / 0.012
-			if mx*mx+my*my <= 1.0 {
-				c = mouth
+			// Minimal anime nose highlight/shadow dot
+			nx := (u - 0.50) / 0.008
+			ny := (v - 0.615) / 0.010
+			if nx*nx+ny*ny <= 1.0 {
+				c = nose
 			}
 
+			// Gentle curved anime smile
+			du := u - 0.50
+			if math.Abs(du) < 0.046 {
+				smileV := 0.718 - 0.008*math.Pow(du/0.046, 2)
+				if math.Abs(v-smileV) < 0.0075 {
+					c = mouth
+				}
+			}
+
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+// AnimeOutfitAlbedoImage generates a clean, tailored 256x256 Genshin-style fabric
+// texture with smooth vertical shading, subtle pleated silk fold variation, and
+// delicate bottom-hem gold embroidery (NO repeating zebra stripes on limbs).
+func AnimeOutfitAlbedoImage(classIdx uint8) *image.NRGBA {
+	const size = 256
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+
+	var topCol, botCol, foldCol, goldCol color.NRGBA
+	switch classIdx % 3 {
+	case 0: // Vanguard: Favonius ivory-white blouse + royal cerulean knight coat & champagne gold trim
+		topCol = color.NRGBA{R: 238, G: 242, B: 248, A: 255}
+		botCol = color.NRGBA{R: 52, G: 108, B: 192, A: 255}
+		foldCol = color.NRGBA{R: 34, G: 72, B: 142, A: 255}
+		goldCol = color.NRGBA{R: 230, G: 194, B: 104, A: 255}
+	case 1: // Cleric: Mondstadt ivory & soft celadon-emerald sanctuary gown with pale gold hem
+		topCol = color.NRGBA{R: 246, G: 248, B: 242, A: 255}
+		botCol = color.NRGBA{R: 66, G: 172, B: 132, A: 255}
+		foldCol = color.NRGBA{R: 42, G: 124, B: 96, A: 255}
+		goldCol = color.NRGBA{R: 234, G: 204, B: 112, A: 255}
+	default: // Arcanist: Mona/Liyue twilight-amethyst & rose-plum silk mantle with starry gold hem
+		topCol = color.NRGBA{R: 128, G: 84, B: 192, A: 255}
+		botCol = color.NRGBA{R: 62, G: 42, B: 122, A: 255}
+		foldCol = color.NRGBA{R: 40, G: 26, B: 88, A: 255}
+		goldCol = color.NRGBA{R: 238, G: 206, B: 118, A: 255}
+	}
+
+	for y := range size {
+		v := float64(y) / float64(size-1)
+		for x := range size {
+			u := float64(x) / float64(size-1)
+			grad := float32(math.Min(1, math.Max(0, (v-0.18)/0.62)))
+			c := blendNRGBA(topCol, botCol, grad)
+
+			// Soft anime fabric pleats along U.
+			pleat := 0.5 + 0.5*math.Sin(u*math.Pi*16)
+			if pleat < 0.35 {
+				c = blendNRGBA(c, foldCol, float32((0.35-pleat)*0.55))
+			}
+			// Delicate golden embroidery trim only along the very bottom hem.
+			if v > 0.90 && v < 0.955 {
+				c = goldCol
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+// AnimeHairAlbedoImage generates a silky 256x256 Genshin hair texture with smooth
+// root-to-tip gradient, fine vertical strand highlights, and a luminous anime angel ring.
+func AnimeHairAlbedoImage(base [3]uint8) *image.NRGBA {
+	const size = 256
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	root := color.NRGBA{R: uint8(int(base[0]) * 82 / 100), G: uint8(int(base[1]) * 80 / 100), B: uint8(int(base[2]) * 90 / 100), A: 255}
+	mid := color.NRGBA{R: base[0], G: base[1], B: base[2], A: 255}
+	tip := color.NRGBA{R: uint8(min(255, int(base[0])+34)), G: uint8(min(255, int(base[1])+30)), B: uint8(min(255, int(base[2])+38)), A: 255}
+	ring := color.NRGBA{R: uint8(min(255, int(base[0])+76)), G: uint8(min(255, int(base[1])+74)), B: uint8(min(255, int(base[2])+78)), A: 255}
+
+	for y := range size {
+		v := float64(y) / float64(size-1)
+		for x := range size {
+			u := float64(x) / float64(size-1)
+			c := blendNRGBA(root, mid, float32(math.Min(1, v*1.25)))
+			if v > 0.62 {
+				c = blendNRGBA(c, tip, float32((v-0.62)/0.38)*0.65)
+			}
+			strand := 0.5 + 0.5*math.Sin(u*math.Pi*36+math.Sin(v*5)*0.5)
+			if strand > 0.68 {
+				c = blendNRGBA(c, tip, 0.24)
+			} else if strand < 0.24 {
+				c = blendNRGBA(c, root, 0.16)
+			}
+			// Soft undulating anime angel-ring specular halo.
+			ringV := 0.34 + 0.025*math.Sin(u*math.Pi*12)
+			if math.Abs(v-ringV) < 0.042 {
+				w := float32(1.0 - math.Abs(v-ringV)/0.042)
+				c = blendNRGBA(c, ring, w*w*0.62)
+			}
 			img.SetNRGBA(x, y, c)
 		}
 	}
@@ -189,104 +320,4 @@ func blendNRGBA(a, b color.NRGBA, t float32) color.NRGBA {
 		B: uint8(float32(a.B)*(1-t) + float32(b.B)*t),
 		A: 255,
 	}
-}
-
-// AnimeOutfitAlbedoImage generates a 128x128 painterly class costume texture
-// with layered fabric shading, leather belt, gold trim bands, and lapel folds.
-func AnimeOutfitAlbedoImage(classIdx uint8) *image.NRGBA {
-	const size = 128
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-
-	var primary, secondary, trim, belt color.NRGBA
-	switch classIdx % 3 {
-	case 0: // Vanguard: Favonius-style royal cobalt & silver armor with gold trim
-		primary = color.NRGBA{R: 48, G: 96, B: 176, A: 255}
-		secondary = color.NRGBA{R: 222, G: 228, B: 238, A: 255}
-		trim = color.NRGBA{R: 232, G: 190, B: 74, A: 255}
-		belt = color.NRGBA{R: 54, G: 40, B: 46, A: 255}
-	case 1: // Cleric: ivory & emerald sanctuary vestments with gold filigree
-		primary = color.NRGBA{R: 234, G: 238, B: 230, A: 255}
-		secondary = color.NRGBA{R: 46, G: 158, B: 112, A: 255}
-		trim = color.NRGBA{R: 234, G: 196, B: 82, A: 255}
-		belt = color.NRGBA{R: 62, G: 94, B: 78, A: 255}
-	default: // Arcanist: starry midnight-violet & rose-magenta mage robes
-		primary = color.NRGBA{R: 78, G: 48, B: 138, A: 255}
-		secondary = color.NRGBA{R: 182, G: 72, B: 146, A: 255}
-		trim = color.NRGBA{R: 240, G: 204, B: 96, A: 255}
-		belt = color.NRGBA{R: 42, G: 28, B: 74, A: 255}
-	}
-
-	for y := range size {
-		v := float64(y) / float64(size-1)
-		for x := range size {
-			u := float64(x) / float64(size-1)
-			// Vertical gradient gives rich anime cloth depth.
-			c := blendNRGBA(secondary, primary, float32(math.Min(1, math.Max(0, (v-0.12)/0.65))))
-
-			// Subtle vertical pleat shading across fabric.
-			pleat := 0.5 + 0.5*math.Sin(u*math.Pi*12)
-			if pleat < 0.28 {
-				c = blendNRGBA(c, belt, 0.14)
-			}
-
-			// Collar gold trim near top edge.
-			if v < 0.09 {
-				c = trim
-			}
-			// Waist belt & central gold clasp.
-			if v > 0.44 && v < 0.55 {
-				c = belt
-				if math.Abs(u-0.5) < 0.08 {
-					c = trim
-				}
-			}
-			// Lower hem embroidery border.
-			if v > 0.86 && v < 0.94 {
-				c = trim
-			}
-			// Front vertical seam stripe.
-			if math.Abs(u-0.5) < 0.028 && v >= 0.09 && v <= 0.86 {
-				c = blendNRGBA(c, trim, 0.72)
-			}
-			img.SetNRGBA(x, y, c)
-		}
-	}
-	return img
-}
-
-// AnimeHairAlbedoImage generates a 128x128 anime hair texture with strand shading
-// and a soft sunlit horizontal angel-ring highlight band.
-func AnimeHairAlbedoImage(base [3]uint8) *image.NRGBA {
-	const size = 128
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	root := color.NRGBA{R: uint8(int(base[0]) * 78 / 100), G: uint8(int(base[1]) * 75 / 100), B: uint8(int(base[2]) * 86 / 100), A: 255}
-	mid := color.NRGBA{R: base[0], G: base[1], B: base[2], A: 255}
-	tip := color.NRGBA{R: uint8(min(255, int(base[0])+26)), G: uint8(min(255, int(base[1])+24)), B: uint8(min(255, int(base[2])+32)), A: 255}
-	ring := color.NRGBA{R: uint8(min(255, int(base[0])+70)), G: uint8(min(255, int(base[1])+68)), B: uint8(min(255, int(base[2])+72)), A: 255}
-
-	for y := range size {
-		v := float64(y) / float64(size-1)
-		for x := range size {
-			u := float64(x) / float64(size-1)
-			c := blendNRGBA(root, mid, float32(math.Min(1, v*1.3)))
-			if v > 0.65 {
-				c = blendNRGBA(c, tip, float32((v-0.65)/0.35)*0.55)
-			}
-			// Subtle anime hair strand streaks.
-			strand := 0.5 + 0.5*math.Sin(u*math.Pi*26+math.Sin(v*4)*0.6)
-			if strand > 0.72 {
-				c = blendNRGBA(c, tip, 0.22)
-			} else if strand < 0.22 {
-				c = blendNRGBA(c, root, 0.20)
-			}
-			// Signature wavy anime angel-ring highlight across upper crown.
-			ringV := 0.34 + 0.03*math.Sin(u*math.Pi*10)
-			if math.Abs(v-ringV) < 0.045 {
-				w := float32(1.0 - math.Abs(v-ringV)/0.045)
-				c = blendNRGBA(c, ring, w*0.58)
-			}
-			img.SetNRGBA(x, y, c)
-		}
-	}
-	return img
 }

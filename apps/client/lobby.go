@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -104,7 +105,8 @@ func (a *clientApp) connect(startInHub bool) {
 
 func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
 	cls := a.lobbyClass.Get()
-	yaw := float32(now.Sub(a.startedAt).Seconds()) * 0.55
+	// Gentle heroic showcase sway keeping the anime hero facing the Lobby camera.
+	yaw := float32(0.20 + 0.32*math.Sin(now.Sub(a.startedAt).Seconds()*0.65))
 	return protocol.Snapshot{
 		Zone: protocol.ZoneHub,
 		Players: []protocol.PlayerSnapshot{

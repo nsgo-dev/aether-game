@@ -1,0 +1,579 @@
+package toonchar
+
+import (
+	"encoding/binary"
+	"fmt"
+	"math"
+
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+)
+
+// EnvBlendMode selects the rasterizer blend pipeline for an EnvDraw.
+type EnvBlendMode uint8
+
+const (
+	EnvOpaque EnvBlendMode = iota
+	EnvAlpha
+	EnvAdditive
+)
+
+// EnvMaterialDesc defines a Genshin-style painterly environment or VFX surface.
+type EnvMaterialDesc struct {
+	BaseColor    [4]float32
+	BaseTexture  *render3d.GPUTexture
+	BaseSampler  *render3d.GPUSampler
+	ShadowColor  [3]float32
+	RampTexture  *render3d.GPUTexture
+	RimColor     [3]float32
+	RimPower     float32
+	Emissive     float32 // 0 = fully lit, 1 = self-illuminated unlit glow
+	FogStrength  float32 // 1 = full aerial perspective, 0 = ignore distance fog
+	WindSway     float32 // world-space horizontal sway amplitude for foliage/grass
+	SpecStrength float32 // specular highlight intensity (0 for matte stone/grass)
+	UVScroll     [2]float32
+}
+
+// EnvMaterial is a GPU-bound painterly environment material.
+type EnvMaterial struct {
+	uniform *gpu.Buffer
+	group   *gpu.BindGroup
+}
+
+// Valid reports whether the material holds live GPU resources.
+func (m *EnvMaterial) Valid() bool {
+	return m != nil && m.uniform != nil && m.uniform.Valid() && m.group != nil && m.group.Valid()
+}
+
+// EnvSceneAtmosphere configures sunlit Mondstadt hemisphere lighting and aerial perspective.
+type EnvSceneAtmosphere struct {
+	SunDirection  math3d.Vec3 // direction light travels (from sun toward scene)
+	SunColor      [3]float32
+	SunIntensity  float32
+	SkyAmbient    [3]float32
+	GroundAmbient [3]float32
+	FogColor      [3]float32
+	FogSunColor   [3]float32
+	FogDensity    float32
+	FogStart      float32
+	Time          float32
+}
+
+// EnvDraw describes one environment, architecture, foliage, boss, or VFX draw call.
+type EnvDraw struct {
+	Mesh      *render3d.GPUMesh
+	Material  *EnvMaterial
+	Transform math3d.Mat4
+	Blend     EnvBlendMode
+}
+
+// EnvRendererOptions configures NewEnvRenderer.
+type EnvRendererOptions struct {
+	Label           string
+	CameraLayout    *gpu.BindGroupLayout
+	ColorFormat     gpu.TextureFormat
+	DepthFormat     gpu.TextureFormat
+	InitialCapacity int
+	Retained        bool
+}
+
+const (
+	envMatUniformSize   = 5 * 16 // 5 vec4 = 80 bytes
+	envSceneUniformSize = 14 * 16 // 2 mat4 (8 vec4) + 6 vec4 = 224 bytes
+)
+
+const envWGSL = render3d.CameraWGSL + `
+struct EnvMaterialUniform {
+	base_color: vec4<f32>,
+	shadow_color: vec4<f32>,
+	rim_color_pow: vec4<f32>,
+	params: vec4<f32>,      // x=emissive, y=fog_strength, z=wind_sway, w=spec_strength
+	uv_scroll: vec4<f32>,   // xy=uv scroll speed
+}
+
+struct EnvSceneUniform {
+	model: mat4x4<f32>,
+	normal_mat: mat4x4<f32>,
+	to_light: vec4<f32>,       // xyz=unit dir to sun, w=time
+	light_color: vec4<f32>,    // xyz=sun rgb * intensity
+	ambient_sky: vec4<f32>,    // xyz=upper hemisphere sky fill
+	ambient_ground: vec4<f32>, // xyz=lower hemisphere bounce fill
+	fog_color: vec4<f32>,      // xyz=aerial perspective azure mist, w=density
+	fog_sun: vec4<f32>,        // xyz=sun-direction warm scatter mist, w=fog_start
+}
+
+@group(1) @binding(0) var<uniform> mat: EnvMaterialUniform;
+@group(1) @binding(1) var base_tex: texture_2d<f32>;
+@group(1) @binding(2) var base_samp: sampler;
+@group(1) @binding(3) var ramp_tex: texture_2d<f32>;
+@group(1) @binding(4) var ramp_samp: sampler;
+
+@group(2) @binding(0) var<uniform> scene: EnvSceneUniform;
+
+struct VertexIn {
+	@location(0) pos: vec3<f32>,
+	@location(1) normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+}
+
+struct VertexOut {
+	@builtin(position) clip: vec4<f32>,
+	@location(0) world_pos: vec3<f32>,
+	@location(1) world_normal: vec3<f32>,
+	@location(2) uv: vec2<f32>,
+}
+
+fn soft_filmic(x: vec3<f32>) -> vec3<f32> {
+	// Gentle shoulder keeping sunlit pastel anime tones bright without harsh white clipping.
+	let a = x * (x + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
+	let b = x * (0.983729 * x + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
+	return clamp(a / b, vec3<f32>(0.0), vec3<f32>(1.0));
+}
+
+@vertex
+fn vs_main(in: VertexIn) -> VertexOut {
+	var out: VertexOut;
+	var world = (scene.model * vec4<f32>(in.pos, 1.0)).xyz;
+	let sway = mat.params.z;
+	if (sway > 0.0001) {
+		let t = scene.to_light.w;
+		let weight = clamp(in.pos.y * 0.45, 0.0, 1.2);
+		let phase = t * 2.1 + world.x * 0.35 + world.z * 0.28;
+		world.x = world.x + sin(phase) * sway * weight;
+		world.z = world.z + cos(phase * 0.85) * sway * 0.6 * weight;
+	}
+	out.clip = camera.view_proj * vec4<f32>(world, 1.0);
+	out.world_pos = world;
+	out.world_normal = normalize((scene.normal_mat * vec4<f32>(in.normal, 0.0)).xyz);
+	out.uv = in.uv + mat.uv_scroll.xy * scene.to_light.w;
+	return out;
+}
+
+@fragment
+fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
+	let texel = textureSample(base_tex, base_samp, in.uv);
+	let albedo = texel * mat.base_color;
+	if (albedo.a < 0.015) {
+		discard;
+	}
+
+	let n = normalize(in.world_normal);
+	let l = normalize(scene.to_light.xyz);
+	let to_eye = camera.eye.xyz - in.world_pos * camera.eye.w;
+	let dist = length(to_eye);
+	var v = vec3<f32>(0.0, 0.0, 1.0);
+	if (dist > 0.0001) {
+		v = to_eye / dist;
+	}
+
+	// Half-Lambert soft wrap gives Genshin's airy painterly shading instead of harsh black shadows.
+	let ndl_raw = dot(n, l);
+	let half_lambert = clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0);
+	let ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(half_lambert, 0.5)).rgb;
+	let shadow_blend = mix(mat.shadow_color.rgb, vec3<f32>(1.0), ramp);
+
+	// Hemisphere sky + meadow ground bounce ambient light.
+	let hemi = mix(scene.ambient_ground.rgb, scene.ambient_sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+	let lit_diff = albedo.rgb * (shadow_blend * scene.light_color.rgb + hemi);
+
+	// Optional soft stepped specular highlight (water, crystals, polished armor).
+	var lit_spec = vec3<f32>(0.0);
+	if (mat.params.w > 0.001 && ndl_raw > 0.0) {
+		let h = normalize(l + v);
+		let ndh = max(dot(n, h), 0.0);
+		let sp = pow(ndh, 36.0);
+		let sp_step = smoothstep(0.32, 0.48, sp);
+		lit_spec = scene.light_color.rgb * (mat.params.w * sp_step);
+	}
+
+	// Subtle sunlit Fresnel rim highlight.
+	var lit_rim = vec3<f32>(0.0);
+	if (mat.rim_color_pow.w > 0.001) {
+		let fresnel = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), mat.rim_color_pow.w);
+		let sun_mask = clamp(ndl_raw * 0.5 + 0.6, 0.0, 1.0);
+		lit_rim = mat.rim_color_pow.rgb * (fresnel * sun_mask);
+	}
+
+	let shaded = mix(lit_diff + lit_spec + lit_rim, albedo.rgb * (1.0 + mat.params.x * 0.35), clamp(mat.params.x, 0.0, 1.0));
+
+	// Genshin aerial perspective distance mist with warm sun-direction scattering.
+	var final_rgb = shaded;
+	if (mat.params.y > 0.001 && scene.fog_color.w > 0.00001) {
+		let fog_dist = max(0.0, dist - scene.fog_sun.w);
+		let fog_f = (1.0 - exp(-fog_dist * scene.fog_color.w)) * mat.params.y;
+		let sun_align = pow(max(dot(-v, l), 0.0), 5.0);
+		let fog_col = mix(scene.fog_color.rgb, scene.fog_sun.rgb, sun_align * 0.65);
+		final_rgb = mix(shaded, fog_col, clamp(fog_f, 0.0, 0.92));
+	}
+
+	return vec4<f32>(soft_filmic(final_rgb), albedo.a);
+}
+`
+
+// EnvRenderer renders opaque, alpha-blended, and additive stylized Genshin world
+// geometry with aerial perspective fog, hemisphere lighting, and vertex wind sway.
+type EnvRenderer struct {
+	cx       *core.Scope
+	label    string
+	retained bool
+
+	matLayout   *gpu.BindGroupLayout
+	sceneLayout *gpu.BindGroupLayout
+	clampSamp   *gpu.Sampler
+
+	opaquePipe   *gpu.Pipeline
+	alphaPipe    *gpu.Pipeline
+	additivePipe *gpu.Pipeline
+
+	sceneStride uint32
+	sceneCap    int
+	sceneBuf    *gpu.Buffer
+	sceneGroup  *gpu.BindGroup
+	staging     []byte
+	cursor      int
+}
+
+// NewEnvRenderer creates the three-pass Genshin environment & VFX renderer.
+func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*EnvRenderer, error) {
+	if dev == nil {
+		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "toonchar.env: nil device"}
+	}
+	label := opts.Label
+	if label == "" {
+		label = "aether.env"
+	}
+	colorFmt := opts.ColorFormat
+	if colorFmt == gpu.FormatUndefined {
+		colorFmt = dev.SurfaceFormat()
+	}
+
+	matLayout, err := dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
+		Label: label + ".mat.layout",
+		Entries: []gpu.BindGroupLayoutEntry{
+			{Binding: 0, Visibility: gpu.StageVertex | gpu.StageFragment, Type: gpu.BindingUniform},
+			{Binding: 1, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+			{Binding: 2, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
+			{Binding: 3, Visibility: gpu.StageFragment, Type: gpu.BindingTexture},
+			{Binding: 4, Visibility: gpu.StageFragment, Type: gpu.BindingSampler},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: mat layout: %w", err)
+	}
+	sceneLayout, err := dev.CreateBindGroupLayoutDesc(cx, gpu.BindGroupLayoutDesc{
+		Label: label + ".scene.layout",
+		Entries: []gpu.BindGroupLayoutEntry{{
+			Binding:          0,
+			Visibility:       gpu.StageVertex | gpu.StageFragment,
+			Type:             gpu.BindingUniform,
+			HasDynamicOffset: true,
+		}},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: scene layout: %w", err)
+	}
+	clampSamp, err := dev.CreateSampler(cx, gpu.SamplerDesc{
+		Label:     label + ".ramp.samp",
+		AddressU:  gpu.AddressClampToEdge,
+		AddressV:  gpu.AddressClampToEdge,
+		MagFilter: gpu.FilterLinear,
+		MinFilter: gpu.FilterLinear,
+		Retained:  opts.Retained,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: ramp sampler: %w", err)
+	}
+
+	mod, err := gpu.CompileWGSL(envWGSL)
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: compile WGSL: %w", err)
+	}
+	layouts := []*gpu.BindGroupLayout{opts.CameraLayout, matLayout, sceneLayout}
+
+	var depthWriteOn, depthWriteOff *gpu.DepthStencilState
+	if opts.DepthFormat != gpu.FormatUndefined {
+		depthWriteOn = &gpu.DepthStencilState{
+			Format:       opts.DepthFormat,
+			DepthWrite:   true,
+			DepthCompare: gpu.CompareLess,
+		}
+		depthWriteOff = &gpu.DepthStencilState{
+			Format:       opts.DepthFormat,
+			DepthWrite:   false,
+			DepthCompare: gpu.CompareLess,
+		}
+	}
+
+	opaquePipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:         label + ".opaque",
+		Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+		Layouts:       layouts,
+		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullBack},
+		DepthStencil:  depthWriteOn,
+		Targets:       []gpu.ColorTargetState{{Format: colorFmt, WriteMask: gpu.ColorWriteAll}},
+		Retained:      opts.Retained,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: opaque pipeline: %w", err)
+	}
+
+	alphaPipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:         label + ".alpha",
+		Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+		Layouts:       layouts,
+		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		DepthStencil:  depthWriteOff,
+		Targets:       []gpu.ColorTargetState{{Format: colorFmt, Blend: gpu.BlendAlpha(), WriteMask: gpu.ColorWriteAll}},
+		Retained:      opts.Retained,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: alpha pipeline: %w", err)
+	}
+
+	additivePipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
+		Label:         label + ".additive",
+		Vertex:        gpu.ShaderStage{Module: mod, EntryPoint: "vs_main"},
+		Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
+		Layouts:       layouts,
+		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
+		DepthStencil:  depthWriteOff,
+		Targets:       []gpu.ColorTargetState{{Format: colorFmt, Blend: gpu.BlendAdditive(), WriteMask: gpu.ColorWriteAll}},
+		Retained:      opts.Retained,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: additive pipeline: %w", err)
+	}
+
+	align := dev.Limits().MinUniformBufferAlignment
+	if align == 0 {
+		align = 256
+	}
+	stride := alignUp(envSceneUniformSize, align)
+	capSlots := opts.InitialCapacity
+	if capSlots <= 0 {
+		capSlots = 256
+	}
+
+	r := &EnvRenderer{
+		cx:           cx,
+		label:        label,
+		retained:     opts.Retained,
+		matLayout:    matLayout,
+		sceneLayout:  sceneLayout,
+		clampSamp:    clampSamp,
+		opaquePipe:   opaquePipe,
+		alphaPipe:    alphaPipe,
+		additivePipe: additivePipe,
+		sceneStride:  stride,
+	}
+	if err := r.ensureSceneCapacity(dev, capSlots); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+// Valid reports whether the environment renderer owns live GPU resources.
+func (r *EnvRenderer) Valid() bool {
+	return r != nil && r.opaquePipe != nil && r.opaquePipe.Valid()
+}
+
+// NewMaterial creates a GPU-bound stylized environment/VFX material.
+func (r *EnvRenderer) NewMaterial(cx *core.Scope, dev *gpu.Device, defaults *render3d.MaterialDefaults, desc EnvMaterialDesc, label string) (*EnvMaterial, error) {
+	buf := make([]byte, envMatUniformSize)
+	putVec4(buf[0:], desc.BaseColor[0], desc.BaseColor[1], desc.BaseColor[2], desc.BaseColor[3])
+	putVec4(buf[16:], desc.ShadowColor[0], desc.ShadowColor[1], desc.ShadowColor[2], 1)
+	putVec4(buf[32:], desc.RimColor[0], desc.RimColor[1], desc.RimColor[2], desc.RimPower)
+	putVec4(buf[48:], desc.Emissive, desc.FogStrength, desc.WindSway, desc.SpecStrength)
+	putVec4(buf[64:], desc.UVScroll[0], desc.UVScroll[1], 0, 0)
+
+	uBuf, err := dev.CreateBuffer(cx, gpu.BufferDesc{
+		Label:    label + ".u",
+		Size:     uint64(len(buf)),
+		Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
+		Data:     buf,
+		Retained: r.retained,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: material buffer %s: %w", label, err)
+	}
+	baseTex := defaults.WhiteSRGB().Texture()
+	if desc.BaseTexture != nil && desc.BaseTexture.Valid() {
+		baseTex = desc.BaseTexture.Texture()
+	}
+	baseSamp := defaults.Sampler().Sampler()
+	if desc.BaseSampler != nil && desc.BaseSampler.Valid() {
+		baseSamp = desc.BaseSampler.Sampler()
+	}
+	rampTex := defaults.WhiteSRGB().Texture()
+	if desc.RampTexture != nil && desc.RampTexture.Valid() {
+		rampTex = desc.RampTexture.Texture()
+	}
+	group, err := dev.CreateBindGroupDesc(cx, gpu.BindGroupDesc{
+		Label:  label + ".bg",
+		Layout: r.matLayout,
+		Entries: []gpu.BindGroupEntry{
+			{Binding: 0, Buffer: uBuf, Size: uint64(len(buf))},
+			{Binding: 1, Texture: baseTex},
+			{Binding: 2, Sampler: baseSamp},
+			{Binding: 3, Texture: rampTex},
+			{Binding: 4, Sampler: r.clampSamp},
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("toonchar.env: material bind group %s: %w", label, err)
+	}
+	return &EnvMaterial{uniform: uBuf, group: group}, nil
+}
+
+// Begin resets the per-frame dynamic uniform cursor.
+func (r *EnvRenderer) Begin() {
+	r.cursor = 0
+}
+
+// Draw submits a batch of EnvDraw items using the requested blend pass (only draws matching mode).
+func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.BindGroup, atmo EnvSceneAtmosphere, mode EnvBlendMode, draws ...EnvDraw) error {
+	if !r.Valid() || pass == nil || camGroup == nil || !camGroup.Valid() {
+		return nil
+	}
+	count := 0
+	for _, d := range draws {
+		if d.Blend == mode && d.Mesh != nil && d.Mesh.Valid() && d.Material != nil && d.Material.Valid() {
+			count++
+		}
+	}
+	if count == 0 {
+		return nil
+	}
+	start := r.cursor
+	if err := r.ensureSceneCapacity(dev, start+count); err != nil {
+		return err
+	}
+
+	toLight := atmo.SunDirection.Scale(-1).Norm()
+	sunRGB := [3]float32{
+		atmo.SunColor[0] * atmo.SunIntensity,
+		atmo.SunColor[1] * atmo.SunIntensity,
+		atmo.SunColor[2] * atmo.SunIntensity,
+	}
+
+	slot := start
+	for _, d := range draws {
+		if d.Blend != mode || d.Mesh == nil || !d.Mesh.Valid() || d.Material == nil || !d.Material.Valid() {
+			continue
+		}
+		off := slot * int(r.sceneStride)
+		dst := r.staging[off : off+envSceneUniformSize]
+		putMat4(dst, 0, d.Transform)
+		putMat4(dst, 64, normalMatrixOf(d.Transform))
+		putVec4(dst[128:], toLight.X, toLight.Y, toLight.Z, atmo.Time)
+		putVec4(dst[144:], sunRGB[0], sunRGB[1], sunRGB[2], 1)
+		putVec4(dst[160:], atmo.SkyAmbient[0], atmo.SkyAmbient[1], atmo.SkyAmbient[2], 1)
+		putVec4(dst[176:], atmo.GroundAmbient[0], atmo.GroundAmbient[1], atmo.GroundAmbient[2], 1)
+		putVec4(dst[192:], atmo.FogColor[0], atmo.FogColor[1], atmo.FogColor[2], atmo.FogDensity)
+		putVec4(dst[208:], atmo.FogSunColor[0], atmo.FogSunColor[1], atmo.FogSunColor[2], atmo.FogStart)
+		slot++
+	}
+	r.cursor = slot
+
+	byteStart := uint64(start) * uint64(r.sceneStride)
+	byteEnd := uint64(slot) * uint64(r.sceneStride)
+	dev.WriteBuffer(r.sceneBuf, byteStart, r.staging[byteStart:byteEnd])
+
+	var pipe *gpu.Pipeline
+	switch mode {
+	case EnvAlpha:
+		pipe = r.alphaPipe
+	case EnvAdditive:
+		pipe = r.additivePipe
+	default:
+		pipe = r.opaquePipe
+	}
+
+	pass.SetPipeline(pipe)
+	pass.SetBindGroup(0, camGroup)
+
+	slot = start
+	for _, d := range draws {
+		if d.Blend != mode || d.Mesh == nil || !d.Mesh.Valid() || d.Material == nil || !d.Material.Valid() {
+			continue
+		}
+		dynOff := uint32(slot) * r.sceneStride
+		pass.SetBindGroup(1, d.Material.group)
+		pass.SetBindGroup(2, r.sceneGroup, dynOff)
+		d.Mesh.Draw(pass)
+		slot++
+	}
+	return nil
+}
+
+func (r *EnvRenderer) ensureSceneCapacity(dev *gpu.Device, need int) error {
+	if need <= r.sceneCap && r.sceneBuf != nil && r.sceneBuf.Valid() && r.sceneGroup != nil && r.sceneGroup.Valid() {
+		return nil
+	}
+	newCap := r.sceneCap
+	if newCap <= 0 {
+		newCap = 256
+	}
+	for newCap < need {
+		newCap *= 2
+	}
+	totalBytes := uint64(newCap) * uint64(r.sceneStride)
+	buf, err := dev.CreateBuffer(r.cx, gpu.BufferDesc{
+		Label:    r.label + ".scene.buf",
+		Size:     totalBytes,
+		Usage:    gpu.UsageUniform | gpu.UsageCopyDst,
+		Retained: r.retained,
+	})
+	if err != nil {
+		return fmt.Errorf("toonchar.env: scene buffer: %w", err)
+	}
+	group, err := dev.CreateBindGroupDesc(r.cx, gpu.BindGroupDesc{
+		Label:  r.label + ".scene.bg",
+		Layout: r.sceneLayout,
+		Entries: []gpu.BindGroupEntry{{
+			Binding: 0,
+			Buffer:  buf,
+			Offset:  0,
+			Size:    envSceneUniformSize,
+		}},
+	})
+	if err != nil {
+		return fmt.Errorf("toonchar.env: scene bind group: %w", err)
+	}
+	if len(r.staging) < int(totalBytes) {
+		next := make([]byte, totalBytes)
+		copy(next, r.staging)
+		r.staging = next
+	}
+	r.sceneBuf = buf
+	r.sceneGroup = group
+	r.sceneCap = newCap
+	return nil
+}
+
+func putMat4(dst []byte, offset int, m math3d.Mat4) {
+	for i := range 16 {
+		binary.LittleEndian.PutUint32(dst[offset+i*4:], math.Float32bits(m[i]))
+	}
+}
+
+func normalMatrixOf(m math3d.Mat4) math3d.Mat4 {
+	inv, ok := m.Inverse()
+	if !ok {
+		return math3d.Mat4Identity()
+	}
+	// Transpose of upper-left 3x3 inverse.
+	var n math3d.Mat4
+	n[0], n[1], n[2] = inv[0], inv[4], inv[8]
+	n[4], n[5], n[6] = inv[1], inv[5], inv[9]
+	n[8], n[9], n[10] = inv[2], inv[6], inv[10]
+	n[15] = 1
+	return n
+}

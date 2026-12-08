@@ -21,20 +21,25 @@ func TestCaptureVisualAudit(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 
-	capture := func(name string, opts appOptions, waitZone uint8) {
+	capture := func(name string, opts appOptions, waitZone uint8, isLobby bool) {
 		t.Helper()
 		var state *clientApp
 		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 			var node core.Node
 			state, node = newApp(cx, opts)
 			return node
-		}, nsgotest.Size(480, 270), nsgotest.ManualFrames())
+		}, nsgotest.Size(640, 360), nsgotest.ManualFrames())
 
-		deadline := time.Now().Add(45 * time.Second)
+		deadline := time.Now().Add(60 * time.Second)
 		ready := false
 		for time.Now().Before(deadline) {
 			app.Advance(time.Second / 30)
-			if state.session != nil {
+			if isLobby {
+				if state.renderer.frames >= 1 {
+					ready = true
+					break
+				}
+			} else if state.session != nil {
 				if snap, ok := state.session.Snapshot(); ok && snap.Zone == waitZone && state.renderer.frames >= 1 {
 					ready = true
 					break
@@ -63,21 +68,30 @@ func TestCaptureVisualAudit(t *testing.T) {
 		}
 	}
 
-	capture("01_overworld_windrise_kiln", appOptions{
+	capture("01_lobby_genshin", appOptions{
+		room:          "windrise-01",
+		name:          "旅行者",
+		classIdx:      0,
+		fillBots:      true,
+		showLobby:     true,
+		ephemeralSave: true,
+	}, protocol.ZoneHub, true)
+
+	capture("02_overworld_genshin", appOptions{
 		room:          "audit-hub",
 		name:          "旅行者",
 		classIdx:      2,
 		fillBots:      true,
 		startInHub:    true,
 		ephemeralSave: true,
-	}, protocol.ZoneHub)
+	}, protocol.ZoneHub, false)
 
-	capture("02_dungeon_boss_kiln", appOptions{
+	capture("03_dungeon_boss_genshin", appOptions{
 		room:          "audit-spire",
-		name:          "先锋",
-		classIdx:      0,
+		name:          "星界法师",
+		classIdx:      2,
 		fillBots:      true,
 		startInHub:    false,
 		ephemeralSave: true,
-	}, protocol.ZoneDungeon)
+	}, protocol.ZoneDungeon, false)
 }
