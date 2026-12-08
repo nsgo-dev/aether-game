@@ -23,10 +23,11 @@ const (
 	DefaultArenaRadius float32 = 18.0
 	// BossEntityID is the stable entity identifier for the encounter boss.
 	BossEntityID uint32 = 1
+	// AddEntityBase is the starting EntityID for spawned encounter adds/crystals.
+	AddEntityBase uint32 = 10
 	// BotPeerBase is the PeerID namespace reserved for AI party members.
 	BotPeerBase netplay.PeerID = 100000
 
-	bossMaxHP            = 1800
 	bossMoveSpeed        = 4.2
 	bossMeleeRange       = 3.0
 	bossMeleeP1Sec       = 2.0
@@ -100,6 +101,15 @@ type bossState struct {
 	telegraphZ      float32
 }
 
+type addState struct {
+	entityID      uint32
+	name          string
+	x, y, z       float32
+	maxHP         float64
+	sheet         *stats.Sheet
+	pulseCooldown int
+}
+
 type timedEvent struct {
 	ev         protocol.CombatEvent
 	expireTick uint64
@@ -112,6 +122,7 @@ type World struct {
 	arenaRadius    float32
 	tick           uint64
 	zone           uint8
+	encounterIdx   uint8
 	encounterTicks uint64
 	encounterState uint8
 	resetTicks     int
@@ -121,6 +132,7 @@ type World struct {
 	dirtyProfiles  map[netplay.PeerID]string
 
 	boss        bossState
+	adds        []*addState
 	players     map[netplay.PeerID]*playerState
 	nextEventID uint32
 	events      []timedEvent
@@ -189,8 +201,16 @@ func newCombatSheet(maxHP, maxMana, moveSpeed float64) (*stats.Sheet, error) {
 	)
 }
 
+// EncounterIndex returns the active dungeon wing index (0=Aether Spire, 1=Frostspire Sanctum).
+func (w *World) EncounterIndex() uint8 { return w.encounterIdx }
+
+func (w *World) currentEncounter() data.EncounterDef {
+	return w.bundle.EncounterByIndex(w.encounterIdx)
+}
+
 func (w *World) resetEncounter() error {
-	sheet, err := newCombatSheet(bossMaxHP, 0, bossMoveSpeed)
+	enc := w.currentEncounter()
+	sheet, err := newCombatSheet(enc.BossMaxHP, 0, bossMoveSpeed)
 	if err != nil {
 		return fmt.Errorf("sim: boss sheet: %w", err)
 	}
@@ -204,6 +224,7 @@ func (w *World) resetEncounter() error {
 		meleeCooldown:   w.secToTicks(1.5),
 		abilityCooldown: w.secToTicks(3.5),
 	}
+	w.adds = nil
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
 	w.resetTicks = 0
@@ -347,9 +368,10 @@ func (w *World) Step() {
 		}
 	}
 
-	// In Hub plaza, players move safely and trigger the Spire Dungeon upon entering the northern portal.
+	// In Hub plaza, players move safely and trigger either the Aether Spire (Wing 0)
+	// or Frostspire Sanctum (Wing 1) portal upon stepping inside.
 	if w.zone == protocol.ZoneHub {
-		enterTriggered := false
+		enteredWing := -1
 		for _, id := range peerIDs {
 			p := w.players[id]
 			if p.isBot {
@@ -357,11 +379,13 @@ func (w *World) Step() {
 			}
 			w.stepPlayer(p, peerIDs, dt)
 			if math.Hypot(float64(p.x-HubPortalX), float64(p.z-HubPortalZ)) <= float64(HubPortalRadius) {
-				enterTriggered = true
+				enteredWing = 0
+			} else if math.Hypot(float64(p.x-FrostPortalX), float64(p.z-FrostPortalZ)) <= float64(HubPortalRadius) {
+				enteredWing = 1
 			}
 		}
-		if enterTriggered {
-			w.enterDungeon()
+		if enteredWing >= 0 {
+			w.enterDungeon(uint8(enteredWing))
 		}
 		return
 	}
@@ -462,9 +486,13 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	}
 
 	if in.Flags&protocol.InputFlagTabTarget != 0 {
-		p.targetID = BossEntityID
+		p.targetID = w.nextEnemyTarget(p.targetID)
 	} else if in.TargetID != 0 {
 		p.targetID = in.TargetID
+	}
+	// Fall back to boss if the currently targeted add has been shattered.
+	if p.targetID != BossEntityID && w.findAliveAdd(p.targetID) == nil {
+		p.targetID = BossEntityID
 	}
 	if in.AllyTarget != 0 {
 		if _, ok := w.players[netplay.PeerID(in.AllyTarget)]; ok {
@@ -545,6 +573,19 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 		tx, tz = ally.x, ally.z
 
 	default: // SkillDamage, SkillTaunt, SkillInterrupt
+		if sk.Kind == data.SkillDamage {
+			if add := w.findAliveAdd(p.targetID); add != nil {
+				dist := math.Hypot(float64(add.x-p.x), float64(add.z-p.z))
+				if sk.Range > 0 && dist > sk.Range {
+					return
+				}
+				targetSheet = add.sheet
+				targetPeer = 0
+				tx, tz = add.x, add.z
+				p.yaw = float32(math.Atan2(float64(add.x-p.x), float64(add.z-p.z)))
+				break
+			}
+		}
 		if w.boss.sheet.Value("health") <= 0 {
 			return
 		}
@@ -624,27 +665,46 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 	switch sk.Kind {
 	case data.SkillDamage:
 		est := estimateSkillMagnitude(abilityID)
+		targetID := BossEntityID
+		tx, tz := w.boss.x, w.boss.z
+		targetSheet := w.boss.sheet
+		hittingBoss := true
+		if add := w.findAliveAdd(p.targetID); add != nil {
+			targetID = add.entityID
+			tx, tz = add.x, add.z
+			targetSheet = add.sheet
+			hittingBoss = false
+		}
+
 		mult := p.damageMultiplier()
 		if mult > 1.0 && est > 0 {
 			extra := math.Round(float64(est) * (mult - 1.0))
-			_ = w.boss.sheet.SetBase("health", math.Max(0, w.boss.sheet.Value("health")-extra))
+			_ = targetSheet.SetBase("health", math.Max(0, targetSheet.Value("health")-extra))
 			est += int32(extra)
 		}
-		// Apply bonus exposed damage when boss was recently interrupted.
-		if w.boss.sheet.HasTag("status.debuff.exposed") && est > 0 {
-			bonus := math.Round(float64(est) * 0.30)
-			_ = w.boss.sheet.SetBase("health", math.Max(0, w.boss.sheet.Value("health")-bonus))
-			est += int32(bonus)
+		if hittingBoss {
+			// Active Frost Crystals shield the boss for 50% damage reduction until shattered.
+			if w.hasAliveAdds() && est > 0 {
+				refund := math.Round(float64(est) * 0.50)
+				_ = w.boss.sheet.SetBase("health", math.Min(w.currentEncounter().BossMaxHP, w.boss.sheet.Value("health")+refund))
+				est -= int32(refund)
+			}
+			// Apply bonus exposed damage when boss was recently interrupted.
+			if w.boss.sheet.HasTag("status.debuff.exposed") && est > 0 {
+				bonus := math.Round(float64(est) * 0.30)
+				_ = w.boss.sheet.SetBase("health", math.Max(0, w.boss.sheet.Value("health")-bonus))
+				est += int32(bonus)
+			}
 		}
 		p.damageDone += est
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventCastHit,
 			SourcePeer: uint32(p.peerID),
-			TargetID:   BossEntityID,
+			TargetID:   targetID,
 			FromX:      p.x,
 			FromZ:      p.z,
-			ToX:        w.boss.x,
-			ToZ:        w.boss.z,
+			ToX:        tx,
+			ToZ:        tz,
 			Value:      est,
 			Label:      sk.Label,
 		})
@@ -814,18 +874,25 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 		return
 	}
 
+	enc := w.currentEncounter()
 	// Transition to Phase 2 at <= 50% HP.
-	if w.boss.phase == 1 && hp <= bossMaxHP*0.5 {
+	if w.boss.phase == 1 && hp <= enc.BossMaxHP*0.5 {
 		w.boss.phase = 2
+		phaseLabel := "Phase 2: Convergence"
+		if enc.HasAdds {
+			w.spawnEncounterAdds(enc)
+			phaseLabel = "Phase 2: Shatter Crystals!"
+		}
 		w.emitEvent(protocol.CombatEvent{
 			Kind:     protocol.EventPhaseChange,
 			TargetID: BossEntityID,
 			ToX:      w.boss.x,
 			ToZ:      w.boss.z,
 			Value:    2,
-			Label:    "Phase 2: Convergence",
+			Label:    phaseLabel,
 		})
 	}
+	w.stepAdds(peerIDs)
 
 	target := w.pickBossTarget(peerIDs)
 	if target == nil {
@@ -967,6 +1034,20 @@ func (w *World) resolveBossCast(peerIDs []netplay.PeerID, fallback *playerState)
 		}
 
 	case bossCastVoidBolt:
+		if w.currentEncounter().HasAdds {
+			// Glacial Sovereign's Cryo Resonance afflicts the whole party if uninterrupted.
+			for _, id := range peerIDs {
+				p := w.players[id]
+				if p.sheet.Value("health") <= 0 {
+					continue
+				}
+				w.damagePlayer(p, 28)
+				if curse, ok := w.bundle.Effects["abyssal-curse"]; ok {
+					_, _ = p.sheet.Apply("boss-cryo-resonance", curse)
+				}
+			}
+			return
+		}
 		victim := fallback
 		if p, ok := w.players[w.boss.castTargetPeer]; ok && p.sheet.Value("health") > 0 {
 			victim = p
@@ -1139,21 +1220,51 @@ func (w *World) Snapshot() protocol.Snapshot {
 	if w.boss.sheet.HasTag("status.debuff.exposed") {
 		bossFlags |= protocol.BossFlagExposed
 	}
+	if w.hasAliveAdds() {
+		bossFlags |= protocol.BossFlagShielded
+	}
+	enc := w.currentEncounter()
 	if w.boss.castTotal > 0 {
 		bossCastProg = float32(w.boss.castTicks) / float32(w.boss.castTotal)
 		switch w.boss.castKind {
 		case bossCastSolarNova:
 			bossCastName = "Solar Nova"
+			if enc.HasAdds {
+				bossCastName = "Glacial Ring"
+			}
 			telegraphKind = protocol.TelegraphAvoid
 			telegraphRadius = bossNovaRadius
 		case bossCastVoidBolt:
 			bossCastName = "Void Bolt"
+			if enc.HasAdds {
+				bossCastName = "Cryo Resonance"
+			}
 			bossFlags |= protocol.BossFlagInterruptible
 		case bossCastStack:
 			bossCastName = "Aether Convergence"
+			if enc.HasAdds {
+				bossCastName = "Frost Convergence"
+			}
 			telegraphKind = protocol.TelegraphStack
 			telegraphRadius = bossStackRadius
 		}
+	}
+
+	var adds []protocol.AddSnapshot
+	for _, a := range w.adds {
+		hp := int32(math.Round(a.sheet.Value("health")))
+		if hp <= 0 {
+			continue
+		}
+		adds = append(adds, protocol.AddSnapshot{
+			EntityID: a.entityID,
+			Name:     a.name,
+			X:        a.x,
+			Y:        a.y,
+			Z:        a.z,
+			HP:       hp,
+			MaxHP:    int32(math.Round(a.maxHP)),
+		})
 	}
 
 	evs := make([]protocol.CombatEvent, len(w.events))
@@ -1165,6 +1276,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 		RoomID:         w.roomID,
 		Tick:           w.tick,
 		Zone:           w.zone,
+		EncounterIndex: w.encounterIdx,
 		EncounterState: w.encounterState,
 		EncounterSec:   float32(w.encounterTicks) / float32(w.tickRate),
 		Boss: protocol.BossSnapshot{
@@ -1174,7 +1286,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			Z:                 w.boss.z,
 			Yaw:               w.boss.yaw,
 			HP:                int32(math.Round(w.boss.sheet.Value("health"))),
-			MaxHP:             bossMaxHP,
+			MaxHP:             int32(math.Round(enc.BossMaxHP)),
 			TargetPeer:        uint32(w.boss.targetPeer),
 			Phase:             w.boss.phase,
 			Flags:             bossFlags,
@@ -1186,9 +1298,103 @@ func (w *World) Snapshot() protocol.Snapshot {
 			TelegraphRadius:   telegraphRadius,
 			TelegraphProgress: bossCastProg,
 		},
+		Adds:    adds,
 		Players: players,
 		Events:  evs,
 	}
+}
+
+func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
+	w.adds = nil
+	count := enc.AddCount
+	if count <= 0 {
+		count = 2
+	}
+	for i := range count {
+		sh, err := newCombatSheet(enc.AddMaxHP, 0, 1)
+		if err != nil {
+			continue
+		}
+		x := float32(-6.5)
+		if i%2 == 1 {
+			x = 6.5
+		}
+		z := float32(-3.0 + float64(i/2)*4.0)
+		w.adds = append(w.adds, &addState{
+			entityID:      AddEntityBase + uint32(i),
+			name:          enc.AddName,
+			x:             x,
+			y:             0,
+			z:             z,
+			maxHP:         enc.AddMaxHP,
+			sheet:         sh,
+			pulseCooldown: w.secToTicks(4.0),
+		})
+	}
+}
+
+func (w *World) stepAdds(peerIDs []netplay.PeerID) {
+	for _, a := range w.adds {
+		a.sheet.Step()
+		if a.sheet.Value("health") <= 0 {
+			continue
+		}
+		if a.pulseCooldown > 0 {
+			a.pulseCooldown--
+			continue
+		}
+		a.pulseCooldown = w.secToTicks(4.5)
+		// Pulse minor frost damage to the nearest alive player.
+		var nearest *playerState
+		bestD := math.MaxFloat64
+		for _, id := range peerIDs {
+			p := w.players[id]
+			if p.sheet.Value("health") <= 0 {
+				continue
+			}
+			d := math.Hypot(float64(p.x-a.x), float64(p.z-a.z))
+			if d < bestD {
+				bestD = d
+				nearest = p
+			}
+		}
+		if nearest != nil {
+			w.damagePlayer(nearest, 10)
+		}
+	}
+}
+
+func (w *World) hasAliveAdds() bool {
+	for _, a := range w.adds {
+		if a.sheet.Value("health") > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *World) findAliveAdd(entityID uint32) *addState {
+	for _, a := range w.adds {
+		if a.entityID == entityID && a.sheet.Value("health") > 0 {
+			return a
+		}
+	}
+	return nil
+}
+
+func (w *World) nextEnemyTarget(cur uint32) uint32 {
+	targets := []uint32{BossEntityID}
+	for _, a := range w.adds {
+		if a.sheet.Value("health") > 0 {
+			targets = append(targets, a.entityID)
+		}
+	}
+	for i, id := range targets {
+		if id == cur {
+			return targets[(i+1)%len(targets)]
+		}
+	}
+	return BossEntityID
 }
 
 func (w *World) sortedPeerIDs() []netplay.PeerID {

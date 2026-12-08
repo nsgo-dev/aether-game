@@ -1,7 +1,10 @@
-.PHONY: build-server run-server dev-client dev-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest run-server dev-client dev-web test test-headless vet-all tidy clean
 
 build-server:
 	CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server
+
+build-loadtest:
+	CGO_ENABLED=0 go build -o bin/aether-loadtest ./cmd/loadtest
 
 run-server:
 	go run ./cmd/server -ws :8443 -udp :8444 -metrics :8081

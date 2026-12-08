@@ -1,0 +1,21 @@
+version: 1
+encounters:
+  - id: aether-spire
+    name: Aether Spire
+    bossID: aether-sentinel
+    bossName: Aether Sentinel
+    bossMaxHP: 1800
+    lootTable: boss-sentinel
+    theme: meadow
+    hasAdds: false
+  - id: frostspire-sanctum
+    name: Frostspire Sanctum
+    bossID: glacial-sovereign
+    bossName: Glacial Sovereign
+    bossMaxHP: 2200
+    lootTable: boss-glacial
+    theme: frost
+    hasAdds: true
+    addName: Frost Crystal
+    addMaxHP: 240
+    addCount: 2

@@ -46,11 +46,14 @@ type hudViewModel struct {
 	encounterSec      float32
 	bossHP            int32
 	bossMaxHP         int32
+	bossName          string
 	bossPhase         uint8
 	bossCast          string
 	bossProg          float32
 	bossInterruptible bool
 	bossExposed       bool
+	bossShielded      bool
+	addsLine          string
 	partyLine         string
 	feedLine          string
 	bannerLine        string
@@ -117,6 +120,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("bag", input.Key("b"))
 	actions.Bind("auto_equip", input.Key("g"))
 	actions.Bind("toggle_zone", input.Key("h"))
+	actions.Bind("next_wing", input.Key("j"))
 	actions.BindAxis("move_x", "left", "right")
 	actions.BindAxis("move_z", "forward", "backward")
 	stopKeys := actions.WatchKeys(cx)
@@ -253,10 +257,17 @@ func (a *clientApp) step() {
 	}
 	if a.actions.JustPressed("toggle_zone") {
 		if a.hasSnap && a.lastSnap.Zone == protocol.ZoneHub {
-			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon})
+			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: a.lastSnap.EncounterIndex})
 		} else {
 			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
 		}
+	}
+	if a.actions.JustPressed("next_wing") {
+		nextWing := uint8(0)
+		if a.hasSnap && len(a.bundle.Encounters.Encounters) > 0 {
+			nextWing = (a.lastSnap.EncounterIndex + 1) % uint8(len(a.bundle.Encounters.Encounters))
+		}
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: nextWing})
 	}
 
 	_ = a.session.Step(protocol.Input{
@@ -339,6 +350,7 @@ func formatFeedEvent(ev protocol.CombatEvent) string {
 
 func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	localPeer := a.session.PeerID()
+	enc := a.bundle.EncounterByIndex(snap.EncounterIndex)
 	vm := hudViewModel{
 		connected:         true,
 		mode:              a.mode,
@@ -346,6 +358,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		roomID:            snap.RoomID,
 		encounterState:    snap.EncounterState,
 		encounterSec:      snap.EncounterSec,
+		bossName:          enc.BossName,
 		bossHP:            snap.Boss.HP,
 		bossMaxHP:         snap.Boss.MaxHP,
 		bossPhase:         max(uint8(1), snap.Boss.Phase),
@@ -353,8 +366,16 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		bossProg:          snap.Boss.CastProgress,
 		bossInterruptible: snap.Boss.Flags&protocol.BossFlagInterruptible != 0,
 		bossExposed:       snap.Boss.Flags&protocol.BossFlagExposed != 0,
+		bossShielded:      snap.Boss.Flags&protocol.BossFlagShielded != 0,
 		feedLine:          strings.Join(a.combatFeed, "\n"),
 		profileOpen:       a.profileOpen,
+	}
+	if len(snap.Adds) > 0 {
+		var addParts []string
+		for _, add := range snap.Adds {
+			addParts = append(addParts, fmt.Sprintf("%s %d/%d", add.Name, add.HP, add.MaxHP))
+		}
+		vm.addsLine = "Adds (Tab): " + strings.Join(addParts, "  ·  ")
 	}
 	if prof, ok := a.session.Profile(); ok {
 		vm.profileLine = a.formatProfileSummary(prof)
@@ -634,9 +655,16 @@ func (a *clientApp) hudOverlay() core.Node {
 												return "Aether Sentinel"
 											}
 											if vm.zone == protocol.ZoneHub {
-												return "Sanctuary Hub  ·  Walk north into Spire Portal (or press H)"
+												return "Sanctuary Hub  ·  Center: Aether Spire  ·  East: Frostspire Sanctum (H / J)"
 											}
-											line := fmt.Sprintf("Aether Sentinel  P%d  %d / %d", vm.bossPhase, vm.bossHP, vm.bossMaxHP)
+											name := vm.bossName
+											if name == "" {
+												name = "Aether Sentinel"
+											}
+											line := fmt.Sprintf("%s  P%d  %d / %d", name, vm.bossPhase, vm.bossHP, vm.bossMaxHP)
+											if vm.bossShielded {
+												line += "  [SHIELDED - TAB CRYSTALS!]"
+											}
 											if vm.bossExposed {
 												line += "  [EXPOSED]"
 											}
@@ -646,6 +674,9 @@ func (a *clientApp) hudOverlay() core.Node {
 													tag = " INTERRUPT!"
 												}
 												line += fmt.Sprintf("  [%s %.0f%%%s]", vm.bossCast, vm.bossProg*100, tag)
+											}
+											if vm.addsLine != "" {
+												line += "\n" + vm.addsLine
 											}
 											return line
 										},

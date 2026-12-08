@@ -62,6 +62,7 @@ func TestSnapshotRoundTrip(t *testing.T) {
 		RoomID:         7,
 		Tick:           1234,
 		Zone:           protocol.ZoneDungeon,
+		EncounterIndex: 1,
 		EncounterState: protocol.EncounterActive,
 		EncounterSec:   41.5,
 		Boss: protocol.BossSnapshot{
@@ -71,10 +72,10 @@ func TestSnapshotRoundTrip(t *testing.T) {
 			Z:                 -3.25,
 			Yaw:               0.75,
 			HP:                840,
-			MaxHP:             1800,
+			MaxHP:             2200,
 			TargetPeer:        2,
 			Phase:             2,
-			Flags:             protocol.BossFlagInterruptible | protocol.BossFlagExposed,
+			Flags:             protocol.BossFlagInterruptible | protocol.BossFlagExposed | protocol.BossFlagShielded,
 			CastName:          "Void Bolt",
 			CastProgress:      0.6,
 			TelegraphKind:     protocol.TelegraphStack,
@@ -82,6 +83,9 @@ func TestSnapshotRoundTrip(t *testing.T) {
 			TelegraphZ:        -2.0,
 			TelegraphRadius:   4.2,
 			TelegraphProgress: 0.6,
+		},
+		Adds: []protocol.AddSnapshot{
+			{EntityID: 10, Name: "Frost Crystal", X: -6.5, Y: 0, Z: -3.0, HP: 180, MaxHP: 240},
 		},
 		Players: []protocol.PlayerSnapshot{
 			{

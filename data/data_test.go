@@ -33,8 +33,11 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if bundle.Loot == nil {
 		t.Fatal("expected compiled loot library")
 	}
-	if len(bundle.Quests.Quests) != 3 {
-		t.Fatalf("quests count = %d, want 3", len(bundle.Quests.Quests))
+	if len(bundle.Quests.Quests) != 4 {
+		t.Fatalf("quests count = %d, want 4", len(bundle.Quests.Quests))
+	}
+	if len(bundle.Encounters.Encounters) != 2 {
+		t.Fatalf("encounters count = %d, want 2", len(bundle.Encounters.Encounters))
 	}
 	sheet, err := bundle.Stats.NewSheet()
 	if err != nil {

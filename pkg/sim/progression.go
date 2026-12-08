@@ -12,9 +12,12 @@ import (
 )
 
 const (
-	// HubPortalX and HubPortalZ locate the Spire Dungeon portal in the hub plaza.
+	// HubPortalX and HubPortalZ locate the Aether Spire (Wing 0) portal in the hub plaza.
 	HubPortalX      float32 = 0
 	HubPortalZ      float32 = -9.5
+	// FrostPortalX and FrostPortalZ locate the Frostspire Sanctum (Wing 1) portal.
+	FrostPortalX    float32 = 6.5
+	FrostPortalZ    float32 = -8.2
 	HubPortalRadius float32 = 2.8
 )
 
@@ -72,9 +75,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.markProfileDirty(p.peerID, "Equipped "+name)
 
 	case protocol.CmdEnterDungeon:
-		if w.zone == protocol.ZoneHub {
-			w.enterDungeon()
-		}
+		w.enterDungeon(cmd.Arg)
 
 	case protocol.CmdReturnHub:
 		if w.zone == protocol.ZoneDungeon {
@@ -83,10 +84,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	}
 }
 
-func (w *World) enterDungeon() {
+func (w *World) enterDungeon(wing uint8) {
+	w.encounterIdx = wing % uint8(len(w.bundle.Encounters.Encounters))
 	w.zone = protocol.ZoneDungeon
 	_ = w.resetEncounter()
 	w.syncBots()
+	enc := w.currentEncounter()
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
 		if p.isBot || p.profile == nil {
@@ -95,7 +98,7 @@ func (w *World) enterDungeon() {
 		res := p.profile.OnEnterDungeon()
 		w.applyProfileStats(p, true)
 		w.persistProfile(p)
-		notice := "Entered Aether Spire"
+		notice := "Entered " + enc.Name
 		if len(res.CompletedQuests) > 0 {
 			notice = "Quest complete: " + res.CompletedQuests[0]
 		}
@@ -191,12 +194,13 @@ func (w *World) persistProfile(p *playerState) {
 }
 
 func (w *World) awardVictoryRewards() {
+	enc := w.currentEncounter()
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
 		if p.isBot || p.profile == nil {
 			continue
 		}
-		res, err := p.profile.OnBossDefeated("aether-sentinel", "boss-sentinel")
+		res, err := p.profile.OnBossDefeated(enc.BossID, enc.LootTable)
 		if err != nil {
 			continue
 		}

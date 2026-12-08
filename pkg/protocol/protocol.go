@@ -33,6 +33,7 @@ const (
 	MaxBagItems      = 24
 	MaxQuests        = 8
 	MaxPlayers       = 32
+	MaxAdds          = 8
 	MaxEvents        = 16
 	AbilitySlots     = 4
 )
@@ -64,6 +65,7 @@ const (
 const (
 	BossFlagInterruptible uint8 = 1 << 0
 	BossFlagExposed       uint8 = 1 << 1
+	BossFlagShielded      uint8 = 1 << 2
 )
 
 // Telegraph kinds rendered on the dungeon floor.
@@ -185,14 +187,25 @@ type CombatEvent struct {
 	Label      string
 }
 
+// AddSnapshot describes one active encounter add/crystal targetable via Tab.
+type AddSnapshot struct {
+	EntityID uint32
+	Name     string
+	X, Y, Z  float32
+	HP       int32
+	MaxHP    int32
+}
+
 // Snapshot is the authoritative per-tick world state broadcast from server to room members.
 type Snapshot struct {
 	RoomID         uint64
 	Tick           uint64
 	Zone           uint8
+	EncounterIndex uint8
 	EncounterState uint8
 	EncounterSec   float32
 	Boss           BossSnapshot
+	Adds           []AddSnapshot
 	Players        []PlayerSnapshot
 	Events         []CombatEvent
 }
@@ -355,6 +368,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = binary.LittleEndian.AppendUint64(buf, m.RoomID)
 	buf = binary.LittleEndian.AppendUint64(buf, m.Tick)
 	buf = append(buf, m.Zone)
+	buf = append(buf, m.EncounterIndex)
 	buf = append(buf, m.EncounterState)
 	buf = appendF32(buf, m.EncounterSec)
 
@@ -376,6 +390,21 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = appendF32(buf, b.TelegraphZ)
 	buf = appendF32(buf, b.TelegraphRadius)
 	buf = appendF32(buf, b.TelegraphProgress)
+
+	adds := m.Adds
+	if len(adds) > MaxAdds {
+		adds = adds[:MaxAdds]
+	}
+	buf = append(buf, uint8(len(adds)))
+	for _, a := range adds {
+		buf = binary.LittleEndian.AppendUint32(buf, a.EntityID)
+		buf = appendString(buf, clampStr(a.Name, MaxNameLen))
+		buf = appendF32(buf, a.X)
+		buf = appendF32(buf, a.Y)
+		buf = appendF32(buf, a.Z)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(a.HP))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(a.MaxHP))
+	}
 
 	buf = append(buf, uint8(len(players)))
 	for _, p := range players {
@@ -437,6 +466,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if out.Zone, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
+	if out.EncounterIndex, err = r.readU8(); err != nil {
 		return Snapshot{}, err
 	}
 	if out.EncounterState, err = r.readU8(); err != nil {
@@ -501,6 +533,45 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	}
 	if b.TelegraphProgress, err = r.readF32(); err != nil {
 		return Snapshot{}, err
+	}
+
+	addCount, err := r.readU8()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if int(addCount) > MaxAdds {
+		return Snapshot{}, ErrLimitExceed
+	}
+	if addCount > 0 {
+		out.Adds = make([]AddSnapshot, addCount)
+		for i := range int(addCount) {
+			a := &out.Adds[i]
+			if a.EntityID, err = r.readU32(); err != nil {
+				return Snapshot{}, err
+			}
+			if a.Name, err = r.readString(MaxNameLen); err != nil {
+				return Snapshot{}, err
+			}
+			if a.X, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if a.Y, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if a.Z, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if v, err := r.readU32(); err != nil {
+				return Snapshot{}, err
+			} else {
+				a.HP = int32(v)
+			}
+			if v, err := r.readU32(); err != nil {
+				return Snapshot{}, err
+			} else {
+				a.MaxHP = int32(v)
+			}
+		}
 	}
 
 	count, err := r.readU8()

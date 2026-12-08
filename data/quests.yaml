@@ -58,3 +58,21 @@ quests:
       - kind: xp
         id: xp
         amount: 480
+  - id: conquer-frostspire
+    title: Shatter the Frostspire
+    description: Enter the Frostspire Sanctum and defeat the Glacial Sovereign.
+    autoStart: true
+    requires: [slay-sentinel]
+    objectives:
+      - id: defeat-sovereign
+        kind: defeat
+        target: glacial-sovereign
+        count: 1
+        text: Defeat Glacial Sovereign
+    rewards:
+      - kind: item
+        id: sovereign-sigil
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 550

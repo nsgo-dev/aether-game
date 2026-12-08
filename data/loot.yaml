@@ -37,3 +37,35 @@ tables:
         weight: 1
       - item: dawn-emblem
         weight: 1
+  - name: boss-glacial
+    rolls:
+      min: 1
+      max: 2
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 5
+          max: 8
+    entries:
+      - item: glacier-blade
+        weight: 3.0
+      - item: frostweave-mantle
+        weight: 3.0
+      - item: windsong-signet
+        weight: 1.5
+      - table: frost-legendary
+        weight: 1.0
+    pity:
+      - name: five-star-frost
+        table: frost-legendary
+        guaranteeAt: 4
+        softFrom: 2
+        softStep: 1.5
+  - name: frost-legendary
+    entries:
+      - item: sovereign-sigil
+        weight: 1
+      - item: aether-relic-blade
+        weight: 1
+      - item: aether-aegis-plate
+        weight: 1

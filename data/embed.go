@@ -14,7 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml
+//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml
 var embeddedFS embed.FS
 
 // SkillKind classifies how a skill chooses its target and triggers extra encounter rules.
@@ -78,15 +78,37 @@ type ClassCatalog struct {
 	Classes []ClassDef `yaml:"classes"`
 }
 
+// EncounterDef defines one playable dungeon wing, its boss, loot table, and optional Add waves.
+type EncounterDef struct {
+	ID        string  `yaml:"id"`
+	Name      string  `yaml:"name"`
+	BossID    string  `yaml:"bossID"`
+	BossName  string  `yaml:"bossName"`
+	BossMaxHP float64 `yaml:"bossMaxHP"`
+	LootTable string  `yaml:"lootTable"`
+	Theme     string  `yaml:"theme"`
+	HasAdds   bool    `yaml:"hasAdds"`
+	AddName   string  `yaml:"addName"`
+	AddMaxHP  float64 `yaml:"addMaxHP"`
+	AddCount  int     `yaml:"addCount"`
+}
+
+// EncounterCatalog is the root document of encounters.yaml.
+type EncounterCatalog struct {
+	Version    int            `yaml:"version"`
+	Encounters []EncounterDef `yaml:"encounters"`
+}
+
 // Bundle holds all validated static game data tables loaded from embedded YAML.
 type Bundle struct {
-	Stats     *stats.File
-	Abilities *ability.Set
-	Classes   ClassCatalog
-	Effects   map[string]stats.Effect
-	Items     *inventory.Catalog
-	Loot      *loot.Library
-	Quests    *quest.Book
+	Stats      *stats.File
+	Abilities  *ability.Set
+	Classes    ClassCatalog
+	Encounters EncounterCatalog
+	Effects    map[string]stats.Effect
+	Items      *inventory.Catalog
+	Loot       *loot.Library
+	Quests     *quest.Book
 }
 
 // Load parses and cross-validates all embedded YAML game data files.
@@ -171,6 +193,30 @@ func Load() (*Bundle, error) {
 		}
 	}
 
+	encRaw, err := embeddedFS.ReadFile("encounters.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read encounters.yaml: %w", err)
+	}
+	var encounters EncounterCatalog
+	if err := yaml.Unmarshal(encRaw, &encounters); err != nil {
+		return nil, fmt.Errorf("data: parse encounters.yaml: %w", err)
+	}
+	if encounters.Version != 1 || len(encounters.Encounters) == 0 {
+		return nil, fmt.Errorf("data: invalid encounters.yaml version %d or empty encounters", encounters.Version)
+	}
+	lootTables := make(map[string]struct{}, len(lootDoc.Tables))
+	for _, tbl := range lootDoc.Tables {
+		lootTables[tbl.Name] = struct{}{}
+	}
+	for _, enc := range encounters.Encounters {
+		if enc.ID == "" || enc.BossID == "" || enc.BossMaxHP <= 0 {
+			return nil, fmt.Errorf("data: invalid encounter %q", enc.ID)
+		}
+		if _, ok := lootTables[enc.LootTable]; !ok {
+			return nil, fmt.Errorf("data: encounter %q references unknown loot table %q", enc.ID, enc.LootTable)
+		}
+	}
+
 	knownAbilities := make(map[string]struct{}, len(abilitySet.Abilities))
 	for _, a := range abilitySet.Abilities {
 		knownAbilities[a.ID] = struct{}{}
@@ -195,14 +241,23 @@ func Load() (*Bundle, error) {
 	}
 
 	return &Bundle{
-		Stats:     statsFile,
-		Abilities: abilitySet,
-		Classes:   classes,
-		Effects:   effectsByName,
-		Items:     itemsCat,
-		Loot:      lootLib,
-		Quests:    questBook,
+		Stats:      statsFile,
+		Abilities:  abilitySet,
+		Classes:    classes,
+		Encounters: encounters,
+		Effects:    effectsByName,
+		Items:      itemsCat,
+		Loot:       lootLib,
+		Quests:     questBook,
 	}, nil
+}
+
+// EncounterByIndex returns the dungeon encounter definition for an indexed wing.
+func (b *Bundle) EncounterByIndex(index uint8) EncounterDef {
+	if int(index) < len(b.Encounters.Encounters) {
+		return b.Encounters.Encounters[index]
+	}
+	return b.Encounters.Encounters[0]
 }
 
 // ClassByIndex returns the class definition for an indexed class ID, falling

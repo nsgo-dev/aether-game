@@ -82,3 +82,33 @@ items:
       health: 70
       mana: 30
       move_speed: 0.6
+
+  # Frostspire Sanctum drops
+  - id: glacier-blade
+    name: Glacier Blade
+    description: Crystalline edge tempered in the Frostspire Sanctum.
+    equip: weapon
+    tags: [epic, gear, frost]
+    stats:
+      power: 28
+      health: 60
+      move_speed: 0.3
+  - id: frostweave-mantle
+    name: Frostweave Mantle
+    description: Shimmering cryo-spun cloak shielding bearers against glacial blasts.
+    equip: armor
+    tags: [epic, gear, frost]
+    stats:
+      health: 105
+      mana: 35
+      power: 18
+  - id: sovereign-sigil
+    name: Sovereign Sigil
+    description: Five-star glacial crest claimed from the Glacial Sovereign.
+    equip: trinket
+    tags: [legendary, gear, frost]
+    stats:
+      power: 38
+      health: 90
+      mana: 35
+      move_speed: 0.7

@@ -63,6 +63,15 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 	}
 
 	in := protocol.Input{TargetID: BossEntityID}
+	// AI DPS prioritizes shattering active Frost Crystals to strip the boss's 50% frost shield.
+	if p.classIdx == 2 {
+		for _, a := range w.adds {
+			if a.sheet.Value("health") > 0 {
+				in.TargetID = a.entityID
+				break
+			}
+		}
+	}
 
 	// 1. High-priority mechanic positioning: dodge red Nova circle or soak gold Stack circle.
 	if w.boss.castKind == bossCastSolarNova && w.boss.castTotal > 0 {

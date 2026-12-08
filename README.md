@@ -9,11 +9,14 @@ A cel-shaded 3D dungeon MMORPG built in pure Go on [NSGo](https://github.com/nsg
   - **Vanguard (Tank, `-class 0`)**: `Shield Slam`, `Taunt Roar`, `Aegis Ward`, `Disrupt Bash` (interrupt)
   - **Cleric (Healer, `-class 1`)**: `Radiant Bolt`, `Holy Mend` (targeted/smart ally heal), `Purify Pulse` (curse dispel), `Sanctuary` (party shield + HoT)
   - **Arcanist (DPS, `-class 2`)**: `Arcane Bolt`, `Solar Burn` (stacking DoT), `Counterspell` (ranged interrupt), `Starfall` (burst)
-- **2-Phase Dungeon Boss (`Aether Sentinel`)**: Threat-driven melee, red `Solar Nova` avoid circle, interruptible `Void Bolt` (grants `Exposed` on interrupt; inflicts dispellable `Abyssal Curse` if missed), and Phase 2 gold `Aether Convergence` stack-share marker.
-- **AI Party Companions**: Missing Tank/Healer/DPS roles auto-fill with AI bots that dodge circles, soak stacks, taunt, heal, dispel, and interrupt — and seamlessly yield when human players join.
-- **Pity-Protected Boss Loot, Equipment, Quests & Persistence**: Defeating the boss rolls `pkg/loot` tables (with soft/hard 5★ pity), awards items into a `pkg/inventory` 16-slot bag + 3 equipment slots (`weapon`/`armor`/`trinket`) whose stats directly scale combat HP/mana/speed/damage/healing, advances `pkg/quest` chains, and persists character saves atomically via `progression.FileStore`.
-- **Sanctuary Hub & Spire Portal**: Pass `-hub` or press `H` to relax in the safe Sanctuary Hub plaza and walk through the northern glowing Spire Portal to enter the dungeon encounter.
-- **3D Anime Toon Rendering + Native MMO HUD**: Skinned 16-bone anime characters (`pkg/toonchar`) with 1D subsurface cel ramps, anime face SDF shadow maps, `anim3d.SpringBones` hair twin-tail & cape physics, screen-space skinned outlines, anime gradient skybox, 3D skill VFX, snapshot interpolation, party frames (`F1`–`F3` ally select), boss cast bar, and dynamic per-class cooldown bar.
+- **Two YAML-Driven Dungeon Wings (`data/encounters.yaml`)**:
+  - **Aether Spire (`Aether Sentinel`)**: Threat-driven melee, red `Solar Nova` avoid circle, interruptible `Void Bolt` (`Exposed` on interrupt; dispellable `Abyssal Curse` if missed), and Phase 2 gold `Aether Convergence` stack-share marker.
+  - **Frostspire Sanctum (`Glacial Sovereign`)**: Frost arena theme, party-wide interruptible `Cryo Resonance`, and Phase 2 **Frost Crystal Adds** that shield the boss by 50% until players (and AI DPS) cycle `Tab` and shatter them, dropping exclusive frost gear.
+- **AI Party Companions**: Missing Tank/Healer/DPS roles auto-fill with AI bots that dodge circles, soak stacks, target-switch to Adds, taunt, heal, dispel, and interrupt — and seamlessly yield when human players join.
+- **Pity-Protected Boss Loot, Equipment, Quests & Persistence**: Defeating bosses rolls `pkg/loot` tables (with soft/hard 5★ pity), awards items into a `pkg/inventory` 16-slot bag + 3 equipment slots (`weapon`/`armor`/`trinket`) whose stats directly scale combat HP/mana/speed/damage/healing, advances `pkg/quest` chains, and persists character saves atomically via `progression.FileStore`.
+- **Sanctuary Hub & Dual Wing Portals**: Pass `-hub` or press `H` to relax in the safe Sanctuary Hub plaza (framed by rolling meadow hills and stylized anime trees) and walk through either northern glowing portal — or press `J` to switch dungeon wings.
+- **3D Anime Toon Rendering + Native MMO HUD**: Skinned 16-bone anime characters (`pkg/toonchar`) with 1D subsurface cel ramps, anime face SDF shadow maps, `anim3d.SpringBones` hair twin-tail & cape physics, screen-space skinned outlines, anime gradient skybox, 3D skill & spark-burst VFX, snapshot interpolation, party frames (`F1`–`F3` ally select), boss & add frames, and dynamic per-class cooldown bar.
+- **Headless Load Testing**: Run `cmd/loadtest` to drive concurrent simulated players across multiple dungeon rooms over WebSocket.
 
 ## Quick Start
 

@@ -266,3 +266,66 @@ func TestHubPortalTransitionLootAndEquipUpgrades(t *testing.T) {
 		t.Fatalf("zone after CmdReturnHub = %d, want ZoneHub", w.Zone())
 	}
 }
+
+func TestFrostspireAddsShieldBossAndTabTargetShattersThem(t *testing.T) {
+	w, err := sim.NewWorld(1, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	w.SetFillBots(true)
+
+	hero := netplay.PeerID(2)
+	_ = w.AddPlayer(hero, "FrostSlayer", 2)
+
+	// Enter Wing 1 (Frostspire Sanctum) via command.
+	w.ApplyCommand(hero, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 1})
+	if w.EncounterIndex() != 1 || w.Zone() != protocol.ZoneDungeon {
+		t.Fatalf("expected Wing 1 Dungeon, got idx=%d zone=%d", w.EncounterIndex(), w.Zone())
+	}
+
+	// Push Glacial Sovereign into Phase 2 so Frost Crystals spawn and shield the boss.
+	sawAddsAndShield := false
+	for range 1500 {
+		w.ApplyInput(hero, protocol.Input{CastSlot: 1})
+		w.Step()
+		snap := w.Snapshot()
+		if len(snap.Adds) == 2 && snap.Boss.Flags&protocol.BossFlagShielded != 0 {
+			sawAddsAndShield = true
+			break
+		}
+	}
+	if !sawAddsAndShield {
+		snap := w.Snapshot()
+		t.Fatalf("expected Phase 2 Frost Crystals to spawn and shield boss: phase=%d adds=%d flags=%d",
+			snap.Boss.Phase, len(snap.Adds), snap.Boss.Flags)
+	}
+
+	// Press Tab to target the first Frost Crystal, then verify damaging and shattering adds strips the shield.
+	w.ApplyInput(hero, protocol.Input{Flags: protocol.InputFlagTabTarget})
+	w.Step()
+	if w.Snapshot().Players[0].TargetID == sim.BossEntityID {
+		t.Fatalf("expected Tab to cycle target to Frost Crystal, still targeting Boss")
+	}
+
+	shieldCleared := false
+	for range 1000 {
+		// Re-tab onto any alive add if current target shattered.
+		if w.Snapshot().Players[0].TargetID == sim.BossEntityID && len(w.Snapshot().Adds) > 0 {
+			w.ApplyInput(hero, protocol.Input{Flags: protocol.InputFlagTabTarget})
+		} else {
+			w.ApplyInput(hero, protocol.Input{CastSlot: 1})
+		}
+		w.Step()
+		snap := w.Snapshot()
+		if len(snap.Adds) == 0 && snap.Boss.Flags&protocol.BossFlagShielded == 0 {
+			shieldCleared = true
+			break
+		}
+	}
+	if !shieldCleared {
+		snap := w.Snapshot()
+		t.Fatalf("expected party to shatter all Frost Crystals and clear BossFlagShielded: adds=%d flags=%d",
+			len(snap.Adds), snap.Boss.Flags)
+	}
+}

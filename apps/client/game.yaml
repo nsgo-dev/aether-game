@@ -81,6 +81,10 @@ input:
       bindings:
         - kind: keyCode
           code: KeyH
+    - name: next_wing
+      bindings:
+        - kind: keyCode
+          code: KeyJ
   axes:
     - name: move_x
       negative: left

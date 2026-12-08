@@ -70,11 +70,18 @@ type toonRenderer struct {
 	boxMesh       *render3d.GPUMesh
 	boxOutline    *render3d.GPUMesh
 	discMesh      *render3d.GPUMesh
+	hillRingMesh  *render3d.GPUMesh
 	sphereMesh    *render3d.GPUMesh
 	sphereOutline *render3d.GPUMesh
 
 	matFloor       *render3d.GPUToonMaterial
 	matFloorInner  *render3d.GPUToonMaterial
+	matFrostFloor  *render3d.GPUToonMaterial
+	matFrostInner  *render3d.GPUToonMaterial
+	matTreeTrunk   *render3d.GPUToonMaterial
+	matTreeCanopy  *render3d.GPUToonMaterial
+	matFrostCanopy *render3d.GPUToonMaterial
+	matCrystal     *render3d.GPUToonMaterial
 	matPillar      *render3d.GPUToonMaterial
 	matBossP1      *render3d.GPUToonMaterial
 	matBossP2      *render3d.GPUToonMaterial
@@ -189,6 +196,10 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	discMesh, err := render3d.UploadMesh(cx, dev, unitDiscMesh(36), render3d.MeshUpload{Label: "aether.disc", Retained: true})
 	if err != nil {
 		return fmt.Errorf("upload disc: %w", err)
+	}
+	hillRingMesh, err := render3d.UploadMesh(cx, dev, rollingHillRingMesh(sim.DefaultArenaRadius-0.3, sim.DefaultArenaRadius+16.0, 40), render3d.MeshUpload{Label: "aether.hills", Retained: true})
+	if err != nil {
+		return fmt.Errorf("upload hills: %w", err)
 	}
 
 	// Shared stylized anime cel ramp and face SDF textures.
@@ -335,11 +346,30 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	r.sphereMesh = sphereMesh
 	r.sphereOutline = sphereOutline
 	r.discMesh = discMesh
+	r.hillRingMesh = hillRingMesh
 
-	if r.matFloor, err = makeStaticMat("floor", [3]float32{0.58, 0.80, 0.56}, [3]float32{0.38, 0.56, 0.48}, 0); err != nil {
+	if r.matFloor, err = makeStaticMat("floor", [3]float32{0.56, 0.81, 0.54}, [3]float32{0.36, 0.56, 0.46}, 0); err != nil {
 		return err
 	}
-	if r.matFloorInner, err = makeStaticMat("floor.inner", [3]float32{0.84, 0.86, 0.82}, [3]float32{0.58, 0.62, 0.70}, 0); err != nil {
+	if r.matFloorInner, err = makeStaticMat("floor.inner", [3]float32{0.85, 0.87, 0.82}, [3]float32{0.58, 0.62, 0.70}, 0); err != nil {
+		return err
+	}
+	if r.matFrostFloor, err = makeStaticMat("floor.frost", [3]float32{0.78, 0.90, 0.98}, [3]float32{0.48, 0.64, 0.84}, 0); err != nil {
+		return err
+	}
+	if r.matFrostInner, err = makeStaticMat("floor.frost.inner", [3]float32{0.88, 0.94, 1.00}, [3]float32{0.56, 0.70, 0.88}, 0); err != nil {
+		return err
+	}
+	if r.matTreeTrunk, err = makeStaticMat("tree.trunk", [3]float32{0.52, 0.36, 0.24}, [3]float32{0.30, 0.20, 0.18}, 0.004); err != nil {
+		return err
+	}
+	if r.matTreeCanopy, err = makeStaticMat("tree.canopy", [3]float32{0.38, 0.78, 0.46}, [3]float32{0.20, 0.50, 0.44}, 0.005); err != nil {
+		return err
+	}
+	if r.matFrostCanopy, err = makeStaticMat("tree.frost.canopy", [3]float32{0.66, 0.88, 0.98}, [3]float32{0.38, 0.58, 0.78}, 0.005); err != nil {
+		return err
+	}
+	if r.matCrystal, err = makeStaticMat("add.crystal", [3]float32{0.48, 0.90, 1.00}, [3]float32{0.22, 0.52, 0.82}, 0.008); err != nil {
 		return err
 	}
 	if r.matPillar, err = makeStaticMat("pillar", [3]float32{0.90, 0.89, 0.84}, [3]float32{0.56, 0.60, 0.72}, 0.004); err != nil {
@@ -445,17 +475,32 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	r.charDraws = r.charDraws[:0]
 	animT := float32(snap.Tick) / float32(sim.DefaultTickRate)
 
-	// Stylized sanctuary arena: grass outer ring + carved stone plaza + perimeter pillars.
+	// Stylized Mondstadt/Frostspire arena: outer rolling hills + grass/snow terrace + carved stone plaza + trees + pillars.
+	isFrost := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 1
+	floorMat := r.matFloor
+	innerMat := r.matFloorInner
+	canopyMat := r.matTreeCanopy
+	if isFrost {
+		floorMat = r.matFrostFloor
+		innerMat = r.matFrostInner
+		canopyMat = r.matFrostCanopy
+	}
+
 	arenaR := sim.DefaultArenaRadius
 	r.draws = append(r.draws,
 		render3d.ToonDraw{
+			Mesh:      r.hillRingMesh,
+			Material:  floorMat,
+			Transform: math3d.Mat4Identity(),
+		},
+		render3d.ToonDraw{
 			Mesh:      r.discMesh,
-			Material:  r.matFloor,
+			Material:  floorMat,
 			Transform: math3d.Scale(math3d.Vec3{X: arenaR, Y: 1, Z: arenaR}),
 		},
 		render3d.ToonDraw{
 			Mesh:      r.discMesh,
-			Material:  r.matFloorInner,
+			Material:  innerMat,
 			Transform: math3d.Translate(math3d.Vec3{Y: 0.015}).Mul(math3d.Scale(math3d.Vec3{X: arenaR * 0.62, Y: 1, Z: arenaR * 0.62})),
 		},
 	)
@@ -470,6 +515,33 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			Material:    r.matPillar,
 			Transform:   math3d.Translate(math3d.Vec3{X: px, Y: 1.9, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 3.8, Z: 1.0})),
 		})
+	}
+	// Six stylized anime trees framing the sanctuary rim.
+	const treeCount = 6
+	for i := range treeCount {
+		ang := float64(i)*(2*math.Pi/treeCount) + 0.42
+		tx := float32(math.Cos(ang)) * (arenaR + 3.8)
+		tz := float32(math.Sin(ang)) * (arenaR + 3.8)
+		r.draws = append(r.draws,
+			render3d.ToonDraw{
+				Mesh:        r.boxMesh,
+				OutlineMesh: r.boxOutline,
+				Material:    r.matTreeTrunk,
+				Transform:   math3d.Translate(math3d.Vec3{X: tx, Y: 1.8, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: 0.75, Y: 3.6, Z: 0.75})),
+			},
+			render3d.ToonDraw{
+				Mesh:        r.sphereMesh,
+				OutlineMesh: r.sphereOutline,
+				Material:    canopyMat,
+				Transform:   math3d.Translate(math3d.Vec3{X: tx, Y: 4.5, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: 2.3, Y: 1.9, Z: 2.3})),
+			},
+			render3d.ToonDraw{
+				Mesh:        r.sphereMesh,
+				OutlineMesh: r.sphereOutline,
+				Material:    canopyMat,
+				Transform:   math3d.Translate(math3d.Vec3{X: tx + 1.1, Y: 3.9, Z: tz - 0.7}).Mul(math3d.Scale(math3d.Vec3{X: 1.5, Y: 1.3, Z: 1.5})),
+			},
+		)
 	}
 
 	// Boss floor telegraph: red Avoid circle (Solar Nova) or gold Stack circle (Aether Convergence).
@@ -495,45 +567,50 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		)
 	}
 
-	// Sanctuary Hub: render the glowing northern Aether Spire Portal instead of the boss.
+	// Sanctuary Hub: render both northern wing portals (Aether Spire center, Frostspire Sanctum east).
 	if snap.Zone == protocol.ZoneHub {
 		pulse := 1.0 + 0.08*float32(math.Sin(float64(elapsedSec*4.2)))
-		portalBase := math3d.Translate(math3d.Vec3{X: sim.HubPortalX, Z: sim.HubPortalZ})
-		r.draws = append(r.draws,
-			render3d.ToonDraw{
-				Mesh:      r.discMesh,
-				Material:  r.matShield,
-				Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 0.04})).Mul(math3d.Scale(math3d.Vec3{X: sim.HubPortalRadius * pulse, Y: 1, Z: sim.HubPortalRadius * pulse})),
-			},
-			// Twin portal archway pillars + lintel
-			render3d.ToonDraw{
-				Mesh:        r.boxMesh,
-				OutlineMesh: r.boxOutline,
-				Material:    r.matPillar,
-				Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{X: -2.2, Y: 2.4})).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 4.8, Z: 0.85})),
-			},
-			render3d.ToonDraw{
-				Mesh:        r.boxMesh,
-				OutlineMesh: r.boxOutline,
-				Material:    r.matPillar,
-				Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{X: 2.2, Y: 2.4})).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 4.8, Z: 0.85})),
-			},
-			render3d.ToonDraw{
-				Mesh:        r.boxMesh,
-				OutlineMesh: r.boxOutline,
-				Material:    r.matGoldFX,
-				Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 5.0})).Mul(math3d.Scale(math3d.Vec3{X: 5.4, Y: 0.65, Z: 1.0})),
-			},
-			// Luminous swirling portal core
-			render3d.ToonDraw{
-				Mesh:        r.sphereMesh,
-				OutlineMesh: r.sphereOutline,
-				Material:    r.matShield,
-				Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 2.5 + 0.18*float32(math.Sin(float64(elapsedSec*3.0)))})).Mul(math3d.RotateY(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 1.15 * pulse, Y: 1.65 * pulse, Z: 0.45})),
-			},
-		)
+		drawPortal := func(px, pz float32, coreMat, archMat *render3d.GPUToonMaterial) {
+			portalBase := math3d.Translate(math3d.Vec3{X: px, Z: pz})
+			r.draws = append(r.draws,
+				render3d.ToonDraw{
+					Mesh:      r.discMesh,
+					Material:  coreMat,
+					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 0.04})).Mul(math3d.Scale(math3d.Vec3{X: sim.HubPortalRadius * pulse, Y: 1, Z: sim.HubPortalRadius * pulse})),
+				},
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    r.matPillar,
+					Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{X: -2.0, Y: 2.3})).Mul(math3d.Scale(math3d.Vec3{X: 0.8, Y: 4.6, Z: 0.8})),
+				},
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    r.matPillar,
+					Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{X: 2.0, Y: 2.3})).Mul(math3d.Scale(math3d.Vec3{X: 0.8, Y: 4.6, Z: 0.8})),
+				},
+				render3d.ToonDraw{
+					Mesh:        r.boxMesh,
+					OutlineMesh: r.boxOutline,
+					Material:    archMat,
+					Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 4.8})).Mul(math3d.Scale(math3d.Vec3{X: 5.0, Y: 0.6, Z: 0.95})),
+				},
+				render3d.ToonDraw{
+					Mesh:        r.sphereMesh,
+					OutlineMesh: r.sphereOutline,
+					Material:    coreMat,
+					Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 2.4 + 0.18*float32(math.Sin(float64(elapsedSec*3.0)))})).Mul(math3d.RotateY(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 1.1 * pulse, Y: 1.6 * pulse, Z: 0.45})),
+				},
+			)
+		}
+		drawPortal(sim.HubPortalX, sim.HubPortalZ, r.matShield, r.matGoldFX)
+		drawPortal(sim.FrostPortalX, sim.FrostPortalZ, r.matCrystal, r.matShield)
 	} else if snap.Boss.HP > 0 {
 		bossMat := r.matBossP1
+		if isFrost {
+			bossMat = r.matCrystal
+		}
 		if snap.Boss.Phase >= 2 {
 			bossMat = r.matBossP2
 		}
@@ -576,6 +653,42 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Transform:   bossBase.Mul(math3d.Translate(math3d.Vec3{Y: 3.55 + bob*1.5})).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 0.85, Z: 0.85})),
 			},
 		)
+		// Shield ring around Boss while Frost Crystals remain active.
+		if snap.Boss.Flags&protocol.BossFlagShielded != 0 {
+			r.draws = append(r.draws, render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  r.matCrystal,
+				Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: 0.05, Z: snap.Boss.Z}).Mul(math3d.Scale(math3d.Vec3{X: 3.0, Y: 1, Z: 3.0})),
+			})
+		}
+	}
+
+	// Encounter adds (e.g. Frostspire Frost Crystals targetable via Tab).
+	var localTargetID uint32 = sim.BossEntityID
+	for _, p := range snap.Players {
+		if p.PeerID == localPeer && p.TargetID != 0 {
+			localTargetID = p.TargetID
+			break
+		}
+	}
+	for _, add := range snap.Adds {
+		hover := 1.4 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
+		cMat := math3d.Translate(math3d.Vec3{X: add.X, Y: hover, Z: add.Z}).Mul(math3d.RotateY(elapsedSec * 1.5)).Mul(math3d.RotateZ(0.35))
+		r.draws = append(r.draws,
+			render3d.ToonDraw{
+				Mesh:        r.boxMesh,
+				OutlineMesh: r.boxOutline,
+				Material:    r.matCrystal,
+				Transform:   cMat.Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 1.9, Z: 0.95})),
+			},
+		)
+		if localTargetID == add.EntityID {
+			r.draws = append(r.draws, render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  r.matGoldFX,
+				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: 0.045, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.65, Y: 1, Z: 1.65})),
+			})
+		}
 	}
 
 	// Skinned anime party members (human + AI companions) with SpringBones hair/cape and Face SDF shading.
@@ -665,6 +778,22 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Material:  r.matArcaneFX,
 				Transform: math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 0.34, Y: 0.34, Z: 0.34})),
 			})
+			// Impact spark burst on the final third of the cast flight.
+			if u > 0.65 {
+				su := (u - 0.65) / 0.35
+				for k := range 4 {
+					ang := float64(k)*(math.Pi*0.5) + float64(fx.ev.ID)
+					sx := fx.ev.ToX + float32(math.Cos(ang))*su*1.6
+					sz := fx.ev.ToZ + float32(math.Sin(ang))*su*1.6
+					sy := 1.4 + su*0.8
+					sc := 0.22 * (1.0 - su*0.6)
+					r.draws = append(r.draws, render3d.ToonDraw{
+						Mesh:      r.sphereMesh,
+						Material:  r.matGoldFX,
+						Transform: math3d.Translate(math3d.Vec3{X: sx, Y: sy, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc})),
+					})
+				}
+			}
 		case protocol.EventHeal, protocol.EventDispel:
 			scaleR := 0.8 + 0.7*u
 			height := 2.8 * (1.0 - 0.5*u)
@@ -807,5 +936,39 @@ func unitDiscMesh(segments int) render3d.Mesh {
 	for i := uint32(1); i <= uint32(segments); i++ {
 		m.Indices = append(m.Indices, 0, i+1, i)
 	}
+	return m
+}
+
+// rollingHillRingMesh builds a stylized gently undulating hillside ring framing
+// the flat sanctuary plaza so the horizon feels like an open meadow/snow valley.
+func rollingHillRingMesh(innerR, outerR float32, segments int) render3d.Mesh {
+	var m render3d.Mesh
+	const rings = 4
+	for r := 0; r <= rings; r++ {
+		rf := float32(r) / float32(rings)
+		rad := innerR + (outerR-innerR)*rf
+		for s := 0; s <= segments; s++ {
+			sf := float32(s) / float32(segments)
+			ang := float64(sf) * 2 * math.Pi
+			x := float32(math.Cos(ang)) * rad
+			z := float32(math.Sin(ang)) * rad
+			// Smooth hills rising gently beyond the arena rim.
+			hill := float32(math.Sin(ang*3.0)*1.3+math.Cos(ang*5.0+0.6)*0.7) + 1.8
+			y := rf * rf * hill
+			m.Positions = append(m.Positions, math3d.Vec3{X: x, Y: y, Z: z})
+			m.UVs = append(m.UVs, math3d.Vec2{X: sf * 4, Y: rf})
+		}
+	}
+	stride := uint32(segments + 1)
+	for r := uint32(0); r < uint32(rings); r++ {
+		for s := uint32(0); s < uint32(segments); s++ {
+			a := r*stride + s
+			b := a + stride
+			c := b + 1
+			d := a + 1
+			m.Indices = append(m.Indices, a, d, c, a, c, b)
+		}
+	}
+	_ = m.GenerateNormals(true, 0)
 	return m
 }
