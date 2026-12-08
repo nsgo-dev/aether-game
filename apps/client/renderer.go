@@ -25,11 +25,16 @@ var skyColor = core.RGB(0x7ac4fa)
 const (
 	cameraFOV      = 0.86
 	cameraNear     = 0.15
-	cameraFar      = 240.0
+	cameraFar      = 380.0
 	cameraDistance = 11.8
 	cameraPitch    = 0.34
 	cameraLift     = 1.42
 )
+
+type terrainChunk struct {
+	mesh   *render3d.GPUMesh
+	cx, cz float32
+}
 
 type activeVFX struct {
 	ev        protocol.CombatEvent
@@ -86,10 +91,11 @@ type toonRenderer struct {
 	discMesh      *render3d.GPUMesh
 	vDiscMesh     *render3d.GPUMesh
 	hillRingMesh  *render3d.GPUMesh
-	mountainMesh   *render3d.GPUMesh
-	lanternMesh    *render3d.GPUMesh
-	overworldMesh  *render3d.GPUMesh
-	terrain       *world3d.Heightmap
+	mountainMesh     *render3d.GPUMesh
+	lanternMesh      *render3d.GPUMesh
+	terrainChunks    []terrainChunk
+	terrainChunkSet  map[*render3d.GPUMesh]struct{}
+	terrain          *world3d.Heightmap
 	sphereMesh    *render3d.GPUMesh
 
 	// Sculpted architecture, foliage, prop, Kiln GLB, Boss & VFX meshes.
@@ -120,6 +126,8 @@ type toonRenderer struct {
 
 	// Stylized Genshin environment & VFX materials (opaque, translucent alpha, additive glow).
 	matMeadow      *toonchar.EnvMaterial
+	matBiomeGround *toonchar.EnvMaterial
+	matSandstone   *toonchar.EnvMaterial
 	matMountain    *toonchar.EnvMaterial
 	matPlaza       *toonchar.EnvMaterial
 	matFrostFloor  *toonchar.EnvMaterial
@@ -376,18 +384,33 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 
 	terrain := world.OverworldTerrain()
-	tm := terrain.BuildMesh(0, 0, 0, 0)
-	tiledUVs := make([]math3d.Vec2, len(tm.UVs))
-	for i, uv := range tm.UVs {
-		tiledUVs[i] = math3d.Vec2{X: uv.X * 18.0, Y: uv.Y * 18.0}
-	}
-	if r.overworldMesh, err = uploadMesh("aether.overworld", render3d.Mesh{
-		Positions: tm.Positions,
-		Normals:   tm.Normals,
-		UVs:       tiledUVs,
-		Indices:   tm.Indices,
-	}); err != nil {
-		return err
+	// Slice the 640m x 640m four-biome continent (128x128 cells) into 8x8 chunks of 16x16 cells (80m x 80m)
+	// for fast distance-culled open-world rendering with uniform world-space UV tiling.
+	r.terrainChunks = make([]terrainChunk, 0, 64)
+	r.terrainChunkSet = make(map[*render3d.GPUMesh]struct{}, 64)
+	const chunkGrid = 8
+	const chunkCells = 16
+	for cz := range chunkGrid {
+		for cxIdx := range chunkGrid {
+			tm := terrain.BuildMesh(cxIdx*chunkCells, cz*chunkCells, chunkCells, chunkCells)
+			tiledUVs := make([]math3d.Vec2, len(tm.Positions))
+			for i, pos := range tm.Positions {
+				tiledUVs[i] = math3d.Vec2{X: pos.X / 8.5, Y: pos.Z / 8.5}
+			}
+			gm, err := uploadMesh(fmt.Sprintf("aether.chunk.%d.%d", cxIdx, cz), render3d.Mesh{
+				Positions: tm.Positions,
+				Normals:   tm.Normals,
+				UVs:       tiledUVs,
+				Indices:   tm.Indices,
+			})
+			if err != nil {
+				return err
+			}
+			centerX := terrain.Origin.X + (float32(cxIdx)+0.5)*float32(chunkCells)*terrain.CellSize
+			centerZ := terrain.Origin.Z + (float32(cz)+0.5)*float32(chunkCells)*terrain.CellSize
+			r.terrainChunks = append(r.terrainChunks, terrainChunk{mesh: gm, cx: centerX, cz: centerZ})
+			r.terrainChunkSet[gm] = struct{}{}
+		}
 	}
 
 	uploadSRGB := func(label string, img image.Image) (*render3d.GPUTexture, error) {
@@ -651,6 +674,16 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
+	if r.matBiomeGround, err = makeEnv("env.biome.ground", toonchar.EnvMaterialDesc{
+		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texGrass, ShadowColor: [3]float32{0.44, 0.62, 0.64}, FogStrength: 0.92, BiomeSplat: true,
+	}); err != nil {
+		return err
+	}
+	if r.matSandstone, err = makeEnv("env.sandstone", toonchar.EnvMaterialDesc{
+		BaseColor: [4]float32{0.88, 0.56, 0.36, 1}, BaseTexture: texMasonry, ShadowColor: [3]float32{0.54, 0.34, 0.30}, FogStrength: 0.92,
+	}); err != nil {
+		return err
+	}
 	if r.matMountain, err = makeEnv("env.mountain", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{0.46, 0.64, 0.78, 1}, ShadowColor: [3]float32{0.34, 0.48, 0.68}, FogStrength: 1.15,
 	}); err != nil {
@@ -896,7 +929,7 @@ func (r *toonRenderer) addSoftShadow(x, y, z, radius float32) {
 	})
 }
 
-func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
+func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, oculiMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
 	if !r.ready() {
 		return nil
 	}
@@ -972,44 +1005,68 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 
 	arenaR := sim.DefaultArenaRadius
-	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky.
+	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky around the player.
+	peakRing := float32(138.0)
+	if snap.Zone == protocol.ZoneHub {
+		peakRing = 250.0
+	}
 	for i := range 9 {
 		ang := float64(i)*(2*math.Pi/9.0) + 0.25
-		dist := float32(118.0 + float64(i%3)*14.0)
-		mx := float32(math.Cos(ang)) * dist
-		mz := float32(math.Sin(ang)) * dist
-		sc := float32(0.72 + float64(i%4)*0.18)
+		dist := peakRing + float32(i%3)*22.0
+		mx := focus.X*0.35 + float32(math.Cos(ang))*dist
+		mz := focus.Z*0.35 + float32(math.Sin(ang))*dist
+		sc := float32(0.88 + float64(i%4)*0.22)
+		if snap.Zone == protocol.ZoneHub {
+			sc *= 1.45
+		}
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.mountainMesh,
 			Material:  r.matMountain,
-			Transform: math3d.Translate(math3d.Vec3{X: mx, Y: -6.0, Z: mz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: sc * 1.1, Y: sc * 0.85, Z: sc * 1.1})),
+			Transform: math3d.Translate(math3d.Vec3{X: mx, Y: -6.0, Z: mz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: sc * 1.1, Y: sc * 0.9, Z: sc * 1.1})),
 			Blend:     toonchar.EnvOpaque,
 		})
 	}
 
 	if snap.Zone == protocol.ZoneHub {
-		r.envDraws = append(r.envDraws,
-			toonchar.EnvDraw{
-				Mesh:      r.overworldMesh,
-				Material:  floorMat,
+		// Distance-culled 8x8 chunked four-biome continent terrain (640m x 640m).
+		for _, ch := range r.terrainChunks {
+			if math.Hypot(float64(ch.cx-focus.X), float64(ch.cz-focus.Z)) > 230.0 {
+				continue
+			}
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      ch.mesh,
+				Material:  r.matBiomeGround,
 				Transform: math3d.Mat4Identity(),
 				Blend:     toonchar.EnvOpaque,
-			},
-			// Feathered pale-ivory Mondstadt plaza blending organically into the meadow grass.
-			toonchar.EnvDraw{
-				Mesh:      r.discMesh,
-				Material:  plazaMat,
-				Transform: math3d.Translate(math3d.Vec3{Y: 0.022}).Mul(math3d.Scale(math3d.Vec3{X: 14.8, Y: 1, Z: 14.8})),
-				Blend:     toonchar.EnvAlpha,
-			},
-			// Translucent shimmering Emerald Lake in the southern basin.
-			toonchar.EnvDraw{
+			})
+		}
+		if math.Hypot(float64(focus.X), float64(focus.Z)) < 175.0 {
+			r.envDraws = append(r.envDraws,
+				// Feathered pale-ivory Mondstadt plaza blending organically into the meadow grass.
+				toonchar.EnvDraw{
+					Mesh:      r.discMesh,
+					Material:  plazaMat,
+					Transform: math3d.Translate(math3d.Vec3{Y: 0.022}).Mul(math3d.Scale(math3d.Vec3{X: 14.8, Y: 1, Z: 14.8})),
+					Blend:     toonchar.EnvAlpha,
+				},
+				// Translucent shimmering Sanctuary Lake south of town.
+				toonchar.EnvDraw{
+					Mesh:      r.discMesh,
+					Material:  r.matWater,
+					Transform: math3d.Translate(math3d.Vec3{X: -16, Y: -0.32, Z: 40}).Mul(math3d.Scale(math3d.Vec3{X: 12.6, Y: 1, Z: 12.6})),
+					Blend:     toonchar.EnvAlpha,
+				},
+			)
+		}
+		// Giant Emerald Wetlands shimmering lake basin around (-65, 170).
+		if math.Hypot(float64(focus.X+65), float64(focus.Z-170)) < 220.0 {
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.discMesh,
 				Material:  r.matWater,
-				Transform: math3d.Translate(math3d.Vec3{X: -16, Y: -0.32, Z: 40}).Mul(math3d.Scale(math3d.Vec3{X: 12.6, Y: 1, Z: 12.6})),
+				Transform: math3d.Translate(math3d.Vec3{X: -65, Y: -0.42, Z: 170}).Mul(math3d.Scale(math3d.Vec3{X: 52.0, Y: 1, Z: 52.0})),
 				Blend:     toonchar.EnvAlpha,
-			},
-		)
+			})
+		}
 	} else {
 		r.envDraws = append(r.envDraws,
 			toonchar.EnvDraw{
@@ -1366,39 +1423,163 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			},
 		)
 
-		// Sculpted Teleport Waypoints with delicate luminous halo ring.
+		// Sculpted Teleport Waypoints & Statues of The Seven across all 4 biomes.
 		for i, wp := range world.Waypoints {
+			if math.Hypot(float64(wp.X-focus.X), float64(wp.Z-focus.Z)) > 175.0 {
+				continue
+			}
 			wy := world.GroundHeight(r.terrain, wp.X, wp.Z)
 			unlocked := waypointMask&(1<<uint(i)) != 0
 			orbMat := r.matStone
 			if unlocked {
 				orbMat = r.matCrystal
 			}
-			r.addSoftShadow(wp.X, wy, wp.Z, 1.15)
+			colScaleY := float32(0.55)
+			orbH := float32(3.15)
+			if wp.IsStatue {
+				colScaleY = 0.92
+				orbH = 4.95
+			}
+			r.addSoftShadow(wp.X, wy, wp.Z, 1.25)
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
 					Mesh:      r.columnMesh,
 					Material:  r.matStone,
-					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.52, Y: 0.55, Z: 0.52})),
+					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: colScaleY, Z: 0.56})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.crystalMesh,
 					Material:  orbMat,
-					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + 3.15 + 0.16*float32(math.Sin(float64(elapsedSec*2.8+float32(i)))), Z: wp.Z}).Mul(math3d.RotateY(elapsedSec * 1.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.55, Y: 0.85, Z: 0.55})),
+					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH + 0.16*float32(math.Sin(float64(elapsedSec*2.8+float32(i)))), Z: wp.Z}).Mul(math3d.RotateY(elapsedSec * 1.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.58, Y: 0.92, Z: 0.58})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
 					Material:  orbMat,
-					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + 3.15, Z: wp.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 0.92, Y: 0.92, Z: 0.92})),
+					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH, Z: wp.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 1.05, Y: 1.05, Z: 1.05})),
+					Blend:     toonchar.EnvAdditive,
+				},
+			)
+			if wp.IsStatue && unlocked {
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matBossGold,
+					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH + 0.4, Z: wp.Z}).Mul(math3d.RotateZ(-elapsedSec * 0.8)).Mul(math3d.Scale(math3d.Vec3{X: 1.35, Y: 1.35, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				})
+			}
+		}
+
+		// 12 Collectible Floating Anemoculi (luminous emerald-cyan orbs hovering across the continent).
+		for i, oc := range world.Oculi {
+			if oculiMask&(1<<uint(i)) != 0 {
+				continue
+			}
+			if math.Hypot(float64(oc.X-focus.X), float64(oc.Z-focus.Z)) > 155.0 {
+				continue
+			}
+			oy := world.GroundHeight(r.terrain, oc.X, oc.Z) + oc.Y + 0.25*float32(math.Sin(float64(elapsedSec*3.0+float32(i))))
+			r.envDraws = append(r.envDraws,
+				toonchar.EnvDraw{
+					Mesh:      r.crystalMesh,
+					Material:  r.matHealFX,
+					Transform: math3d.Translate(math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}).Mul(math3d.RotateY(elapsedSec * 2.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.56, Z: 0.42})),
+					Blend:     toonchar.EnvAdditive,
+				},
+				toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matCrystal,
+					Transform: math3d.Translate(math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}).Mul(math3d.RotateY(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.82, Y: 0.82, Z: 1})),
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
 		}
 
-		// Sculpted Vaulted Treasure Chests.
+		// Biome Landmarks (culled by distance so frame rate stays fast across the 640m continent):
+		// 1. Dragonfrost Peaks frozen crystal sanctuary & snow pines (-158, -145).
+		if math.Hypot(float64(focus.X+158), float64(focus.Z+145)) < 195.0 {
+			for fi := range 8 {
+				ang := float64(fi) * (2 * math.Pi / 8.0)
+				fx := -158.0 + float32(math.Cos(ang))*18.0
+				fz := -145.0 + float32(math.Sin(ang))*18.0
+				fy := world.GroundHeight(r.terrain, fx, fz)
+				if fi%2 == 0 {
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.crystalMesh,
+						Material:  r.matCrystal,
+						Transform: math3d.Translate(math3d.Vec3{X: fx, Y: fy + 2.2, Z: fz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.6, Y: 3.8, Z: 1.6})),
+						Blend:     toonchar.EnvOpaque,
+					})
+				} else {
+					xf := math3d.Translate(math3d.Vec3{X: fx, Y: fy, Z: fz}).Mul(math3d.Scale(math3d.Vec3{X: 1.25, Y: 1.35, Z: 1.25}))
+					r.envDraws = append(r.envDraws,
+						toonchar.EnvDraw{Mesh: r.trunkMesh, Material: r.matTreeTrunk, Transform: xf, Blend: toonchar.EnvOpaque},
+						toonchar.EnvDraw{Mesh: r.canopyMesh, Material: r.matCanopyFrost, Transform: xf, Blend: toonchar.EnvOpaque},
+					)
+				}
+			}
+		}
+
+		// 2. Amber Canyon sandstone monoliths, ruins & autumn-gold groves (175, -115).
+		if math.Hypot(float64(focus.X-175), float64(focus.Z+115)) < 195.0 {
+			ay := world.GroundHeight(r.terrain, 175, -115)
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      r.archMesh,
+				Material:  r.matSandstone,
+				Transform: math3d.Translate(math3d.Vec3{X: 175, Y: ay, Z: -102}).Mul(math3d.Scale(math3d.Vec3{X: 2.1, Y: 2.2, Z: 2.1})),
+				Blend:     toonchar.EnvOpaque,
+			})
+			for ai := range 8 {
+				ang := float64(ai) * (2 * math.Pi / 8.0)
+				ax := 175.0 + float32(math.Cos(ang))*22.0
+				az := -115.0 + float32(math.Sin(ang))*22.0
+				ahy := world.GroundHeight(r.terrain, ax, az)
+				if ai%2 == 0 {
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.columnMesh,
+						Material:  r.matSandstone,
+						Transform: math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.Scale(math3d.Vec3{X: 1.4, Y: 1.85, Z: 1.4})),
+						Blend:     toonchar.EnvOpaque,
+					})
+				} else {
+					xf := math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1.15}))
+					r.envDraws = append(r.envDraws,
+						toonchar.EnvDraw{Mesh: r.trunkMesh, Material: r.matTreeTrunk, Transform: xf, Blend: toonchar.EnvOpaque},
+						toonchar.EnvDraw{Mesh: r.canopyMesh, Material: r.matCanopyGold, Transform: xf, Blend: toonchar.EnvOpaque},
+					)
+				}
+			}
+		}
+
+		// 3. Emerald Wetlands Sunken Temple colonnade & bridge (98, 192 & -55, 135).
+		if math.Hypot(float64(focus.X-98), float64(focus.Z-192)) < 195.0 {
+			ty := world.GroundHeight(r.terrain, 98, 192)
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      r.discMesh,
+				Material:  r.matStone,
+				Transform: math3d.Translate(math3d.Vec3{X: 98, Y: ty + 0.16, Z: 192}).Mul(math3d.Scale(math3d.Vec3{X: 12.0, Y: 1, Z: 12.0})),
+				Blend:     toonchar.EnvOpaque,
+			})
+			for si := range 8 {
+				ang := float64(si) * (2 * math.Pi / 8.0)
+				sx := 98.0 + float32(math.Cos(ang))*10.5
+				sz := 192.0 + float32(math.Sin(ang))*10.5
+				sy := world.GroundHeight(r.terrain, sx, sz)
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.columnMesh,
+					Material:  r.matStone,
+					Transform: math3d.Translate(math3d.Vec3{X: sx, Y: sy, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 1.35, Z: 0.95})),
+					Blend:     toonchar.EnvOpaque,
+				})
+			}
+		}
+
+		// Sculpted Vaulted Treasure Chests (culled by distance).
 		for i, ch := range world.Chests {
+			if math.Hypot(float64(ch.X-focus.X), float64(ch.Z-focus.Z)) > 155.0 {
+				continue
+			}
 			cy := world.GroundHeight(r.terrain, ch.X, ch.Z)
 			opened := chestMask&(1<<uint(i)) != 0
 			chestMat := r.matGoldFX
@@ -1554,6 +1735,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 	for _, add := range snap.Adds {
+		if snap.Zone == protocol.ZoneHub && math.Hypot(float64(add.X-focus.X), float64(add.Z-focus.Z)) > 175.0 {
+			continue
+		}
 		elemMat := r.elementMaterial(add.Element)
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
 		switch add.Kind {
@@ -1843,6 +2027,49 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAdditive,
 				})
 			}
+		case protocol.EventSkillBurst:
+			// Dramatic Elemental AoE / Elemental Burst VFX: triple shockwave rings + radiant sky pillar + 16 radial elemental meteors!
+			wave := 1.2 + 7.2*u
+			r.envDraws = append(r.envDraws,
+				toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matBossGold,
+					Transform: math3d.Translate(math3d.Vec3{X: fx.ev.ToX, Y: 0.25 + u*1.1, Z: fx.ev.ToZ}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: wave, Y: wave, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				},
+				toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matArcaneFX,
+					Transform: math3d.Translate(math3d.Vec3{X: fx.ev.ToX, Y: 0.65 + u*2.8, Z: fx.ev.ToZ}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: wave * 0.72, Y: wave * 0.72, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				},
+				toonchar.EnvDraw{
+					Mesh:      r.crystalMesh,
+					Material:  r.matBossGold,
+					Transform: math3d.Translate(math3d.Vec3{X: fx.ev.ToX, Y: 1.5 + u*3.6, Z: fx.ev.ToZ}).Mul(math3d.RotateY(u * 6.0)).Mul(math3d.Scale(math3d.Vec3{X: 0.75 * (1 - u*0.6), Y: 4.5 * (1 - u*0.4), Z: 0.75 * (1 - u*0.6)})),
+					Blend:     toonchar.EnvAdditive,
+				},
+			)
+			for k := range 16 {
+				ang := float64(k)*(2*math.Pi/16.0) + float64(fx.ev.ID)*0.41
+				rad := 0.8 + u*6.2*(0.7+0.3*float32(k%3))
+				px := fx.ev.ToX + float32(math.Cos(ang))*rad
+				pz := fx.ev.ToZ + float32(math.Sin(ang))*rad
+				py := 1.0 + float32(math.Sin(float64(u)*math.Pi))*3.2 + float32(k%4)*0.35
+				sc := 0.48 * (1.0 - u*0.65)
+				pm := r.matBossGold
+				if k%3 == 1 {
+					pm = r.matArcaneFX
+				} else if k%3 == 2 {
+					pm = r.matCrystal
+				}
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.vDiscMesh,
+					Material:  pm,
+					Transform: math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc})),
+					Blend:     toonchar.EnvAdditive,
+				})
+			}
 		case protocol.EventLootDrop:
 			rad := 0.6 + 0.6*u
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -1919,7 +2146,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			continue
 		}
 		// Skip ground/horizon terrain from casting self-shadow acne; all structures, trees, bosses cast shadows.
-		if d.Mesh == r.overworldMesh || d.Mesh == r.hillRingMesh || d.Mesh == r.mountainMesh || d.Mesh == r.discMesh {
+		if _, isTerrain := r.terrainChunkSet[d.Mesh]; isTerrain || d.Mesh == r.hillRingMesh || d.Mesh == r.mountainMesh || d.Mesh == r.discMesh {
 			continue
 		}
 		r.shadowMap.DrawCaster(shadowPass, d.Mesh, d.Transform)

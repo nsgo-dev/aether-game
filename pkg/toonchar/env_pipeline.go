@@ -34,6 +34,7 @@ type EnvMaterialDesc struct {
 	WindSway     float32 // world-space horizontal sway amplitude for foliage/grass
 	SpecStrength float32 // specular highlight intensity (0 for matte stone/grass)
 	UVScroll     [2]float32
+	BiomeSplat   bool // enable 4-biome world-space terrain splatting (Windrise/Dragonfrost/Amber/Wetlands)
 }
 
 // EnvMaterial is a GPU-bound painterly environment material.
@@ -155,12 +156,47 @@ fn vs_main(in: VertexIn) -> VertexOut {
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	let texel = textureSample(base_tex, base_samp, in.uv);
-	let albedo = texel * mat.base_color;
+	var albedo = texel * mat.base_color;
 	if (albedo.a < 0.015) {
 		discard;
 	}
 
 	let n = normalize(in.world_normal);
+	var shadow_tint = mat.shadow_color.rgb;
+	if (mat.uv_scroll.z > 0.5) {
+		let wx = in.world_pos.x;
+		let wz = in.world_pos.z;
+		let wy = in.world_pos.y;
+		let d_center = length(vec2<f32>(wx, wz));
+		let outer = smoothstep(55.0, 115.0, d_center);
+		let w_frost = outer * clamp(smoothstep(-25.0, -110.0, wx) * 0.65 + smoothstep(-55.0, -145.0, wz) * 0.85, 0.0, 1.0);
+		let w_amber = outer * smoothstep(55.0, 130.0, wx) * (1.0 - smoothstep(65.0, 145.0, wz));
+		let w_wet = outer * smoothstep(65.0, 135.0, wz);
+		let sum_o = w_frost + w_amber + w_wet;
+		var wf = w_frost;
+		var wa = w_amber;
+		var ww = w_wet;
+		var wg = 1.0 - sum_o;
+		if (sum_o >= 1.0) {
+			wg = 0.0;
+			wf = wf / sum_o;
+			wa = wa / sum_o;
+			ww = ww / sum_o;
+		}
+		let detail = mix(0.84, 1.12, clamp((texel.r + texel.g + texel.b) * 0.333, 0.0, 1.0));
+		let c_grass = albedo.rgb;
+		let c_snow = vec3<f32>(0.90, 0.95, 1.00) * detail;
+		let c_amber = vec3<f32>(0.85, 0.56, 0.34) * detail;
+		let c_wet = mix(vec3<f32>(0.82, 0.78, 0.58), vec3<f32>(0.42, 0.76, 0.62), smoothstep(-0.3, 1.2, wy)) * detail;
+		var bio_rgb = c_grass * wg + c_snow * wf + c_amber * wa + c_wet * ww;
+		// Steep mountain/canyon cliff slopes blend cleanly into sculpted rock.
+		let slope = smoothstep(0.84, 0.62, abs(n.y));
+		let cliff_col = mix(vec3<f32>(0.68, 0.67, 0.65), vec3<f32>(0.74, 0.45, 0.28), wa) * detail;
+		bio_rgb = mix(bio_rgb, cliff_col, slope * 0.82);
+		albedo = vec4<f32>(bio_rgb, albedo.a);
+		shadow_tint = mat.shadow_color.rgb * wg + vec3<f32>(0.54, 0.66, 0.88) * wf + vec3<f32>(0.56, 0.36, 0.32) * wa + vec3<f32>(0.34, 0.58, 0.64) * ww;
+	}
+
 	let l = normalize(scene.to_light.xyz);
 	let to_eye = camera.eye.xyz - in.world_pos * camera.eye.w;
 	let dist = length(to_eye);
@@ -176,7 +212,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	let half_lambert = clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0);
 	let shadowed_ndl = mix(0.18, half_lambert, shadow_vis);
 	let ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(shadowed_ndl, 0.5)).rgb;
-	let shadow_blend = mix(mat.shadow_color.rgb, vec3<f32>(1.0), ramp);
+	let shadow_blend = mix(shadow_tint, vec3<f32>(1.0), ramp);
 
 	// Hemisphere sky + meadow ground bounce ambient light.
 	let hemi = mix(scene.ambient_ground.rgb, scene.ambient_sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
@@ -398,7 +434,11 @@ func (r *EnvRenderer) NewMaterial(cx *core.Scope, dev *gpu.Device, defaults *ren
 	putVec4(buf[16:], desc.ShadowColor[0], desc.ShadowColor[1], desc.ShadowColor[2], 1)
 	putVec4(buf[32:], desc.RimColor[0], desc.RimColor[1], desc.RimColor[2], desc.RimPower)
 	putVec4(buf[48:], desc.Emissive, desc.FogStrength, desc.WindSway, desc.SpecStrength)
-	putVec4(buf[64:], desc.UVScroll[0], desc.UVScroll[1], 0, 0)
+	biomeFlag := float32(0)
+	if desc.BiomeSplat {
+		biomeFlag = 1
+	}
+	putVec4(buf[64:], desc.UVScroll[0], desc.UVScroll[1], biomeFlag, 0)
 
 	uBuf, err := dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + ".u",

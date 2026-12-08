@@ -12,27 +12,60 @@ classes:
       - id: shield-slam
         label: Shield Slam
         kind: damage
-        manaCost: 8
+        element: cryo
+        manaCost: 6
+        energyGain: 14
         threat: 130
-        range: 4.5
+        range: 4.8
+        description: "三段连击普攻：挥盾重击目标并造成高额仇恨，第 3 段终结技造成 1.45× 冰霜伤害并额外充能。"
       - id: taunt-roar
         label: Taunt Roar
         kind: taunt
+        element: anemo
         manaCost: 10
+        energyGain: 18
         threat: 220
         range: 14.0
+        description: "强力嘲讽：瞬间夺取首领第一仇恨并提升自身移速，确保队友安全输出。"
       - id: aegis-ward
         label: Aegis Ward
         kind: self-buff
+        element: cryo
         manaCost: 12
+        energyGain: 16
         threat: 60
         range: 0
+        description: "防御姿态：展开圣佑护盾，5 秒内减伤 50% 并提升移动速度。"
       - id: disrupt-bash
         label: Disrupt Bash
         kind: interrupt
+        element: electro
         manaCost: 10
+        energyGain: 20
         threat: 90
-        range: 4.8
+        range: 5.0
+        description: "雷霆打断：打断首领可打断吟唱并施加 5 秒破防易伤，附着雷元素触发超导。"
+      - id: gale-shatter
+        label: Gale Shatter
+        kind: aoe
+        element: anemo
+        manaCost: 16
+        energyGain: 28
+        threat: 160
+        range: 6.5
+        aoeRadius: 6.5
+        description: "元素战技（范围）：以自身为中心引爆 6.5m 风压震荡，横扫周围所有敌怪并触发风元素扩散。"
+      - id: celestial-bastion
+        label: Celestial Bastion
+        kind: burst
+        element: pyro
+        manaCost: 0
+        energyCost: 100
+        threat: 320
+        range: 8.5
+        aoeRadius: 8.5
+        description: "元素爆发（终结技）：消耗 100 充能释放 8.5m 炽焰圣域重击，并为全队赋予 6 秒 38% 减伤壁垒。"
+
   - id: cleric
     name: Cleric
     role: healer
@@ -45,27 +78,60 @@ classes:
       - id: radiant-bolt
         label: Radiant Bolt
         kind: damage
-        manaCost: 10
+        element: anemo
+        manaCost: 8
+        energyGain: 14
         threat: 35
         range: 16.0
+        description: "三段连击普攻：发射圣光风矢攻击敌人，第 3 段造成 1.45× 扩散伤害并额外恢复元素充能。"
       - id: holy-mend
         label: Holy Mend
         kind: heal-ally
+        element: anemo
         manaCost: 16
+        energyGain: 18
         threat: 45
         range: 18.0
+        description: "单体圣疗：为选中队友（F1-F3）或血量最低的队友恢复大量生命。"
       - id: purify-pulse
         label: Purify Pulse
         kind: dispel
+        element: cryo
         manaCost: 14
+        energyGain: 20
         threat: 35
         range: 18.0
+        description: "净化脉冲：优先驱散队友身上的深渊诅咒，并附带恢复生命。"
       - id: sanctuary-barrier
         label: Sanctuary
         kind: party-buff
+        element: anemo
         manaCost: 24
+        energyGain: 22
         threat: 55
         range: 18.0
+        description: "全队庇护：为全队施加 5 秒 28% 减伤护盾与持续生命恢复。"
+      - id: radiant-bloom
+        label: Radiant Bloom
+        kind: aoe
+        element: cryo
+        manaCost: 20
+        energyGain: 28
+        threat: 65
+        range: 12.0
+        aoeRadius: 10.0
+        description: "元素战技（范围）：在 10m 范围内绽放冰辉圣泉，群疗全队的同时对周围敌怪造成冰霜伤害。"
+      - id: astral-benediction
+        label: Astral Benediction
+        kind: burst
+        element: anemo
+        manaCost: 0
+        energyCost: 100
+        threat: 90
+        range: 16.0
+        aoeRadius: 14.0
+        description: "元素爆发（终结技）：消耗 100 充能降下星辉赐福，巨额群疗全队、驱散全部诅咒并释放 14m 扩散冲击。"
+
   - id: arcanist
     name: Arcanist
     role: dps
@@ -78,24 +144,56 @@ classes:
       - id: arcane-bolt
         label: Arcane Bolt
         kind: damage
-        manaCost: 10
+        element: electro
+        manaCost: 8
+        energyGain: 14
         threat: 48
         range: 16.5
+        description: "三段连击普攻：释放奥术雷弹攻击目标，第 3 段终结技造成 1.45× 雷伤并额外充能。"
       - id: solar-burn
         label: Solar Burn
         kind: damage
+        element: pyro
         manaCost: 12
+        energyGain: 16
         threat: 55
         range: 16.5
+        description: "炽炎灼烧：附着强效火元素并叠加最多 3 层持续灼烧，易与冰/雷触发融化或超载。"
       - id: frost-interrupt
         label: Counterspell
         kind: interrupt
+        element: cryo
         manaCost: 12
+        energyGain: 20
         threat: 40
         range: 16.5
+        description: "寒霜反制：远程打断首领读条并造成破防易伤，附着冰元素可配合火技触发 2.0× 融化。"
       - id: starfall-burst
         label: Starfall
         kind: damage
+        element: electro
         manaCost: 22
+        energyGain: 22
         threat: 95
         range: 16.5
+        description: "星辰坠落：高爆发单体雷霆轰击并获得 4 秒奥术涌动移速加成。"
+      - id: storm-nova
+        label: Storm Nova
+        kind: aoe
+        element: electro
+        manaCost: 18
+        energyGain: 28
+        threat: 110
+        range: 16.5
+        aoeRadius: 7.5
+        description: "元素战技（范围）：在目标处引爆 7.5m 雷霆新星，对范围内所有敌怪造成雷伤并触发超载/超导。"
+      - id: celestial-cataclysm
+        label: Celestial Cataclysm
+        kind: burst
+        element: pyro
+        manaCost: 0
+        energyCost: 100
+        threat: 180
+        range: 18.0
+        aoeRadius: 9.0
+        description: "元素爆发（终结技）：消耗 100 充能召唤 9m 炽炎天星陨落，对全范围敌人造成必暴高额火伤并引爆元素反应。"

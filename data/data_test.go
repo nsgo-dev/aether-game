@@ -11,15 +11,15 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load() error: %v", err)
 	}
-	if len(bundle.Abilities.Abilities) != 12 {
-		t.Fatalf("abilities count = %d, want 12 (4 per role)", len(bundle.Abilities.Abilities))
+	if len(bundle.Abilities.Abilities) != 18 {
+		t.Fatalf("abilities count = %d, want 18 (6 per role)", len(bundle.Abilities.Abilities))
 	}
 	if len(bundle.Classes.Classes) != 3 {
 		t.Fatalf("classes count = %d, want 3", len(bundle.Classes.Classes))
 	}
 	for _, cls := range bundle.Classes.Classes {
-		if len(cls.Skills) != 4 {
-			t.Fatalf("class %s skills = %d, want 4", cls.ID, len(cls.Skills))
+		if len(cls.Skills) != 6 {
+			t.Fatalf("class %s skills = %d, want 6", cls.ID, len(cls.Skills))
 		}
 	}
 	for _, reqEffect := range []string{"abyssal-curse", "boss-exposed", "sanctuary-hot", "sanctuary-ward"} {

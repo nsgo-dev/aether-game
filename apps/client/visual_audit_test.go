@@ -94,4 +94,9 @@ func TestCaptureVisualAudit(t *testing.T) {
 		startInHub:    false,
 		ephemeralSave: true,
 	}, protocol.ZoneDungeon, false)
+
+	// Export the baked 512x512 hillshaded topographic four-biome continent map atlas for visual audit.
+	if err := os.WriteFile(filepath.Join(outDir, "04_worldmap_continent.png"), continentMapSource().Data, 0o644); err != nil {
+		t.Fatalf("write continent map png: %v", err)
+	}
 }

@@ -118,6 +118,8 @@ func (a *clientApp) minimapWidget() core.Node {
 							if vm.zone == protocol.ZoneDungeon {
 								enc := a.bundle.EncounterByIndex(vm.encounterIdx)
 								zoneName = zhName(enc.Name)
+							} else if vm.biomeName != "" {
+								zoneName = vm.biomeName
 							}
 							return fmt.Sprintf("%s · M", zoneName)
 						},

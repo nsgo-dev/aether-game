@@ -22,8 +22,10 @@ const (
 	BagSize = 16
 	// MaxEnhanceLevel is the cap for equipment slot enhancement (+10).
 	MaxEnhanceLevel = 10
+	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
+	MaxSkillRank = 5
 	// SnapshotVersion is the persisted profile schema version.
-	SnapshotVersion = 2
+	SnapshotVersion = 3
 )
 
 // EquipmentSlotNames lists the 3 typed equipment slots in display order.
@@ -96,8 +98,10 @@ type ProfileSnapshot struct {
 	Gold              int                      `json:"gold"`
 	Enhance           [3]int                   `json:"enhance"`
 	Talents           map[string]int           `json:"talents,omitempty"`
+	SkillRanks        map[string]int           `json:"skillRanks,omitempty"`
 	OpenedChests      map[string]bool          `json:"openedChests,omitempty"`
 	UnlockedWaypoints map[string]bool          `json:"unlockedWaypoints,omitempty"`
+	CollectedOculi    map[string]bool          `json:"collectedOculi,omitempty"`
 	Bag               inventory.ContainerState `json:"bag"`
 	Equipment         inventory.EquipmentState `json:"equipment"`
 	Quests            quest.Snapshot           `json:"quests"`
@@ -117,8 +121,10 @@ type Profile struct {
 	Gold              int
 	Enhance           [3]int
 	Talents           map[string]int
+	SkillRanks        map[string]int
 	OpenedChests      map[string]bool
 	UnlockedWaypoints map[string]bool
+	CollectedOculi    map[string]bool
 
 	Bag    *inventory.Container
 	Equip  *inventory.Equipment
@@ -176,8 +182,10 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		Level:             1,
 		Gold:              100,
 		Talents:           make(map[string]int),
+		SkillRanks:        make(map[string]int),
 		OpenedChests:      make(map[string]bool),
 		UnlockedWaypoints: wps,
+		CollectedOculi:    make(map[string]bool),
 		Bag:               bag,
 		Equip:             equip,
 		Quests:            qlog,
@@ -396,6 +404,107 @@ func (p *Profile) WaypointMask() uint16 {
 		}
 	}
 	return mask
+}
+
+// CollectOculus claims an overworld Anemoculus once per character, awarding Gold,
+// XP, and permanent +10 Max Stamina scaling.
+func (p *Profile) CollectOculus(idx int) (world.OculusDef, bool) {
+	if idx < 0 || idx >= len(world.Oculi) {
+		return world.OculusDef{}, false
+	}
+	oc := world.Oculi[idx]
+	if p.CollectedOculi[oc.ID] {
+		return oc, false
+	}
+	p.CollectedOculi[oc.ID] = true
+	p.Gold += 60
+	p.AddXP(50)
+	return oc, true
+}
+
+// OculiMask packs collected Anemoculi into a wire bitmask.
+func (p *Profile) OculiMask() uint16 {
+	var mask uint16
+	for i, oc := range world.Oculi {
+		if i < 16 && p.CollectedOculi[oc.ID] {
+			mask |= 1 << uint(i)
+		}
+	}
+	return mask
+}
+
+// OculiCount returns how many Anemoculi have been collected by this character.
+func (p *Profile) OculiCount() int {
+	n := 0
+	for _, oc := range world.Oculi {
+		if p.CollectedOculi[oc.ID] {
+			n++
+		}
+	}
+	return n
+}
+
+// MaxStaminaBonus returns the permanent stamina increase granted by collected Anemoculi (+10 each).
+func (p *Profile) MaxStaminaBonus() float32 {
+	return float32(p.OculiCount()) * 10.0
+}
+
+// SkillRank returns the learned rank (1..MaxSkillRank) of skillID.
+func (p *Profile) SkillRank(skillID string) int {
+	r := p.SkillRanks[skillID]
+	if r < 1 {
+		return 1
+	}
+	if r > MaxSkillRank {
+		return MaxSkillRank
+	}
+	return r
+}
+
+// SkillRanksForActiveClass returns the 6 skill ranks (1..5) for p.Class.
+func (p *Profile) SkillRanksForActiveClass() [6]uint8 {
+	var out [6]uint8
+	cls := p.bundle.ClassByIndex(p.Class)
+	for i := range min(6, len(cls.Skills)) {
+		out[i] = uint8(p.SkillRank(cls.Skills[i].ID))
+	}
+	return out
+}
+
+// SkillUpgradeCost returns the Gold and Aether Shard cost to level up active skill slotIdx.
+func (p *Profile) SkillUpgradeCost(slotIdx int) (goldCost, shardCost int) {
+	cls := p.bundle.ClassByIndex(p.Class)
+	if slotIdx < 0 || slotIdx >= len(cls.Skills) {
+		return 0, 0
+	}
+	rank := p.SkillRank(cls.Skills[slotIdx].ID)
+	return 50 + (rank-1)*45, 1 + (rank - 1)
+}
+
+// UpgradeSkill raises the rank of active skill slotIdx (1..MaxSkillRank), spending Gold & Shards.
+func (p *Profile) UpgradeSkill(slotIdx int) (string, int, error) {
+	cls := p.bundle.ClassByIndex(p.Class)
+	if slotIdx < 0 || slotIdx >= len(cls.Skills) {
+		return "", 0, fmt.Errorf("progression: invalid skill slot %d", slotIdx)
+	}
+	sk := cls.Skills[slotIdx]
+	cur := p.SkillRank(sk.ID)
+	if cur >= MaxSkillRank {
+		return sk.Label, cur, fmt.Errorf("progression: skill %q already max rank %d", sk.ID, MaxSkillRank)
+	}
+	goldCost, shardCost := p.SkillUpgradeCost(slotIdx)
+	if p.Gold < goldCost {
+		return sk.Label, cur, fmt.Errorf("progression: need %d gold", goldCost)
+	}
+	if p.Bag.Count("aether-shard") < shardCost {
+		return sk.Label, cur, fmt.Errorf("progression: need %d shards", shardCost)
+	}
+	if err := p.Bag.Remove("aether-shard", shardCost); err != nil {
+		return sk.Label, cur, err
+	}
+	p.Gold -= goldCost
+	p.SkillRanks[sk.ID] = cur + 1
+	return sk.Label, cur + 1, nil
 }
 
 // StatBonuses sums level scaling, equipped gear, slot enhancements, and active class talents.
@@ -643,6 +752,14 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 	for k, v := range p.UnlockedWaypoints {
 		wps[k] = v
 	}
+	oculi := make(map[string]bool, len(p.CollectedOculi))
+	for k, v := range p.CollectedOculi {
+		oculi[k] = v
+	}
+	ranks := make(map[string]int, len(p.SkillRanks))
+	for k, v := range p.SkillRanks {
+		ranks[k] = v
+	}
 	return ProfileSnapshot{
 		Version:           SnapshotVersion,
 		Name:              p.Name,
@@ -653,8 +770,10 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Gold:              p.Gold,
 		Enhance:           p.Enhance,
 		Talents:           talents,
+		SkillRanks:        ranks,
 		OpenedChests:      chests,
 		UnlockedWaypoints: wps,
+		CollectedOculi:    oculi,
 		Bag:               p.Bag.Snapshot(),
 		Equipment:         p.Equip.Snapshot(),
 		Quests:            p.Quests.Snapshot(),
@@ -663,9 +782,9 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 	}
 }
 
-// Restore loads a previously persisted ProfileSnapshot (v1 or v2) into p.
+// Restore loads a previously persisted ProfileSnapshot (v1, v2, or v3) into p.
 func (p *Profile) Restore(snap ProfileSnapshot) error {
-	if snap.Version != 1 && snap.Version != SnapshotVersion {
+	if snap.Version < 1 || snap.Version > SnapshotVersion {
 		return fmt.Errorf("progression: unsupported snapshot version %d", snap.Version)
 	}
 	if snap.Level < 1 {
@@ -695,6 +814,10 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	for k, v := range snap.Talents {
 		p.Talents[k] = v
 	}
+	p.SkillRanks = make(map[string]int, len(snap.SkillRanks))
+	for k, v := range snap.SkillRanks {
+		p.SkillRanks[k] = v
+	}
 	p.OpenedChests = make(map[string]bool, len(snap.OpenedChests))
 	for k, v := range snap.OpenedChests {
 		p.OpenedChests[k] = v
@@ -707,6 +830,10 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	}
 	for k, v := range snap.UnlockedWaypoints {
 		p.UnlockedWaypoints[k] = v
+	}
+	p.CollectedOculi = make(map[string]bool, len(snap.CollectedOculi))
+	for k, v := range snap.CollectedOculi {
+		p.CollectedOculi[k] = v
 	}
 	p.Quests.StartReady()
 	return nil

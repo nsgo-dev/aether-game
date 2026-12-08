@@ -1,8 +1,13 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
 	"math"
+	"sync"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
@@ -10,6 +15,193 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+const (
+	worldMapViewportW = float32(580)
+	worldMapViewportH = float32(500)
+)
+
+var (
+	continentMapOnce sync.Once
+	continentMapPNG  []byte
+)
+
+// continentMapSource lazily bakes a 512x512 hillshaded topographic painted map
+// directly from pkg/world's deterministic 640m x 640m four-biome heightfield.
+func continentMapSource() core.ImageSource {
+	continentMapOnce.Do(func() {
+		continentMapPNG = bakeContinentMapPNG()
+	})
+	return core.ImageSource{Data: continentMapPNG}
+}
+
+func bakeContinentMapPNG() []byte {
+	const sz = 512
+	hm := world.OverworldTerrain()
+	img := image.NewRGBA(image.Rect(0, 0, sz, sz))
+
+	const worldMin = -320.0
+	const worldSpan = 640.0
+	for py := range sz {
+		wz := float32(worldMin + (float64(py)+0.5)/float64(sz)*worldSpan)
+		for px := range sz {
+			wx := float32(worldMin + (float64(px)+0.5)/float64(sz)*worldSpan)
+			h := world.GroundHeight(hm, wx, wz)
+			hx := world.GroundHeight(hm, wx+2.5, wz) - world.GroundHeight(hm, wx-2.5, wz)
+			hz := world.GroundHeight(hm, wx, wz+2.5) - world.GroundHeight(hm, wx, wz-2.5)
+
+			// NW sunlit hillshade for crisp topographic relief.
+			nx, ny, nz := -hx*0.32, float32(1.0), -hz*0.32
+			nLen := float32(math.Sqrt(float64(nx*nx + ny*ny + nz*nz)))
+			nx, ny, nz = nx/nLen, ny/nLen, nz/nLen
+			shade := 0.72 + 0.36*(nx*(-0.55)+ny*0.72+nz*(-0.42))
+			if shade < 0.56 {
+				shade = 0.56
+			}
+			if shade > 1.15 {
+				shade = 1.15
+			}
+
+			bw := world.BiomeWeights(wx, wz)
+			// Base painterly parchment-atlas palette per biome.
+			r := bw[0]*118 + bw[1]*224 + bw[2]*212 + bw[3]*92
+			g := bw[0]*168 + bw[1]*236 + bw[2]*142 + bw[3]*156
+			b := bw[0]*96 + bw[1]*248 + bw[2]*88 + bw[3]*128
+
+			// Highlight alpine snow ridges & steep canyon cliff faces.
+			if h > 11.0 {
+				snowT := clampF32Local((h-11.0)/10.0, 0, 1) * (0.35 + 0.65*bw[1])
+				r = r*(1-snowT) + 242*snowT
+				g = g*(1-snowT) + 247*snowT
+				b = b*(1-snowT) + 255*snowT
+			}
+			slope := float32(math.Hypot(float64(hx), float64(hz))) * 0.16
+			if slope > 0.32 {
+				rockT := clampF32Local((slope-0.32)*1.5, 0, 0.72)
+				rr := float32(154)*(1-bw[2]) + float32(168)*bw[2]
+				rg := float32(146)*(1-bw[2]) + float32(102)*bw[2]
+				rb := float32(134)*(1-bw[2]) + float32(68)*bw[2]
+				r = r*(1-rockT) + rr*rockT
+				g = g*(1-rockT) + rg*rockT
+				b = b*(1-rockT) + rb*rockT
+			}
+
+			// Sanctuary Lake (-16, 40) and Giant Emerald Wetlands Lake (-65, 170).
+			inSmallLake := math.Hypot(float64(wx+16), float64(wz-40)) < 12.6
+			bigLakeD := math.Hypot(float64(wx+65), float64(wz-170))
+			inBigLake := bigLakeD < 50.0 && h < -0.15
+			if inSmallLake || inBigLake {
+				depth := clampF32Local((-h)*0.45+0.25, 0.1, 1.0)
+				r = 46*(1-depth) + 20*depth
+				g = 176*(1-depth) + 122*depth
+				b = 208*(1-depth) + 178*depth
+				shade = 0.96
+			} else if bigLakeD < 56.0 && h < 0.75 {
+				// Warm sandy shoreline ring.
+				r, g, b = 216, 204, 152
+			}
+
+			// Sanctuary Town pale ivory circular plaza.
+			dTown := float32(math.Hypot(float64(wx), float64(wz)))
+			if dTown < 15.5 {
+				r, g, b = 224, 219, 204
+				if dTown > 13.8 {
+					r, g, b = 210, 186, 126
+				}
+			}
+
+			// Main continent limestone roads connecting Sanctuary Town to all 3 outer Statues.
+			if distToSegment(wx, wz, 0, 0, -158, -145) < 2.6 ||
+				distToSegment(wx, wz, 0, 0, 175, -115) < 2.6 ||
+				distToSegment(wx, wz, 0, 0, 95, 188) < 2.6 ||
+				distToSegment(wx, wz, 0, 0, -55, 135) < 2.4 {
+				if !inBigLake && !inSmallLake && dTown >= 15.5 {
+					r = r*0.35 + 216*0.65
+					g = g*0.35 + 204*0.65
+					b = b*0.35 + 172*0.65
+				}
+			}
+
+			// Crisp topographic elevation contour lines every 3.5m.
+			if !inBigLake && !inSmallLake && dTown >= 16.0 {
+				modH := math.Mod(math.Abs(float64(h)), 3.5)
+				if modH < 0.18 || modH > 3.32 {
+					shade *= 0.87
+				}
+			}
+
+			// Subtle parchment vignette near map edges.
+			ex := (float64(px)/float64(sz) - 0.5) * 2.0
+			ey := (float64(py)/float64(sz) - 0.5) * 2.0
+			vig := 1.0 - 0.20*math.Max(0, ex*ex+ey*ey-0.55)
+			shade *= float32(vig)
+
+			img.SetRGBA(px, py, color.RGBA{
+				R: clampByte(r * shade),
+				G: clampByte(g * shade),
+				B: clampByte(b * shade),
+				A: 255,
+			})
+		}
+	}
+
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+func distToSegment(px, pz, ax, az, bx, bz float32) float32 {
+	abx, abz := bx-ax, bz-az
+	abLenSq := abx*abx + abz*abz
+	if abLenSq <= 1e-6 {
+		return float32(math.Hypot(float64(px-ax), float64(pz-az)))
+	}
+	t := clampF32Local(((px-ax)*abx+(pz-az)*abz)/abLenSq, 0, 1)
+	cx, cz := ax+abx*t, az+abz*t
+	return float32(math.Hypot(float64(px-cx), float64(pz-cz)))
+}
+
+func clampF32Local(v, lo, hi float32) float32 {
+	if v < lo {
+		return lo
+	}
+	if v > hi {
+		return hi
+	}
+	return v
+}
+
+func clampByte(v float32) uint8 {
+	if v < 0 {
+		return 0
+	}
+	if v > 255 {
+		return 255
+	}
+	return uint8(v)
+}
+
+func (a *clientApp) worldMapTransform() (zoom, panX, panY float32) {
+	zoom = a.mapZoom.Get()
+	if zoom < 0.8 {
+		zoom = 1.0
+	}
+	return zoom, a.mapPanX.Get(), a.mapPanY.Get()
+}
+
+func (a *clientApp) worldToMapScreen(wx, wz, vw, vh float32) (float32, float32) {
+	zoom, panX, panY := a.worldMapTransform()
+	baseScale := min(vw, vh) / 640.0
+	sc := baseScale * zoom
+	return vw*0.5 + (wx-panX)*sc, vh*0.5 + (wz-panY)*sc
+}
+
+func (a *clientApp) mapScreenToWorld(sx, sy, vw, vh float32) (float32, float32) {
+	zoom, panX, panY := a.worldMapTransform()
+	baseScale := min(vw, vh) / 640.0
+	sc := baseScale * zoom
+	return panX + (sx-vw*0.5)/sc, panY + (sy-vh*0.5)/sc
+}
 
 func (a *clientApp) worldMapModal() core.Node {
 	wpButtons := make([]core.Node, len(world.Waypoints))
@@ -28,37 +220,59 @@ func (a *clientApp) worldMapModal() core.Node {
 				prof := a.profileSig.Get()
 				unlocked := prof != nil && prof.WaypointMask&(1<<uint(idx)) != 0
 				bg := core.RGBA(0x1e293b, 0.78)
-				border := core.RGBA(0x475569, 0.55)
+				border := core.RGBA(0x475569, 0.50)
 				if unlocked {
 					bg = core.RGBA(0x0c4a6e, 0.85)
 					border = core.RGB(0x38bdf8)
+					if wp.IsStatue {
+						border = core.RGB(0xfbbf24)
+					}
 				}
 				return core.Style{
 					Direction:      core.Row,
 					JustifyContent: core.JustifySpaceBetween,
 					AlignItems:     core.AlignCenter,
 					Background:     bg,
-					BorderWidth:    1.2,
+					BorderWidth:    1.1,
 					BorderColor:    border,
-					CornerRadius:   9,
-					Padding:        core.Symmetric(8, 12),
+					CornerRadius:   8,
+					Padding:        core.Symmetric(5, 9),
 				}
 			},
 			Children: []core.Node{
 				core.Text{
 					Content: wp.Name,
-					Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold},
+					Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightSemibold},
 				},
 				core.Text{
 					ContentFunc: func() string {
 						prof := a.profileSig.Get()
 						if prof != nil && prof.WaypointMask&(1<<uint(idx)) != 0 {
-							return "点击传送"
+							return "传送"
 						}
-						return "未解锁（探索靠近解锁）"
+						return "未解锁"
 					},
 					Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 10, FontWeight: core.FontWeightBold},
 				},
+			},
+		}
+	}
+
+	ctrlBtn := func(testID, label string, onPress func()) core.Node {
+		return base.Button{
+			TestID: testID,
+			OnPress: func(core.PressEvent) {
+				onPress()
+			},
+			Style: core.Style{
+				Background:   core.RGBA(0x1e293b, 0.90),
+				BorderWidth:  1,
+				BorderColor:  core.RGBA(0x64748b, 0.6),
+				CornerRadius: 7,
+				Padding:      core.Symmetric(5, 10),
+			},
+			Children: []core.Node{
+				core.Text{Content: label, Style: core.Style{Color: core.RGB(0xf1f5f9), FontSize: 11, FontWeight: core.FontWeightSemibold}},
 			},
 		}
 	}
@@ -71,95 +285,228 @@ func (a *clientApp) worldMapModal() core.Node {
 			Right:          core.Pt(0),
 			Bottom:         core.Pt(0),
 			Left:           core.Pt(0),
-			Background:     core.RGBA(0x020617, 0.64),
+			Background:     core.RGBA(0x020617, 0.72),
 			AlignItems:     core.AlignCenter,
 			JustifyContent: core.JustifyCenter,
-			Padding:        core.All(24),
+			Padding:        core.All(16),
 		},
 		Children: []core.Node{
 			core.View{
 				Style: core.Style{
-					Width:        core.Pt(780),
-					Background:   core.RGBA(0x0f172a, 0.96),
-					BorderWidth:  1.5,
-					BorderColor:  core.RGBA(0x64748b, 0.55),
+					Width:        core.Pt(920),
+					Background:   core.RGBA(0x0f172a, 0.97),
+					BorderWidth:  1.6,
+					BorderColor:  core.RGBA(0xf4c45d, 0.45),
 					CornerRadius: 16,
-					Padding:      core.All(18),
-					Gap:          14,
+					Padding:      core.All(16),
+					Gap:          12,
 				},
 				Children: []core.Node{
 					core.View{
 						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 						Children: []core.Node{
-							core.Text{
-								Content: "风起原野 · 交互世界地图（160m × 160m）",
-								Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 16, FontWeight: core.FontWeightBold},
-							},
-							base.Button{
-								TestID: "worldmap-close",
-								OnPress: func(core.PressEvent) {
-									a.worldMapOpen.Set(false)
-								},
-								Style: core.Style{Background: core.RGBA(0x334155, 0.85), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
+							core.View{
+								Style: core.Style{Gap: 2},
 								Children: []core.Node{
-									core.Text{Content: "关闭 (M)", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+									core.Text{
+										Content: "风起大陆 · 640m × 640m 四生态开放世界大地图",
+										Style:   core.Style{Color: core.RGB(0xfef3c7), FontSize: 16, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										ContentFunc: func() string {
+											return fmt.Sprintf("左键拖拽平移 · 滚轮缩放 (%.1f×) · 点击已解锁神像/锚点传送 · 点击空地放置追踪标点", a.mapZoom.Get())
+										},
+										Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 11},
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									ctrlBtn("worldmap-zoom-in", "放大 +", func() {
+										a.mapZoom.Set(clampF32Local(a.mapZoom.Get()*1.25, 0.8, 3.0))
+									}),
+									ctrlBtn("worldmap-zoom-out", "缩小 -", func() {
+										a.mapZoom.Set(clampF32Local(a.mapZoom.Get()/1.25, 0.8, 3.0))
+									}),
+									ctrlBtn("worldmap-reset", "居中", func() {
+										a.mapZoom.Set(1.0)
+										a.mapPanX.Set(0)
+										a.mapPanY.Set(0)
+									}),
+									ctrlBtn("worldmap-clear-pin", "清除标点", func() {
+										a.mapPinActive.Set(false)
+									}),
+									base.Button{
+										TestID: "worldmap-close",
+										OnPress: func(core.PressEvent) {
+											a.worldMapOpen.Set(false)
+										},
+										Style: core.Style{Background: core.RGBA(0x334155, 0.90), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
+										Children: []core.Node{
+											core.Text{Content: "关闭 (M)", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+										},
+									},
 								},
 							},
 						},
 					},
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 16, AlignItems: core.AlignStart},
+						Style: core.Style{Direction: core.Row, Gap: 14, AlignItems: core.AlignStart},
 						Children: []core.Node{
-							core.Canvas{
-								TestID: "worldmap-canvas",
-								Label:  "风起原野世界地图",
+							// Clipped interactive topographic map viewport (painted relief map + dynamic vector overlay).
+							core.View{
+								TestID: "worldmap-viewport",
 								Style: core.Style{
-									Width:        core.Pt(460),
-									Height:       core.Pt(420),
+									Width:        core.Pt(core.Points(worldMapViewportW)),
+									Height:       core.Pt(core.Points(worldMapViewportH)),
+									Background:   core.RGB(0x0b1622),
+									BorderWidth:  1.4,
+									BorderColor:  core.RGBA(0xf4c45d, 0.55),
 									CornerRadius: 12,
+									Overflow:     core.Hidden,
 								},
-								Draw: func(d *core.Drawing, size core.Size) {
-									ms := a.minimap.Get()
-									prof := a.profileSig.Get()
-									var chestMask, wpMask uint16
-									if prof != nil {
-										chestMask = prof.OpenedChestMask
-										wpMask = prof.WaypointMask
+								OnMouseDown: func(ev core.MouseButtonEvent) {
+									if ev.Button == core.MouseButtonLeft {
+										a.mapDragging = true
+										a.mapDragMoved = false
+										a.mapDragStart = ev.Position
+										a.mapLastMouse = ev.Position
 									}
-									drawWorldMapCanvas(d, float32(size.Width), float32(size.Height), ms, chestMask, wpMask)
+								},
+								OnMouseMove: func(ev core.MouseEvent) {
+									if a.mapDragging && ev.PressedButton != core.MouseButtonLeft {
+										a.mapDragging = false
+									}
+									if a.mapDragging {
+										if math.Hypot(float64(ev.Position.X-a.mapDragStart.X), float64(ev.Position.Y-a.mapDragStart.Y)) > 4 {
+											a.mapDragMoved = true
+										}
+										zoom := a.mapZoom.Get()
+										if zoom < 0.8 {
+											zoom = 1.0
+										}
+										sc := (min(worldMapViewportW, worldMapViewportH) / 640.0) * zoom
+										dx := float32(ev.Position.X-a.mapLastMouse.X) / sc
+										dy := float32(ev.Position.Y-a.mapLastMouse.Y) / sc
+										a.mapPanX.Set(clampF32Local(a.mapPanX.Get()-dx, -260, 260))
+										a.mapPanY.Set(clampF32Local(a.mapPanY.Get()-dy, -260, 260))
+										a.mapLastMouse = ev.Position
+									}
+								},
+								OnMouseUp: func(ev core.MouseButtonEvent) {
+									if ev.Button == core.MouseButtonLeft {
+										if a.mapDragging && !a.mapDragMoved {
+											a.handleWorldMapClick(float32(ev.Position.X), float32(ev.Position.Y))
+										}
+										a.mapDragging = false
+									}
+								},
+								OnWheel: func(ev core.WheelEvent) {
+									factor := float32(1.0 - ev.Delta.Y*0.002)
+									if factor < 0.82 {
+										factor = 0.82
+									}
+									if factor > 1.22 {
+										factor = 1.22
+									}
+									a.mapZoom.Set(clampF32Local(a.mapZoom.Get()*factor, 0.8, 3.0))
+								},
+								Children: []core.Node{
+									// Baked hillshaded 640m x 640m topographic relief image transformed by pan/zoom.
+									core.Image{
+										TestID: "worldmap-relief-img",
+										Source: continentMapSource(),
+										StyleFunc: func() core.Style {
+											zoom, panX, panY := a.worldMapTransform()
+											baseSz := min(worldMapViewportW, worldMapViewportH)
+											imgSz := baseSz * zoom
+											sc := baseSz / 640.0 * zoom
+											left := worldMapViewportW*0.5 - (320+panX)*sc
+											top := worldMapViewportH*0.5 - (320+panY)*sc
+											return core.Style{
+												Position: core.Absolute,
+												Left:     core.Pt(core.Points(left)),
+												Top:      core.Pt(core.Points(top)),
+												Width:    core.Pt(core.Points(imgSz)),
+												Height:   core.Pt(core.Points(imgSz)),
+											}
+										},
+									},
+									// Transparent dynamic canvas overlay for fog-of-war, waypoints, chests, oculi, bosses, pin & player.
+									core.Canvas{
+										TestID: "worldmap-canvas",
+										Label:  "风起大陆世界地图叠加层",
+										Style: core.Style{
+											Position: core.Absolute,
+											Top:      core.Pt(0),
+											Left:     core.Pt(0),
+											Width:    core.Pt(core.Points(worldMapViewportW)),
+											Height:   core.Pt(core.Points(worldMapViewportH)),
+										},
+										Draw: func(d *core.Drawing, size core.Size) {
+											ms := a.minimap.Get()
+											prof := a.profileSig.Get()
+											var chestMask, wpMask, oculiMask uint16
+											if prof != nil {
+												chestMask = prof.OpenedChestMask
+												wpMask = prof.WaypointMask
+												oculiMask = prof.OculiMask
+											}
+											a.drawWorldMapOverlay(d, float32(size.Width), float32(size.Height), ms, chestMask, wpMask, oculiMask)
+										},
+									},
 								},
 							},
+							// Right sidebar: Exploration stats + all 8 Statues/Waypoints fast-travel + legend.
 							core.View{
-								Style: core.Style{FlexGrow: 1, Gap: 10},
+								Style: core.Style{FlexGrow: 1, Gap: 7},
 								Children: append([]core.Node{
+									core.View{
+										Style: core.Style{
+											Background:   core.RGBA(0x1e293b, 0.85),
+											BorderWidth:  1,
+											BorderColor:  core.RGBA(0xf4c45d, 0.35),
+											CornerRadius: 10,
+											Padding:      core.All(10),
+											Gap:          4,
+										},
+										Children: []core.Node{
+											core.Text{Content: "大陆探索总览", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 12, FontWeight: core.FontWeightBold}},
+											core.Text{
+												TestID: "worldmap-progress",
+												ContentFunc: func() string {
+													prof := a.profileSig.Get()
+													wps, chests, oculi := 1, 0, 0
+													if prof != nil {
+														wps = popcount16(prof.WaypointMask)
+														chests = popcount16(prof.OpenedChestMask)
+														oculi = popcount16(prof.OculiMask)
+													}
+													total := len(world.Waypoints) + len(world.Chests) + len(world.Oculi)
+													pct := (wps + chests + oculi) * 100 / max(1, total)
+													return fmt.Sprintf("探索度 %d%% · 锚点 %d/%d · 宝箱 %d/%d\n风神瞳 %d/%d（已获 +%d 体力上限）",
+														pct, wps, len(world.Waypoints), chests, len(world.Chests), oculi, len(world.Oculi), oculi*10)
+												},
+												Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11},
+											},
+										},
+									},
 									core.Text{
-										Content: "传送锚点（快速移动）",
-										Style:   core.Style{Color: core.RGB(0xfcd34d), FontSize: 13, FontWeight: core.FontWeightBold},
+										Content: "七天神像与传送锚点（点击直传）",
+										Style:   core.Style{Color: core.RGB(0xfcd34d), FontSize: 12, FontWeight: core.FontWeightBold},
 									},
 								}, append(wpButtons,
 									core.View{
 										Style: core.Style{
-											Background:   core.RGBA(0x1e293b, 0.78),
-											CornerRadius: 10,
-											Padding:      core.All(12),
-											Gap:          6,
+											Background:   core.RGBA(0x1e293b, 0.72),
+											CornerRadius: 8,
+											Padding:      core.Symmetric(7, 9),
 										},
 										Children: []core.Node{
-											core.Text{Content: "图例与探索进度", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold}},
 											core.Text{
-												ContentFunc: func() string {
-													prof := a.profileSig.Get()
-													opened := 0
-													if prof != nil {
-														for i := range len(world.Chests) {
-															if prof.OpenedChestMask&(1<<uint(i)) != 0 {
-																opened++
-															}
-														}
-													}
-													return fmt.Sprintf("金色方块：原野宝箱（已开启 %d / %d）\n青色菱形：传送锚点\n红/紫点：野外魔物与精英首领\n圆环：三大副本传送门", opened, len(world.Chests))
-												},
-												Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 11},
+												Content: "金星：七天神像(点亮区域迷雾) · 青菱：锚点 · 翠星：风神瞳\n金框：原野宝箱 · 红菱：世界首领 · 绿环：风场",
+												Style:   core.Style{Color: core.RGB(0x94a3b8), FontSize: 10},
 											},
 										},
 									},
@@ -173,40 +520,80 @@ func (a *clientApp) worldMapModal() core.Node {
 	}
 }
 
-func drawWorldMapCanvas(d *core.Drawing, w, h float32, ms *minimapSnapshot, chestMask, wpMask uint16) {
+func (a *clientApp) handleWorldMapClick(sx, sy float32) {
+	prof := a.profileSig.Get()
+	var wpMask uint16
+	if prof != nil {
+		wpMask = prof.WaypointMask
+	}
+	// Check if click landed near any unlocked Statue/Waypoint -> instant teleport!
+	for i, wp := range world.Waypoints {
+		if wpMask&(1<<uint(i)) == 0 {
+			continue
+		}
+		wx, wy := a.worldToMapScreen(wp.X, wp.Z, worldMapViewportW, worldMapViewportH)
+		if math.Hypot(float64(sx-wx), float64(sy-wy)) <= 16.0 {
+			if a.session != nil {
+				_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: uint8(i)})
+				a.worldMapOpen.Set(false)
+			}
+			return
+		}
+	}
+	// Otherwise drop/move the golden custom exploration pin at clicked world coordinates!
+	wx, wz := a.mapScreenToWorld(sx, sy, worldMapViewportW, worldMapViewportH)
+	wx = clampF32Local(wx, -world.OverworldHalfExtent, world.OverworldHalfExtent)
+	wz = clampF32Local(wz, -world.OverworldHalfExtent, world.OverworldHalfExtent)
+	a.mapPinX.Set(wx)
+	a.mapPinZ.Set(wz)
+	a.mapPinActive.Set(true)
+}
+
+func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minimapSnapshot, chestMask, wpMask, oculiMask uint16) {
 	if w <= 10 || h <= 10 {
 		return
 	}
-	d.BeginPath().RoundRect(0, 0, w, h, 12).ClosePath()
-	d.SetFillColor(core.RGB(0x10221c)).Fill()
-
-	cx, cy := w*0.5, h*0.5
-	span := world.OverworldHalfExtent + 6
-	sx := (w * 0.46) / span
-	sy := (h * 0.46) / span
+	zoom, _, _ := a.worldMapTransform()
+	sc := (min(w, h) / 640.0) * zoom
 	toPt := func(wx, wz float32) (float32, float32) {
-		return cx + wx*sx, cy + wz*sy
+		return a.worldToMapScreen(wx, wz, w, h)
 	}
 
-	// Terrain biome landmarks: Windcliff highland (NW), Ruins plateau (SE), Emerald Lake (SW).
-	wx, wy := toPt(-36, -24)
-	d.BeginPath().Arc(wx, wy, 20*sx, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetFillColor(core.RGBA(0x365314, 0.48)).Fill()
+	// Region Fog-of-War shroud over outer biomes whose Statue of The Seven hasn't been unlocked yet.
+	for _, b := range world.Biomes {
+		if b.ID == world.BiomeWindrise {
+			continue
+		}
+		if wpMask&(1<<uint(b.RevealWPID)) != 0 {
+			continue
+		}
+		bx, by := toPt(b.CenterX, b.CenterZ)
+		fogR := float32(142.0) * sc
+		d.BeginPath().Arc(bx, by, fogR, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGBA(0x0f172a, 0.56)).Fill()
+		d.SetStrokeColor(core.RGBA(0x94a3b8, 0.35)).SetLineWidth(1.5).Stroke()
+	}
 
-	rx, ry := toPt(38, 22)
-	d.BeginPath().Arc(rx, ry, 20*sx, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetFillColor(core.RGBA(0x3f6212, 0.42)).Fill()
+	// Subtle map grid lines for cartographic polish.
+	for g := float32(-240); g <= 240; g += 120 {
+		x0, y0 := toPt(g, -320)
+		x1, y1 := toPt(g, 320)
+		d.BeginPath().MoveTo(x0, y0).LineTo(x1, y1)
+		d.SetStrokeColor(core.RGBA(0xf8fafc, 0.08)).SetLineWidth(1).Stroke()
+		x0, y0 = toPt(-320, g)
+		x1, y1 = toPt(320, g)
+		d.BeginPath().MoveTo(x0, y0).LineTo(x1, y1)
+		d.SetStrokeColor(core.RGBA(0xf8fafc, 0.08)).SetLineWidth(1).Stroke()
+	}
 
-	lx, ly := toPt(-16, 40)
-	d.BeginPath().Arc(lx, ly, 12*sx, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetFillColor(core.RGBA(0x0284c7, 0.55)).Fill()
+	// 6 Anemo Wind Current updraft rings.
+	for _, wc := range world.WindCurrents {
+		px, py := toPt(wc.X, wc.Z)
+		d.BeginPath().Arc(px, py, max(5.0, wc.Radius*sc*1.1), 0, float32(2*math.Pi), false).ClosePath()
+		d.SetStrokeColor(core.RGBA(0x34d399, 0.85)).SetLineWidth(1.6).Stroke()
+	}
 
-	// Sanctuary Town plaza safe circle.
-	d.BeginPath().Arc(cx, cy, world.TownSafeRadius*sx, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetFillColor(core.RGBA(0x334155, 0.55)).Fill()
-	d.SetStrokeColor(core.RGBA(0xf4c45d, 0.65)).SetLineWidth(1.4).Stroke()
-
-	// Three northern dungeon wing portals.
+	// Three northern dungeon wing portals in Sanctuary Town.
 	portals := [3][2]float32{
 		{sim.HubPortalX, sim.HubPortalZ},
 		{sim.FrostPortalX, sim.FrostPortalZ},
@@ -214,52 +601,138 @@ func drawWorldMapCanvas(d *core.Drawing, w, h float32, ms *minimapSnapshot, ches
 	}
 	for _, p := range portals {
 		px, py := toPt(p[0], p[1])
-		d.BeginPath().Arc(px, py, 5, 0, float32(2*math.Pi), false).ClosePath()
+		d.BeginPath().Arc(px, py, 4.8, 0, float32(2*math.Pi), false).ClosePath()
 		d.SetStrokeColor(core.RGB(0x38bdf8)).SetLineWidth(1.8).Stroke()
 	}
 
-	// 6 Overworld Treasure Chests.
+	// 16 Overworld Treasure Chests.
 	for i, ch := range world.Chests {
 		px, py := toPt(ch.X, ch.Z)
 		col := core.RGB(0xfbbf24)
 		if chestMask&(1<<uint(i)) != 0 {
-			col = core.RGBA(0x64748b, 0.55)
+			col = core.RGBA(0x64748b, 0.45)
 		}
 		d.BeginPath().Rect(px-3.5, py-3.5, 7, 7).ClosePath()
 		d.SetFillColor(col).Fill()
+		d.SetStrokeColor(core.RGBA(0x0f172a, 0.8)).SetLineWidth(1).Stroke()
 	}
 
-	// 3 Overworld Teleport Waypoints.
+	// 12 Collectible Anemoculi (emerald-cyan glowing star diamonds).
+	for i, oc := range world.Oculi {
+		if oculiMask&(1<<uint(i)) != 0 {
+			continue
+		}
+		px, py := toPt(oc.X, oc.Z)
+		drawDiamond(d, px, py, 5.2, core.RGB(0x2dd4bf))
+		d.BeginPath().Arc(px, py, 7.5, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetStrokeColor(core.RGBA(0x5eead4, 0.55)).SetLineWidth(1.1).Stroke()
+	}
+
+	// Wild monsters & World Bosses.
+	for _, camp := range world.MonsterCamps {
+		px, py := toPt(camp.X, camp.Z)
+		if camp.MaxHP >= 1000 {
+			// World Boss crimson-gold emblem.
+			drawDiamond(d, px, py, 7.5, core.RGB(0xef4444))
+			d.BeginPath().Arc(px, py, 10.5, 0, float32(2*math.Pi), false).ClosePath()
+			d.SetStrokeColor(core.RGB(0xfca5a5)).SetLineWidth(1.5).Stroke()
+		} else {
+			d.BeginPath().Arc(px, py, 3.0, 0, float32(2*math.Pi), false).ClosePath()
+			d.SetFillColor(core.RGBA(0xf87171, 0.82)).Fill()
+		}
+	}
+
+	// 8 Statues of The Seven & Teleport Waypoints.
 	for i, wp := range world.Waypoints {
 		px, py := toPt(wp.X, wp.Z)
-		col := core.RGB(0x94a3b8)
-		if wpMask&(1<<uint(i)) != 0 {
-			col = core.RGB(0x38bdf8)
+		unlocked := wpMask&(1<<uint(i)) != 0
+		if wp.IsStatue {
+			col := core.RGB(0x94a3b8)
+			if unlocked {
+				col = core.RGB(0xfbbf24)
+			}
+			drawDiamond(d, px, py, 9.0, col)
+			d.BeginPath().Arc(px, py, 11.5, 0, float32(2*math.Pi), false).ClosePath()
+			d.SetStrokeColor(core.RGBA(0xfef08a, 0.85)).SetLineWidth(1.5).Stroke()
+		} else {
+			col := core.RGB(0x94a3b8)
+			if unlocked {
+				col = core.RGB(0x38bdf8)
+			}
+			drawDiamond(d, px, py, 6.8, col)
 		}
-		drawDiamond(d, px, py, 6.5, col)
 	}
 
-	// Wild monsters & players.
+	// Custom Golden Exploration Pin + path line from local player.
+	var playerSX, playerSY float32
+	hasPlayer := false
 	if ms != nil {
-		for _, add := range ms.adds {
-			ax, ay := toPt(add[0], add[1])
-			d.BeginPath().Arc(ax, ay, 3.6, 0, float32(2*math.Pi), false).ClosePath()
-			d.SetFillColor(core.RGB(0xf87171)).Fill()
-		}
 		for _, p := range ms.players {
 			px, py := toPt(p.x, p.z)
 			if p.isLocal {
-				d.BeginPath().Arc(px, py, 6.0, 0, float32(2*math.Pi), false).ClosePath()
+				playerSX, playerSY, hasPlayer = px, py, true
+			}
+		}
+	}
+	if a.mapPinActive.Get() {
+		pinX, pinY := toPt(a.mapPinX.Get(), a.mapPinZ.Get())
+		if hasPlayer {
+			d.BeginPath().MoveTo(playerSX, playerSY).LineTo(pinX, pinY)
+			d.SetStrokeColor(core.RGBA(0xfde047, 0.65)).SetLineWidth(1.8).Stroke()
+		}
+		d.BeginPath().Arc(pinX, pinY, 8.5, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGBA(0xf59e0b, 0.35)).Fill()
+		d.SetStrokeColor(core.RGB(0xfef08a)).SetLineWidth(2.0).Stroke()
+		drawDiamond(d, pinX, pinY, 5.2, core.RGB(0xfef08a))
+	}
+
+	// Players + Local player facing cone.
+	if ms != nil {
+		for _, p := range ms.players {
+			px, py := toPt(p.x, p.z)
+			if p.isLocal {
+				// Camera/facing wedge.
+				fwdX := float32(math.Sin(float64(ms.camYaw)))
+				fwdY := float32(math.Cos(float64(ms.camYaw)))
+				d.BeginPath().
+					MoveTo(px, py).
+					LineTo(px-fwdX*16-fwdY*8, py-fwdY*16+fwdX*8).
+					LineTo(px-fwdX*16+fwdY*8, py-fwdY*16-fwdX*8).
+					ClosePath()
+				d.SetFillColor(core.RGBA(0xfef08a, 0.32)).Fill()
+
+				d.BeginPath().Arc(px, py, 6.2, 0, float32(2*math.Pi), false).ClosePath()
 				d.SetFillColor(core.RGB(0xfef08a)).Fill()
-				d.SetStrokeColor(core.RGB(0x0f172a)).SetLineWidth(1.4).Stroke()
+				d.SetStrokeColor(core.RGB(0x0f172a)).SetLineWidth(1.6).Stroke()
 			} else {
-				d.BeginPath().Arc(px, py, 4.2, 0, float32(2*math.Pi), false).ClosePath()
+				d.BeginPath().Arc(px, py, 4.5, 0, float32(2*math.Pi), false).ClosePath()
 				d.SetFillColor(core.RGB(0x38bdf8)).Fill()
 			}
 		}
 	}
+}
 
-	// Outer map frame.
-	d.BeginPath().RoundRect(1, 1, w-2, h-2, 12).ClosePath()
-	d.SetStrokeColor(core.RGBA(0xf4c45d, 0.65)).SetLineWidth(1.5).Stroke()
+func popcount16(v uint16) int {
+	n := 0
+	for v != 0 {
+		n += int(v & 1)
+		v >>= 1
+	}
+	return n
+}
+
+func cardinalLabel(camYaw float32) string {
+	// Camera orbits behind the hero looking toward (-sin(yaw), -cos(yaw)).
+	return cardinalFromVector(-float32(math.Sin(float64(camYaw))), -float32(math.Cos(float64(camYaw))))
+}
+
+func cardinalFromVector(dx, dz float32) string {
+	// World -Z = North, +X = East, +Z = South, -X = West.
+	ang := math.Atan2(float64(dx), float64(-dz)) // 0 = North, +pi/2 = East
+	if ang < 0 {
+		ang += 2 * math.Pi
+	}
+	idx := int(math.Round(ang/(math.Pi/4.0))) % 8
+	dirs := [8]string{"北 N", "东北 NE", "东 E", "东南 SE", "南 S", "西南 SW", "西 W", "西北 NW"}
+	return dirs[idx]
 }

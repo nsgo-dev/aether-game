@@ -540,3 +540,59 @@ func TestHUDMountsHeroPortraitAndPhaseBanner(t *testing.T) {
 		t.Fatalf("expected id:phase-banner to appear during active Boss phase announcement")
 	}
 }
+
+func TestWorldMapZoomPinAndSkillBookModal(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "map-skill-ui",
+			name:          "旅行者",
+			classIdx:      2,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if _, ok := state.session.Snapshot(); ok {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	// Open the 640m x 640m Interactive Topographic World Map (M).
+	app.KeyDown("m")
+	app.Advance(time.Second / 30)
+	app.KeyUp("m")
+	app.Advance(time.Second / 30)
+	if app.Find("id:worldmap-relief-img") == nil || app.Find("id:worldmap-progress") == nil {
+		t.Fatalf("expected topographic world map relief image and progress panel to mount")
+	}
+	if len(continentMapSource().Data) < 8000 {
+		t.Fatalf("expected rich baked 512x512 topographic continent PNG, got %d bytes", len(continentMapSource().Data))
+	}
+	// Test zooming & pin placement.
+	app.Press("id:worldmap-zoom-in")
+	app.Advance(time.Second / 30)
+	if state.mapZoom.Get() <= 1.05 {
+		t.Fatalf("expected worldmap-zoom-in to increase zoom > 1.0, got %.2f", state.mapZoom.Get())
+	}
+	state.handleWorldMapClick(320, 180)
+	if !state.mapPinActive.Get() {
+		t.Fatalf("expected clicking open terrain on world map to place a custom tracking pin")
+	}
+
+	// Open the 6-Slot Skill Book & Upgrade Panel (V).
+	app.KeyDown("v")
+	app.Advance(time.Second / 30)
+	app.KeyUp("v")
+	app.Advance(time.Second / 30)
+	if app.Find("id:skill-modal") == nil || app.Find("id:skill-card-5") == nil || app.Find("id:skill-btn-6") == nil {
+		t.Fatalf("expected 6-slot skill book modal and 6-slot action bar to mount cleanly")
+	}
+}

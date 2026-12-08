@@ -156,3 +156,54 @@ effects:
       - stat: damage_taken
         op: mul
         value: 1.30
+  - name: gale-shatter-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -42
+  - name: celestial-bastion-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -110
+  - name: celestial-bastion-ward
+    kind: timed
+    steps: 180
+    grantTags:
+      - status.buff.shield
+    modifiers:
+      - stat: damage_taken
+        op: mul
+        value: 0.62
+  - name: radiant-bloom-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -38
+  - name: radiant-bloom-heal
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: 56
+  - name: astral-benediction-heal
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: 120
+  - name: storm-nova-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -54
+  - name: celestial-cataclysm-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -148

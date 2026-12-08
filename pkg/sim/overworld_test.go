@@ -173,3 +173,123 @@ func TestOverworldWindCurrentUpdraft(t *testing.T) {
 		t.Fatalf("expected Anemo wind current to lift player into gliding: beforeY=%.2f y=%.2f flags=%b", beforeY, after.Y, after.Flags)
 	}
 }
+
+func TestSkillComboAoEBurstAndUpgrade(t *testing.T) {
+	w, err := sim.NewWorld(204, 30)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	peer := netplay.PeerID(30)
+	if err := w.AddPlayer(peer, "Keqing", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+
+	// Slot 6 Elemental Burst requires 100 energy; starting energy is 40 so it must be blocked initially.
+	startHP := w.Snapshot().Boss.HP
+	w.ApplyInput(peer, protocol.Input{CastSlot: 6})
+	w.Step()
+	w.ApplyInput(peer, protocol.Input{})
+	for range 5 {
+		w.Step()
+	}
+	if w.Snapshot().Boss.HP != startHP {
+		t.Fatalf("expected Burst slot 6 to be blocked at 40 energy, boss HP changed %d -> %d", startHP, w.Snapshot().Boss.HP)
+	}
+
+	// Cast Slot 5 (Storm Nova AoE, +28 energy) + 3x Slot 1 (Arcane Bolt 3-hit combo, +14/+14/+26 energy) -> reaches 100 energy!
+	w.ApplyInput(peer, protocol.Input{CastSlot: 5})
+	w.Step()
+	w.ApplyInput(peer, protocol.Input{})
+	sawAoE := false
+	for range 10 {
+		w.Step()
+		for _, ev := range w.Snapshot().Events {
+			if ev.Kind == protocol.EventSkillBurst && ev.Label == "Storm Nova" {
+				sawAoE = true
+			}
+		}
+	}
+	if !sawAoE {
+		t.Fatal("expected Slot 5 Storm Nova AoE to emit EventSkillBurst")
+	}
+
+	// Execute 3-hit Normal Attack combo on Slot 1.
+	for hit := 1; hit <= 3; hit++ {
+		w.ApplyInput(peer, protocol.Input{CastSlot: 1})
+		w.Step()
+		w.ApplyInput(peer, protocol.Input{})
+		for range 45 {
+			w.Step()
+		}
+	}
+	snap := w.Snapshot()
+	if snap.Players[0].ComboStep != 3 {
+		t.Fatalf("expected ComboStep == 3 after 3 consecutive normal attacks, got %d", snap.Players[0].ComboStep)
+	}
+	if snap.Players[0].Energy < 99.5 {
+		t.Fatalf("expected Energy == 100 after AoE + 3-hit combo, got %.1f", snap.Players[0].Energy)
+	}
+
+	// Now unleash Slot 6 Elemental Burst (Celestial Cataclysm)!
+	hpBeforeBurst := snap.Boss.HP
+	w.ApplyInput(peer, protocol.Input{CastSlot: 6})
+	w.Step()
+	w.ApplyInput(peer, protocol.Input{})
+	sawBurst := false
+	for range 12 {
+		w.Step()
+		for _, ev := range w.Snapshot().Events {
+			if ev.Kind == protocol.EventSkillBurst && ev.Label == "Celestial Cataclysm" {
+				sawBurst = true
+			}
+		}
+	}
+	afterBurst := w.Snapshot()
+	if !sawBurst || afterBurst.Boss.HP >= hpBeforeBurst-150 || afterBurst.Players[0].Energy > 1.0 {
+		t.Fatalf("expected Celestial Cataclysm burst to deal massive damage and spend energy: saw=%v hp=%d->%d energy=%.1f",
+			sawBurst, hpBeforeBurst, afterBurst.Boss.HP, afterBurst.Players[0].Energy)
+	}
+}
+
+func TestOverworldAnemoculusBoostsMaxStamina(t *testing.T) {
+	w, err := sim.NewWorld(205, 30)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(31)
+	if err := w.AddPlayer(peer, "Venti", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	// Walk directly to oculus-plaza-east (32, -18) and jump to collect it.
+	oc := world.Oculi[1]
+	for range 260 {
+		p := w.Snapshot().Players[0]
+		dx := oc.X - p.X
+		dz := oc.Z - p.Z
+		if dx*dx+dz*dz <= 2.2*2.2 {
+			break
+		}
+		var mx, mz float32
+		if dx < -0.5 {
+			mx = -1
+		} else if dx > 0.5 {
+			mx = 1
+		}
+		if dz < -0.5 {
+			mz = -1
+		} else if dz > 0.5 {
+			mz = 1
+		}
+		w.ApplyInput(peer, protocol.Input{MoveX: mx, MoveZ: mz})
+		w.Step()
+	}
+	w.ApplyInput(peer, protocol.Input{Flags: protocol.InputFlagJump})
+	for range 15 {
+		w.Step()
+	}
+	after := w.Snapshot().Players[0]
+	if after.MaxStamina < 109.5 {
+		t.Fatalf("expected collecting Anemoculus to raise MaxStamina from 100 -> 110, got %.1f", after.MaxStamina)
+	}
+}

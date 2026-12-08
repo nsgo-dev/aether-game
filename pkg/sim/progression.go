@@ -245,6 +245,26 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		diffLabel := [3]string{"Normal", "Heroic", "Mythic"}[w.difficulty]
 		w.markProfileDirty(p.peerID, "Difficulty: "+diffLabel)
+
+	case protocol.CmdUpgradeSkill:
+		if p.profile == nil {
+			return
+		}
+		label, rank, err := p.profile.UpgradeSkill(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "Need more Gold or Aether Shards to upgrade skill")
+			return
+		}
+		w.persistProfile(p)
+		notice := fmt.Sprintf("Upgraded %s to Lv.%d", label, rank)
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        p.x,
+			ToZ:        p.z,
+			Label:      notice,
+		})
 	}
 }
 
@@ -561,6 +581,8 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		TalentRanks:     prof.TalentRanksForActiveClass(),
 		OpenedChestMask: prof.OpenedChestMask(),
 		WaypointMask:    prof.WaypointMask(),
+		OculiMask:       prof.OculiMask(),
+		SkillRanks:      prof.SkillRanksForActiveClass(),
 		Bag:             bag,
 		Quests:          quests,
 		LastNotice:      notice,

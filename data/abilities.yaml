@@ -34,6 +34,24 @@ abilities:
     effects:
       - effect: disrupt-dmg
         to: target
+  - id: gale-shatter
+    name: Gale Shatter
+    cooldown: 7s
+    tags: [ability.aoe, ability.anemo, ability.tank]
+    cues: [cue.hit.anemo]
+    effects:
+      - effect: gale-shatter-dmg
+        to: target
+  - id: celestial-bastion
+    name: Celestial Bastion
+    cooldown: 14s
+    tags: [ability.burst, ability.pyro, ability.tank]
+    cues: [cue.burst.bastion]
+    effects:
+      - effect: celestial-bastion-dmg
+        to: target
+      - effect: celestial-bastion-ward
+        to: self
 
   # Cleric (Healer)
   - id: radiant-bolt
@@ -70,6 +88,22 @@ abilities:
     effects:
       - effect: sanctuary-ward
         to: self
+  - id: radiant-bloom
+    name: Radiant Bloom
+    cooldown: 7s
+    tags: [ability.aoe, ability.cryo, ability.heal]
+    cues: [cue.heal.bloom]
+    effects:
+      - effect: radiant-bloom-heal
+        to: self
+  - id: astral-benediction
+    name: Astral Benediction
+    cooldown: 15s
+    tags: [ability.burst, ability.anemo, ability.heal]
+    cues: [cue.burst.benediction]
+    effects:
+      - effect: astral-benediction-heal
+        to: self
 
   # Arcanist (DPS)
   - id: arcane-bolt
@@ -105,6 +139,24 @@ abilities:
     cues: [cue.cast.starfall]
     effects:
       - effect: starfall-dmg
+        to: target
+      - effect: arcane-surge
+        to: self
+  - id: storm-nova
+    name: Storm Nova
+    cooldown: 6500ms
+    tags: [ability.aoe, ability.electro, ability.spell]
+    cues: [cue.hit.electro]
+    effects:
+      - effect: storm-nova-dmg
+        to: target
+  - id: celestial-cataclysm
+    name: Celestial Cataclysm
+    cooldown: 14s
+    tags: [ability.burst, ability.pyro, ability.spell]
+    cues: [cue.burst.cataclysm]
+    effects:
+      - effect: celestial-cataclysm-dmg
         to: target
       - effect: arcane-surge
         to: self

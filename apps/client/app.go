@@ -88,6 +88,10 @@ type hudViewModel struct {
 	selfMaxMP         int32
 	selfStamina       float32
 	selfMaxStam       float32
+	selfEnergy        float32
+	comboStep         uint8
+	biomeName         string
+	compassLine       string
 	castSlot          uint8
 	castProg          float32
 	cooldowns         [protocol.AbilitySlots]float32
@@ -123,10 +127,23 @@ type clientApp struct {
 	selectedBagSlot *core.Signal[int]
 	questOpen       *core.Signal[bool]
 	worldMapOpen    *core.Signal[bool]
+	skillOpen       *core.Signal[bool]
 	talentOpen      *core.Signal[bool]
 	shopOpen        *core.Signal[bool]
 	meterOpen       *core.Signal[bool]
 	mutedSig        *core.Signal[bool]
+
+	mapZoom      *core.Signal[float32]
+	mapPanX      *core.Signal[float32]
+	mapPanY      *core.Signal[float32]
+	mapPinActive *core.Signal[bool]
+	mapPinX      *core.Signal[float32]
+	mapPinZ      *core.Signal[float32]
+	mapDragging  bool
+	mapDragMoved bool
+	mapDragStart core.Point
+	mapLastMouse core.Point
+	lastBiomeID  int
 
 	dlgRunner *dialogue.Runner
 	dlgState  *core.Signal[*dialogueViewState]
@@ -183,6 +200,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("skill2", input.Key("2"))
 	actions.Bind("skill3", input.Key("3"))
 	actions.Bind("skill4", input.Key("4"))
+	actions.Bind("skill5", input.Key("5"))
+	actions.Bind("skill6", input.Key("6"), input.Key("t"))
+	actions.Bind("skills", input.Key("v"))
 	actions.Bind("target", input.Key("tab"))
 	actions.Bind("ally1", input.Key("f1"))
 	actions.Bind("ally2", input.Key("f2"))
@@ -200,8 +220,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("interact", input.Key("e"))
 	actions.Bind("jump", input.Key("space"))
 	actions.Bind("dash", input.Key("shift"))
-	actions.Bind("use_hp", input.Key("q"), input.Key("5"))
-	actions.Bind("use_mp", input.Key("6"))
+	actions.Bind("use_hp", input.Key("q"))
+	actions.Bind("use_mp", input.Key("7"))
 	actions.Bind("chat", input.Key("enter"))
 	actions.Bind("cancel", input.Key("escape"))
 	actions.BindAxis("move_x", "left", "right")
@@ -242,10 +262,18 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		selectedBagSlot: core.NewSignal(cx, 0),
 		questOpen:       core.NewSignal(cx, false),
 		worldMapOpen:    core.NewSignal(cx, false),
+		skillOpen:       core.NewSignal(cx, false),
 		talentOpen:      core.NewSignal(cx, false),
 		shopOpen:        core.NewSignal(cx, false),
 		meterOpen:       core.NewSignal(cx, false),
 		mutedSig:        core.NewSignal(cx, false),
+		mapZoom:         core.NewSignal(cx, float32(1.0)),
+		mapPanX:         core.NewSignal(cx, float32(0)),
+		mapPanY:         core.NewSignal(cx, float32(0)),
+		mapPinActive:    core.NewSignal(cx, false),
+		mapPinX:         core.NewSignal(cx, float32(0)),
+		mapPinZ:         core.NewSignal(cx, float32(0)),
+		lastBiomeID:     -1,
 		dlgState:        core.NewSignal(cx, &dialogueViewState{}),
 		chatOpen:        core.NewSignal(cx, false),
 		chatDraft:       core.NewSignal(cx, ""),
@@ -293,6 +321,7 @@ func (a *clientApp) closeAllModals() {
 	a.bagOpen.Set(false)
 	a.questOpen.Set(false)
 	a.worldMapOpen.Set(false)
+	a.skillOpen.Set(false)
 	a.talentOpen.Set(false)
 	a.shopOpen.Set(false)
 	a.meterOpen.Set(false)
@@ -300,7 +329,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() {
+	if a.bagOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -422,6 +451,10 @@ func (a *clientApp) step() {
 		castSlot = 3
 	case a.actions.JustPressed("skill4"):
 		castSlot = 4
+	case a.actions.JustPressed("skill5"):
+		castSlot = 5
+	case a.actions.JustPressed("skill6"):
+		castSlot = 6
 	}
 	var flags uint8
 	if a.actions.JustPressed("target") {
@@ -458,6 +491,11 @@ func (a *clientApp) step() {
 		open := !a.worldMapOpen.Get()
 		a.closeAllModals()
 		a.worldMapOpen.Set(open)
+	}
+	if a.actions.JustPressed("skills") {
+		open := !a.skillOpen.Get()
+		a.closeAllModals()
+		a.skillOpen.Set(open)
 	}
 	if a.actions.JustPressed("talents") {
 		open := !a.talentOpen.Get()
@@ -546,7 +584,11 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 		a.spawnFloatingText(ev, now)
 
 		dur := 450 * time.Millisecond
-		if ev.Kind == protocol.EventInterrupt || ev.Kind == protocol.EventPhaseChange || ev.Kind == protocol.EventReaction {
+		if ev.Kind == protocol.EventSkillBurst {
+			dur = 750 * time.Millisecond
+			a.shakeUntil = now.Add(220 * time.Millisecond)
+			a.shakeMag = 0.26
+		} else if ev.Kind == protocol.EventInterrupt || ev.Kind == protocol.EventPhaseChange || ev.Kind == protocol.EventReaction {
 			dur = 650 * time.Millisecond
 			a.shakeUntil = now.Add(180 * time.Millisecond)
 			a.shakeMag = 0.22
@@ -556,7 +598,7 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 		}
 		if a.lastSnap.Zone == protocol.ZoneDungeon {
 			switch ev.Kind {
-			case protocol.EventCritHit, protocol.EventReaction, protocol.EventInterrupt:
+			case protocol.EventCritHit, protocol.EventReaction, protocol.EventInterrupt, protocol.EventSkillBurst:
 				a.bossHitFlashUntil = now.Add(85 * time.Millisecond)
 			}
 		}
@@ -570,6 +612,9 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 		case protocol.EventInterrupt:
 			a.phaseBannerText = fmt.Sprintf("成功打断 · %s", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2200 * time.Millisecond)
+		case protocol.EventSkillBurst:
+			a.phaseBannerText = fmt.Sprintf("元素战技 / 爆发 · %s", zhName(ev.Label))
+			a.phaseBannerUntil = now.Add(2000 * time.Millisecond)
 		}
 		a.vfx = append(a.vfx, activeVFX{ev: ev, startedAt: now, duration: dur})
 
@@ -682,6 +727,27 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.selfMaxStam = p.MaxStamina
 			if vm.selfMaxStam <= 0 {
 				vm.selfMaxStam = 100
+			}
+			vm.selfEnergy = p.Energy
+			vm.comboStep = p.ComboStep
+			if snap.Zone == protocol.ZoneHub {
+				biome := world.BiomeAt(p.X, p.Z)
+				vm.biomeName = biome.Name
+				if a.lastBiomeID >= 0 && int(biome.ID) != a.lastBiomeID {
+					a.phaseBannerText = fmt.Sprintf("踏入区域 · %s（%s）", biome.Name, biome.Subtitle)
+					a.phaseBannerUntil = time.Now().Add(2600 * time.Millisecond)
+				}
+				a.lastBiomeID = int(biome.ID)
+				heading := cardinalLabel(a.camYaw)
+				if a.mapPinActive.Get() {
+					dx := a.mapPinX.Get() - p.X
+					dz := a.mapPinZ.Get() - p.Z
+					dist := math.Hypot(float64(dx), float64(dz))
+					pinDir := cardinalFromVector(dx, dz)
+					vm.compassLine = fmt.Sprintf("%s  ·  罗盘 %s  ·  追踪标点 %s %.0fm  ·  M 地图 · V 技能", biome.Name, heading, pinDir, dist)
+				} else {
+					vm.compassLine = fmt.Sprintf("%s  ·  罗盘 %s  ·  坐标 (%.0f, %.0f)  ·  M 世界地图  ·  V 技能书", biome.Name, heading, p.X, p.Z)
+				}
 			}
 			vm.castSlot = p.CastingSlot
 			vm.castProg = p.CastProgress
@@ -877,7 +943,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					now := time.Now()
 					if a.inLobby.Get() {
 						preview := a.previewSnapshot(now)
-						if err := a.renderer.draw(frame, preview, 1, 0, 0.16, 0.12, 3.95, 0, 1, nil, now, true, 0, false); err != nil {
+						if err := a.renderer.draw(frame, preview, 1, 0, 0.16, 0.12, 3.95, 0, 1, 0, nil, now, true, 0, false); err != nil {
 							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 						}
 						return
@@ -890,10 +956,11 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 							snap = interp
 						}
 					}
-					var chestMask, wpMask uint16
+					var chestMask, wpMask, oculiMask uint16
 					if prof := a.profileSig.Get(); prof != nil {
 						chestMask = prof.OpenedChestMask
 						wpMask = prof.WaypointMask
+						oculiMask = prof.OculiMask
 					}
 					shakeAmt := float32(0)
 					if now.Before(a.shakeUntil) {
@@ -901,7 +968,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						shakeAmt = a.shakeMag * min(1.0, rem)
 					}
 					bossFlash := now.Before(a.bossHitFlashUntil)
-					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
+					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, oculiMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 					}
 				},
@@ -929,6 +996,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.worldMapOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.worldMapModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.skillOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.skillModal() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.talentOpen.Get() },

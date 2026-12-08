@@ -141,7 +141,7 @@ func (b *Bank) PlayEvent(ev protocol.CombatEvent) {
 		b.Play(CueDispel, 0.70, 1.0)
 	case protocol.EventTaunt:
 		b.Play(CueTaunt, 0.75, 1.0)
-	case protocol.EventPhaseChange, protocol.EventStackResolve:
+	case protocol.EventPhaseChange, protocol.EventStackResolve, protocol.EventSkillBurst:
 		b.Play(CuePhase, 0.85, 1.0)
 	case protocol.EventLootDrop:
 		b.Play(CueLoot, 0.85, 1.0)

@@ -29,26 +29,33 @@ const (
 	SkillHealAlly  SkillKind = "heal-ally"
 	SkillDispel    SkillKind = "dispel"
 	SkillPartyBuff SkillKind = "party-buff"
+	SkillAoE       SkillKind = "aoe"
+	SkillBurst     SkillKind = "burst"
 )
 
 // Valid reports whether k is a recognized skill kind.
 func (k SkillKind) Valid() bool {
 	switch k {
-	case SkillDamage, SkillTaunt, SkillSelfBuff, SkillInterrupt, SkillHealAlly, SkillDispel, SkillPartyBuff:
+	case SkillDamage, SkillTaunt, SkillSelfBuff, SkillInterrupt, SkillHealAlly, SkillDispel, SkillPartyBuff, SkillAoE, SkillBurst:
 		return true
 	default:
 		return false
 	}
 }
 
-// SkillSlotDef binds one of a class's 4 action-bar slots to an ability ID and combat tuning.
+// SkillSlotDef binds one of a class's 6 action-bar slots to an ability ID and combat tuning.
 type SkillSlotDef struct {
-	ID       string    `yaml:"id"`
-	Label    string    `yaml:"label"`
-	Kind     SkillKind `yaml:"kind"`
-	ManaCost float64   `yaml:"manaCost"`
-	Threat   int32     `yaml:"threat"`
-	Range    float64   `yaml:"range"`
+	ID          string    `yaml:"id"`
+	Label       string    `yaml:"label"`
+	Kind        SkillKind `yaml:"kind"`
+	Element     string    `yaml:"element,omitempty"`
+	ManaCost    float64   `yaml:"manaCost"`
+	EnergyCost  float64   `yaml:"energyCost,omitempty"`
+	EnergyGain  float64   `yaml:"energyGain,omitempty"`
+	Threat      int32     `yaml:"threat"`
+	Range       float64   `yaml:"range"`
+	AoERadius   float64   `yaml:"aoeRadius,omitempty"`
+	Description string    `yaml:"description,omitempty"`
 }
 
 // ClassDef defines a playable combat role and its starting tuning values.
@@ -64,10 +71,10 @@ type ClassDef struct {
 	Skills           []SkillSlotDef `yaml:"skills"`
 }
 
-// AbilityIDs returns the 4 ability IDs configured for this class.
-func (c ClassDef) AbilityIDs() [4]string {
-	var out [4]string
-	for i := range min(4, len(c.Skills)) {
+// AbilityIDs returns the 6 ability IDs configured for this class.
+func (c ClassDef) AbilityIDs() [6]string {
+	var out [6]string
+	for i := range min(6, len(c.Skills)) {
 		out[i] = c.Skills[i].ID
 	}
 	return out
@@ -279,7 +286,7 @@ func Load() (*Bundle, error) {
 	}
 
 	for _, c := range classes.Classes {
-		if c.ID == "" || c.Name == "" || c.MaxHealth <= 0 || len(c.Skills) != 4 {
+		if c.ID == "" || c.Name == "" || c.MaxHealth <= 0 || len(c.Skills) != 6 {
 			return nil, fmt.Errorf("data: invalid class %q", c.ID)
 		}
 		for _, sk := range c.Skills {

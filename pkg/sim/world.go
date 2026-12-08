@@ -77,6 +77,9 @@ type playerState struct {
 	vy            float32
 	yaw           float32
 	stamina       float32
+	energy        float32
+	comboStep     uint8
+	comboTicks    int
 	dashTicks     int
 	gliding       bool
 	prevJump      bool
@@ -294,7 +297,10 @@ func (w *World) resetEncounter() error {
 		p.y = 0
 		p.vy = 0
 		p.gliding = false
-		p.stamina = maxPlayerStamina
+		p.stamina = p.maxStamina()
+		p.energy = 40
+		p.comboStep = 0
+		p.comboTicks = 0
 		p.yaw = math.Pi
 	}
 	return nil
@@ -365,6 +371,7 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx uint8,
 		z:         sz,
 		yaw:       math.Pi,
 		stamina:   maxPlayerStamina,
+		energy:    40,
 		targetID:  BossEntityID,
 		sheet:     sheet,
 		caster:    caster,
@@ -613,6 +620,12 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	if p.dashTicks > 0 {
 		p.dashTicks--
 	}
+	if p.comboTicks > 0 {
+		p.comboTicks--
+		if p.comboTicks == 0 {
+			p.comboStep = 0
+		}
+	}
 
 	// Horizontal movement (enhanced speed while dashing or wind-gliding).
 	mx, mz := in.MoveX, in.MoveZ
@@ -679,8 +692,9 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		p.y = newGroundY
 		p.vy = 0
 		p.gliding = false
-		if p.dashTicks == 0 && p.stamina < maxPlayerStamina {
-			p.stamina = float32(math.Min(maxPlayerStamina, float64(p.stamina)+staminaRegenPerSec*float64(dt)))
+		maxStam := p.maxStamina()
+		if p.dashTicks == 0 && p.stamina < maxStam {
+			p.stamina = float32(math.Min(float64(maxStam), float64(p.stamina)+staminaRegenPerSec*float64(dt)))
 		}
 	}
 
@@ -700,6 +714,9 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 	if p.sheet.Value("mana") < sk.ManaCost {
 		return
 	}
+	if sk.EnergyCost > 0 && float64(p.energy) < sk.EnergyCost {
+		return
+	}
 
 	var targetSheet *stats.Sheet
 	var targetPeer netplay.PeerID
@@ -710,6 +727,37 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 		targetSheet = p.sheet
 		targetPeer = p.peerID
 		tx, tz = p.x, p.z
+
+	case data.SkillAoE, data.SkillBurst:
+		// Support self-centered (Vanguard/Cleric) and target-centered (Arcanist) AoE/Burst.
+		targetSheet = p.sheet
+		targetPeer = p.peerID
+		tx, tz = p.x, p.z
+		if w.zone == protocol.ZoneDungeon && w.boss.sheet.Value("health") > 0 {
+			dist := math.Hypot(float64(w.boss.x-p.x), float64(w.boss.z-p.z))
+			if sk.Range <= 0 || dist <= sk.Range {
+				targetSheet = w.boss.sheet
+				targetPeer = 0
+				tx, tz = w.boss.x, w.boss.z
+				p.yaw = float32(math.Atan2(float64(w.boss.x-p.x), float64(w.boss.z-p.z)))
+			}
+		} else if w.zone == protocol.ZoneHub {
+			rng := sk.Range
+			if rng <= 0 {
+				rng = sk.AoERadius
+			}
+			if mob := w.nearestAliveWildMob(p.x, p.z, rng); mob != nil {
+				p.targetID = mob.entityID
+				targetSheet = mob.sheet
+				targetPeer = 0
+				tx, tz = mob.x, mob.z
+				p.yaw = float32(math.Atan2(float64(mob.x-p.x), float64(mob.z-p.z)))
+			} else if p.classDef.Role == "dps" {
+				// Arcanist AoE/Burst can still detonate directly in front of the hero for open-world feel.
+				tx = p.x + float32(math.Sin(float64(p.yaw)))*6.0
+				tz = p.z + float32(math.Cos(float64(p.yaw)))*6.0
+			}
+		}
 
 	case data.SkillHealAlly:
 		ally := w.resolveFriendlyTarget(p, peerIDs, false)
@@ -840,6 +888,12 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 	}
 	sk := p.classDef.Skills[idx]
 	_ = p.sheet.SetBase("mana", math.Max(0, p.sheet.Value("mana")-sk.ManaCost))
+	if sk.EnergyCost > 0 {
+		p.energy = float32(math.Max(0, float64(p.energy)-sk.EnergyCost))
+	} else if sk.EnergyGain > 0 {
+		p.energy = float32(math.Min(100, float64(p.energy)+sk.EnergyGain))
+	}
+	rankMult := p.skillRankMultiplier(abilityID)
 
 	baseThreat := float64(sk.Threat) * p.classDef.ThreatMultiplier
 	p.threat += int32(math.Round(baseThreat))
@@ -847,6 +901,18 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 	switch sk.Kind {
 	case data.SkillDamage:
 		est := estimateSkillMagnitude(abilityID)
+		comboMult := 1.0
+		comboLabel := sk.Label
+		// Slot 1 drives a 3-hit Genshin Normal Attack combo chain (3rd hit finisher: 1.45x + bonus energy).
+		if idx == 0 {
+			p.comboStep = (p.comboStep % 3) + 1
+			p.comboTicks = w.secToTicks(3.2)
+			if p.comboStep == 3 {
+				comboMult = 1.45
+				p.energy = float32(math.Min(100, float64(p.energy)+12))
+				comboLabel = sk.Label + " III"
+			}
+		}
 		targetID := BossEntityID
 		tx, tz := w.boss.x, w.boss.z
 		targetSheet := w.boss.sheet
@@ -875,7 +941,7 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 			hittingBoss = false
 		}
 
-		mult := p.damageMultiplier()
+		mult := p.damageMultiplier() * rankMult * comboMult
 		if mult > 1.0 && est > 0 {
 			extra := math.Round(float64(est) * (mult - 1.0))
 			_ = targetSheet.SetBase("health", math.Max(0, targetSheet.Value("health")-extra))
@@ -913,7 +979,7 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 			ToX:        tx,
 			ToZ:        tz,
 			Value:      est,
-			Label:      sk.Label,
+			Label:      comboLabel,
 		})
 
 		// Genshin-style Elemental Aura & Reaction resolution.
@@ -1080,7 +1146,186 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 			Value:      42,
 			Label:      sk.Label,
 		})
+
+	case data.SkillAoE, data.SkillBurst:
+		w.resolveAoEOrBurst(p, sk, rankMult)
 	}
+}
+
+func (w *World) resolveAoEOrBurst(p *playerState, sk data.SkillSlotDef, rankMult float64) {
+	cx, cz := p.castTargetX, p.castTargetZ
+	rad := sk.AoERadius
+	if rad <= 0 {
+		rad = 7.0
+	}
+	inElem := skillElement(sk.ID)
+	baseDmg := float64(estimateSkillMagnitude(sk.ID)) * p.damageMultiplier() * rankMult
+	guaranteedCrit := sk.ID == "celestial-cataclysm"
+
+	// Party-wide support components for Cleric AoE/Burst and Vanguard Ultimate.
+	if sk.ID == "radiant-bloom" || sk.ID == "astral-benediction" {
+		rawHeal := 56.0
+		if sk.ID == "astral-benediction" {
+			rawHeal = 120.0
+		}
+		healAmt := math.Round(rawHeal * p.healMultiplier() * rankMult)
+		hotEff, hasHot := w.bundle.Effects["sanctuary-hot"]
+		for _, ally := range w.players {
+			if ally.sheet.Value("health") <= 0 {
+				continue
+			}
+			_ = ally.sheet.SetBase("health", math.Min(ally.maxHealth, ally.sheet.Value("health")+healAmt))
+			if sk.ID == "astral-benediction" {
+				ally.sheet.RemoveEffectsByTag("status.debuff.curse")
+				if hasHot {
+					_, _ = ally.sheet.Apply(p.caster.Source, hotEff)
+				}
+			}
+			p.healingDone += int32(healAmt)
+		}
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventHeal,
+			SourcePeer: uint32(p.peerID),
+			TargetID:   uint32(p.peerID),
+			FromX:      p.x,
+			FromZ:      p.z,
+			ToX:        p.x,
+			ToZ:        p.z,
+			Value:      int32(healAmt),
+			Label:      sk.Label,
+		})
+	}
+	if sk.ID == "celestial-bastion" {
+		if ward, ok := w.bundle.Effects["celestial-bastion-ward"]; ok {
+			for _, ally := range w.players {
+				if ally.sheet.Value("health") > 0 {
+					_, _ = ally.sheet.Apply(p.caster.Source, ward)
+				}
+			}
+		}
+	}
+
+	type hitTarget struct {
+		entityID    uint32
+		x, z        float32
+		sheet       *stats.Sheet
+		elem        *uint8
+		elemTicks   *int
+		hittingBoss bool
+		wildMob     *wildMobState
+	}
+	var targets []hitTarget
+	if w.zone == protocol.ZoneHub {
+		for _, m := range w.wildMobs {
+			if m.respawnTicks > 0 || m.sheet.Value("health") <= 0 {
+				continue
+			}
+			if math.Hypot(float64(m.x-cx), float64(m.z-cz)) <= rad {
+				targets = append(targets, hitTarget{
+					entityID:  m.entityID,
+					x:         m.x,
+					z:         m.z,
+					sheet:     m.sheet,
+					elem:      &m.element,
+					elemTicks: &m.elementTicks,
+					wildMob:   m,
+				})
+			}
+		}
+	} else {
+		if w.boss.sheet.Value("health") > 0 && math.Hypot(float64(w.boss.x-cx), float64(w.boss.z-cz)) <= rad+1.8 {
+			targets = append(targets, hitTarget{
+				entityID:    BossEntityID,
+				x:           w.boss.x,
+				z:           w.boss.z,
+				sheet:       w.boss.sheet,
+				elem:        &w.boss.element,
+				elemTicks:   &w.boss.elementTicks,
+				hittingBoss: true,
+			})
+		}
+		for _, a := range w.adds {
+			if a.sheet.Value("health") <= 0 {
+				continue
+			}
+			if math.Hypot(float64(a.x-cx), float64(a.z-cz)) <= rad+1.0 {
+				targets = append(targets, hitTarget{
+					entityID:  a.entityID,
+					x:         a.x,
+					z:         a.z,
+					sheet:     a.sheet,
+					elem:      &a.element,
+					elemTicks: &a.elementTicks,
+				})
+			}
+		}
+	}
+
+	var totalHit int32
+	for _, tgt := range targets {
+		if baseDmg <= 0 {
+			continue
+		}
+		dmg := math.Round(baseDmg)
+		if tgt.hittingBoss {
+			if w.hasAliveAdds() {
+				dmg = math.Round(dmg * 0.50)
+			}
+			if w.boss.sheet.HasTag("status.debuff.exposed") {
+				dmg = math.Round(dmg * 1.30)
+			}
+		}
+		if guaranteedCrit || w.rollCrit(p.critChance()) {
+			dmg = math.Round(dmg * 1.65)
+		}
+		_ = tgt.sheet.SetBase("health", math.Max(0, tgt.sheet.Value("health")-dmg))
+		if tgt.wildMob != nil {
+			tgt.wildMob.lastAttacker = p.peerID
+		}
+		p.damageDone += int32(dmg)
+		totalHit += int32(dmg)
+
+		if inElem != protocol.ElementNone {
+			newElem, reactDmg, reactLabel, expose := resolveElementalReaction(*tgt.elem, inElem, dmg, p.reactionMultiplier())
+			*tgt.elem = newElem
+			if newElem != protocol.ElementNone {
+				*tgt.elemTicks = w.secToTicks(8.0)
+			} else {
+				*tgt.elemTicks = 0
+			}
+			if reactDmg > 0 {
+				_ = tgt.sheet.SetBase("health", math.Max(0, tgt.sheet.Value("health")-reactDmg))
+				p.damageDone += int32(reactDmg)
+				if expose && tgt.hittingBoss {
+					if eff, ok := w.bundle.Effects["boss-exposed"]; ok {
+						_, _ = w.boss.sheet.Apply(p.caster.Source, eff)
+					}
+				}
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventReaction,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   tgt.entityID,
+					FromX:      p.x,
+					FromZ:      p.z,
+					ToX:        tgt.x,
+					ToZ:        tgt.z,
+					Value:      int32(reactDmg),
+					Label:      reactLabel,
+				})
+			}
+		}
+	}
+
+	w.emitEvent(protocol.CombatEvent{
+		Kind:       protocol.EventSkillBurst,
+		SourcePeer: uint32(p.peerID),
+		FromX:      p.x,
+		FromZ:      p.z,
+		ToX:        cx,
+		ToZ:        cz,
+		Value:      totalHit,
+		Label:      sk.Label,
+	})
 }
 
 func estimateSkillMagnitude(abilityID string) int32 {
@@ -1099,6 +1344,18 @@ func estimateSkillMagnitude(abilityID string) int32 {
 		return 16
 	case "starfall-burst":
 		return 76
+	case "gale-shatter":
+		return 42
+	case "celestial-bastion":
+		return 110
+	case "radiant-bloom":
+		return 38
+	case "astral-benediction":
+		return 48
+	case "storm-nova":
+		return 54
+	case "celestial-cataclysm":
+		return 148
 	default:
 		return 20
 	}
@@ -1454,7 +1711,9 @@ func (w *World) Snapshot() protocol.Snapshot {
 			Mana:         int32(math.Round(p.sheet.Value("mana"))),
 			MaxMana:      int32(math.Round(p.maxMana)),
 			Stamina:      p.stamina,
-			MaxStamina:   maxPlayerStamina,
+			MaxStamina:   p.maxStamina(),
+			Energy:       p.energy,
+			ComboStep:    p.comboStep,
 			TargetID:     p.targetID,
 			AllyTarget:   uint32(p.allyTarget),
 			CastingSlot:  castingSlot,

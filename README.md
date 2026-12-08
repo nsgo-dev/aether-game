@@ -5,11 +5,12 @@ A cel-shaded 3D dungeon MMORPG built in pure Go on [NSGo](https://github.com/nsg
 ## Features in the Current Vertical Slice
 
 - **Authoritative From Day One**: Solo local launches run the exact same `pkg/server` + `pkg/sim` stack in-process over `netplay` loopback; passing `-ws` connects to a standalone dedicated server.
-- **Trinity Roles (12 YAML-Driven Skills)**:
-  - **Vanguard (Tank, `-class 0`)**: `Shield Slam`, `Taunt Roar`, `Aegis Ward`, `Disrupt Bash` (interrupt)
-  - **Cleric (Healer, `-class 1`)**: `Radiant Bolt`, `Holy Mend` (targeted/smart ally heal), `Purify Pulse` (curse dispel), `Sanctuary` (party shield + HoT)
-  - **Arcanist (DPS, `-class 2`)**: `Arcane Bolt`, `Solar Burn` (stacking DoT), `Counterspell` (ranged interrupt), `Starfall` (burst)
-- **160m × 160m Open World (`Windrise Plains`) & Genshin Action Movement**: Shared `world3d.Heightmap` terrain with Mondstadt-inspired Sanctuary Town (half-timbered cottages, fountain, rotating windmill, street lanterns, stepped stone roads), Eastern Ancient Ruins colonnade, Emerald Lake wooden pier, Windcliff gliding ridge, and **3 authoritative Anemo Wind Current updrafts** that launch gliding players skyward; full 3D gravity, **Jump (`Space`)**, **Wind-Gliding (`Space` mid-air with deployed glider wings)**, **Dodge-Dash (`Shift` with i-frames)**, regenerating Stamina bar, **6 Treasure Chests**, **3 Teleport Waypoints**, and **10 roaming wild monsters** (Slimes, Ruin Stalkers, Abyss Mages, World Elites) dropping Gold/XP/Shards.
+- **Genshin × WoW 6-Slot Skill System (18 YAML-Driven Skills, 3-Hit Combos, AoE & Elemental Bursts)**:
+  - **Vanguard (Tank, `-class 0`)**: `Shield Slam` (3-hit combo), `Taunt Roar`, `Aegis Ward`, `Disrupt Bash` (interrupt), `Gale Shatter` (Anemo AoE), `Celestial Bastion` (100-energy Pyro Burst + party ward)
+  - **Cleric (Healer, `-class 1`)**: `Radiant Bolt` (3-hit combo), `Holy Mend`, `Purify Pulse` (dispel), `Sanctuary`, `Radiant Bloom` (Cryo AoE heal + frost pulse), `Astral Benediction` (100-energy Anemo Burst party heal + cleanse)
+  - **Arcanist (DPS, `-class 2`)**: `Arcane Bolt` (3-hit combo), `Solar Burn`, `Counterspell` (interrupt), `Starfall`, `Storm Nova` (Electro AoE), `Celestial Cataclysm` (100-energy Pyro guaranteed-crit meteor Burst)
+  - **Skill Book & Upgrades (`V`)**: Level every active skill from `Lv.1` to `Lv.5` (`+12%` effectiveness per rank) using Gold & Aether Shards, with live Elemental Energy gauge (`0..100`) and 3-hit combo indicator on the 6-slot action bar.
+- **640m × 640m Four-Biome Seamless Open World & Interactive Topographic Big Map (`M`)**: 8×8 chunked heightfield continent with real-time shader multi-biome splatting across **Windrise Plains** (Mondstadt Sanctuary Town), **Dragonfrost Peaks** (alpine snowfield & frozen sanctuary), **Amber Canyon** (terracotta mesas & monoliths), and **Emerald Wetlands** (giant turquoise lake & Sunken Temple); **8 Statues of The Seven / Waypoints**, **16 Treasure Chests**, **12 floating Anemoculi (`+10` permanent Max Stamina each)**, **6 authoritative Anemo Wind Currents**, and **24 wild monsters + 2 World Bosses**. Press `M` for the hillshaded contour **Continent World Map** with pan/zoom (`0.8×..3.0×`), region fog-of-war, click-to-teleport, and custom golden tracking pins shown on the top 3D compass.
 - **Genshin Elemental Reactions, Critical Hits & Floating Combat Numbers**: Skills apply `Pyro`, `Cryo`, `Electro`, and `Anemo` auras that detonate into **Melt**, **Overload**, **Superconduct** (DEF expose), and **Swirl**, paired with critical hits and 3D-projected floating combat popups.
 - **WoW Mythic+ Dungeon Wings (`Normal / Heroic / Mythic`), Talents, Enhancement & Shop**:
   - **Three Dungeon Wings (`data/encounters.yaml`)**: `Aether Spire` (`Aether Sentinel`), `Frostspire Sanctum` (`Glacial Sovereign` + Frost Crystals), and `Astral Citadel` (`Astral Arbiter` + Astral Orbs), all scalable across `Normal` (1.0×), `Heroic` (1.5×), and `Mythic` (2.2×) difficulty.
@@ -32,7 +33,7 @@ Controls:
 - `WASD` / Arrow keys: Move (moving interrupts active spell casts)
 - Left mouse click: Basic attack · Left mouse drag: Orbit & pitch camera · Mouse wheel: Zoom camera
 - `Space`: Jump / deploy Wind Glider mid-air (soar higher inside emerald Anemo Wind Currents) · `Shift`: Dodge-Dash with i-frames
-- `1`–`4` (or click skill bar): Cast class abilities · `Q`/`6`: Health/Mana Potions · `Tab`: Cycle Boss / Adds · `F1`–`F3` (or click party frame): Select ally
+- `1`–`6` / `T` (or click 6-slot action bar): `1`/LMB 3-hit combo, `2`–`4` core skills, `5` Elemental AoE, `6`/`T` 100-energy Elemental Burst · `V`: Skill Book & Upgrades · `Q`/`7`: Health/Mana Potions · `Tab`: Cycle Boss / Adds · `F1`–`F3`: Select ally
 - Optional custom hero model: `cd apps/client && go tool nsgo dev -- -avatar /path/to/hero.glb`
 - `B`: Graphical Character / Equipment / 16-Slot Bag & Forge · `L`: Quest Log · `M`: Expand Radar Minimap
 - `E`: Interact with Hub NPCs (Forgemaster / Quest Keeper) · `G`: Auto-equip · `K`: Quick forge

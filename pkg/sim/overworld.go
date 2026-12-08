@@ -109,10 +109,10 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 			}
 		}
 
-		// Auto-unlock overworld Teleport Waypoints on approach.
+		// Auto-unlock overworld Teleport Waypoints & Statues of The Seven on approach.
 		if p.profile != nil {
 			for wpIdx, wp := range world.Waypoints {
-				if math.Hypot(float64(p.x-wp.X), float64(p.z-wp.Z)) <= 4.0 {
+				if math.Hypot(float64(p.x-wp.X), float64(p.z-wp.Z)) <= 5.0 {
 					if p.profile.UnlockWaypoint(wpIdx) {
 						w.applyProfileStats(p, false)
 						w.persistProfile(p)
@@ -123,6 +123,26 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 							SourcePeer: uint32(p.peerID),
 							ToX:        wp.X,
 							ToZ:        wp.Z,
+							Label:      notice,
+						})
+					}
+				}
+			}
+			// Auto-collect floating Anemoculi (+10 permanent Max Stamina each).
+			for ocIdx, oc := range world.Oculi {
+				ocY := world.GroundHeight(w.terrain, oc.X, oc.Z) + oc.Y
+				if math.Hypot(float64(p.x-oc.X), float64(p.z-oc.Z)) <= 3.6 && math.Abs(float64(p.y+1.0-ocY)) <= 4.2 {
+					if collected, ok := p.profile.CollectOculus(ocIdx); ok {
+						p.stamina = p.maxStamina()
+						w.applyProfileStats(p, false)
+						w.persistProfile(p)
+						notice := fmt.Sprintf("Collected %s (+10 Max Stamina)", collected.Name)
+						w.markProfileDirty(p.peerID, notice)
+						w.emitEvent(protocol.CombatEvent{
+							Kind:       protocol.EventLootDrop,
+							SourcePeer: uint32(p.peerID),
+							ToX:        oc.X,
+							ToZ:        oc.Z,
 							Label:      notice,
 						})
 					}

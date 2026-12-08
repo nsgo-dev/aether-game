@@ -36,10 +36,10 @@ const (
 	MaxBagItems      = 24
 	MaxQuests        = 8
 	MaxPlayers       = 32
-	MaxAdds          = 16
+	MaxAdds          = 32
 	MaxEvents        = 16
 	MaxRoomsList     = 32
-	AbilitySlots     = 4
+	AbilitySlots     = 6
 )
 
 // Zone identifiers shared between server simulation and client renderer.
@@ -61,6 +61,7 @@ const (
 	CmdOpenChest        uint8 = 9  // Arg = overworld chest index
 	CmdTeleportWaypoint uint8 = 10 // Arg = overworld waypoint index
 	CmdSetDifficulty    uint8 = 11 // Arg = 0 Normal, 1 Heroic, 2 Mythic
+	CmdUpgradeSkill     uint8 = 12 // Arg = class skill slot index 0..5
 )
 
 // Elemental aura identifiers shared by abilities, bosses, monsters, and reactions.
@@ -117,6 +118,7 @@ const (
 	EventLootDrop     uint8 = 8
 	EventReaction     uint8 = 9
 	EventCritHit      uint8 = 10
+	EventSkillBurst   uint8 = 11
 )
 
 // Input command bit flags packed into Input.Flags.
@@ -194,6 +196,8 @@ type PlayerSnapshot struct {
 	Mana, MaxMana int32
 	Stamina       float32
 	MaxStamina    float32
+	Energy        float32 // 0..100 Elemental Burst energy gauge
+	ComboStep     uint8   // 0..3 normal attack combo chain counter
 	TargetID      uint32
 	AllyTarget    uint32
 	CastingSlot   uint8
@@ -281,6 +285,8 @@ type ProfileUpdate struct {
 	TalentRanks     [6]uint8
 	OpenedChestMask uint16
 	WaypointMask    uint16
+	OculiMask       uint16
+	SkillRanks      [AbilitySlots]uint8
 	Bag             []BagItemView
 	Quests          []QuestView
 	LastNotice      string
@@ -466,6 +472,8 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.MaxMana))
 		buf = appendF32(buf, p.Stamina)
 		buf = appendF32(buf, p.MaxStamina)
+		buf = appendF32(buf, p.Energy)
+		buf = append(buf, p.ComboStep)
 		buf = binary.LittleEndian.AppendUint32(buf, p.TargetID)
 		buf = binary.LittleEndian.AppendUint32(buf, p.AllyTarget)
 		buf = append(buf, p.CastingSlot)
@@ -692,6 +700,12 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		if p.MaxStamina, err = r.readF32(); err != nil {
 			return Snapshot{}, err
 		}
+		if p.Energy, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.ComboStep, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
 		if p.TargetID, err = r.readU32(); err != nil {
 			return Snapshot{}, err
 		}
@@ -824,6 +838,10 @@ func EncodeProfile(p ProfileUpdate) []byte {
 	}
 	buf = binary.LittleEndian.AppendUint16(buf, p.OpenedChestMask)
 	buf = binary.LittleEndian.AppendUint16(buf, p.WaypointMask)
+	buf = binary.LittleEndian.AppendUint16(buf, p.OculiMask)
+	for i := range AbilitySlots {
+		buf = append(buf, p.SkillRanks[i])
+	}
 	buf = append(buf, uint8(len(bag)))
 	for _, item := range bag {
 		buf = append(buf, item.Slot)
@@ -906,6 +924,14 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	}
 	if out.WaypointMask, err = r.readU16(); err != nil {
 		return ProfileUpdate{}, err
+	}
+	if out.OculiMask, err = r.readU16(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	for i := range AbilitySlots {
+		if out.SkillRanks[i], err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
 	}
 	bagCount, err := r.readU8()
 	if err != nil {

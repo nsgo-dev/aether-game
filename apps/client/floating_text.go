@@ -213,6 +213,19 @@ func (a *clientApp) spawnFloatingText(ev protocol.CombatEvent, now time.Time) {
 			startedAt: now,
 			duration:  1100 * time.Millisecond,
 		})
+	case protocol.EventSkillBurst:
+		txt := zhName(ev.Label)
+		if ev.Value > 0 {
+			txt = fmt.Sprintf("%s %d!", txt, ev.Value)
+		}
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX, y: y + 1.05, z: ev.ToZ,
+			text:      txt,
+			color:     core.RGB(0xfef08a),
+			size:      20,
+			startedAt: now,
+			duration:  1250 * time.Millisecond,
+		})
 	}
 	if len(a.floats) > 24 {
 		a.floats = a.floats[len(a.floats)-24:]

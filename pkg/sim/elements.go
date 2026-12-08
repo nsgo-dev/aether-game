@@ -9,13 +9,13 @@ import (
 // skillElement returns the Genshin-style elemental affinity of one ability ID.
 func skillElement(abilityID string) uint8 {
 	switch abilityID {
-	case "solar-burn", "starfall-burst":
+	case "solar-burn", "celestial-bastion", "celestial-cataclysm":
 		return protocol.ElementPyro
-	case "frost-interrupt":
+	case "frost-interrupt", "shield-slam", "radiant-bloom":
 		return protocol.ElementCryo
-	case "arcane-bolt", "radiant-bolt":
+	case "arcane-bolt", "starfall-burst", "storm-nova", "disrupt-bash":
 		return protocol.ElementElectro
-	case "shield-slam", "disrupt-bash":
+	case "radiant-bolt", "gale-shatter", "astral-benediction":
 		return protocol.ElementAnemo
 	default:
 		return protocol.ElementNone
@@ -78,4 +78,19 @@ func (p *playerState) healMultiplier() float64 {
 		return 1.0
 	}
 	return p.profile.StatBonuses().HealMultiplier()
+}
+
+func (p *playerState) skillRankMultiplier(skillID string) float64 {
+	if p.profile == nil {
+		return 1.0
+	}
+	r := p.profile.SkillRank(skillID)
+	return 1.0 + float64(r-1)*0.12
+}
+
+func (p *playerState) maxStamina() float32 {
+	if p.profile == nil {
+		return maxPlayerStamina
+	}
+	return maxPlayerStamina + p.profile.MaxStaminaBonus()
 }

@@ -173,6 +173,18 @@ func (a *clientApp) hudOverlay() core.Node {
 				vm := a.hud.Get()
 				bg := core.RGBA(0x1e293b, 0.90)
 				border := core.RGBA(0x64748b, 0.65)
+				if idx == 4 {
+					border = core.RGBA(0x34d399, 0.72)
+				}
+				if idx == 5 {
+					if vm.selfEnergy >= 99.5 {
+						bg = core.RGBA(0x92400e, 0.94)
+						border = core.RGB(0xfde047)
+					} else {
+						bg = core.RGBA(0x0f172a, 0.84)
+						border = core.RGBA(0xf59e0b, 0.45)
+					}
+				}
 				if vm.cooldowns[idx] > 0.05 {
 					bg = core.RGBA(0x0f172a, 0.84)
 					border = core.RGBA(0x475569, 0.45)
@@ -184,9 +196,9 @@ func (a *clientApp) hudOverlay() core.Node {
 					Background:   bg,
 					BorderWidth:  1.2,
 					BorderColor:  border,
-					CornerRadius: 9,
-					Padding:      core.Symmetric(7, 8),
-					MinWidth:     core.Pt(86),
+					CornerRadius: 8,
+					Padding:      core.Symmetric(5, 5),
+					MinWidth:     core.Pt(62),
 					AlignItems:   core.AlignCenter,
 				}
 			},
@@ -199,9 +211,18 @@ func (a *clientApp) hudOverlay() core.Node {
 						if cd := vm.cooldowns[idx]; cd > 0.05 {
 							return fmt.Sprintf("%s (%.1fs)", label, cd)
 						}
+						if idx == 0 && vm.comboStep > 0 {
+							return fmt.Sprintf("%s [%d/3]", label, vm.comboStep)
+						}
+						if idx == 5 {
+							if vm.selfEnergy >= 99.5 {
+								return label + " [满]"
+							}
+							return fmt.Sprintf("%s %.0f%%", label, vm.selfEnergy)
+						}
 						return label
 					},
-					Style: textStyle(12, core.RGB(0xf8fafc)),
+					Style: textStyle(11, core.RGB(0xf8fafc)),
 				},
 			},
 		}
@@ -224,8 +245,8 @@ func (a *clientApp) hudOverlay() core.Node {
 					Background:   bg,
 					BorderWidth:  1.1,
 					BorderColor:  border,
-					CornerRadius: 8,
-					Padding:      core.Symmetric(6, 9),
+					CornerRadius: 7,
+					Padding:      core.Symmetric(5, 6),
 				}
 			},
 			Children: []core.Node{
@@ -313,12 +334,16 @@ func (a *clientApp) hudOverlay() core.Node {
 											core.Text{
 												TestID: "boss-frame",
 												ContentFunc: func() string {
-													if !a.hud.Get().connected {
+													vm := a.hud.Get()
+													if !vm.connected {
 														return "正在连接圣殿主城..."
 													}
-													return "风起原野 · 圣殿主城  ·  Space 跳跃/滑翔  ·  Shift 闪避  ·  M 世界地图"
+													if vm.compassLine != "" {
+														return vm.compassLine
+													}
+													return "风起大陆 · 圣殿主城  ·  Space 跳跃/滑翔  ·  M 大地图  ·  V 技能书"
 												},
-												Style: textStyle(13, core.RGB(0xfde68a)),
+												Style: textStyle(12, core.RGB(0xfde68a)),
 											},
 										},
 									}
@@ -582,14 +607,14 @@ func (a *clientApp) hudOverlay() core.Node {
 					},
 				},
 			},
-			// Bottom row: Party Chat (left) | Player Vitals & 1-4 Skills (center) | Clickable MMO Dock (right)
+			// Bottom row: Party Chat (left) | Player Vitals & 1-6 Skills (center) | Clickable MMO Dock (right)
 			core.View{
 				PointerEvents: core.PointerEventsBoxNone,
-				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignEnd, Gap: 12},
+				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignEnd, Gap: 8},
 				Children: []core.Node{
 					// Bottom-Left: Party Chat Feed + Input
 					core.View{
-						Style: core.Style{Width: core.Pt(205), AlignItems: core.AlignStart, Gap: 6},
+						Style: core.Style{Width: core.Pt(168), AlignItems: core.AlignStart, Gap: 6},
 						Children: []core.Node{
 							core.View{
 								PointerEvents: core.PointerEventsNone,
@@ -667,7 +692,7 @@ func (a *clientApp) hudOverlay() core.Node {
 							core.View{
 								PointerEvents: core.PointerEventsNone,
 								Style: core.Style{
-									Width:        core.Pt(440),
+									Width:        core.Pt(450),
 									Direction:    core.Row,
 									AlignItems:   core.AlignCenter,
 									Background:   core.RGBA(0x0f172a, 0.84),
@@ -791,12 +816,14 @@ func (a *clientApp) hudOverlay() core.Node {
 								},
 							},
 							core.View{
-								Style: core.Style{Direction: core.Row, Gap: 6},
+								Style: core.Style{Direction: core.Row, Gap: 4},
 								Children: []core.Node{
 									skillSlot(0),
 									skillSlot(1),
 									skillSlot(2),
 									skillSlot(3),
+									skillSlot(4),
+									skillSlot(5),
 									base.Button{
 										TestID: "potion-hp-btn",
 										OnPress: func(core.PressEvent) {
@@ -805,23 +832,23 @@ func (a *clientApp) hudOverlay() core.Node {
 										Style: core.Style{
 											Direction:    core.Row,
 											AlignItems:   core.AlignCenter,
-											Gap:          4,
+											Gap:          3,
 											Background:   core.RGBA(0x7f1d1d, 0.88),
 											BorderWidth:  1,
 											BorderColor:  core.RGB(0xf87171),
-											CornerRadius: 9,
-											Padding:      core.Symmetric(5, 6),
+											CornerRadius: 8,
+											Padding:      core.Symmetric(5, 5),
 										},
 										Children: []core.Node{
 											core.Image{
 												Source: artImageSource("icon_potion_hp.jpg"),
-												Style:  core.Style{Width: core.Pt(16), Height: core.Pt(16), CornerRadius: 4, Overflow: core.Hidden},
+												Style:  core.Style{Width: core.Pt(15), Height: core.Pt(15), CornerRadius: 4, Overflow: core.Hidden},
 											},
 											core.Text{
 												ContentFunc: func() string {
 													return fmt.Sprintf("Q %d", bagItemCount(a.profileSig.Get(), "health-potion"))
 												},
-												Style: textStyle(11, core.RGB(0xfecaca)),
+												Style: textStyle(10, core.RGB(0xfecaca)),
 											},
 										},
 									},
@@ -833,23 +860,23 @@ func (a *clientApp) hudOverlay() core.Node {
 										Style: core.Style{
 											Direction:    core.Row,
 											AlignItems:   core.AlignCenter,
-											Gap:          4,
+											Gap:          3,
 											Background:   core.RGBA(0x1e3a8a, 0.88),
 											BorderWidth:  1,
 											BorderColor:  core.RGB(0x60a5fa),
-											CornerRadius: 9,
-											Padding:      core.Symmetric(5, 6),
+											CornerRadius: 8,
+											Padding:      core.Symmetric(5, 5),
 										},
 										Children: []core.Node{
 											core.Image{
 												Source: artImageSource("icon_potion_mp.jpg"),
-												Style:  core.Style{Width: core.Pt(16), Height: core.Pt(16), CornerRadius: 4, Overflow: core.Hidden},
+												Style:  core.Style{Width: core.Pt(15), Height: core.Pt(15), CornerRadius: 4, Overflow: core.Hidden},
 											},
 											core.Text{
 												ContentFunc: func() string {
-													return fmt.Sprintf("6 %d", bagItemCount(a.profileSig.Get(), "mana-potion"))
+													return fmt.Sprintf("7 %d", bagItemCount(a.profileSig.Get(), "mana-potion"))
 												},
-												Style: textStyle(11, core.RGB(0xbfdbfe)),
+												Style: textStyle(10, core.RGB(0xbfdbfe)),
 											},
 										},
 									},
@@ -859,16 +886,21 @@ func (a *clientApp) hudOverlay() core.Node {
 					},
 					// Bottom-Right: Clickable MMO System Dock
 					core.View{
-						Style: core.Style{AlignItems: core.AlignEnd, Gap: 6},
+						Style: core.Style{AlignItems: core.AlignEnd, Gap: 5},
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{Direction: core.Row, Gap: 5},
+								Style: core.Style{Direction: core.Row, Gap: 4},
 								Children: []core.Node{
 									dockBtn("dock-bag", "背包 B", func() bool { return a.bagOpen.Get() && a.bagTab.Get() == 0 }, func() {
 										open := !(a.bagOpen.Get() && a.bagTab.Get() == 0)
 										a.closeAllModals()
 										a.bagTab.Set(0)
 										a.bagOpen.Set(open)
+									}),
+									dockBtn("dock-skills", "技能 V", func() bool { return a.skillOpen.Get() }, func() {
+										open := !a.skillOpen.Get()
+										a.closeAllModals()
+										a.skillOpen.Set(open)
 									}),
 									dockBtn("dock-talent", "天赋 N", func() bool { return a.talentOpen.Get() }, func() {
 										open := !a.talentOpen.Get()
@@ -885,22 +917,22 @@ func (a *clientApp) hudOverlay() core.Node {
 										a.closeAllModals()
 										a.worldMapOpen.Set(open)
 									}),
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, Gap: 4},
+								Children: []core.Node{
 									dockBtn("dock-shop", "商店", func() bool { return a.shopOpen.Get() }, func() {
 										open := !a.shopOpen.Get()
 										a.closeAllModals()
 										a.shopOpen.Set(open)
 									}),
-								},
-							},
-							core.View{
-								Style: core.Style{Direction: core.Row, Gap: 5},
-								Children: []core.Node{
 									dockBtn("dock-meter", "统计 P", func() bool { return a.meterOpen.Get() }, func() {
 										open := !a.meterOpen.Get()
 										a.closeAllModals()
 										a.meterOpen.Set(open)
 									}),
-									dockBtn("dock-zone", "主城/本 H", nil, func() {
+									dockBtn("dock-zone", "主城 H", nil, func() {
 										a.toggleHubDungeon()
 									}),
 									dockBtn("dock-wing", "切翼 J", nil, func() {
