@@ -1,0 +1,31 @@
+version: 1
+name: tree_canopy
+resolution: 44
+smoothness: 0.42
+mirror: x
+color: '#469e4a'
+roughness: 0.72
+primitives:
+  # Lush smooth-blended Genshin painterly anime foliage crown (zero sphere seams)
+  - shape: ellipsoid
+    pos: [0, 4.35, 0]
+    radii: [1.85, 1.42, 1.85]
+    mirror: false
+  - shape: ellipsoid
+    pos: [1.22, 3.72, 0.45]
+    radii: [1.32, 1.05, 1.28]
+    k: 0.48
+  - shape: ellipsoid
+    pos: [0.95, 3.85, -0.95]
+    radii: [1.25, 1.02, 1.25]
+    k: 0.48
+  - shape: ellipsoid
+    pos: [0, 3.75, 1.25]
+    radii: [1.28, 1.04, 1.22]
+    mirror: false
+    k: 0.48
+  - shape: ellipsoid
+    pos: [0, 5.25, -0.08]
+    radii: [1.18, 0.92, 1.15]
+    mirror: false
+    k: 0.45

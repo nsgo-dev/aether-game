@@ -1,0 +1,83 @@
+package main
+
+import (
+	"image/png"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func TestCaptureVisualAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_CAPTURE_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_CAPTURE_DIR to capture 3D visual audit PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	capture := func(name string, opts appOptions, waitZone uint8) {
+		t.Helper()
+		var state *clientApp
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			var node core.Node
+			state, node = newApp(cx, opts)
+			return node
+		}, nsgotest.Size(480, 270), nsgotest.ManualFrames())
+
+		deadline := time.Now().Add(45 * time.Second)
+		ready := false
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if state.session != nil {
+				if snap, ok := state.session.Snapshot(); ok && snap.Zone == waitZone && state.renderer.frames >= 1 {
+					ready = true
+					break
+				}
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if !ready {
+			t.Fatalf("%s did not reach target zone %d before deadline", name, waitZone)
+		}
+		if st := state.gpuStatus.Get(); st != "" {
+			t.Fatalf("%s GPU error: %s", name, st)
+		}
+		img, err := app.GPUReadPixels("id:aether-gpu")
+		if err != nil {
+			t.Fatalf("GPUReadPixels %s: %v", name, err)
+		}
+		p := filepath.Join(outDir, name+".png")
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatalf("create %s: %v", p, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatalf("encode %s: %v", p, err)
+		}
+	}
+
+	capture("01_overworld_windrise_kiln", appOptions{
+		room:          "audit-hub",
+		name:          "旅行者",
+		classIdx:      2,
+		fillBots:      true,
+		startInHub:    true,
+		ephemeralSave: true,
+	}, protocol.ZoneHub)
+
+	capture("02_dungeon_boss_kiln", appOptions{
+		room:          "audit-spire",
+		name:          "先锋",
+		classIdx:      0,
+		fillBots:      true,
+		startInHub:    false,
+		ephemeralSave: true,
+	}, protocol.ZoneDungeon)
+}

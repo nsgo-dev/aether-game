@@ -1,0 +1,31 @@
+version: 1
+name: slime
+resolution: 44
+smoothness: 0.12
+mirror: x
+color: '#f58442'
+roughness: 0.25
+primitives:
+  # Plump bouncy Genshin-style elemental slime droplet body
+  - shape: ellipsoid
+    pos: [0, 0.48, 0]
+    radii: [0.78, 0.56, 0.76]
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 0.72, 0]
+    radii: [0.54, 0.42, 0.52]
+    mirror: false
+    k: 0.18
+  # Cute twin elemental horn/antenna buds on crown
+  - shape: capsule
+    a: [0.22, 0.96, 0.05]
+    b: [0.42, 1.30, -0.06]
+    radius: 0.12
+    radiusB: 0.04
+    k: 0.09
+  # Subtle cute anime eye indentations facing +Z
+  - shape: sphere
+    pos: [0.24, 0.56, 0.72]
+    radius: 0.10
+    op: subtract
+    k: 0.03

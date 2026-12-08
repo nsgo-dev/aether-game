@@ -356,6 +356,9 @@ func (a *clientApp) hudOverlay() core.Node {
 													core.Text{
 														ContentFunc: func() string {
 															vm := a.hud.Get()
+															if vm.bossTargetName != "" {
+																return fmt.Sprintf("仇恨:%s · %d/%d", vm.bossTargetName, vm.bossHP, vm.bossMaxHP)
+															}
 															return fmt.Sprintf("%d / %d", vm.bossHP, vm.bossMaxHP)
 														},
 														Style: textStyle(11, core.RGB(0xfecaca)),
@@ -440,6 +443,64 @@ func (a *clientApp) hudOverlay() core.Node {
 														ContentFunc: func() string { return a.hud.Get().addsLine },
 														Style:       textStyle(11, core.RGB(0xd8b4fe)),
 													}
+												},
+											},
+										},
+									}
+								},
+							},
+							core.Show{
+								When: func() bool { return a.hud.Get().targetName != "" },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID: "target-unit-frame",
+										Style: core.Style{
+											Width:        core.Pt(250),
+											Background:   core.RGBA(0x0f172a, 0.86),
+											BorderWidth:  1.1,
+											BorderColor:  core.RGBA(0xf59e0b, 0.65),
+											CornerRadius: 9,
+											Padding:      core.Symmetric(6, 10),
+											Gap:          4,
+										},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+												Children: []core.Node{
+													core.Text{
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															return fmt.Sprintf("目标：%s%s", vm.targetName, zhElementBadge(vm.targetElement))
+														},
+														Style: textStyle(11, core.RGB(0xfde68a)),
+													},
+													core.Text{
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															return fmt.Sprintf("%d/%d", vm.targetHP, vm.targetMaxHP)
+														},
+														Style: textStyle(10, core.RGB(0xfecaca)),
+													},
+												},
+											},
+											core.View{
+												Style: core.Style{
+													Height:       core.Pt(6),
+													Background:   core.RGBA(0x1e293b, 0.95),
+													CornerRadius: 3,
+													Overflow:     core.Hidden,
+												},
+												Children: []core.Node{
+													core.View{
+														StyleFunc: func() core.Style {
+															vm := a.hud.Get()
+															return core.Style{
+																Width:      core.Pct(fillPercent(vm.targetHP, vm.targetMaxHP)),
+																Height:     core.Pt(6),
+																Background: core.RGB(0xf97316),
+															}
+														},
+													},
 												},
 											},
 										},

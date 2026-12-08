@@ -187,10 +187,12 @@ func (a *clientApp) lobbyOverlay() core.Node {
 			core.View{
 				Style: core.Style{
 					Width:        core.Pt(380),
-					Background:   core.RGBA(0x0f172a, 0.88),
+					Background:   core.RGBA(0x0f172a, 0.86),
+					BorderWidth:  1.2,
+					BorderColor:  core.RGBA(0xfcd34d, 0.35),
 					CornerRadius: 16,
 					Padding:      core.All(22),
-					Gap:          14,
+					Gap:          12,
 				},
 				Children: []core.Node{
 					// Brand header with custom Aether star-crest vector logo.
@@ -258,6 +260,32 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						MaxLength:   protocol.MaxRoomLen,
 						Style:       inputStyle,
 						OnChange:    func(v string) { a.lobbyRoom.Set(v) },
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 6},
+						Children: []core.Node{
+							base.Button{
+								OnPress: func(core.PressEvent) { a.lobbyRoom.Set("windrise-01") },
+								Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x1e293b, 0.8), CornerRadius: 6, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.Text{Content: "风起主城-01", Style: core.Style{Color: core.RGB(0xbae6fd), FontSize: 10, FontWeight: core.FontWeightSemibold}},
+								},
+							},
+							base.Button{
+								OnPress: func(core.PressEvent) { a.lobbyRoom.Set("spire-01") },
+								Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x1e293b, 0.8), CornerRadius: 6, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.Text{Content: "尖塔开荒-01", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 10, FontWeight: core.FontWeightSemibold}},
+								},
+							},
+							base.Button{
+								OnPress: func(core.PressEvent) { a.lobbyRoom.Set("mythic-01") },
+								Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x1e293b, 0.8), CornerRadius: 6, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.Text{Content: "史诗大秘境", Style: core.Style{Color: core.RGB(0xfca5a5), FontSize: 10, FontWeight: core.FontWeightSemibold}},
+								},
+							},
+						},
 					},
 					base.Input{
 						TestID:      "lobby-ws",

@@ -93,7 +93,7 @@ func NewAnimeRig() (*RigBundle, error) {
 		// Limbs and right-hand weapon mount.
 		{Name: "arm_l", Parent: JointChest, Rest: t(-0.26, 0.08, 0)},
 		{Name: "arm_r", Parent: JointChest, Rest: t(0.26, 0.08, 0)},
-		{Name: "weapon", Parent: JointArmR, Rest: t(0.04, -0.44, 0.16)},
+		{Name: "weapon", Parent: JointArmR, Rest: t(0.11, -0.42, 0.14)},
 		{Name: "leg_l", Parent: JointHips, Rest: t(-0.12, -0.06, 0)},
 		{Name: "leg_r", Parent: JointHips, Rest: t(0.12, -0.06, 0)},
 	}
@@ -287,48 +287,69 @@ func BuildCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
 	hairR2 := jpos(JointHairR2)
 	weap := jpos(JointWeapon)
 
-	// --- Body: stylized anime tunic, flared skirt/coat, limbs, and multi-joint cape ---
-	body.addBox(hips.Add(math3d.Vec3{Y: 0.14}), math3d.Vec3{X: 0.21, Y: 0.18, Z: 0.15}, JointSpine)
-	body.addBox(chest.Add(math3d.Vec3{Y: -0.02}), math3d.Vec3{X: 0.24, Y: 0.19, Z: 0.16}, JointChest)
-	// Flared coat / pleated skirt around hips.
-	body.addBox(hips.Add(math3d.Vec3{Y: -0.10}), math3d.Vec3{X: 0.29, Y: 0.15, Z: 0.22}, JointHips)
-	// Sleeves / arms.
-	body.addBox(armL.Add(math3d.Vec3{X: -0.03, Y: -0.22}), math3d.Vec3{X: 0.085, Y: 0.25, Z: 0.085}, JointArmL)
-	body.addBox(armR.Add(math3d.Vec3{X: 0.03, Y: -0.22}), math3d.Vec3{X: 0.085, Y: 0.25, Z: 0.085}, JointArmR)
-	// Boots / legs.
-	body.addBox(legL.Add(math3d.Vec3{Y: -0.36}), math3d.Vec3{X: 0.09, Y: 0.40, Z: 0.10}, JointLegL)
-	body.addBox(legR.Add(math3d.Vec3{Y: -0.36}), math3d.Vec3{X: 0.09, Y: 0.40, Z: 0.10}, JointLegR)
-	// Flowing two-segment cape driven by SpringBones (cape_1 -> cape_2).
-	body.addBox(cape1.Add(math3d.Vec3{Y: -0.16, Z: -0.03}), math3d.Vec3{X: 0.24, Y: 0.20, Z: 0.04}, JointCape1)
-	body.addBox(cape2.Add(math3d.Vec3{Y: -0.18, Z: -0.02}), math3d.Vec3{X: 0.28, Y: 0.22, Z: 0.035}, JointCape2)
+	// --- Body: sculpted anime proportions (tapered torso, flared pleated skirt, rounded limbs, flowing cape) ---
+	// Slender neck & upper torso.
+	body.addTaperedCylinder(hips.Add(math3d.Vec3{Y: -0.02}), hips.Add(math3d.Vec3{Y: 0.24}), 0.16, 0.135, 1.0, 0.76, 12, JointSpine)
+	body.addTaperedCylinder(chest.Add(math3d.Vec3{Y: -0.14}), chest.Add(math3d.Vec3{Y: 0.13}), 0.145, 0.195, 1.0, 0.74, 12, JointChest)
+	body.addTaperedCylinder(chest.Add(math3d.Vec3{Y: 0.11}), chest.Add(math3d.Vec3{Y: 0.24}), 0.085, 0.068, 1.0, 1.0, 10, JointNeck)
+	// Rounded shoulder pauldrons / puffed sleeves.
+	body.addSphere(armL.Add(math3d.Vec3{X: 0.01, Y: -0.01}), math3d.Vec3{X: 0.095, Y: 0.09, Z: 0.095}, 8, 10, JointArmL)
+	body.addSphere(armR.Add(math3d.Vec3{X: -0.01, Y: -0.01}), math3d.Vec3{X: 0.095, Y: 0.09, Z: 0.095}, 8, 10, JointArmR)
+	// Flared anime coat / pleated skirt around hips.
+	body.addTaperedCylinder(hips.Add(math3d.Vec3{Y: -0.26}), hips.Add(math3d.Vec3{Y: 0.02}), 0.30, 0.165, 1.0, 0.84, 14, JointHips)
+	// Tapered sleeves / arms with subtle cuff flare.
+	body.addTaperedCylinder(armL.Add(math3d.Vec3{X: -0.04, Y: -0.44}), armL.Add(math3d.Vec3{X: -0.01, Y: -0.02}), 0.056, 0.072, 1.0, 1.0, 10, JointArmL)
+	body.addTaperedCylinder(armR.Add(math3d.Vec3{X: 0.04, Y: -0.44}), armR.Add(math3d.Vec3{X: 0.01, Y: -0.02}), 0.056, 0.072, 1.0, 1.0, 10, JointArmR)
+	// Slender anime legs & cuffed riding boots.
+	body.addTaperedCylinder(legL.Add(math3d.Vec3{Y: -0.76}), legL.Add(math3d.Vec3{Y: -0.02}), 0.064, 0.086, 1.0, 1.05, 10, JointLegL)
+	body.addTaperedCylinder(legR.Add(math3d.Vec3{Y: -0.76}), legR.Add(math3d.Vec3{Y: -0.02}), 0.064, 0.086, 1.0, 1.05, 10, JointLegR)
+	body.addSphere(legL.Add(math3d.Vec3{Y: -0.75, Z: 0.04}), math3d.Vec3{X: 0.072, Y: 0.055, Z: 0.11}, 6, 8, JointLegL)
+	body.addSphere(legR.Add(math3d.Vec3{Y: -0.75, Z: 0.04}), math3d.Vec3{X: 0.072, Y: 0.055, Z: 0.11}, 6, 8, JointLegR)
+	// Flowing tapered two-segment cape driven by SpringBones (cape_1 -> cape_2).
+	body.addTaperedCylinder(cape1.Add(math3d.Vec3{Y: -0.34, Z: -0.05}), cape1.Add(math3d.Vec3{Y: 0.02, Z: 0.0}), 0.25, 0.18, 1.0, 0.22, 10, JointCape1)
+	body.addTaperedCylinder(cape2.Add(math3d.Vec3{Y: -0.36, Z: -0.05}), cape2.Add(math3d.Vec3{Y: 0.02, Z: 0.0}), 0.30, 0.24, 1.0, 0.18, 10, JointCape2)
 
-	// --- Hair: stylized anime hair crown, bangs, and twin-tail spring-bone locks ---
-	hair.addSphere(head.Add(math3d.Vec3{Y: 0.06, Z: -0.03}), math3d.Vec3{X: 0.25, Y: 0.22, Z: 0.25}, 10, 14, JointHead)
-	// Front side bangs framing the anime face.
-	hair.addBox(head.Add(math3d.Vec3{X: -0.17, Y: 0.02, Z: 0.14}), math3d.Vec3{X: 0.06, Y: 0.16, Z: 0.06}, JointHead)
-	hair.addBox(head.Add(math3d.Vec3{X: 0.17, Y: 0.02, Z: 0.14}), math3d.Vec3{X: 0.06, Y: 0.16, Z: 0.06}, JointHead)
-	hair.addBox(head.Add(math3d.Vec3{Y: 0.16, Z: 0.16}), math3d.Vec3{X: 0.16, Y: 0.07, Z: 0.06}, JointHead)
-	// Twin-tail / long back locks bound to hair_l1..2 and hair_r1..2 spring bones.
-	hair.addBox(hairL1.Add(math3d.Vec3{X: -0.03, Y: -0.12, Z: -0.02}), math3d.Vec3{X: 0.07, Y: 0.17, Z: 0.07}, JointHairL1)
-	hair.addBox(hairL2.Add(math3d.Vec3{X: -0.03, Y: -0.16, Z: -0.02}), math3d.Vec3{X: 0.06, Y: 0.20, Z: 0.06}, JointHairL2)
-	hair.addBox(hairR1.Add(math3d.Vec3{X: 0.03, Y: -0.12, Z: -0.02}), math3d.Vec3{X: 0.07, Y: 0.17, Z: 0.07}, JointHairR1)
-	hair.addBox(hairR2.Add(math3d.Vec3{X: 0.03, Y: -0.16, Z: -0.02}), math3d.Vec3{X: 0.06, Y: 0.20, Z: 0.06}, JointHairR2)
+	// --- Hair: sculpted anime hair dome, tapering layered bangs, and flowing twin-tails ---
+	hair.addSphere(head.Add(math3d.Vec3{Y: 0.06, Z: -0.03}), math3d.Vec3{X: 0.245, Y: 0.23, Z: 0.245}, 12, 16, JointHead)
+	// Back hair bob skirt framing the neck.
+	hair.addTaperedCylinder(head.Add(math3d.Vec3{Y: -0.18, Z: -0.10}), head.Add(math3d.Vec3{Y: 0.08, Z: -0.06}), 0.22, 0.23, 1.0, 0.68, 12, JointHead)
+	// Sculpted tapered side bangs framing the anime face.
+	hair.addTaperedCylinder(head.Add(math3d.Vec3{X: -0.18, Y: -0.16, Z: 0.11}), head.Add(math3d.Vec3{X: -0.15, Y: 0.14, Z: 0.13}), 0.028, 0.068, 1.0, 0.8, 8, JointHead)
+	hair.addTaperedCylinder(head.Add(math3d.Vec3{X: 0.18, Y: -0.16, Z: 0.11}), head.Add(math3d.Vec3{X: 0.15, Y: 0.14, Z: 0.13}), 0.028, 0.068, 1.0, 0.8, 8, JointHead)
+	// Crown fringe locks.
+	hair.addTaperedCylinder(head.Add(math3d.Vec3{X: -0.06, Y: 0.04, Z: 0.21}), head.Add(math3d.Vec3{X: -0.03, Y: 0.22, Z: 0.13}), 0.024, 0.065, 1.2, 0.7, 8, JointHead)
+	hair.addTaperedCylinder(head.Add(math3d.Vec3{X: 0.06, Y: 0.04, Z: 0.21}), head.Add(math3d.Vec3{X: 0.03, Y: 0.22, Z: 0.13}), 0.024, 0.065, 1.2, 0.7, 8, JointHead)
+	// Flowing tapered twin-tail hair locks driven by hair_l1..2 and hair_r1..2 spring bones.
+	hair.addTaperedCylinder(hairL1.Add(math3d.Vec3{X: -0.06, Y: -0.28, Z: -0.04}), hairL1.Add(math3d.Vec3{X: 0.0, Y: 0.04, Z: 0.0}), 0.072, 0.060, 1.0, 0.85, 8, JointHairL1)
+	hair.addTaperedCylinder(hairL2.Add(math3d.Vec3{X: -0.06, Y: -0.34, Z: -0.04}), hairL2.Add(math3d.Vec3{X: 0.0, Y: 0.02, Z: 0.0}), 0.020, 0.068, 1.0, 0.85, 8, JointHairL2)
+	hair.addTaperedCylinder(hairR1.Add(math3d.Vec3{X: 0.06, Y: -0.28, Z: -0.04}), hairR1.Add(math3d.Vec3{X: 0.0, Y: 0.04, Z: 0.0}), 0.072, 0.060, 1.0, 0.85, 8, JointHairR1)
+	hair.addTaperedCylinder(hairR2.Add(math3d.Vec3{X: 0.06, Y: -0.34, Z: -0.04}), hairR2.Add(math3d.Vec3{X: 0.0, Y: 0.02, Z: 0.0}), 0.020, 0.068, 1.0, 0.85, 8, JointHairR2)
 
 	// --- Face: dedicated head sphere with clean frontal UV projection for eyes & face SDF ---
 	face := buildAnimeFaceMesh(head, 0.22, JointHead)
 
-	// --- Weapon: class-distinct silhouette bound to hand/weapon joints ---
+	// --- Weapon: sculpted class-distinct fantasy armaments ---
 	switch classIdx % 3 {
-	case 0: // Vanguard: greatsword in right hand + kite shield on left arm
-		weapon.addBox(weap.Add(math3d.Vec3{Y: 0.18, Z: 0.22}), math3d.Vec3{X: 0.055, Y: 0.56, Z: 0.04}, JointWeapon)
-		weapon.addBox(weap.Add(math3d.Vec3{Y: -0.14, Z: 0.22}), math3d.Vec3{X: 0.18, Y: 0.05, Z: 0.05}, JointWeapon)
-		weapon.addBox(armL.Add(math3d.Vec3{X: -0.14, Y: -0.26, Z: 0.10}), math3d.Vec3{X: 0.05, Y: 0.34, Z: 0.24}, JointArmL)
-	case 1: // Cleric: tall luminous staff
-		weapon.addBox(weap.Add(math3d.Vec3{Y: 0.22, Z: 0.16}), math3d.Vec3{X: 0.04, Y: 0.72, Z: 0.04}, JointWeapon)
-		weapon.addSphere(weap.Add(math3d.Vec3{Y: 0.96, Z: 0.16}), math3d.Vec3{X: 0.14, Y: 0.14, Z: 0.14}, 8, 12, JointWeapon)
-	default: // Arcanist: star catalyst + orbiting arcane prism
-		weapon.addBox(weap.Add(math3d.Vec3{Y: 0.16, Z: 0.16}), math3d.Vec3{X: 0.038, Y: 0.62, Z: 0.038}, JointWeapon)
-		weapon.addSphere(weap.Add(math3d.Vec3{Y: 0.84, Z: 0.16}), math3d.Vec3{X: 0.15, Y: 0.15, Z: 0.15}, 8, 12, JointWeapon)
+	case 0: // Vanguard: beveled Favonius claymore in right hand + sculpted kite shield on left arm
+		// Grip & pommel
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.28, Z: 0.20}), weap.Add(math3d.Vec3{Y: -0.08, Z: 0.20}), 0.026, 0.028, 1, 1, 8, JointWeapon)
+		weapon.addSphere(weap.Add(math3d.Vec3{Y: -0.30, Z: 0.20}), math3d.Vec3{X: 0.045, Y: 0.045, Z: 0.045}, 6, 8, JointWeapon)
+		// Sculpted wing crossguard
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: -0.18, Y: -0.07, Z: 0.20}), weap.Add(math3d.Vec3{X: 0.18, Y: -0.07, Z: 0.20}), 0.032, 0.032, 1, 1, 8, JointWeapon)
+		// Tapered diamond-section greatsword blade
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.06, Z: 0.20}), weap.Add(math3d.Vec3{Y: 0.72, Z: 0.20}), 0.068, 0.044, 1.0, 0.35, 6, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: 0.72, Z: 0.20}), weap.Add(math3d.Vec3{Y: 0.94, Z: 0.20}), 0.044, 0.004, 1.0, 0.35, 6, JointWeapon)
+		// Heraldic tapered kite shield on left forearm
+		weapon.addTaperedCylinder(armL.Add(math3d.Vec3{X: -0.15, Y: -0.52, Z: 0.10}), armL.Add(math3d.Vec3{X: -0.15, Y: -0.04, Z: 0.10}), 0.06, 0.24, 0.28, 1.0, 8, JointArmL)
+	case 1: // Cleric: ornate sanctuary crescent staff with floating emerald crystal
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.42, Z: 0.16}), weap.Add(math3d.Vec3{Y: 0.88, Z: 0.16}), 0.026, 0.034, 1, 1, 8, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: 0.84, Z: 0.16}), weap.Add(math3d.Vec3{Y: 0.96, Z: 0.16}), 0.038, 0.088, 1, 1, 8, JointWeapon)
+		// Diamond-faceted glowing staff orb
+		weapon.addSphere(weap.Add(math3d.Vec3{Y: 1.12, Z: 0.16}), math3d.Vec3{X: 0.12, Y: 0.16, Z: 0.12}, 8, 10, JointWeapon)
+	default: // Arcanist: celestial spire catalyst with floating astral orb & twin rings
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.34, Z: 0.16}), weap.Add(math3d.Vec3{Y: 0.72, Z: 0.16}), 0.024, 0.032, 1, 1, 8, JointWeapon)
+		weapon.addSphere(weap.Add(math3d.Vec3{Y: 0.94, Z: 0.16}), math3d.Vec3{X: 0.13, Y: 0.13, Z: 0.13}, 8, 12, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: 0.90, Z: 0.16}), weap.Add(math3d.Vec3{Y: 0.98, Z: 0.16}), 0.21, 0.21, 1, 1, 12, JointWeapon)
 	}
 
 	return CharacterMeshes{
@@ -469,6 +490,86 @@ func (b *skinnedBuilder) addSphere(center, radius math3d.Vec3, stacks, slices in
 			b.m.Indices = append(b.m.Indices, a, c, bIdx, a, d, c)
 		}
 	}
+}
+
+func (b *skinnedBuilder) addTaperedCylinder(p0, p1 math3d.Vec3, r0, r1, scaleX, scaleZ float32, slices int, joint uint16) {
+	axis := p1.Sub(p0)
+	length := axis.Len()
+	if length < 1e-5 || slices < 3 {
+		return
+	}
+	up := axis.Scale(1 / length)
+	ref := math3d.Vec3{Z: 1}
+	if math.Abs(float64(up.Dot(ref))) > 0.92 {
+		ref = math3d.Vec3{X: 1}
+	}
+	right := ref.Cross(up).Norm()
+	fwd := up.Cross(right).Norm()
+
+	// Side surface (2 rings: top v=0 -> bottom v=1).
+	base := uint32(len(b.m.Positions))
+	for i := 0; i <= slices; i++ {
+		u := float32(i) / float32(slices)
+		ang := float64(u) * 2 * math.Pi
+		ca, sa := float32(math.Cos(ang)), float32(math.Sin(ang))
+		radial := right.Scale(ca * scaleX).Add(fwd.Scale(sa * scaleZ))
+		n := radial.Norm()
+
+		// Top vertex (p1, v=0)
+		b.m.Positions = append(b.m.Positions, p1.Add(radial.Scale(r1)))
+		b.m.Normals = append(b.m.Normals, n)
+		b.m.UVs = append(b.m.UVs, math3d.Vec2{X: u, Y: 0})
+		b.m.Joints = append(b.m.Joints, [4]uint16{joint, 0, 0, 0})
+		b.m.Weights = append(b.m.Weights, math3d.Vec4{X: 1})
+
+		// Bottom vertex (p0, v=1)
+		b.m.Positions = append(b.m.Positions, p0.Add(radial.Scale(r0)))
+		b.m.Normals = append(b.m.Normals, n)
+		b.m.UVs = append(b.m.UVs, math3d.Vec2{X: u, Y: 1})
+		b.m.Joints = append(b.m.Joints, [4]uint16{joint, 0, 0, 0})
+		b.m.Weights = append(b.m.Weights, math3d.Vec4{X: 1})
+	}
+	for i := uint32(0); i < uint32(slices); i++ {
+		t0 := base + i*2
+		b0 := t0 + 1
+		t1 := t0 + 2
+		b1 := t0 + 3
+		b.m.Indices = append(b.m.Indices, t0, b0, t1, t1, b0, b1)
+	}
+
+	// Top & bottom caps so inverted-hull outlines close cleanly.
+	addCap := func(center math3d.Vec3, rad float32, capNormal math3d.Vec3, flip bool) {
+		if rad < 1e-4 {
+			return
+		}
+		cIdx := uint32(len(b.m.Positions))
+		b.m.Positions = append(b.m.Positions, center)
+		b.m.Normals = append(b.m.Normals, capNormal)
+		b.m.UVs = append(b.m.UVs, math3d.Vec2{X: 0.5, Y: 0.5})
+		b.m.Joints = append(b.m.Joints, [4]uint16{joint, 0, 0, 0})
+		b.m.Weights = append(b.m.Weights, math3d.Vec4{X: 1})
+		ringStart := uint32(len(b.m.Positions))
+		for i := 0; i <= slices; i++ {
+			u := float32(i) / float32(slices)
+			ang := float64(u) * 2 * math.Pi
+			ca, sa := float32(math.Cos(ang)), float32(math.Sin(ang))
+			radial := right.Scale(ca * scaleX).Add(fwd.Scale(sa * scaleZ))
+			b.m.Positions = append(b.m.Positions, center.Add(radial.Scale(rad)))
+			b.m.Normals = append(b.m.Normals, capNormal.Scale(0.7).Add(radial.Norm().Scale(0.3)).Norm())
+			b.m.UVs = append(b.m.UVs, math3d.Vec2{X: 0.5 + ca*0.4, Y: 0.5 + sa*0.4})
+			b.m.Joints = append(b.m.Joints, [4]uint16{joint, 0, 0, 0})
+			b.m.Weights = append(b.m.Weights, math3d.Vec4{X: 1})
+		}
+		for i := uint32(0); i < uint32(slices); i++ {
+			if flip {
+				b.m.Indices = append(b.m.Indices, cIdx, ringStart+i+1, ringStart+i)
+			} else {
+				b.m.Indices = append(b.m.Indices, cIdx, ringStart+i, ringStart+i+1)
+			}
+		}
+	}
+	addCap(p1, r1, up, false)
+	addCap(p0, r0, up.Scale(-1), true)
 }
 
 func (b *skinnedBuilder) build() render3d.SkinnedMesh {

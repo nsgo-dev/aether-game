@@ -67,7 +67,7 @@ type MonsterCampDef struct {
 
 // Waypoints lists the 3 overworld teleport anchors.
 var Waypoints = []WaypointDef{
-	{ID: "wp-sanctuary", Name: "圣殿广场锚点", X: 0, Z: 5.5, DefaultUnlocked: true},
+	{ID: "wp-sanctuary", Name: "圣殿广场锚点", X: -9.8, Z: 5.2, DefaultUnlocked: true},
 	{ID: "wp-windcliff", Name: "风起高崖锚点", X: -36, Z: -24, DefaultUnlocked: false},
 	{ID: "wp-ruins", Name: "翡翠遗迹锚点", X: 38, Z: 22, DefaultUnlocked: false},
 }

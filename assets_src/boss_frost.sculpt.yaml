@@ -1,0 +1,59 @@
+version: 1
+name: boss_frost
+resolution: 56
+smoothness: 0.13
+mirror: x
+color: '#3bb4e5'
+roughness: 0.28
+primitives:
+  # Sweeping glacial robe & crystalline base
+  - shape: capsule
+    a: [0, 0.30, 0]
+    b: [0, 1.75, 0]
+    radius: 1.22
+    radiusB: 0.58
+    mirror: false
+  # Regal slender torso & frost mantle
+  - shape: ellipsoid
+    pos: [0, 2.25, 0]
+    radii: [0.84, 0.72, 0.58]
+    mirror: false
+  # Jagged glacial crystalline shoulder spires
+  - shape: capsule
+    a: [0.74, 2.52, -0.05]
+    b: [1.62, 3.25, -0.25]
+    radius: 0.36
+    radiusB: 0.06
+    k: 0.14
+  - shape: capsule
+    a: [0.95, 2.25, 0.05]
+    b: [1.38, 1.32, 0.24]
+    radius: 0.24
+    radiusB: 0.18
+    k: 0.10
+  # Sculpted Frost Sovereign head & triple glacier crown
+  - shape: ellipsoid
+    pos: [0, 3.25, 0.05]
+    radii: [0.42, 0.52, 0.44]
+    mirror: false
+    k: 0.10
+  - shape: capsule
+    a: [0, 3.65, 0]
+    b: [0, 4.42, -0.06]
+    radius: 0.15
+    radiusB: 0.03
+    mirror: false
+    k: 0.07
+  - shape: capsule
+    a: [0.24, 3.58, 0]
+    b: [0.58, 4.18, -0.14]
+    radius: 0.12
+    radiusB: 0.03
+    k: 0.07
+  # Carved frost visor groove
+  - shape: ellipsoid
+    pos: [0, 3.22, 0.44]
+    radii: [0.28, 0.10, 0.16]
+    op: subtract
+    k: 0.03
+    mirror: false

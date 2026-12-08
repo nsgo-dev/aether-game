@@ -1,0 +1,60 @@
+version: 1
+name: boss_astral
+resolution: 56
+smoothness: 0.14
+mirror: x
+color: '#e6b84c'
+roughness: 0.32
+primitives:
+  # Graceful floating seraphic robe lower spire
+  - shape: capsule
+    a: [0, 0.35, 0]
+    b: [0, 1.85, 0]
+    radius: 0.42
+    radiusB: 0.72
+    mirror: false
+  # Slender celestial cuirass
+  - shape: ellipsoid
+    pos: [0, 2.35, 0.04]
+    radii: [0.76, 0.68, 0.52]
+    mirror: false
+  # Sweeping organic primary seraph wings smoothly blended into upper back
+  - shape: capsule
+    a: [0.45, 2.55, -0.28]
+    b: [1.95, 3.55, -0.65]
+    radius: 0.30
+    radiusB: 0.12
+    k: 0.18
+  - shape: capsule
+    a: [1.95, 3.55, -0.65]
+    b: [2.55, 2.35, -0.82]
+    radius: 0.24
+    radiusB: 0.06
+    k: 0.16
+  # Lower secondary feathered pinions
+  - shape: capsule
+    a: [0.42, 2.12, -0.30]
+    b: [1.65, 1.45, -0.68]
+    radius: 0.24
+    radiusB: 0.07
+    k: 0.16
+  # Raised arms gesturing divine decree
+  - shape: capsule
+    a: [0.78, 2.50, 0.06]
+    b: [1.35, 2.15, 0.45]
+    radius: 0.20
+    radiusB: 0.15
+    k: 0.10
+  # Hooded celestial helm & radiant spire
+  - shape: ellipsoid
+    pos: [0, 3.28, 0.04]
+    radii: [0.40, 0.50, 0.44]
+    mirror: false
+    k: 0.10
+  - shape: capsule
+    a: [0, 3.62, -0.02]
+    b: [0, 4.30, -0.10]
+    radius: 0.18
+    radiusB: 0.03
+    mirror: false
+    k: 0.08

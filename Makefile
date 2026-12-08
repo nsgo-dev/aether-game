@@ -1,4 +1,12 @@
-.PHONY: build-server build-loadtest run-server dev-client dev-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models run-server dev-client dev-web test test-headless vet-all tidy clean
+
+build-models:
+	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_colossus.glb assets_src/boss_colossus.sculpt.yaml
+	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_frost.glb assets_src/boss_frost.sculpt.yaml
+	kiln sculpt -center -ground -smooth 3 -target-tris 1800 -unwrap-uv -o apps/client/assets/models/boss_astral.glb assets_src/boss_astral.sculpt.yaml
+	kiln sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
+	kiln sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
+	kiln sculpt -center -smooth 3 -target-tris 1000 -unwrap-uv -o apps/client/assets/models/glider.glb assets_src/glider.sculpt.yaml
 
 build-server:
 	CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server

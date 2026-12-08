@@ -2,11 +2,15 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -19,11 +23,126 @@ type floatingCombatText struct {
 	duration  time.Duration
 }
 
+type worldPlate struct {
+	x, y, z  float32
+	title    string
+	badge    string
+	color    core.Color
+	hpFrac   float32 // < 0 means no HP bar
+	targeted bool
+}
+
 type floatingFrame struct {
 	items    []floatingCombatText
+	plates   []worldPlate
 	viewProj math3d.Mat4
 	hasVP    bool
 	now      time.Time
+}
+
+func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain *world3d.Heightmap) []worldPlate {
+	plates := make([]worldPlate, 0, 20)
+	var px, pz float32
+	var localTarget uint32 = sim.BossEntityID
+	for _, p := range snap.Players {
+		if p.PeerID == localPeer {
+			px, pz = p.X, p.Z
+			if p.TargetID != 0 {
+				localTarget = p.TargetID
+			}
+		}
+	}
+
+	if snap.Zone == protocol.ZoneHub {
+		// Sanctuary Town NPC overhead nameplates & classic MMO ! / role icons.
+		npcBadges := [4]string{"锻造", "!", "商店", "天赋"}
+		npcColors := [4]core.Color{
+			core.RGB(0xfbbf24),
+			core.RGB(0xfde047),
+			core.RGB(0x34d399),
+			core.RGB(0xc084fc),
+		}
+		for i, npc := range world.TownNPCs {
+			if math.Hypot(float64(npc.X-px), float64(npc.Z-pz)) > 34 {
+				continue
+			}
+			ny := world.GroundHeight(terrain, npc.X, npc.Z)
+			plates = append(plates, worldPlate{
+				x: npc.X, y: ny + 2.45, z: npc.Z,
+				title:  npc.Name,
+				badge:  npcBadges[i%4],
+				color:  npcColors[i%4],
+				hpFrac: -1,
+			})
+		}
+		// Dungeon Portal floating markers above the 3 Gothic archways.
+		portals := []struct {
+			x, z  float32
+			title string
+			col   core.Color
+		}{
+			{sim.HubPortalX, sim.HubPortalZ, "以太尖塔 [副本]", core.RGB(0x38bdf8)},
+			{sim.FrostPortalX, sim.FrostPortalZ, "寒霜圣殿 [副本]", core.RGB(0x67e8f9)},
+			{sim.AstralPortalX, sim.AstralPortalZ, "苍穹圣殿 [副本]", core.RGB(0xfcd34d)},
+		}
+		for _, pt := range portals {
+			if math.Hypot(float64(pt.x-px), float64(pt.z-pz)) > 40 {
+				continue
+			}
+			py := world.GroundHeight(terrain, pt.x, pt.z)
+			plates = append(plates, worldPlate{
+				x: pt.x, y: py + 5.7, z: pt.z,
+				title:  pt.title,
+				color:  pt.col,
+				hpFrac: -1,
+			})
+		}
+	}
+
+	// Party member overhead nameplates & HP bars (skip local player to keep center crisp).
+	for _, p := range snap.Players {
+		if p.PeerID == localPeer {
+			continue
+		}
+		frac := float32(0)
+		if p.MaxHP > 0 {
+			frac = float32(p.HP) / float32(p.MaxHP)
+		}
+		plates = append(plates, worldPlate{
+			x: p.X, y: p.Y + 2.35, z: p.Z,
+			title:  zhName(p.Name),
+			color:  core.RGB(0x4ade80),
+			hpFrac: frac,
+		})
+	}
+
+	// Wild monsters & dungeon adds overhead nameplates + HP bars + Elemental aura tag.
+	for _, add := range snap.Adds {
+		if snap.Zone == protocol.ZoneHub && math.Hypot(float64(add.X-px), float64(add.Z-pz)) > 36 {
+			continue
+		}
+		frac := float32(0)
+		if add.MaxHP > 0 {
+			frac = float32(add.HP) / float32(add.MaxHP)
+		}
+		badge := ""
+		if add.Element != protocol.ElementNone {
+			badge = zhElementBadge(add.Element)
+		}
+		yOff := float32(2.35)
+		if add.Kind == 4 {
+			yOff = 3.55
+		}
+		plates = append(plates, worldPlate{
+			x: add.X, y: add.Y + yOff, z: add.Z,
+			title:    zhName(add.Name),
+			badge:    badge,
+			color:    core.RGB(0xf87171),
+			hpFrac:   frac,
+			targeted: add.EntityID == localTarget,
+		})
+	}
+	return plates
 }
 
 func (a *clientApp) spawnFloatingText(ev protocol.CombatEvent, now time.Time) {
@@ -32,7 +151,6 @@ func (a *clientApp) spawnFloatingText(ev protocol.CombatEvent, now time.Time) {
 		groundY = world.GroundHeight(a.terrain, ev.ToX, ev.ToZ)
 	}
 	y := groundY + 2.2
-	// Deterministic slight horizontal jitter so simultaneous hits don't overlap.
 	jx := float32(int(ev.ID%5)-2) * 0.28
 
 	switch ev.Kind {
@@ -157,11 +275,52 @@ func (a *clientApp) floatingTextLayer() core.Node {
 		},
 		Draw: func(d *core.Drawing, size core.Size) {
 			ff := a.floatSig.Get()
-			if ff == nil || !ff.hasVP || len(ff.items) == 0 || size.Width <= 0 || size.Height <= 0 {
+			if ff == nil || !ff.hasVP || size.Width <= 0 || size.Height <= 0 {
 				return
 			}
 			w := float32(size.Width)
 			h := float32(size.Height)
+
+			// 1. 3D-projected MMO world nameplates (NPC badges, portals, allies, monsters).
+			nameFont := core.Font{Size: 11, Weight: core.FontWeightSemibold}
+			badgeFont := core.Font{Size: 13, Weight: core.FontWeightBold}
+			for _, pl := range ff.plates {
+				sx, sy, ok := projectToScreen(ff.viewProj, pl.x, pl.y, pl.z, w, h)
+				if !ok || sy < 48 || sy > h-80 {
+					continue
+				}
+				label := pl.title
+				if pl.targeted {
+					label = "◆ " + label + " ◆"
+				}
+				// Approximate centered offset for crisp pill nameplate.
+				estW := float32(len([]rune(label))) * 9.5
+				tx := sx - estW*0.5
+				if pl.badge != "" {
+					bx := sx - float32(len([]rune(pl.badge)))*5.5
+					d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(pl.badge, bx+1, sy-17, badgeFont)
+					d.SetFillColor(pl.color).FillText(pl.badge, bx, sy-18, badgeFont)
+				}
+				d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, tx+1, sy+1, nameFont)
+				d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, tx, sy, nameFont)
+
+				if pl.hpFrac >= 0 {
+					barW := float32(58)
+					barH := float32(5)
+					bx := sx - barW*0.5
+					by := sy + 14
+					if pl.targeted {
+						d.SetFillColor(core.RGB(0xfacc15)).FillRect(bx-1.5, by-1.5, barW+3, barH+3)
+					}
+					d.SetFillColor(core.RGBA(0x0f172a, 0.88)).FillRect(bx, by, barW, barH)
+					fillW := barW * clamp01F(pl.hpFrac)
+					if fillW > 0 {
+						d.SetFillColor(pl.color).FillRect(bx, by, fillW, barH)
+					}
+				}
+			}
+
+			// 2. 3D-projected floating combat numbers, crits, and Genshin elemental reactions.
 			for _, item := range ff.items {
 				u := float32(ff.now.Sub(item.startedAt).Seconds() / item.duration.Seconds())
 				if u < 0 || u > 1 {
@@ -173,12 +332,21 @@ func (a *clientApp) floatingTextLayer() core.Node {
 					continue
 				}
 				font := core.Font{Size: item.size, Weight: core.FontWeightBold}
-				// Crisp shadow pass + bright foreground text.
 				d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(item.text, sx+1.5, sy+1.5, font)
 				d.SetFillColor(item.color).FillText(item.text, sx, sy, font)
 			}
 		},
 	}
+}
+
+func clamp01F(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
 }
 
 func projectToScreen(vp math3d.Mat4, x, y, z, w, h float32) (float32, float32, bool) {

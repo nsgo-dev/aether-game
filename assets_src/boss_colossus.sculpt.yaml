@@ -1,0 +1,74 @@
+version: 1
+name: boss_colossus
+resolution: 56
+smoothness: 0.14
+mirror: x
+color: '#9e2a3b'
+roughness: 0.45
+primitives:
+  # Flared armored battle tassets & lower core
+  - shape: capsule
+    a: [0, 0.35, 0]
+    b: [0, 1.45, 0]
+    radius: 1.05
+    radiusB: 0.62
+    mirror: false
+  # Heroic sculpted chest cuirass
+  - shape: ellipsoid
+    pos: [0, 2.15, 0.06]
+    radii: [0.95, 0.78, 0.68]
+    mirror: false
+  # Swept curved shoulder pauldrons
+  - shape: capsule
+    a: [0.85, 2.55, 0]
+    b: [1.55, 2.88, -0.05]
+    radius: 0.44
+    radiusB: 0.24
+    k: 0.16
+  # Armored arms & heavy gauntlets
+  - shape: capsule
+    a: [1.15, 2.38, 0.05]
+    b: [1.42, 1.45, 0.22]
+    radius: 0.30
+    radiusB: 0.24
+    k: 0.12
+  - shape: capsule
+    a: [1.42, 1.45, 0.22]
+    b: [1.32, 0.92, 0.42]
+    radius: 0.26
+    radiusB: 0.30
+    k: 0.10
+  # Sculpted sovereign helm & collar gorget
+  - shape: torus
+    pos: [0, 2.82, 0]
+    radius: 0.56
+    tubeRadius: 0.14
+    mirror: false
+    k: 0.10
+  - shape: ellipsoid
+    pos: [0, 3.32, 0.05]
+    radii: [0.46, 0.56, 0.48]
+    mirror: false
+    k: 0.10
+  # Swept curved twin helm horns
+  - shape: capsule
+    a: [0.30, 3.55, 0.02]
+    b: [0.76, 4.25, -0.18]
+    radius: 0.15
+    radiusB: 0.04
+    k: 0.08
+  # Carved glowing visor slit
+  - shape: box
+    pos: [0, 3.30, 0.48]
+    size: [0.56, 0.16, 0.22]
+    round: 0.04
+    op: subtract
+    k: 0.03
+    mirror: false
+  # Carved solar chest core recess
+  - shape: sphere
+    pos: [0, 2.18, 0.68]
+    radius: 0.26
+    op: subtract
+    k: 0.04
+    mirror: false

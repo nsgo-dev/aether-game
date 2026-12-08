@@ -448,3 +448,24 @@ func TestClientRenders3DSanctuaryHubWithPortalsAndNPCs(t *testing.T) {
 		t.Fatalf("rendered Sanctuary Hub frame looks empty: distinctColors=%d", len(colors))
 	}
 }
+
+func TestEmbeddedKilnGLBModelsLoadCleanly(t *testing.T) {
+	files := []string{
+		"boss_colossus.glb",
+		"boss_frost.glb",
+		"boss_astral.glb",
+		"slime.glb",
+		"tree_canopy.glb",
+		"glider.glb",
+	}
+	for _, f := range files {
+		m, err := loadEmbeddedGLBMesh(f)
+		if err != nil {
+			t.Fatalf("loadEmbeddedGLBMesh(%s): %v", f, err)
+		}
+		if len(m.Positions) < 100 || len(m.Indices) < 300 || len(m.Normals) != len(m.Positions) || len(m.UVs) != len(m.Positions) {
+			t.Fatalf("unexpected GLB mesh stats for %s: pos=%d idx=%d norm=%d uv=%d",
+				f, len(m.Positions), len(m.Indices), len(m.Normals), len(m.UVs))
+		}
+	}
+}

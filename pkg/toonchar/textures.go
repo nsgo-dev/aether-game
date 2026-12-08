@@ -190,3 +190,103 @@ func blendNRGBA(a, b color.NRGBA, t float32) color.NRGBA {
 		A: 255,
 	}
 }
+
+// AnimeOutfitAlbedoImage generates a 128x128 painterly class costume texture
+// with layered fabric shading, leather belt, gold trim bands, and lapel folds.
+func AnimeOutfitAlbedoImage(classIdx uint8) *image.NRGBA {
+	const size = 128
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+
+	var primary, secondary, trim, belt color.NRGBA
+	switch classIdx % 3 {
+	case 0: // Vanguard: Favonius-style royal cobalt & silver armor with gold trim
+		primary = color.NRGBA{R: 48, G: 96, B: 176, A: 255}
+		secondary = color.NRGBA{R: 222, G: 228, B: 238, A: 255}
+		trim = color.NRGBA{R: 232, G: 190, B: 74, A: 255}
+		belt = color.NRGBA{R: 54, G: 40, B: 46, A: 255}
+	case 1: // Cleric: ivory & emerald sanctuary vestments with gold filigree
+		primary = color.NRGBA{R: 234, G: 238, B: 230, A: 255}
+		secondary = color.NRGBA{R: 46, G: 158, B: 112, A: 255}
+		trim = color.NRGBA{R: 234, G: 196, B: 82, A: 255}
+		belt = color.NRGBA{R: 62, G: 94, B: 78, A: 255}
+	default: // Arcanist: starry midnight-violet & rose-magenta mage robes
+		primary = color.NRGBA{R: 78, G: 48, B: 138, A: 255}
+		secondary = color.NRGBA{R: 182, G: 72, B: 146, A: 255}
+		trim = color.NRGBA{R: 240, G: 204, B: 96, A: 255}
+		belt = color.NRGBA{R: 42, G: 28, B: 74, A: 255}
+	}
+
+	for y := range size {
+		v := float64(y) / float64(size-1)
+		for x := range size {
+			u := float64(x) / float64(size-1)
+			// Vertical gradient gives rich anime cloth depth.
+			c := blendNRGBA(secondary, primary, float32(math.Min(1, math.Max(0, (v-0.12)/0.65))))
+
+			// Subtle vertical pleat shading across fabric.
+			pleat := 0.5 + 0.5*math.Sin(u*math.Pi*12)
+			if pleat < 0.28 {
+				c = blendNRGBA(c, belt, 0.14)
+			}
+
+			// Collar gold trim near top edge.
+			if v < 0.09 {
+				c = trim
+			}
+			// Waist belt & central gold clasp.
+			if v > 0.44 && v < 0.55 {
+				c = belt
+				if math.Abs(u-0.5) < 0.08 {
+					c = trim
+				}
+			}
+			// Lower hem embroidery border.
+			if v > 0.86 && v < 0.94 {
+				c = trim
+			}
+			// Front vertical seam stripe.
+			if math.Abs(u-0.5) < 0.028 && v >= 0.09 && v <= 0.86 {
+				c = blendNRGBA(c, trim, 0.72)
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+// AnimeHairAlbedoImage generates a 128x128 anime hair texture with strand shading
+// and a soft sunlit horizontal angel-ring highlight band.
+func AnimeHairAlbedoImage(base [3]uint8) *image.NRGBA {
+	const size = 128
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	root := color.NRGBA{R: uint8(int(base[0]) * 78 / 100), G: uint8(int(base[1]) * 75 / 100), B: uint8(int(base[2]) * 86 / 100), A: 255}
+	mid := color.NRGBA{R: base[0], G: base[1], B: base[2], A: 255}
+	tip := color.NRGBA{R: uint8(min(255, int(base[0])+26)), G: uint8(min(255, int(base[1])+24)), B: uint8(min(255, int(base[2])+32)), A: 255}
+	ring := color.NRGBA{R: uint8(min(255, int(base[0])+70)), G: uint8(min(255, int(base[1])+68)), B: uint8(min(255, int(base[2])+72)), A: 255}
+
+	for y := range size {
+		v := float64(y) / float64(size-1)
+		for x := range size {
+			u := float64(x) / float64(size-1)
+			c := blendNRGBA(root, mid, float32(math.Min(1, v*1.3)))
+			if v > 0.65 {
+				c = blendNRGBA(c, tip, float32((v-0.65)/0.35)*0.55)
+			}
+			// Subtle anime hair strand streaks.
+			strand := 0.5 + 0.5*math.Sin(u*math.Pi*26+math.Sin(v*4)*0.6)
+			if strand > 0.72 {
+				c = blendNRGBA(c, tip, 0.22)
+			} else if strand < 0.22 {
+				c = blendNRGBA(c, root, 0.20)
+			}
+			// Signature wavy anime angel-ring highlight across upper crown.
+			ringV := 0.34 + 0.03*math.Sin(u*math.Pi*10)
+			if math.Abs(v-ringV) < 0.045 {
+				w := float32(1.0 - math.Abs(v-ringV)/0.045)
+				c = blendNRGBA(c, ring, w*0.58)
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}

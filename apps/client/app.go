@@ -63,6 +63,11 @@ type hudViewModel struct {
 	bossInterruptible bool
 	bossExposed       bool
 	bossShielded      bool
+	bossTargetName    string
+	targetName        string
+	targetHP          int32
+	targetMaxHP       int32
+	targetElement     uint8
 	addsLine          string
 	partyMembers      []partyMemberVM
 	feedLine          string
@@ -509,11 +514,12 @@ func (a *clientApp) finishStep() {
 		vm := a.buildHUDModel(snap)
 		a.hud.Set(&vm)
 	}
-	if len(a.floats) > 0 || a.floatSig.Get().hasVP {
+	if a.hasSnap && a.session != nil && (a.renderer.hasViewProj || len(a.floats) > 0) {
 		items := make([]floatingCombatText, len(a.floats))
 		copy(items, a.floats)
 		a.floatSig.Set(&floatingFrame{
 			items:    items,
+			plates:   buildWorldPlates(a.lastSnap, a.session.PeerID(), a.terrain),
 			viewProj: a.renderer.lastViewProj,
 			hasVP:    a.renderer.hasViewProj,
 			now:      now,
@@ -621,10 +627,17 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 
 	vm.partyMembers = make([]partyMemberVM, 0, len(snap.Players))
 	var totalDmg, totalHeal int32
+	var topThreat int32 = -1
+	var localTargetID uint32
 	for _, p := range snap.Players {
 		totalDmg += p.DamageDone
 		totalHeal += p.HealingDone
+		if p.Threat > topThreat && p.Flags&protocol.PlayerFlagDown == 0 {
+			topThreat = p.Threat
+			vm.bossTargetName = zhName(p.Name)
+		}
 		if p.PeerID == localPeer {
+			localTargetID = p.TargetID
 			cls := a.bundle.ClassByIndex(p.Class)
 			vm.className = zhClass(cls)
 			for s := range protocol.AbilitySlots {
@@ -685,6 +698,17 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			cursed:   p.Flags&protocol.PlayerFlagCursed != 0,
 			down:     p.Flags&protocol.PlayerFlagDown != 0,
 		})
+	}
+	if localTargetID != 0 {
+		for _, add := range snap.Adds {
+			if add.EntityID == localTargetID && add.HP > 0 {
+				vm.targetName = zhName(add.Name)
+				vm.targetHP = add.HP
+				vm.targetMaxHP = add.MaxHP
+				vm.targetElement = add.Element
+				break
+			}
+		}
 	}
 
 	switch snap.EncounterState {
@@ -810,7 +834,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					now := time.Now()
 					if a.inLobby.Get() {
 						preview := a.previewSnapshot(now)
-						if err := a.renderer.draw(frame, preview, 1, 0, 0.25, 0.34, 8.8, 0, 1, nil, now); err != nil {
+						if err := a.renderer.draw(frame, preview, 1, 0, 0.25, 0.16, 4.6, 0, 1, nil, now, true); err != nil {
 							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 						}
 						return
@@ -828,7 +852,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						chestMask = prof.OpenedChestMask
 						wpMask = prof.WaypointMask
 					}
-					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, a.vfx, now); err != nil {
+					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, a.vfx, now, false); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 					}
 				},
