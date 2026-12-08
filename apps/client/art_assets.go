@@ -1,0 +1,62 @@
+package main
+
+import (
+	"bytes"
+	"embed"
+	"fmt"
+	"image"
+	"image/draw"
+	_ "image/jpeg"
+
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+//go:embed assets/art/*.jpg
+var embeddedArtFS embed.FS
+
+func decodeEmbeddedArtImage(name string) (*image.RGBA, error) {
+	raw, err := embeddedArtFS.ReadFile("assets/art/" + name)
+	if err != nil {
+		return nil, fmt.Errorf("read art %s: %w", name, err)
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("decode art %s: %w", name, err)
+	}
+	b := img.Bounds()
+	rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(rgba, rgba.Bounds(), img, b.Min, draw.Src)
+	return rgba, nil
+}
+
+func artImageSource(name string) core.ImageSource {
+	raw, err := embeddedArtFS.ReadFile("assets/art/" + name)
+	if err != nil {
+		return core.ImageSource{}
+	}
+	return core.ImageSource{Data: raw}
+}
+
+func classPortraitSource(classIdx uint8) core.ImageSource {
+	switch classIdx % 3 {
+	case 0:
+		return artImageSource("portrait_vanguard.jpg")
+	case 1:
+		return artImageSource("portrait_cleric.jpg")
+	default:
+		return artImageSource("portrait_arcanist.jpg")
+	}
+}
+
+func itemIconSource(itemID string) core.ImageSource {
+	switch itemID {
+	case "health-potion":
+		return artImageSource("icon_potion_hp.jpg")
+	case "mana-potion":
+		return artImageSource("icon_potion_mp.jpg")
+	case "aether-shard", "frost-sigil", "astral-crown", "windsong-signet":
+		return artImageSource("icon_shard.jpg")
+	default:
+		return artImageSource("icon_weapon.jpg")
+	}
+}

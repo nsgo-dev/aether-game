@@ -128,3 +128,48 @@ func TestElementalReactionsMythicScalingAndOverworldMobs(t *testing.T) {
 		t.Fatalf("unexpected profile after talent+shop: ok=%v gold=%d ranks=%v", ok, prof.Gold, prof.TalentRanks)
 	}
 }
+
+func TestOverworldWindCurrentUpdraft(t *testing.T) {
+	w, err := sim.NewWorld(203, 30)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(20)
+	if err := w.AddPlayer(peer, "Amber", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	wc := world.WindCurrents[0]
+	// Run NW toward WindCurrents[0] (-18, -8) until inside its updraft column.
+	for range 120 {
+		snap := w.Snapshot()
+		p := snap.Players[0]
+		dx := wc.X - p.X
+		dz := wc.Z - p.Z
+		if dx*dx+dz*dz <= (wc.Radius-1)*(wc.Radius-1) {
+			break
+		}
+		var mx, mz float32
+		if dx < -0.5 {
+			mx = -1
+		} else if dx > 0.5 {
+			mx = 1
+		}
+		if dz < -0.5 {
+			mz = -1
+		} else if dz > 0.5 {
+			mz = 1
+		}
+		w.ApplyInput(peer, protocol.Input{MoveX: mx, MoveZ: mz})
+		w.Step()
+	}
+	beforeY := w.Snapshot().Players[0].Y
+	w.ApplyInput(peer, protocol.Input{Flags: protocol.InputFlagJump})
+	for range 25 {
+		w.Step()
+	}
+	after := w.Snapshot().Players[0]
+	if after.Y <= beforeY+4.0 || after.Flags&protocol.PlayerFlagGliding == 0 {
+		t.Fatalf("expected Anemo wind current to lift player into gliding: beforeY=%.2f y=%.2f flags=%b", beforeY, after.Y, after.Flags)
+	}
+}

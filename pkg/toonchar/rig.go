@@ -78,28 +78,28 @@ func NewAnimeRig() (*RigBundle, error) {
 		return tr
 	}
 	bones := []anim3d.BoneDesc{
-		{Name: "hips", Parent: -1, Rest: t(0, 0.86, 0)},
-		{Name: "spine", Parent: JointHips, Rest: t(0, 0.22, 0)},
-		{Name: "chest", Parent: JointSpine, Rest: t(0, 0.26, 0)},
-		{Name: "neck", Parent: JointChest, Rest: t(0, 0.16, 0)},
-		{Name: "head", Parent: JointNeck, Rest: t(0, 0.16, 0)},
+		{Name: "hips", Parent: -1, Rest: t(0, 0.92, 0)},
+		{Name: "spine", Parent: JointHips, Rest: t(0, 0.20, 0)},
+		{Name: "chest", Parent: JointSpine, Rest: t(0, 0.25, 0)},
+		{Name: "neck", Parent: JointChest, Rest: t(0, 0.15, 0)},
+		{Name: "head", Parent: JointNeck, Rest: t(0, 0.14, 0)},
 
 		// Secondary-motion twin-tail hair chains attached behind the head.
-		{Name: "hair_l1", Parent: JointHead, Rest: t(-0.24, 0.06, -0.14)},
-		{Name: "hair_l2", Parent: JointHairL1, Rest: t(-0.08, -0.28, -0.06)},
-		{Name: "hair_r1", Parent: JointHead, Rest: t(0.24, 0.06, -0.14)},
-		{Name: "hair_r2", Parent: JointHairR1, Rest: t(0.08, -0.28, -0.06)},
+		{Name: "hair_l1", Parent: JointHead, Rest: t(-0.18, 0.05, -0.11)},
+		{Name: "hair_l2", Parent: JointHairL1, Rest: t(-0.07, -0.26, -0.05)},
+		{Name: "hair_r1", Parent: JointHead, Rest: t(0.18, 0.05, -0.11)},
+		{Name: "hair_r2", Parent: JointHairR1, Rest: t(0.07, -0.26, -0.05)},
 
 		// Secondary-motion cape chain attached to the upper back.
-		{Name: "cape_1", Parent: JointChest, Rest: t(0, 0.04, -0.20)},
-		{Name: "cape_2", Parent: JointCape1, Rest: t(0, -0.36, -0.06)},
+		{Name: "cape_1", Parent: JointChest, Rest: t(0, 0.04, -0.15)},
+		{Name: "cape_2", Parent: JointCape1, Rest: t(0, -0.36, -0.05)},
 
-		// Limbs and right-hand weapon mount (angled gracefully to the right side).
-		{Name: "arm_l", Parent: JointChest, Rest: t(-0.22, 0.08, 0)},
-		{Name: "arm_r", Parent: JointChest, Rest: t(0.22, 0.08, 0)},
-		{Name: "weapon", Parent: JointArmR, Rest: t(0.10, -0.44, 0.04)},
-		{Name: "leg_l", Parent: JointHips, Rest: t(-0.105, -0.04, 0)},
-		{Name: "leg_r", Parent: JointHips, Rest: t(0.105, -0.04, 0)},
+		// Graceful anime limb mounts and right-hand weapon socket directly inside palm.
+		{Name: "arm_l", Parent: JointChest, Rest: t(-0.19, 0.08, 0)},
+		{Name: "arm_r", Parent: JointChest, Rest: t(0.19, 0.08, 0)},
+		{Name: "weapon", Parent: JointArmR, Rest: t(0.035, -0.44, 0.01)},
+		{Name: "leg_l", Parent: JointHips, Rest: t(-0.095, -0.04, 0)},
+		{Name: "leg_r", Parent: JointHips, Rest: t(0.095, -0.04, 0)},
 	}
 
 	rig, err := anim3d.NewRigFromBones(bones)
@@ -308,16 +308,16 @@ func BuildCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
 		{pos: hips.Add(math3d.Vec3{Y: -0.34}), rx: 0.355, rz: 0.315, v: 0.98},
 	}, 20, 0.055, JointHips)
 
-	// Graceful puffed upper sleeves
+	// Graceful tailored sleeves seamlessly tapering into forearms
 	body.addLoft([]loftRing{
-		{pos: armL.Add(math3d.Vec3{Y: 0.03}), rx: 0.065, rz: 0.065, v: 0.08},
-		{pos: armL.Add(math3d.Vec3{X: -0.02, Y: -0.06}), rx: 0.086, rz: 0.082, v: 0.24},
-		{pos: armL.Add(math3d.Vec3{X: -0.03, Y: -0.20}), rx: 0.064, rz: 0.064, v: 0.48},
+		{pos: armL.Add(math3d.Vec3{X: 0.02, Y: 0.03}), rx: 0.062, rz: 0.062, v: 0.06},
+		{pos: armL.Add(math3d.Vec3{X: -0.01, Y: -0.06}), rx: 0.068, rz: 0.066, v: 0.22},
+		{pos: armL.Add(math3d.Vec3{X: -0.025, Y: -0.19}), rx: 0.052, rz: 0.052, v: 0.44},
 	}, 12, 0, JointArmL)
 	body.addLoft([]loftRing{
-		{pos: armR.Add(math3d.Vec3{Y: 0.03}), rx: 0.065, rz: 0.065, v: 0.08},
-		{pos: armR.Add(math3d.Vec3{X: 0.02, Y: -0.06}), rx: 0.086, rz: 0.082, v: 0.24},
-		{pos: armR.Add(math3d.Vec3{X: 0.03, Y: -0.20}), rx: 0.064, rz: 0.064, v: 0.48},
+		{pos: armR.Add(math3d.Vec3{X: -0.02, Y: 0.03}), rx: 0.062, rz: 0.062, v: 0.06},
+		{pos: armR.Add(math3d.Vec3{X: 0.01, Y: -0.06}), rx: 0.068, rz: 0.066, v: 0.22},
+		{pos: armR.Add(math3d.Vec3{X: 0.025, Y: -0.19}), rx: 0.052, rz: 0.052, v: 0.44},
 	}, 12, 0, JointArmR)
 
 	// Flowing split swallowtail cape driven by SpringBones (cape_1 -> cape_2)
@@ -347,12 +347,12 @@ func BuildCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
 	}, 10, 0, JointArmR)
 	// Slender anime thighs visible cleanly between flared skirt & tall boots
 	skin.addLoft([]loftRing{
-		{pos: legL.Add(math3d.Vec3{Y: -0.02}), rx: 0.078, rz: 0.080, v: 0.5},
-		{pos: legL.Add(math3d.Vec3{Y: -0.36}), rx: 0.060, rz: 0.062, v: 0.5},
+		{pos: legL.Add(math3d.Vec3{Y: -0.02}), rx: 0.072, rz: 0.074, v: 0.5},
+		{pos: legL.Add(math3d.Vec3{Y: -0.40}), rx: 0.056, rz: 0.058, v: 0.5},
 	}, 12, 0, JointLegL)
 	skin.addLoft([]loftRing{
-		{pos: legR.Add(math3d.Vec3{Y: -0.02}), rx: 0.078, rz: 0.080, v: 0.5},
-		{pos: legR.Add(math3d.Vec3{Y: -0.36}), rx: 0.060, rz: 0.062, v: 0.5},
+		{pos: legR.Add(math3d.Vec3{Y: -0.02}), rx: 0.072, rz: 0.074, v: 0.5},
+		{pos: legR.Add(math3d.Vec3{Y: -0.40}), rx: 0.056, rz: 0.058, v: 0.5},
 	}, 12, 0, JointLegR)
 
 	// --- 3. Accents (tailored waist belt, cuffs/gloves, knee-high sculpted riding boots) ---
@@ -362,90 +362,87 @@ func BuildCharacterMeshes(bundle *RigBundle, classIdx uint8) CharacterMeshes {
 	}, 16, 0, JointHips)
 	// Delicate gloved hands
 	accents.addLoft([]loftRing{
-		{pos: armL.Add(math3d.Vec3{X: -0.04, Y: -0.32}), rx: 0.044, rz: 0.044, v: 0.2},
-		{pos: armL.Add(math3d.Vec3{X: -0.04, Y: -0.45}), rx: 0.036, rz: 0.042, v: 0.9},
+		{pos: armL.Add(math3d.Vec3{X: -0.03, Y: -0.32}), rx: 0.042, rz: 0.042, v: 0.2},
+		{pos: armL.Add(math3d.Vec3{X: -0.035, Y: -0.46}), rx: 0.034, rz: 0.040, v: 0.9},
 	}, 10, 0, JointArmL)
 	accents.addLoft([]loftRing{
-		{pos: armR.Add(math3d.Vec3{X: 0.04, Y: -0.32}), rx: 0.044, rz: 0.044, v: 0.2},
-		{pos: armR.Add(math3d.Vec3{X: 0.04, Y: -0.45}), rx: 0.036, rz: 0.042, v: 0.9},
+		{pos: armR.Add(math3d.Vec3{X: 0.03, Y: -0.32}), rx: 0.042, rz: 0.042, v: 0.2},
+		{pos: armR.Add(math3d.Vec3{X: 0.035, Y: -0.46}), rx: 0.034, rz: 0.040, v: 0.9},
 	}, 10, 0, JointArmR)
-	// Sculpted knee-high anime riding boots with flared cuff & slender ankle
+	// Sculpted knee-high anime riding boots reaching cleanly to Y=0 ground plane
 	for _, leg := range []struct {
 		p math3d.Vec3
 		j uint16
 	}{{legL, JointLegL}, {legR, JointLegR}} {
 		accents.addLoft([]loftRing{
-			{pos: leg.p.Add(math3d.Vec3{Y: -0.34}), rx: 0.068, rz: 0.070, v: 0.1},
-			{pos: leg.p.Add(math3d.Vec3{Y: -0.52}), rx: 0.056, rz: 0.060, v: 0.5},
-			{pos: leg.p.Add(math3d.Vec3{Y: -0.72}), rx: 0.046, rz: 0.052, v: 0.85},
-			{pos: leg.p.Add(math3d.Vec3{Y: -0.80, Z: 0.02}), rx: 0.056, rz: 0.095, v: 0.98},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.38}), rx: 0.064, rz: 0.066, v: 0.1},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.58}), rx: 0.052, rz: 0.056, v: 0.5},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.78}), rx: 0.044, rz: 0.050, v: 0.85},
+			{pos: leg.p.Add(math3d.Vec3{Y: -0.88, Z: 0.025}), rx: 0.052, rz: 0.092, v: 0.98},
 		}, 12, 0, leg.j)
 	}
 
-	// --- 4. Hair: sculpted silky Genshin hair dome, layered wispy bangs & flowing twin-tails ---
-	hair.addSphere(head.Add(math3d.Vec3{Y: 0.055, Z: -0.035}), math3d.Vec3{X: 0.238, Y: 0.225, Z: 0.242}, 14, 18, JointHead)
-	// Curved back hair mantle
+	// --- 4. Hair: sleek Genshin 6.5-head anime hair crown, sculpted bangs & flowing twin-tails ---
+	hair.addSphere(head.Add(math3d.Vec3{Y: 0.045, Z: -0.030}), math3d.Vec3{X: 0.198, Y: 0.188, Z: 0.200}, 14, 18, JointHead)
 	hair.addLoft([]loftRing{
-		{pos: head.Add(math3d.Vec3{Y: 0.12, Z: -0.07}), rx: 0.22, rz: 0.16, v: 0.20},
-		{pos: head.Add(math3d.Vec3{Y: -0.04, Z: -0.10}), rx: 0.23, rz: 0.15, v: 0.55},
-		{pos: head.Add(math3d.Vec3{Y: -0.22, Z: -0.12}), rx: 0.18, rz: 0.10, v: 0.95},
+		{pos: head.Add(math3d.Vec3{Y: 0.10, Z: -0.055}), rx: 0.185, rz: 0.135, v: 0.20},
+		{pos: head.Add(math3d.Vec3{Y: -0.04, Z: -0.080}), rx: 0.195, rz: 0.125, v: 0.55},
+		{pos: head.Add(math3d.Vec3{Y: -0.22, Z: -0.100}), rx: 0.155, rz: 0.085, v: 0.95},
 	}, 14, 0.06, JointHead)
-	// Curved wispy forehead bangs parted gracefully above the anime eyes
-	for _, bx := range []float32{-0.13, -0.05, 0.04, 0.12} {
+	for _, bx := range []float32{-0.105, -0.038, 0.035, 0.102} {
 		hair.addLoft([]loftRing{
-			{pos: head.Add(math3d.Vec3{X: bx * 0.75, Y: 0.21, Z: 0.12}), rx: 0.048, rz: 0.038, v: 0.15},
-			{pos: head.Add(math3d.Vec3{X: bx, Y: 0.12, Z: 0.20}), rx: 0.036, rz: 0.028, v: 0.55},
-			{pos: head.Add(math3d.Vec3{X: bx * 1.12, Y: 0.03, Z: 0.225}), rx: 0.012, rz: 0.012, v: 0.95},
+			{pos: head.Add(math3d.Vec3{X: bx * 0.72, Y: 0.175, Z: 0.10}), rx: 0.040, rz: 0.032, v: 0.15},
+			{pos: head.Add(math3d.Vec3{X: bx, Y: 0.10, Z: 0.165}), rx: 0.030, rz: 0.024, v: 0.55},
+			{pos: head.Add(math3d.Vec3{X: bx * 1.08, Y: 0.025, Z: 0.185}), rx: 0.010, rz: 0.010, v: 0.95},
 		}, 8, 0, JointHead)
 	}
-	// Long cheek-framing side hair locks
 	for _, sx := range [2]float32{-1, 1} {
 		hair.addLoft([]loftRing{
-			{pos: head.Add(math3d.Vec3{X: sx * 0.17, Y: 0.12, Z: 0.09}), rx: 0.055, rz: 0.045, v: 0.20},
-			{pos: head.Add(math3d.Vec3{X: sx * 0.195, Y: -0.04, Z: 0.125}), rx: 0.044, rz: 0.035, v: 0.60},
-			{pos: head.Add(math3d.Vec3{X: sx * 0.175, Y: -0.24, Z: 0.11}), rx: 0.014, rz: 0.014, v: 0.98},
+			{pos: head.Add(math3d.Vec3{X: sx * 0.142, Y: 0.10, Z: 0.075}), rx: 0.046, rz: 0.038, v: 0.20},
+			{pos: head.Add(math3d.Vec3{X: sx * 0.162, Y: -0.04, Z: 0.105}), rx: 0.036, rz: 0.030, v: 0.60},
+			{pos: head.Add(math3d.Vec3{X: sx * 0.145, Y: -0.22, Z: 0.092}), rx: 0.012, rz: 0.012, v: 0.98},
 		}, 8, 0, JointHead)
 	}
-	// Flowing curved twin-tail hair locks driven by SpringBones
 	hair.addLoft([]loftRing{
-		{pos: hairL1.Add(math3d.Vec3{Y: 0.03}), rx: 0.062, rz: 0.058, v: 0.25},
-		{pos: hairL1.Add(math3d.Vec3{X: -0.06, Y: -0.14, Z: -0.03}), rx: 0.072, rz: 0.065, v: 0.55},
-		{pos: hairL1.Add(math3d.Vec3{X: -0.08, Y: -0.29, Z: -0.05}), rx: 0.058, rz: 0.052, v: 0.75},
+		{pos: hairL1.Add(math3d.Vec3{Y: 0.025}), rx: 0.052, rz: 0.048, v: 0.25},
+		{pos: hairL1.Add(math3d.Vec3{X: -0.05, Y: -0.14, Z: -0.03}), rx: 0.060, rz: 0.055, v: 0.55},
+		{pos: hairL1.Add(math3d.Vec3{X: -0.07, Y: -0.28, Z: -0.05}), rx: 0.048, rz: 0.044, v: 0.75},
 	}, 10, 0, JointHairL1)
 	hair.addLoft([]loftRing{
-		{pos: hairL2.Add(math3d.Vec3{Y: 0.02}), rx: 0.058, rz: 0.052, v: 0.72},
-		{pos: hairL2.Add(math3d.Vec3{X: -0.05, Y: -0.18, Z: -0.04}), rx: 0.046, rz: 0.042, v: 0.88},
-		{pos: hairL2.Add(math3d.Vec3{X: -0.08, Y: -0.38, Z: -0.06}), rx: 0.010, rz: 0.010, v: 0.99},
+		{pos: hairL2.Add(math3d.Vec3{Y: 0.02}), rx: 0.048, rz: 0.044, v: 0.72},
+		{pos: hairL2.Add(math3d.Vec3{X: -0.04, Y: -0.18, Z: -0.04}), rx: 0.038, rz: 0.035, v: 0.88},
+		{pos: hairL2.Add(math3d.Vec3{X: -0.07, Y: -0.36, Z: -0.06}), rx: 0.009, rz: 0.009, v: 0.99},
 	}, 10, 0, JointHairL2)
 	hair.addLoft([]loftRing{
-		{pos: hairR1.Add(math3d.Vec3{Y: 0.03}), rx: 0.062, rz: 0.058, v: 0.25},
-		{pos: hairR1.Add(math3d.Vec3{X: 0.06, Y: -0.14, Z: -0.03}), rx: 0.072, rz: 0.065, v: 0.55},
-		{pos: hairR1.Add(math3d.Vec3{X: 0.08, Y: -0.29, Z: -0.05}), rx: 0.058, rz: 0.052, v: 0.75},
+		{pos: hairR1.Add(math3d.Vec3{Y: 0.025}), rx: 0.052, rz: 0.048, v: 0.25},
+		{pos: hairR1.Add(math3d.Vec3{X: 0.05, Y: -0.14, Z: -0.03}), rx: 0.060, rz: 0.055, v: 0.55},
+		{pos: hairR1.Add(math3d.Vec3{X: 0.07, Y: -0.28, Z: -0.05}), rx: 0.048, rz: 0.044, v: 0.75},
 	}, 10, 0, JointHairR1)
 	hair.addLoft([]loftRing{
-		{pos: hairR2.Add(math3d.Vec3{Y: 0.02}), rx: 0.058, rz: 0.052, v: 0.72},
-		{pos: hairR2.Add(math3d.Vec3{X: 0.05, Y: -0.18, Z: -0.04}), rx: 0.046, rz: 0.042, v: 0.88},
-		{pos: hairR2.Add(math3d.Vec3{X: 0.08, Y: -0.38, Z: -0.06}), rx: 0.010, rz: 0.010, v: 0.99},
+		{pos: hairR2.Add(math3d.Vec3{Y: 0.02}), rx: 0.048, rz: 0.044, v: 0.72},
+		{pos: hairR2.Add(math3d.Vec3{X: 0.04, Y: -0.18, Z: -0.04}), rx: 0.038, rz: 0.035, v: 0.88},
+		{pos: hairR2.Add(math3d.Vec3{X: 0.07, Y: -0.36, Z: -0.06}), rx: 0.009, rz: 0.009, v: 0.99},
 	}, 10, 0, JointHairR2)
 
-	// --- 5. Face: smooth anime head with frontal UV projection for eyes & face SDF ---
-	face := buildAnimeFaceMesh(head, 0.215, JointHead)
+	// --- 5. Face: refined anime head proportion (6.5-head Genshin ratio) ---
+	face := buildAnimeFaceMesh(head, 0.178, JointHead)
 
-	// --- 6. Weapon: held gracefully angled outward & back at right side (never blocking face!) ---
+	// --- 6. Weapon: gripped firmly INSIDE the right gloved palm (zero floating!) ---
 	switch classIdx % 3 {
-	case 0: // Vanguard: sleek Favonius skyward sword angled gracefully to outer right + light buckler
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.06, Y: -0.14, Z: -0.16}), weap.Add(math3d.Vec3{X: 0.14, Y: 0.06, Z: 0.04}), 0.022, 0.024, 1, 1, 8, JointWeapon)
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.04, Y: 0.06, Z: 0.04}), weap.Add(math3d.Vec3{X: 0.26, Y: 0.06, Z: 0.04}), 0.026, 0.026, 1, 1, 8, JointWeapon)
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.15, Y: 0.06, Z: 0.04}), weap.Add(math3d.Vec3{X: 0.34, Y: 0.68, Z: -0.22}), 0.054, 0.036, 1.0, 0.30, 6, JointWeapon)
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.34, Y: 0.68, Z: -0.22}), weap.Add(math3d.Vec3{X: 0.40, Y: 0.88, Z: -0.30}), 0.036, 0.004, 1.0, 0.30, 6, JointWeapon)
-		// Sleek arm-mounted heraldic kite buckler on outer left forearm
-		weapon.addTaperedCylinder(armL.Add(math3d.Vec3{X: -0.13, Y: -0.46, Z: 0.02}), armL.Add(math3d.Vec3{X: -0.13, Y: -0.12, Z: 0.02}), 0.05, 0.17, 0.24, 1.0, 8, JointArmL)
-	case 1: // Cleric: graceful sanctuary crystal staff held vertically at right side
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.16, Y: -0.40, Z: 0.02}), weap.Add(math3d.Vec3{X: 0.22, Y: 0.86, Z: -0.06}), 0.020, 0.026, 1, 1, 8, JointWeapon)
-		weapon.addSphere(weap.Add(math3d.Vec3{X: 0.23, Y: 1.02, Z: -0.07}), math3d.Vec3{X: 0.10, Y: 0.14, Z: 0.10}, 8, 10, JointWeapon)
-	default: // Arcanist: floating astral catalyst prism hovering beside right hand
-		weapon.addSphere(weap.Add(math3d.Vec3{X: 0.24, Y: 0.28, Z: 0.14}), math3d.Vec3{X: 0.10, Y: 0.15, Z: 0.10}, 8, 10, JointWeapon)
-		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.24, Y: 0.25, Z: 0.14}), weap.Add(math3d.Vec3{X: 0.24, Y: 0.31, Z: 0.14}), 0.18, 0.18, 1, 1, 12, JointWeapon)
+	case 0: // Vanguard: Favonius skyward sword gripped cleanly in right hand, angled forward-downward + flush forearm shield
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.04, Z: -0.12}), weap.Add(math3d.Vec3{Y: 0.04, Z: 0.10}), 0.020, 0.022, 1, 1, 8, JointWeapon)
+		weapon.addSphere(weap.Add(math3d.Vec3{Y: -0.05, Z: -0.14}), math3d.Vec3{X: 0.034, Y: 0.034, Z: 0.034}, 6, 8, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: -0.11, Y: 0.05, Z: 0.11}), weap.Add(math3d.Vec3{X: 0.11, Y: 0.05, Z: 0.11}), 0.024, 0.024, 1, 1, 8, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: 0.05, Z: 0.11}), weap.Add(math3d.Vec3{X: 0.04, Y: 0.34, Z: 0.72}), 0.048, 0.032, 1.0, 0.28, 6, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.04, Y: 0.34, Z: 0.72}), weap.Add(math3d.Vec3{X: 0.05, Y: 0.44, Z: 0.94}), 0.032, 0.004, 1.0, 0.28, 6, JointWeapon)
+		// Heraldic buckler strapped flush onto outer left forearm
+		weapon.addTaperedCylinder(armL.Add(math3d.Vec3{X: -0.07, Y: -0.44, Z: 0.03}), armL.Add(math3d.Vec3{X: -0.07, Y: -0.16, Z: 0.03}), 0.04, 0.14, 0.22, 1.0, 8, JointArmL)
+	case 1: // Cleric: sanctuary crystal staff gripped squarely in right palm
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{Y: -0.42, Z: 0.02}), weap.Add(math3d.Vec3{Y: 0.84, Z: 0.08}), 0.018, 0.024, 1, 1, 8, JointWeapon)
+		weapon.addSphere(weap.Add(math3d.Vec3{Y: 0.98, Z: 0.09}), math3d.Vec3{X: 0.095, Y: 0.13, Z: 0.095}, 8, 10, JointWeapon)
+	default: // Arcanist: orbiting astral grimoire prism floating gently right beside palm
+		weapon.addSphere(weap.Add(math3d.Vec3{X: 0.10, Y: 0.16, Z: 0.16}), math3d.Vec3{X: 0.085, Y: 0.13, Z: 0.085}, 8, 10, JointWeapon)
+		weapon.addTaperedCylinder(weap.Add(math3d.Vec3{X: 0.10, Y: 0.13, Z: 0.16}), weap.Add(math3d.Vec3{X: 0.10, Y: 0.19, Z: 0.16}), 0.15, 0.15, 1, 1, 12, JointWeapon)
 	}
 
 	return CharacterMeshes{

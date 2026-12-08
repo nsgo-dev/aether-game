@@ -65,6 +65,22 @@ type MonsterCampDef struct {
 	Shards  int
 }
 
+// WindCurrentDef describes an Anemo updraft wind field that lifts gliding players skyward.
+type WindCurrentDef struct {
+	ID         string
+	Name       string
+	X, Z       float32
+	Radius     float32
+	LiftHeight float32
+}
+
+// WindCurrents lists the 3 overworld Anemo updraft columns across Windrise Plains.
+var WindCurrents = []WindCurrentDef{
+	{ID: "wind-cliff", Name: "风起高崖风场", X: -18, Z: -8, Radius: 4.5, LiftHeight: 15.0},
+	{ID: "wind-lake", Name: "翡翠湖风场", X: -10, Z: 25, Radius: 4.2, LiftHeight: 13.0},
+	{ID: "wind-ruins", Name: "古代遗迹风场", X: 30, Z: 15, Radius: 4.5, LiftHeight: 15.0},
+}
+
 // Waypoints lists the 3 overworld teleport anchors.
 var Waypoints = []WaypointDef{
 	{ID: "wp-sanctuary", Name: "圣殿广场锚点", X: -9.8, Z: 5.2, DefaultUnlocked: true},

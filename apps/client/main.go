@@ -19,6 +19,7 @@ func main() {
 	startHub := flag.Bool("hub", false, "start in the safe Sanctuary Hub plaza before entering the Spire Portal")
 	quick := flag.Bool("quick", false, "skip the 3D character-select lobby and connect immediately")
 	saveDir := flag.String("save-dir", "", "optional character save directory for local mode (defaults to OS user config dir)")
+	avatarGLB := flag.String("avatar", "", "optional path to a custom glTF/VRM .glb character model")
 	flag.Parse()
 
 	opts := appOptions{
@@ -30,6 +31,7 @@ func main() {
 		startInHub: *startHub,
 		showLobby:  !*quick,
 		saveDir:    *saveDir,
+		avatarPath: *avatarGLB,
 	}
 
 	nsgo.Run(

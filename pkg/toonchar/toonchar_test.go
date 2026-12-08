@@ -201,6 +201,32 @@ func TestSkinnedToonAndFaceSDFRenderOnSoftwareGPU(t *testing.T) {
 	}
 }
 
+func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {
+	av, err := toonchar.LoadCustomAvatarGLB("../../apps/client/assets/models/boss_colossus.glb")
+	if err != nil {
+		t.Fatalf("LoadCustomAvatarGLB: %v", err)
+	}
+	if err := av.Mesh.Validate(); err != nil {
+		t.Fatalf("CustomAvatar SkinnedMesh.Validate: %v", err)
+	}
+	minY := float32(1e9)
+	maxY := float32(-1e9)
+	for _, p := range av.Mesh.Positions {
+		if p.Y < minY {
+			minY = p.Y
+		}
+		if p.Y > maxY {
+			maxY = p.Y
+		}
+	}
+	if math.Abs(float64(minY)) > 0.02 || math.Abs(float64(maxY-1.75)) > 0.02 {
+		t.Fatalf("expected custom avatar normalized to [0, 1.75], got [%.3f, %.3f]", minY, maxY)
+	}
+	if _, err := toonchar.LoadCustomAvatarBytes([]byte("not-a-glb")); err == nil {
+		t.Fatalf("expected LoadCustomAvatarBytes to fail on invalid data")
+	}
+}
+
 func matDiff(a, b math3d.Mat4) float64 {
 	var sum float64
 	for i := range 16 {

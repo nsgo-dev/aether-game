@@ -159,6 +159,17 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				}
 			},
 			Children: []core.Node{
+				core.Image{
+					Source: classPortraitSource(idx),
+					Style: core.Style{
+						Width:        core.Pt(48),
+						Height:       core.Pt(48),
+						CornerRadius: 24,
+						BorderWidth:  1.4,
+						BorderColor:  core.RGBA(0xfcd34d, 0.65),
+						Overflow:     core.Hidden,
+					},
+				},
 				core.Text{
 					Content: zhClass(cls),
 					Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightSemibold},

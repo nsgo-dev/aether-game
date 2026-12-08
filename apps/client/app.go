@@ -40,6 +40,7 @@ type appOptions struct {
 	showLobby     bool
 	ephemeralSave bool
 	saveDir       string
+	avatarPath    string
 	transport     netplay.Transport
 	serverPeer    netplay.PeerID
 }
@@ -73,6 +74,7 @@ type hudViewModel struct {
 	feedLine          string
 	chatLine          string
 	bannerLine        string
+	phaseBanner       string
 	questLine         string
 	npcPrompt         string
 	interactKind      uint8 // 0=none, 1=NPC Yarn dialogue, 2=Overworld Chest
@@ -140,8 +142,15 @@ type clientApp struct {
 	camPitch        float32
 	camDist         float32
 	dragging        bool
+	dragMoved       bool
+	dragStart       core.Point
 	lastMouse       core.Point
-	allyTarget      netplay.PeerID
+	shakeUntil        time.Time
+	shakeMag          float32
+	bossHitFlashUntil time.Time
+	phaseBannerText   string
+	phaseBannerUntil  time.Time
+	allyTarget        netplay.PeerID
 	pendingCastSlot uint8
 	pendingUseHP    bool
 	pendingUseMP    bool
@@ -539,6 +548,28 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 		dur := 450 * time.Millisecond
 		if ev.Kind == protocol.EventInterrupt || ev.Kind == protocol.EventPhaseChange || ev.Kind == protocol.EventReaction {
 			dur = 650 * time.Millisecond
+			a.shakeUntil = now.Add(180 * time.Millisecond)
+			a.shakeMag = 0.22
+		} else if ev.Kind == protocol.EventCritHit {
+			a.shakeUntil = now.Add(120 * time.Millisecond)
+			a.shakeMag = 0.14
+		}
+		if a.lastSnap.Zone == protocol.ZoneDungeon {
+			switch ev.Kind {
+			case protocol.EventCritHit, protocol.EventReaction, protocol.EventInterrupt:
+				a.bossHitFlashUntil = now.Add(85 * time.Millisecond)
+			}
+		}
+		switch ev.Kind {
+		case protocol.EventPhaseChange:
+			a.phaseBannerText = fmt.Sprintf("阶段 %d · %s", ev.Value, zhName(ev.Label))
+			a.phaseBannerUntil = now.Add(3200 * time.Millisecond)
+		case protocol.EventReaction:
+			a.phaseBannerText = fmt.Sprintf("元素反应 · %s (+%d)", zhReactionName(ev.Label), ev.Value)
+			a.phaseBannerUntil = now.Add(1800 * time.Millisecond)
+		case protocol.EventInterrupt:
+			a.phaseBannerText = fmt.Sprintf("成功打断 · %s", zhName(ev.Label))
+			a.phaseBannerUntil = now.Add(2200 * time.Millisecond)
 		}
 		a.vfx = append(a.vfx, activeVFX{ev: ev, startedAt: now, duration: dur})
 
@@ -718,6 +749,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	case protocol.EncounterWipe:
 		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 R 重新挑战", snap.EncounterSec)
 	}
+	if time.Now().Before(a.phaseBannerUntil) {
+		vm.phaseBanner = a.phaseBannerText
+	}
 	return vm
 }
 
@@ -760,6 +794,8 @@ func formatQuestTracker(prof protocol.ProfileUpdate) string {
 func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
 	if ev.Button == core.MouseButtonLeft {
 		a.dragging = true
+		a.dragMoved = false
+		a.dragStart = ev.Position
 		a.lastMouse = ev.Position
 	}
 }
@@ -769,6 +805,9 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 		a.dragging = false
 	}
 	if a.dragging {
+		if math.Hypot(float64(ev.Position.X-a.dragStart.X), float64(ev.Position.Y-a.dragStart.Y)) > 5 {
+			a.dragMoved = true
+		}
 		a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate
 		a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * dragPitchRate
 		if a.camPitch < 0.18 {
@@ -783,6 +822,10 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 
 func (a *clientApp) onMouseUp(ev core.MouseButtonEvent) {
 	if ev.Button == core.MouseButtonLeft {
+		// Quick left-click on the 3D world fires basic attack (Genshin LMB combat feel).
+		if a.dragging && !a.dragMoved && !a.inLobby.Get() && !a.anyModalOpen() && !a.chatOpen.Get() {
+			a.pendingCastSlot = 1
+		}
 		a.dragging = false
 	}
 }
@@ -824,7 +867,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				RetainResources: true,
 				Style:           fill,
 				OnReady: func(dev *gpu.Device) {
-					if err := a.renderer.setup(cx, dev); err != nil {
+					if err := a.renderer.setup(cx, dev, a.opts.avatarPath); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU setup failed: %v", err))
 						return
 					}
@@ -834,7 +877,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					now := time.Now()
 					if a.inLobby.Get() {
 						preview := a.previewSnapshot(now)
-						if err := a.renderer.draw(frame, preview, 1, 0, 0.25, 0.16, 4.6, 0, 1, nil, now, true); err != nil {
+						if err := a.renderer.draw(frame, preview, 1, 0, 0.16, 0.12, 3.95, 0, 1, nil, now, true, 0, false); err != nil {
 							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 						}
 						return
@@ -852,7 +895,13 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						chestMask = prof.OpenedChestMask
 						wpMask = prof.WaypointMask
 					}
-					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, a.vfx, now, false); err != nil {
+					shakeAmt := float32(0)
+					if now.Before(a.shakeUntil) {
+						rem := float32(a.shakeUntil.Sub(now).Seconds()) / 0.18
+						shakeAmt = a.shakeMag * min(1.0, rem)
+					}
+					bossFlash := now.Before(a.bossHitFlashUntil)
+					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 					}
 				},

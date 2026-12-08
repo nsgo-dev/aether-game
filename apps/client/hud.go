@@ -508,6 +508,27 @@ func (a *clientApp) hudOverlay() core.Node {
 								},
 							},
 							core.Show{
+								When: func() bool { return a.hud.Get().phaseBanner != "" },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID: "phase-banner",
+										Style: core.Style{
+											Background:   core.RGBA(0x0f172a, 0.88),
+											BorderWidth:  1.4,
+											BorderColor:  core.RGB(0xfbbf24),
+											CornerRadius: 10,
+											Padding:      core.Symmetric(6, 16),
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string { return a.hud.Get().phaseBanner },
+												Style:       textStyle(13, core.RGB(0xfde68a)),
+											},
+										},
+									}
+								},
+							},
+							core.Show{
 								When: func() bool { return a.hud.Get().bannerLine != "" },
 								Then: func(*core.Scope) core.Node {
 									return core.View{
@@ -647,14 +668,33 @@ func (a *clientApp) hudOverlay() core.Node {
 								PointerEvents: core.PointerEventsNone,
 								Style: core.Style{
 									Width:        core.Pt(440),
+									Direction:    core.Row,
+									AlignItems:   core.AlignCenter,
 									Background:   core.RGBA(0x0f172a, 0.84),
-									BorderWidth:  1,
-									BorderColor:  core.RGBA(0x475569, 0.48),
+									BorderWidth:  1.1,
+									BorderColor:  core.RGBA(0xfcd34d, 0.36),
 									CornerRadius: 10,
-									Padding:      core.Symmetric(8, 12),
-									Gap:          5,
+									Padding:      core.Symmetric(7, 10),
+									Gap:          10,
 								},
 								Children: []core.Node{
+									core.Image{
+										TestID: "hud-hero-portrait",
+										SourceFunc: func() core.ImageSource {
+											return classPortraitSource(a.activeClassIdx())
+										},
+										Style: core.Style{
+											Width:        core.Pt(44),
+											Height:       core.Pt(44),
+											CornerRadius: 22,
+											BorderWidth:  1.4,
+											BorderColor:  core.RGB(0xfcd34d),
+											Overflow:     core.Hidden,
+										},
+									},
+									core.View{
+										Style: core.Style{FlexGrow: 1, Gap: 5},
+										Children: []core.Node{
 									core.View{
 										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 										Children: []core.Node{
@@ -746,6 +786,8 @@ func (a *clientApp) hudOverlay() core.Node {
 											},
 										},
 									},
+										},
+									},
 								},
 							},
 							core.View{
@@ -761,16 +803,23 @@ func (a *clientApp) hudOverlay() core.Node {
 											a.pendingUseHP = true
 										},
 										Style: core.Style{
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Gap:          4,
 											Background:   core.RGBA(0x7f1d1d, 0.88),
 											BorderWidth:  1,
 											BorderColor:  core.RGB(0xf87171),
 											CornerRadius: 9,
-											Padding:      core.Symmetric(7, 6),
+											Padding:      core.Symmetric(5, 6),
 										},
 										Children: []core.Node{
+											core.Image{
+												Source: artImageSource("icon_potion_hp.jpg"),
+												Style:  core.Style{Width: core.Pt(16), Height: core.Pt(16), CornerRadius: 4, Overflow: core.Hidden},
+											},
 											core.Text{
 												ContentFunc: func() string {
-													return fmt.Sprintf("Q 血%d", bagItemCount(a.profileSig.Get(), "health-potion"))
+													return fmt.Sprintf("Q %d", bagItemCount(a.profileSig.Get(), "health-potion"))
 												},
 												Style: textStyle(11, core.RGB(0xfecaca)),
 											},
@@ -782,16 +831,23 @@ func (a *clientApp) hudOverlay() core.Node {
 											a.pendingUseMP = true
 										},
 										Style: core.Style{
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Gap:          4,
 											Background:   core.RGBA(0x1e3a8a, 0.88),
 											BorderWidth:  1,
 											BorderColor:  core.RGB(0x60a5fa),
 											CornerRadius: 9,
-											Padding:      core.Symmetric(7, 6),
+											Padding:      core.Symmetric(5, 6),
 										},
 										Children: []core.Node{
+											core.Image{
+												Source: artImageSource("icon_potion_mp.jpg"),
+												Style:  core.Style{Width: core.Pt(16), Height: core.Pt(16), CornerRadius: 4, Overflow: core.Hidden},
+											},
 											core.Text{
 												ContentFunc: func() string {
-													return fmt.Sprintf("6 蓝%d", bagItemCount(a.profileSig.Get(), "mana-potion"))
+													return fmt.Sprintf("6 %d", bagItemCount(a.profileSig.Get(), "mana-potion"))
 												},
 												Style: textStyle(11, core.RGB(0xbfdbfe)),
 											},

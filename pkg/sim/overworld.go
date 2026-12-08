@@ -91,6 +91,24 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 		}
 		w.stepPlayer(p, peerIDs, dt)
 
+		// Anemo Wind Currents lift players smoothly skyward into Wind-Gliding!
+		for _, wc := range world.WindCurrents {
+			if math.Hypot(float64(p.x-wc.X), float64(p.z-wc.Z)) <= float64(wc.Radius) {
+				ground := world.GroundHeight(w.terrain, p.x, p.z)
+				if p.y < ground+wc.LiftHeight && (p.y > ground+0.08 || p.gliding || p.pendingInput.Flags&protocol.InputFlagJump != 0) {
+					p.gliding = true
+					if p.vy < 9.5 {
+						p.vy = 9.5
+					}
+					p.y += p.vy * dt * 0.45
+					if p.y > ground+wc.LiftHeight {
+						p.y = ground + wc.LiftHeight
+					}
+				}
+				break
+			}
+		}
+
 		// Auto-unlock overworld Teleport Waypoints on approach.
 		if p.profile != nil {
 			for wpIdx, wp := range world.Waypoints {

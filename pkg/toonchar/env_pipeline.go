@@ -73,6 +73,7 @@ type EnvDraw struct {
 type EnvRendererOptions struct {
 	Label           string
 	CameraLayout    *gpu.BindGroupLayout
+	ShadowLayout    *gpu.BindGroupLayout // optional @group(3) DirectionalShadowMap layout
 	ColorFormat     gpu.TextureFormat
 	DepthFormat     gpu.TextureFormat
 	InitialCapacity int
@@ -84,7 +85,7 @@ const (
 	envSceneUniformSize = 14 * 16 // 2 mat4 (8 vec4) + 6 vec4 = 224 bytes
 )
 
-const envWGSL = render3d.CameraWGSL + `
+const envWGSL = render3d.CameraWGSL + render3d.ShadowWGSL + `
 struct EnvMaterialUniform {
 	base_color: vec4<f32>,
 	shadow_color: vec4<f32>,
@@ -168,24 +169,27 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		v = to_eye / dist;
 	}
 
-	// Half-Lambert soft wrap gives Genshin's airy painterly shading instead of harsh black shadows.
+	// Half-Lambert soft wrap modulated by real-time 3x3 PCF directional shadows
+	// so cast shadows shift surfaces smoothly into Genshin's cool periwinkle shadow tint.
 	let ndl_raw = dot(n, l);
+	let shadow_vis = sample_directional_shadow(in.world_pos, n);
 	let half_lambert = clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0);
-	let ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(half_lambert, 0.5)).rgb;
+	let shadowed_ndl = mix(0.18, half_lambert, shadow_vis);
+	let ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(shadowed_ndl, 0.5)).rgb;
 	let shadow_blend = mix(mat.shadow_color.rgb, vec3<f32>(1.0), ramp);
 
 	// Hemisphere sky + meadow ground bounce ambient light.
 	let hemi = mix(scene.ambient_ground.rgb, scene.ambient_sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
 	let lit_diff = albedo.rgb * (shadow_blend * scene.light_color.rgb + hemi);
 
-	// Optional soft stepped specular highlight (water, crystals, polished armor).
+	// Optional soft stepped specular highlight (masked by directional shadow visibility).
 	var lit_spec = vec3<f32>(0.0);
-	if (mat.params.w > 0.001 && ndl_raw > 0.0) {
+	if (mat.params.w > 0.001 && ndl_raw > 0.0 && shadow_vis > 0.35) {
 		let h = normalize(l + v);
 		let ndh = max(dot(n, h), 0.0);
 		let sp = pow(ndh, 36.0);
 		let sp_step = smoothstep(0.32, 0.48, sp);
-		lit_spec = scene.light_color.rgb * (mat.params.w * sp_step);
+		lit_spec = scene.light_color.rgb * (mat.params.w * sp_step * shadow_vis);
 	}
 
 	// Subtle sunlit Fresnel rim highlight.
@@ -290,7 +294,10 @@ func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*
 	if err != nil {
 		return nil, fmt.Errorf("toonchar.env: compile WGSL: %w", err)
 	}
-	layouts := []*gpu.BindGroupLayout{opts.CameraLayout, matLayout, sceneLayout}
+	if opts.ShadowLayout == nil || !opts.ShadowLayout.Valid() {
+		return nil, gpu.Error{Code: gpu.ErrInvalidDescriptor, Message: "toonchar.env: ShadowLayout is required"}
+	}
+	layouts := []*gpu.BindGroupLayout{opts.CameraLayout, matLayout, sceneLayout, opts.ShadowLayout}
 
 	var depthWriteOn, depthWriteOff *gpu.DepthStencilState
 	if opts.DepthFormat != gpu.FormatUndefined {
@@ -438,8 +445,8 @@ func (r *EnvRenderer) Begin() {
 }
 
 // Draw submits a batch of EnvDraw items using the requested blend pass (only draws matching mode).
-func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.BindGroup, atmo EnvSceneAtmosphere, mode EnvBlendMode, draws ...EnvDraw) error {
-	if !r.Valid() || pass == nil || camGroup == nil || !camGroup.Valid() {
+func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shadowGroup *gpu.BindGroup, atmo EnvSceneAtmosphere, mode EnvBlendMode, draws ...EnvDraw) error {
+	if !r.Valid() || pass == nil || camGroup == nil || !camGroup.Valid() || shadowGroup == nil || !shadowGroup.Valid() {
 		return nil
 	}
 	count := 0
@@ -498,6 +505,7 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.
 
 	pass.SetPipeline(pipe)
 	pass.SetBindGroup(0, camGroup)
+	pass.SetBindGroup(3, shadowGroup)
 
 	slot = start
 	for _, d := range draws {

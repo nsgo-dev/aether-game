@@ -237,8 +237,8 @@ func sculptedTreeCanopyMesh() render3d.Mesh {
 // deep stone foundation skirt so hillside cottages stay solidly grounded on slopes.
 func cottageBodyMesh() render3d.Mesh {
 	var b meshBuilder
-	// Deep buried stone foundation skirt preventing slope float
-	b.addBox(math3d.Vec3{Y: -0.75}, math3d.Vec3{X: 5.75, Y: 1.65, Z: 4.75})
+	// Deep buried stone foundation skirt preventing slope float on steep hills
+	b.addBox(math3d.Vec3{Y: -1.35}, math3d.Vec3{X: 5.75, Y: 2.85, Z: 4.75})
 	// Ground stone-and-timber story
 	b.addBox(math3d.Vec3{Y: 2.2}, math3d.Vec3{X: 5.6, Y: 4.4, Z: 4.6})
 	// Slightly cantilevered upper Tudor story
@@ -502,6 +502,27 @@ func distantMountainRingMesh(innerR, outerR float32, segments int) render3d.Mesh
 	}
 	_ = m.GenerateNormals(true, 0)
 	return m
+}
+
+// mountainPeakMesh builds a sculpted individual alpine mountain peak with
+// faceted ridges so distant horizon ranges look poetic against the cloud sky
+// instead of a stretched continuous grey wall.
+func mountainPeakMesh() render3d.Mesh {
+	var b meshBuilder
+	// Main summit + two flanking shoulder ridges
+	b.addFrustum(0, 26.0, 24.0, 1.2, 7, 1)
+	b.appendTransformed(frustumMesh(16.0, 0.8, 17.5, 6, 1), math3d.Translate(math3d.Vec3{X: -14.0, Z: 4.0}))
+	b.appendTransformed(frustumMesh(15.0, 0.8, 15.0, 6, 1), math3d.Translate(math3d.Vec3{X: 13.0, Z: -3.0}))
+	return b.m
+}
+
+// lanternPostMesh builds a charming Mondstadt Sanctuary Plaza lamp post.
+func lanternPostMesh() render3d.Mesh {
+	var b meshBuilder
+	b.addFrustum(0.0, 0.35, 0.24, 0.18, 8, 0.4)
+	b.addFrustum(0.35, 3.15, 0.08, 0.06, 8, 2.0)
+	b.addBox(math3d.Vec3{X: 0.26, Y: 3.05}, math3d.Vec3{X: 0.56, Y: 0.08, Z: 0.08})
+	return b.m
 }
 
 // bossBladeMesh builds a colossal sculpted runic greatsword held by the Boss.

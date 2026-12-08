@@ -78,20 +78,18 @@ func (a *clientApp) bagModal() core.Node {
 				}
 			},
 			Children: []core.Node{
-				core.View{
-					Style: core.Style{
-						Width:          core.Pt(34),
-						Height:         core.Pt(34),
-						Background:     core.RGBA(0x0f172a, 0.72),
-						CornerRadius:   8,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifyCenter,
+				core.Image{
+					SourceFunc: func() core.ImageSource {
+						prof := a.profileSig.Get()
+						return itemIconSource(prof.Equipped[slotIdx])
 					},
-					Children: []core.Node{
-						core.Text{
-							Content: zhEquipSlotNames[slotIdx],
-							Style:   core.Style{Color: core.RGB(0xfcd34d), FontSize: 11, FontWeight: core.FontWeightBold},
-						},
+					Style: core.Style{
+						Width:        core.Pt(36),
+						Height:       core.Pt(36),
+						CornerRadius: 8,
+						BorderWidth:  1,
+						BorderColor:  core.RGBA(0xfcd34d, 0.5),
+						Overflow:     core.Hidden,
 					},
 				},
 				core.View{

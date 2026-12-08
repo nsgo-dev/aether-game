@@ -12,13 +12,13 @@ import (
 
 type proceduralTextureSet struct {
 	sky         *render3d.Cubemap
-	grass       *image.NRGBA
+	grass       image.Image
 	plaza       *image.NRGBA
 	frost       *image.NRGBA
 	astral      *image.NRGBA
-	masonry     *image.NRGBA
-	timber      *image.NRGBA
-	roof        *image.NRGBA
+	masonry     image.Image
+	timber      image.Image
+	roof        image.Image
 	bark        *image.NRGBA
 	leafGreen   *image.NRGBA
 	leafFrost   *image.NRGBA
@@ -41,17 +41,38 @@ var (
 
 func cachedProceduralTextures(sunDir math3d.Vec3) (*proceduralTextureSet, error) {
 	texCacheOnce.Do(func() {
-		texCache.sky, texCacheErr = buildAnimeSkyCubemap(sunDir)
+		// Prefer hand-painted Genshin studio artwork embedded under assets/art/.
+		if skyImg, err := decodeEmbeddedArtImage("sky_mondstadt.jpg"); err == nil {
+			texCache.sky, texCacheErr = render3d.CubemapFromEquirectangular(skyImg, 128, false)
+		} else {
+			texCache.sky, texCacheErr = buildAnimeSkyCubemap(sunDir)
+		}
 		if texCacheErr != nil {
 			return
 		}
-		texCache.grass = texGrassMeadow()
+		if img, err := decodeEmbeddedArtImage("tex_grass.jpg"); err == nil {
+			texCache.grass = img
+		} else {
+			texCache.grass = texGrassMeadow()
+		}
 		texCache.plaza = texCobblePlaza()
 		texCache.frost = texFrostPlaza()
 		texCache.astral = texAstralPlaza()
-		texCache.masonry = texStoneMasonry()
-		texCache.timber = texTimberWall()
-		texCache.roof = texRoofShingles()
+		if img, err := decodeEmbeddedArtImage("tex_stone.jpg"); err == nil {
+			texCache.masonry = img
+		} else {
+			texCache.masonry = texStoneMasonry()
+		}
+		if img, err := decodeEmbeddedArtImage("tex_timber.jpg"); err == nil {
+			texCache.timber = img
+		} else {
+			texCache.timber = texTimberWall()
+		}
+		if img, err := decodeEmbeddedArtImage("tex_roof.jpg"); err == nil {
+			texCache.roof = img
+		} else {
+			texCache.roof = texRoofShingles()
+		}
 		texCache.bark = texTreeBark()
 		texCache.leafGreen = texFoliage(
 			[3]float64{0.22, 0.56, 0.42},

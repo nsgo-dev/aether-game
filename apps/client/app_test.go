@@ -469,3 +469,74 @@ func TestEmbeddedKilnGLBModelsLoadCleanly(t *testing.T) {
 		}
 	}
 }
+
+func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
+	artFiles := []string{
+		"sky_mondstadt.jpg",
+		"tex_grass.jpg",
+		"tex_stone.jpg",
+		"tex_timber.jpg",
+		"tex_roof.jpg",
+		"portrait_vanguard.jpg",
+		"portrait_cleric.jpg",
+		"portrait_arcanist.jpg",
+		"icon_weapon.jpg",
+		"icon_shard.jpg",
+		"icon_potion_hp.jpg",
+		"icon_potion_mp.jpg",
+	}
+	for _, f := range artFiles {
+		img, err := decodeEmbeddedArtImage(f)
+		if err != nil || img == nil || img.Bounds().Dx() < 64 || img.Bounds().Dy() < 64 {
+			t.Fatalf("decodeEmbeddedArtImage(%s) failed: img=%v err=%v", f, img, err)
+		}
+	}
+	for cls := uint8(0); cls < 3; cls++ {
+		src := classPortraitSource(cls)
+		if len(src.Data) == 0 {
+			t.Fatalf("classPortraitSource(%d) returned empty bytes", cls)
+		}
+	}
+	for _, id := range []string{"skyward-blade", "health-potion", "mana-potion", "astral-shard"} {
+		src := itemIconSource(id)
+		if len(src.Data) == 0 {
+			t.Fatalf("itemIconSource(%s) returned empty bytes", id)
+		}
+	}
+}
+
+func TestHUDMountsHeroPortraitAndPhaseBanner(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "portrait-hud",
+			name:          "旅行者",
+			classIdx:      0,
+			fillBots:      true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if _, ok := state.session.Snapshot(); ok {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if app.Find("id:hud-hero-portrait") == nil {
+		t.Fatalf("expected id:hud-hero-portrait to mount in HUD")
+	}
+	state.phaseBannerText = "阶段 2 · 苍穹星陨"
+	state.phaseBannerUntil = time.Now().Add(2 * time.Second)
+	for range 4 {
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if app.Find("id:phase-banner") == nil {
+		t.Fatalf("expected id:phase-banner to appear during active Boss phase announcement")
+	}
+}

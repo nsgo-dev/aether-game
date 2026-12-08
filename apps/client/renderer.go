@@ -68,14 +68,17 @@ type toonRenderer struct {
 	charPipe  *toonchar.Renderer
 	skyPipe   *render3d.SkyboxPipeline
 	skyGroup  *gpu.BindGroup
+	shadowMap *render3d.DirectionalShadowMap
 	trailPipe *render3d.TrailRenderer
 	postStack *render3d.PostStack3D
 	camera    *render3d.CameraBuffer
 	defaults  *render3d.MaterialDefaults
 
-	rigBundle   *toonchar.RigBundle
-	classAssets [3]classGPUAssets
-	peerAnims   map[netplay.PeerID]*peerAnimState
+	rigBundle        *toonchar.RigBundle
+	classAssets      [3]classGPUAssets
+	customAvatarMesh *render3d.GPUSkinnedMesh
+	customAvatarMat  *render3d.GPUToonMaterial
+	peerAnims        map[netplay.PeerID]*peerAnimState
 	lastDrawAt  time.Time
 	startTime   time.Time
 
@@ -83,8 +86,9 @@ type toonRenderer struct {
 	discMesh      *render3d.GPUMesh
 	vDiscMesh     *render3d.GPUMesh
 	hillRingMesh  *render3d.GPUMesh
-	mountainMesh  *render3d.GPUMesh
-	overworldMesh *render3d.GPUMesh
+	mountainMesh   *render3d.GPUMesh
+	lanternMesh    *render3d.GPUMesh
+	overworldMesh  *render3d.GPUMesh
 	terrain       *world3d.Heightmap
 	sphereMesh    *render3d.GPUMesh
 
@@ -155,7 +159,7 @@ type toonRenderer struct {
 	frames    int
 }
 
-func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
+func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string) error {
 	*r = toonRenderer{
 		cx:        cx,
 		peerAnims: make(map[netplay.PeerID]*peerAnimState),
@@ -206,9 +210,21 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 		return fmt.Errorf("post3d stack: %w", err)
 	}
 
+	shadowOpts := render3d.DefaultShadowMapOptions()
+	shadowOpts.Label = "aether.shadow"
+	shadowOpts.Resolution = 512
+	shadowOpts.PCFKernel = render3d.ShadowFilterPCF3x3
+	shadowOpts.MaxCasters = 256
+	shadowOpts.Retained = true
+	shadowMap, err := render3d.NewDirectionalShadowMap(cx, dev, shadowOpts)
+	if err != nil {
+		return fmt.Errorf("shadow map: %w", err)
+	}
+
 	envPipe, err := toonchar.NewEnvRenderer(cx, dev, toonchar.EnvRendererOptions{
 		Label:           "aether.env",
 		CameraLayout:    cam.Layout(),
+		ShadowLayout:    shadowMap.Layout(),
 		ColorFormat:     postStack.ColorFormat(),
 		DepthFormat:     postStack.DepthFormat(),
 		InitialCapacity: 384,
@@ -352,7 +368,10 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	if r.hillRingMesh, err = uploadMesh("aether.hills", rollingHillRingMesh(sim.DefaultArenaRadius-0.3, sim.DefaultArenaRadius+28.0, 56)); err != nil {
 		return err
 	}
-	if r.mountainMesh, err = uploadMesh("aether.mountains", distantMountainRingMesh(96.0, 160.0, 64)); err != nil {
+	if r.mountainMesh, err = uploadMesh("aether.peak", mountainPeakMesh()); err != nil {
+		return err
+	}
+	if r.lanternMesh, err = uploadMesh("aether.lantern", lanternPostMesh()); err != nil {
 		return err
 	}
 
@@ -597,6 +616,26 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 		return err
 	}
 
+	// Optional user-supplied high-poly glTF/VRM .glb character model via -avatar <file.glb>.
+	if avatarPath != "" {
+		av, err := toonchar.LoadCustomAvatarGLB(avatarPath)
+		if err != nil {
+			return fmt.Errorf("custom avatar: %w", err)
+		}
+		if r.customAvatarMesh, err = render3d.UploadSkinnedMesh(cx, dev, av.Mesh, render3d.MeshUpload{Label: "custom.avatar", Retained: true}); err != nil {
+			return fmt.Errorf("upload custom avatar: %w", err)
+		}
+		var avTex *render3d.GPUTexture
+		if av.Albedo != nil {
+			if avTex, err = uploadSRGB("custom.avatar.tex", av.Albedo); err != nil {
+				return fmt.Errorf("upload custom avatar texture: %w", err)
+			}
+		}
+		if r.customAvatarMat, err = makeCharMat("custom.avatar.mat", [3]float32{1, 1, 1}, avTex, 0.0016); err != nil {
+			return fmt.Errorf("custom avatar material: %w", err)
+		}
+	}
+
 	makeEnv := func(label string, d toonchar.EnvMaterialDesc) (*toonchar.EnvMaterial, error) {
 		if d.RampTexture == nil {
 			d.RampTexture = envRampTex
@@ -740,7 +779,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 		return err
 	}
 	if r.matBossGold, err = makeEnv("env.boss.gold", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{0.96, 0.80, 0.38, 0.82}, Emissive: 0.88, FogStrength: 0.35,
+		BaseColor: [4]float32{0.96, 0.80, 0.42, 0.48}, Emissive: 0.72, FogStrength: 0.35,
 	}); err != nil {
 		return err
 	}
@@ -755,7 +794,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 		return err
 	}
 	if r.matShield, err = makeEnv("env.shield", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{0.34, 0.80, 0.98, 0.86}, Emissive: 0.72, FogStrength: 0.4,
+		BaseColor: [4]float32{0.34, 0.80, 0.98, 0.48}, Emissive: 0.65, FogStrength: 0.4,
 	}); err != nil {
 		return err
 	}
@@ -784,6 +823,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	r.charPipe = charPipe
 	r.skyPipe = skyPipe
 	r.skyGroup = skyGroup
+	r.shadowMap = shadowMap
 	r.trailPipe = trailPipe
 	r.postStack = postStack
 	r.camera = cam
@@ -856,7 +896,7 @@ func (r *toonRenderer) addSoftShadow(x, y, z, radius float32) {
 	})
 }
 
-func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool) error {
+func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
 	if !r.ready() {
 		return nil
 	}
@@ -884,17 +924,21 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 
 	if lobbyPreview {
-		// Heroic Genshin character-showcase framing: hero on right, Mondstadt hills & sky behind.
-		focus = math3d.Vec3{X: -0.78, Y: 1.08, Z: 0.0}
-		camDist = 4.05
-		camPitch = 0.14
-		camYaw = 0.18
+		// Heroic Genshin character-showcase framing: hero clearly on right, sunlit clouds & Mondstadt town behind.
+		focus = math3d.Vec3{X: -0.78, Y: 1.05, Z: 0.0}
+		camDist = 3.95
+		camPitch = 0.12
+		camYaw = 0.16
 	} else {
 		if camDist <= 0 {
 			camDist = cameraDistance
 		}
 		if camPitch <= 0 {
 			camPitch = cameraPitch
+		}
+		if shakeAmt > 0.001 {
+			focus.X += float32(math.Sin(float64(elapsedSec*65))) * shakeAmt
+			focus.Y += float32(math.Cos(float64(elapsedSec*78))) * shakeAmt * 0.7
 		}
 	}
 
@@ -928,13 +972,20 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 
 	arenaR := sim.DefaultArenaRadius
-	// Sweeping Dragonspine-style distant horizon mountain range melting into aerial perspective mist!
-	r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-		Mesh:      r.mountainMesh,
-		Material:  r.matMountain,
-		Transform: math3d.Mat4Identity(),
-		Blend:     toonchar.EnvOpaque,
-	})
+	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky.
+	for i := range 9 {
+		ang := float64(i)*(2*math.Pi/9.0) + 0.25
+		dist := float32(118.0 + float64(i%3)*14.0)
+		mx := float32(math.Cos(ang)) * dist
+		mz := float32(math.Sin(ang)) * dist
+		sc := float32(0.72 + float64(i%4)*0.18)
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+			Mesh:      r.mountainMesh,
+			Material:  r.matMountain,
+			Transform: math3d.Translate(math3d.Vec3{X: mx, Y: -6.0, Z: mz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: sc * 1.1, Y: sc * 0.85, Z: sc * 1.1})),
+			Blend:     toonchar.EnvOpaque,
+		})
+	}
 
 	if snap.Zone == protocol.ZoneHub {
 		r.envDraws = append(r.envDraws,
@@ -1066,12 +1117,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			})
 		}
 
-		// Four Mondstadt half-timbered town cottages encircling Sanctuary Plaza.
+		// Four Mondstadt half-timbered cottages set cleanly back on the rolling hills (no column obstruction).
 		cottages := [][4]float32{
-			{-19.5, -15.0, 0.55, 1.0},
-			{19.5, -15.0, -0.55, 1.0},
-			{-20.5, 11.5, 1.15, 0.95},
-			{20.5, 11.5, -1.15, 0.95},
+			{-24.5, -18.5, 0.58, 1.05},
+			{24.5, -18.5, -0.58, 1.05},
+			{-25.0, 14.5, 1.18, 1.00},
+			{25.0, 14.5, -1.18, 1.00},
 		}
 		for _, c := range cottages {
 			cy := world.GroundHeight(r.terrain, c[0], c[1])
@@ -1080,6 +1131,139 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{Mesh: r.cottageMesh, Material: r.matTimberWall, Transform: xf, Blend: toonchar.EnvOpaque},
 				toonchar.EnvDraw{Mesh: r.roofMesh, Material: r.matRoofTile, Transform: xf, Blend: toonchar.EnvOpaque},
 			)
+		}
+
+		// Six warm glowing Mondstadt Sanctuary street lanterns lining left/right flanks (keeping south sightline 100% clear!).
+		for i := range 6 {
+			ang := float64(i) * (2 * math.Pi / 6.0)
+			lx := float32(math.Cos(ang)) * 14.2
+			lz := float32(math.Sin(ang)) * 14.2
+			ly := world.GroundHeight(r.terrain, lx, lz)
+			rot := float32(math.Atan2(float64(-lx), float64(-lz))) + math.Pi/2
+			lBase := math3d.Translate(math3d.Vec3{X: lx, Y: ly, Z: lz}).Mul(math3d.RotateY(rot))
+			r.envDraws = append(r.envDraws,
+				toonchar.EnvDraw{Mesh: r.lanternMesh, Material: r.matTreeTrunk, Transform: lBase, Blend: toonchar.EnvOpaque},
+				toonchar.EnvDraw{
+					Mesh:      r.sphereMesh,
+					Material:  r.matBossGold,
+					Transform: lBase.Mul(math3d.Translate(math3d.Vec3{X: 0.48, Y: 2.84})).Mul(math3d.Scale(math3d.Vec3{X: 0.16, Y: 0.22, Z: 0.16})),
+					Blend:     toonchar.EnvAdditive,
+				},
+			)
+		}
+
+		// Stepped pale-limestone garden roads leading from Sanctuary Plaza toward Windcliff, Lake, and Ruins.
+		roadDirs := [][2]float32{{-0.82, -0.57}, {-0.38, 0.92}, {0.86, 0.50}}
+		for _, dir := range roadDirs {
+			for step := 1; step <= 8; step++ {
+				d := 14.8 + float32(step)*2.4
+				rx := dir[0] * d
+				rz := dir[1] * d
+				ry := world.GroundHeight(r.terrain, rx, rz)
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.discMesh,
+					Material:  r.matStone,
+					Transform: math3d.Translate(math3d.Vec3{X: rx, Y: ry + 0.04, Z: rz}).Mul(math3d.Scale(math3d.Vec3{X: 1.35, Y: 1, Z: 1.35})),
+					Blend:     toonchar.EnvOpaque,
+				})
+			}
+		}
+
+		// Authoritative Anemo Wind Current Updrafts: rising emerald-cyan wind rings & luminous wind motes.
+		for wi, wc := range world.WindCurrents {
+			wy := world.GroundHeight(r.terrain, wc.X, wc.Z)
+			for ring := range 4 {
+				phase := float32(math.Mod(float64(elapsedSec*1.15+float32(ring)*0.25+float32(wi)*0.17), 1.0))
+				ry := wy + 0.35 + phase*wc.LiftHeight*0.82
+				rad := wc.Radius * (0.46 + 0.34*float32(math.Sin(float64(phase)*math.Pi)))
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matHealFX,
+					Transform: math3d.Translate(math3d.Vec3{X: wc.X, Y: ry, Z: wc.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec*2.6 + float32(ring))).Mul(math3d.Scale(math3d.Vec3{X: rad, Y: rad, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				})
+			}
+			for m := range 3 {
+				phase := float32(math.Mod(float64(elapsedSec*0.9+float32(m)*0.33+float32(wi)*0.41), 1.0))
+				ang := elapsedSec*3.2 + float32(m)*2.094
+				mx := wc.X + float32(math.Cos(float64(ang)))*wc.Radius*0.55
+				mz := wc.Z + float32(math.Sin(float64(ang)))*wc.Radius*0.55
+				my := wy + 0.6 + phase*wc.LiftHeight*0.85
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.vDiscMesh,
+					Material:  r.matGlowMote,
+					Transform: math3d.Translate(math3d.Vec3{X: mx, Y: my, Z: mz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.28, Y: 0.28, Z: 0.28})),
+					Blend:     toonchar.EnvAdditive,
+				})
+			}
+		}
+
+		// Eastern Ancient Ruins Colonnade (6 limestone columns surrounding a golden relic altar at 38, 22).
+		ruinsX, ruinsZ := float32(38.0), float32(22.0)
+		ruinsY := world.GroundHeight(r.terrain, ruinsX, ruinsZ)
+		r.envDraws = append(r.envDraws,
+			toonchar.EnvDraw{
+				Mesh:      r.discMesh,
+				Material:  r.matStone,
+				Transform: math3d.Translate(math3d.Vec3{X: ruinsX, Y: ruinsY + 0.14, Z: ruinsZ}).Mul(math3d.Scale(math3d.Vec3{X: 6.4, Y: 1, Z: 6.4})),
+				Blend:     toonchar.EnvOpaque,
+			},
+			toonchar.EnvDraw{
+				Mesh:      r.crystalMesh,
+				Material:  r.matGoldFX,
+				Transform: math3d.Translate(math3d.Vec3{X: ruinsX, Y: ruinsY + 2.35 + 0.16*float32(math.Sin(float64(elapsedSec*2.1))), Z: ruinsZ}).Mul(math3d.RotateY(elapsedSec * 0.85)).Mul(math3d.Scale(math3d.Vec3{X: 0.55, Y: 0.88, Z: 0.55})),
+				Blend:     toonchar.EnvOpaque,
+			},
+		)
+		for ci := range 6 {
+			ang := float64(ci) * (2 * math.Pi / 6.0)
+			cx := ruinsX + float32(math.Cos(ang))*5.2
+			cz := ruinsZ + float32(math.Sin(ang))*5.2
+			cy := world.GroundHeight(r.terrain, cx, cz)
+			hScale := float32(0.88)
+			if ci%2 == 1 {
+				hScale = 0.62 // weathered broken ruin pillar silhouette
+			}
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      r.columnMesh,
+				Material:  r.matStone,
+				Transform: math3d.Translate(math3d.Vec3{X: cx, Y: cy, Z: cz}).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: hScale, Z: 0.72})),
+				Blend:     toonchar.EnvOpaque,
+			})
+		}
+
+		// Emerald Lake Wooden Pier extending from the northern shore (-16, 28..35).
+		pierX := float32(-16.0)
+		pierY := float32(0.24)
+		r.envDraws = append(r.envDraws,
+			toonchar.EnvDraw{
+				Mesh:      r.boxMesh,
+				Material:  r.matTreeTrunk,
+				Transform: math3d.Translate(math3d.Vec3{X: pierX, Y: pierY, Z: 31.5}).Mul(math3d.Scale(math3d.Vec3{X: 2.5, Y: 0.22, Z: 7.4})),
+				Blend:     toonchar.EnvOpaque,
+			},
+			toonchar.EnvDraw{
+				Mesh:      r.lanternMesh,
+				Material:  r.matTreeTrunk,
+				Transform: math3d.Translate(math3d.Vec3{X: pierX + 1.1, Y: pierY + 0.05, Z: 34.8}).Mul(math3d.RotateY(math.Pi)),
+				Blend:     toonchar.EnvOpaque,
+			},
+			toonchar.EnvDraw{
+				Mesh:      r.sphereMesh,
+				Material:  r.matBossGold,
+				Transform: math3d.Translate(math3d.Vec3{X: pierX + 0.62, Y: pierY + 2.89, Z: 34.8}).Mul(math3d.Scale(math3d.Vec3{X: 0.16, Y: 0.22, Z: 0.16})),
+				Blend:     toonchar.EnvAdditive,
+			},
+		)
+		for _, pz := range []float32{28.5, 31.5, 34.6} {
+			for _, pxOff := range []float32{-1.15, 1.15} {
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.boxMesh,
+					Material:  r.matTreeTrunk,
+					Transform: math3d.Translate(math3d.Vec3{X: pierX + pxOff, Y: pierY - 0.55, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 0.26, Y: 1.55, Z: 0.26})),
+					Blend:     toonchar.EnvOpaque,
+				})
+			}
 		}
 
 		// Iconic Mondstadt Windmill on the NW Windcliff ridge.
@@ -1294,6 +1478,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if snap.Boss.Flags&protocol.BossFlagExposed != 0 {
 			bossMat = r.matBossExposed
 		}
+		if bossFlash {
+			bossMat = r.matBossCast
+		}
 		bob := float32(math.Sin(float64(animT*2.4))) * 0.14
 		bossBase := math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: snap.Boss.Y + bob, Z: snap.Boss.Z}).Mul(math3d.RotateY(snap.Boss.Yaw))
 		r.addSoftShadow(snap.Boss.X, snap.Boss.Y, snap.Boss.Z, 2.3)
@@ -1307,11 +1494,11 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			},
 			// Heroic sculpted Boss body
 			toonchar.EnvDraw{Mesh: bossGeo, Material: bossMat, Transform: bossBase, Blend: toonchar.EnvOpaque},
-			// Colossal glowing runic greatsword held at Boss's right side
+			// Colossal glowing runic greatsword gripped firmly in Boss's right gauntlet (swings during cast/attacks)
 			toonchar.EnvDraw{
 				Mesh:      r.bossBladeMesh,
 				Material:  r.matGoldFX,
-				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{X: 1.65, Y: 1.10, Z: 0.35})).Mul(math3d.RotateZ(-0.28)).Mul(math3d.RotateX(0.18)),
+				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{X: 1.44, Y: 1.28, Z: 0.16})).Mul(math3d.RotateX(0.32 + 0.45*snap.Boss.CastProgress + 0.14*float32(math.Sin(float64(elapsedSec*2.8))))).Mul(math3d.RotateZ(-0.22)),
 				Blend:     toonchar.EnvOpaque,
 			},
 			// Glowing arcane solar core crystal in chest
@@ -1321,7 +1508,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{Y: 2.25, Z: 0.72})).Mul(math3d.Scale(math3d.Vec3{X: 0.34, Y: 0.44, Z: 0.34})),
 				Blend:     toonchar.EnvAdditive,
 			},
-			// Sleek delicate additive golden astrolabe crown rings hovering high behind head
+			// Sleek delicate additive golden astrolabe crown rings hovering high behind head (vertical + horizontal crown so silhouette pops from any angle)
 			toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  accentMat,
@@ -1331,7 +1518,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matBossGold,
-				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{Y: 4.10, Z: -0.68})).Mul(math3d.RotateZ(-elapsedSec * 1.15)).Mul(math3d.Scale(math3d.Vec3{X: 0.96, Y: 0.96, Z: 1})),
+				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{Y: 4.25})).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(-elapsedSec * 1.15)).Mul(math3d.Scale(math3d.Vec3{X: 1.32, Y: 1.32, Z: 1})),
 				Blend:     toonchar.EnvAdditive,
 			},
 			// Sleek glowing celestial energy wings flanking Boss's back
@@ -1491,12 +1678,24 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.trailPipe.AppendTrail(animState.trail, camBasis)
 		}
 
-		ca := r.classAssets[int(p.Class)%len(r.classAssets)]
-		bodyMat := ca.bodyMat
-		if p.Flags&protocol.PlayerFlagShielded != 0 {
-			bodyMat = r.matShieldChar
+		if r.customAvatarMesh != nil && r.customAvatarMat != nil && p.PeerID == localPeer {
+			avMat := r.customAvatarMat
+			if p.Flags&protocol.PlayerFlagShielded != 0 {
+				avMat = r.matShieldChar
+			}
+			r.charDraws = append(r.charDraws, toonchar.Draw{
+				Mesh:        r.customAvatarMesh,
+				Material:    avMat,
+				SkinPalette: animState.palette,
+			})
+		} else {
+			ca := r.classAssets[int(p.Class)%len(r.classAssets)]
+			bodyMat := ca.bodyMat
+			if p.Flags&protocol.PlayerFlagShielded != 0 {
+				bodyMat = r.matShieldChar
+			}
+			r.appendCharacterDraws(ca, bodyMat, animState.palette, headFwd, headRight)
 		}
-		r.appendCharacterDraws(ca, bodyMat, animState.palette, headFwd, headRight)
 
 		if p.Flags&protocol.PlayerFlagGliding != 0 {
 			wingBase := worldMat.Mul(math3d.Translate(math3d.Vec3{Y: 1.52, Z: -0.25}))
@@ -1606,8 +1805,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		case protocol.EventReaction, protocol.EventCritHit:
 			burst := 0.9 + 2.5*u
 			mat := r.matBossGold
+			partMat := r.matGlowMote
 			if fx.ev.Kind == protocol.EventReaction {
 				mat = r.matArcaneFX
+				partMat = r.matCrystal
 			}
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
@@ -1623,6 +1824,25 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
+			// 12-particle radial elemental burst for crisp Genshin impact feedback.
+			for k := range 12 {
+				ang := float64(k)*(2*math.Pi/12.0) + float64(fx.ev.ID)*0.37
+				rad := 0.45 + u*2.85*(0.75+0.25*float32(k%3))
+				px := fx.ev.ToX + float32(math.Cos(ang))*rad
+				pz := fx.ev.ToZ + float32(math.Sin(ang))*rad
+				py := 1.25 + float32(math.Sin(float64(u)*math.Pi))*1.6 + float32(k%3)*0.22
+				sc := 0.36 * (1.0 - u*0.72)
+				pm := partMat
+				if k%2 == 1 {
+					pm = mat
+				}
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.vDiscMesh,
+					Material:  pm,
+					Transform: math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc})),
+					Blend:     toonchar.EnvAdditive,
+				})
+			}
 		case protocol.EventLootDrop:
 			rad := 0.6 + 0.6*u
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -1678,12 +1898,41 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		return err
 	}
 
+	// Real-time 512x512 3x3 PCF Directional Shadow Map pass for crisp Genshin sunlit shadows.
+	shadowCfg := render3d.DefaultDirectionalShadowConfig()
+	shadowCfg.Direction = sunDir
+	shadowCfg.Target = math3d.Vec3{X: focus.X, Y: 0, Z: focus.Z}
+	shadowCfg.OrthoSize = 68.0
+	shadowCfg.DepthRange = 130.0
+	shadowCfg.Resolution = r.shadowMap.Resolution()
+	shadowCfg.DepthBias = 0.0022
+	shadowCfg.NormalBias = 0.06
+	shadowCfg.PCFKernel = render3d.ShadowFilterPCF3x3
+	shadowCfg.Strength = 0.85
+	shadowCfg.TexelSnap = true
+	if _, err := r.shadowMap.Update(dev, shadowCfg); err != nil {
+		return err
+	}
+	shadowPass := r.shadowMap.BeginShadowPass(dev, frame)
+	for _, d := range r.envDraws {
+		if d.Blend != toonchar.EnvOpaque || d.Mesh == nil || !d.Mesh.Valid() {
+			continue
+		}
+		// Skip ground/horizon terrain from casting self-shadow acne; all structures, trees, bosses cast shadows.
+		if d.Mesh == r.overworldMesh || d.Mesh == r.hillRingMesh || d.Mesh == r.mountainMesh || d.Mesh == r.discMesh {
+			continue
+		}
+		r.shadowMap.DrawCaster(shadowPass, d.Mesh, d.Transform)
+	}
+	shadowPass.End()
+	shadowGroup := r.shadowMap.BindGroup()
+
 	r.envPipe.Begin()
 	r.charPipe.Begin()
 
 	pass := r.postStack.BeginScenePass(frame, skyColor)
-	// 1. Opaque painterly world, mountains, cottages, trees, bosses, monsters.
-	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), atmo, toonchar.EnvOpaque, r.envDraws...); err != nil {
+	// 1. Opaque painterly world, mountains, cottages, trees, bosses, monsters (receiving 3x3 PCF shadows!).
+	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), shadowGroup, atmo, toonchar.EnvOpaque, r.envDraws...); err != nil {
 		pass.End()
 		return err
 	}
@@ -1692,15 +1941,15 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		pass.End()
 		return err
 	}
-	// 3. Sunlit Genshin cloud skybox at far depth 1.0.
+	// 3. Makoto Shinkai / Mondstadt hand-painted cloud skybox at far depth 1.0.
 	r.skyPipe.Draw(pass, r.skyGroup)
 	// 4. Translucent alpha pass: soft contact shadows, feathered stone plaza, shimmering water, Domain portal veils, translucent telegraphs.
-	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), atmo, toonchar.EnvAlpha, r.envDraws...); err != nil {
+	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), shadowGroup, atmo, toonchar.EnvAlpha, r.envDraws...); err != nil {
 		pass.End()
 		return err
 	}
 	// 5. Additive luminous glow pass: wind motes, delicate astrolabe halos, energy slashes, magic VFX + 3D ribbon trails.
-	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), atmo, toonchar.EnvAdditive, r.envDraws...); err != nil {
+	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), shadowGroup, atmo, toonchar.EnvAdditive, r.envDraws...); err != nil {
 		pass.End()
 		return err
 	}
