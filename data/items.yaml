@@ -1,0 +1,84 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/inventory.v1.json
+version: 1
+items:
+  - id: aether-shard
+    name: Aether Shard
+    description: Crystallized resonance dropped by dungeon guardians.
+    maxStack: 999
+    tags: [currency, material]
+
+  # Weapons
+  - id: skyward-blade
+    name: Skyward Blade
+    description: Light wind-forged weapon suited for spire expeditions.
+    equip: weapon
+    tags: [rare, gear]
+    stats:
+      power: 14
+      health: 30
+  - id: celestial-staff
+    name: Celestial Staff
+    description: Resonant conduit channeling radiant and arcane strikes.
+    equip: weapon
+    tags: [epic, gear]
+    stats:
+      power: 24
+      health: 50
+      mana: 25
+  - id: aether-relic-blade
+    name: Aether Relic
+    description: Five-star ancient relic resonating with pure astral light.
+    equip: weapon
+    tags: [legendary, gear]
+    stats:
+      power: 42
+      health: 85
+      move_speed: 0.6
+
+  # Armor
+  - id: knight-cuirass
+    name: Knight Cuirass
+    description: Favonius-styled plate reinforcing front-line vitality.
+    equip: armor
+    tags: [rare, gear]
+    stats:
+      health: 80
+      power: 6
+  - id: starweave-robe
+    name: Starweave Robe
+    description: Flowing celestial vestment with deep mana reserves.
+    equip: armor
+    tags: [epic, gear]
+    stats:
+      health: 65
+      mana: 40
+      power: 16
+  - id: aether-aegis-plate
+    name: Aether Aegis Plate
+    description: Five-star sanctuary armor woven from astral alloy.
+    equip: armor
+    tags: [legendary, gear]
+    stats:
+      health: 140
+      power: 22
+      move_speed: 0.5
+
+  # Trinkets
+  - id: windsong-signet
+    name: Windsong Signet
+    description: Swift silver band that lightens every step.
+    equip: trinket
+    tags: [epic, gear]
+    stats:
+      power: 14
+      move_speed: 0.8
+  - id: dawn-emblem
+    name: Emblem of Dawn
+    description: Five-star insignia awarded to masters of the Aether Spire.
+    equip: trinket
+    tags: [legendary, gear]
+    stats:
+      power: 32
+      health: 70
+      mana: 30
+      move_speed: 0.6

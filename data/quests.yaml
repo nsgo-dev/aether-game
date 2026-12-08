@@ -1,0 +1,60 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/quest.v1.json
+version: 1
+quests:
+  - id: enter-spire
+    title: Into the Aether Spire
+    description: Cross the sanctuary portal and enter the dungeon encounter.
+    autoStart: true
+    objectives:
+      - id: reach-spire
+        kind: reach
+        target: spire-dungeon
+        text: Enter the Aether Spire
+    rewards:
+      - kind: item
+        id: aether-shard
+        amount: 4
+      - kind: xp
+        id: xp
+        amount: 80
+  - id: slay-sentinel
+    title: Silence the Sentinel
+    description: Defeat the Aether Sentinel and gather resonance shards.
+    autoStart: true
+    requires: [enter-spire]
+    objectives:
+      - id: defeat-sentinel
+        kind: defeat
+        target: aether-sentinel
+        count: 1
+        text: Defeat Aether Sentinel
+      - id: collect-shards
+        kind: collect
+        target: aether-shard
+        count: 3
+        text: Collect Aether Shards
+    rewards:
+      - kind: item
+        id: skyward-blade
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 220
+  - id: master-spire
+    title: Master of the Spire
+    description: Clear the Aether Spire three times to earn the Emblem of Dawn.
+    autoStart: true
+    requires: [slay-sentinel]
+    objectives:
+      - id: defeat-three
+        kind: defeat
+        target: aether-sentinel
+        count: 3
+        text: Defeat Aether Sentinel (3x)
+    rewards:
+      - kind: item
+        id: dawn-emblem
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 480

@@ -61,6 +61,7 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	want := protocol.Snapshot{
 		RoomID:         7,
 		Tick:           1234,
+		Zone:           protocol.ZoneDungeon,
 		EncounterState: protocol.EncounterActive,
 		EncounterSec:   41.5,
 		Boss: protocol.BossSnapshot{
@@ -128,5 +129,42 @@ func TestSnapshotRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("DecodeSnapshot = %+v, want %+v", got, want)
+	}
+}
+
+func TestCommandAndProfileRoundTrip(t *testing.T) {
+	cmd := protocol.Command{Kind: protocol.CmdEquipBagSlot, Arg: 3}
+	gotCmd, err := protocol.DecodeCommand(protocol.EncodeCommand(cmd))
+	if err != nil {
+		t.Fatalf("DecodeCommand: %v", err)
+	}
+	if gotCmd != cmd {
+		t.Fatalf("DecodeCommand = %+v, want %+v", gotCmd, cmd)
+	}
+
+	prof := protocol.ProfileUpdate{
+		Level:      3,
+		XP:         110,
+		NextXP:     390,
+		Clears:     4,
+		BonusHP:    160,
+		BonusPower: 42,
+		BonusSpeed: 0.6,
+		Equipped:   [3]string{"aether-relic-blade", "knight-cuirass", ""},
+		Bag: []protocol.BagItemView{
+			{Slot: 0, ItemID: "aether-shard", Count: 18},
+			{Slot: 1, ItemID: "windsong-signet", Count: 1},
+		},
+		Quests: []protocol.QuestView{
+			{Title: "Silence the Sentinel", Summary: "Defeat Aether Sentinel 1/1", Completed: true},
+		},
+		LastNotice: "Loot: Aether Relic",
+	}
+	gotProf, err := protocol.DecodeProfile(protocol.EncodeProfile(prof))
+	if err != nil {
+		t.Fatalf("DecodeProfile: %v", err)
+	}
+	if !reflect.DeepEqual(gotProf, prof) {
+		t.Fatalf("DecodeProfile = %+v, want %+v", gotProf, prof)
 	}
 }

@@ -69,6 +69,18 @@ input:
       bindings:
         - kind: keyCode
           code: KeyR
+    - name: bag
+      bindings:
+        - kind: keyCode
+          code: KeyB
+    - name: auto_equip
+      bindings:
+        - kind: keyCode
+          code: KeyG
+    - name: toggle_zone
+      bindings:
+        - kind: keyCode
+          code: KeyH
   axes:
     - name: move_x
       negative: left

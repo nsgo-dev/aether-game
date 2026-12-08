@@ -32,6 +32,7 @@ type appOptions struct {
 	name       string
 	classIdx   uint8
 	fillBots   bool
+	startInHub bool
 	transport  netplay.Transport
 	serverPeer netplay.PeerID
 }
@@ -39,6 +40,7 @@ type appOptions struct {
 type hudViewModel struct {
 	connected         bool
 	mode              string
+	zone              uint8
 	roomID            uint64
 	encounterState    uint8
 	encounterSec      float32
@@ -52,6 +54,9 @@ type hudViewModel struct {
 	partyLine         string
 	feedLine          string
 	bannerLine        string
+	profileOpen       bool
+	profileLine       string
+	questLine         string
 	className         string
 	skillLabels       [protocol.AbilitySlots]string
 	selfHP            int32
@@ -74,10 +79,11 @@ type clientApp struct {
 	hud       *core.Signal[hudViewModel]
 	gpuStatus *core.Signal[string]
 
-	camYaw     float32
-	dragging   bool
-	lastMouse  core.Point
-	allyTarget netplay.PeerID
+	camYaw      float32
+	dragging    bool
+	lastMouse   core.Point
+	allyTarget  netplay.PeerID
+	profileOpen bool
 
 	lastSnap    protocol.Snapshot
 	hasSnap     bool
@@ -108,6 +114,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("ally2", input.Key("f2"))
 	actions.Bind("ally3", input.Key("f3"))
 	actions.Bind("restart", input.Key("r"))
+	actions.Bind("bag", input.Key("b"))
+	actions.Bind("auto_equip", input.Key("g"))
+	actions.Bind("toggle_zone", input.Key("h"))
 	actions.BindAxis("move_x", "left", "right")
 	actions.BindAxis("move_z", "forward", "backward")
 	stopKeys := actions.WatchKeys(cx)
@@ -149,6 +158,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 			RoomCapacity: 5,
 			TickRate:     sim.DefaultTickRate,
 			FillBots:     opts.fillBots,
+			StartInHub:   opts.startInHub,
 			HostStep:     2 * time.Millisecond,
 		})
 		ctx, cancel := context.WithCancel(context.Background())
@@ -235,6 +245,19 @@ func (a *clientApp) step() {
 	if a.actions.JustPressed("restart") {
 		flags |= protocol.InputFlagRestart
 	}
+	if a.actions.JustPressed("bag") {
+		a.profileOpen = !a.profileOpen
+	}
+	if a.actions.JustPressed("auto_equip") {
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
+	}
+	if a.actions.JustPressed("toggle_zone") {
+		if a.hasSnap && a.lastSnap.Zone == protocol.ZoneHub {
+			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon})
+		} else {
+			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
+		}
+	}
 
 	_ = a.session.Step(protocol.Input{
 		MoveX:      worldX,
@@ -307,6 +330,8 @@ func formatFeedEvent(ev protocol.CombatEvent) string {
 		return fmt.Sprintf("CONVERGE   %s", ev.Label)
 	case protocol.EventTaunt:
 		return "TAUNT      Threat secured"
+	case protocol.EventLootDrop:
+		return "LOOT       " + ev.Label
 	default:
 		return ""
 	}
@@ -317,6 +342,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	vm := hudViewModel{
 		connected:         true,
 		mode:              a.mode,
+		zone:              snap.Zone,
 		roomID:            snap.RoomID,
 		encounterState:    snap.EncounterState,
 		encounterSec:      snap.EncounterSec,
@@ -328,6 +354,11 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		bossInterruptible: snap.Boss.Flags&protocol.BossFlagInterruptible != 0,
 		bossExposed:       snap.Boss.Flags&protocol.BossFlagExposed != 0,
 		feedLine:          strings.Join(a.combatFeed, "\n"),
+		profileOpen:       a.profileOpen,
+	}
+	if prof, ok := a.session.Profile(); ok {
+		vm.profileLine = a.formatProfileSummary(prof)
+		vm.questLine = formatQuestTracker(prof)
 	}
 
 	var party []string
@@ -376,6 +407,48 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		vm.bannerLine = fmt.Sprintf("PARTY WIPED  %.1fs  ·  Press R to retry", snap.EncounterSec)
 	}
 	return vm
+}
+
+func (a *clientApp) itemName(id string) string {
+	if id == "" {
+		return "Empty"
+	}
+	if def, ok := a.bundle.Items.Item(id); ok && def.Name != "" {
+		return def.Name
+	}
+	return id
+}
+
+func (a *clientApp) formatProfileSummary(prof protocol.ProfileUpdate) string {
+	var lines []string
+	lines = append(lines, fmt.Sprintf("Lv.%d  XP %d/%d  Clears %d", prof.Level, prof.XP, prof.NextXP, prof.Clears))
+	lines = append(lines, fmt.Sprintf("Bonus  +%d HP  +%d PWR  +%.1f SPD", prof.BonusHP, prof.BonusPower, prof.BonusSpeed))
+	lines = append(lines, fmt.Sprintf("Weapon: %s", a.itemName(prof.Equipped[0])))
+	lines = append(lines, fmt.Sprintf("Armor:  %s", a.itemName(prof.Equipped[1])))
+	lines = append(lines, fmt.Sprintf("Trinket:%s", a.itemName(prof.Equipped[2])))
+	if len(prof.Bag) > 0 {
+		var items []string
+		for _, bi := range prof.Bag {
+			items = append(items, fmt.Sprintf("%s x%d", a.itemName(bi.ItemID), bi.Count))
+		}
+		lines = append(lines, "Bag: "+strings.Join(items, ", "))
+	}
+	if prof.LastNotice != "" {
+		lines = append(lines, prof.LastNotice)
+	}
+	return strings.Join(lines, "\n")
+}
+
+func formatQuestTracker(prof protocol.ProfileUpdate) string {
+	var lines []string
+	for _, q := range prof.Quests {
+		mark := "[ ]"
+		if q.Completed {
+			mark = "[x]"
+		}
+		lines = append(lines, fmt.Sprintf("%s %s (%s)", mark, q.Title, q.Summary))
+	}
+	return strings.Join(lines, "\n")
 }
 
 func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
@@ -509,18 +582,41 @@ func (a *clientApp) hudOverlay() core.Node {
 				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart, Gap: 12},
 				Children: []core.Node{
 					core.View{
-						Style: panel,
+						Style: core.Style{AlignItems: core.AlignStart, Gap: 6},
 						Children: []core.Node{
+							core.View{
+								Style: panel,
+								Children: []core.Node{
+									core.Text{
+										TestID: "party-list",
+										ContentFunc: func() string {
+											vm := a.hud.Get()
+											if vm.partyLine == "" {
+												return "Joining encounter..."
+											}
+											return vm.partyLine
+										},
+										Style: textStyle(12, core.RGB(0xe2e8f0)),
+									},
+								},
+							},
 							core.Text{
-								TestID: "party-list",
+								TestID: "quest-tracker",
+								ContentFunc: func() string {
+									return a.hud.Get().questLine
+								},
+								Style: textStyle(11, core.RGB(0xbae6fd)),
+							},
+							core.Text{
+								TestID: "profile-drawer",
 								ContentFunc: func() string {
 									vm := a.hud.Get()
-									if vm.partyLine == "" {
-										return "Joining encounter..."
+									if !vm.profileOpen {
+										return ""
 									}
-									return vm.partyLine
+									return vm.profileLine
 								},
-								Style: textStyle(12, core.RGB(0xe2e8f0)),
+								Style: textStyle(11, core.RGB(0xfef3c7)),
 							},
 						},
 					},
@@ -536,6 +632,9 @@ func (a *clientApp) hudOverlay() core.Node {
 											vm := a.hud.Get()
 											if !vm.connected {
 												return "Aether Sentinel"
+											}
+											if vm.zone == protocol.ZoneHub {
+												return "Sanctuary Hub  ·  Walk north into Spire Portal (or press H)"
 											}
 											line := fmt.Sprintf("Aether Sentinel  P%d  %d / %d", vm.bossPhase, vm.bossHP, vm.bossMaxHP)
 											if vm.bossExposed {

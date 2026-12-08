@@ -4,8 +4,9 @@ A cel-shaded 3D dungeon MMORPG built in pure Go with [NSGo](https://github.com/n
 
 ## Monorepo Layout
 
-- `data/` — Shared, schema-validated YAML gameplay tables (`stats.yaml`, `abilities.yaml`, `classes.yaml`) embedded into both server and client.
-- `pkg/protocol/` — Pure-Go binary wire protocol (`Join`, `Welcome`, `Input`, `Snapshot`) with strict bounds and finite-float checks.
+- `data/` — Shared, schema-validated YAML gameplay tables (`stats.yaml`, `abilities.yaml`, `classes.yaml`, `items.yaml`, `loot.yaml`, `quests.yaml`) embedded into both server and client.
+- `pkg/progression/` — Character level/XP, `pkg/inventory` bag & equipment slots, `pkg/loot` pity-protected drop tables, `pkg/quest` progression, and atomic `FileStore` / `MemoryStore` persistence.
+- `pkg/protocol/` — Pure-Go binary wire protocol (`Join`, `Welcome`, `Input`, `Snapshot`, `Command`, `Profile`) with strict bounds and finite-float checks.
 - `pkg/sim/` — Pure-Go authoritative encounter simulation (zero NSGo UI/GPU dependencies): 3D arena movement, `pkg/ability` + `pkg/stats` + `pkg/tags` skill execution, threat table, and boss AOE telegraph AI.
 - `pkg/server/` — Multi-room authoritative dungeon host backed by `pkg/online/gameserver.Host`, plus an in-process `LoopbackTransport` so single-player local launches execute the exact same server code as production.
 - `pkg/client/` — Transport-agnostic client session layer handling handshakes, input sequencing, and snapshot updates.

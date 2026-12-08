@@ -36,6 +36,8 @@ type Session struct {
 	hasSnapshot bool
 	prevTime    time.Time
 	currTime    time.Time
+	profile     protocol.ProfileUpdate
+	hasProfile  bool
 	seq         uint32
 }
 
@@ -82,6 +84,13 @@ func (s *Session) Poll() {
 				}
 				s.mu.Unlock()
 			}
+		case protocol.MsgProfile:
+			if prof, err := protocol.DecodeProfile(pkt.Payload); err == nil {
+				s.mu.Lock()
+				s.profile = prof
+				s.hasProfile = true
+				s.mu.Unlock()
+			}
 		}
 	}
 }
@@ -126,6 +135,24 @@ func (s *Session) Snapshot() (protocol.Snapshot, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.snapshot, s.hasSnapshot
+}
+
+// Profile returns the most recent authoritative character ProfileUpdate.
+func (s *Session) Profile() (protocol.ProfileUpdate, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.profile, s.hasProfile
+}
+
+// SendCommand transmits a reliable low-frequency command (equip, enter dungeon, return hub).
+func (s *Session) SendCommand(cmd protocol.Command) error {
+	s.mu.Lock()
+	ready := s.hasWelcome
+	s.mu.Unlock()
+	if !ready {
+		return nil
+	}
+	return sendReliableOrFallback(s.tr, s.serverPeer, protocol.EncodeCommand(cmd))
 }
 
 // InterpolatedSnapshot returns a copy of the latest snapshot with Boss and

@@ -27,6 +27,15 @@ func TestLoadEmbeddedData(t *testing.T) {
 			t.Fatalf("missing required effect %q in stats.yaml", reqEffect)
 		}
 	}
+	if bundle.Items.Len() < 9 {
+		t.Fatalf("items count = %d, want >= 9", bundle.Items.Len())
+	}
+	if bundle.Loot == nil {
+		t.Fatal("expected compiled loot library")
+	}
+	if len(bundle.Quests.Quests) != 3 {
+		t.Fatalf("quests count = %d, want 3", len(bundle.Quests.Quests))
+	}
 	sheet, err := bundle.Stats.NewSheet()
 	if err != nil {
 		t.Fatalf("NewSheet() error: %v", err)

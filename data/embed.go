@@ -7,11 +7,14 @@ import (
 	"fmt"
 
 	"github.com/nsgo-dev/game/pkg/ability"
+	"github.com/nsgo-dev/game/pkg/inventory"
+	"github.com/nsgo-dev/game/pkg/loot"
+	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/game/pkg/stats"
 	"go.yaml.in/yaml/v3"
 )
 
-//go:embed stats.yaml abilities.yaml classes.yaml
+//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml
 var embeddedFS embed.FS
 
 // SkillKind classifies how a skill chooses its target and triggers extra encounter rules.
@@ -81,6 +84,9 @@ type Bundle struct {
 	Abilities *ability.Set
 	Classes   ClassCatalog
 	Effects   map[string]stats.Effect
+	Items     *inventory.Catalog
+	Loot      *loot.Library
+	Quests    *quest.Book
 }
 
 // Load parses and cross-validates all embedded YAML game data files.
@@ -115,6 +121,56 @@ func Load() (*Bundle, error) {
 		return nil, fmt.Errorf("data: invalid classes.yaml version %d or empty classes", classes.Version)
 	}
 
+	itemsRaw, err := embeddedFS.ReadFile("items.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read items.yaml: %w", err)
+	}
+	itemsCat, err := inventory.Parse(itemsRaw)
+	if err != nil {
+		return nil, fmt.Errorf("data: parse items.yaml: %w", err)
+	}
+
+	lootRaw, err := embeddedFS.ReadFile("loot.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read loot.yaml: %w", err)
+	}
+	lootDoc, err := loot.Parse(lootRaw)
+	if err != nil {
+		return nil, fmt.Errorf("data: parse loot.yaml: %w", err)
+	}
+	for _, tbl := range lootDoc.Tables {
+		for _, g := range tbl.Guaranteed {
+			if g.Item != "" && !itemsCat.Has(g.Item) {
+				return nil, fmt.Errorf("data: loot table %q guaranteed item %q missing from items.yaml", tbl.Name, g.Item)
+			}
+		}
+		for _, e := range tbl.Entries {
+			if e.Item != "" && !itemsCat.Has(e.Item) {
+				return nil, fmt.Errorf("data: loot table %q entry item %q missing from items.yaml", tbl.Name, e.Item)
+			}
+		}
+	}
+	lootLib, err := loot.New(lootDoc)
+	if err != nil {
+		return nil, fmt.Errorf("data: compile loot.yaml: %w", err)
+	}
+
+	questsRaw, err := embeddedFS.ReadFile("quests.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read quests.yaml: %w", err)
+	}
+	questBook, err := quest.Parse(questsRaw)
+	if err != nil {
+		return nil, fmt.Errorf("data: parse quests.yaml: %w", err)
+	}
+	for _, q := range questBook.Quests {
+		for _, rew := range q.Rewards {
+			if rew.Kind == "item" && !itemsCat.Has(rew.ID) {
+				return nil, fmt.Errorf("data: quest %q reward item %q missing from items.yaml", q.ID, rew.ID)
+			}
+		}
+	}
+
 	knownAbilities := make(map[string]struct{}, len(abilitySet.Abilities))
 	for _, a := range abilitySet.Abilities {
 		knownAbilities[a.ID] = struct{}{}
@@ -143,6 +199,9 @@ func Load() (*Bundle, error) {
 		Abilities: abilitySet,
 		Classes:   classes,
 		Effects:   effectsByName,
+		Items:     itemsCat,
+		Loot:      lootLib,
+		Quests:    questBook,
 	}, nil
 }
 

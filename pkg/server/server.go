@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/gameserver"
@@ -21,6 +22,8 @@ type Config struct {
 	RoomCapacity  int
 	TickRate      int
 	FillBots      bool
+	StartInHub    bool
+	Store         progression.Store
 	IdleTimeout   time.Duration
 	EmptyTimeout  time.Duration
 	HostStep      time.Duration
@@ -184,6 +187,12 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		}
 		return room
 
+	case protocol.MsgCommand:
+		if _, err := protocol.DecodeCommand(packet.Payload); err != nil {
+			return nil
+		}
+		return room
+
 	default:
 		return nil
 	}
@@ -314,6 +323,10 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	if err != nil {
 		panic(fmt.Errorf("server: init room %d world: %w", roomID, err))
 	}
+	if s.cfg.Store != nil {
+		world.SetStore(s.cfg.Store)
+	}
+	world.SetStartInHub(s.cfg.StartInHub)
 	world.SetFillBots(s.cfg.FillBots)
 
 	s.started.Add(1)
@@ -341,8 +354,18 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					if !ok {
 						break
 					}
-					if in, err := protocol.DecodeInput(pkt.Payload); err == nil {
-						world.ApplyInput(m, in)
+					if len(pkt.Payload) == 0 {
+						continue
+					}
+					switch pkt.Payload[0] {
+					case protocol.MsgInput:
+						if in, err := protocol.DecodeInput(pkt.Payload); err == nil {
+							world.ApplyInput(m, in)
+						}
+					case protocol.MsgCommand:
+						if cmd, err := protocol.DecodeCommand(pkt.Payload); err == nil {
+							world.ApplyCommand(m, cmd)
+						}
 					}
 				}
 			}
@@ -355,6 +378,15 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 
 			world.Step()
 			room.Advance()
+
+			if updates := world.DrainProfileUpdates(); len(updates) > 0 {
+				for peer, prof := range updates {
+					raw := protocol.EncodeProfile(prof)
+					if err := sendControl(s.Host.Transport, peer, raw); err == nil {
+						s.bytesOut.Add(uint64(len(raw)))
+					}
+				}
+			}
 
 			if len(members) == 0 {
 				return

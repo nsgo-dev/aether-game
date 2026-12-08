@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -113,6 +114,62 @@ func TestClientRenders3DToonTrinityScene(t *testing.T) {
 	}
 	if nonSky == 0 || len(colors) < 10 {
 		t.Fatalf("rendered toon trinity frame looks empty: nonSky=%d distinctColors=%d", nonSky, len(colors))
+	}
+}
+
+func TestClientHubToDungeonAndProfileSync(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:       "hub-test",
+			name:       "Aether",
+			classIdx:   2,
+			fillBots:   true,
+			startInHub: true,
+		})
+		return node
+	}, nsgotest.Size(640, 400), nsgotest.NoGPU())
+
+	const step = time.Second / 30
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if snap, ok := state.session.Snapshot(); ok && snap.Zone == protocol.ZoneHub && len(snap.Players) == 1 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	snap, ok := state.session.Snapshot()
+	if !ok || snap.Zone != protocol.ZoneHub {
+		t.Fatalf("expected client to start in ZoneHub, got ok=%v zone=%d", ok, snap.Zone)
+	}
+
+	// Press H to travel from Hub into Spire Dungeon, then press B to open the Character/Bag/Quest drawer.
+	app.KeyDown("h")
+	app.Advance(step)
+	app.KeyUp("h")
+	app.KeyDown("b")
+	app.Advance(step)
+	app.KeyUp("b")
+
+	entered := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		cur, ok := state.session.Snapshot()
+		prof, hasProf := state.session.Profile()
+		if ok && cur.Zone == protocol.ZoneDungeon && len(cur.Players) == 3 && hasProf && len(prof.Bag) > 0 {
+			entered = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !entered {
+		cur, _ := state.session.Snapshot()
+		prof, _ := state.session.Profile()
+		t.Fatalf("expected Hub->Dungeon transition with synced quest reward profile: zone=%d players=%d bag=%d",
+			cur.Zone, len(cur.Players), len(prof.Bag))
 	}
 }
 

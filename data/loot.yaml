@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/loot.v1.json
+version: 1
+tables:
+  - name: boss-sentinel
+    rolls:
+      min: 1
+      max: 2
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 3
+          max: 6
+    entries:
+      - item: skyward-blade
+        weight: 3.0
+      - item: knight-cuirass
+        weight: 3.0
+      - item: celestial-staff
+        weight: 2.0
+      - item: starweave-robe
+        weight: 2.0
+      - item: windsong-signet
+        weight: 1.5
+      - table: legendary-gear
+        weight: 0.8
+    pity:
+      - name: five-star
+        table: legendary-gear
+        guaranteeAt: 4
+        softFrom: 2
+        softStep: 1.5
+  - name: legendary-gear
+    entries:
+      - item: aether-relic-blade
+        weight: 1
+      - item: aether-aegis-plate
+        weight: 1
+      - item: dawn-emblem
+        weight: 1

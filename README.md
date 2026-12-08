@@ -11,6 +11,8 @@ A cel-shaded 3D dungeon MMORPG built in pure Go on [NSGo](https://github.com/nsg
   - **Arcanist (DPS, `-class 2`)**: `Arcane Bolt`, `Solar Burn` (stacking DoT), `Counterspell` (ranged interrupt), `Starfall` (burst)
 - **2-Phase Dungeon Boss (`Aether Sentinel`)**: Threat-driven melee, red `Solar Nova` avoid circle, interruptible `Void Bolt` (grants `Exposed` on interrupt; inflicts dispellable `Abyssal Curse` if missed), and Phase 2 gold `Aether Convergence` stack-share marker.
 - **AI Party Companions**: Missing Tank/Healer/DPS roles auto-fill with AI bots that dodge circles, soak stacks, taunt, heal, dispel, and interrupt — and seamlessly yield when human players join.
+- **Pity-Protected Boss Loot, Equipment, Quests & Persistence**: Defeating the boss rolls `pkg/loot` tables (with soft/hard 5★ pity), awards items into a `pkg/inventory` 16-slot bag + 3 equipment slots (`weapon`/`armor`/`trinket`) whose stats directly scale combat HP/mana/speed/damage/healing, advances `pkg/quest` chains, and persists character saves atomically via `progression.FileStore`.
+- **Sanctuary Hub & Spire Portal**: Pass `-hub` or press `H` to relax in the safe Sanctuary Hub plaza and walk through the northern glowing Spire Portal to enter the dungeon encounter.
 - **3D Anime Toon Rendering + Native MMO HUD**: Skinned 16-bone anime characters (`pkg/toonchar`) with 1D subsurface cel ramps, anime face SDF shadow maps, `anim3d.SpringBones` hair twin-tail & cape physics, screen-space skinned outlines, anime gradient skybox, 3D skill VFX, snapshot interpolation, party frames (`F1`–`F3` ally select), boss cast bar, and dynamic per-class cooldown bar.
 
 ## Quick Start
@@ -26,7 +28,8 @@ Controls:
 - Left mouse drag: Orbit camera
 - `1`–`4`: Cast class abilities
 - `Tab`: Target encounter boss · `F1`–`F3`: Select party member (for heals/dispels)
-- `R`: Restart encounter
+- `B`: Toggle Character / Bag / Equipment drawer · `G`: Auto-equip best gear upgrades
+- `H`: Travel between Sanctuary Hub and Spire Dungeon · `R`: Restart encounter
 
 ### Play multiplayer against the dedicated server
 

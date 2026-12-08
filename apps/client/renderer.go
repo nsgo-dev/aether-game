@@ -495,8 +495,44 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		)
 	}
 
-	// Boss multi-part sentinel silhouette with Phase 1/2, cast, and exposed visual states.
-	if snap.Boss.HP > 0 {
+	// Sanctuary Hub: render the glowing northern Aether Spire Portal instead of the boss.
+	if snap.Zone == protocol.ZoneHub {
+		pulse := 1.0 + 0.08*float32(math.Sin(float64(elapsedSec*4.2)))
+		portalBase := math3d.Translate(math3d.Vec3{X: sim.HubPortalX, Z: sim.HubPortalZ})
+		r.draws = append(r.draws,
+			render3d.ToonDraw{
+				Mesh:      r.discMesh,
+				Material:  r.matShield,
+				Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 0.04})).Mul(math3d.Scale(math3d.Vec3{X: sim.HubPortalRadius * pulse, Y: 1, Z: sim.HubPortalRadius * pulse})),
+			},
+			// Twin portal archway pillars + lintel
+			render3d.ToonDraw{
+				Mesh:        r.boxMesh,
+				OutlineMesh: r.boxOutline,
+				Material:    r.matPillar,
+				Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{X: -2.2, Y: 2.4})).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 4.8, Z: 0.85})),
+			},
+			render3d.ToonDraw{
+				Mesh:        r.boxMesh,
+				OutlineMesh: r.boxOutline,
+				Material:    r.matPillar,
+				Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{X: 2.2, Y: 2.4})).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 4.8, Z: 0.85})),
+			},
+			render3d.ToonDraw{
+				Mesh:        r.boxMesh,
+				OutlineMesh: r.boxOutline,
+				Material:    r.matGoldFX,
+				Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 5.0})).Mul(math3d.Scale(math3d.Vec3{X: 5.4, Y: 0.65, Z: 1.0})),
+			},
+			// Luminous swirling portal core
+			render3d.ToonDraw{
+				Mesh:        r.sphereMesh,
+				OutlineMesh: r.sphereOutline,
+				Material:    r.matShield,
+				Transform:   portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 2.5 + 0.18*float32(math.Sin(float64(elapsedSec*3.0)))})).Mul(math3d.RotateY(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 1.15 * pulse, Y: 1.65 * pulse, Z: 0.45})),
+			},
+		)
+	} else if snap.Boss.HP > 0 {
 		bossMat := r.matBossP1
 		if snap.Boss.Phase >= 2 {
 			bossMat = r.matBossP2
@@ -650,6 +686,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Mesh:      r.discMesh,
 				Material:  r.matShield,
 				Transform: math3d.Translate(math3d.Vec3{X: fx.ev.FromX, Y: 0.08, Z: fx.ev.FromZ}).Mul(math3d.Scale(math3d.Vec3{X: rad, Y: 1, Z: rad})),
+			})
+		case protocol.EventLootDrop:
+			height := 4.0 * (1.0 - 0.35*u)
+			r.draws = append(r.draws, render3d.ToonDraw{
+				Mesh:      r.boxMesh,
+				Material:  r.matGoldFX,
+				Transform: math3d.Translate(math3d.Vec3{X: fx.ev.ToX, Y: height * 0.5, Z: fx.ev.ToZ}).Mul(math3d.Scale(math3d.Vec3{X: 0.55, Y: height, Z: 0.55})),
 			})
 		}
 	}

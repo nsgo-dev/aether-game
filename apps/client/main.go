@@ -18,14 +18,16 @@ func main() {
 	name := flag.String("name", "Traveler", "character display name")
 	classIdx := flag.Uint("class", 2, "character class index (0=Vanguard, 1=Cleric, 2=Arcanist)")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI companions in local server mode")
+	startHub := flag.Bool("hub", false, "start in the safe Sanctuary Hub plaza before entering the Spire Portal")
 	flag.Parse()
 
 	opts := appOptions{
-		wsURL:    *wsURL,
-		room:     *room,
-		name:     *name,
-		classIdx: uint8(*classIdx),
-		fillBots: *fillBots,
+		wsURL:      *wsURL,
+		room:       *room,
+		name:       *name,
+		classIdx:   uint8(*classIdx),
+		fillBots:   *fillBots,
+		startInHub: *startHub,
 	}
 
 	nsgo.Run(

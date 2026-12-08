@@ -194,3 +194,75 @@ func TestFillBotsCompletesTrinityAndSoloClearsOrTransitionsPhase2(t *testing.T) 
 			snap.Boss.HP, snap.Boss.MaxHP, snap.Boss.Phase)
 	}
 }
+
+func TestHubPortalTransitionLootAndEquipUpgrades(t *testing.T) {
+	w, err := sim.NewWorld(1, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	w.SetFillBots(true)
+
+	hero := netplay.PeerID(2)
+	_ = w.AddPlayer(hero, "AetherHero", 2)
+	if w.Zone() != protocol.ZoneHub {
+		t.Fatalf("initial zone = %d, want ZoneHub", w.Zone())
+	}
+	if w.PlayerCount() != 1 {
+		t.Fatalf("expected no AI bots in safe hub, got %d players", w.PlayerCount())
+	}
+
+	// Walk north into the Spire Portal at (0, -9.5).
+	entered := false
+	for range 120 {
+		w.ApplyInput(hero, protocol.Input{MoveZ: -1})
+		w.Step()
+		if w.Zone() == protocol.ZoneDungeon {
+			entered = true
+			break
+		}
+	}
+	if !entered {
+		t.Fatal("expected walking into northern hub portal to enter ZoneDungeon")
+	}
+	if w.PlayerCount() != 3 {
+		t.Fatalf("expected AI trinity companions to spawn upon entering dungeon, got %d", w.PlayerCount())
+	}
+
+	// Verify initial quest completion update was queued.
+	updates := w.DrainProfileUpdates()
+	prof, ok := updates[hero]
+	if !ok || len(prof.Bag) == 0 {
+		t.Fatalf("expected profile update with quest reward shards after entering spire, got ok=%v prof=%+v", ok, prof)
+	}
+
+	// Fight until Victory so boss drops gear and completes slay-sentinel (rewarding Skyward Blade).
+	victory := false
+	for range 2600 {
+		w.ApplyInput(hero, protocol.Input{CastSlot: 1})
+		w.Step()
+		if w.Snapshot().EncounterState == protocol.EncounterVictory {
+			victory = true
+			break
+		}
+	}
+	if !victory {
+		snap := w.Snapshot()
+		t.Fatalf("expected trinity party to defeat boss: boss HP=%d/%d state=%d", snap.Boss.HP, snap.Boss.MaxHP, snap.EncounterState)
+	}
+
+	// Auto-equip dropped/rewarded gear and verify hero MaxHP increases in combat snapshot.
+	baseMaxHP := w.Snapshot().Players[0].MaxHP
+	w.ApplyCommand(hero, protocol.Command{Kind: protocol.CmdAutoEquip})
+	w.Step()
+	afterMaxHP := w.Snapshot().Players[0].MaxHP
+	if afterMaxHP <= baseMaxHP {
+		t.Fatalf("expected auto-equip to raise hero MaxHP: before=%d after=%d", baseMaxHP, afterMaxHP)
+	}
+
+	// Return to Hub cleanly via command.
+	w.ApplyCommand(hero, protocol.Command{Kind: protocol.CmdReturnHub})
+	if w.Zone() != protocol.ZoneHub {
+		t.Fatalf("zone after CmdReturnHub = %d, want ZoneHub", w.Zone())
+	}
+}

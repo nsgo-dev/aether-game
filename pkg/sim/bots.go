@@ -21,7 +21,7 @@ func botPeerForClass(classIdx uint8) netplay.PeerID {
 // when fillBots is enabled and at least one human player is present. Joining human
 // players automatically replace bots filling their role.
 func (w *World) syncBots() {
-	if !w.fillBots || w.HumanCount() == 0 {
+	if !w.fillBots || w.HumanCount() == 0 || w.zone != protocol.ZoneDungeon {
 		for id, p := range w.players {
 			if p.isBot {
 				delete(w.players, id)

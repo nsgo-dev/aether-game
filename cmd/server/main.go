@@ -20,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/gameserver"
@@ -34,6 +35,8 @@ func main() {
 	roomSize := flag.Int("room-size", 5, "maximum players per dungeon room")
 	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI party companions")
+	startHub := flag.Bool("hub", false, "start dungeon rooms in the safe Sanctuary Hub plaza")
+	saveDir := flag.String("save-dir", "./saves", "directory for persistent character profile JSON saves (empty uses in-memory store)")
 	idle := flag.Duration("idle", 2*time.Minute, "stop an empty room's encounter after this duration")
 	flag.Parse()
 
@@ -41,6 +44,15 @@ func main() {
 	defer stop()
 
 	logger := log.New(os.Stderr, "aether-server: ", log.LstdFlags)
+	var store progression.Store = progression.NewMemoryStore()
+	if *saveDir != "" {
+		fs, err := progression.NewFileStore(*saveDir)
+		if err != nil {
+			logger.Fatalf("init save store: %v", err)
+		}
+		store = fs
+		logger.Printf("persisting character profiles in %s", *saveDir)
+	}
 	err := run(ctx, runConfig{
 		wsAddr:      *wsAddr,
 		udpAddr:     *udpAddr,
@@ -50,6 +62,8 @@ func main() {
 			RoomCapacity: *roomSize,
 			TickRate:     *rate,
 			FillBots:     *fillBots,
+			StartInHub:   *startHub,
+			Store:        store,
 			IdleTimeout:  *idle,
 		},
 	}, logger)

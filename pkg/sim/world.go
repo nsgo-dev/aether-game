@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/ability"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -60,6 +61,9 @@ type playerState struct {
 	classIdx      uint8
 	classDef      data.ClassDef
 	isBot         bool
+	profile       *progression.Profile
+	maxHealth     float64
+	maxMana       float64
 	x, y, z       float32
 	yaw           float32
 	targetID      uint32
@@ -107,11 +111,14 @@ type World struct {
 	tickRate       int
 	arenaRadius    float32
 	tick           uint64
+	zone           uint8
 	encounterTicks uint64
 	encounterState uint8
 	resetTicks     int
 	fillBots       bool
 	bundle         *data.Bundle
+	store          progression.Store
+	dirtyProfiles  map[netplay.PeerID]string
 
 	boss        bossState
 	players     map[netplay.PeerID]*playerState
@@ -129,11 +136,14 @@ func NewWorld(roomID uint64, tickRate int) (*World, error) {
 		return nil, err
 	}
 	w := &World{
-		roomID:      roomID,
-		tickRate:    tickRate,
-		arenaRadius: DefaultArenaRadius,
-		bundle:      bundle,
-		players:     make(map[netplay.PeerID]*playerState),
+		roomID:        roomID,
+		tickRate:      tickRate,
+		arenaRadius:   DefaultArenaRadius,
+		zone:          protocol.ZoneDungeon,
+		bundle:        bundle,
+		store:         progression.NewMemoryStore(),
+		dirtyProfiles: make(map[netplay.PeerID]string),
+		players:       make(map[netplay.PeerID]*playerState),
 	}
 	if err := w.resetEncounter(); err != nil {
 		return nil, err
@@ -202,8 +212,7 @@ func (w *World) resetEncounter() error {
 	ids := w.sortedPeerIDs()
 	for idx, id := range ids {
 		p := w.players[id]
-		p.sheet, _ = newCombatSheet(p.classDef.MaxHealth, p.classDef.MaxMana, p.classDef.MoveSpeed)
-		p.caster.Sheet = p.sheet
+		w.applyProfileStats(p, true)
 		p.caster.Reset()
 		p.threat = 0
 		p.damageDone = 0
@@ -216,7 +225,17 @@ func (w *World) resetEncounter() error {
 }
 
 func spawnPosForIndex(idx int) (float32, float32) {
-	angle := float64(idx)*0.65 - 0.65
+	// Place the first player centered south facing the boss / hub portal,
+	// fanning subsequent party members symmetrically left and right.
+	var angle float64
+	if idx > 0 {
+		rank := (idx + 1) / 2
+		sign := -1.0
+		if idx%2 == 0 {
+			sign = 1.0
+		}
+		angle = sign * float64(rank) * 0.55
+	}
 	const spawnR = 8.2
 	return float32(math.Sin(angle) * spawnR), float32(math.Cos(angle) * spawnR)
 }
@@ -258,18 +277,20 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx uint8,
 
 	sx, sz := spawnPosForIndex(len(w.players))
 	p := &playerState{
-		peerID:   peer,
-		name:     name,
-		classIdx: normClass,
-		classDef: classDef,
-		isBot:    isBot,
-		x:        sx,
-		y:        0,
-		z:        sz,
-		yaw:      math.Pi,
-		targetID: BossEntityID,
-		sheet:    sheet,
-		caster:   caster,
+		peerID:    peer,
+		name:      name,
+		classIdx:  normClass,
+		classDef:  classDef,
+		isBot:     isBot,
+		maxHealth: classDef.MaxHealth,
+		maxMana:   classDef.MaxMana,
+		x:         sx,
+		y:         0,
+		z:         sz,
+		yaw:       math.Pi,
+		targetID:  BossEntityID,
+		sheet:     sheet,
+		caster:    caster,
 	}
 
 	caster.OnEvent = func(ev ability.Event) {
@@ -279,6 +300,7 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx uint8,
 	}
 
 	w.players[peer] = p
+	w.initPlayerProfile(p)
 	return nil
 }
 
@@ -325,6 +347,25 @@ func (w *World) Step() {
 		}
 	}
 
+	// In Hub plaza, players move safely and trigger the Spire Dungeon upon entering the northern portal.
+	if w.zone == protocol.ZoneHub {
+		enterTriggered := false
+		for _, id := range peerIDs {
+			p := w.players[id]
+			if p.isBot {
+				continue
+			}
+			w.stepPlayer(p, peerIDs, dt)
+			if math.Hypot(float64(p.x-HubPortalX), float64(p.z-HubPortalZ)) <= float64(HubPortalRadius) {
+				enterTriggered = true
+			}
+		}
+		if enterTriggered {
+			w.enterDungeon()
+		}
+		return
+	}
+
 	// If encounter ended (victory or wipe), count down to auto-reset.
 	if w.encounterState != protocol.EncounterActive {
 		if w.resetTicks > 0 {
@@ -360,6 +401,7 @@ func (w *World) Step() {
 		w.boss.castKind = bossCastNone
 		w.boss.castTicks = 0
 		w.boss.castTotal = 0
+		w.awardVictoryRewards()
 		return
 	}
 	if len(peerIDs) > 0 && w.aliveCount(peerIDs) == 0 {
@@ -391,8 +433,8 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		} else {
 			p.respawnTicks--
 			if p.respawnTicks == 0 && w.encounterState == protocol.EncounterActive {
-				_ = p.sheet.SetBase("health", p.classDef.MaxHealth*0.75)
-				_ = p.sheet.SetBase("mana", p.classDef.MaxMana*0.75)
+				_ = p.sheet.SetBase("health", p.maxHealth*0.75)
+				_ = p.sheet.SetBase("mana", p.maxMana*0.75)
 				p.sheet.RemoveEffectsByTag("status.debuff.curse")
 				p.x, p.z = 0, 10
 				p.threat = 0
@@ -404,12 +446,12 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 
 	// Passive mana regeneration.
 	curMana := p.sheet.Value("mana")
-	if curMana < p.classDef.MaxMana {
+	if curMana < p.maxMana {
 		p.manaFrac += manaRegenPerSec * float64(dt)
 		if p.manaFrac >= 1 {
 			gain := math.Floor(p.manaFrac)
 			p.manaFrac -= gain
-			_ = p.sheet.SetBase("mana", math.Min(p.classDef.MaxMana, curMana+gain))
+			_ = p.sheet.SetBase("mana", math.Min(p.maxMana, curMana+gain))
 		}
 	}
 
@@ -451,7 +493,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		p.yaw = in.Yaw
 	}
 
-	if in.CastSlot >= 1 && in.CastSlot <= protocol.AbilitySlots {
+	if w.zone == protocol.ZoneDungeon && in.CastSlot >= 1 && in.CastSlot <= protocol.AbilitySlots {
 		w.tryCastSlot(p, in.CastSlot, peerIDs)
 	}
 
@@ -582,6 +624,12 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 	switch sk.Kind {
 	case data.SkillDamage:
 		est := estimateSkillMagnitude(abilityID)
+		mult := p.damageMultiplier()
+		if mult > 1.0 && est > 0 {
+			extra := math.Round(float64(est) * (mult - 1.0))
+			_ = w.boss.sheet.SetBase("health", math.Max(0, w.boss.sheet.Value("health")-extra))
+			est += int32(extra)
+		}
 		// Apply bonus exposed damage when boss was recently interrupted.
 		if w.boss.sheet.HasTag("status.debuff.exposed") && est > 0 {
 			bonus := math.Round(float64(est) * 0.30)
@@ -657,7 +705,12 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 		}
 
 	case data.SkillHealAlly:
-		healVal := int32(74)
+		healVal := int32(math.Round(74.0 * p.damageMultiplier()))
+		if extra := healVal - 74; extra > 0 {
+			if ally, ok := w.players[p.castTarget]; ok && ally.sheet.Value("health") > 0 {
+				_ = ally.sheet.SetBase("health", math.Min(ally.maxHealth, ally.sheet.Value("health")+float64(extra)))
+			}
+		}
 		p.healingDone += healVal
 		tx, tz := p.castTargetX, p.castTargetZ
 		if ally, ok := w.players[p.castTarget]; ok {
@@ -1062,9 +1115,9 @@ func (w *World) Snapshot() protocol.Snapshot {
 			Z:            p.z,
 			Yaw:          p.yaw,
 			HP:           int32(math.Round(p.sheet.Value("health"))),
-			MaxHP:        int32(math.Round(p.classDef.MaxHealth)),
+			MaxHP:        int32(math.Round(p.maxHealth)),
 			Mana:         int32(math.Round(p.sheet.Value("mana"))),
-			MaxMana:      int32(math.Round(p.classDef.MaxMana)),
+			MaxMana:      int32(math.Round(p.maxMana)),
 			TargetID:     p.targetID,
 			AllyTarget:   uint32(p.allyTarget),
 			CastingSlot:  castingSlot,
@@ -1111,6 +1164,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 	return protocol.Snapshot{
 		RoomID:         w.roomID,
 		Tick:           w.tick,
+		Zone:           w.zone,
 		EncounterState: w.encounterState,
 		EncounterSec:   float32(w.encounterTicks) / float32(w.tickRate),
 		Boss: protocol.BossSnapshot{

@@ -17,6 +17,8 @@ const (
 	MsgWelcome  byte = 2
 	MsgInput    byte = 3
 	MsgSnapshot byte = 4
+	MsgCommand  byte = 5
+	MsgProfile  byte = 6
 )
 
 // Wire limits protecting encoders and decoders against malformed inputs.
@@ -24,10 +26,29 @@ const (
 	MaxRoomLen       = 48
 	MaxNameLen       = 32
 	MaxCastNameLen   = 32
-	MaxEventLabelLen = 28
+	MaxEventLabelLen = 36
+	MaxItemIDLen     = 32
+	MaxQuestTextLen  = 64
+	MaxNoticeLen     = 80
+	MaxBagItems      = 24
+	MaxQuests        = 8
 	MaxPlayers       = 32
 	MaxEvents        = 16
 	AbilitySlots     = 4
+)
+
+// Zone identifiers shared between server simulation and client renderer.
+const (
+	ZoneHub     uint8 = 0
+	ZoneDungeon uint8 = 1
+)
+
+// Reliable low-frequency client commands carried in MsgCommand.
+const (
+	CmdAutoEquip    uint8 = 1
+	CmdEquipBagSlot uint8 = 2
+	CmdEnterDungeon uint8 = 3
+	CmdReturnHub    uint8 = 4
 )
 
 // Player status bit flags packed into PlayerSnapshot.Flags.
@@ -68,6 +89,7 @@ const (
 	EventTaunt        uint8 = 5
 	EventPhaseChange  uint8 = 6
 	EventStackResolve uint8 = 7
+	EventLootDrop     uint8 = 8
 )
 
 // Input command bit flags packed into Input.Flags.
@@ -167,11 +189,47 @@ type CombatEvent struct {
 type Snapshot struct {
 	RoomID         uint64
 	Tick           uint64
+	Zone           uint8
 	EncounterState uint8
 	EncounterSec   float32
 	Boss           BossSnapshot
 	Players        []PlayerSnapshot
 	Events         []CombatEvent
+}
+
+// Command carries a low-frequency reliable player action (equip, enter dungeon, return to hub).
+type Command struct {
+	Kind uint8
+	Arg  uint8
+}
+
+// BagItemView is a wire summary of one non-empty inventory bag slot.
+type BagItemView struct {
+	Slot   uint8
+	ItemID string
+	Count  uint16
+}
+
+// QuestView is a wire summary of one tracked quest.
+type QuestView struct {
+	Title     string
+	Summary   string
+	Completed bool
+}
+
+// ProfileUpdate carries one character's progression summary from server to its owning client.
+type ProfileUpdate struct {
+	Level      uint16
+	XP         uint32
+	NextXP     uint32
+	Clears     uint32
+	BonusHP    int32
+	BonusPower int32
+	BonusSpeed float32
+	Equipped   [3]string // weapon, armor, trinket item IDs
+	Bag        []BagItemView
+	Quests     []QuestView
+	LastNotice string
 }
 
 // EncodeJoin serializes a Join request.
@@ -296,6 +354,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = append(buf, MsgSnapshot)
 	buf = binary.LittleEndian.AppendUint64(buf, m.RoomID)
 	buf = binary.LittleEndian.AppendUint64(buf, m.Tick)
+	buf = append(buf, m.Zone)
 	buf = append(buf, m.EncounterState)
 	buf = appendF32(buf, m.EncounterSec)
 
@@ -375,6 +434,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if out.Tick, err = r.readU64(); err != nil {
+		return Snapshot{}, err
+	}
+	if out.Zone, err = r.readU8(); err != nil {
 		return Snapshot{}, err
 	}
 	if out.EncounterState, err = r.readU8(); err != nil {
@@ -580,6 +642,155 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	return out, nil
 }
 
+// EncodeCommand serializes a reliable client Command.
+func EncodeCommand(c Command) []byte {
+	return []byte{MsgCommand, c.Kind, c.Arg}
+}
+
+// DecodeCommand parses a client Command packet.
+func DecodeCommand(data []byte) (Command, error) {
+	if len(data) < 3 {
+		return Command{}, ErrTruncated
+	}
+	if data[0] != MsgCommand {
+		return Command{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
+	}
+	return Command{Kind: data[1], Arg: data[2]}, nil
+}
+
+// EncodeProfile serializes a character ProfileUpdate packet.
+func EncodeProfile(p ProfileUpdate) []byte {
+	bag := p.Bag
+	if len(bag) > MaxBagItems {
+		bag = bag[:MaxBagItems]
+	}
+	quests := p.Quests
+	if len(quests) > MaxQuests {
+		quests = quests[:MaxQuests]
+	}
+	buf := make([]byte, 0, 128+len(bag)*20+len(quests)*48)
+	buf = append(buf, MsgProfile)
+	buf = binary.LittleEndian.AppendUint16(buf, p.Level)
+	buf = binary.LittleEndian.AppendUint32(buf, p.XP)
+	buf = binary.LittleEndian.AppendUint32(buf, p.NextXP)
+	buf = binary.LittleEndian.AppendUint32(buf, p.Clears)
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(p.BonusHP))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(p.BonusPower))
+	buf = appendF32(buf, p.BonusSpeed)
+	for i := range 3 {
+		buf = appendString(buf, clampStr(p.Equipped[i], MaxItemIDLen))
+	}
+	buf = append(buf, uint8(len(bag)))
+	for _, item := range bag {
+		buf = append(buf, item.Slot)
+		buf = appendString(buf, clampStr(item.ItemID, MaxItemIDLen))
+		buf = binary.LittleEndian.AppendUint16(buf, item.Count)
+	}
+	buf = append(buf, uint8(len(quests)))
+	for _, q := range quests {
+		buf = appendString(buf, clampStr(q.Title, MaxQuestTextLen))
+		buf = appendString(buf, clampStr(q.Summary, MaxQuestTextLen))
+		if q.Completed {
+			buf = append(buf, 1)
+		} else {
+			buf = append(buf, 0)
+		}
+	}
+	buf = appendString(buf, clampStr(p.LastNotice, MaxNoticeLen))
+	return buf
+}
+
+// DecodeProfile parses a ProfileUpdate packet.
+func DecodeProfile(data []byte) (ProfileUpdate, error) {
+	if len(data) < 1 {
+		return ProfileUpdate{}, ErrTruncated
+	}
+	if data[0] != MsgProfile {
+		return ProfileUpdate{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
+	}
+	r := reader{b: data[1:]}
+	var out ProfileUpdate
+	var err error
+	if out.Level, err = r.readU16(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	if out.XP, err = r.readU32(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	if out.NextXP, err = r.readU32(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	if out.Clears, err = r.readU32(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	if v, err := r.readU32(); err != nil {
+		return ProfileUpdate{}, err
+	} else {
+		out.BonusHP = int32(v)
+	}
+	if v, err := r.readU32(); err != nil {
+		return ProfileUpdate{}, err
+	} else {
+		out.BonusPower = int32(v)
+	}
+	if out.BonusSpeed, err = r.readF32(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	for i := range 3 {
+		if out.Equipped[i], err = r.readString(MaxItemIDLen); err != nil {
+			return ProfileUpdate{}, err
+		}
+	}
+	bagCount, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if int(bagCount) > MaxBagItems {
+		return ProfileUpdate{}, ErrLimitExceed
+	}
+	if bagCount > 0 {
+		out.Bag = make([]BagItemView, bagCount)
+		for i := range int(bagCount) {
+			if out.Bag[i].Slot, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Bag[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Bag[i].Count, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+		}
+	}
+	qCount, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if int(qCount) > MaxQuests {
+		return ProfileUpdate{}, ErrLimitExceed
+	}
+	if qCount > 0 {
+		out.Quests = make([]QuestView, qCount)
+		for i := range int(qCount) {
+			if out.Quests[i].Title, err = r.readString(MaxQuestTextLen); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Quests[i].Summary, err = r.readString(MaxQuestTextLen); err != nil {
+				return ProfileUpdate{}, err
+			}
+			flag, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			out.Quests[i].Completed = flag != 0
+		}
+	}
+	if out.LastNotice, err = r.readString(MaxNoticeLen); err != nil {
+		return ProfileUpdate{}, err
+	}
+	return out, nil
+}
+
 func appendF32(dst []byte, v float32) []byte {
 	return binary.LittleEndian.AppendUint32(dst, math.Float32bits(v))
 }
@@ -610,6 +821,15 @@ func (r *reader) readU8() (uint8, error) {
 	}
 	v := r.b[0]
 	r.b = r.b[1:]
+	return v, nil
+}
+
+func (r *reader) readU16() (uint16, error) {
+	if len(r.b) < 2 {
+		return 0, ErrTruncated
+	}
+	v := binary.LittleEndian.Uint16(r.b[:2])
+	r.b = r.b[2:]
 	return v, nil
 }
 
