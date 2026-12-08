@@ -1,0 +1,303 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/nsgo-dev/aether-game/pkg/client"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/server"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo/base"
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+func (a *clientApp) disconnect() {
+	if a.session != nil {
+		_ = a.session.Close()
+		a.session = nil
+	}
+	if a.cancelLocal != nil {
+		a.cancelLocal()
+		<-a.localDone
+		a.cancelLocal = nil
+		a.localDone = nil
+	}
+}
+
+func (a *clientApp) connect(startInHub bool) {
+	a.disconnect()
+
+	name := strings.TrimSpace(a.lobbyName.Get())
+	if name == "" {
+		name = "Traveler"
+	}
+	room := strings.TrimSpace(a.lobbyRoom.Get())
+	wsURL := strings.TrimSpace(a.lobbyWS.Get())
+	classIdx := a.lobbyClass.Get()
+
+	clsDef := a.bundle.ClassByIndex(classIdx)
+	var defaultSkills [protocol.AbilitySlots]string
+	for i := range protocol.AbilitySlots {
+		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, clsDef.Skills[i].Label)
+	}
+
+	var (
+		tr         netplay.Transport
+		serverPeer netplay.PeerID
+		err        error
+	)
+
+	switch {
+	case a.opts.transport != nil:
+		tr = a.opts.transport
+		serverPeer = a.opts.serverPeer
+		a.mode = "custom"
+	case wsURL != "":
+		tr, err = netplay.DialWebSocket(wsURL, nil)
+		a.mode = wsURL
+	default:
+		lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
+		srv := server.New(lb, server.Config{
+			RoomCapacity: 5,
+			TickRate:     sim.DefaultTickRate,
+			FillBots:     a.opts.fillBots,
+			StartInHub:   startInHub,
+			HostStep:     2 * time.Millisecond,
+		})
+		ctx, cancel := context.WithCancel(context.Background())
+		a.cancelLocal = cancel
+		a.localDone = make(chan error, 1)
+		go func() { a.localDone <- srv.Run(ctx) }()
+		tr = lb.Dial()
+		serverPeer = lb.LocalID()
+		a.mode = "local-server"
+	}
+
+	if err != nil {
+		a.lobbyError.Set(fmt.Sprintf("Connection failed: %v", err))
+		a.hud.Set(hudViewModel{mode: fmt.Sprintf("Connect failed: %v", err), skillLabels: defaultSkills})
+		return
+	}
+
+	a.lobbyError.Set("")
+	a.hasSnap = false
+	a.seenEventID = 0
+	a.combatFeed = nil
+	a.vfx = nil
+	a.session = client.NewSession(tr, serverPeer, client.Options{
+		Room:  room,
+		Name:  name,
+		Class: classIdx,
+	})
+	a.inLobby.Set(false)
+	a.hud.Set(hudViewModel{
+		mode:        a.mode,
+		className:   clsDef.Name,
+		skillLabels: defaultSkills,
+	})
+}
+
+func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
+	cls := a.lobbyClass.Get()
+	yaw := float32(now.Sub(a.startedAt).Seconds()) * 0.55
+	return protocol.Snapshot{
+		Zone: protocol.ZoneHub,
+		Players: []protocol.PlayerSnapshot{
+			{
+				PeerID: 1,
+				Name:   a.lobbyName.Get(),
+				Class:  cls,
+				X:      0,
+				Y:      0,
+				Z:      0,
+				Yaw:    yaw,
+				HP:     100,
+				MaxHP:  100,
+			},
+		},
+	}
+}
+
+func (a *clientApp) lobbyOverlay() core.Node {
+	inputStyle := core.Style{
+		Background:   core.RGBA(0x1e293b, 0.92),
+		Color:        core.RGB(0xf8fafc),
+		CornerRadius: 8,
+		Padding:      core.Symmetric(8, 12),
+		FontSize:     13,
+	}
+
+	classBtn := func(idx uint8) core.Node {
+		cls := a.bundle.ClassByIndex(idx)
+		return base.Button{
+			TestID: fmt.Sprintf("lobby-class-%d", idx),
+			Selected: func() bool {
+				return a.lobbyClass.Get() == idx
+			},
+			OnPress: func(core.PressEvent) {
+				a.lobbyClass.Set(idx)
+			},
+			StyleFunc: func() core.Style {
+				bg := core.RGBA(0x1e293b, 0.86)
+				if a.lobbyClass.Get() == idx {
+					bg = core.RGBA(0x2563eb, 0.94)
+				}
+				return core.Style{
+					FlexGrow:     1,
+					Background:   bg,
+					CornerRadius: 8,
+					Padding:      core.Symmetric(10, 10),
+					AlignItems:   core.AlignCenter,
+					Gap:          2,
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: cls.Name,
+					Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightSemibold},
+				},
+				core.Text{
+					Content: strings.ToUpper(cls.Role),
+					Style:   core.Style{Color: core.RGB(0xbfdbfe), FontSize: 10, FontWeight: core.FontWeightSemibold},
+				},
+			},
+		}
+	}
+
+	return core.View{
+		TestID:        "lobby-overlay",
+		PointerEvents: core.PointerEventsBoxNone,
+		Style: core.Style{
+			Position:       core.Absolute,
+			Top:            core.Pt(0),
+			Right:          core.Pt(0),
+			Bottom:         core.Pt(0),
+			Left:           core.Pt(0),
+			Padding:        core.All(28),
+			PaddingEnv:     core.EnvAll(core.EnvSafeArea),
+			JustifyContent: core.JustifyCenter,
+			AlignItems:     core.AlignStart,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Width:        core.Pt(360),
+					Background:   core.RGBA(0x0f172a, 0.86),
+					CornerRadius: 14,
+					Padding:      core.All(20),
+					Gap:          14,
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: "AETHER",
+						Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 22, FontWeight: core.FontWeightBold},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 8},
+						Children: []core.Node{
+							classBtn(0),
+							classBtn(1),
+							classBtn(2),
+						},
+					},
+					core.View{
+						Style: core.Style{
+							Background:   core.RGBA(0x1e293b, 0.72),
+							CornerRadius: 8,
+							Padding:      core.Symmetric(8, 12),
+						},
+						Children: []core.Node{
+							core.Text{
+								TestID: "lobby-skills-preview",
+								ContentFunc: func() string {
+									cls := a.bundle.ClassByIndex(a.lobbyClass.Get())
+									parts := make([]string, len(cls.Skills))
+									for i, sk := range cls.Skills {
+										parts[i] = fmt.Sprintf("%d %s", i+1, sk.Label)
+									}
+									return strings.Join(parts, "  ·  ")
+								},
+								Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold},
+							},
+						},
+					},
+					base.Input{
+						TestID:      "lobby-name",
+						Value:       func() string { return a.lobbyName.Get() },
+						Placeholder: "Character Name",
+						MaxLength:   protocol.MaxNameLen,
+						Style:       inputStyle,
+						OnChange:    func(v string) { a.lobbyName.Set(v) },
+					},
+					base.Input{
+						TestID:      "lobby-room",
+						Value:       func() string { return a.lobbyRoom.Get() },
+						Placeholder: "Room Tag (e.g. spire-01)",
+						MaxLength:   protocol.MaxRoomLen,
+						Style:       inputStyle,
+						OnChange:    func(v string) { a.lobbyRoom.Set(v) },
+					},
+					base.Input{
+						TestID:      "lobby-ws",
+						Value:       func() string { return a.lobbyWS.Get() },
+						Placeholder: "Local Server (or ws://host:7777/ws)",
+						Style:       inputStyle,
+						OnChange:    func(v string) { a.lobbyWS.Set(v) },
+					},
+					core.Text{
+						TestID:      "lobby-error",
+						ContentFunc: func() string { return a.lobbyError.Get() },
+						Style:       core.Style{Color: core.RGB(0xfca5a5), FontSize: 11, FontWeight: core.FontWeightSemibold},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 10},
+						Children: []core.Node{
+							base.Button{
+								TestID: "lobby-enter-hub",
+								OnPress: func(core.PressEvent) {
+									a.connect(true)
+								},
+								Style: core.Style{
+									FlexGrow:     1,
+									Background:   core.RGB(0x2563eb),
+									CornerRadius: 8,
+									Padding:      core.Symmetric(10, 14),
+									AlignItems:   core.AlignCenter,
+								},
+								Children: []core.Node{
+									core.Text{
+										Content: "Enter Hub",
+										Style:   core.Style{Color: core.RGB(0xffffff), FontSize: 13, FontWeight: core.FontWeightSemibold},
+									},
+								},
+							},
+							base.Button{
+								TestID: "lobby-quick-dungeon",
+								OnPress: func(core.PressEvent) {
+									a.connect(false)
+								},
+								Style: core.Style{
+									FlexGrow:     1,
+									Background:   core.RGB(0x0f766e),
+									CornerRadius: 8,
+									Padding:      core.Symmetric(10, 14),
+									AlignItems:   core.AlignCenter,
+								},
+								Children: []core.Node{
+									core.Text{
+										Content: "Quick Dungeon",
+										Style:   core.Style{Color: core.RGB(0xffffff), FontSize: 13, FontWeight: core.FontWeightSemibold},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+}

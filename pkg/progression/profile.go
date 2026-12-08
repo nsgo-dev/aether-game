@@ -280,6 +280,74 @@ func (p *Profile) itemScore(def inventory.ItemDef) float64 {
 	return def.Stats["power"]*2.2 + def.Stats["health"]*0.35 + def.Stats["mana"]*0.2 + def.Stats["move_speed"]*25.0
 }
 
+// CraftableRecipes returns every recipe from the embedded recipe book that the
+// player currently has enough materials and bag space to craft.
+func (p *Profile) CraftableRecipes() []inventory.CraftableRecipe {
+	if p.bundle == nil || p.bundle.Recipes == nil {
+		return nil
+	}
+	return p.bundle.Recipes.Craftable([]*inventory.Container{p.Bag}, "")
+}
+
+// Craft executes recipeID atomically against the player's bag and returns the
+// crafted output item's display name.
+func (p *Profile) Craft(recipeID string) (string, error) {
+	if p.bundle == nil || p.bundle.Recipes == nil {
+		return "", fmt.Errorf("progression: recipe book unavailable")
+	}
+	def, ok := p.bundle.Recipes.Recipe(recipeID)
+	if !ok {
+		return "", fmt.Errorf("progression: unknown recipe %q", recipeID)
+	}
+	if _, err := p.bundle.Recipes.Craft(recipeID, []*inventory.Container{p.Bag}, nil); err != nil {
+		return "", err
+	}
+	outName := def.Name
+	if len(def.Outputs) > 0 {
+		if itemDef, ok := p.bundle.Items.Item(def.Outputs[0].Item); ok {
+			outName = itemDef.Name
+		}
+	}
+	return outName, nil
+}
+
+// CraftByIndex crafts the recipe at index idx in the embedded recipe book.
+func (p *Profile) CraftByIndex(idx int) (string, error) {
+	if p.bundle == nil || p.bundle.Recipes == nil {
+		return "", fmt.Errorf("progression: recipe book unavailable")
+	}
+	recipes := p.bundle.Recipes.Recipes()
+	if idx < 0 || idx >= len(recipes) {
+		return "", fmt.Errorf("progression: recipe index %d out of range", idx)
+	}
+	return p.Craft(recipes[idx].ID)
+}
+
+// CraftFirstAvailable crafts the highest-tier affordable recipe in the recipe book
+// (preferring gear not yet equipped in its target slot).
+func (p *Profile) CraftFirstAvailable() (string, error) {
+	craftable := p.CraftableRecipes()
+	if len(craftable) == 0 {
+		return "", fmt.Errorf("progression: not enough Aether Shards to craft")
+	}
+	// Walk from highest-tier (last) to lowest-tier, preferring an unequipped output.
+	chosen := craftable[len(craftable)-1].Recipe.ID
+	for i := len(craftable) - 1; i >= 0; i-- {
+		r := craftable[i].Recipe
+		if len(r.Outputs) == 0 {
+			continue
+		}
+		outID := r.Outputs[0].Item
+		if itemDef, ok := p.bundle.Items.Item(outID); ok && itemDef.Equip != "" {
+			if eqID, ok := p.Equip.Equipped(itemDef.Equip); !ok || eqID != outID {
+				chosen = r.ID
+				break
+			}
+		}
+	}
+	return p.Craft(chosen)
+}
+
 // Snapshot serializes all character progression into a JSON-ready value.
 func (p *Profile) Snapshot() ProfileSnapshot {
 	return ProfileSnapshot{

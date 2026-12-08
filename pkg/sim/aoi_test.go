@@ -1,0 +1,76 @@
+package sim_test
+
+import (
+	"testing"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+)
+
+func TestHubAOISpatialCulling(t *testing.T) {
+	aoi := sim.NewHubAOI(10.0, 1) // 3x3 cells = 30m x 30m local window
+
+	// Place 60 players across a 200m line along X (plus a tight cluster near origin).
+	players := make([]protocol.PlayerSnapshot, 0, 60)
+	// Observer at (0, 0) + 4 nearby friends within 8m.
+	for i := range 5 {
+		players = append(players, protocol.PlayerSnapshot{
+			PeerID: netplay.PeerID(i + 1),
+			X:      float32(i) * 2.0,
+			Z:      float32(i%2) * 2.0,
+		})
+	}
+	// 55 distant hub players spread from X=40m to X=205m.
+	for i := range 55 {
+		players = append(players, protocol.PlayerSnapshot{
+			PeerID: netplay.PeerID(i + 6),
+			X:      40.0 + float32(i)*3.0,
+			Z:      float32(i%5) * 8.0,
+		})
+	}
+
+	aoi.PreparePlayers(players)
+	filtered := aoi.FilterPlayers(netplay.PeerID(1), players)
+
+	if len(filtered) != 5 {
+		t.Fatalf("visible hub players = %d, want 5 (self + 4 nearby)", len(filtered))
+	}
+	for _, p := range filtered {
+		if p.PeerID > 5 {
+			t.Fatalf("distant peer %d leaked into observer AOI", p.PeerID)
+		}
+	}
+}
+
+func TestWorldChatRollAndCraftCommand(t *testing.T) {
+	w, err := sim.NewWorld(77, 30)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	peer := netplay.PeerID(10)
+	if err := w.AddPlayer(peer, "Aether", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+
+	// Normal chat preserves sender name and trims whitespace.
+	out, ok := w.HandleChat(peer, protocol.ChatMessage{Text: "  hello party  "})
+	if !ok || out.System || out.Sender != "Aether" || out.Text != "hello party" {
+		t.Fatalf("HandleChat normal = (%+v, %v)", out, ok)
+	}
+
+	// /roll produces a deterministic system roll message.
+	rollOut, ok := w.HandleChat(peer, protocol.ChatMessage{Text: "/roll"})
+	if !ok || !rollOut.System || rollOut.Sender != "System" {
+		t.Fatalf("HandleChat /roll = (%+v, %v)", rollOut, ok)
+	}
+
+	// CmdCraft with 0 shards produces a helpful notice instead of crashing.
+	w.DrainProfileUpdates()
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdCraft, Arg: 255})
+	updates := w.DrainProfileUpdates()
+	prof, exists := updates[peer]
+	if !exists || prof.LastNotice == "" {
+		t.Fatalf("expected insufficient-shards notice after CmdCraft, got %+v", updates)
+	}
+}

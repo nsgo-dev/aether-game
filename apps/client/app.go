@@ -10,11 +10,12 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/aether-game/pkg/server"
+	"github.com/nsgo-dev/aether-game/pkg/sfx"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -33,6 +34,7 @@ type appOptions struct {
 	classIdx   uint8
 	fillBots   bool
 	startInHub bool
+	showLobby  bool
 	transport  netplay.Transport
 	serverPeer netplay.PeerID
 }
@@ -56,6 +58,7 @@ type hudViewModel struct {
 	addsLine          string
 	partyLine         string
 	feedLine          string
+	chatLine          string
 	bannerLine        string
 	profileOpen       bool
 	profileLine       string
@@ -74,13 +77,29 @@ type hudViewModel struct {
 }
 
 type clientApp struct {
+	opts      appOptions
 	bundle    *data.Bundle
 	actions   *input.Actions
 	session   *client.Session
 	renderer  toonRenderer
+	sfx       *sfx.Bank
 	mode      string
 	hud       *core.Signal[hudViewModel]
 	gpuStatus *core.Signal[string]
+
+	inLobby    *core.Signal[bool]
+	lobbyName  *core.Signal[string]
+	lobbyRoom  *core.Signal[string]
+	lobbyWS    *core.Signal[string]
+	lobbyClass *core.Signal[uint8]
+	lobbyError *core.Signal[string]
+
+	chatOpen  *core.Signal[bool]
+	chatDraft *core.Signal[string]
+
+	cancelLocal context.CancelFunc
+	localDone   chan error
+	startedAt   time.Time
 
 	camYaw      float32
 	dragging    bool
@@ -121,6 +140,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("auto_equip", input.Key("g"))
 	actions.Bind("toggle_zone", input.Key("h"))
 	actions.Bind("next_wing", input.Key("j"))
+	actions.Bind("craft", input.Key("k"))
+	actions.Bind("chat", input.Key("enter"))
+	actions.Bind("cancel", input.Key("escape"))
 	actions.BindAxis("move_x", "left", "right")
 	actions.BindAxis("move_z", "forward", "backward")
 	stopKeys := actions.WatchKeys(cx)
@@ -132,67 +154,34 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	}
 
 	app := &clientApp{
-		bundle: bundle,
+		opts:    opts,
+		bundle:  bundle,
 		actions: actions,
+		sfx:     sfx.NewBank(cx),
 		hud: core.NewSignal(cx, hudViewModel{
 			mode:        "Connecting...",
 			className:   clsDef.Name,
 			skillLabels: defaultSkills,
 		}),
-		gpuStatus: core.NewSignal(cx, ""),
+		gpuStatus:  core.NewSignal(cx, ""),
+		inLobby:    core.NewSignal(cx, opts.showLobby),
+		lobbyName:  core.NewSignal(cx, opts.name),
+		lobbyRoom:  core.NewSignal(cx, opts.room),
+		lobbyWS:    core.NewSignal(cx, opts.wsURL),
+		lobbyClass: core.NewSignal(cx, opts.classIdx%3),
+		lobbyError: core.NewSignal(cx, ""),
+		chatOpen:   core.NewSignal(cx, false),
+		chatDraft:  core.NewSignal(cx, ""),
+		startedAt:  time.Now(),
 	}
 
-	var tr netplay.Transport
-	var serverPeer netplay.PeerID
-	var cancelLocal context.CancelFunc
-	var localDone chan error
-
-	switch {
-	case opts.transport != nil:
-		tr = opts.transport
-		serverPeer = opts.serverPeer
-		app.mode = "custom"
-	case opts.wsURL != "":
-		tr, err = netplay.DialWebSocket(opts.wsURL, nil)
-		app.mode = opts.wsURL
-	default:
-		// Embedded authoritative loopback server: single-player convenience on top of real MMO code.
-		lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
-		srv := server.New(lb, server.Config{
-			RoomCapacity: 5,
-			TickRate:     sim.DefaultTickRate,
-			FillBots:     opts.fillBots,
-			StartInHub:   opts.startInHub,
-			HostStep:     2 * time.Millisecond,
-		})
-		ctx, cancel := context.WithCancel(context.Background())
-		cancelLocal = cancel
-		localDone = make(chan error, 1)
-		go func() { localDone <- srv.Run(ctx) }()
-		tr = lb.Dial()
-		serverPeer = lb.LocalID()
-		app.mode = "local-server"
-	}
-
-	if err != nil {
-		app.hud.Set(hudViewModel{mode: fmt.Sprintf("Connect failed: %v", err), skillLabels: defaultSkills})
-	} else {
-		app.session = client.NewSession(tr, serverPeer, client.Options{
-			Room:  opts.room,
-			Name:  opts.name,
-			Class: opts.classIdx,
-		})
+	if !opts.showLobby {
+		app.connect(opts.startInHub)
 	}
 
 	cx.Cleanup(func() {
 		stopKeys()
-		if app.session != nil {
-			_ = app.session.Close()
-		}
-		if cancelLocal != nil {
-			cancelLocal()
-			<-localDone
-		}
+		app.disconnect()
 	})
 
 	loop := &game.Loop{
@@ -209,7 +198,24 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 
 func (a *clientApp) step() {
 	a.actions.Step()
-	if a.session == nil {
+	if a.inLobby.Get() || a.session == nil {
+		return
+	}
+
+	if a.chatOpen.Get() {
+		if a.actions.JustPressed("cancel") {
+			a.chatDraft.Set("")
+			a.chatOpen.Set(false)
+		}
+		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
+		a.finishStep()
+		return
+	}
+
+	if a.actions.JustPressed("chat") {
+		a.chatOpen.Set(true)
+		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
+		a.finishStep()
 		return
 	}
 
@@ -269,6 +275,9 @@ func (a *clientApp) step() {
 		}
 		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: nextWing})
 	}
+	if a.actions.JustPressed("craft") {
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdCraft, Arg: 255})
+	}
 
 	_ = a.session.Step(protocol.Input{
 		MoveX:      worldX,
@@ -280,6 +289,10 @@ func (a *clientApp) step() {
 		Flags:      flags,
 	})
 
+	a.finishStep()
+}
+
+func (a *clientApp) finishStep() {
 	now := time.Now()
 	a.pruneVFX(now)
 
@@ -297,6 +310,7 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 			continue
 		}
 		a.seenEventID = ev.ID
+		a.sfx.PlayEvent(ev)
 
 		dur := 450 * time.Millisecond
 		if ev.Kind == protocol.EventInterrupt || ev.Kind == protocol.EventPhaseChange {
@@ -368,6 +382,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		bossExposed:       snap.Boss.Flags&protocol.BossFlagExposed != 0,
 		bossShielded:      snap.Boss.Flags&protocol.BossFlagShielded != 0,
 		feedLine:          strings.Join(a.combatFeed, "\n"),
+		chatLine:          formatChatFeed(a.session.ChatLog()),
 		profileOpen:       a.profileOpen,
 	}
 	if len(snap.Adds) > 0 {
@@ -457,6 +472,26 @@ func (a *clientApp) formatProfileSummary(prof protocol.ProfileUpdate) string {
 	if prof.LastNotice != "" {
 		lines = append(lines, prof.LastNotice)
 	}
+	lines = append(lines, "Forge [K]  ·  Auto-Equip [G]")
+	return strings.Join(lines, "\n")
+}
+
+func formatChatFeed(log []protocol.ChatMessage) string {
+	if len(log) == 0 {
+		return ""
+	}
+	start := 0
+	if len(log) > 5 {
+		start = len(log) - 5
+	}
+	lines := make([]string, 0, len(log)-start)
+	for _, m := range log[start:] {
+		if m.System {
+			lines = append(lines, "[*] "+m.Text)
+		} else {
+			lines = append(lines, fmt.Sprintf("%s: %s", m.Sender, m.Text))
+		}
+	}
 	return strings.Join(lines, "\n")
 }
 
@@ -525,9 +560,16 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					a.gpuStatus.Set("")
 				},
 				OnFrame: func(frame *gpu.Frame) {
+					now := time.Now()
+					if a.inLobby.Get() {
+						preview := a.previewSnapshot(now)
+						if err := a.renderer.draw(frame, preview, 1, 0, 0.25, nil, now); err != nil {
+							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
+						}
+						return
+					}
 					peerID := netplay.PeerID(0)
 					snap := a.lastSnap
-					now := time.Now()
 					if a.session != nil {
 						peerID = a.session.PeerID()
 						if interp, ok := a.session.InterpolatedSnapshot(now); ok {
@@ -542,7 +584,11 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					a.gpuStatus.Set(fmt.Sprintf("GPU error: %v", err))
 				},
 			}),
-			a.hudOverlay(),
+			core.Show{
+				When: func() bool { return a.inLobby.Get() },
+				Then: func(*core.Scope) core.Node { return a.lobbyOverlay() },
+				Else: func(*core.Scope) core.Node { return a.hudOverlay() },
+			},
 		},
 	}
 	a.actions.Attach(&root)
@@ -586,7 +632,7 @@ func (a *clientApp) hudOverlay() core.Node {
 	}
 
 	return core.View{
-		PointerEvents: core.PointerEventsNone,
+		PointerEvents: core.PointerEventsBoxNone,
 		Style: core.Style{
 			Position:       core.Absolute,
 			Top:            core.Pt(0),
@@ -723,41 +769,105 @@ func (a *clientApp) hudOverlay() core.Node {
 					},
 				},
 			},
-			// Bottom bar: player vitals + cast bar + dynamic role 1-4 skill bar.
+			// Bottom bar: party chat (left) + player vitals & 1-4 skill bar (center).
 			core.View{
-				Style: core.Style{AlignItems: core.AlignCenter, Gap: 8},
+				PointerEvents: core.PointerEventsBoxNone,
+				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignEnd, Gap: 12},
 				Children: []core.Node{
 					core.View{
-						Style: panel,
+						Style: core.Style{Width: core.Pt(280), AlignItems: core.AlignStart, Gap: 6},
 						Children: []core.Node{
-							core.Text{
-								TestID: "player-vitals",
-								ContentFunc: func() string {
-									vm := a.hud.Get()
-									status := fmt.Sprintf("%s   HP %d/%d   MP %d/%d", vm.className, vm.selfHP, vm.selfMaxHP, vm.selfMana, vm.selfMaxMP)
-									if vm.shielded {
-										status += "   [SHIELD]"
-									}
-									if vm.cursed {
-										status += "   [CURSE]"
-									}
-									if vm.castSlot > 0 {
-										status += fmt.Sprintf("   Casting %s %.0f%%", vm.skillLabels[vm.castSlot-1], vm.castProg*100)
-									}
-									return status
+							core.View{
+								PointerEvents: core.PointerEventsNone,
+								Style:         panel,
+								Children: []core.Node{
+									core.Text{
+										TestID: "chat-feed",
+										ContentFunc: func() string {
+											if line := a.hud.Get().chatLine; line != "" {
+												return line
+											}
+											return "Party Chat · Enter"
+										},
+										Style: textStyle(11, core.RGB(0xdbeafe)),
+									},
 								},
-								Style: textStyle(13, core.RGB(0xf8fafc)),
+							},
+							core.Show{
+								When: func() bool { return a.chatOpen.Get() },
+								Then: func(*core.Scope) core.Node {
+									return base.Input{
+										TestID:      "chat-input",
+										AutoFocus:   true,
+										MaxLength:   protocol.MaxChatLen,
+										Placeholder: "Say or /roll",
+										Value:       func() string { return a.chatDraft.Get() },
+										Style: core.Style{
+											Width:        core.Pt(260),
+											Background:   core.RGBA(0x0f172a, 0.94),
+											Color:        core.RGB(0xf8fafc),
+											CornerRadius: 8,
+											Padding:      core.Symmetric(6, 10),
+											FontSize:     12,
+										},
+										OnChange: func(v string) { a.chatDraft.Set(v) },
+										OnSubmit: func(text string) {
+											msg := strings.TrimSpace(text)
+											if msg == "" {
+												msg = strings.TrimSpace(a.chatDraft.Get())
+											}
+											if msg != "" && a.session != nil {
+												_ = a.session.SendChat(msg)
+											}
+											a.chatDraft.Set("")
+											a.chatOpen.Set(false)
+										},
+									}
+								},
 							},
 						},
 					},
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 8},
+						PointerEvents: core.PointerEventsNone,
+						Style:         core.Style{AlignItems: core.AlignCenter, Gap: 8},
 						Children: []core.Node{
-							skillSlot(0),
-							skillSlot(1),
-							skillSlot(2),
-							skillSlot(3),
+							core.View{
+								Style: panel,
+								Children: []core.Node{
+									core.Text{
+										TestID: "player-vitals",
+										ContentFunc: func() string {
+											vm := a.hud.Get()
+											status := fmt.Sprintf("%s   HP %d/%d   MP %d/%d", vm.className, vm.selfHP, vm.selfMaxHP, vm.selfMana, vm.selfMaxMP)
+											if vm.shielded {
+												status += "   [SHIELD]"
+											}
+											if vm.cursed {
+												status += "   [CURSE]"
+											}
+											if vm.castSlot > 0 {
+												status += fmt.Sprintf("   Casting %s %.0f%%", vm.skillLabels[vm.castSlot-1], vm.castProg*100)
+											}
+											return status
+										},
+										Style: textStyle(13, core.RGB(0xf8fafc)),
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, Gap: 8},
+								Children: []core.Node{
+									skillSlot(0),
+									skillSlot(1),
+									skillSlot(2),
+									skillSlot(3),
+								},
+							},
 						},
+					},
+					core.View{
+						PointerEvents: core.PointerEventsNone,
+						Style:         core.Style{Width: core.Pt(80)},
 					},
 				},
 			},

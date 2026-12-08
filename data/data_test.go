@@ -30,6 +30,9 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if bundle.Items.Len() < 9 {
 		t.Fatalf("items count = %d, want >= 9", bundle.Items.Len())
 	}
+	if bundle.Recipes == nil || bundle.Recipes.Len() != 3 {
+		t.Fatalf("recipes count = %d, want 3", bundle.Recipes.Len())
+	}
 	if bundle.Loot == nil {
 		t.Fatal("expected compiled loot library")
 	}

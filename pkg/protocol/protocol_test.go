@@ -146,6 +146,24 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 		t.Fatalf("DecodeCommand = %+v, want %+v", gotCmd, cmd)
 	}
 
+	chat := protocol.ChatMessage{Sender: "Lumine", Text: "Ready to pull Frostspire!", System: false}
+	gotChat, err := protocol.DecodeChat(protocol.EncodeChat(chat))
+	if err != nil {
+		t.Fatalf("DecodeChat: %v", err)
+	}
+	if gotChat != chat {
+		t.Fatalf("DecodeChat = %+v, want %+v", gotChat, chat)
+	}
+
+	sysChat := protocol.ChatMessage{Sender: "System", Text: "Lumine rolls 87 (1-100)", System: true}
+	gotSys, err := protocol.DecodeChat(protocol.EncodeChat(sysChat))
+	if err != nil {
+		t.Fatalf("DecodeChat system: %v", err)
+	}
+	if gotSys != sysChat {
+		t.Fatalf("DecodeChat system = %+v, want %+v", gotSys, sysChat)
+	}
+
 	prof := protocol.ProfileUpdate{
 		Level:      3,
 		XP:         110,

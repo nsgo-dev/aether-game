@@ -85,6 +85,14 @@ input:
       bindings:
         - kind: keyCode
           code: KeyJ
+    - name: craft
+      bindings:
+        - kind: keyCode
+          code: KeyK
+    - name: chat
+      bindings:
+        - kind: keyCode
+          code: Enter
   axes:
     - name: move_x
       negative: left

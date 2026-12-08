@@ -193,6 +193,12 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		}
 		return room
 
+	case protocol.MsgChat:
+		if _, err := protocol.DecodeChat(packet.Payload); err != nil {
+			return nil
+		}
+		return room
+
 	default:
 		return nil
 	}
@@ -365,6 +371,17 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					case protocol.MsgCommand:
 						if cmd, err := protocol.DecodeCommand(pkt.Payload); err == nil {
 							world.ApplyCommand(m, cmd)
+						}
+					case protocol.MsgChat:
+						if chat, err := protocol.DecodeChat(pkt.Payload); err == nil {
+							if out, ok := world.HandleChat(m, chat); ok {
+								raw := protocol.EncodeChat(out)
+								for _, dst := range members {
+									if err := sendControl(s.Host.Transport, dst, raw); err == nil {
+										s.bytesOut.Add(uint64(len(raw)))
+									}
+								}
+							}
 						}
 					}
 				}

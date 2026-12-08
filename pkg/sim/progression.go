@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -81,7 +82,95 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		if w.zone == protocol.ZoneDungeon {
 			w.returnToHub()
 		}
+
+	case protocol.CmdCraft:
+		if p.profile == nil {
+			return
+		}
+		var (
+			name string
+			err  error
+		)
+		if cmd.Arg == 255 {
+			name, err = p.profile.CraftFirstAvailable()
+		} else {
+			name, err = p.profile.CraftByIndex(int(cmd.Arg))
+		}
+		if err != nil {
+			w.markProfileDirty(p.peerID, "Need 10+ Aether Shards to forge")
+			return
+		}
+		w.persistProfile(p)
+		notice := "Forged " + name
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        p.x,
+			ToZ:        p.z,
+			Label:      notice,
+		})
 	}
+}
+
+// HandleChat validates and formats an incoming room chat message, executing
+// server-side slash commands such as "/roll" or "/roll <max>".
+func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (protocol.ChatMessage, bool) {
+	p, ok := w.players[peer]
+	if !ok || p.isBot {
+		return protocol.ChatMessage{}, false
+	}
+	text := strings.TrimSpace(msg.Text)
+	if text == "" {
+		return protocol.ChatMessage{}, false
+	}
+	if len(text) > protocol.MaxChatLen {
+		text = text[:protocol.MaxChatLen]
+	}
+
+	lower := strings.ToLower(text)
+	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
+		maxVal := 100
+		if fields := strings.Fields(text); len(fields) >= 2 {
+			if parsed, err := strconv.Atoi(fields[1]); err == nil {
+				if parsed < 2 {
+					parsed = 2
+				}
+				if parsed > 1000 {
+					parsed = 1000
+				}
+				maxVal = parsed
+			}
+		}
+		roll := w.nextRoll(maxVal)
+		return protocol.ChatMessage{
+			Sender: "System",
+			Text:   fmt.Sprintf("%s rolls %d (1-%d)", p.name, roll, maxVal),
+			System: true,
+		}, true
+	}
+
+	return protocol.ChatMessage{
+		Sender: p.name,
+		Text:   text,
+		System: false,
+	}, true
+}
+
+func (w *World) nextRoll(maxVal int) int {
+	if w.rollState == 0 {
+		w.rollState = w.roomID ^ 0x9e3779b97f4a7c15
+		if w.rollState == 0 {
+			w.rollState = 0x517cc1b727220a95
+		}
+	}
+	// SplitMix64 step for deterministic, well-distributed rolls.
+	w.rollState += 0x9e3779b97f4a7c15
+	z := w.rollState
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	z = z ^ (z >> 31)
+	return int(z%uint64(maxVal)) + 1
 }
 
 func (w *World) enterDungeon(wing uint8) {

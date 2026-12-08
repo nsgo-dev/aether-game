@@ -19,6 +19,7 @@ const (
 	MsgSnapshot byte = 4
 	MsgCommand  byte = 5
 	MsgProfile  byte = 6
+	MsgChat     byte = 7
 )
 
 // Wire limits protecting encoders and decoders against malformed inputs.
@@ -30,6 +31,7 @@ const (
 	MaxItemIDLen     = 32
 	MaxQuestTextLen  = 64
 	MaxNoticeLen     = 80
+	MaxChatLen       = 128
 	MaxBagItems      = 24
 	MaxQuests        = 8
 	MaxPlayers       = 32
@@ -50,6 +52,7 @@ const (
 	CmdEquipBagSlot uint8 = 2
 	CmdEnterDungeon uint8 = 3
 	CmdReturnHub    uint8 = 4
+	CmdCraft        uint8 = 5 // Arg = recipe index, or 255 for first craftable
 )
 
 // Player status bit flags packed into PlayerSnapshot.Flags.
@@ -860,6 +863,57 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		return ProfileUpdate{}, err
 	}
 	return out, nil
+}
+
+// ChatMessage carries a room-scoped party chat message or server command output (e.g. /roll).
+type ChatMessage struct {
+	Sender string
+	Text   string
+	System bool
+}
+
+// EncodeChat serializes a ChatMessage packet.
+func EncodeChat(m ChatMessage) []byte {
+	sender := clampStr(m.Sender, MaxNameLen)
+	text := clampStr(m.Text, MaxChatLen)
+	buf := make([]byte, 0, 4+len(sender)+len(text))
+	buf = append(buf, MsgChat)
+	if m.System {
+		buf = append(buf, 1)
+	} else {
+		buf = append(buf, 0)
+	}
+	buf = appendString(buf, sender)
+	buf = appendString(buf, text)
+	return buf
+}
+
+// DecodeChat parses a ChatMessage packet.
+func DecodeChat(b []byte) (ChatMessage, error) {
+	if len(b) < 2 {
+		return ChatMessage{}, ErrTruncated
+	}
+	if b[0] != MsgChat {
+		return ChatMessage{}, fmt.Errorf("%w: got %d want %d", ErrBadMessage, b[0], MsgChat)
+	}
+	r := reader{b: b[1:]}
+	sysFlag, err := r.readU8()
+	if err != nil {
+		return ChatMessage{}, err
+	}
+	sender, err := r.readString(MaxNameLen)
+	if err != nil {
+		return ChatMessage{}, err
+	}
+	text, err := r.readString(MaxChatLen)
+	if err != nil {
+		return ChatMessage{}, err
+	}
+	return ChatMessage{
+		Sender: sender,
+		Text:   text,
+		System: sysFlag != 0,
+	}, nil
 }
 
 func appendF32(dst []byte, v float32) []byte {

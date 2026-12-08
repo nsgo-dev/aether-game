@@ -13,8 +13,9 @@ A cel-shaded 3D dungeon MMORPG built in pure Go on [NSGo](https://github.com/nsg
   - **Aether Spire (`Aether Sentinel`)**: Threat-driven melee, red `Solar Nova` avoid circle, interruptible `Void Bolt` (`Exposed` on interrupt; dispellable `Abyssal Curse` if missed), and Phase 2 gold `Aether Convergence` stack-share marker.
   - **Frostspire Sanctum (`Glacial Sovereign`)**: Frost arena theme, party-wide interruptible `Cryo Resonance`, and Phase 2 **Frost Crystal Adds** that shield the boss by 50% until players (and AI DPS) cycle `Tab` and shatter them, dropping exclusive frost gear.
 - **AI Party Companions**: Missing Tank/Healer/DPS roles auto-fill with AI bots that dodge circles, soak stacks, target-switch to Adds, taunt, heal, dispel, and interrupt — and seamlessly yield when human players join.
-- **Pity-Protected Boss Loot, Equipment, Quests & Persistence**: Defeating bosses rolls `pkg/loot` tables (with soft/hard 5★ pity), awards items into a `pkg/inventory` 16-slot bag + 3 equipment slots (`weapon`/`armor`/`trinket`) whose stats directly scale combat HP/mana/speed/damage/healing, advances `pkg/quest` chains, and persists character saves atomically via `progression.FileStore`.
-- **Sanctuary Hub & Dual Wing Portals**: Pass `-hub` or press `H` to relax in the safe Sanctuary Hub plaza (framed by rolling meadow hills and stylized anime trees) and walk through either northern glowing portal — or press `J` to switch dungeon wings.
+- **Pity-Protected Boss Loot, Shard Crafting, Quests & Persistence**: Defeating bosses rolls `pkg/loot` tables (with soft/hard 5★ pity), awards items & `Aether Shards` into a `pkg/inventory` 16-slot bag + 3 equipment slots (`weapon`/`armor`/`trinket`), supports deterministic shard forging (`data/recipes.yaml`, press `K`), advances `pkg/quest` chains, and persists character saves atomically via `progression.FileStore`.
+- **3D Character-Select Lobby, Party Chat & Procedural Combat SFX**: Launch straight into an interactive 3D turntable character-select screen (pass `-quick` to skip), chat with room party members or roll loot with `/roll` (`Enter`), and hear pure-Go procedural WAV combat SFX via `pkg/sound.Mixer` (`pkg/sfx`, zero external audio assets).
+- **Sanctuary Hub, Dual Wing Portals & AOI**: Relax in the safe Sanctuary Hub plaza (framed by rolling meadow hills and stylized anime trees) and walk through either northern glowing portal — or press `H` / `J` to toggle Hub and dungeon wings; `sim.HubAOI` wraps `netplay.GridInterest` for large hub scaling.
 - **3D Anime Toon Rendering + Native MMO HUD**: Skinned 16-bone anime characters (`pkg/toonchar`) with 1D subsurface cel ramps, anime face SDF shadow maps, `anim3d.SpringBones` hair twin-tail & cape physics, screen-space skinned outlines, anime gradient skybox, 3D skill & spark-burst VFX, snapshot interpolation, party frames (`F1`–`F3` ally select), boss & add frames, and dynamic per-class cooldown bar.
 - **Headless Load Testing**: Run `cmd/loadtest` to drive concurrent simulated players across multiple dungeon rooms over WebSocket.
 
@@ -31,8 +32,8 @@ Controls:
 - Left mouse drag: Orbit camera
 - `1`–`4`: Cast class abilities
 - `Tab`: Target encounter boss · `F1`–`F3`: Select party member (for heals/dispels)
-- `B`: Toggle Character / Bag / Equipment drawer · `G`: Auto-equip best gear upgrades
-- `H`: Travel between Sanctuary Hub and Spire Dungeon · `R`: Restart encounter
+- `B`: Toggle Character / Bag / Equipment drawer · `G`: Auto-equip best gear · `K`: Forge gear from Aether Shards
+- `Enter`: Party chat (supports `/roll` and `/roll <max>`) · `H`: Hub / Dungeon toggle · `J`: Next dungeon wing · `R`: Restart encounter
 
 ### Play multiplayer against the dedicated server
 

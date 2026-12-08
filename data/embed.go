@@ -14,7 +14,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml
+//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml
 var embeddedFS embed.FS
 
 // SkillKind classifies how a skill chooses its target and triggers extra encounter rules.
@@ -107,6 +107,7 @@ type Bundle struct {
 	Encounters EncounterCatalog
 	Effects    map[string]stats.Effect
 	Items      *inventory.Catalog
+	Recipes    *inventory.Book
 	Loot       *loot.Library
 	Quests     *quest.Book
 }
@@ -150,6 +151,18 @@ func Load() (*Bundle, error) {
 	itemsCat, err := inventory.Parse(itemsRaw)
 	if err != nil {
 		return nil, fmt.Errorf("data: parse items.yaml: %w", err)
+	}
+
+	recipesRaw, err := embeddedFS.ReadFile("recipes.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read recipes.yaml: %w", err)
+	}
+	recipeBook, err := inventory.ParseRecipes(recipesRaw)
+	if err != nil {
+		return nil, fmt.Errorf("data: parse recipes.yaml: %w", err)
+	}
+	if err := recipeBook.ValidateCatalog(itemsCat); err != nil {
+		return nil, fmt.Errorf("data: validate recipes.yaml against items.yaml: %w", err)
 	}
 
 	lootRaw, err := embeddedFS.ReadFile("loot.yaml")
@@ -247,6 +260,7 @@ func Load() (*Bundle, error) {
 		Encounters: encounters,
 		Effects:    effectsByName,
 		Items:      itemsCat,
+		Recipes:    recipeBook,
 		Loot:       lootLib,
 		Quests:     questBook,
 	}, nil

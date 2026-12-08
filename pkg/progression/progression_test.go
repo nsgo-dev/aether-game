@@ -88,3 +88,54 @@ func TestProgressionLootPityQuestsEquipAndPersistence(t *testing.T) {
 			restored.Level, restored.Clears, restored.StatBonuses(), p.Level, p.Clears, after)
 	}
 }
+
+func TestShardCraftingRecipes(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	p, err := progression.NewProfile(bundle, "Alchemist", 2)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	if _, err := p.CraftFirstAvailable(); err == nil {
+		t.Fatal("expected CraftFirstAvailable to fail with 0 shards")
+	}
+
+	// Grant 10 shards: epic recipes become craftable, 5-star relic (25 shards) is not yet.
+	if _, err := p.Bag.Add("aether-shard", 10); err != nil {
+		t.Fatalf("Bag.Add shards: %v", err)
+	}
+	craftable := p.CraftableRecipes()
+	if len(craftable) != 2 {
+		t.Fatalf("craftable with 10 shards = %d, want 2", len(craftable))
+	}
+	name, err := p.Craft("craft-celestial-staff")
+	if err != nil {
+		t.Fatalf("Craft(craft-celestial-staff): %v", err)
+	}
+	if name != "Celestial Staff" {
+		t.Fatalf("crafted item name = %q, want Celestial Staff", name)
+	}
+	if rem := p.Bag.Count("aether-shard"); rem != 0 {
+		t.Fatalf("remaining shards = %d, want 0", rem)
+	}
+	if got := p.Bag.Count("celestial-staff"); got != 1 {
+		t.Fatalf("celestial-staff count = %d, want 1", got)
+	}
+
+	// Grant 25 shards: CraftFirstAvailable prefers the 5-star Aether Relic.
+	if _, err := p.Bag.Add("aether-shard", 25); err != nil {
+		t.Fatalf("Bag.Add 25 shards: %v", err)
+	}
+	name, err = p.CraftFirstAvailable()
+	if err != nil {
+		t.Fatalf("CraftFirstAvailable(25 shards): %v", err)
+	}
+	if name != "Aether Relic" {
+		t.Fatalf("crafted relic name = %q, want Aether Relic", name)
+	}
+	if got := p.Bag.Count("aether-relic-blade"); got != 1 {
+		t.Fatalf("aether-relic-blade count = %d, want 1", got)
+	}
+}

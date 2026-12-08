@@ -38,6 +38,7 @@ type Session struct {
 	currTime    time.Time
 	profile     protocol.ProfileUpdate
 	hasProfile  bool
+	chatLog     []protocol.ChatMessage
 	seq         uint32
 }
 
@@ -89,6 +90,15 @@ func (s *Session) Poll() {
 				s.mu.Lock()
 				s.profile = prof
 				s.hasProfile = true
+				s.mu.Unlock()
+			}
+		case protocol.MsgChat:
+			if msg, err := protocol.DecodeChat(pkt.Payload); err == nil {
+				s.mu.Lock()
+				s.chatLog = append(s.chatLog, msg)
+				if len(s.chatLog) > 32 {
+					s.chatLog = s.chatLog[len(s.chatLog)-32:]
+				}
 				s.mu.Unlock()
 			}
 		}
@@ -144,7 +154,7 @@ func (s *Session) Profile() (protocol.ProfileUpdate, bool) {
 	return s.profile, s.hasProfile
 }
 
-// SendCommand transmits a reliable low-frequency command (equip, enter dungeon, return hub).
+// SendCommand transmits a reliable low-frequency command (equip, enter dungeon, return hub, craft).
 func (s *Session) SendCommand(cmd protocol.Command) error {
 	s.mu.Lock()
 	ready := s.hasWelcome
@@ -153,6 +163,29 @@ func (s *Session) SendCommand(cmd protocol.Command) error {
 		return nil
 	}
 	return sendReliableOrFallback(s.tr, s.serverPeer, protocol.EncodeCommand(cmd))
+}
+
+// SendChat sends a room-scoped party chat message or slash command (e.g. "/roll").
+func (s *Session) SendChat(text string) error {
+	s.mu.Lock()
+	ready := s.hasWelcome
+	s.mu.Unlock()
+	if !ready || text == "" {
+		return nil
+	}
+	return sendReliableOrFallback(s.tr, s.serverPeer, protocol.EncodeChat(protocol.ChatMessage{Text: text}))
+}
+
+// ChatLog returns a copy of the most recent room chat messages (up to 32).
+func (s *Session) ChatLog() []protocol.ChatMessage {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.chatLog) == 0 {
+		return nil
+	}
+	out := make([]protocol.ChatMessage, len(s.chatLog))
+	copy(out, s.chatLog)
+	return out
 }
 
 // InterpolatedSnapshot returns a copy of the latest snapshot with Boss and

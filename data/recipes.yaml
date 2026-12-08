@@ -1,0 +1,32 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/recipes.v1.json
+version: 1
+recipes:
+  - id: craft-celestial-staff
+    name: Forge Celestial Staff
+    description: Condense Aether Shards into an epic resonant conduit.
+    inputs:
+      - item: aether-shard
+        count: 10
+    outputs:
+      - item: celestial-staff
+        count: 1
+
+  - id: craft-starweave-robe
+    name: Weave Starweave Robe
+    description: Spin crystallized shards into epic astral vestments.
+    inputs:
+      - item: aether-shard
+        count: 10
+    outputs:
+      - item: starweave-robe
+        count: 1
+
+  - id: craft-aether-relic
+    name: Awaken Aether Relic
+    description: Forge a five-star relic weapon directly from accumulated shards.
+    inputs:
+      - item: aether-shard
+        count: 25
+    outputs:
+      - item: aether-relic-blade
+        count: 1

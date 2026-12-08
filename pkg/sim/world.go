@@ -136,6 +136,7 @@ type World struct {
 	players     map[netplay.PeerID]*playerState
 	nextEventID uint32
 	events      []timedEvent
+	rollState   uint64
 }
 
 // NewWorld constructs an authoritative dungeon encounter for roomID.

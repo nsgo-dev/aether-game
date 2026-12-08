@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -67,5 +68,41 @@ func TestLoopbackTwoPlayerDungeonSync(t *testing.T) {
 	}
 	if c1.RoomID() == 0 || c1.RoomID() != c2.RoomID() {
 		t.Fatalf("room mismatch: c1=%d c2=%d", c1.RoomID(), c2.RoomID())
+	}
+
+	// Verify room-scoped party chat and server-side /roll broadcast to both clients.
+	if err := c1.SendChat("Pulling boss now!"); err != nil {
+		t.Fatalf("c1.SendChat: %v", err)
+	}
+	if err := c2.SendChat("/roll"); err != nil {
+		t.Fatalf("c2.SendChat(/roll): %v", err)
+	}
+	chatDeadline := time.Now().Add(2 * time.Second)
+	gotBoth := false
+	for time.Now().Before(chatDeadline) {
+		_ = c1.Step(protocol.Input{})
+		_ = c2.Step(protocol.Input{})
+		log1 := c1.ChatLog()
+		log2 := c2.ChatLog()
+		if len(log1) >= 2 && len(log2) >= 2 {
+			hasSay := false
+			hasRoll := false
+			for _, m := range log2 {
+				if m.Sender == "Tank" && m.Text == "Pulling boss now!" && !m.System {
+					hasSay = true
+				}
+				if m.System && strings.Contains(m.Text, "Mage rolls ") && strings.Contains(m.Text, "(1-100)") {
+					hasRoll = true
+				}
+			}
+			if hasSay && hasRoll {
+				gotBoth = true
+				break
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !gotBoth {
+		t.Fatalf("chat/roll did not broadcast to both peers: c1=%+v c2=%+v", c1.ChatLog(), c2.ChatLog())
 	}
 }

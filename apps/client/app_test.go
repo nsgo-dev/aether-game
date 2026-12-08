@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -170,6 +171,92 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 		prof, _ := state.session.Profile()
 		t.Fatalf("expected Hub->Dungeon transition with synced quest reward profile: zone=%d players=%d bag=%d",
 			cur.Zone, len(cur.Players), len(prof.Bag))
+	}
+}
+
+func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:      "lobby-test",
+			name:      "Traveler",
+			classIdx:  2,
+			fillBots:  true,
+			showLobby: true,
+		})
+		return node
+	}, nsgotest.Size(900, 600), nsgotest.NoGPU())
+
+	if !state.inLobby.Get() || state.session != nil {
+		t.Fatal("expected app to start in lobby before connecting")
+	}
+
+	// Pick Cleric (class 1) and click Enter Hub.
+	app.Press("id:lobby-class-1")
+	app.Press("id:lobby-enter-hub")
+
+	const step = time.Second / 30
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if !state.inLobby.Get() && state.session != nil {
+			if snap, ok := state.session.Snapshot(); ok && snap.Zone == protocol.ZoneHub && len(snap.Players) == 1 {
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if state.inLobby.Get() || state.session == nil {
+		t.Fatal("expected lobby button to connect and dismiss lobby")
+	}
+	snap, ok := state.session.Snapshot()
+	if !ok || snap.Zone != protocol.ZoneHub || snap.Players[0].Class != 1 {
+		t.Fatalf("unexpected post-lobby state: ok=%v zone=%d players=%+v", ok, snap.Zone, snap.Players)
+	}
+
+	// Open chat with Enter, submit /roll, and verify authoritative roll broadcast in HUD.
+	app.KeyDown("enter")
+	app.Advance(step)
+	app.KeyUp("enter")
+	if !state.chatOpen.Get() {
+		t.Fatal("expected Enter key to open party chat input")
+	}
+	app.Type("id:chat-input", "/roll")
+	app.Submit("id:chat-input")
+
+	gotRoll := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if strings.Contains(state.hud.Get().chatLine, "rolls ") && strings.Contains(state.hud.Get().chatLine, "(1-100)") {
+			gotRoll = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !gotRoll {
+		t.Fatalf("expected /roll system broadcast in chat HUD, got %q (log=%+v)", state.hud.Get().chatLine, state.session.ChatLog())
+	}
+
+	// Press K to trigger shard craft command and verify server responds with profile notice.
+	app.KeyDown("k")
+	app.Advance(step)
+	app.KeyUp("k")
+
+	gotNotice := false
+	deadline = time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if prof, ok := state.session.Profile(); ok && strings.Contains(prof.LastNotice, "Aether Shards") {
+			gotNotice = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !gotNotice {
+		prof, _ := state.session.Profile()
+		t.Fatalf("expected craft feedback notice after K key, got %q", prof.LastNotice)
 	}
 }
 
