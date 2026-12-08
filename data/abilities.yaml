@@ -1,0 +1,37 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/ability.v2.json
+version: 2
+abilities:
+  - id: arcane-bolt
+    name: Arcane Bolt
+    castTime: 450ms
+    cooldown: 1s
+    tags: [ability.spell, ability.arcane]
+    cues: [cue.cast.arcane]
+    effects:
+      - effect: arcane-damage
+        to: target
+  - id: solar-burn
+    name: Solar Burn
+    cooldown: 3s
+    tags: [ability.spell, ability.fire]
+    cues: [cue.hit.fire]
+    effects:
+      - effect: solar-burn
+        to: target
+  - id: aegis-ward
+    name: Aegis Ward
+    cooldown: 6s
+    tags: [ability.defense, ability.taunt]
+    cues: [cue.buff.shield]
+    effects:
+      - effect: aegis-shield
+        to: self
+  - id: radiant-mend
+    name: Radiant Mend
+    castTime: 550ms
+    cooldown: 4s
+    tags: [ability.spell, ability.heal]
+    cues: [cue.heal.light]
+    effects:
+      - effect: radiant-heal
+        to: self

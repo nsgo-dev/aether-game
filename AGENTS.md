@@ -1,0 +1,20 @@
+# Aether Game Monorepo
+
+A cel-shaded 3D dungeon MMORPG built in pure Go with [NSGo](https://github.com/nsgo-dev/nsgo) and [NSGo Game](https://github.com/nsgo-dev/game).
+
+## Monorepo Layout
+
+- `data/` — Shared, schema-validated YAML gameplay tables (`stats.yaml`, `abilities.yaml`, `classes.yaml`) embedded into both server and client.
+- `pkg/protocol/` — Pure-Go binary wire protocol (`Join`, `Welcome`, `Input`, `Snapshot`) with strict bounds and finite-float checks.
+- `pkg/sim/` — Pure-Go authoritative encounter simulation (zero NSGo UI/GPU dependencies): 3D arena movement, `pkg/ability` + `pkg/stats` + `pkg/tags` skill execution, threat table, and boss AOE telegraph AI.
+- `pkg/server/` — Multi-room authoritative dungeon host backed by `pkg/online/gameserver.Host`, plus an in-process `LoopbackTransport` so single-player local launches execute the exact same server code as production.
+- `pkg/client/` — Transport-agnostic client session layer handling handshakes, input sequencing, and snapshot updates.
+- `cmd/server/` — Standalone headless dedicated server binary (`WebSocket`, `UDP`, and `/healthz` `/readyz` `/metrics`).
+- `apps/client/` — Cross-platform 3D Toon NSGo client (`pkg/render3d.ToonRenderer` + orbit camera + native NSGo MMO HUD).
+
+## Engineering Rules
+
+- Keep the entire repository pure Go with zero hand-written C / `cgo`, maintaining cross-target compatibility across macOS, Windows, Linux, iOS, Android, and WebAssembly (`GOOS=js GOARCH=wasm`).
+- Keep `data/`, `pkg/protocol/`, `pkg/sim/`, `pkg/server/`, and `pkg/client/` completely free of NSGo UI/GPU imports so dedicated servers and headless tests build fast without graphics dependencies.
+- Never duplicate gameplay rules in the client: movement validation, cast timers, cooldowns, mana, threat, damage, and boss telegraphs are strictly server-authoritative in `pkg/sim`.
+- Report any upstream NSGo or NSGo Game framework bugs/gaps (such as skinned toon shading in `pkg/render3d`) to `nsgo-dev/nsgo` or `nsgo-dev/game` rather than silently working around them without tracking.

@@ -1,0 +1,70 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/stats.v2.json
+version: 2
+stats:
+  - name: health
+    base: 240
+    min: 0
+    max: 500
+  - name: mana
+    base: 100
+    min: 0
+    max: 100
+  - name: move_speed
+    base: 7.5
+    min: 1
+    max: 20
+  - name: damage_taken
+    base: 1.0
+    min: 0.25
+    max: 3.0
+effects:
+  - name: arcane-damage
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -28
+  - name: solar-burn
+    kind: timed
+    steps: 120
+    period: 30
+    grantTags:
+      - status.debuff.burn
+    stacking:
+      limit: 3
+      by: source
+      onReapply: refresh
+    modifiers:
+      - stat: health
+        op: add
+        value: -9
+  - name: aegis-shield
+    kind: timed
+    steps: 120
+    grantTags:
+      - status.buff.shield
+    modifiers:
+      - stat: damage_taken
+        op: mul
+        value: 0.55
+      - stat: move_speed
+        op: mul
+        value: 1.15
+  - name: radiant-heal
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: 46
+  - name: boss-strike
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -24
+  - name: boss-nova
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -55

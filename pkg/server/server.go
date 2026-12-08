@@ -1,0 +1,386 @@
+// Package server hosts authoritative dungeon encounter rooms over any
+// gameserver.Transport (WebSocket, UDP, or in-process Loopback).
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/game/pkg/online/gameserver"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+)
+
+// Config configures an authoritative Server instance.
+type Config struct {
+	RoomCapacity  int
+	TickRate      int
+	IdleTimeout   time.Duration
+	EmptyTimeout  time.Duration
+	HostStep      time.Duration
+	Guard         *gameserver.Guard
+	Health        *gameserver.Health
+	TransportName string
+	OnMatchStart  func(roomID uint64)
+	OnMatchStop   func(roomID uint64)
+}
+
+// DefaultGuard enforces per-peer packet and payload limits against abuse.
+func DefaultGuard() *gameserver.Guard {
+	return &gameserver.Guard{
+		Policy: gameserver.LimitDisconnect,
+		Limits: gameserver.Limits{
+			PacketsPerSecond: 240,
+			BytesPerSecond:   32768,
+			MaxMessageSize:   512,
+		},
+	}
+}
+
+type peerProfile struct {
+	name  string
+	class uint8
+}
+
+// Server manages dungeon rooms and runs one authoritative sim.World per active room.
+type Server struct {
+	Host  *gameserver.Host
+	Rooms *gameserver.Rooms
+
+	cfg          Config
+	mu           sync.Mutex
+	tagged       map[string]uint64
+	roomTag      map[uint64]string
+	stoppedEpoch map[uint64]uint64
+	profiles     map[netplay.PeerID]peerProfile
+	started      atomic.Int64
+	stopped      atomic.Int64
+	roomSent     atomic.Int64
+	bytesIn      atomic.Uint64
+	bytesOut     atomic.Uint64
+}
+
+// New constructs a Server driving transport with cfg.
+func New(transport gameserver.Transport, cfg Config) *Server {
+	if cfg.RoomCapacity <= 0 {
+		cfg.RoomCapacity = 5
+	}
+	if cfg.TickRate <= 0 {
+		cfg.TickRate = sim.DefaultTickRate
+	}
+	if cfg.EmptyTimeout <= 0 {
+		cfg.EmptyTimeout = 2 * time.Minute
+	}
+	guard := cfg.Guard
+	if guard == nil {
+		guard = DefaultGuard()
+	}
+
+	rooms := gameserver.NewRooms()
+	rooms.EmptyTimeout = cfg.EmptyTimeout
+
+	s := &Server{
+		Rooms:        rooms,
+		cfg:          cfg,
+		tagged:       make(map[string]uint64),
+		roomTag:      make(map[uint64]string),
+		stoppedEpoch: make(map[uint64]uint64),
+		profiles:     make(map[netplay.PeerID]peerProfile),
+	}
+
+	runner := &gameserver.Runner{}
+	if cfg.Health != nil {
+		runner.Health = cfg.Health
+		runner.OnOverrun = cfg.Health.OnOverrun(nil)
+		cfg.Health.AddCollector(gameserver.GuardCollector(guard))
+		if rep, ok := transport.(netplay.InboxReporter); ok {
+			name := cfg.TransportName
+			if name == "" {
+				name = "aether"
+			}
+			cfg.Health.AddCollector(gameserver.InboxCollector(name, rep))
+		}
+	}
+
+	s.Host = &gameserver.Host{
+		Transport:   transport,
+		Guard:       guard,
+		Rooms:       rooms,
+		Runner:      runner,
+		IdleTimeout: cfg.IdleTimeout,
+		Step:        cfg.HostStep,
+		OnEvent:     s.onEvent,
+		Route:       s.route,
+		NewMatch:    s.newMatch,
+	}
+	return s
+}
+
+// Run starts the underlying gameserver.Host loop until ctx is canceled.
+func (s *Server) Run(ctx context.Context) error { return s.Host.Run(ctx) }
+
+// Metrics returns live peer, room, and byte counters.
+func (s *Server) Metrics() gameserver.Metrics {
+	return gameserver.Metrics{
+		Peers:    len(s.Host.Transport.Peers()),
+		Rooms:    len(s.Rooms.List()),
+		BytesIn:  s.bytesIn.Load(),
+		BytesOut: s.bytesOut.Load(),
+	}
+}
+
+// SnapshotsSent reports the total number of snapshot packets sent across all rooms.
+func (s *Server) SnapshotsSent() int64 { return s.roomSent.Load() }
+
+func (s *Server) onEvent(ev netplay.PeerEvent) {
+	if ev.Kind == netplay.PeerLeft || ev.Kind == netplay.PeerDropped {
+		s.mu.Lock()
+		delete(s.profiles, ev.Peer)
+		s.mu.Unlock()
+		s.pruneClosedTags()
+	}
+}
+
+func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver.Room {
+	if len(packet.Payload) == 0 {
+		return nil
+	}
+	s.bytesIn.Add(uint64(len(packet.Payload)))
+
+	switch packet.Payload[0] {
+	case protocol.MsgJoin:
+		req, err := protocol.DecodeJoin(packet.Payload)
+		if err != nil {
+			return nil
+		}
+		s.mu.Lock()
+		s.profiles[packet.From] = peerProfile{name: req.Name, class: req.Class}
+		s.mu.Unlock()
+
+		joined, err := s.seatPeer(packet.From, req.Room, room)
+		if err != nil {
+			return nil
+		}
+		welcome := protocol.EncodeWelcome(protocol.Welcome{
+			RoomID:      joined.ID(),
+			PeerID:      packet.From,
+			TickRate:    uint16(s.cfg.TickRate),
+			ArenaRadius: sim.DefaultArenaRadius,
+		})
+		if err := sendControl(s.Host.Transport, packet.From, welcome); err == nil {
+			s.bytesOut.Add(uint64(len(welcome)))
+		}
+		return nil
+
+	case protocol.MsgInput:
+		if _, err := protocol.DecodeInput(packet.Payload); err != nil {
+			return nil
+		}
+		return room
+
+	default:
+		return nil
+	}
+}
+
+func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.Room) (*gameserver.Room, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if current != nil {
+		if s.roomTag[current.ID()] == tag {
+			_ = s.ensureRunningLocked(current)
+			return current, nil
+		}
+		s.Rooms.Leave(current.ID(), peer)
+	}
+
+	var room *gameserver.Room
+	var err error
+	if tag != "" {
+		room, err = s.joinTaggedLocked(tag, peer)
+	} else {
+		room, err = s.joinQuickLocked(peer)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ensureRunningLocked(room); err != nil {
+		return nil, err
+	}
+	return room, nil
+}
+
+func (s *Server) ensureRunningLocked(room *gameserver.Room) error {
+	state := room.State()
+	if state == gameserver.RoomWaiting {
+		return room.Start()
+	}
+	if state == gameserver.RoomRunning {
+		if stopped, ok := s.stoppedEpoch[room.ID()]; ok && stopped == room.Epoch() {
+			return room.Start()
+		}
+	}
+	return nil
+}
+
+func (s *Server) joinTaggedLocked(tag string, peer netplay.PeerID) (*gameserver.Room, error) {
+	if id, ok := s.tagged[tag]; ok {
+		existing, exists := s.Rooms.Get(id)
+		if exists && existing.State() != gameserver.RoomEnded {
+			join, err := s.Rooms.Join(id, peer)
+			if err == nil {
+				return join.Room, nil
+			}
+		} else {
+			delete(s.roomTag, id)
+		}
+		delete(s.tagged, tag)
+	}
+	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
+	if err != nil {
+		return nil, err
+	}
+	room.SetLabel(map[string]string{"tag": tag})
+	s.tagged[tag] = room.ID()
+	s.roomTag[room.ID()] = tag
+	join, err := s.Rooms.Join(room.ID(), peer)
+	if err != nil {
+		return nil, err
+	}
+	return join.Room, nil
+}
+
+func (s *Server) joinQuickLocked(peer netplay.PeerID) (*gameserver.Room, error) {
+	for _, info := range s.Rooms.List() {
+		if info.Private || info.HasPassword || info.State == gameserver.RoomEnded {
+			continue
+		}
+		if info.Label["tag"] != "" || info.Members >= info.Capacity {
+			continue
+		}
+		join, err := s.Rooms.Join(info.ID, peer)
+		if err == nil {
+			return join.Room, nil
+		}
+	}
+	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
+	if err != nil {
+		return nil, err
+	}
+	join, err := s.Rooms.Join(room.ID(), peer)
+	if err != nil {
+		return nil, err
+	}
+	return join.Room, nil
+}
+
+func (s *Server) pruneClosedTags() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for tag, id := range s.tagged {
+		if _, ok := s.Rooms.Get(id); !ok {
+			delete(s.tagged, tag)
+		}
+	}
+	for id := range s.roomTag {
+		if _, ok := s.Rooms.Get(id); !ok {
+			delete(s.roomTag, id)
+		}
+	}
+	for id := range s.stoppedEpoch {
+		if _, ok := s.Rooms.Get(id); !ok {
+			delete(s.stoppedEpoch, id)
+		}
+	}
+}
+
+func (s *Server) profileFor(peer netplay.PeerID) peerProfile {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.profiles[peer]
+}
+
+func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
+	roomID := room.ID()
+	epoch := room.Epoch()
+	world, err := sim.NewWorld(roomID, s.cfg.TickRate)
+	if err != nil {
+		panic(fmt.Errorf("server: init room %d world: %w", roomID, err))
+	}
+
+	s.started.Add(1)
+	if s.cfg.OnMatchStart != nil {
+		s.cfg.OnMatchStart(roomID)
+	}
+
+	seated := make(map[netplay.PeerID]struct{})
+
+	return &gameserver.Match{
+		Name: fmt.Sprintf("dungeon-%d", roomID),
+		Rate: s.cfg.TickRate,
+		Update: func(time.Duration) {
+			members := room.Members()
+			active := make(map[netplay.PeerID]struct{}, len(members))
+			for _, m := range members {
+				active[m] = struct{}{}
+				if _, exists := seated[m]; !exists {
+					prof := s.profileFor(m)
+					_ = world.AddPlayer(m, prof.name, prof.class)
+					seated[m] = struct{}{}
+				}
+				for {
+					pkt, ok := room.Recv(m)
+					if !ok {
+						break
+					}
+					if in, err := protocol.DecodeInput(pkt.Payload); err == nil {
+						world.ApplyInput(m, in)
+					}
+				}
+			}
+			for m := range seated {
+				if _, ok := active[m]; !ok {
+					world.RemovePlayer(m)
+					delete(seated, m)
+				}
+			}
+
+			world.Step()
+			room.Advance()
+
+			if len(members) == 0 {
+				return
+			}
+			payload := protocol.EncodeSnapshot(world.Snapshot())
+			for _, m := range members {
+				if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, payload); err == nil {
+					s.roomSent.Add(1)
+					s.bytesOut.Add(uint64(len(payload)))
+				}
+			}
+		},
+		OnStop: func() {
+			s.mu.Lock()
+			s.stoppedEpoch[roomID] = epoch
+			s.mu.Unlock()
+			s.stopped.Add(1)
+			if s.cfg.OnMatchStop != nil {
+				s.cfg.OnMatchStop(roomID)
+			}
+		},
+	}
+}
+
+func sendControl(tr netplay.Transport, to netplay.PeerID, payload []byte) error {
+	err := tr.Send(to, netplay.ChannelReliableOrdered, payload)
+	if errors.Is(err, netplay.ErrUnsupportedChannel) {
+		return tr.Send(to, netplay.ChannelUnreliable, payload)
+	}
+	return err
+}

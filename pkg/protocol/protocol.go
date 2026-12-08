@@ -1,0 +1,497 @@
+// Package protocol defines the binary wire messages shared by the authoritative
+// game server, simulation, and cross-platform client.
+package protocol
+
+import (
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+)
+
+// Message type tags occupying byte 0 of every packet payload.
+const (
+	MsgJoin     byte = 1
+	MsgWelcome  byte = 2
+	MsgInput    byte = 3
+	MsgSnapshot byte = 4
+)
+
+// Wire limits protecting encoders and decoders against malformed inputs.
+const (
+	MaxRoomLen     = 48
+	MaxNameLen     = 32
+	MaxCastNameLen = 32
+	MaxPlayers     = 32
+	AbilitySlots   = 4
+)
+
+// Player status bit flags packed into PlayerSnapshot.Flags.
+const (
+	PlayerFlagShielded uint8 = 1 << 0
+	PlayerFlagBurning  uint8 = 1 << 1
+	PlayerFlagDown     uint8 = 1 << 2
+)
+
+// Input command bit flags packed into Input.Flags.
+const (
+	InputFlagTabTarget uint8 = 1 << 0
+)
+
+// Sentinel errors returned on malformed wire packets.
+var (
+	ErrTruncated    = errors.New("protocol: truncated payload")
+	ErrBadMessage   = errors.New("protocol: unexpected message type")
+	ErrLimitExceed  = errors.New("protocol: field exceeds wire limit")
+	ErrInvalidFloat = errors.New("protocol: non-finite float value")
+)
+
+// Join requests entry into an optional tagged dungeon room with a display name and class index.
+type Join struct {
+	Room  string
+	Name  string
+	Class uint8
+}
+
+// Welcome acknowledges a Join and reports the assigned room, peer ID, and match parameters.
+type Welcome struct {
+	RoomID      uint64
+	PeerID      netplay.PeerID
+	TickRate    uint16
+	ArenaRadius float32
+}
+
+// Input carries one client tick's movement intent, facing yaw, target selection, and ability trigger.
+type Input struct {
+	Seq      uint32
+	MoveX    float32
+	MoveZ    float32
+	Yaw      float32
+	TargetID uint32
+	CastSlot uint8 // 0 = none, 1..4 = ability slot
+	Flags    uint8
+}
+
+// BossSnapshot describes the authoritative boss state and active AOE telegraph for one tick.
+type BossSnapshot struct {
+	EntityID          uint32
+	X, Y, Z           float32
+	Yaw               float32
+	HP, MaxHP         int32
+	TargetPeer        uint32
+	CastName          string
+	CastProgress      float32
+	TelegraphX        float32
+	TelegraphZ        float32
+	TelegraphRadius   float32
+	TelegraphProgress float32
+}
+
+// PlayerSnapshot describes one player's authoritative state in a room snapshot.
+type PlayerSnapshot struct {
+	PeerID       netplay.PeerID
+	Name         string
+	Class        uint8
+	X, Y, Z      float32
+	Yaw          float32
+	HP, MaxHP    int32
+	Mana, MaxMana int32
+	TargetID     uint32
+	CastingSlot  uint8
+	CastProgress float32
+	Cooldowns    [AbilitySlots]float32
+	Threat       int32
+	Flags        uint8
+}
+
+// Snapshot is the authoritative per-tick world state broadcast from server to room members.
+type Snapshot struct {
+	RoomID  uint64
+	Tick    uint64
+	Boss    BossSnapshot
+	Players []PlayerSnapshot
+}
+
+// EncodeJoin serializes a Join request.
+func EncodeJoin(m Join) []byte {
+	room := clampStr(m.Room, MaxRoomLen)
+	name := clampStr(m.Name, MaxNameLen)
+	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+1)
+	buf = append(buf, MsgJoin)
+	buf = appendString(buf, room)
+	buf = appendString(buf, name)
+	buf = append(buf, m.Class)
+	return buf
+}
+
+// DecodeJoin parses a Join request packet.
+func DecodeJoin(data []byte) (Join, error) {
+	if len(data) < 1 {
+		return Join{}, ErrTruncated
+	}
+	if data[0] != MsgJoin {
+		return Join{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
+	}
+	r := reader{b: data[1:]}
+	room, err := r.readString(MaxRoomLen)
+	if err != nil {
+		return Join{}, err
+	}
+	name, err := r.readString(MaxNameLen)
+	if err != nil {
+		return Join{}, err
+	}
+	cls, err := r.readU8()
+	if err != nil {
+		return Join{}, err
+	}
+	return Join{Room: room, Name: name, Class: cls}, nil
+}
+
+// EncodeWelcome serializes a Welcome reply.
+func EncodeWelcome(m Welcome) []byte {
+	buf := make([]byte, 1+8+4+2+4)
+	buf[0] = MsgWelcome
+	binary.LittleEndian.PutUint64(buf[1:9], m.RoomID)
+	binary.LittleEndian.PutUint32(buf[9:13], uint32(m.PeerID))
+	binary.LittleEndian.PutUint16(buf[13:15], m.TickRate)
+	binary.LittleEndian.PutUint32(buf[15:19], math.Float32bits(m.ArenaRadius))
+	return buf
+}
+
+// DecodeWelcome parses a Welcome packet.
+func DecodeWelcome(data []byte) (Welcome, error) {
+	if len(data) < 19 {
+		return Welcome{}, ErrTruncated
+	}
+	if data[0] != MsgWelcome {
+		return Welcome{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
+	}
+	radius := math.Float32frombits(binary.LittleEndian.Uint32(data[15:19]))
+	if !isFinite(radius) {
+		return Welcome{}, ErrInvalidFloat
+	}
+	return Welcome{
+		RoomID:      binary.LittleEndian.Uint64(data[1:9]),
+		PeerID:      netplay.PeerID(binary.LittleEndian.Uint32(data[9:13])),
+		TickRate:    binary.LittleEndian.Uint16(data[13:15]),
+		ArenaRadius: radius,
+	}, nil
+}
+
+// EncodeInput serializes a client Input frame.
+func EncodeInput(m Input) []byte {
+	buf := make([]byte, 1+4+4+4+4+4+1+1)
+	buf[0] = MsgInput
+	binary.LittleEndian.PutUint32(buf[1:5], m.Seq)
+	binary.LittleEndian.PutUint32(buf[5:9], math.Float32bits(m.MoveX))
+	binary.LittleEndian.PutUint32(buf[9:13], math.Float32bits(m.MoveZ))
+	binary.LittleEndian.PutUint32(buf[13:17], math.Float32bits(m.Yaw))
+	binary.LittleEndian.PutUint32(buf[17:21], m.TargetID)
+	buf[21] = m.CastSlot
+	buf[22] = m.Flags
+	return buf
+}
+
+// DecodeInput parses a client Input packet.
+func DecodeInput(data []byte) (Input, error) {
+	if len(data) < 23 {
+		return Input{}, ErrTruncated
+	}
+	if data[0] != MsgInput {
+		return Input{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
+	}
+	mx := math.Float32frombits(binary.LittleEndian.Uint32(data[5:9]))
+	mz := math.Float32frombits(binary.LittleEndian.Uint32(data[9:13]))
+	yaw := math.Float32frombits(binary.LittleEndian.Uint32(data[13:17]))
+	if !isFinite(mx) || !isFinite(mz) || !isFinite(yaw) {
+		return Input{}, ErrInvalidFloat
+	}
+	return Input{
+		Seq:      binary.LittleEndian.Uint32(data[1:5]),
+		MoveX:    mx,
+		MoveZ:    mz,
+		Yaw:      yaw,
+		TargetID: binary.LittleEndian.Uint32(data[17:21]),
+		CastSlot: data[21],
+		Flags:    data[22],
+	}, nil
+}
+
+// EncodeSnapshot serializes an authoritative room Snapshot.
+func EncodeSnapshot(m Snapshot) []byte {
+	players := m.Players
+	if len(players) > MaxPlayers {
+		players = players[:MaxPlayers]
+	}
+	buf := make([]byte, 0, 128+len(players)*80)
+	buf = append(buf, MsgSnapshot)
+	buf = binary.LittleEndian.AppendUint64(buf, m.RoomID)
+	buf = binary.LittleEndian.AppendUint64(buf, m.Tick)
+
+	b := m.Boss
+	buf = binary.LittleEndian.AppendUint32(buf, b.EntityID)
+	buf = appendF32(buf, b.X)
+	buf = appendF32(buf, b.Y)
+	buf = appendF32(buf, b.Z)
+	buf = appendF32(buf, b.Yaw)
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(b.HP))
+	buf = binary.LittleEndian.AppendUint32(buf, uint32(b.MaxHP))
+	buf = binary.LittleEndian.AppendUint32(buf, b.TargetPeer)
+	buf = appendString(buf, clampStr(b.CastName, MaxCastNameLen))
+	buf = appendF32(buf, b.CastProgress)
+	buf = appendF32(buf, b.TelegraphX)
+	buf = appendF32(buf, b.TelegraphZ)
+	buf = appendF32(buf, b.TelegraphRadius)
+	buf = appendF32(buf, b.TelegraphProgress)
+
+	buf = append(buf, uint8(len(players)))
+	for _, p := range players {
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.PeerID))
+		buf = appendString(buf, clampStr(p.Name, MaxNameLen))
+		buf = append(buf, p.Class)
+		buf = appendF32(buf, p.X)
+		buf = appendF32(buf, p.Y)
+		buf = appendF32(buf, p.Z)
+		buf = appendF32(buf, p.Yaw)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.HP))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.MaxHP))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Mana))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.MaxMana))
+		buf = binary.LittleEndian.AppendUint32(buf, p.TargetID)
+		buf = append(buf, p.CastingSlot)
+		buf = appendF32(buf, p.CastProgress)
+		for i := range AbilitySlots {
+			buf = appendF32(buf, p.Cooldowns[i])
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Threat))
+		buf = append(buf, p.Flags)
+	}
+	return buf
+}
+
+// DecodeSnapshot parses an authoritative Snapshot packet.
+func DecodeSnapshot(data []byte) (Snapshot, error) {
+	if len(data) < 1 {
+		return Snapshot{}, ErrTruncated
+	}
+	if data[0] != MsgSnapshot {
+		return Snapshot{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
+	}
+	r := reader{b: data[1:]}
+	var out Snapshot
+	var err error
+	if out.RoomID, err = r.readU64(); err != nil {
+		return Snapshot{}, err
+	}
+	if out.Tick, err = r.readU64(); err != nil {
+		return Snapshot{}, err
+	}
+
+	b := &out.Boss
+	if b.EntityID, err = r.readU32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.X, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.Y, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.Z, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.Yaw, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if hp, err := r.readU32(); err != nil {
+		return Snapshot{}, err
+	} else {
+		b.HP = int32(hp)
+	}
+	if maxHP, err := r.readU32(); err != nil {
+		return Snapshot{}, err
+	} else {
+		b.MaxHP = int32(maxHP)
+	}
+	if b.TargetPeer, err = r.readU32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.CastName, err = r.readString(MaxCastNameLen); err != nil {
+		return Snapshot{}, err
+	}
+	if b.CastProgress, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.TelegraphX, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.TelegraphZ, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.TelegraphRadius, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.TelegraphProgress, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+
+	count, err := r.readU8()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if int(count) > MaxPlayers {
+		return Snapshot{}, ErrLimitExceed
+	}
+	out.Players = make([]PlayerSnapshot, count)
+	for i := range int(count) {
+		p := &out.Players[i]
+		peer, err := r.readU32()
+		if err != nil {
+			return Snapshot{}, err
+		}
+		p.PeerID = netplay.PeerID(peer)
+		if p.Name, err = r.readString(MaxNameLen); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Class, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.X, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Y, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Z, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Yaw, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.HP = int32(v)
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.MaxHP = int32(v)
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.Mana = int32(v)
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.MaxMana = int32(v)
+		}
+		if p.TargetID, err = r.readU32(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.CastingSlot, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.CastProgress, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		for s := range AbilitySlots {
+			if p.Cooldowns[s], err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.Threat = int32(v)
+		}
+		if p.Flags, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+	}
+	return out, nil
+}
+
+func appendF32(dst []byte, v float32) []byte {
+	return binary.LittleEndian.AppendUint32(dst, math.Float32bits(v))
+}
+
+func appendString(dst []byte, s string) []byte {
+	dst = append(dst, uint8(len(s)))
+	return append(dst, s...)
+}
+
+func clampStr(s string, maxLen int) string {
+	if len(s) <= maxLen {
+		return s
+	}
+	return s[:maxLen]
+}
+
+func isFinite(v float32) bool {
+	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+}
+
+type reader struct {
+	b []byte
+}
+
+func (r *reader) readU8() (uint8, error) {
+	if len(r.b) < 1 {
+		return 0, ErrTruncated
+	}
+	v := r.b[0]
+	r.b = r.b[1:]
+	return v, nil
+}
+
+func (r *reader) readU32() (uint32, error) {
+	if len(r.b) < 4 {
+		return 0, ErrTruncated
+	}
+	v := binary.LittleEndian.Uint32(r.b[:4])
+	r.b = r.b[4:]
+	return v, nil
+}
+
+func (r *reader) readU64() (uint64, error) {
+	if len(r.b) < 8 {
+		return 0, ErrTruncated
+	}
+	v := binary.LittleEndian.Uint64(r.b[:8])
+	r.b = r.b[8:]
+	return v, nil
+}
+
+func (r *reader) readF32() (float32, error) {
+	u, err := r.readU32()
+	if err != nil {
+		return 0, err
+	}
+	f := math.Float32frombits(u)
+	if !isFinite(f) {
+		return 0, ErrInvalidFloat
+	}
+	return f, nil
+}
+
+func (r *reader) readString(maxLen int) (string, error) {
+	n, err := r.readU8()
+	if err != nil {
+		return "", err
+	}
+	if int(n) > maxLen {
+		return "", ErrLimitExceed
+	}
+	if len(r.b) < int(n) {
+		return "", ErrTruncated
+	}
+	s := string(r.b[:n])
+	r.b = r.b[n:]
+	return s, nil
+}

@@ -1,0 +1,32 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test-and-vet:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet native packages
+        run: go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
+      - name: Vet WebAssembly client & shared packages
+        shell: bash
+        run: GOOS=js GOARCH=wasm go vet ./data/... ./pkg/... ./apps/client/...
+      - name: Test data, simulation, protocol, server, and CLI
+        run: go test -race ./data/... ./pkg/... ./cmd/...
+      - name: Test headless NSGo client
+        run: go tool nsgo test ./apps/client/...
+      - name: Build dedicated server binary
+        shell: bash
+        run: CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server

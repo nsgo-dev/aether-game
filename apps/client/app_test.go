@@ -1,0 +1,123 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func TestMain(m *testing.M) { nsgotest.Main(m) }
+
+func TestClientRunsEmbeddedAuthoritativeDungeon(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:     "test-spire",
+			name:     "Lumine",
+			classIdx: 2,
+		})
+		return node
+	}, nsgotest.Size(640, 400), nsgotest.NoGPU())
+
+	const step = time.Second / 30
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if snap, ok := state.session.Snapshot(); ok && snap.Tick >= 2 && len(snap.Players) == 1 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+
+	snap, ok := state.session.Snapshot()
+	if !ok || len(snap.Players) != 1 {
+		t.Fatalf("client did not receive initial dungeon snapshot: ok=%v snap=%+v", ok, snap)
+	}
+	startHP := snap.Boss.HP
+
+	// Cast slot 2 (Solar Burn, instant) and verify authoritative boss HP drops.
+	app.KeyDown("2")
+	app.Advance(step)
+	app.KeyUp("2")
+
+	damaged := false
+	deadline = time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if cur, ok := state.session.Snapshot(); ok && cur.Boss.HP < startHP {
+			damaged = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !damaged {
+		cur, _ := state.session.Snapshot()
+		t.Fatalf("expected boss HP to drop after casting Solar Burn: start=%d cur=%d", startHP, cur.Boss.HP)
+	}
+}
+
+func TestClientRenders3DToonFrame(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:     "render-spire",
+			name:     "Vanguard",
+			classIdx: 0,
+		})
+		return node
+	}, nsgotest.Size(96, 60), nsgotest.ManualFrames())
+
+	// Let embedded server send at least one snapshot, then render a frame.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if _, ok := state.session.Snapshot(); ok && state.renderer.frames > 0 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if !state.renderer.ready() || state.renderer.frames == 0 {
+		t.Fatalf("toon renderer did not draw: ready=%v frames=%d status=%q",
+			state.renderer.ready(), state.renderer.frames, state.gpuStatus.Get())
+	}
+	if status := state.gpuStatus.Get(); status != "" {
+		t.Fatalf("unexpected GPU status error: %s", status)
+	}
+
+	img, err := app.GPUReadPixels("id:aether-gpu")
+	if err != nil {
+		t.Fatalf("GPUReadPixels: %v", err)
+	}
+	sr, sg, sb, _ := skyColor.Components()
+	sky := [3]int{int(sr * 255), int(sg * 255), int(sb * 255)}
+	nonSky := 0
+	colors := make(map[[3]uint8]struct{})
+	b := img.Bounds()
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			c := img.RGBAAt(x, y)
+			colors[[3]uint8{c.R, c.G, c.B}] = struct{}{}
+			dr := absInt(int(c.R) - sky[0])
+			dg := absInt(int(c.G) - sky[1])
+			db := absInt(int(c.B) - sky[2])
+			if dr+dg+db > 24 {
+				nonSky++
+			}
+		}
+	}
+	if nonSky == 0 || len(colors) < 6 {
+		t.Fatalf("rendered toon frame looks empty: nonSky=%d distinctColors=%d", nonSky, len(colors))
+	}
+}
+
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
+}

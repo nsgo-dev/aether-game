@@ -1,0 +1,18 @@
+# Build outputs
+/bin/
+/dist/
+/apps/client/dist/
+/.nsgo/
+/apps/client/.nsgo/
+
+# OS & editor junk
+.DS_Store
+*.swp
+*.swo
+.idea/
+.vscode/
+
+# Test & coverage artifacts
+*.out
+*.prof
+*.test

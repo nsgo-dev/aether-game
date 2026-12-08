@@ -1,0 +1,29 @@
+version: 1
+classes:
+  - id: vanguard
+    name: Vanguard
+    role: tank
+    maxHealth: 340
+    maxMana: 100
+    moveSpeed: 7.4
+    threatMultiplier: 2.0
+    accentHex: "#38bdf8"
+    abilities: [arcane-bolt, solar-burn, aegis-ward, radiant-mend]
+  - id: cleric
+    name: Cleric
+    role: healer
+    maxHealth: 240
+    maxMana: 120
+    moveSpeed: 7.5
+    threatMultiplier: 0.7
+    accentHex: "#4ade80"
+    abilities: [arcane-bolt, solar-burn, aegis-ward, radiant-mend]
+  - id: arcanist
+    name: Arcanist
+    role: dps
+    maxHealth: 220
+    maxMana: 120
+    moveSpeed: 7.8
+    threatMultiplier: 1.0
+    accentHex: "#f472b6"
+    abilities: [arcane-bolt, solar-burn, aegis-ward, radiant-mend]

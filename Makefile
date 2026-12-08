@@ -1,0 +1,31 @@
+.PHONY: build-server run-server dev-client dev-web test test-headless vet-all tidy clean
+
+build-server:
+	CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server
+
+run-server:
+	go run ./cmd/server -ws :8443 -udp :8444 -metrics :8081
+
+dev-client:
+	cd apps/client && go tool nsgo dev
+
+dev-web:
+	cd apps/client && go tool nsgo dev -target web
+
+test:
+	go test -race ./data/... ./pkg/... ./cmd/...
+
+test-headless:
+	go tool nsgo test ./apps/client/...
+
+vet-all:
+	go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
+	GOOS=linux CGO_ENABLED=0 go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
+	GOOS=windows CGO_ENABLED=0 go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
+	GOOS=js GOARCH=wasm go vet ./data/... ./pkg/... ./apps/client/...
+
+tidy:
+	go mod tidy
+
+clean:
+	rm -rf bin dist apps/client/dist
