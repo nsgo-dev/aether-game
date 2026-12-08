@@ -191,6 +191,12 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	if !state.inLobby.Get() || state.session != nil {
 		t.Fatal("expected app to start in lobby before connecting")
 	}
+	if app.Find("id:lobby-logo") == nil {
+		t.Fatal("expected Aether vector SVG logo to be mounted in lobby")
+	}
+	if title := app.Find("id:lobby-title"); title == nil || title.Text != "以太之境" {
+		t.Fatalf("expected Chinese lobby title 以太之境, got %+v", title)
+	}
 
 	// Pick Cleric (class 1) and click Enter Hub.
 	app.Press("id:lobby-class-1")
@@ -214,6 +220,9 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	if !ok || snap.Zone != protocol.ZoneHub || snap.Players[0].Class != 1 {
 		t.Fatalf("unexpected post-lobby state: ok=%v zone=%d players=%+v", ok, snap.Zone, snap.Players)
 	}
+	if state.hud.Get().className != "晨曦牧师" {
+		t.Fatalf("expected localized Chinese class name 晨曦牧师, got %q", state.hud.Get().className)
+	}
 
 	// Open chat with Enter, submit /roll, and verify authoritative roll broadcast in HUD.
 	app.KeyDown("enter")
@@ -229,7 +238,7 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if strings.Contains(state.hud.Get().chatLine, "rolls ") && strings.Contains(state.hud.Get().chatLine, "(1-100)") {
+		if strings.Contains(state.hud.Get().chatLine, "掷出了 ") && strings.Contains(state.hud.Get().chatLine, "(1-100)") {
 			gotRoll = true
 			break
 		}

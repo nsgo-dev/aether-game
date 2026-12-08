@@ -115,7 +115,7 @@ type clientApp struct {
 }
 
 func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
-	desktop.SetTitle(cx, "Aether")
+	desktop.SetTitle(cx, "以太之境 · Aether")
 
 	bundle, err := data.Load()
 	if err != nil {
@@ -150,7 +150,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	clsDef := bundle.ClassByIndex(opts.classIdx)
 	var defaultSkills [protocol.AbilitySlots]string
 	for i := range protocol.AbilitySlots {
-		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, clsDef.Skills[i].Label)
+		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, zhSkill(clsDef.Skills[i]))
 	}
 
 	app := &clientApp{
@@ -159,8 +159,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		actions: actions,
 		sfx:     sfx.NewBank(cx),
 		hud: core.NewSignal(cx, hudViewModel{
-			mode:        "Connecting...",
-			className:   clsDef.Name,
+			mode:        "连接中...",
+			className:   zhClass(clsDef),
 			skillLabels: defaultSkills,
 		}),
 		gpuStatus:  core.NewSignal(cx, ""),
@@ -343,20 +343,20 @@ func (a *clientApp) pruneVFX(now time.Time) {
 func formatFeedEvent(ev protocol.CombatEvent) string {
 	switch ev.Kind {
 	case protocol.EventInterrupt:
-		return fmt.Sprintf("INTERRUPT  %s", ev.Label)
+		return fmt.Sprintf("打断  %s", zhName(ev.Label))
 	case protocol.EventDispel:
 		if ev.Value > 0 {
-			return fmt.Sprintf("DISPEL     %s", ev.Label)
+			return fmt.Sprintf("驱散  %s", zhName(ev.Label))
 		}
 		return ""
 	case protocol.EventPhaseChange:
-		return fmt.Sprintf("PHASE %d    %s", ev.Value, ev.Label)
+		return fmt.Sprintf("阶段 %d  %s", ev.Value, zhName(ev.Label))
 	case protocol.EventStackResolve:
-		return fmt.Sprintf("CONVERGE   %s", ev.Label)
+		return fmt.Sprintf("分摊  %s", zhName(ev.Label))
 	case protocol.EventTaunt:
-		return "TAUNT      Threat secured"
+		return "嘲讽  仇恨已稳固"
 	case protocol.EventLootDrop:
-		return "LOOT       " + ev.Label
+		return "获得  " + zhNotice(ev.Label)
 	default:
 		return ""
 	}
@@ -367,16 +367,16 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	enc := a.bundle.EncounterByIndex(snap.EncounterIndex)
 	vm := hudViewModel{
 		connected:         true,
-		mode:              a.mode,
+		mode:              zhMode(a.mode),
 		zone:              snap.Zone,
 		roomID:            snap.RoomID,
 		encounterState:    snap.EncounterState,
 		encounterSec:      snap.EncounterSec,
-		bossName:          enc.BossName,
+		bossName:          zhName(enc.BossName),
 		bossHP:            snap.Boss.HP,
 		bossMaxHP:         snap.Boss.MaxHP,
 		bossPhase:         max(uint8(1), snap.Boss.Phase),
-		bossCast:          snap.Boss.CastName,
+		bossCast:          zhName(snap.Boss.CastName),
 		bossProg:          snap.Boss.CastProgress,
 		bossInterruptible: snap.Boss.Flags&protocol.BossFlagInterruptible != 0,
 		bossExposed:       snap.Boss.Flags&protocol.BossFlagExposed != 0,
@@ -388,9 +388,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	if len(snap.Adds) > 0 {
 		var addParts []string
 		for _, add := range snap.Adds {
-			addParts = append(addParts, fmt.Sprintf("%s %d/%d", add.Name, add.HP, add.MaxHP))
+			addParts = append(addParts, fmt.Sprintf("%s %d/%d", zhName(add.Name), add.HP, add.MaxHP))
 		}
-		vm.addsLine = "Adds (Tab): " + strings.Join(addParts, "  ·  ")
+		vm.addsLine = "目标 (Tab 切换)：" + strings.Join(addParts, "  ·  ")
 	}
 	if prof, ok := a.session.Profile(); ok {
 		vm.profileLine = a.formatProfileSummary(prof)
@@ -408,9 +408,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		}
 		if p.PeerID == localPeer {
 			cls := a.bundle.ClassByIndex(p.Class)
-			vm.className = cls.Name
+			vm.className = zhClass(cls)
 			for s := range protocol.AbilitySlots {
-				vm.skillLabels[s] = fmt.Sprintf("%d %s", s+1, cls.Skills[s].Label)
+				vm.skillLabels[s] = fmt.Sprintf("%d %s", s+1, zhSkill(cls.Skills[s]))
 			}
 			vm.selfHP = p.HP
 			vm.selfMaxHP = p.MaxHP
@@ -424,55 +424,49 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		}
 		badges := ""
 		if p.Flags&protocol.PlayerFlagShielded != 0 {
-			badges += " [SHIELD]"
+			badges += " [护盾]"
 		}
 		if p.Flags&protocol.PlayerFlagCursed != 0 {
-			badges += " [CURSE]"
+			badges += " [诅咒]"
 		}
 		if p.Flags&protocol.PlayerFlagDown != 0 {
-			badges += " [DOWN]"
+			badges += " [倒地]"
 		}
-		party = append(party, fmt.Sprintf("%s%s  %d/%d  T:%d%s", prefix, p.Name, p.HP, p.MaxHP, p.Threat, badges))
+		party = append(party, fmt.Sprintf("%s%s  %d/%d  仇:%d%s", prefix, zhName(p.Name), p.HP, p.MaxHP, p.Threat, badges))
 	}
 	vm.partyLine = strings.Join(party, "\n")
 
 	switch snap.EncounterState {
 	case protocol.EncounterVictory:
-		vm.bannerLine = fmt.Sprintf("VICTORY  %.1fs  ·  DMG %d  ·  HEAL %d  ·  Press R to restart", snap.EncounterSec, totalDmg, totalHeal)
+		vm.bannerLine = fmt.Sprintf("副本通关  %.1f秒  ·  伤害 %d  ·  治疗 %d  ·  按 R 重新挑战", snap.EncounterSec, totalDmg, totalHeal)
 	case protocol.EncounterWipe:
-		vm.bannerLine = fmt.Sprintf("PARTY WIPED  %.1fs  ·  Press R to retry", snap.EncounterSec)
+		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 R 重新挑战", snap.EncounterSec)
 	}
 	return vm
 }
 
 func (a *clientApp) itemName(id string) string {
-	if id == "" {
-		return "Empty"
-	}
-	if def, ok := a.bundle.Items.Item(id); ok && def.Name != "" {
-		return def.Name
-	}
-	return id
+	return zhItemByID(a.bundle, id)
 }
 
 func (a *clientApp) formatProfileSummary(prof protocol.ProfileUpdate) string {
 	var lines []string
-	lines = append(lines, fmt.Sprintf("Lv.%d  XP %d/%d  Clears %d", prof.Level, prof.XP, prof.NextXP, prof.Clears))
-	lines = append(lines, fmt.Sprintf("Bonus  +%d HP  +%d PWR  +%.1f SPD", prof.BonusHP, prof.BonusPower, prof.BonusSpeed))
-	lines = append(lines, fmt.Sprintf("Weapon: %s", a.itemName(prof.Equipped[0])))
-	lines = append(lines, fmt.Sprintf("Armor:  %s", a.itemName(prof.Equipped[1])))
-	lines = append(lines, fmt.Sprintf("Trinket:%s", a.itemName(prof.Equipped[2])))
+	lines = append(lines, fmt.Sprintf("等级 %d  经验 %d/%d  通关 %d", prof.Level, prof.XP, prof.NextXP, prof.Clears))
+	lines = append(lines, fmt.Sprintf("属性加成  +%d 生命  +%d 战力  +%.1f 移速", prof.BonusHP, prof.BonusPower, prof.BonusSpeed))
+	lines = append(lines, fmt.Sprintf("武器：%s", a.itemName(prof.Equipped[0])))
+	lines = append(lines, fmt.Sprintf("防具：%s", a.itemName(prof.Equipped[1])))
+	lines = append(lines, fmt.Sprintf("饰品：%s", a.itemName(prof.Equipped[2])))
 	if len(prof.Bag) > 0 {
 		var items []string
 		for _, bi := range prof.Bag {
 			items = append(items, fmt.Sprintf("%s x%d", a.itemName(bi.ItemID), bi.Count))
 		}
-		lines = append(lines, "Bag: "+strings.Join(items, ", "))
+		lines = append(lines, "背包："+strings.Join(items, "、"))
 	}
 	if prof.LastNotice != "" {
-		lines = append(lines, prof.LastNotice)
+		lines = append(lines, zhNotice(prof.LastNotice))
 	}
-	lines = append(lines, "Forge [K]  ·  Auto-Equip [G]")
+	lines = append(lines, "锻造 [K]  ·  一键换装 [G]")
 	return strings.Join(lines, "\n")
 }
 
@@ -487,9 +481,9 @@ func formatChatFeed(log []protocol.ChatMessage) string {
 	lines := make([]string, 0, len(log)-start)
 	for _, m := range log[start:] {
 		if m.System {
-			lines = append(lines, "[*] "+m.Text)
+			lines = append(lines, "[系统] "+zhChatText(m.Text, true))
 		} else {
-			lines = append(lines, fmt.Sprintf("%s: %s", m.Sender, m.Text))
+			lines = append(lines, fmt.Sprintf("%s：%s", zhName(m.Sender), m.Text))
 		}
 	}
 	return strings.Join(lines, "\n")
@@ -502,7 +496,7 @@ func formatQuestTracker(prof protocol.ProfileUpdate) string {
 		if q.Completed {
 			mark = "[x]"
 		}
-		lines = append(lines, fmt.Sprintf("%s %s (%s)", mark, q.Title, q.Summary))
+		lines = append(lines, fmt.Sprintf("%s %s (%s)", mark, zhQuestTitle(q.Title), q.Summary))
 	}
 	return strings.Join(lines, "\n")
 }
@@ -659,7 +653,7 @@ func (a *clientApp) hudOverlay() core.Node {
 										ContentFunc: func() string {
 											vm := a.hud.Get()
 											if vm.partyLine == "" {
-												return "Joining encounter..."
+												return "正在进入副本..."
 											}
 											return vm.partyLine
 										},
@@ -698,26 +692,26 @@ func (a *clientApp) hudOverlay() core.Node {
 										ContentFunc: func() string {
 											vm := a.hud.Get()
 											if !vm.connected {
-												return "Aether Sentinel"
+												return "以太守卫"
 											}
 											if vm.zone == protocol.ZoneHub {
-												return "Sanctuary Hub  ·  Center: Aether Spire  ·  East: Frostspire Sanctum (H / J)"
+												return "圣殿主城  ·  北门：以太尖塔  ·  东门：霜塔圣殿（H / J）"
 											}
 											name := vm.bossName
 											if name == "" {
-												name = "Aether Sentinel"
+												name = "以太守卫"
 											}
 											line := fmt.Sprintf("%s  P%d  %d / %d", name, vm.bossPhase, vm.bossHP, vm.bossMaxHP)
 											if vm.bossShielded {
-												line += "  [SHIELDED - TAB CRYSTALS!]"
+												line += "  [护盾减伤 - Tab 击碎冰晶！]"
 											}
 											if vm.bossExposed {
-												line += "  [EXPOSED]"
+												line += "  [破防易伤]"
 											}
 											if vm.bossCast != "" {
 												tag := ""
 												if vm.bossInterruptible {
-													tag = " INTERRUPT!"
+													tag = " 可打断！"
 												}
 												line += fmt.Sprintf("  [%s %.0f%%%s]", vm.bossCast, vm.bossProg*100, tag)
 											}
@@ -743,8 +737,16 @@ func (a *clientApp) hudOverlay() core.Node {
 						Style: core.Style{AlignItems: core.AlignEnd, Gap: 6},
 						Children: []core.Node{
 							core.View{
-								Style: panel,
+								Style: core.Style{
+									Background:   core.RGBA(0x0f172a, 0.78),
+									CornerRadius: 10,
+									Padding:      core.Symmetric(6, 10),
+									Direction:    core.Row,
+									AlignItems:   core.AlignCenter,
+									Gap:          8,
+								},
 								Children: []core.Node{
+									logoMark(20, "hud-logo"),
 									core.Text{
 										TestID: "net-status",
 										ContentFunc: func() string {
@@ -752,7 +754,7 @@ func (a *clientApp) hudOverlay() core.Node {
 											if gpuErr := a.gpuStatus.Get(); gpuErr != "" {
 												return gpuErr
 											}
-											return fmt.Sprintf("Room %d · %s · %.0fs", vm.roomID, vm.mode, vm.encounterSec)
+											return fmt.Sprintf("房间 %d · %s · %.0f秒", vm.roomID, vm.mode, vm.encounterSec)
 										},
 										Style: textStyle(12, core.RGB(0x93c5fd)),
 									},
@@ -787,7 +789,7 @@ func (a *clientApp) hudOverlay() core.Node {
 											if line := a.hud.Get().chatLine; line != "" {
 												return line
 											}
-											return "Party Chat · Enter"
+											return "小队聊天 · 按 Enter 输入"
 										},
 										Style: textStyle(11, core.RGB(0xdbeafe)),
 									},
@@ -800,7 +802,7 @@ func (a *clientApp) hudOverlay() core.Node {
 										TestID:      "chat-input",
 										AutoFocus:   true,
 										MaxLength:   protocol.MaxChatLen,
-										Placeholder: "Say or /roll",
+										Placeholder: "输入聊天内容或 /roll",
 										Value:       func() string { return a.chatDraft.Get() },
 										Style: core.Style{
 											Width:        core.Pt(260),
@@ -838,15 +840,15 @@ func (a *clientApp) hudOverlay() core.Node {
 										TestID: "player-vitals",
 										ContentFunc: func() string {
 											vm := a.hud.Get()
-											status := fmt.Sprintf("%s   HP %d/%d   MP %d/%d", vm.className, vm.selfHP, vm.selfMaxHP, vm.selfMana, vm.selfMaxMP)
+											status := fmt.Sprintf("%s   生命 %d/%d   法力 %d/%d", vm.className, vm.selfHP, vm.selfMaxHP, vm.selfMana, vm.selfMaxMP)
 											if vm.shielded {
-												status += "   [SHIELD]"
+												status += "   [护盾]"
 											}
 											if vm.cursed {
-												status += "   [CURSE]"
+												status += "   [诅咒]"
 											}
 											if vm.castSlot > 0 {
-												status += fmt.Sprintf("   Casting %s %.0f%%", vm.skillLabels[vm.castSlot-1], vm.castProg*100)
+												status += fmt.Sprintf("   吟唱 %s %.0f%%", vm.skillLabels[vm.castSlot-1], vm.castProg*100)
 											}
 											return status
 										},

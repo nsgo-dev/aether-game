@@ -1,8 +1,9 @@
 version: 2
-name: Aether
+name: 以太之境
 id: dev.nsgo.aether
 appVersion: 0.2.0
 window:
+  title: 以太之境 · Aether
   width: 1120
   height: 680
   minWidth: 640

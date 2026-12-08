@@ -33,7 +33,7 @@ func (a *clientApp) connect(startInHub bool) {
 
 	name := strings.TrimSpace(a.lobbyName.Get())
 	if name == "" {
-		name = "Traveler"
+		name = "旅行者"
 	}
 	room := strings.TrimSpace(a.lobbyRoom.Get())
 	wsURL := strings.TrimSpace(a.lobbyWS.Get())
@@ -42,7 +42,7 @@ func (a *clientApp) connect(startInHub bool) {
 	clsDef := a.bundle.ClassByIndex(classIdx)
 	var defaultSkills [protocol.AbilitySlots]string
 	for i := range protocol.AbilitySlots {
-		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, clsDef.Skills[i].Label)
+		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, zhSkill(clsDef.Skills[i]))
 	}
 
 	var (
@@ -78,8 +78,8 @@ func (a *clientApp) connect(startInHub bool) {
 	}
 
 	if err != nil {
-		a.lobbyError.Set(fmt.Sprintf("Connection failed: %v", err))
-		a.hud.Set(hudViewModel{mode: fmt.Sprintf("Connect failed: %v", err), skillLabels: defaultSkills})
+		a.lobbyError.Set(fmt.Sprintf("连接失败：%v", err))
+		a.hud.Set(hudViewModel{mode: fmt.Sprintf("连接失败：%v", err), skillLabels: defaultSkills})
 		return
 	}
 
@@ -95,8 +95,8 @@ func (a *clientApp) connect(startInHub bool) {
 	})
 	a.inLobby.Set(false)
 	a.hud.Set(hudViewModel{
-		mode:        a.mode,
-		className:   clsDef.Name,
+		mode:        zhMode(a.mode),
+		className:   zhClass(clsDef),
 		skillLabels: defaultSkills,
 	})
 }
@@ -150,18 +150,18 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					FlexGrow:     1,
 					Background:   bg,
 					CornerRadius: 8,
-					Padding:      core.Symmetric(10, 10),
+					Padding:      core.Symmetric(10, 8),
 					AlignItems:   core.AlignCenter,
 					Gap:          2,
 				}
 			},
 			Children: []core.Node{
 				core.Text{
-					Content: cls.Name,
+					Content: zhClass(cls),
 					Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightSemibold},
 				},
 				core.Text{
-					Content: strings.ToUpper(cls.Role),
+					Content: zhRole(cls.Role),
 					Style:   core.Style{Color: core.RGB(0xbfdbfe), FontSize: 10, FontWeight: core.FontWeightSemibold},
 				},
 			},
@@ -177,7 +177,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 			Right:          core.Pt(0),
 			Bottom:         core.Pt(0),
 			Left:           core.Pt(0),
-			Padding:        core.All(28),
+			Padding:        core.All(32),
 			PaddingEnv:     core.EnvAll(core.EnvSafeArea),
 			JustifyContent: core.JustifyCenter,
 			AlignItems:     core.AlignStart,
@@ -185,16 +185,33 @@ func (a *clientApp) lobbyOverlay() core.Node {
 		Children: []core.Node{
 			core.View{
 				Style: core.Style{
-					Width:        core.Pt(360),
-					Background:   core.RGBA(0x0f172a, 0.86),
-					CornerRadius: 14,
-					Padding:      core.All(20),
+					Width:        core.Pt(380),
+					Background:   core.RGBA(0x0f172a, 0.88),
+					CornerRadius: 16,
+					Padding:      core.All(22),
 					Gap:          14,
 				},
 				Children: []core.Node{
-					core.Text{
-						Content: "AETHER",
-						Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 22, FontWeight: core.FontWeightBold},
+					// Brand header with custom Aether star-crest vector logo.
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+						Children: []core.Node{
+							logoMark(52, "lobby-logo"),
+							core.View{
+								Style: core.Style{Gap: 2},
+								Children: []core.Node{
+									core.Text{
+										TestID:  "lobby-title",
+										Content: "以太之境",
+										Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 22, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										Content: "AETHER",
+										Style:   core.Style{Color: core.RGB(0xfcd34d), FontSize: 11, FontWeight: core.FontWeightSemibold},
+									},
+								},
+							},
+						},
 					},
 					core.View{
 						Style: core.Style{Direction: core.Row, Gap: 8},
@@ -206,7 +223,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					},
 					core.View{
 						Style: core.Style{
-							Background:   core.RGBA(0x1e293b, 0.72),
+							Background:   core.RGBA(0x1e293b, 0.74),
 							CornerRadius: 8,
 							Padding:      core.Symmetric(8, 12),
 						},
@@ -217,7 +234,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 									cls := a.bundle.ClassByIndex(a.lobbyClass.Get())
 									parts := make([]string, len(cls.Skills))
 									for i, sk := range cls.Skills {
-										parts[i] = fmt.Sprintf("%d %s", i+1, sk.Label)
+										parts[i] = fmt.Sprintf("%d %s", i+1, zhSkill(sk))
 									}
 									return strings.Join(parts, "  ·  ")
 								},
@@ -228,7 +245,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					base.Input{
 						TestID:      "lobby-name",
 						Value:       func() string { return a.lobbyName.Get() },
-						Placeholder: "Character Name",
+						Placeholder: "角色名称",
 						MaxLength:   protocol.MaxNameLen,
 						Style:       inputStyle,
 						OnChange:    func(v string) { a.lobbyName.Set(v) },
@@ -236,7 +253,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					base.Input{
 						TestID:      "lobby-room",
 						Value:       func() string { return a.lobbyRoom.Get() },
-						Placeholder: "Room Tag (e.g. spire-01)",
+						Placeholder: "房间标签（如 spire-01）",
 						MaxLength:   protocol.MaxRoomLen,
 						Style:       inputStyle,
 						OnChange:    func(v string) { a.lobbyRoom.Set(v) },
@@ -244,7 +261,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					base.Input{
 						TestID:      "lobby-ws",
 						Value:       func() string { return a.lobbyWS.Get() },
-						Placeholder: "Local Server (or ws://host:7777/ws)",
+						Placeholder: "本地权威服（或填写 ws://host:8443）",
 						Style:       inputStyle,
 						OnChange:    func(v string) { a.lobbyWS.Set(v) },
 					},
@@ -270,7 +287,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 								},
 								Children: []core.Node{
 									core.Text{
-										Content: "Enter Hub",
+										Content: "进入圣殿主城",
 										Style:   core.Style{Color: core.RGB(0xffffff), FontSize: 13, FontWeight: core.FontWeightSemibold},
 									},
 								},
@@ -289,7 +306,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 								},
 								Children: []core.Node{
 									core.Text{
-										Content: "Quick Dungeon",
+										Content: "速通副本",
 										Style:   core.Style{Color: core.RGB(0xffffff), FontSize: 13, FontWeight: core.FontWeightSemibold},
 									},
 								},

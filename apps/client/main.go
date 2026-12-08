@@ -1,7 +1,6 @@
 // Command client runs the cross-platform 3D Toon MMORPG client built with NSGo
-// and NSGo Game. By default it opens the 3D Character-Select Lobby where players
-// pick a class, name, room tag, and optional -ws server URL; pass -quick to skip
-// the lobby and launch straight into an encounter.
+// and NSGo Game. By default it opens maximized into the 3D Character-Select Lobby
+// with Chinese GUI; pass -quick to skip the lobby and connect immediately.
 package main
 
 import (
@@ -14,7 +13,7 @@ import (
 func main() {
 	wsURL := flag.String("ws", "", "dedicated server WebSocket URL (empty runs an embedded local authoritative server)")
 	room := flag.String("room", "spire-01", "dungeon room tag to join")
-	name := flag.String("name", "Traveler", "character display name")
+	name := flag.String("name", "旅行者", "character display name")
 	classIdx := flag.Uint("class", 2, "character class index (0=Vanguard, 1=Cleric, 2=Arcanist)")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI companions in local server mode")
 	startHub := flag.Bool("hub", false, "start in the safe Sanctuary Hub plaza before entering the Spire Portal")
@@ -37,6 +36,7 @@ func main() {
 			return node
 		},
 		nsgo.WindowSize(windowWidth, windowHeight),
+		nsgo.WindowMaximized(),
 		nsgo.WindowConstraints(core.WindowConstraints{MinWidth: 640, MinHeight: 420}),
 		nsgo.Appearance(core.AppearanceDark),
 	)

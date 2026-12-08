@@ -1,7 +1,10 @@
-name: Aether
+name: 以太之境
 id: dev.nsgo.aether
-version: 0.1.0
+version: 0.2.0
 game: true
+
+icon:
+  png: assets/Icon.png
 
 launch_screen:
   background: "#88c5f7"
