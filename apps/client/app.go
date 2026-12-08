@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/client"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sfx"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
@@ -103,6 +104,10 @@ type hudViewModel struct {
 	gliding           bool
 }
 
+type savedCharRoster struct {
+	items []progression.ProfileSnapshot
+}
+
 type clientApp struct {
 	opts       appOptions
 	bundle     *data.Bundle
@@ -128,6 +133,9 @@ type clientApp struct {
 	lobbyCustomizeOpen *core.Signal[bool]
 	lobbyCloseup       *core.Signal[bool]
 	lobbyError         *core.Signal[string]
+	lobbyNotice        *core.Signal[string]
+	savedChars         *core.Signal[*savedCharRoster]
+	localStore         progression.Store
 	lobbyOrbitYaw      float32
 
 	bagOpen         *core.Signal[bool]
@@ -236,15 +244,31 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.BindAxis("move_z", "forward", "backward")
 	stopKeys := actions.WatchKeys(cx)
 
-	clsDef := bundle.ClassByIndex(opts.classIdx)
+	localStore := localProgressionStore(opts)
+	savedList, _ := localStore.List()
+
+	startName := opts.name
+	startClass := opts.classIdx % 3
+	startGender := opts.gender % 2
+	startAp := protocol.DefaultAppearance(startClass)
+	if opts.appearance != nil {
+		startAp = opts.appearance.Normalize()
+	} else if opts.showLobby && len(savedList) > 0 {
+		latest := savedList[0]
+		startName = latest.Name
+		startClass = latest.Class % 3
+		startGender = latest.Gender % 2
+		if latest.HasAppearance {
+			startAp = latest.Appearance.Normalize()
+		} else {
+			startAp = protocol.DefaultAppearance(startClass)
+		}
+	}
+
+	clsDef := bundle.ClassByIndex(startClass)
 	var defaultSkills [protocol.AbilitySlots]string
 	for i := range protocol.AbilitySlots {
 		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, zhSkill(clsDef.Skills[i]))
-	}
-
-	startAp := protocol.DefaultAppearance(opts.classIdx)
-	if opts.appearance != nil {
-		startAp = opts.appearance.Normalize()
 	}
 
 	app := &clientApp{
@@ -265,15 +289,18 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		floatSig:        core.NewSignal(cx, &floatingFrame{}),
 		gpuStatus:       core.NewSignal(cx, ""),
 		inLobby:         core.NewSignal(cx, opts.showLobby),
-		lobbyName:       core.NewSignal(cx, opts.name),
+		lobbyName:       core.NewSignal(cx, startName),
 		lobbyRoom:       core.NewSignal(cx, opts.room),
 		lobbyWS:            core.NewSignal(cx, opts.wsURL),
-		lobbyClass:         core.NewSignal(cx, opts.classIdx%3),
-		lobbyGender:        core.NewSignal(cx, opts.gender%2),
+		lobbyClass:         core.NewSignal(cx, startClass),
+		lobbyGender:        core.NewSignal(cx, startGender),
 		lobbyAppearance:    core.NewSignal(cx, startAp),
 		lobbyCustomizeOpen: core.NewSignal(cx, false),
 		lobbyCloseup:       core.NewSignal(cx, opts.lobbyCloseup),
 		lobbyError:         core.NewSignal(cx, ""),
+		lobbyNotice:        core.NewSignal(cx, ""),
+		savedChars:         core.NewSignal(cx, &savedCharRoster{items: savedList}),
+		localStore:         localStore,
 		lobbyOrbitYaw:      0.16,
 		bagOpen:         core.NewSignal(cx, false),
 		bagTab:          core.NewSignal(cx, 0),

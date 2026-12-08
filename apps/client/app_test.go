@@ -699,3 +699,73 @@ func TestLobbyFaceCustomizationSyncsToServer(t *testing.T) {
 		t.Fatal("expected authoritative server snapshot to reflect full customized Appearance")
 	}
 }
+
+func TestLobbyCreateSaveAndAutoRestoreAcrossRestart(t *testing.T) {
+	saveDir := t.TempDir()
+	wantAp := protocol.Appearance{
+		HairStyle: 2, HairColor: 4, EyeColor: 1, EyeStyle: 3,
+		EyeSize: 3, SkinTone: 1, OutfitColor: 3, BodyScale: 3,
+	}
+
+	// Session 1: customize character in Lobby and click Save Character.
+	var s1 *clientApp
+	app1 := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		s1, node = newApp(cx, appOptions{
+			room:          "persist-room",
+			name:          "旅行者",
+			classIdx:      2,
+			gender:        0,
+			fillBots:      false,
+			showLobby:     true,
+			ephemeralSave: false,
+			saveDir:       saveDir,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	app1.Advance(time.Second / 30)
+	s1.lobbyName.Set("星落剑士")
+	app1.Press("id:lobby-class-0")
+	app1.Press("id:lobby-gender-1")
+	s1.lobbyAppearance.Set(wantAp)
+	app1.Press("id:lobby-save-char")
+	app1.Advance(time.Second / 30)
+
+	if app1.Find("id:lobby-saved-0") == nil {
+		t.Fatal("expected saved character chip id:lobby-saved-0 after saving")
+	}
+	if !strings.Contains(s1.lobbyNotice.Get(), "已保存角色") {
+		t.Fatalf("expected save confirmation notice, got %q", s1.lobbyNotice.Get())
+	}
+
+	// Session 2: restart fresh client with default options pointing at the same saveDir.
+	var s2 *clientApp
+	app2 := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		s2, node = newApp(cx, appOptions{
+			room:          "persist-room",
+			name:          "旅行者",
+			classIdx:      2,
+			gender:        0,
+			fillBots:      false,
+			showLobby:     true,
+			ephemeralSave: false,
+			saveDir:       saveDir,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	app2.Advance(time.Second / 30)
+	if s2.lobbyName.Get() != "星落剑士" || s2.lobbyClass.Get() != 0 || s2.lobbyGender.Get() != protocol.GenderMale || s2.lobbyAppearance.Get() != wantAp {
+		t.Fatalf("auto-restore mismatch after restart: name=%q class=%d gender=%d ap=%+v",
+			s2.lobbyName.Get(), s2.lobbyClass.Get(), s2.lobbyGender.Get(), s2.lobbyAppearance.Get())
+	}
+
+	// Delete the saved character from Lobby and verify disk store is empty.
+	app2.Press("id:lobby-delete-char")
+	app2.Advance(time.Second / 30)
+	if len(s2.savedChars.Get().items) != 0 {
+		t.Fatalf("expected 0 saved chars after delete, got %d", len(s2.savedChars.Get().items))
+	}
+}

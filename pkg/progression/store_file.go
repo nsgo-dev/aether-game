@@ -9,8 +9,10 @@ import (
 	"hash/fnv"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 )
 
 // FileStore persists character profiles as atomic JSON files inside a directory.
@@ -61,6 +63,69 @@ func (f *FileStore) Save(snap ProfileSnapshot) error {
 		return err
 	}
 	return os.Rename(tmp, dst)
+}
+
+// List scans the save directory for persisted character JSON files, returning
+// them sorted most-recently-updated first so the Lobby restores the last played hero.
+func (f *FileStore) List() ([]ProfileSnapshot, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
+	entries, err := os.ReadDir(f.dir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	type item struct {
+		snap ProfileSnapshot
+		mod  time.Time
+	}
+	var items []item
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".json") {
+			continue
+		}
+		raw, err := os.ReadFile(filepath.Join(f.dir, e.Name()))
+		if err != nil {
+			continue
+		}
+		var snap ProfileSnapshot
+		if err := json.Unmarshal(raw, &snap); err != nil || snap.Name == "" {
+			continue
+		}
+		var mt time.Time
+		if info, err := e.Info(); err == nil {
+			mt = info.ModTime()
+		}
+		items = append(items, item{snap: snap, mod: mt})
+	}
+	slices.SortFunc(items, func(a, b item) int {
+		if a.mod.After(b.mod) {
+			return -1
+		}
+		if a.mod.Before(b.mod) {
+			return 1
+		}
+		return strings.Compare(a.snap.Name, b.snap.Name)
+	})
+	out := make([]ProfileSnapshot, len(items))
+	for i, it := range items {
+		out[i] = it.snap
+	}
+	return out, nil
+}
+
+// Delete removes the persisted JSON save file for name if it exists.
+func (f *FileStore) Delete(name string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	err := os.Remove(f.pathFor(name))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }
 
 func (f *FileStore) pathFor(name string) string {

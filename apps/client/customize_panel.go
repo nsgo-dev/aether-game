@@ -198,12 +198,13 @@ func (a *clientApp) customizePanel() core.Node {
 					base.Button{
 						TestID: "customize-close",
 						OnPress: func(core.PressEvent) {
+							_ = a.saveLobbyCharacter()
 							a.lobbyCustomizeOpen.Set(false)
 							a.lobbyCloseup.Set(false)
 						},
-						Style: core.Style{Background: core.RGBA(0x334155, 0.9), CornerRadius: 7, Padding: core.Symmetric(4, 9)},
+						Style: core.Style{Background: core.RGBA(0x047857, 0.92), CornerRadius: 7, Padding: core.Symmetric(4, 10)},
 						Children: []core.Node{
-							core.Text{Content: "完成", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightSemibold}},
+							core.Text{Content: "保存并完成", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightSemibold}},
 						},
 					},
 				},
