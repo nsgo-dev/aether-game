@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"math"
 	"strings"
 	"time"
@@ -44,6 +45,7 @@ type appOptions struct {
 	showLobby     bool
 	ephemeralSave bool
 	saveDir       string
+	dbDSN         string
 	avatarPath    string
 	transport     netplay.Transport
 	serverPeer    netplay.PeerID
@@ -132,6 +134,7 @@ type clientApp struct {
 	lobbyAppearance    *core.Signal[protocol.Appearance]
 	lobbyCustomizeOpen *core.Signal[bool]
 	lobbyCloseup       *core.Signal[bool]
+	lobbyCreating      *core.Signal[bool]
 	lobbyError         *core.Signal[string]
 	lobbyNotice        *core.Signal[string]
 	savedChars         *core.Signal[*savedCharRoster]
@@ -297,6 +300,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lobbyAppearance:    core.NewSignal(cx, startAp),
 		lobbyCustomizeOpen: core.NewSignal(cx, false),
 		lobbyCloseup:       core.NewSignal(cx, opts.lobbyCloseup),
+		lobbyCreating:      core.NewSignal(cx, len(savedList) == 0),
 		lobbyError:         core.NewSignal(cx, ""),
 		lobbyNotice:        core.NewSignal(cx, ""),
 		savedChars:         core.NewSignal(cx, &savedCharRoster{items: savedList}),
@@ -336,6 +340,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		stopKeys()
 		app.sfx.StopBGM()
 		app.disconnect()
+		if closer, ok := app.localStore.(io.Closer); ok {
+			_ = closer.Close()
+		}
 	})
 
 	loop := &game.Loop{

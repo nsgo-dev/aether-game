@@ -1,6 +1,8 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -725,6 +727,10 @@ func TestLobbyCreateSaveAndAutoRestoreAcrossRestart(t *testing.T) {
 	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
 
 	app1.Advance(time.Second / 30)
+	// Empty saveDir must start in Character Creation screen (not Character Select).
+	if app1.Find("id:lobby-create-panel") == nil || len(app1.Query("id:lobby-select-panel")) != 0 {
+		t.Fatal("expected empty saveDir to open Character Creation screen only")
+	}
 	s1.lobbyName.Set("星落剑士")
 	app1.Press("id:lobby-class-0")
 	app1.Press("id:lobby-gender-1")
@@ -732,14 +738,21 @@ func TestLobbyCreateSaveAndAutoRestoreAcrossRestart(t *testing.T) {
 	app1.Press("id:lobby-save-char")
 	app1.Advance(time.Second / 30)
 
-	if app1.Find("id:lobby-saved-0") == nil {
-		t.Fatal("expected saved character chip id:lobby-saved-0 after saving")
+	// Saving transitions cleanly into Character Select screen (creation controls hidden).
+	if app1.Find("id:lobby-select-panel") == nil || len(app1.Query("id:lobby-create-panel")) != 0 {
+		t.Fatal("expected saving character to switch to Character Select screen without creation UI")
 	}
-	if !strings.Contains(s1.lobbyNotice.Get(), "已保存角色") {
-		t.Fatalf("expected save confirmation notice, got %q", s1.lobbyNotice.Get())
+	if app1.Find("id:lobby-saved-0") == nil {
+		t.Fatal("expected saved character row id:lobby-saved-0 in Character Select screen")
+	}
+	if len(app1.Query("id:lobby-class-0")) != 0 || len(app1.Query("id:lobby-gender-0")) != 0 {
+		t.Fatal("creation controls must NOT be mounted in Character Select screen")
+	}
+	if _, err := os.Stat(filepath.Join(saveDir, "aether.db")); err != nil {
+		t.Fatalf("expected SQLite database aether.db to be created in saveDir: %v", err)
 	}
 
-	// Session 2: restart fresh client with default options pointing at the same saveDir.
+	// Session 2: restart fresh client pointing at the same saveDir -> opens straight into Character Select.
 	var s2 *clientApp
 	app2 := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
@@ -757,15 +770,33 @@ func TestLobbyCreateSaveAndAutoRestoreAcrossRestart(t *testing.T) {
 	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
 
 	app2.Advance(time.Second / 30)
+	if app2.Find("id:lobby-select-panel") == nil || len(app2.Query("id:lobby-create-panel")) != 0 {
+		t.Fatal("expected restart with saved characters to open Character Select screen only")
+	}
 	if s2.lobbyName.Get() != "星落剑士" || s2.lobbyClass.Get() != 0 || s2.lobbyGender.Get() != protocol.GenderMale || s2.lobbyAppearance.Get() != wantAp {
 		t.Fatalf("auto-restore mismatch after restart: name=%q class=%d gender=%d ap=%+v",
 			s2.lobbyName.Get(), s2.lobbyClass.Get(), s2.lobbyGender.Get(), s2.lobbyAppearance.Get())
 	}
 
-	// Delete the saved character from Lobby and verify disk store is empty.
+	// Click "+ 创建新角色" -> switches to Character Creation screen; "返回列表" returns to Character Select.
+	app2.Press("id:lobby-new-char")
+	app2.Advance(time.Second / 30)
+	if app2.Find("id:lobby-create-panel") == nil || len(app2.Query("id:lobby-select-panel")) != 0 {
+		t.Fatal("expected + 创建新角色 to switch to Character Creation screen")
+	}
+	app2.Press("id:lobby-back-select")
+	app2.Advance(time.Second / 30)
+	if app2.Find("id:lobby-select-panel") == nil || s2.lobbyName.Get() != "星落剑士" {
+		t.Fatal("expected 返回列表 to return to Character Select with saved hero selected")
+	}
+
+	// Delete the last saved character -> DB is empty and Lobby transitions back to Character Creation.
 	app2.Press("id:lobby-delete-char")
 	app2.Advance(time.Second / 30)
 	if len(s2.savedChars.Get().items) != 0 {
 		t.Fatalf("expected 0 saved chars after delete, got %d", len(s2.savedChars.Get().items))
+	}
+	if app2.Find("id:lobby-create-panel") == nil {
+		t.Fatal("expected deleting last character to switch back to Character Creation screen")
 	}
 }

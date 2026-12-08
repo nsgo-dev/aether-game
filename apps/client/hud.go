@@ -948,6 +948,9 @@ func (a *clientApp) hudOverlay() core.Node {
 										a.chatOpen.Set(false)
 										a.disconnect()
 										a.refreshSavedCharacters()
+										a.lobbyCustomizeOpen.Set(false)
+										a.lobbyCloseup.Set(false)
+										a.lobbyCreating.Set(len(a.savedChars.Get().items) == 0)
 										a.inLobby.Set(true)
 									}),
 								},
