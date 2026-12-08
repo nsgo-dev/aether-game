@@ -329,3 +329,109 @@ func TestFrostspireAddsShieldBossAndTabTargetShattersThem(t *testing.T) {
 			len(snap.Adds), snap.Boss.Flags)
 	}
 }
+
+func TestDungeonVanguardAddsAndKillGrantsXP(t *testing.T) {
+	w, err := sim.NewWorld(1, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(false)
+	w.SetFillBots(false)
+
+	hero := netplay.PeerID(1)
+	if err := w.AddPlayer(hero, "XPSeeker", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+
+	snap := w.Snapshot()
+	if len(snap.Adds) < 2 {
+		t.Fatalf("expected >= 2 vanguard adds in Phase 1 dungeon, got %d", len(snap.Adds))
+	}
+	if snap.Adds[0].Level == 0 {
+		t.Fatalf("expected dungeon add to have Level > 0, got %+v", snap.Adds[0])
+	}
+
+	// Target the first vanguard add and defeat it -> must award XP to the hero.
+	targetAdd := snap.Adds[0].EntityID
+	gainedXP := false
+	var lastProf protocol.ProfileUpdate
+	for range 800 {
+		w.ApplyInput(hero, protocol.Input{TargetID: targetAdd, CastSlot: 1})
+		w.Step()
+		if updates := w.DrainProfileUpdates(); updates != nil {
+			if prof, ok := updates[hero]; ok {
+				lastProf = prof
+				if prof.XP > 0 || prof.Level > 1 {
+					gainedXP = true
+					break
+				}
+			}
+		}
+	}
+	if !gainedXP {
+		t.Fatalf("expected killing dungeon vanguard add to award XP, got lvl=%d xp=%d", lastProf.Level, lastProf.XP)
+	}
+}
+
+func TestOverworldStarterMobsNearSpawnAutoTargetAndGrantXP(t *testing.T) {
+	w, err := sim.NewWorld(1, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	w.SetFillBots(false)
+
+	hero := netplay.PeerID(1)
+	if err := w.AddPlayer(hero, "SlimeHunter", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.Step()
+	snap := w.Snapshot()
+	if len(snap.Players) == 0 || snap.Players[0].TargetID == 0 {
+		t.Fatalf("expected player in ZoneHub to auto-target nearest starter mob, got %+v", snap.Players)
+	}
+	if len(snap.Adds) < 25 {
+		t.Fatalf("expected 29 overworld mobs in snapshot, got %d", len(snap.Adds))
+	}
+
+	// Move toward the targeted starter slime and defeat it to earn XP.
+	gainedXP := false
+	var lastProf protocol.ProfileUpdate
+	for range 1200 {
+		s := w.Snapshot()
+		p := s.Players[0]
+		var mx, mz float32
+		for _, a := range s.Adds {
+			if a.EntityID == p.TargetID {
+				mx, mz = a.X, a.Z
+				break
+			}
+		}
+		dx, dz := mx-p.X, mz-p.Z
+		var moveX, moveZ float32
+		if dx > 1 {
+			moveX = 1
+		} else if dx < -1 {
+			moveX = -1
+		}
+		if dz > 1 {
+			moveZ = 1
+		} else if dz < -1 {
+			moveZ = -1
+		}
+		w.ApplyInput(hero, protocol.Input{MoveX: moveX, MoveZ: moveZ, CastSlot: 1})
+		w.Step()
+		if updates := w.DrainProfileUpdates(); updates != nil {
+			if prof, ok := updates[hero]; ok {
+				lastProf = prof
+				if prof.XP > 0 || prof.Level > 1 {
+					gainedXP = true
+					break
+				}
+			}
+		}
+	}
+	if !gainedXP {
+		t.Fatalf("expected defeating overworld starter mob to award XP, got lvl=%d xp=%d", lastProf.Level, lastProf.XP)
+	}
+}

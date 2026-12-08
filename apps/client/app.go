@@ -72,9 +72,11 @@ type hudViewModel struct {
 	bossShielded      bool
 	bossTargetName    string
 	targetName        string
+	targetLevel       uint8
 	targetHP          int32
 	targetMaxHP       int32
 	targetElement     uint8
+	targetDist        float32
 	addsLine          string
 	partyMembers      []partyMemberVM
 	feedLine          string
@@ -87,6 +89,10 @@ type hudViewModel struct {
 	interactIdx       int
 	interactNode      string
 	className         string
+	level             uint16
+	xp                uint32
+	nextXP            uint32
+	talentPoints      int
 	skillLabels       [protocol.AbilitySlots]string
 	selfHP            int32
 	selfMaxHP         int32
@@ -142,6 +148,7 @@ type clientApp struct {
 	lobbyOrbitYaw      float32
 
 	bagOpen         *core.Signal[bool]
+	charOpen        *core.Signal[bool]
 	bagTab          *core.Signal[int]
 	selectedBagSlot *core.Signal[int]
 	questOpen       *core.Signal[bool]
@@ -186,6 +193,7 @@ type clientApp struct {
 	bossHitFlashUntil time.Time
 	phaseBannerText   string
 	phaseBannerUntil  time.Time
+	lastKnownLevel    uint16
 	allyTarget        netplay.PeerID
 	pendingCastSlot uint8
 	pendingUseHP    bool
@@ -228,6 +236,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("ally3", input.Key("f3"))
 	actions.Bind("restart", input.Key("r"))
 	actions.Bind("bag", input.Key("b"))
+	actions.Bind("character", input.Key("c"))
 	actions.Bind("auto_equip", input.Key("g"))
 	actions.Bind("toggle_zone", input.Key("h"))
 	actions.Bind("next_wing", input.Key("j"))
@@ -307,6 +316,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		localStore:         localStore,
 		lobbyOrbitYaw:      0.16,
 		bagOpen:         core.NewSignal(cx, false),
+		charOpen:        core.NewSignal(cx, false),
 		bagTab:          core.NewSignal(cx, 0),
 		selectedBagSlot: core.NewSignal(cx, 0),
 		questOpen:       core.NewSignal(cx, false),
@@ -383,6 +393,7 @@ func (a *clientApp) activeGender() uint8 {
 
 func (a *clientApp) closeAllModals() {
 	a.bagOpen.Set(false)
+	a.charOpen.Set(false)
 	a.questOpen.Set(false)
 	a.worldMapOpen.Set(false)
 	a.skillOpen.Set(false)
@@ -393,7 +404,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -546,6 +557,11 @@ func (a *clientApp) step() {
 		a.closeAllModals()
 		a.bagOpen.Set(open)
 	}
+	if a.actions.JustPressed("character") {
+		open := !a.charOpen.Get()
+		a.closeAllModals()
+		a.charOpen.Set(open)
+	}
 	if a.actions.JustPressed("quest_log") {
 		open := !a.questOpen.Get()
 		a.closeAllModals()
@@ -608,6 +624,28 @@ func (a *clientApp) finishStep() {
 	if prof, ok := a.session.Profile(); ok {
 		pCopy := prof
 		a.profileSig.Set(&pCopy)
+		if prof.Level > 0 {
+			if a.lastKnownLevel > 0 && prof.Level > a.lastKnownLevel {
+				a.phaseBannerText = fmt.Sprintf("等级提升！Lv.%d  ·  生命+18  法力+6  攻击+5  天赋点+1", prof.Level)
+				a.phaseBannerUntil = now.Add(3600 * time.Millisecond)
+				if a.hasSnap {
+					for _, pl := range a.lastSnap.Players {
+						if pl.PeerID == a.session.PeerID() {
+							a.floats = append(a.floats, floatingCombatText{
+								x: pl.X, y: pl.Y + 2.6, z: pl.Z,
+								text:      fmt.Sprintf("LEVEL UP! Lv.%d", prof.Level),
+								color:     core.RGB(0xfde047),
+								size:      22,
+								startedAt: now,
+								duration:  2200 * time.Millisecond,
+							})
+							break
+						}
+					}
+				}
+			}
+			a.lastKnownLevel = prof.Level
+		}
 	}
 	if snap, ok := a.session.Snapshot(); ok {
 		if a.hasWingCursor && snap.EncounterIndex == a.wingCursor {
@@ -761,14 +799,25 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		vm.addsLine = "目标 (Tab 切换)：" + strings.Join(addParts, "  ·  ")
 	}
 	prof, hasProf := a.session.Profile()
+	vm.level = 1
+	vm.nextXP = 150
 	if hasProf {
 		vm.questLine = formatQuestTracker(prof)
+		if prof.Level > 0 {
+			vm.level = prof.Level
+		}
+		vm.xp = prof.XP
+		if prof.NextXP > 0 {
+			vm.nextXP = prof.NextXP
+		}
+		vm.talentPoints = int(prof.TalentPoints)
 	}
 
 	vm.partyMembers = make([]partyMemberVM, 0, len(snap.Players))
 	var totalDmg, totalHeal int32
 	var topThreat int32 = -1
 	var localTargetID uint32
+	var localX, localZ float32
 	for _, p := range snap.Players {
 		totalDmg += p.DamageDone
 		totalHeal += p.HealingDone
@@ -778,6 +827,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		}
 		if p.PeerID == localPeer {
 			localTargetID = p.TargetID
+			localX, localZ = p.X, p.Z
 			cls := a.bundle.ClassByIndex(p.Class)
 			vm.className = zhClass(cls)
 			for s := range protocol.AbilitySlots {
@@ -864,10 +914,30 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		for _, add := range snap.Adds {
 			if add.EntityID == localTargetID && add.HP > 0 {
 				vm.targetName = zhName(add.Name)
+				vm.targetLevel = add.Level
 				vm.targetHP = add.HP
 				vm.targetMaxHP = add.MaxHP
 				vm.targetElement = add.Element
+				vm.targetDist = float32(math.Hypot(float64(add.X-localX), float64(add.Z-localZ)))
 				break
+			}
+		}
+	}
+	if vm.targetName == "" && snap.Zone == protocol.ZoneHub {
+		bestDist := 30.0
+		for _, add := range snap.Adds {
+			if add.HP <= 0 {
+				continue
+			}
+			d := math.Hypot(float64(add.X-localX), float64(add.Z-localZ))
+			if d < bestDist {
+				bestDist = d
+				vm.targetName = zhName(add.Name)
+				vm.targetLevel = add.Level
+				vm.targetHP = add.HP
+				vm.targetMaxHP = add.MaxHP
+				vm.targetElement = add.Element
+				vm.targetDist = float32(d)
 			}
 		}
 	}
@@ -1068,6 +1138,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.bagOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.bagModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.charOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.characterModal() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.questOpen.Get() },

@@ -271,14 +271,17 @@ func (w *World) awardWildMobKill(m *wildMobState) {
 		res := p.profile.OnOverworldKill(m.camp.Gold, m.camp.XP, m.camp.Shards)
 		w.applyProfileStats(p, res.LeveledUp)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("+%dG +%dXP +%d Shard", m.camp.Gold, res.XPGained, m.camp.Shards)
+		notice := fmt.Sprintf("+%dXP +%dG", res.XPGained, m.camp.Gold)
+		if res.LeveledUp {
+			notice = fmt.Sprintf("升级 Lv.%d! +%dXP", p.profile.Level, res.XPGained)
+		}
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
 			ToX:        m.x,
 			ToZ:        m.z,
-			Value:      int32(m.camp.Gold),
+			Value:      int32(res.XPGained),
 			Label:      notice,
 		})
 	}

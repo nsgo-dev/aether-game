@@ -1855,15 +1855,24 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		elemMat := r.elementMaterial(add.Element)
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
 		switch add.Kind {
-		case 1: // Kiln-sculpted cute Genshin Elemental Slime
-			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2 + float32(add.EntityID))))) * 0.42
+		case 1: // Kiln-sculpted cute Genshin Elemental Slime (scaled & aura-ringed for crisp readability)
+			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2 + float32(add.EntityID))))) * 0.48
 			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.slimeMesh,
-				Material:  elemMat,
-				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + bounce, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: squash, Y: 1.0 / squash, Z: squash})),
-				Blend:     toonchar.EnvOpaque,
-			})
+			s := float32(1.38)
+			r.envDraws = append(r.envDraws,
+				toonchar.EnvDraw{
+					Mesh:      r.slimeMesh,
+					Material:  elemMat,
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + bounce, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: s * squash, Y: s / squash, Z: s * squash})),
+					Blend:     toonchar.EnvOpaque,
+				},
+				toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  elemMat,
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.12, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.6)).Mul(math3d.Scale(math3d.Vec3{X: 1.05, Y: 1.05, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				},
+			)
 		case 2: // Ruin Stalker armored golem
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
@@ -1927,10 +1936,18 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			})
 		}
 		if localTargetID == add.EntityID {
+			pulse := float32(1.38 + 0.12*math.Sin(float64(elapsedSec*6.0)))
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matBossGold,
-				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.10, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 1.35, Y: 1.35, Z: 1})),
+				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.12, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: pulse, Y: pulse, Z: 1})),
+				Blend:     toonchar.EnvAdditive,
+			})
+		} else {
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      r.thinRingMesh,
+				Material:  r.matAvoid,
+				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.08, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 1.12, Y: 1.12, Z: 1})),
 				Blend:     toonchar.EnvAdditive,
 			})
 		}

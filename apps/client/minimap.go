@@ -142,10 +142,23 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 	if !expanded {
 		worldSpan = sim.DefaultArenaRadius + 2.0
 	}
+	originX, originZ := float32(0), float32(0)
+	if ms.zone == protocol.ZoneHub {
+		worldSpan = 46.0
+		if expanded {
+			worldSpan = 64.0
+		}
+		for _, p := range ms.players {
+			if p.isLocal {
+				originX, originZ = p.x, p.z
+				break
+			}
+		}
+	}
 	scale := (radius - 4) / worldSpan
 
 	toMap := func(wx, wz float32) (float32, float32) {
-		return cx + wx*scale, cy + wz*scale
+		return cx + (wx-originX)*scale, cy + (wz-originZ)*scale
 	}
 
 	// Clip everything inside circular radar bezel.
@@ -197,8 +210,21 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		}
 
 		// Forgemaster NPC (amber diamond) and Quest Keeper NPC (emerald diamond).
-		drawDiamond(d, cx+sim.HubForgeNPCX*scale, cy+sim.HubForgeNPCZ*scale, 4.5, core.RGB(0xf59e0b))
-		drawDiamond(d, cx+sim.HubQuestNPCX*scale, cy+sim.HubQuestNPCZ*scale, 4.5, core.RGB(0x34d399))
+		fx, fy := toMap(sim.HubForgeNPCX, sim.HubForgeNPCZ)
+		qx, qy := toMap(sim.HubQuestNPCX, sim.HubQuestNPCZ)
+		drawDiamond(d, fx, fy, 4.5, core.RGB(0xf59e0b))
+		drawDiamond(d, qx, qy, 4.5, core.RGB(0x34d399))
+
+		// Nearby wild monsters & world bosses (crimson dots on overworld radar).
+		for _, add := range ms.adds {
+			ax, ay := toMap(add[0], add[1])
+			if math.Hypot(float64(ax-cx), float64(ay-cy)) > float64(radius-3) {
+				continue
+			}
+			d.BeginPath().Arc(ax, ay, 3.6, 0, float32(2*math.Pi), false).ClosePath()
+			d.SetFillColor(core.RGB(0xef4444)).Fill()
+			d.SetStrokeColor(core.RGB(0xfef2f2)).SetLineWidth(0.9).Stroke()
+		}
 	} else {
 		// Active Boss floor telegraph (Avoid red / Stack gold).
 		if ms.teleKind != protocol.TelegraphNone && ms.teleRadius > 0 {

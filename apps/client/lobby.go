@@ -100,6 +100,7 @@ func (a *clientApp) connect(startInHub bool) {
 	a.lobbyError.Set("")
 	a.hasSnap = false
 	a.seenEventID = 0
+	a.lastKnownLevel = 0
 	a.combatFeed = nil
 	a.vfx = nil
 	ap := a.lobbyAppearance.Get().Normalize()

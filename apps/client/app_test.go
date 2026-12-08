@@ -800,3 +800,90 @@ func TestLobbyCreateSaveAndAutoRestoreAcrossRestart(t *testing.T) {
 		t.Fatal("expected deleting last character to switch back to Character Creation screen")
 	}
 }
+
+func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "hud-bars-room",
+			name:          "冒险家",
+			classIdx:      2,
+			fillBots:      false,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	deadline := time.Now().Add(3 * time.Second)
+	ready := false
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if state.hasSnap && state.hud.Get().connected && state.hud.Get().selfMaxHP > 0 && state.hud.Get().targetName != "" {
+			ready = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !ready {
+		t.Fatalf("expected Hub to connect with selfHP and auto-targeted nearby mob, got %+v", state.hud.Get())
+	}
+
+	hpBar := app.Find("id:hud-hp-bar")
+	hpFill := app.Find("id:hud-hp-fill")
+	xpBar := app.Find("id:hud-xp-bar")
+	xpText := app.Find("id:hud-xp-text")
+	lvlBadge := app.Find("id:hud-level-badge")
+	targetFrame := app.Find("id:target-unit-frame")
+	targetHP := app.Find("id:target-hp-bar")
+
+	if hpBar.Bounds().Size.Width <= 0 || hpFill.Bounds().Size.Width <= 0 {
+		t.Fatalf("expected non-zero player HP bar geometry: bar=%+v fill=%+v", hpBar.Bounds(), hpFill.Bounds())
+	}
+	if xpBar.Bounds().Size.Width <= 0 || !strings.Contains(xpText.Text, "经验") || lvlBadge.Text != "Lv.1" {
+		t.Fatalf("expected persistent HUD XP bar & Lv.1 badge: xpBounds=%+v xpText=%q lvl=%q", xpBar.Bounds(), xpText.Text, lvlBadge.Text)
+	}
+	if targetFrame.Bounds().Size.Width <= 0 || targetHP.Bounds().Size.Width <= 0 {
+		t.Fatalf("expected auto-targeted mob HP bar in Hub: frame=%+v hp=%+v", targetFrame.Bounds(), targetHP.Bounds())
+	}
+
+	plates := buildWorldPlates(state.lastSnap, state.session.PeerID(), state.terrain)
+	mobPlates := 0
+	for _, pl := range plates {
+		if pl.hpFrac > 0 && strings.HasPrefix(pl.title, "Lv.") {
+			mobPlates++
+		}
+	}
+	if mobPlates < 5 {
+		t.Fatalf("expected >= 5 nearby overworld monster overhead HP plates, got %d", mobPlates)
+	}
+
+	// Open Character Info Panel via C key (and verify portrait / stats / gear / close).
+	app.KeyDown("c")
+	app.Advance(time.Second / 30)
+	app.KeyUp("c")
+	app.Advance(time.Second / 30)
+	if app.Find("id:character-modal") == nil {
+		t.Fatal("expected C key to open Character Info Panel (id:character-modal)")
+	}
+	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") || !strings.Contains(nameNode.Text, "Lv.1") {
+		t.Fatalf("unexpected character panel header: %q", nameNode.Text)
+	}
+	if app.Find("id:char-stat-hp") == nil || app.Find("id:char-equip-0") == nil {
+		t.Fatal("expected combat stats and equipment slots in Character Info Panel")
+	}
+	app.Press("id:character-close")
+	app.Advance(time.Second / 30)
+	if len(app.Query("id:character-modal")) != 0 {
+		t.Fatal("expected character-close button to dismiss Character Info Panel")
+	}
+
+	// Clicking the bottom-HUD hero portrait also opens Character Info Panel.
+	app.Press("id:hud-portrait-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:character-modal") == nil {
+		t.Fatal("expected clicking hero portrait to open Character Info Panel")
+	}
+}

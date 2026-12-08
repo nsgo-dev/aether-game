@@ -27,9 +27,11 @@ type worldPlate struct {
 	x, y, z  float32
 	title    string
 	badge    string
+	hpText   string
 	color    core.Color
 	hpFrac   float32 // < 0 means no HP bar
 	targeted bool
+	isBoss   bool
 }
 
 type floatingFrame struct {
@@ -116,9 +118,37 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 		})
 	}
 
+	// Dungeon Boss overhead nameplate & HP bar.
+	if snap.Zone == protocol.ZoneDungeon && snap.Boss.MaxHP > 0 && snap.Boss.HP > 0 {
+		frac := float32(snap.Boss.HP) / float32(snap.Boss.MaxHP)
+		badge := ""
+		if snap.Boss.Element != protocol.ElementNone {
+			badge = zhElementBadge(snap.Boss.Element)
+		}
+		bossTitle := "副本首领"
+		switch snap.EncounterIndex {
+		case 0:
+			bossTitle = "以太哨兵"
+		case 1:
+			bossTitle = "寒霜主宰"
+		case 2:
+			bossTitle = "天穹裁决者"
+		}
+		plates = append(plates, worldPlate{
+			x: snap.Boss.X, y: snap.Boss.Y + 4.45, z: snap.Boss.Z,
+			title:    fmt.Sprintf("BOSS · %s", bossTitle),
+			badge:    badge,
+			hpText:   fmt.Sprintf("%d/%d", snap.Boss.HP, snap.Boss.MaxHP),
+			color:    core.RGB(0xef4444),
+			hpFrac:   frac,
+			targeted: localTarget == sim.BossEntityID,
+			isBoss:   true,
+		})
+	}
+
 	// Wild monsters & dungeon adds overhead nameplates + HP bars + Elemental aura tag.
 	for _, add := range snap.Adds {
-		if snap.Zone == protocol.ZoneHub && math.Hypot(float64(add.X-px), float64(add.Z-pz)) > 36 {
+		if snap.Zone == protocol.ZoneHub && math.Hypot(float64(add.X-px), float64(add.Z-pz)) > 68 {
 			continue
 		}
 		frac := float32(0)
@@ -130,16 +160,24 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 			badge = zhElementBadge(add.Element)
 		}
 		yOff := float32(2.35)
-		if add.Kind == 4 {
+		if add.Kind == 1 {
+			yOff = 2.05
+		} else if add.Kind == 4 {
 			yOff = 3.55
+		}
+		title := zhName(add.Name)
+		if add.Level > 0 {
+			title = fmt.Sprintf("Lv.%d %s", add.Level, title)
 		}
 		plates = append(plates, worldPlate{
 			x: add.X, y: add.Y + yOff, z: add.Z,
-			title:    zhName(add.Name),
+			title:    title,
 			badge:    badge,
-			color:    core.RGB(0xf87171),
+			hpText:   fmt.Sprintf("%d/%d", add.HP, add.MaxHP),
+			color:    core.RGB(0xef4444),
 			hpFrac:   frac,
 			targeted: add.EntityID == localTarget,
+			isBoss:   add.Kind == 4,
 		})
 	}
 	return plates
@@ -212,6 +250,28 @@ func (a *clientApp) spawnFloatingText(ev protocol.CombatEvent, now time.Time) {
 			size:      17,
 			startedAt: now,
 			duration:  1100 * time.Millisecond,
+		})
+	case protocol.EventLootDrop:
+		txt := ev.Label
+		if txt == "" && ev.Value > 0 {
+			txt = fmt.Sprintf("+%d XP", ev.Value)
+		}
+		if txt == "" {
+			return
+		}
+		col := core.RGB(0xd8b4fe)
+		sz := core.Points(15)
+		if ev.Value >= 100 {
+			col = core.RGB(0xfde047)
+			sz = 18
+		}
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX, y: y + 0.85, z: ev.ToZ,
+			text:      txt,
+			color:     col,
+			size:      sz,
+			startedAt: now,
+			duration:  1650 * time.Millisecond,
 		})
 	case protocol.EventSkillBurst:
 		txt := zhName(ev.Label)
@@ -294,20 +354,69 @@ func (a *clientApp) floatingTextLayer() core.Node {
 			w := float32(size.Width)
 			h := float32(size.Height)
 
-			// 1. 3D-projected MMO world nameplates (NPC badges, portals, allies, monsters).
-			nameFont := core.Font{Size: 11, Weight: core.FontWeightSemibold}
-			badgeFont := core.Font{Size: 13, Weight: core.FontWeightBold}
+			// 1. 3D-projected MMO world nameplates (NPC badges, portals, allies, monsters, boss).
+			nameFont := core.Font{Size: 11, Weight: core.FontWeightBold}
+			hpFont := core.Font{Size: 9, Weight: core.FontWeightBold}
+			badgeFont := core.Font{Size: 12, Weight: core.FontWeightBold}
 			for _, pl := range ff.plates {
 				sx, sy, ok := projectToScreen(ff.viewProj, pl.x, pl.y, pl.z, w, h)
-				if !ok || sy < 48 || sy > h-80 {
+				if !ok || sy < 44 || sy > h-84 {
 					continue
 				}
 				label := pl.title
+				if pl.badge != "" && pl.hpFrac >= 0 {
+					label = label + " " + pl.badge
+				}
 				if pl.targeted {
 					label = "◆ " + label + " ◆"
 				}
-				// Approximate centered offset for crisp pill nameplate.
-				estW := float32(len([]rune(label))) * 9.5
+				if pl.hpFrac >= 0 {
+					barW := float32(94)
+					barH := float32(8)
+					if pl.isBoss {
+						barW = 128
+						barH = 10
+					}
+					padX := float32(8)
+					cardW := barW + padX*2
+					cardH := float32(31)
+					if pl.isBoss {
+						cardH = 35
+					}
+					cx := sx - cardW*0.5
+					cy := sy - 10
+					if pl.targeted {
+						d.SetFillColor(core.RGB(0xfacc15)).FillRect(cx-1.5, cy-1.5, cardW+3, cardH+3)
+					}
+					d.SetFillColor(core.RGBA(0x020617, 0.82)).FillRect(cx, cy, cardW, cardH)
+					estW := float32(len([]rune(label))) * 7.2
+					tx := sx - estW*0.5
+					titleCol := core.RGB(0xf8fafc)
+					if pl.targeted {
+						titleCol = core.RGB(0xfef08a)
+					}
+					d.SetFillColor(titleCol).FillText(label, tx, cy+2, nameFont)
+
+					bx := sx - barW*0.5
+					by := cy + 17
+					if pl.isBoss {
+						by = cy + 19
+					}
+					d.SetFillColor(core.RGBA(0x1e293b, 0.96)).FillRect(bx, by, barW, barH)
+					fillW := barW * clamp01F(pl.hpFrac)
+					if fillW > 0 {
+						d.SetFillColor(pl.color).FillRect(bx, by, fillW, barH)
+					}
+					if pl.hpText != "" {
+						hpEst := float32(len(pl.hpText)) * 5.2
+						d.SetFillColor(core.RGBA(0x020617, 0.9)).FillText(pl.hpText, sx-hpEst*0.5+0.8, by-0.2, hpFont)
+						d.SetFillColor(core.RGB(0xffffff)).FillText(pl.hpText, sx-hpEst*0.5, by-1.0, hpFont)
+					}
+					continue
+				}
+
+				// Non-combat world nameplate (NPCs, Dungeon Portals).
+				estW := float32(len([]rune(label))) * 9.0
 				tx := sx - estW*0.5
 				if pl.badge != "" {
 					bx := sx - float32(len([]rune(pl.badge)))*5.5
@@ -316,21 +425,6 @@ func (a *clientApp) floatingTextLayer() core.Node {
 				}
 				d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, tx+1, sy+1, nameFont)
 				d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, tx, sy, nameFont)
-
-				if pl.hpFrac >= 0 {
-					barW := float32(58)
-					barH := float32(5)
-					bx := sx - barW*0.5
-					by := sy + 14
-					if pl.targeted {
-						d.SetFillColor(core.RGB(0xfacc15)).FillRect(bx-1.5, by-1.5, barW+3, barH+3)
-					}
-					d.SetFillColor(core.RGBA(0x0f172a, 0.88)).FillRect(bx, by, barW, barH)
-					fillW := barW * clamp01F(pl.hpFrac)
-					if fillW > 0 {
-						d.SetFillColor(pl.color).FillRect(bx, by, fillW, barH)
-					}
-				}
 			}
 
 			// 2. 3D-projected floating combat numbers, crits, and Genshin elemental reactions.

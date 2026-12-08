@@ -36,7 +36,7 @@ const (
 	MaxBagItems      = 24
 	MaxQuests        = 8
 	MaxPlayers       = 32
-	MaxAdds          = 32
+	MaxAdds          = 48
 	MaxEvents        = 16
 	MaxRoomsList     = 32
 	AbilitySlots     = 6
@@ -280,6 +280,7 @@ type AddSnapshot struct {
 	EntityID uint32
 	Kind     uint8 // 0=Crystal/Orb, 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite
 	Element  uint8
+	Level    uint8
 	Name     string
 	X, Y, Z  float32
 	HP       int32
@@ -522,6 +523,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, a.EntityID)
 		buf = append(buf, a.Kind)
 		buf = append(buf, a.Element)
+		buf = append(buf, a.Level)
 		buf = appendString(buf, clampStr(a.Name, MaxNameLen))
 		buf = appendF32(buf, a.X)
 		buf = appendF32(buf, a.Y)
@@ -690,6 +692,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 				return Snapshot{}, err
 			}
 			if a.Element, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if a.Level, err = r.readU8(); err != nil {
 				return Snapshot{}, err
 			}
 			if a.Name, err = r.readString(MaxNameLen); err != nil {

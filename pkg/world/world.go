@@ -97,6 +97,7 @@ type MonsterCampDef struct {
 	Name    string
 	Kind    uint8 // 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite/WorldBoss
 	Element uint8 // 1=Pyro, 2=Cryo, 3=Electro, 4=Anemo
+	Level   uint8
 	X, Z    float32
 	MaxHP   float64
 	Damage  float64
@@ -181,39 +182,46 @@ var TownNPCs = []NPCDef{
 	{ID: "dungeonguide", Name: "副本向导·迪卢克", YarnNode: "DungeonGuide", ClassIdx: 0, Gender: 1, X: 5.8, Z: -3.2, Yaw: -2.2},
 }
 
-// MonsterCamps lists the 24 open-world roaming monsters + 2 World Bosses across all 4 biomes.
+// MonsterCamps lists the 29 open-world roaming monsters + 2 World Bosses across all 4 biomes.
 var MonsterCamps = []MonsterCampDef{
 	// Windrise Plains (indices 0..9 preserved for compatibility)
-	{ID: "mob-slime-e1", Name: "风史莱姆", Kind: 1, Element: 4, X: 22, Z: 6, MaxHP: 140, Damage: 12, Gold: 22, XP: 30, Shards: 1},
-	{ID: "mob-slime-e2", Name: "火史莱姆", Kind: 1, Element: 1, X: 26, Z: 10, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
-	{ID: "mob-slime-w1", Name: "冰史莱姆", Kind: 1, Element: 2, X: -24, Z: 8, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
-	{ID: "mob-stalker-s1", Name: "遗迹巡逻兵", Kind: 2, Element: 0, X: 8, Z: 28, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
-	{ID: "mob-stalker-s2", Name: "遗迹突袭者", Kind: 2, Element: 3, X: -10, Z: 30, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
-	{ID: "mob-mage-w1", Name: "深渊冰法师", Kind: 3, Element: 2, X: -34, Z: -16, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
-	{ID: "mob-mage-e1", Name: "深渊火法师", Kind: 3, Element: 1, X: 34, Z: -18, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
-	{ID: "mob-stalker-n1", Name: "星岭守卫", Kind: 2, Element: 3, X: 18, Z: -38, MaxHP: 280, Damage: 21, Gold: 45, XP: 58, Shards: 2},
-	{ID: "mob-elite-ruins", Name: "翡翠遗迹精英", Kind: 4, Element: 2, X: 40, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
-	{ID: "mob-elite-cliff", Name: "风崖风暴巨像", Kind: 4, Element: 4, X: -38, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
+	{ID: "mob-slime-e1", Name: "风史莱姆", Kind: 1, Element: 4, Level: 1, X: 22, Z: 6, MaxHP: 140, Damage: 12, Gold: 22, XP: 30, Shards: 1},
+	{ID: "mob-slime-e2", Name: "火史莱姆", Kind: 1, Element: 1, Level: 2, X: 26, Z: 10, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
+	{ID: "mob-slime-w1", Name: "冰史莱姆", Kind: 1, Element: 2, Level: 2, X: -24, Z: 8, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
+	{ID: "mob-stalker-s1", Name: "遗迹巡逻兵", Kind: 2, Element: 0, Level: 3, X: 8, Z: 28, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
+	{ID: "mob-stalker-s2", Name: "遗迹突袭者", Kind: 2, Element: 3, Level: 3, X: -10, Z: 30, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
+	{ID: "mob-mage-w1", Name: "深渊冰法师", Kind: 3, Element: 2, Level: 4, X: -34, Z: -16, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
+	{ID: "mob-mage-e1", Name: "深渊火法师", Kind: 3, Element: 1, Level: 4, X: 34, Z: -18, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
+	{ID: "mob-stalker-n1", Name: "星岭守卫", Kind: 2, Element: 3, Level: 4, X: 18, Z: -38, MaxHP: 280, Damage: 21, Gold: 45, XP: 58, Shards: 2},
+	{ID: "mob-elite-ruins", Name: "翡翠遗迹精英", Kind: 4, Element: 2, Level: 6, X: 40, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
+	{ID: "mob-elite-cliff", Name: "风崖风暴巨像", Kind: 4, Element: 4, Level: 6, X: -38, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
 
 	// Dragonfrost Peaks (NW / North snowfield)
-	{ID: "mob-frost-slime1", Name: "极寒冰史莱姆", Kind: 1, Element: 2, X: -98, Z: -96, MaxHP: 220, Damage: 18, Gold: 36, XP: 46, Shards: 2},
-	{ID: "mob-frost-slime2", Name: "雪原冰史莱姆", Kind: 1, Element: 2, X: -125, Z: -132, MaxHP: 230, Damage: 19, Gold: 38, XP: 48, Shards: 2},
-	{ID: "mob-frost-mage", Name: "龙脊深渊冰法师", Kind: 3, Element: 2, X: -145, Z: -150, MaxHP: 420, Damage: 28, Gold: 72, XP: 90, Shards: 4},
-	{ID: "mob-frost-guard", Name: "霜晶遗迹重机", Kind: 2, Element: 2, X: -60, Z: -195, MaxHP: 460, Damage: 29, Gold: 78, XP: 96, Shards: 4},
-	{ID: "worldboss-frost", Name: "【世界首领】龙脊霜龙守卫", Kind: 4, Element: 2, X: -178, Z: -182, MaxHP: 1450, Damage: 42, Gold: 260, XP: 320, Shards: 12},
+	{ID: "mob-frost-slime1", Name: "极寒冰史莱姆", Kind: 1, Element: 2, Level: 5, X: -98, Z: -96, MaxHP: 220, Damage: 18, Gold: 36, XP: 46, Shards: 2},
+	{ID: "mob-frost-slime2", Name: "雪原冰史莱姆", Kind: 1, Element: 2, Level: 5, X: -125, Z: -132, MaxHP: 230, Damage: 19, Gold: 38, XP: 48, Shards: 2},
+	{ID: "mob-frost-mage", Name: "龙脊深渊冰法师", Kind: 3, Element: 2, Level: 7, X: -145, Z: -150, MaxHP: 420, Damage: 28, Gold: 72, XP: 90, Shards: 4},
+	{ID: "mob-frost-guard", Name: "霜晶遗迹重机", Kind: 2, Element: 2, Level: 8, X: -60, Z: -195, MaxHP: 460, Damage: 29, Gold: 78, XP: 96, Shards: 4},
+	{ID: "worldboss-frost", Name: "【世界首领】龙脊霜龙守卫", Kind: 4, Element: 2, Level: 10, X: -178, Z: -182, MaxHP: 1450, Damage: 42, Gold: 260, XP: 320, Shards: 12},
 
 	// Amber Canyon (NE / East terracotta mesas)
-	{ID: "mob-amber-slime1", Name: "炽岩火史莱姆", Kind: 1, Element: 1, X: 118, Z: -55, MaxHP: 220, Damage: 19, Gold: 36, XP: 46, Shards: 2},
-	{ID: "mob-amber-mage", Name: "琥珀深渊火法师", Kind: 3, Element: 1, X: 158, Z: -98, MaxHP: 430, Damage: 29, Gold: 74, XP: 92, Shards: 4},
-	{ID: "mob-amber-stalker1", Name: "赤岩遗迹守卫", Kind: 2, Element: 3, X: 198, Z: 38, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
-	{ID: "mob-amber-stalker2", Name: "丹霞雷霆哨兵", Kind: 2, Element: 3, X: 225, Z: 62, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
-	{ID: "worldboss-amber", Name: "【世界首领】琥珀古岩巨像", Kind: 4, Element: 1, X: 202, Z: -142, MaxHP: 1500, Damage: 44, Gold: 280, XP: 340, Shards: 12},
+	{ID: "mob-amber-slime1", Name: "炽岩火史莱姆", Kind: 1, Element: 1, Level: 5, X: 118, Z: -55, MaxHP: 220, Damage: 19, Gold: 36, XP: 46, Shards: 2},
+	{ID: "mob-amber-mage", Name: "琥珀深渊火法师", Kind: 3, Element: 1, Level: 7, X: 158, Z: -98, MaxHP: 430, Damage: 29, Gold: 74, XP: 92, Shards: 4},
+	{ID: "mob-amber-stalker1", Name: "赤岩遗迹守卫", Kind: 2, Element: 3, Level: 8, X: 198, Z: 38, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
+	{ID: "mob-amber-stalker2", Name: "丹霞雷霆哨兵", Kind: 2, Element: 3, Level: 8, X: 225, Z: 62, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
+	{ID: "worldboss-amber", Name: "【世界首领】琥珀古岩巨像", Kind: 4, Element: 1, Level: 10, X: 202, Z: -142, MaxHP: 1500, Damage: 44, Gold: 280, XP: 340, Shards: 12},
 
 	// Emerald Wetlands & Sunken Temple (South / SW)
-	{ID: "mob-wet-slime1", Name: "泽地雷史莱姆", Kind: 1, Element: 3, X: -45, Z: 128, MaxHP: 210, Damage: 18, Gold: 35, XP: 44, Shards: 2},
-	{ID: "mob-wet-stalker", Name: "湖畔遗迹巡行者", Kind: 2, Element: 4, X: -72, Z: 168, MaxHP: 410, Damage: 27, Gold: 68, XP: 84, Shards: 3},
-	{ID: "mob-wet-mage", Name: "沉没神庙祭司", Kind: 3, Element: 3, X: 82, Z: 178, MaxHP: 440, Damage: 30, Gold: 78, XP: 96, Shards: 4},
-	{ID: "mob-wet-elite", Name: "神庙潮汐精英", Kind: 4, Element: 2, X: 112, Z: 208, MaxHP: 760, Damage: 36, Gold: 145, XP: 175, Shards: 7},
+	{ID: "mob-wet-slime1", Name: "泽地雷史莱姆", Kind: 1, Element: 3, Level: 5, X: -45, Z: 128, MaxHP: 210, Damage: 18, Gold: 35, XP: 44, Shards: 2},
+	{ID: "mob-wet-stalker", Name: "湖畔遗迹巡行者", Kind: 2, Element: 4, Level: 7, X: -72, Z: 168, MaxHP: 410, Damage: 27, Gold: 68, XP: 84, Shards: 3},
+	{ID: "mob-wet-mage", Name: "沉没神庙祭司", Kind: 3, Element: 3, Level: 8, X: 82, Z: 178, MaxHP: 440, Damage: 30, Gold: 78, XP: 96, Shards: 4},
+	{ID: "mob-wet-elite", Name: "神庙潮汐精英", Kind: 4, Element: 2, Level: 9, X: 112, Z: 208, MaxHP: 760, Damage: 36, Gold: 145, XP: 175, Shards: 7},
+
+	// Sanctuary Rim Starter Mobs (just outside TownSafeRadius=16.5 in immediate player sightlines)
+	{ID: "mob-starter-ne", Name: "风史莱姆", Kind: 1, Element: 4, Level: 1, X: 14.5, Z: -10.0, MaxHP: 110, Damage: 10, Gold: 20, XP: 35, Shards: 1},
+	{ID: "mob-starter-nw", Name: "冰史莱姆", Kind: 1, Element: 2, Level: 1, X: -14.5, Z: -10.0, MaxHP: 110, Damage: 10, Gold: 20, XP: 35, Shards: 1},
+	{ID: "mob-starter-e", Name: "火史莱姆", Kind: 1, Element: 1, Level: 1, X: 17.5, Z: 2.0, MaxHP: 115, Damage: 11, Gold: 22, XP: 38, Shards: 1},
+	{ID: "mob-starter-w", Name: "雷史莱姆", Kind: 1, Element: 3, Level: 2, X: -17.5, Z: 2.0, MaxHP: 125, Damage: 12, Gold: 24, XP: 42, Shards: 1},
+	{ID: "mob-starter-s", Name: "遗迹斥候", Kind: 2, Element: 0, Level: 2, X: 4.0, Z: 18.0, MaxHP: 175, Damage: 15, Gold: 32, XP: 55, Shards: 2},
 }
 
 // BiomeWeights returns normalized smooth blend weights [Windrise, Dragonfrost, AmberCanyon, Wetlands] at (x, z).

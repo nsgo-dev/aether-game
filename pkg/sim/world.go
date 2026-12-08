@@ -126,6 +126,8 @@ type bossState struct {
 
 type addState struct {
 	entityID      uint32
+	kind          uint8
+	level         uint8
 	name          string
 	x, y, z       float32
 	maxHP         float64
@@ -133,6 +135,11 @@ type addState struct {
 	element       uint8
 	elementTicks  int
 	pulseCooldown int
+	shieldsBoss   bool
+	xp            int
+	gold          int
+	shards        int
+	rewardClaimed bool
 }
 
 type timedEvent struct {
@@ -281,6 +288,7 @@ func (w *World) resetEncounter() error {
 		abilityCooldown: w.secToTicks(3.5),
 	}
 	w.adds = nil
+	w.spawnVanguardAdds()
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
 	w.resetTicks = 0
@@ -556,6 +564,15 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	if w.zone == protocol.ZoneDungeon {
 		if p.targetID != BossEntityID && w.findAliveAdd(p.targetID) == nil {
 			p.targetID = BossEntityID
+		}
+	} else {
+		curMob := w.findAliveWildMob(p.targetID)
+		if curMob == nil || math.Hypot(float64(curMob.x-p.x), float64(curMob.z-p.z)) > 36 {
+			if near := w.nearestAliveWildMob(p.x, p.z, 28); near != nil {
+				p.targetID = near.entityID
+			} else {
+				p.targetID = 0
+			}
 		}
 	}
 	if in.AllyTarget != 0 {
@@ -1806,6 +1823,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 				EntityID: m.entityID,
 				Kind:     m.camp.Kind,
 				Element:  m.element,
+				Level:    m.camp.Level,
 				Name:     m.camp.Name,
 				X:        m.x,
 				Y:        m.y,
@@ -1822,8 +1840,9 @@ func (w *World) Snapshot() protocol.Snapshot {
 			}
 			adds = append(adds, protocol.AddSnapshot{
 				EntityID: a.entityID,
-				Kind:     0,
+				Kind:     a.kind,
 				Element:  a.element,
+				Level:    a.level,
 				Name:     a.name,
 				X:        a.x,
 				Y:        a.y,
@@ -1873,6 +1892,54 @@ func (w *World) Snapshot() protocol.Snapshot {
 	}
 }
 
+func (w *World) spawnVanguardAdds() {
+	w.adds = nil
+	name := "尖塔哨兵"
+	kind := uint8(1)
+	elem := uint8(protocol.ElementAnemo)
+	lvl := uint8(3)
+	baseHP := 125.0
+	switch w.encounterIdx {
+	case 1:
+		name = "寒霜史莱姆"
+		kind = 1
+		elem = protocol.ElementCryo
+		lvl = 5
+		baseHP = 155.0
+	case 2:
+		name = "星界守卫"
+		kind = 2
+		elem = protocol.ElementElectro
+		lvl = 7
+		baseHP = 185.0
+	}
+	scaledHP := math.Round(baseHP * w.difficultyHPScale())
+	positions := [2][2]float32{{-5.6, -2.6}, {5.6, -2.6}}
+	for i, pos := range positions {
+		sh, err := newCombatSheet(scaledHP, 0, 1)
+		if err != nil {
+			continue
+		}
+		w.adds = append(w.adds, &addState{
+			entityID:      AddEntityBase + uint32(i),
+			kind:          kind,
+			level:         lvl,
+			name:          name,
+			x:             pos[0],
+			y:             0,
+			z:             pos[1],
+			maxHP:         scaledHP,
+			sheet:         sh,
+			element:       elem,
+			pulseCooldown: w.secToTicks(4.2),
+			shieldsBoss:   false,
+			xp:            32 + int(w.encounterIdx)*10,
+			gold:          20 + int(w.encounterIdx)*6,
+			shards:        1,
+		})
+	}
+}
+
 func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 	w.adds = nil
 	count := enc.AddCount
@@ -1880,6 +1947,7 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 		count = 2
 	}
 	scaledAddHP := math.Round(enc.AddMaxHP * w.difficultyHPScale())
+	lvl := uint8(4 + w.encounterIdx*2)
 	for i := range count {
 		sh, err := newCombatSheet(scaledAddHP, 0, 1)
 		if err != nil {
@@ -1892,6 +1960,8 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 		z := float32(-3.0 + float64(i/2)*4.0)
 		w.adds = append(w.adds, &addState{
 			entityID:      AddEntityBase + uint32(i),
+			kind:          0,
+			level:         lvl,
 			name:          enc.AddName,
 			x:             x,
 			y:             0,
@@ -1899,6 +1969,46 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 			maxHP:         scaledAddHP,
 			sheet:         sh,
 			pulseCooldown: w.secToTicks(4.0),
+			shieldsBoss:   true,
+			xp:            38 + int(w.encounterIdx)*10,
+			gold:          24 + int(w.encounterIdx)*6,
+			shards:        1,
+		})
+	}
+}
+
+func (w *World) awardDungeonAddKill(a *addState) {
+	xp := a.xp
+	if xp <= 0 {
+		xp = 30
+	}
+	gold := a.gold
+	if gold <= 0 {
+		gold = 18
+	}
+	shards := a.shards
+	if shards <= 0 {
+		shards = 1
+	}
+	for _, p := range w.players {
+		if p.isBot || p.profile == nil {
+			continue
+		}
+		res := p.profile.OnOverworldKill(gold, xp, shards)
+		w.applyProfileStats(p, res.LeveledUp)
+		w.persistProfile(p)
+		notice := fmt.Sprintf("+%dXP +%dG", res.XPGained, gold)
+		if res.LeveledUp {
+			notice = fmt.Sprintf("升级 Lv.%d! +%dXP", p.profile.Level, res.XPGained)
+		}
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        a.x,
+			ToZ:        a.z,
+			Value:      int32(res.XPGained),
+			Label:      notice,
 		})
 	}
 }
@@ -1907,6 +2017,10 @@ func (w *World) stepAdds(peerIDs []netplay.PeerID) {
 	for _, a := range w.adds {
 		a.sheet.Step()
 		if a.sheet.Value("health") <= 0 {
+			if !a.rewardClaimed {
+				a.rewardClaimed = true
+				w.awardDungeonAddKill(a)
+			}
 			continue
 		}
 		if a.pulseCooldown > 0 {
@@ -1936,7 +2050,7 @@ func (w *World) stepAdds(peerIDs []netplay.PeerID) {
 
 func (w *World) hasAliveAdds() bool {
 	for _, a := range w.adds {
-		if a.sheet.Value("health") > 0 {
+		if a.shieldsBoss && a.sheet.Value("health") > 0 {
 			return true
 		}
 	}
