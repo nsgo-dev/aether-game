@@ -9,6 +9,7 @@ A cel-shaded 3D dungeon MMORPG built in pure Go with [NSGo](https://github.com/n
 - `pkg/sim/` — Pure-Go authoritative encounter simulation (zero NSGo UI/GPU dependencies): 3D arena movement, `pkg/ability` + `pkg/stats` + `pkg/tags` skill execution, threat table, and boss AOE telegraph AI.
 - `pkg/server/` — Multi-room authoritative dungeon host backed by `pkg/online/gameserver.Host`, plus an in-process `LoopbackTransport` so single-player local launches execute the exact same server code as production.
 - `pkg/client/` — Transport-agnostic client session layer handling handshakes, input sequencing, and snapshot updates.
+- `pkg/toonchar/` — Stylized anime skeletal character pipeline: skinned cel shading + skinned inverted-hull outlines (`SkinnedToonWGSL`, tracked upstream at `nsgo-dev/nsgo-game#3636`), anime face SDF shadow maps, 16-bone procedural rigs, and `anim3d.SpringBones` hair/cape secondary physics.
 - `cmd/server/` — Standalone headless dedicated server binary (`WebSocket`, `UDP`, and `/healthz` `/readyz` `/metrics`).
 - `apps/client/` — Cross-platform 3D Toon NSGo client (`pkg/render3d.ToonRenderer` + orbit camera + native NSGo MMO HUD).
 

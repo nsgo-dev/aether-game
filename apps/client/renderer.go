@@ -7,6 +7,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/render3d"
@@ -21,9 +22,9 @@ const (
 	cameraFOV      = 0.92
 	cameraNear     = 0.1
 	cameraFar      = 160.0
-	cameraDistance = 14.0
-	cameraPitch    = 0.48
-	cameraLift     = 1.5
+	cameraDistance = 13.0
+	cameraPitch    = 0.44
+	cameraLift     = 1.45
 )
 
 type activeVFX struct {
@@ -32,10 +33,39 @@ type activeVFX struct {
 	duration  time.Duration
 }
 
+type classGPUAssets struct {
+	bodyMesh   *render3d.GPUSkinnedMesh
+	hairMesh   *render3d.GPUSkinnedMesh
+	faceMesh   *render3d.GPUSkinnedMesh
+	weaponMesh *render3d.GPUSkinnedMesh
+	bodyMat    *render3d.GPUToonMaterial
+	hairMat    *render3d.GPUToonMaterial
+	faceMat    *render3d.GPUToonMaterial
+	weaponMat  *render3d.GPUToonMaterial
+}
+
+type peerAnimState struct {
+	animator *toonchar.Animator
+	palette  *render3d.GPUSkinPalette
+	prevX    float32
+	prevZ    float32
+	hasPrev  bool
+}
+
 type toonRenderer struct {
+	cx       *core.Scope
 	toon     *render3d.ToonRenderer
+	charPipe *toonchar.Renderer
+	skyPipe  *render3d.SkyboxPipeline
+	skyGroup *gpu.BindGroup
 	camera   *render3d.CameraBuffer
 	defaults *render3d.MaterialDefaults
+
+	rigBundle   *toonchar.RigBundle
+	classAssets [3]classGPUAssets
+	peerAnims   map[netplay.PeerID]*peerAnimState
+	lastDrawAt  time.Time
+	startTime   time.Time
 
 	boxMesh       *render3d.GPUMesh
 	boxOutline    *render3d.GPUMesh
@@ -53,19 +83,23 @@ type toonRenderer struct {
 	matAvoid       *render3d.GPUToonMaterial
 	matStack       *render3d.GPUToonMaterial
 	matShield      *render3d.GPUToonMaterial
+	matShieldChar  *render3d.GPUToonMaterial
 	matCurse       *render3d.GPUToonMaterial
 	matHealFX      *render3d.GPUToonMaterial
 	matArcaneFX    *render3d.GPUToonMaterial
 	matGoldFX      *render3d.GPUToonMaterial
-	matSkin        *render3d.GPUToonMaterial
-	matClasses     [3]*render3d.GPUToonMaterial
 
-	draws  []render3d.ToonDraw
-	frames int
+	draws     []render3d.ToonDraw
+	charDraws []toonchar.Draw
+	frames    int
 }
 
 func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
-	*r = toonRenderer{}
+	*r = toonRenderer{
+		cx:        cx,
+		peerAnims: make(map[netplay.PeerID]*peerAnimState),
+		startTime: time.Now(),
+	}
 
 	cam, err := render3d.NewCameraBuffer(cx, dev)
 	if err != nil {
@@ -85,7 +119,45 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	if err != nil {
 		return fmt.Errorf("toon renderer: %w", err)
 	}
+	charPipe, err := toonchar.NewRenderer(cx, dev, toonchar.RendererOptions{
+		Label:           "aether.toonchar",
+		CameraLayout:    cam.Layout(),
+		DepthFormat:     gpu.FormatDepth24Plus,
+		InitialCapacity: 64,
+		Retained:        true,
+	})
+	if err != nil {
+		return fmt.Errorf("toonchar renderer: %w", err)
+	}
 
+	// Stylized anime gradient skybox (vibrant azure zenith -> crisp sky horizon -> misty meadow ground).
+	skyCM, err := render3d.GradientSkyCubemap(
+		[3]float32{0.20, 0.52, 0.92},
+		[3]float32{0.78, 0.93, 1.00},
+		[3]float32{0.58, 0.76, 0.68},
+		32,
+	)
+	if err != nil {
+		return fmt.Errorf("gradient skybox: %w", err)
+	}
+	gpuSky, err := render3d.UploadCubemap(cx, dev, skyCM, render3d.CubemapUpload{Label: "aether.sky", Retained: true})
+	if err != nil {
+		return fmt.Errorf("upload skybox: %w", err)
+	}
+	skyPipe, err := render3d.NewSkyboxPipeline(cx, dev, render3d.SkyboxPipelineDesc{
+		Label:       "aether.sky.pipe",
+		DepthFormat: gpu.FormatDepth24Plus,
+		Retained:    true,
+	})
+	if err != nil {
+		return fmt.Errorf("skybox pipeline: %w", err)
+	}
+	skyGroup, err := skyPipe.BindCubemap(cx, gpuSky)
+	if err != nil {
+		return fmt.Errorf("skybox bind group: %w", err)
+	}
+
+	// Upload shared static environment & VFX meshes.
 	rawBox := unitCubeMesh()
 	smoothBox, err := render3d.SmoothOutlineNormals(rawBox)
 	if err != nil {
@@ -119,7 +191,123 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 		return fmt.Errorf("upload disc: %w", err)
 	}
 
-	makeMat := func(label string, base [3]float32, shadow [3]float32, outline float32) (*render3d.GPUToonMaterial, error) {
+	// Shared stylized anime cel ramp and face SDF textures.
+	animeRampTex, err := render3d.UploadTexture(cx, dev,
+		toonchar.AnimeRampImage([3]float32{0.46, 0.44, 0.62}, [3]float32{0.94, 0.76, 0.72}),
+		render3d.TextureUpload{Label: "aether.anime.ramp", SRGB: true, Retained: true},
+	)
+	if err != nil {
+		return fmt.Errorf("upload anime ramp: %w", err)
+	}
+	faceSDFTex, err := render3d.UploadTexture(cx, dev,
+		toonchar.FaceSDFImage(),
+		render3d.TextureUpload{Label: "aether.face.sdf", SRGB: false, Retained: true},
+	)
+	if err != nil {
+		return fmt.Errorf("upload face sdf: %w", err)
+	}
+
+	// Build 16-bone anime rig and skinned meshes for all 3 classes.
+	rigBundle, err := toonchar.NewAnimeRig()
+	if err != nil {
+		return fmt.Errorf("anime rig: %w", err)
+	}
+
+	type classLook struct {
+		name     string
+		outfit   [3]float32
+		hair     [3]float32
+		weapon   [3]float32
+		eyeColor [3]uint8
+	}
+	looks := [3]classLook{
+		{
+			name:     "vanguard",
+			outfit:   [3]float32{0.26, 0.62, 0.94},
+			hair:     [3]float32{0.84, 0.88, 0.95},
+			weapon:   [3]float32{0.96, 0.82, 0.36},
+			eyeColor: [3]uint8{62, 162, 245},
+		},
+		{
+			name:     "cleric",
+			outfit:   [3]float32{0.92, 0.96, 0.92},
+			hair:     [3]float32{0.96, 0.84, 0.52},
+			weapon:   [3]float32{0.34, 0.92, 0.62},
+			eyeColor: [3]uint8{58, 196, 128},
+		},
+		{
+			name:     "arcanist",
+			outfit:   [3]float32{0.86, 0.40, 0.72},
+			hair:     [3]float32{0.44, 0.32, 0.72},
+			weapon:   [3]float32{0.95, 0.56, 0.88},
+			eyeColor: [3]uint8{182, 92, 232},
+		},
+	}
+
+	makeCharMat := func(label string, base [3]float32, outline float32) (*render3d.GPUToonMaterial, error) {
+		m := render3d.DefaultToonMaterial()
+		m.BaseColorFactor = [4]float32{base[0], base[1], base[2], 1}
+		m.RampTexture = animeRampTex
+		m.SpecularColor = [3]float32{0.38, 0.40, 0.46}
+		m.SpecularThreshold = 0.68
+		m.RimColor = [3]float32{0.62, 0.84, 1.0}
+		m.RimThreshold = 0.68
+		m.OutlineColor = [4]float32{0.10, 0.08, 0.16, 1}
+		m.OutlineWidth = outline
+		m.OutlineClipSpace = outline > 0
+		return charPipe.NewMaterial(cx, dev, defaults, m, label)
+	}
+
+	for cls := uint8(0); cls < 3; cls++ {
+		look := looks[cls]
+		meshes := toonchar.BuildCharacterMeshes(rigBundle, cls)
+		var ca classGPUAssets
+		if ca.bodyMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Body, render3d.MeshUpload{Label: look.name + ".body", Retained: true}); err != nil {
+			return err
+		}
+		if ca.hairMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Hair, render3d.MeshUpload{Label: look.name + ".hair", Retained: true}); err != nil {
+			return err
+		}
+		if ca.faceMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Face, render3d.MeshUpload{Label: look.name + ".face", Retained: true}); err != nil {
+			return err
+		}
+		if ca.weaponMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Weapon, render3d.MeshUpload{Label: look.name + ".weapon", Retained: true}); err != nil {
+			return err
+		}
+		if ca.bodyMat, err = makeCharMat(look.name+".body.mat", look.outfit, 0.0055); err != nil {
+			return err
+		}
+		if ca.hairMat, err = makeCharMat(look.name+".hair.mat", look.hair, 0.0055); err != nil {
+			return err
+		}
+		if ca.weaponMat, err = makeCharMat(look.name+".weapon.mat", look.weapon, 0.005); err != nil {
+			return err
+		}
+
+		faceAlbedo, err := render3d.UploadTexture(cx, dev,
+			toonchar.AnimeFaceAlbedoImage(look.eyeColor),
+			render3d.TextureUpload{Label: look.name + ".face.albedo", SRGB: true, Retained: true},
+		)
+		if err != nil {
+			return err
+		}
+		faceDef := render3d.DefaultToonMaterial()
+		faceDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
+		faceDef.BaseColorTexture = faceAlbedo
+		faceDef.RampTexture = faceSDFTex
+		faceDef.ShadowColor = [3]float32{0.76, 0.62, 0.66}
+		faceDef.RimColor = [3]float32{0.55, 0.72, 0.90}
+		faceDef.RimThreshold = 0.76
+		faceDef.OutlineColor = [4]float32{0.18, 0.12, 0.16, 1}
+		faceDef.OutlineWidth = 0.004
+		faceDef.OutlineClipSpace = true
+		if ca.faceMat, err = charPipe.NewMaterial(cx, dev, defaults, faceDef, look.name+".face.mat"); err != nil {
+			return err
+		}
+		r.classAssets[cls] = ca
+	}
+
+	makeStaticMat := func(label string, base [3]float32, shadow [3]float32, outline float32) (*render3d.GPUToonMaterial, error) {
 		m := render3d.DefaultToonMaterial()
 		m.BaseColorFactor = [4]float32{base[0], base[1], base[2], 1}
 		m.ShadowColor = shadow
@@ -136,73 +324,87 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device) error {
 	}
 
 	r.toon = toon
+	r.charPipe = charPipe
+	r.skyPipe = skyPipe
+	r.skyGroup = skyGroup
 	r.camera = cam
 	r.defaults = defaults
+	r.rigBundle = rigBundle
 	r.boxMesh = boxMesh
 	r.boxOutline = boxOutline
 	r.sphereMesh = sphereMesh
 	r.sphereOutline = sphereOutline
 	r.discMesh = discMesh
 
-	if r.matFloor, err = makeMat("floor", [3]float32{0.62, 0.79, 0.60}, [3]float32{0.42, 0.56, 0.50}, 0); err != nil {
+	if r.matFloor, err = makeStaticMat("floor", [3]float32{0.58, 0.80, 0.56}, [3]float32{0.38, 0.56, 0.48}, 0); err != nil {
 		return err
 	}
-	if r.matFloorInner, err = makeMat("floor.inner", [3]float32{0.82, 0.84, 0.79}, [3]float32{0.58, 0.62, 0.68}, 0); err != nil {
+	if r.matFloorInner, err = makeStaticMat("floor.inner", [3]float32{0.84, 0.86, 0.82}, [3]float32{0.58, 0.62, 0.70}, 0); err != nil {
 		return err
 	}
-	if r.matPillar, err = makeMat("pillar", [3]float32{0.88, 0.87, 0.82}, [3]float32{0.56, 0.59, 0.69}, 0.004); err != nil {
+	if r.matPillar, err = makeStaticMat("pillar", [3]float32{0.90, 0.89, 0.84}, [3]float32{0.56, 0.60, 0.72}, 0.004); err != nil {
 		return err
 	}
-	if r.matBossP1, err = makeMat("boss.p1", [3]float32{0.78, 0.24, 0.30}, [3]float32{0.35, 0.14, 0.28}, 0.008); err != nil {
+	if r.matBossP1, err = makeStaticMat("boss.p1", [3]float32{0.78, 0.24, 0.30}, [3]float32{0.35, 0.14, 0.28}, 0.008); err != nil {
 		return err
 	}
-	if r.matBossP2, err = makeMat("boss.p2", [3]float32{0.58, 0.20, 0.78}, [3]float32{0.26, 0.10, 0.42}, 0.009); err != nil {
+	if r.matBossP2, err = makeStaticMat("boss.p2", [3]float32{0.58, 0.20, 0.78}, [3]float32{0.26, 0.10, 0.42}, 0.009); err != nil {
 		return err
 	}
-	if r.matBossCast, err = makeMat("boss.cast", [3]float32{0.96, 0.48, 0.18}, [3]float32{0.52, 0.20, 0.16}, 0.010); err != nil {
+	if r.matBossCast, err = makeStaticMat("boss.cast", [3]float32{0.96, 0.48, 0.18}, [3]float32{0.52, 0.20, 0.16}, 0.010); err != nil {
 		return err
 	}
-	if r.matBossExposed, err = makeMat("boss.exposed", [3]float32{0.98, 0.86, 0.42}, [3]float32{0.68, 0.52, 0.22}, 0.010); err != nil {
+	if r.matBossExposed, err = makeStaticMat("boss.exposed", [3]float32{0.98, 0.86, 0.42}, [3]float32{0.68, 0.52, 0.22}, 0.010); err != nil {
 		return err
 	}
-	if r.matAvoid, err = makeMat("telegraph.avoid", [3]float32{0.94, 0.22, 0.22}, [3]float32{0.78, 0.14, 0.16}, 0); err != nil {
+	if r.matAvoid, err = makeStaticMat("telegraph.avoid", [3]float32{0.94, 0.22, 0.22}, [3]float32{0.78, 0.14, 0.16}, 0); err != nil {
 		return err
 	}
-	if r.matStack, err = makeMat("telegraph.stack", [3]float32{0.96, 0.82, 0.24}, [3]float32{0.76, 0.60, 0.16}, 0); err != nil {
+	if r.matStack, err = makeStaticMat("telegraph.stack", [3]float32{0.96, 0.82, 0.24}, [3]float32{0.76, 0.60, 0.16}, 0); err != nil {
 		return err
 	}
-	if r.matShield, err = makeMat("shield", [3]float32{0.42, 0.86, 1.0}, [3]float32{0.24, 0.52, 0.78}, 0.006); err != nil {
+	if r.matShield, err = makeStaticMat("shield", [3]float32{0.42, 0.86, 1.0}, [3]float32{0.24, 0.52, 0.78}, 0.006); err != nil {
 		return err
 	}
-	if r.matCurse, err = makeMat("curse", [3]float32{0.68, 0.22, 0.92}, [3]float32{0.34, 0.10, 0.52}, 0.005); err != nil {
+	if r.matShieldChar, err = makeCharMat("shield.char", [3]float32{0.48, 0.88, 1.0}, 0.006); err != nil {
 		return err
 	}
-	if r.matHealFX, err = makeMat("fx.heal", [3]float32{0.34, 0.94, 0.62}, [3]float32{0.20, 0.64, 0.42}, 0); err != nil {
+	if r.matCurse, err = makeStaticMat("curse", [3]float32{0.68, 0.22, 0.92}, [3]float32{0.34, 0.10, 0.52}, 0.005); err != nil {
 		return err
 	}
-	if r.matArcaneFX, err = makeMat("fx.arcane", [3]float32{0.94, 0.46, 0.86}, [3]float32{0.58, 0.24, 0.62}, 0); err != nil {
+	if r.matHealFX, err = makeStaticMat("fx.heal", [3]float32{0.34, 0.94, 0.62}, [3]float32{0.20, 0.64, 0.42}, 0); err != nil {
 		return err
 	}
-	if r.matGoldFX, err = makeMat("fx.gold", [3]float32{0.98, 0.84, 0.34}, [3]float32{0.66, 0.50, 0.16}, 0); err != nil {
+	if r.matArcaneFX, err = makeStaticMat("fx.arcane", [3]float32{0.94, 0.46, 0.86}, [3]float32{0.58, 0.24, 0.62}, 0); err != nil {
 		return err
 	}
-	if r.matSkin, err = makeMat("skin", [3]float32{0.98, 0.87, 0.79}, [3]float32{0.76, 0.61, 0.58}, 0.005); err != nil {
-		return err
-	}
-	if r.matClasses[0], err = makeMat("class.vanguard", [3]float32{0.25, 0.68, 0.96}, [3]float32{0.15, 0.36, 0.62}, 0.006); err != nil {
-		return err
-	}
-	if r.matClasses[1], err = makeMat("class.cleric", [3]float32{0.32, 0.84, 0.56}, [3]float32{0.18, 0.48, 0.36}, 0.006); err != nil {
-		return err
-	}
-	if r.matClasses[2], err = makeMat("class.arcanist", [3]float32{0.92, 0.42, 0.72}, [3]float32{0.48, 0.22, 0.46}, 0.006); err != nil {
+	if r.matGoldFX, err = makeStaticMat("fx.gold", [3]float32{0.98, 0.84, 0.34}, [3]float32{0.66, 0.50, 0.16}, 0); err != nil {
 		return err
 	}
 	return nil
 }
 
 func (r *toonRenderer) ready() bool {
-	return r.toon != nil && r.toon.Valid()
+	return r.toon != nil && r.toon.Valid() && r.charPipe != nil && r.charPipe.Valid()
+}
+
+func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerAnimState, error) {
+	if st, ok := r.peerAnims[peer]; ok && st.palette != nil && st.palette.Valid() {
+		return st, nil
+	}
+	pal, err := render3d.NewGPUSkinPalette(r.cx, dev, render3d.SkinPaletteOptions{
+		Label:    fmt.Sprintf("aether.skin.%d", peer),
+		Retained: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	st := &peerAnimState{
+		animator: toonchar.NewAnimator(r.rigBundle),
+		palette:  pal,
+	}
+	r.peerAnims[peer] = st
+	return st, nil
 }
 
 func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw float32, vfx []activeVFX, now time.Time) error {
@@ -214,6 +416,15 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	if w <= 0 || h <= 0 {
 		return nil
 	}
+
+	dt := time.Second / 60
+	if !r.lastDrawAt.IsZero() {
+		if d := now.Sub(r.lastDrawAt); d > 0 && d < 100*time.Millisecond {
+			dt = d
+		}
+	}
+	r.lastDrawAt = now
+	elapsedSec := float32(now.Sub(r.startTime).Seconds())
 
 	focus := math3d.Vec3{Y: cameraLift}
 	for _, p := range snap.Players {
@@ -228,11 +439,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(w)/float32(h), cameraNear, cameraFar)
 	orbit.Apply(cam)
 	r.camera.WriteCamera(cam)
+	r.skyPipe.WriteCamera(cam)
 
 	r.draws = r.draws[:0]
+	r.charDraws = r.charDraws[:0]
 	animT := float32(snap.Tick) / float32(sim.DefaultTickRate)
 
-	// Stylized sanctuary arena: grass outer ring + stone inner circle + perimeter pillars.
+	// Stylized sanctuary arena: grass outer ring + carved stone plaza + perimeter pillars.
 	arenaR := sim.DefaultArenaRadius
 	r.draws = append(r.draws,
 		render3d.ToonDraw{
@@ -265,7 +478,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if snap.Boss.TelegraphKind == protocol.TelegraphStack {
 			teleMat = r.matStack
 		}
-		// Outer full-radius boundary disc + inner growing fill disc.
 		r.draws = append(r.draws,
 			render3d.ToonDraw{
 				Mesh:      r.discMesh,
@@ -298,20 +510,17 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		bob := float32(math.Sin(float64(animT*2.8))) * 0.14
 		bossBase := math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: snap.Boss.Y, Z: snap.Boss.Z}).Mul(math3d.RotateY(snap.Boss.Yaw))
 		r.draws = append(r.draws,
-			// Target indicator ring under boss.
 			render3d.ToonDraw{
 				Mesh:      r.discMesh,
 				Material:  r.matAvoid,
 				Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: 0.03, Z: snap.Boss.Z}).Mul(math3d.Scale(math3d.Vec3{X: 2.3, Y: 1, Z: 2.3})),
 			},
-			// Torso
 			render3d.ToonDraw{
 				Mesh:        r.boxMesh,
 				OutlineMesh: r.boxOutline,
 				Material:    bossMat,
 				Transform:   bossBase.Mul(math3d.Translate(math3d.Vec3{Y: 1.65 + bob})).Mul(math3d.Scale(math3d.Vec3{X: 2.1, Y: 2.6, Z: 1.5})),
 			},
-			// Pauldrons
 			render3d.ToonDraw{
 				Mesh:        r.boxMesh,
 				OutlineMesh: r.boxOutline,
@@ -324,7 +533,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Material:    r.matGoldFX,
 				Transform:   bossBase.Mul(math3d.Translate(math3d.Vec3{X: 1.4, Y: 2.55 + bob})).Mul(math3d.Scale(math3d.Vec3{X: 0.75, Y: 0.75, Z: 0.9})),
 			},
-			// Floating crown core
 			render3d.ToonDraw{
 				Mesh:        r.sphereMesh,
 				OutlineMesh: r.sphereOutline,
@@ -334,24 +542,53 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		)
 	}
 
-	// Party members (human + AI companions) rendered as stylized multi-part anime rigs.
+	// Skinned anime party members (human + AI companions) with SpringBones hair/cape and Face SDF shading.
 	for _, p := range snap.Players {
-		clsMat := r.matClasses[int(p.Class)%len(r.matClasses)]
-		bodyMat := clsMat
-		if p.Flags&protocol.PlayerFlagShielded != 0 {
-			bodyMat = r.matShield
+		animState, err := r.getPeerAnim(dev, p.PeerID)
+		if err != nil {
+			return err
 		}
-		hScale := float32(1.0)
-		if p.Flags&protocol.PlayerFlagDown != 0 {
-			hScale = 0.35
-		}
-		castPulse := float32(1.0)
-		if p.CastingSlot > 0 {
-			castPulse = 1.0 + 0.14*float32(math.Sin(float64(animT*14)))
-		}
-		base := math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}).Mul(math3d.RotateY(p.Yaw))
 
-		// Friendly target ring when selected by local player (e.g. for Cleric heals).
+		speed := float32(0)
+		if animState.hasPrev && dt.Seconds() > 0 {
+			dist := float32(math.Hypot(float64(p.X-animState.prevX), float64(p.Z-animState.prevZ)))
+			speed = dist / float32(dt.Seconds())
+		}
+		animState.prevX, animState.prevZ, animState.hasPrev = p.X, p.Z, true
+
+		worldMat := math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}).Mul(math3d.RotateY(p.Yaw))
+		joints, headFwd, headRight := animState.animator.Evaluate(toonchar.AnimState{
+			Speed:   speed,
+			Casting: p.CastingSlot > 0,
+			Down:    p.Flags&protocol.PlayerFlagDown != 0,
+			Time:    elapsedSec,
+		}, worldMat, dt)
+		if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
+			return err
+		}
+
+		ca := r.classAssets[int(p.Class)%len(r.classAssets)]
+		bodyMat := ca.bodyMat
+		if p.Flags&protocol.PlayerFlagShielded != 0 {
+			bodyMat = r.matShieldChar
+		}
+
+		r.charDraws = append(r.charDraws,
+			toonchar.Draw{Mesh: ca.bodyMesh, Material: bodyMat, SkinPalette: animState.palette},
+			toonchar.Draw{Mesh: ca.hairMesh, Material: ca.hairMat, SkinPalette: animState.palette},
+			toonchar.Draw{Mesh: ca.weaponMesh, Material: ca.weaponMat, SkinPalette: animState.palette},
+			toonchar.Draw{
+				Mesh:        ca.faceMesh,
+				Material:    ca.faceMat,
+				SkinPalette: animState.palette,
+				FaceSDF:     true,
+				FaceSoft:    0.06,
+				HeadForward: headFwd,
+				HeadRight:   headRight,
+			},
+		)
+
+		// Ground target/shield/curse indicators rendered via static ToonRenderer.
 		if allyTarget != 0 && p.PeerID == allyTarget {
 			r.draws = append(r.draws, render3d.ToonDraw{
 				Mesh:      r.discMesh,
@@ -359,7 +596,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: 0.035, Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1, Z: 1.15})),
 			})
 		}
-		// Shield aura ring under shielded player.
 		if p.Flags&protocol.PlayerFlagShielded != 0 {
 			r.draws = append(r.draws, render3d.ToonDraw{
 				Mesh:      r.discMesh,
@@ -367,68 +603,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: 0.03, Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1, Z: 1.0})),
 			})
 		}
-
-		// Outfit torso + head + role weapon silhouette.
-		r.draws = append(r.draws,
-			render3d.ToonDraw{
-				Mesh:        r.boxMesh,
-				OutlineMesh: r.boxOutline,
-				Material:    bodyMat,
-				Transform:   base.Mul(math3d.Translate(math3d.Vec3{Y: 0.72 * hScale})).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: 1.28 * hScale, Z: 0.50})),
-			},
-			render3d.ToonDraw{
-				Mesh:        r.sphereMesh,
-				OutlineMesh: r.sphereOutline,
-				Material:    r.matSkin,
-				Transform:   base.Mul(math3d.Translate(math3d.Vec3{Y: 1.66 * hScale})).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.36, Z: 0.36})),
-			},
-			// Hair crown accent
-			render3d.ToonDraw{
-				Mesh:        r.sphereMesh,
-				OutlineMesh: r.sphereOutline,
-				Material:    clsMat,
-				Transform:   base.Mul(math3d.Translate(math3d.Vec3{Y: 1.82 * hScale, Z: -0.06})).Mul(math3d.Scale(math3d.Vec3{X: 0.39, Y: 0.30, Z: 0.39})),
-			},
-		)
-
-		// Role-distinct equipment silhouette.
-		switch p.Class {
-		case 0: // Vanguard shield + blade
-			r.draws = append(r.draws,
-				render3d.ToonDraw{
-					Mesh:        r.boxMesh,
-					OutlineMesh: r.boxOutline,
-					Material:    r.matGoldFX,
-					Transform:   base.Mul(math3d.Translate(math3d.Vec3{X: -0.58, Y: 0.9 * hScale, Z: 0.25})).Mul(math3d.Scale(math3d.Vec3{X: 0.16, Y: 0.95 * hScale, Z: 0.65})),
-				},
-			)
-		case 1: // Cleric holy staff orb
-			r.draws = append(r.draws,
-				render3d.ToonDraw{
-					Mesh:        r.sphereMesh,
-					OutlineMesh: r.sphereOutline,
-					Material:    r.matHealFX,
-					Transform:   base.Mul(math3d.Translate(math3d.Vec3{X: 0.56, Y: 1.45 * hScale, Z: 0.2})).Mul(math3d.Scale(math3d.Vec3{X: 0.22 * castPulse, Y: 0.22 * castPulse, Z: 0.22 * castPulse})),
-				},
-			)
-		default: // Arcanist floating grimoire / star orb
-			r.draws = append(r.draws,
-				render3d.ToonDraw{
-					Mesh:        r.sphereMesh,
-					OutlineMesh: r.sphereOutline,
-					Material:    r.matArcaneFX,
-					Transform:   base.Mul(math3d.Translate(math3d.Vec3{X: 0.62, Y: 1.35 * hScale, Z: 0.25})).Mul(math3d.Scale(math3d.Vec3{X: 0.24 * castPulse, Y: 0.24 * castPulse, Z: 0.24 * castPulse})),
-				},
-			)
-		}
-
-		// Cursed debuff warning orb hovering above cursed ally (signals Cleric to Purify).
 		if p.Flags&protocol.PlayerFlagCursed != 0 {
 			r.draws = append(r.draws, render3d.ToonDraw{
 				Mesh:        r.sphereMesh,
 				OutlineMesh: r.sphereOutline,
 				Material:    r.matCurse,
-				Transform:   math3d.Translate(math3d.Vec3{X: p.X, Y: 2.45 + 0.12*float32(math.Sin(float64(animT*8))), Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.28, Y: 0.28, Z: 0.28})),
+				Transform:   math3d.Translate(math3d.Vec3{X: p.X, Y: 2.35 + 0.10*float32(math.Sin(float64(animT*8))), Z: p.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
 			})
 		}
 	}
@@ -481,19 +661,29 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			Intensity: 1.05,
 		},
 		Ambient: render3d.AmbientLight{
-			Color:     math3d.Vec3{X: 0.25, Y: 0.31, Z: 0.44},
+			Color:     math3d.Vec3{X: 0.26, Y: 0.32, Z: 0.45},
 			Intensity: 1.0,
 		},
 	}
 
 	r.toon.Begin()
+	r.charPipe.Begin()
+
 	pass := frame.BeginRenderPass(gpu.RenderPassDesc{Label: "aether.toon.pass"})
 	pass.ClearColor(skyColor)
 	pass.ClearDepth(1)
+
 	if err := r.toon.Draw(dev, pass, r.camera.BindGroup(), light, r.draws...); err != nil {
 		pass.End()
 		return err
 	}
+	if err := r.charPipe.Draw(dev, pass, r.camera.BindGroup(), light, r.charDraws...); err != nil {
+		pass.End()
+		return err
+	}
+	// Draw anime gradient skybox last at depth 1.0 using CompareLessEqual.
+	r.skyPipe.Draw(pass, r.skyGroup)
+
 	pass.End()
 	frame.Submit()
 	r.frames++
