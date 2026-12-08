@@ -860,24 +860,29 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected >= 5 nearby overworld monster overhead HP plates, got %d", mobPlates)
 	}
 
-	// Open Character Info Panel via C key (and verify portrait / stats / gear / close).
+	// Open Character Showcase Panel via C key (hides HUD, shows open 3D stage + left nav + right inspector).
 	app.KeyDown("c")
 	app.Advance(time.Second / 30)
 	app.KeyUp("c")
 	app.Advance(time.Second / 30)
-	if app.Find("id:character-modal") == nil {
-		t.Fatal("expected C key to open Character Info Panel (id:character-modal)")
+	if app.Find("id:character-modal") == nil || len(app.Query("id:hud-xp-bar")) != 0 {
+		t.Fatal("expected C key to open full-screen 3D Character Panel and hide combat HUD")
 	}
 	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") || !strings.Contains(nameNode.Text, "Lv.1") {
 		t.Fatalf("unexpected character panel header: %q", nameNode.Text)
 	}
-	if app.Find("id:char-stat-hp") == nil || app.Find("id:char-equip-0") == nil {
-		t.Fatal("expected combat stats and equipment slots in Character Info Panel")
+	if app.Find("id:char-stat-hp") == nil {
+		t.Fatal("expected default Attributes tab in Character Panel")
+	}
+	app.Press("id:char-tab-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:char-equip-0") == nil {
+		t.Fatal("expected Equipment tab to show equipped gear slots")
 	}
 	app.Press("id:character-close")
 	app.Advance(time.Second / 30)
-	if len(app.Query("id:character-modal")) != 0 {
-		t.Fatal("expected character-close button to dismiss Character Info Panel")
+	if len(app.Query("id:character-modal")) != 0 || app.Find("id:hud-xp-bar") == nil {
+		t.Fatal("expected character-close button to restore combat HUD")
 	}
 
 	// Clicking the bottom-HUD hero portrait also opens Character Info Panel.

@@ -1051,29 +1051,33 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	elapsedSec := float32(now.Sub(r.startTime).Seconds())
 
 	focus := math3d.Vec3{Y: cameraLift}
+	heroPos := math3d.Vec3{}
+	heroScale := float32(1.0)
 	for _, p := range snap.Players {
 		if p.PeerID == localPeer {
+			heroPos = math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}
+			heroScale = toonchar.BodyScaleFactor(p.Appearance.BodyScale)
 			focus = math3d.Vec3{X: p.X, Y: p.Y + cameraLift, Z: p.Z}
 			break
 		}
 	}
 
 	if lobbyPreview {
-		// Heroic Genshin character-showcase framing with live zoom into Face Close-Up for 捏脸定制.
+		// Heroic Genshin character-showcase framing (used in Lobby & C-key Character Screen).
 		if camDist <= 0 {
 			camDist = 3.95
 		}
 		if camDist < 2.35 {
-			// Face Close-Up mode: frame head & bust crisply centered between left Lobby card and right 捏脸 panel.
-			bodySc := float32(1.0)
-			if len(snap.Players) > 0 {
-				bodySc = toonchar.BodyScaleFactor(snap.Players[0].Appearance.BodyScale)
-			}
-			focus = math3d.Vec3{X: 0.0, Y: 1.44 * bodySc, Z: 0.0}
+			// Face/Bust Close-Up mode: frame head & bust crisply centered in open stage.
+			focus = math3d.Vec3{X: heroPos.X, Y: heroPos.Y + 1.44*heroScale, Z: heroPos.Z}
 			camPitch = 0.05
 		} else {
-			// Full-Body Showcase mode: hero clearly framed on sunlit Mondstadt plaza.
-			focus = math3d.Vec3{X: -0.78, Y: 1.05, Z: 0.0}
+			// Full-Body Showcase mode: hero framed slightly right/left of panels in open stage.
+			offX := float32(0)
+			if len(snap.Players) == 1 && heroPos.X == 0 && heroPos.Z == 0 {
+				offX = -0.78
+			}
+			focus = math3d.Vec3{X: heroPos.X + offX, Y: heroPos.Y + 1.05*heroScale, Z: heroPos.Z}
 			camPitch = 0.12
 		}
 	} else {
