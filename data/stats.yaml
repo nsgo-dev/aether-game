@@ -8,7 +8,7 @@ stats:
   - name: mana
     base: 100
     min: 0
-    max: 100
+    max: 140
   - name: move_speed
     base: 7.5
     min: 1
@@ -18,15 +18,45 @@ stats:
     min: 0.25
     max: 3.0
 effects:
-  - name: arcane-damage
+  - name: shield-slam-dmg
     kind: instant
     modifiers:
       - stat: health
         op: add
-        value: -28
+        value: -22
+  - name: disrupt-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -18
+  - name: radiant-bolt-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -24
+  - name: arcane-bolt-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -34
+  - name: frost-interrupt-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -16
+  - name: starfall-dmg
+    kind: instant
+    modifiers:
+      - stat: health
+        op: add
+        value: -76
   - name: solar-burn
     kind: timed
-    steps: 120
+    steps: 150
     period: 30
     grantTags:
       - status.debuff.burn
@@ -37,34 +67,92 @@ effects:
     modifiers:
       - stat: health
         op: add
-        value: -9
+        value: -10
   - name: aegis-shield
     kind: timed
-    steps: 120
+    steps: 150
     grantTags:
       - status.buff.shield
     modifiers:
       - stat: damage_taken
         op: mul
-        value: 0.55
+        value: 0.50
       - stat: move_speed
         op: mul
         value: 1.15
-  - name: radiant-heal
+  - name: taunt-resolve
+    kind: timed
+    steps: 90
+    grantTags:
+      - status.buff.resolve
+    modifiers:
+      - stat: move_speed
+        op: mul
+        value: 1.12
+  - name: holy-mend-heal
     kind: instant
     modifiers:
       - stat: health
         op: add
-        value: 46
-  - name: boss-strike
+        value: 74
+  - name: purify-heal
     kind: instant
     modifiers:
       - stat: health
         op: add
-        value: -24
-  - name: boss-nova
-    kind: instant
+        value: 28
+  - name: sanctuary-ward
+    kind: timed
+    steps: 150
+    grantTags:
+      - status.buff.shield
+    modifiers:
+      - stat: damage_taken
+        op: mul
+        value: 0.72
+  - name: sanctuary-hot
+    kind: timed
+    steps: 150
+    period: 30
+    grantTags:
+      - status.buff.regen
     modifiers:
       - stat: health
         op: add
-        value: -55
+        value: 14
+  - name: arcane-surge
+    kind: timed
+    steps: 120
+    grantTags:
+      - status.buff.surge
+    modifiers:
+      - stat: move_speed
+        op: mul
+        value: 1.15
+  - name: abyssal-curse
+    kind: timed
+    steps: 240
+    period: 30
+    tags:
+      - status.debuff.curse
+    grantTags:
+      - status.debuff.curse
+    stacking:
+      limit: 2
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: health
+        op: add
+        value: -14
+  - name: boss-exposed
+    kind: timed
+    steps: 150
+    tags:
+      - status.debuff.exposed
+    grantTags:
+      - status.debuff.exposed
+    modifiers:
+      - stat: damage_taken
+        op: mul
+        value: 1.30

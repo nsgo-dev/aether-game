@@ -8,87 +8,189 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
-func TestWorldCastDamagesBossAndBuildsThreat(t *testing.T) {
+func TestTrinityAbilitiesTauntAndHealAlly(t *testing.T) {
 	w, err := sim.NewWorld(1, sim.DefaultTickRate)
 	if err != nil {
 		t.Fatalf("NewWorld error: %v", err)
 	}
 	tank := netplay.PeerID(2)
-	dps := netplay.PeerID(3)
-	if err := w.AddPlayer(tank, "Vanguard", 0); err != nil {
-		t.Fatalf("AddPlayer tank: %v", err)
-	}
-	if err := w.AddPlayer(dps, "Arcanist", 2); err != nil {
-		t.Fatalf("AddPlayer dps: %v", err)
-	}
+	healer := netplay.PeerID(3)
+	dps := netplay.PeerID(4)
+	_ = w.AddPlayer(tank, "Vanguard", 0)
+	_ = w.AddPlayer(healer, "Cleric", 1)
+	_ = w.AddPlayer(dps, "Arcanist", 2)
 
 	initialBossHP := w.Snapshot().Boss.HP
 
-	// DPS casts slot 1 (Arcane Bolt, 450ms cast); Tank casts slot 3 (Aegis Ward, instant taunt + shield).
+	// DPS casts Arcane Bolt (slot 1), Tank casts Taunt Roar (slot 2) + Aegis Ward (slot 3).
 	w.ApplyInput(dps, protocol.Input{Seq: 1, CastSlot: 1})
-	w.ApplyInput(tank, protocol.Input{Seq: 1, CastSlot: 3})
-
+	w.ApplyInput(tank, protocol.Input{Seq: 1, CastSlot: 2})
 	for range 20 {
 		w.Step()
 	}
+	w.ApplyInput(tank, protocol.Input{Seq: 2, CastSlot: 3})
+	w.Step()
 
 	snap := w.Snapshot()
 	if snap.Boss.HP >= initialBossHP {
 		t.Fatalf("boss HP = %d, want < %d after Arcane Bolt", snap.Boss.HP, initialBossHP)
 	}
 	if snap.Boss.TargetPeer != uint32(tank) {
-		t.Fatalf("boss target = %d, want tank peer %d (taunt threat)", snap.Boss.TargetPeer, tank)
+		t.Fatalf("boss target = %d, want tank %d after Taunt Roar", snap.Boss.TargetPeer, tank)
 	}
 	if snap.Players[0].Flags&protocol.PlayerFlagShielded == 0 {
 		t.Fatalf("expected tank to carry PlayerFlagShielded after Aegis Ward")
 	}
-}
-
-func TestWorldMovingInterruptsCast(t *testing.T) {
-	w, err := sim.NewWorld(1, sim.DefaultTickRate)
-	if err != nil {
-		t.Fatalf("NewWorld error: %v", err)
-	}
-	p := netplay.PeerID(2)
-	if err := w.AddPlayer(p, "Arcanist", 2); err != nil {
-		t.Fatalf("AddPlayer: %v", err)
-	}
-	initialBossHP := w.Snapshot().Boss.HP
-
-	w.ApplyInput(p, protocol.Input{Seq: 1, CastSlot: 1})
-	w.Step()
-	if w.Snapshot().Players[0].CastingSlot != 1 {
-		t.Fatalf("expected player to be casting slot 1")
+	if snap.Players[2].DamageDone <= 0 {
+		t.Fatalf("expected DPS DamageDone > 0, got %d", snap.Players[2].DamageDone)
 	}
 
-	// Move on next tick to cancel the cast.
-	w.ApplyInput(p, protocol.Input{Seq: 2, MoveX: 1})
-	for range 20 {
+	// Let boss melee hit the tank, then verify Cleric Holy Mend heals the tank directly.
+	var tankDamagedHP int32
+	for range 120 {
 		w.Step()
-	}
-	if w.Snapshot().Boss.HP != initialBossHP {
-		t.Fatalf("boss HP = %d, want unchanged %d after interrupted cast", w.Snapshot().Boss.HP, initialBossHP)
-	}
-}
-
-func TestBossTelegraphAppears(t *testing.T) {
-	w, err := sim.NewWorld(1, sim.DefaultTickRate)
-	if err != nil {
-		t.Fatalf("NewWorld error: %v", err)
-	}
-	if err := w.AddPlayer(netplay.PeerID(2), "Tank", 0); err != nil {
-		t.Fatalf("AddPlayer: %v", err)
-	}
-
-	sawTelegraph := false
-	for range 260 {
-		w.Step()
-		if w.Snapshot().Boss.TelegraphRadius > 0 {
-			sawTelegraph = true
+		cur := w.Snapshot().Players[0].HP
+		if cur < w.Snapshot().Players[0].MaxHP {
+			tankDamagedHP = cur
 			break
 		}
 	}
-	if !sawTelegraph {
-		t.Fatal("expected boss to begin Solar Nova telegraph within 260 ticks")
+	if tankDamagedHP == 0 {
+		t.Fatal("expected boss to deal melee damage to tank")
+	}
+
+	w.ApplyInput(healer, protocol.Input{Seq: 1, AllyTarget: uint32(tank), CastSlot: 2})
+	for range 25 {
+		w.Step()
+	}
+	after := w.Snapshot()
+	if after.Players[1].HealingDone <= 0 {
+		t.Fatalf("expected healer HealingDone > 0 after Holy Mend")
+	}
+	if after.Players[0].HP <= tankDamagedHP && after.Players[0].HP != after.Players[0].MaxHP {
+		t.Fatalf("expected tank HP to rise after heal: before=%d after=%d", tankDamagedHP, after.Players[0].HP)
+	}
+}
+
+func TestInterruptBossVoidBoltAppliesExposed(t *testing.T) {
+	w, err := sim.NewWorld(1, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld error: %v", err)
+	}
+	dps := netplay.PeerID(2)
+	_ = w.AddPlayer(dps, "Arcanist", 2)
+
+	// Wait until Boss begins casting interruptible Void Bolt.
+	sawInterruptible := false
+	for range 200 {
+		w.Step()
+		if w.Snapshot().Boss.Flags&protocol.BossFlagInterruptible != 0 {
+			sawInterruptible = true
+			break
+		}
+	}
+	if !sawInterruptible {
+		t.Fatal("expected boss to begin interruptible Void Bolt cast")
+	}
+
+	// Arcanist uses slot 3 (Counterspell) to interrupt.
+	w.ApplyInput(dps, protocol.Input{Seq: 1, CastSlot: 3})
+	w.Step()
+
+	snap := w.Snapshot()
+	if snap.Boss.CastName != "" {
+		t.Fatalf("expected boss cast to be interrupted, still casting %q", snap.Boss.CastName)
+	}
+	if snap.Boss.Flags&protocol.BossFlagExposed == 0 {
+		t.Fatal("expected BossFlagExposed after successful interrupt")
+	}
+	foundInterruptEvent := false
+	for _, ev := range snap.Events {
+		if ev.Kind == protocol.EventInterrupt {
+			foundInterruptEvent = true
+			break
+		}
+	}
+	if !foundInterruptEvent {
+		t.Fatal("expected EventInterrupt in combat event stream")
+	}
+}
+
+func TestClericPurifyDispelsAbyssalCurse(t *testing.T) {
+	w, err := sim.NewWorld(1, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld error: %v", err)
+	}
+	healer := netplay.PeerID(2)
+	_ = w.AddPlayer(healer, "Cleric", 1)
+
+	// Let Void Bolt finish uninterrupted so healer receives Abyssal Curse.
+	cursed := false
+	for range 260 {
+		w.Step()
+		if w.Snapshot().Players[0].Flags&protocol.PlayerFlagCursed != 0 {
+			cursed = true
+			break
+		}
+	}
+	if !cursed {
+		t.Fatal("expected uninterrupted Void Bolt to apply PlayerFlagCursed")
+	}
+
+	// Cleric casts slot 3 (Purify Pulse) to dispel the curse.
+	w.ApplyInput(healer, protocol.Input{Seq: 1, AllyTarget: uint32(healer), CastSlot: 3})
+	w.Step()
+
+	if w.Snapshot().Players[0].Flags&protocol.PlayerFlagCursed != 0 {
+		t.Fatal("expected Purify Pulse to dispel PlayerFlagCursed")
+	}
+}
+
+func TestFillBotsCompletesTrinityAndSoloClearsOrTransitionsPhase2(t *testing.T) {
+	w, err := sim.NewWorld(1, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld error: %v", err)
+	}
+	w.SetFillBots(true)
+
+	// One human DPS joins -> Tank AI and Healer AI spawn automatically.
+	human := netplay.PeerID(2)
+	_ = w.AddPlayer(human, "Traveler", 2)
+	if w.PlayerCount() != 3 {
+		t.Fatalf("player count with FillBots = %d, want 3", w.PlayerCount())
+	}
+
+	// Second human joins as Tank -> Tank AI is replaced seamlessly.
+	humanTank := netplay.PeerID(3)
+	_ = w.AddPlayer(humanTank, "FriendTank", 0)
+	if w.PlayerCount() != 3 {
+		t.Fatalf("player count after human Tank replaces bot = %d, want 3", w.PlayerCount())
+	}
+	botCount := 0
+	for _, p := range w.Snapshot().Players {
+		if p.Flags&protocol.PlayerFlagBot != 0 {
+			botCount++
+		}
+	}
+	if botCount != 1 {
+		t.Fatalf("expected 1 remaining bot (Healer), got %d", botCount)
+	}
+
+	// Run encounter with AI party assisting and confirm Phase 2 or Victory is reached.
+	reachedPhase2 := false
+	for range 1200 {
+		w.ApplyInput(human, protocol.Input{CastSlot: 1})
+		w.ApplyInput(humanTank, protocol.Input{CastSlot: 1})
+		w.Step()
+		snap := w.Snapshot()
+		if snap.Boss.Phase == 2 || snap.EncounterState == protocol.EncounterVictory {
+			reachedPhase2 = true
+			break
+		}
+	}
+	if !reachedPhase2 {
+		snap := w.Snapshot()
+		t.Fatalf("expected party + AI bots to push boss to Phase 2; boss HP=%d/%d phase=%d",
+			snap.Boss.HP, snap.Boss.MaxHP, snap.Boss.Phase)
 	}
 }

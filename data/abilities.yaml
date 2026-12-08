@@ -1,6 +1,77 @@
 # yaml-language-server: $schema=https://nsgo.games/schemas/ability.v2.json
 version: 2
 abilities:
+  # Vanguard (Tank)
+  - id: shield-slam
+    name: Shield Slam
+    cooldown: 1500ms
+    tags: [ability.melee, ability.tank]
+    cues: [cue.hit.shield]
+    effects:
+      - effect: shield-slam-dmg
+        to: target
+  - id: taunt-roar
+    name: Taunt Roar
+    cooldown: 6s
+    tags: [ability.taunt, ability.tank]
+    cues: [cue.taunt.roar]
+    effects:
+      - effect: taunt-resolve
+        to: self
+  - id: aegis-ward
+    name: Aegis Ward
+    cooldown: 8s
+    tags: [ability.defense, ability.tank]
+    cues: [cue.buff.shield]
+    effects:
+      - effect: aegis-shield
+        to: self
+  - id: disrupt-bash
+    name: Disrupt Bash
+    cooldown: 7s
+    tags: [ability.interrupt, ability.melee]
+    cues: [cue.hit.interrupt]
+    effects:
+      - effect: disrupt-dmg
+        to: target
+
+  # Cleric (Healer)
+  - id: radiant-bolt
+    name: Radiant Bolt
+    castTime: 450ms
+    cooldown: 1s
+    tags: [ability.spell, ability.holy]
+    cues: [cue.cast.holy]
+    effects:
+      - effect: radiant-bolt-dmg
+        to: target
+  - id: holy-mend
+    name: Holy Mend
+    castTime: 550ms
+    cooldown: 1500ms
+    tags: [ability.spell, ability.heal]
+    cues: [cue.heal.light]
+    effects:
+      - effect: holy-mend-heal
+        to: target
+  - id: purify-pulse
+    name: Purify Pulse
+    cooldown: 5s
+    tags: [ability.dispel, ability.heal]
+    cues: [cue.dispel.pulse]
+    effects:
+      - effect: purify-heal
+        to: target
+  - id: sanctuary-barrier
+    name: Sanctuary
+    cooldown: 10s
+    tags: [ability.party, ability.defense]
+    cues: [cue.buff.sanctuary]
+    effects:
+      - effect: sanctuary-ward
+        to: self
+
+  # Arcanist (DPS)
   - id: arcane-bolt
     name: Arcane Bolt
     castTime: 450ms
@@ -8,7 +79,7 @@ abilities:
     tags: [ability.spell, ability.arcane]
     cues: [cue.cast.arcane]
     effects:
-      - effect: arcane-damage
+      - effect: arcane-bolt-dmg
         to: target
   - id: solar-burn
     name: Solar Burn
@@ -18,20 +89,22 @@ abilities:
     effects:
       - effect: solar-burn
         to: target
-  - id: aegis-ward
-    name: Aegis Ward
-    cooldown: 6s
-    tags: [ability.defense, ability.taunt]
-    cues: [cue.buff.shield]
+  - id: frost-interrupt
+    name: Counterspell
+    cooldown: 8s
+    tags: [ability.interrupt, ability.spell]
+    cues: [cue.hit.interrupt]
     effects:
-      - effect: aegis-shield
-        to: self
-  - id: radiant-mend
-    name: Radiant Mend
-    castTime: 550ms
-    cooldown: 4s
-    tags: [ability.spell, ability.heal]
-    cues: [cue.heal.light]
+      - effect: frost-interrupt-dmg
+        to: target
+  - id: starfall-burst
+    name: Starfall
+    castTime: 800ms
+    cooldown: 8s
+    tags: [ability.spell, ability.burst]
+    cues: [cue.cast.starfall]
     effects:
-      - effect: radiant-heal
+      - effect: starfall-dmg
+        to: target
+      - effect: arcane-surge
         to: self

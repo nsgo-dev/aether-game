@@ -21,11 +21,13 @@ const (
 
 // Wire limits protecting encoders and decoders against malformed inputs.
 const (
-	MaxRoomLen     = 48
-	MaxNameLen     = 32
-	MaxCastNameLen = 32
-	MaxPlayers     = 32
-	AbilitySlots   = 4
+	MaxRoomLen       = 48
+	MaxNameLen       = 32
+	MaxCastNameLen   = 32
+	MaxEventLabelLen = 28
+	MaxPlayers       = 32
+	MaxEvents        = 16
+	AbilitySlots     = 4
 )
 
 // Player status bit flags packed into PlayerSnapshot.Flags.
@@ -33,11 +35,45 @@ const (
 	PlayerFlagShielded uint8 = 1 << 0
 	PlayerFlagBurning  uint8 = 1 << 1
 	PlayerFlagDown     uint8 = 1 << 2
+	PlayerFlagCursed   uint8 = 1 << 3
+	PlayerFlagBot      uint8 = 1 << 4
+)
+
+// Boss status bit flags packed into BossSnapshot.Flags.
+const (
+	BossFlagInterruptible uint8 = 1 << 0
+	BossFlagExposed       uint8 = 1 << 1
+)
+
+// Telegraph kinds rendered on the dungeon floor.
+const (
+	TelegraphNone  uint8 = 0
+	TelegraphAvoid uint8 = 1 // Red circle: move out before detonation
+	TelegraphStack uint8 = 2 // Gold/cyan circle: stack together to split damage
+)
+
+// Encounter lifecycle states.
+const (
+	EncounterActive  uint8 = 0
+	EncounterVictory uint8 = 1
+	EncounterWipe    uint8 = 2
+)
+
+// Short-lived combat event kinds driving 3D VFX and the combat feed.
+const (
+	EventCastHit      uint8 = 1
+	EventHeal         uint8 = 2
+	EventInterrupt    uint8 = 3
+	EventDispel       uint8 = 4
+	EventTaunt        uint8 = 5
+	EventPhaseChange  uint8 = 6
+	EventStackResolve uint8 = 7
 )
 
 // Input command bit flags packed into Input.Flags.
 const (
 	InputFlagTabTarget uint8 = 1 << 0
+	InputFlagRestart   uint8 = 1 << 1
 )
 
 // Sentinel errors returned on malformed wire packets.
@@ -65,53 +101,77 @@ type Welcome struct {
 
 // Input carries one client tick's movement intent, facing yaw, target selection, and ability trigger.
 type Input struct {
-	Seq      uint32
-	MoveX    float32
-	MoveZ    float32
-	Yaw      float32
-	TargetID uint32
-	CastSlot uint8 // 0 = none, 1..4 = ability slot
-	Flags    uint8
+	Seq        uint32
+	MoveX      float32
+	MoveZ      float32
+	Yaw        float32
+	TargetID   uint32
+	AllyTarget uint32
+	CastSlot   uint8 // 0 = none, 1..4 = ability slot
+	Flags      uint8
 }
 
-// BossSnapshot describes the authoritative boss state and active AOE telegraph for one tick.
+// BossSnapshot describes the authoritative boss state and active floor telegraph for one tick.
 type BossSnapshot struct {
 	EntityID          uint32
 	X, Y, Z           float32
 	Yaw               float32
 	HP, MaxHP         int32
 	TargetPeer        uint32
+	Phase             uint8
+	Flags             uint8
 	CastName          string
 	CastProgress      float32
+	TelegraphKind     uint8
 	TelegraphX        float32
 	TelegraphZ        float32
 	TelegraphRadius   float32
 	TelegraphProgress float32
 }
 
-// PlayerSnapshot describes one player's authoritative state in a room snapshot.
+// PlayerSnapshot describes one player's (or AI ally's) authoritative state in a room snapshot.
 type PlayerSnapshot struct {
-	PeerID       netplay.PeerID
-	Name         string
-	Class        uint8
-	X, Y, Z      float32
-	Yaw          float32
-	HP, MaxHP    int32
+	PeerID        netplay.PeerID
+	Name          string
+	Class         uint8
+	X, Y, Z       float32
+	Yaw           float32
+	HP, MaxHP     int32
 	Mana, MaxMana int32
-	TargetID     uint32
-	CastingSlot  uint8
-	CastProgress float32
-	Cooldowns    [AbilitySlots]float32
-	Threat       int32
-	Flags        uint8
+	TargetID      uint32
+	AllyTarget    uint32
+	CastingSlot   uint8
+	CastProgress  float32
+	Cooldowns     [AbilitySlots]float32
+	Threat        int32
+	DamageDone    int32
+	HealingDone   int32
+	Flags         uint8
+}
+
+// CombatEvent is a short-lived visual/combat feedback event broadcast in recent snapshots.
+type CombatEvent struct {
+	ID         uint32
+	Kind       uint8
+	SourcePeer uint32
+	TargetID   uint32
+	FromX      float32
+	FromZ      float32
+	ToX        float32
+	ToZ        float32
+	Value      int32
+	Label      string
 }
 
 // Snapshot is the authoritative per-tick world state broadcast from server to room members.
 type Snapshot struct {
-	RoomID  uint64
-	Tick    uint64
-	Boss    BossSnapshot
-	Players []PlayerSnapshot
+	RoomID         uint64
+	Tick           uint64
+	EncounterState uint8
+	EncounterSec   float32
+	Boss           BossSnapshot
+	Players        []PlayerSnapshot
+	Events         []CombatEvent
 }
 
 // EncodeJoin serializes a Join request.
@@ -183,21 +243,22 @@ func DecodeWelcome(data []byte) (Welcome, error) {
 
 // EncodeInput serializes a client Input frame.
 func EncodeInput(m Input) []byte {
-	buf := make([]byte, 1+4+4+4+4+4+1+1)
+	buf := make([]byte, 1+4+4+4+4+4+4+1+1)
 	buf[0] = MsgInput
 	binary.LittleEndian.PutUint32(buf[1:5], m.Seq)
 	binary.LittleEndian.PutUint32(buf[5:9], math.Float32bits(m.MoveX))
 	binary.LittleEndian.PutUint32(buf[9:13], math.Float32bits(m.MoveZ))
 	binary.LittleEndian.PutUint32(buf[13:17], math.Float32bits(m.Yaw))
 	binary.LittleEndian.PutUint32(buf[17:21], m.TargetID)
-	buf[21] = m.CastSlot
-	buf[22] = m.Flags
+	binary.LittleEndian.PutUint32(buf[21:25], m.AllyTarget)
+	buf[25] = m.CastSlot
+	buf[26] = m.Flags
 	return buf
 }
 
 // DecodeInput parses a client Input packet.
 func DecodeInput(data []byte) (Input, error) {
-	if len(data) < 23 {
+	if len(data) < 27 {
 		return Input{}, ErrTruncated
 	}
 	if data[0] != MsgInput {
@@ -210,13 +271,14 @@ func DecodeInput(data []byte) (Input, error) {
 		return Input{}, ErrInvalidFloat
 	}
 	return Input{
-		Seq:      binary.LittleEndian.Uint32(data[1:5]),
-		MoveX:    mx,
-		MoveZ:    mz,
-		Yaw:      yaw,
-		TargetID: binary.LittleEndian.Uint32(data[17:21]),
-		CastSlot: data[21],
-		Flags:    data[22],
+		Seq:        binary.LittleEndian.Uint32(data[1:5]),
+		MoveX:      mx,
+		MoveZ:      mz,
+		Yaw:        yaw,
+		TargetID:   binary.LittleEndian.Uint32(data[17:21]),
+		AllyTarget: binary.LittleEndian.Uint32(data[21:25]),
+		CastSlot:   data[25],
+		Flags:      data[26],
 	}, nil
 }
 
@@ -226,10 +288,16 @@ func EncodeSnapshot(m Snapshot) []byte {
 	if len(players) > MaxPlayers {
 		players = players[:MaxPlayers]
 	}
-	buf := make([]byte, 0, 128+len(players)*80)
+	events := m.Events
+	if len(events) > MaxEvents {
+		events = events[len(events)-MaxEvents:]
+	}
+	buf := make([]byte, 0, 160+len(players)*96+len(events)*48)
 	buf = append(buf, MsgSnapshot)
 	buf = binary.LittleEndian.AppendUint64(buf, m.RoomID)
 	buf = binary.LittleEndian.AppendUint64(buf, m.Tick)
+	buf = append(buf, m.EncounterState)
+	buf = appendF32(buf, m.EncounterSec)
 
 	b := m.Boss
 	buf = binary.LittleEndian.AppendUint32(buf, b.EntityID)
@@ -240,8 +308,11 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(b.HP))
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(b.MaxHP))
 	buf = binary.LittleEndian.AppendUint32(buf, b.TargetPeer)
+	buf = append(buf, b.Phase)
+	buf = append(buf, b.Flags)
 	buf = appendString(buf, clampStr(b.CastName, MaxCastNameLen))
 	buf = appendF32(buf, b.CastProgress)
+	buf = append(buf, b.TelegraphKind)
 	buf = appendF32(buf, b.TelegraphX)
 	buf = appendF32(buf, b.TelegraphZ)
 	buf = appendF32(buf, b.TelegraphRadius)
@@ -261,13 +332,30 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Mana))
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.MaxMana))
 		buf = binary.LittleEndian.AppendUint32(buf, p.TargetID)
+		buf = binary.LittleEndian.AppendUint32(buf, p.AllyTarget)
 		buf = append(buf, p.CastingSlot)
 		buf = appendF32(buf, p.CastProgress)
 		for i := range AbilitySlots {
 			buf = appendF32(buf, p.Cooldowns[i])
 		}
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Threat))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.DamageDone))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.HealingDone))
 		buf = append(buf, p.Flags)
+	}
+
+	buf = append(buf, uint8(len(events)))
+	for _, ev := range events {
+		buf = binary.LittleEndian.AppendUint32(buf, ev.ID)
+		buf = append(buf, ev.Kind)
+		buf = binary.LittleEndian.AppendUint32(buf, ev.SourcePeer)
+		buf = binary.LittleEndian.AppendUint32(buf, ev.TargetID)
+		buf = appendF32(buf, ev.FromX)
+		buf = appendF32(buf, ev.FromZ)
+		buf = appendF32(buf, ev.ToX)
+		buf = appendF32(buf, ev.ToZ)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(ev.Value))
+		buf = appendString(buf, clampStr(ev.Label, MaxEventLabelLen))
 	}
 	return buf
 }
@@ -287,6 +375,12 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if out.Tick, err = r.readU64(); err != nil {
+		return Snapshot{}, err
+	}
+	if out.EncounterState, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
+	if out.EncounterSec, err = r.readF32(); err != nil {
 		return Snapshot{}, err
 	}
 
@@ -319,10 +413,19 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if b.TargetPeer, err = r.readU32(); err != nil {
 		return Snapshot{}, err
 	}
+	if b.Phase, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.Flags, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
 	if b.CastName, err = r.readString(MaxCastNameLen); err != nil {
 		return Snapshot{}, err
 	}
 	if b.CastProgress, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.TelegraphKind, err = r.readU8(); err != nil {
 		return Snapshot{}, err
 	}
 	if b.TelegraphX, err = r.readF32(); err != nil {
@@ -394,6 +497,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		if p.TargetID, err = r.readU32(); err != nil {
 			return Snapshot{}, err
 		}
+		if p.AllyTarget, err = r.readU32(); err != nil {
+			return Snapshot{}, err
+		}
 		if p.CastingSlot, err = r.readU8(); err != nil {
 			return Snapshot{}, err
 		}
@@ -410,10 +516,67 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		} else {
 			p.Threat = int32(v)
 		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.DamageDone = int32(v)
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.HealingDone = int32(v)
+		}
 		if p.Flags, err = r.readU8(); err != nil {
 			return Snapshot{}, err
 		}
 	}
+
+	evCount, err := r.readU8()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if int(evCount) > MaxEvents {
+		return Snapshot{}, ErrLimitExceed
+	}
+	if evCount > 0 {
+		out.Events = make([]CombatEvent, evCount)
+		for i := range int(evCount) {
+			ev := &out.Events[i]
+			if ev.ID, err = r.readU32(); err != nil {
+				return Snapshot{}, err
+			}
+			if ev.Kind, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if ev.SourcePeer, err = r.readU32(); err != nil {
+				return Snapshot{}, err
+			}
+			if ev.TargetID, err = r.readU32(); err != nil {
+				return Snapshot{}, err
+			}
+			if ev.FromX, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if ev.FromZ, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if ev.ToX, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if ev.ToZ, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if v, err := r.readU32(); err != nil {
+				return Snapshot{}, err
+			} else {
+				ev.Value = int32(v)
+			}
+			if ev.Label, err = r.readString(MaxEventLabelLen); err != nil {
+				return Snapshot{}, err
+			}
+		}
+	}
+
 	return out, nil
 }
 

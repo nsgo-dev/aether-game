@@ -14,17 +14,59 @@ import (
 //go:embed stats.yaml abilities.yaml classes.yaml
 var embeddedFS embed.FS
 
+// SkillKind classifies how a skill chooses its target and triggers extra encounter rules.
+type SkillKind string
+
+const (
+	SkillDamage    SkillKind = "damage"
+	SkillTaunt     SkillKind = "taunt"
+	SkillSelfBuff  SkillKind = "self-buff"
+	SkillInterrupt SkillKind = "interrupt"
+	SkillHealAlly  SkillKind = "heal-ally"
+	SkillDispel    SkillKind = "dispel"
+	SkillPartyBuff SkillKind = "party-buff"
+)
+
+// Valid reports whether k is a recognized skill kind.
+func (k SkillKind) Valid() bool {
+	switch k {
+	case SkillDamage, SkillTaunt, SkillSelfBuff, SkillInterrupt, SkillHealAlly, SkillDispel, SkillPartyBuff:
+		return true
+	default:
+		return false
+	}
+}
+
+// SkillSlotDef binds one of a class's 4 action-bar slots to an ability ID and combat tuning.
+type SkillSlotDef struct {
+	ID       string    `yaml:"id"`
+	Label    string    `yaml:"label"`
+	Kind     SkillKind `yaml:"kind"`
+	ManaCost float64   `yaml:"manaCost"`
+	Threat   int32     `yaml:"threat"`
+	Range    float64   `yaml:"range"`
+}
+
 // ClassDef defines a playable combat role and its starting tuning values.
 type ClassDef struct {
-	ID               string   `yaml:"id"`
-	Name             string   `yaml:"name"`
-	Role             string   `yaml:"role"`
-	MaxHealth        float64  `yaml:"maxHealth"`
-	MaxMana          float64  `yaml:"maxMana"`
-	MoveSpeed        float64  `yaml:"moveSpeed"`
-	ThreatMultiplier float64  `yaml:"threatMultiplier"`
-	AccentHex        string   `yaml:"accentHex"`
-	Abilities        []string `yaml:"abilities"`
+	ID               string         `yaml:"id"`
+	Name             string         `yaml:"name"`
+	Role             string         `yaml:"role"`
+	MaxHealth        float64        `yaml:"maxHealth"`
+	MaxMana          float64        `yaml:"maxMana"`
+	MoveSpeed        float64        `yaml:"moveSpeed"`
+	ThreatMultiplier float64        `yaml:"threatMultiplier"`
+	AccentHex        string         `yaml:"accentHex"`
+	Skills           []SkillSlotDef `yaml:"skills"`
+}
+
+// AbilityIDs returns the 4 ability IDs configured for this class.
+func (c ClassDef) AbilityIDs() [4]string {
+	var out [4]string
+	for i := range min(4, len(c.Skills)) {
+		out[i] = c.Skills[i].ID
+	}
+	return out
 }
 
 // ClassCatalog is the root document of classes.yaml.
@@ -38,6 +80,7 @@ type Bundle struct {
 	Stats     *stats.File
 	Abilities *ability.Set
 	Classes   ClassCatalog
+	Effects   map[string]stats.Effect
 }
 
 // Load parses and cross-validates all embedded YAML game data files.
@@ -76,13 +119,21 @@ func Load() (*Bundle, error) {
 	for _, a := range abilitySet.Abilities {
 		knownAbilities[a.ID] = struct{}{}
 	}
+	effectsByName := make(map[string]stats.Effect, len(statsFile.Effects))
+	for _, e := range statsFile.Effects {
+		effectsByName[e.Name] = e
+	}
+
 	for _, c := range classes.Classes {
-		if c.ID == "" || c.Name == "" || c.MaxHealth <= 0 || len(c.Abilities) != 4 {
+		if c.ID == "" || c.Name == "" || c.MaxHealth <= 0 || len(c.Skills) != 4 {
 			return nil, fmt.Errorf("data: invalid class %q", c.ID)
 		}
-		for _, ab := range c.Abilities {
-			if _, ok := knownAbilities[ab]; !ok {
-				return nil, fmt.Errorf("data: class %q references unknown ability %q", c.ID, ab)
+		for _, sk := range c.Skills {
+			if _, ok := knownAbilities[sk.ID]; !ok {
+				return nil, fmt.Errorf("data: class %q references unknown ability %q", c.ID, sk.ID)
+			}
+			if sk.Label == "" || !sk.Kind.Valid() || sk.ManaCost < 0 || sk.Range < 0 {
+				return nil, fmt.Errorf("data: class %q has invalid skill %q", c.ID, sk.ID)
 			}
 		}
 	}
@@ -91,6 +142,7 @@ func Load() (*Bundle, error) {
 		Stats:     statsFile,
 		Abilities: abilitySet,
 		Classes:   classes,
+		Effects:   effectsByName,
 	}, nil
 }
 

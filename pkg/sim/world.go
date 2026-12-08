@@ -22,18 +22,36 @@ const (
 	DefaultArenaRadius float32 = 18.0
 	// BossEntityID is the stable entity identifier for the encounter boss.
 	BossEntityID uint32 = 1
+	// BotPeerBase is the PeerID namespace reserved for AI party members.
+	BotPeerBase netplay.PeerID = 100000
 
-	bossMaxHP            = 1200
+	bossMaxHP            = 1800
 	bossMoveSpeed        = 4.2
-	bossMeleeRange       = 2.8
-	bossMeleeCooldownSec = 2.0
-	bossNovaIntervalSec  = 7.0
+	bossMeleeRange       = 3.0
+	bossMeleeP1Sec       = 2.0
+	bossMeleeP2Sec       = 1.6
+	bossAbilityP1Sec     = 6.5
+	bossAbilityP2Sec     = 5.2
 	bossNovaCastSec      = 2.2
 	bossNovaRadius       = 4.5
-	bossResetDelaySec    = 4.0
-	playerRespawnSec     = 5.0
-	castRange            = 16.0
-	manaRegenPerSec      = 6.0
+	bossVoidBoltCastSec  = 2.0
+	bossStackCastSec     = 2.8
+	bossStackRadius      = 4.2
+	bossStackTotalDamage = 180.0
+	encounterResetSec    = 5.0
+	wipeResetSec         = 3.0
+	playerRespawnSec     = 6.0
+	manaRegenPerSec      = 7.5
+	eventTTL             = 12 // ticks (~400ms) so UDP/unreliable clients never miss combat events
+)
+
+type bossCastKind uint8
+
+const (
+	bossCastNone bossCastKind = iota
+	bossCastSolarNova
+	bossCastVoidBolt
+	bossCastStack
 )
 
 type playerState struct {
@@ -41,19 +59,24 @@ type playerState struct {
 	name          string
 	classIdx      uint8
 	classDef      data.ClassDef
+	isBot         bool
 	x, y, z       float32
 	yaw           float32
 	targetID      uint32
+	allyTarget    netplay.PeerID
 	sheet         *stats.Sheet
 	caster        *ability.Caster
 	threat        int32
+	damageDone    int32
+	healingDone   int32
 	respawnTicks  int
 	pendingInput  protocol.Input
 	hasInput      bool
 	manaFrac      float64
-	lastCastSlot  uint8
-	abilityCost   [protocol.AbilitySlots]float64
-	abilityThreat [protocol.AbilitySlots]int32
+	castTarget    netplay.PeerID
+	castTargetX   float32
+	castTargetZ   float32
+	castSkillSlot uint8
 }
 
 type bossState struct {
@@ -61,25 +84,39 @@ type bossState struct {
 	yaw             float32
 	sheet           *stats.Sheet
 	targetPeer      netplay.PeerID
+	phase           uint8
 	meleeCooldown   int
-	novaCooldown    int
-	novaCastTicks   int
-	novaCastTotal   int
+	abilityCooldown int
+	abilityIndex    int
+	castKind        bossCastKind
+	castTicks       int
+	castTotal       int
+	castTargetPeer  netplay.PeerID
 	telegraphX      float32
 	telegraphZ      float32
-	resetDelayTicks int
+}
+
+type timedEvent struct {
+	ev         protocol.CombatEvent
+	expireTick uint64
 }
 
 // World is one authoritative dungeon encounter instance stepped at a fixed rate.
 type World struct {
-	roomID      uint64
-	tickRate    int
-	arenaRadius float32
-	tick        uint64
-	bundle      *data.Bundle
+	roomID         uint64
+	tickRate       int
+	arenaRadius    float32
+	tick           uint64
+	encounterTicks uint64
+	encounterState uint8
+	resetTicks     int
+	fillBots       bool
+	bundle         *data.Bundle
 
-	boss    bossState
-	players map[netplay.PeerID]*playerState
+	boss        bossState
+	players     map[netplay.PeerID]*playerState
+	nextEventID uint32
+	events      []timedEvent
 }
 
 // NewWorld constructs an authoritative dungeon encounter for roomID.
@@ -98,10 +135,16 @@ func NewWorld(roomID uint64, tickRate int) (*World, error) {
 		bundle:      bundle,
 		players:     make(map[netplay.PeerID]*playerState),
 	}
-	if err := w.resetBoss(); err != nil {
+	if err := w.resetEncounter(); err != nil {
 		return nil, err
 	}
 	return w, nil
+}
+
+// SetFillBots enables or disables automatic AI party companions for missing trinity roles.
+func (w *World) SetFillBots(enabled bool) {
+	w.fillBots = enabled
+	w.syncBots()
 }
 
 // TickRate returns the fixed simulation rate in Hz.
@@ -113,8 +156,19 @@ func (w *World) ArenaRadius() float32 { return w.arenaRadius }
 // Tick returns the total number of fixed steps advanced.
 func (w *World) Tick() uint64 { return w.tick }
 
-// PlayerCount returns the number of currently seated players.
+// PlayerCount returns the total seated players (including active AI companions).
 func (w *World) PlayerCount() int { return len(w.players) }
+
+// HumanCount returns the number of non-bot seated players.
+func (w *World) HumanCount() int {
+	n := 0
+	for _, p := range w.players {
+		if !p.isBot {
+			n++
+		}
+	}
+	return n
+}
 
 func newCombatSheet(maxHP, maxMana, moveSpeed float64) (*stats.Sheet, error) {
 	return stats.NewSheet(
@@ -125,35 +179,67 @@ func newCombatSheet(maxHP, maxMana, moveSpeed float64) (*stats.Sheet, error) {
 	)
 }
 
-func (w *World) resetBoss() error {
+func (w *World) resetEncounter() error {
 	sheet, err := newCombatSheet(bossMaxHP, 0, bossMoveSpeed)
 	if err != nil {
 		return fmt.Errorf("sim: boss sheet: %w", err)
 	}
 	w.boss = bossState{
-		x:             0,
-		y:             0,
-		z:             -6,
-		yaw:           0,
-		sheet:         sheet,
-		meleeCooldown: w.secToTicks(1.5),
-		novaCooldown:  w.secToTicks(bossNovaIntervalSec),
+		x:               0,
+		y:               0,
+		z:               -6,
+		yaw:             0,
+		sheet:           sheet,
+		phase:           1,
+		meleeCooldown:   w.secToTicks(1.5),
+		abilityCooldown: w.secToTicks(3.5),
 	}
-	for _, p := range w.players {
+	w.encounterState = protocol.EncounterActive
+	w.encounterTicks = 0
+	w.resetTicks = 0
+
+	// Reset all seated party members to starting positions and full resources.
+	ids := w.sortedPeerIDs()
+	for idx, id := range ids {
+		p := w.players[id]
+		p.sheet, _ = newCombatSheet(p.classDef.MaxHealth, p.classDef.MaxMana, p.classDef.MoveSpeed)
+		p.caster.Sheet = p.sheet
+		p.caster.Reset()
 		p.threat = 0
+		p.damageDone = 0
+		p.healingDone = 0
+		p.respawnTicks = 0
+		p.x, p.z = spawnPosForIndex(idx)
+		p.yaw = math.Pi
 	}
 	return nil
 }
 
-// AddPlayer spawns or updates a player entity in the encounter.
+func spawnPosForIndex(idx int) (float32, float32) {
+	angle := float64(idx)*0.65 - 0.65
+	const spawnR = 8.2
+	return float32(math.Sin(angle) * spawnR), float32(math.Cos(angle) * spawnR)
+}
+
+// AddPlayer spawns or updates a human player entity in the encounter.
 func (w *World) AddPlayer(peer netplay.PeerID, name string, classIdx uint8) error {
+	if err := w.addParticipant(peer, name, classIdx, false); err != nil {
+		return err
+	}
+	w.syncBots()
+	return nil
+}
+
+func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx uint8, isBot bool) error {
 	if existing, ok := w.players[peer]; ok {
 		if name != "" {
 			existing.name = name
 		}
 		return nil
 	}
-	classDef := w.bundle.ClassByIndex(classIdx)
+	classCount := uint8(len(w.bundle.Classes.Classes))
+	normClass := classIdx % classCount
+	classDef := w.bundle.ClassByIndex(normClass)
 	if name == "" {
 		name = fmt.Sprintf("%s-%d", classDef.Name, peer)
 	}
@@ -170,28 +256,25 @@ func (w *World) AddPlayer(peer netplay.PeerID, name string, classIdx uint8) erro
 	caster.Effects = w.bundle.Stats
 	caster.Source = fmt.Sprintf("peer-%d", peer)
 
-	// Place arriving players on a south arc facing the boss.
-	angle := float64(len(w.players))*0.65 - 0.35
-	spawnR := float64(8.0)
+	sx, sz := spawnPosForIndex(len(w.players))
 	p := &playerState{
-		peerID:        peer,
-		name:          name,
-		classIdx:      classIdx % uint8(len(w.bundle.Classes.Classes)),
-		classDef:      classDef,
-		x:             float32(math.Sin(angle) * spawnR),
-		y:             0,
-		z:             float32(math.Cos(angle) * spawnR),
-		yaw:           math.Pi,
-		targetID:      BossEntityID,
-		sheet:         sheet,
-		caster:        caster,
-		abilityCost:   [protocol.AbilitySlots]float64{10, 12, 8, 15},
-		abilityThreat: [protocol.AbilitySlots]int32{45, 55, 180, 30},
+		peerID:   peer,
+		name:     name,
+		classIdx: normClass,
+		classDef: classDef,
+		isBot:    isBot,
+		x:        sx,
+		y:        0,
+		z:        sz,
+		yaw:      math.Pi,
+		targetID: BossEntityID,
+		sheet:    sheet,
+		caster:   caster,
 	}
 
 	caster.OnEvent = func(ev ability.Event) {
 		if ev.Kind == ability.EventActivated {
-			w.onAbilityComplete(p, ev.Ability)
+			w.onAbilityActivated(p, ev.Ability)
 		}
 	}
 
@@ -199,22 +282,22 @@ func (w *World) AddPlayer(peer netplay.PeerID, name string, classIdx uint8) erro
 	return nil
 }
 
-// RemovePlayer removes a disconnected peer from the encounter.
+// RemovePlayer removes a disconnected human peer from the encounter.
 func (w *World) RemovePlayer(peer netplay.PeerID) {
 	delete(w.players, peer)
 	if w.boss.targetPeer == peer {
 		w.boss.targetPeer = 0
 	}
+	w.syncBots()
 }
 
 // ApplyInput queues the latest client input for peer, consumed on the next Step.
 func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 	p, ok := w.players[peer]
-	if !ok {
+	if !ok || p.isBot {
 		return
 	}
 	if p.hasInput {
-		// Preserve edge-triggered actions if multiple packets arrive within one tick.
 		if in.CastSlot == 0 && p.pendingInput.CastSlot != 0 {
 			in.CastSlot = p.pendingInput.CastSlot
 		}
@@ -227,29 +310,91 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 // Step advances the entire dungeon encounter by one fixed simulation tick.
 func (w *World) Step() {
 	w.tick++
-	dt := float32(1.0 / float64(w.tickRate))
+	w.pruneEvents()
 
+	dt := float32(1.0 / float64(w.tickRate))
 	peerIDs := w.sortedPeerIDs()
+
+	// Check for explicit restart request from any human player.
 	for _, id := range peerIDs {
-		w.stepPlayer(w.players[id], dt)
+		p := w.players[id]
+		if !p.isBot && p.hasInput && p.pendingInput.Flags&protocol.InputFlagRestart != 0 {
+			p.pendingInput.Flags &^= protocol.InputFlagRestart
+			_ = w.resetEncounter()
+			return
+		}
+	}
+
+	// If encounter ended (victory or wipe), count down to auto-reset.
+	if w.encounterState != protocol.EncounterActive {
+		if w.resetTicks > 0 {
+			w.resetTicks--
+			if w.resetTicks == 0 {
+				_ = w.resetEncounter()
+			}
+		}
+		return
+	}
+
+	if len(peerIDs) > 0 {
+		w.encounterTicks++
+	}
+
+	// Drive AI companions before processing player actions.
+	for _, id := range peerIDs {
+		p := w.players[id]
+		if p.isBot {
+			w.driveBot(p, peerIDs)
+		}
+	}
+
+	for _, id := range peerIDs {
+		w.stepPlayer(w.players[id], peerIDs, dt)
 	}
 	w.stepBoss(peerIDs, dt)
+
+	// Check victory or full-party wipe transitions.
+	if w.boss.sheet.Value("health") <= 0 {
+		w.encounterState = protocol.EncounterVictory
+		w.resetTicks = w.secToTicks(encounterResetSec)
+		w.boss.castKind = bossCastNone
+		w.boss.castTicks = 0
+		w.boss.castTotal = 0
+		return
+	}
+	if len(peerIDs) > 0 && w.aliveCount(peerIDs) == 0 {
+		w.encounterState = protocol.EncounterWipe
+		w.resetTicks = w.secToTicks(wipeResetSec)
+		w.boss.castKind = bossCastNone
+		w.boss.castTicks = 0
+		w.boss.castTotal = 0
+	}
 }
 
-func (w *World) stepPlayer(p *playerState, dt float32) {
+func (w *World) aliveCount(peerIDs []netplay.PeerID) int {
+	n := 0
+	for _, id := range peerIDs {
+		if w.players[id].sheet.Value("health") > 0 {
+			n++
+		}
+	}
+	return n
+}
+
+func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32) {
 	p.sheet.Step()
 
-	// Handle downed respawn timer.
 	if p.sheet.Value("health") <= 0 {
 		p.caster.Cancel()
 		if p.respawnTicks == 0 {
 			p.respawnTicks = w.secToTicks(playerRespawnSec)
 		} else {
 			p.respawnTicks--
-			if p.respawnTicks == 0 {
-				_ = p.sheet.SetBase("health", p.classDef.MaxHealth)
-				_ = p.sheet.SetBase("mana", p.classDef.MaxMana)
-				p.x, p.z = 0, 9
+			if p.respawnTicks == 0 && w.encounterState == protocol.EncounterActive {
+				_ = p.sheet.SetBase("health", p.classDef.MaxHealth*0.75)
+				_ = p.sheet.SetBase("mana", p.classDef.MaxMana*0.75)
+				p.sheet.RemoveEffectsByTag("status.debuff.curse")
+				p.x, p.z = 0, 10
 				p.threat = 0
 			}
 		}
@@ -279,8 +424,13 @@ func (w *World) stepPlayer(p *playerState, dt float32) {
 	} else if in.TargetID != 0 {
 		p.targetID = in.TargetID
 	}
+	if in.AllyTarget != 0 {
+		if _, ok := w.players[netplay.PeerID(in.AllyTarget)]; ok {
+			p.allyTarget = netplay.PeerID(in.AllyTarget)
+		}
+	}
 
-	// Planar movement within arena radius.
+	// Planar movement within circular sanctuary arena.
 	mx, mz := in.MoveX, in.MoveZ
 	mag := float32(math.Hypot(float64(mx), float64(mz)))
 	if mag > 0.05 {
@@ -294,7 +444,6 @@ func (w *World) stepPlayer(p *playerState, dt float32) {
 		p.yaw = float32(math.Atan2(float64(mx), float64(mz)))
 		p.x, p.z = clampArena(p.x, p.z, w.arenaRadius-0.8)
 
-		// Moving interrupts an active spell cast (classic MMO cast cadence).
 		if _, phase, _, active := p.caster.Active(); active && phase == ability.PhaseCasting {
 			p.caster.Cancel()
 		}
@@ -303,112 +452,375 @@ func (w *World) stepPlayer(p *playerState, dt float32) {
 	}
 
 	if in.CastSlot >= 1 && in.CastSlot <= protocol.AbilitySlots {
-		w.tryCastSlot(p, in.CastSlot)
+		w.tryCastSlot(p, in.CastSlot, peerIDs)
 	}
 
 	p.caster.Update(nil)
 }
 
-func (w *World) tryCastSlot(p *playerState, slot uint8) {
+func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID) {
 	idx := int(slot - 1)
-	if idx < 0 || idx >= len(p.classDef.Abilities) {
+	if idx < 0 || idx >= len(p.classDef.Skills) {
 		return
 	}
-	abilityID := p.classDef.Abilities[idx]
-	cost := p.abilityCost[idx]
-	if p.sheet.Value("mana") < cost {
+	sk := p.classDef.Skills[idx]
+	if p.sheet.Value("mana") < sk.ManaCost {
 		return
 	}
 
 	var targetSheet *stats.Sheet
-	switch abilityID {
-	case "aegis-ward", "radiant-mend":
+	var targetPeer netplay.PeerID
+	var tx, tz float32
+
+	switch sk.Kind {
+	case data.SkillSelfBuff, data.SkillPartyBuff:
 		targetSheet = p.sheet
-	default:
+		targetPeer = p.peerID
+		tx, tz = p.x, p.z
+
+	case data.SkillHealAlly:
+		ally := w.resolveFriendlyTarget(p, peerIDs, false)
+		if ally == nil {
+			return
+		}
+		if sk.Range > 0 && math.Hypot(float64(ally.x-p.x), float64(ally.z-p.z)) > sk.Range {
+			return
+		}
+		targetSheet = ally.sheet
+		targetPeer = ally.peerID
+		tx, tz = ally.x, ally.z
+		if ally.peerID != p.peerID {
+			p.yaw = float32(math.Atan2(float64(ally.x-p.x), float64(ally.z-p.z)))
+		}
+
+	case data.SkillDispel:
+		ally := w.resolveFriendlyTarget(p, peerIDs, true)
+		if ally == nil {
+			return
+		}
+		targetSheet = ally.sheet
+		targetPeer = ally.peerID
+		tx, tz = ally.x, ally.z
+
+	default: // SkillDamage, SkillTaunt, SkillInterrupt
 		if w.boss.sheet.Value("health") <= 0 {
 			return
 		}
 		dist := math.Hypot(float64(w.boss.x-p.x), float64(w.boss.z-p.z))
-		if dist > castRange {
+		if sk.Range > 0 && dist > sk.Range {
 			return
 		}
 		targetSheet = w.boss.sheet
+		targetPeer = 0
+		tx, tz = w.boss.x, w.boss.z
 		p.yaw = float32(math.Atan2(float64(w.boss.x-p.x), float64(w.boss.z-p.z)))
 	}
 
-	if reason := p.caster.TryActivateOn(abilityID, targetSheet); reason == ability.ReasonOK {
-		p.lastCastSlot = slot
+	// Capture boss HP before instant abilities resolve so we can track damage accurately.
+	p.castTarget = targetPeer
+	p.castTargetX = tx
+	p.castTargetZ = tz
+	p.castSkillSlot = slot
+
+	_ = p.caster.TryActivateOn(sk.ID, targetSheet)
+}
+
+func (w *World) resolveFriendlyTarget(p *playerState, peerIDs []netplay.PeerID, preferCursed bool) *playerState {
+	if preferCursed {
+		if p.allyTarget != 0 {
+			if ally, ok := w.players[p.allyTarget]; ok && ally.sheet.Value("health") > 0 && ally.sheet.HasTag("status.debuff.curse") {
+				return ally
+			}
+		}
+		for _, id := range peerIDs {
+			ally := w.players[id]
+			if ally.sheet.Value("health") > 0 && ally.sheet.HasTag("status.debuff.curse") {
+				return ally
+			}
+		}
+	}
+	if p.allyTarget != 0 {
+		if ally, ok := w.players[p.allyTarget]; ok && ally.sheet.Value("health") > 0 {
+			return ally
+		}
+	}
+	// Smart-heal fallback: lowest health ratio among alive party members.
+	var lowest *playerState
+	lowestRatio := 2.0
+	for _, id := range peerIDs {
+		ally := w.players[id]
+		hp := ally.sheet.Value("health")
+		if hp <= 0 {
+			continue
+		}
+		ratio := hp / ally.classDef.MaxHealth
+		if lowest == nil || ratio < lowestRatio {
+			lowest = ally
+			lowestRatio = ratio
+		}
+	}
+	return lowest
+}
+
+func (w *World) onAbilityActivated(p *playerState, abilityID string) {
+	idx := -1
+	for i, sk := range p.classDef.Skills {
+		if sk.ID == abilityID {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		return
+	}
+	sk := p.classDef.Skills[idx]
+	_ = p.sheet.SetBase("mana", math.Max(0, p.sheet.Value("mana")-sk.ManaCost))
+
+	baseThreat := float64(sk.Threat) * p.classDef.ThreatMultiplier
+	p.threat += int32(math.Round(baseThreat))
+
+	switch sk.Kind {
+	case data.SkillDamage:
+		est := estimateSkillMagnitude(abilityID)
+		// Apply bonus exposed damage when boss was recently interrupted.
+		if w.boss.sheet.HasTag("status.debuff.exposed") && est > 0 {
+			bonus := math.Round(float64(est) * 0.30)
+			_ = w.boss.sheet.SetBase("health", math.Max(0, w.boss.sheet.Value("health")-bonus))
+			est += int32(bonus)
+		}
+		p.damageDone += est
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventCastHit,
+			SourcePeer: uint32(p.peerID),
+			TargetID:   BossEntityID,
+			FromX:      p.x,
+			FromZ:      p.z,
+			ToX:        w.boss.x,
+			ToZ:        w.boss.z,
+			Value:      est,
+			Label:      sk.Label,
+		})
+
+	case data.SkillTaunt:
+		maxThreat := p.threat
+		for _, other := range w.players {
+			if other.threat > maxThreat {
+				maxThreat = other.threat
+			}
+		}
+		p.threat = maxThreat + 180
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventTaunt,
+			SourcePeer: uint32(p.peerID),
+			TargetID:   BossEntityID,
+			FromX:      p.x,
+			FromZ:      p.z,
+			ToX:        w.boss.x,
+			ToZ:        w.boss.z,
+			Label:      sk.Label,
+		})
+
+	case data.SkillInterrupt:
+		est := estimateSkillMagnitude(abilityID)
+		p.damageDone += est
+		if w.boss.castKind == bossCastVoidBolt && w.boss.castTotal > 0 {
+			w.boss.castKind = bossCastNone
+			w.boss.castTicks = 0
+			w.boss.castTotal = 0
+			w.boss.abilityCooldown = w.secToTicks(3.2)
+			if eff, ok := w.bundle.Effects["boss-exposed"]; ok {
+				_, _ = w.boss.sheet.Apply(p.caster.Source, eff)
+			}
+			w.emitEvent(protocol.CombatEvent{
+				Kind:       protocol.EventInterrupt,
+				SourcePeer: uint32(p.peerID),
+				TargetID:   BossEntityID,
+				FromX:      p.x,
+				FromZ:      p.z,
+				ToX:        w.boss.x,
+				ToZ:        w.boss.z,
+				Value:      est,
+				Label:      "Interrupted!",
+			})
+		} else {
+			w.emitEvent(protocol.CombatEvent{
+				Kind:       protocol.EventCastHit,
+				SourcePeer: uint32(p.peerID),
+				TargetID:   BossEntityID,
+				FromX:      p.x,
+				FromZ:      p.z,
+				ToX:        w.boss.x,
+				ToZ:        w.boss.z,
+				Value:      est,
+				Label:      sk.Label,
+			})
+		}
+
+	case data.SkillHealAlly:
+		healVal := int32(74)
+		p.healingDone += healVal
+		tx, tz := p.castTargetX, p.castTargetZ
+		if ally, ok := w.players[p.castTarget]; ok {
+			tx, tz = ally.x, ally.z
+		}
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventHeal,
+			SourcePeer: uint32(p.peerID),
+			TargetID:   uint32(p.castTarget),
+			FromX:      p.x,
+			FromZ:      p.z,
+			ToX:        tx,
+			ToZ:        tz,
+			Value:      healVal,
+			Label:      sk.Label,
+		})
+
+	case data.SkillDispel:
+		removed := 0
+		for _, ally := range w.players {
+			if ally.sheet.Value("health") > 0 {
+				removed += ally.sheet.RemoveEffectsByTag("status.debuff.curse")
+			}
+		}
+		p.healingDone += 28
+		tx, tz := p.x, p.z
+		if ally, ok := w.players[p.castTarget]; ok {
+			tx, tz = ally.x, ally.z
+		}
+		label := sk.Label
+		if removed > 0 {
+			label = fmt.Sprintf("Dispelled x%d", removed)
+		}
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventDispel,
+			SourcePeer: uint32(p.peerID),
+			TargetID:   uint32(p.castTarget),
+			FromX:      p.x,
+			FromZ:      p.z,
+			ToX:        tx,
+			ToZ:        tz,
+			Value:      int32(removed),
+			Label:      label,
+		})
+
+	case data.SkillPartyBuff:
+		wardEff, hasWard := w.bundle.Effects["sanctuary-ward"]
+		hotEff, hasHot := w.bundle.Effects["sanctuary-hot"]
+		for _, ally := range w.players {
+			if ally.sheet.Value("health") <= 0 {
+				continue
+			}
+			if hasWard {
+				_, _ = ally.sheet.Apply(p.caster.Source, wardEff)
+			}
+			if hasHot {
+				_, _ = ally.sheet.Apply(p.caster.Source, hotEff)
+			}
+		}
+		p.healingDone += 42
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventHeal,
+			SourcePeer: uint32(p.peerID),
+			TargetID:   uint32(p.peerID),
+			FromX:      p.x,
+			FromZ:      p.z,
+			ToX:        p.x,
+			ToZ:        p.z,
+			Value:      42,
+			Label:      sk.Label,
+		})
 	}
 }
 
-func (w *World) onAbilityComplete(p *playerState, abilityID string) {
-	idx := slices.Index(p.classDef.Abilities, abilityID)
-	if idx < 0 || idx >= protocol.AbilitySlots {
-		return
+func estimateSkillMagnitude(abilityID string) int32 {
+	switch abilityID {
+	case "shield-slam":
+		return 22
+	case "disrupt-bash":
+		return 18
+	case "radiant-bolt":
+		return 24
+	case "arcane-bolt":
+		return 34
+	case "solar-burn":
+		return 10
+	case "frost-interrupt":
+		return 16
+	case "starfall-burst":
+		return 76
+	default:
+		return 20
 	}
-	cost := p.abilityCost[idx]
-	_ = p.sheet.SetBase("mana", math.Max(0, p.sheet.Value("mana")-cost))
-
-	baseThreat := float64(p.abilityThreat[idx]) * p.classDef.ThreatMultiplier
-	p.threat += int32(math.Round(baseThreat))
 }
 
 func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 	w.boss.sheet.Step()
 
-	if w.boss.sheet.Value("health") <= 0 {
-		w.boss.novaCastTicks = 0
-		w.boss.novaCastTotal = 0
-		if w.boss.resetDelayTicks == 0 {
-			w.boss.resetDelayTicks = w.secToTicks(bossResetDelaySec)
-		} else {
-			w.boss.resetDelayTicks--
-			if w.boss.resetDelayTicks == 0 {
-				_ = w.resetBoss()
-			}
-		}
+	hp := w.boss.sheet.Value("health")
+	if hp <= 0 {
 		return
+	}
+
+	// Transition to Phase 2 at <= 50% HP.
+	if w.boss.phase == 1 && hp <= bossMaxHP*0.5 {
+		w.boss.phase = 2
+		w.emitEvent(protocol.CombatEvent{
+			Kind:     protocol.EventPhaseChange,
+			TargetID: BossEntityID,
+			ToX:      w.boss.x,
+			ToZ:      w.boss.z,
+			Value:    2,
+			Label:    "Phase 2: Convergence",
+		})
 	}
 
 	target := w.pickBossTarget(peerIDs)
 	if target == nil {
 		w.boss.targetPeer = 0
-		w.boss.novaCastTicks = 0
-		w.boss.novaCastTotal = 0
+		w.boss.castKind = bossCastNone
+		w.boss.castTicks = 0
+		w.boss.castTotal = 0
 		return
 	}
 	w.boss.targetPeer = target.peerID
 
-	// Active Solar Nova telegraph cast.
-	if w.boss.novaCastTotal > 0 {
-		w.boss.novaCastTicks++
-		if w.boss.novaCastTicks >= w.boss.novaCastTotal {
-			w.resolveBossNova(peerIDs)
-			w.boss.novaCastTicks = 0
-			w.boss.novaCastTotal = 0
-			w.boss.novaCooldown = w.secToTicks(bossNovaIntervalSec)
+	// Advance active boss cast.
+	if w.boss.castKind != bossCastNone && w.boss.castTotal > 0 {
+		// Stack telegraph follows its marked player until detonation.
+		if w.boss.castKind == bossCastStack {
+			if marked, ok := w.players[w.boss.castTargetPeer]; ok && marked.sheet.Value("health") > 0 {
+				w.boss.telegraphX = marked.x
+				w.boss.telegraphZ = marked.z
+			}
+		}
+		w.boss.castTicks++
+		if w.boss.castTicks >= w.boss.castTotal {
+			w.resolveBossCast(peerIDs, target)
+			w.boss.castKind = bossCastNone
+			w.boss.castTicks = 0
+			w.boss.castTotal = 0
+			cdSec := bossAbilityP1Sec
+			if w.boss.phase == 2 {
+				cdSec = bossAbilityP2Sec
+			}
+			w.boss.abilityCooldown = w.secToTicks(cdSec)
 		}
 		return
 	}
 
-	if w.boss.novaCooldown > 0 {
-		w.boss.novaCooldown--
+	if w.boss.abilityCooldown > 0 {
+		w.boss.abilityCooldown--
 	}
 	if w.boss.meleeCooldown > 0 {
 		w.boss.meleeCooldown--
 	}
 
-	// Start Solar Nova telegraph at current threat target's position.
-	if w.boss.novaCooldown == 0 {
-		w.boss.telegraphX = target.x
-		w.boss.telegraphZ = target.z
-		w.boss.novaCastTotal = w.secToTicks(bossNovaCastSec)
-		w.boss.novaCastTicks = 0
-		w.boss.yaw = float32(math.Atan2(float64(target.x-w.boss.x), float64(target.z-w.boss.z)))
+	if w.boss.abilityCooldown == 0 {
+		w.startNextBossCast(peerIDs, target)
 		return
 	}
 
-	// Chase highest-threat target and melee strike in range.
+	// Chase highest-threat target and melee strike when in range.
 	dx := target.x - w.boss.x
 	dz := target.z - w.boss.z
 	dist := float32(math.Hypot(float64(dx), float64(dz)))
@@ -424,21 +836,120 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 		w.boss.z += (dz / dist) * step
 		w.boss.x, w.boss.z = clampArena(w.boss.x, w.boss.z, w.arenaRadius-1.2)
 	} else if w.boss.meleeCooldown == 0 {
-		w.damagePlayer(target, 24)
-		w.boss.meleeCooldown = w.secToTicks(bossMeleeCooldownSec)
+		w.damagePlayer(target, 22)
+		meleeSec := bossMeleeP1Sec
+		if w.boss.phase == 2 {
+			meleeSec = bossMeleeP2Sec
+		}
+		w.boss.meleeCooldown = w.secToTicks(meleeSec)
 	}
 }
 
-func (w *World) resolveBossNova(peerIDs []netplay.PeerID) {
+func (w *World) startNextBossCast(peerIDs []netplay.PeerID, threatTarget *playerState) {
+	var next bossCastKind
+	if w.boss.phase == 1 {
+		if w.boss.abilityIndex%2 == 0 {
+			next = bossCastVoidBolt
+		} else {
+			next = bossCastSolarNova
+		}
+	} else {
+		switch w.boss.abilityIndex % 3 {
+		case 0:
+			next = bossCastStack
+		case 1:
+			next = bossCastVoidBolt
+		default:
+			next = bossCastSolarNova
+		}
+	}
+	w.boss.abilityIndex++
+	w.boss.castKind = next
+	w.boss.castTicks = 0
+
+	switch next {
+	case bossCastSolarNova:
+		w.boss.telegraphX = threatTarget.x
+		w.boss.telegraphZ = threatTarget.z
+		w.boss.castTotal = w.secToTicks(bossNovaCastSec)
+		w.boss.yaw = float32(math.Atan2(float64(threatTarget.x-w.boss.x), float64(threatTarget.z-w.boss.z)))
+
+	case bossCastVoidBolt:
+		w.boss.castTargetPeer = threatTarget.peerID
+		w.boss.castTotal = w.secToTicks(bossVoidBoltCastSec)
+		w.boss.yaw = float32(math.Atan2(float64(threatTarget.x-w.boss.x), float64(threatTarget.z-w.boss.z)))
+
+	case bossCastStack:
+		marked := w.pickStackTarget(peerIDs, threatTarget)
+		w.boss.castTargetPeer = marked.peerID
+		w.boss.telegraphX = marked.x
+		w.boss.telegraphZ = marked.z
+		w.boss.castTotal = w.secToTicks(bossStackCastSec)
+		w.boss.yaw = float32(math.Atan2(float64(marked.x-w.boss.x), float64(marked.z-w.boss.z)))
+	}
+}
+
+func (w *World) pickStackTarget(peerIDs []netplay.PeerID, fallback *playerState) *playerState {
+	// Prefer a non-tank alive player when available so the party moves together.
 	for _, id := range peerIDs {
 		p := w.players[id]
-		if p.sheet.Value("health") <= 0 {
-			continue
+		if p.sheet.Value("health") > 0 && p.peerID != fallback.peerID {
+			return p
 		}
-		dist := math.Hypot(float64(p.x-w.boss.telegraphX), float64(p.z-w.boss.telegraphZ))
-		if dist <= bossNovaRadius {
-			w.damagePlayer(p, 55)
+	}
+	return fallback
+}
+
+func (w *World) resolveBossCast(peerIDs []netplay.PeerID, fallback *playerState) {
+	switch w.boss.castKind {
+	case bossCastSolarNova:
+		for _, id := range peerIDs {
+			p := w.players[id]
+			if p.sheet.Value("health") <= 0 {
+				continue
+			}
+			if math.Hypot(float64(p.x-w.boss.telegraphX), float64(p.z-w.boss.telegraphZ)) <= bossNovaRadius {
+				w.damagePlayer(p, 60)
+			}
 		}
+
+	case bossCastVoidBolt:
+		victim := fallback
+		if p, ok := w.players[w.boss.castTargetPeer]; ok && p.sheet.Value("health") > 0 {
+			victim = p
+		}
+		if victim != nil {
+			w.damagePlayer(victim, 42)
+			if curse, ok := w.bundle.Effects["abyssal-curse"]; ok {
+				_, _ = victim.sheet.Apply("boss-void-bolt", curse)
+			}
+		}
+
+	case bossCastStack:
+		var soaked []*playerState
+		for _, id := range peerIDs {
+			p := w.players[id]
+			if p.sheet.Value("health") <= 0 {
+				continue
+			}
+			if math.Hypot(float64(p.x-w.boss.telegraphX), float64(p.z-w.boss.telegraphZ)) <= bossStackRadius {
+				soaked = append(soaked, p)
+			}
+		}
+		if len(soaked) > 0 {
+			share := bossStackTotalDamage / float64(len(soaked))
+			for _, p := range soaked {
+				w.damagePlayer(p, share)
+			}
+		}
+		w.emitEvent(protocol.CombatEvent{
+			Kind:     protocol.EventStackResolve,
+			TargetID: BossEntityID,
+			ToX:      w.boss.telegraphX,
+			ToZ:      w.boss.telegraphZ,
+			Value:    int32(len(soaked)),
+			Label:    fmt.Sprintf("Stack x%d", len(soaked)),
+		})
 	}
 }
 
@@ -473,6 +984,31 @@ func (w *World) pickBossTarget(peerIDs []netplay.PeerID) *playerState {
 	return best
 }
 
+func (w *World) emitEvent(ev protocol.CombatEvent) {
+	w.nextEventID++
+	ev.ID = w.nextEventID
+	w.events = append(w.events, timedEvent{
+		ev:         ev,
+		expireTick: w.tick + eventTTL,
+	})
+	if len(w.events) > protocol.MaxEvents {
+		w.events = w.events[len(w.events)-protocol.MaxEvents:]
+	}
+}
+
+func (w *World) pruneEvents() {
+	if len(w.events) == 0 {
+		return
+	}
+	kept := w.events[:0]
+	for _, te := range w.events {
+		if te.expireTick > w.tick {
+			kept = append(kept, te)
+		}
+	}
+	w.events = kept
+}
+
 // Snapshot builds a wire-ready authoritative snapshot of the current tick.
 func (w *World) Snapshot() protocol.Snapshot {
 	peerIDs := w.sortedPeerIDs()
@@ -482,19 +1018,22 @@ func (w *World) Snapshot() protocol.Snapshot {
 		var castingSlot uint8
 		var castProgress float32
 		if activeID, phase, elapsed, ok := p.caster.Active(); ok && phase == ability.PhaseCasting {
-			if idx := slices.Index(p.classDef.Abilities, activeID); idx >= 0 {
-				castingSlot = uint8(idx + 1)
-				if st, ok := p.caster.Status(activeID); ok && st.PhaseTotal > 0 {
-					castProgress = float32(elapsed) / float32(st.PhaseTotal)
+			for i, sk := range p.classDef.Skills {
+				if sk.ID == activeID {
+					castingSlot = uint8(i + 1)
+					if st, ok := p.caster.Status(activeID); ok && st.PhaseTotal > 0 {
+						castProgress = float32(elapsed) / float32(st.PhaseTotal)
+					}
+					break
 				}
 			}
 		}
 		var cds [protocol.AbilitySlots]float32
-		for i, abID := range p.classDef.Abilities {
+		for i, sk := range p.classDef.Skills {
 			if i >= protocol.AbilitySlots {
 				break
 			}
-			if st, ok := p.caster.Status(abID); ok && st.Cooldown > 0 {
+			if st, ok := p.caster.Status(sk.ID); ok && st.Cooldown > 0 {
 				cds[i] = float32(st.Cooldown) / float32(w.tickRate)
 			}
 		}
@@ -507,6 +1046,12 @@ func (w *World) Snapshot() protocol.Snapshot {
 		}
 		if p.sheet.Value("health") <= 0 {
 			flags |= protocol.PlayerFlagDown
+		}
+		if p.sheet.HasTag("status.debuff.curse") {
+			flags |= protocol.PlayerFlagCursed
+		}
+		if p.isBot {
+			flags |= protocol.PlayerFlagBot
 		}
 		players = append(players, protocol.PlayerSnapshot{
 			PeerID:       p.peerID,
@@ -521,26 +1066,53 @@ func (w *World) Snapshot() protocol.Snapshot {
 			Mana:         int32(math.Round(p.sheet.Value("mana"))),
 			MaxMana:      int32(math.Round(p.classDef.MaxMana)),
 			TargetID:     p.targetID,
+			AllyTarget:   uint32(p.allyTarget),
 			CastingSlot:  castingSlot,
 			CastProgress: castProgress,
 			Cooldowns:    cds,
 			Threat:       p.threat,
+			DamageDone:   p.damageDone,
+			HealingDone:  p.healingDone,
 			Flags:        flags,
 		})
 	}
 
 	var bossCastName string
 	var bossCastProg float32
+	var bossFlags uint8
+	var telegraphKind uint8
 	var telegraphRadius float32
-	if w.boss.novaCastTotal > 0 {
-		bossCastName = "Solar Nova"
-		bossCastProg = float32(w.boss.novaCastTicks) / float32(w.boss.novaCastTotal)
-		telegraphRadius = bossNovaRadius
+
+	if w.boss.sheet.HasTag("status.debuff.exposed") {
+		bossFlags |= protocol.BossFlagExposed
+	}
+	if w.boss.castTotal > 0 {
+		bossCastProg = float32(w.boss.castTicks) / float32(w.boss.castTotal)
+		switch w.boss.castKind {
+		case bossCastSolarNova:
+			bossCastName = "Solar Nova"
+			telegraphKind = protocol.TelegraphAvoid
+			telegraphRadius = bossNovaRadius
+		case bossCastVoidBolt:
+			bossCastName = "Void Bolt"
+			bossFlags |= protocol.BossFlagInterruptible
+		case bossCastStack:
+			bossCastName = "Aether Convergence"
+			telegraphKind = protocol.TelegraphStack
+			telegraphRadius = bossStackRadius
+		}
+	}
+
+	evs := make([]protocol.CombatEvent, len(w.events))
+	for i, te := range w.events {
+		evs[i] = te.ev
 	}
 
 	return protocol.Snapshot{
-		RoomID: w.roomID,
-		Tick:   w.tick,
+		RoomID:         w.roomID,
+		Tick:           w.tick,
+		EncounterState: w.encounterState,
+		EncounterSec:   float32(w.encounterTicks) / float32(w.tickRate),
 		Boss: protocol.BossSnapshot{
 			EntityID:          BossEntityID,
 			X:                 w.boss.x,
@@ -550,14 +1122,18 @@ func (w *World) Snapshot() protocol.Snapshot {
 			HP:                int32(math.Round(w.boss.sheet.Value("health"))),
 			MaxHP:             bossMaxHP,
 			TargetPeer:        uint32(w.boss.targetPeer),
+			Phase:             w.boss.phase,
+			Flags:             bossFlags,
 			CastName:          bossCastName,
 			CastProgress:      bossCastProg,
+			TelegraphKind:     telegraphKind,
 			TelegraphX:        w.boss.telegraphX,
 			TelegraphZ:        w.boss.telegraphZ,
 			TelegraphRadius:   telegraphRadius,
 			TelegraphProgress: bossCastProg,
 		},
 		Players: players,
+		Events:  evs,
 	}
 }
 

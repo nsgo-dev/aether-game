@@ -34,13 +34,14 @@ func TestWelcomeRoundTrip(t *testing.T) {
 
 func TestInputRoundTripAndRejectNaN(t *testing.T) {
 	want := protocol.Input{
-		Seq:      99,
-		MoveX:    -0.5,
-		MoveZ:    1.0,
-		Yaw:      1.25,
-		TargetID: 1,
-		CastSlot: 2,
-		Flags:    protocol.InputFlagTabTarget,
+		Seq:        99,
+		MoveX:      -0.5,
+		MoveZ:      1.0,
+		Yaw:        1.25,
+		TargetID:   1,
+		AllyTarget: 3,
+		CastSlot:   2,
+		Flags:      protocol.InputFlagTabTarget | protocol.InputFlagRestart,
 	}
 	got, err := protocol.DecodeInput(protocol.EncodeInput(want))
 	if err != nil {
@@ -58,8 +59,10 @@ func TestInputRoundTripAndRejectNaN(t *testing.T) {
 
 func TestSnapshotRoundTrip(t *testing.T) {
 	want := protocol.Snapshot{
-		RoomID: 7,
-		Tick:   1234,
+		RoomID:         7,
+		Tick:           1234,
+		EncounterState: protocol.EncounterActive,
+		EncounterSec:   41.5,
 		Boss: protocol.BossSnapshot{
 			EntityID:          1,
 			X:                 1.5,
@@ -67,13 +70,16 @@ func TestSnapshotRoundTrip(t *testing.T) {
 			Z:                 -3.25,
 			Yaw:               0.75,
 			HP:                840,
-			MaxHP:             1200,
+			MaxHP:             1800,
 			TargetPeer:        2,
-			CastName:          "Solar Nova",
+			Phase:             2,
+			Flags:             protocol.BossFlagInterruptible | protocol.BossFlagExposed,
+			CastName:          "Void Bolt",
 			CastProgress:      0.6,
+			TelegraphKind:     protocol.TelegraphStack,
 			TelegraphX:        2.0,
 			TelegraphZ:        -2.0,
-			TelegraphRadius:   5.5,
+			TelegraphRadius:   4.2,
 			TelegraphProgress: 0.6,
 		},
 		Players: []protocol.PlayerSnapshot{
@@ -86,15 +92,32 @@ func TestSnapshotRoundTrip(t *testing.T) {
 				Z:            5.0,
 				Yaw:          -0.5,
 				HP:           310,
-				MaxHP:        340,
+				MaxHP:        360,
 				Mana:         85,
 				MaxMana:      100,
 				TargetID:     1,
+				AllyTarget:   3,
 				CastingSlot:  1,
 				CastProgress: 0.4,
 				Cooldowns:    [4]float32{0.5, 2.0, 0, 1.25},
 				Threat:       420,
-				Flags:        protocol.PlayerFlagShielded,
+				DamageDone:   510,
+				HealingDone:  120,
+				Flags:        protocol.PlayerFlagShielded | protocol.PlayerFlagCursed | protocol.PlayerFlagBot,
+			},
+		},
+		Events: []protocol.CombatEvent{
+			{
+				ID:         11,
+				Kind:       protocol.EventInterrupt,
+				SourcePeer: 2,
+				TargetID:   1,
+				FromX:      -4.0,
+				FromZ:      5.0,
+				ToX:        1.5,
+				ToZ:        -3.25,
+				Value:      18,
+				Label:      "Disrupt Bash",
 			},
 		},
 	}

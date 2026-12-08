@@ -4,7 +4,9 @@ package client
 
 import (
 	"errors"
+	"math"
 	"sync"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -17,7 +19,8 @@ type Options struct {
 	Class uint8
 }
 
-// Session drives Join handshake, per-tick Input transmission, and Snapshot reception.
+// Session drives Join handshake, per-tick Input transmission, Snapshot reception,
+// and client-side render interpolation between the two most recent snapshots.
 type Session struct {
 	tr         netplay.Transport
 	serverPeer netplay.PeerID
@@ -27,8 +30,12 @@ type Session struct {
 	joinSent    bool
 	welcome     protocol.Welcome
 	hasWelcome  bool
+	prevSnap    protocol.Snapshot
+	hasPrev     bool
 	snapshot    protocol.Snapshot
 	hasSnapshot bool
+	prevTime    time.Time
+	currTime    time.Time
 	seq         uint32
 }
 
@@ -43,6 +50,7 @@ func NewSession(tr netplay.Transport, serverPeer netplay.PeerID, opts Options) *
 
 // Poll drains inbound packets from the transport and updates welcome/snapshot state.
 func (s *Session) Poll() {
+	now := time.Now()
 	for {
 		pkt, ok := s.tr.Recv()
 		if !ok {
@@ -63,7 +71,13 @@ func (s *Session) Poll() {
 			if snap, err := protocol.DecodeSnapshot(pkt.Payload); err == nil {
 				s.mu.Lock()
 				if !s.hasSnapshot || snap.Tick >= s.snapshot.Tick {
+					if s.hasSnapshot && snap.Tick > s.snapshot.Tick {
+						s.prevSnap = s.snapshot
+						s.prevTime = s.currTime
+						s.hasPrev = true
+					}
 					s.snapshot = snap
+					s.currTime = now
 					s.hasSnapshot = true
 				}
 				s.mu.Unlock()
@@ -114,6 +128,59 @@ func (s *Session) Snapshot() (protocol.Snapshot, bool) {
 	return s.snapshot, s.hasSnapshot
 }
 
+// InterpolatedSnapshot returns a copy of the latest snapshot with Boss and
+// Player positions/rotations smoothly blended between the previous and current
+// authoritative snapshots for jitter-free high-refresh rendering.
+func (s *Session) InterpolatedSnapshot(now time.Time) (protocol.Snapshot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.hasSnapshot {
+		return protocol.Snapshot{}, false
+	}
+	out := s.snapshot
+	if !s.hasPrev {
+		return out, true
+	}
+
+	tickDur := time.Second / 30
+	if s.welcome.TickRate > 0 {
+		tickDur = time.Second / time.Duration(s.welcome.TickRate)
+	}
+	span := s.currTime.Sub(s.prevTime)
+	if span <= 0 || span > 250*time.Millisecond {
+		span = tickDur
+	}
+	alpha := float32(now.Sub(s.currTime).Seconds() / span.Seconds())
+	if alpha < 0 {
+		alpha = 0
+	}
+	if alpha > 1 {
+		alpha = 1
+	}
+
+	out.Boss.X = lerpF32(s.prevSnap.Boss.X, s.snapshot.Boss.X, alpha)
+	out.Boss.Y = lerpF32(s.prevSnap.Boss.Y, s.snapshot.Boss.Y, alpha)
+	out.Boss.Z = lerpF32(s.prevSnap.Boss.Z, s.snapshot.Boss.Z, alpha)
+	out.Boss.Yaw = lerpAngle(s.prevSnap.Boss.Yaw, s.snapshot.Boss.Yaw, alpha)
+
+	prevByPeer := make(map[netplay.PeerID]protocol.PlayerSnapshot, len(s.prevSnap.Players))
+	for _, pp := range s.prevSnap.Players {
+		prevByPeer[pp.PeerID] = pp
+	}
+	players := make([]protocol.PlayerSnapshot, len(s.snapshot.Players))
+	copy(players, s.snapshot.Players)
+	for i := range players {
+		if prev, ok := prevByPeer[players[i].PeerID]; ok {
+			players[i].X = lerpF32(prev.X, players[i].X, alpha)
+			players[i].Y = lerpF32(prev.Y, players[i].Y, alpha)
+			players[i].Z = lerpF32(prev.Z, players[i].Z, alpha)
+			players[i].Yaw = lerpAngle(prev.Yaw, players[i].Yaw, alpha)
+		}
+	}
+	out.Players = players
+	return out, true
+}
+
 // PeerID returns the server-assigned PeerID (or 0 before Welcome).
 func (s *Session) PeerID() netplay.PeerID {
 	s.mu.Lock()
@@ -137,4 +204,19 @@ func sendReliableOrFallback(tr netplay.Transport, to netplay.PeerID, payload []b
 		return tr.Send(to, netplay.ChannelUnreliable, payload)
 	}
 	return err
+}
+
+func lerpF32(a, b, t float32) float32 {
+	return a + (b-a)*t
+}
+
+func lerpAngle(a, b, t float32) float32 {
+	diff := b - a
+	for diff > math.Pi {
+		diff -= 2 * math.Pi
+	}
+	for diff < -math.Pi {
+		diff += 2 * math.Pi
+	}
+	return a + diff*t
 }

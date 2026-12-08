@@ -2,11 +2,20 @@
 
 基于 [NSGo](https://github.com/nsgo-dev/nsgo) 与 [NSGo Game](https://github.com/nsgo-dev/game) 构建的纯 Go 卡通渲染 3D 副本 MMORPG Monorepo，一套代码覆盖 macOS、Windows、Linux、iOS、Android 与 WebAssembly。
 
+## 当前垂直切片能力
+
+- **单机与联机同源权威架构**：不传 `-ws` 时，客户端自动在进程内通过 `netplay` Loopback 拉起同一套 `pkg/server` + `pkg/sim` 权威服；传入 `-ws` 即可直连独立专用服。
+- **战法牧铁三角（12 个 YAML 驱动专属技能）**：
+  - **Vanguard（坦克，`-class 0`）**：`Shield Slam`（盾击高仇恨）、`Taunt Roar`（强嘲讽）、`Aegis Ward`（50% 减伤护盾）、`Disrupt Bash`（近战打断）
+  - **Cleric（治疗，`-class 1`）**：`Radiant Bolt`（圣光箭）、`Holy Mend`（单体/智能治疗队友）、`Purify Pulse`（驱散诅咒 + 回复）、`Sanctuary`（全队护盾与持续回血）
+  - **Arcanist（输出，`-class 2`）**：`Arcane Bolt`（奥术飞弹）、`Solar Burn`（3 层灼烧 DoT）、`Counterspell`（远程打断）、`Starfall`（高爆发星落）
+- **两阶段副本 Boss（Aether Sentinel）**：仇恨追击普攻、红色躲避圈 `Solar Nova`、可打断读条 `Void Bolt`（打断成功使 Boss 进入易伤，漏断则施加可驱散的 `Abyssal Curse` 诅咒）、以及二阶段金青色分摊圈 `Aether Convergence`。
+- **AI 队友自动补位**：单人或双人进本时自动补齐缺失的坦/奶/输出角色（会自动躲红圈、进分摊圈、嘲讽、驱散、治疗和打断）；真人加入对应职业时自动让位。
+- **3D 卡通渲染 + 原生 MMO HUD**：三阶色阶阴影 + 平滑法线屏幕等宽描边 + 技能 3D 弹道/治疗光柱/打断星芒 + 客户端快照插值，配合 NSGo 原生小队框架（`F1`–`F3` 选队友）、Boss 施法打断提示、战斗事件流与动态职业技能冷却栏。
+
 ## 快速开始
 
-### 单人直接启动（内置同进程权威服）
-
-开发和单人试玩无需先开服务端，客户端默认通过 `netplay` Loopback 在进程内拉起完整的权威服务端：
+### 单人直接启动（内置权威服 + AI 铁三角队友）
 
 ```sh
 make dev-client
@@ -15,8 +24,9 @@ make dev-client
 基础操作：
 - `WASD` / 方向键：移动（移动会打断当前读条）
 - 鼠标左键拖拽：旋转轨道镜头
-- `1`–`4`：释放技能（奥术飞弹 / 阳炎灼烧 / 圣盾庇护 / 光辉愈合）
-- `Tab`：锁定副本 Boss
+- `1`–`4`：释放当前职业专属技能
+- `Tab`：锁定 Boss · `F1`–`F3`：选中队友（治疗/驱散目标）
+- `R`：重置副本
 
 ### 多人联机（连接独立专用服）
 
@@ -30,6 +40,7 @@ make run-server
 
 ```sh
 cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -name Vanguard -class 0
+cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -name Cleric -class 1
 cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -name Arcanist -class 2
 ```
 
@@ -37,9 +48,9 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 
 ```sh
 make test          # 运行 data / protocol / sim / server / cmd 单元测试与联机集成测试 (-race)
-make test-headless # 运行 headless NSGo 客户端端到端测试
+make test-headless # 运行 headless 客户端玩法与 3D Toon 渲染像素测试
 make vet-all       # 跨平台 vet（本机 / Linux / Windows / WebAssembly）
 make build-server  # 构建零 cgo 的独立专用服二进制
 ```
 
-详细架构与扩展路线见 [ARCHITECTURE.md](ARCHITECTURE.md)。
+详细架构与后续路线见 [ARCHITECTURE.md](ARCHITECTURE.md)。

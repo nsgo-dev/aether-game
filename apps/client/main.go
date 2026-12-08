@@ -1,7 +1,8 @@
 // Command client runs the cross-platform 3D Toon MMORPG client built with NSGo
 // and NSGo Game. By default it starts an embedded in-process authoritative
-// server over netplay loopback so `go tool nsgo dev` launches straight into
-// gameplay; pass -ws to connect to a dedicated server instead.
+// server over netplay loopback with AI trinity companions so `go tool nsgo dev`
+// launches straight into a 3-role dungeon encounter; pass -ws to connect to a
+// dedicated server instead.
 package main
 
 import (
@@ -15,7 +16,8 @@ func main() {
 	wsURL := flag.String("ws", "", "dedicated server WebSocket URL (empty runs an embedded local authoritative server)")
 	room := flag.String("room", "spire-01", "dungeon room tag to join")
 	name := flag.String("name", "Traveler", "character display name")
-	classIdx := flag.Uint("class", 0, "character class index (0=Vanguard, 1=Cleric, 2=Arcanist)")
+	classIdx := flag.Uint("class", 2, "character class index (0=Vanguard, 1=Cleric, 2=Arcanist)")
+	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI companions in local server mode")
 	flag.Parse()
 
 	opts := appOptions{
@@ -23,6 +25,7 @@ func main() {
 		room:     *room,
 		name:     *name,
 		classIdx: uint8(*classIdx),
+		fillBots: *fillBots,
 	}
 
 	nsgo.Run(

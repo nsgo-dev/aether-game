@@ -2,11 +2,20 @@
 
 A cel-shaded 3D dungeon MMORPG built in pure Go on [NSGo](https://github.com/nsgo-dev/nsgo) and [NSGo Game](https://github.com/nsgo-dev/game) — one codebase across macOS, Windows, Linux, iOS, Android, and WebAssembly.
 
+## Features in the Current Vertical Slice
+
+- **Authoritative From Day One**: Solo local launches run the exact same `pkg/server` + `pkg/sim` stack in-process over `netplay` loopback; passing `-ws` connects to a standalone dedicated server.
+- **Trinity Roles (12 YAML-Driven Skills)**:
+  - **Vanguard (Tank, `-class 0`)**: `Shield Slam`, `Taunt Roar`, `Aegis Ward`, `Disrupt Bash` (interrupt)
+  - **Cleric (Healer, `-class 1`)**: `Radiant Bolt`, `Holy Mend` (targeted/smart ally heal), `Purify Pulse` (curse dispel), `Sanctuary` (party shield + HoT)
+  - **Arcanist (DPS, `-class 2`)**: `Arcane Bolt`, `Solar Burn` (stacking DoT), `Counterspell` (ranged interrupt), `Starfall` (burst)
+- **2-Phase Dungeon Boss (`Aether Sentinel`)**: Threat-driven melee, red `Solar Nova` avoid circle, interruptible `Void Bolt` (grants `Exposed` on interrupt; inflicts dispellable `Abyssal Curse` if missed), and Phase 2 gold `Aether Convergence` stack-share marker.
+- **AI Party Companions**: Missing Tank/Healer/DPS roles auto-fill with AI bots that dodge circles, soak stacks, taunt, heal, dispel, and interrupt — and seamlessly yield when human players join.
+- **3D Toon Rendering + Native MMO HUD**: 3-band cel shading with smooth-normal screen-space outlines, 3D skill VFX, client snapshot interpolation, party frames (`F1`–`F3` ally select), boss cast bar, and dynamic per-class cooldown bar.
+
 ## Quick Start
 
-### Play locally (embedded authoritative server)
-
-No separate server process is required for solo testing; the client boots an in-process `pkg/server.Server` over `netplay` loopback automatically:
+### Play locally (embedded authoritative server + AI trinity)
 
 ```sh
 make dev-client
@@ -15,8 +24,9 @@ make dev-client
 Controls:
 - `WASD` / Arrow keys: Move (moving interrupts active spell casts)
 - Left mouse drag: Orbit camera
-- `1`–`4`: Cast abilities (`Arcane Bolt`, `Solar Burn`, `Aegis Ward`, `Radiant Mend`)
-- `Tab`: Target encounter boss
+- `1`–`4`: Cast class abilities
+- `Tab`: Target encounter boss · `F1`–`F3`: Select party member (for heals/dispels)
+- `R`: Restart encounter
 
 ### Play multiplayer against the dedicated server
 
@@ -30,6 +40,7 @@ Terminal 2+ (launch clients connected to the same room):
 
 ```sh
 cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -name Vanguard -class 0
+cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -name Cleric -class 1
 cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -name Arcanist -class 2
 ```
 
@@ -37,7 +48,7 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 
 ```sh
 make test          # unit + loopback + WebSocket integration tests with -race
-make test-headless # headless NSGo client end-to-end test
+make test-headless # headless NSGo client gameplay & 3D Toon pixel render tests
 make vet-all       # native + Linux + Windows + WebAssembly go vet
 make build-server  # pure-Go static dedicated server binary
 ```

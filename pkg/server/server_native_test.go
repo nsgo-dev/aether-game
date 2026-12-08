@@ -45,7 +45,7 @@ func TestWebSocketEndToEnd(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
-		if err := sess.Step(protocol.Input{CastSlot: 2}); err != nil {
+		if err := sess.Step(protocol.Input{CastSlot: 1}); err != nil {
 			t.Fatalf("sess.Step: %v", err)
 		}
 		if snap, ok := sess.Snapshot(); ok && len(snap.Players) == 1 && snap.Boss.HP < snap.Boss.MaxHP {

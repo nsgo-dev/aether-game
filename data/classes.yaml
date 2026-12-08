@@ -3,27 +3,99 @@ classes:
   - id: vanguard
     name: Vanguard
     role: tank
-    maxHealth: 340
+    maxHealth: 360
     maxMana: 100
     moveSpeed: 7.4
-    threatMultiplier: 2.0
+    threatMultiplier: 2.2
     accentHex: "#38bdf8"
-    abilities: [arcane-bolt, solar-burn, aegis-ward, radiant-mend]
+    skills:
+      - id: shield-slam
+        label: Shield Slam
+        kind: damage
+        manaCost: 8
+        threat: 130
+        range: 4.5
+      - id: taunt-roar
+        label: Taunt Roar
+        kind: taunt
+        manaCost: 10
+        threat: 220
+        range: 14.0
+      - id: aegis-ward
+        label: Aegis Ward
+        kind: self-buff
+        manaCost: 12
+        threat: 60
+        range: 0
+      - id: disrupt-bash
+        label: Disrupt Bash
+        kind: interrupt
+        manaCost: 10
+        threat: 90
+        range: 4.8
   - id: cleric
     name: Cleric
     role: healer
-    maxHealth: 240
-    maxMana: 120
+    maxHealth: 250
+    maxMana: 140
     moveSpeed: 7.5
-    threatMultiplier: 0.7
+    threatMultiplier: 0.65
     accentHex: "#4ade80"
-    abilities: [arcane-bolt, solar-burn, aegis-ward, radiant-mend]
+    skills:
+      - id: radiant-bolt
+        label: Radiant Bolt
+        kind: damage
+        manaCost: 10
+        threat: 35
+        range: 16.0
+      - id: holy-mend
+        label: Holy Mend
+        kind: heal-ally
+        manaCost: 16
+        threat: 45
+        range: 18.0
+      - id: purify-pulse
+        label: Purify Pulse
+        kind: dispel
+        manaCost: 14
+        threat: 35
+        range: 18.0
+      - id: sanctuary-barrier
+        label: Sanctuary
+        kind: party-buff
+        manaCost: 24
+        threat: 55
+        range: 18.0
   - id: arcanist
     name: Arcanist
     role: dps
-    maxHealth: 220
-    maxMana: 120
+    maxHealth: 225
+    maxMana: 130
     moveSpeed: 7.8
     threatMultiplier: 1.0
     accentHex: "#f472b6"
-    abilities: [arcane-bolt, solar-burn, aegis-ward, radiant-mend]
+    skills:
+      - id: arcane-bolt
+        label: Arcane Bolt
+        kind: damage
+        manaCost: 10
+        threat: 48
+        range: 16.5
+      - id: solar-burn
+        label: Solar Burn
+        kind: damage
+        manaCost: 12
+        threat: 55
+        range: 16.5
+      - id: frost-interrupt
+        label: Counterspell
+        kind: interrupt
+        manaCost: 12
+        threat: 40
+        range: 16.5
+      - id: starfall-burst
+        label: Starfall
+        kind: damage
+        manaCost: 22
+        threat: 95
+        range: 16.5

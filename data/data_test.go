@@ -11,11 +11,21 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load() error: %v", err)
 	}
-	if len(bundle.Abilities.Abilities) < 4 {
-		t.Fatalf("abilities count = %d, want >= 4", len(bundle.Abilities.Abilities))
+	if len(bundle.Abilities.Abilities) != 12 {
+		t.Fatalf("abilities count = %d, want 12 (4 per role)", len(bundle.Abilities.Abilities))
 	}
 	if len(bundle.Classes.Classes) != 3 {
 		t.Fatalf("classes count = %d, want 3", len(bundle.Classes.Classes))
+	}
+	for _, cls := range bundle.Classes.Classes {
+		if len(cls.Skills) != 4 {
+			t.Fatalf("class %s skills = %d, want 4", cls.ID, len(cls.Skills))
+		}
+	}
+	for _, reqEffect := range []string{"abyssal-curse", "boss-exposed", "sanctuary-hot", "sanctuary-ward"} {
+		if _, ok := bundle.Effects[reqEffect]; !ok {
+			t.Fatalf("missing required effect %q in stats.yaml", reqEffect)
+		}
 	}
 	sheet, err := bundle.Stats.NewSheet()
 	if err != nil {

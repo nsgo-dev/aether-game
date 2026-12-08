@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/server"
@@ -25,43 +26,47 @@ const (
 	dragTurnRate = 0.008
 )
 
-var skillNames = [protocol.AbilitySlots]string{
-	"1 Arcane Bolt",
-	"2 Solar Burn",
-	"3 Aegis Ward",
-	"4 Radiant Mend",
-}
-
 type appOptions struct {
 	wsURL      string
 	room       string
 	name       string
 	classIdx   uint8
+	fillBots   bool
 	transport  netplay.Transport
 	serverPeer netplay.PeerID
 }
 
 type hudViewModel struct {
-	connected bool
-	mode      string
-	roomID    uint64
-	tick      uint64
-	bossHP    int32
-	bossMaxHP int32
-	bossCast  string
-	bossProg  float32
-	partyLine string
-	selfHP    int32
-	selfMaxHP int32
-	selfMana  int32
-	selfMaxMP int32
-	castSlot  uint8
-	castProg  float32
-	cooldowns [protocol.AbilitySlots]float32
-	shielded  bool
+	connected         bool
+	mode              string
+	roomID            uint64
+	encounterState    uint8
+	encounterSec      float32
+	bossHP            int32
+	bossMaxHP         int32
+	bossPhase         uint8
+	bossCast          string
+	bossProg          float32
+	bossInterruptible bool
+	bossExposed       bool
+	partyLine         string
+	feedLine          string
+	bannerLine        string
+	className         string
+	skillLabels       [protocol.AbilitySlots]string
+	selfHP            int32
+	selfMaxHP         int32
+	selfMana          int32
+	selfMaxMP         int32
+	castSlot          uint8
+	castProg          float32
+	cooldowns         [protocol.AbilitySlots]float32
+	shielded          bool
+	cursed            bool
 }
 
 type clientApp struct {
+	bundle    *data.Bundle
 	actions   *input.Actions
 	session   *client.Session
 	renderer  toonRenderer
@@ -69,16 +74,25 @@ type clientApp struct {
 	hud       *core.Signal[hudViewModel]
 	gpuStatus *core.Signal[string]
 
-	camYaw    float32
-	dragging  bool
-	lastMouse core.Point
+	camYaw     float32
+	dragging   bool
+	lastMouse  core.Point
+	allyTarget netplay.PeerID
 
-	lastSnap protocol.Snapshot
-	hasSnap  bool
+	lastSnap    protocol.Snapshot
+	hasSnap     bool
+	seenEventID uint32
+	vfx         []activeVFX
+	combatFeed  []string
 }
 
 func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	desktop.SetTitle(cx, "Aether")
+
+	bundle, err := data.Load()
+	if err != nil {
+		panic(fmt.Errorf("load embedded game data: %w", err))
+	}
 
 	actions := input.NewActions()
 	actions.Bind("left", input.Key("a"), input.Key("left"))
@@ -90,19 +104,33 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("skill3", input.Key("3"))
 	actions.Bind("skill4", input.Key("4"))
 	actions.Bind("target", input.Key("tab"))
+	actions.Bind("ally1", input.Key("f1"))
+	actions.Bind("ally2", input.Key("f2"))
+	actions.Bind("ally3", input.Key("f3"))
+	actions.Bind("restart", input.Key("r"))
 	actions.BindAxis("move_x", "left", "right")
 	actions.BindAxis("move_z", "forward", "backward")
 	stopKeys := actions.WatchKeys(cx)
 
+	clsDef := bundle.ClassByIndex(opts.classIdx)
+	var defaultSkills [protocol.AbilitySlots]string
+	for i := range protocol.AbilitySlots {
+		defaultSkills[i] = fmt.Sprintf("%d %s", i+1, clsDef.Skills[i].Label)
+	}
+
 	app := &clientApp{
-		actions:   actions,
-		hud:       core.NewSignal(cx, hudViewModel{mode: "Connecting..."}),
+		bundle: bundle,
+		actions: actions,
+		hud: core.NewSignal(cx, hudViewModel{
+			mode:        "Connecting...",
+			className:   clsDef.Name,
+			skillLabels: defaultSkills,
+		}),
 		gpuStatus: core.NewSignal(cx, ""),
 	}
 
 	var tr netplay.Transport
 	var serverPeer netplay.PeerID
-	var err error
 	var cancelLocal context.CancelFunc
 	var localDone chan error
 
@@ -120,6 +148,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		srv := server.New(lb, server.Config{
 			RoomCapacity: 5,
 			TickRate:     sim.DefaultTickRate,
+			FillBots:     opts.fillBots,
 			HostStep:     2 * time.Millisecond,
 		})
 		ctx, cancel := context.WithCancel(context.Background())
@@ -132,7 +161,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	}
 
 	if err != nil {
-		app.hud.Set(hudViewModel{mode: fmt.Sprintf("Connect failed: %v", err)})
+		app.hud.Set(hudViewModel{mode: fmt.Sprintf("Connect failed: %v", err), skillLabels: defaultSkills})
 	} else {
 		app.session = client.NewSession(tr, serverPeer, client.Options{
 			Room:  opts.room,
@@ -170,9 +199,19 @@ func (a *clientApp) step() {
 		return
 	}
 
+	// Friendly party selection via F1-F3 (for Cleric single-target healing/dispelling).
+	if a.hasSnap {
+		if a.actions.JustPressed("ally1") && len(a.lastSnap.Players) >= 1 {
+			a.allyTarget = a.lastSnap.Players[0].PeerID
+		} else if a.actions.JustPressed("ally2") && len(a.lastSnap.Players) >= 2 {
+			a.allyTarget = a.lastSnap.Players[1].PeerID
+		} else if a.actions.JustPressed("ally3") && len(a.lastSnap.Players) >= 3 {
+			a.allyTarget = a.lastSnap.Players[2].PeerID
+		}
+	}
+
 	rawX := float32(a.actions.Axis("move_x"))
 	rawZ := float32(a.actions.Axis("move_z"))
-	// Rotate planar input by camera orbit yaw so W moves forward along view direction.
 	sinY := float32(math.Sin(float64(a.camYaw)))
 	cosY := float32(math.Cos(float64(a.camYaw)))
 	worldX := rawX*cosY + rawZ*sinY
@@ -193,38 +232,119 @@ func (a *clientApp) step() {
 	if a.actions.JustPressed("target") {
 		flags |= protocol.InputFlagTabTarget
 	}
+	if a.actions.JustPressed("restart") {
+		flags |= protocol.InputFlagRestart
+	}
 
 	_ = a.session.Step(protocol.Input{
-		MoveX:    worldX,
-		MoveZ:    worldZ,
-		Yaw:      a.camYaw,
-		TargetID: sim.BossEntityID,
-		CastSlot: castSlot,
-		Flags:    flags,
+		MoveX:      worldX,
+		MoveZ:      worldZ,
+		Yaw:        a.camYaw,
+		TargetID:   sim.BossEntityID,
+		AllyTarget: uint32(a.allyTarget),
+		CastSlot:   castSlot,
+		Flags:      flags,
 	})
+
+	now := time.Now()
+	a.pruneVFX(now)
 
 	if snap, ok := a.session.Snapshot(); ok {
 		a.lastSnap = snap
 		a.hasSnap = true
-		a.hud.Set(buildHUDModel(snap, a.session.PeerID(), a.mode))
+		a.ingestEvents(snap.Events, now)
+		a.hud.Set(a.buildHUDModel(snap))
 	}
 }
 
-func buildHUDModel(snap protocol.Snapshot, localPeer netplay.PeerID, mode string) hudViewModel {
-	vm := hudViewModel{
-		connected: true,
-		mode:      mode,
-		roomID:    snap.RoomID,
-		tick:      snap.Tick,
-		bossHP:    snap.Boss.HP,
-		bossMaxHP: snap.Boss.MaxHP,
-		bossCast:  snap.Boss.CastName,
-		bossProg:  snap.Boss.CastProgress,
+func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
+	for _, ev := range events {
+		if ev.ID <= a.seenEventID {
+			continue
+		}
+		a.seenEventID = ev.ID
+
+		dur := 450 * time.Millisecond
+		if ev.Kind == protocol.EventInterrupt || ev.Kind == protocol.EventPhaseChange {
+			dur = 650 * time.Millisecond
+		}
+		a.vfx = append(a.vfx, activeVFX{ev: ev, startedAt: now, duration: dur})
+
+		if msg := formatFeedEvent(ev); msg != "" {
+			a.combatFeed = append(a.combatFeed, msg)
+			if len(a.combatFeed) > 5 {
+				a.combatFeed = a.combatFeed[len(a.combatFeed)-5:]
+			}
+		}
 	}
+}
+
+func (a *clientApp) pruneVFX(now time.Time) {
+	if len(a.vfx) == 0 {
+		return
+	}
+	kept := a.vfx[:0]
+	for _, fx := range a.vfx {
+		if now.Sub(fx.startedAt) < fx.duration {
+			kept = append(kept, fx)
+		}
+	}
+	a.vfx = kept
+}
+
+func formatFeedEvent(ev protocol.CombatEvent) string {
+	switch ev.Kind {
+	case protocol.EventInterrupt:
+		return fmt.Sprintf("INTERRUPT  %s", ev.Label)
+	case protocol.EventDispel:
+		if ev.Value > 0 {
+			return fmt.Sprintf("DISPEL     %s", ev.Label)
+		}
+		return ""
+	case protocol.EventPhaseChange:
+		return fmt.Sprintf("PHASE %d    %s", ev.Value, ev.Label)
+	case protocol.EventStackResolve:
+		return fmt.Sprintf("CONVERGE   %s", ev.Label)
+	case protocol.EventTaunt:
+		return "TAUNT      Threat secured"
+	default:
+		return ""
+	}
+}
+
+func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
+	localPeer := a.session.PeerID()
+	vm := hudViewModel{
+		connected:         true,
+		mode:              a.mode,
+		roomID:            snap.RoomID,
+		encounterState:    snap.EncounterState,
+		encounterSec:      snap.EncounterSec,
+		bossHP:            snap.Boss.HP,
+		bossMaxHP:         snap.Boss.MaxHP,
+		bossPhase:         max(uint8(1), snap.Boss.Phase),
+		bossCast:          snap.Boss.CastName,
+		bossProg:          snap.Boss.CastProgress,
+		bossInterruptible: snap.Boss.Flags&protocol.BossFlagInterruptible != 0,
+		bossExposed:       snap.Boss.Flags&protocol.BossFlagExposed != 0,
+		feedLine:          strings.Join(a.combatFeed, "\n"),
+	}
+
 	var party []string
-	for _, p := range snap.Players {
-		tag := ""
+	var totalDmg, totalHeal int32
+	for i, p := range snap.Players {
+		totalDmg += p.DamageDone
+		totalHeal += p.HealingDone
+		prefix := fmt.Sprintf("F%d ", i+1)
+		if p.PeerID == a.allyTarget {
+			prefix = fmt.Sprintf(">F%d ", i+1)
+		}
 		if p.PeerID == localPeer {
+			cls := a.bundle.ClassByIndex(p.Class)
+			vm.className = cls.Name
+			for s := range protocol.AbilitySlots {
+				vm.skillLabels[s] = fmt.Sprintf("%d %s", s+1, cls.Skills[s].Label)
+			}
 			vm.selfHP = p.HP
 			vm.selfMaxHP = p.MaxHP
 			vm.selfMana = p.Mana
@@ -233,11 +353,28 @@ func buildHUDModel(snap protocol.Snapshot, localPeer netplay.PeerID, mode string
 			vm.castProg = p.CastProgress
 			vm.cooldowns = p.Cooldowns
 			vm.shielded = p.Flags&protocol.PlayerFlagShielded != 0
-			tag = "*"
+			vm.cursed = p.Flags&protocol.PlayerFlagCursed != 0
 		}
-		party = append(party, fmt.Sprintf("%s%s  HP %d/%d  Threat %d", tag, p.Name, p.HP, p.MaxHP, p.Threat))
+		badges := ""
+		if p.Flags&protocol.PlayerFlagShielded != 0 {
+			badges += " [SHIELD]"
+		}
+		if p.Flags&protocol.PlayerFlagCursed != 0 {
+			badges += " [CURSE]"
+		}
+		if p.Flags&protocol.PlayerFlagDown != 0 {
+			badges += " [DOWN]"
+		}
+		party = append(party, fmt.Sprintf("%s%s  %d/%d  T:%d%s", prefix, p.Name, p.HP, p.MaxHP, p.Threat, badges))
 	}
 	vm.partyLine = strings.Join(party, "\n")
+
+	switch snap.EncounterState {
+	case protocol.EncounterVictory:
+		vm.bannerLine = fmt.Sprintf("VICTORY  %.1fs  ·  DMG %d  ·  HEAL %d  ·  Press R to restart", snap.EncounterSec, totalDmg, totalHeal)
+	case protocol.EncounterWipe:
+		vm.bannerLine = fmt.Sprintf("PARTY WIPED  %.1fs  ·  Press R to retry", snap.EncounterSec)
+	}
 	return vm
 }
 
@@ -295,10 +432,15 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				},
 				OnFrame: func(frame *gpu.Frame) {
 					peerID := netplay.PeerID(0)
+					snap := a.lastSnap
+					now := time.Now()
 					if a.session != nil {
 						peerID = a.session.PeerID()
+						if interp, ok := a.session.InterpolatedSnapshot(now); ok {
+							snap = interp
+						}
 					}
-					if err := a.renderer.draw(frame, a.lastSnap, peerID, a.camYaw); err != nil {
+					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.vfx, now); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 					}
 				},
@@ -315,7 +457,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 
 func (a *clientApp) hudOverlay() core.Node {
 	panel := core.Style{
-		Background:   core.RGBA(0x0f172a, 0.76),
+		Background:   core.RGBA(0x0f172a, 0.78),
 		CornerRadius: 10,
 		Padding:      core.Symmetric(8, 12),
 		Gap:          4,
@@ -327,20 +469,21 @@ func (a *clientApp) hudOverlay() core.Node {
 	skillSlot := func(idx int) core.Node {
 		return core.View{
 			Style: core.Style{
-				Background:   core.RGBA(0x1e293b, 0.85),
+				Background:   core.RGBA(0x1e293b, 0.88),
 				CornerRadius: 8,
 				Padding:      core.Symmetric(6, 10),
-				MinWidth:     core.Pt(118),
+				MinWidth:     core.Pt(126),
 			},
 			Children: []core.Node{
 				core.Text{
 					TestID: fmt.Sprintf("skill-%d", idx+1),
 					ContentFunc: func() string {
 						vm := a.hud.Get()
+						label := vm.skillLabels[idx]
 						if cd := vm.cooldowns[idx]; cd > 0.05 {
-							return fmt.Sprintf("%s (%.1fs)", skillNames[idx], cd)
+							return fmt.Sprintf("%s (%.1fs)", label, cd)
 						}
-						return skillNames[idx]
+						return label
 					},
 					Style: textStyle(12, core.RGB(0xf8fafc)),
 				},
@@ -361,7 +504,7 @@ func (a *clientApp) hudOverlay() core.Node {
 			JustifyContent: core.JustifySpaceBetween,
 		},
 		Children: []core.Node{
-			// Top bar: party frames (left) + boss target frame (center) + session status (right).
+			// Top bar: party frames (left) + boss frame (center) + session & combat feed (right).
 			core.View{
 				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart, Gap: 12},
 				Children: []core.Node{
@@ -382,43 +525,75 @@ func (a *clientApp) hudOverlay() core.Node {
 						},
 					},
 					core.View{
-						Style: panel,
+						Style: core.Style{AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
-							core.Text{
-								TestID: "boss-frame",
-								ContentFunc: func() string {
-									vm := a.hud.Get()
-									if !vm.connected {
-										return "Aether Sentinel"
-									}
-									if vm.bossCast != "" {
-										return fmt.Sprintf("Aether Sentinel  %d / %d  [%s %.0f%%]", vm.bossHP, vm.bossMaxHP, vm.bossCast, vm.bossProg*100)
-									}
-									return fmt.Sprintf("Aether Sentinel  %d / %d", vm.bossHP, vm.bossMaxHP)
+							core.View{
+								Style: panel,
+								Children: []core.Node{
+									core.Text{
+										TestID: "boss-frame",
+										ContentFunc: func() string {
+											vm := a.hud.Get()
+											if !vm.connected {
+												return "Aether Sentinel"
+											}
+											line := fmt.Sprintf("Aether Sentinel  P%d  %d / %d", vm.bossPhase, vm.bossHP, vm.bossMaxHP)
+											if vm.bossExposed {
+												line += "  [EXPOSED]"
+											}
+											if vm.bossCast != "" {
+												tag := ""
+												if vm.bossInterruptible {
+													tag = " INTERRUPT!"
+												}
+												line += fmt.Sprintf("  [%s %.0f%%%s]", vm.bossCast, vm.bossProg*100, tag)
+											}
+											return line
+										},
+										Style: textStyle(14, core.RGB(0xfca5a5)),
+									},
 								},
-								Style: textStyle(14, core.RGB(0xfca5a5)),
+							},
+							core.Text{
+								TestID: "encounter-banner",
+								ContentFunc: func() string {
+									return a.hud.Get().bannerLine
+								},
+								Style: textStyle(13, core.RGB(0xfde047)),
 							},
 						},
 					},
 					core.View{
-						Style: panel,
+						Style: core.Style{AlignItems: core.AlignEnd, Gap: 6},
 						Children: []core.Node{
-							core.Text{
-								TestID: "net-status",
-								ContentFunc: func() string {
-									vm := a.hud.Get()
-									if gpuErr := a.gpuStatus.Get(); gpuErr != "" {
-										return gpuErr
-									}
-									return fmt.Sprintf("Room %d · %s", vm.roomID, vm.mode)
+							core.View{
+								Style: panel,
+								Children: []core.Node{
+									core.Text{
+										TestID: "net-status",
+										ContentFunc: func() string {
+											vm := a.hud.Get()
+											if gpuErr := a.gpuStatus.Get(); gpuErr != "" {
+												return gpuErr
+											}
+											return fmt.Sprintf("Room %d · %s · %.0fs", vm.roomID, vm.mode, vm.encounterSec)
+										},
+										Style: textStyle(12, core.RGB(0x93c5fd)),
+									},
 								},
-								Style: textStyle(12, core.RGB(0x93c5fd)),
+							},
+							core.Text{
+								TestID: "combat-feed",
+								ContentFunc: func() string {
+									return a.hud.Get().feedLine
+								},
+								Style: textStyle(11, core.RGB(0xfef08a)),
 							},
 						},
 					},
 				},
 			},
-			// Bottom bar: player vitals + cast indicator + 1-4 action bar.
+			// Bottom bar: player vitals + cast bar + dynamic role 1-4 skill bar.
 			core.View{
 				Style: core.Style{AlignItems: core.AlignCenter, Gap: 8},
 				Children: []core.Node{
@@ -429,12 +604,15 @@ func (a *clientApp) hudOverlay() core.Node {
 								TestID: "player-vitals",
 								ContentFunc: func() string {
 									vm := a.hud.Get()
-									status := fmt.Sprintf("HP %d/%d   MP %d/%d", vm.selfHP, vm.selfMaxHP, vm.selfMana, vm.selfMaxMP)
+									status := fmt.Sprintf("%s   HP %d/%d   MP %d/%d", vm.className, vm.selfHP, vm.selfMaxHP, vm.selfMana, vm.selfMaxMP)
 									if vm.shielded {
-										status += "   [Aegis]"
+										status += "   [SHIELD]"
+									}
+									if vm.cursed {
+										status += "   [CURSE]"
 									}
 									if vm.castSlot > 0 {
-										status += fmt.Sprintf("   Casting %s %.0f%%", skillNames[vm.castSlot-1], vm.castProg*100)
+										status += fmt.Sprintf("   Casting %s %.0f%%", vm.skillLabels[vm.castSlot-1], vm.castProg*100)
 									}
 									return status
 								},

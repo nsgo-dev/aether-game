@@ -20,6 +20,7 @@ import (
 type Config struct {
 	RoomCapacity  int
 	TickRate      int
+	FillBots      bool
 	IdleTimeout   time.Duration
 	EmptyTimeout  time.Duration
 	HostStep      time.Duration
@@ -313,6 +314,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	if err != nil {
 		panic(fmt.Errorf("server: init room %d world: %w", roomID, err))
 	}
+	world.SetFillBots(s.cfg.FillBots)
 
 	s.started.Add(1)
 	if s.cfg.OnMatchStart != nil {

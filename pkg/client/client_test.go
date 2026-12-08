@@ -2,6 +2,7 @@ package client_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -20,7 +21,6 @@ func TestSessionHandshakeAndInputSequence(t *testing.T) {
 	})
 	defer sess.Close()
 
-	// First Step transmits Join.
 	if err := sess.Step(protocol.Input{}); err != nil {
 		t.Fatalf("first Step: %v", err)
 	}
@@ -36,12 +36,11 @@ func TestSessionHandshakeAndInputSequence(t *testing.T) {
 		t.Fatalf("unexpected join: %+v", join)
 	}
 
-	// Server replies Welcome; next Step sends sequenced Input.
 	welcome := protocol.EncodeWelcome(protocol.Welcome{RoomID: 10, PeerID: 2, TickRate: 30, ArenaRadius: 18})
 	if err := srv.Send(2, netplay.ChannelReliableOrdered, welcome); err != nil {
 		t.Fatalf("send welcome: %v", err)
 	}
-	if err := sess.Step(protocol.Input{MoveX: 1, CastSlot: 2}); err != nil {
+	if err := sess.Step(protocol.Input{MoveX: 1, AllyTarget: 3, CastSlot: 2}); err != nil {
 		t.Fatalf("second Step: %v", err)
 	}
 	if sess.RoomID() != 10 || sess.PeerID() != 2 {
@@ -56,7 +55,32 @@ func TestSessionHandshakeAndInputSequence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeInput: %v", err)
 	}
-	if in.Seq != 1 || in.MoveX != 1 || in.CastSlot != 2 {
+	if in.Seq != 1 || in.MoveX != 1 || in.AllyTarget != 3 || in.CastSlot != 2 {
 		t.Fatalf("unexpected input: %+v", in)
+	}
+
+	// Verify snapshot interpolation blends smoothly between consecutive ticks.
+	snap1 := protocol.EncodeSnapshot(protocol.Snapshot{
+		RoomID: 10,
+		Tick:   1,
+		Boss:   protocol.BossSnapshot{EntityID: 1, X: 0, Z: 0},
+	})
+	snap2 := protocol.EncodeSnapshot(protocol.Snapshot{
+		RoomID: 10,
+		Tick:   2,
+		Boss:   protocol.BossSnapshot{EntityID: 1, X: 10, Z: 0},
+	})
+	_ = srv.Send(2, netplay.ChannelUnreliable, snap1)
+	sess.Poll()
+	time.Sleep(15 * time.Millisecond)
+	_ = srv.Send(2, netplay.ChannelUnreliable, snap2)
+	sess.Poll()
+
+	interp, ok := sess.InterpolatedSnapshot(time.Now().Add(5 * time.Millisecond))
+	if !ok {
+		t.Fatal("expected interpolated snapshot")
+	}
+	if interp.Boss.X <= 0 || interp.Boss.X > 10 {
+		t.Fatalf("unexpected interpolated boss X: %v", interp.Boss.X)
 	}
 }

@@ -33,6 +33,7 @@ func main() {
 	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix")
 	roomSize := flag.Int("room-size", 5, "maximum players per dungeon room")
 	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
+	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI party companions")
 	idle := flag.Duration("idle", 2*time.Minute, "stop an empty room's encounter after this duration")
 	flag.Parse()
 
@@ -48,6 +49,7 @@ func main() {
 		serverCfg: server.Config{
 			RoomCapacity: *roomSize,
 			TickRate:     *rate,
+			FillBots:     *fillBots,
 			IdleTimeout:  *idle,
 		},
 	}, logger)

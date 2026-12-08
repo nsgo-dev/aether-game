@@ -1,7 +1,7 @@
 version: 2
 name: Aether
 id: dev.nsgo.aether
-appVersion: 0.1.0
+appVersion: 0.2.0
 window:
   width: 1120
   height: 680
@@ -53,6 +53,22 @@ input:
       bindings:
         - kind: keyCode
           code: Tab
+    - name: ally1
+      bindings:
+        - kind: keyCode
+          code: F1
+    - name: ally2
+      bindings:
+        - kind: keyCode
+          code: F2
+    - name: ally3
+      bindings:
+        - kind: keyCode
+          code: F3
+    - name: restart
+      bindings:
+        - kind: keyCode
+          code: KeyR
   axes:
     - name: move_x
       negative: left

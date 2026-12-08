@@ -10,14 +10,15 @@ import (
 
 func TestMain(m *testing.M) { nsgotest.Main(m) }
 
-func TestClientRunsEmbeddedAuthoritativeDungeon(t *testing.T) {
+func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
 		state, node = newApp(cx, appOptions{
 			room:     "test-spire",
 			name:     "Lumine",
-			classIdx: 2,
+			classIdx: 2, // Arcanist; server spawns Tank AI + Healer AI
+			fillBots: true,
 		})
 		return node
 	}, nsgotest.Size(640, 400), nsgotest.NoGPU())
@@ -26,15 +27,15 @@ func TestClientRunsEmbeddedAuthoritativeDungeon(t *testing.T) {
 	deadline := time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if snap, ok := state.session.Snapshot(); ok && snap.Tick >= 2 && len(snap.Players) == 1 {
+		if snap, ok := state.session.Snapshot(); ok && snap.Tick >= 2 && len(snap.Players) == 3 {
 			break
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
 
 	snap, ok := state.session.Snapshot()
-	if !ok || len(snap.Players) != 1 {
-		t.Fatalf("client did not receive initial dungeon snapshot: ok=%v snap=%+v", ok, snap)
+	if !ok || len(snap.Players) != 3 {
+		t.Fatalf("expected 3-role trinity party (1 human + 2 AI): ok=%v players=%d", ok, len(snap.Players))
 	}
 	startHP := snap.Boss.HP
 
@@ -55,11 +56,11 @@ func TestClientRunsEmbeddedAuthoritativeDungeon(t *testing.T) {
 	}
 	if !damaged {
 		cur, _ := state.session.Snapshot()
-		t.Fatalf("expected boss HP to drop after casting Solar Burn: start=%d cur=%d", startHP, cur.Boss.HP)
+		t.Fatalf("expected boss HP to drop during trinity combat: start=%d cur=%d", startHP, cur.Boss.HP)
 	}
 }
 
-func TestClientRenders3DToonFrame(t *testing.T) {
+func TestClientRenders3DToonTrinityScene(t *testing.T) {
 	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
@@ -67,15 +68,15 @@ func TestClientRenders3DToonFrame(t *testing.T) {
 			room:     "render-spire",
 			name:     "Vanguard",
 			classIdx: 0,
+			fillBots: true,
 		})
 		return node
 	}, nsgotest.Size(96, 60), nsgotest.ManualFrames())
 
-	// Let embedded server send at least one snapshot, then render a frame.
 	deadline := time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(time.Second / 30)
-		if _, ok := state.session.Snapshot(); ok && state.renderer.frames > 0 {
+		if snap, ok := state.session.Snapshot(); ok && len(snap.Players) == 3 && state.renderer.frames > 0 {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -110,8 +111,8 @@ func TestClientRenders3DToonFrame(t *testing.T) {
 			}
 		}
 	}
-	if nonSky == 0 || len(colors) < 6 {
-		t.Fatalf("rendered toon frame looks empty: nonSky=%d distinctColors=%d", nonSky, len(colors))
+	if nonSky == 0 || len(colors) < 10 {
+		t.Fatalf("rendered toon trinity frame looks empty: nonSky=%d distinctColors=%d", nonSky, len(colors))
 	}
 }
 
