@@ -341,11 +341,12 @@ func (a *clientApp) bagModal() core.Node {
 	}
 
 	return base.FloatingWindow{
-		ID:          "bag",
-		TestID:      "bag-modal",
-		Stack:       a.winStack,
-		OnClose:     func() { a.bagOpen.Set(false) },
-		DefaultSize: core.Size{Width: bagWinWidth, Height: 472},
+		ID:            "bag",
+		TestID:        "bag-modal",
+		Stack:         a.winStack,
+		OnClose:       func() { a.bagOpen.Set(false) },
+		InitialOffset: a.dockRightOffset(bagWinWidth, 472, 24, 92),
+		DefaultSize:   core.Size{Width: bagWinWidth, Height: 472},
 		Style: core.Style{
 			Width:        core.Pt(bagWinWidth),
 			Background:   core.RGBA(0x0b0a12, 0.96),

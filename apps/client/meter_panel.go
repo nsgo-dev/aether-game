@@ -79,11 +79,12 @@ func (a *clientApp) meterModal() core.Node {
 	}
 
 	return base.FloatingWindow{
-		ID:          "meter",
-		TestID:      "meter-modal",
-		Stack:       a.winStack,
-		OnClose:     func() { a.meterOpen.Set(false) },
-		DefaultSize: core.Size{Width: 560, Height: 360},
+		ID:            "meter",
+		TestID:        "meter-modal",
+		Stack:         a.winStack,
+		OnClose:       func() { a.meterOpen.Set(false) },
+		InitialOffset: a.dockRightOffset(560, 360, 24, 96),
+		DefaultSize:   core.Size{Width: 560, Height: 360},
 		Style: core.Style{
 			Width:        core.Pt(560),
 			Background:   core.RGB(0x0a0812),

@@ -750,11 +750,12 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 	}
 
 	return base.FloatingWindow{
-		ID:          "character",
-		TestID:      "character-modal",
-		Stack:       a.winStack,
-		OnClose:     func() { a.charOpen.Set(false) },
-		DefaultSize: core.Size{Width: charWinTotalW, Height: charWinTotalH},
+		ID:            "character",
+		TestID:        "character-modal",
+		Stack:         a.winStack,
+		OnClose:       func() { a.charOpen.Set(false) },
+		InitialOffset: a.dockLeftOffset(charWinTotalW, charWinTotalH, 24, 68),
+		DefaultSize:   core.Size{Width: charWinTotalW, Height: charWinTotalH},
 		Style: core.Style{
 			Width:  core.Pt(charWinTotalW),
 			Height: core.Pt(charWinTotalH),

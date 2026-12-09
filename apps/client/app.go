@@ -431,6 +431,41 @@ func (a *clientApp) activeGender() uint8 {
 	return a.lobbyGender.Get() % 2
 }
 
+func (a *clientApp) activeViewport() core.Size {
+	vp := a.viewportSize
+	if vp.Width <= 0 {
+		vp.Width = windowWidth
+	}
+	if vp.Height <= 0 {
+		vp.Height = windowHeight
+	}
+	return vp
+}
+
+func (a *clientApp) dockLeftOffset(winW, winH, marginX, topMin core.Points) core.Point {
+	vp := a.activeViewport()
+	centerX := (vp.Width - winW) * 0.5
+	centerY := (vp.Height - winH) * 0.5
+	targetTop := max(topMin, centerY-12)
+	return core.Point{X: marginX - centerX, Y: targetTop - centerY}
+}
+
+func (a *clientApp) dockRightOffset(winW, winH, marginX, bottomMargin core.Points) core.Point {
+	vp := a.activeViewport()
+	centerX := (vp.Width - winW) * 0.5
+	centerY := (vp.Height - winH) * 0.5
+	targetLeft := vp.Width - winW - marginX
+	targetTop := max(core.Points(24), vp.Height-winH-bottomMargin)
+	return core.Point{X: targetLeft - centerX, Y: targetTop - centerY}
+}
+
+func (a *clientApp) dockBottomCenterOffset(winH, bottomMargin core.Points) core.Point {
+	vp := a.activeViewport()
+	centerY := (vp.Height - winH) * 0.5
+	targetTop := max(core.Points(24), vp.Height-winH-bottomMargin)
+	return core.Point{X: 0, Y: targetTop - centerY}
+}
+
 func (a *clientApp) closeAllModals() {
 	a.bagOpen.Set(false)
 	a.charOpen.Set(false)

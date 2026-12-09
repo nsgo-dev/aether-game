@@ -131,11 +131,12 @@ func (a *clientApp) dialogueOverlay() core.Node {
 	}
 
 	return base.FloatingWindow{
-		ID:          "dialogue",
-		TestID:      "dialogue-modal",
-		Stack:       a.winStack,
-		OnClose:     func() { a.dlgState.Set(&dialogueViewState{open: false}) },
-		DefaultSize: core.Size{Width: 680, Height: 260},
+		ID:            "dialogue",
+		TestID:        "dialogue-modal",
+		Stack:         a.winStack,
+		OnClose:       func() { a.dlgState.Set(&dialogueViewState{open: false}) },
+		InitialOffset: a.dockBottomCenterOffset(260, 108),
+		DefaultSize:   core.Size{Width: 680, Height: 260},
 		Style: core.Style{
 			Width:        core.Pt(680),
 			Background:   core.RGB(0x0a0812),

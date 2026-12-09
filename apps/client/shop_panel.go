@@ -69,11 +69,12 @@ func (a *clientApp) shopModal() core.Node {
 	}
 
 	return base.FloatingWindow{
-		ID:          "shop",
-		TestID:      "shop-modal",
-		Stack:       a.winStack,
-		OnClose:     func() { a.shopOpen.Set(false) },
-		DefaultSize: core.Size{Width: 580, Height: 420},
+		ID:            "shop",
+		TestID:        "shop-modal",
+		Stack:         a.winStack,
+		OnClose:       func() { a.shopOpen.Set(false) },
+		InitialOffset: a.dockLeftOffset(580, 420, 24, 68),
+		DefaultSize:   core.Size{Width: 580, Height: 420},
 		Style: core.Style{
 			Width:        core.Pt(580),
 			Background:   core.RGB(0x0a0812),

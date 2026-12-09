@@ -122,11 +122,12 @@ func (a *clientApp) questModal() core.Node {
 	}
 
 	return base.FloatingWindow{
-		ID:          "quest",
-		TestID:      "quest-modal",
-		Stack:       a.winStack,
-		OnClose:     func() { a.questOpen.Set(false) },
-		DefaultSize: core.Size{Width: 620, Height: 480},
+		ID:            "quest",
+		TestID:        "quest-modal",
+		Stack:         a.winStack,
+		OnClose:       func() { a.questOpen.Set(false) },
+		InitialOffset: a.dockLeftOffset(620, 480, 24, 68),
+		DefaultSize:   core.Size{Width: 620, Height: 480},
 		Style: core.Style{
 			Width:        core.Pt(620),
 			Background:   core.RGB(0x0a0812),

@@ -186,10 +186,15 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	if app.Find("id:bag-modal") == nil || app.Find("id:bag-slot-0") == nil || app.Find("id:bag-slot-15") == nil {
 		t.Fatal("expected WoW Bagnon-style bag modal with dense square slots")
 	}
-	app.DragAt("id:bag-titlebar", core.Point{X: 80, Y: 10}, core.Point{X: 60, Y: 25})
+	bagStart := state.winStack.Offset("bag")
+	if bagStart.X <= 50 {
+		t.Fatalf("expected bag modal to default to right-docked offset, got %v", bagStart)
+	}
+	app.DragAt("id:bag-titlebar", core.Point{X: 80, Y: 10}, core.Point{X: -60, Y: -25})
 	app.Advance(step)
-	if boff := state.winStack.Offset("bag"); boff.X < 55 || boff.X > 65 || boff.Y < 20 || boff.Y > 30 {
-		t.Fatalf("expected 1:1 bag window drag of (+60,+25), got off=%v", boff)
+	boff := state.winStack.Offset("bag")
+	if dx, dy := boff.X-bagStart.X, boff.Y-bagStart.Y; dx < -65 || dx > -55 || dy < -30 || dy > -20 {
+		t.Fatalf("expected 1:1 bag window drag delta of (-60,-25), got start=%v end=%v delta=(%.1f,%.1f)", bagStart, boff, dx, dy)
 	}
 	app.Press("id:bag-slot-0")
 	app.Press("id:bag-tab-forge")
@@ -936,12 +941,17 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatal("expected minimap signal to remain unchanged across idle ticks when world state did not change")
 	}
 
-	// Drag title bar by (+75, +15) via upstream base.FloatingWindow OnPan and verify exact 1:1 tracking (no jump!).
+	// Character Window should open left-docked (classic WoW placement), then track 1:1 on drag.
+	startOff := state.winStack.Offset("character")
+	if startOff.X >= -50 {
+		t.Fatalf("expected Character Window to default to left-docked offset, got startOff=%v", startOff)
+	}
 	app.DragAt("id:char-titlebar", core.Point{X: 60, Y: 20}, core.Point{X: 75, Y: 15})
 	app.Advance(time.Second / 30)
 	got := state.winStack.Offset("character")
-	if got.X < 70 || got.X > 80 || got.Y < 10 || got.Y > 20 {
-		t.Fatalf("expected 1:1 titlebar OnPan drag of (+75,+15) without jump, got off=%v", got)
+	dx, dy := got.X-startOff.X, got.Y-startOff.Y
+	if dx < 70 || dx > 80 || dy < 10 || dy > 20 {
+		t.Fatalf("expected 1:1 titlebar OnPan drag delta of (+75,+15) without jump, got start=%v end=%v delta=(%.1f,%.1f)", startOff, got, dx, dy)
 	}
 
 	// Verify clicking any equipped WoW paperdoll slot (e.g. Helm = slot 3) unequips it into Bag,
@@ -1014,6 +1024,9 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	app.Advance(time.Second / 30)
 	if !state.charOpen.Get() || !state.bagOpen.Get() || state.winStack.TopID() != "bag" {
 		t.Fatalf("expected Bag open on top of Character Window: char=%v bag=%v top=%q", state.charOpen.Get(), state.bagOpen.Get(), state.winStack.TopID())
+	}
+	if bagOff := state.winStack.Offset("bag"); bagOff.X <= 50 {
+		t.Fatalf("expected Bag Window to default to right-docked offset, got off=%v", bagOff)
 	}
 	// Hover helm in Bag to inspect its tooltip, then double-click to re-equip it onto slot 3!
 	helmSel := fmt.Sprintf("id:bag-slot-%d", helmBagSlot)
