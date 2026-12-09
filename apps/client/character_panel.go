@@ -14,18 +14,18 @@ import (
 )
 
 const (
-	charWinMainW   = 910
-	charWinTabsW   = 28
-	charWinTotalW  = charWinMainW + charWinTabsW // 938
-	charWinTotalH  = 636
-	charWinTopH    = 56 // top pad 6 + header 44 + bottom gap 6
-	charWinSideW   = 254
-	charWinMidW    = 366 // 910 - 20(outer pads) - 16(two 8pt gaps) - 508(two side cols)
-	charWinMidH    = 500 // 8 cards * 59pt + 7 * 4pt gaps = 500pt
-	charWinCardH   = 59
-	charWinBotH    = 60
-	charWinBotTot  = 76 // top gap 6 + bottom row 60 + bottom pad 10
-	charDefaultZm  = float32(3.55)
+	charWinMainW  = 716
+	charWinTabsW  = 24
+	charWinTotalW = charWinMainW + charWinTabsW // 740
+	charWinTotalH = 526
+	charWinTopH   = 48  // top pad 5 + header 38 + bottom gap 5
+	charWinSideW  = 212
+	charWinMidW   = 264 // 716 - 16(outer pads) - 12(two 6pt gaps) - 424(two side cols)
+	charWinMidH   = 413 // 8 cards * 49pt + 7 * 3pt gaps = 413pt
+	charWinCardH  = 49
+	charWinBotH   = 50
+	charWinBotTot = 62 // top gap 5 + bottom row 50 + bottom pad 7
+	charDefaultZm = float32(3.80)
 )
 
 func (a *clientApp) activeAppearance() protocol.Appearance {
@@ -155,8 +155,8 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						opacity = core.Alpha(1.0)
 					}
 					return core.Style{
-						Width:        core.Pt(42),
-						Height:       core.Pt(42),
+						Width:        core.Pt(34),
+						Height:       core.Pt(34),
 						CornerRadius: 2,
 						BorderWidth:  1.4,
 						BorderColor:  border,
@@ -184,7 +184,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							}
 							return core.Style{
 								Color:         col,
-								FontSize:      10.5,
+								FontSize:      10,
 								FontWeight:    core.FontWeightBold,
 								NumberOfLines: 1,
 								TextOverflow:  core.EllipsizeTail,
@@ -211,7 +211,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							}
 							return core.Style{
 								Color:         col,
-								FontSize:      9.5,
+								FontSize:      8.5,
 								FontWeight:    core.FontWeightSemibold,
 								NumberOfLines: 1,
 								TextOverflow:  core.EllipsizeTail,
@@ -236,7 +236,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							}
 							return core.Style{
 								Color:         col,
-								FontSize:      8.5,
+								FontSize:      8,
 								FontWeight:    core.FontWeightMedium,
 								NumberOfLines: 1,
 								TextOverflow:  core.EllipsizeTail,
@@ -310,12 +310,12 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					Height:       core.Pt(cardH),
 					Direction:    core.Row,
 					AlignItems:   core.AlignCenter,
-					Gap:          5,
+					Gap:          4,
 					Background:   core.RGB(0x0d0b16),
 					BorderWidth:  1,
 					BorderColor:  border,
 					CornerRadius: 3,
-					Padding:      core.Edges{Top: 4, Bottom: 4, Left: 4, Right: 5},
+					Padding:      core.Edges{Top: 3, Bottom: 3, Left: 4, Right: 4},
 				}
 			},
 			Children: children,
@@ -325,7 +325,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 	// Left Paperdoll Column: 8 real WoW slots (Head, Neck, Shoulder, Back, Chest, Shirt, Tabard, Wrist)
 	leftGearColumn := func() core.Node {
 		return core.View{
-			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 4},
+			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 3},
 			Children: []core.Node{
 				realEquipCard("char-equip-3", 3, "头盔", "gear_helm.jpg", true, false, charWinCardH),
 				realEquipCard("char-equip-4", 4, "项链", "gear_neck.jpg", true, false, charWinCardH),
@@ -342,7 +342,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 	// Right Paperdoll Column (Default Tab 0): 8 real WoW slots (Hands, Waist, Legs, Feet, Ring 1, Ring 2, Trinket 1, Trinket 2)
 	rightGearColumn := func() core.Node {
 		return core.View{
-			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 4},
+			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 3},
 			Children: []core.Node{
 				realEquipCard("char-equip-10", 10, "护手", "gear_hands.jpg", false, true, charWinCardH),
 				realEquipCard("char-equip-11", 11, "腰带", "gear_waist.jpg", false, true, charWinCardH),
@@ -669,8 +669,8 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{
-						Width:          core.Pt(38),
-						Height:         core.Pt(38),
+						Width:          core.Pt(28),
+						Height:         core.Pt(28),
 						BorderWidth:    1,
 						BorderColor:    core.RGB(0x524180),
 						CornerRadius:   2,
@@ -697,14 +697,14 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							Children: []core.Node{
 								core.Text{
 									ContentFunc: tierFn,
-									Style:       core.Style{Color: tierCol, FontSize: 15, FontWeight: core.FontWeightBold},
+									Style:       core.Style{Color: tierCol, FontSize: 12.5, FontWeight: core.FontWeightBold},
 								},
 							},
 						},
 					},
 				},
-				core.Text{Content: code, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 8.5, FontWeight: core.FontWeightBold}},
-				core.Text{ContentFunc: scoreFn, Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 8.5}},
+				core.Text{Content: code, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 7.5, FontWeight: core.FontWeightBold}},
+				core.Text{ContentFunc: scoreFn, Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 7.5}},
 			},
 		}
 	}
@@ -729,7 +729,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					BorderWidth:    1,
 					BorderColor:    border,
 					CornerRadius:   4,
-					Padding:        core.Symmetric(12, 3),
+					Padding:        core.Symmetric(10, 2),
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
 				}
@@ -742,7 +742,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						if a.charTab.Get() == idx {
 							col = core.RGB(0xfef08a)
 						}
-						return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
+						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
@@ -788,14 +788,14 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								OnPan:         h.OnPan,
 								Style: core.Style{
 									Height:         core.Pt(charWinTopH),
-									Padding:        core.Edges{Top: 6, Left: 10, Right: 10, Bottom: 6},
+									Padding:        core.Edges{Top: 5, Left: 8, Right: 8, Bottom: 5},
 									JustifyContent: core.JustifyCenter,
 								},
 								Children: []core.Node{
 									core.View{
 										PointerEvents: core.PointerEventsNone,
 										Style: core.Style{
-											Height:         core.Pt(44),
+											Height:         core.Pt(38),
 											Direction:      core.Row,
 											JustifyContent: core.JustifySpaceBetween,
 											AlignItems:     core.AlignCenter,
@@ -803,7 +803,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											BorderWidth:    1,
 											BorderColor:    core.RGB(0x3a2e5c),
 											CornerRadius:   2,
-											Padding:        core.Edges{Top: 4, Bottom: 4, Left: 12, Right: 22},
+											Padding:        core.Edges{Top: 3, Bottom: 3, Left: 10, Right: 20},
 										},
 										Children: []core.Node{
 											core.View{
@@ -814,7 +814,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 														ContentFunc: func() string {
 															return a.activeHeroName()
 														},
-														Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 14, FontWeight: core.FontWeightBold},
+														Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightBold},
 													},
 													core.View{
 														Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
@@ -824,7 +824,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 																ContentFunc: func() string {
 																	return fmt.Sprintf("Lv.%d", max(uint16(1), a.hud.Get().level))
 																},
-																Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold},
+																Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 10, FontWeight: core.FontWeightSemibold},
 															},
 															core.Text{
 																ContentFunc: func() string {
@@ -832,33 +832,33 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 																	cls := a.bundle.ClassByIndex(a.activeClassIdx())
 																	return fmt.Sprintf("%s · %s", zhRole(cls.Role), vm.className)
 																},
-																Style: core.Style{Color: core.RGB(0xf59e0b), FontSize: 11, FontWeight: core.FontWeightBold},
+																Style: core.Style{Color: core.RGB(0xf59e0b), FontSize: 10, FontWeight: core.FontWeightBold},
 															},
 														},
 													},
 												},
 											},
 											core.View{
-												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 												Children: []core.Node{
 													// Mythic+ Rating Box (2-line label left, big orange numeral right)
 													core.View{
 														Style: core.Style{
 															Direction:    core.Row,
 															AlignItems:   core.AlignCenter,
-															Gap:          12,
+															Gap:          10,
 															Background:   core.RGB(0x110e1c),
 															BorderWidth:  1,
 															BorderColor:  core.RGB(0x3a2e5c),
 															CornerRadius: 2,
-															Padding:      core.Symmetric(3, 10),
+															Padding:      core.Symmetric(2, 8),
 														},
 														Children: []core.Node{
-															core.Text{Content: "秘境\n评分", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 8.5, FontWeight: core.FontWeightMedium}},
+															core.Text{Content: "秘境\n评分", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 8, FontWeight: core.FontWeightMedium}},
 															core.Text{
 																TestID:      "char-mythic-rating",
 																ContentFunc: func() string { return fmt.Sprintf("%d", a.mythicRatingScore(a.profileSig.Get())) },
-																Style:       core.Style{Color: core.RGB(0xfb923c), FontSize: 17, FontWeight: core.FontWeightBold},
+																Style:       core.Style{Color: core.RGB(0xfb923c), FontSize: 15, FontWeight: core.FontWeightBold},
 															},
 														},
 													},
@@ -867,19 +867,19 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 														Style: core.Style{
 															Direction:    core.Row,
 															AlignItems:   core.AlignCenter,
-															Gap:          12,
+															Gap:          10,
 															Background:   core.RGB(0x110e1c),
 															BorderWidth:  1,
 															BorderColor:  core.RGB(0x3a2e5c),
 															CornerRadius: 2,
-															Padding:      core.Symmetric(3, 10),
+															Padding:      core.Symmetric(2, 8),
 														},
 														Children: []core.Node{
-															core.Text{Content: "装备\n等级", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 8.5, FontWeight: core.FontWeightMedium}},
+															core.Text{Content: "装备\n等级", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 8, FontWeight: core.FontWeightMedium}},
 															core.Text{
 																TestID:      "char-item-level",
 																ContentFunc: func() string { return fmt.Sprintf("%.1f", a.itemLevelScore(a.profileSig.Get())) },
-																Style:       core.Style{Color: core.RGB(0xfacc15), FontSize: 17, FontWeight: core.FontWeightBold},
+																Style:       core.Style{Color: core.RGB(0xfacc15), FontSize: 15, FontWeight: core.FontWeightBold},
 															},
 														},
 													},
@@ -895,8 +895,8 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								Style: core.Style{
 									Height:    core.Pt(charWinMidH),
 									Direction: core.Row,
-									Padding:   core.Symmetric(0, 10),
-									Gap:       8,
+									Padding:   core.Symmetric(0, 8),
+									Gap:       6,
 								},
 								Children: []core.Node{
 									leftGearColumn(),
@@ -919,8 +919,8 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 									Height:     core.Pt(charWinBotTot),
 									Direction:  core.Row,
 									AlignItems: core.AlignCenter,
-									Gap:        8,
-									Padding:    core.Edges{Top: 6, Left: 10, Right: 10, Bottom: 8},
+									Gap:        6,
+									Padding:    core.Edges{Top: 5, Left: 8, Right: 8, Bottom: 7},
 								},
 								Children: []core.Node{
 									core.View{
@@ -933,7 +933,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											Height:     core.Pt(charWinBotH),
 											Direction:  core.Row,
 											AlignItems: core.AlignCenter,
-											Gap:        5,
+											Gap:        3,
 										},
 										Children: []core.Node{
 											dungeonMedallion("dungeon_0.jpg", "SP", func() string { return fmt.Sprintf("%d", 10+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 240+int(a.profileSig.Get().Clears)*35) }, core.RGB(0xfacc15)),

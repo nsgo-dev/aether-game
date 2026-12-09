@@ -10,12 +10,12 @@ import (
 )
 
 const (
-	bagCols      = 8
-	bagRows      = 6
-	bagCellSize  = 40
-	bagCellGap   = 3
-	bagGridW     = bagCols*bagCellSize + (bagCols-1)*bagCellGap // 341
-	bagWinWidth  = bagGridW + 20                                // 361
+	bagCols     = 8
+	bagRows     = 6
+	bagCellSize = 52
+	bagCellGap  = 4
+	bagGridW    = bagCols*bagCellSize + (bagCols-1)*bagCellGap // 444
+	bagWinWidth = bagGridW + 24                                // 468
 )
 
 func bagItemAt(prof *protocol.ProfileUpdate, slot int) (protocol.BagItemView, bool) {
@@ -188,7 +188,7 @@ func (a *clientApp) bagModal() core.Node {
 												Bottom:       core.Pt(1),
 												Background:   core.RGBA(0x05040a, 0.78),
 												CornerRadius: 2,
-												Padding:      core.Symmetric(0, 3),
+												Padding:      core.Symmetric(1, 4),
 											},
 											Children: []core.Node{
 												core.Text{
@@ -199,7 +199,7 @@ func (a *clientApp) bagModal() core.Node {
 														}
 														return fmt.Sprintf("%d", bi.Count)
 													},
-													Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
+													Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
 												},
 											},
 										}
@@ -317,8 +317,8 @@ func (a *clientApp) bagModal() core.Node {
 		return core.Image{
 			Source: artImageSource(artName),
 			Style: core.Style{
-				Width:        core.Pt(32),
-				Height:       core.Pt(32),
+				Width:        core.Pt(38),
+				Height:       core.Pt(38),
 				CornerRadius: 2,
 				BorderWidth:  1.2,
 				BorderColor:  core.RGB(borderHex),
@@ -330,8 +330,8 @@ func (a *clientApp) bagModal() core.Node {
 	coinDot := func(hex uint32) core.Node {
 		return core.View{
 			Style: core.Style{
-				Width:        core.Pt(9),
-				Height:       core.Pt(9),
+				Width:        core.Pt(10),
+				Height:       core.Pt(10),
 				CornerRadius: 5,
 				Background:   core.RGB(hex),
 				BorderWidth:  0.8,
@@ -345,18 +345,18 @@ func (a *clientApp) bagModal() core.Node {
 		TestID:      "bag-modal",
 		Stack:       a.winStack,
 		OnClose:     func() { a.bagOpen.Set(false) },
-		DefaultSize: core.Size{Width: bagWinWidth, Height: 430},
+		DefaultSize: core.Size{Width: bagWinWidth, Height: 472},
 		Style: core.Style{
 			Width:        core.Pt(bagWinWidth),
 			Background:   core.RGBA(0x0b0a12, 0.96),
 			BorderWidth:  1.4,
 			BorderColor:  core.RGB(0x524578),
 			CornerRadius: 4,
-			Padding:      core.Edges{Top: 7, Bottom: 8, Left: 10, Right: 10},
+			Padding:      core.Edges{Top: 9, Bottom: 10, Left: 12, Right: 12},
 		},
 		Content: func(h base.FloatingWindowHandle) core.Node {
 			return core.View{
-				Style: core.Style{Gap: 6},
+				Style: core.Style{Gap: 8},
 				Children: []core.Node{
 					// Header bar ("<Hero>的背包", Forge toggle, Classic WoW Red/Gold X) — drag anywhere via FloatingWindow OnPan
 					core.View{
@@ -388,7 +388,7 @@ func (a *clientApp) bagModal() core.Node {
 							ContentFunc: func() string {
 								return a.activeHeroName() + "的背包"
 							},
-							Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 13, FontWeight: core.FontWeightBold},
+							Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 14, FontWeight: core.FontWeightBold},
 						},
 					},
 				},
@@ -407,10 +407,10 @@ func (a *clientApp) bagModal() core.Node {
 									bg = core.RGB(0x312659)
 									border = core.RGB(0x9f7aea)
 								}
-								return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 2, Padding: core.Symmetric(2, 6)}
+								return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 2, Padding: core.Symmetric(3, 8)}
 							},
 							Children: []core.Node{
-								core.Text{Content: "背包", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 10, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "背包", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightBold}},
 							},
 						},
 						base.Button{
@@ -425,10 +425,10 @@ func (a *clientApp) bagModal() core.Node {
 									bg = core.RGB(0x78350f)
 									border = core.RGB(0xfbbf24)
 								}
-								return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 2, Padding: core.Symmetric(2, 6)}
+								return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 2, Padding: core.Symmetric(3, 8)}
 							},
 							Children: []core.Node{
-								core.Text{Content: "锻造", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 10, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "锻造", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 11, FontWeight: core.FontWeightBold}},
 							},
 						},
 						base.Button{
@@ -437,8 +437,8 @@ func (a *clientApp) bagModal() core.Node {
 								a.bagOpen.Set(false)
 							},
 							Style: core.Style{
-								Width:          core.Pt(20),
-								Height:         core.Pt(20),
+								Width:          core.Pt(22),
+								Height:         core.Pt(22),
 								Background:     core.RGB(0x8c1d18),
 								BorderWidth:    1.2,
 								BorderColor:    core.RGB(0xd9a74a),
@@ -447,7 +447,7 @@ func (a *clientApp) bagModal() core.Node {
 								AlignItems:     core.AlignCenter,
 							},
 							Children: []core.Node{
-								core.Text{Content: "×", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "×", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 13, FontWeight: core.FontWeightBold}},
 							},
 						},
 					},
@@ -478,7 +478,7 @@ func (a *clientApp) bagModal() core.Node {
 			When: func() bool { return a.bagShowPouches.Get() },
 			Then: func(*core.Scope) core.Node {
 				return core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4, Padding: core.Edges{Top: 2}},
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5, Padding: core.Edges{Top: 2}},
 					Children: []core.Node{
 						pouchSlot("bag_pouch_0.jpg", 0x9ca3af),
 						pouchSlot("bag_pouch_0.jpg", 0x9ca3af),
@@ -508,19 +508,19 @@ func (a *clientApp) bagModal() core.Node {
 								}
 								return "显示包裹"
 							},
-							Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 11, FontWeight: core.FontWeightSemibold},
+							Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 12, FontWeight: core.FontWeightSemibold},
 						},
 					},
 				},
 				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
 					Children: []core.Node{
 						core.Text{
 							TestID: "bag-shard-count",
 							ContentFunc: func() string {
 								return fmt.Sprintf("◆%d", shardCountInProfile(a.profileSig.Get()))
 							},
-							Style: core.Style{Color: core.RGB(0xc084fc), FontSize: 11, FontWeight: core.FontWeightBold},
+							Style: core.Style{Color: core.RGB(0xc084fc), FontSize: 12, FontWeight: core.FontWeightBold},
 						},
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
@@ -529,21 +529,21 @@ func (a *clientApp) bagModal() core.Node {
 									ContentFunc: func() string {
 										return fmt.Sprintf("%d", a.profileSig.Get().Gold)
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold},
 								},
 								coinDot(0xfacc15),
 								core.Text{
 									ContentFunc: func() string {
 										return fmt.Sprintf("%d", (a.profileSig.Get().XP/3)%100)
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold},
 								},
 								coinDot(0xcbd5e1),
 								core.Text{
 									ContentFunc: func() string {
 										return fmt.Sprintf("%d", (a.profileSig.Get().XP*7)%100)
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold},
 								},
 								coinDot(0xd97706),
 							},
