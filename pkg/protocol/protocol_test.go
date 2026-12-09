@@ -236,6 +236,29 @@ func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {
 		}
 	}
 
+	weaponCases := []struct {
+		weapon string
+		want   uint16
+	}{
+		{"", protocol.GearWeaponNone},
+		{"starter-blade", protocol.GearWeaponDagger},
+		{"skyward-blade", protocol.GearWeaponSword},
+		{"celestial-staff", protocol.GearWeaponStaff},
+		{"glacier-blade", protocol.GearWeaponFrostBlade},
+		{"aether-relic-blade", protocol.GearWeaponHammer},
+		{"astral-greatsword", protocol.GearWeaponAstralBlade},
+	}
+	for _, tc := range weaponCases {
+		for cls := uint8(0); cls < 3; cls++ {
+			var eq [protocol.EquipSlots]string
+			eq[0] = tc.weapon
+			got := protocol.GearVisualFromEquipped(eq, cls) & protocol.GearVisWeaponMask
+			if got != tc.want {
+				t.Fatalf("weapon %q (cls=%d): got=%d want=%d", tc.weapon, cls, got, tc.want)
+			}
+		}
+	}
+
 	ap := protocol.Appearance{
 		OutfitColor:   4,
 		CosmeticFlags: protocol.CosmeticHideHelm | protocol.CosmeticOutfitTransmog,

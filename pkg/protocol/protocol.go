@@ -127,18 +127,18 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 	switch equipped[0] {
 	case "":
 		vis |= GearWeaponNone
+	case "starter-blade":
+		vis |= GearWeaponDagger
+	case "skyward-blade":
+		vis |= GearWeaponSword
 	case "celestial-staff":
 		vis |= GearWeaponStaff
 	case "glacier-blade":
 		vis |= GearWeaponFrostBlade
-	case "astral-greatsword", "aether-relic-blade":
+	case "aether-relic-blade":
+		vis |= GearWeaponHammer
+	case "astral-greatsword":
 		vis |= GearWeaponAstralBlade
-	case "skyward-blade":
-		if classIdx%3 == 0 {
-			vis |= GearWeaponHammer
-		} else {
-			vis |= GearWeaponSword
-		}
 	default:
 		switch classIdx % 3 {
 		case 0:

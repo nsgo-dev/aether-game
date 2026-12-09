@@ -31,7 +31,7 @@ var aeloriaOutfits = []aeloriaOutfitDef{
 	{
 		id: 1, name: "绯红骑士", tag: "基础礼装", modelKey: "royal",
 		desc:     "琥珀高地蔷薇骑士盛装，玫瑰绯红礼服配柔金滚边与绯樱晶冠。",
-		topHex:   0xffbec8, skirtHex: 0xffbec8, shoeHex: 0xe68496,
+		topHex:   0xef8a9a, skirtHex: 0xe66b80, shoeHex: 0xd9687c,
 		trimHex:  0xebd28c, cloakHex: 0xebd28c, gemHex: 0xffa6be,
 	},
 	{
@@ -55,13 +55,13 @@ var aeloriaOutfits = []aeloriaOutfitDef{
 	{
 		id: 5, name: "霜雪圣使", tag: "限定外观", crystalCost: 600, modelKey: "tide",
 		desc:     "龙脊雪原冰晶圣使礼装，冰川银蓝流光战衣配寒晶光轮与冰霜额冠。",
-		topHex:   0xe4f6ff, skirtHex: 0xe4f6ff, shoeHex: 0xd8f0ff,
+		topHex:   0xb8eeff, skirtHex: 0xb8eeff, shoeHex: 0xa8e4ff,
 		trimHex:  0xe6f2ff, cloakHex: 0xe6f2ff, gemHex: 0xc6f8ff,
 	},
 	{
 		id: 6, name: "曜金王庭", tag: "典藏外观", crystalCost: 800, modelKey: "royal",
 		desc:     "天穹王座典藏圣装，暖日流金蕾丝礼裙配耀金星环与圣辉额冠。",
-		topHex:   0xfff0c2, skirtHex: 0xfff0c2, shoeHex: 0xf4d69c,
+		topHex:   0xffe082, skirtHex: 0xffd066, shoeHex: 0xf0c25c,
 		trimHex:  0xf2d888, cloakHex: 0xf2d888, gemHex: 0xffeaa0,
 	},
 	{
