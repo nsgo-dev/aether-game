@@ -34,7 +34,8 @@ type EnvMaterialDesc struct {
 	WindSway     float32 // world-space horizontal sway amplitude for foliage/grass
 	SpecStrength float32 // specular highlight intensity (0 for matte stone/grass)
 	UVScroll     [2]float32
-	BiomeSplat   bool // enable 4-biome world-space terrain splatting (Windrise/Dragonfrost/Amber/Wetlands)
+	BiomeSplat   bool    // enable 4-biome world-space terrain splatting (Windrise/Dragonfrost/Amber/Wetlands)
+	AlphaCutoff  float32 // optional alpha cutout threshold for double-sided foliage leaf cards (e.g. 0.42)
 }
 
 // EnvMaterial is a GPU-bound painterly environment material.
@@ -160,7 +161,8 @@ fn vs_main(in: VertexIn) -> VertexOut {
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	let texel = textureSample(base_tex, base_samp, in.uv);
 	var albedo = texel * mat.base_color;
-	if (albedo.a < 0.015) {
+	let alpha_cut = max(0.015, mat.uv_scroll.w);
+	if (albedo.a < alpha_cut) {
 		discard;
 	}
 
@@ -358,7 +360,7 @@ func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*
 		Fragment:      gpu.ShaderStage{Module: mod, EntryPoint: "fs_main"},
 		Layouts:       layouts,
 		VertexBuffers: []gpu.VertexBufferLayout{render3d.MeshVertexLayout()},
-		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullBack},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		DepthStencil:  depthWriteOn,
 		Targets:       []gpu.ColorTargetState{{Format: colorFmt, WriteMask: gpu.ColorWriteAll}},
 		Retained:      opts.Retained,
@@ -441,7 +443,7 @@ func (r *EnvRenderer) NewMaterial(cx *core.Scope, dev *gpu.Device, defaults *ren
 	if desc.BiomeSplat {
 		biomeFlag = 1
 	}
-	putVec4(buf[64:], desc.UVScroll[0], desc.UVScroll[1], biomeFlag, 0)
+	putVec4(buf[64:], desc.UVScroll[0], desc.UVScroll[1], biomeFlag, desc.AlphaCutoff)
 
 	uBuf, err := dev.CreateBuffer(cx, gpu.BufferDesc{
 		Label:    label + ".u",

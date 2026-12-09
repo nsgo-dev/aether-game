@@ -203,6 +203,26 @@ type toonRenderer struct {
 	slimeMesh      *render3d.GPUMesh
 	slashMesh      *render3d.GPUMesh
 
+	// CC0 textured world architecture, nature & Genshin-style anime slimes.
+	propCastle       *worldPropGPU
+	propCottage      *worldPropGPU
+	propTavern       *worldPropGPU
+	propWindmill     *worldPropGPU
+	propWell         *worldPropGPU
+	propPillar       *worldPropGPU
+	propArch         *worldPropGPU
+	propTorch        *worldPropGPU
+	propChest        *worldPropGPU
+	propTreeGreen    *worldPropGPU
+	propTreeSakura   *worldPropGPU
+	propBush         *worldPropGPU
+	genshinSlimeMesh *render3d.GPUMesh
+	matSlimeHydro    *toonchar.EnvMaterial
+	matSlimeAnemo    *toonchar.EnvMaterial
+	matSlimeElectro  *toonchar.EnvMaterial
+	matSlimePyro     *toonchar.EnvMaterial
+	matSlimeCryo     *toonchar.EnvMaterial
+
 	lastViewProj math3d.Mat4
 	hasViewProj  bool
 
@@ -1000,6 +1020,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err := r.setupAeloriaAssets(cx, dev, defaults, envPipe, envRampTex, animeRampTex, uploadSRGB, makeCharMat); err != nil {
 		return err
 	}
+	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex)
 	r.buildStaticProps()
 	return nil
 }
@@ -1060,14 +1081,27 @@ func (r *toonRenderer) buildStaticProps() {
 	r.wmY = world.GroundHeight(r.terrain, -26.0, -30.0)
 
 	// Group Hub static props by material to maximize EnvRenderer material batching.
-	// 1. Stone structures (columns, ruins, windmill tower, domain arches, forge pedestal, roads).
+	// 1. Stone structures (carved KayKit pillars with knight banners, ruins, windmill, portal doorways, courtyard well & torches).
 	const pillarCount = 8
 	for i := range pillarCount {
 		ang := (float64(i) + 0.5) * (2 * math.Pi / pillarCount)
 		px := float32(math.Cos(ang)) * (arenaR - 2.4)
 		pz := float32(math.Sin(ang)) * (arenaR - 2.4)
 		py := world.GroundHeight(r.terrain, px, pz)
-		addHub(makeStaticProp(px, py+2.5, pz, 4.5, 160, r.columnMesh, r.matStone, math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}), toonchar.EnvOpaque, true))
+		yaw := float32(math.Atan2(float64(-px), float64(-pz)))
+		if r.propPillar.valid() {
+			addStaticWorldProp(addHub, r.propPillar, px, py+2.4, pz, 4.5, 160,
+				math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}).Mul(math3d.RotateY(yaw)), true)
+		} else {
+			addHub(makeStaticProp(px, py+2.5, pz, 4.5, 160, r.columnMesh, r.matStone, math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}), toonchar.EnvOpaque, true))
+		}
+		if r.propTorch.valid() && i%2 == 0 {
+			tx := px + float32(math.Sin(float64(yaw)))*1.35
+			tz := pz + float32(math.Cos(float64(yaw)))*1.35
+			ty := world.GroundHeight(r.terrain, tx, tz)
+			addStaticWorldProp(addHub, r.propTorch, tx, ty+1.1, tz, 2.2, 95,
+				math3d.Translate(math3d.Vec3{X: tx, Y: ty, Z: tz}).Mul(math3d.RotateY(yaw)), false)
+		}
 		addSoftShadowProp(&hub, px, py, pz, 1.15, 70)
 	}
 	roadDirs := [][2]float32{{-0.82, -0.57}, {-0.38, 0.92}, {0.86, 0.50}}
@@ -1092,12 +1126,21 @@ func (r *toonRenderer) buildStaticProps() {
 		if ci%2 == 1 {
 			hScale = 0.62
 		}
-		xf := math3d.Translate(math3d.Vec3{X: cx, Y: cy, Z: cz}).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: hScale, Z: 0.72}))
-		addHub(makeStaticProp(cx, cy+2.2, cz, 4.0, 140, r.columnMesh, r.matStone, xf, toonchar.EnvOpaque, true))
+		yaw := float32(math.Atan2(float64(ruinsX-cx), float64(ruinsZ-cz)))
+		xf := math3d.Translate(math3d.Vec3{X: cx, Y: cy, Z: cz}).Mul(math3d.RotateY(yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.78, Y: hScale, Z: 0.78}))
+		if r.propPillar.valid() {
+			addStaticWorldProp(addHub, r.propPillar, cx, cy+2.2, cz, 4.0, 140, xf, true)
+		} else {
+			addHub(makeStaticProp(cx, cy+2.2, cz, 4.0, 140, r.columnMesh, r.matStone, xf, toonchar.EnvOpaque, true))
+		}
 	}
 	wmX, wmZ, wmY := float32(-26.0), float32(-30.0), r.wmY
 	wmBase := math3d.Translate(math3d.Vec3{X: wmX, Y: wmY, Z: wmZ}).Mul(math3d.RotateY(0.55))
-	addHub(makeStaticProp(wmX, wmY+6.0, wmZ, 9.0, 180, r.windmillMesh, r.matStone, wmBase, toonchar.EnvOpaque, true))
+	if r.propWindmill.valid() {
+		addStaticWorldProp(addHub, r.propWindmill, wmX, wmY+6.2, wmZ, 11.0, 185, wmBase, true)
+	} else {
+		addHub(makeStaticProp(wmX, wmY+6.0, wmZ, 9.0, 180, r.windmillMesh, r.matStone, wmBase, toonchar.EnvOpaque, true))
+	}
 	portalCoords := [3][2]float32{
 		{sim.HubPortalX, sim.HubPortalZ},
 		{sim.FrostPortalX, sim.FrostPortalZ},
@@ -1105,21 +1148,33 @@ func (r *toonRenderer) buildStaticProps() {
 	}
 	for i, pc := range portalCoords {
 		py := r.portalY[i]
-		addHub(makeStaticProp(pc[0], py+3.0, pc[1], 5.5, 160, r.archMesh, r.matStone, math3d.Translate(math3d.Vec3{X: pc[0], Y: py, Z: pc[1]}), toonchar.EnvOpaque, true))
+		yaw := float32(math.Atan2(float64(-pc[0]), float64(-pc[1])))
+		if r.propArch.valid() {
+			addStaticWorldProp(addHub, r.propArch, pc[0], py+2.6, pc[1], 5.4, 165,
+				math3d.Translate(math3d.Vec3{X: pc[0], Y: py, Z: pc[1]}).Mul(math3d.RotateY(yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.76, Y: 0.92, Z: 0.76})), true)
+		} else {
+			addHub(makeStaticProp(pc[0], py+3.0, pc[1], 5.5, 160, r.archMesh, r.matStone, math3d.Translate(math3d.Vec3{X: pc[0], Y: py, Z: pc[1]}), toonchar.EnvOpaque, true))
+		}
 	}
-	addHub(makeStaticProp(sim.HubForgeNPCX-1.4, 0.8, sim.HubForgeNPCZ, 2.5, 90, r.fountainMesh, r.matStone,
-		math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX - 1.4, Y: 0.02, Z: sim.HubForgeNPCZ}).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.42, Z: 0.36})),
-		toonchar.EnvOpaque, false))
+	if r.propWell.valid() {
+		addStaticWorldProp(addHub, r.propWell, sim.HubForgeNPCX-1.8, 1.2, sim.HubForgeNPCZ, 3.2, 105,
+			math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX - 1.8, Y: 0.02, Z: sim.HubForgeNPCZ}).Mul(math3d.RotateY(0.6)).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: 0.72, Z: 0.72})), true)
+	} else {
+		addHub(makeStaticProp(sim.HubForgeNPCX-1.4, 0.8, sim.HubForgeNPCZ, 2.5, 90, r.fountainMesh, r.matStone,
+			math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX - 1.4, Y: 0.02, Z: sim.HubForgeNPCZ}).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.42, Z: 0.36})),
+			toonchar.EnvOpaque, false))
+	}
 
-	// 2. Trees (trunks grouped together, canopies grouped together).
+	// 2. Lush Quaternius Ghibli green & sakura trees + flowering plaza-rim bushes.
 	type treeRec struct {
 		x, y, z, sc float32
+		sakura      bool
 		xf          math3d.Mat4
 	}
 	var hubTrees []treeRec
 	for i := range 28 {
 		ang := float64(i)*(2*math.Pi/28.0) + 0.31
-		dist := arenaR + 3.2 + float32(i%3)*2.8
+		dist := arenaR + 3.8 + float32(i%3)*2.9
 		if i >= 12 {
 			dist = 28.0 + float32(i%5)*9.8
 		}
@@ -1128,18 +1183,39 @@ func (r *toonRenderer) buildStaticProps() {
 			continue
 		}
 		ty := world.GroundHeight(r.terrain, tx, tz)
-		sc := float32(0.92 + 0.36*math.Mod(float64(i)*0.37, 1.0))
+		sc := float32(0.84 + 0.30*math.Mod(float64(i)*0.37, 1.0))
 		xf := math3d.Translate(math3d.Vec3{X: tx, Y: ty, Z: tz}).Mul(math3d.RotateY(float32(i) * 1.15)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc}))
-		hubTrees = append(hubTrees, treeRec{x: tx, y: ty, z: tz, sc: sc, xf: xf})
+		hubTrees = append(hubTrees, treeRec{x: tx, y: ty, z: tz, sc: sc, sakura: i%4 == 1, xf: xf})
 	}
-	for _, tr := range hubTrees {
-		addHub(makeStaticProp(tr.x, tr.y+3.0*tr.sc, tr.z, 5.2*tr.sc, 150, r.trunkMesh, r.matTreeTrunk, tr.xf, toonchar.EnvOpaque, true))
-	}
-	for _, tr := range hubTrees {
-		addHub(makeStaticProp(tr.x, tr.y+4.2*tr.sc, tr.z, 5.5*tr.sc, 150, r.canopyMesh, r.matCanopyGreen, tr.xf, toonchar.EnvOpaque, true))
+	if r.propTreeGreen.valid() {
+		for _, tr := range hubTrees {
+			prop := r.propTreeGreen
+			if tr.sakura && r.propTreeSakura.valid() {
+				prop = r.propTreeSakura
+			}
+			addStaticWorldProp(addHub, prop, tr.x, tr.y+4.2*tr.sc, tr.z, 6.2*tr.sc, 155, tr.xf, true)
+		}
+	} else {
+		for _, tr := range hubTrees {
+			addHub(makeStaticProp(tr.x, tr.y+3.0*tr.sc, tr.z, 5.2*tr.sc, 150, r.trunkMesh, r.matTreeTrunk, tr.xf, toonchar.EnvOpaque, true))
+		}
+		for _, tr := range hubTrees {
+			addHub(makeStaticProp(tr.x, tr.y+4.2*tr.sc, tr.z, 5.5*tr.sc, 150, r.canopyMesh, r.matCanopyGreen, tr.xf, toonchar.EnvOpaque, true))
+		}
 	}
 	for _, tr := range hubTrees {
 		addSoftShadowProp(&hub, tr.x, tr.y, tr.z, 2.2*tr.sc, 75)
+	}
+	if r.propBush.valid() {
+		for bi := range 18 {
+			ang := float64(bi)*(2*math.Pi/18.0) + 0.17
+			rad := arenaR + 1.1 + float32(bi%3)*1.25
+			bx, bz := float32(math.Cos(ang))*rad, float32(math.Sin(ang))*rad
+			by := world.GroundHeight(r.terrain, bx, bz)
+			bsc := float32(0.88 + 0.34*math.Mod(float64(bi)*0.43, 1.0))
+			xf := math3d.Translate(math3d.Vec3{X: bx, Y: by, Z: bz}).Mul(math3d.RotateY(float32(bi) * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: bsc, Y: bsc, Z: bsc}))
+			addStaticWorldProp(addHub, r.propBush, bx, by+0.8*bsc, bz, 2.4*bsc, 88, xf, false)
+		}
 	}
 
 	// 3. Meadow grass tufts (strictly culled beyond 55m, never cast directional shadows).
@@ -1156,7 +1232,7 @@ func (r *toonRenderer) buildStaticProps() {
 		addHub(makeStaticProp(gx, gy+0.5, gz, 1.5, 55, r.grassTuftMesh, r.matGrassTuft, xf, toonchar.EnvOpaque, false))
 	}
 
-	// 4. Cottages & Roofs + Windmill Roof.
+	// 4. Medieval Blue-Roofed Cottages & Taverns (KayKit Medieval Hexagon CC0).
 	cottages := [][4]float32{
 		{-24.5, -18.5, 0.58, 1.05},
 		{24.5, -18.5, -0.58, 1.05},
@@ -1169,14 +1245,28 @@ func (r *toonRenderer) buildStaticProps() {
 		cy := world.GroundHeight(r.terrain, c[0], c[1])
 		cottageYs[i] = cy
 		cottageXfs[i] = math3d.Translate(math3d.Vec3{X: c[0], Y: cy, Z: c[1]}).Mul(math3d.RotateY(c[2])).Mul(math3d.Scale(math3d.Vec3{X: c[3], Y: c[3], Z: c[3]}))
-		addHub(makeStaticProp(c[0], cy+3.0, c[1], 7.0, 175, r.cottageMesh, r.matTimberWall, cottageXfs[i], toonchar.EnvOpaque, true))
 	}
-	for i, c := range cottages {
-		addHub(makeStaticProp(c[0], cottageYs[i]+4.5, c[1], 7.5, 175, r.roofMesh, r.matRoofTile, cottageXfs[i], toonchar.EnvOpaque, true))
+	if r.propCottage.valid() {
+		for i, c := range cottages {
+			bProp := r.propCottage
+			if i%2 == 1 && r.propTavern.valid() {
+				bProp = r.propTavern
+			}
+			addStaticWorldProp(addHub, bProp, c[0], cottageYs[i]+3.6, c[1], 8.5, 180, cottageXfs[i], true)
+		}
+	} else {
+		for i, c := range cottages {
+			addHub(makeStaticProp(c[0], cottageYs[i]+3.0, c[1], 7.0, 175, r.cottageMesh, r.matTimberWall, cottageXfs[i], toonchar.EnvOpaque, true))
+		}
+		for i, c := range cottages {
+			addHub(makeStaticProp(c[0], cottageYs[i]+4.5, c[1], 7.5, 175, r.roofMesh, r.matRoofTile, cottageXfs[i], toonchar.EnvOpaque, true))
+		}
 	}
-	addHub(makeStaticProp(wmX, wmY+12.5, wmZ, 6.0, 180, r.coneMesh, r.matRoofTile,
-		wmBase.Mul(math3d.Translate(math3d.Vec3{Y: 11.5})).Mul(math3d.Scale(math3d.Vec3{X: 4.6, Y: 3.8, Z: 4.6})),
-		toonchar.EnvOpaque, true))
+	if !r.propWindmill.valid() {
+		addHub(makeStaticProp(wmX, wmY+12.5, wmZ, 6.0, 180, r.coneMesh, r.matRoofTile,
+			wmBase.Mul(math3d.Translate(math3d.Vec3{Y: 11.5})).Mul(math3d.Scale(math3d.Vec3{X: 4.6, Y: 3.8, Z: 4.6})),
+			toonchar.EnvOpaque, true))
+	}
 
 	// 5. Lanterns + Emerald Lake Wooden Pier.
 	for i := range 6 {
@@ -1216,6 +1306,9 @@ func (r *toonRenderer) buildStaticProps() {
 		if fi%2 == 0 {
 			xf := math3d.Translate(math3d.Vec3{X: fx, Y: fy + 2.2, Z: fz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.6, Y: 3.8, Z: 1.6}))
 			addHub(makeStaticProp(fx, fy+2.2, fz, 5.0, 195, r.crystalMesh, r.matCrystal, xf, toonchar.EnvOpaque, false))
+		} else if r.propTreeSakura.valid() {
+			xf := math3d.Translate(math3d.Vec3{X: fx, Y: fy, Z: fz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.1, Y: 1.15, Z: 1.1}))
+			addStaticWorldProp(addHub, r.propTreeSakura, fx, fy+4.5, fz, 6.8, 195, xf, true)
 		} else {
 			xf := math3d.Translate(math3d.Vec3{X: fx, Y: fy, Z: fz}).Mul(math3d.Scale(math3d.Vec3{X: 1.25, Y: 1.35, Z: 1.25}))
 			addHub(makeStaticProp(fx, fy+3.5, fz, 6.0, 195, r.trunkMesh, r.matTreeTrunk, xf, toonchar.EnvOpaque, true))
@@ -1223,16 +1316,28 @@ func (r *toonRenderer) buildStaticProps() {
 		}
 	}
 	ay := world.GroundHeight(r.terrain, 175, -115)
-	addHub(makeStaticProp(175, ay+5.0, -102, 10.0, 195, r.archMesh, r.matSandstone,
-		math3d.Translate(math3d.Vec3{X: 175, Y: ay, Z: -102}).Mul(math3d.Scale(math3d.Vec3{X: 2.1, Y: 2.2, Z: 2.1})),
-		toonchar.EnvOpaque, true))
+	if r.propArch.valid() {
+		addStaticWorldProp(addHub, r.propArch, 175, ay+5.0, -102, 10.0, 195,
+			math3d.Translate(math3d.Vec3{X: 175, Y: ay, Z: -102}).Mul(math3d.Scale(math3d.Vec3{X: 1.85, Y: 1.9, Z: 1.85})), true)
+	} else {
+		addHub(makeStaticProp(175, ay+5.0, -102, 10.0, 195, r.archMesh, r.matSandstone,
+			math3d.Translate(math3d.Vec3{X: 175, Y: ay, Z: -102}).Mul(math3d.Scale(math3d.Vec3{X: 2.1, Y: 2.2, Z: 2.1})),
+			toonchar.EnvOpaque, true))
+	}
 	for ai := range 8 {
 		ang := float64(ai) * (2 * math.Pi / 8.0)
 		ax, az := 175.0+float32(math.Cos(ang))*22.0, -115.0+float32(math.Sin(ang))*22.0
 		ahy := world.GroundHeight(r.terrain, ax, az)
 		if ai%2 == 0 {
-			xf := math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.Scale(math3d.Vec3{X: 1.4, Y: 1.85, Z: 1.4}))
-			addHub(makeStaticProp(ax, ahy+4.0, az, 6.0, 195, r.columnMesh, r.matSandstone, xf, toonchar.EnvOpaque, true))
+			xf := math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.35, Y: 1.7, Z: 1.35}))
+			if r.propPillar.valid() {
+				addStaticWorldProp(addHub, r.propPillar, ax, ahy+4.0, az, 6.0, 195, xf, true)
+			} else {
+				addHub(makeStaticProp(ax, ahy+4.0, az, 6.0, 195, r.columnMesh, r.matSandstone, xf, toonchar.EnvOpaque, true))
+			}
+		} else if r.propTreeGreen.valid() {
+			xf := math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.05, Y: 1.05, Z: 1.05}))
+			addStaticWorldProp(addHub, r.propTreeGreen, ax, ahy+4.5, az, 6.5, 195, xf, true)
 		} else {
 			xf := math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1.15}))
 			addHub(makeStaticProp(ax, ahy+3.5, az, 5.5, 195, r.trunkMesh, r.matTreeTrunk, xf, toonchar.EnvOpaque, true))
@@ -1247,38 +1352,64 @@ func (r *toonRenderer) buildStaticProps() {
 		ang := float64(si) * (2 * math.Pi / 8.0)
 		sx, sz := 98.0+float32(math.Cos(ang))*10.5, 192.0+float32(math.Sin(ang))*10.5
 		sy := world.GroundHeight(r.terrain, sx, sz)
-		xf := math3d.Translate(math3d.Vec3{X: sx, Y: sy, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 1.35, Z: 0.95}))
-		addHub(makeStaticProp(sx, sy+3.2, sz, 5.0, 195, r.columnMesh, r.matStone, xf, toonchar.EnvOpaque, true))
+		xf := math3d.Translate(math3d.Vec3{X: sx, Y: sy, Z: sz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 1.35, Z: 0.95}))
+		if r.propPillar.valid() {
+			addStaticWorldProp(addHub, r.propPillar, sx, sy+3.2, sz, 5.0, 195, xf, true)
+		} else {
+			addHub(makeStaticProp(sx, sy+3.2, sz, 5.0, 195, r.columnMesh, r.matStone, xf, toonchar.EnvOpaque, true))
+		}
 	}
 	r.hubStaticProps = hub
 
-	// Hub Fountain (emitted only when !lobbyPreview).
+	// Hub Fountain + flanking KayKit stone torches (emitted only when !lobbyPreview).
 	fX, fZ := float32(0), float32(-3.8)
-	fountain := make([]staticProp, 0, 3)
+	fountain := make([]staticProp, 0, 8)
+	addFountain := func(p staticProp) { fountain = append(fountain, p) }
 	addSoftShadowProp(&fountain, fX, 0, fZ, 3.1, 100)
 	fountain = append(fountain,
 		makeStaticProp(fX, 1.5, fZ, 4.0, 130, r.fountainMesh, r.matStone, math3d.Translate(math3d.Vec3{X: fX, Y: 0.02, Z: fZ}), toonchar.EnvOpaque, true),
 		makeStaticProp(fX, 0.76, fZ, 3.0, 130, r.discMesh, r.matWater, math3d.Translate(math3d.Vec3{X: fX, Y: 0.76, Z: fZ}).Mul(math3d.Scale(math3d.Vec3{X: 2.32, Y: 1, Z: 2.32})), toonchar.EnvAlpha, false),
 	)
+	if r.propTorch.valid() {
+		for _, offX := range []float32{-3.2, 3.2} {
+			addStaticWorldProp(addFountain, r.propTorch, fX+offX, 1.1, fZ, 2.2, 110,
+				math3d.Translate(math3d.Vec3{X: fX + offX, Y: 0.02, Z: fZ}), false)
+		}
+	}
 	r.hubFountainProps = fountain
 
-	// Dungeon static props (columns + tree trunks + soft shadows; canopies resolve per-wing material).
-	dung := make([]staticProp, 0, 48)
+	// Dungeon static props (carved pillars + Ghibli trees + soft shadows).
+	dung := make([]staticProp, 0, 64)
+	addDung := func(p staticProp) { dung = append(dung, p) }
 	dungCan := make([]staticProp, 0, 12)
 	for i := range pillarCount {
 		ang := (float64(i) + 0.5) * (2 * math.Pi / pillarCount)
 		px, pz := float32(math.Cos(ang))*(arenaR-2.4), float32(math.Sin(ang))*(arenaR-2.4)
-		dung = append(dung, makeStaticProp(px, 2.5, pz, 4.5, 0, r.columnMesh, r.matStone, math3d.Translate(math3d.Vec3{X: px, Y: 0, Z: pz}), toonchar.EnvOpaque, true))
+		yaw := float32(math.Atan2(float64(-px), float64(-pz)))
+		if r.propPillar.valid() {
+			addStaticWorldProp(addDung, r.propPillar, px, 2.4, pz, 4.5, 0,
+				math3d.Translate(math3d.Vec3{X: px, Y: 0, Z: pz}).Mul(math3d.RotateY(yaw)), true)
+		} else {
+			dung = append(dung, makeStaticProp(px, 2.5, pz, 4.5, 0, r.columnMesh, r.matStone, math3d.Translate(math3d.Vec3{X: px, Y: 0, Z: pz}), toonchar.EnvOpaque, true))
+		}
 		addSoftShadowProp(&dung, px, 0, pz, 1.15, 0)
 	}
 	for i := range 12 {
 		ang := float64(i)*(2*math.Pi/12.0) + 0.31
-		dist := arenaR + 3.2 + float32(i%3)*2.8
+		dist := arenaR + 3.8 + float32(i%3)*2.8
 		tx, tz := float32(math.Cos(ang))*dist, float32(math.Sin(ang))*dist
-		sc := float32(0.92 + 0.36*math.Mod(float64(i)*0.37, 1.0))
+		sc := float32(0.84 + 0.30*math.Mod(float64(i)*0.37, 1.0))
 		xf := math3d.Translate(math3d.Vec3{X: tx, Y: 0, Z: tz}).Mul(math3d.RotateY(float32(i) * 1.15)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc}))
-		dung = append(dung, makeStaticProp(tx, 3.0*sc, tz, 5.2*sc, 0, r.trunkMesh, r.matTreeTrunk, xf, toonchar.EnvOpaque, true))
-		dungCan = append(dungCan, makeStaticProp(tx, 4.2*sc, tz, 5.5*sc, 0, r.canopyMesh, nil, xf, toonchar.EnvOpaque, true))
+		if r.propTreeGreen.valid() {
+			tProp := r.propTreeGreen
+			if i%3 == 1 && r.propTreeSakura.valid() {
+				tProp = r.propTreeSakura
+			}
+			addStaticWorldProp(addDung, tProp, tx, 4.2*sc, tz, 6.2*sc, 0, xf, true)
+		} else {
+			dung = append(dung, makeStaticProp(tx, 3.0*sc, tz, 5.2*sc, 0, r.trunkMesh, r.matTreeTrunk, xf, toonchar.EnvOpaque, true))
+			dungCan = append(dungCan, makeStaticProp(tx, 4.2*sc, tz, 5.5*sc, 0, r.canopyMesh, nil, xf, toonchar.EnvOpaque, true))
+		}
 		addSoftShadowProp(&dung, tx, 0, tz, 2.2*sc, 0)
 	}
 	r.dungeonStaticProps = dung
@@ -1581,9 +1712,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			continue
 		}
 		sc := float32(0.88 + float64(i%4)*0.22)
-		r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
-
-	if snap.Zone == protocol.ZoneHub {
+		if snap.Zone == protocol.ZoneHub {
 			sc *= 1.45
 		}
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -1707,16 +1836,18 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 
-		// Rotating NW Windmill sails.
-		if dx, dz := -26.0-focus.X, -30.0-focus.Z; dx*dx+dz*dz < 180.0*180.0 && frustum.intersectsSphere(-26.0, r.wmY+9.8, -30.0, 9.5) {
-			wmBase := math3d.Translate(math3d.Vec3{X: -26.0, Y: r.wmY, Z: -30.0}).Mul(math3d.RotateY(0.55))
-			sailXf := wmBase.Mul(math3d.Translate(math3d.Vec3{Y: 9.8, Z: 2.35})).Mul(math3d.RotateZ(elapsedSec * 0.45))
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.sailMesh,
-				Material:  r.matSailCloth,
-				Transform: sailXf,
-				Blend:     toonchar.EnvOpaque,
-			})
+		// Rotating NW Windmill sails (skipped when textured world_windmill.glb already includes its sculpted sails).
+		if !r.propWindmill.valid() {
+			if dx, dz := -26.0-focus.X, -30.0-focus.Z; dx*dx+dz*dz < 180.0*180.0 && frustum.intersectsSphere(-26.0, r.wmY+9.8, -30.0, 9.5) {
+				wmBase := math3d.Translate(math3d.Vec3{X: -26.0, Y: r.wmY, Z: -30.0}).Mul(math3d.RotateY(0.55))
+				sailXf := wmBase.Mul(math3d.Translate(math3d.Vec3{Y: 9.8, Z: 2.35})).Mul(math3d.RotateZ(elapsedSec * 0.45))
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.sailMesh,
+					Material:  r.matSailCloth,
+					Transform: sailXf,
+					Blend:     toonchar.EnvOpaque,
+				})
+			}
 		}
 
 		// Eastern Ruins floating golden relic crystal.
@@ -1784,24 +1915,25 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			if !frustum.intersectsSphere(pg.x, py+3.0, pg.z, 4.5) {
 				continue
 			}
-			portalBase := math3d.Translate(math3d.Vec3{X: pg.x, Y: py, Z: pg.z})
+			portalYaw := float32(math.Atan2(float64(-pg.x), float64(-pg.z)))
+			portalBase := math3d.Translate(math3d.Vec3{X: pg.x, Y: py, Z: pg.z}).Mul(math3d.RotateY(portalYaw))
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
 					Mesh:      r.vDiscMesh,
 					Material:  pg.veilMat,
-					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 2.45})).Mul(math3d.RotateZ(elapsedSec * 0.35)).Mul(math3d.Scale(math3d.Vec3{X: 1.72, Y: 2.15, Z: 1})),
+					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 1.95})).Mul(math3d.RotateZ(elapsedSec * 0.35)).Mul(math3d.Scale(math3d.Vec3{X: 1.24, Y: 1.72, Z: 1})),
 					Blend:     toonchar.EnvAlpha,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
 					Material:  pg.coreMat,
-					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 2.45})).Mul(math3d.RotateZ(-elapsedSec * 0.7)).Mul(math3d.Scale(math3d.Vec3{X: 1.48, Y: 1.82, Z: 1})),
+					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 1.95})).Mul(math3d.RotateZ(-elapsedSec * 0.7)).Mul(math3d.Scale(math3d.Vec3{X: 1.08, Y: 1.48, Z: 1})),
 					Blend:     toonchar.EnvAdditive,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.crystalMesh,
 					Material:  pg.coreMat,
-					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 5.55 + 0.12*float32(math.Sin(float64(elapsedSec*2.4)))})).Mul(math3d.RotateY(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.52, Z: 0.36})),
+					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 5.25 + 0.12*float32(math.Sin(float64(elapsedSec*2.4)))})).Mul(math3d.RotateY(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.52, Z: 0.36})),
 					Blend:     toonchar.EnvOpaque,
 				},
 			)
@@ -1847,15 +1979,19 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				orbH = 4.95
 			}
 			colXf := math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: colScaleY, Z: 0.56}))
-			addShadowCaster(wp.X, wp.Z, r.columnMesh, colXf)
 			r.addSoftShadow(wp.X, wy, wp.Z, 1.25)
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
+			if r.propPillar.valid() {
+				r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, colXf, true)
+			} else {
+				addShadowCaster(wp.X, wp.Z, r.columnMesh, colXf)
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 					Mesh:      r.columnMesh,
 					Material:  r.matStone,
 					Transform: colXf,
 					Blend:     toonchar.EnvOpaque,
-				},
+				})
+			}
+			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
 					Mesh:      r.crystalMesh,
 					Material:  orbMat,
@@ -1924,12 +2060,25 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				chestMat = r.matTreeTrunk
 			}
 			r.addSoftShadow(ch.X, cy, ch.Z, 0.95)
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.chestMesh,
-				Material:  chestMat,
-				Transform: math3d.Translate(math3d.Vec3{X: ch.X, Y: cy, Z: ch.Z}).Mul(math3d.RotateY(float32(i) * 0.7)),
-				Blend:     toonchar.EnvOpaque,
-			})
+			chestXf := math3d.Translate(math3d.Vec3{X: ch.X, Y: cy, Z: ch.Z}).Mul(math3d.RotateY(float32(i) * 0.7))
+			if r.propChest.valid() {
+				r.envDraws = appendWorldPropDraws(r.envDraws, r.propChest, chestXf, true)
+				if !opened {
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  r.matBossGold,
+						Transform: math3d.Translate(math3d.Vec3{X: ch.X, Y: cy + 0.14, Z: ch.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.92, Y: 0.92, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
+					})
+				}
+			} else {
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.chestMesh,
+					Material:  chestMat,
+					Transform: chestXf,
+					Blend:     toonchar.EnvOpaque,
+				})
+			}
 		}
 
 		// Living Sanctuary Town NPCs (skip skeletal eval & WriteBuffer when >48m or outside frustum).
@@ -2095,9 +2244,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 	for _, add := range snap.Adds {
-		r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
-
-	if snap.Zone == protocol.ZoneHub {
+		if snap.Zone == protocol.ZoneHub {
 			dx, dz := add.X-focus.X, add.Z-focus.Z
 			if dx*dx+dz*dz > 135.0*135.0 || !frustum.intersectsSphere(add.X, add.Y+1.5, add.Z, 3.0) {
 				continue
@@ -2106,15 +2253,22 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		elemMat := r.elementMaterial(add.Element)
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
 		switch add.Kind {
-		case 1: // Kiln-sculpted cute Genshin Elemental Slime (scaled & aura-ringed for crisp readability)
-			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2 + float32(add.EntityID))))) * 0.48
+		case 1: // Glossy Genshin-style expressive anime Elemental Slime facing the hero!
+			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2 + float32(add.EntityID))))) * 0.44
 			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))
-			s := float32(1.38)
+			s := float32(1.42)
+			slimeMesh := r.slimeMesh
+			slimeMat := elemMat
+			if r.genshinSlimeMesh != nil {
+				slimeMesh = r.genshinSlimeMesh
+				slimeMat = r.genshinSlimeMaterial(add.Element)
+			}
+			yawToHero := float32(math.Atan2(float64(focus.X-add.X), float64(focus.Z-add.Z)))
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
-					Mesh:      r.slimeMesh,
-					Material:  elemMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + bounce, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: s * squash, Y: s / squash, Z: s * squash})),
+					Mesh:      slimeMesh,
+					Material:  slimeMat,
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + bounce, Z: add.Z}).Mul(math3d.RotateY(yawToHero)).Mul(math3d.Scale(math3d.Vec3{X: s * squash, Y: s / squash, Z: s * squash})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -2262,8 +2416,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		yawVel := animState.smoothYawVel
 
 		groundY := float32(0)
-		r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
-
 		if snap.Zone == protocol.ZoneHub {
 			groundY = world.GroundHeight(r.terrain, p.X, p.Z)
 		}

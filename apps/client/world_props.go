@@ -1,0 +1,434 @@
+package main
+
+import (
+	"embed"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"math"
+	"strings"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
+)
+
+//go:embed assets/models/world/*.glb
+var embeddedWorldFS embed.FS
+
+type worldPropPart struct {
+	mesh *render3d.GPUMesh
+	mat  *toonchar.EnvMaterial
+}
+
+// worldPropGPU holds a multi-primitive textured CC0 architecture or nature prop
+// (KayKit Medieval / Dungeon Remastered / Quaternius Stylized Nature MegaKit).
+type worldPropGPU struct {
+	parts []worldPropPart
+}
+
+func (p *worldPropGPU) valid() bool {
+	return p != nil && len(p.parts) > 0
+}
+
+func loadWorldPropGPU(
+	cx *core.Scope,
+	dev *gpu.Device,
+	envPipe *toonchar.EnvRenderer,
+	defaults *render3d.MaterialDefaults,
+	envRampTex *render3d.GPUTexture,
+	fileName string,
+	windSway float32,
+) *worldPropGPU {
+	raw, err := embeddedWorldFS.ReadFile("assets/models/world/" + fileName)
+	if err != nil {
+		return nil
+	}
+	doc, err := gltf.Load(raw, nil)
+	if err != nil {
+		return nil
+	}
+
+	imgCache := map[int]*render3d.GPUTexture{}
+	getTex := func(matIdx int) *render3d.GPUTexture {
+		if matIdx < 0 || matIdx >= len(doc.Materials) {
+			return nil
+		}
+		m := doc.Materials[matIdx]
+		if m.BaseColorTexture == nil {
+			return nil
+		}
+		ti := m.BaseColorTexture.TextureIndex
+		if ti < 0 || ti >= len(doc.Textures) {
+			return nil
+		}
+		src := doc.Textures[ti].Source
+		if src < 0 || src >= len(doc.Images) {
+			return nil
+		}
+		if cached, ok := imgCache[src]; ok {
+			return cached
+		}
+		dec, err := doc.DecodeImage(src)
+		if err != nil || dec == nil {
+			return nil
+		}
+		b := dec.Bounds()
+		rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+		draw.Draw(rgba, rgba.Bounds(), dec, b.Min, draw.Src)
+		gtex, err := render3d.UploadTexture(cx, dev, rgba, render3d.TextureUpload{
+			Label:    fmt.Sprintf("world.%s.tex.%d", fileName, src),
+			SRGB:     true,
+			Mipmaps:  true,
+			Retained: true,
+		})
+		if err != nil {
+			return nil
+		}
+		imgCache[src] = gtex
+		return gtex
+	}
+
+	out := &worldPropGPU{}
+	for mi, mesh := range doc.Meshes {
+		for pi, prim := range mesh.Primitives {
+			if len(prim.Positions) == 0 {
+				continue
+			}
+			var rm render3d.Mesh
+			rm.Positions = append([]math3d.Vec3(nil), prim.Positions...)
+			if len(prim.Normals) == len(prim.Positions) {
+				rm.Normals = append([]math3d.Vec3(nil), prim.Normals...)
+			} else {
+				rm.Normals = make([]math3d.Vec3, len(prim.Positions))
+				for i := range rm.Normals {
+					rm.Normals[i] = math3d.Vec3Up()
+				}
+			}
+			if len(prim.TexCoords0) == len(prim.Positions) {
+				rm.UVs = append([]math3d.Vec2(nil), prim.TexCoords0...)
+			} else {
+				rm.UVs = make([]math3d.Vec2, len(prim.Positions))
+			}
+			if len(prim.Indices) > 0 {
+				rm.Indices = append([]uint32(nil), prim.Indices...)
+			} else {
+				rm.Indices = make([]uint32, len(prim.Positions))
+				for i := range prim.Positions {
+					rm.Indices[i] = uint32(i)
+				}
+			}
+			gm, err := render3d.UploadMesh(cx, dev, rm, render3d.MeshUpload{
+				Label:    fmt.Sprintf("world.%s.m%d.p%d", fileName, mi, pi),
+				Retained: true,
+			})
+			if err != nil {
+				continue
+			}
+			matName := ""
+			alphaCut := float32(0)
+			if prim.Material >= 0 && prim.Material < len(doc.Materials) {
+				matName = strings.ToLower(doc.Materials[prim.Material].Name)
+				if doc.Materials[prim.Material].AlphaMode == "MASK" ||
+					strings.Contains(matName, "leaf") ||
+					strings.Contains(matName, "leaves") ||
+					strings.Contains(matName, "flower") ||
+					strings.Contains(matName, "bush") ||
+					strings.Contains(matName, "blossom") {
+					alphaCut = 0.42
+				}
+			}
+			sway := float32(0)
+			shadowCol := [3]float32{0.62, 0.67, 0.80}
+			rimCol := [3]float32{0.26, 0.34, 0.48}
+			if alphaCut > 0 {
+				sway = windSway
+				shadowCol = [3]float32{0.58, 0.70, 0.72}
+				rimCol = [3]float32{0.55, 0.82, 0.46}
+				if strings.Contains(fileName, "sakura") {
+					shadowCol = [3]float32{0.72, 0.56, 0.76}
+					rimCol = [3]float32{0.98, 0.76, 0.88}
+				}
+			}
+			em, err := envPipe.NewMaterial(cx, dev, defaults, toonchar.EnvMaterialDesc{
+				BaseColor:   [4]float32{1, 1, 1, 1},
+				BaseTexture: getTex(prim.Material),
+				RampTexture: envRampTex,
+				ShadowColor: shadowCol,
+				RimColor:    rimCol,
+				RimPower:    3.4,
+				FogStrength: 0.72,
+				WindSway:    sway,
+				AlphaCutoff: alphaCut,
+			}, fmt.Sprintf("world.%s.mat.%d.%d", fileName, mi, pi))
+			if err != nil {
+				continue
+			}
+			out.parts = append(out.parts, worldPropPart{mesh: gm, mat: em})
+		}
+	}
+	if len(out.parts) == 0 {
+		return nil
+	}
+	return out
+}
+
+func appendWorldPropDraws(dst []toonchar.EnvDraw, prop *worldPropGPU, xf math3d.Mat4, castsShadow bool) []toonchar.EnvDraw {
+	if prop == nil {
+		return dst
+	}
+	for _, p := range prop.parts {
+		dst = append(dst, toonchar.EnvDraw{
+			Mesh:        p.mesh,
+			Material:    p.mat,
+			Transform:   xf,
+			CastsShadow: castsShadow,
+			Blend:       toonchar.EnvOpaque,
+		})
+	}
+	return dst
+}
+
+func addStaticWorldProp(addFn func(staticProp), prop *worldPropGPU, x, y, z, radius, maxDist float32, xf math3d.Mat4, castsShadow bool) {
+	if prop == nil {
+		return
+	}
+	for _, p := range prop.parts {
+		addFn(makeStaticProp(x, y, z, radius, maxDist, p.mesh, p.mat, xf, toonchar.EnvOpaque, castsShadow))
+	}
+}
+
+// buildGenshinSlimeMesh creates a smooth bouncy Genshin-style teardrop slime dome
+// grounded at Y=0 with clean spherical UV mapping (U=0.5 facing +Z front for the face!).
+func buildGenshinSlimeMesh() render3d.Mesh {
+	const rings = 20
+	const slices = 28
+	var m render3d.Mesh
+	for iy := 0; iy <= rings; iy++ {
+		v := float64(iy) / float64(rings) // 0 = bottom, 1 = top apex
+		// Squished plump teardrop profile: flat resting base, plump lower belly, cute soft dome top
+		theta := v * math.Pi
+		sinT := math.Sin(theta)
+		cosT := math.Cos(theta)
+		y := (1.0 - cosT) * 0.44
+		// Flatten bottom slightly so slime rests naturally on the plaza stones
+		if v < 0.25 {
+			y *= 0.68
+		}
+		rad := sinT * (0.58 + 0.14*(1.0-v))
+		for ix := 0; ix <= slices; ix++ {
+			u := float64(ix) / float64(slices)
+			// Angle 0 at -Z, pi at +Z -> U=0.5 faces directly +Z (front face of slime!)
+			phi := (u - 0.5) * 2.0 * math.Pi
+			nx := math.Sin(phi) * sinT
+			ny := -cosT
+			nz := math.Cos(phi) * sinT
+			n := math3d.Vec3{X: float32(nx), Y: float32(ny), Z: float32(nz)}.Norm()
+			m.Positions = append(m.Positions, math3d.Vec3{
+				X: float32(math.Sin(phi) * rad),
+				Y: float32(y),
+				Z: float32(math.Cos(phi) * rad),
+			})
+			m.Normals = append(m.Normals, n)
+			m.UVs = append(m.UVs, math3d.Vec2{X: float32(u), Y: float32(1.0 - v)})
+		}
+	}
+	stride := uint32(slices + 1)
+	for iy := uint32(0); iy < uint32(rings); iy++ {
+		for ix := uint32(0); ix < uint32(slices); ix++ {
+			a := iy*stride + ix
+			b := a + stride
+			m.Indices = append(m.Indices, a, a+1, b, a+1, b+1, b)
+		}
+	}
+	return m
+}
+
+// buildGenshinSlimeTexture paints a glossy Genshin-style elemental slime surface
+// with vertical translucent jelly gradient, cute expressive almond anime eyes with
+// sparkling starlight catchlights, rosy cheeks, and soft curved smile.
+func buildGenshinSlimeTexture(topCol, midCol, botCol color.NRGBA) *image.NRGBA {
+	const size = 256
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	lerpC := func(a, b color.NRGBA, t float64) color.NRGBA {
+		if t < 0 {
+			t = 0
+		}
+		if t > 1 {
+			t = 1
+		}
+		return color.NRGBA{
+			R: uint8(float64(a.R)*(1-t) + float64(b.R)*t),
+			G: uint8(float64(a.G)*(1-t) + float64(b.G)*t),
+			B: uint8(float64(a.B)*(1-t) + float64(b.B)*t),
+			A: 255,
+		}
+	}
+	eyeDark := color.NRGBA{R: 28, G: 32, B: 48, A: 255}
+	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255}
+	blush := color.NRGBA{R: 255, G: 162, B: 186, A: 255}
+
+	for y := range size {
+		v := float64(y) / float64(size-1) // 0 = top apex, 1 = bottom base
+		var base color.NRGBA
+		if v < 0.52 {
+			base = lerpC(topCol, midCol, v/0.52)
+		} else {
+			base = lerpC(midCol, botCol, (v-0.52)/0.48)
+		}
+		for x := range size {
+			u := float64(x) / float64(size-1) // 0.5 = front center (+Z)
+			c := base
+			// Glossy translucent anime jelly crown highlight near upper dome
+			if v > 0.14 && v < 0.30 {
+				hd := math.Hypot((u-0.44)*3.2, (v-0.21)*7.5)
+				if hd < 1.0 {
+					c = lerpC(c, white, (1.0-hd)*0.48)
+				}
+			}
+			// Soft rosy blush ovals below eyes (u around 0.415 and 0.585, v ~ 0.62)
+			for _, bx := range []float64{0.415, 0.585} {
+				bd := math.Hypot((u-bx)/0.036, (v-0.635)/0.024)
+				if bd < 1.0 {
+					c = lerpC(c, blush, (1.0-bd*bd)*0.55)
+				}
+			}
+			// Cute dark glossy Genshin almond eyes (u around 0.448 and 0.552, v ~ 0.54)
+			for _, ex := range []float64{0.448, 0.552} {
+				ed := math.Hypot((u-ex)/0.020, (v-0.545)/0.044)
+				if ed < 1.0 {
+					c = lerpC(c, eyeDark, min(1.0, (1.0-ed)*4.5))
+					// Large sparkling upper-left starlight catchlight
+					hl1 := math.Hypot((u-(ex-0.006))/0.0075, (v-0.525)/0.015)
+					if hl1 < 1.0 {
+						c = lerpC(c, white, min(1.0, (1.0-hl1)*3.0))
+					}
+					// Tiny lower-right secondary sparkle
+					hl2 := math.Hypot((u-(ex+0.006))/0.0045, (v-0.565)/0.009)
+					if hl2 < 1.0 {
+						c = lerpC(c, white, min(1.0, (1.0-hl2)*2.5))
+					}
+				}
+			}
+			// Tiny cute 'w' / curved smile at front center (u ~ 0.50, v ~ 0.625)
+			if math.Abs(u-0.50) < 0.024 {
+				smileY := 0.628 - 0.009*math.Cos((u-0.50)/0.024*math.Pi)
+				if math.Abs(v-smileY) < 0.0045 {
+					c = lerpC(c, eyeDark, 0.72)
+				}
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+func (r *toonRenderer) setupWorldProps(
+	cx *core.Scope,
+	dev *gpu.Device,
+	envPipe *toonchar.EnvRenderer,
+	defaults *render3d.MaterialDefaults,
+	envRampTex *render3d.GPUTexture,
+) {
+	r.propCastle = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_castle.glb", 0)
+	r.propCottage = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_cottage.glb", 0)
+	r.propTavern = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tavern.glb", 0)
+	r.propWindmill = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_windmill.glb", 0)
+	r.propWell = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_well.glb", 0)
+	r.propPillar = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_pillar.glb", 0)
+	r.propArch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_arch.glb", 0)
+	r.propTorch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_torch.glb", 0)
+	r.propChest = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_chest.glb", 0)
+	r.propTreeGreen = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_green.glb", 0.08)
+	r.propTreeSakura = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_sakura.glb", 0.09)
+	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06)
+
+	if gm, err := render3d.UploadMesh(cx, dev, buildGenshinSlimeMesh(), render3d.MeshUpload{
+		Label:    "world.genshin_slime",
+		Retained: true,
+	}); err == nil {
+		r.genshinSlimeMesh = gm
+	}
+	makeSlimeMat := func(label string, top, mid, bot color.NRGBA, shadow, rim [3]float32) *toonchar.EnvMaterial {
+		texImg := buildGenshinSlimeTexture(top, mid, bot)
+		gtex, err := render3d.UploadTexture(cx, dev, texImg, render3d.TextureUpload{
+			Label:    label + ".tex",
+			SRGB:     true,
+			Mipmaps:  true,
+			Retained: true,
+		})
+		if err != nil {
+			return nil
+		}
+		em, err := envPipe.NewMaterial(cx, dev, defaults, toonchar.EnvMaterialDesc{
+			BaseColor:    [4]float32{1, 1, 1, 1},
+			BaseTexture:  gtex,
+			RampTexture:  envRampTex,
+			ShadowColor:  shadow,
+			RimColor:     rim,
+			RimPower:     2.2,
+			SpecStrength: 0.55,
+			FogStrength:  0.45,
+		}, label)
+		if err != nil {
+			return nil
+		}
+		return em
+	}
+	r.matSlimeHydro = makeSlimeMat("world.slime.hydro",
+		color.NRGBA{R: 138, G: 230, B: 255, A: 255},
+		color.NRGBA{R: 54, G: 176, B: 248, A: 255},
+		color.NRGBA{R: 28, G: 108, B: 212, A: 255},
+		[3]float32{0.34, 0.56, 0.86}, [3]float32{0.68, 0.94, 1.0})
+	r.matSlimeAnemo = makeSlimeMat("world.slime.anemo",
+		color.NRGBA{R: 162, G: 250, B: 222, A: 255},
+		color.NRGBA{R: 62, G: 214, B: 174, A: 255},
+		color.NRGBA{R: 28, G: 148, B: 126, A: 255},
+		[3]float32{0.34, 0.72, 0.66}, [3]float32{0.72, 1.0, 0.88})
+	r.matSlimeElectro = makeSlimeMat("world.slime.electro",
+		color.NRGBA{R: 224, G: 168, B: 255, A: 255},
+		color.NRGBA{R: 158, G: 84, B: 240, A: 255},
+		color.NRGBA{R: 92, G: 44, B: 176, A: 255},
+		[3]float32{0.48, 0.34, 0.76}, [3]float32{0.92, 0.72, 1.0})
+	r.matSlimePyro = makeSlimeMat("world.slime.pyro",
+		color.NRGBA{R: 255, G: 178, B: 124, A: 255},
+		color.NRGBA{R: 245, G: 96, B: 68, A: 255},
+		color.NRGBA{R: 186, G: 44, B: 42, A: 255},
+		[3]float32{0.76, 0.34, 0.36}, [3]float32{1.0, 0.84, 0.56})
+	r.matSlimeCryo = makeSlimeMat("world.slime.cryo",
+		color.NRGBA{R: 214, G: 248, B: 255, A: 255},
+		color.NRGBA{R: 120, G: 216, B: 248, A: 255},
+		color.NRGBA{R: 68, G: 154, B: 218, A: 255},
+		[3]float32{0.50, 0.70, 0.90}, [3]float32{0.84, 0.98, 1.0})
+}
+
+func (r *toonRenderer) genshinSlimeMaterial(elem uint8) *toonchar.EnvMaterial {
+	switch elem {
+	case protocol.ElementPyro:
+		if r.matSlimePyro != nil {
+			return r.matSlimePyro
+		}
+	case protocol.ElementCryo:
+		if r.matSlimeCryo != nil {
+			return r.matSlimeCryo
+		}
+	case protocol.ElementElectro:
+		if r.matSlimeElectro != nil {
+			return r.matSlimeElectro
+		}
+	case protocol.ElementAnemo:
+		if r.matSlimeAnemo != nil {
+			return r.matSlimeAnemo
+		}
+	default:
+		if r.matSlimeHydro != nil {
+			return r.matSlimeHydro
+		}
+	}
+	return r.elementMaterial(elem)
+}

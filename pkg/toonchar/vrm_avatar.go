@@ -65,12 +65,13 @@ const (
 
 // VRMPart holds one textured skinned submesh from a VRM/glTF anime character.
 type VRMPart struct {
-	Name      string
-	Role      VRMPartRole
-	Mesh      render3d.SkinnedMesh
-	Albedo    *image.RGBA
-	NoOutline bool
-	FlatFace  bool
+	Name       string
+	Role       VRMPartRole
+	Mesh       render3d.SkinnedMesh
+	Albedo     *image.RGBA // Original full-color studio artist texture
+	TintAlbedo *image.RGBA // Optional grayscale-lifted texture for custom hair/eye dye
+	NoOutline  bool
+	FlatFace   bool
 }
 
 // VRMAvatar holds a complete multi-material VRM anime character normalized to
@@ -402,28 +403,24 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 			}
 
 			albedo := getImage(prim.Material)
+			var tintAlbedo *image.RGBA
 			if albedo != nil {
 				switch role {
 				case VRMPartHair:
-					albedo = luminanceLiftRGBA(albedo, 1.35)
+					tintAlbedo = luminanceLiftRGBA(albedo, 1.35)
 				case VRMPartIris:
-					albedo = luminanceLiftRGBA(albedo, 1.55)
-				case VRMPartTop:
-					albedo = luminanceLiftRGBA(albedo, 1.05)
-				case VRMPartSkirt:
-					albedo = luminanceLiftRGBA(albedo, 1.65)
-				case VRMPartShoes:
-					albedo = luminanceLiftRGBA(albedo, 1.55)
+					tintAlbedo = luminanceLiftRGBA(albedo, 1.55)
 				}
 			}
 
 			parts = append(parts, VRMPart{
-				Name:      matName,
-				Role:      role,
-				Mesh:      sm,
-				Albedo:    albedo,
-				NoOutline: noOutline,
-				FlatFace:  flatFace,
+				Name:       matName,
+				Role:       role,
+				Mesh:       sm,
+				Albedo:     albedo,
+				TintAlbedo: tintAlbedo,
+				NoOutline:  noOutline,
+				FlatFace:   flatFace,
 			})
 		}
 	}

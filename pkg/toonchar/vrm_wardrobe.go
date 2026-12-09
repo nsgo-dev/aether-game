@@ -47,12 +47,12 @@ type KilnWardrobePart struct {
 	Albedo *image.RGBA // Artist-painted PNG texture (nil for solid CAD trims/gems)
 }
 
-// KilnWeaponPart holds one multi-material Kiln CAD weapon submesh bound to VRMRightHand.
+// KilnWeaponPart holds one multi-material Kiln / CC0 weapon submesh bound to VRMRightHand.
 type KilnWeaponPart struct {
 	Name      string
 	BaseColor [3]float32
 	Mesh      render3d.SkinnedMesh
-	Albedo    *image.NRGBA // Hand-painted anime brushed metal / rune / filigree / leather texture
+	Albedo    *image.RGBA // Embedded artist-painted PNG texture (or procedural fallback if untextured)
 }
 
 // LoadKilnOutfitGLB decodes a Kiln-assembled artist-modeled VRoid fantasy outfit .glb
@@ -351,20 +351,33 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 	}
 
 	// Build a clean orthonormal grip frame in VRM rest space aligned to the mocap Idle_Loop
-	// VRMRightHand world orientation (-0.165, 0.191, 0.622, 0.741) so every weapon sits
-	// naturally inside the palm across Idle, Walk, Jog, Sprint, and Cast animations.
+	// VRMRightHand world orientation (-0.165, 0.191, 0.622, 0.741) so every KayKit RPG weapon
+	// sits in anime-proportioned scale inside the palm without ever obscuring the hero's face.
 	var idleAxis math3d.Vec3
+	weapScale := float32(0.54)
 	switch kind {
 	case "staff":
-		idleAxis = math3d.Vec3{X: -0.14, Y: 0.96, Z: 0.24}.Norm()
+		idleAxis = math3d.Vec3{X: -0.26, Y: 0.94, Z: 0.14}.Norm()
+		weapScale = 0.58
 	case "hammer":
-		idleAxis = math3d.Vec3{X: -0.18, Y: 0.94, Z: 0.28}.Norm()
+		// Hold battleaxe gracefully downward-outward at ease so the hero's face stays unobstructed.
+		idleAxis = math3d.Vec3{X: -0.26, Y: -0.76, Z: 0.52}.Norm()
+		weapScale = 0.46
 	case "bow":
-		idleAxis = math3d.Vec3{X: -0.12, Y: 0.97, Z: 0.21}.Norm()
-	default:
-		// Swords, claymores, frostblades, daggers: natural downward-forward fantasy grip
+		idleAxis = math3d.Vec3{X: -0.34, Y: 0.88, Z: 0.22}.Norm()
+		weapScale = 0.42
+	case "sword":
+		idleAxis = math3d.Vec3{X: -0.24, Y: -0.78, Z: 0.56}.Norm()
+		weapScale = 0.50
+	case "dagger":
 		idleAxis = math3d.Vec3{X: -0.22, Y: -0.78, Z: 0.58}.Norm()
+		weapScale = 0.38
+	default:
+		// Claymores / greatswords (astral, frost): sleek downward-outward anime knight stance.
+		idleAxis = math3d.Vec3{X: -0.26, Y: -0.78, Z: 0.54}.Norm()
+		weapScale = 0.54
 	}
+	scale *= weapScale
 	// Inverse of Idle_Loop frame-0 VRMRightHand world quaternion maps desired world grip -> rest-pose hand space.
 	invIdleHand := math3d.Quat{X: 0.165, Y: -0.191, Z: -0.622, W: 0.741}.Norm()
 	restY := invIdleHand.RotateVec3(idleAxis).Norm()
@@ -383,6 +396,36 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 		restY.X * scale, restY.Y * scale, restY.Z * scale, 0,
 		restZ.X * scale, restZ.Y * scale, restZ.Z * scale, 0,
 		handPos.X, handPos.Y, handPos.Z, 1,
+	}
+
+	// Decode any embedded artist-painted weapon PNG texture once per image index.
+	wImgCache := make(map[int]*image.RGBA)
+	getWeapImage := func(matIdx int) *image.RGBA {
+		if matIdx < 0 || matIdx >= len(doc.Materials) {
+			return nil
+		}
+		mat := doc.Materials[matIdx]
+		if mat.BaseColorTexture == nil {
+			return nil
+		}
+		ti := mat.BaseColorTexture.TextureIndex
+		if ti < 0 || ti >= len(doc.Textures) {
+			return nil
+		}
+		src := doc.Textures[ti].Source
+		if src < 0 || src >= len(doc.Images) {
+			return nil
+		}
+		if cached, ok := wImgCache[src]; ok {
+			return cached
+		}
+		dec, err := doc.DecodeImage(src)
+		if err != nil || dec == nil {
+			return nil
+		}
+		rgba := downscaleRGBA(dec, 512)
+		wImgCache[src] = rgba
+		return rgba
 	}
 
 	var out []KilnWeaponPart
@@ -426,17 +469,26 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 				}
 			}
 
-			col := [3]float32{0.88, 0.88, 0.92}
+			albedo := getWeapImage(prim.Material)
+			col := [3]float32{1, 1, 1}
 			if prim.Material >= 0 && prim.Material < len(doc.Materials) {
 				bf := doc.Materials[prim.Material].BaseColorFactor
-				// Convert glTF linear factor to crisp sRGB-equivalent display tint for toon shader
 				col = [3]float32{linearToSRGB01(bf.X), linearToSRGB01(bf.Y), linearToSRGB01(bf.Z)}
+			}
+			if albedo == nil {
+				nrgba := BuildWeaponAlbedoTexture(mesh.Name)
+				albedo = image.NewRGBA(nrgba.Bounds())
+				draw.Draw(albedo, albedo.Bounds(), nrgba, nrgba.Bounds().Min, draw.Src)
+			}
+			// Apply subtle frost-crystal or astral-gold tint accents when frost/astral shares blade geometry
+			if kind == "frost" {
+				col = [3]float32{0.78, 0.92, 1.0}
 			}
 			out = append(out, KilnWeaponPart{
 				Name:      mesh.Name,
 				BaseColor: col,
 				Mesh:      sm,
-				Albedo:    BuildWeaponAlbedoTexture(mesh.Name),
+				Albedo:    albedo,
 			})
 		}
 	}

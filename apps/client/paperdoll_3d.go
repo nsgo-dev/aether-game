@@ -98,6 +98,7 @@ type paperdollRenderer struct {
 	vrmAnim         *toonchar.VRMAnimator
 	vrmMeshes       []*render3d.GPUSkinnedMesh
 	vrmTextures     []*render3d.GPUTexture
+	vrmTintTextures []*render3d.GPUTexture
 	vrmPalette      *render3d.GPUSkinPalette
 	vrmMatCache     map[appearanceKey][]*render3d.GPUToonMaterial
 	vrmWardrobe     *vrmWardrobeGPUMeshes
@@ -245,6 +246,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		r.vrmAnim = toonchar.NewVRMAnimator(av.Rig)
 		r.vrmMeshes = make([]*render3d.GPUSkinnedMesh, len(av.Parts))
 		r.vrmTextures = make([]*render3d.GPUTexture, len(av.Parts))
+		r.vrmTintTextures = make([]*render3d.GPUTexture, len(av.Parts))
 		okAll := true
 		for i, part := range av.Parts {
 			mesh, err := render3d.UploadSkinnedMesh(cx, dev, part.Mesh, render3d.MeshUpload{
@@ -268,6 +270,16 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 					break
 				}
 				r.vrmTextures[i] = tex
+			}
+			if part.TintAlbedo != nil {
+				if ttex, err := render3d.UploadTexture(cx, dev, part.TintAlbedo, render3d.TextureUpload{
+					Label:    fmt.Sprintf("paperdoll.vrm.tint.%d", i),
+					SRGB:     true,
+					Mipmaps:  true,
+					Retained: true,
+				}); err == nil {
+					r.vrmTintTextures[i] = ttex
+				}
 			}
 		}
 		if okAll {
@@ -423,11 +435,22 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 	mats := make([]*render3d.GPUToonMaterial, len(r.vrmAvatar.Parts))
 	for i, part := range r.vrmAvatar.Parts {
 		tint := [3]float32{1, 1, 1}
+		tex := r.vrmTextures[i]
 		switch part.Role {
 		case toonchar.VRMPartHair:
-			tint = hairRGB
+			if wear.hairHex != 0xffffff {
+				tint = hairRGB
+				if r.vrmTintTextures[i] != nil {
+					tex = r.vrmTintTextures[i]
+				}
+			}
 		case toonchar.VRMPartIris:
-			tint = eyeRGB
+			if wear.eyeHex != 0xffffff {
+				tint = eyeRGB
+				if r.vrmTintTextures[i] != nil {
+					tex = r.vrmTintTextures[i]
+				}
+			}
 		case toonchar.VRMPartTop:
 			tint = topRGB
 		case toonchar.VRMPartSkirt:
@@ -437,7 +460,7 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 		}
 		m := render3d.DefaultToonMaterial()
 		m.BaseColorFactor = [4]float32{tint[0], tint[1], tint[2], 1}
-		m.BaseColorTexture = r.vrmTextures[i]
+		m.BaseColorTexture = tex
 		m.RampTexture = r.animeRampTex
 		m.ShadowColor = [3]float32{0.84, 0.85, 0.92}
 		m.SpecularColor = [3]float32{0, 0, 0}

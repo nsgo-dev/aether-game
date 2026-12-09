@@ -37,6 +37,7 @@ const (
 type vrmGPUPart struct {
 	mesh       *render3d.GPUSkinnedMesh
 	tex        *render3d.GPUTexture
+	tintTex    *render3d.GPUTexture
 	defaultMat *render3d.GPUToonMaterial
 	role       toonchar.VRMPartRole
 	noOutline  bool
@@ -44,19 +45,12 @@ type vrmGPUPart struct {
 }
 
 type vrmLookKey struct {
-	hairHex  uint32
-	eyeHex   uint32
-	topHex   uint32
-	skirtHex uint32
-	shoeHex  uint32
+	hairHex uint32
+	eyeHex  uint32
 }
 
 type vrmLookMats struct {
-	hairMat  *render3d.GPUToonMaterial
-	irisMat  *render3d.GPUToonMaterial
-	topMat   *render3d.GPUToonMaterial
-	skirtMat *render3d.GPUToonMaterial
-	shoeMat  *render3d.GPUToonMaterial
+	partMats []*render3d.GPUToonMaterial
 }
 
 type vrmWardrobeGPUPart struct {
@@ -425,12 +419,13 @@ func appendVRMWardrobeDraws(
 
 func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, inLobby bool, lobbyPreset int) vrmWearSpec {
 	ap = ap.Normalize()
-	hairHex := uint32(0xf7dc8e)
-	eyeHex := uint32(0xf2c14e)
-	if int(ap.HairColor) < len(toonchar.HairPalettes) {
+	// Default (0) preserves Victoria Rubin's untouched studio blonde-rose hair + emerald bow & sapphire jewel eyes.
+	hairHex := uint32(0xffffff)
+	eyeHex := uint32(0xffffff)
+	if ap.HairColor > 0 && int(ap.HairColor) < len(toonchar.HairPalettes) {
 		hairHex = toonchar.HairPalettes[ap.HairColor].Hex
 	}
-	if int(ap.EyeColor) < len(toonchar.EyePalettes) {
+	if ap.EyeColor > 0 && int(ap.EyeColor) < len(toonchar.EyePalettes) {
 		eyeHex = toonchar.EyePalettes[ap.EyeColor].Hex
 	}
 	outfit := outfitDefForAppearance(ap)
@@ -557,13 +552,16 @@ func (r *toonRenderer) setupAeloriaAssets(
 		if err != nil {
 			return fmt.Errorf("upload VRM part %s: %w", part.Name, err)
 		}
-		var tex *render3d.GPUTexture
+		var tex, tintTex *render3d.GPUTexture
 		if part.Albedo != nil {
 			if tex, err = uploadSRGB(fmt.Sprintf("vrm.tex.%d.%s", i, part.Name), part.Albedo); err != nil {
 				return fmt.Errorf("upload VRM tex %s: %w", part.Name, err)
 			}
 		}
-		outlineW := float32(0.0016)
+		if part.TintAlbedo != nil {
+			tintTex, _ = uploadSRGB(fmt.Sprintf("vrm.tint.%d.%s", i, part.Name), part.TintAlbedo)
+		}
+		outlineW := float32(0.0014)
 		if part.NoOutline {
 			outlineW = 0
 		}
@@ -590,6 +588,7 @@ func (r *toonRenderer) setupAeloriaAssets(
 		r.vrmParts = append(r.vrmParts, vrmGPUPart{
 			mesh:       gpuMesh,
 			tex:        tex,
+			tintTex:    tintTex,
 			defaultMat: defMat,
 			role:       part.Role,
 			noOutline:  part.NoOutline,
@@ -599,8 +598,8 @@ func (r *toonRenderer) setupAeloriaAssets(
 	return nil
 }
 
-func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex, topHex, skirtHex, shoeHex uint32) *vrmLookMats {
-	key := vrmLookKey{hairHex: hairHex, eyeHex: eyeHex, topHex: topHex, skirtHex: skirtHex, shoeHex: shoeHex}
+func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex uint32) *vrmLookMats {
+	key := vrmLookKey{hairHex: hairHex, eyeHex: eyeHex}
 	if cached, ok := r.vrmLooks[key]; ok {
 		return cached
 	}
@@ -617,46 +616,35 @@ func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex, topHex, 
 		mat.SpecularColor = [3]float32{0, 0, 0}
 		mat.OutlineWidth = outlineW
 		mat.OutlineColor = [4]float32{0.16, 0.19, 0.32, 1}
-		mat.OutlineClipSpace = true
+		mat.OutlineClipSpace = outlineW > 0
 		gmat, err := r.charPipe.NewMaterial(r.cx, dev, r.defaults, mat, label)
 		if err != nil {
 			return nil
 		}
 		return gmat
 	}
-
-	var hairTex, irisTex, topTex, skirtTex, shoeTex *render3d.GPUTexture
-	for _, p := range r.vrmParts {
+	partMats := make([]*render3d.GPUToonMaterial, len(r.vrmParts))
+	for i, p := range r.vrmParts {
 		switch p.role {
 		case toonchar.VRMPartHair:
-			if hairTex == nil {
-				hairTex = p.tex
+			if hairHex != 0xffffff {
+				t := p.tintTex
+				if t == nil {
+					t = p.tex
+				}
+				partMats[i] = makeMat(fmt.Sprintf("vrm.hair.%d.%06x", i, hairHex), hairHex, t, 0.0014)
 			}
 		case toonchar.VRMPartIris:
-			if irisTex == nil {
-				irisTex = p.tex
-			}
-		case toonchar.VRMPartTop:
-			if topTex == nil {
-				topTex = p.tex
-			}
-		case toonchar.VRMPartSkirt:
-			if skirtTex == nil {
-				skirtTex = p.tex
-			}
-		case toonchar.VRMPartShoes:
-			if shoeTex == nil {
-				shoeTex = p.tex
+			if eyeHex != 0xffffff {
+				t := p.tintTex
+				if t == nil {
+					t = p.tex
+				}
+				partMats[i] = makeMat(fmt.Sprintf("vrm.iris.%d.%06x", i, eyeHex), eyeHex, t, 0)
 			}
 		}
 	}
-	look := &vrmLookMats{
-		hairMat:  makeMat(fmt.Sprintf("vrm.hair.%06x", hairHex), hairHex, hairTex, 0.0018),
-		irisMat:  makeMat(fmt.Sprintf("vrm.iris.%06x", eyeHex), eyeHex, irisTex, 0),
-		topMat:   makeMat(fmt.Sprintf("vrm.top.%06x", topHex), topHex, topTex, 0.0018),
-		skirtMat: makeMat(fmt.Sprintf("vrm.skirt.%06x", skirtHex), skirtHex, skirtTex, 0.0018),
-		shoeMat:  makeMat(fmt.Sprintf("vrm.shoe.%06x", shoeHex), shoeHex, shoeTex, 0.0016),
-	}
+	look := &vrmLookMats{partMats: partMats}
 	r.vrmLooks[key] = look
 	return look
 }
@@ -683,38 +671,17 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	if err := anim.palette.Update(dev, joints); err != nil {
 		return false
 	}
-	look := r.resolveVRMLook(dev, wear.hairHex, wear.eyeHex, wear.topHex, wear.skirtHex, wear.shoeHex)
+	look := r.resolveVRMLook(dev, wear.hairHex, wear.eyeHex)
 	replaceModernClothes := r.vrmWardrobe != nil && len(r.vrmWardrobe.outfitPartsFor(wear.outfitModel)) > 0
-	for _, part := range r.vrmParts {
+	for i, part := range r.vrmParts {
 		if replaceModernClothes && (part.role == toonchar.VRMPartSkin || part.role == toonchar.VRMPartTop || part.role == toonchar.VRMPartSkirt || part.role == toonchar.VRMPartShoes) {
 			continue
 		}
 		mat := part.defaultMat
 		if shielded && part.role != toonchar.VRMPartFaceDecal && part.role != toonchar.VRMPartIris {
 			mat = r.matShieldChar
-		} else {
-			switch part.role {
-			case toonchar.VRMPartHair:
-				if look.hairMat != nil {
-					mat = look.hairMat
-				}
-			case toonchar.VRMPartIris:
-				if look.irisMat != nil {
-					mat = look.irisMat
-				}
-			case toonchar.VRMPartTop:
-				if look.topMat != nil {
-					mat = look.topMat
-				}
-			case toonchar.VRMPartSkirt:
-				if look.skirtMat != nil {
-					mat = look.skirtMat
-				}
-			case toonchar.VRMPartShoes:
-				if look.shoeMat != nil {
-					mat = look.shoeMat
-				}
-			}
+		} else if i < len(look.partMats) && look.partMats[i] != nil {
+			mat = look.partMats[i]
 		}
 		r.charDraws = append(r.charDraws, toonchar.Draw{
 			Mesh:        part.mesh,
@@ -816,67 +783,82 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 			Transform: math3d.Translate(math3d.Vec3{X: cx, Y: y + 0.08, Z: cz}).Mul(math3d.Scale(math3d.Vec3{X: rad * 1.04, Y: 1.0, Z: rad * 1.04})),
 			Blend:     toonchar.EnvOpaque,
 		})
-		// Fluffy green trees perched on the floating island.
+		// Lush Ghibli green & sakura trees perched on the floating island.
 		treeCount := 3
 		if withCastle {
 			treeCount = 5
 		}
 		for ti := range treeCount {
 			ang := float64(ti)*(2*math.Pi/float64(treeCount)) + 0.4
-			tr := rad * 0.64
+			tr := rad * 0.68
 			tx := cx + float32(math.Cos(ang))*tr
 			tz := cz + float32(math.Sin(ang))*tr
-			tsc := float32(0.52)
+			tsc := float32(0.42)
 			if withCastle {
-				tsc = 0.78
+				tsc = 0.54
 			}
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
-					Mesh:      r.trunkMesh,
-					Material:  r.matTreeTrunk,
-					Transform: math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.1, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc})),
-					Blend:     toonchar.EnvOpaque,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.canopyMesh,
-					Material:  r.matCanopyGreen,
-					Transform: math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.1, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc})),
-					Blend:     toonchar.EnvOpaque,
-				},
-			)
-		}
-		if withCastle {
-			// Fairytale white spires + bright cobalt-blue conical roofs + gold bands!
-			spires := [][4]float32{
-				{0, 0, 2.8, 12.5},    // central keep
-				{-4.0, 2.2, 1.9, 8.8},
-				{4.0, 2.0, 1.9, 9.2},
-				{-2.8, -3.2, 1.7, 7.8},
-				{3.2, -3.0, 1.8, 8.4},
+			tProp := r.propTreeGreen
+			if ti%2 == 1 && r.propTreeSakura.valid() {
+				tProp = r.propTreeSakura
 			}
-			for _, sp := range spires {
-				sx, sz, sr, sh := cx+sp[0], cz+sp[1], sp[2], sp[3]
-				// sculptedColumnMesh spans Y=0..4.34; coneMesh base sits at Y=0, radius 0.55, tip at Y=1.
+			if tProp.valid() {
+				xf := math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.08, Z: tz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc}))
+				r.envDraws = appendWorldPropDraws(r.envDraws, tProp, xf, false)
+			} else {
 				r.envDraws = append(r.envDraws,
 					toonchar.EnvDraw{
-						Mesh:      r.columnMesh,
-						Material:  r.matCastleWhite,
-						Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + 0.05, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr, Y: sh / 4.34, Z: sr})),
+						Mesh:      r.trunkMesh,
+						Material:  r.matTreeTrunk,
+						Transform: math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.1, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc})),
 						Blend:     toonchar.EnvOpaque,
 					},
 					toonchar.EnvDraw{
-						Mesh:      r.discMesh,
-						Material:  r.matGoldFX,
-						Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + sh + 0.06, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr * 0.85, Y: 1.0, Z: sr * 0.85})),
-						Blend:     toonchar.EnvOpaque,
-					},
-					toonchar.EnvDraw{
-						Mesh:      r.coneMesh,
-						Material:  r.matCastleBlue,
-						Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + sh + 0.02, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr * 1.65, Y: sr * 2.4, Z: sr * 1.65})),
+						Mesh:      r.canopyMesh,
+						Material:  r.matCanopyGreen,
+						Transform: math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.1, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc})),
 						Blend:     toonchar.EnvOpaque,
 					},
 				)
+			}
+		}
+		if withCastle {
+			if r.propCastle.valid() {
+				castleXf := math3d.Translate(math3d.Vec3{X: cx, Y: y + 0.06, Z: cz}).
+					Mul(math3d.RotateY(0.32)).
+					Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1.15}))
+				r.envDraws = appendWorldPropDraws(r.envDraws, r.propCastle, castleXf, false)
+			} else {
+				// Fallback geometric spires when world_castle.glb is unavailable.
+				spires := [][4]float32{
+					{0, 0, 2.8, 12.5},
+					{-4.0, 2.2, 1.9, 8.8},
+					{4.0, 2.0, 1.9, 9.2},
+					{-2.8, -3.2, 1.7, 7.8},
+					{3.2, -3.0, 1.8, 8.4},
+				}
+				for _, sp := range spires {
+					sx, sz, sr, sh := cx+sp[0], cz+sp[1], sp[2], sp[3]
+					r.envDraws = append(r.envDraws,
+						toonchar.EnvDraw{
+							Mesh:      r.columnMesh,
+							Material:  r.matCastleWhite,
+							Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + 0.05, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr, Y: sh / 4.34, Z: sr})),
+							Blend:     toonchar.EnvOpaque,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.discMesh,
+							Material:  r.matGoldFX,
+							Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + sh + 0.06, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr * 0.85, Y: 1.0, Z: sr * 0.85})),
+							Blend:     toonchar.EnvOpaque,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.coneMesh,
+							Material:  r.matCastleBlue,
+							Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + sh + 0.02, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr * 1.65, Y: sr * 2.4, Z: sr * 1.65})),
+							Blend:     toonchar.EnvOpaque,
+						},
+					)
+				}
 			}
 		}
 		if withWaterfall {
@@ -900,8 +882,8 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 		}
 	}
 
-	// Main Sky Citadel floating island directly framed in the sky vista!
-	drawFloatingIsland(-14, 21, -48, 12.5, 22, true, true)
+	// Main Sky Citadel floating island cleanly framed above the plaza horizon!
+	drawFloatingIsland(-18, 28, -56, 12.0, 14.5, true, true)
 	// Satellite floating islands (Windrise, Silverleaf, Amber Highlands, Thunder Gorge, Starfall).
 	drawFloatingIsland(26, 26, -64, 6.2, 12, false, false)
 	drawFloatingIsland(42, 16, -42, 4.8, 9.5, false, false)
@@ -931,12 +913,18 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 			px := ax + float32(math.Cos(ang))*9.2
 			pz := az + float32(math.Sin(ang))*9.2
 			ph := float32(4.5 + float64(pi%3)*1.8)
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.columnMesh,
-				Material:  r.matAltarStone,
-				Transform: math3d.Translate(math3d.Vec3{X: px, Y: ay, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 0.75, Y: ph / 5.0, Z: 0.75})),
-				Blend:     toonchar.EnvOpaque,
-			})
+			if r.propPillar.valid() {
+				yaw := float32(math.Atan2(float64(ax-px), float64(az-pz)))
+				xf := math3d.Translate(math3d.Vec3{X: px, Y: ay, Z: pz}).Mul(math3d.RotateY(yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: ph / 4.6, Z: 0.95}))
+				r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, xf, false)
+			} else {
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.columnMesh,
+					Material:  r.matAltarStone,
+					Transform: math3d.Translate(math3d.Vec3{X: px, Y: ay, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 0.75, Y: ph / 5.0, Z: 0.75})),
+					Blend:     toonchar.EnvOpaque,
+				})
+			}
 		}
 	}
 
