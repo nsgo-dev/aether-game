@@ -79,6 +79,7 @@ type vrmWardrobeGPUMeshes struct {
 	outfits     map[string][]vrmWardrobeGPUPart
 	accessories []vrmWardrobeGPUPart
 	weapons     map[string][]vrmWeaponGPUPart
+	offhands    map[string][]vrmWeaponGPUPart
 }
 
 type vrmWardrobeMatSet struct {
@@ -90,6 +91,7 @@ type vrmWardrobeCPUData struct {
 	outfits     map[string][]toonchar.KilnWardrobePart
 	accessories []toonchar.KilnWardrobePart
 	weapons     map[string][]toonchar.KilnWeaponPart
+	offhands    map[string][]toonchar.KilnWeaponPart
 }
 
 var (
@@ -100,8 +102,9 @@ var (
 func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 	sharedWardrobeCPUOnce.Do(func() {
 		d := &vrmWardrobeCPUData{
-			outfits: make(map[string][]toonchar.KilnWardrobePart, 4),
-			weapons: make(map[string][]toonchar.KilnWeaponPart, 7),
+			outfits:  make(map[string][]toonchar.KilnWardrobePart, 4),
+			weapons:  make(map[string][]toonchar.KilnWeaponPart, 7),
+			offhands: make(map[string][]toonchar.KilnWeaponPart, 3),
 		}
 		for _, key := range []string{"royal", "tide", "starfall", "verdant"} {
 			raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + key + ".glb")
@@ -126,7 +129,16 @@ func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 				d.weapons[kind] = parts
 			}
 		}
-		if len(d.outfits) > 0 || len(d.accessories) > 0 || len(d.weapons) > 0 {
+		for _, kind := range []string{"round", "badge", "grimoire"} {
+			oRaw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/offhand_" + kind + ".glb")
+			if err != nil {
+				continue
+			}
+			if parts, err := toonchar.LoadKilnOffhandGLB(oRaw, base, kind); err == nil && len(parts) > 0 {
+				d.offhands[kind] = parts
+			}
+		}
+		if len(d.outfits) > 0 || len(d.accessories) > 0 || len(d.weapons) > 0 || len(d.offhands) > 0 {
 			sharedWardrobeCPU = d
 		}
 	})
@@ -146,19 +158,69 @@ type vrmWearSpec struct {
 	cloakHex      uint32
 	gemHex        uint32
 	weaponKind    string
+	offhandKind   string
 	showHelm      bool
+	showNeck      bool
 	showShoulders bool
 	showCloak     bool
 	showChest     bool
+	showTabard    bool
+	showWrists    bool
+	showHands     bool
+	showWaist     bool
+	showLegs      bool
+	showFeet      bool
+
+	// Optional per-slot custom 3D colors driven by individual equipped items (0 = outfit default).
+	helmTrimHex     uint32
+	helmGemHex      uint32
+	neckTrimHex     uint32
+	neckGemHex      uint32
+	shoulderHex     uint32
+	shoulderTrimHex uint32
+	shoulderGemHex  uint32
+	cloakTrimHex    uint32
+	cloakGemHex     uint32
+	tabardTrimHex   uint32
+	tabardGemHex    uint32
+	bracerHex       uint32
+	bracerTrimHex   uint32
+	bracerGemHex    uint32
+	gauntletHex     uint32
+	gauntletTrimHex uint32
+	beltHex         uint32
+	beltTrimHex     uint32
+	beltGemHex      uint32
+	greaveHex       uint32
+	greaveTrimHex   uint32
+	bootWingHex     uint32
 }
 
 func (w vrmWearSpec) paletteKey() uint64 {
-	var mh uint64 = 1469598103934665603
-	for i := range len(w.outfitModel) {
-		mh ^= uint64(w.outfitModel[i])
-		mh *= 1099511628211
+	var h uint64 = 1469598103934665603
+	mix := func(v uint64) {
+		h ^= v
+		h *= 1099511628211
 	}
-	return mh ^ (uint64(w.topHex) << 40) ^ (uint64(w.skirtHex) << 24) ^ (uint64(w.cloakHex) << 12) ^ uint64(w.trimHex) ^ uint64(w.shoeHex) ^ uint64(w.gemHex)
+	for i := range len(w.outfitModel) {
+		mix(uint64(w.outfitModel[i]))
+	}
+	for _, c := range [...]uint32{
+		w.topHex, w.skirtHex, w.shoeHex, w.trimHex, w.cloakHex, w.gemHex,
+		w.helmTrimHex, w.helmGemHex,
+		w.neckTrimHex, w.neckGemHex,
+		w.shoulderHex, w.shoulderTrimHex, w.shoulderGemHex,
+		w.cloakTrimHex, w.cloakGemHex,
+		w.tabardTrimHex, w.tabardGemHex,
+		w.bracerHex, w.bracerTrimHex, w.bracerGemHex,
+		w.gauntletHex, w.gauntletTrimHex,
+		w.beltHex, w.beltTrimHex, w.beltGemHex,
+		w.greaveHex, w.greaveTrimHex,
+		w.bootWingHex,
+	} {
+		mix(uint64(c))
+	}
+	return h
 }
 
 func (w vrmWearSpec) tintHex(role toonchar.WardrobeTintRole) uint32 {
@@ -177,6 +239,82 @@ func (w vrmWearSpec) tintHex(role toonchar.WardrobeTintRole) uint32 {
 		return w.gemHex
 	default:
 		return w.topHex
+	}
+}
+
+func pickHex(override, fallback uint32) uint32 {
+	if override != 0 {
+		return override
+	}
+	return fallback
+}
+
+func (w vrmWearSpec) tintHexFor(slot toonchar.WardrobeSlot, role toonchar.WardrobeTintRole) uint32 {
+	switch slot {
+	case toonchar.SlotHelm:
+		if role == toonchar.TintGem {
+			return pickHex(w.helmGemHex, w.gemHex)
+		}
+		return pickHex(w.helmTrimHex, w.trimHex)
+	case toonchar.SlotNeck:
+		if role == toonchar.TintGem {
+			return pickHex(w.neckGemHex, w.gemHex)
+		}
+		return pickHex(w.neckTrimHex, w.trimHex)
+	case toonchar.SlotShoulders:
+		switch role {
+		case toonchar.TintTrim:
+			return pickHex(w.shoulderTrimHex, w.trimHex)
+		case toonchar.TintGem:
+			return pickHex(w.shoulderGemHex, w.gemHex)
+		default:
+			return pickHex(w.shoulderHex, w.cloakHex)
+		}
+	case toonchar.SlotCloak:
+		if role == toonchar.TintGem {
+			return pickHex(w.cloakGemHex, w.gemHex)
+		}
+		if role == toonchar.TintTrim {
+			return pickHex(w.cloakTrimHex, w.trimHex)
+		}
+		return w.cloakHex
+	case toonchar.SlotTabard:
+		if role == toonchar.TintGem {
+			return pickHex(w.tabardGemHex, w.gemHex)
+		}
+		return pickHex(w.tabardTrimHex, w.trimHex)
+	case toonchar.SlotWrists:
+		switch role {
+		case toonchar.TintTrim:
+			return pickHex(w.bracerTrimHex, w.trimHex)
+		case toonchar.TintGem:
+			return pickHex(w.bracerGemHex, w.gemHex)
+		default:
+			return pickHex(w.bracerHex, w.trimHex)
+		}
+	case toonchar.SlotHands:
+		if role == toonchar.TintTrim {
+			return pickHex(w.gauntletTrimHex, w.trimHex)
+		}
+		return pickHex(w.gauntletHex, w.cloakHex)
+	case toonchar.SlotWaist:
+		switch role {
+		case toonchar.TintTrim:
+			return pickHex(w.beltTrimHex, w.trimHex)
+		case toonchar.TintGem:
+			return pickHex(w.beltGemHex, w.gemHex)
+		default:
+			return pickHex(w.beltHex, w.skirtHex)
+		}
+	case toonchar.SlotLegs:
+		if role == toonchar.TintTrim {
+			return pickHex(w.greaveTrimHex, w.trimHex)
+		}
+		return pickHex(w.greaveHex, w.cloakHex)
+	case toonchar.SlotFeet:
+		return pickHex(w.bootWingHex, w.trimHex)
+	default:
+		return w.tintHex(role)
 	}
 }
 
@@ -226,8 +364,9 @@ func newVRMWardrobeGPUMeshes(
 		outfits:     make(map[string][]vrmWardrobeGPUPart, len(cpu.outfits)),
 		accessories: make([]vrmWardrobeGPUPart, 0, len(cpu.accessories)),
 		weapons:     make(map[string][]vrmWeaponGPUPart, len(cpu.weapons)),
+		offhands:    make(map[string][]vrmWeaponGPUPart, len(cpu.offhands)),
 	}
-	// Accessories are tiny untextured meshes (~472 tris total, 0 images) — upload immediately.
+	// Accessories are tiny untextured meshes (~1.8k tris total, 0 images) — upload immediately.
 	wm.accessories = wm.uploadParts("acc", cpu.accessories)
 	return wm
 }
@@ -342,6 +481,64 @@ func (wm *vrmWardrobeGPUMeshes) weaponPartsFor(kind string) []vrmWeaponGPUPart {
 	return gpuList
 }
 
+func (wm *vrmWardrobeGPUMeshes) offhandPartsFor(kind string) []vrmWeaponGPUPart {
+	if wm == nil || wm.cpu == nil || kind == "" {
+		return nil
+	}
+	if p, ok := wm.offhands[kind]; ok {
+		return p
+	}
+	src := wm.cpu.offhands[kind]
+	if len(src) == 0 {
+		return nil
+	}
+	gpuList := make([]vrmWeaponGPUPart, 0, len(src))
+	for i, op := range src {
+		gm, err := render3d.UploadSkinnedMesh(wm.cx, wm.dev, op.Mesh, render3d.MeshUpload{
+			Label:    fmt.Sprintf("%s.offhand.%s.%d", wm.prefix, kind, i),
+			Retained: true,
+		})
+		if err != nil {
+			continue
+		}
+		var otex *render3d.GPUTexture
+		if op.Albedo != nil {
+			img := image.Image(op.Albedo)
+			if wm.maxTexDim > 0 {
+				img = cachedDownscaledRGBA(op.Albedo, wm.maxTexDim)
+			}
+			otex, _ = render3d.UploadTexture(wm.cx, wm.dev, img, render3d.TextureUpload{
+				Label:    fmt.Sprintf("%s.offhand.tex.%s.%d", wm.prefix, kind, i),
+				SRGB:     true,
+				Mipmaps:  wm.mipmaps,
+				Retained: true,
+			})
+		}
+		m := render3d.DefaultToonMaterial()
+		m.BaseColorFactor = [4]float32{op.BaseColor[0], op.BaseColor[1], op.BaseColor[2], 1}
+		m.BaseColorTexture = otex
+		m.RampTexture = wm.rampTex
+		m.ShadowColor = [3]float32{0.74, 0.78, 0.88}
+		m.RimColor = [3]float32{0.44, 0.56, 0.76}
+		m.RimThreshold = 0.72
+		m.RimSmoothness = 0.14
+		m.SpecularColor = [3]float32{0.32, 0.34, 0.40}
+		m.SpecularThreshold = 0.82
+		m.SpecularSmoothness = 0.08
+		m.SpecularPower = 44
+		m.OutlineWidth = wm.outlineW * 0.75
+		m.OutlineColor = [4]float32{0.18, 0.20, 0.30, 1}
+		m.OutlineClipSpace = wm.outlineW > 0
+		gmat, err := wm.charPipe.NewMaterial(wm.cx, wm.dev, wm.defaults, m, fmt.Sprintf("%s.offhand.mat.%s.%d", wm.prefix, kind, i))
+		if err != nil {
+			continue
+		}
+		gpuList = append(gpuList, vrmWeaponGPUPart{mesh: gm, mat: gmat})
+	}
+	wm.offhands[kind] = gpuList
+	return gpuList
+}
+
 func resolveVRMWardrobeMats(
 	cx *core.Scope,
 	dev *gpu.Device,
@@ -359,7 +556,7 @@ func resolveVRMWardrobeMats(
 		return set
 	}
 	buildMat := func(label string, part vrmWardrobeGPUPart) *render3d.GPUToonMaterial {
-		rgb := hexToRGB3(wear.tintHex(part.tint))
+		rgb := hexToRGB3(wear.tintHexFor(part.slot, part.tint))
 		m := render3d.DefaultToonMaterial()
 		m.BaseColorFactor = [4]float32{rgb[0], rgb[1], rgb[2], 1}
 		m.BaseColorTexture = part.tex
@@ -370,15 +567,16 @@ func resolveVRMWardrobeMats(
 		m.RimThreshold = 0.82
 		m.RimSmoothness = 0.14
 		m.SpecularColor = [3]float32{0, 0, 0}
-		if part.tint == toonchar.TintTrim || part.tint == toonchar.TintGem {
-			// Crisp metallic gold & gem highlight ONLY on jewelry/crowns/celestial halo
-			m.ShadowColor = [3]float32{0.76, 0.78, 0.86}
-			m.RimColor = [3]float32{0.42, 0.48, 0.62}
+		isArmorAccessory := part.slot != toonchar.SlotBase && part.slot != toonchar.SlotChest
+		if part.tint == toonchar.TintTrim || part.tint == toonchar.TintGem || isArmorAccessory {
+			// Crisp metallic gold, sculpted armor plate, and gem highlights on accessories
+			m.ShadowColor = [3]float32{0.72, 0.75, 0.85}
+			m.RimColor = [3]float32{0.44, 0.50, 0.66}
 			m.RimThreshold = 0.72
-			m.SpecularColor = [3]float32{0.42, 0.40, 0.34}
+			m.SpecularColor = [3]float32{0.38, 0.37, 0.34}
 			m.SpecularThreshold = 0.78
 			m.SpecularSmoothness = 0.08
-			m.SpecularPower = 48
+			m.SpecularPower = 44
 		}
 		m.OutlineWidth = outlineW
 		m.OutlineColor = [4]float32{0.18, 0.20, 0.32, 1}
@@ -438,6 +636,10 @@ func appendVRMWardrobeDraws(
 			if !wear.showHelm {
 				continue
 			}
+		case toonchar.SlotNeck:
+			if !wear.showNeck {
+				continue
+			}
 		case toonchar.SlotShoulders:
 			if !wear.showShoulders {
 				continue
@@ -448,6 +650,30 @@ func appendVRMWardrobeDraws(
 			}
 		case toonchar.SlotChest:
 			if !wear.showChest {
+				continue
+			}
+		case toonchar.SlotTabard:
+			if !wear.showTabard {
+				continue
+			}
+		case toonchar.SlotWrists:
+			if !wear.showWrists {
+				continue
+			}
+		case toonchar.SlotHands:
+			if !wear.showHands {
+				continue
+			}
+		case toonchar.SlotWaist:
+			if !wear.showWaist {
+				continue
+			}
+		case toonchar.SlotLegs:
+			if !wear.showLegs {
+				continue
+			}
+		case toonchar.SlotFeet:
+			if !wear.showFeet {
 				continue
 			}
 		}
@@ -472,10 +698,26 @@ func appendVRMWardrobeDraws(
 			})
 		}
 	}
+	if wear.offhandKind != "" {
+		for _, op := range meshes.offhandPartsFor(wear.offhandKind) {
+			if op.mesh == nil || op.mat == nil {
+				continue
+			}
+			dst = append(dst, toonchar.Draw{
+				Mesh:        op.mesh,
+				Material:    pick(op.mat),
+				SkinPalette: skinPal,
+			})
+		}
+	}
 	return dst
 }
 
 func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, inLobby bool, lobbyPreset int) vrmWearSpec {
+	return buildWearSpecWithEquipped(classIdx, ap, gearVis, nil, inLobby, lobbyPreset)
+}
+
+func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis uint16, equipped *[protocol.EquipSlots]string, inLobby bool, lobbyPreset int) vrmWearSpec {
 	ap = ap.Normalize()
 	// Default (0) preserves Victoria Rubin's untouched studio blonde-rose hair + emerald bow & sapphire jewel eyes.
 	hairHex := uint32(0xffffff)
@@ -490,7 +732,7 @@ func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, inLob
 	if inLobby {
 		gearVis = protocol.GearVisHasHelm | protocol.GearVisHasShoulders | protocol.GearVisHasCloak | protocol.GearVisHasChest
 	}
-	return vrmWearSpec{
+	w := vrmWearSpec{
 		outfitModel:   outfit.modelKey,
 		hairHex:       hairHex,
 		eyeHex:        eyeHex,
@@ -501,11 +743,160 @@ func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, inLob
 		cloakHex:      outfit.cloakHex,
 		gemHex:        outfit.gemHex,
 		weaponKind:    resolveEffectiveWeapon(gearVis, ap, classIdx, inLobby, lobbyPreset),
+		offhandKind:   resolveEffectiveOffhand(gearVis, inLobby),
 		showHelm:      gearVis&protocol.GearVisHasHelm != 0 && ap.CosmeticFlags&protocol.CosmeticHideHelm == 0,
 		showShoulders: gearVis&protocol.GearVisHasShoulders != 0 && ap.CosmeticFlags&protocol.CosmeticHideShoulders == 0,
 		showCloak:     gearVis&protocol.GearVisHasCloak != 0 && ap.CosmeticFlags&protocol.CosmeticHideCloak == 0,
 		showChest:     gearVis&(protocol.GearVisHasChest|protocol.GearVisHasTabard) != 0,
+		showTabard:    gearVis&protocol.GearVisHasTabard != 0,
+		showWaist:     gearVis&protocol.GearVisHasBelt != 0,
+		showWrists:    gearVis&protocol.GearVisHasArms != 0,
+		showHands:     gearVis&protocol.GearVisHasArms != 0,
+		showNeck:      gearVis&protocol.GearVisHasLower != 0,
+		showLegs:      gearVis&protocol.GearVisHasLower != 0,
+		showFeet:      gearVis&protocol.GearVisHasLower != 0,
 	}
+	if inLobby || equipped == nil {
+		return w
+	}
+
+	// Exact per-slot visibility and distinct 3D colors for every equipped gear item.
+	hideHelm := ap.CosmeticFlags&protocol.CosmeticHideHelm != 0
+	hideShoulders := ap.CosmeticFlags&protocol.CosmeticHideShoulders != 0
+	hideCloak := ap.CosmeticFlags&protocol.CosmeticHideCloak != 0
+
+	// Head (slot 3)
+	w.showHelm = equipped[3] != "" && !hideHelm
+	switch equipped[3] {
+	case "starlight-helm":
+		w.helmTrimHex = 0xd6e6f8
+		w.helmGemHex = 0x52c8ff
+	case "valkyrie-diadem":
+		w.helmTrimHex = 0xf2f6ff
+		w.helmGemHex = 0x54f0c4
+	case "astral-crown":
+		w.helmTrimHex = 0xffd462
+		w.helmGemHex = 0xd67eff
+	}
+
+	// Neck (slot 4)
+	w.showNeck = equipped[4] != ""
+	switch equipped[4] {
+	case "crescent-pendant":
+		w.neckTrimHex = 0xdde8f8
+		w.neckGemHex = 0x4aa4ff
+	case "zephyr-amulet":
+		w.neckTrimHex = 0xf4d276
+		w.neckGemHex = 0x42e8a8
+	}
+
+	// Shoulders (slot 5)
+	w.showShoulders = equipped[5] != "" && !hideShoulders
+	switch equipped[5] {
+	case "lionheart-pauldrons":
+		w.shoulderHex = 0x2c9464
+		w.shoulderTrimHex = 0xf4d270
+		w.shoulderGemHex = 0xffe26a
+	case "frostfang-pauldrons":
+		w.shoulderHex = 0x86ccf8
+		w.shoulderTrimHex = 0xe8f4ff
+		w.shoulderGemHex = 0x54eeff
+	}
+
+	// Cloak / Back Halo (slot 6)
+	w.showCloak = equipped[6] != "" && !hideCloak
+	switch equipped[6] {
+	case "windwing-cloak":
+		w.cloakTrimHex = 0xe86458
+		w.cloakGemHex = 0xff4468
+	case "seraphim-mantle":
+		w.cloakTrimHex = 0xffe084
+		w.cloakGemHex = 0x7cf2ff
+	}
+
+	// Tabard (slot 8)
+	w.showTabard = equipped[8] != ""
+	if equipped[8] == "aether-order-tabard" {
+		w.tabardTrimHex = 0xf4d274
+		w.tabardGemHex = 0x5274ff
+	}
+
+	// Wrist (slot 9)
+	w.showWrists = equipped[9] != ""
+	switch equipped[9] {
+	case "mithril-bracers":
+		w.bracerHex = 0xb8d2ec
+		w.bracerTrimHex = 0xe6d296
+		w.bracerGemHex = 0x62e6ff
+	case "runic-vambraces":
+		w.bracerHex = 0x664eb8
+		w.bracerTrimHex = 0xf8d26e
+		w.bracerGemHex = 0xe282ff
+	}
+
+	// Hands (slot 10)
+	w.showHands = equipped[10] != ""
+	switch equipped[10] {
+	case "dragonscale-gauntlets":
+		w.gauntletHex = 0xb83042
+		w.gauntletTrimHex = 0xf2ce6a
+	case "starforged-gauntlets":
+		w.gauntletHex = 0xc8e4ff
+		w.gauntletTrimHex = 0xf2f8ff
+	}
+
+	// Waist (slot 11)
+	w.showWaist = equipped[11] != ""
+	switch equipped[11] {
+	case "obsidian-belt":
+		w.beltHex = 0x363a4c
+		w.beltTrimHex = 0xeec868
+		w.beltGemHex = 0xffa836
+	case "celestial-girdle":
+		w.beltHex = 0xebe0c4
+		w.beltTrimHex = 0xffd86a
+		w.beltGemHex = 0x72eeff
+	}
+
+	// Legs (slot 12)
+	w.showLegs = equipped[12] != ""
+	switch equipped[12] {
+	case "sanctum-greaves":
+		w.greaveHex = 0x3458a8
+		w.greaveTrimHex = 0xf0d278
+	case "glacial-cuisses":
+		w.greaveHex = 0x82caf4
+		w.greaveTrimHex = 0xe4f2ff
+	case "astral-greaves":
+		w.greaveHex = 0xdcb24e
+		w.greaveTrimHex = 0xfff0b8
+	}
+
+	// Feet (slot 13): distinct winged ankle crests + subtle boot tint
+	w.showFeet = equipped[13] != ""
+	switch equipped[13] {
+	case "silverwing-boots":
+		w.bootWingHex = 0xd2e8ff
+		w.shoeHex = 0xdce8f8
+	case "windstrider-boots":
+		w.bootWingHex = 0xffd86c
+		w.shoeHex = 0x90d8b2
+	}
+
+	// Offhand (slot 17)
+	switch equipped[17] {
+	case "":
+		w.offhandKind = ""
+	case "astral-aegis-shield":
+		w.offhandKind = "round"
+	case "radiant-aegis":
+		w.offhandKind = "badge"
+	case "aether-grimoire":
+		w.offhandKind = "grimoire"
+	default:
+		w.offhandKind = "round"
+	}
+	return w
 }
 
 func hexToRGB3(hex uint32) [3]float32 {

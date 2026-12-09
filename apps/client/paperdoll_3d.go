@@ -114,13 +114,15 @@ type paperdollRenderer struct {
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
 
-	startTime   time.Time
-	lastDrawAt  time.Time
-	lastYaw     float32
-	lastZoom    float32
-	lastGearVis uint16
-	lastAp      protocol.Appearance
-	frames      int
+	startTime       time.Time
+	lastDrawAt      time.Time
+	lastYaw         float32
+	lastZoom        float32
+	lastGearVis     uint16
+	lastAp          protocol.Appearance
+	lastEquipped    [protocol.EquipSlots]string
+	hasLastEquipped bool
+	frames          int
 }
 
 var (
@@ -581,7 +583,7 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 	return mats, nil
 }
 
-func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap protocol.Appearance, gearVis uint16, yaw, zoom float32, now time.Time) error {
+func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap protocol.Appearance, gearVis uint16, equipped *[protocol.EquipSlots]string, yaw, zoom float32, now time.Time) error {
 	if !r.ready() {
 		return nil
 	}
@@ -593,7 +595,13 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 
 	// Cap idle paperdoll animation to ~30fps; orbit/zoom/outfit/gear changes render immediately!
 	ap = ap.Normalize()
-	if r.frames > 0 && yaw == r.lastYaw && zoom == r.lastZoom && gearVis == r.lastGearVis && ap == r.lastAp && now.Sub(r.lastDrawAt) < 32*time.Millisecond {
+	var eqVal [protocol.EquipSlots]string
+	hasEq := equipped != nil
+	if hasEq {
+		eqVal = *equipped
+	}
+	if r.frames > 0 && yaw == r.lastYaw && zoom == r.lastZoom && gearVis == r.lastGearVis && ap == r.lastAp &&
+		hasEq == r.hasLastEquipped && (!hasEq || eqVal == r.lastEquipped) && now.Sub(r.lastDrawAt) < 32*time.Millisecond {
 		return nil
 	}
 
@@ -606,6 +614,8 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	r.lastZoom = zoom
 	r.lastGearVis = gearVis
 	r.lastAp = ap
+	r.hasLastEquipped = hasEq
+	r.lastEquipped = eqVal
 	elapsedSec := float32(now.Sub(r.startTime).Seconds())
 	bodyScale := toonchar.BodyScaleFactor(ap.BodyScale)
 	dist := zoom
@@ -628,7 +638,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	r.camera.WriteCamera(pdCam)
 
 	worldMat := math3d.Scale(math3d.Vec3{X: bodyScale, Y: bodyScale, Z: bodyScale})
-	wear := buildWearSpec(classIdx, ap, gearVis, false, -1)
+	wear := buildWearSpecWithEquipped(classIdx, ap, gearVis, equipped, false, -1)
 
 	var draws []toonchar.Draw
 	if r.customAvatarMesh != nil && r.customAvatarMat != nil {

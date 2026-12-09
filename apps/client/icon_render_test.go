@@ -6,11 +6,14 @@ import (
 	"image/color"
 	"image/draw"
 	"image/jpeg"
+	"image/png"
 	"math"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -55,15 +58,15 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		parts    []iconDrawItem
 	}
 
-	// Helper to load raw weapon GLB in upright model space (no hand-grip offset).
-	loadRawWeapon := func(kind string, extraTint [3]float32) []iconDrawItem {
-		raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/weapon_" + kind + ".glb")
+	// Helper to load raw weapon or offhand GLB in upright model space (no hand-grip offset).
+	loadRawProp := func(relPath string, isFrost bool, extraTint [3]float32) []iconDrawItem {
+		raw, err := embeddedModelsFS.ReadFile(relPath)
 		if err != nil {
-			t.Fatalf("read weapon_%s.glb: %v", kind, err)
+			t.Fatalf("read %s: %v", relPath, err)
 		}
 		doc, err := gltf.Load(raw, nil)
 		if err != nil {
-			t.Fatalf("parse weapon_%s.glb: %v", kind, err)
+			t.Fatalf("parse %s: %v", relPath, err)
 		}
 		imgCache := map[int]*image.RGBA{}
 		getImg := func(matIdx int) *image.RGBA {
@@ -156,7 +159,7 @@ func TestGenerate3DItemIcons(t *testing.T) {
 					tex = image.NewRGBA(nrgba.Bounds())
 					draw.Draw(tex, tex.Bounds(), nrgba, nrgba.Bounds().Min, draw.Src)
 				}
-				if kind == "frost" {
+				if isFrost {
 					col = [3]float32{0.78, 0.92, 1.0}
 				}
 				col[0] *= extraTint[0]
@@ -166,6 +169,12 @@ func TestGenerate3DItemIcons(t *testing.T) {
 			}
 		}
 		return out
+	}
+	loadRawWeapon := func(kind string, extraTint [3]float32) []iconDrawItem {
+		return loadRawProp("assets/models/wardrobe/weapon_"+kind+".glb", kind == "frost", extraTint)
+	}
+	loadRawOffhand := func(kind string) []iconDrawItem {
+		return loadRawProp("assets/models/wardrobe/offhand_"+kind+".glb", false, [3]float32{1, 1, 1})
 	}
 
 	// Helper to load 3D outfit garment submeshes (excluding skin body & shoes) with exact palette tint.
@@ -294,6 +303,11 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		{fileName: "item_frostweave_mantle.jpg", glowRGB: glowFrost, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[5])}, // 霜雪圣使 (outfit_tide ice-blue)
 		{fileName: "item_aether_aegis_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[2])}, // 潮汐礼装 (outfit_tide azure)
 		{fileName: "item_astral_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[6])},      // 曜金王庭 (outfit_royal gold)
+
+		// 3 Offhand Shields & Grimoire (matching exact 3D offhand_*.glb models!)
+		{fileName: "gear_offhand.jpg", glowRGB: glowRare, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("round")},
+		{fileName: "item_radiant_aegis.jpg", glowRGB: glowEpic, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("badge")},
+		{fileName: "item_aether_grimoire.jpg", glowRGB: glowLegend, yaw: 0.24, pitch: 0.36, tiltZ: -0.12, zoomMul: 1.06, parts: loadRawOffhand("grimoire")},
 	}
 
 	outDir := filepath.Join("assets", "art")
@@ -625,4 +639,143 @@ func compositeStudioIcon(fg *image.RGBA, glowRGB [3]float64, outSize int) *image
 		}
 	}
 	return dst
+}
+
+// TestAuditAll3DGearSlots renders full-body 3D paperdoll screenshots across distinct
+// equipment loadouts to /tmp/audit_gear_*.png for visual verification of every 3D slot.
+// Run with: AETHER_AUDIT_GEAR_3D=1 go test -v -run TestAuditAll3DGearSlots ./apps/client/
+func TestAuditAll3DGearSlots(t *testing.T) {
+	if os.Getenv("AETHER_AUDIT_GEAR_3D") == "" {
+		t.Skip("set AETHER_AUDIT_GEAR_3D=1 to render 3D paperdoll gear audit PNGs")
+	}
+
+	type auditShot struct {
+		name string
+		eq   [protocol.EquipSlots]string
+		yaw  float32
+		zoom float32
+	}
+	shots := []auditShot{
+		{
+			name: "setA",
+			eq: [protocol.EquipSlots]string{
+				0:  "skyward-blade",
+				1:  "knight-cuirass",
+				3:  "starlight-helm",
+				4:  "crescent-pendant",
+				5:  "lionheart-pauldrons",
+				6:  "windwing-cloak",
+				8:  "aether-order-tabard",
+				9:  "mithril-bracers",
+				10: "dragonscale-gauntlets",
+				11: "obsidian-belt",
+				12: "sanctum-greaves",
+				13: "silverwing-boots",
+				17: "astral-aegis-shield",
+			},
+			yaw:  0.18,
+			zoom: 3.15,
+		},
+		{
+			name: "setB",
+			eq: [protocol.EquipSlots]string{
+				0:  "celestial-staff",
+				1:  "starweave-robe",
+				3:  "astral-crown",
+				4:  "zephyr-amulet",
+				5:  "frostfang-pauldrons",
+				6:  "seraphim-mantle",
+				9:  "runic-vambraces",
+				10: "starforged-gauntlets",
+				11: "celestial-girdle",
+				12: "astral-greaves",
+				13: "windstrider-boots",
+				17: "aether-grimoire",
+			},
+			yaw:  0.18,
+			zoom: 3.15,
+		},
+		{
+			name: "angleC",
+			eq: [protocol.EquipSlots]string{
+				0:  "astral-greatsword",
+				1:  "aether-aegis-plate",
+				3:  "valkyrie-diadem",
+				4:  "crescent-pendant",
+				5:  "frostfang-pauldrons",
+				6:  "seraphim-mantle",
+				8:  "aether-order-tabard",
+				9:  "mithril-bracers",
+				10: "starforged-gauntlets",
+				11: "celestial-girdle",
+				12: "glacial-cuisses",
+				13: "silverwing-boots",
+				17: "radiant-aegis",
+			},
+			yaw:  0.65,
+			zoom: 2.85,
+		},
+		{
+			name: "unequipped",
+			eq: [protocol.EquipSlots]string{
+				1: "starter-cuirass",
+			},
+			yaw:  0.18,
+			zoom: 3.15,
+		},
+	}
+
+	var cur *auditShot
+	var pd paperdollRenderer
+	var setupErr error
+	var drawErr error
+	baseNow := time.Now()
+	step := 0
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return gpu.View(cx, gpu.ViewProps{
+			TestID:      "gear-audit-gpu",
+			DepthFormat: gpu.FormatDepth24Plus,
+			SampleCount: 4,
+			Style:       core.Style{Width: core.Pt(360), Height: core.Pt(560)},
+			OnReady: func(dev *gpu.Device) {
+				setupErr = pd.setup(cx, dev, "")
+			},
+			OnFrame: func(frame *gpu.Frame) {
+				if cur == nil || setupErr != nil || drawErr != nil {
+					return
+				}
+				step++
+				vis := protocol.GearVisualFromEquipped(cur.eq, 0)
+				drawErr = pd.draw(frame, 0, 0, protocol.DefaultAppearance(0), vis, &cur.eq, cur.yaw, cur.zoom, baseNow.Add(time.Duration(step)*100*time.Millisecond))
+			},
+		})
+	})
+
+	for i := range shots {
+		cur = &shots[i]
+		app.Advance(32)
+		app.Advance(32)
+		if setupErr != nil {
+			t.Fatalf("setup: %v", setupErr)
+		}
+		if drawErr != nil {
+			t.Fatalf("draw %s: %v", cur.name, drawErr)
+		}
+		img, err := app.GPUReadPixels("id:gear-audit-gpu")
+		if err != nil {
+			t.Fatalf("read pixels %s: %v", cur.name, err)
+		}
+		outPath := filepath.Join("/tmp", "audit_gear_"+cur.name+".png")
+		f, err := os.Create(outPath)
+		if err != nil {
+			t.Fatalf("create %s: %v", outPath, err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatalf("encode %s: %v", outPath, err)
+		}
+		f.Close()
+		t.Logf("rendered 3D gear audit: %s", outPath)
+	}
 }

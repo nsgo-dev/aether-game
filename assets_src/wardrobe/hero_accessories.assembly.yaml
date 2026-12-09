@@ -9,3 +9,18 @@ parts:
   - id: back_crest
     cad: gear_back_crest.cad.yaml
     transferSkinFrom: hero
+  - id: pauldrons
+    cad: gear_pauldrons.cad.yaml
+    transferSkinFrom: hero
+  - id: amulet
+    cad: gear_amulet.cad.yaml
+    transferSkinFrom: hero
+  - id: belt
+    cad: gear_belt.cad.yaml
+    transferSkinFrom: hero
+  - id: bracers
+    cad: gear_bracers.cad.yaml
+    transferSkinFrom: hero
+  - id: greaves
+    cad: gear_greaves.cad.yaml
+    transferSkinFrom: hero

@@ -11,6 +11,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
@@ -1688,5 +1689,81 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	}, "shop unlock and equip of 星落礼服")
 	if got := state.crystals.Get(); got != crystalsBefore-600 {
 		t.Fatalf("expected 600 crystals deducted for 星落礼服: before=%d after=%d", crystalsBefore, got)
+	}
+}
+
+func TestAllVisibleEquipmentSlotsChange3DWearAndAssets(t *testing.T) {
+	vrm, err := cachedVRMAvatarCPU()
+	if err != nil || vrm == nil {
+		t.Fatalf("load VRM avatar: %v", err)
+	}
+	cpu := cachedVRMWardrobeCPU(vrm)
+	if cpu == nil {
+		t.Fatal("cachedVRMWardrobeCPU returned nil")
+	}
+
+	// Verify all 3 offhand models loaded and bound to VRMLeftHand.
+	for _, kind := range []string{"round", "badge", "grimoire"} {
+		parts := cpu.offhands[kind]
+		if len(parts) == 0 {
+			t.Fatalf("missing 3D offhand model %q", kind)
+		}
+		for _, p := range parts {
+			if len(p.Mesh.Joints) == 0 || p.Mesh.Joints[0][0] != toonchar.VRMLeftHand {
+				t.Fatalf("offhand %q not bound to VRMLeftHand: %+v", kind, p.Mesh.Joints[0])
+			}
+		}
+	}
+
+	// Verify hero_accessories.glb populates every visible 3D accessory slot.
+	slotSeen := map[toonchar.WardrobeSlot]bool{}
+	for _, p := range cpu.accessories {
+		slotSeen[p.Slot] = true
+	}
+	for _, wantSlot := range []toonchar.WardrobeSlot{
+		toonchar.SlotHelm, toonchar.SlotNeck, toonchar.SlotShoulders,
+		toonchar.SlotCloak, toonchar.SlotTabard, toonchar.SlotWrists,
+		toonchar.SlotHands, toonchar.SlotWaist, toonchar.SlotLegs, toonchar.SlotFeet,
+	} {
+		if !slotSeen[wantSlot] {
+			t.Fatalf("hero_accessories.glb missing 3D geometry for WardrobeSlot %d", wantSlot)
+		}
+	}
+
+	// Verify swapping items in each visible slot produces a distinct 3D paletteKey or offhand/visibility toggle.
+	ap := protocol.DefaultAppearance(0)
+	baseEq := [protocol.EquipSlots]string{1: "starter-cuirass"}
+	slotVariants := []struct {
+		name string
+		slot int
+		a, b string
+	}{
+		{"head", 3, "starlight-helm", "astral-crown"},
+		{"neck", 4, "crescent-pendant", "zephyr-amulet"},
+		{"shoulder", 5, "lionheart-pauldrons", "frostfang-pauldrons"},
+		{"cloak", 6, "windwing-cloak", "seraphim-mantle"},
+		{"wrist", 9, "mithril-bracers", "runic-vambraces"},
+		{"hands", 10, "dragonscale-gauntlets", "starforged-gauntlets"},
+		{"waist", 11, "obsidian-belt", "celestial-girdle"},
+		{"legs", 12, "sanctum-greaves", "astral-greaves"},
+		{"feet", 13, "silverwing-boots", "windstrider-boots"},
+		{"offhand", 17, "astral-aegis-shield", "aether-grimoire"},
+	}
+	for _, tc := range slotVariants {
+		eqA, eqB := baseEq, baseEq
+		eqA[tc.slot] = tc.a
+		eqB[tc.slot] = tc.b
+		wBase := buildWearSpecWithEquipped(0, ap, protocol.GearVisualFromEquipped(baseEq, 0), &baseEq, false, -1)
+		wA := buildWearSpecWithEquipped(0, ap, protocol.GearVisualFromEquipped(eqA, 0), &eqA, false, -1)
+		wB := buildWearSpecWithEquipped(0, ap, protocol.GearVisualFromEquipped(eqB, 0), &eqB, false, -1)
+		if wA == wBase {
+			t.Fatalf("slot %s (%s) produced no 3D wear change over unequipped", tc.name, tc.a)
+		}
+		if wA == wB {
+			t.Fatalf("slot %s (%s vs %s) produced identical 3D wear spec", tc.name, tc.a, tc.b)
+		}
+		if tc.slot != 17 && wA.paletteKey() == wB.paletteKey() {
+			t.Fatalf("slot %s (%s vs %s) collided on paletteKey()", tc.name, tc.a, tc.b)
+		}
 	}
 }

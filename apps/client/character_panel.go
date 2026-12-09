@@ -60,6 +60,14 @@ func (a *clientApp) activeGearVisual() uint16 {
 	return 0
 }
 
+func (a *clientApp) activeEquipped() *[protocol.EquipSlots]string {
+	if prof := a.profileSig.Get(); prof != nil {
+		eq := prof.Equipped
+		return &eq
+	}
+	return nil
+}
+
 func (a *clientApp) unlockedOutfitsMask() uint16 {
 	if prof := a.profileSig.Get(); prof != nil && prof.UnlockedOutfits != 0 {
 		return prof.UnlockedOutfits | protocol.DefaultUnlockedOutfits
@@ -1011,7 +1019,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					}
 				},
 				OnFrame: func(frame *gpu.Frame) {
-					if err := pd.draw(frame, a.activeClassIdx(), a.activeGender(), a.activeAppearance(), a.activeGearVisual(), a.charOrbitYaw, a.charZoom, time.Now()); err != nil {
+					if err := pd.draw(frame, a.activeClassIdx(), a.activeGender(), a.activeAppearance(), a.activeGearVisual(), a.activeEquipped(), a.charOrbitYaw, a.charZoom, time.Now()); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("Paperdoll GPU draw failed: %v", err))
 					}
 				},

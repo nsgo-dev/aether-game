@@ -159,3 +159,21 @@ func resolveEffectiveWeapon(gearVis uint16, ap protocol.Appearance, classIdx uin
 		return "sword"
 	}
 }
+
+// resolveEffectiveOffhand maps the 2-bit offhand field packed into GearVisual to the
+// corresponding 3D left-hand offhand model key ("round", "badge", "grimoire", or "").
+func resolveEffectiveOffhand(gearVis uint16, inLobby bool) string {
+	if inLobby {
+		return ""
+	}
+	switch (gearVis & protocol.GearVisOffhandMask) >> protocol.GearVisOffhandShift {
+	case protocol.GearOffhandRoundShield:
+		return "round"
+	case protocol.GearOffhandRadiantAegis:
+		return "badge"
+	case protocol.GearOffhandGrimoire:
+		return "grimoire"
+	default:
+		return ""
+	}
+}

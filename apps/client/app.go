@@ -1807,6 +1807,12 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						rem := float32(a.shakeUntil.Sub(now).Seconds()) / 0.18
 						shakeAmt = a.shakeMag * min(1.0, rem)
 					}
+					if eq := a.activeEquipped(); eq != nil {
+						a.renderer.localEquipped = *eq
+						a.renderer.hasLocalEquipped = true
+					} else {
+						a.renderer.hasLocalEquipped = false
+					}
 					bossFlash := now.Before(a.bossHitFlashUntil)
 					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, oculiMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))

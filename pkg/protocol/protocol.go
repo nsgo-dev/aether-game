@@ -118,6 +118,17 @@ const (
 	GearVisHasTabard     uint16 = 1 << 7
 	GearVisArmorTierShift       = 8
 	GearVisArmorTierMask uint16 = 0x7 << GearVisArmorTierShift
+
+	GearOffhandNone         uint16 = 0
+	GearOffhandRoundShield  uint16 = 1 // astral-aegis-shield -> offhand_round.glb
+	GearOffhandRadiantAegis uint16 = 2 // radiant-aegis -> offhand_badge.glb
+	GearOffhandGrimoire     uint16 = 3 // aether-grimoire -> offhand_grimoire.glb
+
+	GearVisOffhandShift       = 11
+	GearVisOffhandMask uint16 = 0x3 << GearVisOffhandShift
+	GearVisHasBelt     uint16 = 1 << 13 // waist (slot 11)
+	GearVisHasArms     uint16 = 1 << 14 // wrist (slot 9) or hands (slot 10)
+	GearVisHasLower    uint16 = 1 << 15 // neck (4), legs (12), or feet (13)
 )
 
 // GearVisualFromEquipped computes the compact 16-bit 3D equipment appearance bitfield
@@ -177,6 +188,27 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 	}
 	if equipped[8] != "" {
 		vis |= GearVisHasTabard
+	}
+	switch equipped[17] {
+	case "astral-aegis-shield":
+		vis |= GearOffhandRoundShield << GearVisOffhandShift
+	case "radiant-aegis":
+		vis |= GearOffhandRadiantAegis << GearVisOffhandShift
+	case "aether-grimoire":
+		vis |= GearOffhandGrimoire << GearVisOffhandShift
+	default:
+		if equipped[17] != "" {
+			vis |= GearOffhandRoundShield << GearVisOffhandShift
+		}
+	}
+	if equipped[11] != "" {
+		vis |= GearVisHasBelt
+	}
+	if equipped[9] != "" || equipped[10] != "" {
+		vis |= GearVisHasArms
+	}
+	if equipped[4] != "" || equipped[12] != "" || equipped[13] != "" {
+		vis |= GearVisHasLower
 	}
 	return vis
 }

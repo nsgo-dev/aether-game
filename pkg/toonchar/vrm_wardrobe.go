@@ -22,6 +22,13 @@ const (
 	SlotCloak
 	SlotShoulders
 	SlotHelm
+	SlotNeck
+	SlotTabard
+	SlotWrists
+	SlotHands
+	SlotWaist
+	SlotLegs
+	SlotFeet
 )
 
 // WardrobeTintRole selects which color from an outfit palette tints a submesh.
@@ -232,8 +239,14 @@ func sanitizeWardrobeVertexWeights(name string, slot WardrobeSlot, rawPos math3d
 	switch slot {
 	case SlotHelm:
 		return [4]uint16{VRMHead, 0, 0, 0}, math3d.Vec4{X: 1}
-	case SlotShoulders:
+	case SlotNeck, SlotTabard:
 		return [4]uint16{VRMUpperChest, 0, 0, 0}, math3d.Vec4{X: 1}
+	case SlotShoulders:
+		// Blend UpperChest with UpperArm so shoulder armor tilts gently with lowered idle arms without detaching.
+		if rawPos.X >= 0 {
+			return [4]uint16{VRMUpperChest, VRMLeftUpperArm, 0, 0}, math3d.Vec4{X: 0.72, Y: 0.28}
+		}
+		return [4]uint16{VRMUpperChest, VRMRightUpperArm, 0, 0}, math3d.Vec4{X: 0.72, Y: 0.28}
 	case SlotCloak:
 		if strings.Contains(l, "halo") {
 			return [4]uint16{VRMUpperChest, 0, 0, 0}, math3d.Vec4{X: 1}
@@ -249,6 +262,23 @@ func sanitizeWardrobeVertexWeights(name string, slot WardrobeSlot, rawPos math3d
 			t := clamp01((0.96 - rawPos.Y) / 0.25)
 			return [4]uint16{VRMChest, VRMHips, 0, 0}, math3d.Vec4{X: 1 - t, Y: t}
 		}
+	case SlotWaist:
+		return [4]uint16{VRMSpine, VRMHips, 0, 0}, math3d.Vec4{X: 0.55, Y: 0.45}
+	case SlotWrists:
+		if rawPos.X >= 0 {
+			return [4]uint16{VRMLeftLowerArm, 0, 0, 0}, math3d.Vec4{X: 1}
+		}
+		return [4]uint16{VRMRightLowerArm, 0, 0, 0}, math3d.Vec4{X: 1}
+	case SlotHands:
+		if rawPos.X >= 0 {
+			return [4]uint16{VRMLeftHand, 0, 0, 0}, math3d.Vec4{X: 1}
+		}
+		return [4]uint16{VRMRightHand, 0, 0, 0}, math3d.Vec4{X: 1}
+	case SlotLegs, SlotFeet:
+		if rawPos.X >= 0 {
+			return [4]uint16{VRMLeftLowerLeg, 0, 0, 0}, math3d.Vec4{X: 1}
+		}
+		return [4]uint16{VRMRightLowerLeg, 0, 0, 0}, math3d.Vec4{X: 1}
 	case SlotChest:
 		if strings.Contains(l, "brooch") {
 			return [4]uint16{VRMUpperChest, 0, 0, 0}, math3d.Vec4{X: 1}
@@ -304,16 +334,48 @@ func classifyKilnWardrobePart(name string) (WardrobeSlot, WardrobeTintRole) {
 		return SlotCloak, TintTrim
 	case strings.Contains(l, "halo_star"):
 		return SlotCloak, TintGem
-	case strings.Contains(l, "pauldron_trim"):
+	case strings.Contains(l, "pauldron") && strings.Contains(l, "trim"):
 		return SlotShoulders, TintTrim
+	case strings.Contains(l, "pauldron") && strings.Contains(l, "gem"):
+		return SlotShoulders, TintGem
 	case strings.Contains(l, "pauldron"):
-		return SlotShoulders, TintCloak
+		return SlotShoulders, TintTop
+	case strings.Contains(l, "neck_gem"):
+		return SlotNeck, TintGem
+	case strings.Contains(l, "neck_"):
+		return SlotNeck, TintTrim
+	case strings.Contains(l, "tabard_gem"):
+		return SlotTabard, TintGem
+	case strings.Contains(l, "tabard_"):
+		return SlotTabard, TintTrim
+	case strings.Contains(l, "belt_buckle"):
+		return SlotWaist, TintTrim
+	case strings.Contains(l, "belt_gem"):
+		return SlotWaist, TintGem
+	case strings.Contains(l, "belt_"):
+		return SlotWaist, TintTop
+	case strings.Contains(l, "bracer") && strings.Contains(l, "trim"):
+		return SlotWrists, TintTrim
+	case strings.Contains(l, "bracer") && strings.Contains(l, "gem"):
+		return SlotWrists, TintGem
+	case strings.Contains(l, "bracer"):
+		return SlotWrists, TintTop
+	case strings.Contains(l, "gauntlet") && strings.Contains(l, "trim"):
+		return SlotHands, TintTrim
+	case strings.Contains(l, "gauntlet"):
+		return SlotHands, TintTop
+	case strings.Contains(l, "greave") && strings.Contains(l, "trim"):
+		return SlotLegs, TintTrim
+	case strings.Contains(l, "greave"):
+		return SlotLegs, TintTop
+	case strings.Contains(l, "bootwing"):
+		return SlotFeet, TintTrim
 	case strings.Contains(l, "cape_drape"):
 		return SlotCloak, TintCloak
 	case strings.Contains(l, "mantle_trim") || strings.Contains(l, "hem_trim"):
 		return SlotCloak, TintTrim
 	case strings.Contains(l, "waist_belt"):
-		return SlotChest, TintTrim
+		return SlotWaist, TintTrim
 	case strings.Contains(l, "brooch") || strings.Contains(l, "clasp"):
 		return SlotChest, TintGem
 	case strings.Contains(l, "skirt_hem_trim"):
@@ -494,6 +556,155 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 	}
 	if len(out) == 0 {
 		return nil, fmt.Errorf("toonchar: kiln weapon glb (%s) contains no drawable parts", kind)
+	}
+	return out, nil
+}
+
+// LoadKilnOffhandGLB decodes a CC0 KayKit shield or spellbook .glb and binds every
+// submesh to base's VRMLeftHand joint by solving exact rest-pose coordinates against
+// Idle_Loop frame 0 so shields sit cleanly on the outer left forearm/hand and open
+// grimoires float gracefully beside the left palm.
+func LoadKilnOffhandGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPart, error) {
+	if base == nil || base.Rig == nil {
+		return nil, fmt.Errorf("toonchar: LoadKilnOffhandGLB requires a loaded base VRMAvatar")
+	}
+	doc, err := gltf.Load(raw, nil)
+	if err != nil {
+		return nil, fmt.Errorf("toonchar: parse kiln offhand glb (%s): %w", kind, err)
+	}
+	_ = doc.ComputeWorldMatrices()
+
+	// Solve exact rest-space transform from Idle_Loop frame 0 VRMLeftHand skin matrix.
+	idleJoints := NewVRMAnimator(base.Rig).Update(0, math3d.Mat4Identity(), AnimState{})
+	idleSkin := idleJoints[VRMLeftHand]
+	invIdleSkin, ok := idleSkin.Inverse()
+	if !ok {
+		invIdleSkin = math3d.Mat4Identity()
+	}
+	restHandPos := base.Rig.RestWorld[VRMLeftHand].TransformPoint(math3d.Vec3{})
+	idleHandPos := idleSkin.TransformPoint(restHandPos)
+
+	scale := base.Scale
+	if scale <= 0 {
+		scale = 1
+	}
+
+	var offScale float32
+	var offset math3d.Vec3
+	var rot math3d.Mat4
+	switch kind {
+	case "grimoire":
+		// Open floating catalyst/grimoire hovering cleanly beside & slightly above the left palm.
+		offScale = 0.31 * scale
+		offset = math3d.Vec3{X: 0.132, Y: 0.125, Z: 0.088}
+		rot = math3d.RotateY(0.45).Mul(math3d.RotateX(0.48)).Mul(math3d.RotateZ(-0.16))
+	case "badge":
+		// Ornate radiant kite/badge shield held crisply on the outer left hand facing outward-front.
+		offScale = 0.34 * scale
+		offset = math3d.Vec3{X: 0.095, Y: 0.020, Z: 0.038}
+		rot = math3d.RotateY(0.72).Mul(math3d.RotateX(-0.08)).Mul(math3d.RotateZ(0.06))
+	default:
+		// Round buckler shield held on the outer left hand facing outward-front.
+		offScale = 0.34 * scale
+		offset = math3d.Vec3{X: 0.092, Y: 0.020, Z: 0.038}
+		rot = math3d.RotateY(0.72).Mul(math3d.RotateX(-0.08)).Mul(math3d.RotateZ(0.06))
+	}
+
+	desiredIdle := math3d.Translate(idleHandPos.Add(offset)).
+		Mul(rot).
+		Mul(math3d.Scale(math3d.Vec3{X: offScale, Y: offScale, Z: offScale}))
+	gripMat := invIdleSkin.Mul(desiredIdle)
+
+	imgCache := make(map[int]*image.RGBA)
+	getOffImage := func(matIdx int) *image.RGBA {
+		if matIdx < 0 || matIdx >= len(doc.Materials) {
+			return nil
+		}
+		mat := doc.Materials[matIdx]
+		if mat.BaseColorTexture == nil {
+			return nil
+		}
+		ti := mat.BaseColorTexture.TextureIndex
+		if ti < 0 || ti >= len(doc.Textures) {
+			return nil
+		}
+		src := doc.Textures[ti].Source
+		if src < 0 || src >= len(doc.Images) {
+			return nil
+		}
+		if cached, ok := imgCache[src]; ok {
+			return cached
+		}
+		dec, err := doc.DecodeImage(src)
+		if err != nil || dec == nil {
+			return nil
+		}
+		rgba := downscaleRGBA(dec, 512)
+		imgCache[src] = rgba
+		return rgba
+	}
+
+	var out []KilnWeaponPart
+	for ni := range doc.Nodes {
+		gn := &doc.Nodes[ni]
+		if gn.Mesh < 0 || gn.Mesh >= len(doc.Meshes) {
+			continue
+		}
+		mesh := &doc.Meshes[gn.Mesh]
+		xform := gripMat.Mul(gn.WorldMatrix)
+		for _, prim := range mesh.Primitives {
+			if len(prim.Positions) == 0 {
+				continue
+			}
+			var sm render3d.SkinnedMesh
+			sm.JointCount = VRMJointCount
+			sm.Positions = make([]math3d.Vec3, len(prim.Positions))
+			sm.Normals = make([]math3d.Vec3, len(prim.Positions))
+			sm.UVs = make([]math3d.Vec2, len(prim.Positions))
+			sm.Joints = make([][4]uint16, len(prim.Positions))
+			sm.Weights = make([]math3d.Vec4, len(prim.Positions))
+			for i, p := range prim.Positions {
+				sm.Positions[i] = xform.TransformPoint(p)
+				if i < len(prim.Normals) && prim.Normals[i].LenSq() > 1e-8 {
+					sm.Normals[i] = xform.TransformDir(prim.Normals[i]).Norm()
+				} else {
+					sm.Normals[i] = math3d.Vec3Up()
+				}
+				if i < len(prim.TexCoords0) {
+					sm.UVs[i] = prim.TexCoords0[i]
+				}
+				sm.Joints[i] = [4]uint16{VRMLeftHand, 0, 0, 0}
+				sm.Weights[i] = math3d.Vec4{X: 1}
+			}
+			if len(prim.Indices) > 0 {
+				sm.Indices = append([]uint32(nil), prim.Indices...)
+			} else {
+				sm.Indices = make([]uint32, len(prim.Positions))
+				for i := range prim.Positions {
+					sm.Indices[i] = uint32(i)
+				}
+			}
+			albedo := getOffImage(prim.Material)
+			col := [3]float32{1, 1, 1}
+			if prim.Material >= 0 && prim.Material < len(doc.Materials) {
+				bf := doc.Materials[prim.Material].BaseColorFactor
+				col = [3]float32{linearToSRGB01(bf.X), linearToSRGB01(bf.Y), linearToSRGB01(bf.Z)}
+			}
+			if albedo == nil {
+				nrgba := BuildWeaponAlbedoTexture(mesh.Name)
+				albedo = image.NewRGBA(nrgba.Bounds())
+				draw.Draw(albedo, albedo.Bounds(), nrgba, nrgba.Bounds().Min, draw.Src)
+			}
+			out = append(out, KilnWeaponPart{
+				Name:      mesh.Name,
+				BaseColor: col,
+				Mesh:      sm,
+				Albedo:    albedo,
+			})
+		}
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("toonchar: kiln offhand glb (%s) contains no drawable parts", kind)
 	}
 	return out, nil
 }

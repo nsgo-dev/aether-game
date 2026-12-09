@@ -13,9 +13,10 @@ Assembled and fitted to `aeloria_hero.glb`'s 25-bone VRoid humanoid rig using `k
 - **`outfit_starfall.glb`** — Clothing & botanical gothic gown mesh extracted from **Darkness Shibu** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).
 - **`outfit_verdant.glb`** — Clothing & forest ranger apron dress + laced boots extracted from **Vivi** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).
 
-## Fantasy Weapons (`weapon_*.glb`)
-Hand-painted stylized 3D RPG weapons packed via `kiln assemble` from **KayKit Character Pack: Adventurers 1.0** (`KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0`, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed):
+## Fantasy Weapons & Offhands (`weapon_*.glb`, `offhand_*.glb`)
+Hand-painted stylized 3D RPG weapons and offhands packed via `kiln assemble` from **KayKit Character Pack: Adventurers 1.0** (`KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0`, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed):
 - `weapon_sword.glb` (`sword_1handed.gltf`), `weapon_astral.glb` (`sword_2handed_color.gltf`), `weapon_frost.glb` (`sword_2handed.gltf`), `weapon_staff.glb` (`staff.gltf`), `weapon_hammer.glb` (`axe_2handed.gltf`), `weapon_bow.glb` (`crossbow_2handed.gltf`), `weapon_dagger.glb` (`dagger.gltf`).
+- `offhand_round.glb` (`shield_round_color.gltf`), `offhand_badge.glb` (`shield_badge_color.gltf`), `offhand_grimoire.glb` (`spellbook_open.gltf`).
 
-## Celestial Accessories (`hero_accessories.glb`)
-Original parametric CAD tiara and celestial halo authored for Aether Game in `assets_src/wardrobe/` and compiled via `kiln cad` / `kiln assemble`.
+## Celestial & Armor Accessories (`hero_accessories.glb`)
+Original parametric CAD tiara, celestial halo, sculpted pauldrons, jeweled waist belt, twin bracers/gauntlet cuffs, and collarbone amulet authored for Aether Game in `assets_src/wardrobe/` and compiled via `kiln cad` / `kiln assemble`.

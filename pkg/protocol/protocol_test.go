@@ -275,4 +275,32 @@ func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {
 	if gotJoin.Appearance != ap {
 		t.Fatalf("DecodeJoin appearance = %+v, want %+v", gotJoin.Appearance, ap)
 	}
+
+	offhandCases := []struct {
+		item string
+		want uint16
+	}{
+		{"", protocol.GearOffhandNone},
+		{"astral-aegis-shield", protocol.GearOffhandRoundShield},
+		{"radiant-aegis", protocol.GearOffhandRadiantAegis},
+		{"aether-grimoire", protocol.GearOffhandGrimoire},
+	}
+	for _, tc := range offhandCases {
+		var eq [protocol.EquipSlots]string
+		eq[17] = tc.item
+		vis := protocol.GearVisualFromEquipped(eq, 0)
+		got := (vis & protocol.GearVisOffhandMask) >> protocol.GearVisOffhandShift
+		if got != tc.want {
+			t.Fatalf("offhand %q: got=%d want=%d", tc.item, got, tc.want)
+		}
+	}
+
+	var accEq [protocol.EquipSlots]string
+	accEq[11] = "obsidian-belt"
+	accEq[9] = "mithril-bracers"
+	accEq[12] = "sanctum-greaves"
+	accVis := protocol.GearVisualFromEquipped(accEq, 0)
+	if accVis&protocol.GearVisHasBelt == 0 || accVis&protocol.GearVisHasArms == 0 || accVis&protocol.GearVisHasLower == 0 {
+		t.Fatalf("expected belt/arms/lower bits set, got 0x%x", accVis)
+	}
 }

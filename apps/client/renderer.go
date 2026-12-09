@@ -144,6 +144,8 @@ type toonRenderer struct {
 	vrmWardrobeMats  map[uint64]*vrmWardrobeMatSet
 	sceneMode        sceneViewMode
 	activePresetIdx  int
+	localEquipped    [protocol.EquipSlots]string
+	hasLocalEquipped bool
 	animeRampTex     *render3d.GPUTexture
 	faceSDFTex       *render3d.GPUTexture
 	classAssets      [3][2]classGPUAssets // [classIdx][gender: 0=Female, 1=Male]
@@ -2627,11 +2629,15 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			})
 		} else {
 			presetIdx := -1
+			var eqPtr *[protocol.EquipSlots]string
 			if p.PeerID == localPeer {
 				presetIdx = r.activePresetIdx
+				if r.hasLocalEquipped {
+					eqPtr = &r.localEquipped
+				}
 			}
 			inLobbyPreview := r.sceneMode == sceneCharSelect || r.sceneMode == sceneCharCreate
-			wear := buildWearSpec(p.Class, p.Appearance, p.GearVisual, inLobbyPreview, presetIdx)
+			wear := buildWearSpecWithEquipped(p.Class, p.Appearance, p.GearVisual, eqPtr, inLobbyPreview, presetIdx)
 			usedVRM := r.appendVRMCharacterDraws(
 				dev, animState, worldMat,
 				animInput,

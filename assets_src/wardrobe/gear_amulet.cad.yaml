@@ -1,0 +1,55 @@
+version: 1
+name: gear_amulet
+units: m
+materials:
+  trim_gold:
+    color: '#ebd494'
+    roughness: 0.24
+    metallic: 0.88
+  gem_core:
+    color: '#78d8ff'
+    roughness: 0.10
+    metallic: 0.12
+parts:
+  # Delicate collarbone gold chain clearing all 4 outfits (collar maxZ=+0.133)
+  - name: neck_chain
+    material: trim_gold
+    primitive: sweep
+    profile:
+      - [-0.0028, -0.0028]
+      - [ 0.0028, -0.0028]
+      - [ 0.0032,  0.0000]
+      - [ 0.0020,  0.0032]
+      - [-0.0020,  0.0032]
+      - [-0.0032,  0.0000]
+    path:
+      - [-0.072, 1.308,  0.042]
+      - [-0.058, 1.298,  0.088]
+      - [-0.032, 1.284,  0.126]
+      - [ 0.000, 1.274,  0.140]
+      - [ 0.032, 1.284,  0.126]
+      - [ 0.058, 1.298,  0.088]
+      - [ 0.072, 1.308,  0.042]
+  # Crescent pendant bezel framing the chest jewel
+  - name: neck_bezel
+    material: trim_gold
+    primitive: sweep
+    profile:
+      - [-0.0032, -0.0032]
+      - [ 0.0032, -0.0032]
+      - [ 0.0032,  0.0032]
+      - [-0.0032,  0.0032]
+    path:
+      - [-0.018, 1.276, 0.138]
+      - [-0.016, 1.258, 0.144]
+      - [ 0.000, 1.246, 0.148]
+      - [ 0.016, 1.258, 0.144]
+      - [ 0.018, 1.276, 0.138]
+  # Faceted starlight amulet pendant gem
+  - name: neck_gem
+    material: gem_core
+    primitive: loft
+    sections:
+      - [[ 0.000, 1.246, 0.148], [ 0.002, 1.246, 0.150], [-0.002, 1.246, 0.150], [ 0.000, 1.246, 0.145]]
+      - [[ 0.013, 1.264, 0.145], [ 0.000, 1.264, 0.158], [-0.013, 1.264, 0.145], [ 0.000, 1.264, 0.138]]
+      - [[ 0.000, 1.280, 0.142], [ 0.002, 1.280, 0.144], [-0.002, 1.280, 0.144], [ 0.000, 1.280, 0.139]]
