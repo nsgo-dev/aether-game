@@ -103,49 +103,94 @@ func skillIconSource(classIdx uint8, slotIdx int) core.ImageSource {
 	return artImageSource(fmt.Sprintf("skill_c%d_%d.jpg", classIdx%3, slotIdx))
 }
 
+var itemIconFiles = map[string]string{
+	// Consumables & Currency
+	"health-potion": "icon_potion_hp.jpg",
+	"mana-potion":   "icon_potion_mp.jpg",
+	"aether-shard":  "icon_shard.jpg",
+
+	// Weapons (6 unique)
+	"starter-blade":      "item_starter_blade.jpg",
+	"skyward-blade":      "item_skyward_blade.jpg",
+	"celestial-staff":    "item_celestial_staff.jpg",
+	"glacier-blade":      "item_glacier_blade.jpg",
+	"aether-relic-blade": "item_aether_relic_blade.jpg",
+	"astral-greatsword":  "item_astral_greatsword.jpg",
+
+	// Chest Armor & Robes (5 unique)
+	"starter-cuirass":    "item_starter_cuirass.jpg",
+	"knight-cuirass":     "item_knight_cuirass.jpg",
+	"starweave-robe":     "item_starweave_robe.jpg",
+	"aether-aegis-plate": "item_aether_aegis_plate.jpg",
+	"astral-plate":       "item_astral_plate.jpg",
+
+	// Cloaks & Mantles (3 unique)
+	"windwing-cloak":    "gear_cloak.jpg",
+	"frostweave-mantle": "item_frostweave_mantle.jpg",
+	"seraphim-mantle":   "item_seraphim_mantle.jpg",
+
+	// Helms & Crowns (4 unique)
+	"starlight-helm":    "gear_helm.jpg",
+	"crown-of-eternity": "item_crown_of_eternity.jpg",
+	"valkyrie-diadem":   "item_valkyrie_diadem.jpg",
+	"astral-crown":      "item_astral_crown.jpg",
+
+	// Neck (2 unique)
+	"crescent-pendant": "gear_neck.jpg",
+	"zephyr-amulet":    "item_zephyr_amulet.jpg",
+
+	// Shoulders (2 unique)
+	"lionheart-pauldrons": "gear_shoulder.jpg",
+	"frostfang-pauldrons": "item_frostfang_pauldrons.jpg",
+
+	// Shirt & Tabard (2 unique)
+	"moonsilk-shirt":      "gear_shirt.jpg",
+	"aether-order-tabard": "gear_tabard.jpg",
+
+	// Wrists (2 unique)
+	"mithril-bracers": "gear_wrist.jpg",
+	"runic-vambraces": "item_runic_vambraces.jpg",
+
+	// Hands (2 unique)
+	"dragonscale-gauntlets": "gear_hands.jpg",
+	"starforged-gauntlets":  "item_starforged_gauntlets.jpg",
+
+	// Waist (2 unique)
+	"obsidian-belt":    "gear_waist.jpg",
+	"celestial-girdle": "item_celestial_girdle.jpg",
+
+	// Legs (3 unique)
+	"sanctum-greaves": "gear_legs.jpg",
+	"glacial-cuisses": "item_glacial_cuisses.jpg",
+	"astral-greaves":  "item_astral_greaves.jpg",
+
+	// Feet (2 unique)
+	"silverwing-boots":  "gear_feet.jpg",
+	"windstrider-boots": "item_windstrider_boots.jpg",
+
+	// Rings (5 unique)
+	"crimson-signet":  "gear_ring1.jpg",
+	"amethyst-band":   "gear_ring2.jpg",
+	"windsong-signet": "item_windsong_signet.jpg",
+	"sunfire-band":    "item_sunfire_band.jpg",
+	"lunaria-signet":  "item_lunaria_signet.jpg",
+
+	// Trinkets (5 unique)
+	"starter-charm":       "gear_trinket1.jpg",
+	"phoenix-ember-charm": "gear_trinket2.jpg",
+	"dawn-emblem":         "item_dawn_emblem.jpg",
+	"sovereign-sigil":     "item_sovereign_sigil.jpg",
+	"starlight-chalice":   "item_starlight_chalice.jpg",
+
+	// Offhands (3 unique)
+	"astral-aegis-shield": "gear_offhand.jpg",
+	"radiant-aegis":       "item_radiant_aegis.jpg",
+	"aether-grimoire":     "item_aether_grimoire.jpg",
+}
+
 func itemIconSource(itemID string) core.ImageSource {
-	switch itemID {
-	case "health-potion":
-		return artImageSource("icon_potion_hp.jpg")
-	case "mana-potion":
-		return artImageSource("icon_potion_mp.jpg")
-	case "aether-shard":
-		return artImageSource("icon_shard.jpg")
-	case "starter-cuirass", "knight-cuirass", "starweave-robe", "aether-aegis-plate", "astral-plate":
-		return artImageSource("gear_chest.jpg")
-	case "starlight-helm", "crown-of-eternity", "valkyrie-diadem", "astral-crown":
-		return artImageSource("gear_helm.jpg")
-	case "crescent-pendant", "zephyr-amulet":
-		return artImageSource("gear_neck.jpg")
-	case "lionheart-pauldrons", "frostfang-pauldrons":
-		return artImageSource("gear_shoulder.jpg")
-	case "windwing-cloak", "frostweave-mantle", "seraphim-mantle":
-		return artImageSource("gear_cloak.jpg")
-	case "moonsilk-shirt":
-		return artImageSource("gear_shirt.jpg")
-	case "aether-order-tabard":
-		return artImageSource("gear_tabard.jpg")
-	case "mithril-bracers", "runic-vambraces":
-		return artImageSource("gear_wrist.jpg")
-	case "dragonscale-gauntlets", "starforged-gauntlets":
-		return artImageSource("gear_hands.jpg")
-	case "obsidian-belt", "celestial-girdle":
-		return artImageSource("gear_waist.jpg")
-	case "sanctum-greaves", "glacial-cuisses", "astral-greaves":
-		return artImageSource("gear_legs.jpg")
-	case "silverwing-boots", "windstrider-boots":
-		return artImageSource("gear_feet.jpg")
-	case "crimson-signet", "sunfire-band":
-		return artImageSource("gear_ring1.jpg")
-	case "amethyst-band", "windsong-signet", "lunaria-signet":
-		return artImageSource("gear_ring2.jpg")
-	case "starter-charm", "dawn-emblem", "sovereign-sigil":
-		return artImageSource("gear_trinket1.jpg")
-	case "phoenix-ember-charm", "starlight-chalice":
-		return artImageSource("gear_trinket2.jpg")
-	case "astral-aegis-shield", "radiant-aegis", "aether-grimoire":
-		return artImageSource("gear_offhand.jpg")
-	default:
-		return artImageSource("icon_weapon.jpg")
+	if fn, ok := itemIconFiles[itemID]; ok {
+		return artImageSource(fn)
 	}
+	return artImageSource("icon_weapon.jpg")
 }

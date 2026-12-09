@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -545,6 +546,25 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 			if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 {
 				t.Fatalf("classPortraitSourceForGender(%d, %d) returned invalid pixels", cls, gender)
 			}
+		}
+	}
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	seenIcons := make(map[string]string, len(bundle.Items.Items()))
+	for _, it := range bundle.Items.Items() {
+		fn, ok := itemIconFiles[it.ID]
+		if !ok {
+			t.Fatalf("item %q missing explicit entry in itemIconFiles", it.ID)
+		}
+		if prev, dup := seenIcons[fn]; dup {
+			t.Fatalf("duplicate item icon %q shared by %q and %q", fn, prev, it.ID)
+		}
+		seenIcons[fn] = it.ID
+		src := itemIconSource(it.ID)
+		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 || src.Pixels.Bounds().Dy() < 64 {
+			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)
 		}
 	}
 	for _, id := range []string{"skyward-blade", "health-potion", "mana-potion", "astral-shard"} {
