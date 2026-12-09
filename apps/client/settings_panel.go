@@ -9,6 +9,7 @@ import (
 
 func (a *clientApp) applyGraphicsSettings() {
 	a.renderer.shadowsOff = !a.setShadows.Get()
+	a.renderer.vfxOff = !a.setShowVFX.Get()
 	if a.setFPSFn != nil {
 		a.setFPSFn(a.setFPSCap.Get())
 	}
@@ -30,15 +31,19 @@ func (a *clientApp) applyQualityPreset(preset string) {
 	switch preset {
 	case "low":
 		a.setShadows.Set(false)
+		a.setShowVFX.Set(false)
 		a.setFPSCap.Set(30)
 	case "mid":
 		a.setShadows.Set(true)
+		a.setShowVFX.Set(true)
 		a.setFPSCap.Set(60)
 	case "high":
 		a.setShadows.Set(true)
+		a.setShowVFX.Set(true)
 		a.setFPSCap.Set(60)
 	case "ultra":
 		a.setShadows.Set(true)
+		a.setShowVFX.Set(true)
 		a.setFPSCap.Set(120)
 	}
 	a.applyGraphicsSettings()
@@ -304,6 +309,7 @@ func (a *clientApp) settingsModal() core.Node {
 								Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
 								Children: []core.Node{
 									toggleRow("settings-toggle-shadows", "实时阴影", a.setShadows, a.applyGraphicsSettings),
+									toggleRow("settings-toggle-vfx", "场景与技能光效", a.setShowVFX, a.applyGraphicsSettings),
 									toggleRow("settings-toggle-plates", "显示敌人名牌", a.setShowPlates, nil),
 									toggleRow("settings-toggle-dmg", "显示伤害数字", a.setShowDmg, nil),
 								},

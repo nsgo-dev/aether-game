@@ -140,6 +140,7 @@ type toonRenderer struct {
 	lastDrawAt  time.Time
 	startTime   time.Time
 	shadowsOff  bool
+	vfxOff      bool
 	prevShadOff bool
 
 	boxMesh       *render3d.GPUMesh
@@ -2499,11 +2500,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		return err
 	}
 	// 5. Additive luminous glow pass: wind motes, delicate astrolabe halos, energy slashes, magic VFX + 3D ribbon trails.
-	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), shadowGroup, atmo, toonchar.EnvAdditive, r.envDraws...); err != nil {
-		pass.End()
-		return err
+	if !r.vfxOff {
+		if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), shadowGroup, atmo, toonchar.EnvAdditive, r.envDraws...); err != nil {
+			pass.End()
+			return err
+		}
+		r.trailPipe.Draw(pass, r.camera.BindGroup())
 	}
-	r.trailPipe.Draw(pass, r.camera.BindGroup())
 	pass.End()
 
 	if err := r.postStack.ApplyScene(dev, frame, nil); err != nil {

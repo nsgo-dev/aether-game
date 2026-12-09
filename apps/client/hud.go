@@ -181,15 +181,138 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 		keyLabel := fmt.Sprintf("%d", idx+1)
 		isOrbE := idx == 4
 		isOrbQ := idx == 5
+		if isOrbE || isOrbQ {
+			slotSize := core.Points(48)
+			radius := core.Points(24)
+			if isOrbQ {
+				slotSize = 56
+				radius = 28
+			}
+			return core.View{
+				TestID: fmt.Sprintf("skill-btn-%d", idx+1),
+				Role:   core.RoleButton,
+				OnPress: func(core.PressEvent) {
+					a.pendingCastSlot = uint8(idx + 1)
+				},
+				OnMouseEnter: func(core.MouseEvent) {
+					a.hoveredSkill.Set(idx)
+				},
+				OnMouseLeave: func(core.MouseEvent) {
+					if a.hoveredSkill.Get() == idx {
+						a.hoveredSkill.Set(-1)
+					}
+				},
+				Style: core.Style{
+					Width:      core.Pt(slotSize),
+					Height:     core.Pt(slotSize + 6),
+					AlignItems: core.AlignCenter,
+				},
+				Children: []core.Node{
+					core.View{
+						StyleFunc: func() core.Style {
+							vm := a.hud.Get()
+							border := aeViolet
+							bw := core.Points(2.0)
+							if isOrbQ {
+								border = aeGold
+								bw = 2.6
+							}
+							if vm.castSlot == uint8(idx+1) {
+								border = aeGold
+								bw = 2.6
+							} else if vm.cooldowns[idx] > 0.05 {
+								border = core.RGBA(0xf3d48a, 0.28)
+							}
+							return core.Style{
+								Width:        core.Pt(slotSize),
+								Height:       core.Pt(slotSize),
+								Background:   core.RGBA(0x0a1224, 0.90),
+								BorderWidth:  bw,
+								BorderColor:  border,
+								CornerRadius: radius,
+								Overflow:     core.Hidden,
+							}
+						},
+						Children: []core.Node{
+							core.Image{
+								SourceFunc: func() core.ImageSource {
+									return skillIconSource(a.activeClassIdx(), idx)
+								},
+								Style: iconFill,
+							},
+							core.Show{
+								When: func() bool { return a.hud.Get().cooldowns[idx] > 0.05 },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										PointerEvents: core.PointerEventsNone,
+										Style: core.Style{
+											Position:       core.Absolute,
+											Top:            core.Pt(0),
+											Right:          core.Pt(0),
+											Bottom:         core.Pt(0),
+											Left:           core.Pt(0),
+											Background:     core.RGBA(0x04030a, 0.72),
+											JustifyContent: core.JustifyCenter,
+											AlignItems:     core.AlignCenter,
+										},
+										Children: []core.Node{
+											core.Text{
+												TestID: fmt.Sprintf("skill-%d", idx+1),
+												ContentFunc: func() string {
+													cd := a.hud.Get().cooldowns[idx]
+													if cd >= 10 {
+														return fmt.Sprintf("%.0f", cd)
+													}
+													return fmt.Sprintf("%.1f", cd)
+												},
+												Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 13.5, FontWeight: core.FontWeightBold},
+											},
+										},
+									}
+								},
+							},
+						},
+					},
+					// Unclipped centered keybind / energy pill anchored neatly to orb base
+					core.View{
+						PointerEvents: core.PointerEventsNone,
+						Style: core.Style{
+							Position:     core.Absolute,
+							Bottom:       core.Pt(0),
+							Background:   core.RGBA(0x0a1024, 0.94),
+							BorderWidth:  1,
+							BorderColor:  aeHudGoldStrong,
+							CornerRadius: 999,
+							Padding:      core.Symmetric(1, 6),
+						},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string {
+									if isOrbE {
+										return keyLabel
+									}
+									vm := a.hud.Get()
+									if vm.selfEnergy >= 99.5 {
+										return "6·满"
+									}
+									return fmt.Sprintf("6·%.0f%%", vm.selfEnergy)
+								},
+								StyleFunc: func() core.Style {
+									col := aeIvory
+									if isOrbQ && a.hud.Get().selfEnergy >= 99.5 {
+										col = aeGold
+									}
+									return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightBold}
+								},
+							},
+						},
+					},
+				},
+			}
+		}
+
 		slotSize := actionBtnSize
 		radius := core.Points(8)
-		if isOrbE {
-			slotSize = 48
-			radius = 24
-		} else if isOrbQ {
-			slotSize = 56
-			radius = 28
-		}
 		return core.View{
 			TestID: fmt.Sprintf("skill-btn-%d", idx+1),
 			Role:   core.RoleButton,
@@ -208,13 +331,6 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				vm := a.hud.Get()
 				border := aeHudGoldStrong
 				bw := core.Points(1.2)
-				if isOrbE {
-					border = aeViolet
-					bw = 2.0
-				} else if isOrbQ {
-					border = aeGold
-					bw = 2.6
-				}
 				if vm.castSlot == uint8(idx+1) {
 					border = aeGold
 					bw = 2.6
@@ -256,11 +372,10 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						},
 					},
 				},
-				// Bottom-right combo / energy micro-badge (Slot 1 combo or Slot 6 ultimate energy)
+				// Bottom-right combo micro-badge for Slot 1
 				core.Show{
 					When: func() bool {
-						vm := a.hud.Get()
-						return (idx == 0 && vm.comboStep > 0) || idx == 5
+						return idx == 0 && a.hud.Get().comboStep > 0
 					},
 					Then: func(*core.Scope) core.Node {
 						return core.View{
@@ -276,24 +391,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							Children: []core.Node{
 								core.Text{
 									ContentFunc: func() string {
-										vm := a.hud.Get()
-										if idx == 0 {
-											return fmt.Sprintf("%d/3", vm.comboStep)
-										}
-										if vm.selfEnergy >= 99.5 {
-											return "满"
-										}
-										return fmt.Sprintf("%.0f%%", vm.selfEnergy)
+										return fmt.Sprintf("%d/3", a.hud.Get().comboStep)
 									},
-									StyleFunc: func() core.Style {
-										col := core.RGB(0xe2e8f0)
-										if idx == 5 && a.hud.Get().selfEnergy >= 99.5 {
-											col = core.RGB(0xfacc15)
-										} else if idx == 0 {
-											col = core.RGB(0xfde047)
-										}
-										return core.Style{Color: col, FontSize: 9, FontWeight: core.FontWeightBold}
-									},
+									Style: core.Style{Color: core.RGB(0xfde047), FontSize: 9, FontWeight: core.FontWeightBold},
 								},
 							},
 						}
@@ -556,7 +656,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			default:
 				rows = []chatLineItem{
 					{kind: 0, text: "欢迎来到风起大陆 · 圣殿主城"},
-					{kind: 0, text: "按 Enter 打开小队聊天，输入 /roll 进行队伍掷骰"},
+					{kind: 0, text: "按 Enter 打开小队聊天，输入 /roll 掷骰"},
 				}
 			}
 		}
@@ -1301,12 +1401,12 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										},
 										Style: core.Style{
 											Width:        core.Pt(226),
-											Background:   core.RGBA(0x090812, 0.62),
+											Background:   aeHudDarkLite,
 											BorderWidth:  1,
-											BorderColor:  core.RGBA(0x3c305e, 0.55),
-											CornerRadius: 4,
-											Padding:      core.Edges{Top: 6, Bottom: 7, Left: 9, Right: 9},
-											Gap:          5,
+											BorderColor:  aeHudGoldBorder,
+											CornerRadius: 14,
+											Padding:      core.Symmetric(9, 12),
+											Gap:          6,
 										},
 										Children: []core.Node{
 											core.View{
@@ -1318,21 +1418,21 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												Children: []core.Node{
 													core.Text{
 														Content: "任务追踪",
-														Style:   core.Style{Color: core.RGB(0xfacc15), FontSize: 11, FontWeight: core.FontWeightBold},
+														Style:   core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold},
 													},
 													core.Text{
-														Content: "L",
-														Style:   core.Style{Color: core.RGB(0x94a3b8), FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+														Content: "L 任务日志",
+														Style:   core.Style{Color: aeMuted, FontSize: 10, FontWeight: core.FontWeightSemibold},
 													},
 												},
 											},
 											core.View{
-												Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xfacc15, 0.24)},
+												Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xf3d48a, 0.22)},
 											},
 											core.Text{
 												TestID:      "quest-tracker",
 												ContentFunc: func() string { return a.hud.Get().questLine },
-												Style:       core.Style{Color: core.RGB(0xe2e8f0), FontSize: 10.5, FontWeight: core.FontWeightMedium},
+												Style:       core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightMedium},
 											},
 										},
 									}
@@ -1341,10 +1441,10 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							core.View{
 								PointerEvents: core.PointerEventsNone,
 								Style: core.Style{
-									MaxWidth:     core.Pt(210),
-									Background:   core.RGBA(0x090812, 0.52),
-									CornerRadius: 4,
-									Padding:      core.Symmetric(3, 7),
+									MaxWidth:     core.Pt(226),
+									Background:   aeHudDarkLite,
+									CornerRadius: 999,
+									Padding:      core.Symmetric(3, 10),
 								},
 								Children: []core.Node{
 									core.Text{
@@ -1356,7 +1456,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											}
 											return fmt.Sprintf("房间 %d · %s · %.0f秒", vm.roomID, vm.mode, vm.encounterSec)
 										},
-										Style: textStyle(9.5, core.RGB(0x94a3b8)),
+										Style: textStyle(9.5, aeMuted),
 									},
 								},
 							},
@@ -1763,7 +1863,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								TestID:        "hud-xp-bar",
 								PointerEvents: core.PointerEventsNone,
 								Style: core.Style{
-									Width:          core.Pt(417),
+									Width:          core.Pt(426),
 									Height:         core.Pt(14),
 									Background:     core.RGBA(0x0e152c, 0.78),
 									BorderWidth:    1,
@@ -1793,7 +1893,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												Position:   core.Absolute,
 												Top:        core.Pt(0),
 												Left:       core.Pt(0),
-												Width:      core.Pt(core.Points(417 * frac)),
+												Width:      core.Pt(core.Points(426 * frac)),
 												Height:     core.Pt(14),
 												Background: aeViolet,
 											}

@@ -239,6 +239,11 @@ func (a *clientApp) deleteCurrentSavedCharacter() {
 }
 
 func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
+	// Only showcase the standing hero on Character Select/Create; keep Launcher,
+	// Login, Server Select, and Loading focused cleanly on the 3D floating plaza.
+	if a.inLobby.Get() && a.entryStage.Get() != entryChars {
+		return protocol.Snapshot{Zone: protocol.ZoneHub}
+	}
 	cls := a.lobbyClass.Get()
 	gender := a.lobbyGender.Get() % 2
 	ap := a.lobbyAppearance.Get().Normalize()
@@ -269,9 +274,11 @@ func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
 
 func (a *clientApp) lobbyOverlay() core.Node {
 	inputStyle := core.Style{
-		Background:   core.RGBA(0x1e293b, 0.92),
-		Color:        core.RGB(0xf8fafc),
-		CornerRadius: 8,
+		Background:   core.RGBA(0x0a1024, 0.72),
+		BorderWidth:  1,
+		BorderColor:  aeHudGoldBorder,
+		Color:        aeIvory,
+		CornerRadius: 10,
 		Padding:      core.Symmetric(8, 12),
 		FontSize:     13,
 	}
@@ -291,17 +298,21 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				}
 			},
 			StyleFunc: func() core.Style {
-				bg := core.RGBA(0x1e293b, 0.86)
+				bg := core.RGBA(0x0a1024, 0.58)
+				border := core.RGBA(0xffffff, 0.14)
 				if a.lobbyClass.Get() == idx {
-					bg = core.RGBA(0x2563eb, 0.94)
+					bg = core.RGBA(0xf3d48a, 0.16)
+					border = aeGoldText
 				}
 				return core.Style{
 					FlexGrow:     1,
 					Background:   bg,
-					CornerRadius: 8,
+					BorderWidth:  1.1,
+					BorderColor:  border,
+					CornerRadius: 12,
 					Padding:      core.Symmetric(10, 8),
 					AlignItems:   core.AlignCenter,
-					Gap:          2,
+					Gap:          3,
 				}
 			},
 			Children: []core.Node{
@@ -310,21 +321,21 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						return classPortraitSourceForGender(idx, a.lobbyGender.Get())
 					},
 					Style: core.Style{
-						Width:        core.Pt(48),
-						Height:       core.Pt(48),
-						CornerRadius: 24,
+						Width:        core.Pt(46),
+						Height:       core.Pt(46),
+						CornerRadius: 23,
 						BorderWidth:  1.4,
-						BorderColor:  core.RGBA(0xfcd34d, 0.65),
+						BorderColor:  aeGoldText,
 						Overflow:     core.Hidden,
 					},
 				},
 				core.Text{
 					Content: zhClass(cls),
-					Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightSemibold},
+					Style:   core.Style{Color: aeIvory, FontSize: 13, FontWeight: core.FontWeightBold},
 				},
 				core.Text{
 					Content: zhRole(cls.Role),
-					Style:   core.Style{Color: core.RGB(0xbfdbfe), FontSize: 10, FontWeight: core.FontWeightSemibold},
+					Style:   core.Style{Color: aeGoldText, FontSize: 10, FontWeight: core.FontWeightSemibold},
 				},
 			},
 		}
@@ -333,20 +344,22 @@ func (a *clientApp) lobbyOverlay() core.Node {
 	brandHeader := func(subtitle string, right core.Node) core.Node {
 		children := []core.Node{
 			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 11},
 				Children: []core.Node{
-					logoMark(48, "lobby-logo"),
+					logoMark(44, "lobby-logo"),
 					core.View{
 						Style: core.Style{Gap: 2},
 						Children: []core.Node{
 							core.Text{
 								TestID:  "lobby-title",
-								Content: "以太之境",
-								Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 21, FontWeight: core.FontWeightBold},
+								Content: "艾洛利亚",
+								Style:   core.Style{Color: aeIvory, FontSize: 20, FontWeight: core.FontWeightBold},
 							},
 							core.Text{
-								Content: subtitle,
-								Style:   core.Style{Color: core.RGB(0xfcd34d), FontSize: 11, FontWeight: core.FontWeightSemibold},
+								ContentFunc: func() string {
+									return fmt.Sprintf("%s · %s", subtitle, a.selectedServer().name)
+								},
+								Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightSemibold},
 							},
 						},
 					},
@@ -370,7 +383,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					return core.Text{
 						TestID:      "lobby-notice",
 						ContentFunc: func() string { return a.lobbyNotice.Get() },
-						Style:       core.Style{Color: core.RGB(0x6ee7b7), FontSize: 11, FontWeight: core.FontWeightSemibold},
+						Style:       core.Style{Color: aeGreen, FontSize: 11, FontWeight: core.FontWeightSemibold},
 					}
 				},
 			},
@@ -380,7 +393,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					return core.Text{
 						TestID:      "lobby-error",
 						ContentFunc: func() string { return a.lobbyError.Get() },
-						Style:       core.Style{Color: core.RGB(0xfca5a5), FontSize: 11, FontWeight: core.FontWeightSemibold},
+						Style:       core.Style{Color: aeCoral, FontSize: 11, FontWeight: core.FontWeightSemibold},
 					}
 				},
 			},
@@ -403,20 +416,20 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						StyleFunc: func() core.Style {
 							list := a.savedChars.Get().items
 							active := idx < len(list) && list[idx].Name == strings.TrimSpace(a.lobbyName.Get())
-							bg := core.RGBA(0x1e293b, 0.80)
-							border := core.RGBA(0x475569, 0.48)
+							bg := core.RGBA(0x0a1024, 0.56)
+							border := core.RGBA(0xffffff, 0.14)
 							if active {
-								bg = core.RGBA(0x0c4a6e, 0.94)
-								border = core.RGB(0xfcd34d)
+								bg = core.RGBA(0xf3d48a, 0.16)
+								border = aeGoldText
 							}
 							return core.Style{
 								Direction:    core.Row,
 								AlignItems:   core.AlignCenter,
 								Gap:          10,
 								Background:   bg,
-								BorderWidth:  1.2,
+								BorderWidth:  1.1,
 								BorderColor:  border,
-								CornerRadius: 10,
+								CornerRadius: 12,
 								Padding:      core.Symmetric(8, 10),
 							}
 						},
@@ -434,7 +447,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 									Height:       core.Pt(38),
 									CornerRadius: 19,
 									BorderWidth:  1.2,
-									BorderColor:  core.RGBA(0xfcd34d, 0.65),
+									BorderColor:  aeGoldText,
 									Overflow:     core.Hidden,
 								},
 							},
@@ -449,7 +462,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 											}
 											return list[idx].Name
 										},
-										Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeIvory, FontSize: 13.5, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										ContentFunc: func() string {
@@ -465,7 +478,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 											cls := a.bundle.ClassByIndex(s.Class)
 											return fmt.Sprintf("Lv.%d · %s · %s", max(1, s.Level), zhClass(cls), gTag)
 										},
-										Style: core.Style{Color: core.RGB(0xbae6fd), FontSize: 11, FontWeight: core.FontWeightSemibold},
+										Style: core.Style{Color: aeSoft, FontSize: 11, FontWeight: core.FontWeightSemibold},
 									},
 								},
 							},
@@ -475,8 +488,26 @@ func (a *clientApp) lobbyOverlay() core.Node {
 			}
 		}
 
+		backServersBtn := base.Button{
+			TestID: "lobby-back-servers",
+			OnPress: func(core.PressEvent) {
+				a.entryStage.Set(entryServers)
+			},
+			Style: core.Style{
+				Background:   core.RGBA(0x0a1024, 0.62),
+				BorderWidth:  1,
+				BorderColor:  aeHudGoldStrong,
+				CornerRadius: 999,
+				Padding:      core.Symmetric(5, 11),
+				AlignItems:   core.AlignCenter,
+			},
+			Children: []core.Node{
+				core.Text{Content: "← 换服", Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
+			},
+		}
+
 		children := []core.Node{
-			brandHeader("角色选择", nil),
+			brandHeader("角色选择", backServersBtn),
 			core.View{
 				TestID:   "lobby-saved-roster",
 				Style:    core.Style{Gap: 7},
@@ -492,15 +523,15 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						},
 						Style: core.Style{
 							FlexGrow:     1,
-							Background:   core.RGBA(0x1e293b, 0.90),
-							BorderWidth:  1.1,
-							BorderColor:  core.RGBA(0xfcd34d, 0.65),
-							CornerRadius: 8,
-							Padding:      core.Symmetric(8, 10),
+							Background:   core.RGBA(0xf3d48a, 0.14),
+							BorderWidth:  1,
+							BorderColor:  aeHudGoldStrong,
+							CornerRadius: 999,
+							Padding:      core.Symmetric(8, 12),
 							AlignItems:   core.AlignCenter,
 						},
 						Children: []core.Node{
-							core.Text{Content: "+ 创建新角色", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "+ 创建新角色", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
 						},
 					},
 					base.Button{
@@ -509,32 +540,15 @@ func (a *clientApp) lobbyOverlay() core.Node {
 							a.deleteCurrentSavedCharacter()
 						},
 						Style: core.Style{
-							Background:   core.RGBA(0x7f1d1d, 0.86),
-							BorderWidth:  1.1,
-							BorderColor:  core.RGB(0xf87171),
-							CornerRadius: 8,
-							Padding:      core.Symmetric(8, 12),
-							AlignItems:   core.AlignCenter,
-						},
-						Children: []core.Node{
-							core.Text{Content: "删除角色", Style: core.Style{Color: core.RGB(0xfecaca), FontSize: 12, FontWeight: core.FontWeightSemibold}},
-						},
-					},
-					base.Button{
-						TestID: "lobby-back-servers",
-						OnPress: func(core.PressEvent) {
-							a.entryStage.Set(entryServers)
-						},
-						Style: core.Style{
-							Background:   core.RGBA(0x1e293b, 0.88),
+							Background:   core.RGBA(0xd9534f, 0.18),
 							BorderWidth:  1,
-							BorderColor:  core.RGB(0x4a3975),
-							CornerRadius: 8,
-							Padding:      core.Symmetric(8, 10),
+							BorderColor:  core.RGBA(0xff9b96, 0.45),
+							CornerRadius: 999,
+							Padding:      core.Symmetric(8, 14),
 							AlignItems:   core.AlignCenter,
 						},
 						Children: []core.Node{
-							core.Text{Content: "换服", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+							core.Text{Content: "删除", Style: core.Style{Color: aeCoral, FontSize: 12, FontWeight: core.FontWeightSemibold}},
 						},
 					},
 				},
@@ -552,23 +566,23 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				Children: []core.Node{
 					base.Button{
 						OnPress: func(core.PressEvent) { a.lobbyRoom.Set("windrise-01") },
-						Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x1e293b, 0.8), CornerRadius: 6, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
+						Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x0a1024, 0.60), BorderWidth: 1, BorderColor: core.RGBA(0xf3d48a, 0.24), CornerRadius: 999, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
 						Children: []core.Node{
-							core.Text{Content: "风起主城-01", Style: core.Style{Color: core.RGB(0xbae6fd), FontSize: 10, FontWeight: core.FontWeightSemibold}},
+							core.Text{Content: "风鸣主城", Style: core.Style{Color: aeSoft, FontSize: 10.5, FontWeight: core.FontWeightSemibold}},
 						},
 					},
 					base.Button{
 						OnPress: func(core.PressEvent) { a.lobbyRoom.Set("spire-01") },
-						Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x1e293b, 0.8), CornerRadius: 6, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
+						Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x0a1024, 0.60), BorderWidth: 1, BorderColor: core.RGBA(0xf3d48a, 0.24), CornerRadius: 999, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
 						Children: []core.Node{
-							core.Text{Content: "尖塔开荒-01", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 10, FontWeight: core.FontWeightSemibold}},
+							core.Text{Content: "尖塔开荒", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightSemibold}},
 						},
 					},
 					base.Button{
 						OnPress: func(core.PressEvent) { a.lobbyRoom.Set("mythic-01") },
-						Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x1e293b, 0.8), CornerRadius: 6, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
+						Style:   core.Style{FlexGrow: 1, Background: core.RGBA(0x0a1024, 0.60), BorderWidth: 1, BorderColor: core.RGBA(0xf3d48a, 0.24), CornerRadius: 999, Padding: core.Symmetric(4, 6), AlignItems: core.AlignCenter},
 						Children: []core.Node{
-							core.Text{Content: "史诗大秘境", Style: core.Style{Color: core.RGB(0xfca5a5), FontSize: 10, FontWeight: core.FontWeightSemibold}},
+							core.Text{Content: "史诗秘境", Style: core.Style{Color: aeCoral, FontSize: 10.5, FontWeight: core.FontWeightSemibold}},
 						},
 					},
 				},
@@ -596,13 +610,13 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					},
 					Style: core.Style{
 						FlexGrow:     1,
-						Background:   core.RGB(0x2563eb),
-						CornerRadius: 8,
-						Padding:      core.Symmetric(10, 14),
+						Background:   aeGold,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(11, 14),
 						AlignItems:   core.AlignCenter,
 					},
 					Children: []core.Node{
-						core.Text{Content: "进入圣殿主城", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 13, FontWeight: core.FontWeightSemibold}},
+						core.Text{Content: "进入圣殿主城", Style: core.Style{Color: aeGoldBtnText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
 					},
 				},
 				base.Button{
@@ -616,13 +630,15 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					},
 					Style: core.Style{
 						FlexGrow:     1,
-						Background:   core.RGB(0x0f766e),
-						CornerRadius: 8,
-						Padding:      core.Symmetric(10, 14),
+						Background:   core.RGBA(0x0a1024, 0.68),
+						BorderWidth:  1,
+						BorderColor:  aeHudGoldStrong,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(11, 14),
 						AlignItems:   core.AlignCenter,
 					},
 					Children: []core.Node{
-						core.Text{Content: "速通副本", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 13, FontWeight: core.FontWeightSemibold}},
+						core.Text{Content: "速通副本", Style: core.Style{Color: aeIvory, FontSize: 13, FontWeight: core.FontWeightSemibold}},
 					},
 				},
 			},
@@ -630,12 +646,12 @@ func (a *clientApp) lobbyOverlay() core.Node {
 		return core.View{
 			TestID: "lobby-select-panel",
 			Style: core.Style{
-				Width:        core.Pt(368),
-				Background:   core.RGBA(0x0f172a, 0.86),
-				BorderWidth:  1.2,
-				BorderColor:  core.RGBA(0xfcd34d, 0.35),
+				Width:        core.Pt(380),
+				Background:   aeHudDark,
+				BorderWidth:  1,
+				BorderColor:  aeHudGoldBorder,
 				CornerRadius: 16,
-				Padding:      core.All(20),
+				Padding:      core.All(18),
 				Gap:          11,
 			},
 			Children: children,
@@ -643,7 +659,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 	}
 
 	characterCreatePanel := func() core.Node {
-		backBtn := core.Show{
+		headerRight := core.Show{
 			When: func() bool { return len(a.savedChars.Get().items) > 0 },
 			Then: func(*core.Scope) core.Node {
 				return base.Button{
@@ -652,20 +668,40 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						a.cancelNewCharacter()
 					},
 					Style: core.Style{
-						Background:   core.RGBA(0x334155, 0.90),
-						CornerRadius: 7,
-						Padding:      core.Symmetric(5, 10),
+						Background:   core.RGBA(0x0a1024, 0.62),
+						BorderWidth:  1,
+						BorderColor:  aeHudGoldStrong,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(5, 11),
 					},
 					Children: []core.Node{
-						core.Text{Content: "返回列表", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold}},
+						core.Text{Content: "← 返回列表", Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
+					},
+				}
+			},
+			Else: func(*core.Scope) core.Node {
+				return base.Button{
+					TestID: "lobby-back-servers",
+					OnPress: func(core.PressEvent) {
+						a.entryStage.Set(entryServers)
+					},
+					Style: core.Style{
+						Background:   core.RGBA(0x0a1024, 0.62),
+						BorderWidth:  1,
+						BorderColor:  aeHudGoldStrong,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(5, 11),
+					},
+					Children: []core.Node{
+						core.Text{Content: "← 换服", Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
 					},
 				}
 			},
 		}
 
 		children := []core.Node{
-			brandHeader("创建新角色", backBtn),
-			// Gender Selector + Face Customization toggle.
+			brandHeader("创建新角色", headerRight),
+			// Gender Selector + Face Customization toggle (unified Aeloria gold-selected .opt pills)
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{
@@ -674,24 +710,33 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						Selected: func() bool { return a.lobbyGender.Get()%2 == 0 },
 						OnPress:  func(core.PressEvent) { a.lobbyGender.Set(0) },
 						StyleFunc: func() core.Style {
-							bg := core.RGBA(0x1e293b, 0.84)
-							border := core.RGBA(0x475569, 0.55)
+							bg := core.RGBA(0x0a1024, 0.58)
+							border := core.RGBA(0xffffff, 0.14)
 							if a.lobbyGender.Get()%2 == 0 {
-								bg = core.RGBA(0xbe185d, 0.88)
-								border = core.RGB(0xf9a8d4)
+								bg = core.RGBA(0xf3d48a, 0.18)
+								border = aeGoldText
 							}
 							return core.Style{
 								FlexGrow:     1,
 								Background:   bg,
 								BorderWidth:  1.1,
 								BorderColor:  border,
-								CornerRadius: 8,
-								Padding:      core.Symmetric(6, 10),
+								CornerRadius: 999,
+								Padding:      core.Symmetric(7, 10),
 								AlignItems:   core.AlignCenter,
 							}
 						},
 						Children: []core.Node{
-							core.Text{Content: "女性角色", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+							core.Text{
+								Content: "女性角色",
+								StyleFunc: func() core.Style {
+									col := aeSoft
+									if a.lobbyGender.Get()%2 == 0 {
+										col = aeGoldText
+									}
+									return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
+								},
+							},
 						},
 					},
 					base.Button{
@@ -699,24 +744,33 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						Selected: func() bool { return a.lobbyGender.Get()%2 == 1 },
 						OnPress:  func(core.PressEvent) { a.lobbyGender.Set(1) },
 						StyleFunc: func() core.Style {
-							bg := core.RGBA(0x1e293b, 0.84)
-							border := core.RGBA(0x475569, 0.55)
+							bg := core.RGBA(0x0a1024, 0.58)
+							border := core.RGBA(0xffffff, 0.14)
 							if a.lobbyGender.Get()%2 == 1 {
-								bg = core.RGBA(0x0369a1, 0.92)
-								border = core.RGB(0x7dd3fc)
+								bg = core.RGBA(0xf3d48a, 0.18)
+								border = aeGoldText
 							}
 							return core.Style{
 								FlexGrow:     1,
 								Background:   bg,
 								BorderWidth:  1.1,
 								BorderColor:  border,
-								CornerRadius: 8,
-								Padding:      core.Symmetric(6, 10),
+								CornerRadius: 999,
+								Padding:      core.Symmetric(7, 10),
 								AlignItems:   core.AlignCenter,
 							}
 						},
 						Children: []core.Node{
-							core.Text{Content: "男性角色", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+							core.Text{
+								Content: "男性角色",
+								StyleFunc: func() core.Style {
+									col := aeSoft
+									if a.lobbyGender.Get()%2 == 1 {
+										col = aeGoldText
+									}
+									return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
+								},
+							},
 						},
 					},
 					base.Button{
@@ -728,24 +782,33 @@ func (a *clientApp) lobbyOverlay() core.Node {
 							a.lobbyCloseup.Set(next)
 						},
 						StyleFunc: func() core.Style {
-							bg := core.RGBA(0x78350f, 0.88)
-							border := core.RGB(0xfbbf24)
+							bg := core.RGBA(0x0a1024, 0.58)
+							border := aeHudGoldStrong
 							if a.lobbyCustomizeOpen.Get() {
-								bg = core.RGBA(0xd97706, 0.96)
-								border = core.RGB(0xfef08a)
+								bg = aeGold
+								border = aeGold
 							}
 							return core.Style{
 								FlexGrow:     1,
 								Background:   bg,
-								BorderWidth:  1.2,
+								BorderWidth:  1.1,
 								BorderColor:  border,
-								CornerRadius: 8,
-								Padding:      core.Symmetric(6, 10),
+								CornerRadius: 999,
+								Padding:      core.Symmetric(7, 10),
 								AlignItems:   core.AlignCenter,
 							}
 						},
 						Children: []core.Node{
-							core.Text{Content: "捏脸定制", Style: core.Style{Color: core.RGB(0xfef9c3), FontSize: 12, FontWeight: core.FontWeightBold}},
+							core.Text{
+								Content: "捏脸定制",
+								StyleFunc: func() core.Style {
+									col := aeGoldText
+									if a.lobbyCustomizeOpen.Get() {
+										col = aeGoldBtnText
+									}
+									return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
+								},
+							},
 						},
 					},
 				},
@@ -756,8 +819,10 @@ func (a *clientApp) lobbyOverlay() core.Node {
 			},
 			core.View{
 				Style: core.Style{
-					Background:   core.RGBA(0x1e293b, 0.74),
-					CornerRadius: 8,
+					Background:   core.RGBA(0x0a1024, 0.58),
+					BorderWidth:  1,
+					BorderColor:  core.RGBA(0xf3d48a, 0.22),
+					CornerRadius: 10,
 					Padding:      core.Symmetric(8, 12),
 				},
 				Children: []core.Node{
@@ -771,7 +836,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 							}
 							return strings.Join(parts, "  ·  ")
 						},
-						Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold},
+						Style: core.Style{Color: aeSoft, FontSize: 11, FontWeight: core.FontWeightSemibold},
 					},
 				},
 			},
@@ -795,31 +860,35 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					},
 					Style: core.Style{
 						FlexGrow:     1,
-						Background:   core.RGBA(0x047857, 0.94),
+						Background:   core.RGBA(0x0a1024, 0.68),
 						BorderWidth:  1,
-						BorderColor:  core.RGB(0x34d399),
-						CornerRadius: 8,
-						Padding:      core.Symmetric(10, 14),
+						BorderColor:  aeHudGoldStrong,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(11, 14),
 						AlignItems:   core.AlignCenter,
 					},
 					Children: []core.Node{
-						core.Text{Content: "创建并保存", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 13, FontWeight: core.FontWeightSemibold}},
+						core.Text{Content: "创建并保存", Style: core.Style{Color: aeIvory, FontSize: 13, FontWeight: core.FontWeightSemibold}},
 					},
 				},
 				base.Button{
 					TestID: "lobby-enter-hub",
 					OnPress: func(core.PressEvent) {
-						a.connect(true)
+						if a.opts.startAtLauncher {
+							a.beginWorldLoading(true)
+						} else {
+							a.connect(true)
+						}
 					},
 					Style: core.Style{
 						FlexGrow:     1,
-						Background:   core.RGB(0x2563eb),
-						CornerRadius: 8,
-						Padding:      core.Symmetric(10, 14),
+						Background:   aeGold,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(11, 14),
 						AlignItems:   core.AlignCenter,
 					},
 					Children: []core.Node{
-						core.Text{Content: "创建并进入", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 13, FontWeight: core.FontWeightSemibold}},
+						core.Text{Content: "创建并进入", Style: core.Style{Color: aeGoldBtnText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
 					},
 				},
 			},
@@ -827,12 +896,12 @@ func (a *clientApp) lobbyOverlay() core.Node {
 		return core.View{
 			TestID: "lobby-create-panel",
 			Style: core.Style{
-				Width:        core.Pt(368),
-				Background:   core.RGBA(0x0f172a, 0.86),
-				BorderWidth:  1.2,
-				BorderColor:  core.RGBA(0xfcd34d, 0.35),
+				Width:        core.Pt(380),
+				Background:   aeHudDark,
+				BorderWidth:  1,
+				BorderColor:  aeHudGoldBorder,
 				CornerRadius: 16,
-				Padding:      core.All(20),
+				Padding:      core.All(18),
 				Gap:          11,
 			},
 			Children: children,

@@ -388,7 +388,7 @@ func (a *clientApp) questModal() core.Node {
 			{testID: "quest-tab-0", label: "任务", active: func() bool { return a.questTab.Get() == 0 }, onTap: func() { a.questTab.Set(0) }},
 			{testID: "quest-tab-1", label: "成就", active: func() bool { return a.questTab.Get() == 1 }, onTap: func() { a.questTab.Set(1) }},
 		},
-		questWinW, questWinH, a.dockRightOffset(questWinW, questWinH, 24, 92),
+		questWinW, questWinH, core.Point{},
 		func() { a.questOpen.Set(false) },
 		body,
 	)

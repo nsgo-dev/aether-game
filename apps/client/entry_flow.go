@@ -487,6 +487,7 @@ func (a *clientApp) loginScreen() core.Node {
 									return base.Input{
 										TestID:      "login-pass-input",
 										Placeholder: "密码",
+										Masked:      true,
 										Value:       func() string { return a.loginPass.Get() },
 										OnChange:    func(v string) { a.loginPass.Set(v) },
 										Style: core.Style{

@@ -207,6 +207,7 @@ type clientApp struct {
 	settingsTab     *core.Signal[int]
 	setQuality      *core.Signal[string]
 	setShadows      *core.Signal[bool]
+	setShowVFX      *core.Signal[bool]
 	setShowPlates   *core.Signal[bool]
 	setShowDmg      *core.Signal[bool]
 	setFPSCap       *core.Signal[int]
@@ -468,6 +469,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		settingsTab:     core.NewSignal(cx, 0),
 		setQuality:      core.NewSignal(cx, "high"),
 		setShadows:      core.NewSignal(cx, true),
+		setShowVFX:      core.NewSignal(cx, true),
 		setShowPlates:   core.NewSignal(cx, true),
 		setShowDmg:      core.NewSignal(cx, true),
 		setFPSCap:       core.NewSignal(cx, 60),

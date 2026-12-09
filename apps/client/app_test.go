@@ -336,8 +336,8 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	if app.Find("id:lobby-logo") == nil {
 		t.Fatal("expected Aether vector SVG logo to be mounted in lobby")
 	}
-	if title := app.Find("id:lobby-title"); title == nil || title.Text != "以太之境" {
-		t.Fatalf("expected Chinese lobby title 以太之境, got %+v", title)
+	if title := app.Find("id:lobby-title"); title == nil || title.Text != "艾洛利亚" {
+		t.Fatalf("expected Chinese lobby title 艾洛利亚, got %+v", title)
 	}
 
 	// Pick Cleric (class 1) and click Enter Hub.
@@ -1474,6 +1474,11 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 	app.Advance(time.Second / 30)
 	if !state.renderer.shadowsOff {
 		t.Fatal("expected toggling shadows off in Settings to immediately disable renderer shadows")
+	}
+	app.Press("id:settings-toggle-vfx")
+	app.Advance(time.Second / 30)
+	if !state.renderer.vfxOff {
+		t.Fatal("expected toggling VFX off in Settings to immediately disable renderer additive VFX")
 	}
 	app.Press("id:settings-close")
 	app.Advance(time.Second / 30)

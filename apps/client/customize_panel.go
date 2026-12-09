@@ -20,7 +20,7 @@ func (a *clientApp) customizePanel() core.Node {
 	sectionTitle := func(text string) core.Node {
 		return core.Text{
 			Content: text,
-			Style:   core.Style{Color: core.RGB(0xfde68a), FontSize: 11, FontWeight: core.FontWeightBold},
+			Style:   core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold},
 		}
 	}
 
@@ -65,18 +65,18 @@ func (a *clientApp) customizePanel() core.Node {
 				onPress()
 			},
 			StyleFunc: func() core.Style {
-				bg := core.RGBA(0x1e293b, 0.85)
-				border := core.RGBA(0x475569, 0.55)
+				bg := core.RGBA(0x0a1024, 0.62)
+				border := core.RGBA(0xffffff, 0.14)
 				if activeFn() {
-					bg = core.RGBA(0x2563eb, 0.92)
-					border = core.RGB(0x93c5fd)
+					bg = core.RGBA(0xf3d48a, 0.18)
+					border = aeGoldText
 				}
 				return core.Style{
 					FlexGrow:     1,
 					Background:   bg,
 					BorderWidth:  1.1,
 					BorderColor:  border,
-					CornerRadius: 7,
+					CornerRadius: 999,
 					Padding:      core.Symmetric(5, 6),
 					AlignItems:   core.AlignCenter,
 				}
@@ -84,7 +84,13 @@ func (a *clientApp) customizePanel() core.Node {
 			Children: []core.Node{
 				core.Text{
 					ContentFunc: labelFn,
-					Style:       core.Style{Color: core.RGB(0xf8fafc), FontSize: 10, FontWeight: core.FontWeightSemibold},
+					StyleFunc: func() core.Style {
+						col := aeSoft
+						if activeFn() {
+							col = aeGoldText
+						}
+						return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
+					},
 				},
 			},
 		}
@@ -179,9 +185,9 @@ func (a *clientApp) customizePanel() core.Node {
 		TestID: "customize-panel",
 		Style: core.Style{
 			Width:        core.Pt(330),
-			Background:   core.RGBA(0x0f172a, 0.88),
-			BorderWidth:  1.3,
-			BorderColor:  core.RGBA(0xf4c45d, 0.45),
+			Background:   aeHudDark,
+			BorderWidth:  1,
+			BorderColor:  aeHudGoldBorder,
 			CornerRadius: 16,
 			Padding:      core.All(16),
 			Gap:          9,
@@ -193,7 +199,7 @@ func (a *clientApp) customizePanel() core.Node {
 				Children: []core.Node{
 					core.Text{
 						Content: "角色捏脸 · 拖拽旋转预览",
-						Style:   core.Style{Color: core.RGB(0xfef3c7), FontSize: 14, FontWeight: core.FontWeightBold},
+						Style:   core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold},
 					},
 					base.Button{
 						TestID: "customize-close",
@@ -201,9 +207,9 @@ func (a *clientApp) customizePanel() core.Node {
 							a.lobbyCustomizeOpen.Set(false)
 							a.lobbyCloseup.Set(false)
 						},
-						Style: core.Style{Background: core.RGBA(0x334155, 0.90), CornerRadius: 7, Padding: core.Symmetric(4, 10)},
+						Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 						Children: []core.Node{
-							core.Text{Content: "完成捏脸", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightSemibold}},
+							core.Text{Content: "完成捏脸", Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
 						},
 					},
 				},

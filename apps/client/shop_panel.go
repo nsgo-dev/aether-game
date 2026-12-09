@@ -304,8 +304,38 @@ func (a *clientApp) shopModal() core.Node {
 											core.View{
 												Style: core.Style{Direction: core.Row, Gap: 8},
 												Children: []core.Node{
-													creamLinePillBtn("gacha-pull-1", "×1 · 160", func() { a.doGachaPull(1) }),
-													navyPillBtn("gacha-pull-10", "祈愿 ×10", func() { a.doGachaPull(10) }),
+													base.Button{
+														TestID:  "gacha-pull-1",
+														OnPress: func(core.PressEvent) { a.doGachaPull(1) },
+														Style: core.Style{
+															FlexGrow:     1,
+															Background:   aeCreamCard,
+															BorderWidth:  1,
+															BorderColor:  core.RGB(0xcdbf9f),
+															CornerRadius: 999,
+															Padding:      core.Symmetric(8, 10),
+															AlignItems:   core.AlignCenter,
+														},
+														Children: []core.Node{
+															core.Text{Content: "×1 · 160", Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+														},
+													},
+													base.Button{
+														TestID:  "gacha-pull-10",
+														OnPress: func(core.PressEvent) { a.doGachaPull(10) },
+														Style: core.Style{
+															FlexGrow:     1,
+															Background:   aeNavy,
+															BorderWidth:  1,
+															BorderColor:  core.RGBA(0xf2c14e, 0.45),
+															CornerRadius: 999,
+															Padding:      core.Symmetric(8, 10),
+															AlignItems:   core.AlignCenter,
+														},
+														Children: []core.Node{
+															core.Text{Content: "祈愿 ×10", Style: core.Style{Color: aeNavyIvory, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+														},
+													},
 												},
 											},
 										},
@@ -322,9 +352,35 @@ func (a *clientApp) shopModal() core.Node {
 									}
 								},
 							},
-							core.View{
-								Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
-								Children: gachaCards,
+							core.Show{
+								When: func() bool {
+									_ = a.gachaVer.Get()
+									return len(a.gacha.last) == 0
+								},
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										Style: core.Style{
+											Height:         core.Pt(148),
+											Background:     aeCreamAlt,
+											BorderWidth:    1,
+											BorderColor:    aeCreamBorder,
+											CornerRadius:   12,
+											JustifyContent: core.JustifyCenter,
+											AlignItems:     core.AlignCenter,
+											Gap:            4,
+										},
+										Children: []core.Node{
+											core.Text{Content: "祈愿结果会显示在这里", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13.5, FontWeight: core.FontWeightSemibold}},
+											core.Text{Content: "点击上方「×1 · 160」或「祈愿 ×10」体验星辉祈愿", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
+										},
+									}
+								},
+								Else: func(*core.Scope) core.Node {
+									return core.View{
+										Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
+										Children: gachaCards,
+									}
+								},
 							},
 						},
 					}
@@ -343,7 +399,7 @@ func (a *clientApp) shopModal() core.Node {
 			{testID: "shop-tab-0", label: "商店", active: func() bool { return a.shopTab.Get() == 0 }, onTap: func() { a.shopTab.Set(0) }},
 			{testID: "shop-tab-1", label: "祈愿", active: func() bool { return a.shopTab.Get() == 1 }, onTap: func() { a.shopTab.Set(1) }},
 		},
-		740, 500, a.dockLeftOffset(740, 500, 24, 68),
+		740, 500, core.Point{},
 		func() { a.shopOpen.Set(false) },
 		body,
 	)
