@@ -436,17 +436,16 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 		m.BaseColorFactor = [4]float32{tint[0], tint[1], tint[2], 1}
 		m.BaseColorTexture = r.vrmTextures[i]
 		m.RampTexture = r.animeRampTex
-		m.ShadowColor = [3]float32{0.80, 0.78, 0.86}
-		m.SpecularColor = [3]float32{0.20, 0.22, 0.28}
-		m.SpecularThreshold = 0.80
-		m.RimColor = [3]float32{0.34, 0.56, 0.88}
-		m.RimThreshold = 0.72
+		m.ShadowColor = [3]float32{0.84, 0.85, 0.92}
+		m.SpecularColor = [3]float32{0, 0, 0}
+		m.RimColor = [3]float32{0.20, 0.26, 0.38}
+		m.RimThreshold = 0.80
 		m.OutlineColor = [4]float32{0.18, 0.14, 0.24, 1}
 		m.OutlineWidth = 0
 		m.OutlineClipSpace = false
 		if part.FlatFace {
-			m.ShadowColor = [3]float32{0.92, 0.86, 0.88}
-			m.RimColor = [3]float32{0.14, 0.16, 0.22}
+			m.ShadowColor = [3]float32{0.93, 0.88, 0.90}
+			m.RimColor = [3]float32{0.10, 0.12, 0.16}
 		}
 		gm, err := r.charPipe.NewMaterial(r.cx, dev, r.defaults, m, fmt.Sprintf("pd.vrm.mat.%d", i))
 		if err != nil {
@@ -540,9 +539,9 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 				})
 			}
 		}
-		replaceModernClothes := r.vrmWardrobe != nil
+		replaceModernClothes := r.vrmWardrobe != nil && len(r.vrmWardrobe.outfitPartsFor(wear.outfitModel)) > 0
 		for i, part := range r.vrmAvatar.Parts {
-			if replaceModernClothes && (part.Role == toonchar.VRMPartTop || part.Role == toonchar.VRMPartSkirt || part.Role == toonchar.VRMPartShoes) {
+			if replaceModernClothes && (part.Role == toonchar.VRMPartSkin || part.Role == toonchar.VRMPartTop || part.Role == toonchar.VRMPartSkirt || part.Role == toonchar.VRMPartShoes) {
 				continue
 			}
 			if r.vrmMeshes[i] == nil || mats[i] == nil {

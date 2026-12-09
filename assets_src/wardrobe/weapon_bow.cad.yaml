@@ -2,43 +2,61 @@ version: 1
 name: weapon_bow
 units: m
 materials:
+  limb_emerald:
+    color: '#3f8a68'
+    roughness: 0.34
+    metallic: 0.45
   trim_gold:
-    color: '#e2ce92'
-    roughness: 0.28
-    metallic: 0.82
+    color: '#e8d290'
+    roughness: 0.24
+    metallic: 0.88
   string_glow:
-    color: '#c2f0ff'
-    roughness: 0.20
+    color: '#b8f4ff'
+    roughness: 0.14
     metallic: 0.10
 parts:
-  # Graceful Genshin recurve bow limbs
+  # Graceful Genshin Skyward / Windblume recurve bow limbs arched in XY plane (unmistakable silhouette from front)
   - name: bow_limbs
     material: trim_gold
     primitive: sweep
     profile:
-      - [-0.009, -0.012]
-      - [ 0.009, -0.012]
-      - [ 0.011,  0.000]
-      - [ 0.007,  0.012]
-      - [-0.007,  0.012]
-      - [-0.011,  0.000]
+      - [-0.010, -0.013]
+      - [ 0.010, -0.013]
+      - [ 0.013,  0.000]
+      - [ 0.008,  0.013]
+      - [-0.008,  0.013]
+      - [-0.013,  0.000]
     path:
-      - [0.000, -0.520, -0.055]
-      - [0.000, -0.360,  0.082]
-      - [0.000, -0.160,  0.042]
-      - [0.000,  0.000,  0.000]
-      - [0.000,  0.160,  0.042]
-      - [0.000,  0.360,  0.082]
-      - [0.000,  0.520, -0.055]
+      - [-0.058, -0.520, 0.000]
+      - [ 0.068, -0.400, 0.000]
+      - [ 0.108, -0.220, 0.000]
+      - [ 0.042, -0.075, 0.000]
+      - [ 0.000,  0.000, 0.000]
+      - [ 0.042,  0.075, 0.000]
+      - [ 0.108,  0.220, 0.000]
+      - [ 0.068,  0.400, 0.000]
+      - [-0.058,  0.520, 0.000]
+  # Emerald-inlaid center riser grip
+  - name: riser_grip
+    material: limb_emerald
+    primitive: revolve
+    segments: 14
+    profile:
+      - [0.000, -0.085]
+      - [0.014, -0.075]
+      - [0.017,  0.000]
+      - [0.014,  0.075]
+      - [0.000,  0.085]
+  # Luminous celestial bowstring
   - name: bowstring
     material: string_glow
     primitive: sweep
     profile:
-      - [-0.0025, -0.0025]
-      - [ 0.0025, -0.0025]
-      - [ 0.0025,  0.0025]
-      - [-0.0025,  0.0025]
+      - [-0.0030, -0.0030]
+      - [ 0.0030, -0.0030]
+      - [ 0.0030,  0.0030]
+      - [-0.0030,  0.0030]
     path:
-      - [0.000, -0.515, -0.055]
-      - [0.000,  0.000, -0.055]
-      - [0.000,  0.515, -0.055]
+      - [-0.058, -0.515, 0.000]
+      - [-0.058,  0.000, 0.000]
+      - [-0.058,  0.515, 0.000]

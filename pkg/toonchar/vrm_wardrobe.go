@@ -28,7 +28,8 @@ const (
 type WardrobeTintRole uint8
 
 const (
-	TintTop WardrobeTintRole = iota
+	TintNone WardrobeTintRole = iota // Untinted natural skin/stockings (always 1,1,1)
+	TintTop
 	TintSkirt
 	TintShoe
 	TintCloak
@@ -36,14 +37,14 @@ const (
 	TintGem
 )
 
-// KilnWardrobePart holds one Kiln-sculpted/CAD-subdivided skinned garment submesh
-// fitted and skin-transferred onto a VRMAvatar via `kiln assemble`.
+// KilnWardrobePart holds one Kiln-assembled skinned garment or accessory submesh
+// fitted onto a VRMAvatar's 18-bone humanoid skeleton.
 type KilnWardrobePart struct {
 	Name   string
 	Slot   WardrobeSlot
 	Tint   WardrobeTintRole
 	Mesh   render3d.SkinnedMesh
-	Albedo *image.RGBA // Optional Kiln-baked soft AO/albedo map (nil for solid CAD trims/gems)
+	Albedo *image.RGBA // Artist-painted PNG texture (nil for solid CAD trims/gems)
 }
 
 // KilnWeaponPart holds one multi-material Kiln CAD weapon submesh bound to VRMRightHand.
@@ -53,13 +54,24 @@ type KilnWeaponPart struct {
 	Mesh      render3d.SkinnedMesh
 }
 
-// LoadKilnWardrobeGLB decodes a standalone skinned wardrobe .glb exported by
-// `kiln assemble -exclude hero` (with conformTo + transferSkinFrom), remapping
-// its transferred glTF skeleton joints directly onto base's 18-bone humanoid rig
-// and applying base's exact (MinY, Scale) normalization for millimeter-exact fit.
+// LoadKilnOutfitGLB decodes a Kiln-assembled artist-modeled VRoid fantasy outfit .glb
+// (outfit_royal, outfit_tide, outfit_starfall, outfit_verdant), preserving its native
+// 18-bone VRoid humanoid skinning weights and high-detail PNG textures with zero
+// synthetic weight overrides.
+func LoadKilnOutfitGLB(raw []byte, base *VRMAvatar) ([]KilnWardrobePart, error) {
+	return loadKilnSkinnedParts(raw, base, false)
+}
+
+// LoadKilnWardrobeGLB decodes a standalone skinned accessory .glb exported by
+// `kiln assemble -exclude hero` (tiara, floating celestial halo crest), remapping
+// its transferred glTF skeleton joints onto base's 18-bone humanoid rig.
 func LoadKilnWardrobeGLB(raw []byte, base *VRMAvatar) ([]KilnWardrobePart, error) {
+	return loadKilnSkinnedParts(raw, base, true)
+}
+
+func loadKilnSkinnedParts(raw []byte, base *VRMAvatar, sanitizeAccessories bool) ([]KilnWardrobePart, error) {
 	if base == nil || base.Rig == nil {
-		return nil, fmt.Errorf("toonchar: LoadKilnWardrobeGLB requires a loaded base VRMAvatar")
+		return nil, fmt.Errorf("toonchar: loadKilnSkinnedParts requires a loaded base VRMAvatar")
 	}
 	doc, err := gltf.Load(raw, nil)
 	if err != nil {
@@ -82,7 +94,7 @@ func LoadKilnWardrobeGLB(raw []byte, base *VRMAvatar) ([]KilnWardrobePart, error
 		}
 	}
 
-	// Decode any Kiln-baked PNG albedo/AO textures once per image index.
+	// Decode embedded PNG albedo textures once per image index.
 	imgCache := make(map[int]*image.RGBA)
 	getMatImage := func(matIdx int) *image.RGBA {
 		if matIdx < 0 || matIdx >= len(doc.Materials) {
@@ -122,11 +134,18 @@ func LoadKilnWardrobeGLB(raw []byte, base *VRMAvatar) ([]KilnWardrobePart, error
 
 	var parts []KilnWardrobePart
 	for _, mesh := range doc.Meshes {
-		slot, tint := classifyKilnWardrobePart(mesh.Name)
 		for _, prim := range mesh.Primitives {
 			if len(prim.Positions) == 0 {
 				continue
 			}
+			partName := mesh.Name
+			if prim.Material >= 0 && prim.Material < len(doc.Materials) && doc.Materials[prim.Material].Name != "" {
+				if !sanitizeAccessories {
+					partName = doc.Materials[prim.Material].Name
+				}
+			}
+			slot, tint := classifyKilnWardrobePart(partName)
+
 			var sm render3d.SkinnedMesh
 			sm.JointCount = VRMJointCount
 			sm.Positions = make([]math3d.Vec3, len(prim.Positions))
@@ -172,9 +191,9 @@ func LoadKilnWardrobeGLB(raw []byte, base *VRMAvatar) ([]KilnWardrobePart, error
 					mj = [4]uint16{VRMHips, 0, 0, 0}
 					mw = math3d.Vec4{X: 1}
 				}
-				// Sanitize anatomical garment weights so torso, cape, pauldrons, tiara, and skirt
-				// never inherit stray T-pose arm joint weights across VRoid's culled chest skin gap.
-				mj, mw = sanitizeWardrobeVertexWeights(mesh.Name, slot, p, mj, mw)
+				if sanitizeAccessories {
+					mj, mw = sanitizeWardrobeVertexWeights(partName, slot, p, mj, mw)
+				}
 				sm.Joints[i] = mj
 				sm.Weights[i] = mw
 			}
@@ -188,7 +207,7 @@ func LoadKilnWardrobeGLB(raw []byte, base *VRMAvatar) ([]KilnWardrobePart, error
 			}
 
 			parts = append(parts, KilnWardrobePart{
-				Name:   mesh.Name,
+				Name:   partName,
 				Slot:   slot,
 				Tint:   tint,
 				Mesh:   sm,
@@ -215,6 +234,9 @@ func sanitizeWardrobeVertexWeights(name string, slot WardrobeSlot, rawPos math3d
 	case SlotShoulders:
 		return [4]uint16{VRMUpperChest, 0, 0, 0}, math3d.Vec4{X: 1}
 	case SlotCloak:
+		if strings.Contains(l, "halo") {
+			return [4]uint16{VRMUpperChest, 0, 0, 0}, math3d.Vec4{X: 1}
+		}
 		// Smooth spine-down cape weighting (never snagged by T-pose arm joints)
 		switch {
 		case rawPos.Y >= 1.14:
@@ -267,10 +289,20 @@ func sanitizeWardrobeVertexWeights(name string, slot WardrobeSlot, rawPos math3d
 func classifyKilnWardrobePart(name string) (WardrobeSlot, WardrobeTintRole) {
 	l := strings.ToLower(name)
 	switch {
+	case strings.Contains(l, "outfit_body"):
+		return SlotBase, TintNone
+	case strings.Contains(l, "outfit_shoes"):
+		return SlotBase, TintShoe
+	case strings.Contains(l, "outfit_dress"):
+		return SlotBase, TintTop
 	case strings.Contains(l, "circlet") || strings.Contains(l, "laurel"):
 		return SlotHelm, TintTrim
 	case strings.Contains(l, "brow_gem"):
 		return SlotHelm, TintGem
+	case strings.Contains(l, "halo_ring"):
+		return SlotCloak, TintTrim
+	case strings.Contains(l, "halo_star"):
+		return SlotCloak, TintGem
 	case strings.Contains(l, "pauldron_trim"):
 		return SlotShoulders, TintTrim
 	case strings.Contains(l, "pauldron"):

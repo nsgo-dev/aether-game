@@ -2,14 +2,17 @@ package main
 
 import "github.com/nsgo-dev/aether-game/pkg/protocol"
 
-// aeloriaOutfitDef defines one complete 3D wardrobe outfit applied across the
-// VRM anime character's top, skirt/shorts, boots, and bone-attached 3D armor/cloak/crown.
+// aeloriaOutfitDef defines one complete 3D wardrobe outfit backed by a real
+// artist-modeled CC0 VRoid fantasy garment GLB (outfit_royal, outfit_tide,
+// outfit_starfall, outfit_verdant) plus optional gentle palette tinting and
+// celestial tiara/halo trim colors.
 type aeloriaOutfitDef struct {
 	id          uint8
 	name        string
 	tag         string
 	desc        string
-	crystalCost int // 0 = unlocked by default
+	crystalCost int    // 0 = unlocked by default
+	modelKey    string // "royal" | "tide" | "verdant" | "starfall"
 	topHex      uint32
 	skirtHex    uint32
 	shoeHex     uint32
@@ -20,52 +23,52 @@ type aeloriaOutfitDef struct {
 
 var aeloriaOutfits = []aeloriaOutfitDef{
 	{
-		id: 0, name: "晨曦圣殿", tag: "基础礼装",
-		desc:     "天穹城骑士团制式常服，象牙白战袍配柔雾钴蓝百褶裙与浅香槟金披风。",
-		topHex:   0xf5f1e8, skirtHex: 0x5c7ab8, shoeHex: 0x414d6e,
-		trimHex:  0xdfce96, cloakHex: 0x4f6fae, gemHex: 0x8ee6ff,
+		id: 0, name: "晨曦圣殿", tag: "基础礼装", modelKey: "royal",
+		desc:     "天穹城王室礼装，象牙蕾丝泡袖礼服配金徽花边裙、白丝金纹长袜与丝带高跟鞋。",
+		topHex:   0xffffff, skirtHex: 0xffffff, shoeHex: 0xffffff,
+		trimHex:  0xe8d494, cloakHex: 0xe8d494, gemHex: 0x8eeeff,
 	},
 	{
-		id: 1, name: "绯红骑士", tag: "基础礼装",
-		desc:     "琥珀高地炎誓骑士战装，玫瑰绯红礼服配柔金滚边与深红披风。",
-		topHex:   0xb54858, skirtHex: 0x4b2b38, shoeHex: 0x3b2d36,
-		trimHex:  0xdec68c, cloakHex: 0x9c3648, gemHex: 0xffa6b8,
+		id: 1, name: "绯红骑士", tag: "基础礼装", modelKey: "royal",
+		desc:     "琥珀高地蔷薇骑士盛装，玫瑰绯红礼服配柔金滚边与绯樱晶冠。",
+		topHex:   0xffbec8, skirtHex: 0xffbec8, shoeHex: 0xe68496,
+		trimHex:  0xebd28c, cloakHex: 0xebd28c, gemHex: 0xffa6be,
 	},
 	{
-		id: 2, name: "潮汐礼装 · 星澜", tag: "基础礼装",
-		desc:     "沉没神殿潮汐祭司盛装，晴海蓝礼服配碧青褶裙与海雾蓝披风。",
-		topHex:   0xeef5fa, skirtHex: 0x4e8eb8, shoeHex: 0x3e6282,
-		trimHex:  0xe8d9a8, cloakHex: 0x4a9ab8, gemHex: 0x9af0ff,
+		id: 2, name: "潮汐礼装 · 星澜", tag: "基础礼装", modelKey: "tide",
+		desc:     "沉没神殿星潮祭司礼装，霓青深蓝不对称挂脖战裙配流光缎带、浮空腕环与渐变长靴。",
+		topHex:   0xffffff, skirtHex: 0xffffff, shoeHex: 0xffffff,
+		trimHex:  0xebd89c, cloakHex: 0xebd89c, gemHex: 0x8ef2ff,
 	},
 	{
-		id: 3, name: "翡翠林语", tag: "基础礼装",
-		desc:     "银叶林巡林游侠旅装，柔翠轻甲配暖茶棕百褶裙与林语披风。",
-		topHex:   0xf2efe6, skirtHex: 0x4e8260, shoeHex: 0x5c4738,
-		trimHex:  0xdcc68a, cloakHex: 0x3f7352, gemHex: 0x9cf0b8,
+		id: 3, name: "翡翠林语", tag: "基础礼装", modelKey: "verdant",
+		desc:     "银叶林巡林游侠旅装，翡翠刺绣围裙蓬蓬裙配花边短袖与高筒系带皮靴。",
+		topHex:   0xffffff, skirtHex: 0xffffff, shoeHex: 0xffffff,
+		trimHex:  0xe2cc8a, cloakHex: 0xe2cc8a, gemHex: 0x9cf2bc,
 	},
 	{
-		id: 4, name: "星落礼服", tag: "限定外观", crystalCost: 600,
-		desc:     "星落之夜限定华服，星雾紫织锦配香槟金星辉肩饰与紫晶王冠。",
-		topHex:   0x7a63bd, skirtHex: 0x4c3c86, shoeHex: 0x403368,
-		trimHex:  0xe8d498, cloakHex: 0x6c55b0, gemHex: 0xe2c4ff,
+		id: 4, name: "星落礼服", tag: "限定外观", crystalCost: 600, modelKey: "starfall",
+		desc:     "星落之夜限定哥特华服，幻彩星紫暗纹绣花礼裙配蕾丝立领、荷叶长袖与黑丝短靴。",
+		topHex:   0xffffff, skirtHex: 0xffffff, shoeHex: 0xffffff,
+		trimHex:  0xecd89c, cloakHex: 0xecd89c, gemHex: 0xe4c6ff,
 	},
 	{
-		id: 5, name: "霜雪圣使", tag: "限定外观", crystalCost: 600,
-		desc:     "龙脊雪原冰晶礼装，冰川浅蓝斗篷配霜蓝裙甲与寒晶额冠。",
-		topHex:   0xe6f2fc, skirtHex: 0x6296c8, shoeHex: 0x5c7a9c,
-		trimHex:  0xdbeeff, cloakHex: 0x7ab2df, gemHex: 0xbef6ff,
+		id: 5, name: "霜雪圣使", tag: "限定外观", crystalCost: 600, modelKey: "tide",
+		desc:     "龙脊雪原冰晶圣使礼装，冰川银蓝流光战衣配寒晶光轮与冰霜额冠。",
+		topHex:   0xe4f6ff, skirtHex: 0xe4f6ff, shoeHex: 0xd8f0ff,
+		trimHex:  0xe6f2ff, cloakHex: 0xe6f2ff, gemHex: 0xc6f8ff,
 	},
 	{
-		id: 6, name: "曜金王庭", tag: "典藏外观", crystalCost: 800,
-		desc:     "天穹王座典藏圣装，暖象牙织锦配酒红丝绒披风与耀金圣冠。",
-		topHex:   0xf6ead0, skirtHex: 0x8e3b4a, shoeHex: 0x6b4e38,
-		trimHex:  0xead086, cloakHex: 0x9c3e4e, gemHex: 0xffeaa0,
+		id: 6, name: "曜金王庭", tag: "典藏外观", crystalCost: 800, modelKey: "royal",
+		desc:     "天穹王座典藏圣装，暖日流金蕾丝礼裙配耀金星环与圣辉额冠。",
+		topHex:   0xfff0c2, skirtHex: 0xfff0c2, shoeHex: 0xf4d69c,
+		trimHex:  0xf2d888, cloakHex: 0xf2d888, gemHex: 0xffeaa0,
 	},
 	{
-		id: 7, name: "暗影夜行", tag: "典藏外观", crystalCost: 800,
-		desc:     "暮影同盟夜行者礼装，玄紫风衣配暗银饰边与暗夜无声披风。",
-		topHex:   0x484060, skirtHex: 0x332d48, shoeHex: 0x2e2a40,
-		trimHex:  0xc4c0dc, cloakHex: 0x534572, gemHex: 0xcab0ff,
+		id: 7, name: "暗影夜行", tag: "典藏外观", crystalCost: 800, modelKey: "starfall",
+		desc:     "暮影同盟夜行者典藏华服，幽紫暗纹绣花裙配暗银光轮与紫晶星冠。",
+		topHex:   0xc4b8e4, skirtHex: 0xc4b8e4, shoeHex: 0xa89cd0,
+		trimHex:  0xd4d0ec, cloakHex: 0xd4d0ec, gemHex: 0xd2b8ff,
 	},
 }
 

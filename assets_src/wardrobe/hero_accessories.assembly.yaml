@@ -1,0 +1,11 @@
+version: 1
+parts:
+  - id: hero
+    model: ../../apps/client/assets/models/aeloria_hero.glb
+    referenceOnly: true
+  - id: tiara
+    cad: gear_tiara.cad.yaml
+    transferSkinFrom: hero
+  - id: back_crest
+    cad: gear_back_crest.cad.yaml
+    transferSkinFrom: hero

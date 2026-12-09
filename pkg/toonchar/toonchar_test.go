@@ -302,20 +302,41 @@ func TestVRMWardrobeMeshesAndTexturesValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadVRMAvatarBytes: %v", err)
 	}
-	wRaw, err := os.ReadFile("../../apps/client/assets/models/wardrobe/hero_wardrobe.glb")
+	for _, okKey := range []string{"royal", "tide", "starfall", "verdant"} {
+		oRaw, err := os.ReadFile("../../apps/client/assets/models/wardrobe/outfit_" + okKey + ".glb")
+		if err != nil {
+			t.Fatalf("read CC0 outfit_%s.glb: %v", okKey, err)
+		}
+		oParts, err := toonchar.LoadKilnOutfitGLB(oRaw, vrm)
+		if err != nil {
+			t.Fatalf("LoadKilnOutfitGLB %q: %v", okKey, err)
+		}
+		if len(oParts) != 3 {
+			t.Fatalf("outfit %q: expected 3 parts (body/dress/shoes), got %d", okKey, len(oParts))
+		}
+		for _, p := range oParts {
+			if err := p.Mesh.Validate(); err != nil {
+				t.Fatalf("outfit %q part %q Validate: %v", okKey, p.Name, err)
+			}
+			if p.Albedo == nil {
+				t.Fatalf("outfit %q part %q missing embedded artist texture", okKey, p.Name)
+			}
+		}
+	}
+	accRaw, err := os.ReadFile("../../apps/client/assets/models/wardrobe/hero_accessories.glb")
 	if err != nil {
-		t.Fatalf("read Kiln hero_wardrobe.glb: %v", err)
+		t.Fatalf("read Kiln hero_accessories.glb: %v", err)
 	}
-	wParts, err := toonchar.LoadKilnWardrobeGLB(wRaw, vrm)
+	accParts, err := toonchar.LoadKilnWardrobeGLB(accRaw, vrm)
 	if err != nil {
-		t.Fatalf("LoadKilnWardrobeGLB: %v", err)
+		t.Fatalf("LoadKilnWardrobeGLB accessories: %v", err)
 	}
-	if len(wParts) < 10 {
-		t.Fatalf("expected >=10 Kiln wardrobe submeshes, got %d", len(wParts))
+	if len(accParts) < 4 {
+		t.Fatalf("expected >=4 accessory submeshes, got %d", len(accParts))
 	}
-	for _, p := range wParts {
+	for _, p := range accParts {
 		if err := p.Mesh.Validate(); err != nil {
-			t.Fatalf("wardrobe part %q Validate: %v", p.Name, err)
+			t.Fatalf("accessory part %q Validate: %v", p.Name, err)
 		}
 	}
 	for _, wk := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger"} {

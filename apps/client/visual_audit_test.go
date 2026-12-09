@@ -427,53 +427,63 @@ func TestCaptureWardrobeGPUAudit(t *testing.T) {
 		return state.hasSnap && state.profileSig.Get().Level >= 1
 	})
 
-	// 1. Open Character Window & Wardrobe tab -> render 1 frame of default 晨曦圣殿 in char-3d-gpu.
+	// 1. Open Character Window & Wardrobe tab -> 晨曦圣殿 (Victoria Rubin royal gown + winged paladin warhammer).
 	state.charOpen.Set(true)
 	state.charTab.Set(4)
-	state.charOrbitYaw = 0.25
+	state.charOrbitYaw = 0.22
 	app.Advance(time.Second / 30)
 	saveGPU(app, "id:char-3d-gpu", "01_paperdoll_default")
 
-	// 2. Switch to 绯红骑士 + 星穹大剑 + 樱花粉发色 via authoritative commands (avoids redundant UI software frames)!
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: 1})
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: 3})
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: 6})
+	// 2. Switch to 翡翠林语 (Vivi forest ranger dress + tall laced boots) + 风行长弓 + 暖金发色.
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: 3})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: 5})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: 0})
 	waitSim(func() bool {
 		ap := state.activeAppearance()
-		return ap.OutfitColor == 1 && ap.WeaponSkin == 3 && ap.HairColor == 6
+		return ap.OutfitColor == 3 && ap.WeaponSkin == 5 && ap.HairColor == 0
 	})
 	app.Advance(time.Second / 30)
-	saveGPU(app, "id:char-3d-gpu", "02_paperdoll_crimson_astral")
+	saveGPU(app, "id:char-3d-gpu", "02_paperdoll_verdant_ranger")
 
-	// 3. Switch to 潮汐礼装 · 星澜 + 潮汐法杖 + 隐藏头饰 + 背面角度 (showcase flowing cloak!)
+	// 3. Switch to 潮汐礼装 · 星澜 (Vita luminous astral tunic) + 潮汐法杖 + 3/4 front-side angle!
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: 2})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: 2})
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdToggleCosmetic, Arg: 0})
-	state.charOrbitYaw = 2.65
+	state.charOrbitYaw = -0.35
 	waitSim(func() bool {
 		ap := state.activeAppearance()
-		return ap.OutfitColor == 2 && ap.WeaponSkin == 2 && ap.CosmeticFlags&protocol.CosmeticHideHelm != 0
+		return ap.OutfitColor == 2 && ap.WeaponSkin == 2
 	})
 	app.Advance(time.Second / 30)
-	saveGPU(app, "id:char-3d-gpu", "03_paperdoll_tide_cloak_back")
+	saveGPU(app, "id:char-3d-gpu", "03_paperdoll_tide_astral")
 
-	// 4. Unlock & equip exclusive 星落礼服 + 星穹大剑 (front angle)
+	// 4. Unlock & equip exclusive 星落礼服 (Darkness Shibu gothic gown) + 星穹大剑 + 樱花粉发色!
 	state.equipOrUnlockOutfit(4)
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: 3})
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdToggleCosmetic, Arg: 0}) // show crown again
-	state.charOrbitYaw = -0.20
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: 6})
+	state.charOrbitYaw = 0.18
 	waitSim(func() bool {
 		ap := state.activeAppearance()
-		return ap.OutfitColor == 4 && ap.WeaponSkin == 3 && ap.CosmeticFlags&protocol.CosmeticHideHelm == 0
+		return ap.OutfitColor == 4 && ap.WeaponSkin == 3 && ap.HairColor == 6
 	})
 	app.Advance(time.Second / 30)
 	saveGPU(app, "id:char-3d-gpu", "04_paperdoll_starfall_outfit")
 
-	// 5. Close Character Window and capture the live 3D Sanctuary Open World showing the hero & NPCs!
+	// 5. Back view of 晨曦圣殿 showcasing floating celestial halo ring with zero hair clipping!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: 0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: 0})
+	state.charOrbitYaw = 2.75
+	waitSim(func() bool {
+		ap := state.activeAppearance()
+		return ap.OutfitColor == 0 && ap.HairColor == 0
+	})
+	app.Advance(time.Second / 30)
+	saveGPU(app, "id:char-3d-gpu", "05_paperdoll_back_halo")
+
+	// 6. Close Character Window and capture the live 3D Sanctuary Open World showing the hero & NPCs!
 	state.charOpen.Set(false)
 	state.renderer.skipDraw = false
 	app.Advance(time.Second / 30)
-	saveGPU(app, "id:aether-gpu", "05_world_sanctuary_hero")
+	saveGPU(app, "id:aether-gpu", "06_world_sanctuary_hero")
 }
 
 func TestCaptureWardrobeAudit(t *testing.T) {
