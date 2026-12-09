@@ -274,7 +274,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 			}); err == nil {
 				r.vrmPalette = vpal
 			}
-			r.vrmWardrobe = uploadVRMWardrobeGPUMeshes(cx, dev, av.Rig, "pd.wardrobe")
+			r.vrmWardrobe = uploadVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, "pd.wardrobe")
 		}
 	}
 
@@ -556,7 +556,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 			})
 		}
 		if r.vrmWardrobe != nil {
-			wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobeMats, wear, 0, "pd.wardrobe")
+			wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobe, r.vrmWardrobeMats, wear, 0, "pd.wardrobe")
 			draws = appendVRMWardrobeDraws(draws, r.vrmWardrobe, wMats, r.vrmPalette, wear, false, nil)
 		}
 	} else {
@@ -604,7 +604,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		ColorAttachments: []gpu.ColorAttachment{{
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: core.RGB(0x1D253B),
+			ClearColor: core.RGB(0xC6D8EC),
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			DepthLoadOp:  gpu.LoadClear,

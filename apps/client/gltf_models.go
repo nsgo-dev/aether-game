@@ -9,7 +9,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
 
-//go:embed assets/models/*.glb
+//go:embed assets/models/*.glb assets/models/wardrobe/*.glb
 var embeddedModelsFS embed.FS
 
 // loadEmbeddedGLBMesh parses a Kiln-exported binary glTF (.glb) asset using

@@ -58,22 +58,25 @@ type vrmLookMats struct {
 	shoeMat  *render3d.GPUToonMaterial
 }
 
+type vrmWardrobeGPUPart struct {
+	mesh *render3d.GPUSkinnedMesh
+	tex  *render3d.GPUTexture
+	slot toonchar.WardrobeSlot
+	tint toonchar.WardrobeTintRole
+}
+
+type vrmWeaponGPUPart struct {
+	mesh *render3d.GPUSkinnedMesh
+	mat  *render3d.GPUToonMaterial
+}
+
 type vrmWardrobeGPUMeshes struct {
-	dress      *render3d.GPUSkinnedMesh
-	boots      *render3d.GPUSkinnedMesh
-	helm       *render3d.GPUSkinnedMesh
-	pauldrons  *render3d.GPUSkinnedMesh
-	cloak      *render3d.GPUSkinnedMesh
-	beltBrooch *render3d.GPUSkinnedMesh
-	weapons    map[string]*render3d.GPUSkinnedMesh
+	parts   []vrmWardrobeGPUPart
+	weapons map[string][]vrmWeaponGPUPart
 }
 
 type vrmWardrobeMatSet struct {
-	dress   *render3d.GPUToonMaterial
-	boots   *render3d.GPUToonMaterial
-	gear    *render3d.GPUToonMaterial
-	cloak   *render3d.GPUToonMaterial
-	weapons map[string]*render3d.GPUToonMaterial
+	partMats []*render3d.GPUToonMaterial
 }
 
 // vrmWearSpec holds all resolved 3D clothing & equipment visual parameters for
@@ -94,49 +97,112 @@ type vrmWearSpec struct {
 	showChest     bool
 }
 
-func hexToRGBU8(hex uint32) [3]uint8 {
-	return [3]uint8{uint8((hex >> 16) & 0xff), uint8((hex >> 8) & 0xff), uint8(hex & 0xff)}
-}
-
-func (w vrmWearSpec) outfitPalette() toonchar.VRMOutfitPalette {
-	return toonchar.VRMOutfitPalette{
-		TopRGB:   hexToRGBU8(w.topHex),
-		SkirtRGB: hexToRGBU8(w.skirtHex),
-		CloakRGB: hexToRGBU8(w.cloakHex),
-		TrimRGB:  hexToRGBU8(w.trimHex),
-		GemRGB:   hexToRGBU8(w.gemHex),
-		ShoeRGB:  hexToRGBU8(w.shoeHex),
-	}
-}
-
 func (w vrmWearSpec) paletteKey() uint64 {
 	return (uint64(w.topHex) << 40) ^ (uint64(w.skirtHex) << 24) ^ (uint64(w.cloakHex) << 12) ^ uint64(w.trimHex) ^ uint64(w.shoeHex) ^ uint64(w.gemHex)
 }
 
-func uploadVRMWardrobeGPUMeshes(cx *core.Scope, dev *gpu.Device, rig *toonchar.RigBundle, prefix string) *vrmWardrobeGPUMeshes {
-	cpu := toonchar.BuildVRMWardrobeMeshes(rig)
-	up := func(name string, m render3d.SkinnedMesh) *render3d.GPUSkinnedMesh {
-		gm, err := render3d.UploadSkinnedMesh(cx, dev, m, render3d.MeshUpload{
-			Label:    prefix + "." + name,
+func (w vrmWearSpec) tintHex(role toonchar.WardrobeTintRole) uint32 {
+	switch role {
+	case toonchar.TintSkirt:
+		return w.skirtHex
+	case toonchar.TintShoe:
+		return w.shoeHex
+	case toonchar.TintCloak:
+		return w.cloakHex
+	case toonchar.TintTrim:
+		return w.trimHex
+	case toonchar.TintGem:
+		return w.gemHex
+	default:
+		return w.topHex
+	}
+}
+
+func uploadVRMWardrobeGPUMeshes(
+	cx *core.Scope,
+	dev *gpu.Device,
+	charPipe *toonchar.Renderer,
+	defaults *render3d.MaterialDefaults,
+	rampTex *render3d.GPUTexture,
+	base *toonchar.VRMAvatar,
+	outlineW float32,
+	prefix string,
+) *vrmWardrobeGPUMeshes {
+	rawW, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/hero_wardrobe.glb")
+	if err != nil {
+		return nil
+	}
+	wParts, err := toonchar.LoadKilnWardrobeGLB(rawW, base)
+	if err != nil {
+		return nil
+	}
+	wm := &vrmWardrobeGPUMeshes{
+		parts:   make([]vrmWardrobeGPUPart, 0, len(wParts)),
+		weapons: make(map[string][]vrmWeaponGPUPart, 7),
+	}
+	for i, p := range wParts {
+		gm, err := render3d.UploadSkinnedMesh(cx, dev, p.Mesh, render3d.MeshUpload{
+			Label:    fmt.Sprintf("%s.part.%d.%s", prefix, i, p.Name),
 			Retained: true,
 		})
 		if err != nil {
-			return nil
+			continue
 		}
-		return gm
+		var gtex *render3d.GPUTexture
+		if p.Albedo != nil {
+			gtex, _ = render3d.UploadTexture(cx, dev, p.Albedo, render3d.TextureUpload{
+				Label:    fmt.Sprintf("%s.tex.%d.%s", prefix, i, p.Name),
+				SRGB:     true,
+				Retained: true,
+			})
+		}
+		wm.parts = append(wm.parts, vrmWardrobeGPUPart{
+			mesh: gm,
+			tex:  gtex,
+			slot: p.Slot,
+			tint: p.Tint,
+		})
 	}
-	wm := &vrmWardrobeGPUMeshes{
-		dress:      up("dress", cpu.Dress),
-		boots:      up("boots", cpu.Boots),
-		helm:       up("helm", cpu.Helm),
-		pauldrons:  up("pauldrons", cpu.Pauldrons),
-		cloak:      up("cloak", cpu.Cloak),
-		beltBrooch: up("belt", cpu.BeltBrooch),
-		weapons:    make(map[string]*render3d.GPUSkinnedMesh, len(cpu.Weapons)),
-	}
-	for k, m := range cpu.Weapons {
-		if gm := up("weapon."+k, m); gm != nil {
-			wm.weapons[k] = gm
+	for _, kind := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger"} {
+		wRaw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/weapon_" + kind + ".glb")
+		if err != nil {
+			continue
+		}
+		parts, err := toonchar.LoadKilnWeaponGLB(wRaw, base, kind)
+		if err != nil {
+			continue
+		}
+		gpuList := make([]vrmWeaponGPUPart, 0, len(parts))
+		for i, wp := range parts {
+			gm, err := render3d.UploadSkinnedMesh(cx, dev, wp.Mesh, render3d.MeshUpload{
+				Label:    fmt.Sprintf("%s.weap.%s.%d", prefix, kind, i),
+				Retained: true,
+			})
+			if err != nil {
+				continue
+			}
+			m := render3d.DefaultToonMaterial()
+			m.BaseColorFactor = [4]float32{wp.BaseColor[0], wp.BaseColor[1], wp.BaseColor[2], 1}
+			m.RampTexture = rampTex
+			m.ShadowColor = [3]float32{0.72, 0.76, 0.86}
+			m.RimColor = [3]float32{0.48, 0.56, 0.76}
+			m.RimThreshold = 0.70
+			m.RimSmoothness = 0.14
+			m.SpecularColor = [3]float32{0.38, 0.40, 0.46}
+			m.SpecularThreshold = 0.80
+			m.SpecularSmoothness = 0.08
+			m.SpecularPower = 44
+			m.OutlineWidth = outlineW * 0.75
+			m.OutlineColor = [4]float32{0.18, 0.20, 0.30, 1}
+			m.OutlineClipSpace = outlineW > 0
+			gmat, err := charPipe.NewMaterial(cx, dev, defaults, m, fmt.Sprintf("%s.weap.mat.%s.%d", prefix, kind, i))
+			if err != nil {
+				continue
+			}
+			gpuList = append(gpuList, vrmWeaponGPUPart{mesh: gm, mat: gmat})
+		}
+		if len(gpuList) > 0 {
+			wm.weapons[kind] = gpuList
 		}
 	}
 	return wm
@@ -148,85 +214,45 @@ func resolveVRMWardrobeMats(
 	charPipe *toonchar.Renderer,
 	defaults *render3d.MaterialDefaults,
 	rampTex *render3d.GPUTexture,
+	meshes *vrmWardrobeGPUMeshes,
 	cache map[uint64]*vrmWardrobeMatSet,
 	wear vrmWearSpec,
 	outlineW float32,
 	prefix string,
 ) *vrmWardrobeMatSet {
 	key := wear.paletteKey()
-	set, ok := cache[key]
-	if !ok {
-		pal := wear.outfitPalette()
-		mkMat := func(label string, img image.Image, specPow float32, outW float32) *render3d.GPUToonMaterial {
-			tex, err := render3d.UploadTexture(cx, dev, img, render3d.TextureUpload{
-				Label:    prefix + ".tex." + label,
-				SRGB:     true,
-				Retained: true,
-			})
-			if err != nil {
-				return nil
-			}
-			m := render3d.DefaultToonMaterial()
-			m.BaseColorFactor = [4]float32{1, 1, 1, 1}
-			m.BaseColorTexture = tex
-			m.RampTexture = rampTex
-			m.ShadowColor = [3]float32{0.76, 0.78, 0.88}
-			m.RimColor = [3]float32{0.34, 0.42, 0.56}
-			m.RimThreshold = 0.74
-			m.RimSmoothness = 0.14
-			m.SpecularColor = [3]float32{0.24, 0.24, 0.28}
-			m.SpecularThreshold = 0.84
-			m.SpecularSmoothness = 0.08
-			m.SpecularPower = specPow
-			m.OutlineWidth = outW
-			m.OutlineColor = [4]float32{0.16, 0.17, 0.28, 1}
-			m.OutlineClipSpace = outW > 0
-			gm, err := charPipe.NewMaterial(cx, dev, defaults, m, prefix+".mat."+label)
-			if err != nil {
-				return nil
-			}
-			return gm
-		}
-		set = &vrmWardrobeMatSet{
-			dress:   mkMat("dress", toonchar.BuildVRMWardrobeTexture(pal), 22, outlineW),
-			boots:   mkMat("boots", toonchar.BuildVRMBootsTexture(pal), 32, outlineW),
-			gear:    mkMat("gear", toonchar.BuildVRMGearTexture(pal, false), 42, outlineW*0.85),
-			cloak:   mkMat("cloak", toonchar.BuildVRMGearTexture(pal, true), 18, outlineW*0.85),
-			weapons: make(map[string]*render3d.GPUToonMaterial),
-		}
-		cache[key] = set
+	if set, ok := cache[key]; ok {
+		return set
 	}
-	// Lazily compile the weapon toon material on demand for the equipped weapon kind.
-	if wear.weaponKind != "" {
-		if _, hasW := set.weapons[wear.weaponKind]; !hasW {
-			pal := wear.outfitPalette()
-			tex, err := render3d.UploadTexture(cx, dev, toonchar.BuildVRMWeaponTexture(wear.weaponKind, pal), render3d.TextureUpload{
-				Label:    prefix + ".tex.weapon." + wear.weaponKind,
-				SRGB:     true,
-				Retained: true,
-			})
-			if err == nil {
-				m := render3d.DefaultToonMaterial()
-				m.BaseColorFactor = [4]float32{1, 1, 1, 1}
-				m.BaseColorTexture = tex
-				m.RampTexture = rampTex
-				m.ShadowColor = [3]float32{0.72, 0.76, 0.88}
-				m.RimColor = [3]float32{0.52, 0.64, 0.88}
-				m.RimThreshold = 0.68
-				m.RimSmoothness = 0.14
-				m.SpecularColor = [3]float32{0.42, 0.44, 0.52}
-				m.SpecularThreshold = 0.78
-				m.SpecularSmoothness = 0.08
-				m.SpecularPower = 48
-				m.OutlineWidth = outlineW * 0.85
-				m.OutlineColor = [4]float32{0.14, 0.15, 0.26, 1}
-				m.OutlineClipSpace = outlineW > 0
-				if gm, err := charPipe.NewMaterial(cx, dev, defaults, m, prefix+".mat.weapon."+wear.weaponKind); err == nil {
-					set.weapons[wear.weaponKind] = gm
-				}
-			}
+	partMats := make([]*render3d.GPUToonMaterial, len(meshes.parts))
+	for i, part := range meshes.parts {
+		rgb := hexToRGB3(wear.tintHex(part.tint))
+		m := render3d.DefaultToonMaterial()
+		m.BaseColorFactor = [4]float32{rgb[0], rgb[1], rgb[2], 1}
+		m.BaseColorTexture = part.tex
+		m.RampTexture = rampTex
+		m.ShadowColor = [3]float32{0.78, 0.80, 0.89}
+		m.RimColor = [3]float32{0.30, 0.36, 0.48}
+		m.RimThreshold = 0.76
+		m.RimSmoothness = 0.14
+		m.SpecularColor = [3]float32{0.20, 0.20, 0.24}
+		m.SpecularThreshold = 0.86
+		m.SpecularSmoothness = 0.08
+		m.SpecularPower = 26
+		if part.tint == toonchar.TintTrim || part.tint == toonchar.TintGem {
+			m.SpecularColor = [3]float32{0.42, 0.40, 0.36}
+			m.SpecularThreshold = 0.76
+			m.SpecularPower = 48
+		}
+		m.OutlineWidth = outlineW
+		m.OutlineColor = [4]float32{0.18, 0.20, 0.32, 1}
+		m.OutlineClipSpace = outlineW > 0
+		if gm, err := charPipe.NewMaterial(cx, dev, defaults, m, fmt.Sprintf("%s.mat.%x.%d", prefix, key&0xffff, i)); err == nil {
+			partMats[i] = gm
 		}
 	}
+	set := &vrmWardrobeMatSet{partMats: partMats}
+	cache[key] = set
 	return set
 }
 
@@ -248,33 +274,44 @@ func appendVRMWardrobeDraws(
 		}
 		return m
 	}
-	emit := func(mesh *render3d.GPUSkinnedMesh, mat *render3d.GPUToonMaterial) {
-		if mesh == nil || mat == nil {
-			return
+	for i, p := range meshes.parts {
+		switch p.slot {
+		case toonchar.SlotHelm:
+			if !wear.showHelm {
+				continue
+			}
+		case toonchar.SlotShoulders:
+			if !wear.showShoulders {
+				continue
+			}
+		case toonchar.SlotCloak:
+			if !wear.showCloak {
+				continue
+			}
+		case toonchar.SlotChest:
+			if !wear.showChest {
+				continue
+			}
+		}
+		if p.mesh == nil || i >= len(mats.partMats) || mats.partMats[i] == nil {
+			continue
 		}
 		dst = append(dst, toonchar.Draw{
-			Mesh:        mesh,
-			Material:    pick(mat),
+			Mesh:        p.mesh,
+			Material:    pick(mats.partMats[i]),
 			SkinPalette: skinPal,
 		})
 	}
-	emit(meshes.dress, mats.dress)
-	emit(meshes.boots, mats.boots)
-	if wear.showHelm {
-		emit(meshes.helm, mats.gear)
-	}
-	if wear.showShoulders {
-		emit(meshes.pauldrons, mats.gear)
-	}
-	if wear.showCloak {
-		emit(meshes.cloak, mats.cloak)
-	}
-	if wear.showChest {
-		emit(meshes.beltBrooch, mats.gear)
-	}
 	if wear.weaponKind != "" {
-		if wm := meshes.weapons[wear.weaponKind]; wm != nil {
-			emit(wm, mats.weapons[wear.weaponKind])
+		for _, wp := range meshes.weapons[wear.weaponKind] {
+			if wp.mesh == nil || wp.mat == nil {
+				continue
+			}
+			dst = append(dst, toonchar.Draw{
+				Mesh:        wp.mesh,
+				Material:    pick(wp.mat),
+				SkinPalette: skinPal,
+			})
 		}
 	}
 	return dst
@@ -403,7 +440,7 @@ func (r *toonRenderer) setupAeloriaAssets(
 	r.vrmRig = vrm.Rig
 	r.vrmParts = make([]vrmGPUPart, 0, len(vrm.Parts))
 	r.vrmLooks = make(map[vrmLookKey]*vrmLookMats)
-	r.vrmWardrobe = uploadVRMWardrobeGPUMeshes(cx, dev, vrm.Rig, "world.wardrobe")
+	r.vrmWardrobe = uploadVRMWardrobeGPUMeshes(cx, dev, r.charPipe, defaults, animeRampTex, vrm, 0.0014, "world.wardrobe")
 	r.vrmWardrobeMats = make(map[uint64]*vrmWardrobeMatSet)
 	for i, part := range vrm.Parts {
 		gpuMesh, err := render3d.UploadSkinnedMesh(cx, dev, part.Mesh, render3d.MeshUpload{
@@ -568,7 +605,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	}
 
 	if r.vrmWardrobe != nil {
-		wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobeMats, wear, 0.0016, "world.wardrobe")
+		wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobe, r.vrmWardrobeMats, wear, 0.0014, "world.wardrobe")
 		r.charDraws = appendVRMWardrobeDraws(r.charDraws, r.vrmWardrobe, wMats, anim.palette, wear, shielded, r.matShieldChar)
 	}
 	return true

@@ -68,8 +68,11 @@ type VRMPart struct {
 // VRMAvatar holds a complete multi-material VRM anime character normalized to
 // 1.75m tall grounded at Y=0 with its 18-bone humanoid rig.
 type VRMAvatar struct {
-	Rig   *RigBundle
-	Parts []VRMPart
+	Rig            *RigBundle
+	Parts          []VRMPart
+	MinY           float32
+	Scale          float32
+	JointNameToVRM map[string]uint16
 }
 
 type vrmExtJSON struct {
@@ -396,9 +399,18 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("toonchar: vrm glb contains no drawable parts")
 	}
+	jointNameToVRM := make(map[string]uint16, len(doc.Nodes))
+	for ni, n := range doc.Nodes {
+		if n.Name != "" {
+			jointNameToVRM[n.Name] = resolvedNodeJoint[ni]
+		}
+	}
 	return &VRMAvatar{
-		Rig:   &RigBundle{Rig: rig, InverseBind: invBind, RestWorld: restWorld},
-		Parts: parts,
+		Rig:            &RigBundle{Rig: rig, InverseBind: invBind, RestWorld: restWorld},
+		Parts:          parts,
+		MinY:           minY,
+		Scale:          scale,
+		JointNameToVRM: jointNameToVRM,
 	}, nil
 }
 

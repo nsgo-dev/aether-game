@@ -1,0 +1,65 @@
+version: 1
+name: weapon_staff
+units: m
+materials:
+  trim_gold:
+    color: '#e2ce92'
+    roughness: 0.28
+    metallic: 0.85
+  shaft_wood:
+    color: '#4e4466'
+    roughness: 0.62
+  gem_core:
+    color: '#96ecff'
+    roughness: 0.10
+    metallic: 0.12
+parts:
+  # Slender lathe-turned Tide Sovereign staff shaft
+  - name: shaft
+    material: shaft_wood
+    primitive: revolve
+    segments: 16
+    profile:
+      - [0.000, -0.520]
+      - [0.009, -0.500]
+      - [0.012,  0.000]
+      - [0.014,  0.540]
+      - [0.019,  0.660]
+      - [0.000,  0.675]
+  - name: collar
+    material: trim_gold
+    primitive: revolve
+    segments: 18
+    profile:
+      - [0.000, 0.625]
+      - [0.022, 0.635]
+      - [0.032, 0.668]
+      - [0.020, 0.695]
+      - [0.000, 0.700]
+  # Sweeping golden crescent moon cradle
+  - name: crescent
+    material: trim_gold
+    primitive: sweep
+    profile:
+      - [-0.011, -0.008]
+      - [ 0.011, -0.008]
+      - [ 0.013,  0.000]
+      - [ 0.009,  0.009]
+      - [-0.009,  0.009]
+      - [-0.013,  0.000]
+    path:
+      - [-0.088, 0.905, 0.000]
+      - [-0.118, 0.820, 0.000]
+      - [-0.082, 0.725, 0.000]
+      - [ 0.000, 0.692, 0.000]
+      - [ 0.082, 0.725, 0.000]
+      - [ 0.118, 0.820, 0.000]
+      - [ 0.088, 0.905, 0.000]
+  # Levitating faceted starlight crystal orb
+  - name: orb_gem
+    material: gem_core
+    primitive: loft
+    sections:
+      - [[0.000, 0.768, 0.000], [0.002, 0.768, 0.002], [-0.002, 0.768, 0.002], [0.000, 0.768, -0.002]]
+      - [[0.038, 0.822, 0.000], [0.000, 0.822, 0.038], [-0.038, 0.822, 0.000], [0.000, 0.822, -0.038]]
+      - [[0.000, 0.882, 0.000], [0.002, 0.882, 0.002], [-0.002, 0.882, 0.002], [0.000, 0.882, -0.002]]

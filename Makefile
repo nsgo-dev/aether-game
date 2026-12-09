@@ -7,6 +7,9 @@ build-models:
 	kiln sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
 	kiln sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
 	kiln sculpt -center -smooth 3 -target-tris 1000 -unwrap-uv -o apps/client/assets/models/glider.glb assets_src/glider.sculpt.yaml
+	mkdir -p apps/client/assets/models/wardrobe
+	kiln assemble assets_src/wardrobe/hero_wardrobe.assembly.yaml -exclude hero -o apps/client/assets/models/wardrobe/hero_wardrobe.glb
+	for w in sword astral frost staff hammer bow dagger; do kiln cad assets_src/wardrobe/weapon_$$w.cad.yaml -o apps/client/assets/models/wardrobe/weapon_$$w.glb; done
 
 build-server:
 	CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server

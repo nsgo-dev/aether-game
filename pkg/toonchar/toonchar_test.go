@@ -302,47 +302,42 @@ func TestVRMWardrobeMeshesAndTexturesValidate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadVRMAvatarBytes: %v", err)
 	}
-	wardrobe := toonchar.BuildVRMWardrobeMeshes(vrm.Rig)
-	for name, m := range map[string]render3d.SkinnedMesh{
-		"dress":      wardrobe.Dress,
-		"boots":      wardrobe.Boots,
-		"helm":       wardrobe.Helm,
-		"pauldrons":  wardrobe.Pauldrons,
-		"cloak":      wardrobe.Cloak,
-		"beltBrooch": wardrobe.BeltBrooch,
-	} {
-		if err := m.Validate(); err != nil {
-			t.Fatalf("wardrobe %s Validate: %v", name, err)
-		}
-		if len(m.Indices) == 0 {
-			t.Fatalf("wardrobe %s has 0 indices", name)
+	wRaw, err := os.ReadFile("../../apps/client/assets/models/wardrobe/hero_wardrobe.glb")
+	if err != nil {
+		t.Fatalf("read Kiln hero_wardrobe.glb: %v", err)
+	}
+	wParts, err := toonchar.LoadKilnWardrobeGLB(wRaw, vrm)
+	if err != nil {
+		t.Fatalf("LoadKilnWardrobeGLB: %v", err)
+	}
+	if len(wParts) < 10 {
+		t.Fatalf("expected >=10 Kiln wardrobe submeshes, got %d", len(wParts))
+	}
+	for _, p := range wParts {
+		if err := p.Mesh.Validate(); err != nil {
+			t.Fatalf("wardrobe part %q Validate: %v", p.Name, err)
 		}
 	}
 	for _, wk := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger"} {
-		wm, ok := wardrobe.Weapons[wk]
-		if !ok {
-			t.Fatalf("missing weapon mesh %q", wk)
+		wpRaw, err := os.ReadFile("../../apps/client/assets/models/wardrobe/weapon_" + wk + ".glb")
+		if err != nil {
+			t.Fatalf("read Kiln weapon_%s.glb: %v", wk, err)
 		}
-		if err := wm.Validate(); err != nil {
-			t.Fatalf("weapon %q Validate: %v", wk, err)
+		parts, err := toonchar.LoadKilnWeaponGLB(wpRaw, vrm, wk)
+		if err != nil {
+			t.Fatalf("LoadKilnWeaponGLB %q: %v", wk, err)
+		}
+		for _, wp := range parts {
+			if err := wp.Mesh.Validate(); err != nil {
+				t.Fatalf("weapon %q part %q Validate: %v", wk, wp.Name, err)
+			}
 		}
 	}
-	pal := toonchar.VRMOutfitPalette{
-		TopRGB: [3]uint8{245, 240, 232}, SkirtRGB: [3]uint8{38, 66, 134},
-		CloakRGB: [3]uint8{52, 112, 198}, TrimRGB: [3]uint8{228, 190, 96},
-		GemRGB: [3]uint8{120, 224, 255}, ShoeRGB: [3]uint8{46, 56, 86},
+	if err := toonchar.BuildStudioPedestalMesh().Validate(); err != nil {
+		t.Fatalf("BuildStudioPedestalMesh Validate: %v", err)
 	}
-	if img := toonchar.BuildVRMWardrobeTexture(pal); img.Bounds().Dx() != 256 {
-		t.Fatalf("unexpected dress texture width: %d", img.Bounds().Dx())
-	}
-	if img := toonchar.BuildVRMBootsTexture(pal); img.Bounds().Dx() != 128 {
-		t.Fatalf("unexpected boots texture width: %d", img.Bounds().Dx())
-	}
-	if img := toonchar.BuildVRMGearTexture(pal, true); img.Bounds().Dx() != 128 {
-		t.Fatalf("unexpected cloak texture width: %d", img.Bounds().Dx())
-	}
-	if img := toonchar.BuildVRMWeaponTexture("astral", pal); img.Bounds().Dx() != 128 {
-		t.Fatalf("unexpected weapon texture width: %d", img.Bounds().Dx())
+	if img := toonchar.BuildStudioPedestalTexture(); img.Bounds().Dx() != 128 {
+		t.Fatalf("unexpected pedestal texture width: %d", img.Bounds().Dx())
 	}
 }
 

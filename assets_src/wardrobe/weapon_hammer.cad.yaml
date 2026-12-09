@@ -1,0 +1,67 @@
+version: 1
+name: weapon_hammer
+units: m
+materials:
+  ivory_marble:
+    color: '#ece6da'
+    roughness: 0.34
+    metallic: 0.25
+  trim_gold:
+    color: '#e0cb8f'
+    roughness: 0.28
+    metallic: 0.86
+  haft_wood:
+    color: '#5a4032'
+    roughness: 0.68
+  gem_core:
+    color: '#8ee6ff'
+    roughness: 0.12
+    metallic: 0.10
+parts:
+  # Slender Paladin warhammer haft
+  - name: haft
+    material: haft_wood
+    primitive: revolve
+    segments: 16
+    profile:
+      - [0.000, -0.340]
+      - [0.013, -0.320]
+      - [0.015,  0.000]
+      - [0.018,  0.580]
+      - [0.022,  0.660]
+      - [0.000,  0.675]
+  # Chamfered octagonal gothic warhammer head (oriented along X)
+  - name: hammer_head
+    material: ivory_marble
+    primitive: revolve
+    segments: 8
+    rotDeg: [0, 0, 90]
+    move: [0, 0.640, 0]
+    profile:
+      - [0.000, -0.145]
+      - [0.044, -0.142]
+      - [0.068, -0.115]
+      - [0.066, -0.048]
+      - [0.056,  0.000]
+      - [0.066,  0.048]
+      - [0.068,  0.115]
+      - [0.044,  0.142]
+      - [0.000,  0.145]
+  - name: hammer_band
+    material: trim_gold
+    primitive: revolve
+    segments: 8
+    rotDeg: [0, 0, 90]
+    move: [0, 0.640, 0]
+    profile:
+      - [0.058, -0.042]
+      - [0.072, -0.036]
+      - [0.072,  0.036]
+      - [0.058,  0.042]
+  - name: finial_gem
+    material: gem_core
+    primitive: loft
+    sections:
+      - [[0.000, 0.706, 0.000], [0.002, 0.706, 0.002], [-0.002, 0.706, 0.002], [0.000, 0.706, -0.002]]
+      - [[0.024, 0.742, 0.000], [0.000, 0.742, 0.024], [-0.024, 0.742, 0.000], [0.000, 0.742, -0.024]]
+      - [[0.000, 0.795, 0.000], [0.002, 0.795, 0.002], [-0.002, 0.795, 0.002], [0.000, 0.795, -0.002]]

@@ -1,0 +1,20 @@
+version: 1
+name: garment_boots
+resolution: 56
+smoothness: 0.020
+mirror: x
+aoDarken: 0.22
+color: '#e6e8f0'
+roughness: 0.52
+primitives:
+  # Sleek tailored fantasy mid-calf boots (neutral light leather so each outfit tints cleanly)
+  - shape: tube
+    points:
+      - {pos: [0.082, 0.382, -0.044], radius: 0.054}
+      - {pos: [0.081, 0.270, -0.043], radius: 0.047}
+      - {pos: [0.079, 0.155, -0.036], radius: 0.039}
+      - {pos: [0.078, 0.075, -0.012], radius: 0.044}
+  - shape: ellipsoid
+    pos: [0.080, 0.036, 0.018]
+    radii: [0.046, 0.038, 0.116]
+    k: 0.022

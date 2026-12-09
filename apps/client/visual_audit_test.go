@@ -468,6 +468,12 @@ func TestCaptureWardrobeGPUAudit(t *testing.T) {
 	})
 	app.Advance(time.Second / 30)
 	saveGPU(app, "id:char-3d-gpu", "04_paperdoll_starfall_outfit")
+
+	// 5. Close Character Window and capture the live 3D Sanctuary Open World showing the hero & NPCs!
+	state.charOpen.Set(false)
+	state.renderer.skipDraw = false
+	app.Advance(time.Second / 30)
+	saveGPU(app, "id:aether-gpu", "05_world_sanctuary_hero")
 }
 
 func TestCaptureWardrobeAudit(t *testing.T) {
