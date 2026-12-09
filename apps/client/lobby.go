@@ -31,7 +31,10 @@ func (a *clientApp) disconnect() {
 	a.hasLastProfile = false
 	a.hasLastHUD = false
 	a.hasLastMinimap = false
+	a.lastMinimapPushAt = time.Time{}
 	a.hasLastFloat = false
+	a.lastFloatPushAt = time.Time{}
+	a.lastWorldFrameAt = time.Time{}
 	if a.actions != nil {
 		a.actions.Reset()
 	}

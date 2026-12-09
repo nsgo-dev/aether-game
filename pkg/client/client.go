@@ -255,18 +255,19 @@ func (s *Session) InterpolatedSnapshot(now time.Time) (protocol.Snapshot, bool) 
 	out.Boss.Z = lerpF32(s.prevSnap.Boss.Z, s.snapshot.Boss.Z, alpha)
 	out.Boss.Yaw = lerpAngle(s.prevSnap.Boss.Yaw, s.snapshot.Boss.Yaw, alpha)
 
-	prevByPeer := make(map[netplay.PeerID]protocol.PlayerSnapshot, len(s.prevSnap.Players))
-	for _, pp := range s.prevSnap.Players {
-		prevByPeer[pp.PeerID] = pp
-	}
 	players := make([]protocol.PlayerSnapshot, len(s.snapshot.Players))
 	copy(players, s.snapshot.Players)
 	for i := range players {
-		if prev, ok := prevByPeer[players[i].PeerID]; ok {
-			players[i].X = lerpF32(prev.X, players[i].X, alpha)
-			players[i].Y = lerpF32(prev.Y, players[i].Y, alpha)
-			players[i].Z = lerpF32(prev.Z, players[i].Z, alpha)
-			players[i].Yaw = lerpAngle(prev.Yaw, players[i].Yaw, alpha)
+		pid := players[i].PeerID
+		for j := range s.prevSnap.Players {
+			if s.prevSnap.Players[j].PeerID == pid {
+				prev := s.prevSnap.Players[j]
+				players[i].X = lerpF32(prev.X, players[i].X, alpha)
+				players[i].Y = lerpF32(prev.Y, players[i].Y, alpha)
+				players[i].Z = lerpF32(prev.Z, players[i].Z, alpha)
+				players[i].Yaw = lerpAngle(prev.Yaw, players[i].Yaw, alpha)
+				break
+			}
 		}
 	}
 	out.Players = players

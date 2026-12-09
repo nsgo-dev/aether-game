@@ -218,10 +218,13 @@ type clientApp struct {
 	hasLastProfile bool
 	lastHUD        hudViewModel
 	hasLastHUD     bool
-	lastMinimap    minimapSnapshot
-	hasLastMinimap bool
-	lastFloat      floatingFrame
-	hasLastFloat   bool
+	lastMinimap       minimapSnapshot
+	hasLastMinimap    bool
+	lastMinimapPushAt time.Time
+	lastFloat         floatingFrame
+	hasLastFloat      bool
+	lastFloatPushAt   time.Time
+	lastWorldFrameAt  time.Time
 	wingCursor     uint8
 	hasWingCursor bool
 	seenEventID   uint32
@@ -233,6 +236,9 @@ type clientApp struct {
 
 func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	desktop.SetTitle(cx, "以太之境 · Aether")
+	// Cap display link at 60 Hz on ProMotion screens so Metal rendering leaves
+	// ample headroom on the single NSGo engine goroutine for instant UI/input.
+	cx.SetPreferredFrameRate(core.FrameRateRange{Minimum: 30, Maximum: 60, Preferred: 60})
 
 	bundle, err := data.Load()
 	if err != nil {
@@ -726,9 +732,11 @@ func (a *clientApp) finishStep() {
 			a.sfx.SetZoneBGM(snap.Zone == protocol.ZoneDungeon)
 		}
 		ms := buildMinimapSnapshot(snap, a.session.PeerID(), a.allyTarget, a.camYaw)
-		if !a.hasLastMinimap || !minimapSnapshotsEqual(&a.lastMinimap, &ms) {
+		minimapUrgent := !a.hasLastMinimap || a.lastMinimap.zone != ms.zone || a.lastMinimap.encounterIdx != ms.encounterIdx
+		if minimapUrgent || (now.Sub(a.lastMinimapPushAt) >= 80*time.Millisecond && !minimapSnapshotsEqual(&a.lastMinimap, &ms)) {
 			a.lastMinimap = ms
 			a.hasLastMinimap = true
+			a.lastMinimapPushAt = now
 			msCopy := ms
 			a.minimap.Set(&msCopy)
 		}
@@ -740,20 +748,24 @@ func (a *clientApp) finishStep() {
 		}
 	}
 	if a.hasSnap && a.session != nil && !a.charOpen.Get() && (a.renderer.hasViewProj || len(a.floats) > 0) {
-		items := make([]floatingCombatText, len(a.floats))
-		copy(items, a.floats)
-		ff := floatingFrame{
-			items:    items,
-			plates:   buildWorldPlates(a.lastSnap, a.session.PeerID(), a.terrain),
-			viewProj: a.renderer.lastViewProj,
-			hasVP:    a.renderer.hasViewProj,
-			now:      now,
-		}
-		if !a.hasLastFloat || len(ff.items) > 0 || len(a.lastFloat.items) > 0 || !floatingFramesEqual(&a.lastFloat, &ff) {
-			a.lastFloat = ff
-			a.hasLastFloat = true
-			ffCopy := ff
-			a.floatSig.Set(&ffCopy)
+		hasFloats := len(a.floats) > 0 || (a.hasLastFloat && len(a.lastFloat.items) > 0)
+		if !a.hasLastFloat || hasFloats || now.Sub(a.lastFloatPushAt) >= 50*time.Millisecond {
+			items := make([]floatingCombatText, len(a.floats))
+			copy(items, a.floats)
+			ff := floatingFrame{
+				items:    items,
+				plates:   buildWorldPlates(a.lastSnap, a.session.PeerID(), a.terrain),
+				viewProj: a.renderer.lastViewProj,
+				hasVP:    a.renderer.hasViewProj,
+				now:      now,
+			}
+			if !a.hasLastFloat || hasFloats || !floatingFramesEqual(&a.lastFloat, &ff) {
+				a.lastFloat = ff
+				a.hasLastFloat = true
+				a.lastFloatPushAt = now
+				ffCopy := ff
+				a.floatSig.Set(&ffCopy)
+			}
 		}
 	}
 }
@@ -872,7 +884,7 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.difficulty != b.difficulty ||
 		a.roomID != b.roomID ||
 		a.encounterState != b.encounterState ||
-		int(a.encounterSec*10) != int(b.encounterSec*10) ||
+		int(a.encounterSec) != int(b.encounterSec) ||
 		a.bossHP != b.bossHP ||
 		a.bossMaxHP != b.bossMaxHP ||
 		a.bossName != b.bossName ||
@@ -1373,6 +1385,18 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				},
 				OnFrame: func(frame *gpu.Frame) {
 					now := time.Now()
+					if a.renderer.frames > 0 {
+						minGap := 14 * time.Millisecond
+						if !a.inLobby.Get() && a.charOpen.Get() {
+							// Character Window covers most of the screen and runs its own 3D Metal view;
+							// pace the background world to ~20fps so both layers never contend on Metal.
+							minGap = 48 * time.Millisecond
+						}
+						if now.Sub(a.lastWorldFrameAt) < minGap {
+							return
+						}
+					}
+					a.lastWorldFrameAt = now
 					if a.inLobby.Get() {
 						preview := a.previewSnapshot(now)
 						dist := float32(3.95)

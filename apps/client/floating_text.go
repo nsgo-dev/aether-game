@@ -2,7 +2,6 @@ package main
 
 import (
 	"fmt"
-	"math"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -65,7 +64,8 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 			core.RGB(0xc084fc),
 		}
 		for i, npc := range world.TownNPCs {
-			if math.Hypot(float64(npc.X-px), float64(npc.Z-pz)) > 34 {
+			dx, dz := npc.X-px, npc.Z-pz
+			if dx*dx+dz*dz > 34*34 {
 				continue
 			}
 			ny := world.GroundHeight(terrain, npc.X, npc.Z)
@@ -88,7 +88,8 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 			{sim.AstralPortalX, sim.AstralPortalZ, "苍穹圣殿 [副本]", core.RGB(0xfcd34d)},
 		}
 		for _, pt := range portals {
-			if math.Hypot(float64(pt.x-px), float64(pt.z-pz)) > 40 {
+			dx, dz := pt.x-px, pt.z-pz
+			if dx*dx+dz*dz > 40*40 {
 				continue
 			}
 			py := world.GroundHeight(terrain, pt.x, pt.z)
@@ -148,8 +149,11 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 
 	// Wild monsters & dungeon adds overhead nameplates + HP bars + Elemental aura tag.
 	for _, add := range snap.Adds {
-		if snap.Zone == protocol.ZoneHub && math.Hypot(float64(add.X-px), float64(add.Z-pz)) > 68 {
-			continue
+		if snap.Zone == protocol.ZoneHub {
+			dx, dz := add.X-px, add.Z-pz
+			if dx*dx+dz*dz > 68*68 {
+				continue
+			}
 		}
 		frac := float32(0)
 		if add.MaxHP > 0 {
@@ -337,7 +341,8 @@ func reactionColor(label string) core.Color {
 
 func (a *clientApp) floatingTextLayer() core.Node {
 	return core.Canvas{
-		TestID: "floating-combat-text",
+		TestID:          "floating-combat-text",
+		ResolutionScale: 0.75,
 		Style: core.Style{
 			Position:      core.Absolute,
 			Top:           core.Pt(0),

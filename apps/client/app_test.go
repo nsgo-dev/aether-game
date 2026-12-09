@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -1211,4 +1213,28 @@ func TestMovementStopsCleanlyOnReleaseAndChatTransition(t *testing.T) {
 		t.Fatalf("expected player to stay stopped while chat is open: before=(%.2f,%.2f) after=(%.2f,%.2f)", xStop, zStop, xStop2, zStop2)
 	}
 	app.KeyUp("w")
+}
+
+func TestViewFrustumCullingAccuracy(t *testing.T) {
+	orbit := scene3d.NewOrbitController(math3d.Vec3{X: 0, Y: 1.4, Z: 0}, 12.0)
+	orbit.SetAngles(0, 0.34)
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, 16.0/9.0, cameraNear, cameraFar)
+	orbit.Apply(cam)
+	f := extractFrustum(cam.ViewProj())
+
+	if !f.intersectsSphere(0, 1.4, 0, 1.0) {
+		t.Fatal("expected camera focus target to be inside frustum")
+	}
+	if !f.intersectsSphere(0, 0, -25, 2.0) {
+		t.Fatal("expected point ahead of camera to be inside frustum")
+	}
+	if f.intersectsSphere(0, 0, 45, 2.0) {
+		t.Fatal("expected point far behind camera to be culled")
+	}
+	if f.intersectsSphere(120, 0, 0, 2.0) {
+		t.Fatal("expected point far outside right frustum plane to be culled")
+	}
+	if f.intersectsSphere(0, 0, -450, 2.0) {
+		t.Fatal("expected point beyond far plane to be culled")
+	}
 }

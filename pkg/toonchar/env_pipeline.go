@@ -64,10 +64,13 @@ type EnvSceneAtmosphere struct {
 
 // EnvDraw describes one environment, architecture, foliage, boss, or VFX draw call.
 type EnvDraw struct {
-	Mesh      *render3d.GPUMesh
-	Material  *EnvMaterial
-	Transform math3d.Mat4
-	Blend     EnvBlendMode
+	Mesh        *render3d.GPUMesh
+	Material    *EnvMaterial
+	Transform   math3d.Mat4
+	Normal      math3d.Mat4
+	HasNormal   bool
+	CastsShadow bool
+	Blend       EnvBlendMode
 }
 
 // EnvRendererOptions configures NewEnvRenderer.
@@ -518,7 +521,11 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 		off := slot * int(r.sceneStride)
 		dst := r.staging[off : off+envSceneUniformSize]
 		putMat4(dst, 0, d.Transform)
-		putMat4(dst, 64, normalMatrixOf(d.Transform))
+		if d.HasNormal {
+			putMat4(dst, 64, d.Normal)
+		} else {
+			putMat4(dst, 64, normalMatrixOf(d.Transform))
+		}
 		putVec4(dst[128:], toLight.X, toLight.Y, toLight.Z, atmo.Time)
 		putVec4(dst[144:], sunRGB[0], sunRGB[1], sunRGB[2], 1)
 		putVec4(dst[160:], atmo.SkyAmbient[0], atmo.SkyAmbient[1], atmo.SkyAmbient[2], 1)
@@ -548,12 +555,16 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 	pass.SetBindGroup(3, shadowGroup)
 
 	slot = start
+	var lastMat *EnvMaterial
 	for _, d := range draws {
 		if d.Blend != mode || d.Mesh == nil || !d.Mesh.Valid() || d.Material == nil || !d.Material.Valid() {
 			continue
 		}
 		dynOff := uint32(slot) * r.sceneStride
-		pass.SetBindGroup(1, d.Material.group)
+		if d.Material != lastMat {
+			pass.SetBindGroup(1, d.Material.group)
+			lastMat = d.Material
+		}
 		pass.SetBindGroup(2, r.sceneGroup, dynOff)
 		d.Mesh.Draw(pass)
 		slot++
@@ -610,6 +621,12 @@ func putMat4(dst []byte, offset int, m math3d.Mat4) {
 	for i := range 16 {
 		binary.LittleEndian.PutUint32(dst[offset+i*4:], math.Float32bits(m[i]))
 	}
+}
+
+// NormalMatrixOf computes the transpose inverse of the upper-left 3x3 of m
+// for transforming surface normals under non-uniform scale.
+func NormalMatrixOf(m math3d.Mat4) math3d.Mat4 {
+	return normalMatrixOf(m)
 }
 
 func normalMatrixOf(m math3d.Mat4) math3d.Mat4 {

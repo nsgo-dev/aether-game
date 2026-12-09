@@ -66,6 +66,8 @@ type Animator struct {
 	walkPhase float32
 	runBlend  float32
 	castBlend float32
+	restPose  anim3d.Pose
+	poseBuf   anim3d.Pose
 	worldBuf  []math3d.Mat4
 	skinBuf   []math3d.Mat4
 }
@@ -164,9 +166,13 @@ func NewAnimator(bundle *RigBundle) *Animator {
 	})
 	springs.SetWind(math3d.Vec3{X: 0.7, Y: 0.1, Z: -1.1})
 
+	rest := bundle.Rig.RestPose()
+	poseBuf := anim3d.Pose{Joints: make([]math3d.Transform, len(rest.Joints))}
 	return &Animator{
 		bundle:   bundle,
 		springs:  springs,
+		restPose: rest,
+		poseBuf:  poseBuf,
 		worldBuf: make([]math3d.Mat4, JointCount),
 		skinBuf:  make([]math3d.Mat4, JointCount),
 	}
@@ -196,7 +202,8 @@ func (a *Animator) Evaluate(st AnimState, worldMat math3d.Mat4, dt time.Duration
 		a.walkPhase += dtSec * (7.5 + 3.5*a.runBlend)
 	}
 
-	pose := a.bundle.Rig.RestPose()
+	copy(a.poseBuf.Joints, a.restPose.Joints)
+	pose := a.poseBuf
 
 	if st.Down {
 		pose.Joints[JointHips].Pos.Y -= 0.56

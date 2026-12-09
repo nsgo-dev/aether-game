@@ -532,28 +532,44 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 	// Pass 1: skinned inverted-hull outlines.
 	pass.SetPipeline(r.outlinePipe)
 	pass.SetBindGroup(render3d.CameraGroup, camGroup)
+	var lastMat *render3d.GPUToonMaterial
+	var lastPal *render3d.GPUSkinPalette
 	for i, d := range draws {
 		if d.Mesh == nil || d.Material == nil || d.SkinPalette == nil || !d.Material.HasOutline() {
 			continue
 		}
 		dynOff := uint32(startSlot+i) * r.sceneStride
-		d.Material.Bind(pass)
+		if d.Material != lastMat {
+			d.Material.Bind(pass)
+			lastMat = d.Material
+		}
 		pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, dynOff)
-		pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
+		if d.SkinPalette != lastPal {
+			pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
+			lastPal = d.SkinPalette
+		}
 		d.Mesh.Draw(pass)
 	}
 
 	// Pass 2: skinned cel-shaded surfaces (and face SDF surfaces).
 	pass.SetPipeline(r.toonPipe)
 	pass.SetBindGroup(render3d.CameraGroup, camGroup)
+	lastMat = nil
+	lastPal = nil
 	for i, d := range draws {
 		if d.Mesh == nil || d.Material == nil || d.SkinPalette == nil {
 			continue
 		}
 		dynOff := uint32(startSlot+i) * r.sceneStride
-		d.Material.Bind(pass)
+		if d.Material != lastMat {
+			d.Material.Bind(pass)
+			lastMat = d.Material
+		}
 		pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, dynOff)
-		pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
+		if d.SkinPalette != lastPal {
+			pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
+			lastPal = d.SkinPalette
+		}
 		d.Mesh.Draw(pass)
 	}
 	return nil
