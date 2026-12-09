@@ -9,7 +9,7 @@ tool (
 
 require (
 	github.com/nsgo-dev/game v0.4.0-rc.3.0.20261207234819-9d0963f0eb1b
-	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261207.0.20261207204726-47534c6bea8c
+	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261208.0.20261209030039-e0323fa54c4b
 	go.yaml.in/yaml/v3 v3.0.6
 	modernc.org/sqlite v1.64.0
 )

@@ -185,19 +185,28 @@ func (a *clientApp) skillModal() core.Node {
 		}
 	}
 
-	return a.draggableModalFrame("skill-modal", a.skillWin, core.Style{
-		Width:        core.Pt(860),
-		Background:   core.RGB(0x0a0812),
-		BorderWidth:  1.5,
-		BorderColor:  core.RGB(0x6e54b5),
-		CornerRadius: 5,
-		Padding:      core.All(16),
-		Gap:          12,
-	}, []core.Node{
-		core.View{
-			TestID:        "skill-titlebar",
-			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-			OnPan:         a.windowTitlePan(a.skillWin),
+	return base.FloatingWindow{
+		ID:          "skill",
+		TestID:      "skill-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.skillOpen.Set(false) },
+		DefaultSize: core.Size{Width: 860, Height: 520},
+		Style: core.Style{
+			Width:        core.Pt(860),
+			Background:   core.RGB(0x0a0812),
+			BorderWidth:  1.5,
+			BorderColor:  core.RGB(0x6e54b5),
+			CornerRadius: 5,
+			Padding:      core.All(16),
+		},
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
+				Style: core.Style{Gap: 12},
+				Children: []core.Node{
+					core.View{
+						TestID:        "skill-titlebar",
+						PanActivation: h.PanActivation,
+						OnPan:         h.OnPan,
 			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
 				core.View{
@@ -281,5 +290,8 @@ func (a *clientApp) skillModal() core.Node {
 							},
 						},
 					},
-	})
+				},
+			}
+		},
+	}
 }

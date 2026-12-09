@@ -121,19 +121,28 @@ func (a *clientApp) questModal() core.Node {
 		}
 	}
 
-	return a.draggableModalFrame("quest-modal", a.questWin, core.Style{
-		Width:        core.Pt(620),
-		Background:   core.RGB(0x0a0812),
-		BorderWidth:  1.5,
-		BorderColor:  core.RGB(0x6e54b5),
-		CornerRadius: 5,
-		Padding:      core.All(16),
-		Gap:          12,
-	}, []core.Node{
-		core.View{
-			TestID:        "quest-titlebar",
-			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-			OnPan:         a.windowTitlePan(a.questWin),
+	return base.FloatingWindow{
+		ID:          "quest",
+		TestID:      "quest-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.questOpen.Set(false) },
+		DefaultSize: core.Size{Width: 620, Height: 480},
+		Style: core.Style{
+			Width:        core.Pt(620),
+			Background:   core.RGB(0x0a0812),
+			BorderWidth:  1.5,
+			BorderColor:  core.RGB(0x6e54b5),
+			CornerRadius: 5,
+			Padding:      core.All(16),
+		},
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
+				Style: core.Style{Gap: 12},
+				Children: []core.Node{
+					core.View{
+						TestID:        "quest-titlebar",
+						PanActivation: h.PanActivation,
+						OnPan:         h.OnPan,
 			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
 				core.Text{
@@ -164,5 +173,8 @@ func (a *clientApp) questModal() core.Node {
 						Style:    core.Style{Gap: 8},
 						Children: rows,
 					},
-	})
+				},
+			}
+		},
+	}
 }

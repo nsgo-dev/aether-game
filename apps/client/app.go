@@ -20,6 +20,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/world3d"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
 	"github.com/nsgo-dev/nsgo/gpu"
@@ -150,22 +151,11 @@ type clientApp struct {
 	bagOpen         *core.Signal[bool]
 	charOpen        *core.Signal[bool]
 	charTab         *core.Signal[int]
-	windows         []*windowDragState
-	charWin         *windowDragState
-	bagWin          *windowDragState
-	questWin        *windowDragState
-	mapWin          *windowDragState
-	skillWin        *windowDragState
-	talentWin       *windowDragState
-	shopWin         *windowDragState
-	meterWin        *windowDragState
-	dlgWin          *windowDragState
+	winStack        *base.WindowStack
 	charPanStartYaw float32
 	charOrbitYaw    float32
 	charZoom        float32
 	paperdoll       *paperdollRenderer
-	logicalW        float32
-	logicalH        float32
 	bagTab          *core.Signal[int]
 	bagShowPouches  *core.Signal[bool]
 	selectedBagSlot *core.Signal[int]
@@ -337,8 +327,6 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		charOpen:        core.NewSignal(cx, false),
 		charTab:         core.NewSignal(cx, 0),
 		charZoom:        charDefaultZm,
-		logicalW:        windowWidth,
-		logicalH:        windowHeight,
 		bagTab:          core.NewSignal(cx, 0),
 		bagShowPouches:  core.NewSignal(cx, true),
 		selectedBagSlot: core.NewSignal(cx, 0),
@@ -365,15 +353,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lastBGMZone:     -1,
 	}
 
-	app.charWin = app.newWindowDrag(cx, app.charOpen.Get, charWinTotalW, charWinTotalH)
-	app.bagWin = app.newWindowDrag(cx, app.bagOpen.Get, bagWinWidth, 430)
-	app.questWin = app.newWindowDrag(cx, app.questOpen.Get, 620, 480)
-	app.mapWin = app.newWindowDrag(cx, app.worldMapOpen.Get, 920, 560)
-	app.skillWin = app.newWindowDrag(cx, app.skillOpen.Get, 860, 520)
-	app.talentWin = app.newWindowDrag(cx, app.talentOpen.Get, 740, 440)
-	app.shopWin = app.newWindowDrag(cx, app.shopOpen.Get, 580, 420)
-	app.meterWin = app.newWindowDrag(cx, app.meterOpen.Get, 560, 360)
-	app.dlgWin = app.newWindowDrag(cx, func() bool { st := app.dlgState.Get(); return st != nil && st.open }, 680, 260)
+	app.winStack = base.NewWindowStack(cx)
+	app.winStack.SetViewport(core.Size{Width: windowWidth, Height: windowHeight})
 
 	if !opts.showLobby {
 		app.connect(opts.startInHub)
@@ -514,7 +495,7 @@ func (a *clientApp) step() {
 	}
 
 	if a.actions.JustPressed("cancel") {
-		if a.anyModalOpen() {
+		if !a.winStack.CloseTop() && a.anyModalOpen() {
 			a.closeAllModals()
 		}
 	}
@@ -1021,7 +1002,7 @@ func formatQuestTracker(prof protocol.ProfileUpdate) string {
 }
 
 func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
-	if a.anyWindowDragging() || a.pointInAnyOpenWindow(ev.PagePosition) {
+	if a.winStack.Dragging() || a.winStack.ContainsPoint(ev.PagePosition) {
 		return
 	}
 	if ev.Button == core.MouseButtonLeft {
@@ -1033,7 +1014,7 @@ func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
 }
 
 func (a *clientApp) onMouseMove(ev core.MouseEvent) {
-	if a.anyWindowDragging() {
+	if a.winStack.Dragging() {
 		return
 	}
 	if a.dragging && ev.PressedButton != core.MouseButtonLeft {
@@ -1078,7 +1059,7 @@ func (a *clientApp) onWheel(ev core.WheelEvent) {
 		}
 		return
 	}
-	if a.pointInAnyOpenWindow(ev.Position) {
+	if a.winStack.ContainsPoint(ev.Position) {
 		return
 	}
 	if a.anyModalOpen() {
@@ -1108,8 +1089,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 		Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor, Overflow: core.Hidden},
 		OnLayout: func(b core.Bounds) {
 			if b.Size.Width > 0 && b.Size.Height > 0 {
-				a.logicalW = float32(b.Size.Width)
-				a.logicalH = float32(b.Size.Height)
+				a.winStack.SetViewport(b.Size)
 			}
 		},
 		OnMouseDown: a.onMouseDown,

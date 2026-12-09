@@ -130,19 +130,28 @@ func (a *clientApp) dialogueOverlay() core.Node {
 		}
 	}
 
-	return a.draggableModalFrame("dialogue-modal", a.dlgWin, core.Style{
-		Width:        core.Pt(680),
-		Background:   core.RGB(0x0a0812),
-		BorderWidth:  1.5,
-		BorderColor:  core.RGB(0xd9a74a),
-		CornerRadius: 5,
-		Padding:      core.All(16),
-		Gap:          12,
-	}, []core.Node{
-		core.View{
-			TestID:        "dialogue-titlebar",
-			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-			OnPan:         a.windowTitlePan(a.dlgWin),
+	return base.FloatingWindow{
+		ID:          "dialogue",
+		TestID:      "dialogue-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.dlgState.Set(&dialogueViewState{open: false}) },
+		DefaultSize: core.Size{Width: 680, Height: 260},
+		Style: core.Style{
+			Width:        core.Pt(680),
+			Background:   core.RGB(0x0a0812),
+			BorderWidth:  1.5,
+			BorderColor:  core.RGB(0xd9a74a),
+			CornerRadius: 5,
+			Padding:      core.All(16),
+		},
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
+				Style: core.Style{Gap: 12},
+				Children: []core.Node{
+					core.View{
+						TestID:        "dialogue-titlebar",
+						PanActivation: h.PanActivation,
+						OnPan:         h.OnPan,
 			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
 				core.Text{
@@ -221,5 +230,8 @@ func (a *clientApp) dialogueOverlay() core.Node {
 							}
 						},
 					},
-	})
+				},
+			}
+		},
+	}
 }

@@ -297,20 +297,29 @@ func (a *clientApp) bagModal() core.Node {
 		}
 	}
 
-	return a.draggableModalFrame("bag-modal", a.bagWin, core.Style{
-		Width:        core.Pt(bagWinWidth),
-		Background:   core.RGBA(0x0b0a12, 0.96),
-		BorderWidth:  1.4,
-		BorderColor:  core.RGB(0x524578),
-		CornerRadius: 4,
-		Padding:      core.Edges{Top: 7, Bottom: 8, Left: 10, Right: 10},
-		Gap:          6,
-	}, []core.Node{
-		// Header bar ("<Hero>的背包", Forge toggle, Classic WoW Red/Gold X) — drag anywhere via OnPan
-		core.View{
-			TestID:        "bag-titlebar",
-			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-			OnPan:         a.windowTitlePan(a.bagWin),
+	return base.FloatingWindow{
+		ID:          "bag",
+		TestID:      "bag-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.bagOpen.Set(false) },
+		DefaultSize: core.Size{Width: bagWinWidth, Height: 430},
+		Style: core.Style{
+			Width:        core.Pt(bagWinWidth),
+			Background:   core.RGBA(0x0b0a12, 0.96),
+			BorderWidth:  1.4,
+			BorderColor:  core.RGB(0x524578),
+			CornerRadius: 4,
+			Padding:      core.Edges{Top: 7, Bottom: 8, Left: 10, Right: 10},
+		},
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
+				Style: core.Style{Gap: 6},
+				Children: []core.Node{
+					// Header bar ("<Hero>的背包", Forge toggle, Classic WoW Red/Gold X) — drag anywhere via FloatingWindow OnPan
+					core.View{
+						TestID:        "bag-titlebar",
+						PanActivation: h.PanActivation,
+						OnPan:         h.OnPan,
 			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
 				core.View{
@@ -605,5 +614,8 @@ func (a *clientApp) bagModal() core.Node {
 				},
 			},
 		},
-	})
+				},
+			}
+		},
+	}
 }

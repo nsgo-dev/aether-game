@@ -277,19 +277,28 @@ func (a *clientApp) worldMapModal() core.Node {
 		}
 	}
 
-	return a.draggableModalFrame("worldmap-modal", a.mapWin, core.Style{
-		Width:        core.Pt(920),
-		Background:   core.RGB(0x0a0812),
-		BorderWidth:  1.5,
-		BorderColor:  core.RGB(0x6e54b5),
-		CornerRadius: 5,
-		Padding:      core.All(14),
-		Gap:          10,
-	}, []core.Node{
-		core.View{
-			TestID:        "worldmap-titlebar",
-			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-			OnPan:         a.windowTitlePan(a.mapWin),
+	return base.FloatingWindow{
+		ID:          "worldmap",
+		TestID:      "worldmap-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.worldMapOpen.Set(false) },
+		DefaultSize: core.Size{Width: 920, Height: 560},
+		Style: core.Style{
+			Width:        core.Pt(920),
+			Background:   core.RGB(0x0a0812),
+			BorderWidth:  1.5,
+			BorderColor:  core.RGB(0x6e54b5),
+			CornerRadius: 5,
+			Padding:      core.All(14),
+		},
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
+				Style: core.Style{Gap: 10},
+				Children: []core.Node{
+					core.View{
+						TestID:        "worldmap-titlebar",
+						PanActivation: h.PanActivation,
+						OnPan:         h.OnPan,
 			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
 				core.View{
@@ -502,7 +511,10 @@ func (a *clientApp) worldMapModal() core.Node {
 							},
 						},
 					},
-	})
+				},
+			}
+		},
+	}
 }
 
 func (a *clientApp) handleWorldMapClick(sx, sy float32) {

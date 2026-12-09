@@ -93,19 +93,28 @@ func (a *clientApp) talentModal() core.Node {
 		}
 	}
 
-	return a.draggableModalFrame("talent-modal", a.talentWin, core.Style{
-		Width:        core.Pt(740),
-		Background:   core.RGB(0x0a0812),
-		BorderWidth:  1.5,
-		BorderColor:  core.RGB(0x6e54b5),
-		CornerRadius: 5,
-		Padding:      core.All(16),
-		Gap:          14,
-	}, []core.Node{
-		core.View{
-			TestID:        "talent-titlebar",
-			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-			OnPan:         a.windowTitlePan(a.talentWin),
+	return base.FloatingWindow{
+		ID:          "talent",
+		TestID:      "talent-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.talentOpen.Set(false) },
+		DefaultSize: core.Size{Width: 740, Height: 440},
+		Style: core.Style{
+			Width:        core.Pt(740),
+			Background:   core.RGB(0x0a0812),
+			BorderWidth:  1.5,
+			BorderColor:  core.RGB(0x6e54b5),
+			CornerRadius: 5,
+			Padding:      core.All(16),
+		},
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
+				Style: core.Style{Gap: 14},
+				Children: []core.Node{
+					core.View{
+						TestID:        "talent-titlebar",
+						PanActivation: h.PanActivation,
+						OnPan:         h.OnPan,
 			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
 				core.View{
@@ -188,5 +197,8 @@ func (a *clientApp) talentModal() core.Node {
 							},
 						},
 					},
-	})
+				},
+			}
+		},
+	}
 }

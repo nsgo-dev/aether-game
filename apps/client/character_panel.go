@@ -840,39 +840,24 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	return core.View{
-		TestID:        "character-modal",
-		PointerEvents: core.PointerEventsBoxNone,
-		OnLayout: func(b core.Bounds) {
-			if b.Size.Width > 0 && b.Size.Height > 0 {
-				a.logicalW = float32(b.Size.Width)
-				a.logicalH = float32(b.Size.Height)
-			}
-		},
+	return base.FloatingWindow{
+		ID:          "character",
+		TestID:      "character-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.charOpen.Set(false) },
+		DefaultSize: core.Size{Width: charWinTotalW, Height: charWinTotalH},
 		Style: core.Style{
-			Position:       core.Absolute,
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			Left:           core.Pt(0),
-			JustifyContent: core.JustifyCenter,
-			AlignItems:     core.AlignCenter,
+			Width:  core.Pt(charWinTotalW),
+			Height: core.Pt(charWinTotalH),
 		},
-		Children: []core.Node{
-			// Outer wrapper: [Main WoW Obsidian Frame (910x636) | Exterior Right Vertical Tabs (28)] + Corner Red/Gold Close X
-			core.View{
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
 				PointerEvents: core.PointerEventsBoxNone,
-				StyleFunc: func() core.Style {
-					left, top := a.windowOrigin(a.charWin)
-					return core.Style{
-						Position:   core.Absolute,
-						Left:       core.Pt(core.Points(left)),
-						Top:        core.Pt(core.Points(top)),
-						Width:      core.Pt(charWinTotalW),
-						Height:     core.Pt(charWinTotalH),
-						Direction:  core.Row,
-						AlignItems: core.AlignStart,
-					}
+				Style: core.Style{
+					Width:      core.Pt(charWinTotalW),
+					Height:     core.Pt(charWinTotalH),
+					Direction:  core.Row,
+					AlignItems: core.AlignStart,
 				},
 				Children: []core.Node{
 					// Main Obsidian WoW Paperdoll Frame
@@ -887,11 +872,11 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							Overflow:     core.Hidden,
 						},
 						Children: []core.Node{
-							// Header Bar (drag anywhere to move window via native OnPan)
+							// Header Bar (drag anywhere to move window via upstream FloatingWindow OnPan)
 							core.View{
 								TestID:        "char-titlebar",
-								PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-								OnPan:         a.windowTitlePan(a.charWin),
+								PanActivation: h.PanActivation,
+								OnPan:         h.OnPan,
 								Style: core.Style{
 									Height:         core.Pt(charWinTopH),
 									Padding:        core.Edges{Top: 6, Left: 10, Right: 10, Bottom: 6},
@@ -1091,7 +1076,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						},
 					},
 				},
-			},
+			}
 		},
 	}
 }

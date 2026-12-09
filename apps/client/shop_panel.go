@@ -68,19 +68,28 @@ func (a *clientApp) shopModal() core.Node {
 		}
 	}
 
-	return a.draggableModalFrame("shop-modal", a.shopWin, core.Style{
-		Width:        core.Pt(580),
-		Background:   core.RGB(0x0a0812),
-		BorderWidth:  1.5,
-		BorderColor:  core.RGB(0x6e54b5),
-		CornerRadius: 5,
-		Padding:      core.All(16),
-		Gap:          12,
-	}, []core.Node{
-		core.View{
-			TestID:        "shop-titlebar",
-			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-			OnPan:         a.windowTitlePan(a.shopWin),
+	return base.FloatingWindow{
+		ID:          "shop",
+		TestID:      "shop-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.shopOpen.Set(false) },
+		DefaultSize: core.Size{Width: 580, Height: 420},
+		Style: core.Style{
+			Width:        core.Pt(580),
+			Background:   core.RGB(0x0a0812),
+			BorderWidth:  1.5,
+			BorderColor:  core.RGB(0x6e54b5),
+			CornerRadius: 5,
+			Padding:      core.All(16),
+		},
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
+				Style: core.Style{Gap: 12},
+				Children: []core.Node{
+					core.View{
+						TestID:        "shop-titlebar",
+						PanActivation: h.PanActivation,
+						OnPan:         h.OnPan,
 			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
 				core.View{
@@ -114,5 +123,8 @@ func (a *clientApp) shopModal() core.Node {
 						},
 					},
 					core.View{Style: core.Style{Gap: 8}, Children: rows},
-	})
+				},
+			}
+		},
+	}
 }

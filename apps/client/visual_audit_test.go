@@ -158,8 +158,7 @@ func TestCaptureVisualAudit(t *testing.T) {
 		// Open Character Window + drag window offset + rotate 3D hero before reading embedded gpu.View pixels!
 		state.charOpen.Set(true)
 		state.charOrbitYaw = 0.55
-		state.charWin.offX.Set(60)
-		state.charWin.offY.Set(15)
+		state.winStack.SetOffset("character", core.Point{X: 60, Y: 15})
 
 		deadline := time.Now().Add(60 * time.Second)
 		for time.Now().Before(deadline) {

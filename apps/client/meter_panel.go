@@ -78,19 +78,28 @@ func (a *clientApp) meterModal() core.Node {
 		}
 	}
 
-	return a.draggableModalFrame("meter-modal", a.meterWin, core.Style{
-		Width:        core.Pt(560),
-		Background:   core.RGB(0x0a0812),
-		BorderWidth:  1.5,
-		BorderColor:  core.RGB(0x6e54b5),
-		CornerRadius: 5,
-		Padding:      core.All(16),
-		Gap:          10,
-	}, []core.Node{
-		core.View{
-			TestID:        "meter-titlebar",
-			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-			OnPan:         a.windowTitlePan(a.meterWin),
+	return base.FloatingWindow{
+		ID:          "meter",
+		TestID:      "meter-modal",
+		Stack:       a.winStack,
+		OnClose:     func() { a.meterOpen.Set(false) },
+		DefaultSize: core.Size{Width: 560, Height: 360},
+		Style: core.Style{
+			Width:        core.Pt(560),
+			Background:   core.RGB(0x0a0812),
+			BorderWidth:  1.5,
+			BorderColor:  core.RGB(0x6e54b5),
+			CornerRadius: 5,
+			Padding:      core.All(16),
+		},
+		Content: func(h base.FloatingWindowHandle) core.Node {
+			return core.View{
+				Style: core.Style{Gap: 10},
+				Children: []core.Node{
+					core.View{
+						TestID:        "meter-titlebar",
+						PanActivation: h.PanActivation,
+						OnPan:         h.OnPan,
 			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
 				core.Text{
@@ -115,5 +124,8 @@ func (a *clientApp) meterModal() core.Node {
 					row(2),
 					row(3),
 					row(4),
-	})
+				},
+			}
+		},
+	}
 }

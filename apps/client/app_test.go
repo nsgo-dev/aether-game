@@ -184,8 +184,8 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	}
 	app.DragAt("id:bag-titlebar", core.Point{X: 80, Y: 10}, core.Point{X: 60, Y: 25})
 	app.Advance(step)
-	if bx, by := state.bagWin.offX.Get(), state.bagWin.offY.Get(); bx < 55 || bx > 65 || by < 20 || by > 30 {
-		t.Fatalf("expected 1:1 bag window drag of (+60,+25), got off=(%.1f, %.1f)", bx, by)
+	if boff := state.winStack.Offset("bag"); boff.X < 55 || boff.X > 65 || boff.Y < 20 || boff.Y > 30 {
+		t.Fatalf("expected 1:1 bag window drag of (+60,+25), got off=%v", boff)
 	}
 	app.Press("id:bag-slot-0")
 	app.Press("id:bag-tab-forge")
@@ -911,12 +911,28 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil || app.Find("id:char-equip-2") == nil {
 		t.Fatal("expected full 18-slot WoW paperdoll with mainhand, chest, and trinket visible by default")
 	}
-	// Drag title bar by (+75, +15) via native OnPan (DragAt) and verify exact 1:1 tracking (no jump!).
+	// Drag title bar by (+75, +15) via upstream base.FloatingWindow OnPan and verify exact 1:1 tracking (no jump!).
 	app.DragAt("id:char-titlebar", core.Point{X: 60, Y: 20}, core.Point{X: 75, Y: 15})
 	app.Advance(time.Second / 30)
-	gotX, gotY := state.charWin.offX.Get(), state.charWin.offY.Get()
-	if gotX < 70 || gotX > 80 || gotY < 10 || gotY > 20 {
-		t.Fatalf("expected 1:1 titlebar OnPan drag of (+75,+15) without jump, got off=(%.1f, %.1f)", gotX, gotY)
+	got := state.winStack.Offset("character")
+	if got.X < 70 || got.X > 80 || got.Y < 10 || got.Y > 20 {
+		t.Fatalf("expected 1:1 titlebar OnPan drag of (+75,+15) without jump, got off=%v", got)
+	}
+
+	// Open Bag alongside Character Window: Bag rises to front; Escape closes only the topmost window (Bag) first!
+	app.KeyDown("b")
+	app.Advance(time.Second / 30)
+	app.KeyUp("b")
+	app.Advance(time.Second / 30)
+	if !state.charOpen.Get() || !state.bagOpen.Get() || state.winStack.TopID() != "bag" {
+		t.Fatalf("expected Bag open on top of Character Window: char=%v bag=%v top=%q", state.charOpen.Get(), state.bagOpen.Get(), state.winStack.TopID())
+	}
+	app.KeyDown("escape")
+	app.Advance(time.Second / 30)
+	app.KeyUp("escape")
+	app.Advance(time.Second / 30)
+	if state.bagOpen.Get() || !state.charOpen.Get() {
+		t.Fatalf("expected Escape to close only topmost window (Bag) first: char=%v bag=%v", state.charOpen.Get(), state.bagOpen.Get())
 	}
 
 	// Drag center 3D model viewport horizontally via OnPan to rotate hero 360 degrees.
