@@ -977,8 +977,10 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if !state.charOpen.Get() || !state.bagOpen.Get() || state.winStack.TopID() != "bag" {
 		t.Fatalf("expected Bag open on top of Character Window: char=%v bag=%v top=%q", state.charOpen.Get(), state.bagOpen.Get(), state.winStack.TopID())
 	}
-	app.Press(fmt.Sprintf("id:bag-slot-%d", helmBagSlot))
-	app.Press("id:bag-equip-selected")
+	// Double-click helm in Bag to re-equip it onto Character Window slot 3!
+	helmSel := fmt.Sprintf("id:bag-slot-%d", helmBagSlot)
+	app.Press(helmSel)
+	app.Press(helmSel)
 	reEquipped := false
 	for range 60 {
 		app.Advance(time.Second / 30)
@@ -989,11 +991,11 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		time.Sleep(2 * time.Millisecond)
 	}
 	if !reEquipped {
-		t.Fatalf("expected re-equipping starlight-helm from Bag to restore slot 3, got %q", state.profileSig.Get().Equipped[3])
+		t.Fatalf("expected double-clicking starlight-helm in Bag to restore slot 3, got %q", state.profileSig.Get().Equipped[3])
 	}
-	// Clicking a consumable potion in Bag (slot 0 = health-potion) + pressing "使用" sends CmdUseBagSlot cleanly.
+	// Double-clicking a consumable potion in Bag (slot 0 = health-potion) sends CmdUseBagSlot cleanly.
 	app.Press("id:bag-slot-0")
-	app.Press("id:bag-equip-selected")
+	app.Press("id:bag-slot-0")
 	sawUseNotice := false
 	for range 60 {
 		app.Advance(time.Second / 30)

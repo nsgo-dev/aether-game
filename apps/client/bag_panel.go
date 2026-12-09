@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
@@ -100,15 +101,23 @@ func (a *clientApp) bagModal() core.Node {
 		}
 	}
 
+	lastClickSlot := -1
+	var lastClickAt time.Time
+
 	bagSlotCell := func(slotIdx int) core.Node {
 		return base.Button{
 			TestID: fmt.Sprintf("bag-slot-%d", slotIdx),
-			OnPress: func(core.PressEvent) {
-				prev := a.selectedBagSlot.Get()
+			OnPress: func(ev core.PressEvent) {
+				now := time.Now()
+				isDouble := ev.Clicks >= 2 || (lastClickSlot == slotIdx && now.Sub(lastClickAt) <= 450*time.Millisecond)
 				a.selectedBagSlot.Set(slotIdx)
-				// Clicking an already-selected item uses a consumable, equips gear, or opens Forge for shards.
-				if prev == slotIdx {
+				if isDouble {
+					lastClickSlot = -1
+					lastClickAt = time.Time{}
 					activateBagSlot(slotIdx)
+				} else {
+					lastClickSlot = slotIdx
+					lastClickAt = now
 				}
 			},
 			StyleFunc: func() core.Style {
@@ -434,141 +443,13 @@ func (a *clientApp) bagModal() core.Node {
 			},
 		},
 
-		// Body: 8x6 Classic WoW Square Grid OR Compact Shard Forge
+		// Body: Pure 8x6 Classic WoW Square Grid (double-click to use/equip) OR Compact Shard Forge
 		core.Show{
 			When: func() bool { return a.bagTab.Get() == 0 },
 			Then: func(*core.Scope) core.Node {
 				return core.View{
-					Style: core.Style{Gap: 6},
-					Children: []core.Node{
-						core.View{
-							Style:    core.Style{Gap: bagCellGap},
-							Children: gridRows,
-						},
-						// Slim selected-item tooltip & equip/auto-equip strip
-						core.View{
-							Style: core.Style{
-								Direction:      core.Row,
-								AlignItems:     core.AlignCenter,
-								JustifyContent: core.JustifySpaceBetween,
-								Background:     core.RGB(0x12101d),
-								BorderWidth:    1,
-								BorderColor:    core.RGB(0x3a3254),
-								CornerRadius:   2,
-								Padding:        core.Symmetric(5, 7),
-								Gap:            6,
-							},
-							Children: []core.Node{
-								core.View{
-									Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1, Overflow: core.Hidden},
-									Children: []core.Node{
-										core.Text{
-											TestID: "bag-selected-title",
-											ContentFunc: func() string {
-												bi, ok := bagItemAt(a.profileSig.Get(), a.selectedBagSlot.Get())
-												if !ok {
-													return "点击物品查看属性 · G 一键换装"
-												}
-												return fmt.Sprintf("%s  x%d", zhItemByID(a.bundle, bi.ItemID), bi.Count)
-											},
-											StyleFunc: func() core.Style {
-												bi, ok := bagItemAt(a.profileSig.Get(), a.selectedBagSlot.Get())
-												col := core.RGB(0x94a3b8)
-												if ok {
-													_, col, _ = zhItemRarity(a.bundle, bi.ItemID)
-												}
-												return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail}
-											},
-										},
-										core.Text{
-											ContentFunc: func() string {
-												bi, ok := bagItemAt(a.profileSig.Get(), a.selectedBagSlot.Get())
-												if !ok {
-													if n := a.profileSig.Get().LastNotice; n != "" {
-														return zhNotice(n)
-													}
-													return "击败怪物与副本首领收集装备与药水"
-												}
-												if s := a.itemStatsLine(bi.ItemID); s != "" {
-													return s
-												}
-												return zhItemDesc(a.bundle, bi.ItemID)
-											},
-											Style: core.Style{Color: core.RGB(0x4ade80), FontSize: 9, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
-										},
-									},
-								},
-								base.Button{
-									TestID: "bag-equip-selected",
-									OnPress: func(core.PressEvent) {
-										activateBagSlot(a.selectedBagSlot.Get())
-									},
-									StyleFunc: func() core.Style {
-										bi, ok := bagItemAt(a.profileSig.Get(), a.selectedBagSlot.Get())
-										bg := core.RGB(0x232033)
-										if ok {
-											if def, exists := a.bundle.Items.Item(bi.ItemID); exists {
-												switch {
-												case def.Equip != "":
-													bg = core.RGB(0x2563eb)
-												case def.HasTag("consumable"):
-													bg = core.RGB(0x059669)
-												case bi.ItemID == "aether-shard":
-													bg = core.RGB(0xb45309)
-												}
-											}
-										}
-										return core.Style{Background: bg, BorderWidth: 1, BorderColor: core.RGB(0x4c4270), CornerRadius: 2, Padding: core.Symmetric(4, 8)}
-									},
-									Children: []core.Node{
-										core.Text{
-											ContentFunc: func() string {
-												bi, ok := bagItemAt(a.profileSig.Get(), a.selectedBagSlot.Get())
-												if ok {
-													if def, exists := a.bundle.Items.Item(bi.ItemID); exists {
-														switch {
-														case def.Equip != "":
-															return "穿戴"
-														case def.HasTag("consumable"):
-															return "使用"
-														case bi.ItemID == "aether-shard":
-															return "锻造"
-														}
-													}
-												}
-												return "使用"
-											},
-											Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
-										},
-									},
-								},
-								base.Button{
-									TestID: "bag-auto-equip",
-									OnPress: func(core.PressEvent) {
-										if a.session != nil {
-											_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
-										}
-									},
-									Style: core.Style{Background: core.RGB(0x1f2b3a), BorderWidth: 1, BorderColor: core.RGB(0x38bdf8), CornerRadius: 2, Padding: core.Symmetric(4, 7)},
-									Children: []core.Node{
-										core.Text{Content: "换装", Style: core.Style{Color: core.RGB(0xbae6fd), FontSize: 10, FontWeight: core.FontWeightBold}},
-									},
-								},
-							},
-						},
-						core.Show{
-							When: func() bool { return a.profileSig.Get().LastNotice != "" },
-							Then: func(*core.Scope) core.Node {
-								return core.Text{
-									TestID: "bag-notice",
-									ContentFunc: func() string {
-										return zhNotice(a.profileSig.Get().LastNotice)
-									},
-									Style: core.Style{Color: core.RGB(0xfde047), FontSize: 9.5, FontWeight: core.FontWeightSemibold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
-								}
-							},
-						},
-					},
+					Style:    core.Style{Gap: bagCellGap},
+					Children: gridRows,
 				}
 			},
 			Else: func(*core.Scope) core.Node {
