@@ -78,35 +78,26 @@ func (a *clientApp) meterModal() core.Node {
 		}
 	}
 
-	return core.View{
-		TestID: "meter-modal",
-		Style: core.Style{
-			Position:       core.Absolute,
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			Left:           core.Pt(0),
-			Background:     core.RGBA(0x020617, 0.56),
-			AlignItems:     core.AlignCenter,
-			JustifyContent: core.JustifyCenter,
-			Padding:        core.All(24),
-		},
-		Children: []core.Node{
-			core.View{
-				Style: core.Style{
-					Width:        core.Pt(560),
-					Background:   core.RGBA(0x0f172a, 0.96),
-					BorderWidth:  1.5,
-					BorderColor:  core.RGBA(0x64748b, 0.55),
-					CornerRadius: 16,
-					Padding:      core.All(18),
-					Gap:          10,
+	return a.draggableModalFrame("meter-modal", a.meterWin, core.Style{
+		Width:        core.Pt(560),
+		Background:   core.RGB(0x0a0812),
+		BorderWidth:  1.5,
+		BorderColor:  core.RGB(0x6e54b5),
+		CornerRadius: 5,
+		Padding:      core.All(16),
+		Gap:          10,
+	}, []core.Node{
+		core.View{
+			TestID:        "meter-titlebar",
+			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
+			OnPan:         a.windowTitlePan(a.meterWin),
+			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+			Children: []core.Node{
+				core.Text{
+					PointerEvents: core.PointerEventsNone,
+					Content:       "战斗伤害与治疗统计（DPS / HPS）",
+					Style:         core.Style{Color: core.RGB(0xf8fafc), FontSize: 15, FontWeight: core.FontWeightBold},
 				},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-						Children: []core.Node{
-							core.Text{Content: "战斗伤害与治疗统计（DPS / HPS）", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 15, FontWeight: core.FontWeightBold}},
 							base.Button{
 								TestID: "meter-close",
 								OnPress: func(core.PressEvent) {
@@ -124,8 +115,5 @@ func (a *clientApp) meterModal() core.Node {
 					row(2),
 					row(3),
 					row(4),
-				},
-			},
-		},
-	}
+	})
 }

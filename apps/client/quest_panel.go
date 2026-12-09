@@ -121,38 +121,26 @@ func (a *clientApp) questModal() core.Node {
 		}
 	}
 
-	return core.View{
-		TestID: "quest-modal",
-		Style: core.Style{
-			Position:       core.Absolute,
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			Left:           core.Pt(0),
-			Background:     core.RGBA(0x020617, 0.56),
-			AlignItems:     core.AlignCenter,
-			JustifyContent: core.JustifyCenter,
-			Padding:        core.All(24),
-		},
-		Children: []core.Node{
-			core.View{
-				Style: core.Style{
-					Width:        core.Pt(620),
-					Background:   core.RGBA(0x0f172a, 0.96),
-					BorderWidth:  1.5,
-					BorderColor:  core.RGBA(0x64748b, 0.55),
-					CornerRadius: 16,
-					Padding:      core.All(18),
-					Gap:          12,
+	return a.draggableModalFrame("quest-modal", a.questWin, core.Style{
+		Width:        core.Pt(620),
+		Background:   core.RGB(0x0a0812),
+		BorderWidth:  1.5,
+		BorderColor:  core.RGB(0x6e54b5),
+		CornerRadius: 5,
+		Padding:      core.All(16),
+		Gap:          12,
+	}, []core.Node{
+		core.View{
+			TestID:        "quest-titlebar",
+			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
+			OnPan:         a.windowTitlePan(a.questWin),
+			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+			Children: []core.Node{
+				core.Text{
+					PointerEvents: core.PointerEventsNone,
+					Content:       "任务日志 · 主线与挑战",
+					Style:         core.Style{Color: core.RGB(0xf8fafc), FontSize: 16, FontWeight: core.FontWeightBold},
 				},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-						Children: []core.Node{
-							core.Text{
-								Content: "任务日志 · 主线与挑战",
-								Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 16, FontWeight: core.FontWeightBold},
-							},
 							base.Button{
 								TestID: "quest-close",
 								OnPress: func(core.PressEvent) {
@@ -176,8 +164,5 @@ func (a *clientApp) questModal() core.Node {
 						Style:    core.Style{Gap: 8},
 						Children: rows,
 					},
-				},
-			},
-		},
-	}
+	})
 }

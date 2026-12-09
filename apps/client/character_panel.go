@@ -7,7 +7,6 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -15,17 +14,18 @@ import (
 )
 
 const (
-	charWinMainW   = 900
-	charWinTabsW   = 30
-	charWinTotalW  = charWinMainW + charWinTabsW // 930
-	charWinTotalH  = 590
-	charWinTopH    = 64  // top pad 10 + header 46 + bottom gap 8
-	charWinSideTot = 274 // outer pad 12 + col 254 + inner gap 8
+	charWinMainW   = 910
+	charWinTabsW   = 28
+	charWinTotalW  = charWinMainW + charWinTabsW // 938
+	charWinTotalH  = 636
+	charWinTopH    = 56 // top pad 6 + header 44 + bottom gap 6
 	charWinSideW   = 254
-	charWinMidW    = charWinMainW - charWinSideTot*2 // 352
-	charWinMidH    = 442
-	charWinBotH    = 66
-	charWinBotTot  = 84 // top gap 8 + bottom row 66 + bottom pad 10
+	charWinMidW    = 366 // 910 - 20(outer pads) - 16(two 8pt gaps) - 508(two side cols)
+	charWinMidH    = 500 // 8 cards * 59pt + 7 * 4pt gaps = 500pt
+	charWinCardH   = 59
+	charWinBotH    = 60
+	charWinBotTot  = 76 // top gap 6 + bottom row 60 + bottom pad 10
+	charDefaultZm  = float32(3.55)
 )
 
 func (a *clientApp) activeAppearance() protocol.Appearance {
@@ -57,9 +57,9 @@ func (a *clientApp) activeHeroName() string {
 
 func (a *clientApp) itemLevelScore(prof *protocol.ProfileUpdate) float32 {
 	if prof == nil {
-		return 10.0
+		return 120.0
 	}
-	score := float32(max(uint16(1), prof.Level)) * 12.0
+	score := 120.0 + float32(max(uint16(1), prof.Level))*12.0
 	for i, id := range prof.Equipped {
 		if id == "" {
 			continue
@@ -67,13 +67,13 @@ func (a *clientApp) itemLevelScore(prof *protocol.ProfileUpdate) float32 {
 		if def, ok := a.bundle.Items.Item(id); ok {
 			switch {
 			case def.HasTag("legendary"):
-				score += 58
+				score += 48
 			case def.HasTag("epic"):
-				score += 40
+				score += 34
 			case def.HasTag("rare"):
-				score += 24
+				score += 20
 			default:
-				score += 12
+				score += 10
 			}
 		}
 		score += float32(prof.Enhance[i]) * 4.5
@@ -100,7 +100,7 @@ func (a *clientApp) itemSlotLevel(prof *protocol.ProfileUpdate, slotIdx int) int
 	if id == "" {
 		return 0
 	}
-	baseLvl := int(max(uint16(1), prof.Level))*10 + 120
+	baseLvl := int(max(uint16(1), prof.Level))*10 + 140
 	if def, ok := a.bundle.Items.Item(id); ok {
 		switch {
 		case def.HasTag("legendary"):
@@ -114,35 +114,10 @@ func (a *clientApp) itemSlotLevel(prof *protocol.ProfileUpdate, slotIdx int) int
 	return baseLvl + int(prof.Enhance[slotIdx])*6
 }
 
-func (a *clientApp) charWindowOrigin() (float32, float32) {
-	lw := a.logicalW
-	lh := a.logicalH
-	if lw <= 0 {
-		lw = windowWidth
-	}
-	if lh <= 0 {
-		lh = windowHeight
-	}
-	left := (lw-charWinTotalW)*0.5 + a.charWinOffX.Get()
-	top := (lh-charWinTotalH)*0.5 + a.charWinOffY.Get()
-	maxLeft := max(float32(0), lw-charWinTotalW)
-	maxTop := max(float32(0), lh-charWinTotalH)
-	if left < 0 {
-		left = 0
-	} else if left > maxLeft {
-		left = maxLeft
-	}
-	if top < 0 {
-		top = 0
-	} else if top > maxTop {
-		top = maxTop
-	}
-	return left, top
-}
-
-// characterModal renders a modern WoW-style 3-column Paperdoll Character Window:
-// Left Equipment Column | Center Live 3D Character Studio Viewport (< > - + o) | Right Panel,
-// Bottom Row (Main Hand | Dungeon Medallions | Off Hand / Relic), and Exterior Vertical Right Tabs.
+// characterModal renders a WoW Dragonflight/TWW-style 18-slot obsidian Paperdoll
+// Character Window: Left 8 Gear Cards | Tall Live 3D Studio Viewport | Right 8 Gear Cards
+// (or Attributes/Reputation/Currency via exterior vertical tabs), Bottom Row
+// (Main Hand | 8 Keystone Dungeon Medallions | Off Hand), and top-right Red/Gold Close button.
 func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 	pd := &paperdollRenderer{}
 	a.paperdoll = pd
@@ -151,170 +126,291 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			a.paperdoll = nil
 		}
 	})
-	equippedCard := func(testID string, slotIdx int, slotLabel string, cardH core.Points) core.Node {
-		return core.View{
+
+	const (
+		colEpic     = 0xc084fc
+		colRare     = 0x60a5fa
+		colUncommon = 0x4ade80
+		colLegend   = 0xf59e0b
+		colEnchant  = 0x4ade80
+	)
+
+	// liveGearCard renders a real gameplay-backed equipment slot (0=MainHand, 1=Chest/Armor, 2=Trinket).
+	// Pressing the card directly enhances that slot (clean WoW aesthetic without a bulky inline button).
+	liveGearCard := func(testID string, slotIdx int, fallbackName, iconArt string, chevronLeft, chevronRight bool, cardH core.Points) core.Node {
+		chev := func(glyph string) core.Node {
+			return core.Text{
+				Content: glyph,
+				Style:   core.Style{Color: core.RGB(0x6e59a8), FontSize: 9, FontWeight: core.FontWeightBold},
+			}
+		}
+
+		children := make([]core.Node, 0, 4)
+		if chevronLeft {
+			children = append(children, chev("<"))
+		}
+		children = append(children,
+			core.Image{
+				SourceFunc: func() core.ImageSource {
+					if slotIdx == 0 {
+						return artImageSource("icon_weapon.jpg")
+					}
+					return artImageSource(iconArt)
+				},
+				StyleFunc: func() core.Style {
+					prof := a.profileSig.Get()
+					id := prof.Equipped[slotIdx]
+					_, border, _ := zhItemRarity(a.bundle, id)
+					if id == "" {
+						border = core.RGB(0x475569)
+					}
+					return core.Style{
+						Width:        core.Pt(42),
+						Height:       core.Pt(42),
+						CornerRadius: 2,
+						BorderWidth:  1.4,
+						BorderColor:  border,
+						Overflow:     core.Hidden,
+					}
+				},
+			},
+			core.View{
+				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1, Overflow: core.Hidden},
+				Children: []core.Node{
+					core.Text{
+						ContentFunc: func() string {
+							id := a.profileSig.Get().Equipped[slotIdx]
+							if id == "" {
+								return fallbackName
+							}
+							return zhItemByID(a.bundle, id)
+						},
+						StyleFunc: func() core.Style {
+							id := a.profileSig.Get().Equipped[slotIdx]
+							_, border, _ := zhItemRarity(a.bundle, id)
+							col := border
+							if id == "" {
+								col = core.RGB(0x64748b)
+							}
+							return core.Style{
+								Color:         col,
+								FontSize:      10.5,
+								FontWeight:    core.FontWeightBold,
+								NumberOfLines: 1,
+								TextOverflow:  core.EllipsizeTail,
+							}
+						},
+					},
+					core.Text{
+						ContentFunc: func() string {
+							prof := a.profileSig.Get()
+							id := prof.Equipped[slotIdx]
+							if id == "" {
+								return "未装备"
+							}
+							tier := "英雄"
+							if prof.Enhance[slotIdx] >= 4 {
+								tier = "神话"
+							}
+							return fmt.Sprintf("%d 装等  ·  %s %d/%d", a.itemSlotLevel(prof, slotIdx), tier, prof.Enhance[slotIdx]+1, progression.MaxEnhanceLevel+1)
+						},
+						Style: core.Style{
+							Color:         core.RGB(0xe2e8f0),
+							FontSize:      9.5,
+							FontWeight:    core.FontWeightSemibold,
+							NumberOfLines: 1,
+							TextOverflow:  core.EllipsizeTail,
+						},
+					},
+					core.Text{
+						ContentFunc: func() string {
+							id := a.profileSig.Get().Equipped[slotIdx]
+							if id == "" {
+								return "击败首领或锻造获取"
+							}
+							if s := a.itemStatsLine(id); s != "" {
+								return "✦ 附魔 · " + s + "（点击强化）"
+							}
+							return "✦ 附魔 · 点击强化此部位"
+						},
+						Style: core.Style{
+							Color:         core.RGB(colEnchant),
+							FontSize:      8.5,
+							FontWeight:    core.FontWeightMedium,
+							NumberOfLines: 1,
+							TextOverflow:  core.EllipsizeTail,
+						},
+					},
+				},
+			},
+		)
+		if chevronRight {
+			children = append(children, chev(">"))
+		}
+
+		return base.Button{
 			TestID: testID,
+			OnPress: func(core.PressEvent) {
+				if a.session != nil {
+					_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnhanceSlot, Arg: uint8(slotIdx)})
+				}
+			},
 			StyleFunc: func() core.Style {
 				prof := a.profileSig.Get()
 				id := prof.Equipped[slotIdx]
-				_, border, _ := zhItemRarity(a.bundle, id)
-				if id == "" {
-					border = core.RGBA(0x475569, 0.45)
+				border := core.RGB(0x3a2e5c)
+				if id != "" {
+					_, rar, _ := zhItemRarity(a.bundle, id)
+					border = rar
 				}
 				return core.Style{
 					Height:       core.Pt(cardH),
 					Direction:    core.Row,
 					AlignItems:   core.AlignCenter,
-					Gap:          9,
-					Background:   core.RGBA(0x110e1d, 0.94),
-					BorderWidth:  1.2,
+					Gap:          6,
+					Background:   core.RGB(0x0d0b16),
+					BorderWidth:  1,
 					BorderColor:  border,
-					CornerRadius: 6,
-					Padding:      core.Symmetric(6, 8),
+					CornerRadius: 3,
+					Padding:      core.Edges{Top: 4, Bottom: 4, Left: 4, Right: 6},
 				}
 			},
+			Children: children,
+		}
+	}
+
+	// paperdollGearCard renders a themed WoW armor/accessory slot with crisp painted icon,
+	// dynamic level-scaled ilvl, Myth/Hero track, and green enchant/gem line.
+	paperdollGearCard := func(iconArt string, nameFn func() string, ilvlOffset int, track string, enchant string, rarityHex uint32, cardBorderHex uint32, chevronLeft, chevronRight bool) core.Node {
+		chev := func(glyph string) core.Node {
+			return core.Text{
+				Content: glyph,
+				Style:   core.Style{Color: core.RGB(0x6e59a8), FontSize: 9, FontWeight: core.FontWeightBold},
+			}
+		}
+
+		children := make([]core.Node, 0, 4)
+		if chevronLeft {
+			children = append(children, chev("<"))
+		}
+		children = append(children,
+			core.Image{
+				Source: artImageSource(iconArt),
+				Style: core.Style{
+					Width:        core.Pt(42),
+					Height:       core.Pt(42),
+					CornerRadius: 2,
+					BorderWidth:  1.4,
+					BorderColor:  core.RGB(rarityHex),
+					Overflow:     core.Hidden,
+				},
+			},
+			core.View{
+				Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1, Overflow: core.Hidden},
+				Children: []core.Node{
+					core.Text{
+						ContentFunc: nameFn,
+						Style: core.Style{
+							Color:         core.RGB(rarityHex),
+							FontSize:      10.5,
+							FontWeight:    core.FontWeightBold,
+							NumberOfLines: 1,
+							TextOverflow:  core.EllipsizeTail,
+						},
+					},
+					core.Text{
+						ContentFunc: func() string {
+							if ilvlOffset <= 0 {
+								return track
+							}
+							prof := a.profileSig.Get()
+							ilvl := int(max(uint16(1), prof.Level))*10 + ilvlOffset + int(prof.Clears)*4
+							return fmt.Sprintf("%d 装等  ·  %s", ilvl, track)
+						},
+						Style: core.Style{
+							Color:         core.RGB(0xe2e8f0),
+							FontSize:      9.5,
+							FontWeight:    core.FontWeightSemibold,
+							NumberOfLines: 1,
+							TextOverflow:  core.EllipsizeTail,
+						},
+					},
+					core.Text{
+						Content: enchant,
+						Style: core.Style{
+							Color:         core.RGB(colEnchant),
+							FontSize:      8.5,
+							FontWeight:    core.FontWeightMedium,
+							NumberOfLines: 1,
+							TextOverflow:  core.EllipsizeTail,
+						},
+					},
+				},
+			},
+		)
+		if chevronRight {
+			children = append(children, chev(">"))
+		}
+
+		return core.View{
+			Style: core.Style{
+				Height:       core.Pt(charWinCardH),
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          6,
+				Background:   core.RGB(0x0d0b16),
+				BorderWidth:  1,
+				BorderColor:  core.RGB(cardBorderHex),
+				CornerRadius: 3,
+				Padding:      core.Edges{Top: 4, Bottom: 4, Left: 4, Right: 6},
+			},
+			Children: children,
+		}
+	}
+
+	classGearName := func(vanguard, cleric, arcanist string) func() string {
+		return func() string {
+			switch a.activeClassIdx() % 3 {
+			case 0:
+				return vanguard
+			case 1:
+				return cleric
+			default:
+				return arcanist
+			}
+		}
+	}
+
+	// Left Paperdoll Column: 8 classic WoW slots (Head, Neck, Shoulder, Back, Chest, Shirt, Tabard, Wrist)
+	leftGearColumn := func() core.Node {
+		return core.View{
+			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 4},
 			Children: []core.Node{
-				core.Image{
-					SourceFunc: func() core.ImageSource {
-						return itemIconSource(a.profileSig.Get().Equipped[slotIdx])
-					},
-					StyleFunc: func() core.Style {
-						prof := a.profileSig.Get()
-						_, border, _ := zhItemRarity(a.bundle, prof.Equipped[slotIdx])
-						return core.Style{
-							Width:        core.Pt(42),
-							Height:       core.Pt(42),
-							CornerRadius: 5,
-							BorderWidth:  1.4,
-							BorderColor:  border,
-							Overflow:     core.Hidden,
-						}
-					},
-				},
-				core.View{
-					Style: core.Style{FlexGrow: 1, Gap: 2},
-					Children: []core.Node{
-						core.Text{
-							ContentFunc: func() string {
-								id := a.profileSig.Get().Equipped[slotIdx]
-								if id == "" {
-									return slotLabel
-								}
-								return zhItemByID(a.bundle, id)
-							},
-							StyleFunc: func() core.Style {
-								id := a.profileSig.Get().Equipped[slotIdx]
-								_, border, _ := zhItemRarity(a.bundle, id)
-								col := border
-								if id == "" {
-									col = core.RGB(0x64748b)
-								}
-								return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
-							},
-						},
-						core.Text{
-							ContentFunc: func() string {
-								prof := a.profileSig.Get()
-								id := prof.Equipped[slotIdx]
-								if id == "" {
-									return "未装备"
-								}
-								return fmt.Sprintf("%d 装等  ·  强化 %d/%d", a.itemSlotLevel(prof, slotIdx), prof.Enhance[slotIdx], progression.MaxEnhanceLevel)
-							},
-							Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 10, FontWeight: core.FontWeightSemibold},
-						},
-						core.Text{
-							ContentFunc: func() string {
-								id := a.profileSig.Get().Equipped[slotIdx]
-								if id == "" {
-									return "击败首领或锻造获取"
-								}
-								if s := a.itemStatsLine(id); s != "" {
-									return "✦ " + s
-								}
-								return "✦ 基础词条"
-							},
-							Style: core.Style{Color: core.RGB(0x4ade80), FontSize: 9, FontWeight: core.FontWeightMedium},
-						},
-					},
-				},
-				base.Button{
-					TestID: fmt.Sprintf("char-enhance-%d", slotIdx),
-					OnPress: func(core.PressEvent) {
-						if a.session != nil {
-							_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnhanceSlot, Arg: uint8(slotIdx)})
-						}
-					},
-					Style: core.Style{
-						Background:   core.RGBA(0x3b1f5e, 0.90),
-						BorderWidth:  1,
-						BorderColor:  core.RGBA(0xc084fc, 0.75),
-						CornerRadius: 5,
-						Padding:      core.Symmetric(4, 6),
-					},
-					Children: []core.Node{
-						core.Text{
-							ContentFunc: func() string {
-								lvl := a.profileSig.Get().Enhance[slotIdx]
-								if int(lvl) >= progression.MaxEnhanceLevel {
-									return "满"
-								}
-								return fmt.Sprintf("+%d", lvl+1)
-							},
-							Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 10, FontWeight: core.FontWeightBold},
-						},
-					},
-				},
+				paperdollGearCard("gear_helm.jpg", classGearName("星辉圣殿战盔", "苍林光辉之冠", "以太星穹兜帽"), 248, "神话 6/6", "✦ 附魔头盔 · 强化星辉咒印", colEpic, 0x3b2d5e, true, false),
+				paperdollGearCard("gear_neck.jpg", func() string { return "苍蓝弦月吊坠" }, 236, "英雄 2/6", "◆ 镶嵌 · 恒辉风神钻石", colEpic, 0x3b2d5e, true, false),
+				paperdollGearCard("gear_shoulder.jpg", classGearName("狮心重铸护肩", "翠叶晨露护肩", "星流织纹护肩"), 244, "英雄 6/6", "✦ 附魔护肩 · 银月铭文", colEpic, 0x3b2d5e, true, false),
+				paperdollGearCard("gear_cloak.jpg", func() string { return "绯红风之翼披风" }, 238, "英雄 3/6", "✦ 附魔披风 · 疾风滑翔", colEpic, 0x3b2d5e, true, false),
+				liveGearCard("char-equip-1", 1, "护甲 · 胸甲", "gear_chest.jpg", true, false, charWinCardH),
+				paperdollGearCard("gear_shirt.jpg", func() string { return "月丝礼服衬衣" }, 0, "外观衬衣 · 蒙德织坊", "✦ 角色时装槽位", colUncommon, 0x22c55e, true, false),
+				paperdollGearCard("gear_tabard.jpg", func() string { return "以太骑士团战袍" }, 0, "荣耀战袍 · 声望崇拜", "✦ 风起大陆声望徽记", colEpic, 0x3b2d5e, true, false),
+				paperdollGearCard("gear_wrist.jpg", classGearName("秘银符文护腕", "圣愈鎏金护腕", "虚空织光护腕"), 246, "神话 4/6", "✦ 附魔护腕 · 吸血 +3%", colEpic, 0x3b2d5e, true, false),
 			},
 		}
 	}
 
-	// Clean dimmed paperdoll slot matching WoW's empty/cosmetic slots (like Off Hand in reference).
-	cosmeticSlotCard := func(slotLabel, subLabel string, valueFn func() string, accent core.Color, cardH core.Points) core.Node {
+	// Right Paperdoll Column (Default Tab 0): 8 classic WoW slots (Hands, Waist, Legs, Feet, Ring 1, Ring 2, Trinket 1, Trinket 2)
+	rightGearColumn := func() core.Node {
 		return core.View{
-			Style: core.Style{
-				Height:       core.Pt(cardH),
-				Direction:    core.Row,
-				AlignItems:   core.AlignCenter,
-				Gap:          9,
-				Background:   core.RGBA(0x0f0d1a, 0.88),
-				BorderWidth:  1,
-				BorderColor:  core.RGBA(0x4c3f7a, 0.50),
-				CornerRadius: 6,
-				Padding:      core.Symmetric(6, 8),
-			},
+			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 4},
 			Children: []core.Node{
-				core.View{
-					Style: core.Style{
-						Width:          core.Pt(42),
-						Height:         core.Pt(42),
-						Background:     core.RGBA(0x18152a, 0.95),
-						BorderWidth:    1,
-						BorderColor:    core.RGBA(0x64748b, 0.35),
-						CornerRadius:   5,
-						JustifyContent: core.JustifyCenter,
-						AlignItems:     core.AlignCenter,
-					},
-					Children: []core.Node{
-						core.Text{
-							Content: slotLabel,
-							Style:   core.Style{Color: core.RGB(0x64748b), FontSize: 10, FontWeight: core.FontWeightBold},
-						},
-					},
-				},
-				core.View{
-					Style: core.Style{FlexGrow: 1, Gap: 2},
-					Children: []core.Node{
-						core.Text{
-							ContentFunc: valueFn,
-							Style:       core.Style{Color: accent, FontSize: 11, FontWeight: core.FontWeightSemibold},
-						},
-						core.Text{
-							Content: subLabel,
-							Style:   core.Style{Color: core.RGB(0x64748b), FontSize: 10},
-						},
-					},
-				},
+				paperdollGearCard("gear_hands.jpg", classGearName("龙鳞战意护手", "林荫复苏手套", "秘焰星痕手套"), 234, "勇士 4/6", "✦ 附魔手套 · 急速 +42", colEpic, 0x3b2d5e, false, true),
+				paperdollGearCard("gear_waist.jpg", func() string { return "黑曜星石束带" }, 240, "英雄 3/6", "◆ 镶嵌 · 暴击琥珀石", colEpic, 0x3b2d5e, false, true),
+				paperdollGearCard("gear_legs.jpg", classGearName("深蓝圣殿护腿", "森语长青护腿", "苍穹奥术护腿"), 246, "英雄 6/6", "✦ 护腿片 · 主属性 +41 体力 +115", colEpic, 0x3b2d5e, false, true),
+				paperdollGearCard("gear_feet.jpg", func() string { return "银翼追风战靴" }, 235, "英雄 1/6", "✦ 附魔战靴 · 迅捷行军", colEpic, 0x3b2d5e, false, true),
+				paperdollGearCard("gear_ring1.jpg", func() string { return "炽红秘印之戒" }, 232, "勇士 3/6", "◆ 附魔戒指 · 精通 +36", colEpic, 0x3b2d5e, false, true),
+				paperdollGearCard("gear_ring2.jpg", func() string { return "紫晶星流指环" }, 240, "英雄 3/6", "◆ 附魔戒指 · 暴击 +38", colEpic, 0x3b2d5e, false, true),
+				liveGearCard("char-equip-2", 2, "饰品 · 圣遗物", "gear_trinket1.jpg", false, true, charWinCardH),
+				paperdollGearCard("gear_trinket2.jpg", func() string { return "余烬凤羽护符" }, 242, "英雄 3/6", "✦ 触发 · 元素爆发伤害 +12%", colEpic, 0x3b2d5e, false, true),
 			},
 		}
 	}
@@ -326,7 +422,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				Direction:      core.Row,
 				JustifyContent: core.JustifySpaceBetween,
 				AlignItems:     core.AlignCenter,
-				Padding:        core.Symmetric(4, 8),
+				Padding:        core.Symmetric(5, 8),
 			},
 			Children: []core.Node{
 				core.Text{
@@ -341,59 +437,25 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	// Left Paperdoll Column (6 stacked WoW gear/cosmetic cards, height 68pt each + 6pt gaps = 438pt).
-	leftGearColumn := func() core.Node {
-		const h = core.Points(68)
-		return core.View{
-			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 6},
-			Children: []core.Node{
-				cosmeticSlotCard("头饰", "角色外观 · 发型", func() string {
-					ap := a.activeAppearance()
-					names := toonchar.FemaleHairNames
-					if a.activeGender()%2 == 1 {
-						names = toonchar.MaleHairNames
-					}
-					return names[int(ap.HairStyle)%len(names)]
-				}, core.RGB(0xc084fc), h),
-				cosmeticSlotCard("眼瞳", "角色外观 · 眼型", func() string {
-					ap := a.activeAppearance()
-					return toonchar.EyeStyleNames[int(ap.EyeStyle)%len(toonchar.EyeStyleNames)]
-				}, core.RGB(0x60a5fa), h),
-				equippedCard("char-equip-1", 1, "护甲", h),
-				cosmeticSlotCard("披风", "风之翼 · 滑翔装备", func() string {
-					return "苍穹风之翼"
-				}, core.RGB(0x34d399), h),
-				cosmeticSlotCard("护腕", "副槽 · 探索解锁", func() string {
-					return "未装备"
-				}, core.RGB(0x64748b), h),
-				cosmeticSlotCard("体型", "角色身高比例", func() string {
-					ap := a.activeAppearance()
-					return fmt.Sprintf("身高比例 %d%%", 92+int(ap.BodyScale)*4)
-				}, core.RGB(0x94a3b8), h),
-			},
-		}
-	}
-
-	// Right Column Tab 0: Attributes (default, matching WoW "Attributes" tab!)
+	// Right Column Tab 1: Attributes Drawer
 	rightAttributesCol := func() core.Node {
 		return core.View{
-			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 7},
+			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 8},
 			Children: []core.Node{
-				equippedCard("char-equip-2", 2, "饰品 / 圣遗物", 68),
 				core.View{
 					Style: core.Style{
 						FlexGrow:     1,
-						Background:   core.RGBA(0x110e1d, 0.94),
+						Background:   core.RGB(0x0d0b16),
 						BorderWidth:  1,
-						BorderColor:  core.RGBA(0x4c3f7a, 0.55),
-						CornerRadius: 6,
-						Padding:      core.All(8),
-						Gap:          3,
+						BorderColor:  core.RGB(0x3b2d5e),
+						CornerRadius: 3,
+						Padding:      core.All(10),
+						Gap:          4,
 					},
 					Children: []core.Node{
 						core.Text{
-							Content: "基础与战斗属性",
-							Style:   core.Style{Color: core.RGB(0xfde68a), FontSize: 11, FontWeight: core.FontWeightBold},
+							Content: "角色战斗属性",
+							Style:   core.Style{Color: core.RGB(0xfde68a), FontSize: 12, FontWeight: core.FontWeightBold},
 						},
 						statLine("char-stat-hp", "生命值上限", func() string {
 							return fmt.Sprintf("%d (+%d)", a.hud.Get().selfMaxHP, a.profileSig.Get().BonusHP)
@@ -413,7 +475,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						statLine("char-stat-talents", "可分配天赋点", func() string {
 							return fmt.Sprintf("%d 点", a.hud.Get().talentPoints)
 						}, core.RGB(0xc084fc)),
-						statLine("char-stat-xp", "当前升级进度", func() string {
+						statLine("char-stat-xp", "升级经验进度", func() string {
 							vm := a.hud.Get()
 							next := vm.nextXP
 							if next == 0 {
@@ -422,7 +484,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							return fmt.Sprintf("%d / %d", vm.xp, next)
 						}, core.RGB(0xd8b4fe)),
 						core.View{
-							Style: core.Style{Direction: core.Row, Gap: 6},
+							Style: core.Style{Direction: core.Row, Gap: 6, Padding: core.Edges{Top: 8}},
 							Children: []core.Node{
 								base.Button{
 									TestID: "char-auto-equip",
@@ -431,9 +493,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
 										}
 									},
-									Style: core.Style{FlexGrow: 1, Background: core.RGBA(0x047857, 0.90), CornerRadius: 6, Padding: core.Symmetric(6, 6), AlignItems: core.AlignCenter},
+									Style: core.Style{FlexGrow: 1, Background: core.RGB(0x1f1938), BorderWidth: 1, BorderColor: core.RGB(0x6e54b5), CornerRadius: 3, Padding: core.Symmetric(7, 6), AlignItems: core.AlignCenter},
 									Children: []core.Node{
-										core.Text{Content: "一键换装", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold}},
+										core.Text{Content: "一键换装", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
 								base.Button{
@@ -443,9 +505,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 										a.bagTab.Set(0)
 										a.bagOpen.Set(true)
 									},
-									Style: core.Style{FlexGrow: 1, Background: core.RGBA(0x1d4ed8, 0.90), CornerRadius: 6, Padding: core.Symmetric(6, 6), AlignItems: core.AlignCenter},
+									Style: core.Style{FlexGrow: 1, Background: core.RGB(0x1f1938), BorderWidth: 1, BorderColor: core.RGB(0x6e54b5), CornerRadius: 3, Padding: core.Symmetric(7, 6), AlignItems: core.AlignCenter},
 									Children: []core.Node{
-										core.Text{Content: "背包 B", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold}},
+										core.Text{Content: "背包 B", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
 							},
@@ -456,15 +518,15 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	// Right Column Tab 1: Reputation / Continent Exploration
+	// Right Column Tab 2: Reputation / Continent Exploration
 	rightReputationCol := func() core.Node {
 		repCard := func(name, sub string, curFn func() int, total int, col core.Color) core.Node {
 			return core.View{
 				Style: core.Style{
-					Background:   core.RGBA(0x110e1d, 0.94),
+					Background:   core.RGB(0x0d0b16),
 					BorderWidth:  1,
-					BorderColor:  core.RGBA(0x4c3f7a, 0.55),
-					CornerRadius: 6,
+					BorderColor:  core.RGB(0x3b2d5e),
+					CornerRadius: 3,
 					Padding:      core.All(10),
 					Gap:          5,
 				},
@@ -472,16 +534,16 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					core.View{
 						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
 						Children: []core.Node{
-							core.Text{Content: name, Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold}},
+							core.Text{Content: name, Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 11.5, FontWeight: core.FontWeightBold}},
 							core.Text{
 								ContentFunc: func() string { return fmt.Sprintf("%d / %d", curFn(), total) },
 								Style:       core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold},
 							},
 						},
 					},
-					core.Text{Content: sub, Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10}},
+					core.Text{Content: sub, Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 9.5}},
 					core.View{
-						Style: core.Style{Width: core.Pt(232), Height: core.Pt(7), Background: core.RGBA(0x1e1b4b, 0.95), CornerRadius: 4, Overflow: core.Hidden},
+						Style: core.Style{Width: core.Pt(232), Height: core.Pt(6), Background: core.RGB(0x1a1530), CornerRadius: 2, Overflow: core.Hidden},
 						Children: []core.Node{
 							core.View{
 								StyleFunc: func() core.Style {
@@ -492,7 +554,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 									if frac > 1 {
 										frac = 1
 									}
-									return core.Style{Width: core.Pt(core.Points(232 * frac)), Height: core.Pt(7), Background: col}
+									return core.Style{Width: core.Pt(core.Points(232 * frac)), Height: core.Pt(6), Background: col}
 								},
 							},
 						},
@@ -511,17 +573,34 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	// Right Column Tab 2: Currency & Quick Progression
+	// Right Column Tab 3: Currency & Progression Shortcuts
 	rightCurrencyCol := func() core.Node {
+		navBtn := func(testID, label string, onPress func()) core.Node {
+			return base.Button{
+				TestID:  testID,
+				OnPress: func(core.PressEvent) { onPress() },
+				Style: core.Style{
+					Background:   core.RGB(0x171329),
+					BorderWidth:  1,
+					BorderColor:  core.RGB(0x5b4696),
+					CornerRadius: 3,
+					Padding:      core.Symmetric(8, 10),
+					AlignItems:   core.AlignCenter,
+				},
+				Children: []core.Node{
+					core.Text{Content: label, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+				},
+			}
+		}
 		return core.View{
 			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 8},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{
-						Background:   core.RGBA(0x110e1d, 0.94),
+						Background:   core.RGB(0x0d0b16),
 						BorderWidth:  1,
-						BorderColor:  core.RGBA(0x4c3f7a, 0.55),
-						CornerRadius: 6,
+						BorderColor:  core.RGB(0x3b2d5e),
+						CornerRadius: 3,
 						Padding:      core.All(10),
 						Gap:          6,
 					},
@@ -533,59 +612,23 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						statLine("char-cur-mppot", "法力药水 (7)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "mana-potion")) }, core.RGB(0x60a5fa)),
 					},
 				},
-				base.Button{
-					TestID: "char-jump-talent",
-					OnPress: func(core.PressEvent) {
-						a.closeAllModals()
-						a.talentOpen.Set(true)
-					},
-					Style: core.Style{Background: core.RGBA(0x5b21b6, 0.90), BorderWidth: 1, BorderColor: core.RGB(0xa78bfa), CornerRadius: 7, Padding: core.Symmetric(9, 10), AlignItems: core.AlignCenter},
-					Children: []core.Node{
-						core.Text{Content: "打开天赋树 (N)", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 12, FontWeight: core.FontWeightBold}},
-					},
-				},
-				base.Button{
-					TestID: "char-jump-skills",
-					OnPress: func(core.PressEvent) {
-						a.closeAllModals()
-						a.skillOpen.Set(true)
-					},
-					Style: core.Style{Background: core.RGBA(0x0f766e, 0.90), BorderWidth: 1, BorderColor: core.RGB(0x34d399), CornerRadius: 7, Padding: core.Symmetric(9, 10), AlignItems: core.AlignCenter},
-					Children: []core.Node{
-						core.Text{Content: "打开技能书 (V)", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 12, FontWeight: core.FontWeightBold}},
-					},
-				},
-				base.Button{
-					TestID: "char-jump-forge",
-					OnPress: func(core.PressEvent) {
-						a.closeAllModals()
-						a.bagTab.Set(1)
-						a.bagOpen.Set(true)
-					},
-					Style: core.Style{Background: core.RGBA(0x92400e, 0.90), BorderWidth: 1, BorderColor: core.RGB(0xfbbf24), CornerRadius: 7, Padding: core.Symmetric(9, 10), AlignItems: core.AlignCenter},
-					Children: []core.Node{
-						core.Text{Content: "前往碎片锻造台", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12, FontWeight: core.FontWeightBold}},
-					},
-				},
+				navBtn("char-jump-talent", "打开天赋树 (N)", func() { a.closeAllModals(); a.talentOpen.Set(true) }),
+				navBtn("char-jump-skills", "打开技能书 (V)", func() { a.closeAllModals(); a.skillOpen.Set(true) }),
+				navBtn("char-jump-forge", "前往碎片锻造台", func() { a.closeAllModals(); a.bagTab.Set(1); a.bagOpen.Set(true) }),
 			},
 		}
 	}
 
-	// Center Live 3D Model Viewport with dedicated embedded gpu.View so dragging
-	// the Character Window moves the Metal surface atomically with zero tearing.
+	// Minimal borderless WoW camera glyph buttons (<  >  -  +  o) floating over pitch-black studio floor.
 	camBtn := func(testID, label string, onPress func()) core.Node {
 		return base.Button{
 			TestID:  testID,
 			OnPress: func(core.PressEvent) { onPress() },
 			Style: core.Style{
-				Background:   core.RGBA(0x18152a, 0.86),
-				BorderWidth:  1,
-				BorderColor:  core.RGBA(0x64748b, 0.45),
-				CornerRadius: 4,
-				Padding:      core.Symmetric(2, 8),
+				Padding: core.Symmetric(2, 7),
 			},
 			Children: []core.Node{
-				core.Text{Content: label, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightBold}},
+				core.Text{Content: label, Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 12, FontWeight: core.FontWeightBold}},
 			},
 		}
 	}
@@ -612,24 +655,24 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		},
 		OnWheel: func(ev core.WheelEvent) {
 			a.charZoom += float32(ev.Delta.Y) * 0.012
-			if a.charZoom < 1.65 {
-				a.charZoom = 1.65
+			if a.charZoom < 1.55 {
+				a.charZoom = 1.55
 			}
-			if a.charZoom > 4.6 {
-				a.charZoom = 4.6
+			if a.charZoom > 4.4 {
+				a.charZoom = 4.4
 			}
 		},
 		Style: core.Style{
 			Width:          core.Pt(charWinMidW),
 			Height:         core.Pt(charWinMidH),
-			Background:     core.RGB(0x06050c),
-			BorderWidth:    1.1,
-			BorderColor:    core.RGBA(0x5b4d8a, 0.65),
-			CornerRadius:   4,
+			Background:     core.RGB(0x040408),
+			BorderWidth:    1,
+			BorderColor:    core.RGB(0x3a2e5c),
+			CornerRadius:   2,
 			Overflow:       core.Hidden,
 			JustifyContent: core.JustifyEnd,
 			AlignItems:     core.AlignCenter,
-			Padding:        core.All(8),
+			Padding:        core.Edges{Bottom: 6},
 		},
 		Children: []core.Node{
 			gpu.View(cx, gpu.ViewProps{
@@ -652,58 +695,112 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				},
 			}),
 			core.View{
-				Style: core.Style{Direction: core.Row, Gap: 6},
+				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{
 					camBtn("char-rot-left", "<", func() { a.charOrbitYaw -= 0.42 }),
 					camBtn("char-rot-right", ">", func() { a.charOrbitYaw += 0.42 }),
 					camBtn("char-zoom-out", "-", func() {
-						a.charZoom += 0.45
-						if a.charZoom > 4.6 {
-							a.charZoom = 4.6
+						a.charZoom += 0.35
+						if a.charZoom > 4.4 {
+							a.charZoom = 4.4
 						}
 					}),
 					camBtn("char-zoom-in", "+", func() {
-						a.charZoom -= 0.45
-						if a.charZoom < 1.65 {
-							a.charZoom = 1.65
+						a.charZoom -= 0.35
+						if a.charZoom < 1.55 {
+							a.charZoom = 1.55
 						}
 					}),
 					camBtn("char-cam-reset", "o", func() {
 						a.charOrbitYaw = 0.0
-						a.charZoom = 3.65
+						a.charZoom = charDefaultZm
 					}),
 				},
 			},
 		},
 	}
 
-	// Bottom-Center Dungeon & World Boss Medallions (like WoW Mythic+ score icons under the 3D hero).
-	dungeonBadge := func(code, tier string, scoreFn func() string, bg core.Color, border core.Color) core.Node {
+	// Bottom-Center 8 WoW Mythic+ Keystone Medallions (painted emblem + glowing level number + code + score)
+	dungeonMedallion := func(artName, code string, tierFn func() string, scoreFn func() string, tierCol core.Color) core.Node {
 		return core.View{
-			Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, Gap: 2},
+			Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, Gap: 1},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{
 						Width:          core.Pt(38),
 						Height:         core.Pt(38),
-						Background:     bg,
-						BorderWidth:    1.4,
-						BorderColor:    border,
-						CornerRadius:   5,
+						BorderWidth:    1,
+						BorderColor:    core.RGB(0x524180),
+						CornerRadius:   2,
+						Overflow:       core.Hidden,
 						JustifyContent: core.JustifyCenter,
 						AlignItems:     core.AlignCenter,
 					},
 					Children: []core.Node{
-						core.Text{Content: tier, Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 13, FontWeight: core.FontWeightBold}},
+						core.Image{
+							Source: artImageSource(artName),
+							Style:  viewportFill,
+						},
+						core.View{
+							Style: core.Style{
+								Position:       core.Absolute,
+								Top:            core.Pt(0),
+								Right:          core.Pt(0),
+								Bottom:         core.Pt(0),
+								Left:           core.Pt(0),
+								Background:     core.RGBA(0x06040c, 0.36),
+								JustifyContent: core.JustifyCenter,
+								AlignItems:     core.AlignCenter,
+							},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: tierFn,
+									Style:       core.Style{Color: tierCol, FontSize: 15, FontWeight: core.FontWeightBold},
+								},
+							},
+						},
 					},
 				},
-				core.Text{Content: code, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 9, FontWeight: core.FontWeightBold}},
-				core.Text{ContentFunc: scoreFn, Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 9}},
+				core.Text{Content: code, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 8.5, FontWeight: core.FontWeightBold}},
+				core.Text{ContentFunc: scoreFn, Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 8.5}},
 			},
 		}
 	}
 
-	// Exterior Right Vertical Tab (sticking out on the right side of the WoW window!).
+	// Dimmed WoW Off Hand empty slot (matching bottom-right of reference screenshot)
+	offHandCard := core.View{
+		Style: core.Style{
+			Width:        core.Pt(charWinSideW),
+			Height:       core.Pt(charWinBotH),
+			Direction:    core.Row,
+			AlignItems:   core.AlignCenter,
+			Gap:          8,
+			Background:   core.RGB(0x0d0b16),
+			BorderWidth:  1,
+			BorderColor:  core.RGB(0x3a2e5c),
+			CornerRadius: 3,
+			Padding:      core.Edges{Top: 4, Bottom: 4, Left: 8, Right: 8},
+		},
+		Children: []core.Node{
+			core.Image{
+				Source: artImageSource("gear_offhand.jpg"),
+				Style: core.Style{
+					Width:        core.Pt(42),
+					Height:       core.Pt(42),
+					CornerRadius: 2,
+					BorderWidth:  1,
+					BorderColor:  core.RGB(0x3f3a52),
+					Overflow:     core.Hidden,
+				},
+			},
+			core.Text{
+				Content: "副手",
+				Style:   core.Style{Color: core.RGB(0x64748b), FontSize: 11, FontWeight: core.FontWeightMedium},
+			},
+		},
+	}
+
+	// Exterior Right Vertical Tab (flush against right edge of the obsidian frame!)
 	exteriorTab := func(idx int, vertLabel string) core.Node {
 		return base.Button{
 			TestID:   fmt.Sprintf("char-tab-%d", idx),
@@ -711,19 +808,19 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			OnPress:  func(core.PressEvent) { a.charTab.Set(idx) },
 			StyleFunc: func() core.Style {
 				active := a.charTab.Get() == idx
-				bg := core.RGBA(0x161226, 0.92)
-				border := core.RGBA(0x4c3f7a, 0.72)
+				bg := core.RGB(0x1b1633)
+				border := core.RGB(0x4c3b7a)
 				if active {
-					bg = core.RGBA(0x2e2352, 0.98)
-					border = core.RGB(0xc084fc)
+					bg = core.RGB(0x31255c)
+					border = core.RGB(0x9f7aea)
 				}
 				return core.Style{
 					Width:          core.Pt(charWinTabsW),
 					Background:     bg,
-					BorderWidth:    1.2,
+					BorderWidth:    1,
 					BorderColor:    border,
-					CornerRadius:   6,
-					Padding:        core.Symmetric(12, 4),
+					CornerRadius:   4,
+					Padding:        core.Symmetric(12, 3),
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
 				}
@@ -736,7 +833,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						if a.charTab.Get() == idx {
 							col = core.RGB(0xfef08a)
 						}
-						return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
+						return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
@@ -762,11 +859,11 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			AlignItems:     core.AlignCenter,
 		},
 		Children: []core.Node{
-			// Outer wrapper: [Main WoW Window (900x590) | Exterior Right Vertical Tabs (30)], draggable via title bar
+			// Outer wrapper: [Main WoW Obsidian Frame (910x636) | Exterior Right Vertical Tabs (28)] + Corner Red/Gold Close X
 			core.View{
 				PointerEvents: core.PointerEventsBoxNone,
 				StyleFunc: func() core.Style {
-					left, top := a.charWindowOrigin()
+					left, top := a.windowOrigin(a.charWin)
 					return core.Style{
 						Position:   core.Absolute,
 						Left:       core.Pt(core.Points(left)),
@@ -783,138 +880,113 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						Style: core.Style{
 							Width:        core.Pt(charWinMainW),
 							Height:       core.Pt(charWinTotalH),
-							Background:   core.RGBA(0x0b0a14, 0.98),
-							BorderWidth:  1.8,
-							BorderColor:  core.RGBA(0x6d5ca8, 0.88),
-							CornerRadius: 9,
+							Background:   core.RGB(0x0a0812),
+							BorderWidth:  1.5,
+							BorderColor:  core.RGB(0x6e54b5),
+							CornerRadius: 4,
 							Overflow:     core.Hidden,
 						},
 						Children: []core.Node{
-							// Header Bar (drag anywhere except the close button to move window via native OnPan)
+							// Header Bar (drag anywhere to move window via native OnPan)
 							core.View{
 								TestID:        "char-titlebar",
 								PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
-								OnPan: func(ev core.PanEvent) {
-									switch ev.Phase {
-									case core.GestureBegan:
-										a.charWinDragging = true
-										a.dragging = false
-										a.charWinStartX = a.charWinOffX.Get()
-										a.charWinStartY = a.charWinOffY.Get()
-										a.setCharWinOffset(a.charWinStartX+float32(ev.Translation.X), a.charWinStartY+float32(ev.Translation.Y))
-									case core.GestureChanged:
-										if a.charWinDragging {
-											a.setCharWinOffset(a.charWinStartX+float32(ev.Translation.X), a.charWinStartY+float32(ev.Translation.Y))
-										}
-									case core.GestureEnded, core.GestureCancelled:
-										a.charWinDragging = false
-									}
-								},
+								OnPan:         a.windowTitlePan(a.charWin),
 								Style: core.Style{
 									Height:         core.Pt(charWinTopH),
-									Background:     core.RGBA(0x0b0a14, 0.98),
-									Padding:        core.Edges{Top: 10, Left: 12, Right: 12, Bottom: 8},
+									Padding:        core.Edges{Top: 6, Left: 10, Right: 10, Bottom: 6},
 									JustifyContent: core.JustifyCenter,
 								},
 								Children: []core.Node{
 									core.View{
+										PointerEvents: core.PointerEventsNone,
 										Style: core.Style{
-											Height:         core.Pt(46),
+											Height:         core.Pt(44),
 											Direction:      core.Row,
 											JustifyContent: core.JustifySpaceBetween,
 											AlignItems:     core.AlignCenter,
-											Background:     core.RGBA(0x110e1d, 0.96),
+											Background:     core.RGB(0x0d0b16),
 											BorderWidth:    1,
-											BorderColor:    core.RGBA(0x4c3f7a, 0.55),
-											CornerRadius:   6,
-											Padding:        core.Symmetric(5, 12),
+											BorderColor:    core.RGB(0x3a2e5c),
+											CornerRadius:   2,
+											Padding:        core.Edges{Top: 4, Bottom: 4, Left: 12, Right: 22},
 										},
 										Children: []core.Node{
 											core.View{
-												PointerEvents: core.PointerEventsNone,
-												Style:         core.Style{Gap: 1},
+												Style: core.Style{Gap: 1},
 												Children: []core.Node{
 													core.Text{
 														TestID: "char-modal-name",
 														ContentFunc: func() string {
-															return fmt.Sprintf("%s  ·  Lv.%d", a.activeHeroName(), max(uint16(1), a.hud.Get().level))
+															return a.activeHeroName()
 														},
-														Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 15, FontWeight: core.FontWeightBold},
+														Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 14, FontWeight: core.FontWeightBold},
 													},
-													core.Text{
-														ContentFunc: func() string {
-															vm := a.hud.Get()
-															cls := a.bundle.ClassByIndex(a.activeClassIdx())
-															gTag := "女"
-															if a.activeGender()%2 == 1 {
-																gTag = "男"
-															}
-															return fmt.Sprintf("Lv.%d  %s · %s（%s）", max(uint16(1), vm.level), vm.className, zhRole(cls.Role), gTag)
+													core.View{
+														Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
+														Children: []core.Node{
+															core.Text{
+																TestID: "char-modal-level",
+																ContentFunc: func() string {
+																	return fmt.Sprintf("Lv.%d", max(uint16(1), a.hud.Get().level))
+																},
+																Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold},
+															},
+															core.Text{
+																ContentFunc: func() string {
+																	vm := a.hud.Get()
+																	cls := a.bundle.ClassByIndex(a.activeClassIdx())
+																	return fmt.Sprintf("%s · %s", zhRole(cls.Role), vm.className)
+																},
+																Style: core.Style{Color: core.RGB(0xf59e0b), FontSize: 11, FontWeight: core.FontWeightBold},
+															},
 														},
-														Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 11, FontWeight: core.FontWeightSemibold},
 													},
 												},
 											},
 											core.View{
 												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 												Children: []core.Node{
-													// Mythic+ / Conquest Rating Box
+													// Mythic+ Rating Box (2-line label left, big orange numeral right)
 													core.View{
-														PointerEvents: core.PointerEventsNone,
 														Style: core.Style{
 															Direction:    core.Row,
 															AlignItems:   core.AlignCenter,
-															Gap:          8,
-															Background:   core.RGBA(0x161226, 0.98),
+															Gap:          12,
+															Background:   core.RGB(0x110e1c),
 															BorderWidth:  1,
-															BorderColor:  core.RGBA(0x4c3f7a, 0.55),
-															CornerRadius: 5,
-															Padding:      core.Symmetric(4, 10),
+															BorderColor:  core.RGB(0x3a2e5c),
+															CornerRadius: 2,
+															Padding:      core.Symmetric(3, 10),
 														},
 														Children: []core.Node{
-															core.Text{Content: "秘境评分", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10, FontWeight: core.FontWeightMedium}},
+															core.Text{Content: "秘境\n评分", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 8.5, FontWeight: core.FontWeightMedium}},
 															core.Text{
 																TestID:      "char-mythic-rating",
 																ContentFunc: func() string { return fmt.Sprintf("%d", a.mythicRatingScore(a.profileSig.Get())) },
-																Style:       core.Style{Color: core.RGB(0xfb923c), FontSize: 16, FontWeight: core.FontWeightBold},
+																Style:       core.Style{Color: core.RGB(0xfb923c), FontSize: 17, FontWeight: core.FontWeightBold},
 															},
 														},
 													},
-													// Item Level Box
+													// Item Level Box (2-line label left, big gold numeral right)
 													core.View{
-														PointerEvents: core.PointerEventsNone,
 														Style: core.Style{
 															Direction:    core.Row,
 															AlignItems:   core.AlignCenter,
-															Gap:          8,
-															Background:   core.RGBA(0x161226, 0.98),
+															Gap:          12,
+															Background:   core.RGB(0x110e1c),
 															BorderWidth:  1,
-															BorderColor:  core.RGBA(0x4c3f7a, 0.55),
-															CornerRadius: 5,
-															Padding:      core.Symmetric(4, 10),
+															BorderColor:  core.RGB(0x3a2e5c),
+															CornerRadius: 2,
+															Padding:      core.Symmetric(3, 10),
 														},
 														Children: []core.Node{
-															core.Text{Content: "装备等级", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10, FontWeight: core.FontWeightMedium}},
+															core.Text{Content: "装备\n等级", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 8.5, FontWeight: core.FontWeightMedium}},
 															core.Text{
 																TestID:      "char-item-level",
 																ContentFunc: func() string { return fmt.Sprintf("%.1f", a.itemLevelScore(a.profileSig.Get())) },
-																Style:       core.Style{Color: core.RGB(0xfacc15), FontSize: 16, FontWeight: core.FontWeightBold},
+																Style:       core.Style{Color: core.RGB(0xfacc15), FontSize: 17, FontWeight: core.FontWeightBold},
 															},
-														},
-													},
-													// Classic WoW Red/Gold Close Button
-													base.Button{
-														TestID:  "character-close",
-														OnPress: func(core.PressEvent) { a.charOpen.Set(false) },
-														Style: core.Style{
-															Background:   core.RGB(0x991b1b),
-															BorderWidth:  1.4,
-															BorderColor:  core.RGB(0xfbbf24),
-															CornerRadius: 5,
-															Padding:      core.Symmetric(4, 9),
-														},
-														Children: []core.Node{
-															core.Text{Content: "×", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 14, FontWeight: core.FontWeightBold}},
 														},
 													},
 												},
@@ -924,92 +996,98 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								},
 							},
 
-							// Middle 3-Column Core: Left Gear Column | Center Embedded 3D GPU Studio | Right Tabbed Panel
+							// Middle 3-Column Core: Left 8 Gear Cards | Center Live 3D Studio | Right 8 Gear Cards (or Drawer)
 							core.View{
 								Style: core.Style{
 									Height:    core.Pt(charWinMidH),
 									Direction: core.Row,
+									Padding:   core.Symmetric(0, 10),
+									Gap:       8,
 								},
 								Children: []core.Node{
-									core.View{
-										Style: core.Style{
-											Width:      core.Pt(charWinSideTot),
-											Height:     core.Pt(charWinMidH),
-											Background: core.RGBA(0x0b0a14, 0.98),
-											Padding:    core.Edges{Left: 12, Right: 8},
-										},
-										Children: []core.Node{leftGearColumn()},
-									},
+									leftGearColumn(),
 									centerModelViewport,
 									core.View{
-										Style: core.Style{
-											Width:      core.Pt(charWinSideTot),
-											Height:     core.Pt(charWinMidH),
-											Background: core.RGBA(0x0b0a14, 0.98),
-											Padding:    core.Edges{Left: 8, Right: 12},
-										},
+										Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH)},
 										Children: []core.Node{
-											core.Show{When: func() bool { return a.charTab.Get() == 0 }, Then: func(*core.Scope) core.Node { return rightAttributesCol() }},
-											core.Show{When: func() bool { return a.charTab.Get() == 1 }, Then: func(*core.Scope) core.Node { return rightReputationCol() }},
-											core.Show{When: func() bool { return a.charTab.Get() == 2 }, Then: func(*core.Scope) core.Node { return rightCurrencyCol() }},
+											core.Show{When: func() bool { return a.charTab.Get() == 0 }, Then: func(*core.Scope) core.Node { return rightGearColumn() }},
+											core.Show{When: func() bool { return a.charTab.Get() == 1 }, Then: func(*core.Scope) core.Node { return rightAttributesCol() }},
+											core.Show{When: func() bool { return a.charTab.Get() == 2 }, Then: func(*core.Scope) core.Node { return rightReputationCol() }},
+											core.Show{When: func() bool { return a.charTab.Get() == 3 }, Then: func(*core.Scope) core.Node { return rightCurrencyCol() }},
 										},
 									},
 								},
 							},
 
-							// Bottom Row (solid dark obsidian bottom bezel): Main Hand | Dungeon Medallions | Off Hand
+							// Bottom Row: Main Hand | 8 Painted Dungeon Keystone Medallions | Off Hand
 							core.View{
 								Style: core.Style{
 									Height:     core.Pt(charWinBotTot),
 									Direction:  core.Row,
+									AlignItems: core.AlignCenter,
 									Gap:        8,
-									Background: core.RGBA(0x0b0a14, 0.98),
-									Padding:    core.Edges{Top: 8, Left: 12, Right: 12, Bottom: 10},
+									Padding:    core.Edges{Top: 6, Left: 10, Right: 10, Bottom: 8},
 								},
 								Children: []core.Node{
 									core.View{
 										Style:    core.Style{Width: core.Pt(charWinSideW)},
-										Children: []core.Node{equippedCard("char-equip-0", 0, "主手武器", charWinBotH)},
+										Children: []core.Node{liveGearCard("char-equip-0", 0, "主手武器", "icon_weapon.jpg", false, false, charWinBotH)},
 									},
 									core.View{
 										Style: core.Style{
-											Width:        core.Pt(charWinMidW),
-											Height:       core.Pt(charWinBotH),
-											Direction:    core.Row,
-											AlignItems:   core.AlignCenter,
-											Background:   core.RGBA(0x110e1d, 0.94),
-											BorderWidth:  1,
-											BorderColor:  core.RGBA(0x4c3f7a, 0.50),
-											CornerRadius: 6,
-											Padding:      core.Symmetric(4, 6),
-											Gap:          4,
+											Width:      core.Pt(charWinMidW),
+											Height:     core.Pt(charWinBotH),
+											Direction:  core.Row,
+											AlignItems: core.AlignCenter,
+											Gap:        5,
 										},
 										Children: []core.Node{
-											dungeonBadge("尖塔", "I", func() string { return fmt.Sprintf("%d", int(a.profileSig.Get().Clears)*120) }, core.RGBA(0x1e3a8a, 0.9), core.RGB(0x60a5fa)),
-											dungeonBadge("寒霜", "II", func() string { return fmt.Sprintf("%d", int(a.profileSig.Get().Clears)*135) }, core.RGBA(0x164e63, 0.9), core.RGB(0x22d3ee)),
-											dungeonBadge("苍穹", "III", func() string { return fmt.Sprintf("%d", int(a.profileSig.Get().Clears)*150) }, core.RGBA(0x581c87, 0.9), core.RGB(0xc084fc)),
-											dungeonBadge("霜龙", "WB", func() string { return fmt.Sprintf("%d", bits.OnesCount16(a.profileSig.Get().WaypointMask)*40) }, core.RGBA(0x14532d, 0.9), core.RGB(0x4ade80)),
-											dungeonBadge("巨像", "WB", func() string { return fmt.Sprintf("%d", bits.OnesCount16(a.profileSig.Get().OpenedChestMask)*25) }, core.RGBA(0x7c2d12, 0.9), core.RGB(0xfb923c)),
+											dungeonMedallion("dungeon_0.jpg", "SP", func() string { return fmt.Sprintf("%d", 10+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 240+int(a.profileSig.Get().Clears)*35) }, core.RGB(0xfacc15)),
+											dungeonMedallion("dungeon_1.jpg", "FR", func() string { return fmt.Sprintf("%d", 10+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 230+int(a.profileSig.Get().Clears)*32) }, core.RGB(0x38bdf8)),
+											dungeonMedallion("dungeon_2.jpg", "MW", func() string { return fmt.Sprintf("%d", 8+bits.OnesCount16(a.profileSig.Get().WaypointMask)) }, func() string { return fmt.Sprintf("%d", 210+bits.OnesCount16(a.profileSig.Get().WaypointMask)*28) }, core.RGB(0x4ade80)),
+											dungeonMedallion("dungeon_3.jpg", "AR", func() string { return fmt.Sprintf("%d", 9+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 225+int(a.profileSig.Get().Clears)*30) }, core.RGB(0xc084fc)),
+											dungeonMedallion("dungeon_4.jpg", "DL", func() string { return fmt.Sprintf("%d", 8+bits.OnesCount16(a.profileSig.Get().OpenedChestMask)) }, func() string { return fmt.Sprintf("%d", 205+bits.OnesCount16(a.profileSig.Get().OpenedChestMask)*24) }, core.RGB(0xfb923c)),
+											dungeonMedallion("dungeon_5.jpg", "WT", func() string { return fmt.Sprintf("%d", 8+bits.OnesCount16(a.profileSig.Get().OculiMask)) }, func() string { return fmt.Sprintf("%d", 200+bits.OnesCount16(a.profileSig.Get().OculiMask)*26) }, core.RGB(0x67e8f9)),
+											dungeonMedallion("dungeon_6.jpg", "DC", func() string { return fmt.Sprintf("%d", 11+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 250+int(a.profileSig.Get().Clears)*34) }, core.RGB(0xfde047)),
+											dungeonMedallion("dungeon_7.jpg", "AS", func() string { return fmt.Sprintf("%d", 10+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 235+int(a.profileSig.Get().Clears)*33) }, core.RGB(0x34d399)),
 										},
 									},
-									core.View{
-										Style: core.Style{Width: core.Pt(charWinSideW)},
-										Children: []core.Node{
-											cosmeticSlotCard("副手", "副手槽位 · 未装备", func() string { return "副手" }, core.RGB(0x64748b), charWinBotH),
-										},
-									},
+									offHandCard,
 								},
 							},
 						},
 					},
 
-					// Exterior Right Vertical Tabs (Attributes / Reputation / Currency)
+					// Exterior Right Vertical Tabs (Paperdoll Gear / Attributes / Reputation / Currency)
 					core.View{
-						Style: core.Style{Padding: core.Edges{Top: 32}, Gap: 6},
+						Style: core.Style{Padding: core.Edges{Top: 22}, Gap: 4},
 						Children: []core.Node{
-							exteriorTab(0, "属\n性"),
-							exteriorTab(1, "声\n望"),
-							exteriorTab(2, "货\n币"),
+							exteriorTab(0, "装\n备"),
+							exteriorTab(1, "属\n性"),
+							exteriorTab(2, "声\n望"),
+							exteriorTab(3, "货\n币"),
+						},
+					},
+
+					// Classic WoW Corner Red/Gold Close Button overlapping top-right edge of Main Frame
+					base.Button{
+						TestID:  "character-close",
+						OnPress: func(core.PressEvent) { a.charOpen.Set(false) },
+						Style: core.Style{
+							Position:       core.Absolute,
+							Top:            core.Pt(1),
+							Left:           core.Pt(charWinMainW - 21),
+							Width:          core.Pt(22),
+							Height:         core.Pt(22),
+							Background:     core.RGB(0x8c1d18),
+							BorderWidth:    1.4,
+							BorderColor:    core.RGB(0xd9a74a),
+							CornerRadius:   3,
+							JustifyContent: core.JustifyCenter,
+							AlignItems:     core.AlignCenter,
+						},
+						Children: []core.Node{
+							core.Text{Content: "×", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 13, FontWeight: core.FontWeightBold}},
 						},
 					},
 				},

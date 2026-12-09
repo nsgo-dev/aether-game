@@ -150,11 +150,16 @@ type clientApp struct {
 	bagOpen         *core.Signal[bool]
 	charOpen        *core.Signal[bool]
 	charTab         *core.Signal[int]
-	charWinOffX     *core.Signal[float32]
-	charWinOffY     *core.Signal[float32]
-	charWinDragging bool
-	charWinStartX   float32
-	charWinStartY   float32
+	windows         []*windowDragState
+	charWin         *windowDragState
+	bagWin          *windowDragState
+	questWin        *windowDragState
+	mapWin          *windowDragState
+	skillWin        *windowDragState
+	talentWin       *windowDragState
+	shopWin         *windowDragState
+	meterWin        *windowDragState
+	dlgWin          *windowDragState
 	charPanStartYaw float32
 	charOrbitYaw    float32
 	charZoom        float32
@@ -162,6 +167,7 @@ type clientApp struct {
 	logicalW        float32
 	logicalH        float32
 	bagTab          *core.Signal[int]
+	bagShowPouches  *core.Signal[bool]
 	selectedBagSlot *core.Signal[int]
 	questOpen       *core.Signal[bool]
 	worldMapOpen    *core.Signal[bool]
@@ -330,12 +336,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		bagOpen:         core.NewSignal(cx, false),
 		charOpen:        core.NewSignal(cx, false),
 		charTab:         core.NewSignal(cx, 0),
-		charWinOffX:     core.NewSignal(cx, float32(0)),
-		charWinOffY:     core.NewSignal(cx, float32(0)),
-		charZoom:        3.65,
+		charZoom:        charDefaultZm,
 		logicalW:        windowWidth,
 		logicalH:        windowHeight,
 		bagTab:          core.NewSignal(cx, 0),
+		bagShowPouches:  core.NewSignal(cx, true),
 		selectedBagSlot: core.NewSignal(cx, 0),
 		questOpen:       core.NewSignal(cx, false),
 		worldMapOpen:    core.NewSignal(cx, false),
@@ -359,6 +364,16 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		camDist:         cameraDistance,
 		lastBGMZone:     -1,
 	}
+
+	app.charWin = app.newWindowDrag(cx, app.charOpen.Get, charWinTotalW, charWinTotalH)
+	app.bagWin = app.newWindowDrag(cx, app.bagOpen.Get, bagWinWidth, 430)
+	app.questWin = app.newWindowDrag(cx, app.questOpen.Get, 620, 480)
+	app.mapWin = app.newWindowDrag(cx, app.worldMapOpen.Get, 920, 560)
+	app.skillWin = app.newWindowDrag(cx, app.skillOpen.Get, 860, 520)
+	app.talentWin = app.newWindowDrag(cx, app.talentOpen.Get, 740, 440)
+	app.shopWin = app.newWindowDrag(cx, app.shopOpen.Get, 580, 420)
+	app.meterWin = app.newWindowDrag(cx, app.meterOpen.Get, 560, 360)
+	app.dlgWin = app.newWindowDrag(cx, func() bool { st := app.dlgState.Get(); return st != nil && st.open }, 680, 260)
 
 	if !opts.showLobby {
 		app.connect(opts.startInHub)
@@ -571,14 +586,10 @@ func (a *clientApp) step() {
 		a.pendingUseMP = false
 	}
 	if a.actions.JustPressed("bag") {
-		open := !a.bagOpen.Get()
-		a.closeAllModals()
-		a.bagOpen.Set(open)
+		a.bagOpen.Set(!a.bagOpen.Get())
 	}
 	if a.actions.JustPressed("character") {
-		open := !a.charOpen.Get()
-		a.closeAllModals()
-		a.charOpen.Set(open)
+		a.charOpen.Set(!a.charOpen.Get())
 	}
 	if a.actions.JustPressed("quest_log") {
 		open := !a.questOpen.Get()
@@ -1009,42 +1020,8 @@ func formatQuestTracker(prof protocol.ProfileUpdate) string {
 	return strings.Join(lines, "\n")
 }
 
-func (a *clientApp) pointInCharWindow(p core.Point) bool {
-	if !a.charOpen.Get() {
-		return false
-	}
-	left, top := a.charWindowOrigin()
-	x, y := float32(p.X), float32(p.Y)
-	return x >= left && x <= left+charWinTotalW && y >= top && y <= top+charWinTotalH
-}
-
-func (a *clientApp) setCharWinOffset(nx, ny float32) {
-	lw := a.logicalW
-	lh := a.logicalH
-	if lw <= 0 {
-		lw = windowWidth
-	}
-	if lh <= 0 {
-		lh = windowHeight
-	}
-	maxX := max(float32(0), (lw-charWinTotalW)*0.5)
-	maxY := max(float32(0), (lh-charWinTotalH)*0.5)
-	if nx < -maxX {
-		nx = -maxX
-	} else if nx > maxX {
-		nx = maxX
-	}
-	if ny < -maxY {
-		ny = -maxY
-	} else if ny > maxY {
-		ny = maxY
-	}
-	a.charWinOffX.Set(nx)
-	a.charWinOffY.Set(ny)
-}
-
 func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
-	if a.charWinDragging || a.pointInCharWindow(ev.PagePosition) {
+	if a.anyWindowDragging() || a.pointInAnyOpenWindow(ev.PagePosition) {
 		return
 	}
 	if ev.Button == core.MouseButtonLeft {
@@ -1056,7 +1033,7 @@ func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
 }
 
 func (a *clientApp) onMouseMove(ev core.MouseEvent) {
-	if a.charWinDragging {
+	if a.anyWindowDragging() {
 		return
 	}
 	if a.dragging && ev.PressedButton != core.MouseButtonLeft {
@@ -1101,7 +1078,7 @@ func (a *clientApp) onWheel(ev core.WheelEvent) {
 		}
 		return
 	}
-	if a.pointInCharWindow(ev.Position) {
+	if a.pointInAnyOpenWindow(ev.Position) {
 		return
 	}
 	if a.anyModalOpen() {
@@ -1126,9 +1103,15 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 	}
 
 	root := core.View{
-		TestID:      "aether-root",
-		Focusable:   func() bool { return true },
-		Style:       core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor, Overflow: core.Hidden},
+		TestID:    "aether-root",
+		Focusable: func() bool { return true },
+		Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor, Overflow: core.Hidden},
+		OnLayout: func(b core.Bounds) {
+			if b.Size.Width > 0 && b.Size.Height > 0 {
+				a.logicalW = float32(b.Size.Width)
+				a.logicalH = float32(b.Size.Height)
+			}
+		},
 		OnMouseDown: a.onMouseDown,
 		OnMouseMove: a.onMouseMove,
 		OnMouseUp:   a.onMouseUp,

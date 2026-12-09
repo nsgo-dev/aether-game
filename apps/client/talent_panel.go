@@ -93,36 +93,24 @@ func (a *clientApp) talentModal() core.Node {
 		}
 	}
 
-	return core.View{
-		TestID: "talent-modal",
-		Style: core.Style{
-			Position:       core.Absolute,
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			Left:           core.Pt(0),
-			Background:     core.RGBA(0x020617, 0.60),
-			AlignItems:     core.AlignCenter,
-			JustifyContent: core.JustifyCenter,
-			Padding:        core.All(24),
-		},
-		Children: []core.Node{
-			core.View{
-				Style: core.Style{
-					Width:        core.Pt(740),
-					Background:   core.RGBA(0x0f172a, 0.96),
-					BorderWidth:  1.5,
-					BorderColor:  core.RGBA(0x64748b, 0.55),
-					CornerRadius: 16,
-					Padding:      core.All(18),
-					Gap:          14,
-				},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
+	return a.draggableModalFrame("talent-modal", a.talentWin, core.Style{
+		Width:        core.Pt(740),
+		Background:   core.RGB(0x0a0812),
+		BorderWidth:  1.5,
+		BorderColor:  core.RGB(0x6e54b5),
+		CornerRadius: 5,
+		Padding:      core.All(16),
+		Gap:          14,
+	}, []core.Node{
+		core.View{
+			TestID:        "talent-titlebar",
+			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
+			OnPan:         a.windowTitlePan(a.talentWin),
+			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+			Children: []core.Node{
+				core.View{
+					PointerEvents: core.PointerEventsNone,
+					Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
 								Children: []core.Node{
 									core.Text{
 										ContentFunc: func() string {
@@ -200,8 +188,5 @@ func (a *clientApp) talentModal() core.Node {
 							},
 						},
 					},
-				},
-			},
-		},
-	}
+	})
 }

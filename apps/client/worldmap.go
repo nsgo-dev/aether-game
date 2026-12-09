@@ -277,36 +277,24 @@ func (a *clientApp) worldMapModal() core.Node {
 		}
 	}
 
-	return core.View{
-		TestID: "worldmap-modal",
-		Style: core.Style{
-			Position:       core.Absolute,
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			Left:           core.Pt(0),
-			Background:     core.RGBA(0x020617, 0.72),
-			AlignItems:     core.AlignCenter,
-			JustifyContent: core.JustifyCenter,
-			Padding:        core.All(16),
-		},
-		Children: []core.Node{
-			core.View{
-				Style: core.Style{
-					Width:        core.Pt(920),
-					Background:   core.RGBA(0x0f172a, 0.97),
-					BorderWidth:  1.6,
-					BorderColor:  core.RGBA(0xf4c45d, 0.45),
-					CornerRadius: 16,
-					Padding:      core.All(16),
-					Gap:          12,
-				},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{Gap: 2},
+	return a.draggableModalFrame("worldmap-modal", a.mapWin, core.Style{
+		Width:        core.Pt(920),
+		Background:   core.RGB(0x0a0812),
+		BorderWidth:  1.5,
+		BorderColor:  core.RGB(0x6e54b5),
+		CornerRadius: 5,
+		Padding:      core.All(14),
+		Gap:          10,
+	}, []core.Node{
+		core.View{
+			TestID:        "worldmap-titlebar",
+			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
+			OnPan:         a.windowTitlePan(a.mapWin),
+			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+			Children: []core.Node{
+				core.View{
+					PointerEvents: core.PointerEventsNone,
+					Style:         core.Style{Gap: 2},
 								Children: []core.Node{
 									core.Text{
 										Content: "风起大陆 · 640m × 640m 四生态开放世界大地图",
@@ -514,10 +502,7 @@ func (a *clientApp) worldMapModal() core.Node {
 							},
 						},
 					},
-				},
-			},
-		},
-	}
+	})
 }
 
 func (a *clientApp) handleWorldMapClick(sx, sy float32) {

@@ -262,15 +262,15 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	if dist > 4.8 {
 		dist = 4.8
 	}
-	focusY := float32(0.94) * bodyScale
+	focusY := float32(0.92) * bodyScale
 	if dist < 2.25 {
 		t := (2.25 - dist) / (2.25 - 1.55)
-		focusY = (0.94 + 0.48*t) * bodyScale
+		focusY = (0.92 + 0.50*t) * bodyScale
 	}
 
 	pdCam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, 0.56, float32(w)/float32(h), 0.1, 30.0)
 	orbit := scene3d.NewOrbitController(math3d.Vec3{Y: focusY}, dist)
-	orbit.SetAngles(yaw, 0.05)
+	orbit.SetAngles(yaw, 0.04)
 	orbit.Apply(pdCam)
 	r.camera.WriteCamera(pdCam)
 
@@ -324,7 +324,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		ColorAttachments: []gpu.ColorAttachment{{
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: core.RGB(0x06050c),
+			ClearColor: core.RGB(0x040408),
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			DepthLoadOp:  gpu.LoadClear,

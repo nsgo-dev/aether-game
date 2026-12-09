@@ -130,41 +130,44 @@ func (a *clientApp) dialogueOverlay() core.Node {
 		}
 	}
 
-	return core.View{
-		TestID: "dialogue-modal",
-		Style: core.Style{
-			Position:       core.Absolute,
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			Left:           core.Pt(0),
-			Background:     core.RGBA(0x020617, 0.36),
-			JustifyContent: core.JustifyEnd,
-			AlignItems:     core.AlignCenter,
-			Padding:        core.All(32),
-		},
-		Children: []core.Node{
-			core.View{
-				Style: core.Style{
-					Width:        core.Pt(680),
-					Background:   core.RGBA(0x0f172a, 0.95),
-					BorderWidth:  1.5,
-					BorderColor:  core.RGB(0xf4c45d),
-					CornerRadius: 14,
-					Padding:      core.All(18),
-					Gap:          12,
-				},
-				Children: []core.Node{
-					core.Text{
-						TestID: "dialogue-speaker",
-						ContentFunc: func() string {
-							if st := a.dlgState.Get(); st != nil {
-								return st.speaker
-							}
-							return ""
-						},
-						Style: core.Style{Color: core.RGB(0xfcd34d), FontSize: 14, FontWeight: core.FontWeightBold},
+	return a.draggableModalFrame("dialogue-modal", a.dlgWin, core.Style{
+		Width:        core.Pt(680),
+		Background:   core.RGB(0x0a0812),
+		BorderWidth:  1.5,
+		BorderColor:  core.RGB(0xd9a74a),
+		CornerRadius: 5,
+		Padding:      core.All(16),
+		Gap:          12,
+	}, []core.Node{
+		core.View{
+			TestID:        "dialogue-titlebar",
+			PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
+			OnPan:         a.windowTitlePan(a.dlgWin),
+			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+			Children: []core.Node{
+				core.Text{
+					TestID:        "dialogue-speaker",
+					PointerEvents: core.PointerEventsNone,
+					ContentFunc: func() string {
+						if st := a.dlgState.Get(); st != nil {
+							return st.speaker
+						}
+						return ""
 					},
+					Style: core.Style{Color: core.RGB(0xfcd34d), FontSize: 14, FontWeight: core.FontWeightBold},
+				},
+				base.Button{
+					TestID: "dialogue-close",
+					OnPress: func(core.PressEvent) {
+						a.dlgState.Set(&dialogueViewState{open: false})
+					},
+					Style: core.Style{Background: core.RGB(0x8c1d18), BorderWidth: 1.2, BorderColor: core.RGB(0xd9a74a), CornerRadius: 3, Padding: core.Symmetric(2, 7)},
+					Children: []core.Node{
+						core.Text{Content: "×", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12, FontWeight: core.FontWeightBold}},
+					},
+				},
+			},
+		},
 					core.Text{
 						TestID: "dialogue-text",
 						ContentFunc: func() string {
@@ -218,8 +221,5 @@ func (a *clientApp) dialogueOverlay() core.Node {
 							}
 						},
 					},
-				},
-			},
-		},
-	}
+	})
 }

@@ -1056,13 +1056,10 @@ func (a *clientApp) hudOverlay() core.Node {
 								Style: core.Style{Direction: core.Row, Gap: 4},
 								Children: []core.Node{
 									dockBtn("dock-char", "角色 C", func() bool { return a.charOpen.Get() }, func() {
-										open := !a.charOpen.Get()
-										a.closeAllModals()
-										a.charOpen.Set(open)
+										a.charOpen.Set(!a.charOpen.Get())
 									}),
 									dockBtn("dock-bag", "背包 B", func() bool { return a.bagOpen.Get() && a.bagTab.Get() == 0 }, func() {
 										open := !(a.bagOpen.Get() && a.bagTab.Get() == 0)
-										a.closeAllModals()
 										a.bagTab.Set(0)
 										a.bagOpen.Set(open)
 									}),

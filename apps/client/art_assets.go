@@ -68,8 +68,18 @@ func itemIconSource(itemID string) core.ImageSource {
 		return artImageSource("icon_potion_hp.jpg")
 	case "mana-potion":
 		return artImageSource("icon_potion_mp.jpg")
-	case "aether-shard", "frost-sigil", "astral-crown", "windsong-signet":
+	case "aether-shard":
 		return artImageSource("icon_shard.jpg")
+	case "knight-cuirass", "starweave-robe", "aether-aegis-plate", "astral-plate":
+		return artImageSource("gear_chest.jpg")
+	case "frostweave-mantle":
+		return artImageSource("gear_cloak.jpg")
+	case "windsong-signet":
+		return artImageSource("gear_ring2.jpg")
+	case "dawn-emblem", "sovereign-sigil":
+		return artImageSource("gear_trinket1.jpg")
+	case "crown-of-eternity":
+		return artImageSource("gear_helm.jpg")
 	default:
 		return artImageSource("icon_weapon.jpg")
 	}

@@ -178,9 +178,14 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 			cur.Zone, len(cur.Players), len(prof.Bag))
 	}
 
-	// Verify graphical Bag modal, 16 slots, Forge tab, Quest Log modal, and Minimap toggle.
-	if app.Find("id:bag-modal") == nil || app.Find("id:bag-slot-0") == nil || app.Find("id:equip-slot-0") == nil {
-		t.Fatal("expected graphical bag modal with 16 slots and 3 equipment slots")
+	// Verify WoW Bagnon-style All-in-One Bag modal, 48-slot grid, Forge tab, and native OnPan dragging!
+	if app.Find("id:bag-modal") == nil || app.Find("id:bag-slot-0") == nil || app.Find("id:bag-slot-15") == nil {
+		t.Fatal("expected WoW Bagnon-style bag modal with dense square slots")
+	}
+	app.DragAt("id:bag-titlebar", core.Point{X: 80, Y: 10}, core.Point{X: 60, Y: 25})
+	app.Advance(step)
+	if bx, by := state.bagWin.offX.Get(), state.bagWin.offY.Get(); bx < 55 || bx > 65 || by < 20 || by > 30 {
+		t.Fatalf("expected 1:1 bag window drag of (+60,+25), got off=(%.1f, %.1f)", bx, by)
 	}
 	app.Press("id:bag-slot-0")
 	app.Press("id:bag-tab-forge")
@@ -489,6 +494,35 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"icon_shard.jpg",
 		"icon_potion_hp.jpg",
 		"icon_potion_mp.jpg",
+		"gear_helm.jpg",
+		"gear_neck.jpg",
+		"gear_shoulder.jpg",
+		"gear_cloak.jpg",
+		"gear_chest.jpg",
+		"gear_shirt.jpg",
+		"gear_tabard.jpg",
+		"gear_wrist.jpg",
+		"gear_hands.jpg",
+		"gear_waist.jpg",
+		"gear_legs.jpg",
+		"gear_feet.jpg",
+		"gear_ring1.jpg",
+		"gear_ring2.jpg",
+		"gear_trinket1.jpg",
+		"gear_trinket2.jpg",
+		"gear_offhand.jpg",
+		"dungeon_0.jpg",
+		"dungeon_1.jpg",
+		"dungeon_2.jpg",
+		"dungeon_3.jpg",
+		"dungeon_4.jpg",
+		"dungeon_5.jpg",
+		"dungeon_6.jpg",
+		"dungeon_7.jpg",
+		"bag_pouch_0.jpg",
+		"bag_pouch_1.jpg",
+		"bag_pouch_2.jpg",
+		"bag_pouch_3.jpg",
 	}
 	for _, f := range artFiles {
 		img, err := decodeEmbeddedArtImage(f)
@@ -868,18 +902,21 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-viewport") == nil || app.Find("id:char-3d-gpu") == nil {
 		t.Fatal("expected WoW 3-column Paperdoll Character Window with embedded 3D gpu.View")
 	}
-	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") || !strings.Contains(nameNode.Text, "Lv.1") {
+	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") {
 		t.Fatalf("unexpected character window title: %q", nameNode.Text)
 	}
-	if app.Find("id:char-stat-hp") == nil || app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil {
-		t.Fatal("expected WoW paperdoll gear slots (weapon+armor) and attributes visible together")
+	if lvlNode := app.Find("id:char-modal-level"); !strings.Contains(lvlNode.Text, "Lv.1") {
+		t.Fatalf("unexpected character window level: %q", lvlNode.Text)
 	}
-	// Drag title bar by (+75, +35) via native OnPan (DragAt) and verify exact 1:1 tracking (no jump!).
-	app.DragAt("id:char-titlebar", core.Point{X: 60, Y: 20}, core.Point{X: 75, Y: 35})
+	if app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil || app.Find("id:char-equip-2") == nil {
+		t.Fatal("expected full 18-slot WoW paperdoll with mainhand, chest, and trinket visible by default")
+	}
+	// Drag title bar by (+75, +15) via native OnPan (DragAt) and verify exact 1:1 tracking (no jump!).
+	app.DragAt("id:char-titlebar", core.Point{X: 60, Y: 20}, core.Point{X: 75, Y: 15})
 	app.Advance(time.Second / 30)
-	gotX, gotY := state.charWinOffX.Get(), state.charWinOffY.Get()
-	if gotX < 70 || gotX > 80 || gotY < 30 || gotY > 40 {
-		t.Fatalf("expected 1:1 titlebar OnPan drag of (+75,+35) without jump, got off=(%.1f, %.1f)", gotX, gotY)
+	gotX, gotY := state.charWin.offX.Get(), state.charWin.offY.Get()
+	if gotX < 70 || gotX > 80 || gotY < 10 || gotY > 20 {
+		t.Fatalf("expected 1:1 titlebar OnPan drag of (+75,+15) without jump, got off=(%.1f, %.1f)", gotX, gotY)
 	}
 
 	// Drag center 3D model viewport horizontally via OnPan to rotate hero 360 degrees.
@@ -890,10 +927,15 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected dragging char-3d-viewport to rotate hero yaw, stayed %.3f", state.charOrbitYaw)
 	}
 
-	// Test model rotation & zoom controls (< > - + o) and Currency tab.
+	// Test model rotation & zoom controls (< > - + o), Attributes tab (1), and Currency tab (3).
 	app.Press("id:char-rot-right")
 	app.Press("id:char-zoom-in")
-	app.Press("id:char-tab-2")
+	app.Press("id:char-tab-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:char-stat-hp") == nil {
+		t.Fatal("expected Attributes exterior tab to show live combat stats")
+	}
+	app.Press("id:char-tab-3")
 	app.Advance(time.Second / 30)
 	if app.Find("id:char-cur-gold") == nil {
 		t.Fatal("expected Currency exterior tab to show gold and shards")
