@@ -66,15 +66,16 @@ type vrmWeaponGPUPart struct {
 }
 
 type vrmWardrobeGPUMeshes struct {
-	cx       *core.Scope
-	dev      *gpu.Device
-	charPipe *toonchar.Renderer
-	defaults *render3d.MaterialDefaults
-	rampTex  *render3d.GPUTexture
-	cpu      *vrmWardrobeCPUData
-	outlineW float32
-	mipmaps  bool
-	prefix   string
+	cx        *core.Scope
+	dev       *gpu.Device
+	charPipe  *toonchar.Renderer
+	defaults  *render3d.MaterialDefaults
+	rampTex   *render3d.GPUTexture
+	cpu       *vrmWardrobeCPUData
+	outlineW  float32
+	mipmaps   bool
+	maxTexDim int
+	prefix    string
 
 	outfits     map[string][]vrmWardrobeGPUPart
 	accessories []vrmWardrobeGPUPart
@@ -190,7 +191,7 @@ func uploadVRMWardrobeGPUMeshes(
 	outlineW float32,
 	prefix string,
 ) *vrmWardrobeGPUMeshes {
-	return newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, rampTex, base, outlineW, true, prefix)
+	return newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, rampTex, base, outlineW, true, 0, prefix)
 }
 
 // newVRMWardrobeGPUMeshes prepares lazy on-demand GPU upload for all 4 outfits and
@@ -205,6 +206,7 @@ func newVRMWardrobeGPUMeshes(
 	base *toonchar.VRMAvatar,
 	outlineW float32,
 	mipmaps bool,
+	maxTexDim int,
 	prefix string,
 ) *vrmWardrobeGPUMeshes {
 	cpu := cachedVRMWardrobeCPU(base)
@@ -220,6 +222,7 @@ func newVRMWardrobeGPUMeshes(
 		cpu:         cpu,
 		outlineW:    outlineW,
 		mipmaps:     mipmaps,
+		maxTexDim:   maxTexDim,
 		prefix:      prefix,
 		outfits:     make(map[string][]vrmWardrobeGPUPart, len(cpu.outfits)),
 		accessories: make([]vrmWardrobeGPUPart, 0, len(cpu.accessories)),
@@ -242,7 +245,11 @@ func (wm *vrmWardrobeGPUMeshes) uploadParts(tag string, src []toonchar.KilnWardr
 		}
 		var gtex *render3d.GPUTexture
 		if p.Albedo != nil {
-			gtex, _ = render3d.UploadTexture(wm.cx, wm.dev, p.Albedo, render3d.TextureUpload{
+			img := image.Image(p.Albedo)
+			if wm.maxTexDim > 0 {
+				img = cachedDownscaledRGBA(p.Albedo, wm.maxTexDim)
+			}
+			gtex, _ = render3d.UploadTexture(wm.cx, wm.dev, img, render3d.TextureUpload{
 				Label:    fmt.Sprintf("%s.%s.tex.%d.%s", wm.prefix, tag, i, p.Name),
 				SRGB:     true,
 				Mipmaps:  wm.mipmaps,
@@ -300,7 +307,11 @@ func (wm *vrmWardrobeGPUMeshes) weaponPartsFor(kind string) []vrmWeaponGPUPart {
 		}
 		var wtex *render3d.GPUTexture
 		if wp.Albedo != nil {
-			wtex, _ = render3d.UploadTexture(wm.cx, wm.dev, wp.Albedo, render3d.TextureUpload{
+			img := image.Image(wp.Albedo)
+			if wm.maxTexDim > 0 {
+				img = cachedDownscaledRGBA(wp.Albedo, wm.maxTexDim)
+			}
+			wtex, _ = render3d.UploadTexture(wm.cx, wm.dev, img, render3d.TextureUpload{
 				Label:    fmt.Sprintf("%s.weap.tex.%s.%d", wm.prefix, kind, i),
 				SRGB:     true,
 				Mipmaps:  wm.mipmaps,
@@ -578,21 +589,22 @@ func (r *toonRenderer) setupAeloriaAssets(
 		return err
 	}
 
-	// Load embedded VRM 1.0 anime character (VRoid sample model, VRM Public License 1.0).
-	rawVRM, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
-	if err != nil {
+	// Share the single cached CPU VRM avatar across World and Character Paperdoll
+	// so opening Character Window (C) never re-parses the 3.6 MB GLB & 16 PNGs.
+	vrm, err := cachedVRMAvatarCPU()
+	if err != nil || vrm == nil {
 		return nil // non-fatal fallback if asset missing
-	}
-	vrm, err := toonchar.LoadVRMAvatarBytes(rawVRM)
-	if err != nil {
-		return fmt.Errorf("load embedded VRM hero: %w", err)
 	}
 	r.vrmRig = vrm.Rig
 	r.vrmParts = make([]vrmGPUPart, 0, len(vrm.Parts))
 	r.vrmLooks = make(map[vrmLookKey]*vrmLookMats)
 	r.vrmWardrobe = uploadVRMWardrobeGPUMeshes(cx, dev, r.charPipe, defaults, animeRampTex, vrm, 0.0014, "world.wardrobe")
 	r.vrmWardrobeMats = make(map[uint64]*vrmWardrobeMatSet)
+	hasWardrobeOutfits := r.vrmWardrobe != nil && r.vrmWardrobe.cpu != nil && len(r.vrmWardrobe.cpu.outfits) > 0
 	for i, part := range vrm.Parts {
+		if hasWardrobeOutfits && (part.Role == toonchar.VRMPartSkin || part.Role == toonchar.VRMPartTop || part.Role == toonchar.VRMPartSkirt || part.Role == toonchar.VRMPartShoes) {
+			continue
+		}
 		gpuMesh, err := render3d.UploadSkinnedMesh(cx, dev, part.Mesh, render3d.MeshUpload{
 			Label:    fmt.Sprintf("vrm.part.%d.%s", i, part.Name),
 			Retained: true,
@@ -610,7 +622,9 @@ func (r *toonRenderer) setupAeloriaAssets(
 			tintTex, _ = uploadSRGB(fmt.Sprintf("vrm.tint.%d.%s", i, part.Name), part.TintAlbedo)
 		}
 		outlineW := float32(0.0014)
-		if part.NoOutline {
+		// Skip duplicate inverted-hull outline pass on dense hair strands & face decals
+		// (cuts ~110k skinned triangles/frame in the Hub while keeping crisp clean hair!).
+		if part.NoOutline || part.Role == toonchar.VRMPartHair {
 			outlineW = 0
 		}
 		vm := render3d.DefaultToonMaterial()
@@ -680,7 +694,7 @@ func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex uint32) *
 				if t == nil {
 					t = p.tex
 				}
-				partMats[i] = makeMat(fmt.Sprintf("vrm.hair.%d.%06x", i, hairHex), hairHex, t, 0.0014)
+				partMats[i] = makeMat(fmt.Sprintf("vrm.hair.%d.%06x", i, hairHex), hairHex, t, 0)
 			}
 		case toonchar.VRMPartIris:
 			if eyeHex != 0xffffff {

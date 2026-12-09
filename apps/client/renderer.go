@@ -1165,25 +1165,26 @@ func (r *toonRenderer) buildStaticProps() {
 			toonchar.EnvOpaque, false))
 	}
 
-	// 2. Lush Quaternius Ghibli green & sakura trees + flowering plaza-rim bushes.
+	// 2. Lush Quaternius Ghibli green & sakura trees + flowering plaza-rim bushes
+	// (balanced count keeps Sanctuary Plaza lush while staying well within GPU alpha-test budget).
 	type treeRec struct {
 		x, y, z, sc float32
 		sakura      bool
 		xf          math3d.Mat4
 	}
 	var hubTrees []treeRec
-	for i := range 28 {
-		ang := float64(i)*(2*math.Pi/28.0) + 0.31
+	for i := range 14 {
+		ang := float64(i)*(2*math.Pi/14.0) + 0.31
 		dist := arenaR + 3.8 + float32(i%3)*2.9
-		if i >= 12 {
-			dist = 28.0 + float32(i%5)*9.8
+		if i >= 8 {
+			dist = 30.0 + float32(i%4)*10.5
 		}
 		tx, tz := float32(math.Cos(ang))*dist, float32(math.Sin(ang))*dist
 		if math.Hypot(float64(tx+16), float64(tz-40)) < 13.5 {
 			continue
 		}
 		ty := world.GroundHeight(r.terrain, tx, tz)
-		sc := float32(0.84 + 0.30*math.Mod(float64(i)*0.37, 1.0))
+		sc := float32(0.88 + 0.28*math.Mod(float64(i)*0.37, 1.0))
 		xf := math3d.Translate(math3d.Vec3{X: tx, Y: ty, Z: tz}).Mul(math3d.RotateY(float32(i) * 1.15)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc}))
 		hubTrees = append(hubTrees, treeRec{x: tx, y: ty, z: tz, sc: sc, sakura: i%4 == 1, xf: xf})
 	}
@@ -1207,8 +1208,8 @@ func (r *toonRenderer) buildStaticProps() {
 		addSoftShadowProp(&hub, tr.x, tr.y, tr.z, 2.2*tr.sc, 75)
 	}
 	if r.propBush.valid() {
-		for bi := range 18 {
-			ang := float64(bi)*(2*math.Pi/18.0) + 0.17
+		for bi := range 10 {
+			ang := float64(bi)*(2*math.Pi/10.0) + 0.17
 			rad := arenaR + 1.1 + float32(bi%3)*1.25
 			bx, bz := float32(math.Cos(ang))*rad, float32(math.Sin(ang))*rad
 			by := world.GroundHeight(r.terrain, bx, bz)
@@ -1394,8 +1395,8 @@ func (r *toonRenderer) buildStaticProps() {
 		}
 		addSoftShadowProp(&dung, px, 0, pz, 1.15, 0)
 	}
-	for i := range 12 {
-		ang := float64(i)*(2*math.Pi/12.0) + 0.31
+	for i := range 8 {
+		ang := float64(i)*(2*math.Pi/8.0) + 0.31
 		dist := arenaR + 3.8 + float32(i%3)*2.8
 		tx, tz := float32(math.Cos(ang))*dist, float32(math.Sin(ang))*dist
 		sc := float32(0.84 + 0.30*math.Mod(float64(i)*0.37, 1.0))

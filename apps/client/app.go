@@ -440,7 +440,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		charTab:         core.NewSignal(cx, 0),
 		charZoom:        charDefaultZm,
 		bagTab:          core.NewSignal(cx, 0),
-		bagShowPouches:  core.NewSignal(cx, true),
+		bagShowPouches:  core.NewSignal(cx, false),
 		selectedBagSlot: core.NewSignal(cx, 0),
 		hoveredItem:     core.NewSignal(cx, itemHoverTarget{}),
 		tooltipHeight:   core.NewSignal(cx, core.Points(160)),
@@ -1743,15 +1743,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					now := time.Now()
 					if a.renderer.frames > 0 {
 						minGap := 14 * time.Millisecond
-						if !a.inLobby.Get() {
-							if a.charOpen.Get() {
-								// Character Window covers most of the screen and runs its own 4x MSAA 3D Metal view;
-								// pace the background showcase to ~15fps so dragging/clicking stays 100% responsive.
-								minGap = 64 * time.Millisecond
-							} else if a.bagOpen.Get() {
-								// Bag showcase backdrop only needs ~30fps, preserving Metal headroom for bag interactions.
-								minGap = 32 * time.Millisecond
-							}
+						if !a.inLobby.Get() && a.charOpen.Get() {
+							// Character Window runs its own 4x MSAA 3D Metal view; pace background world
+							// smoothly to ~35fps so dragging/hovering never feels choppy or stalls Metal.
+							minGap = 28 * time.Millisecond
 						}
 						if now.Sub(a.lastWorldFrameAt) < minGap {
 							return
@@ -1782,14 +1777,6 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 							dist = 1.55
 						}
 						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.08, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
-							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
-						}
-						return
-					}
-					if a.charOpen.Get() || a.bagOpen.Get() {
-						a.renderer.sceneMode = sceneCharacter
-						preview := a.previewSnapshot(now)
-						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.08, 3.65, 0, 1, 0, nil, now, true, 0, false); err != nil {
 							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 						}
 						return

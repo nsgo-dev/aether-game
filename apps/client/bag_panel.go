@@ -181,51 +181,45 @@ func (a *clientApp) bagModal() core.Node {
 						return ok
 					},
 					Then: func(*core.Scope) core.Node {
+						return core.Image{
+							SourceFunc: func() core.ImageSource {
+								bi, ok := bagSlotAt(slotIdx)
+								if !ok {
+									return core.ImageSource{}
+								}
+								return itemIconSource(bi.ItemID)
+							},
+							Style: fill,
+						}
+					},
+				},
+				// Stack count badge in bottom-right corner (classic WoW Bagnon look)
+				core.Show{
+					When: func() bool {
+						bi, ok := bagSlotAt(slotIdx)
+						return ok && bi.Count > 1
+					},
+					Then: func(*core.Scope) core.Node {
 						return core.View{
 							PointerEvents: core.PointerEventsNone,
-							Style:         fill,
+							Style: core.Style{
+								Position:     core.Absolute,
+								Right:        core.Pt(1),
+								Bottom:       core.Pt(1),
+								Background:   core.RGBA(0x05040a, 0.78),
+								CornerRadius: 2,
+								Padding:      core.Symmetric(1, 4),
+							},
 							Children: []core.Node{
-								core.Image{
-									SourceFunc: func() core.ImageSource {
+								core.Text{
+									ContentFunc: func() string {
 										bi, ok := bagSlotAt(slotIdx)
-										if !ok {
-											return core.ImageSource{}
+										if !ok || bi.Count <= 1 {
+											return ""
 										}
-										return itemIconSource(bi.ItemID)
+										return fmt.Sprintf("%d", bi.Count)
 									},
-									Style: fill,
-								},
-								// Stack count badge in bottom-right corner (classic WoW Bagnon look)
-								core.Show{
-									When: func() bool {
-										bi, ok := bagSlotAt(slotIdx)
-										return ok && bi.Count > 1
-									},
-									Then: func(*core.Scope) core.Node {
-										return core.View{
-											PointerEvents: core.PointerEventsNone,
-											Style: core.Style{
-												Position:     core.Absolute,
-												Right:        core.Pt(1),
-												Bottom:       core.Pt(1),
-												Background:   core.RGBA(0x05040a, 0.78),
-												CornerRadius: 2,
-												Padding:      core.Symmetric(1, 4),
-											},
-											Children: []core.Node{
-												core.Text{
-													ContentFunc: func() string {
-														bi, ok := bagSlotAt(slotIdx)
-														if !ok || bi.Count <= 1 {
-															return ""
-														}
-														return fmt.Sprintf("%d", bi.Count)
-													},
-													Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
-												},
-											},
-										}
-									},
+									Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
 								},
 							},
 						}
