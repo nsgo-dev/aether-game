@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -919,13 +920,60 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected 1:1 titlebar OnPan drag of (+75,+15) without jump, got off=%v", got)
 	}
 
-	// Open Bag alongside Character Window: Bag rises to front; Escape closes only the topmost window (Bag) first!
+	// Verify clicking any equipped WoW paperdoll slot (e.g. Helm = slot 3) unequips it into Bag,
+	// and equipping it from Bag puts it right back onto the Character Window!
+	if state.profileSig.Get().Equipped[3] != "starlight-helm" {
+		t.Fatalf("expected starter starlight-helm equipped in slot 3, got %q", state.profileSig.Get().Equipped[3])
+	}
+	hpBefore := state.profileSig.Get().BonusHP
+	app.Press("id:char-equip-3")
+	unequipped := false
+	helmBagSlot := -1
+	for range 60 {
+		app.Advance(time.Second / 30)
+		prof := state.profileSig.Get()
+		if prof.Equipped[3] == "" {
+			for _, bi := range prof.Bag {
+				if bi.ItemID == "starlight-helm" {
+					unequipped = true
+					helmBagSlot = int(bi.Slot)
+					break
+				}
+			}
+			if unequipped {
+				break
+			}
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !unequipped || helmBagSlot < 0 {
+		t.Fatalf("expected pressing char-equip-3 to unequip starlight-helm into Bag, got equipped=%q", state.profileSig.Get().Equipped[3])
+	}
+	if state.profileSig.Get().BonusHP >= hpBefore {
+		t.Fatalf("expected unequipping helm to reduce BonusHP: before=%d after=%d", hpBefore, state.profileSig.Get().BonusHP)
+	}
+
+	// Open Bag alongside Character Window: Bag rises to front; select helm in Bag and re-equip it!
 	app.KeyDown("b")
 	app.Advance(time.Second / 30)
 	app.KeyUp("b")
 	app.Advance(time.Second / 30)
 	if !state.charOpen.Get() || !state.bagOpen.Get() || state.winStack.TopID() != "bag" {
 		t.Fatalf("expected Bag open on top of Character Window: char=%v bag=%v top=%q", state.charOpen.Get(), state.bagOpen.Get(), state.winStack.TopID())
+	}
+	app.Press(fmt.Sprintf("id:bag-slot-%d", helmBagSlot))
+	app.Press("id:bag-equip-selected")
+	reEquipped := false
+	for range 60 {
+		app.Advance(time.Second / 30)
+		if state.profileSig.Get().Equipped[3] == "starlight-helm" {
+			reEquipped = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !reEquipped {
+		t.Fatalf("expected re-equipping starlight-helm from Bag to restore slot 3, got %q", state.profileSig.Get().Equipped[3])
 	}
 	app.KeyDown("escape")
 	app.Advance(time.Second / 30)

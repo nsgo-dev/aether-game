@@ -19,8 +19,8 @@ import (
 )
 
 const (
-	// BagSize is the number of item slots in a character's inventory bag.
-	BagSize = 16
+	// BagSize is the number of item slots in a character's inventory bag (8x6 WoW grid).
+	BagSize = 48
 	// MaxEnhanceLevel is the cap for equipment slot enhancement (+10).
 	MaxEnhanceLevel = 10
 	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
@@ -29,8 +29,28 @@ const (
 	SnapshotVersion = 3
 )
 
-// EquipmentSlotNames lists the 3 typed equipment slots in display order.
-var EquipmentSlotNames = [3]string{"weapon", "armor", "trinket"}
+// EquipmentSlotNames lists all 18 typed WoW paperdoll equipment slots in protocol order.
+// Indices 0..2 stay weapon/armor/trinket for backwards compatibility with earlier saves.
+var EquipmentSlotNames = [protocol.EquipSlots]string{
+	"weapon",   // 0: Main Hand
+	"armor",    // 1: Chest
+	"trinket",  // 2: Trinket 1
+	"head",     // 3: Head
+	"neck",     // 4: Neck
+	"shoulder", // 5: Shoulder
+	"cloak",    // 6: Back / Cloak
+	"shirt",    // 7: Shirt
+	"tabard",   // 8: Tabard
+	"wrist",    // 9: Wrist
+	"hands",    // 10: Hands
+	"waist",    // 11: Waist
+	"legs",     // 12: Legs
+	"feet",     // 13: Feet
+	"ring1",    // 14: Finger 1
+	"ring2",    // 15: Finger 2
+	"trinket2", // 16: Trinket 2
+	"offhand",  // 17: Off Hand
+}
 
 // StatBonuses aggregates all passive stat bonuses granted by level, gear,
 // slot enhancement (+0..+10), and invested class talents.
@@ -100,7 +120,7 @@ type ProfileSnapshot struct {
 	XP                int                      `json:"xp"`
 	Clears            int                      `json:"clears"`
 	Gold              int                      `json:"gold"`
-	Enhance           [3]int                   `json:"enhance"`
+	Enhance           [protocol.EquipSlots]int `json:"enhance"`
 	Talents           map[string]int           `json:"talents,omitempty"`
 	SkillRanks        map[string]int           `json:"skillRanks,omitempty"`
 	OpenedChests      map[string]bool          `json:"openedChests,omitempty"`
@@ -125,7 +145,7 @@ type Profile struct {
 	XP                int
 	Clears            int
 	Gold              int
-	Enhance           [3]int
+	Enhance           [protocol.EquipSlots]int
 	Talents           map[string]int
 	SkillRanks        map[string]int
 	OpenedChests      map[string]bool
@@ -154,11 +174,11 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	if err != nil {
 		return nil, fmt.Errorf("progression: bag: %w", err)
 	}
-	equip, err := inventory.NewEquipment(bundle.Items,
-		inventory.EquipSlot{Name: "weapon", Kind: "weapon"},
-		inventory.EquipSlot{Name: "armor", Kind: "armor"},
-		inventory.EquipSlot{Name: "trinket", Kind: "trinket"},
-	)
+	slotDefs := make([]inventory.EquipSlot, len(EquipmentSlotNames))
+	for i, name := range EquipmentSlotNames {
+		slotDefs[i] = inventory.EquipSlot{Name: name, Kind: name}
+	}
+	equip, err := inventory.NewEquipment(bundle.Items, slotDefs...)
 	if err != nil {
 		return nil, fmt.Errorf("progression: equipment: %w", err)
 	}
@@ -200,9 +220,39 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		stream:            lootStream,
 	}
 
-	// Starter adventurer supply kit: 2 Health Potions and 2 Mana Potions.
+	// Starter adventurer supply kit: 2 Health Potions, 2 Mana Potions, and real
+	// starter WoW paperdoll gear (all unequippable into the 48-slot bag!).
 	_, _ = p.Bag.Add("health-potion", 2)
 	_, _ = p.Bag.Add("mana-potion", 2)
+	starterEquip := []string{
+		"starter-blade",
+		"starter-cuirass",
+		"starter-charm",
+		"starlight-helm",
+		"crescent-pendant",
+		"lionheart-pauldrons",
+		"windwing-cloak",
+		"moonsilk-shirt",
+		"aether-order-tabard",
+		"mithril-bracers",
+		"dragonscale-gauntlets",
+		"obsidian-belt",
+		"sanctum-greaves",
+		"silverwing-boots",
+		"crimson-signet",
+		"amethyst-band",
+		"phoenix-ember-charm",
+	}
+	for _, itemID := range starterEquip {
+		if _, err := p.Bag.Add(itemID, 1); err == nil {
+			for slot := range p.Bag.Len() {
+				if st := p.Bag.Slot(slot); !st.Empty() && st.Item == itemID {
+					_, _ = p.EquipBagSlot(slot)
+					break
+				}
+			}
+		}
+	}
 
 	qlog.OnUpdate = func(u quest.Update) {
 		if u.Kind == quest.QuestCompleted {
@@ -297,7 +347,7 @@ func (p *Profile) ResetTalents() {
 
 // EnhanceCost returns the Gold and Aether Shard cost for the next enhancement on slotIdx.
 func (p *Profile) EnhanceCost(slotIdx int) (goldCost, shardCost int) {
-	if slotIdx < 0 || slotIdx >= 3 {
+	if slotIdx < 0 || slotIdx >= len(EquipmentSlotNames) {
 		return 0, 0
 	}
 	lvl := p.Enhance[slotIdx]
@@ -306,7 +356,7 @@ func (p *Profile) EnhanceCost(slotIdx int) (goldCost, shardCost int) {
 
 // EnhanceSlot upgrades equipment slot slotIdx (+1 up to +10), consuming Gold and Aether Shards.
 func (p *Profile) EnhanceSlot(slotIdx int) (int, error) {
-	if slotIdx < 0 || slotIdx >= 3 {
+	if slotIdx < 0 || slotIdx >= len(EquipmentSlotNames) {
 		return 0, fmt.Errorf("progression: invalid equip slot %d", slotIdx)
 	}
 	if p.Enhance[slotIdx] >= MaxEnhanceLevel {
@@ -643,6 +693,27 @@ func (p *Profile) EquipBagSlot(bagSlot int) (string, error) {
 		return "", err
 	}
 	return def.Name, nil
+}
+
+// UnequipSlot removes the currently equipped item from slotIdx and places it
+// back into the first available slot in Bag.
+func (p *Profile) UnequipSlot(slotIdx int) (string, error) {
+	if slotIdx < 0 || slotIdx >= len(EquipmentSlotNames) {
+		return "", fmt.Errorf("progression: invalid equip slot %d", slotIdx)
+	}
+	slot := EquipmentSlotNames[slotIdx]
+	itemID, ok := p.Equip.Equipped(slot)
+	if !ok || itemID == "" {
+		return "", fmt.Errorf("progression: equip slot %q is empty", slot)
+	}
+	name := itemID
+	if def, exists := p.bundle.Items.Item(itemID); exists && def.Name != "" {
+		name = def.Name
+	}
+	if err := p.Equip.Unequip(slot, p.Bag); err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 // AutoEquipUpgrades scans Bag and equips any gear scoring higher than the

@@ -180,6 +180,10 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 		t.Fatalf("DecodeRoomList = %+v, want %+v", gotRooms, rooms)
 	}
 
+	var eq [protocol.EquipSlots]string
+	eq[0] = "aether-relic-blade"
+	eq[1] = "knight-cuirass"
+	eq[3] = "starlight-helm"
 	prof := protocol.ProfileUpdate{
 		Level:      3,
 		XP:         110,
@@ -188,7 +192,7 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 		BonusHP:    160,
 		BonusPower: 42,
 		BonusSpeed: 0.6,
-		Equipped:   [3]string{"aether-relic-blade", "knight-cuirass", ""},
+		Equipped:   eq,
 		Bag: []protocol.BagItemView{
 			{Slot: 0, ItemID: "aether-shard", Count: 18},
 			{Slot: 1, ItemID: "windsong-signet", Count: 1},

@@ -85,14 +85,24 @@ func (a *clientApp) bagModal() core.Node {
 		return base.Button{
 			TestID: fmt.Sprintf("bag-slot-%d", slotIdx),
 			OnPress: func(core.PressEvent) {
-				if slotIdx < 16 {
-					a.selectedBagSlot.Set(slotIdx)
+				prev := a.selectedBagSlot.Get()
+				a.selectedBagSlot.Set(slotIdx)
+				// Clicking an already-selected equippable gear item equips it immediately (WoW quick-equip).
+				if prev == slotIdx && a.session != nil {
+					if bi, ok := bagItemAt(a.profileSig.Get(), slotIdx); ok {
+						if def, exists := a.bundle.Items.Item(bi.ItemID); exists && def.Equip != "" {
+							_ = a.session.SendCommand(protocol.Command{
+								Kind: protocol.CmdEquipBagSlot,
+								Arg:  uint8(slotIdx),
+							})
+						}
+					}
 				}
 			},
 			StyleFunc: func() core.Style {
 				prof := a.profileSig.Get()
 				bi, ok := bagItemAt(prof, slotIdx)
-				selected := slotIdx < 16 && a.selectedBagSlot.Get() == slotIdx
+				selected := a.selectedBagSlot.Get() == slotIdx
 				border := core.RGBA(0x3a354d, 0.78)
 				bg := core.RGBA(0x0c0b14, 0.88)
 				bw := core.Points(1.0)

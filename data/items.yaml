@@ -153,3 +153,151 @@ items:
       health: 100
       mana: 45
       move_speed: 0.8
+
+  # Starter & Paperdoll Equipment across all 18 WoW slots
+  - id: starter-blade
+    name: Windrunner Shortsword
+    description: Light Mondstadt steel blade issued to new adventurers.
+    equip: weapon
+    tags: [uncommon, gear]
+    stats:
+      power: 4
+      health: 10
+  - id: starter-cuirass
+    name: Wayfarer Brigandine
+    description: Supple reinforced leather chestpiece for sanctuary scouts.
+    equip: armor
+    tags: [uncommon, gear]
+    stats:
+      health: 20
+      power: 2
+  - id: starter-charm
+    name: Breeze Compass
+    description: Small anemo-attuned charm worn by wandering knights.
+    equip: trinket
+    tags: [uncommon, gear]
+    stats:
+      power: 4
+      move_speed: 0.2
+  - id: starlight-helm
+    name: Crown of Starlight
+    description: Horned celestial helm inlaid with luminescent frost sapphire.
+    equip: head
+    tags: [epic, gear]
+    stats:
+      power: 10
+      health: 30
+  - id: crescent-pendant
+    name: Sapphire Crescent Pendant
+    description: Moon-forged amulet humming with tranquil starlight.
+    equip: neck
+    tags: [epic, gear]
+    stats:
+      power: 7
+      health: 20
+      mana: 15
+  - id: lionheart-pauldrons
+    name: Emerald Lionheart Pauldrons
+    description: Sculpted emerald-and-gold shoulderplates of the Windward Order.
+    equip: shoulder
+    tags: [epic, gear]
+    stats:
+      power: 9
+      health: 25
+  - id: windwing-cloak
+    name: Crimson Windwing Cloak
+    description: Royal velvet mantle stitched with gliding anemo sigils.
+    equip: cloak
+    tags: [epic, gear]
+    stats:
+      power: 6
+      health: 18
+      move_speed: 0.2
+  - id: moonsilk-shirt
+    name: Moonsilk Formal Shirt
+    description: Tailored ivory-and-gold adventurer shirt from the Mondstadt loom.
+    equip: shirt
+    tags: [uncommon, gear]
+    stats:
+      health: 5
+  - id: aether-order-tabard
+    name: Tabard of the Aether Order
+    description: Heraldic indigo-and-gold tabard marking champions of the Spire.
+    equip: tabard
+    tags: [epic, gear]
+    stats:
+      health: 8
+      mana: 8
+  - id: mithril-bracers
+    name: Runed Mithril Bracers
+    description: Arcane-engraved wristguards channeling elemental flow.
+    equip: wrist
+    tags: [epic, gear]
+    stats:
+      power: 7
+      health: 16
+  - id: dragonscale-gauntlets
+    name: Crimson Dragonscale Gauntlets
+    description: Articulated dragonscale gloves built for swift strikes.
+    equip: hands
+    tags: [epic, gear]
+    stats:
+      power: 8
+      health: 18
+  - id: obsidian-belt
+    name: Obsidian Starstone Sash
+    description: Jeweled adventurer belt set with warm amber crystals.
+    equip: waist
+    tags: [epic, gear]
+    stats:
+      power: 6
+      health: 20
+  - id: sanctum-greaves
+    name: Sanctum Azure Greaves
+    description: Midnight-blue armored legplates blessed by the Seven.
+    equip: legs
+    tags: [epic, gear]
+    stats:
+      power: 10
+      health: 32
+  - id: silverwing-boots
+    name: Silverwing Striders
+    description: Feather-light winged boots crafted for tireless exploration.
+    equip: feet
+    tags: [epic, gear]
+    stats:
+      power: 6
+      health: 18
+      move_speed: 0.3
+  - id: crimson-signet
+    name: Ruby Signet of Valor
+    description: Fiery signet ring forged in golden flame.
+    equip: ring1
+    tags: [epic, gear]
+    stats:
+      power: 8
+      health: 15
+  - id: amethyst-band
+    name: Amethyst Starflow Band
+    description: Swirling arcane crystal ring amplifying elemental resonance.
+    equip: ring2
+    tags: [epic, gear]
+    stats:
+      power: 8
+      mana: 18
+  - id: phoenix-ember-charm
+    name: Emberwing Feather
+    description: Radiant phoenix plume pulsing with solar warmth.
+    equip: trinket2
+    tags: [epic, gear]
+    stats:
+      power: 11
+      health: 18
+  - id: astral-aegis-shield
+    name: Astral Bastion Buckler
+    description: Off-hand starlight ward forged for sanctuary defenders.
+    equip: offhand
+    tags: [rare, gear]
+    stats:
+      power: 6
+      health: 45

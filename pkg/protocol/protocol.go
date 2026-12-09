@@ -33,7 +33,8 @@ const (
 	MaxQuestTextLen  = 64
 	MaxNoticeLen     = 80
 	MaxChatLen       = 128
-	MaxBagItems      = 24
+	MaxBagItems      = 48
+	EquipSlots       = 18
 	MaxQuests        = 8
 	MaxPlayers       = 32
 	MaxAdds          = 48
@@ -55,13 +56,14 @@ const (
 	CmdEnterDungeon     uint8 = 3
 	CmdReturnHub        uint8 = 4
 	CmdCraft            uint8 = 5  // Arg = recipe index, or 255 for first craftable
-	CmdEnhanceSlot      uint8 = 6  // Arg = equip slot 0..2
+	CmdEnhanceSlot      uint8 = 6  // Arg = equip slot 0..17
 	CmdInvestTalent     uint8 = 7  // Arg = talent index 0..5, or 255 to reset
 	CmdBuyItem          uint8 = 8  // Arg = shop item index
 	CmdOpenChest        uint8 = 9  // Arg = overworld chest index
 	CmdTeleportWaypoint uint8 = 10 // Arg = overworld waypoint index
 	CmdSetDifficulty    uint8 = 11 // Arg = 0 Normal, 1 Heroic, 2 Mythic
 	CmdUpgradeSkill     uint8 = 12 // Arg = class skill slot index 0..5
+	CmdUnequipSlot      uint8 = 13 // Arg = equip slot 0..17
 )
 
 // Elemental aura identifiers shared by abilities, bosses, monsters, and reactions.
@@ -332,8 +334,8 @@ type ProfileUpdate struct {
 	BonusHP         int32
 	BonusPower      int32
 	BonusSpeed      float32
-	Equipped        [3]string // weapon, armor, trinket item IDs
-	Enhance         [3]uint8  // +0..+10 enhancement level per equip slot
+	Equipped        [EquipSlots]string // 18 WoW paperdoll equipment slots
+	Enhance         [EquipSlots]uint8  // +0..+10 enhancement level per equip slot
 	TalentPoints    uint8
 	TalentRanks     [6]uint8
 	OpenedChestMask uint16
@@ -939,10 +941,12 @@ func EncodeProfile(p ProfileUpdate) []byte {
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(p.BonusHP))
 	buf = binary.LittleEndian.AppendUint32(buf, uint32(p.BonusPower))
 	buf = appendF32(buf, p.BonusSpeed)
-	for i := range 3 {
+	for i := range EquipSlots {
 		buf = appendString(buf, clampStr(p.Equipped[i], MaxItemIDLen))
 	}
-	buf = append(buf, p.Enhance[0], p.Enhance[1], p.Enhance[2])
+	for i := range EquipSlots {
+		buf = append(buf, p.Enhance[i])
+	}
 	buf = append(buf, p.TalentPoints)
 	for i := range 6 {
 		buf = append(buf, p.TalentRanks[i])
@@ -1012,12 +1016,12 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	if out.BonusSpeed, err = r.readF32(); err != nil {
 		return ProfileUpdate{}, err
 	}
-	for i := range 3 {
+	for i := range EquipSlots {
 		if out.Equipped[i], err = r.readString(MaxItemIDLen); err != nil {
 			return ProfileUpdate{}, err
 		}
 	}
-	for i := range 3 {
+	for i := range EquipSlots {
 		if out.Enhance[i], err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
 		}

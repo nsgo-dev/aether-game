@@ -94,8 +94,26 @@ var (
 		"frostweave-mantle":  "霜织披风",
 		"sovereign-sigil":    "君主冰印",
 		"astral-greatsword":  "苍穹圣剑",
-		"astral-plate":       "星辰圣铠",
-		"crown-of-eternity":  "永昼之冠",
+		"astral-plate":           "星辰圣铠",
+		"crown-of-eternity":      "永昼之冠",
+		"starter-blade":          "风行短剑",
+		"starter-cuirass":        "旅行者胸甲",
+		"starter-charm":          "清风罗盘",
+		"starlight-helm":         "星辉圣殿战盔",
+		"crescent-pendant":       "苍蓝弦月吊坠",
+		"lionheart-pauldrons":    "翠风狮纹护肩",
+		"windwing-cloak":         "绯红风之翼披风",
+		"moonsilk-shirt":         "月丝礼服衬衣",
+		"aether-order-tabard":    "以太骑士团战袍",
+		"mithril-bracers":        "秘银符文护腕",
+		"dragonscale-gauntlets":  "龙鳞战意护手",
+		"obsidian-belt":          "黑曜星石束带",
+		"sanctum-greaves":        "深蓝圣殿护腿",
+		"silverwing-boots":       "银翼追风战靴",
+		"crimson-signet":         "炽红秘印之戒",
+		"amethyst-band":          "紫晶星流指环",
+		"phoenix-ember-charm":    "余烬凤羽护符",
+		"astral-aegis-shield":    "星穹秘盾",
 	}
 	zhItemDisplayNames = map[string]string{
 		"Aether Shard":       "以太碎片",
@@ -112,7 +130,25 @@ var (
 		"Glacier Blade":      "冰川之刃",
 		"Frostweave Mantle":  "霜织披风",
 		"Sovereign Sigil":    "君主冰印",
-		"Astral Greatsword":  "苍穹圣剑",
+		"Astral Greatsword":           "苍穹圣剑",
+		"Windrunner Shortsword":       "风行短剑",
+		"Wayfarer Brigandine":         "旅行者胸甲",
+		"Breeze Compass":              "清风罗盘",
+		"Crown of Starlight":          "星辉圣殿战盔",
+		"Sapphire Crescent Pendant":   "苍蓝弦月吊坠",
+		"Emerald Lionheart Pauldrons": "翠风狮纹护肩",
+		"Crimson Windwing Cloak":      "绯红风之翼披风",
+		"Moonsilk Formal Shirt":       "月丝礼服衬衣",
+		"Tabard of the Aether Order":  "以太骑士团战袍",
+		"Runed Mithril Bracers":       "秘银符文护腕",
+		"Crimson Dragonscale Gauntlets": "龙鳞战意护手",
+		"Obsidian Starstone Sash":     "黑曜星石束带",
+		"Sanctum Azure Greaves":       "深蓝圣殿护腿",
+		"Silverwing Striders":         "银翼追风战靴",
+		"Ruby Signet of Valor":        "炽红秘印之戒",
+		"Amethyst Starflow Band":      "紫晶星流指环",
+		"Emberwing Feather":           "余烬凤羽护符",
+		"Astral Bastion Buckler":      "星穹秘盾",
 		"Astral Plate":       "星辰圣铠",
 		"Crown of Eternity":  "永昼之冠",
 	}
@@ -258,6 +294,8 @@ func zhItemRarity(bundle *data.Bundle, id string) (label string, border core.Col
 		return "4★ 史诗", core.RGB(0xa855f7), core.RGBA(0x581c87, 0.42)
 	case def.HasTag("rare"):
 		return "3★ 精良", core.RGB(0x38bdf8), core.RGBA(0x0c4a6e, 0.42)
+	case def.HasTag("uncommon"):
+		return "2★ 优秀", core.RGB(0x22c55e), core.RGBA(0x064e3b, 0.40)
 	default:
 		return "材料", core.RGB(0x34d399), core.RGBA(0x064e3b, 0.40)
 	}
@@ -370,6 +408,12 @@ func zhNotice(raw string) string {
 			return fmt.Sprintf("已自动换装 %s 件提升装备", n)
 		}
 		return "已穿戴 " + zhName(rest)
+	}
+	if rest, ok := strings.CutPrefix(raw, "Unequipped "); ok {
+		return "已卸下 " + zhName(rest)
+	}
+	if raw == "Bag is full" {
+		return "背包已满，无法卸下装备"
 	}
 	if rest, ok := strings.CutPrefix(raw, "Entered "); ok {
 		return "已进入 " + zhName(rest)

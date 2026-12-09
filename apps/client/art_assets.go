@@ -70,16 +70,40 @@ func itemIconSource(itemID string) core.ImageSource {
 		return artImageSource("icon_potion_mp.jpg")
 	case "aether-shard":
 		return artImageSource("icon_shard.jpg")
-	case "knight-cuirass", "starweave-robe", "aether-aegis-plate", "astral-plate":
+	case "starter-cuirass", "knight-cuirass", "starweave-robe", "aether-aegis-plate", "astral-plate":
 		return artImageSource("gear_chest.jpg")
-	case "frostweave-mantle":
-		return artImageSource("gear_cloak.jpg")
-	case "windsong-signet":
-		return artImageSource("gear_ring2.jpg")
-	case "dawn-emblem", "sovereign-sigil":
-		return artImageSource("gear_trinket1.jpg")
-	case "crown-of-eternity":
+	case "starlight-helm", "crown-of-eternity":
 		return artImageSource("gear_helm.jpg")
+	case "crescent-pendant":
+		return artImageSource("gear_neck.jpg")
+	case "lionheart-pauldrons":
+		return artImageSource("gear_shoulder.jpg")
+	case "windwing-cloak", "frostweave-mantle":
+		return artImageSource("gear_cloak.jpg")
+	case "moonsilk-shirt":
+		return artImageSource("gear_shirt.jpg")
+	case "aether-order-tabard":
+		return artImageSource("gear_tabard.jpg")
+	case "mithril-bracers":
+		return artImageSource("gear_wrist.jpg")
+	case "dragonscale-gauntlets":
+		return artImageSource("gear_hands.jpg")
+	case "obsidian-belt":
+		return artImageSource("gear_waist.jpg")
+	case "sanctum-greaves":
+		return artImageSource("gear_legs.jpg")
+	case "silverwing-boots":
+		return artImageSource("gear_feet.jpg")
+	case "crimson-signet":
+		return artImageSource("gear_ring1.jpg")
+	case "amethyst-band", "windsong-signet":
+		return artImageSource("gear_ring2.jpg")
+	case "starter-charm", "dawn-emblem", "sovereign-sigil":
+		return artImageSource("gear_trinket1.jpg")
+	case "phoenix-ember-charm":
+		return artImageSource("gear_trinket2.jpg")
+	case "astral-aegis-shield":
+		return artImageSource("gear_offhand.jpg")
 	default:
 		return artImageSource("icon_weapon.jpg")
 	}

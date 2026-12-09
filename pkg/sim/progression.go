@@ -86,6 +86,19 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, "Equipped "+name)
 
+	case protocol.CmdUnequipSlot:
+		if p.profile == nil {
+			return
+		}
+		name, err := p.profile.UnequipSlot(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "Bag is full")
+			return
+		}
+		w.applyProfileStats(p, false)
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Unequipped "+name)
+
 	case protocol.CmdEnterDungeon:
 		w.enterDungeon(cmd.Arg)
 
@@ -525,7 +538,7 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.ProfileUpdate {
 	prof := p.profile
 	bonuses := prof.StatBonuses()
-	var equipped [3]string
+	var equipped [protocol.EquipSlots]string
 	for i, slot := range progression.EquipmentSlotNames {
 		if id, ok := prof.Equip.Equipped(slot); ok {
 			equipped[i] = id
@@ -566,8 +579,8 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		})
 	}
 
-	var enhance [3]uint8
-	for i := range 3 {
+	var enhance [protocol.EquipSlots]uint8
+	for i := range protocol.EquipSlots {
 		enhance[i] = uint8(prof.Enhance[i])
 	}
 	return protocol.ProfileUpdate{
