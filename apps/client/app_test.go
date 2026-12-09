@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -1104,4 +1105,96 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-gpu") == nil {
 		t.Fatal("expected clicking hero portrait to reopen WoW Character Window with char-3d-gpu")
 	}
+}
+
+func TestMovementStopsCleanlyOnReleaseAndCommandRelease(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "MovementTester",
+			room:          "move-test",
+			classIdx:      0,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	// Wait until joined and snapshot received.
+	for range 60 {
+		app.Advance(time.Second / 30)
+		if state.hasSnap && state.session != nil && state.session.PeerID() != 0 {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !state.hasSnap {
+		t.Fatal("expected initial snapshot before testing movement")
+	}
+
+	selfPos := func() (float32, float32) {
+		pid := state.session.PeerID()
+		for _, p := range state.lastSnap.Players {
+			if p.PeerID == pid {
+				return p.X, p.Z
+			}
+		}
+		return 0, 0
+	}
+
+	// 1. Hold W -> player moves; release W -> movement stops completely.
+	x0, z0 := selfPos()
+	app.KeyDown("w")
+	for range 12 {
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
+	app.KeyUp("w")
+	for range 6 {
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
+	xAfter, zAfter := selfPos()
+	if math.Hypot(float64(xAfter-x0), float64(zAfter-z0)) < 0.2 {
+		t.Fatalf("expected holding W to move player: start=(%.2f,%.2f) after=(%.2f,%.2f)", x0, z0, xAfter, zAfter)
+	}
+	// Advance 12 more ticks with no keys held: position must remain stationary.
+	for range 12 {
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
+	xIdle, zIdle := selfPos()
+	if math.Hypot(float64(xIdle-xAfter), float64(zIdle-zAfter)) > 0.05 {
+		t.Fatalf("expected player to stop after releasing W: after=(%.2f,%.2f) idle=(%.2f,%.2f)", xAfter, zAfter, xIdle, zIdle)
+	}
+
+	// 2. Simulate macOS Command suppressing KeyUp (nsgo-dev/nsgo#3567):
+	// W is held, Meta goes down and comes up WITHOUT W's KeyUp ever arriving.
+	// Releasing Meta must immediately reset held movement so the player stops running.
+	app.KeyDown("w")
+	for range 8 {
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
+	app.KeyDown("meta")
+	app.Advance(time.Second / 30)
+	app.KeyUp("meta")
+	for range 6 {
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if ax := state.actions.Axis("move_z"); ax != 0 {
+		t.Fatalf("expected releasing meta to clear stuck move_z axis, got %.2f", ax)
+	}
+	xStop, zStop := selfPos()
+	for range 12 {
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
+	xStop2, zStop2 := selfPos()
+	if math.Hypot(float64(xStop2-xStop), float64(zStop2-zStop)) > 0.05 {
+		t.Fatalf("expected player to stay stopped after meta release: before=(%.2f,%.2f) after=(%.2f,%.2f)", xStop, zStop, xStop2, zStop2)
+	}
+	app.KeyUp("w")
 }

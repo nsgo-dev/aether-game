@@ -30,6 +30,9 @@ func (a *clientApp) disconnect() {
 	}
 	a.hasLastProfile = false
 	a.hasLastHUD = false
+	if a.actions != nil {
+		a.actions.Reset()
+	}
 }
 
 func (a *clientApp) connect(startInHub bool) {
@@ -114,6 +117,8 @@ func (a *clientApp) connect(startInHub bool) {
 		Appearance: &ap,
 	})
 	a.inLobby.Set(false)
+	a.actions.Reset()
+	a.focusWorldRoot()
 	a.hud.Set(&hudViewModel{
 		mode:        zhMode(a.mode),
 		className:   zhClass(clsDef),

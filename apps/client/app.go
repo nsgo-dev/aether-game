@@ -122,6 +122,7 @@ type clientApp struct {
 	bundle     *data.Bundle
 	terrain    *world3d.Heightmap
 	actions    *input.Actions
+	rootRef    *core.Ref
 	session    *client.Session
 	renderer   toonRenderer
 	sfx        *sfx.Bank
@@ -234,10 +235,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	}
 
 	actions := input.NewActions()
-	actions.Bind("left", input.Key("a"), input.Key("left"))
-	actions.Bind("right", input.Key("d"), input.Key("right"))
-	actions.Bind("forward", input.Key("w"), input.Key("up"))
-	actions.Bind("backward", input.Key("s"), input.Key("down"))
+	// Bind both physical KeyCode (immune to IME/layout shifts) and logical Key (for headless tests & arrows).
+	actions.Bind("left", input.KeyCode("KeyA"), input.Key("a"), input.Key("left"))
+	actions.Bind("right", input.KeyCode("KeyD"), input.Key("d"), input.Key("right"))
+	actions.Bind("forward", input.KeyCode("KeyW"), input.Key("w"), input.Key("up"))
+	actions.Bind("backward", input.KeyCode("KeyS"), input.Key("s"), input.Key("down"))
 	actions.Bind("skill1", input.Key("1"))
 	actions.Bind("skill2", input.Key("2"))
 	actions.Bind("skill3", input.Key("3"))
@@ -267,9 +269,13 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("use_mp", input.Key("7"))
 	actions.Bind("chat", input.Key("enter"))
 	actions.Bind("cancel", input.Key("escape"))
+	// Track Command/Meta release to work around macOS suppressing NSEventTypeKeyUp while Command is held
+	// (https://github.com/nsgo-dev/nsgo/issues/3567).
+	actions.Bind("meta_mod", input.Key("meta"))
 	actions.BindAxis("move_x", "left", "right")
 	actions.BindAxis("move_z", "forward", "backward")
 	stopKeys := actions.WatchKeys(cx)
+	actions.WatchLifecycle(cx)
 
 	localStore := localProgressionStore(opts)
 	savedList, _ := localStore.List()
@@ -303,6 +309,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		bundle:  bundle,
 		terrain: world.OverworldTerrain(),
 		actions: actions,
+		rootRef: new(core.Ref),
 		sfx:     sfx.NewBank(cx),
 		hud: core.NewSignal(cx, &hudViewModel{
 			mode:        "连接中...",
@@ -487,6 +494,31 @@ func (a *clientApp) submitChat(text string) {
 	}
 	a.chatDraft.Set("")
 	a.chatOpen.Set(false)
+	a.actions.Reset()
+	a.focusWorldRoot()
+}
+
+func (a *clientApp) focusWorldRoot() {
+	if a.rootRef != nil {
+		a.rootRef.Focus()
+	}
+}
+
+func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
+	if a.inLobby.Get() || a.chatOpen.Get() || ev.Modifiers.Platform {
+		return false
+	}
+	switch ev.Code {
+	case "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space":
+		return true
+	}
+	switch ev.Key {
+	case "w", "a", "s", "d", "up", "down", "left", "right", "space",
+		"1", "2", "3", "4", "5", "6", "7",
+		"q", "e", "r", "t", "b", "c", "g", "h", "j", "k", "l", "m", "n", "p", "v", "tab":
+		return true
+	}
+	return false
 }
 
 func (a *clientApp) step() {
@@ -495,10 +527,19 @@ func (a *clientApp) step() {
 		return
 	}
 
+	// Workaround for https://github.com/nsgo-dev/nsgo/issues/3567:
+	// macOS AppKit suppresses NSEventTypeKeyUp for keys released while Command is held.
+	// Reset held actions on Command release so movement keys never stay stuck.
+	if a.actions.JustReleased("meta_mod") {
+		a.actions.Reset()
+	}
+
 	if a.chatOpen.Get() {
 		if a.actions.JustPressed("cancel") {
 			a.chatDraft.Set("")
 			a.chatOpen.Set(false)
+			a.actions.Reset()
+			a.focusWorldRoot()
 		}
 		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
@@ -509,10 +550,12 @@ func (a *clientApp) step() {
 		if !a.winStack.CloseTop() && a.anyModalOpen() {
 			a.closeAllModals()
 		}
+		a.focusWorldRoot()
 	}
 
 	if a.actions.JustPressed("chat") {
 		a.closeAllModals()
+		a.actions.Reset()
 		a.chatOpen.Set(true)
 		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
@@ -532,6 +575,9 @@ func (a *clientApp) step() {
 
 	rawX := float32(a.actions.Axis("move_x"))
 	rawZ := float32(a.actions.Axis("move_z"))
+	if dlg := a.dlgState.Get(); dlg != nil && dlg.open {
+		rawX, rawZ = 0, 0
+	}
 	sinY := float32(math.Sin(float64(a.camYaw)))
 	cosY := float32(math.Cos(float64(a.camYaw)))
 	worldX := rawX*cosY + rawZ*sinY
@@ -1146,6 +1192,9 @@ func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
 	if a.winStack.Dragging() || a.winStack.ContainsPoint(ev.PagePosition) {
 		return
 	}
+	if !a.inLobby.Get() && !a.chatOpen.Get() {
+		a.focusWorldRoot()
+	}
 	if ev.Button == core.MouseButtonLeft {
 		a.dragging = true
 		a.dragMoved = false
@@ -1225,8 +1274,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 	}
 
 	root := core.View{
+		Ref:       a.rootRef,
 		TestID:    "aether-root",
 		Focusable: func() bool { return true },
+		OnKeyDown: a.onRootKeyDown,
 		Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor, Overflow: core.Hidden},
 		OnLayout: func(b core.Bounds) {
 			if b.Size.Width > 0 && b.Size.Height > 0 {
@@ -1343,6 +1394,5 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			a.itemTooltipOverlay(),
 		},
 	}
-	a.actions.Attach(&root)
 	return root
 }
