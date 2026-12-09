@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math/bits"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -10,6 +11,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/gpu"
 )
 
 const (
@@ -141,7 +143,14 @@ func (a *clientApp) charWindowOrigin() (float32, float32) {
 // characterModal renders a modern WoW-style 3-column Paperdoll Character Window:
 // Left Equipment Column | Center Live 3D Character Studio Viewport (< > - + o) | Right Panel,
 // Bottom Row (Main Hand | Dungeon Medallions | Off Hand / Relic), and Exterior Vertical Right Tabs.
-func (a *clientApp) characterModal() core.Node {
+func (a *clientApp) characterModal(cx *core.Scope) core.Node {
+	pd := &paperdollRenderer{}
+	a.paperdoll = pd
+	cx.Cleanup(func() {
+		if a.paperdoll == pd {
+			a.paperdoll = nil
+		}
+	})
 	equippedCard := func(testID string, slotIdx int, slotLabel string, cardH core.Points) core.Node {
 		return core.View{
 			TestID: testID,
@@ -562,7 +571,8 @@ func (a *clientApp) characterModal() core.Node {
 		}
 	}
 
-	// Center Live 3D Model Viewport Frame (transparent interior — renderer draws 3D hero on studio black!)
+	// Center Live 3D Model Viewport with dedicated embedded gpu.View so dragging
+	// the Character Window moves the Metal surface atomically with zero tearing.
 	camBtn := func(testID, label string, onPress func()) core.Node {
 		return base.Button{
 			TestID:  testID,
@@ -580,20 +590,67 @@ func (a *clientApp) characterModal() core.Node {
 		}
 	}
 
+	viewportFill := core.Style{
+		Position: core.Absolute,
+		Top:      core.Pt(0),
+		Right:    core.Pt(0),
+		Bottom:   core.Pt(0),
+		Left:     core.Pt(0),
+	}
+
 	centerModelViewport := core.View{
 		TestID:        "char-3d-viewport",
-		PointerEvents: core.PointerEventsBoxNone,
+		PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
+		OnPan: func(ev core.PanEvent) {
+			switch ev.Phase {
+			case core.GestureBegan:
+				a.charPanStartYaw = a.charOrbitYaw
+				a.charOrbitYaw = a.charPanStartYaw - float32(ev.Translation.X)*dragTurnRate*1.4
+			case core.GestureChanged:
+				a.charOrbitYaw = a.charPanStartYaw - float32(ev.Translation.X)*dragTurnRate*1.4
+			}
+		},
+		OnWheel: func(ev core.WheelEvent) {
+			a.charZoom += float32(ev.Delta.Y) * 0.012
+			if a.charZoom < 1.65 {
+				a.charZoom = 1.65
+			}
+			if a.charZoom > 4.6 {
+				a.charZoom = 4.6
+			}
+		},
 		Style: core.Style{
 			Width:          core.Pt(charWinMidW),
 			Height:         core.Pt(charWinMidH),
+			Background:     core.RGB(0x06050c),
 			BorderWidth:    1.1,
 			BorderColor:    core.RGBA(0x5b4d8a, 0.65),
 			CornerRadius:   4,
+			Overflow:       core.Hidden,
 			JustifyContent: core.JustifyEnd,
 			AlignItems:     core.AlignCenter,
 			Padding:        core.All(8),
 		},
 		Children: []core.Node{
+			gpu.View(cx, gpu.ViewProps{
+				TestID:          "char-3d-gpu",
+				DepthFormat:     gpu.FormatDepth24Plus,
+				RetainResources: true,
+				Style:           viewportFill,
+				OnReady: func(dev *gpu.Device) {
+					if err := pd.setup(cx, dev, a.opts.avatarPath); err != nil {
+						a.gpuStatus.Set(fmt.Sprintf("Paperdoll GPU setup failed: %v", err))
+					}
+				},
+				OnFrame: func(frame *gpu.Frame) {
+					if err := pd.draw(frame, a.activeClassIdx(), a.activeGender(), a.activeAppearance(), a.charOrbitYaw, a.charZoom, time.Now()); err != nil {
+						a.gpuStatus.Set(fmt.Sprintf("Paperdoll GPU draw failed: %v", err))
+					}
+				},
+				OnError: func(err gpu.Error) {
+					a.gpuStatus.Set(fmt.Sprintf("Paperdoll GPU error: %v", err))
+				},
+			}),
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 6},
 				Children: []core.Node{
@@ -689,6 +746,12 @@ func (a *clientApp) characterModal() core.Node {
 	return core.View{
 		TestID:        "character-modal",
 		PointerEvents: core.PointerEventsBoxNone,
+		OnLayout: func(b core.Bounds) {
+			if b.Size.Width > 0 && b.Size.Height > 0 {
+				a.logicalW = float32(b.Size.Width)
+				a.logicalH = float32(b.Size.Height)
+			}
+		},
 		Style: core.Style{
 			Position:       core.Absolute,
 			Top:            core.Pt(0),
@@ -715,40 +778,35 @@ func (a *clientApp) characterModal() core.Node {
 					}
 				},
 				Children: []core.Node{
-					// Main Obsidian WoW Paperdoll Frame (zero-seam opaque bezel framing transparent 3D center viewport)
+					// Main Obsidian WoW Paperdoll Frame
 					core.View{
 						Style: core.Style{
 							Width:        core.Pt(charWinMainW),
 							Height:       core.Pt(charWinTotalH),
+							Background:   core.RGBA(0x0b0a14, 0.98),
 							BorderWidth:  1.8,
 							BorderColor:  core.RGBA(0x6d5ca8, 0.88),
 							CornerRadius: 9,
 							Overflow:     core.Hidden,
 						},
 						Children: []core.Node{
-							// Header Bar (solid dark obsidian top bezel — drag here to move window)
+							// Header Bar (drag anywhere except the close button to move window via native OnPan)
 							core.View{
-								TestID: "char-titlebar",
-								OnMouseDown: func(ev core.MouseButtonEvent) {
-									if ev.Button == core.MouseButtonLeft {
+								TestID:        "char-titlebar",
+								PanActivation: core.PanActivation{ActiveOffsetX: 2, ActiveOffsetY: 2},
+								OnPan: func(ev core.PanEvent) {
+									switch ev.Phase {
+									case core.GestureBegan:
 										a.charWinDragging = true
-										a.charWinDragAnchor = ev.PagePosition
+										a.dragging = false
 										a.charWinStartX = a.charWinOffX.Get()
 										a.charWinStartY = a.charWinOffY.Get()
-										a.dragging = false
-									}
-								},
-								OnMouseMove: func(ev core.MouseEvent) {
-									if a.charWinDragging {
-										if ev.PressedButton != core.MouseButtonLeft {
-											a.charWinDragging = false
-											return
+										a.setCharWinOffset(a.charWinStartX+float32(ev.Translation.X), a.charWinStartY+float32(ev.Translation.Y))
+									case core.GestureChanged:
+										if a.charWinDragging {
+											a.setCharWinOffset(a.charWinStartX+float32(ev.Translation.X), a.charWinStartY+float32(ev.Translation.Y))
 										}
-										a.dragCharWindow(ev.PagePosition)
-									}
-								},
-								OnMouseUp: func(ev core.MouseButtonEvent) {
-									if ev.Button == core.MouseButtonLeft {
+									case core.GestureEnded, core.GestureCancelled:
 										a.charWinDragging = false
 									}
 								},
@@ -773,7 +831,8 @@ func (a *clientApp) characterModal() core.Node {
 										},
 										Children: []core.Node{
 											core.View{
-												Style: core.Style{Gap: 1},
+												PointerEvents: core.PointerEventsNone,
+												Style:         core.Style{Gap: 1},
 												Children: []core.Node{
 													core.Text{
 														TestID: "char-modal-name",
@@ -801,6 +860,7 @@ func (a *clientApp) characterModal() core.Node {
 												Children: []core.Node{
 													// Mythic+ / Conquest Rating Box
 													core.View{
+														PointerEvents: core.PointerEventsNone,
 														Style: core.Style{
 															Direction:    core.Row,
 															AlignItems:   core.AlignCenter,
@@ -822,6 +882,7 @@ func (a *clientApp) characterModal() core.Node {
 													},
 													// Item Level Box
 													core.View{
+														PointerEvents: core.PointerEventsNone,
 														Style: core.Style{
 															Direction:    core.Row,
 															AlignItems:   core.AlignCenter,
@@ -863,9 +924,8 @@ func (a *clientApp) characterModal() core.Node {
 								},
 							},
 
-							// Middle 3-Column Core: Left Opaque Bezel | Transparent Center 3D Viewport | Right Opaque Bezel
+							// Middle 3-Column Core: Left Gear Column | Center Embedded 3D GPU Studio | Right Tabbed Panel
 							core.View{
-								PointerEvents: core.PointerEventsBoxNone,
 								Style: core.Style{
 									Height:    core.Pt(charWinMidH),
 									Direction: core.Row,

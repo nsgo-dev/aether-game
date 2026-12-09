@@ -865,8 +865,8 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	app.Advance(time.Second / 30)
 	app.KeyUp("c")
 	app.Advance(time.Second / 30)
-	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-viewport") == nil {
-		t.Fatal("expected WoW 3-column Paperdoll Character Window with center 3D model viewport")
+	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-viewport") == nil || app.Find("id:char-3d-gpu") == nil {
+		t.Fatal("expected WoW 3-column Paperdoll Character Window with embedded 3D gpu.View")
 	}
 	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") || !strings.Contains(nameNode.Text, "Lv.1") {
 		t.Fatalf("unexpected character window title: %q", nameNode.Text)
@@ -874,17 +874,20 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if app.Find("id:char-stat-hp") == nil || app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil {
 		t.Fatal("expected WoW paperdoll gear slots (weapon+armor) and attributes visible together")
 	}
-	// Drag title bar by (+75, +35) using real MouseDownAt -> HoverAt -> MouseUp and verify exact 1:1 tracking (no jump!).
-	tb := app.Find("id:char-titlebar")
-	tbBounds := tb.Bounds()
-	app.MouseDownAt("id:char-titlebar", core.Point{X: 60, Y: 20}, core.MouseButtonLeft)
-	targetPage := core.Point{X: tbBounds.Origin.X + 60 + 75, Y: tbBounds.Origin.Y + 20 + 35}
-	app.HoverAt("id:aether-root", targetPage)
-	app.MouseUp("id:aether-root", core.MouseButtonLeft)
+	// Drag title bar by (+75, +35) via native OnPan (DragAt) and verify exact 1:1 tracking (no jump!).
+	app.DragAt("id:char-titlebar", core.Point{X: 60, Y: 20}, core.Point{X: 75, Y: 35})
 	app.Advance(time.Second / 30)
 	gotX, gotY := state.charWinOffX.Get(), state.charWinOffY.Get()
 	if gotX < 70 || gotX > 80 || gotY < 30 || gotY > 40 {
-		t.Fatalf("expected 1:1 titlebar drag of (+75,+35) without jump, got off=(%.1f, %.1f)", gotX, gotY)
+		t.Fatalf("expected 1:1 titlebar OnPan drag of (+75,+35) without jump, got off=(%.1f, %.1f)", gotX, gotY)
+	}
+
+	// Drag center 3D model viewport horizontally via OnPan to rotate hero 360 degrees.
+	yawBefore := state.charOrbitYaw
+	app.DragAt("id:char-3d-viewport", core.Point{X: 160, Y: 180}, core.Point{X: 80, Y: 0})
+	app.Advance(time.Second / 30)
+	if state.charOrbitYaw == yawBefore {
+		t.Fatalf("expected dragging char-3d-viewport to rotate hero yaw, stayed %.3f", state.charOrbitYaw)
 	}
 
 	// Test model rotation & zoom controls (< > - + o) and Currency tab.
@@ -901,10 +904,10 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatal("expected character-close button to close WoW Character Window")
 	}
 
-	// Clicking the bottom-HUD hero portrait also opens WoW Character Window.
+	// Clicking the bottom-HUD hero portrait also opens WoW Character Window and remounts char-3d-gpu.
 	app.Press("id:hud-portrait-btn")
 	app.Advance(time.Second / 30)
-	if app.Find("id:character-modal") == nil {
-		t.Fatal("expected clicking hero portrait to open WoW Character Window")
+	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-gpu") == nil {
+		t.Fatal("expected clicking hero portrait to reopen WoW Character Window with char-3d-gpu")
 	}
 }

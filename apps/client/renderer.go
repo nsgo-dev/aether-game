@@ -73,16 +73,6 @@ type appearanceKey struct {
 	ap       protocol.Appearance
 }
 
-type paperdollOverlay struct {
-	classIdx   uint8
-	gender     uint8
-	appearance protocol.Appearance
-	yaw        float32
-	zoom       float32
-	vpX, vpY   int32
-	vpW, vpH   int32
-}
-
 type toonRenderer struct {
 	cx           *core.Scope
 	envPipe      *toonchar.EnvRenderer
@@ -93,7 +83,6 @@ type toonRenderer struct {
 	trailPipe    *render3d.TrailRenderer
 	postStack    *render3d.PostStack3D
 	camera       *render3d.CameraBuffer
-	paperdollCam *render3d.CameraBuffer
 	defaults     *render3d.MaterialDefaults
 
 	rigBundle        *toonchar.RigBundle
@@ -181,7 +170,6 @@ type toonRenderer struct {
 	matHealFX      *toonchar.EnvMaterial
 	matArcaneFX    *toonchar.EnvMaterial
 	matGoldFX      *toonchar.EnvMaterial
-	matStudioDark  *toonchar.EnvMaterial
 
 	envDraws  []toonchar.EnvDraw
 	charDraws []toonchar.Draw
@@ -199,10 +187,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	cam, err := render3d.NewCameraBuffer(cx, dev)
 	if err != nil {
 		return fmt.Errorf("camera buffer: %w", err)
-	}
-	pdCam, err := render3d.NewCameraBuffer(cx, dev)
-	if err != nil {
-		return fmt.Errorf("paperdoll camera buffer: %w", err)
 	}
 	defaults, err := render3d.NewMaterialDefaults(cx, dev, render3d.MaterialDefaultsOptions{Retained: true})
 	if err != nil {
@@ -888,11 +872,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
-	if r.matStudioDark, err = makeEnv("env.studio.dark", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{0.014, 0.012, 0.026, 1.0}, ShadowColor: [3]float32{0.010, 0.008, 0.018}, Emissive: 0.85, FogStrength: 0.0,
-	}); err != nil {
-		return err
-	}
 
 	r.envPipe = envPipe
 	r.charPipe = charPipe
@@ -902,7 +881,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	r.trailPipe = trailPipe
 	r.postStack = postStack
 	r.camera = cam
-	r.paperdollCam = pdCam
 	r.defaults = defaults
 	r.rigBundle = rigBundle
 	r.animeRampTex = animeRampTex
@@ -1053,7 +1031,7 @@ func (r *toonRenderer) addSoftShadow(x, y, z, radius float32) {
 	})
 }
 
-func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, oculiMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool, paperdoll *paperdollOverlay) error {
+func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, oculiMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
 	if !r.ready() {
 		return nil
 	}
@@ -2343,150 +2321,11 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	r.trailPipe.Draw(pass, r.camera.BindGroup())
 	pass.End()
 
-	if paperdoll != nil && paperdoll.vpW > 16 && paperdoll.vpH > 16 {
-		if err := r.drawPaperdollOverlay(dev, frame, shadowGroup, paperdoll, elapsedSec, dt); err != nil {
-			return err
-		}
-	}
-
 	if err := r.postStack.ApplyScene(dev, frame, nil); err != nil {
 		return err
 	}
 	frame.Submit()
 	r.frames++
-	return nil
-}
-
-func (r *toonRenderer) drawPaperdollOverlay(dev *gpu.Device, frame *gpu.Frame, shadowGroup *gpu.BindGroup, pd *paperdollOverlay, elapsedSec float32, dt time.Duration) error {
-	rt := r.postStack.SceneTarget()
-	if rt == nil || !rt.Valid() {
-		return nil
-	}
-	vpX := max(int32(0), pd.vpX)
-	vpY := max(int32(0), pd.vpY)
-	vpW := pd.vpW
-	vpH := pd.vpH
-	if vpX+vpW > int32(rt.Width) {
-		vpW = int32(rt.Width) - vpX
-	}
-	if vpY+vpH > int32(rt.Height) {
-		vpH = int32(rt.Height) - vpY
-	}
-	if vpW <= 16 || vpH <= 16 {
-		return nil
-	}
-
-	bodyScale := toonchar.BodyScaleFactor(pd.appearance.BodyScale)
-	dist := pd.zoom
-	if dist < 1.55 {
-		dist = 1.55
-	}
-	if dist > 4.8 {
-		dist = 4.8
-	}
-	focusY := float32(0.94) * bodyScale
-	if dist < 2.25 {
-		// Smoothly lift focus toward the upper bust/face when zoomed in.
-		t := (2.25 - dist) / (2.25 - 1.55)
-		focusY = (0.94 + 0.48*t) * bodyScale
-	}
-	pdCam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, 0.56, float32(vpW)/float32(vpH), 0.1, 30.0)
-	orbit := scene3d.NewOrbitController(math3d.Vec3{Y: focusY}, dist)
-	orbit.SetAngles(pd.yaw, 0.05)
-	orbit.Apply(pdCam)
-	r.paperdollCam.WriteCamera(pdCam)
-
-	animSt, err := r.getPeerAnim(dev, netplay.PeerID(999999))
-	if err != nil {
-		return err
-	}
-	worldMat := math3d.Scale(math3d.Vec3{X: bodyScale, Y: bodyScale, Z: bodyScale})
-	joints, headFwd, headRight := animSt.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
-	if err := animSt.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-		return err
-	}
-
-	ca := r.resolveCharacterAssets(dev, pd.classIdx, pd.gender, pd.appearance)
-	var pdCharDraws []toonchar.Draw
-	if r.customAvatarMesh != nil && r.customAvatarMat != nil {
-		pdCharDraws = []toonchar.Draw{{Mesh: r.customAvatarMesh, Material: r.customAvatarMat, SkinPalette: animSt.palette}}
-	} else {
-		pdCharDraws = []toonchar.Draw{
-			{Mesh: ca.bodyMesh, Material: ca.bodyMat, SkinPalette: animSt.palette},
-			{Mesh: ca.skinMesh, Material: ca.skinMat, SkinPalette: animSt.palette},
-			{Mesh: ca.accentsMesh, Material: ca.accentsMat, SkinPalette: animSt.palette},
-			{Mesh: ca.hairMesh, Material: ca.hairMat, SkinPalette: animSt.palette},
-			{Mesh: ca.weaponMesh, Material: ca.weaponMat, SkinPalette: animSt.palette},
-			{
-				Mesh:        ca.faceMesh,
-				Material:    ca.faceMat,
-				SkinPalette: animSt.palette,
-				FaceSDF:     true,
-				FaceSoft:    0.06,
-				HeadForward: headFwd,
-				HeadRight:   headRight,
-			},
-		}
-	}
-
-	// Seamless 6-wall enclosing obsidian studio room around the hero so 360-degree
-	// rotation and any zoom level always see pure dark studio backdrop with zero bleed.
-	studioWalls := []toonchar.EnvDraw{
-		{Mesh: r.boxMesh, Material: r.matStudioDark, Transform: math3d.Translate(math3d.Vec3{X: 0, Y: 1.0, Z: -7.5}).Mul(math3d.Scale(math3d.Vec3{X: 16, Y: 16, Z: 0.4})), Blend: toonchar.EnvOpaque},
-		{Mesh: r.boxMesh, Material: r.matStudioDark, Transform: math3d.Translate(math3d.Vec3{X: 0, Y: 1.0, Z: 7.5}).Mul(math3d.Scale(math3d.Vec3{X: 16, Y: 16, Z: 0.4})), Blend: toonchar.EnvOpaque},
-		{Mesh: r.boxMesh, Material: r.matStudioDark, Transform: math3d.Translate(math3d.Vec3{X: -7.5, Y: 1.0, Z: 0}).Mul(math3d.Scale(math3d.Vec3{X: 0.4, Y: 16, Z: 16})), Blend: toonchar.EnvOpaque},
-		{Mesh: r.boxMesh, Material: r.matStudioDark, Transform: math3d.Translate(math3d.Vec3{X: 7.5, Y: 1.0, Z: 0}).Mul(math3d.Scale(math3d.Vec3{X: 0.4, Y: 16, Z: 16})), Blend: toonchar.EnvOpaque},
-		{Mesh: r.boxMesh, Material: r.matStudioDark, Transform: math3d.Translate(math3d.Vec3{X: 0, Y: -6.5, Z: 0}).Mul(math3d.Scale(math3d.Vec3{X: 16, Y: 0.4, Z: 16})), Blend: toonchar.EnvOpaque},
-		{Mesh: r.boxMesh, Material: r.matStudioDark, Transform: math3d.Translate(math3d.Vec3{X: 0, Y: 8.5, Z: 0}).Mul(math3d.Scale(math3d.Vec3{X: 16, Y: 0.4, Z: 16})), Blend: toonchar.EnvOpaque},
-	}
-
-	studioAtmo := toonchar.EnvSceneAtmosphere{
-		SunDirection:  math3d.Vec3{X: 0.2, Y: -0.6, Z: -0.75}.Norm(),
-		SunColor:      [3]float32{0.8, 0.8, 0.9},
-		SunIntensity:  0.4,
-		SkyAmbient:    [3]float32{0.15, 0.14, 0.22},
-		GroundAmbient: [3]float32{0.10, 0.09, 0.16},
-		FogDensity:    0.0,
-		Time:          elapsedSec,
-	}
-	studioLight := render3d.ToonLight{
-		Key: render3d.DirectionalLight{
-			Direction: math3d.Vec3{X: -0.35, Y: -0.52, Z: -0.78}.Norm(),
-			Color:     math3d.Vec3{X: 1.0, Y: 0.98, Z: 0.95},
-			Intensity: 1.18,
-		},
-		Ambient: render3d.AmbientLight{
-			Color:     math3d.Vec3{X: 0.44, Y: 0.46, Z: 0.58},
-			Intensity: 0.98,
-		},
-	}
-
-	pdPass := frame.BeginRenderPass(gpu.RenderPassDesc{
-		Label: "aether.paperdoll",
-		ColorAttachments: []gpu.ColorAttachment{{
-			Texture:       rt.Color,
-			ResolveTarget: rt.Resolve,
-			LoadOp:        gpu.LoadLoad,
-			StoreOp:       gpu.StoreStore,
-		}},
-		DepthStencil: &gpu.DepthStencilAttachment{
-			Texture:      rt.Depth,
-			DepthLoadOp:  gpu.LoadClear,
-			ClearDepth:   1.0,
-			DepthStoreOp: gpu.StoreStore,
-		},
-	})
-	pdPass.SetViewport(float32(vpX), float32(vpY), float32(vpW), float32(vpH), 0, 1)
-	pdPass.SetScissor(vpX, vpY, vpW, vpH)
-	if err := r.envPipe.Draw(dev, pdPass, r.paperdollCam.BindGroup(), shadowGroup, studioAtmo, toonchar.EnvOpaque, studioWalls...); err != nil {
-		pdPass.End()
-		return err
-	}
-	if err := r.charPipe.Draw(dev, pdPass, r.paperdollCam.BindGroup(), studioLight, pdCharDraws...); err != nil {
-		pdPass.End()
-		return err
-	}
-	pdPass.End()
 	return nil
 }
 

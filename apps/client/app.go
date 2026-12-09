@@ -150,14 +150,15 @@ type clientApp struct {
 	bagOpen         *core.Signal[bool]
 	charOpen        *core.Signal[bool]
 	charTab         *core.Signal[int]
-	charWinOffX       *core.Signal[float32]
-	charWinOffY       *core.Signal[float32]
-	charWinDragging   bool
-	charWinDragAnchor core.Point
-	charWinStartX     float32
-	charWinStartY     float32
+	charWinOffX     *core.Signal[float32]
+	charWinOffY     *core.Signal[float32]
+	charWinDragging bool
+	charWinStartX   float32
+	charWinStartY   float32
+	charPanStartYaw float32
 	charOrbitYaw    float32
 	charZoom        float32
+	paperdoll       *paperdollRenderer
 	logicalW        float32
 	logicalH        float32
 	bagTab          *core.Signal[int]
@@ -1008,21 +1009,16 @@ func formatQuestTracker(prof protocol.ProfileUpdate) string {
 	return strings.Join(lines, "\n")
 }
 
-func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
-	if a.charWinDragging {
-		return
+func (a *clientApp) pointInCharWindow(p core.Point) bool {
+	if !a.charOpen.Get() {
+		return false
 	}
-	if ev.Button == core.MouseButtonLeft {
-		a.dragging = true
-		a.dragMoved = false
-		a.dragStart = ev.Position
-		a.lastMouse = ev.Position
-	}
+	left, top := a.charWindowOrigin()
+	x, y := float32(p.X), float32(p.Y)
+	return x >= left && x <= left+charWinTotalW && y >= top && y <= top+charWinTotalH
 }
 
-func (a *clientApp) dragCharWindow(pagePos core.Point) {
-	nx := a.charWinStartX + float32(pagePos.X-a.charWinDragAnchor.X)
-	ny := a.charWinStartY + float32(pagePos.Y-a.charWinDragAnchor.Y)
+func (a *clientApp) setCharWinOffset(nx, ny float32) {
 	lw := a.logicalW
 	lh := a.logicalH
 	if lw <= 0 {
@@ -1047,14 +1043,21 @@ func (a *clientApp) dragCharWindow(pagePos core.Point) {
 	a.charWinOffY.Set(ny)
 }
 
+func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {
+	if a.charWinDragging || a.pointInCharWindow(ev.PagePosition) {
+		return
+	}
+	if ev.Button == core.MouseButtonLeft {
+		a.dragging = true
+		a.dragMoved = false
+		a.dragStart = ev.Position
+		a.lastMouse = ev.Position
+	}
+}
+
 func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 	if a.charWinDragging {
-		if ev.PressedButton != core.MouseButtonLeft {
-			a.charWinDragging = false
-		} else {
-			a.dragCharWindow(ev.PagePosition)
-			return
-		}
+		return
 	}
 	if a.dragging && ev.PressedButton != core.MouseButtonLeft {
 		a.dragging = false
@@ -1065,8 +1068,6 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 		}
 		if a.inLobby.Get() {
 			a.lobbyOrbitYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate * 1.4
-		} else if a.charOpen.Get() {
-			a.charOrbitYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate * 1.4
 		} else {
 			a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate
 			a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * dragPitchRate
@@ -1083,7 +1084,6 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 
 func (a *clientApp) onMouseUp(ev core.MouseButtonEvent) {
 	if ev.Button == core.MouseButtonLeft {
-		a.charWinDragging = false
 		// Quick left-click on the 3D world fires basic attack (Genshin LMB combat feel).
 		if a.dragging && !a.dragMoved && !a.inLobby.Get() && !a.anyModalOpen() && !a.chatOpen.Get() {
 			a.pendingCastSlot = 1
@@ -1101,14 +1101,7 @@ func (a *clientApp) onWheel(ev core.WheelEvent) {
 		}
 		return
 	}
-	if a.charOpen.Get() {
-		a.charZoom += float32(ev.Delta.Y) * 0.012
-		if a.charZoom < 1.65 {
-			a.charZoom = 1.65
-		}
-		if a.charZoom > 4.6 {
-			a.charZoom = 4.6
-		}
+	if a.pointInCharWindow(ev.Position) {
 		return
 	}
 	if a.anyModalOpen() {
@@ -1161,7 +1154,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						if a.lobbyCloseup.Get() {
 							dist = 1.55
 						}
-						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.12, dist, 0, 1, 0, nil, now, true, 0, false, nil); err != nil {
+						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.12, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
 							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 						}
 						return
@@ -1186,35 +1179,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						shakeAmt = a.shakeMag * min(1.0, rem)
 					}
 					bossFlash := now.Before(a.bossHitFlashUntil)
-					var pd *paperdollOverlay
-					if a.charOpen.Get() {
-						pixW, pixH := frame.Size()
-						lw := a.logicalW
-						lh := a.logicalH
-						if lw <= 0 {
-							lw = windowWidth
-						}
-						if lh <= 0 {
-							lh = windowHeight
-						}
-						sx := float32(pixW) / lw
-						sy := float32(pixH) / lh
-						winLeft, winTop := a.charWindowOrigin()
-						boxX := winLeft + charWinSideTot
-						boxY := winTop + charWinTopH
-						pd = &paperdollOverlay{
-							classIdx:   a.activeClassIdx(),
-							gender:     a.activeGender(),
-							appearance: a.activeAppearance(),
-							yaw:        a.charOrbitYaw,
-							zoom:       a.charZoom,
-							vpX:        int32(math.Round(float64(boxX * sx))),
-							vpY:        int32(math.Round(float64(boxY * sy))),
-							vpW:        int32(math.Round(float64(charWinMidW * sx))),
-							vpH:        int32(math.Round(float64(charWinMidH * sy))),
-						}
-					}
-					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, oculiMask, a.vfx, now, false, shakeAmt, bossFlash, pd); err != nil {
+					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, oculiMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 					}
 				},
@@ -1237,7 +1202,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.charOpen.Get() },
-				Then: func(*core.Scope) core.Node { return a.characterModal() },
+				Then: func(sc *core.Scope) core.Node { return a.characterModal(sc) },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.questOpen.Get() },

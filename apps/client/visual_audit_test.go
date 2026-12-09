@@ -155,7 +155,7 @@ func TestCaptureVisualAudit(t *testing.T) {
 			return node
 		}, nsgotest.Size(1120, 680), nsgotest.ManualFrames())
 
-		// Open Character Window + apply window drag offset + 3D hero rotation before first GPU frame!
+		// Open Character Window + drag window offset + rotate 3D hero before reading embedded gpu.View pixels!
 		state.charOpen.Set(true)
 		state.charOrbitYaw = 0.55
 		state.charWinOffX.Set(60)
@@ -164,7 +164,7 @@ func TestCaptureVisualAudit(t *testing.T) {
 		deadline := time.Now().Add(60 * time.Second)
 		for time.Now().Before(deadline) {
 			app.Advance(time.Second / 30)
-			if state.hasSnap && state.renderer.frames >= 1 {
+			if state.hasSnap && state.paperdoll != nil && state.paperdoll.frames >= 1 {
 				break
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -172,7 +172,7 @@ func TestCaptureVisualAudit(t *testing.T) {
 		if st := state.gpuStatus.Get(); st != "" {
 			t.Fatalf("paperdoll GPU error: %s", st)
 		}
-		img, err := app.GPUReadPixels("id:aether-gpu")
+		img, err := app.GPUReadPixels("id:char-3d-gpu")
 		if err != nil {
 			t.Fatalf("GPUReadPixels paperdoll: %v", err)
 		}
