@@ -45,6 +45,7 @@ func main() {
 		},
 		nsgo.WindowSize(windowWidth, windowHeight),
 		nsgo.WindowMaximized(),
+		nsgo.WindowTitleBar(core.TitleBarHidden, 0),
 		nsgo.WindowConstraints(core.WindowConstraints{MinWidth: 640, MinHeight: 420}),
 		nsgo.Appearance(core.AppearanceDark),
 	)

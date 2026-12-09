@@ -93,6 +93,16 @@ func classPortraitSourceForGender(classIdx, gender uint8) core.ImageSource {
 	}
 }
 
+func skillIconSource(classIdx uint8, slotIdx int) core.ImageSource {
+	if slotIdx < 0 {
+		slotIdx = 0
+	}
+	if slotIdx > 5 {
+		slotIdx = 5
+	}
+	return artImageSource(fmt.Sprintf("skill_c%d_%d.jpg", classIdx%3, slotIdx))
+}
+
 func itemIconSource(itemID string) core.ImageSource {
 	switch itemID {
 	case "health-potion":

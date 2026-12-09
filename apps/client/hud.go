@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/desktop"
 )
 
 type partyMemberVM struct {
@@ -47,7 +48,7 @@ func fillPercent(cur, maxVal int32) float32 {
 	return p
 }
 
-func (a *clientApp) hudOverlay() core.Node {
+func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 	panel := core.Style{
 		Background:   core.RGBA(0x0f172a, 0.80),
 		BorderWidth:  1,
@@ -164,66 +165,221 @@ func (a *clientApp) hudOverlay() core.Node {
 		}
 	}
 
+	iconFill := core.Style{
+		Position: core.Absolute,
+		Top:      core.Pt(0),
+		Right:    core.Pt(0),
+		Bottom:   core.Pt(0),
+		Left:     core.Pt(0),
+	}
+
+	const actionBtnSize = core.Points(46)
+
 	skillSlot := func(idx int) core.Node {
-		return base.Button{
+		keyLabel := fmt.Sprintf("%d", idx+1)
+		return core.View{
 			TestID: fmt.Sprintf("skill-btn-%d", idx+1),
+			Role:   core.RoleButton,
 			OnPress: func(core.PressEvent) {
 				a.pendingCastSlot = uint8(idx + 1)
 			},
+			OnMouseEnter: func(core.MouseEvent) {
+				a.hoveredSkill.Set(idx)
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				if a.hoveredSkill.Get() == idx {
+					a.hoveredSkill.Set(-1)
+				}
+			},
 			StyleFunc: func() core.Style {
 				vm := a.hud.Get()
-				bg := core.RGBA(0x1e293b, 0.90)
-				border := core.RGBA(0x64748b, 0.65)
-				if idx == 4 {
-					border = core.RGBA(0x34d399, 0.72)
+				border := core.RGB(0x43385c)
+				bw := core.Points(1.2)
+				if idx == 5 && vm.selfEnergy >= 99.5 {
+					border = core.RGB(0xfacc15)
+					bw = 2.0
 				}
-				if idx == 5 {
-					if vm.selfEnergy >= 99.5 {
-						bg = core.RGBA(0x92400e, 0.94)
-						border = core.RGB(0xfde047)
-					} else {
-						bg = core.RGBA(0x0f172a, 0.84)
-						border = core.RGBA(0xf59e0b, 0.45)
-					}
-				}
-				if vm.cooldowns[idx] > 0.05 {
-					bg = core.RGBA(0x0f172a, 0.84)
-					border = core.RGBA(0x475569, 0.45)
-				} else if vm.castSlot == uint8(idx+1) {
-					bg = core.RGBA(0x1d4ed8, 0.92)
+				if vm.castSlot == uint8(idx+1) {
 					border = core.RGB(0xfde047)
+					bw = 2.0
+				} else if vm.cooldowns[idx] > 0.05 {
+					border = core.RGB(0x2a2438)
 				}
 				return core.Style{
-					Background:   bg,
-					BorderWidth:  1.2,
+					Width:        core.Pt(actionBtnSize),
+					Height:       core.Pt(actionBtnSize),
+					Background:   core.RGB(0x0b0a12),
+					BorderWidth:  bw,
 					BorderColor:  border,
-					CornerRadius: 8,
-					Padding:      core.Symmetric(5, 5),
-					MinWidth:     core.Pt(62),
-					AlignItems:   core.AlignCenter,
+					CornerRadius: 3,
+					Overflow:     core.Hidden,
 				}
 			},
 			Children: []core.Node{
-				core.Text{
-					TestID: fmt.Sprintf("skill-%d", idx+1),
-					ContentFunc: func() string {
-						vm := a.hud.Get()
-						label := vm.skillLabels[idx]
-						if cd := vm.cooldowns[idx]; cd > 0.05 {
-							return fmt.Sprintf("%s (%.1fs)", label, cd)
-						}
-						if idx == 0 && vm.comboStep > 0 {
-							return fmt.Sprintf("%s [%d/3]", label, vm.comboStep)
-						}
-						if idx == 5 {
-							if vm.selfEnergy >= 99.5 {
-								return label + " [满]"
-							}
-							return fmt.Sprintf("%s %.0f%%", label, vm.selfEnergy)
-						}
-						return label
+				core.Image{
+					SourceFunc: func() core.ImageSource {
+						return skillIconSource(a.activeClassIdx(), idx)
 					},
-					Style: textStyle(11, core.RGB(0xf8fafc)),
+					Style: iconFill,
+				},
+				// Top-right classic WoW keybind badge
+				core.View{
+					PointerEvents: core.PointerEventsNone,
+					Style: core.Style{
+						Position:     core.Absolute,
+						Top:          core.Pt(1),
+						Right:        core.Pt(2),
+						Background:   core.RGBA(0x05040a, 0.72),
+						CornerRadius: 2,
+						Padding:      core.Symmetric(0, 3),
+					},
+					Children: []core.Node{
+						core.Text{
+							Content: keyLabel,
+							Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightBold},
+						},
+					},
+				},
+				// Bottom-right combo / energy micro-badge (Slot 1 combo or Slot 6 ultimate energy)
+				core.Show{
+					When: func() bool {
+						vm := a.hud.Get()
+						return (idx == 0 && vm.comboStep > 0) || idx == 5
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:     core.Absolute,
+								Bottom:       core.Pt(1),
+								Right:        core.Pt(1),
+								Background:   core.RGBA(0x05040a, 0.80),
+								CornerRadius: 2,
+								Padding:      core.Symmetric(0, 3),
+							},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										vm := a.hud.Get()
+										if idx == 0 {
+											return fmt.Sprintf("%d/3", vm.comboStep)
+										}
+										if vm.selfEnergy >= 99.5 {
+											return "满"
+										}
+										return fmt.Sprintf("%.0f%%", vm.selfEnergy)
+									},
+									StyleFunc: func() core.Style {
+										col := core.RGB(0xe2e8f0)
+										if idx == 5 && a.hud.Get().selfEnergy >= 99.5 {
+											col = core.RGB(0xfacc15)
+										} else if idx == 0 {
+											col = core.RGB(0xfde047)
+										}
+										return core.Style{Color: col, FontSize: 9, FontWeight: core.FontWeightBold}
+									},
+								},
+							},
+						}
+					},
+				},
+				// Cooldown dark veil + bold center timer (only mounted while on cooldown)
+				core.Show{
+					When: func() bool { return a.hud.Get().cooldowns[idx] > 0.05 },
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:       core.Absolute,
+								Top:            core.Pt(0),
+								Right:          core.Pt(0),
+								Bottom:         core.Pt(0),
+								Left:           core.Pt(0),
+								Background:     core.RGBA(0x04030a, 0.72),
+								JustifyContent: core.JustifyCenter,
+								AlignItems:     core.AlignCenter,
+							},
+							Children: []core.Node{
+								core.Text{
+									TestID: fmt.Sprintf("skill-%d", idx+1),
+									ContentFunc: func() string {
+										cd := a.hud.Get().cooldowns[idx]
+										if cd >= 10 {
+											return fmt.Sprintf("%.0f", cd)
+										}
+										return fmt.Sprintf("%.1f", cd)
+									},
+									Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 13.5, FontWeight: core.FontWeightBold},
+								},
+							},
+						}
+					},
+				},
+			},
+		}
+	}
+
+	potionSlot := func(testID, keyLabel, iconArt, itemID string, hoverIdx int, onPress func()) core.Node {
+		return core.View{
+			TestID: testID,
+			Role:   core.RoleButton,
+			OnPress: func(core.PressEvent) {
+				onPress()
+			},
+			OnMouseEnter: func(core.MouseEvent) {
+				a.hoveredSkill.Set(hoverIdx)
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				if a.hoveredSkill.Get() == hoverIdx {
+					a.hoveredSkill.Set(-1)
+				}
+			},
+			Style: core.Style{
+				Width:        core.Pt(actionBtnSize),
+				Height:       core.Pt(actionBtnSize),
+				Background:   core.RGB(0x0b0a12),
+				BorderWidth:  1.2,
+				BorderColor:  core.RGB(0x43385c),
+				CornerRadius: 3,
+				Overflow:     core.Hidden,
+			},
+			Children: []core.Node{
+				core.Image{
+					Source: artImageSource(iconArt),
+					Style:  iconFill,
+				},
+				core.View{
+					PointerEvents: core.PointerEventsNone,
+					Style: core.Style{
+						Position:     core.Absolute,
+						Top:          core.Pt(1),
+						Right:        core.Pt(2),
+						Background:   core.RGBA(0x05040a, 0.72),
+						CornerRadius: 2,
+						Padding:      core.Symmetric(0, 3),
+					},
+					Children: []core.Node{
+						core.Text{Content: keyLabel, Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+					},
+				},
+				core.View{
+					PointerEvents: core.PointerEventsNone,
+					Style: core.Style{
+						Position:     core.Absolute,
+						Bottom:       core.Pt(1),
+						Right:        core.Pt(2),
+						Background:   core.RGBA(0x05040a, 0.78),
+						CornerRadius: 2,
+						Padding:      core.Symmetric(0, 3),
+					},
+					Children: []core.Node{
+						core.Text{
+							ContentFunc: func() string {
+								return fmt.Sprintf("%d", bagItemCount(a.profileSig.Get(), itemID))
+							},
+							Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
+						},
+					},
 				},
 			},
 		}
@@ -236,40 +392,178 @@ func (a *clientApp) hudOverlay() core.Node {
 				onPress()
 			},
 			StyleFunc: func() core.Style {
-				bg := core.RGBA(0x0f172a, 0.84)
-				border := core.RGBA(0x475569, 0.6)
+				bg := core.RGBA(0x0b0a14, 0.88)
+				border := core.RGB(0x3a3054)
 				if active != nil && active() {
-					bg = core.RGBA(0x2563eb, 0.92)
-					border = core.RGB(0x93c5fd)
+					bg = core.RGB(0x2d224f)
+					border = core.RGB(0xd9a74a)
 				}
 				return core.Style{
 					Background:   bg,
-					BorderWidth:  1.1,
+					BorderWidth:  1,
 					BorderColor:  border,
-					CornerRadius: 7,
-					Padding:      core.Symmetric(5, 6),
+					CornerRadius: 3,
+					Padding:      core.Symmetric(4, 6),
 				}
 			},
 			Children: []core.Node{
 				core.Text{
 					Content: label,
-					Style:   textStyle(11, core.RGB(0xf1f5f9)),
+					StyleFunc: func() core.Style {
+						col := core.RGB(0xcbd5e1)
+						if active != nil && active() {
+							col = core.RGB(0xfef08a)
+						}
+						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightSemibold}
+					},
 				},
+			},
+		}
+	}
+
+	chatTabBtn := func(idx int, label string) core.Node {
+		return base.Button{
+			TestID: fmt.Sprintf("chat-tab-%d", idx),
+			OnPress: func(core.PressEvent) {
+				a.chatTab.Set(idx)
+			},
+			StyleFunc: func() core.Style {
+				active := a.chatTab.Get() == idx
+				bg := core.RGBA(0x0b0a14, 0.55)
+				border := core.RGBA(0x3a3054, 0.45)
+				if active {
+					bg = core.RGBA(0x141122, 0.92)
+					border = core.RGB(0x52427a)
+				}
+				return core.Style{
+					Background:   bg,
+					BorderWidth:  1,
+					BorderColor:  border,
+					CornerRadius: 3,
+					Padding:      core.Symmetric(2, 9),
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: label,
+					StyleFunc: func() core.Style {
+						col := core.RGB(0x94a3b8)
+						if a.chatTab.Get() == idx {
+							col = core.RGB(0xfacc15)
+						}
+						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+	}
+
+	resolveChatRows := func() []chatLineItem {
+		vm := a.hud.Get()
+		tab := a.chatTab.Get()
+		var rows []chatLineItem
+		switch tab {
+		case 1: // 小队
+			for _, it := range vm.chatItems {
+				if it.kind == 1 {
+					rows = append(rows, it)
+				}
+			}
+		case 2: // 战斗
+			for _, line := range vm.combatItems {
+				rows = append(rows, chatLineItem{kind: 2, text: line})
+			}
+		default: // 综合
+			for _, it := range vm.chatItems {
+				rows = append(rows, it)
+			}
+			for _, line := range vm.combatItems {
+				rows = append(rows, chatLineItem{kind: 2, text: line})
+			}
+		}
+		if len(rows) == 0 {
+			switch tab {
+			case 1:
+				rows = []chatLineItem{
+					{kind: 0, text: "小队频道暂无消息，按 Enter 发送队伍消息"},
+				}
+			case 2:
+				rows = []chatLineItem{
+					{kind: 0, text: "战斗记录就绪：技能伤害、暴击、元素反应与治疗将实时显示于此"},
+				}
+			default:
+				rows = []chatLineItem{
+					{kind: 0, text: "欢迎来到风起大陆 · 圣殿主城"},
+					{kind: 0, text: "按 Enter 打开小队聊天，输入 /roll 进行队伍掷骰"},
+				}
+			}
+		}
+		if len(rows) > 6 {
+			rows = rows[len(rows)-6:]
+		}
+		return rows
+	}
+
+	chatRowNode := func(rowIdx int) core.Node {
+		return core.Show{
+			When: func() bool { return rowIdx < len(resolveChatRows()) },
+			Then: func(*core.Scope) core.Node {
+				return core.Text{
+					ContentFunc: func() string {
+						rows := resolveChatRows()
+						if rowIdx >= len(rows) {
+							return ""
+						}
+						it := rows[rowIdx]
+						switch it.kind {
+						case 0:
+							return "[系统] " + it.text
+						case 2:
+							return "[战斗] " + it.text
+						default:
+							return fmt.Sprintf("[小队] %s：%s", it.sender, it.text)
+						}
+					},
+					StyleFunc: func() core.Style {
+						rows := resolveChatRows()
+						col := core.RGB(0xe2e8f0)
+						if rowIdx < len(rows) {
+							switch rows[rowIdx].kind {
+							case 0:
+								col = core.RGB(0xfcd34d)
+							case 1:
+								col = core.RGB(0x93c5fd)
+							case 2:
+								col = core.RGB(0xfda4af)
+							}
+						}
+						return core.Style{
+							Color:         col,
+							FontSize:      10.5,
+							FontWeight:    core.FontWeightMedium,
+							NumberOfLines: 2,
+							TextOverflow:  core.EllipsizeTail,
+						}
+					},
+				}
 			},
 		}
 	}
 
 	return core.View{
 		PointerEvents: core.PointerEventsBoxNone,
-		Style: core.Style{
-			Position:       core.Absolute,
-			Top:            core.Pt(0),
-			Right:          core.Pt(0),
-			Bottom:         core.Pt(0),
-			Left:           core.Pt(0),
-			Padding:        core.All(14),
-			PaddingEnv:     core.EnvAll(core.EnvSafeArea),
-			JustifyContent: core.JustifySpaceBetween,
+		StyleFunc: func() core.Style {
+			topPad := core.Points(14) + desktop.TitleBar(cx).Top
+			return core.Style{
+				Position:       core.Absolute,
+				Top:            core.Pt(0),
+				Right:          core.Pt(0),
+				Bottom:         core.Pt(0),
+				Left:           core.Pt(0),
+				Padding:        core.Edges{Top: topPad, Right: 14, Bottom: 14, Left: 14},
+				PaddingEnv:     core.EnvAll(core.EnvSafeArea),
+				JustifyContent: core.JustifySpaceBetween,
+			}
 		},
 		Children: []core.Node{
 			// Top row: Party frames + Quest tracker (left) | Boss HP/Cast bar (center) | Radar Minimap + Feed (right)
@@ -835,11 +1129,6 @@ func (a *clientApp) hudOverlay() core.Node {
 									},
 								},
 							},
-							core.Text{
-								TestID:      "combat-feed",
-								ContentFunc: func() string { return a.hud.Get().feedLine },
-								Style:       textStyle(10.5, core.RGB(0xfef08a)),
-							},
 						},
 					},
 				},
@@ -849,48 +1138,157 @@ func (a *clientApp) hudOverlay() core.Node {
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignEnd, Gap: 8},
 				Children: []core.Node{
-					// Bottom-Left: Party Chat Feed + Input
+					// Bottom-Left: Authentic WoW Tabbed Chat Frame (综合 / 小队 / 战斗 + Full Input Bar)
 					core.View{
-						Style: core.Style{Width: core.Pt(168), AlignItems: core.AlignStart, Gap: 6},
+						TestID: "chat-frame",
+						Style:  core.Style{Width: core.Pt(320), AlignItems: core.AlignStart, Gap: 3},
 						Children: []core.Node{
+							// WoW Chat Channel Tabs + Quick /roll button
 							core.View{
-								PointerEvents: core.PointerEventsNone,
-								Style:         panel,
+								Style: core.Style{
+									Width:          core.Pt(320),
+									Direction:      core.Row,
+									JustifyContent: core.JustifySpaceBetween,
+									AlignItems:     core.AlignCenter,
+								},
 								Children: []core.Node{
-									core.Text{
-										TestID: "chat-feed",
-										ContentFunc: func() string {
-											if line := a.hud.Get().chatLine; line != "" {
-												return line
-											}
-											return "小队聊天 · 按 Enter 输入或 /roll"
+									core.View{
+										Style: core.Style{Direction: core.Row, Gap: 3},
+										Children: []core.Node{
+											chatTabBtn(0, "综合"),
+											chatTabBtn(1, "小队"),
+											chatTabBtn(2, "战斗"),
 										},
-										Style: textStyle(11, core.RGB(0xdbeafe)),
+									},
+									base.Button{
+										TestID: "chat-roll-btn",
+										OnPress: func(core.PressEvent) {
+											if a.session != nil {
+												_ = a.session.SendChat("/roll")
+											}
+										},
+										Style: core.Style{
+											Background:   core.RGBA(0x141122, 0.78),
+											BorderWidth:  1,
+											BorderColor:  core.RGB(0x3a3054),
+											CornerRadius: 3,
+											Padding:      core.Symmetric(2, 7),
+										},
+										Children: []core.Node{
+											core.Text{Content: "掷骰 /roll", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 9.5, FontWeight: core.FontWeightSemibold}},
+										},
 									},
 								},
 							},
+							// Chat Message Viewport (click to start typing)
+							core.View{
+								TestID: "chat-feed",
+								Role:   core.RoleButton,
+								OnPress: func(core.PressEvent) {
+									if !a.chatOpen.Get() {
+										a.actions.Reset()
+										a.chatOpen.Set(true)
+									}
+								},
+								StyleFunc: func() core.Style {
+									bg := core.RGBA(0x070710, 0.62)
+									border := core.RGBA(0x3a3054, 0.60)
+									if a.chatOpen.Get() {
+										bg = core.RGBA(0x070710, 0.88)
+										border = core.RGB(0x6e54b5)
+									}
+									return core.Style{
+										Width:          core.Pt(320),
+										Height:         core.Pt(118),
+										Background:     bg,
+										BorderWidth:    1,
+										BorderColor:    border,
+										CornerRadius:   3,
+										Padding:        core.Edges{Top: 6, Bottom: 6, Left: 9, Right: 9},
+										JustifyContent: core.JustifyEnd,
+										Gap:            3,
+										Overflow:       core.Hidden,
+									}
+								},
+								Children: []core.Node{
+									chatRowNode(0),
+									chatRowNode(1),
+									chatRowNode(2),
+									chatRowNode(3),
+									chatRowNode(4),
+									chatRowNode(5),
+								},
+							},
+							// Docked Chat Input Row (live Input when chatOpen, clean click-to-chat bar when idle)
 							core.Show{
 								When: func() bool { return a.chatOpen.Get() },
 								Then: func(*core.Scope) core.Node {
-									return base.Input{
-										TestID:      "chat-input",
-										AutoFocus:   true,
-										MaxLength:   protocol.MaxChatLen,
-										Placeholder: "输入聊天内容或 /roll",
-										Value:       func() string { return a.chatDraft.Get() },
+									return core.View{
 										Style: core.Style{
-											Width:        core.Pt(200),
-											Background:   core.RGBA(0x0f172a, 0.94),
+											Width:        core.Pt(320),
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Background:   core.RGBA(0x0a0914, 0.95),
 											BorderWidth:  1.2,
-											BorderColor:  core.RGB(0x38bdf8),
-											Color:        core.RGB(0xf8fafc),
-											CornerRadius: 8,
-											Padding:      core.Symmetric(6, 10),
-											FontSize:     12,
+											BorderColor:  core.RGB(0x60a5fa),
+											CornerRadius: 3,
+											Padding:      core.Edges{Top: 3, Bottom: 3, Left: 7, Right: 5},
+											Gap:          6,
 										},
-										OnChange: func(v string) { a.chatDraft.Set(v) },
-										OnSubmit: func(text string) {
-											a.submitChat(text)
+										Children: []core.Node{
+											core.Text{
+												Content: "[小队]",
+												Style:   core.Style{Color: core.RGB(0x60a5fa), FontSize: 10.5, FontWeight: core.FontWeightBold},
+											},
+											base.Input{
+												TestID:      "chat-input",
+												AutoFocus:   true,
+												MaxLength:   protocol.MaxChatLen,
+												Placeholder: "输入消息或 /roll ...",
+												Value:       func() string { return a.chatDraft.Get() },
+												Style: core.Style{
+													FlexGrow:   1,
+													FlexShrink: core.Shrink(1),
+													Background: core.RGBA(0x000000, 0),
+													Color:      core.RGB(0xf8fafc),
+													FontSize:   11,
+													Padding:    core.Symmetric(2, 2),
+												},
+												OnChange: func(v string) { a.chatDraft.Set(v) },
+												OnSubmit: func(text string) {
+													a.submitChat(text)
+												},
+											},
+										},
+									}
+								},
+								Else: func(*core.Scope) core.Node {
+									return core.View{
+										Role: core.RoleButton,
+										OnPress: func(core.PressEvent) {
+											a.actions.Reset()
+											a.chatOpen.Set(true)
+										},
+										Style: core.Style{
+											Width:          core.Pt(320),
+											Direction:      core.Row,
+											JustifyContent: core.JustifySpaceBetween,
+											AlignItems:     core.AlignCenter,
+											Background:     core.RGBA(0x090812, 0.72),
+											BorderWidth:    1,
+											BorderColor:    core.RGBA(0x3a3054, 0.50),
+											CornerRadius:   3,
+											Padding:        core.Symmetric(4, 8),
+										},
+										Children: []core.Node{
+											core.Text{
+												Content: "[小队] 按 Enter 发言...",
+												Style:   core.Style{Color: core.RGB(0x94a3b8), FontSize: 10},
+											},
+											core.Text{
+												Content: "Enter",
+												Style:   core.Style{Color: core.RGB(0x64748b), FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+											},
 										},
 									}
 								},
@@ -977,8 +1375,133 @@ func (a *clientApp) hudOverlay() core.Node {
 									}
 								},
 							},
+							// WoW Spell Hover Tooltip anchored cleanly above Action Bar
+							core.Show{
+								When: func() bool { return a.hoveredSkill.Get() >= 0 },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID:        "skill-tooltip",
+										PointerEvents: core.PointerEventsNone,
+										Style: core.Style{
+											Width:        core.Pt(280),
+											Background:   core.RGBA(0x090812, 0.96),
+											BorderWidth:  1.2,
+											BorderColor:  core.RGB(0x52427a),
+											CornerRadius: 4,
+											Padding:      core.Symmetric(7, 10),
+											Gap:          3,
+										},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+												Children: []core.Node{
+													core.Text{
+														ContentFunc: func() string {
+															idx := a.hoveredSkill.Get()
+															switch idx {
+															case 6:
+																return "生命药水"
+															case 7:
+																return "法力药水"
+															}
+															if idx < 0 || idx >= protocol.AbilitySlots {
+																return ""
+															}
+															cls := a.bundle.ClassByIndex(a.activeClassIdx())
+															return zhSkill(cls.Skills[idx])
+														},
+														Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12, FontWeight: core.FontWeightBold},
+													},
+													core.Text{
+														ContentFunc: func() string {
+															idx := a.hoveredSkill.Get()
+															switch idx {
+															case 6:
+																return "快捷键 Q"
+															case 7:
+																return "快捷键 7"
+															}
+															if idx < 0 || idx >= protocol.AbilitySlots {
+																return ""
+															}
+															return fmt.Sprintf("快捷键 %d", idx+1)
+														},
+														Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10, FontWeight: core.FontWeightSemibold},
+													},
+												},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													idx := a.hoveredSkill.Get()
+													switch idx {
+													case 6:
+														return fmt.Sprintf("立即恢复大量生命值 · 背包剩余 %d 瓶", bagItemCount(a.profileSig.Get(), "health-potion"))
+													case 7:
+														return fmt.Sprintf("立即恢复法力值 · 背包剩余 %d 瓶", bagItemCount(a.profileSig.Get(), "mana-potion"))
+													}
+													if idx < 0 || idx >= protocol.AbilitySlots {
+														return ""
+													}
+													cls := a.bundle.ClassByIndex(a.activeClassIdx())
+													sk := cls.Skills[idx]
+													elemName, _ := skillElementTag(sk.Element)
+													cdStr := "瞬发"
+													for _, ab := range a.bundle.Abilities.Abilities {
+														if ab.ID == sk.ID {
+															if ab.CastTime > 0 && ab.Cooldown > 0 {
+																cdStr = fmt.Sprintf("吟唱 %.1f秒 · 冷却 %.1f秒", ab.CastTime.Seconds(), ab.Cooldown.Seconds())
+															} else if ab.Cooldown > 0 {
+																cdStr = fmt.Sprintf("冷却 %.1f秒", ab.Cooldown.Seconds())
+															}
+															break
+														}
+													}
+													if idx == 5 {
+														return fmt.Sprintf("[%s] %s · 需能量 100%%（当前 %.0f%%）", elemName, cdStr, a.hud.Get().selfEnergy)
+													}
+													if sk.ManaCost > 0 {
+														return fmt.Sprintf("[%s] %s · 耗蓝 %.0f", elemName, cdStr, sk.ManaCost)
+													}
+													return fmt.Sprintf("[%s] %s", elemName, cdStr)
+												},
+												Style: core.Style{Color: core.RGB(0x93c5fd), FontSize: 10},
+											},
+											core.Show{
+												When: func() bool {
+													idx := a.hoveredSkill.Get()
+													return idx >= 0 && idx < protocol.AbilitySlots
+												},
+												Then: func(*core.Scope) core.Node {
+													return core.Text{
+														ContentFunc: func() string {
+															idx := a.hoveredSkill.Get()
+															if idx < 0 || idx >= protocol.AbilitySlots {
+																return ""
+															}
+															cls := a.bundle.ClassByIndex(a.activeClassIdx())
+															return cls.Skills[idx].Description
+														},
+														Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 10},
+													}
+												},
+											},
+										},
+									}
+								},
+							},
+							// Authentic World of Warcraft Square Icon Action Bar (6 Class Spells + Q/7 Potions)
 							core.View{
-								Style: core.Style{Direction: core.Row, Gap: 4},
+								TestID: "wow-action-bar",
+								Style: core.Style{
+									Direction:    core.Row,
+									AlignItems:   core.AlignCenter,
+									Background:   core.RGBA(0x0a0812, 0.92),
+									BorderWidth:  1.2,
+									BorderColor:  core.RGB(0x4a3975),
+									CornerRadius: 4,
+									Padding:      core.Symmetric(5, 6),
+									Gap:          4,
+								},
 								Children: []core.Node{
 									skillSlot(0),
 									skillSlot(1),
@@ -986,147 +1509,86 @@ func (a *clientApp) hudOverlay() core.Node {
 									skillSlot(3),
 									skillSlot(4),
 									skillSlot(5),
-									base.Button{
-										TestID: "potion-hp-btn",
-										OnPress: func(core.PressEvent) {
-											a.pendingUseHP = true
-										},
+									core.View{
 										Style: core.Style{
-											Direction:    core.Row,
-											AlignItems:   core.AlignCenter,
-											Gap:          3,
-											Background:   core.RGBA(0x7f1d1d, 0.88),
-											BorderWidth:  1,
-											BorderColor:  core.RGB(0xf87171),
-											CornerRadius: 8,
-											Padding:      core.Symmetric(5, 5),
-										},
-										Children: []core.Node{
-											core.Image{
-												Source: artImageSource("icon_potion_hp.jpg"),
-												Style:  core.Style{Width: core.Pt(15), Height: core.Pt(15), CornerRadius: 4, Overflow: core.Hidden},
-											},
-											core.Text{
-												ContentFunc: func() string {
-													return fmt.Sprintf("Q %d", bagItemCount(a.profileSig.Get(), "health-potion"))
-												},
-												Style: textStyle(10, core.RGB(0xfecaca)),
-											},
+											Width:      core.Pt(1),
+											Height:     core.Pt(36),
+											Background: core.RGBA(0x6e54b5, 0.45),
+											Margin:     core.Symmetric(0, 2),
 										},
 									},
-									base.Button{
-										TestID: "potion-mp-btn",
-										OnPress: func(core.PressEvent) {
-											a.pendingUseMP = true
-										},
-										Style: core.Style{
-											Direction:    core.Row,
-											AlignItems:   core.AlignCenter,
-											Gap:          3,
-											Background:   core.RGBA(0x1e3a8a, 0.88),
-											BorderWidth:  1,
-											BorderColor:  core.RGB(0x60a5fa),
-											CornerRadius: 8,
-											Padding:      core.Symmetric(5, 5),
-										},
-										Children: []core.Node{
-											core.Image{
-												Source: artImageSource("icon_potion_mp.jpg"),
-												Style:  core.Style{Width: core.Pt(15), Height: core.Pt(15), CornerRadius: 4, Overflow: core.Hidden},
-											},
-											core.Text{
-												ContentFunc: func() string {
-													return fmt.Sprintf("7 %d", bagItemCount(a.profileSig.Get(), "mana-potion"))
-												},
-												Style: textStyle(10, core.RGB(0xbfdbfe)),
-											},
-										},
-									},
+									potionSlot("potion-hp-btn", "Q", "icon_potion_hp.jpg", "health-potion", 6, func() {
+										a.pendingUseHP = true
+									}),
+									potionSlot("potion-mp-btn", "7", "icon_potion_mp.jpg", "mana-potion", 7, func() {
+										a.pendingUseMP = true
+									}),
 								},
 							},
-							// Persistent Bottom Experience Bar (WoW x Genshin style)
+							// Slim Classic WoW Segmented Purple XP Bar directly beneath Action Bar
 							core.View{
 								TestID:        "hud-xp-bar",
 								PointerEvents: core.PointerEventsNone,
 								Style: core.Style{
-									Width:        core.Pt(540),
-									Background:   core.RGBA(0x0f172a, 0.88),
-									BorderWidth:  1.1,
-									BorderColor:  core.RGBA(0xc084fc, 0.52),
-									CornerRadius: 8,
-									Padding:      core.Symmetric(5, 10),
-									Gap:          4,
+									Width:          core.Pt(417),
+									Height:         core.Pt(15),
+									Background:     core.RGBA(0x100c1e, 0.94),
+									BorderWidth:    1,
+									BorderColor:    core.RGB(0x4a3975),
+									CornerRadius:   3,
+									Overflow:       core.Hidden,
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
 								},
 								Children: []core.Node{
 									core.View{
-										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-										Children: []core.Node{
-											core.Text{
-												TestID: "hud-xp-text",
-												ContentFunc: func() string {
-													vm := a.hud.Get()
-													lvl := vm.level
-													if lvl < 1 {
-														lvl = 1
-													}
-													next := vm.nextXP
-													if next == 0 {
-														next = 150
-													}
-													pct := float32(vm.xp) / float32(next) * 100
-													if pct > 100 {
-														pct = 100
-													}
-													return fmt.Sprintf("Lv.%d  ·  经验 %d / %d (%.0f%%)", lvl, vm.xp, next, pct)
-												},
-												Style: textStyle(11, core.RGB(0xe9d5ff)),
-											},
-											core.Text{
-												ContentFunc: func() string {
-													vm := a.hud.Get()
-													if vm.talentPoints > 0 {
-														return fmt.Sprintf("可分配天赋点 +%d (按 N)", vm.talentPoints)
-													}
-													return "击杀野外/副本怪物获取经验"
-												},
-												Style: textStyle(10, core.RGB(0xfde047)),
-											},
+										TestID: "hud-xp-fill",
+										StyleFunc: func() core.Style {
+											vm := a.hud.Get()
+											next := vm.nextXP
+											if next == 0 {
+												next = 150
+											}
+											frac := float32(vm.xp) / float32(next)
+											if frac < 0 {
+												frac = 0
+											}
+											if frac > 1 {
+												frac = 1
+											}
+											return core.Style{
+												Position:   core.Absolute,
+												Top:        core.Pt(0),
+												Left:       core.Pt(0),
+												Width:      core.Pt(core.Points(417 * frac)),
+												Height:     core.Pt(15),
+												Background: core.RGB(0x9333ea),
+											}
 										},
 									},
-									core.View{
-										Style: core.Style{
-											Width:        core.Pt(520),
-											Height:       core.Pt(9),
-											Background:   core.RGBA(0x1e1b4b, 0.96),
-											BorderWidth:  1,
-											BorderColor:  core.RGBA(0xa855f7, 0.45),
-											CornerRadius: 5,
-											Overflow:     core.Hidden,
+									core.Text{
+										TestID: "hud-xp-text",
+										ContentFunc: func() string {
+											vm := a.hud.Get()
+											lvl := vm.level
+											if lvl < 1 {
+												lvl = 1
+											}
+											next := vm.nextXP
+											if next == 0 {
+												next = 150
+											}
+											pct := float32(vm.xp) / float32(next) * 100
+											if pct > 100 {
+												pct = 100
+											}
+											txt := fmt.Sprintf("Lv.%d · 经验 %d / %d (%.0f%%)", lvl, vm.xp, next, pct)
+											if vm.talentPoints > 0 {
+												txt += fmt.Sprintf(" · +%d 天赋点", vm.talentPoints)
+											}
+											return txt
 										},
-										Children: []core.Node{
-											core.View{
-												TestID: "hud-xp-fill",
-												StyleFunc: func() core.Style {
-													vm := a.hud.Get()
-													next := vm.nextXP
-													if next == 0 {
-														next = 150
-													}
-													frac := float32(vm.xp) / float32(next)
-													if frac < 0 {
-														frac = 0
-													}
-													if frac > 1 {
-														frac = 1
-													}
-													return core.Style{
-														Width:      core.Pt(core.Points(520 * frac)),
-														Height:     core.Pt(9),
-														Background: core.RGB(0xa855f7),
-													}
-												},
-											},
-										},
+										Style: core.Style{Color: core.RGB(0xf3e8ff), FontSize: 9.5, FontWeight: core.FontWeightBold},
 									},
 								},
 							},

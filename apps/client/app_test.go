@@ -553,6 +553,14 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", id)
 		}
 	}
+	for cls := uint8(0); cls < 3; cls++ {
+		for slot := range 6 {
+			src := skillIconSource(cls, slot)
+			if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 {
+				t.Fatalf("skillIconSource(%d, %d) returned invalid pixels", cls, slot)
+			}
+		}
+	}
 }
 
 func TestHUDMountsHeroPortraitAndPhaseBanner(t *testing.T) {
@@ -895,6 +903,37 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if targetFrame.Bounds().Size.Width <= 0 || targetHP.Bounds().Size.Width <= 0 {
 		t.Fatalf("expected auto-targeted mob HP bar in Hub: frame=%+v hp=%+v", targetFrame.Bounds(), targetHP.Bounds())
 	}
+
+	// Verify WoW Square Icon Action Bar + Potion Slots + Tabbed Chat Frame fit cleanly at 1120pt width.
+	actionBar := app.Find("id:wow-action-bar")
+	chatFrame := app.Find("id:chat-frame")
+	if actionBar == nil || chatFrame == nil {
+		t.Fatal("expected WoW action bar and tabbed chat frame on HUD")
+	}
+	if ab := actionBar.Bounds(); ab.Size.Width <= 350 || ab.Origin.X+ab.Size.Width > 1120 {
+		t.Fatalf("unexpected WoW action bar bounds: %+v", ab)
+	}
+	if s1 := app.Find("id:skill-btn-1").Bounds(); s1.Size.Width != 46 || s1.Size.Height != 46 {
+		t.Fatalf("expected 46x46 square WoW skill slot, got %+v", s1)
+	}
+	if cf := chatFrame.Bounds(); cf.Size.Width != 320 || cf.Origin.X > 30 {
+		t.Fatalf("expected 320pt bottom-left WoW chat frame, got %+v", cf)
+	}
+	app.Press("id:chat-tab-2")
+	app.Advance(time.Second / 30)
+	if state.chatTab.Get() != 2 {
+		t.Fatalf("expected clicking chat-tab-2 to switch to combat log tab, got %d", state.chatTab.Get())
+	}
+	app.Press("id:chat-tab-0")
+	app.Advance(time.Second / 30)
+
+	state.hoveredSkill.Set(0)
+	app.Advance(time.Second / 30)
+	if app.Find("id:skill-tooltip") == nil {
+		t.Fatal("expected WoW spell hover tooltip above action bar when hovering skill slot 1")
+	}
+	state.hoveredSkill.Set(-1)
+	app.Advance(time.Second / 30)
 
 	plates := buildWorldPlates(state.lastSnap, state.session.PeerID(), state.terrain)
 	mobPlates := 0

@@ -82,6 +82,8 @@ type hudViewModel struct {
 	partyMembers      []partyMemberVM
 	feedLine          string
 	chatLine          string
+	chatItems         []chatLineItem
+	combatItems       []string
 	bannerLine        string
 	phaseBanner       string
 	questLine         string
@@ -111,6 +113,12 @@ type hudViewModel struct {
 	shielded          bool
 	cursed            bool
 	gliding           bool
+}
+
+type chatLineItem struct {
+	kind   uint8 // 0=system, 1=party, 2=combat
+	sender string
+	text   string
 }
 
 type savedCharRoster struct {
@@ -187,8 +195,10 @@ type clientApp struct {
 	dlgRunner *dialogue.Runner
 	dlgState  *core.Signal[*dialogueViewState]
 
-	chatOpen  *core.Signal[bool]
-	chatDraft *core.Signal[string]
+	chatOpen     *core.Signal[bool]
+	chatDraft    *core.Signal[string]
+	chatTab      *core.Signal[int] // 0=综合, 1=小队, 2=战斗
+	hoveredSkill *core.Signal[int] // -1=none, 0..5=skill, 6=HP potion, 7=MP potion
 
 	cancelLocal context.CancelFunc
 	localDone   chan error
@@ -372,6 +382,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		dlgState:        core.NewSignal(cx, &dialogueViewState{}),
 		chatOpen:        core.NewSignal(cx, false),
 		chatDraft:       core.NewSignal(cx, ""),
+		chatTab:         core.NewSignal(cx, 0),
+		hoveredSkill:    core.NewSignal(cx, -1),
 		startedAt:       time.Now(),
 		camPitch:        cameraPitch,
 		camDist:         cameraDistance,
@@ -1030,8 +1042,8 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 
 		if msg := formatFeedEvent(ev); msg != "" {
 			a.combatFeed = append(a.combatFeed, msg)
-			if len(a.combatFeed) > 5 {
-				a.combatFeed = a.combatFeed[len(a.combatFeed)-5:]
+			if len(a.combatFeed) > 8 {
+				a.combatFeed = a.combatFeed[len(a.combatFeed)-8:]
 			}
 		}
 	}
@@ -1052,6 +1064,26 @@ func (a *clientApp) pruneVFX(now time.Time) {
 
 func formatFeedEvent(ev protocol.CombatEvent) string {
 	switch ev.Kind {
+	case protocol.EventCastHit:
+		if ev.Value > 0 {
+			return fmt.Sprintf("命中  %s -%d", zhName(ev.Label), ev.Value)
+		}
+		return ""
+	case protocol.EventCritHit:
+		if ev.Value > 0 {
+			return fmt.Sprintf("暴击  %s -%d!", zhName(ev.Label), ev.Value)
+		}
+		return ""
+	case protocol.EventSkillBurst:
+		if ev.Value > 0 {
+			return fmt.Sprintf("爆发  %s -%d", zhName(ev.Label), ev.Value)
+		}
+		return "爆发  " + zhName(ev.Label)
+	case protocol.EventHeal:
+		if ev.Value > 0 {
+			return fmt.Sprintf("治疗  %s +%d", zhName(ev.Label), ev.Value)
+		}
+		return ""
 	case protocol.EventInterrupt:
 		return fmt.Sprintf("打断  %s", zhName(ev.Label))
 	case protocol.EventReaction:
@@ -1077,6 +1109,9 @@ func formatFeedEvent(ev protocol.CombatEvent) string {
 func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	localPeer := a.session.PeerID()
 	enc := a.bundle.EncounterByIndex(snap.EncounterIndex)
+	rawChat := a.session.ChatLog()
+	combatCopy := make([]string, len(a.combatFeed))
+	copy(combatCopy, a.combatFeed)
 	vm := hudViewModel{
 		connected:         true,
 		mode:              zhMode(a.mode),
@@ -1096,8 +1131,10 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		bossInterruptible: snap.Boss.Flags&protocol.BossFlagInterruptible != 0,
 		bossExposed:       snap.Boss.Flags&protocol.BossFlagExposed != 0,
 		bossShielded:      snap.Boss.Flags&protocol.BossFlagShielded != 0,
-		feedLine:          strings.Join(a.combatFeed, "\n"),
-		chatLine:          formatChatFeed(a.session.ChatLog()),
+		feedLine:          strings.Join(combatCopy, "\n"),
+		chatLine:          formatChatFeed(rawChat),
+		chatItems:         buildChatItems(rawChat),
+		combatItems:       combatCopy,
 	}
 	if snap.Zone == protocol.ZoneDungeon && len(snap.Adds) > 0 {
 		var addParts []string
@@ -1263,6 +1300,25 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	return vm
 }
 
+func buildChatItems(log []protocol.ChatMessage) []chatLineItem {
+	if len(log) == 0 {
+		return nil
+	}
+	start := 0
+	if len(log) > 8 {
+		start = len(log) - 8
+	}
+	out := make([]chatLineItem, 0, len(log)-start)
+	for _, m := range log[start:] {
+		if m.System {
+			out = append(out, chatLineItem{kind: 0, text: zhChatText(m.Text, true)})
+		} else {
+			out = append(out, chatLineItem{kind: 1, sender: zhName(m.Sender), text: m.Text})
+		}
+	}
+	return out
+}
+
 func formatChatFeed(log []protocol.ChatMessage) string {
 	if len(log) == 0 {
 		return ""
@@ -1393,7 +1449,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 		TestID:    "aether-root",
 		Focusable: func() bool { return true },
 		OnKeyDown: a.onRootKeyDown,
-		Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor, Overflow: core.Hidden},
+		Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: core.RGB(0x090812), Overflow: core.Hidden},
 		OnLayout: func(b core.Bounds) {
 			if b.Size.Width > 0 && b.Size.Height > 0 {
 				a.viewportSize = b.Size
@@ -1478,7 +1534,26 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return a.inLobby.Get() },
 				Then: func(*core.Scope) core.Node { return a.lobbyOverlay() },
-				Else: func(*core.Scope) core.Node { return a.hudOverlay() },
+				Else: func(sc *core.Scope) core.Node { return a.hudOverlay(sc) },
+			},
+			// Invisible top-edge drag handle when the system titlebar is hidden (allows dragging windowed mode without showing a chrome bar).
+			core.Show{
+				When: func() bool { return desktop.TitleBar(cx).Top > 0 },
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						Desktop: core.DesktopViewProps{WindowDrag: core.WindowDragOn},
+						StyleFunc: func() core.Style {
+							tb := desktop.TitleBar(cx)
+							return core.Style{
+								Position: core.Absolute,
+								Top:      core.Pt(0),
+								Left:     core.Pt(tb.Left),
+								Right:    core.Pt(tb.Right),
+								Height:   core.Pt(tb.Top),
+							}
+						},
+					}
+				},
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.bagOpen.Get() },
