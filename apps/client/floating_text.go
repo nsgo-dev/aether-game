@@ -363,7 +363,8 @@ func (a *clientApp) floatingTextLayer() core.Node {
 			nameFont := core.Font{Size: 11, Weight: core.FontWeightBold}
 			hpFont := core.Font{Size: 9, Weight: core.FontWeightBold}
 			badgeFont := core.Font{Size: 12, Weight: core.FontWeightBold}
-			for _, pl := range ff.plates {
+			if a.setShowPlates == nil || a.setShowPlates.Get() {
+				for _, pl := range ff.plates {
 				sx, sy, ok := projectToScreen(ff.viewProj, pl.x, pl.y, pl.z, w, h)
 				if !ok || sy < 44 || sy > h-84 {
 					continue
@@ -430,22 +431,25 @@ func (a *clientApp) floatingTextLayer() core.Node {
 				}
 				d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, tx+1, sy+1, nameFont)
 				d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, tx, sy, nameFont)
+				}
 			}
 
 			// 2. 3D-projected floating combat numbers, crits, and Genshin elemental reactions.
-			for _, item := range ff.items {
-				u := float32(ff.now.Sub(item.startedAt).Seconds() / item.duration.Seconds())
-				if u < 0 || u > 1 {
-					continue
+			if a.setShowDmg == nil || a.setShowDmg.Get() {
+				for _, item := range ff.items {
+					u := float32(ff.now.Sub(item.startedAt).Seconds() / item.duration.Seconds())
+					if u < 0 || u > 1 {
+						continue
+					}
+					wy := item.y + u*1.5
+					sx, sy, ok := projectToScreen(ff.viewProj, item.x, wy, item.z, w, h)
+					if !ok {
+						continue
+					}
+					font := core.Font{Size: item.size, Weight: core.FontWeightBold}
+					d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(item.text, sx+1.5, sy+1.5, font)
+					d.SetFillColor(item.color).FillText(item.text, sx, sy, font)
 				}
-				wy := item.y + u*1.5
-				sx, sy, ok := projectToScreen(ff.viewProj, item.x, wy, item.z, w, h)
-				if !ok {
-					continue
-				}
-				font := core.Font{Size: item.size, Weight: core.FontWeightBold}
-				d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(item.text, sx+1.5, sy+1.5, font)
-				d.SetFillColor(item.color).FillText(item.text, sx, sy, font)
 			}
 		},
 	}

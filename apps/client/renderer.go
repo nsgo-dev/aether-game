@@ -139,6 +139,8 @@ type toonRenderer struct {
 	peerAnims        map[netplay.PeerID]*peerAnimState
 	lastDrawAt  time.Time
 	startTime   time.Time
+	shadowsOff  bool
+	prevShadOff bool
 
 	boxMesh       *render3d.GPUMesh
 	discMesh      *render3d.GPUMesh
@@ -2434,8 +2436,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	// on macOS Metal (https://github.com/nsgo-dev/nsgo/issues/3572).
 	r.shadowTick++
 	movedDistSq := (focus.X-r.lastShadowFocusX)*(focus.X-r.lastShadowFocusX) + (focus.Z-r.lastShadowFocusZ)*(focus.Z-r.lastShadowFocusZ)
-	needShadowPass := !r.shadowValid || r.lastShadowZone != snap.Zone || movedDistSq > 4.0
-	if !needShadowPass {
+	needShadowPass := !r.shadowValid || r.lastShadowZone != snap.Zone || r.prevShadOff != r.shadowsOff || (!r.shadowsOff && movedDistSq > 4.0)
+	if !needShadowPass && !r.shadowsOff {
 		if snap.Zone == protocol.ZoneDungeon {
 			needShadowPass = r.shadowTick%2 == 0
 		} else if movedDistSq > 0.12 && r.shadowTick%2 == 0 {
@@ -2453,16 +2455,22 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		shadowCfg.NormalBias = 0.06
 		shadowCfg.PCFKernel = render3d.ShadowFilterPCF3x3
 		shadowCfg.Strength = 0.85
+		if r.shadowsOff {
+			shadowCfg.Strength = 0.0
+		}
 		shadowCfg.TexelSnap = true
 		if _, err := r.shadowMap.Update(dev, shadowCfg); err != nil {
 			return err
 		}
 		shadowPass := r.shadowMap.BeginShadowPass(dev, frame)
-		for _, sc := range r.shadowCasters {
-			r.shadowMap.DrawCaster(shadowPass, sc.mesh, sc.transform)
+		if !r.shadowsOff {
+			for _, sc := range r.shadowCasters {
+				r.shadowMap.DrawCaster(shadowPass, sc.mesh, sc.transform)
+			}
 		}
 		shadowPass.End()
 		r.shadowValid = true
+		r.prevShadOff = r.shadowsOff
 		r.lastShadowZone = snap.Zone
 		r.lastShadowFocusX = focus.X
 		r.lastShadowFocusZ = focus.Z

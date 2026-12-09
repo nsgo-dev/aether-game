@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -1151,8 +1152,160 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						Style:         core.Style{AlignItems: core.AlignEnd, MaxWidth: core.Pt(244), Gap: 8},
 						Children: []core.Node{
 							a.minimapWidget(),
+							// Dungeon-only DBM Boss Timers + Inline Compact DPS Meter (right under minimap)
 							core.Show{
-								When: func() bool { return a.hud.Get().questLine != "" },
+								When: func() bool { return a.hud.Get().zone == protocol.ZoneDungeon },
+								Then: func(*core.Scope) core.Node {
+									timerBar := func(label string, cycle float64, col core.Color) core.Node {
+										return core.View{
+											Style: core.Style{
+												Width:          core.Pt(226),
+												Height:         core.Pt(20),
+												Background:     core.RGBA(0x090812, 0.86),
+												BorderWidth:    1,
+												BorderColor:    core.RGBA(0x3c305e, 0.55),
+												CornerRadius:   3,
+												Overflow:       core.Hidden,
+												JustifyContent: core.JustifyCenter,
+											},
+											Children: []core.Node{
+												core.View{
+													StyleFunc: func() core.Style {
+														sec := float64(a.hud.Get().encounterSec)
+														rem := cycle - math.Mod(sec, cycle)
+														pct := float32(100 - (rem/cycle)*100)
+														if pct < 0 {
+															pct = 0
+														}
+														if pct > 100 {
+															pct = 100
+														}
+														return core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(pct), Height: core.Pt(20), Background: col}
+													},
+												},
+												core.View{
+													Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 7)},
+													Children: []core.Node{
+														core.Text{Content: label, Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 10, FontWeight: core.FontWeightBold}},
+														core.Text{
+															ContentFunc: func() string {
+																sec := float64(a.hud.Get().encounterSec)
+																rem := cycle - math.Mod(sec, cycle)
+																return fmt.Sprintf("%.1fs", rem)
+															},
+															Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 10, FontWeight: core.FontWeightBold},
+														},
+													},
+												},
+											},
+										}
+									}
+									inlineMeterRow := func(idx int) core.Node {
+										return core.Show{
+											When: func() bool { return idx < len(a.hud.Get().partyMembers) },
+											Then: func(*core.Scope) core.Node {
+												return core.View{
+													Style: core.Style{
+														Width:          core.Pt(208),
+														Height:         core.Pt(16),
+														Background:     core.RGBA(0x131022, 0.85),
+														CornerRadius:   3,
+														Overflow:       core.Hidden,
+														JustifyContent: core.JustifyCenter,
+													},
+													Children: []core.Node{
+														core.View{
+															StyleFunc: func() core.Style {
+																ms := a.hud.Get().partyMembers
+																if idx >= len(ms) {
+																	return core.Style{Height: core.Pt(16)}
+																}
+																top := int32(1)
+																for _, m := range ms {
+																	if m.damage > top {
+																		top = m.damage
+																	}
+																}
+																pct := float32(ms[idx].damage) / float32(top) * 100
+																if pct > 100 {
+																	pct = 100
+																}
+																return core.Style{Position: core.Absolute, Top: core.Pt(0), Left: core.Pt(0), Width: core.Pct(pct), Height: core.Pt(16), Background: core.RGBA(0x6e54b5, 0.72)}
+															},
+														},
+														core.View{
+															Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 6)},
+															Children: []core.Node{
+																core.Text{
+																	ContentFunc: func() string {
+																		ms := a.hud.Get().partyMembers
+																		if idx >= len(ms) {
+																			return ""
+																		}
+																		return fmt.Sprintf("%d. %s", idx+1, ms[idx].name)
+																	},
+																	Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+																},
+																core.Text{
+																	ContentFunc: func() string {
+																		ms := a.hud.Get().partyMembers
+																		if idx >= len(ms) {
+																			return ""
+																		}
+																		return fmt.Sprintf("%d", ms[idx].damage)
+																	},
+																	Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 9.5, FontWeight: core.FontWeightBold},
+																},
+															},
+														},
+													},
+												}
+											},
+										}
+									}
+									return core.View{
+										TestID: "raid-boss-timers",
+										Style:  core.Style{AlignItems: core.AlignEnd, Gap: 5},
+										Children: []core.Node{
+											timerBar("深渊涡流", 15.0, core.RGBA(0x0284c7, 0.78)),
+											timerBar("破盾重击", 24.0, core.RGBA(0xd97706, 0.78)),
+											timerBar("首领狂暴", 180.0, core.RGBA(0x7c3aed, 0.75)),
+											core.View{
+												TestID: "raid-inline-meter",
+												Style: core.Style{
+													Width:        core.Pt(226),
+													Background:   core.RGBA(0x090812, 0.76),
+													BorderWidth:  1,
+													BorderColor:  core.RGBA(0x3c305e, 0.55),
+													CornerRadius: 4,
+													Padding:      core.Symmetric(6, 9),
+													Gap:          4,
+												},
+												Children: []core.Node{
+													core.View{
+														Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
+														Children: []core.Node{
+															core.Text{Content: "实时伤害统计", Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 10, FontWeight: core.FontWeightBold}},
+															core.Text{
+																ContentFunc: func() string {
+																	s := int(a.hud.Get().encounterSec)
+																	return fmt.Sprintf("%d:%02d", s/60, s%60)
+																},
+																Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 9.5},
+															},
+														},
+													},
+													inlineMeterRow(0),
+													inlineMeterRow(1),
+													inlineMeterRow(2),
+												},
+											},
+										},
+									}
+								},
+							},
+							core.Show{
+								When: func() bool { return a.hud.Get().zone != protocol.ZoneDungeon && a.hud.Get().questLine != "" },
 								Then: func(*core.Scope) core.Node {
 									return base.Button{
 										TestID: "quest-tracker-btn",
@@ -1228,17 +1381,17 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			// Bottom row: Party Chat (left) | Player Vitals & 1-6 Skills (center) | Clickable MMO Dock (right)
 			core.View{
 				PointerEvents: core.PointerEventsBoxNone,
-				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignEnd, Gap: 8},
+				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignEnd, Gap: 6},
 				Children: []core.Node{
 					// Bottom-Left: Authentic WoW Tabbed Chat Frame (综合 / 小队 / 战斗 + Full Input Bar)
 					core.View{
 						TestID: "chat-frame",
-						Style:  core.Style{Width: core.Pt(320), AlignItems: core.AlignStart, Gap: 3},
+						Style:  core.Style{Width: core.Pt(276), AlignItems: core.AlignStart, Gap: 3},
 						Children: []core.Node{
 							// WoW Chat Channel Tabs + Quick /roll button
 							core.View{
 								Style: core.Style{
-									Width:          core.Pt(320),
+									Width:          core.Pt(276),
 									Direction:      core.Row,
 									JustifyContent: core.JustifySpaceBetween,
 									AlignItems:     core.AlignCenter,
@@ -1290,7 +1443,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										border = core.RGB(0x6e54b5)
 									}
 									return core.Style{
-										Width:          core.Pt(320),
+										Width:          core.Pt(276),
 										Height:         core.Pt(118),
 										Background:     bg,
 										BorderWidth:    1,
@@ -1317,7 +1470,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								Then: func(*core.Scope) core.Node {
 									return core.View{
 										Style: core.Style{
-											Width:        core.Pt(320),
+											Width:        core.Pt(276),
 											Direction:    core.Row,
 											AlignItems:   core.AlignCenter,
 											Background:   core.RGBA(0x0a0914, 0.95),
@@ -1362,7 +1515,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											a.chatOpen.Set(true)
 										},
 										Style: core.Style{
-											Width:          core.Pt(320),
+											Width:          core.Pt(276),
 											Direction:      core.Row,
 											JustifyContent: core.JustifySpaceBetween,
 											AlignItems:     core.AlignCenter,
@@ -1714,9 +1867,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
-							// Row 1: Quick Utility Icons + Classic WoW 4-Slot Painted Bag Bar
+							// Row 1: Quick Utility Icons + Classic WoW Painted Bag Bar (compact <= 220pt for 960px support)
 							core.View{
-								Style: core.Style{Direction: core.Row, AlignItems: core.AlignEnd, Gap: 6},
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignEnd, Gap: 4},
 								Children: []core.Node{
 									core.View{
 										Style: core.Style{
@@ -1726,17 +1879,27 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											BorderWidth:  1,
 											BorderColor:  core.RGB(0x3a3054),
 											CornerRadius: 4,
-											Padding:      core.All(3),
-											Gap:          3,
+											Padding:      core.All(2),
+											Gap:          2,
 										},
 										Children: []core.Node{
-											microIconBtn("dock-zone", "传送：主城 / 副本 · 快捷键 H", 26, lucide.Castle, nil, false, nil, func() {
+											microIconBtn("dock-zone", "传送：主城 / 副本 · 快捷键 H", 24, lucide.Castle, nil, false, nil, func() {
 												a.toggleHubDungeon()
 											}),
-											microIconBtn("dock-wing", "切换副本翼 · 快捷键 J", 26, lucide.Flame, nil, false, nil, func() {
+											microIconBtn("dock-wing", "切换副本翼 · 快捷键 J", 24, lucide.Flame, nil, false, nil, func() {
 												a.cycleNextWing()
 											}),
-											microIconBtn("dock-mute", "音效开关", 26, func() *core.SVG {
+											microIconBtn("dock-lfg", "组队查找 · 快捷键 I", 24, lucide.Shield, func() bool { return a.lfgOpen.Get() || a.lfgQueued.Get() >= 0 }, false, func() bool { return a.lfgQueued.Get() >= 0 }, func() {
+												open := !a.lfgOpen.Get()
+												a.closeAllModals()
+												a.lfgOpen.Set(open)
+											}),
+											microIconBtn("dock-auction", "圣殿拍卖行 · 快捷键 Y", 24, lucide.Gavel, func() bool { return a.auctionOpen.Get() }, false, nil, func() {
+												open := !a.auctionOpen.Get()
+												a.closeAllModals()
+												a.auctionOpen.Set(open)
+											}),
+											microIconBtn("dock-mute", "音效开关", 24, func() *core.SVG {
 												if a.mutedSig.Get() {
 													return lucide.VolumeX()
 												}
@@ -1746,19 +1909,14 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												a.mutedSig.Set(next)
 												a.sfx.SetMuted(next)
 											}),
-											microIconBtn("dock-lobby", "返回选角界面", 26, lucide.LogOut, nil, false, nil, func() {
+											microIconBtn("dock-settings", "系统设置 · 快捷键 Esc", 24, lucide.Settings, func() bool { return a.settingsOpen.Get() }, false, nil, func() {
+												open := !a.settingsOpen.Get()
 												a.closeAllModals()
-												a.chatOpen.Set(false)
-												a.disconnect()
-												a.refreshSavedCharacters()
-												a.lobbyCustomizeOpen.Set(false)
-												a.lobbyCloseup.Set(false)
-												a.lobbyCreating.Set(len(a.savedChars.Get().items) == 0)
-												a.inLobby.Set(true)
+												a.settingsOpen.Set(open)
 											}),
 										},
 									},
-									// WoW Painted Bag Bar (3 side pouches + main painted Backpack with free-slot counter)
+									// WoW Painted Bag Bar (main painted Backpack with free-slot counter)
 									core.View{
 										TestID: "wow-bag-bar",
 										Style: core.Style{
@@ -1768,13 +1926,11 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											BorderWidth:  1,
 											BorderColor:  core.RGB(0x4a3975),
 											CornerRadius: 4,
-											Padding:      core.All(3),
-											Gap:          3,
+											Padding:      core.All(2),
+											Gap:          2,
 										},
 										Children: []core.Node{
 											bagMiniSlot(1),
-											bagMiniSlot(2),
-											bagMiniSlot(3),
 											core.View{
 												TestID: "dock-bag",
 												Role:   core.RoleButton,
@@ -1842,7 +1998,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									},
 								},
 							},
-							// Row 2: Classic 7-Icon WoW Micro-Menu (Hero Portrait + Spellbook / Talents / Quests / Map / Shop / Meter)
+							// Row 2: Classic 8-Icon WoW Micro-Menu (<= 226pt so 960px narrow windows never clip)
 							core.View{
 								TestID: "wow-micro-menu",
 								Style: core.Style{
@@ -1852,8 +2008,8 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									BorderWidth:  1.2,
 									BorderColor:  core.RGB(0x4a3975),
 									CornerRadius: 4,
-									Padding:      core.All(4),
-									Gap:          3,
+									Padding:      core.All(3),
+									Gap:          2,
 								},
 								Children: []core.Node{
 									// Character micro-button uses miniature player hero portrait just like WoW
@@ -1897,32 +2053,40 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											},
 										},
 									},
-									microIconBtn("dock-skills", "技能书 · 快捷键 V", 32, lucide.BookOpen, func() bool { return a.skillOpen.Get() }, false, nil, func() {
+									microIconBtn("dock-skills", "技能书 · 快捷键 V", 25, lucide.BookOpen, func() bool { return a.skillOpen.Get() }, false, nil, func() {
 										open := !a.skillOpen.Get()
 										a.closeAllModals()
 										a.skillOpen.Set(open)
 									}),
-									microIconBtn("dock-talent", "天赋树 · 快捷键 N", 32, lucide.Sparkles, func() bool { return a.talentOpen.Get() }, false, func() bool { return a.hud.Get().talentPoints > 0 }, func() {
+									microIconBtn("dock-talent", "天赋树 · 快捷键 N", 25, lucide.Sparkles, func() bool { return a.talentOpen.Get() }, false, func() bool { return a.hud.Get().talentPoints > 0 }, func() {
 										open := !a.talentOpen.Get()
 										a.closeAllModals()
 										a.talentOpen.Set(open)
 									}),
-									microIconBtn("dock-quest", "任务日志 · 快捷键 L", 32, lucide.ScrollText, func() bool { return a.questOpen.Get() }, false, nil, func() {
+									microIconBtn("dock-quest", "任务与成就 · 快捷键 L", 25, lucide.ScrollText, func() bool { return a.questOpen.Get() }, false, nil, func() {
 										open := !a.questOpen.Get()
 										a.closeAllModals()
 										a.questOpen.Set(open)
 									}),
-									microIconBtn("dock-map", "世界地图 · 快捷键 M", 32, lucide.Map, func() bool { return a.worldMapOpen.Get() }, false, nil, func() {
+									microIconBtn("dock-map", "世界地图 · 快捷键 M", 25, lucide.Map, func() bool { return a.worldMapOpen.Get() }, false, nil, func() {
 										open := !a.worldMapOpen.Get()
 										a.closeAllModals()
 										a.worldMapOpen.Set(open)
 									}),
-									microIconBtn("dock-shop", "圣殿商店", 32, lucide.Store, func() bool { return a.shopOpen.Get() }, false, nil, func() {
+									microIconBtn("dock-social", "社交（好友/公会/邮件）· 快捷键 O", 25, lucide.Users, func() bool { return a.socialOpen.Get() }, false, func() bool {
+										_ = a.socialVer.Get()
+										return a.unclaimedMailCount() > 0
+									}, func() {
+										open := !a.socialOpen.Get()
+										a.closeAllModals()
+										a.socialOpen.Set(open)
+									}),
+									microIconBtn("dock-shop", "商店与星辉祈愿 · 快捷键 U", 25, lucide.Store, func() bool { return a.shopOpen.Get() }, false, nil, func() {
 										open := !a.shopOpen.Get()
 										a.closeAllModals()
 										a.shopOpen.Set(open)
 									}),
-									microIconBtn("dock-meter", "战斗统计 · 快捷键 P", 32, lucide.Swords, func() bool { return a.meterOpen.Get() }, false, nil, func() {
+									microIconBtn("dock-meter", "战斗统计 · 快捷键 P", 25, lucide.Swords, func() bool { return a.meterOpen.Get() }, false, nil, func() {
 										open := !a.meterOpen.Get()
 										a.closeAllModals()
 										a.meterOpen.Set(open)
@@ -1931,6 +2095,71 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 						},
 					},
+				},
+			},
+			// Full-screen Death / Wipe Respawn Overlay
+			core.Show{
+				When: func() bool {
+					vm := a.hud.Get()
+					return vm.connected && vm.selfMaxHP > 0 && (vm.selfHP <= 0 || vm.encounterState == protocol.EncounterWipe)
+				},
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						TestID: "death-overlay",
+						Style: core.Style{
+							Position:       core.Absolute,
+							Top:            core.Pt(0),
+							Right:          core.Pt(0),
+							Bottom:         core.Pt(0),
+							Left:           core.Pt(0),
+							Background:     core.RGBA(0x280c14, 0.62),
+							JustifyContent: core.JustifyCenter,
+							AlignItems:     core.AlignCenter,
+							Gap:            14,
+						},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string {
+									if a.hud.Get().encounterState == protocol.EncounterWipe {
+										return "团队灭团"
+									}
+									return "你已阵亡"
+								},
+								Style: core.Style{Color: core.RGB(0xfecaca), FontSize: 34, FontWeight: core.FontWeightBold},
+							},
+							core.Text{
+								Content: "灵魂正在圣殿复苏，点击下方按钮立即重新挑战或返回主城。",
+								Style:   core.Style{Color: core.RGB(0xf1f5f9), FontSize: 13},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, Gap: 12},
+								Children: []core.Node{
+									base.Button{
+										TestID: "death-respawn-btn",
+										OnPress: func(core.PressEvent) {
+											a.pendingRestart = true
+										},
+										Style: core.Style{Background: core.RGB(0xd97706), BorderWidth: 1.2, BorderColor: core.RGB(0xfde047), CornerRadius: 5, Padding: core.Symmetric(10, 24)},
+										Children: []core.Node{
+											core.Text{Content: "重新挑战 / 复活", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 13.5, FontWeight: core.FontWeightBold}},
+										},
+									},
+									base.Button{
+										TestID: "death-hub-btn",
+										OnPress: func(core.PressEvent) {
+											if a.session != nil {
+												_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
+											}
+										},
+										Style: core.Style{Background: core.RGB(0x1f1933), BorderWidth: 1, BorderColor: core.RGB(0x6e54b5), CornerRadius: 5, Padding: core.Symmetric(10, 20)},
+										Children: []core.Node{
+											core.Text{Content: "返回圣殿主城", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 13, FontWeight: core.FontWeightSemibold}},
+										},
+									},
+								},
+							},
+						},
+					}
 				},
 			},
 		},

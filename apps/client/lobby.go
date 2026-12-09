@@ -520,6 +520,23 @@ func (a *clientApp) lobbyOverlay() core.Node {
 							core.Text{Content: "删除角色", Style: core.Style{Color: core.RGB(0xfecaca), FontSize: 12, FontWeight: core.FontWeightSemibold}},
 						},
 					},
+					base.Button{
+						TestID: "lobby-back-servers",
+						OnPress: func(core.PressEvent) {
+							a.entryStage.Set(entryServers)
+						},
+						Style: core.Style{
+							Background:   core.RGBA(0x1e293b, 0.88),
+							BorderWidth:  1,
+							BorderColor:  core.RGB(0x4a3975),
+							CornerRadius: 8,
+							Padding:      core.Symmetric(8, 10),
+							AlignItems:   core.AlignCenter,
+						},
+						Children: []core.Node{
+							core.Text{Content: "换服", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+						},
+					},
 				},
 			},
 			base.Input{
@@ -571,7 +588,11 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				base.Button{
 					TestID: "lobby-enter-hub",
 					OnPress: func(core.PressEvent) {
-						a.connect(true)
+						if a.opts.startAtLauncher {
+							a.beginWorldLoading(true)
+						} else {
+							a.connect(true)
+						}
 					},
 					Style: core.Style{
 						FlexGrow:     1,
@@ -587,7 +608,11 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				base.Button{
 					TestID: "lobby-quick-dungeon",
 					OnPress: func(core.PressEvent) {
-						a.connect(false)
+						if a.opts.startAtLauncher {
+							a.beginWorldLoading(false)
+						} else {
+							a.connect(false)
+						}
 					},
 					Style: core.Style{
 						FlexGrow:     1,

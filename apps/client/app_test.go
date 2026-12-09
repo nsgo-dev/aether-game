@@ -916,8 +916,8 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if s1 := app.Find("id:skill-btn-1").Bounds(); s1.Size.Width != 46 || s1.Size.Height != 46 {
 		t.Fatalf("expected 46x46 square WoW skill slot, got %+v", s1)
 	}
-	if cf := chatFrame.Bounds(); cf.Size.Width != 320 || cf.Origin.X > 30 {
-		t.Fatalf("expected 320pt bottom-left WoW chat frame, got %+v", cf)
+	if cf := chatFrame.Bounds(); cf.Size.Width != 276 || cf.Origin.X > 30 {
+		t.Fatalf("expected 276pt bottom-left WoW chat frame, got %+v", cf)
 	}
 	app.Press("id:chat-tab-2")
 	app.Advance(time.Second / 30)
@@ -1315,5 +1315,197 @@ func TestViewFrustumCullingAccuracy(t *testing.T) {
 	}
 	if f.intersectsSphere(0, 0, -450, 2.0) {
 		t.Fatal("expected point beyond far plane to be culled")
+	}
+}
+
+func TestEntryFlowLauncherLoginServersAndLoading(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:            "entry-flow-room",
+			name:            "星澜",
+			classIdx:        0,
+			fillBots:        false,
+			startInHub:      true,
+			showLobby:       true,
+			startAtLauncher: true,
+			ephemeralSave:   true,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	if app.Find("id:screen-launcher") == nil {
+		t.Fatal("expected Launcher screen on startAtLauncher startup")
+	}
+	app.Press("id:launcher-start-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:screen-login") == nil {
+		t.Fatal("expected Login screen after clicking Start Game")
+	}
+	app.Press("id:login-submit-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:screen-servers") == nil {
+		t.Fatal("expected Server Select screen after login")
+	}
+	// Maintenance server (index 5 in Asia) should not enter.
+	app.Press("id:server-btn-5")
+	app.Advance(time.Second / 30)
+	app.Press("id:server-enter-btn")
+	app.Advance(time.Second / 30)
+	if state.entryStage.Get() != entryServers {
+		t.Fatalf("expected maintenance server to block entry, got stage %d", state.entryStage.Get())
+	}
+	// Select active server 0 and enter Character Select lobby.
+	app.Press("id:server-btn-0")
+	app.Advance(time.Second / 30)
+	app.Press("id:server-enter-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:lobby-overlay") == nil {
+		t.Fatal("expected 3D Character Lobby after entering active server")
+	}
+	// Trigger loading screen and enter world cleanly.
+	state.beginWorldLoading(true)
+	app.Advance(time.Second / 30)
+	if app.Find("id:screen-loading") == nil {
+		t.Fatal("expected Loading transition screen before entering Hub")
+	}
+	app.Press("id:loading-enter-now")
+	app.Advance(time.Second / 30)
+	if state.inLobby.Get() {
+		t.Fatal("expected clicking Enter Now on Loading screen to connect into Hub")
+	}
+}
+
+func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "mmo-systems-room",
+			name:          "星澜",
+			classIdx:      2,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if state.hasSnap && state.hud.Get().connected {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !state.hud.Get().connected {
+		t.Fatal("expected Hub session to connect")
+	}
+
+	// 1. Social Modal: Claim Mail crystals (+300) and Guild donation.
+	crystalsBefore := state.crystals.Get()
+	app.Press("id:dock-social")
+	app.Advance(time.Second / 30)
+	if app.Find("id:social-modal") == nil {
+		t.Fatal("expected Social modal to open")
+	}
+	app.Press("id:social-tab-2")
+	app.Advance(time.Second / 30)
+	app.Press("id:mail-claim-btn")
+	app.Advance(time.Second / 30)
+	if state.crystals.Get() != crystalsBefore+300 {
+		t.Fatalf("expected mail claim to grant +300 crystals, before=%d after=%d", crystalsBefore, state.crystals.Get())
+	}
+	// Claim mail 1 (+240 gold) so player has plenty of gold for Auction House.
+	app.Press("id:mail-row-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:mail-claim-btn")
+	app.Advance(time.Second / 30)
+	if state.totalGold() < 240 {
+		t.Fatalf("expected mail gold claim to increase totalGold >= 240, got %d", state.totalGold())
+	}
+
+	// 2. Auction House: filter Consumables & buyout item.
+	app.Press("id:dock-auction")
+	app.Advance(time.Second / 30)
+	if app.Find("id:auction-modal") == nil {
+		t.Fatal("expected Auction House modal to open")
+	}
+	app.Press("id:auction-cat-消耗品")
+	app.Advance(time.Second / 30)
+	goldBeforeAH := state.totalGold()
+	app.Press("id:auction-buy-0")
+	app.Advance(time.Second / 30)
+	if state.totalGold() >= goldBeforeAH {
+		t.Fatalf("expected Auction House buyout to spend gold: before=%d after=%d", goldBeforeAH, state.totalGold())
+	}
+
+	// 3. Shop & Starlight Wish: 10-pull gacha deducts 1600 crystals & renders 10 result cards.
+	app.Press("id:dock-shop")
+	app.Advance(time.Second / 30)
+	app.Press("id:shop-tab-1")
+	app.Advance(time.Second / 30)
+	crystalsPreWish := state.crystals.Get()
+	app.Press("id:gacha-pull-10")
+	app.Advance(time.Second / 30)
+	if state.crystals.Get() != crystalsPreWish-1600 || app.Find("id:gacha-card-9") == nil {
+		t.Fatalf("expected 10-pull gacha to deduct 1600 crystals and show 10 cards, crystals=%d", state.crystals.Get())
+	}
+
+	// 4. Quest Log & Achievements tab: verifies achievement progress updates (10 pulls done!).
+	app.Press("id:dock-quest")
+	app.Advance(time.Second / 30)
+	app.Press("id:quest-tab-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:ach-row-5") == nil || state.achPulls < 10 {
+		t.Fatalf("expected Achievements tab with pulls=%d", state.achPulls)
+	}
+
+	// 5. Settings modal: toggle real-time shadows off and verify renderer flag updates immediately.
+	app.Press("id:dock-settings")
+	app.Advance(time.Second / 30)
+	if app.Find("id:settings-modal") == nil {
+		t.Fatal("expected Settings modal to open")
+	}
+	app.Press("id:settings-toggle-shadows")
+	app.Advance(time.Second / 30)
+	if !state.renderer.shadowsOff {
+		t.Fatal("expected toggling shadows off in Settings to immediately disable renderer shadows")
+	}
+	app.Press("id:settings-close")
+	app.Advance(time.Second / 30)
+
+	// 6. LFG Queue -> Ready Check -> Accept enters Dungeon with Raid Boss Timers & Inline Meter.
+	app.Press("id:dock-lfg")
+	app.Advance(time.Second / 30)
+	if app.Find("id:lfg-modal") == nil {
+		t.Fatal("expected LFG modal to open")
+	}
+	app.Press("id:lfg-queue-btn")
+	app.Advance(time.Second / 30)
+	for range 4*30 + 5 {
+		state.step()
+	}
+	app.Advance(time.Second / 30)
+	if app.Find("id:ready-check-modal") == nil {
+		t.Fatal("expected LFG Ready Check modal after queue completes")
+	}
+	app.Press("id:ready-check-accept")
+	dDeadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(dDeadline) {
+		app.Advance(time.Second / 30)
+		if state.hud.Get().zone == protocol.ZoneDungeon {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if state.hud.Get().zone != protocol.ZoneDungeon {
+		t.Fatal("expected accepting LFG Ready Check to enter Dungeon")
+	}
+	if app.Find("id:raid-boss-timers") == nil || app.Find("id:raid-inline-meter") == nil {
+		t.Fatal("expected Raid Boss Timers and Inline DPS Meter on HUD inside Dungeon")
 	}
 }

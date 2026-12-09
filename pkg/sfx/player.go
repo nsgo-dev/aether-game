@@ -70,6 +70,26 @@ func (b *Bank) Muted() bool {
 	return b.muted
 }
 
+// SetVolumes updates master, music, and SFX volumes (0..1) live on the mixer.
+func (b *Bank) SetVolumes(master, music, effects float32) {
+	if b == nil || b.mixer == nil {
+		return
+	}
+	_ = b.mixer.SetMaster(clampVol(master))
+	_ = b.mixer.SetVolume("music", clampVol(music)*0.45)
+	_ = b.mixer.SetVolume("sfx", clampVol(effects))
+}
+
+func clampVol(v float32) float32 {
+	if v < 0 {
+		return 0
+	}
+	if v > 1 {
+		return 1
+	}
+	return v
+}
+
 // SetZoneBGM crossfades the procedural looping music between Sanctuary Hub and Dungeon.
 func (b *Bank) SetZoneBGM(inDungeon bool) {
 	if b == nil {

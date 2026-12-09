@@ -25,17 +25,18 @@ func main() {
 	flag.Parse()
 
 	opts := appOptions{
-		wsURL:      *wsURL,
-		room:       *room,
-		name:       *name,
-		classIdx:   uint8(*classIdx),
-		gender:     uint8(*gender % 2),
-		fillBots:   *fillBots,
-		startInHub: *startHub,
-		showLobby:  !*quick,
-		saveDir:    *saveDir,
-		dbDSN:      *dbDSN,
-		avatarPath: *avatarGLB,
+		wsURL:           *wsURL,
+		room:            *room,
+		name:            *name,
+		classIdx:        uint8(*classIdx),
+		gender:          uint8(*gender % 2),
+		fillBots:        *fillBots,
+		startInHub:      *startHub,
+		showLobby:       !*quick,
+		startAtLauncher: !*quick,
+		saveDir:         *saveDir,
+		dbDSN:           *dbDSN,
+		avatarPath:      *avatarGLB,
 	}
 
 	nsgo.Run(

@@ -42,9 +42,10 @@ type appOptions struct {
 	appearance    *protocol.Appearance
 	lobbyCloseup  bool
 	fillBots      bool
-	startInHub    bool
-	showLobby     bool
-	ephemeralSave bool
+	startInHub      bool
+	showLobby       bool
+	startAtLauncher bool
+	ephemeralSave   bool
 	saveDir       string
 	dbDSN         string
 	avatarPath    string
@@ -173,12 +174,75 @@ type clientApp struct {
 	tooltipHeight   *core.Signal[core.Points]
 	viewportSize    core.Size
 	questOpen       *core.Signal[bool]
+	questTab        *core.Signal[int]
+	achVer          *core.Signal[int]
 	worldMapOpen    *core.Signal[bool]
 	skillOpen       *core.Signal[bool]
 	talentOpen      *core.Signal[bool]
 	shopOpen        *core.Signal[bool]
+	shopTab         *core.Signal[int]
+	crystals        *core.Signal[int]
+	gachaVer        *core.Signal[int]
+	gachaMsg        *core.Signal[string]
 	meterOpen       *core.Signal[bool]
+	socialOpen      *core.Signal[bool]
+	socialTab       *core.Signal[int]
+	socialVer       *core.Signal[int]
+	friendDraft     *core.Signal[string]
+	selectedMail    *core.Signal[int]
+	auctionOpen     *core.Signal[bool]
+	auctionCat      *core.Signal[string]
+	auctionQuery    *core.Signal[string]
+	auctionVer      *core.Signal[int]
+	auctionMsg      *core.Signal[string]
+	lfgOpen         *core.Signal[bool]
+	lfgSelected     *core.Signal[int]
+	lfgRoleTank     *core.Signal[bool]
+	lfgRoleHeal     *core.Signal[bool]
+	lfgRoleDPS      *core.Signal[bool]
+	lfgQueued       *core.Signal[int]
+	lfgElapsed      *core.Signal[int]
+	lfgReadyIdx     *core.Signal[int]
+	settingsOpen    *core.Signal[bool]
+	settingsTab     *core.Signal[int]
+	setQuality      *core.Signal[string]
+	setShadows      *core.Signal[bool]
+	setShowPlates   *core.Signal[bool]
+	setShowDmg      *core.Signal[bool]
+	setFPSCap       *core.Signal[int]
+	setVolMaster    *core.Signal[int]
+	setVolMusic     *core.Signal[int]
+	setVolSFX       *core.Signal[int]
+	setFPSFn        func(int)
 	mutedSig        *core.Signal[bool]
+
+	entryStage        *core.Signal[int]
+	loginMode         *core.Signal[int]
+	loginAccount      *core.Signal[string]
+	loginPass         *core.Signal[string]
+	selectedRegionIdx *core.Signal[int]
+	selectedServerIdx *core.Signal[int]
+	loadingProgress   *core.Signal[int]
+	loadingToHub      bool
+	loadingTick       int
+	lfgTick           int
+
+	bonusGold     int
+	guildContrib  int
+	friends       []friendEntry
+	guildMembers  []guildMember
+	mails         []mailEntry
+	auctions      []auctionListing
+	gacha         gachaState
+	localSysChat  []chatLineItem
+	achKills      int
+	achBossKills  int
+	achGlideSec   float32
+	achPulls      int
+	achDonated    bool
+	achNotified   map[string]bool
+	prevVictory   bool
+	pendingRestart bool
 
 	mapZoom      *core.Signal[float32]
 	mapPanX      *core.Signal[float32]
@@ -284,6 +348,10 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("minimap", input.Key("m"))
 	actions.Bind("talents", input.Key("n"))
 	actions.Bind("meter", input.Key("p"))
+	actions.Bind("social", input.Key("o"))
+	actions.Bind("auction", input.Key("y"))
+	actions.Bind("lfg", input.Key("i"))
+	actions.Bind("shop", input.Key("u"))
 	actions.Bind("interact", input.Key("e"))
 	actions.Bind("jump", input.Key("space"))
 	actions.Bind("dash", input.Key("shift"))
@@ -367,12 +435,65 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		tooltipHeight:   core.NewSignal(cx, core.Points(160)),
 		viewportSize:    core.Size{Width: windowWidth, Height: windowHeight},
 		questOpen:       core.NewSignal(cx, false),
+		questTab:        core.NewSignal(cx, 0),
+		achVer:          core.NewSignal(cx, 0),
 		worldMapOpen:    core.NewSignal(cx, false),
 		skillOpen:       core.NewSignal(cx, false),
 		talentOpen:      core.NewSignal(cx, false),
 		shopOpen:        core.NewSignal(cx, false),
+		shopTab:         core.NewSignal(cx, 0),
+		crystals:        core.NewSignal(cx, 1620),
+		gachaVer:        core.NewSignal(cx, 0),
+		gachaMsg:        core.NewSignal(cx, ""),
 		meterOpen:       core.NewSignal(cx, false),
-		mutedSig:        core.NewSignal(cx, false),
+		socialOpen:      core.NewSignal(cx, false),
+		socialTab:       core.NewSignal(cx, 0),
+		socialVer:       core.NewSignal(cx, 0),
+		friendDraft:     core.NewSignal(cx, ""),
+		selectedMail:    core.NewSignal(cx, 0),
+		auctionOpen:     core.NewSignal(cx, false),
+		auctionCat:      core.NewSignal(cx, "全部"),
+		auctionQuery:    core.NewSignal(cx, ""),
+		auctionVer:      core.NewSignal(cx, 0),
+		auctionMsg:      core.NewSignal(cx, ""),
+		lfgOpen:         core.NewSignal(cx, false),
+		lfgSelected:     core.NewSignal(cx, 0),
+		lfgRoleTank:     core.NewSignal(cx, true),
+		lfgRoleHeal:     core.NewSignal(cx, false),
+		lfgRoleDPS:      core.NewSignal(cx, true),
+		lfgQueued:       core.NewSignal(cx, -1),
+		lfgElapsed:      core.NewSignal(cx, 0),
+		lfgReadyIdx:     core.NewSignal(cx, -1),
+		settingsOpen:    core.NewSignal(cx, false),
+		settingsTab:     core.NewSignal(cx, 0),
+		setQuality:      core.NewSignal(cx, "high"),
+		setShadows:      core.NewSignal(cx, true),
+		setShowPlates:   core.NewSignal(cx, true),
+		setShowDmg:      core.NewSignal(cx, true),
+		setFPSCap:       core.NewSignal(cx, 60),
+		setVolMaster:    core.NewSignal(cx, 80),
+		setVolMusic:     core.NewSignal(cx, 60),
+		setVolSFX:       core.NewSignal(cx, 70),
+		setFPSFn: func(fps int) {
+			if fps < 30 {
+				fps = 30
+			}
+			cx.SetPreferredFrameRate(core.FrameRateRange{Minimum: 30, Maximum: float32(fps), Preferred: float32(fps)})
+		},
+		mutedSig:          core.NewSignal(cx, false),
+		entryStage:        core.NewSignal(cx, entryChars),
+		loginMode:         core.NewSignal(cx, 0),
+		loginAccount:      core.NewSignal(cx, "traveler.aeloria@gmail.com"),
+		loginPass:         core.NewSignal(cx, "aeloria2026"),
+		selectedRegionIdx: core.NewSignal(cx, 0),
+		selectedServerIdx: core.NewSignal(cx, 0),
+		loadingProgress:   core.NewSignal(cx, 18),
+		friends:           defaultFriends(),
+		guildMembers:      defaultGuildMembers(),
+		mails:             defaultMails(),
+		auctions:          defaultAuctionListings(),
+		gacha:             gachaState{pity5: 23, pity4: 3, rng: 0x517cc1b727220a95},
+		achNotified:       make(map[string]bool),
 		mapZoom:         core.NewSignal(cx, float32(1.0)),
 		mapPanX:         core.NewSignal(cx, float32(0)),
 		mapPanY:         core.NewSignal(cx, float32(0)),
@@ -396,6 +517,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	app.winStack.SetViewport(core.Size{Width: windowWidth, Height: windowHeight})
 	app.pipelineCache, _ = gpu.NewPipelineCache("")
 
+	if opts.startAtLauncher && opts.showLobby {
+		app.entryStage.Set(entryLauncher)
+	}
 	if !opts.showLobby {
 		app.connect(opts.startInHub)
 	}
@@ -480,6 +604,30 @@ func (a *clientApp) dockBottomCenterOffset(winH, bottomMargin core.Points) core.
 	return core.Point{X: 0, Y: targetTop - centerY}
 }
 
+func (a *clientApp) totalGold() int {
+	g := a.bonusGold
+	if prof := a.profileSig.Get(); prof != nil {
+		g += int(prof.Gold)
+	}
+	if g < 0 {
+		return 0
+	}
+	return g
+}
+
+func (a *clientApp) appendLocalSystemChat(text string) {
+	a.localSysChat = append(a.localSysChat, chatLineItem{kind: 0, text: text})
+	if len(a.localSysChat) > 8 {
+		a.localSysChat = a.localSysChat[len(a.localSysChat)-8:]
+	}
+	if a.hasSnap {
+		vm := a.buildHUDModel(a.lastSnap)
+		a.lastHUD = vm
+		a.hasLastHUD = true
+		a.hud.Set(&vm)
+	}
+}
+
 func (a *clientApp) closeAllModals() {
 	a.bagOpen.Set(false)
 	a.charOpen.Set(false)
@@ -489,12 +637,16 @@ func (a *clientApp) closeAllModals() {
 	a.talentOpen.Set(false)
 	a.shopOpen.Set(false)
 	a.meterOpen.Set(false)
+	a.socialOpen.Set(false)
+	a.auctionOpen.Set(false)
+	a.lfgOpen.Set(false)
+	a.settingsOpen.Set(false)
 	a.hoveredItem.Set(itemHoverTarget{})
 	a.dlgState.Set(&dialogueViewState{open: false})
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.settingsOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -573,7 +725,7 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 	switch ev.Key {
 	case "w", "a", "s", "d", "up", "down", "left", "right", "space",
 		"1", "2", "3", "4", "5", "6", "7",
-		"q", "e", "r", "t", "b", "c", "g", "h", "j", "k", "l", "m", "n", "p", "v", "tab":
+		"q", "e", "r", "t", "b", "c", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "u", "v", "y", "tab":
 		return true
 	}
 	return false
@@ -582,6 +734,18 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 func (a *clientApp) step() {
 	a.actions.Step()
 	if a.inLobby.Get() || a.session == nil {
+		if a.inLobby.Get() && a.entryStage.Get() == entryLoading {
+			a.loadingTick++
+			if a.loadingTick%4 == 0 {
+				next := a.loadingProgress.Get() + 8
+				if next >= 100 {
+					a.loadingProgress.Set(100)
+					a.finishWorldLoading()
+				} else {
+					a.loadingProgress.Set(next)
+				}
+			}
+		}
 		return
 	}
 
@@ -598,8 +762,14 @@ func (a *clientApp) step() {
 	}
 
 	if a.actions.JustPressed("cancel") {
-		if !a.winStack.CloseTop() && a.anyModalOpen() {
-			a.closeAllModals()
+		if a.lfgReadyIdx.Get() >= 0 {
+			a.lfgReadyIdx.Set(-1)
+		} else if !a.winStack.CloseTop() {
+			if a.anyModalOpen() {
+				a.closeAllModals()
+			} else {
+				a.settingsOpen.Set(true)
+			}
 		}
 		a.focusWorldRoot()
 	}
@@ -657,8 +827,9 @@ func (a *clientApp) step() {
 	if a.actions.JustPressed("target") {
 		flags |= protocol.InputFlagTabTarget
 	}
-	if a.actions.JustPressed("restart") {
+	if a.actions.JustPressed("restart") || a.pendingRestart {
 		flags |= protocol.InputFlagRestart
+		a.pendingRestart = false
 	}
 	if a.actions.JustPressed("jump") {
 		flags |= protocol.InputFlagJump
@@ -704,6 +875,40 @@ func (a *clientApp) step() {
 		open := !a.meterOpen.Get()
 		a.closeAllModals()
 		a.meterOpen.Set(open)
+	}
+	if a.actions.JustPressed("social") {
+		open := !a.socialOpen.Get()
+		a.closeAllModals()
+		a.socialOpen.Set(open)
+	}
+	if a.actions.JustPressed("auction") {
+		open := !a.auctionOpen.Get()
+		a.closeAllModals()
+		a.auctionOpen.Set(open)
+	}
+	if a.actions.JustPressed("lfg") {
+		open := !a.lfgOpen.Get()
+		a.closeAllModals()
+		a.lfgOpen.Set(open)
+	}
+	if a.actions.JustPressed("shop") {
+		open := !a.shopOpen.Get()
+		a.closeAllModals()
+		a.shopOpen.Set(open)
+	}
+	if q := a.lfgQueued.Get(); q >= 0 {
+		a.lfgTick++
+		if a.lfgTick >= sim.DefaultTickRate {
+			a.lfgTick = 0
+			el := a.lfgElapsed.Get() + 1
+			a.lfgElapsed.Set(el)
+			if el >= 4 {
+				a.lfgQueued.Set(-1)
+				a.lfgElapsed.Set(0)
+				a.lfgOpen.Set(false)
+				a.lfgReadyIdx.Set(q)
+			}
+		}
 	}
 	if a.actions.JustPressed("interact") {
 		a.interactNearbyNPC()
@@ -790,6 +995,21 @@ func (a *clientApp) finishStep() {
 			a.minimap.Set(&msCopy)
 		}
 		vm := a.buildHUDModel(snap)
+		if vm.gliding {
+			a.achGlideSec += 1.0 / float32(sim.DefaultTickRate)
+			if int(a.achGlideSec) == 15 {
+				a.checkAchievements()
+			}
+		}
+		if snap.EncounterState == protocol.EncounterVictory && !a.prevVictory {
+			a.prevVictory = true
+			a.achBossKills++
+			a.crystals.Set(a.crystals.Get() + 40)
+			a.appendLocalSystemChat("副本首领击败！额外奖励星辉结晶 ×40")
+			a.checkAchievements()
+		} else if snap.EncounterState != protocol.EncounterVictory {
+			a.prevVictory = false
+		}
 		if !a.hasLastHUD || !hudModelsEqual(&a.lastHUD, &vm) {
 			a.lastHUD = vm
 			a.hasLastHUD = true
@@ -1048,6 +1268,10 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 				a.combatFeed = a.combatFeed[len(a.combatFeed)-8:]
 			}
 		}
+		if ev.Kind == protocol.EventLootDrop {
+			a.achKills++
+			a.checkAchievements()
+		}
 	}
 }
 
@@ -1135,7 +1359,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		bossShielded:      snap.Boss.Flags&protocol.BossFlagShielded != 0,
 		feedLine:          strings.Join(combatCopy, "\n"),
 		chatLine:          formatChatFeed(rawChat),
-		chatItems:         buildChatItems(rawChat),
+		chatItems:         append(buildChatItems(rawChat), a.localSysChat...),
 		combatItems:       combatCopy,
 	}
 	if snap.Zone == protocol.ZoneDungeon && len(snap.Adds) > 0 {
@@ -1535,7 +1759,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			},
 			core.Show{
 				When: func() bool { return a.inLobby.Get() },
-				Then: func(*core.Scope) core.Node { return a.lobbyOverlay() },
+				Then: func(*core.Scope) core.Node { return a.entryFlowOverlay() },
 				Else: func(sc *core.Scope) core.Node { return a.hudOverlay(sc) },
 			},
 			// Invisible top-edge drag handle when the system titlebar is hidden (allows dragging windowed mode without showing a chrome bar).
@@ -1588,6 +1812,26 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.meterOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.meterModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.socialOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.socialModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.auctionOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.auctionModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.lfgOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.lfgModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.settingsOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.settingsModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.lfgReadyIdx.Get() >= 0 },
+				Then: func(*core.Scope) core.Node { return a.readyCheckOverlay() },
 			},
 			core.Show{
 				When: func() bool {
