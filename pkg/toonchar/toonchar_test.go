@@ -2,6 +2,7 @@ package toonchar_test
 
 import (
 	"math"
+	"os"
 	"testing"
 	"time"
 
@@ -229,6 +230,33 @@ func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {
 	}
 	if _, err := toonchar.LoadCustomAvatarBytes([]byte("not-a-glb")); err == nil {
 		t.Fatalf("expected LoadCustomAvatarBytes to fail on invalid data")
+	}
+}
+
+func TestLoadVRMAvatarGLBAndAnimate(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatalf("read aeloria_hero.glb: %v", err)
+	}
+	vrm, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatalf("LoadVRMAvatarBytes: %v", err)
+	}
+	if len(vrm.Parts) < 10 {
+		t.Fatalf("expected >=10 VRM material parts, got %d", len(vrm.Parts))
+	}
+	for _, part := range vrm.Parts {
+		if err := part.Mesh.Validate(); err != nil {
+			t.Fatalf("VRM part %s Validate: %v", part.Name, err)
+		}
+		if part.Albedo == nil {
+			t.Fatalf("VRM part %s missing decoded albedo texture", part.Name)
+		}
+	}
+	anim := toonchar.NewVRMAnimator(vrm.Rig)
+	mats := anim.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Speed: 3.5, Time: 0.4})
+	if len(mats) != toonchar.VRMJointCount {
+		t.Fatalf("expected %d skin matrices, got %d", toonchar.VRMJointCount, len(mats))
 	}
 }
 

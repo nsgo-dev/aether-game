@@ -329,6 +329,51 @@ func (a *clientApp) customizePanel() core.Node {
 					),
 				},
 			},
+			// Direct action row so players can finish customization and enter immediately.
+			core.View{
+				Style: core.Style{Direction: core.Row, Gap: 8, Padding: core.Edges{Top: 4}},
+				Children: []core.Node{
+					base.Button{
+						TestID:  "customize-done",
+						OnPress: func(core.PressEvent) { a.lobbyCustomizeOpen.Set(false) },
+						Style: core.Style{
+							Height:         core.Pt(38),
+							Background:     core.RGBA(0x0e152c, 0.72),
+							BorderWidth:    1,
+							BorderColor:    aeHudGoldBorder,
+							CornerRadius:   999,
+							Padding:        core.Symmetric(0, 14),
+							JustifyContent: core.JustifyCenter,
+							AlignItems:     core.AlignCenter,
+						},
+						Children: []core.Node{
+							core.Text{Content: "返回", Style: core.Style{Color: aeSoft, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+						},
+					},
+					base.Button{
+						TestID: "lobby-enter-hub",
+						OnPress: func(core.PressEvent) {
+							a.lobbyCustomizeOpen.Set(false)
+							if a.opts.startAtLauncher {
+								a.beginWorldLoading(true)
+							} else {
+								a.connect(true)
+							}
+						},
+						Style: core.Style{
+							FlexGrow:       1,
+							Height:         core.Pt(38),
+							Background:     aeGold,
+							CornerRadius:   999,
+							JustifyContent: core.JustifyCenter,
+							AlignItems:     core.AlignCenter,
+						},
+						Children: []core.Node{
+							core.Text{Content: "创 建 角 色", Style: core.Style{Color: aeGoldBtnText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
+						},
+					},
+				},
+			},
 		},
 	}
 }

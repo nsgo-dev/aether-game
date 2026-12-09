@@ -93,6 +93,14 @@ type paperdollRenderer struct {
 	animator *toonchar.Animator
 	palette  *render3d.GPUSkinPalette
 
+	// VRM 1.0 VRoid anime hero assets for crisp Genshin-style studio rendering.
+	vrmAvatar    *toonchar.VRMAvatar
+	vrmAnim      *toonchar.VRMAnimator
+	vrmMeshes    []*render3d.GPUSkinnedMesh
+	vrmTextures  []*render3d.GPUTexture
+	vrmPalette   *render3d.GPUSkinPalette
+	vrmMatCache  map[appearanceKey][]*render3d.GPUToonMaterial
+
 	hasLook    bool
 	lookKey    appearanceKey
 	lookAssets classGPUAssets
@@ -105,6 +113,24 @@ type paperdollRenderer struct {
 	lastYaw    float32
 	lastZoom   float32
 	frames     int
+}
+
+var (
+	sharedVRMAvatarOnce sync.Once
+	sharedVRMAvatar     *toonchar.VRMAvatar
+	sharedVRMAvatarErr  error
+)
+
+func cachedVRMAvatarCPU() (*toonchar.VRMAvatar, error) {
+	sharedVRMAvatarOnce.Do(func() {
+		raw, err := embeddedModelsFS.ReadFile("assets/models/aeloria_hero.glb")
+		if err != nil {
+			sharedVRMAvatarErr = err
+			return
+		}
+		sharedVRMAvatar, sharedVRMAvatarErr = toonchar.LoadVRMAvatarBytes(raw)
+	})
+	return sharedVRMAvatar, sharedVRMAvatarErr
 }
 
 func (r *paperdollRenderer) ready() bool {
@@ -170,6 +196,46 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 	r.faceSDFTex = faceSDFTex
 	r.animator = toonchar.NewAnimator(rigBundle)
 	r.palette = pal
+	r.vrmMatCache = make(map[appearanceKey][]*render3d.GPUToonMaterial)
+
+	if av, err := cachedVRMAvatarCPU(); err == nil && av != nil {
+		r.vrmAvatar = av
+		r.vrmAnim = toonchar.NewVRMAnimator(av.Rig)
+		r.vrmMeshes = make([]*render3d.GPUSkinnedMesh, len(av.Parts))
+		r.vrmTextures = make([]*render3d.GPUTexture, len(av.Parts))
+		okAll := true
+		for i, part := range av.Parts {
+			mesh, err := render3d.UploadSkinnedMesh(cx, dev, part.Mesh, render3d.MeshUpload{
+				Label:    fmt.Sprintf("paperdoll.vrm.mesh.%d", i),
+				Retained: true,
+			})
+			if err != nil {
+				okAll = false
+				break
+			}
+			r.vrmMeshes[i] = mesh
+			if part.Albedo != nil {
+				tex, err := render3d.UploadTexture(cx, dev, part.Albedo, render3d.TextureUpload{
+					Label:    fmt.Sprintf("paperdoll.vrm.tex.%d", i),
+					SRGB:     true,
+					Retained: true,
+				})
+				if err != nil {
+					okAll = false
+					break
+				}
+				r.vrmTextures[i] = tex
+			}
+		}
+		if okAll {
+			if vpal, err := render3d.NewGPUSkinPalette(cx, dev, render3d.SkinPaletteOptions{
+				Label:    "paperdoll.vrm.skin",
+				Retained: true,
+			}); err == nil {
+				r.vrmPalette = vpal
+			}
+		}
+	}
 
 	if avatarPath != "" {
 		av, err := toonchar.LoadCustomAvatarGLB(avatarPath)
@@ -299,6 +365,55 @@ func (r *paperdollRenderer) resolveLook(dev *gpu.Device, classIdx, gender uint8,
 	return ca, nil
 }
 
+func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gender uint8, ap protocol.Appearance) ([]*render3d.GPUToonMaterial, error) {
+	ap = ap.Normalize()
+	key := appearanceKey{classIdx: classIdx % 8, gender: gender % 2, ap: ap}
+	if mats, ok := r.vrmMatCache[key]; ok {
+		return mats, nil
+	}
+	hairHex := aeloriaHairSwatches[int(ap.HairColor)%len(aeloriaHairSwatches)].hex
+	eyeHex := aeloriaEyeSwatches[int(ap.EyeColor)%len(aeloriaEyeSwatches)].hex
+	skirtHex := aeloriaClasses[int(classIdx)%len(aeloriaClasses)].elemHex
+	hairRGB := hexToRGB3(hairHex)
+	eyeRGB := hexToRGB3(eyeHex)
+	outfitRGB := hexToRGB3(skirtHex)
+	mats := make([]*render3d.GPUToonMaterial, len(r.vrmAvatar.Parts))
+	for i, part := range r.vrmAvatar.Parts {
+		tint := [3]float32{1, 1, 1}
+		switch part.Role {
+		case toonchar.VRMPartHair:
+			tint = hairRGB
+		case toonchar.VRMPartIris:
+			tint = eyeRGB
+		case toonchar.VRMPartSkirt:
+			tint = outfitRGB
+		}
+		m := render3d.DefaultToonMaterial()
+		m.BaseColorFactor = [4]float32{tint[0], tint[1], tint[2], 1}
+		m.BaseColorTexture = r.vrmTextures[i]
+		m.RampTexture = r.animeRampTex
+		m.ShadowColor = [3]float32{0.80, 0.78, 0.86}
+		m.SpecularColor = [3]float32{0.20, 0.22, 0.28}
+		m.SpecularThreshold = 0.80
+		m.RimColor = [3]float32{0.34, 0.56, 0.88}
+		m.RimThreshold = 0.72
+		m.OutlineColor = [4]float32{0.18, 0.14, 0.24, 1}
+		m.OutlineWidth = 0
+		m.OutlineClipSpace = false
+		if part.FlatFace {
+			m.ShadowColor = [3]float32{0.92, 0.86, 0.88}
+			m.RimColor = [3]float32{0.14, 0.16, 0.22}
+		}
+		gm, err := r.charPipe.NewMaterial(r.cx, dev, r.defaults, m, fmt.Sprintf("pd.vrm.mat.%d", i))
+		if err != nil {
+			return nil, err
+		}
+		mats[i] = gm
+	}
+	r.vrmMatCache[key] = mats
+	return mats, nil
+}
+
 func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap protocol.Appearance, yaw, zoom float32, now time.Time) error {
 	if !r.ready() {
 		return nil
@@ -332,28 +447,55 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	if dist > 4.8 {
 		dist = 4.8
 	}
-	focusY := float32(0.92) * bodyScale
+	focusY := float32(0.84) * bodyScale
 	if dist < 2.25 {
 		t := (2.25 - dist) / (2.25 - 1.55)
-		focusY = (0.92 + 0.50*t) * bodyScale
+		focusY = (0.84 + 0.44*t) * bodyScale
 	}
 
-	pdCam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, 0.56, float32(w)/float32(h), 0.1, 30.0)
-	orbit := scene3d.NewOrbitController(math3d.Vec3{Y: focusY}, dist)
-	orbit.SetAngles(yaw, 0.04)
+	pdCam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, 0.50, float32(w)/float32(h), 0.1, 30.0)
+	orbit := scene3d.NewOrbitController(math3d.Vec3{Y: focusY}, dist*1.06)
+	orbit.SetAngles(yaw, 0.03)
 	orbit.Apply(pdCam)
 	r.camera.WriteCamera(pdCam)
 
 	worldMat := math3d.Scale(math3d.Vec3{X: bodyScale, Y: bodyScale, Z: bodyScale})
-	joints, headFwd, headRight := r.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
-	if err := r.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-		return err
-	}
 
 	var draws []toonchar.Draw
 	if r.customAvatarMesh != nil && r.customAvatarMat != nil {
+		joints, _, _ := r.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
+		if err := r.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
+			return err
+		}
 		draws = []toonchar.Draw{{Mesh: r.customAvatarMesh, Material: r.customAvatarMat, SkinPalette: r.palette}}
+	} else if r.vrmAvatar != nil && r.vrmAnim != nil && r.vrmPalette != nil && r.vrmPalette.Valid() {
+		vrmScale := bodyScale * 1.04
+		vrmWorld := math3d.Scale(math3d.Vec3{X: vrmScale, Y: vrmScale, Z: vrmScale})
+		joints := r.vrmAnim.Update(dt, vrmWorld, toonchar.AnimState{Time: elapsedSec})
+		if err := r.vrmPalette.Update(dev, joints); err != nil {
+			return err
+		}
+		mats, err := r.resolveVRMStudioMats(dev, classIdx, gender, ap)
+		if err != nil {
+			return err
+		}
+		draws = make([]toonchar.Draw, 0, len(r.vrmAvatar.Parts))
+		for i, part := range r.vrmAvatar.Parts {
+			if r.vrmMeshes[i] == nil || mats[i] == nil {
+				continue
+			}
+			draws = append(draws, toonchar.Draw{
+				Mesh:        r.vrmMeshes[i],
+				Material:    mats[i],
+				SkinPalette: r.vrmPalette,
+				FlatFace:    part.FlatFace,
+			})
+		}
 	} else {
+		joints, headFwd, headRight := r.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
+		if err := r.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
+			return err
+		}
 		ca, err := r.resolveLook(dev, classIdx, gender, ap)
 		if err != nil {
 			return err
@@ -378,13 +520,13 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 
 	studioLight := render3d.ToonLight{
 		Key: render3d.DirectionalLight{
-			Direction: math3d.Vec3{X: -0.35, Y: -0.52, Z: -0.78}.Norm(),
-			Color:     math3d.Vec3{X: 1.0, Y: 0.98, Z: 0.95},
-			Intensity: 1.15,
+			Direction: math3d.Vec3{X: -0.32, Y: -0.46, Z: -0.82}.Norm(),
+			Color:     math3d.Vec3{X: 1.0, Y: 0.99, Z: 0.96},
+			Intensity: 1.18,
 		},
 		Ambient: render3d.AmbientLight{
-			Color:     math3d.Vec3{X: 0.44, Y: 0.46, Z: 0.58},
-			Intensity: 0.92,
+			Color:     math3d.Vec3{X: 0.56, Y: 0.62, Z: 0.78},
+			Intensity: 0.98,
 		},
 	}
 
@@ -394,7 +536,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		ColorAttachments: []gpu.ColorAttachment{{
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: core.RGB(0x040408),
+			ClearColor: core.RGB(0x5da0de),
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			DepthLoadOp:  gpu.LoadClear,

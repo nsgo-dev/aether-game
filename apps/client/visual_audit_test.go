@@ -206,8 +206,12 @@ func TestCaptureFullUIInspection(t *testing.T) {
 		}
 	}
 
+	var state *clientApp
+	var rootScope *core.Scope
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		_, node := newApp(cx, appOptions{
+		rootScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
 			room:            "ui-audit-room",
 			name:            "星澜",
 			classIdx:        2,
@@ -219,6 +223,15 @@ func TestCaptureFullUIInspection(t *testing.T) {
 		})
 		return node
 	}, nsgotest.Size(1280, 760))
+
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		rootScope.Post(func() {
+			fn()
+			close(done)
+		})
+		<-done
+	}
 
 	waitFrames := func(n int) {
 		for range n {
@@ -239,51 +252,116 @@ func TestCaptureFullUIInspection(t *testing.T) {
 
 	app.Press("id:server-enter-btn")
 	waitFrames(10)
-	savePNG(app, "04_chars")
+	// With ephemeralSave=true (0 saved chars), we land on 05_create first; capture it,
+	// save a character to jump to 04_chars roster view, and capture 04_chars too!
+	if app.Exists("id:lobby-create-panel") {
+		savePNG(app, "05_create")
+		if app.Exists("id:lobby-save-char") {
+			app.Press("id:lobby-save-char")
+			waitFrames(10)
+		}
+		savePNG(app, "04_chars")
+	} else {
+		savePNG(app, "04_chars")
+		if app.Exists("id:lobby-new-char") {
+			app.Press("id:lobby-new-char")
+			waitFrames(10)
+			savePNG(app, "05_create")
+			if app.Exists("id:lobby-back-select") {
+				app.Press("id:lobby-back-select")
+				waitFrames(8)
+			}
+		}
+	}
 
 	app.Press("id:lobby-enter-hub")
 	waitFrames(4)
-	savePNG(app, "05_loading")
+	savePNG(app, "06_loading")
 
-	if app.Find("id:loading-enter-now") != nil {
+	if app.Exists("id:loading-enter-now") {
 		app.Press("id:loading-enter-now")
 	}
 	deadline := time.Now().Add(8 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(time.Second / 30)
-		if app.Find("id:hud-player-frame") != nil {
+		if app.Exists("id:hud-player-frame") {
 			break
 		}
 		time.Sleep(15 * time.Millisecond)
 	}
 	waitFrames(15)
-	savePNG(app, "06_world_hud")
+	savePNG(app, "07_world")
 
+	// 08 Character & Bag side-by-side in Aeloria Warm Cream theme + VRM 3D Studio
+	app.Press("id:dock-char")
+	waitFrames(10)
+	postUI(func() { state.bagOpen.Set(true) })
+	waitFrames(10)
+	savePNG(app, "09_character")
+	postUI(func() { state.closeAllModals() })
+	waitFrames(5)
+
+	// 09 Full-Screen World Map
+	app.Press("id:dock-map")
+	waitFrames(10)
+	savePNG(app, "10_map")
+	postUI(func() { state.closeAllModals() })
+	waitFrames(5)
+
+	// 10 Cinematic NPC Dialogue (advance once to show warm cream choices + quest card!)
+	postUI(func() { state.startNPCDialogue("Forgemaster") })
+	waitFrames(6)
+	if app.Exists("id:dialogue-continue") {
+		app.Press("id:dialogue-continue")
+		waitFrames(8)
+	}
+	savePNG(app, "11_dialogue")
+	postUI(func() { state.closeAllModals() })
+	waitFrames(5)
+
+	// System Modals (Shop Wish, Social, Auction, LFG, Achievements, Settings)
 	app.Press("id:dock-shop")
 	waitFrames(6)
 	app.Press("id:shop-tab-1")
 	waitFrames(6)
-	savePNG(app, "07_shop_wish")
+	savePNG(app, "12_shop_wish")
 
 	app.Press("id:dock-social")
 	waitFrames(6)
-	savePNG(app, "08_social")
+	savePNG(app, "13_social")
 
 	app.Press("id:dock-auction")
 	waitFrames(6)
-	savePNG(app, "09_auction")
+	savePNG(app, "14_auction")
 
 	app.Press("id:dock-lfg")
 	waitFrames(6)
-	savePNG(app, "10_lfg")
+	savePNG(app, "15_lfg")
 
 	app.Press("id:dock-quest")
 	waitFrames(6)
 	app.Press("id:quest-tab-1")
 	waitFrames(6)
-	savePNG(app, "11_achievements")
+	savePNG(app, "16_achievements")
 
 	app.Press("id:dock-settings")
 	waitFrames(6)
-	savePNG(app, "12_settings")
+	savePNG(app, "17_settings")
+	postUI(func() { state.closeAllModals() })
+	waitFrames(5)
+
+	// 07 10-Man Raid Combat in Sunken Temple Arena with Giant Tide Siren Boss
+	if app.Exists("id:hud-enter-dungeon-pill") {
+		app.Press("id:hud-enter-dungeon-pill")
+		raidDeadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(raidDeadline) {
+			app.Advance(time.Second / 30)
+			if app.Exists("id:raid-10man-frames") {
+				break
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		waitFrames(15)
+		savePNG(app, "08_combat")
+	}
 }

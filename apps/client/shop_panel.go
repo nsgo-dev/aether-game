@@ -246,27 +246,47 @@ func (a *clientApp) shopModal() core.Node {
 							core.View{
 								Style: core.Style{Direction: core.Row, Gap: 14, AlignItems: core.AlignStretch},
 								Children: []core.Node{
-									// Ocean-blue featured Wish Banner (from mockup renderShop)
+									// Ocean-blue featured Wish Banner with Siren Character Keyart (from mockup renderShop)
 									core.View{
 										Style: core.Style{
-											FlexGrow:     1,
-											Background:   core.RGB(0x1f5a86),
-											BorderWidth:  1,
-											BorderColor:  aeGoldBorder,
-											CornerRadius: 14,
-											Padding:      core.All(16),
-											Gap:          6,
+											FlexGrow:       1,
+											Direction:      core.Row,
+											JustifyContent: core.JustifySpaceBetween,
+											AlignItems:     core.AlignCenter,
+											Background:     core.RGB(0x1f5a86),
+											BorderWidth:    1,
+											BorderColor:    aeGoldBorder,
+											CornerRadius:   14,
+											Padding:        core.All(16),
+											Gap:            10,
+											Overflow:       core.Hidden,
 										},
 										Children: []core.Node{
-											core.Text{Content: "限定祈愿 · 3.2 上半", Style: core.Style{Color: core.RGB(0xbff2f8), FontSize: 11.5, FontWeight: core.FontWeightBold}},
-											core.Text{Content: "潮汐之歌", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
-											core.Text{Content: "限定 5 星角色「艾瑟琳 · 潮汐之心」（水 · 法师）概率提升。", Style: core.Style{Color: aeIvory, FontSize: 12}},
 											core.View{
-												Style: core.Style{Direction: core.Row, Gap: 6, Padding: core.Edges{Top: 4}},
+												Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 6},
 												Children: []core.Node{
-													creamPillBadge("5★ 艾瑟琳", aeGold, aeGoldBtnText),
-													creamPillBadge("4★ 鸣弦", core.RGB(0x8e74c8), core.RGB(0xffffff)),
-													creamPillBadge("4★ 白芷", core.RGB(0x8e74c8), core.RGB(0xffffff)),
+													core.Text{Content: "限定祈愿 · 3.2 上半", Style: core.Style{Color: core.RGB(0xbff2f8), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "潮汐之歌", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "限定 5 星角色「艾瑟琳 · 潮汐之心」（水 · 法师）概率提升。", Style: core.Style{Color: aeIvory, FontSize: 12}},
+													core.View{
+														Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, Padding: core.Edges{Top: 4}},
+														Children: []core.Node{
+															creamPillBadge("5★ 艾瑟琳", aeGold, aeGoldBtnText),
+															creamPillBadge("4★ 鸣弦", core.RGB(0x8e74c8), core.RGB(0xffffff)),
+															creamPillBadge("4★ 白芷", core.RGB(0x8e74c8), core.RGB(0xffffff)),
+														},
+													},
+												},
+											},
+											core.Image{
+												Source: artImageSource("portrait_cleric.jpg"),
+												Style: core.Style{
+													Width:        core.Pt(118),
+													Height:       core.Pt(156),
+													CornerRadius: 10,
+													BorderWidth:  1.2,
+													BorderColor:  aeGoldText,
+													Overflow:     core.Hidden,
 												},
 											},
 										},

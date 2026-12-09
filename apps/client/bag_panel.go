@@ -7,6 +7,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 )
 
 const (
@@ -131,16 +132,17 @@ func (a *clientApp) bagModal() core.Node {
 				prof := a.profileSig.Get()
 				bi, ok := bagItemAt(prof, slotIdx)
 				selected := a.selectedBagSlot.Get() == slotIdx
-				border := core.RGBA(0x3a354d, 0.78)
-				bg := core.RGBA(0x0c0b14, 0.88)
+				border := aeCreamBorder
+				bg := aeCreamAlt
 				bw := core.Points(1.0)
 				if ok {
+					bg = aeNavy
 					_, border, _ = zhItemRarity(a.bundle, bi.ItemID)
-					bw = 1.5
+					bw = 1.6
 				}
 				if selected && ok {
-					border = core.RGB(0xfde047)
-					bw = 1.8
+					border = aeGoldBorder
+					bw = 2.0
 				}
 				return core.Style{
 					Width:        core.Pt(bagCellSize),
@@ -148,7 +150,7 @@ func (a *clientApp) bagModal() core.Node {
 					Background:   bg,
 					BorderWidth:  bw,
 					BorderColor:  border,
-					CornerRadius: 2,
+					CornerRadius: 8,
 					Overflow:     core.Hidden,
 				}
 			},
@@ -247,11 +249,11 @@ func (a *clientApp) bagModal() core.Node {
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifySpaceBetween,
-					Background:     core.RGB(0x110e1d),
+					Background:     aeCreamCard,
 					BorderWidth:    1,
-					BorderColor:    rarBorder,
-					CornerRadius:   3,
-					Padding:        core.Symmetric(6, 8),
+					BorderColor:    aeCreamBorder,
+					CornerRadius:   10,
+					Padding:        core.Symmetric(6, 10),
 					Gap:            8,
 				},
 				Children: []core.Node{
@@ -260,8 +262,8 @@ func (a *clientApp) bagModal() core.Node {
 						Style: core.Style{
 							Width:        core.Pt(34),
 							Height:       core.Pt(34),
-							CornerRadius: 2,
-							BorderWidth:  1.2,
+							CornerRadius: 6,
+							BorderWidth:  1.4,
 							BorderColor:  rarBorder,
 							Overflow:     core.Hidden,
 						},
@@ -271,11 +273,11 @@ func (a *clientApp) bagModal() core.Node {
 						Children: []core.Node{
 							core.Text{
 								Content: fmt.Sprintf("%s [%s]", zhItemByID(a.bundle, outItemID), rarLabel),
-								Style:   core.Style{Color: rarBorder, FontSize: 11, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+								Style:   core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 							},
 							core.Text{
-								Content: fmt.Sprintf("%s · %d 碎片", statsLine, costShards),
-								Style:   core.Style{Color: core.RGB(0xcbd5e1), FontSize: 9.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+								Content: fmt.Sprintf("%s · %d 星辉结晶", statsLine, costShards),
+								Style:   core.Style{Color: aeTextSubOnCr, FontSize: 9.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 							},
 						},
 					},
@@ -291,20 +293,20 @@ func (a *clientApp) bagModal() core.Node {
 						},
 						StyleFunc: func() core.Style {
 							can := shardCountInProfile(a.profileSig.Get()) >= costShards
-							bg := core.RGB(0x272338)
+							bg := aeCreamAlt
 							if can {
-								bg = core.RGB(0xb45309)
+								bg = aeNavy
 							}
 							return core.Style{
 								Background:   bg,
 								BorderWidth:  1,
-								BorderColor:  core.RGB(0xd9a74a),
-								CornerRadius: 3,
-								Padding:      core.Symmetric(5, 9),
+								BorderColor:  aeGoldBorder,
+								CornerRadius: 999,
+								Padding:      core.Symmetric(5, 11),
 							}
 						},
 						Children: []core.Node{
-							core.Text{Content: "锻造", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "锻造", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 						},
 					},
 				},
@@ -345,214 +347,220 @@ func (a *clientApp) bagModal() core.Node {
 		TestID:        "bag-modal",
 		Stack:         a.winStack,
 		OnClose:       func() { a.bagOpen.Set(false) },
-		InitialOffset: a.dockRightOffset(bagWinWidth, 472, 24, 92),
-		DefaultSize:   core.Size{Width: bagWinWidth, Height: 472},
+		InitialOffset: a.dockRightOffset(bagWinWidth, 510, 24, 72),
+		DefaultSize:   core.Size{Width: bagWinWidth, Height: 510},
 		Style: core.Style{
 			Width:        core.Pt(bagWinWidth),
-			Background:   core.RGBA(0x0b0a12, 0.96),
-			BorderWidth:  1.4,
-			BorderColor:  core.RGB(0x524578),
-			CornerRadius: 4,
-			Padding:      core.Edges{Top: 9, Bottom: 10, Left: 12, Right: 12},
+			Background:   aeCreamBg,
+			BorderWidth:  1.6,
+			BorderColor:  aeGoldBorder,
+			CornerRadius: 16,
+			Padding:      core.Edges{Top: 12, Bottom: 12, Left: 12, Right: 12},
 		},
 		Content: func(h base.FloatingWindowHandle) core.Node {
 			return core.View{
-				Style: core.Style{Gap: 8},
+				Style: core.Style{Gap: 9},
 				Children: []core.Node{
-					// Header bar ("<Hero>的背包", Forge toggle, Classic WoW Red/Gold X) — drag anywhere via FloatingWindow OnPan
+					// Header bar ("<Hero>的背包", 背包/锻造 tabs, Warm Cream Circular X) — drag anywhere via FloatingWindow OnPan
 					core.View{
 						TestID:        "bag-titlebar",
 						PanActivation: h.PanActivation,
 						OnPan:         h.OnPan,
-			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-			Children: []core.Node{
-				core.View{
-					PointerEvents: core.PointerEventsNone,
-					Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
-					Children: []core.Node{
-						core.View{
-							Style: core.Style{
-								Width:          core.Pt(18),
-								Height:         core.Pt(18),
-								Background:     core.RGB(0x1f1a2e),
-								BorderWidth:    1,
-								BorderColor:    core.RGB(0x8c734b),
-								CornerRadius:   2,
-								JustifyContent: core.JustifyCenter,
-								AlignItems:     core.AlignCenter,
-							},
-							Children: []core.Node{
-								core.Text{Content: "↓", Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 11, FontWeight: core.FontWeightBold}},
-							},
-						},
-						core.Text{
-							ContentFunc: func() string {
-								return a.activeHeroName() + "的背包"
-							},
-							Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 14, FontWeight: core.FontWeightBold},
-						},
-					},
-				},
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
-					Children: []core.Node{
-						base.Button{
-							TestID: "bag-tab-grid",
-							OnPress: func(core.PressEvent) {
-								a.bagTab.Set(0)
-							},
-							StyleFunc: func() core.Style {
-								bg := core.RGB(0x1a1729)
-								border := core.RGB(0x473d66)
-								if a.bagTab.Get() == 0 {
-									bg = core.RGB(0x312659)
-									border = core.RGB(0x9f7aea)
-								}
-								return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 2, Padding: core.Symmetric(3, 8)}
-							},
-							Children: []core.Node{
-								core.Text{Content: "背包", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightBold}},
-							},
-						},
-						base.Button{
-							TestID: "bag-tab-forge",
-							OnPress: func(core.PressEvent) {
-								a.bagTab.Set(1)
-							},
-							StyleFunc: func() core.Style {
-								bg := core.RGB(0x1a1729)
-								border := core.RGB(0x473d66)
-								if a.bagTab.Get() == 1 {
-									bg = core.RGB(0x78350f)
-									border = core.RGB(0xfbbf24)
-								}
-								return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 2, Padding: core.Symmetric(3, 8)}
-							},
-							Children: []core.Node{
-								core.Text{Content: "锻造", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 11, FontWeight: core.FontWeightBold}},
-							},
-						},
-						base.Button{
-							TestID: "bag-close",
-							OnPress: func(core.PressEvent) {
-								a.bagOpen.Set(false)
-							},
-							Style: core.Style{
-								Width:          core.Pt(22),
-								Height:         core.Pt(22),
-								Background:     core.RGB(0x8c1d18),
-								BorderWidth:    1.2,
-								BorderColor:    core.RGB(0xd9a74a),
-								CornerRadius:   2,
-								JustifyContent: core.JustifyCenter,
-								AlignItems:     core.AlignCenter,
-							},
-							Children: []core.Node{
-								core.Text{Content: "×", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 13, FontWeight: core.FontWeightBold}},
-							},
-						},
-					},
-				},
-			},
-		},
-
-		// Body: Pure 8x6 Classic WoW Square Grid (double-click to use/equip) OR Compact Shard Forge
-		core.Show{
-			When: func() bool { return a.bagTab.Get() == 0 },
-			Then: func(*core.Scope) core.Node {
-				return core.View{
-					Style:    core.Style{Gap: bagCellGap},
-					Children: gridRows,
-				}
-			},
-			Else: func(*core.Scope) core.Node {
-				return core.View{
-					TestID:   "bag-forge-list",
-					Style:    core.Style{Gap: 5},
-					Children: buildRecipeRows(),
-				}
-			},
-		},
-
-		// Toggleable 5-Bag Pouch Row (classic WoW Bagnon bottom bag bar)
-		core.Show{
-			When: func() bool { return a.bagShowPouches.Get() },
-			Then: func(*core.Scope) core.Node {
-				return core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5, Padding: core.Edges{Top: 2}},
-					Children: []core.Node{
-						pouchSlot("bag_pouch_0.jpg", 0x9ca3af),
-						pouchSlot("bag_pouch_0.jpg", 0x9ca3af),
-						pouchSlot("bag_pouch_1.jpg", 0x3b82f6),
-						pouchSlot("bag_pouch_2.jpg", 0xa855f7),
-						pouchSlot("bag_pouch_2.jpg", 0xa855f7),
-						pouchSlot("bag_pouch_3.jpg", 0x64748b),
-					},
-				}
-			},
-		},
-
-		// Bottom Footer: "隐藏包裹" toggle left | WoW Gold/Silver/Copper + Shards right
-		core.View{
-			Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Padding: core.Edges{Top: 1}},
-			Children: []core.Node{
-				base.Button{
-					TestID: "bag-toggle-pouches",
-					OnPress: func(core.PressEvent) {
-						a.bagShowPouches.Set(!a.bagShowPouches.Get())
-					},
-					Children: []core.Node{
-						core.Text{
-							ContentFunc: func() string {
-								if a.bagShowPouches.Get() {
-									return "隐藏包裹"
-								}
-								return "显示包裹"
-							},
-							Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 12, FontWeight: core.FontWeightSemibold},
-						},
-					},
-				},
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
-					Children: []core.Node{
-						core.Text{
-							TestID: "bag-shard-count",
-							ContentFunc: func() string {
-								return fmt.Sprintf("◆%d", shardCountInProfile(a.profileSig.Get()))
-							},
-							Style: core.Style{Color: core.RGB(0xc084fc), FontSize: 12, FontWeight: core.FontWeightBold},
-						},
-						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
-							Children: []core.Node{
-								core.Text{
-									ContentFunc: func() string {
-										return fmt.Sprintf("%d", a.profileSig.Get().Gold)
+						Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							core.View{
+								PointerEvents: core.PointerEventsNone,
+								Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
+								Children: []core.Node{
+									core.Icon{SVG: lucide.ShoppingBag(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: aeGoldDarkText}},
+									core.Text{
+										ContentFunc: func() string {
+											return a.activeHeroName() + "的背包"
+										},
+										Style: core.Style{Color: aeNavy, FontSize: 14.5, FontWeight: core.FontWeightBold},
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold},
-								},
-								coinDot(0xfacc15),
-								core.Text{
-									ContentFunc: func() string {
-										return fmt.Sprintf("%d", (a.profileSig.Get().XP/3)%100)
+									core.Text{
+										ContentFunc: func() string {
+											return fmt.Sprintf("%d / 48 格", len(a.profileSig.Get().Bag))
+										},
+										Style: core.Style{Color: aeTextSubOnCr, FontSize: 11, FontWeight: core.FontWeightSemibold},
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold},
 								},
-								coinDot(0xcbd5e1),
-								core.Text{
-									ContentFunc: func() string {
-										return fmt.Sprintf("%d", (a.profileSig.Get().XP*7)%100)
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+								Children: []core.Node{
+									base.Button{
+										TestID: "bag-tab-grid",
+										OnPress: func(core.PressEvent) {
+											a.bagTab.Set(0)
+										},
+										StyleFunc: func() core.Style {
+											bg := aeCreamAlt
+											if a.bagTab.Get() == 0 {
+												bg = aeNavy
+											}
+											return core.Style{Background: bg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
+										},
+										Children: []core.Node{
+											core.Text{
+												Content: "背包",
+												StyleFunc: func() core.Style {
+													col := aeNavy
+													if a.bagTab.Get() == 0 {
+														col = aeGoldText
+													}
+													return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
+												},
+											},
+										},
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold},
+									base.Button{
+										TestID: "bag-tab-forge",
+										OnPress: func(core.PressEvent) {
+											a.bagTab.Set(1)
+										},
+										StyleFunc: func() core.Style {
+											bg := aeCreamAlt
+											if a.bagTab.Get() == 1 {
+												bg = aeNavy
+											}
+											return core.Style{Background: bg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
+										},
+										Children: []core.Node{
+											core.Text{
+												Content: "锻造",
+												StyleFunc: func() core.Style {
+													col := aeNavy
+													if a.bagTab.Get() == 1 {
+														col = aeGoldText
+													}
+													return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
+												},
+											},
+										},
+									},
+									base.Button{
+										TestID: "bag-close",
+										OnPress: func(core.PressEvent) {
+											a.bagOpen.Set(false)
+										},
+										Style: core.Style{
+											Width:          core.Pt(26),
+											Height:         core.Pt(26),
+											Background:     aeCreamAlt,
+											BorderWidth:    1.2,
+											BorderColor:    aeGoldBorder,
+											CornerRadius:   13,
+											JustifyContent: core.JustifyCenter,
+											AlignItems:     core.AlignCenter,
+										},
+										Children: []core.Node{
+											core.Icon{SVG: lucide.X(), Style: core.Style{Width: core.Pt(13), Height: core.Pt(13), Color: aeNavy}},
+										},
+									},
 								},
-								coinDot(0xd97706),
 							},
 						},
 					},
-				},
-			},
-		},
+
+					// Body: 8x6 Aeloria Square Grid (double-click to use/equip) OR Shard Forge
+					core.Show{
+						When: func() bool { return a.bagTab.Get() == 0 },
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								Style:    core.Style{Gap: bagCellGap},
+								Children: gridRows,
+							}
+						},
+						Else: func(*core.Scope) core.Node {
+							return core.View{
+								TestID:   "bag-forge-list",
+								Style:    core.Style{Gap: 6},
+								Children: buildRecipeRows(),
+							}
+						},
+					},
+
+					// Toggleable 5-Bag Pouch Row
+					core.Show{
+						When: func() bool { return a.bagShowPouches.Get() },
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Padding: core.Edges{Top: 2}},
+								Children: []core.Node{
+									pouchSlot("bag_pouch_0.jpg", 0xb8a070),
+									pouchSlot("bag_pouch_0.jpg", 0xb8a070),
+									pouchSlot("bag_pouch_1.jpg", 0x3b82f6),
+									pouchSlot("bag_pouch_2.jpg", 0x7c3aed),
+									pouchSlot("bag_pouch_2.jpg", 0x7c3aed),
+									pouchSlot("bag_pouch_3.jpg", 0x64748b),
+								},
+							}
+						},
+					},
+
+					// Bottom Footer: "隐藏包裹" toggle left | Gold/Silver/Copper + Shards right
+					core.View{
+						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Padding: core.Edges{Top: 2}},
+						Children: []core.Node{
+							base.Button{
+								TestID: "bag-toggle-pouches",
+								OnPress: func(core.PressEvent) {
+									a.bagShowPouches.Set(!a.bagShowPouches.Get())
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											if a.bagShowPouches.Get() {
+												return "隐藏包裹"
+											}
+											return "显示包裹"
+										},
+										Style: core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+								Children: []core.Node{
+									core.Text{
+										TestID: "bag-shard-count",
+										ContentFunc: func() string {
+											return fmt.Sprintf("◆ %d", shardCountInProfile(a.profileSig.Get()))
+										},
+										Style: core.Style{Color: core.RGB(0x6d28d9), FontSize: 12, FontWeight: core.FontWeightBold},
+									},
+									core.View{
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													return fmt.Sprintf("%d", a.profileSig.Get().Gold)
+												},
+												Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
+											},
+											coinDot(0xeab308),
+											core.Text{
+												ContentFunc: func() string {
+													return fmt.Sprintf("%d", (a.profileSig.Get().XP/3)%100)
+												},
+												Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
+											},
+											coinDot(0x94a3b8),
+											core.Text{
+												ContentFunc: func() string {
+													return fmt.Sprintf("%d", (a.profileSig.Get().XP*7)%100)
+												},
+												Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
+											},
+											coinDot(0xd97706),
+										},
+									},
+								},
+							},
+						},
+					},
 				},
 			}
 		},

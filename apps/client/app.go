@@ -210,6 +210,8 @@ type clientApp struct {
 	setShowVFX      *core.Signal[bool]
 	setShowPlates   *core.Signal[bool]
 	setShowDmg      *core.Signal[bool]
+	setFoliage      *core.Signal[bool]
+	setVSync        *core.Signal[bool]
 	setFPSCap       *core.Signal[int]
 	setVolMaster    *core.Signal[int]
 	setVolMusic     *core.Signal[int]
@@ -224,6 +226,11 @@ type clientApp struct {
 	selectedRegionIdx *core.Signal[int]
 	selectedServerIdx *core.Signal[int]
 	loadingProgress   *core.Signal[int]
+	createFactionIdx  *core.Signal[int]
+	createRaceIdx     *core.Signal[int]
+	createClassIdx    *core.Signal[int]
+	mapSelectedRegion *core.Signal[int]
+	bagFilterCat      *core.Signal[int]
 	loadingToHub      bool
 	loadingTick       int
 	lfgTick           int
@@ -472,6 +479,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		setShowVFX:      core.NewSignal(cx, true),
 		setShowPlates:   core.NewSignal(cx, true),
 		setShowDmg:      core.NewSignal(cx, true),
+		setFoliage:      core.NewSignal(cx, true),
+		setVSync:        core.NewSignal(cx, true),
 		setFPSCap:       core.NewSignal(cx, 60),
 		setVolMaster:    core.NewSignal(cx, 80),
 		setVolMusic:     core.NewSignal(cx, 60),
@@ -490,6 +499,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		selectedRegionIdx: core.NewSignal(cx, 0),
 		selectedServerIdx: core.NewSignal(cx, 0),
 		loadingProgress:   core.NewSignal(cx, 18),
+		createFactionIdx:  core.NewSignal(cx, 0),
+		createRaceIdx:     core.NewSignal(cx, 0),
+		createClassIdx:    core.NewSignal(cx, 1), // Paladin (圣骑士) default per mockup
+		mapSelectedRegion: core.NewSignal(cx, 1), // Windrise Archipelago (风鸣群岛) default
+		bagFilterCat:      core.NewSignal(cx, 0),
 		friends:           defaultFriends(),
 		guildMembers:      defaultGuildMembers(),
 		mails:             defaultMails(),
@@ -1716,16 +1730,48 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						}
 					}
 					a.lastWorldFrameAt = now
+					a.renderer.activePresetIdx = a.createClassIdx.Get()
 					if a.inLobby.Get() {
+						switch a.entryStage.Get() {
+						case entryLauncher:
+							a.renderer.sceneMode = sceneVistaLauncher
+						case entryLogin:
+							a.renderer.sceneMode = sceneVistaLogin
+						case entryServers:
+							a.renderer.sceneMode = sceneVistaServers
+						case entryLoading:
+							a.renderer.sceneMode = sceneVistaLoading
+						default:
+							if a.lobbyCreating.Get() {
+								a.renderer.sceneMode = sceneCharCreate
+							} else {
+								a.renderer.sceneMode = sceneCharSelect
+							}
+						}
 						preview := a.previewSnapshot(now)
-						dist := float32(3.95)
+						dist := float32(3.55)
 						if a.lobbyCloseup.Get() {
 							dist = 1.55
 						}
-						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.12, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
+						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.08, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
 							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 						}
 						return
+					}
+					if a.charOpen.Get() || a.bagOpen.Get() {
+						a.renderer.sceneMode = sceneCharacter
+						preview := a.previewSnapshot(now)
+						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.08, 3.65, 0, 1, 0, nil, now, true, 0, false); err != nil {
+							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
+						}
+						return
+					}
+					if a.worldMapOpen.Get() {
+						a.renderer.sceneMode = sceneMap
+					} else if a.dlgState.Get().open {
+						a.renderer.sceneMode = sceneDialogue
+					} else {
+						a.renderer.sceneMode = sceneWorld
 					}
 					peerID := netplay.PeerID(0)
 					snap := a.lastSnap
@@ -1756,13 +1802,37 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				},
 			}),
 			core.Show{
-				When: func() bool { return !a.inLobby.Get() },
+				When: func() bool {
+					if a.inLobby.Get() {
+						return false
+					}
+					if a.worldMapOpen.Get() {
+						return false
+					}
+					if st := a.dlgState.Get(); st != nil && st.open {
+						return false
+					}
+					return true
+				},
 				Then: func(*core.Scope) core.Node { return a.floatingTextLayer() },
 			},
 			core.Show{
 				When: func() bool { return a.inLobby.Get() },
 				Then: func(*core.Scope) core.Node { return a.entryFlowOverlay() },
-				Else: func(sc *core.Scope) core.Node { return a.hudOverlay(sc) },
+				Else: func(sc *core.Scope) core.Node {
+					return core.Show{
+						When: func() bool {
+							if a.worldMapOpen.Get() {
+								return false
+							}
+							if st := a.dlgState.Get(); st != nil && st.open {
+								return false
+							}
+							return true
+						},
+						Then: func(sc2 *core.Scope) core.Node { return a.hudOverlay(sc2) },
+					}
+				},
 			},
 			// Invisible top-edge drag handle when the system titlebar is hidden (allows dragging windowed mode without showing a chrome bar).
 			core.Show{

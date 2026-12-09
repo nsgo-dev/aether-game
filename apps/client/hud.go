@@ -185,8 +185,8 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			slotSize := core.Points(48)
 			radius := core.Points(24)
 			if isOrbQ {
-				slotSize = 56
-				radius = 28
+				slotSize = 58
+				radius = 29
 			}
 			return core.View{
 				TestID: fmt.Sprintf("skill-btn-%d", idx+1),
@@ -204,41 +204,63 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				},
 				Style: core.Style{
 					Width:      core.Pt(slotSize),
-					Height:     core.Pt(slotSize + 6),
 					AlignItems: core.AlignCenter,
+					Gap:        2,
 				},
 				Children: []core.Node{
 					core.View{
 						StyleFunc: func() core.Style {
 							vm := a.hud.Get()
 							border := aeViolet
+							bg := core.RGBA(0x0e152c, 0.86)
 							bw := core.Points(2.0)
 							if isOrbQ {
 								border = aeGold
-								bw = 2.6
+								bg = core.RGB(0x3b2c6e)
+								bw = 2.8
 							}
 							if vm.castSlot == uint8(idx+1) {
 								border = aeGold
-								bw = 2.6
+								bw = 2.8
 							} else if vm.cooldowns[idx] > 0.05 {
 								border = core.RGBA(0xf3d48a, 0.28)
 							}
 							return core.Style{
-								Width:        core.Pt(slotSize),
-								Height:       core.Pt(slotSize),
-								Background:   core.RGBA(0x0a1224, 0.90),
-								BorderWidth:  bw,
-								BorderColor:  border,
-								CornerRadius: radius,
-								Overflow:     core.Hidden,
+								Width:          core.Pt(slotSize),
+								Height:         core.Pt(slotSize),
+								Background:     bg,
+								BorderWidth:    bw,
+								BorderColor:    border,
+								CornerRadius:   radius,
+								Overflow:       core.Hidden,
+								JustifyContent: core.JustifyCenter,
+								AlignItems:     core.AlignCenter,
 							}
 						},
 						Children: []core.Node{
-							core.Image{
-								SourceFunc: func() core.ImageSource {
-									return skillIconSource(a.activeClassIdx(), idx)
+							core.Show{
+								When: func() bool { return isOrbE },
+								Then: func(*core.Scope) core.Node {
+									return core.Icon{SVG: lucide.Shield(), Style: core.Style{Width: core.Pt(22), Height: core.Pt(22), Color: aeViolet}}
 								},
-								Style: iconFill,
+								Else: func(*core.Scope) core.Node {
+									return core.Text{
+										ContentFunc: func() string {
+											vm := a.hud.Get()
+											if vm.selfEnergy >= 99.5 {
+												return "100%"
+											}
+											return fmt.Sprintf("%.0f%%", vm.selfEnergy)
+										},
+										StyleFunc: func() core.Style {
+											col := aeNavyIvory
+											if a.hud.Get().selfEnergy >= 99.5 {
+												col = aeGold
+											}
+											return core.Style{Color: col, FontSize: 13, FontWeight: core.FontWeightBold}
+										},
+									}
+								},
 							},
 							core.Show{
 								When: func() bool { return a.hud.Get().cooldowns[idx] > 0.05 },
@@ -273,39 +295,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 						},
 					},
-					// Unclipped centered keybind / energy pill anchored neatly to orb base
-					core.View{
-						PointerEvents: core.PointerEventsNone,
-						Style: core.Style{
-							Position:     core.Absolute,
-							Bottom:       core.Pt(0),
-							Background:   core.RGBA(0x0a1024, 0.94),
-							BorderWidth:  1,
-							BorderColor:  aeHudGoldStrong,
-							CornerRadius: 999,
-							Padding:      core.Symmetric(1, 6),
-						},
-						Children: []core.Node{
-							core.Text{
-								ContentFunc: func() string {
-									if isOrbE {
-										return keyLabel
-									}
-									vm := a.hud.Get()
-									if vm.selfEnergy >= 99.5 {
-										return "6·满"
-									}
-									return fmt.Sprintf("6·%.0f%%", vm.selfEnergy)
-								},
-								StyleFunc: func() core.Style {
-									col := aeIvory
-									if isOrbQ && a.hud.Get().selfEnergy >= 99.5 {
-										col = aeGold
-									}
-									return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightBold}
-								},
-							},
-						},
+					core.Text{
+						Content: keyLabel,
+						Style:   core.Style{Color: aeSoft, FontSize: 10, FontWeight: core.FontWeightBold},
 					},
 				},
 			}
@@ -591,29 +583,29 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			},
 			StyleFunc: func() core.Style {
 				active := a.chatTab.Get() == idx
-				bg := core.RGBA(0x0b0a14, 0.55)
-				border := core.RGBA(0x3a3054, 0.45)
+				bg := core.RGBA(0x0e152c, 0.52)
+				border := core.RGBA(0xffffff, 0.14)
 				if active {
-					bg = core.RGBA(0x141122, 0.92)
-					border = core.RGB(0x52427a)
+					bg = aeHudDark
+					border = aeHudGoldStrong
 				}
 				return core.Style{
 					Background:   bg,
 					BorderWidth:  1,
 					BorderColor:  border,
-					CornerRadius: 3,
-					Padding:      core.Symmetric(2, 9),
+					CornerRadius: 999,
+					Padding:      core.Symmetric(2, 10),
 				}
 			},
 			Children: []core.Node{
 				core.Text{
 					Content: label,
 					StyleFunc: func() core.Style {
-						col := core.RGB(0x94a3b8)
+						col := aeMuted
 						if a.chatTab.Get() == idx {
-							col = core.RGB(0xfacc15)
+							col = aeGoldText
 						}
-						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+						return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
@@ -655,8 +647,10 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				}
 			default:
 				rows = []chatLineItem{
-					{kind: 0, text: "欢迎来到风起大陆 · 圣殿主城"},
-					{kind: 0, text: "按 Enter 打开小队聊天，输入 /roll 掷骰"},
+					{kind: 0, text: "[世界] 月见草：潮汐神殿 10 人缺一个治疗，装等 480+"},
+					{kind: 1, sender: "铁砧", text: "今晚八点开荒艾瑟琳，记得带水抗药"},
+					{kind: 1, sender: "白芷", text: "我好了，等星澜开门~"},
+					{kind: 0, text: "欢迎来到风鸣群岛 · 按 Enter 发言或 /roll 掷骰"},
 				}
 			}
 		}
@@ -733,26 +727,154 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart, Gap: 12},
 				Children: []core.Node{
-					// Top-Left: Classic WoW Player Unit Frame (Avatar + HP/MP/Stamina), Party members & Quest Tracker
+					// Top-Left: World Player Unit Frame + Party OR Raid 10-Player 2-Group Frames + Leave Button
 					core.View{
 						PointerEvents: core.PointerEventsBoxNone,
 						Style:         core.Style{AlignItems: core.AlignStart, Gap: 6},
 						Children: []core.Node{
-							core.View{
-								TestID:        "hud-player-frame",
-								PointerEvents: core.PointerEventsBoxNone,
-								Style: core.Style{
-									Width:        core.Pt(284),
-									Direction:    core.Row,
-									AlignItems:   core.AlignCenter,
-									Background:   aeHudDark,
-									BorderWidth:  1,
-									BorderColor:  aeHudGoldBorder,
-									CornerRadius: 14,
-									Padding:      core.Symmetric(8, 10),
-									Gap:          10,
+							core.Show{
+								When: func() bool { return a.hud.Get().zone == protocol.ZoneDungeon },
+								Then: func(*core.Scope) core.Node {
+									raidBar := func(groupIdx, memberIdx int) core.Node {
+										m := aeloriaRaidGroups[groupIdx][memberIdx]
+										bdr := core.RGBA(0xffffff, 0.10)
+										if m.isSelf {
+											bdr = aeGoldText
+										}
+										return core.View{
+											Style: core.Style{
+												Width:          core.Pt(186),
+												Height:         core.Pt(27),
+												Background:     core.RGBA(0x0a1224, 0.86),
+												BorderWidth:    1,
+												BorderColor:    bdr,
+												CornerRadius:   6,
+												Overflow:       core.Hidden,
+												JustifyContent: core.JustifyCenter,
+											},
+											Children: []core.Node{
+												core.View{
+													StyleFunc: func() core.Style {
+														pct := float32(100)
+														vm := a.hud.Get()
+														if m.isSelf && vm.selfMaxHP > 0 {
+															pct = fillPercent(vm.selfHP, vm.selfMaxHP)
+														} else if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
+															pm := vm.partyMembers[memberIdx]
+															pct = fillPercent(pm.hp, pm.maxHP)
+														}
+														return core.Style{
+															Position:   core.Absolute,
+															Top:        core.Pt(0),
+															Bottom:     core.Pt(0),
+															Left:       core.Pt(0),
+															Width:      core.Pct(pct),
+															Background: core.RGBA(m.colorHex, 0.88),
+														}
+													},
+												},
+												core.View{
+													Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 9)},
+													Children: []core.Node{
+														core.Text{Content: m.name, Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 11, FontWeight: core.FontWeightBold}},
+														core.Text{
+															ContentFunc: func() string {
+																pct := float32(100)
+																vm := a.hud.Get()
+																if m.isSelf && vm.selfMaxHP > 0 {
+																	pct = fillPercent(vm.selfHP, vm.selfMaxHP)
+																} else if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
+																	pm := vm.partyMembers[memberIdx]
+																	pct = fillPercent(pm.hp, pm.maxHP)
+																}
+																return fmt.Sprintf("%.0f%%", pct)
+															},
+															Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+														},
+													},
+												},
+											},
+										}
+									}
+									return core.View{
+										TestID: "raid-10man-frames",
+										Style:  core.Style{Gap: 5},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
+												Children: []core.Node{
+													base.Button{
+														TestID: "hud-portrait-btn",
+														OnPress: func(core.PressEvent) {
+															open := !a.charOpen.Get()
+															a.closeAllModals()
+															a.charOpen.Set(open)
+														},
+														Children: []core.Node{
+															core.Image{
+																TestID: "hud-hero-portrait",
+																SourceFunc: func() core.ImageSource {
+																	return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
+																},
+																Style: core.Style{
+																	Width:        core.Pt(34),
+																	Height:       core.Pt(34),
+																	CornerRadius: 17,
+																	BorderWidth:  1.4,
+																	BorderColor:  aeGold,
+																	Overflow:     core.Hidden,
+																},
+															},
+														},
+													},
+													base.Button{
+														TestID:  "raid-leave-btn",
+														OnPress: func(core.PressEvent) { a.toggleHubDungeon() },
+														Style: core.Style{
+															FlexGrow:     1,
+															Direction:    core.Row,
+															AlignItems:   core.AlignCenter,
+															Gap:          6,
+															Background:   aeHudDark,
+															BorderWidth:  1,
+															BorderColor:  aeHudGoldStrong,
+															CornerRadius: 10,
+															Padding:      core.Symmetric(7, 13),
+														},
+														Children: []core.Node{
+															core.Icon{SVG: lucide.LogOut(), Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: aeGoldText}},
+															core.Text{Content: "离开副本", Style: core.Style{Color: aeIvory, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+														},
+													},
+												},
+											},
+											core.Text{Content: "小队 1", Style: core.Style{Color: aeMuted, FontSize: 10.5, Padding: core.Edges{Top: 4}}},
+											raidBar(0, 0), raidBar(0, 1), raidBar(0, 2), raidBar(0, 3), raidBar(0, 4),
+											core.Text{Content: "小队 2", Style: core.Style{Color: aeMuted, FontSize: 10.5, Padding: core.Edges{Top: 4}}},
+											raidBar(1, 0), raidBar(1, 1), raidBar(1, 2), raidBar(1, 3), raidBar(1, 4),
+										},
+									}
 								},
-								Children: []core.Node{
+								Else: func(*core.Scope) core.Node {
+									return core.View{
+										PointerEvents: core.PointerEventsBoxNone,
+										Style:         core.Style{Gap: 6},
+										Children: []core.Node{
+											core.View{
+												TestID:        "hud-player-frame",
+												PointerEvents: core.PointerEventsBoxNone,
+												Style: core.Style{
+													Width:        core.Pt(284),
+													Direction:    core.Row,
+													AlignItems:   core.AlignCenter,
+													Background:   aeHudDark,
+													BorderWidth:  1,
+													BorderColor:  aeHudGoldBorder,
+													CornerRadius: 14,
+													Padding:      core.Symmetric(8, 10),
+													Gap:          10,
+												},
+												Children: []core.Node{
 									base.Button{
 										TestID: "hud-portrait-btn",
 										OnPress: func(core.PressEvent) {
@@ -910,35 +1032,41 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													},
 												},
 											},
-											// Stamina bar (Sprint / Dodge-Dash / Wind-Gliding)
+											// Element Energy bar ("元素能量" purple bar matching 07_world.png)
 											core.View{
-												Style: core.Style{
-													Width:        core.Pt(196),
-													Height:       core.Pt(4),
-													Background:   core.RGBA(0x1e293b, 0.95),
-													CornerRadius: 2,
-													Overflow:     core.Hidden,
-												},
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Width: core.Pt(196)},
 												Children: []core.Node{
+													core.Text{Content: "元素能量", Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 9.5}},
 													core.View{
-														StyleFunc: func() core.Style {
-															vm := a.hud.Get()
-															pct := float32(100)
-															if vm.selfMaxStam > 0 {
-																pct = vm.selfStamina / vm.selfMaxStam * 100
-																if pct < 0 {
-																	pct = 0
-																}
-																if pct > 100 {
-																	pct = 100
-																}
-															}
-															return core.Style{
-																Width:      core.Pt(core.Points(196 * pct / 100)),
-																Height:     core.Pt(4),
-																Background: aeViolet,
-															}
+														Style: core.Style{
+															FlexGrow:     1,
+															Height:       core.Pt(6),
+															Background:   core.RGBA(0x000000, 0.45),
+															CornerRadius: 3,
+															Overflow:     core.Hidden,
 														},
+														Children: []core.Node{
+															core.View{
+																StyleFunc: func() core.Style {
+																	pct := a.hud.Get().selfEnergy
+																	if pct < 0 {
+																		pct = 0
+																	}
+																	if pct > 100 {
+																		pct = 100
+																	}
+																	return core.Style{
+																		Width:      core.Pct(pct),
+																		Height:     core.Pt(6),
+																		Background: aeViolet,
+																	}
+																},
+															},
+														},
+													},
+													core.Text{
+														ContentFunc: func() string { return fmt.Sprintf("%.0f", a.hud.Get().selfEnergy) },
+														Style:       core.Style{Color: core.RGB(0xc9d2e6), FontSize: 9.5, FontWeight: core.FontWeightBold},
 													},
 												},
 											},
@@ -951,6 +1079,10 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							partyRow(2),
 							partyRow(3),
 							partyRow(4),
+										},
+									}
+								},
+							},
 						},
 					},
 					// Top-Center: Raid Ready Pill / Boss Bar
@@ -973,19 +1105,17 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											Gap:          10,
 										},
 										Children: []core.Node{
+											core.Icon{SVG: lucide.Castle(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldText}},
 											core.Text{
 												TestID: "boss-frame",
 												ContentFunc: func() string {
 													vm := a.hud.Get()
 													if !vm.connected {
-														return "正在连接圣殿主城..."
+														return "正在连接晨曦港..."
 													}
-													if vm.compassLine != "" {
-														return vm.compassLine
-													}
-													return "风鸣群岛 · 圣殿主城"
+													return "队伍已就绪：潮汐神殿 · 10 人"
 												},
-												Style: textStyle(11.5, aeIvory),
+												Style: textStyle(12, aeIvory),
 											},
 											base.Button{
 												TestID:  "hud-enter-dungeon-pill",
@@ -1001,13 +1131,13 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								Else: func(*core.Scope) core.Node {
 									return core.View{
 										Style: core.Style{
-											Width:        core.Pt(350),
-											Background:   core.RGBA(0x0f172a, 0.86),
-											BorderWidth:  1.2,
-											BorderColor:  core.RGBA(0xef4444, 0.55),
-											CornerRadius: 11,
-											Padding:      core.Symmetric(8, 12),
-											Gap:          5,
+											Width:        core.Pt(420),
+											Background:   aeHudDark,
+											BorderWidth:  1.4,
+											BorderColor:  aeHudGoldStrong,
+											CornerRadius: 14,
+											Padding:      core.Symmetric(9, 14),
+											Gap:          6,
 										},
 										Children: []core.Node{
 											core.View{
@@ -1017,38 +1147,42 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 														TestID: "boss-frame",
 														ContentFunc: func() string {
 															vm := a.hud.Get()
-															line := fmt.Sprintf("%s [%s] P%d%s", vm.bossName, zhDifficultyByID(vm.difficulty), vm.bossPhase, zhElementBadge(vm.bossElement))
+															line := fmt.Sprintf("潮汐女妖 · 艾瑟琳  [%s] P%d%s", zhDifficultyByID(vm.difficulty), vm.bossPhase, zhElementBadge(vm.bossElement))
+															if vm.bossName != "" && vm.bossName != "Boss" {
+																line = fmt.Sprintf("%s [%s] P%d%s", vm.bossName, zhDifficultyByID(vm.difficulty), vm.bossPhase, zhElementBadge(vm.bossElement))
+															}
 															if vm.bossShielded {
-																line += "  [护盾减伤]"
+																line += " · 护盾"
 															}
 															if vm.bossExposed {
-																line += "  [破防易伤]"
+																line += " · 破防"
 															}
 															return line
 														},
-														Style: textStyle(13, core.RGB(0xfca5a5)),
+														Style: textStyle(13, aeIvory),
 													},
 													core.Text{
 														ContentFunc: func() string {
 															vm := a.hud.Get()
+															pct := fillPercent(vm.bossHP, vm.bossMaxHP)
 															if vm.bossTargetName != "" {
-																return fmt.Sprintf("仇恨:%s · %d/%d", vm.bossTargetName, vm.bossHP, vm.bossMaxHP)
+																return fmt.Sprintf("目标:%s · %.0f%%", vm.bossTargetName, pct)
 															}
-															return fmt.Sprintf("%d / %d", vm.bossHP, vm.bossMaxHP)
+															return fmt.Sprintf("%.0f%%  (%d/%d)", pct, vm.bossHP, vm.bossMaxHP)
 														},
-														Style: textStyle(11, core.RGB(0xfecaca)),
+														Style: textStyle(11.5, aeGoldText),
 													},
 												},
 											},
-											// Boss HP Fill Bar
+											// Boss HP Fill Bar (wide crisp crimson bar with gold hairline)
 											core.View{
 												TestID: "boss-hp-bar",
 												Style: core.Style{
-													Width:        core.Pt(326),
-													Height:       core.Pt(12),
-													Background:   core.RGBA(0x1e293b, 0.96),
+													Width:        core.Pt(392),
+													Height:       core.Pt(13),
+													Background:   core.RGBA(0x0b1022, 0.96),
 													BorderWidth:  1,
-													BorderColor:  core.RGBA(0xfca5a5, 0.45),
+													BorderColor:  aeHudGoldBorder,
 													CornerRadius: 6,
 													Overflow:     core.Hidden,
 												},
@@ -1056,13 +1190,13 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													core.View{
 														StyleFunc: func() core.Style {
 															vm := a.hud.Get()
-															col := core.RGB(0xef4444)
+															col := core.RGB(0xe24a4a)
 															if vm.bossShielded {
 																col = core.RGB(0x8b5cf6)
 															}
 															return core.Style{
-																Width:      core.Pt(core.Points(326 * fillPercent(vm.bossHP, vm.bossMaxHP) / 100)),
-																Height:     core.Pt(12),
+																Width:      core.Pt(core.Points(392 * fillPercent(vm.bossHP, vm.bossMaxHP) / 100)),
+																Height:     core.Pt(13),
 																Background: col,
 															}
 														},
@@ -1416,12 +1550,23 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													AlignItems:     core.AlignCenter,
 												},
 												Children: []core.Node{
-													core.Text{
-														Content: "任务追踪",
-														Style:   core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold},
+													core.View{
+														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+														Children: []core.Node{
+															core.View{
+																Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(1, 7)},
+																Children: []core.Node{
+																	core.Text{Content: "主线", Style: core.Style{Color: aeGoldBtnText, FontSize: 9.5, FontWeight: core.FontWeightBold}},
+																},
+															},
+															core.Text{
+																Content: "潮汐回响",
+																Style:   core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold},
+															},
+														},
 													},
 													core.Text{
-														Content: "L 任务日志",
+														Content: "L 日志",
 														Style:   core.Style{Color: aeMuted, FontSize: 10, FontWeight: core.FontWeightSemibold},
 													},
 												},
@@ -1433,6 +1578,24 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												TestID:      "quest-tracker",
 												ContentFunc: func() string { return a.hud.Get().questLine },
 												Style:       core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightMedium},
+											},
+											core.View{
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Padding: core.Edges{Top: 2}},
+												Children: []core.Node{
+													core.View{
+														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+														Children: []core.Node{
+															core.View{
+																Style: core.Style{Background: core.RGB(0x4fb9c8), CornerRadius: 999, Padding: core.Symmetric(1, 6)},
+																Children: []core.Node{
+																	core.Text{Content: "每日", Style: core.Style{Color: core.RGB(0x0a2029), FontSize: 9, FontWeight: core.FontWeightBold}},
+																},
+															},
+															core.Text{Content: "风鸣群岛巡航", Style: core.Style{Color: aeSoft, FontSize: 10}},
+														},
+													},
+													core.Text{Content: "5/5 ✓", Style: core.Style{Color: aeGreen, FontSize: 10, FontWeight: core.FontWeightBold}},
+												},
 											},
 										},
 									}
@@ -1499,14 +1662,14 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											}
 										},
 										Style: core.Style{
-											Background:   core.RGBA(0x141122, 0.78),
+											Background:   aeHudDarkLite,
 											BorderWidth:  1,
-											BorderColor:  core.RGB(0x3a3054),
-											CornerRadius: 3,
-											Padding:      core.Symmetric(2, 7),
+											BorderColor:  aeHudGoldBorder,
+											CornerRadius: 999,
+											Padding:      core.Symmetric(2, 9),
 										},
 										Children: []core.Node{
-											core.Text{Content: "掷骰 /roll", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 9.5, FontWeight: core.FontWeightSemibold}},
+											core.Text{Content: "掷骰 /roll", Style: core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightSemibold}},
 										},
 									},
 								},
@@ -1605,20 +1768,20 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											Direction:      core.Row,
 											JustifyContent: core.JustifySpaceBetween,
 											AlignItems:     core.AlignCenter,
-											Background:     core.RGBA(0x090812, 0.72),
+											Background:     aeHudDarkLite,
 											BorderWidth:    1,
-											BorderColor:    core.RGBA(0x3a3054, 0.50),
-											CornerRadius:   3,
-											Padding:        core.Symmetric(4, 8),
+											BorderColor:    aeHudGoldBorder,
+											CornerRadius:   999,
+											Padding:        core.Symmetric(4, 12),
 										},
 										Children: []core.Node{
 											core.Text{
 												Content: "[小队] 按 Enter 发言...",
-												Style:   core.Style{Color: core.RGB(0x94a3b8), FontSize: 10},
+												Style:   core.Style{Color: aeMuted, FontSize: 10},
 											},
 											core.Text{
 												Content: "Enter",
-												Style:   core.Style{Color: core.RGB(0x64748b), FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+												Style:   core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightSemibold},
 											},
 										},
 									}
@@ -1954,114 +2117,22 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
-							// Row 1 (5 icons): 角色 C | 背包 B | 天赋 N | 任务 L | 地图 M
+							// Row 1 (5 icons): 角色 C | 背包 B | 天赋 N | 任务 L | 地图 M (unified gold-line .sq grid matching 07_world.png)
 							core.View{
 								TestID: "wow-bag-bar",
 								Style:  core.Style{Direction: core.Row, Gap: 5},
 								Children: []core.Node{
-									core.View{
-										TestID: "dock-char",
-										Role:   core.RoleButton,
-										OnPress: func(core.PressEvent) {
-											a.charOpen.Set(!a.charOpen.Get())
-										},
-										OnMouseEnter: func(core.MouseEvent) {
-											a.hoveredDock.Set("角色 C")
-										},
-										OnMouseLeave: func(core.MouseEvent) {
-											if a.hoveredDock.Get() == "角色 C" {
-												a.hoveredDock.Set("")
-											}
-										},
-										StyleFunc: func() core.Style {
-											border := core.RGBA(0xf3d48a, 0.45)
-											bw := core.Points(1)
-											if a.charOpen.Get() {
-												border = aeGold
-												bw = 1.6
-											}
-											return core.Style{
-												Width:        core.Pt(36),
-												Height:       core.Pt(36),
-												Background:   aeHudDark,
-												BorderWidth:  bw,
-												BorderColor:  border,
-												CornerRadius: 9,
-												Overflow:     core.Hidden,
-											}
-										},
-										Children: []core.Node{
-											core.Image{
-												SourceFunc: func() core.ImageSource {
-													return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
-												},
-												Style: iconFill,
-											},
-										},
-									},
-									core.View{
-										TestID: "dock-bag",
-										Role:   core.RoleButton,
-										OnPress: func(core.PressEvent) {
-											open := !(a.bagOpen.Get() && a.bagTab.Get() == 0)
-											a.bagTab.Set(0)
-											a.bagOpen.Set(open)
-										},
-										OnMouseEnter: func(core.MouseEvent) {
-											a.hoveredDock.Set("背包 B")
-										},
-										OnMouseLeave: func(core.MouseEvent) {
-											if a.hoveredDock.Get() == "背包 B" {
-												a.hoveredDock.Set("")
-											}
-										},
-										StyleFunc: func() core.Style {
-											border := core.RGBA(0xf3d48a, 0.45)
-											bw := core.Points(1)
-											if a.bagOpen.Get() {
-												border = aeGold
-												bw = 1.6
-											}
-											return core.Style{
-												Width:        core.Pt(36),
-												Height:       core.Pt(36),
-												Background:   aeHudDark,
-												BorderWidth:  bw,
-												BorderColor:  border,
-												CornerRadius: 9,
-												Overflow:     core.Hidden,
-											}
-										},
-										Children: []core.Node{
-											core.Image{
-												Source: artImageSource("bag_pouch_0.jpg"),
-												Style:  iconFill,
-											},
-											core.View{
-												PointerEvents: core.PointerEventsNone,
-												Style: core.Style{
-													Position:     core.Absolute,
-													Bottom:       core.Pt(1),
-													Right:        core.Pt(1),
-													Background:   core.RGBA(0x0a1028, 0.84),
-													CornerRadius: 3,
-													Padding:      core.Symmetric(0, 2),
-												},
-												Children: []core.Node{
-													core.Text{
-														ContentFunc: func() string {
-															used := 0
-															if prof := a.profileSig.Get(); prof != nil {
-																used = len(prof.Bag)
-															}
-															return fmt.Sprintf("%d", max(0, 24-used))
-														},
-														Style: core.Style{Color: aeGoldText, FontSize: 8.5, FontWeight: core.FontWeightBold},
-													},
-												},
-											},
-										},
-									},
+									microIconBtn("dock-char", "角色 C", 36, lucide.User, func() bool { return a.charOpen.Get() }, false, nil, func() {
+										open := !a.charOpen.Get()
+										a.closeAllModals()
+										a.charOpen.Set(open)
+									}),
+									microIconBtn("dock-bag", "背包 B", 36, lucide.ShoppingBag, func() bool { return a.bagOpen.Get() }, false, nil, func() {
+										open := !a.bagOpen.Get()
+										a.closeAllModals()
+										a.bagTab.Set(0)
+										a.bagOpen.Set(open)
+									}),
 									microIconBtn("dock-talent", "天赋 N", 36, lucide.Sparkles, func() bool { return a.talentOpen.Get() }, false, func() bool { return a.hud.Get().talentPoints > 0 }, func() {
 										open := !a.talentOpen.Get()
 										a.closeAllModals()

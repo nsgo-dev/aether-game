@@ -139,6 +139,9 @@ fn vs_main(in: SkinnedVertexIn) -> SkinnedToonOut {
 fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 	let texel = textureSample(base_tex, base_samp, in.uv);
 	let albedo = material.base_color * texel;
+	if (albedo.a < 0.35) {
+		discard;
+	}
 
 	let n_len = length(in.world_normal);
 	var n = vec3<f32>(0.0, 1.0, 0.0);
@@ -182,7 +185,11 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 	let sdf_sample = textureSample(ramp_tex, ramp_samp, sdf_uv).r;
 
 	var diffuse_tint: vec3<f32>;
-	if (scene.face_params.x > 0.5) {
+	if (scene.face_params.x > 1.5) {
+		// Soft luminous anime face shading for VRM textured faces & eyes.
+		let soft_ndl = mix(0.78, 1.0, clamp(ndl * 0.5 + 0.5, 0.0, 1.0));
+		diffuse_tint = mix(material.shadow_bands.xyz, vec3<f32>(1.0, 1.0, 1.0), soft_ndl);
+	} else if (scene.face_params.x > 0.5) {
 		let light_ratio = 0.5 - 0.5 * front_dot;
 		let soft = max(scene.face_params.y, 0.02);
 		let face_lit = toon_smoothstep(light_ratio - soft, light_ratio + soft, sdf_sample);
@@ -293,6 +300,7 @@ type Draw struct {
 	// reading the SDF threshold texture from Material's RampTexture slot.
 	FaceSDF     bool
 	FaceSoft    float32
+	FlatFace    bool
 	HeadForward math3d.Vec3
 	HeadRight   math3d.Vec3
 }
@@ -399,7 +407,7 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		Fragment:      gpu.ShaderStage{Module: toonMod, EntryPoint: "fs_main"},
 		Layouts:       layouts,
 		VertexBuffers: []gpu.VertexBufferLayout{render3d.SkinnedVertexLayout()},
-		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullBack},
+		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		DepthStencil:  depth,
 		Targets:       []gpu.ColorTargetState{{Format: colorFmt, WriteMask: gpu.ColorWriteAll}},
 		Retained:      opts.Retained,
@@ -512,7 +520,9 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 			right = math3d.Vec3{X: 1}
 		}
 		var faceFlag float32
-		if d.FaceSDF {
+		if d.FlatFace {
+			faceFlag = 2
+		} else if d.FaceSDF {
 			faceFlag = 1
 		}
 		faceSoft := d.FaceSoft

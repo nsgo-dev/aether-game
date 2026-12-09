@@ -312,6 +312,8 @@ func (a *clientApp) settingsModal() core.Node {
 									toggleRow("settings-toggle-vfx", "场景与技能光效", a.setShowVFX, a.applyGraphicsSettings),
 									toggleRow("settings-toggle-plates", "显示敌人名牌", a.setShowPlates, nil),
 									toggleRow("settings-toggle-dmg", "显示伤害数字", a.setShowDmg, nil),
+									toggleRow("settings-toggle-foliage", "草地与花丛", a.setFoliage, nil),
+									toggleRow("settings-toggle-vsync", "垂直同步", a.setVSync, nil),
 								},
 							},
 							core.View{
@@ -330,6 +332,7 @@ func (a *clientApp) settingsModal() core.Node {
 									fpsBtn(30, "30"),
 									fpsBtn(60, "60"),
 									fpsBtn(120, "120"),
+									fpsBtn(0, "不限"),
 								},
 							},
 						},

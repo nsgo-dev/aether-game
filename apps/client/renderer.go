@@ -103,6 +103,7 @@ type classGPUAssets struct {
 
 type peerAnimState struct {
 	animator *toonchar.Animator
+	vrmAnim  *toonchar.VRMAnimator
 	palette  *render3d.GPUSkinPalette
 	trail    *render3d.Trail
 	prevX    float32
@@ -130,6 +131,11 @@ type toonRenderer struct {
 	defaults     *render3d.MaterialDefaults
 
 	rigBundle        *toonchar.RigBundle
+	vrmRig           *toonchar.RigBundle
+	vrmParts         []vrmGPUPart
+	vrmLooks         map[vrmLookKey]*vrmLookMats
+	sceneMode        sceneViewMode
+	activePresetIdx  int
 	animeRampTex     *render3d.GPUTexture
 	faceSDFTex       *render3d.GPUTexture
 	classAssets      [3][2]classGPUAssets // [classIdx][gender: 0=Female, 1=Male]
@@ -142,6 +148,17 @@ type toonRenderer struct {
 	shadowsOff  bool
 	vfxOff      bool
 	prevShadOff bool
+
+	matCastleWhite *toonchar.EnvMaterial
+	matCastleBlue  *toonchar.EnvMaterial
+	matIslandRock  *toonchar.EnvMaterial
+	matIslandGrass *toonchar.EnvMaterial
+	matCloudWhite  *toonchar.EnvMaterial
+	matOceanBlue   *toonchar.EnvMaterial
+	matPedestal    *toonchar.EnvMaterial
+	matAltarStone  *toonchar.EnvMaterial
+	matAltarFloor  *toonchar.EnvMaterial
+	matWaterfall   *toonchar.EnvMaterial
 
 	boxMesh       *render3d.GPUMesh
 	discMesh      *render3d.GPUMesh
@@ -950,6 +967,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	r.animeRampTex = animeRampTex
 	r.faceSDFTex = faceSDFTex
 	r.terrain = terrain
+	if err := r.setupAeloriaAssets(cx, dev, defaults, envPipe, envRampTex, animeRampTex, uploadSRGB, makeCharMat); err != nil {
+		return err
+	}
 	r.buildStaticProps()
 	return nil
 }
@@ -1410,25 +1430,62 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	if lobbyPreview {
-		// Heroic Genshin character-showcase framing (used in Lobby & C-key Character Screen).
-		if camDist <= 0 {
-			camDist = 3.95
+	mode := r.sceneMode
+	if lobbyPreview && mode == sceneWorld {
+		mode = sceneCharSelect
+	}
+	switch mode {
+	case sceneVistaLauncher, sceneVistaLogin, sceneVistaServers, sceneVistaLoading:
+		// Sweeping elevated floating-islands vista framing the Sky Citadel castle & waterfall.
+		focus = math3d.Vec3{X: -6, Y: 18, Z: -44}
+		camDist = 52
+		camYaw = 0.08 + 0.04*float32(math.Sin(float64(elapsedSec*0.18)))
+		camPitch = 0.06
+		if mode == sceneVistaLoading {
+			focus = math3d.Vec3{X: -14, Y: 22, Z: -48}
+			camDist = 38
+			camYaw = 0.14
+			camPitch = 0.04
+		} else if mode == sceneVistaServers {
+			focus = math3d.Vec3{X: -4, Y: 15, Z: -46}
+			camDist = 56
+			camYaw = -0.10
+			camPitch = 0.10
 		}
-		if camDist < 2.35 {
-			// Face/Bust Close-Up mode: frame head & bust crisply centered in open stage.
+	case sceneCharSelect:
+		// Hero standing on glowing rune pedestal slightly left of center.
+		focus = math3d.Vec3{X: heroPos.X + 0.68, Y: heroPos.Y + 0.98*heroScale, Z: heroPos.Z}
+		camDist = 3.55
+		camPitch = 0.08
+	case sceneCharCreate:
+		// Hero centered between left Faction/Race/Class panel & right Details panel.
+		if camDist > 0 && camDist < 2.35 {
 			focus = math3d.Vec3{X: heroPos.X, Y: heroPos.Y + 1.44*heroScale, Z: heroPos.Z}
 			camPitch = 0.05
 		} else {
-			// Full-Body Showcase mode: hero framed slightly right/left of panels in open stage.
-			offX := float32(0)
-			if len(snap.Players) == 1 && heroPos.X == 0 && heroPos.Z == 0 {
-				offX = -0.78
-			}
-			focus = math3d.Vec3{X: heroPos.X + offX, Y: heroPos.Y + 1.05*heroScale, Z: heroPos.Z}
-			camPitch = 0.12
+			focus = math3d.Vec3{X: heroPos.X, Y: heroPos.Y + 0.98*heroScale, Z: heroPos.Z}
+			camDist = 3.55
+			camPitch = 0.08
 		}
-	} else {
+	case sceneCharacter:
+		// Hero framed cleanly in the left third between 6+6 equipment slots.
+		focus = math3d.Vec3{X: heroPos.X + 1.15, Y: heroPos.Y + 0.96*heroScale, Z: heroPos.Z}
+		camDist = 3.65
+		camYaw = 0.12
+		camPitch = 0.08
+	case sceneMap:
+		// High aerial overview looking down across the sparkling sea and 7 floating islands.
+		focus = math3d.Vec3{X: -4, Y: 10, Z: -48}
+		camDist = 92
+		camYaw = 0.02
+		camPitch = 1.12
+	case sceneDialogue:
+		// Cinematic medium close-up on Tide Priestess NPC on the left third.
+		focus = math3d.Vec3{X: heroPos.X + 0.72, Y: heroPos.Y + 1.24, Z: heroPos.Z}
+		camDist = 2.45
+		camYaw = 0.18
+		camPitch = 0.06
+	default:
 		if camDist <= 0 {
 			camDist = cameraDistance
 		}
@@ -1459,17 +1516,11 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 
 	isFrost := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 1
 	isAstral := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 2
-	floorMat := r.matMeadow
 	plazaMat := r.matPlaza
-	canopyMat := r.matCanopyGreen
 	if isFrost {
-		floorMat = r.matFrostFloor
 		plazaMat = r.matFrostFloor
-		canopyMat = r.matCanopyFrost
 	} else if isAstral {
-		floorMat = r.matAstralFloor
 		plazaMat = r.matAstralFloor
-		canopyMat = r.matCanopyGold
 	}
 
 	const shadowHalfBox = float32(36.0)
@@ -1484,9 +1535,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	arenaR := sim.DefaultArenaRadius
 	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky around the player.
 	peakRing := float32(138.0)
+	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
+
 	if snap.Zone == protocol.ZoneHub {
 		peakRing = 250.0
 	}
@@ -1499,7 +1551,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			continue
 		}
 		sc := float32(0.88 + float64(i%4)*0.22)
-		if snap.Zone == protocol.ZoneHub {
+		r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
+
+	if snap.Zone == protocol.ZoneHub {
 			sc *= 1.45
 		}
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -1531,6 +1585,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.envDraws = append(r.envDraws, d)
 		}
 	}
+
+	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
 
 	if snap.Zone == protocol.ZoneHub {
 		// Frustum + squared-distance culled 8x8 chunked four-biome continent terrain (640m x 640m).
@@ -1583,9 +1639,14 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			})
 		}
 
-		// Precomputed static Hub architecture, trees, grass tufts, cottages, roads, lanterns, landmarks.
-		emitStaticProps(r.hubStaticProps, nil)
-		if !lobbyPreview {
+		// Precomputed static Hub architecture (skipped during clean Aeloria vista/showcase modes).
+		isCleanVista := mode == sceneVistaLauncher || mode == sceneVistaLogin || mode == sceneVistaServers ||
+			mode == sceneVistaLoading || mode == sceneCharSelect || mode == sceneCharCreate ||
+			mode == sceneCharacter || mode == sceneMap
+		if !isCleanVista {
+			emitStaticProps(r.hubStaticProps, nil)
+		}
+		if !lobbyPreview && !isCleanVista {
 			emitStaticProps(r.hubFountainProps, nil)
 			if frustum.intersectsSphere(0, 3.8, -3.8, 1.5) {
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -1858,43 +1919,24 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 				r.addSoftShadow(npc.X, ny, npc.Z, 0.72)
 				worldMat := math3d.Translate(math3d.Vec3{X: npc.X, Y: ny, Z: npc.Z}).Mul(math3d.RotateY(npc.Yaw))
-				joints, headFwd, headRight := animSt.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
-				if err := animSt.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-					continue
+				npcHair, npcEye, npcSkirt := uint32(0xc9d8eb), uint32(0x5fb8f0), uint32(0x286299)
+				if i%3 == 1 {
+					npcHair, npcSkirt = 0xf0c988, 0x8b5a3c
+				} else if i%3 == 2 {
+					npcHair, npcSkirt = 0x3b3d54, 0x56468c
 				}
-				ca := r.classAssets[npc.ClassIdx%3][npc.Gender%2]
-				r.appendCharacterDraws(ca, ca.bodyMat, animSt.palette, headFwd, headRight)
+				if !r.appendVRMCharacterDraws(dev, animSt, worldMat, toonchar.AnimState{Time: elapsedSec}, dt, npcHair, npcEye, npcSkirt, "staff", false) {
+					joints, headFwd, headRight := animSt.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
+					if err := animSt.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
+						continue
+					}
+					ca := r.classAssets[npc.ClassIdx%3][npc.Gender%2]
+					r.appendCharacterDraws(ca, ca.bodyMat, animSt.palette, headFwd, headRight)
+				}
 			}
 		}
 	} else {
-		r.envDraws = append(r.envDraws,
-			toonchar.EnvDraw{
-				Mesh:      r.hillRingMesh,
-				Material:  floorMat,
-				Transform: math3d.Mat4Identity(),
-				Normal:    math3d.Mat4Identity(),
-				HasNormal: true,
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.discMesh,
-				Material:  floorMat,
-				Transform: math3d.Scale(math3d.Vec3{X: arenaR, Y: 1, Z: arenaR}),
-				Normal:    math3d.Mat4Identity(),
-				HasNormal: true,
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.discMesh,
-				Material:  plazaMat,
-				Transform: math3d.Translate(math3d.Vec3{Y: 0.020}).Mul(math3d.Scale(math3d.Vec3{X: arenaR * 0.76, Y: 1, Z: arenaR * 0.76})),
-				Normal:    math3d.Mat4Identity(),
-				HasNormal: true,
-				Blend:     toonchar.EnvAlpha,
-			},
-		)
-		emitStaticProps(r.dungeonStaticProps, nil)
-		emitStaticProps(r.dungeonCanopyProps, canopyMat)
+		r.drawAeloriaSunkenTempleArena(dev, snap, elapsedSec, dt, bossFlash)
 	}
 
 	// Translucent Boss floor mechanic rune telegraph (see stone flagstones right through it!).
@@ -1918,8 +1960,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		})
 	}
 
-	// Heroic Sculpted 3D Weekly Dungeon Boss (Khaenri'ah Colossus / Frost Monarch / Astral Arbiter).
-	if snap.Zone == protocol.ZoneDungeon && snap.Boss.HP > 0 {
+	// Fallback legacy sculpted boss only when VRM rig is unavailable.
+	if snap.Zone == protocol.ZoneDungeon && snap.Boss.HP > 0 && r.vrmRig == nil {
 		bossMat := r.matBossP1
 		accentMat := r.matBossGold
 		bossGeo := r.bossArmorMesh
@@ -2018,7 +2060,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 	for _, add := range snap.Adds {
-		if snap.Zone == protocol.ZoneHub {
+		r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
+
+	if snap.Zone == protocol.ZoneHub {
 			dx, dz := add.X-focus.X, add.Z-focus.Z
 			if dx*dx+dz*dz > 135.0*135.0 || !frustum.intersectsSphere(add.X, add.Y+1.5, add.Z, 3.0) {
 				continue
@@ -2141,7 +2185,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		animState.prevX, animState.prevY, animState.prevZ, animState.hasPrev = p.X, p.Y, p.Z, true
 
 		groundY := float32(0)
-		if snap.Zone == protocol.ZoneHub {
+		r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
+
+	if snap.Zone == protocol.ZoneHub {
 			groundY = world.GroundHeight(r.terrain, p.X, p.Z)
 		}
 		r.addSoftShadow(p.X, groundY, p.Z, 0.72)
@@ -2179,12 +2225,32 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				SkinPalette: animState.palette,
 			})
 		} else {
-			ca := r.resolveCharacterAssets(dev, p.Class, p.Gender, p.Appearance)
-			bodyMat := ca.bodyMat
-			if p.Flags&protocol.PlayerFlagShielded != 0 {
-				bodyMat = r.matShieldChar
+			presetIdx := -1
+			if p.PeerID == localPeer {
+				presetIdx = r.activePresetIdx
 			}
-			r.appendCharacterDraws(ca, bodyMat, animState.palette, headFwd, headRight)
+			hairHex, eyeHex, skirtHex := vrmColorsFromAppearance(p.Class, p.Appearance, presetIdx)
+			wpn := vrmWeaponForClass(p.Class, presetIdx)
+			usedVRM := r.appendVRMCharacterDraws(
+				dev, animState, worldMat,
+				toonchar.AnimState{
+					Speed:   speed,
+					Casting: p.CastingSlot > 0,
+					Down:    p.Flags&protocol.PlayerFlagDown != 0,
+					Time:    elapsedSec,
+				},
+				dt,
+				hairHex, eyeHex, skirtHex, wpn,
+				p.Flags&protocol.PlayerFlagShielded != 0,
+			)
+			if !usedVRM {
+				ca := r.resolveCharacterAssets(dev, p.Class, p.Gender, p.Appearance)
+				bodyMat := ca.bodyMat
+				if p.Flags&protocol.PlayerFlagShielded != 0 {
+					bodyMat = r.matShieldChar
+				}
+				r.appendCharacterDraws(ca, bodyMat, animState.palette, headFwd, headRight)
+			}
 		}
 
 		if p.Flags&protocol.PlayerFlagGliding != 0 {

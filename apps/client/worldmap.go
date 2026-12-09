@@ -14,6 +14,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 )
 
 const (
@@ -219,13 +220,13 @@ func (a *clientApp) worldMapModal() core.Node {
 			StyleFunc: func() core.Style {
 				prof := a.profileSig.Get()
 				unlocked := prof != nil && prof.WaypointMask&(1<<uint(idx)) != 0
-				bg := core.RGBA(0x1e293b, 0.78)
-				border := core.RGBA(0x475569, 0.50)
+				bg := core.RGBA(0x1f2848, 0.72)
+				border := core.RGBA(0xffffff, 0.14)
 				if unlocked {
-					bg = core.RGBA(0x0c4a6e, 0.85)
-					border = core.RGB(0x38bdf8)
-					if wp.IsStatue {
-						border = core.RGB(0xfbbf24)
+					bg = core.RGBA(0x283562, 0.88)
+					border = aeGoldBorder
+					if !wp.IsStatue {
+						border = core.RGBA(0x7cc8e8, 0.65)
 					}
 				}
 				return core.Style{
@@ -233,16 +234,34 @@ func (a *clientApp) worldMapModal() core.Node {
 					JustifyContent: core.JustifySpaceBetween,
 					AlignItems:     core.AlignCenter,
 					Background:     bg,
-					BorderWidth:    1.1,
+					BorderWidth:    1,
 					BorderColor:    border,
-					CornerRadius:   8,
-					Padding:        core.Symmetric(5, 9),
+					CornerRadius:   10,
+					Padding:        core.Symmetric(6, 10),
 				}
 			},
 			Children: []core.Node{
-				core.Text{
-					Content: wp.Name,
-					Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 11, FontWeight: core.FontWeightSemibold},
+				core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{
+								Width:        core.Pt(7),
+								Height:       core.Pt(7),
+								CornerRadius: 3.5,
+								Background: func() core.Color {
+									if wp.IsStatue {
+										return aeGoldBorder
+									}
+									return core.RGB(0x63d6c4)
+								}(),
+							},
+						},
+						core.Text{
+							Content: wp.Name,
+							Style:   core.Style{Color: aeIvory, FontSize: 11.5, FontWeight: core.FontWeightSemibold},
+						},
+					},
 				},
 				core.Text{
 					ContentFunc: func() string {
@@ -252,115 +271,206 @@ func (a *clientApp) worldMapModal() core.Node {
 						}
 						return "未解锁"
 					},
-					Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 10, FontWeight: core.FontWeightBold},
+					Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold},
 				},
+			},
+		}
+	}
+
+	// 7 Floating Island Region Chips from Aeloria v3 design
+	regionChips := make([]core.Node, len(aeloriaRegions))
+	for i, reg := range aeloriaRegions {
+		rIdx := i
+		region := reg
+		regionChips[i] = base.Button{
+			TestID: fmt.Sprintf("worldmap-region-%d", rIdx),
+			OnPress: func(core.PressEvent) {
+				// Pan map toward the region's coordinates
+				a.mapPanX.Set((region.mapX - 0.5) * 380)
+				a.mapPanY.Set((region.mapY - 0.5) * 340)
+				a.mapZoom.Set(1.4)
+			},
+			Style: core.Style{
+				Direction:      core.Row,
+				JustifyContent: core.JustifySpaceBetween,
+				AlignItems:     core.AlignCenter,
+				Background:     core.RGBA(0x1f2848, 0.72),
+				BorderWidth:    1,
+				BorderColor:    core.RGBA(0xffffff, 0.14),
+				CornerRadius:   10,
+				Padding:        core.Symmetric(5, 9),
+			},
+			Children: []core.Node{
+				core.Text{Content: region.name, Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightSemibold}},
+				core.Text{Content: fmt.Sprintf("%s · %d%%", region.level, region.explore), Style: core.Style{Color: aeGoldText, FontSize: 10, FontWeight: core.FontWeightMedium}},
+			},
+		}
+	}
+
+	iconCircleBtn := func(testID string, svg *core.SVG, onPress func()) core.Node {
+		return base.Button{
+			TestID:  testID,
+			OnPress: func(core.PressEvent) { onPress() },
+			Style: core.Style{
+				Width:          core.Pt(34),
+				Height:         core.Pt(34),
+				Background:     aeHudDark,
+				BorderWidth:    1,
+				BorderColor:    core.RGBA(0xffffff, 0.18),
+				CornerRadius:   17,
+				AlignItems:     core.AlignCenter,
+				JustifyContent: core.JustifyCenter,
+			},
+			Children: []core.Node{
+				core.Icon{SVG: svg, Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: aeIvory}},
 			},
 		}
 	}
 
 	ctrlBtn := func(testID, label string, onPress func()) core.Node {
 		return base.Button{
-			TestID: testID,
-			OnPress: func(core.PressEvent) {
-				onPress()
-			},
+			TestID:  testID,
+			OnPress: func(core.PressEvent) { onPress() },
 			Style: core.Style{
-				Background:   core.RGBA(0x1e293b, 0.90),
+				Background:   aeHudDark,
 				BorderWidth:  1,
-				BorderColor:  core.RGBA(0x64748b, 0.6),
-				CornerRadius: 7,
-				Padding:      core.Symmetric(5, 10),
+				BorderColor:  core.RGBA(0xffffff, 0.18),
+				CornerRadius: 999,
+				Padding:      core.Symmetric(6, 12),
 			},
 			Children: []core.Node{
-				core.Text{Content: label, Style: core.Style{Color: core.RGB(0xf1f5f9), FontSize: 11, FontWeight: core.FontWeightSemibold}},
+				core.Text{Content: label, Style: core.Style{Color: aeIvory, FontSize: 11.5, FontWeight: core.FontWeightSemibold}},
 			},
 		}
 	}
 
-	return base.FloatingWindow{
-		ID:          "worldmap",
-		TestID:      "worldmap-modal",
-		Stack:       a.winStack,
-		OnClose:     func() { a.worldMapOpen.Set(false) },
-		DefaultSize: core.Size{Width: 920, Height: 560},
+	legendDot := func(hex uint32, label string) core.Node {
+		return core.View{
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+			Children: []core.Node{
+				core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: core.RGB(hex)}},
+				core.Text{Content: label, Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightMedium}},
+			},
+		}
+	}
+
+	// Full-viewport Aeloria v3 World Map matching 10_map.png
+	return core.View{
+		TestID: "worldmap-modal",
 		Style: core.Style{
-			Width:        core.Pt(920),
-			Background:   core.RGB(0x0a0812),
-			BorderWidth:  1.5,
-			BorderColor:  core.RGB(0x6e54b5),
-			CornerRadius: 5,
-			Padding:      core.All(14),
+			Position:   core.Absolute,
+			Top:        core.Pt(0),
+			Right:      core.Pt(0),
+			Bottom:     core.Pt(0),
+			Left:       core.Pt(0),
+			Background: core.RGBA(0x3a7ab8, 0.35),
+			Padding:    core.Edges{Top: 18, Right: 22, Bottom: 18, Left: 22},
+			Gap:        12,
 		},
-		Content: func(h base.FloatingWindowHandle) core.Node {
-			return core.View{
-				Style: core.Style{Gap: 10},
+		Children: []core.Node{
+			// Top Floating Bar: Title + Search Pill left | Zoom/Reset + Warm Cream Close X right
+			core.View{
+				TestID: "worldmap-titlebar",
+				Style: core.Style{
+					Direction:      core.Row,
+					JustifyContent: core.JustifySpaceBetween,
+					AlignItems:     core.AlignCenter,
+				},
 				Children: []core.Node{
 					core.View{
-						TestID:        "worldmap-titlebar",
-						PanActivation: h.PanActivation,
-						OnPan:         h.OnPan,
-			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-			Children: []core.Node{
-				core.View{
-					PointerEvents: core.PointerEventsNone,
-					Style:         core.Style{Gap: 2},
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{
+									Direction:    core.Row,
+									AlignItems:   core.AlignCenter,
+									Gap:          8,
+									Background:   aeHudDark,
+									BorderWidth:  1,
+									BorderColor:  aeGoldBorder,
+									CornerRadius: 999,
+									Padding:      core.Symmetric(7, 16),
+								},
 								Children: []core.Node{
-									core.Text{
-										Content: "风起大陆 · 640m × 640m 四生态开放世界大地图",
-										Style:   core.Style{Color: core.RGB(0xfef3c7), FontSize: 16, FontWeight: core.FontWeightBold},
-									},
-									core.Text{
-										ContentFunc: func() string {
-											return fmt.Sprintf("左键拖拽平移 · 滚轮缩放 (%.1f×) · 点击已解锁神像/锚点传送 · 点击空地放置追踪标点", a.mapZoom.Get())
-										},
-										Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 11},
-									},
+									core.Icon{SVG: lucide.Map(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: aeGoldText}},
+									core.Text{Content: "艾洛利亚 · 世界地图", Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "风鸣群岛七大浮空领", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
 								},
 							},
 							core.View{
-								Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
+								Style: core.Style{
+									Direction:    core.Row,
+									AlignItems:   core.AlignCenter,
+									Gap:          6,
+									Background:   aeHudDarkLite,
+									BorderWidth:  1,
+									BorderColor:  core.RGBA(0xffffff, 0.16),
+									CornerRadius: 999,
+									Padding:      core.Symmetric(6, 14),
+								},
 								Children: []core.Node{
-									ctrlBtn("worldmap-zoom-in", "放大 +", func() {
-										a.mapZoom.Set(clampF32Local(a.mapZoom.Get()*1.25, 0.8, 3.0))
-									}),
-									ctrlBtn("worldmap-zoom-out", "缩小 -", func() {
-										a.mapZoom.Set(clampF32Local(a.mapZoom.Get()/1.25, 0.8, 3.0))
-									}),
-									ctrlBtn("worldmap-reset", "居中", func() {
-										a.mapZoom.Set(1.0)
-										a.mapPanX.Set(0)
-										a.mapPanY.Set(0)
-									}),
-									ctrlBtn("worldmap-clear-pin", "清除标点", func() {
-										a.mapPinActive.Set(false)
-									}),
-									base.Button{
-										TestID: "worldmap-close",
-										OnPress: func(core.PressEvent) {
-											a.worldMapOpen.Set(false)
+									core.Icon{SVG: lucide.Compass(), Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: aeGoldText}},
+									core.Text{
+										ContentFunc: func() string {
+											return fmt.Sprintf("拖拽平移 · 滚轮缩放 (%.1f×) · 点击已解锁神像直传", a.mapZoom.Get())
 										},
-										Style: core.Style{Background: core.RGBA(0x334155, 0.90), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
-										Children: []core.Node{
-											core.Text{Content: "关闭 (M)", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold}},
-										},
+										Style: core.Style{Color: aeMuted, FontSize: 11},
 									},
 								},
 							},
 						},
 					},
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 14, AlignItems: core.AlignStart},
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 						Children: []core.Node{
-							// Clipped interactive topographic map viewport (painted relief map + dynamic vector overlay).
+							ctrlBtn("worldmap-zoom-in", "放大 +", func() {
+								a.mapZoom.Set(clampF32Local(a.mapZoom.Get()*1.25, 0.8, 3.0))
+							}),
+							ctrlBtn("worldmap-zoom-out", "缩小 -", func() {
+								a.mapZoom.Set(clampF32Local(a.mapZoom.Get()/1.25, 0.8, 3.0))
+							}),
+							ctrlBtn("worldmap-reset", "居中", func() {
+								a.mapZoom.Set(1.0)
+								a.mapPanX.Set(0)
+								a.mapPanY.Set(0)
+							}),
+							ctrlBtn("worldmap-clear-pin", "清除标点", func() {
+								a.mapPinActive.Set(false)
+							}),
+							iconCircleBtn("worldmap-close", lucide.X(), func() {
+								a.worldMapOpen.Set(false)
+							}),
+						},
+					},
+				},
+			},
+
+			// Main Split: Left Large Interactive Topographic & Island Map | Right Floating Dark Detail Panel
+			core.View{
+				Style: core.Style{
+					FlexGrow:   1,
+					Direction:  core.Row,
+					Gap:        16,
+					AlignItems: core.AlignStretch,
+				},
+				Children: []core.Node{
+					// Interactive Map Stage with floating bottom-left Legend pill
+					core.View{
+						Style: core.Style{
+							FlexGrow:       1,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+						},
+						Children: []core.Node{
 							core.View{
 								TestID: "worldmap-viewport",
 								Style: core.Style{
 									Width:        core.Pt(core.Points(worldMapViewportW)),
 									Height:       core.Pt(core.Points(worldMapViewportH)),
-									Background:   core.RGB(0x0b1622),
-									BorderWidth:  1.4,
-									BorderColor:  core.RGBA(0xf4c45d, 0.55),
-									CornerRadius: 12,
+									Background:   core.RGB(0x4b93c8),
+									BorderWidth:  2,
+									BorderColor:  aeGoldBorder,
+									CornerRadius: 18,
 									Overflow:     core.Hidden,
 								},
 								OnMouseDown: func(ev core.MouseButtonEvent) {
@@ -410,7 +520,6 @@ func (a *clientApp) worldMapModal() core.Node {
 									a.mapZoom.Set(clampF32Local(a.mapZoom.Get()*factor, 0.8, 3.0))
 								},
 								Children: []core.Node{
-									// Baked hillshaded 640m x 640m topographic relief image transformed by pan/zoom.
 									core.Image{
 										TestID: "worldmap-relief-img",
 										Source: continentMapSource(),
@@ -430,7 +539,6 @@ func (a *clientApp) worldMapModal() core.Node {
 											}
 										},
 									},
-									// Transparent dynamic canvas overlay for fog-of-war, waypoints, chests, oculi, bosses, pin & player.
 									core.Canvas{
 										TestID: "worldmap-canvas",
 										Label:  "风起大陆世界地图叠加层",
@@ -453,66 +561,91 @@ func (a *clientApp) worldMapModal() core.Node {
 											a.drawWorldMapOverlay(d, float32(size.Width), float32(size.Height), ms, chestMask, wpMask, oculiMask)
 										},
 									},
+									// Bottom-left floating legend pill inside viewport
+									core.View{
+										Style: core.Style{
+											Position:     core.Absolute,
+											Left:         core.Pt(12),
+											Bottom:       core.Pt(12),
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Gap:          12,
+											Background:   aeHudDark,
+											BorderWidth:  1,
+											BorderColor:  core.RGBA(0xffffff, 0.16),
+											CornerRadius: 999,
+											Padding:      core.Symmetric(5, 14),
+										},
+										Children: []core.Node{
+											legendDot(0xf0cd74, "七天神像"),
+											legendDot(0x63d6c4, "传送锚点"),
+											legendDot(0x7be07b, "风神瞳"),
+											legendDot(0xe85a5a, "世界首领"),
+										},
+									},
 								},
 							},
-							// Right sidebar: Exploration stats + all 8 Statues/Waypoints fast-travel + legend.
+						},
+					},
+
+					// Right Floating .dark Exploration & Fast-Travel Panel (matches 10_map.png right drawer)
+					core.View{
+						Style: core.Style{
+							Width:        core.Pt(320),
+							Background:   aeHudDark,
+							BorderWidth:  1,
+							BorderColor:  core.RGBA(0xffffff, 0.16),
+							CornerRadius: 18,
+							Padding:      core.All(16),
+							Gap:          10,
+						},
+						Children: []core.Node{
 							core.View{
-								Style: core.Style{FlexGrow: 1, Gap: 7},
-								Children: append([]core.Node{
-									core.View{
-										Style: core.Style{
-											Background:   core.RGBA(0x1e293b, 0.85),
-											BorderWidth:  1,
-											BorderColor:  core.RGBA(0xf4c45d, 0.35),
-											CornerRadius: 10,
-											Padding:      core.All(10),
-											Gap:          4,
-										},
-										Children: []core.Node{
-											core.Text{Content: "大陆探索总览", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 12, FontWeight: core.FontWeightBold}},
-											core.Text{
-												TestID: "worldmap-progress",
-												ContentFunc: func() string {
-													prof := a.profileSig.Get()
-													wps, chests, oculi := 1, 0, 0
-													if prof != nil {
-														wps = popcount16(prof.WaypointMask)
-														chests = popcount16(prof.OpenedChestMask)
-														oculi = popcount16(prof.OculiMask)
-													}
-													total := len(world.Waypoints) + len(world.Chests) + len(world.Oculi)
-													pct := (wps + chests + oculi) * 100 / max(1, total)
-													return fmt.Sprintf("探索度 %d%% · 锚点 %d/%d · 宝箱 %d/%d\n风神瞳 %d/%d（已获 +%d 体力上限）",
-														pct, wps, len(world.Waypoints), chests, len(world.Chests), oculi, len(world.Oculi), oculi*10)
-												},
-												Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11},
-											},
-										},
-									},
+								Style: core.Style{
+									Background:   core.RGBA(0xffffff, 0.06),
+									BorderWidth:  1,
+									BorderColor:  core.RGBA(0xe8c77a, 0.35),
+									CornerRadius: 12,
+									Padding:      core.All(12),
+									Gap:          4,
+								},
+								Children: []core.Node{
+									core.Text{Content: "浮空群岛探索总览", Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
 									core.Text{
-										Content: "七天神像与传送锚点（点击直传）",
-										Style:   core.Style{Color: core.RGB(0xfcd34d), FontSize: 12, FontWeight: core.FontWeightBold},
+										TestID: "worldmap-progress",
+										ContentFunc: func() string {
+											prof := a.profileSig.Get()
+											wps, chests, oculi := 1, 0, 0
+											if prof != nil {
+												wps = popcount16(prof.WaypointMask)
+												chests = popcount16(prof.OpenedChestMask)
+												oculi = popcount16(prof.OculiMask)
+											}
+											total := len(world.Waypoints) + len(world.Chests) + len(world.Oculi)
+											pct := (wps + chests + oculi) * 100 / max(1, total)
+											return fmt.Sprintf("总探索度 %d%% · 锚点 %d/%d · 宝箱 %d/%d\n风神瞳 %d/%d（已获 +%d 体力上限）",
+												pct, wps, len(world.Waypoints), chests, len(world.Chests), oculi, len(world.Oculi), oculi*10)
+										},
+										Style: core.Style{Color: aeIvory, FontSize: 11.5},
 									},
-								}, append(wpButtons,
+								},
+							},
+							core.Text{Content: "七天神像与传送锚点（点击直传）", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
+							core.Scroll{
+								Style: core.Style{FlexGrow: 1},
+								Children: []core.Node{
 									core.View{
-										Style: core.Style{
-											Background:   core.RGBA(0x1e293b, 0.72),
-											CornerRadius: 8,
-											Padding:      core.Symmetric(7, 9),
-										},
-										Children: []core.Node{
-											core.Text{
-												Content: "金星：七天神像(点亮区域迷雾) · 青菱：锚点 · 翠星：风神瞳\n金框：原野宝箱 · 红菱：世界首领 · 绿环：风场",
-												Style:   core.Style{Color: core.RGB(0x94a3b8), FontSize: 10},
-											},
-										},
+										Style: core.Style{Gap: 5},
+										Children: append(wpButtons, append([]core.Node{
+											core.Text{Content: "艾洛利亚 · 七大浮空领", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 8, Bottom: 2}}},
+										}, regionChips...)...),
 									},
-								)...),
+								},
 							},
 						},
 					},
 				},
-			}
+			},
 		},
 	}
 }

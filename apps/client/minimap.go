@@ -1,7 +1,6 @@
 package main
 
 import (
-	"fmt"
 	"math"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -78,13 +77,42 @@ func (a *clientApp) minimapWidget() core.Node {
 			Gap:        6,
 		},
 		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Width:          core.Pt(164),
+					Direction:      core.Row,
+					JustifyContent: core.JustifySpaceBetween,
+					AlignItems:     core.AlignCenter,
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+						Children: []core.Node{
+							logoMark(14, "hud-logo"),
+							core.Text{
+								TestID: "minimap-zone-label",
+								ContentFunc: func() string {
+									vm := a.hud.Get()
+									if vm.zone == protocol.ZoneDungeon {
+										enc := a.bundle.EncounterByIndex(vm.encounterIdx)
+										return zhName(enc.Name)
+									}
+									return "风鸣群岛 · 晨曦港"
+								},
+								Style: core.Style{Color: aeIvory, FontSize: 11.5, FontWeight: core.FontWeightBold},
+							},
+						},
+					},
+					core.Text{Content: "14:32", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightSemibold}},
+				},
+			},
 			core.Canvas{
 				TestID: "minimap-canvas",
 				Label:  "实时小地图",
 				StyleFunc: func() core.Style {
 					return core.Style{
-						Width:  core.Pt(146),
-						Height: core.Pt(146),
+						Width:  core.Pt(156),
+						Height: core.Pt(156),
 					}
 				},
 				OnPress: func(core.PressEvent) {
@@ -97,34 +125,6 @@ func (a *clientApp) minimapWidget() core.Node {
 						return
 					}
 					drawMinimap(d, float32(size.Width), float32(size.Height), *ms, false)
-				},
-			},
-			core.View{
-				Style: core.Style{
-					Background:   core.RGBA(0x0f172a, 0.84),
-					CornerRadius: 10,
-					Padding:      core.Symmetric(4, 10),
-					Direction:    core.Row,
-					AlignItems:   core.AlignCenter,
-					Gap:          6,
-				},
-				Children: []core.Node{
-					logoMark(15, "hud-logo"),
-					core.Text{
-						TestID: "minimap-zone-label",
-						ContentFunc: func() string {
-							vm := a.hud.Get()
-							zoneName := "圣殿主城"
-							if vm.zone == protocol.ZoneDungeon {
-								enc := a.bundle.EncounterByIndex(vm.encounterIdx)
-								zoneName = zhName(enc.Name)
-							} else if vm.biomeName != "" {
-								zoneName = vm.biomeName
-							}
-							return fmt.Sprintf("%s · M", zoneName)
-						},
-						Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold},
-					},
 				},
 			},
 		},
@@ -161,34 +161,33 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		return cx + (wx-originX)*scale, cy + (wz-originZ)*scale
 	}
 
-	// Clip everything inside circular radar bezel.
+	// Clip everything inside bright Aeloria sea-and-island minimap bezel.
 	d.Save()
 	d.BeginPath().Arc(cx, cy, radius, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetFillColor(core.RGBA(0x0b1529, 0.88)).Fill()
+	seaBg := core.RGB(0x5faad4)
+	if ms.zone == protocol.ZoneDungeon {
+		seaBg = core.RGB(0x162944)
+	}
+	d.SetFillColor(seaBg).Fill()
 	d.Clip()
 
-	// Terrain tint inside arena circle.
+	// Bright lush meadow island / rune arena circle.
 	arenaR := sim.DefaultArenaRadius * scale
-	arenaFill := core.RGBA(0x16382b, 0.52)
-	if ms.zone == protocol.ZoneDungeon {
-		switch ms.encounterIdx {
-		case 1:
-			arenaFill = core.RGBA(0x16364d, 0.58)
-		case 2:
-			arenaFill = core.RGBA(0x3b2814, 0.54)
-		default:
-			arenaFill = core.RGBA(0x1b2d47, 0.52)
-		}
+	if ms.zone == protocol.ZoneHub {
+		// Sunlit meadow island landmass + sandy coastal rim (matching 07_world.png).
+		d.BeginPath().Arc(cx, cy-radius*0.14, radius*0.92, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGB(0xe3d2a4)).Fill()
+		d.BeginPath().Arc(cx, cy-radius*0.16, radius*0.86, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGB(0x8dc26b)).Fill()
+		// Sanctuary plaza path.
+		d.BeginPath().Arc(cx, cy, arenaR*0.65, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGBA(0xf2e8cf, 0.72)).Fill()
+	} else {
+		arenaFill := core.RGBA(0x4580a8, 0.78)
+		d.BeginPath().Arc(cx, cy, arenaR, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(arenaFill).Fill()
+		d.SetStrokeColor(core.RGBA(0x9be6f2, 0.65)).SetLineWidth(1.2).Stroke()
 	}
-	d.BeginPath().Arc(cx, cy, arenaR, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetFillColor(arenaFill).Fill()
-	d.SetStrokeColor(core.RGBA(0x94a3b8, 0.35)).SetLineWidth(1.0).Stroke()
-
-	// Inner concentric grid ring + subtle crosshairs.
-	d.BeginPath().Arc(cx, cy, arenaR*0.52, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetStrokeColor(core.RGBA(0x94a3b8, 0.22)).SetLineWidth(0.8).Stroke()
-	d.BeginPath().MoveTo(cx-radius, cy).LineTo(cx+radius, cy).MoveTo(cx, cy-radius).LineTo(cx, cy+radius)
-	d.SetStrokeColor(core.RGBA(0x94a3b8, 0.14)).SetLineWidth(0.8).Stroke()
 
 	if ms.zone == protocol.ZoneHub {
 		// Three dungeon wing portals along the north arc.
@@ -290,22 +289,20 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		d.BeginPath().MoveTo(px, py).Arc(px, py, 20, fwdAngle-0.48, fwdAngle+0.48, false).ClosePath()
 		d.SetFillColor(core.RGBA(0xfef08a, 0.20)).Fill()
 
-		// Crisp directional player arrow.
+	// Crisp white directional player arrow (matching 07_world.png).
 		d.Save()
 		d.Translate(px, py).Rotate(fwdAngle + float32(math.Pi/2))
-		d.BeginPath().MoveTo(0, -6.5).LineTo(4.5, 4.5).LineTo(0, 2.0).LineTo(-4.5, 4.5).ClosePath()
-		d.SetFillColor(core.RGB(0xfef08a)).Fill()
-		d.SetStrokeColor(core.RGB(0x0f172a)).SetLineWidth(1.1).Stroke()
+		d.BeginPath().MoveTo(0, -7.5).LineTo(5.0, 5.0).LineTo(0, 2.2).LineTo(-5.0, 5.0).ClosePath()
+		d.SetFillColor(core.RGB(0xffffff)).Fill()
+		d.SetStrokeColor(core.RGB(0x1b2440)).SetLineWidth(1.3).Stroke()
 		d.Restore()
 	}
 
 	d.Restore()
 
-	// Outer celestial bezel ring + North pointer triangle at top.
+	// Outer golden bezel ring (#E8C77A) matching 07_world.png.
 	d.BeginPath().Arc(cx, cy, radius, 0, float32(2*math.Pi), false).ClosePath()
-	d.SetStrokeColor(core.RGBA(0xf4c45d, 0.85)).SetLineWidth(2.0).Stroke()
-	d.BeginPath().MoveTo(cx, cy-radius-3.5).LineTo(cx+4, cy-radius+2.5).LineTo(cx-4, cy-radius+2.5).ClosePath()
-	d.SetFillColor(core.RGB(0xfcd34d)).Fill()
+	d.SetStrokeColor(core.RGB(0xe8c77a)).SetLineWidth(2.8).Stroke()
 }
 
 func drawDiamond(d *core.Drawing, x, y, r float32, col core.Color) {
