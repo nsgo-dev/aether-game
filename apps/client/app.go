@@ -150,8 +150,6 @@ type clientApp struct {
 	bagOpen         *core.Signal[bool]
 	charOpen        *core.Signal[bool]
 	charTab         *core.Signal[int]
-	charCloseup     *core.Signal[bool]
-	charOrbitYaw    float32
 	bagTab          *core.Signal[int]
 	selectedBagSlot *core.Signal[int]
 	questOpen       *core.Signal[bool]
@@ -321,7 +319,6 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		bagOpen:         core.NewSignal(cx, false),
 		charOpen:        core.NewSignal(cx, false),
 		charTab:         core.NewSignal(cx, 0),
-		charCloseup:     core.NewSignal(cx, false),
 		bagTab:          core.NewSignal(cx, 0),
 		selectedBagSlot: core.NewSignal(cx, 0),
 		questOpen:       core.NewSignal(cx, false),
@@ -399,7 +396,6 @@ func (a *clientApp) activeGender() uint8 {
 func (a *clientApp) closeAllModals() {
 	a.bagOpen.Set(false)
 	a.charOpen.Set(false)
-	a.charCloseup.Set(false)
 	a.questOpen.Set(false)
 	a.worldMapOpen.Set(false)
 	a.skillOpen.Set(false)
@@ -1016,8 +1012,6 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 		}
 		if a.inLobby.Get() {
 			a.lobbyOrbitYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate * 1.4
-		} else if a.charOpen.Get() {
-			a.charOrbitYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate * 1.4
 		} else {
 			a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate
 			a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * dragPitchRate
@@ -1048,14 +1042,6 @@ func (a *clientApp) onWheel(ev core.WheelEvent) {
 			a.lobbyCloseup.Set(true)
 		} else if ev.Delta.Y > 2 {
 			a.lobbyCloseup.Set(false)
-		}
-		return
-	}
-	if a.charOpen.Get() {
-		if ev.Delta.Y < -2 {
-			a.charCloseup.Set(true)
-		} else if ev.Delta.Y > 2 {
-			a.charCloseup.Set(false)
 		}
 		return
 	}
@@ -1134,26 +1120,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						shakeAmt = a.shakeMag * min(1.0, rem)
 					}
 					bossFlash := now.Before(a.bossHitFlashUntil)
-					drawYaw := a.camYaw
-					drawPitch := a.camPitch
-					drawDist := a.camDist
-					inspectMode := a.charOpen.Get()
-					if inspectMode {
-						heroYaw := float32(0)
-						for _, p := range snap.Players {
-							if p.PeerID == peerID {
-								heroYaw = p.Yaw
-								break
-							}
-						}
-						drawYaw = heroYaw + math.Pi + a.charOrbitYaw
-						drawPitch = 0.08
-						drawDist = 3.85
-						if a.charCloseup.Get() {
-							drawDist = 1.65
-						}
-					}
-					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, drawYaw, drawPitch, drawDist, chestMask, wpMask, oculiMask, a.vfx, now, inspectMode, shakeAmt, bossFlash); err != nil {
+					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, oculiMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 					}
 				},
@@ -1162,18 +1129,13 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				},
 			}),
 			core.Show{
-				When: func() bool { return !a.inLobby.Get() && !a.charOpen.Get() },
+				When: func() bool { return !a.inLobby.Get() },
 				Then: func(*core.Scope) core.Node { return a.floatingTextLayer() },
 			},
 			core.Show{
 				When: func() bool { return a.inLobby.Get() },
 				Then: func(*core.Scope) core.Node { return a.lobbyOverlay() },
-				Else: func(*core.Scope) core.Node {
-					return core.Show{
-						When: func() bool { return !a.charOpen.Get() },
-						Then: func(*core.Scope) core.Node { return a.hudOverlay() },
-					}
-				},
+				Else: func(*core.Scope) core.Node { return a.hudOverlay() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.bagOpen.Get() },

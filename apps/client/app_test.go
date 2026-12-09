@@ -860,35 +860,35 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected >= 5 nearby overworld monster overhead HP plates, got %d", mobPlates)
 	}
 
-	// Open Character Showcase Panel via C key (hides HUD, shows open 3D stage + left nav + right inspector).
+	// Open WoW-style Left-Docked Character Window via C key (keeps HUD visible, shows paperdoll gear + stats side-by-side).
 	app.KeyDown("c")
 	app.Advance(time.Second / 30)
 	app.KeyUp("c")
 	app.Advance(time.Second / 30)
-	if app.Find("id:character-modal") == nil || len(app.Query("id:hud-xp-bar")) != 0 {
-		t.Fatal("expected C key to open full-screen 3D Character Panel and hide combat HUD")
+	if app.Find("id:character-modal") == nil || app.Find("id:hud-xp-bar") == nil {
+		t.Fatal("expected WoW Character Window to open non-blockingly while keeping HUD & XP bar visible")
 	}
 	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") || !strings.Contains(nameNode.Text, "Lv.1") {
-		t.Fatalf("unexpected character panel header: %q", nameNode.Text)
+		t.Fatalf("unexpected character window title: %q", nameNode.Text)
 	}
-	if app.Find("id:char-stat-hp") == nil {
-		t.Fatal("expected default Attributes tab in Character Panel")
+	if app.Find("id:char-stat-hp") == nil || app.Find("id:char-equip-0") == nil {
+		t.Fatal("expected WoW paperdoll gear slots and right-hand stats visible together on default tab")
 	}
 	app.Press("id:char-tab-1")
 	app.Advance(time.Second / 30)
-	if app.Find("id:char-equip-0") == nil {
-		t.Fatal("expected Equipment tab to show equipped gear slots")
+	if app.Find("id:char-cur-gold") == nil {
+		t.Fatal("expected Currency tab to show gold and shards")
 	}
 	app.Press("id:character-close")
 	app.Advance(time.Second / 30)
-	if len(app.Query("id:character-modal")) != 0 || app.Find("id:hud-xp-bar") == nil {
-		t.Fatal("expected character-close button to restore combat HUD")
+	if len(app.Query("id:character-modal")) != 0 {
+		t.Fatal("expected character-close button to close WoW Character Window")
 	}
 
-	// Clicking the bottom-HUD hero portrait also opens Character Info Panel.
+	// Clicking the bottom-HUD hero portrait also opens WoW Character Window.
 	app.Press("id:hud-portrait-btn")
 	app.Advance(time.Second / 30)
 	if app.Find("id:character-modal") == nil {
-		t.Fatal("expected clicking hero portrait to open Character Info Panel")
+		t.Fatal("expected clicking hero portrait to open WoW Character Window")
 	}
 }
