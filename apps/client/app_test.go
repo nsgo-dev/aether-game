@@ -1514,3 +1514,95 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 		t.Fatal("expected Raid Boss Timers and Inline DPS Meter on HUD inside Dungeon")
 	}
 }
+
+func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "WardrobeHero",
+			room:          "wardrobe-room",
+			classIdx:      0,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	}, "initial snapshot & profile")
+
+	// Starter gear equips Helm, Pauldrons, Cloak, Chest, and Mainhand in GearVisual.
+	if state.activeGearVisual()&protocol.GearVisHasHelm == 0 ||
+		state.activeGearVisual()&protocol.GearVisHasCloak == 0 ||
+		state.activeGearVisual()&protocol.GearVisWeaponMask == protocol.GearWeaponNone {
+		t.Fatalf("expected starter gear visual bits set, got 0x%x", state.activeGearVisual())
+	}
+
+	// Open Character Window -> Attributes -> click 外观幻化 -> Wardrobe tab mounts!
+	app.Press("id:dock-char")
+	app.Advance(time.Second / 30)
+	app.Press("id:char-tab-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:char-open-wardrobe")
+	app.Advance(time.Second / 30)
+	if !app.Exists("id:char-wardrobe-panel") || !app.Exists("id:wardrobe-outfit-1") {
+		t.Fatal("expected Wardrobe panel with 8 outfits to open via 外观幻化")
+	}
+
+	// 1. Switch to Outfit 1 (绯红骑士), Hair 6, Eye 2, Weapon Transmog 3 (Astral Greatsword), Hide Helm.
+	app.Press("id:wardrobe-outfit-1")
+	app.Press("id:wardrobe-hair-6")
+	app.Press("id:wardrobe-eye-2")
+	app.Press("id:wardrobe-weapon-3")
+	app.Press("id:wardrobe-toggle-helm")
+	waitFor(func() bool {
+		ap := state.activeAppearance()
+		return ap.OutfitColor == 1 && ap.HairColor == 6 && ap.EyeColor == 2 &&
+			ap.WeaponSkin == 3 && ap.CosmeticFlags&protocol.CosmeticHideHelm != 0
+	}, "server appearance sync after wardrobe edits")
+
+	// Verify effective 3D wear spec reflects Crimson outfit + Astral Greatsword + Hidden Helm.
+	wear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
+	if wear.topHex != aeloriaOutfits[1].topHex || wear.weaponKind != "astral" || wear.showHelm {
+		t.Fatalf("unexpected wear spec after wardrobe edits: %+v", wear)
+	}
+
+	// 2. Unequipping Helm (slot 3) clears GearVisHasHelm in authoritative snapshot.
+	app.Press("id:char-equip-3")
+	waitFor(func() bool {
+		return state.activeGearVisual()&protocol.GearVisHasHelm == 0
+	}, "helm unequip clearing GearVisHasHelm")
+
+	// 3. Unlock exclusive Outfit 4 (星落礼服, 600 crystals) from Shop -> 外观时装 tab!
+	crystalsBefore := state.crystals.Get()
+	app.Press("id:dock-shop")
+	app.Advance(time.Second / 30)
+	app.Press("id:shop-tab-2")
+	app.Advance(time.Second / 30)
+	if !app.Exists("id:shop-outfit-buy-4") {
+		t.Fatal("expected shop-outfit-buy-4 in Shop 外观时装 tab")
+	}
+	app.Press("id:shop-outfit-buy-4")
+	waitFor(func() bool {
+		prof := state.profileSig.Get()
+		ap := state.activeAppearance()
+		return prof.UnlockedOutfits&(1<<4) != 0 && ap.OutfitColor == 4
+	}, "shop unlock and equip of 星落礼服")
+	if got := state.crystals.Get(); got != crystalsBefore-600 {
+		t.Fatalf("expected 600 crystals deducted for 星落礼服: before=%d after=%d", crystalsBefore, got)
+	}
+}

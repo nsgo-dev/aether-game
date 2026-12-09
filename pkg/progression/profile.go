@@ -116,6 +116,7 @@ type ProfileSnapshot struct {
 	Gender            uint8                    `json:"gender,omitempty"`
 	Appearance        protocol.Appearance      `json:"appearance,omitempty"`
 	HasAppearance     bool                     `json:"hasAppearance,omitempty"`
+	UnlockedOutfits   uint16                   `json:"unlockedOutfits,omitempty"`
 	Level             int                      `json:"level"`
 	XP                int                      `json:"xp"`
 	Clears            int                      `json:"clears"`
@@ -141,6 +142,7 @@ type Profile struct {
 	Class             uint8
 	Gender            uint8
 	Appearance        protocol.Appearance
+	UnlockedOutfits   uint16
 	Level             int
 	XP                int
 	Clears            int
@@ -206,6 +208,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		Name:              name,
 		Class:             classIdx,
 		Appearance:        protocol.DefaultAppearance(classIdx),
+		UnlockedOutfits:   protocol.DefaultUnlockedOutfits,
 		Level:             1,
 		Gold:              100,
 		Talents:           make(map[string]int),
@@ -864,6 +867,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Gender:            p.Gender % 2,
 		Appearance:        p.Appearance.Normalize(),
 		HasAppearance:     true,
+		UnlockedOutfits:   p.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
 		Level:             p.Level,
 		XP:                p.XP,
 		Clears:            p.Clears,
@@ -911,6 +915,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	} else {
 		p.Appearance = protocol.DefaultAppearance(snap.Class)
 	}
+	p.UnlockedOutfits = snap.UnlockedOutfits | protocol.DefaultUnlockedOutfits
 	p.Level = snap.Level
 	p.XP = snap.XP
 	p.Clears = snap.Clears

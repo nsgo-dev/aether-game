@@ -406,6 +406,100 @@ func (a *clientApp) shopModal() core.Node {
 					}
 				},
 			},
+			core.Show{
+				When: func() bool { return a.shopTab.Get() == 2 },
+				Then: func(*core.Scope) core.Node {
+					outfitRows := make([]core.Node, 0, len(aeloriaOutfits))
+					for i, o := range aeloriaOutfits {
+						idx := uint8(i)
+						def := o
+						outfitRows = append(outfitRows, core.View{
+							Style: core.Style{
+								Direction:      core.Row,
+								AlignItems:     core.AlignCenter,
+								JustifyContent: core.JustifySpaceBetween,
+								Background:     aeCreamCard,
+								BorderWidth:    1,
+								BorderColor:    aeCreamBorder,
+								CornerRadius:   12,
+								Padding:        core.Symmetric(10, 14),
+								Gap:            12,
+							},
+							Children: []core.Node{
+								core.View{
+									Style: core.Style{Direction: core.Row, Gap: 3},
+									Children: []core.Node{
+										core.View{Style: core.Style{Width: core.Pt(12), Height: core.Pt(34), CornerRadius: 4, Background: core.RGB(def.topHex), BorderWidth: 0.6, BorderColor: aeCreamBorder}},
+										core.View{Style: core.Style{Width: core.Pt(12), Height: core.Pt(34), CornerRadius: 4, Background: core.RGB(def.skirtHex)}},
+										core.View{Style: core.Style{Width: core.Pt(12), Height: core.Pt(34), CornerRadius: 4, Background: core.RGB(def.cloakHex)}},
+									},
+								},
+								core.View{
+									Style: core.Style{FlexGrow: 1, Gap: 2},
+									Children: []core.Node{
+										core.Text{
+											Content: fmt.Sprintf("%s  [%s]", def.name, def.tag),
+											Style:   core.Style{Color: aeNavy, FontSize: 13.5, FontWeight: core.FontWeightBold},
+										},
+										core.Text{
+											Content: def.desc,
+											Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11.5},
+										},
+									},
+								},
+								base.Button{
+									TestID: fmt.Sprintf("shop-outfit-buy-%d", idx),
+									OnPress: func(core.PressEvent) {
+										a.equipOrUnlockOutfit(idx)
+									},
+									StyleFunc: func() core.Style {
+										ap := a.lobbyAppearance.Get().Normalize()
+										unlocked := a.unlockedOutfitsMask()&(1<<idx) != 0
+										bg := aeGold
+										if ap.OutfitColor == idx {
+											bg = aeCreamPillBg
+										} else if unlocked {
+											bg = aeNavy
+										}
+										return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(7, 16)}
+									},
+									Children: []core.Node{
+										core.Text{
+											ContentFunc: func() string {
+												ap := a.lobbyAppearance.Get().Normalize()
+												if ap.OutfitColor == idx {
+													return "当前穿戴"
+												}
+												if a.unlockedOutfitsMask()&(1<<idx) != 0 {
+													return "立即穿戴"
+												}
+												return fmt.Sprintf("✦ %d 解锁", def.crystalCost)
+											},
+											StyleFunc: func() core.Style {
+												ap := a.lobbyAppearance.Get().Normalize()
+												unlocked := a.unlockedOutfitsMask()&(1<<idx) != 0
+												col := aeGoldBtnText
+												if ap.OutfitColor == idx {
+													col = aeTextMutedOnCr
+												} else if unlocked {
+													col = aeNavyIvory
+												}
+												return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
+											},
+										},
+									},
+								},
+							},
+						})
+					}
+					return core.Scroll{
+						Style: core.Style{MaxHeight: core.Pt(360)},
+						Children: []core.Node{
+							core.View{Style: core.Style{Gap: 8}, Children: outfitRows},
+						},
+					}
+				},
+			},
 		},
 	}
 
@@ -418,6 +512,7 @@ func (a *clientApp) shopModal() core.Node {
 		[]creamTabSpec{
 			{testID: "shop-tab-0", label: "商店", active: func() bool { return a.shopTab.Get() == 0 }, onTap: func() { a.shopTab.Set(0) }},
 			{testID: "shop-tab-1", label: "祈愿", active: func() bool { return a.shopTab.Get() == 1 }, onTap: func() { a.shopTab.Set(1) }},
+			{testID: "shop-tab-2", label: "外观时装", active: func() bool { return a.shopTab.Get() == 2 }, onTap: func() { a.shopTab.Set(2) }},
 		},
 		740, 500, core.Point{},
 		func() { a.shopOpen.Set(false) },

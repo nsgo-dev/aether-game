@@ -374,8 +374,12 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 					albedo = luminanceLiftRGBA(albedo, 1.35)
 				case VRMPartIris:
 					albedo = luminanceLiftRGBA(albedo, 1.55)
+				case VRMPartTop:
+					albedo = luminanceLiftRGBA(albedo, 1.05)
 				case VRMPartSkirt:
 					albedo = luminanceLiftRGBA(albedo, 1.65)
+				case VRMPartShoes:
+					albedo = luminanceLiftRGBA(albedo, 1.55)
 				}
 			}
 

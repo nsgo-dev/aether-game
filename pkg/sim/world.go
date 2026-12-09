@@ -1731,6 +1731,19 @@ func (w *World) Snapshot() protocol.Snapshot {
 		if p.dashTicks > 0 {
 			flags |= protocol.PlayerFlagDashing
 		}
+		var gearVis uint16
+		if p.profile != nil {
+			var eq [protocol.EquipSlots]string
+			for i, slot := range progression.EquipmentSlotNames {
+				if id, ok := p.profile.Equip.Equipped(slot); ok {
+					eq[i] = id
+				}
+			}
+			gearVis = protocol.GearVisualFromEquipped(eq, p.classIdx)
+		} else {
+			// Bots wear default class starter visuals (weapon + shoulders + cloak + chest).
+			gearVis = protocol.GearVisualFromEquipped([protocol.EquipSlots]string{0: "starter-blade", 1: "starter-cuirass", 5: "lionheart-pauldrons", 6: "windwing-cloak"}, p.classIdx)
+		}
 		players = append(players, protocol.PlayerSnapshot{
 			PeerID:       p.peerID,
 			Name:         p.name,
@@ -1758,6 +1771,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			DamageDone:   p.damageDone,
 			HealingDone:  p.healingDone,
 			Flags:        flags,
+			GearVisual:   gearVis,
 		})
 	}
 

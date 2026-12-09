@@ -365,3 +365,197 @@ func TestCaptureFullUIInspection(t *testing.T) {
 		savePNG(app, "08_combat")
 	}
 }
+
+func TestCaptureWardrobeGPUAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_WARDROBE_GPU_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_WARDROBE_GPU_DIR to capture 3D wardrobe GPU before/after PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	saveGPU := func(app *nsgotest.App, sel, name string) {
+		t.Helper()
+		img, err := app.GPUReadPixels(sel)
+		if err != nil {
+			t.Fatalf("GPUReadPixels %s (%s): %v", name, sel, err)
+		}
+		f, err := os.Create(filepath.Join(outDir, name+".png"))
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatalf("encode %s: %v", name, err)
+		}
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "wardrobe-gpu-audit",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(760, 540), nsgotest.ManualFrames())
+
+	// Skip main world software rasterization while inspecting char-3d-gpu so each
+	// dress-up snapshot renders in ~2 seconds even on the CPU WGSL interpreter.
+	state.renderer.shadowsOff = true
+	state.renderer.vfxOff = true
+	state.renderer.skipDraw = true
+
+	waitSim := func(cond func() bool) {
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			state.step()
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+
+	// Wait for initial hub snapshot & profile WITHOUT rasterizing wasted software GPU frames!
+	waitSim(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	})
+
+	// 1. Open Character Window & Wardrobe tab -> render 1 frame of default 晨曦圣殿 in char-3d-gpu.
+	state.charOpen.Set(true)
+	state.charTab.Set(4)
+	state.charOrbitYaw = 0.25
+	app.Advance(time.Second / 30)
+	saveGPU(app, "id:char-3d-gpu", "01_paperdoll_default")
+
+	// 2. Switch to 绯红骑士 + 星穹大剑 + 樱花粉发色 via authoritative commands (avoids redundant UI software frames)!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: 1})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: 3})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: 6})
+	waitSim(func() bool {
+		ap := state.activeAppearance()
+		return ap.OutfitColor == 1 && ap.WeaponSkin == 3 && ap.HairColor == 6
+	})
+	app.Advance(time.Second / 30)
+	saveGPU(app, "id:char-3d-gpu", "02_paperdoll_crimson_astral")
+
+	// 3. Switch to 潮汐礼装 · 星澜 + 潮汐法杖 + 隐藏头饰 + 背面角度 (showcase flowing cloak!)
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: 2})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: 2})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdToggleCosmetic, Arg: 0})
+	state.charOrbitYaw = 2.65
+	waitSim(func() bool {
+		ap := state.activeAppearance()
+		return ap.OutfitColor == 2 && ap.WeaponSkin == 2 && ap.CosmeticFlags&protocol.CosmeticHideHelm != 0
+	})
+	app.Advance(time.Second / 30)
+	saveGPU(app, "id:char-3d-gpu", "03_paperdoll_tide_cloak_back")
+
+	// 4. Unlock & equip exclusive 星落礼服 + 星穹大剑 (front angle)
+	state.equipOrUnlockOutfit(4)
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: 3})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdToggleCosmetic, Arg: 0}) // show crown again
+	state.charOrbitYaw = -0.20
+	waitSim(func() bool {
+		ap := state.activeAppearance()
+		return ap.OutfitColor == 4 && ap.WeaponSkin == 3 && ap.CosmeticFlags&protocol.CosmeticHideHelm == 0
+	})
+	app.Advance(time.Second / 30)
+	saveGPU(app, "id:char-3d-gpu", "04_paperdoll_starfall_outfit")
+}
+
+func TestCaptureWardrobeAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_WARDROBE_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_WARDROBE_AUDIT_DIR to capture 3D wardrobe before/after PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	savePNG := func(app *nsgotest.App, name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	var state *clientApp
+	var rootScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		rootScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "wardrobe-visual",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		rootScope.Post(func() {
+			fn()
+			close(done)
+		})
+		<-done
+	}
+	waitFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(18 * time.Millisecond)
+		}
+	}
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if app.Exists("id:hud-player-frame") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitFrames(12)
+
+	// 1. Open Character Window -> Wardrobe tab (default 晨曦圣殿 outfit + crown/pauldrons/cloak/weapon).
+	app.Press("id:dock-char")
+	waitFrames(10)
+	app.Press("id:char-tab-4")
+	waitFrames(12)
+	savePNG(app, "01_wardrobe_default")
+
+	// 2. Dress up in 绯红骑士 + 星穹大剑 + 绯红/樱花发色 -> instant 3D paperdoll & world update!
+	app.Press("id:wardrobe-outfit-1")
+	app.Press("id:wardrobe-weapon-3")
+	app.Press("id:wardrobe-hair-6")
+	waitFrames(14)
+	savePNG(app, "02_wardrobe_crimson_astral")
+
+	// 3. Open Shop -> 外观时装 tab -> unlock & equip exclusive 星落礼服!
+	app.Press("id:dock-shop")
+	waitFrames(8)
+	app.Press("id:shop-tab-2")
+	waitFrames(10)
+	savePNG(app, "03_shop_costumes")
+	app.Press("id:shop-outfit-buy-4")
+	waitFrames(10)
+
+	// 4. Close modals and show the hero in the 3D Open World wearing 星落礼服 + 星穹大剑 + 星冠披风!
+	postUI(func() { state.closeAllModals() })
+	waitFrames(14)
+	savePNG(app, "04_world_starfall_outfit")
+}

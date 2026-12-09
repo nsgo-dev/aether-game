@@ -63,9 +63,101 @@ const (
 	CmdTeleportWaypoint uint8 = 10 // Arg = overworld waypoint index
 	CmdSetDifficulty    uint8 = 11 // Arg = 0 Normal, 1 Heroic, 2 Mythic
 	CmdUpgradeSkill     uint8 = 12 // Arg = class skill slot index 0..5
-	CmdUnequipSlot      uint8 = 13 // Arg = equip slot 0..17
-	CmdUseBagSlot       uint8 = 14 // Arg = bag slot 0..47
+	CmdUnequipSlot     uint8 = 13 // Arg = equip slot 0..17
+	CmdUseBagSlot      uint8 = 14 // Arg = bag slot 0..47
+	CmdSetOutfit       uint8 = 15 // Arg = outfit set index 0..7
+	CmdSetHairColor    uint8 = 16 // Arg = hair color index 0..7
+	CmdSetEyeColor     uint8 = 17 // Arg = eye color index 0..7
+	CmdToggleCosmetic  uint8 = 18 // Arg = bit index 0 (hide helm), 1 (hide cloak), 2 (hide shoulders)
+	CmdSetWeaponSkin   uint8 = 19 // Arg = 0 (follow equipped weapon) or 1..6 transmog weapon
+	CmdUnlockOutfit    uint8 = 20 // Arg = outfit set index 0..7
 )
+
+// Appearance cosmetic visibility bit flags packed into Appearance.CosmeticFlags.
+const (
+	CosmeticHideHelm      uint8 = 1 << 0
+	CosmeticHideCloak     uint8 = 1 << 1
+	CosmeticHideShoulders uint8 = 1 << 2
+)
+
+// DefaultUnlockedOutfits grants every character the first 4 wardrobe outfits by default.
+const DefaultUnlockedOutfits uint16 = 0x000F
+
+// Gear visual bitfield packed into PlayerSnapshot.GearVisual so every client renders
+// equipped weapons, helms, pauldrons, cloaks, and chest/tabard tiers in 3D in real time.
+const (
+	GearWeaponNone        uint16 = 0
+	GearWeaponSword       uint16 = 1
+	GearWeaponHammer      uint16 = 2
+	GearWeaponStaff       uint16 = 3
+	GearWeaponFrostBlade  uint16 = 4
+	GearWeaponAstralBlade uint16 = 5
+	GearWeaponBow         uint16 = 6
+	GearWeaponDagger      uint16 = 7
+
+	GearVisWeaponMask    uint16 = 0x7
+	GearVisHasHelm       uint16 = 1 << 3
+	GearVisHasShoulders  uint16 = 1 << 4
+	GearVisHasCloak      uint16 = 1 << 5
+	GearVisHasChest      uint16 = 1 << 6
+	GearVisHasTabard     uint16 = 1 << 7
+	GearVisArmorTierMask uint16 = 0x3 << 8
+)
+
+// GearVisualFromEquipped computes the compact 16-bit 3D equipment appearance bitfield
+// from a character's 18 equipped slot item IDs.
+func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 {
+	var vis uint16
+	switch equipped[0] {
+	case "":
+		vis |= GearWeaponNone
+	case "celestial-staff":
+		vis |= GearWeaponStaff
+	case "glacier-blade":
+		vis |= GearWeaponFrostBlade
+	case "astral-greatsword", "aether-relic-blade":
+		vis |= GearWeaponAstralBlade
+	case "skyward-blade":
+		if classIdx%3 == 0 {
+			vis |= GearWeaponHammer
+		} else {
+			vis |= GearWeaponSword
+		}
+	default:
+		switch classIdx % 3 {
+		case 0:
+			vis |= GearWeaponHammer
+		case 1:
+			vis |= GearWeaponStaff
+		default:
+			vis |= GearWeaponSword
+		}
+	}
+	if equipped[3] != "" {
+		vis |= GearVisHasHelm
+	}
+	if equipped[5] != "" {
+		vis |= GearVisHasShoulders
+	}
+	if equipped[6] != "" {
+		vis |= GearVisHasCloak
+	}
+	if equipped[1] != "" {
+		vis |= GearVisHasChest
+		switch equipped[1] {
+		case "astral-plate", "aether-aegis-plate":
+			vis |= 3 << 8
+		case "starweave-robe", "frostweave-mantle":
+			vis |= 2 << 8
+		case "knight-cuirass":
+			vis |= 1 << 8
+		}
+	}
+	if equipped[8] != "" {
+		vis |= GearVisHasTabard
+	}
+	return vis
+}
 
 // Elemental aura identifiers shared by abilities, bosses, monsters, and reactions.
 const (
@@ -148,17 +240,19 @@ const (
 	GenderMale   uint8 = 1
 )
 
-// Appearance holds compact 8-byte character face & style customization parameters
+// Appearance holds compact character face, outfit, and transmog parameters
 // shared across the Lobby 3D preview, wire protocol, and saved profiles.
 type Appearance struct {
-	HairStyle   uint8 `json:"hairStyle"`   // 0..3 (4 distinct 3D hairstyles per gender)
-	HairColor   uint8 `json:"hairColor"`   // 0..7 (8 Genshin anime hair palettes)
-	EyeColor    uint8 `json:"eyeColor"`    // 0..7 (8 jewel iris colors)
-	EyeStyle    uint8 `json:"eyeStyle"`    // 0..3 (0=Almond, 1=Gentle, 2=Sharp, 3=Starlight)
-	EyeSize     uint8 `json:"eyeSize"`     // 0..4 (2 = 1.00x default)
-	SkinTone    uint8 `json:"skinTone"`    // 0..3 (0=Porcelain, 1=Ivory, 2=Peach, 3=Sunlit)
-	OutfitColor uint8 `json:"outfitColor"` // 0..5 (0=Class Default, 1..5 custom palettes)
-	BodyScale   uint8 `json:"bodyScale"`   // 0..4 (2 = 1.00x default height)
+	HairStyle     uint8 `json:"hairStyle"`               // 0..3 (4 distinct 3D hairstyles per gender)
+	HairColor     uint8 `json:"hairColor"`               // 0..7 (8 Genshin anime hair palettes)
+	EyeColor      uint8 `json:"eyeColor"`                // 0..7 (8 jewel iris colors)
+	EyeStyle      uint8 `json:"eyeStyle"`                // 0..3 (0=Almond, 1=Gentle, 2=Sharp, 3=Starlight)
+	EyeSize       uint8 `json:"eyeSize"`                 // 0..4 (2 = 1.00x default)
+	SkinTone      uint8 `json:"skinTone"`                // 0..3 (0=Porcelain, 1=Ivory, 2=Peach, 3=Sunlit)
+	OutfitColor   uint8 `json:"outfitColor"`             // 0..7 (8 full 3D wardrobe outfits)
+	BodyScale     uint8 `json:"bodyScale"`               // 0..4 (2 = 1.00x default height)
+	CosmeticFlags uint8 `json:"cosmeticFlags,omitempty"` // CosmeticHide* visibility flags
+	WeaponSkin    uint8 `json:"weaponSkin,omitempty"`    // 0=Follow Equipped, 1..6=Transmog Weapon
 }
 
 // DefaultAppearance returns the canonical starting look for classIdx.
@@ -183,10 +277,12 @@ func (a Appearance) Normalize() Appearance {
 		a.EyeSize = 2
 	}
 	a.SkinTone %= 4
-	a.OutfitColor %= 6
+	a.OutfitColor %= 8
 	if a.BodyScale > 4 {
 		a.BodyScale = 2
 	}
+	a.CosmeticFlags &= CosmeticHideHelm | CosmeticHideCloak | CosmeticHideShoulders
+	a.WeaponSkin %= 7
 	return a
 }
 
@@ -262,6 +358,7 @@ type PlayerSnapshot struct {
 	DamageDone    int32
 	HealingDone   int32
 	Flags         uint8
+	GearVisual    uint16
 }
 
 // CombatEvent is a short-lived visual/combat feedback event broadcast in recent snapshots.
@@ -346,6 +443,7 @@ type ProfileUpdate struct {
 	Bag             []BagItemView
 	Quests          []QuestView
 	LastNotice      string
+	UnlockedOutfits uint16
 }
 
 // EncodeJoin serializes a Join request.
@@ -360,6 +458,9 @@ func EncodeJoin(m Join) []byte {
 	buf = append(buf, m.Class)
 	buf = append(buf, m.Gender%2)
 	buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale)
+	if ap.CosmeticFlags != 0 || ap.WeaponSkin != 0 {
+		buf = append(buf, ap.CosmeticFlags, ap.WeaponSkin)
+	}
 	return buf
 }
 
@@ -400,6 +501,10 @@ func DecodeJoin(data []byte) (Join, error) {
 		ap.SkinTone, _ = r.readU8()
 		ap.OutfitColor, _ = r.readU8()
 		ap.BodyScale, _ = r.readU8()
+		if len(r.b) >= 2 {
+			ap.CosmeticFlags, _ = r.readU8()
+			ap.WeaponSkin, _ = r.readU8()
+		}
 		ap = ap.Normalize()
 	}
 	return Join{Room: room, Name: name, Class: cls, Gender: gender, Appearance: ap}, nil
@@ -542,7 +647,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = appendString(buf, clampStr(p.Name, MaxNameLen))
 		buf = append(buf, p.Class)
 		buf = append(buf, p.Gender%2)
-		buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale)
+		buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale, ap.CosmeticFlags, ap.WeaponSkin)
 		buf = appendF32(buf, p.X)
 		buf = appendF32(buf, p.Y)
 		buf = appendF32(buf, p.Z)
@@ -566,6 +671,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.DamageDone))
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.HealingDone))
 		buf = append(buf, p.Flags)
+		buf = binary.LittleEndian.AppendUint16(buf, p.GearVisual)
 	}
 
 	buf = append(buf, uint8(len(events)))
@@ -775,6 +881,12 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		if p.Appearance.BodyScale, err = r.readU8(); err != nil {
 			return Snapshot{}, err
 		}
+		if p.Appearance.CosmeticFlags, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.Appearance.WeaponSkin, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
 		p.Appearance = p.Appearance.Normalize()
 		if p.X, err = r.readF32(); err != nil {
 			return Snapshot{}, err
@@ -853,6 +965,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 			p.HealingDone = int32(v)
 		}
 		if p.Flags, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.GearVisual, err = r.readU16(); err != nil {
 			return Snapshot{}, err
 		}
 	}
@@ -975,6 +1090,9 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		}
 	}
 	buf = appendString(buf, clampStr(p.LastNotice, MaxNoticeLen))
+	if p.UnlockedOutfits != 0 {
+		buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedOutfits)
+	}
 	return buf
 }
 
@@ -1095,6 +1213,11 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	}
 	if out.LastNotice, err = r.readString(MaxNoticeLen); err != nil {
 		return ProfileUpdate{}, err
+	}
+	if len(r.b) >= 2 {
+		if out.UnlockedOutfits, err = r.readU16(); err != nil {
+			return ProfileUpdate{}, err
+		}
 	}
 	return out, nil
 }

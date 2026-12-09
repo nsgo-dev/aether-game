@@ -996,6 +996,16 @@ func (a *clientApp) finishStep() {
 		}
 		a.lastSnap = snap
 		a.hasSnap = true
+		localPeer := a.session.PeerID()
+		for _, pl := range snap.Players {
+			if pl.PeerID == localPeer {
+				ap := pl.Appearance.Normalize()
+				if a.lobbyAppearance.Get() != ap {
+					a.lobbyAppearance.Set(ap)
+				}
+				break
+			}
+		}
 		a.ingestEvents(snap.Events, now)
 		if int(snap.Zone) != a.lastBGMZone {
 			a.lastBGMZone = int(snap.Zone)
@@ -1144,6 +1154,7 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		a.OculiMask != b.OculiMask ||
 		a.SkillRanks != b.SkillRanks ||
 		a.LastNotice != b.LastNotice ||
+		a.UnlockedOutfits != b.UnlockedOutfits ||
 		len(a.Bag) != len(b.Bag) ||
 		len(a.Quests) != len(b.Quests) {
 		return false

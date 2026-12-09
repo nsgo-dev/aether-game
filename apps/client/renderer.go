@@ -134,6 +134,7 @@ type toonRenderer struct {
 	vrmRig           *toonchar.RigBundle
 	vrmParts         []vrmGPUPart
 	vrmLooks         map[vrmLookKey]*vrmLookMats
+	vrmOutfitEnv     map[uint64]*outfitEnvMatSet
 	sceneMode        sceneViewMode
 	activePresetIdx  int
 	animeRampTex     *render3d.GPUTexture
@@ -147,6 +148,7 @@ type toonRenderer struct {
 	startTime   time.Time
 	shadowsOff  bool
 	vfxOff      bool
+	skipDraw    bool
 	prevShadOff bool
 
 	matCastleWhite *toonchar.EnvMaterial
@@ -1400,7 +1402,7 @@ func (r *toonRenderer) addSoftShadow(x, y, z, radius float32) {
 }
 
 func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, oculiMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
-	if !r.ready() {
+	if !r.ready() || r.skipDraw {
 		return nil
 	}
 	dev := frame.Device()
@@ -1919,13 +1921,18 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 				r.addSoftShadow(npc.X, ny, npc.Z, 0.72)
 				worldMat := math3d.Translate(math3d.Vec3{X: npc.X, Y: ny, Z: npc.Z}).Mul(math3d.RotateY(npc.Yaw))
-				npcHair, npcEye, npcSkirt := uint32(0xc9d8eb), uint32(0x5fb8f0), uint32(0x286299)
-				if i%3 == 1 {
-					npcHair, npcSkirt = 0xf0c988, 0x8b5a3c
-				} else if i%3 == 2 {
-					npcHair, npcSkirt = 0x3b3d54, 0x56468c
+				npcWear := vrmWearSpec{
+					hairHex: 0xc9d8eb, eyeHex: 0x5fb8f0,
+					topHex: 0xf0e8d8, skirtHex: 0x286299, shoeHex: 0x243b5c,
+					trimHex: 0xf2c14e, cloakHex: 0x286299, gemHex: 0x66e3ff,
+					weaponKind: "staff", showCloak: true, showChest: true,
 				}
-				if !r.appendVRMCharacterDraws(dev, animSt, worldMat, toonchar.AnimState{Time: elapsedSec}, dt, npcHair, npcEye, npcSkirt, "staff", false) {
+				if i%3 == 1 {
+					npcWear.hairHex, npcWear.topHex, npcWear.skirtHex, npcWear.cloakHex = 0xf0c988, 0xb84040, 0x6b3a2e, 0x8f2d2d
+				} else if i%3 == 2 {
+					npcWear.hairHex, npcWear.topHex, npcWear.skirtHex, npcWear.cloakHex = 0x3b3d54, 0x45357d, 0x2c2059, 0x4d3a8a
+				}
+				if !r.appendVRMCharacterDraws(dev, animSt, worldMat, toonchar.AnimState{Time: elapsedSec}, dt, npcWear, false) {
 					joints, headFwd, headRight := animSt.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
 					if err := animSt.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 						continue
@@ -2229,8 +2236,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			if p.PeerID == localPeer {
 				presetIdx = r.activePresetIdx
 			}
-			hairHex, eyeHex, skirtHex := vrmColorsFromAppearance(p.Class, p.Appearance, presetIdx)
-			wpn := vrmWeaponForClass(p.Class, presetIdx)
+			inLobbyPreview := r.sceneMode == sceneCharSelect || r.sceneMode == sceneCharCreate
+			wear := buildWearSpec(p.Class, p.Appearance, p.GearVisual, inLobbyPreview, presetIdx)
 			usedVRM := r.appendVRMCharacterDraws(
 				dev, animState, worldMat,
 				toonchar.AnimState{
@@ -2240,7 +2247,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Time:    elapsedSec,
 				},
 				dt,
-				hairHex, eyeHex, skirtHex, wpn,
+				wear,
 				p.Flags&protocol.PlayerFlagShielded != 0,
 			)
 			if !usedVRM {

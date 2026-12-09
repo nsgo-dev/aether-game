@@ -7,6 +7,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -39,6 +40,48 @@ func (a *clientApp) activeAppearance() protocol.Appearance {
 		}
 	}
 	return a.lobbyAppearance.Get().Normalize()
+}
+
+func (a *clientApp) activeGearVisual() uint16 {
+	if prof := a.profileSig.Get(); prof != nil {
+		return protocol.GearVisualFromEquipped(prof.Equipped, a.activeClassIdx())
+	}
+	if a.hasSnap && a.session != nil {
+		localPeer := a.session.PeerID()
+		for _, p := range a.lastSnap.Players {
+			if p.PeerID == localPeer {
+				return p.GearVisual
+			}
+		}
+	}
+	return 0
+}
+
+func (a *clientApp) unlockedOutfitsMask() uint16 {
+	if prof := a.profileSig.Get(); prof != nil && prof.UnlockedOutfits != 0 {
+		return prof.UnlockedOutfits | protocol.DefaultUnlockedOutfits
+	}
+	return protocol.DefaultUnlockedOutfits
+}
+
+func (a *clientApp) equipOrUnlockOutfit(outfitIdx uint8) {
+	if int(outfitIdx) >= len(aeloriaOutfits) || a.session == nil {
+		return
+	}
+	def := aeloriaOutfits[outfitIdx]
+	mask := a.unlockedOutfitsMask()
+	if mask&(1<<outfitIdx) != 0 {
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: outfitIdx})
+		return
+	}
+	cur := a.crystals.Get()
+	if cur < def.crystalCost {
+		a.appendLocalSystemChat(fmt.Sprintf("解锁「%s」需要 %d 枚星辉结晶（当前 %d 枚）", def.name, def.crystalCost, cur))
+		return
+	}
+	a.crystals.Set(cur - def.crystalCost)
+	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdUnlockOutfit, Arg: outfitIdx})
+	a.appendLocalSystemChat(fmt.Sprintf("已解锁并穿戴外观【%s】！", def.name))
 }
 
 func (a *clientApp) activeHeroName() string {
@@ -443,9 +486,24 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 									},
 									Style: core.Style{FlexGrow: 1, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(7, 6), AlignItems: core.AlignCenter},
 									Children: []core.Node{
-										core.Text{Content: "外观 / 背包", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
+										core.Text{Content: "背包 B", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
+							},
+						},
+						base.Button{
+							TestID:  "char-open-wardrobe",
+							OnPress: func(core.PressEvent) { a.charTab.Set(4) },
+							Style: core.Style{
+								Background:   aeNavy,
+								BorderWidth:  1,
+								BorderColor:  aeGoldBorder,
+								CornerRadius: 999,
+								Padding:      core.Symmetric(8, 10),
+								AlignItems:   core.AlignCenter,
+							},
+							Children: []core.Node{
+								core.Text{Content: "外观幻化", Style: core.Style{Color: aeNavyIvory, FontSize: 12, FontWeight: core.FontWeightBold}},
 							},
 						},
 					},
@@ -555,6 +613,254 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
+	// Right Column Tab 4: In-Game Wardrobe & Transmog Studio (live 3D dress-up!)
+	rightWardrobeCol := func() core.Node {
+		outfitCards := make([]core.Node, len(aeloriaOutfits))
+		for i, o := range aeloriaOutfits {
+			idx := uint8(i)
+			def := o
+			outfitCards[i] = base.Button{
+				TestID: fmt.Sprintf("wardrobe-outfit-%d", idx),
+				OnPress: func(core.PressEvent) {
+					a.equipOrUnlockOutfit(idx)
+				},
+				StyleFunc: func() core.Style {
+					ap := a.lobbyAppearance.Get().Normalize()
+					active := ap.OutfitColor == idx
+					unlocked := a.unlockedOutfitsMask()&(1<<idx) != 0
+					bg := aeCreamCard
+					border := aeCreamBorder
+					bw := core.Points(1)
+					if active {
+						bg = aeCreamSelBg
+						border = aeGoldBorder
+						bw = 1.6
+					} else if !unlocked {
+						bg = aeCreamAlt
+					}
+					return core.Style{
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Background:     bg,
+						BorderWidth:    bw,
+						BorderColor:    border,
+						CornerRadius:   9,
+						Padding:        core.Symmetric(5, 8),
+						Gap:            7,
+					}
+				},
+				Children: []core.Node{
+					// 3-tone color swatch preview (Top / Skirt / Cloak)
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 2},
+						Children: []core.Node{
+							core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(20), CornerRadius: 3, Background: core.RGB(def.topHex), BorderWidth: 0.6, BorderColor: aeCreamBorder}},
+							core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(20), CornerRadius: 3, Background: core.RGB(def.skirtHex)}},
+							core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(20), CornerRadius: 3, Background: core.RGB(def.cloakHex)}},
+						},
+					},
+					core.View{
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1, Overflow: core.Hidden},
+						Children: []core.Node{
+							core.Text{
+								Content: def.name,
+								Style:   core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+							},
+							core.Text{
+								Content: def.tag,
+								Style:   core.Style{Color: aeTextSubOnCr, FontSize: 8.5},
+							},
+						},
+					},
+					core.Text{
+						ContentFunc: func() string {
+							ap := a.lobbyAppearance.Get().Normalize()
+							if ap.OutfitColor == idx {
+								return "已穿戴"
+							}
+							if a.unlockedOutfitsMask()&(1<<idx) != 0 {
+								return "换装"
+							}
+							return fmt.Sprintf("✦%d", def.crystalCost)
+						},
+						StyleFunc: func() core.Style {
+							ap := a.lobbyAppearance.Get().Normalize()
+							col := aeGoldDarkText
+							if ap.OutfitColor == idx {
+								col = core.RGB(0x2e8b57)
+							}
+							return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
+						},
+					},
+				},
+			}
+		}
+
+		cosmeticToggle := func(testID, label string, bit uint8) core.Node {
+			return base.Button{
+				TestID: testID,
+				OnPress: func(core.PressEvent) {
+					if a.session != nil {
+						_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdToggleCosmetic, Arg: bit})
+					}
+				},
+				StyleFunc: func() core.Style {
+					hidden := a.lobbyAppearance.Get().CosmeticFlags&(1<<bit) != 0
+					bg := aeNavy
+					if hidden {
+						bg = aeCreamAlt
+					}
+					return core.Style{
+						FlexGrow:     1,
+						Background:   bg,
+						BorderWidth:  1,
+						BorderColor:  aeGoldBorder,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(4, 6),
+						AlignItems:   core.AlignCenter,
+					}
+				},
+				Children: []core.Node{
+					core.Text{
+						ContentFunc: func() string {
+							if a.lobbyAppearance.Get().CosmeticFlags&(1<<bit) != 0 {
+								return label + "·隐"
+							}
+							return label + "·显"
+						},
+						StyleFunc: func() core.Style {
+							col := aeGoldText
+							if a.lobbyAppearance.Get().CosmeticFlags&(1<<bit) != 0 {
+								col = aeTextMutedOnCr
+							}
+							return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
+						},
+					},
+				},
+			}
+		}
+
+		weaponChips := make([]core.Node, len(aeloriaWeaponSkins))
+		for i, ws := range aeloriaWeaponSkins {
+			wIdx := uint8(i)
+			wDef := ws
+			weaponChips[i] = base.Button{
+				TestID: fmt.Sprintf("wardrobe-weapon-%d", wIdx),
+				OnPress: func(core.PressEvent) {
+					if a.session != nil {
+						_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetWeaponSkin, Arg: wIdx})
+					}
+				},
+				StyleFunc: func() core.Style {
+					sel := a.lobbyAppearance.Get().WeaponSkin == wIdx
+					bg := aeCreamCard
+					bdr := aeCreamBorder
+					if sel {
+						bg = aeNavy
+						bdr = aeGoldBorder
+					}
+					return core.Style{
+						Background:   bg,
+						BorderWidth:  1,
+						BorderColor:  bdr,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(3, 8),
+					}
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: wDef.name,
+						StyleFunc: func() core.Style {
+							col := aeNavy
+							if a.lobbyAppearance.Get().WeaponSkin == wIdx {
+								col = aeGoldText
+							}
+							return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
+						},
+					},
+				},
+			}
+		}
+
+		hairDots := make([]core.Node, len(toonchar.HairPalettes))
+		for i, hp := range toonchar.HairPalettes {
+			hIdx := uint8(i)
+			hex := hp.Hex
+			hairDots[i] = base.Button{
+				TestID: fmt.Sprintf("wardrobe-hair-%d", hIdx),
+				OnPress: func(core.PressEvent) {
+					if a.session != nil {
+						_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetHairColor, Arg: hIdx})
+					}
+				},
+				StyleFunc: func() core.Style {
+					sel := a.lobbyAppearance.Get().HairColor == hIdx
+					bdr := aeCreamBorder
+					bw := core.Points(1)
+					if sel {
+						bdr = aeGoldBorder
+						bw = 2.2
+					}
+					return core.Style{Width: core.Pt(20), Height: core.Pt(20), CornerRadius: 10, Background: core.RGB(hex), BorderWidth: bw, BorderColor: bdr}
+				},
+			}
+		}
+
+		eyeDots := make([]core.Node, len(toonchar.EyePalettes))
+		for i, ep := range toonchar.EyePalettes {
+			eIdx := uint8(i)
+			hex := ep.Hex
+			eyeDots[i] = base.Button{
+				TestID: fmt.Sprintf("wardrobe-eye-%d", eIdx),
+				OnPress: func(core.PressEvent) {
+					if a.session != nil {
+						_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetEyeColor, Arg: eIdx})
+					}
+				},
+				StyleFunc: func() core.Style {
+					sel := a.lobbyAppearance.Get().EyeColor == eIdx
+					bdr := aeCreamBorder
+					bw := core.Points(1)
+					if sel {
+						bdr = aeGoldBorder
+						bw = 2.2
+					}
+					return core.Style{Width: core.Pt(20), Height: core.Pt(20), CornerRadius: 10, Background: core.RGB(hex), BorderWidth: bw, BorderColor: bdr}
+				},
+			}
+		}
+
+		return core.Scroll{
+			TestID: "char-wardrobe-panel",
+			Style:  core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH)},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Gap: 6, Padding: core.Edges{Bottom: 6}},
+					Children: append([]core.Node{
+						core.Text{Content: "时装衣橱（点击实时换装）", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+					}, append(outfitCards,
+						core.Text{Content: "配饰显隐", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 4}}},
+						core.View{
+							Style: core.Style{Direction: core.Row, Gap: 4},
+							Children: []core.Node{
+								cosmeticToggle("wardrobe-toggle-helm", "头饰", 0),
+								cosmeticToggle("wardrobe-toggle-cloak", "披风", 1),
+								cosmeticToggle("wardrobe-toggle-shoulders", "肩甲", 2),
+							},
+						},
+						core.Text{Content: "武器幻化", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 4}}},
+						core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 4}, Children: weaponChips},
+						core.Text{Content: "发色", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 4}}},
+						core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5}, Children: hairDots},
+						core.Text{Content: "瞳色", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 2}}},
+						core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5}, Children: eyeDots},
+					)...),
+				},
+			},
+		}
+	}
+
 	// Minimal borderless camera glyph buttons (<  >  -  +  o) floating over sunlit sky studio floor.
 	camBtn := func(testID, label string, onPress func()) core.Node {
 		return base.Button{
@@ -627,7 +933,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					}
 				},
 				OnFrame: func(frame *gpu.Frame) {
-					if err := pd.draw(frame, a.activeClassIdx(), a.activeGender(), a.activeAppearance(), a.charOrbitYaw, a.charZoom, time.Now()); err != nil {
+					if err := pd.draw(frame, a.activeClassIdx(), a.activeGender(), a.activeAppearance(), a.activeGearVisual(), a.charOrbitYaw, a.charZoom, time.Now()); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("Paperdoll GPU draw failed: %v", err))
 					}
 				},
@@ -906,6 +1212,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											core.Show{When: func() bool { return a.charTab.Get() == 1 }, Then: func(*core.Scope) core.Node { return rightAttributesCol() }},
 											core.Show{When: func() bool { return a.charTab.Get() == 2 }, Then: func(*core.Scope) core.Node { return rightReputationCol() }},
 											core.Show{When: func() bool { return a.charTab.Get() == 3 }, Then: func(*core.Scope) core.Node { return rightCurrencyCol() }},
+											core.Show{When: func() bool { return a.charTab.Get() == 4 }, Then: func(*core.Scope) core.Node { return rightWardrobeCol() }},
 										},
 									},
 								},
@@ -953,7 +1260,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						},
 					},
 
-					// Exterior Right Vertical Tabs (Paperdoll Gear / Attributes / Reputation / Currency)
+					// Exterior Right Vertical Tabs (Paperdoll Gear / Attributes / Reputation / Currency / Wardrobe)
 					core.View{
 						Style: core.Style{Padding: core.Edges{Top: 22}, Gap: 4},
 						Children: []core.Node{
@@ -961,6 +1268,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							exteriorTab(1, "属\n性"),
 							exteriorTab(2, "声\n望"),
 							exteriorTab(3, "货\n币"),
+							exteriorTab(4, "外\n观"),
 						},
 					},
 

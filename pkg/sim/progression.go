@@ -159,6 +159,75 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, "Open Forge tab to craft")
 		}
 
+	case protocol.CmdSetOutfit:
+		if p.profile == nil {
+			return
+		}
+		outfitIdx := cmd.Arg % 8
+		mask := p.profile.UnlockedOutfits | protocol.DefaultUnlockedOutfits
+		if mask&(1<<outfitIdx) == 0 {
+			w.markProfileDirty(p.peerID, "Unlock this outfit in Shop or Wardrobe first")
+			return
+		}
+		p.appearance.OutfitColor = outfitIdx
+		p.appearance = p.appearance.Normalize()
+		p.profile.Appearance = p.appearance
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Changed outfit")
+
+	case protocol.CmdSetHairColor:
+		if p.profile == nil {
+			return
+		}
+		p.appearance.HairColor = cmd.Arg % 8
+		p.appearance = p.appearance.Normalize()
+		p.profile.Appearance = p.appearance
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Updated hair color")
+
+	case protocol.CmdSetEyeColor:
+		if p.profile == nil {
+			return
+		}
+		p.appearance.EyeColor = cmd.Arg % 8
+		p.appearance = p.appearance.Normalize()
+		p.profile.Appearance = p.appearance
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Updated eye color")
+
+	case protocol.CmdToggleCosmetic:
+		if p.profile == nil {
+			return
+		}
+		bit := uint8(1 << (cmd.Arg % 3))
+		p.appearance.CosmeticFlags ^= bit
+		p.appearance = p.appearance.Normalize()
+		p.profile.Appearance = p.appearance
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Updated cosmetic visibility")
+
+	case protocol.CmdSetWeaponSkin:
+		if p.profile == nil {
+			return
+		}
+		p.appearance.WeaponSkin = cmd.Arg % 7
+		p.appearance = p.appearance.Normalize()
+		p.profile.Appearance = p.appearance
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Updated weapon transmog")
+
+	case protocol.CmdUnlockOutfit:
+		if p.profile == nil {
+			return
+		}
+		outfitIdx := cmd.Arg % 8
+		p.profile.UnlockedOutfits = (p.profile.UnlockedOutfits | protocol.DefaultUnlockedOutfits) | (1 << outfitIdx)
+		p.appearance.OutfitColor = outfitIdx
+		p.appearance = p.appearance.Normalize()
+		p.profile.Appearance = p.appearance
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Unlocked and equipped new outfit")
+
 	case protocol.CmdEnterDungeon:
 		w.enterDungeon(cmd.Arg)
 
@@ -663,6 +732,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Bag:             bag,
 		Quests:          quests,
 		LastNotice:      notice,
+		UnlockedOutfits: prof.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
 	}
 }
 
