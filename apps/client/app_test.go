@@ -874,6 +874,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected Hub to connect with selfHP and auto-targeted nearby mob, got %+v", state.hud.Get())
 	}
 
+	playerFrame := app.Find("id:hud-player-frame")
 	hpBar := app.Find("id:hud-hp-bar")
 	hpFill := app.Find("id:hud-hp-fill")
 	xpBar := app.Find("id:hud-xp-bar")
@@ -882,6 +883,9 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	targetFrame := app.Find("id:target-unit-frame")
 	targetHP := app.Find("id:target-hp-bar")
 
+	if pfB := playerFrame.Bounds(); pfB.Origin.X > 60 || pfB.Origin.Y > 60 {
+		t.Fatalf("expected WoW Player Unit Frame docked at top-left, got %+v", pfB)
+	}
 	if hpBar.Bounds().Size.Width <= 0 || hpFill.Bounds().Size.Width <= 0 {
 		t.Fatalf("expected non-zero player HP bar geometry: bar=%+v fill=%+v", hpBar.Bounds(), hpFill.Bounds())
 	}

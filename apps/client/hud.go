@@ -277,11 +277,219 @@ func (a *clientApp) hudOverlay() core.Node {
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStart, Gap: 12},
 				Children: []core.Node{
-					// Top-Left: Party members & compact clickable Quest Tracker
+					// Top-Left: Classic WoW Player Unit Frame (Avatar + HP/MP/Stamina), Party members & Quest Tracker
 					core.View{
 						PointerEvents: core.PointerEventsBoxNone,
 						Style:         core.Style{AlignItems: core.AlignStart, Gap: 6},
 						Children: []core.Node{
+							core.View{
+								TestID:        "hud-player-frame",
+								PointerEvents: core.PointerEventsBoxNone,
+								Style: core.Style{
+									Width:        core.Pt(272),
+									Direction:    core.Row,
+									AlignItems:   core.AlignCenter,
+									Background:   core.RGBA(0x0b0e1a, 0.90),
+									BorderWidth:  1.2,
+									BorderColor:  core.RGBA(0xfcd34d, 0.52),
+									CornerRadius: 10,
+									Padding:      core.Symmetric(7, 9),
+									Gap:          9,
+								},
+								Children: []core.Node{
+									base.Button{
+										TestID: "hud-portrait-btn",
+										OnPress: func(core.PressEvent) {
+											open := !a.charOpen.Get()
+											a.closeAllModals()
+											a.charOpen.Set(open)
+										},
+										Style: core.Style{AlignItems: core.AlignCenter, Gap: 2},
+										Children: []core.Node{
+											core.Image{
+												TestID: "hud-hero-portrait",
+												SourceFunc: func() core.ImageSource {
+													return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
+												},
+												Style: core.Style{
+													Width:        core.Pt(46),
+													Height:       core.Pt(46),
+													CornerRadius: 23,
+													BorderWidth:  1.5,
+													BorderColor:  core.RGB(0xfcd34d),
+													Overflow:     core.Hidden,
+												},
+											},
+											core.View{
+												Style: core.Style{
+													Background:   core.RGBA(0x78350f, 0.96),
+													BorderWidth:  1,
+													BorderColor:  core.RGB(0xfde047),
+													CornerRadius: 6,
+													Padding:      core.Symmetric(1, 5),
+												},
+												Children: []core.Node{
+													core.Text{
+														TestID: "hud-level-badge",
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															lvl := vm.level
+															if lvl < 1 {
+																lvl = 1
+															}
+															return fmt.Sprintf("Lv.%d", lvl)
+														},
+														Style: textStyle(9.5, core.RGB(0xfef08a)),
+													},
+												},
+											},
+										},
+									},
+									core.View{
+										Style: core.Style{Width: core.Pt(196), Gap: 4},
+										Children: []core.Node{
+											core.Text{
+												TestID: "player-vitals",
+												ContentFunc: func() string {
+													vm := a.hud.Get()
+													status := fmt.Sprintf("%s · %s", a.activeHeroName(), vm.className)
+													if vm.gliding {
+														status += " [风之翼]"
+													}
+													if vm.shielded {
+														status += " [护盾]"
+													}
+													if vm.cursed {
+														status += " [诅咒]"
+													}
+													return status
+												},
+												Style: core.Style{
+													Color:         core.RGB(0xf8fafc),
+													FontSize:      11.5,
+													FontWeight:    core.FontWeightBold,
+													NumberOfLines: 1,
+													TextOverflow:  core.EllipsizeTail,
+												},
+											},
+											// Prominent WoW Player HP bar with overlaid HP/MaxHP readout
+											core.View{
+												TestID: "hud-hp-bar",
+												Style: core.Style{
+													Width:          core.Pt(196),
+													Height:         core.Pt(16),
+													Background:     core.RGBA(0x111827, 0.96),
+													BorderWidth:    1,
+													BorderColor:    core.RGBA(0x4ade80, 0.45),
+													CornerRadius:   4,
+													Overflow:       core.Hidden,
+													JustifyContent: core.JustifyCenter,
+													AlignItems:     core.AlignCenter,
+												},
+												Children: []core.Node{
+													core.View{
+														TestID: "hud-hp-fill",
+														StyleFunc: func() core.Style {
+															vm := a.hud.Get()
+															pct := fillPercent(vm.selfHP, vm.selfMaxHP)
+															col := core.RGB(0x16a34a)
+															if pct < 35 {
+																col = core.RGB(0xdc2626)
+															} else if pct < 65 {
+																col = core.RGB(0xd97706)
+															}
+															return core.Style{
+																Position:   core.Absolute,
+																Top:        core.Pt(0),
+																Left:       core.Pt(0),
+																Width:      core.Pt(core.Points(196 * pct / 100)),
+																Height:     core.Pt(16),
+																Background: col,
+															}
+														},
+													},
+													core.Text{
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															return fmt.Sprintf("%d / %d", vm.selfHP, vm.selfMaxHP)
+														},
+														Style: textStyle(10, core.RGB(0xffffff)),
+													},
+												},
+											},
+											// Mana bar with overlaid MP/MaxMP readout
+											core.View{
+												TestID: "hud-mp-bar",
+												Style: core.Style{
+													Width:          core.Pt(196),
+													Height:         core.Pt(12),
+													Background:     core.RGBA(0x111827, 0.95),
+													BorderWidth:    1,
+													BorderColor:    core.RGBA(0x38bdf8, 0.35),
+													CornerRadius:   4,
+													Overflow:       core.Hidden,
+													JustifyContent: core.JustifyCenter,
+													AlignItems:     core.AlignCenter,
+												},
+												Children: []core.Node{
+													core.View{
+														StyleFunc: func() core.Style {
+															vm := a.hud.Get()
+															return core.Style{
+																Position:   core.Absolute,
+																Top:        core.Pt(0),
+																Left:       core.Pt(0),
+																Width:      core.Pt(core.Points(196 * fillPercent(vm.selfMana, vm.selfMaxMP) / 100)),
+																Height:     core.Pt(12),
+																Background: core.RGB(0x0284c7),
+															}
+														},
+													},
+													core.Text{
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															return fmt.Sprintf("%d / %d", vm.selfMana, vm.selfMaxMP)
+														},
+														Style: textStyle(8.5, core.RGB(0xe0f2fe)),
+													},
+												},
+											},
+											// Stamina bar (Sprint / Dodge-Dash / Wind-Gliding)
+											core.View{
+												Style: core.Style{
+													Width:        core.Pt(196),
+													Height:       core.Pt(4),
+													Background:   core.RGBA(0x1e293b, 0.95),
+													CornerRadius: 2,
+													Overflow:     core.Hidden,
+												},
+												Children: []core.Node{
+													core.View{
+														StyleFunc: func() core.Style {
+															vm := a.hud.Get()
+															pct := float32(100)
+															if vm.selfMaxStam > 0 {
+																pct = vm.selfStamina / vm.selfMaxStam * 100
+																if pct < 0 {
+																	pct = 0
+																}
+																if pct > 100 {
+																	pct = 100
+																}
+															}
+															return core.Style{
+																Width:      core.Pt(core.Points(196 * pct / 100)),
+																Height:     core.Pt(4),
+																Background: core.RGB(0xfbbf24),
+															}
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
 							partyRow(0),
 							partyRow(1),
 							partyRow(2),
@@ -702,195 +910,55 @@ func (a *clientApp) hudOverlay() core.Node {
 									}
 								},
 							},
-							core.View{
-								TestID:        "hud-player-frame",
-								PointerEvents: core.PointerEventsBoxNone,
-								Style: core.Style{
-									Width:        core.Pt(476),
-									Direction:    core.Row,
-									AlignItems:   core.AlignCenter,
-									Background:   core.RGBA(0x0f172a, 0.88),
-									BorderWidth:  1.2,
-									BorderColor:  core.RGBA(0xfcd34d, 0.48),
-									CornerRadius: 11,
-									Padding:      core.Symmetric(8, 11),
-									Gap:          10,
-								},
-								Children: []core.Node{
-									base.Button{
-										TestID: "hud-portrait-btn",
-										OnPress: func(core.PressEvent) {
-											open := !a.charOpen.Get()
-											a.closeAllModals()
-											a.charOpen.Set(open)
+							// Compact WoW Cast Bar (visible only while casting a skill)
+							core.Show{
+								When: func() bool { return a.hud.Get().castSlot > 0 },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										PointerEvents: core.PointerEventsNone,
+										Style: core.Style{
+											Width:          core.Pt(260),
+											Height:         core.Pt(18),
+											Background:     core.RGBA(0x0b0e1a, 0.90),
+											BorderWidth:    1,
+											BorderColor:    core.RGBA(0xfbbf24, 0.65),
+											CornerRadius:   5,
+											Overflow:       core.Hidden,
+											JustifyContent: core.JustifyCenter,
+											AlignItems:     core.AlignCenter,
 										},
-										Style: core.Style{AlignItems: core.AlignCenter, Gap: 3},
-										Children: []core.Node{
-											core.Image{
-												TestID: "hud-hero-portrait",
-												SourceFunc: func() core.ImageSource {
-													return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
-												},
-												Style: core.Style{
-													Width:        core.Pt(46),
-													Height:       core.Pt(46),
-													CornerRadius: 23,
-													BorderWidth:  1.5,
-													BorderColor:  core.RGB(0xfcd34d),
-													Overflow:     core.Hidden,
-												},
-											},
-											core.View{
-												Style: core.Style{
-													Background:   core.RGBA(0x78350f, 0.96),
-													BorderWidth:  1,
-													BorderColor:  core.RGB(0xfde047),
-													CornerRadius: 6,
-													Padding:      core.Symmetric(1, 6),
-												},
-												Children: []core.Node{
-													core.Text{
-														TestID: "hud-level-badge",
-														ContentFunc: func() string {
-															vm := a.hud.Get()
-															lvl := vm.level
-															if lvl < 1 {
-																lvl = 1
-															}
-															return fmt.Sprintf("Lv.%d", lvl)
-														},
-														Style: textStyle(10, core.RGB(0xfef08a)),
-													},
-												},
-											},
-										},
-									},
-									core.View{
-										Style: core.Style{Width: core.Pt(396), Gap: 5},
 										Children: []core.Node{
 											core.View{
-												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-												Children: []core.Node{
-													core.Text{
-														TestID: "player-vitals",
-														ContentFunc: func() string {
-															vm := a.hud.Get()
-															status := fmt.Sprintf("%s  ·  生命 %d/%d  ·  法力 %d/%d", vm.className, vm.selfHP, vm.selfMaxHP, vm.selfMana, vm.selfMaxMP)
-															if vm.gliding {
-																status += "  [风之翼]"
-															}
-															if vm.shielded {
-																status += "  [护盾]"
-															}
-															if vm.cursed {
-																status += "  [诅咒]"
-															}
-															return status
-														},
-														Style: textStyle(12, core.RGB(0xf8fafc)),
-													},
-													core.Text{
-														ContentFunc: func() string {
-															vm := a.hud.Get()
-															if vm.castSlot > 0 {
-																return fmt.Sprintf("吟唱 %s %.0f%%", vm.skillLabels[vm.castSlot-1], vm.castProg*100)
-															}
-															return ""
-														},
-														Style: textStyle(11, core.RGB(0xfde047)),
-													},
+												StyleFunc: func() core.Style {
+													prog := a.hud.Get().castProg
+													if prog < 0 {
+														prog = 0
+													}
+													if prog > 1 {
+														prog = 1
+													}
+													return core.Style{
+														Position:   core.Absolute,
+														Top:        core.Pt(0),
+														Left:       core.Pt(0),
+														Width:      core.Pt(core.Points(260 * prog)),
+														Height:     core.Pt(18),
+														Background: core.RGB(0xd97706),
+													}
 												},
 											},
-											// Prominent Player HP bar (12px tall, explicit pixel fill)
-											core.View{
-												TestID: "hud-hp-bar",
-												Style: core.Style{
-													Width:        core.Pt(396),
-													Height:       core.Pt(12),
-													Background:   core.RGBA(0x1e293b, 0.96),
-													BorderWidth:  1,
-													BorderColor:  core.RGBA(0x4ade80, 0.42),
-													CornerRadius: 6,
-													Overflow:     core.Hidden,
+											core.Text{
+												ContentFunc: func() string {
+													vm := a.hud.Get()
+													if vm.castSlot > 0 && int(vm.castSlot) <= len(vm.skillLabels) {
+														return fmt.Sprintf("吟唱 %s %.0f%%", vm.skillLabels[vm.castSlot-1], vm.castProg*100)
+													}
+													return ""
 												},
-												Children: []core.Node{
-													core.View{
-														TestID: "hud-hp-fill",
-														StyleFunc: func() core.Style {
-															vm := a.hud.Get()
-															pct := fillPercent(vm.selfHP, vm.selfMaxHP)
-															col := core.RGB(0x22c55e)
-															if pct < 35 {
-																col = core.RGB(0xef4444)
-															} else if pct < 65 {
-																col = core.RGB(0xf59e0b)
-															}
-															return core.Style{
-																Width:      core.Pt(core.Points(396 * pct / 100)),
-																Height:     core.Pt(12),
-																Background: col,
-															}
-														},
-													},
-												},
-											},
-											// Mana bar
-											core.View{
-												TestID: "hud-mp-bar",
-												Style: core.Style{
-													Width:        core.Pt(396),
-													Height:       core.Pt(7),
-													Background:   core.RGBA(0x1e293b, 0.95),
-													CornerRadius: 4,
-													Overflow:     core.Hidden,
-												},
-												Children: []core.Node{
-													core.View{
-														StyleFunc: func() core.Style {
-															vm := a.hud.Get()
-															return core.Style{
-																Width:      core.Pt(core.Points(396 * fillPercent(vm.selfMana, vm.selfMaxMP) / 100)),
-																Height:     core.Pt(7),
-																Background: core.RGB(0x38bdf8),
-															}
-														},
-													},
-												},
-											},
-											// Stamina bar (Sprint / Dodge-Dash / Wind-Gliding)
-											core.View{
-												Style: core.Style{
-													Width:        core.Pt(396),
-													Height:       core.Pt(5),
-													Background:   core.RGBA(0x1e293b, 0.95),
-													CornerRadius: 3,
-													Overflow:     core.Hidden,
-												},
-												Children: []core.Node{
-													core.View{
-														StyleFunc: func() core.Style {
-															vm := a.hud.Get()
-															pct := float32(100)
-															if vm.selfMaxStam > 0 {
-																pct = vm.selfStamina / vm.selfMaxStam * 100
-																if pct < 0 {
-																	pct = 0
-																}
-																if pct > 100 {
-																	pct = 100
-																}
-															}
-															return core.Style{
-																Width:      core.Pt(core.Points(396 * pct / 100)),
-																Height:     core.Pt(5),
-																Background: core.RGB(0xfbbf24),
-															}
-														},
-													},
-												},
+												Style: textStyle(10.5, core.RGB(0xfef08a)),
 											},
 										},
-									},
+									}
 								},
 							},
 							core.View{
