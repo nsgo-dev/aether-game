@@ -58,11 +58,22 @@ type vrmLookMats struct {
 	shoeMat  *render3d.GPUToonMaterial
 }
 
-type outfitEnvMatSet struct {
-	cloak *toonchar.EnvMaterial
-	trim  *toonchar.EnvMaterial
-	gem   *toonchar.EnvMaterial
-	armor *toonchar.EnvMaterial
+type vrmWardrobeGPUMeshes struct {
+	dress      *render3d.GPUSkinnedMesh
+	boots      *render3d.GPUSkinnedMesh
+	helm       *render3d.GPUSkinnedMesh
+	pauldrons  *render3d.GPUSkinnedMesh
+	cloak      *render3d.GPUSkinnedMesh
+	beltBrooch *render3d.GPUSkinnedMesh
+	weapons    map[string]*render3d.GPUSkinnedMesh
+}
+
+type vrmWardrobeMatSet struct {
+	dress   *render3d.GPUToonMaterial
+	boots   *render3d.GPUToonMaterial
+	gear    *render3d.GPUToonMaterial
+	cloak   *render3d.GPUToonMaterial
+	weapons map[string]*render3d.GPUToonMaterial
 }
 
 // vrmWearSpec holds all resolved 3D clothing & equipment visual parameters for
@@ -83,24 +94,190 @@ type vrmWearSpec struct {
 	showChest     bool
 }
 
-type gearAttachmentMeshes struct {
-	box      *render3d.GPUMesh
-	crystal  *render3d.GPUMesh
-	thinRing *render3d.GPUMesh
-	sphere   *render3d.GPUMesh
-	cone     *render3d.GPUMesh
+func hexToRGBU8(hex uint32) [3]uint8 {
+	return [3]uint8{uint8((hex >> 16) & 0xff), uint8((hex >> 8) & 0xff), uint8(hex & 0xff)}
 }
 
-type gearAttachmentMats struct {
-	cloak  *toonchar.EnvMaterial
-	trim   *toonchar.EnvMaterial
-	gem    *toonchar.EnvMaterial
-	armor  *toonchar.EnvMaterial
-	wood   *toonchar.EnvMaterial
-	ivory  *toonchar.EnvMaterial
-	blade  *toonchar.EnvMaterial
-	frost  *toonchar.EnvMaterial
-	astral *toonchar.EnvMaterial
+func (w vrmWearSpec) outfitPalette() toonchar.VRMOutfitPalette {
+	return toonchar.VRMOutfitPalette{
+		TopRGB:   hexToRGBU8(w.topHex),
+		SkirtRGB: hexToRGBU8(w.skirtHex),
+		CloakRGB: hexToRGBU8(w.cloakHex),
+		TrimRGB:  hexToRGBU8(w.trimHex),
+		GemRGB:   hexToRGBU8(w.gemHex),
+		ShoeRGB:  hexToRGBU8(w.shoeHex),
+	}
+}
+
+func (w vrmWearSpec) paletteKey() uint64 {
+	return (uint64(w.topHex) << 40) ^ (uint64(w.skirtHex) << 24) ^ (uint64(w.cloakHex) << 12) ^ uint64(w.trimHex) ^ uint64(w.shoeHex) ^ uint64(w.gemHex)
+}
+
+func uploadVRMWardrobeGPUMeshes(cx *core.Scope, dev *gpu.Device, rig *toonchar.RigBundle, prefix string) *vrmWardrobeGPUMeshes {
+	cpu := toonchar.BuildVRMWardrobeMeshes(rig)
+	up := func(name string, m render3d.SkinnedMesh) *render3d.GPUSkinnedMesh {
+		gm, err := render3d.UploadSkinnedMesh(cx, dev, m, render3d.MeshUpload{
+			Label:    prefix + "." + name,
+			Retained: true,
+		})
+		if err != nil {
+			return nil
+		}
+		return gm
+	}
+	wm := &vrmWardrobeGPUMeshes{
+		dress:      up("dress", cpu.Dress),
+		boots:      up("boots", cpu.Boots),
+		helm:       up("helm", cpu.Helm),
+		pauldrons:  up("pauldrons", cpu.Pauldrons),
+		cloak:      up("cloak", cpu.Cloak),
+		beltBrooch: up("belt", cpu.BeltBrooch),
+		weapons:    make(map[string]*render3d.GPUSkinnedMesh, len(cpu.Weapons)),
+	}
+	for k, m := range cpu.Weapons {
+		if gm := up("weapon."+k, m); gm != nil {
+			wm.weapons[k] = gm
+		}
+	}
+	return wm
+}
+
+func resolveVRMWardrobeMats(
+	cx *core.Scope,
+	dev *gpu.Device,
+	charPipe *toonchar.Renderer,
+	defaults *render3d.MaterialDefaults,
+	rampTex *render3d.GPUTexture,
+	cache map[uint64]*vrmWardrobeMatSet,
+	wear vrmWearSpec,
+	outlineW float32,
+	prefix string,
+) *vrmWardrobeMatSet {
+	key := wear.paletteKey()
+	set, ok := cache[key]
+	if !ok {
+		pal := wear.outfitPalette()
+		mkMat := func(label string, img image.Image, specPow float32, outW float32) *render3d.GPUToonMaterial {
+			tex, err := render3d.UploadTexture(cx, dev, img, render3d.TextureUpload{
+				Label:    prefix + ".tex." + label,
+				SRGB:     true,
+				Retained: true,
+			})
+			if err != nil {
+				return nil
+			}
+			m := render3d.DefaultToonMaterial()
+			m.BaseColorFactor = [4]float32{1, 1, 1, 1}
+			m.BaseColorTexture = tex
+			m.RampTexture = rampTex
+			m.ShadowColor = [3]float32{0.76, 0.78, 0.88}
+			m.RimColor = [3]float32{0.34, 0.42, 0.56}
+			m.RimThreshold = 0.74
+			m.RimSmoothness = 0.14
+			m.SpecularColor = [3]float32{0.24, 0.24, 0.28}
+			m.SpecularThreshold = 0.84
+			m.SpecularSmoothness = 0.08
+			m.SpecularPower = specPow
+			m.OutlineWidth = outW
+			m.OutlineColor = [4]float32{0.16, 0.17, 0.28, 1}
+			m.OutlineClipSpace = outW > 0
+			gm, err := charPipe.NewMaterial(cx, dev, defaults, m, prefix+".mat."+label)
+			if err != nil {
+				return nil
+			}
+			return gm
+		}
+		set = &vrmWardrobeMatSet{
+			dress:   mkMat("dress", toonchar.BuildVRMWardrobeTexture(pal), 22, outlineW),
+			boots:   mkMat("boots", toonchar.BuildVRMBootsTexture(pal), 32, outlineW),
+			gear:    mkMat("gear", toonchar.BuildVRMGearTexture(pal, false), 42, outlineW*0.85),
+			cloak:   mkMat("cloak", toonchar.BuildVRMGearTexture(pal, true), 18, outlineW*0.85),
+			weapons: make(map[string]*render3d.GPUToonMaterial),
+		}
+		cache[key] = set
+	}
+	// Lazily compile the weapon toon material on demand for the equipped weapon kind.
+	if wear.weaponKind != "" {
+		if _, hasW := set.weapons[wear.weaponKind]; !hasW {
+			pal := wear.outfitPalette()
+			tex, err := render3d.UploadTexture(cx, dev, toonchar.BuildVRMWeaponTexture(wear.weaponKind, pal), render3d.TextureUpload{
+				Label:    prefix + ".tex.weapon." + wear.weaponKind,
+				SRGB:     true,
+				Retained: true,
+			})
+			if err == nil {
+				m := render3d.DefaultToonMaterial()
+				m.BaseColorFactor = [4]float32{1, 1, 1, 1}
+				m.BaseColorTexture = tex
+				m.RampTexture = rampTex
+				m.ShadowColor = [3]float32{0.72, 0.76, 0.88}
+				m.RimColor = [3]float32{0.52, 0.64, 0.88}
+				m.RimThreshold = 0.68
+				m.RimSmoothness = 0.14
+				m.SpecularColor = [3]float32{0.42, 0.44, 0.52}
+				m.SpecularThreshold = 0.78
+				m.SpecularSmoothness = 0.08
+				m.SpecularPower = 48
+				m.OutlineWidth = outlineW * 0.85
+				m.OutlineColor = [4]float32{0.14, 0.15, 0.26, 1}
+				m.OutlineClipSpace = outlineW > 0
+				if gm, err := charPipe.NewMaterial(cx, dev, defaults, m, prefix+".mat.weapon."+wear.weaponKind); err == nil {
+					set.weapons[wear.weaponKind] = gm
+				}
+			}
+		}
+	}
+	return set
+}
+
+func appendVRMWardrobeDraws(
+	dst []toonchar.Draw,
+	meshes *vrmWardrobeGPUMeshes,
+	mats *vrmWardrobeMatSet,
+	skinPal *render3d.GPUSkinPalette,
+	wear vrmWearSpec,
+	shielded bool,
+	shieldMat *render3d.GPUToonMaterial,
+) []toonchar.Draw {
+	if meshes == nil || mats == nil || skinPal == nil {
+		return dst
+	}
+	pick := func(m *render3d.GPUToonMaterial) *render3d.GPUToonMaterial {
+		if shielded && shieldMat != nil {
+			return shieldMat
+		}
+		return m
+	}
+	emit := func(mesh *render3d.GPUSkinnedMesh, mat *render3d.GPUToonMaterial) {
+		if mesh == nil || mat == nil {
+			return
+		}
+		dst = append(dst, toonchar.Draw{
+			Mesh:        mesh,
+			Material:    pick(mat),
+			SkinPalette: skinPal,
+		})
+	}
+	emit(meshes.dress, mats.dress)
+	emit(meshes.boots, mats.boots)
+	if wear.showHelm {
+		emit(meshes.helm, mats.gear)
+	}
+	if wear.showShoulders {
+		emit(meshes.pauldrons, mats.gear)
+	}
+	if wear.showCloak {
+		emit(meshes.cloak, mats.cloak)
+	}
+	if wear.showChest {
+		emit(meshes.beltBrooch, mats.gear)
+	}
+	if wear.weaponKind != "" {
+		if wm := meshes.weapons[wear.weaponKind]; wm != nil {
+			emit(wm, mats.weapons[wear.weaponKind])
+		}
+	}
+	return dst
 }
 
 func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, inLobby bool, lobbyPreset int) vrmWearSpec {
@@ -226,7 +403,8 @@ func (r *toonRenderer) setupAeloriaAssets(
 	r.vrmRig = vrm.Rig
 	r.vrmParts = make([]vrmGPUPart, 0, len(vrm.Parts))
 	r.vrmLooks = make(map[vrmLookKey]*vrmLookMats)
-	r.vrmOutfitEnv = make(map[uint64]*outfitEnvMatSet)
+	r.vrmWardrobe = uploadVRMWardrobeGPUMeshes(cx, dev, vrm.Rig, "world.wardrobe")
+	r.vrmWardrobeMats = make(map[uint64]*vrmWardrobeMatSet)
 	for i, part := range vrm.Parts {
 		gpuMesh, err := render3d.UploadSkinnedMesh(cx, dev, part.Mesh, render3d.MeshUpload{
 			Label:    fmt.Sprintf("vrm.part.%d.%s", i, part.Name),
@@ -326,40 +504,9 @@ func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex, topHex, 
 	return look
 }
 
-func (r *toonRenderer) resolveOutfitEnvMats(dev *gpu.Device, wear vrmWearSpec) *outfitEnvMatSet {
-	key := (uint64(wear.cloakHex) << 32) ^ (uint64(wear.trimHex) << 16) ^ uint64(wear.gemHex) ^ uint64(wear.topHex)
-	if cached, ok := r.vrmOutfitEnv[key]; ok {
-		return cached
-	}
-	mk := func(label string, hex uint32, emissive float32) *toonchar.EnvMaterial {
-		c := hexToRGB3(hex)
-		m, err := r.envPipe.NewMaterial(r.cx, dev, r.defaults, toonchar.EnvMaterialDesc{
-			BaseColor:    [4]float32{c[0], c[1], c[2], 1},
-			ShadowColor:  [3]float32{c[0] * 0.62, c[1] * 0.62, c[2] * 0.72},
-			SpecStrength: 0.35,
-			RimColor:     [3]float32{0.85, 0.90, 1.0},
-			RimPower:     3.2,
-			Emissive:     emissive,
-			FogStrength:  0.15,
-		}, label)
-		if err != nil {
-			return r.matGoldFX
-		}
-		return m
-	}
-	set := &outfitEnvMatSet{
-		cloak: mk("outfit.cloak", wear.cloakHex, 0.08),
-		trim:  mk("outfit.trim", wear.trimHex, 0.25),
-		gem:   mk("outfit.gem", wear.gemHex, 0.85),
-		armor: mk("outfit.armor", wear.topHex, 0.12),
-	}
-	r.vrmOutfitEnv[key] = set
-	return set
-}
-
-// appendVRMCharacterDraws emits all 13 VRM anime submeshes with full 5-part
-// wardrobe dyeing plus bone-attached 3D crown, pauldrons, cloak, chest brooch,
-// and class/transmog weapon held in VRMRightHand.
+// appendVRMCharacterDraws emits the VRM anime face/hair/skin submeshes paired with
+// smooth cel-shaded fantasy RPG dress, boots, tiara, pauldrons, cloak, sash, and
+// sculpted weapons all rendered through the unified charPipe anime cel-shader.
 func (r *toonRenderer) appendVRMCharacterDraws(
 	dev *gpu.Device,
 	anim *peerAnimState,
@@ -380,7 +527,11 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 		return false
 	}
 	look := r.resolveVRMLook(dev, wear.hairHex, wear.eyeHex, wear.topHex, wear.skirtHex, wear.shoeHex)
+	replaceModernClothes := r.vrmWardrobe != nil
 	for _, part := range r.vrmParts {
+		if replaceModernClothes && (part.role == toonchar.VRMPartTop || part.role == toonchar.VRMPartSkirt || part.role == toonchar.VRMPartShoes) {
+			continue
+		}
 		mat := part.defaultMat
 		if shielded && part.role != toonchar.VRMPartFaceDecal && part.role != toonchar.VRMPartIris {
 			mat = r.matShieldChar
@@ -416,348 +567,11 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 		})
 	}
 
-	envSet := r.resolveOutfitEnvMats(dev, wear)
-	r.envDraws = appendGearAttachmentEnvDraws(
-		r.envDraws,
-		anim.vrmAnim,
-		st.Time,
-		st.Speed,
-		wear,
-		gearAttachmentMeshes{
-			box:      r.boxMesh,
-			crystal:  r.crystalMesh,
-			thinRing: r.thinRingMesh,
-			sphere:   r.sphereMesh,
-			cone:     r.coneMesh,
-		},
-		gearAttachmentMats{
-			cloak:  envSet.cloak,
-			trim:   envSet.trim,
-			gem:    envSet.gem,
-			armor:  envSet.armor,
-			wood:   r.matTreeTrunk,
-			ivory:  r.matCastleWhite,
-			blade:  r.matAltarFloor,
-			frost:  r.matCrystal,
-			astral: r.matArcaneFX,
-		},
-	)
+	if r.vrmWardrobe != nil {
+		wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobeMats, wear, 0.0016, "world.wardrobe")
+		r.charDraws = appendVRMWardrobeDraws(r.charDraws, r.vrmWardrobe, wMats, anim.palette, wear, shielded, r.matShieldChar)
+	}
 	return true
-}
-
-// appendGearAttachmentEnvDraws builds all bone-attached 3D equipment & costume
-// pieces (crown/helm, pauldrons, flowing cloak, chest brooch, and weapons) so
-// both the open-world renderer and the Character Paperdoll 3D studio render
-// identical live dress-up visuals.
-func appendGearAttachmentEnvDraws(
-	dst []toonchar.EnvDraw,
-	vrmAnim *toonchar.VRMAnimator,
-	elapsedSec float32,
-	speed float32,
-	wear vrmWearSpec,
-	m gearAttachmentMeshes,
-	mat gearAttachmentMats,
-) []toonchar.EnvDraw {
-	// 1. Head Circlet / Starlight Tiara (attached to VRMHead)
-	if wear.showHelm && m.thinRing != nil && m.cone != nil && m.crystal != nil {
-		headMat := vrmAnim.JointWorld(toonchar.VRMHead)
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.thinRing,
-				Material:  mat.trim,
-				Transform: headMat.Mul(math3d.Translate(math3d.Vec3{Y: 0.145, Z: 0.01})).Mul(math3d.RotateX(math.Pi/2 + 0.12)).Mul(math3d.Scale(math3d.Vec3{X: 0.128, Y: 0.128, Z: 0.25})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.cone,
-				Material:  mat.trim,
-				Transform: headMat.Mul(math3d.Translate(math3d.Vec3{X: -0.095, Y: 0.165, Z: 0.06})).Mul(math3d.RotateZ(0.45)).Mul(math3d.RotateX(-0.22)).Mul(math3d.Scale(math3d.Vec3{X: 0.036, Y: 0.115, Z: 0.036})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.cone,
-				Material:  mat.trim,
-				Transform: headMat.Mul(math3d.Translate(math3d.Vec3{X: 0.095, Y: 0.165, Z: 0.06})).Mul(math3d.RotateZ(-0.45)).Mul(math3d.RotateX(-0.22)).Mul(math3d.Scale(math3d.Vec3{X: 0.036, Y: 0.115, Z: 0.036})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.crystal,
-				Material:  mat.gem,
-				Transform: headMat.Mul(math3d.Translate(math3d.Vec3{Y: 0.175, Z: 0.125})).Mul(math3d.Scale(math3d.Vec3{X: 0.032, Y: 0.048, Z: 0.024})),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-	}
-
-	// 2. Sculpted Curved Shoulder Pauldrons (anchored to VRMUpperChest so they arch gracefully over the shoulders)
-	if wear.showShoulders && m.box != nil {
-		uChest := vrmAnim.JointWorld(toonchar.VRMUpperChest)
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.cloak,
-				Transform: uChest.Mul(math3d.Translate(math3d.Vec3{X: 0.175, Y: 0.105, Z: 0.0})).Mul(math3d.RotateZ(-0.38)).Mul(math3d.Scale(math3d.Vec3{X: 0.13, Y: 0.042, Z: 0.12})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: uChest.Mul(math3d.Translate(math3d.Vec3{X: 0.185, Y: 0.126, Z: 0.0})).Mul(math3d.RotateZ(-0.38)).Mul(math3d.Scale(math3d.Vec3{X: 0.14, Y: 0.016, Z: 0.128})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.cloak,
-				Transform: uChest.Mul(math3d.Translate(math3d.Vec3{X: -0.175, Y: 0.105, Z: 0.0})).Mul(math3d.RotateZ(0.38)).Mul(math3d.Scale(math3d.Vec3{X: 0.13, Y: 0.042, Z: 0.12})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: uChest.Mul(math3d.Translate(math3d.Vec3{X: -0.185, Y: 0.126, Z: 0.0})).Mul(math3d.RotateZ(0.38)).Mul(math3d.Scale(math3d.Vec3{X: 0.14, Y: 0.016, Z: 0.128})),
-				Blend:     toonchar.EnvOpaque,
-			},
-		)
-	}
-
-	// 3. Flowing Royal Cloak with Wind/Run Sway (attached to VRMUpperChest)
-	if wear.showCloak && m.box != nil {
-		uChest := vrmAnim.JointWorld(toonchar.VRMUpperChest)
-		sway := float32(0.14) + float32(math.Sin(float64(elapsedSec*2.4)))*0.055 + clampF32(speed*0.06, 0, 0.35)
-		capeRoot := uChest.Mul(math3d.Translate(math3d.Vec3{Y: 0.09, Z: -0.115})).Mul(math3d.RotateX(sway))
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: uChest.Mul(math3d.Translate(math3d.Vec3{Y: 0.115, Z: -0.085})).Mul(math3d.Scale(math3d.Vec3{X: 0.28, Y: 0.028, Z: 0.075})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.cloak,
-				Transform: capeRoot.Mul(math3d.Translate(math3d.Vec3{Y: -0.28})).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.58, Z: 0.025})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.cloak,
-				Transform: capeRoot.Mul(math3d.Translate(math3d.Vec3{Y: -0.62, Z: -0.022})).Mul(math3d.RotateX(sway * 0.45)).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.36, Z: 0.024})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: capeRoot.Mul(math3d.Translate(math3d.Vec3{Y: -0.78, Z: -0.045})).Mul(math3d.RotateX(sway * 0.45)).Mul(math3d.Scale(math3d.Vec3{X: 0.43, Y: 0.042, Z: 0.028})),
-				Blend:     toonchar.EnvOpaque,
-			},
-		)
-	}
-
-	// 4. Chest Emblem Brooch & Gilded Waist Sash Belt (attached to VRMChest & VRMHips)
-	if wear.showChest && m.box != nil && m.crystal != nil {
-		chest := vrmAnim.JointWorld(toonchar.VRMChest)
-		hips := vrmAnim.JointWorld(toonchar.VRMHips)
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: chest.Mul(math3d.Translate(math3d.Vec3{Y: 0.13, Z: 0.115})).Mul(math3d.Scale(math3d.Vec3{X: 0.11, Y: 0.045, Z: 0.022})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.crystal,
-				Material:  mat.gem,
-				Transform: chest.Mul(math3d.Translate(math3d.Vec3{Y: 0.13, Z: 0.132})).Mul(math3d.Scale(math3d.Vec3{X: 0.028, Y: 0.040, Z: 0.020})),
-				Blend:     toonchar.EnvAdditive,
-			},
-			// Gilded waist sash wrapping cleanly around tunic hem + front gem clasp
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: hips.Mul(math3d.Translate(math3d.Vec3{Y: 0.05, Z: 0.018})).Mul(math3d.Scale(math3d.Vec3{X: 0.34, Y: 0.038, Z: 0.275})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.crystal,
-				Material:  mat.gem,
-				Transform: hips.Mul(math3d.Translate(math3d.Vec3{Y: 0.05, Z: 0.162})).Mul(math3d.Scale(math3d.Vec3{X: 0.028, Y: 0.034, Z: 0.022})),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-	}
-
-	// 5. Equipped or Transmog Weapon (attached to VRMRightHand)
-	if wear.weaponKind != "" {
-		handMat := vrmAnim.JointWorld(toonchar.VRMRightHand)
-		dst = appendVRMWeaponEnvDraws(dst, handMat, wear.weaponKind, m, mat)
-	}
-	return dst
-}
-
-func appendVRMWeaponEnvDraws(dst []toonchar.EnvDraw, handMat math3d.Mat4, kind string, m gearAttachmentMeshes, mat gearAttachmentMats) []toonchar.EnvDraw {
-	// VRMRightUpperArm drops by +1.16 rad around +Z; rotating -0.96 rad leaves +0.20 rad outward away from head.
-	baseGrip := handMat.Mul(math3d.RotateZ(-0.96)).Mul(math3d.RotateX(0.24))
-	switch kind {
-	case "hammer":
-		grip := baseGrip
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.wood,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.28})).Mul(math3d.Scale(math3d.Vec3{X: 0.042, Y: 1.04, Z: 0.042})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.ivory,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.78})).Mul(math3d.Scale(math3d.Vec3{X: 0.30, Y: 0.18, Z: 0.16})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.78})).Mul(math3d.Scale(math3d.Vec3{X: 0.32, Y: 0.05, Z: 0.18})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.crystal,
-				Material:  mat.gem,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.78, Z: 0.095})).Mul(math3d.Scale(math3d.Vec3{X: 0.075, Y: 0.075, Z: 0.04})),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-	case "staff":
-		grip := baseGrip
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.34})).Mul(math3d.Scale(math3d.Vec3{X: 0.036, Y: 1.32, Z: 0.036})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.thinRing,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 1.02})).Mul(math3d.Scale(math3d.Vec3{X: 0.17, Y: 0.17, Z: 0.17})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.crystal,
-				Material:  mat.gem,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 1.02})).Mul(math3d.Scale(math3d.Vec3{X: 0.09, Y: 0.13, Z: 0.09})),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-	case "astral":
-		grip := baseGrip
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.04})).Mul(math3d.Scale(math3d.Vec3{X: 0.042, Y: 0.30, Z: 0.042})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.20})).Mul(math3d.Scale(math3d.Vec3{X: 0.34, Y: 0.055, Z: 0.065})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.astral,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.72})).Mul(math3d.Scale(math3d.Vec3{X: 0.14, Y: 1.02, Z: 0.042})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.crystal,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.22, Z: 0.055})).Mul(math3d.Scale(math3d.Vec3{X: 0.075, Y: 0.095, Z: 0.045})),
-				Blend:     toonchar.EnvAdditive,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.crystal,
-				Material:  mat.astral,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 1.24})).Mul(math3d.Scale(math3d.Vec3{X: 0.075, Y: 0.14, Z: 0.04})),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-	case "frost":
-		grip := baseGrip
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.ivory,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.18})).Mul(math3d.Scale(math3d.Vec3{X: 0.28, Y: 0.05, Z: 0.055})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.frost,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.68})).Mul(math3d.Scale(math3d.Vec3{X: 0.12, Y: 0.96, Z: 0.038})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.crystal,
-				Material:  mat.frost,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 1.18})).Mul(math3d.Scale(math3d.Vec3{X: 0.075, Y: 0.14, Z: 0.038})),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-	case "bow":
-		grip := baseGrip
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.thinRing,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.22, Z: 0.12})).Mul(math3d.RotateY(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.68, Z: 0.12})),
-				Blend:     toonchar.EnvOpaque,
-			},
-		)
-	case "dagger":
-		grip := baseGrip
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.10})).Mul(math3d.Scale(math3d.Vec3{X: 0.16, Y: 0.035, Z: 0.04})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.astral,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.44})).Mul(math3d.Scale(math3d.Vec3{X: 0.065, Y: 0.62, Z: 0.025})),
-				Blend:     toonchar.EnvOpaque,
-			},
-		)
-	default:
-		grip := baseGrip
-		dst = append(dst,
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.trim,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.16})).Mul(math3d.Scale(math3d.Vec3{X: 0.26, Y: 0.045, Z: 0.055})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      m.box,
-				Material:  mat.blade,
-				Transform: grip.Mul(math3d.Translate(math3d.Vec3{Y: 0.66})).Mul(math3d.Scale(math3d.Vec3{X: 0.10, Y: 0.94, Z: 0.032})),
-				Blend:     toonchar.EnvOpaque,
-			},
-		)
-	}
-	return dst
-}
-
-func clampF32(v, lo, hi float32) float32 {
-	if v < lo {
-		return lo
-	}
-	if v > hi {
-		return hi
-	}
-	return v
 }
 
 func vrmWeaponForClass(classIdx uint8, presetIdx int) string {

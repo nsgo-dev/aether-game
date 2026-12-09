@@ -293,6 +293,59 @@ func TestCustomAppearanceHairstylesAndFaceTextures(t *testing.T) {
 	}
 }
 
+func TestVRMWardrobeMeshesAndTexturesValidate(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Skipf("embedded VRM not found: %v", err)
+	}
+	vrm, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatalf("LoadVRMAvatarBytes: %v", err)
+	}
+	wardrobe := toonchar.BuildVRMWardrobeMeshes(vrm.Rig)
+	for name, m := range map[string]render3d.SkinnedMesh{
+		"dress":      wardrobe.Dress,
+		"boots":      wardrobe.Boots,
+		"helm":       wardrobe.Helm,
+		"pauldrons":  wardrobe.Pauldrons,
+		"cloak":      wardrobe.Cloak,
+		"beltBrooch": wardrobe.BeltBrooch,
+	} {
+		if err := m.Validate(); err != nil {
+			t.Fatalf("wardrobe %s Validate: %v", name, err)
+		}
+		if len(m.Indices) == 0 {
+			t.Fatalf("wardrobe %s has 0 indices", name)
+		}
+	}
+	for _, wk := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger"} {
+		wm, ok := wardrobe.Weapons[wk]
+		if !ok {
+			t.Fatalf("missing weapon mesh %q", wk)
+		}
+		if err := wm.Validate(); err != nil {
+			t.Fatalf("weapon %q Validate: %v", wk, err)
+		}
+	}
+	pal := toonchar.VRMOutfitPalette{
+		TopRGB: [3]uint8{245, 240, 232}, SkirtRGB: [3]uint8{38, 66, 134},
+		CloakRGB: [3]uint8{52, 112, 198}, TrimRGB: [3]uint8{228, 190, 96},
+		GemRGB: [3]uint8{120, 224, 255}, ShoeRGB: [3]uint8{46, 56, 86},
+	}
+	if img := toonchar.BuildVRMWardrobeTexture(pal); img.Bounds().Dx() != 256 {
+		t.Fatalf("unexpected dress texture width: %d", img.Bounds().Dx())
+	}
+	if img := toonchar.BuildVRMBootsTexture(pal); img.Bounds().Dx() != 128 {
+		t.Fatalf("unexpected boots texture width: %d", img.Bounds().Dx())
+	}
+	if img := toonchar.BuildVRMGearTexture(pal, true); img.Bounds().Dx() != 128 {
+		t.Fatalf("unexpected cloak texture width: %d", img.Bounds().Dx())
+	}
+	if img := toonchar.BuildVRMWeaponTexture("astral", pal); img.Bounds().Dx() != 128 {
+		t.Fatalf("unexpected weapon texture width: %d", img.Bounds().Dx())
+	}
+}
+
 func matDiff(a, b math3d.Mat4) float64 {
 	var sum float64
 	for i := range 16 {

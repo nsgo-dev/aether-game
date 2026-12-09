@@ -134,7 +134,8 @@ type toonRenderer struct {
 	vrmRig           *toonchar.RigBundle
 	vrmParts         []vrmGPUPart
 	vrmLooks         map[vrmLookKey]*vrmLookMats
-	vrmOutfitEnv     map[uint64]*outfitEnvMatSet
+	vrmWardrobe      *vrmWardrobeGPUMeshes
+	vrmWardrobeMats  map[uint64]*vrmWardrobeMatSet
 	sceneMode        sceneViewMode
 	activePresetIdx  int
 	animeRampTex     *render3d.GPUTexture

@@ -84,8 +84,6 @@ func cachedPaperdollCPULook(rig *toonchar.RigBundle, key appearanceKey) paperdol
 type paperdollRenderer struct {
 	cx           *core.Scope
 	charPipe     *toonchar.Renderer
-	envPipe      *toonchar.EnvRenderer
-	shadowMap    *render3d.DirectionalShadowMap
 	camera       *render3d.CameraBuffer
 	defaults     *render3d.MaterialDefaults
 	rigBundle    *toonchar.RigBundle
@@ -95,20 +93,18 @@ type paperdollRenderer struct {
 	animator *toonchar.Animator
 	palette  *render3d.GPUSkinPalette
 
-	// VRM 1.0 VRoid anime hero assets + bone-attached 3D gear/costume studio assets.
-	vrmAvatar    *toonchar.VRMAvatar
-	vrmAnim      *toonchar.VRMAnimator
-	vrmMeshes    []*render3d.GPUSkinnedMesh
-	vrmTextures  []*render3d.GPUTexture
-	vrmPalette   *render3d.GPUSkinPalette
-	vrmMatCache  map[appearanceKey][]*render3d.GPUToonMaterial
-	outfitEnv    map[uint64]*outfitEnvMatSet
-	gearMeshes   gearAttachmentMeshes
-	matWood      *toonchar.EnvMaterial
-	matIvory     *toonchar.EnvMaterial
-	matBlade     *toonchar.EnvMaterial
-	matFrost     *toonchar.EnvMaterial
-	matAstral    *toonchar.EnvMaterial
+	// VRM 1.0 VRoid anime hero + unified smooth cel-shaded fantasy wardrobe & pedestal.
+	vrmAvatar       *toonchar.VRMAvatar
+	vrmAnim         *toonchar.VRMAnimator
+	vrmMeshes       []*render3d.GPUSkinnedMesh
+	vrmTextures     []*render3d.GPUTexture
+	vrmPalette      *render3d.GPUSkinPalette
+	vrmMatCache     map[appearanceKey][]*render3d.GPUToonMaterial
+	vrmWardrobe     *vrmWardrobeGPUMeshes
+	vrmWardrobeMats map[uint64]*vrmWardrobeMatSet
+	pedestalMesh    *render3d.GPUSkinnedMesh
+	pedestalMat     *render3d.GPUToonMaterial
+	pedestalPalette *render3d.GPUSkinPalette
 
 	hasLook    bool
 	lookKey    appearanceKey
@@ -208,54 +204,37 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 	r.animator = toonchar.NewAnimator(rigBundle)
 	r.palette = pal
 	r.vrmMatCache = make(map[appearanceKey][]*render3d.GPUToonMaterial)
-	r.outfitEnv = make(map[uint64]*outfitEnvMatSet)
+	r.vrmWardrobeMats = make(map[uint64]*vrmWardrobeMatSet)
 
-	// Setup compact EnvRenderer + primitive meshes so 3D crown/pauldrons/cloak/weapons
-	// render live inside the Character Window's 3D studio viewport identically to the world.
-	shadowOpts := render3d.DefaultShadowMapOptions()
-	shadowOpts.Resolution = 64
-	shadowOpts.MaxCasters = 1
-	shadowOpts.Retained = true
-	if sm, err := render3d.NewDirectionalShadowMap(cx, dev, shadowOpts); err == nil {
-		if ep, err := toonchar.NewEnvRenderer(cx, dev, toonchar.EnvRendererOptions{
-			Label:           "aether.paperdoll.env",
-			CameraLayout:    cam.Layout(),
-			ShadowLayout:    sm.Layout(),
-			ColorFormat:     dev.SurfaceFormat(),
-			DepthFormat:     gpu.FormatDepth24Plus,
-			InitialCapacity: 48,
-			Retained:        true,
-		}); err == nil {
-			r.shadowMap = sm
-			r.envPipe = ep
-			upMesh := func(lbl string, m render3d.Mesh) *render3d.GPUMesh {
-				gm, _ := render3d.UploadMesh(cx, dev, m, render3d.MeshUpload{Label: lbl, Retained: true})
-				return gm
-			}
-			r.gearMeshes = gearAttachmentMeshes{
-				box:      upMesh("pd.box", unitCubeMesh()),
-				crystal:  upMesh("pd.crystal", crystalObeliskMesh()),
-				thinRing: upMesh("pd.ring", torusMesh(1.0, 0.032, 24, 8)),
-				sphere:   upMesh("pd.sphere", unitSphereMesh(10, 14)),
-				cone:     upMesh("pd.cone", frustumMesh(0.55, 0.02, 1.0, 10, 1)),
-			}
-			mkEnv := func(lbl string, col [3]float32, em float32) *toonchar.EnvMaterial {
-				m, _ := ep.NewMaterial(cx, dev, defaults, toonchar.EnvMaterialDesc{
-					BaseColor:    [4]float32{col[0], col[1], col[2], 1},
-					ShadowColor:  [3]float32{col[0] * 0.65, col[1] * 0.65, col[2] * 0.72},
-					SpecStrength: 0.35,
-					RimColor:     [3]float32{0.85, 0.90, 1.0},
-					RimPower:     3.2,
-					Emissive:     em,
-					FogStrength:  0.0,
-				}, lbl)
-				return m
-			}
-			r.matWood = mkEnv("pd.wood", [3]float32{0.46, 0.28, 0.16}, 0.05)
-			r.matIvory = mkEnv("pd.ivory", [3]float32{0.96, 0.94, 0.89}, 0.12)
-			r.matBlade = mkEnv("pd.blade", [3]float32{0.78, 0.88, 0.96}, 0.20)
-			r.matFrost = mkEnv("pd.frost", [3]float32{0.52, 0.90, 1.0}, 0.65)
-			r.matAstral = mkEnv("pd.astral", [3]float32{0.76, 0.52, 1.0}, 0.65)
+	// Upload sanctuary marble & gold studio pedestal rendered via the same charPipe cel-shader.
+	if pm, err := render3d.UploadSkinnedMesh(cx, dev, toonchar.BuildStudioPedestalMesh(), render3d.MeshUpload{
+		Label:    "paperdoll.pedestal",
+		Retained: true,
+	}); err == nil {
+		r.pedestalMesh = pm
+		pedPal, err := render3d.NewGPUSkinPalette(cx, dev, render3d.SkinPaletteOptions{
+			Label:    "paperdoll.pedestal.skin",
+			Retained: true,
+		})
+		if err == nil {
+			r.pedestalPalette = pedPal
+		}
+		pedTex, _ := render3d.UploadTexture(cx, dev, toonchar.BuildStudioPedestalTexture(), render3d.TextureUpload{
+			Label:    "paperdoll.pedestal.tex",
+			SRGB:     true,
+			Retained: true,
+		})
+		pedMatDef := render3d.DefaultToonMaterial()
+		pedMatDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
+		pedMatDef.BaseColorTexture = pedTex
+		pedMatDef.RampTexture = animeRampTex
+		pedMatDef.ShadowColor = [3]float32{0.62, 0.66, 0.80}
+		pedMatDef.RimColor = [3]float32{0.86, 0.74, 0.44}
+		pedMatDef.RimThreshold = 0.62
+		pedMatDef.SpecularColor = [3]float32{0.35, 0.34, 0.30}
+		pedMatDef.OutlineWidth = 0
+		if pmat, err := charPipe.NewMaterial(cx, dev, defaults, pedMatDef, "paperdoll.pedestal.mat"); err == nil {
+			r.pedestalMat = pmat
 		}
 	}
 
@@ -295,6 +274,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 			}); err == nil {
 				r.vrmPalette = vpal
 			}
+			r.vrmWardrobe = uploadVRMWardrobeGPUMeshes(cx, dev, av.Rig, "pd.wardrobe")
 		}
 	}
 
@@ -478,34 +458,6 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 	return mats, nil
 }
 
-func (r *paperdollRenderer) resolveOutfitEnvMats(dev *gpu.Device, wear vrmWearSpec) *outfitEnvMatSet {
-	key := (uint64(wear.cloakHex) << 32) ^ (uint64(wear.trimHex) << 16) ^ uint64(wear.gemHex) ^ uint64(wear.topHex)
-	if cached, ok := r.outfitEnv[key]; ok {
-		return cached
-	}
-	mk := func(label string, hex uint32, emissive float32) *toonchar.EnvMaterial {
-		c := hexToRGB3(hex)
-		m, _ := r.envPipe.NewMaterial(r.cx, dev, r.defaults, toonchar.EnvMaterialDesc{
-			BaseColor:    [4]float32{c[0], c[1], c[2], 1},
-			ShadowColor:  [3]float32{c[0] * 0.65, c[1] * 0.65, c[2] * 0.72},
-			SpecStrength: 0.35,
-			RimColor:     [3]float32{0.85, 0.90, 1.0},
-			RimPower:     3.2,
-			Emissive:     emissive,
-			FogStrength:  0.0,
-		}, label)
-		return m
-	}
-	set := &outfitEnvMatSet{
-		cloak: mk("pd.outfit.cloak", wear.cloakHex, 0.10),
-		trim:  mk("pd.outfit.trim", wear.trimHex, 0.28),
-		gem:   mk("pd.outfit.gem", wear.gemHex, 0.85),
-		armor: mk("pd.outfit.armor", wear.topHex, 0.12),
-	}
-	r.outfitEnv[key] = set
-	return set
-}
-
 func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap protocol.Appearance, gearVis uint16, yaw, zoom float32, now time.Time) error {
 	if !r.ready() {
 		return nil
@@ -540,15 +492,15 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	if dist > 4.8 {
 		dist = 4.8
 	}
-	focusY := float32(0.92) * bodyScale
+	focusY := float32(0.88) * bodyScale
 	if dist < 2.25 {
 		t := (2.25 - dist) / (2.25 - 1.55)
-		focusY = (0.92 + 0.40*t) * bodyScale
+		focusY = (0.88 + 0.42*t) * bodyScale
 	}
 
 	pdCam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, 0.50, float32(w)/float32(h), 0.1, 30.0)
-	orbit := scene3d.NewOrbitController(math3d.Vec3{Y: focusY}, dist*1.18)
-	orbit.SetAngles(yaw, 0.03)
+	orbit := scene3d.NewOrbitController(math3d.Vec3{Y: focusY}, dist*1.16)
+	orbit.SetAngles(yaw, 0.05)
 	orbit.Apply(pdCam)
 	r.camera.WriteCamera(pdCam)
 
@@ -556,7 +508,6 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	wear := buildWearSpec(classIdx, ap, gearVis, false, -1)
 
 	var draws []toonchar.Draw
-	var envDraws []toonchar.EnvDraw
 	if r.customAvatarMesh != nil && r.customAvatarMat != nil {
 		joints, _, _ := r.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
 		if err := r.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
@@ -574,8 +525,26 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		if err != nil {
 			return err
 		}
-		draws = make([]toonchar.Draw, 0, len(r.vrmAvatar.Parts))
+		draws = make([]toonchar.Draw, 0, len(r.vrmAvatar.Parts)+8)
+		// Ground the heroine on a sculpted sanctuary dais pedestal.
+		if r.pedestalMesh != nil && r.pedestalMat != nil && r.pedestalPalette != nil && r.pedestalPalette.Valid() {
+			var pedJoints [toonchar.VRMJointCount]math3d.Mat4
+			for i := range pedJoints {
+				pedJoints[i] = vrmWorld
+			}
+			if err := r.pedestalPalette.Update(dev, pedJoints[:]); err == nil {
+				draws = append(draws, toonchar.Draw{
+					Mesh:        r.pedestalMesh,
+					Material:    r.pedestalMat,
+					SkinPalette: r.pedestalPalette,
+				})
+			}
+		}
+		replaceModernClothes := r.vrmWardrobe != nil
 		for i, part := range r.vrmAvatar.Parts {
+			if replaceModernClothes && (part.Role == toonchar.VRMPartTop || part.Role == toonchar.VRMPartSkirt || part.Role == toonchar.VRMPartShoes) {
+				continue
+			}
 			if r.vrmMeshes[i] == nil || mats[i] == nil {
 				continue
 			}
@@ -586,27 +555,9 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 				FlatFace:    part.FlatFace,
 			})
 		}
-		if r.envPipe != nil && r.shadowMap != nil {
-			envSet := r.resolveOutfitEnvMats(dev, wear)
-			envDraws = appendGearAttachmentEnvDraws(
-				nil,
-				r.vrmAnim,
-				elapsedSec,
-				0,
-				wear,
-				r.gearMeshes,
-				gearAttachmentMats{
-					cloak:  envSet.cloak,
-					trim:   envSet.trim,
-					gem:    envSet.gem,
-					armor:  envSet.armor,
-					wood:   r.matWood,
-					ivory:  r.matIvory,
-					blade:  r.matBlade,
-					frost:  r.matFrost,
-					astral: r.matAstral,
-				},
-			)
+		if r.vrmWardrobe != nil {
+			wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobeMats, wear, 0, "pd.wardrobe")
+			draws = appendVRMWardrobeDraws(draws, r.vrmWardrobe, wMats, r.vrmPalette, wear, false, nil)
 		}
 	} else {
 		joints, headFwd, headRight := r.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
@@ -648,15 +599,12 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	}
 
 	r.charPipe.Begin()
-	if r.envPipe != nil {
-		r.envPipe.Begin()
-	}
 	pass := frame.BeginRenderPass(gpu.RenderPassDesc{
 		Label: "aether.paperdoll.studio",
 		ColorAttachments: []gpu.ColorAttachment{{
 			LoadOp:     gpu.LoadClear,
 			StoreOp:    gpu.StoreStore,
-			ClearColor: core.RGB(0x5da0de),
+			ClearColor: core.RGB(0x1D253B),
 		}},
 		DepthStencil: &gpu.DepthStencilAttachment{
 			DepthLoadOp:  gpu.LoadClear,
@@ -667,34 +615,6 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	if err := r.charPipe.Draw(dev, pass, r.camera.BindGroup(), studioLight, draws...); err != nil {
 		pass.End()
 		return err
-	}
-	if r.envPipe != nil && r.shadowMap != nil && len(envDraws) > 0 {
-		atmo := toonchar.EnvSceneAtmosphere{
-			SunDirection:  math3d.Vec3{X: -0.32, Y: -0.46, Z: -0.82}.Norm(),
-			SunColor:      [3]float32{1.0, 0.99, 0.96},
-			SunIntensity:  1.15,
-			SkyAmbient:    [3]float32{0.56, 0.72, 0.94},
-			GroundAmbient: [3]float32{0.42, 0.50, 0.65},
-			FogColor:      [3]float32{0.36, 0.62, 0.87},
-			FogSunColor:   [3]float32{0.95, 0.92, 0.86},
-			FogDensity:    0,
-			FogStart:      100,
-			Time:          elapsedSec,
-		}
-		var opaque, add []toonchar.EnvDraw
-		for _, ed := range envDraws {
-			if ed.Blend == toonchar.EnvAdditive {
-				add = append(add, ed)
-			} else {
-				opaque = append(opaque, ed)
-			}
-		}
-		if len(opaque) > 0 {
-			_ = r.envPipe.Draw(dev, pass, r.camera.BindGroup(), r.shadowMap.BindGroup(), atmo, toonchar.EnvOpaque, opaque...)
-		}
-		if len(add) > 0 {
-			_ = r.envPipe.Draw(dev, pass, r.camera.BindGroup(), r.shadowMap.BindGroup(), atmo, toonchar.EnvAdditive, add...)
-		}
 	}
 	pass.End()
 	frame.Submit()

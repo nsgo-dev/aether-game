@@ -46,8 +46,8 @@ var aeloriaOutfits = []aeloriaOutfitDef{
 	{
 		id: 4, name: "星落礼服", tag: "限定外观", crystalCost: 600,
 		desc:     "星落之夜限定华服，深紫星穹织锦配鎏金星辉肩饰与紫晶王冠。",
-		topHex:   0x432f88, skirtHex: 0x251a54, shoeHex: 0x2d225c,
-		trimHex:  0xf7d674, cloakHex: 0x553aa8, gemHex: 0xd6a6ff,
+		topHex:   0x6245b8, skirtHex: 0x372678, shoeHex: 0x3b2a70,
+		trimHex:  0xf7d674, cloakHex: 0x6f4cc7, gemHex: 0xdfb8ff,
 	},
 	{
 		id: 5, name: "霜雪圣使", tag: "限定外观", crystalCost: 600,
