@@ -66,6 +66,16 @@ type vrmWeaponGPUPart struct {
 }
 
 type vrmWardrobeGPUMeshes struct {
+	cx       *core.Scope
+	dev      *gpu.Device
+	charPipe *toonchar.Renderer
+	defaults *render3d.MaterialDefaults
+	rampTex  *render3d.GPUTexture
+	cpu      *vrmWardrobeCPUData
+	outlineW float32
+	mipmaps  bool
+	prefix   string
+
 	outfits     map[string][]vrmWardrobeGPUPart
 	accessories []vrmWardrobeGPUPart
 	weapons     map[string][]vrmWeaponGPUPart
@@ -180,108 +190,146 @@ func uploadVRMWardrobeGPUMeshes(
 	outlineW float32,
 	prefix string,
 ) *vrmWardrobeGPUMeshes {
+	return newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, rampTex, base, outlineW, true, prefix)
+}
+
+// newVRMWardrobeGPUMeshes prepares lazy on-demand GPU upload for all 4 outfits and
+// 7 weapons so opening Character Window (C) uploads ONLY the currently worn outfit &
+// weapon instead of blocking the main thread on 20+ unused high-res mipmapped textures.
+func newVRMWardrobeGPUMeshes(
+	cx *core.Scope,
+	dev *gpu.Device,
+	charPipe *toonchar.Renderer,
+	defaults *render3d.MaterialDefaults,
+	rampTex *render3d.GPUTexture,
+	base *toonchar.VRMAvatar,
+	outlineW float32,
+	mipmaps bool,
+	prefix string,
+) *vrmWardrobeGPUMeshes {
 	cpu := cachedVRMWardrobeCPU(base)
 	if cpu == nil {
 		return nil
 	}
 	wm := &vrmWardrobeGPUMeshes{
+		cx:          cx,
+		dev:         dev,
+		charPipe:    charPipe,
+		defaults:    defaults,
+		rampTex:     rampTex,
+		cpu:         cpu,
+		outlineW:    outlineW,
+		mipmaps:     mipmaps,
+		prefix:      prefix,
 		outfits:     make(map[string][]vrmWardrobeGPUPart, len(cpu.outfits)),
 		accessories: make([]vrmWardrobeGPUPart, 0, len(cpu.accessories)),
 		weapons:     make(map[string][]vrmWeaponGPUPart, len(cpu.weapons)),
 	}
-	uploadParts := func(tag string, src []toonchar.KilnWardrobePart) []vrmWardrobeGPUPart {
-		dst := make([]vrmWardrobeGPUPart, 0, len(src))
-		for i, p := range src {
-			gm, err := render3d.UploadSkinnedMesh(cx, dev, p.Mesh, render3d.MeshUpload{
-				Label:    fmt.Sprintf("%s.%s.%d.%s", prefix, tag, i, p.Name),
-				Retained: true,
-			})
-			if err != nil {
-				continue
-			}
-			var gtex *render3d.GPUTexture
-			if p.Albedo != nil {
-				gtex, _ = render3d.UploadTexture(cx, dev, p.Albedo, render3d.TextureUpload{
-					Label:    fmt.Sprintf("%s.%s.tex.%d.%s", prefix, tag, i, p.Name),
-					SRGB:     true,
-					Mipmaps:  true,
-					Retained: true,
-				})
-			}
-			dst = append(dst, vrmWardrobeGPUPart{
-				mesh: gm,
-				tex:  gtex,
-				slot: p.Slot,
-				tint: p.Tint,
-			})
-		}
-		return dst
-	}
-	for key, parts := range cpu.outfits {
-		if uploaded := uploadParts("outfit."+key, parts); len(uploaded) > 0 {
-			wm.outfits[key] = uploaded
-		}
-	}
-	wm.accessories = uploadParts("acc", cpu.accessories)
-
-	for kind, parts := range cpu.weapons {
-		gpuList := make([]vrmWeaponGPUPart, 0, len(parts))
-		for i, wp := range parts {
-			gm, err := render3d.UploadSkinnedMesh(cx, dev, wp.Mesh, render3d.MeshUpload{
-				Label:    fmt.Sprintf("%s.weap.%s.%d", prefix, kind, i),
-				Retained: true,
-			})
-			if err != nil {
-				continue
-			}
-			var wtex *render3d.GPUTexture
-			if wp.Albedo != nil {
-				wtex, _ = render3d.UploadTexture(cx, dev, wp.Albedo, render3d.TextureUpload{
-					Label:    fmt.Sprintf("%s.weap.tex.%s.%d", prefix, kind, i),
-					SRGB:     true,
-					Mipmaps:  true,
-					Retained: true,
-				})
-			}
-			m := render3d.DefaultToonMaterial()
-			m.BaseColorFactor = [4]float32{wp.BaseColor[0], wp.BaseColor[1], wp.BaseColor[2], 1}
-			m.BaseColorTexture = wtex
-			m.RampTexture = rampTex
-			m.ShadowColor = [3]float32{0.72, 0.76, 0.86}
-			m.RimColor = [3]float32{0.44, 0.54, 0.72}
-			m.RimThreshold = 0.72
-			m.RimSmoothness = 0.14
-			m.SpecularColor = [3]float32{0.34, 0.36, 0.42}
-			m.SpecularThreshold = 0.82
-			m.SpecularSmoothness = 0.08
-			m.SpecularPower = 44
-			m.OutlineWidth = outlineW * 0.75
-			m.OutlineColor = [4]float32{0.18, 0.20, 0.30, 1}
-			m.OutlineClipSpace = outlineW > 0
-			gmat, err := charPipe.NewMaterial(cx, dev, defaults, m, fmt.Sprintf("%s.weap.mat.%s.%d", prefix, kind, i))
-			if err != nil {
-				continue
-			}
-			gpuList = append(gpuList, vrmWeaponGPUPart{mesh: gm, mat: gmat})
-		}
-		if len(gpuList) > 0 {
-			wm.weapons[kind] = gpuList
-		}
-	}
+	// Accessories are tiny untextured meshes (~472 tris total, 0 images) — upload immediately.
+	wm.accessories = wm.uploadParts("acc", cpu.accessories)
 	return wm
 }
 
+func (wm *vrmWardrobeGPUMeshes) uploadParts(tag string, src []toonchar.KilnWardrobePart) []vrmWardrobeGPUPart {
+	dst := make([]vrmWardrobeGPUPart, 0, len(src))
+	for i, p := range src {
+		gm, err := render3d.UploadSkinnedMesh(wm.cx, wm.dev, p.Mesh, render3d.MeshUpload{
+			Label:    fmt.Sprintf("%s.%s.%d.%s", wm.prefix, tag, i, p.Name),
+			Retained: true,
+		})
+		if err != nil {
+			continue
+		}
+		var gtex *render3d.GPUTexture
+		if p.Albedo != nil {
+			gtex, _ = render3d.UploadTexture(wm.cx, wm.dev, p.Albedo, render3d.TextureUpload{
+				Label:    fmt.Sprintf("%s.%s.tex.%d.%s", wm.prefix, tag, i, p.Name),
+				SRGB:     true,
+				Mipmaps:  wm.mipmaps,
+				Retained: true,
+			})
+		}
+		dst = append(dst, vrmWardrobeGPUPart{
+			mesh: gm,
+			tex:  gtex,
+			slot: p.Slot,
+			tint: p.Tint,
+		})
+	}
+	return dst
+}
+
 func (wm *vrmWardrobeGPUMeshes) outfitPartsFor(modelKey string) []vrmWardrobeGPUPart {
-	if wm == nil {
+	if wm == nil || wm.cpu == nil {
 		return nil
 	}
-	if p, ok := wm.outfits[modelKey]; ok && len(p) > 0 {
+	if _, ok := wm.cpu.outfits[modelKey]; !ok {
+		modelKey = "royal"
+	}
+	if p, ok := wm.outfits[modelKey]; ok {
 		return p
 	}
-	if p, ok := wm.outfits["royal"]; ok && len(p) > 0 {
+	src := wm.cpu.outfits[modelKey]
+	if len(src) == 0 {
+		return nil
+	}
+	uploaded := wm.uploadParts("outfit."+modelKey, src)
+	wm.outfits[modelKey] = uploaded
+	return uploaded
+}
+
+func (wm *vrmWardrobeGPUMeshes) weaponPartsFor(kind string) []vrmWeaponGPUPart {
+	if wm == nil || wm.cpu == nil || kind == "" {
+		return nil
+	}
+	if p, ok := wm.weapons[kind]; ok {
 		return p
 	}
-	return nil
+	src := wm.cpu.weapons[kind]
+	if len(src) == 0 {
+		return nil
+	}
+	gpuList := make([]vrmWeaponGPUPart, 0, len(src))
+	for i, wp := range src {
+		gm, err := render3d.UploadSkinnedMesh(wm.cx, wm.dev, wp.Mesh, render3d.MeshUpload{
+			Label:    fmt.Sprintf("%s.weap.%s.%d", wm.prefix, kind, i),
+			Retained: true,
+		})
+		if err != nil {
+			continue
+		}
+		var wtex *render3d.GPUTexture
+		if wp.Albedo != nil {
+			wtex, _ = render3d.UploadTexture(wm.cx, wm.dev, wp.Albedo, render3d.TextureUpload{
+				Label:    fmt.Sprintf("%s.weap.tex.%s.%d", wm.prefix, kind, i),
+				SRGB:     true,
+				Mipmaps:  wm.mipmaps,
+				Retained: true,
+			})
+		}
+		m := render3d.DefaultToonMaterial()
+		m.BaseColorFactor = [4]float32{wp.BaseColor[0], wp.BaseColor[1], wp.BaseColor[2], 1}
+		m.BaseColorTexture = wtex
+		m.RampTexture = wm.rampTex
+		m.ShadowColor = [3]float32{0.72, 0.76, 0.86}
+		m.RimColor = [3]float32{0.44, 0.54, 0.72}
+		m.RimThreshold = 0.72
+		m.RimSmoothness = 0.14
+		m.SpecularColor = [3]float32{0.34, 0.36, 0.42}
+		m.SpecularThreshold = 0.82
+		m.SpecularSmoothness = 0.08
+		m.SpecularPower = 44
+		m.OutlineWidth = wm.outlineW * 0.75
+		m.OutlineColor = [4]float32{0.18, 0.20, 0.30, 1}
+		m.OutlineClipSpace = wm.outlineW > 0
+		gmat, err := wm.charPipe.NewMaterial(wm.cx, wm.dev, wm.defaults, m, fmt.Sprintf("%s.weap.mat.%s.%d", wm.prefix, kind, i))
+		if err != nil {
+			continue
+		}
+		gpuList = append(gpuList, vrmWeaponGPUPart{mesh: gm, mat: gmat})
+	}
+	wm.weapons[kind] = gpuList
+	return gpuList
 }
 
 func resolveVRMWardrobeMats(
@@ -403,7 +451,7 @@ func appendVRMWardrobeDraws(
 		})
 	}
 	if wear.weaponKind != "" {
-		for _, wp := range meshes.weapons[wear.weaponKind] {
+		for _, wp := range meshes.weaponPartsFor(wear.weaponKind) {
 			if wp.mesh == nil || wp.mat == nil {
 				continue
 			}
@@ -783,43 +831,41 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 			Transform: math3d.Translate(math3d.Vec3{X: cx, Y: y + 0.08, Z: cz}).Mul(math3d.Scale(math3d.Vec3{X: rad * 1.04, Y: 1.0, Z: rad * 1.04})),
 			Blend:     toonchar.EnvOpaque,
 		})
-		// Lush Ghibli green & sakura trees perched on the floating island.
+		// Lightweight stylized trees perched on distant floating islands (55-100m away in the sky)
+		// to avoid rendering ~190k close-up alpha-tested leaf triangles on distant sky props every frame.
 		treeCount := 3
 		if withCastle {
-			treeCount = 5
+			treeCount = 4
 		}
 		for ti := range treeCount {
 			ang := float64(ti)*(2*math.Pi/float64(treeCount)) + 0.4
 			tr := rad * 0.68
 			tx := cx + float32(math.Cos(ang))*tr
 			tz := cz + float32(math.Sin(ang))*tr
-			tsc := float32(0.42)
+			tsc := float32(0.55)
 			if withCastle {
-				tsc = 0.54
+				tsc = 0.72
 			}
-			tProp := r.propTreeGreen
-			if ti%2 == 1 && r.propTreeSakura.valid() {
-				tProp = r.propTreeSakura
-			}
-			if tProp.valid() {
-				xf := math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.08, Z: tz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc}))
-				r.envDraws = appendWorldPropDraws(r.envDraws, tProp, xf, false)
-			} else {
-				r.envDraws = append(r.envDraws,
-					toonchar.EnvDraw{
-						Mesh:      r.trunkMesh,
-						Material:  r.matTreeTrunk,
-						Transform: math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.1, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc})),
-						Blend:     toonchar.EnvOpaque,
-					},
-					toonchar.EnvDraw{
-						Mesh:      r.canopyMesh,
-						Material:  r.matCanopyGreen,
-						Transform: math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.1, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc})),
-						Blend:     toonchar.EnvOpaque,
-					},
-				)
-			}
+			xf := math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.08, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc}))
+			nrm := toonchar.NormalMatrixOf(xf)
+			r.envDraws = append(r.envDraws,
+				toonchar.EnvDraw{
+					Mesh:      r.trunkMesh,
+					Material:  r.matTreeTrunk,
+					Transform: xf,
+					Normal:    nrm,
+					HasNormal: true,
+					Blend:     toonchar.EnvOpaque,
+				},
+				toonchar.EnvDraw{
+					Mesh:      r.canopyMesh,
+					Material:  r.matCanopyGreen,
+					Transform: xf,
+					Normal:    nrm,
+					HasNormal: true,
+					Blend:     toonchar.EnvOpaque,
+				},
+			)
 		}
 		if withCastle {
 			if r.propCastle.valid() {
@@ -891,8 +937,8 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 	drawFloatingIsland(4, 34, -92, 7.5, 14, false, false)
 	drawFloatingIsland(-58, 28, -80, 6.5, 12.5, false, false)
 
-	// 3. Sunken Temple glowing rune altar floating off the east coast (visible in vista & map).
-	if zone == protocol.ZoneHub {
+	// 3. Sunken Temple glowing rune altar floating off the east coast (skipped during close-up B/C showcase).
+	if zone == protocol.ZoneHub && mode != sceneCharacter {
 		ax, ay, az := float32(20), float32(4.2), float32(-30)
 		r.envDraws = append(r.envDraws,
 			toonchar.EnvDraw{

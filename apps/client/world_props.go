@@ -22,8 +22,9 @@ import (
 var embeddedWorldFS embed.FS
 
 type worldPropPart struct {
-	mesh *render3d.GPUMesh
-	mat  *toonchar.EnvMaterial
+	mesh      *render3d.GPUMesh
+	mat       *toonchar.EnvMaterial
+	isFoliage bool
 }
 
 // worldPropGPU holds a multi-primitive textured CC0 architecture or nature prop
@@ -169,7 +170,7 @@ func loadWorldPropGPU(
 			if err != nil {
 				continue
 			}
-			out.parts = append(out.parts, worldPropPart{mesh: gm, mat: em})
+			out.parts = append(out.parts, worldPropPart{mesh: gm, mat: em, isFoliage: alphaCut > 0})
 		}
 	}
 	if len(out.parts) == 0 {
@@ -182,12 +183,15 @@ func appendWorldPropDraws(dst []toonchar.EnvDraw, prop *worldPropGPU, xf math3d.
 	if prop == nil {
 		return dst
 	}
+	nrm := toonchar.NormalMatrixOf(xf)
 	for _, p := range prop.parts {
 		dst = append(dst, toonchar.EnvDraw{
 			Mesh:        p.mesh,
 			Material:    p.mat,
 			Transform:   xf,
-			CastsShadow: castsShadow,
+			Normal:      nrm,
+			HasNormal:   true,
+			CastsShadow: castsShadow && !p.isFoliage,
 			Blend:       toonchar.EnvOpaque,
 		})
 	}
@@ -199,7 +203,7 @@ func addStaticWorldProp(addFn func(staticProp), prop *worldPropGPU, x, y, z, rad
 		return
 	}
 	for _, p := range prop.parts {
-		addFn(makeStaticProp(x, y, z, radius, maxDist, p.mesh, p.mat, xf, toonchar.EnvOpaque, castsShadow))
+		addFn(makeStaticProp(x, y, z, radius, maxDist, p.mesh, p.mat, xf, toonchar.EnvOpaque, castsShadow && !p.isFoliage))
 	}
 }
 

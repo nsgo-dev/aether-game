@@ -49,12 +49,12 @@ func extractFrustum(m math3d.Mat4) viewFrustum {
 		f.planes[idx] = [4]float32{a * invLen, b * invLen, c * invLen, d * invLen}
 	}
 	// Row r of column-major Mat4 is (m[r], m[4+r], m[8+r], m[12+r]).
-	set(0, m[3]+m[0], m[7]+m[4], m[11]+m[8], m[15]+m[12])   // Left
-	set(1, m[3]-m[0], m[7]-m[4], m[11]-m[8], m[15]-m[12])   // Right
-	set(2, m[3]+m[1], m[7]+m[5], m[11]+m[9], m[15]+m[13])   // Bottom
-	set(3, m[3]-m[1], m[7]-m[5], m[11]-m[9], m[15]-m[13])   // Top
-	set(4, m[2], m[6], m[10], m[14])                        // Near (ZO: z >= 0)
-	set(5, m[3]-m[2], m[7]-m[6], m[11]-m[10], m[15]-m[14])  // Far  (z <= w)
+	set(0, m[3]+m[0], m[7]+m[4], m[11]+m[8], m[15]+m[12])  // Left
+	set(1, m[3]-m[0], m[7]-m[4], m[11]-m[8], m[15]-m[12])  // Right
+	set(2, m[3]+m[1], m[7]+m[5], m[11]+m[9], m[15]+m[13])  // Bottom
+	set(3, m[3]-m[1], m[7]-m[5], m[11]-m[9], m[15]-m[13])  // Top
+	set(4, m[2], m[6], m[10], m[14])                       // Near (ZO: z >= 0)
+	set(5, m[3]-m[2], m[7]-m[6], m[11]-m[10], m[15]-m[14]) // Far  (z <= w)
 	return f
 }
 
@@ -123,18 +123,18 @@ type appearanceKey struct {
 }
 
 type toonRenderer struct {
-	cx           *core.Scope
-	envPipe      *toonchar.EnvRenderer
-	charPipe     *toonchar.Renderer
-	skyPipe      *render3d.SkyboxPipeline
-	skyGroup     *gpu.BindGroup
-	shadowMap    *render3d.DirectionalShadowMap
-	trailPipe    *render3d.TrailRenderer
-	postStack    *render3d.PostStack3D
-	fxaaTarget   *render3d.RenderTexture
-	fxaaPass     *render3d.FXAAPass
-	camera       *render3d.CameraBuffer
-	defaults     *render3d.MaterialDefaults
+	cx         *core.Scope
+	envPipe    *toonchar.EnvRenderer
+	charPipe   *toonchar.Renderer
+	skyPipe    *render3d.SkyboxPipeline
+	skyGroup   *gpu.BindGroup
+	shadowMap  *render3d.DirectionalShadowMap
+	trailPipe  *render3d.TrailRenderer
+	postStack  *render3d.PostStack3D
+	fxaaTarget *render3d.RenderTexture
+	fxaaPass   *render3d.FXAAPass
+	camera     *render3d.CameraBuffer
+	defaults   *render3d.MaterialDefaults
 
 	rigBundle        *toonchar.RigBundle
 	vrmRig           *toonchar.RigBundle
@@ -151,12 +151,12 @@ type toonRenderer struct {
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
 	peerAnims        map[netplay.PeerID]*peerAnimState
-	lastDrawAt  time.Time
-	startTime   time.Time
-	shadowsOff  bool
-	vfxOff      bool
-	skipDraw    bool
-	prevShadOff bool
+	lastDrawAt       time.Time
+	startTime        time.Time
+	shadowsOff       bool
+	vfxOff           bool
+	skipDraw         bool
+	prevShadOff      bool
 
 	matCastleWhite *toonchar.EnvMaterial
 	matCastleBlue  *toonchar.EnvMaterial
@@ -169,16 +169,16 @@ type toonRenderer struct {
 	matAltarFloor  *toonchar.EnvMaterial
 	matWaterfall   *toonchar.EnvMaterial
 
-	boxMesh       *render3d.GPUMesh
-	discMesh      *render3d.GPUMesh
-	vDiscMesh     *render3d.GPUMesh
-	hillRingMesh  *render3d.GPUMesh
-	mountainMesh     *render3d.GPUMesh
-	lanternMesh      *render3d.GPUMesh
-	terrainChunks    []terrainChunk
-	terrainChunkSet  map[*render3d.GPUMesh]struct{}
-	terrain          *world3d.Heightmap
-	sphereMesh    *render3d.GPUMesh
+	boxMesh         *render3d.GPUMesh
+	discMesh        *render3d.GPUMesh
+	vDiscMesh       *render3d.GPUMesh
+	hillRingMesh    *render3d.GPUMesh
+	mountainMesh    *render3d.GPUMesh
+	lanternMesh     *render3d.GPUMesh
+	terrainChunks   []terrainChunk
+	terrainChunkSet map[*render3d.GPUMesh]struct{}
+	terrain         *world3d.Heightmap
+	sphereMesh      *render3d.GPUMesh
 
 	// Sculpted architecture, foliage, prop, Kiln GLB, Boss & VFX meshes.
 	columnMesh     *render3d.GPUMesh
@@ -1698,8 +1698,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 
 	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky around the player.
 	peakRing := float32(138.0)
-	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
-
 	if snap.Zone == protocol.ZoneHub {
 		peakRing = 250.0
 	}
@@ -1817,269 +1815,271 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 
-		// Floating luminous Anemo dandelion wind motes around the Sanctuary Plaza.
-		if focus.X*focus.X+focus.Z*focus.Z < 55.0*55.0 {
-			for i := range 12 {
-				seed := float32(i) * 1.73
-				mx := float32(math.Sin(float64(seed*2.1+elapsedSec*0.18))) * 15.5
-				mz := float32(math.Cos(float64(seed*1.7+elapsedSec*0.14))) * 15.5
-				my := 1.2 + float32(math.Mod(float64(elapsedSec*0.42+seed*3.1), 5.2))
-				if !frustum.intersectsSphere(mx, my, mz, 0.5) {
-					continue
-				}
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.vDiscMesh,
-					Material:  r.matGlowMote,
-					Transform: math3d.Translate(math3d.Vec3{X: mx, Y: my, Z: mz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
-					Blend:     toonchar.EnvAdditive,
-				})
-			}
-		}
-
-		// Rotating NW Windmill sails (skipped when textured world_windmill.glb already includes its sculpted sails).
-		if !r.propWindmill.valid() {
-			if dx, dz := -26.0-focus.X, -30.0-focus.Z; dx*dx+dz*dz < 180.0*180.0 && frustum.intersectsSphere(-26.0, r.wmY+9.8, -30.0, 9.5) {
-				wmBase := math3d.Translate(math3d.Vec3{X: -26.0, Y: r.wmY, Z: -30.0}).Mul(math3d.RotateY(0.55))
-				sailXf := wmBase.Mul(math3d.Translate(math3d.Vec3{Y: 9.8, Z: 2.35})).Mul(math3d.RotateZ(elapsedSec * 0.45))
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.sailMesh,
-					Material:  r.matSailCloth,
-					Transform: sailXf,
-					Blend:     toonchar.EnvOpaque,
-				})
-			}
-		}
-
-		// Eastern Ruins floating golden relic crystal.
-		if dx, dz := 38.0-focus.X, 22.0-focus.Z; dx*dx+dz*dz < 140.0*140.0 && frustum.intersectsSphere(38.0, r.ruinsY+2.35, 22.0, 2.0) {
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.crystalMesh,
-				Material:  r.matGoldFX,
-				Transform: math3d.Translate(math3d.Vec3{X: 38.0, Y: r.ruinsY + 2.35 + 0.16*float32(math.Sin(float64(elapsedSec*2.1))), Z: 22.0}).Mul(math3d.RotateY(elapsedSec * 0.85)).Mul(math3d.Scale(math3d.Vec3{X: 0.55, Y: 0.88, Z: 0.55})),
-				Blend:     toonchar.EnvOpaque,
-			})
-		}
-
-		// Authoritative Anemo Wind Current Updrafts (culled beyond 75m or outside frustum).
-		for wi, wc := range world.WindCurrents {
-			dx, dz := wc.X-focus.X, wc.Z-focus.Z
-			if dx*dx+dz*dz > 75.0*75.0 {
-				continue
-			}
-			wy := r.windCurrentY[wi]
-			if !frustum.intersectsSphere(wc.X, wy+wc.LiftHeight*0.45, wc.Z, wc.LiftHeight*0.6+wc.Radius) {
-				continue
-			}
-			for ring := range 4 {
-				phase := float32(math.Mod(float64(elapsedSec*1.15+float32(ring)*0.25+float32(wi)*0.17), 1.0))
-				ry := wy + 0.35 + phase*wc.LiftHeight*0.82
-				rad := wc.Radius * (0.46 + 0.34*float32(math.Sin(float64(phase)*math.Pi)))
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.thinRingMesh,
-					Material:  r.matHealFX,
-					Transform: math3d.Translate(math3d.Vec3{X: wc.X, Y: ry, Z: wc.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec*2.6 + float32(ring))).Mul(math3d.Scale(math3d.Vec3{X: rad, Y: rad, Z: 1})),
-					Blend:     toonchar.EnvAdditive,
-				})
-			}
-			for m := range 2 {
-				phase := float32(math.Mod(float64(elapsedSec*0.9+float32(m)*0.5+float32(wi)*0.41), 1.0))
-				ang := elapsedSec*3.2 + float32(m)*3.14159
-				mx := wc.X + float32(math.Cos(float64(ang)))*wc.Radius*0.55
-				mz := wc.Z + float32(math.Sin(float64(ang)))*wc.Radius*0.55
-				my := wy + 0.6 + phase*wc.LiftHeight*0.85
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.vDiscMesh,
-					Material:  r.matGlowMote,
-					Transform: math3d.Translate(math3d.Vec3{X: mx, Y: my, Z: mz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.28, Y: 0.28, Z: 0.28})),
-					Blend:     toonchar.EnvAdditive,
-				})
-			}
-		}
-
-		// Animated Domain Gateway veils, energy halos, and floating keystones (stone arches are in hubStaticProps).
-		portalGates := [3]struct {
-			x, z    float32
-			veilMat *toonchar.EnvMaterial
-			coreMat *toonchar.EnvMaterial
-		}{
-			{sim.HubPortalX, sim.HubPortalZ, r.matPortalAzure, r.matCrystal},
-			{sim.FrostPortalX, sim.FrostPortalZ, r.matPortalFrost, r.matShield},
-			{sim.AstralPortalX, sim.AstralPortalZ, r.matPortalGold, r.matGoldFX},
-		}
-		for i, pg := range portalGates {
-			dx, dz := pg.x-focus.X, pg.z-focus.Z
-			if dx*dx+dz*dz > 160.0*160.0 {
-				continue
-			}
-			py := r.portalY[i]
-			if !frustum.intersectsSphere(pg.x, py+3.0, pg.z, 4.5) {
-				continue
-			}
-			portalYaw := float32(math.Atan2(float64(-pg.x), float64(-pg.z)))
-			portalBase := math3d.Translate(math3d.Vec3{X: pg.x, Y: py, Z: pg.z}).Mul(math3d.RotateY(portalYaw))
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
-					Mesh:      r.vDiscMesh,
-					Material:  pg.veilMat,
-					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 1.95})).Mul(math3d.RotateZ(elapsedSec * 0.35)).Mul(math3d.Scale(math3d.Vec3{X: 1.24, Y: 1.72, Z: 1})),
-					Blend:     toonchar.EnvAlpha,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.thinRingMesh,
-					Material:  pg.coreMat,
-					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 1.95})).Mul(math3d.RotateZ(-elapsedSec * 0.7)).Mul(math3d.Scale(math3d.Vec3{X: 1.08, Y: 1.48, Z: 1})),
-					Blend:     toonchar.EnvAdditive,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.crystalMesh,
-					Material:  pg.coreMat,
-					Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 5.25 + 0.12*float32(math.Sin(float64(elapsedSec*2.4)))})).Mul(math3d.RotateY(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.52, Z: 0.36})),
-					Blend:     toonchar.EnvOpaque,
-				},
-			)
-		}
-
-		// Animated NPC station crystals.
-		if frustum.intersectsSphere(sim.HubForgeNPCX-1.4, 1.4, sim.HubForgeNPCZ, 1.5) {
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.crystalMesh,
-				Material:  r.matBossCast,
-				Transform: math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX - 1.4, Y: 1.38, Z: sim.HubForgeNPCZ}).Mul(math3d.RotateY(elapsedSec * 1.6)).Mul(math3d.Scale(math3d.Vec3{X: 0.38, Y: 0.50, Z: 0.38})),
-				Blend:     toonchar.EnvOpaque,
-			})
-		}
-		if frustum.intersectsSphere(sim.HubQuestNPCX+1.35, 1.9, sim.HubQuestNPCZ, 1.5) {
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.crystalMesh,
-				Material:  r.matHealFX,
-				Transform: math3d.Translate(math3d.Vec3{X: sim.HubQuestNPCX + 1.35, Y: 1.85 + 0.14*float32(math.Sin(float64(elapsedSec*2.5))), Z: sim.HubQuestNPCZ}).Mul(math3d.RotateY(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.65, Z: 0.42})),
-				Blend:     toonchar.EnvOpaque,
-			})
-		}
-
-		// Sculpted Teleport Waypoints & Statues of The Seven across all 4 biomes.
-		for i, wp := range world.Waypoints {
-			dx, dz := wp.X-focus.X, wp.Z-focus.Z
-			if dx*dx+dz*dz > 175.0*175.0 {
-				continue
-			}
-			wy := r.waypointY[i]
-			if !frustum.intersectsSphere(wp.X, wy+2.5, wp.Z, 4.5) {
-				continue
-			}
-			unlocked := waypointMask&(1<<uint(i)) != 0
-			orbMat := r.matStone
-			if unlocked {
-				orbMat = r.matCrystal
-			}
-			colScaleY := float32(0.55)
-			orbH := float32(3.15)
-			if wp.IsStatue {
-				colScaleY = 0.92
-				orbH = 4.95
-			}
-			colXf := math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: colScaleY, Z: 0.56}))
-			r.addSoftShadow(wp.X, wy, wp.Z, 1.25)
-			if r.propPillar.valid() {
-				r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, colXf, true)
-			} else {
-				addShadowCaster(wp.X, wp.Z, r.columnMesh, colXf)
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.columnMesh,
-					Material:  r.matStone,
-					Transform: colXf,
-					Blend:     toonchar.EnvOpaque,
-				})
-			}
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
-					Mesh:      r.crystalMesh,
-					Material:  orbMat,
-					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH + 0.16*float32(math.Sin(float64(elapsedSec*2.8+float32(i)))), Z: wp.Z}).Mul(math3d.RotateY(elapsedSec * 1.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.58, Y: 0.92, Z: 0.58})),
-					Blend:     toonchar.EnvOpaque,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.thinRingMesh,
-					Material:  orbMat,
-					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH, Z: wp.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 1.05, Y: 1.05, Z: 1.05})),
-					Blend:     toonchar.EnvAdditive,
-				},
-			)
-			if wp.IsStatue && unlocked {
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.thinRingMesh,
-					Material:  r.matBossGold,
-					Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH + 0.4, Z: wp.Z}).Mul(math3d.RotateZ(-elapsedSec * 0.8)).Mul(math3d.Scale(math3d.Vec3{X: 1.35, Y: 1.35, Z: 1})),
-					Blend:     toonchar.EnvAdditive,
-				})
-			}
-		}
-
-		// 12 Collectible Floating Anemoculi (culled by squared distance & frustum).
-		for i, oc := range world.Oculi {
-			if oculiMask&(1<<uint(i)) != 0 {
-				continue
-			}
-			dx, dz := oc.X-focus.X, oc.Z-focus.Z
-			if dx*dx+dz*dz > 135.0*135.0 {
-				continue
-			}
-			oy := r.oculiY[i] + oc.Y + 0.25*float32(math.Sin(float64(elapsedSec*3.0+float32(i))))
-			if !frustum.intersectsSphere(oc.X, oy, oc.Z, 1.5) {
-				continue
-			}
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
-					Mesh:      r.crystalMesh,
-					Material:  r.matHealFX,
-					Transform: math3d.Translate(math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}).Mul(math3d.RotateY(elapsedSec * 2.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.56, Z: 0.42})),
-					Blend:     toonchar.EnvAdditive,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.thinRingMesh,
-					Material:  r.matCrystal,
-					Transform: math3d.Translate(math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}).Mul(math3d.RotateY(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.82, Y: 0.82, Z: 1})),
-					Blend:     toonchar.EnvAdditive,
-				},
-			)
-		}
-
-		// Sculpted Vaulted Treasure Chests (culled by squared distance & frustum).
-		for i, ch := range world.Chests {
-			dx, dz := ch.X-focus.X, ch.Z-focus.Z
-			if dx*dx+dz*dz > 125.0*125.0 {
-				continue
-			}
-			cy := r.chestY[i]
-			if !frustum.intersectsSphere(ch.X, cy+0.8, ch.Z, 2.0) {
-				continue
-			}
-			opened := chestMask&(1<<uint(i)) != 0
-			chestMat := r.matGoldFX
-			if opened {
-				chestMat = r.matTreeTrunk
-			}
-			r.addSoftShadow(ch.X, cy, ch.Z, 0.95)
-			chestXf := math3d.Translate(math3d.Vec3{X: ch.X, Y: cy, Z: ch.Z}).Mul(math3d.RotateY(float32(i) * 0.7))
-			if r.propChest.valid() {
-				r.envDraws = appendWorldPropDraws(r.envDraws, r.propChest, chestXf, true)
-				if !opened {
+		// Floating luminous Anemo dandelion wind motes + overworld landmarks (skipped in clean vista/showcase modes).
+		if !isCleanVista {
+			if focus.X*focus.X+focus.Z*focus.Z < 55.0*55.0 {
+				for i := range 12 {
+					seed := float32(i) * 1.73
+					mx := float32(math.Sin(float64(seed*2.1+elapsedSec*0.18))) * 15.5
+					mz := float32(math.Cos(float64(seed*1.7+elapsedSec*0.14))) * 15.5
+					my := 1.2 + float32(math.Mod(float64(elapsedSec*0.42+seed*3.1), 5.2))
+					if !frustum.intersectsSphere(mx, my, mz, 0.5) {
+						continue
+					}
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-						Mesh:      r.thinRingMesh,
-						Material:  r.matBossGold,
-						Transform: math3d.Translate(math3d.Vec3{X: ch.X, Y: cy + 0.14, Z: ch.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.92, Y: 0.92, Z: 1})),
+						Mesh:      r.vDiscMesh,
+						Material:  r.matGlowMote,
+						Transform: math3d.Translate(math3d.Vec3{X: mx, Y: my, Z: mz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
 						Blend:     toonchar.EnvAdditive,
 					})
 				}
-			} else {
+			}
+
+			// Rotating NW Windmill sails (skipped when textured world_windmill.glb already includes its sculpted sails).
+			if !r.propWindmill.valid() {
+				if dx, dz := -26.0-focus.X, -30.0-focus.Z; dx*dx+dz*dz < 180.0*180.0 && frustum.intersectsSphere(-26.0, r.wmY+9.8, -30.0, 9.5) {
+					wmBase := math3d.Translate(math3d.Vec3{X: -26.0, Y: r.wmY, Z: -30.0}).Mul(math3d.RotateY(0.55))
+					sailXf := wmBase.Mul(math3d.Translate(math3d.Vec3{Y: 9.8, Z: 2.35})).Mul(math3d.RotateZ(elapsedSec * 0.45))
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.sailMesh,
+						Material:  r.matSailCloth,
+						Transform: sailXf,
+						Blend:     toonchar.EnvOpaque,
+					})
+				}
+			}
+
+			// Eastern Ruins floating golden relic crystal.
+			if dx, dz := 38.0-focus.X, 22.0-focus.Z; dx*dx+dz*dz < 140.0*140.0 && frustum.intersectsSphere(38.0, r.ruinsY+2.35, 22.0, 2.0) {
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.chestMesh,
-					Material:  chestMat,
-					Transform: chestXf,
+					Mesh:      r.crystalMesh,
+					Material:  r.matGoldFX,
+					Transform: math3d.Translate(math3d.Vec3{X: 38.0, Y: r.ruinsY + 2.35 + 0.16*float32(math.Sin(float64(elapsedSec*2.1))), Z: 22.0}).Mul(math3d.RotateY(elapsedSec * 0.85)).Mul(math3d.Scale(math3d.Vec3{X: 0.55, Y: 0.88, Z: 0.55})),
 					Blend:     toonchar.EnvOpaque,
 				})
 			}
-		}
+
+			// Authoritative Anemo Wind Current Updrafts (culled beyond 75m or outside frustum).
+			for wi, wc := range world.WindCurrents {
+				dx, dz := wc.X-focus.X, wc.Z-focus.Z
+				if dx*dx+dz*dz > 75.0*75.0 {
+					continue
+				}
+				wy := r.windCurrentY[wi]
+				if !frustum.intersectsSphere(wc.X, wy+wc.LiftHeight*0.45, wc.Z, wc.LiftHeight*0.6+wc.Radius) {
+					continue
+				}
+				for ring := range 4 {
+					phase := float32(math.Mod(float64(elapsedSec*1.15+float32(ring)*0.25+float32(wi)*0.17), 1.0))
+					ry := wy + 0.35 + phase*wc.LiftHeight*0.82
+					rad := wc.Radius * (0.46 + 0.34*float32(math.Sin(float64(phase)*math.Pi)))
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  r.matHealFX,
+						Transform: math3d.Translate(math3d.Vec3{X: wc.X, Y: ry, Z: wc.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec*2.6 + float32(ring))).Mul(math3d.Scale(math3d.Vec3{X: rad, Y: rad, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
+					})
+				}
+				for m := range 2 {
+					phase := float32(math.Mod(float64(elapsedSec*0.9+float32(m)*0.5+float32(wi)*0.41), 1.0))
+					ang := elapsedSec*3.2 + float32(m)*3.14159
+					mx := wc.X + float32(math.Cos(float64(ang)))*wc.Radius*0.55
+					mz := wc.Z + float32(math.Sin(float64(ang)))*wc.Radius*0.55
+					my := wy + 0.6 + phase*wc.LiftHeight*0.85
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.vDiscMesh,
+						Material:  r.matGlowMote,
+						Transform: math3d.Translate(math3d.Vec3{X: mx, Y: my, Z: mz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.28, Y: 0.28, Z: 0.28})),
+						Blend:     toonchar.EnvAdditive,
+					})
+				}
+			}
+
+			// Animated Domain Gateway veils, energy halos, and floating keystones (stone arches are in hubStaticProps).
+			portalGates := [3]struct {
+				x, z    float32
+				veilMat *toonchar.EnvMaterial
+				coreMat *toonchar.EnvMaterial
+			}{
+				{sim.HubPortalX, sim.HubPortalZ, r.matPortalAzure, r.matCrystal},
+				{sim.FrostPortalX, sim.FrostPortalZ, r.matPortalFrost, r.matShield},
+				{sim.AstralPortalX, sim.AstralPortalZ, r.matPortalGold, r.matGoldFX},
+			}
+			for i, pg := range portalGates {
+				dx, dz := pg.x-focus.X, pg.z-focus.Z
+				if dx*dx+dz*dz > 160.0*160.0 {
+					continue
+				}
+				py := r.portalY[i]
+				if !frustum.intersectsSphere(pg.x, py+3.0, pg.z, 4.5) {
+					continue
+				}
+				portalYaw := float32(math.Atan2(float64(-pg.x), float64(-pg.z)))
+				portalBase := math3d.Translate(math3d.Vec3{X: pg.x, Y: py, Z: pg.z}).Mul(math3d.RotateY(portalYaw))
+				r.envDraws = append(r.envDraws,
+					toonchar.EnvDraw{
+						Mesh:      r.vDiscMesh,
+						Material:  pg.veilMat,
+						Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 1.95})).Mul(math3d.RotateZ(elapsedSec * 0.35)).Mul(math3d.Scale(math3d.Vec3{X: 1.24, Y: 1.72, Z: 1})),
+						Blend:     toonchar.EnvAlpha,
+					},
+					toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  pg.coreMat,
+						Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 1.95})).Mul(math3d.RotateZ(-elapsedSec * 0.7)).Mul(math3d.Scale(math3d.Vec3{X: 1.08, Y: 1.48, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
+					},
+					toonchar.EnvDraw{
+						Mesh:      r.crystalMesh,
+						Material:  pg.coreMat,
+						Transform: portalBase.Mul(math3d.Translate(math3d.Vec3{Y: 5.25 + 0.12*float32(math.Sin(float64(elapsedSec*2.4)))})).Mul(math3d.RotateY(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.52, Z: 0.36})),
+						Blend:     toonchar.EnvOpaque,
+					},
+				)
+			}
+
+			// Animated NPC station crystals.
+			if frustum.intersectsSphere(sim.HubForgeNPCX-1.4, 1.4, sim.HubForgeNPCZ, 1.5) {
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.crystalMesh,
+					Material:  r.matBossCast,
+					Transform: math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX - 1.4, Y: 1.38, Z: sim.HubForgeNPCZ}).Mul(math3d.RotateY(elapsedSec * 1.6)).Mul(math3d.Scale(math3d.Vec3{X: 0.38, Y: 0.50, Z: 0.38})),
+					Blend:     toonchar.EnvOpaque,
+				})
+			}
+			if frustum.intersectsSphere(sim.HubQuestNPCX+1.35, 1.9, sim.HubQuestNPCZ, 1.5) {
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.crystalMesh,
+					Material:  r.matHealFX,
+					Transform: math3d.Translate(math3d.Vec3{X: sim.HubQuestNPCX + 1.35, Y: 1.85 + 0.14*float32(math.Sin(float64(elapsedSec*2.5))), Z: sim.HubQuestNPCZ}).Mul(math3d.RotateY(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.65, Z: 0.42})),
+					Blend:     toonchar.EnvOpaque,
+				})
+			}
+
+			// Sculpted Teleport Waypoints & Statues of The Seven across all 4 biomes.
+			for i, wp := range world.Waypoints {
+				dx, dz := wp.X-focus.X, wp.Z-focus.Z
+				if dx*dx+dz*dz > 175.0*175.0 {
+					continue
+				}
+				wy := r.waypointY[i]
+				if !frustum.intersectsSphere(wp.X, wy+2.5, wp.Z, 4.5) {
+					continue
+				}
+				unlocked := waypointMask&(1<<uint(i)) != 0
+				orbMat := r.matStone
+				if unlocked {
+					orbMat = r.matCrystal
+				}
+				colScaleY := float32(0.55)
+				orbH := float32(3.15)
+				if wp.IsStatue {
+					colScaleY = 0.92
+					orbH = 4.95
+				}
+				colXf := math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: colScaleY, Z: 0.56}))
+				r.addSoftShadow(wp.X, wy, wp.Z, 1.25)
+				if r.propPillar.valid() {
+					r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, colXf, true)
+				} else {
+					addShadowCaster(wp.X, wp.Z, r.columnMesh, colXf)
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.columnMesh,
+						Material:  r.matStone,
+						Transform: colXf,
+						Blend:     toonchar.EnvOpaque,
+					})
+				}
+				r.envDraws = append(r.envDraws,
+					toonchar.EnvDraw{
+						Mesh:      r.crystalMesh,
+						Material:  orbMat,
+						Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH + 0.16*float32(math.Sin(float64(elapsedSec*2.8+float32(i)))), Z: wp.Z}).Mul(math3d.RotateY(elapsedSec * 1.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.58, Y: 0.92, Z: 0.58})),
+						Blend:     toonchar.EnvOpaque,
+					},
+					toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  orbMat,
+						Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH, Z: wp.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 1.05, Y: 1.05, Z: 1.05})),
+						Blend:     toonchar.EnvAdditive,
+					},
+				)
+				if wp.IsStatue && unlocked {
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  r.matBossGold,
+						Transform: math3d.Translate(math3d.Vec3{X: wp.X, Y: wy + orbH + 0.4, Z: wp.Z}).Mul(math3d.RotateZ(-elapsedSec * 0.8)).Mul(math3d.Scale(math3d.Vec3{X: 1.35, Y: 1.35, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
+					})
+				}
+			}
+
+			// 12 Collectible Floating Anemoculi (culled by squared distance & frustum).
+			for i, oc := range world.Oculi {
+				if oculiMask&(1<<uint(i)) != 0 {
+					continue
+				}
+				dx, dz := oc.X-focus.X, oc.Z-focus.Z
+				if dx*dx+dz*dz > 135.0*135.0 {
+					continue
+				}
+				oy := r.oculiY[i] + oc.Y + 0.25*float32(math.Sin(float64(elapsedSec*3.0+float32(i))))
+				if !frustum.intersectsSphere(oc.X, oy, oc.Z, 1.5) {
+					continue
+				}
+				r.envDraws = append(r.envDraws,
+					toonchar.EnvDraw{
+						Mesh:      r.crystalMesh,
+						Material:  r.matHealFX,
+						Transform: math3d.Translate(math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}).Mul(math3d.RotateY(elapsedSec * 2.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.56, Z: 0.42})),
+						Blend:     toonchar.EnvAdditive,
+					},
+					toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  r.matCrystal,
+						Transform: math3d.Translate(math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}).Mul(math3d.RotateY(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.82, Y: 0.82, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
+					},
+				)
+			}
+
+			// Sculpted Vaulted Treasure Chests (culled by squared distance & frustum).
+			for i, ch := range world.Chests {
+				dx, dz := ch.X-focus.X, ch.Z-focus.Z
+				if dx*dx+dz*dz > 125.0*125.0 {
+					continue
+				}
+				cy := r.chestY[i]
+				if !frustum.intersectsSphere(ch.X, cy+0.8, ch.Z, 2.0) {
+					continue
+				}
+				opened := chestMask&(1<<uint(i)) != 0
+				chestMat := r.matGoldFX
+				if opened {
+					chestMat = r.matTreeTrunk
+				}
+				r.addSoftShadow(ch.X, cy, ch.Z, 0.95)
+				chestXf := math3d.Translate(math3d.Vec3{X: ch.X, Y: cy, Z: ch.Z}).Mul(math3d.RotateY(float32(i) * 0.7))
+				if r.propChest.valid() {
+					r.envDraws = appendWorldPropDraws(r.envDraws, r.propChest, chestXf, true)
+					if !opened {
+						r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+							Mesh:      r.thinRingMesh,
+							Material:  r.matBossGold,
+							Transform: math3d.Translate(math3d.Vec3{X: ch.X, Y: cy + 0.14, Z: ch.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.92, Y: 0.92, Z: 1})),
+							Blend:     toonchar.EnvAdditive,
+						})
+					}
+				} else {
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.chestMesh,
+						Material:  chestMat,
+						Transform: chestXf,
+						Blend:     toonchar.EnvOpaque,
+					})
+				}
+			}
+		} // end !isCleanVista
 
 		// Living Sanctuary Town NPCs (skip skeletal eval & WriteBuffer when >48m or outside frustum).
 		if !lobbyPreview {
@@ -2254,7 +2254,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
 		switch add.Kind {
 		case 1: // Glossy Genshin-style expressive anime Elemental Slime facing the hero!
-			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2 + float32(add.EntityID))))) * 0.44
+			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2+float32(add.EntityID))))) * 0.44
 			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))
 			s := float32(1.42)
 			slimeMesh := r.slimeMesh

@@ -43,6 +43,9 @@ func (a *clientApp) activeAppearance() protocol.Appearance {
 }
 
 func (a *clientApp) activeGearVisual() uint16 {
+	if a.hasCachedGear {
+		return a.cachedGearVis
+	}
 	if prof := a.profileSig.Get(); prof != nil {
 		return protocol.GearVisualFromEquipped(prof.Equipped, a.activeClassIdx())
 	}

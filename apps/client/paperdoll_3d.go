@@ -224,7 +224,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		pedTex, _ := render3d.UploadTexture(cx, dev, toonchar.BuildStudioPedestalTexture(), render3d.TextureUpload{
 			Label:    "paperdoll.pedestal.tex",
 			SRGB:     true,
-			Mipmaps:  true,
+			Mipmaps:  false,
 			Retained: true,
 		})
 		pedMatDef := render3d.DefaultToonMaterial()
@@ -247,8 +247,14 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		r.vrmMeshes = make([]*render3d.GPUSkinnedMesh, len(av.Parts))
 		r.vrmTextures = make([]*render3d.GPUTexture, len(av.Parts))
 		r.vrmTintTextures = make([]*render3d.GPUTexture, len(av.Parts))
+		wardrobeCPU := cachedVRMWardrobeCPU(av)
+		hasWardrobeOutfits := wardrobeCPU != nil && len(wardrobeCPU.outfits) > 0
 		okAll := true
 		for i, part := range av.Parts {
+			// Skip uploading base VRM body/clothes meshes & textures that are always replaced by CC0 wardrobe outfits.
+			if hasWardrobeOutfits && (part.Role == toonchar.VRMPartSkin || part.Role == toonchar.VRMPartTop || part.Role == toonchar.VRMPartSkirt || part.Role == toonchar.VRMPartShoes) {
+				continue
+			}
 			mesh, err := render3d.UploadSkinnedMesh(cx, dev, part.Mesh, render3d.MeshUpload{
 				Label:    fmt.Sprintf("paperdoll.vrm.mesh.%d", i),
 				Retained: true,
@@ -259,10 +265,11 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 			}
 			r.vrmMeshes[i] = mesh
 			if part.Albedo != nil {
+				// Close-up 4x MSAA paperdoll renders at ~1:1 texel density; skip expensive CPU mipmap generation on C open.
 				tex, err := render3d.UploadTexture(cx, dev, part.Albedo, render3d.TextureUpload{
 					Label:    fmt.Sprintf("paperdoll.vrm.tex.%d", i),
 					SRGB:     true,
-					Mipmaps:  true,
+					Mipmaps:  false,
 					Retained: true,
 				})
 				if err != nil {
@@ -270,16 +277,6 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 					break
 				}
 				r.vrmTextures[i] = tex
-			}
-			if part.TintAlbedo != nil {
-				if ttex, err := render3d.UploadTexture(cx, dev, part.TintAlbedo, render3d.TextureUpload{
-					Label:    fmt.Sprintf("paperdoll.vrm.tint.%d", i),
-					SRGB:     true,
-					Mipmaps:  true,
-					Retained: true,
-				}); err == nil {
-					r.vrmTintTextures[i] = ttex
-				}
 			}
 		}
 		if okAll {
@@ -289,7 +286,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 			}); err == nil {
 				r.vrmPalette = vpal
 			}
-			r.vrmWardrobe = uploadVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, "pd.wardrobe")
+			r.vrmWardrobe = newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, false, "pd.wardrobe")
 		}
 	}
 
@@ -433,23 +430,40 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 	skirtRGB := hexToRGB3(wear.skirtHex)
 	shoeRGB := hexToRGB3(wear.shoeHex)
 	mats := make([]*render3d.GPUToonMaterial, len(r.vrmAvatar.Parts))
+	ensureTintTex := func(i int, part toonchar.VRMPart) *render3d.GPUTexture {
+		if r.vrmTintTextures[i] != nil {
+			return r.vrmTintTextures[i]
+		}
+		if part.TintAlbedo == nil {
+			return r.vrmTextures[i]
+		}
+		if ttex, err := render3d.UploadTexture(r.cx, dev, part.TintAlbedo, render3d.TextureUpload{
+			Label:    fmt.Sprintf("paperdoll.vrm.tint.%d", i),
+			SRGB:     true,
+			Mipmaps:  false,
+			Retained: true,
+		}); err == nil {
+			r.vrmTintTextures[i] = ttex
+			return ttex
+		}
+		return r.vrmTextures[i]
+	}
 	for i, part := range r.vrmAvatar.Parts {
+		if r.vrmMeshes[i] == nil {
+			continue
+		}
 		tint := [3]float32{1, 1, 1}
 		tex := r.vrmTextures[i]
 		switch part.Role {
 		case toonchar.VRMPartHair:
 			if wear.hairHex != 0xffffff {
 				tint = hairRGB
-				if r.vrmTintTextures[i] != nil {
-					tex = r.vrmTintTextures[i]
-				}
+				tex = ensureTintTex(i, part)
 			}
 		case toonchar.VRMPartIris:
 			if wear.eyeHex != 0xffffff {
 				tint = eyeRGB
-				if r.vrmTintTextures[i] != nil {
-					tex = r.vrmTintTextures[i]
-				}
+				tex = ensureTintTex(i, part)
 			}
 		case toonchar.VRMPartTop:
 			tint = topRGB

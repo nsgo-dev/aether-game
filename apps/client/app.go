@@ -299,6 +299,9 @@ type clientApp struct {
 	hasSnap        bool
 	lastProfile    protocol.ProfileUpdate
 	hasLastProfile bool
+	bagBySlot      [48]protocol.BagItemView
+	cachedGearVis  uint16
+	hasCachedGear  bool
 	lastHUD        hudViewModel
 	hasLastHUD     bool
 	lastMinimap       minimapSnapshot
@@ -964,6 +967,15 @@ func (a *clientApp) finishStep() {
 		if !a.hasLastProfile || !profilesEqual(&a.lastProfile, &prof) {
 			a.lastProfile = cloneProfile(prof)
 			a.hasLastProfile = true
+			var indexed [48]protocol.BagItemView
+			for _, bi := range a.lastProfile.Bag {
+				if int(bi.Slot) < len(indexed) && bi.ItemID != "" && bi.Count > 0 {
+					indexed[bi.Slot] = bi
+				}
+			}
+			a.bagBySlot = indexed
+			a.cachedGearVis = protocol.GearVisualFromEquipped(a.lastProfile.Equipped, a.activeClassIdx())
+			a.hasCachedGear = true
 			pCopy := a.lastProfile
 			a.profileSig.Set(&pCopy)
 		}
@@ -1731,10 +1743,15 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					now := time.Now()
 					if a.renderer.frames > 0 {
 						minGap := 14 * time.Millisecond
-						if !a.inLobby.Get() && a.charOpen.Get() {
-							// Character Window covers most of the screen and runs its own 3D Metal view;
-							// pace the background world to ~20fps so both layers never contend on Metal.
-							minGap = 48 * time.Millisecond
+						if !a.inLobby.Get() {
+							if a.charOpen.Get() {
+								// Character Window covers most of the screen and runs its own 4x MSAA 3D Metal view;
+								// pace the background showcase to ~15fps so dragging/clicking stays 100% responsive.
+								minGap = 64 * time.Millisecond
+							} else if a.bagOpen.Get() {
+								// Bag showcase backdrop only needs ~30fps, preserving Metal headroom for bag interactions.
+								minGap = 32 * time.Millisecond
+							}
 						}
 						if now.Sub(a.lastWorldFrameAt) < minGap {
 							return

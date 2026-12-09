@@ -83,8 +83,20 @@ func (a *clientApp) bagModal() core.Node {
 		Left:     core.Pt(0),
 	}
 
+	bagSlotAt := func(slot int) (protocol.BagItemView, bool) {
+		_ = a.profileSig.Get() // subscribe reactively to profile updates
+		if slot < 0 || slot >= len(a.bagBySlot) {
+			return protocol.BagItemView{}, false
+		}
+		bi := a.bagBySlot[slot]
+		if bi.ItemID == "" || bi.Count == 0 {
+			return protocol.BagItemView{}, false
+		}
+		return bi, true
+	}
+
 	activateBagSlot := func(slotIdx int) {
-		bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+		bi, ok := bagSlotAt(slotIdx)
 		if !ok || a.session == nil {
 			return
 		}
@@ -123,7 +135,7 @@ func (a *clientApp) bagModal() core.Node {
 				}
 			},
 			OnContextMenu: func(core.ContextMenuEvent) {
-				bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+				bi, ok := bagSlotAt(slotIdx)
 				if !ok || a.session == nil {
 					return
 				}
@@ -138,8 +150,7 @@ func (a *clientApp) bagModal() core.Node {
 				a.clearHoveredItem(hoverBagSlot, slotIdx)
 			},
 			StyleFunc: func() core.Style {
-				prof := a.profileSig.Get()
-				bi, ok := bagItemAt(prof, slotIdx)
+				bi, ok := bagSlotAt(slotIdx)
 				selected := a.selectedBagSlot.Get() == slotIdx
 				border := aeCreamBorder
 				bg := aeCreamAlt
@@ -166,7 +177,7 @@ func (a *clientApp) bagModal() core.Node {
 			Children: []core.Node{
 				core.Show{
 					When: func() bool {
-						_, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+						_, ok := bagSlotAt(slotIdx)
 						return ok
 					},
 					Then: func(*core.Scope) core.Node {
@@ -176,7 +187,7 @@ func (a *clientApp) bagModal() core.Node {
 							Children: []core.Node{
 								core.Image{
 									SourceFunc: func() core.ImageSource {
-										bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+										bi, ok := bagSlotAt(slotIdx)
 										if !ok {
 											return core.ImageSource{}
 										}
@@ -187,7 +198,7 @@ func (a *clientApp) bagModal() core.Node {
 								// Stack count badge in bottom-right corner (classic WoW Bagnon look)
 								core.Show{
 									When: func() bool {
-										bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+										bi, ok := bagSlotAt(slotIdx)
 										return ok && bi.Count > 1
 									},
 									Then: func(*core.Scope) core.Node {
@@ -204,7 +215,7 @@ func (a *clientApp) bagModal() core.Node {
 											Children: []core.Node{
 												core.Text{
 													ContentFunc: func() string {
-														bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+														bi, ok := bagSlotAt(slotIdx)
 														if !ok || bi.Count <= 1 {
 															return ""
 														}
