@@ -157,6 +157,7 @@ type clientApp struct {
 	charOrbitYaw    float32
 	charZoom        float32
 	paperdoll       *paperdollRenderer
+	pipelineCache   *gpu.PipelineCache
 	bagTab          *core.Signal[int]
 	bagShowPouches  *core.Signal[bool]
 	selectedBagSlot *core.Signal[int]
@@ -217,6 +218,10 @@ type clientApp struct {
 	hasLastProfile bool
 	lastHUD        hudViewModel
 	hasLastHUD     bool
+	lastMinimap    minimapSnapshot
+	hasLastMinimap bool
+	lastFloat      floatingFrame
+	hasLastFloat   bool
 	wingCursor     uint8
 	hasWingCursor bool
 	seenEventID   uint32
@@ -269,9 +274,6 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("use_mp", input.Key("7"))
 	actions.Bind("chat", input.Key("enter"))
 	actions.Bind("cancel", input.Key("escape"))
-	// Track Command/Meta release to work around macOS suppressing NSEventTypeKeyUp while Command is held
-	// (https://github.com/nsgo-dev/nsgo/issues/3567).
-	actions.Bind("meta_mod", input.Key("meta"))
 	actions.BindAxis("move_x", "left", "right")
 	actions.BindAxis("move_z", "forward", "backward")
 	stopKeys := actions.WatchKeys(cx)
@@ -372,6 +374,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 
 	app.winStack = base.NewWindowStack(cx)
 	app.winStack.SetViewport(core.Size{Width: windowWidth, Height: windowHeight})
+	app.pipelineCache, _ = gpu.NewPipelineCache("")
 
 	if !opts.showLobby {
 		app.connect(opts.startInHub)
@@ -525,13 +528,6 @@ func (a *clientApp) step() {
 	a.actions.Step()
 	if a.inLobby.Get() || a.session == nil {
 		return
-	}
-
-	// Workaround for https://github.com/nsgo-dev/nsgo/issues/3567:
-	// macOS AppKit suppresses NSEventTypeKeyUp for keys released while Command is held.
-	// Reset held actions on Command release so movement keys never stay stuck.
-	if a.actions.JustReleased("meta_mod") {
-		a.actions.Reset()
 	}
 
 	if a.chatOpen.Get() {
@@ -730,7 +726,12 @@ func (a *clientApp) finishStep() {
 			a.sfx.SetZoneBGM(snap.Zone == protocol.ZoneDungeon)
 		}
 		ms := buildMinimapSnapshot(snap, a.session.PeerID(), a.allyTarget, a.camYaw)
-		a.minimap.Set(&ms)
+		if !a.hasLastMinimap || !minimapSnapshotsEqual(&a.lastMinimap, &ms) {
+			a.lastMinimap = ms
+			a.hasLastMinimap = true
+			msCopy := ms
+			a.minimap.Set(&msCopy)
+		}
 		vm := a.buildHUDModel(snap)
 		if !a.hasLastHUD || !hudModelsEqual(&a.lastHUD, &vm) {
 			a.lastHUD = vm
@@ -741,14 +742,77 @@ func (a *clientApp) finishStep() {
 	if a.hasSnap && a.session != nil && !a.charOpen.Get() && (a.renderer.hasViewProj || len(a.floats) > 0) {
 		items := make([]floatingCombatText, len(a.floats))
 		copy(items, a.floats)
-		a.floatSig.Set(&floatingFrame{
+		ff := floatingFrame{
 			items:    items,
 			plates:   buildWorldPlates(a.lastSnap, a.session.PeerID(), a.terrain),
 			viewProj: a.renderer.lastViewProj,
 			hasVP:    a.renderer.hasViewProj,
 			now:      now,
-		})
+		}
+		if !a.hasLastFloat || len(ff.items) > 0 || len(a.lastFloat.items) > 0 || !floatingFramesEqual(&a.lastFloat, &ff) {
+			a.lastFloat = ff
+			a.hasLastFloat = true
+			ffCopy := ff
+			a.floatSig.Set(&ffCopy)
+		}
 	}
+}
+
+func approxF32(a, b, eps float32) bool {
+	d := a - b
+	return d >= -eps && d <= eps
+}
+
+func minimapSnapshotsEqual(a, b *minimapSnapshot) bool {
+	if a.zone != b.zone ||
+		a.encounterIdx != b.encounterIdx ||
+		!approxF32(a.camYaw, b.camYaw, 0.01) ||
+		a.hasBoss != b.hasBoss ||
+		!approxF32(a.bossX, b.bossX, 0.08) ||
+		!approxF32(a.bossZ, b.bossZ, 0.08) ||
+		a.bossInterrupt != b.bossInterrupt ||
+		a.teleKind != b.teleKind ||
+		!approxF32(a.teleX, b.teleX, 0.08) ||
+		!approxF32(a.teleZ, b.teleZ, 0.08) ||
+		!approxF32(a.teleRadius, b.teleRadius, 0.08) ||
+		len(a.players) != len(b.players) ||
+		len(a.adds) != len(b.adds) {
+		return false
+	}
+	for i := range a.players {
+		pa, pb := a.players[i], b.players[i]
+		if pa.peer != pb.peer || pa.isLocal != pb.isLocal || pa.isAllySel != pb.isAllySel || pa.down != pb.down ||
+			!approxF32(pa.x, pb.x, 0.08) || !approxF32(pa.z, pb.z, 0.08) || !approxF32(pa.yaw, pb.yaw, 0.03) {
+			return false
+		}
+	}
+	for i := range a.adds {
+		if !approxF32(a.adds[i][0], b.adds[i][0], 0.1) || !approxF32(a.adds[i][1], b.adds[i][1], 0.1) {
+			return false
+		}
+	}
+	return true
+}
+
+func floatingFramesEqual(a, b *floatingFrame) bool {
+	if a.hasVP != b.hasVP || len(a.plates) != len(b.plates) {
+		return false
+	}
+	for i := range 16 {
+		if !approxF32(a.viewProj[i], b.viewProj[i], 1e-4) {
+			return false
+		}
+	}
+	for i := range a.plates {
+		pa, pb := a.plates[i], b.plates[i]
+		if pa.title != pb.title || pa.badge != pb.badge || pa.hpText != pb.hpText ||
+			pa.color != pb.color || pa.targeted != pb.targeted || pa.isBoss != pb.isBoss ||
+			!approxF32(pa.hpFrac, pb.hpFrac, 0.005) ||
+			!approxF32(pa.x, pb.x, 0.04) || !approxF32(pa.y, pb.y, 0.04) || !approxF32(pa.z, pb.z, 0.04) {
+			return false
+		}
+	}
+	return true
 }
 
 func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
@@ -1207,6 +1271,10 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 	if a.winStack.Dragging() {
 		return
 	}
+	if cur := a.hoveredItem.Get(); cur.kind != hoverNone {
+		cur.pos = ev.PagePosition
+		a.setHoveredItem(cur)
+	}
 	if a.dragging && ev.PressedButton != core.MouseButtonLeft {
 		a.dragging = false
 	}
@@ -1294,6 +1362,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				TestID:          "aether-gpu",
 				DepthFormat:     gpu.FormatDepth24Plus,
 				RetainResources: true,
+				PipelineCache:   a.pipelineCache,
 				Style:           fill,
 				OnReady: func(dev *gpu.Device) {
 					if err := a.renderer.setup(cx, dev, a.opts.avatarPath); err != nil {

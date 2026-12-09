@@ -105,8 +105,9 @@ func (a *clientApp) bagModal() core.Node {
 	var lastClickAt time.Time
 
 	bagSlotCell := func(slotIdx int) core.Node {
-		slotBtn := base.Button{
+		return core.View{
 			TestID: fmt.Sprintf("bag-slot-%d", slotIdx),
+			Role:   core.RoleButton,
 			OnPress: func(ev core.PressEvent) {
 				now := time.Now()
 				isDouble := ev.Clicks >= 2 || (lastClickSlot == slotIdx && now.Sub(lastClickAt) <= 450*time.Millisecond)
@@ -119,6 +120,12 @@ func (a *clientApp) bagModal() core.Node {
 					lastClickSlot = slotIdx
 					lastClickAt = now
 				}
+			},
+			OnMouseEnter: func(ev core.MouseEvent) {
+				a.setHoveredItem(itemHoverTarget{kind: hoverBagSlot, slotIdx: slotIdx, pos: ev.PagePosition})
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				a.clearHoveredItem(hoverBagSlot, slotIdx)
 			},
 			StyleFunc: func() core.Style {
 				prof := a.profileSig.Get()
@@ -152,68 +159,51 @@ func (a *clientApp) bagModal() core.Node {
 						return ok
 					},
 					Then: func(*core.Scope) core.Node {
-						return core.View{
+						return core.Image{
+							SourceFunc: func() core.ImageSource {
+								bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+								if !ok {
+									return core.ImageSource{}
+								}
+								return itemIconSource(bi.ItemID)
+							},
 							Style: fill,
+						}
+					},
+				},
+				// Stack count badge in bottom-right corner (classic WoW Bagnon look)
+				core.Show{
+					When: func() bool {
+						bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+						return ok && bi.Count > 1
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:     core.Absolute,
+								Right:        core.Pt(1),
+								Bottom:       core.Pt(1),
+								Background:   core.RGBA(0x05040a, 0.78),
+								CornerRadius: 2,
+								Padding:      core.Symmetric(0, 3),
+							},
 							Children: []core.Node{
-								core.Image{
-									SourceFunc: func() core.ImageSource {
+								core.Text{
+									ContentFunc: func() string {
 										bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
-										if !ok {
-											return core.ImageSource{}
+										if !ok || bi.Count <= 1 {
+											return ""
 										}
-										return itemIconSource(bi.ItemID)
+										return fmt.Sprintf("%d", bi.Count)
 									},
-									Style: fill,
-								},
-								// Stack count badge in bottom-right corner (classic WoW Bagnon look)
-								core.Show{
-									When: func() bool {
-										bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
-										return ok && bi.Count > 1
-									},
-									Then: func(*core.Scope) core.Node {
-										return core.View{
-											Style: core.Style{
-												Position:     core.Absolute,
-												Right:        core.Pt(1),
-												Bottom:       core.Pt(1),
-												Background:   core.RGBA(0x05040a, 0.78),
-												CornerRadius: 2,
-												Padding:      core.Symmetric(0, 3),
-											},
-											Children: []core.Node{
-												core.Text{
-													ContentFunc: func() string {
-														bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
-														if !ok || bi.Count <= 1 {
-															return ""
-														}
-														return fmt.Sprintf("%d", bi.Count)
-													},
-													Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
-												},
-											},
-										}
-									},
+									Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
 								},
 							},
 						}
 					},
 				},
 			},
-		}
-		return core.View{
-			Style: core.Style{Width: core.Pt(bagCellSize), Height: core.Pt(bagCellSize)},
-			OnMouseEnter: func(ev core.MouseEvent) {
-				a.setHoveredItem(itemHoverTarget{kind: hoverBagSlot, slotIdx: slotIdx, pos: ev.PagePosition})
-			},
-			OnMouseMove: func(ev core.MouseEvent) {
-				a.setHoveredItem(itemHoverTarget{kind: hoverBagSlot, slotIdx: slotIdx, pos: ev.PagePosition})
-			},
-			OnMouseLeave: func(core.MouseEvent) {
-				a.clearHoveredItem(hoverBagSlot, slotIdx)
-			},
-			Children: []core.Node{slotBtn},
 		}
 	}
 
@@ -229,89 +219,92 @@ func (a *clientApp) bagModal() core.Node {
 		}
 	}
 
-	recipes := a.bundle.Recipes.Recipes()
-	recipeRows := make([]core.Node, len(recipes))
-	for i, recDef := range recipes {
-		recIdx := i
-		rec := recDef
-		var outItemID string
-		if len(rec.Outputs) > 0 {
-			outItemID = rec.Outputs[0].Item
-		}
-		var costShards int
-		if len(rec.Inputs) > 0 {
-			costShards = rec.Inputs[0].Quantity()
-		}
-		rarLabel, rarBorder, _ := zhItemRarity(a.bundle, outItemID)
-		statsLine := a.itemStatsLine(outItemID)
+	buildRecipeRows := func() []core.Node {
+		recipes := a.bundle.Recipes.Recipes()
+		recipeRows := make([]core.Node, len(recipes))
+		for i, recDef := range recipes {
+			recIdx := i
+			rec := recDef
+			var outItemID string
+			if len(rec.Outputs) > 0 {
+				outItemID = rec.Outputs[0].Item
+			}
+			var costShards int
+			if len(rec.Inputs) > 0 {
+				costShards = rec.Inputs[0].Quantity()
+			}
+			rarLabel, rarBorder, _ := zhItemRarity(a.bundle, outItemID)
+			statsLine := a.itemStatsLine(outItemID)
 
-		recipeRows[i] = core.View{
-			Style: core.Style{
-				Direction:      core.Row,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifySpaceBetween,
-				Background:     core.RGB(0x110e1d),
-				BorderWidth:    1,
-				BorderColor:    rarBorder,
-				CornerRadius:   3,
-				Padding:        core.Symmetric(6, 8),
-				Gap:            8,
-			},
-			Children: []core.Node{
-				core.Image{
-					Source: itemIconSource(outItemID),
-					Style: core.Style{
-						Width:        core.Pt(34),
-						Height:       core.Pt(34),
-						CornerRadius: 2,
-						BorderWidth:  1.2,
-						BorderColor:  rarBorder,
-						Overflow:     core.Hidden,
-					},
+			recipeRows[i] = core.View{
+				Style: core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					Background:     core.RGB(0x110e1d),
+					BorderWidth:    1,
+					BorderColor:    rarBorder,
+					CornerRadius:   3,
+					Padding:        core.Symmetric(6, 8),
+					Gap:            8,
 				},
-				core.View{
-					Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1, Overflow: core.Hidden},
-					Children: []core.Node{
-						core.Text{
-							Content: fmt.Sprintf("%s [%s]", zhItemByID(a.bundle, outItemID), rarLabel),
-							Style:   core.Style{Color: rarBorder, FontSize: 11, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
-						},
-						core.Text{
-							Content: fmt.Sprintf("%s · %d 碎片", statsLine, costShards),
-							Style:   core.Style{Color: core.RGB(0xcbd5e1), FontSize: 9.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+				Children: []core.Node{
+					core.Image{
+						Source: itemIconSource(outItemID),
+						Style: core.Style{
+							Width:        core.Pt(34),
+							Height:       core.Pt(34),
+							CornerRadius: 2,
+							BorderWidth:  1.2,
+							BorderColor:  rarBorder,
+							Overflow:     core.Hidden,
 						},
 					},
+					core.View{
+						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1, Overflow: core.Hidden},
+						Children: []core.Node{
+							core.Text{
+								Content: fmt.Sprintf("%s [%s]", zhItemByID(a.bundle, outItemID), rarLabel),
+								Style:   core.Style{Color: rarBorder, FontSize: 11, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+							},
+							core.Text{
+								Content: fmt.Sprintf("%s · %d 碎片", statsLine, costShards),
+								Style:   core.Style{Color: core.RGB(0xcbd5e1), FontSize: 9.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+							},
+						},
+					},
+					base.Button{
+						TestID: fmt.Sprintf("forge-recipe-%d", recIdx),
+						OnPress: func(core.PressEvent) {
+							if a.session != nil {
+								_ = a.session.SendCommand(protocol.Command{
+									Kind: protocol.CmdCraft,
+									Arg:  uint8(recIdx),
+								})
+							}
+						},
+						StyleFunc: func() core.Style {
+							can := shardCountInProfile(a.profileSig.Get()) >= costShards
+							bg := core.RGB(0x272338)
+							if can {
+								bg = core.RGB(0xb45309)
+							}
+							return core.Style{
+								Background:   bg,
+								BorderWidth:  1,
+								BorderColor:  core.RGB(0xd9a74a),
+								CornerRadius: 3,
+								Padding:      core.Symmetric(5, 9),
+							}
+						},
+						Children: []core.Node{
+							core.Text{Content: "锻造", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+						},
+					},
 				},
-				base.Button{
-					TestID: fmt.Sprintf("forge-recipe-%d", recIdx),
-					OnPress: func(core.PressEvent) {
-						if a.session != nil {
-							_ = a.session.SendCommand(protocol.Command{
-								Kind: protocol.CmdCraft,
-								Arg:  uint8(recIdx),
-							})
-						}
-					},
-					StyleFunc: func() core.Style {
-						can := shardCountInProfile(a.profileSig.Get()) >= costShards
-						bg := core.RGB(0x272338)
-						if can {
-							bg = core.RGB(0xb45309)
-						}
-						return core.Style{
-							Background:   bg,
-							BorderWidth:  1,
-							BorderColor:  core.RGB(0xd9a74a),
-							CornerRadius: 3,
-							Padding:      core.Symmetric(5, 9),
-						}
-					},
-					Children: []core.Node{
-						core.Text{Content: "锻造", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 10.5, FontWeight: core.FontWeightBold}},
-					},
-				},
-			},
+			}
 		}
+		return recipeRows
 	}
 
 	pouchSlot := func(artName string, borderHex uint32) core.Node {
@@ -469,7 +462,7 @@ func (a *clientApp) bagModal() core.Node {
 				return core.View{
 					TestID:   "bag-forge-list",
 					Style:    core.Style{Gap: 5},
-					Children: recipeRows,
+					Children: buildRecipeRows(),
 				}
 			},
 		},

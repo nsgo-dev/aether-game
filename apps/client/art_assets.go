@@ -35,9 +35,11 @@ func decodeEmbeddedArtImage(name string) (*image.RGBA, error) {
 	return rgba, nil
 }
 
-// artImageSource caches each embedded JPEG slice so repeated SourceFunc calls
-// return the exact same backing &Data[0] pointer, letting NSGo's ImageSource.Same
-// skip redundant native image decodes and fade-in reloads.
+// artImageSource decodes each embedded JPEG once into premultiplied RGBA pixels
+// and caches the *image.RGBA pointer. Returning core.ImageSource{Pixels: rgba}
+// bypasses per-mount async ImageIO JPEG decoding and fade-in reloads on macOS
+// (where NSGo's decodedImageCache skips ImageSource.Data), and preserves
+// pointer identity for ImageSource.Same across repeated SourceFunc calls.
 func artImageSource(name string) core.ImageSource {
 	artSourceMu.RLock()
 	if src, ok := artSourceCache[name]; ok {
@@ -46,11 +48,16 @@ func artImageSource(name string) core.ImageSource {
 	}
 	artSourceMu.RUnlock()
 
-	raw, err := embeddedArtFS.ReadFile("assets/art/" + name)
-	if err != nil {
-		return core.ImageSource{}
+	var src core.ImageSource
+	if rgba, err := decodeEmbeddedArtImage(name); err == nil && rgba != nil {
+		src = core.ImageSource{Pixels: rgba}
+	} else {
+		raw, rerr := embeddedArtFS.ReadFile("assets/art/" + name)
+		if rerr != nil {
+			return core.ImageSource{}
+		}
+		src = core.ImageSource{Data: raw}
 	}
-	src := core.ImageSource{Data: raw}
 	artSourceMu.Lock()
 	if existing, ok := artSourceCache[name]; ok {
 		artSourceMu.Unlock()

@@ -30,6 +30,8 @@ func (a *clientApp) disconnect() {
 	}
 	a.hasLastProfile = false
 	a.hasLastHUD = false
+	a.hasLastMinimap = false
+	a.hasLastFloat = false
 	if a.actions != nil {
 		a.actions.Reset()
 	}

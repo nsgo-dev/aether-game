@@ -282,8 +282,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			children = append(children, chev(">"))
 		}
 
-		cardBtn := base.Button{
+		return core.View{
 			TestID: testID,
+			Role:   core.RoleButton,
 			OnPress: func(core.PressEvent) {
 				if a.session == nil {
 					return
@@ -291,6 +292,12 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				if a.profileSig.Get().Equipped[slotIdx] != "" {
 					_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdUnequipSlot, Arg: uint8(slotIdx)})
 				}
+			},
+			OnMouseEnter: func(ev core.MouseEvent) {
+				a.setHoveredItem(itemHoverTarget{kind: hoverEquipSlot, slotIdx: slotIdx, pos: ev.PagePosition})
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				a.clearHoveredItem(hoverEquipSlot, slotIdx)
 			},
 			StyleFunc: func() core.Style {
 				id := a.profileSig.Get().Equipped[slotIdx]
@@ -312,19 +319,6 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				}
 			},
 			Children: children,
-		}
-		return core.View{
-			Style: core.Style{Height: core.Pt(cardH)},
-			OnMouseEnter: func(ev core.MouseEvent) {
-				a.setHoveredItem(itemHoverTarget{kind: hoverEquipSlot, slotIdx: slotIdx, pos: ev.PagePosition})
-			},
-			OnMouseMove: func(ev core.MouseEvent) {
-				a.setHoveredItem(itemHoverTarget{kind: hoverEquipSlot, slotIdx: slotIdx, pos: ev.PagePosition})
-			},
-			OnMouseLeave: func(core.MouseEvent) {
-				a.clearHoveredItem(hoverEquipSlot, slotIdx)
-			},
-			Children: []core.Node{cardBtn},
 		}
 	}
 
@@ -626,6 +620,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				TestID:          "char-3d-gpu",
 				DepthFormat:     gpu.FormatDepth24Plus,
 				RetainResources: true,
+				PipelineCache:   a.pipelineCache,
 				Style:           viewportFill,
 				OnReady: func(dev *gpu.Device) {
 					if err := pd.setup(cx, dev, a.opts.avatarPath); err != nil {

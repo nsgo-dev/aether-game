@@ -535,15 +535,15 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	for cls := uint8(0); cls < 3; cls++ {
 		for gender := uint8(0); gender < 2; gender++ {
 			src := classPortraitSourceForGender(cls, gender)
-			if len(src.Data) == 0 {
-				t.Fatalf("classPortraitSourceForGender(%d, %d) returned empty bytes", cls, gender)
+			if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 {
+				t.Fatalf("classPortraitSourceForGender(%d, %d) returned invalid pixels", cls, gender)
 			}
 		}
 	}
 	for _, id := range []string{"skyward-blade", "health-potion", "mana-potion", "astral-shard"} {
 		src := itemIconSource(id)
-		if len(src.Data) == 0 {
-			t.Fatalf("itemIconSource(%s) returned empty bytes", id)
+		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 {
+			t.Fatalf("itemIconSource(%s) returned invalid pixels", id)
 		}
 	}
 }
@@ -913,20 +913,25 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil || app.Find("id:char-equip-2") == nil {
 		t.Fatal("expected full 18-slot WoW paperdoll with mainhand, chest, and trinket visible by default")
 	}
-	// Verify artImageSource caches backing []byte pointers so NSGo ImageSource.Same skips re-decodes.
+	// Verify artImageSource caches pre-decoded *image.RGBA pointers so NSGo
+	// mounts icons synchronously with zero async JPEG decode or fade-in.
 	srcA := artImageSource("gear_helm.jpg")
 	srcB := artImageSource("gear_helm.jpg")
-	if len(srcA.Data) == 0 || &srcA.Data[0] != &srcB.Data[0] {
-		t.Fatal("expected artImageSource to return cached identical []byte backing pointer")
+	if srcA.Pixels == nil || srcA.Pixels != srcB.Pixels {
+		t.Fatal("expected artImageSource to return cached identical *image.RGBA pointer")
 	}
 
-	// Verify profileSig stays pointer-stable across idle ticks (no 30Hz UI/icon thrashing!).
+	// Verify profileSig and minimap stay pointer-stable across idle ticks (no 30Hz UI/Canvas thrashing!).
 	profPtrBefore := state.profileSig.Get()
+	minimapPtrBefore := state.minimap.Get()
 	for range 10 {
 		app.Advance(time.Second / 30)
 	}
 	if state.profileSig.Get() != profPtrBefore {
 		t.Fatal("expected profileSig to remain unchanged across idle ticks when profile did not change")
+	}
+	if state.minimap.Get() != minimapPtrBefore {
+		t.Fatal("expected minimap signal to remain unchanged across idle ticks when world state did not change")
 	}
 
 	// Drag title bar by (+75, +15) via upstream base.FloatingWindow OnPan and verify exact 1:1 tracking (no jump!).
@@ -1107,7 +1112,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	}
 }
 
-func TestMovementStopsCleanlyOnReleaseAndCommandRelease(t *testing.T) {
+func TestMovementStopsCleanlyOnReleaseAndChatTransition(t *testing.T) {
 	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
@@ -1146,55 +1151,64 @@ func TestMovementStopsCleanlyOnReleaseAndCommandRelease(t *testing.T) {
 	// 1. Hold W -> player moves; release W -> movement stops completely.
 	x0, z0 := selfPos()
 	app.KeyDown("w")
-	for range 12 {
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
 		app.Advance(time.Second / 30)
-		time.Sleep(2 * time.Millisecond)
+		x, z := selfPos()
+		if math.Hypot(float64(x-x0), float64(z-z0)) >= 0.25 {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 	app.KeyUp("w")
-	for range 6 {
+	// Allow 2 server ticks (~70ms) for the zero-input frame to settle on the authoritative server.
+	settleUntil := time.Now().Add(90 * time.Millisecond)
+	for time.Now().Before(settleUntil) {
 		app.Advance(time.Second / 30)
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	xAfter, zAfter := selfPos()
 	if math.Hypot(float64(xAfter-x0), float64(zAfter-z0)) < 0.2 {
 		t.Fatalf("expected holding W to move player: start=(%.2f,%.2f) after=(%.2f,%.2f)", x0, z0, xAfter, zAfter)
 	}
-	// Advance 12 more ticks with no keys held: position must remain stationary.
-	for range 12 {
+	// Advance across 4+ server ticks (~140ms) with no keys held: position must remain stationary.
+	idleUntil := time.Now().Add(140 * time.Millisecond)
+	for time.Now().Before(idleUntil) {
 		app.Advance(time.Second / 30)
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	xIdle, zIdle := selfPos()
 	if math.Hypot(float64(xIdle-xAfter), float64(zIdle-zAfter)) > 0.05 {
 		t.Fatalf("expected player to stop after releasing W: after=(%.2f,%.2f) idle=(%.2f,%.2f)", xAfter, zAfter, xIdle, zIdle)
 	}
 
-	// 2. Simulate macOS Command suppressing KeyUp (nsgo-dev/nsgo#3567):
-	// W is held, Meta goes down and comes up WITHOUT W's KeyUp ever arriving.
-	// Releasing Meta must immediately reset held movement so the player stops running.
+	// 2. Opening chat while holding W resets held movement immediately so the character stops running.
 	app.KeyDown("w")
-	for range 8 {
+	moveUntil := time.Now().Add(80 * time.Millisecond)
+	for time.Now().Before(moveUntil) {
 		app.Advance(time.Second / 30)
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
-	app.KeyDown("meta")
+	app.KeyDown("enter")
 	app.Advance(time.Second / 30)
-	app.KeyUp("meta")
-	for range 6 {
+	app.KeyUp("enter")
+	chatSettle := time.Now().Add(90 * time.Millisecond)
+	for time.Now().Before(chatSettle) {
 		app.Advance(time.Second / 30)
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
-	if ax := state.actions.Axis("move_z"); ax != 0 {
-		t.Fatalf("expected releasing meta to clear stuck move_z axis, got %.2f", ax)
+	if !state.chatOpen.Get() {
+		t.Fatal("expected Enter to open chat")
 	}
 	xStop, zStop := selfPos()
-	for range 12 {
+	chatIdle := time.Now().Add(140 * time.Millisecond)
+	for time.Now().Before(chatIdle) {
 		app.Advance(time.Second / 30)
-		time.Sleep(2 * time.Millisecond)
+		time.Sleep(5 * time.Millisecond)
 	}
 	xStop2, zStop2 := selfPos()
 	if math.Hypot(float64(xStop2-xStop), float64(zStop2-zStop)) > 0.05 {
-		t.Fatalf("expected player to stay stopped after meta release: before=(%.2f,%.2f) after=(%.2f,%.2f)", xStop, zStop, xStop2, zStop2)
+		t.Fatalf("expected player to stay stopped while chat is open: before=(%.2f,%.2f) after=(%.2f,%.2f)", xStop, zStop, xStop2, zStop2)
 	}
 	app.KeyUp("w")
 }

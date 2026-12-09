@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"image"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -17,6 +19,68 @@ import (
 // Window's center 3D model box. Because it owns its own CAMetalLayer/surface
 // child of the Character Window, dragging the window moves the 3D studio
 // atomically with zero lag, zero tearing, and a guaranteed pitch-black backdrop.
+type paperdollCPULook struct {
+	meshes    toonchar.CharacterMeshes
+	outfitImg *image.NRGBA
+	hairImg   *image.NRGBA
+	faceImg   *image.NRGBA
+}
+
+var (
+	paperdollCacheMu   sync.Mutex
+	paperdollRigCache  *toonchar.RigBundle
+	paperdollRampImg   *image.NRGBA
+	paperdollSDFImg    *image.NRGBA
+	paperdollLookCache = make(map[appearanceKey]paperdollCPULook)
+)
+
+func cachedPaperdollSharedCPU() (*toonchar.RigBundle, *image.NRGBA, *image.NRGBA, error) {
+	paperdollCacheMu.Lock()
+	defer paperdollCacheMu.Unlock()
+	if paperdollRigCache == nil {
+		rig, err := toonchar.NewAnimeRig()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		paperdollRigCache = rig
+	}
+	if paperdollRampImg == nil {
+		paperdollRampImg = toonchar.AnimeRampImage([3]float32{0.58, 0.60, 0.78}, [3]float32{0.96, 0.84, 0.80})
+	}
+	if paperdollSDFImg == nil {
+		paperdollSDFImg = toonchar.FaceSDFImage()
+	}
+	return paperdollRigCache, paperdollRampImg, paperdollSDFImg, nil
+}
+
+func cachedPaperdollCPULook(rig *toonchar.RigBundle, key appearanceKey) paperdollCPULook {
+	paperdollCacheMu.Lock()
+	if cached, ok := paperdollLookCache[key]; ok {
+		paperdollCacheMu.Unlock()
+		return cached
+	}
+	paperdollCacheMu.Unlock()
+
+	cm := toonchar.BuildCharacterMeshesForAppearance(rig, key.classIdx, key.gender, key.ap)
+	outfitImg := toonchar.AnimeOutfitAlbedoImage(key.classIdx)
+	if key.ap.OutfitColor != 0 {
+		outfitImg = toonchar.AnimeOutfitAlbedoImageCustom(key.classIdx, key.ap.OutfitColor)
+	}
+	hairImg := toonchar.AnimeHairAlbedoImage(toonchar.HairPalettes[key.ap.HairColor].RGB)
+	faceImg := toonchar.AnimeFaceAlbedoImageCustom(key.gender, key.ap)
+	look := paperdollCPULook{
+		meshes:    cm,
+		outfitImg: outfitImg,
+		hairImg:   hairImg,
+		faceImg:   faceImg,
+	}
+
+	paperdollCacheMu.Lock()
+	paperdollLookCache[key] = look
+	paperdollCacheMu.Unlock()
+	return look
+}
+
 type paperdollRenderer struct {
 	cx           *core.Scope
 	charPipe     *toonchar.Renderer
@@ -38,6 +102,8 @@ type paperdollRenderer struct {
 
 	startTime  time.Time
 	lastDrawAt time.Time
+	lastYaw    float32
+	lastZoom   float32
 	frames     int
 }
 
@@ -70,23 +136,23 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 	if err != nil {
 		return fmt.Errorf("paperdoll toon renderer: %w", err)
 	}
+	rigBundle, rampImg, sdfImg, err := cachedPaperdollSharedCPU()
+	if err != nil {
+		return fmt.Errorf("paperdoll anime rig: %w", err)
+	}
 	animeRampTex, err := render3d.UploadTexture(cx, dev,
-		toonchar.AnimeRampImage([3]float32{0.58, 0.60, 0.78}, [3]float32{0.96, 0.84, 0.80}),
+		rampImg,
 		render3d.TextureUpload{Label: "paperdoll.anime.ramp", SRGB: true, Retained: true},
 	)
 	if err != nil {
 		return fmt.Errorf("paperdoll anime ramp: %w", err)
 	}
 	faceSDFTex, err := render3d.UploadTexture(cx, dev,
-		toonchar.FaceSDFImage(),
+		sdfImg,
 		render3d.TextureUpload{Label: "paperdoll.face.sdf", SRGB: false, Retained: true},
 	)
 	if err != nil {
 		return fmt.Errorf("paperdoll face sdf: %w", err)
-	}
-	rigBundle, err := toonchar.NewAnimeRig()
-	if err != nil {
-		return fmt.Errorf("paperdoll anime rig: %w", err)
 	}
 	pal, err := render3d.NewGPUSkinPalette(cx, dev, render3d.SkinPaletteOptions{
 		Label:    "paperdoll.skin",
@@ -161,7 +227,8 @@ func (r *paperdollRenderer) resolveLook(dev *gpu.Device, classIdx, gender uint8,
 		{0.92, 0.66, 0.90},
 	}
 
-	cm := toonchar.BuildCharacterMeshesForAppearance(r.rigBundle, cls, gen, ap)
+	cpuLook := cachedPaperdollCPULook(r.rigBundle, key)
+	cm := cpuLook.meshes
 	var ca classGPUAssets
 	var err error
 	if ca.bodyMesh, err = render3d.UploadSkinnedMesh(r.cx, dev, cm.Body, render3d.MeshUpload{Label: "pd.body", Retained: true}); err != nil {
@@ -183,19 +250,15 @@ func (r *paperdollRenderer) resolveLook(dev *gpu.Device, classIdx, gender uint8,
 		return ca, err
 	}
 
-	outfitImg := toonchar.AnimeOutfitAlbedoImage(cls)
-	if ap.OutfitColor != 0 {
-		outfitImg = toonchar.AnimeOutfitAlbedoImageCustom(cls, ap.OutfitColor)
-	}
-	outfitTex, err := render3d.UploadTexture(r.cx, dev, outfitImg, render3d.TextureUpload{Label: "pd.outfit.tex", SRGB: true, Retained: true})
+	outfitTex, err := render3d.UploadTexture(r.cx, dev, cpuLook.outfitImg, render3d.TextureUpload{Label: "pd.outfit.tex", SRGB: true, Retained: true})
 	if err != nil {
 		return ca, err
 	}
-	hairTex, err := render3d.UploadTexture(r.cx, dev, toonchar.AnimeHairAlbedoImage(toonchar.HairPalettes[ap.HairColor].RGB), render3d.TextureUpload{Label: "pd.hair.tex", SRGB: true, Retained: true})
+	hairTex, err := render3d.UploadTexture(r.cx, dev, cpuLook.hairImg, render3d.TextureUpload{Label: "pd.hair.tex", SRGB: true, Retained: true})
 	if err != nil {
 		return ca, err
 	}
-	faceTex, err := render3d.UploadTexture(r.cx, dev, toonchar.AnimeFaceAlbedoImageCustom(gen, ap), render3d.TextureUpload{Label: "pd.face.tex", SRGB: true, Retained: true})
+	faceTex, err := render3d.UploadTexture(r.cx, dev, cpuLook.faceImg, render3d.TextureUpload{Label: "pd.face.tex", SRGB: true, Retained: true})
 	if err != nil {
 		return ca, err
 	}
@@ -246,14 +309,21 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		return nil
 	}
 
+	// Cap idle paperdoll animation to ~30fps so it does not compete with the
+	// main 3D world GPU queue at 120Hz; orbit/zoom changes still render immediately.
+	ap = ap.Normalize()
+	if r.frames > 0 && yaw == r.lastYaw && zoom == r.lastZoom && r.hasLook && r.lookKey == (appearanceKey{classIdx: classIdx % 3, gender: gender % 2, ap: ap}) && now.Sub(r.lastDrawAt) < 32*time.Millisecond {
+		return nil
+	}
+
 	dt := now.Sub(r.lastDrawAt)
 	if dt <= 0 || dt > 120*time.Millisecond {
 		dt = 16 * time.Millisecond
 	}
 	r.lastDrawAt = now
+	r.lastYaw = yaw
+	r.lastZoom = zoom
 	elapsedSec := float32(now.Sub(r.startTime).Seconds())
-
-	ap = ap.Normalize()
 	bodyScale := toonchar.BodyScaleFactor(ap.BodyScale)
 	dist := zoom
 	if dist < 1.55 {
