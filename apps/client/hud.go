@@ -495,38 +495,6 @@ func (a *clientApp) hudOverlay() core.Node {
 							partyRow(2),
 							partyRow(3),
 							partyRow(4),
-							core.Show{
-								When: func() bool { return a.hud.Get().questLine != "" },
-								Then: func(*core.Scope) core.Node {
-									return base.Button{
-										TestID: "quest-tracker-btn",
-										OnPress: func(core.PressEvent) {
-											a.bagOpen.Set(false)
-											a.questOpen.Set(!a.questOpen.Get())
-										},
-										Style: core.Style{
-											Width:        core.Pt(218),
-											Background:   core.RGBA(0x0f172a, 0.78),
-											BorderWidth:  1,
-											BorderColor:  core.RGBA(0x38bdf8, 0.45),
-											CornerRadius: 9,
-											Padding:      core.Symmetric(7, 10),
-											Gap:          3,
-										},
-										Children: []core.Node{
-											core.Text{
-												Content: "任务追踪 · L",
-												Style:   textStyle(10, core.RGB(0xfcd34d)),
-											},
-											core.Text{
-												TestID:      "quest-tracker",
-												ContentFunc: func() string { return a.hud.Get().questLine },
-												Style:       textStyle(10, core.RGB(0xbae6fd)),
-											},
-										},
-									}
-								},
-							},
 						},
 					},
 					// Top-Center: Boss Bar / Hub Banner
@@ -791,19 +759,67 @@ func (a *clientApp) hudOverlay() core.Node {
 							},
 						},
 					},
-					// Top-Right: Circular Radar Minimap + Net Status + Combat Feed
+					// Top-Right: Circular Radar Minimap + WoW Right-Side Objective Tracker + Combat Feed
 					core.View{
 						PointerEvents: core.PointerEventsBoxNone,
-						Style:         core.Style{AlignItems: core.AlignEnd, MaxWidth: core.Pt(256), Gap: 6},
+						Style:         core.Style{AlignItems: core.AlignEnd, MaxWidth: core.Pt(244), Gap: 8},
 						Children: []core.Node{
 							a.minimapWidget(),
+							core.Show{
+								When: func() bool { return a.hud.Get().questLine != "" },
+								Then: func(*core.Scope) core.Node {
+									return base.Button{
+										TestID: "quest-tracker-btn",
+										OnPress: func(core.PressEvent) {
+											a.bagOpen.Set(false)
+											a.questOpen.Set(!a.questOpen.Get())
+										},
+										Style: core.Style{
+											Width:        core.Pt(226),
+											Background:   core.RGBA(0x090812, 0.62),
+											BorderWidth:  1,
+											BorderColor:  core.RGBA(0x3c305e, 0.55),
+											CornerRadius: 4,
+											Padding:      core.Edges{Top: 6, Bottom: 7, Left: 9, Right: 9},
+											Gap:          5,
+										},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{
+													Direction:      core.Row,
+													JustifyContent: core.JustifySpaceBetween,
+													AlignItems:     core.AlignCenter,
+												},
+												Children: []core.Node{
+													core.Text{
+														Content: "任务追踪",
+														Style:   core.Style{Color: core.RGB(0xfacc15), FontSize: 11, FontWeight: core.FontWeightBold},
+													},
+													core.Text{
+														Content: "L",
+														Style:   core.Style{Color: core.RGB(0x94a3b8), FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+													},
+												},
+											},
+											core.View{
+												Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xfacc15, 0.24)},
+											},
+											core.Text{
+												TestID:      "quest-tracker",
+												ContentFunc: func() string { return a.hud.Get().questLine },
+												Style:       core.Style{Color: core.RGB(0xe2e8f0), FontSize: 10.5, FontWeight: core.FontWeightMedium},
+											},
+										},
+									}
+								},
+							},
 							core.View{
 								PointerEvents: core.PointerEventsNone,
 								Style: core.Style{
 									MaxWidth:     core.Pt(210),
-									Background:   core.RGBA(0x0f172a, 0.72),
-									CornerRadius: 8,
-									Padding:      core.Symmetric(4, 8),
+									Background:   core.RGBA(0x090812, 0.52),
+									CornerRadius: 4,
+									Padding:      core.Symmetric(3, 7),
 								},
 								Children: []core.Node{
 									core.Text{
@@ -815,14 +831,14 @@ func (a *clientApp) hudOverlay() core.Node {
 											}
 											return fmt.Sprintf("房间 %d · %s · %.0f秒", vm.roomID, vm.mode, vm.encounterSec)
 										},
-										Style: textStyle(10, core.RGB(0x93c5fd)),
+										Style: textStyle(9.5, core.RGB(0x94a3b8)),
 									},
 								},
 							},
 							core.Text{
 								TestID:      "combat-feed",
 								ContentFunc: func() string { return a.hud.Get().feedLine },
-								Style:       textStyle(11, core.RGB(0xfef08a)),
+								Style:       textStyle(10.5, core.RGB(0xfef08a)),
 							},
 						},
 					},
