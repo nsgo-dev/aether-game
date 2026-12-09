@@ -129,7 +129,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		chev := func(glyph string) core.Node {
 			return core.Text{
 				Content: glyph,
-				Style:   core.Style{Color: core.RGB(0x6e59a8), FontSize: 9, FontWeight: core.FontWeightBold},
+				Style:   core.Style{Color: core.RGBA(0x7c68ad, 0.55), FontSize: 9, FontWeight: core.FontWeightBold},
 			}
 		}
 
@@ -148,17 +148,17 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				},
 				StyleFunc: func() core.Style {
 					id := a.profileSig.Get().Equipped[slotIdx]
-					border := core.RGB(0x3f3a52)
+					border := core.RGB(0x2b243d)
 					opacity := core.Alpha(0.32)
 					if id != "" {
-						_, border, _ = zhItemRarity(a.bundle, id)
+						border = core.RGB(0x3e3458)
 						opacity = core.Alpha(1.0)
 					}
 					return core.Style{
 						Width:        core.Pt(34),
 						Height:       core.Pt(34),
 						CornerRadius: 2,
-						BorderWidth:  1.4,
+						BorderWidth:  1,
 						BorderColor:  border,
 						Opacity:      opacity,
 						Overflow:     core.Hidden,
@@ -222,12 +222,12 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						ContentFunc: func() string {
 							id := a.profileSig.Get().Equipped[slotIdx]
 							if id == "" {
-								return "在背包中双击对应装备穿戴"
+								return ""
 							}
 							if s := a.itemStatsLine(id); s != "" {
-								return "✦ " + s + " · 点击卸下"
+								return "✦ " + s
 							}
-							return "✦ 点击卸下至背包"
+							return ""
 						},
 						StyleFunc: func() core.Style {
 							col := core.RGB(0x475569)
@@ -256,9 +256,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							}
 						},
 						Style: core.Style{
-							Background:   core.RGB(0x1f1938),
+							Background:   core.RGB(0x1a152e),
 							BorderWidth:  1,
-							BorderColor:  core.RGB(0x6e54b5),
+							BorderColor:  core.RGB(0x3c305e),
 							CornerRadius: 2,
 							Padding:      core.Symmetric(2, 4),
 						},
@@ -299,24 +299,16 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			OnMouseLeave: func(core.MouseEvent) {
 				a.clearHoveredItem(hoverEquipSlot, slotIdx)
 			},
-			StyleFunc: func() core.Style {
-				id := a.profileSig.Get().Equipped[slotIdx]
-				border := core.RGB(0x2a2340)
-				if id != "" {
-					_, rar, _ := zhItemRarity(a.bundle, id)
-					border = rar
-				}
-				return core.Style{
-					Height:       core.Pt(cardH),
-					Direction:    core.Row,
-					AlignItems:   core.AlignCenter,
-					Gap:          4,
-					Background:   core.RGB(0x0d0b16),
-					BorderWidth:  1,
-					BorderColor:  border,
-					CornerRadius: 3,
-					Padding:      core.Edges{Top: 3, Bottom: 3, Left: 4, Right: 4},
-				}
+			Style: core.Style{
+				Height:       core.Pt(cardH),
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Gap:          4,
+				Background:   core.RGB(0x0d0b16),
+				BorderWidth:  1,
+				BorderColor:  core.RGB(0x2f2547),
+				CornerRadius: 3,
+				Padding:      core.Edges{Top: 3, Bottom: 3, Left: 4, Right: 4},
 			},
 			Children: children,
 		}
@@ -608,7 +600,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			Height:         core.Pt(charWinMidH),
 			Background:     core.RGB(0x040408),
 			BorderWidth:    1,
-			BorderColor:    core.RGB(0x3a2e5c),
+			BorderColor:    core.RGB(0x2c2342),
 			CornerRadius:   2,
 			Overflow:       core.Hidden,
 			JustifyContent: core.JustifyEnd,
@@ -672,7 +664,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						Width:          core.Pt(28),
 						Height:         core.Pt(28),
 						BorderWidth:    1,
-						BorderColor:    core.RGB(0x524180),
+						BorderColor:    core.RGB(0x352b52),
 						CornerRadius:   2,
 						Overflow:       core.Hidden,
 						JustifyContent: core.JustifyCenter,
@@ -776,8 +768,8 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							Width:        core.Pt(charWinMainW),
 							Height:       core.Pt(charWinTotalH),
 							Background:   core.RGB(0x0a0812),
-							BorderWidth:  1.5,
-							BorderColor:  core.RGB(0x6e54b5),
+							BorderWidth:  1.2,
+							BorderColor:  core.RGB(0x4a3975),
 							CornerRadius: 4,
 							Overflow:     core.Hidden,
 						},
@@ -802,7 +794,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											AlignItems:     core.AlignCenter,
 											Background:     core.RGB(0x0d0b16),
 											BorderWidth:    1,
-											BorderColor:    core.RGB(0x3a2e5c),
+											BorderColor:    core.RGB(0x2c2342),
 											CornerRadius:   2,
 											Padding:        core.Edges{Top: 3, Bottom: 3, Left: 10, Right: 20},
 										},
@@ -850,7 +842,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 															Gap:          10,
 															Background:   core.RGB(0x110e1c),
 															BorderWidth:  1,
-															BorderColor:  core.RGB(0x3a2e5c),
+															BorderColor:  core.RGB(0x2c2342),
 															CornerRadius: 2,
 															Padding:      core.Symmetric(2, 8),
 														},
@@ -871,7 +863,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 															Gap:          10,
 															Background:   core.RGB(0x110e1c),
 															BorderWidth:  1,
-															BorderColor:  core.RGB(0x3a2e5c),
+															BorderColor:  core.RGB(0x2c2342),
 															CornerRadius: 2,
 															Padding:      core.Symmetric(2, 8),
 														},
