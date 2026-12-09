@@ -249,6 +249,15 @@ func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
 	cls := a.lobbyClass.Get()
 	gender := a.lobbyGender.Get() % 2
 	ap := a.lobbyAppearance.Get().Normalize()
+	name := a.lobbyName.Get()
+	var gearVis uint16
+	if !a.inLobby.Get() {
+		cls = a.activeClassIdx()
+		gender = a.activeGender()
+		ap = a.activeAppearance()
+		name = a.activeHeroName()
+		gearVis = a.activeGearVisual()
+	}
 	yaw := float32(0.08)
 	if !a.lobbyCloseup.Get() {
 		yaw = float32(0.08 + 0.16*math.Sin(now.Sub(a.startedAt).Seconds()*0.55))
@@ -258,10 +267,11 @@ func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
 		Players: []protocol.PlayerSnapshot{
 			{
 				PeerID:     1,
-				Name:       a.lobbyName.Get(),
+				Name:       name,
 				Class:      cls,
 				Gender:     gender,
 				Appearance: ap,
+				GearVisual: gearVis,
 				X:          0,
 				Y:          0,
 				Z:          0,

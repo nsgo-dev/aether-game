@@ -1562,6 +1562,16 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	if starterWear.outfitModel != "royal" {
 		t.Fatalf("expected starter-cuirass to resolve to royal outfit, got %+v", starterWear)
 	}
+	// Preview snapshot used when Bag (B) or Character (C) showcase backdrop is open must carry
+	// identical GearVisual & Appearance so C, B, and Open World always wear the exact same outfit!
+	prevSnap := state.previewSnapshot(time.Now())
+	if len(prevSnap.Players) != 1 || prevSnap.Players[0].GearVisual != state.activeGearVisual() {
+		t.Fatalf("previewSnapshot GearVisual mismatch: got %+v want 0x%x", prevSnap.Players, state.activeGearVisual())
+	}
+	prevWear := buildWearSpec(prevSnap.Players[0].Class, prevSnap.Players[0].Appearance, prevSnap.Players[0].GearVisual, false, -1)
+	if prevWear != starterWear {
+		t.Fatalf("B/C preview wear %+v != paperdoll wear %+v", prevWear, starterWear)
+	}
 
 	// Open Character Window and unequip chest armor (slot 1) -> 3D outfit immediately switches to casual verdant!
 	app.Press("id:dock-char")
