@@ -4,13 +4,22 @@ import (
 	"embed"
 	"fmt"
 
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
 
-//go:embed assets/models/*.glb assets/models/wardrobe/*.glb
+//go:embed assets/models/*.glb assets/models/wardrobe/*.glb assets/anims/*.bin
 var embeddedModelsFS embed.FS
+
+func init() {
+	if raw, err := embeddedModelsFS.ReadFile("assets/anims/vrm_mocap.bin"); err == nil {
+		if lib, err := toonchar.LoadVRMMocapBytes(raw); err == nil {
+			toonchar.SetDefaultVRMMocap(lib)
+		}
+	}
+}
 
 // loadEmbeddedGLBMesh parses a Kiln-exported binary glTF (.glb) asset using
 // NSGo Game's pure-Go pkg/gltf loader and merges its primitives into a single

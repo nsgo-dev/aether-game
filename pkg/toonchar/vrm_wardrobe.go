@@ -52,6 +52,7 @@ type KilnWeaponPart struct {
 	Name      string
 	BaseColor [3]float32
 	Mesh      render3d.SkinnedMesh
+	Albedo    *image.NRGBA // Hand-painted anime brushed metal / rune / filigree / leather texture
 }
 
 // LoadKilnOutfitGLB decodes a Kiln-assembled artist-modeled VRoid fantasy outfit .glb
@@ -349,25 +350,31 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 		scale = 1
 	}
 
-	// Build a clean orthonormal grip frame in VRM rest space that lands in a natural
-	// RPG hero stance after VRMRightUpperArm drops by +1.16 rad around +Z in idle.
+	// Build a clean orthonormal grip frame in VRM rest space aligned to the mocap Idle_Loop
+	// VRMRightHand world orientation (-0.165, 0.191, 0.622, 0.741) so every weapon sits
+	// naturally inside the palm across Idle, Walk, Jog, Sprint, and Cast animations.
 	var idleAxis math3d.Vec3
 	switch kind {
 	case "staff":
-		idleAxis = math3d.Vec3{X: -0.18, Y: 0.96, Z: 0.20}.Norm()
+		idleAxis = math3d.Vec3{X: -0.14, Y: 0.96, Z: 0.24}.Norm()
 	case "hammer":
-		idleAxis = math3d.Vec3{X: -0.24, Y: 0.93, Z: 0.26}.Norm()
+		idleAxis = math3d.Vec3{X: -0.18, Y: 0.94, Z: 0.28}.Norm()
 	case "bow":
-		idleAxis = math3d.Vec3{X: -0.16, Y: 0.96, Z: 0.22}.Norm()
+		idleAxis = math3d.Vec3{X: -0.12, Y: 0.97, Z: 0.21}.Norm()
 	default:
-		// Swords, claymores, frostblades, daggers: heroic Genshin downward-outward grip
-		idleAxis = math3d.Vec3{X: -0.34, Y: -0.84, Z: 0.42}.Norm()
+		// Swords, claymores, frostblades, daggers: natural downward-forward fantasy grip
+		idleAxis = math3d.Vec3{X: -0.22, Y: -0.78, Z: 0.58}.Norm()
 	}
-	unDrop := math3d.RotateZ(-1.16)
-	restY := unDrop.TransformDir(idleAxis).Norm()
-	ref := math3d.Vec3{Z: 1}
+	// Inverse of Idle_Loop frame-0 VRMRightHand world quaternion maps desired world grip -> rest-pose hand space.
+	invIdleHand := math3d.Quat{X: 0.165, Y: -0.191, Z: -0.622, W: 0.741}.Norm()
+	restY := invIdleHand.RotateVec3(idleAxis).Norm()
+	refWorld := math3d.Vec3{Z: 1}
+	if kind == "bow" {
+		refWorld = math3d.Vec3{Z: 1}
+	}
+	ref := invIdleHand.RotateVec3(refWorld).Norm()
 	if math.Abs(float64(restY.Dot(ref))) > 0.90 {
-		ref = math3d.Vec3{X: 1}
+		ref = invIdleHand.RotateVec3(math3d.Vec3{X: 1}).Norm()
 	}
 	restX := ref.Cross(restY).Norm()
 	restZ := restX.Cross(restY).Norm()
@@ -429,6 +436,7 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 				Name:      mesh.Name,
 				BaseColor: col,
 				Mesh:      sm,
+				Albedo:    BuildWeaponAlbedoTexture(mesh.Name),
 			})
 		}
 	}
@@ -518,6 +526,85 @@ func BuildStudioPedestalTexture() *image.NRGBA {
 				c = blendNRGBA(c, gold, float32(0.35*(1.0-r*0.45)))
 			}
 			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}
+
+// BuildWeaponAlbedoTexture synthesizes a crisp 256x256 Genshin-style painterly
+// weapon surface texture (brushed blade steel with arcane fuller glow, engraved gold
+// filigree, diamond-wrapped leather grip, or crystalline caustic facets) multiplied
+// cleanly by each weapon submesh's base color tint.
+func BuildWeaponAlbedoTexture(partName string) *image.NRGBA {
+	const size = 256
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
+	l := strings.ToLower(partName)
+
+	isGem := strings.Contains(l, "gem") || strings.Contains(l, "orb") || strings.Contains(l, "crystal") || strings.Contains(l, "string")
+	isGrip := strings.Contains(l, "haft") || strings.Contains(l, "grip") || strings.Contains(l, "shaft") || strings.Contains(l, "riser")
+	isGold := strings.Contains(l, "guard") || strings.Contains(l, "pommel") || strings.Contains(l, "collar") || strings.Contains(l, "band") || strings.Contains(l, "wing") || strings.Contains(l, "crescent") || strings.Contains(l, "bow")
+
+	for y := range size {
+		v := float64(y) / float64(size-1)
+		for x := range size {
+			u := float64(x) / float64(size-1)
+			var r, g, b float64
+			switch {
+			case isGem:
+				// Faceted crystal inner glow + caustic star highlight
+				dx := math.Abs(u - 0.5)
+				dy := math.Abs(v - 0.5)
+				facet := math.Sin((u+v)*18.0)*0.08 + math.Cos((u-v)*14.0)*0.08
+				core := 1.0 - math.Min(1.0, (dx+dy)*1.15)
+				lum := 0.80 + 0.28*core + facet
+				r, g, b = lum*0.96, lum*1.00, lum*1.04
+			case isGrip:
+				// Criss-cross leather wrap bands with warm stitching highlights
+				diag1 := math.Abs(math.Mod(u*6.0+v*10.0, 1.0) - 0.5)
+				diag2 := math.Abs(math.Mod(u*6.0-v*10.0+10.0, 1.0) - 0.5)
+				groove := 0.0
+				if diag1 < 0.07 || diag2 < 0.07 {
+					groove = -0.22
+				}
+				grain := math.Sin(v*95.0+u*13.0) * 0.03
+				lum := 0.90 + groove + grain
+				r, g, b = lum*1.02, lum*0.97, lum*0.93
+			case isGold:
+				// Brushed champagne-gold filigree with engraved floral wave & bevel sheen
+				wave := math.Sin(u*math.Pi*12.0)*math.Cos(v*math.Pi*6.0)*0.10 + math.Sin(v*math.Pi*24.0)*0.04
+				bevel := 0.14 * math.Sin(u*math.Pi)
+				lum := 0.88 + bevel + wave
+				r, g, b = lum*1.03, lum*0.99, lum*0.90
+			default:
+				// Brushed anime fantasy blade steel: bright beveled edge, dark fuller center, glowing etched runes!
+				centerDist := math.Abs(u - 0.5)
+				edgeSheen := 0.18 * math.Pow(math.Min(1.0, centerDist*2.1), 1.6)
+				fuller := 0.0
+				if centerDist < 0.085 {
+					fuller = -0.18 * (1.0 - centerDist/0.085)
+				}
+				// Subtle brushed metal grain along blade length
+				brush := math.Sin(u*140.0)*0.025 + math.Sin(v*32.0)*0.03
+				// Luminous carved arcane chevron runes along center spine
+				runeGlow := 0.0
+				if centerDist < 0.095 {
+					rv := math.Mod(v*9.0, 1.0)
+					chev := math.Abs(rv - 0.5 - centerDist*2.4)
+					if chev < 0.06 {
+						runeGlow = 0.30
+					}
+				}
+				lum := 0.84 + edgeSheen + fuller + brush
+				r = lum*0.97 + runeGlow*0.75
+				g = lum*0.99 + runeGlow*0.95
+				b = lum*1.03 + runeGlow*1.10
+			}
+			img.SetNRGBA(x, y, color.NRGBA{
+				R: uint8(clamp01(float32(r)) * 255),
+				G: uint8(clamp01(float32(g)) * 255),
+				B: uint8(clamp01(float32(b)) * 255),
+				A: 255,
+			})
 		}
 	}
 	return img

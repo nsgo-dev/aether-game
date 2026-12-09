@@ -479,11 +479,31 @@ func TestCaptureWardrobeGPUAudit(t *testing.T) {
 	app.Advance(time.Second / 30)
 	saveGPU(app, "id:char-3d-gpu", "05_paperdoll_back_halo")
 
-	// 6. Close Character Window and capture the live 3D Sanctuary Open World showing the hero & NPCs!
+	// 6. Close Character Window and capture the live 3D Sanctuary Open World (FXAA + Mipmaps) showing hero & NPCs!
 	state.charOpen.Set(false)
 	state.renderer.skipDraw = false
 	app.Advance(time.Second / 30)
 	saveGPU(app, "id:aether-gpu", "06_world_sanctuary_hero")
+
+	// 7. Simulate active running forward for ~0.5s and orbit camera to 3/4 side closeup to visually verify
+	// real CC0 mocap stride (knee bend, ankle push-off, arm swing, hair trail & skirt spring flare)!
+	state.renderer.skipDraw = true
+	app.KeyDown("w")
+	for range 16 {
+		state.step()
+		time.Sleep(18 * time.Millisecond)
+	}
+	state.renderer.skipDraw = false
+	state.camYaw = 1.15
+	state.camDist = 3.0
+	// Advance 4 render frames while running so smoothSpeed + mocap stride + hair/skirt springs settle naturally
+	for range 4 {
+		state.step()
+		app.Advance(time.Second / 30)
+		time.Sleep(16 * time.Millisecond)
+	}
+	app.KeyUp("w")
+	saveGPU(app, "id:aether-gpu", "07_world_running_stride")
 }
 
 func TestCaptureWardrobeAudit(t *testing.T) {

@@ -533,9 +533,9 @@ func main() {
 		g.pos, g.nrm, g.uv, g.jnt, g.wgt, g.idx = nPos, nNrm, nUV, nJnt, nWgt, nIdx
 	}
 
-	// Resolve every source skin joint index to one of the 18 canonical VRoid humanoid
-	// bone names (J_Bip_C_Hips .. J_Bip_R_Foot) by walking the source node hierarchy,
-	// matching pkg/toonchar/vrm_avatar.go's 18-bone rig 1:1.
+	// Resolve every source skin joint index to the 18 canonical VRoid humanoid bones
+	// plus 4 directional skirt spring-bone flaps (J_Sec_SkirtFront/Back/Left/Right),
+	// matching pkg/toonchar/vrm_avatar.go's 25-bone rig.
 	canonBones := []string{
 		"J_Bip_C_Hips",
 		"J_Bip_C_Spine",
@@ -555,6 +555,10 @@ func main() {
 		"J_Bip_R_UpperLeg",
 		"J_Bip_R_LowerLeg",
 		"J_Bip_R_Foot",
+		"J_Sec_SkirtFront",
+		"J_Sec_SkirtBack",
+		"J_Sec_SkirtLeft",
+		"J_Sec_SkirtRight",
 	}
 	canonIndex := map[string]uint16{}
 	for i, name := range canonBones {
@@ -564,6 +568,14 @@ func main() {
 	for i, n := range doc.Nodes {
 		if ci, ok := canonIndex[n.Name]; ok {
 			nodeToCanon[i] = int(ci)
+		} else if strings.Contains(n.Name, "SkirtFront") {
+			nodeToCanon[i] = 18
+		} else if strings.Contains(n.Name, "SkirtBack") {
+			nodeToCanon[i] = 19
+		} else if strings.Contains(n.Name, "_L_SkirtSide") {
+			nodeToCanon[i] = 20
+		} else if strings.Contains(n.Name, "_R_SkirtSide") {
+			nodeToCanon[i] = 21
 		} else if strings.Contains(n.Name, "_L_TopsUpperArm") || strings.Contains(n.Name, "Roll_L_UpperArm") {
 			nodeToCanon[i] = 6
 		} else if strings.Contains(n.Name, "_R_TopsUpperArm") || strings.Contains(n.Name, "Roll_R_UpperArm") {

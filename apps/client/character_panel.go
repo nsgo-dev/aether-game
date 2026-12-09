@@ -924,6 +924,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			gpu.View(cx, gpu.ViewProps{
 				TestID:          "char-3d-gpu",
 				DepthFormat:     gpu.FormatDepth24Plus,
+				SampleCount:     4,
 				RetainResources: true,
 				PipelineCache:   a.pipelineCache,
 				Style:           viewportFill,

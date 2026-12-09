@@ -186,8 +186,10 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 
 	var diffuse_tint: vec3<f32>;
 	if (scene.face_params.x > 1.5) {
-		// Soft luminous anime face shading for VRM textured faces & eyes.
-		let soft_ndl = mix(0.78, 1.0, clamp(ndl * 0.5 + 0.5, 0.0, 1.0));
+		// Soft dimensional anime face shading for VRM textured faces & eyes:
+		// keeps cheeks and eyes luminous while giving the nose bridge & jaw subtle 3D warmth.
+		let signed_ndl = dot(n, l);
+		let soft_ndl = mix(0.82, 1.0, toon_smoothstep(-0.25, 0.72, signed_ndl));
 		diffuse_tint = mix(material.shadow_bands.xyz, vec3<f32>(1.0, 1.0, 1.0), soft_ndl);
 	} else if (scene.face_params.x > 0.5) {
 		let light_ratio = 0.5 - 0.5 * front_dot;
@@ -224,7 +226,18 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 			}
 		}
 	}
-	let lit_spec = material.spec_color_pow.xyz * scene.light_color.xyz * spec_factor;
+	var lit_spec = material.spec_color_pow.xyz * scene.light_color.xyz * spec_factor;
+	if (scene.face_params.z > 0.5 && ndl > 0.0) {
+		// Genshin-style crisp narrow anime hair Angel-Ring silk highlight band across strands.
+		let half_sum_h = l + v;
+		let half_len_h = length(half_sum_h);
+		if (half_len_h > 0.00001) {
+			let hh = half_sum_h / half_len_h;
+			let ring = toon_smoothstep(0.32, 0.72, 1.0 - abs(hh.y - 0.19) * 7.8) * toon_smoothstep(0.42, 0.78, dot(n, hh));
+			let tint_hi = albedo.rgb * 0.72 + vec3<f32>(0.28, 0.27, 0.25);
+			lit_spec = lit_spec + tint_hi * scene.light_color.xyz * ring * 0.28;
+		}
+	}
 
 	let ndv = clamp(dot(n, v), 0.0, 1.0);
 	let fresnel = 1.0 - ndv;
@@ -254,6 +267,7 @@ const SkinnedToonOutlineWGSL = skinnedHeaderWGSL + `
 struct SkinnedOutlineOut {
 	@builtin(position) clip: vec4<f32>,
 	@location(0) color: vec4<f32>,
+	@location(1) uv: vec2<f32>,
 }
 
 @vertex
@@ -282,11 +296,16 @@ fn vs_outline(in: SkinnedVertexIn) -> SkinnedOutlineOut {
 		out.clip = camera.view_proj * vec4<f32>(extruded, 1.0);
 	}
 	out.color = material.outline_color;
+	out.uv = in.uv;
 	return out;
 }
 
 @fragment
 fn fs_outline(in: SkinnedOutlineOut) -> @location(0) vec4<f32> {
+	let texel = textureSample(base_tex, base_samp, in.uv);
+	if (texel.a * material.base_color.a < 0.35) {
+		discard;
+	}
 	return in.color;
 }
 `
@@ -301,6 +320,7 @@ type Draw struct {
 	FaceSDF     bool
 	FaceSoft    float32
 	FlatFace    bool
+	HairHalo    bool // Enables anime hair Angel-Ring glossy highlight band
 	HeadForward math3d.Vec3
 	HeadRight   math3d.Vec3
 }
@@ -311,6 +331,7 @@ type RendererOptions struct {
 	CameraLayout    *gpu.BindGroupLayout
 	ColorFormat     gpu.TextureFormat
 	DepthFormat     gpu.TextureFormat
+	SampleCount     int // 1 (default) or 4 for MSAA
 	InitialCapacity int
 	Retained        bool
 }
@@ -401,6 +422,11 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		}
 	}
 
+	sampleCount := opts.SampleCount
+	if sampleCount <= 0 {
+		sampleCount = 1
+	}
+
 	toonPipe, err := dev.CreatePipeline(cx, gpu.PipelineDesc{
 		Label:         label + ".toon",
 		Vertex:        gpu.ShaderStage{Module: toonMod, EntryPoint: "vs_main"},
@@ -410,6 +436,7 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullNone},
 		DepthStencil:  depth,
 		Targets:       []gpu.ColorTargetState{{Format: colorFmt, WriteMask: gpu.ColorWriteAll}},
+		SampleCount:   sampleCount,
 		Retained:      opts.Retained,
 	})
 	if err != nil {
@@ -425,6 +452,7 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		Primitive:     gpu.PrimitiveState{Topology: gpu.TopologyTriangleList, FrontFace: gpu.FrontCCW, CullMode: gpu.CullFront},
 		DepthStencil:  depth,
 		Targets:       []gpu.ColorTargetState{{Format: colorFmt, WriteMask: gpu.ColorWriteAll}},
+		SampleCount:   sampleCount,
 		Retained:      opts.Retained,
 	})
 	if err != nil {
@@ -529,12 +557,16 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 		if faceSoft <= 0 {
 			faceSoft = 0.06
 		}
+		var hairHaloFlag float32
+		if d.HairHalo {
+			hairHaloFlag = 1
+		}
 		putVec4(buf[off+0:], toLight.X, toLight.Y, toLight.Z, 0)
 		putVec4(buf[off+16:], lightColor.X, lightColor.Y, lightColor.Z, 0)
 		putVec4(buf[off+32:], ambient.X, ambient.Y, ambient.Z, 0)
 		putVec4(buf[off+48:], fwd.X, fwd.Y, fwd.Z, 0)
 		putVec4(buf[off+64:], right.X, right.Y, right.Z, 0)
-		putVec4(buf[off+80:], faceFlag, faceSoft, 0, 0)
+		putVec4(buf[off+80:], faceFlag, faceSoft, hairHaloFlag, 0)
 	}
 	dev.WriteBuffer(r.sceneBuf, byteStart, buf)
 	r.cursor = need

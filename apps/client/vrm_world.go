@@ -210,6 +210,7 @@ func uploadVRMWardrobeGPUMeshes(
 				gtex, _ = render3d.UploadTexture(cx, dev, p.Albedo, render3d.TextureUpload{
 					Label:    fmt.Sprintf("%s.%s.tex.%d.%s", prefix, tag, i, p.Name),
 					SRGB:     true,
+					Mipmaps:  true,
 					Retained: true,
 				})
 			}
@@ -239,8 +240,18 @@ func uploadVRMWardrobeGPUMeshes(
 			if err != nil {
 				continue
 			}
+			var wtex *render3d.GPUTexture
+			if wp.Albedo != nil {
+				wtex, _ = render3d.UploadTexture(cx, dev, wp.Albedo, render3d.TextureUpload{
+					Label:    fmt.Sprintf("%s.weap.tex.%s.%d", prefix, kind, i),
+					SRGB:     true,
+					Mipmaps:  true,
+					Retained: true,
+				})
+			}
 			m := render3d.DefaultToonMaterial()
 			m.BaseColorFactor = [4]float32{wp.BaseColor[0], wp.BaseColor[1], wp.BaseColor[2], 1}
+			m.BaseColorTexture = wtex
 			m.RampTexture = rampTex
 			m.ShadowColor = [3]float32{0.72, 0.76, 0.86}
 			m.RimColor = [3]float32{0.44, 0.54, 0.72}
@@ -710,6 +721,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 			Material:    mat,
 			SkinPalette: anim.palette,
 			FlatFace:    part.flatFace,
+			HairHalo:    part.role == toonchar.VRMPartHair,
 		})
 	}
 

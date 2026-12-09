@@ -163,6 +163,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		CameraLayout:    cam.Layout(),
 		ColorFormat:     dev.SurfaceFormat(),
 		DepthFormat:     gpu.FormatDepth24Plus,
+		SampleCount:     render3d.ClampSampleCount(dev, 4),
 		InitialCapacity: 12,
 		Retained:        true,
 	})
@@ -222,6 +223,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		pedTex, _ := render3d.UploadTexture(cx, dev, toonchar.BuildStudioPedestalTexture(), render3d.TextureUpload{
 			Label:    "paperdoll.pedestal.tex",
 			SRGB:     true,
+			Mipmaps:  true,
 			Retained: true,
 		})
 		pedMatDef := render3d.DefaultToonMaterial()
@@ -258,6 +260,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 				tex, err := render3d.UploadTexture(cx, dev, part.Albedo, render3d.TextureUpload{
 					Label:    fmt.Sprintf("paperdoll.vrm.tex.%d", i),
 					SRGB:     true,
+					Mipmaps:  true,
 					Retained: true,
 				})
 				if err != nil {
@@ -440,9 +443,13 @@ func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gend
 		m.SpecularColor = [3]float32{0, 0, 0}
 		m.RimColor = [3]float32{0.20, 0.26, 0.38}
 		m.RimThreshold = 0.80
-		m.OutlineColor = [4]float32{0.18, 0.14, 0.24, 1}
-		m.OutlineWidth = 0
-		m.OutlineClipSpace = false
+		outlineW := float32(0.0009)
+		if part.NoOutline {
+			outlineW = 0
+		}
+		m.OutlineColor = [4]float32{0.20, 0.17, 0.28, 1}
+		m.OutlineWidth = outlineW
+		m.OutlineClipSpace = outlineW > 0
 		if part.FlatFace {
 			m.ShadowColor = [3]float32{0.93, 0.88, 0.90}
 			m.RimColor = [3]float32{0.10, 0.12, 0.16}
@@ -552,10 +559,11 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 				Material:    mats[i],
 				SkinPalette: r.vrmPalette,
 				FlatFace:    part.FlatFace,
+				HairHalo:    part.Role == toonchar.VRMPartHair,
 			})
 		}
 		if r.vrmWardrobe != nil {
-			wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobe, r.vrmWardrobeMats, wear, 0, "pd.wardrobe")
+			wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobe, r.vrmWardrobeMats, wear, 0.0009, "pd.wardrobe")
 			draws = appendVRMWardrobeDraws(draws, r.vrmWardrobe, wMats, r.vrmPalette, wear, false, nil)
 		}
 	} else {

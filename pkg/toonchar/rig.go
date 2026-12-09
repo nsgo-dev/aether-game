@@ -52,10 +52,12 @@ type CharacterMeshes struct {
 
 // AnimState describes the per-frame locomotion and combat animation inputs.
 type AnimState struct {
-	Speed   float32 // horizontal movement speed in m/s
-	Casting bool
-	Down    bool
-	Time    float32 // monotonic elapsed seconds
+	Speed    float32 // smoothed horizontal movement speed in m/s
+	YawVel   float32 // angular turn velocity in rad/s (drives hair/skirt whip)
+	Airborne bool    // mid-air jump / gliding state
+	Casting  bool
+	Down     bool
+	Time     float32 // monotonic elapsed seconds
 }
 
 // Animator evaluates procedural character poses layered with anim3d.SpringBones

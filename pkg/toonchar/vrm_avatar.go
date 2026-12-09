@@ -16,7 +16,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
 
-// 18-bone humanoid skeleton indices mapped directly from VRMC_vrm 1.0 humanBones.
+// 25-bone humanoid + secondary-motion skeleton indices mapped from VRMC_vrm 1.0
+// humanBones plus 3-link hair spring chain and 4-flap skirt spring bones.
 const (
 	VRMHips          = 0
 	VRMSpine         = 1
@@ -36,7 +37,14 @@ const (
 	VRMRightUpperLeg = 15
 	VRMRightLowerLeg = 16
 	VRMRightFoot     = 17
-	VRMJointCount    = 18
+	VRMHairUpper     = 18
+	VRMHairMid       = 19
+	VRMHairLower     = 20
+	VRMSkirtFront    = 21
+	VRMSkirtBack     = 22
+	VRMSkirtLeft     = 23
+	VRMSkirtRight    = 24
+	VRMJointCount    = 25
 )
 
 // VRMPartRole identifies which material group a VRM primitive belongs to for
@@ -109,6 +117,15 @@ var vrmBoneSpecs = []vrmBoneSpec{
 	{VRMRightUpperLeg, "rightUpperLeg", VRMHips, math3d.Vec3{X: -0.08, Y: 0.87, Z: 0}},
 	{VRMRightLowerLeg, "rightLowerLeg", VRMRightUpperLeg, math3d.Vec3{X: -0.08, Y: 0.52, Z: 0}},
 	{VRMRightFoot, "rightFoot", VRMRightLowerLeg, math3d.Vec3{X: -0.08, Y: 0.10, Z: 0}},
+	// Secondary spring-bone hair chain behind the head (driven by velocity, turns & wind).
+	{VRMHairUpper, "hairUpper", VRMHead, math3d.Vec3{X: 0, Y: 1.44, Z: -0.09}},
+	{VRMHairMid, "hairMid", VRMHairUpper, math3d.Vec3{X: 0, Y: 1.24, Z: -0.11}},
+	{VRMHairLower, "hairLower", VRMHairMid, math3d.Vec3{X: 0, Y: 1.04, Z: -0.12}},
+	// Secondary spring-bone skirt flaps around the hips (driven by thigh collision & inertia).
+	{VRMSkirtFront, "skirtFront", VRMHips, math3d.Vec3{X: 0, Y: 0.88, Z: 0.08}},
+	{VRMSkirtBack, "skirtBack", VRMHips, math3d.Vec3{X: 0, Y: 0.88, Z: -0.08}},
+	{VRMSkirtLeft, "skirtLeft", VRMHips, math3d.Vec3{X: 0.09, Y: 0.88, Z: 0}},
+	{VRMSkirtRight, "skirtRight", VRMHips, math3d.Vec3{X: -0.09, Y: 0.88, Z: 0}},
 }
 
 // LoadVRMAvatarBytes decodes a binary VRM 1.0 / glTF 2.0 character model into
@@ -175,8 +192,8 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 		}
 	}
 
-	// Bind VRoid VRM 1.0 aim/roll/secondary sleeve & hem constraint nodes to their
-	// driving limb bones so T-shirt sleeves and shorts follow the arms & legs cleanly.
+	// Bind VRoid VRM 1.0 aim/roll/secondary sleeve, leg, hair, and skirt nodes so
+	// sleeves track arms, long hair trails smoothly via spring physics, and skirts flare cleanly.
 	for ni, n := range doc.Nodes {
 		if nodeToVRM[ni] >= 0 {
 			continue
@@ -191,6 +208,20 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 			nodeToVRM[ni] = VRMLeftUpperLeg
 		case strings.Contains(name, "_R_UpperLeg"):
 			nodeToVRM[ni] = VRMRightUpperLeg
+		case strings.Contains(name, "J_Sec_Hair1_"):
+			nodeToVRM[ni] = VRMHairUpper
+		case strings.Contains(name, "J_Sec_Hair2_"):
+			nodeToVRM[ni] = VRMHairMid
+		case strings.Contains(name, "J_Sec_Hair3_") || strings.Contains(name, "J_Sec_Hair4_") || strings.Contains(name, "J_Sec_Hair5_"):
+			nodeToVRM[ni] = VRMHairLower
+		case strings.Contains(name, "SkirtFront"):
+			nodeToVRM[ni] = VRMSkirtFront
+		case strings.Contains(name, "SkirtBack"):
+			nodeToVRM[ni] = VRMSkirtBack
+		case strings.Contains(name, "_L_SkirtSide"):
+			nodeToVRM[ni] = VRMSkirtLeft
+		case strings.Contains(name, "_R_SkirtSide"):
+			nodeToVRM[ni] = VRMSkirtRight
 		}
 	}
 
@@ -285,7 +316,7 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 		if err != nil || dec == nil {
 			return nil
 		}
-		rgba := downscaleRGBA(dec, 512)
+		rgba := downscaleRGBA(dec, 1024)
 		imgCache[src] = rgba
 		return rgba
 	}
@@ -399,12 +430,20 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 	if len(parts) == 0 {
 		return nil, fmt.Errorf("toonchar: vrm glb contains no drawable parts")
 	}
-	jointNameToVRM := make(map[string]uint16, len(doc.Nodes))
+	jointNameToVRM := make(map[string]uint16, len(doc.Nodes)+8)
 	for ni, n := range doc.Nodes {
 		if n.Name != "" {
 			jointNameToVRM[n.Name] = resolvedNodeJoint[ni]
 		}
 	}
+	// Register canonical secondary skirt & hair bone names used by packed CC0 outfits.
+	jointNameToVRM["J_Sec_HairUpper"] = VRMHairUpper
+	jointNameToVRM["J_Sec_HairMid"] = VRMHairMid
+	jointNameToVRM["J_Sec_HairLower"] = VRMHairLower
+	jointNameToVRM["J_Sec_SkirtFront"] = VRMSkirtFront
+	jointNameToVRM["J_Sec_SkirtBack"] = VRMSkirtBack
+	jointNameToVRM["J_Sec_SkirtLeft"] = VRMSkirtLeft
+	jointNameToVRM["J_Sec_SkirtRight"] = VRMSkirtRight
 	return &VRMAvatar{
 		Rig:            &RigBundle{Rig: rig, InverseBind: invBind, RestWorld: restWorld},
 		Parts:          parts,
@@ -438,6 +477,9 @@ func classifyVRMMaterial(name string) (role VRMPartRole, noOutline, flatFace boo
 	}
 }
 
+// downscaleRGBA resizes src to fit within maxDim using premultiplied box-filtered
+// area averaging so anime eyelashes, irises, lace hems, and hair strands stay sharp
+// with zero nearest-neighbor pixelation or dark alpha fringes.
 func downscaleRGBA(src image.Image, maxDim int) *image.RGBA {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -456,18 +498,49 @@ func downscaleRGBA(src image.Image, maxDim int) *image.RGBA {
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
 	for y := range nh {
-		sy := b.Min.Y + y*h/nh
+		y0 := b.Min.Y + y*h/nh
+		y1 := b.Min.Y + (y+1)*h/nh
+		if y1 <= y0 {
+			y1 = y0 + 1
+		}
 		for x := range nw {
-			sx := b.Min.X + x*w/nw
-			dst.Set(x, y, src.At(sx, sy))
+			x0 := b.Min.X + x*w/nw
+			x1 := b.Min.X + (x+1)*w/nw
+			if x1 <= x0 {
+				x1 = x0 + 1
+			}
+			var rSum, gSum, bSum, aSum, wSum uint64
+			var cnt uint64
+			for sy := y0; sy < y1; sy++ {
+				for sx := x0; sx < x1; sx++ {
+					cr, cg, cb, ca := src.At(sx, sy).RGBA()
+					a8 := uint64(ca >> 8)
+					aSum += a8
+					cnt++
+					if a8 > 0 {
+						rSum += uint64(cr>>8) * a8
+						gSum += uint64(cg>>8) * a8
+						bSum += uint64(cb>>8) * a8
+						wSum += a8
+					}
+				}
+			}
+			aOut := uint8(aSum / cnt)
+			var rOut, gOut, bOut uint8
+			if wSum > 0 {
+				rOut = uint8(rSum / wSum)
+				gOut = uint8(gSum / wSum)
+				bOut = uint8(bSum / wSum)
+			}
+			dst.SetRGBA(x, y, color.RGBA{R: rOut, G: gOut, B: bOut, A: aOut})
 		}
 	}
 	return dst
 }
 
-// luminanceLiftRGBA converts RGB channels to bright grayscale preserving alpha
-// and texture shading detail so runtime color multipliers tint hair, iris, and
-// skirt cleanly to any target hue.
+// luminanceLiftRGBA converts RGB channels to high-contrast grayscale preserving
+// alpha, deep strand roots, and crisp highlight streaks so runtime color multipliers
+// tint hair and irises richly without washing them out to flat gray.
 func luminanceLiftRGBA(src *image.RGBA, gain float32) *image.RGBA {
 	b := src.Bounds()
 	dst := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
@@ -477,39 +550,50 @@ func luminanceLiftRGBA(src *image.RGBA, gain float32) *image.RGBA {
 			if c.A == 0 {
 				continue
 			}
-			lum := (0.299*float32(c.R) + 0.587*float32(c.G) + 0.114*float32(c.B)) * gain
-			if lum > 255 {
-				lum = 255
-			}
-			// Keep subtle highlights while avoiding dark muddy base when tinting.
-			if lum < 110 {
-				lum = 110 + (lum/110)*70
-			}
-			v := uint8(lum)
+			lum01 := (0.299*float32(c.R) + 0.587*float32(c.G) + 0.114*float32(c.B)) / 255.0
+			// Preserve rich dark root shading while lifting midtones smoothly via gamma curve
+			// so colored hair keeps deep strand contrast instead of a flat gray floor.
+			lifted := float32(math.Pow(float64(clamp01(lum01*gain)), 0.72))
+			// Subtle S-curve boost for anime hair strand sheen contrast
+			lifted = clamp01(0.18 + 0.82*lifted)
+			v := uint8(lifted * 255.0)
 			dst.SetRGBA(x, y, color.RGBA{R: v, G: v, B: v, A: c.A})
 		}
 	}
 	return dst
 }
 
-// VRMAnimator evaluates relaxed-arm idle, walk/run locomotion, and casting poses
-// for the 18-bone VRM humanoid skeleton.
+// VRMAnimator evaluates studio CC0 motion-capture locomotion & combat animations
+// layered with 2nd-order SpringBone secondary physics for long hair and skirt flaps.
 type VRMAnimator struct {
 	bundle    *RigBundle
-	walkPhase float32
-	runBlend  float32
+	mocap     *VRMMocapLibrary
+	idleTime  float32
+	locoPhase float32 // normalized [0, 1) synchronized stride cycle across walk/jog/sprint
+	moveBlend float32 // 0 = idle, 1 = moving
+	speedFilt float32 // smoothed horizontal speed (m/s)
 	castBlend float32
-	restPose  anim3d.Pose
-	poseBuf   anim3d.Pose
-	worldBuf  []math3d.Mat4
-	skinBuf   []math3d.Mat4
+	castTime  float32
+	airBlend  float32
+	downBlend float32
+	downTime  float32
+
+	// Secondary damped spring chains for 3-segment hair and 4-flap skirt.
+	hairSpring  [3]spring2D
+	skirtSpring [4]spring2D
+
+	restPose anim3d.Pose
+	poseBuf  anim3d.Pose
+	worldBuf []math3d.Mat4
+	skinBuf  []math3d.Mat4
 }
 
-// NewVRMAnimator allocates a VRM animator bound to rig.
+// NewVRMAnimator allocates a VRM animator bound to rig using the registered default mocap library.
 func NewVRMAnimator(rig *RigBundle) *VRMAnimator {
 	rest := rig.Rig.RestPose()
 	return &VRMAnimator{
 		bundle:   rig,
+		mocap:    DefaultVRMMocap(),
 		restPose: rest,
 		poseBuf:  anim3d.Pose{Joints: make([]math3d.Transform, len(rest.Joints))},
 		worldBuf: make([]math3d.Mat4, VRMJointCount),
@@ -517,7 +601,12 @@ func NewVRMAnimator(rig *RigBundle) *VRMAnimator {
 	}
 }
 
-// Update advances locomotion/cast animation and returns world-space skinning matrices.
+// SetMocap overrides the mocap clip library for this animator instance.
+func (a *VRMAnimator) SetMocap(lib *VRMMocapLibrary) {
+	a.mocap = lib
+}
+
+// Update advances locomotion, combat, and hair/skirt spring physics and returns world-space skinning matrices.
 func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimState) []math3d.Mat4 {
 	dtSec := float32(dt.Seconds())
 	if dtSec < 0 {
@@ -526,65 +615,165 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	if dtSec > 0.08 {
 		dtSec = 0.08
 	}
-	targetRun := st.Speed / 4.2
-	if targetRun > 1 {
-		targetRun = 1
+	if a.mocap == nil {
+		a.mocap = DefaultVRMMocap()
 	}
-	a.runBlend += (targetRun - a.runBlend) * clamp01(dtSec*10)
+
+	// Smooth speed and state blends so transitions never pop or twitch.
+	a.speedFilt += (st.Speed - a.speedFilt) * clamp01(dtSec*12)
+	targetMove := clamp01((a.speedFilt - 0.12) / 0.55)
+	a.moveBlend += (targetMove - a.moveBlend) * clamp01(dtSec*10)
+
 	targetCast := float32(0)
 	if st.Casting {
 		targetCast = 1
+		a.castTime += dtSec
+	} else {
+		a.castTime = 0
 	}
-	a.castBlend += (targetCast - a.castBlend) * clamp01(dtSec*12)
-	a.walkPhase += dtSec * (3.2 + 5.6*a.runBlend)
+	a.castBlend += (targetCast - a.castBlend) * clamp01(dtSec*14)
+
+	targetAir := float32(0)
+	if st.Airborne {
+		targetAir = 1
+	}
+	a.airBlend += (targetAir - a.airBlend) * clamp01(dtSec*12)
+
+	targetDown := float32(0)
+	if st.Down {
+		targetDown = 1
+		a.downTime += dtSec
+	} else {
+		a.downTime = 0
+	}
+	a.downBlend += (targetDown - a.downBlend) * clamp01(dtSec*8)
+
+	a.idleTime += dtSec
+
+	// Compute synchronized stride frequency matching real travel speed (eliminates foot skating!).
+	if a.moveBlend > 0.01 {
+		cycleDur := float32(1.30) // Walk_Loop natural duration at ~1.8 m/s
+		if a.speedFilt > 1.8 {
+			tJog := clamp01((a.speedFilt - 1.8) / 2.6)
+			cycleDur = 1.30*(1-tJog) + 0.88*tJog
+		}
+		if a.speedFilt > 4.4 {
+			tSpr := clamp01((a.speedFilt - 4.4) / 2.4)
+			cycleDur = 0.88*(1-tSpr) + 0.64*tSpr
+		}
+		speedScale := clampRange(a.speedFilt/1.8, 0.55, 1.85)
+		if a.speedFilt > 1.8 {
+			speedScale = clampRange(a.speedFilt/3.8, 0.72, 1.45)
+		}
+		a.locoPhase += (dtSec / cycleDur) * (0.65 + 0.35*speedScale)
+		a.locoPhase -= float32(math.Floor(float64(a.locoPhase)))
+	}
 
 	copy(a.poseBuf.Joints, a.restPose.Joints)
 
-	t := st.Time
-	breath := float32(math.Sin(float64(t * 2.1)))
-	stride := float32(math.Sin(float64(a.walkPhase)))
-	strideCos := float32(math.Cos(float64(a.walkPhase)))
+	var lThighPitch, rThighPitch float32
+	if a.mocap != nil && a.mocap.Clips["idle"] != nil {
+		idleClip := a.mocap.Clips["idle"]
+		walkClip := a.mocap.Clips["walk"]
+		jogClip := a.mocap.Clips["jog"]
+		sprintClip := a.mocap.Clips["sprint"]
 
-	// Pelvis bounce and gentle idle sway.
-	a.poseBuf.Joints[VRMHips].Pos.Y += 0.015*breath*(1-a.runBlend) + float32(math.Abs(float64(stride)))*0.045*a.runBlend
-	if st.Down {
-		a.poseBuf.Joints[VRMHips].Pos.Y -= 0.72
-		a.poseBuf.Joints[VRMHips].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), -1.42)
+		pose := idleClip.SampleTime(a.idleTime)
+		if a.moveBlend > 0.005 && walkClip != nil {
+			// Continuous 3-tier mocap blendspace: Walk (0..2.4 m/s) -> Jog (2.4..5.0 m/s) -> Sprint (5.0+ m/s)
+			var locoPose VRMMocapFrame
+			switch {
+			case a.speedFilt <= 2.4 || jogClip == nil:
+				locoPose = walkClip.SampleNorm(a.locoPhase)
+			case a.speedFilt <= 5.0 || sprintClip == nil:
+				wJog := clamp01((a.speedFilt - 2.4) / 2.6)
+				locoPose = blendMocapFrames(walkClip.SampleNorm(a.locoPhase), jogClip.SampleNorm(a.locoPhase), wJog)
+			default:
+				wSpr := clamp01((a.speedFilt - 5.0) / 2.2)
+				locoPose = blendMocapFrames(jogClip.SampleNorm(a.locoPhase), sprintClip.SampleNorm(a.locoPhase), wSpr)
+			}
+			pose = blendMocapFrames(pose, locoPose, a.moveBlend)
+		}
+		if a.airBlend > 0.005 && a.mocap.Clips["jump"] != nil {
+			jumpPose := a.mocap.Clips["jump"].SampleTime(a.idleTime)
+			pose = blendMocapFrames(pose, jumpPose, a.airBlend)
+		}
+		if a.castBlend > 0.005 && a.mocap.Clips["cast"] != nil {
+			castPose := a.mocap.Clips["cast"].SampleTime(a.castTime)
+			// Blend upper body + arms cleanly into Spell_Simple_Shoot while keeping legs moving if running!
+			for b := VRMSpine; b <= VRMRightHand; b++ {
+				pose.Rots[b] = quatSlerpShortest(pose.Rots[b], castPose.Rots[b], a.castBlend)
+			}
+		}
+		if a.downBlend > 0.005 && a.mocap.Clips["death"] != nil {
+			deathPose := a.mocap.Clips["death"].SampleTime(a.downTime)
+			pose = blendMocapFrames(pose, deathPose, a.downBlend)
+		}
+
+		a.poseBuf.Joints[VRMHips].Pos = a.poseBuf.Joints[VRMHips].Pos.Add(pose.HipsDelta)
+		for b := range 18 {
+			a.poseBuf.Joints[b].Rot = pose.Rots[b]
+		}
+		// Estimate signed thigh forward swing (positive when leg swings forward +Z) for skirt collision!
+		lDir := pose.Rots[VRMLeftUpperLeg].RotateVec3(math3d.Vec3{Y: -1})
+		rDir := pose.Rots[VRMRightUpperLeg].RotateVec3(math3d.Vec3{Y: -1})
+		lThighPitch = lDir.Z
+		rThighPitch = rDir.Z
 	} else {
-		a.poseBuf.Joints[VRMHips].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Up(), 0.07*stride*a.runBlend)
+		// Minimal procedural fallback only if no mocap bundle is loaded (isolated unit tests).
+		t := st.Time
+		breath := float32(math.Sin(float64(t * 2.1)))
+		stride := float32(math.Sin(float64(a.locoPhase * 2 * math.Pi)))
+		a.poseBuf.Joints[VRMHips].Pos.Y += 0.012*breath*(1-a.moveBlend) + float32(math.Abs(float64(stride)))*0.035*a.moveBlend
+		a.poseBuf.Joints[VRMLeftUpperArm].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Forward(), 1.16)
+		a.poseBuf.Joints[VRMRightUpperArm].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Forward(), -1.16)
+		lThighPitch = -0.45 * stride * a.moveBlend
+		rThighPitch = 0.45 * stride * a.moveBlend
+		a.poseBuf.Joints[VRMLeftUpperLeg].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), -lThighPitch)
+		a.poseBuf.Joints[VRMRightUpperLeg].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), -rThighPitch)
 	}
 
-	// Spine & chest breathing + forward run lean.
-	a.poseBuf.Joints[VRMSpine].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), 0.02*breath+0.12*a.runBlend)
-	a.poseBuf.Joints[VRMChest].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Up(), -0.09*stride*a.runBlend)
-	a.poseBuf.Joints[VRMHead].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Up(), 0.05*float32(math.Sin(float64(t*0.9)))*(1-a.runBlend))
+	// Secondary SpringBone physics for 3-segment long back hair (18..20).
+	// Running pulls hair gracefully backward (+X rotation lifts -Y hair toward -Z);
+	// yaw turns & breeze impart gentle lateral sway (Z rotation).
+	breeze := float32(math.Sin(float64(st.Time*1.7)))*0.035 + float32(math.Sin(float64(st.Time*3.1)))*0.015
+	speedDrag := clampRange(a.speedFilt*0.075, 0, 0.42)
+	turnWhip := clampRange(st.YawVel*0.09, -0.35, 0.35)
+	stepBounce := float32(math.Sin(float64(a.locoPhase*4*math.Pi))) * 0.045 * a.moveBlend
+	hairWeights := [3]float32{0.35, 0.72, 1.10}
+	hairStiff := [3]float32{52, 38, 28}
+	hairDamp := [3]float32{9.5, 7.8, 6.2}
+	for i := range 3 {
+		tgtX := -(speedDrag + stepBounce + 0.025*float32(math.Cos(float64(st.Time*1.3+float32(i)*0.7)))) * hairWeights[i]
+		tgtZ := (turnWhip + breeze) * hairWeights[i]
+		a.hairSpring[i].step(tgtX, tgtZ, hairStiff[i], hairDamp[i], dtSec)
+		a.poseBuf.Joints[VRMHairUpper+i].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.hairSpring[i].x).Mul(
+			math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.hairSpring[i].z))
+	}
 
-	// Drop arms from T-pose (~68 deg) to graceful anime stance + swing while running/casting.
-	// Note: math3d.Vec3Forward() is (0,0,-1), while VRM 1.0 faces +Z (left arm +X, right arm -X),
-	// so +angle around Vec3Forward() drops +X left arm DOWN toward -Y and -angle drops -X right arm DOWN.
-	armRelax := float32(1.16)
-	lArmZ := armRelax - 0.04*breath
-	rArmZ := -armRelax + 0.04*breath
-	lArmX := -0.45*stride*a.runBlend - 0.30*a.castBlend
-	rArmX := 0.45*stride*a.runBlend - 1.15*a.castBlend
-	rArmZ += 0.55 * a.castBlend
+	// Secondary SpringBone physics for 4-flap skirt (21..24):
+	// Front flap lifts forward when either leg swings forward; back flap trails & lifts on backswing;
+	// side flaps flare subtly outward with running speed & turn inertia — zero thigh poke-through!
+	fwdLeg := max(float32(0), max(lThighPitch, rThighPitch))
+	backLeg := max(float32(0), max(-lThighPitch, -rThighPitch))
+	skirtFlare := clampRange(a.speedFilt*0.032, 0, 0.18)
+	// Front (+Z): negative X rotation swings -Y hem outward toward +Z
+	a.skirtSpring[0].step(-(fwdLeg*0.58 + skirtFlare*0.45 + 0.02*breeze), turnWhip*0.35, 65, 11, dtSec)
+	// Back (-Z): positive X rotation swings -Y hem outward toward -Z
+	a.skirtSpring[1].step(backLeg*0.52+skirtFlare*0.95+0.03*breeze, turnWhip*0.45, 58, 10, dtSec)
+	// Left (+X): positive Z rotation swings -Y hem outward toward +X
+	a.skirtSpring[2].step(-speedDrag*0.25, skirtFlare*0.65+turnWhip*0.40+breeze*0.5, 60, 10.5, dtSec)
+	// Right (-X): negative Z rotation swings -Y hem outward toward -X
+	a.skirtSpring[3].step(-speedDrag*0.25, -skirtFlare*0.65+turnWhip*0.40+breeze*0.5, 60, 10.5, dtSec)
 
-	a.poseBuf.Joints[VRMLeftUpperArm].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), lArmX).Mul(
-		math3d.QuatFromAxisAngle(math3d.Vec3Forward(), lArmZ))
-	a.poseBuf.Joints[VRMRightUpperArm].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), rArmX).Mul(
-		math3d.QuatFromAxisAngle(math3d.Vec3Forward(), rArmZ))
-	a.poseBuf.Joints[VRMLeftLowerArm].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), 0.14+0.25*a.runBlend)
-	a.poseBuf.Joints[VRMRightLowerArm].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), 0.18+0.25*a.runBlend+0.30*a.castBlend)
-
-	// Legs: natural stride + knee bend.
-	lThigh := 0.52 * stride * a.runBlend
-	rThigh := -0.52 * stride * a.runBlend
-	lKnee := max(float32(0), -strideCos*0.65*a.runBlend)
-	rKnee := max(float32(0), strideCos*0.65*a.runBlend)
-	a.poseBuf.Joints[VRMLeftUpperLeg].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), lThigh)
-	a.poseBuf.Joints[VRMRightUpperLeg].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), rThigh)
-	a.poseBuf.Joints[VRMLeftLowerLeg].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), lKnee)
-	a.poseBuf.Joints[VRMRightLowerLeg].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), rKnee)
+	a.poseBuf.Joints[VRMSkirtFront].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[0].x).Mul(
+		math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[0].z))
+	a.poseBuf.Joints[VRMSkirtBack].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[1].x).Mul(
+		math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[1].z))
+	a.poseBuf.Joints[VRMSkirtLeft].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[2].z).Mul(
+		math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[2].x))
+	a.poseBuf.Joints[VRMSkirtRight].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[3].z).Mul(
+		math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[3].x))
 
 	computeWorldMatrices(a.bundle.Rig, a.poseBuf, a.worldBuf)
 	for i := range VRMJointCount {

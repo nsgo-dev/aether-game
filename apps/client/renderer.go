@@ -102,14 +102,18 @@ type classGPUAssets struct {
 }
 
 type peerAnimState struct {
-	animator *toonchar.Animator
-	vrmAnim  *toonchar.VRMAnimator
-	palette  *render3d.GPUSkinPalette
-	trail    *render3d.Trail
-	prevX    float32
-	prevY    float32
-	prevZ    float32
-	hasPrev  bool
+	animator       *toonchar.Animator
+	vrmAnim        *toonchar.VRMAnimator
+	palette        *render3d.GPUSkinPalette
+	trail          *render3d.Trail
+	prevX          float32
+	prevY          float32
+	prevZ          float32
+	prevYaw        float32
+	lastSimMoveSec float32
+	smoothSpeed    float32
+	smoothYawVel   float32
+	hasPrev        bool
 }
 
 type appearanceKey struct {
@@ -127,6 +131,8 @@ type toonRenderer struct {
 	shadowMap    *render3d.DirectionalShadowMap
 	trailPipe    *render3d.TrailRenderer
 	postStack    *render3d.PostStack3D
+	fxaaTarget   *render3d.RenderTexture
+	fxaaPass     *render3d.FXAAPass
 	camera       *render3d.CameraBuffer
 	defaults     *render3d.MaterialDefaults
 
@@ -308,6 +314,25 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	})
 	if err != nil {
 		return fmt.Errorf("post3d stack: %w", err)
+	}
+	fxaaTarget, err := render3d.NewRenderTexture(cx, dev, render3d.RenderTextureDesc{
+		Label:       "aether.fxaa.src",
+		Width:       256,
+		Height:      256,
+		ColorFormat: colorFmt,
+		Retained:    true,
+	})
+	if err != nil {
+		return fmt.Errorf("fxaa target: %w", err)
+	}
+	fxaaPass, err := render3d.NewFXAAPass(cx, dev, render3d.FXAAPassDesc{
+		Label:        "aether.fxaa",
+		TargetFormat: colorFmt,
+		Options:      render3d.DefaultFXAAOptions(),
+		Retained:     true,
+	})
+	if err != nil {
+		return fmt.Errorf("fxaa pass: %w", err)
 	}
 
 	shadowOpts := render3d.DefaultShadowMapOptions()
@@ -508,7 +533,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 
 	uploadSRGB := func(label string, img image.Image) (*render3d.GPUTexture, error) {
-		return render3d.UploadTexture(cx, dev, img, render3d.TextureUpload{Label: label, SRGB: true, Retained: true})
+		return render3d.UploadTexture(cx, dev, img, render3d.TextureUpload{Label: label, SRGB: true, Mipmaps: true, Retained: true})
 	}
 	texGrass, err := uploadSRGB("tex.grass", texSet.grass)
 	if err != nil {
@@ -964,6 +989,8 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	r.shadowMap = shadowMap
 	r.trailPipe = trailPipe
 	r.postStack = postStack
+	r.fxaaTarget = fxaaTarget
+	r.fxaaPass = fxaaPass
 	r.camera = cam
 	r.defaults = defaults
 	r.rigBundle = rigBundle
@@ -2185,31 +2212,77 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			return err
 		}
 
-		speed := float32(0)
-		if animState.hasPrev && dt.Seconds() > 0 {
-			dist := float32(math.Hypot(float64(p.X-animState.prevX), float64(p.Z-animState.prevZ)))
-			speed = dist / float32(dt.Seconds())
+		// Smooth 20Hz sim-tick velocity into 60fps render frames without dropping to 0 between ticks!
+		dtSec := float32(dt.Seconds())
+		if dtSec <= 0 {
+			dtSec = 1.0 / 60.0
 		}
-		animState.prevX, animState.prevY, animState.prevZ, animState.hasPrev = p.X, p.Y, p.Z, true
+		if animState.hasPrev {
+			dist := float32(math.Hypot(float64(p.X-animState.prevX), float64(p.Z-animState.prevZ)))
+			if dist > 0.0005 {
+				simDT := elapsedSec - animState.lastSimMoveSec
+				if simDT < 0.012 {
+					simDT = 0.012
+				}
+				if simDT > 0.16 {
+					simDT = dtSec
+				}
+				instSpeed := dist / simDT
+				if instSpeed > 12.0 {
+					instSpeed = 12.0
+				}
+				animState.smoothSpeed += (instSpeed - animState.smoothSpeed) * min(float32(1), dtSec*14)
+				animState.lastSimMoveSec = elapsedSec
+				animState.prevX, animState.prevY, animState.prevZ = p.X, p.Y, p.Z
+			} else if elapsedSec-animState.lastSimMoveSec > 0.095 {
+				// No movement for >95ms (~2 sim ticks): decay smoothly back to idle!
+				animState.smoothSpeed += (0 - animState.smoothSpeed) * min(float32(1), dtSec*12)
+				if animState.smoothSpeed < 0.04 {
+					animState.smoothSpeed = 0
+				}
+			}
+			// Angular turn velocity (wrapped shortest angle) drives hair & skirt whip on turns.
+			dYaw := p.Yaw - animState.prevYaw
+			for dYaw > math.Pi {
+				dYaw -= 2 * math.Pi
+			}
+			for dYaw < -math.Pi {
+				dYaw += 2 * math.Pi
+			}
+			instYawVel := dYaw / dtSec
+			animState.smoothYawVel += (instYawVel - animState.smoothYawVel) * min(float32(1), dtSec*10)
+			animState.prevYaw = p.Yaw
+		} else {
+			animState.prevX, animState.prevY, animState.prevZ = p.X, p.Y, p.Z
+			animState.prevYaw = p.Yaw
+			animState.lastSimMoveSec = elapsedSec
+			animState.hasPrev = true
+		}
+		speed := animState.smoothSpeed
+		yawVel := animState.smoothYawVel
 
 		groundY := float32(0)
 		r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
 
-	if snap.Zone == protocol.ZoneHub {
+		if snap.Zone == protocol.ZoneHub {
 			groundY = world.GroundHeight(r.terrain, p.X, p.Z)
 		}
+		airborne := p.Y > groundY+0.20 || p.Flags&protocol.PlayerFlagGliding != 0
 		r.addSoftShadow(p.X, groundY, p.Z, 0.72)
 
 		bodyScale := toonchar.BodyScaleFactor(p.Appearance.BodyScale)
 		worldMat := math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}).
 			Mul(math3d.RotateY(p.Yaw)).
 			Mul(math3d.Scale(math3d.Vec3{X: bodyScale, Y: bodyScale, Z: bodyScale}))
-		joints, headFwd, headRight := animState.animator.Evaluate(toonchar.AnimState{
-			Speed:   speed,
-			Casting: p.CastingSlot > 0,
-			Down:    p.Flags&protocol.PlayerFlagDown != 0,
-			Time:    elapsedSec,
-		}, worldMat, dt)
+		animInput := toonchar.AnimState{
+			Speed:    speed,
+			YawVel:   yawVel,
+			Airborne: airborne,
+			Casting:  p.CastingSlot > 0,
+			Down:     p.Flags&protocol.PlayerFlagDown != 0,
+			Time:     elapsedSec,
+		}
+		joints, headFwd, headRight := animState.animator.Evaluate(animInput, worldMat, dt)
 		if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 			return err
 		}
@@ -2241,12 +2314,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			wear := buildWearSpec(p.Class, p.Appearance, p.GearVisual, inLobbyPreview, presetIdx)
 			usedVRM := r.appendVRMCharacterDraws(
 				dev, animState, worldMat,
-				toonchar.AnimState{
-					Speed:   speed,
-					Casting: p.CastingSlot > 0,
-					Down:    p.Flags&protocol.PlayerFlagDown != 0,
-					Time:    elapsedSec,
-				},
+				animInput,
 				dt,
 				wear,
 				p.Flags&protocol.PlayerFlagShielded != 0,
@@ -2498,6 +2566,11 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	if err := r.postStack.Resize(dev, uint32(w), uint32(h)); err != nil {
 		return err
 	}
+	if r.fxaaTarget != nil {
+		if _, err := r.fxaaTarget.Resize(dev, uint32(w), uint32(h)); err != nil {
+			return err
+		}
+	}
 	if err := r.postStack.SetCamera(cam); err != nil {
 		return err
 	}
@@ -2583,8 +2656,27 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 	pass.End()
 
-	if err := r.postStack.ApplyScene(dev, frame, nil); err != nil {
-		return err
+	if r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid() {
+		if err := r.postStack.ApplyScene(dev, frame, r.fxaaTarget.Texture()); err != nil {
+			return err
+		}
+		fxPass := frame.BeginRenderPass(gpu.RenderPassDesc{
+			Label: "aether.fxaa.present",
+			ColorAttachments: []gpu.ColorAttachment{{
+				LoadOp:     gpu.LoadClear,
+				StoreOp:    gpu.StoreStore,
+				ClearColor: skyColor,
+			}},
+		})
+		if err := r.fxaaPass.Draw(fxPass, r.fxaaTarget.Texture()); err != nil {
+			fxPass.End()
+			return err
+		}
+		fxPass.End()
+	} else {
+		if err := r.postStack.ApplyScene(dev, frame, nil); err != nil {
+			return err
+		}
 	}
 	frame.Submit()
 	r.frames++

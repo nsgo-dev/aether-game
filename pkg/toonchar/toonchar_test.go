@@ -362,6 +362,58 @@ func TestVRMWardrobeMeshesAndTexturesValidate(t *testing.T) {
 	}
 }
 
+func TestVRMMocapLibraryAndSpringBones(t *testing.T) {
+	rawVRM, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Skipf("embedded VRM not found: %v", err)
+	}
+	vrm, err := toonchar.LoadVRMAvatarBytes(rawVRM)
+	if err != nil {
+		t.Fatalf("LoadVRMAvatarBytes: %v", err)
+	}
+	rawMocap, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatalf("read vrm_mocap.bin: %v", err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(rawMocap)
+	if err != nil {
+		t.Fatalf("LoadVRMMocapBytes: %v", err)
+	}
+	for _, clipName := range []string{"idle", "walk", "jog", "sprint", "jump", "cast", "attack", "death"} {
+		cl := lib.Clips[clipName]
+		if cl == nil || len(cl.Frames) < 2 || cl.Duration <= 0 {
+			t.Fatalf("mocap clip %q missing or degenerate", clipName)
+		}
+	}
+
+	anim := toonchar.NewVRMAnimator(vrm.Rig)
+	anim.SetMocap(lib)
+	idleMats := append([]math3d.Mat4(nil), anim.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Time: 0.1})...)
+
+	// Advance 40 frames of jogging + turning so mocap stride, ankle articulation, hair trail, and skirt flare engage.
+	var runMats []math3d.Mat4
+	for i := range 40 {
+		tm := 0.1 + float32(i+1)/60.0
+		runMats = anim.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{
+			Speed:  4.2,
+			YawVel: 1.8,
+			Time:   tm,
+		})
+	}
+	if len(runMats) != toonchar.VRMJointCount {
+		t.Fatalf("expected %d joints, got %d", toonchar.VRMJointCount, len(runMats))
+	}
+	if matDiff(idleMats[toonchar.VRMLeftFoot], runMats[toonchar.VRMLeftFoot]) < 0.05 {
+		t.Fatalf("expected mocap left foot ankle/stride to articulate during run")
+	}
+	if matDiff(idleMats[toonchar.VRMHairLower], runMats[toonchar.VRMHairLower]) < 0.05 {
+		t.Fatalf("expected hair spring bone to trail dynamically during run + turn")
+	}
+	if matDiff(idleMats[toonchar.VRMSkirtFront], runMats[toonchar.VRMSkirtFront]) < 0.02 {
+		t.Fatalf("expected skirt front spring flap to deflect dynamically during stride")
+	}
+}
+
 func matDiff(a, b math3d.Mat4) float64 {
 	var sum float64
 	for i := range 16 {
