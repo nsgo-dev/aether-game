@@ -941,14 +941,14 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if microMenu == nil || bagBar == nil {
 		t.Fatal("expected WoW bottom-right icon micro-menu and painted bag bar")
 	}
-	if mm := microMenu.Bounds(); mm.Origin.X+mm.Size.Width > 1120 || mm.Size.Width <= 200 {
+	if mm := microMenu.Bounds(); mm.Origin.X+mm.Size.Width > 1120 || mm.Size.Width < 190 {
 		t.Fatalf("unexpected WoW micro-menu bounds: %+v", mm)
 	}
-	if db := app.Find("id:dock-bag").Bounds(); db.Size.Width != 34 || db.Size.Height != 34 {
-		t.Fatalf("expected 34x34 square painted backpack button, got %+v", db)
+	if db := app.Find("id:dock-bag").Bounds(); db.Size.Width != 36 || db.Size.Height != 36 {
+		t.Fatalf("expected 36x36 square painted backpack button, got %+v", db)
 	}
-	if dc := app.Find("id:dock-char").Bounds(); dc.Size.Width != 32 || dc.Size.Height != 32 {
-		t.Fatalf("expected 32x32 square portrait character micro-button, got %+v", dc)
+	if dc := app.Find("id:dock-char").Bounds(); dc.Size.Width != 36 || dc.Size.Height != 36 {
+		t.Fatalf("expected 36x36 square portrait character micro-button, got %+v", dc)
 	}
 	state.hoveredDock.Set("角色信息 · 快捷键 C")
 	app.Advance(time.Second / 30)

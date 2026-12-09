@@ -25,7 +25,6 @@ func (g *gachaState) nextFloat() float64 {
 	if g.rng == 0 {
 		g.rng = 0x9e3779b97f4a7c15
 	}
-	// SplitMix64 deterministic PRNG (fast, zero allocations)
 	g.rng += 0x9e3779b97f4a7c15
 	z := g.rng
 	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
@@ -45,7 +44,7 @@ func (a *clientApp) doGachaPull(count int) {
 	cost := 160 * count
 	cur := a.crystals.Get()
 	if cur < cost {
-		a.gachaMsg.Set(fmt.Sprintf("星辉结晶不足（需 %d，当前 %d）· 可在邮箱领取补偿或通过成就获取", cost, cur))
+		a.gachaMsg.Set(fmt.Sprintf("星辉结晶不足，需要 %d 枚", cost))
 		return
 	}
 	a.crystals.Set(cur - cost)
@@ -87,7 +86,7 @@ func (a *clientApp) doGachaPull(count int) {
 		a.gachaMsg.Set("金光降临！获得 5★【" + gotFive + "】")
 		a.appendLocalSystemChat("星辉祈愿出金！获得 5★【" + gotFive + "】")
 	} else {
-		a.gachaMsg.Set(fmt.Sprintf("已完成 %d 连祈愿 · 距 5★ 保底还有 %d 抽", count, 90-a.gacha.pity5))
+		a.gachaMsg.Set(fmt.Sprintf("距离 5 星保底还有 %d 次", 90-a.gacha.pity5))
 	}
 	a.checkAchievements()
 }
@@ -98,18 +97,18 @@ func (a *clientApp) shopModal() core.Node {
 	for i, entry := range items {
 		idx := i
 		se := entry
-		rar, border, bg := zhItemRarity(a.bundle, se.Item)
+		rar, _, _ := zhItemRarity(a.bundle, se.Item)
 		rows[i] = core.View{
 			Style: core.Style{
 				Direction:      core.Row,
 				AlignItems:     core.AlignCenter,
 				JustifyContent: core.JustifySpaceBetween,
-				Background:     bg,
-				BorderWidth:    1.2,
-				BorderColor:    border,
-				CornerRadius:   6,
-				Padding:        core.Symmetric(9, 12),
-				Gap:            10,
+				Background:     aeCreamCard,
+				BorderWidth:    1,
+				BorderColor:    aeCreamBorder,
+				CornerRadius:   12,
+				Padding:        core.Symmetric(10, 14),
+				Gap:            12,
 			},
 			Children: []core.Node{
 				core.View{
@@ -117,11 +116,11 @@ func (a *clientApp) shopModal() core.Node {
 					Children: []core.Node{
 						core.Text{
 							Content: fmt.Sprintf("%s  [%s]", zhItemByID(a.bundle, se.Item), rar),
-							Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 12.5, FontWeight: core.FontWeightBold},
+							Style:   core.Style{Color: creamRarityColor(rar), FontSize: 13.5, FontWeight: core.FontWeightBold},
 						},
 						core.Text{
 							Content: zhItemDesc(a.bundle, se.Item),
-							Style:   core.Style{Color: core.RGB(0xcbd5e1), FontSize: 10.5},
+							Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11.5},
 						},
 					},
 				},
@@ -134,55 +133,17 @@ func (a *clientApp) shopModal() core.Node {
 					},
 					StyleFunc: func() core.Style {
 						prof := a.profileSig.Get()
-						can := prof != nil && int(prof.Gold) >= se.Price
-						btnBg := core.RGBA(0x334155, 0.72)
-						if can {
-							btnBg = core.RGB(0xd97706)
+						bg := aeCreamPillBg
+						if prof != nil && int(prof.Gold) >= se.Price {
+							bg = aeGold
 						}
-						return core.Style{Background: btnBg, CornerRadius: 4, Padding: core.Symmetric(6, 12)}
+						return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(7, 16)}
 					},
 					Children: []core.Node{
 						core.Text{
-							Content: fmt.Sprintf("%d 金币购买", se.Price),
-							Style:   core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
+							Content: fmt.Sprintf("%d 金币", se.Price),
+							Style:   core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold},
 						},
-					},
-				},
-			},
-		}
-	}
-
-	tabBtn := func(idx int, label string) core.Node {
-		return base.Button{
-			TestID: fmt.Sprintf("shop-tab-%d", idx),
-			OnPress: func(core.PressEvent) {
-				a.shopTab.Set(idx)
-			},
-			StyleFunc: func() core.Style {
-				active := a.shopTab.Get() == idx
-				bg := core.RGB(0x131022)
-				border := core.RGB(0x3a3054)
-				if active {
-					bg = core.RGB(0x2e2152)
-					border = core.RGB(0xfacc15)
-				}
-				return core.Style{
-					Background:   bg,
-					BorderWidth:  1,
-					BorderColor:  border,
-					CornerRadius: 4,
-					Padding:      core.Symmetric(5, 14),
-				}
-			},
-			Children: []core.Node{
-				core.Text{
-					Content: label,
-					StyleFunc: func() core.Style {
-						col := core.RGB(0x94a3b8)
-						if a.shopTab.Get() == idx {
-							col = core.RGB(0xfef08a)
-						}
-						return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
@@ -200,26 +161,26 @@ func (a *clientApp) shopModal() core.Node {
 					TestID: fmt.Sprintf("gacha-card-%d", idx),
 					StyleFunc: func() core.Style {
 						_ = a.gachaVer.Get()
-						bg := core.RGB(0x172554)
-						border := core.RGB(0x60a5fa)
+						bg := core.RGB(0x2a3150)
+						border := core.RGB(0x7fb8e8)
 						if idx < len(a.gacha.last) {
 							switch a.gacha.last[idx].stars {
 							case 5:
-								bg = core.RGB(0x451a03)
-								border = core.RGB(0xfacc15)
+								bg = core.RGB(0x523914)
+								border = aeGold
 							case 4:
-								bg = core.RGB(0x2e1065)
-								border = core.RGB(0xc084fc)
+								bg = core.RGB(0x3a2a5c)
+								border = core.RGB(0xb48cf2)
 							}
 						}
 						return core.Style{
-							Width:          core.Pt(118),
-							Height:         core.Pt(64),
+							Width:          core.Pt(126),
+							Height:         core.Pt(62),
 							Background:     bg,
-							BorderWidth:    1.4,
+							BorderWidth:    1.8,
 							BorderColor:    border,
-							CornerRadius:   5,
-							Padding:        core.Symmetric(6, 7),
+							CornerRadius:   10,
+							Padding:        core.Symmetric(6, 8),
 							JustifyContent: core.JustifySpaceBetween,
 						}
 					},
@@ -234,13 +195,13 @@ func (a *clientApp) shopModal() core.Node {
 							},
 							StyleFunc: func() core.Style {
 								_ = a.gachaVer.Get()
-								col := core.RGB(0x93c5fd)
+								col := core.RGB(0x9be6f2)
 								if idx < len(a.gacha.last) {
 									switch a.gacha.last[idx].stars {
 									case 5:
-										col = core.RGB(0xfde047)
+										col = aeGold
 									case 4:
-										col = core.RGB(0xd8b4fe)
+										col = aeViolet
 									}
 								}
 								return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
@@ -254,7 +215,7 @@ func (a *clientApp) shopModal() core.Node {
 								}
 								return a.gacha.last[idx].name
 							},
-							Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 10.5, FontWeight: core.FontWeightSemibold, NumberOfLines: 2, TextOverflow: core.EllipsizeTail},
+							Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold, NumberOfLines: 2, TextOverflow: core.EllipsizeTail},
 						},
 					},
 				}
@@ -267,178 +228,123 @@ func (a *clientApp) shopModal() core.Node {
 		gachaCards[i] = gachaResultSlot(i)
 	}
 
-	return base.FloatingWindow{
-		ID:            "shop",
-		TestID:        "shop-modal",
-		Stack:         a.winStack,
-		OnClose:       func() { a.shopOpen.Set(false) },
-		InitialOffset: a.dockLeftOffset(650, 490, 24, 68),
-		DefaultSize:   core.Size{Width: 650, Height: 490},
-		Style: core.Style{
-			Width:        core.Pt(650),
-			Background:   core.RGB(0x0a0812),
-			BorderWidth:  1.5,
-			BorderColor:  core.RGB(0x6e54b5),
-			CornerRadius: 5,
-			Padding:      core.All(16),
-		},
-		Content: func(h base.FloatingWindowHandle) core.Node {
-			return core.View{
-				Style: core.Style{Gap: 11},
-				Children: []core.Node{
-					core.View{
-						TestID:        "shop-titlebar",
-						PanActivation: h.PanActivation,
-						OnPan:         h.OnPan,
-						Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+	body := core.View{
+		Style: core.Style{Gap: 10},
+		Children: []core.Node{
+			core.Show{
+				When: func() bool { return a.shopTab.Get() == 0 },
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						Style:    core.Style{Gap: 8},
+						Children: rows,
+					}
+				},
+				Else: func(*core.Scope) core.Node {
+					return core.View{
+						Style: core.Style{Gap: 12},
 						Children: []core.Node{
 							core.View{
-								PointerEvents: core.PointerEventsNone,
-								Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+								Style: core.Style{Direction: core.Row, Gap: 14, AlignItems: core.AlignStretch},
 								Children: []core.Node{
-									core.Text{Content: "行商与星辉祈愿", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 16, FontWeight: core.FontWeightBold}},
-									core.Text{
-										TestID: "shop-gold",
-										ContentFunc: func() string {
-											return fmt.Sprintf("金币：%d  ·  星辉结晶：%d", a.totalGold(), a.crystals.Get())
-										},
-										Style: core.Style{Color: core.RGB(0xfde047), FontSize: 11.5, FontWeight: core.FontWeightBold},
-									},
-								},
-							},
-							base.Button{
-								TestID: "shop-close",
-								OnPress: func(core.PressEvent) {
-									a.shopOpen.Set(false)
-								},
-								Style: core.Style{Background: core.RGB(0x1f1933), BorderWidth: 1, BorderColor: core.RGB(0x4a3975), CornerRadius: 4, Padding: core.Symmetric(4, 10)},
-								Children: []core.Node{
-									core.Text{Content: "关闭", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold}},
-								},
-							},
-						},
-					},
-					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 6},
-						Children: []core.Node{
-							tabBtn(0, "补给商店"),
-							tabBtn(1, "星辉祈愿"),
-						},
-					},
-					core.Show{
-						When: func() bool { return a.shopTab.Get() == 0 },
-						Then: func(*core.Scope) core.Node {
-							return core.View{
-								Style:    core.Style{Gap: 8},
-								Children: rows,
-							}
-						},
-						Else: func(*core.Scope) core.Node {
-							return core.View{
-								Style: core.Style{Gap: 10},
-								Children: []core.Node{
-									// Featured Wish Banner + Pity Counter
+									// Ocean-blue featured Wish Banner (from mockup renderShop)
 									core.View{
 										Style: core.Style{
-											Direction:    core.Row,
-											Background:   core.RGB(0x121530),
-											BorderWidth:  1.2,
-											BorderColor:  core.RGB(0xd9a74a),
-											CornerRadius: 6,
-											Padding:      core.All(12),
-											Gap:          14,
+											FlexGrow:     1,
+											Background:   core.RGB(0x1f5a86),
+											BorderWidth:  1,
+											BorderColor:  aeGoldBorder,
+											CornerRadius: 14,
+											Padding:      core.All(16),
+											Gap:          6,
 										},
 										Children: []core.Node{
+											core.Text{Content: "限定祈愿 · 3.2 上半", Style: core.Style{Color: core.RGB(0xbff2f8), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+											core.Text{Content: "潮汐之歌", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
+											core.Text{Content: "限定 5 星角色「艾瑟琳 · 潮汐之心」（水 · 法师）概率提升。", Style: core.Style{Color: aeIvory, FontSize: 12}},
 											core.View{
-												Style: core.Style{FlexGrow: 1, Gap: 5},
+												Style: core.Style{Direction: core.Row, Gap: 6, Padding: core.Edges{Top: 4}},
 												Children: []core.Node{
-													core.Text{Content: "限定祈愿 · 潮汐之歌", Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 15, FontWeight: core.FontWeightBold}},
-													core.Text{Content: "限定 5★「艾瑟琳 · 潮汐之心」概率 UP · 10 连必出 4★，90 抽必出 5★（74 抽起软保底递增）", Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 11}},
-													core.View{
-														Style: core.Style{Direction: core.Row, Gap: 8, Padding: core.Edges{Top: 4}},
-														Children: []core.Node{
-															base.Button{
-																TestID:  "gacha-pull-1",
-																OnPress: func(core.PressEvent) { a.doGachaPull(1) },
-																Style:   core.Style{Background: core.RGB(0x1e1a33), BorderWidth: 1, BorderColor: core.RGB(0x6e54b5), CornerRadius: 4, Padding: core.Symmetric(7, 14)},
-																Children: []core.Node{
-																	core.Text{Content: "祈愿 ×1（160 结晶）", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11.5, FontWeight: core.FontWeightBold}},
-																},
-															},
-															base.Button{
-																TestID:  "gacha-pull-10",
-																OnPress: func(core.PressEvent) { a.doGachaPull(10) },
-																Style:   core.Style{Background: core.RGB(0xd97706), BorderWidth: 1.2, BorderColor: core.RGB(0xfde047), CornerRadius: 4, Padding: core.Symmetric(7, 16)},
-																Children: []core.Node{
-																	core.Text{Content: "十连祈愿（1600 结晶）", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold}},
-																},
-															},
-														},
-													},
+													creamPillBadge("5★ 艾瑟琳", aeGold, aeGoldBtnText),
+													creamPillBadge("4★ 鸣弦", core.RGB(0x8e74c8), core.RGB(0xffffff)),
+													creamPillBadge("4★ 白芷", core.RGB(0x8e74c8), core.RGB(0xffffff)),
 												},
 											},
+										},
+									},
+									// Right Pity Card + Pull Buttons
+									core.View{
+										Style: core.Style{Width: core.Pt(240), JustifyContent: core.JustifySpaceBetween, Gap: 10},
+										Children: []core.Node{
 											core.View{
-												Style: core.Style{
-													Width:        core.Pt(176),
-													Background:   core.RGB(0x0b0a14),
-													BorderWidth:  1,
-													BorderColor:  core.RGB(0x3a3054),
-													CornerRadius: 5,
-													Padding:      core.All(9),
-													Gap:          6,
-												},
+												Style: creamCardStyle(core.All(13), 7),
 												Children: []core.Node{
-													core.Text{Content: "保底进度", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "保底进度", Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold}},
 													core.Text{
 														TestID: "gacha-pity-text",
 														ContentFunc: func() string {
 															_ = a.gachaVer.Get()
-															return fmt.Sprintf("5★ 保底：%d / 90", a.gacha.pity5)
+															return fmt.Sprintf("距离 5 星保底还有 %d 次", 90-a.gacha.pity5)
 														},
-														Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11},
+														Style: core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
 													},
 													core.View{
-														Style: core.Style{Height: core.Pt(7), Background: core.RGB(0x1e293b), CornerRadius: 3, Overflow: core.Hidden},
+														Style: core.Style{Height: core.Pt(7), Background: aeCreamAlt, CornerRadius: 4, Overflow: core.Hidden},
 														Children: []core.Node{
 															core.View{
 																StyleFunc: func() core.Style {
 																	_ = a.gachaVer.Get()
-																	return core.Style{Width: core.Pct(float32(a.gacha.pity5) / 90.0 * 100), Height: core.Pt(7), Background: core.RGB(0xfacc15)}
+																	return core.Style{Width: core.Pct(float32(a.gacha.pity5) / 90.0 * 100), Height: core.Pt(7), Background: aeGold}
 																},
 															},
 														},
 													},
-													core.Text{
-														ContentFunc: func() string {
-															_ = a.gachaVer.Get()
-															return fmt.Sprintf("4★ 保底：%d / 10", a.gacha.pity4)
-														},
-														Style: core.Style{Color: core.RGB(0xc084fc), FontSize: 10.5},
-													},
+													core.Text{Content: "每 10 次必出 4 星及以上 · 74 次后 5 星概率逐次提升", Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5}},
+												},
+											},
+											core.View{
+												Style: core.Style{Direction: core.Row, Gap: 8},
+												Children: []core.Node{
+													creamLinePillBtn("gacha-pull-1", "×1 · 160", func() { a.doGachaPull(1) }),
+													navyPillBtn("gacha-pull-10", "祈愿 ×10", func() { a.doGachaPull(10) }),
 												},
 											},
 										},
 									},
-									core.Show{
-										When: func() bool { return a.gachaMsg.Get() != "" },
-										Then: func(*core.Scope) core.Node {
-											return core.Text{
-												TestID:      "gacha-msg",
-												ContentFunc: func() string { return a.gachaMsg.Get() },
-												Style:       core.Style{Color: core.RGB(0xfde047), FontSize: 11.5, FontWeight: core.FontWeightBold},
-											}
-										},
-									},
-									core.View{
-										Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 7},
-										Children: gachaCards,
-									},
 								},
-							}
+							},
+							core.Show{
+								When: func() bool { return a.gachaMsg.Get() != "" },
+								Then: func(*core.Scope) core.Node {
+									return core.Text{
+										TestID:      "gacha-msg",
+										ContentFunc: func() string { return a.gachaMsg.Get() },
+										Style:       core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
+									}
+								},
+							},
+							core.View{
+								Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
+								Children: gachaCards,
+							},
 						},
-					},
+					}
 				},
-			}
+			},
 		},
 	}
+
+	return a.creamPanelWindow(
+		"shop", "shop-modal", "shop-titlebar", "shop-close",
+		"商城与祈愿",
+		func() string {
+			return fmt.Sprintf("星辉结晶 %d · 金币 %d · 每次祈愿消耗 160 枚", a.crystals.Get(), a.totalGold())
+		},
+		[]creamTabSpec{
+			{testID: "shop-tab-0", label: "商店", active: func() bool { return a.shopTab.Get() == 0 }, onTap: func() { a.shopTab.Set(0) }},
+			{testID: "shop-tab-1", label: "祈愿", active: func() bool { return a.shopTab.Get() == 1 }, onTap: func() { a.shopTab.Set(1) }},
+		},
+		740, 500, a.dockLeftOffset(740, 500, 24, 68),
+		func() { a.shopOpen.Set(false) },
+		body,
+	)
 }

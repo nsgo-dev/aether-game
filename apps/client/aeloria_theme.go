@@ -1,0 +1,276 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/nsgo-dev/nsgo/base"
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+// Exact visual tokens from the user's Aeloria v3 design mockup.
+var (
+	aeCreamBg       = core.RGB(0xefe8da)
+	aeCreamCard     = core.RGB(0xfffdf8)
+	aeCreamAlt      = core.RGB(0xe6ddcb)
+	aeCreamPillBg   = core.RGB(0xe2d8c4)
+	aeCreamSelBg    = core.RGB(0xf8e9c4)
+	aeCreamBorder   = core.RGB(0xe0d3b6)
+	aeCreamInputBdr = core.RGB(0xd8cbae)
+	aeCreamFrame    = core.RGB(0xd6c192)
+	aeGold          = core.RGB(0xf2c14e)
+	aeGoldText      = core.RGB(0xf3d48a)
+	aeGoldBorder    = core.RGB(0xc9a24b)
+	aeGoldDarkText  = core.RGB(0x7a5414)
+	aeGoldBtnText   = core.RGB(0x3a2a0c)
+	aeNavy          = core.RGB(0x3b4255)
+	aeNavyDark      = core.RGB(0x2a3150)
+	aeNavyIvory     = core.RGB(0xfff1c9)
+	aeTextMutedOnCr = core.RGB(0x5c6378)
+	aeTextSubOnCr   = core.RGB(0x6b7186)
+	aeHudDark       = core.RGBA(0x0e152c, 0.84)
+	aeHudDarkLite   = core.RGBA(0x0e152c, 0.66)
+	aeHudGoldBorder = core.RGBA(0xf3d48a, 0.38)
+	aeHudGoldStrong = core.RGBA(0xf3d48a, 0.55)
+	aeIvory         = core.RGB(0xfff6e3)
+	aeSoft          = core.RGB(0xdce3f2)
+	aeMuted         = core.RGB(0xaeb9d3)
+	aeViolet        = core.RGB(0xc3a2f7)
+	aeGreen         = core.RGB(0x5bd18b)
+	aeBlue          = core.RGB(0x5fb8f0)
+	aeRed           = core.RGB(0xd9534f)
+	aeCoral         = core.RGB(0xff9b96)
+)
+
+type creamTabSpec struct {
+	testID string
+	label  string
+	active func() bool
+	onTap  func()
+}
+
+// creamPanelWindow renders the signature Aeloria .cream (#EFE8DA) floating panel
+// with inner gold .frame (#D6C192), serif title/subtitle, #E2D8C4 pill tabs,
+// and circular #3B4255 close button.
+func (a *clientApp) creamPanelWindow(
+	id, testID, titlebarID, closeID string,
+	title string,
+	subFunc func() string,
+	tabs []creamTabSpec,
+	w, h core.Points,
+	initialOffset core.Point,
+	onClose func(),
+	body core.Node,
+) core.Node {
+	var tabNodes []core.Node
+	for _, tb := range tabs {
+		spec := tb
+		tabNodes = append(tabNodes, base.Button{
+			TestID:  spec.testID,
+			OnPress: func(core.PressEvent) { spec.onTap() },
+			StyleFunc: func() core.Style {
+				bg := core.RGBA(0x000000, 0)
+				if spec.active() {
+					bg = aeNavy
+				}
+				return core.Style{
+					Background:   bg,
+					CornerRadius: 999,
+					Padding:      core.Symmetric(6, 15),
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: spec.label,
+					StyleFunc: func() core.Style {
+						col := aeTextMutedOnCr
+						wt := core.FontWeightMedium
+						if spec.active() {
+							col = aeNavyIvory
+							wt = core.FontWeightBold
+						}
+						return core.Style{Color: col, FontSize: 12.5, FontWeight: wt}
+					},
+				},
+			},
+		})
+	}
+
+	return base.FloatingWindow{
+		ID:            id,
+		TestID:        testID,
+		Stack:         a.winStack,
+		OnClose:       onClose,
+		InitialOffset: initialOffset,
+		DefaultSize:   core.Size{Width: w, Height: h},
+		Style: core.Style{
+			Width:        core.Pt(w),
+			Background:   aeCreamBg,
+			BorderWidth:  1.2,
+			BorderColor:  core.RGBA(0xc9a24b, 0.65),
+			CornerRadius: 18,
+			Padding:      core.All(8),
+		},
+		Content: func(handle base.FloatingWindowHandle) core.Node {
+			headerRight := make([]core.Node, 0, 2)
+			if len(tabNodes) > 0 {
+				headerRight = append(headerRight, core.View{
+					Style: core.Style{
+						Direction:    core.Row,
+						Background:   aeCreamPillBg,
+						CornerRadius: 999,
+						Padding:      core.All(3),
+						Gap:          4,
+					},
+					Children: tabNodes,
+				})
+			}
+			headerRight = append(headerRight, base.Button{
+				TestID:  closeID,
+				OnPress: func(core.PressEvent) { onClose() },
+				Style: core.Style{
+					Width:          core.Pt(34),
+					Height:         core.Pt(34),
+					CornerRadius:   17,
+					Background:     aeNavy,
+					JustifyContent: core.JustifyCenter,
+					AlignItems:     core.AlignCenter,
+				},
+				Children: []core.Node{
+					core.Text{Content: "×", Style: core.Style{Color: aeNavyIvory, FontSize: 17, FontWeight: core.FontWeightBold}},
+				},
+			})
+
+			return core.View{
+				// Inner .frame gold line (inset 8px from cream outer shell)
+				Style: core.Style{
+					BorderWidth:  1,
+					BorderColor:  aeCreamFrame,
+					CornerRadius: 12,
+					Padding:      core.Symmetric(16, 20),
+					Gap:          12,
+				},
+				Children: []core.Node{
+					core.View{
+						TestID:        titlebarID,
+						PanActivation: handle.PanActivation,
+						OnPan:         handle.OnPan,
+						Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 12},
+						Children: []core.Node{
+							core.View{
+								PointerEvents: core.PointerEventsNone,
+								Style:         core.Style{Gap: 2},
+								Children: []core.Node{
+									core.Text{Content: title, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
+									core.Text{
+										ContentFunc: subFunc,
+										Style:       core.Style{Color: aeTextSubOnCr, FontSize: 11.5},
+									},
+								},
+							},
+							core.View{
+								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
+								Children: headerRight,
+							},
+						},
+					},
+					body,
+				},
+			}
+		},
+	}
+}
+
+func creamCardStyle(pad core.Edges, gap core.Points) core.Style {
+	return core.Style{
+		Background:   aeCreamCard,
+		BorderWidth:  1,
+		BorderColor:  aeCreamBorder,
+		CornerRadius: 12,
+		Padding:      pad,
+		Gap:          gap,
+	}
+}
+
+func navyPillBtn(testID, label string, onPress func()) core.Node {
+	return base.Button{
+		TestID:  testID,
+		OnPress: func(core.PressEvent) { onPress() },
+		Style: core.Style{
+			Background:   aeNavy,
+			BorderWidth:  1,
+			BorderColor:  core.RGBA(0xf2c14e, 0.45),
+			CornerRadius: 999,
+			Padding:      core.Symmetric(8, 18),
+			AlignItems:   core.AlignCenter,
+		},
+		Children: []core.Node{
+			core.Text{Content: label, Style: core.Style{Color: aeNavyIvory, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+		},
+	}
+}
+
+func goldPillBtn(testID, label string, onPress func()) core.Node {
+	return base.Button{
+		TestID:  testID,
+		OnPress: func(core.PressEvent) { onPress() },
+		Style: core.Style{
+			Background:   aeGold,
+			CornerRadius: 999,
+			Padding:      core.Symmetric(9, 20),
+			AlignItems:   core.AlignCenter,
+		},
+		Children: []core.Node{
+			core.Text{Content: label, Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold}},
+		},
+	}
+}
+
+func creamLinePillBtn(testID, label string, onPress func()) core.Node {
+	return base.Button{
+		TestID:  testID,
+		OnPress: func(core.PressEvent) { onPress() },
+		Style: core.Style{
+			Background:   aeCreamCard,
+			BorderWidth:  1,
+			BorderColor:  core.RGB(0xcdbf9f),
+			CornerRadius: 999,
+			Padding:      core.Symmetric(8, 16),
+			AlignItems:   core.AlignCenter,
+		},
+		Children: []core.Node{
+			core.Text{Content: label, Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightSemibold}},
+		},
+	}
+}
+
+func creamRarityColor(rar string) core.Color {
+	switch rar {
+	case "传说":
+		return core.RGB(0xa85f1c)
+	case "史诗":
+		return core.RGB(0x6a46a6)
+	case "稀有":
+		return core.RGB(0x2f66a0)
+	case "优秀":
+		return core.RGB(0x3f7d54)
+	default:
+		return core.RGB(0x5f6577)
+	}
+}
+
+func creamPillBadge(txt string, bg, fg core.Color) core.Node {
+	return core.View{
+		Style: core.Style{
+			Background:   bg,
+			CornerRadius: 999,
+			Padding:      core.Symmetric(2, 9),
+		},
+		Children: []core.Node{
+			core.Text{Content: txt, Style: core.Style{Color: fg, FontSize: 11, FontWeight: core.FontWeightBold}},
+		},
+	}
+}
+
+func fmtGoldText(gold int) string {
+	return fmt.Sprintf("%d 金", gold)
+}

@@ -32,21 +32,6 @@ func defaultAuctionListings() []auctionListing {
 	}
 }
 
-func auctionRarityColor(rar string) core.Color {
-	switch rar {
-	case "传说":
-		return core.RGB(0xfb923c)
-	case "史诗":
-		return core.RGB(0xc084fc)
-	case "稀有":
-		return core.RGB(0x60a5fa)
-	case "优秀":
-		return core.RGB(0x4ade80)
-	default:
-		return core.RGB(0xe2e8f0)
-	}
-}
-
 func (a *clientApp) filteredAuctions() []int {
 	cat := a.auctionCat.Get()
 	q := strings.ToLower(strings.TrimSpace(a.auctionQuery.Get()))
@@ -73,29 +58,30 @@ func (a *clientApp) auctionModal() core.Node {
 			},
 			StyleFunc: func() core.Style {
 				active := a.auctionCat.Get() == cat
-				bg := core.RGB(0x131022)
-				border := core.RGB(0x3a3054)
+				bg := aeCreamCard
+				border := core.RGB(0xcdbf9f)
+				bw := core.Points(1)
 				if active {
-					bg = core.RGB(0x2e2152)
-					border = core.RGB(0xfacc15)
+					bg = aeNavy
+					bw = 0
 				}
 				return core.Style{
 					Background:   bg,
-					BorderWidth:  1,
+					BorderWidth:  bw,
 					BorderColor:  border,
-					CornerRadius: 4,
-					Padding:      core.Symmetric(5, 12),
+					CornerRadius: 999,
+					Padding:      core.Symmetric(7, 15),
 				}
 			},
 			Children: []core.Node{
 				core.Text{
 					Content: cat,
 					StyleFunc: func() core.Style {
-						col := core.RGB(0x94a3b8)
+						col := aeNavy
 						if a.auctionCat.Get() == cat {
-							col = core.RGB(0xfef08a)
+							col = aeNavyIvory
 						}
-						return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+						return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
@@ -115,16 +101,16 @@ func (a *clientApp) auctionModal() core.Node {
 						Direction:      core.Row,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifySpaceBetween,
-						Background:     core.RGB(0x120f20),
+						Background:     aeCreamCard,
 						BorderWidth:    1,
-						BorderColor:    core.RGB(0x2f2547),
-						CornerRadius:   4,
-						Padding:        core.Symmetric(7, 10),
+						BorderColor:    aeCreamBorder,
+						CornerRadius:   12,
+						Padding:        core.Symmetric(8, 12),
 						Gap:            10,
 					},
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, FlexGrow: 1},
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10, FlexGrow: 1},
 							Children: []core.Node{
 								core.Image{
 									SourceFunc: func() core.ImageSource {
@@ -135,7 +121,7 @@ func (a *clientApp) auctionModal() core.Node {
 										}
 										return artImageSource(a.auctions[ids[visIdx]].iconArt)
 									},
-									Style: core.Style{Width: core.Pt(32), Height: core.Pt(32), CornerRadius: 3, BorderWidth: 1, BorderColor: core.RGB(0x6e54b5)},
+									Style: core.Style{Width: core.Pt(36), Height: core.Pt(36), CornerRadius: 8, BorderWidth: 1.5, BorderColor: aeGoldBorder},
 								},
 								core.View{
 									Style: core.Style{Gap: 2},
@@ -156,11 +142,11 @@ func (a *clientApp) auctionModal() core.Node {
 											StyleFunc: func() core.Style {
 												_ = a.auctionVer.Get()
 												ids := a.filteredAuctions()
-												col := core.RGB(0xf8fafc)
+												col := aeNavy
 												if visIdx < len(ids) {
-													col = auctionRarityColor(a.auctions[ids[visIdx]].rarity)
+													col = creamRarityColor(a.auctions[ids[visIdx]].rarity)
 												}
-												return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
+												return core.Style{Color: col, FontSize: 13, FontWeight: core.FontWeightBold}
 											},
 										},
 										core.Text{
@@ -176,7 +162,7 @@ func (a *clientApp) auctionModal() core.Node {
 												}
 												return fmt.Sprintf("%s · %s · 剩余 %s", it.rarity, it.category, it.timeLeft)
 											},
-											Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10},
+											Style: core.Style{Color: aeTextSubOnCr, FontSize: 11},
 										},
 									},
 								},
@@ -191,7 +177,7 @@ func (a *clientApp) auctionModal() core.Node {
 								}
 								return fmt.Sprintf("%d 金", a.auctions[ids[visIdx]].price)
 							},
-							Style: core.Style{Color: core.RGB(0xfde047), FontSize: 12, FontWeight: core.FontWeightBold},
+							Style: core.Style{Color: aeGoldDarkText, FontSize: 13, FontWeight: core.FontWeightBold},
 						},
 						base.Button{
 							TestID: fmt.Sprintf("auction-buy-%d", visIdx),
@@ -209,22 +195,32 @@ func (a *clientApp) auctionModal() core.Node {
 								a.bonusGold -= it.price
 								a.auctions = append(a.auctions[:realIdx], a.auctions[realIdx+1:]...)
 								a.auctionVer.Set(a.auctionVer.Get() + 1)
-								a.auctionMsg.Set(fmt.Sprintf("一口价购得【%s】×%d，已通过邮箱寄送", it.name, it.qty))
+								a.auctionMsg.Set(fmt.Sprintf("购买成功：%s ×%d，已放入行囊", it.name, it.qty))
 								a.appendLocalSystemChat(fmt.Sprintf("拍卖行成交：以 %d 金拍得【%s】×%d", it.price, it.name, it.qty))
 								a.checkAchievements()
 							},
 							StyleFunc: func() core.Style {
 								_ = a.auctionVer.Get()
 								ids := a.filteredAuctions()
-								can := visIdx < len(ids) && a.totalGold() >= a.auctions[ids[visIdx]].price
-								bg := core.RGB(0x334155)
-								if can {
-									bg = core.RGB(0xd97706)
+								bg := aeCreamPillBg
+								if visIdx < len(ids) && a.totalGold() >= a.auctions[ids[visIdx]].price {
+									bg = aeNavy
 								}
-								return core.Style{Background: bg, CornerRadius: 4, Padding: core.Symmetric(5, 12)}
+								return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(6, 15)}
 							},
 							Children: []core.Node{
-								core.Text{Content: "一口价", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11, FontWeight: core.FontWeightBold}},
+								core.Text{
+									Content: "一口价",
+									StyleFunc: func() core.Style {
+										_ = a.auctionVer.Get()
+										ids := a.filteredAuctions()
+										col := aeTextSubOnCr
+										if visIdx < len(ids) && a.totalGold() >= a.auctions[ids[visIdx]].price {
+											col = aeNavyIvory
+										}
+										return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+									},
+								},
 							},
 						},
 					},
@@ -238,98 +234,64 @@ func (a *clientApp) auctionModal() core.Node {
 		rows[i] = rowSlot(i)
 	}
 
-	return base.FloatingWindow{
-		ID:          "auction",
-		TestID:      "auction-modal",
-		Stack:       a.winStack,
-		OnClose:     func() { a.auctionOpen.Set(false) },
-		DefaultSize: core.Size{Width: 680, Height: 480},
-		Style: core.Style{
-			Width:        core.Pt(680),
-			Background:   core.RGB(0x0a0812),
-			BorderWidth:  1.5,
-			BorderColor:  core.RGB(0x6e54b5),
-			CornerRadius: 5,
-			Padding:      core.All(16),
-		},
-		Content: func(h base.FloatingWindowHandle) core.Node {
-			return core.View{
-				Style: core.Style{Gap: 10},
+	body := core.View{
+		Style: core.Style{Gap: 10},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter},
 				Children: []core.Node{
-					core.View{
-						TestID:        "auction-titlebar",
-						PanActivation: h.PanActivation,
-						OnPan:         h.OnPan,
-						Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-						Children: []core.Node{
-							core.View{
-								PointerEvents: core.PointerEventsNone,
-								Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
-								Children: []core.Node{
-									core.Text{Content: "圣殿拍卖行", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 16, FontWeight: core.FontWeightBold}},
-									core.Text{
-										TestID: "auction-gold",
-										ContentFunc: func() string {
-											_ = a.auctionVer.Get()
-											return fmt.Sprintf("持有金币：%d 金 · 成交手续费 5%%", a.totalGold())
-										},
-										Style: core.Style{Color: core.RGB(0xfde047), FontSize: 11.5, FontWeight: core.FontWeightBold},
-									},
-								},
-							},
-							base.Button{
-								TestID:  "auction-close",
-								OnPress: func(core.PressEvent) { a.auctionOpen.Set(false) },
-								Style:   core.Style{Background: core.RGB(0x1f1933), BorderWidth: 1, BorderColor: core.RGB(0x4a3975), CornerRadius: 4, Padding: core.Symmetric(4, 10)},
-								Children: []core.Node{
-									core.Text{Content: "关闭 (Y)", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold}},
-								},
-							},
+					base.Input{
+						TestID:      "auction-search",
+						Placeholder: "搜索物品名称",
+						Value:       func() string { return a.auctionQuery.Get() },
+						OnChange:    func(v string) { a.auctionQuery.Set(v) },
+						Style: core.Style{
+							FlexGrow:     1,
+							Height:       core.Pt(38),
+							Background:   aeCreamCard,
+							BorderWidth:  1,
+							BorderColor:  aeCreamInputBdr,
+							CornerRadius: 999,
+							Color:        aeNavy,
+							FontSize:     12.5,
+							Padding:      core.Symmetric(0, 15),
 						},
 					},
-					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter},
-						Children: []core.Node{
-							base.Input{
-								TestID:      "auction-search",
-								Placeholder: "搜索拍品名称...",
-								Value:       func() string { return a.auctionQuery.Get() },
-								OnChange:    func(v string) { a.auctionQuery.Set(v) },
-								Style: core.Style{
-									FlexGrow:     1,
-									Background:   core.RGB(0x120f20),
-									BorderWidth:  1,
-									BorderColor:  core.RGB(0x4a3975),
-									CornerRadius: 4,
-									Color:        core.RGB(0xf8fafc),
-									FontSize:     12,
-									Padding:      core.Symmetric(6, 10),
-								},
-							},
-							catBtn("全部"),
-							catBtn("装备"),
-							catBtn("材料"),
-							catBtn("消耗品"),
-						},
-					},
-					core.Show{
-						When: func() bool { return a.auctionMsg.Get() != "" },
-						Then: func(*core.Scope) core.Node {
-							return core.Text{
-								TestID:      "auction-msg",
-								ContentFunc: func() string { return a.auctionMsg.Get() },
-								Style:       core.Style{Color: core.RGB(0x4ade80), FontSize: 11.5, FontWeight: core.FontWeightBold},
-							}
-						},
-					},
-					core.Scroll{
-						Style: core.Style{MaxHeight: core.Pt(335)},
-						Children: []core.Node{
-							core.View{Style: core.Style{Gap: 6}, Children: rows},
-						},
-					},
+					catBtn("全部"),
+					catBtn("装备"),
+					catBtn("材料"),
+					catBtn("消耗品"),
 				},
-			}
+			},
+			core.Show{
+				When: func() bool { return a.auctionMsg.Get() != "" },
+				Then: func(*core.Scope) core.Node {
+					return core.Text{
+						TestID:      "auction-msg",
+						ContentFunc: func() string { return a.auctionMsg.Get() },
+						Style:       core.Style{Color: core.RGB(0x2f7d4f), FontSize: 12, FontWeight: core.FontWeightBold},
+					}
+				},
+			},
+			core.Scroll{
+				Style: core.Style{MaxHeight: core.Pt(330)},
+				Children: []core.Node{
+					core.View{Style: core.Style{Gap: 7}, Children: rows},
+				},
+			},
 		},
 	}
+
+	return a.creamPanelWindow(
+		"auction", "auction-modal", "auction-titlebar", "auction-close",
+		"拍卖行",
+		func() string {
+			_ = a.auctionVer.Get()
+			return fmt.Sprintf("持有 %d 金 · 成交收取 5%% 手续费", a.totalGold())
+		},
+		nil,
+		740, 490, core.Point{},
+		func() { a.auctionOpen.Set(false) },
+		body,
+	)
 }

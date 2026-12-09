@@ -75,9 +75,9 @@ var realmRegions = []realmRegion{
 func serverStatusColor(status string) core.Color {
 	switch status {
 	case "流畅":
-		return core.RGB(0x5bd18b)
+		return aeGreen
 	case "繁忙":
-		return core.RGB(0xf2c14e)
+		return aeGold
 	case "爆满":
 		return core.RGB(0xff7a6b)
 	default:
@@ -161,84 +161,142 @@ func (a *clientApp) launcherScreen() core.Node {
 			Right:          core.Pt(0),
 			Bottom:         core.Pt(0),
 			Left:           core.Pt(0),
-			Background:     core.RGBA(0x090b18, 0.56),
+			Background:     core.RGBA(0x0a1028, 0.44),
 			JustifyContent: core.JustifySpaceBetween,
-			Padding:        core.Edges{Top: 44, Left: 56, Right: 56, Bottom: 36},
 		},
 		Children: []core.Node{
-			// Hero Title
-			core.View{
-				Style: core.Style{Gap: 6},
-				Children: []core.Node{
-					core.Text{Content: "AELORIA · 以太之境", Style: core.Style{Color: core.RGB(0xf2c14e), FontSize: 13, FontWeight: core.FontWeightBold}},
-					core.Text{Content: "艾洛利亚：浮空纪元", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 40, FontWeight: core.FontWeightBold}},
-					core.Text{Content: "乘风而起，于七座浮空岛与以太尖塔之间书写你的誓约", Style: core.Style{Color: core.RGB(0xdce6f5), FontSize: 14}},
-				},
-			},
-			// News & Announcement Card
-			core.View{
-				Style: core.Style{Width: core.Pt(500), Gap: 10},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{
-							Background:   core.RGBA(0x142e57, 0.90),
-							BorderWidth:  1.2,
-							BorderColor:  core.RGB(0xd9a74a),
-							CornerRadius: 8,
-							Padding:      core.All(16),
-							Gap:          6,
-						},
-						Children: []core.Node{
-							core.Text{Content: "新版本 · 3.2「潮汐回响」", Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 18, FontWeight: core.FontWeightBold}},
-							core.Text{Content: "开放圣殿主城、以太尖塔 / 寒霜圣殿 / 苍穹圣殿三翼团本、星辉祈愿与拍卖行", Style: core.Style{Color: core.RGB(0xe0f2fe), FontSize: 12}},
-						},
-					},
-					core.View{
-						Style: core.Style{
-							Background:   core.RGBA(0x0b0a14, 0.88),
-							BorderWidth:  1,
-							BorderColor:  core.RGB(0x3a3054),
-							CornerRadius: 6,
-							Padding:      core.Symmetric(11, 14),
-							Gap:          6,
-						},
-						Children: []core.Node{
-							core.Text{Content: "版本公告 · 国际服 简体中文", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12, FontWeight: core.FontWeightBold}},
-							core.Text{Content: "· 3.2「潮汐回响」更新说明与维护补偿（邮箱可领星辉结晶 ×300）", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11.5}},
-							core.Text{Content: "· 限时祈愿「潮汐之歌」开启：5★ 艾瑟琳概率提升", Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 11.5}},
-							core.Text{Content: "· 组队查找器上线：支持坦克/治疗/输出跨翼匹配与就绪确认", Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 11.5}},
-						},
-					},
-				},
-			},
-			// Bottom Launch Strip
+			// Top Launcher Strip
 			core.View{
 				Style: core.Style{
+					Height:         core.Pt(46),
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					Background:     core.RGBA(0x0c1226, 0.58),
+					Padding:        core.Edges{Left: 86, Right: 24},
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
+						Children: []core.Node{
+							core.Text{Content: "✦ 艾洛利亚启动器", Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "国际服 · 简体中文", Style: core.Style{Color: aeSoft, FontSize: 11.5}},
+						},
+					},
+					core.Text{Content: "v3.2.0", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+				},
+			},
+			// Middle Left Hero Title + Version Banner & Notices
+			core.View{
+				Style: core.Style{
+					FlexGrow:       1,
+					JustifyContent: core.JustifySpaceBetween,
+					Padding:        core.Edges{Top: 32, Left: 64, Right: 64, Bottom: 24},
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Gap: 4},
+						Children: []core.Node{
+							core.Text{Content: "A E L O R I A", Style: core.Style{Color: aeGoldText, FontSize: 15, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "艾洛利亚", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 52, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "浮 空 纪 元", Style: core.Style{Color: core.RGB(0xffe9b8), FontSize: 22, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "乘风而起，于七座浮空岛之间书写你的誓约", Style: core.Style{Color: aeIvory, FontSize: 14, Padding: core.Edges{Top: 6}}},
+						},
+					},
+					core.View{
+						Style: core.Style{Width: core.Pt(520), Gap: 10},
+						Children: []core.Node{
+							// 3.2 Tidal Echoes ocean-blue feature card
+							core.View{
+								Style: core.Style{
+									Background:   core.RGBA(0x1a4a78, 0.92),
+									BorderWidth:  1,
+									BorderColor:  core.RGBA(0xf3d48a, 0.55),
+									CornerRadius: 14,
+									Padding:      core.Symmetric(18, 22),
+									Gap:          6,
+								},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{AlignSelf: core.AlignStart, Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(2, 10)},
+										Children: []core.Node{
+											core.Text{Content: "新版本", Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
+										},
+									},
+									core.Text{Content: "3.2「潮汐回响」", Style: core.Style{Color: aeIvory, FontSize: 24, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "新区域「沉没神殿」· 新职业「织风者」· 全服开启", Style: core.Style{Color: core.RGB(0xddf2fa), FontSize: 12.5}},
+								},
+							},
+							// .dark-lite Notice Card
+							core.View{
+								Style: core.Style{
+									Background:   aeHudDarkLite,
+									CornerRadius: 14,
+									Padding:      core.Symmetric(12, 16),
+									Gap:          7,
+								},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Direction: core.Row, Gap: 18},
+										Children: []core.Node{
+											core.Text{Content: "公告", Style: core.Style{Color: aeGoldText, FontSize: 13, FontWeight: core.FontWeightBold}},
+											core.Text{Content: "活动", Style: core.Style{Color: aeMuted, FontSize: 13}},
+											core.Text{Content: "资讯", Style: core.Style{Color: aeMuted, FontSize: 13}},
+										},
+									},
+									core.View{
+										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
+										Children: []core.Node{
+											core.Text{Content: "3.2 版本「潮汐回响」更新说明与维护补偿", Style: core.Style{Color: aeIvory, FontSize: 12}},
+											core.Text{Content: "12/09", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+										},
+									},
+									core.View{
+										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
+										Children: []core.Node{
+											core.Text{Content: "限时活动「星落之夜」：登录即领 300 枚星辉结晶", Style: core.Style{Color: aeIvory, FontSize: 12}},
+											core.Text{Content: "12/08", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+										},
+									},
+									core.View{
+										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
+										Children: []core.Node{
+											core.Text{Content: "新职业「织风者」技能前瞻：以风为弦，治愈与切割", Style: core.Style{Color: aeIvory, FontSize: 12}},
+											core.Text{Content: "12/05", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+										},
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Full-width bottom launcher bar
+			core.View{
+				Style: core.Style{
+					Height:         core.Pt(84),
 					Direction:      core.Row,
 					JustifyContent: core.JustifySpaceBetween,
 					AlignItems:     core.AlignCenter,
-					Background:     core.RGBA(0x0a0814, 0.90),
-					BorderWidth:    1,
-					BorderColor:    core.RGB(0x4a3975),
-					CornerRadius:   6,
-					Padding:        core.Symmetric(14, 20),
-					Gap:            24,
+					Background:     core.RGBA(0x0a0f22, 0.88),
+					Padding:        core.Edges{Left: 64, Right: 40},
+					Gap:            28,
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, Gap: 6},
+						Style: core.Style{FlexGrow: 1, MaxWidth: core.Pt(640), Gap: 8},
 						Children: []core.Node{
 							core.View{
 								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
 								Children: []core.Node{
-									core.Text{Content: "客户端已是最新版本 v3.2.0 · 3D 资产与配置校验完成", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 12}},
-									core.Text{Content: "100% 就绪", Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 12, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "游戏已是最新版本 v3.2.0 · 资源校验完成", Style: core.Style{Color: aeIvory, FontSize: 12.5}},
+									core.Text{Content: "已安装 42.8 GB · Aeloria", Style: core.Style{Color: aeMuted, FontSize: 12}},
 								},
 							},
 							core.View{
-								Style: core.Style{Height: core.Pt(6), Background: core.RGB(0x1e293b), CornerRadius: 3, Overflow: core.Hidden},
+								Style: core.Style{Height: core.Pt(6), Background: core.RGBA(0x000000, 0.45), CornerRadius: 4, Overflow: core.Hidden},
 								Children: []core.Node{
-									core.View{Style: core.Style{Width: core.Pct(100), Height: core.Pt(6), Background: core.RGB(0xf2c14e)}},
+									core.View{Style: core.Style{Width: core.Pct(100), Height: core.Pt(6), Background: aeGold}},
 								},
 							},
 						},
@@ -246,9 +304,16 @@ func (a *clientApp) launcherScreen() core.Node {
 					base.Button{
 						TestID:  "launcher-start-btn",
 						OnPress: func(core.PressEvent) { a.entryStage.Set(entryLogin) },
-						Style:   core.Style{Background: core.RGB(0xd97706), BorderWidth: 1.5, BorderColor: core.RGB(0xfde047), CornerRadius: 6, Padding: core.Symmetric(12, 34)},
+						Style: core.Style{
+							Width:          core.Pt(220),
+							Height:         core.Pt(52),
+							Background:     aeGold,
+							CornerRadius:   999,
+							JustifyContent: core.JustifyCenter,
+							AlignItems:     core.AlignCenter,
+						},
 						Children: []core.Node{
-							core.Text{Content: "开始游戏", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 16, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "▶  开始游戏", Style: core.Style{Color: aeGoldBtnText, FontSize: 17, FontWeight: core.FontWeightBold}},
 						},
 					},
 				},
@@ -262,21 +327,22 @@ func (a *clientApp) loginScreen() core.Node {
 		return base.Button{
 			TestID: testID,
 			OnPress: func(core.PressEvent) {
-				a.loginAccount.Set(label + " 玩家")
+				a.loginAccount.Set(label + " 旅者")
 				a.entryStage.Set(entryServers)
 			},
 			Style: core.Style{
-				FlexGrow:     1,
-				FlexBasis:    core.Pct(46),
-				Background:   core.RGB(0x141124),
-				BorderWidth:  1,
-				BorderColor:  core.RGB(0x4a3975),
-				CornerRadius: 5,
-				Padding:      core.Symmetric(8, 12),
-				AlignItems:   core.AlignCenter,
+				FlexGrow:       1,
+				FlexBasis:      core.Pct(46),
+				Height:         core.Pt(40),
+				Background:     aeCreamCard,
+				BorderWidth:    1,
+				BorderColor:    aeCreamInputBdr,
+				CornerRadius:   999,
+				JustifyContent: core.JustifyCenter,
+				AlignItems:     core.AlignCenter,
 			},
 			Children: []core.Node{
-				core.Text{Content: label, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+				core.Text{Content: label, Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold}},
 			},
 		}
 	}
@@ -289,118 +355,205 @@ func (a *clientApp) loginScreen() core.Node {
 			Right:          core.Pt(0),
 			Bottom:         core.Pt(0),
 			Left:           core.Pt(0),
-			Background:     core.RGBA(0x080a16, 0.52),
+			Background:     core.RGBA(0x0a1430, 0.36),
 			Direction:      core.Row,
 			JustifyContent: core.JustifySpaceBetween,
 			AlignItems:     core.AlignCenter,
-			Padding:        core.Symmetric(40, 68),
+			Padding:        core.Edges{Top: 44, Left: 72, Right: 88, Bottom: 36},
 		},
 		Children: []core.Node{
+			// Left emblem & brand
 			core.View{
-				Style: core.Style{Gap: 8},
+				Style: core.Style{JustifyContent: core.JustifySpaceBetween, Height: core.Pct(100), Padding: core.Symmetric(12, 0)},
 				Children: []core.Node{
-					core.Text{Content: "艾洛利亚 · AELORIA", Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 34, FontWeight: core.FontWeightBold}},
-					core.Text{Content: "浮空纪元 v3.2.0 · 国际服", Style: core.Style{Color: core.RGB(0xdce6f5), FontSize: 14}},
-					base.Button{
-						TestID:  "login-back-launcher",
-						OnPress: func(core.PressEvent) { a.entryStage.Set(entryLauncher) },
-						Style:   core.Style{Margin: core.Edges{Top: 12}, AlignSelf: core.AlignStart, Background: core.RGBA(0x131022, 0.85), BorderWidth: 1, BorderColor: core.RGB(0x4a3975), CornerRadius: 4, Padding: core.Symmetric(6, 14)},
+					core.View{
+						Style: core.Style{Gap: 4},
 						Children: []core.Node{
-							core.Text{Content: "← 返回启动器", Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 12}},
+							core.Text{Content: "艾洛利亚", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 48, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "AELORIA  —  浮空纪元", Style: core.Style{Color: aeNavyIvory, FontSize: 14, FontWeight: core.FontWeightBold}},
+						},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 10},
+						Children: []core.Node{
+							base.Button{
+								TestID:  "login-back-launcher",
+								OnPress: func(core.PressEvent) { a.entryStage.Set(entryLauncher) },
+								Style: core.Style{
+									Height:         core.Pt(42),
+									Background:     core.RGBA(0x0e152c, 0.62),
+									BorderWidth:    1,
+									BorderColor:    core.RGBA(0xf3d48a, 0.60),
+									CornerRadius:   999,
+									Padding:        core.Symmetric(0, 18),
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+								},
+								Children: []core.Node{
+									core.Text{Content: "← 返回启动器", Style: core.Style{Color: aeNavyIvory, FontSize: 12.5, FontWeight: core.FontWeightSemibold}},
+								},
+							},
 						},
 					},
 				},
 			},
+			// Right .cream Ivory Card with inner gold .frame
 			core.View{
 				Style: core.Style{
-					Width:        core.Pt(400),
-					Background:   core.RGBA(0x0b0a14, 0.94),
-					BorderWidth:  1.4,
-					BorderColor:  core.RGB(0xd9a74a),
-					CornerRadius: 8,
-					Padding:      core.All(24),
-					Gap:          12,
+					Width:        core.Pt(420),
+					Background:   aeCreamBg,
+					BorderWidth:  1.2,
+					BorderColor:  core.RGBA(0xc9a24b, 0.65),
+					CornerRadius: 20,
+					Padding:      core.All(8),
 				},
 				Children: []core.Node{
-					core.Text{Content: "欢迎回来，旅者", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 22, FontWeight: core.FontWeightBold}},
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 6},
-						Children: []core.Node{
-							base.Button{
-								OnPress: func(core.PressEvent) { a.loginMode.Set(0) },
-								StyleFunc: func() core.Style {
-									bg := core.RGB(0x131022)
-									if a.loginMode.Get() == 0 {
-										bg = core.RGB(0x2e2152)
-									}
-									return core.Style{FlexGrow: 1, Background: bg, BorderWidth: 1, BorderColor: core.RGB(0x52427a), CornerRadius: 4, Padding: core.Symmetric(7, 10), AlignItems: core.AlignCenter}
-								},
-								Children: []core.Node{core.Text{Content: "邮箱登录", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold}}},
-							},
-							base.Button{
-								OnPress: func(core.PressEvent) { a.loginMode.Set(1) },
-								StyleFunc: func() core.Style {
-									bg := core.RGB(0x131022)
-									if a.loginMode.Get() == 1 {
-										bg = core.RGB(0x2e2152)
-									}
-									return core.Style{FlexGrow: 1, Background: bg, BorderWidth: 1, BorderColor: core.RGB(0x52427a), CornerRadius: 4, Padding: core.Symmetric(7, 10), AlignItems: core.AlignCenter}
-								},
-								Children: []core.Node{core.Text{Content: "通行密钥", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold}}},
-							},
-						},
-					},
-					base.Input{
-						TestID:      "login-email-input",
-						Placeholder: "输入邮箱账号",
-						Value:       func() string { return a.loginAccount.Get() },
-						OnChange:    func(v string) { a.loginAccount.Set(v) },
 						Style: core.Style{
-							Background:   core.RGB(0x141124),
 							BorderWidth:  1,
-							BorderColor:  core.RGB(0x4a3975),
-							CornerRadius: 4,
-							Color:        core.RGB(0xf8fafc),
-							FontSize:     12.5,
-							Padding:      core.Symmetric(8, 12),
+							BorderColor:  aeCreamFrame,
+							CornerRadius: 13,
+							Padding:      core.Symmetric(28, 30),
+							Gap:          14,
 						},
-					},
-					core.Show{
-						When: func() bool { return a.loginMode.Get() == 0 },
-						Then: func(*core.Scope) core.Node {
-							return base.Input{
-								TestID:      "login-pass-input",
-								Placeholder: "输入密码",
-								Value:       func() string { return a.loginPass.Get() },
-								OnChange:    func(v string) { a.loginPass.Set(v) },
-								Style: core.Style{
-									Background:   core.RGB(0x141124),
-									BorderWidth:  1,
-									BorderColor:  core.RGB(0x4a3975),
-									CornerRadius: 4,
-									Color:        core.RGB(0xf8fafc),
-									FontSize:     12.5,
-									Padding:      core.Symmetric(8, 12),
+						Children: []core.Node{
+							// Title + Gold Divider
+							core.View{
+								Style: core.Style{AlignItems: core.AlignCenter, Gap: 8},
+								Children: []core.Node{
+									core.Text{Content: "欢迎回来，旅者", Style: core.Style{Color: aeNavy, FontSize: 23, FontWeight: core.FontWeightBold}},
+									core.View{
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Width: core.Pt(200), Gap: 8},
+										Children: []core.Node{
+											core.View{Style: core.Style{FlexGrow: 1, Height: core.Pt(1), Background: aeGoldBorder}},
+											core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 2, Background: aeGoldBorder}},
+											core.View{Style: core.Style{FlexGrow: 1, Height: core.Pt(1), Background: aeGoldBorder}},
+										},
+									},
 								},
-							}
-						},
-					},
-					base.Button{
-						TestID:  "login-submit-btn",
-						OnPress: func(core.PressEvent) { a.entryStage.Set(entryServers) },
-						Style:   core.Style{Background: core.RGB(0xd97706), BorderWidth: 1.2, BorderColor: core.RGB(0xfde047), CornerRadius: 5, Padding: core.Symmetric(10, 16), AlignItems: core.AlignCenter},
-						Children: []core.Node{
-							core.Text{Content: "登  录", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 14, FontWeight: core.FontWeightBold}},
-						},
-					},
-					core.Text{Content: "其他登录方式", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 11, AlignSelf: core.AlignCenter}},
-					core.View{
-						Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
-						Children: []core.Node{
-							oauthBtn("login-steam", "Steam"),
-							oauthBtn("login-epic", "Epic Games"),
-							oauthBtn("login-google", "Google"),
-							oauthBtn("login-apple", "Apple"),
+							},
+							// Pill Toggle: 邮箱登录 | 通行密钥
+							core.View{
+								Style: core.Style{Direction: core.Row, Background: aeCreamPillBg, CornerRadius: 999, Padding: core.All(4)},
+								Children: []core.Node{
+									base.Button{
+										OnPress: func(core.PressEvent) { a.loginMode.Set(0) },
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x000000, 0)
+											if a.loginMode.Get() == 0 {
+												bg = aeCreamCard
+											}
+											return core.Style{FlexGrow: 1, Height: core.Pt(36), Background: bg, CornerRadius: 999, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
+										},
+										Children: []core.Node{
+											core.Text{Content: "邮箱登录", Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold}},
+										},
+									},
+									base.Button{
+										OnPress: func(core.PressEvent) { a.loginMode.Set(1) },
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x000000, 0)
+											if a.loginMode.Get() == 1 {
+												bg = aeCreamCard
+											}
+											return core.Style{FlexGrow: 1, Height: core.Pt(36), Background: bg, CornerRadius: 999, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
+										},
+										Children: []core.Node{
+											core.Text{Content: "通行密钥", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13, FontWeight: core.FontWeightSemibold}},
+										},
+									},
+								},
+							},
+							// Cream Pill Inputs
+							base.Input{
+								TestID:      "login-email-input",
+								Placeholder: "邮箱账号",
+								Value:       func() string { return a.loginAccount.Get() },
+								OnChange:    func(v string) { a.loginAccount.Set(v) },
+								Style: core.Style{
+									Height:       core.Pt(46),
+									Background:   aeCreamCard,
+									BorderWidth:  1,
+									BorderColor:  aeCreamInputBdr,
+									CornerRadius: 999,
+									Color:        core.RGB(0x2a3042),
+									FontSize:     13.5,
+									Padding:      core.Symmetric(0, 18),
+								},
+							},
+							core.Show{
+								When: func() bool { return a.loginMode.Get() == 0 },
+								Then: func(*core.Scope) core.Node {
+									return base.Input{
+										TestID:      "login-pass-input",
+										Placeholder: "密码",
+										Value:       func() string { return a.loginPass.Get() },
+										OnChange:    func(v string) { a.loginPass.Set(v) },
+										Style: core.Style{
+											Height:       core.Pt(46),
+											Background:   aeCreamCard,
+											BorderWidth:  1,
+											BorderColor:  aeCreamInputBdr,
+											CornerRadius: 999,
+											Color:        core.RGB(0x2a3042),
+											FontSize:     13.5,
+											Padding:      core.Symmetric(0, 18),
+										},
+									}
+								},
+							},
+							core.Text{Content: "✓ 已阅读并同意《服务条款》与《隐私政策》", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11.5}},
+							// Signature .btn-navy with left circular golden dot
+							base.Button{
+								TestID:  "login-submit-btn",
+								OnPress: func(core.PressEvent) { a.entryStage.Set(entryServers) },
+								Style: core.Style{
+									Height:         core.Pt(50),
+									Direction:      core.Row,
+									Background:     aeNavy,
+									BorderWidth:    1,
+									BorderColor:    core.RGBA(0xf2c14e, 0.45),
+									CornerRadius:   999,
+									AlignItems:     core.AlignCenter,
+									JustifyContent: core.JustifyCenter,
+									Padding:        core.Symmetric(0, 10),
+								},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{
+											Position:       core.Absolute,
+											Left:           core.Pt(8),
+											Width:          core.Pt(34),
+											Height:         core.Pt(34),
+											CornerRadius:   17,
+											Background:     aeGold,
+											JustifyContent: core.JustifyCenter,
+											AlignItems:     core.AlignCenter,
+										},
+										Children: []core.Node{
+											core.Text{Content: "→", Style: core.Style{Color: aeGoldBtnText, FontSize: 16, FontWeight: core.FontWeightBold}},
+										},
+									},
+									core.Text{Content: "登  录", Style: core.Style{Color: aeNavyIvory, FontSize: 17, FontWeight: core.FontWeightBold}},
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
+								Children: []core.Node{
+									core.View{Style: core.Style{FlexGrow: 1, Height: core.Pt(1), Background: core.RGB(0xd8cbb0)}},
+									core.Text{Content: "其他登录方式", Style: core.Style{Color: core.RGB(0x7a7f90), FontSize: 11.5}},
+									core.View{Style: core.Style{FlexGrow: 1, Height: core.Pt(1), Background: core.RGB(0xd8cbb0)}},
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 8},
+								Children: []core.Node{
+									oauthBtn("login-steam", "Steam"),
+									oauthBtn("login-epic", "Epic Games"),
+									oauthBtn("login-google", "Google"),
+									oauthBtn("login-apple", "Apple"),
+								},
+							},
 						},
 					},
 				},
@@ -422,24 +575,34 @@ func (a *clientApp) serverSelectScreen() core.Node {
 			},
 			StyleFunc: func() core.Style {
 				active := a.selectedRegionIdx.Get() == idx
-				bg := core.RGB(0x120f20)
-				border := core.RGB(0x3a3054)
+				bg := core.RGBA(0x0e152c, 0.72)
+				border := core.RGBA(0xffffff, 0.14)
 				if active {
-					bg = core.RGB(0x2e2152)
-					border = core.RGB(0xfacc15)
+					bg = core.RGBA(0xf3d48a, 0.18)
+					border = aeGoldText
 				}
 				return core.Style{
 					Background:   bg,
-					BorderWidth:  1.2,
+					BorderWidth:  1,
 					BorderColor:  border,
-					CornerRadius: 5,
-					Padding:      core.Symmetric(10, 12),
+					CornerRadius: 12,
+					Padding:      core.Symmetric(11, 14),
 					Gap:          2,
 				}
 			},
 			Children: []core.Node{
-				core.Text{Content: reg.name, Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightBold}},
-				core.Text{Content: reg.sub, Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10.5}},
+				core.Text{Content: reg.name, Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold}},
+				core.Text{Content: reg.sub, Style: core.Style{Color: aeMuted, FontSize: 11}},
+			},
+		}
+	}
+
+	legendRow := func(col core.Color, txt string) core.Node {
+		return core.View{
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+			Children: []core.Node{
+				core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}},
+				core.Text{Content: txt, Style: core.Style{Color: aeSoft, FontSize: 11.5}},
 			},
 		}
 	}
@@ -455,11 +618,11 @@ func (a *clientApp) serverSelectScreen() core.Node {
 					},
 					StyleFunc: func() core.Style {
 						sel := a.selectedServerIdx.Get() == idx
-						bg := core.RGB(0x120f20)
-						border := core.RGB(0x3a3054)
+						bg := core.RGBA(0x0e152c, 0.74)
+						border := core.RGBA(0xffffff, 0.14)
 						if sel {
-							bg = core.RGB(0x2e2152)
-							border = core.RGB(0xfacc15)
+							bg = core.RGBA(0xf3d48a, 0.18)
+							border = aeGoldText
 						}
 						return core.Style{
 							FlexGrow:       1,
@@ -468,29 +631,53 @@ func (a *clientApp) serverSelectScreen() core.Node {
 							JustifyContent: core.JustifySpaceBetween,
 							AlignItems:     core.AlignCenter,
 							Background:     bg,
-							BorderWidth:    1.2,
+							BorderWidth:    1,
 							BorderColor:    border,
-							CornerRadius:   5,
-							Padding:        core.Symmetric(11, 14),
+							CornerRadius:   12,
+							Padding:        core.Symmetric(14, 16),
 						}
 					},
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{Gap: 3},
+							Style: core.Style{Gap: 4},
 							Children: []core.Node{
-								core.Text{
-									ContentFunc: func() string {
-										reg := a.selectedRegion()
-										if idx >= len(reg.servers) {
-											return ""
-										}
-										s := reg.servers[idx]
-										if s.tag != "" {
-											return fmt.Sprintf("%s  [%s]", s.name, s.tag)
-										}
-										return s.name
+								core.View{
+									Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+									Children: []core.Node{
+										core.Text{
+											ContentFunc: func() string {
+												reg := a.selectedRegion()
+												if idx >= len(reg.servers) {
+													return ""
+												}
+												return reg.servers[idx].name
+											},
+											Style: core.Style{Color: aeIvory, FontSize: 15, FontWeight: core.FontWeightBold},
+										},
+										core.Show{
+											When: func() bool {
+												reg := a.selectedRegion()
+												return idx < len(reg.servers) && reg.servers[idx].tag != ""
+											},
+											Then: func(*core.Scope) core.Node {
+												return core.View{
+													Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(1, 8)},
+													Children: []core.Node{
+														core.Text{
+															ContentFunc: func() string {
+																reg := a.selectedRegion()
+																if idx >= len(reg.servers) {
+																	return ""
+																}
+																return reg.servers[idx].tag
+															},
+															Style: core.Style{Color: aeGoldBtnText, FontSize: 10.5, FontWeight: core.FontWeightBold},
+														},
+													},
+												}
+											},
+										},
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 13.5, FontWeight: core.FontWeightBold},
 								},
 								core.View{
 									Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
@@ -511,13 +698,9 @@ func (a *clientApp) serverSelectScreen() core.Node {
 												if idx >= len(reg.servers) {
 													return ""
 												}
-												s := reg.servers[idx]
-												if s.pingMS > 0 {
-													return fmt.Sprintf("%s · %d ms", s.status, s.pingMS)
-												}
-												return s.status
+												return reg.servers[idx].status
 											},
-											Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 11},
+											Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 11.5},
 										},
 									},
 								},
@@ -542,9 +725,9 @@ func (a *clientApp) serverSelectScreen() core.Node {
 			Right:      core.Pt(0),
 			Bottom:     core.Pt(0),
 			Left:       core.Pt(0),
-			Background: core.RGBA(0x080a16, 0.72),
+			Background: core.RGBA(0x0b1230, 0.50),
 			Padding:    core.Edges{Top: 42, Left: 44, Right: 44, Bottom: 36},
-			Gap:        16,
+			Gap:        18,
 		},
 		Children: []core.Node{
 			// Header
@@ -552,36 +735,56 @@ func (a *clientApp) serverSelectScreen() core.Node {
 				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14},
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 16},
 						Children: []core.Node{
 							base.Button{
 								TestID:  "servers-back-login",
 								OnPress: func(core.PressEvent) { a.entryStage.Set(entryLogin) },
-								Style:   core.Style{Background: core.RGB(0x141124), BorderWidth: 1, BorderColor: core.RGB(0x4a3975), CornerRadius: 4, Padding: core.Symmetric(6, 12)},
-								Children: []core.Node{core.Text{Content: "← 返回登录", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 12}}},
+								Style: core.Style{
+									Width:          core.Pt(44),
+									Height:         core.Pt(44),
+									CornerRadius:   22,
+									Background:     core.RGBA(0x0e152c, 0.58),
+									BorderWidth:    1,
+									BorderColor:    core.RGBA(0xf3d48a, 0.60),
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+								},
+								Children: []core.Node{core.Text{Content: "←", Style: core.Style{Color: aeGoldText, FontSize: 18, FontWeight: core.FontWeightBold}}},
 							},
 							core.View{
 								Style: core.Style{Gap: 2},
 								Children: []core.Node{
-									core.Text{Content: "选择服务器", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 22, FontWeight: core.FontWeightBold}},
-									core.Text{Content: "不同服务器角色与进度独立，推荐选择延迟最低的流畅大区", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 11.5}},
+									core.Text{Content: "选择服务器", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "每个服务器的角色与进度相互独立", Style: core.Style{Color: core.RGB(0xc3cce2), FontSize: 12.5}},
 								},
 							},
 						},
 					},
 					core.Text{
-						ContentFunc: func() string { return "账号：" + a.loginAccount.Get() },
-						Style:       core.Style{Color: core.RGB(0xcbd5e1), FontSize: 12},
+						ContentFunc: func() string { return "账号 " + a.loginAccount.Get() },
+						Style:       core.Style{Color: aeSoft, FontSize: 13},
 					},
 				},
 			},
 			// 3-Column Body
 			core.View{
-				Style: core.Style{Direction: core.Row, FlexGrow: 1, Gap: 18, AlignItems: core.AlignStretch},
+				Style: core.Style{Direction: core.Row, FlexGrow: 1, Gap: 20, AlignItems: core.AlignStretch},
 				Children: []core.Node{
 					core.View{
-						Style:    core.Style{Width: core.Pt(190), Gap: 8},
-						Children: regionNodes,
+						Style: core.Style{Width: core.Pt(190), JustifyContent: core.JustifySpaceBetween},
+						Children: []core.Node{
+							core.View{Style: core.Style{Gap: 8}, Children: regionNodes},
+							core.View{
+								Style: core.Style{Background: aeHudDarkLite, CornerRadius: 14, Padding: core.All(13), Gap: 6},
+								Children: []core.Node{
+									legendRow(aeGreen, "流畅"),
+									legendRow(aeGold, "繁忙"),
+									legendRow(core.RGB(0xff7a6b), "爆满（需排队）"),
+									legendRow(core.RGB(0x8a93a8), "维护中"),
+								},
+							},
+						},
 					},
 					core.View{
 						Style:    core.Style{FlexGrow: 1, Direction: core.Row, Wrap: core.Wrap, Gap: 10, AlignContent: core.AlignStart},
@@ -589,26 +792,26 @@ func (a *clientApp) serverSelectScreen() core.Node {
 					},
 					core.View{
 						Style: core.Style{
-							Width:          core.Pt(310),
-							Background:     core.RGBA(0x0b0a14, 0.94),
-							BorderWidth:    1.2,
-							BorderColor:    core.RGB(0x6e54b5),
-							CornerRadius:   6,
-							Padding:        core.All(18),
+							Width:          core.Pt(330),
+							Background:     aeHudDark,
+							BorderWidth:    1,
+							BorderColor:    aeHudGoldBorder,
+							CornerRadius:   16,
+							Padding:        core.All(22),
 							JustifyContent: core.JustifySpaceBetween,
 						},
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{Gap: 10},
+								Style: core.Style{Gap: 12},
 								Children: []core.Node{
 									core.Text{
 										ContentFunc: func() string { return a.selectedRegion().name },
-										Style:       core.Style{Color: core.RGB(0x94a3b8), FontSize: 11.5},
+										Style:       core.Style{Color: aeMuted, FontSize: 12.5},
 									},
 									core.Text{
 										TestID:      "server-detail-name",
 										ContentFunc: func() string { return a.selectedServer().name },
-										Style:       core.Style{Color: core.RGB(0xfef08a), FontSize: 26, FontWeight: core.FontWeightBold},
+										Style:       core.Style{Color: aeIvory, FontSize: 30, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										ContentFunc: func() string {
@@ -616,36 +819,36 @@ func (a *clientApp) serverSelectScreen() core.Node {
 											if s.status == "维护" {
 												return "维护中 · 预计 16:00 开放"
 											}
-											return fmt.Sprintf("状态：%s · 延迟 %d ms · 开服 %s", s.status, s.pingMS, s.opened)
+											return fmt.Sprintf("%s  ·  延迟 %d ms  ·  开服 %s", s.status, s.pingMS, s.opened)
 										},
-										Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 12},
+										Style: core.Style{Color: aeSoft, FontSize: 12.5},
 									},
 									core.View{
-										Style: core.Style{Gap: 4},
+										Style: core.Style{Gap: 5},
 										Children: []core.Node{
 											core.Text{
-												ContentFunc: func() string { return fmt.Sprintf("在线负载 %d%%", a.selectedServer().loadPct) },
-												Style:       core.Style{Color: core.RGB(0x94a3b8), FontSize: 11},
+												ContentFunc: func() string { return fmt.Sprintf("在线人数  %d%%", a.selectedServer().loadPct) },
+												Style:       core.Style{Color: aeMuted, FontSize: 11.5},
 											},
 											core.View{
-												Style: core.Style{Height: core.Pt(7), Background: core.RGB(0x1e293b), CornerRadius: 3, Overflow: core.Hidden},
+												Style: core.Style{Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.14), CornerRadius: 4, Overflow: core.Hidden},
 												Children: []core.Node{
 													core.View{
 														StyleFunc: func() core.Style {
 															s := a.selectedServer()
-															return core.Style{Width: core.Pct(float32(s.loadPct)), Height: core.Pt(7), Background: serverStatusColor(s.status)}
+															return core.Style{Width: core.Pct(float32(s.loadPct)), Height: core.Pt(6), Background: serverStatusColor(s.status)}
 														},
 													},
 												},
 											},
 										},
 									},
+									core.View{Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xf3d48a, 0.25)}},
 									core.Text{
 										ContentFunc: func() string {
-											n := len(a.savedChars.Get().items)
-											return fmt.Sprintf("本地已保存角色：%d 个", n)
+											return fmt.Sprintf("我的角色：%d 个", len(a.savedChars.Get().items))
 										},
-										Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 12, FontWeight: core.FontWeightSemibold},
+										Style: core.Style{Color: aeGoldText, FontSize: 13, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -659,11 +862,11 @@ func (a *clientApp) serverSelectScreen() core.Node {
 									a.entryStage.Set(entryChars)
 								},
 								StyleFunc: func() core.Style {
-									bg := core.RGB(0xd97706)
+									bg := aeGold
 									if a.selectedServer().status == "维护" {
-										bg = core.RGB(0x334155)
+										bg = core.RGBA(0xf2c14e, 0.35)
 									}
-									return core.Style{Background: bg, BorderWidth: 1.2, BorderColor: core.RGB(0xfde047), CornerRadius: 5, Padding: core.Symmetric(11, 18), AlignItems: core.AlignCenter}
+									return core.Style{Height: core.Pt(50), Background: bg, CornerRadius: 999, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
 								},
 								Children: []core.Node{
 									core.Text{
@@ -673,7 +876,7 @@ func (a *clientApp) serverSelectScreen() core.Node {
 											}
 											return "进入服务器"
 										},
-										Style: core.Style{Color: core.RGB(0xffffff), FontSize: 14, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeGoldBtnText, FontSize: 16, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -694,49 +897,60 @@ func (a *clientApp) loadingScreen() core.Node {
 			Right:          core.Pt(0),
 			Bottom:         core.Pt(0),
 			Left:           core.Pt(0),
-			Background:     core.RGBA(0x070914, 0.78),
+			Background:     core.RGBA(0x0a1230, 0.56),
 			JustifyContent: core.JustifySpaceBetween,
-			Padding:        core.Edges{Top: 64, Left: 72, Right: 72, Bottom: 52},
+			Padding:        core.Edges{Top: 72, Left: 84, Right: 84, Bottom: 54},
 		},
 		Children: []core.Node{
 			core.View{
-				Style: core.Style{Gap: 8, MaxWidth: core.Pt(520)},
+				Style: core.Style{Gap: 8, MaxWidth: core.Pt(480)},
 				Children: []core.Node{
 					core.Text{
-						ContentFunc: func() string { return "服务器 · " + a.selectedServer().name },
-						Style:       core.Style{Color: core.RGB(0xfacc15), FontSize: 13, FontWeight: core.FontWeightBold},
+						ContentFunc: func() string { return "风 鸣 群 岛  ·  " + a.selectedServer().name },
+						Style:       core.Style{Color: aeNavyIvory, FontSize: 13.5, FontWeight: core.FontWeightSemibold},
 					},
 					core.Text{
 						ContentFunc: func() string {
 							if a.loadingToHub {
-								return "风鸣群岛 · 圣殿主城"
+								return "晨 曦 港"
 							}
-							return "以太尖塔 · 副本入口"
+							return "潮 汐 神 殿"
 						},
-						Style: core.Style{Color: core.RGB(0xffffff), FontSize: 38, FontWeight: core.FontWeightBold},
+						Style: core.Style{Color: core.RGB(0xffffff), FontSize: 52, FontWeight: core.FontWeightBold},
 					},
 					core.Text{
-						Content: "七座浮岛之中最先迎来日出的圣殿港湾。远航的飞空艇与三座副本传送门皆矗立于此，风之翼在广场高处随时可展开滑翔。",
-						Style:   core.Style{Color: core.RGB(0xdce6f5), FontSize: 13.5},
+						Content: "七座浮岛之中最先迎来日出的港湾。远航的飞空艇在此停泊，灯塔守望着通往沉没神殿的海路。",
+						Style:   core.Style{Color: aeIvory, FontSize: 14.5},
 					},
 				},
 			},
 			core.View{
-				Style: core.Style{Gap: 12},
+				Style: core.Style{Gap: 14},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 24},
 						Children: []core.Node{
-							core.Text{
-								Content: "小贴士：空中按住 Space 展开风之翼滑翔；按 I 打开组队查找器可快速匹配副本队伍。",
-								Style:   core.Style{Color: core.RGB(0xfef08a), FontSize: 13},
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, FlexGrow: 1},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Background: aeGold, CornerRadius: 6, Padding: core.Symmetric(3, 10)},
+										Children: []core.Node{
+											core.Text{Content: "小贴士", Style: core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold}},
+										},
+									},
+									core.Text{
+										Content: "滑翔时按住 Shift 可以加速俯冲，但会持续消耗体力。体力耗尽前记得找一块浮岩落脚。",
+										Style:   core.Style{Color: aeIvory, FontSize: 14},
+									},
+								},
 							},
 							base.Button{
 								TestID:  "loading-enter-now",
 								OnPress: func(core.PressEvent) { a.finishWorldLoading() },
-								Style:   core.Style{Background: core.RGB(0x2e2152), BorderWidth: 1, BorderColor: core.RGB(0xfacc15), CornerRadius: 4, Padding: core.Symmetric(6, 16)},
+								Style:   core.Style{Padding: core.Symmetric(6, 12)},
 								Children: []core.Node{
-									core.Text{Content: "立即进入 →", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 12.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "点击进入  →", Style: core.Style{Color: aeGoldText, FontSize: 15, FontWeight: core.FontWeightBold}},
 								},
 							},
 						},
@@ -745,11 +959,11 @@ func (a *clientApp) loadingScreen() core.Node {
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14},
 						Children: []core.Node{
 							core.View{
-								Style: core.Style{FlexGrow: 1, Height: core.Pt(7), Background: core.RGB(0x1e293b), CornerRadius: 4, Overflow: core.Hidden},
+								Style: core.Style{FlexGrow: 1, Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.18), CornerRadius: 4, Overflow: core.Hidden},
 								Children: []core.Node{
 									core.View{
 										StyleFunc: func() core.Style {
-											return core.Style{Width: core.Pct(float32(a.loadingProgress.Get())), Height: core.Pt(7), Background: core.RGB(0xf2c14e)}
+											return core.Style{Width: core.Pct(float32(a.loadingProgress.Get())), Height: core.Pt(6), Background: aeGold}
 										},
 									},
 								},
@@ -767,7 +981,7 @@ func (a *clientApp) loadingScreen() core.Node {
 									}
 									return fmt.Sprintf("%s %d%%", stage, p)
 								},
-								Style: core.Style{Width: core.Pt(110), Color: core.RGB(0xfef08a), FontSize: 12.5, FontWeight: core.FontWeightBold},
+								Style: core.Style{Width: core.Pt(110), Color: aeNavyIvory, FontSize: 13, FontWeight: core.FontWeightSemibold},
 							},
 						},
 					},
