@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/desktop"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 )
 
 type partyMemberVM struct {
@@ -385,37 +386,128 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 		}
 	}
 
-	dockBtn := func(testID, label string, active func() bool, onPress func()) core.Node {
-		return base.Button{
+	microIconBtn := func(testID, tip string, size core.Points, svgFn func() *core.SVG, active func() bool, warnActive bool, badgeDot func() bool, onPress func()) core.Node {
+		iconSz := size - 13
+		if iconSz < 13 {
+			iconSz = 13
+		}
+		return core.View{
 			TestID: testID,
+			Role:   core.RoleButton,
 			OnPress: func(core.PressEvent) {
 				onPress()
 			},
+			OnMouseEnter: func(core.MouseEvent) {
+				a.hoveredDock.Set(tip)
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				if a.hoveredDock.Get() == tip {
+					a.hoveredDock.Set("")
+				}
+			},
 			StyleFunc: func() core.Style {
-				bg := core.RGBA(0x0b0a14, 0.88)
-				border := core.RGB(0x3a3054)
+				bg := core.RGBA(0x131022, 0.94)
+				border := core.RGB(0x453866)
+				bw := core.Points(1)
 				if active != nil && active() {
-					bg = core.RGB(0x2d224f)
-					border = core.RGB(0xd9a74a)
+					if warnActive {
+						bg = core.RGBA(0x450a0a, 0.94)
+						border = core.RGB(0xf87171)
+					} else {
+						bg = core.RGB(0x2e2152)
+						border = core.RGB(0xfacc15)
+					}
+					bw = 1.4
 				}
 				return core.Style{
-					Background:   bg,
-					BorderWidth:  1,
-					BorderColor:  border,
-					CornerRadius: 3,
-					Padding:      core.Symmetric(4, 6),
+					Width:          core.Pt(size),
+					Height:         core.Pt(size),
+					Background:     bg,
+					BorderWidth:    bw,
+					BorderColor:    border,
+					CornerRadius:   3,
+					JustifyContent: core.JustifyCenter,
+					AlignItems:     core.AlignCenter,
+					Overflow:       core.Hidden,
 				}
 			},
 			Children: []core.Node{
-				core.Text{
-					Content: label,
+				core.Icon{
+					SVGFunc: svgFn,
+					Label:   tip,
 					StyleFunc: func() core.Style {
-						col := core.RGB(0xcbd5e1)
+						col := core.RGB(0xd6c7a1)
 						if active != nil && active() {
-							col = core.RGB(0xfef08a)
+							if warnActive {
+								col = core.RGB(0xfca5a5)
+							} else {
+								col = core.RGB(0xfef08a)
+							}
 						}
-						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightSemibold}
+						return core.Style{
+							Width:  core.Pt(iconSz),
+							Height: core.Pt(iconSz),
+							Color:  col,
+						}
 					},
+				},
+				core.Show{
+					When: func() bool { return badgeDot != nil && badgeDot() },
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:     core.Absolute,
+								Top:          core.Pt(2),
+								Right:        core.Pt(2),
+								Width:        core.Pt(6),
+								Height:       core.Pt(6),
+								CornerRadius: 3,
+								Background:   core.RGB(0xfacc15),
+							},
+						}
+					},
+				},
+			},
+		}
+	}
+
+	bagMiniSlot := func(pouchIdx int) core.Node {
+		tip := "行囊背包 · 快捷键 B"
+		return core.View{
+			Role: core.RoleButton,
+			OnPress: func(core.PressEvent) {
+				open := !(a.bagOpen.Get() && a.bagTab.Get() == 0)
+				a.bagTab.Set(0)
+				a.bagOpen.Set(open)
+			},
+			OnMouseEnter: func(core.MouseEvent) {
+				a.hoveredDock.Set(tip)
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				if a.hoveredDock.Get() == tip {
+					a.hoveredDock.Set("")
+				}
+			},
+			StyleFunc: func() core.Style {
+				border := core.RGB(0x453866)
+				if a.bagOpen.Get() {
+					border = core.RGB(0xd9a74a)
+				}
+				return core.Style{
+					Width:        core.Pt(26),
+					Height:       core.Pt(26),
+					Background:   core.RGB(0x0b0a12),
+					BorderWidth:  1,
+					BorderColor:  border,
+					CornerRadius: 3,
+					Overflow:     core.Hidden,
+				}
+			},
+			Children: []core.Node{
+				core.Image{
+					Source: artImageSource(fmt.Sprintf("bag_pouch_%d.jpg", pouchIdx)),
+					Style:  iconFill,
 				},
 			},
 		}
@@ -1594,76 +1686,246 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 						},
 					},
-					// Bottom-Right: Clickable MMO System Dock
+					// Bottom-Right: Authentic WoW Painted Bag Bar + Icon Micro-Menu Dock
 					core.View{
-						Style: core.Style{AlignItems: core.AlignEnd, Gap: 5},
+						TestID: "wow-micro-dock",
+						Style:  core.Style{AlignItems: core.AlignEnd, Gap: 5},
 						Children: []core.Node{
+							// Hover tooltip for micro-menu & bag icons (right-aligned above bar)
+							core.Show{
+								When: func() bool { return a.hoveredDock.Get() != "" },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID:        "dock-tooltip",
+										PointerEvents: core.PointerEventsNone,
+										Style: core.Style{
+											Background:   core.RGBA(0x090812, 0.95),
+											BorderWidth:  1,
+											BorderColor:  core.RGB(0x52427a),
+											CornerRadius: 4,
+											Padding:      core.Symmetric(4, 9),
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string { return a.hoveredDock.Get() },
+												Style:       core.Style{Color: core.RGB(0xfef08a), FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+											},
+										},
+									}
+								},
+							},
+							// Row 1: Quick Utility Icons + Classic WoW 4-Slot Painted Bag Bar
 							core.View{
-								Style: core.Style{Direction: core.Row, Gap: 4},
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignEnd, Gap: 6},
 								Children: []core.Node{
-									dockBtn("dock-char", "角色 C", func() bool { return a.charOpen.Get() }, func() {
-										a.charOpen.Set(!a.charOpen.Get())
-									}),
-									dockBtn("dock-bag", "背包 B", func() bool { return a.bagOpen.Get() && a.bagTab.Get() == 0 }, func() {
-										open := !(a.bagOpen.Get() && a.bagTab.Get() == 0)
-										a.bagTab.Set(0)
-										a.bagOpen.Set(open)
-									}),
-									dockBtn("dock-skills", "技能 V", func() bool { return a.skillOpen.Get() }, func() {
+									core.View{
+										Style: core.Style{
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Background:   core.RGBA(0x0a0812, 0.88),
+											BorderWidth:  1,
+											BorderColor:  core.RGB(0x3a3054),
+											CornerRadius: 4,
+											Padding:      core.All(3),
+											Gap:          3,
+										},
+										Children: []core.Node{
+											microIconBtn("dock-zone", "传送：主城 / 副本 · 快捷键 H", 26, lucide.Castle, nil, false, nil, func() {
+												a.toggleHubDungeon()
+											}),
+											microIconBtn("dock-wing", "切换副本翼 · 快捷键 J", 26, lucide.Flame, nil, false, nil, func() {
+												a.cycleNextWing()
+											}),
+											microIconBtn("dock-mute", "音效开关", 26, func() *core.SVG {
+												if a.mutedSig.Get() {
+													return lucide.VolumeX()
+												}
+												return lucide.Volume2()
+											}, func() bool { return a.mutedSig.Get() }, true, nil, func() {
+												next := !a.mutedSig.Get()
+												a.mutedSig.Set(next)
+												a.sfx.SetMuted(next)
+											}),
+											microIconBtn("dock-lobby", "返回选角界面", 26, lucide.LogOut, nil, false, nil, func() {
+												a.closeAllModals()
+												a.chatOpen.Set(false)
+												a.disconnect()
+												a.refreshSavedCharacters()
+												a.lobbyCustomizeOpen.Set(false)
+												a.lobbyCloseup.Set(false)
+												a.lobbyCreating.Set(len(a.savedChars.Get().items) == 0)
+												a.inLobby.Set(true)
+											}),
+										},
+									},
+									// WoW Painted Bag Bar (3 side pouches + main painted Backpack with free-slot counter)
+									core.View{
+										TestID: "wow-bag-bar",
+										Style: core.Style{
+											Direction:    core.Row,
+											AlignItems:   core.AlignEnd,
+											Background:   core.RGBA(0x0a0812, 0.90),
+											BorderWidth:  1,
+											BorderColor:  core.RGB(0x4a3975),
+											CornerRadius: 4,
+											Padding:      core.All(3),
+											Gap:          3,
+										},
+										Children: []core.Node{
+											bagMiniSlot(1),
+											bagMiniSlot(2),
+											bagMiniSlot(3),
+											core.View{
+												TestID: "dock-bag",
+												Role:   core.RoleButton,
+												OnPress: func(core.PressEvent) {
+													open := !(a.bagOpen.Get() && a.bagTab.Get() == 0)
+													a.bagTab.Set(0)
+													a.bagOpen.Set(open)
+												},
+												OnMouseEnter: func(core.MouseEvent) {
+													a.hoveredDock.Set("行囊背包 · 快捷键 B")
+												},
+												OnMouseLeave: func(core.MouseEvent) {
+													if a.hoveredDock.Get() == "行囊背包 · 快捷键 B" {
+														a.hoveredDock.Set("")
+													}
+												},
+												StyleFunc: func() core.Style {
+													border := core.RGB(0x6e54b5)
+													bw := core.Points(1.2)
+													if a.bagOpen.Get() {
+														border = core.RGB(0xfacc15)
+														bw = 1.6
+													}
+													return core.Style{
+														Width:        core.Pt(34),
+														Height:       core.Pt(34),
+														Background:   core.RGB(0x0b0a12),
+														BorderWidth:  bw,
+														BorderColor:  border,
+														CornerRadius: 3,
+														Overflow:     core.Hidden,
+													}
+												},
+												Children: []core.Node{
+													core.Image{
+														Source: artImageSource("bag_pouch_0.jpg"),
+														Style:  iconFill,
+													},
+													core.View{
+														PointerEvents: core.PointerEventsNone,
+														Style: core.Style{
+															Position:     core.Absolute,
+															Bottom:       core.Pt(1),
+															Right:        core.Pt(1),
+															Background:   core.RGBA(0x05040a, 0.82),
+															CornerRadius: 2,
+															Padding:      core.Symmetric(0, 2),
+														},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string {
+																	used := 0
+																	if prof := a.profileSig.Get(); prof != nil {
+																		used = len(prof.Bag)
+																	}
+																	return fmt.Sprintf("%d", max(0, 24-used))
+																},
+																Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 8.5, FontWeight: core.FontWeightBold},
+															},
+														},
+													},
+												},
+											},
+										},
+									},
+								},
+							},
+							// Row 2: Classic 7-Icon WoW Micro-Menu (Hero Portrait + Spellbook / Talents / Quests / Map / Shop / Meter)
+							core.View{
+								TestID: "wow-micro-menu",
+								Style: core.Style{
+									Direction:    core.Row,
+									AlignItems:   core.AlignCenter,
+									Background:   core.RGBA(0x0a0812, 0.92),
+									BorderWidth:  1.2,
+									BorderColor:  core.RGB(0x4a3975),
+									CornerRadius: 4,
+									Padding:      core.All(4),
+									Gap:          3,
+								},
+								Children: []core.Node{
+									// Character micro-button uses miniature player hero portrait just like WoW
+									core.View{
+										TestID: "dock-char",
+										Role:   core.RoleButton,
+										OnPress: func(core.PressEvent) {
+											a.charOpen.Set(!a.charOpen.Get())
+										},
+										OnMouseEnter: func(core.MouseEvent) {
+											a.hoveredDock.Set("角色信息 · 快捷键 C")
+										},
+										OnMouseLeave: func(core.MouseEvent) {
+											if a.hoveredDock.Get() == "角色信息 · 快捷键 C" {
+												a.hoveredDock.Set("")
+											}
+										},
+										StyleFunc: func() core.Style {
+											border := core.RGB(0x6e54b5)
+											bw := core.Points(1.2)
+											if a.charOpen.Get() {
+												border = core.RGB(0xfacc15)
+												bw = 1.6
+											}
+											return core.Style{
+												Width:        core.Pt(32),
+												Height:       core.Pt(32),
+												Background:   core.RGB(0x0b0a12),
+												BorderWidth:  bw,
+												BorderColor:  border,
+												CornerRadius: 3,
+												Overflow:     core.Hidden,
+											}
+										},
+										Children: []core.Node{
+											core.Image{
+												SourceFunc: func() core.ImageSource {
+													return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
+												},
+												Style: iconFill,
+											},
+										},
+									},
+									microIconBtn("dock-skills", "技能书 · 快捷键 V", 32, lucide.BookOpen, func() bool { return a.skillOpen.Get() }, false, nil, func() {
 										open := !a.skillOpen.Get()
 										a.closeAllModals()
 										a.skillOpen.Set(open)
 									}),
-									dockBtn("dock-talent", "天赋 N", func() bool { return a.talentOpen.Get() }, func() {
+									microIconBtn("dock-talent", "天赋树 · 快捷键 N", 32, lucide.Sparkles, func() bool { return a.talentOpen.Get() }, false, func() bool { return a.hud.Get().talentPoints > 0 }, func() {
 										open := !a.talentOpen.Get()
 										a.closeAllModals()
 										a.talentOpen.Set(open)
 									}),
-									dockBtn("dock-quest", "任务 L", func() bool { return a.questOpen.Get() }, func() {
+									microIconBtn("dock-quest", "任务日志 · 快捷键 L", 32, lucide.ScrollText, func() bool { return a.questOpen.Get() }, false, nil, func() {
 										open := !a.questOpen.Get()
 										a.closeAllModals()
 										a.questOpen.Set(open)
 									}),
-									dockBtn("dock-map", "地图 M", func() bool { return a.worldMapOpen.Get() }, func() {
+									microIconBtn("dock-map", "世界地图 · 快捷键 M", 32, lucide.Map, func() bool { return a.worldMapOpen.Get() }, false, nil, func() {
 										open := !a.worldMapOpen.Get()
 										a.closeAllModals()
 										a.worldMapOpen.Set(open)
 									}),
-								},
-							},
-							core.View{
-								Style: core.Style{Direction: core.Row, Gap: 4},
-								Children: []core.Node{
-									dockBtn("dock-shop", "商店", func() bool { return a.shopOpen.Get() }, func() {
+									microIconBtn("dock-shop", "圣殿商店", 32, lucide.Store, func() bool { return a.shopOpen.Get() }, false, nil, func() {
 										open := !a.shopOpen.Get()
 										a.closeAllModals()
 										a.shopOpen.Set(open)
 									}),
-									dockBtn("dock-meter", "统计 P", func() bool { return a.meterOpen.Get() }, func() {
+									microIconBtn("dock-meter", "战斗统计 · 快捷键 P", 32, lucide.Swords, func() bool { return a.meterOpen.Get() }, false, nil, func() {
 										open := !a.meterOpen.Get()
 										a.closeAllModals()
 										a.meterOpen.Set(open)
-									}),
-									dockBtn("dock-zone", "主城 H", nil, func() {
-										a.toggleHubDungeon()
-									}),
-									dockBtn("dock-wing", "切翼 J", nil, func() {
-										a.cycleNextWing()
-									}),
-									dockBtn("dock-mute", "静音", func() bool { return a.mutedSig.Get() }, func() {
-										next := !a.mutedSig.Get()
-										a.mutedSig.Set(next)
-										a.sfx.SetMuted(next)
-									}),
-									dockBtn("dock-lobby", "选角", nil, func() {
-										a.closeAllModals()
-										a.chatOpen.Set(false)
-										a.disconnect()
-										a.refreshSavedCharacters()
-										a.lobbyCustomizeOpen.Set(false)
-										a.lobbyCloseup.Set(false)
-										a.lobbyCreating.Set(len(a.savedChars.Get().items) == 0)
-										a.inLobby.Set(true)
 									}),
 								},
 							},

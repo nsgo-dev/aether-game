@@ -935,6 +935,29 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	state.hoveredSkill.Set(-1)
 	app.Advance(time.Second / 30)
 
+	// Verify Bottom-Right WoW Bag Bar & Icon Micro-Menu replace text buttons cleanly.
+	microMenu := app.Find("id:wow-micro-menu")
+	bagBar := app.Find("id:wow-bag-bar")
+	if microMenu == nil || bagBar == nil {
+		t.Fatal("expected WoW bottom-right icon micro-menu and painted bag bar")
+	}
+	if mm := microMenu.Bounds(); mm.Origin.X+mm.Size.Width > 1120 || mm.Size.Width <= 200 {
+		t.Fatalf("unexpected WoW micro-menu bounds: %+v", mm)
+	}
+	if db := app.Find("id:dock-bag").Bounds(); db.Size.Width != 34 || db.Size.Height != 34 {
+		t.Fatalf("expected 34x34 square painted backpack button, got %+v", db)
+	}
+	if dc := app.Find("id:dock-char").Bounds(); dc.Size.Width != 32 || dc.Size.Height != 32 {
+		t.Fatalf("expected 32x32 square portrait character micro-button, got %+v", dc)
+	}
+	state.hoveredDock.Set("角色信息 · 快捷键 C")
+	app.Advance(time.Second / 30)
+	if app.Find("id:dock-tooltip") == nil {
+		t.Fatal("expected hover tooltip above WoW micro-menu")
+	}
+	state.hoveredDock.Set("")
+	app.Advance(time.Second / 30)
+
 	plates := buildWorldPlates(state.lastSnap, state.session.PeerID(), state.terrain)
 	mobPlates := 0
 	for _, pl := range plates {

@@ -197,8 +197,9 @@ type clientApp struct {
 
 	chatOpen     *core.Signal[bool]
 	chatDraft    *core.Signal[string]
-	chatTab      *core.Signal[int] // 0=综合, 1=小队, 2=战斗
-	hoveredSkill *core.Signal[int] // -1=none, 0..5=skill, 6=HP potion, 7=MP potion
+	chatTab      *core.Signal[int]    // 0=综合, 1=小队, 2=战斗
+	hoveredSkill *core.Signal[int]    // -1=none, 0..5=skill, 6=HP potion, 7=MP potion
+	hoveredDock  *core.Signal[string] // hover tooltip text for WoW bottom-right micro-menu / bag bar
 
 	cancelLocal context.CancelFunc
 	localDone   chan error
@@ -384,6 +385,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		chatDraft:       core.NewSignal(cx, ""),
 		chatTab:         core.NewSignal(cx, 0),
 		hoveredSkill:    core.NewSignal(cx, -1),
+		hoveredDock:     core.NewSignal(cx, ""),
 		startedAt:       time.Now(),
 		camPitch:        cameraPitch,
 		camDist:         cameraDistance,
