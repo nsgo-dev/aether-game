@@ -12,17 +12,25 @@ tables:
           max: 6
     entries:
       - item: skyward-blade
-        weight: 3.0
-      - item: knight-cuirass
-        weight: 3.0
-      - item: celestial-staff
         weight: 2.0
+      - item: knight-cuirass
+        weight: 2.0
+      - item: celestial-staff
+        weight: 1.8
       - item: starweave-robe
         weight: 2.0
+      - item: valkyrie-diadem
+        weight: 2.0
+      - item: zephyr-amulet
+        weight: 1.8
+      - item: celestial-girdle
+        weight: 1.8
+      - item: radiant-aegis
+        weight: 2.0
       - item: windsong-signet
-        weight: 1.5
+        weight: 1.2
       - table: legendary-gear
-        weight: 0.8
+        weight: 1.0
     pity:
       - name: five-star
         table: legendary-gear
@@ -37,6 +45,8 @@ tables:
         weight: 1
       - item: dawn-emblem
         weight: 1
+      - item: seraphim-mantle
+        weight: 1
   - name: boss-glacial
     rolls:
       min: 1
@@ -48,13 +58,19 @@ tables:
           max: 8
     entries:
       - item: glacier-blade
-        weight: 3.0
+        weight: 2.0
       - item: frostweave-mantle
-        weight: 3.0
+        weight: 2.2
+      - item: frostfang-pauldrons
+        weight: 2.2
+      - item: starforged-gauntlets
+        weight: 2.0
+      - item: glacial-cuisses
+        weight: 2.0
       - item: windsong-signet
-        weight: 1.5
+        weight: 1.2
       - table: frost-legendary
-        weight: 1.0
+        weight: 1.1
     pity:
       - name: five-star-frost
         table: frost-legendary
@@ -65,7 +81,9 @@ tables:
     entries:
       - item: sovereign-sigil
         weight: 1
-      - item: aether-relic-blade
+      - item: lunaria-signet
+        weight: 1
+      - item: starlight-chalice
         weight: 1
       - item: aether-aegis-plate
         weight: 1
@@ -80,13 +98,17 @@ tables:
           max: 10
     entries:
       - item: glacier-blade
-        weight: 2.5
+        weight: 1.6
       - item: frostweave-mantle
-        weight: 2.5
-      - item: celestial-staff
-        weight: 1.5
+        weight: 1.8
+      - item: windstrider-boots
+        weight: 2.2
+      - item: runic-vambraces
+        weight: 2.0
+      - item: sunfire-band
+        weight: 2.0
       - table: astral-legendary
-        weight: 1.2
+        weight: 1.4
     pity:
       - name: five-star-astral
         table: astral-legendary
@@ -98,6 +120,12 @@ tables:
       - item: astral-greatsword
         weight: 1
       - item: astral-plate
+        weight: 1
+      - item: astral-crown
+        weight: 1
+      - item: astral-greaves
+        weight: 1
+      - item: aether-grimoire
         weight: 1
       - item: crown-of-eternity
         weight: 1

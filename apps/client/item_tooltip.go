@@ -180,7 +180,8 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		if isEquip {
 			res.hint = "点击卸下至背包"
 		} else {
-			res.hint = "双击穿戴"
+			g, sh := progression.SalvageYield(def)
+			res.hint = fmt.Sprintf("双击穿戴 · 右键分解 (+%d金 +%d碎片)", g, sh)
 			// Show currently equipped item in the matching slot for quick comparison.
 			for i, name := range progression.EquipmentSlotNames {
 				if name == def.Equip {

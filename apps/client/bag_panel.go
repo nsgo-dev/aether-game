@@ -122,6 +122,15 @@ func (a *clientApp) bagModal() core.Node {
 					lastClickAt = now
 				}
 			},
+			OnContextMenu: func(core.ContextMenuEvent) {
+				bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+				if !ok || a.session == nil {
+					return
+				}
+				if def, exists := a.bundle.Items.Item(bi.ItemID); exists && def.Equip != "" {
+					_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageBagSlot, Arg: uint8(slotIdx)})
+				}
+			},
 			OnMouseEnter: func(ev core.MouseEvent) {
 				a.setHoveredItem(itemHoverTarget{kind: hoverBagSlot, slotIdx: slotIdx, pos: ev.PagePosition})
 			},
@@ -388,8 +397,42 @@ func (a *clientApp) bagModal() core.Node {
 								},
 							},
 							core.View{
-								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
 								Children: []core.Node{
+									core.Show{
+										When: func() bool { return a.bagTab.Get() == 0 },
+										Then: func(*core.Scope) core.Node {
+											return core.View{
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
+												Children: []core.Node{
+													base.Button{
+														TestID: "bag-sort",
+														OnPress: func(core.PressEvent) {
+															if a.session != nil {
+																_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSortBag})
+															}
+														},
+														Style: core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(4, 8)},
+														Children: []core.Node{
+															core.Text{Content: "整理", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+														},
+													},
+													base.Button{
+														TestID: "bag-salvage-junk",
+														OnPress: func(core.PressEvent) {
+															if a.session != nil {
+																_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageJunk})
+															}
+														},
+														Style: core.Style{Background: core.RGB(0xfef2f2), BorderWidth: 1, BorderColor: core.RGB(0xfca5a5), CornerRadius: 999, Padding: core.Symmetric(4, 8)},
+														Children: []core.Node{
+															core.Text{Content: "清垃圾", Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+														},
+													},
+												},
+											}
+										},
+									},
 									base.Button{
 										TestID: "bag-tab-grid",
 										OnPress: func(core.PressEvent) {
@@ -474,10 +517,15 @@ func (a *clientApp) bagModal() core.Node {
 							}
 						},
 						Else: func(*core.Scope) core.Node {
-							return core.View{
-								TestID:   "bag-forge-list",
-								Style:    core.Style{Gap: 6},
-								Children: buildRecipeRows(),
+							return core.Scroll{
+								TestID: "bag-forge-list",
+								Style:  core.Style{MaxHeight: core.Pt(332)},
+								Children: []core.Node{
+									core.View{
+										Style:    core.Style{Gap: 6},
+										Children: buildRecipeRows(),
+									},
+								},
 							}
 						},
 					},

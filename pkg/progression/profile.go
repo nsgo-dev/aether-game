@@ -8,6 +8,7 @@ package progression
 import (
 	"fmt"
 	"hash/fnv"
+	"sort"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -769,6 +770,217 @@ func (p *Profile) AutoEquipUpgrades() int {
 
 func (p *Profile) itemScore(def inventory.ItemDef) float64 {
 	return def.Stats["power"]*2.2 + def.Stats["health"]*0.35 + def.Stats["mana"]*0.2 + def.Stats["move_speed"]*25.0
+}
+
+// SalvageYield returns the Gold and Aether Shards obtained from salvaging one gear item.
+func SalvageYield(def inventory.ItemDef) (gold int, shards int) {
+	if def.Equip == "" {
+		return 0, 0
+	}
+	switch {
+	case def.HasTag("legendary"):
+		return 120, 6
+	case def.HasTag("epic"):
+		return 60, 3
+	case def.HasTag("rare"):
+		return 30, 2
+	default:
+		return 15, 1
+	}
+}
+
+func rarityRank(def inventory.ItemDef) int {
+	switch {
+	case def.HasTag("legendary"):
+		return 4
+	case def.HasTag("epic"):
+		return 3
+	case def.HasTag("rare"):
+		return 2
+	case def.HasTag("uncommon"):
+		return 1
+	default:
+		return 0
+	}
+}
+
+func equipSlotOrder(equipKind string) int {
+	for i, name := range EquipmentSlotNames {
+		if name == equipKind {
+			return i
+		}
+	}
+	return 99
+}
+
+// SortBag compacts stackable items and orders all bag slots predictably:
+// consumables -> shards/materials -> gear by rarity desc, score desc, and slot order.
+func (p *Profile) SortBag() {
+	if p.Bag == nil || p.bundle == nil {
+		return
+	}
+	type entry struct {
+		itemID string
+		count  int
+		group  int // 0=consumable, 1=material/currency, 2=gear
+		rarity int
+		score  float64
+		slot   int
+	}
+	merged := make(map[string]int)
+	var singles []entry
+	for i := range p.Bag.Len() {
+		st := p.Bag.Slot(i)
+		if st.Empty() {
+			continue
+		}
+		def, ok := p.bundle.Items.Item(st.Item)
+		if !ok {
+			continue
+		}
+		if def.MaxStack > 1 {
+			merged[st.Item] += st.Count
+		} else {
+			singles = append(singles, entry{
+				itemID: st.Item,
+				count:  st.Count,
+				group:  2,
+				rarity: rarityRank(def),
+				score:  p.itemScore(def),
+				slot:   equipSlotOrder(def.Equip),
+			})
+		}
+	}
+	var all []entry
+	for id, cnt := range merged {
+		def, _ := p.bundle.Items.Item(id)
+		grp := 1
+		if def.HasTag("consumable") {
+			grp = 0
+		}
+		all = append(all, entry{
+			itemID: id,
+			count:  cnt,
+			group:  grp,
+			rarity: rarityRank(def),
+			score:  p.itemScore(def),
+			slot:   equipSlotOrder(def.Equip),
+		})
+	}
+	all = append(all, singles...)
+	sort.Slice(all, func(i, j int) bool {
+		a, b := all[i], all[j]
+		if a.group != b.group {
+			return a.group < b.group
+		}
+		if a.group == 2 {
+			if a.rarity != b.rarity {
+				return a.rarity > b.rarity
+			}
+			if a.score != b.score {
+				return a.score > b.score
+			}
+			if a.slot != b.slot {
+				return a.slot < b.slot
+			}
+		}
+		return a.itemID < b.itemID
+	})
+
+	fresh, err := inventory.NewContainer(p.bundle.Items, p.Bag.Len())
+	if err != nil {
+		return
+	}
+	for _, e := range all {
+		_, _ = fresh.Add(e.itemID, e.count)
+	}
+	_ = p.Bag.Restore(fresh.Snapshot())
+}
+
+// SalvageBagSlot dismantles one equippable gear item at bagSlot into Gold and Aether Shards.
+func (p *Profile) SalvageBagSlot(bagSlot int) (itemName string, gold int, shards int, err error) {
+	if bagSlot < 0 || bagSlot >= p.Bag.Len() {
+		return "", 0, 0, fmt.Errorf("progression: invalid bag slot %d", bagSlot)
+	}
+	st := p.Bag.Slot(bagSlot)
+	if st.Empty() {
+		return "", 0, 0, fmt.Errorf("progression: bag slot %d is empty", bagSlot)
+	}
+	def, ok := p.bundle.Items.Item(st.Item)
+	if !ok || def.Equip == "" {
+		return "", 0, 0, fmt.Errorf("progression: item %q cannot be salvaged", st.Item)
+	}
+	gold, shards = SalvageYield(def)
+	if _, err := p.Bag.RemoveAt(bagSlot, 1); err != nil {
+		return "", 0, 0, err
+	}
+	p.Gold += gold
+	if shards > 0 {
+		_, _ = p.Bag.Add("aether-shard", shards)
+	}
+	return def.Name, gold, shards, nil
+}
+
+// SalvageJunk dismantles all equippable gear in Bag that is weaker than or
+// duplicate of the currently equipped item (while preserving the single highest-scoring
+// upgrade candidate per slot, plus all consumables and materials), then sorts the bag.
+func (p *Profile) SalvageJunk() (count int, totalGold int, totalShards int) {
+	if p.Bag == nil || p.bundle == nil {
+		return 0, 0, 0
+	}
+	// Preserve the single best strict upgrade per equipment slot so players never lose real upgrades.
+	bestUpgradeSlot := make(map[string]int)
+	bestUpgradeScore := make(map[string]float64)
+	for i := range p.Bag.Len() {
+		st := p.Bag.Slot(i)
+		if st.Empty() {
+			continue
+		}
+		def, ok := p.bundle.Items.Item(st.Item)
+		if !ok || def.Equip == "" {
+			continue
+		}
+		curScore := -1.0
+		if curID, eq := p.Equip.Equipped(def.Equip); eq && curID != "" {
+			if curDef, ok := p.bundle.Items.Item(curID); ok {
+				curScore = p.itemScore(curDef)
+			}
+		}
+		sc := p.itemScore(def)
+		if sc > curScore && sc > bestUpgradeScore[def.Equip] {
+			bestUpgradeScore[def.Equip] = sc
+			bestUpgradeSlot[def.Equip] = i
+		}
+	}
+
+	for i := range p.Bag.Len() {
+		st := p.Bag.Slot(i)
+		if st.Empty() {
+			continue
+		}
+		def, ok := p.bundle.Items.Item(st.Item)
+		if !ok || def.Equip == "" {
+			continue
+		}
+		if keepIdx, keep := bestUpgradeSlot[def.Equip]; keep && keepIdx == i {
+			continue
+		}
+		gold, shards := SalvageYield(def)
+		if _, err := p.Bag.RemoveAt(i, 1); err != nil {
+			continue
+		}
+		count++
+		totalGold += gold
+		totalShards += shards
+	}
+	if count > 0 {
+		p.Gold += totalGold
+		if totalShards > 0 {
+			_, _ = p.Bag.Add("aether-shard", totalShards)
+		}
+		p.SortBag()
+	}
+	return count, totalGold, totalShards
 }
 
 // CraftableRecipes returns every recipe from the embedded recipe book that the

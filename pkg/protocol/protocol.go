@@ -71,6 +71,9 @@ const (
 	CmdToggleCosmetic  uint8 = 18 // Arg = bit index 0 (hide helm), 1 (hide cloak), 2 (hide shoulders)
 	CmdSetWeaponSkin   uint8 = 19 // Arg = 0 (follow equipped weapon) or 1..6 transmog weapon
 	CmdUnlockOutfit    uint8 = 20 // Arg = outfit set index 0..7
+	CmdSortBag         uint8 = 21 // sort & compact bag slots by category, rarity, and score
+	CmdSalvageJunk     uint8 = 22 // salvage inferior/duplicate gear in bag into Gold + Aether Shards
+	CmdSalvageBagSlot  uint8 = 23 // Arg = bag slot 0..47, salvage one gear item into Gold + Aether Shards
 )
 
 // OutfitFollowGear is passed as CmdSetOutfit.Arg to clear outfit transmog and follow equipped chest armor.

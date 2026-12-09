@@ -113,37 +113,37 @@ func itemIconSource(itemID string) core.ImageSource {
 		return artImageSource("icon_shard.jpg")
 	case "starter-cuirass", "knight-cuirass", "starweave-robe", "aether-aegis-plate", "astral-plate":
 		return artImageSource("gear_chest.jpg")
-	case "starlight-helm", "crown-of-eternity":
+	case "starlight-helm", "crown-of-eternity", "valkyrie-diadem", "astral-crown":
 		return artImageSource("gear_helm.jpg")
-	case "crescent-pendant":
+	case "crescent-pendant", "zephyr-amulet":
 		return artImageSource("gear_neck.jpg")
-	case "lionheart-pauldrons":
+	case "lionheart-pauldrons", "frostfang-pauldrons":
 		return artImageSource("gear_shoulder.jpg")
-	case "windwing-cloak", "frostweave-mantle":
+	case "windwing-cloak", "frostweave-mantle", "seraphim-mantle":
 		return artImageSource("gear_cloak.jpg")
 	case "moonsilk-shirt":
 		return artImageSource("gear_shirt.jpg")
 	case "aether-order-tabard":
 		return artImageSource("gear_tabard.jpg")
-	case "mithril-bracers":
+	case "mithril-bracers", "runic-vambraces":
 		return artImageSource("gear_wrist.jpg")
-	case "dragonscale-gauntlets":
+	case "dragonscale-gauntlets", "starforged-gauntlets":
 		return artImageSource("gear_hands.jpg")
-	case "obsidian-belt":
+	case "obsidian-belt", "celestial-girdle":
 		return artImageSource("gear_waist.jpg")
-	case "sanctum-greaves":
+	case "sanctum-greaves", "glacial-cuisses", "astral-greaves":
 		return artImageSource("gear_legs.jpg")
-	case "silverwing-boots":
+	case "silverwing-boots", "windstrider-boots":
 		return artImageSource("gear_feet.jpg")
-	case "crimson-signet":
+	case "crimson-signet", "sunfire-band":
 		return artImageSource("gear_ring1.jpg")
-	case "amethyst-band", "windsong-signet":
+	case "amethyst-band", "windsong-signet", "lunaria-signet":
 		return artImageSource("gear_ring2.jpg")
 	case "starter-charm", "dawn-emblem", "sovereign-sigil":
 		return artImageSource("gear_trinket1.jpg")
-	case "phoenix-ember-charm":
+	case "phoenix-ember-charm", "starlight-chalice":
 		return artImageSource("gear_trinket2.jpg")
-	case "astral-aegis-shield":
+	case "astral-aegis-shield", "radiant-aegis", "aether-grimoire":
 		return artImageSource("gear_offhand.jpg")
 	default:
 		return artImageSource("icon_weapon.jpg")

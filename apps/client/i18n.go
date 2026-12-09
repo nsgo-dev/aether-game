@@ -114,6 +114,22 @@ var (
 		"amethyst-band":          "紫晶星流指环",
 		"phoenix-ember-charm":    "余烬凤羽护符",
 		"astral-aegis-shield":    "星穹秘盾",
+		"valkyrie-diadem":        "女武神星冠",
+		"astral-crown":           "天穹星曜皇冠",
+		"zephyr-amulet":          "疾风苍穹护符",
+		"frostfang-pauldrons":    "霜牙冰晶护肩",
+		"seraphim-mantle":        "炽天使流光披风",
+		"runic-vambraces":        "苍穹符文护腕",
+		"starforged-gauntlets":   "星铸圣银护手",
+		"celestial-girdle":       "天辉宝石腰带",
+		"glacial-cuisses":        "极冰秘银护腿",
+		"astral-greaves":         "苍穹星辉护腿",
+		"windstrider-boots":      "逐风羽翼战靴",
+		"sunfire-band":           "曜阳流火指环",
+		"lunaria-signet":         "银月星流戒",
+		"starlight-chalice":      "星辉圣杯",
+		"radiant-aegis":          "圣辉秘银盾",
+		"aether-grimoire":        "以太星典",
 	}
 	zhItemDisplayNames = map[string]string{
 		"Aether Shard":       "以太碎片",
@@ -151,6 +167,22 @@ var (
 		"Astral Bastion Buckler":      "星穹秘盾",
 		"Astral Plate":       "星辰圣铠",
 		"Crown of Eternity":  "永昼之冠",
+		"Valkyrie Starlight Diadem":   "女武神星冠",
+		"Crown of the Astral Vault":   "天穹星曜皇冠",
+		"Zephyr Horizon Amulet":       "疾风苍穹护符",
+		"Frostfang Crystal Pauldrons": "霜牙冰晶护肩",
+		"Seraphim Halo Mantle":        "炽天使流光披风",
+		"Astral Runic Vambraces":      "苍穹符文护腕",
+		"Starforged Silver Gauntlets": "星铸圣银护手",
+		"Celestial Starstone Girdle":  "天辉宝石腰带",
+		"Glacial Mithril Cuisses":     "极冰秘银护腿",
+		"Astral Sovereign Greaves":    "苍穹星辉护腿",
+		"Windstrider Plume Boots":     "逐风羽翼战靴",
+		"Sunfire Valor Band":          "曜阳流火指环",
+		"Lunaria Starflow Signet":     "银月星流戒",
+		"Chalice of Starlight":        "星辉圣杯",
+		"Radiant Mithril Aegis":       "圣辉秘银盾",
+		"Grimoire of the Aether Vault": "以太星典",
 	}
 	zhItemDescs = map[string]string{
 		"aether-shard":       "副本守护者凝结的以太结晶，可在锻造台定向打造史诗与 5★ 装备。",
@@ -188,6 +220,22 @@ var (
 		"amethyst-band":          "涌动星流的紫晶指环，增幅法力储备与威力。",
 		"phoenix-ember-charm":    "散发炽热余烬的凤羽护符，持续鼓舞斗志。",
 		"astral-aegis-shield":    "星穹微光凝结的副手圆盾，守护前线阵脚。",
+		"valkyrie-diadem":        "镶嵌风神蓝宝石的飞翼银冠，兼顾输出与法力。",
+		"astral-crown":           "苍穹圣殿 5★ 星曜王冠，汇聚星辉之力。",
+		"zephyr-amulet":          "轻风环绕的苍穹吊坠，提升战力与移动速度。",
+		"frostfang-pauldrons":    "霜塔极钢锻造的冰晶护肩，厚实生命与战力加成。",
+		"seraphim-mantle":        "星光丝绒织就的 5★ 圣光披风，大幅提升机动与生存。",
+		"runic-vambraces":        "铭刻星穹秘纹的鎏金护腕，放大元素共鸣。",
+		"starforged-gauntlets":   "星银精铸的寒霜护手，让每一次挥击更为凌厉。",
+		"celestial-girdle":       "嵌有星辉琥珀的骑士束带，全面巩固体魄与法力。",
+		"glacial-cuisses":        "秘银极冰打造的圣殿护腿，攻守兼备。",
+		"astral-greaves":         "苍穹圣殿 5★ 鎏金护腿，顶级生命与全属性增幅。",
+		"windstrider-boots":      "蒙德疾风祝圣的羽翼战靴，显著提升移动速度。",
+		"sunfire-band":           "流淌暖阳火辉的秘金指环，强化爆发伤害。",
+		"lunaria-signet":         "5★ 银月星晶指环，涌动充沛法力与星辉威力。",
+		"starlight-chalice":      "5★ 圣殿秘宝圣杯，蕴含不竭星露与全能增幅。",
+		"radiant-aegis":          "晨曦圣光灌注的副手秘银盾，大幅提升承伤与战力。",
+		"aether-grimoire":        "悬浮身侧的 5★ 星穹魔典，提供顶级法力与攻击加成。",
 	}
 	zhQuestTitles = map[string]string{
 		"Into the Aether Spire":          "踏入以太尖塔",
@@ -502,6 +550,18 @@ func zhNotice(raw string) string {
 	}
 	if raw == "Updated weapon transmog" {
 		return "已切换武器幻化"
+	}
+	if raw == "Sorted bag" {
+		return "背包已按品质与部位整理"
+	}
+	if raw == "No junk gear to salvage" {
+		return "背包里没有可清理的重复或低级装备"
+	}
+	if raw == "Only equippable gear can be salvaged" {
+		return "仅装备类物品可分解"
+	}
+	if rest, ok := strings.CutPrefix(raw, "Salvaged "); ok {
+		return "已分解 " + rest
 	}
 	if rest, ok := strings.CutPrefix(raw, "Entered "); ok {
 		return "已进入 " + zhName(rest)

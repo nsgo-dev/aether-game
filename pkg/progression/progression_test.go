@@ -197,3 +197,53 @@ func TestTalentsEnhancementShopChestsAndWaypoints(t *testing.T) {
 		t.Fatal("expected waypoint 1 unlock to set bit 1")
 	}
 }
+
+func TestSortBagAndSalvageJunkPreservesUpgrades(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	p, err := progression.NewProfile(bundle, "CleanerHero", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	// Equip a high-tier weapon so weaker/duplicate weapons become junk.
+	_, _ = p.Bag.Add("astral-greatsword", 1)
+	if upgraded := p.AutoEquipUpgrades(); upgraded == 0 {
+		t.Fatal("expected astral-greatsword to auto-equip")
+	}
+	// Fill bag with duplicate low weapons + two genuine upgrades (astral-plate, astral-crown) + new full-slot gear.
+	_, _ = p.Bag.Add("skyward-blade", 1)
+	_, _ = p.Bag.Add("skyward-blade", 1)
+	_, _ = p.Bag.Add("celestial-staff", 1)
+	_, _ = p.Bag.Add("astral-plate", 1)
+	_, _ = p.Bag.Add("knight-cuirass", 1)
+	_, _ = p.Bag.Add("astral-crown", 1)
+	_, _ = p.Bag.Add("valkyrie-diadem", 1)
+
+	goldBefore := p.Gold
+	n, gold, shards := p.SalvageJunk()
+	if n < 5 || gold <= 0 || shards <= 0 {
+		t.Fatalf("expected >=5 junk items salvaged, got n=%d gold=%d shards=%d", n, gold, shards)
+	}
+	if p.Gold != goldBefore+gold {
+		t.Fatalf("gold = %d, want %d", p.Gold, goldBefore+gold)
+	}
+	// Genuine best upgrades per slot must be preserved!
+	if p.Bag.Count("astral-plate") != 1 || p.Bag.Count("astral-crown") != 1 {
+		t.Fatalf("expected best upgrades preserved: plate=%d crown=%d", p.Bag.Count("astral-plate"), p.Bag.Count("astral-crown"))
+	}
+	// Inferior duplicates must be gone!
+	if p.Bag.Count("skyward-blade") != 0 || p.Bag.Count("knight-cuirass") != 0 || p.Bag.Count("valkyrie-diadem") != 0 {
+		t.Fatalf("expected inferior gear salvaged: skyward=%d knight=%d diadem=%d",
+			p.Bag.Count("skyward-blade"), p.Bag.Count("knight-cuirass"), p.Bag.Count("valkyrie-diadem"))
+	}
+	// Consumables and shards must be compacted to the front after SortBag!
+	if p.Bag.Count("health-potion") != 2 || p.Bag.Count("mana-potion") != 2 || p.Bag.Count("aether-shard") < shards {
+		t.Fatalf("expected potions and salvaged shards preserved")
+	}
+	// Salvaging a non-gear slot (potions at slot 0) must be rejected cleanly.
+	if _, _, _, err := p.SalvageBagSlot(0); err == nil {
+		t.Fatal("expected salvaging consumable slot 0 to fail")
+	}
+}

@@ -238,6 +238,38 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, "Unlocked and equipped new outfit")
 
+	case protocol.CmdSortBag:
+		if p.profile == nil {
+			return
+		}
+		p.profile.SortBag()
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, "Sorted bag")
+
+	case protocol.CmdSalvageJunk:
+		if p.profile == nil {
+			return
+		}
+		n, gold, shards := p.profile.SalvageJunk()
+		if n == 0 {
+			w.markProfileDirty(p.peerID, "No junk gear to salvage")
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, fmt.Sprintf("Salvaged %d gear (+%dg, +%d shards)", n, gold, shards))
+
+	case protocol.CmdSalvageBagSlot:
+		if p.profile == nil {
+			return
+		}
+		name, gold, shards, err := p.profile.SalvageBagSlot(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "Only equippable gear can be salvaged")
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, fmt.Sprintf("Salvaged %s (+%dg, +%d shards)", name, gold, shards))
+
 	case protocol.CmdEnterDungeon:
 		w.enterDungeon(cmd.Arg)
 

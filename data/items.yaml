@@ -301,3 +301,144 @@ items:
     stats:
       power: 6
       health: 45
+
+  # Full-Slot Epic & Legendary Upgrades (Head, Neck, Shoulder, Cloak, Wrist, Hands, Waist, Legs, Feet, Rings, Trinket2, Offhand)
+  - id: valkyrie-diadem
+    name: Valkyrie Starlight Diadem
+    description: Winged silver diadem crowned with wind-blessed sapphire.
+    equip: head
+    tags: [epic, gear]
+    stats:
+      power: 20
+      health: 65
+      mana: 20
+  - id: astral-crown
+    name: Crown of the Astral Vault
+    description: Five-star celestial circlet radiant with starlight resonance.
+    equip: head
+    tags: [legendary, gear, astral]
+    stats:
+      power: 34
+      health: 95
+      mana: 35
+  - id: zephyr-amulet
+    name: Zephyr Horizon Amulet
+    description: Sky-forged pendant humming with crisp windward currents.
+    equip: neck
+    tags: [epic, gear]
+    stats:
+      power: 18
+      health: 55
+      move_speed: 0.3
+  - id: frostfang-pauldrons
+    name: Frostfang Crystal Pauldrons
+    description: Chiseled glacial spaulders reinforced with frostspire steel.
+    equip: shoulder
+    tags: [epic, gear, frost]
+    stats:
+      power: 22
+      health: 80
+  - id: seraphim-mantle
+    name: Seraphim Halo Mantle
+    description: Five-star luminous cape woven from celestial starlight silk.
+    equip: cloak
+    tags: [legendary, gear]
+    stats:
+      power: 26
+      health: 85
+      move_speed: 0.4
+  - id: runic-vambraces
+    name: Astral Runic Vambraces
+    description: Gilded wristguards etched with amplifying arcane sigils.
+    equip: wrist
+    tags: [epic, gear, astral]
+    stats:
+      power: 20
+      health: 55
+      mana: 20
+  - id: starforged-gauntlets
+    name: Starforged Silver Gauntlets
+    description: Precision-crafted frost-silver gauntlets for rapid strikes.
+    equip: hands
+    tags: [epic, gear, frost]
+    stats:
+      power: 24
+      health: 65
+  - id: celestial-girdle
+    name: Celestial Starstone Girdle
+    description: Jeweled knight sash inlaid with luminous amber crystals.
+    equip: waist
+    tags: [epic, gear]
+    stats:
+      power: 18
+      health: 70
+      mana: 15
+  - id: glacial-cuisses
+    name: Glacial Mithril Cuisses
+    description: Tempered frostspire legplates offering poised agility.
+    equip: legs
+    tags: [epic, gear, frost]
+    stats:
+      power: 24
+      health: 90
+  - id: astral-greaves
+    name: Astral Sovereign Greaves
+    description: Five-star gilded legplates forged in the Astral Citadel.
+    equip: legs
+    tags: [legendary, gear, astral]
+    stats:
+      power: 36
+      health: 120
+      move_speed: 0.3
+  - id: windstrider-boots
+    name: Windstrider Plume Boots
+    description: Winged expedition boots blessed by Mondstadt tailwinds.
+    equip: feet
+    tags: [epic, gear]
+    stats:
+      power: 18
+      health: 60
+      move_speed: 0.5
+  - id: sunfire-band
+    name: Sunfire Valor Band
+    description: Radiant gold ring channeling warm solar resonance.
+    equip: ring1
+    tags: [epic, gear, astral]
+    stats:
+      power: 22
+      health: 50
+  - id: lunaria-signet
+    name: Lunaria Starflow Signet
+    description: Five-star lunar crystal ring overflowing with arcane power.
+    equip: ring2
+    tags: [legendary, gear, frost]
+    stats:
+      power: 32
+      health: 75
+      mana: 35
+  - id: starlight-chalice
+    name: Chalice of Starlight
+    description: Five-star sanctuary relic brimming with eternal dew.
+    equip: trinket2
+    tags: [legendary, gear, frost]
+    stats:
+      power: 34
+      health: 90
+      mana: 40
+  - id: radiant-aegis
+    name: Radiant Mithril Aegis
+    description: Sculpted sanctuary shield blazing with dawn light.
+    equip: offhand
+    tags: [epic, gear]
+    stats:
+      power: 20
+      health: 95
+  - id: aether-grimoire
+    name: Grimoire of the Aether Vault
+    description: Five-star floating astral codex channeling pure starlight.
+    equip: offhand
+    tags: [legendary, gear, astral]
+    stats:
+      power: 38
+      health: 85
+      mana: 45
