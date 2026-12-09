@@ -136,4 +136,54 @@ func TestCaptureVisualAudit(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outDir, "04_worldmap_continent.png"), continentMapSource().Data, 0o644); err != nil {
 		t.Fatalf("write continent map png: %v", err)
 	}
+
+	if only == "" || only == "07_paperdoll_3d" {
+		var state *clientApp
+		app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+			var node core.Node
+			state, node = newApp(cx, appOptions{
+				room:          "audit-paperdoll",
+				name:          "樱花骑士",
+				classIdx:      0,
+				gender:        0,
+				appearance:    &customAp,
+				fillBots:      false,
+				startInHub:    true,
+				showLobby:     false,
+				ephemeralSave: true,
+			})
+			return node
+		}, nsgotest.Size(1120, 680), nsgotest.ManualFrames())
+
+		// Open Character Window + apply window drag offset + 3D hero rotation before first GPU frame!
+		state.charOpen.Set(true)
+		state.charOrbitYaw = 0.55
+		state.charWinOffX.Set(60)
+		state.charWinOffY.Set(30)
+
+		deadline := time.Now().Add(60 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if state.hasSnap && state.renderer.frames >= 1 {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		if st := state.gpuStatus.Get(); st != "" {
+			t.Fatalf("paperdoll GPU error: %s", st)
+		}
+		img, err := app.GPUReadPixels("id:aether-gpu")
+		if err != nil {
+			t.Fatalf("GPUReadPixels paperdoll: %v", err)
+		}
+		p := filepath.Join(outDir, "07_paperdoll_3d.png")
+		f, err := os.Create(p)
+		if err != nil {
+			t.Fatalf("create %s: %v", p, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatalf("encode %s: %v", p, err)
+		}
+	}
 }

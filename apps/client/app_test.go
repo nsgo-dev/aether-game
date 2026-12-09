@@ -860,24 +860,40 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected >= 5 nearby overworld monster overhead HP plates, got %d", mobPlates)
 	}
 
-	// Open WoW-style Left-Docked Character Window via C key (keeps HUD visible, shows paperdoll gear + stats side-by-side).
+	// Open WoW 3-Column Paperdoll Character Window via C key (live 3D hero viewport + gear + stats + exterior tabs).
 	app.KeyDown("c")
 	app.Advance(time.Second / 30)
 	app.KeyUp("c")
 	app.Advance(time.Second / 30)
-	if app.Find("id:character-modal") == nil || app.Find("id:hud-xp-bar") == nil {
-		t.Fatal("expected WoW Character Window to open non-blockingly while keeping HUD & XP bar visible")
+	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-viewport") == nil {
+		t.Fatal("expected WoW 3-column Paperdoll Character Window with center 3D model viewport")
 	}
 	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") || !strings.Contains(nameNode.Text, "Lv.1") {
 		t.Fatalf("unexpected character window title: %q", nameNode.Text)
 	}
-	if app.Find("id:char-stat-hp") == nil || app.Find("id:char-equip-0") == nil {
-		t.Fatal("expected WoW paperdoll gear slots and right-hand stats visible together on default tab")
+	if app.Find("id:char-stat-hp") == nil || app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil {
+		t.Fatal("expected WoW paperdoll gear slots (weapon+armor) and attributes visible together")
 	}
-	app.Press("id:char-tab-1")
+	// Drag title bar by (+75, +35) using real MouseDownAt -> HoverAt -> MouseUp and verify exact 1:1 tracking (no jump!).
+	tb := app.Find("id:char-titlebar")
+	tbBounds := tb.Bounds()
+	app.MouseDownAt("id:char-titlebar", core.Point{X: 60, Y: 20}, core.MouseButtonLeft)
+	targetPage := core.Point{X: tbBounds.Origin.X + 60 + 75, Y: tbBounds.Origin.Y + 20 + 35}
+	app.HoverAt("id:aether-root", targetPage)
+	app.MouseUp("id:aether-root", core.MouseButtonLeft)
+	app.Advance(time.Second / 30)
+	gotX, gotY := state.charWinOffX.Get(), state.charWinOffY.Get()
+	if gotX < 70 || gotX > 80 || gotY < 30 || gotY > 40 {
+		t.Fatalf("expected 1:1 titlebar drag of (+75,+35) without jump, got off=(%.1f, %.1f)", gotX, gotY)
+	}
+
+	// Test model rotation & zoom controls (< > - + o) and Currency tab.
+	app.Press("id:char-rot-right")
+	app.Press("id:char-zoom-in")
+	app.Press("id:char-tab-2")
 	app.Advance(time.Second / 30)
 	if app.Find("id:char-cur-gold") == nil {
-		t.Fatal("expected Currency tab to show gold and shards")
+		t.Fatal("expected Currency exterior tab to show gold and shards")
 	}
 	app.Press("id:character-close")
 	app.Advance(time.Second / 30)

@@ -347,8 +347,12 @@ func (a *clientApp) floatingTextLayer() core.Node {
 			PointerEvents: core.PointerEventsNone,
 		},
 		Draw: func(d *core.Drawing, size core.Size) {
+			if size.Width > 0 && size.Height > 0 {
+				a.logicalW = float32(size.Width)
+				a.logicalH = float32(size.Height)
+			}
 			ff := a.floatSig.Get()
-			if ff == nil || !ff.hasVP || size.Width <= 0 || size.Height <= 0 {
+			if ff == nil || !ff.hasVP || size.Width <= 0 || size.Height <= 0 || a.charOpen.Get() {
 				return
 			}
 			w := float32(size.Width)
