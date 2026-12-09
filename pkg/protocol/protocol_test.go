@@ -210,3 +210,46 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 		t.Fatalf("DecodeProfile = %+v, want %+v", gotProf, prof)
 	}
 }
+
+func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {
+	cases := []struct {
+		armor    string
+		wantTier uint16
+		hasChest bool
+	}{
+		{"", protocol.GearArmorNone, false},
+		{"starter-cuirass", protocol.GearArmorStarter, true},
+		{"knight-cuirass", protocol.GearArmorKnight, true},
+		{"starweave-robe", protocol.GearArmorStarweave, true},
+		{"frostweave-mantle", protocol.GearArmorFrostweave, true},
+		{"aether-aegis-plate", protocol.GearArmorAetherAegis, true},
+		{"astral-plate", protocol.GearArmorAstralPlate, true},
+	}
+	for _, tc := range cases {
+		var eq [protocol.EquipSlots]string
+		eq[1] = tc.armor
+		vis := protocol.GearVisualFromEquipped(eq, 0)
+		gotHasChest := vis&protocol.GearVisHasChest != 0
+		gotTier := (vis & protocol.GearVisArmorTierMask) >> protocol.GearVisArmorTierShift
+		if gotHasChest != tc.hasChest || gotTier != tc.wantTier {
+			t.Fatalf("armor %q: hasChest=%v tier=%d, want hasChest=%v tier=%d", tc.armor, gotHasChest, gotTier, tc.hasChest, tc.wantTier)
+		}
+	}
+
+	ap := protocol.Appearance{
+		OutfitColor:   4,
+		CosmeticFlags: protocol.CosmeticHideHelm | protocol.CosmeticOutfitTransmog,
+		WeaponSkin:    3,
+	}.Normalize()
+	if ap.CosmeticFlags&protocol.CosmeticOutfitTransmog == 0 {
+		t.Fatalf("Normalize cleared CosmeticOutfitTransmog: %+v", ap)
+	}
+	joinWire := protocol.EncodeJoin(protocol.Join{Room: "r", Name: "N", Appearance: ap})
+	gotJoin, err := protocol.DecodeJoin(joinWire)
+	if err != nil {
+		t.Fatalf("DecodeJoin: %v", err)
+	}
+	if gotJoin.Appearance != ap {
+		t.Fatalf("DecodeJoin appearance = %+v, want %+v", gotJoin.Appearance, ap)
+	}
+}

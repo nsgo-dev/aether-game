@@ -1545,22 +1545,53 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 		return state.hasSnap && state.profileSig.Get().Level >= 1
 	}, "initial snapshot & profile")
 
-	// Starter gear equips Helm, Pauldrons, Cloak, Chest, and Mainhand in GearVisual.
+	// Starter gear equips Helm, Pauldrons, Cloak, Chest (starter-cuirass), and Mainhand in GearVisual.
 	if state.activeGearVisual()&protocol.GearVisHasHelm == 0 ||
 		state.activeGearVisual()&protocol.GearVisHasCloak == 0 ||
+		state.activeGearVisual()&protocol.GearVisHasChest == 0 ||
 		state.activeGearVisual()&protocol.GearVisWeaponMask == protocol.GearWeaponNone {
 		t.Fatalf("expected starter gear visual bits set, got 0x%x", state.activeGearVisual())
 	}
 
-	// Open Character Window -> Attributes -> click 外观幻化 -> Wardrobe tab mounts!
+	// 0. Default mode is Follow Equipped Armor (CosmeticOutfitTransmog == 0):
+	// starter-cuirass projects 晨曦圣殿 (royal); unequipping chest immediately changes 3D clothes to 翡翠林语 (verdant)!
+	if ap := state.activeAppearance(); ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0 {
+		t.Fatalf("expected fresh character to start in follow-gear mode, got flags=0x%x", ap.CosmeticFlags)
+	}
+	starterWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
+	if starterWear.outfitModel != "royal" {
+		t.Fatalf("expected starter-cuirass to resolve to royal outfit, got %+v", starterWear)
+	}
+
+	// Open Character Window and unequip chest armor (slot 1) -> 3D outfit immediately switches to casual verdant!
 	app.Press("id:dock-char")
 	app.Advance(time.Second / 30)
+	app.Press("id:char-equip-1")
+	waitFor(func() bool {
+		return state.activeGearVisual()&protocol.GearVisHasChest == 0
+	}, "chest unequip clearing GearVisHasChest")
+	unequippedWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
+	if unequippedWear.outfitModel != "verdant" {
+		t.Fatalf("expected unequipped chest to switch 3D outfit to verdant casual wear, got %+v", unequippedWear)
+	}
+	// Verify all distinct high-tier chest armors map to distinct 3D models/palettes in follow-gear mode.
+	var robeEq [protocol.EquipSlots]string
+	robeEq[1] = "starweave-robe"
+	robeWear := buildWearSpec(0, state.activeAppearance(), protocol.GearVisualFromEquipped(robeEq, 0), false, -1)
+	var frostEq [protocol.EquipSlots]string
+	frostEq[1] = "frostweave-mantle"
+	frostWear := buildWearSpec(0, state.activeAppearance(), protocol.GearVisualFromEquipped(frostEq, 0), false, -1)
+	if robeWear.outfitModel != "starfall" || frostWear.outfitModel != "tide" {
+		t.Fatalf("expected armor-driven models starfall/tide, got robe=%s frost=%s", robeWear.outfitModel, frostWear.outfitModel)
+	}
+
+	// Attributes -> click 外观幻化 -> Wardrobe tab mounts with Follow-Gear button & 8 outfits!
 	app.Press("id:char-tab-1")
 	app.Advance(time.Second / 30)
 	app.Press("id:char-open-wardrobe")
 	app.Advance(time.Second / 30)
-	if !app.Exists("id:char-wardrobe-panel") || !app.Exists("id:wardrobe-outfit-1") {
-		t.Fatal("expected Wardrobe panel with 8 outfits to open via 外观幻化")
+	if !app.Exists("id:char-wardrobe-panel") || !app.Exists("id:wardrobe-outfit-follow") || !app.Exists("id:wardrobe-outfit-1") {
+		t.Fatal("expected Wardrobe panel with follow-gear control and 8 outfits to open via 外观幻化")
 	}
 
 	// 1. Switch to Outfit 1 (绯红骑士), Hair 6, Eye 2, Weapon Transmog 3 (Astral Greatsword), Hide Helm.
@@ -1572,13 +1603,24 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	waitFor(func() bool {
 		ap := state.activeAppearance()
 		return ap.OutfitColor == 1 && ap.HairColor == 6 && ap.EyeColor == 2 &&
-			ap.WeaponSkin == 3 && ap.CosmeticFlags&protocol.CosmeticHideHelm != 0
+			ap.WeaponSkin == 3 && ap.CosmeticFlags&protocol.CosmeticHideHelm != 0 &&
+			ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
 	}, "server appearance sync after wardrobe edits")
 
-	// Verify effective 3D wear spec reflects Crimson outfit + Astral Greatsword + Hidden Helm.
+	// Verify effective 3D wear spec reflects Crimson transmog override (even while chest slot is empty!) + Astral Greatsword + Hidden Helm.
 	wear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
-	if wear.topHex != aeloriaOutfits[1].topHex || wear.weaponKind != "astral" || wear.showHelm {
+	if wear.outfitModel != "royal" || wear.topHex != aeloriaOutfits[1].topHex || wear.weaponKind != "astral" || wear.showHelm {
 		t.Fatalf("unexpected wear spec after wardrobe edits: %+v", wear)
+	}
+
+	// 1b. Click Follow Equipped Armor -> clears CosmeticOutfitTransmog and immediately reverts to equipped-gear look (verdant since chest is unequipped).
+	app.Press("id:wardrobe-outfit-follow")
+	waitFor(func() bool {
+		return state.activeAppearance().CosmeticFlags&protocol.CosmeticOutfitTransmog == 0
+	}, "wardrobe follow-gear clearing CosmeticOutfitTransmog")
+	revertedWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
+	if revertedWear.outfitModel != "verdant" {
+		t.Fatalf("expected follow-gear revert to verdant (empty chest), got %+v", revertedWear)
 	}
 
 	// 2. Unequipping Helm (slot 3) clears GearVisHasHelm in authoritative snapshot.
@@ -1600,7 +1642,7 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	waitFor(func() bool {
 		prof := state.profileSig.Get()
 		ap := state.activeAppearance()
-		return prof.UnlockedOutfits&(1<<4) != 0 && ap.OutfitColor == 4
+		return prof.UnlockedOutfits&(1<<4) != 0 && ap.OutfitColor == 4 && ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
 	}, "shop unlock and equip of 星落礼服")
 	if got := state.crystals.Get(); got != crystalsBefore-600 {
 		t.Fatalf("expected 600 crystals deducted for 星落礼服: before=%d after=%d", crystalsBefore, got)

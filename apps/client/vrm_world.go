@@ -428,7 +428,7 @@ func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, inLob
 	if ap.EyeColor > 0 && int(ap.EyeColor) < len(toonchar.EyePalettes) {
 		eyeHex = toonchar.EyePalettes[ap.EyeColor].Hex
 	}
-	outfit := outfitDefForAppearance(ap)
+	outfit, _ := resolveEffectiveOutfit(gearVis, ap, inLobby)
 	if inLobby {
 		gearVis = protocol.GearVisHasHelm | protocol.GearVisHasShoulders | protocol.GearVisHasCloak | protocol.GearVisHasChest
 	}

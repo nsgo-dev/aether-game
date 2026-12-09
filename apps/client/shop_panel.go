@@ -454,9 +454,10 @@ func (a *clientApp) shopModal() core.Node {
 									},
 									StyleFunc: func() core.Style {
 										ap := a.lobbyAppearance.Get().Normalize()
+										transmog := ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
 										unlocked := a.unlockedOutfitsMask()&(1<<idx) != 0
 										bg := aeGold
-										if ap.OutfitColor == idx {
+										if transmog && ap.OutfitColor == idx {
 											bg = aeCreamPillBg
 										} else if unlocked {
 											bg = aeNavy
@@ -467,19 +468,21 @@ func (a *clientApp) shopModal() core.Node {
 										core.Text{
 											ContentFunc: func() string {
 												ap := a.lobbyAppearance.Get().Normalize()
-												if ap.OutfitColor == idx {
-													return "当前穿戴"
+												transmog := ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
+												if transmog && ap.OutfitColor == idx {
+													return "已幻化"
 												}
 												if a.unlockedOutfitsMask()&(1<<idx) != 0 {
-													return "立即穿戴"
+													return "立即幻化"
 												}
 												return fmt.Sprintf("✦ %d 解锁", def.crystalCost)
 											},
 											StyleFunc: func() core.Style {
 												ap := a.lobbyAppearance.Get().Normalize()
+												transmog := ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
 												unlocked := a.unlockedOutfitsMask()&(1<<idx) != 0
 												col := aeGoldBtnText
-												if ap.OutfitColor == idx {
+												if transmog && ap.OutfitColor == idx {
 													col = aeTextMutedOnCr
 												} else if unlocked {
 													col = aeNavyIvory

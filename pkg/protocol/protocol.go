@@ -65,7 +65,7 @@ const (
 	CmdUpgradeSkill     uint8 = 12 // Arg = class skill slot index 0..5
 	CmdUnequipSlot     uint8 = 13 // Arg = equip slot 0..17
 	CmdUseBagSlot      uint8 = 14 // Arg = bag slot 0..47
-	CmdSetOutfit       uint8 = 15 // Arg = outfit set index 0..7
+	CmdSetOutfit       uint8 = 15 // Arg = outfit set index 0..7, or OutfitFollowGear (255) to follow equipped armor
 	CmdSetHairColor    uint8 = 16 // Arg = hair color index 0..7
 	CmdSetEyeColor     uint8 = 17 // Arg = eye color index 0..7
 	CmdToggleCosmetic  uint8 = 18 // Arg = bit index 0 (hide helm), 1 (hide cloak), 2 (hide shoulders)
@@ -73,11 +73,15 @@ const (
 	CmdUnlockOutfit    uint8 = 20 // Arg = outfit set index 0..7
 )
 
-// Appearance cosmetic visibility bit flags packed into Appearance.CosmeticFlags.
+// OutfitFollowGear is passed as CmdSetOutfit.Arg to clear outfit transmog and follow equipped chest armor.
+const OutfitFollowGear uint8 = 255
+
+// Appearance cosmetic visibility and transmog flags packed into Appearance.CosmeticFlags.
 const (
-	CosmeticHideHelm      uint8 = 1 << 0
-	CosmeticHideCloak     uint8 = 1 << 1
-	CosmeticHideShoulders uint8 = 1 << 2
+	CosmeticHideHelm       uint8 = 1 << 0
+	CosmeticHideCloak      uint8 = 1 << 1
+	CosmeticHideShoulders  uint8 = 1 << 2
+	CosmeticOutfitTransmog uint8 = 1 << 3 // 0 = follow equipped armor; 1 = override with OutfitColor
 )
 
 // DefaultUnlockedOutfits grants every character the first 4 wardrobe outfits by default.
@@ -95,13 +99,22 @@ const (
 	GearWeaponBow         uint16 = 6
 	GearWeaponDagger      uint16 = 7
 
+	GearArmorNone        uint16 = 0 // unequipped chest -> casual traveler tunic
+	GearArmorStarter     uint16 = 1 // starter-cuirass -> Royal Dawn gown
+	GearArmorKnight      uint16 = 2 // knight-cuirass -> Crimson Knight gown
+	GearArmorStarweave   uint16 = 3 // starweave-robe -> Starfall gothic robe
+	GearArmorFrostweave  uint16 = 4 // frostweave-mantle -> Frostweave silver-blue vestments
+	GearArmorAetherAegis uint16 = 5 // aether-aegis-plate -> Tide astral armor
+	GearArmorAstralPlate uint16 = 6 // astral-plate -> Gilded Astral royal plate
+
 	GearVisWeaponMask    uint16 = 0x7
 	GearVisHasHelm       uint16 = 1 << 3
 	GearVisHasShoulders  uint16 = 1 << 4
 	GearVisHasCloak      uint16 = 1 << 5
 	GearVisHasChest      uint16 = 1 << 6
 	GearVisHasTabard     uint16 = 1 << 7
-	GearVisArmorTierMask uint16 = 0x3 << 8
+	GearVisArmorTierShift       = 8
+	GearVisArmorTierMask uint16 = 0x7 << GearVisArmorTierShift
 )
 
 // GearVisualFromEquipped computes the compact 16-bit 3D equipment appearance bitfield
@@ -145,12 +158,18 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 	if equipped[1] != "" {
 		vis |= GearVisHasChest
 		switch equipped[1] {
-		case "astral-plate", "aether-aegis-plate":
-			vis |= 3 << 8
-		case "starweave-robe", "frostweave-mantle":
-			vis |= 2 << 8
+		case "astral-plate":
+			vis |= GearArmorAstralPlate << GearVisArmorTierShift
+		case "aether-aegis-plate":
+			vis |= GearArmorAetherAegis << GearVisArmorTierShift
+		case "frostweave-mantle":
+			vis |= GearArmorFrostweave << GearVisArmorTierShift
+		case "starweave-robe":
+			vis |= GearArmorStarweave << GearVisArmorTierShift
 		case "knight-cuirass":
-			vis |= 1 << 8
+			vis |= GearArmorKnight << GearVisArmorTierShift
+		default:
+			vis |= GearArmorStarter << GearVisArmorTierShift
 		}
 	}
 	if equipped[8] != "" {
@@ -281,7 +300,7 @@ func (a Appearance) Normalize() Appearance {
 	if a.BodyScale > 4 {
 		a.BodyScale = 2
 	}
-	a.CosmeticFlags &= CosmeticHideHelm | CosmeticHideCloak | CosmeticHideShoulders
+	a.CosmeticFlags &= CosmeticHideHelm | CosmeticHideCloak | CosmeticHideShoulders | CosmeticOutfitTransmog
 	a.WeaponSkin %= 7
 	return a
 }

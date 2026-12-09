@@ -92,6 +92,43 @@ func outfitDefForAppearance(ap protocol.Appearance) aeloriaOutfitDef {
 	return aeloriaOutfits[int(ap.OutfitColor)%len(aeloriaOutfits)]
 }
 
+// gearOutfitIndex maps the authoritative equipped chest armor tier (GearVisArmorTierMask)
+// to a distinct 3D garment model & palette so equipping or unequipping chest armor
+// visibly changes the character's 3D clothes in both Paperdoll and Open World.
+func gearOutfitIndex(gearVis uint16) uint8 {
+	tier := (gearVis & protocol.GearVisArmorTierMask) >> protocol.GearVisArmorTierShift
+	switch tier {
+	case protocol.GearArmorNone:
+		return 3 // unequipped chest -> casual traveler tunic (outfit_verdant)
+	case protocol.GearArmorStarter:
+		return 0 // starter-cuirass -> 晨曦圣殿 (outfit_royal)
+	case protocol.GearArmorKnight:
+		return 1 // knight-cuirass -> 绯红骑士 (outfit_royal crimson)
+	case protocol.GearArmorStarweave:
+		return 4 // starweave-robe -> 星落礼服 (outfit_starfall)
+	case protocol.GearArmorFrostweave:
+		return 5 // frostweave-mantle -> 霜雪圣使 (outfit_tide ice-blue)
+	case protocol.GearArmorAetherAegis:
+		return 2 // aether-aegis-plate -> 潮汐礼装 (outfit_tide azure-navy)
+	case protocol.GearArmorAstralPlate:
+		return 6 // astral-plate -> 曜金王庭 (outfit_royal gilded)
+	default:
+		return 0
+	}
+}
+
+// resolveEffectiveOutfit selects the active 3D clothing set: explicit Wardrobe/Shop
+// transmog (CosmeticOutfitTransmog) overrides gear; otherwise clothing automatically
+// follows the character's equipped chest armor.
+func resolveEffectiveOutfit(gearVis uint16, ap protocol.Appearance, inLobby bool) (aeloriaOutfitDef, uint8) {
+	if inLobby || ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0 {
+		idx := ap.OutfitColor % uint8(len(aeloriaOutfits))
+		return aeloriaOutfits[idx], idx
+	}
+	idx := gearOutfitIndex(gearVis)
+	return aeloriaOutfits[idx], idx
+}
+
 // resolveEffectiveWeapon chooses the 3D weapon kind held in VRMRightHand from
 // explicit weapon transmog first, then the authoritative equipped mainhand gear.
 func resolveEffectiveWeapon(gearVis uint16, ap protocol.Appearance, classIdx uint8, inLobby bool, lobbyPreset int) string {

@@ -491,6 +491,18 @@ func zhNotice(raw string) string {
 	if raw == "Open Forge tab to craft" {
 		return "请在「锻造」页使用以太碎片"
 	}
+	if raw == "Outfit follows equipped armor" {
+		return "服装外观已恢复为跟随当前装备"
+	}
+	if raw == "Changed outfit" {
+		return "已切换时装幻化"
+	}
+	if raw == "Unlocked and equipped new outfit" {
+		return "已解锁并穿戴新时装"
+	}
+	if raw == "Updated weapon transmog" {
+		return "已切换武器幻化"
+	}
 	if rest, ok := strings.CutPrefix(raw, "Entered "); ok {
 		return "已进入 " + zhName(rest)
 	}

@@ -615,6 +615,66 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 
 	// Right Column Tab 4: In-Game Wardrobe & Transmog Studio (live 3D dress-up!)
 	rightWardrobeCol := func() core.Node {
+		followGearBtn := base.Button{
+			TestID: "wardrobe-outfit-follow",
+			OnPress: func(core.PressEvent) {
+				if a.session != nil {
+					_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: protocol.OutfitFollowGear})
+				}
+			},
+			StyleFunc: func() core.Style {
+				following := a.lobbyAppearance.Get().CosmeticFlags&protocol.CosmeticOutfitTransmog == 0
+				bg := aeCreamCard
+				bdr := aeCreamBorder
+				bw := core.Points(1)
+				if following {
+					bg = aeNavy
+					bdr = aeGoldBorder
+					bw = 1.5
+				}
+				return core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					Background:     bg,
+					BorderWidth:    bw,
+					BorderColor:    bdr,
+					CornerRadius:   9,
+					Padding:        core.Symmetric(5, 8),
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					ContentFunc: func() string {
+						gearIdx := gearOutfitIndex(a.activeGearVisual())
+						return "跟随装备 · " + aeloriaOutfits[gearIdx].name
+					},
+					StyleFunc: func() core.Style {
+						col := aeNavy
+						if a.lobbyAppearance.Get().CosmeticFlags&protocol.CosmeticOutfitTransmog == 0 {
+							col = aeGoldText
+						}
+						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+					},
+				},
+				core.Text{
+					ContentFunc: func() string {
+						if a.lobbyAppearance.Get().CosmeticFlags&protocol.CosmeticOutfitTransmog == 0 {
+							return "生效中"
+						}
+						return "切换"
+					},
+					StyleFunc: func() core.Style {
+						col := aeGoldDarkText
+						if a.lobbyAppearance.Get().CosmeticFlags&protocol.CosmeticOutfitTransmog == 0 {
+							col = aeNavyIvory
+						}
+						return core.Style{Color: col, FontSize: 9, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+
 		outfitCards := make([]core.Node, len(aeloriaOutfits))
 		for i, o := range aeloriaOutfits {
 			idx := uint8(i)
@@ -626,7 +686,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				},
 				StyleFunc: func() core.Style {
 					ap := a.lobbyAppearance.Get().Normalize()
-					active := ap.OutfitColor == idx
+					transmog := ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
+					active := transmog && ap.OutfitColor == idx
+					gearActive := !transmog && gearOutfitIndex(a.activeGearVisual()) == idx
 					unlocked := a.unlockedOutfitsMask()&(1<<idx) != 0
 					bg := aeCreamCard
 					border := aeCreamBorder
@@ -635,6 +697,10 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						bg = aeCreamSelBg
 						border = aeGoldBorder
 						bw = 1.6
+					} else if gearActive {
+						bg = aeCreamSelBg
+						border = aeCreamBorder
+						bw = 1.2
 					} else if !unlocked {
 						bg = aeCreamAlt
 					}
@@ -676,19 +742,26 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					core.Text{
 						ContentFunc: func() string {
 							ap := a.lobbyAppearance.Get().Normalize()
-							if ap.OutfitColor == idx {
-								return "已穿戴"
+							transmog := ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
+							if transmog && ap.OutfitColor == idx {
+								return "已幻化"
+							}
+							if !transmog && gearOutfitIndex(a.activeGearVisual()) == idx {
+								return "装备"
 							}
 							if a.unlockedOutfitsMask()&(1<<idx) != 0 {
-								return "换装"
+								return "幻化"
 							}
 							return fmt.Sprintf("✦%d", def.crystalCost)
 						},
 						StyleFunc: func() core.Style {
 							ap := a.lobbyAppearance.Get().Normalize()
+							transmog := ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
 							col := aeGoldDarkText
-							if ap.OutfitColor == idx {
+							if transmog && ap.OutfitColor == idx {
 								col = core.RGB(0x2e8b57)
+							} else if !transmog && gearOutfitIndex(a.activeGearVisual()) == idx {
+								col = aeNavy
 							}
 							return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
 						},
@@ -838,7 +911,8 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				core.View{
 					Style: core.Style{Gap: 6, Padding: core.Edges{Bottom: 6}},
 					Children: append([]core.Node{
-						core.Text{Content: "时装衣橱（点击实时换装）", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+						core.Text{Content: "服装外观", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+						followGearBtn,
 					}, append(outfitCards,
 						core.Text{Content: "配饰显隐", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 4}}},
 						core.View{

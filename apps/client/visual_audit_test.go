@@ -595,3 +595,99 @@ func TestCaptureWardrobeAudit(t *testing.T) {
 	waitFrames(14)
 	savePNG(app, "04_world_starfall_outfit")
 }
+
+// TestCaptureGearDressUpGPUAudit verifies real armor-driven 3D dress-up in Follow-Gear
+// mode (starter-cuirass -> unequip chest -> transmog override -> follow-gear revert)
+// and captures real GPU screenshots of both the 3D paperdoll and Wardrobe UI.
+func TestCaptureGearDressUpGPUAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_GEAR_DRESSUP_GPU_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_GEAR_DRESSUP_GPU_DIR to capture gear-driven armor dress-up PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "GearAuditHero",
+			room:          "gear-audit-gpu",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(800, 560), nsgotest.ManualFrames())
+	state.renderer.shadowsOff = true
+	state.renderer.vfxOff = true
+	state.renderer.skipDraw = true
+
+	waitSim := func(cond func() bool) {
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			state.step()
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatal("timed out waiting for simulation state")
+	}
+	saveGPU := func(selector, name string) {
+		t.Helper()
+		img, err := app.GPUReadPixels(selector)
+		if err != nil {
+			t.Fatalf("GPUReadPixels %s (%s): %v", selector, name, err)
+		}
+		f, err := os.Create(filepath.Join(outDir, name+".png"))
+		if err != nil {
+			t.Fatalf("create %s: %v", name, err)
+		}
+		defer f.Close()
+		if err := png.Encode(f, img); err != nil {
+			t.Fatalf("encode %s: %v", name, err)
+		}
+	}
+
+	waitSim(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	})
+
+	// 1. Starter chest armor (starter-cuirass) in Follow-Gear mode + verify Wardrobe UI Follow-Gear button!
+	state.charOpen.Set(true)
+	state.charTab.Set(4)
+	state.charOrbitYaw = 0.18
+	app.Advance(time.Second / 30)
+	if !app.Exists("id:wardrobe-outfit-follow") {
+		t.Fatal("expected wardrobe-outfit-follow button in Wardrobe panel")
+	}
+	saveGPU("id:char-3d-gpu", "01_gear_starter_cuirass")
+
+	// 2. Unequip chest armor (slot 1) -> 3D character immediately switches to casual 翡翠林语 tunic!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdUnequipSlot, Arg: 1})
+	waitSim(func() bool {
+		return state.activeGearVisual()&protocol.GearVisHasChest == 0
+	})
+	app.Advance(time.Second / 30)
+	saveGPU("id:char-3d-gpu", "02_gear_unequipped_chest")
+
+	// 3. Apply explicit Wardrobe Transmog (Outfit 4 星落礼服) over empty chest -> overrides gear!
+	state.equipOrUnlockOutfit(4)
+	waitSim(func() bool {
+		ap := state.activeAppearance()
+		return ap.OutfitColor == 4 && ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
+	})
+	app.Advance(time.Second / 30)
+	saveGPU("id:char-3d-gpu", "03_transmog_override_starfall")
+
+	// 4. Click Follow-Gear again -> reverts immediately to empty-chest casual tunic!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: protocol.OutfitFollowGear})
+	waitSim(func() bool {
+		return state.activeAppearance().CosmeticFlags&protocol.CosmeticOutfitTransmog == 0
+	})
+	app.Advance(time.Second / 30)
+	saveGPU("id:char-3d-gpu", "04_reverted_follow_gear")
+}

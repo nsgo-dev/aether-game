@@ -45,8 +45,8 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if len(bundle.Talents.Talents) != 18 {
 		t.Fatalf("talents count = %d, want 18 (6 per class)", len(bundle.Talents.Talents))
 	}
-	if len(bundle.Shop.Items) != 5 {
-		t.Fatalf("shop items count = %d, want 5", len(bundle.Shop.Items))
+	if len(bundle.Shop.Items) != 7 {
+		t.Fatalf("shop items count = %d, want 7", len(bundle.Shop.Items))
 	}
 	if bundle.NPCDialogue == nil || !bundle.NPCDialogue.HasNode("Forgemaster") || !bundle.NPCDialogue.HasNode("Merchant") {
 		t.Fatal("expected parsed npc.yarn dialogue nodes")

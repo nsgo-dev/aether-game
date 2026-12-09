@@ -10,3 +10,7 @@ items:
     price: 120
   - item: windsong-signet
     price: 240
+  - item: starweave-robe
+    price: 220
+  - item: frostweave-mantle
+    price: 280
