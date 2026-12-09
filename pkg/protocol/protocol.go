@@ -64,6 +64,7 @@ const (
 	CmdSetDifficulty    uint8 = 11 // Arg = 0 Normal, 1 Heroic, 2 Mythic
 	CmdUpgradeSkill     uint8 = 12 // Arg = class skill slot index 0..5
 	CmdUnequipSlot      uint8 = 13 // Arg = equip slot 0..17
+	CmdUseBagSlot       uint8 = 14 // Arg = bag slot 0..47
 )
 
 // Elemental aura identifiers shared by abilities, bosses, monsters, and reactions.

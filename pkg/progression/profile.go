@@ -404,6 +404,25 @@ func (p *Profile) UseConsumable(itemID string) bool {
 	return p.Bag.Remove(itemID, 1) == nil
 }
 
+// UseConsumableAt removes one consumable item from the exact bagSlot and returns its item ID.
+func (p *Profile) UseConsumableAt(bagSlot int) (string, bool) {
+	if bagSlot < 0 || bagSlot >= p.Bag.Len() {
+		return "", false
+	}
+	st := p.Bag.Slot(bagSlot)
+	if st.Empty() {
+		return "", false
+	}
+	def, ok := p.bundle.Items.Item(st.Item)
+	if !ok || !def.HasTag("consumable") {
+		return "", false
+	}
+	if _, err := p.Bag.RemoveAt(bagSlot, 1); err != nil {
+		return "", false
+	}
+	return st.Item, true
+}
+
 // OpenChest claims an overworld treasure chest once per character.
 func (p *Profile) OpenChest(idx int) (world.ChestDef, error) {
 	if idx < 0 || idx >= len(world.Chests) {

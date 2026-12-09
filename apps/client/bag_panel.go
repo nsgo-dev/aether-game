@@ -81,22 +81,34 @@ func (a *clientApp) bagModal() core.Node {
 		Left:     core.Pt(0),
 	}
 
+	activateBagSlot := func(slotIdx int) {
+		bi, ok := bagItemAt(a.profileSig.Get(), slotIdx)
+		if !ok || a.session == nil {
+			return
+		}
+		def, exists := a.bundle.Items.Item(bi.ItemID)
+		if !exists {
+			return
+		}
+		switch {
+		case def.Equip != "":
+			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEquipBagSlot, Arg: uint8(slotIdx)})
+		case def.HasTag("consumable"):
+			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdUseBagSlot, Arg: uint8(slotIdx)})
+		case bi.ItemID == "aether-shard":
+			a.bagTab.Set(1)
+		}
+	}
+
 	bagSlotCell := func(slotIdx int) core.Node {
 		return base.Button{
 			TestID: fmt.Sprintf("bag-slot-%d", slotIdx),
 			OnPress: func(core.PressEvent) {
 				prev := a.selectedBagSlot.Get()
 				a.selectedBagSlot.Set(slotIdx)
-				// Clicking an already-selected equippable gear item equips it immediately (WoW quick-equip).
-				if prev == slotIdx && a.session != nil {
-					if bi, ok := bagItemAt(a.profileSig.Get(), slotIdx); ok {
-						if def, exists := a.bundle.Items.Item(bi.ItemID); exists && def.Equip != "" {
-							_ = a.session.SendCommand(protocol.Command{
-								Kind: protocol.CmdEquipBagSlot,
-								Arg:  uint8(slotIdx),
-							})
-						}
-					}
+				// Clicking an already-selected item uses a consumable, equips gear, or opens Forge for shards.
+				if prev == slotIdx {
+					activateBagSlot(slotIdx)
 				}
 			},
 			StyleFunc: func() core.Style {
@@ -489,34 +501,45 @@ func (a *clientApp) bagModal() core.Node {
 								base.Button{
 									TestID: "bag-equip-selected",
 									OnPress: func(core.PressEvent) {
-										slot := a.selectedBagSlot.Get()
-										bi, ok := bagItemAt(a.profileSig.Get(), slot)
-										if !ok || a.session == nil {
-											return
-										}
-										if def, exists := a.bundle.Items.Item(bi.ItemID); exists && def.Equip != "" {
-											_ = a.session.SendCommand(protocol.Command{
-												Kind: protocol.CmdEquipBagSlot,
-												Arg:  uint8(slot),
-											})
-										}
+										activateBagSlot(a.selectedBagSlot.Get())
 									},
 									StyleFunc: func() core.Style {
 										bi, ok := bagItemAt(a.profileSig.Get(), a.selectedBagSlot.Get())
-										can := false
-										if ok {
-											if def, exists := a.bundle.Items.Item(bi.ItemID); exists && def.Equip != "" {
-												can = true
-											}
-										}
 										bg := core.RGB(0x232033)
-										if can {
-											bg = core.RGB(0x2563eb)
+										if ok {
+											if def, exists := a.bundle.Items.Item(bi.ItemID); exists {
+												switch {
+												case def.Equip != "":
+													bg = core.RGB(0x2563eb)
+												case def.HasTag("consumable"):
+													bg = core.RGB(0x059669)
+												case bi.ItemID == "aether-shard":
+													bg = core.RGB(0xb45309)
+												}
+											}
 										}
 										return core.Style{Background: bg, BorderWidth: 1, BorderColor: core.RGB(0x4c4270), CornerRadius: 2, Padding: core.Symmetric(4, 8)}
 									},
 									Children: []core.Node{
-										core.Text{Content: "穿戴", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold}},
+										core.Text{
+											ContentFunc: func() string {
+												bi, ok := bagItemAt(a.profileSig.Get(), a.selectedBagSlot.Get())
+												if ok {
+													if def, exists := a.bundle.Items.Item(bi.ItemID); exists {
+														switch {
+														case def.Equip != "":
+															return "穿戴"
+														case def.HasTag("consumable"):
+															return "使用"
+														case bi.ItemID == "aether-shard":
+															return "锻造"
+														}
+													}
+												}
+												return "使用"
+											},
+											Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
+										},
 									},
 								},
 								base.Button{
@@ -531,6 +554,18 @@ func (a *clientApp) bagModal() core.Node {
 										core.Text{Content: "换装", Style: core.Style{Color: core.RGB(0xbae6fd), FontSize: 10, FontWeight: core.FontWeightBold}},
 									},
 								},
+							},
+						},
+						core.Show{
+							When: func() bool { return a.profileSig.Get().LastNotice != "" },
+							Then: func(*core.Scope) core.Node {
+								return core.Text{
+									TestID: "bag-notice",
+									ContentFunc: func() string {
+										return zhNotice(a.profileSig.Get().LastNotice)
+									},
+									Style: core.Style{Color: core.RGB(0xfde047), FontSize: 9.5, FontWeight: core.FontWeightSemibold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+								}
 							},
 						},
 					},

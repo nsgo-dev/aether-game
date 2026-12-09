@@ -912,6 +912,22 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil || app.Find("id:char-equip-2") == nil {
 		t.Fatal("expected full 18-slot WoW paperdoll with mainhand, chest, and trinket visible by default")
 	}
+	// Verify artImageSource caches backing []byte pointers so NSGo ImageSource.Same skips re-decodes.
+	srcA := artImageSource("gear_helm.jpg")
+	srcB := artImageSource("gear_helm.jpg")
+	if len(srcA.Data) == 0 || &srcA.Data[0] != &srcB.Data[0] {
+		t.Fatal("expected artImageSource to return cached identical []byte backing pointer")
+	}
+
+	// Verify profileSig stays pointer-stable across idle ticks (no 30Hz UI/icon thrashing!).
+	profPtrBefore := state.profileSig.Get()
+	for range 10 {
+		app.Advance(time.Second / 30)
+	}
+	if state.profileSig.Get() != profPtrBefore {
+		t.Fatal("expected profileSig to remain unchanged across idle ticks when profile did not change")
+	}
+
 	// Drag title bar by (+75, +15) via upstream base.FloatingWindow OnPan and verify exact 1:1 tracking (no jump!).
 	app.DragAt("id:char-titlebar", core.Point{X: 60, Y: 20}, core.Point{X: 75, Y: 15})
 	app.Advance(time.Second / 30)
@@ -974,6 +990,22 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	}
 	if !reEquipped {
 		t.Fatalf("expected re-equipping starlight-helm from Bag to restore slot 3, got %q", state.profileSig.Get().Equipped[3])
+	}
+	// Clicking a consumable potion in Bag (slot 0 = health-potion) + pressing "使用" sends CmdUseBagSlot cleanly.
+	app.Press("id:bag-slot-0")
+	app.Press("id:bag-equip-selected")
+	sawUseNotice := false
+	for range 60 {
+		app.Advance(time.Second / 30)
+		n := state.profileSig.Get().LastNotice
+		if n == "Health is already full" || n == "Used Health Potion" {
+			sawUseNotice = true
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !sawUseNotice {
+		t.Fatalf("expected using potion from Bag to report feedback notice, got %q", state.profileSig.Get().LastNotice)
 	}
 	app.KeyDown("escape")
 	app.Advance(time.Second / 30)

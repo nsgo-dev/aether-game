@@ -415,6 +415,21 @@ func zhNotice(raw string) string {
 	if raw == "Bag is full" {
 		return "背包已满，无法卸下装备"
 	}
+	if raw == "Used Health Potion" {
+		return "已使用 生命药剂"
+	}
+	if raw == "Used Mana Potion" {
+		return "已使用 法力药剂"
+	}
+	if raw == "Health is already full" {
+		return "生命值已满，无需使用"
+	}
+	if raw == "Mana is already full" {
+		return "法力值已满，无需使用"
+	}
+	if raw == "Open Forge tab to craft" {
+		return "请在「锻造」页使用以太碎片"
+	}
 	if rest, ok := strings.CutPrefix(raw, "Entered "); ok {
 		return "已进入 " + zhName(rest)
 	}

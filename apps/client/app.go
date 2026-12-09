@@ -207,9 +207,13 @@ type clientApp struct {
 	pendingUseHP    bool
 	pendingUseMP    bool
 
-	lastSnap      protocol.Snapshot
-	hasSnap       bool
-	wingCursor    uint8
+	lastSnap       protocol.Snapshot
+	hasSnap        bool
+	lastProfile    protocol.ProfileUpdate
+	hasLastProfile bool
+	lastHUD        hudViewModel
+	hasLastHUD     bool
+	wingCursor     uint8
 	hasWingCursor bool
 	seenEventID   uint32
 	lastBGMZone   int
@@ -632,8 +636,12 @@ func (a *clientApp) finishStep() {
 	a.pruneFloatingTexts(now)
 
 	if prof, ok := a.session.Profile(); ok {
-		pCopy := prof
-		a.profileSig.Set(&pCopy)
+		if !a.hasLastProfile || !profilesEqual(&a.lastProfile, &prof) {
+			a.lastProfile = cloneProfile(prof)
+			a.hasLastProfile = true
+			pCopy := a.lastProfile
+			a.profileSig.Set(&pCopy)
+		}
 		if prof.Level > 0 {
 			if a.lastKnownLevel > 0 && prof.Level > a.lastKnownLevel {
 				a.phaseBannerText = fmt.Sprintf("等级提升！Lv.%d  ·  生命+18  法力+6  攻击+5  天赋点+1", prof.Level)
@@ -671,9 +679,13 @@ func (a *clientApp) finishStep() {
 		ms := buildMinimapSnapshot(snap, a.session.PeerID(), a.allyTarget, a.camYaw)
 		a.minimap.Set(&ms)
 		vm := a.buildHUDModel(snap)
-		a.hud.Set(&vm)
+		if !a.hasLastHUD || !hudModelsEqual(&a.lastHUD, &vm) {
+			a.lastHUD = vm
+			a.hasLastHUD = true
+			a.hud.Set(&vm)
+		}
 	}
-	if a.hasSnap && a.session != nil && (a.renderer.hasViewProj || len(a.floats) > 0) {
+	if a.hasSnap && a.session != nil && !a.charOpen.Get() && (a.renderer.hasViewProj || len(a.floats) > 0) {
 		items := make([]floatingCombatText, len(a.floats))
 		copy(items, a.floats)
 		a.floatSig.Set(&floatingFrame{
@@ -684,6 +696,128 @@ func (a *clientApp) finishStep() {
 			now:      now,
 		})
 	}
+}
+
+func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
+	if len(p.Bag) > 0 {
+		bag := make([]protocol.BagItemView, len(p.Bag))
+		copy(bag, p.Bag)
+		p.Bag = bag
+	}
+	if len(p.Quests) > 0 {
+		qs := make([]protocol.QuestView, len(p.Quests))
+		copy(qs, p.Quests)
+		p.Quests = qs
+	}
+	return p
+}
+
+func profilesEqual(a, b *protocol.ProfileUpdate) bool {
+	if a.Level != b.Level ||
+		a.XP != b.XP ||
+		a.NextXP != b.NextXP ||
+		a.Clears != b.Clears ||
+		a.Gold != b.Gold ||
+		a.BonusHP != b.BonusHP ||
+		a.BonusPower != b.BonusPower ||
+		a.BonusSpeed != b.BonusSpeed ||
+		a.Equipped != b.Equipped ||
+		a.Enhance != b.Enhance ||
+		a.TalentPoints != b.TalentPoints ||
+		a.TalentRanks != b.TalentRanks ||
+		a.OpenedChestMask != b.OpenedChestMask ||
+		a.WaypointMask != b.WaypointMask ||
+		a.OculiMask != b.OculiMask ||
+		a.SkillRanks != b.SkillRanks ||
+		a.LastNotice != b.LastNotice ||
+		len(a.Bag) != len(b.Bag) ||
+		len(a.Quests) != len(b.Quests) {
+		return false
+	}
+	for i := range a.Bag {
+		if a.Bag[i] != b.Bag[i] {
+			return false
+		}
+	}
+	for i := range a.Quests {
+		if a.Quests[i] != b.Quests[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func hudModelsEqual(a, b *hudViewModel) bool {
+	if a.connected != b.connected ||
+		a.mode != b.mode ||
+		a.zone != b.zone ||
+		a.encounterIdx != b.encounterIdx ||
+		a.difficulty != b.difficulty ||
+		a.roomID != b.roomID ||
+		a.encounterState != b.encounterState ||
+		int(a.encounterSec*10) != int(b.encounterSec*10) ||
+		a.bossHP != b.bossHP ||
+		a.bossMaxHP != b.bossMaxHP ||
+		a.bossName != b.bossName ||
+		a.bossPhase != b.bossPhase ||
+		a.bossElement != b.bossElement ||
+		a.bossCast != b.bossCast ||
+		int(a.bossProg*100) != int(b.bossProg*100) ||
+		a.bossInterruptible != b.bossInterruptible ||
+		a.bossExposed != b.bossExposed ||
+		a.bossShielded != b.bossShielded ||
+		a.bossTargetName != b.bossTargetName ||
+		a.targetName != b.targetName ||
+		a.targetLevel != b.targetLevel ||
+		a.targetHP != b.targetHP ||
+		a.targetMaxHP != b.targetMaxHP ||
+		a.targetElement != b.targetElement ||
+		int(a.targetDist) != int(b.targetDist) ||
+		a.addsLine != b.addsLine ||
+		a.feedLine != b.feedLine ||
+		a.chatLine != b.chatLine ||
+		a.bannerLine != b.bannerLine ||
+		a.phaseBanner != b.phaseBanner ||
+		a.questLine != b.questLine ||
+		a.npcPrompt != b.npcPrompt ||
+		a.interactKind != b.interactKind ||
+		a.interactIdx != b.interactIdx ||
+		a.interactNode != b.interactNode ||
+		a.className != b.className ||
+		a.level != b.level ||
+		a.xp != b.xp ||
+		a.nextXP != b.nextXP ||
+		a.talentPoints != b.talentPoints ||
+		a.skillLabels != b.skillLabels ||
+		a.selfHP != b.selfHP ||
+		a.selfMaxHP != b.selfMaxHP ||
+		a.selfMana != b.selfMana ||
+		a.selfMaxMP != b.selfMaxMP ||
+		int(a.selfStamina) != int(b.selfStamina) ||
+		int(a.selfMaxStam) != int(b.selfMaxStam) ||
+		int(a.selfEnergy) != int(b.selfEnergy) ||
+		a.comboStep != b.comboStep ||
+		a.biomeName != b.biomeName ||
+		a.compassLine != b.compassLine ||
+		a.castSlot != b.castSlot ||
+		int(a.castProg*100) != int(b.castProg*100) ||
+		a.shielded != b.shielded ||
+		a.cursed != b.cursed ||
+		a.gliding != b.gliding ||
+		len(a.partyMembers) != len(b.partyMembers) {
+		return false
+	}
+	for i := range a.cooldowns {
+		if int(a.cooldowns[i]*10) != int(b.cooldowns[i]*10) {
+			return false
+		}
+	}
+	for i := range a.partyMembers {
+		if a.partyMembers[i] != b.partyMembers[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {

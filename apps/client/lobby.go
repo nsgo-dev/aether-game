@@ -28,6 +28,8 @@ func (a *clientApp) disconnect() {
 		a.cancelLocal = nil
 		a.localDone = nil
 	}
+	a.hasLastProfile = false
+	a.hasLastHUD = false
 }
 
 func (a *clientApp) connect(startInHub bool) {

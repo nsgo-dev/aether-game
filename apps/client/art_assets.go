@@ -7,12 +7,18 @@ import (
 	"image"
 	"image/draw"
 	_ "image/jpeg"
+	"sync"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
 
 //go:embed assets/art/*.jpg
 var embeddedArtFS embed.FS
+
+var (
+	artSourceMu    sync.RWMutex
+	artSourceCache = make(map[string]core.ImageSource)
+)
 
 func decodeEmbeddedArtImage(name string) (*image.RGBA, error) {
 	raw, err := embeddedArtFS.ReadFile("assets/art/" + name)
@@ -29,12 +35,30 @@ func decodeEmbeddedArtImage(name string) (*image.RGBA, error) {
 	return rgba, nil
 }
 
+// artImageSource caches each embedded JPEG slice so repeated SourceFunc calls
+// return the exact same backing &Data[0] pointer, letting NSGo's ImageSource.Same
+// skip redundant native image decodes and fade-in reloads.
 func artImageSource(name string) core.ImageSource {
+	artSourceMu.RLock()
+	if src, ok := artSourceCache[name]; ok {
+		artSourceMu.RUnlock()
+		return src
+	}
+	artSourceMu.RUnlock()
+
 	raw, err := embeddedArtFS.ReadFile("assets/art/" + name)
 	if err != nil {
 		return core.ImageSource{}
 	}
-	return core.ImageSource{Data: raw}
+	src := core.ImageSource{Data: raw}
+	artSourceMu.Lock()
+	if existing, ok := artSourceCache[name]; ok {
+		artSourceMu.Unlock()
+		return existing
+	}
+	artSourceCache[name] = src
+	artSourceMu.Unlock()
+	return src
 }
 
 func classPortraitSource(classIdx uint8) core.ImageSource {

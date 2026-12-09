@@ -99,6 +99,66 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, "Unequipped "+name)
 
+	case protocol.CmdUseBagSlot:
+		if p.profile == nil {
+			return
+		}
+		slot := int(cmd.Arg)
+		if slot < 0 || slot >= p.profile.Bag.Len() {
+			return
+		}
+		st := p.profile.Bag.Slot(slot)
+		if st.Empty() {
+			return
+		}
+		def, ok := w.bundle.Items.Item(st.Item)
+		if !ok {
+			return
+		}
+		if def.Equip != "" {
+			if name, err := p.profile.EquipBagSlot(slot); err == nil {
+				w.applyProfileStats(p, false)
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "Equipped "+name)
+			}
+			return
+		}
+		switch st.Item {
+		case "health-potion":
+			if p.sheet.Value("health") >= p.maxHealth {
+				w.markProfileDirty(p.peerID, "Health is already full")
+				return
+			}
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				heal := math.Round(p.maxHealth * 0.45)
+				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, p.sheet.Value("health")+heal))
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "Used Health Potion")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Value:      int32(heal),
+					Label:      "Health Potion",
+				})
+			}
+		case "mana-potion":
+			if p.sheet.Value("mana") >= p.maxMana {
+				w.markProfileDirty(p.peerID, "Mana is already full")
+				return
+			}
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				gain := math.Round(p.maxMana * 0.50)
+				_ = p.sheet.SetBase("mana", math.Min(p.maxMana, p.sheet.Value("mana")+gain))
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "Used Mana Potion")
+			}
+		default:
+			w.markProfileDirty(p.peerID, "Open Forge tab to craft")
+		}
+
 	case protocol.CmdEnterDungeon:
 		w.enterDungeon(cmd.Arg)
 
