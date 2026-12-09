@@ -426,8 +426,13 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return fmt.Errorf("skybox bind group: %w", err)
 	}
 
+	cpuMeshes := make(map[*render3d.GPUMesh]render3d.Mesh, 128)
 	uploadMesh := func(label string, m render3d.Mesh) (*render3d.GPUMesh, error) {
-		return render3d.UploadMesh(cx, dev, m, render3d.MeshUpload{Label: label, Retained: true})
+		gm, err := render3d.UploadMesh(cx, dev, m, render3d.MeshUpload{Label: label, Retained: true})
+		if err == nil && gm != nil {
+			cpuMeshes[gm] = m
+		}
+		return gm, err
 	}
 	uploadGLB := func(label, file string) (*render3d.GPUMesh, error) {
 		m, err := loadEmbeddedGLBMesh(file)
@@ -536,12 +541,12 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 			for i, pos := range tm.Positions {
 				tiledUVs[i] = math3d.Vec2{X: pos.X / 8.5, Y: pos.Z / 8.5}
 			}
-			gm, err := uploadMesh(fmt.Sprintf("aether.chunk.%d.%d", cxIdx, cz), render3d.Mesh{
+			gm, err := render3d.UploadMesh(cx, dev, render3d.Mesh{
 				Positions: tm.Positions,
 				Normals:   tm.Normals,
 				UVs:       tiledUVs,
 				Indices:   tm.Indices,
-			})
+			}, render3d.MeshUpload{Label: fmt.Sprintf("aether.chunk.%d.%d", cxIdx, cz), Retained: true})
 			if err != nil {
 				return err
 			}
@@ -1020,9 +1025,176 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err := r.setupAeloriaAssets(cx, dev, defaults, envPipe, envRampTex, animeRampTex, uploadSRGB, makeCharMat); err != nil {
 		return err
 	}
-	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex)
+	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex, cpuMeshes)
 	r.buildStaticProps()
+	r.hubStaticProps = bakeStaticProps(cx, dev, r.hubStaticProps, cpuMeshes, "aether.hub.batch")
+	r.hubFountainProps = bakeStaticProps(cx, dev, r.hubFountainProps, cpuMeshes, "aether.fountain.batch")
+	r.dungeonStaticProps = bakeStaticProps(cx, dev, r.dungeonStaticProps, cpuMeshes, "aether.dungeon.batch")
 	return nil
+}
+
+// bakeStaticProps merges static world props that share the same material, blend
+// mode, shadow flag, and spatial region into one world-space GPUMesh so Hub and
+// Dungeon scenes issue ~15-20 identity-transform draws instead of 250+ per-prop
+// dynamic-offset draws (mitigating https://github.com/nsgo-dev/nsgo/issues/3646).
+func bakeStaticProps(cx *core.Scope, dev *gpu.Device, props []staticProp, cpuMeshes map[*render3d.GPUMesh]render3d.Mesh, labelPrefix string) []staticProp {
+	if len(props) < 2 || len(cpuMeshes) == 0 {
+		return props
+	}
+	type batchKey struct {
+		mat         *toonchar.EnvMaterial
+		blend       toonchar.EnvBlendMode
+		castsShadow bool
+		region      uint8
+	}
+	regionOf := func(x, z float32) uint8 {
+		if x*x+z*z < 90.0*90.0 {
+			return 0
+		}
+		var q uint8 = 1
+		if x < 0 {
+			q |= 2
+		}
+		if z < 0 {
+			q |= 4
+		}
+		return q
+	}
+	buckets := make(map[batchKey][]int, 24)
+	order := make([]batchKey, 0, 24)
+	var unbatched []staticProp
+	for i, p := range props {
+		if p.draw.Mesh == nil || p.draw.Material == nil {
+			continue
+		}
+		if _, ok := cpuMeshes[p.draw.Mesh]; !ok {
+			unbatched = append(unbatched, p)
+			continue
+		}
+		k := batchKey{
+			mat:         p.draw.Material,
+			blend:       p.draw.Blend,
+			castsShadow: p.draw.CastsShadow,
+			region:      regionOf(p.x, p.z),
+		}
+		if _, exists := buckets[k]; !exists {
+			order = append(order, k)
+		}
+		buckets[k] = append(buckets[k], i)
+	}
+
+	out := make([]staticProp, 0, len(order)+len(unbatched))
+	ident := math3d.Mat4Identity()
+	for bi, k := range order {
+		idxs := buckets[k]
+		if len(idxs) == 1 {
+			out = append(out, props[idxs[0]])
+			continue
+		}
+		totalVerts := 0
+		totalIdx := 0
+		for _, pi := range idxs {
+			cm := cpuMeshes[props[pi].draw.Mesh]
+			totalVerts += len(cm.Positions)
+			totalIdx += len(cm.Indices)
+		}
+		if totalVerts == 0 || totalIdx == 0 {
+			continue
+		}
+		merged := render3d.Mesh{
+			Positions: make([]math3d.Vec3, 0, totalVerts),
+			Normals:   make([]math3d.Vec3, 0, totalVerts),
+			UVs:       make([]math3d.Vec2, 0, totalVerts),
+			Indices:   make([]uint32, 0, totalIdx),
+		}
+		var minX, minY, minZ float32 = math.MaxFloat32, math.MaxFloat32, math.MaxFloat32
+		var maxX, maxY, maxZ float32 = -math.MaxFloat32, -math.MaxFloat32, -math.MaxFloat32
+		var maxDistSq float32
+		unlimitedDist := false
+		for _, pi := range idxs {
+			p := props[pi]
+			if p.maxDistSq <= 0 {
+				unlimitedDist = true
+			} else if p.maxDistSq > maxDistSq {
+				maxDistSq = p.maxDistSq
+			}
+			cm := cpuMeshes[p.draw.Mesh]
+			baseVert := uint32(len(merged.Positions))
+			xf := p.draw.Transform
+			nrmMat := p.draw.Normal
+			if !p.draw.HasNormal {
+				nrmMat = toonchar.NormalMatrixOf(xf)
+			}
+			for vi, pos := range cm.Positions {
+				wp := xf.TransformPoint(pos)
+				merged.Positions = append(merged.Positions, wp)
+				if wp.X < minX {
+					minX = wp.X
+				}
+				if wp.Y < minY {
+					minY = wp.Y
+				}
+				if wp.Z < minZ {
+					minZ = wp.Z
+				}
+				if wp.X > maxX {
+					maxX = wp.X
+				}
+				if wp.Y > maxY {
+					maxY = wp.Y
+				}
+				if wp.Z > maxZ {
+					maxZ = wp.Z
+				}
+				n := math3d.Vec3Up()
+				if vi < len(cm.Normals) {
+					n = nrmMat.TransformDir(cm.Normals[vi]).Norm()
+				}
+				merged.Normals = append(merged.Normals, n)
+				if vi < len(cm.UVs) {
+					merged.UVs = append(merged.UVs, cm.UVs[vi])
+				} else {
+					merged.UVs = append(merged.UVs, math3d.Vec2{})
+				}
+			}
+			for _, ix := range cm.Indices {
+				merged.Indices = append(merged.Indices, baseVert+ix)
+			}
+		}
+		gm, err := render3d.UploadMesh(cx, dev, merged, render3d.MeshUpload{
+			Label:    fmt.Sprintf("%s.%d", labelPrefix, bi),
+			Retained: true,
+		})
+		if err != nil {
+			for _, pi := range idxs {
+				out = append(out, props[pi])
+			}
+			continue
+		}
+		cxP := (minX + maxX) * 0.5
+		cyP := (minY + maxY) * 0.5
+		czP := (minZ + maxZ) * 0.5
+		rad := float32(math.Sqrt(float64((maxX-cxP)*(maxX-cxP)+(maxY-cyP)*(maxY-cyP)+(maxZ-czP)*(maxZ-czP)))) + 1.0
+		if unlimitedDist || k.region == 0 {
+			maxDistSq = 0
+		}
+		out = append(out, staticProp{
+			x: cxP, y: cyP, z: czP,
+			radius:    rad,
+			maxDistSq: maxDistSq,
+			draw: toonchar.EnvDraw{
+				Mesh:        gm,
+				Material:    k.mat,
+				Transform:   ident,
+				Normal:      ident,
+				HasNormal:   true,
+				CastsShadow: k.castsShadow,
+				Blend:       k.blend,
+			},
+		})
+	}
+	out = append(out, unbatched...)
+	return out
 }
 
 func makeStaticProp(x, y, z, radius, maxDist float32, mesh *render3d.GPUMesh, mat *toonchar.EnvMaterial, xf math3d.Mat4, blend toonchar.EnvBlendMode, castsShadow bool) staticProp {
@@ -1668,6 +1840,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	r.charDraws = r.charDraws[:0]
 	r.shadowCasters = r.shadowCasters[:0]
 	r.trailPipe.Reset()
+	hasTrails := false
 	animT := float32(snap.Tick) / float32(sim.DefaultTickRate)
 
 	isFrost := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 1
@@ -1721,7 +1894,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			p := &props[i]
 			dx := p.x - focus.X
 			dz := p.z - focus.Z
-			if p.draw.CastsShadow && dx >= -shadowHalfBox && dx <= shadowHalfBox && dz >= -shadowHalfBox && dz <= shadowHalfBox && len(r.shadowCasters) < 64 {
+			shBox := shadowHalfBox + p.radius
+			if p.draw.CastsShadow && dx >= -shBox && dx <= shBox && dz >= -shBox && dz <= shBox && len(r.shadowCasters) < 64 {
 				r.shadowCasters = append(r.shadowCasters, shadowCaster{mesh: p.draw.Mesh, transform: p.draw.Transform})
 			}
 			if p.maxDistSq > 0 && dx*dx+dz*dz > p.maxDistSq {
@@ -1738,7 +1912,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode)
+	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode, frustum)
 
 	if snap.Zone == protocol.ZoneHub {
 		// Frustum + squared-distance culled 8x8 chunked four-biome continent terrain (640m x 640m).
@@ -2428,20 +2602,20 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			Down:     p.Flags&protocol.PlayerFlagDown != 0,
 			Time:     elapsedSec,
 		}
-		joints, headFwd, headRight := animState.animator.Evaluate(animInput, worldMat, dt)
-		if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-			return err
-		}
-
 		animState.trail.Update(dt)
 		if p.Flags&(protocol.PlayerFlagDashing|protocol.PlayerFlagGliding) != 0 || speed > 5.5 {
 			animState.trail.AddPoint(math3d.Vec3{X: p.X, Y: p.Y + 1.05, Z: p.Z})
 		}
 		if hasBasis && animState.trail.PointCount() >= 2 {
 			r.trailPipe.AppendTrail(animState.trail, camBasis)
+			hasTrails = true
 		}
 
 		if r.customAvatarMesh != nil && r.customAvatarMat != nil && p.PeerID == localPeer {
+			joints, _, _ := animState.animator.Evaluate(animInput, worldMat, dt)
+			if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
+				return err
+			}
 			avMat := r.customAvatarMat
 			if p.Flags&protocol.PlayerFlagShielded != 0 {
 				avMat = r.matShieldChar
@@ -2466,6 +2640,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				p.Flags&protocol.PlayerFlagShielded != 0,
 			)
 			if !usedVRM {
+				joints, headFwd, headRight := animState.animator.Evaluate(animInput, worldMat, dt)
+				if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
+					return err
+				}
 				ca := r.resolveCharacterAssets(dev, p.Class, p.Gender, p.Appearance)
 				bodyMat := ca.bodyMat
 				if p.Flags&protocol.PlayerFlagShielded != 0 {
@@ -2720,8 +2898,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	if err := r.postStack.SetCamera(cam); err != nil {
 		return err
 	}
-	if err := r.trailPipe.Upload(); err != nil {
-		return err
+	if hasTrails {
+		if err := r.trailPipe.Upload(); err != nil {
+			return err
+		}
 	}
 
 	// Real-time 512x512 3x3 PCF Directional Shadow Map pass.
@@ -2798,7 +2978,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			pass.End()
 			return err
 		}
-		r.trailPipe.Draw(pass, r.camera.BindGroup())
+		if hasTrails {
+			r.trailPipe.Draw(pass, r.camera.BindGroup())
+		}
 	}
 	pass.End()
 

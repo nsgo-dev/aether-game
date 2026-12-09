@@ -15,7 +15,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/sfx"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game"
+	"github.com/nsgo-dev/game/pkg/gameloop"
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -552,7 +552,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		}
 	})
 
-	loop := &game.Loop{
+	loop := &gameloop.Loop{
 		Rate: sim.DefaultTickRate,
 		Update: func(time.Duration) {
 			app.step()

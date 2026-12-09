@@ -277,6 +277,7 @@ type EnvRenderer struct {
 	sceneBuf    *gpu.Buffer
 	sceneGroup  *gpu.BindGroup
 	staging     []byte
+	slotIndices []int
 	cursor      int
 }
 
@@ -515,9 +516,24 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 		atmo.SunColor[2] * atmo.SunIntensity,
 	}
 
+	if cap(r.slotIndices) < len(draws) {
+		r.slotIndices = make([]int, len(draws))
+	}
+	slotIdx := r.slotIndices[:len(draws)]
+	identMat := math3d.Mat4Identity()
+	identSlot := -1
+
 	slot := start
-	for _, d := range draws {
+	for i, d := range draws {
 		if d.Blend != mode || d.Mesh == nil || !d.Mesh.Valid() || d.Material == nil || !d.Material.Valid() {
+			slotIdx[i] = -1
+			continue
+		}
+		// Share a single scene uniform slot for identity-transform batched meshes
+		// so consecutive static draws avoid redundant SetBindGroup(2, dynOff) calls
+		// (workaround for https://github.com/nsgo-dev/nsgo/issues/3646).
+		if d.Transform == identMat && (!d.HasNormal || d.Normal == identMat) && identSlot >= 0 {
+			slotIdx[i] = identSlot
 			continue
 		}
 		off := slot * int(r.sceneStride)
@@ -534,6 +550,10 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 		putVec4(dst[176:], atmo.GroundAmbient[0], atmo.GroundAmbient[1], atmo.GroundAmbient[2], 1)
 		putVec4(dst[192:], atmo.FogColor[0], atmo.FogColor[1], atmo.FogColor[2], atmo.FogDensity)
 		putVec4(dst[208:], atmo.FogSunColor[0], atmo.FogSunColor[1], atmo.FogSunColor[2], atmo.FogStart)
+		slotIdx[i] = slot
+		if d.Transform == identMat && (!d.HasNormal || d.Normal == identMat) {
+			identSlot = slot
+		}
 		slot++
 	}
 	r.cursor = slot
@@ -556,20 +576,23 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 	pass.SetBindGroup(0, camGroup)
 	pass.SetBindGroup(3, shadowGroup)
 
-	slot = start
 	var lastMat *EnvMaterial
-	for _, d := range draws {
-		if d.Blend != mode || d.Mesh == nil || !d.Mesh.Valid() || d.Material == nil || !d.Material.Valid() {
+	lastDynOff := ^uint32(0)
+	for i, d := range draws {
+		s := slotIdx[i]
+		if s < 0 {
 			continue
 		}
-		dynOff := uint32(slot) * r.sceneStride
+		dynOff := uint32(s) * r.sceneStride
 		if d.Material != lastMat {
 			pass.SetBindGroup(1, d.Material.group)
 			lastMat = d.Material
 		}
-		pass.SetBindGroup(2, r.sceneGroup, dynOff)
+		if dynOff != lastDynOff {
+			pass.SetBindGroup(2, r.sceneGroup, dynOff)
+			lastDynOff = dynOff
+		}
 		d.Mesh.Draw(pass)
-		slot++
 	}
 	return nil
 }

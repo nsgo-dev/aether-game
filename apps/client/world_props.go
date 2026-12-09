@@ -45,6 +45,7 @@ func loadWorldPropGPU(
 	envRampTex *render3d.GPUTexture,
 	fileName string,
 	windSway float32,
+	cpuMeshes map[*render3d.GPUMesh]render3d.Mesh,
 ) *worldPropGPU {
 	raw, err := embeddedWorldFS.ReadFile("assets/models/world/" + fileName)
 	if err != nil {
@@ -130,6 +131,9 @@ func loadWorldPropGPU(
 			})
 			if err != nil {
 				continue
+			}
+			if cpuMeshes != nil {
+				cpuMeshes[gm] = rm
 			}
 			matName := ""
 			alphaCut := float32(0)
@@ -338,19 +342,20 @@ func (r *toonRenderer) setupWorldProps(
 	envPipe *toonchar.EnvRenderer,
 	defaults *render3d.MaterialDefaults,
 	envRampTex *render3d.GPUTexture,
+	cpuMeshes map[*render3d.GPUMesh]render3d.Mesh,
 ) {
-	r.propCastle = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_castle.glb", 0)
-	r.propCottage = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_cottage.glb", 0)
-	r.propTavern = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tavern.glb", 0)
-	r.propWindmill = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_windmill.glb", 0)
-	r.propWell = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_well.glb", 0)
-	r.propPillar = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_pillar.glb", 0)
-	r.propArch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_arch.glb", 0)
-	r.propTorch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_torch.glb", 0)
-	r.propChest = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_chest.glb", 0)
-	r.propTreeGreen = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_green.glb", 0.08)
-	r.propTreeSakura = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_sakura.glb", 0.09)
-	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06)
+	r.propCastle = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_castle.glb", 0, cpuMeshes)
+	r.propCottage = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_cottage.glb", 0, cpuMeshes)
+	r.propTavern = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tavern.glb", 0, cpuMeshes)
+	r.propWindmill = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_windmill.glb", 0, cpuMeshes)
+	r.propWell = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_well.glb", 0, cpuMeshes)
+	r.propPillar = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_pillar.glb", 0, cpuMeshes)
+	r.propArch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_arch.glb", 0, cpuMeshes)
+	r.propTorch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_torch.glb", 0, cpuMeshes)
+	r.propChest = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_chest.glb", 0, cpuMeshes)
+	r.propTreeGreen = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_green.glb", 0.08, cpuMeshes)
+	r.propTreeSakura = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_sakura.glb", 0.09, cpuMeshes)
+	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06, cpuMeshes)
 
 	if gm, err := render3d.UploadMesh(cx, dev, buildGenshinSlimeMesh(), render3d.MeshUpload{
 		Label:    "world.genshin_slime",

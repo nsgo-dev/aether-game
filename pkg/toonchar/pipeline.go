@@ -355,6 +355,7 @@ type Renderer struct {
 	sceneBuf    *gpu.Buffer
 	sceneGroup  *gpu.BindGroup
 	staging     []byte
+	slotIndices []int
 	cursor      int
 }
 
@@ -519,26 +520,50 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 	if !r.Valid() {
 		return gpu.Error{Code: gpu.ErrDeviceLost, Message: "toonchar: renderer not valid"}
 	}
-	need := r.cursor + len(draws)
-	if err := r.ensureSceneCapacity(dev, need); err != nil {
-		return err
-	}
-
 	toLight := light.Key.Direction.Scale(-1).Norm()
 	lightColor := light.Key.Color.Scale(light.Key.Intensity)
 	ambient := light.Ambient.Color.Scale(light.Ambient.Intensity)
 
-	startSlot := r.cursor
-	byteStart := uint64(startSlot) * uint64(r.sceneStride)
-	totalBytes := len(draws) * int(r.sceneStride)
-	if cap(r.staging) < totalBytes {
-		r.staging = make([]byte, totalBytes)
+	// Deduplicate identical scene uniforms across character sub-meshes so we upload
+	// minimal bytes and avoid redundant SetBindGroup(ToonSceneGroup, dynOff) calls
+	// that trigger full bind-group re-binding on macOS Metal (https://github.com/nsgo-dev/nsgo/issues/3646).
+	type sceneKey struct {
+		faceFlag float32
+		faceSoft float32
+		hairHalo float32
+		fwd      math3d.Vec3
+		right    math3d.Vec3
 	}
-	buf := r.staging[:totalBytes]
-	clear(buf)
+	if cap(r.slotIndices) < len(draws) {
+		r.slotIndices = make([]int, len(draws))
+	}
+	slotIdx := r.slotIndices[:len(draws)]
+	var uniqueKeys [16]sceneKey
+	uniqueLen := 0
+	var extraKeys []sceneKey
+	findOrAdd := func(k sceneKey) int {
+		for j := 0; j < uniqueLen; j++ {
+			if uniqueKeys[j] == k {
+				return j
+			}
+		}
+		for j := range extraKeys {
+			if extraKeys[j] == k {
+				return len(uniqueKeys) + j
+			}
+		}
+		if uniqueLen < len(uniqueKeys) {
+			idx := uniqueLen
+			uniqueKeys[uniqueLen] = k
+			uniqueLen++
+			return idx
+		}
+		idx := len(uniqueKeys) + len(extraKeys)
+		extraKeys = append(extraKeys, k)
+		return idx
+	}
 
 	for i, d := range draws {
-		off := i * int(r.sceneStride)
 		fwd := d.HeadForward
 		if fwd == (math3d.Vec3{}) {
 			fwd = math3d.Vec3{Z: 1}
@@ -561,12 +586,44 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 		if d.HairHalo {
 			hairHaloFlag = 1
 		}
+		slotIdx[i] = findOrAdd(sceneKey{
+			faceFlag: faceFlag,
+			faceSoft: faceSoft,
+			hairHalo: hairHaloFlag,
+			fwd:      fwd,
+			right:    right,
+		})
+	}
+
+	numUnique := uniqueLen + len(extraKeys)
+	need := r.cursor + numUnique
+	if err := r.ensureSceneCapacity(dev, need); err != nil {
+		return err
+	}
+
+	startSlot := r.cursor
+	byteStart := uint64(startSlot) * uint64(r.sceneStride)
+	totalBytes := numUnique * int(r.sceneStride)
+	if cap(r.staging) < totalBytes {
+		r.staging = make([]byte, totalBytes)
+	}
+	buf := r.staging[:totalBytes]
+	clear(buf)
+
+	writeKey := func(idx int, k sceneKey) {
+		off := idx * int(r.sceneStride)
 		putVec4(buf[off+0:], toLight.X, toLight.Y, toLight.Z, 0)
 		putVec4(buf[off+16:], lightColor.X, lightColor.Y, lightColor.Z, 0)
 		putVec4(buf[off+32:], ambient.X, ambient.Y, ambient.Z, 0)
-		putVec4(buf[off+48:], fwd.X, fwd.Y, fwd.Z, 0)
-		putVec4(buf[off+64:], right.X, right.Y, right.Z, 0)
-		putVec4(buf[off+80:], faceFlag, faceSoft, hairHaloFlag, 0)
+		putVec4(buf[off+48:], k.fwd.X, k.fwd.Y, k.fwd.Z, 0)
+		putVec4(buf[off+64:], k.right.X, k.right.Y, k.right.Z, 0)
+		putVec4(buf[off+80:], k.faceFlag, k.faceSoft, k.hairHalo, 0)
+	}
+	for j := 0; j < uniqueLen; j++ {
+		writeKey(j, uniqueKeys[j])
+	}
+	for j, k := range extraKeys {
+		writeKey(len(uniqueKeys)+j, k)
 	}
 	dev.WriteBuffer(r.sceneBuf, byteStart, buf)
 	r.cursor = need
@@ -576,16 +633,20 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 	pass.SetBindGroup(render3d.CameraGroup, camGroup)
 	var lastMat *render3d.GPUToonMaterial
 	var lastPal *render3d.GPUSkinPalette
+	lastDynOff := ^uint32(0)
 	for i, d := range draws {
 		if d.Mesh == nil || d.Material == nil || d.SkinPalette == nil || !d.Material.HasOutline() {
 			continue
 		}
-		dynOff := uint32(startSlot+i) * r.sceneStride
+		dynOff := uint32(startSlot+slotIdx[i]) * r.sceneStride
 		if d.Material != lastMat {
 			d.Material.Bind(pass)
 			lastMat = d.Material
 		}
-		pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, dynOff)
+		if dynOff != lastDynOff {
+			pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, dynOff)
+			lastDynOff = dynOff
+		}
 		if d.SkinPalette != lastPal {
 			pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
 			lastPal = d.SkinPalette
@@ -598,16 +659,20 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 	pass.SetBindGroup(render3d.CameraGroup, camGroup)
 	lastMat = nil
 	lastPal = nil
+	lastDynOff = ^uint32(0)
 	for i, d := range draws {
 		if d.Mesh == nil || d.Material == nil || d.SkinPalette == nil {
 			continue
 		}
-		dynOff := uint32(startSlot+i) * r.sceneStride
+		dynOff := uint32(startSlot+slotIdx[i]) * r.sceneStride
 		if d.Material != lastMat {
 			d.Material.Bind(pass)
 			lastMat = d.Material
 		}
-		pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, dynOff)
+		if dynOff != lastDynOff {
+			pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, dynOff)
+			lastDynOff = dynOff
+		}
 		if d.SkinPalette != lastPal {
 			pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
 			lastPal = d.SkinPalette

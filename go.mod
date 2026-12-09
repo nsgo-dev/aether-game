@@ -1,6 +1,6 @@
 module github.com/nsgo-dev/aether-game
 
-go 1.27.4
+go 1.27.5
 
 tool (
 	github.com/nsgo-dev/game/cmd/game
@@ -8,8 +8,8 @@ tool (
 )
 
 require (
-	github.com/nsgo-dev/game v0.4.0-rc.3.0.20261207234819-9d0963f0eb1b
-	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261208.0.20261209044057-546b4d04cfe2
+	github.com/nsgo-dev/game v0.5.1-0.20261209143352-228011a1ac6d
+	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261208.0.20261209142258-e23d9d421399
 	go.yaml.in/yaml/v3 v3.0.6
 	modernc.org/sqlite v1.64.0
 )
@@ -40,7 +40,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.9.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
-	github.com/nsgo-dev/nsgo-tsx v0.0.0-20261205090129-81e17f4b736d // indirect
+	github.com/nsgo-dev/nsgo-tsx v0.0.0-20261209112431-ae58df1c4950 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.66.0 // indirect
 	github.com/quic-go/webtransport-go v0.13.0 // indirect

@@ -807,7 +807,7 @@ func vrmColorsFromAppearance(classIdx uint8, ap protocol.Appearance, presetIdx i
 // Sky Citadel castle, cascading waterfall, sparkling azure ocean, fluffy
 // cumulus clouds, Sunken Temple rune platform, and character showcase pedestal
 // matching /Users/e-hu/Downloads/艾洛利亚 v3 完整版.html.
-func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode sceneViewMode) {
+func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode sceneViewMode, frustum viewFrustum) {
 	if r.matCastleWhite == nil {
 		return
 	}
@@ -830,6 +830,13 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 	drawFloatingIsland := func(cx, cy, cz, rad, depth float32, withCastle, withWaterfall bool) {
 		bob := float32(math.Sin(float64(elapsedSec*0.45+cx*0.13))) * 0.45
 		y := cy + bob
+		cullRad := rad*1.8 + depth*0.6 + 6.0
+		if withCastle {
+			cullRad += 10.0
+		}
+		if !frustum.intersectsSphere(cx, y, cz, cullRad) {
+			return
+		}
 		// Inverted rock cone body (coneMesh base at Y=0, radius 0.55, tip at Y=+1 -> RotateX(Pi) puts base flush at Y=y!).
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.coneMesh,
@@ -951,7 +958,7 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 	drawFloatingIsland(-58, 28, -80, 6.5, 12.5, false, false)
 
 	// 3. Sunken Temple glowing rune altar floating off the east coast.
-	if zone == protocol.ZoneHub {
+	if zone == protocol.ZoneHub && frustum.intersectsSphere(20, 6.5, -30, 15.0) {
 		ax, ay, az := float32(20), float32(4.2), float32(-30)
 		r.envDraws = append(r.envDraws,
 			toonchar.EnvDraw{
@@ -995,6 +1002,9 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 	}
 	for _, cl := range clouds {
 		drift := float32(math.Sin(float64(elapsedSec*0.08+cl[0]*0.05))) * 1.8
+		if !frustum.intersectsSphere(cl[0]+drift, cl[1], cl[2], cl[3]*1.6) {
+			continue
+		}
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.sphereMesh,
 			Material:  r.matCloudWhite,
