@@ -28,7 +28,6 @@ const (
 	sceneVistaLoading
 	sceneCharSelect
 	sceneCharCreate
-	sceneCharacter
 	sceneMap
 	sceneDialogue
 	sceneRaid
@@ -951,8 +950,8 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 	drawFloatingIsland(4, 34, -92, 7.5, 14, false, false)
 	drawFloatingIsland(-58, 28, -80, 6.5, 12.5, false, false)
 
-	// 3. Sunken Temple glowing rune altar floating off the east coast (skipped during close-up B/C showcase).
-	if zone == protocol.ZoneHub && mode != sceneCharacter {
+	// 3. Sunken Temple glowing rune altar floating off the east coast.
+	if zone == protocol.ZoneHub {
 		ax, ay, az := float32(20), float32(4.2), float32(-30)
 		r.envDraws = append(r.envDraws,
 			toonchar.EnvDraw{
@@ -1004,8 +1003,8 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 		})
 	}
 
-	// 5. Glowing cream-gold rune showcase pedestal under the hero in Character Select / Create / Character screen.
-	if mode == sceneCharSelect || mode == sceneCharCreate || mode == sceneCharacter {
+	// 5. Glowing cream-gold rune showcase pedestal under the hero in Character Select / Create.
+	if mode == sceneCharSelect || mode == sceneCharCreate {
 		r.envDraws = append(r.envDraws,
 			toonchar.EnvDraw{
 				Mesh:      r.discMesh,

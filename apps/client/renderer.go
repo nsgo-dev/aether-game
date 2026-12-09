@@ -1629,12 +1629,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			camDist = 3.55
 			camPitch = 0.08
 		}
-	case sceneCharacter:
-		// Hero framed cleanly in the left third between 6+6 equipment slots.
-		focus = math3d.Vec3{X: heroPos.X + 1.15, Y: heroPos.Y + 0.96*heroScale, Z: heroPos.Z}
-		camDist = 3.65
-		camYaw = 0.12
-		camPitch = 0.08
 	case sceneMap:
 		// High aerial overview looking down across the sparkling sea and 7 floating islands.
 		focus = math3d.Vec3{X: -4, Y: 10, Z: -48}
@@ -1799,8 +1793,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 
 		// Precomputed static Hub architecture (skipped during clean Aeloria vista/showcase modes).
 		isCleanVista := mode == sceneVistaLauncher || mode == sceneVistaLogin || mode == sceneVistaServers ||
-			mode == sceneVistaLoading || mode == sceneCharSelect || mode == sceneCharCreate ||
-			mode == sceneCharacter || mode == sceneMap
+			mode == sceneVistaLoading || mode == sceneCharSelect || mode == sceneCharCreate || mode == sceneMap
 		if !isCleanVista {
 			emitStaticProps(r.hubStaticProps, nil)
 		}

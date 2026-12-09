@@ -241,8 +241,8 @@ func (a *clientApp) deleteCurrentSavedCharacter() {
 }
 
 func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
-	// Showcase the standing anime hero on Character Select, Character Create, and
-	// the fullscreen Character & Bag screen; keep Launcher/Login/Servers/Loading pure vista.
+	// Showcase the standing anime hero on Character Select and Character Create;
+	// keep Launcher/Login/Servers/Loading pure vista.
 	if a.inLobby.Get() && a.entryStage.Get() != entryChars {
 		return protocol.Snapshot{Zone: protocol.ZoneHub}
 	}

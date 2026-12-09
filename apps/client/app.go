@@ -1054,7 +1054,7 @@ func (a *clientApp) finishStep() {
 			a.hud.Set(&vm)
 		}
 	}
-	if a.hasSnap && a.session != nil && !a.charOpen.Get() && (a.renderer.hasViewProj || len(a.floats) > 0) {
+	if a.hasSnap && a.session != nil && (a.renderer.hasViewProj || len(a.floats) > 0) {
 		hasFloats := len(a.floats) > 0 || (a.hasLastFloat && len(a.lastFloat.items) > 0)
 		if !a.hasLastFloat || hasFloats || now.Sub(a.lastFloatPushAt) >= 50*time.Millisecond {
 			items := make([]floatingCombatText, len(a.floats))

@@ -353,7 +353,7 @@ func (a *clientApp) floatingTextLayer() core.Node {
 		},
 		Draw: func(d *core.Drawing, size core.Size) {
 			ff := a.floatSig.Get()
-			if ff == nil || !ff.hasVP || size.Width <= 0 || size.Height <= 0 || a.charOpen.Get() {
+			if ff == nil || !ff.hasVP || size.Width <= 0 || size.Height <= 0 {
 				return
 			}
 			w := float32(size.Width)

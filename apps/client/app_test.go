@@ -1091,6 +1091,18 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if !state.charOpen.Get() || !state.bagOpen.Get() || state.winStack.TopID() != "bag" {
 		t.Fatalf("expected Bag open on top of Character Window: char=%v bag=%v top=%q", state.charOpen.Get(), state.bagOpen.Get(), state.winStack.TopID())
 	}
+	if state.renderer.sceneMode != sceneWorld {
+		t.Fatalf("expected C/B floating windows to keep 3D world sceneMode=sceneWorld, got %v", state.renderer.sceneMode)
+	}
+	if !app.Exists("id:hud-player-frame") {
+		t.Fatal("expected HUD player frame to remain visible while C and B floating windows are open")
+	}
+	if cb := app.Find("id:char-titlebar").Bounds(); cb.Size.Width >= windowWidth {
+		t.Fatalf("expected Character Window to be a floating panel, not fullscreen: bounds=%+v", cb)
+	}
+	if bb := app.Find("id:bag-titlebar").Bounds(); bb.Size.Width >= windowWidth {
+		t.Fatalf("expected Bag Window to be a floating panel, not fullscreen: bounds=%+v", bb)
+	}
 	if bagOff := state.winStack.Offset("bag"); bagOff.X <= 50 {
 		t.Fatalf("expected Bag Window to default to right-docked offset, got off=%v", bagOff)
 	}
