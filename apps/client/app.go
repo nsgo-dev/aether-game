@@ -159,6 +159,9 @@ type clientApp struct {
 	bagTab          *core.Signal[int]
 	bagShowPouches  *core.Signal[bool]
 	selectedBagSlot *core.Signal[int]
+	hoveredItem     *core.Signal[itemHoverTarget]
+	tooltipHeight   *core.Signal[core.Points]
+	viewportSize    core.Size
 	questOpen       *core.Signal[bool]
 	worldMapOpen    *core.Signal[bool]
 	skillOpen       *core.Signal[bool]
@@ -334,6 +337,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		bagTab:          core.NewSignal(cx, 0),
 		bagShowPouches:  core.NewSignal(cx, true),
 		selectedBagSlot: core.NewSignal(cx, 0),
+		hoveredItem:     core.NewSignal(cx, itemHoverTarget{}),
+		tooltipHeight:   core.NewSignal(cx, core.Points(160)),
+		viewportSize:    core.Size{Width: windowWidth, Height: windowHeight},
 		questOpen:       core.NewSignal(cx, false),
 		worldMapOpen:    core.NewSignal(cx, false),
 		skillOpen:       core.NewSignal(cx, false),
@@ -418,6 +424,7 @@ func (a *clientApp) closeAllModals() {
 	a.talentOpen.Set(false)
 	a.shopOpen.Set(false)
 	a.meterOpen.Set(false)
+	a.hoveredItem.Set(itemHoverTarget{})
 	a.dlgState.Set(&dialogueViewState{open: false})
 }
 
@@ -1223,6 +1230,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 		Style:     core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Background: skyColor, Overflow: core.Hidden},
 		OnLayout: func(b core.Bounds) {
 			if b.Size.Width > 0 && b.Size.Height > 0 {
+				a.viewportSize = b.Size
 				a.winStack.SetViewport(b.Size)
 			}
 		},
@@ -1332,6 +1340,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				},
 				Then: func(*core.Scope) core.Node { return a.dialogueOverlay() },
 			},
+			a.itemTooltipOverlay(),
 		},
 	}
 	a.actions.Attach(&root)

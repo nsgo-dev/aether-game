@@ -105,7 +105,7 @@ func (a *clientApp) bagModal() core.Node {
 	var lastClickAt time.Time
 
 	bagSlotCell := func(slotIdx int) core.Node {
-		return base.Button{
+		slotBtn := base.Button{
 			TestID: fmt.Sprintf("bag-slot-%d", slotIdx),
 			OnPress: func(ev core.PressEvent) {
 				now := time.Now()
@@ -201,6 +201,19 @@ func (a *clientApp) bagModal() core.Node {
 					},
 				},
 			},
+		}
+		return core.View{
+			Style: core.Style{Width: core.Pt(bagCellSize), Height: core.Pt(bagCellSize)},
+			OnMouseEnter: func(ev core.MouseEvent) {
+				a.setHoveredItem(itemHoverTarget{kind: hoverBagSlot, slotIdx: slotIdx, pos: ev.PagePosition})
+			},
+			OnMouseMove: func(ev core.MouseEvent) {
+				a.setHoveredItem(itemHoverTarget{kind: hoverBagSlot, slotIdx: slotIdx, pos: ev.PagePosition})
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				a.clearHoveredItem(hoverBagSlot, slotIdx)
+			},
+			Children: []core.Node{slotBtn},
 		}
 	}
 

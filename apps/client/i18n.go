@@ -168,8 +168,26 @@ var (
 		"frostweave-mantle":  "冰晶丝线织成的史诗披风，高额生命与法力。",
 		"sovereign-sigil":    "冰霜君主掉落的 5★ 寒霜纹章，顶级爆发饰品。",
 		"astral-greatsword":  "苍穹圣殿星尘熔铸的终极 5★ 圣剑，拥有最高战力加成。",
-		"astral-plate":       "天穹圣光加护的 5★ 圣铠，提供顶级生命与全属性。",
-		"crown-of-eternity":  "击败天穹裁决者的 5★ 永昼王冠，全能巅峰饰品。",
+		"astral-plate":           "天穹圣光加护的 5★ 圣铠，提供顶级生命与全属性。",
+		"crown-of-eternity":      "击败天穹裁决者的 5★ 永昼王冠，全能巅峰饰品。",
+		"starter-blade":          "蒙德制式轻盈短剑，初入风起大陆的随身武器。",
+		"starter-cuirass":        "柔韧的加固皮甲，适合圣殿斥候日常探索。",
+		"starter-charm":          "共鸣微风气息的罗盘饰物，轻盈步伐。",
+		"starlight-helm":         "镶嵌霜蓝星石的圣殿战盔，兼具防御与战力。",
+		"crescent-pendant":       "静谧星辉流转的弦月吊坠，平衡生命与法力。",
+		"lionheart-pauldrons":    "镌刻风狮徽记的翠金护肩，提升近战威势。",
+		"windwing-cloak":         "绣有风翼符文的绯红披风，令滑翔与疾行更为敏捷。",
+		"moonsilk-shirt":         "蒙德工坊织就的月丝礼服衬衣，轻薄舒适。",
+		"aether-order-tabard":    "以太骑士团荣誉战袍，彰显圣殿守护者身份。",
+		"mithril-bracers":        "刻有奥术回路的秘银护腕，引导元素流动。",
+		"dragonscale-gauntlets":  "龙鳞精制的分段护手，挥击迅捷有力。",
+		"obsidian-belt":          "嵌有暖珀星石的黑曜束带，稳固身形与体魄。",
+		"sanctum-greaves":        "受七神祝福的深蓝护腿，提供厚实生命加成。",
+		"silverwing-boots":       "羽翼般轻盈的银翼战靴，显著提升移动速度。",
+		"crimson-signet":         "赤焰淬炼的秘印之戒，强化攻势与耐力。",
+		"amethyst-band":          "涌动星流的紫晶指环，增幅法力储备与威力。",
+		"phoenix-ember-charm":    "散发炽热余烬的凤羽护符，持续鼓舞斗志。",
+		"astral-aegis-shield":    "星穹微光凝结的副手圆盾，守护前线阵脚。",
 	}
 	zhQuestTitles = map[string]string{
 		"Into the Aether Spire":          "踏入以太尖塔",
@@ -298,6 +316,49 @@ func zhItemRarity(bundle *data.Bundle, id string) (label string, border core.Col
 		return "2★ 优秀", core.RGB(0x22c55e), core.RGBA(0x064e3b, 0.40)
 	default:
 		return "材料", core.RGB(0x34d399), core.RGBA(0x064e3b, 0.40)
+	}
+}
+
+func zhEquipSlotLabel(equipKind string) string {
+	switch equipKind {
+	case "weapon":
+		return "主手武器"
+	case "armor":
+		return "胸甲"
+	case "trinket":
+		return "饰品 1"
+	case "head":
+		return "头盔"
+	case "neck":
+		return "项链"
+	case "shoulder":
+		return "护肩"
+	case "cloak":
+		return "披风"
+	case "shirt":
+		return "衬衣"
+	case "tabard":
+		return "战袍"
+	case "wrist":
+		return "护腕"
+	case "hands":
+		return "护手"
+	case "waist":
+		return "腰带"
+	case "legs":
+		return "护腿"
+	case "feet":
+		return "战靴"
+	case "ring1":
+		return "戒指 1"
+	case "ring2":
+		return "戒指 2"
+	case "trinket2":
+		return "饰品 2"
+	case "offhand":
+		return "副手"
+	default:
+		return "装备"
 	}
 }
 

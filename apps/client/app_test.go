@@ -941,6 +941,36 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if state.profileSig.Get().Equipped[3] != "starlight-helm" {
 		t.Fatalf("expected starter starlight-helm equipped in slot 3, got %q", state.profileSig.Get().Equipped[3])
 	}
+	// Hovering an equipped card displays the WoW item tooltip right beside the cursor inside the window.
+	app.Hover("id:char-equip-3")
+	app.Advance(time.Second / 30)
+	if !app.Exists("id:item-tooltip") {
+		t.Fatalf("expected hovering char-equip-3 to show item-tooltip")
+	}
+	cardB := app.Find("id:char-equip-3").Bounds()
+	tipB := app.Find("id:item-tooltip").Bounds()
+	if tipB.Origin.X < cardB.Origin.X || tipB.Origin.X > cardB.Origin.X+cardB.Size.Width+32 ||
+		tipB.Origin.Y < cardB.Origin.Y || tipB.Origin.Y > cardB.Origin.Y+cardB.Size.Height+32 {
+		t.Fatalf("expected item-tooltip near cursor over char-equip-3: card=%+v tip=%+v", cardB, tipB)
+	}
+	if got := app.Find("id:item-tooltip-name").Text; !strings.Contains(got, "星辉圣殿战盔") {
+		t.Fatalf("expected item-tooltip-name to contain 星辉圣殿战盔, got %q", got)
+	}
+	if got := app.Find("id:item-tooltip-hint").Text; !strings.Contains(got, "卸下") {
+		t.Fatalf("expected item-tooltip-hint to mention unequip, got %q", got)
+	}
+	// Hovering a right-column card keeps the tooltip strictly inside the game viewport (flips left if needed).
+	app.Hover("id:char-equip-10")
+	app.Advance(time.Second / 30)
+	rightTipB := app.Find("id:item-tooltip").Bounds()
+	if rightTipB.Origin.X < 0 || rightTipB.Origin.X+rightTipB.Size.Width > windowWidth {
+		t.Fatalf("expected right-column tooltip clamped inside viewport [0,%d], got %+v", int(windowWidth), rightTipB)
+	}
+	app.HoverOut()
+	app.Advance(time.Second / 30)
+	if app.Exists("id:item-tooltip") {
+		t.Fatalf("expected HoverOut to hide item-tooltip")
+	}
 	hpBefore := state.profileSig.Get().BonusHP
 	app.Press("id:char-equip-3")
 	unequipped := false
@@ -977,8 +1007,19 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if !state.charOpen.Get() || !state.bagOpen.Get() || state.winStack.TopID() != "bag" {
 		t.Fatalf("expected Bag open on top of Character Window: char=%v bag=%v top=%q", state.charOpen.Get(), state.bagOpen.Get(), state.winStack.TopID())
 	}
-	// Double-click helm in Bag to re-equip it onto Character Window slot 3!
+	// Hover helm in Bag to inspect its tooltip, then double-click to re-equip it onto slot 3!
 	helmSel := fmt.Sprintf("id:bag-slot-%d", helmBagSlot)
+	app.Hover(helmSel)
+	app.Advance(time.Second / 30)
+	if !app.Exists("id:item-tooltip") {
+		t.Fatalf("expected hovering %s in Bag to show item-tooltip", helmSel)
+	}
+	if got := app.Find("id:item-tooltip-name").Text; !strings.Contains(got, "星辉圣殿战盔") {
+		t.Fatalf("expected Bag tooltip name to contain 星辉圣殿战盔, got %q", got)
+	}
+	if got := app.Find("id:item-tooltip-hint").Text; !strings.Contains(got, "双击穿戴") {
+		t.Fatalf("expected Bag gear tooltip hint to mention 双击穿戴, got %q", got)
+	}
 	app.Press(helmSel)
 	app.Press(helmSel)
 	reEquipped := false
@@ -993,7 +1034,20 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if !reEquipped {
 		t.Fatalf("expected double-clicking starlight-helm in Bag to restore slot 3, got %q", state.profileSig.Get().Equipped[3])
 	}
-	// Double-clicking a consumable potion in Bag (slot 0 = health-potion) sends CmdUseBagSlot cleanly.
+	// Once the bag slot becomes empty after equipping, the tooltip auto-hides without stale text.
+	if app.Exists("id:item-tooltip") {
+		t.Fatalf("expected item-tooltip to hide once hovered bag slot becomes empty")
+	}
+	// Hovering & double-clicking a consumable potion in Bag (slot 0 = health-potion) shows tooltip & sends CmdUseBagSlot.
+	app.Hover("id:bag-slot-0")
+	app.Advance(time.Second / 30)
+	if !app.Exists("id:item-tooltip") || !strings.Contains(app.Find("id:item-tooltip-name").Text, "生命药剂") {
+		t.Fatalf("expected hovering bag-slot-0 to show 生命药剂 tooltip")
+	}
+	if got := app.Find("id:item-tooltip-hint").Text; !strings.Contains(got, "双击使用") {
+		t.Fatalf("expected potion tooltip hint to mention 双击使用, got %q", got)
+	}
+	app.HoverOut()
 	app.Press("id:bag-slot-0")
 	app.Press("id:bag-slot-0")
 	sawUseNotice := false

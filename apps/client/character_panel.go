@@ -222,7 +222,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						ContentFunc: func() string {
 							id := a.profileSig.Get().Equipped[slotIdx]
 							if id == "" {
-								return "在背包中点击对应装备穿戴"
+								return "在背包中双击对应装备穿戴"
 							}
 							if s := a.itemStatsLine(id); s != "" {
 								return "✦ " + s + " · 点击卸下"
@@ -282,7 +282,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			children = append(children, chev(">"))
 		}
 
-		return base.Button{
+		cardBtn := base.Button{
 			TestID: testID,
 			OnPress: func(core.PressEvent) {
 				if a.session == nil {
@@ -312,6 +312,19 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				}
 			},
 			Children: children,
+		}
+		return core.View{
+			Style: core.Style{Height: core.Pt(cardH)},
+			OnMouseEnter: func(ev core.MouseEvent) {
+				a.setHoveredItem(itemHoverTarget{kind: hoverEquipSlot, slotIdx: slotIdx, pos: ev.PagePosition})
+			},
+			OnMouseMove: func(ev core.MouseEvent) {
+				a.setHoveredItem(itemHoverTarget{kind: hoverEquipSlot, slotIdx: slotIdx, pos: ev.PagePosition})
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				a.clearHoveredItem(hoverEquipSlot, slotIdx)
+			},
+			Children: []core.Node{cardBtn},
 		}
 	}
 
