@@ -1582,22 +1582,33 @@ func TestCaptureMountVisualAudit(t *testing.T) {
 	app.Press("id:mount-close")
 	app.Advance(time.Second / 30)
 
-	// 2..6. Inspect all 5 mounts in real 3D Hub plaza
+	// 2..6. Inspect all 5 mounts IN MOTION (gallop / sprint / wing-flap / sword-qi) in Hub plaza
 	cases := []struct {
-		id   uint8
-		name string
+		id    uint8
+		name  string
+		speed float32
 	}{
-		{1, "02_mount_steed"},
-		{2, "03_mount_wolf"},
-		{3, "04_mount_broom"},
-		{4, "05_mount_sword"},
-		{5, "06_mount_phoenix"},
+		{1, "02_mount_steed_gallop", 9.5},
+		{2, "03_mount_wolf_sprint", 10.0},
+		{3, "04_mount_broom_fly", 9.5},
+		{4, "05_mount_sword_fly", 10.5},
+		{5, "06_mount_phoenix_flap", 11.0},
 	}
 	for _, tc := range cases {
 		state.summonMountCmd(tc.id)
 		waitFor(func() bool {
 			return state.hud.Get().mountedID == tc.id
 		}, "summoning "+tc.name)
+		// Drive realistic mid-gallop / mid-wingbeat locomotion speed so skeletal limb & wing animation is visibly verified.
+		peerID := state.session.PeerID()
+		for range 8 {
+			if pa, ok := state.renderer.peerAnims[peerID]; ok {
+				pa.smoothSpeed = tc.speed
+				pa.lastSimMoveSec = float32(time.Since(state.renderer.startTime).Seconds()) + 2.0
+			}
+			app.Advance(time.Second / 30)
+			time.Sleep(12 * time.Millisecond)
+		}
 		savePNG(tc.name)
 	}
 }

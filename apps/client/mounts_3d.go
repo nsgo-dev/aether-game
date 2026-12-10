@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/draw"
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
@@ -19,6 +20,19 @@ import (
 //go:embed assets/models/mounts/*.glb
 var embeddedMountsFS embed.FS
 
+type mountSkinnedPart struct {
+	mesh *render3d.GPUSkinnedMesh
+	mat  *render3d.GPUToonMaterial
+}
+
+type mountSkinnedGPU struct {
+	parts []mountSkinnedPart
+}
+
+func (m *mountSkinnedGPU) valid() bool {
+	return m != nil && len(m.parts) > 0
+}
+
 type mountVisualSpec struct {
 	fileName     string
 	scale        float32
@@ -31,7 +45,7 @@ type mountVisualSpec struct {
 	seatZ        float32
 	pose         toonchar.MountPose
 	shadowRadius float32
-	auraKind     uint8 // 0=none, 1=arcane, 2=crystal, 3=gold
+	auraKind     uint8 // 0=none, 1=arcane, 2=sword, 3=phoenix
 	brightBoost  float32
 }
 
@@ -41,24 +55,24 @@ var mountVisualSpecs = [6]mountVisualSpec{
 	{ // 1: Royal Armored Charger (圣殿战驹)
 		fileName:     "mount_steed.glb",
 		scale:        1.04,
-		gallopBob:    0.075,
-		gallopPitch:  0.060,
+		gallopBob:    0.055,
+		gallopPitch:  0.045,
 		seatY:        0.47,
 		seatZ:        -0.14,
 		pose:         toonchar.MountPoseStraddle,
 		shadowRadius: 1.24,
-		brightBoost:  1.35,
+		brightBoost:  1.95,
 	},
 	{ // 2: Frostmane Alpha Wolf (极寒霜狼)
 		fileName:     "mount_wolf.glb",
 		scale:        1.06,
-		gallopBob:    0.065,
-		gallopPitch:  0.055,
+		gallopBob:    0.050,
+		gallopPitch:  0.040,
 		seatY:        0.32,
 		seatZ:        0.10,
 		pose:         toonchar.MountPoseStraddle,
 		shadowRadius: 1.22,
-		brightBoost:  1.45,
+		brightBoost:  2.05,
 	},
 	{ // 3: Starlight Broom (星辉飞帚)
 		fileName:     "mount_broom.glb",
@@ -71,7 +85,7 @@ var mountVisualSpecs = [6]mountVisualSpec{
 		pose:         toonchar.MountPoseStraddle,
 		shadowRadius: 0.96,
 		auraKind:     1,
-		brightBoost:  1.0,
+		brightBoost:  1.05,
 	},
 	{ // 4: Celestial Greatsword (以太御剑)
 		fileName:     "mount_sword.glb",
@@ -84,20 +98,20 @@ var mountVisualSpecs = [6]mountVisualSpec{
 		pose:         toonchar.MountPoseSwordSurf,
 		shadowRadius: 1.05,
 		auraKind:     2,
-		brightBoost:  1.15,
+		brightBoost:  1.22,
 	},
 	{ // 5: Astral Phoenix (天穹星鸾)
 		fileName:     "mount_phoenix.glb",
 		scale:        1.06,
 		hoverBaseY:   0.72,
-		hoverAmp:     0.10,
+		hoverAmp:     0.06,
 		hoverFreq:    2.1,
 		seatY:        -0.27,
 		seatZ:        0.30,
 		pose:         toonchar.MountPoseStraddle,
 		shadowRadius: 1.38,
 		auraKind:     3,
-		brightBoost:  1.08,
+		brightBoost:  1.12,
 	},
 }
 
@@ -115,28 +129,29 @@ func mountVisualSpecFor(mountID uint8) (mountVisualSpec, bool) {
 func (r *toonRenderer) setupMountModels(
 	cx *core.Scope,
 	dev *gpu.Device,
-	envPipe *toonchar.EnvRenderer,
+	charPipe *toonchar.Renderer,
 	defaults *render3d.MaterialDefaults,
-	envRampTex *render3d.GPUTexture,
+	animeRampTex *render3d.GPUTexture,
 ) {
 	for id := uint8(1); id <= uint8(len(progression.MountCatalog)); id++ {
 		spec, ok := mountVisualSpecFor(id)
 		if !ok {
 			continue
 		}
-		r.mountModels[id] = loadMountPropGPU(cx, dev, envPipe, defaults, envRampTex, spec.fileName, spec.brightBoost)
+		r.mountModels[id] = loadMountSkinnedGPU(cx, dev, charPipe, defaults, animeRampTex, id, spec.fileName, spec.brightBoost)
 	}
 }
 
-func loadMountPropGPU(
+func loadMountSkinnedGPU(
 	cx *core.Scope,
 	dev *gpu.Device,
-	envPipe *toonchar.EnvRenderer,
+	charPipe *toonchar.Renderer,
 	defaults *render3d.MaterialDefaults,
-	envRampTex *render3d.GPUTexture,
+	animeRampTex *render3d.GPUTexture,
+	mountID uint8,
 	fileName string,
 	brightBoost float32,
-) *worldPropGPU {
+) *mountSkinnedGPU {
 	raw, err := embeddedMountsFS.ReadFile("assets/models/mounts/" + fileName)
 	if err != nil {
 		return nil
@@ -186,36 +201,38 @@ func loadMountPropGPU(
 		return gtex
 	}
 
-	out := &worldPropGPU{}
+	out := &mountSkinnedGPU{}
 	for mi, mesh := range doc.Meshes {
 		for pi, prim := range mesh.Primitives {
 			if len(prim.Positions) == 0 {
 				continue
 			}
-			var rm render3d.Mesh
-			rm.Positions = append([]math3d.Vec3(nil), prim.Positions...)
+			var sm render3d.SkinnedMesh
+			sm.Positions = append([]math3d.Vec3(nil), prim.Positions...)
 			if len(prim.Normals) == len(prim.Positions) {
-				rm.Normals = append([]math3d.Vec3(nil), prim.Normals...)
+				sm.Normals = append([]math3d.Vec3(nil), prim.Normals...)
 			} else {
-				rm.Normals = make([]math3d.Vec3, len(prim.Positions))
-				for i := range rm.Normals {
-					rm.Normals[i] = math3d.Vec3Up()
+				sm.Normals = make([]math3d.Vec3, len(prim.Positions))
+				for i := range sm.Normals {
+					sm.Normals[i] = math3d.Vec3Up()
 				}
 			}
 			if len(prim.TexCoords0) == len(prim.Positions) {
-				rm.UVs = append([]math3d.Vec2(nil), prim.TexCoords0...)
+				sm.UVs = append([]math3d.Vec2(nil), prim.TexCoords0...)
 			} else {
-				rm.UVs = make([]math3d.Vec2, len(prim.Positions))
+				sm.UVs = make([]math3d.Vec2, len(prim.Positions))
 			}
 			if len(prim.Indices) > 0 {
-				rm.Indices = append([]uint32(nil), prim.Indices...)
+				sm.Indices = append([]uint32(nil), prim.Indices...)
 			} else {
-				rm.Indices = make([]uint32, len(prim.Positions))
+				sm.Indices = make([]uint32, len(prim.Positions))
 				for i := range prim.Positions {
-					rm.Indices[i] = uint32(i)
+					sm.Indices[i] = uint32(i)
 				}
 			}
-			gm, err := render3d.UploadMesh(cx, dev, rm, render3d.MeshUpload{
+			sm.Joints, sm.Weights = toonchar.SkinMountVertices(mountID, sm.Positions)
+
+			gm, err := render3d.UploadSkinnedMesh(cx, dev, sm, render3d.MeshUpload{
 				Label:    fmt.Sprintf("mount.%s.m%d.p%d", fileName, mi, pi),
 				Retained: true,
 			})
@@ -223,15 +240,10 @@ func loadMountPropGPU(
 				continue
 			}
 			baseCol := [4]float32{1, 1, 1, 1}
-			alphaCut := float32(0)
 			if prim.Material >= 0 && prim.Material < len(doc.Materials) {
-				mat := doc.Materials[prim.Material]
-				bf := mat.BaseColorFactor
+				bf := doc.Materials[prim.Material].BaseColorFactor
 				if bf.X > 0 || bf.Y > 0 || bf.Z > 0 || bf.W > 0 {
 					baseCol = [4]float32{bf.X, bf.Y, bf.Z, bf.W}
-				}
-				if mat.AlphaMode == "MASK" || mat.AlphaMode == "BLEND" {
-					alphaCut = 0.38
 				}
 			}
 			if brightBoost > 0 {
@@ -239,21 +251,22 @@ func loadMountPropGPU(
 				baseCol[1] *= brightBoost
 				baseCol[2] *= brightBoost
 			}
-			em, err := envPipe.NewMaterial(cx, dev, defaults, toonchar.EnvMaterialDesc{
-				BaseColor:    baseCol,
-				BaseTexture:  getTex(prim.Material),
-				RampTexture:  envRampTex,
-				ShadowColor:  [3]float32{0.66, 0.70, 0.84},
-				RimColor:     [3]float32{0.52, 0.72, 0.94},
-				RimPower:     2.8,
-				SpecStrength: 0.28,
-				FogStrength:  0.60,
-				AlphaCutoff:  alphaCut,
-			}, fmt.Sprintf("mount.%s.mat.%d.%d", fileName, mi, pi))
+			tm := render3d.DefaultToonMaterial()
+			tm.BaseColorFactor = baseCol
+			tm.BaseColorTexture = getTex(prim.Material)
+			tm.RampTexture = animeRampTex
+			tm.SpecularColor = [3]float32{0.20, 0.22, 0.26}
+			tm.SpecularThreshold = 0.78
+			tm.RimColor = [3]float32{0.34, 0.54, 0.78}
+			tm.RimThreshold = 0.74
+			tm.OutlineWidth = 0
+			tm.OutlineClipSpace = false
+
+			gmat, err := charPipe.NewMaterial(cx, dev, defaults, tm, fmt.Sprintf("mount.%s.mat.%d.%d", fileName, mi, pi))
 			if err != nil {
 				continue
 			}
-			out.parts = append(out.parts, worldPropPart{mesh: gm, mat: em})
+			out.parts = append(out.parts, mountSkinnedPart{mesh: gm, mat: gmat})
 		}
 	}
 	if len(out.parts) == 0 {
@@ -287,19 +300,22 @@ func computeMountTransforms(
 	var liftY, pitchX, bankZ float32
 	if spec.hoverBaseY > 0 {
 		liftY = spec.hoverBaseY + spec.hoverAmp*float32(math.Sin(float64(elapsedSec*spec.hoverFreq)))
-		pitchX = 0.045 * moveFactor
-		bankZ = -yawVel * 0.14
+		pitchX = 0.055 * moveFactor
+		bankZ = -yawVel * 0.16
+		if mountID == 4 {
+			// Subtle floating sword hover sway even while stationary.
+			bankZ += 0.035 * float32(math.Sin(float64(elapsedSec*1.8))) * (1 - moveFactor*0.5)
+		}
 	} else {
-		// Rhythmic gallop bounce & pitch on ground steeds/wolves.
 		phase := float64(elapsedSec * 9.5)
 		liftY = float32(math.Abs(math.Sin(phase))) * spec.gallopBob * moveFactor
 		pitchX = float32(math.Sin(phase)) * spec.gallopPitch * moveFactor
-		bankZ = -yawVel * 0.08
+		bankZ = -yawVel * 0.09
 	}
-	if bankZ > 0.24 {
-		bankZ = 0.24
-	} else if bankZ < -0.24 {
-		bankZ = -0.24
+	if bankZ > 0.26 {
+		bankZ = 0.26
+	} else if bankZ < -0.26 {
+		bankZ = -0.26
 	}
 
 	mountBase := math3d.Translate(math3d.Vec3{X: px, Y: py + liftY, Z: pz}).
@@ -314,29 +330,39 @@ func computeMountTransforms(
 	return mountMat, riderMat, spec, true
 }
 
-func (r *toonRenderer) appendMountDraws(mountID uint8, mountMat math3d.Mat4, px, py, pz, camYaw, elapsedSec float32, spec mountVisualSpec) {
-	if mountID < 1 || int(mountID) >= len(r.mountModels) {
+func (r *toonRenderer) appendMountDraws(
+	dev *gpu.Device,
+	animState *peerAnimState,
+	dt time.Duration,
+	mountID uint8,
+	mountMat math3d.Mat4,
+	px, py, pz, yaw, camYaw, speed, yawVel, elapsedSec float32,
+	airborne bool,
+	spec mountVisualSpec,
+) {
+	if mountID < 1 || int(mountID) >= len(r.mountModels) || animState == nil || animState.mountAnim == nil || animState.mountPalette == nil {
 		return
 	}
 	prop := r.mountModels[mountID]
 	if !prop.valid() {
 		return
 	}
+
+	joints := animState.mountAnim.Update(mountID, dt, mountMat, speed, yawVel, airborne, elapsedSec)
+	if err := animState.mountPalette.Update(dev, joints); err != nil {
+		return
+	}
 	for _, part := range prop.parts {
-		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-			Mesh:      part.mesh,
-			Material:  part.mat,
-			Transform: mountMat,
-			Blend:     toonchar.EnvOpaque,
-		})
-		r.shadowCasters = append(r.shadowCasters, shadowCaster{
-			mesh:      part.mesh,
-			transform: mountMat,
+		r.charDraws = append(r.charDraws, toonchar.Draw{
+			Mesh:        part.mesh,
+			Material:    part.mat,
+			SkinPalette: animState.mountPalette,
 		})
 	}
 	if r.vfxOff || spec.auraKind == 0 {
 		return
 	}
+
 	// Delicate feathered starlight dust motes orbiting beneath hovering mounts.
 	orbitR := spec.shadowRadius * 0.68
 	for k := range 5 {
@@ -354,4 +380,29 @@ func (r *toonRenderer) appendMountDraws(mountID uint8, mountMat math3d.Mat4, px,
 			Blend: toonchar.EnvAdditive,
 		})
 	}
+
+	// Celestial Greatsword: orbiting emerald-cyan immortal sword-qi crystal shards around the blade!
+	if spec.auraKind == 2 {
+		for k := range 4 {
+			ang := float64(elapsedSec*3.2) + float64(k)*(math.Pi/2.0)
+			lx := float32(math.Cos(ang)) * 0.42
+			ly := 0.14 + float32(math.Sin(ang))*0.24
+			lz := -0.35 + float32(math.Sin(ang*0.5+float64(k)))*0.55
+			mat := r.matCrystal
+			if k%2 == 1 {
+				mat = r.matHealFX
+			}
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:     r.crystalMesh,
+				Material: mat,
+				Transform: mountMat.
+					Mul(math3d.Translate(math3d.Vec3{X: lx, Y: ly, Z: lz})).
+					Mul(math3d.RotateX(math.Pi / 2)).
+					Mul(math3d.RotateY(elapsedSec * 4.0)).
+					Mul(math3d.Scale(math3d.Vec3{X: 0.045, Y: 0.16, Z: 0.045})),
+				Blend: toonchar.EnvOpaque,
+			})
+		}
+	}
+	_ = yaw
 }

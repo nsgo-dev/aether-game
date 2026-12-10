@@ -90,6 +90,8 @@ type peerAnimState struct {
 	animator       *toonchar.Animator
 	vrmAnim        *toonchar.VRMAnimator
 	palette        *render3d.GPUSkinPalette
+	mountAnim      *toonchar.MountAnimator
+	mountPalette   *render3d.GPUSkinPalette
 	trail          *render3d.Trail
 	prevX          float32
 	prevY          float32
@@ -191,7 +193,7 @@ type toonRenderer struct {
 	propTreeGreen    *worldPropGPU
 	propTreeSakura   *worldPropGPU
 	propBush         *worldPropGPU
-	mountModels      [6]*worldPropGPU
+	mountModels      [6]*mountSkinnedGPU
 	genshinSlimeMesh *render3d.GPUMesh
 	matSlimeHydro    *toonchar.EnvMaterial
 	matSlimeAnemo    *toonchar.EnvMaterial
@@ -820,7 +822,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return err
 	}
 	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex, cpuMeshes)
-	r.setupMountModels(cx, dev, envPipe, defaults, envRampTex)
+	r.setupMountModels(cx, dev, charPipe, defaults, animeRampTex)
 	if err := r.buildStaticProps(); err != nil {
 		return err
 	}
@@ -1061,6 +1063,13 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 	if err != nil {
 		return nil, err
 	}
+	mountPal, err := render3d.NewGPUSkinPalette(r.cx, dev, render3d.SkinPaletteOptions{
+		Label:    fmt.Sprintf("aether.mount.skin.%d", peer),
+		Retained: true,
+	})
+	if err != nil {
+		return nil, err
+	}
 	tr := render3d.NewTrail(render3d.TrailConfig{
 		MaxPoints:   28,
 		Lifetime:    380 * time.Millisecond,
@@ -1081,9 +1090,11 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 		customAnim = toonchar.NewAnimator(r.rigBundle)
 	}
 	st := &peerAnimState{
-		animator: customAnim,
-		palette:  pal,
-		trail:    tr,
+		animator:     customAnim,
+		palette:      pal,
+		mountAnim:    toonchar.NewMountAnimator(),
+		mountPalette: mountPal,
+		trail:        tr,
 	}
 	r.peerAnims[peer] = st
 	return st, nil
@@ -1831,7 +1842,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		shadowRadius := float32(0.72)
 		if p.MountID > 0 {
 			if mountMat, riderMat, spec, ok := computeMountTransforms(p.MountID, p.X, p.Y, p.Z, p.Yaw, bodyScale, speed, yawVel, elapsedSec); ok {
-				r.appendMountDraws(p.MountID, mountMat, p.X, groundY, p.Z, camYaw, elapsedSec, spec)
+				r.appendMountDraws(dev, animState, dt, p.MountID, mountMat, p.X, groundY, p.Z, p.Yaw, camYaw, speed, yawVel, elapsedSec, airborne, spec)
 				worldMat = riderMat
 				mountPose = spec.pose
 				shadowRadius = spec.shadowRadius
