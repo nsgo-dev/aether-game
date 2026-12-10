@@ -730,16 +730,21 @@ func LoadKilnOffhandGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponP
 		offScale = 1.02 * scale
 		offset = math3d.Vec3{X: 0.125, Y: 0.115, Z: 0.085}
 		rot = math3d.RotateY(0.65).Mul(math3d.RotateX(0.32)).Mul(math3d.RotateZ(-0.22))
-	case "badge", "spikes", "square":
-		// Ornate radiant kite / spiked / royal tower shield held crisply on outer left hand.
-		offScale = 0.96 * scale
-		offset = math3d.Vec3{X: 0.095, Y: 0.020, Z: 0.042}
-		rot = math3d.RotateY(0.72).Mul(math3d.RotateX(-0.08)).Mul(math3d.RotateZ(0.06))
+	case "square":
+		// Royal Tower Shield: commanding full-size paladin shield (~46x68cm) clearing wide dresses.
+		offScale = 1.54 * scale
+		offset = math3d.Vec3{X: 0.128, Y: 0.085, Z: 0.056}
+		rot = math3d.RotateY(0.68).Mul(math3d.RotateX(-0.06)).Mul(math3d.RotateZ(0.05))
+	case "badge", "spikes":
+		// Ornate radiant kite / spiked heater shield (~43x55cm) held crisply on outer left arm.
+		offScale = 1.42 * scale
+		offset = math3d.Vec3{X: 0.122, Y: 0.065, Z: 0.052}
+		rot = math3d.RotateY(0.70).Mul(math3d.RotateX(-0.07)).Mul(math3d.RotateZ(0.05))
 	default:
-		// Round buckler shield (round, barbarian) held on the outer left hand facing outward-front.
-		offScale = 0.98 * scale
-		offset = math3d.Vec3{X: 0.090, Y: 0.020, Z: 0.038}
-		rot = math3d.RotateY(0.72).Mul(math3d.RotateX(-0.08)).Mul(math3d.RotateZ(0.06))
+		// Round buckler shield (round, barbarian, ~44cm diameter) held on the outer left arm facing outward-front.
+		offScale = 1.38 * scale
+		offset = math3d.Vec3{X: 0.116, Y: 0.055, Z: 0.048}
+		rot = math3d.RotateY(0.70).Mul(math3d.RotateX(-0.07)).Mul(math3d.RotateZ(0.05))
 	}
 
 	desiredIdle := math3d.Translate(idleHandPos.Add(offset)).
