@@ -2617,3 +2617,125 @@ func TestNPCSystemDialogueTrainerShopAndPatrolUI(t *testing.T) {
 	}, "repurchasing item from Buyback")
 	app.Press("id:shop-close")
 }
+
+func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "quest-system-ui-room",
+			name:          "星谕旅者",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return state.hasSnap && p != nil && len(p.Quests) == 20
+	}, "initial profile sync with 20 quests")
+
+	// 1. Live HUD Quest Tracker displays real active Main Story + live tracked Daily/World rows.
+	vm := state.hud.Get()
+	if vm.mainQuestTitle == "" || vm.trackedQuestCount < 2 {
+		t.Fatalf("expected live HUD tracker with main quest + 2 tracked quests, got title=%q count=%d", vm.mainQuestTitle, vm.trackedQuestCount)
+	}
+	if app.Find("id:quest-tracker-sub-0") == nil || app.Find("id:quest-tracker-sub-1") == nil {
+		t.Fatal("expected live tracked commission sub-rows in HUD tracker")
+	}
+
+	// 2. Open Quest Log modal -> verify all 6 category filter pills + 20-quest catalog.
+	app.Press("id:dock-quest")
+	app.Advance(time.Second / 30)
+	if app.Find("id:quest-modal") == nil || app.Find("id:quest-row-conquer-astral") == nil {
+		t.Fatal("expected quest-modal and quest-row-conquer-astral")
+	}
+	for i := range 6 {
+		if app.Find(fmt.Sprintf("id:quest-cat-%d", i)) == nil {
+			t.Fatalf("missing category pill quest-cat-%d", i)
+		}
+	}
+
+	// 3. Switch to Side Quests (cat 2) -> Accept side-trainer-visit -> Talk to ClassTrainer + Blessing -> Claim!
+	app.Press("id:quest-cat-2")
+	app.Advance(time.Second / 30)
+	if app.Find("id:quest-accept-side-trainer-visit") == nil {
+		t.Fatal("expected Accept button for side-trainer-visit")
+	}
+	app.Press("id:quest-accept-side-trainer-visit")
+	waitFor(func() bool {
+		qv, ok := findQuestViewByID(state.profileSig.Get(), "side-trainer-visit", "")
+		return ok && qv.State == protocol.QuestStateActive
+	}, "side-trainer-visit to become Active")
+
+	// Simulate talking to ClassTrainer (TownNPCs[4]) + receiving Trainer Sanctuary Blessing.
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActTalkNPCBase + 4})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTrainerAction, Arg: protocol.TrainerActGrantBlessing})
+	waitFor(func() bool {
+		qv, ok := findQuestViewByID(state.profileSig.Get(), "side-trainer-visit", "")
+		return ok && qv.State == protocol.QuestStateReadyClaim
+	}, "side-trainer-visit to reach ReadyClaim")
+	if app.Find("id:quest-claim-side-trainer-visit") == nil {
+		t.Fatal("expected Claim Reward button for completed side-trainer-visit")
+	}
+	goldBefore := state.profileSig.Get().Gold
+	app.Press("id:quest-claim-side-trainer-visit")
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		qv, ok := findQuestViewByID(p, "side-trainer-visit", "")
+		return ok && qv.State == protocol.QuestStateClaimed && p.Gold > goldBefore
+	}, "claiming side-trainer-visit rewards")
+
+	// 4. Switch to Daily Commissions (cat 3) -> Accept All Daily -> Abandon one -> Refresh Daily!
+	app.Press("id:quest-cat-3")
+	app.Advance(time.Second / 30)
+	app.Press("id:quest-daily-accept-all")
+	waitFor(func() bool {
+		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily)
+		return active == 4
+	}, "accepting all 4 daily commissions")
+	app.Press("id:quest-daily-refresh")
+	waitFor(func() bool {
+		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily)
+		return active == 0
+	}, "refreshing daily commissions back to Available")
+
+	// 5. Switch to Weekly Challenges (cat 4) -> Accept All Weekly.
+	app.Press("id:quest-cat-4")
+	app.Advance(time.Second / 30)
+	app.Press("id:quest-weekly-accept-all")
+	waitFor(func() bool {
+		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWeekly)
+		return active == 3
+	}, "accepting all 3 weekly challenges")
+
+	// 6. Switch to World Quests (cat 5) -> Accept All World -> Verify Fast-Travel button exists!
+	app.Press("id:quest-cat-5")
+	app.Advance(time.Second / 30)
+	app.Press("id:quest-world-accept-all")
+	waitFor(func() bool {
+		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWorld)
+		return active == 3
+	}, "accepting all 3 world quests")
+	if app.Find("id:quest-go-world-dragonfrost-boss") == nil {
+		t.Fatal("expected Fast-Travel button quest-go-world-dragonfrost-boss on active World Quest")
+	}
+	app.Press("id:quest-close")
+}

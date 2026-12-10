@@ -3,6 +3,8 @@ package progression
 import (
 	"fmt"
 	"strings"
+
+	"github.com/nsgo-dev/game/pkg/quest"
 )
 
 const (
@@ -272,6 +274,7 @@ func (p *Profile) GuildCheckIn() (leveled bool, err error) {
 	p.Guild.Contrib += 60
 	p.Guild.Funds += 50
 	p.Gold += 20
+	p.RecordQuestEvent(quest.Collected{Item: "social-act", Amount: 1}.Event())
 	return p.addGuildXP(60), nil
 }
 

@@ -6,11 +6,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
-	"github.com/nsgo-dev/game/pkg/quest"
 )
 
 const (
@@ -979,6 +979,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdMountAction:
 		w.handleMountAction(p, cmd.Arg)
+
+	case protocol.CmdQuestAction:
+		w.handleQuestAction(p, cmd.Arg)
 	}
 }
 
@@ -1410,24 +1413,18 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		}
 	}
 
-	var quests []protocol.QuestView
+	quests := make([]protocol.QuestView, 0, len(w.bundle.Quests.Quests))
 	for _, q := range w.bundle.Quests.Quests {
-		st := prof.Quests.State(q.ID)
-		if st == quest.Inactive {
-			continue
-		}
-		var parts []string
-		for _, obj := range prof.Quests.Objectives(q.ID) {
-			txt := obj.Text
-			if txt == "" {
-				txt = obj.Target
-			}
-			parts = append(parts, fmt.Sprintf("%s %d/%d", txt, obj.Progress, obj.Required))
-		}
+		meta := data.MetaForQuest(q.ID)
+		st := prof.QuestStateOf(q.ID)
 		quests = append(quests, protocol.QuestView{
+			ID:        q.ID,
+			Category:  uint8(meta.Category),
 			Title:     q.Title,
-			Summary:   strings.Join(parts, " · "),
-			Completed: st == quest.Completed,
+			Summary:   prof.QuestSummaryText(q),
+			State:     st,
+			Completed: st == protocol.QuestStateClaimed,
+			Tracked:   prof.IsQuestTracked(q.ID),
 		})
 	}
 
@@ -1539,6 +1536,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Bank:                bank,
 		BankGold:            uint32(max(0, prof.BankGold)),
 		Buyback:             buildBuybackViews(prof),
+		DailyBonusClaimed:   prof.DailyBonusClaimed,
 	}
 }
 

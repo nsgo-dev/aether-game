@@ -250,7 +250,7 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 
 func (w *World) awardWildMobKill(m *wildMobState) {
 	if p, ok := w.players[m.lastAttacker]; ok && !p.isBot && p.profile != nil {
-		res := p.profile.OnOverworldKill(m.camp.Gold, m.camp.XP, m.camp.Shards)
+		res := p.profile.OnOverworldKillCamp(m.camp.ID, m.camp.Kind, m.camp.Gold, m.camp.XP, m.camp.Shards)
 		// Roll real overworld monster item drops and spawn glowing 3D ground loot drops.
 		drops := p.profile.RollOverworldDrops(m.camp.Kind)
 		for i, d := range drops {

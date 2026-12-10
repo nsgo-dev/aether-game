@@ -5,6 +5,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/quest"
 )
 
 // BuybackRecord holds one recently sold stack that can be repurchased from the Merchant.
@@ -78,6 +79,7 @@ func (p *Profile) BuyShopIndexQty(idx, qty int) (string, int, error) {
 	}
 	spent := entry.Price * added
 	p.Gold -= spent
+	p.RecordQuestEvent(quest.Collected{Item: "shop-purchase", Amount: added}.Event())
 	name := def.Name
 	if name == "" {
 		name = entry.Item

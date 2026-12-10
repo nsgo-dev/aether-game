@@ -207,9 +207,12 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 			{Slot: 1, ItemID: "windsong-signet", Count: 1},
 		},
 		Quests: []protocol.QuestView{
-			{Title: "Silence the Sentinel", Summary: "Defeat Aether Sentinel 1/1", Completed: true},
+			{ID: "slay-sentinel", Category: 0, Title: "Silence the Sentinel", Summary: "Defeat Aether Sentinel 1/1", State: protocol.QuestStateClaimed, Completed: true, Tracked: true},
+			{ID: "daily-wild-patrol", Category: 2, Title: "风起草原巡逻", Summary: "击败 3 只野外怪物 (2/3)", State: protocol.QuestStateActive, Completed: false, Tracked: true},
+			{ID: "world-dragonfrost-boss", Category: 4, Title: "龙脊寒霜巨兽", Summary: "击败龙脊雪原世界首领 (1/1)", State: protocol.QuestStateReadyClaim, Completed: false, Tracked: false},
 		},
-		LastNotice: "Loot: Aether Relic",
+		DailyBonusClaimed: true,
+		LastNotice:        "Loot: Aether Relic",
 	}
 	gotProf, err := protocol.DecodeProfile(protocol.EncodeProfile(prof))
 	if err != nil {

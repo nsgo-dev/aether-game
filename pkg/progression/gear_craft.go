@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/quest"
 )
 
 // GearSlotCategory classifies each of the 18 paperdoll slots into the three
@@ -554,6 +555,7 @@ func (p *Profile) EnchantSlot(slotIdx int, enchantID uint8) (EnchantDef, error) 
 	}
 	p.Gold -= e.GoldCost
 	p.Enchants[slotIdx] = enchantID
+	p.RecordQuestEvent(quest.Collected{Item: "gear-refine", Amount: 1}.Event())
 	return e, nil
 }
 
@@ -600,6 +602,7 @@ func (p *Profile) SocketGem(slotIdx int, gemID uint8) (GemDef, bool, error) {
 		}
 	}
 	p.Gems[slotIdx] = gemID
+	p.RecordQuestEvent(quest.Collected{Item: "gear-refine", Amount: 1}.Event())
 	return g, usedBag, nil
 }
 

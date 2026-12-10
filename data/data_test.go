@@ -37,8 +37,21 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if bundle.Loot == nil {
 		t.Fatal("expected compiled loot library")
 	}
-	if len(bundle.Quests.Quests) != 6 {
-		t.Fatalf("quests count = %d, want 6", len(bundle.Quests.Quests))
+	if len(bundle.Quests.Quests) != 20 {
+		t.Fatalf("quests count = %d, want 20 across all 5 categories", len(bundle.Quests.Quests))
+	}
+	var catCounts [5]int
+	for _, q := range bundle.Quests.Quests {
+		meta, ok := data.QuestCatalogMeta[q.ID]
+		if !ok {
+			t.Fatalf("quest %q missing from data.QuestCatalogMeta", q.ID)
+		}
+		catCounts[meta.Category]++
+	}
+	for cat, wantMin := range [5]int{6, 4, 4, 3, 3} {
+		if catCounts[cat] < wantMin {
+			t.Fatalf("quest category %d count = %d, want >= %d", cat, catCounts[cat], wantMin)
+		}
 	}
 	if len(bundle.Encounters.Encounters) != 3 {
 		t.Fatalf("encounters count = %d, want 3", len(bundle.Encounters.Encounters))

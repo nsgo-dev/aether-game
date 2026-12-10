@@ -54,6 +54,13 @@ type appOptions struct {
 	serverPeer    netplay.PeerID
 }
 
+type trackedQuestRow struct {
+	cat      uint8
+	title    string
+	progress string
+	ready    bool
+}
+
 type hudViewModel struct {
 	connected         bool
 	mode              string
@@ -89,6 +96,10 @@ type hudViewModel struct {
 	bannerLine        string
 	phaseBanner       string
 	questLine         string
+	mainQuestTitle    string
+	trackedQuests     [2]trackedQuestRow
+	trackedQuestCount int
+	readyQuestCount   int
 	npcPrompt         string
 	nearbyLootPrompt  string
 	nearbyLootCount   int
@@ -197,6 +208,7 @@ type clientApp struct {
 	viewportSize    core.Size
 	questOpen       *core.Signal[bool]
 	questTab        *core.Signal[int]
+	questCatFilter  *core.Signal[int] // 0=全部, 1=主线, 2=支线, 3=日常, 4=周常, 5=世界
 	achVer          *core.Signal[int]
 	worldMapOpen    *core.Signal[bool]
 	skillOpen       *core.Signal[bool]
@@ -513,6 +525,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		viewportSize:    core.Size{Width: windowWidth, Height: windowHeight},
 		questOpen:       core.NewSignal(cx, false),
 		questTab:        core.NewSignal(cx, 0),
+		questCatFilter:  core.NewSignal(cx, 0),
 		achVer:          core.NewSignal(cx, 0),
 		worldMapOpen:    core.NewSignal(cx, false),
 		skillOpen:       core.NewSignal(cx, false),
@@ -1161,12 +1174,14 @@ func (a *clientApp) finishStep() {
 					a.renderer.particles.SpawnCelebrationBurst(hx, hy, hz)
 				} else {
 					for _, qv := range prof.Quests {
-						if !qv.Completed {
+						isDone := qv.State == protocol.QuestStateReadyClaim || qv.State == protocol.QuestStateClaimed
+						if !isDone {
 							continue
 						}
 						wasDone := false
 						for _, oldQ := range a.lastProfile.Quests {
-							if oldQ.Title == qv.Title && oldQ.Completed {
+							oldDone := oldQ.State == protocol.QuestStateReadyClaim || oldQ.State == protocol.QuestStateClaimed
+							if oldQ.ID == qv.ID && oldDone {
 								wasDone = true
 								break
 							}
@@ -1519,6 +1534,7 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		a.FriendAffinityTotal != b.FriendAffinityTotal ||
 		a.RandomClears != b.RandomClears ||
 		a.DailyRandomClaimed != b.DailyRandomClaimed ||
+		a.DailyBonusClaimed != b.DailyBonusClaimed ||
 		a.UnlockedMounts != b.UnlockedMounts ||
 		a.SelectedMount != b.SelectedMount ||
 		a.BankGold != b.BankGold ||
@@ -1666,6 +1682,10 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.bannerLine != b.bannerLine ||
 		a.phaseBanner != b.phaseBanner ||
 		a.questLine != b.questLine ||
+		a.mainQuestTitle != b.mainQuestTitle ||
+		a.trackedQuestCount != b.trackedQuestCount ||
+		a.trackedQuests != b.trackedQuests ||
+		a.readyQuestCount != b.readyQuestCount ||
 		a.npcPrompt != b.npcPrompt ||
 		a.nearbyLootPrompt != b.nearbyLootPrompt ||
 		a.nearbyLootCount != b.nearbyLootCount ||
@@ -1926,7 +1946,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	vm.level = 1
 	vm.nextXP = 150
 	if hasProf {
-		vm.questLine = formatQuestTracker(prof)
+		vm.mainQuestTitle, vm.questLine, vm.trackedQuests, vm.trackedQuestCount, vm.readyQuestCount = buildQuestTrackerVM(prof)
 		if prof.Level > 0 {
 			vm.level = prof.Level
 		}
@@ -2209,21 +2229,86 @@ func formatChatFeed(log []protocol.ChatMessage) string {
 	return strings.Join(lines, "\n")
 }
 
-func formatQuestTracker(prof protocol.ProfileUpdate) string {
-	var lines []string
+func buildQuestTrackerVM(prof protocol.ProfileUpdate) (mainTitle, mainLine string, tracked [2]trackedQuestRow, trackedCount int, readyCount int) {
+	mainTitle = "以太主线"
 	for _, q := range prof.Quests {
-		if q.Completed {
-			continue
+		if q.State == protocol.QuestStateReadyClaim {
+			readyCount++
 		}
-		lines = append(lines, fmt.Sprintf("· %s (%s)", zhQuestTitle(q.Title), zhQuestSummary(q.Summary)))
-		if len(lines) >= 3 {
-			break
+		if q.Category == uint8(data.QuestCatMain) && mainLine == "" &&
+			(q.State == protocol.QuestStateActive || q.State == protocol.QuestStateReadyClaim) {
+			mainTitle = zhQuestTitle(q.Title)
+			mainLine = zhQuestSummary(q.Summary)
 		}
 	}
-	if len(lines) == 0 && len(prof.Quests) > 0 {
-		lines = append(lines, fmt.Sprintf("已完成 %d 项任务 · 按 L 查看", len(prof.Quests)))
+	if mainLine == "" {
+		mainClaimed, mainTotal := 0, 0
+		for _, q := range prof.Quests {
+			if q.Category == uint8(data.QuestCatMain) {
+				mainTotal++
+				if q.State == protocol.QuestStateClaimed {
+					mainClaimed++
+				}
+			}
+		}
+		if mainTotal > 0 && mainClaimed == mainTotal {
+			mainTitle = "主线全章达成"
+			mainLine = fmt.Sprintf("已完成全部 %d 章主线 · 按 L 查看委托", mainTotal)
+		} else {
+			mainLine = "前往晨曦港推进主线 · 按 L 查看"
+		}
 	}
-	return strings.Join(lines, "\n")
+
+	// Pick up to 2 live non-main quests to show beneath Main Story:
+	// Priority: 1) ReadyClaim, 2) Tracked Active, 3) Any Active Daily/Weekly/World/Side.
+	used := make(map[string]bool)
+	addRow := func(q protocol.QuestView) {
+		if trackedCount >= 2 || used[q.ID] {
+			return
+		}
+		used[q.ID] = true
+		prog := compactQuestProgress(q)
+		tracked[trackedCount] = trackedQuestRow{
+			cat:      q.Category,
+			title:    zhQuestTitle(q.Title),
+			progress: prog,
+			ready:    q.State == protocol.QuestStateReadyClaim,
+		}
+		trackedCount++
+	}
+	for _, q := range prof.Quests {
+		if q.Category != uint8(data.QuestCatMain) && q.State == protocol.QuestStateReadyClaim {
+			addRow(q)
+		}
+	}
+	for _, q := range prof.Quests {
+		if q.Category != uint8(data.QuestCatMain) && q.State == protocol.QuestStateActive && q.Tracked {
+			addRow(q)
+		}
+	}
+	for _, q := range prof.Quests {
+		if q.Category != uint8(data.QuestCatMain) && q.State == protocol.QuestStateActive {
+			addRow(q)
+		}
+	}
+	return mainTitle, mainLine, tracked, trackedCount, readyCount
+}
+
+func compactQuestProgress(q protocol.QuestView) string {
+	if q.State == protocol.QuestStateReadyClaim {
+		return "可领奖!"
+	}
+	if q.State == protocol.QuestStateClaimed {
+		return "已完成 ✓"
+	}
+	// Extract the first "(x/y)" progress token if present for crisp right-aligned readout.
+	s := q.Summary
+	if l := strings.IndexByte(s, '('); l >= 0 {
+		if r := strings.IndexByte(s[l:], ')'); r > 1 {
+			return s[l+1 : l+r]
+		}
+	}
+	return "进行中"
 }
 
 func (a *clientApp) onMouseDown(ev core.MouseButtonEvent) {

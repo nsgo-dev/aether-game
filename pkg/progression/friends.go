@@ -3,6 +3,8 @@ package progression
 import (
 	"fmt"
 	"strings"
+
+	"github.com/nsgo-dev/game/pkg/quest"
 )
 
 const (
@@ -221,6 +223,7 @@ func (p *Profile) SendFriendGift(idx int) (string, error) {
 	if f.Online {
 		f.GiftPending = true
 	}
+	p.RecordQuestEvent(quest.Collected{Item: "social-act", Amount: 1}.Event())
 	return f.Name, nil
 }
 

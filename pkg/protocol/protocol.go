@@ -30,8 +30,8 @@ const (
 	MaxCastNameLen   = 32
 	MaxEventLabelLen = 36
 	MaxItemIDLen     = 32
-	MaxQuestTextLen  = 64
-	MaxNoticeLen     = 80
+	MaxQuestTextLen  = 128
+	MaxNoticeLen     = 96
 	MaxChatLen       = 128
 	MaxBagItems      = 48
 	MaxBankItems     = 48
@@ -39,7 +39,7 @@ const (
 	MaxNPCs          = 16
 	MaxBuybackItems  = 8
 	EquipSlots       = 18
-	MaxQuests        = 8
+	MaxQuests        = 24
 	MaxPlayers       = 32
 	MaxAdds          = 48
 	MaxEvents        = 16
@@ -96,6 +96,30 @@ const (
 	CmdMovementAction   uint8 = 39 // Arg = MoveAct* sub-action (toggle-fly/recall/fast-travel)
 	CmdShopAction       uint8 = 40 // Arg = ShopAct* sub-action (buy-x5/sell-slot/buyback/sell-junk)
 	CmdTrainerAction    uint8 = 41 // Arg = TrainerAct* sub-action (upgrade-skill/upgrade-all/talent/bless/switch-class)
+	CmdQuestAction      uint8 = 42 // Arg = QuestAct* sub-action (accept/abandon/claim/track/talk/batch/refresh/daily-bonus)
+)
+
+// Sub-action arguments for CmdQuestAction.
+const (
+	QuestActAcceptBase      uint8 = 0   // 0..23 -> accept quest index 0..23 in catalog order
+	QuestActAbandonBase     uint8 = 32  // 32..55 -> abandon active quest index 0..23
+	QuestActClaimBase       uint8 = 64  // 64..87 -> claim rewards for ready quest index 0..23
+	QuestActTrackBase       uint8 = 96  // 96..119 -> toggle HUD tracking for quest index 0..23
+	QuestActTalkNPCBase     uint8 = 128 // 128..143 -> report dialogue with Town NPC index 0..15
+	QuestActAcceptAllDaily  uint8 = 200 // accept all available Daily Commissions
+	QuestActAcceptAllWeekly uint8 = 201 // accept all available Weekly Challenges
+	QuestActAcceptAllWorld  uint8 = 202 // accept all available World Quests
+	QuestActRefreshDaily    uint8 = 210 // manually reset Daily Commissions cycle for replay
+	QuestActRefreshWeekly   uint8 = 211 // manually reset Weekly Challenges cycle for replay
+	QuestActClaimDailyBonus uint8 = 220 // claim 4/4 Daily Commission milestone chest
+)
+
+// Lifecycle states replicated in QuestView.State.
+const (
+	QuestStateAvailable  uint8 = 0 // eligible to accept
+	QuestStateActive     uint8 = 1 // accepted & in progress
+	QuestStateReadyClaim uint8 = 2 // objectives complete, awaiting reward claim
+	QuestStateClaimed    uint8 = 3 // completed & rewards claimed
 )
 
 // Sub-action arguments for CmdShopAction.
@@ -777,11 +801,15 @@ type BagItemView struct {
 	Flags  uint8 // bit 0 = Soulbound, bits 1..2 = BindKind
 }
 
-// QuestView is a wire summary of one tracked quest.
+// QuestView is a wire summary of one quest across all five MMO quest categories.
 type QuestView struct {
+	ID        string
+	Category  uint8 // data.QuestCategory (0=Main, 1=Side, 2=Daily, 3=Weekly, 4=World)
 	Title     string
 	Summary   string
+	State     uint8 // QuestState*
 	Completed bool
+	Tracked   bool
 }
 
 // DungeonClearView summarizes the most recent dungeon clear rewards for the
@@ -920,6 +948,7 @@ type ProfileUpdate struct {
 	Bank                []BagItemView
 	BankGold            uint32
 	Buyback             []BuybackView
+	DailyBonusClaimed   bool
 }
 
 // EncodeJoin serializes a Join request.
@@ -1806,13 +1835,19 @@ func EncodeProfile(p ProfileUpdate) []byte {
 	}
 	buf = append(buf, uint8(len(quests)))
 	for _, q := range quests {
+		buf = appendString(buf, clampStr(q.ID, MaxItemIDLen))
+		buf = append(buf, q.Category)
 		buf = appendString(buf, clampStr(q.Title, MaxQuestTextLen))
 		buf = appendString(buf, clampStr(q.Summary, MaxQuestTextLen))
+		buf = append(buf, q.State)
+		var qFlags uint8
 		if q.Completed {
-			buf = append(buf, 1)
-		} else {
-			buf = append(buf, 0)
+			qFlags |= 1 << 0
 		}
+		if q.Tracked {
+			qFlags |= 1 << 1
+		}
+		buf = append(buf, qFlags)
 	}
 	buf = appendString(buf, clampStr(p.LastNotice, MaxNoticeLen))
 	buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedOutfits)
@@ -2003,6 +2038,11 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		buf = binary.LittleEndian.AppendUint16(buf, bb.Count)
 		buf = binary.LittleEndian.AppendUint16(buf, bb.Price)
 	}
+	dailyBonusFlag := uint8(0)
+	if p.DailyBonusClaimed {
+		dailyBonusFlag = 1
+	}
+	buf = append(buf, dailyBonusFlag)
 	return buf
 }
 
@@ -2130,17 +2170,27 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	if qCount > 0 {
 		out.Quests = make([]QuestView, qCount)
 		for i := range int(qCount) {
+			if out.Quests[i].ID, err = r.readString(MaxItemIDLen); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Quests[i].Category, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
 			if out.Quests[i].Title, err = r.readString(MaxQuestTextLen); err != nil {
 				return ProfileUpdate{}, err
 			}
 			if out.Quests[i].Summary, err = r.readString(MaxQuestTextLen); err != nil {
 				return ProfileUpdate{}, err
 			}
+			if out.Quests[i].State, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
 			flag, err := r.readU8()
 			if err != nil {
 				return ProfileUpdate{}, err
 			}
-			out.Quests[i].Completed = flag != 0
+			out.Quests[i].Completed = flag&(1<<0) != 0
+			out.Quests[i].Tracked = flag&(1<<1) != 0
 		}
 	}
 	if out.LastNotice, err = r.readString(MaxNoticeLen); err != nil {
@@ -2510,6 +2560,11 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			}
 		}
 	}
+	dailyBonusFlag, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	out.DailyBonusClaimed = dailyBonusFlag != 0
 	return out, nil
 }
 

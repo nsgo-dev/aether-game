@@ -2409,3 +2409,124 @@ func TestCaptureNPCShopAndMonsterAIAudit(t *testing.T) {
 	}
 	savePNG("07_npc_wild_monster_ai_combat")
 }
+
+// TestCaptureQuestSystemAudit captures real macOS Metal screenshots of the
+// complete 5-tier Quest System (Live HUD Tracker, Side Quests with ReadyClaim,
+// Daily Commissions with Milestone Chest, and World Quests with Fast-Travel).
+func TestCaptureQuestSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_QUEST_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_QUEST_AUDIT_DIR to capture live Quest System visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var (
+		state   *clientApp
+		uiScope *core.Scope
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		uiScope = cx
+		state, node = newApp(cx, appOptions{
+			room:          "quest-system-audit",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return state.hasSnap && state.hasLastProfile && state.session != nil && p != nil && len(p.Quests) == 20
+	}, "initial hub + 20 quests sync")
+
+	// Accept and complete side-trainer-visit (Talk ClassTrainer + Trainer Blessing) so
+	// both the live HUD Tracker and the Side Quest tab showcase live ReadyClaim state!
+	sideIdx := -1
+	for i, q := range state.bundle.Quests.Quests {
+		if q.ID == "side-trainer-visit" {
+			sideIdx = i
+			break
+		}
+	}
+	if sideIdx >= 0 {
+		_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActAcceptBase + uint8(sideIdx)})
+		_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActTalkNPCBase + 4})
+		_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTrainerAction, Arg: protocol.TrainerActGrantBlessing})
+	}
+	waitFor(func() bool {
+		qv, ok := findQuestViewByID(state.profileSig.Get(), "side-trainer-visit", "")
+		return ok && qv.State == protocol.QuestStateReadyClaim
+	}, "side-trainer-visit ReadyClaim sync")
+	stepFrames(6)
+
+	// 1. Live HUD Quest Tracker showing Main Story + ReadyClaim Side + Active Daily!
+	savePNG("01_quest_hud_live_tracker")
+
+	// Accept all Daily & World quests before opening the scrolled modal so all
+	// active Track/Abandon/Fast-Travel controls are live on screen!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActAcceptAllDaily})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActAcceptAllWorld})
+	waitFor(func() bool {
+		_, _, dAct, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily)
+		_, _, wAct, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWorld)
+		return dAct == 4 && wAct == 3
+	}, "accepting all Daily & World quests")
+
+	// 2. Quest Log — Side Quests tab (cat 2) with ReadyClaim golden card & Accept buttons.
+	postUI(func() {
+		state.questTab.Set(0)
+		state.questCatFilter.Set(2)
+		state.questOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("02_quest_log_side_ready_claim")
+
+	// 3. Quest Log — Daily Commissions tab (cat 3) with all 4 accepted & milestone chest bar.
+	postUI(func() { state.questCatFilter.Set(3) })
+	stepFrames(8)
+	savePNG("03_quest_log_daily_commissions")
+
+	// 4. Quest Log — World Quests tab (cat 5) with all 3 accepted & Fast-Travel buttons.
+	postUI(func() { state.questCatFilter.Set(5) })
+	stepFrames(8)
+	savePNG("04_quest_log_world_bounties")
+}

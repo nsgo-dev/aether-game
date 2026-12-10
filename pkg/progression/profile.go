@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -145,6 +146,15 @@ type ProfileSnapshot struct {
 	BankGold           int                      `json:"bankGold,omitempty"`
 	Equipment         inventory.EquipmentState `json:"equipment"`
 	Quests            quest.Snapshot           `json:"quests"`
+	DailyCycle        string                   `json:"dailyCycle,omitempty"`
+	WeeklyCycle       string                   `json:"weeklyCycle,omitempty"`
+	DailyBonusClaimed bool                     `json:"dailyBonusClaimed,omitempty"`
+	TrackedQuests     map[string]bool          `json:"trackedQuests,omitempty"`
+	ClaimedQuests     map[string]bool          `json:"claimedQuests,omitempty"`
+	ReadyQuests       map[string]bool          `json:"readyQuests,omitempty"`
+	DailyDoneIDs      map[string]bool          `json:"dailyDoneIDs,omitempty"`
+	WeeklyDoneIDs     map[string]bool          `json:"weeklyDoneIDs,omitempty"`
+	WorldDoneIDs      map[string]bool          `json:"worldDoneIDs,omitempty"`
 	LootPity          loot.State               `json:"lootPity"`
 	LootStream        random.State             `json:"lootStream"`
 }
@@ -204,9 +214,18 @@ type Profile struct {
 	BankGold  int
 	Buyback   []BuybackRecord
 	Equip     *inventory.Equipment
-	Quests *quest.Log
-	Loot   *loot.Roller
-	stream *random.Stream
+	Quests    *quest.Log
+	DailyCycle        string
+	WeeklyCycle       string
+	DailyBonusClaimed bool
+	TrackedQuests     map[string]bool
+	ClaimedQuests     map[string]bool
+	ReadyQuests       map[string]bool
+	DailyDoneIDs      map[string]bool
+	WeeklyDoneIDs     map[string]bool
+	WorldDoneIDs      map[string]bool
+	Loot      *loot.Roller
+	stream    *random.Stream
 
 	pendingCompleted []string
 	pendingXP        int
@@ -326,18 +345,34 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	qlog.OnUpdate = func(u quest.Update) {
 		if u.Kind == quest.QuestCompleted {
 			p.pendingCompleted = append(p.pendingCompleted, u.Quest)
-			for _, rew := range u.Rewards {
-				switch rew.Kind {
-				case "xp":
-					p.pendingXP += rew.Quantity()
-				case "item":
-					_, _ = p.Bag.Add(rew.ID, rew.Quantity())
+			meta := data.MetaForQuest(u.Quest)
+			if meta.AutoClaim {
+				if p.ClaimedQuests == nil {
+					p.ClaimedQuests = make(map[string]bool)
 				}
+				p.ClaimedQuests[u.Quest] = true
+				delete(p.ReadyQuests, u.Quest)
+				for _, rew := range u.Rewards {
+					switch rew.Kind {
+					case "xp":
+						p.pendingXP += rew.Quantity()
+					case "gold":
+						p.Gold += rew.Quantity()
+					case "item":
+						_, _ = p.Bag.Add(rew.ID, rew.Quantity())
+					}
+				}
+				p.Quests.StartReady()
+			} else {
+				if p.ReadyQuests == nil {
+					p.ReadyQuests = make(map[string]bool)
+				}
+				p.ReadyQuests[u.Quest] = true
 			}
-			p.Quests.StartReady()
 		}
 	}
 	qlog.StartReady()
+	p.initQuestTracking(time.Now())
 	p.Friends = defaultSeedFriends()
 	p.FriendRequests = defaultSeedFriendRequests()
 
@@ -444,6 +479,7 @@ func (p *Profile) EnhanceSlot(slotIdx int) (int, error) {
 	}
 	p.Gold -= goldCost
 	p.Enhance[slotIdx]++
+	p.RecordQuestEvent(quest.Collected{Item: "gear-refine", Amount: 1}.Event())
 	return p.Enhance[slotIdx], nil
 }
 
@@ -460,6 +496,7 @@ func (p *Profile) BuyShopIndex(idx int) (string, error) {
 		return "", err
 	}
 	p.Gold -= entry.Price
+	p.RecordQuestEvent(quest.Collected{Item: "shop-purchase", Amount: 1}.Event())
 	if def, ok := p.bundle.Items.Item(entry.Item); ok && def.Name != "" {
 		return def.Name, nil
 	}
@@ -511,6 +548,8 @@ func (p *Profile) OpenChest(idx int) (world.ChestDef, error) {
 	if c.ItemID != "" {
 		_, _ = p.Bag.Add(c.ItemID, 1)
 	}
+	p.RecordQuestEvent(quest.Collected{Item: "overworld-chest", Amount: 1}.Event())
+	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
 	p.AddXP(45)
 	return c, nil
 }
@@ -526,6 +565,7 @@ func (p *Profile) UnlockWaypoint(idx int) bool {
 	}
 	p.UnlockedWaypoints[wp.ID] = true
 	p.Gold += 25
+	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
 	p.AddXP(30)
 	return true
 }
@@ -564,6 +604,8 @@ func (p *Profile) CollectOculus(idx int) (world.OculusDef, bool) {
 	}
 	p.CollectedOculi[oc.ID] = true
 	p.Gold += 60
+	p.RecordQuestEvent(quest.Collected{Item: "anemoculus", Amount: 1}.Event())
+	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
 	p.AddXP(50)
 	return oc, true
 }
@@ -650,6 +692,7 @@ func (p *Profile) UpgradeSkill(slotIdx int) (string, int, error) {
 	}
 	p.Gold -= goldCost
 	p.SkillRanks[sk.ID] = cur + 1
+	p.OnTrainerService()
 	return sk.Label, cur + 1, nil
 }
 
@@ -745,21 +788,7 @@ func (p *Profile) OnEnterDungeon() RewardSummary {
 
 // OnOverworldKill grants Gold, XP, and Aether Shards for defeating an open-world monster.
 func (p *Profile) OnOverworldKill(gold, xp, shards int) RewardSummary {
-	p.pendingCompleted = nil
-	p.pendingXP = 0
-	p.Gold += gold
-	if shards > 0 {
-		_, _ = p.Bag.Add("aether-shard", shards)
-		p.Quests.Handle(quest.Collected{Item: "aether-shard", Amount: shards}.Event())
-	}
-	totalXP := xp + p.pendingXP
-	leveled := p.AddXP(totalXP)
-	return RewardSummary{
-		CompletedQuests: append([]string(nil), p.pendingCompleted...),
-		GoldGained:      gold,
-		XPGained:        totalXP,
-		LeveledUp:       leveled,
-	}
+	return p.OnOverworldKillCamp("", 1, gold, xp, shards)
 }
 
 // RecordDungeonClear records one clear of encounterID at difficulty (0..2)
@@ -831,6 +860,7 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
 	}
 	p.Quests.Handle(quest.Defeated{Enemy: bossID, Amount: 1}.Event())
+	p.Quests.Handle(quest.Defeated{Enemy: "any-dungeon-boss", Amount: 1}.Event())
 
 	gold := 90 + int(difficulty)*75
 	p.Gold += gold
@@ -1092,6 +1122,7 @@ func (p *Profile) Craft(recipeID string) (string, error) {
 	if _, err := p.bundle.Recipes.Craft(recipeID, []*inventory.Container{p.Bag}, nil); err != nil {
 		return "", err
 	}
+	p.RecordQuestEvent(quest.Collected{Item: "gear-refine", Amount: 1}.Event())
 	outName := def.Name
 	if len(def.Outputs) > 0 {
 		if itemDef, ok := p.bundle.Items.Item(def.Outputs[0].Item); ok {
@@ -1176,6 +1207,18 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		partyCopy.Members = make([]PartyMemberRecord, len(p.Party.Members))
 		copy(partyCopy.Members, p.Party.Members)
 	}
+	cloneBoolMap := func(src map[string]bool) map[string]bool {
+		if len(src) == 0 {
+			return nil
+		}
+		dst := make(map[string]bool, len(src))
+		for k, v := range src {
+			if v {
+				dst[k] = true
+			}
+		}
+		return dst
+	}
 	return ProfileSnapshot{
 		Version:           SnapshotVersion,
 		Name:              p.Name,
@@ -1212,6 +1255,15 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		BankGold:          p.BankGold,
 		Equipment:         p.Equip.Snapshot(),
 		Quests:            p.Quests.Snapshot(),
+		DailyCycle:        p.DailyCycle,
+		WeeklyCycle:       p.WeeklyCycle,
+		DailyBonusClaimed: p.DailyBonusClaimed,
+		TrackedQuests:     cloneBoolMap(p.TrackedQuests),
+		ClaimedQuests:     cloneBoolMap(p.ClaimedQuests),
+		ReadyQuests:       cloneBoolMap(p.ReadyQuests),
+		DailyDoneIDs:      cloneBoolMap(p.DailyDoneIDs),
+		WeeklyDoneIDs:     cloneBoolMap(p.WeeklyDoneIDs),
+		WorldDoneIDs:      cloneBoolMap(p.WorldDoneIDs),
 		LootPity:          p.Loot.State(),
 		LootStream:        p.stream.State(),
 	}
@@ -1324,6 +1376,25 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	} else {
 		p.Party.Members = nil
 	}
+	restoreBoolMap := func(src map[string]bool) map[string]bool {
+		dst := make(map[string]bool, len(src))
+		for k, v := range src {
+			if v {
+				dst[k] = true
+			}
+		}
+		return dst
+	}
+	p.DailyCycle = snap.DailyCycle
+	p.WeeklyCycle = snap.WeeklyCycle
+	p.DailyBonusClaimed = snap.DailyBonusClaimed
+	p.TrackedQuests = restoreBoolMap(snap.TrackedQuests)
+	p.ClaimedQuests = restoreBoolMap(snap.ClaimedQuests)
+	p.ReadyQuests = restoreBoolMap(snap.ReadyQuests)
+	p.DailyDoneIDs = restoreBoolMap(snap.DailyDoneIDs)
+	p.WeeklyDoneIDs = restoreBoolMap(snap.WeeklyDoneIDs)
+	p.WorldDoneIDs = restoreBoolMap(snap.WorldDoneIDs)
+	p.EnsureQuestCycles(time.Now())
 	p.Quests.StartReady()
 	return nil
 }

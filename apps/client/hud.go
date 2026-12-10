@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -1848,14 +1849,25 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																},
 															},
 															core.Text{
-																Content: "潮汐回响",
-																Style:   core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold},
+																ContentFunc: func() string { return a.hud.Get().mainQuestTitle },
+																Style:       core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 															},
 														},
 													},
 													core.Text{
-														Content: "L 日志",
-														Style:   core.Style{Color: aeMuted, FontSize: 10, FontWeight: core.FontWeightSemibold},
+														ContentFunc: func() string {
+															if r := a.hud.Get().readyQuestCount; r > 0 {
+																return fmt.Sprintf("可领 %d", r)
+															}
+															return "L 日志"
+														},
+														StyleFunc: func() core.Style {
+															col := aeMuted
+															if a.hud.Get().readyQuestCount > 0 {
+																col = core.RGB(0xfde047)
+															}
+															return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+														},
 													},
 												},
 											},
@@ -1865,24 +1877,71 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											core.Text{
 												TestID:      "quest-tracker",
 												ContentFunc: func() string { return a.hud.Get().questLine },
-												Style:       core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightMedium},
+												Style:       core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightMedium, NumberOfLines: 2, TextOverflow: core.EllipsizeTail},
 											},
-											core.View{
-												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Padding: core.Edges{Top: 2}},
-												Children: []core.Node{
-													core.View{
-														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
-														Children: []core.Node{
-															core.View{
-																Style: core.Style{Background: core.RGB(0x4fb9c8), CornerRadius: 999, Padding: core.Symmetric(1, 6)},
-																Children: []core.Node{
-																	core.Text{Content: "每日", Style: core.Style{Color: core.RGB(0x0a2029), FontSize: 9, FontWeight: core.FontWeightBold}},
-																},
+											core.Show{
+												When: func() bool { return a.hud.Get().trackedQuestCount > 0 },
+												Then: func(*core.Scope) core.Node {
+													trackedRowNode := func(slotIdx int) core.Node {
+														return core.Show{
+															When: func() bool { return a.hud.Get().trackedQuestCount > slotIdx },
+															Then: func(*core.Scope) core.Node {
+																return core.View{
+																	TestID: fmt.Sprintf("quest-tracker-sub-%d", slotIdx),
+																	Style:  core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Padding: core.Edges{Top: 2}, Gap: 4},
+																	Children: []core.Node{
+																		core.View{
+																			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5, FlexGrow: 1},
+																			Children: []core.Node{
+																				core.View{
+																					StyleFunc: func() core.Style {
+																						row := a.hud.Get().trackedQuests[slotIdx]
+																						bg, _ := questCategoryColors(data.QuestCategory(row.cat))
+																						return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(1, 6)}
+																					},
+																					Children: []core.Node{
+																						core.Text{
+																							ContentFunc: func() string {
+																								row := a.hud.Get().trackedQuests[slotIdx]
+																								return data.QuestCategoryName(data.QuestCategory(row.cat))
+																							},
+																							StyleFunc: func() core.Style {
+																								row := a.hud.Get().trackedQuests[slotIdx]
+																								_, fg := questCategoryColors(data.QuestCategory(row.cat))
+																								return core.Style{Color: fg, FontSize: 9, FontWeight: core.FontWeightBold}
+																							},
+																						},
+																					},
+																				},
+																				core.Text{
+																					ContentFunc: func() string { return a.hud.Get().trackedQuests[slotIdx].title },
+																					Style:       core.Style{Color: aeSoft, FontSize: 10, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+																				},
+																			},
+																		},
+																		core.Text{
+																			ContentFunc: func() string { return a.hud.Get().trackedQuests[slotIdx].progress },
+																			StyleFunc: func() core.Style {
+																				col := aeGreen
+																				if a.hud.Get().trackedQuests[slotIdx].ready {
+																					col = core.RGB(0xfde047)
+																				}
+																				return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+																			},
+																		},
+																	},
+																}
 															},
-															core.Text{Content: "风鸣群岛巡航", Style: core.Style{Color: aeSoft, FontSize: 10}},
+														}
+													}
+													return core.View{
+														Style: core.Style{Gap: 3, Padding: core.Edges{Top: 2}},
+														Children: []core.Node{
+															core.View{Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xf3d48a, 0.14)}},
+															trackedRowNode(0),
+															trackedRowNode(1),
 														},
-													},
-													core.Text{Content: "5/5 ✓", Style: core.Style{Color: aeGreen, FontSize: 10, FontWeight: core.FontWeightBold}},
+													}
 												},
 											},
 										},

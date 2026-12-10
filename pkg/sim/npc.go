@@ -270,6 +270,8 @@ func (w *World) handleTrainerAction(p *playerState, arg uint8) {
 		_ = p.sheet.SetBase("mana", p.maxMana)
 		p.stamina = p.maxStamina()
 		p.energy = 100
+		p.profile.OnTrainerService()
+		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, "获得圣殿战备赐福：生命/法力/充能全满 + 移速减伤增益")
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventHeal,

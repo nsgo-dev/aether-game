@@ -37,6 +37,17 @@ func (a *clientApp) startNPCDialogue(node string) {
 	if err != nil {
 		return
 	}
+	if a.session != nil {
+		for i, npc := range world.TownNPCs {
+			if npc.YarnNode == node {
+				_ = a.session.SendCommand(protocol.Command{
+					Kind: protocol.CmdQuestAction,
+					Arg:  protocol.QuestActTalkNPCBase + uint8(i),
+				})
+				break
+			}
+		}
+	}
 	a.applyDialogueStep(node, step)
 }
 
@@ -114,6 +125,27 @@ func (a *clientApp) handleYarnCommand(ev dialogue.Event) {
 		a.bagTab.Set(2)
 		a.bagOpen.Set(true)
 	case "open_quests":
+		a.questTab.Set(0)
+		a.questOpen.Set(true)
+	case "accept_daily_quests":
+		if a.session != nil {
+			_ = a.session.SendCommand(protocol.Command{
+				Kind: protocol.CmdQuestAction,
+				Arg:  protocol.QuestActAcceptAllDaily,
+			})
+		}
+		a.questTab.Set(0)
+		a.questCatFilter.Set(3)
+		a.questOpen.Set(true)
+	case "accept_world_quests":
+		if a.session != nil {
+			_ = a.session.SendCommand(protocol.Command{
+				Kind: protocol.CmdQuestAction,
+				Arg:  protocol.QuestActAcceptAllWorld,
+			})
+		}
+		a.questTab.Set(0)
+		a.questCatFilter.Set(5)
 		a.questOpen.Set(true)
 	case "open_map":
 		a.worldMapOpen.Set(true)
@@ -184,17 +216,24 @@ func (a *clientApp) dialogueNPCCardInfo(node string) (pill, status, title, desc,
 		return "秘境接引", "可挑战", npc.Name, npc.Title,
 			"· 以太尖塔 · 寒霜圣殿 · 星陨圣殿\n· 英雄与史诗难度掉落更高阶圣遗装"
 	default:
-		done, total := 0, 0
+		done, ready, total := 0, 0, 0
 		if prof != nil {
 			total = len(prof.Quests)
 			for _, q := range prof.Quests {
-				if q.Completed {
+				switch q.State {
+				case protocol.QuestStateClaimed:
 					done++
+				case protocol.QuestStateReadyClaim:
+					ready++
 				}
 			}
 		}
-		return "主线与悬赏", fmt.Sprintf("%d/%d 完成", done, max(1, total)), npc.Name, npc.Title,
-			"· 探索风起大陆传送锚点与风神瞳\n· 完成悬赏任务可自动领取金币与碎片"
+		statusTxt := fmt.Sprintf("%d/%d 完成", done, max(1, total))
+		if ready > 0 {
+			statusTxt = fmt.Sprintf("%d 项可领奖", ready)
+		}
+		return "全阶任务官", statusTxt, npc.Name, npc.Title,
+			"· 涵盖主线 / 支线 / 日常 / 周常 / 世界五大体系\n· 每日完成 4 项日常委托可额外领取全勤宝箱"
 	}
 }
 

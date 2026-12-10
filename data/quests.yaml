@@ -1,6 +1,7 @@
 # yaml-language-server: $schema=https://nsgo.games/schemas/quest.v1.json
 version: 1
 quests:
+  # ==================== 主线任务 (Main Story) ====================
   - id: enter-spire
     title: Into the Aether Spire
     description: Cross the sanctuary portal and enter the dungeon encounter.
@@ -111,3 +112,328 @@ quests:
       - kind: xp
         id: xp
         amount: 750
+
+  # ==================== 支线任务 (Side Quests) ====================
+  - id: side-trainer-visit
+    title: 导师的演武试炼
+    description: 拜访晨曦港职业导师·艾尔莎，了解职业专精并在训练师处进修 1 次技能或领取战备赐福。
+    autoStart: false
+    objectives:
+      - id: talk-trainer
+        kind: talk
+        target: ClassTrainer
+        text: 与职业导师·艾尔莎对话
+      - id: train-once
+        kind: collect
+        target: trainer-session
+        count: 1
+        text: 在职业导师处进修技能或接受赐福
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 120
+      - kind: item
+        id: aether-shard
+        amount: 3
+      - kind: xp
+        id: xp
+        amount: 180
+  - id: side-merchant-supply
+    title: 行商的远行补给
+    description: 向行商·凯瑟琳采购 2 份旅途补给，并在风起原野开启 1 座野外宝箱。
+    autoStart: false
+    objectives:
+      - id: buy-supplies
+        kind: collect
+        target: shop-purchase
+        count: 2
+        text: 在补给商店购买物品
+      - id: open-one-chest
+        kind: collect
+        target: overworld-chest
+        count: 1
+        text: 开启野外宝箱
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 140
+      - kind: item
+        id: elixir-fury
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 200
+  - id: side-wind-oculi
+    title: 风神瞳的共鸣
+    description: 探索风起草原的高崖与湖畔，收集 2 枚散落的风神瞳以永久提升体力上限。
+    autoStart: false
+    objectives:
+      - id: collect-oculi
+        kind: collect
+        target: anemoculus
+        count: 2
+        text: 收集野外风神瞳
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 180
+      - kind: item
+        id: gem-emerald
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 260
+  - id: side-blacksmith-mastery
+    title: 铸星工匠的嘱托
+    description: 在圣殿锻炉强化或附魔任意装备部位 2 次，感受星辉工艺的威力。
+    autoStart: false
+    objectives:
+      - id: refine-twice
+        kind: collect
+        target: gear-refine
+        count: 2
+        text: 强化、附魔或锻造装备
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 200
+      - kind: item
+        id: gem-ruby
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 280
+
+  # ==================== 日常任务 (Daily Commissions) ====================
+  - id: daily-wild-patrol
+    title: 风起原野清剿
+    description: 协助圣殿巡逻卫队清剿晨曦港周边骚动的野外魔物，维护道路安全。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: slay-wild-3
+        kind: defeat
+        target: any-wild-mob
+        count: 3
+        text: 击败任意野外魔物
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 120
+      - kind: item
+        id: aether-shard
+        amount: 3
+      - kind: xp
+        id: xp
+        amount: 160
+  - id: daily-treasure-hunt
+    title: 寻宝与锚点巡礼
+    description: 巡视风起大陆，开启 1 座宝箱或激活 1 座传送锚点。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: explore-once
+        kind: collect
+        target: overworld-explore
+        count: 1
+        text: 开启野外宝箱或解锁锚点
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 110
+      - kind: item
+        id: health-potion
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 150
+  - id: daily-dungeon-run
+    title: 圣殿秘境委托
+    description: 组队或单人挑战任意一座圣殿团队秘境，并击败守关首领。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: clear-any-boss
+        kind: defeat
+        target: any-dungeon-boss
+        count: 1
+        text: 击败任意副本首领
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 180
+      - kind: item
+        id: aether-shard
+        amount: 4
+      - kind: xp
+        id: xp
+        amount: 240
+  - id: daily-social-bond
+    title: 公会签到与好友赠礼
+    description: 完成 1 次公会每日签到或向在线好友赠送星辉心意礼。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: social-once
+        kind: collect
+        target: social-act
+        count: 1
+        text: 完成公会签到或好友赠礼
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 100
+      - kind: item
+        id: scroll-haste
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 140
+
+  # ==================== 周常任务 (Weekly Challenges) ====================
+  - id: weekly-dungeon-master
+    title: 每周秘境征服
+    description: 本周累计击败 3 次圣殿副本首领（支持随机副本或指定秘境），赢取璀璨星钻与大量金币。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: weekly-boss-3
+        kind: defeat
+        target: any-dungeon-boss
+        count: 3
+        text: 本周击败副本首领
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 450
+      - kind: item
+        id: aether-shard
+        amount: 10
+      - kind: item
+        id: gem-diamond
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 650
+  - id: weekly-wild-slayer
+    title: 大陆魔物大扫荡
+    description: 本周在风起大陆四大生态区累计击败 12 只野外魔物，遏制深渊侵蚀。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: weekly-wild-12
+        kind: defeat
+        target: any-wild-mob
+        count: 12
+        text: 击败大陆野外魔物
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 380
+      - kind: item
+        id: aether-shard
+        amount: 8
+      - kind: item
+        id: feast-starlight
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 550
+  - id: weekly-gear-forger
+    title: 圣遗装备精炼
+    description: 本周累计进行 3 次装备强化、附魔、镶嵌或碎片锻造，打造巅峰配装。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: weekly-refine-3
+        kind: collect
+        target: gear-refine
+        count: 3
+        text: 精炼或锻造装备
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 420
+      - kind: item
+        id: aether-shard
+        amount: 8
+      - kind: item
+        id: gem-amethyst
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 520
+
+  # ==================== 世界任务 (World Quests) ====================
+  - id: world-windrise-elites
+    title: 翡翠遗迹肃清
+    description: 风起草原古代遗迹与高崖聚集了大批遗迹巡逻兵与深渊法师，前往清剿 2 名强敌。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: world-elites-2
+        kind: defeat
+        target: windrise-elite
+        count: 2
+        text: 击败遗迹守卫/深渊法师/精英
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 260
+      - kind: item
+        id: aether-shard
+        amount: 6
+      - kind: item
+        id: gem-topaz
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 360
+  - id: world-dragonfrost-boss
+    title: 龙脊霜龙讨伐
+    description: 龙脊雪原深处出现世界首领「龙脊霜龙守卫」，前往极寒高地将其讨伐并夺取霜织斗篷。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: slay-worldboss-frost
+        kind: defeat
+        target: worldboss-frost
+        count: 1
+        text: 讨伐世界首领·龙脊霜龙守卫
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 520
+      - kind: item
+        id: aether-shard
+        amount: 12
+      - kind: item
+        id: frostweave-mantle
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 720
+  - id: world-amber-colossus
+    title: 琥珀巨像镇压
+    description: 琥珀峡谷赤岩古战场的「琥珀古岩巨像」已苏醒，率领星辉之力将其镇压。
+    autoStart: false
+    repeatable: true
+    objectives:
+      - id: slay-worldboss-amber
+        kind: defeat
+        target: worldboss-amber
+        count: 1
+        text: 讨伐世界首领·琥珀古岩巨像
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 560
+      - kind: item
+        id: aether-shard
+        amount: 12
+      - kind: item
+        id: starweave-robe
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 780
