@@ -1968,3 +1968,86 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 2 && cur.difficulty == 0
 	}, "advancing to Astral Citadel (Wing 2) Normal via victory-next-btn")
 }
+
+func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "GuildHero",
+			room:          "guild-sys-room",
+			classIdx:      0,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	}, "initial snapshot & profile")
+
+	// 1. Open Guild modal via dock-guild; starts in No-Guild lobby with preset guilds & create form.
+	app.Press("id:dock-guild")
+	app.Advance(time.Second / 30)
+	if app.Find("id:guild-modal") == nil || app.Find("id:guild-join-0") == nil || app.Find("id:guild-create-btn") == nil {
+		t.Fatal("expected Guild modal lobby with preset join and create buttons")
+	}
+
+	// 2. Join preset guild 0 (晨星守望) -> authoritative server syncs GuildView & +35 HP / +8 Power perks.
+	baseHP := state.profileSig.Get().BonusHP
+	app.Press("id:guild-join-0")
+	waitFor(func() bool {
+		g := state.activeGuild()
+		return g != nil && g.Name == "晨星守望" && g.Tag == "晨星"
+	}, "joining preset guild 晨星守望")
+	if state.profileSig.Get().BonusHP != baseHP+35 {
+		t.Fatalf("expected preset guild Perk 0 (+35 HP) to apply immediately, before=%d after=%d", baseHP, state.profileSig.Get().BonusHP)
+	}
+
+	// 3. Daily check-in + Donate 50G -> Contrib & Funds increase.
+	beforeContrib := state.activeGuild().Contrib
+	app.Press("id:guild-checkin-btn")
+	waitFor(func() bool {
+		g := state.activeGuild()
+		return g != nil && g.CheckedInToday && g.Contrib == beforeContrib+60
+	}, "guild daily check-in")
+
+	app.Press("id:guild-modal-donate-btn")
+	waitFor(func() bool {
+		g := state.activeGuild()
+		return g != nil && g.Contrib >= beforeContrib+160
+	}, "guild 50G donation")
+
+	// 4. Switch to Perks tab and upgrade Perk 0 (Lv.1 -> Lv.2, +35 more HP).
+	app.Press("id:guild-tab-2")
+	app.Advance(time.Second / 30)
+	hpBeforeUpgrade := state.profileSig.Get().BonusHP
+	app.Press("id:guild-perk-0")
+	waitFor(func() bool {
+		g := state.activeGuild()
+		return g != nil && g.PerkLevels[0] == 2 && state.profileSig.Get().BonusHP == hpBeforeUpgrade+35
+	}, "upgrading guild perk 0 to Lv.2")
+
+	// 5. Switch to Guild Shop tab and purchase item 2 (aether-shard x5).
+	app.Press("id:guild-tab-3")
+	app.Advance(time.Second / 30)
+	contribBeforeBuy := state.activeGuild().Contrib
+	app.Press("id:guild-shop-2")
+	waitFor(func() bool {
+		g := state.activeGuild()
+		return g != nil && g.Contrib == contribBeforeBuy-80
+	}, "buying aether-shard x5 from guild shop")
+}

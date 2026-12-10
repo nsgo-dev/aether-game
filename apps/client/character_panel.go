@@ -1222,7 +1222,11 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 																ContentFunc: func() string {
 																	vm := a.hud.Get()
 																	cls := a.bundle.ClassByIndex(a.activeClassIdx())
-																	return fmt.Sprintf("%s · %s", zhRole(cls.Role), vm.className)
+																	base := fmt.Sprintf("%s · %s", zhRole(cls.Role), vm.className)
+																	if g := a.activeGuild(); g != nil {
+																		return base + fmt.Sprintf(" · <%s>", g.Name)
+																	}
+																	return base
 																},
 																Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
 															},

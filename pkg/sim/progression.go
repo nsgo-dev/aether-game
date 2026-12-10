@@ -449,6 +449,72 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			ToZ:        p.z,
 			Label:      notice,
 		})
+
+	case protocol.CmdGuildAction:
+		if p.profile == nil {
+			return
+		}
+		var notice string
+		switch {
+		case cmd.Arg <= protocol.GuildActJoinPreset2:
+			name, err := p.profile.JoinGuildPreset(int(cmd.Arg))
+			if err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			notice = "Joined guild " + name
+		case cmd.Arg == protocol.GuildActCheckIn:
+			leveled, err := p.profile.GuildCheckIn()
+			if err != nil {
+				w.markProfileDirty(p.peerID, "Already checked in today")
+				return
+			}
+			notice = "Guild check-in: +60 Contrib +50 Funds +20G"
+			if leveled {
+				notice = fmt.Sprintf("Guild leveled up to Lv.%d!", p.profile.Guild.Level)
+			}
+		case cmd.Arg == protocol.GuildActDonateGold:
+			leveled, err := p.profile.GuildDonateGold()
+			if err != nil {
+				w.markProfileDirty(p.peerID, "Need 50 Gold to donate to guild")
+				return
+			}
+			notice = "Donated 50G: +100 Contrib +90 Funds"
+			if leveled {
+				notice = fmt.Sprintf("Guild leveled up to Lv.%d!", p.profile.Guild.Level)
+			}
+		case cmd.Arg == protocol.GuildActLeave:
+			if err := p.profile.LeaveGuild(); err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			notice = "Left guild"
+		case cmd.Arg >= protocol.GuildActUpgradePerk0 && cmd.Arg < protocol.GuildActUpgradePerk0+4:
+			perkIdx := int(cmd.Arg - protocol.GuildActUpgradePerk0)
+			name, lv, err := p.profile.GuildUpgradePerk(perkIdx)
+			if err != nil {
+				w.markProfileDirty(p.peerID, "Need more Guild Funds to upgrade tech")
+				return
+			}
+			w.applyProfileStats(p, false)
+			notice = fmt.Sprintf("Upgraded %s to Lv.%d", name, lv)
+		case cmd.Arg >= protocol.GuildActBuyShop0 && cmd.Arg < protocol.GuildActBuyShop0+uint8(len(progression.GuildShopItems)):
+			shopIdx := int(cmd.Arg - protocol.GuildActBuyShop0)
+			name, qty, err := p.profile.GuildBuyShopItem(shopIdx)
+			if err != nil {
+				w.markProfileDirty(p.peerID, "Insufficient Guild Contrib or Level")
+				return
+			}
+			if qty > 1 {
+				notice = fmt.Sprintf("Guild Shop: %s x%d", name, qty)
+			} else {
+				notice = "Guild Shop: " + name
+			}
+		default:
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, notice)
 	}
 }
 
@@ -481,6 +547,41 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			Text:   "Commands: /roll [max], /ready, /help",
 			System: true,
 		}, true
+	}
+	if strings.HasPrefix(lower, "/guild ") {
+		if p.profile == nil {
+			return protocol.ChatMessage{}, false
+		}
+		rest := strings.TrimSpace(text[len("/guild "):])
+		lowerRest := strings.ToLower(rest)
+		if strings.HasPrefix(lowerRest, "create ") {
+			args := strings.Fields(strings.TrimSpace(rest[len("create "):]))
+			if len(args) == 0 {
+				return protocol.ChatMessage{Sender: "System", Text: "Usage: /guild create <name> [tag]", System: true}, true
+			}
+			gName := args[0]
+			gTag := ""
+			if len(args) >= 2 {
+				gTag = args[1]
+			}
+			created, err := p.profile.CreateGuild(gName, gTag)
+			if err != nil {
+				return protocol.ChatMessage{Sender: "System", Text: "创建公会失败：需要 100 金币且公会名不能为空", System: true}, true
+			}
+			w.applyProfileStats(p, false)
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, "Created guild "+created)
+			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("%s 创建了公会「%s」[%s]！", p.name, created, p.profile.Guild.Tag), System: true}, true
+		}
+		if strings.HasPrefix(lowerRest, "notice ") {
+			noticeText := strings.TrimSpace(rest[len("notice "):])
+			if err := p.profile.GuildSetNotice(noticeText); err != nil {
+				return protocol.ChatMessage{Sender: "System", Text: "修改公告失败：请先加入公会并输入有效公告", System: true}, true
+			}
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, "Updated guild notice")
+			return protocol.ChatMessage{Sender: "System", Text: "公会公告已更新", System: true}, true
+		}
 	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
 		maxVal := 100
@@ -778,6 +879,23 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		enhance[i] = uint8(prof.Enhance[i])
 	}
 	wingClears, wingBestSec := prof.DungeonClearMatrix(w.bundle.Encounters.Encounters)
+	var guildView *protocol.GuildView
+	if prof.InGuild() {
+		guildView = &protocol.GuildView{
+			Name:           prof.Guild.Name,
+			Tag:            prof.Guild.Tag,
+			Notice:         prof.Guild.Notice,
+			Rank:           prof.Guild.Rank,
+			Level:          prof.Guild.Level,
+			XP:             prof.Guild.XP,
+			NextXP:         progression.GuildXPForNextLevel(prof.Guild.Level),
+			Funds:          prof.Guild.Funds,
+			Contrib:        prof.Guild.Contrib,
+			CheckInCount:   prof.Guild.CheckInCount,
+			CheckedInToday: prof.Guild.CheckedInToday,
+			PerkLevels:     prof.Guild.PerkLevels,
+		}
+	}
 	return protocol.ProfileUpdate{
 		Level:           uint16(prof.Level),
 		XP:              uint32(prof.XP),
@@ -802,6 +920,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		WingClears:      wingClears,
 		WingBestSec:     wingBestSec,
 		LastClear:       p.lastClear,
+		Guild:           guildView,
 	}
 }
 

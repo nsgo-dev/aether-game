@@ -187,11 +187,16 @@ type clientApp struct {
 	gachaVer        *core.Signal[int]
 	gachaMsg        *core.Signal[string]
 	meterOpen       *core.Signal[bool]
-	socialOpen      *core.Signal[bool]
-	socialTab       *core.Signal[int]
-	socialVer       *core.Signal[int]
-	friendDraft     *core.Signal[string]
-	selectedMail    *core.Signal[int]
+	socialOpen       *core.Signal[bool]
+	socialTab        *core.Signal[int]
+	socialVer        *core.Signal[int]
+	friendDraft      *core.Signal[string]
+	selectedMail     *core.Signal[int]
+	guildOpen        *core.Signal[bool]
+	guildTab         *core.Signal[int]
+	guildNameDraft   *core.Signal[string]
+	guildTagDraft    *core.Signal[string]
+	guildNoticeDraft *core.Signal[string]
 	auctionOpen     *core.Signal[bool]
 	auctionCat      *core.Signal[string]
 	auctionQuery    *core.Signal[string]
@@ -365,6 +370,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("talents", input.Key("n"))
 	actions.Bind("meter", input.Key("p"))
 	actions.Bind("social", input.Key("o"))
+	actions.Bind("guild", input.Key("f"))
 	actions.Bind("auction", input.Key("y"))
 	actions.Bind("lfg", input.Key("i"))
 	actions.Bind("shop", input.Key("u"))
@@ -468,11 +474,16 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		gachaVer:        core.NewSignal(cx, 0),
 		gachaMsg:        core.NewSignal(cx, ""),
 		meterOpen:       core.NewSignal(cx, false),
-		socialOpen:      core.NewSignal(cx, false),
-		socialTab:       core.NewSignal(cx, 0),
-		socialVer:       core.NewSignal(cx, 0),
-		friendDraft:     core.NewSignal(cx, ""),
-		selectedMail:    core.NewSignal(cx, 0),
+		socialOpen:       core.NewSignal(cx, false),
+		socialTab:        core.NewSignal(cx, 0),
+		socialVer:        core.NewSignal(cx, 0),
+		friendDraft:      core.NewSignal(cx, ""),
+		selectedMail:     core.NewSignal(cx, 0),
+		guildOpen:        core.NewSignal(cx, false),
+		guildTab:         core.NewSignal(cx, 0),
+		guildNameDraft:   core.NewSignal(cx, ""),
+		guildTagDraft:    core.NewSignal(cx, ""),
+		guildNoticeDraft: core.NewSignal(cx, ""),
 		auctionOpen:     core.NewSignal(cx, false),
 		auctionCat:      core.NewSignal(cx, "全部"),
 		auctionQuery:    core.NewSignal(cx, ""),
@@ -670,6 +681,7 @@ func (a *clientApp) closeAllModals() {
 	a.shopOpen.Set(false)
 	a.meterOpen.Set(false)
 	a.socialOpen.Set(false)
+	a.guildOpen.Set(false)
 	a.auctionOpen.Set(false)
 	a.lfgOpen.Set(false)
 	a.settingsOpen.Set(false)
@@ -678,7 +690,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.settingsOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -942,6 +954,11 @@ func (a *clientApp) step() {
 		open := !a.socialOpen.Get()
 		a.closeAllModals()
 		a.socialOpen.Set(open)
+	}
+	if a.actions.JustPressed("guild") {
+		open := !a.guildOpen.Get()
+		a.closeAllModals()
+		a.guildOpen.Set(open)
 	}
 	if a.actions.JustPressed("auction") {
 		open := !a.auctionOpen.Get()
@@ -1982,6 +1999,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.socialOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.socialModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.guildOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.guildModal() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.auctionOpen.Get() },

@@ -74,6 +74,19 @@ const (
 	CmdSortBag         uint8 = 21 // sort & compact bag slots by category, rarity, and score
 	CmdSalvageJunk     uint8 = 22 // salvage inferior/duplicate gear in bag into Gold + Aether Shards
 	CmdSalvageBagSlot  uint8 = 23 // Arg = bag slot 0..47, salvage one gear item into Gold + Aether Shards
+	CmdGuildAction     uint8 = 24 // Arg = GuildAct* sub-action (join/check-in/donate/leave/perk/shop)
+)
+
+// Sub-action arguments for CmdGuildAction.
+const (
+	GuildActJoinPreset0  uint8 = 0
+	GuildActJoinPreset1  uint8 = 1
+	GuildActJoinPreset2  uint8 = 2
+	GuildActCheckIn      uint8 = 10
+	GuildActDonateGold   uint8 = 11
+	GuildActLeave        uint8 = 12
+	GuildActUpgradePerk0 uint8 = 20 // 20..23 -> perk index 0..3
+	GuildActBuyShop0     uint8 = 30 // 30..35 -> guild shop index 0..5
 )
 
 // OutfitFollowGear is passed as CmdSetOutfit.Arg to clear outfit transmog and follow equipped chest armor.
@@ -490,6 +503,22 @@ type DungeonClearView struct {
 	Drops      []BagItemView
 }
 
+// GuildView carries one character's authoritative guild summary from server to client.
+type GuildView struct {
+	Name           string
+	Tag            string
+	Notice         string
+	Rank           uint8
+	Level          uint16
+	XP             uint32
+	NextXP         uint32
+	Funds          uint32
+	Contrib        uint32
+	CheckInCount   uint16
+	CheckedInToday bool
+	PerkLevels     [4]uint8
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
 	Level           uint16
@@ -515,6 +544,7 @@ type ProfileUpdate struct {
 	WingClears      [3][3]uint16
 	WingBestSec     [3][3]uint16
 	LastClear       *DungeonClearView
+	Guild           *GuildView
 }
 
 // EncodeJoin serializes a Join request.
@@ -1172,10 +1202,11 @@ func EncodeProfile(p ProfileUpdate) []byte {
 			}
 		}
 	}
-	if p.UnlockedOutfits != 0 || hasDungeonMeta {
+	hasGuild := p.Guild != nil && p.Guild.Name != ""
+	if p.UnlockedOutfits != 0 || hasDungeonMeta || hasGuild {
 		buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedOutfits)
 	}
-	if hasDungeonMeta {
+	if hasDungeonMeta || hasGuild {
 		for w := range 3 {
 			for d := range 3 {
 				buf = binary.LittleEndian.AppendUint16(buf, p.WingClears[w][d])
@@ -1208,6 +1239,25 @@ func EncodeProfile(p ProfileUpdate) []byte {
 				buf = binary.LittleEndian.AppendUint16(buf, dr.Count)
 			}
 		}
+	}
+	if hasGuild {
+		g := p.Guild
+		gFlag := uint8(1)
+		if g.CheckedInToday {
+			gFlag |= 2
+		}
+		buf = append(buf, gFlag)
+		buf = appendString(buf, clampStr(g.Name, 64))
+		buf = appendString(buf, clampStr(g.Tag, 16))
+		buf = appendString(buf, clampStr(g.Notice, 255))
+		buf = append(buf, g.Rank)
+		buf = binary.LittleEndian.AppendUint16(buf, g.Level)
+		buf = binary.LittleEndian.AppendUint32(buf, g.XP)
+		buf = binary.LittleEndian.AppendUint32(buf, g.NextXP)
+		buf = binary.LittleEndian.AppendUint32(buf, g.Funds)
+		buf = binary.LittleEndian.AppendUint32(buf, g.Contrib)
+		buf = binary.LittleEndian.AppendUint16(buf, g.CheckInCount)
+		buf = append(buf, g.PerkLevels[:]...)
 	}
 	return buf
 }
@@ -1390,6 +1440,51 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 				}
 			}
 			out.LastClear = lc
+		}
+	}
+	if len(r.b) >= 1 {
+		gFlag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gFlag&1 != 0 {
+			gv := &GuildView{CheckedInToday: gFlag&2 != 0}
+			if gv.Name, err = r.readString(64); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.Tag, err = r.readString(16); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.Notice, err = r.readString(255); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.Rank, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.Level, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.XP, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.NextXP, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.Funds, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.Contrib, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if gv.CheckInCount, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range 4 {
+				if gv.PerkLevels[i], err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			out.Guild = gv
 		}
 	}
 	return out, nil

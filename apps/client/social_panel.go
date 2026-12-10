@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -417,29 +418,58 @@ func (a *clientApp) socialModal() core.Node {
 									Gap:          8,
 								},
 								Children: []core.Node{
-									core.Text{Content: "晨星守望", Style: core.Style{Color: aeNavy, FontSize: 22, FontWeight: core.FontWeightBold}},
-									core.Text{Content: "公会等级 12 · 成员 46 / 60 · 晨曦联盟", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
+									core.Text{
+										ContentFunc: func() string {
+											if g := a.activeGuild(); g != nil {
+												return g.Name
+											}
+											return "尚未加入公会"
+										},
+										Style: core.Style{Color: aeNavy, FontSize: 22, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										ContentFunc: func() string {
+											if g := a.activeGuild(); g != nil {
+												return fmt.Sprintf("Lv.%d · 职位 %s · 资金 %d", g.Level, zhGuildRank(g.Rank), g.Funds)
+											}
+											return "前往公会大厅加入或创建专属公会"
+										},
+										Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5},
+									},
 									core.Text{Content: "公告", Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 4}}},
-									core.Text{Content: "本周目标：潮汐神殿普通难度全通。周三、周五 20:00 开荒，替补请在频道报名。", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12}},
+									core.Text{
+										ContentFunc: func() string {
+											if g := a.activeGuild(); g != nil && g.Notice != "" {
+												return g.Notice
+											}
+											return "加入公会后可每日签到、升级全员属性科技、兑换公会商店史诗道具。"
+										},
+										Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12},
+									},
 									core.Text{
 										TestID: "guild-contrib-text",
 										ContentFunc: func() string {
 											_ = a.socialVer.Get()
+											if g := a.activeGuild(); g != nil {
+												return fmt.Sprintf("我的公会贡献：%d 点", g.Contrib)
+											}
 											return fmt.Sprintf("我的公会贡献：%d 点", a.guildContrib)
 										},
 										Style: core.Style{Color: core.RGB(0x2f7d4f), FontSize: 12, FontWeight: core.FontWeightBold},
 									},
 									navyPillBtn("guild-donate-btn", "公会捐献 · 50 金", func() {
-										if a.totalGold() < 50 {
-											a.appendLocalSystemChat("金币不足，公会捐献需要 50 金")
+										if a.activeGuild() != nil {
+											a.achDonated = true
+											a.sendGuildCmd(protocol.GuildActDonateGold)
+											a.checkAchievements()
 											return
 										}
-										a.bonusGold -= 50
-										a.guildContrib += 100
-										a.achDonated = true
-										a.socialVer.Set(a.socialVer.Get() + 1)
-										a.appendLocalSystemChat("公会捐献成功：消耗 50 金，获得 100 公会贡献")
-										a.checkAchievements()
+										a.closeAllModals()
+										a.guildOpen.Set(true)
+									}),
+									goldPillBtn("social-open-guild-btn", "打开公会大厅 (F)", func() {
+										a.closeAllModals()
+										a.guildOpen.Set(true)
 									}),
 								},
 							},
@@ -607,7 +637,11 @@ func (a *clientApp) socialModal() core.Node {
 					online++
 				}
 			}
-			return fmt.Sprintf("在线好友 %d · 公会 晨星守望 · 未读附件邮件 %d", online, a.unclaimedMailCount())
+			gName := "未加入"
+			if g := a.activeGuild(); g != nil {
+				gName = g.Name
+			}
+			return fmt.Sprintf("在线好友 %d · 公会 %s · 未读附件邮件 %d", online, gName, a.unclaimedMailCount())
 		},
 		[]creamTabSpec{
 			{testID: "social-tab-0", label: "好友", active: func() bool { return a.socialTab.Get() == 0 }, onTap: func() { a.socialTab.Set(0) }},

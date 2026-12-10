@@ -131,6 +131,7 @@ type ProfileSnapshot struct {
 	CollectedOculi    map[string]bool          `json:"collectedOculi,omitempty"`
 	DungeonClears     map[string]int           `json:"dungeonClears,omitempty"`
 	DungeonBestSec    map[string]float32       `json:"dungeonBestSec,omitempty"`
+	Guild             GuildState               `json:"guild,omitempty"`
 	Bag               inventory.ContainerState `json:"bag"`
 	Equipment         inventory.EquipmentState `json:"equipment"`
 	Quests            quest.Snapshot           `json:"quests"`
@@ -174,6 +175,7 @@ type Profile struct {
 	CollectedOculi    map[string]bool
 	DungeonClears     map[string]int
 	DungeonBestSec    map[string]float32
+	Guild             GuildState
 
 	Bag    *inventory.Container
 	Equip  *inventory.Equipment
@@ -648,6 +650,18 @@ func (p *Profile) StatBonuses() StatBonuses {
 		b.CooldownPct += td.CooldownPct * rk
 		b.ReactionPct += td.ReactionPct * rk
 	}
+	if p.InGuild() {
+		for i, perk := range GuildPerks {
+			lv := float64(p.Guild.PerkLevels[i])
+			if lv <= 0 {
+				continue
+			}
+			b.MaxHealth += perk.HPPerLv * lv
+			b.PowerBonus += perk.PowerPerLv * lv
+			b.MoveSpeed += perk.SpeedPerLv * lv
+			b.CritChance += perk.CritPerLv * lv
+		}
+	}
 	return b
 }
 
@@ -698,6 +712,7 @@ func (p *Profile) RecordDungeonClear(encounterID string, difficulty uint8, clear
 	}
 	key := fmt.Sprintf("%s:%d", encounterID, difficulty%3)
 	p.DungeonClears[key]++
+	p.AwardGuildDungeonBonus(difficulty)
 	prev, ok := p.DungeonBestSec[key]
 	if !ok || prev <= 0 || clearSec < prev {
 		p.DungeonBestSec[key] = clearSec
@@ -1166,6 +1181,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		CollectedOculi:    oculi,
 		DungeonClears:     dClears,
 		DungeonBestSec:    dBest,
+		Guild:             p.Guild,
 		Bag:               p.Bag.Snapshot(),
 		Equipment:         p.Equip.Snapshot(),
 		Quests:            p.Quests.Snapshot(),
@@ -1242,6 +1258,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	for k, v := range snap.DungeonBestSec {
 		p.DungeonBestSec[k] = v
 	}
+	p.Guild = snap.Guild
 	p.Quests.StartReady()
 	return nil
 }

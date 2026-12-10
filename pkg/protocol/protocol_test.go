@@ -234,6 +234,29 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(gotProf2, prof) {
 		t.Fatalf("DecodeProfile with LastClear = %+v, want %+v", gotProf2, prof)
 	}
+
+	// Verify GuildView round-trip inside ProfileUpdate.
+	prof.Guild = &protocol.GuildView{
+		Name:           "晨星守望",
+		Tag:            "晨星",
+		Notice:         "今晚 20:00 开荒寒霜圣殿！",
+		Rank:           4,
+		Level:          3,
+		XP:             140,
+		NextXP:         480,
+		Funds:          310,
+		Contrib:        260,
+		CheckInCount:   5,
+		CheckedInToday: true,
+		PerkLevels:     [4]uint8{2, 1, 1, 0},
+	}
+	gotProf3, err := protocol.DecodeProfile(protocol.EncodeProfile(prof))
+	if err != nil {
+		t.Fatalf("DecodeProfile with Guild: %v", err)
+	}
+	if !reflect.DeepEqual(gotProf3, prof) {
+		t.Fatalf("DecodeProfile with Guild = %+v, want %+v", gotProf3, prof)
+	}
 }
 
 func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {

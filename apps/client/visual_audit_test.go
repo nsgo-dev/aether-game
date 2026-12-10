@@ -827,3 +827,79 @@ func TestCaptureDungeonSystemAudit(t *testing.T) {
 	savePNG(app, "04_char_medallions")
 	t.Log("captured 04_char_medallions.png")
 }
+
+func TestCaptureGuildSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_GUILD_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_GUILD_AUDIT_DIR to capture Guild System UI + GPU audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	savePNG := func(app *nsgotest.App, name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		_, node := newApp(cx, appOptions{
+			room:          "guild-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if app.Exists("id:hud-player-frame") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitFrames(4)
+
+	// 1. Open Guild modal (No Guild state -> Lobby with 3 preset guilds & Create Guild card).
+	app.Press("id:dock-guild")
+	waitFrames(3)
+	savePNG(app, "01_guild_lobby")
+	t.Log("captured 01_guild_lobby.png")
+
+	// 2. Join preset guild 0 (晨星守望) + Daily Check-In -> capture Overview tab & HUD <晨星> tag.
+	app.Press("id:guild-join-0")
+	waitFrames(4)
+	app.Press("id:guild-checkin-btn")
+	waitFrames(3)
+	savePNG(app, "02_guild_overview")
+	t.Log("captured 02_guild_overview.png")
+
+	// 3. Switch to Tech / Perks tab + upgrade Perk 0 -> capture 2x2 Perks view.
+	app.Press("id:guild-tab-2")
+	waitFrames(3)
+	app.Press("id:guild-perk-0")
+	waitFrames(3)
+	savePNG(app, "03_guild_perks")
+	t.Log("captured 03_guild_perks.png")
+
+	// 4. Switch to Guild Shop tab -> capture 6 real 3D item cards.
+	app.Press("id:guild-tab-3")
+	waitFrames(3)
+	savePNG(app, "04_guild_shop")
+	t.Log("captured 04_guild_shop.png")
+}

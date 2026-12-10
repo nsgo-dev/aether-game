@@ -930,7 +930,11 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												TestID: "player-vitals",
 												ContentFunc: func() string {
 													vm := a.hud.Get()
-													status := fmt.Sprintf("%s · %s", a.activeHeroName(), vm.className)
+													heroName := a.activeHeroName()
+													if g := a.activeGuild(); g != nil && g.Tag != "" {
+														heroName = fmt.Sprintf("<%s> %s", g.Tag, heroName)
+													}
+													status := fmt.Sprintf("%s · %s", heroName, vm.className)
 													if vm.gliding {
 														status += " [风之翼]"
 													}
@@ -2133,6 +2137,11 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										a.bagTab.Set(0)
 										a.bagOpen.Set(open)
 									}),
+									microIconBtn("dock-skill", "技能书 V", 36, lucide.BookOpen, func() bool { return a.skillOpen.Get() }, false, nil, func() {
+										open := !a.skillOpen.Get()
+										a.closeAllModals()
+										a.skillOpen.Set(open)
+									}),
 									microIconBtn("dock-talent", "天赋 N", 36, lucide.Sparkles, func() bool { return a.talentOpen.Get() }, false, func() bool { return a.hud.Get().talentPoints > 0 }, func() {
 										open := !a.talentOpen.Get()
 										a.closeAllModals()
@@ -2162,6 +2171,14 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										open := !a.socialOpen.Get()
 										a.closeAllModals()
 										a.socialOpen.Set(open)
+									}),
+									microIconBtn("dock-guild", "公会 F", 36, lucide.Flag, func() bool { return a.guildOpen.Get() }, false, func() bool {
+										g := a.activeGuild()
+										return g != nil && !g.CheckedInToday
+									}, func() {
+										open := !a.guildOpen.Get()
+										a.closeAllModals()
+										a.guildOpen.Set(open)
 									}),
 									microIconBtn("dock-auction", "拍卖行 Y", 36, lucide.Gavel, func() bool { return a.auctionOpen.Get() }, false, nil, func() {
 										open := !a.auctionOpen.Get()
