@@ -1702,8 +1702,18 @@ func TestAllVisibleEquipmentSlotsChange3DWearAndAssets(t *testing.T) {
 		t.Fatal("cachedVRMWardrobeCPU returned nil")
 	}
 
-	// Verify all 3 offhand models loaded and bound to VRMLeftHand.
-	for _, kind := range []string{"round", "badge", "grimoire"} {
+	// Verify all 6 outfits, 10 weapons, and 7 offhands loaded cleanly.
+	for _, key := range []string{"royal", "tide", "starfall", "verdant", "sakura", "shino"} {
+		if len(cpu.outfits[key]) == 0 {
+			t.Fatalf("missing 3D outfit model %q", key)
+		}
+	}
+	for _, kind := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger", "wand", "axe1h", "handbow"} {
+		if len(cpu.weapons[kind]) == 0 {
+			t.Fatalf("missing 3D weapon model %q", kind)
+		}
+	}
+	for _, kind := range []string{"round", "badge", "grimoire", "spikes", "square", "codex", "barbarian"} {
 		parts := cpu.offhands[kind]
 		if len(parts) == 0 {
 			t.Fatalf("missing 3D offhand model %q", kind)
@@ -1715,18 +1725,27 @@ func TestAllVisibleEquipmentSlotsChange3DWearAndAssets(t *testing.T) {
 		}
 	}
 
-	// Verify hero_accessories.glb populates every visible 3D accessory slot and all 3 feminine head variants.
+	// Verify hero_accessories.glb populates every visible 3D accessory slot, 5 head variants, and 3 cloak variants.
 	slotSeen := map[toonchar.WardrobeSlot]bool{}
 	headVariants := map[string]bool{}
+	cloakVariants := map[string]bool{}
 	for _, p := range cpu.accessories {
 		slotSeen[p.Slot] = true
 		if p.Slot == toonchar.SlotHelm && p.Variant != "" {
 			headVariants[p.Variant] = true
 		}
+		if p.Slot == toonchar.SlotCloak && p.Variant != "" {
+			cloakVariants[p.Variant] = true
+		}
 	}
-	for _, wantVar := range []string{"hairpin", "wings", "headband"} {
+	for _, wantVar := range []string{"hairpin", "wings", "headband", "bigbow", "catears"} {
 		if !headVariants[wantVar] {
 			t.Fatalf("hero_accessories.glb missing SlotHelm variant %q", wantVar)
+		}
+	}
+	for _, wantVar := range []string{"halo", "backwings", "backbow"} {
+		if !cloakVariants[wantVar] {
+			t.Fatalf("hero_accessories.glb missing SlotCloak variant %q", wantVar)
 		}
 	}
 	for _, wantSlot := range []toonchar.WardrobeSlot{

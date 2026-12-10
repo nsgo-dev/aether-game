@@ -142,14 +142,16 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 		vis |= GearWeaponDagger
 	case "skyward-blade":
 		vis |= GearWeaponSword
-	case "celestial-staff":
+	case "celestial-staff", "starlight-wand":
 		vis |= GearWeaponStaff
 	case "glacier-blade":
 		vis |= GearWeaponFrostBlade
-	case "aether-relic-blade":
+	case "aether-relic-blade", "windcleaver-axe":
 		vis |= GearWeaponHammer
 	case "astral-greatsword":
 		vis |= GearWeaponAstralBlade
+	case "silverwing-crossbow", "gleam-handbow":
+		vis |= GearWeaponBow
 	default:
 		switch classIdx % 3 {
 		case 0:
@@ -172,13 +174,13 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 	if equipped[1] != "" {
 		vis |= GearVisHasChest
 		switch equipped[1] {
-		case "astral-plate":
+		case "astral-plate", "rose-witch-gown":
 			vis |= GearArmorAstralPlate << GearVisArmorTierShift
-		case "aether-aegis-plate":
+		case "aether-aegis-plate", "azure-academy-uniform":
 			vis |= GearArmorAetherAegis << GearVisArmorTierShift
-		case "frostweave-mantle":
+		case "frostweave-mantle", "academy-sailor-dress":
 			vis |= GearArmorFrostweave << GearVisArmorTierShift
-		case "starweave-robe":
+		case "starweave-robe", "sakura-kimono":
 			vis |= GearArmorStarweave << GearVisArmorTierShift
 		case "knight-cuirass":
 			vis |= GearArmorKnight << GearVisArmorTierShift
@@ -190,11 +192,11 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 		vis |= GearVisHasTabard
 	}
 	switch equipped[17] {
-	case "astral-aegis-shield":
+	case "astral-aegis-shield", "windwood-buckler":
 		vis |= GearOffhandRoundShield << GearVisOffhandShift
-	case "radiant-aegis":
+	case "radiant-aegis", "thorned-bulwark", "royal-tower-shield":
 		vis |= GearOffhandRadiantAegis << GearVisOffhandShift
-	case "aether-grimoire":
+	case "aether-grimoire", "celestial-codex":
 		vis |= GearOffhandGrimoire << GearVisOffhandShift
 	default:
 		if equipped[17] != "" {
@@ -331,12 +333,12 @@ func (a Appearance) Normalize() Appearance {
 		a.EyeSize = 2
 	}
 	a.SkinTone %= 4
-	a.OutfitColor %= 8
+	a.OutfitColor %= 12
 	if a.BodyScale > 4 {
 		a.BodyScale = 2
 	}
 	a.CosmeticFlags &= CosmeticHideHelm | CosmeticHideCloak | CosmeticHideShoulders | CosmeticOutfitTransmog
-	a.WeaponSkin %= 7
+	a.WeaponSkin %= 10
 	return a
 }
 

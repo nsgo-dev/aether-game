@@ -250,8 +250,11 @@ func sanitizeWardrobeVertexWeights(name string, slot WardrobeSlot, rawPos math3d
 		}
 		return [4]uint16{VRMUpperChest, VRMRightUpperArm, 0, 0}, math3d.Vec4{X: 0.72, Y: 0.28}
 	case SlotCloak:
-		if strings.Contains(l, "halo") {
+		if strings.Contains(l, "halo") || strings.Contains(l, "backwing") {
 			return [4]uint16{VRMUpperChest, 0, 0, 0}, math3d.Vec4{X: 1}
+		}
+		if strings.Contains(l, "backbow") {
+			return [4]uint16{VRMSpine, VRMHips, 0, 0}, math3d.Vec4{X: 0.55, Y: 0.45}
 		}
 		// Smooth spine-down cape weighting (never snagged by T-pose arm joints)
 		switch {
@@ -352,14 +355,46 @@ func classifyKilnWardrobePart(name string) (WardrobeSlot, WardrobeTintRole, stri
 			return SlotHelm, TintTrim, "headband"
 		}
 		return SlotHelm, TintTop, "headband"
+	case strings.HasPrefix(l, "headbow_"):
+		if strings.Contains(l, "gem") {
+			return SlotHelm, TintGem, "bigbow"
+		}
+		if strings.Contains(l, "knot") || strings.Contains(l, "trim") {
+			return SlotHelm, TintTrim, "bigbow"
+		}
+		return SlotHelm, TintTop, "bigbow"
+	case strings.HasPrefix(l, "catear_"):
+		if strings.Contains(l, "gem") {
+			return SlotHelm, TintGem, "catears"
+		}
+		if strings.Contains(l, "trim") {
+			return SlotHelm, TintTrim, "catears"
+		}
+		return SlotHelm, TintTop, "catears"
 	case strings.Contains(l, "circlet") || strings.Contains(l, "laurel"):
 		return SlotHelm, TintTrim, "headband"
 	case strings.Contains(l, "brow_gem"):
 		return SlotHelm, TintGem, "headband"
 	case strings.Contains(l, "halo_ring"):
-		return SlotCloak, TintTrim, ""
+		return SlotCloak, TintTrim, "halo"
 	case strings.Contains(l, "halo_star"):
-		return SlotCloak, TintGem, ""
+		return SlotCloak, TintGem, "halo"
+	case strings.HasPrefix(l, "backwing_"):
+		if strings.Contains(l, "gem") {
+			return SlotCloak, TintGem, "backwings"
+		}
+		if strings.Contains(l, "trim") {
+			return SlotCloak, TintTrim, "backwings"
+		}
+		return SlotCloak, TintCloak, "backwings"
+	case strings.HasPrefix(l, "backbow_"):
+		if strings.Contains(l, "gem") {
+			return SlotCloak, TintGem, "backbow"
+		}
+		if strings.Contains(l, "trim") {
+			return SlotCloak, TintTrim, "backbow"
+		}
+		return SlotCloak, TintCloak, "backbow"
 	case strings.Contains(l, "pauldron") && strings.Contains(l, "trim"):
 		return SlotShoulders, TintTrim, ""
 	case strings.Contains(l, "pauldron") && strings.Contains(l, "gem"):
@@ -461,16 +496,33 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 		worldOffset = math3d.Vec3{X: -0.075, Y: 0.035, Z: 0.075}
 		modelYShift = 0.34
 		weapScale = 0.50
+	case "wand":
+		// Compact magical wand held gracefully upward-outward in right hand.
+		worldAxis = math3d.Vec3{X: -0.24, Y: 0.86, Z: 0.45}.Norm()
+		worldOffset = math3d.Vec3{X: -0.055, Y: 0.025, Z: 0.062}
+		modelYShift = 0.08
+		weapScale = 0.56
+	case "axe1h":
+		// Single-handed windward battleaxe angled outward-forward clear of wide skirts.
+		worldAxis = math3d.Vec3{X: -0.48, Y: -0.52, Z: 0.70}.Norm()
+		worldOffset = math3d.Vec3{X: -0.050, Y: 0.015, Z: 0.052}
+		modelYShift = 0.08
+		weapScale = 0.44
 	case "hammer":
 		// Battleaxe held forward-outward-down with axe edge oriented along sagittal forward plane.
 		worldAxis = math3d.Vec3{X: -0.50, Y: -0.52, Z: 0.69}.Norm()
 		worldOffset = math3d.Vec3{X: -0.055, Y: 0.015, Z: 0.055}
 		modelYShift = 0.12
 		weapScale = 0.42
-	case "bow":
-		worldAxis = math3d.Vec3{X: -0.32, Y: 0.88, Z: 0.34}.Norm()
-		worldOffset = math3d.Vec3{X: -0.060, Y: 0.025, Z: 0.060}
-		weapScale = 0.40
+	case "bow", "handbow":
+		// KayKit crossbows extend forward along model +Z and bow limbs along model ±X.
+		weapScale = 0.36
+		worldOffset = math3d.Vec3{X: -0.058, Y: 0.015, Z: 0.068}
+		if kind == "handbow" {
+			weapScale = 0.40
+			worldOffset = math3d.Vec3{X: -0.048, Y: 0.015, Z: 0.062}
+		}
+		worldAxis = math3d.Vec3{X: -0.34, Y: -0.22, Z: 0.91}.Norm()
 	case "sword":
 		// One-handed sword angled cleanly outward & forward, clear of wide dress hems.
 		worldAxis = math3d.Vec3{X: -0.48, Y: -0.54, Z: 0.69}.Norm()
@@ -491,17 +543,23 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 	}
 	scale *= weapScale
 
-	// Orient model +Z (flat face of sword/axe) outward (-X) so model +X (wide crossguard & axe blade)
-	// lies parallel to the hero's sagittal forward-vertical plane instead of stabbing inward into the skirt!
-	worldY := worldAxis
-	outward := math3d.Vec3{X: -1, Y: 0, Z: 0}
-	if math.Abs(float64(worldY.Dot(outward))) > 0.90 {
-		outward = math3d.Vec3{X: 0, Y: 0, Z: 1}
-	}
-	worldX := worldY.Cross(outward).Norm()
-	worldZ := worldX.Cross(worldY).Norm()
-	if kind == "bow" {
-		worldX, worldZ = worldZ, worldX.Scale(-1)
+	var worldX, worldY, worldZ math3d.Vec3
+	if kind == "bow" || kind == "handbow" {
+		// Crossbow barrel points along model +Z, bow arms along model ±X (tilted slightly to clear dress).
+		worldZ = worldAxis
+		upRef := math3d.Vec3{X: -0.24, Y: 0.97, Z: 0}.Norm()
+		worldX = upRef.Cross(worldZ).Norm()
+		worldY = worldZ.Cross(worldX).Norm()
+	} else {
+		// Orient model +Z (flat face of sword/axe) outward (-X) so model +X (wide crossguard & axe blade)
+		// lies parallel to the hero's sagittal forward-vertical plane instead of stabbing inward into the skirt!
+		worldY = worldAxis
+		outward := math3d.Vec3{X: -1, Y: 0, Z: 0}
+		if math.Abs(float64(worldY.Dot(outward))) > 0.90 {
+			outward = math3d.Vec3{X: 0, Y: 0, Z: 1}
+		}
+		worldX = worldY.Cross(outward).Norm()
+		worldZ = worldX.Cross(worldY).Norm()
 	}
 
 	gripOrigin := idleHandPos.Add(worldOffset)
@@ -654,13 +712,18 @@ func LoadKilnOffhandGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponP
 		offScale = 0.31 * scale
 		offset = math3d.Vec3{X: 0.132, Y: 0.125, Z: 0.088}
 		rot = math3d.RotateY(0.45).Mul(math3d.RotateX(0.48)).Mul(math3d.RotateZ(-0.16))
-	case "badge":
-		// Ornate radiant kite/badge shield held crisply on the outer left hand facing outward-front.
-		offScale = 0.34 * scale
-		offset = math3d.Vec3{X: 0.095, Y: 0.020, Z: 0.038}
+	case "codex":
+		// Closed gilded spellbook hovering gracefully beside the left palm.
+		offScale = 0.36 * scale
+		offset = math3d.Vec3{X: 0.125, Y: 0.115, Z: 0.085}
+		rot = math3d.RotateY(0.65).Mul(math3d.RotateX(0.32)).Mul(math3d.RotateZ(-0.22))
+	case "badge", "spikes", "square":
+		// Ornate radiant kite / spiked / royal tower shield held crisply on outer left hand.
+		offScale = 0.33 * scale
+		offset = math3d.Vec3{X: 0.098, Y: 0.020, Z: 0.042}
 		rot = math3d.RotateY(0.72).Mul(math3d.RotateX(-0.08)).Mul(math3d.RotateZ(0.06))
 	default:
-		// Round buckler shield held on the outer left hand facing outward-front.
+		// Round buckler shield (round, barbarian) held on the outer left hand facing outward-front.
 		offScale = 0.34 * scale
 		offset = math3d.Vec3{X: 0.092, Y: 0.020, Z: 0.038}
 		rot = math3d.RotateY(0.72).Mul(math3d.RotateX(-0.08)).Mul(math3d.RotateZ(0.06))

@@ -171,7 +171,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, "Outfit follows equipped armor")
 			return
 		}
-		outfitIdx := cmd.Arg % 8
+		outfitIdx := cmd.Arg % 12
 		mask := p.profile.UnlockedOutfits | protocol.DefaultUnlockedOutfits
 		if mask&(1<<outfitIdx) == 0 {
 			w.markProfileDirty(p.peerID, "Unlock this outfit in Shop or Wardrobe first")
@@ -219,7 +219,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		if p.profile == nil {
 			return
 		}
-		p.appearance.WeaponSkin = cmd.Arg % 7
+		p.appearance.WeaponSkin = cmd.Arg % 10
 		p.appearance = p.appearance.Normalize()
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
@@ -229,7 +229,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		if p.profile == nil {
 			return
 		}
-		outfitIdx := cmd.Arg % 8
+		outfitIdx := cmd.Arg % 12
 		p.profile.UnlockedOutfits = (p.profile.UnlockedOutfits | protocol.DefaultUnlockedOutfits) | (1 << outfitIdx)
 		p.appearance.OutfitColor = outfitIdx
 		p.appearance.CosmeticFlags |= protocol.CosmeticOutfitTransmog

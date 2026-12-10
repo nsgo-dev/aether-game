@@ -442,3 +442,151 @@ items:
       power: 38
       health: 85
       mana: 45
+
+  # Expanded Weapons (Wand, 1H Battleaxe, Crossbow, Hand Crossbow)
+  - id: starlight-wand
+    name: Starlight Moon Wand
+    description: Celestial crystal wand channeling radiant star-bursts with effortless grace.
+    equip: weapon
+    tags: [epic, gear, astral]
+    stats:
+      power: 26
+      health: 45
+      mana: 35
+  - id: windcleaver-axe
+    name: Windcleaver Hatchet
+    description: Balanced single-handed windward battleaxe forged for agile strikes.
+    equip: weapon
+    tags: [rare, gear]
+    stats:
+      power: 18
+      health: 45
+  - id: silverwing-crossbow
+    name: Silverwing Heavy Crossbow
+    description: Precision wind-forged repeater crossbow crafted for skyward hunters.
+    equip: weapon
+    tags: [epic, gear]
+    stats:
+      power: 30
+      health: 55
+      move_speed: 0.4
+  - id: gleam-handbow
+    name: Gleamlight Handbow
+    description: Sleek one-handed arcane crossbow firing swift bolts of dawn light.
+    equip: weapon
+    tags: [epic, gear]
+    stats:
+      power: 24
+      health: 45
+      move_speed: 0.5
+
+  # Expanded Offhands (Spiked Shield, Tower Shield, Closed Codex, Woodland Buckler)
+  - id: windwood-buckler
+    name: Windwood Studded Buckler
+    description: Reinforced silverleaf round shield rimmed with hammered iron studs.
+    equip: offhand
+    tags: [rare, gear]
+    stats:
+      power: 10
+      health: 60
+  - id: thorned-bulwark
+    name: Thorned Bastion Shield
+    description: Spiked vanguard shield forged to shatter incoming charges.
+    equip: offhand
+    tags: [epic, gear]
+    stats:
+      power: 22
+      health: 105
+  - id: celestial-codex
+    name: Sealed Celestial Codex
+    description: Gold-clasped starlight tome brimming with ancient sanctuary spells.
+    equip: offhand
+    tags: [epic, gear, astral]
+    stats:
+      power: 28
+      health: 55
+      mana: 45
+  - id: royal-tower-shield
+    name: Royal Heraldic Tower Shield
+    description: Five-star gilded pavilion shield bearing the crest of the Sky Citadel.
+    equip: offhand
+    tags: [legendary, gear]
+    stats:
+      power: 30
+      health: 145
+
+  # Expanded Outfits / Dresses (Sakura & Shino CC0 VRoid Silhouettes + Curated Palettes)
+  - id: sakura-kimono
+    name: Sakura Starlight Dress
+    description: Blossom-pink academy fantasy coat and pleated skirt tailored for spring festivals.
+    equip: armor
+    tags: [epic, gear]
+    stats:
+      health: 115
+      power: 20
+      move_speed: 0.3
+  - id: academy-sailor-dress
+    name: Sanctuary Academy Dress
+    description: Crisp ribboned sailor collar tunic and pleated skirt from the Skyward Academy.
+    equip: armor
+    tags: [epic, gear]
+    stats:
+      health: 110
+      mana: 35
+      power: 18
+  - id: rose-witch-gown
+    name: Crimson Rose Witch Gown
+    description: Five-star velvet rose-crimson festival gown imbued with nocturnal starlight.
+    equip: armor
+    tags: [legendary, gear, astral]
+    stats:
+      health: 155
+      mana: 45
+      power: 30
+  - id: azure-academy-uniform
+    name: Azure Starcrest Uniform
+    description: Five-star frost-azure ceremonial dress stitched with silver wind crests.
+    equip: armor
+    tags: [legendary, gear, frost]
+    stats:
+      health: 160
+      power: 26
+      move_speed: 0.5
+
+  # Expanded Feminine Hair & Back Accessories
+  - id: sakura-bow
+    name: Sakura Silk Ribbon Bow
+    description: Oversized sakura-pink silk ribbon hairbow accented with a pearl star brooch.
+    equip: head
+    tags: [epic, gear]
+    stats:
+      power: 22
+      health: 70
+      move_speed: 0.2
+  - id: cat-ear-band
+    name: Starlight Neko Hairband
+    description: Five-star midnight velvet cat-ear headband adorned with pastel plush and gold bells.
+    equip: head
+    tags: [legendary, gear, astral]
+    stats:
+      power: 36
+      health: 90
+      move_speed: 0.4
+  - id: seraph-wings
+    name: Seraphic Snow-Feather Wings
+    description: Five-star luminous six-feather sanctuary wings radiating crisp starlight.
+    equip: cloak
+    tags: [legendary, gear, astral]
+    stats:
+      power: 32
+      health: 95
+      move_speed: 0.5
+  - id: ribbon-cape
+    name: Sakura Grand Waist Ribbon
+    description: Flowing silk dress-back ribbon bow with twin cascading golden-tipped sashes.
+    equip: cloak
+    tags: [epic, gear]
+    stats:
+      power: 20
+      health: 70
+      move_speed: 0.3

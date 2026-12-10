@@ -109,31 +109,43 @@ var itemIconFiles = map[string]string{
 	"mana-potion":   "icon_potion_mp.jpg",
 	"aether-shard":  "icon_shard.jpg",
 
-	// Weapons (6 unique)
-	"starter-blade":      "item_starter_blade.jpg",
-	"skyward-blade":      "item_skyward_blade.jpg",
-	"celestial-staff":    "item_celestial_staff.jpg",
-	"glacier-blade":      "item_glacier_blade.jpg",
-	"aether-relic-blade": "item_aether_relic_blade.jpg",
-	"astral-greatsword":  "item_astral_greatsword.jpg",
+	// Weapons (10 unique)
+	"starter-blade":       "item_starter_blade.jpg",
+	"skyward-blade":       "item_skyward_blade.jpg",
+	"celestial-staff":     "item_celestial_staff.jpg",
+	"glacier-blade":       "item_glacier_blade.jpg",
+	"aether-relic-blade":  "item_aether_relic_blade.jpg",
+	"astral-greatsword":   "item_astral_greatsword.jpg",
+	"starlight-wand":      "item_starlight_wand.jpg",
+	"windcleaver-axe":     "item_windcleaver_axe.jpg",
+	"silverwing-crossbow": "item_silverwing_crossbow.jpg",
+	"gleam-handbow":       "item_gleam_handbow.jpg",
 
-	// Chest Armor & Robes (5 unique)
-	"starter-cuirass":    "item_starter_cuirass.jpg",
-	"knight-cuirass":     "item_knight_cuirass.jpg",
-	"starweave-robe":     "item_starweave_robe.jpg",
-	"aether-aegis-plate": "item_aether_aegis_plate.jpg",
-	"astral-plate":       "item_astral_plate.jpg",
+	// Chest Armor & Robes (9 unique)
+	"starter-cuirass":       "item_starter_cuirass.jpg",
+	"knight-cuirass":        "item_knight_cuirass.jpg",
+	"starweave-robe":        "item_starweave_robe.jpg",
+	"aether-aegis-plate":    "item_aether_aegis_plate.jpg",
+	"astral-plate":          "item_astral_plate.jpg",
+	"sakura-kimono":         "item_sakura_kimono.jpg",
+	"academy-sailor-dress":  "item_academy_sailor_dress.jpg",
+	"rose-witch-gown":       "item_rose_witch_gown.jpg",
+	"azure-academy-uniform": "item_azure_academy_uniform.jpg",
 
-	// Cloaks & Mantles (3 unique)
+	// Cloaks & Backpieces (5 unique)
 	"windwing-cloak":    "gear_cloak.jpg",
 	"frostweave-mantle": "item_frostweave_mantle.jpg",
 	"seraphim-mantle":   "item_seraphim_mantle.jpg",
+	"seraph-wings":      "item_seraph_wings.jpg",
+	"ribbon-cape":       "item_ribbon_cape.jpg",
 
-	// Helms & Crowns (4 unique)
+	// Head Accessories (6 unique)
 	"starlight-helm":    "gear_helm.jpg",
 	"crown-of-eternity": "item_crown_of_eternity.jpg",
 	"valkyrie-diadem":   "item_valkyrie_diadem.jpg",
 	"astral-crown":      "item_astral_crown.jpg",
+	"sakura-bow":        "item_sakura_bow.jpg",
+	"cat-ear-band":      "item_cat_ear_band.jpg",
 
 	// Neck (2 unique)
 	"crescent-pendant": "gear_neck.jpg",
@@ -182,10 +194,14 @@ var itemIconFiles = map[string]string{
 	"sovereign-sigil":     "item_sovereign_sigil.jpg",
 	"starlight-chalice":   "item_starlight_chalice.jpg",
 
-	// Offhands (3 unique)
+	// Offhands (7 unique)
 	"astral-aegis-shield": "gear_offhand.jpg",
 	"radiant-aegis":       "item_radiant_aegis.jpg",
 	"aether-grimoire":     "item_aether_grimoire.jpg",
+	"windwood-buckler":    "item_windwood_buckler.jpg",
+	"thorned-bulwark":     "item_thorned_bulwark.jpg",
+	"celestial-codex":     "item_celestial_codex.jpg",
+	"royal-tower-shield":  "item_royal_tower_shield.jpg",
 }
 
 func itemIconSource(itemID string) core.ImageSource {

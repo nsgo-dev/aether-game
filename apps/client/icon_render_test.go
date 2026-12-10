@@ -282,15 +282,15 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		return out
 	}
 
-	// Helper to load one styled hairpiece variant ("hairpin", "wings", "headband") from hero_accessories.glb.
-	loadHeadpiece := func(variant, nameFilter string, mainHex, trimHex, gemHex uint32) []iconDrawItem {
+	// Helper to load one styled accessory variant (SlotHelm or SlotCloak) from hero_accessories.glb.
+	loadAccessoryVariant := func(slot toonchar.WardrobeSlot, variant, nameFilter string, mainHex, trimHex, gemHex uint32) []iconDrawItem {
 		cpu := cachedVRMWardrobeCPU(vrm)
 		if cpu == nil {
 			t.Fatal("cachedVRMWardrobeCPU returned nil")
 		}
 		var out []iconDrawItem
 		for _, p := range cpu.accessories {
-			if p.Slot != toonchar.SlotHelm || p.Variant != variant {
+			if p.Slot != slot || p.Variant != variant {
 				continue
 			}
 			if nameFilter != "" && !strings.Contains(p.Name, nameFilter) {
@@ -319,9 +319,15 @@ func TestGenerate3DItemIcons(t *testing.T) {
 			out = append(out, iconDrawItem{mesh: sm, tint: hexToRGB3(cHex), spec: spec})
 		}
 		if len(out) == 0 {
-			t.Fatalf("no headpiece parts for variant %q", variant)
+			t.Fatalf("no accessory parts for slot=%d variant=%q", slot, variant)
 		}
 		return out
+	}
+	loadHeadpiece := func(variant, nameFilter string, mainHex, trimHex, gemHex uint32) []iconDrawItem {
+		return loadAccessoryVariant(toonchar.SlotHelm, variant, nameFilter, mainHex, trimHex, gemHex)
+	}
+	loadBackpiece := func(variant string, mainHex, trimHex, gemHex uint32) []iconDrawItem {
+		return loadAccessoryVariant(toonchar.SlotCloak, variant, "", mainHex, trimHex, gemHex)
 	}
 
 	glowUncommon := [3]float64{38, 128, 92}
@@ -356,6 +362,30 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		{fileName: "gear_helm.jpg", glowRGB: glowEpic, yaw: -1.15, pitch: 0.14, zoomMul: 1.08, parts: loadHeadpiece("hairpin", "", 0xffdce8, 0xf2d692, 0x5ccaff)},
 		{fileName: "item_valkyrie_diadem.jpg", glowRGB: glowFrost, yaw: -0.78, pitch: 0.10, zoomMul: 1.06, parts: loadHeadpiece("wings", "headwing_r_", 0xf2f7ff, 0xefd89a, 0x54f0d0)},
 		{fileName: "item_astral_crown.jpg", glowRGB: glowLegend, yaw: -0.32, pitch: 0.18, zoomMul: 1.08, parts: loadHeadpiece("headband", "", 0x4c3d72, 0xffd86b, 0xdc8aff)},
+
+		// Expanded 4 Mainhand Weapons
+		{fileName: "item_starlight_wand.jpg", glowRGB: glowEpic, yaw: 0.24, pitch: 0.08, tiltZ: -0.68, zoomMul: 1.06, parts: loadRawWeapon("wand", [3]float32{1, 1, 1})},
+		{fileName: "item_windcleaver_axe.jpg", glowRGB: glowRare, yaw: 0.28, pitch: 0.06, tiltZ: -0.64, zoomMul: 1.06, parts: loadRawWeapon("axe1h", [3]float32{1, 1, 1})},
+		{fileName: "item_silverwing_crossbow.jpg", glowRGB: glowEpic, yaw: 0.65, pitch: 0.45, tiltZ: -0.30, zoomMul: 1.06, parts: loadRawWeapon("bow", [3]float32{1, 1, 1})},
+		{fileName: "item_gleam_handbow.jpg", glowRGB: glowEpic, yaw: 0.65, pitch: 0.45, tiltZ: -0.30, zoomMul: 1.06, parts: loadRawWeapon("handbow", [3]float32{1, 1, 1})},
+
+		// Expanded 4 Offhands
+		{fileName: "item_windwood_buckler.jpg", glowRGB: glowRare, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("barbarian")},
+		{fileName: "item_thorned_bulwark.jpg", glowRGB: glowEpic, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("spikes")},
+		{fileName: "item_celestial_codex.jpg", glowRGB: glowEpic, yaw: 0.52, pitch: 0.24, tiltZ: -0.18, zoomMul: 1.06, parts: loadRawOffhand("codex")},
+		{fileName: "item_royal_tower_shield.jpg", glowRGB: glowLegend, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("square")},
+
+		// Expanded 4 Outfits (Sakura & Shino CC0 VRoid models + curated dyes)
+		{fileName: "item_sakura_kimono.jpg", glowRGB: glowEpic, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[8])},
+		{fileName: "item_academy_sailor_dress.jpg", glowRGB: glowEpic, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[9])},
+		{fileName: "item_rose_witch_gown.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[10])},
+		{fileName: "item_azure_academy_uniform.jpg", glowRGB: glowFrost, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[11])},
+
+		// Expanded 2 Feminine Hairpieces + 2 Back Accessories
+		{fileName: "item_sakura_bow.jpg", glowRGB: glowEpic, yaw: -0.35, pitch: 0.14, zoomMul: 1.06, parts: loadHeadpiece("bigbow", "", 0xff92b6, 0xf6d88c, 0xfff4fa)},
+		{fileName: "item_cat_ear_band.jpg", glowRGB: glowLegend, yaw: 0.16, pitch: 0.14, zoomMul: 1.06, parts: loadHeadpiece("catears", "", 0x2a2640, 0xffd86a, 0xffadc8)},
+		{fileName: "item_seraph_wings.jpg", glowRGB: glowLegend, yaw: 3.14, pitch: 0.10, zoomMul: 1.06, parts: loadBackpiece("backwings", 0xf4f8ff, 0xf4d88c, 0x6ae8ff)},
+		{fileName: "item_ribbon_cape.jpg", glowRGB: glowEpic, yaw: 3.14, pitch: 0.10, zoomMul: 1.06, parts: loadBackpiece("backbow", 0xff7ca4, 0xf4d68c, 0xffe678)},
 	}
 
 	outDir := filepath.Join("assets", "art")
@@ -936,5 +966,117 @@ func TestAuditAllWeaponsNoClip(t *testing.T) {
 		}
 		f.Close()
 		t.Logf("rendered weapon audit: %s", outPath)
+	}
+}
+
+// TestAuditExpansionShowcase renders all newly added outfits, weapons, offhands,
+// feminine hairpieces, and back accessories from front and back 3/4 angles.
+// Run with: AETHER_AUDIT_EXPAND=1 go test -v -run TestAuditExpansionShowcase ./apps/client/
+func TestAuditExpansionShowcase(t *testing.T) {
+	if os.Getenv("AETHER_AUDIT_EXPAND") == "" {
+		t.Skip("set AETHER_AUDIT_EXPAND=1 to render expansion showcase PNGs")
+	}
+
+	type shot struct {
+		name string
+		eq   [protocol.EquipSlots]string
+		yaw  float32
+	}
+	shots := []shot{
+		{
+			name: "sakura_wand_codex",
+			eq: [protocol.EquipSlots]string{
+				0: "starlight-wand", 1: "sakura-kimono", 3: "sakura-bow", 6: "ribbon-cape", 17: "celestial-codex",
+			},
+			yaw: -0.22,
+		},
+		{
+			name: "shino_catears_xbow",
+			eq: [protocol.EquipSlots]string{
+				0: "silverwing-crossbow", 1: "academy-sailor-dress", 3: "cat-ear-band", 6: "seraph-wings", 17: "royal-tower-shield",
+			},
+			yaw: -0.20,
+		},
+		{
+			name: "rose_axe_spikes",
+			eq: [protocol.EquipSlots]string{
+				0: "windcleaver-axe", 1: "rose-witch-gown", 3: "cat-ear-band", 6: "ribbon-cape", 17: "thorned-bulwark",
+			},
+			yaw: -0.22,
+		},
+		{
+			name: "azure_handbow_buckler",
+			eq: [protocol.EquipSlots]string{
+				0: "gleam-handbow", 1: "azure-academy-uniform", 3: "sakura-bow", 6: "seraph-wings", 17: "windwood-buckler",
+			},
+			yaw: -0.22,
+		},
+		{
+			name: "back_wings",
+			eq: [protocol.EquipSlots]string{
+				1: "academy-sailor-dress", 3: "cat-ear-band", 6: "seraph-wings",
+			},
+			yaw: 2.72,
+		},
+		{
+			name: "back_bow",
+			eq: [protocol.EquipSlots]string{
+				1: "sakura-kimono", 3: "sakura-bow", 6: "ribbon-cape",
+			},
+			yaw: 2.72,
+		},
+	}
+
+	var cur *shot
+	var pd paperdollRenderer
+	var setupErr, drawErr error
+	baseNow := time.Now()
+	step := 0
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return gpu.View(cx, gpu.ViewProps{
+			TestID:      "expand-audit-gpu",
+			DepthFormat: gpu.FormatDepth24Plus,
+			SampleCount: 4,
+			Style:       core.Style{Width: core.Pt(360), Height: core.Pt(560)},
+			OnReady: func(dev *gpu.Device) {
+				setupErr = pd.setup(cx, dev, "")
+			},
+			OnFrame: func(frame *gpu.Frame) {
+				if cur == nil || setupErr != nil || drawErr != nil {
+					return
+				}
+				step++
+				vis := protocol.GearVisualFromEquipped(cur.eq, 0)
+				drawErr = pd.draw(frame, 0, 0, protocol.DefaultAppearance(0), vis, &cur.eq, cur.yaw, 3.25, baseNow.Add(time.Duration(step)*100*time.Millisecond))
+			},
+		})
+	})
+
+	for i := range shots {
+		cur = &shots[i]
+		app.Advance(32)
+		app.Advance(32)
+		if setupErr != nil {
+			t.Fatalf("setup: %v", setupErr)
+		}
+		if drawErr != nil {
+			t.Fatalf("draw %s: %v", cur.name, drawErr)
+		}
+		img, err := app.GPUReadPixels("id:expand-audit-gpu")
+		if err != nil {
+			t.Fatalf("read pixels %s: %v", cur.name, err)
+		}
+		outPath := filepath.Join("/tmp", "audit_exp_"+cur.name+".png")
+		f, err := os.Create(outPath)
+		if err != nil {
+			t.Fatalf("create %s: %v", outPath, err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatalf("encode %s: %v", outPath, err)
+		}
+		f.Close()
+		t.Logf("rendered expansion audit: %s", outPath)
 	}
 }

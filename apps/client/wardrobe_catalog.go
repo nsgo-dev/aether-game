@@ -70,6 +70,30 @@ var aeloriaOutfits = []aeloriaOutfitDef{
 		topHex:   0xc4b8e4, skirtHex: 0xc4b8e4, shoeHex: 0xa89cd0,
 		trimHex:  0xd4d0ec, cloakHex: 0xd4d0ec, gemHex: 0xd2b8ff,
 	},
+	{
+		id: 8, name: "绯樱星舞", tag: "限定外观", crystalCost: 600, modelKey: "sakura",
+		desc:     "风花节限定樱粉外搭与百褶短裙礼装，轻盈元气。",
+		topHex:   0xffffff, skirtHex: 0xffffff, shoeHex: 0xffffff,
+		trimHex:  0xf4d692, cloakHex: 0xffa8c4, gemHex: 0xff88b4,
+	},
+	{
+		id: 9, name: "圣殿学园", tag: "限定外观", crystalCost: 600, modelKey: "shino",
+		desc:     "天穹学园制式蝴蝶结水手领礼裙，清爽端庄。",
+		topHex:   0xffffff, skirtHex: 0xffffff, shoeHex: 0xffffff,
+		trimHex:  0xebd896, cloakHex: 0x8cc8f8, gemHex: 0x72e0ff,
+	},
+	{
+		id: 10, name: "蔷薇秘法", tag: "典藏外观", crystalCost: 800, modelKey: "sakura",
+		desc:     "绯红夜宴秘法华服，深玫红与星紫交织的典藏晚装。",
+		topHex:   0xe87898, skirtHex: 0xc86088, shoeHex: 0xb85878,
+		trimHex:  0xffd878, cloakHex: 0xe86488, gemHex: 0xff76a8,
+	},
+	{
+		id: 11, name: "苍蓝星澜", tag: "典藏外观", crystalCost: 800, modelKey: "shino",
+		desc:     "苍穹霜雪学园典藏礼裙，冰蓝绸缎配星银滚边。",
+		topHex:   0xb8dcff, skirtHex: 0x9ec8f8, shoeHex: 0x8cb8e8,
+		trimHex:  0xe8f4ff, cloakHex: 0x8cd0ff, gemHex: 0x62ecff,
+	},
 }
 
 type aeloriaWeaponSkinDef struct {
@@ -84,8 +108,11 @@ var aeloriaWeaponSkins = []aeloriaWeaponSkinDef{
 	{id: 2, kind: "staff", name: "潮汐法杖"},
 	{id: 3, kind: "astral", name: "星穹大剑"},
 	{id: 4, kind: "frost", name: "寒霜晶刃"},
-	{id: 5, kind: "bow", name: "风行长弓"},
-	{id: 6, kind: "dagger", name: "暗影双匕"},
+	{id: 5, kind: "bow", name: "银翼连弩"},
+	{id: 6, kind: "dagger", name: "暗影短匕"},
+	{id: 7, kind: "wand", name: "星月魔杖"},
+	{id: 8, kind: "axe1h", name: "风行战斧"},
+	{id: 9, kind: "handbow", name: "微光手弩"},
 }
 
 func outfitDefForAppearance(ap protocol.Appearance) aeloriaOutfitDef {

@@ -12,8 +12,20 @@ parts:
   - id: head_headband
     cad: gear_head_headband.cad.yaml
     transferSkinFrom: hero
+  - id: head_bow
+    cad: gear_head_bow.cad.yaml
+    transferSkinFrom: hero
+  - id: head_catears
+    cad: gear_head_catears.cad.yaml
+    transferSkinFrom: hero
   - id: back_crest
     cad: gear_back_crest.cad.yaml
+    transferSkinFrom: hero
+  - id: back_wings
+    cad: gear_back_wings.cad.yaml
+    transferSkinFrom: hero
+  - id: back_bow
+    cad: gear_back_bow.cad.yaml
     transferSkinFrom: hero
   - id: pauldrons
     cad: gear_pauldrons.cad.yaml

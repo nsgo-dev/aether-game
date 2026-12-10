@@ -103,11 +103,11 @@ var (
 func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 	sharedWardrobeCPUOnce.Do(func() {
 		d := &vrmWardrobeCPUData{
-			outfits:  make(map[string][]toonchar.KilnWardrobePart, 4),
-			weapons:  make(map[string][]toonchar.KilnWeaponPart, 7),
-			offhands: make(map[string][]toonchar.KilnWeaponPart, 3),
+			outfits:  make(map[string][]toonchar.KilnWardrobePart, 6),
+			weapons:  make(map[string][]toonchar.KilnWeaponPart, 10),
+			offhands: make(map[string][]toonchar.KilnWeaponPart, 7),
 		}
-		for _, key := range []string{"royal", "tide", "starfall", "verdant"} {
+		for _, key := range []string{"royal", "tide", "starfall", "verdant", "sakura", "shino"} {
 			raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + key + ".glb")
 			if err != nil {
 				continue
@@ -121,7 +121,7 @@ func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 				d.accessories = parts
 			}
 		}
-		for _, kind := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger"} {
+		for _, kind := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger", "wand", "axe1h", "handbow"} {
 			wRaw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/weapon_" + kind + ".glb")
 			if err != nil {
 				continue
@@ -130,7 +130,7 @@ func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 				d.weapons[kind] = parts
 			}
 		}
-		for _, kind := range []string{"round", "badge", "grimoire"} {
+		for _, kind := range []string{"round", "badge", "grimoire", "spikes", "square", "codex", "barbarian"} {
 			oRaw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/offhand_" + kind + ".glb")
 			if err != nil {
 				continue
@@ -160,7 +160,8 @@ type vrmWearSpec struct {
 	gemHex        uint32
 	weaponKind    string
 	offhandKind   string
-	headStyle     string // "hairpin", "wings", or "headband"
+	headStyle     string // "hairpin", "wings", "headband", "bigbow", or "catears"
+	cloakStyle    string // "halo", "backwings", or "backbow"
 	showHelm      bool
 	showNeck      bool
 	showShoulders bool
@@ -659,6 +660,9 @@ func appendVRMWardrobeDraws(
 			if !wear.showCloak {
 				continue
 			}
+			if p.variant != "" && wear.cloakStyle != "" && p.variant != wear.cloakStyle {
+				continue
+			}
 		case toonchar.SlotChest:
 			if !wear.showChest {
 				continue
@@ -756,6 +760,7 @@ func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis u
 		weaponKind:    resolveEffectiveWeapon(gearVis, ap, classIdx, inLobby, lobbyPreset),
 		offhandKind:   resolveEffectiveOffhand(gearVis, inLobby),
 		headStyle:     "hairpin",
+		cloakStyle:    "halo",
 		showHelm:      gearVis&protocol.GearVisHasHelm != 0 && ap.CosmeticFlags&protocol.CosmeticHideHelm == 0,
 		showShoulders: gearVis&protocol.GearVisHasShoulders != 0 && ap.CosmeticFlags&protocol.CosmeticHideShoulders == 0,
 		showCloak:     gearVis&protocol.GearVisHasCloak != 0 && ap.CosmeticFlags&protocol.CosmeticHideCloak == 0,
@@ -777,7 +782,46 @@ func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis u
 	hideShoulders := ap.CosmeticFlags&protocol.CosmeticHideShoulders != 0
 	hideCloak := ap.CosmeticFlags&protocol.CosmeticHideCloak != 0
 
-	// Head (slot 3): 3 distinct feminine anime hair accessories!
+	// Chest armor (slot 1): resolve expanded VRoid outfits (sakura / shino) when not transmogged.
+	if ap.CosmeticFlags&protocol.CosmeticOutfitTransmog == 0 {
+		outfitOverrideIdx := -1
+		switch equipped[1] {
+		case "sakura-kimono":
+			outfitOverrideIdx = 8
+		case "academy-sailor-dress":
+			outfitOverrideIdx = 9
+		case "rose-witch-gown":
+			outfitOverrideIdx = 10
+		case "azure-academy-uniform":
+			outfitOverrideIdx = 11
+		}
+		if outfitOverrideIdx >= 0 && outfitOverrideIdx < len(aeloriaOutfits) {
+			o := aeloriaOutfits[outfitOverrideIdx]
+			w.outfitModel = o.modelKey
+			w.topHex = o.topHex
+			w.skirtHex = o.skirtHex
+			w.shoeHex = o.shoeHex
+			w.trimHex = o.trimHex
+			w.cloakHex = o.cloakHex
+			w.gemHex = o.gemHex
+		}
+	}
+
+	// Mainhand weapon (slot 0): resolve expanded 3D weapon models when not weapon-transmogged.
+	if ap.WeaponSkin == 0 {
+		switch equipped[0] {
+		case "starlight-wand":
+			w.weaponKind = "wand"
+		case "windcleaver-axe":
+			w.weaponKind = "axe1h"
+		case "silverwing-crossbow":
+			w.weaponKind = "bow"
+		case "gleam-handbow":
+			w.weaponKind = "handbow"
+		}
+	}
+
+	// Head (slot 3): 5 distinct feminine anime hair accessories!
 	w.showHelm = equipped[3] != "" && !hideHelm
 	switch equipped[3] {
 	case "starlight-helm":
@@ -798,6 +842,18 @@ func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis u
 		w.helmHex = 0x4c3d72
 		w.helmTrimHex = 0xffd86b
 		w.helmGemHex = 0xdc8aff
+	case "sakura-bow":
+		// Oversized sakura silk ribbon hairbow + pearl star brooch
+		w.headStyle = "bigbow"
+		w.helmHex = 0xff92b6
+		w.helmTrimHex = 0xf6d88c
+		w.helmGemHex = 0xfff4fa
+	case "cat-ear-band":
+		// Cute midnight velvet cat-ear hairband with pastel pink inner ears & gold bells
+		w.headStyle = "catears"
+		w.helmHex = 0x2a2640
+		w.helmTrimHex = 0xffd86a
+		w.helmGemHex = 0xffadc8
 	}
 
 	// Neck (slot 4)
@@ -824,15 +880,27 @@ func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis u
 		w.shoulderGemHex = 0x54eeff
 	}
 
-	// Cloak / Back Halo (slot 6)
+	// Cloak / Backpiece (slot 6): 3 distinct 3D back silhouettes (halo, seraph wings, grand dress bow)
 	w.showCloak = equipped[6] != "" && !hideCloak
 	switch equipped[6] {
 	case "windwing-cloak":
+		w.cloakStyle = "halo"
 		w.cloakTrimHex = 0xe86458
 		w.cloakGemHex = 0xff4468
 	case "seraphim-mantle":
+		w.cloakStyle = "halo"
 		w.cloakTrimHex = 0xffe084
 		w.cloakGemHex = 0x7cf2ff
+	case "seraph-wings":
+		w.cloakStyle = "backwings"
+		w.cloakHex = 0xf4f8ff
+		w.cloakTrimHex = 0xf4d88c
+		w.cloakGemHex = 0x6ae8ff
+	case "ribbon-cape":
+		w.cloakStyle = "backbow"
+		w.cloakHex = 0xff7ca4
+		w.cloakTrimHex = 0xf4d68c
+		w.cloakGemHex = 0xffe678
 	}
 
 	// Tabard (slot 8)
@@ -904,7 +972,7 @@ func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis u
 		w.shoeHex = 0x90d8b2
 	}
 
-	// Offhand (slot 17)
+	// Offhand (slot 17): 7 distinct CC0 3D shields & spellbooks
 	switch equipped[17] {
 	case "":
 		w.offhandKind = ""
@@ -914,6 +982,14 @@ func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis u
 		w.offhandKind = "badge"
 	case "aether-grimoire":
 		w.offhandKind = "grimoire"
+	case "windwood-buckler":
+		w.offhandKind = "barbarian"
+	case "thorned-bulwark":
+		w.offhandKind = "spikes"
+	case "celestial-codex":
+		w.offhandKind = "codex"
+	case "royal-tower-shield":
+		w.offhandKind = "square"
 	default:
 		w.offhandKind = "round"
 	}
