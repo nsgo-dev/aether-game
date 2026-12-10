@@ -166,6 +166,9 @@ effects:
       - stat: health
         op: add
         value: -14
+      - stat: damage_mult
+        op: mul
+        value: 0.88
   - name: boss-exposed
     kind: timed
     steps: 150
@@ -230,7 +233,10 @@ effects:
     modifiers:
       - stat: health
         op: add
-        value: -148
+        value: -14
+      - stat: damage_mult
+        op: mul
+        value: 0.888
   - name: elixir-fury-buff
     kind: timed
     steps: 9000
@@ -296,3 +302,48 @@ effects:
       - stat: damage_taken
         op: mul
         value: 0.92
+  - name: sunder-armor
+    kind: timed
+    steps: 300
+    tags:
+      - status.debuff.sunder
+    grantTags:
+      - status.debuff.sunder
+    stacking:
+      limit: 3
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: damage_taken
+        op: mul
+        value: 1.10
+  - name: frostbite
+    kind: timed
+    steps: 180
+    tags:
+      - status.debuff.frostbite
+    grantTags:
+      - status.debuff.frostbite
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: move_speed
+        op: mul
+        value: 0.75
+  - name: taunt-fixate
+    kind: timed
+    steps: 105
+    tags:
+      - status.debuff.fixate
+    grantTags:
+      - status.debuff.fixate
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: damage_taken
+        op: mul
+        value: 1.05

@@ -1272,9 +1272,6 @@ func (p *playerState) damageMultiplier() float64 {
 		if p.sheet.HasTag("status.buff.feast") {
 			mult *= 1.10
 		}
-		if p.sheet.HasTag("status.debuff.curse") {
-			mult *= 0.88
-		}
 	}
 	return mult
 }

@@ -100,11 +100,18 @@ type hudViewModel struct {
 	skillLabels       [protocol.AbilitySlots]string
 	selfHP            int32
 	selfMaxHP         int32
+	selfShield        int32
 	selfMana          int32
 	selfMaxMP         int32
 	selfStamina       float32
 	selfMaxStam       float32
 	selfEnergy        float32
+	selfGCD           float32
+	selfPotionCD      float32
+	selfThreatPct     uint8
+	inCombat          bool
+	hasAggro          bool
+	highThreatWarn    bool
 	comboStep         uint8
 	biomeName         string
 	compassLine       string
@@ -191,6 +198,7 @@ type clientApp struct {
 	gachaVer        *core.Signal[int]
 	gachaMsg        *core.Signal[string]
 	meterOpen       *core.Signal[bool]
+	meterTab        *core.Signal[int]
 	socialOpen       *core.Signal[bool]
 	socialTab        *core.Signal[int]
 	socialVer        *core.Signal[int]
@@ -483,6 +491,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		gachaVer:        core.NewSignal(cx, 0),
 		gachaMsg:        core.NewSignal(cx, ""),
 		meterOpen:       core.NewSignal(cx, false),
+		meterTab:        core.NewSignal(cx, 0),
 		socialOpen:       core.NewSignal(cx, false),
 		socialTab:        core.NewSignal(cx, 0),
 		socialVer:        core.NewSignal(cx, 0),
@@ -1536,11 +1545,18 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.skillLabels != b.skillLabels ||
 		a.selfHP != b.selfHP ||
 		a.selfMaxHP != b.selfMaxHP ||
+		a.selfShield != b.selfShield ||
 		a.selfMana != b.selfMana ||
 		a.selfMaxMP != b.selfMaxMP ||
 		int(a.selfStamina) != int(b.selfStamina) ||
 		int(a.selfMaxStam) != int(b.selfMaxStam) ||
 		int(a.selfEnergy) != int(b.selfEnergy) ||
+		int(a.selfGCD*10) != int(b.selfGCD*10) ||
+		int(a.selfPotionCD*10) != int(b.selfPotionCD*10) ||
+		a.selfThreatPct != b.selfThreatPct ||
+		a.inCombat != b.inCombat ||
+		a.hasAggro != b.hasAggro ||
+		a.highThreatWarn != b.highThreatWarn ||
 		a.comboStep != b.comboStep ||
 		a.biomeName != b.biomeName ||
 		a.compassLine != b.compassLine ||
@@ -1619,6 +1635,11 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 		case protocol.EventSkillBurst:
 			a.phaseBannerText = fmt.Sprintf("元素战技 / 爆发 · %s", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2000 * time.Millisecond)
+		case protocol.EventCastFail:
+			if ev.SourcePeer == uint32(a.session.PeerID()) && ev.Label != "" {
+				a.phaseBannerText = ev.Label
+				a.phaseBannerUntil = now.Add(1100 * time.Millisecond)
+			}
 		}
 		a.vfx = append(a.vfx, activeVFX{ev: ev, startedAt: now, duration: dur})
 		if a.renderer.particles != nil && !a.renderer.vfxOff {
@@ -1673,6 +1694,33 @@ func formatFeedEvent(ev protocol.CombatEvent) string {
 			return fmt.Sprintf("治疗  %s +%d", zhName(ev.Label), ev.Value)
 		}
 		return ""
+	case protocol.EventCritHeal:
+		if ev.Value > 0 {
+			return fmt.Sprintf("暴击治疗  %s +%d!", zhName(ev.Label), ev.Value)
+		}
+		return ""
+	case protocol.EventHoTTick:
+		if ev.Value > 0 {
+			return fmt.Sprintf("持续治疗  %s +%d", zhName(ev.Label), ev.Value)
+		}
+		return ""
+	case protocol.EventDoTTick:
+		if ev.Value > 0 {
+			return fmt.Sprintf("持续伤害  %s -%d", zhName(ev.Label), ev.Value)
+		}
+		return ""
+	case protocol.EventPlayerHit:
+		if ev.Value > 0 {
+			return fmt.Sprintf("承伤  %s -%d", zhName(ev.Label), ev.Value)
+		}
+		return ""
+	case protocol.EventAbsorb:
+		if ev.Value > 0 {
+			return fmt.Sprintf("护盾吸收  %d", ev.Value)
+		}
+		return ""
+	case protocol.EventDodge:
+		return "闪避  灵巧规避攻击"
 	case protocol.EventInterrupt:
 		return fmt.Sprintf("打断  %s", zhName(ev.Label))
 	case protocol.EventReaction:
@@ -1778,6 +1826,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			}
 			vm.selfHP = p.HP
 			vm.selfMaxHP = p.MaxHP
+			vm.selfShield = p.Shield
 			vm.selfMana = p.Mana
 			vm.selfMaxMP = p.MaxMana
 			vm.selfStamina = p.Stamina
@@ -1786,6 +1835,12 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 				vm.selfMaxStam = 100
 			}
 			vm.selfEnergy = p.Energy
+			vm.selfGCD = p.GCD
+			vm.selfPotionCD = p.PotionCD
+			vm.selfThreatPct = p.ThreatPct
+			vm.inCombat = p.CombatFlags&protocol.CombatFlagInCombat != 0
+			vm.hasAggro = p.CombatFlags&protocol.CombatFlagHasAggro != 0
+			vm.highThreatWarn = p.CombatFlags&protocol.CombatFlagHighThreatWarn != 0
 			vm.comboStep = p.ComboStep
 			if snap.Zone == protocol.ZoneHub {
 				biome := world.BiomeAt(p.X, p.Z)
@@ -1864,17 +1919,24 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			}
 		}
 		vm.partyMembers = append(vm.partyMembers, partyMemberVM{
-			peer:     p.PeerID,
-			name:     zhName(p.Name),
-			hp:       p.HP,
-			maxHP:    p.MaxHP,
-			threat:   p.Threat,
-			damage:   p.DamageDone,
-			healing:  p.HealingDone,
-			selected: p.PeerID == a.allyTarget,
-			shielded: p.Flags&protocol.PlayerFlagShielded != 0,
-			cursed:   p.Flags&protocol.PlayerFlagCursed != 0,
-			down:     p.Flags&protocol.PlayerFlagDown != 0,
+			peer:        p.PeerID,
+			name:        zhName(p.Name),
+			hp:          p.HP,
+			maxHP:       p.MaxHP,
+			shield:      p.Shield,
+			threat:      p.Threat,
+			threatPct:   p.ThreatPct,
+			hasAggro:    p.CombatFlags&protocol.CombatFlagHasAggro != 0,
+			damage:      p.DamageDone,
+			healing:     p.HealingDone,
+			damageTaken: p.DamageTaken,
+			overhealing: p.Overhealing,
+			critHits:    p.CritHits,
+			totalHits:   p.TotalHits,
+			selected:    p.PeerID == a.allyTarget,
+			shielded:    p.Flags&protocol.PlayerFlagShielded != 0,
+			cursed:      p.Flags&protocol.PlayerFlagCursed != 0,
+			down:        p.Flags&protocol.PlayerFlagDown != 0,
 		})
 	}
 	if localTargetID != 0 {

@@ -113,6 +113,9 @@ const (
 	BuffSolarBurn    uint8 = 129 // 烈焰灼烧 (持续灼烧, 最高 3 层)
 	BuffBossExposed  uint8 = 130 // 破防易伤 (+30% 承伤)
 	BuffBossShielded uint8 = 131 // 晶柱护盾 (首领减伤护盾)
+	BuffSunderArmor  uint8 = 132 // 破甲裂防 (每层 +10% 承伤, 最高 3 层)
+	BuffFrostbite    uint8 = 133 // 冻伤迟缓 (-25% 移速与攻击频率)
+	BuffTauntFixate  uint8 = 134 // 强制嘲讽 (3.5s 锁定坦克目标)
 
 	BuffFlagDebuff  uint8 = 1 << 0
 	BuffFlagPassive uint8 = 1 << 1
@@ -407,6 +410,20 @@ const (
 	EventReaction     uint8 = 9
 	EventCritHit      uint8 = 10
 	EventSkillBurst   uint8 = 11
+	EventCritHeal     uint8 = 12
+	EventHoTTick      uint8 = 13
+	EventDoTTick      uint8 = 14
+	EventPlayerHit    uint8 = 15
+	EventAbsorb       uint8 = 16
+	EventDodge        uint8 = 17
+	EventCastFail     uint8 = 18
+)
+
+// Player combat state bit flags packed into PlayerSnapshot.CombatFlags.
+const (
+	CombatFlagInCombat       uint8 = 1 << 0
+	CombatFlagHasAggro       uint8 = 1 << 1
+	CombatFlagHighThreatWarn uint8 = 1 << 2
 )
 
 // Input command bit flags packed into Input.Flags.
@@ -551,6 +568,15 @@ type PlayerSnapshot struct {
 	Threat        int32
 	DamageDone    int32
 	HealingDone   int32
+	Shield        int32   // active absorb shield pool
+	GCD           float32 // remaining global cooldown (sec)
+	PotionCD      float32 // remaining shared HP/MP potion cooldown (sec)
+	DamageTaken   int32   // cumulative incoming damage taken
+	Overhealing   int32   // cumulative overhealing above MaxHP
+	CritHits      uint16  // critical strikes landed (damage + heal)
+	TotalHits     uint16  // total direct hits/heals rolled for crit
+	ThreatPct     uint8   // 0..255% threat relative to current Boss target (100% = target)
+	CombatFlags   uint8   // CombatFlag* bitmask (InCombat / HasAggro / HighThreatWarn)
 	Flags         uint8
 	GearVisual    uint16
 	MountID       uint8 // 0 = on foot, 1..5 = mounted fantasy mount ID
@@ -991,6 +1017,14 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Threat))
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.DamageDone))
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.HealingDone))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Shield))
+		buf = appendF32(buf, p.GCD)
+		buf = appendF32(buf, p.PotionCD)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.DamageTaken))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Overhealing))
+		buf = binary.LittleEndian.AppendUint16(buf, p.CritHits)
+		buf = binary.LittleEndian.AppendUint16(buf, p.TotalHits)
+		buf = append(buf, p.ThreatPct, p.CombatFlags)
 		buf = append(buf, p.Flags)
 		buf = binary.LittleEndian.AppendUint16(buf, p.GearVisual)
 		buf = append(buf, p.MountID)
@@ -1318,6 +1352,39 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 			return Snapshot{}, err
 		} else {
 			p.HealingDone = int32(v)
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.Shield = int32(v)
+		}
+		if p.GCD, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.PotionCD, err = r.readF32(); err != nil {
+			return Snapshot{}, err
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.DamageTaken = int32(v)
+		}
+		if v, err := r.readU32(); err != nil {
+			return Snapshot{}, err
+		} else {
+			p.Overhealing = int32(v)
+		}
+		if p.CritHits, err = r.readU16(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.TotalHits, err = r.readU16(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.ThreatPct, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.CombatFlags, err = r.readU8(); err != nil {
+			return Snapshot{}, err
 		}
 		if p.Flags, err = r.readU8(); err != nil {
 			return Snapshot{}, err

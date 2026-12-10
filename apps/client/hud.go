@@ -13,17 +13,24 @@ import (
 )
 
 type partyMemberVM struct {
-	peer     netplay.PeerID
-	name     string
-	hp       int32
-	maxHP    int32
-	threat   int32
-	damage   int32
-	healing  int32
-	selected bool
-	shielded bool
-	cursed   bool
-	down     bool
+	peer        netplay.PeerID
+	name        string
+	hp          int32
+	maxHP       int32
+	shield      int32
+	threat      int32
+	threatPct   uint8
+	hasAggro    bool
+	damage      int32
+	healing     int32
+	damageTaken int32
+	overhealing int32
+	critHits    uint16
+	totalHits   uint16
+	selected    bool
+	shielded    bool
+	cursed      bool
+	down        bool
 }
 
 func bagItemCount(prof *protocol.ProfileUpdate, itemID string) int {
@@ -103,7 +110,12 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										}
 										m := members[idx]
 										badges := ""
-										if m.shielded {
+										if m.hasAggro {
+											badges += " [仇]"
+										}
+										if m.shield > 0 {
+											badges += fmt.Sprintf(" [盾%d]", m.shield)
+										} else if m.shielded {
 											badges += " [盾]"
 										}
 										if m.cursed {
@@ -123,6 +135,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											return ""
 										}
 										m := members[idx]
+										if m.threatPct > 0 {
+											return fmt.Sprintf("%d/%d · 仇%d%%", m.hp, m.maxHP, m.threatPct)
+										}
 										return fmt.Sprintf("%d/%d · 仇%d", m.hp, m.maxHP, m.threat)
 									},
 									Style: textStyle(10, core.RGB(0x94a3b8)),
@@ -391,27 +406,41 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						}
 					},
 				},
-				// Cooldown dark veil + bold center timer (only mounted while on cooldown)
+				// Cooldown / GCD dark veil + bold center timer
 				core.Show{
-					When: func() bool { return a.hud.Get().cooldowns[idx] > 0.05 },
+					When: func() bool {
+						vm := a.hud.Get()
+						return vm.cooldowns[idx] > 0.05 || vm.selfGCD > 0.05
+					},
 					Then: func(*core.Scope) core.Node {
 						return core.View{
 							PointerEvents: core.PointerEventsNone,
-							Style: core.Style{
-								Position:       core.Absolute,
-								Top:            core.Pt(0),
-								Right:          core.Pt(0),
-								Bottom:         core.Pt(0),
-								Left:           core.Pt(0),
-								Background:     core.RGBA(0x04030a, 0.72),
-								JustifyContent: core.JustifyCenter,
-								AlignItems:     core.AlignCenter,
+							StyleFunc: func() core.Style {
+								vm := a.hud.Get()
+								alpha := float32(0.72)
+								if vm.cooldowns[idx] <= 0.05 {
+									alpha = 0.42
+								}
+								return core.Style{
+									Position:       core.Absolute,
+									Top:            core.Pt(0),
+									Right:          core.Pt(0),
+									Bottom:         core.Pt(0),
+									Left:           core.Pt(0),
+									Background:     core.RGBA(0x04030a, alpha),
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+								}
 							},
 							Children: []core.Node{
 								core.Text{
 									TestID: fmt.Sprintf("skill-%d", idx+1),
 									ContentFunc: func() string {
-										cd := a.hud.Get().cooldowns[idx]
+										vm := a.hud.Get()
+										cd := vm.cooldowns[idx]
+										if cd <= 0.05 {
+											return ""
+										}
 										if cd >= 10 {
 											return fmt.Sprintf("%.0f", cd)
 										}
@@ -487,6 +516,37 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 							Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
 						},
+					},
+				},
+				// Shared HP/MP Potion cooldown veil + countdown
+				core.Show{
+					When: func() bool { return a.hud.Get().selfPotionCD > 0.05 },
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:       core.Absolute,
+								Top:            core.Pt(0),
+								Right:          core.Pt(0),
+								Bottom:         core.Pt(0),
+								Left:           core.Pt(0),
+								Background:     core.RGBA(0x04030a, 0.72),
+								JustifyContent: core.JustifyCenter,
+								AlignItems:     core.AlignCenter,
+							},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										cd := a.hud.Get().selfPotionCD
+										if cd >= 10 {
+											return fmt.Sprintf("%.0f", cd)
+										}
+										return fmt.Sprintf("%.1f", cd)
+									},
+									Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 12.5, FontWeight: core.FontWeightBold},
+								},
+							},
+						}
 					},
 				},
 			},
@@ -780,7 +840,11 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 															ContentFunc: func() string {
 																vm := a.hud.Get()
 																if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
-																	return vm.partyMembers[memberIdx].name
+																	pm := vm.partyMembers[memberIdx]
+																	if pm.hasAggro {
+																		return "[仇] " + pm.name
+																	}
+																	return pm.name
 																}
 																return m.name
 															},
@@ -789,12 +853,18 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 														core.Text{
 															ContentFunc: func() string {
 																pct := float32(100)
+																var sh int32
 																vm := a.hud.Get()
 																if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
 																	pm := vm.partyMembers[memberIdx]
 																	pct = fillPercent(pm.hp, pm.maxHP)
+																	sh = pm.shield
 																} else if m.isSelf && vm.selfMaxHP > 0 {
 																	pct = fillPercent(vm.selfHP, vm.selfMaxHP)
+																	sh = vm.selfShield
+																}
+																if sh > 0 {
+																	return fmt.Sprintf("%.0f%% +%d盾", pct, sh)
 																}
 																return fmt.Sprintf("%.0f%%", pct)
 															},
@@ -1000,9 +1070,34 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 															}
 														},
 													},
+													core.View{
+														TestID: "hud-shield-fill",
+														StyleFunc: func() core.Style {
+															vm := a.hud.Get()
+															if vm.selfShield <= 0 || vm.selfMaxHP <= 0 {
+																return core.Style{Width: core.Pt(0), Height: core.Pt(0)}
+															}
+															shPct := fillPercent(vm.selfShield, vm.selfMaxHP)
+															w := 196 * shPct / 100
+															if w > 196 {
+																w = 196
+															}
+															return core.Style{
+																Position:   core.Absolute,
+																Top:        core.Pt(0),
+																Right:      core.Pt(0),
+																Width:      core.Pt(core.Points(w)),
+																Height:     core.Pt(16),
+																Background: core.RGBA(0x38bdf8, 0.72),
+															}
+														},
+													},
 													core.Text{
 														ContentFunc: func() string {
 															vm := a.hud.Get()
+															if vm.selfShield > 0 {
+																return fmt.Sprintf("%d / %d (+%d)", vm.selfHP, vm.selfMaxHP, vm.selfShield)
+															}
 															return fmt.Sprintf("%d / %d", vm.selfHP, vm.selfMaxHP)
 														},
 														Style: textStyle(10, core.RGB(0xffffff)),
@@ -1082,6 +1177,46 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 														ContentFunc: func() string { return fmt.Sprintf("%.0f", a.hud.Get().selfEnergy) },
 														Style:       core.Style{Color: core.RGB(0xc9d2e6), FontSize: 9.5, FontWeight: core.FontWeightBold},
 													},
+												},
+											},
+											// Combat state / Aggro / OT warning status row (only shown when in combat or dungeon)
+											core.Show{
+												When: func() bool {
+													vm := a.hud.Get()
+													return vm.inCombat || vm.hasAggro || vm.highThreatWarn
+												},
+												Then: func(*core.Scope) core.Node {
+													return core.View{
+														TestID: "hud-combat-status",
+														Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string {
+																	vm := a.hud.Get()
+																	if vm.hasAggro {
+																		return "战斗中 · 仇恨目标 100%"
+																	}
+																	if vm.highThreatWarn {
+																		return fmt.Sprintf("战斗中 · OT警告 %d%%!", vm.selfThreatPct)
+																	}
+																	if vm.zone == protocol.ZoneDungeon && vm.selfThreatPct > 0 {
+																		return fmt.Sprintf("战斗中 · 仇恨 %d%%", vm.selfThreatPct)
+																	}
+																	return "战斗中"
+																},
+																StyleFunc: func() core.Style {
+																	vm := a.hud.Get()
+																	col := core.RGB(0xfbbf24)
+																	if vm.hasAggro {
+																		col = core.RGB(0xf87171)
+																	} else if vm.highThreatWarn {
+																		col = core.RGB(0xfb923c)
+																	}
+																	return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
+																},
+															},
+														},
+													}
 												},
 											},
 										},
@@ -1638,6 +1773,12 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											timerBar("首领狂暴", 180.0, core.RGBA(0x7c3aed, 0.75)),
 											core.View{
 												TestID: "raid-inline-meter",
+												Role:   core.RoleButton,
+												OnPress: func(core.PressEvent) {
+													open := !a.meterOpen.Get()
+													a.closeAllModals()
+													a.meterOpen.Set(open)
+												},
 												Style: core.Style{
 													Width:        core.Pt(226),
 													Background:   core.RGBA(0x090812, 0.76),

@@ -157,6 +157,27 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 			hint: "优先转火击破场上晶柱破盾",
 			icon: lucide.Star, accent: core.RGB(0x7dd3fc), bg: core.RGBA(0x0c2742, 0.94), border: core.RGB(0x38bdf8), cancelable: false,
 		}
+	case protocol.BuffSunderArmor:
+		return buffVisualMeta{
+			name: "破甲裂防", category: "战斗减益",
+			desc: "护甲破碎，每层承受的伤害提高 10%（最高叠加 3 层）",
+			hint: "圣盾先锋重击与疾风碎裂施加",
+			icon: lucide.Swords, accent: core.RGB(0xfbbf24), bg: core.RGBA(0x451a03, 0.94), border: core.RGB(0xf59e0b), cancelable: false,
+		}
+	case protocol.BuffFrostbite:
+		return buffVisualMeta{
+			name: "冻伤迟缓", category: "元素减益",
+			desc: "寒霜侵蚀，移动速度与攻击频率降低 25%",
+			hint: "冰霜技能施加",
+			icon: lucide.Snowflake, accent: core.RGB(0x7dd3fc), bg: core.RGBA(0x082f49, 0.94), border: core.RGB(0x38bdf8), cancelable: false,
+		}
+	case protocol.BuffTauntFixate:
+		return buffVisualMeta{
+			name: "强制嘲讽", category: "仇恨锁定",
+			desc: "被坦克强力嘲讽锁定，3.5 秒内无法转移目标且承受伤害 +5%",
+			hint: "输出与治疗可安心爆发",
+			icon: lucide.Flame, accent: core.RGB(0xf87171), bg: core.RGBA(0x450a0a, 0.94), border: core.RGB(0xef4444), cancelable: false,
+		}
 	default:
 		return buffVisualMeta{
 			name: "状态效果", category: "增益",

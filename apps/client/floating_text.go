@@ -246,6 +246,75 @@ func (a *clientApp) spawnFloatingText(ev protocol.CombatEvent, now time.Time) {
 			startedAt: now,
 			duration:  900 * time.Millisecond,
 		})
+	case protocol.EventCritHeal:
+		if ev.Value <= 0 {
+			return
+		}
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX + jx, y: y + 0.35, z: ev.ToZ,
+			text:      fmt.Sprintf("暴击 +%d!", ev.Value),
+			color:     core.RGB(0x86efac),
+			size:      19,
+			startedAt: now,
+			duration:  1100 * time.Millisecond,
+		})
+	case protocol.EventHoTTick:
+		if ev.Value <= 0 {
+			return
+		}
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX + jx*0.7, y: y + 0.15, z: ev.ToZ,
+			text:      fmt.Sprintf("+%d", ev.Value),
+			color:     core.RGB(0x34d399),
+			size:      12.5,
+			startedAt: now,
+			duration:  750 * time.Millisecond,
+		})
+	case protocol.EventDoTTick:
+		if ev.Value <= 0 {
+			return
+		}
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX - jx*0.7, y: y + 0.15, z: ev.ToZ,
+			text:      fmt.Sprintf("%d", ev.Value),
+			color:     core.RGB(0xfb923c),
+			size:      12.5,
+			startedAt: now,
+			duration:  750 * time.Millisecond,
+		})
+	case protocol.EventPlayerHit:
+		if ev.Value <= 0 {
+			return
+		}
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX - jx, y: y + 0.25, z: ev.ToZ,
+			text:      fmt.Sprintf("-%d", ev.Value),
+			color:     core.RGB(0xf87171),
+			size:      15,
+			startedAt: now,
+			duration:  850 * time.Millisecond,
+		})
+	case protocol.EventAbsorb:
+		if ev.Value <= 0 {
+			return
+		}
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX + jx, y: y + 0.4, z: ev.ToZ,
+			text:      fmt.Sprintf("吸收 %d", ev.Value),
+			color:     core.RGB(0x7dd3fc),
+			size:      14,
+			startedAt: now,
+			duration:  850 * time.Millisecond,
+		})
+	case protocol.EventDodge:
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX, y: y + 0.55, z: ev.ToZ,
+			text:      "闪避!",
+			color:     core.RGB(0x67e8f9),
+			size:      16,
+			startedAt: now,
+			duration:  850 * time.Millisecond,
+		})
 	case protocol.EventInterrupt:
 		a.floats = append(a.floats, floatingCombatText{
 			x: ev.ToX, y: y + 0.9, z: ev.ToZ,

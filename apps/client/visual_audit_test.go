@@ -1817,3 +1817,79 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 	stepFrames(5)
 	savePNG("06_dungeon_victory_fireworks")
 }
+
+func TestCaptureCombatSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_COMBAT_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_COMBAT_AUDIT_DIR to capture live combat system visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "combat-audit-room",
+			name:          "星澜",
+			classIdx:      0, // Vanguard Tank
+			fillBots:      true,
+			startInHub:    false, // Start directly in Dungeon combat!
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(14 * time.Millisecond)
+		}
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.lastSnap.Zone == protocol.ZoneDungeon && state.lastSnap.Boss.MaxHP > 0
+	}, "initial Dungeon combat state")
+
+	// Cast Taunt Roar (slot 2 -> BuffTauntFixate + 100% aggro) + Aegis Ward (slot 3 -> Absorb Shield bar) + Gale Shatter (slot 5 -> Sunder Armor + CD).
+	app.Press("id:skill-btn-2")
+	stepFrames(4)
+	app.Press("id:skill-btn-3")
+	stepFrames(4)
+	app.Press("id:skill-btn-5")
+	stepFrames(18)
+	savePNG("01_combat_hud_shield_threat_debuffs")
+
+	// Open Combat Meter (P) by clicking the Dungeon mini meter card -> DPS / Crit% tab.
+	app.Press("id:raid-inline-meter")
+	stepFrames(6)
+	savePNG("02_combat_meter_dps_crit")
+
+	// Switch Combat Meter to Threat tab showing real threat values & %!
+	app.Press("id:meter-tab-2")
+	stepFrames(4)
+	savePNG("03_combat_meter_threat")
+}

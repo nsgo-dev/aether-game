@@ -1069,13 +1069,19 @@ func (ps *particleSystem3D) SpawnCombatEvent(ev protocol.CombatEvent) {
 		})
 		ps.addOneShot(em, true, 96)
 
-	case protocol.EventHeal, protocol.EventDispel:
+	case protocol.EventHeal, protocol.EventDispel, protocol.EventCritHeal:
+		count := 34
+		c0, c1 := uint32(0xfef9c3), uint32(0x4ade80)
+		if ev.Kind == protocol.EventCritHeal {
+			count = 52
+			c0, c1 = 0xffffff, 0x22c55e
+		}
 		em := particles.NewEmitter3D(particles.Emitter3DConfig{
 			Position:      math3d.Vec3{X: ev.ToX, Y: 0.35, Z: ev.ToZ},
 			Direction:     math3d.Vec3{Y: 1},
 			Shape:         particles.Ring3D(0.75),
 			Blend:         particles.BlendAdditive,
-			MaxParticles:  40,
+			MaxParticles:  count + 8,
 			LifetimeMin:   750 * time.Millisecond,
 			LifetimeMax:   1350 * time.Millisecond,
 			SpeedMin:      1.4,
@@ -1086,13 +1092,88 @@ func (ps *particleSystem3D) SpawnCombatEvent(ev protocol.CombatEvent) {
 			SizeMax:       0.18,
 			SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.5}, {T: 0.3, Value: 1.0}, {T: 1, Value: 0.0}},
 			ColorCurve: particles.ColorCurve{
-				{T: 0.0, Color: core.RGBA(0xfef9c3, 0.95)},
-				{T: 0.45, Color: core.RGBA(0x4ade80, 0.85)},
+				{T: 0.0, Color: core.RGBA(c0, 0.95)},
+				{T: 0.45, Color: core.RGBA(c1, 0.85)},
 				{T: 1.0, Color: core.RGBA(0x10b981, 0.0)},
 			},
 			Seed: ps.allocSeed(),
 		})
-		ps.addOneShot(em, true, 34)
+		ps.addOneShot(em, true, count)
+
+	case protocol.EventAbsorb:
+		em := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:      math3d.Vec3{X: ev.ToX, Y: 1.1, Z: ev.ToZ},
+			Direction:     math3d.Vec3{Y: 0.4},
+			Shape:         particles.Ring3D(0.85),
+			Blend:         particles.BlendAdditive,
+			MaxParticles:  28,
+			LifetimeMin:   350 * time.Millisecond,
+			LifetimeMax:   650 * time.Millisecond,
+			SpeedMin:      1.4,
+			SpeedMax:      3.2,
+			Spread:        1.1,
+			OrbitVelocity: particles.FloatCurve{{T: 0, Value: 2.8}, {T: 1, Value: 0.8}},
+			SizeMin:       0.08,
+			SizeMax:       0.16,
+			SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.9}, {T: 1, Value: 0.0}},
+			ColorCurve: particles.ColorCurve{
+				{T: 0.0, Color: core.RGBA(0xffffff, 0.95)},
+				{T: 0.45, Color: core.RGBA(0x7dd3fc, 0.85)},
+				{T: 1.0, Color: core.RGBA(0x0284c7, 0.0)},
+			},
+			Seed: ps.allocSeed(),
+		})
+		ps.addOneShot(em, true, 22)
+
+	case protocol.EventDodge:
+		ps.SpawnDashBurst(math3d.Vec3{X: ev.ToX, Y: 0.1, Z: ev.ToZ}, 0)
+
+	case protocol.EventDoTTick:
+		em := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{X: ev.ToX, Y: 1.2, Z: ev.ToZ},
+			Direction:    math3d.Vec3{Y: 1},
+			Shape:        particles.Sphere(0.42),
+			Blend:        particles.BlendAdditive,
+			MaxParticles: 14,
+			LifetimeMin:  350 * time.Millisecond,
+			LifetimeMax:  650 * time.Millisecond,
+			SpeedMin:     0.8,
+			SpeedMax:     1.8,
+			Spread:       0.9,
+			SizeMin:      0.07,
+			SizeMax:      0.14,
+			SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.9}, {T: 1, Value: 0.0}},
+			ColorCurve: particles.ColorCurve{
+				{T: 0.0, Color: core.RGBA(0xfef08a, 0.92)},
+				{T: 0.5, Color: core.RGBA(0xf97316, 0.78)},
+				{T: 1.0, Color: core.RGBA(0xef4444, 0.0)},
+			},
+			Seed: ps.allocSeed(),
+		})
+		ps.addOneShot(em, true, 10)
+
+	case protocol.EventHoTTick:
+		em := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:     math3d.Vec3{X: ev.ToX, Y: 0.7, Z: ev.ToZ},
+			Direction:    math3d.Vec3{Y: 1},
+			Shape:        particles.Ring3D(0.55),
+			Blend:        particles.BlendAdditive,
+			MaxParticles: 14,
+			LifetimeMin:  450 * time.Millisecond,
+			LifetimeMax:  800 * time.Millisecond,
+			SpeedMin:     0.9,
+			SpeedMax:     1.8,
+			Spread:       0.45,
+			SizeMin:      0.06,
+			SizeMax:      0.13,
+			SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.7}, {T: 1, Value: 0.0}},
+			ColorCurve: particles.ColorCurve{
+				{T: 0.0, Color: core.RGBA(0xd1fae5, 0.92)},
+				{T: 1.0, Color: core.RGBA(0x10b981, 0.0)},
+			},
+			Seed: ps.allocSeed(),
+		})
+		ps.addOneShot(em, true, 10)
 
 	case protocol.EventTaunt:
 		em := particles.NewEmitter3D(particles.Emitter3DConfig{

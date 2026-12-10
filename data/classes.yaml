@@ -25,7 +25,7 @@ classes:
         manaCost: 10
         energyGain: 18
         threat: 220
-        range: 14.0
+        range: 18.0
         description: "强力嘲讽：瞬间夺取首领第一仇恨并提升自身移速，确保队友安全输出。"
       - id: aegis-ward
         label: Aegis Ward

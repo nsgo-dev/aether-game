@@ -38,16 +38,16 @@ func TestTrinityAbilitiesTauntAndHealAlly(t *testing.T) {
 	if snap.Boss.TargetPeer != uint32(tank) {
 		t.Fatalf("boss target = %d, want tank %d after Taunt Roar", snap.Boss.TargetPeer, tank)
 	}
-	if snap.Players[0].Flags&protocol.PlayerFlagShielded == 0 {
-		t.Fatalf("expected tank to carry PlayerFlagShielded after Aegis Ward")
+	if snap.Players[0].Flags&protocol.PlayerFlagShielded == 0 || snap.Players[0].Shield <= 0 {
+		t.Fatalf("expected tank to carry PlayerFlagShielded and Shield > 0 after Aegis Ward, flags=%d shield=%d", snap.Players[0].Flags, snap.Players[0].Shield)
 	}
 	if snap.Players[2].DamageDone <= 0 {
 		t.Fatalf("expected DPS DamageDone > 0, got %d", snap.Players[2].DamageDone)
 	}
 
-	// Let boss melee hit the tank, then verify Cleric Holy Mend heals the tank directly.
+	// Let boss break through Aegis Ward absorb shield and deal HP damage, then verify Cleric Holy Mend heals the tank directly.
 	var tankDamagedHP int32
-	for range 120 {
+	for range 260 {
 		w.Step()
 		cur := w.Snapshot().Players[0].HP
 		if cur < w.Snapshot().Players[0].MaxHP {

@@ -236,6 +236,9 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 			dist := float32(math.Hypot(float64(dx), float64(dz)))
 			if dist > wildMobMeleeRange {
 				spd := float32(3.1)
+				if m.sheet.HasTag("status.debuff.frostbite") {
+					spd *= 0.75
+				}
 				nx := m.x + (dx/dist)*spd*dt
 				nz := m.z + (dz/dist)*spd*dt
 				// Never step inside Sanctuary Town safe zone.
@@ -244,21 +247,12 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 					m.y = world.GroundHeight(w.terrain, m.x, m.z)
 				}
 			} else if m.attackCD == 0 {
-				m.attackCD = w.secToTicks(1.8)
-				if target.dashTicks <= 0 { // Dodge-dash grants i-frames!
-					dmg := m.camp.Damage * target.sheet.Value("damage_taken")
-					_ = target.sheet.SetBase("health", math.Max(0, target.sheet.Value("health")-dmg))
-					w.emitEvent(protocol.CombatEvent{
-						Kind:     protocol.EventCastHit,
-						TargetID: uint32(target.peerID),
-						FromX:    m.x,
-						FromZ:    m.z,
-						ToX:      target.x,
-						ToZ:      target.z,
-						Value:    int32(math.Round(dmg)),
-						Label:    m.camp.Name,
-					})
+				cdSec := 1.8
+				if m.sheet.HasTag("status.debuff.frostbite") {
+					cdSec = 2.25
 				}
+				m.attackCD = w.secToTicks(cdSec)
+				w.damagePlayerFrom(target, m.camp.Damage, m.x, m.z, m.camp.Name)
 			}
 		} else if homeDist > 0.6 {
 			// Return smoothly to home camp and regenerate HP.

@@ -30,6 +30,9 @@ var buffEffectSpecs = []buffEffectSpec{
 	{effectName: "abyssal-curse", kind: protocol.BuffAbyssalCurse, debuff: true, cancelable: false, zhLabel: "深渊诅咒"},
 	{effectName: "solar-burn", kind: protocol.BuffSolarBurn, debuff: true, cancelable: false, zhLabel: "烈焰灼烧"},
 	{effectName: "boss-exposed", kind: protocol.BuffBossExposed, debuff: true, cancelable: false, zhLabel: "破防易伤"},
+	{effectName: "sunder-armor", kind: protocol.BuffSunderArmor, debuff: true, cancelable: false, zhLabel: "破甲裂防"},
+	{effectName: "frostbite", kind: protocol.BuffFrostbite, debuff: true, cancelable: false, zhLabel: "冻伤迟缓"},
+	{effectName: "taunt-fixate", kind: protocol.BuffTauntFixate, debuff: true, cancelable: false, zhLabel: "强制嘲讽"},
 }
 
 func buffSpecByEffectName(name string) (buffEffectSpec, bool) {
