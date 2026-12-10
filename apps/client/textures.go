@@ -11,6 +11,7 @@ import (
 
 type proceduralTextureSet struct {
 	sky         *render3d.Cubemap
+	skyWeathers [weatherCount]*render3d.Cubemap
 	grass       image.Image
 	plaza       *image.NRGBA
 	frost       *image.NRGBA
@@ -26,6 +27,7 @@ type proceduralTextureSet struct {
 	portalFrost *image.NRGBA
 	portalGold  *image.NRGBA
 	glowMote    *image.NRGBA
+	rainStreak  *image.NRGBA
 }
 
 var (
@@ -45,6 +47,11 @@ func cachedProceduralTextures() (*proceduralTextureSet, error) {
 		if texCacheErr != nil {
 			return
 		}
+		texCache.skyWeathers[WeatherClear] = texCache.sky
+		texCache.skyWeathers[WeatherCloudy] = gradeSkyCubemap(texCache.sky, [3]float64{0.84, 0.87, 0.92}, [3]float64{0.68, 0.74, 0.82}, 0.28, 0.48)
+		texCache.skyWeathers[WeatherRain] = gradeSkyCubemap(texCache.sky, [3]float64{0.58, 0.66, 0.78}, [3]float64{0.34, 0.44, 0.58}, 0.40, 0.42)
+		texCache.skyWeathers[WeatherStorm] = gradeSkyCubemap(texCache.sky, [3]float64{0.34, 0.38, 0.54}, [3]float64{0.18, 0.22, 0.36}, 0.52, 0.38)
+		texCache.skyWeathers[WeatherSnow] = gradeSkyCubemap(texCache.sky, [3]float64{0.92, 0.96, 1.02}, [3]float64{0.78, 0.86, 0.96}, 0.35, 0.36)
 		grassImg, err := decodeEmbeddedArtImage("tex_grass.jpg")
 		if err != nil {
 			texCacheErr = err
@@ -74,6 +81,7 @@ func cachedProceduralTextures() (*proceduralTextureSet, error) {
 		texCache.portalFrost = texPortalVeil([3]float64{0.46, 0.88, 0.98}, [3]float64{0.82, 0.94, 1.00})
 		texCache.portalGold = texPortalVeil([3]float64{0.96, 0.76, 0.32}, [3]float64{0.98, 0.88, 0.62})
 		texCache.glowMote = texGlowOrb()
+		texCache.rainStreak = texRainStreak()
 	})
 	return &texCache, texCacheErr
 }
@@ -427,4 +435,60 @@ func texGlowOrb() *image.NRGBA {
 		}
 	}
 	return img
+}
+
+// texRainStreak paints a slender tapered vertical raindrop streak sprite.
+func texRainStreak() *image.NRGBA {
+	const w, h = 16, 64
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		v := float64(y) / float64(h-1) // 0=top tail, 1=bottom drop head
+		vFade := smoothstep64(0.0, 0.35, v) * (1.0 - smoothstep64(0.84, 1.0, v))
+		for x := range w {
+			nx := (float64(x)/float64(w-1))*2 - 1
+			hFade := math.Pow(clamp01(1.0-math.Abs(nx)), 1.8)
+			alpha := vFade * hFade * 0.78
+			img.SetNRGBA(x, y, rgba8(0.82, 0.92, 1.0, alpha))
+		}
+	}
+	return img
+}
+
+// gradeSkyCubemap derives an atmospheric weather skybox cubemap from src by
+// adjusting saturation, brightness multiplier, and overcast/storm horizon tint.
+func gradeSkyCubemap(src *render3d.Cubemap, mult, tint [3]float64, tintMix, sat float64) *render3d.Cubemap {
+	if src == nil {
+		return nil
+	}
+	dst := &render3d.Cubemap{SRGB: src.SRGB}
+	for face := range 6 {
+		in := src.Faces[face]
+		if in == nil {
+			continue
+		}
+		b := in.Bounds()
+		out := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+		for y := 0; y < b.Dy(); y++ {
+			for x := 0; x < b.Dx(); x++ {
+				off := y*in.Stride + x*4
+				r := float64(in.Pix[off+0]) / 255.0
+				g := float64(in.Pix[off+1]) / 255.0
+				bl := float64(in.Pix[off+2]) / 255.0
+				luma := 0.299*r + 0.587*g + 0.114*bl
+				r = (luma + (r-luma)*sat) * mult[0]
+				g = (luma + (g-luma)*sat) * mult[1]
+				bl = (luma + (bl-luma)*sat) * mult[2]
+				r = r*(1-tintMix) + tint[0]*tintMix
+				g = g*(1-tintMix) + tint[1]*tintMix
+				bl = bl*(1-tintMix) + tint[2]*tintMix
+				oOff := y*out.Stride + x*4
+				out.Pix[oOff+0] = uint8(clamp01(r) * 255.0)
+				out.Pix[oOff+1] = uint8(clamp01(g) * 255.0)
+				out.Pix[oOff+2] = uint8(clamp01(bl) * 255.0)
+				out.Pix[oOff+3] = 255
+			}
+		}
+		dst.Faces[face] = out
+	}
+	return dst
 }

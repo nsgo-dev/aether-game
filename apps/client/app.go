@@ -229,6 +229,12 @@ type clientApp struct {
 	setFPSFn        func(int)
 	mutedSig        *core.Signal[bool]
 
+	weather         *weatherSystem
+	weatherAutoSig  *core.Signal[bool]
+	weatherKindSig  *core.Signal[WeatherKind]
+	weatherClockSig *core.Signal[string]
+	weatherMenuOpen *core.Signal[bool]
+
 	entryStage        *core.Signal[int]
 	loginMode         *core.Signal[int]
 	loginAccount      *core.Signal[string]
@@ -515,6 +521,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 			cx.SetPreferredFrameRate(core.FrameRateRange{Minimum: 30, Maximum: float32(fps), Preferred: float32(fps)})
 		},
 		mutedSig:          core.NewSignal(cx, false),
+		weather:           newWeatherSystem(),
+		weatherAutoSig:    core.NewSignal(cx, true),
+		weatherKindSig:    core.NewSignal(cx, WeatherClear),
+		weatherClockSig:   core.NewSignal(cx, "14:32"),
+		weatherMenuOpen:   core.NewSignal(cx, false),
 		entryStage:        core.NewSignal(cx, entryChars),
 		loginMode:         core.NewSignal(cx, 0),
 		loginAccount:      core.NewSignal(cx, "traveler.aeloria@gmail.com"),
@@ -681,6 +692,7 @@ func (a *clientApp) closeAllModals() {
 	a.auctionOpen.Set(false)
 	a.lfgOpen.Set(false)
 	a.settingsOpen.Set(false)
+	a.weatherMenuOpen.Set(false)
 	a.hoveredItem.Set(itemHoverTarget{})
 	a.dlgState.Set(&dialogueViewState{open: false})
 }
@@ -1096,6 +1108,37 @@ func (a *clientApp) finishStep() {
 			a.lastHUD = vm
 			a.hasLastHUD = true
 			a.hud.Set(&vm)
+		}
+	}
+	if a.weather != nil {
+		zone := uint8(protocol.ZoneHub)
+		wing := uint8(0)
+		biome := world.BiomeWindrise
+		if a.hasSnap {
+			zone = a.lastSnap.Zone
+			wing = a.lastSnap.EncounterIndex
+			if zone == protocol.ZoneHub && a.session != nil {
+				localPeer := a.session.PeerID()
+				for _, pl := range a.lastSnap.Players {
+					if pl.PeerID == localPeer {
+						biome = world.BiomeAt(pl.X, pl.Z).ID
+						break
+					}
+				}
+			}
+		}
+		a.weather.Step(1.0/float32(sim.DefaultTickRate), zone, wing, biome)
+		a.renderer.weather = a.weather.current
+		a.renderer.hasWeather = true
+		if a.weatherKindSig.Get() != a.weather.target {
+			a.weatherKindSig.Set(a.weather.target)
+		}
+		clk := a.weather.ClockString()
+		if a.weatherClockSig.Get() != clk {
+			a.weatherClockSig.Set(clk)
+		}
+		if notice := a.weather.DrainNotice(); notice != "" {
+			a.appendLocalSystemChat(notice)
 		}
 	}
 	if a.hasSnap && a.session != nil && (a.renderer.hasViewProj || len(a.floats) > 0) {

@@ -335,6 +335,7 @@ func (a *clientApp) settingsModal() core.Node {
 									fpsBtn(0, "不限"),
 								},
 							},
+							a.settingsWeatherRow(),
 						},
 					}
 				},
@@ -411,8 +412,70 @@ func (a *clientApp) settingsModal() core.Node {
 			{testID: "settings-tab-2", label: "按键", active: func() bool { return a.settingsTab.Get() == 2 }, onTap: func() { a.settingsTab.Set(2) }},
 			{testID: "settings-tab-3", label: "系统", active: func() bool { return a.settingsTab.Get() == 3 }, onTap: func() { a.settingsTab.Set(3) }},
 		},
-		720, 460, core.Point{},
+		720, 510, core.Point{},
 		func() { a.settingsOpen.Set(false) },
 		body,
 	)
+}
+
+func (a *clientApp) settingsWeatherRow() core.Node {
+	wBtn := func(testID, label string, activeFn func() bool, onTap func()) core.Node {
+		return base.Button{
+			TestID:  testID,
+			OnPress: func(core.PressEvent) { onTap() },
+			StyleFunc: func() core.Style {
+				active := activeFn()
+				bg := aeCreamCard
+				border := aeCreamBorder
+				bw := core.Points(1)
+				if active {
+					bg = aeCreamSelBg
+					border = aeGoldBorder
+					bw = 1.8
+				}
+				return core.Style{
+					FlexGrow:     1,
+					Background:   bg,
+					BorderWidth:  bw,
+					BorderColor:  border,
+					CornerRadius: 999,
+					Padding:      core.Symmetric(6, 7),
+					AlignItems:   core.AlignCenter,
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: label,
+					StyleFunc: func() core.Style {
+						col := aeTextMutedOnCr
+						if activeFn() {
+							col = aeGoldDarkText
+						}
+						return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+	}
+	return core.View{
+		Style: core.Style{
+			Direction:    core.Row,
+			AlignItems:   core.AlignCenter,
+			Background:   aeCreamCard,
+			BorderWidth:  1,
+			BorderColor:  aeCreamBorder,
+			CornerRadius: 12,
+			Padding:      core.Symmetric(10, 14),
+			Gap:          7,
+		},
+		Children: []core.Node{
+			core.Text{Content: "天气系统", Style: core.Style{Width: core.Pt(70), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightSemibold}},
+			wBtn("settings-weather-auto", "自动", func() bool { return a.weatherAutoSig.Get() }, func() { a.setWeatherAuto(true) }),
+			wBtn("settings-weather-0", "晴朗", func() bool { return !a.weatherAutoSig.Get() && a.weatherKindSig.Get() == WeatherClear }, func() { a.setWeatherManual(WeatherClear) }),
+			wBtn("settings-weather-1", "多云", func() bool { return !a.weatherAutoSig.Get() && a.weatherKindSig.Get() == WeatherCloudy }, func() { a.setWeatherManual(WeatherCloudy) }),
+			wBtn("settings-weather-2", "细雨", func() bool { return !a.weatherAutoSig.Get() && a.weatherKindSig.Get() == WeatherRain }, func() { a.setWeatherManual(WeatherRain) }),
+			wBtn("settings-weather-3", "雷暴", func() bool { return !a.weatherAutoSig.Get() && a.weatherKindSig.Get() == WeatherStorm }, func() { a.setWeatherManual(WeatherStorm) }),
+			wBtn("settings-weather-4", "飘雪", func() bool { return !a.weatherAutoSig.Get() && a.weatherKindSig.Get() == WeatherSnow }, func() { a.setWeatherManual(WeatherSnow) }),
+		},
+	}
 }

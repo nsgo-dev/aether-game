@@ -1,12 +1,15 @@
 package main
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 )
 
 type minimapEntity struct {
@@ -103,7 +106,11 @@ func (a *clientApp) minimapWidget() core.Node {
 							},
 						},
 					},
-					core.Text{Content: "14:32", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightSemibold}},
+					core.Text{
+						TestID:      "minimap-clock",
+						ContentFunc: func() string { return a.weatherClockSig.Get() },
+						Style:       core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightSemibold},
+					},
 				},
 			},
 			core.Canvas{
@@ -125,6 +132,177 @@ func (a *clientApp) minimapWidget() core.Node {
 						return
 					}
 					drawMinimap(d, float32(size.Width), float32(size.Height), *ms, false)
+				},
+			},
+			a.weatherWidget(),
+		},
+	}
+}
+
+func weatherIconSVG(k WeatherKind) *core.SVG {
+	switch k {
+	case WeatherCloudy:
+		return lucide.Cloud()
+	case WeatherRain:
+		return lucide.CloudRain()
+	case WeatherStorm:
+		return lucide.CloudLightning()
+	case WeatherSnow:
+		return lucide.Snowflake()
+	default:
+		return lucide.Sun()
+	}
+}
+
+func (a *clientApp) weatherWidget() core.Node {
+	optBtn := func(k WeatherKind) core.Node {
+		p := weatherPresetFor(k)
+		return base.Button{
+			TestID: fmt.Sprintf("weather-opt-%d", k),
+			OnPress: func(core.PressEvent) {
+				a.setWeatherManual(k)
+			},
+			StyleFunc: func() core.Style {
+				active := !a.weatherAutoSig.Get() && a.weatherKindSig.Get() == k
+				bg := core.RGBA(0x1e293b, 0.85)
+				border := core.RGBA(0x64748b, 0.45)
+				if active {
+					bg = core.RGBA(0x312e81, 0.95)
+					border = aeGold
+				}
+				return core.Style{
+					FlexGrow:       1,
+					FlexBasis:      core.Pct(30),
+					Direction:      core.Row,
+					JustifyContent: core.JustifyCenter,
+					AlignItems:     core.AlignCenter,
+					Background:     bg,
+					BorderWidth:    1,
+					BorderColor:    border,
+					CornerRadius:   8,
+					Padding:        core.Symmetric(4, 6),
+					Gap:            4,
+				}
+			},
+			Children: []core.Node{
+				core.Icon{SVG: weatherIconSVG(k), Style: core.Style{Width: core.Pt(12), Height: core.Pt(12), Color: p.accentColor}},
+				core.Text{Content: p.name, Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+			},
+		}
+	}
+
+	return core.View{
+		Style: core.Style{AlignItems: core.AlignEnd, Gap: 5},
+		Children: []core.Node{
+			base.Button{
+				TestID: "hud-weather-btn",
+				OnPress: func(core.PressEvent) {
+					a.weatherMenuOpen.Set(!a.weatherMenuOpen.Get())
+				},
+				StyleFunc: func() core.Style {
+					p := weatherPresetFor(a.weatherKindSig.Get())
+					border := aeHudGoldBorder
+					if a.weatherMenuOpen.Get() {
+						border = p.accentColor
+					}
+					return core.Style{
+						Direction:    core.Row,
+						AlignItems:   core.AlignCenter,
+						Background:   aeHudDark,
+						BorderWidth:  1,
+						BorderColor:  border,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(3, 10),
+						Gap:          6,
+					}
+				},
+				Children: []core.Node{
+					core.Icon{
+						SVGFunc: func() *core.SVG { return weatherIconSVG(a.weatherKindSig.Get()) },
+						StyleFunc: func() core.Style {
+							p := weatherPresetFor(a.weatherKindSig.Get())
+							return core.Style{Width: core.Pt(13), Height: core.Pt(13), Color: p.accentColor}
+						},
+					},
+					core.Text{
+						TestID: "hud-weather-label",
+						ContentFunc: func() string {
+							p := weatherPresetFor(a.weatherKindSig.Get())
+							if a.weatherAutoSig.Get() {
+								return p.name + " · 自动"
+							}
+							return p.name + " · 手动"
+						},
+						Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold},
+					},
+				},
+			},
+			core.Show{
+				When: func() bool { return a.weatherMenuOpen.Get() },
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						TestID: "weather-popover",
+						Style: core.Style{
+							Width:        core.Pt(218),
+							Background:   core.RGBA(0x0f172a, 0.94),
+							BorderWidth:  1.2,
+							BorderColor:  aeHudGoldStrong,
+							CornerRadius: 12,
+							Padding:      core.All(9),
+							Gap:          7,
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.Text{Content: "天气调节", Style: core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+									base.Button{
+										TestID: "weather-auto-btn",
+										OnPress: func(core.PressEvent) {
+											a.setWeatherAuto(!a.weatherAutoSig.Get())
+										},
+										StyleFunc: func() core.Style {
+											on := a.weatherAutoSig.Get()
+											bg := core.RGBA(0x334155, 0.9)
+											border := core.RGBA(0x94a3b8, 0.5)
+											if on {
+												bg = core.RGB(0x15803d)
+												border = core.RGB(0x4ade80)
+											}
+											return core.Style{
+												Background:   bg,
+												BorderWidth:  1,
+												BorderColor:  border,
+												CornerRadius: 999,
+												Padding:      core.Symmetric(2, 9),
+											}
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													if a.weatherAutoSig.Get() {
+														return "自动：开"
+													}
+													return "自动：关"
+												},
+												Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
+											},
+										},
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5},
+								Children: []core.Node{
+									optBtn(WeatherClear),
+									optBtn(WeatherCloudy),
+									optBtn(WeatherRain),
+									optBtn(WeatherStorm),
+									optBtn(WeatherSnow),
+								},
+							},
+						},
+					}
 				},
 			},
 		},

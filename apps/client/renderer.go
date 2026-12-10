@@ -113,6 +113,7 @@ type toonRenderer struct {
 	charPipe   *toonchar.Renderer
 	skyPipe    *render3d.SkyboxPipeline
 	skyGroup   *gpu.BindGroup
+	skyGroups  [weatherCount]*gpu.BindGroup
 	shadowMap  *render3d.DirectionalShadowMap
 	trailPipe  *render3d.TrailRenderer
 	postStack  *render3d.PostStack3D
@@ -141,6 +142,8 @@ type toonRenderer struct {
 	vfxOff           bool
 	skipDraw         bool
 	prevShadOff      bool
+	weather          weatherBlend
+	hasWeather       bool
 
 	matCastleWhite *toonchar.EnvMaterial
 	matCastleBlue  *toonchar.EnvMaterial
@@ -216,6 +219,9 @@ type toonRenderer struct {
 	matPortalFrost *toonchar.EnvMaterial
 	matPortalGold  *toonchar.EnvMaterial
 	matGlowMote    *toonchar.EnvMaterial
+	matRainStreak  *toonchar.EnvMaterial
+	matRainSplash  *toonchar.EnvMaterial
+	matSnowflake   *toonchar.EnvMaterial
 	matCrystal     *toonchar.EnvMaterial
 	matBossP2      *toonchar.EnvMaterial
 	matBossCast    *toonchar.EnvMaterial
@@ -374,10 +380,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return fmt.Errorf("procedural textures: %w", err)
 	}
-	gpuSky, err := render3d.UploadCubemap(cx, dev, texSet.sky, render3d.CubemapUpload{Label: "aether.sky", Retained: true})
-	if err != nil {
-		return fmt.Errorf("upload skybox: %w", err)
-	}
 	skyPipe, err := render3d.NewSkyboxPipeline(cx, dev, render3d.SkyboxPipelineDesc{
 		Label:       "aether.sky.pipe",
 		ColorFormat: postStack.ColorFormat(),
@@ -387,10 +389,23 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return fmt.Errorf("skybox pipeline: %w", err)
 	}
-	skyGroup, err := skyPipe.BindCubemap(cx, gpuSky)
-	if err != nil {
-		return fmt.Errorf("skybox bind group: %w", err)
+	var skyGroups [weatherCount]*gpu.BindGroup
+	for wk := range weatherCount {
+		cm := texSet.skyWeathers[wk]
+		if cm == nil {
+			cm = texSet.sky
+		}
+		gpuSkyW, err := render3d.UploadCubemap(cx, dev, cm, render3d.CubemapUpload{Label: fmt.Sprintf("aether.sky.%d", wk), Retained: true})
+		if err != nil {
+			return fmt.Errorf("upload weather skybox %d: %w", wk, err)
+		}
+		bg, err := skyPipe.BindCubemap(cx, gpuSkyW)
+		if err != nil {
+			return fmt.Errorf("bind weather skybox %d: %w", wk, err)
+		}
+		skyGroups[wk] = bg
 	}
+	skyGroup := skyGroups[WeatherClear]
 
 	cpuMeshes := make(map[*render3d.GPUMesh]render3d.Mesh, 128)
 	uploadMesh := func(label string, m render3d.Mesh) (*render3d.GPUMesh, error) {
@@ -547,6 +562,10 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return err
 	}
 	texMote, err := uploadSRGB("tex.mote", texSet.glowMote)
+	if err != nil {
+		return err
+	}
+	texRainStreak, err := uploadSRGB("tex.rain.streak", texSet.rainStreak)
 	if err != nil {
 		return err
 	}
@@ -708,6 +727,21 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
+	if r.matRainStreak, err = makeEnv("env.weather.rain", toonchar.EnvMaterialDesc{
+		BaseColor: [4]float32{0.78, 0.90, 1.0, 0.62}, BaseTexture: texRainStreak, Emissive: 0.95, FogStrength: 0.25,
+	}); err != nil {
+		return err
+	}
+	if r.matRainSplash, err = makeEnv("env.weather.splash", toonchar.EnvMaterialDesc{
+		BaseColor: [4]float32{0.82, 0.93, 1.0, 0.26}, Emissive: 0.85, FogStrength: 0.35,
+	}); err != nil {
+		return err
+	}
+	if r.matSnowflake, err = makeEnv("env.weather.snow", toonchar.EnvMaterialDesc{
+		BaseColor: [4]float32{0.92, 0.97, 1.0, 0.95}, BaseTexture: texMote, Emissive: 1.0, FogStrength: 0.22,
+	}); err != nil {
+		return err
+	}
 
 	// Boss, Crystal, Elemental, and Luminous Combat VFX materials.
 	if r.matCrystal, err = makeEnv("env.crystal", toonchar.EnvMaterialDesc{
@@ -770,6 +804,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	r.charPipe = charPipe
 	r.skyPipe = skyPipe
 	r.skyGroup = skyGroup
+	r.skyGroups = skyGroups
 	r.shadowMap = shadowMap
 	r.trailPipe = trailPipe
 	r.postStack = postStack
@@ -2045,37 +2080,82 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	// Luminous Genshin Mondstadt daytime atmosphere with airy azure aerial perspective mist.
-	sunDir := math3d.Vec3{X: -0.45, Y: -0.68, Z: -0.56}.Norm()
+	// Dynamic 3D weather precipitation (rain streaks, ground splashes, swirling snowflakes).
+	if !r.vfxOff && r.hasWeather {
+		r.appendWeatherParticles(focus, camYaw, elapsedSec, snap.Zone == protocol.ZoneHub)
+	}
+
+	// Dynamic weather-driven atmosphere (smoothly interpolated sun, fog, sky, and lightning flash).
+	wb := r.weather
+	if !r.hasWeather {
+		p := weatherPresets[WeatherClear]
+		wb = weatherBlend{
+			activeSkyKind:    WeatherClear,
+			sunDir:           p.sunDir,
+			sunColor:         p.sunColor,
+			sunIntensity:     p.sunIntensity,
+			skyAmbient:       p.skyAmbient,
+			groundAmbient:    p.groundAmbient,
+			fogColor:         p.fogColor,
+			fogSunColor:      p.fogSunColor,
+			fogDensity:       p.fogDensity,
+			fogStart:         p.fogStart,
+			charKeyColor:     p.charKeyColor,
+			charKeyIntensity: p.charKeyIntensity,
+			charAmbColor:     p.charAmbColor,
+			charAmbIntensity: p.charAmbIntensity,
+			shadowStrength:   p.shadowStrength,
+			skyClearColor:    p.skyClearColor,
+		}
+	}
+	flash := wb.stormFlash
+	addFlash3 := func(c [3]float32, amt float32) [3]float32 {
+		return [3]float32{
+			min(float32(1.4), c[0]+amt*0.72),
+			min(float32(1.4), c[1]+amt*0.80),
+			min(float32(1.5), c[2]+amt*0.95),
+		}
+	}
+	sunDir := wb.sunDir
 	atmo := toonchar.EnvSceneAtmosphere{
 		SunDirection:  sunDir,
-		SunColor:      [3]float32{1.0, 0.96, 0.88},
-		SunIntensity:  1.15,
-		SkyAmbient:    [3]float32{0.34, 0.48, 0.70},
-		GroundAmbient: [3]float32{0.28, 0.36, 0.24},
-		FogColor:      [3]float32{0.66, 0.86, 0.98},
-		FogSunColor:   [3]float32{1.00, 0.94, 0.80},
-		FogDensity:    0.0072,
-		FogStart:      22.0,
+		SunColor:      addFlash3(wb.sunColor, flash*0.85),
+		SunIntensity:  wb.sunIntensity + flash*1.15,
+		SkyAmbient:    addFlash3(wb.skyAmbient, flash*0.55),
+		GroundAmbient: addFlash3(wb.groundAmbient, flash*0.25),
+		FogColor:      addFlash3(wb.fogColor, flash*0.45),
+		FogSunColor:   addFlash3(wb.fogSunColor, flash*0.60),
+		FogDensity:    wb.fogDensity,
+		FogStart:      wb.fogStart,
 		Time:          elapsedSec,
 	}
 	if isFrost {
-		atmo.FogColor = [3]float32{0.76, 0.88, 0.98}
-		atmo.SkyAmbient = [3]float32{0.42, 0.56, 0.78}
+		atmo.FogColor = [3]float32{
+			min(float32(1), atmo.FogColor[0]*0.45+0.42),
+			min(float32(1), atmo.FogColor[1]*0.45+0.48),
+			min(float32(1), atmo.FogColor[2]*0.45+0.54),
+		}
+		atmo.SkyAmbient = [3]float32{
+			max(atmo.SkyAmbient[0], 0.40),
+			max(atmo.SkyAmbient[1], 0.54),
+			max(atmo.SkyAmbient[2], 0.76),
+		}
 	} else if isAstral {
 		atmo.FogColor = [3]float32{0.42, 0.44, 0.72}
 		atmo.FogSunColor = [3]float32{0.96, 0.82, 0.52}
 	}
 
+	ck := addFlash3(wb.charKeyColor, flash*0.55)
+	ca := addFlash3(wb.charAmbColor, flash*0.40)
 	charLight := render3d.ToonLight{
 		Key: render3d.DirectionalLight{
 			Direction: sunDir,
-			Color:     math3d.Vec3{X: 1.0, Y: 0.97, Z: 0.91},
-			Intensity: 1.05,
+			Color:     math3d.Vec3{X: ck[0], Y: ck[1], Z: ck[2]},
+			Intensity: wb.charKeyIntensity + flash*0.65,
 		},
 		Ambient: render3d.AmbientLight{
-			Color:     math3d.Vec3{X: 0.36, Y: 0.42, Z: 0.56},
-			Intensity: 0.95,
+			Color:     math3d.Vec3{X: ca[0], Y: ca[1], Z: ca[2]},
+			Intensity: wb.charAmbIntensity,
 		},
 	}
 
@@ -2120,7 +2200,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		shadowCfg.DepthBias = 0.0022
 		shadowCfg.NormalBias = 0.06
 		shadowCfg.PCFKernel = render3d.ShadowFilterPCF3x3
-		shadowCfg.Strength = 0.85
+		shadowCfg.Strength = wb.shadowStrength
 		if r.shadowsOff {
 			shadowCfg.Strength = 0.0
 		}
@@ -2147,7 +2227,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	r.envPipe.Begin()
 	r.charPipe.Begin()
 
-	activeSky := skyColor
+	activeSky := wb.skyClearColor
+	if activeSky == 0 {
+		activeSky = skyColor
+	}
 	if snap.Zone == protocol.ZoneDungeon {
 		wing := int(snap.EncounterIndex) % len(r.dungeonSkyColors)
 		if r.dungeonSkyColors[wing] != 0 {
@@ -2166,8 +2249,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		pass.End()
 		return err
 	}
-	// 3. Makoto Shinkai / Mondstadt hand-painted cloud skybox at far depth 1.0.
-	r.skyPipe.Draw(pass, r.skyGroup)
+	// 3. Weather-graded Makoto Shinkai / Mondstadt cloud skybox at far depth 1.0.
+	activeSkyGroup := r.skyGroup
+	if int(wb.activeSkyKind) < len(r.skyGroups) && r.skyGroups[wb.activeSkyKind] != nil {
+		activeSkyGroup = r.skyGroups[wb.activeSkyKind]
+	}
+	r.skyPipe.Draw(pass, activeSkyGroup)
 	// 4. Translucent alpha pass: soft contact shadows, feathered stone plaza, shimmering water, Domain portal veils, translucent telegraphs.
 	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), shadowGroup, atmo, toonchar.EnvAlpha, r.envDraws...); err != nil {
 		pass.End()

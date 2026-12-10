@@ -1305,3 +1305,81 @@ func TestCaptureRandomDungeonAudit(t *testing.T) {
 	}, "entering rolled Random Dungeon with 5-player matched squad")
 	savePNG("04_dungeon_matched_party")
 }
+
+func TestCaptureWeatherVisualAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_WEATHER_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_WEATHER_AUDIT_DIR to capture 3D weather screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "weather-visual-audit",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if state.hasSnap && state.profileSig.Get().Level >= 1 {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+
+	settle := func(frames int) {
+		for range frames {
+			app.Advance(time.Second / 30)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	// 1. Clear sunny Hub + open Weather Popover showing Auto ON + 5 weather buttons.
+	app.Press("id:hud-weather-btn")
+	settle(10)
+	savePNG("01_weather_clear_popover")
+
+	// 2. Rain (slate sky, misty fog, slanted 3D raindrops + plaza splashes).
+	app.Press("id:weather-opt-2")
+	app.Press("id:hud-weather-btn") // close popover for unobstructed 3D view
+	settle(45)
+	savePNG("02_weather_rain")
+
+	// 3. Thunderstorm (deep storm sky, heavy wind-whipped rain, moody lighting).
+	app.Press("id:hud-weather-btn")
+	app.Advance(time.Second / 30)
+	app.Press("id:weather-opt-3")
+	app.Press("id:hud-weather-btn")
+	settle(45)
+	savePNG("03_weather_storm")
+
+	// 4. Snow (crisp ice-blue sky, swirling 3D snowflakes, cool wintry light).
+	app.Press("id:hud-weather-btn")
+	app.Advance(time.Second / 30)
+	app.Press("id:weather-opt-4")
+	app.Press("id:hud-weather-btn")
+	settle(45)
+	savePNG("04_weather_snow")
+}
