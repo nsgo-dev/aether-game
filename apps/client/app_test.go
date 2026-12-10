@@ -2051,3 +2051,94 @@ func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
 		return g != nil && g.Contrib == contribBeforeBuy-80
 	}, "buying aether-shard x5 from guild shop")
 }
+
+func TestFriendSystemRequestsGiftsBondAndAddRemove(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "FriendHero",
+			room:          "friend-sys-room",
+			classIdx:      0,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	waitFor(func() bool {
+		prof := state.profileSig.Get()
+		return state.hasSnap && prof != nil && len(prof.Friends) > 0 && len(prof.FriendRequests) > 0
+	}, "initial friend list and requests sync")
+
+	// 1. Open Social modal -> Friends tab is active by default with sub-tabs & Gift All button.
+	app.Press("id:dock-social")
+	app.Advance(time.Second / 30)
+	if app.Find("id:social-modal") == nil || app.Find("id:friend-sub-1") == nil || app.Find("id:friend-gift-all-btn") == nil {
+		t.Fatal("expected Social modal with Friend sub-tabs and Gift All button")
+	}
+
+	// 2. Switch to Incoming Requests sub-tab and accept request 0.
+	reqsBefore := len(state.profileSig.Get().FriendRequests)
+	friendsBefore := len(state.profileSig.Get().Friends)
+	app.Press("id:friend-sub-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:friend-req-accept-0")
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return len(p.FriendRequests) == reqsBefore-1 && len(p.Friends) == friendsBefore+1
+	}, "accepting incoming friend request 0")
+
+	// 3. Click One-Click Gift All -> Gold, Affinity, and Bond BonusHP all increase authoritatively!
+	affBefore := state.profileSig.Get().FriendAffinityTotal
+	hpBefore := state.profileSig.Get().BonusHP
+	goldBefore := state.profileSig.Get().Gold
+	app.Press("id:friend-gift-all-btn")
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p.FriendAffinityTotal > affBefore && p.Gold > goldBefore && p.BonusHP > hpBefore
+	}, "one-click friend gift all raising gold, affinity, and bond HP bonus")
+
+	// 4. Switch back to Friends list, block friend 0 -> verify Blacklist sub-tab shows unblock button.
+	app.Press("id:friend-sub-0")
+	app.Advance(time.Second / 30)
+	app.Press("id:friend-block-0")
+	waitFor(func() bool {
+		return state.profileSig.Get().Friends[0].Blocked
+	}, "blocking friend 0")
+	app.Press("id:friend-sub-2")
+	app.Advance(time.Second / 30)
+	if app.Find("id:friend-unblock-0") == nil {
+		t.Fatal("expected blocked friend 0 in Blacklist sub-tab with unblock button")
+	}
+	app.Press("id:friend-unblock-0")
+	waitFor(func() bool {
+		return !state.profileSig.Get().Friends[0].Blocked
+	}, "unblocking friend 0")
+
+	// 5. Add a custom friend via /friend add input & button.
+	app.Press("id:friend-sub-0")
+	app.Advance(time.Second / 30)
+	app.Type("id:friend-add-input", "青羽")
+	app.Press("id:friend-add-btn")
+	waitFor(func() bool {
+		for _, f := range state.profileSig.Get().Friends {
+			if f.Name == "青羽" {
+				return true
+			}
+		}
+		return false
+	}, "adding custom friend 青羽")
+}

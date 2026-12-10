@@ -2166,7 +2166,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								Children: []core.Node{
 									microIconBtn("dock-social", "社交 O", 36, lucide.Users, func() bool { return a.socialOpen.Get() }, false, func() bool {
 										_ = a.socialVer.Get()
-										return a.unclaimedMailCount() > 0
+										return a.unclaimedMailCount() > 0 || a.pendingFriendNotifyCount() > 0
 									}, func() {
 										open := !a.socialOpen.Get()
 										a.closeAllModals()

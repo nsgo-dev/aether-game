@@ -903,3 +903,81 @@ func TestCaptureGuildSystemAudit(t *testing.T) {
 	savePNG(app, "04_guild_shop")
 	t.Log("captured 04_guild_shop.png")
 }
+
+func TestCaptureFriendSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_FRIEND_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_FRIEND_AUDIT_DIR to capture Friend System UI + GPU audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	savePNG := func(app *nsgotest.App, name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		_, node := newApp(cx, appOptions{
+			room:          "friend-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if app.Exists("id:hud-player-frame") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitFrames(4)
+
+	// 1. Open Social -> Friends list (showing online status, bond badges, gifts, and bond stat pill).
+	app.Press("id:dock-social")
+	waitFrames(3)
+	savePNG(app, "01_friends_list")
+	t.Log("captured 01_friends_list.png")
+
+	// 2. Switch to Incoming Friend Requests tab.
+	app.Press("id:friend-sub-1")
+	waitFrames(3)
+	savePNG(app, "02_friends_requests")
+	t.Log("captured 02_friends_requests.png")
+
+	// 3. Accept request 0 + One-click Gift All -> switch back to Friends list showing updated bond & HUD HP!
+	app.Press("id:friend-req-accept-0")
+	waitFrames(3)
+	app.Press("id:friend-gift-all-btn")
+	waitFrames(3)
+	app.Press("id:friend-sub-0")
+	waitFrames(3)
+	savePNG(app, "03_friends_after_gift")
+	t.Log("captured 03_friends_after_gift.png")
+
+	// 4. Block friend 0 -> switch to Blacklist tab showing unblock control.
+	app.Press("id:friend-block-0")
+	waitFrames(3)
+	app.Press("id:friend-sub-2")
+	waitFrames(3)
+	savePNG(app, "04_friends_blacklist")
+	t.Log("captured 04_friends_blacklist.png")
+}

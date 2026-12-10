@@ -515,6 +515,77 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, notice)
+
+	case protocol.CmdFriendAction:
+		if p.profile == nil {
+			return
+		}
+		var notice string
+		switch {
+		case cmd.Arg < 24:
+			name, err := p.profile.SendFriendGift(int(cmd.Arg))
+			if err != nil {
+				w.markProfileDirty(p.peerID, "Already gifted today")
+				return
+			}
+			w.applyProfileStats(p, false)
+			notice = fmt.Sprintf("Gifted %s (+25 Affinity +15G +1 Shard)", name)
+		case cmd.Arg >= protocol.FriendActClaimGiftBase && cmd.Arg < protocol.FriendActClaimGiftBase+24:
+			idx := int(cmd.Arg - protocol.FriendActClaimGiftBase)
+			name, gold, _, _, err := p.profile.ClaimFriendGift(idx)
+			if err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			notice = fmt.Sprintf("Claimed gift from %s (+%dG +20 Affinity)", name, gold)
+		case cmd.Arg >= protocol.FriendActRemoveBase && cmd.Arg < protocol.FriendActRemoveBase+24:
+			idx := int(cmd.Arg - protocol.FriendActRemoveBase)
+			name, err := p.profile.RemoveFriend(idx)
+			if err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			notice = "Removed friend " + name
+		case cmd.Arg >= protocol.FriendActToggleBlockBase && cmd.Arg < protocol.FriendActToggleBlockBase+24:
+			idx := int(cmd.Arg - protocol.FriendActToggleBlockBase)
+			name, blocked, err := p.profile.ToggleBlockFriend(idx)
+			if err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			if blocked {
+				notice = "Blocked " + name
+			} else {
+				notice = "Unblocked " + name
+			}
+		case cmd.Arg >= protocol.FriendActAcceptReqBase && cmd.Arg < protocol.FriendActAcceptReqBase+8:
+			reqIdx := int(cmd.Arg - protocol.FriendActAcceptReqBase)
+			rec, err := p.profile.AcceptFriendRequest(reqIdx)
+			if err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			notice = "Added friend " + rec.Name
+		case cmd.Arg >= protocol.FriendActDeclineReqBase && cmd.Arg < protocol.FriendActDeclineReqBase+8:
+			reqIdx := int(cmd.Arg - protocol.FriendActDeclineReqBase)
+			name, err := p.profile.DeclineFriendRequest(reqIdx)
+			if err != nil {
+				return
+			}
+			notice = "Declined request from " + name
+		case cmd.Arg == protocol.FriendActGiftAll:
+			sent, claimed, totalG, _ := p.profile.FriendGiftAll()
+			if sent == 0 && claimed == 0 {
+				w.markProfileDirty(p.peerID, "All daily friend gifts already exchanged")
+				return
+			}
+			w.applyProfileStats(p, false)
+			notice = fmt.Sprintf("Friend gifts: sent %d, claimed %d (+%dG)", sent, claimed, totalG)
+		default:
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, notice)
 	}
 }
 
@@ -581,6 +652,40 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			w.persistProfile(p)
 			w.markProfileDirty(p.peerID, "Updated guild notice")
 			return protocol.ChatMessage{Sender: "System", Text: "公会公告已更新", System: true}, true
+		}
+	}
+	if strings.HasPrefix(lower, "/friend ") {
+		if p.profile == nil {
+			return protocol.ChatMessage{}, false
+		}
+		rest := strings.TrimSpace(text[len("/friend "):])
+		lowerRest := strings.ToLower(rest)
+		if strings.HasPrefix(lowerRest, "add ") {
+			target := strings.TrimSpace(rest[len("add "):])
+			rec, err := p.profile.AddFriend(target)
+			if err != nil {
+				return protocol.ChatMessage{Sender: "System", Text: "添加好友失败：" + err.Error(), System: true}, true
+			}
+			w.applyProfileStats(p, false)
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, "Added friend "+rec.Name)
+			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已添加好友「%s」（羁绊 Lv.1，对方寄来了一份见面礼！）", rec.Name), System: true}, true
+		}
+	}
+	if strings.HasPrefix(text, "@") && p.profile != nil {
+		if sp := strings.IndexByte(text, ' '); sp > 1 {
+			target := strings.TrimSpace(text[1:sp])
+			body := strings.TrimSpace(text[sp+1:])
+			if target != "" && body != "" && p.profile.BoostFriendAffinityByName(target, 5) {
+				w.applyProfileStats(p, false)
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, fmt.Sprintf("Whispered %s (+5 Affinity)", target))
+				return protocol.ChatMessage{
+					Sender: target,
+					Text:   fmt.Sprintf("收到你的消息啦「%s」~ 随时喊我一起下秘境！（亲密度 +5）", body),
+					System: false,
+				}, true
+			}
 		}
 	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
@@ -896,31 +1001,58 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 			PerkLevels:     prof.Guild.PerkLevels,
 		}
 	}
+	prof.EnsureFriendsSeeded()
+	friendViews := make([]protocol.FriendView, len(prof.Friends))
+	for i, f := range prof.Friends {
+		friendViews[i] = protocol.FriendView{
+			Name:        f.Name,
+			Class:       f.Class,
+			Level:       f.Level,
+			Zone:        f.Zone,
+			Online:      f.Online,
+			Affinity:    f.Affinity,
+			GiftedToday: f.GiftedToday,
+			GiftPending: f.GiftPending,
+			Blocked:     f.Blocked,
+		}
+	}
+	reqViews := make([]protocol.FriendRequestView, len(prof.FriendRequests))
+	for i, rq := range prof.FriendRequests {
+		reqViews[i] = protocol.FriendRequestView{
+			Name:    rq.Name,
+			Class:   rq.Class,
+			Level:   rq.Level,
+			Message: rq.Message,
+		}
+	}
 	return protocol.ProfileUpdate{
-		Level:           uint16(prof.Level),
-		XP:              uint32(prof.XP),
-		NextXP:          uint32(prof.NextLevelXP()),
-		Clears:          uint32(prof.Clears),
-		Gold:            uint32(prof.Gold),
-		BonusHP:         int32(math.Round(bonuses.MaxHealth)),
-		BonusPower:      int32(math.Round(bonuses.PowerBonus)),
-		BonusSpeed:      float32(bonuses.MoveSpeed),
-		Equipped:        equipped,
-		Enhance:         enhance,
-		TalentPoints:    uint8(prof.AvailableTalentPoints()),
-		TalentRanks:     prof.TalentRanksForActiveClass(),
-		OpenedChestMask: prof.OpenedChestMask(),
-		WaypointMask:    prof.WaypointMask(),
-		OculiMask:       prof.OculiMask(),
-		SkillRanks:      prof.SkillRanksForActiveClass(),
-		Bag:             bag,
-		Quests:          quests,
-		LastNotice:      notice,
-		UnlockedOutfits: prof.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
-		WingClears:      wingClears,
-		WingBestSec:     wingBestSec,
-		LastClear:       p.lastClear,
-		Guild:           guildView,
+		Level:               uint16(prof.Level),
+		XP:                  uint32(prof.XP),
+		NextXP:              uint32(prof.NextLevelXP()),
+		Clears:              uint32(prof.Clears),
+		Gold:                uint32(prof.Gold),
+		BonusHP:             int32(math.Round(bonuses.MaxHealth)),
+		BonusPower:          int32(math.Round(bonuses.PowerBonus)),
+		BonusSpeed:          float32(bonuses.MoveSpeed),
+		Equipped:            equipped,
+		Enhance:             enhance,
+		TalentPoints:        uint8(prof.AvailableTalentPoints()),
+		TalentRanks:         prof.TalentRanksForActiveClass(),
+		OpenedChestMask:     prof.OpenedChestMask(),
+		WaypointMask:        prof.WaypointMask(),
+		OculiMask:           prof.OculiMask(),
+		SkillRanks:          prof.SkillRanksForActiveClass(),
+		Bag:                 bag,
+		Quests:              quests,
+		LastNotice:          notice,
+		UnlockedOutfits:     prof.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
+		WingClears:          wingClears,
+		WingBestSec:         wingBestSec,
+		LastClear:           p.lastClear,
+		Guild:               guildView,
+		FriendAffinityTotal: prof.TotalFriendAffinity(),
+		Friends:             friendViews,
+		FriendRequests:      reqViews,
 	}
 }
 

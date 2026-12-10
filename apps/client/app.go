@@ -191,6 +191,8 @@ type clientApp struct {
 	socialTab        *core.Signal[int]
 	socialVer        *core.Signal[int]
 	friendDraft      *core.Signal[string]
+	friendSubTab     *core.Signal[int]
+	friendOnlineOnly *core.Signal[bool]
 	selectedMail     *core.Signal[int]
 	guildOpen        *core.Signal[bool]
 	guildTab         *core.Signal[int]
@@ -478,6 +480,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		socialTab:        core.NewSignal(cx, 0),
 		socialVer:        core.NewSignal(cx, 0),
 		friendDraft:      core.NewSignal(cx, ""),
+		friendSubTab:     core.NewSignal(cx, 0),
+		friendOnlineOnly: core.NewSignal(cx, false),
 		selectedMail:     core.NewSignal(cx, 0),
 		guildOpen:        core.NewSignal(cx, false),
 		guildTab:         core.NewSignal(cx, 0),

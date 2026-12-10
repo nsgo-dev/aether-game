@@ -257,6 +257,32 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(gotProf3, prof) {
 		t.Fatalf("DecodeProfile with Guild = %+v, want %+v", gotProf3, prof)
 	}
+
+	// Verify Friends + FriendRequests round-trip (both with and without Guild).
+	prof.FriendAffinityTotal = 325
+	prof.Friends = []protocol.FriendView{
+		{Name: "岚雀", Class: 2, Level: 12, Zone: "风鸣群岛", Online: true, Affinity: 195, GiftPending: true},
+		{Name: "霜刃", Class: 0, Level: 8, Zone: "离线", Online: false, Affinity: 30, Blocked: true},
+	}
+	prof.FriendRequests = []protocol.FriendRequestView{
+		{Name: "琥珀糖", Class: 2, Level: 9, Message: "一起刷英雄本？"},
+	}
+	gotProf4, err := protocol.DecodeProfile(protocol.EncodeProfile(prof))
+	if err != nil {
+		t.Fatalf("DecodeProfile with Friends: %v", err)
+	}
+	if !reflect.DeepEqual(gotProf4, prof) {
+		t.Fatalf("DecodeProfile with Friends = %+v, want %+v", gotProf4, prof)
+	}
+	// Also verify Friends decode cleanly when Guild is nil!
+	prof.Guild = nil
+	gotProf5, err := protocol.DecodeProfile(protocol.EncodeProfile(prof))
+	if err != nil {
+		t.Fatalf("DecodeProfile with Friends and nil Guild: %v", err)
+	}
+	if !reflect.DeepEqual(gotProf5, prof) {
+		t.Fatalf("DecodeProfile with Friends and nil Guild = %+v, want %+v", gotProf5, prof)
+	}
 }
 
 func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {

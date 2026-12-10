@@ -75,6 +75,18 @@ const (
 	CmdSalvageJunk     uint8 = 22 // salvage inferior/duplicate gear in bag into Gold + Aether Shards
 	CmdSalvageBagSlot  uint8 = 23 // Arg = bag slot 0..47, salvage one gear item into Gold + Aether Shards
 	CmdGuildAction     uint8 = 24 // Arg = GuildAct* sub-action (join/check-in/donate/leave/perk/shop)
+	CmdFriendAction    uint8 = 25 // Arg = FriendAct* sub-action (gift/claim/remove/block/accept/decline/gift-all)
+)
+
+// Sub-action arguments for CmdFriendAction.
+const (
+	FriendActSendGiftBase    uint8 = 0   // 0..23 -> send daily gift to friend index 0..23
+	FriendActClaimGiftBase   uint8 = 30  // 30..53 -> claim pending gift from friend index 0..23
+	FriendActRemoveBase      uint8 = 60  // 60..83 -> remove friend index 0..23
+	FriendActToggleBlockBase uint8 = 90  // 90..113 -> toggle block on friend index 0..23
+	FriendActAcceptReqBase   uint8 = 120 // 120..127 -> accept incoming friend request 0..7
+	FriendActDeclineReqBase  uint8 = 130 // 130..137 -> decline incoming friend request 0..7
+	FriendActGiftAll         uint8 = 200 // one-click send & claim all daily friend gifts
 )
 
 // Sub-action arguments for CmdGuildAction.
@@ -519,32 +531,56 @@ type GuildView struct {
 	PerkLevels     [4]uint8
 }
 
+// FriendView summarizes one persisted friend or blocked user for the client UI.
+type FriendView struct {
+	Name        string
+	Class       uint8
+	Level       uint16
+	Zone        string
+	Online      bool
+	Affinity    uint16
+	GiftedToday bool
+	GiftPending bool
+	Blocked     bool
+}
+
+// FriendRequestView summarizes one pending incoming friend application.
+type FriendRequestView struct {
+	Name    string
+	Class   uint8
+	Level   uint16
+	Message string
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
-	Level           uint16
-	XP              uint32
-	NextXP          uint32
-	Clears          uint32
-	Gold            uint32
-	BonusHP         int32
-	BonusPower      int32
-	BonusSpeed      float32
-	Equipped        [EquipSlots]string // 18 WoW paperdoll equipment slots
-	Enhance         [EquipSlots]uint8  // +0..+10 enhancement level per equip slot
-	TalentPoints    uint8
-	TalentRanks     [6]uint8
-	OpenedChestMask uint16
-	WaypointMask    uint16
-	OculiMask       uint16
-	SkillRanks      [AbilitySlots]uint8
-	Bag             []BagItemView
-	Quests          []QuestView
-	LastNotice      string
-	UnlockedOutfits uint16
-	WingClears      [3][3]uint16
-	WingBestSec     [3][3]uint16
-	LastClear       *DungeonClearView
-	Guild           *GuildView
+	Level               uint16
+	XP                  uint32
+	NextXP              uint32
+	Clears              uint32
+	Gold                uint32
+	BonusHP             int32
+	BonusPower          int32
+	BonusSpeed          float32
+	Equipped            [EquipSlots]string // 18 WoW paperdoll equipment slots
+	Enhance             [EquipSlots]uint8  // +0..+10 enhancement level per equip slot
+	TalentPoints        uint8
+	TalentRanks         [6]uint8
+	OpenedChestMask     uint16
+	WaypointMask        uint16
+	OculiMask           uint16
+	SkillRanks          [AbilitySlots]uint8
+	Bag                 []BagItemView
+	Quests              []QuestView
+	LastNotice          string
+	UnlockedOutfits     uint16
+	WingClears          [3][3]uint16
+	WingBestSec         [3][3]uint16
+	LastClear           *DungeonClearView
+	Guild               *GuildView
+	FriendAffinityTotal uint32
+	Friends             []FriendView
+	FriendRequests      []FriendRequestView
 }
 
 // EncodeJoin serializes a Join request.
@@ -1203,10 +1239,11 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		}
 	}
 	hasGuild := p.Guild != nil && p.Guild.Name != ""
-	if p.UnlockedOutfits != 0 || hasDungeonMeta || hasGuild {
+	hasFriends := len(p.Friends) > 0 || len(p.FriendRequests) > 0 || p.FriendAffinityTotal > 0
+	if p.UnlockedOutfits != 0 || hasDungeonMeta || hasGuild || hasFriends {
 		buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedOutfits)
 	}
-	if hasDungeonMeta || hasGuild {
+	if hasDungeonMeta || hasGuild || hasFriends {
 		for w := range 3 {
 			for d := range 3 {
 				buf = binary.LittleEndian.AppendUint16(buf, p.WingClears[w][d])
@@ -1240,24 +1277,68 @@ func EncodeProfile(p ProfileUpdate) []byte {
 			}
 		}
 	}
-	if hasGuild {
-		g := p.Guild
-		gFlag := uint8(1)
-		if g.CheckedInToday {
-			gFlag |= 2
+	if hasGuild || hasFriends {
+		if !hasGuild {
+			buf = append(buf, 0)
+		} else {
+			g := p.Guild
+			gFlag := uint8(1)
+			if g.CheckedInToday {
+				gFlag |= 2
+			}
+			buf = append(buf, gFlag)
+			buf = appendString(buf, clampStr(g.Name, 64))
+			buf = appendString(buf, clampStr(g.Tag, 16))
+			buf = appendString(buf, clampStr(g.Notice, 255))
+			buf = append(buf, g.Rank)
+			buf = binary.LittleEndian.AppendUint16(buf, g.Level)
+			buf = binary.LittleEndian.AppendUint32(buf, g.XP)
+			buf = binary.LittleEndian.AppendUint32(buf, g.NextXP)
+			buf = binary.LittleEndian.AppendUint32(buf, g.Funds)
+			buf = binary.LittleEndian.AppendUint32(buf, g.Contrib)
+			buf = binary.LittleEndian.AppendUint16(buf, g.CheckInCount)
+			buf = append(buf, g.PerkLevels[:]...)
 		}
-		buf = append(buf, gFlag)
-		buf = appendString(buf, clampStr(g.Name, 64))
-		buf = appendString(buf, clampStr(g.Tag, 16))
-		buf = appendString(buf, clampStr(g.Notice, 255))
-		buf = append(buf, g.Rank)
-		buf = binary.LittleEndian.AppendUint16(buf, g.Level)
-		buf = binary.LittleEndian.AppendUint32(buf, g.XP)
-		buf = binary.LittleEndian.AppendUint32(buf, g.NextXP)
-		buf = binary.LittleEndian.AppendUint32(buf, g.Funds)
-		buf = binary.LittleEndian.AppendUint32(buf, g.Contrib)
-		buf = binary.LittleEndian.AppendUint16(buf, g.CheckInCount)
-		buf = append(buf, g.PerkLevels[:]...)
+	}
+	if hasFriends {
+		friends := p.Friends
+		if len(friends) > 24 {
+			friends = friends[:24]
+		}
+		reqs := p.FriendRequests
+		if len(reqs) > 8 {
+			reqs = reqs[:8]
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, p.FriendAffinityTotal)
+		buf = append(buf, uint8(len(friends)))
+		for _, f := range friends {
+			buf = appendString(buf, clampStr(f.Name, 48))
+			buf = append(buf, f.Class)
+			buf = binary.LittleEndian.AppendUint16(buf, f.Level)
+			buf = appendString(buf, clampStr(f.Zone, 48))
+			buf = binary.LittleEndian.AppendUint16(buf, f.Affinity)
+			var flags uint8
+			if f.Online {
+				flags |= 1 << 0
+			}
+			if f.GiftedToday {
+				flags |= 1 << 1
+			}
+			if f.GiftPending {
+				flags |= 1 << 2
+			}
+			if f.Blocked {
+				flags |= 1 << 3
+			}
+			buf = append(buf, flags)
+		}
+		buf = append(buf, uint8(len(reqs)))
+		for _, rq := range reqs {
+			buf = appendString(buf, clampStr(rq.Name, 48))
+			buf = append(buf, rq.Class)
+			buf = binary.LittleEndian.AppendUint16(buf, rq.Level)
+			buf = appendString(buf, clampStr(rq.Message, 160))
+		}
 	}
 	return buf
 }
@@ -1485,6 +1566,70 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 				}
 			}
 			out.Guild = gv
+		}
+	}
+	if len(r.b) >= 6 {
+		if out.FriendAffinityTotal, err = r.readU32(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		fc, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if fc > 24 {
+			return ProfileUpdate{}, ErrLimitExceed
+		}
+		if fc > 0 {
+			out.Friends = make([]FriendView, fc)
+			for i := range int(fc) {
+				if out.Friends[i].Name, err = r.readString(48); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if out.Friends[i].Class, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if out.Friends[i].Level, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if out.Friends[i].Zone, err = r.readString(48); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if out.Friends[i].Affinity, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				flags, err := r.readU8()
+				if err != nil {
+					return ProfileUpdate{}, err
+				}
+				out.Friends[i].Online = flags&(1<<0) != 0
+				out.Friends[i].GiftedToday = flags&(1<<1) != 0
+				out.Friends[i].GiftPending = flags&(1<<2) != 0
+				out.Friends[i].Blocked = flags&(1<<3) != 0
+			}
+		}
+		rc, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if rc > 8 {
+			return ProfileUpdate{}, ErrLimitExceed
+		}
+		if rc > 0 {
+			out.FriendRequests = make([]FriendRequestView, rc)
+			for i := range int(rc) {
+				if out.FriendRequests[i].Name, err = r.readString(48); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if out.FriendRequests[i].Class, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if out.FriendRequests[i].Level, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if out.FriendRequests[i].Message, err = r.readString(160); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
 		}
 	}
 	return out, nil

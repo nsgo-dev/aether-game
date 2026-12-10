@@ -129,10 +129,13 @@ type ProfileSnapshot struct {
 	OpenedChests      map[string]bool          `json:"openedChests,omitempty"`
 	UnlockedWaypoints map[string]bool          `json:"unlockedWaypoints,omitempty"`
 	CollectedOculi    map[string]bool          `json:"collectedOculi,omitempty"`
-	DungeonClears     map[string]int           `json:"dungeonClears,omitempty"`
-	DungeonBestSec    map[string]float32       `json:"dungeonBestSec,omitempty"`
-	Guild             GuildState               `json:"guild,omitempty"`
-	Bag               inventory.ContainerState `json:"bag"`
+	DungeonClears      map[string]int           `json:"dungeonClears,omitempty"`
+	DungeonBestSec     map[string]float32       `json:"dungeonBestSec,omitempty"`
+	Guild              GuildState               `json:"guild,omitempty"`
+	FriendsInitialized bool                     `json:"friendsInit,omitempty"`
+	Friends            []FriendRecord           `json:"friends,omitempty"`
+	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
+	Bag                inventory.ContainerState `json:"bag"`
 	Equipment         inventory.EquipmentState `json:"equipment"`
 	Quests            quest.Snapshot           `json:"quests"`
 	LootPity          loot.State               `json:"lootPity"`
@@ -173,9 +176,12 @@ type Profile struct {
 	OpenedChests      map[string]bool
 	UnlockedWaypoints map[string]bool
 	CollectedOculi    map[string]bool
-	DungeonClears     map[string]int
-	DungeonBestSec    map[string]float32
-	Guild             GuildState
+	DungeonClears      map[string]int
+	DungeonBestSec     map[string]float32
+	Guild              GuildState
+	FriendsInitialized bool
+	Friends            []FriendRecord
+	FriendRequests     []FriendRequestRecord
 
 	Bag    *inventory.Container
 	Equip  *inventory.Equipment
@@ -297,6 +303,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		}
 	}
 	qlog.StartReady()
+	p.EnsureFriendsSeeded()
 
 	return p, nil
 }
@@ -662,6 +669,9 @@ func (p *Profile) StatBonuses() StatBonuses {
 			b.CritChance += perk.CritPerLv * lv
 		}
 	}
+	fHP, fPow := p.FriendBondStatBonus()
+	b.MaxHealth += fHP
+	b.PowerBonus += fPow
 	return b
 }
 
@@ -1161,32 +1171,39 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 	for k, v := range p.DungeonBestSec {
 		dBest[k] = v
 	}
+	friendsCopy := make([]FriendRecord, len(p.Friends))
+	copy(friendsCopy, p.Friends)
+	reqsCopy := make([]FriendRequestRecord, len(p.FriendRequests))
+	copy(reqsCopy, p.FriendRequests)
 	return ProfileSnapshot{
-		Version:           SnapshotVersion,
-		Name:              p.Name,
-		Class:             p.Class,
-		Gender:            p.Gender % 2,
-		Appearance:        p.Appearance.Normalize(),
-		HasAppearance:     true,
-		UnlockedOutfits:   p.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
-		Level:             p.Level,
-		XP:                p.XP,
-		Clears:            p.Clears,
-		Gold:              p.Gold,
-		Enhance:           p.Enhance,
-		Talents:           talents,
-		SkillRanks:        ranks,
-		OpenedChests:      chests,
-		UnlockedWaypoints: wps,
-		CollectedOculi:    oculi,
-		DungeonClears:     dClears,
-		DungeonBestSec:    dBest,
-		Guild:             p.Guild,
-		Bag:               p.Bag.Snapshot(),
-		Equipment:         p.Equip.Snapshot(),
-		Quests:            p.Quests.Snapshot(),
-		LootPity:          p.Loot.State(),
-		LootStream:        p.stream.State(),
+		Version:            SnapshotVersion,
+		Name:               p.Name,
+		Class:              p.Class,
+		Gender:             p.Gender % 2,
+		Appearance:         p.Appearance.Normalize(),
+		HasAppearance:      true,
+		UnlockedOutfits:    p.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
+		Level:              p.Level,
+		XP:                 p.XP,
+		Clears:             p.Clears,
+		Gold:               p.Gold,
+		Enhance:            p.Enhance,
+		Talents:            talents,
+		SkillRanks:         ranks,
+		OpenedChests:       chests,
+		UnlockedWaypoints:  wps,
+		CollectedOculi:     oculi,
+		DungeonClears:      dClears,
+		DungeonBestSec:     dBest,
+		Guild:              p.Guild,
+		FriendsInitialized: p.FriendsInitialized,
+		Friends:            friendsCopy,
+		FriendRequests:     reqsCopy,
+		Bag:                p.Bag.Snapshot(),
+		Equipment:          p.Equip.Snapshot(),
+		Quests:             p.Quests.Snapshot(),
+		LootPity:           p.Loot.State(),
+		LootStream:         p.stream.State(),
 	}
 }
 
@@ -1259,6 +1276,20 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 		p.DungeonBestSec[k] = v
 	}
 	p.Guild = snap.Guild
+	p.FriendsInitialized = snap.FriendsInitialized
+	if len(snap.Friends) > 0 {
+		p.Friends = make([]FriendRecord, len(snap.Friends))
+		copy(p.Friends, snap.Friends)
+	} else {
+		p.Friends = nil
+	}
+	if len(snap.FriendRequests) > 0 {
+		p.FriendRequests = make([]FriendRequestRecord, len(snap.FriendRequests))
+		copy(p.FriendRequests, snap.FriendRequests)
+	} else {
+		p.FriendRequests = nil
+	}
+	p.EnsureFriendsSeeded()
 	p.Quests.StartReady()
 	return nil
 }
