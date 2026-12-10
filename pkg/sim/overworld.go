@@ -270,9 +270,25 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 func (w *World) awardWildMobKill(m *wildMobState) {
 	if p, ok := w.players[m.lastAttacker]; ok && !p.isBot && p.profile != nil {
 		res := p.profile.OnOverworldKill(m.camp.Gold, m.camp.XP, m.camp.Shards)
+		// Roll real overworld monster item drops and spawn glowing 3D ground loot drops.
+		drops := p.profile.RollOverworldDrops(m.camp.Kind)
+		for i, d := range drops {
+			angle := float64(i)*2.1 + float64(w.tick%13)*0.4
+			dist := float32(0.55 + float64(i%3)*0.30)
+			dx := m.x + float32(math.Cos(angle))*dist
+			dz := m.z + float32(math.Sin(angle))*dist
+			goldDrop := uint16(0)
+			if i == 0 {
+				goldDrop = uint16(max(5, m.camp.Gold/2))
+			}
+			w.SpawnLootDrop(dx, dz, d.Item, uint16(max(1, d.Count)), goldDrop, p.peerID)
+		}
 		w.applyProfileStats(p, res.LeveledUp)
 		w.persistProfile(p)
 		notice := fmt.Sprintf("+%dXP +%dG", res.XPGained, m.camp.Gold)
+		if len(drops) > 0 {
+			notice += fmt.Sprintf(" · 掉落×%d", len(drops))
+		}
 		if res.LeveledUp {
 			notice = fmt.Sprintf("升级 Lv.%d! +%dXP", p.profile.Level, res.XPGained)
 		}

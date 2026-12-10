@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math"
-	"sort"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -140,6 +139,10 @@ type ProfileSnapshot struct {
 	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
 	Party              PartyState               `json:"party,omitempty"`
 	Bag                inventory.ContainerState `json:"bag"`
+	BagBound           [BagSize]bool            `json:"bagBound,omitempty"`
+	Bank               inventory.ContainerState `json:"bank,omitempty"`
+	BankBound          [BankSize]bool           `json:"bankBound,omitempty"`
+	BankGold           int                      `json:"bankGold,omitempty"`
 	Equipment         inventory.EquipmentState `json:"equipment"`
 	Quests            quest.Snapshot           `json:"quests"`
 	LootPity          loot.State               `json:"lootPity"`
@@ -194,8 +197,12 @@ type Profile struct {
 	FriendRequests     []FriendRequestRecord
 	Party              PartyState
 
-	Bag    *inventory.Container
-	Equip  *inventory.Equipment
+	Bag       *inventory.Container
+	BagBound  [BagSize]bool
+	Bank      *inventory.Container
+	BankBound [BankSize]bool
+	BankGold  int
+	Equip     *inventory.Equipment
 	Quests *quest.Log
 	Loot   *loot.Roller
 	stream *random.Stream
@@ -215,6 +222,10 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	bag, err := inventory.NewContainer(bundle.Items, BagSize)
 	if err != nil {
 		return nil, fmt.Errorf("progression: bag: %w", err)
+	}
+	bank, err := inventory.NewContainer(bundle.Items, BankSize)
+	if err != nil {
+		return nil, fmt.Errorf("progression: bank: %w", err)
 	}
 	slotDefs := make([]inventory.EquipSlot, len(EquipmentSlotNames))
 	for i, name := range EquipmentSlotNames {
@@ -262,6 +273,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		DungeonBestSec:    make(map[string]float32),
 		LastRandomWing:    -1,
 		Bag:               bag,
+		Bank:              bank,
 		Equip:             equip,
 		Quests:            qlog,
 		Loot:              roller,
@@ -275,6 +287,9 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	_, _ = p.Bag.Add("elixir-fury", 2)
 	_, _ = p.Bag.Add("elixir-aegis", 2)
 	_, _ = p.Bag.Add("feast-starlight", 2)
+	_, _ = p.Bag.Add("scroll-haste", 2)
+	_, _ = p.Bag.Add("potion-purify", 2)
+	_, _ = p.Bag.Add("crystal-hearth", 1)
 	_, _ = p.Bag.Add("gem-ruby", 1)
 	_, _ = p.Bag.Add("gem-topaz", 1)
 	starterEquip := []string{
@@ -811,7 +826,7 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 		drops = append(drops, loot.Drop{Item: "aether-shard", Count: bonusShards})
 	}
 	for _, d := range drops {
-		_, _ = p.Bag.Add(d.Item, d.Count)
+		_, _, _ = p.AddItemWithBind(d.Item, d.Count, ItemBindKind(p.bundle, d.Item) == BindOnPickup)
 		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
 	}
 	p.Quests.Handle(quest.Defeated{Enemy: bossID, Amount: 1}.Event())
@@ -842,9 +857,12 @@ func (p *Profile) EquipBagSlot(bagSlot int) (string, error) {
 	if !ok || def.Equip == "" {
 		return "", fmt.Errorf("progression: item %q is not equippable", st.Item)
 	}
+	_, hadEquipped := p.Equip.Equipped(def.Equip)
 	if err := p.Equip.Equip(def.Equip, p.Bag, bagSlot); err != nil {
 		return "", err
 	}
+	// If an equipped item was swapped back into bagSlot, it is now Soulbound; otherwise bagSlot is empty.
+	p.BagBound[bagSlot] = hadEquipped && !p.Bag.Slot(bagSlot).Empty()
 	return def.Name, nil
 }
 
@@ -863,8 +881,19 @@ func (p *Profile) UnequipSlot(slotIdx int) (string, error) {
 	if def, exists := p.bundle.Items.Item(itemID); exists && def.Name != "" {
 		name = def.Name
 	}
+	var occupied [BagSize]bool
+	for i := range p.Bag.Len() {
+		occupied[i] = !p.Bag.Slot(i).Empty()
+	}
 	if err := p.Equip.Unequip(slot, p.Bag); err != nil {
 		return "", err
+	}
+	// Equipped items are Soulbound upon returning to Bag (BoP & BoE).
+	for i := range p.Bag.Len() {
+		if !occupied[i] && !p.Bag.Slot(i).Empty() {
+			p.BagBound[i] = true
+			break
+		}
 	}
 	return name, nil
 }
@@ -890,7 +919,9 @@ func (p *Profile) AutoEquipUpgrades() int {
 			}
 		}
 		if newScore > curScore {
+			_, hadEq := p.Equip.Equipped(def.Equip)
 			if err := p.Equip.Equip(def.Equip, p.Bag, i); err == nil {
+				p.BagBound[i] = hadEq && !p.Bag.Slot(i).Empty()
 				upgraded++
 			}
 		}
@@ -947,85 +978,7 @@ func equipSlotOrder(equipKind string) int {
 // SortBag compacts stackable items and orders all bag slots predictably:
 // consumables -> shards/materials -> gear by rarity desc, score desc, and slot order.
 func (p *Profile) SortBag() {
-	if p.Bag == nil || p.bundle == nil {
-		return
-	}
-	type entry struct {
-		itemID string
-		count  int
-		group  int // 0=consumable, 1=material/currency, 2=gear
-		rarity int
-		score  float64
-		slot   int
-	}
-	merged := make(map[string]int)
-	var singles []entry
-	for i := range p.Bag.Len() {
-		st := p.Bag.Slot(i)
-		if st.Empty() {
-			continue
-		}
-		def, ok := p.bundle.Items.Item(st.Item)
-		if !ok {
-			continue
-		}
-		if def.MaxStack > 1 {
-			merged[st.Item] += st.Count
-		} else {
-			singles = append(singles, entry{
-				itemID: st.Item,
-				count:  st.Count,
-				group:  2,
-				rarity: rarityRank(def),
-				score:  p.itemScore(def),
-				slot:   equipSlotOrder(def.Equip),
-			})
-		}
-	}
-	var all []entry
-	for id, cnt := range merged {
-		def, _ := p.bundle.Items.Item(id)
-		grp := 1
-		if def.HasTag("consumable") {
-			grp = 0
-		}
-		all = append(all, entry{
-			itemID: id,
-			count:  cnt,
-			group:  grp,
-			rarity: rarityRank(def),
-			score:  p.itemScore(def),
-			slot:   equipSlotOrder(def.Equip),
-		})
-	}
-	all = append(all, singles...)
-	sort.Slice(all, func(i, j int) bool {
-		a, b := all[i], all[j]
-		if a.group != b.group {
-			return a.group < b.group
-		}
-		if a.group == 2 {
-			if a.rarity != b.rarity {
-				return a.rarity > b.rarity
-			}
-			if a.score != b.score {
-				return a.score > b.score
-			}
-			if a.slot != b.slot {
-				return a.slot < b.slot
-			}
-		}
-		return a.itemID < b.itemID
-	})
-
-	fresh, err := inventory.NewContainer(p.bundle.Items, p.Bag.Len())
-	if err != nil {
-		return
-	}
-	for _, e := range all {
-		_, _ = fresh.Add(e.itemID, e.count)
-	}
-	_ = p.Bag.Restore(fresh.Snapshot())
+	p.sortContainer(p.Bag, &p.BagBound)
 }
 
 // SalvageBagSlot dismantles one equippable gear item at bagSlot into Gold and Aether Shards.
@@ -1045,6 +998,7 @@ func (p *Profile) SalvageBagSlot(bagSlot int) (itemName string, gold int, shards
 	if _, err := p.Bag.RemoveAt(bagSlot, 1); err != nil {
 		return "", 0, 0, err
 	}
+	p.BagBound[bagSlot] = false
 	p.Gold += gold
 	if shards > 0 {
 		_, _ = p.Bag.Add("aether-shard", shards)
@@ -1100,6 +1054,7 @@ func (p *Profile) SalvageJunk() (count int, totalGold int, totalShards int) {
 		if _, err := p.Bag.RemoveAt(i, 1); err != nil {
 			continue
 		}
+		p.BagBound[i] = false
 		count++
 		totalGold += gold
 		totalShards += shards
@@ -1250,6 +1205,10 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		FriendRequests:    reqsCopy,
 		Party:             partyCopy,
 		Bag:               p.Bag.Snapshot(),
+		BagBound:          p.BagBound,
+		Bank:              p.Bank.Snapshot(),
+		BankBound:         p.BankBound,
+		BankGold:          p.BankGold,
 		Equipment:         p.Equip.Snapshot(),
 		Quests:            p.Quests.Snapshot(),
 		LootPity:          p.Loot.State(),
@@ -1268,6 +1227,18 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	if err := p.Bag.Restore(snap.Bag); err != nil {
 		return fmt.Errorf("progression: restore bag: %w", err)
 	}
+	p.BagBound = snap.BagBound
+	if p.Bank != nil {
+		if len(snap.Bank.Slots) > 0 {
+			if err := p.Bank.Restore(snap.Bank); err != nil {
+				return fmt.Errorf("progression: restore bank: %w", err)
+			}
+		} else {
+			p.Bank.Clear()
+		}
+	}
+	p.BankBound = snap.BankBound
+	p.BankGold = snap.BankGold
 	if err := p.Equip.Restore(snap.Equipment); err != nil {
 		return fmt.Errorf("progression: restore equipment: %w", err)
 	}

@@ -10,6 +10,12 @@ items:
     price: 35
   - item: feast-starlight
     price: 45
+  - item: scroll-haste
+    price: 40
+  - item: potion-purify
+    price: 35
+  - item: crystal-hearth
+    price: 55
   - item: skyward-blade
     price: 120
   - item: knight-cuirass

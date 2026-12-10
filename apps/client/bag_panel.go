@@ -117,6 +117,38 @@ func (a *clientApp) bagModal() core.Node {
 		return bi, true
 	}
 
+	bankSlotAt := func(slot int) (protocol.BagItemView, bool) {
+		_ = a.profileSig.Get()
+		if slot < 0 || slot >= len(a.bankBySlot) {
+			return protocol.BagItemView{}, false
+		}
+		bi := a.bankBySlot[slot]
+		if bi.ItemID == "" || bi.Count == 0 {
+			return protocol.BagItemView{}, false
+		}
+		return bi, true
+	}
+
+	itemMatchesBagFilter := func(itemID string, filter int) bool {
+		if filter == 0 {
+			return true
+		}
+		def, ok := a.bundle.Items.Item(itemID)
+		if !ok {
+			return false
+		}
+		switch filter {
+		case 1: // 装备
+			return def.Equip != ""
+		case 2: // 消耗品
+			return def.HasTag("consumable")
+		case 3: // 材料/宝石
+			return def.HasTag("material") || def.HasTag("gem")
+		default:
+			return true
+		}
+	}
+
 	activateBagSlot := func(slotIdx int) {
 		bi, ok := bagSlotAt(slotIdx)
 		if !ok || a.session == nil {
@@ -129,7 +161,7 @@ func (a *clientApp) bagModal() core.Node {
 		switch {
 		case def.Equip != "":
 			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEquipBagSlot, Arg: uint8(slotIdx)})
-		case def.HasTag("consumable"):
+		case def.HasTag("consumable"), def.HasTag("gem"):
 			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdUseBagSlot, Arg: uint8(slotIdx)})
 		case bi.ItemID == "aether-shard":
 			a.bagTab.Set(1)
@@ -138,6 +170,8 @@ func (a *clientApp) bagModal() core.Node {
 
 	lastClickSlot := -1
 	var lastClickAt time.Time
+	lastBankClick := -1
+	var lastBankAt time.Time
 
 	bagSlotCell := func(slotIdx int) core.Node {
 		return core.View{
@@ -177,10 +211,14 @@ func (a *clientApp) bagModal() core.Node {
 				border := aeCreamBorder
 				bg := aeCreamAlt
 				bw := core.Points(1.0)
+				op := core.Alpha(1.0)
 				if ok {
 					bg = aeNavy
 					_, border, _ = zhItemRarity(a.bundle, bi.ItemID)
 					bw = 1.6
+					if !itemMatchesBagFilter(bi.ItemID, a.bagFilter.Get()) {
+						op = core.Alpha(0.22)
+					}
 				}
 				if selected && ok {
 					border = aeGoldBorder
@@ -193,6 +231,7 @@ func (a *clientApp) bagModal() core.Node {
 					BorderWidth:  bw,
 					BorderColor:  border,
 					CornerRadius: 8,
+					Opacity:      op,
 					Overflow:     core.Hidden,
 				}
 			},
@@ -215,7 +254,32 @@ func (a *clientApp) bagModal() core.Node {
 						}
 					},
 				},
-				// Stack count badge in bottom-right corner (classic WoW Bagnon look)
+				// Top-left Soulbound badge
+				core.Show{
+					When: func() bool {
+						bi, ok := bagSlotAt(slotIdx)
+						return ok && bi.Flags&protocol.ItemFlagBound != 0
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:     core.Absolute,
+								Left:         core.Pt(2),
+								Top:          core.Pt(2),
+								Background:   core.RGBA(0x0b0e1a, 0.82),
+								BorderWidth:  0.8,
+								BorderColor:  core.RGB(0xfbbf24),
+								CornerRadius: 3,
+								Padding:      core.Symmetric(0, 3),
+							},
+							Children: []core.Node{
+								core.Text{Content: "绑", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 8, FontWeight: core.FontWeightBold}},
+							},
+						}
+					},
+				},
+				// Stack count badge in bottom-right corner
 				core.Show{
 					When: func() bool {
 						bi, ok := bagSlotAt(slotIdx)
@@ -251,15 +315,150 @@ func (a *clientApp) bagModal() core.Node {
 		}
 	}
 
+	bankSlotCell := func(slotIdx int) core.Node {
+		return core.View{
+			TestID: fmt.Sprintf("bank-slot-%d", slotIdx),
+			Role:   core.RoleButton,
+			OnPress: func(ev core.PressEvent) {
+				now := time.Now()
+				isDouble := ev.Clicks >= 2 || (lastBankClick == slotIdx && now.Sub(lastBankAt) <= 450*time.Millisecond)
+				a.selectedBankSlot.Set(slotIdx)
+				if isDouble {
+					lastBankClick = -1
+					lastBankAt = time.Time{}
+					if _, ok := bankSlotAt(slotIdx); ok && a.session != nil {
+						_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdWithdrawBankSlot, Arg: uint8(slotIdx)})
+					}
+				} else {
+					lastBankClick = slotIdx
+					lastBankAt = now
+				}
+			},
+			OnMouseEnter: func(ev core.MouseEvent) {
+				a.setHoveredItem(itemHoverTarget{kind: hoverBankSlot, slotIdx: slotIdx, pos: ev.PagePosition})
+			},
+			OnMouseLeave: func(core.MouseEvent) {
+				a.clearHoveredItem(hoverBankSlot, slotIdx)
+			},
+			StyleFunc: func() core.Style {
+				bi, ok := bankSlotAt(slotIdx)
+				selected := a.selectedBankSlot.Get() == slotIdx
+				border := aeCreamBorder
+				bg := aeCreamAlt
+				bw := core.Points(1.0)
+				if ok {
+					bg = aeNavy
+					_, border, _ = zhItemRarity(a.bundle, bi.ItemID)
+					bw = 1.6
+				}
+				if selected && ok {
+					border = aeGoldBorder
+					bw = 2.0
+				}
+				return core.Style{
+					Width:        core.Pt(bagCellSize),
+					Height:       core.Pt(bagCellSize),
+					Background:   bg,
+					BorderWidth:  bw,
+					BorderColor:  border,
+					CornerRadius: 8,
+					Overflow:     core.Hidden,
+				}
+			},
+			Children: []core.Node{
+				core.Show{
+					When: func() bool {
+						_, ok := bankSlotAt(slotIdx)
+						return ok
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.Image{
+							SourceFunc: func() core.ImageSource {
+								bi, ok := bankSlotAt(slotIdx)
+								if !ok {
+									return core.ImageSource{}
+								}
+								return itemIconSource(bi.ItemID)
+							},
+							Style: fill,
+						}
+					},
+				},
+				core.Show{
+					When: func() bool {
+						bi, ok := bankSlotAt(slotIdx)
+						return ok && bi.Flags&protocol.ItemFlagBound != 0
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:     core.Absolute,
+								Left:         core.Pt(2),
+								Top:          core.Pt(2),
+								Background:   core.RGBA(0x0b0e1a, 0.82),
+								BorderWidth:  0.8,
+								BorderColor:  core.RGB(0xfbbf24),
+								CornerRadius: 3,
+								Padding:      core.Symmetric(0, 3),
+							},
+							Children: []core.Node{
+								core.Text{Content: "绑", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 8, FontWeight: core.FontWeightBold}},
+							},
+						}
+					},
+				},
+				core.Show{
+					When: func() bool {
+						bi, ok := bankSlotAt(slotIdx)
+						return ok && bi.Count > 1
+					},
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:     core.Absolute,
+								Right:        core.Pt(1),
+								Bottom:       core.Pt(1),
+								Background:   core.RGBA(0x05040a, 0.78),
+								CornerRadius: 2,
+								Padding:      core.Symmetric(1, 4),
+							},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										bi, ok := bankSlotAt(slotIdx)
+										if !ok || bi.Count <= 1 {
+											return ""
+										}
+										return fmt.Sprintf("%d", bi.Count)
+									},
+									Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
+								},
+							},
+						}
+					},
+				},
+			},
+		}
+	}
+
 	gridRows := make([]core.Node, bagRows)
+	bankRows := make([]core.Node, bagRows)
 	for r := range bagRows {
 		cells := make([]core.Node, bagCols)
+		bcells := make([]core.Node, bagCols)
 		for c := range bagCols {
 			cells[c] = bagSlotCell(r*bagCols + c)
+			bcells[c] = bankSlotCell(r*bagCols + c)
 		}
 		gridRows[r] = core.View{
 			Style:    core.Style{Direction: core.Row, Gap: bagCellGap},
 			Children: cells,
+		}
+		bankRows[r] = core.View{
+			Style:    core.Style{Direction: core.Row, Gap: bagCellGap},
+			Children: bcells,
 		}
 	}
 
@@ -383,21 +582,96 @@ func (a *clientApp) bagModal() core.Node {
 		TestID:        "bag-modal",
 		Stack:         a.winStack,
 		OnClose:       func() { a.bagOpen.Set(false) },
-		InitialOffset: a.dockRightOffset(bagWinWidth, 510, 24, 72),
-		DefaultSize:   core.Size{Width: bagWinWidth, Height: 510},
+		InitialOffset: a.dockRightOffset(bagWinWidth, 558, 24, 62),
+		DefaultSize:   core.Size{Width: bagWinWidth, Height: 558},
 		Style: core.Style{
 			Width:        core.Pt(bagWinWidth),
 			Background:   aeCreamBg,
 			BorderWidth:  1.6,
 			BorderColor:  aeGoldBorder,
 			CornerRadius: 16,
-			Padding:      core.Edges{Top: 12, Bottom: 12, Left: 12, Right: 12},
+			Padding:      core.Edges{Top: 11, Bottom: 11, Left: 12, Right: 12},
 		},
 		Content: func(h base.FloatingWindowHandle) core.Node {
+			filterPill := func(idx int, label string) core.Node {
+				return base.Button{
+					TestID:  fmt.Sprintf("bag-filter-%d", idx),
+					OnPress: func(core.PressEvent) { a.bagFilter.Set(idx) },
+					StyleFunc: func() core.Style {
+						active := a.bagFilter.Get() == idx
+						bg := aeCreamAlt
+						border := aeCreamBorder
+						if active {
+							bg = aeNavy
+							border = aeGoldBorder
+						}
+						return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 999, Padding: core.Symmetric(3, 8)}
+					},
+					Children: []core.Node{
+						core.Text{
+							Content: label,
+							StyleFunc: func() core.Style {
+								col := aeNavy
+								if a.bagFilter.Get() == idx {
+									col = aeGoldText
+								}
+								return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+							},
+						},
+					},
+				}
+			}
+			headerTab := func(tabID int, testID, label string) core.Node {
+				return base.Button{
+					TestID:  testID,
+					OnPress: func(core.PressEvent) { a.bagTab.Set(tabID) },
+					StyleFunc: func() core.Style {
+						bg := aeCreamAlt
+						if a.bagTab.Get() == tabID {
+							bg = aeNavy
+						}
+						return core.Style{Background: bg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 9)}
+					},
+					Children: []core.Node{
+						core.Text{
+							Content: label,
+							StyleFunc: func() core.Style {
+								col := aeNavy
+								if a.bagTab.Get() == tabID {
+									col = aeGoldText
+								}
+								return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
+							},
+						},
+					},
+				}
+			}
+			miniActBtn := func(testID, label string, primary, danger bool, onPress func()) core.Node {
+				bg := aeCreamAlt
+				border := aeGoldBorder
+				fg := aeNavy
+				if primary {
+					bg = aeNavy
+					fg = aeGoldText
+				} else if danger {
+					bg = core.RGB(0xfef2f2)
+					border = core.RGB(0xfca5a5)
+					fg = core.RGB(0xb91c1c)
+				}
+				return base.Button{
+					TestID:  testID,
+					OnPress: func(core.PressEvent) { onPress() },
+					Style:   core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 999, Padding: core.Symmetric(3, 8)},
+					Children: []core.Node{
+						core.Text{Content: label, Style: core.Style{Color: fg, FontSize: 10, FontWeight: core.FontWeightBold}},
+					},
+				}
+			}
+
 			return core.View{
-				Style: core.Style{Gap: 9},
+				Style: core.Style{Gap: 8},
 				Children: []core.Node{
-					// Header bar ("<Hero>的背包", 背包/锻造 tabs, Warm Cream Circular X) — drag anywhere via FloatingWindow OnPan
+					// Header bar ("<Hero>的背包/仓库", 背包/仓库/锻造 tabs, Close X)
 					core.View{
 						TestID:        "bag-titlebar",
 						PanActivation: h.PanActivation,
@@ -406,118 +680,47 @@ func (a *clientApp) bagModal() core.Node {
 						Children: []core.Node{
 							core.View{
 								PointerEvents: core.PointerEventsNone,
-								Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
+								Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 								Children: []core.Node{
-									core.Icon{SVG: lucide.ShoppingBag(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: aeGoldDarkText}},
+									core.Icon{SVG: lucide.ShoppingBag(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldDarkText}},
 									core.Text{
 										ContentFunc: func() string {
-											return a.activeHeroName() + "的背包"
+											switch a.bagTab.Get() {
+											case 2:
+												return a.activeHeroName() + "的仓库"
+											case 1:
+												return "星辉锻造台"
+											default:
+												return a.activeHeroName() + "的背包"
+											}
 										},
-										Style: core.Style{Color: aeNavy, FontSize: 14.5, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeNavy, FontSize: 14, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										ContentFunc: func() string {
-											return fmt.Sprintf("%d / 48 格", len(a.profileSig.Get().Bag))
+											if a.bagTab.Get() == 2 {
+												return fmt.Sprintf("%d/48", len(a.profileSig.Get().Bank))
+											}
+											return fmt.Sprintf("%d/48", len(a.profileSig.Get().Bag))
 										},
-										Style: core.Style{Color: aeTextSubOnCr, FontSize: 11, FontWeight: core.FontWeightSemibold},
+										Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
 									},
 								},
 							},
 							core.View{
 								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
 								Children: []core.Node{
-									core.Show{
-										When: func() bool { return a.bagTab.Get() == 0 },
-										Then: func(*core.Scope) core.Node {
-											return core.View{
-												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
-												Children: []core.Node{
-													base.Button{
-														TestID: "bag-sort",
-														OnPress: func(core.PressEvent) {
-															if a.session != nil {
-																_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSortBag})
-															}
-														},
-														Style: core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(4, 8)},
-														Children: []core.Node{
-															core.Text{Content: "整理", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
-														},
-													},
-													base.Button{
-														TestID: "bag-salvage-junk",
-														OnPress: func(core.PressEvent) {
-															if a.session != nil {
-																_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageJunk})
-															}
-														},
-														Style: core.Style{Background: core.RGB(0xfef2f2), BorderWidth: 1, BorderColor: core.RGB(0xfca5a5), CornerRadius: 999, Padding: core.Symmetric(4, 8)},
-														Children: []core.Node{
-															core.Text{Content: "清垃圾", Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 10.5, FontWeight: core.FontWeightBold}},
-														},
-													},
-												},
-											}
-										},
-									},
-									base.Button{
-										TestID: "bag-tab-grid",
-										OnPress: func(core.PressEvent) {
-											a.bagTab.Set(0)
-										},
-										StyleFunc: func() core.Style {
-											bg := aeCreamAlt
-											if a.bagTab.Get() == 0 {
-												bg = aeNavy
-											}
-											return core.Style{Background: bg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
-										},
-										Children: []core.Node{
-											core.Text{
-												Content: "背包",
-												StyleFunc: func() core.Style {
-													col := aeNavy
-													if a.bagTab.Get() == 0 {
-														col = aeGoldText
-													}
-													return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
-												},
-											},
-										},
-									},
-									base.Button{
-										TestID: "bag-tab-forge",
-										OnPress: func(core.PressEvent) {
-											a.bagTab.Set(1)
-										},
-										StyleFunc: func() core.Style {
-											bg := aeCreamAlt
-											if a.bagTab.Get() == 1 {
-												bg = aeNavy
-											}
-											return core.Style{Background: bg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
-										},
-										Children: []core.Node{
-											core.Text{
-												Content: "锻造",
-												StyleFunc: func() core.Style {
-													col := aeNavy
-													if a.bagTab.Get() == 1 {
-														col = aeGoldText
-													}
-													return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
-												},
-											},
-										},
-									},
+									headerTab(0, "bag-tab-grid", "背包"),
+									headerTab(2, "bag-tab-bank", "仓库"),
+									headerTab(1, "bag-tab-forge", "锻造"),
 									base.Button{
 										TestID: "bag-close",
 										OnPress: func(core.PressEvent) {
 											a.bagOpen.Set(false)
 										},
 										Style: core.Style{
-											Width:          core.Pt(26),
-											Height:         core.Pt(26),
+											Width:          core.Pt(25),
+											Height:         core.Pt(25),
 											Background:     aeCreamAlt,
 											BorderWidth:    1.2,
 											BorderColor:    aeGoldBorder,
@@ -534,7 +737,96 @@ func (a *clientApp) bagModal() core.Node {
 						},
 					},
 
-					// Body: 8x6 Aeloria Square Grid (double-click to use/equip) OR Shard Forge
+					// Sub-Toolbar: Bag Category Filters + Utilities OR Warehouse Gold Vault + Utilities
+					core.Show{
+						When: func() bool { return a.bagTab.Get() == 0 },
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Direction: core.Row, Gap: 4},
+										Children: []core.Node{
+											filterPill(0, "全部"),
+											filterPill(1, "装备"),
+											filterPill(2, "消耗品"),
+											filterPill(3, "材料"),
+										},
+									},
+									core.View{
+										Style: core.Style{Direction: core.Row, Gap: 4},
+										Children: []core.Node{
+											miniActBtn("bag-sort", "整理", false, false, func() {
+												if a.session != nil {
+													_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSortBag})
+												}
+											}),
+											miniActBtn("bag-deposit-mats", "存材料", false, false, func() {
+												if a.session != nil {
+													_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdBankAction, Arg: protocol.BankActDepositMaterials})
+												}
+											}),
+											miniActBtn("bag-salvage-junk", "清垃圾", false, true, func() {
+												if a.session != nil {
+													_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageJunk})
+												}
+											}),
+										},
+									},
+								},
+							}
+						},
+					},
+					core.Show{
+						When: func() bool { return a.bagTab.Get() == 2 },
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "bank-toolbar",
+								Style:  core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+										Children: []core.Node{
+											core.Text{
+												TestID: "bank-gold-text",
+												ContentFunc: func() string {
+													return fmt.Sprintf("金库 %d G", a.profileSig.Get().BankGold)
+												},
+												Style: core.Style{Color: aeGoldDarkText, FontSize: 10.5, FontWeight: core.FontWeightBold},
+											},
+											miniActBtn("bank-deposit-gold", "存100G", false, false, func() {
+												if a.session != nil {
+													_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdBankAction, Arg: protocol.BankActDepositGold100})
+												}
+											}),
+											miniActBtn("bank-withdraw-gold", "取100G", false, false, func() {
+												if a.session != nil {
+													_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdBankAction, Arg: protocol.BankActWithdrawGold100})
+												}
+											}),
+										},
+									},
+									core.View{
+										Style: core.Style{Direction: core.Row, Gap: 4},
+										Children: []core.Node{
+											miniActBtn("bank-deposit-mats", "一键存材料", true, false, func() {
+												if a.session != nil {
+													_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdBankAction, Arg: protocol.BankActDepositMaterials})
+												}
+											}),
+											miniActBtn("bank-sort", "整理", false, false, func() {
+												if a.session != nil {
+													_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdBankAction, Arg: protocol.BankActSort})
+												}
+											}),
+										},
+									},
+								},
+							}
+						},
+					},
+
+					// Body: Bag 8x6 Grid (tab 0) | Warehouse 8x6 Grid (tab 2) | Shard Forge (tab 1)
 					core.Show{
 						When: func() bool { return a.bagTab.Get() == 0 },
 						Then: func(*core.Scope) core.Node {
@@ -543,14 +835,223 @@ func (a *clientApp) bagModal() core.Node {
 								Children: gridRows,
 							}
 						},
-						Else: func(*core.Scope) core.Node {
+					},
+					core.Show{
+						When: func() bool { return a.bagTab.Get() == 2 },
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID:   "bank-grid",
+								Style:    core.Style{Gap: bagCellGap},
+								Children: bankRows,
+							}
+						},
+					},
+					core.Show{
+						When: func() bool { return a.bagTab.Get() == 1 },
+						Then: func(*core.Scope) core.Node {
 							return core.Scroll{
 								TestID: "bag-forge-list",
-								Style:  core.Style{MaxHeight: core.Pt(332)},
+								Style:  core.Style{MaxHeight: core.Pt(380)},
 								Children: []core.Node{
 									core.View{
 										Style:    core.Style{Gap: 6},
 										Children: buildRecipeRows(),
+									},
+								},
+							}
+						},
+					},
+
+					// Selected Bag Slot Action Strip (Use/Equip, Split Stack, Deposit to Bank, Salvage, Discard)
+					core.Show{
+						When: func() bool { return a.bagTab.Get() == 0 },
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "bag-selected-bar",
+								Style: core.Style{
+									Direction:      core.Row,
+									JustifyContent: core.JustifySpaceBetween,
+									AlignItems:     core.AlignCenter,
+									Background:     aeCreamAlt,
+									BorderWidth:    1,
+									BorderColor:    aeCreamBorder,
+									CornerRadius:   9,
+									Padding:        core.Symmetric(5, 8),
+									Gap:            6,
+								},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1, Overflow: core.Hidden},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													bi, ok := bagSlotAt(a.selectedBagSlot.Get())
+													if !ok {
+														return "点击格子选中物品进行操作"
+													}
+													if bi.Count > 1 {
+														return fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, bi.ItemID), bi.Count)
+													}
+													return zhItemByID(a.bundle, bi.ItemID)
+												},
+												Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													bi, ok := bagSlotAt(a.selectedBagSlot.Get())
+													if !ok {
+														return "双击快捷使用/穿戴 · 可拆分堆叠或存入仓库"
+													}
+													sb, bk := progression.UnpackItemFlags(bi.Flags)
+													if bk == progression.BindNone {
+														bk = progression.ItemBindKind(a.bundle, bi.ItemID)
+													}
+													lbl := progression.ItemBindLabel(bk, sb)
+													if def, ok := a.bundle.Items.Item(bi.ItemID); ok && def.MaxStack > 1 {
+														return fmt.Sprintf("%s · 堆叠 %d/%d", lbl, bi.Count, def.MaxStack)
+													}
+													return lbl
+												},
+												Style: core.Style{Color: aeTextSubOnCr, FontSize: 9, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+											},
+										},
+									},
+									core.Show{
+										When: func() bool {
+											_, ok := bagSlotAt(a.selectedBagSlot.Get())
+											return ok
+										},
+										Then: func(*core.Scope) core.Node {
+											return core.View{
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
+												Children: []core.Node{
+													miniActBtn("bag-act-use", "使用", true, false, func() {
+														activateBagSlot(a.selectedBagSlot.Get())
+													}),
+													core.Show{
+														When: func() bool {
+															bi, ok := bagSlotAt(a.selectedBagSlot.Get())
+															return ok && bi.Count >= 2
+														},
+														Then: func(*core.Scope) core.Node {
+															return miniActBtn("bag-act-split", "拆分", false, false, func() {
+																if a.session != nil {
+																	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSplitBagSlot, Arg: uint8(a.selectedBagSlot.Get())})
+																}
+															})
+														},
+													},
+													miniActBtn("bag-act-deposit", "存仓", false, false, func() {
+														if a.session != nil {
+															_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdDepositBagSlot, Arg: uint8(a.selectedBagSlot.Get())})
+														}
+													}),
+													core.Show{
+														When: func() bool {
+															bi, ok := bagSlotAt(a.selectedBagSlot.Get())
+															if !ok {
+																return false
+															}
+															def, exists := a.bundle.Items.Item(bi.ItemID)
+															return exists && def.Equip != ""
+														},
+														Then: func(*core.Scope) core.Node {
+															return miniActBtn("bag-act-salvage", "分解", false, true, func() {
+																if a.session != nil {
+																	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSalvageBagSlot, Arg: uint8(a.selectedBagSlot.Get())})
+																}
+															})
+														},
+													},
+												},
+											}
+										},
+									},
+								},
+							}
+						},
+					},
+
+					// Selected Warehouse Slot Action Strip (Withdraw, Split Stack)
+					core.Show{
+						When: func() bool { return a.bagTab.Get() == 2 },
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "bank-selected-bar",
+								Style: core.Style{
+									Direction:      core.Row,
+									JustifyContent: core.JustifySpaceBetween,
+									AlignItems:     core.AlignCenter,
+									Background:     aeCreamAlt,
+									BorderWidth:    1,
+									BorderColor:    aeCreamBorder,
+									CornerRadius:   9,
+									Padding:        core.Symmetric(5, 8),
+									Gap:            6,
+								},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1, Overflow: core.Hidden},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													bi, ok := bankSlotAt(a.selectedBankSlot.Get())
+													if !ok {
+														return "仓库空位 · 双击物品可取出至背包"
+													}
+													if bi.Count > 1 {
+														return fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, bi.ItemID), bi.Count)
+													}
+													return zhItemByID(a.bundle, bi.ItemID)
+												},
+												Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													bi, ok := bankSlotAt(a.selectedBankSlot.Get())
+													if !ok {
+														return "背包满时新掉落的战利品将自动转存仓库"
+													}
+													sb, bk := progression.UnpackItemFlags(bi.Flags)
+													if bk == progression.BindNone {
+														bk = progression.ItemBindKind(a.bundle, bi.ItemID)
+													}
+													return progression.ItemBindLabel(bk, sb)
+												},
+												Style: core.Style{Color: aeTextSubOnCr, FontSize: 9, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+											},
+										},
+									},
+									core.Show{
+										When: func() bool {
+											_, ok := bankSlotAt(a.selectedBankSlot.Get())
+											return ok
+										},
+										Then: func(*core.Scope) core.Node {
+											return core.View{
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
+												Children: []core.Node{
+													miniActBtn("bank-act-withdraw", "取出", true, false, func() {
+														if a.session != nil {
+															_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdWithdrawBankSlot, Arg: uint8(a.selectedBankSlot.Get())})
+														}
+													}),
+													core.Show{
+														When: func() bool {
+															bi, ok := bankSlotAt(a.selectedBankSlot.Get())
+															return ok && bi.Count >= 2
+														},
+														Then: func(*core.Scope) core.Node {
+															return miniActBtn("bank-act-split", "拆分", false, false, func() {
+																if a.session != nil {
+																	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSplitBankSlot, Arg: uint8(a.selectedBankSlot.Get())})
+																}
+															})
+														},
+													},
+												},
+											}
+										},
 									},
 								},
 							}

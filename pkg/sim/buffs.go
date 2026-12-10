@@ -27,6 +27,7 @@ var buffEffectSpecs = []buffEffectSpec{
 	{effectName: "elixir-aegis-buff", kind: protocol.BuffElixirAegis, cancelable: true, zhLabel: "磐石合剂"},
 	{effectName: "feast-starlight-buff", kind: protocol.BuffFeastStarlight, cancelable: true, zhLabel: "星辉盛宴"},
 	{effectName: "sanctuary-blessing", kind: protocol.BuffSanctuaryBlessing, cancelable: true, zhLabel: "神像赐福"},
+	{effectName: "scroll-haste-buff", kind: protocol.BuffScrollHaste, cancelable: true, zhLabel: "疾风迅捷"},
 	{effectName: "abyssal-curse", kind: protocol.BuffAbyssalCurse, debuff: true, cancelable: false, zhLabel: "深渊诅咒"},
 	{effectName: "solar-burn", kind: protocol.BuffSolarBurn, debuff: true, cancelable: false, zhLabel: "烈焰灼烧"},
 	{effectName: "boss-exposed", kind: protocol.BuffBossExposed, debuff: true, cancelable: false, zhLabel: "破防易伤"},

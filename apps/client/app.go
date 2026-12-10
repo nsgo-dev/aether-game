@@ -89,7 +89,9 @@ type hudViewModel struct {
 	phaseBanner       string
 	questLine         string
 	npcPrompt         string
-	interactKind      uint8 // 0=none, 1=NPC Yarn dialogue, 2=Overworld Chest
+	nearbyLootPrompt  string
+	nearbyLootCount   int
+	interactKind      uint8 // 0=none, 1=NPC Yarn dialogue, 2=Overworld Chest, 3=Portal, 4=Ground Loot
 	interactIdx       int
 	interactNode      string
 	className         string
@@ -181,9 +183,11 @@ type clientApp struct {
 	charZoom        float32
 	paperdoll       *paperdollRenderer
 	pipelineCache   *gpu.PipelineCache
-	bagTab          *core.Signal[int]
-	bagShowPouches  *core.Signal[bool]
-	selectedBagSlot *core.Signal[int]
+	bagTab           *core.Signal[int]
+	bagFilter        *core.Signal[int]
+	bagShowPouches   *core.Signal[bool]
+	selectedBagSlot  *core.Signal[int]
+	selectedBankSlot *core.Signal[int]
 	hoveredItem     *core.Signal[itemHoverTarget]
 	hoveredBuff     *core.Signal[buffHoverTarget]
 	tooltipHeight   *core.Signal[core.Points]
@@ -330,6 +334,7 @@ type clientApp struct {
 	lastProfile    protocol.ProfileUpdate
 	hasLastProfile bool
 	bagBySlot      [48]protocol.BagItemView
+	bankBySlot     [48]protocol.BagItemView
 	cachedGearVis  uint16
 	hasCachedGear  bool
 	lastHUD        hudViewModel
@@ -397,6 +402,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("shop", input.Key("u"))
 	actions.Bind("mount", input.KeyCode("KeyZ"), input.Key("z"))
 	actions.Bind("interact", input.Key("e"))
+	actions.Bind("pickup_loot", input.Key("f"))
 	actions.Bind("jump", input.Key("space"))
 	actions.Bind("dash", input.Key("shift"))
 	actions.Bind("use_hp", input.Key("q"))
@@ -476,9 +482,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		forgeSlot:       core.NewSignal(cx, 0),
 		forgeSubTab:     core.NewSignal(cx, 0),
 		charZoom:        charDefaultZm,
-		bagTab:          core.NewSignal(cx, 0),
-		bagShowPouches:  core.NewSignal(cx, false),
-		selectedBagSlot: core.NewSignal(cx, 0),
+		bagTab:           core.NewSignal(cx, 0),
+		bagFilter:        core.NewSignal(cx, 0),
+		bagShowPouches:   core.NewSignal(cx, false),
+		selectedBagSlot:  core.NewSignal(cx, 0),
+		selectedBankSlot: core.NewSignal(cx, 0),
 		hoveredItem:     core.NewSignal(cx, itemHoverTarget{}),
 		hoveredBuff:     core.NewSignal(cx, buffHoverTarget{}),
 		tooltipHeight:   core.NewSignal(cx, core.Points(160)),
@@ -1026,6 +1034,9 @@ func (a *clientApp) step() {
 	if a.actions.JustPressed("interact") {
 		a.interactNearbyNPC()
 	}
+	if a.actions.JustPressed("pickup_loot") && a.session != nil {
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+	}
 	if a.actions.JustPressed("auto_equip") {
 		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
 	}
@@ -1121,6 +1132,13 @@ func (a *clientApp) finishStep() {
 				}
 			}
 			a.bagBySlot = indexed
+			var bankIndexed [48]protocol.BagItemView
+			for _, bi := range a.lastProfile.Bank {
+				if int(bi.Slot) < len(bankIndexed) && bi.ItemID != "" && bi.Count > 0 {
+					bankIndexed[bi.Slot] = bi
+				}
+			}
+			a.bankBySlot = bankIndexed
 			a.cachedGearVis = protocol.GearVisualFromEquipped(a.lastProfile.Equipped, a.activeClassIdx())
 			a.hasCachedGear = true
 			pCopy := a.lastProfile
@@ -1331,6 +1349,11 @@ func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
 		copy(bag, p.Bag)
 		p.Bag = bag
 	}
+	if len(p.Bank) > 0 {
+		bank := make([]protocol.BagItemView, len(p.Bank))
+		copy(bank, p.Bank)
+		p.Bank = bank
+	}
 	if len(p.Quests) > 0 {
 		qs := make([]protocol.QuestView, len(p.Quests))
 		copy(qs, p.Quests)
@@ -1411,7 +1434,9 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		a.DailyRandomClaimed != b.DailyRandomClaimed ||
 		a.UnlockedMounts != b.UnlockedMounts ||
 		a.SelectedMount != b.SelectedMount ||
+		a.BankGold != b.BankGold ||
 		len(a.Bag) != len(b.Bag) ||
+		len(a.Bank) != len(b.Bank) ||
 		len(a.Quests) != len(b.Quests) ||
 		len(a.Friends) != len(b.Friends) ||
 		len(a.FriendRequests) != len(b.FriendRequests) {
@@ -1419,6 +1444,11 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 	}
 	for i := range a.Bag {
 		if a.Bag[i] != b.Bag[i] {
+			return false
+		}
+	}
+	for i := range a.Bank {
+		if a.Bank[i] != b.Bank[i] {
 			return false
 		}
 	}
@@ -1550,6 +1580,8 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.phaseBanner != b.phaseBanner ||
 		a.questLine != b.questLine ||
 		a.npcPrompt != b.npcPrompt ||
+		a.nearbyLootPrompt != b.nearbyLootPrompt ||
+		a.nearbyLootCount != b.nearbyLootCount ||
 		a.interactKind != b.interactKind ||
 		a.interactIdx != b.interactIdx ||
 		a.interactNode != b.interactNode ||
@@ -1858,6 +1890,31 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.hasAggro = p.CombatFlags&protocol.CombatFlagHasAggro != 0
 			vm.highThreatWarn = p.CombatFlags&protocol.CombatFlagHighThreatWarn != 0
 			vm.comboStep = p.ComboStep
+			// Scan nearby glowing ground loot drops within pickup range (8m).
+			nearDrops := 0
+			var firstDropLabel string
+			for _, ld := range snap.Drops {
+				if math.Hypot(float64(p.X-ld.X), float64(p.Z-ld.Z)) <= 8.0 {
+					nearDrops++
+					if firstDropLabel == "" {
+						if ld.ItemID != "" {
+							firstDropLabel = zhItemByID(a.bundle, ld.ItemID)
+							if ld.Count > 1 {
+								firstDropLabel += fmt.Sprintf(" ×%d", ld.Count)
+							}
+						} else if ld.Gold > 0 {
+							firstDropLabel = fmt.Sprintf("%d G", ld.Gold)
+						}
+					}
+				}
+			}
+			vm.nearbyLootCount = nearDrops
+			if nearDrops == 1 {
+				vm.nearbyLootPrompt = fmt.Sprintf("按 F 拾取 · %s", firstDropLabel)
+			} else if nearDrops > 1 {
+				vm.nearbyLootPrompt = fmt.Sprintf("按 F 全部拾取 (%d 件 · %s 等)", nearDrops, firstDropLabel)
+			}
+
 			if snap.Zone == protocol.ZoneHub {
 				biome := world.BiomeAt(p.X, p.Z)
 				vm.biomeName = biome.Name

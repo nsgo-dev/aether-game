@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -1987,4 +1988,133 @@ func TestCaptureEquipmentSystemAudit(t *testing.T) {
 	app.Press("id:char-tab-1")
 	stepFrames(8)
 	savePNG("04_equip_attributes_and_badges")
+}
+
+func TestCaptureItemSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_ITEM_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_ITEM_AUDIT_DIR to capture live item system visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "item-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(14 * time.Millisecond)
+		}
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil
+	}, "initial hub profile sync")
+
+	// Unequip starter Head (slot 3) so a Soulbound gear item enters Bag with the top-left 绑 badge!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdUnequipSlot, Arg: 3})
+	stepFrames(6)
+
+	// Open Bag (B), split stack at bag-slot-0 (health-potion x2 -> x1 + x1), and select the Soulbound gear slot!
+	app.Press("id:dock-bag")
+	stepFrames(4)
+	app.Press("id:bag-slot-0")
+	stepFrames(4)
+	app.Press("id:bag-act-split")
+	stepFrames(6)
+
+	// Find the unequipped Soulbound helm slot and select it to display its bind status & action pills.
+	helmSlot := -1
+	for i, bi := range state.bagBySlot {
+		if bi.ItemID == "starlight-helm" {
+			helmSlot = i
+			break
+		}
+	}
+	if helmSlot >= 0 {
+		app.Press(fmt.Sprintf("id:bag-slot-%d", helmSlot))
+		stepFrames(6)
+	}
+	savePNG("01_item_bag_split_bind_filters")
+
+	// One-click deposit materials/gems to Warehouse, switch to Warehouse tab (2), deposit 100G into Gold Vault, and select bank-slot-0!
+	app.Press("id:bag-deposit-mats")
+	stepFrames(6)
+	app.Press("id:bag-tab-bank")
+	stepFrames(4)
+	app.Press("id:bank-deposit-gold")
+	stepFrames(6)
+	app.Press("id:bank-slot-0")
+	stepFrames(8)
+	savePNG("02_item_warehouse_vault_and_gems")
+
+	// Switch back to Bag, filter to Consumables (bag-filter-2), and use scroll-haste so BuffScrollHaste pops up live!
+	app.Press("id:bag-tab-grid")
+	stepFrames(4)
+	app.Press("id:bag-filter-2")
+	stepFrames(4)
+	hasteSlot := -1
+	for i, bi := range state.bagBySlot {
+		if bi.ItemID == "scroll-haste" {
+			hasteSlot = i
+			break
+		}
+	}
+	if hasteSlot >= 0 {
+		app.Press(fmt.Sprintf("id:bag-slot-%d", hasteSlot))
+		stepFrames(4)
+		app.Press("id:bag-act-use")
+		stepFrames(8)
+	}
+	savePNG("03_item_consumables_filter_and_haste_buff")
+
+	// Clear filter, deposit the soulbound helm to Warehouse, switch to Bank to verify 绑 badge persisted in Bank!
+	app.Press("id:bag-filter-0")
+	stepFrames(4)
+	if helmSlot >= 0 {
+		app.Press(fmt.Sprintf("id:bag-slot-%d", helmSlot))
+		stepFrames(4)
+		app.Press("id:bag-act-deposit")
+		stepFrames(6)
+	}
+	app.Press("id:bag-tab-bank")
+	stepFrames(4)
+	app.Press("id:bank-sort")
+	stepFrames(8)
+	savePNG("04_item_warehouse_sorted_with_bound_gear")
 }

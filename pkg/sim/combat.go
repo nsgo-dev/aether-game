@@ -25,10 +25,17 @@ func isOffGCDSkill(sk data.SkillSlotDef) bool {
 }
 
 func (p *playerState) cooldownScale() float64 {
-	if p.profile == nil {
-		return 1.0
+	scale := 1.0
+	if p.profile != nil {
+		scale = p.profile.StatBonuses().CooldownScale()
 	}
-	return p.profile.StatBonuses().CooldownScale()
+	if p.sheet != nil && p.sheet.HasTag("status.buff.haste") {
+		scale *= 0.90
+	}
+	if scale < 0.55 {
+		scale = 0.55
+	}
+	return scale
 }
 
 func (p *playerState) critDamageMult() float64 {

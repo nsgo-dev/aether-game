@@ -129,6 +129,13 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 			hint: "按 Z 或点击图标可收起坐骑",
 			icon: lucide.Wind, accent: core.RGB(0x38bdf8), bg: core.RGBA(0x0c2d48, 0.92), border: core.RGB(0x38bdf8), cancelable: true,
 		}
+	case protocol.BuffScrollHaste:
+		return buffVisualMeta{
+			name: "疾风迅捷", category: "卷轴增益",
+			desc: "移动速度 +25% · 技能冷却 -10%（持续 3 分钟）",
+			hint: "点击图标可取消此卷轴效果",
+			icon: lucide.Wind, accent: core.RGB(0x2dd4bf), bg: core.RGBA(0x042f2e, 0.92), border: core.RGB(0x14b8a6), cancelable: true,
+		}
 	case protocol.BuffAbyssalCurse:
 		return buffVisualMeta{
 			name: "深渊诅咒", category: "负面减益",

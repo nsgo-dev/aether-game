@@ -189,6 +189,8 @@ type World struct {
 	boss        bossState
 	adds        []*addState
 	wildMobs    []*wildMobState
+	lootDrops   []worldLootDrop
+	nextDropID  uint32
 	players     map[netplay.PeerID]*playerState
 	nextEventID uint32
 	events      []timedEvent
@@ -474,6 +476,7 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 func (w *World) Step() {
 	w.tick++
 	w.pruneEvents()
+	w.pruneLootDrops()
 	w.stepDungeonQueue()
 
 	dt := float32(1.0 / float64(w.tickRate))
@@ -2213,6 +2216,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 		Adds:    adds,
 		Players: players,
 		Events:  evs,
+		Drops:   w.snapshotLootDrops(),
 	}
 }
 

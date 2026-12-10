@@ -1684,6 +1684,54 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			break
 		}
 	}
+	// Active 3D Ground Loot Drops (rotating rarity crystal + pulsing ring + vertical loot beam).
+	for _, ld := range snap.Drops {
+		dx, dz := ld.X-focus.X, ld.Z-focus.Z
+		if dx*dx+dz*dz > 65.0*65.0 {
+			continue
+		}
+		dropMat := r.matGlowMote
+		beamH := float32(1.4)
+		switch ld.Rarity {
+		case 1: // Uncommon
+			dropMat = r.matHealFX
+			beamH = 1.8
+		case 2: // Rare
+			dropMat = r.matPortalAzure
+			beamH = 2.4
+		case 3: // Epic
+			dropMat = r.matArcaneFX
+			beamH = 3.1
+		case 4: // Legendary
+			dropMat = r.matGoldFX
+			beamH = 4.0
+		}
+		bob := float32(math.Sin(float64(elapsedSec*3.2+float32(ld.DropID)*0.9))) * 0.10
+		spin := elapsedSec*1.9 + float32(ld.DropID)*0.7
+		r.addSoftShadow(ld.X, ld.Y, ld.Z, 0.48)
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+			Mesh:      r.crystalMesh,
+			Material:  dropMat,
+			Transform: math3d.Translate(math3d.Vec3{X: ld.X, Y: ld.Y + 0.42 + bob, Z: ld.Z}).Mul(math3d.RotateY(spin)).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.34, Z: 0.24})),
+			Blend:     toonchar.EnvAdditive,
+		})
+		pulse := 0.56 + 0.08*float32(math.Sin(float64(elapsedSec*4.0+float32(ld.DropID))))
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+			Mesh:      r.thinRingMesh,
+			Material:  dropMat,
+			Transform: math3d.Translate(math3d.Vec3{X: ld.X, Y: ld.Y + 0.08, Z: ld.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: pulse, Y: pulse, Z: 1})),
+			Blend:     toonchar.EnvAdditive,
+		})
+		if ld.Rarity >= 1 && r.trunkMesh != nil {
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      r.trunkMesh,
+				Material:  dropMat,
+				Transform: math3d.Translate(math3d.Vec3{X: ld.X, Y: ld.Y + 0.05, Z: ld.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.055, Y: beamH, Z: 0.055})),
+				Blend:     toonchar.EnvAdditive,
+			})
+		}
+	}
+
 	for _, add := range snap.Adds {
 		if snap.Zone == protocol.ZoneHub {
 			dx, dz := add.X-focus.X, add.Z-focus.Z

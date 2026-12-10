@@ -2082,6 +2082,32 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						Style:         core.Style{AlignItems: core.AlignCenter, Gap: 8},
 						Children: []core.Node{
 							core.Show{
+								When: func() bool { return a.hud.Get().nearbyLootCount > 0 },
+								Then: func(*core.Scope) core.Node {
+									return base.Button{
+										TestID: "hud-loot-pickup",
+										OnPress: func(core.PressEvent) {
+											if a.session != nil {
+												_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+											}
+										},
+										Style: core.Style{
+											Background:   core.RGBA(0x1e1b4b, 0.92),
+											BorderWidth:  1.5,
+											BorderColor:  core.RGB(0xfacc15),
+											CornerRadius: 999,
+											Padding:      core.Symmetric(6, 14),
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string { return a.hud.Get().nearbyLootPrompt },
+												Style:       textStyle(12, core.RGB(0xfef08a)),
+											},
+										},
+									}
+								},
+							},
+							core.Show{
 								When: func() bool { return a.hud.Get().npcPrompt != "" },
 								Then: func(*core.Scope) core.Node {
 									return base.Button{

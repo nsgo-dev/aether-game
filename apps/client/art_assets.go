@@ -104,6 +104,9 @@ var itemIconFiles = map[string]string{
 	"elixir-fury":     "icon_potion_hp.jpg",
 	"elixir-aegis":    "icon_potion_mp.jpg",
 	"feast-starlight": "icon_shard.jpg",
+	"scroll-haste":    "gear_cloak.jpg",
+	"potion-purify":   "icon_potion_mp.jpg",
+	"crystal-hearth":  "icon_shard.jpg",
 	"aether-shard":    "icon_shard.jpg",
 
 	// Weapons (10 unique)

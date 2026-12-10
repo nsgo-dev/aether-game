@@ -125,11 +125,16 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		switch st.Item {
 		case "health-potion":
+			if p.potionCDTicks > 0 {
+				w.markProfileDirty(p.peerID, fmt.Sprintf("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
+				return
+			}
 			if p.sheet.Value("health") >= p.maxHealth {
 				w.markProfileDirty(p.peerID, "Health is already full")
 				return
 			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
+				p.potionCDTicks = w.secToTicks(potionCDSec)
 				heal := math.Round(p.maxHealth * 0.45)
 				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, p.sheet.Value("health")+heal))
 				w.persistProfile(p)
@@ -145,15 +150,90 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				})
 			}
 		case "mana-potion":
+			if p.potionCDTicks > 0 {
+				w.markProfileDirty(p.peerID, fmt.Sprintf("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
+				return
+			}
 			if p.sheet.Value("mana") >= p.maxMana {
 				w.markProfileDirty(p.peerID, "Mana is already full")
 				return
 			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
+				p.potionCDTicks = w.secToTicks(potionCDSec)
 				gain := math.Round(p.maxMana * 0.50)
 				_ = p.sheet.SetBase("mana", math.Min(p.maxMana, p.sheet.Value("mana")+gain))
 				w.persistProfile(p)
 				w.markProfileDirty(p.peerID, "Used Mana Potion")
+			}
+		case "potion-purify":
+			if p.potionCDTicks > 0 {
+				w.markProfileDirty(p.peerID, fmt.Sprintf("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
+				return
+			}
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				p.potionCDTicks = w.secToTicks(potionCDSec)
+				removed := 0
+				for _, tag := range []string{"status.debuff.curse", "status.debuff.burn", "status.debuff.frostbite", "status.debuff.sunder"} {
+					removed += p.sheet.RemoveEffectsByTag(tag)
+				}
+				heal := math.Round(p.maxHealth * 0.20)
+				mpGain := math.Round(p.maxMana * 0.20)
+				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, p.sheet.Value("health")+heal))
+				_ = p.sheet.SetBase("mana", math.Min(p.maxMana, p.sheet.Value("mana")+mpGain))
+				p.stamina = min(p.maxStamina(), p.stamina+30)
+				w.persistProfile(p)
+				notice := "使用星露净化药水（+20% 生命/法力）"
+				if removed > 0 {
+					notice = fmt.Sprintf("星露净化驱散 %d 个减益并恢复生命法力", removed)
+				}
+				w.markProfileDirty(p.peerID, notice)
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Value:      int32(heal),
+					Label:      "星露净化",
+				})
+			}
+		case "scroll-haste":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				w.applyNamedBuff(p, "item:scroll-haste", "scroll-haste-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "使用疾风迅捷卷轴（+25% 移速 · -10% 冷却）")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "疾风迅捷",
+				})
+			}
+		case "crystal-hearth":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				if w.zone != protocol.ZoneHub {
+					w.returnToHub()
+				}
+				p.x = 0
+				p.z = 4.5
+				p.y = world.GroundHeight(w.terrain, p.x, p.z)
+				p.vy = 0
+				p.gliding = false
+				_ = p.sheet.SetBase("health", p.maxHealth)
+				_ = p.sheet.SetBase("mana", p.maxMana)
+				p.stamina = p.maxStamina()
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "圣殿归途石：已传送回晨曦港并恢复全满状态")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "圣殿归途",
+				})
 			}
 		case "elixir-fury":
 			if _, used := p.profile.UseConsumableAt(slot); used {
@@ -450,6 +530,100 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.persistProfile(p)
 		notice := fmt.Sprintf("已拆解 %s 放回背包", g.Name)
 		w.markProfileDirty(p.peerID, notice)
+
+	case protocol.CmdDepositBagSlot:
+		if p.profile == nil {
+			return
+		}
+		name, moved, err := p.profile.DepositBagSlotToBank(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "仓库已满或槽位为空")
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, fmt.Sprintf("存入仓库：%s ×%d", name, moved))
+
+	case protocol.CmdWithdrawBankSlot:
+		if p.profile == nil {
+			return
+		}
+		name, moved, err := p.profile.WithdrawBankSlotToBag(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "背包已满或仓库槽位为空")
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, fmt.Sprintf("取出仓库：%s ×%d", name, moved))
+
+	case protocol.CmdSplitBagSlot:
+		if p.profile == nil {
+			return
+		}
+		_, splitCnt, err := p.profile.SplitBagSlot(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "数量不足或背包无空位，无法拆分")
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, fmt.Sprintf("已拆分堆叠 ×%d", splitCnt))
+
+	case protocol.CmdSplitBankSlot:
+		if p.profile == nil {
+			return
+		}
+		_, splitCnt, err := p.profile.SplitBankSlot(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "数量不足或仓库无空位，无法拆分")
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, fmt.Sprintf("已拆分仓库堆叠 ×%d", splitCnt))
+
+	case protocol.CmdBankAction:
+		if p.profile == nil {
+			return
+		}
+		switch {
+		case cmd.Arg == protocol.BankActSort:
+			p.profile.SortBank()
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, "已整理仓库")
+		case cmd.Arg == protocol.BankActDepositMaterials:
+			stacks, items := p.profile.DepositAllMaterialsToBank()
+			if stacks == 0 {
+				w.markProfileDirty(p.peerID, "背包中没有可存入的材料或宝石")
+				return
+			}
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, fmt.Sprintf("一键存入 %d 组材料/宝石（共 %d 件）", stacks, items))
+		case cmd.Arg == protocol.BankActDepositGold100:
+			moved, err := p.profile.DepositGoldToBank(100)
+			if err != nil {
+				w.markProfileDirty(p.peerID, "随身金币不足")
+				return
+			}
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, fmt.Sprintf("已存入仓库金库 %d G", moved))
+		case cmd.Arg == protocol.BankActWithdrawGold100:
+			moved, err := p.profile.WithdrawGoldFromBank(100)
+			if err != nil {
+				w.markProfileDirty(p.peerID, "仓库金库余额不足")
+				return
+			}
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, fmt.Sprintf("已从仓库取出 %d G", moved))
+		case cmd.Arg >= protocol.BankActDiscardBagBase && cmd.Arg < protocol.BankActDiscardBagBase+progression.BagSize:
+			slot := int(cmd.Arg - protocol.BankActDiscardBagBase)
+			name, cnt, err := p.profile.DiscardBagSlot(slot)
+			if err != nil {
+				return
+			}
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, fmt.Sprintf("已丢弃 %s ×%d", name, cnt))
+		}
+
+	case protocol.CmdPickupLoot:
+		w.pickupLootDrops(p, cmd.Arg)
 
 	case protocol.CmdInvestTalent:
 		if p.profile == nil {
@@ -1216,7 +1390,23 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 			Slot:   uint8(i),
 			ItemID: st.Item,
 			Count:  uint16(st.Count),
+			Flags:  prof.ItemFlagsForSlot(st.Item, prof.BagBound[i]),
 		})
+	}
+	var bank []protocol.BagItemView
+	if prof.Bank != nil {
+		for i := range prof.Bank.Len() {
+			st := prof.Bank.Slot(i)
+			if st.Empty() {
+				continue
+			}
+			bank = append(bank, protocol.BagItemView{
+				Slot:   uint8(i),
+				ItemID: st.Item,
+				Count:  uint16(st.Count),
+				Flags:  prof.ItemFlagsForSlot(st.Item, prof.BankBound[i]),
+			})
+		}
 	}
 
 	var quests []protocol.QuestView
@@ -1345,6 +1535,8 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		UnlockedMounts:      prof.UnlockedMounts | progression.DefaultUnlockedMounts,
 		SelectedMount:       prof.ActiveMountDef().ID,
 		Queue:               w.buildQueueView(p),
+		Bank:                bank,
+		BankGold:            uint32(max(0, prof.BankGold)),
 	}
 }
 

@@ -22,6 +22,7 @@ const (
 	hoverNone itemHoverKind = iota
 	hoverEquipSlot
 	hoverBagSlot
+	hoverBankSlot
 	hoverPreviewItem
 )
 
@@ -45,6 +46,9 @@ type resolvedTooltipItem struct {
 	slotLabel     string
 	rarityLabel   string
 	rarityColor   core.Color
+	bindLabel     string
+	bindColor     core.Color
+	stackLabel    string
 	stats         []string
 	milestoneLine string
 	enchantLine   string
@@ -157,7 +161,9 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		enhance   uint8
 		enchantID uint8
 		gemID     uint8
+		itemFlags uint8
 		isEquip   bool
+		isBank    bool
 	)
 	switch t.kind {
 	case hoverEquipSlot:
@@ -171,6 +177,7 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		enhance = prof.Enhance[t.slotIdx]
 		enchantID = prof.Enchants[t.slotIdx]
 		gemID = prof.Gems[t.slotIdx]
+		itemFlags = protocol.ItemFlagBound | (progression.ItemBindKind(a.bundle, itemID) << 1)
 		isEquip = true
 	case hoverBagSlot:
 		if !a.bagOpen.Get() || a.bagTab.Get() != 0 {
@@ -182,11 +189,28 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		}
 		itemID = bi.ItemID
 		count = int(bi.Count)
+		itemFlags = bi.Flags
+	case hoverBankSlot:
+		if !a.bagOpen.Get() || a.bagTab.Get() != 2 {
+			return resolvedTooltipItem{}, false
+		}
+		if t.slotIdx < 0 || t.slotIdx >= len(a.bankBySlot) {
+			return resolvedTooltipItem{}, false
+		}
+		bi := a.bankBySlot[t.slotIdx]
+		if bi.ItemID == "" || bi.Count == 0 {
+			return resolvedTooltipItem{}, false
+		}
+		itemID = bi.ItemID
+		count = int(bi.Count)
+		itemFlags = bi.Flags
+		isBank = true
 	case hoverPreviewItem:
 		if t.itemID == "" {
 			return resolvedTooltipItem{}, false
 		}
 		itemID = t.itemID
+		itemFlags = progression.ItemBindKind(a.bundle, itemID) << 1
 	default:
 		return resolvedTooltipItem{}, false
 	}
@@ -196,6 +220,26 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		return resolvedTooltipItem{}, false
 	}
 	rarLabel, rarCol, _ := zhItemRarity(a.bundle, itemID)
+	soulbound, bindKind := progression.UnpackItemFlags(itemFlags)
+	if bindKind == progression.BindNone {
+		bindKind = progression.ItemBindKind(a.bundle, itemID)
+	}
+	bindLbl := progression.ItemBindLabel(bindKind, soulbound)
+	bindCol := core.RGB(0x94a3b8)
+	switch {
+	case soulbound:
+		bindCol = core.RGB(0xfbbf24)
+	case bindKind == progression.BindOnPickup:
+		bindCol = core.RGB(0xf87171)
+	case bindKind == progression.BindOnEquip:
+		bindCol = core.RGB(0x38bdf8)
+	case bindKind == progression.BindAccount:
+		bindCol = core.RGB(0xc084fc)
+	}
+	stackLbl := ""
+	if def.MaxStack > 1 {
+		stackLbl = fmt.Sprintf("堆叠 %d / %d", count, def.MaxStack)
+	}
 
 	res := resolvedTooltipItem{
 		itemID:      itemID,
@@ -203,6 +247,9 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		enhance:     enhance,
 		rarityLabel: rarLabel,
 		rarityColor: rarCol,
+		bindLabel:   bindLbl,
+		bindColor:   bindCol,
+		stackLabel:  stackLbl,
 		stats:       a.itemStatLines(itemID, enhance),
 		desc:        zhItemDesc(a.bundle, itemID),
 	}
@@ -289,6 +336,9 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		res.hint = "用于强化 / 附魔 / 锻造装备"
 	default:
 		res.slotLabel = "物品"
+	}
+	if isBank {
+		res.hint = "双击取出至背包 · 可在底部栏拆分堆叠"
 	}
 	return res, true
 }
@@ -441,6 +491,46 @@ func (a *clientApp) itemTooltipOverlay() core.Node {
 											},
 										},
 									},
+								},
+							},
+						},
+					},
+
+					// Bind Status & Stack Capacity Row
+					core.View{
+						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							core.Text{
+								TestID: "item-tooltip-bind",
+								ContentFunc: func() string {
+									if info, ok := a.resolveHoveredItem(); ok {
+										return info.bindLabel
+									}
+									return ""
+								},
+								StyleFunc: func() core.Style {
+									col := core.RGB(0x94a3b8)
+									if info, ok := a.resolveHoveredItem(); ok {
+										col = info.bindColor
+									}
+									return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightSemibold}
+								},
+							},
+							core.Show{
+								When: func() bool {
+									info, ok := a.resolveHoveredItem()
+									return ok && info.stackLabel != ""
+								},
+								Then: func(*core.Scope) core.Node {
+									return core.Text{
+										ContentFunc: func() string {
+											if info, ok := a.resolveHoveredItem(); ok {
+												return info.stackLabel
+											}
+											return ""
+										},
+										Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 9.5, FontWeight: core.FontWeightMedium},
+									}
 								},
 							},
 						},

@@ -31,6 +31,21 @@ items:
     description: Restores 8 health per second and grants +10% damage & healing for 5 minutes.
     maxStack: 20
     tags: [consumable, food, epic]
+  - id: scroll-haste
+    name: Scroll of Windstrider Haste
+    description: Grants +25% movement speed and -10% skill cooldowns for 3 minutes.
+    maxStack: 20
+    tags: [consumable, scroll, rare]
+  - id: potion-purify
+    name: Starlight Purify Draught
+    description: Cleanses all negative debuffs and restores 20% health, 20% mana, and 30 stamina.
+    maxStack: 20
+    tags: [consumable, potion, rare]
+  - id: crystal-hearth
+    name: Sanctuary Hearthstone
+    description: Returns immediately to Dawnport Sanctuary Fountain and restores full health and mana.
+    maxStack: 5
+    tags: [consumable, scroll, epic]
 
   # Weapons
   - id: skyward-blade

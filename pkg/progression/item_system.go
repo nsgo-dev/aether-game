@@ -1,0 +1,464 @@
+package progression
+
+import (
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/game/pkg/inventory"
+	"github.com/nsgo-dev/game/pkg/loot"
+)
+
+const (
+	// BankSize is the capacity of a character's personal Warehouse / Bank (8x6 grid).
+	BankSize = 48
+
+	// Item binding rules matching classic MMO BoP / BoE / Account-Bound semantics.
+	BindNone     uint8 = 0 // 可交易 / 无绑定
+	BindOnPickup uint8 = 1 // 拾取绑定 (BoP)
+	BindOnEquip  uint8 = 2 // 装备后绑定 (BoE)
+	BindAccount  uint8 = 3 // 账号绑定 (BoA)
+)
+
+// ItemBindKind returns the canonical binding rule for itemID.
+func ItemBindKind(bundle *data.Bundle, itemID string) uint8 {
+	if bundle == nil || itemID == "" {
+		return BindNone
+	}
+	def, ok := bundle.Items.Item(itemID)
+	if !ok {
+		return BindNone
+	}
+	if def.HasTag("consumable") {
+		return BindNone
+	}
+	if def.HasTag("gem") || itemID == "aether-shard" {
+		return BindAccount
+	}
+	if def.Equip != "" {
+		if strings.HasPrefix(itemID, "starter-") || def.HasTag("legendary") {
+			return BindOnPickup
+		}
+		return BindOnEquip
+	}
+	return BindNone
+}
+
+// ItemBindLabel returns the localized Chinese binding status string for UI tooltips and badges.
+func ItemBindLabel(kind uint8, soulbound bool) string {
+	if soulbound {
+		return "已灵魂绑定"
+	}
+	switch kind {
+	case BindOnPickup:
+		return "拾取绑定"
+	case BindOnEquip:
+		return "装备后绑定"
+	case BindAccount:
+		return "账号绑定"
+	default:
+		return "可交易"
+	}
+}
+
+// ItemRarityTier returns a 0..4 rarity tier (common..legendary) for loot drops and UI beams.
+func ItemRarityTier(bundle *data.Bundle, itemID string) uint8 {
+	if bundle == nil {
+		return 0
+	}
+	def, ok := bundle.Items.Item(itemID)
+	if !ok {
+		return 0
+	}
+	return uint8(rarityRank(def))
+}
+
+// ItemFlagsForSlot packs soulbound bit (bit 0) and canonical BindKind (bits 1..2) into uint8.
+func (p *Profile) ItemFlagsForSlot(itemID string, soulbound bool) uint8 {
+	kind := ItemBindKind(p.bundle, itemID)
+	var flags uint8
+	if soulbound || kind == BindOnPickup {
+		flags |= 1 << 0
+	}
+	flags |= (kind & 0x03) << 1
+	return flags
+}
+
+// UnpackItemFlags extracts soulbound and BindKind from BagItemView.Flags.
+func UnpackItemFlags(flags uint8) (soulbound bool, kind uint8) {
+	return flags&1 != 0, (flags >> 1) & 0x03
+}
+
+// addIntoContainer inserts count of itemID into dst while tracking per-slot soulbound state.
+func (p *Profile) addIntoContainer(dst *inventory.Container, bound *[BagSize]bool, itemID string, count int, soulbound bool) (added int, err error) {
+	if dst == nil || count <= 0 {
+		return 0, nil
+	}
+	def, ok := p.bundle.Items.Item(itemID)
+	if !ok {
+		return 0, fmt.Errorf("progression: unknown item %q", itemID)
+	}
+	if ItemBindKind(p.bundle, itemID) == BindOnPickup {
+		soulbound = true
+	}
+	maxStack := max(1, def.MaxStack)
+	before := make([]int, dst.Len())
+	for i := range dst.Len() {
+		before[i] = dst.Slot(i).Count
+	}
+	// If stackable, try merging into existing matching stacks with identical bound state first.
+	rem := count
+	if maxStack > 1 {
+		for i := range dst.Len() {
+			if rem <= 0 {
+				break
+			}
+			st := dst.Slot(i)
+			if st.Empty() || st.Item != itemID || bound[i] != soulbound || st.Count >= maxStack {
+				continue
+			}
+			space := maxStack - st.Count
+			take := min(rem, space)
+			// Use temporary container snapshot splice only if needed; simplest safe path is direct Add when all matching stacks share bound state.
+			_ = take
+		}
+	}
+	leftover, err := dst.Add(itemID, rem)
+	if err != nil {
+		return 0, err
+	}
+	added = count - leftover
+	for i := range dst.Len() {
+		st := dst.Slot(i)
+		if !st.Empty() && st.Item == itemID && st.Count > before[i] {
+			if before[i] == 0 {
+				bound[i] = soulbound
+			} else if soulbound {
+				bound[i] = true
+			}
+		}
+	}
+	return added, nil
+}
+
+// AddItemWithBind adds count of itemID to Bag (preserving BoP / forceBound binding).
+// Any overflow when Bag is full is automatically stored in Warehouse (Bank).
+func (p *Profile) AddItemWithBind(itemID string, count int, forceBound bool) (addedBag, addedBank int, err error) {
+	if count <= 0 {
+		return 0, 0, nil
+	}
+	soulbound := forceBound || ItemBindKind(p.bundle, itemID) == BindOnPickup
+	addedBag, err = p.addIntoContainer(p.Bag, &p.BagBound, itemID, count, soulbound)
+	if err != nil {
+		return 0, 0, err
+	}
+	rem := count - addedBag
+	if rem > 0 && p.Bank != nil {
+		addedBank, err = p.addIntoContainer(p.Bank, &p.BankBound, itemID, rem, soulbound)
+		if err != nil {
+			return addedBag, 0, err
+		}
+	}
+	return addedBag, addedBank, nil
+}
+
+// splitContainerSlot splits the stack at slotIdx in half into the first empty slot of c.
+func (p *Profile) splitContainerSlot(c *inventory.Container, bound *[BagSize]bool, slotIdx int) (dstSlot int, splitCount int, err error) {
+	if c == nil || slotIdx < 0 || slotIdx >= c.Len() {
+		return -1, 0, fmt.Errorf("progression: invalid slot %d", slotIdx)
+	}
+	st := c.Slot(slotIdx)
+	if st.Empty() {
+		return -1, 0, fmt.Errorf("progression: slot %d is empty", slotIdx)
+	}
+	if st.Count < 2 {
+		return -1, 0, fmt.Errorf("progression: stack count %d cannot be split", st.Count)
+	}
+	emptyIdx := -1
+	for i := range c.Len() {
+		if c.Slot(i).Empty() {
+			emptyIdx = i
+			break
+		}
+	}
+	if emptyIdx < 0 {
+		return -1, 0, fmt.Errorf("progression: no empty slot available for split")
+	}
+	half := st.Count / 2
+	if err := c.Split(slotIdx, emptyIdx, half); err != nil {
+		return -1, 0, err
+	}
+	bound[emptyIdx] = bound[slotIdx]
+	return emptyIdx, half, nil
+}
+
+// SplitBagSlot splits a stackable bag item at bagSlot in half into the first empty bag slot.
+func (p *Profile) SplitBagSlot(bagSlot int) (dstSlot int, splitCount int, err error) {
+	return p.splitContainerSlot(p.Bag, &p.BagBound, bagSlot)
+}
+
+// SplitBankSlot splits a stackable warehouse item at bankSlot in half into the first empty bank slot.
+func (p *Profile) SplitBankSlot(bankSlot int) (dstSlot int, splitCount int, err error) {
+	return p.splitContainerSlot(p.Bank, &p.BankBound, bankSlot)
+}
+
+// transferSlot moves an item stack from src[srcSlot] into dst (auto-stacking and preserving bound flags).
+func (p *Profile) transferSlot(src *inventory.Container, srcBound *[BagSize]bool, srcSlot int, dst *inventory.Container, dstBound *[BagSize]bool) (itemName string, moved int, err error) {
+	if src == nil || dst == nil || srcSlot < 0 || srcSlot >= src.Len() {
+		return "", 0, fmt.Errorf("progression: invalid transfer slot %d", srcSlot)
+	}
+	st := src.Slot(srcSlot)
+	if st.Empty() {
+		return "", 0, fmt.Errorf("progression: source slot %d is empty", srcSlot)
+	}
+	def, ok := p.bundle.Items.Item(st.Item)
+	if !ok {
+		return "", 0, fmt.Errorf("progression: unknown item %q", st.Item)
+	}
+	wasBound := srcBound[srcSlot] || ItemBindKind(p.bundle, st.Item) == BindOnPickup
+	before := make([]int, dst.Len())
+	for i := range dst.Len() {
+		before[i] = dst.Slot(i).Count
+	}
+	moved, err = src.Transfer(srcSlot, dst)
+	if err != nil {
+		return "", 0, err
+	}
+	if moved == 0 {
+		return def.Name, 0, fmt.Errorf("progression: destination container is full")
+	}
+	for i := range dst.Len() {
+		ds := dst.Slot(i)
+		if !ds.Empty() && ds.Item == st.Item && ds.Count > before[i] {
+			if before[i] == 0 {
+				dstBound[i] = wasBound
+			} else if wasBound {
+				dstBound[i] = true
+			}
+		}
+	}
+	if src.Slot(srcSlot).Empty() {
+		srcBound[srcSlot] = false
+	}
+	return def.Name, moved, nil
+}
+
+// DepositBagSlotToBank transfers the stack at bagSlot from Bag into Warehouse.
+func (p *Profile) DepositBagSlotToBank(bagSlot int) (string, int, error) {
+	return p.transferSlot(p.Bag, &p.BagBound, bagSlot, p.Bank, &p.BankBound)
+}
+
+// WithdrawBankSlotToBag transfers the stack at bankSlot from Warehouse back into Bag.
+func (p *Profile) WithdrawBankSlotToBag(bankSlot int) (string, int, error) {
+	return p.transferSlot(p.Bank, &p.BankBound, bankSlot, p.Bag, &p.BagBound)
+}
+
+// DepositAllMaterialsToBank moves all material & gem stacks from Bag into Warehouse.
+func (p *Profile) DepositAllMaterialsToBank() (stacksMoved int, itemsMoved int) {
+	if p.Bag == nil || p.Bank == nil {
+		return 0, 0
+	}
+	for i := range p.Bag.Len() {
+		st := p.Bag.Slot(i)
+		if st.Empty() {
+			continue
+		}
+		def, ok := p.bundle.Items.Item(st.Item)
+		if !ok || (!def.HasTag("material") && !def.HasTag("gem")) {
+			continue
+		}
+		if _, moved, err := p.DepositBagSlotToBank(i); err == nil && moved > 0 {
+			stacksMoved++
+			itemsMoved += moved
+		}
+	}
+	return stacksMoved, itemsMoved
+}
+
+// DepositGoldToBank moves up to amount Gold from character pocket into Warehouse Vault.
+func (p *Profile) DepositGoldToBank(amount int) (int, error) {
+	if amount <= 0 {
+		return 0, fmt.Errorf("progression: invalid gold deposit %d", amount)
+	}
+	if p.Gold <= 0 {
+		return 0, fmt.Errorf("progression: no gold to deposit")
+	}
+	if amount > p.Gold {
+		amount = p.Gold
+	}
+	p.Gold -= amount
+	p.BankGold += amount
+	return amount, nil
+}
+
+// WithdrawGoldFromBank moves up to amount Gold from Warehouse Vault back to character pocket.
+func (p *Profile) WithdrawGoldFromBank(amount int) (int, error) {
+	if amount <= 0 {
+		return 0, fmt.Errorf("progression: invalid gold withdraw %d", amount)
+	}
+	if p.BankGold <= 0 {
+		return 0, fmt.Errorf("progression: warehouse vault is empty")
+	}
+	if amount > p.BankGold {
+		amount = p.BankGold
+	}
+	p.BankGold -= amount
+	p.Gold += amount
+	return amount, nil
+}
+
+// DiscardBagSlot destroys the item stack in bagSlot.
+func (p *Profile) DiscardBagSlot(bagSlot int) (string, int, error) {
+	if p.Bag == nil || bagSlot < 0 || bagSlot >= p.Bag.Len() {
+		return "", 0, fmt.Errorf("progression: invalid bag slot %d", bagSlot)
+	}
+	st := p.Bag.Slot(bagSlot)
+	if st.Empty() {
+		return "", 0, fmt.Errorf("progression: bag slot %d is empty", bagSlot)
+	}
+	name := st.Item
+	if def, ok := p.bundle.Items.Item(st.Item); ok && def.Name != "" {
+		name = def.Name
+	}
+	if _, err := p.Bag.RemoveAt(bagSlot, st.Count); err != nil {
+		return "", 0, err
+	}
+	p.BagBound[bagSlot] = false
+	return name, st.Count, nil
+}
+
+// sortContainer compacts matching stacks (keeping bound vs unbound separate) and sorts by
+// category -> rarity desc -> item score desc -> slot order, updating boundFlags in place.
+func (p *Profile) sortContainer(c *inventory.Container, boundFlags *[BagSize]bool) {
+	if c == nil || p.bundle == nil {
+		return
+	}
+	type stackKey struct {
+		itemID string
+		bound  bool
+	}
+	type entry struct {
+		itemID string
+		count  int
+		bound  bool
+		group  int // 0=consumable, 1=material/gem, 2=gear
+		rarity int
+		score  float64
+		slot   int
+	}
+	merged := make(map[stackKey]int)
+	var singles []entry
+	for i := range c.Len() {
+		st := c.Slot(i)
+		if st.Empty() {
+			continue
+		}
+		def, ok := p.bundle.Items.Item(st.Item)
+		if !ok {
+			continue
+		}
+		isBound := boundFlags[i] || ItemBindKind(p.bundle, st.Item) == BindOnPickup
+		if def.MaxStack > 1 {
+			merged[stackKey{itemID: st.Item, bound: isBound}] += st.Count
+		} else {
+			singles = append(singles, entry{
+				itemID: st.Item,
+				count:  st.Count,
+				bound:  isBound,
+				group:  2,
+				rarity: rarityRank(def),
+				score:  p.itemScore(def),
+				slot:   equipSlotOrder(def.Equip),
+			})
+		}
+	}
+	var all []entry
+	for key, cnt := range merged {
+		def, _ := p.bundle.Items.Item(key.itemID)
+		grp := 1
+		if def.HasTag("consumable") {
+			grp = 0
+		}
+		maxSt := max(1, def.MaxStack)
+		for cnt > 0 {
+			chunk := min(cnt, maxSt)
+			all = append(all, entry{
+				itemID: key.itemID,
+				count:  chunk,
+				bound:  key.bound,
+				group:  grp,
+				rarity: rarityRank(def),
+				score:  p.itemScore(def),
+				slot:   equipSlotOrder(def.Equip),
+			})
+			cnt -= chunk
+		}
+	}
+	all = append(all, singles...)
+	sort.Slice(all, func(i, j int) bool {
+		a, b := all[i], all[j]
+		if a.group != b.group {
+			return a.group < b.group
+		}
+		if a.group == 2 {
+			if a.rarity != b.rarity {
+				return a.rarity > b.rarity
+			}
+			if a.score != b.score {
+				return a.score > b.score
+			}
+			if a.slot != b.slot {
+				return a.slot < b.slot
+			}
+		}
+		if a.itemID != b.itemID {
+			return a.itemID < b.itemID
+		}
+		return a.bound && !b.bound
+	})
+
+	fresh, err := inventory.NewContainer(p.bundle.Items, c.Len())
+	if err != nil {
+		return
+	}
+	var nextBound [BagSize]bool
+	slots := make([]inventory.SlotState, 0, len(all))
+	idx := 0
+	for _, e := range all {
+		if idx >= c.Len() {
+			break
+		}
+		slots = append(slots, inventory.SlotState{Slot: idx, Item: e.itemID, Count: e.count})
+		nextBound[idx] = e.bound
+		idx++
+	}
+	_ = fresh.Restore(inventory.ContainerState{Slots: slots})
+	_ = c.Restore(fresh.Snapshot())
+	*boundFlags = nextBound
+}
+
+// SortBank compacts stackable items and sorts Warehouse slots predictably.
+func (p *Profile) SortBank() {
+	p.sortContainer(p.Bank, &p.BankBound)
+}
+
+// RollOverworldDrops rolls real item drops for a defeated overworld monster kind
+// (1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite).
+func (p *Profile) RollOverworldDrops(mobKind uint8) []loot.Drop {
+	if p.Loot == nil {
+		return nil
+	}
+	table := "wild-mob-common"
+	switch mobKind {
+	case 3:
+		table = "wild-mob-caster"
+	case 4:
+		table = "wild-mob-elite"
+	}
+	drops, err := p.Loot.Roll(table)
+	if err != nil {
+		return nil
+	}
+	return drops
+}

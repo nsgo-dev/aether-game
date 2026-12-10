@@ -165,3 +165,75 @@ tables:
         weight: 1
       - item: seraph-wings
         weight: 1
+  - name: wild-mob-common
+    rolls:
+      min: 1
+      max: 1
+    entries:
+      - item: health-potion
+        weight: 3.0
+      - item: mana-potion
+        weight: 2.5
+      - item: potion-purify
+        weight: 1.6
+      - item: scroll-haste
+        weight: 1.5
+      - item: aether-shard
+        weight: 2.4
+      - item: gem-ruby
+        weight: 0.7
+      - item: gem-emerald
+        weight: 0.7
+      - item: skyward-blade
+        weight: 0.4
+      - item: knight-cuirass
+        weight: 0.4
+  - name: wild-mob-caster
+    rolls:
+      min: 1
+      max: 2
+    entries:
+      - item: mana-potion
+        weight: 2.6
+      - item: elixir-fury
+        weight: 1.8
+      - item: elixir-aegis
+        weight: 1.8
+      - item: scroll-haste
+        weight: 1.6
+      - item: gem-sapphire
+        weight: 1.1
+      - item: gem-amethyst
+        weight: 0.9
+      - item: aether-shard
+        weight: 2.2
+      - item: starweave-robe
+        weight: 0.6
+      - item: windsong-signet
+        weight: 0.6
+  - name: wild-mob-elite
+    rolls:
+      min: 2
+      max: 2
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 2
+          max: 4
+    entries:
+      - item: feast-starlight
+        weight: 2.2
+      - item: crystal-hearth
+        weight: 1.4
+      - item: gem-topaz
+        weight: 1.6
+      - item: gem-amethyst
+        weight: 1.4
+      - item: gem-diamond
+        weight: 0.8
+      - item: frostweave-mantle
+        weight: 1.2
+      - item: glacier-blade
+        weight: 1.0
+      - item: astral-aegis-shield
+        weight: 1.2

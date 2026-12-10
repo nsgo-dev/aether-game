@@ -347,3 +347,18 @@ effects:
       - stat: damage_taken
         op: mul
         value: 1.05
+  - name: scroll-haste-buff
+    kind: timed
+    steps: 5400
+    tags:
+      - status.buff.haste
+    grantTags:
+      - status.buff.haste
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: move_speed
+        op: mul
+        value: 1.25

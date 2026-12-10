@@ -556,4 +556,20 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 			}
 		}
 	}
+
+	// Verify Warehouse (Bank + BankGold), Item Flags, and World Ground Loot Drops round-trip cleanly.
+	pWant.BankGold = 450
+	pWant.Bag = []protocol.BagItemView{{Slot: 0, ItemID: "knight-cuirass", Count: 1, Flags: protocol.ItemFlagBound | (2 << 1)}}
+	pWant.Bank = []protocol.BagItemView{{Slot: 2, ItemID: "gem-diamond", Count: 3, Flags: 3 << 1}}
+	pGot2, err := protocol.DecodeProfile(protocol.EncodeProfile(pWant))
+	if err != nil || pGot2.BankGold != 450 || len(pGot2.Bank) != 1 || pGot2.Bank[0] != pWant.Bank[0] || pGot2.Bag[0] != pWant.Bag[0] {
+		t.Fatalf("Profile bank/flags round-trip failed: err=%v got=%+v", err, pGot2)
+	}
+	want.Drops = []protocol.LootDropSnapshot{
+		{DropID: 11, X: 3.5, Y: 0.2, Z: -4.1, ItemID: "aether-relic-blade", Count: 1, Gold: 85, Rarity: 4, BindKind: 1},
+	}
+	gotDrops, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(want))
+	if err != nil || len(gotDrops.Drops) != 1 || gotDrops.Drops[0] != want.Drops[0] {
+		t.Fatalf("Snapshot.Drops round-trip failed: err=%v got=%+v", err, gotDrops.Drops)
+	}
 }

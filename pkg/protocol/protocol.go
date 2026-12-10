@@ -34,6 +34,8 @@ const (
 	MaxNoticeLen     = 80
 	MaxChatLen       = 128
 	MaxBagItems      = 48
+	MaxBankItems     = 48
+	MaxLootDrops     = 24
 	EquipSlots       = 18
 	MaxQuests        = 8
 	MaxPlayers       = 32
@@ -80,9 +82,29 @@ const (
 	CmdQueueAction     uint8 = 27 // Arg = packed join (0..83) or QueueActCancel/Accept/Decline
 	CmdCancelBuff      uint8 = 28 // Arg = Buff* kind to cancel a timed beneficial player buff
 	CmdMountAction     uint8 = 29 // Arg = MountAct* sub-action (toggle/dismount/select/unlock/summon)
-	CmdEnchantSlot     uint8 = 30 // Arg = PackSlotArg(slotIdx 0..17, enchantID 1..8)
-	CmdSocketGem       uint8 = 31 // Arg = PackSlotArg(slotIdx 0..17, gemID 1..6)
-	CmdUnsocketGem     uint8 = 32 // Arg = equip slot 0..17
+	CmdEnchantSlot      uint8 = 30 // Arg = PackSlotArg(slotIdx 0..17, enchantID 1..8)
+	CmdSocketGem        uint8 = 31 // Arg = PackSlotArg(slotIdx 0..17, gemID 1..6)
+	CmdUnsocketGem      uint8 = 32 // Arg = equip slot 0..17
+	CmdDepositBagSlot   uint8 = 33 // Arg = bag slot 0..47 -> transfer stack to Warehouse
+	CmdWithdrawBankSlot uint8 = 34 // Arg = bank slot 0..47 -> transfer stack to Bag
+	CmdSplitBagSlot     uint8 = 35 // Arg = bag slot 0..47 -> split stack in half into empty bag slot
+	CmdSplitBankSlot    uint8 = 36 // Arg = bank slot 0..47 -> split stack in half into empty bank slot
+	CmdBankAction       uint8 = 37 // Arg = BankAct* sub-action (sort/deposit-mats/gold/discard)
+	CmdPickupLoot       uint8 = 38 // Arg = 255 pickup all nearby drops, or 0..23 specific drop index
+)
+
+// Sub-action arguments for CmdBankAction.
+const (
+	BankActSort             uint8 = 0   // compact & sort Warehouse slots
+	BankActDepositMaterials uint8 = 1   // one-click deposit all materials & gems to Warehouse
+	BankActDepositGold100   uint8 = 2   // deposit up to 100 Gold into Warehouse Vault
+	BankActWithdrawGold100  uint8 = 3   // withdraw up to 100 Gold from Warehouse Vault
+	BankActDiscardBagBase   uint8 = 100 // 100..147 -> discard bag slot 0..47
+)
+
+// Item flags packed into BagItemView.Flags.
+const (
+	ItemFlagBound uint8 = 1 << 0 // bit 0: item is currently Soulbound; bits 1..2: BindKind
 )
 
 // PackSlotArg packs an equipment slot index (0..17) and a 1-based enchant or gem ID (1..14)
@@ -128,6 +150,7 @@ const (
 	BuffGuildBlessing     uint8 = 12 // 公会守护 (常驻)
 	BuffFriendBond        uint8 = 13 // 好友羁绊 (常驻)
 	BuffMounted           uint8 = 14 // 坐骑疾驰 (Stacks = MountID 1..5, 点击可下马)
+	BuffScrollHaste       uint8 = 15 // 疾风迅捷 (+25% 移速, -10% 技能冷却)
 
 	BuffAbyssalCurse uint8 = 128 // 深渊诅咒 (持续伤害, -12% 输出, 最高 2 层)
 	BuffSolarBurn    uint8 = 129 // 烈焰灼烧 (持续灼烧, 最高 3 层)
@@ -629,6 +652,17 @@ type AddSnapshot struct {
 	MaxHP    int32
 }
 
+// LootDropSnapshot describes one glowing ground loot drop waiting to be picked up.
+type LootDropSnapshot struct {
+	DropID   uint32
+	X, Y, Z  float32
+	ItemID   string
+	Count    uint16
+	Gold     uint16
+	Rarity   uint8 // 0=common, 1=uncommon, 2=rare, 3=epic, 4=legendary
+	BindKind uint8 // 0=none, 1=BoP, 2=BoE, 3=Account
+}
+
 // Snapshot is the authoritative per-tick world state broadcast from server to room members.
 type Snapshot struct {
 	RoomID         uint64
@@ -642,6 +676,7 @@ type Snapshot struct {
 	Adds           []AddSnapshot
 	Players        []PlayerSnapshot
 	Events         []CombatEvent
+	Drops          []LootDropSnapshot
 }
 
 // Command carries a low-frequency reliable player action (equip, enter dungeon, return to hub).
@@ -650,11 +685,12 @@ type Command struct {
 	Arg  uint8
 }
 
-// BagItemView is a wire summary of one non-empty inventory bag slot.
+// BagItemView is a wire summary of one non-empty inventory bag or warehouse slot.
 type BagItemView struct {
 	Slot   uint8
 	ItemID string
 	Count  uint16
+	Flags  uint8 // bit 0 = Soulbound, bits 1..2 = BindKind
 }
 
 // QuestView is a wire summary of one tracked quest.
@@ -797,6 +833,8 @@ type ProfileUpdate struct {
 	UnlockedMounts      uint16
 	SelectedMount       uint8
 	Queue               *DungeonQueueView
+	Bank                []BagItemView
+	BankGold            uint32
 }
 
 // EncodeJoin serializes a Join request.
@@ -1076,6 +1114,21 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = appendF32(buf, ev.ToZ)
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(ev.Value))
 		buf = appendString(buf, clampStr(ev.Label, MaxEventLabelLen))
+	}
+	drops := m.Drops
+	if len(drops) > MaxLootDrops {
+		drops = drops[:MaxLootDrops]
+	}
+	buf = append(buf, uint8(len(drops)))
+	for _, d := range drops {
+		buf = binary.LittleEndian.AppendUint32(buf, d.DropID)
+		buf = appendF32(buf, d.X)
+		buf = appendF32(buf, d.Y)
+		buf = appendF32(buf, d.Z)
+		buf = appendString(buf, clampStr(d.ItemID, MaxItemIDLen))
+		buf = binary.LittleEndian.AppendUint16(buf, d.Count)
+		buf = binary.LittleEndian.AppendUint16(buf, d.Gold)
+		buf = append(buf, d.Rarity, d.BindKind)
 	}
 	return buf
 }
@@ -1492,6 +1545,47 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		}
 	}
 
+	dropCount, err := r.readU8()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if int(dropCount) > MaxLootDrops {
+		return Snapshot{}, ErrLimitExceed
+	}
+	if dropCount > 0 {
+		out.Drops = make([]LootDropSnapshot, dropCount)
+		for i := range int(dropCount) {
+			d := &out.Drops[i]
+			if d.DropID, err = r.readU32(); err != nil {
+				return Snapshot{}, err
+			}
+			if d.X, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if d.Y, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if d.Z, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if d.ItemID, err = r.readString(MaxItemIDLen); err != nil {
+				return Snapshot{}, err
+			}
+			if d.Count, err = r.readU16(); err != nil {
+				return Snapshot{}, err
+			}
+			if d.Gold, err = r.readU16(); err != nil {
+				return Snapshot{}, err
+			}
+			if d.Rarity, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if d.BindKind, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+		}
+	}
+
 	return out, nil
 }
 
@@ -1559,6 +1653,7 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		buf = append(buf, item.Slot)
 		buf = appendString(buf, clampStr(item.ItemID, MaxItemIDLen))
 		buf = binary.LittleEndian.AppendUint16(buf, item.Count)
+		buf = append(buf, item.Flags)
 	}
 	buf = append(buf, uint8(len(quests)))
 	for _, q := range quests {
@@ -1737,6 +1832,18 @@ func EncodeProfile(p ProfileUpdate) []byte {
 			buf = append(buf, rdy)
 		}
 	}
+	bank := p.Bank
+	if len(bank) > MaxBankItems {
+		bank = bank[:MaxBankItems]
+	}
+	buf = append(buf, uint8(len(bank)))
+	for _, item := range bank {
+		buf = append(buf, item.Slot)
+		buf = appendString(buf, clampStr(item.ItemID, MaxItemIDLen))
+		buf = binary.LittleEndian.AppendUint16(buf, item.Count)
+		buf = append(buf, item.Flags)
+	}
+	buf = binary.LittleEndian.AppendUint32(buf, p.BankGold)
 	return buf
 }
 
@@ -1847,6 +1954,9 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 				return ProfileUpdate{}, err
 			}
 			if out.Bag[i].Count, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Bag[i].Flags, err = r.readU8(); err != nil {
 				return ProfileUpdate{}, err
 			}
 		}
@@ -2192,6 +2302,33 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			}
 		}
 		out.Queue = qv
+	}
+	bankCount, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if int(bankCount) > MaxBankItems {
+		return ProfileUpdate{}, ErrLimitExceed
+	}
+	if bankCount > 0 {
+		out.Bank = make([]BagItemView, bankCount)
+		for i := range int(bankCount) {
+			if out.Bank[i].Slot, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Bank[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Bank[i].Count, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Bank[i].Flags, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+		}
+	}
+	if out.BankGold, err = r.readU32(); err != nil {
+		return ProfileUpdate{}, err
 	}
 	return out, nil
 }
