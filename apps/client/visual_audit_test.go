@@ -691,3 +691,139 @@ func TestCaptureGearDressUpGPUAudit(t *testing.T) {
 	app.Advance(time.Second / 30)
 	saveGPU("id:char-3d-gpu", "04_reverted_follow_gear")
 }
+
+func TestCaptureDungeonSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_DUNGEON_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_DUNGEON_AUDIT_DIR to capture Dungeon System UI + GPU audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	savePNG := func(app *nsgotest.App, name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	var state *clientApp
+	var rootScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		rootScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "dungeon-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		rootScope.Post(func() {
+			fn()
+			close(done)
+		})
+		<-done
+	}
+	waitFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if app.Exists("id:hud-player-frame") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitFrames(8)
+
+	// Populate realistic clear records on the UI thread.
+	postUI(func() {
+		prof := *state.profileSig.Get()
+		prof.Clears = 5
+		prof.WingClears[0][0] = 3
+		prof.WingBestSec[0][0] = 41
+		prof.WingClears[1][1] = 2
+		prof.WingBestSec[1][1] = 68
+		state.profileSig.Set(&prof)
+	})
+	waitFrames(4)
+
+	// 1. Open Dungeon Challenge Panel (副本秘境) -> select Frostspire Heroic.
+	app.Press("id:dock-lfg")
+	waitFrames(6)
+	app.Press("id:lfg-act-1")
+	app.Press("id:lfg-diff-1")
+	waitFrames(6)
+	savePNG(app, "01_dungeon_panel")
+	t.Log("captured 01_dungeon_panel.png")
+
+	// 2. Click Instant Challenge -> capture live Frostspire Dungeon Combat HUD + 3D Boss.
+	app.Press("id:lfg-enter-btn")
+	waitFrames(18)
+	savePNG(app, "02_dungeon_combat_frost")
+	t.Log("captured 02_dungeon_combat_frost.png")
+
+	// 3. Freeze embedded server ticks and trigger Victory Settlement Overlay with S rating,
+	// New Best badge, and real dropped items so we visually verify the exact overlay layout.
+	postUI(func() {
+		if state.cancelLocal != nil {
+			state.cancelLocal()
+			state.cancelLocal = nil
+		}
+		state.session = nil
+		profWin := *state.profileSig.Get()
+		profWin.Clears = 6
+		profWin.WingClears[1][1] = 3
+		profWin.WingBestSec[1][1] = 39
+		profWin.LastClear = &protocol.DungeonClearView{
+			Wing:       1,
+			Difficulty: 1,
+			ClearSec:   39,
+			GoldGained: 225,
+			XPGained:   270,
+			NewBest:    true,
+			Drops: []protocol.BagItemView{
+				{ItemID: "frostweave-mantle", Count: 1},
+				{ItemID: "glacier-blade", Count: 1},
+				{ItemID: "sakura-kimono", Count: 1},
+				{ItemID: "aether-shard", Count: 6},
+			},
+		}
+		state.profileSig.Set(&profWin)
+		state.lastSnap.EncounterState = protocol.EncounterVictory
+		state.lastSnap.EncounterSec = 39
+		state.lastSnap.Boss.HP = 0
+		vmWin := *state.hud.Get()
+		vmWin.encounterState = protocol.EncounterVictory
+		vmWin.encounterSec = 39
+		vmWin.bossHP = 0
+		state.hud.Set(&vmWin)
+	})
+	waitFrames(6)
+	savePNG(app, "03_dungeon_victory")
+	t.Log("captured 03_dungeon_victory.png")
+
+	// 4. Dismiss Victory Overlay & open Character Panel to inspect updated dungeon medallions.
+	app.Press("id:victory-close-btn")
+	waitFrames(4)
+	app.Press("id:dock-char")
+	waitFrames(8)
+	savePNG(app, "04_char_medallions")
+	t.Log("captured 04_char_medallions.png")
+}

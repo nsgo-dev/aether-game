@@ -64,7 +64,7 @@ type dungeonDiffMeta struct {
 
 var dungeonDiffMetas = [3]dungeonDiffMeta{
 	{diff: 0, label: "普通", tag: "1.0×", hpMult: 1.0, rewMult: 1.0, accent: core.RGB(0x15803d)},
-	{diff: 1, label: "英雄", tag: "1.55×", hpMult: 1.55, rewMult: 1.5, accent: core.RGB(0x1d4ed8)},
+	{diff: 1, label: "英雄", tag: "1.5×", hpMult: 1.5, rewMult: 1.5, accent: core.RGB(0x1d4ed8)},
 	{diff: 2, label: "史诗 M+", tag: "2.2×", hpMult: 2.2, rewMult: 2.25, accent: core.RGB(0x7e22ce)},
 }
 

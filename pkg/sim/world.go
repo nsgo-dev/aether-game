@@ -492,9 +492,11 @@ func (w *World) Step() {
 	w.stepBoss(peerIDs, dt)
 
 	// Check victory or full-party wipe transitions.
+	// Victory remains open until players click Retry / Next Dungeon / Return Hub
+	// in the Victory Settlement overlay (resetTicks = 0).
 	if w.boss.sheet.Value("health") <= 0 {
 		w.encounterState = protocol.EncounterVictory
-		w.resetTicks = w.secToTicks(encounterResetSec)
+		w.resetTicks = 0
 		w.boss.castKind = bossCastNone
 		w.boss.castTicks = 0
 		w.boss.castTotal = 0

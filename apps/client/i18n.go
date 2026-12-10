@@ -60,12 +60,12 @@ var (
 		"Celestial Cataclysm": "天星陨落",
 	}
 	zhEncounterNames = map[string]string{
-		"Aether Spire":          "以太尖塔",
-		"Frostspire Sanctum":    "霜塔圣殿",
-		"Astral Citadel":        "苍穹圣殿",
-		"Aether Sentinel":       "以太守卫",
-		"Glacial Sovereign":     "冰霜君主",
-		"Astral Arbiter":        "天穹裁决者",
+		"Aether Spire":          "潮汐神殿 · 以太尖塔",
+		"Frostspire Sanctum":    "寒霜圣殿",
+		"Astral Citadel":        "星陨圣殿",
+		"Aether Sentinel":       "潮汐女妖 · 艾瑟琳",
+		"Glacial Sovereign":     "极寒主宰",
+		"Astral Arbiter":        "星穹裁决者",
 		"Frost Crystal":         "寒冰晶柱",
 		"Astral Orb":            "星穹法球",
 		"Solar Nova":            "炽阳新星",

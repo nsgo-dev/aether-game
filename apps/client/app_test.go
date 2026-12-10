@@ -306,7 +306,7 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if cur, ok := state.session.Snapshot(); ok && cur.EncounterIndex == 2 && state.hud.Get().bossName == "天穹裁决者" {
+		if cur, ok := state.session.Snapshot(); ok && cur.EncounterIndex == 2 && state.hud.Get().bossName == "星穹裁决者" {
 			reachedAstral = true
 			break
 		}
@@ -314,7 +314,7 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	}
 	if !reachedAstral {
 		cur, _ := state.session.Snapshot()
-		t.Fatalf("expected Wing 2 Astral Citadel (天穹裁决者), got wing=%d boss=%q", cur.EncounterIndex, state.hud.Get().bossName)
+		t.Fatalf("expected Wing 2 Astral Citadel (星穹裁决者), got wing=%d boss=%q", cur.EncounterIndex, state.hud.Get().bossName)
 	}
 }
 
@@ -1937,7 +1937,7 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		XPGained:   405,
 		NewBest:    true,
 		Drops: []protocol.BagItemView{
-			{ItemID: "frost-crown", Count: 1},
+			{ItemID: "frostweave-mantle", Count: 1},
 			{ItemID: "aether-shard", Count: 8},
 		},
 	}

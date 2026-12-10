@@ -83,9 +83,9 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 			title string
 			col   core.Color
 		}{
-			{sim.HubPortalX, sim.HubPortalZ, "以太尖塔 [副本]", core.RGB(0x38bdf8)},
+			{sim.HubPortalX, sim.HubPortalZ, "潮汐神殿 [副本]", core.RGB(0x38bdf8)},
 			{sim.FrostPortalX, sim.FrostPortalZ, "寒霜圣殿 [副本]", core.RGB(0x67e8f9)},
-			{sim.AstralPortalX, sim.AstralPortalZ, "苍穹圣殿 [副本]", core.RGB(0xfcd34d)},
+			{sim.AstralPortalX, sim.AstralPortalZ, "星陨圣殿 [副本]", core.RGB(0xfcd34d)},
 		}
 		for _, pt := range portals {
 			dx, dz := pt.x-px, pt.z-pz
@@ -129,14 +129,14 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 		bossTitle := "副本首领"
 		switch snap.EncounterIndex {
 		case 0:
-			bossTitle = "以太哨兵"
+			bossTitle = "潮汐女妖 · 艾瑟琳"
 		case 1:
-			bossTitle = "寒霜主宰"
+			bossTitle = "极寒主宰"
 		case 2:
-			bossTitle = "天穹裁决者"
+			bossTitle = "星穹裁决者"
 		}
 		plates = append(plates, worldPlate{
-			x: snap.Boss.X, y: snap.Boss.Y + 4.45, z: snap.Boss.Z,
+			x: snap.Boss.X, y: snap.Boss.Y + 6.35, z: snap.Boss.Z,
 			title:    fmt.Sprintf("BOSS · %s", bossTitle),
 			badge:    badge,
 			hpText:   fmt.Sprintf("%d/%d", snap.Boss.HP, snap.Boss.MaxHP),

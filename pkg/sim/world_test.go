@@ -250,6 +250,19 @@ func TestHubPortalTransitionLootAndEquipUpgrades(t *testing.T) {
 		snap := w.Snapshot()
 		t.Fatalf("expected trinity party to defeat boss: boss HP=%d/%d state=%d", snap.Boss.HP, snap.Boss.MaxHP, snap.EncounterState)
 	}
+	// Verify Victory settlement payload & per-wing clear record were queued,
+	// and that victory persists cleanly while the player inspects loot (no 5s auto-reset).
+	winUpdates := w.DrainProfileUpdates()
+	winProf, ok := winUpdates[hero]
+	if !ok || winProf.LastClear == nil || winProf.WingClears[0][0] != 1 || len(winProf.LastClear.Drops) == 0 {
+		t.Fatalf("expected victory LastClear & WingClears[0][0]=1 with drops, got ok=%v prof=%+v", ok, winProf)
+	}
+	for range 300 {
+		w.Step()
+	}
+	if w.Snapshot().EncounterState != protocol.EncounterVictory {
+		t.Fatalf("expected EncounterVictory to remain open for settlement overlay, got state=%d", w.Snapshot().EncounterState)
+	}
 
 	// Auto-equip dropped/rewarded gear and verify hero MaxHP increases in combat snapshot.
 	baseMaxHP := w.Snapshot().Players[0].MaxHP
