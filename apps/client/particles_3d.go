@@ -36,7 +36,9 @@ type peerParticleRig struct {
 	prevFlags     uint8
 	prevAirborne  bool
 	peakAirY      float32
-	weaponKey     uint16
+	weaponKind    string
+	weaponEnhance uint8
+	offhandKind   string
 	mountAdd      *particles.Emitter3D
 	mountAlpha    *particles.Emitter3D
 	locoAlpha     *particles.Emitter3D
@@ -45,6 +47,8 @@ type peerParticleRig struct {
 	buffAdd       *particles.Emitter3D
 	buffAlpha     *particles.Emitter3D
 	weaponAdd     *particles.Emitter3D
+	weaponAlpha   *particles.Emitter3D
+	offhandAdd    *particles.Emitter3D
 }
 
 type monsterParticleSlot struct {
@@ -142,6 +146,16 @@ func newParticleSystem3D(
 	camLayout *gpu.BindGroupLayout,
 	colorFmt, depthFmt gpu.TextureFormat,
 ) (*particleSystem3D, error) {
+	return newParticleSystem3DWithSamples(cx, dev, camLayout, colorFmt, depthFmt, 1)
+}
+
+func newParticleSystem3DWithSamples(
+	cx *core.Scope,
+	dev *gpu.Device,
+	camLayout *gpu.BindGroupLayout,
+	colorFmt, depthFmt gpu.TextureFormat,
+	sampleCount int,
+) (*particleSystem3D, error) {
 	ps := &particleSystem3D{
 		peers:        make(map[netplay.PeerID]*peerParticleRig),
 		monsterSlots: make(map[uint32]*monsterParticleSlot),
@@ -161,6 +175,7 @@ func newParticleSystem3D(
 		DepthWrite:   false,
 		Blend:        particles.BlendAdditive,
 		SoftCircle:   true,
+		SampleCount:  sampleCount,
 		Retained:     true,
 	})
 	if err != nil {
@@ -174,6 +189,7 @@ func newParticleSystem3D(
 		DepthWrite:   false,
 		Blend:        particles.BlendAlpha,
 		SoftCircle:   true,
+		SampleCount:  sampleCount,
 		Retained:     true,
 	})
 	if err != nil {
@@ -1294,16 +1310,6 @@ func (ps *particleSystem3D) UpdatePeer(
 	if rig.buffAlpha != nil {
 		rig.buffAlpha.Position = auraPos
 	}
-	if rig.weaponAdd != nil {
-		// Float subtle weapon-enchant sparks along the hero's weapon side.
-		sideX := float32(math.Cos(float64(yaw)))
-		sideZ := -float32(math.Sin(float64(yaw)))
-		rig.weaponAdd.Position = math3d.Vec3{
-			X: pos.X + sideX*0.34 - backX*0.20,
-			Y: auraPos.Y + 0.80,
-			Z: pos.Z + sideZ*0.34 - backZ*0.20,
-		}
-	}
 }
 
 // StepAndUpload advances all emitters, packs live billboard instances into the
@@ -1333,7 +1339,7 @@ func (ps *particleSystem3D) StepAndUpload(
 		ps.oneShots = ps.oneShots[:0]
 		clear(ps.monsterSlots)
 		for _, rig := range ps.peers {
-			for _, em := range []*particles.Emitter3D{rig.mountAdd, rig.mountAlpha, rig.locoAlpha, rig.dashAdd, rig.downAlpha, rig.buffAdd, rig.buffAlpha, rig.weaponAdd} {
+			for _, em := range []*particles.Emitter3D{rig.mountAdd, rig.mountAlpha, rig.locoAlpha, rig.dashAdd, rig.downAlpha, rig.buffAdd, rig.buffAlpha, rig.weaponAdd, rig.weaponAlpha, rig.offhandAdd} {
 				if em != nil {
 					em.Clear()
 				}
@@ -1365,16 +1371,18 @@ func (ps *particleSystem3D) StepAndUpload(
 		}
 	}
 
-	// 1. Peer mount, locomotion, dash, downed, buff, and weapon-enchant emitters
+	// 1. Peer mount, locomotion, dash, downed, buff, weapon, and magic offhand emitters
 	for _, rig := range ps.peers {
 		pack(rig.mountAlpha, false)
 		pack(rig.locoAlpha, false)
 		pack(rig.downAlpha, false)
 		pack(rig.buffAlpha, false)
+		pack(rig.weaponAlpha, false)
 		pack(rig.mountAdd, true)
 		pack(rig.dashAdd, true)
 		pack(rig.buffAdd, true)
 		pack(rig.weaponAdd, true)
+		pack(rig.offhandAdd, true)
 	}
 
 	// 2. One-shot combat, summon, heal, potion, teleport, loot, and celebration bursts (auto-pruned)

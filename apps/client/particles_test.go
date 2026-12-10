@@ -174,9 +174,17 @@ func TestParticleSystemActionsPotionsWeaponAndProgression(t *testing.T) {
 	peer := netplay.PeerID(7)
 	pos := math3d.Vec3{}
 
-	// Initial grounded state
+	// Initial grounded state + verify all 10 weapon models & magic offhands emit particles!
 	ps.UpdatePeer(peer, pos, 0, 0, 0, 0, 0, nil)
-	ps.UpdatePeerWeaponEnchant(peer, protocol.GearWeaponAstralBlade, 5)
+	for _, wk := range []string{"sword", "dagger", "frost", "astral", "staff", "wand", "hammer", "axe1h", "bow", "handbow"} {
+		ps.UpdatePeerWeaponPose(peer, wk, "grimoire", 0, math3d.Vec3{X: 0.3, Y: 0.9, Z: 0.2}, math3d.Vec3{X: 0.3, Y: 1.5, Z: 0.4}, 0.16, true, math3d.Vec3{X: -0.3, Y: 0.9, Z: 0.2}, true)
+		for range 6 {
+			ps.StepAndUpload(nil, 50*time.Millisecond, protocol.ZoneHub, 0, pos, right, up, false)
+		}
+		if ps.addCount == 0 {
+			t.Fatalf("weapon %q: expected active weapon + offhand particles, got 0", wk)
+		}
+	}
 
 	// Trigger Dash -> Jump -> Airborne peak -> Landing -> Down -> Revive
 	ps.UpdatePeer(peer, pos, 0, 0, 9.0, protocol.PlayerFlagDashing, 0, nil)
@@ -315,7 +323,7 @@ func TestParticleSystemLandmarksAtmosphereAndPedestal(t *testing.T) {
 
 	// Character Select / Create Showcase Pedestal mode.
 	for range 10 {
-		ps.StepAndUploadPedestalOnly(nil, 50*time.Millisecond, math3d.Vec3{}, right, up, false)
+		ps.StepAndUploadPedestalOnly(nil, 50*time.Millisecond, math3d.Vec3{}, netplay.PeerID(1), right, up, false)
 	}
 	if ps.addCount == 0 {
 		t.Fatalf("expected showcase pedestal sparkles in char select mode")

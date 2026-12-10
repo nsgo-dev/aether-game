@@ -89,11 +89,48 @@ type vrmWardrobeMatSet struct {
 	accessoryMats []*render3d.GPUToonMaterial
 }
 
+type weaponAnchor struct {
+	mid    math3d.Vec3
+	tip    math3d.Vec3
+	radius float32
+	valid  bool
+}
+
 type vrmWardrobeCPUData struct {
-	outfits     map[string][]toonchar.KilnWardrobePart
-	accessories []toonchar.KilnWardrobePart
-	weapons     map[string][]toonchar.KilnWeaponPart
-	offhands    map[string][]toonchar.KilnWeaponPart
+	outfits        map[string][]toonchar.KilnWardrobePart
+	accessories    []toonchar.KilnWardrobePart
+	weapons        map[string][]toonchar.KilnWeaponPart
+	offhands       map[string][]toonchar.KilnWeaponPart
+	weaponAnchors  map[string]weaponAnchor
+	offhandAnchors map[string]weaponAnchor
+}
+
+func computeWeaponAnchor(parts []toonchar.KilnWeaponPart, wristPos math3d.Vec3) weaponAnchor {
+	var tip math3d.Vec3
+	var maxDistSq float32 = -1
+	var sum math3d.Vec3
+	var count int
+	for _, p := range parts {
+		for _, v := range p.Mesh.Positions {
+			sum = sum.Add(v)
+			count++
+			d := v.Sub(wristPos)
+			d2 := d.X*d.X + d.Y*d.Y + d.Z*d.Z
+			if d2 > maxDistSq {
+				maxDistSq = d2
+				tip = v
+			}
+		}
+	}
+	if count == 0 {
+		return weaponAnchor{}
+	}
+	centroid := sum.Scale(1.0 / float32(count))
+	// Place mid point slightly toward the blade/head tip so particles hug the weapon edge/orb, not the grip.
+	mid := centroid.Lerp(tip, 0.42)
+	span := tip.Sub(mid).Len()
+	radius := max(float32(0.08), min(float32(0.32), span*0.55))
+	return weaponAnchor{mid: mid, tip: tip, radius: radius, valid: true}
 }
 
 var (
@@ -104,9 +141,16 @@ var (
 func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 	sharedWardrobeCPUOnce.Do(func() {
 		d := &vrmWardrobeCPUData{
-			outfits:  make(map[string][]toonchar.KilnWardrobePart, 6),
-			weapons:  make(map[string][]toonchar.KilnWeaponPart, 10),
-			offhands: make(map[string][]toonchar.KilnWeaponPart, 7),
+			outfits:        make(map[string][]toonchar.KilnWardrobePart, 6),
+			weapons:        make(map[string][]toonchar.KilnWeaponPart, 10),
+			offhands:       make(map[string][]toonchar.KilnWeaponPart, 7),
+			weaponAnchors:  make(map[string]weaponAnchor, 10),
+			offhandAnchors: make(map[string]weaponAnchor, 7),
+		}
+		var rWrist, lWrist math3d.Vec3
+		if base != nil && base.Rig != nil {
+			rWrist = base.Rig.RestWorld[toonchar.VRMRightHand].TransformPoint(math3d.Vec3{})
+			lWrist = base.Rig.RestWorld[toonchar.VRMLeftHand].TransformPoint(math3d.Vec3{})
 		}
 		for _, key := range []string{"royal", "tide", "starfall", "verdant", "sakura", "shino"} {
 			raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + key + ".glb")
@@ -129,6 +173,7 @@ func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 			}
 			if parts, err := toonchar.LoadKilnWeaponGLB(wRaw, base, kind); err == nil && len(parts) > 0 {
 				d.weapons[kind] = parts
+				d.weaponAnchors[kind] = computeWeaponAnchor(parts, rWrist)
 			}
 		}
 		for _, kind := range []string{"round", "badge", "grimoire", "spikes", "square", "codex", "barbarian"} {
@@ -138,6 +183,7 @@ func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 			}
 			if parts, err := toonchar.LoadKilnOffhandGLB(oRaw, base, kind); err == nil && len(parts) > 0 {
 				d.offhands[kind] = parts
+				d.offhandAnchors[kind] = computeWeaponAnchor(parts, lWrist)
 			}
 		}
 		if len(d.outfits) > 0 || len(d.accessories) > 0 || len(d.weapons) > 0 || len(d.offhands) > 0 {
@@ -1187,6 +1233,34 @@ func (r *toonRenderer) resolveVRMLook(dev *gpu.Device, hairHex, eyeHex uint32) *
 // appendVRMCharacterDraws emits the VRM anime face/hair/skin submeshes paired with
 // smooth cel-shaded fantasy RPG dress, boots, tiara, pauldrons, cloak, sash, and
 // sculpted weapons all rendered through the unified charPipe anime cel-shader.
+func (wm *vrmWardrobeGPUMeshes) weaponWorldPoints(kind string, joints []math3d.Mat4) (mid, tip math3d.Vec3, radius float32, ok bool) {
+	if wm == nil || wm.cpu == nil || kind == "" || len(joints) <= toonchar.VRMRightHand {
+		return math3d.Vec3{}, math3d.Vec3{}, 0, false
+	}
+	a, exists := wm.cpu.weaponAnchors[kind]
+	if !exists || !a.valid {
+		return math3d.Vec3{}, math3d.Vec3{}, 0, false
+	}
+	m := joints[toonchar.VRMRightHand]
+	mid = m.TransformPoint(a.mid)
+	tip = m.TransformPoint(a.tip)
+	// Scale emission radius proportionally if character is scaled (e.g. 3.4x Giant Boss).
+	worldSpan := tip.Sub(mid).Len()
+	radius = max(float32(0.06), worldSpan*0.55)
+	return mid, tip, radius, true
+}
+
+func (wm *vrmWardrobeGPUMeshes) offhandWorldPoint(kind string, joints []math3d.Mat4) (pos math3d.Vec3, ok bool) {
+	if wm == nil || wm.cpu == nil || kind == "" || len(joints) <= toonchar.VRMLeftHand {
+		return math3d.Vec3{}, false
+	}
+	a, exists := wm.cpu.offhandAnchors[kind]
+	if !exists || !a.valid {
+		return math3d.Vec3{}, false
+	}
+	return joints[toonchar.VRMLeftHand].TransformPoint(a.mid), true
+}
+
 func (r *toonRenderer) appendVRMCharacterDraws(
 	dev *gpu.Device,
 	anim *peerAnimState,
@@ -1195,9 +1269,9 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	dt time.Duration,
 	wear vrmWearSpec,
 	shielded bool,
-) bool {
+) []math3d.Mat4 {
 	if r.vrmRig == nil || len(r.vrmParts) == 0 {
-		return false
+		return nil
 	}
 	if anim.vrmAnim == nil {
 		anim.vrmAnim = toonchar.NewVRMAnimator(r.vrmRig)
@@ -1206,7 +1280,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	st.Offhand = toonchar.OffhandStanceForKind(wear.offhandKind)
 	joints := anim.vrmAnim.Update(dt, worldMat, st)
 	if err := anim.palette.Update(dev, joints); err != nil {
-		return false
+		return nil
 	}
 	look := r.resolveVRMLook(dev, wear.hairHex, wear.eyeHex)
 	replaceModernClothes := r.vrmWardrobe != nil && len(r.vrmWardrobe.outfitPartsFor(wear.outfitModel)) > 0
@@ -1233,7 +1307,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 		wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobe, r.vrmWardrobeMats, wear, 0.0014, "world.wardrobe")
 		r.charDraws = appendVRMWardrobeDraws(r.charDraws, r.vrmWardrobe, wMats, anim.palette, wear, shielded, r.matShieldChar)
 	}
-	return true
+	return joints
 }
 
 func vrmWeaponForClass(classIdx uint8, presetIdx int) string {
@@ -1349,13 +1423,18 @@ func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protoc
 				ringMat = r.matCrystal
 			}
 
-			r.appendVRMCharacterDraws(
+			bossJoints := r.appendVRMCharacterDraws(
 				dev, animSt, bossMat,
 				toonchar.AnimState{Casting: snap.Boss.CastName != "", Time: elapsedSec},
 				dt,
 				bossWear,
 				bossFlash || snap.Boss.Flags&protocol.BossFlagShielded != 0,
 			)
+			if r.particles != nil && r.vrmWardrobe != nil && len(bossJoints) > 0 {
+				wMid, wTip, wRad, hasW := r.vrmWardrobe.weaponWorldPoints(bossWear.weaponKind, bossJoints)
+				oPos, hasO := r.vrmWardrobe.offhandWorldPoint(bossWear.offhandKind, bossJoints)
+				r.particles.UpdatePeerWeaponPose(netplay.PeerID(999999), bossWear.weaponKind, bossWear.offhandKind, 5, wMid, wTip, wRad, hasW, oPos, hasO)
+			}
 			// Luminous rotating rune ring beneath the Boss (keeps Boss face/body unobstructed).
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,

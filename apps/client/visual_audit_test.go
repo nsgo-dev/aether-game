@@ -1634,6 +1634,9 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 		t.Fatalf("NewProfile: %v", err)
 	}
 	prof.Gold = 5000
+	_, _ = prof.Bag.Add("astral-greatsword", 1)
+	_, _ = prof.Bag.Add("celestial-staff", 1)
+	_, _ = prof.Bag.Add("aether-grimoire", 1)
 	if err := store.Save(prof.Snapshot()); err != nil {
 		t.Fatalf("store.Save: %v", err)
 	}
@@ -1714,16 +1717,15 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 	stepFrames(5)
 	savePNG("01_hub_landmarks_lanterns_forge")
 
-	// 2. Hero Dash wind-burst + HP/MP Potion spirals + Weapon Enchant shimmer.
-	state.camDist = 4.8
-	state.camPitch = 0.16
-	state.camYaw = 0.25
+	// 2. Hero Dash wind-burst + HP/MP Potion spirals + live skeletal weapon particles.
+	state.camDist = 4.2
+	state.camPitch = 0.14
+	state.camYaw = 0.35
 	state.renderer.localWeaponEnhance = 5
-	state.renderer.particles.UpdatePeerWeaponEnchant(state.session.PeerID(), protocol.GearWeaponAstralBlade, 5)
 	state.renderer.particles.SpawnDashBurst(math3d.Vec3{X: heroX, Y: heroY, Z: heroZ}, 0.8)
 	state.renderer.particles.SpawnPotionBurst(heroX, heroY, heroZ, false)
 	state.renderer.particles.SpawnPotionBurst(heroX+0.4, heroY, heroZ, true)
-	stepFrames(5)
+	stepFrames(6)
 	savePNG("02_hero_dash_potion_enchant")
 
 	// 3. Snowy weather flurries + Frostmane Alpha Wolf glacial mist & ice crystal trail.
@@ -1751,11 +1753,30 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 	state.weather.SetManual(WeatherClear)
 	state.weather.snapTo(WeatherClear)
 
-	// 4. Character Select Showcase Pedestal rising golden-violet rune sparkles.
-	state.renderer.sceneMode = sceneCharSelect
-	stepFrames(14)
-	savePNG("04_char_select_pedestal")
-	state.renderer.sceneMode = sceneWorld
+	// 4. Open Character Panel (C) to verify live 3D weapon & magic offhand particles in the Paperdoll viewport!
+	equipByID := func(itemID string) {
+		p := state.profileSig.Get()
+		if p == nil {
+			return
+		}
+		for _, bi := range p.Bag {
+			if bi.ItemID == itemID {
+				_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEquipBagSlot, Arg: bi.Slot})
+				return
+			}
+		}
+	}
+	app.Press("id:dock-char")
+	equipByID("astral-greatsword")
+	stepFrames(16)
+	savePNG("04_paperdoll_weapon_astral")
+	equipByID("celestial-staff")
+	stepFrames(4)
+	equipByID("aether-grimoire")
+	stepFrames(16)
+	savePNG("04b_paperdoll_staff_grimoire")
+	app.Press("id:dock-char")
+	stepFrames(3)
 
 	// 5. Enter Dungeon Wing 0: Boss ambient/casting aura + Floor Telegraph warning embers +
 	// SkillBurst + StackResolve + Crit + Heal + Monster death shatter!

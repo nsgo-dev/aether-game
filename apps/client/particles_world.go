@@ -382,61 +382,227 @@ func (ps *particleSystem3D) UpdateWorldMasks(waypointMask, oculiMask, chestMask 
 	ps.masksInit = true
 }
 
-// UpdatePeerWeaponEnchant updates subtle elemental shimmer particles along the
-// hero's weapon when wielding a high-tier elemental weapon or enhanced gear.
-func (ps *particleSystem3D) UpdatePeerWeaponEnchant(peer netplay.PeerID, weaponKind uint16, enhanceLevel uint8) {
+// UpdatePeerWeaponPose synchronizes signature 3D weapon & magic offhand
+// particles directly to the character's animated skeletal hand bone coordinates
+// across all 10 weapon models (sword, dagger, frost, astral, staff, wand,
+// hammer, axe1h, bow, handbow) and arcane offhands (grimoire, codex, badge).
+func (ps *particleSystem3D) UpdatePeerWeaponPose(
+	peer netplay.PeerID,
+	weaponKind, offhandKind string,
+	enhanceLevel uint8,
+	mid, tip math3d.Vec3,
+	radius float32,
+	hasWeapon bool,
+	offPos math3d.Vec3,
+	hasOffhand bool,
+) {
 	rig := ps.ensurePeer(peer)
-	key := weaponKind
-	if enhanceLevel >= 3 && key == 0 {
-		key = 0x80 // generic golden enhancement shimmer
-	} else if enhanceLevel >= 3 {
-		key |= 0x80
+	if !hasWeapon {
+		weaponKind = ""
 	}
-	if key == rig.weaponKey {
-		return
+	if !hasOffhand {
+		offhandKind = ""
 	}
-	rig.weaponKey = key
-	rig.weaponAdd = nil
 
-	var c0, c1 uint32
-	switch weaponKind {
-	case protocol.GearWeaponFrostBlade:
-		c0, c1 = 0xe0f2fe, 0x38bdf8
-	case protocol.GearWeaponAstralBlade:
-		c0, c1 = 0xfef08a, 0xa855f7
-	case protocol.GearWeaponStaff:
-		c0, c1 = 0xf5d0fe, 0x38bdf8
-	default:
-		if enhanceLevel < 3 {
-			return
+	if rig.weaponKind != weaponKind || rig.weaponEnhance != enhanceLevel {
+		rig.weaponKind = weaponKind
+		rig.weaponEnhance = enhanceLevel
+		rig.weaponAdd = nil
+		rig.weaponAlpha = nil
+
+		if weaponKind != "" {
+			c0, c1 := uint32(0xfef08a), uint32(0x38bdf8)
+			rate := float32(16)
+			orbit := float32(0)
+			stretched := false
+			addFrostMist := false
+			sizeMin, sizeMax := float32(0.055), float32(0.115)
+
+			switch weaponKind {
+			case "sword": // Skyward / Dawn Blade: sky-gold & azure sword-aura sparks
+				c0, c1 = 0xfef08a, 0x38bdf8
+				rate = 16
+			case "dagger": // Gale / Starter Dagger: crisp emerald-mint wind sparks & silver glint
+				c0, c1 = 0xd1fae5, 0x10b981
+				rate = 15
+				sizeMin, sizeMax = 0.045, 0.095
+			case "frost": // Frostblade: glacial ice crystals + cold vapor mist
+				c0, c1 = 0xffffff, 0x38bdf8
+				rate = 22
+				addFrostMist = true
+			case "astral": // Astral Greatsword: blazing violet-gold starlight & stretched sparks
+				c0, c1 = 0xfef08a, 0xa855f7
+				rate = 24
+				stretched = true
+				sizeMin, sizeMax = 0.065, 0.135
+			case "staff": // Celestial Staff: orbiting arcane amethyst & cyan motes around crown
+				c0, c1 = 0xf5d0fe, 0x38bdf8
+				rate = 20
+				orbit = 3.2
+			case "wand": // Starlight Wand: twinkling rose-gold fairy stardust at wand tip
+				c0, c1 = 0xfef08a, 0xf472b6
+				rate = 18
+				orbit = 2.4
+				sizeMin, sizeMax = 0.045, 0.095
+			case "hammer": // Paladin Warhammer: solar-gold holy light sparks
+				c0, c1 = 0xffffff, 0xf59e0b
+				rate = 20
+				sizeMin, sizeMax = 0.06, 0.125
+			case "axe1h": // Windcleaver Battleaxe: fierce gale-emerald & amber sparks
+				c0, c1 = 0xfef08a, 0x34d399
+				rate = 18
+				stretched = true
+			case "bow": // Silverwing Recurve Bow: silver-cyan wind energy along bow limbs
+				c0, c1 = 0xffffff, 0x7dd3fc
+				rate = 16
+				orbit = 1.6
+			case "handbow": // Gleam Hand-Crossbow: crisp golden-cyan arcane bolt sparks
+				c0, c1 = 0xfef08a, 0x38bdf8
+				rate = 16
+				sizeMin, sizeMax = 0.045, 0.095
+			}
+			if enhanceLevel > 0 {
+				rate += float32(min(uint8(6), enhanceLevel)) * 2.5
+			}
+			bb := particles.BillboardSpherical
+			stretch := float32(0)
+			if stretched {
+				bb = particles.BillboardStretched
+				stretch = 0.055
+			}
+			rig.weaponAdd = particles.NewEmitter3D(particles.Emitter3DConfig{
+				Direction:     math3d.Vec3{Y: 1},
+				Shape:         particles.Sphere(max(float32(0.08), radius)),
+				Billboard:     bb,
+				StretchFactor: stretch,
+				Blend:         particles.BlendAdditive,
+				Rate:          rate,
+				MaxParticles:  48,
+				LifetimeMin:   420 * time.Millisecond,
+				LifetimeMax:   860 * time.Millisecond,
+				SpeedMin:      0.22,
+				SpeedMax:      0.78,
+				Spread:        0.95,
+				Drag:          1.2,
+				OrbitVelocity: particles.FloatCurve{{T: 0, Value: orbit}, {T: 1, Value: orbit * 0.4}},
+				SizeMin:       sizeMin,
+				SizeMax:       sizeMax,
+				SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.45}, {T: 0.3, Value: 1.05}, {T: 1, Value: 0.0}},
+				ColorCurve: particles.ColorCurve{
+					{T: 0.0, Color: core.RGBA(0xffffff, 0.0)},
+					{T: 0.22, Color: core.RGBA(c0, 0.92)},
+					{T: 0.72, Color: core.RGBA(c1, 0.72)},
+					{T: 1.0, Color: core.RGBA(c1, 0.0)},
+				},
+				Seed: ps.allocSeed(),
+			})
+
+			if addFrostMist {
+				rig.weaponAlpha = particles.NewEmitter3D(particles.Emitter3DConfig{
+					Direction:    math3d.Vec3{Y: -0.35},
+					Shape:        particles.Sphere(max(float32(0.10), radius)),
+					Blend:        particles.BlendAlpha,
+					Rate:         12,
+					MaxParticles: 28,
+					LifetimeMin:  550 * time.Millisecond,
+					LifetimeMax:  1050 * time.Millisecond,
+					SpeedMin:     0.12,
+					SpeedMax:     0.42,
+					Spread:       1.1,
+					Drag:         1.4,
+					SizeMin:      0.12,
+					SizeMax:      0.24,
+					SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.45}, {T: 0.4, Value: 1.0}, {T: 1, Value: 1.4}},
+					ColorCurve: particles.ColorCurve{
+						{T: 0.0, Color: core.RGBA(0xe0f2fe, 0.0)},
+						{T: 0.3, Color: core.RGBA(0xbae6fd, 0.36)},
+						{T: 1.0, Color: core.RGBA(0x7dd3fc, 0.0)},
+					},
+					Seed: ps.allocSeed(),
+				})
+			}
 		}
-		c0, c1 = 0xfef08a, 0xf59e0b
 	}
-	rate := float32(7)
-	if enhanceLevel >= 3 {
-		rate = 11
+
+	if rig.weaponAdd != nil {
+		anchorPos := mid
+		emitR := max(float32(0.07), radius)
+		// Staff crystal crown, wand tip, and handbow muzzle concentrate particles right at the tip.
+		if weaponKind == "staff" || weaponKind == "wand" || weaponKind == "handbow" {
+			anchorPos = tip
+			emitR = max(float32(0.06), radius*0.45)
+		}
+		bladeDir := tip.Sub(mid)
+		if bladeDir.LenSq() > 1e-4 {
+			bladeDir = bladeDir.Norm()
+		} else {
+			bladeDir = math3d.Vec3{Y: 1}
+		}
+		rig.weaponAdd.Position = anchorPos
+		rig.weaponAdd.Shape = particles.Sphere(emitR)
+		rig.weaponAdd.Direction = bladeDir.Add(math3d.Vec3{Y: 0.65}).Norm()
+		if rig.weaponAlpha != nil {
+			rig.weaponAlpha.Position = mid
+			rig.weaponAlpha.Shape = particles.Sphere(emitR)
+		}
 	}
-	rig.weaponAdd = particles.NewEmitter3D(particles.Emitter3DConfig{
-		Direction:    math3d.Vec3{Y: 1},
-		Shape:        particles.Sphere(0.24),
-		Blend:        particles.BlendAdditive,
-		Rate:         rate,
-		MaxParticles: 24,
-		LifetimeMin:  550 * time.Millisecond,
-		LifetimeMax:  1050 * time.Millisecond,
-		SpeedMin:     0.22,
-		SpeedMax:     0.65,
-		Spread:       0.75,
-		SizeMin:      0.045,
-		SizeMax:      0.095,
-		SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.4}, {T: 0.35, Value: 1.0}, {T: 1, Value: 0.0}},
-		ColorCurve: particles.ColorCurve{
-			{T: 0.0, Color: core.RGBA(0xffffff, 0.0)},
-			{T: 0.25, Color: core.RGBA(c0, 0.85)},
-			{T: 1.0, Color: core.RGBA(c1, 0.0)},
-		},
-		Seed: ps.allocSeed(),
-	})
+
+	// Magic offhand (Grimoire, Codex, Arcane Badge): floating rune motes on the left hand.
+	if rig.offhandKind != offhandKind {
+		rig.offhandKind = offhandKind
+		rig.offhandAdd = nil
+		switch offhandKind {
+		case "grimoire", "codex":
+			rig.offhandAdd = particles.NewEmitter3D(particles.Emitter3DConfig{
+				Direction:     math3d.Vec3{Y: 1},
+				Shape:         particles.Sphere(0.14),
+				Blend:         particles.BlendAdditive,
+				Rate:          11,
+				MaxParticles:  28,
+				LifetimeMin:   650 * time.Millisecond,
+				LifetimeMax:   1200 * time.Millisecond,
+				SpeedMin:      0.20,
+				SpeedMax:      0.58,
+				Spread:        0.75,
+				OrbitVelocity: particles.FloatCurve{{T: 0, Value: 2.2}, {T: 1, Value: 0.8}},
+				SizeMin:       0.045,
+				SizeMax:       0.095,
+				SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.4}, {T: 0.35, Value: 1.0}, {T: 1, Value: 0.0}},
+				ColorCurve: particles.ColorCurve{
+					{T: 0.0, Color: core.RGBA(0xffffff, 0.0)},
+					{T: 0.25, Color: core.RGBA(0xfef08a, 0.88)},
+					{T: 0.72, Color: core.RGBA(0xc084fc, 0.72)},
+					{T: 1.0, Color: core.RGBA(0x7c3aed, 0.0)},
+				},
+				Seed: ps.allocSeed(),
+			})
+		case "badge":
+			rig.offhandAdd = particles.NewEmitter3D(particles.Emitter3DConfig{
+				Direction:    math3d.Vec3{Y: 1},
+				Shape:        particles.Sphere(0.12),
+				Blend:        particles.BlendAdditive,
+				Rate:         8,
+				MaxParticles: 20,
+				LifetimeMin:  600 * time.Millisecond,
+				LifetimeMax:  1100 * time.Millisecond,
+				SpeedMin:     0.18,
+				SpeedMax:     0.50,
+				Spread:       0.8,
+				SizeMin:      0.045,
+				SizeMax:      0.09,
+				SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.4}, {T: 0.35, Value: 1.0}, {T: 1, Value: 0.0}},
+				ColorCurve: particles.ColorCurve{
+					{T: 0.0, Color: core.RGBA(0xffffff, 0.0)},
+					{T: 0.25, Color: core.RGBA(0x7dd3fc, 0.85)},
+					{T: 1.0, Color: core.RGBA(0x38bdf8, 0.0)},
+				},
+				Seed: ps.allocSeed(),
+			})
+		}
+	}
+	if rig.offhandAdd != nil {
+		rig.offhandAdd.Position = offPos
+	}
 }
 
 // UpdateBossAndTelegraph drives all Dungeon Boss state auras (per-wing
@@ -874,17 +1040,18 @@ func (ps *particleSystem3D) UpdateAtmosphere(zone uint8, biome world.BiomeID, wb
 }
 
 // StepAndUploadPedestalOnly steps and uploads ONLY the Character Select / Create
-// rune pedestal sparkles while keeping world/combat emitters silent.
+// rune pedestal sparkles plus the hero's equipped weapon & offhand particles.
 func (ps *particleSystem3D) StepAndUploadPedestalOnly(
 	dev *gpu.Device,
 	dt time.Duration,
 	pedestalPos math3d.Vec3,
+	localPeer netplay.PeerID,
 	camRight, camUp math3d.Vec3,
 	vfxOff bool,
 ) {
 	ps.addCount = 0
 	ps.alphaCount = 0
-	if vfxOff || ps.pedestalAdd == nil {
+	if vfxOff {
 		return
 	}
 	if dt <= 0 {
@@ -894,14 +1061,40 @@ func (ps *particleSystem3D) StepAndUploadPedestalOnly(
 		dt = 80 * time.Millisecond
 	}
 	ps.addScratch = ps.addScratch[:0]
-	ps.pedestalAdd.Position = math3d.Vec3{X: pedestalPos.X, Y: pedestalPos.Y + 0.14, Z: pedestalPos.Z}
-	ps.pedestalAdd.Step(dt)
-	if ps.pedestalAdd.Count() > 0 {
-		ps.addScratch = ps.pedestalAdd.AppendInstances(ps.addScratch, camRight, camUp)
+	ps.alphaScratch = ps.alphaScratch[:0]
+	if ps.pedestalAdd != nil {
+		ps.pedestalAdd.Position = math3d.Vec3{X: pedestalPos.X, Y: pedestalPos.Y + 0.14, Z: pedestalPos.Z}
+		ps.pedestalAdd.Step(dt)
+		if ps.pedestalAdd.Count() > 0 {
+			ps.addScratch = ps.pedestalAdd.AppendInstances(ps.addScratch, camRight, camUp)
+		}
+	}
+	if rig, ok := ps.peers[localPeer]; ok {
+		for _, em := range []*particles.Emitter3D{rig.weaponAdd, rig.offhandAdd} {
+			if em == nil {
+				continue
+			}
+			em.Step(dt)
+			if em.Count() > 0 {
+				ps.addScratch = em.AppendInstances(ps.addScratch, camRight, camUp)
+			}
+		}
+		if rig.weaponAlpha != nil {
+			rig.weaponAlpha.Step(dt)
+			if rig.weaponAlpha.Count() > 0 {
+				ps.alphaScratch = rig.weaponAlpha.AppendInstances(ps.alphaScratch, camRight, camUp)
+			}
+		}
 	}
 	ps.addCount = uint32(len(ps.addScratch) / particles.ParticleInstanceStride)
-	if dev != nil && ps.addCount > 0 && ps.addInstBuf != nil {
-		dev.WriteBuffer(ps.addInstBuf, 0, ps.addScratch)
+	ps.alphaCount = uint32(len(ps.alphaScratch) / particles.ParticleInstanceStride)
+	if dev != nil {
+		if ps.addCount > 0 && ps.addInstBuf != nil {
+			dev.WriteBuffer(ps.addInstBuf, 0, ps.addScratch)
+		}
+		if ps.alphaCount > 0 && ps.alphaInstBuf != nil {
+			dev.WriteBuffer(ps.alphaInstBuf, 0, ps.alphaScratch)
+		}
 	}
 }
 

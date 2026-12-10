@@ -1876,11 +1876,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.addSoftShadow(p.X, groundY, p.Z, shadowRadius)
 		if r.particles != nil {
 			r.particles.UpdatePeer(p.PeerID, math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}, groundY, p.Yaw, speed, p.Flags, p.MountID, p.Buffs)
-			var enh uint8
-			if p.PeerID == localPeer {
-				enh = r.localWeaponEnhance
-			}
-			r.particles.UpdatePeerWeaponEnchant(p.PeerID, p.GearVisual&protocol.GearVisWeaponMask, enh)
 		}
 		animInput := toonchar.AnimState{
 			Speed:     speed,
@@ -1931,13 +1926,22 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			// renders the selected saved hero's actual equipped weapons, shields, and armor.
 			inLobbyPreview := r.sceneMode == sceneCharCreate || (r.sceneMode == sceneCharSelect && !r.hasLocalEquipped)
 			wear := buildWearSpec(p.Class, p.Appearance, p.GearVisual, eqPtr, inLobbyPreview, presetIdx)
-			r.appendVRMCharacterDraws(
+			joints := r.appendVRMCharacterDraws(
 				dev, animState, worldMat,
 				animInput,
 				dt,
 				wear,
 				p.Flags&protocol.PlayerFlagShielded != 0,
 			)
+			if r.particles != nil && r.vrmWardrobe != nil && len(joints) > 0 {
+				var enh uint8
+				if p.PeerID == localPeer {
+					enh = r.localWeaponEnhance
+				}
+				wMid, wTip, wRad, hasW := r.vrmWardrobe.weaponWorldPoints(wear.weaponKind, joints)
+				oPos, hasO := r.vrmWardrobe.offhandWorldPoint(wear.offhandKind, joints)
+				r.particles.UpdatePeerWeaponPose(p.PeerID, wear.weaponKind, wear.offhandKind, enh, wMid, wTip, wRad, hasW, oPos, hasO)
+			}
 		}
 
 		if p.Flags&protocol.PlayerFlagGliding != 0 {
@@ -2177,7 +2181,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	showParticles := (!hideWorldParticles || (isPedestalMode && !r.vfxOff)) && r.particles != nil
 	if r.particles != nil && hasBasis {
 		if isPedestalMode {
-			r.particles.StepAndUploadPedestalOnly(dev, dt, heroPos, camBasis.Right, camBasis.Up, r.vfxOff)
+			r.particles.StepAndUploadPedestalOnly(dev, dt, heroPos, localPeer, camBasis.Right, camBasis.Up, r.vfxOff)
 		} else {
 			if !hideWorldParticles {
 				r.particles.UpdateWorldMasks(waypointMask, oculiMask, chestMask)
