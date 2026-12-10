@@ -53,8 +53,20 @@ func TestLoadEmbeddedData(t *testing.T) {
 			t.Fatalf("quest category %d count = %d, want >= %d", cat, catCounts[cat], wantMin)
 		}
 	}
-	if len(bundle.Encounters.Encounters) != 3 {
-		t.Fatalf("encounters count = %d, want 3", len(bundle.Encounters.Encounters))
+	if len(bundle.Encounters.Encounters) != data.TotalEncounterCount {
+		t.Fatalf("encounters count = %d, want %d (3 five-player dungeons + 3 ten-player raid bosses)", len(bundle.Encounters.Encounters), data.TotalEncounterCount)
+	}
+	raidCount := 0
+	for _, enc := range bundle.Encounters.Encounters {
+		if enc.IsRaid {
+			raidCount++
+			if enc.PartySize != 10 {
+				t.Fatalf("raid encounter %q partySize = %d, want 10", enc.ID, enc.PartySize)
+			}
+		}
+	}
+	if raidCount != data.RaidBossCount {
+		t.Fatalf("raid encounter count = %d, want %d", raidCount, data.RaidBossCount)
 	}
 	if len(bundle.Talents.Talents) != 18 {
 		t.Fatalf("talents count = %d, want 18 (6 per class)", len(bundle.Talents.Talents))

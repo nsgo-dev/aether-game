@@ -17,6 +17,7 @@ import (
 type partyMemberVM struct {
 	peer        netplay.PeerID
 	name        string
+	classIdx    uint8
 	hp          int32
 	maxHP       int32
 	shield      int32
@@ -798,82 +799,100 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								When: func() bool { return a.hud.Get().zone == protocol.ZoneDungeon },
 								Then: func(*core.Scope) core.Node {
 									raidBar := func(groupIdx, memberIdx int) core.Node {
-										m := aeloriaRaidGroups[groupIdx][memberIdx]
-										bdr := core.RGBA(0xffffff, 0.10)
-										if m.isSelf {
-											bdr = aeGoldText
-										}
-										return core.View{
-											Style: core.Style{
-												Width:          core.Pt(186),
-												Height:         core.Pt(27),
-												Background:     core.RGBA(0x0a1224, 0.86),
-												BorderWidth:    1,
-												BorderColor:    bdr,
-												CornerRadius:   6,
-												Overflow:       core.Hidden,
-												JustifyContent: core.JustifyCenter,
+										flatIdx := groupIdx*5 + memberIdx
+										return core.Show{
+											When: func() bool {
+												return flatIdx < len(a.hud.Get().partyMembers)
 											},
-											Children: []core.Node{
-												core.View{
+											Then: func(*core.Scope) core.Node {
+												return core.View{
 													StyleFunc: func() core.Style {
-														pct := float32(100)
 														vm := a.hud.Get()
-														if m.isSelf && vm.selfMaxHP > 0 {
-															pct = fillPercent(vm.selfHP, vm.selfMaxHP)
-														} else if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
-															pm := vm.partyMembers[memberIdx]
-															pct = fillPercent(pm.hp, pm.maxHP)
+														bdr := core.RGBA(0xffffff, 0.14)
+														if flatIdx < len(vm.partyMembers) {
+															pm := vm.partyMembers[flatIdx]
+															if pm.hasAggro {
+																bdr = core.RGB(0xf87171)
+															} else if flatIdx == 0 {
+																bdr = aeGoldText
+															}
 														}
 														return core.Style{
-															Position:   core.Absolute,
-															Top:        core.Pt(0),
-															Bottom:     core.Pt(0),
-															Left:       core.Pt(0),
-															Width:      core.Pct(pct),
-															Background: core.RGBA(m.colorHex, 0.88),
+															Width:          core.Pt(186),
+															Height:         core.Pt(25),
+															Background:     core.RGBA(0x0a1224, 0.88),
+															BorderWidth:    1,
+															BorderColor:    bdr,
+															CornerRadius:   6,
+															Overflow:       core.Hidden,
+															JustifyContent: core.JustifyCenter,
 														}
 													},
-												},
-												core.View{
-													Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 9)},
 													Children: []core.Node{
-														core.Text{
-															ContentFunc: func() string {
+														core.View{
+															StyleFunc: func() core.Style {
 																vm := a.hud.Get()
-																if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
-																	pm := vm.partyMembers[memberIdx]
-																	if pm.hasAggro {
-																		return "[仇] " + pm.name
-																	}
-																	return pm.name
-																}
-																return m.name
-															},
-															Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 11, FontWeight: core.FontWeightBold},
-														},
-														core.Text{
-															ContentFunc: func() string {
 																pct := float32(100)
-																var sh int32
-																vm := a.hud.Get()
-																if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
-																	pm := vm.partyMembers[memberIdx]
+																col := uint32(0x3b82f6)
+																if flatIdx < len(vm.partyMembers) {
+																	pm := vm.partyMembers[flatIdx]
 																	pct = fillPercent(pm.hp, pm.maxHP)
-																	sh = pm.shield
-																} else if m.isSelf && vm.selfMaxHP > 0 {
-																	pct = fillPercent(vm.selfHP, vm.selfMaxHP)
-																	sh = vm.selfShield
+																	switch pm.classIdx % 3 {
+																	case 0:
+																		col = 0x2563eb // Tank
+																	case 1:
+																		col = 0x16a34a // Healer
+																	default:
+																		col = 0x7c3aed // DPS
+																	}
 																}
-																if sh > 0 {
-																	return fmt.Sprintf("%.0f%% +%d盾", pct, sh)
+																return core.Style{
+																	Position:   core.Absolute,
+																	Top:        core.Pt(0),
+																	Bottom:     core.Pt(0),
+																	Left:       core.Pt(0),
+																	Width:      core.Pct(pct),
+																	Background: core.RGBA(col, 0.86),
 																}
-																return fmt.Sprintf("%.0f%%", pct)
 															},
-															Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+														},
+														core.View{
+															Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 8)},
+															Children: []core.Node{
+																core.Text{
+																	ContentFunc: func() string {
+																		vm := a.hud.Get()
+																		if flatIdx >= len(vm.partyMembers) {
+																			return ""
+																		}
+																		pm := vm.partyMembers[flatIdx]
+																		roleTag := [3]string{"坦", "奶", "攻"}[pm.classIdx%3]
+																		if pm.hasAggro {
+																			return "[仇] " + pm.name
+																		}
+																		return fmt.Sprintf("[%s] %s", roleTag, pm.name)
+																	},
+																	Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 10.5, FontWeight: core.FontWeightBold},
+																},
+																core.Text{
+																	ContentFunc: func() string {
+																		vm := a.hud.Get()
+																		if flatIdx >= len(vm.partyMembers) {
+																			return ""
+																		}
+																		pm := vm.partyMembers[flatIdx]
+																		pct := fillPercent(pm.hp, pm.maxHP)
+																		if pm.shield > 0 {
+																			return fmt.Sprintf("%.0f%% +%d", pct, pm.shield)
+																		}
+																		return fmt.Sprintf("%.0f%%", pct)
+																	},
+																	Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 10, FontWeight: core.FontWeightSemibold},
+																},
+															},
 														},
 													},
-												},
+												}
 											},
 										}
 									}
@@ -930,10 +949,50 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												},
 											},
 											a.playerBuffBar(),
-											core.Text{Content: "小队 1", Style: core.Style{Color: aeMuted, FontSize: 10.5, Padding: core.Edges{Top: 4}}},
+											core.View{
+												Style: core.Style{
+													Background:   core.RGBA(0x0b1224, 0.80),
+													CornerRadius: 6,
+													Padding:      core.Symmetric(2, 8),
+													Margin:       core.Edges{Top: 3},
+												},
+												Children: []core.Node{
+													core.Text{
+														TestID: "instance-roster-header",
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															if vm.isRaid {
+																return fmt.Sprintf("10 人团本 · 首领 %d/3 · 小队 1", vm.raidBossIdx+1)
+															}
+															return fmt.Sprintf("5 人地下城 · 队员 %d 人", len(vm.partyMembers))
+														},
+														Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold},
+													},
+												},
+											},
 											raidBar(0, 0), raidBar(0, 1), raidBar(0, 2), raidBar(0, 3), raidBar(0, 4),
-											core.Text{Content: "小队 2", Style: core.Style{Color: aeMuted, FontSize: 10.5, Padding: core.Edges{Top: 4}}},
-											raidBar(1, 0), raidBar(1, 1), raidBar(1, 2), raidBar(1, 3), raidBar(1, 4),
+											core.Show{
+												When: func() bool { return a.hud.Get().isRaid || len(a.hud.Get().partyMembers) > 5 },
+												Then: func(*core.Scope) core.Node {
+													return core.View{
+														Style: core.Style{Gap: 4},
+														Children: []core.Node{
+															core.View{
+																Style: core.Style{
+																	Background:   core.RGBA(0x0b1224, 0.80),
+																	CornerRadius: 6,
+																	Padding:      core.Symmetric(2, 8),
+																	Margin:       core.Edges{Top: 2},
+																},
+																Children: []core.Node{
+																	core.Text{Content: "团队小队 2", Style: core.Style{Color: aeSoft, FontSize: 10, FontWeight: core.FontWeightBold}},
+																},
+															},
+															raidBar(1, 0), raidBar(1, 1), raidBar(1, 2), raidBar(1, 3), raidBar(1, 4),
+														},
+													}
+												},
+											},
 										},
 									}
 								},
@@ -1413,7 +1472,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								Else: func(*core.Scope) core.Node {
 									return core.View{
 										Style: core.Style{
-											Width:        core.Pt(420),
+											Width:        core.Pt(492),
 											Background:   aeHudDark,
 											BorderWidth:  1.4,
 											BorderColor:  aeHudGoldStrong,
@@ -1423,36 +1482,54 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										},
 										Children: []core.Node{
 											core.View{
-												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 8},
 												Children: []core.Node{
 													core.Text{
 														TestID: "boss-frame",
 														ContentFunc: func() string {
 															vm := a.hud.Get()
-															line := fmt.Sprintf("潮汐女妖 · 艾瑟琳  [%s] P%d%s", zhDifficultyByID(vm.difficulty), vm.bossPhase, zhElementBadge(vm.bossElement))
-															if vm.bossName != "" && vm.bossName != "Boss" {
-																line = fmt.Sprintf("%s [%s] P%d%s", vm.bossName, zhDifficultyByID(vm.difficulty), vm.bossPhase, zhElementBadge(vm.bossElement))
+															diffTag := zhDifficultyByID(vm.difficulty)
+															if vm.difficulty == data.DiffMythicPlus && vm.keystoneLevel > 0 {
+																diffTag = fmt.Sprintf("M+%d", vm.keystoneLevel)
 															}
+															prefix := ""
+															if vm.isRaid {
+																prefix = fmt.Sprintf("[团本 %d/3] ", vm.raidBossIdx+1)
+															}
+															name := vm.bossName
+															if name == "" || name == "Boss" {
+																name = "潮汐女妖 · 艾瑟琳"
+															}
+															line := fmt.Sprintf("%s%s [%s] P%d%s", prefix, name, diffTag, vm.bossPhase, zhElementBadge(vm.bossElement))
 															if vm.bossShielded {
 																line += " · 护盾"
 															}
 															if vm.bossExposed {
 																line += " · 破防"
 															}
+															if vm.bossEnraged {
+																line += " · 狂暴!"
+															}
 															return line
 														},
-														Style: textStyle(13, aeIvory),
+														Style: textStyle(12.5, aeIvory),
 													},
 													core.Text{
 														ContentFunc: func() string {
 															vm := a.hud.Get()
 															pct := fillPercent(vm.bossHP, vm.bossMaxHP)
-															if vm.bossTargetName != "" {
-																return fmt.Sprintf("目标:%s · %.0f%%", vm.bossTargetName, pct)
+															enrageTag := ""
+															if vm.bossEnraged {
+																enrageTag = " · 狂暴"
+															} else if vm.bossEnrageSec > 0 {
+																enrageTag = fmt.Sprintf(" · 狂暴 %s", formatClearTime(vm.bossEnrageSec))
 															}
-															return fmt.Sprintf("%.0f%%  (%d/%d)", pct, vm.bossHP, vm.bossMaxHP)
+															if vm.bossTargetName != "" {
+																return fmt.Sprintf("%s · %.0f%%%s", vm.bossTargetName, pct, enrageTag)
+															}
+															return fmt.Sprintf("%.0f%%%s", pct, enrageTag)
 														},
-														Style: textStyle(11.5, aeGoldText),
+														Style: textStyle(11, aeGoldText),
 													},
 												},
 											},
@@ -1460,7 +1537,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											core.View{
 												TestID: "boss-hp-bar",
 												Style: core.Style{
-													Width:        core.Pt(392),
+													Width:        core.Pt(464),
 													Height:       core.Pt(13),
 													Background:   core.RGBA(0x0b1022, 0.96),
 													BorderWidth:  1,
@@ -1477,7 +1554,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																col = core.RGB(0x8b5cf6)
 															}
 															return core.Style{
-																Width:      core.Pt(core.Points(392 * fillPercent(vm.bossHP, vm.bossMaxHP) / 100)),
+																Width:      core.Pt(core.Points(464 * fillPercent(vm.bossHP, vm.bossMaxHP) / 100)),
 																Height:     core.Pt(13),
 																Background: col,
 															}
@@ -1498,6 +1575,17 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																	tag := ""
 																	if vm.bossInterruptible {
 																		tag = " · 可打断！"
+																	} else {
+																		switch vm.bossTeleKind {
+																		case protocol.TelegraphAvoid:
+																			tag = " · 远离红圈！"
+																		case protocol.TelegraphStack:
+																			tag = " · 全员集合分摊！"
+																		case protocol.TelegraphTankBuster:
+																			tag = " · 坦克重击（开减伤/换坦）！"
+																		case protocol.TelegraphShockwave:
+																			tag = " · 冲击波（贴近Boss内圈安全）！"
+																		}
 																	}
 																	return fmt.Sprintf("%s %.0f%%%s", vm.bossCast, vm.bossProg*100, tag)
 																},
@@ -1528,6 +1616,30 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																},
 															},
 														},
+													}
+												},
+											},
+											core.Show{
+												When: func() bool { return a.hud.Get().affixMask != 0 },
+												Then: func(*core.Scope) core.Node {
+													return core.Text{
+														TestID: "boss-affix-line",
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															labels := data.AffixLabels(vm.affixMask)
+															if len(labels) == 0 {
+																return ""
+															}
+															out := fmt.Sprintf("史诗秘境 +%d 词缀：", vm.keystoneLevel)
+															for i, lb := range labels {
+																if i > 0 {
+																	out += " · "
+																}
+																out += "[" + lb + "]"
+															}
+															return out
+														},
+														Style: textStyle(10.5, core.RGB(0xfbbf24)),
 													}
 												},
 											},
@@ -3036,7 +3148,17 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 	}
 
 	nextTarget := func(wing, diff uint8) (nextWing, nextDiff uint8, label string) {
-		if diff < 2 {
+		if wing >= data.RaidWingStart {
+			bossIdx := wing - data.RaidWingStart
+			if bossIdx+1 < data.RaidBossCount {
+				return wing + 1, diff, fmt.Sprintf("挑战下一首领 (%d/3)", bossIdx+2)
+			}
+			if diff+1 < data.DifficultyCount {
+				return data.RaidWingStart, diff + 1, fmt.Sprintf("挑战%s团本", dungeonDifficultyLabel(diff+1))
+			}
+			return data.RaidWingStart, diff, "再战深渊圣殿"
+		}
+		if diff+1 < data.DifficultyCount {
 			nextWing = wing
 			nextDiff = diff + 1
 			label = fmt.Sprintf("挑战%s难度", dungeonDifficultyLabel(nextDiff))
@@ -3048,7 +3170,7 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 			label = fmt.Sprintf("前往%s", dungeonWingDisplayName(nextWing))
 			return
 		}
-		return 0, 2, "再战潮汐史诗"
+		return 0, data.DiffMythicPlus, "再战潮汐 M+"
 	}
 
 	dropTile := func(idx int) core.Node {

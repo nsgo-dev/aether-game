@@ -2739,3 +2739,89 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 	}
 	app.Press("id:quest-close")
 }
+
+func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "instance-system-ui-room",
+			name:          "团长星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return state.hasSnap && p != nil && p.InstanceProgress != nil
+	}, "initial hub sync with InstanceProgress")
+
+	// 1. Open Instance Hub -> verify 3 tabs (五人地下城 / 团队副本 / 副本进度) & 4 difficulty pills!
+	app.Press("id:dock-lfg")
+	app.Advance(time.Second / 30)
+	if app.Find("id:lfg-modal") == nil || app.Find("id:lfg-tab-0") == nil || app.Find("id:lfg-tab-1") == nil || app.Find("id:lfg-tab-2") == nil {
+		t.Fatal("expected 3-tab lfg-modal (五人地下城 / 团队副本 / 副本进度)")
+	}
+	for d := range 4 {
+		if app.Find(fmt.Sprintf("id:lfg-diff-%d", d)) == nil {
+			t.Fatalf("missing difficulty pill lfg-diff-%d", d)
+		}
+	}
+
+	// 2. Select Mythic+ (diff 3) -> verify M+ Keystone selector & affix bar, bump key to +5!
+	app.Press("id:lfg-diff-3")
+	app.Advance(time.Second / 30)
+	if app.Find("id:lfg-mplus-bar") == nil || app.Find("id:lfg-key-plus") == nil {
+		t.Fatal("expected M+ Keystone bar when Mythic+ difficulty is selected")
+	}
+	for range 3 {
+		app.Press("id:lfg-key-plus")
+		app.Advance(time.Second / 30)
+	}
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p != nil && p.InstanceProgress != nil && p.InstanceProgress.SelectedKeyLevel == 5
+	}, "M+ Keystone level increment to +5")
+
+	// 3. Switch to 副本进度 tab (lfg-tab-2) -> verify Lockout & Vault cards exist.
+	app.Press("id:lfg-tab-2")
+	app.Advance(time.Second / 30)
+	if app.Find("id:raid-lockout-card") == nil || app.Find("id:dungeon-vault-card") == nil {
+		t.Fatal("expected raid-lockout-card and dungeon-vault-card in 副本进度 tab")
+	}
+
+	// 4. Switch to 团队副本 tab (lfg-tab-1) -> verify all 3 Raid Boss cards -> Enter 10-man Raid Boss 1!
+	app.Press("id:lfg-tab-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:raid-boss-card-0") == nil || app.Find("id:raid-boss-card-1") == nil || app.Find("id:raid-boss-card-2") == nil {
+		t.Fatal("expected all 3 Raid Boss cards in 团队副本 tab")
+	}
+	app.Press("id:raid-diff-0")
+	app.Advance(time.Second / 30)
+	app.Press("id:raid-enter-boss-0")
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		return vm.zone == protocol.ZoneDungeon && vm.isRaid && vm.raidBossIdx == 0 && len(vm.partyMembers) == 10
+	}, "entering 10-player Raid Boss 1 with 10 live members")
+	if app.Find("id:raid-10man-frames") == nil || app.Find("id:boss-frame") == nil {
+		t.Fatal("expected live 10-player raid frames and boss frame in Raid HUD")
+	}
+}

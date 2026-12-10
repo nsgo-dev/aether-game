@@ -1,5 +1,6 @@
 version: 1
 encounters:
+  # ==================== 五人地下城 (5-Player Dungeons, Wings 0..2) ====================
   - id: aether-spire
     name: Aether Spire
     bossID: aether-sentinel
@@ -8,6 +9,9 @@ encounters:
     lootTable: boss-sentinel
     theme: meadow
     hasAdds: false
+    partySize: 5
+    enrageSec: 180
+    hasTankBuster: true
   - id: frostspire-sanctum
     name: Frostspire Sanctum
     bossID: glacial-sovereign
@@ -19,6 +23,10 @@ encounters:
     addName: Frost Crystal
     addMaxHP: 240
     addCount: 2
+    partySize: 5
+    enrageSec: 180
+    hasTankBuster: true
+    hasShockwave: true
   - id: astral-citadel
     name: Astral Citadel
     bossID: astral-arbiter
@@ -30,3 +38,59 @@ encounters:
     addName: Astral Orb
     addMaxHP: 280
     addCount: 2
+    partySize: 5
+    enrageSec: 170
+    hasTankBuster: true
+    hasShockwave: true
+
+  # ==================== 十人团队副本：星穹深渊圣殿 (10-Player Raid, Wings 3..5) ====================
+  - id: raid-abyssal-warden
+    name: Abyssal Sanctum - Warden
+    bossID: abyssal-warden
+    bossName: 深渊守门者·墨洛克
+    bossMaxHP: 6800
+    lootTable: boss-raid-warden
+    theme: meadow
+    hasAdds: true
+    addName: 深渊晶柱
+    addMaxHP: 320
+    addCount: 2
+    isRaid: true
+    partySize: 10
+    raidBossIdx: 0
+    enrageSec: 210
+    hasTankBuster: true
+  - id: raid-frostfire-twins
+    name: Abyssal Sanctum - Frostfire Twins
+    bossID: frostfire-twins
+    bossName: 霜焰双子·艾拉与索尔
+    bossMaxHP: 8200
+    lootTable: boss-raid-twins
+    theme: frost
+    hasAdds: true
+    addName: 霜焰共鸣晶柱
+    addMaxHP: 360
+    addCount: 2
+    isRaid: true
+    partySize: 10
+    raidBossIdx: 1
+    enrageSec: 200
+    hasTankBuster: true
+    hasShockwave: true
+  - id: raid-eclipse-emperor
+    name: Abyssal Sanctum - Eclipse Emperor
+    bossID: eclipse-emperor
+    bossName: 蚀星主宰·阿斯特拉
+    bossMaxHP: 9800
+    lootTable: boss-raid-eclipse
+    theme: astral
+    hasAdds: true
+    addName: 蚀星虚空珠
+    addMaxHP: 400
+    addCount: 3
+    isRaid: true
+    partySize: 10
+    raidBossIdx: 2
+    enrageSec: 190
+    hasTankBuster: true
+    hasShockwave: true

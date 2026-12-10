@@ -1674,8 +1674,16 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	// Translucent Boss floor mechanic rune telegraph (see stone flagstones right through it!).
 	if snap.Boss.TelegraphRadius > 0 && snap.Boss.TelegraphKind != protocol.TelegraphNone {
 		teleMat := r.matAvoid
-		if snap.Boss.TelegraphKind == protocol.TelegraphStack {
+		ringMat := r.matBossGold
+		switch snap.Boss.TelegraphKind {
+		case protocol.TelegraphStack:
 			teleMat = r.matStack
+		case protocol.TelegraphTankBuster:
+			teleMat = r.matAvoid
+			ringMat = r.matAvoid
+		case protocol.TelegraphShockwave:
+			teleMat = r.matBossP2
+			ringMat = r.matBossP2
 		}
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.discMesh,
@@ -1686,10 +1694,19 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		innerR := snap.Boss.TelegraphRadius * (0.18 + 0.82*snap.Boss.TelegraphProgress)
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.thinRingMesh,
-			Material:  r.matBossGold,
+			Material:  ringMat,
 			Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.TelegraphX, Y: 0.10, Z: snap.Boss.TelegraphZ}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: innerR, Y: innerR, Z: 1})),
 			Blend:     toonchar.EnvAdditive,
 		})
+		// Shockwave donut inner safe-zone marker (4.2m safe circle around Boss).
+		if snap.Boss.TelegraphKind == protocol.TelegraphShockwave {
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      r.thinRingMesh,
+				Material:  r.matHealFX,
+				Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.TelegraphX, Y: 0.11, Z: snap.Boss.TelegraphZ}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 4.2, Y: 4.2, Z: 1})),
+				Blend:     toonchar.EnvAdditive,
+			})
+		}
 	}
 
 	// Encounter Adds & Open-World Monsters (Kiln-sculpted Slimes, Ruin Stalkers, Abyss Mages, World Elites).

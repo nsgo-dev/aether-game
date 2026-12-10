@@ -86,19 +86,25 @@ type ClassCatalog struct {
 	Classes []ClassDef `yaml:"classes"`
 }
 
-// EncounterDef defines one playable dungeon wing, its boss, loot table, and optional Add waves.
+// EncounterDef defines one playable dungeon or raid boss encounter, its loot table, and boss mechanics.
 type EncounterDef struct {
-	ID        string  `yaml:"id"`
-	Name      string  `yaml:"name"`
-	BossID    string  `yaml:"bossID"`
-	BossName  string  `yaml:"bossName"`
-	BossMaxHP float64 `yaml:"bossMaxHP"`
-	LootTable string  `yaml:"lootTable"`
-	Theme     string  `yaml:"theme"`
-	HasAdds   bool    `yaml:"hasAdds"`
-	AddName   string  `yaml:"addName"`
-	AddMaxHP  float64 `yaml:"addMaxHP"`
-	AddCount  int     `yaml:"addCount"`
+	ID            string  `yaml:"id"`
+	Name          string  `yaml:"name"`
+	BossID        string  `yaml:"bossID"`
+	BossName      string  `yaml:"bossName"`
+	BossMaxHP     float64 `yaml:"bossMaxHP"`
+	LootTable     string  `yaml:"lootTable"`
+	Theme         string  `yaml:"theme"`
+	HasAdds       bool    `yaml:"hasAdds"`
+	AddName       string  `yaml:"addName"`
+	AddMaxHP      float64 `yaml:"addMaxHP"`
+	AddCount      int     `yaml:"addCount"`
+	IsRaid        bool    `yaml:"isRaid,omitempty"`
+	PartySize     int     `yaml:"partySize,omitempty"`
+	RaidBossIdx   int     `yaml:"raidBossIdx,omitempty"`
+	EnrageSec     int     `yaml:"enrageSec,omitempty"`
+	HasTankBuster bool    `yaml:"hasTankBuster,omitempty"`
+	HasShockwave  bool    `yaml:"hasShockwave,omitempty"`
 }
 
 // EncounterCatalog is the root document of encounters.yaml.

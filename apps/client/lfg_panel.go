@@ -71,10 +71,11 @@ type dungeonDiffMeta struct {
 	accent  core.Color
 }
 
-var dungeonDiffMetas = [3]dungeonDiffMeta{
+var dungeonDiffMetas = [4]dungeonDiffMeta{
 	{diff: 0, label: "普通", tag: "1.0×", hpMult: 1.0, rewMult: 1.0, accent: core.RGB(0x15803d)},
-	{diff: 1, label: "英雄", tag: "1.5×", hpMult: 1.5, rewMult: 1.5, accent: core.RGB(0x1d4ed8)},
-	{diff: 2, label: "史诗 M+", tag: "2.2×", hpMult: 2.2, rewMult: 2.25, accent: core.RGB(0x7e22ce)},
+	{diff: 1, label: "英雄", tag: "1.5×", hpMult: 1.5, rewMult: 1.55, accent: core.RGB(0x1d4ed8)},
+	{diff: 2, label: "史诗", tag: "2.2×", hpMult: 2.2, rewMult: 2.25, accent: core.RGB(0x7e22ce)},
+	{diff: 3, label: "史诗 M+", tag: "2.8×+", hpMult: 2.8, rewMult: 3.10, accent: core.RGB(0xb45309)},
 }
 
 func formatClearTime(sec uint16) string {
@@ -109,12 +110,19 @@ func dungeonWingDisplayName(wing uint8) string {
 	if int(wing) < len(dungeonWingMetas) {
 		return dungeonWingMetas[wing].title
 	}
+	if wing >= data.RaidWingStart && int(wing-data.RaidWingStart) < len(data.RaidBosses) {
+		bm := data.RaidBosses[wing-data.RaidWingStart]
+		return fmt.Sprintf("%s · %s (%d/3)", data.RaidName, bm.Name, bm.BossIdx+1)
+	}
 	return dungeonWingMetas[0].title
 }
 
 func dungeonWingShortName(wing uint8) string {
 	if int(wing) < len(dungeonWingMetas) {
 		return dungeonWingMetas[wing].shortName
+	}
+	if wing >= data.RaidWingStart && int(wing-data.RaidWingStart) < len(data.RaidBosses) {
+		return data.RaidBosses[wing-data.RaidWingStart].Name
 	}
 	return dungeonWingMetas[0].shortName
 }
@@ -172,6 +180,7 @@ func (a *clientApp) startDungeonQueue(sel int, diff uint8) {
 
 func (a *clientApp) openRandomDungeonFinder() {
 	a.closeAllModals()
+	a.lfgTab.Set(0)
 	a.lfgSelected.Set(lfgSelectRandom)
 	a.lfgOpen.Set(true)
 }
@@ -269,51 +278,56 @@ func (a *clientApp) lfgModal() core.Node {
 		}
 	}
 
-	diffBtns := make([]core.Node, len(dungeonDiffMetas))
-	for i, dm := range dungeonDiffMetas {
-		d := dm
-		diffBtns[i] = base.Button{
-			TestID:  fmt.Sprintf("lfg-diff-%d", d.diff),
-			OnPress: func(core.PressEvent) { a.lfgDifficulty.Set(d.diff) },
-			StyleFunc: func() core.Style {
-				sel := a.lfgDifficulty.Get() == d.diff
-				bg := aeCreamCard
-				border := aeCreamBorder
-				bw := core.Points(1)
-				if sel {
-					bg = aeCreamSelBg
-					border = d.accent
-					bw = 1.8
-				}
-				return core.Style{
-					FlexGrow:     1,
-					Background:   bg,
-					BorderWidth:  bw,
-					BorderColor:  border,
-					CornerRadius: 10,
-					Padding:      core.Symmetric(6, 10),
-					AlignItems:   core.AlignCenter,
-					Gap:          1,
-				}
-			},
-			Children: []core.Node{
-				core.Text{
-					Content: d.label,
-					StyleFunc: func() core.Style {
-						col := aeNavy
-						if a.lfgDifficulty.Get() == d.diff {
-							col = d.accent
-						}
-						return core.Style{Color: col, FontSize: 12.5, FontWeight: core.FontWeightBold}
+	makeDiffBtns := func(prefix string) []core.Node {
+		btns := make([]core.Node, len(dungeonDiffMetas))
+		for i, dm := range dungeonDiffMetas {
+			d := dm
+			btns[i] = base.Button{
+				TestID:  fmt.Sprintf("%s-%d", prefix, d.diff),
+				OnPress: func(core.PressEvent) { a.lfgDifficulty.Set(d.diff) },
+				StyleFunc: func() core.Style {
+					sel := a.lfgDifficulty.Get() == d.diff
+					bg := aeCreamCard
+					border := aeCreamBorder
+					bw := core.Points(1)
+					if sel {
+						bg = aeCreamSelBg
+						border = d.accent
+						bw = 1.8
+					}
+					return core.Style{
+						FlexGrow:     1,
+						Background:   bg,
+						BorderWidth:  bw,
+						BorderColor:  border,
+						CornerRadius: 10,
+						Padding:      core.Symmetric(5, 8),
+						AlignItems:   core.AlignCenter,
+						Gap:          1,
+					}
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: d.label,
+						StyleFunc: func() core.Style {
+							col := aeNavy
+							if a.lfgDifficulty.Get() == d.diff {
+								col = d.accent
+							}
+							return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
+						},
+					},
+					core.Text{
+						Content: "首领 " + d.tag,
+						Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 9.5},
 					},
 				},
-				core.Text{
-					Content: "首领 " + d.tag,
-					Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10},
-				},
-			},
+			}
 		}
+		return btns
 	}
+	diffBtns := makeDiffBtns("lfg-diff")
+	raidDiffBtns := makeDiffBtns("raid-diff")
 
 	// Featured Random Dungeon card at top of left column.
 	randomCard := base.Button{
@@ -489,15 +503,10 @@ func (a *clientApp) lfgModal() core.Node {
 							ContentFunc: func() string {
 								prof := a.profileSig.Get()
 								diff := int(a.lfgDifficulty.Get())
-								if diff < 0 || diff >= 3 {
+								if diff < 0 || diff >= len(dungeonDiffMetas) {
 									diff = 0
 								}
-								clears := uint16(0)
-								best := uint16(0)
-								if prof != nil {
-									clears = prof.WingClears[idx][diff]
-									best = prof.WingBestSec[idx][diff]
-								}
+								clears, best := wingClearStats(prof, idx, diff)
 								if clears == 0 {
 									return fmt.Sprintf("%s：尚未通关", dungeonDifficultyLabel(uint8(diff)))
 								}
@@ -888,11 +897,12 @@ func (a *clientApp) lfgModal() core.Node {
 	rightCol := core.View{
 		Style: core.Style{FlexGrow: 1, Gap: 9},
 		Children: []core.Node{
-			// 3-tier difficulty selector
+			// 4-tier difficulty selector + Mythic+ Keystone & Affix bar
 			core.View{
-				Style:    core.Style{Direction: core.Row, Gap: 8},
+				Style:    core.Style{Direction: core.Row, Gap: 6},
 				Children: diffBtns,
 			},
+			a.mythicPlusKeyBar(),
 			core.Show{
 				When: func() bool { return a.lfgSelected.Get() == lfgSelectRandom },
 				Then: func(*core.Scope) core.Node { return randomDetailPane },
@@ -1016,7 +1026,7 @@ func (a *clientApp) lfgModal() core.Node {
 		},
 	}
 
-	body := core.View{
+	dungeonTabBody := core.View{
 		Style: core.Style{Direction: core.Row, Gap: 15},
 		Children: []core.Node{
 			leftCol,
@@ -1024,17 +1034,40 @@ func (a *clientApp) lfgModal() core.Node {
 		},
 	}
 
+	body := core.Show{
+		When: func() bool { return a.lfgTab.Get() == 0 },
+		Then: func(*core.Scope) core.Node { return dungeonTabBody },
+		Else: func(*core.Scope) core.Node {
+			return core.Show{
+				When: func() bool { return a.lfgTab.Get() == 1 },
+				Then: func(*core.Scope) core.Node { return a.raidTabView(raidDiffBtns) },
+				Else: func(*core.Scope) core.Node { return a.instanceProgressTabView() },
+			}
+		},
+	}
+
 	return a.creamPanelWindow(
 		"lfg", "lfg-modal", "lfg-titlebar", "lfg-close",
-		"副本秘境 · 随机匹配",
+		"副本秘境 · 地下城与团队副本",
 		func() string {
-			if a.lfgSelected.Get() == lfgSelectRandom {
-				return "随机秘境智能匹配 5 人铁三角阵容，通关享额外金币、经验与星辉结晶"
+			switch a.lfgTab.Get() {
+			case 1:
+				return "「星穹深渊圣殿」10 人团队副本 · 2 坦 / 2 奶 / 6 攻 · 三首领连续开荒与每周宝库"
+			case 2:
+				return "查看五人地下城 4 难度速通纪录、M+ 最高钥石层数与团队副本每周进度锁"
+			default:
+				if a.lfgSelected.Get() == lfgSelectRandom {
+					return "随机五人地下城智能匹配铁三角阵容 · 支持普通/英雄/史诗/M+ 词缀挑战"
+				}
+				return "选择五人地下城与难度（普通 / 英雄 / 史诗 / M+），立即满编挑战或加入队列"
 			}
-			return "选择指定秘境与难度，立即挑战或加入 5 人组队匹配队列"
 		},
-		nil,
-		796, 545, core.Point{},
+		[]creamTabSpec{
+			{testID: "lfg-tab-0", label: "五人地下城", active: func() bool { return a.lfgTab.Get() == 0 }, onTap: func() { a.lfgTab.Set(0) }},
+			{testID: "lfg-tab-1", label: "团队副本", active: func() bool { return a.lfgTab.Get() == 1 }, onTap: func() { a.lfgTab.Set(1) }},
+			{testID: "lfg-tab-2", label: "副本进度", active: func() bool { return a.lfgTab.Get() == 2 }, onTap: func() { a.lfgTab.Set(2) }},
+		},
+		820, 565, core.Point{},
 		func() { a.lfgOpen.Set(false) },
 		body,
 	)

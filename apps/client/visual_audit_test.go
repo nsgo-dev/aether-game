@@ -2530,3 +2530,143 @@ func TestCaptureQuestSystemAudit(t *testing.T) {
 	stepFrames(8)
 	savePNG("04_quest_log_world_bounties")
 }
+
+// TestCaptureInstanceSystemAudit captures real macOS Metal screenshots of the
+// complete Instance System: 5-Player Dungeons with 4 Difficulties & M+ Keystones/Affixes,
+// 10-Player Raid ("星穹深渊圣殿") 3-Boss Hub, Weekly Lockout/Progress Matrix,
+// and live 10-Player Raid 3D Combat with Boss Mechanics & 2-Group Raid Frames.
+func TestCaptureInstanceSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_INSTANCE_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_INSTANCE_AUDIT_DIR to capture live Instance System visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	saveDir := t.TempDir()
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	store := localProgressionStore(appOptions{saveDir: saveDir})
+	prof, err := progression.NewProfile(bundle, "星澜", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	// Seed realistic mid-week clears so Progress Matrix & Raid Lockout cards display rich live data.
+	prof.SetKeystoneLevel(9)
+	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffNormal, 0, 46)
+	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffMythicPlus, 9, 98)
+	prof.RecordInstanceClear(bundle.EncounterByIndex(1), data.DiffHeroic, 0, 62)
+	prof.RecordInstanceClear(bundle.EncounterByIndex(3), data.DiffNormal, 0, 84) // Raid Boss 1/3 defeated!
+	if err := store.Save(prof.Snapshot()); err != nil {
+		t.Fatalf("store.Save: %v", err)
+	}
+	if closer, ok := store.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
+
+	var (
+		state   *clientApp
+		uiScope *core.Scope
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		uiScope = cx
+		state, node = newApp(cx, appOptions{
+			room:       "instance-system-audit",
+			name:       "星澜",
+			classIdx:   0,
+			fillBots:   true,
+			startInHub: true,
+			saveDir:    saveDir,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return state.hasSnap && state.hasLastProfile && state.session != nil && p != nil && p.InstanceProgress != nil
+	}, "initial hub + InstanceProgress sync")
+
+	// 1. Instance Hub Tab 0 (五人地下城): Wing 1 selected at Mythic+ (+9 with all 3 affixes!).
+	postUI(func() {
+		state.lfgTab.Set(0)
+		state.lfgSelected.Set(1)
+		state.lfgDifficulty.Set(data.DiffMythicPlus)
+		state.lfgKeyLevel.Set(9)
+		state.lfgOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("01_instance_hub_5p_mplus")
+
+	// 2. Instance Hub Tab 1 (团队副本): 10-player Raid "星穹深渊圣殿" with Boss 1/3 defeated & mechanic tags.
+	postUI(func() {
+		state.lfgDifficulty.Set(data.DiffNormal)
+		state.lfgTab.Set(1)
+	})
+	stepFrames(8)
+	savePNG("02_instance_hub_10p_raid")
+
+	// 3. Instance Hub Tab 2 (副本进度): Weekly Raid Lockout, Dungeon Vault, and 4-difficulty Matrix.
+	postUI(func() { state.lfgTab.Set(2) })
+	stepFrames(8)
+	savePNG("03_instance_hub_progress_lockout")
+
+	// 4. Enter 10-Player Raid Boss 2 ("霜焰双子") live in 3D Metal and capture 10-man Raid combat + Boss bar!
+	postUI(func() { state.lfgOpen.Set(false) })
+	_ = state.session.SendCommand(protocol.Command{
+		Kind: protocol.CmdInstanceAction,
+		Arg:  protocol.InstanceActEnterRaidBase + 1*4 + data.DiffHeroic,
+	})
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		return vm.zone == protocol.ZoneDungeon && vm.isRaid && vm.raidBossIdx == 1 && len(vm.partyMembers) == 10
+	}, "entering 10-player Raid Boss 2")
+	// Step combat until Boss starts a real mechanic cast (Tank Buster / Void Bolt / Nova).
+	for range 120 {
+		app.Advance(time.Second / 30)
+		time.Sleep(12 * time.Millisecond)
+		if state.hud.Get().bossCast != "" {
+			break
+		}
+	}
+	state.camDist = 11.5
+	state.camPitch = 0.34
+	stepFrames(5)
+	savePNG("04_live_10man_raid_combat")
+}

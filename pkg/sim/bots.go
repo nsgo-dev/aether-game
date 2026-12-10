@@ -17,9 +17,71 @@ func botPeerForClass(classIdx uint8) netplay.PeerID {
 	return BotPeerBase + netplay.PeerID(classIdx+1)
 }
 
-// syncBots ensures the encounter maintains either the leader's custom-formed
-// party companions (when Party.Active && len(Party.Members) > 0) or a default
-// 3-role trinity (Tank/Healer/DPS) when fillBots is enabled in a dungeon.
+type raidBotPreset struct {
+	name   string
+	class  uint8
+	gender uint8
+	hair   uint8
+	outfit uint8
+}
+
+var raidBotRoster = []raidBotPreset{
+	{name: "诺艾尔", class: 0, gender: protocol.GenderFemale, hair: 0, outfit: 0},
+	{name: "铁砧", class: 0, gender: protocol.GenderMale, hair: 1, outfit: 1},
+	{name: "芭芭拉", class: 1, gender: protocol.GenderFemale, hair: 1, outfit: 2},
+	{name: "白芷", class: 1, gender: protocol.GenderFemale, hair: 3, outfit: 3},
+	{name: "莫娜", class: 2, gender: protocol.GenderFemale, hair: 2, outfit: 4},
+	{name: "岚雀", class: 2, gender: protocol.GenderFemale, hair: 4, outfit: 5},
+	{name: "绯音", class: 2, gender: protocol.GenderFemale, hair: 5, outfit: 1},
+	{name: "星语", class: 2, gender: protocol.GenderFemale, hair: 6, outfit: 2},
+	{name: "刻晴", class: 2, gender: protocol.GenderFemale, hair: 7, outfit: 3},
+	{name: "霜刃", class: 2, gender: protocol.GenderMale, hair: 0, outfit: 4},
+}
+
+func (w *World) syncRaidOrFiveManBots(targetTanks, targetHealers, targetDPS int) {
+	var curRole [3]int
+	for _, p := range w.players {
+		if !p.isBot {
+			curRole[p.classIdx%3]++
+		}
+	}
+	need := [3]int{
+		max(0, targetTanks-curRole[0]),
+		max(0, targetHealers-curRole[1]),
+		max(0, targetDPS-curRole[2]),
+	}
+	want := make(map[netplay.PeerID]bool, targetTanks+targetHealers+targetDPS)
+	slot := 0
+	for _, preset := range raidBotRoster {
+		c := preset.class % 3
+		if need[c] <= 0 {
+			continue
+		}
+		need[c]--
+		botID := BotPeerBase + netplay.PeerID(20+slot)
+		slot++
+		want[botID] = true
+		if cur, exists := w.players[botID]; !exists || cur.name != preset.name || cur.classIdx != c {
+			delete(w.players, botID)
+			ap := protocol.DefaultAppearance(c)
+			ap.HairColor = preset.hair
+			ap.OutfitColor = preset.outfit
+			_ = w.addParticipant(botID, preset.name, c, preset.gender, ap, true)
+		}
+	}
+	for id, p := range w.players {
+		if p.isBot && !want[id] {
+			delete(w.players, id)
+			if w.boss.targetPeer == id {
+				w.boss.targetPeer = 0
+			}
+		}
+	}
+}
+
+// syncBots ensures the encounter maintains either a 10-player Raid roster (2T/2H/6D),
+// a 5-player Dungeon Trinity roster (1T/1H/3D), custom formed party companions,
+// or the default 3-role solo Trinity companions.
 func (w *World) syncBots() {
 	if w.HumanCount() == 0 || w.zone != protocol.ZoneDungeon {
 		for id, p := range w.players {
@@ -30,6 +92,12 @@ func (w *World) syncBots() {
 				}
 			}
 		}
+		return
+	}
+
+	// 10-Player Raid ("星穹深渊圣殿"): automatically fill full 2T / 2H / 6D Raid roster!
+	if w.currentEncounter().IsRaid {
+		w.syncRaidOrFiveManBots(2, 2, 6)
 		return
 	}
 
@@ -63,6 +131,12 @@ func (w *World) syncBots() {
 				}
 			}
 		}
+		return
+	}
+
+	// Direct 5-Player Dungeon entry (from Dungeon Finder UI): fill full 1T / 1H / 3D party!
+	if w.forceFiveMan {
+		w.syncRaidOrFiveManBots(1, 1, 3)
 		return
 	}
 
@@ -118,17 +192,25 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 	}
 
 	in := protocol.Input{TargetID: BossEntityID}
-	// AI DPS prioritizes shattering active Frost Crystals to strip the boss's 50% frost shield.
+	// AI DPS prioritizes shattering Explosive Orbs first, then Frost Crystals / Shield Adds.
 	if p.classIdx == 2 {
 		for _, a := range w.adds {
-			if a.sheet.Value("health") > 0 {
+			if a.explosiveTicks > 0 && a.sheet.Value("health") > 0 {
 				in.TargetID = a.entityID
 				break
 			}
 		}
+		if in.TargetID == BossEntityID {
+			for _, a := range w.adds {
+				if a.sheet.Value("health") > 0 {
+					in.TargetID = a.entityID
+					break
+				}
+			}
+		}
 	}
 
-	// 1. High-priority mechanic positioning: dodge red Nova circle or soak gold Stack circle.
+	// 1. High-priority mechanic positioning: dodge red Nova circle, soak gold Stack circle, or tuck inside Shockwave safe ring.
 	if w.boss.castKind == bossCastSolarNova && w.boss.castTotal > 0 {
 		dx := p.x - w.boss.telegraphX
 		dz := p.z - w.boss.telegraphZ
@@ -148,6 +230,14 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 		dz := w.boss.telegraphZ - p.z
 		dist := float32(math.Hypot(float64(dx), float64(dz)))
 		if dist > bossStackRadius*0.55 {
+			in.MoveX = dx
+			in.MoveZ = dz
+		}
+	} else if w.boss.castKind == bossCastShockwave && w.boss.castTotal > 0 {
+		dx := w.boss.x - p.x
+		dz := w.boss.z - p.z
+		dist := float32(math.Hypot(float64(dx), float64(dz)))
+		if dist >= bossShockwaveInnerR-0.4 && dist <= bossShockwaveOuterR+0.5 {
 			in.MoveX = dx
 			in.MoveZ = dz
 		}
@@ -187,11 +277,19 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 	moving := math.Hypot(float64(in.MoveX), float64(in.MoveZ)) > 0.05
 
 	switch p.classIdx {
-	case 0: // Tank rotation: interrupt Void Bolt > Taunt if boss targets someone else > Shield when low/stacking > Shield Slam
+	case 0: // Tank rotation: interrupt Void Bolt > Defensive CD on Tank Buster > Tank Swap Taunt > Shield Slam
+		needTankSwap := false
+		if curTgt, ok := w.players[w.boss.targetPeer]; ok && curTgt.peerID != p.peerID {
+			if curTgt.classIdx != 0 || curTgt.sheet.HasTag("status.debuff.sunder") {
+				needTankSwap = true
+			}
+		}
 		if w.boss.castKind == bossCastVoidBolt && distBoss <= 4.6 && w.botSkillReady(p, 3) {
 			in.CastSlot = 4 // Disrupt Bash
-		} else if w.boss.targetPeer != 0 && w.boss.targetPeer != p.peerID && w.botSkillReady(p, 1) {
-			in.CastSlot = 2 // Taunt Roar
+		} else if (w.boss.castKind == bossCastTankBuster && w.boss.castTargetPeer == p.peerID) && w.botSkillReady(p, 2) {
+			in.CastSlot = 3 // Aegis Ward defensive for Tank Buster
+		} else if needTankSwap && w.botSkillReady(p, 1) {
+			in.CastSlot = 2 // Taunt Roar (aggro recovery or Raid tank swap!)
 		} else if (p.sheet.Value("health")/p.classDef.MaxHealth < 0.70 || w.boss.castKind == bossCastStack) && w.botSkillReady(p, 2) {
 			in.CastSlot = 3 // Aegis Ward
 		} else if distBoss <= 4.4 && w.botSkillReady(p, 0) {

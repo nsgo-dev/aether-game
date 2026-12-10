@@ -97,6 +97,19 @@ const (
 	CmdShopAction       uint8 = 40 // Arg = ShopAct* sub-action (buy-x5/sell-slot/buyback/sell-junk)
 	CmdTrainerAction    uint8 = 41 // Arg = TrainerAct* sub-action (upgrade-skill/upgrade-all/talent/bless/switch-class)
 	CmdQuestAction      uint8 = 42 // Arg = QuestAct* sub-action (accept/abandon/claim/track/talk/batch/refresh/daily-bonus)
+	CmdInstanceAction   uint8 = 43 // Arg = InstanceAct* sub-action (enter-5p/enter-raid/resume/next-boss/reset/vault/key-level)
+)
+
+// Sub-action arguments for CmdInstanceAction.
+const (
+	InstanceActEnterDungeonBase    uint8 = 0  // 0..11 -> enter 5-player dungeon: wing*4 + diff (wing 0..2, diff 0..3)
+	InstanceActEnterRaidBase       uint8 = 20 // 20..31 -> enter 10-player raid boss: bossIdx*4 + diff (boss 0..2, diff 0..3)
+	InstanceActEnterRaidResumeBase uint8 = 40 // 40..43 -> resume 10-player raid at first undefeated boss on diff 0..3
+	InstanceActNextBoss            uint8 = 50 // advance inside active Raid to the next sequential boss
+	InstanceActResetRaid           uint8 = 51 // reset weekly 10-player Raid lockout progress to 0/3
+	InstanceActClaimRaidChest      uint8 = 52 // claim 3/3 weekly Raid full-clear vault chest
+	InstanceActClaimDungeonVault   uint8 = 53 // claim weekly 5-player Dungeon progress chest (3+ clears)
+	InstanceActSelectKeyBase       uint8 = 60 // 60..75 -> select M+ Keystone level (level = arg - 60, clamped 2..15)
 )
 
 // Sub-action arguments for CmdQuestAction.
@@ -278,31 +291,31 @@ const (
 	QueueStateReady     uint8 = 2
 )
 
-// PackQueueJoin packs (wing 0..2 or QueueWingRandom=3, diff 0..2, roleMask 1..7)
-// into a single CmdQueueAction.Arg byte (0..83).
+// PackQueueJoin packs (wing 0..2 or QueueWingRandom=3, diff 0..3, roleMask 1..7)
+// into a single CmdQueueAction.Arg byte (0..111).
 func PackQueueJoin(wing, diff, roleMask uint8) uint8 {
 	if wing > QueueWingRandom {
 		wing = QueueWingRandom
 	}
-	if diff > 2 {
+	if diff > 3 {
 		diff = 0
 	}
 	mask := roleMask & 0x07
 	if mask == 0 {
 		mask = QueueRoleDPS
 	}
-	return (wing*3+diff)*7 + (mask - 1)
+	return (wing*4+diff)*7 + (mask - 1)
 }
 
-// UnpackQueueJoin decodes a packed join Arg (0..83) back into wing, difficulty, and roleMask.
+// UnpackQueueJoin decodes a packed join Arg (0..111) back into wing, difficulty, and roleMask.
 func UnpackQueueJoin(arg uint8) (wing, diff, roleMask uint8, ok bool) {
-	if arg >= 84 {
+	if arg >= 112 {
 		return 0, 0, 0, false
 	}
 	roleMask = (arg % 7) + 1
 	rem := arg / 7
-	diff = rem % 3
-	wing = rem / 3
+	diff = rem % 4
+	wing = rem / 4
 	return wing, diff, roleMask, true
 }
 
@@ -509,13 +522,16 @@ const (
 	BossFlagInterruptible uint8 = 1 << 0
 	BossFlagExposed       uint8 = 1 << 1
 	BossFlagShielded      uint8 = 1 << 2
+	BossFlagEnraged       uint8 = 1 << 3
 )
 
-// Telegraph kinds rendered on the dungeon floor.
+// Telegraph kinds rendered on the dungeon/raid floor.
 const (
-	TelegraphNone  uint8 = 0
-	TelegraphAvoid uint8 = 1 // Red circle: move out before detonation
-	TelegraphStack uint8 = 2 // Gold/cyan circle: stack together to split damage
+	TelegraphNone       uint8 = 0
+	TelegraphAvoid      uint8 = 1 // Red circle: move out before detonation
+	TelegraphStack      uint8 = 2 // Gold/cyan circle: stack together to split damage
+	TelegraphTankBuster uint8 = 3 // Crimson lock on Tank: defensive CD / tank swap
+	TelegraphShockwave  uint8 = 4 // Purple expanding ring: move inside safe inner ring
 )
 
 // Encounter lifecycle states.
@@ -672,6 +688,7 @@ type BossSnapshot struct {
 	TelegraphZ        float32
 	TelegraphRadius   float32
 	TelegraphProgress float32
+	EnrageSec         uint16 // remaining seconds until hard boss Enrage (0 = enraged/none)
 	Buffs             []BuffView
 }
 
@@ -779,6 +796,10 @@ type Snapshot struct {
 	Difficulty     uint8
 	EncounterState uint8
 	EncounterSec   float32
+	IsRaid         bool  // true when inside 10-player Raid instance
+	RaidBossIdx    uint8 // 0..2 sequential boss index inside Raid
+	KeystoneLevel  uint8 // 0 for Normal/Heroic/Mythic, 2..15 for Mythic+
+	AffixMask      uint8 // active Mythic+ affix bitmask
 	Boss           BossSnapshot
 	Adds           []AddSnapshot
 	Players        []PlayerSnapshot
@@ -905,6 +926,21 @@ type DungeonQueueView struct {
 	Matched      []PartyMemberView // up to 4 matched teammates
 }
 
+// InstanceProgressView summarizes authoritative 5-player Dungeon M+ records,
+// 10-player Raid weekly boss lockouts, and Weekly Instance Vault claims.
+type InstanceProgressView struct {
+	WingClearsMPlus     [3]uint16 // M+ clear counts for 5-player wings 0..2
+	WingBestMPlus       [3]uint16 // M+ fastest clear sec for 5-player wings 0..2
+	RaidBossMask        [4]uint8  // per-difficulty 3-bit mask of defeated Raid bosses (bits 0..2)
+	RaidClears          [4]uint16 // lifetime full/boss raid clears per difficulty
+	RaidLockoutID       uint32    // deterministic weekly raid lockout identifier
+	SelectedKeyLevel    uint8     // active M+ keystone level (2..15)
+	BestKeyLevel        uint8     // highest M+ keystone level cleared
+	WeeklyClears        uint8     // weekly instance clear counter toward Dungeon Vault (target 3)
+	RaidChestClaimed    bool      // true once 3/3 weekly Raid Vault chest is claimed
+	DungeonVaultClaimed bool      // true once weekly 5-player Dungeon Vault chest is claimed
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
 	Level               uint16
@@ -949,6 +985,7 @@ type ProfileUpdate struct {
 	BankGold            uint32
 	Buyback             []BuybackView
 	DailyBonusClaimed   bool
+	InstanceProgress    *InstanceProgressView
 }
 
 // EncodeJoin serializes a Join request.
@@ -1116,6 +1153,11 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = append(buf, m.Difficulty)
 	buf = append(buf, m.EncounterState)
 	buf = appendF32(buf, m.EncounterSec)
+	var instFlags uint8
+	if m.IsRaid {
+		instFlags |= 1 << 0
+	}
+	buf = append(buf, instFlags, m.RaidBossIdx, m.KeystoneLevel, m.AffixMask)
 
 	b := m.Boss
 	buf = binary.LittleEndian.AppendUint32(buf, b.EntityID)
@@ -1136,6 +1178,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = appendF32(buf, b.TelegraphZ)
 	buf = appendF32(buf, b.TelegraphRadius)
 	buf = appendF32(buf, b.TelegraphProgress)
+	buf = binary.LittleEndian.AppendUint16(buf, b.EnrageSec)
 	bossBuffs := b.Buffs
 	if len(bossBuffs) > MaxBossBuffs {
 		bossBuffs = bossBuffs[:MaxBossBuffs]
@@ -1296,6 +1339,20 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	if out.EncounterSec, err = r.readF32(); err != nil {
 		return Snapshot{}, err
 	}
+	instFlags, err := r.readU8()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	out.IsRaid = instFlags&(1<<0) != 0
+	if out.RaidBossIdx, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
+	if out.KeystoneLevel, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
+	if out.AffixMask, err = r.readU8(); err != nil {
+		return Snapshot{}, err
+	}
 
 	b := &out.Boss
 	if b.EntityID, err = r.readU32(); err != nil {
@@ -1354,6 +1411,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		return Snapshot{}, err
 	}
 	if b.TelegraphProgress, err = r.readF32(); err != nil {
+		return Snapshot{}, err
+	}
+	if b.EnrageSec, err = r.readU16(); err != nil {
 		return Snapshot{}, err
 	}
 	bbCount, err := r.readU8()
@@ -2043,6 +2103,31 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		dailyBonusFlag = 1
 	}
 	buf = append(buf, dailyBonusFlag)
+	if p.InstanceProgress == nil {
+		buf = append(buf, 0)
+	} else {
+		ip := p.InstanceProgress
+		ipFlag := uint8(1)
+		if ip.RaidChestClaimed {
+			ipFlag |= 2
+		}
+		if ip.DungeonVaultClaimed {
+			ipFlag |= 4
+		}
+		buf = append(buf, ipFlag)
+		for i := range 3 {
+			buf = binary.LittleEndian.AppendUint16(buf, ip.WingClearsMPlus[i])
+		}
+		for i := range 3 {
+			buf = binary.LittleEndian.AppendUint16(buf, ip.WingBestMPlus[i])
+		}
+		buf = append(buf, ip.RaidBossMask[:]...)
+		for i := range 4 {
+			buf = binary.LittleEndian.AppendUint16(buf, ip.RaidClears[i])
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, ip.RaidLockoutID)
+		buf = append(buf, ip.SelectedKeyLevel, ip.BestKeyLevel, ip.WeeklyClears)
+	}
 	return buf
 }
 
@@ -2565,6 +2650,49 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		return ProfileUpdate{}, err
 	}
 	out.DailyBonusClaimed = dailyBonusFlag != 0
+	ipFlag, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if ipFlag&1 != 0 {
+		ip := &InstanceProgressView{
+			RaidChestClaimed:    ipFlag&2 != 0,
+			DungeonVaultClaimed: ipFlag&4 != 0,
+		}
+		for i := range 3 {
+			if ip.WingClearsMPlus[i], err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+		}
+		for i := range 3 {
+			if ip.WingBestMPlus[i], err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+		}
+		for i := range 4 {
+			if ip.RaidBossMask[i], err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+		}
+		for i := range 4 {
+			if ip.RaidClears[i], err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+		}
+		if ip.RaidLockoutID, err = r.readU32(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if ip.SelectedKeyLevel, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if ip.BestKeyLevel, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if ip.WeeklyClears, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		out.InstanceProgress = ip
+	}
 	return out, nil
 }
 

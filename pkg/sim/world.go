@@ -62,6 +62,8 @@ const (
 	bossCastSolarNova
 	bossCastVoidBolt
 	bossCastStack
+	bossCastTankBuster
+	bossCastShockwave
 )
 
 type playerState struct {
@@ -148,24 +150,27 @@ type bossState struct {
 	fixatePeer     netplay.PeerID
 	fixateTicks    int
 	lastBurnSource netplay.PeerID
+	enraged        bool
+	explosiveCD    int
 }
 
 type addState struct {
-	entityID      uint32
-	kind          uint8
-	level         uint8
-	name          string
-	x, y, z       float32
-	maxHP         float64
-	sheet         *stats.Sheet
-	element       uint8
-	elementTicks  int
-	pulseCooldown int
-	shieldsBoss   bool
-	xp            int
-	gold          int
-	shards        int
-	rewardClaimed bool
+	entityID       uint32
+	kind           uint8
+	level          uint8
+	name           string
+	x, y, z        float32
+	maxHP          float64
+	sheet          *stats.Sheet
+	element        uint8
+	elementTicks   int
+	pulseCooldown  int
+	explosiveTicks int // >0 for ticking Mythic/Raid Explosive Orbs
+	shieldsBoss    bool
+	xp             int
+	gold           int
+	shards         int
+	rewardClaimed  bool
 }
 
 type timedEvent struct {
@@ -186,8 +191,11 @@ type World struct {
 	encounterState uint8
 	resetTicks     int
 	fillBots        bool
+	forceFiveMan    bool
 	activeRandomRun bool
 	activeRandomCTA bool
+	keystoneLevel   uint8
+	affixMask       uint8
 	bundle          *data.Bundle
 	terrain        *world3d.Heightmap
 	store          progression.Store
@@ -234,25 +242,24 @@ func NewWorld(roomID uint64, tickRate int) (*World, error) {
 }
 
 func (w *World) difficultyHPScale() float64 {
-	switch w.difficulty {
-	case 1:
-		return 1.5
-	case 2:
-		return 2.2
-	default:
-		return 1.0
+	mult := data.DifficultyByID(w.difficulty).HPMult
+	if w.difficulty == data.DiffMythicPlus && w.keystoneLevel > 2 {
+		mult *= 1.0 + float64(w.keystoneLevel-2)*0.08
 	}
+	return mult
 }
 
 func (w *World) difficultyDamageScale() float64 {
-	switch w.difficulty {
-	case 1:
-		return 1.25
-	case 2:
-		return 1.55
-	default:
-		return 1.0
+	mult := data.DifficultyByID(w.difficulty).DamageMult
+	if w.difficulty == data.DiffMythicPlus && w.keystoneLevel > 2 {
+		mult *= 1.0 + float64(w.keystoneLevel-2)*0.05
 	}
+	if w.boss.enraged {
+		mult *= 2.0
+	} else if w.boss.phase >= 3 && w.affixMask&data.AffixEnrage != 0 {
+		mult *= 1.30
+	}
+	return mult
 }
 
 func (w *World) bossScaledMaxHP() float64 {
@@ -1767,8 +1774,28 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 	}
 
 	enc := w.currentEncounter()
-	// Transition to Phase 2 at <= 50% HP.
-	if w.boss.phase == 1 && hp <= w.bossScaledMaxHP()*0.5 {
+	// Hard Enrage check when fight exceeds the difficulty enrage limit.
+	if !w.boss.enraged {
+		elapsed := float64(w.encounterTicks) / float64(max(1, w.tickRate))
+		if elapsed >= w.bossEnrageLimitSec() {
+			w.boss.enraged = true
+			w.emitEvent(protocol.CombatEvent{
+				Kind:     protocol.EventPhaseChange,
+				TargetID: BossEntityID,
+				ToX:      w.boss.x,
+				ToZ:      w.boss.z,
+				Value:    99,
+				Label:    "首领狂暴！全额伤害翻倍！",
+			})
+		}
+	}
+
+	// Phase 1 -> Phase 2 transition (65% HP on Raid/Heroic+, 50% HP on Normal 5-man).
+	p2Ratio := 0.50
+	if enc.IsRaid || w.difficulty >= data.DiffHeroic {
+		p2Ratio = 0.65
+	}
+	if w.boss.phase == 1 && hp <= w.bossScaledMaxHP()*p2Ratio {
 		w.boss.phase = 2
 		phaseLabel := "Phase 2: Convergence"
 		if enc.HasAdds {
@@ -1783,6 +1810,37 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 			Value:    2,
 			Label:    phaseLabel,
 		})
+	}
+
+	// Phase 2 -> Phase 3 Final Stand transition at <= 30% HP (Heroic+/Raid/Mythic+).
+	if w.boss.phase == 2 && hp <= w.bossScaledMaxHP()*0.30 && (enc.IsRaid || w.difficulty >= data.DiffHeroic) {
+		w.boss.phase = 3
+		p3Label := "阶段三：终焉爆发！"
+		if w.affixMask&data.AffixEnrage != 0 {
+			p3Label = "阶段三 · 词缀【狂暴】激活！"
+		}
+		w.emitEvent(protocol.CombatEvent{
+			Kind:     protocol.EventPhaseChange,
+			TargetID: BossEntityID,
+			ToX:      w.boss.x,
+			ToZ:      w.boss.z,
+			Value:    3,
+			Label:    p3Label,
+		})
+		if w.difficulty >= data.DiffMythic || w.affixMask&data.AffixExplosive != 0 || (enc.IsRaid && enc.RaidBossIdx == 2) {
+			w.spawnExplosiveOrb()
+			w.boss.explosiveCD = w.secToTicks(11.0)
+		}
+	}
+
+	// Periodic Explosive Orbs on Mythic+ Explosive affix, Mythic P3, or Raid Final Boss P2+.
+	if w.boss.phase >= 2 && (w.affixMask&data.AffixExplosive != 0 || (enc.IsRaid && enc.RaidBossIdx == 2) || (w.difficulty >= data.DiffMythic && w.boss.phase >= 3)) {
+		if w.boss.explosiveCD > 0 {
+			w.boss.explosiveCD--
+		} else {
+			w.spawnExplosiveOrb()
+			w.boss.explosiveCD = w.secToTicks(12.0)
+		}
 	}
 	w.stepAdds(peerIDs)
 
@@ -1814,6 +1872,11 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 			cdSec := bossAbilityP1Sec
 			if w.boss.phase == 2 {
 				cdSec = bossAbilityP2Sec
+			} else if w.boss.phase >= 3 {
+				cdSec = bossAbilityP2Sec * 0.80
+			}
+			if w.affixMask&data.AffixFortified != 0 {
+				cdSec *= 0.88
 			}
 			w.boss.abilityCooldown = w.secToTicks(cdSec)
 		}
@@ -1865,23 +1928,27 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 }
 
 func (w *World) startNextBossCast(peerIDs []netplay.PeerID, threatTarget *playerState) {
-	var next bossCastKind
+	enc := w.currentEncounter()
+	useTankBuster := enc.HasTankBuster && (enc.IsRaid || w.difficulty >= data.DiffHeroic)
+	useShockwave := enc.HasShockwave && (enc.IsRaid || w.difficulty >= data.DiffHeroic)
+
+	var seq []bossCastKind
 	if w.boss.phase == 1 {
-		if w.boss.abilityIndex%2 == 0 {
-			next = bossCastVoidBolt
+		if useTankBuster {
+			seq = []bossCastKind{bossCastTankBuster, bossCastVoidBolt, bossCastSolarNova}
 		} else {
-			next = bossCastSolarNova
+			seq = []bossCastKind{bossCastVoidBolt, bossCastSolarNova}
 		}
 	} else {
-		switch w.boss.abilityIndex % 3 {
-		case 0:
-			next = bossCastStack
-		case 1:
-			next = bossCastVoidBolt
-		default:
-			next = bossCastSolarNova
+		seq = []bossCastKind{bossCastStack, bossCastVoidBolt, bossCastSolarNova}
+		if useTankBuster {
+			seq = append(seq, bossCastTankBuster)
+		}
+		if useShockwave {
+			seq = append(seq, bossCastShockwave)
 		}
 	}
+	next := seq[w.boss.abilityIndex%len(seq)]
 	w.boss.abilityIndex++
 	w.boss.castKind = next
 	w.boss.castTicks = 0
@@ -1905,6 +1972,18 @@ func (w *World) startNextBossCast(peerIDs []netplay.PeerID, threatTarget *player
 		w.boss.telegraphZ = marked.z
 		w.boss.castTotal = w.secToTicks(bossStackCastSec)
 		w.boss.yaw = float32(math.Atan2(float64(marked.x-w.boss.x), float64(marked.z-w.boss.z)))
+
+	case bossCastTankBuster:
+		w.boss.castTargetPeer = threatTarget.peerID
+		w.boss.telegraphX = threatTarget.x
+		w.boss.telegraphZ = threatTarget.z
+		w.boss.castTotal = w.secToTicks(bossTankBusterCastSec)
+		w.boss.yaw = float32(math.Atan2(float64(threatTarget.x-w.boss.x), float64(threatTarget.z-w.boss.z)))
+
+	case bossCastShockwave:
+		w.boss.telegraphX = w.boss.x
+		w.boss.telegraphZ = w.boss.z
+		w.boss.castTotal = w.secToTicks(bossShockwaveCastSec)
 	}
 }
 
@@ -1982,6 +2061,47 @@ func (w *World) resolveBossCast(peerIDs []netplay.PeerID, fallback *playerState)
 			ToZ:      w.boss.telegraphZ,
 			Value:    int32(len(soaked)),
 			Label:    fmt.Sprintf("Stack x%d", len(soaked)),
+		})
+
+	case bossCastTankBuster:
+		victim := fallback
+		if p, ok := w.players[w.boss.castTargetPeer]; ok && p.sheet.Value("health") > 0 {
+			victim = p
+		}
+		if victim != nil {
+			w.damagePlayerFrom(victim, 76, w.boss.x, w.boss.z, "碎盾重击")
+			if eff, ok := w.bundle.Effects["sunder-armor"]; ok {
+				_, _ = victim.sheet.Apply("boss-tank-buster", eff)
+			}
+		}
+
+	case bossCastShockwave:
+		hitCount := 0
+		for _, id := range peerIDs {
+			p := w.players[id]
+			if p.sheet.Value("health") <= 0 {
+				continue
+			}
+			dx := p.x - w.boss.x
+			dz := p.z - w.boss.z
+			dist := float32(math.Hypot(float64(dx), float64(dz)))
+			// Expanding donut ring: inner circle (< 4.2m) and far outer edge (> 10.5m) are safe!
+			if dist >= bossShockwaveInnerR && dist <= bossShockwaveOuterR {
+				w.damagePlayerFrom(p, 56, w.boss.x, w.boss.z, "星穹冲击波")
+				if dist > 0.05 {
+					nx, nz := dx/dist, dz/dist
+					p.x, p.z = clampArena(p.x+nx*3.8, p.z+nz*3.8, w.arenaRadius-0.8)
+				}
+				hitCount++
+			}
+		}
+		w.emitEvent(protocol.CombatEvent{
+			Kind:     protocol.EventCastHit,
+			TargetID: BossEntityID,
+			ToX:      w.boss.x,
+			ToZ:      w.boss.z,
+			Value:    int32(hitCount),
+			Label:    "星穹冲击波",
 		})
 	}
 }
@@ -2266,6 +2386,9 @@ func (w *World) Snapshot() protocol.Snapshot {
 	if w.hasAliveAdds() {
 		bossFlags |= protocol.BossFlagShielded
 	}
+	if w.boss.enraged {
+		bossFlags |= protocol.BossFlagEnraged
+	}
 	enc := w.currentEncounter()
 	if w.boss.castTotal > 0 {
 		bossCastProg = float32(w.boss.castTicks) / float32(w.boss.castTotal)
@@ -2299,6 +2422,18 @@ func (w *World) Snapshot() protocol.Snapshot {
 			}
 			telegraphKind = protocol.TelegraphStack
 			telegraphRadius = bossStackRadius
+		case bossCastTankBuster:
+			bossCastName = "碎盾重击"
+			telegraphKind = protocol.TelegraphTankBuster
+			telegraphRadius = 2.6
+			if tgt, ok := w.players[w.boss.castTargetPeer]; ok {
+				w.boss.telegraphX = tgt.x
+				w.boss.telegraphZ = tgt.z
+			}
+		case bossCastShockwave:
+			bossCastName = "星穹冲击波"
+			telegraphKind = protocol.TelegraphShockwave
+			telegraphRadius = bossShockwaveOuterR
 		}
 	}
 
@@ -2362,6 +2497,10 @@ func (w *World) Snapshot() protocol.Snapshot {
 		Difficulty:     w.difficulty,
 		EncounterState: w.encounterState,
 		EncounterSec:   float32(w.encounterTicks) / float32(w.tickRate),
+		IsRaid:         enc.IsRaid,
+		RaidBossIdx:    uint8(enc.RaidBossIdx),
+		KeystoneLevel:  w.keystoneLevel,
+		AffixMask:      w.affixMask,
 		Boss: protocol.BossSnapshot{
 			EntityID:          BossEntityID,
 			X:                 w.boss.x,
@@ -2381,6 +2520,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			TelegraphZ:        w.boss.telegraphZ,
 			TelegraphRadius:   telegraphRadius,
 			TelegraphProgress: bossCastProg,
+			EnrageSec:         w.bossEnrageRemainingSec(),
 			Buffs:             w.collectBossBuffs(),
 		},
 		Adds:    adds,
@@ -2411,8 +2551,29 @@ func (w *World) spawnVanguardAdds() {
 		elem = protocol.ElementElectro
 		lvl = 7
 		baseHP = 185.0
+	case 3:
+		name = "深渊外庭卫兵"
+		kind = 2
+		elem = protocol.ElementPyro
+		lvl = 8
+		baseHP = 240.0
+	case 4:
+		name = "霜焰侍从"
+		kind = 3
+		elem = protocol.ElementCryo
+		lvl = 9
+		baseHP = 270.0
+	case 5:
+		name = "蚀星禁卫"
+		kind = 3
+		elem = protocol.ElementElectro
+		lvl = 10
+		baseHP = 300.0
 	}
 	scaledHP := math.Round(baseHP * w.difficultyHPScale())
+	if w.affixMask&data.AffixFortified != 0 {
+		scaledHP = math.Round(scaledHP * 1.35)
+	}
 	positions := [2][2]float32{{-5.6, -2.6}, {5.6, -2.6}}
 	for i, pos := range positions {
 		sh, err := newCombatSheet(scaledHP, 0, 1)
@@ -2446,6 +2607,9 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 		count = 2
 	}
 	scaledAddHP := math.Round(enc.AddMaxHP * w.difficultyHPScale())
+	if w.affixMask&data.AffixFortified != 0 {
+		scaledAddHP = math.Round(scaledAddHP * 1.35)
+	}
 	lvl := uint8(4 + w.encounterIdx*2)
 	for i := range count {
 		sh, err := newCombatSheet(scaledAddHP, 0, 1)
@@ -2519,6 +2683,13 @@ func (w *World) stepAdds(peerIDs []netplay.PeerID) {
 			if !a.rewardClaimed {
 				a.rewardClaimed = true
 				w.awardDungeonAddKill(a)
+			}
+			continue
+		}
+		if a.explosiveTicks > 0 {
+			a.explosiveTicks--
+			if a.explosiveTicks == 0 {
+				w.detonateExplosiveOrb(a, peerIDs)
 			}
 			continue
 		}

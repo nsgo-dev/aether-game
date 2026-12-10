@@ -60,9 +60,12 @@ var (
 		"Celestial Cataclysm": "天星陨落",
 	}
 	zhEncounterNames = map[string]string{
-		"Aether Spire":          "潮汐神殿 · 以太尖塔",
-		"Frostspire Sanctum":    "寒霜圣殿",
-		"Astral Citadel":        "星陨圣殿",
+		"Aether Spire":                      "潮汐神殿 · 以太尖塔",
+		"Frostspire Sanctum":                "寒霜圣殿",
+		"Astral Citadel":                    "星陨圣殿",
+		"Abyssal Sanctum - Warden":          "星穹深渊 · 外庭",
+		"Abyssal Sanctum - Frostfire Twins": "星穹深渊 · 冰火回廊",
+		"Abyssal Sanctum - Eclipse Emperor": "星穹深渊 · 星穹王座",
 		"Aether Sentinel":       "潮汐女妖 · 艾瑟琳",
 		"Glacial Sovereign":     "极寒主宰",
 		"Astral Arbiter":        "星穹裁决者",
@@ -680,6 +683,8 @@ func zhDifficultyByID(d uint8) string {
 		return "英雄"
 	case 2:
 		return "史诗"
+	case 3:
+		return "史诗 M+"
 	default:
 		return "普通"
 	}

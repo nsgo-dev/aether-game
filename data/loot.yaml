@@ -237,3 +237,93 @@ tables:
         weight: 1.0
       - item: astral-aegis-shield
         weight: 1.2
+  - name: boss-raid-warden
+    rolls:
+      min: 2
+      max: 2
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 8
+          max: 12
+    entries:
+      - item: aether-aegis-plate
+        weight: 2.0
+      - item: frostfang-pauldrons
+        weight: 2.0
+      - item: royal-tower-shield
+        weight: 2.0
+      - item: gem-ruby
+        weight: 1.8
+      - item: gem-topaz
+        weight: 1.8
+      - table: legendary-gear
+        weight: 1.8
+    pity:
+      - name: raid-warden-legendary
+        table: legendary-gear
+        guaranteeAt: 3
+        softFrom: 2
+        softStep: 1.8
+  - name: boss-raid-twins
+    rolls:
+      min: 2
+      max: 3
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 10
+          max: 14
+    entries:
+      - item: frostweave-mantle
+        weight: 2.0
+      - item: starforged-gauntlets
+        weight: 2.0
+      - item: celestial-codex
+        weight: 2.0
+      - item: gem-amethyst
+        weight: 2.0
+      - item: gem-diamond
+        weight: 1.6
+      - table: frost-legendary
+        weight: 2.0
+    pity:
+      - name: raid-twins-legendary
+        table: frost-legendary
+        guaranteeAt: 3
+        softFrom: 2
+        softStep: 1.8
+  - name: boss-raid-eclipse
+    rolls:
+      min: 2
+      max: 3
+    guaranteed:
+      - item: aether-shard
+        count:
+          min: 12
+          max: 18
+      - item: gem-diamond
+        count:
+          min: 1
+          max: 2
+    entries:
+      - item: astral-greatsword
+        weight: 2.2
+      - item: astral-plate
+        weight: 2.2
+      - item: astral-crown
+        weight: 2.0
+      - item: astral-greaves
+        weight: 2.0
+      - item: crown-of-eternity
+        weight: 1.8
+      - item: seraph-wings
+        weight: 1.8
+      - table: astral-legendary
+        weight: 2.5
+    pity:
+      - name: raid-eclipse-legendary
+        table: astral-legendary
+        guaranteeAt: 3
+        softFrom: 2
+        softStep: 2.0

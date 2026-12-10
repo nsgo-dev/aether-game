@@ -589,8 +589,34 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 		t.Fatalf("Snapshot.Adds AI fields round-trip failed: got=%+v", gotDrops.Adds)
 	}
 	pWant.Buyback = []protocol.BuybackView{{ItemID: "health-potion", Count: 3, Price: 36}}
+	pWant.InstanceProgress = &protocol.InstanceProgressView{
+		WingClearsMPlus:     [3]uint16{2, 1, 0},
+		WingBestMPlus:       [3]uint16{95, 118, 0},
+		RaidBossMask:        [4]uint8{0b111, 0b011, 0b001, 0},
+		RaidClears:          [4]uint16{3, 2, 1, 0},
+		RaidLockoutID:       48291,
+		SelectedKeyLevel:    7,
+		BestKeyLevel:        9,
+		WeeklyClears:        4,
+		RaidChestClaimed:    true,
+		DungeonVaultClaimed: false,
+	}
 	pGot3, err := protocol.DecodeProfile(protocol.EncodeProfile(pWant))
 	if err != nil || len(pGot3.Buyback) != 1 || pGot3.Buyback[0] != pWant.Buyback[0] {
 		t.Fatalf("Profile.Buyback round-trip failed: err=%v got=%+v", err, pGot3.Buyback)
+	}
+	if pGot3.InstanceProgress == nil || *pGot3.InstanceProgress != *pWant.InstanceProgress {
+		t.Fatalf("Profile.InstanceProgress round-trip failed: got=%+v want=%+v", pGot3.InstanceProgress, pWant.InstanceProgress)
+	}
+	want.IsRaid = true
+	want.RaidBossIdx = 2
+	want.KeystoneLevel = 9
+	want.AffixMask = 0b111
+	want.Boss.EnrageSec = 142
+	want.Boss.Flags |= protocol.BossFlagEnraged
+	want.Boss.TelegraphKind = protocol.TelegraphShockwave
+	gotRaidSnap, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(want))
+	if err != nil || !gotRaidSnap.IsRaid || gotRaidSnap.RaidBossIdx != 2 || gotRaidSnap.KeystoneLevel != 9 || gotRaidSnap.AffixMask != 0b111 || gotRaidSnap.Boss.EnrageSec != 142 || gotRaidSnap.Boss.TelegraphKind != protocol.TelegraphShockwave {
+		t.Fatalf("Snapshot Raid/M+ fields round-trip failed: err=%v got=%+v", err, gotRaidSnap)
 	}
 }

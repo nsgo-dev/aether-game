@@ -63,14 +63,16 @@ func AssignQueueRole(classIdx, roleMask, callToArms uint8) uint8 {
 }
 
 // RandomDungeonBonus computes the authoritative extra rewards for clearing a
-// Random Dungeon at diff (0=Normal, 1=Heroic, 2=Mythic), accounting for the
+// Random Dungeon at diff (0=Normal, 1=Heroic, 2=Mythic, 3=Mythic+), accounting for the
 // daily first-clear bonus (1.5x Gold/XP + 2 extra shards) and Call-to-Arms bonus.
 func RandomDungeonBonus(diff uint8, dailyFirst bool, callToArms bool) (gold, xp, shards int) {
-	switch diff % 3 {
+	switch diff % 4 {
 	case 1:
 		gold, xp, shards = 140, 140, 3
 	case 2:
 		gold, xp, shards = 220, 200, 5
+	case 3:
+		gold, xp, shards = 320, 280, 7
 	default:
 		gold, xp, shards = 80, 90, 2
 	}

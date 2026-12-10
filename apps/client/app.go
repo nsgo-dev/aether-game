@@ -67,6 +67,10 @@ type hudViewModel struct {
 	zone              uint8
 	encounterIdx      uint8
 	difficulty        uint8
+	isRaid            bool
+	raidBossIdx       uint8
+	keystoneLevel     uint8
+	affixMask         uint8
 	roomID            uint64
 	encounterState    uint8
 	encounterSec      float32
@@ -77,9 +81,12 @@ type hudViewModel struct {
 	bossElement       uint8
 	bossCast          string
 	bossProg          float32
+	bossTeleKind      uint8
 	bossInterruptible bool
 	bossExposed       bool
 	bossShielded      bool
+	bossEnraged       bool
+	bossEnrageSec     uint16
 	bossTargetName    string
 	targetName        string
 	targetLevel       uint8
@@ -244,8 +251,10 @@ type clientApp struct {
 	auctionVer      *core.Signal[int]
 	auctionMsg      *core.Signal[string]
 	lfgOpen          *core.Signal[bool]
+	lfgTab           *core.Signal[int] // 0=五人地下城, 1=团队副本, 2=副本进度
 	lfgSelected      *core.Signal[int] // -1 = Random Dungeon, 0..2 = Specific Wing
 	lfgDifficulty    *core.Signal[uint8]
+	lfgKeyLevel      *core.Signal[uint8]
 	lfgRoleTank      *core.Signal[bool]
 	lfgRoleHeal      *core.Signal[bool]
 	lfgRoleDPS       *core.Signal[bool]
@@ -561,8 +570,10 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		auctionVer:      core.NewSignal(cx, 0),
 		auctionMsg:      core.NewSignal(cx, ""),
 		lfgOpen:          core.NewSignal(cx, false),
+		lfgTab:           core.NewSignal(cx, 0),
 		lfgSelected:      core.NewSignal(cx, lfgSelectRandom),
 		lfgDifficulty:    core.NewSignal(cx, uint8(0)),
+		lfgKeyLevel:      core.NewSignal(cx, progression.MinKeystoneLevel),
 		lfgRoleTank:      core.NewSignal(cx, true),
 		lfgRoleHeal:      core.NewSignal(cx, false),
 		lfgRoleDPS:       core.NewSignal(cx, true),
@@ -814,16 +825,38 @@ func (a *clientApp) enterSelectedDungeon(wing, diff uint8) {
 	if int(wing) >= len(a.bundle.Encounters.Encounters) {
 		wing = 0
 	}
-	if diff > 2 {
-		diff = 0
+	if diff >= data.DifficultyCount {
+		diff = data.DifficultyCount - 1
 	}
 	a.wingCursor = wing
-	a.lfgSelected.Set(int(wing))
+	if wing < data.FivePlayerWingCount {
+		a.lfgSelected.Set(int(wing))
+	}
 	a.lfgDifficulty.Set(diff)
 	a.victoryDismissed.Set(false)
 	a.closeAllModals()
-	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: diff})
-	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: wing})
+	if wing >= data.RaidWingStart {
+		bossIdx := wing - data.RaidWingStart
+		_ = a.session.SendCommand(protocol.Command{
+			Kind: protocol.CmdInstanceAction,
+			Arg:  protocol.InstanceActEnterRaidBase + bossIdx*4 + diff,
+		})
+	} else {
+		_ = a.session.SendCommand(protocol.Command{
+			Kind: protocol.CmdInstanceAction,
+			Arg:  protocol.InstanceActEnterDungeonBase + wing*4 + diff,
+		})
+	}
+}
+
+func (a *clientApp) sendInstanceAction(arg uint8) {
+	if a.session == nil {
+		return
+	}
+	_ = a.session.SendCommand(protocol.Command{
+		Kind: protocol.CmdInstanceAction,
+		Arg:  arg,
+	})
 }
 
 func (a *clientApp) interactNearbyNPC() {
@@ -1502,6 +1535,10 @@ func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
 		}
 		p.Queue = &qv
 	}
+	if p.InstanceProgress != nil {
+		ip := *p.InstanceProgress
+		p.InstanceProgress = &ip
+	}
 	return p
 }
 
@@ -1647,6 +1684,12 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 			}
 		}
 	}
+	if (a.InstanceProgress == nil) != (b.InstanceProgress == nil) {
+		return false
+	}
+	if a.InstanceProgress != nil && *a.InstanceProgress != *b.InstanceProgress {
+		return false
+	}
 	return true
 }
 
@@ -1656,6 +1699,10 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.zone != b.zone ||
 		a.encounterIdx != b.encounterIdx ||
 		a.difficulty != b.difficulty ||
+		a.isRaid != b.isRaid ||
+		a.raidBossIdx != b.raidBossIdx ||
+		a.keystoneLevel != b.keystoneLevel ||
+		a.affixMask != b.affixMask ||
 		a.roomID != b.roomID ||
 		a.encounterState != b.encounterState ||
 		int(a.encounterSec) != int(b.encounterSec) ||
@@ -1663,6 +1710,9 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.bossMaxHP != b.bossMaxHP ||
 		a.bossName != b.bossName ||
 		a.bossPhase != b.bossPhase ||
+		a.bossTeleKind != b.bossTeleKind ||
+		a.bossEnraged != b.bossEnraged ||
+		a.bossEnrageSec != b.bossEnrageSec ||
 		a.bossElement != b.bossElement ||
 		a.bossCast != b.bossCast ||
 		int(a.bossProg*100) != int(b.bossProg*100) ||
@@ -1917,6 +1967,10 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		zone:              snap.Zone,
 		encounterIdx:      snap.EncounterIndex,
 		difficulty:        snap.Difficulty,
+		isRaid:            snap.IsRaid,
+		raidBossIdx:       snap.RaidBossIdx,
+		keystoneLevel:     snap.KeystoneLevel,
+		affixMask:         snap.AffixMask,
 		roomID:            snap.RoomID,
 		encounterState:    snap.EncounterState,
 		encounterSec:      snap.EncounterSec,
@@ -1927,9 +1981,12 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		bossElement:       snap.Boss.Element,
 		bossCast:          zhName(snap.Boss.CastName),
 		bossProg:          snap.Boss.CastProgress,
+		bossTeleKind:      snap.Boss.TelegraphKind,
 		bossInterruptible: snap.Boss.Flags&protocol.BossFlagInterruptible != 0,
 		bossExposed:       snap.Boss.Flags&protocol.BossFlagExposed != 0,
 		bossShielded:      snap.Boss.Flags&protocol.BossFlagShielded != 0,
+		bossEnraged:       snap.Boss.Flags&protocol.BossFlagEnraged != 0,
+		bossEnrageSec:     snap.Boss.EnrageSec,
 		feedLine:          strings.Join(combatCopy, "\n"),
 		chatLine:          formatChatFeed(rawChat),
 		chatItems:         append(buildChatItems(rawChat), a.localSysChat...),
@@ -2128,6 +2185,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		vm.partyMembers = append(vm.partyMembers, partyMemberVM{
 			peer:        p.PeerID,
 			name:        zhName(p.Name),
+			classIdx:    p.Class,
 			hp:          p.HP,
 			maxHP:       p.MaxHP,
 			shield:      p.Shield,

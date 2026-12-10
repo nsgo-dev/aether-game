@@ -135,6 +135,7 @@ type ProfileSnapshot struct {
 	DungeonBestSec      map[string]float32       `json:"dungeonBestSec,omitempty"`
 	RandomDungeonClears int                      `json:"randomDungeonClears,omitempty"`
 	DailyRandomClaimed  bool                     `json:"dailyRandomClaimed,omitempty"`
+	Instance            InstanceState            `json:"instance,omitempty"`
 	Guild               GuildState               `json:"guild,omitempty"`
 	Friends            []FriendRecord           `json:"friends,omitempty"`
 	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
@@ -202,6 +203,7 @@ type Profile struct {
 	RandomDungeonClears int
 	DailyRandomClaimed  bool
 	LastRandomWing      int8 // -1 when none rolled yet; avoids repeating consecutive random wings
+	Instance            InstanceState
 	Guild               GuildState
 	Friends            []FriendRecord
 	FriendRequests     []FriendRequestRecord
@@ -372,7 +374,9 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		}
 	}
 	qlog.StartReady()
-	p.initQuestTracking(time.Now())
+	now := time.Now()
+	p.initQuestTracking(now)
+	p.initInstanceState(now)
 	p.Friends = defaultSeedFriends()
 	p.FriendRequests = defaultSeedFriendRequests()
 
@@ -804,7 +808,7 @@ func (p *Profile) RecordDungeonClear(encounterID string, difficulty uint8, clear
 	if clearSec < 1 {
 		clearSec = 1
 	}
-	key := fmt.Sprintf("%s:%d", encounterID, difficulty%3)
+	key := fmt.Sprintf("%s:%d", encounterID, difficulty%data.DifficultyCount)
 	p.DungeonClears[key]++
 	p.AwardGuildDungeonBonus(difficulty)
 	prev, ok := p.DungeonBestSec[key]
@@ -1244,6 +1248,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		DungeonBestSec:      dBest,
 		RandomDungeonClears: p.RandomDungeonClears,
 		DailyRandomClaimed:  p.DailyRandomClaimed,
+		Instance:            p.Instance,
 		Guild:               p.Guild,
 		Friends:           friendsCopy,
 		FriendRequests:    reqsCopy,
@@ -1356,6 +1361,8 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.RandomDungeonClears = snap.RandomDungeonClears
 	p.DailyRandomClaimed = snap.DailyRandomClaimed
 	p.LastRandomWing = -1
+	p.Instance = snap.Instance
+	p.EnsureInstanceCycle(time.Now())
 	p.Guild = snap.Guild
 	if len(snap.Friends) > 0 {
 		p.Friends = make([]FriendRecord, len(snap.Friends))

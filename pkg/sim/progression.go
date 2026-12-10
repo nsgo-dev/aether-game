@@ -719,14 +719,19 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.teleportPlayer(p, wp.X, wp.Z, wp.Name)
 
 	case protocol.CmdSetDifficulty:
-		if cmd.Arg > 2 {
-			cmd.Arg = 2
+		if cmd.Arg >= data.DifficultyCount {
+			cmd.Arg = data.DifficultyCount - 1
 		}
 		w.difficulty = cmd.Arg
+		w.keystoneLevel = 0
+		if w.difficulty == data.DiffMythicPlus && p.profile != nil {
+			w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+		}
+		w.affixMask = data.ActiveAffixesForRun(w.difficulty, w.keystoneLevel)
 		if w.zone == protocol.ZoneDungeon {
 			_ = w.resetEncounter()
 		}
-		diffLabel := [3]string{"Normal", "Heroic", "Mythic"}[w.difficulty]
+		diffLabel := data.DifficultyByID(w.difficulty).Label
 		w.markProfileDirty(p.peerID, "Difficulty: "+diffLabel)
 
 	case protocol.CmdUpgradeSkill:
@@ -982,6 +987,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdQuestAction:
 		w.handleQuestAction(p, cmd.Arg)
+
+	case protocol.CmdInstanceAction:
+		w.handleInstanceAction(p, cmd.Arg)
 	}
 }
 
@@ -1177,6 +1185,9 @@ func (w *World) returnToHub() {
 	w.zone = protocol.ZoneHub
 	w.activeRandomRun = false
 	w.activeRandomCTA = false
+	w.forceFiveMan = false
+	w.keystoneLevel = 0
+	w.affixMask = 0
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
 	w.boss.castKind = bossCastNone
@@ -1283,7 +1294,7 @@ func (w *World) awardVictoryRewards() {
 		if err != nil {
 			continue
 		}
-		isNewBest := p.profile.RecordDungeonClear(enc.ID, w.difficulty, clearSec)
+		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, w.keystoneLevel, clearSec)
 		clearDrops := make([]protocol.BagItemView, 0, len(res.Drops))
 		for _, d := range res.Drops {
 			clearDrops = append(clearDrops, protocol.BagItemView{
@@ -1537,6 +1548,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		BankGold:            uint32(max(0, prof.BankGold)),
 		Buyback:             buildBuybackViews(prof),
 		DailyBonusClaimed:   prof.DailyBonusClaimed,
+		InstanceProgress:    prof.BuildInstanceProgressView(w.bundle.Encounters.Encounters),
 	}
 }
 
