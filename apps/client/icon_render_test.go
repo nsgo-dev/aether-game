@@ -854,3 +854,87 @@ func TestAuditAll3DGearSlots(t *testing.T) {
 		t.Logf("rendered 3D gear audit: %s", outPath)
 	}
 }
+
+// TestAuditAllWeaponsNoClip renders all 6 mainhand weapons on the widest flared dress
+// (outfit_royal) from front-3/4 and right-side angles to verify zero skirt/sleeve clipping.
+// Run with: AETHER_AUDIT_WEAPONS=1 go test -v -run TestAuditAllWeaponsNoClip ./apps/client/
+func TestAuditAllWeaponsNoClip(t *testing.T) {
+	if os.Getenv("AETHER_AUDIT_WEAPONS") == "" {
+		t.Skip("set AETHER_AUDIT_WEAPONS=1 to render weapon clearance audit PNGs")
+	}
+
+	type shot struct {
+		name   string
+		weapon string
+		yaw    float32
+	}
+	shots := []shot{
+		{"dagger_front", "starter-blade", -0.22},
+		{"sword_front", "skyward-blade", -0.22},
+		{"sword_side", "skyward-blade", -1.15},
+		{"staff_front", "celestial-staff", -0.22},
+		{"staff_side", "celestial-staff", -1.15},
+		{"frost_front", "glacier-blade", -0.22},
+		{"hammer_front", "aether-relic-blade", -0.22},
+		{"hammer_side", "aether-relic-blade", -1.15},
+		{"astral_front", "astral-greatsword", -0.22},
+	}
+
+	var cur *shot
+	var pd paperdollRenderer
+	var setupErr, drawErr error
+	baseNow := time.Now()
+	step := 0
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		return gpu.View(cx, gpu.ViewProps{
+			TestID:      "weap-audit-gpu",
+			DepthFormat: gpu.FormatDepth24Plus,
+			SampleCount: 4,
+			Style:       core.Style{Width: core.Pt(360), Height: core.Pt(560)},
+			OnReady: func(dev *gpu.Device) {
+				setupErr = pd.setup(cx, dev, "")
+			},
+			OnFrame: func(frame *gpu.Frame) {
+				if cur == nil || setupErr != nil || drawErr != nil {
+					return
+				}
+				step++
+				eq := [protocol.EquipSlots]string{
+					0: cur.weapon,
+					1: "starter-cuirass",
+					5: "lionheart-pauldrons",
+				}
+				vis := protocol.GearVisualFromEquipped(eq, 0)
+				drawErr = pd.draw(frame, 0, 0, protocol.DefaultAppearance(0), vis, &eq, cur.yaw, 3.15, baseNow.Add(time.Duration(step)*100*time.Millisecond))
+			},
+		})
+	})
+
+	for i := range shots {
+		cur = &shots[i]
+		app.Advance(32)
+		app.Advance(32)
+		if setupErr != nil {
+			t.Fatalf("setup: %v", setupErr)
+		}
+		if drawErr != nil {
+			t.Fatalf("draw %s: %v", cur.name, drawErr)
+		}
+		img, err := app.GPUReadPixels("id:weap-audit-gpu")
+		if err != nil {
+			t.Fatalf("read pixels %s: %v", cur.name, err)
+		}
+		outPath := filepath.Join("/tmp", "audit_weap_"+cur.name+".png")
+		f, err := os.Create(outPath)
+		if err != nil {
+			t.Fatalf("create %s: %v", outPath, err)
+		}
+		if err := png.Encode(f, img); err != nil {
+			f.Close()
+			t.Fatalf("encode %s: %v", outPath, err)
+		}
+		f.Close()
+		t.Logf("rendered weapon audit: %s", outPath)
+	}
+}

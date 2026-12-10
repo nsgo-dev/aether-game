@@ -419,9 +419,10 @@ func classifyKilnWardrobePart(name string) (WardrobeSlot, WardrobeTintRole, stri
 	}
 }
 
-// LoadKilnWeaponGLB decodes a Kiln CAD weapon .glb and binds every multi-material
-// primitive directly to base's VRMRightHand joint in a natural RPG stance
-// (swords/daggers angled gracefully downward-outward; staves/hammers/bows upright-outward).
+// LoadKilnWeaponGLB decodes a Kiln / CC0 weapon .glb and binds every multi-material
+// primitive directly to base's VRMRightHand joint by solving exact rest-pose coordinates
+// against Idle_Loop frame 0 so the grip sits cleanly in the palm, blades/axe-heads orient
+// edge-forward (never stabbing sideways into the dress), and every weapon clears wide skirts.
 func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPart, error) {
 	if base == nil || base.Rig == nil {
 		return nil, fmt.Errorf("toonchar: LoadKilnWeaponGLB requires a loaded base VRMAvatar")
@@ -432,59 +433,88 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 	}
 	_ = doc.ComputeWorldMatrices()
 
-	handPos := base.Rig.RestWorld[VRMRightHand].TransformPoint(math3d.Vec3{})
+	// Solve exact rest-space transform from Idle_Loop frame 0 VRMRightHand skin matrix.
+	idleJoints := NewVRMAnimator(base.Rig).Update(0, math3d.Mat4Identity(), AnimState{})
+	idleSkin := idleJoints[VRMRightHand]
+	invIdleSkin, ok := idleSkin.Inverse()
+	if !ok {
+		invIdleSkin = math3d.Mat4Identity()
+	}
+	restHandPos := base.Rig.RestWorld[VRMRightHand].TransformPoint(math3d.Vec3{})
+	idleHandPos := idleSkin.TransformPoint(restHandPos)
+
 	scale := base.Scale
 	if scale <= 0 {
 		scale = 1
 	}
 
-	// Build a clean orthonormal grip frame in VRM rest space aligned to the mocap Idle_Loop
-	// VRMRightHand world orientation (-0.165, 0.191, 0.622, 0.741) so every KayKit RPG weapon
-	// sits in anime-proportioned scale inside the palm without ever obscuring the hero's face.
-	var idleAxis math3d.Vec3
-	weapScale := float32(0.54)
+	// Desired weapon axis (+Y in model space: hilt -> blade tip / staff orb), palm offset in
+	// Idle world space (X < 0 is outward right of hero, Z > 0 is forward), and model-Y grip shift.
+	var worldAxis math3d.Vec3
+	var worldOffset math3d.Vec3
+	var modelYShift float32
+	weapScale := float32(0.48)
 	switch kind {
 	case "staff":
-		idleAxis = math3d.Vec3{X: -0.26, Y: 0.94, Z: 0.14}.Norm()
-		weapScale = 0.58
-	case "hammer":
-		// Hold battleaxe gracefully downward-outward at ease so the hero's face stays unobstructed.
-		idleAxis = math3d.Vec3{X: -0.26, Y: -0.76, Z: 0.52}.Norm()
-		weapScale = 0.46
-	case "bow":
-		idleAxis = math3d.Vec3{X: -0.34, Y: 0.88, Z: 0.22}.Norm()
-		weapScale = 0.42
-	case "sword":
-		idleAxis = math3d.Vec3{X: -0.24, Y: -0.78, Z: 0.56}.Norm()
+		// Hold lower-mid shaft cleanly outside the flared skirt & pauldron; top leans subtly forward.
+		worldAxis = math3d.Vec3{X: 0.04, Y: 0.96, Z: 0.28}.Norm()
+		worldOffset = math3d.Vec3{X: -0.075, Y: 0.035, Z: 0.075}
+		modelYShift = 0.34
 		weapScale = 0.50
+	case "hammer":
+		// Battleaxe held forward-outward-down with axe edge oriented along sagittal forward plane.
+		worldAxis = math3d.Vec3{X: -0.50, Y: -0.52, Z: 0.69}.Norm()
+		worldOffset = math3d.Vec3{X: -0.055, Y: 0.015, Z: 0.055}
+		modelYShift = 0.12
+		weapScale = 0.42
+	case "bow":
+		worldAxis = math3d.Vec3{X: -0.32, Y: 0.88, Z: 0.34}.Norm()
+		worldOffset = math3d.Vec3{X: -0.060, Y: 0.025, Z: 0.060}
+		weapScale = 0.40
+	case "sword":
+		// One-handed sword angled cleanly outward & forward, clear of wide dress hems.
+		worldAxis = math3d.Vec3{X: -0.48, Y: -0.54, Z: 0.69}.Norm()
+		worldOffset = math3d.Vec3{X: -0.045, Y: 0.015, Z: 0.048}
+		modelYShift = 0.10
+		weapScale = 0.46
 	case "dagger":
-		idleAxis = math3d.Vec3{X: -0.22, Y: -0.78, Z: 0.58}.Norm()
-		weapScale = 0.38
+		worldAxis = math3d.Vec3{X: -0.46, Y: -0.54, Z: 0.70}.Norm()
+		worldOffset = math3d.Vec3{X: -0.042, Y: 0.012, Z: 0.048}
+		modelYShift = 0.06
+		weapScale = 0.36
 	default:
-		// Claymores / greatswords (astral, frost): sleek downward-outward anime knight stance.
-		idleAxis = math3d.Vec3{X: -0.26, Y: -0.78, Z: 0.54}.Norm()
-		weapScale = 0.54
+		// Greatswords / claymores (astral, frost): sleek anime knight forward-outward stance.
+		worldAxis = math3d.Vec3{X: -0.52, Y: -0.50, Z: 0.69}.Norm()
+		worldOffset = math3d.Vec3{X: -0.055, Y: 0.018, Z: 0.055}
+		modelYShift = 0.12
+		weapScale = 0.46
 	}
 	scale *= weapScale
-	// Inverse of Idle_Loop frame-0 VRMRightHand world quaternion maps desired world grip -> rest-pose hand space.
-	invIdleHand := math3d.Quat{X: 0.165, Y: -0.191, Z: -0.622, W: 0.741}.Norm()
-	restY := invIdleHand.RotateVec3(idleAxis).Norm()
-	refWorld := math3d.Vec3{Z: 1}
+
+	// Orient model +Z (flat face of sword/axe) outward (-X) so model +X (wide crossguard & axe blade)
+	// lies parallel to the hero's sagittal forward-vertical plane instead of stabbing inward into the skirt!
+	worldY := worldAxis
+	outward := math3d.Vec3{X: -1, Y: 0, Z: 0}
+	if math.Abs(float64(worldY.Dot(outward))) > 0.90 {
+		outward = math3d.Vec3{X: 0, Y: 0, Z: 1}
+	}
+	worldX := worldY.Cross(outward).Norm()
+	worldZ := worldX.Cross(worldY).Norm()
 	if kind == "bow" {
-		refWorld = math3d.Vec3{Z: 1}
+		worldX, worldZ = worldZ, worldX.Scale(-1)
 	}
-	ref := invIdleHand.RotateVec3(refWorld).Norm()
-	if math.Abs(float64(restY.Dot(ref))) > 0.90 {
-		ref = invIdleHand.RotateVec3(math3d.Vec3{X: 1}).Norm()
+
+	gripOrigin := idleHandPos.Add(worldOffset)
+	desiredIdle := math3d.Mat4{
+		worldX.X * scale, worldX.Y * scale, worldX.Z * scale, 0,
+		worldY.X * scale, worldY.Y * scale, worldY.Z * scale, 0,
+		worldZ.X * scale, worldZ.Y * scale, worldZ.Z * scale, 0,
+		gripOrigin.X, gripOrigin.Y, gripOrigin.Z, 1,
 	}
-	restX := ref.Cross(restY).Norm()
-	restZ := restX.Cross(restY).Norm()
-	gripMat := math3d.Mat4{
-		restX.X * scale, restX.Y * scale, restX.Z * scale, 0,
-		restY.X * scale, restY.Y * scale, restY.Z * scale, 0,
-		restZ.X * scale, restZ.Y * scale, restZ.Z * scale, 0,
-		handPos.X, handPos.Y, handPos.Z, 1,
+	if modelYShift != 0 {
+		desiredIdle = desiredIdle.Mul(math3d.Translate(math3d.Vec3{Y: modelYShift}))
 	}
+	gripMat := invIdleSkin.Mul(desiredIdle)
 
 	// Decode any embedded artist-painted weapon PNG texture once per image index.
 	wImgCache := make(map[int]*image.RGBA)
