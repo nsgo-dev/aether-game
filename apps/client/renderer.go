@@ -118,6 +118,7 @@ type toonRenderer struct {
 	skyGroups  [weatherCount]*gpu.BindGroup
 	shadowMap  *render3d.DirectionalShadowMap
 	trailPipe  *render3d.TrailRenderer
+	particles  *particleSystem3D
 	postStack  *render3d.PostStack3D
 	fxaaTarget *render3d.RenderTexture
 	fxaaPass   *render3d.FXAAPass
@@ -243,6 +244,8 @@ type toonRenderer struct {
 	shadowCasters      []shadowCaster
 	hubStaticProps     []staticProp
 	hubFountainProps   []staticProp
+	hubTorchAnchors    []math3d.Vec3
+	hubSakuraAnchors   []math3d.Vec3
 	dungeonStaticProps [3][]staticProp
 	dungeonCanopyProps []staticProp
 	hubBackdrop        []sceneBackdropNode
@@ -826,6 +829,12 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err := r.buildStaticProps(); err != nil {
 		return err
 	}
+	particleSys, err := newParticleSystem3D(cx, dev, cam.Layout(), postStack.ColorFormat(), postStack.DepthFormat())
+	if err != nil {
+		return fmt.Errorf("particle system: %w", err)
+	}
+	particleSys.setupAmbient(r.portalY, r.hubTorchAnchors, r.hubSakuraAnchors)
+	r.particles = particleSys
 	r.hubStaticProps = bakeStaticProps(cx, dev, r.hubStaticProps, cpuMeshes, "aether.hub.batch")
 	r.hubFountainProps = bakeStaticProps(cx, dev, r.hubFountainProps, cpuMeshes, "aether.fountain.batch")
 	for wing := range r.dungeonStaticProps {
@@ -1297,6 +1306,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 
 	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, snap.EncounterIndex, mode, frustum)
 
+	isCleanVista := mode == sceneVistaLauncher || mode == sceneVistaLogin || mode == sceneVistaServers ||
+		mode == sceneVistaLoading || mode == sceneCharSelect || mode == sceneCharCreate || mode == sceneMap
+
 	if snap.Zone == protocol.ZoneHub {
 		// Frustum + squared-distance culled 8x8 chunked four-biome continent terrain (640m x 640m).
 		const terrainMaxDistSq = float32(230.0 * 230.0)
@@ -1349,8 +1361,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 
 		// Precomputed static Hub architecture (skipped during clean Aeloria vista/showcase modes).
-		isCleanVista := mode == sceneVistaLauncher || mode == sceneVistaLogin || mode == sceneVistaServers ||
-			mode == sceneVistaLoading || mode == sceneCharSelect || mode == sceneCharCreate || mode == sceneMap
 		if !isCleanVista {
 			emitStaticProps(r.hubStaticProps, nil)
 		}
@@ -1852,6 +1862,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 		r.addSoftShadow(p.X, groundY, p.Z, shadowRadius)
+		if r.particles != nil {
+			r.particles.UpdatePeer(p.PeerID, math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}, groundY, p.Yaw, speed, p.Flags, p.MountID, p.Buffs)
+		}
 		animInput := toonchar.AnimState{
 			Speed:     speed,
 			YawVel:    yawVel,
@@ -2115,6 +2128,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.appendWeatherParticles(focus, camYaw, elapsedSec, snap.Zone == protocol.ZoneHub)
 	}
 
+	// Step and upload GPU-instanced 3D particles (mounts, locomotion, buffs, combat bursts, ambient world).
+	hideParticles := r.vfxOff || lobbyPreview || isCleanVista
+	if r.particles != nil && hasBasis {
+		r.particles.StepAndUpload(dev, dt, snap.Zone, snap.EncounterIndex, focus, camBasis.Right, camBasis.Up, hideParticles)
+	}
+
 	// Dynamic weather-driven atmosphere (smoothly interpolated sun, fog, sky, and lightning flash).
 	wb := r.weather
 	if !r.hasWeather {
@@ -2290,7 +2309,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		pass.End()
 		return err
 	}
-	// 5. Additive luminous glow pass: wind motes, delicate astrolabe halos, energy slashes, magic VFX + 3D ribbon trails.
+	if !hideParticles && r.particles != nil {
+		r.particles.DrawAlpha(pass, r.camera.BindGroup())
+	}
+	// 5. Additive luminous glow pass: wind motes, delicate astrolabe halos, energy slashes, magic VFX + 3D ribbon trails + GPU particles.
 	if !r.vfxOff {
 		if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), shadowGroup, atmo, toonchar.EnvAdditive, r.envDraws...); err != nil {
 			pass.End()
@@ -2298,6 +2320,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 		if hasTrails {
 			r.trailPipe.Draw(pass, r.camera.BindGroup())
+		}
+		if !hideParticles && r.particles != nil {
+			r.particles.DrawAdditive(pass, r.camera.BindGroup())
 		}
 	}
 	pass.End()

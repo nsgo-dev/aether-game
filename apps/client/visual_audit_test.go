@@ -1612,3 +1612,161 @@ func TestCaptureMountVisualAudit(t *testing.T) {
 		savePNG(tc.name)
 	}
 }
+
+func TestCaptureParticleVisualAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_PARTICLE_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_PARTICLE_AUDIT_DIR to capture 3D particle system visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	saveDir := t.TempDir()
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	store := localProgressionStore(appOptions{saveDir: saveDir})
+	prof, err := progression.NewProfile(bundle, "星澜", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	prof.Gold = 5000
+	if err := store.Save(prof.Snapshot()); err != nil {
+		t.Fatalf("store.Save: %v", err)
+	}
+	if closer, ok := store.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:       "particle-audit-room",
+			name:       "星澜",
+			classIdx:   0,
+			fillBots:   true,
+			startInHub: true,
+			saveDir:    saveDir,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(14 * time.Millisecond)
+		}
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get() != nil && state.renderer.particles != nil
+	}, "initial Hub + particle system")
+
+	// Unlock all mounts so we can inspect mount trails + summon bursts.
+	for id := uint8(2); id <= 5; id++ {
+		state.unlockMountCmd(id)
+	}
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p != nil && isMountUnlockedMask(p.UnlockedMounts, 5)
+	}, "unlocking mounts")
+
+	// Frame Hub fountain (Z=-3.8), lit plaza torches, and hero with a fresh Level-Up sparkle pillar.
+	state.camDist = 7.4
+	state.camPitch = 0.22
+	state.camYaw = 0.35
+	stepFrames(16)
+	heroX, heroY, heroZ := float32(0), float32(0), float32(0)
+	for _, pl := range state.lastSnap.Players {
+		if pl.PeerID == state.session.PeerID() {
+			heroX, heroY, heroZ = pl.X, pl.Y, pl.Z
+			break
+		}
+	}
+	state.renderer.particles.SpawnLevelUpPos(heroX, heroY, heroZ)
+	stepFrames(6)
+	savePNG("01_hub_ambient_levelup")
+
+	// Turn hero for crisp 3/4 side-front view of mounts in motion.
+	state.camDist = 5.2
+	state.camPitch = 0.18
+	state.camYaw = 1.05
+	stepFrames(3)
+	state.camYaw = 0.0
+
+	driveMount := func(id uint8, speed float32, name string) {
+		state.summonMountCmd(id)
+		waitFor(func() bool {
+			return state.hud.Get().mountedID == id
+		}, "summoning "+name)
+		peerID := state.session.PeerID()
+		for range 14 {
+			if pa, ok := state.renderer.peerAnims[peerID]; ok {
+				pa.smoothSpeed = speed
+				pa.lastSimMoveSec = float32(time.Since(state.renderer.startTime).Seconds()) + 2.0
+			}
+			app.Advance(time.Second / 30)
+			time.Sleep(14 * time.Millisecond)
+		}
+		savePNG(name)
+	}
+
+	driveMount(1, 9.8, "02_mount_steed_dust_burst")
+	driveMount(5, 11.2, "03_mount_phoenix_embers")
+	driveMount(4, 10.5, "04_mount_sword_vfx")
+
+	// Enter Dungeon Wing 0 and trigger live combat SkillBurst + CritHit + Heal particles!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	waitFor(func() bool {
+		return state.hasSnap && state.lastSnap.Zone == protocol.ZoneDungeon
+	}, "entering dungeon")
+	state.camDist = 8.5
+	state.camPitch = 0.32
+	state.camYaw = 0.25
+	stepFrames(10)
+	bossX, bossZ := float32(0), float32(-6)
+	if state.lastSnap.Boss.MaxHP > 0 {
+		bossX, bossZ = state.lastSnap.Boss.X, state.lastSnap.Boss.Z
+	}
+	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
+		Kind: protocol.EventSkillBurst, ToX: bossX, ToZ: bossZ, Label: "Astral Nova",
+	})
+	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
+		Kind: protocol.EventCritHit, ToX: bossX + 0.8, ToZ: bossZ + 0.6, Label: "Pyro Bolt",
+	})
+	for _, pl := range state.lastSnap.Players {
+		if pl.PeerID == state.session.PeerID() {
+			state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
+				Kind: protocol.EventHeal, ToX: pl.X, ToZ: pl.Z, Label: "Sanctuary",
+			})
+			break
+		}
+	}
+	stepFrames(3)
+	savePNG("05_dungeon_combat_burst")
+}

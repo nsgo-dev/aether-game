@@ -288,7 +288,7 @@ func (r *toonRenderer) compileBackdropNode(o *sceneformat.ObjectDoc) sceneBackdr
 	return n
 }
 
-func (r *toonRenderer) appendStaticSceneLayer(dst *[]staticProp, animatedDst *[]sceneBackdropNode, doc *sceneformat.SceneDoc, layerName string) {
+func (r *toonRenderer) appendStaticSceneLayer(dst *[]staticProp, animatedDst *[]sceneBackdropNode, doc *sceneformat.SceneDoc, layerName string, collectHubAnchors bool) {
 	root := scene3d.NewNode("root")
 	builtNodes, err := sceneformat.BuildNodes3D(doc, root)
 	if err != nil {
@@ -334,6 +334,18 @@ func (r *toonRenderer) appendStaticSceneLayer(dst *[]staticProp, animatedDst *[]
 					if o.Model != "" {
 						if prop := r.resolveSceneModel(o.Model); prop.valid() {
 							addStaticWorldProp(addProp, prop, wp.X, wp.Y+cullOffY, wp.Z, cullRad, maxDist, xf, castShadow)
+						}
+						if collectHubAnchors {
+							switch o.Model {
+							case "assets/models/world/world_torch.glb":
+								r.hubTorchAnchors = append(r.hubTorchAnchors, math3d.Vec3{X: wp.X, Y: wp.Y + 2.18, Z: wp.Z})
+							case "assets/models/world/world_tree_sakura.glb":
+								canopyY := cullOffY
+								if canopyY <= 0 {
+									canopyY = 4.0
+								}
+								r.hubSakuraAnchors = append(r.hubSakuraAnchors, math3d.Vec3{X: wp.X, Y: wp.Y + canopyY, Z: wp.Z})
+							}
 						}
 					} else if prim := scenePropString(o.Properties, "prim"); prim != "" {
 						if mesh := r.resolveScenePrim(prim); mesh != nil {
@@ -383,9 +395,11 @@ func (r *toonRenderer) loadWorldScenes() error {
 	hubStatic := make([]staticProp, 0, 260)
 	hubFountain := make([]staticProp, 0, 12)
 	var hubBackdrop []sceneBackdropNode
-	r.appendStaticSceneLayer(&hubStatic, &hubBackdrop, hubDoc, "architecture")
-	r.appendStaticSceneLayer(&hubStatic, &hubBackdrop, hubDoc, "foliage")
-	r.appendStaticSceneLayer(&hubFountain, nil, hubDoc, "fountain")
+	r.hubTorchAnchors = r.hubTorchAnchors[:0]
+	r.hubSakuraAnchors = r.hubSakuraAnchors[:0]
+	r.appendStaticSceneLayer(&hubStatic, &hubBackdrop, hubDoc, "architecture", true)
+	r.appendStaticSceneLayer(&hubStatic, &hubBackdrop, hubDoc, "foliage", true)
+	r.appendStaticSceneLayer(&hubFountain, nil, hubDoc, "fountain", true)
 	for li := range hubDoc.Layers {
 		if hubDoc.Layers[li].Name == "sky_backdrop" {
 			for oi := range hubDoc.Layers[li].Objects {
@@ -406,7 +420,7 @@ func (r *toonRenderer) loadWorldScenes() error {
 		}
 		dungStatic := make([]staticProp, 0, 80)
 		var dungBackdrop []sceneBackdropNode
-		r.appendStaticSceneLayer(&dungStatic, &dungBackdrop, dungeonDoc, "arena")
+		r.appendStaticSceneLayer(&dungStatic, &dungBackdrop, dungeonDoc, "arena", false)
 		for li := range dungeonDoc.Layers {
 			if dungeonDoc.Layers[li].Name == "sky_backdrop" {
 				for oi := range dungeonDoc.Layers[li].Objects {

@@ -1065,6 +1065,9 @@ func (a *clientApp) finishStep() {
 								startedAt: now,
 								duration:  2200 * time.Millisecond,
 							})
+							if a.renderer.particles != nil && !a.renderer.vfxOff {
+								a.renderer.particles.SpawnLevelUpPos(pl.X, pl.Y, pl.Z)
+							}
 							break
 						}
 					}
@@ -1552,6 +1555,9 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 			a.phaseBannerUntil = now.Add(2000 * time.Millisecond)
 		}
 		a.vfx = append(a.vfx, activeVFX{ev: ev, startedAt: now, duration: dur})
+		if a.renderer.particles != nil && !a.renderer.vfxOff {
+			a.renderer.particles.SpawnCombatEvent(ev)
+		}
 
 		if msg := formatFeedEvent(ev); msg != "" {
 			a.combatFeed = append(a.combatFeed, msg)
