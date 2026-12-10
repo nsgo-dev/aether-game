@@ -1715,10 +1715,19 @@ func TestAllVisibleEquipmentSlotsChange3DWearAndAssets(t *testing.T) {
 		}
 	}
 
-	// Verify hero_accessories.glb populates every visible 3D accessory slot.
+	// Verify hero_accessories.glb populates every visible 3D accessory slot and all 3 feminine head variants.
 	slotSeen := map[toonchar.WardrobeSlot]bool{}
+	headVariants := map[string]bool{}
 	for _, p := range cpu.accessories {
 		slotSeen[p.Slot] = true
+		if p.Slot == toonchar.SlotHelm && p.Variant != "" {
+			headVariants[p.Variant] = true
+		}
+	}
+	for _, wantVar := range []string{"hairpin", "wings", "headband"} {
+		if !headVariants[wantVar] {
+			t.Fatalf("hero_accessories.glb missing SlotHelm variant %q", wantVar)
+		}
 	}
 	for _, wantSlot := range []toonchar.WardrobeSlot{
 		toonchar.SlotHelm, toonchar.SlotNeck, toonchar.SlotShoulders,

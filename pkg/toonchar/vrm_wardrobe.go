@@ -47,11 +47,12 @@ const (
 // KilnWardrobePart holds one Kiln-assembled skinned garment or accessory submesh
 // fitted onto a VRMAvatar's 18-bone humanoid skeleton.
 type KilnWardrobePart struct {
-	Name   string
-	Slot   WardrobeSlot
-	Tint   WardrobeTintRole
-	Mesh   render3d.SkinnedMesh
-	Albedo *image.RGBA // Artist-painted PNG texture (nil for solid CAD trims/gems)
+	Name    string
+	Slot    WardrobeSlot
+	Tint    WardrobeTintRole
+	Variant string // Optional style variant (e.g. "hairpin", "wings", "headband" for SlotHelm)
+	Mesh    render3d.SkinnedMesh
+	Albedo  *image.RGBA // Artist-painted PNG texture (nil for solid CAD trims/gems)
 }
 
 // KilnWeaponPart holds one multi-material Kiln / CC0 weapon submesh bound to VRMRightHand.
@@ -152,7 +153,7 @@ func loadKilnSkinnedParts(raw []byte, base *VRMAvatar, sanitizeAccessories bool)
 					partName = doc.Materials[prim.Material].Name
 				}
 			}
-			slot, tint := classifyKilnWardrobePart(partName)
+			slot, tint, variant := classifyKilnWardrobePart(partName)
 
 			var sm render3d.SkinnedMesh
 			sm.JointCount = VRMJointCount
@@ -215,11 +216,12 @@ func loadKilnSkinnedParts(raw []byte, base *VRMAvatar, sanitizeAccessories bool)
 			}
 
 			parts = append(parts, KilnWardrobePart{
-				Name:   partName,
-				Slot:   slot,
-				Tint:   tint,
-				Mesh:   sm,
-				Albedo: getMatImage(prim.Material),
+				Name:    partName,
+				Slot:    slot,
+				Tint:    tint,
+				Variant: variant,
+				Mesh:    sm,
+				Albedo:  getMatImage(prim.Material),
 			})
 		}
 	}
@@ -317,79 +319,103 @@ func sanitizeWardrobeVertexWeights(name string, slot WardrobeSlot, rawPos math3d
 	return mj, mw
 }
 
-func classifyKilnWardrobePart(name string) (WardrobeSlot, WardrobeTintRole) {
+func classifyKilnWardrobePart(name string) (WardrobeSlot, WardrobeTintRole, string) {
 	l := strings.ToLower(name)
 	switch {
 	case strings.Contains(l, "outfit_body"):
-		return SlotBase, TintNone
+		return SlotBase, TintNone, ""
 	case strings.Contains(l, "outfit_shoes"):
-		return SlotBase, TintShoe
+		return SlotBase, TintShoe, ""
 	case strings.Contains(l, "outfit_dress"):
-		return SlotBase, TintTop
+		return SlotBase, TintTop, ""
+	case strings.HasPrefix(l, "hairpin_"):
+		if strings.Contains(l, "gem") {
+			return SlotHelm, TintGem, "hairpin"
+		}
+		if strings.Contains(l, "trim") {
+			return SlotHelm, TintTrim, "hairpin"
+		}
+		return SlotHelm, TintTop, "hairpin"
+	case strings.HasPrefix(l, "headwing_"):
+		if strings.Contains(l, "gem") {
+			return SlotHelm, TintGem, "wings"
+		}
+		if strings.Contains(l, "trim") {
+			return SlotHelm, TintTrim, "wings"
+		}
+		return SlotHelm, TintTop, "wings"
+	case strings.HasPrefix(l, "headband_"):
+		if strings.Contains(l, "gem") {
+			return SlotHelm, TintGem, "headband"
+		}
+		if strings.Contains(l, "trim") {
+			return SlotHelm, TintTrim, "headband"
+		}
+		return SlotHelm, TintTop, "headband"
 	case strings.Contains(l, "circlet") || strings.Contains(l, "laurel"):
-		return SlotHelm, TintTrim
+		return SlotHelm, TintTrim, "headband"
 	case strings.Contains(l, "brow_gem"):
-		return SlotHelm, TintGem
+		return SlotHelm, TintGem, "headband"
 	case strings.Contains(l, "halo_ring"):
-		return SlotCloak, TintTrim
+		return SlotCloak, TintTrim, ""
 	case strings.Contains(l, "halo_star"):
-		return SlotCloak, TintGem
+		return SlotCloak, TintGem, ""
 	case strings.Contains(l, "pauldron") && strings.Contains(l, "trim"):
-		return SlotShoulders, TintTrim
+		return SlotShoulders, TintTrim, ""
 	case strings.Contains(l, "pauldron") && strings.Contains(l, "gem"):
-		return SlotShoulders, TintGem
+		return SlotShoulders, TintGem, ""
 	case strings.Contains(l, "pauldron"):
-		return SlotShoulders, TintTop
+		return SlotShoulders, TintTop, ""
 	case strings.Contains(l, "neck_gem"):
-		return SlotNeck, TintGem
+		return SlotNeck, TintGem, ""
 	case strings.Contains(l, "neck_"):
-		return SlotNeck, TintTrim
+		return SlotNeck, TintTrim, ""
 	case strings.Contains(l, "tabard_gem"):
-		return SlotTabard, TintGem
+		return SlotTabard, TintGem, ""
 	case strings.Contains(l, "tabard_"):
-		return SlotTabard, TintTrim
+		return SlotTabard, TintTrim, ""
 	case strings.Contains(l, "belt_buckle"):
-		return SlotWaist, TintTrim
+		return SlotWaist, TintTrim, ""
 	case strings.Contains(l, "belt_gem"):
-		return SlotWaist, TintGem
+		return SlotWaist, TintGem, ""
 	case strings.Contains(l, "belt_"):
-		return SlotWaist, TintTop
+		return SlotWaist, TintTop, ""
 	case strings.Contains(l, "bracer") && strings.Contains(l, "trim"):
-		return SlotWrists, TintTrim
+		return SlotWrists, TintTrim, ""
 	case strings.Contains(l, "bracer") && strings.Contains(l, "gem"):
-		return SlotWrists, TintGem
+		return SlotWrists, TintGem, ""
 	case strings.Contains(l, "bracer"):
-		return SlotWrists, TintTop
+		return SlotWrists, TintTop, ""
 	case strings.Contains(l, "gauntlet") && strings.Contains(l, "trim"):
-		return SlotHands, TintTrim
+		return SlotHands, TintTrim, ""
 	case strings.Contains(l, "gauntlet"):
-		return SlotHands, TintTop
+		return SlotHands, TintTop, ""
 	case strings.Contains(l, "greave") && strings.Contains(l, "trim"):
-		return SlotLegs, TintTrim
+		return SlotLegs, TintTrim, ""
 	case strings.Contains(l, "greave"):
-		return SlotLegs, TintTop
+		return SlotLegs, TintTop, ""
 	case strings.Contains(l, "bootwing"):
-		return SlotFeet, TintTrim
+		return SlotFeet, TintTrim, ""
 	case strings.Contains(l, "cape_drape"):
-		return SlotCloak, TintCloak
+		return SlotCloak, TintCloak, ""
 	case strings.Contains(l, "mantle_trim") || strings.Contains(l, "hem_trim"):
-		return SlotCloak, TintTrim
+		return SlotCloak, TintTrim, ""
 	case strings.Contains(l, "waist_belt"):
-		return SlotWaist, TintTrim
+		return SlotWaist, TintTrim, ""
 	case strings.Contains(l, "brooch") || strings.Contains(l, "clasp"):
-		return SlotChest, TintGem
+		return SlotChest, TintGem, ""
 	case strings.Contains(l, "skirt_hem_trim"):
-		return SlotBase, TintTrim
+		return SlotBase, TintTrim, ""
 	case strings.Contains(l, "skirt"):
-		return SlotBase, TintSkirt
+		return SlotBase, TintSkirt, ""
 	case strings.Contains(l, "boot_rim"):
-		return SlotBase, TintTrim
+		return SlotBase, TintTrim, ""
 	case strings.Contains(l, "boot"):
-		return SlotBase, TintShoe
+		return SlotBase, TintShoe, ""
 	case strings.Contains(l, "collar_trim") || strings.Contains(l, "cuff_rim"):
-		return SlotBase, TintTrim
+		return SlotBase, TintTrim, ""
 	default:
-		return SlotBase, TintTop
+		return SlotBase, TintTop, ""
 	}
 }
 

@@ -19,4 +19,4 @@ Hand-painted stylized 3D RPG weapons and offhands packed via `kiln assemble` fro
 - `offhand_round.glb` (`shield_round_color.gltf`), `offhand_badge.glb` (`shield_badge_color.gltf`), `offhand_grimoire.glb` (`spellbook_open.gltf`).
 
 ## Celestial & Armor Accessories (`hero_accessories.glb`)
-Original parametric CAD tiara, celestial halo, sculpted pauldrons, jeweled waist belt, twin bracers/gauntlet cuffs, and collarbone amulet authored for Aether Game in `assets_src/wardrobe/` and compiled via `kiln cad` / `kiln assemble`.
+Original parametric CAD hair accessories (star-blossom ribbon hairpin, twin feather wing hair clips, velvet crescent headband), celestial halo, sculpted pauldrons, jeweled waist belt, twin bracers/gauntlet cuffs, knee greaves, winged boot crests, and collarbone amulet authored for Aether Game in `assets_src/wardrobe/` and compiled via `kiln cad` / `kiln assemble`.

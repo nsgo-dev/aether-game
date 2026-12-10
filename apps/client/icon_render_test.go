@@ -10,6 +10,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -281,6 +282,48 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		return out
 	}
 
+	// Helper to load one styled hairpiece variant ("hairpin", "wings", "headband") from hero_accessories.glb.
+	loadHeadpiece := func(variant, nameFilter string, mainHex, trimHex, gemHex uint32) []iconDrawItem {
+		cpu := cachedVRMWardrobeCPU(vrm)
+		if cpu == nil {
+			t.Fatal("cachedVRMWardrobeCPU returned nil")
+		}
+		var out []iconDrawItem
+		for _, p := range cpu.accessories {
+			if p.Slot != toonchar.SlotHelm || p.Variant != variant {
+				continue
+			}
+			if nameFilter != "" && !strings.Contains(p.Name, nameFilter) {
+				continue
+			}
+			var sm render3d.SkinnedMesh
+			sm.JointCount = 1
+			sm.Positions = append([]math3d.Vec3(nil), p.Mesh.Positions...)
+			sm.Normals = append([]math3d.Vec3(nil), p.Mesh.Normals...)
+			sm.UVs = append([]math3d.Vec2(nil), p.Mesh.UVs...)
+			sm.Indices = append([]uint32(nil), p.Mesh.Indices...)
+			sm.Joints = make([][4]uint16, len(sm.Positions))
+			sm.Weights = make([]math3d.Vec4, len(sm.Positions))
+			for i := range sm.Positions {
+				sm.Weights[i] = math3d.Vec4{X: 1}
+			}
+			cHex := mainHex
+			spec := float32(0.18)
+			if p.Tint == toonchar.TintTrim {
+				cHex = trimHex
+				spec = 0.45
+			} else if p.Tint == toonchar.TintGem {
+				cHex = gemHex
+				spec = 0.55
+			}
+			out = append(out, iconDrawItem{mesh: sm, tint: hexToRGB3(cHex), spec: spec})
+		}
+		if len(out) == 0 {
+			t.Fatalf("no headpiece parts for variant %q", variant)
+		}
+		return out
+	}
+
 	glowUncommon := [3]float64{38, 128, 92}
 	glowRare := [3]float64{48, 118, 210}
 	glowEpic := [3]float64{122, 68, 204}
@@ -308,6 +351,11 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		{fileName: "gear_offhand.jpg", glowRGB: glowRare, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("round")},
 		{fileName: "item_radiant_aegis.jpg", glowRGB: glowEpic, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("badge")},
 		{fileName: "item_aether_grimoire.jpg", glowRGB: glowLegend, yaw: 0.24, pitch: 0.36, tiltZ: -0.12, zoomMul: 1.06, parts: loadRawOffhand("grimoire")},
+
+		// 3 Feminine Anime Hair Accessories (matching exact 3D hero_accessories.glb head variants!)
+		{fileName: "gear_helm.jpg", glowRGB: glowEpic, yaw: -1.15, pitch: 0.14, zoomMul: 1.08, parts: loadHeadpiece("hairpin", "", 0xffdce8, 0xf2d692, 0x5ccaff)},
+		{fileName: "item_valkyrie_diadem.jpg", glowRGB: glowFrost, yaw: -0.78, pitch: 0.10, zoomMul: 1.06, parts: loadHeadpiece("wings", "headwing_r_", 0xf2f7ff, 0xefd89a, 0x54f0d0)},
+		{fileName: "item_astral_crown.jpg", glowRGB: glowLegend, yaw: -0.32, pitch: 0.18, zoomMul: 1.08, parts: loadHeadpiece("headband", "", 0x4c3d72, 0xffd86b, 0xdc8aff)},
 	}
 
 	outDir := filepath.Join("assets", "art")
@@ -722,6 +770,33 @@ func TestAuditAll3DGearSlots(t *testing.T) {
 			},
 			yaw:  0.18,
 			zoom: 3.15,
+		},
+		{
+			name: "head_hairpin",
+			eq: [protocol.EquipSlots]string{
+				1: "starter-cuirass",
+				3: "starlight-helm",
+			},
+			yaw:  -0.38,
+			zoom: 2.08,
+		},
+		{
+			name: "head_wings",
+			eq: [protocol.EquipSlots]string{
+				1: "aether-aegis-plate",
+				3: "valkyrie-diadem",
+			},
+			yaw:  0.14,
+			zoom: 3.15,
+		},
+		{
+			name: "head_headband",
+			eq: [protocol.EquipSlots]string{
+				1: "starweave-robe",
+				3: "astral-crown",
+			},
+			yaw:  -0.22,
+			zoom: 2.08,
 		},
 	}
 

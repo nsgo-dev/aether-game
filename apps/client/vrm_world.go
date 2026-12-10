@@ -53,10 +53,11 @@ type vrmLookMats struct {
 }
 
 type vrmWardrobeGPUPart struct {
-	mesh *render3d.GPUSkinnedMesh
-	tex  *render3d.GPUTexture
-	slot toonchar.WardrobeSlot
-	tint toonchar.WardrobeTintRole
+	mesh    *render3d.GPUSkinnedMesh
+	tex     *render3d.GPUTexture
+	slot    toonchar.WardrobeSlot
+	tint    toonchar.WardrobeTintRole
+	variant string
 }
 
 type vrmWeaponGPUPart struct {
@@ -159,6 +160,7 @@ type vrmWearSpec struct {
 	gemHex        uint32
 	weaponKind    string
 	offhandKind   string
+	headStyle     string // "hairpin", "wings", or "headband"
 	showHelm      bool
 	showNeck      bool
 	showShoulders bool
@@ -172,6 +174,7 @@ type vrmWearSpec struct {
 	showFeet      bool
 
 	// Optional per-slot custom 3D colors driven by individual equipped items (0 = outfit default).
+	helmHex         uint32
 	helmTrimHex     uint32
 	helmGemHex      uint32
 	neckTrimHex     uint32
@@ -207,7 +210,7 @@ func (w vrmWearSpec) paletteKey() uint64 {
 	}
 	for _, c := range [...]uint32{
 		w.topHex, w.skirtHex, w.shoeHex, w.trimHex, w.cloakHex, w.gemHex,
-		w.helmTrimHex, w.helmGemHex,
+		w.helmHex, w.helmTrimHex, w.helmGemHex,
 		w.neckTrimHex, w.neckGemHex,
 		w.shoulderHex, w.shoulderTrimHex, w.shoulderGemHex,
 		w.cloakTrimHex, w.cloakGemHex,
@@ -252,10 +255,14 @@ func pickHex(override, fallback uint32) uint32 {
 func (w vrmWearSpec) tintHexFor(slot toonchar.WardrobeSlot, role toonchar.WardrobeTintRole) uint32 {
 	switch slot {
 	case toonchar.SlotHelm:
-		if role == toonchar.TintGem {
+		switch role {
+		case toonchar.TintGem:
 			return pickHex(w.helmGemHex, w.gemHex)
+		case toonchar.TintTrim:
+			return pickHex(w.helmTrimHex, w.trimHex)
+		default:
+			return pickHex(w.helmHex, 0xffe2ee)
 		}
-		return pickHex(w.helmTrimHex, w.trimHex)
 	case toonchar.SlotNeck:
 		if role == toonchar.TintGem {
 			return pickHex(w.neckGemHex, w.gemHex)
@@ -395,10 +402,11 @@ func (wm *vrmWardrobeGPUMeshes) uploadParts(tag string, src []toonchar.KilnWardr
 			})
 		}
 		dst = append(dst, vrmWardrobeGPUPart{
-			mesh: gm,
-			tex:  gtex,
-			slot: p.Slot,
-			tint: p.Tint,
+			mesh:    gm,
+			tex:     gtex,
+			slot:    p.Slot,
+			tint:    p.Tint,
+			variant: p.Variant,
 		})
 	}
 	return dst
@@ -636,6 +644,9 @@ func appendVRMWardrobeDraws(
 			if !wear.showHelm {
 				continue
 			}
+			if p.variant != "" && wear.headStyle != "" && p.variant != wear.headStyle {
+				continue
+			}
 		case toonchar.SlotNeck:
 			if !wear.showNeck {
 				continue
@@ -744,6 +755,7 @@ func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis u
 		gemHex:        outfit.gemHex,
 		weaponKind:    resolveEffectiveWeapon(gearVis, ap, classIdx, inLobby, lobbyPreset),
 		offhandKind:   resolveEffectiveOffhand(gearVis, inLobby),
+		headStyle:     "hairpin",
 		showHelm:      gearVis&protocol.GearVisHasHelm != 0 && ap.CosmeticFlags&protocol.CosmeticHideHelm == 0,
 		showShoulders: gearVis&protocol.GearVisHasShoulders != 0 && ap.CosmeticFlags&protocol.CosmeticHideShoulders == 0,
 		showCloak:     gearVis&protocol.GearVisHasCloak != 0 && ap.CosmeticFlags&protocol.CosmeticHideCloak == 0,
@@ -765,18 +777,27 @@ func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis u
 	hideShoulders := ap.CosmeticFlags&protocol.CosmeticHideShoulders != 0
 	hideCloak := ap.CosmeticFlags&protocol.CosmeticHideCloak != 0
 
-	// Head (slot 3)
+	// Head (slot 3): 3 distinct feminine anime hair accessories!
 	w.showHelm = equipped[3] != "" && !hideHelm
 	switch equipped[3] {
 	case "starlight-helm":
-		w.helmTrimHex = 0xd6e6f8
-		w.helmGemHex = 0x52c8ff
+		// Asymmetrical side star-blossom & sakura-pearl ribbon hairpin
+		w.headStyle = "hairpin"
+		w.helmHex = 0xffdce8
+		w.helmTrimHex = 0xf2d692
+		w.helmGemHex = 0x5ccaff
 	case "valkyrie-diadem":
-		w.helmTrimHex = 0xf2f6ff
-		w.helmGemHex = 0x54f0c4
+		// Twin seraphic snow-pearl feather wing hair clips
+		w.headStyle = "wings"
+		w.helmHex = 0xf2f7ff
+		w.helmTrimHex = 0xefd89a
+		w.helmGemHex = 0x54f0d0
 	case "astral-crown":
-		w.helmTrimHex = 0xffd462
-		w.helmGemHex = 0xd67eff
+		// Sleek royal violet velvet headband + golden crescent moon & amethyst stars
+		w.headStyle = "headband"
+		w.helmHex = 0x4c3d72
+		w.helmTrimHex = 0xffd86b
+		w.helmGemHex = 0xdc8aff
 	}
 
 	// Neck (slot 4)

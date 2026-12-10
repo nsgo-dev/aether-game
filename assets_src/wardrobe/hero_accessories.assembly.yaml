@@ -3,8 +3,14 @@ parts:
   - id: hero
     model: ../../apps/client/assets/models/aeloria_hero.glb
     referenceOnly: true
-  - id: tiara
-    cad: gear_tiara.cad.yaml
+  - id: head_hairpin
+    cad: gear_head_hairpin.cad.yaml
+    transferSkinFrom: hero
+  - id: head_wings
+    cad: gear_head_wings.cad.yaml
+    transferSkinFrom: hero
+  - id: head_headband
+    cad: gear_head_headband.cad.yaml
     transferSkinFrom: hero
   - id: back_crest
     cad: gear_back_crest.cad.yaml
