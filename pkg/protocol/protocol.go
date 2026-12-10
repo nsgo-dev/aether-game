@@ -80,7 +80,27 @@ const (
 	CmdQueueAction     uint8 = 27 // Arg = packed join (0..83) or QueueActCancel/Accept/Decline
 	CmdCancelBuff      uint8 = 28 // Arg = Buff* kind to cancel a timed beneficial player buff
 	CmdMountAction     uint8 = 29 // Arg = MountAct* sub-action (toggle/dismount/select/unlock/summon)
+	CmdEnchantSlot     uint8 = 30 // Arg = PackSlotArg(slotIdx 0..17, enchantID 1..8)
+	CmdSocketGem       uint8 = 31 // Arg = PackSlotArg(slotIdx 0..17, gemID 1..6)
+	CmdUnsocketGem     uint8 = 32 // Arg = equip slot 0..17
 )
+
+// PackSlotArg packs an equipment slot index (0..17) and a 1-based enchant or gem ID (1..14)
+// into a single Command.Arg byte.
+func PackSlotArg(slotIdx, id uint8) uint8 {
+	if slotIdx >= EquipSlots || id == 0 || id > 14 {
+		return 255
+	}
+	return (id-1)*EquipSlots + slotIdx
+}
+
+// UnpackSlotArg decodes a Command.Arg byte packed by PackSlotArg.
+func UnpackSlotArg(arg uint8) (slotIdx, id uint8, ok bool) {
+	if arg >= 14*EquipSlots {
+		return 0, 0, false
+	}
+	return arg % EquipSlots, arg/EquipSlots + 1, true
+}
 
 // Sub-action arguments for CmdMountAction.
 const (
@@ -749,6 +769,11 @@ type ProfileUpdate struct {
 	BonusSpeed          float32
 	Equipped            [EquipSlots]string // 18 WoW paperdoll equipment slots
 	Enhance             [EquipSlots]uint8  // +0..+10 enhancement level per equip slot
+	Enchants            [EquipSlots]uint8  // 0 = none, 1..8 = slot enchantment ID
+	Gems                [EquipSlots]uint8  // 0 = none, 1..6 = socketed gem ID
+	BonusCritPct        uint8              // authoritative total crit chance (0..100%)
+	BonusCDRPct         uint8              // authoritative cooldown reduction (0..35%)
+	BonusReactionPct    uint8              // authoritative elemental reaction bonus (0..255%)
 	TalentPoints        uint8
 	TalentRanks         [6]uint8
 	OpenedChestMask     uint16
@@ -1512,6 +1537,13 @@ func EncodeProfile(p ProfileUpdate) []byte {
 	for i := range EquipSlots {
 		buf = append(buf, p.Enhance[i])
 	}
+	for i := range EquipSlots {
+		buf = append(buf, p.Enchants[i])
+	}
+	for i := range EquipSlots {
+		buf = append(buf, p.Gems[i])
+	}
+	buf = append(buf, p.BonusCritPct, p.BonusCDRPct, p.BonusReactionPct)
 	buf = append(buf, p.TalentPoints)
 	for i := range 6 {
 		buf = append(buf, p.TalentRanks[i])
@@ -1756,6 +1788,25 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		if out.Enhance[i], err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
 		}
+	}
+	for i := range EquipSlots {
+		if out.Enchants[i], err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+	}
+	for i := range EquipSlots {
+		if out.Gems[i], err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+	}
+	if out.BonusCritPct, err = r.readU8(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	if out.BonusCDRPct, err = r.readU8(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	if out.BonusReactionPct, err = r.readU8(); err != nil {
+		return ProfileUpdate{}, err
 	}
 	if out.TalentPoints, err = r.readU8(); err != nil {
 		return ProfileUpdate{}, err

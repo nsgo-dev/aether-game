@@ -149,6 +149,12 @@ var (
 		"cat-ear-band":           "星夜猫耳发箍",
 		"seraph-wings":           "炽天雪羽之翼",
 		"ribbon-cape":            "绯樱流光背结",
+		"gem-ruby":               "赤炎红宝石",
+		"gem-sapphire":           "苍海蓝宝石",
+		"gem-emerald":            "翠风祖母绿",
+		"gem-topaz":              "破晓黄玉",
+		"gem-amethyst":           "星陨紫晶",
+		"gem-diamond":            "圣辉璀璨钻",
 	}
 	zhItemDisplayNames = map[string]string{
 		"Aether Shard":       "以太碎片",
@@ -274,6 +280,12 @@ var (
 		"cat-ear-band":           "5★ 暗夜丝绒蕾丝猫耳发箍，配粉晶内耳与金色小铃铛。",
 		"seraph-wings":           "5★ 半展开六羽洁白天使光翼，配鎏金羽骨与星辉核心。",
 		"ribbon-cape":            "后腰华丽绯樱大蝴蝶结与双条长垂飘带，优雅灵动。",
+		"gem-ruby":               "可镶嵌宝石 · 攻击 +16 · 伤害 +3%。右键或在角色锻造页镶嵌至装备。",
+		"gem-sapphire":           "可镶嵌宝石 · 法力 +30 · 冷却 -4%。右键或在角色锻造页镶嵌至装备。",
+		"gem-emerald":            "可镶嵌宝石 · 生命 +75 · 移速 +0.35。右键或在角色锻造页镶嵌至装备。",
+		"gem-topaz":              "可镶嵌宝石 · 暴击 +4% · 攻击 +8。右键或在角色锻造页镶嵌至装备。",
+		"gem-amethyst":           "可镶嵌宝石 · 元素反应 +12% · 暴击 +2%。右键或在角色锻造页镶嵌至装备。",
+		"gem-diamond":            "5★ 传奇宝石 · 生命 +55 · 攻击 +14 · 暴击 +3% · 冷却 -3%。",
 	}
 	zhQuestTitles = map[string]string{
 		"Into the Aether Spire":          "踏入以太尖塔",

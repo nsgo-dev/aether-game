@@ -173,6 +173,8 @@ type clientApp struct {
 	bagOpen         *core.Signal[bool]
 	charOpen        *core.Signal[bool]
 	charTab         *core.Signal[int]
+	forgeSlot       *core.Signal[int]
+	forgeSubTab     *core.Signal[int]
 	winStack        *base.WindowStack
 	charPanStartYaw float32
 	charOrbitYaw    float32
@@ -471,6 +473,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		bagOpen:         core.NewSignal(cx, false),
 		charOpen:        core.NewSignal(cx, false),
 		charTab:         core.NewSignal(cx, 0),
+		forgeSlot:       core.NewSignal(cx, 0),
+		forgeSubTab:     core.NewSignal(cx, 0),
 		charZoom:        charDefaultZm,
 		bagTab:          core.NewSignal(cx, 0),
 		bagShowPouches:  core.NewSignal(cx, false),
@@ -1068,11 +1072,18 @@ func (a *clientApp) finishStep() {
 
 	if prof, ok := a.session.Profile(); ok {
 		a.renderer.localWeaponEnhance = prof.Enhance[0]
+		a.renderer.localWeaponEnchant = prof.Enchants[0]
+		if a.paperdoll != nil {
+			a.paperdoll.weaponEnhance = prof.Enhance[0]
+			a.paperdoll.weaponEnchant = prof.Enchants[0]
+		}
 		if a.hasLastProfile && a.renderer.particles != nil && !a.renderer.vfxOff {
 			if hx, hy, hz, hasPos := a.localHeroPos(); hasPos {
-				// Equipment enhancement forging sparks.
+				// Equipment enhancement, enchantment, or gem socketing sparks.
 				for i := range prof.Enhance {
-					if prof.Enhance[i] > a.lastProfile.Enhance[i] {
+					if prof.Enhance[i] > a.lastProfile.Enhance[i] ||
+						(prof.Enchants[i] != 0 && prof.Enchants[i] != a.lastProfile.Enchants[i]) ||
+						(prof.Gems[i] != 0 && prof.Gems[i] != a.lastProfile.Gems[i]) {
 						a.renderer.particles.SpawnEnhanceBurst(hx, hy, hz)
 						break
 					}
@@ -1380,6 +1391,11 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		a.BonusSpeed != b.BonusSpeed ||
 		a.Equipped != b.Equipped ||
 		a.Enhance != b.Enhance ||
+		a.Enchants != b.Enchants ||
+		a.Gems != b.Gems ||
+		a.BonusCritPct != b.BonusCritPct ||
+		a.BonusCDRPct != b.BonusCDRPct ||
+		a.BonusReactionPct != b.BonusReactionPct ||
 		a.TalentPoints != b.TalentPoints ||
 		a.TalentRanks != b.TalentRanks ||
 		a.OpenedChestMask != b.OpenedChestMask ||

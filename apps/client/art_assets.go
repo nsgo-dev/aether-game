@@ -5,10 +5,13 @@ import (
 	"embed"
 	"fmt"
 	"image"
+	"image/color"
 	"image/draw"
 	_ "image/jpeg"
+	"math"
 	"sync"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -199,8 +202,84 @@ var itemIconFiles = map[string]string{
 }
 
 func itemIconSource(itemID string) core.ImageSource {
+	if g, ok := progression.GemByItemID(itemID); ok {
+		return gemIconSource(g)
+	}
 	if fn, ok := itemIconFiles[itemID]; ok {
 		return artImageSource(fn)
 	}
 	return artImageSource("icon_weapon.jpg")
+}
+
+// gemIconSource synthesizes and caches a crisp 64x64 faceted RPG jewel icon
+// on a deep obsidian velvet backdrop so each of the 6 gems has distinct art.
+func gemIconSource(g progression.GemDef) core.ImageSource {
+	key := "proc:" + g.ItemID
+	artSourceMu.RLock()
+	if src, ok := artSourceCache[key]; ok {
+		artSourceMu.RUnlock()
+		return src
+	}
+	artSourceMu.RUnlock()
+
+	const sz = 64
+	img := image.NewRGBA(image.Rect(0, 0, sz, sz))
+	br := float64((g.ColorRGB >> 16) & 0xff)
+	bg := float64((g.ColorRGB >> 8) & 0xff)
+	bb := float64(g.ColorRGB & 0xff)
+	cx, cy := float64(sz)*0.5, float64(sz)*0.5
+	for y := range sz {
+		for x := range sz {
+			dx := (float64(x) + 0.5 - cx) / 22.0
+			dy := (float64(y) + 0.5 - cy) / 25.0
+			dist := math.Hypot(dx, dy)
+			// Octagonal/diamond gem cut distance
+			cut := math.Max(math.Abs(dx)*0.95+math.Abs(dy)*0.78, math.Max(math.Abs(dx)*1.08, math.Abs(dy)*0.92))
+			// Dark velvet radial backdrop with subtle aura
+			glow := math.Exp(-dist * dist * 1.4)
+			r := 18.0 + br*0.24*glow
+			gr := 16.0 + bg*0.24*glow
+			b := 28.0 + bb*0.24*glow
+			if cut <= 1.0 {
+				// Facet shading based on quadrant & inner table facet
+				shade := 0.72
+				if cut < 0.52 {
+					shade = 1.18 - cut*0.25
+				} else if dx < 0 && dy < 0 {
+					shade = 1.32
+				} else if dx >= 0 && dy < 0 {
+					shade = 0.96
+				} else if dx < 0 && dy >= 0 {
+					shade = 0.84
+				} else {
+					shade = 0.58
+				}
+				// Rim highlight
+				rim := 0.0
+				if cut > 0.88 {
+					rim = (cut - 0.88) / 0.12
+				}
+				// Top-left specular glint
+				spec := math.Exp(-((dx+0.26)*(dx+0.26) + (dy+0.34)*(dy+0.34)) * 22.0)
+				r = math.Min(255, br*shade+210*spec+95*rim)
+				gr = math.Min(255, bg*shade+215*spec+95*rim)
+				b = math.Min(255, bb*shade+235*spec+110*rim)
+			}
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8(max(0, min(255, int(r)))),
+				G: uint8(max(0, min(255, int(gr)))),
+				B: uint8(max(0, min(255, int(b)))),
+				A: 255,
+			})
+		}
+	}
+	src := core.ImageSource{Pixels: img}
+	artSourceMu.Lock()
+	if existing, ok := artSourceCache[key]; ok {
+		artSourceMu.Unlock()
+		return existing
+	}
+	artSourceCache[key] = src
+	artSourceMu.Unlock()
+	return src
 }

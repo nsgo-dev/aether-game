@@ -59,6 +59,7 @@ items:
       power: 42
       health: 85
       move_speed: 0.6
+      crit: 0.04
 
   # Armor
   - id: knight-cuirass
@@ -107,6 +108,8 @@ items:
       health: 70
       mana: 30
       move_speed: 0.6
+      crit: 0.05
+      cdr: 0.04
 
   # Frostspire Sanctum drops
   - id: glacier-blade
@@ -292,6 +295,7 @@ items:
     stats:
       power: 8
       health: 15
+      crit: 0.02
   - id: amethyst-band
     name: Amethyst Starflow Band
     description: Swirling arcane crystal ring amplifying elemental resonance.
@@ -300,6 +304,8 @@ items:
     stats:
       power: 8
       mana: 18
+      cdr: 0.02
+      reaction: 0.06
   - id: phoenix-ember-charm
     name: Emberwing Feather
     description: Radiant phoenix plume pulsing with solar warmth.
@@ -308,6 +314,7 @@ items:
     stats:
       power: 11
       health: 18
+      crit: 0.03
   - id: astral-aegis-shield
     name: Astral Bastion Buckler
     description: Off-hand starlight ward forged for sanctuary defenders.
@@ -605,3 +612,35 @@ items:
       power: 20
       health: 70
       move_speed: 0.3
+
+  # Socketable Gems (6 Elemental & Astral Jewels)
+  - id: gem-ruby
+    name: Crimson Ruby
+    description: Faceted solar ruby that boosts attack power and combat damage when socketed.
+    maxStack: 20
+    tags: [gem, material, rare]
+  - id: gem-sapphire
+    name: Azure Sapphire
+    description: Deep sea sapphire that expands mana reserves and accelerates skill cooldowns.
+    maxStack: 20
+    tags: [gem, material, rare]
+  - id: gem-emerald
+    name: Windwing Emerald
+    description: Verdant anemo emerald that fortifies vitality and movement speed.
+    maxStack: 20
+    tags: [gem, material, rare]
+  - id: gem-topaz
+    name: Dawnbreak Topaz
+    description: Radiant golden topaz that sharpens critical strike chance and power.
+    maxStack: 20
+    tags: [gem, material, epic]
+  - id: gem-amethyst
+    name: Starfall Amethyst
+    description: Resonant astral crystal amplifying elemental reactions and critical strikes.
+    maxStack: 20
+    tags: [gem, material, epic]
+  - id: gem-diamond
+    name: Sanctum Star Diamond
+    description: Five-star prismatic diamond uniting vitality, power, crit, and haste.
+    maxStack: 20
+    tags: [gem, material, legendary]

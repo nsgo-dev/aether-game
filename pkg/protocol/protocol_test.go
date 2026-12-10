@@ -529,9 +529,31 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 	if err != nil || gotM.Players[0].MountID != 4 {
 		t.Fatalf("MountID round-trip failed: err=%v got=%+v", err, gotM.Players)
 	}
-	pWant := protocol.ProfileUpdate{Level: 5, UnlockedMounts: 0x15, SelectedMount: 5}
+	pWant := protocol.ProfileUpdate{
+		Level:            5,
+		UnlockedMounts:   0x15,
+		SelectedMount:    5,
+		BonusCritPct:     38,
+		BonusCDRPct:      14,
+		BonusReactionPct: 27,
+	}
+	pWant.Enchants[0] = 3
+	pWant.Enchants[1] = 5
+	pWant.Gems[0] = 6
+	pWant.Gems[14] = 4
 	pGot, err := protocol.DecodeProfile(protocol.EncodeProfile(pWant))
-	if err != nil || pGot.UnlockedMounts != 0x15 || pGot.SelectedMount != 5 {
-		t.Fatalf("Profile mount fields round-trip failed: err=%v got=(0x%x,%d)", err, pGot.UnlockedMounts, pGot.SelectedMount)
+	if err != nil || pGot.UnlockedMounts != 0x15 || pGot.SelectedMount != 5 ||
+		pGot.Enchants != pWant.Enchants || pGot.Gems != pWant.Gems ||
+		pGot.BonusCritPct != 38 || pGot.BonusCDRPct != 14 || pGot.BonusReactionPct != 27 {
+		t.Fatalf("Profile craft/mount fields round-trip failed: err=%v got=%+v", err, pGot)
+	}
+	for slot := uint8(0); slot < protocol.EquipSlots; slot++ {
+		for id := uint8(1); id <= 8; id++ {
+			packed := protocol.PackSlotArg(slot, id)
+			gotSlot, gotID, ok := protocol.UnpackSlotArg(packed)
+			if !ok || gotSlot != slot || gotID != id {
+				t.Fatalf("PackSlotArg(%d,%d) -> %d -> (%d,%d,%v)", slot, id, packed, gotSlot, gotID, ok)
+			}
+		}
 	}
 }

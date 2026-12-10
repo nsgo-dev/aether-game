@@ -1433,7 +1433,7 @@ func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protoc
 			if r.particles != nil && r.vrmWardrobe != nil && len(bossJoints) > 0 {
 				wMid, wTip, wRad, hasW := r.vrmWardrobe.weaponWorldPoints(bossWear.weaponKind, bossJoints)
 				oPos, hasO := r.vrmWardrobe.offhandWorldPoint(bossWear.offhandKind, bossJoints)
-				r.particles.UpdatePeerWeaponPose(netplay.PeerID(999999), bossWear.weaponKind, bossWear.offhandKind, 5, wMid, wTip, wRad, hasW, oPos, hasO)
+				r.particles.UpdatePeerWeaponPose(netplay.PeerID(999999), bossWear.weaponKind, bossWear.offhandKind, 5, 3, wMid, wTip, wRad, hasW, oPos, hasO)
 			}
 			// Luminous rotating rune ring beneath the Boss (keeps Boss face/body unobstructed).
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{

@@ -1893,3 +1893,98 @@ func TestCaptureCombatSystemAudit(t *testing.T) {
 	stepFrames(4)
 	savePNG("03_combat_meter_threat")
 }
+
+func TestCaptureEquipmentSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_EQUIP_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_EQUIP_AUDIT_DIR to capture live equipment system visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "equip-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(14 * time.Millisecond)
+		}
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil
+	}, "initial hub profile sync")
+
+	// Claim daily friend gifts once via real authoritative command so we have Gold + Aether Shards for Enhance + Enchant.
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdFriendAction, Arg: protocol.FriendActGiftAll})
+	stepFrames(6)
+
+	// Open Character Window -> Forge tab (5).
+	app.Press("id:dock-char")
+	stepFrames(4)
+	app.Press("id:char-tab-5")
+	stepFrames(4)
+
+	// Enhance Main Hand weapon (+1) & Enchant with 星穹裂隙 (ID 3) on Sub-tab 0 (强化附魔).
+	app.Press("id:forge-enhance-btn")
+	stepFrames(4)
+	app.Press("id:forge-enchant-3")
+	stepFrames(8)
+	savePNG("01_equip_forge_enhance_enchant")
+
+	// Switch to Sub-tab 1 (宝石镶嵌), socket 赤炎红宝石 (ID 1) on Weapon, and Topaz (ID 4) on Head (slot 3)!
+	app.Press("id:forge-subtab-1")
+	stepFrames(4)
+	app.Press("id:forge-gem-1")
+	stepFrames(6)
+	app.Press("id:char-equip-3")
+	stepFrames(4)
+	app.Press("id:forge-gem-4")
+	stepFrames(8)
+	savePNG("02_equip_forge_gems_and_set_tooltip")
+
+	// Switch to Sub-tab 2 (套装) showing all 5 Equipment Sets & active 2pc/4pc thresholds!
+	app.Press("id:forge-subtab-2")
+	stepFrames(8)
+	savePNG("03_equip_forge_sets_catalog")
+
+	// Switch to Attributes tab (1) showing authoritative Crit%, CDR%, Reaction%, Active Sets!
+	app.Press("id:char-tab-1")
+	stepFrames(8)
+	savePNG("04_equip_attributes_and_badges")
+}

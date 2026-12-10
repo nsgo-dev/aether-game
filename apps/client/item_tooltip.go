@@ -32,18 +32,29 @@ type itemHoverTarget struct {
 	pos     core.Point
 }
 
+type tooltipSetLine struct {
+	text   string
+	active bool
+}
+
 type resolvedTooltipItem struct {
-	itemID       string
-	count        int
-	ilvl         int
-	enhance      uint8
-	slotLabel    string
-	rarityLabel  string
-	rarityColor  core.Color
-	stats        []string
-	compareLabel string
-	desc         string
-	hint         string
+	itemID        string
+	count         int
+	ilvl          int
+	enhance       uint8
+	slotLabel     string
+	rarityLabel   string
+	rarityColor   core.Color
+	stats         []string
+	milestoneLine string
+	enchantLine   string
+	gemLine       string
+	gemColor      core.Color
+	setHeader     string
+	setLines      []tooltipSetLine
+	compareLabel  string
+	desc          string
+	hint          string
 }
 
 func (a *clientApp) setHoveredItem(t itemHoverTarget) {
@@ -86,20 +97,23 @@ func (a *clientApp) itemLevelForID(prof *protocol.ProfileUpdate, itemID string, 
 }
 
 func (a *clientApp) itemStatLines(itemID string, enhance uint8) []string {
+	if g, ok := progression.GemByItemID(itemID); ok {
+		return []string{"宝石属性：" + g.Desc}
+	}
 	def, ok := a.bundle.Items.Item(itemID)
 	if !ok {
 		return nil
 	}
 	var lines []string
-	// Each enhancement level grants +12% slot bonus on power/health/mana (matches progression.StatBonuses).
-	scale := 1.0 + float64(enhance)*0.12
-	addStat := func(label string, baseVal float64, scaleWithEnhance bool) {
-		if baseVal == 0 {
+	// Each enhancement level grants +8% scaling plus +12 HP and +6 Power (matches progression.StatBonuses).
+	scale := 1.0 + float64(enhance)*0.08
+	addStat := func(label string, baseVal, flatPerEnh float64, scaleWithEnhance bool) {
+		if baseVal == 0 && (enhance == 0 || flatPerEnh == 0) {
 			return
 		}
 		eff := baseVal
 		if scaleWithEnhance && enhance > 0 {
-			eff = math.Round(baseVal * scale)
+			eff = math.Round(baseVal*scale) + float64(enhance)*flatPerEnh
 		}
 		if eff == float64(int(eff)) {
 			if scaleWithEnhance && enhance > 0 && eff != baseVal {
@@ -111,10 +125,19 @@ func (a *clientApp) itemStatLines(itemID string, enhance uint8) []string {
 			lines = append(lines, fmt.Sprintf("+%.1f %s", eff, label))
 		}
 	}
-	addStat("攻击强度", def.Stats["power"], true)
-	addStat("最大生命值", def.Stats["health"], true)
-	addStat("最大法力值", def.Stats["mana"], true)
-	addStat("移动速度", def.Stats["move_speed"], false)
+	addStat("攻击强度", def.Stats["power"], 6, true)
+	addStat("最大生命值", def.Stats["health"], 12, true)
+	addStat("最大法力值", def.Stats["mana"], 0, true)
+	addStat("移动速度", def.Stats["move_speed"], 0, false)
+	if v := def.Stats["crit"]; v > 0 {
+		lines = append(lines, fmt.Sprintf("+%.0f%% 暴击几率", v*100))
+	}
+	if v := def.Stats["cdr"]; v > 0 {
+		lines = append(lines, fmt.Sprintf("-%.0f%% 技能冷却", v*100))
+	}
+	if v := def.Stats["reaction"]; v > 0 {
+		lines = append(lines, fmt.Sprintf("+%.0f%% 元素反应伤害", v*100))
+	}
 	return lines
 }
 
@@ -129,10 +152,12 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 	}
 
 	var (
-		itemID  string
-		count   = 1
-		enhance uint8
-		isEquip bool
+		itemID    string
+		count     = 1
+		enhance   uint8
+		enchantID uint8
+		gemID     uint8
+		isEquip   bool
 	)
 	switch t.kind {
 	case hoverEquipSlot:
@@ -144,6 +169,8 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 			return resolvedTooltipItem{}, false
 		}
 		enhance = prof.Enhance[t.slotIdx]
+		enchantID = prof.Enchants[t.slotIdx]
+		gemID = prof.Gems[t.slotIdx]
 		isEquip = true
 	case hoverBagSlot:
 		if !a.bagOpen.Get() || a.bagTab.Get() != 0 {
@@ -185,7 +212,31 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		res.slotLabel = zhEquipSlotLabel(def.Equip)
 		res.ilvl = a.itemLevelForID(prof, itemID, enhance)
 		if isEquip {
-			res.hint = "点击卸下至背包"
+			if enhance >= 3 {
+				switch {
+				case enhance >= 9:
+					res.milestoneLine = "★ +9 巅峰里程碑：暴击+3% · 冷却-3% · 攻疗+3%"
+				case enhance >= 6:
+					res.milestoneLine = "★ +6 强化里程碑：暴击+2% · 冷却-2%"
+				default:
+					res.milestoneLine = "★ +3 强化里程碑：暴击+1%"
+				}
+			}
+			if e, ok := progression.EnchantByID(enchantID); ok {
+				res.enchantLine = fmt.Sprintf("✦ 附魔：%s（%s）", e.Name, e.Desc)
+			}
+			if g, ok := progression.GemByID(gemID); ok {
+				res.gemLine = fmt.Sprintf("◆ 镶嵌：%s（%s）", g.Name, g.Desc)
+				res.gemColor = core.RGB(g.ColorRGB)
+			} else {
+				res.gemLine = "◇ 空宝石槽（锻造页可镶嵌）"
+				res.gemColor = core.RGB(0x94a3b8)
+			}
+			if a.charTab.Get() == 5 {
+				res.hint = "点击选中该部位进行强化 / 附魔 / 镶嵌"
+			} else {
+				res.hint = "点击卸下至背包 · 锻造页可强化附魔镶嵌"
+			}
 		} else if t.kind == hoverPreviewItem {
 			res.hint = "秘境首领掉落预览"
 			for i, name := range progression.EquipmentSlotNames {
@@ -209,12 +260,33 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 				}
 			}
 		}
+		if setDef, ok := progression.SetForItem(itemID); ok {
+			worn := 0
+			for _, pid := range setDef.Pieces {
+				for _, eqID := range prof.Equipped {
+					if eqID == pid {
+						worn++
+						break
+					}
+				}
+			}
+			res.setHeader = fmt.Sprintf("%s (%d/%d)", setDef.Name, worn, len(setDef.Pieces))
+			for _, tier := range setDef.Bonuses {
+				res.setLines = append(res.setLines, tooltipSetLine{
+					text:   fmt.Sprintf("(%d) 套装：%s", tier.Pieces, tier.Label),
+					active: worn >= tier.Pieces,
+				})
+			}
+		}
+	case def.HasTag("gem"):
+		res.slotLabel = "镶嵌宝石"
+		res.hint = "双击快捷镶嵌至装备空槽"
 	case def.HasTag("consumable"):
 		res.slotLabel = "消耗品"
 		res.hint = "双击使用"
 	case itemID == "aether-shard":
 		res.slotLabel = "锻造材料"
-		res.hint = "双击前往锻造台"
+		res.hint = "用于强化 / 附魔 / 锻造装备"
 	default:
 		res.slotLabel = "物品"
 	}
@@ -437,6 +509,137 @@ func (a *clientApp) itemTooltipOverlay() core.Node {
 									statRow(1),
 									statRow(2),
 									statRow(3),
+									statRow(4),
+									statRow(5),
+									statRow(6),
+								},
+							}
+						},
+					},
+
+					// Enhancement Milestone / Enchant / Gem Socket Lines
+					core.Show{
+						When: func() bool {
+							info, ok := a.resolveHoveredItem()
+							return ok && (info.milestoneLine != "" || info.enchantLine != "" || info.gemLine != "")
+						},
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "item-tooltip-craft",
+								Style:  core.Style{Gap: 3},
+								Children: []core.Node{
+									core.Show{
+										When: func() bool {
+											info, ok := a.resolveHoveredItem()
+											return ok && info.milestoneLine != ""
+										},
+										Then: func(*core.Scope) core.Node {
+											return core.Text{
+												ContentFunc: func() string {
+													if info, ok := a.resolveHoveredItem(); ok {
+														return info.milestoneLine
+													}
+													return ""
+												},
+												Style: core.Style{Color: core.RGB(0xfbbf24), FontSize: 10, FontWeight: core.FontWeightSemibold},
+											}
+										},
+									},
+									core.Show{
+										When: func() bool {
+											info, ok := a.resolveHoveredItem()
+											return ok && info.enchantLine != ""
+										},
+										Then: func(*core.Scope) core.Node {
+											return core.Text{
+												TestID: "item-tooltip-enchant",
+												ContentFunc: func() string {
+													if info, ok := a.resolveHoveredItem(); ok {
+														return info.enchantLine
+													}
+													return ""
+												},
+												Style: core.Style{Color: core.RGB(0x34d399), FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+											}
+										},
+									},
+									core.Show{
+										When: func() bool {
+											info, ok := a.resolveHoveredItem()
+											return ok && info.gemLine != ""
+										},
+										Then: func(*core.Scope) core.Node {
+											return core.Text{
+												TestID: "item-tooltip-gem",
+												ContentFunc: func() string {
+													if info, ok := a.resolveHoveredItem(); ok {
+														return info.gemLine
+													}
+													return ""
+												},
+												StyleFunc: func() core.Style {
+													col := core.RGB(0x94a3b8)
+													if info, ok := a.resolveHoveredItem(); ok {
+														col = info.gemColor
+													}
+													return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightSemibold}
+												},
+											}
+										},
+									},
+								},
+							}
+						},
+					},
+
+					// Equipment Set Bonus Block (2pc / 4pc active vs locked)
+					core.Show{
+						When: func() bool {
+							info, ok := a.resolveHoveredItem()
+							return ok && info.setHeader != ""
+						},
+						Then: func(*core.Scope) core.Node {
+							setTierRow := func(idx int) core.Node {
+								return core.Show{
+									When: func() bool {
+										info, ok := a.resolveHoveredItem()
+										return ok && idx < len(info.setLines)
+									},
+									Then: func(*core.Scope) core.Node {
+										return core.Text{
+											ContentFunc: func() string {
+												if info, ok := a.resolveHoveredItem(); ok && idx < len(info.setLines) {
+													return info.setLines[idx].text
+												}
+												return ""
+											},
+											StyleFunc: func() core.Style {
+												col := core.RGB(0x64748b)
+												if info, ok := a.resolveHoveredItem(); ok && idx < len(info.setLines) && info.setLines[idx].active {
+													col = core.RGB(0x4ade80)
+												}
+												return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightMedium}
+											},
+										}
+									},
+								}
+							}
+							return core.View{
+								TestID: "item-tooltip-set",
+								Style:  core.Style{Gap: 2, Padding: core.Edges{Top: 2}},
+								Children: []core.Node{
+									core.View{Style: core.Style{Height: core.Pt(1), Background: core.RGB(0x2e2648), Margin: core.Edges{Bottom: 3}}},
+									core.Text{
+										ContentFunc: func() string {
+											if info, ok := a.resolveHoveredItem(); ok {
+												return info.setHeader
+											}
+											return ""
+										},
+										Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 10.5, FontWeight: core.FontWeightBold},
+									},
+									setTierRow(0),
+									setTierRow(1),
 								},
 							}
 						},

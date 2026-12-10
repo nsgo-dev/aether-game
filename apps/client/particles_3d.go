@@ -38,6 +38,7 @@ type peerParticleRig struct {
 	peakAirY      float32
 	weaponKind    string
 	weaponEnhance uint8
+	weaponEnchant uint8
 	offhandKind   string
 	mountAdd      *particles.Emitter3D
 	mountAlpha    *particles.Emitter3D

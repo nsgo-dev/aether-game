@@ -136,6 +136,7 @@ type toonRenderer struct {
 	localEquipped      [protocol.EquipSlots]string
 	hasLocalEquipped   bool
 	localWeaponEnhance uint8
+	localWeaponEnchant uint8
 	animeRampTex     *render3d.GPUTexture
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
@@ -1934,13 +1935,14 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				p.Flags&protocol.PlayerFlagShielded != 0,
 			)
 			if r.particles != nil && r.vrmWardrobe != nil && len(joints) > 0 {
-				var enh uint8
+				var enh, ench uint8
 				if p.PeerID == localPeer {
 					enh = r.localWeaponEnhance
+					ench = r.localWeaponEnchant
 				}
 				wMid, wTip, wRad, hasW := r.vrmWardrobe.weaponWorldPoints(wear.weaponKind, joints)
 				oPos, hasO := r.vrmWardrobe.offhandWorldPoint(wear.offhandKind, joints)
-				r.particles.UpdatePeerWeaponPose(p.PeerID, wear.weaponKind, wear.offhandKind, enh, wMid, wTip, wRad, hasW, oPos, hasO)
+				r.particles.UpdatePeerWeaponPose(p.PeerID, wear.weaponKind, wear.offhandKind, enh, ench, wMid, wTip, wRad, hasW, oPos, hasO)
 			}
 		}
 

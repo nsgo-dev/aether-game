@@ -275,9 +275,24 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					},
 					core.Text{
 						ContentFunc: func() string {
-							id := a.profileSig.Get().Equipped[slotIdx]
+							prof := a.profileSig.Get()
+							id := prof.Equipped[slotIdx]
 							if id == "" {
 								return ""
+							}
+							var parts []string
+							if e, ok := progression.EnchantByID(prof.Enchants[slotIdx]); ok {
+								parts = append(parts, "✦"+e.ShortTag)
+							}
+							if g, ok := progression.GemByID(prof.Gems[slotIdx]); ok {
+								parts = append(parts, "◆"+g.ShortName)
+							}
+							if len(parts) > 0 {
+								out := parts[0]
+								for _, p := range parts[1:] {
+									out += " · " + p
+								}
+								return out
 							}
 							if s := a.itemStatsLine(id); s != "" {
 								return "✦ " + s
@@ -285,9 +300,16 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							return ""
 						},
 						StyleFunc: func() core.Style {
+							prof := a.profileSig.Get()
 							col := aeTextSubOnCr
-							if a.profileSig.Get().Equipped[slotIdx] != "" {
-								col = core.RGB(colEnchant)
+							if prof.Equipped[slotIdx] != "" {
+								if prof.Enchants[slotIdx] != 0 {
+									col = core.RGB(colEnchant)
+								} else if g, ok := progression.GemByID(prof.Gems[slotIdx]); ok {
+									col = core.RGB(g.ColorRGB)
+								} else {
+									col = core.RGB(colEnchant)
+								}
 							}
 							return core.Style{
 								Color:         col,
@@ -341,6 +363,10 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			TestID: testID,
 			Role:   core.RoleButton,
 			OnPress: func(core.PressEvent) {
+				if a.charTab.Get() == 5 {
+					a.forgeSlot.Set(slotIdx)
+					return
+				}
 				if a.session == nil {
 					return
 				}
@@ -354,16 +380,27 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			OnMouseLeave: func(core.MouseEvent) {
 				a.clearHoveredItem(hoverEquipSlot, slotIdx)
 			},
-			Style: core.Style{
-				Height:       core.Pt(cardH),
-				Direction:    core.Row,
-				AlignItems:   core.AlignCenter,
-				Gap:          5,
-				Background:   aeCreamCard,
-				BorderWidth:  1,
-				BorderColor:  aeCreamBorder,
-				CornerRadius: 8,
-				Padding:      core.Edges{Top: 3, Bottom: 3, Left: 5, Right: 5},
+			StyleFunc: func() core.Style {
+				selected := a.charTab.Get() == 5 && a.forgeSlot.Get() == slotIdx
+				bg := aeCreamCard
+				border := aeCreamBorder
+				bw := core.Points(1)
+				if selected {
+					bg = aeCreamAlt
+					border = aeGoldBorder
+					bw = 1.6
+				}
+				return core.Style{
+					Height:       core.Pt(cardH),
+					Direction:    core.Row,
+					AlignItems:   core.AlignCenter,
+					Gap:          5,
+					Background:   bg,
+					BorderWidth:  bw,
+					BorderColor:  border,
+					CornerRadius: 8,
+					Padding:      core.Edges{Top: 3, Bottom: 3, Left: 5, Right: 5},
+				}
 			},
 			Children: children,
 		}
@@ -429,12 +466,11 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 
 	// Right Column Tab 1: Attributes Drawer (Aeloria v3 Warm Cream parchment card matching 09_character.png)
 	rightAttributesCol := func() core.Node {
-		return core.View{
-			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 8},
+		return core.Scroll{
+			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH)},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{
-						FlexGrow:     1,
 						Background:   aeCreamCard,
 						BorderWidth:  1,
 						BorderColor:  aeCreamBorder,
@@ -456,25 +492,36 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						statLine("char-stat-power", "攻击强度加成", func() string {
 							return fmt.Sprintf("+%d", a.profileSig.Get().BonusPower)
 						}, core.RGB(0xb45309)),
-						statLine("char-stat-stamina", "体力上限", func() string {
-							return fmt.Sprintf("%.0f", a.hud.Get().selfMaxStam)
-						}, aeGoldDarkText),
+						statLine("char-stat-crit", "暴击几率", func() string {
+							pct := a.profileSig.Get().BonusCritPct
+							if pct == 0 {
+								pct = 15
+							}
+							return fmt.Sprintf("%d%%", pct)
+						}, core.RGB(0xdc2626)),
+						statLine("char-stat-cdr", "冷却缩减", func() string {
+							return fmt.Sprintf("%d%%", a.profileSig.Get().BonusCDRPct)
+						}, core.RGB(0x0284c7)),
+						statLine("char-stat-react", "元素反应增幅", func() string {
+							return fmt.Sprintf("+%d%%", a.profileSig.Get().BonusReactionPct)
+						}, core.RGB(0x7c3aed)),
 						statLine("char-stat-speed", "移动速度加成", func() string {
 							return fmt.Sprintf("+%.1f", a.profileSig.Get().BonusSpeed)
 						}, aeNavy),
-						statLine("char-stat-talents", "可分配天赋点", func() string {
-							return fmt.Sprintf("%d 点", a.hud.Get().talentPoints)
-						}, core.RGB(0x6d28d9)),
-						statLine("char-stat-xp", "升级经验进度", func() string {
-							vm := a.hud.Get()
-							next := vm.nextXP
-							if next == 0 {
-								next = 150
+						statLine("char-stat-sets", "已激活套装", func() string {
+							prof := a.profileSig.Get()
+							activeTiers := 0
+							for _, st := range progression.ActiveEquipmentSets(prof.Equipped) {
+								for _, t := range st.Set.Bonuses {
+									if st.Equipped >= t.Pieces {
+										activeTiers++
+									}
+								}
 							}
-							return fmt.Sprintf("%d / %d", vm.xp, next)
-						}, aeNavy),
+							return fmt.Sprintf("%d 项效果", activeTiers)
+						}, core.RGB(0x2e8b57)),
 						core.View{
-							Style: core.Style{Direction: core.Row, Gap: 6, Padding: core.Edges{Top: 6}},
+							Style: core.Style{Direction: core.Row, Gap: 6, Padding: core.Edges{Top: 4}},
 							Children: []core.Node{
 								base.Button{
 									TestID: "char-auto-equip",
@@ -483,11 +530,24 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
 										}
 									},
-									Style: core.Style{FlexGrow: 1, Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(7, 6), AlignItems: core.AlignCenter},
+									Style: core.Style{FlexGrow: 1, Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(6, 6), AlignItems: core.AlignCenter},
 									Children: []core.Node{
-										core.Text{Content: "一键换装", Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
+										core.Text{Content: "一键换装", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 									},
 								},
+								base.Button{
+									TestID:  "char-open-forge",
+									OnPress: func(core.PressEvent) { a.charTab.Set(5) },
+									Style:   core.Style{FlexGrow: 1, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(6, 6), AlignItems: core.AlignCenter},
+									Children: []core.Node{
+										core.Text{Content: "强化附魔", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									},
+								},
+							},
+						},
+						core.View{
+							Style: core.Style{Direction: core.Row, Gap: 6},
+							Children: []core.Node{
 								base.Button{
 									TestID: "char-open-bag",
 									OnPress: func(core.PressEvent) {
@@ -495,26 +555,19 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 										a.bagTab.Set(0)
 										a.bagOpen.Set(true)
 									},
-									Style: core.Style{FlexGrow: 1, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(7, 6), AlignItems: core.AlignCenter},
+									Style: core.Style{FlexGrow: 1, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(6, 6), AlignItems: core.AlignCenter},
 									Children: []core.Node{
-										core.Text{Content: "背包 B", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
+										core.Text{Content: "背包 B", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 									},
 								},
-							},
-						},
-						base.Button{
-							TestID:  "char-open-wardrobe",
-							OnPress: func(core.PressEvent) { a.charTab.Set(4) },
-							Style: core.Style{
-								Background:   aeNavy,
-								BorderWidth:  1,
-								BorderColor:  aeGoldBorder,
-								CornerRadius: 999,
-								Padding:      core.Symmetric(8, 10),
-								AlignItems:   core.AlignCenter,
-							},
-							Children: []core.Node{
-								core.Text{Content: "外观幻化", Style: core.Style{Color: aeNavyIvory, FontSize: 12, FontWeight: core.FontWeightBold}},
+								base.Button{
+									TestID:  "char-open-wardrobe",
+									OnPress: func(core.PressEvent) { a.charTab.Set(4) },
+									Style:   core.Style{FlexGrow: 1, Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(6, 6), AlignItems: core.AlignCenter},
+									Children: []core.Node{
+										core.Text{Content: "外观幻化", Style: core.Style{Color: aeNavyIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									},
+								},
 							},
 						},
 					},
@@ -946,6 +999,617 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
+	// Right Column Tab 5: Forge Workshop (强化 / 附魔 / 宝石镶嵌 / 套装总览)
+	rightForgeCol := func() core.Node {
+		cycleSlot := func(delta int) {
+			next := (a.forgeSlot.Get() + delta + protocol.EquipSlots) % protocol.EquipSlots
+			a.forgeSlot.Set(next)
+		}
+
+		// Slot enchant buttons (all 8 enchant definitions, filtered reactively by selected slot category)
+		enchantRows := make([]core.Node, 0, len(progression.EnchantCatalog))
+		for _, ed := range progression.EnchantCatalog {
+			ed := ed
+			enchantRows = append(enchantRows, core.Show{
+				When: func() bool {
+					return progression.SlotCategory(a.forgeSlot.Get()) == ed.Category
+				},
+				Then: func(*core.Scope) core.Node {
+					return base.Button{
+						TestID: fmt.Sprintf("forge-enchant-%d", ed.ID),
+						OnPress: func(core.PressEvent) {
+							if a.session == nil {
+								return
+							}
+							slot := uint8(a.forgeSlot.Get())
+							_ = a.session.SendCommand(protocol.Command{
+								Kind: protocol.CmdEnchantSlot,
+								Arg:  protocol.PackSlotArg(slot, ed.ID),
+							})
+						},
+						StyleFunc: func() core.Style {
+							prof := a.profileSig.Get()
+							active := prof != nil && prof.Enchants[a.forgeSlot.Get()] == ed.ID
+							bg := aeCreamAlt
+							border := aeCreamBorder
+							if active {
+								bg = aeNavy
+								border = aeGoldBorder
+							}
+							return core.Style{
+								Background:   bg,
+								BorderWidth:  1,
+								BorderColor:  border,
+								CornerRadius: 7,
+								Padding:      core.Symmetric(5, 7),
+								Gap:          1,
+							}
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.Text{
+										Content: "✦ " + ed.Name,
+										StyleFunc: func() core.Style {
+											prof := a.profileSig.Get()
+											col := aeNavy
+											if prof != nil && prof.Enchants[a.forgeSlot.Get()] == ed.ID {
+												col = aeGoldText
+											}
+											return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
+										},
+									},
+									core.Text{
+										ContentFunc: func() string {
+											prof := a.profileSig.Get()
+											if prof != nil && prof.Enchants[a.forgeSlot.Get()] == ed.ID {
+												return "已附魔"
+											}
+											return fmt.Sprintf("%dG · %d碎", ed.GoldCost, ed.ShardCost)
+										},
+										StyleFunc: func() core.Style {
+											prof := a.profileSig.Get()
+											col := aeGoldDarkText
+											if prof != nil && prof.Enchants[a.forgeSlot.Get()] == ed.ID {
+												col = core.RGB(0x4ade80)
+											}
+											return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightSemibold}
+										},
+									},
+								},
+							},
+							core.Text{
+								Content: ed.Desc,
+								StyleFunc: func() core.Style {
+									prof := a.profileSig.Get()
+									col := aeTextMutedOnCr
+									if prof != nil && prof.Enchants[a.forgeSlot.Get()] == ed.ID {
+										col = aeNavyIvory
+									}
+									return core.Style{Color: col, FontSize: 8, NumberOfLines: 1, TextOverflow: core.EllipsizeTail}
+								},
+							},
+						},
+					}
+				},
+			})
+		}
+
+		// Gem socket chips (6 collectible gems in 2-column grid)
+		gemChips := make([]core.Node, 0, len(progression.GemCatalog))
+		for _, gd := range progression.GemCatalog {
+			gd := gd
+			gemChips = append(gemChips, base.Button{
+				TestID: fmt.Sprintf("forge-gem-%d", gd.ID),
+				OnPress: func(core.PressEvent) {
+					if a.session == nil {
+						return
+					}
+					slot := uint8(a.forgeSlot.Get())
+					_ = a.session.SendCommand(protocol.Command{
+						Kind: protocol.CmdSocketGem,
+						Arg:  protocol.PackSlotArg(slot, gd.ID),
+					})
+				},
+				StyleFunc: func() core.Style {
+					prof := a.profileSig.Get()
+					active := prof != nil && prof.Gems[a.forgeSlot.Get()] == gd.ID
+					bg := aeCreamAlt
+					border := aeCreamBorder
+					if active {
+						bg = aeNavy
+						border = aeGoldBorder
+					}
+					return core.Style{
+						Width:        core.Pt(91),
+						Background:   bg,
+						BorderWidth:  1,
+						BorderColor:  border,
+						CornerRadius: 7,
+						Padding:      core.Symmetric(5, 5),
+						Gap:          2,
+					}
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+						Children: []core.Node{
+							core.Image{
+								Source: itemIconSource(gd.ItemID),
+								Style: core.Style{
+									Width:        core.Pt(18),
+									Height:       core.Pt(18),
+									CornerRadius: 4,
+									BorderWidth:  1,
+									BorderColor:  core.RGB(gd.ColorRGB),
+									Overflow:     core.Hidden,
+								},
+							},
+							core.Text{
+								Content: gd.ShortName,
+								StyleFunc: func() core.Style {
+									prof := a.profileSig.Get()
+									col := aeNavy
+									if prof != nil && prof.Gems[a.forgeSlot.Get()] == gd.ID {
+										col = aeGoldText
+									}
+									return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold, NumberOfLines: 1}
+								},
+							},
+						},
+					},
+					core.Text{
+						Content: gd.Desc,
+						StyleFunc: func() core.Style {
+							prof := a.profileSig.Get()
+							col := aeTextMutedOnCr
+							if prof != nil && prof.Gems[a.forgeSlot.Get()] == gd.ID {
+								col = aeNavyIvory
+							}
+							return core.Style{Color: col, FontSize: 7.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail}
+						},
+					},
+					core.Text{
+						ContentFunc: func() string {
+							prof := a.profileSig.Get()
+							if prof != nil && prof.Gems[a.forgeSlot.Get()] == gd.ID {
+								return "已镶嵌"
+							}
+							if cnt := bagItemCount(prof, gd.ItemID); cnt > 0 {
+								return fmt.Sprintf("背包 ×%d", cnt)
+							}
+							return fmt.Sprintf("%dG · %d碎", gd.GoldCost, gd.ShardCost)
+						},
+						StyleFunc: func() core.Style {
+							prof := a.profileSig.Get()
+							if prof != nil && prof.Gems[a.forgeSlot.Get()] == gd.ID {
+								return core.Style{Color: core.RGB(0x4ade80), FontSize: 8, FontWeight: core.FontWeightSemibold}
+							}
+							if bagItemCount(prof, gd.ItemID) > 0 {
+								return core.Style{Color: core.RGB(colEnchant), FontSize: 8, FontWeight: core.FontWeightSemibold}
+							}
+							return core.Style{Color: aeGoldDarkText, FontSize: 8}
+						},
+					},
+				},
+			})
+		}
+
+		// Equipment Set summary cards (all 5 collectible sets so players can inspect both active & target sets)
+		setCards := make([]core.Node, 0, len(progression.EquipmentSetCatalog))
+		for _, sd := range progression.EquipmentSetCatalog {
+			sd := sd
+			countWorn := func() int {
+				prof := a.profileSig.Get()
+				if prof == nil {
+					return 0
+				}
+				n := 0
+				for _, pid := range sd.Pieces {
+					for _, eq := range prof.Equipped {
+						if eq == pid {
+							n++
+							break
+						}
+					}
+				}
+				return n
+			}
+			tierNodes := make([]core.Node, 0, len(sd.Bonuses))
+			for _, tb := range sd.Bonuses {
+				tb := tb
+				tierNodes = append(tierNodes, core.Text{
+					Content: fmt.Sprintf("(%d) %s", tb.Pieces, tb.Label),
+					StyleFunc: func() core.Style {
+						col := aeTextSubOnCr
+						if countWorn() >= tb.Pieces {
+							col = core.RGB(colEnchant)
+						}
+						return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightMedium}
+					},
+				})
+			}
+			setCards = append(setCards, core.View{
+				StyleFunc: func() core.Style {
+					border := aeCreamBorder
+					if countWorn() >= 2 {
+						border = aeGoldBorder
+					}
+					return core.Style{
+						Background:   aeCreamAlt,
+						BorderWidth:  1,
+						BorderColor:  border,
+						CornerRadius: 7,
+						Padding:      core.Symmetric(5, 7),
+						Gap:          2,
+					}
+				},
+				Children: append([]core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							core.Text{Content: sd.Name, Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}},
+							core.Text{
+								ContentFunc: func() string { return fmt.Sprintf("%d/%d", countWorn(), len(sd.Pieces)) },
+								StyleFunc: func() core.Style {
+									w := countWorn()
+									col := aeTextSubOnCr
+									if w >= 4 {
+										col = core.RGB(colEnchant)
+									} else if w >= 2 {
+										col = aeGoldDarkText
+									}
+									return core.Style{Color: col, FontSize: 9, FontWeight: core.FontWeightBold}
+								},
+							},
+						},
+					},
+				}, tierNodes...),
+			})
+		}
+
+		subTabBtn := func(idx int, label string) core.Node {
+			return base.Button{
+				TestID:  fmt.Sprintf("forge-subtab-%d", idx),
+				OnPress: func(core.PressEvent) { a.forgeSubTab.Set(idx) },
+				StyleFunc: func() core.Style {
+					active := a.forgeSubTab.Get() == idx
+					bg := aeCreamAlt
+					border := aeCreamBorder
+					if active {
+						bg = aeNavy
+						border = aeGoldBorder
+					}
+					return core.Style{
+						FlexGrow:     1,
+						Background:   bg,
+						BorderWidth:  1,
+						BorderColor:  border,
+						CornerRadius: 999,
+						Padding:      core.Symmetric(4, 4),
+						AlignItems:   core.AlignCenter,
+					}
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: label,
+						StyleFunc: func() core.Style {
+							col := aeNavy
+							if a.forgeSubTab.Get() == idx {
+								col = aeGoldText
+							}
+							return core.Style{Color: col, FontSize: 9, FontWeight: core.FontWeightBold}
+						},
+					},
+				},
+			}
+		}
+
+		return core.Scroll{
+			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH)},
+			Children: []core.Node{
+				core.View{
+					TestID: "char-forge-panel",
+					Style:  core.Style{Gap: 6, Padding: core.Edges{Bottom: 8}},
+					Children: []core.Node{
+						// 1. Selected Slot Header + Prev/Next Selector
+						core.View{
+							Style: core.Style{
+								Background:   aeCreamCard,
+								BorderWidth:  1.2,
+								BorderColor:  aeGoldBorder,
+								CornerRadius: 9,
+								Padding:      core.Symmetric(6, 8),
+								Gap:          4,
+							},
+							Children: []core.Node{
+								core.View{
+									Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+									Children: []core.Node{
+										core.Text{
+											ContentFunc: func() string {
+												s := a.forgeSlot.Get()
+												return fmt.Sprintf("%s · %s", zhEquipSlotLabel(progression.EquipmentSlotNames[s]), progression.SlotCategoryLabel(s))
+											},
+											Style: core.Style{Color: aeGoldDarkText, FontSize: 9, FontWeight: core.FontWeightBold},
+										},
+										core.View{
+											Style: core.Style{Direction: core.Row, Gap: 4},
+											Children: []core.Node{
+												base.Button{
+													TestID:  "forge-slot-prev",
+													OnPress: func(core.PressEvent) { cycleSlot(-1) },
+													Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
+													Children: []core.Node{core.Text{Content: "<", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
+												},
+												base.Button{
+													TestID:  "forge-slot-next",
+													OnPress: func(core.PressEvent) { cycleSlot(1) },
+													Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
+													Children: []core.Node{core.Text{Content: ">", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
+												},
+											},
+										},
+									},
+								},
+								core.View{
+									Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
+									Children: []core.Node{
+										core.Image{
+											SourceFunc: func() core.ImageSource {
+												prof := a.profileSig.Get()
+												id := ""
+												if prof != nil {
+													id = prof.Equipped[a.forgeSlot.Get()]
+												}
+												if id == "" {
+													return artImageSource("icon_weapon.jpg")
+												}
+												return itemIconSource(id)
+											},
+											Style: core.Style{Width: core.Pt(30), Height: core.Pt(30), CornerRadius: 6, BorderWidth: 1.2, BorderColor: aeGoldBorder, Overflow: core.Hidden},
+										},
+										core.View{
+											Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 1},
+											Children: []core.Node{
+												core.Text{
+													TestID: "forge-selected-name",
+													ContentFunc: func() string {
+														prof := a.profileSig.Get()
+														s := a.forgeSlot.Get()
+														if prof == nil || prof.Equipped[s] == "" {
+															return "当前槽位未装备"
+														}
+														return fmt.Sprintf("%s +%d", zhItemByID(a.bundle, prof.Equipped[s]), prof.Enhance[s])
+													},
+													Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+												},
+												core.Text{
+													ContentFunc: func() string {
+														prof := a.profileSig.Get()
+														return fmt.Sprintf("持有 %d G · %d 碎片", prof.Gold, shardCountInProfile(prof))
+													},
+													Style: core.Style{Color: aeTextMutedOnCr, FontSize: 8.5, FontWeight: core.FontWeightMedium},
+												},
+											},
+										},
+									},
+								},
+							},
+						},
+
+						// Sub-tab switcher: 强化/附魔 | 宝石镶嵌 | 套装
+						core.View{
+							Style: core.Style{Direction: core.Row, Gap: 4},
+							Children: []core.Node{
+								subTabBtn(0, "强化附魔"),
+								subTabBtn(1, "宝石镶嵌"),
+								subTabBtn(2, "套装"),
+							},
+						},
+
+						// Sub-tab 0: Equipment Enhancement (+0..+10) + Slot-Typed Enchantments
+						core.Show{
+							When: func() bool { return a.forgeSubTab.Get() == 0 },
+							Then: func(*core.Scope) core.Node {
+								return core.View{
+									Style: core.Style{Gap: 6},
+									Children: []core.Node{
+										core.View{
+											Style: core.Style{
+												Background:   aeCreamCard,
+												BorderWidth:  1,
+												BorderColor:  aeCreamBorder,
+												CornerRadius: 9,
+												Padding:      core.Symmetric(7, 8),
+												Gap:          4,
+											},
+											Children: []core.Node{
+												core.View{
+													Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+													Children: []core.Node{
+														core.Text{Content: "装备强化", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+														core.Text{
+															ContentFunc: func() string {
+																lvl := int(a.profileSig.Get().Enhance[a.forgeSlot.Get()])
+																if lvl >= progression.MaxEnhanceLevel {
+																	return fmt.Sprintf("+%d 满级", lvl)
+																}
+																g, sh := progression.EnhanceCostForLevel(lvl)
+																return fmt.Sprintf("+%d→+%d · %dG %d碎", lvl, lvl+1, g, sh)
+															},
+															Style: core.Style{Color: aeGoldDarkText, FontSize: 8.5, FontWeight: core.FontWeightSemibold},
+														},
+													},
+												},
+												core.Text{
+													ContentFunc: func() string {
+														lvl := int(a.profileSig.Get().Enhance[a.forgeSlot.Get()])
+														return progression.EnhanceMilestoneSummary(lvl)
+													},
+													Style: core.Style{Color: aeTextMutedOnCr, FontSize: 8, LineHeight: 11},
+												},
+												base.Button{
+													TestID: "forge-enhance-btn",
+													OnPress: func(core.PressEvent) {
+														if a.session != nil {
+															_ = a.session.SendCommand(protocol.Command{
+																Kind: protocol.CmdEnhanceSlot,
+																Arg:  uint8(a.forgeSlot.Get()),
+															})
+														}
+													},
+													Style: core.Style{
+														Background:   aeNavy,
+														BorderWidth:  1,
+														BorderColor:  aeGoldBorder,
+														CornerRadius: 999,
+														Padding:      core.Symmetric(5, 8),
+														AlignItems:   core.AlignCenter,
+													},
+													Children: []core.Node{
+														core.Text{
+															ContentFunc: func() string {
+																lvl := int(a.profileSig.Get().Enhance[a.forgeSlot.Get()])
+																if lvl >= progression.MaxEnhanceLevel {
+																	return "已达最高强化"
+																}
+																return fmt.Sprintf("强化至 +%d", lvl+1)
+															},
+															Style: core.Style{Color: aeGoldText, FontSize: 10, FontWeight: core.FontWeightBold},
+														},
+													},
+												},
+											},
+										},
+										core.View{
+											Style: core.Style{
+												Background:   aeCreamCard,
+												BorderWidth:  1,
+												BorderColor:  aeCreamBorder,
+												CornerRadius: 9,
+												Padding:      core.Symmetric(7, 8),
+												Gap:          4,
+											},
+											Children: append([]core.Node{
+												core.View{
+													Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+													Children: []core.Node{
+														core.Text{Content: "附魔铭文", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+														core.Text{
+															TestID: "forge-active-enchant",
+															ContentFunc: func() string {
+																prof := a.profileSig.Get()
+																if e, ok := progression.EnchantByID(prof.Enchants[a.forgeSlot.Get()]); ok {
+																	return "✦ " + e.Name
+																}
+																return "未附魔"
+															},
+															Style: core.Style{Color: core.RGB(colEnchant), FontSize: 8.5, FontWeight: core.FontWeightBold},
+														},
+													},
+												},
+											}, enchantRows...),
+										},
+									},
+								}
+							},
+						},
+
+						// Sub-tab 1: Gem Socketing (6 Faceted Gems + Unsocket)
+						core.Show{
+							When: func() bool { return a.forgeSubTab.Get() == 1 },
+							Then: func(*core.Scope) core.Node {
+								return core.View{
+									Style: core.Style{
+										Background:   aeCreamCard,
+										BorderWidth:  1,
+										BorderColor:  aeCreamBorder,
+										CornerRadius: 9,
+										Padding:      core.Symmetric(7, 8),
+										Gap:          6,
+									},
+									Children: []core.Node{
+										core.View{
+											Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+											Children: []core.Node{
+												core.Text{Content: "宝石镶嵌", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+												core.Show{
+													When: func() bool {
+														return a.profileSig.Get().Gems[a.forgeSlot.Get()] != 0
+													},
+													Then: func(*core.Scope) core.Node {
+														return base.Button{
+															TestID: "forge-unsocket-btn",
+															OnPress: func(core.PressEvent) {
+																if a.session != nil {
+																	_ = a.session.SendCommand(protocol.Command{
+																		Kind: protocol.CmdUnsocketGem,
+																		Arg:  uint8(a.forgeSlot.Get()),
+																	})
+																}
+															},
+															Style: core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 7)},
+															Children: []core.Node{
+																core.Text{Content: "拆解宝石", Style: core.Style{Color: aeNavy, FontSize: 8.5, FontWeight: core.FontWeightBold}},
+															},
+														}
+													},
+												},
+											},
+										},
+										core.Text{
+											TestID: "forge-active-gem",
+											ContentFunc: func() string {
+												if g, ok := progression.GemByID(a.profileSig.Get().Gems[a.forgeSlot.Get()]); ok {
+													return fmt.Sprintf("◆ %s（%s）", g.Name, g.Desc)
+												}
+												return "◇ 空槽位 — 点击下方宝石镶嵌"
+											},
+											StyleFunc: func() core.Style {
+												col := aeTextSubOnCr
+												if g, ok := progression.GemByID(a.profileSig.Get().Gems[a.forgeSlot.Get()]); ok {
+													col = core.RGB(g.ColorRGB)
+												}
+												return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightSemibold}
+											},
+										},
+										core.View{
+											Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5},
+											Children: gemChips,
+										},
+									},
+								}
+							},
+						},
+
+						// Sub-tab 2: All 5 Equipment Sets Overview
+						core.Show{
+							When: func() bool { return a.forgeSubTab.Get() == 2 },
+							Then: func(*core.Scope) core.Node {
+								return core.View{
+									TestID: "forge-sets-card",
+									Style: core.Style{
+										Background:   aeCreamCard,
+										BorderWidth:  1,
+										BorderColor:  aeCreamBorder,
+										CornerRadius: 9,
+										Padding:      core.Symmetric(7, 8),
+										Gap:          5,
+									},
+									Children: append([]core.Node{
+										core.Text{Content: "套装图鉴与激活状态", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									}, setCards...),
+								}
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
 	// Minimal borderless camera glyph buttons (<  >  -  +  o) floating over sunlit sky studio floor.
 	camBtn := func(testID, label string, onPress func()) core.Node {
 		return base.Button{
@@ -1303,6 +1967,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											core.Show{When: func() bool { return a.charTab.Get() == 2 }, Then: func(*core.Scope) core.Node { return rightReputationCol() }},
 											core.Show{When: func() bool { return a.charTab.Get() == 3 }, Then: func(*core.Scope) core.Node { return rightCurrencyCol() }},
 											core.Show{When: func() bool { return a.charTab.Get() == 4 }, Then: func(*core.Scope) core.Node { return rightWardrobeCol() }},
+											core.Show{When: func() bool { return a.charTab.Get() == 5 }, Then: func(*core.Scope) core.Node { return rightForgeCol() }},
 										},
 									},
 								},
@@ -1419,7 +2084,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						},
 					},
 
-					// Exterior Right Vertical Tabs (Paperdoll Gear / Attributes / Reputation / Currency / Wardrobe)
+					// Exterior Right Vertical Tabs (Paperdoll Gear / Attributes / Reputation / Currency / Wardrobe / Forge)
 					core.View{
 						Style: core.Style{Padding: core.Edges{Top: 22}, Gap: 4},
 						Children: []core.Node{
@@ -1428,6 +2093,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							exteriorTab(2, "声\n望"),
 							exteriorTab(3, "货\n币"),
 							exteriorTab(4, "外\n观"),
+							exteriorTab(5, "锻\n造"),
 						},
 					},
 

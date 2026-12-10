@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -63,10 +64,31 @@ func (a *clientApp) itemStatsLine(itemID string) string {
 			out += fmt.Sprintf("%s +%.1f", label, v)
 		}
 	}
+	if g, ok := progression.GemByItemID(itemID); ok {
+		return g.Desc
+	}
 	add("攻击", def.Stats["power"])
 	add("生命", def.Stats["health"])
 	add("法力", def.Stats["mana"])
 	add("移速", def.Stats["move_speed"])
+	if v := def.Stats["crit"]; v != 0 {
+		if out != "" {
+			out += " · "
+		}
+		out += fmt.Sprintf("暴击 +%.0f%%", v*100)
+	}
+	if v := def.Stats["cdr"]; v != 0 {
+		if out != "" {
+			out += " · "
+		}
+		out += fmt.Sprintf("冷却 -%.0f%%", v*100)
+	}
+	if v := def.Stats["reaction"]; v != 0 {
+		if out != "" {
+			out += " · "
+		}
+		out += fmt.Sprintf("反应 +%.0f%%", v*100)
+	}
 	return out
 }
 

@@ -389,7 +389,7 @@ func (ps *particleSystem3D) UpdateWorldMasks(waypointMask, oculiMask, chestMask 
 func (ps *particleSystem3D) UpdatePeerWeaponPose(
 	peer netplay.PeerID,
 	weaponKind, offhandKind string,
-	enhanceLevel uint8,
+	enhanceLevel, enchantID uint8,
 	mid, tip math3d.Vec3,
 	radius float32,
 	hasWeapon bool,
@@ -404,9 +404,10 @@ func (ps *particleSystem3D) UpdatePeerWeaponPose(
 		offhandKind = ""
 	}
 
-	if rig.weaponKind != weaponKind || rig.weaponEnhance != enhanceLevel {
+	if rig.weaponKind != weaponKind || rig.weaponEnhance != enhanceLevel || rig.weaponEnchant != enchantID {
 		rig.weaponKind = weaponKind
 		rig.weaponEnhance = enhanceLevel
+		rig.weaponEnchant = enchantID
 		rig.weaponAdd = nil
 		rig.weaponAlpha = nil
 
@@ -463,6 +464,30 @@ func (ps *particleSystem3D) UpdatePeerWeaponPose(
 			}
 			if enhanceLevel > 0 {
 				rate += float32(min(uint8(6), enhanceLevel)) * 2.5
+			}
+			// Weapon enchantment overrides blade aura tint and intensifies particles.
+			switch enchantID {
+			case 1: // 炽阳铭文 (Solar Inscription)
+				c0, c1 = 0xfef08a, 0xef4444
+				rate += 8
+				stretched = true
+			case 2: // 极寒附魔 (Frostbrand)
+				c0, c1 = 0xffffff, 0x38bdf8
+				rate += 8
+				addFrostMist = true
+			case 3: // 星穹裂隙 (Astral Rift)
+				c0, c1 = 0xfef08a, 0xa855f7
+				rate += 10
+				stretched = true
+				if orbit < 1.8 {
+					orbit = 1.8
+				}
+			case 4: // 圣辉祝福 (Radiant Blessing)
+				c0, c1 = 0xd1fae5, 0x10b981
+				rate += 8
+				if orbit < 2.2 {
+					orbit = 2.2
+				}
 			}
 			bb := particles.BillboardSpherical
 			stretch := float32(0)

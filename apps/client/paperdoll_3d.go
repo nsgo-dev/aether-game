@@ -50,6 +50,8 @@ type paperdollRenderer struct {
 	vrmWardrobe     *vrmWardrobeGPUMeshes
 	vrmWardrobeMats map[uint64]*vrmWardrobeMatSet
 	weaponPS        *particleSystem3D
+	weaponEnhance   uint8
+	weaponEnchant   uint8
 	pedestalMesh    *render3d.GPUSkinnedMesh
 	pedestalMat     *render3d.GPUToonMaterial
 	pedestalPalette *render3d.GPUSkinPalette
@@ -545,7 +547,8 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 			if r.weaponPS != nil {
 				wMid, wTip, wRad, hasW := r.vrmWardrobe.weaponWorldPoints(wear.weaponKind, joints)
 				oPos, hasO := r.vrmWardrobe.offhandWorldPoint(wear.offhandKind, joints)
-				r.weaponPS.UpdatePeerWeaponPose(netplay.PeerID(1), wear.weaponKind, wear.offhandKind, 2, wMid, wTip, wRad, hasW, oPos, hasO)
+				enh := max(uint8(2), r.weaponEnhance)
+				r.weaponPS.UpdatePeerWeaponPose(netplay.PeerID(1), wear.weaponKind, wear.offhandKind, enh, r.weaponEnchant, wMid, wTip, wRad, hasW, oPos, hasO)
 				if basis, ok := render3d.NewCameraBasis(pdCam.ViewMatrix(), pdCam.ProjMatrix()); ok {
 					r.weaponPS.StepAndUploadPedestalOnly(dev, dt, math3d.Vec3{}, netplay.PeerID(1), basis.Right, basis.Up, false)
 				}

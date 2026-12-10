@@ -122,9 +122,11 @@ type ProfileSnapshot struct {
 	Level              int                      `json:"level"`
 	XP                 int                      `json:"xp"`
 	Clears             int                      `json:"clears"`
-	Gold               int                      `json:"gold"`
-	Enhance            [protocol.EquipSlots]int `json:"enhance"`
-	Talents            map[string]int           `json:"talents,omitempty"`
+	Gold               int                        `json:"gold"`
+	Enhance            [protocol.EquipSlots]int   `json:"enhance"`
+	Enchants           [protocol.EquipSlots]uint8 `json:"enchants,omitempty"`
+	Gems               [protocol.EquipSlots]uint8 `json:"gems,omitempty"`
+	Talents            map[string]int             `json:"talents,omitempty"`
 	SkillRanks         map[string]int           `json:"skillRanks,omitempty"`
 	OpenedChests       map[string]bool          `json:"openedChests,omitempty"`
 	UnlockedWaypoints  map[string]bool          `json:"unlockedWaypoints,omitempty"`
@@ -175,6 +177,8 @@ type Profile struct {
 	Clears            int
 	Gold              int
 	Enhance           [protocol.EquipSlots]int
+	Enchants          [protocol.EquipSlots]uint8
+	Gems              [protocol.EquipSlots]uint8
 	Talents           map[string]int
 	SkillRanks        map[string]int
 	OpenedChests      map[string]bool
@@ -271,6 +275,8 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	_, _ = p.Bag.Add("elixir-fury", 2)
 	_, _ = p.Bag.Add("elixir-aegis", 2)
 	_, _ = p.Bag.Add("feast-starlight", 2)
+	_, _ = p.Bag.Add("gem-ruby", 1)
+	_, _ = p.Bag.Add("gem-topaz", 1)
 	starterEquip := []string{
 		"starter-blade",
 		"starter-cuirass",
@@ -399,8 +405,7 @@ func (p *Profile) EnhanceCost(slotIdx int) (goldCost, shardCost int) {
 	if slotIdx < 0 || slotIdx >= len(EquipmentSlotNames) {
 		return 0, 0
 	}
-	lvl := p.Enhance[slotIdx]
-	return 40 + lvl*30, 2 + lvl
+	return EnhanceCostForLevel(p.Enhance[slotIdx])
 }
 
 // EnhanceSlot upgrades equipment slot slotIdx (+1 up to +10), consuming Gold and Aether Shards.
@@ -632,21 +637,27 @@ func (p *Profile) UpgradeSkill(slotIdx int) (string, int, error) {
 	return sk.Label, cur + 1, nil
 }
 
-// StatBonuses sums level scaling, equipped gear, slot enhancements, and active class talents.
+// StatBonuses sums level scaling, equipped gear, slot enhancements & milestones,
+// enchantments, socketed gems, active equipment set bonuses, class talents, guild/social buffs.
 func (p *Profile) StatBonuses() StatBonuses {
 	b := StatBonuses{
 		MaxHealth:  float64(p.Level-1) * 18,
 		MaxMana:    float64(p.Level-1) * 6,
 		PowerBonus: float64(p.Level-1) * 5,
 	}
+	var equipped [protocol.EquipSlots]string
 	for i, slot := range EquipmentSlotNames {
 		enh := p.Enhance[i]
 		b.MaxHealth += float64(enh) * 12
 		b.PowerBonus += float64(enh) * 6
+		if enh >= 3 {
+			b.Add(EnhanceMilestoneBonus(enh))
+		}
 		itemID, ok := p.Equip.Equipped(slot)
 		if !ok {
 			continue
 		}
+		equipped[i] = itemID
 		def, ok := p.bundle.Items.Item(itemID)
 		if !ok {
 			continue
@@ -656,7 +667,17 @@ func (p *Profile) StatBonuses() StatBonuses {
 		b.MaxMana += def.Stats["mana"] * scale
 		b.PowerBonus += def.Stats["power"] * scale
 		b.MoveSpeed += def.Stats["move_speed"]
+		b.CritChance += def.Stats["crit"]
+		b.CooldownPct += def.Stats["cdr"]
+		b.ReactionPct += def.Stats["reaction"]
+		if e, ok := EnchantByID(p.Enchants[i]); ok {
+			b.Add(e.Bonus)
+		}
+		if g, ok := GemByID(p.Gems[i]); ok {
+			b.Add(g.Bonus)
+		}
 	}
+	b.Add(SumSetBonuses(equipped))
 	cls := p.bundle.ClassByIndex(p.Class)
 	for _, td := range p.bundle.TalentsForClass(cls.ID) {
 		rk := float64(p.Talents[td.ID])
@@ -878,7 +899,8 @@ func (p *Profile) AutoEquipUpgrades() int {
 }
 
 func (p *Profile) itemScore(def inventory.ItemDef) float64 {
-	return def.Stats["power"]*2.2 + def.Stats["health"]*0.35 + def.Stats["mana"]*0.2 + def.Stats["move_speed"]*25.0
+	return def.Stats["power"]*2.2 + def.Stats["health"]*0.35 + def.Stats["mana"]*0.2 + def.Stats["move_speed"]*25.0 +
+		def.Stats["crit"]*450.0 + def.Stats["cdr"]*380.0 + def.Stats["reaction"]*160.0
 }
 
 // SalvageYield returns the Gold and Aether Shards obtained from salvaging one gear item.
@@ -1212,6 +1234,8 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Clears:            p.Clears,
 		Gold:              p.Gold,
 		Enhance:           p.Enhance,
+		Enchants:          p.Enchants,
+		Gems:              p.Gems,
 		Talents:           talents,
 		SkillRanks:        ranks,
 		OpenedChests:      chests,
@@ -1270,6 +1294,8 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.Clears = snap.Clears
 	p.Gold = snap.Gold
 	p.Enhance = snap.Enhance
+	p.Enchants = snap.Enchants
+	p.Gems = snap.Gems
 	p.Talents = make(map[string]int, len(snap.Talents))
 	for k, v := range snap.Talents {
 		p.Talents[k] = v

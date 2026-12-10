@@ -20,3 +20,15 @@ items:
     price: 220
   - item: frostweave-mantle
     price: 280
+  - item: gem-ruby
+    price: 60
+  - item: gem-sapphire
+    price: 60
+  - item: gem-emerald
+    price: 60
+  - item: gem-topaz
+    price: 90
+  - item: gem-amethyst
+    price: 90
+  - item: gem-diamond
+    price: 160

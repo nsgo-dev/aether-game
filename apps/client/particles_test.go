@@ -177,7 +177,7 @@ func TestParticleSystemActionsPotionsWeaponAndProgression(t *testing.T) {
 	// Initial grounded state + verify all 10 weapon models & magic offhands emit particles!
 	ps.UpdatePeer(peer, pos, 0, 0, 0, 0, 0, nil)
 	for _, wk := range []string{"sword", "dagger", "frost", "astral", "staff", "wand", "hammer", "axe1h", "bow", "handbow"} {
-		ps.UpdatePeerWeaponPose(peer, wk, "grimoire", 0, math3d.Vec3{X: 0.3, Y: 0.9, Z: 0.2}, math3d.Vec3{X: 0.3, Y: 1.5, Z: 0.4}, 0.16, true, math3d.Vec3{X: -0.3, Y: 0.9, Z: 0.2}, true)
+		ps.UpdatePeerWeaponPose(peer, wk, "grimoire", 0, 1, math3d.Vec3{X: 0.3, Y: 0.9, Z: 0.2}, math3d.Vec3{X: 0.3, Y: 1.5, Z: 0.4}, 0.16, true, math3d.Vec3{X: -0.3, Y: 0.9, Z: 0.2}, true)
 		for range 6 {
 			ps.StepAndUpload(nil, 50*time.Millisecond, protocol.ZoneHub, 0, pos, right, up, false)
 		}

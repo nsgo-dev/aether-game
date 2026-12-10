@@ -45,8 +45,13 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if len(bundle.Talents.Talents) != 18 {
 		t.Fatalf("talents count = %d, want 18 (6 per class)", len(bundle.Talents.Talents))
 	}
-	if len(bundle.Shop.Items) != 10 {
-		t.Fatalf("shop items count = %d, want 10", len(bundle.Shop.Items))
+	if len(bundle.Shop.Items) != 16 {
+		t.Fatalf("shop items count = %d, want 16", len(bundle.Shop.Items))
+	}
+	for _, gemID := range []string{"gem-ruby", "gem-sapphire", "gem-emerald", "gem-topaz", "gem-amethyst", "gem-diamond"} {
+		if _, ok := bundle.Items.Item(gemID); !ok {
+			t.Fatalf("missing required gem %q in items.yaml", gemID)
+		}
 	}
 	if bundle.NPCDialogue == nil || !bundle.NPCDialogue.HasNode("Forgemaster") || !bundle.NPCDialogue.HasNode("Merchant") {
 		t.Fatal("expected parsed npc.yarn dialogue nodes")

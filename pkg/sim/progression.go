@@ -198,6 +198,25 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				})
 			}
 		default:
+			if def.HasTag("gem") {
+				g, eqSlot, err := p.profile.QuickSocketBagGem(slot)
+				if err != nil {
+					w.markProfileDirty(p.peerID, "打开角色锻造页选择部位镶嵌宝石")
+					return
+				}
+				w.applyProfileStats(p, false)
+				w.persistProfile(p)
+				notice := fmt.Sprintf("镶嵌 %s → 槽位 #%d", g.Name, eqSlot+1)
+				w.markProfileDirty(p.peerID, notice)
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventLootDrop,
+					SourcePeer: uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      notice,
+				})
+				return
+			}
 			w.markProfileDirty(p.peerID, "Open Forge tab to craft")
 		}
 
@@ -367,6 +386,70 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			ToZ:        p.z,
 			Label:      notice,
 		})
+
+	case protocol.CmdEnchantSlot:
+		if p.profile == nil {
+			return
+		}
+		slotIdx, enchID, ok := protocol.UnpackSlotArg(cmd.Arg)
+		if !ok {
+			return
+		}
+		e, err := p.profile.EnchantSlot(int(slotIdx), enchID)
+		if err != nil {
+			w.markProfileDirty(p.peerID, "金币或星辉碎片不足，无法附魔")
+			return
+		}
+		w.applyProfileStats(p, false)
+		w.persistProfile(p)
+		notice := fmt.Sprintf("附魔成功：%s（%s）", e.Name, e.Desc)
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        p.x,
+			ToZ:        p.z,
+			Label:      e.Name,
+		})
+
+	case protocol.CmdSocketGem:
+		if p.profile == nil {
+			return
+		}
+		slotIdx, gemID, ok := protocol.UnpackSlotArg(cmd.Arg)
+		if !ok {
+			return
+		}
+		g, _, err := p.profile.SocketGem(int(slotIdx), gemID)
+		if err != nil {
+			w.markProfileDirty(p.peerID, "缺少宝石或金币/碎片，无法镶嵌")
+			return
+		}
+		w.applyProfileStats(p, false)
+		w.persistProfile(p)
+		notice := fmt.Sprintf("镶嵌成功：%s（%s）", g.Name, g.Desc)
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        p.x,
+			ToZ:        p.z,
+			Label:      g.Name,
+		})
+
+	case protocol.CmdUnsocketGem:
+		if p.profile == nil {
+			return
+		}
+		g, err := p.profile.UnsocketGem(int(cmd.Arg))
+		if err != nil {
+			w.markProfileDirty(p.peerID, "该部位未镶嵌宝石或背包已满")
+			return
+		}
+		w.applyProfileStats(p, false)
+		w.persistProfile(p)
+		notice := fmt.Sprintf("已拆解 %s 放回背包", g.Name)
+		w.markProfileDirty(p.peerID, notice)
 
 	case protocol.CmdInvestTalent:
 		if p.profile == nil {
@@ -1234,6 +1317,11 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		BonusSpeed:          float32(bonuses.MoveSpeed),
 		Equipped:            equipped,
 		Enhance:             enhance,
+		Enchants:            prof.Enchants,
+		Gems:                prof.Gems,
+		BonusCritPct:        uint8(min(100, max(0, int(math.Round(bonuses.TotalCritChance()*100))))),
+		BonusCDRPct:         uint8(min(35, max(0, int(math.Round(bonuses.CooldownPct*100))))),
+		BonusReactionPct:    uint8(min(255, max(0, int(math.Round(bonuses.ReactionPct*100))))),
 		TalentPoints:        uint8(prof.AvailableTalentPoints()),
 		TalentRanks:         prof.TalentRanksForActiveClass(),
 		OpenedChestMask:     prof.OpenedChestMask(),
