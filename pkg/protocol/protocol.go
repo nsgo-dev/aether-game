@@ -79,6 +79,16 @@ const (
 	CmdPartyAction     uint8 = 26 // Arg = PartyAct* sub-action (create/join/leave/autofill/loot/ready/launch/recruit/kick/target)
 	CmdQueueAction     uint8 = 27 // Arg = packed join (0..83) or QueueActCancel/Accept/Decline
 	CmdCancelBuff      uint8 = 28 // Arg = Buff* kind to cancel a timed beneficial player buff
+	CmdMountAction     uint8 = 29 // Arg = MountAct* sub-action (toggle/dismount/select/unlock/summon)
+)
+
+// Sub-action arguments for CmdMountAction.
+const (
+	MountActToggle     uint8 = 0  // toggle active selected mount in Hub/Open World
+	MountActDismount   uint8 = 1  // dismount immediately
+	MountActSelectBase uint8 = 10 // 11..15 -> select mount ID 1..5 (swaps live if mounted)
+	MountActUnlockBase uint8 = 20 // 21..25 -> unlock mount ID 1..5 with Gold
+	MountActSummonBase uint8 = 30 // 31..35 -> select & mount ID 1..5 immediately
 )
 
 // Replicated Buff / Debuff kind identifiers carried in Snapshot.
@@ -97,6 +107,7 @@ const (
 	BuffPartyTrinity      uint8 = 11 // 铁三角共鸣 (常驻)
 	BuffGuildBlessing     uint8 = 12 // 公会守护 (常驻)
 	BuffFriendBond        uint8 = 13 // 好友羁绊 (常驻)
+	BuffMounted           uint8 = 14 // 坐骑疾驰 (Stacks = MountID 1..5, 点击可下马)
 
 	BuffAbyssalCurse uint8 = 128 // 深渊诅咒 (持续伤害, -12% 输出, 最高 2 层)
 	BuffSolarBurn    uint8 = 129 // 烈焰灼烧 (持续灼烧, 最高 3 层)
@@ -542,6 +553,7 @@ type PlayerSnapshot struct {
 	HealingDone   int32
 	Flags         uint8
 	GearVisual    uint16
+	MountID       uint8 // 0 = on foot, 1..5 = mounted fantasy mount ID
 	Buffs         []BuffView
 }
 
@@ -731,6 +743,8 @@ type ProfileUpdate struct {
 	Party               *PartyView
 	RandomClears        uint16
 	DailyRandomClaimed  bool
+	UnlockedMounts      uint16
+	SelectedMount       uint8
 	Queue               *DungeonQueueView
 }
 
@@ -979,6 +993,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.HealingDone))
 		buf = append(buf, p.Flags)
 		buf = binary.LittleEndian.AppendUint16(buf, p.GearVisual)
+		buf = append(buf, p.MountID)
 		pBuffs := p.Buffs
 		if len(pBuffs) > MaxPlayerBuffs {
 			pBuffs = pBuffs[:MaxPlayerBuffs]
@@ -1310,6 +1325,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		if p.GearVisual, err = r.readU16(); err != nil {
 			return Snapshot{}, err
 		}
+		if p.MountID, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
 		pbCount, err := r.readU8()
 		if err != nil {
 			return Snapshot{}, err
@@ -1589,6 +1607,8 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		dailyFlag = 1
 	}
 	buf = append(buf, dailyFlag)
+	buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedMounts)
+	buf = append(buf, p.SelectedMount)
 	if p.Queue == nil || p.Queue.State == QueueStateIdle {
 		buf = append(buf, 0)
 	} else {
@@ -1973,6 +1993,12 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		return ProfileUpdate{}, err
 	}
 	out.DailyRandomClaimed = dailyFlag != 0
+	if out.UnlockedMounts, err = r.readU16(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	if out.SelectedMount, err = r.readU8(); err != nil {
+		return ProfileUpdate{}, err
+	}
 	qFlag, err := r.readU8()
 	if err != nil {
 		return ProfileUpdate{}, err

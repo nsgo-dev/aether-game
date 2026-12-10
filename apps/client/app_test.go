@@ -2406,3 +2406,113 @@ func TestBuffSystemElixirsSkillsCancelAndHUD(t *testing.T) {
 		return hasBuff(protocol.BuffAegisShield)
 	}, "BuffAegisShield appearing on Dungeon HUD after casting skill 3")
 }
+
+func TestMountSystemUnlockSummonSwitchAndHUD(t *testing.T) {
+	saveDir := t.TempDir()
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	store := localProgressionStore(appOptions{saveDir: saveDir})
+	prof, err := progression.NewProfile(bundle, "MountTester", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	prof.Gold = 2500
+	if err := store.Save(prof.Snapshot()); err != nil {
+		t.Fatalf("store.Save: %v", err)
+	}
+	if closer, ok := store.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:       "MountTester",
+			room:       "mount-e2e-room",
+			classIdx:   0,
+			startInHub: true,
+			saveDir:    saveDir,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(4 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	hasMountBuff := func(mountID uint8) bool {
+		vm := state.hud.Get()
+		if vm == nil {
+			return false
+		}
+		for _, bf := range vm.playerBuffs {
+			if bf.Kind == protocol.BuffMounted && bf.Stacks == mountID {
+				return true
+			}
+		}
+		return false
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get() != nil && state.profileSig.Get().Gold == 2500
+	}, "initial Hub profile with 2500 gold")
+
+	// 1. Click HUD quick-mount button -> summons starter Windborne Steed (ID 1) + shows BuffMounted!
+	if app.Find("id:hud-mount-btn") == nil || app.Find("id:hud-mount-panel-btn") == nil {
+		t.Fatal("expected HUD quick-mount and mount collection buttons")
+	}
+	app.Press("id:hud-mount-btn")
+	waitFor(func() bool {
+		return state.hud.Get().mountedID == 1 && hasMountBuff(1)
+	}, "starter steed mount summoned via HUD button")
+
+	// 2. Press Z hotkey -> toggles off (dismounts cleanly)!
+	app.KeyDown("z")
+	app.Advance(time.Second / 30)
+	app.KeyUp("z")
+	waitFor(func() bool {
+		return state.hud.Get().mountedID == 0 && !hasMountBuff(1)
+	}, "dismount via Z hotkey")
+
+	// 3. Open Mount Collection modal, unlock Celestial Greatsword (ID 4, 580g), and summon it!
+	app.Press("id:hud-mount-panel-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:mount-modal") == nil {
+		t.Fatal("expected mount-modal to open")
+	}
+	app.Press("id:mount-card-4")
+	app.Advance(time.Second / 30)
+	if app.Find("id:mount-unlock-btn") == nil {
+		t.Fatal("expected unlock button for locked Celestial Greatsword")
+	}
+	app.Press("id:mount-unlock-btn")
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p != nil && isMountUnlockedMask(p.UnlockedMounts, 4) && p.Gold == 2500-580
+	}, "unlocking Celestial Greatsword (580g)")
+
+	app.Advance(time.Second / 30)
+	if app.Find("id:mount-summon-btn") == nil {
+		t.Fatal("expected summon button after unlocking mount 4")
+	}
+	app.Press("id:mount-summon-btn")
+	waitFor(func() bool {
+		return state.hud.Get().mountedID == 4 && hasMountBuff(4) && !state.mountOpen.Get()
+	}, "summoning Celestial Greatsword and closing modal")
+
+	// 4. Entering Dungeon automatically dismounts the player!
+	state.enterSelectedDungeon(0, 0)
+	waitFor(func() bool {
+		return state.hud.Get().zone == protocol.ZoneDungeon && state.hud.Get().mountedID == 0
+	}, "auto-dismount on entering Dungeon")
+}

@@ -2129,7 +2129,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
-							// Action Bar: Square Gold-Bordered Slots (1-4 + Q/7) + Circular Violet E & Gold Q Orbs
+							// Action Bar: Mount Quick-Dock + Square Gold-Bordered Slots (1-4 + Q/7) + Circular Violet E & Gold Q Orbs
 							core.View{
 								TestID: "wow-action-bar",
 								Style: core.Style{
@@ -2138,6 +2138,151 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									Gap:        6,
 								},
 								Children: []core.Node{
+									core.View{
+										Style: core.Style{
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Background:   aeHudDark,
+											BorderWidth:  1,
+											BorderColor:  aeHudGoldBorder,
+											CornerRadius: 12,
+											Padding:      core.Symmetric(4, 5),
+											Gap:          4,
+										},
+										Children: []core.Node{
+											core.View{
+												OnMouseEnter: func(core.MouseEvent) {
+													if a.hud.Get().mountedID > 0 {
+														a.hoveredDock.Set("收起坐骑 Z")
+													} else {
+														a.hoveredDock.Set("召唤坐骑 Z")
+													}
+												},
+												OnMouseLeave: func(core.MouseEvent) { a.hoveredDock.Set("") },
+												Children: []core.Node{
+													base.Button{
+														TestID: "hud-mount-btn",
+														OnPress: func(core.PressEvent) {
+															a.toggleMount()
+														},
+														StyleFunc: func() core.Style {
+															vm := a.hud.Get()
+															mounted := vm.mountedID > 0
+															inDungeon := vm.zone == protocol.ZoneDungeon
+															id := vm.mountedID
+															if id == 0 {
+																id = a.mountSelectedDefaultID()
+															}
+															theme := mountThemeFor(id)
+															bg := core.RGBA(0x131d38, 0.92)
+															bdr := aeHudGoldBorder
+															if mounted {
+																bg = core.RGBA(0x0c2d48, 0.96)
+																bdr = theme.accent
+															} else if inDungeon {
+																bg = core.RGBA(0x0f172a, 0.65)
+																bdr = core.RGBA(0x64748b, 0.35)
+															}
+															return core.Style{
+																Width:          core.Pt(42),
+																Height:         core.Pt(42),
+																CornerRadius:   9,
+																Background:     bg,
+																BorderWidth:    1.4,
+																BorderColor:    bdr,
+																JustifyContent: core.JustifyCenter,
+																AlignItems:     core.AlignCenter,
+															}
+														},
+														Children: []core.Node{
+															core.Icon{
+																SVGFunc: func() *core.SVG {
+																	id := a.hud.Get().mountedID
+																	if id == 0 {
+																		id = a.mountSelectedDefaultID()
+																	}
+																	return mountThemeFor(id).icon()
+																},
+																StyleFunc: func() core.Style {
+																	vm := a.hud.Get()
+																	id := vm.mountedID
+																	if id == 0 {
+																		id = a.mountSelectedDefaultID()
+																	}
+																	col := aeGoldText
+																	if vm.mountedID > 0 {
+																		col = mountThemeFor(id).accent
+																	} else if vm.zone == protocol.ZoneDungeon {
+																		col = core.RGBA(0x94a3b8, 0.45)
+																	}
+																	return core.Style{Width: core.Pt(19), Height: core.Pt(19), Color: col}
+																},
+															},
+															core.Text{
+																Content: "Z",
+																Style: core.Style{
+																	Position:   core.Absolute,
+																	Top:        core.Pt(2),
+																	Left:       core.Pt(4),
+																	Color:      aeGoldText,
+																	FontSize:   9,
+																	FontWeight: core.FontWeightBold,
+																},
+															},
+														},
+													},
+												},
+											},
+											core.View{
+												OnMouseEnter: func(core.MouseEvent) { a.hoveredDock.Set("坐骑图鉴") },
+												OnMouseLeave: func(core.MouseEvent) { a.hoveredDock.Set("") },
+												Children: []core.Node{
+													base.Button{
+														TestID: "hud-mount-panel-btn",
+														OnPress: func(core.PressEvent) {
+															open := !a.mountOpen.Get()
+															a.closeAllModals()
+															if open {
+																a.mountSelected.Set(a.mountSelectedDefaultID())
+															}
+															a.mountOpen.Set(open)
+														},
+														StyleFunc: func() core.Style {
+															active := a.mountOpen.Get()
+															bg := core.RGBA(0x162040, 0.88)
+															bdr := aeHudGoldBorder
+															if active {
+																bg = aeGold
+																bdr = aeGoldText
+															}
+															return core.Style{
+																Width:          core.Pt(24),
+																Height:         core.Pt(42),
+																CornerRadius:   7,
+																Background:     bg,
+																BorderWidth:    1.1,
+																BorderColor:    bdr,
+																JustifyContent: core.JustifyCenter,
+																AlignItems:     core.AlignCenter,
+															}
+														},
+														Children: []core.Node{
+															core.Icon{
+																SVG: lucide.Crown(),
+																StyleFunc: func() core.Style {
+																	col := aeGoldText
+																	if a.mountOpen.Get() {
+																		col = aeGoldBtnText
+																	}
+																	return core.Style{Width: core.Pt(13), Height: core.Pt(13), Color: col}
+																},
+															},
+														},
+													},
+												},
+											},
+										},
+									},
 									core.View{
 										Style: core.Style{
 											Direction:    core.Row,

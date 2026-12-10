@@ -128,6 +128,17 @@ func (w *World) collectPlayerBuffs(p *playerState) []protocol.BuffView {
 		return nil
 	}
 	out := w.collectSheetBuffs(p.sheet, protocol.MaxPlayerBuffs)
+	if p.mountedID > 0 && len(out) < protocol.MaxPlayerBuffs {
+		out = append([]protocol.BuffView{{
+			Kind:         protocol.BuffMounted,
+			Stacks:       p.mountedID,
+			Flags:        0,
+			RemainingSec: 0,
+		}}, out...)
+		if len(out) > protocol.MaxPlayerBuffs {
+			out = out[:protocol.MaxPlayerBuffs]
+		}
+	}
 	// Append permanent passive synergy auras derived from active Party, Guild, and Friend Bond.
 	if p.profile != nil && !p.isBot {
 		addPassive := func(kind uint8, stacks uint8) {
@@ -195,6 +206,10 @@ func (w *World) applyNamedBuff(p *playerState, source, effectName string) bool {
 // Debuffs and permanent passive auras cannot be manually cancelled.
 func (w *World) cancelPlayerBuff(p *playerState, kind uint8) {
 	if p == nil || p.sheet == nil {
+		return
+	}
+	if kind == protocol.BuffMounted {
+		w.dismountPlayer(p, "Dismounted")
 		return
 	}
 	spec, ok := buffSpecByKind(kind)

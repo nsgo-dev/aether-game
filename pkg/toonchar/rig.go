@@ -95,16 +95,26 @@ func OffhandStanceForKind(kind string) OffhandStance {
 	}
 }
 
+// MountPose selects the character's riding posture while summoned on a mount.
+type MountPose uint8
+
+const (
+	MountPoseNone      MountPose = iota // on foot
+	MountPoseStraddle                   // seated astride a steed, wolf, broom, or phoenix
+	MountPoseSwordSurf                  // athletic side-turned standing stance atop a flying greatsword
+)
+
 // AnimState describes the per-frame locomotion and combat animation inputs.
 type AnimState struct {
-	Speed    float32       // smoothed horizontal movement speed in m/s
-	YawVel   float32       // angular turn velocity in rad/s (drives hair/skirt whip)
-	Airborne bool          // mid-air jump / gliding state
-	Casting  bool          // active combat skill / attack trigger
-	Down     bool          // defeated / incapacitated state
-	Time     float32       // monotonic elapsed seconds
-	Weapon   WeaponStance  // equipped main-hand weapon posture
-	Offhand  OffhandStance // equipped offhand shield/grimoire posture
+	Speed     float32       // smoothed horizontal movement speed in m/s
+	YawVel    float32       // angular turn velocity in rad/s (drives hair/skirt whip)
+	Airborne  bool          // mid-air jump / gliding state
+	Casting   bool          // active combat skill / attack trigger
+	Down      bool          // defeated / incapacitated state
+	Time      float32       // monotonic elapsed seconds
+	Weapon    WeaponStance  // equipped main-hand weapon posture
+	Offhand   OffhandStance // equipped offhand shield/grimoire posture
+	MountPose MountPose     // active mount riding posture
 }
 
 // Animator evaluates poses layered with anim3d.SpringBones for optional -avatar GLBs.

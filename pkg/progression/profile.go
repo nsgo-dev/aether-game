@@ -116,7 +116,9 @@ type ProfileSnapshot struct {
 	Class             uint8                    `json:"class"`
 	Gender             uint8                    `json:"gender,omitempty"`
 	Appearance         protocol.Appearance      `json:"appearance"`
-	UnlockedOutfits    uint16                   `json:"unlockedOutfits"`
+	UnlockedOutfits     uint16                   `json:"unlockedOutfits"`
+	UnlockedMounts      uint16                   `json:"unlockedMounts,omitempty"`
+	SelectedMount       uint8                    `json:"selectedMount,omitempty"`
 	Level              int                      `json:"level"`
 	XP                 int                      `json:"xp"`
 	Clears             int                      `json:"clears"`
@@ -166,6 +168,8 @@ type Profile struct {
 	Gender            uint8
 	Appearance        protocol.Appearance
 	UnlockedOutfits   uint16
+	UnlockedMounts    uint16
+	SelectedMount     uint8
 	Level             int
 	XP                int
 	Clears            int
@@ -241,6 +245,8 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		Class:             classIdx,
 		Appearance:        protocol.DefaultAppearance(classIdx),
 		UnlockedOutfits:   protocol.DefaultUnlockedOutfits,
+		UnlockedMounts:    DefaultUnlockedMounts,
+		SelectedMount:     1,
 		Level:             1,
 		Gold:              100,
 		Talents:           make(map[string]int),
@@ -1197,8 +1203,10 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Name:              p.Name,
 		Class:             p.Class,
 		Gender:            p.Gender % 2,
-		Appearance:        p.Appearance.Normalize(),
-		UnlockedOutfits:   p.UnlockedOutfits,
+		Appearance:          p.Appearance.Normalize(),
+		UnlockedOutfits:     p.UnlockedOutfits,
+		UnlockedMounts:      p.UnlockedMounts | DefaultUnlockedMounts,
+		SelectedMount:       p.ActiveMountDef().ID,
 		Level:             p.Level,
 		XP:                p.XP,
 		Clears:            p.Clears,
@@ -1251,6 +1259,12 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.Gender = snap.Gender % 2
 	p.Appearance = snap.Appearance.Normalize()
 	p.UnlockedOutfits = snap.UnlockedOutfits
+	p.UnlockedMounts = snap.UnlockedMounts | DefaultUnlockedMounts
+	if snap.SelectedMount >= 1 && int(snap.SelectedMount) <= len(MountCatalog) && p.IsMountUnlocked(snap.SelectedMount) {
+		p.SelectedMount = snap.SelectedMount
+	} else {
+		p.SelectedMount = 1
+	}
 	p.Level = snap.Level
 	p.XP = snap.XP
 	p.Clears = snap.Clears

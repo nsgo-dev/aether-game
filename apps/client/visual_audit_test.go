@@ -1481,3 +1481,117 @@ func TestCaptureBuffSystemVisualAudit(t *testing.T) {
 	}, "Aegis Shield buff active in Dungeon")
 	savePNG("02_dungeon_buffs")
 }
+
+func TestCaptureMountVisualAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_MOUNT_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_MOUNT_AUDIT_DIR to capture 3D mount visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	saveDir := t.TempDir()
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	store := localProgressionStore(appOptions{saveDir: saveDir})
+	prof, err := progression.NewProfile(bundle, "星澜", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	prof.Gold = 3500
+	if err := store.Save(prof.Snapshot()); err != nil {
+		t.Fatalf("store.Save: %v", err)
+	}
+	if closer, ok := store.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:       "mount-audit-room",
+			name:       "星澜",
+			classIdx:   0,
+			fillBots:   false,
+			startInHub: true,
+			saveDir:    saveDir,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s (hasSnap=%v prof=%+v)", msg, state.hasSnap, state.profileSig.Get())
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		for range 8 {
+			app.Advance(time.Second / 30)
+			time.Sleep(12 * time.Millisecond)
+		}
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get() != nil && state.profileSig.Get().Gold == 3500
+	}, "initial Hub profile")
+
+	// Position a crisp 3/4 side-front close-up orbit camera to inspect rider-to-saddle contact cleanly.
+	state.camDist = 5.0
+	state.camPitch = 0.18
+	state.camYaw = 2.15
+
+	// Unlock mounts 2..5 so all 5 mounts are ready to inspect.
+	for id := uint8(2); id <= 5; id++ {
+		state.unlockMountCmd(id)
+	}
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p != nil && isMountUnlockedMask(p.UnlockedMounts, 5)
+	}, "unlocking all 5 mounts")
+
+	// 1. Mount Collection Modal UI
+	app.Press("id:hud-mount-panel-btn")
+	app.Advance(time.Second / 30)
+	app.Press("id:mount-card-4")
+	savePNG("01_mount_modal")
+	app.Press("id:mount-close")
+	app.Advance(time.Second / 30)
+
+	// 2..6. Inspect all 5 mounts in real 3D Hub plaza
+	cases := []struct {
+		id   uint8
+		name string
+	}{
+		{1, "02_mount_steed"},
+		{2, "03_mount_wolf"},
+		{3, "04_mount_broom"},
+		{4, "05_mount_sword"},
+		{5, "06_mount_phoenix"},
+	}
+	for _, tc := range cases {
+		state.summonMountCmd(tc.id)
+		waitFor(func() bool {
+			return state.hud.Get().mountedID == tc.id
+		}, "summoning "+tc.name)
+		savePNG(tc.name)
+	}
+}

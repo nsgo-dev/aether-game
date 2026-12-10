@@ -441,6 +441,49 @@ func TestVRMWeaponAndOffhandStancesProduceDistinctPoses(t *testing.T) {
 	}
 }
 
+func TestVRMMountPosesDifferAndBlendSmoothly(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatalf("read aeloria_hero.glb: %v", err)
+	}
+	vrm, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatalf("LoadVRMAvatarBytes: %v", err)
+	}
+	mocapRaw, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatalf("read vrm_mocap.bin: %v", err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(mocapRaw)
+	if err != nil {
+		t.Fatalf("LoadVRMMocapBytes: %v", err)
+	}
+
+	evalMount := func(mp toonchar.MountPose) []math3d.Mat4 {
+		a := toonchar.NewVRMAnimator(vrm.Rig)
+		a.SetMocap(lib)
+		return append([]math3d.Mat4(nil), a.Update(0, math3d.Mat4Identity(), toonchar.AnimState{
+			Speed:     8.5,
+			MountPose: mp,
+			Time:      1.0,
+		})...)
+	}
+
+	onFoot := evalMount(toonchar.MountPoseNone)
+	straddle := evalMount(toonchar.MountPoseStraddle)
+	swordSurf := evalMount(toonchar.MountPoseSwordSurf)
+
+	if matDiff(onFoot[toonchar.VRMLeftUpperLeg], straddle[toonchar.VRMLeftUpperLeg]) < 0.35 {
+		t.Fatalf("expected straddle mount pose to distinctly flex thighs compared to on-foot pose")
+	}
+	if matDiff(straddle[toonchar.VRMLeftUpperLeg], swordSurf[toonchar.VRMLeftUpperLeg]) < 0.35 {
+		t.Fatalf("expected sword-surf mount pose to distinctly differ from straddle mount pose")
+	}
+	if matDiff(onFoot[toonchar.VRMHips], swordSurf[toonchar.VRMHips]) < 0.25 {
+		t.Fatalf("expected sword-surf mount pose to rotate hips into sideways surf stance")
+	}
+}
+
 func matDiff(a, b math3d.Mat4) float64 {
 	var sum float64
 	for i := range 16 {

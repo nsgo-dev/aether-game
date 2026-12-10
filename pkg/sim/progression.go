@@ -718,6 +718,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdCancelBuff:
 		w.cancelPlayerBuff(p, cmd.Arg)
+
+	case protocol.CmdMountAction:
+		w.handleMountAction(p, cmd.Arg)
 	}
 }
 
@@ -894,6 +897,7 @@ func (w *World) enterDungeon(wing uint8) {
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
 		p.lastClear = nil
+		p.mountedID = 0
 		if p.isBot || p.profile == nil {
 			continue
 		}
@@ -1250,6 +1254,8 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Party:               partyView,
 		RandomClears:        uint16(max(0, prof.RandomDungeonClears)),
 		DailyRandomClaimed:  prof.DailyRandomClaimed,
+		UnlockedMounts:      prof.UnlockedMounts | progression.DefaultUnlockedMounts,
+		SelectedMount:       prof.ActiveMountDef().ID,
 		Queue:               w.buildQueueView(p),
 	}
 }

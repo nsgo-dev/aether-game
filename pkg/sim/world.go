@@ -103,6 +103,7 @@ type playerState struct {
 	castTargetX   float32
 	castTargetZ   float32
 	castSkillSlot uint8
+	mountedID     uint8 // 0 = on foot, 1..5 = active mount ID
 	lastClear     *protocol.DungeonClearView
 	queue         lfgQueueState
 }
@@ -529,6 +530,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 
 	if p.sheet.Value("health") <= 0 {
 		p.caster.Cancel()
+		p.mountedID = 0
 		if p.respawnTicks == 0 {
 			p.respawnTicks = w.secToTicks(playerRespawnSec)
 		} else {
@@ -630,7 +632,11 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	jumpNow := in.Flags&protocol.InputFlagJump != 0
 	if jumpNow && !p.prevJump {
 		if grounded {
-			p.vy = jumpImpulse
+			if p.mountedID > 0 {
+				p.vy = jumpImpulse * 1.18
+			} else {
+				p.vy = jumpImpulse
+			}
 			p.gliding = false
 			grounded = false
 			if _, phase, _, active := p.caster.Active(); active && phase == ability.PhaseCasting {
@@ -640,6 +646,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 			p.gliding = false
 		} else if p.stamina > 8 {
 			p.gliding = true
+			p.mountedID = 0
 		}
 	}
 	p.prevJump = jumpNow
@@ -681,6 +688,9 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 			mz = float32(math.Cos(float64(p.yaw)))
 		}
 		speed := float32(p.sheet.Value("move_speed"))
+		if p.mountedID > 0 {
+			speed *= p.mountSpeedMultiplier()
+		}
 		if p.dashTicks > 0 {
 			speed *= 2.1
 		} else if p.gliding {
@@ -738,6 +748,9 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	}
 
 	if in.CastSlot >= 1 && in.CastSlot <= protocol.AbilitySlots {
+		if p.mountedID > 0 {
+			p.mountedID = 0
+		}
 		w.tryCastSlot(p, in.CastSlot, peerIDs)
 	}
 
@@ -1778,6 +1791,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			HealingDone:  p.healingDone,
 			Flags:        flags,
 			GearVisual:   gearVis,
+			MountID:      p.mountedID,
 			Buffs:        w.collectPlayerBuffs(p),
 		})
 	}

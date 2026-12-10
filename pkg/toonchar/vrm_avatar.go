@@ -579,6 +579,8 @@ type VRMAnimator struct {
 	stanceInit  bool
 	stancePre   [12]math3d.Quat
 	stancePost  [12]math3d.Quat
+	mountBlend  float32
+	lastMount   MountPose
 
 	// Secondary damped spring chains for 3-segment hair and 4-flap skirt.
 	hairSpring  [3]spring2D
@@ -650,6 +652,21 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	}
 	a.downBlend += (targetDown - a.downBlend) * clamp01(dtSec*8)
 
+	targetMount := float32(0)
+	if st.MountPose != MountPoseNone && !st.Down {
+		targetMount = 1
+		a.lastMount = st.MountPose
+	}
+	if dtSec <= 0 {
+		a.mountBlend = targetMount
+	} else {
+		a.mountBlend += (targetMount - a.mountBlend) * clamp01(dtSec*14)
+	}
+	if a.mountBlend < 0.002 && targetMount == 0 {
+		a.mountBlend = 0
+		a.lastMount = MountPoseNone
+	}
+
 	a.idleTime += dtSec
 
 	// Compute synchronized stride frequency matching real travel speed (eliminates foot skating!).
@@ -703,10 +720,19 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 		// Layer weapon & offhand upper-body stance before combat overrides so idle and
 		// running carry distinct silhouettes per weapon without disturbing footwork.
 		stanceMask := (1 - a.downBlend) * (1 - a.airBlend*0.65)
+		if a.mountBlend > 0.005 && a.lastMount == MountPoseStraddle {
+			// Dampen weapon swing slightly while straddling a mount so reins & saddle stay clean.
+			stanceMask *= 1 - a.mountBlend*0.35
+		}
 		if st.Weapon == WeaponStanceBow || st.Weapon == WeaponStanceCrossbow {
 			a.applyWeaponStance(&pose, st.Weapon, st.Offhand, a.moveBlend, a.castBlend, stanceMask, dtSec)
 		} else {
 			a.applyWeaponStance(&pose, st.Weapon, st.Offhand, a.moveBlend, 0, stanceMask*(1-a.castBlend*0.85), dtSec)
+		}
+		if a.mountBlend > 0.005 && a.lastMount != MountPoseNone {
+			idleBase := idleClip.SampleTime(a.idleTime)
+			mountFrame := buildMountMocapFrame(idleBase, pose, a.lastMount, st.Weapon, st.Offhand, a.moveBlend, st.YawVel, st.Time)
+			pose = blendMocapFrames(pose, mountFrame, a.mountBlend)
 		}
 		if a.castBlend > 0.005 {
 			combatClip := a.mocap.Clips["cast"]
@@ -772,14 +798,18 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	fwdLeg := max(float32(0), max(lThighPitch, rThighPitch))
 	backLeg := max(float32(0), max(-lThighPitch, -rThighPitch))
 	skirtFlare := clampRange(a.speedFilt*0.032, 0, 0.18)
+	mountStraddle := float32(0)
+	if a.lastMount == MountPoseStraddle {
+		mountStraddle = a.mountBlend
+	}
 	// Front (+Z): negative X rotation swings -Y hem outward toward +Z
-	a.skirtSpring[0].step(-(fwdLeg*0.58 + skirtFlare*0.45 + 0.02*breeze), turnWhip*0.35, 65, 11, dtSec)
+	a.skirtSpring[0].step(-(fwdLeg*0.58 + skirtFlare*0.45 + mountStraddle*0.24 + 0.02*breeze), turnWhip*0.35, 65, 11, dtSec)
 	// Back (-Z): positive X rotation swings -Y hem outward toward -Z
-	a.skirtSpring[1].step(backLeg*0.52+skirtFlare*0.95+0.03*breeze, turnWhip*0.45, 58, 10, dtSec)
+	a.skirtSpring[1].step(backLeg*0.52+skirtFlare*0.95+mountStraddle*0.32+0.03*breeze, turnWhip*0.45, 58, 10, dtSec)
 	// Left (+X): positive Z rotation swings -Y hem outward toward +X
-	a.skirtSpring[2].step(-speedDrag*0.25, skirtFlare*0.65+turnWhip*0.40+breeze*0.5, 60, 10.5, dtSec)
+	a.skirtSpring[2].step(-speedDrag*0.25, skirtFlare*0.65+mountStraddle*0.42+turnWhip*0.40+breeze*0.5, 60, 10.5, dtSec)
 	// Right (-X): negative Z rotation swings -Y hem outward toward -X
-	a.skirtSpring[3].step(-speedDrag*0.25, -skirtFlare*0.65+turnWhip*0.40+breeze*0.5, 60, 10.5, dtSec)
+	a.skirtSpring[3].step(-speedDrag*0.25, -(skirtFlare*0.65+mountStraddle*0.42)+turnWhip*0.40+breeze*0.5, 60, 10.5, dtSec)
 
 	a.poseBuf.Joints[VRMSkirtFront].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[0].x).Mul(
 		math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[0].z))
@@ -980,4 +1010,94 @@ func (a *VRMAnimator) applyWeaponStance(
 		}
 		pose.Rots[bone] = pre.Mul(pose.Rots[bone]).Mul(post).Norm()
 	}
+}
+
+// buildMountMocapFrame constructs the rider's full-body VRM pose for straddling a
+// quadruped/flying mount or surfing atop a celestial greatsword, using idleBase for
+// natural upper-body breathing and preserving equipped weapon carry on the right arm.
+func buildMountMocapFrame(
+	idleBase VRMMocapFrame,
+	stancedPose VRMMocapFrame,
+	mode MountPose,
+	weapon WeaponStance,
+	offhand OffhandStance,
+	moveBlend float32,
+	yawVel float32,
+	elapsed float32,
+) VRMMocapFrame {
+	out := idleBase
+	out.HipsDelta = math3d.Vec3{}
+
+	// Carry equipped weapon posture gracefully on the right arm while mounted.
+	if weapon != WeaponStanceUnarmed {
+		out.Rots[VRMRightUpperArm] = stancedPose.Rots[VRMRightUpperArm]
+		out.Rots[VRMRightLowerArm] = stancedPose.Rots[VRMRightLowerArm]
+		out.Rots[VRMRightHand] = stancedPose.Rots[VRMRightHand]
+	}
+	if offhand != OffhandStanceNone {
+		out.Rots[VRMLeftUpperArm] = stancedPose.Rots[VRMLeftUpperArm]
+		out.Rots[VRMLeftLowerArm] = stancedPose.Rots[VRMLeftLowerArm]
+		out.Rots[VRMLeftHand] = stancedPose.Rots[VRMLeftHand]
+	}
+
+	bank := clampRange(-yawVel*0.09, -0.18, 0.18)
+	switch mode {
+	case MountPoseStraddle:
+		// Seated straddle pose: pelvis upright on the saddle, thighs pitched forward and
+		// splayed cleanly outside the mount's torso, knees bent down into riding stirrups.
+		gallopBob := float32(math.Sin(float64(elapsed*9.5))) * 0.04 * moveBlend
+		out.Rots[VRMHips] = stanceAxisQ(0.03+0.04*moveBlend+gallopBob, 0, bank*0.55)
+		out.Rots[VRMSpine] = stanceAxisQ(0.05+0.10*moveBlend, 0, bank*0.35).Mul(out.Rots[VRMSpine]).Norm()
+		out.Rots[VRMChest] = stanceAxisQ(0.04+0.08*moveBlend, 0, bank*0.25).Mul(out.Rots[VRMChest]).Norm()
+		out.Rots[VRMHead] = stanceAxisQ(-0.08-0.14*moveBlend, 0, -bank*0.40).Mul(out.Rots[VRMHead]).Norm()
+
+		// Legs straddle the mount cleanly: -X pitches thigh forward (+Z), +/-Z splays outward.
+		out.Rots[VRMLeftUpperLeg] = stanceAxisQ(-0.96, 0.10, 0.36)
+		out.Rots[VRMLeftLowerLeg] = stanceAxisQ(1.12, 0, -0.08)
+		out.Rots[VRMLeftFoot] = stanceAxisQ(-0.18, 0, 0)
+
+		out.Rots[VRMRightUpperLeg] = stanceAxisQ(-0.96, -0.10, -0.36)
+		out.Rots[VRMRightLowerLeg] = stanceAxisQ(1.12, 0, 0.08)
+		out.Rots[VRMRightFoot] = stanceAxisQ(-0.18, 0, 0)
+
+		// Left hand reaches slightly forward to hold reins/neck when no offhand is equipped.
+		if offhand == OffhandStanceNone {
+			out.Rots[VRMLeftUpperArm] = stanceAxisQ(-0.42-0.12*moveBlend, -0.10, 0.14).Mul(idleBase.Rots[VRMLeftUpperArm]).Norm()
+			out.Rots[VRMLeftLowerArm] = stanceAxisQ(0, -0.52, 0).Mul(idleBase.Rots[VRMLeftLowerArm]).Norm()
+		}
+		if weapon == WeaponStanceUnarmed {
+			out.Rots[VRMRightUpperArm] = stanceAxisQ(-0.40-0.12*moveBlend, 0.10, -0.14).Mul(idleBase.Rots[VRMRightUpperArm]).Norm()
+			out.Rots[VRMRightLowerArm] = stanceAxisQ(0, 0.50, 0).Mul(idleBase.Rots[VRMRightLowerArm]).Norm()
+		}
+
+	case MountPoseSwordSurf:
+		// Heroic Xianxia sword-surfing stance: hips turned ~36° sideways along the broad
+		// greatsword deck, athletic bent-knee balance, torso & gaze facing forward downflight.
+		sway := float32(math.Sin(float64(elapsed*2.6))) * 0.025
+		out.HipsDelta = math3d.Vec3{Y: -0.055}
+		out.Rots[VRMHips] = stanceAxisQ(0.05+0.06*moveBlend, -0.58, bank+sway)
+		out.Rots[VRMSpine] = stanceAxisQ(0.03+0.08*moveBlend, 0.22, -bank*0.30).Mul(out.Rots[VRMSpine]).Norm()
+		out.Rots[VRMChest] = stanceAxisQ(0.02+0.05*moveBlend, 0.18, -bank*0.20).Mul(out.Rots[VRMChest]).Norm()
+		out.Rots[VRMHead] = stanceAxisQ(-0.06-0.10*moveBlend, 0.30, -bank*0.35).Mul(out.Rots[VRMHead]).Norm()
+
+		// Wide athletic surf stance along the sword's flat deck.
+		out.Rots[VRMLeftUpperLeg] = stanceAxisQ(-0.24, 0.12, 0.22)
+		out.Rots[VRMLeftLowerLeg] = stanceAxisQ(0.34, 0, -0.06)
+		out.Rots[VRMLeftFoot] = stanceAxisQ(-0.10, 0, 0)
+
+		out.Rots[VRMRightUpperLeg] = stanceAxisQ(0.16, -0.12, -0.22)
+		out.Rots[VRMRightLowerLeg] = stanceAxisQ(0.32, 0, 0.06)
+		out.Rots[VRMRightFoot] = stanceAxisQ(-0.28, 0, 0)
+
+		// Swept left arm for aerodynamic surfing balance when no offhand is held.
+		if offhand == OffhandStanceNone {
+			out.Rots[VRMLeftUpperArm] = stanceAxisQ(0.12, 0, 0.42+0.12*moveBlend).Mul(idleBase.Rots[VRMLeftUpperArm]).Norm()
+			out.Rots[VRMLeftLowerArm] = stanceAxisQ(0, -0.35, 0).Mul(idleBase.Rots[VRMLeftLowerArm]).Norm()
+		}
+		if weapon == WeaponStanceUnarmed {
+			out.Rots[VRMRightUpperArm] = stanceAxisQ(-0.36, 0.10, -0.28).Mul(idleBase.Rots[VRMRightUpperArm]).Norm()
+			out.Rots[VRMRightLowerArm] = stanceAxisQ(0, 0.78, 0).Mul(idleBase.Rots[VRMRightLowerArm]).Norm()
+		}
+	}
+	return out
 }

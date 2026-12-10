@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -121,6 +122,13 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 			hint: "提升好友亲密度自动升级层数",
 			icon: lucide.Sparkles, accent: core.RGB(0xf472b6), bg: core.RGBA(0x3d1129, 0.90), border: core.RGB(0xec4899), cancelable: false,
 		}
+	case protocol.BuffMounted:
+		return buffVisualMeta{
+			name: "坐骑疾驰", category: "坐骑状态",
+			desc: "移动速度大幅提升 · 跳跃增强 +18%",
+			hint: "按 Z 或点击图标可收起坐骑",
+			icon: lucide.Wind, accent: core.RGB(0x38bdf8), bg: core.RGBA(0x0c2d48, 0.92), border: core.RGB(0x38bdf8), cancelable: true,
+		}
 	case protocol.BuffAbyssalCurse:
 		return buffVisualMeta{
 			name: "深渊诅咒", category: "负面减益",
@@ -156,6 +164,21 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 			icon: lucide.Sparkles, accent: aeGoldText, bg: aeHudDark, border: aeHudGoldBorder,
 		}
 	}
+}
+
+func buffMetaForView(bf protocol.BuffView) buffVisualMeta {
+	meta := buffMetaFor(bf.Kind)
+	if bf.Kind == protocol.BuffMounted {
+		if m, ok := progression.MountByID(bf.Stacks); ok {
+			theme := mountThemeFor(m.ID)
+			meta.name = "骑乘 · " + m.Name
+			meta.desc = fmt.Sprintf("移动速度 +%d%% · 跳跃增强 +18%%", m.SpeedPct)
+			meta.icon = theme.icon
+			meta.accent = theme.accent
+			meta.border = theme.accent
+		}
+	}
+	return meta
 }
 
 func formatBuffTimerShort(sec uint16, passive bool) string {
@@ -219,8 +242,8 @@ func (a *clientApp) playerBuffBar() core.Node {
 							TestID: fmt.Sprintf("hud-buff-%d", idx),
 							OnPress: func(core.PressEvent) {
 								if bf, ok := getBuff(); ok {
-									meta := buffMetaFor(bf.Kind)
-									if meta.cancelable && bf.Flags&(protocol.BuffFlagDebuff|protocol.BuffFlagPassive) == 0 {
+									meta := buffMetaForView(bf)
+									if meta.cancelable && (bf.Kind == protocol.BuffMounted || bf.Flags&(protocol.BuffFlagDebuff|protocol.BuffFlagPassive) == 0) {
 										a.hoveredBuff.Set(buffHoverTarget{})
 										a.cancelPlayerBuffCmd(bf.Kind)
 									}
@@ -228,7 +251,7 @@ func (a *clientApp) playerBuffBar() core.Node {
 							},
 							StyleFunc: func() core.Style {
 								bf, _ := getBuff()
-								meta := buffMetaFor(bf.Kind)
+								meta := buffMetaForView(bf)
 								return core.Style{
 									Width:          core.Pt(30),
 									Height:         core.Pt(30),
@@ -244,18 +267,18 @@ func (a *clientApp) playerBuffBar() core.Node {
 								core.Icon{
 									SVGFunc: func() *core.SVG {
 										bf, _ := getBuff()
-										return buffMetaFor(bf.Kind).icon()
+										return buffMetaForView(bf).icon()
 									},
 									StyleFunc: func() core.Style {
 										bf, _ := getBuff()
-										meta := buffMetaFor(bf.Kind)
+										meta := buffMetaForView(bf)
 										return core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: meta.accent}
 									},
 								},
 								core.Show{
 									When: func() bool {
 										bf, ok := getBuff()
-										return ok && bf.Stacks > 1
+										return ok && bf.Kind != protocol.BuffMounted && bf.Stacks > 1
 									},
 									Then: func(*core.Scope) core.Node {
 										return core.View{
@@ -296,6 +319,9 @@ func (a *clientApp) playerBuffBar() core.Node {
 										if !ok {
 											return ""
 										}
+										if bf.Kind == protocol.BuffMounted {
+											return "骑乘"
+										}
 										return formatBuffTimerShort(bf.RemainingSec, bf.Flags&protocol.BuffFlagPassive != 0)
 									},
 									StyleFunc: func() core.Style {
@@ -303,7 +329,7 @@ func (a *clientApp) playerBuffBar() core.Node {
 										col := aeIvory
 										if bf.Flags&protocol.BuffFlagDebuff != 0 {
 											col = core.RGB(0xfda4af)
-										} else if bf.Flags&protocol.BuffFlagPassive != 0 {
+										} else if bf.Kind == protocol.BuffMounted || bf.Flags&protocol.BuffFlagPassive != 0 {
 											col = aeGoldText
 										}
 										return core.Style{Color: col, FontSize: 9, FontWeight: core.FontWeightBold}
@@ -478,7 +504,7 @@ func (a *clientApp) buffTooltipOverlay() core.Node {
 				StyleFunc: func() core.Style {
 					ht := a.hoveredBuff.Get()
 					bf, _ := a.resolveHoveredBuff()
-					meta := buffMetaFor(bf.Kind)
+					meta := buffMetaForView(bf)
 					const tipW = 248.0
 					const tipH = 108.0
 					x := float64(ht.pos.X) + 14
@@ -519,18 +545,18 @@ func (a *clientApp) buffTooltipOverlay() core.Node {
 									core.Icon{
 										SVGFunc: func() *core.SVG {
 											bf, _ := a.resolveHoveredBuff()
-											return buffMetaFor(bf.Kind).icon()
+											return buffMetaForView(bf).icon()
 										},
 										StyleFunc: func() core.Style {
 											bf, _ := a.resolveHoveredBuff()
-											return core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: buffMetaFor(bf.Kind).accent}
+											return core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: buffMetaForView(bf).accent}
 										},
 									},
 									core.Text{
 										ContentFunc: func() string {
 											bf, _ := a.resolveHoveredBuff()
-											meta := buffMetaFor(bf.Kind)
-											if bf.Stacks > 1 {
+											meta := buffMetaForView(bf)
+											if bf.Kind != protocol.BuffMounted && bf.Stacks > 1 {
 												return fmt.Sprintf("%s ×%d", meta.name, bf.Stacks)
 											}
 											return meta.name
@@ -542,11 +568,11 @@ func (a *clientApp) buffTooltipOverlay() core.Node {
 							core.Text{
 								ContentFunc: func() string {
 									bf, _ := a.resolveHoveredBuff()
-									return buffMetaFor(bf.Kind).category
+									return buffMetaForView(bf).category
 								},
 								StyleFunc: func() core.Style {
 									bf, _ := a.resolveHoveredBuff()
-									return core.Style{Color: buffMetaFor(bf.Kind).accent, FontSize: 10.5, FontWeight: core.FontWeightBold}
+									return core.Style{Color: buffMetaForView(bf).accent, FontSize: 10.5, FontWeight: core.FontWeightBold}
 								},
 							},
 						},
@@ -554,7 +580,7 @@ func (a *clientApp) buffTooltipOverlay() core.Node {
 					core.Text{
 						ContentFunc: func() string {
 							bf, _ := a.resolveHoveredBuff()
-							return buffMetaFor(bf.Kind).desc
+							return buffMetaForView(bf).desc
 						},
 						Style: core.Style{Color: aeIvory, FontSize: 11.5},
 					},
@@ -564,6 +590,9 @@ func (a *clientApp) buffTooltipOverlay() core.Node {
 							core.Text{
 								ContentFunc: func() string {
 									bf, _ := a.resolveHoveredBuff()
+									if bf.Kind == protocol.BuffMounted {
+										return "骑乘中"
+									}
 									return formatBuffTimerLong(bf.RemainingSec, bf.Flags&protocol.BuffFlagPassive != 0)
 								},
 								Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
@@ -571,7 +600,7 @@ func (a *clientApp) buffTooltipOverlay() core.Node {
 							core.Text{
 								ContentFunc: func() string {
 									bf, _ := a.resolveHoveredBuff()
-									return buffMetaFor(bf.Kind).hint
+									return buffMetaForView(bf).hint
 								},
 								Style: core.Style{Color: aeMuted, FontSize: 10},
 							},

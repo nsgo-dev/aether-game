@@ -191,6 +191,7 @@ type toonRenderer struct {
 	propTreeGreen    *worldPropGPU
 	propTreeSakura   *worldPropGPU
 	propBush         *worldPropGPU
+	mountModels      [6]*worldPropGPU
 	genshinSlimeMesh *render3d.GPUMesh
 	matSlimeHydro    *toonchar.EnvMaterial
 	matSlimeAnemo    *toonchar.EnvMaterial
@@ -819,6 +820,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return err
 	}
 	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex, cpuMeshes)
+	r.setupMountModels(cx, dev, envPipe, defaults, envRampTex)
 	if err := r.buildStaticProps(); err != nil {
 		return err
 	}
@@ -1821,23 +1823,40 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			groundY = world.GroundHeight(r.terrain, p.X, p.Z)
 		}
 		airborne := p.Y > groundY+0.20 || p.Flags&protocol.PlayerFlagGliding != 0
-		r.addSoftShadow(p.X, groundY, p.Z, 0.72)
-
 		bodyScale := toonchar.BodyScaleFactor(p.Appearance.BodyScale)
 		worldMat := math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}).
 			Mul(math3d.RotateY(p.Yaw)).
 			Mul(math3d.Scale(math3d.Vec3{X: bodyScale, Y: bodyScale, Z: bodyScale}))
+		mountPose := toonchar.MountPoseNone
+		shadowRadius := float32(0.72)
+		if p.MountID > 0 {
+			if mountMat, riderMat, spec, ok := computeMountTransforms(p.MountID, p.X, p.Y, p.Z, p.Yaw, bodyScale, speed, yawVel, elapsedSec); ok {
+				r.appendMountDraws(p.MountID, mountMat, p.X, groundY, p.Z, camYaw, elapsedSec, spec)
+				worldMat = riderMat
+				mountPose = spec.pose
+				shadowRadius = spec.shadowRadius
+				if spec.hoverBaseY > 0 {
+					airborne = false
+				}
+			}
+		}
+		r.addSoftShadow(p.X, groundY, p.Z, shadowRadius)
 		animInput := toonchar.AnimState{
-			Speed:    speed,
-			YawVel:   yawVel,
-			Airborne: airborne,
-			Casting:  p.CastingSlot > 0,
-			Down:     p.Flags&protocol.PlayerFlagDown != 0,
-			Time:     elapsedSec,
+			Speed:     speed,
+			YawVel:    yawVel,
+			Airborne:  airborne,
+			Casting:   p.CastingSlot > 0,
+			Down:      p.Flags&protocol.PlayerFlagDown != 0,
+			Time:      elapsedSec,
+			MountPose: mountPose,
 		}
 		animState.trail.Update(dt)
-		if p.Flags&(protocol.PlayerFlagDashing|protocol.PlayerFlagGliding) != 0 || speed > 5.5 {
-			animState.trail.AddPoint(math3d.Vec3{X: p.X, Y: p.Y + 1.05, Z: p.Z})
+		if p.Flags&(protocol.PlayerFlagDashing|protocol.PlayerFlagGliding) != 0 || speed > 5.5 || (p.MountID > 0 && speed > 2.2) {
+			trailY := p.Y + 1.05
+			if p.MountID > 0 {
+				trailY = p.Y + 0.90
+			}
+			animState.trail.AddPoint(math3d.Vec3{X: p.X, Y: trailY, Z: p.Z})
 		}
 		if hasBasis && animState.trail.PointCount() >= 2 {
 			r.trailPipe.AppendTrail(animState.trail, camBasis)

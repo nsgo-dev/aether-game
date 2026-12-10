@@ -513,4 +513,16 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 	if len(got.Players) != 1 || len(got.Players[0].Buffs) != 3 || got.Players[0].Buffs[0].RemainingSec != 295 || got.Players[0].Buffs[2].Stacks != 2 {
 		t.Fatalf("Player.Buffs mismatch: %+v", got.Players[0].Buffs)
 	}
+
+	// Verify MountID in Snapshot and UnlockedMounts/SelectedMount in ProfileUpdate round-trip cleanly.
+	want.Players[0].MountID = 4
+	gotM, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(want))
+	if err != nil || gotM.Players[0].MountID != 4 {
+		t.Fatalf("MountID round-trip failed: err=%v got=%+v", err, gotM.Players)
+	}
+	pWant := protocol.ProfileUpdate{Level: 5, UnlockedMounts: 0x15, SelectedMount: 5}
+	pGot, err := protocol.DecodeProfile(protocol.EncodeProfile(pWant))
+	if err != nil || pGot.UnlockedMounts != 0x15 || pGot.SelectedMount != 5 {
+		t.Fatalf("Profile mount fields round-trip failed: err=%v got=(0x%x,%d)", err, pGot.UnlockedMounts, pGot.SelectedMount)
+	}
 }

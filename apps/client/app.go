@@ -114,6 +114,7 @@ type hudViewModel struct {
 	shielded          bool
 	cursed            bool
 	gliding           bool
+	mountedID         uint8
 	playerBuffs       []protocol.BuffView
 	bossBuffs         []protocol.BuffView
 }
@@ -215,6 +216,8 @@ type clientApp struct {
 	lfgRoleTank      *core.Signal[bool]
 	lfgRoleHeal      *core.Signal[bool]
 	lfgRoleDPS       *core.Signal[bool]
+	mountOpen        *core.Signal[bool]
+	mountSelected    *core.Signal[uint8]
 	victoryDismissed *core.Signal[bool]
 	settingsOpen    *core.Signal[bool]
 	settingsTab     *core.Signal[int]
@@ -382,6 +385,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("auction", input.Key("y"))
 	actions.Bind("lfg", input.Key("i"))
 	actions.Bind("shop", input.Key("u"))
+	actions.Bind("mount", input.KeyCode("KeyZ"), input.Key("z"))
 	actions.Bind("interact", input.Key("e"))
 	actions.Bind("jump", input.Key("space"))
 	actions.Bind("dash", input.Key("shift"))
@@ -504,6 +508,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lfgRoleTank:      core.NewSignal(cx, true),
 		lfgRoleHeal:      core.NewSignal(cx, false),
 		lfgRoleDPS:       core.NewSignal(cx, true),
+		mountOpen:        core.NewSignal(cx, false),
+		mountSelected:    core.NewSignal(cx, uint8(1)),
 		victoryDismissed: core.NewSignal(cx, false),
 		settingsOpen:    core.NewSignal(cx, false),
 		settingsTab:     core.NewSignal(cx, 0),
@@ -695,6 +701,7 @@ func (a *clientApp) closeAllModals() {
 	a.partyOpen.Set(false)
 	a.auctionOpen.Set(false)
 	a.lfgOpen.Set(false)
+	a.mountOpen.Set(false)
 	a.settingsOpen.Set(false)
 	a.weatherMenuOpen.Set(false)
 	a.hoveredItem.Set(itemHoverTarget{})
@@ -703,7 +710,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -989,6 +996,9 @@ func (a *clientApp) step() {
 		open := !a.shopOpen.Get()
 		a.closeAllModals()
 		a.shopOpen.Set(open)
+	}
+	if a.actions.JustPressed("mount") {
+		a.toggleMount()
 	}
 	if a.actions.JustPressed("interact") {
 		a.interactNearbyNPC()
@@ -1305,6 +1315,8 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		a.FriendAffinityTotal != b.FriendAffinityTotal ||
 		a.RandomClears != b.RandomClears ||
 		a.DailyRandomClaimed != b.DailyRandomClaimed ||
+		a.UnlockedMounts != b.UnlockedMounts ||
+		a.SelectedMount != b.SelectedMount ||
 		len(a.Bag) != len(b.Bag) ||
 		len(a.Quests) != len(b.Quests) ||
 		len(a.Friends) != len(b.Friends) ||
@@ -1468,6 +1480,7 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.shielded != b.shielded ||
 		a.cursed != b.cursed ||
 		a.gliding != b.gliding ||
+		a.mountedID != b.mountedID ||
 		len(a.partyMembers) != len(b.partyMembers) ||
 		len(a.playerBuffs) != len(b.playerBuffs) ||
 		len(a.bossBuffs) != len(b.bossBuffs) {
@@ -1727,6 +1740,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.shielded = p.Flags&protocol.PlayerFlagShielded != 0
 			vm.cursed = p.Flags&protocol.PlayerFlagCursed != 0
 			vm.gliding = p.Flags&protocol.PlayerFlagGliding != 0
+			vm.mountedID = p.MountID
 			if len(p.Buffs) > 0 {
 				vm.playerBuffs = make([]protocol.BuffView, len(p.Buffs))
 				copy(vm.playerBuffs, p.Buffs)
@@ -2202,6 +2216,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.lfgOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.lfgModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.mountOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.mountModal() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.settingsOpen.Get() },
