@@ -1,0 +1,481 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v4.json
+version: 4
+name: Frostspire Sanctum Boss Arena
+backgroundColor: '#7ec8f6'
+environment:
+  sky:
+    kind: gradient
+    zenith: '#2a68c8'
+    horizon: '#bce4ff'
+    ground: '#5d9bc8'
+    rotation:
+      - 0
+      - 0
+      - 0
+  ambientColor: '#d8eeff'
+  ambientIntensity: 0.48
+  fog:
+    mode: linear
+    color: '#b0dcf8'
+    start: 70
+    end: 270
+  tonemapping: aces
+  exposure: 1
+  glow:
+    intensity: 0.45
+    threshold: 0.82
+  ssao:
+    radius: 0.55
+    intensity: 0.85
+    samples: 8
+  antialiasing: fxaa
+layers:
+  - name: lights_and_cameras
+    objects:
+      - id: frost_sun_light
+        "y": 42
+        rotX: -0.74
+        rotY: 0.48
+        light:
+          kind: directional
+          color: '#eef8ff'
+          intensity: 2.3
+          shadows: true
+          shadow:
+            bias: 0.001
+            normalBias: 0.02
+            softness: 1.2
+            maxDistance: 80
+      - id: frost_camera
+        "y": 8.5
+        posZ: 21
+        rotX: -0.36
+        camera:
+          projection: perspective
+          fov: 49.2
+          near: 0.15
+          far: 380
+          current: true
+  - name: arena
+    objects:
+      - id: frost_altar_floor
+        "y": 0.01
+        scaleX: 16.0
+        scaleY: 1.2
+        scaleZ: 16.0
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#c8ecff'
+        properties:
+          mat: frostFloor
+          prim: disc
+      - id: frost_altar_rim
+        "y": 0.04
+        rotX: 1.571
+        scaleX: 15.2
+        scaleY: 15.2
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#9be8ff'
+        properties:
+          blend: additive
+          mat: crystal
+          prim: thinRing
+      - id: frost_altar_inner_ring
+        "y": 0.06
+        rotX: 1.571
+        scaleX: 9.4
+        scaleY: 9.4
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#b2f0ff'
+        properties:
+          blend: additive
+          mat: crystal
+          prim: thinRing
+          spinZSpeed: -0.22
+      - id: frost_pillar_0
+        x: 13.6
+        posZ: 5.63
+        rotY: -1.963
+        scaleY: 1.18
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: frost_pillar_1
+        x: 5.63
+        posZ: 13.6
+        rotY: -2.749
+        scaleY: 1.32
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: frost_pillar_2
+        x: -5.63
+        posZ: 13.6
+        rotY: 2.749
+        scaleY: 1.32
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: frost_pillar_3
+        x: -13.6
+        posZ: 5.63
+        rotY: 1.963
+        scaleY: 1.18
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: frost_pillar_4
+        x: -13.6
+        posZ: -5.63
+        rotY: 1.178
+        scaleY: 1.35
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: frost_pillar_5
+        x: -5.63
+        posZ: -13.6
+        rotY: 0.393
+        scaleY: 1.48
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: frost_pillar_6
+        x: 5.63
+        posZ: -13.6
+        rotY: -0.393
+        scaleY: 1.48
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: frost_pillar_7
+        x: 13.6
+        posZ: -5.63
+        rotY: -1.178
+        scaleY: 1.35
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: frost_spire_0
+        x: 14.8
+        "y": 2.4
+        posZ: 0.0
+        rotZ: 0.14
+        scaleX: 1.45
+        scaleY: 4.6
+        scaleZ: 1.45
+        mesh: cylinder
+        tint: '#9ce6ff'
+        properties:
+          cullRadius: 6.0
+          mat: crystal
+          prim: crystal
+      - id: frost_spire_1
+        x: 10.46
+        "y": 2.6
+        posZ: 10.46
+        rotX: -0.12
+        rotZ: 0.12
+        scaleX: 1.5
+        scaleY: 5.0
+        scaleZ: 1.5
+        mesh: cylinder
+        tint: '#9ce6ff'
+        properties:
+          cullRadius: 6.5
+          mat: crystal
+          prim: crystal
+      - id: frost_spire_2_e
+        x: 7.4
+        "y": 2.2
+        posZ: 13.8
+        rotX: -0.14
+        rotZ: 0.10
+        scaleX: 1.25
+        scaleY: 4.0
+        scaleZ: 1.25
+        mesh: cylinder
+        tint: '#9ce6ff'
+        properties:
+          cullRadius: 6.0
+          mat: crystal
+          prim: crystal
+      - id: frost_spire_2_w
+        x: -7.4
+        "y": 2.2
+        posZ: 13.8
+        rotX: -0.14
+        rotZ: -0.10
+        scaleX: 1.25
+        scaleY: 4.0
+        scaleZ: 1.25
+        mesh: cylinder
+        tint: '#9ce6ff'
+        properties:
+          cullRadius: 6.0
+          mat: crystal
+          prim: crystal
+      - id: frost_spire_3
+        x: -10.46
+        "y": 2.6
+        posZ: 10.46
+        rotX: -0.12
+        rotZ: -0.12
+        scaleX: 1.5
+        scaleY: 5.0
+        scaleZ: 1.5
+        mesh: cylinder
+        tint: '#9ce6ff'
+        properties:
+          cullRadius: 6.5
+          mat: crystal
+          prim: crystal
+      - id: frost_spire_4
+        x: -14.8
+        "y": 2.4
+        posZ: 0.0
+        rotZ: -0.14
+        scaleX: 1.45
+        scaleY: 4.6
+        scaleZ: 1.45
+        mesh: cylinder
+        tint: '#9ce6ff'
+        properties:
+          cullRadius: 6.0
+          mat: crystal
+          prim: crystal
+      - id: frost_spire_5
+        x: -10.46
+        "y": 3.0
+        posZ: -10.46
+        rotX: 0.12
+        rotZ: -0.12
+        scaleX: 1.7
+        scaleY: 5.8
+        scaleZ: 1.7
+        mesh: cylinder
+        tint: '#b8f2ff'
+        properties:
+          cullRadius: 7.0
+          mat: crystal
+          prim: crystal
+      - id: frost_spire_6
+        x: 0.0
+        "y": 3.4
+        posZ: -17.4
+        rotX: 0.10
+        scaleX: 1.8
+        scaleY: 6.4
+        scaleZ: 1.8
+        mesh: cylinder
+        tint: '#c4f4ff'
+        properties:
+          cullRadius: 7.5
+          mat: crystal
+          prim: crystal
+      - id: frost_spire_7
+        x: 10.46
+        "y": 3.0
+        posZ: -10.46
+        rotX: 0.12
+        rotZ: 0.12
+        scaleX: 1.7
+        scaleY: 5.8
+        scaleZ: 1.7
+        mesh: cylinder
+        tint: '#b8f2ff'
+        properties:
+          cullRadius: 7.0
+          mat: crystal
+          prim: crystal
+      - id: frost_arch_north
+        x: 0.0
+        posZ: -14.6
+        scaleX: 1.25
+        scaleY: 1.35
+        scaleZ: 1.25
+        model: assets/models/world/world_arch.glb
+        properties:
+          cullOffsetY: 3.5
+          cullRadius: 7.0
+  - name: sky_backdrop
+    objects:
+      - id: glacial_sea
+        "y": -4.2
+        scaleX: 460
+        scaleZ: 460
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#62ace0'
+        properties:
+          cullRadius: 500.0
+          mat: oceanBlue
+          prim: disc
+      - id: glacier_island_west
+        groups:
+          - floating_island
+        x: -26
+        "y": 24
+        posZ: -58
+        properties:
+          bobAmp: 0.42
+          bobPhase: -1.6
+          bobSpeed: 0.38
+          cullRadius: 42.0
+        children:
+          - id: glacier_island_west_rock
+            rotX: -3.142
+            scaleX: 19.0
+            scaleY: 13.5
+            scaleZ: 19.0
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#8fa9c2'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: glacier_island_west_cap
+            "y": 0.1
+            scaleX: 11.4
+            scaleZ: 11.4
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#d4f0ff'
+            properties:
+              mat: frostFloor
+              prim: disc
+          - id: glacier_island_west_spire
+            "y": 5.5
+            scaleX: 2.8
+            scaleY: 11.0
+            scaleZ: 2.8
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#a6ebff'
+            properties:
+              mat: crystal
+              prim: crystal
+      - id: glacier_island_east
+        groups:
+          - floating_island
+        x: 34
+        "y": 20
+        posZ: -52
+        properties:
+          bobAmp: 0.48
+          bobPhase: 1.2
+          bobSpeed: 0.42
+          cullRadius: 38.0
+        children:
+          - id: glacier_island_east_rock
+            rotX: -3.142
+            scaleX: 16.0
+            scaleY: 12.0
+            scaleZ: 16.0
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#8fa9c2'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: glacier_island_east_cap
+            "y": 0.1
+            scaleX: 9.8
+            scaleZ: 9.8
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#d4f0ff'
+            properties:
+              mat: frostFloor
+              prim: disc
+          - id: glacier_island_east_spire
+            "y": 4.4
+            scaleX: 2.2
+            scaleY: 8.8
+            scaleZ: 2.2
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#a6ebff'
+            properties:
+              mat: crystal
+              prim: crystal
+      - id: frost_cloud_0
+        x: -44
+        "y": 15
+        posZ: -70
+        scaleX: 18.0
+        scaleY: 8.5
+        scaleZ: 11.5
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f2faff'
+        properties:
+          blend: alpha
+          cullRadius: 21.0
+          driftAmp: 2.0
+          driftPhase: 0.4
+          driftSpeed: 0.09
+          mat: cloudWhite
+          prim: sphere
+      - id: frost_cloud_1
+        x: 24
+        "y": 17
+        posZ: -76
+        scaleX: 21.0
+        scaleY: 10.0
+        scaleZ: 13.0
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f2faff'
+        properties:
+          blend: alpha
+          cullRadius: 24.0
+          driftAmp: 1.8
+          driftPhase: 1.7
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: frost_cloud_2
+        x: 56
+        "y": 13
+        posZ: -52
+        scaleX: 16.0
+        scaleY: 8.0
+        scaleZ: 10.5
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f2faff'
+        properties:
+          blend: alpha
+          cullRadius: 19.0
+          driftAmp: 1.6
+          driftPhase: -2.1
+          driftSpeed: 0.07
+          mat: cloudWhite
+          prim: sphere

@@ -2168,7 +2168,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										a.closeAllModals()
 										a.auctionOpen.Set(open)
 									}),
-									microIconBtn("dock-lfg", "组队查找 I", 36, lucide.Shield, func() bool { return a.lfgOpen.Get() || a.lfgQueued.Get() >= 0 }, false, func() bool { return a.lfgQueued.Get() >= 0 }, func() {
+									microIconBtn("dock-lfg", "副本秘境 I", 36, lucide.Shield, func() bool { return a.lfgOpen.Get() || a.lfgQueued.Get() >= 0 }, false, func() bool { return a.lfgQueued.Get() >= 0 }, func() {
 										open := !a.lfgOpen.Get()
 										a.closeAllModals()
 										a.lfgOpen.Set(open)
@@ -2252,6 +2252,431 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 						},
 					}
+				},
+			},
+			// Full-screen Dungeon Victory / Clear Settlement Overlay
+			core.Show{
+				When: func() bool {
+					vm := a.hud.Get()
+					return vm != nil && vm.connected && vm.zone == protocol.ZoneDungeon && vm.encounterState == protocol.EncounterVictory && !a.victoryDismissed.Get()
+				},
+				Then: func(*core.Scope) core.Node {
+					return a.dungeonVictoryOverlay()
+				},
+			},
+		},
+	}
+}
+
+func dungeonClearGrade(clearSec uint16) (string, core.Color) {
+	switch {
+	case clearSec > 0 && clearSec <= 45:
+		return "S", core.RGB(0xfbbf24)
+	case clearSec > 0 && clearSec <= 90:
+		return "A", core.RGB(0x38bdf8)
+	default:
+		return "B", core.RGB(0x34d399)
+	}
+}
+
+func (a *clientApp) dungeonVictoryOverlay() core.Node {
+	clearInfo := func() (wing uint8, diff uint8, clearSec uint16, gold uint32, xp uint32, newBest bool, drops []protocol.BagItemView) {
+		vm := a.hud.Get()
+		if vm != nil {
+			wing = vm.encounterIdx
+			diff = vm.difficulty
+			if vm.encounterSec > 0 {
+				clearSec = uint16(vm.encounterSec)
+			}
+		}
+		if prof := a.profileSig.Get(); prof != nil && prof.LastClear != nil {
+			lc := prof.LastClear
+			wing = lc.Wing
+			diff = lc.Difficulty
+			clearSec = lc.ClearSec
+			gold = lc.GoldGained
+			xp = lc.XPGained
+			newBest = lc.NewBest
+			drops = lc.Drops
+		}
+		return
+	}
+
+	nextTarget := func(wing, diff uint8) (nextWing, nextDiff uint8, label string) {
+		if diff < 2 {
+			nextWing = wing
+			nextDiff = diff + 1
+			label = fmt.Sprintf("挑战%s难度", dungeonDifficultyLabel(nextDiff))
+			return
+		}
+		if wing < 2 {
+			nextWing = wing + 1
+			nextDiff = 0
+			label = fmt.Sprintf("前往%s", dungeonWingDisplayName(nextWing))
+			return
+		}
+		return 0, 2, "再战潮汐史诗"
+	}
+
+	dropTile := func(idx int) core.Node {
+		return core.Show{
+			When: func() bool {
+				_, _, _, _, _, _, drops := clearInfo()
+				return idx < len(drops)
+			},
+			Then: func(*core.Scope) core.Node {
+				getDrop := func() protocol.BagItemView {
+					_, _, _, _, _, _, drops := clearInfo()
+					if idx < len(drops) {
+						return drops[idx]
+					}
+					return protocol.BagItemView{}
+				}
+				return core.View{
+					TestID: fmt.Sprintf("victory-drop-%d", idx),
+					OnMouseEnter: func(ev core.MouseEvent) {
+						if d := getDrop(); d.ItemID != "" {
+							a.setHoveredItem(itemHoverTarget{kind: hoverPreviewItem, slotIdx: 100 + idx, itemID: d.ItemID, pos: ev.PagePosition})
+						}
+					},
+					OnMouseMove: func(ev core.MouseEvent) {
+						if d := getDrop(); d.ItemID != "" {
+							a.setHoveredItem(itemHoverTarget{kind: hoverPreviewItem, slotIdx: 100 + idx, itemID: d.ItemID, pos: ev.PagePosition})
+						}
+					},
+					OnMouseLeave: func(core.MouseEvent) {
+						a.clearHoveredItem(hoverPreviewItem, 100+idx)
+					},
+					Style: core.Style{
+						Width:      core.Pt(86),
+						AlignItems: core.AlignCenter,
+						Gap:        4,
+					},
+					Children: []core.Node{
+						core.View{
+							StyleFunc: func() core.Style {
+								d := getDrop()
+								_, border, _ := zhItemRarity(a.bundle, d.ItemID)
+								return core.Style{
+									Width:          core.Pt(52),
+									Height:         core.Pt(52),
+									CornerRadius:   9,
+									BorderWidth:    1.8,
+									BorderColor:    border,
+									Background:     core.RGBA(0x0b1024, 0.92),
+									Overflow:       core.Hidden,
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+								}
+							},
+							Children: []core.Node{
+								core.Image{
+									SourceFunc: func() core.ImageSource {
+										return itemIconSource(getDrop().ItemID)
+									},
+									Style: core.Style{Width: core.Pt(50), Height: core.Pt(50)},
+								},
+							},
+						},
+						core.Text{
+							ContentFunc: func() string {
+								d := getDrop()
+								name := zhItemByID(a.bundle, d.ItemID)
+								if d.Count > 1 {
+									return fmt.Sprintf("%s ×%d", name, d.Count)
+								}
+								return name
+							},
+							StyleFunc: func() core.Style {
+								d := getDrop()
+								_, col, _ := zhItemRarity(a.bundle, d.ItemID)
+								return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
+							},
+						},
+					},
+				}
+			},
+		}
+	}
+
+	dropNodes := make([]core.Node, 6)
+	for i := range 6 {
+		dropNodes[i] = dropTile(i)
+	}
+
+	return core.View{
+		TestID: "victory-overlay",
+		Style: core.Style{
+			Position:       core.Absolute,
+			Top:            core.Pt(0),
+			Right:          core.Pt(0),
+			Bottom:         core.Pt(0),
+			Left:           core.Pt(0),
+			Background:     core.RGBA(0x070c1c, 0.62),
+			JustifyContent: core.JustifyCenter,
+			AlignItems:     core.AlignCenter,
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Width:        core.Pt(560),
+					Background:   core.RGBA(0x0e152c, 0.95),
+					BorderWidth:  1.6,
+					BorderColor:  core.RGBA(0xf3d48a, 0.78),
+					CornerRadius: 18,
+					Padding:      core.All(24),
+					AlignItems:   core.AlignCenter,
+					Gap:          14,
+				},
+				Children: []core.Node{
+					// Header row with Clear Grade + Title + Dismiss
+					core.View{
+						Style: core.Style{
+							Width:          core.Pct(100),
+							Direction:      core.Row,
+							JustifyContent: core.JustifySpaceBetween,
+							AlignItems:     core.AlignCenter,
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14},
+								Children: []core.Node{
+									core.View{
+										StyleFunc: func() core.Style {
+											_, _, sec, _, _, _, _ := clearInfo()
+											_, col := dungeonClearGrade(sec)
+											return core.Style{
+												Width:          core.Pt(54),
+												Height:         core.Pt(54),
+												CornerRadius:   27,
+												Background:     core.RGBA(0x162040, 0.96),
+												BorderWidth:    2.2,
+												BorderColor:    col,
+												JustifyContent: core.JustifyCenter,
+												AlignItems:     core.AlignCenter,
+											}
+										},
+										Children: []core.Node{
+											core.Text{
+												TestID: "victory-grade",
+												ContentFunc: func() string {
+													_, _, sec, _, _, _, _ := clearInfo()
+													g, _ := dungeonClearGrade(sec)
+													return g
+												},
+												StyleFunc: func() core.Style {
+													_, _, sec, _, _, _, _ := clearInfo()
+													_, col := dungeonClearGrade(sec)
+													return core.Style{Color: col, FontSize: 28, FontWeight: core.FontWeightBold}
+												},
+											},
+										},
+									},
+									core.View{
+										Style: core.Style{Gap: 3},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+												Children: []core.Node{
+													core.Text{
+														Content: "秘境通关",
+														Style:   core.Style{Color: core.RGB(0xfef3c7), FontSize: 24, FontWeight: core.FontWeightBold},
+													},
+													core.Show{
+														When: func() bool {
+															_, _, _, _, _, newBest, _ := clearInfo()
+															return newBest
+														},
+														Then: func(*core.Scope) core.Node {
+															return core.View{
+																TestID: "victory-new-best",
+																Style: core.Style{
+																	Background:   core.RGB(0xd97706),
+																	CornerRadius: 999,
+																	Padding:      core.Symmetric(2, 9),
+																},
+																Children: []core.Node{
+																	core.Text{Content: "新纪录", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+																},
+															}
+														},
+													},
+												},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													wing, diff, _, _, _, _, _ := clearInfo()
+													return fmt.Sprintf("%s · %s难度", dungeonWingDisplayName(wing), dungeonDifficultyLabel(diff))
+												},
+												Style: core.Style{Color: aeSoft, FontSize: 13},
+											},
+										},
+									},
+								},
+							},
+							base.Button{
+								TestID:  "victory-close-btn",
+								OnPress: func(core.PressEvent) { a.victoryDismissed.Set(true) },
+								Style: core.Style{
+									Width:          core.Pt(30),
+									Height:         core.Pt(30),
+									CornerRadius:   15,
+									Background:     core.RGBA(0x1e293b, 0.85),
+									BorderWidth:    1,
+									BorderColor:    core.RGBA(0x94a3b8, 0.5),
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+								},
+								Children: []core.Node{
+									core.Text{Content: "×", Style: core.Style{Color: aeIvory, FontSize: 16, FontWeight: core.FontWeightBold}},
+								},
+							},
+						},
+					},
+
+					// Metrics strip: Clear Time, XP, Gold
+					core.View{
+						Style: core.Style{
+							Width:          core.Pct(100),
+							Direction:      core.Row,
+							JustifyContent: core.JustifySpaceAround,
+							Background:     core.RGBA(0x162040, 0.85),
+							BorderWidth:    1,
+							BorderColor:    core.RGBA(0x64748b, 0.35),
+							CornerRadius:   12,
+							Padding:        core.Symmetric(10, 14),
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{AlignItems: core.AlignCenter, Gap: 2},
+								Children: []core.Node{
+									core.Text{Content: "通关耗时", Style: core.Style{Color: aeSoft, FontSize: 11}},
+									core.Text{
+										ContentFunc: func() string {
+											_, _, sec, _, _, _, _ := clearInfo()
+											return formatClearTime(sec)
+										},
+										Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 16, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{AlignItems: core.AlignCenter, Gap: 2},
+								Children: []core.Node{
+									core.Text{Content: "获得经验", Style: core.Style{Color: aeSoft, FontSize: 11}},
+									core.Text{
+										ContentFunc: func() string {
+											_, _, _, _, xp, _, _ := clearInfo()
+											return fmt.Sprintf("+%d XP", xp)
+										},
+										Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 16, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{AlignItems: core.AlignCenter, Gap: 2},
+								Children: []core.Node{
+									core.Text{Content: "获得金币", Style: core.Style{Color: aeSoft, FontSize: 11}},
+									core.Text{
+										ContentFunc: func() string {
+											_, _, _, gold, _, _, _ := clearInfo()
+											return fmt.Sprintf("+%d 金币", gold)
+										},
+										Style: core.Style{Color: core.RGB(0xfde047), FontSize: 16, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+						},
+					},
+
+					// Loot Drops Section
+					core.View{
+						Style: core.Style{
+							Width:        core.Pct(100),
+							Background:   core.RGBA(0x111a34, 0.88),
+							BorderWidth:  1,
+							BorderColor:  core.RGBA(0xf3d48a, 0.25),
+							CornerRadius: 12,
+							Padding:      core.All(12),
+							AlignItems:   core.AlignCenter,
+							Gap:          10,
+						},
+						Children: []core.Node{
+							core.Text{Content: "战利品结算（已自动存入背包）", Style: core.Style{Color: core.RGB(0xf3d48a), FontSize: 12, FontWeight: core.FontWeightBold}},
+							core.View{
+								Style:    core.Style{Direction: core.Row, JustifyContent: core.JustifyCenter, Gap: 8},
+								Children: dropNodes,
+							},
+						},
+					},
+
+					// Action buttons
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 10},
+						Children: []core.Node{
+							base.Button{
+								TestID: "victory-retry-btn",
+								OnPress: func(core.PressEvent) {
+									a.victoryDismissed.Set(true)
+									a.pendingRestart = true
+								},
+								Style: core.Style{
+									Background:   core.RGB(0x1e293b),
+									BorderWidth:  1.2,
+									BorderColor:  core.RGB(0x64748b),
+									CornerRadius: 999,
+									Padding:      core.Symmetric(9, 18),
+								},
+								Children: []core.Node{
+									core.Text{Content: "再次挑战", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 13, FontWeight: core.FontWeightBold}},
+								},
+							},
+							base.Button{
+								TestID: "victory-next-btn",
+								OnPress: func(core.PressEvent) {
+									wing, diff, _, _, _, _, _ := clearInfo()
+									nw, nd, _ := nextTarget(wing, diff)
+									a.enterSelectedDungeon(nw, nd)
+								},
+								Style: core.Style{
+									Background:   aeGold,
+									BorderWidth:  1.4,
+									BorderColor:  aeGoldDarkText,
+									CornerRadius: 999,
+									Padding:      core.Symmetric(9, 20),
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											wing, diff, _, _, _, _, _ := clearInfo()
+											_, _, label := nextTarget(wing, diff)
+											return label
+										},
+										Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+							base.Button{
+								TestID: "victory-hub-btn",
+								OnPress: func(core.PressEvent) {
+									a.victoryDismissed.Set(false)
+									if a.session != nil {
+										_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub})
+									}
+								},
+								Style: core.Style{
+									Background:   core.RGB(0x1f1933),
+									BorderWidth:  1.2,
+									BorderColor:  core.RGB(0x8b5cf6),
+									CornerRadius: 999,
+									Padding:      core.Symmetric(9, 18),
+								},
+								Children: []core.Node{
+									core.Text{Content: "返回主城", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 13, FontWeight: core.FontWeightBold}},
+								},
+							},
+						},
+					},
 				},
 			},
 		},

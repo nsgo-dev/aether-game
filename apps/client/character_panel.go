@@ -1327,14 +1327,83 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											Gap:        3,
 										},
 										Children: []core.Node{
-											dungeonMedallion("dungeon_0.jpg", "SP", func() string { return fmt.Sprintf("%d", 10+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 240+int(a.profileSig.Get().Clears)*35) }, core.RGB(0xfacc15)),
-											dungeonMedallion("dungeon_1.jpg", "FR", func() string { return fmt.Sprintf("%d", 10+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 230+int(a.profileSig.Get().Clears)*32) }, core.RGB(0x38bdf8)),
-											dungeonMedallion("dungeon_2.jpg", "MW", func() string { return fmt.Sprintf("%d", 8+bits.OnesCount16(a.profileSig.Get().WaypointMask)) }, func() string { return fmt.Sprintf("%d", 210+bits.OnesCount16(a.profileSig.Get().WaypointMask)*28) }, core.RGB(0x4ade80)),
-											dungeonMedallion("dungeon_3.jpg", "AR", func() string { return fmt.Sprintf("%d", 9+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 225+int(a.profileSig.Get().Clears)*30) }, core.RGB(0xc084fc)),
-											dungeonMedallion("dungeon_4.jpg", "DL", func() string { return fmt.Sprintf("%d", 8+bits.OnesCount16(a.profileSig.Get().OpenedChestMask)) }, func() string { return fmt.Sprintf("%d", 205+bits.OnesCount16(a.profileSig.Get().OpenedChestMask)*24) }, core.RGB(0xfb923c)),
-											dungeonMedallion("dungeon_5.jpg", "WT", func() string { return fmt.Sprintf("%d", 8+bits.OnesCount16(a.profileSig.Get().OculiMask)) }, func() string { return fmt.Sprintf("%d", 200+bits.OnesCount16(a.profileSig.Get().OculiMask)*26) }, core.RGB(0x67e8f9)),
-											dungeonMedallion("dungeon_6.jpg", "DC", func() string { return fmt.Sprintf("%d", 11+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 250+int(a.profileSig.Get().Clears)*34) }, core.RGB(0xfde047)),
-											dungeonMedallion("dungeon_7.jpg", "AS", func() string { return fmt.Sprintf("%d", 10+min(10, int(a.profileSig.Get().Clears))) }, func() string { return fmt.Sprintf("%d", 235+int(a.profileSig.Get().Clears)*33) }, core.RGB(0x34d399)),
+											dungeonMedallion("dungeon_0.jpg", "潮汐", func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "0"
+												}
+												return fmt.Sprintf("%d", int(p.WingClears[0][0])+int(p.WingClears[0][1])+int(p.WingClears[0][2]))
+											}, func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "--:--"
+												}
+												best := minNonZeroU16(p.WingBestSec[0][0], p.WingBestSec[0][1], p.WingBestSec[0][2])
+												return formatClearTime(best)
+											}, core.RGB(0xfacc15)),
+											dungeonMedallion("dungeon_1.jpg", "寒霜", func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "0"
+												}
+												return fmt.Sprintf("%d", int(p.WingClears[1][0])+int(p.WingClears[1][1])+int(p.WingClears[1][2]))
+											}, func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "--:--"
+												}
+												best := minNonZeroU16(p.WingBestSec[1][0], p.WingBestSec[1][1], p.WingBestSec[1][2])
+												return formatClearTime(best)
+											}, core.RGB(0x38bdf8)),
+											dungeonMedallion("dungeon_2.jpg", "传送", func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "0"
+												}
+												return fmt.Sprintf("%d", bits.OnesCount16(p.WaypointMask))
+											}, func() string { return "锚点" }, core.RGB(0x4ade80)),
+											dungeonMedallion("dungeon_3.jpg", "星陨", func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "0"
+												}
+												return fmt.Sprintf("%d", int(p.WingClears[2][0])+int(p.WingClears[2][1])+int(p.WingClears[2][2]))
+											}, func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "--:--"
+												}
+												best := minNonZeroU16(p.WingBestSec[2][0], p.WingBestSec[2][1], p.WingBestSec[2][2])
+												return formatClearTime(best)
+											}, core.RGB(0xc084fc)),
+											dungeonMedallion("dungeon_4.jpg", "宝箱", func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "0"
+												}
+												return fmt.Sprintf("%d", bits.OnesCount16(p.OpenedChestMask))
+											}, func() string { return "探索" }, core.RGB(0xfb923c)),
+											dungeonMedallion("dungeon_5.jpg", "神瞳", func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "0"
+												}
+												return fmt.Sprintf("%d", bits.OnesCount16(p.OculiMask))
+											}, func() string { return "收集" }, core.RGB(0x67e8f9)),
+											dungeonMedallion("dungeon_6.jpg", "英雄", func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "0"
+												}
+												return fmt.Sprintf("%d", int(p.WingClears[0][1])+int(p.WingClears[1][1])+int(p.WingClears[2][1]))
+											}, func() string { return "通关" }, core.RGB(0xfde047)),
+											dungeonMedallion("dungeon_7.jpg", "史诗", func() string {
+												p := a.profileSig.Get()
+												if p == nil {
+													return "0"
+												}
+												return fmt.Sprintf("%d", int(p.WingClears[0][2])+int(p.WingClears[1][2])+int(p.WingClears[2][2]))
+											}, func() string { return "M+" }, core.RGB(0x34d399)),
 										},
 									},
 									core.View{

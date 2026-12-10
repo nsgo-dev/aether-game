@@ -1,0 +1,385 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v4.json
+version: 4
+name: Astral Citadel Boss Arena
+backgroundColor: '#564c9e'
+environment:
+  sky:
+    kind: gradient
+    zenith: '#231c54'
+    horizon: '#6d5db8'
+    ground: '#332964'
+    rotation:
+      - 0
+      - 0
+      - 0
+  ambientColor: '#d9ccff'
+  ambientIntensity: 0.46
+  fog:
+    mode: linear
+    color: '#6356a8'
+    start: 70
+    end: 270
+  tonemapping: aces
+  exposure: 1
+  glow:
+    intensity: 0.52
+    threshold: 0.80
+  ssao:
+    radius: 0.55
+    intensity: 0.88
+    samples: 8
+  antialiasing: fxaa
+layers:
+  - name: lights_and_cameras
+    objects:
+      - id: astral_sun_light
+        "y": 42
+        rotX: -0.76
+        rotY: -0.45
+        light:
+          kind: directional
+          color: '#f2e8ff'
+          intensity: 2.2
+          shadows: true
+          shadow:
+            bias: 0.001
+            normalBias: 0.02
+            softness: 1.2
+            maxDistance: 80
+      - id: astral_camera
+        "y": 8.5
+        posZ: 21
+        rotX: -0.36
+        camera:
+          projection: perspective
+          fov: 49.2
+          near: 0.15
+          far: 380
+          current: true
+  - name: arena
+    objects:
+      - id: astral_altar_floor
+        "y": 0.01
+        scaleX: 16.0
+        scaleY: 1.2
+        scaleZ: 16.0
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#947ee0'
+        properties:
+          mat: astralFloor
+          prim: disc
+      - id: astral_altar_ring_outer
+        "y": 0.05
+        rotX: 1.571
+        scaleX: 15.0
+        scaleY: 15.0
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#ffd670'
+        properties:
+          blend: additive
+          mat: goldFX
+          prim: thinRing
+          spinZSpeed: 0.10
+      - id: astral_altar_ring_mid
+        "y": 0.06
+        rotX: 1.571
+        scaleX: 10.6
+        scaleY: 10.6
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#c084ff'
+        properties:
+          blend: additive
+          mat: arcaneFX
+          prim: thinRing
+          spinZSpeed: -0.24
+      - id: astral_altar_ring_inner
+        "y": 0.07
+        rotX: 1.571
+        scaleX: 6.2
+        scaleY: 6.2
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#ffe082'
+        properties:
+          blend: additive
+          mat: goldFX
+          prim: thinRing
+          spinZSpeed: 0.32
+      - id: astral_pillar_0
+        x: 13.4
+        posZ: 5.55
+        rotY: -1.963
+        scaleY: 1.25
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: astral_pillar_1
+        x: 5.55
+        posZ: 13.4
+        rotY: -2.749
+        scaleY: 1.38
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: astral_pillar_2
+        x: -5.55
+        posZ: 13.4
+        rotY: 2.749
+        scaleY: 1.38
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: astral_pillar_3
+        x: -13.4
+        posZ: 5.55
+        rotY: 1.963
+        scaleY: 1.25
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: astral_pillar_4
+        x: -13.4
+        posZ: -5.55
+        rotY: 1.178
+        scaleY: 1.42
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: astral_pillar_5
+        x: -5.55
+        posZ: -13.4
+        rotY: 0.393
+        scaleY: 1.56
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: astral_pillar_6
+        x: 5.55
+        posZ: -13.4
+        rotY: -0.393
+        scaleY: 1.56
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: astral_pillar_7
+        x: 13.4
+        posZ: -5.55
+        rotY: -1.178
+        scaleY: 1.42
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: astral_arch_north
+        x: 0.0
+        posZ: -14.8
+        scaleX: 1.35
+        scaleY: 1.45
+        scaleZ: 1.35
+        model: assets/models/world/world_arch.glb
+        properties:
+          cullOffsetY: 3.5
+          cullRadius: 7.5
+      - id: astral_arch_east
+        x: 14.8
+        posZ: 0.0
+        rotY: -1.571
+        scaleX: 1.2
+        scaleY: 1.3
+        scaleZ: 1.2
+        model: assets/models/world/world_arch.glb
+        properties:
+          cullOffsetY: 3.5
+          cullRadius: 7.0
+      - id: astral_arch_west
+        x: -14.8
+        posZ: 0.0
+        rotY: 1.571
+        scaleX: 1.2
+        scaleY: 1.3
+        scaleZ: 1.2
+        model: assets/models/world/world_arch.glb
+        properties:
+          cullOffsetY: 3.5
+          cullRadius: 7.0
+      - id: astral_obelisk_nw
+        x: -10.5
+        "y": 5.8
+        posZ: -10.5
+        scaleX: 1.1
+        scaleY: 3.4
+        scaleZ: 1.1
+        mesh: cylinder
+        tint: '#ffd670'
+        properties:
+          bobAmp: 0.55
+          bobPhase: 0.2
+          bobSpeed: 0.9
+          cullRadius: 5.0
+          mat: goldFX
+          prim: crystal
+      - id: astral_obelisk_ne
+        x: 10.5
+        "y": 5.8
+        posZ: -10.5
+        scaleX: 1.1
+        scaleY: 3.4
+        scaleZ: 1.1
+        mesh: cylinder
+        tint: '#ffd670'
+        properties:
+          bobAmp: 0.55
+          bobPhase: 1.8
+          bobSpeed: 0.9
+          cullRadius: 5.0
+          mat: goldFX
+          prim: crystal
+      - id: astral_obelisk_sw
+        x: -10.5
+        "y": 4.8
+        posZ: 10.5
+        scaleX: 1.0
+        scaleY: 2.9
+        scaleZ: 1.0
+        mesh: cylinder
+        tint: '#c084ff'
+        properties:
+          bobAmp: 0.45
+          bobPhase: -1.2
+          bobSpeed: 0.85
+          cullRadius: 5.0
+          mat: arcaneFX
+          prim: crystal
+      - id: astral_obelisk_se
+        x: 10.5
+        "y": 4.8
+        posZ: 10.5
+        scaleX: 1.0
+        scaleY: 2.9
+        scaleZ: 1.0
+        mesh: cylinder
+        tint: '#c084ff'
+        properties:
+          bobAmp: 0.45
+          bobPhase: 2.6
+          bobSpeed: 0.85
+          cullRadius: 5.0
+          mat: arcaneFX
+          prim: crystal
+  - name: sky_backdrop
+    objects:
+      - id: astral_void_sea
+        "y": -4.6
+        scaleX: 460
+        scaleZ: 460
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#2a2258'
+        properties:
+          cullRadius: 500.0
+          mat: astralFloor
+          prim: disc
+      - id: astral_citadel_island
+        groups:
+          - floating_island
+        x: 0
+        "y": 26
+        posZ: -64
+        properties:
+          bobAmp: 0.5
+          bobPhase: 0.0
+          bobSpeed: 0.36
+          cullRadius: 48.0
+        children:
+          - id: astral_citadel_rock
+            rotX: -3.142
+            scaleX: 21.0
+            scaleY: 14.0
+            scaleZ: 21.0
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#564b80'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: astral_citadel_keep
+            "y": 0.12
+            scaleX: 0.95
+            scaleY: 0.95
+            scaleZ: 0.95
+            model: assets/models/world/world_castle.glb
+          - id: astral_citadel_halo
+            "y": 9.5
+            rotX: 1.571
+            scaleX: 16.5
+            scaleY: 16.5
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#ffd670'
+            properties:
+              blend: additive
+              mat: goldFX
+              prim: thinRing
+              spinZSpeed: 0.28
+      - id: astral_cloud_0
+        x: -46
+        "y": 14
+        posZ: -66
+        scaleX: 19.0
+        scaleY: 8.5
+        scaleZ: 11.5
+        mesh: sphere
+        castShadow: "off"
+        tint: '#d9c6ff'
+        properties:
+          blend: alpha
+          cullRadius: 22.0
+          driftAmp: 1.8
+          driftPhase: 0.5
+          driftSpeed: 0.07
+          mat: cloudWhite
+          prim: sphere
+      - id: astral_cloud_1
+        x: 42
+        "y": 16
+        posZ: -62
+        scaleX: 18.0
+        scaleY: 8.2
+        scaleZ: 11.0
+        mesh: sphere
+        castShadow: "off"
+        tint: '#d9c6ff'
+        properties:
+          blend: alpha
+          cullRadius: 21.0
+          driftAmp: 1.8
+          driftPhase: 2.1
+          driftSpeed: 0.07
+          mat: cloudWhite
+          prim: sphere

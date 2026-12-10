@@ -8,6 +8,7 @@ package progression
 import (
 	"fmt"
 	"hash/fnv"
+	"math"
 	"sort"
 
 	"github.com/nsgo-dev/aether-game/data"
@@ -128,6 +129,8 @@ type ProfileSnapshot struct {
 	OpenedChests      map[string]bool          `json:"openedChests,omitempty"`
 	UnlockedWaypoints map[string]bool          `json:"unlockedWaypoints,omitempty"`
 	CollectedOculi    map[string]bool          `json:"collectedOculi,omitempty"`
+	DungeonClears     map[string]int           `json:"dungeonClears,omitempty"`
+	DungeonBestSec    map[string]float32       `json:"dungeonBestSec,omitempty"`
 	Bag               inventory.ContainerState `json:"bag"`
 	Equipment         inventory.EquipmentState `json:"equipment"`
 	Quests            quest.Snapshot           `json:"quests"`
@@ -169,6 +172,8 @@ type Profile struct {
 	OpenedChests      map[string]bool
 	UnlockedWaypoints map[string]bool
 	CollectedOculi    map[string]bool
+	DungeonClears     map[string]int
+	DungeonBestSec    map[string]float32
 
 	Bag    *inventory.Container
 	Equip  *inventory.Equipment
@@ -232,6 +237,8 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		OpenedChests:      make(map[string]bool),
 		UnlockedWaypoints: wps,
 		CollectedOculi:    make(map[string]bool),
+		DungeonClears:     make(map[string]int),
+		DungeonBestSec:    make(map[string]float32),
 		Bag:               bag,
 		Equip:             equip,
 		Quests:            qlog,
@@ -676,6 +683,50 @@ func (p *Profile) OnOverworldKill(gold, xp, shards int) RewardSummary {
 	}
 }
 
+// RecordDungeonClear records one clear of encounterID at difficulty (0..2)
+// and updates the personal fastest clear time in seconds, returning true when
+// a new personal best time was set.
+func (p *Profile) RecordDungeonClear(encounterID string, difficulty uint8, clearSec float32) bool {
+	if p.DungeonClears == nil {
+		p.DungeonClears = make(map[string]int)
+	}
+	if p.DungeonBestSec == nil {
+		p.DungeonBestSec = make(map[string]float32)
+	}
+	if clearSec < 1 {
+		clearSec = 1
+	}
+	key := fmt.Sprintf("%s:%d", encounterID, difficulty%3)
+	p.DungeonClears[key]++
+	prev, ok := p.DungeonBestSec[key]
+	if !ok || prev <= 0 || clearSec < prev {
+		p.DungeonBestSec[key] = clearSec
+		return true
+	}
+	return false
+}
+
+// DungeonClearMatrix packs per-wing, per-difficulty clear counts and fastest
+// times (rounded to whole seconds) for the protocol.ProfileUpdate wire format.
+func (p *Profile) DungeonClearMatrix(encounters []data.EncounterDef) (clears [3][3]uint16, bestSec [3][3]uint16) {
+	for w := range min(3, len(encounters)) {
+		for d := range 3 {
+			key := fmt.Sprintf("%s:%d", encounters[w].ID, d)
+			if c := p.DungeonClears[key]; c > 0 {
+				clears[w][d] = uint16(min(c, 65535))
+			}
+			if b := p.DungeonBestSec[key]; b > 0 {
+				sec := int(math.Round(float64(b)))
+				if sec < 1 {
+					sec = 1
+				}
+				bestSec[w][d] = uint16(min(sec, 65535))
+			}
+		}
+	}
+	return clears, bestSec
+}
+
 // OnBossDefeated rolls Normal-difficulty boss loot, awards XP & Gold, and advances quests.
 func (p *Profile) OnBossDefeated(bossID, lootTable string) (RewardSummary, error) {
 	return p.OnBossDefeatedWithDifficulty(bossID, lootTable, 0)
@@ -1087,6 +1138,14 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 	for k, v := range p.SkillRanks {
 		ranks[k] = v
 	}
+	dClears := make(map[string]int, len(p.DungeonClears))
+	for k, v := range p.DungeonClears {
+		dClears[k] = v
+	}
+	dBest := make(map[string]float32, len(p.DungeonBestSec))
+	for k, v := range p.DungeonBestSec {
+		dBest[k] = v
+	}
 	return ProfileSnapshot{
 		Version:           SnapshotVersion,
 		Name:              p.Name,
@@ -1105,6 +1164,8 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		OpenedChests:      chests,
 		UnlockedWaypoints: wps,
 		CollectedOculi:    oculi,
+		DungeonClears:     dClears,
+		DungeonBestSec:    dBest,
 		Bag:               p.Bag.Snapshot(),
 		Equipment:         p.Equip.Snapshot(),
 		Quests:            p.Quests.Snapshot(),
@@ -1172,6 +1233,14 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.CollectedOculi = make(map[string]bool, len(snap.CollectedOculi))
 	for k, v := range snap.CollectedOculi {
 		p.CollectedOculi[k] = v
+	}
+	p.DungeonClears = make(map[string]int, len(snap.DungeonClears))
+	for k, v := range snap.DungeonClears {
+		p.DungeonClears[k] = v
+	}
+	p.DungeonBestSec = make(map[string]float32, len(snap.DungeonBestSec))
+	for k, v := range snap.DungeonBestSec {
+		p.DungeonBestSec[k] = v
 	}
 	p.Quests.StartReady()
 	return nil

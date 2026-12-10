@@ -1285,12 +1285,13 @@ func vrmColorsFromAppearance(classIdx uint8, ap protocol.Appearance, presetIdx i
 // sky islands, Sky Citadel castle, waterfalls, horizon landmarks, cumulus clouds)
 // loaded from scenes/hub.scene.yaml or scenes/dungeon.scene.yaml, plus the
 // showcase pedestal during Character Select / Create.
-func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode sceneViewMode, frustum viewFrustum) {
+func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, encounterIdx uint8, mode sceneViewMode, frustum viewFrustum) {
 	if r.matCastleWhite == nil {
 		return
 	}
 	if zone == protocol.ZoneDungeon {
-		r.emitBackdropNodes(r.dungeonBackdrop, frustum, elapsedSec)
+		wing := int(encounterIdx) % len(r.dungeonBackdrop)
+		r.emitBackdropNodes(r.dungeonBackdrop[wing], frustum, elapsedSec)
 	} else {
 		r.emitBackdropNodes(r.hubBackdrop, frustum, elapsedSec)
 	}
@@ -1320,36 +1321,86 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 	}
 }
 
-// drawAeloriaSunkenTempleArena renders the dynamic Giant Tide Siren Boss (艾瑟琳)
-// and her rotating rune ring on top of the static arena loaded from scenes/dungeon.scene.yaml.
+// drawAeloriaSunkenTempleArena renders the dynamic themed Giant VRM Boss and
+// her rotating rune ring on top of the active dungeon wing's .scene.yaml arena.
 func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protocol.Snapshot, elapsedSec float32, dt time.Duration, bossFlash bool) {
-	// Giant VRM Tide Siren Boss (潮汐女妖 · 艾瑟琳) hovering dramatically over the rune altar!
 	if snap.Boss.HP > 0 && r.vrmRig != nil {
 		if animSt, err := r.getPeerAnim(dev, netplay.PeerID(999999)); err == nil {
 			bob := float32(math.Sin(float64(elapsedSec*1.8))) * 0.22
 			bossMat := math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: snap.Boss.Y + 0.25 + bob, Z: snap.Boss.Z}).
 				Mul(math3d.RotateY(snap.Boss.Yaw)).
 				Mul(math3d.Scale(math3d.Vec3{X: 3.4, Y: 3.4, Z: 3.4}))
+
+			wing := int(snap.EncounterIndex) % 3
+			var bossWear vrmWearSpec
+			ringMat := r.matCrystal
+			var outerRingMat *toonchar.EnvMaterial
+			switch wing {
+			case 1:
+				// Wing 1: Frostspire Sanctum — Glacial Monarch (极寒主宰)
+				bossWear = vrmWearSpec{
+					outfitModel: "starfall",
+					hairHex:     0xd6eeff, eyeHex: 0x56d8ff,
+					topHex: 0xdff4ff, skirtHex: 0x2a69a8, shoeHex: 0x1e4c7a,
+					trimHex: 0xa6ecff, cloakHex: 0x3b86cc, gemHex: 0xbef5ff,
+					weaponKind: "frost", offhandKind: "shield_badge",
+					headStyle: "wings", cloakStyle: "backwings",
+					showHelm: true, showShoulders: true, showCloak: true, showChest: true,
+					showWrists: true, showHands: true, showWaist: true, showFeet: true,
+				}
+				ringMat = r.matCrystal
+				outerRingMat = r.matPortalFrost
+			case 2:
+				// Wing 2: Astral Citadel — Astral Arbiter (星穹裁决者)
+				bossWear = vrmWearSpec{
+					outfitModel: "royal",
+					hairHex:     0x9e7ef5, eyeHex: 0xffd966,
+					topHex: 0x4b2a88, skirtHex: 0x26154d, shoeHex: 0x1d103c,
+					trimHex: 0xf7cf65, cloakHex: 0x5d35a3, gemHex: 0xffe280,
+					weaponKind: "astral", offhandKind: "book",
+					headStyle: "headband", cloakStyle: "halo",
+					showHelm: true, showShoulders: true, showCloak: true, showChest: true,
+					showWrists: true, showHands: true, showWaist: true, showFeet: true,
+				}
+				ringMat = r.matGoldFX
+				outerRingMat = r.matArcaneFX
+			default:
+				// Wing 0: Aether Spire — Tide Siren Aetherin (潮汐女妖 · 艾瑟琳)
+				bossWear = vrmWearSpec{
+					outfitModel: "tide",
+					hairHex:     0x2c8c84, eyeHex: 0x7de6f5,
+					topHex: 0x1a567a, skirtHex: 0x163f5e, shoeHex: 0x12324d,
+					trimHex: 0x7de6f5, cloakHex: 0x1f6b99, gemHex: 0x7ef2ff,
+					weaponKind: "staff", offhandKind: "orb",
+					headStyle: "wings", cloakStyle: "backwings",
+					showHelm: true, showShoulders: true, showCloak: true, showChest: true,
+					showWrists: true, showHands: true, showWaist: true, showFeet: true,
+				}
+				ringMat = r.matCrystal
+			}
+
 			r.appendVRMCharacterDraws(
 				dev, animSt, bossMat,
 				toonchar.AnimState{Casting: snap.Boss.CastName != "", Time: elapsedSec},
 				dt,
-				vrmWearSpec{
-					hairHex: 0x2c8c84, eyeHex: 0x7de6f5,
-					topHex: 0x1a567a, skirtHex: 0x163f5e, shoeHex: 0x12324d,
-					trimHex: 0x7de6f5, cloakHex: 0x1f6b99, gemHex: 0x7ef2ff,
-					weaponKind: "staff",
-					showHelm: true, showShoulders: true, showCloak: true, showChest: true,
-				},
+				bossWear,
 				bossFlash || snap.Boss.Flags&protocol.BossFlagShielded != 0,
 			)
-			// Delicate luminous cyan rune ring beneath the Boss (keeps Boss face/body 100% unobstructed).
+			// Luminous rotating rune ring beneath the Boss (keeps Boss face/body unobstructed).
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
-				Material:  r.matCrystal,
+				Material:  ringMat,
 				Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: 0.09, Z: snap.Boss.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(-elapsedSec * 0.5)).Mul(math3d.Scale(math3d.Vec3{X: 3.2, Y: 3.2, Z: 1})),
 				Blend:     toonchar.EnvAdditive,
 			})
+			if outerRingMat != nil {
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  outerRingMat,
+					Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: 0.10, Z: snap.Boss.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 0.35)).Mul(math3d.Scale(math3d.Vec3{X: 4.1, Y: 4.1, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				})
+			}
 		}
 	}
 }

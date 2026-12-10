@@ -271,10 +271,11 @@ type toonRenderer struct {
 	shadowCasters      []shadowCaster
 	hubStaticProps     []staticProp
 	hubFountainProps   []staticProp
-	dungeonStaticProps []staticProp
+	dungeonStaticProps [3][]staticProp
 	dungeonCanopyProps []staticProp
 	hubBackdrop        []sceneBackdropNode
-	dungeonBackdrop    []sceneBackdropNode
+	dungeonBackdrop    [3][]sceneBackdropNode
+	dungeonSkyColors   [3]core.Color
 	waypointY          []float32
 	chestY             []float32
 	oculiY             []float32
@@ -285,6 +286,7 @@ type toonRenderer struct {
 	wmY                float32
 	shadowValid        bool
 	lastShadowZone     uint8
+	lastShadowWing     uint8
 	lastShadowFocusX   float32
 	lastShadowFocusZ   float32
 	shadowTick         int
@@ -1035,7 +1037,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	r.hubStaticProps = bakeStaticProps(cx, dev, r.hubStaticProps, cpuMeshes, "aether.hub.batch")
 	r.hubFountainProps = bakeStaticProps(cx, dev, r.hubFountainProps, cpuMeshes, "aether.fountain.batch")
-	r.dungeonStaticProps = bakeStaticProps(cx, dev, r.dungeonStaticProps, cpuMeshes, "aether.dungeon.batch")
+	for wing := range r.dungeonStaticProps {
+		r.dungeonStaticProps[wing] = bakeStaticProps(cx, dev, r.dungeonStaticProps[wing], cpuMeshes, fmt.Sprintf("aether.dungeon.%d.batch", wing))
+	}
 	return nil
 }
 
@@ -1577,7 +1581,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, mode, frustum)
+	r.drawAeloriaSkyWorld(elapsedSec, snap.Zone, snap.EncounterIndex, mode, frustum)
 
 	if snap.Zone == protocol.ZoneHub {
 		// Frustum + squared-distance culled 8x8 chunked four-biome continent terrain (640m x 640m).
@@ -1953,7 +1957,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 	} else {
-		emitStaticProps(r.dungeonStaticProps, nil)
+		wing := int(snap.EncounterIndex) % len(r.dungeonStaticProps)
+		emitStaticProps(r.dungeonStaticProps[wing], nil)
 		r.drawAeloriaSunkenTempleArena(dev, snap, elapsedSec, dt, bossFlash)
 	}
 
@@ -2582,7 +2587,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	// on macOS Metal (https://github.com/nsgo-dev/nsgo/issues/3572).
 	r.shadowTick++
 	movedDistSq := (focus.X-r.lastShadowFocusX)*(focus.X-r.lastShadowFocusX) + (focus.Z-r.lastShadowFocusZ)*(focus.Z-r.lastShadowFocusZ)
-	needShadowPass := !r.shadowValid || r.lastShadowZone != snap.Zone || r.prevShadOff != r.shadowsOff || (!r.shadowsOff && movedDistSq > 4.0)
+	needShadowPass := !r.shadowValid || r.lastShadowZone != snap.Zone || (snap.Zone == protocol.ZoneDungeon && r.lastShadowWing != snap.EncounterIndex) || r.prevShadOff != r.shadowsOff || (!r.shadowsOff && movedDistSq > 4.0)
 	if !needShadowPass && !r.shadowsOff {
 		if snap.Zone == protocol.ZoneDungeon {
 			needShadowPass = r.shadowTick%2 == 0
@@ -2618,6 +2623,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.shadowValid = true
 		r.prevShadOff = r.shadowsOff
 		r.lastShadowZone = snap.Zone
+		r.lastShadowWing = snap.EncounterIndex
 		r.lastShadowFocusX = focus.X
 		r.lastShadowFocusZ = focus.Z
 	}
@@ -2626,7 +2632,15 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	r.envPipe.Begin()
 	r.charPipe.Begin()
 
-	pass := r.postStack.BeginScenePass(frame, skyColor)
+	activeSky := skyColor
+	if snap.Zone == protocol.ZoneDungeon {
+		wing := int(snap.EncounterIndex) % len(r.dungeonSkyColors)
+		if r.dungeonSkyColors[wing] != 0 {
+			activeSky = r.dungeonSkyColors[wing]
+		}
+	}
+
+	pass := r.postStack.BeginScenePass(frame, activeSky)
 	// 1. Opaque painterly world, mountains, cottages, trees, bosses, monsters (receiving 3x3 PCF shadows!).
 	if err := r.envPipe.Draw(dev, pass, r.camera.BindGroup(), shadowGroup, atmo, toonchar.EnvOpaque, r.envDraws...); err != nil {
 		pass.End()
@@ -2665,7 +2679,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			ColorAttachments: []gpu.ColorAttachment{{
 				LoadOp:     gpu.LoadClear,
 				StoreOp:    gpu.StoreStore,
-				ClearColor: skyColor,
+				ClearColor: activeSky,
 			}},
 		})
 		if err := r.fxaaPass.Draw(fxPass, r.fxaaTarget.Texture()); err != nil {

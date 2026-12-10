@@ -22,11 +22,13 @@ const (
 	hoverNone itemHoverKind = iota
 	hoverEquipSlot
 	hoverBagSlot
+	hoverPreviewItem
 )
 
 type itemHoverTarget struct {
 	kind    itemHoverKind
 	slotIdx int
+	itemID  string
 	pos     core.Point
 }
 
@@ -46,7 +48,7 @@ type resolvedTooltipItem struct {
 
 func (a *clientApp) setHoveredItem(t itemHoverTarget) {
 	cur := a.hoveredItem.Get()
-	if cur.kind == t.kind && cur.slotIdx == t.slotIdx {
+	if cur.kind == t.kind && cur.slotIdx == t.slotIdx && cur.itemID == t.itemID {
 		if math.Abs(float64(cur.pos.X-t.pos.X)) < 2 && math.Abs(float64(cur.pos.Y-t.pos.Y)) < 2 {
 			return
 		}
@@ -153,6 +155,11 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		}
 		itemID = bi.ItemID
 		count = int(bi.Count)
+	case hoverPreviewItem:
+		if t.itemID == "" {
+			return resolvedTooltipItem{}, false
+		}
+		itemID = t.itemID
 	default:
 		return resolvedTooltipItem{}, false
 	}
@@ -179,6 +186,16 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		res.ilvl = a.itemLevelForID(prof, itemID, enhance)
 		if isEquip {
 			res.hint = "点击卸下至背包"
+		} else if t.kind == hoverPreviewItem {
+			res.hint = "秘境首领掉落预览"
+			for i, name := range progression.EquipmentSlotNames {
+				if name == def.Equip {
+					if curID := prof.Equipped[i]; curID != "" && curID != itemID {
+						res.compareLabel = fmt.Sprintf("当前已装备：%s", zhItemByID(a.bundle, curID))
+					}
+					break
+				}
+			}
 		} else {
 			g, sh := progression.SalvageYield(def)
 			res.hint = fmt.Sprintf("双击穿戴 · 右键分解 (+%d金 +%d碎片)", g, sh)

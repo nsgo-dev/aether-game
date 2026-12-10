@@ -1874,3 +1874,97 @@ func TestCharSelectMatchesEquippedWeaponAndShield(t *testing.T) {
 			charSelectWear.weaponKind, charSelectWear.offhandKind, charSelectWear.outfitModel, charSelectWear.headStyle, charSelectWear.cloakStyle)
 	}
 }
+
+func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "DungeonHero",
+			room:          "dungeon-sys-room",
+			classIdx:      0,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	}, "initial snapshot & profile")
+
+	// 1. Open Dungeon Panel, select Wing 1 (Frostspire Sanctum) + Mythic+ (diff=2), verify real loot preview tiles.
+	app.Press("id:dock-lfg")
+	app.Advance(time.Second / 30)
+	if app.Find("id:lfg-modal") == nil {
+		t.Fatal("expected Dungeon Challenge modal (lfg-modal) to open")
+	}
+	app.Press("id:lfg-act-1")
+	app.Press("id:lfg-diff-2")
+	app.Advance(time.Second / 30)
+	if app.Find("id:lfg-loot-0") == nil || app.Find("id:lfg-loot-5") == nil {
+		t.Fatal("expected real loot preview icon tiles (lfg-loot-0..5) inside Dungeon Challenge panel")
+	}
+
+	// 2. Click Instant Enter (AI 助战) -> enters Frostspire Sanctum at Mythic+ difficulty.
+	app.Press("id:lfg-enter-btn")
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		return vm.zone == protocol.ZoneDungeon && vm.encounterIdx == 1 && vm.difficulty == 2
+	}, "entering Frostspire Sanctum (Wing 1) at Mythic+ (diff 2)")
+
+	// 3. Simulate a dungeon victory with LastClear payload and verify the Victory Settlement Overlay.
+	prof := *state.profileSig.Get()
+	prof.WingClears[1][2] = 1
+	prof.WingBestSec[1][2] = 38
+	prof.LastClear = &protocol.DungeonClearView{
+		Wing:       1,
+		Difficulty: 2,
+		ClearSec:   38,
+		GoldGained: 338,
+		XPGained:   405,
+		NewBest:    true,
+		Drops: []protocol.BagItemView{
+			{ItemID: "frost-crown", Count: 1},
+			{ItemID: "aether-shard", Count: 8},
+		},
+	}
+	state.profileSig.Set(&prof)
+	vm := *state.hud.Get()
+	vm.encounterState = protocol.EncounterVictory
+	vm.encounterSec = 38
+	state.hud.Set(&vm)
+	app.Advance(time.Second / 30)
+
+	if app.Find("id:victory-overlay") == nil {
+		t.Fatal("expected Victory Settlement overlay (victory-overlay) to appear on EncounterVictory")
+	}
+	if app.Find("id:victory-new-best") == nil {
+		t.Fatal("expected New Best badge (victory-new-best) when LastClear.NewBest is true")
+	}
+	if app.Find("id:victory-drop-0") == nil || app.Find("id:victory-drop-1") == nil {
+		t.Fatal("expected real loot drop tiles (victory-drop-0, victory-drop-1) inside Victory Settlement overlay")
+	}
+	if g, _ := dungeonClearGrade(38); g != "S" {
+		t.Fatalf("expected S grade for 38s clear, got %q", g)
+	}
+
+	// 4. Clicking "下一挑战" from Wing 1 Mythic+ advances to Wing 2 (Astral Citadel) Normal!
+	app.Press("id:victory-next-btn")
+	waitFor(func() bool {
+		cur := state.hud.Get()
+		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 2 && cur.difficulty == 0
+	}, "advancing to Astral Citadel (Wing 2) Normal via victory-next-btn")
+}

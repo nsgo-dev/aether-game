@@ -206,6 +206,10 @@ func (r *toonRenderer) resolveSceneMat(matName string) *toonchar.EnvMaterial {
 		return r.matCloudWhite
 	case "altarFloor":
 		return r.matAltarFloor
+	case "frostFloor":
+		return r.matFrostFloor
+	case "astralFloor":
+		return r.matAstralFloor
 	case "altarStone":
 		return r.matAltarStone
 	case "pedestal":
@@ -358,9 +362,18 @@ func (r *toonRenderer) loadWorldScenes() error {
 	if err != nil {
 		return err
 	}
-	dungeonDoc, err := loadSceneDoc("scenes/dungeon.scene.yaml")
-	if err != nil {
-		return err
+	dungeonPaths := [3]string{
+		"scenes/dungeon.scene.yaml",
+		"scenes/dungeon_frost.scene.yaml",
+		"scenes/dungeon_astral.scene.yaml",
+	}
+	var dungeonDocs [3]*sceneformat.SceneDoc
+	for i, path := range dungeonPaths {
+		doc, err := loadSceneDoc(path)
+		if err != nil {
+			return err
+		}
+		dungeonDocs[i] = doc
 	}
 
 	if hubDoc.BackgroundColor != "" {
@@ -386,18 +399,26 @@ func (r *toonRenderer) loadWorldScenes() error {
 	r.hubFountainProps = hubFountain
 	r.hubBackdrop = hubBackdrop
 
-	dungStatic := make([]staticProp, 0, 80)
-	var dungBackdrop []sceneBackdropNode
-	r.appendStaticSceneLayer(&dungStatic, &dungBackdrop, dungeonDoc, "arena")
-	for li := range dungeonDoc.Layers {
-		if dungeonDoc.Layers[li].Name == "sky_backdrop" {
-			for oi := range dungeonDoc.Layers[li].Objects {
-				dungBackdrop = append(dungBackdrop, r.compileBackdropNode(&dungeonDoc.Layers[li].Objects[oi]))
+	for wing, dungeonDoc := range dungeonDocs {
+		r.dungeonSkyColors[wing] = skyColor
+		if dungeonDoc.BackgroundColor != "" {
+			if c, err := core.ParseColor(dungeonDoc.BackgroundColor); err == nil {
+				r.dungeonSkyColors[wing] = c
 			}
 		}
+		dungStatic := make([]staticProp, 0, 80)
+		var dungBackdrop []sceneBackdropNode
+		r.appendStaticSceneLayer(&dungStatic, &dungBackdrop, dungeonDoc, "arena")
+		for li := range dungeonDoc.Layers {
+			if dungeonDoc.Layers[li].Name == "sky_backdrop" {
+				for oi := range dungeonDoc.Layers[li].Objects {
+					dungBackdrop = append(dungBackdrop, r.compileBackdropNode(&dungeonDoc.Layers[li].Objects[oi]))
+				}
+			}
+		}
+		r.dungeonStaticProps[wing] = dungStatic
+		r.dungeonBackdrop[wing] = dungBackdrop
 	}
-	r.dungeonStaticProps = dungStatic
-	r.dungeonBackdrop = dungBackdrop
 	return nil
 }
 

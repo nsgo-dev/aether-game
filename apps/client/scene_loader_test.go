@@ -33,6 +33,16 @@ func TestWorldScenesYAMLValidAndBuild(t *testing.T) {
 			wantLayers:   []string{"lights_and_cameras", "arena", "sky_backdrop"},
 			minDrawables: 45,
 		},
+		{
+			rel:          "scenes/dungeon_frost.scene.yaml",
+			wantLayers:   []string{"lights_and_cameras", "arena", "sky_backdrop"},
+			minDrawables: 25,
+		},
+		{
+			rel:          "scenes/dungeon_astral.scene.yaml",
+			wantLayers:   []string{"lights_and_cameras", "arena", "sky_backdrop"},
+			minDrawables: 20,
+		},
 	} {
 		doc, err := loadSceneDoc(tc.rel)
 		if err != nil {
@@ -72,6 +82,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	var renderer toonRenderer
 	var setupErr, renderErr error
 	var curZone uint8 = protocol.ZoneHub
+	var curWing uint8 = 0
 	baseNow := time.Now()
 	step := 0
 
@@ -89,7 +100,8 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 				}
 				step++
 				snap := protocol.Snapshot{
-					Zone: curZone,
+					Zone:           curZone,
+					EncounterIndex: curWing,
 					Players: []protocol.PlayerSnapshot{
 						{
 							PeerID:     netplay.PeerID(1),
@@ -126,12 +138,16 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	shots := []struct {
 		name string
 		zone uint8
+		wing uint8
 	}{
-		{name: "hub", zone: protocol.ZoneHub},
-		{name: "dungeon", zone: protocol.ZoneDungeon},
+		{name: "hub", zone: protocol.ZoneHub, wing: 0},
+		{name: "dungeon_0", zone: protocol.ZoneDungeon, wing: 0},
+		{name: "dungeon_1", zone: protocol.ZoneDungeon, wing: 1},
+		{name: "dungeon_2", zone: protocol.ZoneDungeon, wing: 2},
 	}
 	for _, sh := range shots {
 		curZone = sh.zone
+		curWing = sh.wing
 		app.Advance(32)
 		app.Advance(32)
 		if setupErr != nil {
@@ -143,8 +159,10 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		if len(renderer.hubStaticProps) == 0 || len(renderer.hubBackdrop) == 0 {
 			t.Fatalf("hub scene failed to load: static=%d backdrop=%d", len(renderer.hubStaticProps), len(renderer.hubBackdrop))
 		}
-		if len(renderer.dungeonStaticProps) == 0 || len(renderer.dungeonBackdrop) == 0 {
-			t.Fatalf("dungeon scene failed to load: static=%d backdrop=%d", len(renderer.dungeonStaticProps), len(renderer.dungeonBackdrop))
+		for w := range renderer.dungeonStaticProps {
+			if len(renderer.dungeonStaticProps[w]) == 0 || len(renderer.dungeonBackdrop[w]) == 0 {
+				t.Fatalf("dungeon wing %d failed to load: static=%d backdrop=%d", w, len(renderer.dungeonStaticProps[w]), len(renderer.dungeonBackdrop[w]))
+			}
 		}
 		img, err := app.GPUReadPixels("id:scene-audit-gpu")
 		if err != nil {
@@ -160,7 +178,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 			t.Fatalf("encode %s: %v", outPath, err)
 		}
 		f.Close()
-		t.Logf("rendered %s scene audit: %s (hubStatic=%d hubBackdrop=%d dungStatic=%d dungBackdrop=%d)",
-			sh.name, outPath, len(renderer.hubStaticProps), len(renderer.hubBackdrop), len(renderer.dungeonStaticProps), len(renderer.dungeonBackdrop))
+		t.Logf("rendered %s scene audit: %s (wing=%d dungStatic=%d dungBackdrop=%d)",
+			sh.name, outPath, sh.wing, len(renderer.dungeonStaticProps[sh.wing]), len(renderer.dungeonBackdrop[sh.wing]))
 	}
 }

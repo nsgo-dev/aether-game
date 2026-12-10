@@ -155,6 +155,7 @@ type Bundle struct {
 	Items       *inventory.Catalog
 	Recipes     *inventory.Book
 	Loot        *loot.Library
+	LootDoc     *loot.Document
 	Quests      *quest.Book
 }
 
@@ -349,6 +350,7 @@ func Load() (*Bundle, error) {
 		Items:       itemsCat,
 		Recipes:     recipeBook,
 		Loot:        lootLib,
+		LootDoc:     lootDoc,
 		Quests:      questBook,
 	}, nil
 }
@@ -379,4 +381,70 @@ func (b *Bundle) ClassByIndex(index uint8) ClassDef {
 		return b.Classes.Classes[index]
 	}
 	return b.Classes.Classes[0]
+}
+
+// LootPreviewItems returns the deduplicated item IDs droppable from tableName
+// (following nested sub-tables), ordered highest rarity first for UI display.
+func (b *Bundle) LootPreviewItems(tableName string) []string {
+	if b == nil || b.LootDoc == nil {
+		return nil
+	}
+	byName := make(map[string]loot.Table, len(b.LootDoc.Tables))
+	for _, tbl := range b.LootDoc.Tables {
+		byName[tbl.Name] = tbl
+	}
+	seenTables := make(map[string]bool)
+	seenItems := make(map[string]bool)
+	var ordered []string
+	var collect func(name string)
+	collect = func(name string) {
+		if seenTables[name] {
+			return
+		}
+		seenTables[name] = true
+		tbl, ok := byName[name]
+		if !ok {
+			return
+		}
+		for _, e := range tbl.Entries {
+			if e.Table != "" {
+				collect(e.Table)
+			}
+			if e.Item != "" && !seenItems[e.Item] {
+				seenItems[e.Item] = true
+				ordered = append(ordered, e.Item)
+			}
+		}
+		for _, g := range tbl.Guaranteed {
+			if g.Table != "" {
+				collect(g.Table)
+			}
+			if g.Item != "" && !seenItems[g.Item] {
+				seenItems[g.Item] = true
+				ordered = append(ordered, g.Item)
+			}
+		}
+	}
+	collect(tableName)
+	// Bucket by rarity (legendary > epic > rare > common) while keeping deterministic order.
+	var buckets [4][]string
+	for _, id := range ordered {
+		rank := 3
+		if def, ok := b.Items.Item(id); ok {
+			switch {
+			case def.HasTag("legendary"):
+				rank = 0
+			case def.HasTag("epic"):
+				rank = 1
+			case def.HasTag("rare"):
+				rank = 2
+			}
+		}
+		buckets[rank] = append(buckets[rank], id)
+	}
+	out := make([]string, 0, len(ordered))
+	for _, bucket := range buckets {
+		out = append(out, bucket...)
+	}
+	return out
 }

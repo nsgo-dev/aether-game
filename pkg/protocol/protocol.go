@@ -478,6 +478,18 @@ type QuestView struct {
 	Completed bool
 }
 
+// DungeonClearView summarizes the most recent dungeon clear rewards for the
+// client's Victory Settlement overlay.
+type DungeonClearView struct {
+	Wing       uint8
+	Difficulty uint8
+	ClearSec   uint16
+	GoldGained uint32
+	XPGained   uint32
+	NewBest    bool
+	Drops      []BagItemView
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
 	Level           uint16
@@ -500,6 +512,9 @@ type ProfileUpdate struct {
 	Quests          []QuestView
 	LastNotice      string
 	UnlockedOutfits uint16
+	WingClears      [3][3]uint16
+	WingBestSec     [3][3]uint16
+	LastClear       *DungeonClearView
 }
 
 // EncodeJoin serializes a Join request.
@@ -1146,8 +1161,53 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		}
 	}
 	buf = appendString(buf, clampStr(p.LastNotice, MaxNoticeLen))
-	if p.UnlockedOutfits != 0 {
+	hasDungeonMeta := p.LastClear != nil
+	if !hasDungeonMeta {
+		for w := range 3 {
+			for d := range 3 {
+				if p.WingClears[w][d] != 0 || p.WingBestSec[w][d] != 0 {
+					hasDungeonMeta = true
+					break
+				}
+			}
+		}
+	}
+	if p.UnlockedOutfits != 0 || hasDungeonMeta {
 		buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedOutfits)
+	}
+	if hasDungeonMeta {
+		for w := range 3 {
+			for d := range 3 {
+				buf = binary.LittleEndian.AppendUint16(buf, p.WingClears[w][d])
+			}
+		}
+		for w := range 3 {
+			for d := range 3 {
+				buf = binary.LittleEndian.AppendUint16(buf, p.WingBestSec[w][d])
+			}
+		}
+		if p.LastClear == nil {
+			buf = append(buf, 0)
+		} else {
+			lc := p.LastClear
+			drops := lc.Drops
+			if len(drops) > 12 {
+				drops = drops[:12]
+			}
+			flag := uint8(1)
+			if lc.NewBest {
+				flag |= 2
+			}
+			buf = append(buf, flag, lc.Wing, lc.Difficulty)
+			buf = binary.LittleEndian.AppendUint16(buf, lc.ClearSec)
+			buf = binary.LittleEndian.AppendUint32(buf, lc.GoldGained)
+			buf = binary.LittleEndian.AppendUint32(buf, lc.XPGained)
+			buf = append(buf, uint8(len(drops)))
+			for _, dr := range drops {
+				buf = appendString(buf, clampStr(dr.ItemID, MaxItemIDLen))
+				buf = binary.LittleEndian.AppendUint16(buf, dr.Count)
+			}
+		}
 	}
 	return buf
 }
@@ -1273,6 +1333,63 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	if len(r.b) >= 2 {
 		if out.UnlockedOutfits, err = r.readU16(); err != nil {
 			return ProfileUpdate{}, err
+		}
+	}
+	if len(r.b) >= 37 {
+		for w := range 3 {
+			for d := range 3 {
+				if out.WingClears[w][d], err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+		}
+		for w := range 3 {
+			for d := range 3 {
+				if out.WingBestSec[w][d], err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+		}
+		flag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if flag&1 != 0 {
+			lc := &DungeonClearView{NewBest: flag&2 != 0}
+			if lc.Wing, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if lc.Difficulty, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if lc.ClearSec, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if lc.GoldGained, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if lc.XPGained, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			dc, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			if dc > 12 {
+				return ProfileUpdate{}, ErrLimitExceed
+			}
+			if dc > 0 {
+				lc.Drops = make([]BagItemView, dc)
+				for i := range int(dc) {
+					if lc.Drops[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if lc.Drops[i].Count, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+				}
+			}
+			out.LastClear = lc
 		}
 	}
 	return out, nil

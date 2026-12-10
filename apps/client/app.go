@@ -197,14 +197,17 @@ type clientApp struct {
 	auctionQuery    *core.Signal[string]
 	auctionVer      *core.Signal[int]
 	auctionMsg      *core.Signal[string]
-	lfgOpen         *core.Signal[bool]
-	lfgSelected     *core.Signal[int]
-	lfgRoleTank     *core.Signal[bool]
-	lfgRoleHeal     *core.Signal[bool]
-	lfgRoleDPS      *core.Signal[bool]
-	lfgQueued       *core.Signal[int]
-	lfgElapsed      *core.Signal[int]
-	lfgReadyIdx     *core.Signal[int]
+	lfgOpen          *core.Signal[bool]
+	lfgSelected      *core.Signal[int]
+	lfgDifficulty    *core.Signal[uint8]
+	lfgRoleTank      *core.Signal[bool]
+	lfgRoleHeal      *core.Signal[bool]
+	lfgRoleDPS       *core.Signal[bool]
+	lfgQueued        *core.Signal[int]
+	lfgQueuedDiff    uint8
+	lfgElapsed       *core.Signal[int]
+	lfgReadyIdx      *core.Signal[int]
+	victoryDismissed *core.Signal[bool]
 	settingsOpen    *core.Signal[bool]
 	settingsTab     *core.Signal[int]
 	setQuality      *core.Signal[string]
@@ -475,14 +478,16 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		auctionQuery:    core.NewSignal(cx, ""),
 		auctionVer:      core.NewSignal(cx, 0),
 		auctionMsg:      core.NewSignal(cx, ""),
-		lfgOpen:         core.NewSignal(cx, false),
-		lfgSelected:     core.NewSignal(cx, 0),
-		lfgRoleTank:     core.NewSignal(cx, true),
-		lfgRoleHeal:     core.NewSignal(cx, false),
-		lfgRoleDPS:      core.NewSignal(cx, true),
-		lfgQueued:       core.NewSignal(cx, -1),
-		lfgElapsed:      core.NewSignal(cx, 0),
-		lfgReadyIdx:     core.NewSignal(cx, -1),
+		lfgOpen:          core.NewSignal(cx, false),
+		lfgSelected:      core.NewSignal(cx, 0),
+		lfgDifficulty:    core.NewSignal(cx, uint8(0)),
+		lfgRoleTank:      core.NewSignal(cx, true),
+		lfgRoleHeal:      core.NewSignal(cx, false),
+		lfgRoleDPS:       core.NewSignal(cx, true),
+		lfgQueued:        core.NewSignal(cx, -1),
+		lfgElapsed:       core.NewSignal(cx, 0),
+		lfgReadyIdx:      core.NewSignal(cx, -1),
+		victoryDismissed: core.NewSignal(cx, false),
 		settingsOpen:    core.NewSignal(cx, false),
 		settingsTab:     core.NewSignal(cx, 0),
 		setQuality:      core.NewSignal(cx, "high"),
@@ -706,6 +711,28 @@ func (a *clientApp) cycleNextWing() {
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: a.wingCursor})
 }
 
+func (a *clientApp) enterSelectedDungeon(wing, diff uint8) {
+	if a.session == nil {
+		return
+	}
+	if int(wing) >= len(a.bundle.Encounters.Encounters) {
+		wing = 0
+	}
+	if diff > 2 {
+		diff = 0
+	}
+	a.wingCursor = wing
+	a.lfgSelected.Set(int(wing))
+	a.lfgDifficulty.Set(diff)
+	a.victoryDismissed.Set(false)
+	a.lfgQueued.Set(-1)
+	a.lfgElapsed.Set(0)
+	a.lfgReadyIdx.Set(-1)
+	a.closeAllModals()
+	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: diff})
+	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: wing})
+}
+
 func (a *clientApp) interactNearbyNPC() {
 	vm := a.hud.Get()
 	if vm == nil {
@@ -718,6 +745,14 @@ func (a *clientApp) interactNearbyNPC() {
 		if a.session != nil {
 			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdOpenChest, Arg: uint8(vm.interactIdx)})
 		}
+	case 3:
+		wing := vm.interactIdx
+		if wing < 0 || wing >= len(a.bundle.Encounters.Encounters) {
+			wing = 0
+		}
+		a.closeAllModals()
+		a.lfgSelected.Set(wing)
+		a.lfgOpen.Set(true)
 	}
 }
 
@@ -1385,6 +1420,11 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	rawChat := a.session.ChatLog()
 	combatCopy := make([]string, len(a.combatFeed))
 	copy(combatCopy, a.combatFeed)
+	if snap.Zone != protocol.ZoneDungeon || snap.EncounterState != protocol.EncounterVictory {
+		if a.victoryDismissed.Get() {
+			a.victoryDismissed.Set(false)
+		}
+	}
 	vm := hudViewModel{
 		connected:         true,
 		mode:              zhMode(a.mode),
@@ -1508,6 +1548,25 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 							vm.interactKind = 2
 							vm.interactIdx = i
 							vm.npcPrompt = fmt.Sprintf("按 E 开启 %s", ch.Name)
+							break
+						}
+					}
+				}
+				// Check proximity to the 3 Hub Dungeon Portals so E opens the Dungeon Challenge panel.
+				if vm.interactKind == 0 {
+					portals := [3]struct {
+						x, z float32
+						name string
+					}{
+						{sim.HubPortalX, sim.HubPortalZ, "潮汐神殿 · 以太尖塔"},
+						{sim.FrostPortalX, sim.FrostPortalZ, "寒霜圣殿"},
+						{sim.AstralPortalX, sim.AstralPortalZ, "星陨圣殿"},
+					}
+					for wi, pt := range portals {
+						if math.Hypot(float64(p.X-pt.x), float64(p.Z-pt.z)) <= 4.8 {
+							vm.interactKind = 3
+							vm.interactIdx = wi
+							vm.npcPrompt = fmt.Sprintf("按 E 打开「%s」秘境面板", pt.name)
 							break
 						}
 					}

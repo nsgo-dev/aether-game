@@ -27,6 +27,14 @@ tables:
         weight: 1.8
       - item: radiant-aegis
         weight: 2.0
+      - item: windcleaver-axe
+        weight: 1.8
+      - item: windwood-buckler
+        weight: 1.8
+      - item: sakura-kimono
+        weight: 1.4
+      - item: sakura-bow
+        weight: 1.4
       - item: windsong-signet
         weight: 1.2
       - table: legendary-gear
@@ -46,6 +54,10 @@ tables:
       - item: dawn-emblem
         weight: 1
       - item: seraphim-mantle
+        weight: 1
+      - item: royal-tower-shield
+        weight: 1
+      - item: seraph-wings
         weight: 1
   - name: boss-glacial
     rolls:
@@ -67,6 +79,16 @@ tables:
         weight: 2.0
       - item: glacial-cuisses
         weight: 2.0
+      - item: starlight-wand
+        weight: 1.8
+      - item: silverwing-crossbow
+        weight: 1.8
+      - item: celestial-codex
+        weight: 1.8
+      - item: azure-academy-uniform
+        weight: 1.5
+      - item: academy-sailor-dress
+        weight: 1.5
       - item: windsong-signet
         weight: 1.2
       - table: frost-legendary
@@ -87,6 +109,10 @@ tables:
         weight: 1
       - item: aether-aegis-plate
         weight: 1
+      - item: cat-ear-band
+        weight: 1
+      - item: royal-tower-shield
+        weight: 1
   - name: boss-astral
     rolls:
       min: 1
@@ -105,6 +131,12 @@ tables:
         weight: 2.2
       - item: runic-vambraces
         weight: 2.0
+      - item: gleam-handbow
+        weight: 1.8
+      - item: thorned-bulwark
+        weight: 1.8
+      - item: ribbon-cape
+        weight: 1.5
       - item: sunfire-band
         weight: 2.0
       - table: astral-legendary
@@ -128,4 +160,8 @@ tables:
       - item: aether-grimoire
         weight: 1
       - item: crown-of-eternity
+        weight: 1
+      - item: rose-witch-gown
+        weight: 1
+      - item: seraph-wings
         weight: 1

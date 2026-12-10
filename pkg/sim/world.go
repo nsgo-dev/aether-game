@@ -103,6 +103,7 @@ type playerState struct {
 	castTargetX   float32
 	castTargetZ   float32
 	castSkillSlot uint8
+	lastClear     *protocol.DungeonClearView
 }
 
 type bossState struct {
@@ -303,6 +304,7 @@ func (w *World) resetEncounter() error {
 		p.damageDone = 0
 		p.healingDone = 0
 		p.respawnTicks = 0
+		p.lastClear = nil
 		p.x, p.z = spawnPosForIndex(idx)
 		p.y = 0
 		p.vy = 0

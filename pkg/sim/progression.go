@@ -534,6 +534,7 @@ func (w *World) enterDungeon(wing uint8) {
 	enc := w.currentEncounter()
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
+		p.lastClear = nil
 		if p.isBot || p.profile == nil {
 			continue
 		}
@@ -561,6 +562,7 @@ func (w *World) returnToHub() {
 		p := w.players[id]
 		p.caster.Reset()
 		p.threat = 0
+		p.lastClear = nil
 		p.x, p.z = spawnPosForIndex(idx)
 		p.yaw = math.Pi
 		w.applyProfileStats(p, true)
@@ -641,6 +643,10 @@ func (w *World) persistProfile(p *playerState) {
 
 func (w *World) awardVictoryRewards() {
 	enc := w.currentEncounter()
+	clearSec := float32(w.encounterTicks) / float32(max(1, w.tickRate))
+	if clearSec < 1 {
+		clearSec = 1
+	}
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
 		if p.isBot || p.profile == nil {
@@ -649,6 +655,23 @@ func (w *World) awardVictoryRewards() {
 		res, err := p.profile.OnBossDefeatedWithDifficulty(enc.BossID, enc.LootTable, w.difficulty)
 		if err != nil {
 			continue
+		}
+		isNewBest := p.profile.RecordDungeonClear(enc.ID, w.difficulty, clearSec)
+		clearDrops := make([]protocol.BagItemView, 0, len(res.Drops))
+		for _, d := range res.Drops {
+			clearDrops = append(clearDrops, protocol.BagItemView{
+				ItemID: d.Item,
+				Count:  uint16(max(1, d.Count)),
+			})
+		}
+		p.lastClear = &protocol.DungeonClearView{
+			Wing:       w.encounterIdx,
+			Difficulty: w.difficulty,
+			ClearSec:   uint16(math.Round(float64(clearSec))),
+			GoldGained: uint32(max(0, res.GoldGained)),
+			XPGained:   uint32(max(0, res.XPGained)),
+			NewBest:    isNewBest,
+			Drops:      clearDrops,
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
@@ -754,6 +777,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 	for i := range protocol.EquipSlots {
 		enhance[i] = uint8(prof.Enhance[i])
 	}
+	wingClears, wingBestSec := prof.DungeonClearMatrix(w.bundle.Encounters.Encounters)
 	return protocol.ProfileUpdate{
 		Level:           uint16(prof.Level),
 		XP:              uint32(prof.XP),
@@ -775,6 +799,9 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Quests:          quests,
 		LastNotice:      notice,
 		UnlockedOutfits: prof.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
+		WingClears:      wingClears,
+		WingBestSec:     wingBestSec,
+		LastClear:       p.lastClear,
 	}
 }
 

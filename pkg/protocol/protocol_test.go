@@ -209,6 +209,31 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(gotProf, prof) {
 		t.Fatalf("DecodeProfile = %+v, want %+v", gotProf, prof)
 	}
+
+	// Verify dungeon clear matrix and victory settlement payload round-trip.
+	prof.WingClears[0][0] = 3
+	prof.WingClears[1][2] = 1
+	prof.WingBestSec[0][0] = 42
+	prof.WingBestSec[1][2] = 118
+	prof.LastClear = &protocol.DungeonClearView{
+		Wing:       1,
+		Difficulty: 2,
+		ClearSec:   118,
+		GoldGained: 360,
+		XPGained:   520,
+		NewBest:    true,
+		Drops: []protocol.BagItemView{
+			{ItemID: "frost-crown", Count: 1},
+			{ItemID: "aether-shard", Count: 5},
+		},
+	}
+	gotProf2, err := protocol.DecodeProfile(protocol.EncodeProfile(prof))
+	if err != nil {
+		t.Fatalf("DecodeProfile with LastClear: %v", err)
+	}
+	if !reflect.DeepEqual(gotProf2, prof) {
+		t.Fatalf("DecodeProfile with LastClear = %+v, want %+v", gotProf2, prof)
+	}
 }
 
 func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {
