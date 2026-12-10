@@ -628,6 +628,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	case protocol.CmdMovementAction:
 		w.handleMovementAction(p, cmd.Arg)
 
+	case protocol.CmdShopAction:
+		w.handleShopAction(p, cmd.Arg)
+
+	case protocol.CmdTrainerAction:
+		w.handleTrainerAction(p, cmd.Arg)
+
 	case protocol.CmdInvestTalent:
 		if p.profile == nil {
 			return
@@ -1532,7 +1538,26 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Queue:               w.buildQueueView(p),
 		Bank:                bank,
 		BankGold:            uint32(max(0, prof.BankGold)),
+		Buyback:             buildBuybackViews(prof),
 	}
+}
+
+func buildBuybackViews(prof *progression.Profile) []protocol.BuybackView {
+	if prof == nil || len(prof.Buyback) == 0 {
+		return nil
+	}
+	out := make([]protocol.BuybackView, 0, min(len(prof.Buyback), protocol.MaxBuybackItems))
+	for _, b := range prof.Buyback {
+		if len(out) >= protocol.MaxBuybackItems {
+			break
+		}
+		out = append(out, protocol.BuybackView{
+			ItemID: b.ItemID,
+			Count:  uint16(max(1, b.Count)),
+			Price:  uint16(max(0, b.Price)),
+		})
+	}
+	return out
 }
 
 func (p *playerState) damageMultiplier() float64 {

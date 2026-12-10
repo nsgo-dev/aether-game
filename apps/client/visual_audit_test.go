@@ -2201,3 +2201,211 @@ func TestCaptureMovementSystemAudit(t *testing.T) {
 	stepFrames(12)
 	savePNG("04_move_teleport_sanctuary_and_mount")
 }
+
+func TestCaptureNPCSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_NPC_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_NPC_AUDIT_DIR to capture live NPC system visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "npc-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(14 * time.Millisecond)
+		}
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil && len(state.lastSnap.NPCs) >= 6
+	}, "initial hub + 6 living NPCs sync")
+
+	// 1. Let Sanctuary Patrol Guard start patrolling & capture living plaza with ClassTrainer + Guard!
+	stepFrames(12)
+	savePNG("01_npc_hub_trainer_and_patrol_guard")
+
+	// 2. Talk to ClassTrainer via E / Yarn dialogue -> advance line to display dynamic NPC card + choices!
+	app.KeyDown("e")
+	stepFrames(1)
+	app.KeyUp("e")
+	stepFrames(2)
+	if app.Exists("id:dialogue-continue") {
+		app.Press("id:dialogue-continue")
+		stepFrames(2)
+	}
+	savePNG("02_npc_trainer_dialogue")
+
+	// 3. Choose option 0 (<<open_trainer>>) -> capture warm-cream Trainer Panel (Skill Training + Spec/Blessing)!
+	app.Press("id:dialogue-choice-0")
+	stepFrames(2)
+	savePNG("03_npc_trainer_skills_panel")
+	app.Press("id:trainer-tab-2")
+	stepFrames(2)
+	app.Press("id:trainer-grant-blessing")
+	stepFrames(3)
+	savePNG("04_npc_trainer_spec_and_blessing")
+}
+
+// TestCaptureNPCShopAndMonsterAIAudit captures the Merchant Shop (Buy/Sell/Buyback)
+// and Overworld Monster AI (Patrol/Aggro/Cast Telegraph) in a separate Metal session
+// to stay below the frame fence issue tracked in https://github.com/nsgo-dev/nsgo/issues/3773.
+func TestCaptureNPCShopAndMonsterAIAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_NPC_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_NPC_AUDIT_DIR to capture live NPC Shop & Monster AI visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var (
+		state   *clientApp
+		uiScope *core.Scope
+	)
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		uiScope = cx
+		state, node = newApp(cx, appOptions{
+			room:          "npc-shop-ai-audit",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil
+	}, "initial hub sync")
+	stepFrames(6)
+
+	// 1. Open Merchant Shop -> buy potion, sell a bag item, and capture Buy & Buyback views!
+	postUI(func() {
+		state.shopTab.Set(0)
+		state.shopSubMode.Set(0)
+		state.shopOpen.Set(true)
+	})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdBuyItem, Arg: 0})
+	stepFrames(12)
+	savePNG("05_npc_shop_buy_catalog")
+
+	var firstSlot uint8
+	var hasSlot bool
+	postUI(func() {
+		if prof := state.profileSig.Get(); prof != nil && len(prof.Bag) > 0 {
+			firstSlot = prof.Bag[0].Slot
+			hasSlot = true
+		}
+	})
+	if hasSlot {
+		_ = state.session.SendCommand(protocol.Command{
+			Kind: protocol.CmdShopAction,
+			Arg:  protocol.ShopActSellSlotBase + firstSlot,
+		})
+		stepFrames(12)
+	}
+	postUI(func() { state.shopSubMode.Set(2) })
+	stepFrames(8)
+	savePNG("06_npc_shop_buyback")
+	postUI(func() { state.shopOpen.Set(false) })
+	stepFrames(6)
+
+	// 2. Run East out of Sanctuary Town to engage wild monsters and capture Monster AI!
+	app.KeyDown("d")
+	for range 90 {
+		app.Advance(time.Second / 30)
+		time.Sleep(12 * time.Millisecond)
+		if state.hasSnap && len(state.lastSnap.Players) > 0 && state.lastSnap.Players[0].X >= 18.5 {
+			break
+		}
+	}
+	app.KeyUp("d")
+	for range 45 {
+		app.Advance(time.Second / 30)
+		time.Sleep(12 * time.Millisecond)
+		casting := false
+		for _, ad := range state.lastSnap.Adds {
+			if ad.AIState == protocol.MobAICast {
+				casting = true
+				break
+			}
+		}
+		if casting {
+			break
+		}
+	}
+	savePNG("07_npc_wild_monster_ai_combat")
+}

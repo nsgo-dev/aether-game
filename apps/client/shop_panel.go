@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -91,6 +92,26 @@ func (a *clientApp) doGachaPull(count int) {
 	a.checkAchievements()
 }
 
+func (a *clientApp) shopItemMatchesCategory(itemID string, cat int) bool {
+	if cat == 0 || a.bundle == nil {
+		return true
+	}
+	def, ok := a.bundle.Items.Item(itemID)
+	if !ok {
+		return cat == 0
+	}
+	switch cat {
+	case 1: // 消耗品
+		return def.HasTag("consumable")
+	case 2: // 装备
+		return def.Equip != ""
+	case 3: // 宝石
+		return def.HasTag("gem")
+	default:
+		return true
+	}
+}
+
 func (a *clientApp) shopModal() core.Node {
 	items := a.bundle.Shop.Items
 	rows := make([]core.Node, len(items))
@@ -98,56 +119,324 @@ func (a *clientApp) shopModal() core.Node {
 		idx := i
 		se := entry
 		rar, _, _ := zhItemRarity(a.bundle, se.Item)
-		rows[i] = core.View{
-			Style: core.Style{
-				Direction:      core.Row,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifySpaceBetween,
-				Background:     aeCreamCard,
-				BorderWidth:    1,
-				BorderColor:    aeCreamBorder,
-				CornerRadius:   12,
-				Padding:        core.Symmetric(10, 14),
-				Gap:            12,
-			},
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{FlexGrow: 1, Gap: 2},
-					Children: []core.Node{
-						core.Text{
-							Content: fmt.Sprintf("%s  [%s]", zhItemByID(a.bundle, se.Item), rar),
-							Style:   core.Style{Color: creamRarityColor(rar), FontSize: 13.5, FontWeight: core.FontWeightBold},
-						},
-						core.Text{
-							Content: zhItemDesc(a.bundle, se.Item),
-							Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11.5},
-						},
-					},
+		stackable := false
+		if def, ok := a.bundle.Items.Item(se.Item); ok && def.MaxStack > 1 {
+			stackable = true
+		}
+		buyButtons := []core.Node{
+			base.Button{
+				TestID: fmt.Sprintf("shop-buy-%d", idx),
+				OnPress: func(core.PressEvent) {
+					if a.session != nil {
+						_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdBuyItem, Arg: uint8(idx)})
+					}
 				},
-				base.Button{
-					TestID: fmt.Sprintf("shop-buy-%d", idx),
-					OnPress: func(core.PressEvent) {
-						if a.session != nil {
-							_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdBuyItem, Arg: uint8(idx)})
-						}
-					},
-					StyleFunc: func() core.Style {
-						prof := a.profileSig.Get()
-						bg := aeCreamPillBg
-						if prof != nil && int(prof.Gold) >= se.Price {
-							bg = aeGold
-						}
-						return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(7, 16)}
-					},
-					Children: []core.Node{
-						core.Text{
-							Content: fmt.Sprintf("%d 金币", se.Price),
-							Style:   core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold},
-						},
+				StyleFunc: func() core.Style {
+					prof := a.profileSig.Get()
+					bg := aeCreamPillBg
+					if prof != nil && int(prof.Gold) >= se.Price {
+						bg = aeGold
+					}
+					return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(6, 14)}
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: fmt.Sprintf("%d G", se.Price),
+						Style:   core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold},
 					},
 				},
 			},
 		}
+		if stackable && idx < 32 {
+			buyButtons = append(buyButtons, base.Button{
+				TestID: fmt.Sprintf("shop-buy5-%d", idx),
+				OnPress: func(core.PressEvent) {
+					if a.session != nil {
+						_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdShopAction, Arg: protocol.ShopActBuy5Base + uint8(idx)})
+					}
+				},
+				StyleFunc: func() core.Style {
+					prof := a.profileSig.Get()
+					bg := aeCreamPillBg
+					if prof != nil && int(prof.Gold) >= se.Price*5 {
+						bg = aeNavy
+					}
+					return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(6, 10)}
+				},
+				Children: []core.Node{
+					core.Text{
+						Content: "×5",
+						StyleFunc: func() core.Style {
+							prof := a.profileSig.Get()
+							col := aeTextMutedOnCr
+							if prof != nil && int(prof.Gold) >= se.Price*5 {
+								col = aeNavyIvory
+							}
+							return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+						},
+					},
+				},
+			})
+		}
+		rows[i] = core.Show{
+			When: func() bool { return a.shopItemMatchesCategory(se.Item, a.shopCategory.Get()) },
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					Style: core.Style{
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Background:     aeCreamCard,
+						BorderWidth:    1,
+						BorderColor:    aeCreamBorder,
+						CornerRadius:   12,
+						Padding:        core.Symmetric(8, 13),
+						Gap:            10,
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{FlexGrow: 1, Gap: 2},
+							Children: []core.Node{
+								core.Text{
+									Content: fmt.Sprintf("%s  [%s]", zhItemByID(a.bundle, se.Item), rar),
+									Style:   core.Style{Color: creamRarityColor(rar), FontSize: 13, FontWeight: core.FontWeightBold},
+								},
+								core.Text{
+									Content: zhItemDesc(a.bundle, se.Item),
+									Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+								},
+							},
+						},
+						core.View{
+							Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+							Children: buyButtons,
+						},
+					},
+				}
+			},
+		}
+	}
+
+	subModePill := func(mode int, testID, label string) core.Node {
+		return base.Button{
+			TestID:  testID,
+			OnPress: func(core.PressEvent) { a.shopSubMode.Set(mode) },
+			StyleFunc: func() core.Style {
+				bg := aeCreamAlt
+				border := aeCreamBorder
+				if a.shopSubMode.Get() == mode {
+					bg = aeNavy
+					border = aeGoldBorder
+				}
+				return core.Style{
+					Background:   bg,
+					BorderWidth:  1,
+					BorderColor:  border,
+					CornerRadius: 999,
+					Padding:      core.Symmetric(5, 13),
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: label,
+					StyleFunc: func() core.Style {
+						col := aeNavy
+						if a.shopSubMode.Get() == mode {
+							col = aeNavyIvory
+						}
+						return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+	}
+
+	catPill := func(cat int, testID, label string) core.Node {
+		return base.Button{
+			TestID:  testID,
+			OnPress: func(core.PressEvent) { a.shopCategory.Set(cat) },
+			StyleFunc: func() core.Style {
+				bg := aeCreamCard
+				border := aeCreamBorder
+				if a.shopCategory.Get() == cat {
+					bg = aeGold
+					border = aeGoldDarkText
+				}
+				return core.Style{
+					Background:   bg,
+					BorderWidth:  1,
+					BorderColor:  border,
+					CornerRadius: 999,
+					Padding:      core.Symmetric(4, 10),
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: label,
+					Style:   core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold},
+				},
+			},
+		}
+	}
+
+	sellSlotRow := func(slotIdx int) core.Node {
+		return core.Show{
+			When: func() bool {
+				prof := a.profileSig.Get()
+				if prof == nil {
+					return false
+				}
+				for _, b := range prof.Bag {
+					if int(b.Slot) == slotIdx {
+						return true
+					}
+				}
+				return false
+			},
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					Style: core.Style{
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Background:     aeCreamCard,
+						BorderWidth:    1,
+						BorderColor:    aeCreamBorder,
+						CornerRadius:   11,
+						Padding:        core.Symmetric(7, 13),
+						Gap:            10,
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{FlexGrow: 1, Gap: 2},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										prof := a.profileSig.Get()
+										if prof == nil {
+											return ""
+										}
+										for _, b := range prof.Bag {
+											if int(b.Slot) == slotIdx {
+												return fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, b.ItemID), b.Count)
+											}
+										}
+										return ""
+									},
+									Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold},
+								},
+								core.Text{
+									ContentFunc: func() string {
+										prof := a.profileSig.Get()
+										if prof == nil {
+											return ""
+										}
+										for _, b := range prof.Bag {
+											if int(b.Slot) == slotIdx {
+												unit := progression.ItemSellPrice(a.bundle, b.ItemID)
+												return fmt.Sprintf("单价 %d G · 整组收购 %d G", unit, unit*int(b.Count))
+											}
+										}
+										return ""
+									},
+									Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+								},
+							},
+						},
+						base.Button{
+							TestID: fmt.Sprintf("shop-sell-slot-%d", slotIdx),
+							OnPress: func(core.PressEvent) {
+								if a.session != nil {
+									_ = a.session.SendCommand(protocol.Command{
+										Kind: protocol.CmdShopAction,
+										Arg:  protocol.ShopActSellSlotBase + uint8(slotIdx),
+									})
+								}
+							},
+							Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(6, 14)},
+							Children: []core.Node{
+								core.Text{Content: "出售", Style: core.Style{Color: aeGoldBtnText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+							},
+						},
+					},
+				}
+			},
+		}
+	}
+	sellRows := make([]core.Node, progression.BagSize)
+	for i := range progression.BagSize {
+		sellRows[i] = sellSlotRow(i)
+	}
+
+	buybackRow := func(bbIdx int) core.Node {
+		return core.Show{
+			When: func() bool {
+				prof := a.profileSig.Get()
+				return prof != nil && bbIdx < len(prof.Buyback)
+			},
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					Style: core.Style{
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Background:     aeCreamCard,
+						BorderWidth:    1,
+						BorderColor:    aeGoldBorder,
+						CornerRadius:   11,
+						Padding:        core.Symmetric(8, 13),
+						Gap:            10,
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{FlexGrow: 1, Gap: 2},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										prof := a.profileSig.Get()
+										if prof == nil || bbIdx >= len(prof.Buyback) {
+											return ""
+										}
+										bb := prof.Buyback[bbIdx]
+										return fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, bb.ItemID), bb.Count)
+									},
+									Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
+								},
+								core.Text{
+									ContentFunc: func() string {
+										prof := a.profileSig.Get()
+										if prof == nil || bbIdx >= len(prof.Buyback) {
+											return ""
+										}
+										return fmt.Sprintf("原价回购 · %d 金币", prof.Buyback[bbIdx].Price)
+									},
+									Style: core.Style{Color: aeGoldDarkText, FontSize: 11, FontWeight: core.FontWeightSemibold},
+								},
+							},
+						},
+						base.Button{
+							TestID: fmt.Sprintf("shop-buyback-%d", bbIdx),
+							OnPress: func(core.PressEvent) {
+								if a.session != nil {
+									_ = a.session.SendCommand(protocol.Command{
+										Kind: protocol.CmdShopAction,
+										Arg:  protocol.ShopActBuybackBase + uint8(bbIdx),
+									})
+								}
+							},
+							Style: core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(6, 14)},
+							Children: []core.Node{
+								core.Text{Content: "原价回购", Style: core.Style{Color: aeNavyIvory, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+							},
+						},
+					},
+				}
+			},
+		}
+	}
+	buybackRows := make([]core.Node, protocol.MaxBuybackItems)
+	for i := range protocol.MaxBuybackItems {
+		buybackRows[i] = buybackRow(i)
 	}
 
 	gachaResultSlot := func(idx int) core.Node {
@@ -235,11 +524,122 @@ func (a *clientApp) shopModal() core.Node {
 				When: func() bool { return a.shopTab.Get() == 0 },
 				Then: func(*core.Scope) core.Node {
 					return core.View{
-						Style:    core.Style{Gap: 8},
-						Children: rows,
+						Style: core.Style{Gap: 9},
+						Children: []core.Node{
+							// Sub-mode Switch (Buy / Sell Bag / Buyback) + Quick Sell Junk
+							core.View{
+								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Direction: core.Row, Gap: 6},
+										Children: []core.Node{
+											subModePill(0, "shop-mode-buy", "购买补给"),
+											subModePill(1, "shop-mode-sell", "出售背包"),
+											subModePill(2, "shop-mode-buyback", "误售回购"),
+										},
+									},
+									core.Show{
+										When: func() bool { return a.shopSubMode.Get() == 1 },
+										Then: func(*core.Scope) core.Node {
+											return base.Button{
+												TestID: "shop-sell-junk",
+												OnPress: func(core.PressEvent) {
+													if a.session != nil {
+														_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdShopAction, Arg: protocol.ShopActSellJunk})
+													}
+												},
+												Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(5, 13)},
+												Children: []core.Node{
+													core.Text{Content: "一键出售闲置装备", Style: core.Style{Color: aeGoldBtnText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+												},
+											}
+										},
+									},
+								},
+							},
+							// Category filter pills in Buy mode
+							core.Show{
+								When: func() bool { return a.shopSubMode.Get() == 0 },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										Style: core.Style{Gap: 8},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, Gap: 6},
+												Children: []core.Node{
+													catPill(0, "shop-cat-0", "全部"),
+													catPill(1, "shop-cat-1", "消耗品"),
+													catPill(2, "shop-cat-2", "装备"),
+													catPill(3, "shop-cat-3", "宝石"),
+												},
+											},
+											core.Scroll{
+												Style: core.Style{Height: core.Pt(315)},
+												Children: []core.Node{
+													core.View{Style: core.Style{Gap: 7}, Children: rows},
+												},
+											},
+										},
+									}
+								},
+							},
+							// Sell Bag list
+							core.Show{
+								When: func() bool { return a.shopSubMode.Get() == 1 },
+								Then: func(*core.Scope) core.Node {
+									return core.Scroll{
+										Style: core.Style{Height: core.Pt(348)},
+										Children: []core.Node{
+											core.View{Style: core.Style{Gap: 7}, Children: sellRows},
+										},
+									}
+								},
+							},
+							// Buyback list
+							core.Show{
+								When: func() bool { return a.shopSubMode.Get() == 2 },
+								Then: func(*core.Scope) core.Node {
+									return core.Show{
+										When: func() bool {
+											prof := a.profileSig.Get()
+											return prof != nil && len(prof.Buyback) > 0
+										},
+										Then: func(*core.Scope) core.Node {
+											return core.Scroll{
+												Style: core.Style{Height: core.Pt(348)},
+												Children: []core.Node{
+													core.View{Style: core.Style{Gap: 7}, Children: buybackRows},
+												},
+											}
+										},
+										Else: func(*core.Scope) core.Node {
+											return core.View{
+												Style: core.Style{
+													Height:         core.Pt(180),
+													Background:     aeCreamAlt,
+													BorderWidth:    1,
+													BorderColor:    aeCreamBorder,
+													CornerRadius:   12,
+													JustifyContent: core.JustifyCenter,
+													AlignItems:     core.AlignCenter,
+													Gap:            4,
+												},
+												Children: []core.Node{
+													core.Text{Content: "暂无近期出售记录", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13.5, FontWeight: core.FontWeightSemibold}},
+													core.Text{Content: "在「出售背包」卖出的物品会在此保留最近 8 笔，支持原价回购", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
+												},
+											}
+										},
+									}
+								},
+							},
+						},
 					}
 				},
 				Else: func(*core.Scope) core.Node {
+					if a.shopTab.Get() != 1 {
+						return core.View{}
+					}
 					return core.View{
 						Style: core.Style{Gap: 12},
 						Children: []core.Node{

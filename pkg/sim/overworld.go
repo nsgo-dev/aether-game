@@ -22,13 +22,28 @@ type wildMobState struct {
 	entityID      uint32
 	camp          world.MonsterCampDef
 	x, y, z       float32
+	yaw           float32
 	sheet         *stats.Sheet
 	element       uint8
 	elementTicks  int
 	attackCD      int
+	specialCD     int
 	respawnTicks  int
 	lastAttacker  netplay.PeerID
 	rewardClaimed bool
+
+	aiState     uint8
+	patrolPts   []world.PatrolWaypoint
+	patrolIdx   int
+	patrolWait  float32
+	alertTicks  int
+	castKind    uint8
+	castTicks   int
+	castTotal   int
+	enraged     bool
+	threat      map[netplay.PeerID]float64
+	fixatePeer  netplay.PeerID
+	fixateTicks int
 }
 
 func (w *World) initOverworldMobs() {
@@ -40,13 +55,16 @@ func (w *World) initOverworldMobs() {
 		}
 		y := world.GroundHeight(w.terrain, camp.X, camp.Z)
 		w.wildMobs = append(w.wildMobs, &wildMobState{
-			entityID: wildMobEntityBase + uint32(i),
-			camp:     camp,
-			x:        camp.X,
-			y:        y,
-			z:        camp.Z,
-			sheet:    sh,
-			element:  camp.Element,
+			entityID:  wildMobEntityBase + uint32(i),
+			camp:      camp,
+			x:         camp.X,
+			y:         y,
+			z:         camp.Z,
+			sheet:     sh,
+			element:   camp.Element,
+			aiState:   protocol.MobAIPatrol,
+			patrolPts: world.MonsterPatrolRoute(camp, i),
+			threat:    make(map[netplay.PeerID]float64),
 		})
 	}
 }
@@ -166,6 +184,9 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 		}
 	}
 
+	// Step living Sanctuary Town NPCs (patrol routes + facing approaching players).
+	w.stepTownNPCs(peerIDs, dt)
+
 	// Step roaming wild monsters outside Sanctuary Town safe zone.
 	w.stepWildMobs(peerIDs, dt)
 
@@ -187,6 +208,18 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 				m.elementTicks = 0
 				m.lastAttacker = 0
 				m.rewardClaimed = false
+				m.aiState = protocol.MobAIPatrol
+				m.patrolIdx = 0
+				m.patrolWait = 0
+				m.alertTicks = 0
+				m.castKind = mobCastNone
+				m.castTicks = 0
+				m.castTotal = 0
+				m.specialCD = 0
+				m.enraged = false
+				m.fixatePeer = 0
+				m.fixateTicks = 0
+				clear(m.threat)
 			}
 			continue
 		}
@@ -211,59 +244,7 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 			m.attackCD--
 		}
 
-		// Find nearest alive human player outside Sanctuary Town safe radius within aggro range.
-		var target *playerState
-		bestDist := wildMobAggroRange
-		for _, id := range peerIDs {
-			p := w.players[id]
-			if p.isBot || p.sheet.Value("health") <= 0 {
-				continue
-			}
-			if math.Hypot(float64(p.x), float64(p.z)) < float64(world.TownSafeRadius) {
-				continue
-			}
-			d := math.Hypot(float64(p.x-m.x), float64(p.z-m.z))
-			if d < bestDist {
-				bestDist = d
-				target = p
-			}
-		}
-
-		homeDist := math.Hypot(float64(m.x-m.camp.X), float64(m.z-m.camp.Z))
-		if target != nil && homeDist < wildMobLeashRange {
-			dx := target.x - m.x
-			dz := target.z - m.z
-			dist := float32(math.Hypot(float64(dx), float64(dz)))
-			if dist > wildMobMeleeRange {
-				spd := float32(3.1)
-				if m.sheet.HasTag("status.debuff.frostbite") {
-					spd *= 0.75
-				}
-				nx := m.x + (dx/dist)*spd*dt
-				nz := m.z + (dz/dist)*spd*dt
-				// Never step inside Sanctuary Town safe zone.
-				if math.Hypot(float64(nx), float64(nz)) >= float64(world.TownSafeRadius) {
-					m.x, m.z = nx, nz
-					m.y = world.GroundHeight(w.terrain, m.x, m.z)
-				}
-			} else if m.attackCD == 0 {
-				cdSec := 1.8
-				if m.sheet.HasTag("status.debuff.frostbite") {
-					cdSec = 2.25
-				}
-				m.attackCD = w.secToTicks(cdSec)
-				w.damagePlayerFrom(target, m.camp.Damage, m.x, m.z, m.camp.Name)
-			}
-		} else if homeDist > 0.6 {
-			// Return smoothly to home camp and regenerate HP.
-			dx := m.camp.X - m.x
-			dz := m.camp.Z - m.z
-			d := float32(homeDist)
-			m.x += (dx / d) * 3.5 * dt
-			m.z += (dz / d) * 3.5 * dt
-			m.y = world.GroundHeight(w.terrain, m.x, m.z)
-			_ = m.sheet.SetBase("health", math.Min(m.camp.MaxHP, m.sheet.Value("health")+20*float64(dt)))
-		}
+		w.stepWildMobAI(m, peerIDs, dt)
 	}
 }
 

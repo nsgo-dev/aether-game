@@ -2516,3 +2516,104 @@ func TestMountSystemUnlockSummonSwitchAndHUD(t *testing.T) {
 		return state.hud.Get().zone == protocol.ZoneDungeon && state.hud.Get().mountedID == 0
 	}, "auto-dismount on entering Dungeon")
 }
+
+func TestNPCSystemDialogueTrainerShopAndPatrolUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "npc-ui-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 180 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil && len(state.lastSnap.NPCs) >= 6
+	}, "initial hub + 6 living NPCs")
+
+	// 1. Open ClassTrainer dialogue via E -> verify dynamic NPC card & choices -> choose 0 (open_trainer)!
+	app.KeyDown("e")
+	app.Advance(time.Second / 30)
+	app.KeyUp("e")
+	app.Advance(time.Second / 30)
+	if app.Find("id:dialogue-modal") == nil || app.Find("id:dialogue-npc-card") == nil {
+		t.Fatal("expected dialogue-modal and dynamic dialogue-npc-card after pressing E near ClassTrainer")
+	}
+	if app.Exists("id:dialogue-continue") {
+		app.Press("id:dialogue-continue")
+		app.Advance(time.Second / 30)
+	}
+	app.Press("id:dialogue-choice-0")
+	waitFor(func() bool {
+		return state.trainerOpen.Get() && app.Find("id:trainer-modal") != nil
+	}, "Yarn <<open_trainer>> to mount trainer-modal")
+
+	// 2. Switch to Spec & Blessing tab, click Grant Blessing, and switch class Vanguard (0) -> Arcanist (2)!
+	app.Press("id:trainer-tab-2")
+	app.Advance(time.Second / 30)
+	app.Press("id:trainer-grant-blessing")
+	waitFor(func() bool {
+		return state.hasSnap && len(state.lastSnap.Players) > 0 && state.lastSnap.Players[0].Energy >= 99.5
+	}, "Trainer Sanctuary Blessing to refill Energy to 100")
+
+	app.Press("id:trainer-switch-class-2")
+	waitFor(func() bool {
+		return state.activeClassIdx() == 2
+	}, "Trainer class specialization switch to Arcanist (2)")
+	app.Press("id:trainer-close")
+	app.Advance(time.Second / 30)
+
+	// 3. Open Merchant Shop -> buy potion -> switch to Sell Bag -> sell slot -> verify Buyback & repurchase!
+	app.Press("id:dock-shop")
+	app.Advance(time.Second / 30)
+	if app.Find("id:shop-modal") == nil {
+		t.Fatal("expected shop-modal to open")
+	}
+	app.Press("id:shop-buy-0")
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p != nil && p.Gold == 75
+	}, "buying 25G health-potion leaving 75G")
+
+	app.Press("id:shop-mode-sell")
+	app.Advance(time.Second / 30)
+	prof := state.profileSig.Get()
+	if prof == nil || len(prof.Bag) == 0 {
+		t.Fatal("expected non-empty bag to sell")
+	}
+	sellID := fmt.Sprintf("id:shop-sell-slot-%d", prof.Bag[0].Slot)
+	app.Press(sellID)
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p != nil && len(p.Buyback) > 0
+	}, "selling bag slot to populate Buyback")
+
+	app.Press("id:shop-mode-buyback")
+	app.Advance(time.Second / 30)
+	if app.Find("id:shop-buyback-0") == nil {
+		t.Fatal("expected shop-buyback-0 button in Buyback tab")
+	}
+	app.Press("id:shop-buyback-0")
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p != nil && len(p.Buyback) == 0
+	}, "repurchasing item from Buyback")
+	app.Press("id:shop-close")
+}

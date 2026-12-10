@@ -1618,35 +1618,51 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		} // end !isCleanVista
 
-		// Living Sanctuary Town NPCs (skip skeletal eval & WriteBuffer when >48m or outside frustum).
+		// Living Sanctuary Town NPCs (patrolling guards + greeting trainers/merchants; skip when >48m or outside frustum).
 		if !lobbyPreview {
 			for i, npc := range world.TownNPCs {
-				dx, dz := npc.X-focus.X, npc.Z-focus.Z
+				nx, ny, nz, nyaw, nspd := npc.X, r.townNPCY[i], npc.Z, npc.Yaw, float32(0)
+				for _, ln := range snap.NPCs {
+					if int(ln.NPCIdx) == i {
+						nx, ny, nz, nyaw, nspd = ln.X, ln.Y, ln.Z, ln.Yaw, ln.MoveSpeed
+						break
+					}
+				}
+				dx, dz := nx-focus.X, nz-focus.Z
 				if dx*dx+dz*dz > 48.0*48.0 {
 					continue
 				}
-				ny := r.townNPCY[i]
-				if !frustum.intersectsSphere(npc.X, ny+1.1, npc.Z, 2.2) {
+				if !frustum.intersectsSphere(nx, ny+1.1, nz, 2.2) {
 					continue
 				}
 				animSt, err := r.getPeerAnim(dev, netplay.PeerID(900001+i))
 				if err != nil {
 					continue
 				}
-				r.addSoftShadow(npc.X, ny, npc.Z, 0.72)
-				worldMat := math3d.Translate(math3d.Vec3{X: npc.X, Y: ny, Z: npc.Z}).Mul(math3d.RotateY(npc.Yaw))
+				r.addSoftShadow(nx, ny, nz, 0.72)
+				if npc.Role == world.NPCRoleTrainer || npc.Role == world.NPCRoleGuard {
+					ringMat := r.matGoldFX
+					if npc.Role == world.NPCRoleGuard {
+						ringMat = r.matPortalAzure
+					}
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  ringMat,
+						Transform: math3d.Translate(math3d.Vec3{X: nx, Y: ny + 0.08, Z: nz}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 0.78, Y: 0.78, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
+					})
+				}
+				worldMat := math3d.Translate(math3d.Vec3{X: nx, Y: ny, Z: nz}).Mul(math3d.RotateY(nyaw))
 				npcWear := vrmWearSpec{
-					hairHex: 0xc9d8eb, eyeHex: 0x5fb8f0,
-					topHex: 0xf0e8d8, skirtHex: 0x286299, shoeHex: 0x243b5c,
-					trimHex: 0xf2c14e, cloakHex: 0x286299, gemHex: 0x66e3ff,
-					weaponKind: "staff", showCloak: true, showChest: true,
+					hairHex: npc.HairHex, eyeHex: 0x5fb8f0,
+					topHex: npc.TopHex, skirtHex: npc.SkirtHex, shoeHex: 0x243b5c,
+					trimHex: 0xf2c14e, cloakHex: npc.CloakHex, gemHex: 0x66e3ff,
+					weaponKind: npc.WeaponKind, showCloak: true, showChest: true,
 				}
-				if i%3 == 1 {
-					npcWear.hairHex, npcWear.topHex, npcWear.skirtHex, npcWear.cloakHex = 0xf0c988, 0xb84040, 0x6b3a2e, 0x8f2d2d
-				} else if i%3 == 2 {
-					npcWear.hairHex, npcWear.topHex, npcWear.skirtHex, npcWear.cloakHex = 0x3b3d54, 0x45357d, 0x2c2059, 0x4d3a8a
-				}
-				r.appendVRMCharacterDraws(dev, animSt, worldMat, toonchar.AnimState{Time: elapsedSec}, dt, npcWear, false)
+				r.appendVRMCharacterDraws(dev, animSt, worldMat, toonchar.AnimState{
+					Speed: nspd,
+					Time:  elapsedSec,
+				}, dt, npcWear, false)
 			}
 		}
 	} else {
@@ -1742,18 +1758,21 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		elemMat := r.elementMaterial(add.Element)
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
 		switch add.Kind {
-		case 1: // Glossy Genshin-style expressive anime Elemental Slime facing the hero!
+		case 1: // Glossy Genshin-style expressive anime Elemental Slime facing patrol/target yaw!
 			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2+float32(add.EntityID))))) * 0.44
 			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))
 			s := float32(1.42)
 			slimeMesh := r.genshinSlimeMesh
 			slimeMat := r.genshinSlimeMaterial(add.Element)
-			yawToHero := float32(math.Atan2(float64(focus.X-add.X), float64(focus.Z-add.Z)))
+			slimeYaw := add.Yaw
+			if slimeYaw == 0 {
+				slimeYaw = float32(math.Atan2(float64(focus.X-add.X), float64(focus.Z-add.Z)))
+			}
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
 					Mesh:      slimeMesh,
 					Material:  slimeMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + bounce, Z: add.Z}).Mul(math3d.RotateY(yawToHero)).Mul(math3d.Scale(math3d.Vec3{X: s * squash, Y: s / squash, Z: s * squash})),
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + bounce, Z: add.Z}).Mul(math3d.RotateY(slimeYaw)).Mul(math3d.Scale(math3d.Vec3{X: s * squash, Y: s / squash, Z: s * squash})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -1763,18 +1782,18 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-		case 2: // Ruin Stalker armored golem
+		case 2: // Ruin Stalker armored golem rotated along authoritative AI yaw
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
 					Mesh:      r.bossArmorMesh,
 					Material:  r.matStone,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: 0.56, Z: 0.56})),
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: 0.56, Z: 0.56})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.sphereMesh,
 					Material:  elemMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 1.48, Z: add.Z + 0.25}).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 1.48, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Translate(math3d.Vec3{Z: 0.25})).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
@@ -1784,13 +1803,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{
 					Mesh:      r.coneMesh,
 					Material:  r.matBossP2,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: hover - 0.55, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 1.25, Y: 1.35, Z: 1.25})),
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: hover - 0.55, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Scale(math3d.Vec3{X: 1.25, Y: 1.35, Z: 1.25})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.coneMesh,
 					Material:  elemMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: hover + 0.95, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 0.72, Z: 0.95})),
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: hover + 0.95, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 0.72, Z: 0.95})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -1805,7 +1824,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{
 					Mesh:      r.bossArmorMesh,
 					Material:  r.matBossP2,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 0.85, Z: 0.85})),
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 0.85, Z: 0.85})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -1823,6 +1842,32 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Material:  r.matCrystal,
 				Transform: cMat.Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1.32, Z: 1.0})),
 				Blend:     toonchar.EnvOpaque,
+			})
+		}
+		// Monster AI Telegraph / Enrage Visual Feedback Rings!
+		if add.AIState == protocol.MobAICast {
+			castR := float32(1.4 + 2.4*add.CastProgress)
+			r.envDraws = append(r.envDraws,
+				toonchar.EnvDraw{
+					Mesh:      r.discMesh,
+					Material:  r.matAvoid,
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.06, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: castR, Y: 1, Z: castR})),
+					Blend:     toonchar.EnvAlpha,
+				},
+				toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matGoldFX,
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.14, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: castR, Y: castR, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				},
+			)
+		} else if add.AIState == protocol.MobAIEnrage {
+			rageR := float32(1.85 + 0.25*math.Sin(float64(elapsedSec*8.0)))
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      r.thinRingMesh,
+				Material:  r.matAvoid,
+				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.18, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: rageR, Y: rageR, Z: 1})),
+				Blend:     toonchar.EnvAdditive,
 			})
 		}
 		if localTargetID == add.EntityID {

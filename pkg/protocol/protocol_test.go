@@ -569,8 +569,25 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 		{DropID: 11, X: 3.5, Y: 0.2, Z: -4.1, ItemID: "aether-relic-blade", Count: 1, Gold: 85, Rarity: 4, BindKind: 1},
 	}
 	want.Players[0].MoveMode = protocol.MoveModeMountFly
+	want.Adds = []protocol.AddSnapshot{
+		{EntityID: 101, Kind: 3, Element: protocol.ElementPyro, Level: 5, Name: "AbyssMage", X: 14.2, Y: 0.5, Z: -9.8, Yaw: 1.25, HP: 240, MaxHP: 310, AIState: protocol.MobAICast, CastProgress: 0.65},
+	}
+	want.NPCs = []protocol.NPCSnapshot{
+		{NPCIdx: 5, X: 8.5, Y: 0.0, Z: 2.2, Yaw: -0.75, MoveSpeed: 2.15, State: protocol.NPCStatePatrol},
+	}
 	gotDrops, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(want))
 	if err != nil || len(gotDrops.Drops) != 1 || gotDrops.Drops[0] != want.Drops[0] || gotDrops.Players[0].MoveMode != protocol.MoveModeMountFly {
 		t.Fatalf("Snapshot.Drops/MoveMode round-trip failed: err=%v got=%+v", err, gotDrops)
+	}
+	if len(gotDrops.NPCs) != 1 || gotDrops.NPCs[0] != want.NPCs[0] {
+		t.Fatalf("Snapshot.NPCs round-trip failed: got=%+v want=%+v", gotDrops.NPCs, want.NPCs)
+	}
+	if len(gotDrops.Adds) != 1 || gotDrops.Adds[0].AIState != protocol.MobAICast || gotDrops.Adds[0].CastProgress != 0.65 || gotDrops.Adds[0].Yaw != 1.25 {
+		t.Fatalf("Snapshot.Adds AI fields round-trip failed: got=%+v", gotDrops.Adds)
+	}
+	pWant.Buyback = []protocol.BuybackView{{ItemID: "health-potion", Count: 3, Price: 36}}
+	pGot3, err := protocol.DecodeProfile(protocol.EncodeProfile(pWant))
+	if err != nil || len(pGot3.Buyback) != 1 || pGot3.Buyback[0] != pWant.Buyback[0] {
+		t.Fatalf("Profile.Buyback round-trip failed: err=%v got=%+v", err, pGot3.Buyback)
 	}
 }

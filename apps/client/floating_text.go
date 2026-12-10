@@ -55,25 +55,47 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 	}
 
 	if snap.Zone == protocol.ZoneHub {
-		// Sanctuary Town NPC overhead nameplates & classic MMO ! / role icons.
-		npcBadges := [4]string{"锻造", "!", "商店", "天赋"}
-		npcColors := [4]core.Color{
-			core.RGB(0xfbbf24),
-			core.RGB(0xfde047),
-			core.RGB(0x34d399),
-			core.RGB(0xc084fc),
+		// Sanctuary Town NPC overhead nameplates & live patrol/talking badges.
+		npcRoleColor := func(role world.NPCRole) core.Color {
+			switch role {
+			case world.NPCRoleForge:
+				return core.RGB(0xfbbf24)
+			case world.NPCRoleQuest:
+				return core.RGB(0xfde047)
+			case world.NPCRoleMerchant:
+				return core.RGB(0x34d399)
+			case world.NPCRoleDungeon:
+				return core.RGB(0xc084fc)
+			case world.NPCRoleTrainer:
+				return core.RGB(0x60a5fa)
+			case world.NPCRoleGuard:
+				return core.RGB(0x38bdf8)
+			default:
+				return core.RGB(0xfbbf24)
+			}
 		}
 		for i, npc := range world.TownNPCs {
-			dx, dz := npc.X-px, npc.Z-pz
-			if dx*dx+dz*dz > 34*34 {
+			nx, ny, nz := npc.X, world.GroundHeight(terrain, npc.X, npc.Z), npc.Z
+			npcState := protocol.NPCStateIdle
+			for _, ln := range snap.NPCs {
+				if int(ln.NPCIdx) == i {
+					nx, ny, nz, npcState = ln.X, ln.Y, ln.Z, ln.State
+					break
+				}
+			}
+			dx, dz := nx-px, nz-pz
+			if dx*dx+dz*dz > 36*36 {
 				continue
 			}
-			ny := world.GroundHeight(terrain, npc.X, npc.Z)
+			title := npc.Name
+			if npcState == protocol.NPCStatePatrol {
+				title += " · 巡逻"
+			}
 			plates = append(plates, worldPlate{
-				x: npc.X, y: ny + 2.45, z: npc.Z,
-				title:  npc.Name,
-				badge:  npcBadges[i%4],
-				color:  npcColors[i%4],
+				x: nx, y: ny + 2.45, z: nz,
+				title:  title,
+				badge:  npc.Badge,
+				color:  npcRoleColor(npc.Role),
 				hpFrac: -1,
 			})
 		}
@@ -173,12 +195,27 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 		if add.Level > 0 {
 			title = fmt.Sprintf("Lv.%d %s", add.Level, title)
 		}
+		plateColor := core.RGB(0xef4444)
+		switch add.AIState {
+		case protocol.MobAIAlert:
+			title += " [警戒]"
+			plateColor = core.RGB(0xf59e0b)
+		case protocol.MobAICast:
+			title += fmt.Sprintf(" [蓄力 %d%%]", int(add.CastProgress*100))
+			plateColor = core.RGB(0xfbbf24)
+		case protocol.MobAIEnrage:
+			title += " [狂暴]"
+			plateColor = core.RGB(0xdc2626)
+		case protocol.MobAIEvade:
+			title += " [脱战回营]"
+			plateColor = core.RGB(0x94a3b8)
+		}
 		plates = append(plates, worldPlate{
 			x: add.X, y: add.Y + yOff, z: add.Z,
 			title:    title,
 			badge:    badge,
 			hpText:   fmt.Sprintf("%d/%d", add.HP, add.MaxHP),
-			color:    core.RGB(0xef4444),
+			color:    plateColor,
 			hpFrac:   frac,
 			targeted: add.EntityID == localTarget,
 			isBoss:   add.Kind == 4,

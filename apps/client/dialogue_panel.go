@@ -3,8 +3,11 @@ package main
 import (
 	"fmt"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -13,6 +16,7 @@ import (
 
 type dialogueViewState struct {
 	open    bool
+	node    string
 	speaker string
 	text    string
 	choices []dialogue.Choice
@@ -23,6 +27,7 @@ func (a *clientApp) startNPCDialogue(node string) {
 		return
 	}
 	a.closeAllModals()
+	a.dlgAutoLast = time.Now()
 	a.dlgRunner = dialogue.NewRunner(a.bundle.NPCDialogue, dialogue.Options{
 		OnCommand: func(ev dialogue.Event) {
 			a.handleYarnCommand(ev)
@@ -32,19 +37,34 @@ func (a *clientApp) startNPCDialogue(node string) {
 	if err != nil {
 		return
 	}
-	a.applyDialogueStep(step)
+	a.applyDialogueStep(node, step)
 }
 
-func (a *clientApp) applyDialogueStep(step dialogue.Step) {
+func (a *clientApp) applyDialogueStep(node string, step dialogue.Step) {
+	cur := a.dlgState.Get()
+	if node == "" && cur != nil {
+		node = cur.node
+	}
+	a.dlgAutoLast = time.Now()
 	switch step.Kind {
 	case dialogue.StepLine:
+		spk := strings.TrimSpace(step.Line.Speaker)
+		txt := strings.TrimSpace(step.Line.Text)
+		if spk == "" {
+			if before, after, ok := strings.Cut(txt, ": "); ok && len([]rune(before)) <= 20 {
+				spk = strings.TrimSpace(before)
+				txt = strings.TrimSpace(after)
+			} else if npc, ok := world.FindNPCByYarnNode(node); ok {
+				spk = npc.Name
+			}
+		}
 		a.dlgState.Set(&dialogueViewState{
 			open:    true,
-			speaker: step.Line.Speaker,
-			text:    step.Line.Text,
+			node:    node,
+			speaker: spk,
+			text:    txt,
 		})
 	case dialogue.StepChoices:
-		cur := a.dlgState.Get()
 		speaker := ""
 		text := ""
 		if cur != nil {
@@ -53,6 +73,7 @@ func (a *clientApp) applyDialogueStep(step dialogue.Step) {
 		}
 		a.dlgState.Set(&dialogueViewState{
 			open:    true,
+			node:    node,
 			speaker: speaker,
 			text:    text,
 			choices: step.Choices,
@@ -60,6 +81,25 @@ func (a *clientApp) applyDialogueStep(step dialogue.Step) {
 	default:
 		a.dlgState.Set(&dialogueViewState{open: false})
 	}
+}
+
+func (a *clientApp) advanceDialogueAutoPlay(now time.Time) {
+	if !a.dlgAutoPlay.Get() || a.dlgRunner == nil {
+		return
+	}
+	st := a.dlgState.Get()
+	if st == nil || !st.open || len(st.choices) > 0 {
+		return
+	}
+	if now.Sub(a.dlgAutoLast) < 2200*time.Millisecond {
+		return
+	}
+	step, err := a.dlgRunner.Continue()
+	if err != nil {
+		a.dlgState.Set(&dialogueViewState{open: false})
+		return
+	}
+	a.applyDialogueStep(st.node, step)
 }
 
 func (a *clientApp) handleYarnCommand(ev dialogue.Event) {
@@ -70,14 +110,33 @@ func (a *clientApp) handleYarnCommand(ev dialogue.Event) {
 	case "open_forge":
 		a.bagTab.Set(1)
 		a.bagOpen.Set(true)
+	case "open_warehouse":
+		a.bagTab.Set(2)
+		a.bagOpen.Set(true)
 	case "open_quests":
 		a.questOpen.Set(true)
 	case "open_map":
 		a.worldMapOpen.Set(true)
 	case "open_shop":
+		a.shopTab.Set(0)
+		a.shopSubMode.Set(0)
+		a.shopOpen.Set(true)
+	case "open_shop_sell":
+		a.shopTab.Set(0)
+		a.shopSubMode.Set(1)
 		a.shopOpen.Set(true)
 	case "open_talents":
 		a.talentOpen.Set(true)
+	case "open_trainer":
+		a.trainerTab.Set(0)
+		a.trainerOpen.Set(true)
+	case "npc_bless":
+		if a.session != nil {
+			_ = a.session.SendCommand(protocol.Command{
+				Kind: protocol.CmdTrainerAction,
+				Arg:  protocol.TrainerActGrantBlessing,
+			})
+		}
 	case "enter_dungeon":
 		if a.session != nil && len(ev.Args) >= 2 {
 			wing, _ := strconv.Atoi(ev.Args[0])
@@ -85,6 +144,57 @@ func (a *clientApp) handleYarnCommand(ev dialogue.Event) {
 			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: uint8(diff)})
 			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: uint8(wing)})
 		}
+	}
+}
+
+func (a *clientApp) dialogueNPCCardInfo(node string) (pill, status, title, desc, bullets string) {
+	prof := a.profileSig.Get()
+	npc, ok := world.FindNPCByYarnNode(node)
+	if !ok {
+		return "NPC 对话", "晨曦港", "圣殿旅者", "与风起大陆的守护者们交流，获取补给、任务与训练指导。", "· 按 E 可与附近 NPC 交互"
+	}
+	switch npc.Role {
+	case world.NPCRoleTrainer:
+		cls := a.bundle.ClassByIndex(a.activeClassIdx())
+		pts := 0
+		if prof != nil {
+			pts = int(prof.TalentPoints)
+		}
+		return "职业训练师", "可进修", npc.Name, npc.Title,
+			fmt.Sprintf("· 当前专精：%s · 可用天赋点：%d\n· 支持 6 槽技能进修、免费洗点与专精切换", zhClass(cls), pts)
+	case world.NPCRoleMerchant:
+		gold, bb := uint32(0), 0
+		if prof != nil {
+			gold = prof.Gold
+			bb = len(prof.Buyback)
+		}
+		return "行商补给", "营业中", npc.Name, npc.Title,
+			fmt.Sprintf("· 当前金币：%d G · 可回购记录：%d 件\n· 支持批量购药、出售背包与一键清包", gold, bb)
+	case world.NPCRoleGuard:
+		return "巡逻卫队", "执勤中", npc.Name, npc.Title,
+			"· 沿晨曦港广场外环持续巡防\n· 野外魔物追至圣殿结界将自动脱战回营"
+	case world.NPCRoleForge:
+		shards := 0
+		if prof != nil {
+			shards = bagItemCount(prof, "aether-shard")
+		}
+		return "圣殿锻炉", "可强化", npc.Name, npc.Title,
+			fmt.Sprintf("· 持有以太碎片：%d 枚\n· 强化至 +3/+6/+9 激活里程碑加成", shards)
+	case world.NPCRoleDungeon:
+		return "秘境接引", "可挑战", npc.Name, npc.Title,
+			"· 以太尖塔 · 寒霜圣殿 · 星陨圣殿\n· 英雄与史诗难度掉落更高阶圣遗装"
+	default:
+		done, total := 0, 0
+		if prof != nil {
+			total = len(prof.Quests)
+			for _, q := range prof.Quests {
+				if q.Completed {
+					done++
+				}
+			}
+		}
+		return "主线与悬赏", fmt.Sprintf("%d/%d 完成", done, max(1, total)), npc.Name, npc.Title,
+			"· 探索风起大陆传送锚点与风神瞳\n· 完成悬赏任务可自动领取金币与碎片"
 	}
 }
 
@@ -100,7 +210,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 				dotText := "!"
 				if idx == 0 {
 					dotBg = core.RGB(0xffffff)
-					dotText = "?"
+					dotText = "★"
 				} else if idx >= 2 {
 					dotBg = core.RGB(0xd8cbb0)
 					dotText = "→"
@@ -111,13 +221,18 @@ func (a *clientApp) dialogueOverlay() core.Node {
 						if a.dlgRunner == nil {
 							return
 						}
+						st := a.dlgState.Get()
+						node := ""
+						if st != nil {
+							node = st.node
+						}
 						step, err := a.dlgRunner.Choose(idx)
 						if err == nil {
-							a.applyDialogueStep(step)
+							a.applyDialogueStep(node, step)
 						}
 					},
 					Style: core.Style{
-						Width:        core.Pt(380),
+						Width:        core.Pt(400),
 						Direction:    core.Row,
 						AlignItems:   core.AlignCenter,
 						Background:   core.RGBA(0xefe8da, 0.96),
@@ -157,7 +272,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 		}
 	}
 
-	// Full-screen cinematic Genshin-style NPC dialogue matching 11_dialogue.png.
+	// Full-screen cinematic Genshin-style NPC dialogue with dynamic NPC service card.
 	return core.View{
 		TestID: "dialogue-modal",
 		Style: core.Style{
@@ -169,7 +284,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 			JustifyContent: core.JustifySpaceBetween,
 		},
 		Children: []core.Node{
-			// Top Row: Left Exit/Autoplay Pills | Right Optional Cream Quest Card
+			// Top Row: Left Exit/Autoplay Pills | Right Dynamic NPC Context Card
 			core.View{
 				Style: core.Style{
 					Direction:      core.Row,
@@ -200,26 +315,48 @@ func (a *clientApp) dialogueOverlay() core.Node {
 									core.Text{Content: "结束对话", Style: core.Style{Color: aeIvory, FontSize: 13, FontWeight: core.FontWeightBold}},
 								},
 							},
-							core.View{
-								Style: core.Style{
-									Height:         core.Pt(40),
-									Background:     aeHudDark,
-									BorderWidth:    1,
-									BorderColor:    aeHudGoldBorder,
-									CornerRadius:   999,
-									Padding:        core.Symmetric(0, 16),
-									JustifyContent: core.JustifyCenter,
+							base.Button{
+								TestID: "dialogue-autoplay",
+								OnPress: func(core.PressEvent) {
+									a.dlgAutoPlay.Set(!a.dlgAutoPlay.Get())
+									a.dlgAutoLast = time.Now()
+								},
+								StyleFunc: func() core.Style {
+									bg := aeHudDark
+									border := aeHudGoldBorder
+									if a.dlgAutoPlay.Get() {
+										bg = core.RGBA(0x1e40af, 0.90)
+										border = aeGold
+									}
+									return core.Style{
+										Height:         core.Pt(40),
+										Background:     bg,
+										BorderWidth:    1,
+										BorderColor:    border,
+										CornerRadius:   999,
+										Padding:        core.Symmetric(0, 16),
+										JustifyContent: core.JustifyCenter,
+									}
 								},
 								Children: []core.Node{
-									core.Text{Content: "自动播放", Style: core.Style{Color: aeIvory, FontSize: 13, FontWeight: core.FontWeightSemibold}},
+									core.Text{
+										ContentFunc: func() string {
+											if a.dlgAutoPlay.Get() {
+												return "自动播放 · 开"
+											}
+											return "自动播放"
+										},
+										Style: core.Style{Color: aeIvory, FontSize: 13, FontWeight: core.FontWeightSemibold},
+									},
 								},
 							},
 						},
 					},
-					// Right Cream Quest Card (always visible in cinematic dialogue matching 11_dialogue.png)
+					// Right Dynamic Cream NPC Profile & Service Card
 					core.View{
+						TestID: "dialogue-npc-card",
 						Style: core.Style{
-							Width:        core.Pt(330),
+							Width:        core.Pt(340),
 							Background:   aeCreamBg,
 							BorderWidth:  1.2,
 							BorderColor:  aeGoldBorder,
@@ -233,13 +370,68 @@ func (a *clientApp) dialogueOverlay() core.Node {
 									core.View{
 										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 										Children: []core.Node{
-											creamPillBadge("主线 · 第三章", aeGold, aeGoldBtnText),
-											core.Text{Content: "可接取", Style: core.Style{Color: aeGoldDarkText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+											core.View{
+												Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(3, 10)},
+												Children: []core.Node{
+													core.Text{
+														ContentFunc: func() string {
+															node := ""
+															if st := a.dlgState.Get(); st != nil {
+																node = st.node
+															}
+															pill, _, _, _, _ := a.dialogueNPCCardInfo(node)
+															return pill
+														},
+														Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold},
+													},
+												},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													node := ""
+													if st := a.dlgState.Get(); st != nil {
+														node = st.node
+													}
+													_, status, _, _, _ := a.dialogueNPCCardInfo(node)
+													return status
+												},
+												Style: core.Style{Color: aeGoldDarkText, FontSize: 11.5, FontWeight: core.FontWeightBold},
+											},
 										},
 									},
-									core.Text{Content: "潮汐回响", Style: core.Style{Color: aeNavy, FontSize: 20, FontWeight: core.FontWeightBold}},
-									core.Text{Content: "随潮汐祭司洛温潜入沉没神殿，在艾瑟琳完全苏醒之前封印深渊之门。", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12}},
-									core.Text{Content: "· 将回响水晶交给洛温（5/5）\n· 在潮汐神殿击败潮汐女妖艾瑟琳", Style: core.Style{Color: aeNavy, FontSize: 11.5}},
+									core.Text{
+										ContentFunc: func() string {
+											node := ""
+											if st := a.dlgState.Get(); st != nil {
+												node = st.node
+											}
+											_, _, title, _, _ := a.dialogueNPCCardInfo(node)
+											return title
+										},
+										Style: core.Style{Color: aeNavy, FontSize: 19, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										ContentFunc: func() string {
+											node := ""
+											if st := a.dlgState.Get(); st != nil {
+												node = st.node
+											}
+											_, _, _, desc, _ := a.dialogueNPCCardInfo(node)
+											return desc
+										},
+										Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12},
+									},
+									core.Text{
+										ContentFunc: func() string {
+											node := ""
+											if st := a.dlgState.Get(); st != nil {
+												node = st.node
+											}
+											_, _, _, _, bullets := a.dialogueNPCCardInfo(node)
+											return bullets
+										},
+										Style: core.Style{Color: aeNavy, FontSize: 11.5},
+									},
 								},
 							},
 						},
@@ -257,19 +449,19 @@ func (a *clientApp) dialogueOverlay() core.Node {
 						},
 						Then: func(*core.Scope) core.Node {
 							return core.View{
-								Style: core.Style{AlignItems: core.AlignEnd, Padding: core.Edges{Right: 48}, Gap: 9},
+								Style:    core.Style{AlignItems: core.AlignEnd, Padding: core.Edges{Right: 48}, Gap: 9},
 								Children: []core.Node{choiceBtn(0), choiceBtn(1), choiceBtn(2), choiceBtn(3)},
 							}
 						},
 					},
 					core.View{
 						Style: core.Style{
-							Background:     core.RGBA(0x0b1230, 0.84),
-							BorderWidth:    1,
-							BorderColor:    core.RGBA(0xf3d48a, 0.22),
-							Padding:        core.Edges{Top: 22, Bottom: 26, Left: 64, Right: 64},
-							AlignItems:     core.AlignCenter,
-							Gap:            10,
+							Background:  core.RGBA(0x0b1230, 0.84),
+							BorderWidth: 1,
+							BorderColor: core.RGBA(0xf3d48a, 0.22),
+							Padding:     core.Edges{Top: 22, Bottom: 26, Left: 64, Right: 64},
+							AlignItems:  core.AlignCenter,
+							Gap:         10,
 						},
 						Children: []core.Node{
 							core.Text{
@@ -278,7 +470,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 									if st := a.dlgState.Get(); st != nil && st.speaker != "" {
 										return st.speaker
 									}
-									return "潮汐祭司 · 洛温"
+									return "晨曦港向导"
 								},
 								Style: core.Style{Color: aeGoldText, FontSize: 20, FontWeight: core.FontWeightBold},
 							},
@@ -305,12 +497,17 @@ func (a *clientApp) dialogueOverlay() core.Node {
 												a.dlgState.Set(&dialogueViewState{open: false})
 												return
 											}
+											st := a.dlgState.Get()
+											node := ""
+											if st != nil {
+												node = st.node
+											}
 											step, err := a.dlgRunner.Continue()
 											if err != nil {
 												a.dlgState.Set(&dialogueViewState{open: false})
 												return
 											}
-											a.applyDialogueStep(step)
+											a.applyDialogueStep(node, step)
 										},
 										Style: core.Style{
 											Background:   core.RGBA(0xf2c14e, 0.16),

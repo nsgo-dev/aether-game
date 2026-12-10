@@ -200,9 +200,13 @@ type clientApp struct {
 	achVer          *core.Signal[int]
 	worldMapOpen    *core.Signal[bool]
 	skillOpen       *core.Signal[bool]
+	trainerOpen     *core.Signal[bool]
+	trainerTab      *core.Signal[int]
 	talentOpen      *core.Signal[bool]
 	shopOpen        *core.Signal[bool]
 	shopTab         *core.Signal[int]
+	shopSubMode     *core.Signal[int] // 0=Buy, 1=Sell Bag, 2=Buyback
+	shopCategory    *core.Signal[int] // 0=All, 1=Consumable, 2=Gear, 3=Gem
 	crystals        *core.Signal[int]
 	gachaVer        *core.Signal[int]
 	gachaMsg        *core.Signal[string]
@@ -304,8 +308,10 @@ type clientApp struct {
 	mapLastMouse core.Point
 	lastBiomeID  int
 
-	dlgRunner *dialogue.Runner
-	dlgState  *core.Signal[*dialogueViewState]
+	dlgRunner   *dialogue.Runner
+	dlgState    *core.Signal[*dialogueViewState]
+	dlgAutoPlay *core.Signal[bool]
+	dlgAutoLast time.Time
 
 	chatOpen     *core.Signal[bool]
 	chatDraft    *core.Signal[string]
@@ -510,9 +516,13 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		achVer:          core.NewSignal(cx, 0),
 		worldMapOpen:    core.NewSignal(cx, false),
 		skillOpen:       core.NewSignal(cx, false),
+		trainerOpen:     core.NewSignal(cx, false),
+		trainerTab:      core.NewSignal(cx, 0),
 		talentOpen:      core.NewSignal(cx, false),
 		shopOpen:        core.NewSignal(cx, false),
 		shopTab:         core.NewSignal(cx, 0),
+		shopSubMode:     core.NewSignal(cx, 0),
+		shopCategory:    core.NewSignal(cx, 0),
 		crystals:        core.NewSignal(cx, 1620),
 		gachaVer:        core.NewSignal(cx, 0),
 		gachaMsg:        core.NewSignal(cx, ""),
@@ -599,6 +609,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		mapPinZ:         core.NewSignal(cx, float32(0)),
 		lastBiomeID:     -1,
 		dlgState:        core.NewSignal(cx, &dialogueViewState{}),
+		dlgAutoPlay:     core.NewSignal(cx, false),
 		chatOpen:        core.NewSignal(cx, false),
 		chatDraft:       core.NewSignal(cx, ""),
 		chatTab:         core.NewSignal(cx, 0),
@@ -731,6 +742,7 @@ func (a *clientApp) closeAllModals() {
 	a.questOpen.Set(false)
 	a.worldMapOpen.Set(false)
 	a.skillOpen.Set(false)
+	a.trainerOpen.Set(false)
 	a.talentOpen.Set(false)
 	a.shopOpen.Set(false)
 	a.meterOpen.Set(false)
@@ -749,7 +761,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -1244,7 +1256,11 @@ func (a *clientApp) finishStep() {
 		}
 		ms := buildMinimapSnapshot(snap, a.session.PeerID(), a.allyTarget, a.camYaw)
 		minimapUrgent := !a.hasLastMinimap || a.lastMinimap.zone != ms.zone || a.lastMinimap.encounterIdx != ms.encounterIdx
-		if minimapUrgent || (now.Sub(a.lastMinimapPushAt) >= 80*time.Millisecond && !minimapSnapshotsEqual(&a.lastMinimap, &ms)) {
+		minimapInterval := 250 * time.Millisecond
+		if a.hasLastMinimap && (!approxF32(a.lastMinimap.camYaw, ms.camYaw, 0.01) || !minimapPlayersEqual(a.lastMinimap.players, ms.players)) {
+			minimapInterval = 80 * time.Millisecond
+		}
+		if minimapUrgent || (now.Sub(a.lastMinimapPushAt) >= minimapInterval && !minimapSnapshotsEqual(&a.lastMinimap, &ms)) {
 			a.lastMinimap = ms
 			a.hasLastMinimap = true
 			a.lastMinimapPushAt = now
@@ -1308,9 +1324,13 @@ func (a *clientApp) finishStep() {
 			a.appendLocalSystemChat(notice)
 		}
 	}
-	if a.hasSnap && a.session != nil && (a.renderer.hasViewProj || len(a.floats) > 0) {
+	if a.hasSnap && a.session != nil && !a.anyModalOpen() && (a.renderer.hasViewProj || len(a.floats) > 0) {
 		hasFloats := len(a.floats) > 0 || (a.hasLastFloat && len(a.lastFloat.items) > 0)
-		if !a.hasLastFloat || hasFloats || now.Sub(a.lastFloatPushAt) >= 50*time.Millisecond {
+		floatInterval := 250 * time.Millisecond
+		if hasFloats || (a.hasLastFloat && !viewProjEqual(a.lastFloat.viewProj, a.renderer.lastViewProj)) {
+			floatInterval = 50 * time.Millisecond
+		}
+		if !a.hasLastFloat || hasFloats || now.Sub(a.lastFloatPushAt) >= floatInterval {
 			items := make([]floatingCombatText, len(a.floats))
 			copy(items, a.floats)
 			ff := floatingFrame{
@@ -1336,6 +1356,29 @@ func approxF32(a, b, eps float32) bool {
 	return d >= -eps && d <= eps
 }
 
+func minimapPlayersEqual(a, b []minimapEntity) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		pa, pb := a[i], b[i]
+		if pa.peer != pb.peer || pa.isLocal != pb.isLocal || pa.isAllySel != pb.isAllySel || pa.down != pb.down ||
+			!approxF32(pa.x, pb.x, 0.08) || !approxF32(pa.z, pb.z, 0.08) || !approxF32(pa.yaw, pb.yaw, 0.03) {
+			return false
+		}
+	}
+	return true
+}
+
+func viewProjEqual(a, b math3d.Mat4) bool {
+	for i := range 16 {
+		if !approxF32(a[i], b[i], 1e-4) {
+			return false
+		}
+	}
+	return true
+}
+
 func minimapSnapshotsEqual(a, b *minimapSnapshot) bool {
 	if a.zone != b.zone ||
 		a.encounterIdx != b.encounterIdx ||
@@ -1352,15 +1395,11 @@ func minimapSnapshotsEqual(a, b *minimapSnapshot) bool {
 		len(a.adds) != len(b.adds) {
 		return false
 	}
-	for i := range a.players {
-		pa, pb := a.players[i], b.players[i]
-		if pa.peer != pb.peer || pa.isLocal != pb.isLocal || pa.isAllySel != pb.isAllySel || pa.down != pb.down ||
-			!approxF32(pa.x, pb.x, 0.08) || !approxF32(pa.z, pb.z, 0.08) || !approxF32(pa.yaw, pb.yaw, 0.03) {
-			return false
-		}
+	if !minimapPlayersEqual(a.players, b.players) {
+		return false
 	}
 	for i := range a.adds {
-		if !approxF32(a.adds[i][0], b.adds[i][0], 0.1) || !approxF32(a.adds[i][1], b.adds[i][1], 0.1) {
+		if !approxF32(a.adds[i][0], b.adds[i][0], 0.45) || !approxF32(a.adds[i][1], b.adds[i][1], 0.45) {
 			return false
 		}
 	}
@@ -1371,17 +1410,15 @@ func floatingFramesEqual(a, b *floatingFrame) bool {
 	if a.hasVP != b.hasVP || len(a.plates) != len(b.plates) {
 		return false
 	}
-	for i := range 16 {
-		if !approxF32(a.viewProj[i], b.viewProj[i], 1e-4) {
-			return false
-		}
+	if !viewProjEqual(a.viewProj, b.viewProj) {
+		return false
 	}
 	for i := range a.plates {
 		pa, pb := a.plates[i], b.plates[i]
 		if pa.title != pb.title || pa.badge != pb.badge || pa.hpText != pb.hpText ||
 			pa.color != pb.color || pa.targeted != pb.targeted || pa.isBoss != pb.isBoss ||
 			!approxF32(pa.hpFrac, pb.hpFrac, 0.005) ||
-			!approxF32(pa.x, pb.x, 0.04) || !approxF32(pa.y, pb.y, 0.04) || !approxF32(pa.z, pb.z, 0.04) {
+			!approxF32(pa.x, pb.x, 0.16) || !approxF32(pa.y, pb.y, 0.16) || !approxF32(pa.z, pb.z, 0.16) {
 			return false
 		}
 	}
@@ -1398,6 +1435,11 @@ func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
 		bank := make([]protocol.BagItemView, len(p.Bank))
 		copy(bank, p.Bank)
 		p.Bank = bank
+	}
+	if len(p.Buyback) > 0 {
+		bb := make([]protocol.BuybackView, len(p.Buyback))
+		copy(bb, p.Buyback)
+		p.Buyback = bb
 	}
 	if len(p.Quests) > 0 {
 		qs := make([]protocol.QuestView, len(p.Quests))
@@ -2009,14 +2051,23 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 				copy(vm.playerBuffs, p.Buffs)
 			}
 
+			a.advanceDialogueAutoPlay(time.Now())
 			if snap.Zone == protocol.ZoneHub {
-				// Check proximity to any of the 4 Sanctuary Town NPCs.
-				for _, npc := range world.TownNPCs {
-					if math.Hypot(float64(p.X-npc.X), float64(p.Z-npc.Z)) <= 3.8 {
+				// Check proximity to any of the living Sanctuary Town NPCs (using live patrolling positions!).
+				bestNPCDist := 4.0
+				for i, npc := range world.TownNPCs {
+					nx, nz := npc.X, npc.Z
+					for _, ln := range snap.NPCs {
+						if int(ln.NPCIdx) == i {
+							nx, nz = ln.X, ln.Z
+							break
+						}
+					}
+					if d := math.Hypot(float64(p.X-nx), float64(p.Z-nz)); d <= bestNPCDist {
+						bestNPCDist = d
 						vm.interactKind = 1
 						vm.interactNode = npc.YarnNode
 						vm.npcPrompt = fmt.Sprintf("按 E 与 %s 对话", npc.Name)
-						break
 					}
 				}
 				// Check proximity to any unopened Overworld Treasure Chest.
@@ -2464,6 +2515,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.skillOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.skillModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.trainerOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.trainerModal() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.talentOpen.Get() },

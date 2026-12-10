@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/game/pkg/dialogue"
 )
 
 func TestLoadEmbeddedData(t *testing.T) {
@@ -53,8 +54,8 @@ func TestLoadEmbeddedData(t *testing.T) {
 			t.Fatalf("missing required item %q in items.yaml", reqItem)
 		}
 	}
-	if bundle.NPCDialogue == nil || !bundle.NPCDialogue.HasNode("Forgemaster") || !bundle.NPCDialogue.HasNode("Merchant") {
-		t.Fatal("expected parsed npc.yarn dialogue nodes")
+	if bundle.NPCDialogue == nil || !bundle.NPCDialogue.HasNode("Forgemaster") || !bundle.NPCDialogue.HasNode("Merchant") || !bundle.NPCDialogue.HasNode("ClassTrainer") || !bundle.NPCDialogue.HasNode("SanctuaryGuard") {
+		t.Fatal("expected parsed npc.yarn dialogue nodes including ClassTrainer and SanctuaryGuard")
 	}
 	sheet, err := bundle.Stats.NewSheet()
 	if err != nil {
@@ -62,5 +63,33 @@ func TestLoadEmbeddedData(t *testing.T) {
 	}
 	if hp := sheet.Value("health"); hp <= 0 {
 		t.Fatalf("initial health = %v, want > 0", hp)
+	}
+}
+
+func TestDialogueAllNPCNodesRunCleanly(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	for _, node := range []string{"Forgemaster", "QuestKeeper", "Merchant", "DungeonGuide", "ClassTrainer", "SanctuaryGuard"} {
+		r := dialogue.NewRunner(bundle.NPCDialogue, dialogue.Options{})
+		st, err := r.Start(node)
+		if err != nil {
+			t.Fatalf("Start(%s): %v", node, err)
+		}
+		steps := 0
+		for st.Kind == dialogue.StepLine && steps < 10 {
+			st, err = r.Continue()
+			if err != nil {
+				t.Fatalf("Continue(%s): %v", node, err)
+			}
+			steps++
+		}
+		if st.Kind != dialogue.StepChoices || len(st.Choices) == 0 {
+			t.Fatalf("%s did not reach choices: kind=%v choices=%d", node, st.Kind, len(st.Choices))
+		}
+		if _, err := r.Choose(0); err != nil {
+			t.Fatalf("Choose(0) on %s: %v", node, err)
+		}
 	}
 }

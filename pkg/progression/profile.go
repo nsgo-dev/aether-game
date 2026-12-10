@@ -202,6 +202,7 @@ type Profile struct {
 	Bank      *inventory.Container
 	BankBound [BankSize]bool
 	BankGold  int
+	Buyback   []BuybackRecord
 	Equip     *inventory.Equipment
 	Quests *quest.Log
 	Loot   *loot.Roller

@@ -80,16 +80,7 @@ type OculusDef struct {
 	X, Y, Z float32 // Y is height offset above ground
 }
 
-// NPCDef describes an interactive Sanctuary Town NPC.
-type NPCDef struct {
-	ID       string
-	Name     string
-	YarnNode string
-	ClassIdx uint8
-	Gender   uint8 // 0=Female, 1=Male
-	X, Z     float32
-	Yaw      float32
-}
+// NPCDef and TownNPCs are defined in npc.go.
 
 // MonsterCampDef describes an open-world monster or World Boss spawn point.
 type MonsterCampDef struct {
@@ -174,13 +165,7 @@ var Oculi = []OculusDef{
 	{ID: "oculus-sunken-temple", Name: "沉没神庙风神瞳", X: 98, Y: 5.0, Z: 195},
 }
 
-// TownNPCs lists the 4 interactive NPCs stationed in Sanctuary Town.
-var TownNPCs = []NPCDef{
-	{ID: "forgemaster", Name: "铸星工匠·瓦格纳", YarnNode: "Forgemaster", ClassIdx: 0, Gender: 1, X: -5.8, Z: 3.0, Yaw: 0.9},
-	{ID: "questkeeper", Name: "星谕使者·琴", YarnNode: "QuestKeeper", ClassIdx: 1, Gender: 0, X: 5.8, Z: 3.0, Yaw: -0.9},
-	{ID: "merchant", Name: "行商·凯瑟琳", YarnNode: "Merchant", ClassIdx: 2, Gender: 0, X: -5.8, Z: -3.2, Yaw: 2.2},
-	{ID: "dungeonguide", Name: "副本向导·迪卢克", YarnNode: "DungeonGuide", ClassIdx: 0, Gender: 1, X: 5.8, Z: -3.2, Yaw: -2.2},
-}
+// TownNPCs are declared in npc.go with patrol routes and service metadata.
 
 // MonsterCamps lists the 29 open-world roaming monsters + 2 World Bosses across all 4 biomes.
 var MonsterCamps = []MonsterCampDef{

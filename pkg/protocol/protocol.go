@@ -36,6 +36,8 @@ const (
 	MaxBagItems      = 48
 	MaxBankItems     = 48
 	MaxLootDrops     = 24
+	MaxNPCs          = 16
+	MaxBuybackItems  = 8
 	EquipSlots       = 18
 	MaxQuests        = 8
 	MaxPlayers       = 32
@@ -92,6 +94,43 @@ const (
 	CmdBankAction       uint8 = 37 // Arg = BankAct* sub-action (sort/deposit-mats/gold/discard)
 	CmdPickupLoot       uint8 = 38 // Arg = 255 pickup all nearby drops, or 0..23 specific drop index
 	CmdMovementAction   uint8 = 39 // Arg = MoveAct* sub-action (toggle-fly/recall/fast-travel)
+	CmdShopAction       uint8 = 40 // Arg = ShopAct* sub-action (buy-x5/sell-slot/buyback/sell-junk)
+	CmdTrainerAction    uint8 = 41 // Arg = TrainerAct* sub-action (upgrade-skill/upgrade-all/talent/bless/switch-class)
+)
+
+// Sub-action arguments for CmdShopAction.
+const (
+	ShopActBuy5Base     uint8 = 0   // 0..31 -> buy 5x stackable shop item index 0..31
+	ShopActSellSlotBase uint8 = 100 // 100..147 -> sell bag slot 0..47 to merchant (adds to Buyback)
+	ShopActBuybackBase  uint8 = 160 // 160..167 -> buy back recent sold entry 0..7
+	ShopActSellJunk     uint8 = 240 // sell all surplus/inferior non-equipped gear in bag
+)
+
+// Sub-action arguments for CmdTrainerAction.
+const (
+	TrainerActUpgradeSkillBase uint8 = 0  // 0..5 -> train/upgrade active skill slot 0..5
+	TrainerActUpgradeAll       uint8 = 10 // upgrade all affordable skills in one batch
+	TrainerActLearnTalentBase  uint8 = 20 // 20..25 -> invest point in talent 0..5
+	TrainerActResetTalents     uint8 = 30 // free trainer talent respec
+	TrainerActGrantBlessing    uint8 = 40 // restore full HP/MP/Stamina + apply Sanctuary Blessing buff
+	TrainerActSwitchClassBase  uint8 = 50 // 50..52 -> switch active class (0=Vanguard, 1=Cleric, 2=Arcanist)
+)
+
+// Authoritative Town NPC locomotion/interaction states replicated in NPCSnapshot.State.
+const (
+	NPCStateIdle    uint8 = 0
+	NPCStatePatrol  uint8 = 1
+	NPCStateTalking uint8 = 2
+)
+
+// Authoritative Monster AI states replicated in AddSnapshot.AIState.
+const (
+	MobAIPatrol uint8 = 0 // roaming camp patrol waypoints
+	MobAIAlert  uint8 = 1 // spotted player or received pack call-for-help
+	MobAIChase  uint8 = 2 // pursuing / kiting active combat target
+	MobAICast   uint8 = 3 // winding up special archetype attack (interruptible!)
+	MobAIEnrage uint8 = 4 // low-HP berserk phase (World Elites / Bosses)
+	MobAIEvade  uint8 = 5 // leashed and dashing back to camp with HP reset
 )
 
 // Sub-action arguments for CmdMovementAction.
@@ -667,14 +706,33 @@ type CombatEvent struct {
 
 // AddSnapshot describes one active encounter add/crystal or overworld monster targetable via Tab.
 type AddSnapshot struct {
-	EntityID uint32
-	Kind     uint8 // 0=Crystal/Orb, 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite
-	Element  uint8
-	Level    uint8
-	Name     string
-	X, Y, Z  float32
-	HP       int32
-	MaxHP    int32
+	EntityID     uint32
+	Kind         uint8 // 0=Crystal/Orb, 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite
+	Element      uint8
+	Level        uint8
+	Name         string
+	X, Y, Z      float32
+	Yaw          float32
+	HP           int32
+	MaxHP        int32
+	AIState      uint8   // MobAI* authoritative AI state
+	CastProgress float32 // 0..1 windup progress when AIState == MobAICast
+}
+
+// NPCSnapshot describes one living Sanctuary Town NPC's authoritative pose and state.
+type NPCSnapshot struct {
+	NPCIdx    uint8
+	X, Y, Z   float32
+	Yaw       float32
+	MoveSpeed float32
+	State     uint8 // NPCState*
+}
+
+// BuybackView summarizes one recently sold item available for merchant repurchase.
+type BuybackView struct {
+	ItemID string
+	Count  uint16
+	Price  uint16
 }
 
 // LootDropSnapshot describes one glowing ground loot drop waiting to be picked up.
@@ -702,6 +760,7 @@ type Snapshot struct {
 	Players        []PlayerSnapshot
 	Events         []CombatEvent
 	Drops          []LootDropSnapshot
+	NPCs           []NPCSnapshot
 }
 
 // Command carries a low-frequency reliable player action (equip, enter dungeon, return to hub).
@@ -860,6 +919,7 @@ type ProfileUpdate struct {
 	Queue               *DungeonQueueView
 	Bank                []BagItemView
 	BankGold            uint32
+	Buyback             []BuybackView
 }
 
 // EncodeJoin serializes a Join request.
@@ -1071,8 +1131,11 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = appendF32(buf, a.X)
 		buf = appendF32(buf, a.Y)
 		buf = appendF32(buf, a.Z)
+		buf = appendF32(buf, a.Yaw)
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(a.HP))
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(a.MaxHP))
+		buf = append(buf, a.AIState)
+		buf = appendF32(buf, a.CastProgress)
 	}
 
 	buf = append(buf, uint8(len(players)))
@@ -1154,6 +1217,20 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint16(buf, d.Count)
 		buf = binary.LittleEndian.AppendUint16(buf, d.Gold)
 		buf = append(buf, d.Rarity, d.BindKind)
+	}
+	npcs := m.NPCs
+	if len(npcs) > MaxNPCs {
+		npcs = npcs[:MaxNPCs]
+	}
+	buf = append(buf, uint8(len(npcs)))
+	for _, n := range npcs {
+		buf = append(buf, n.NPCIdx)
+		buf = appendF32(buf, n.X)
+		buf = appendF32(buf, n.Y)
+		buf = appendF32(buf, n.Z)
+		buf = appendF32(buf, n.Yaw)
+		buf = appendF32(buf, n.MoveSpeed)
+		buf = append(buf, n.State)
 	}
 	return buf
 }
@@ -1310,6 +1387,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 			if a.Z, err = r.readF32(); err != nil {
 				return Snapshot{}, err
 			}
+			if a.Yaw, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
 			if v, err := r.readU32(); err != nil {
 				return Snapshot{}, err
 			} else {
@@ -1319,6 +1399,12 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 				return Snapshot{}, err
 			} else {
 				a.MaxHP = int32(v)
+			}
+			if a.AIState, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if a.CastProgress, err = r.readF32(); err != nil {
+				return Snapshot{}, err
 			}
 		}
 	}
@@ -1614,6 +1700,41 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		}
 	}
 
+	npcCount, err := r.readU8()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if int(npcCount) > MaxNPCs {
+		return Snapshot{}, ErrLimitExceed
+	}
+	if npcCount > 0 {
+		out.NPCs = make([]NPCSnapshot, npcCount)
+		for i := range int(npcCount) {
+			n := &out.NPCs[i]
+			if n.NPCIdx, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if n.X, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if n.Y, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if n.Z, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if n.Yaw, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if n.MoveSpeed, err = r.readF32(); err != nil {
+				return Snapshot{}, err
+			}
+			if n.State, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+		}
+	}
+
 	return out, nil
 }
 
@@ -1872,6 +1993,16 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		buf = append(buf, item.Flags)
 	}
 	buf = binary.LittleEndian.AppendUint32(buf, p.BankGold)
+	buyback := p.Buyback
+	if len(buyback) > MaxBuybackItems {
+		buyback = buyback[:MaxBuybackItems]
+	}
+	buf = append(buf, uint8(len(buyback)))
+	for _, bb := range buyback {
+		buf = appendString(buf, clampStr(bb.ItemID, MaxItemIDLen))
+		buf = binary.LittleEndian.AppendUint16(buf, bb.Count)
+		buf = binary.LittleEndian.AppendUint16(buf, bb.Price)
+	}
 	return buf
 }
 
@@ -2357,6 +2488,27 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	}
 	if out.BankGold, err = r.readU32(); err != nil {
 		return ProfileUpdate{}, err
+	}
+	bbCount, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if int(bbCount) > MaxBuybackItems {
+		return ProfileUpdate{}, ErrLimitExceed
+	}
+	if bbCount > 0 {
+		out.Buyback = make([]BuybackView, bbCount)
+		for i := range int(bbCount) {
+			if out.Buyback[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Buyback[i].Count, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.Buyback[i].Price, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+		}
 	}
 	return out, nil
 }

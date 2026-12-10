@@ -196,6 +196,7 @@ type World struct {
 	boss        bossState
 	adds        []*addState
 	wildMobs    []*wildMobState
+	townNPCs    []*townNPCState
 	lootDrops   []worldLootDrop
 	nextDropID  uint32
 	players     map[netplay.PeerID]*playerState
@@ -225,6 +226,7 @@ func NewWorld(roomID uint64, tickRate int) (*World, error) {
 		players:       make(map[netplay.PeerID]*playerState),
 	}
 	w.initOverworldMobs()
+	w.initTownNPCs()
 	if err := w.resetEncounter(); err != nil {
 		return nil, err
 	}
@@ -1304,9 +1306,10 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 		targetElemTicks := &w.boss.elementTicks
 		hittingBoss := w.zone == protocol.ZoneDungeon
 
+		var wildTarget *wildMobState
 		if w.zone == protocol.ZoneHub {
-			wildTarget := w.findAliveWildMob(p.targetID)
-			if wildTarget == nil {
+			wildTarget = w.findAliveWildMob(p.targetID)
+			if wildTarget == nil || wildTarget.aiState == protocol.MobAIEvade {
 				return
 			}
 			targetID = wildTarget.entityID
@@ -1314,7 +1317,6 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 			targetSheet = wildTarget.sheet
 			targetElem = &wildTarget.element
 			targetElemTicks = &wildTarget.elementTicks
-			wildTarget.lastAttacker = p.peerID
 			hittingBoss = false
 		} else if add := w.findAliveAdd(p.targetID); add != nil {
 			targetID = add.entityID
@@ -1339,6 +1341,9 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 		evKind := protocol.EventCastHit
 		if isCrit {
 			evKind = protocol.EventCritHit
+		}
+		if wildTarget != nil {
+			w.onWildMobDamaged(wildTarget, p, float64(est))
 		}
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       evKind,
@@ -1399,6 +1404,12 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 			if eff, ok := w.bundle.Effects["taunt-fixate"]; ok {
 				_, _ = w.boss.sheet.Apply(p.caster.Source, eff)
 			}
+		} else if w.zone == protocol.ZoneHub {
+			if wm := w.findAliveWildMob(p.targetID); wm != nil {
+				w.onWildMobTaunt(wm, p)
+			} else if wm := w.nearestAliveWildMob(p.x, p.z, 14.0); wm != nil {
+				w.onWildMobTaunt(wm, p)
+			}
 		}
 		w.markInCombat(p)
 		w.emitEvent(protocol.CombatEvent{
@@ -1418,18 +1429,24 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 		targetSheet := w.boss.sheet
 		tx, tz := w.boss.x, w.boss.z
 		targetID := BossEntityID
+		var wildTarget *wildMobState
 		if w.zone == protocol.ZoneHub {
-			if wildTarget := w.findAliveWildMob(p.targetID); wildTarget != nil {
-				targetSheet = wildTarget.sheet
-				tx, tz = wildTarget.x, wildTarget.z
-				targetID = wildTarget.entityID
-				wildTarget.lastAttacker = p.peerID
+			if wm := w.findAliveWildMob(p.targetID); wm != nil && wm.aiState != protocol.MobAIEvade {
+				wildTarget = wm
+				targetSheet = wm.sheet
+				tx, tz = wm.x, wm.z
+				targetID = wm.entityID
 				hittingBoss = false
 			}
 		}
 		est, isCrit := w.applyScaledDamage(p, targetSheet, float64(baseMag), rankMult, 1.0, hittingBoss, false, float64(baseMag))
 		w.applyCombatDebuffs(p, abilityID, targetSheet)
-		if hittingBoss && w.boss.castKind == bossCastVoidBolt && w.boss.castTotal > 0 {
+		if wildTarget != nil {
+			w.onWildMobDamaged(wildTarget, p, float64(est))
+		}
+		if wildTarget != nil && w.tryInterruptWildMob(wildTarget, p, est) {
+			// Interrupted a wild monster's windup special attack.
+		} else if hittingBoss && w.boss.castKind == bossCastVoidBolt && w.boss.castTotal > 0 {
 			w.boss.castKind = bossCastNone
 			w.boss.castTicks = 0
 			w.boss.castTotal = 0
@@ -1627,10 +1644,13 @@ func (w *World) resolveAoEOrBurst(p *playerState, sk data.SkillSlotDef, rankMult
 		if baseRaw <= 0 {
 			continue
 		}
+		if tgt.wildMob != nil && tgt.wildMob.aiState == protocol.MobAIEvade {
+			continue
+		}
 		dmgInt, _ := w.applyScaledDamage(p, tgt.sheet, baseRaw, rankMult, 1.0, tgt.hittingBoss, guaranteedCrit, 0)
 		w.applyCombatDebuffs(p, sk.ID, tgt.sheet)
 		if tgt.wildMob != nil {
-			tgt.wildMob.lastAttacker = p.peerID
+			w.onWildMobDamaged(tgt.wildMob, p, float64(dmgInt))
 		}
 		totalHit += dmgInt
 		dmg := float64(dmgInt)
@@ -2293,16 +2313,19 @@ func (w *World) Snapshot() protocol.Snapshot {
 				continue
 			}
 			adds = append(adds, protocol.AddSnapshot{
-				EntityID: m.entityID,
-				Kind:     m.camp.Kind,
-				Element:  m.element,
-				Level:    m.camp.Level,
-				Name:     m.camp.Name,
-				X:        m.x,
-				Y:        m.y,
-				Z:        m.z,
-				HP:       hp,
-				MaxHP:    int32(math.Round(m.camp.MaxHP)),
+				EntityID:     m.entityID,
+				Kind:         m.camp.Kind,
+				Element:      m.element,
+				Level:        m.camp.Level,
+				Name:         m.camp.Name,
+				X:            m.x,
+				Y:            m.y,
+				Z:            m.z,
+				Yaw:          m.yaw,
+				HP:           hp,
+				MaxHP:        int32(math.Round(m.camp.MaxHP)),
+				AIState:      m.aiState,
+				CastProgress: m.castProgress(),
 			})
 		}
 	} else {
@@ -2364,6 +2387,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 		Players: players,
 		Events:  evs,
 		Drops:   w.snapshotLootDrops(),
+		NPCs:    w.npcSnapshots(),
 	}
 }
 
