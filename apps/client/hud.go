@@ -857,6 +857,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													},
 												},
 											},
+											a.playerBuffBar(),
 											core.Text{Content: "小队 1", Style: core.Style{Color: aeMuted, FontSize: 10.5, Padding: core.Edges{Top: 4}}},
 											raidBar(0, 0), raidBar(0, 1), raidBar(0, 2), raidBar(0, 3), raidBar(0, 4),
 											core.Text{Content: "小队 2", Style: core.Style{Color: aeMuted, FontSize: 10.5, Padding: core.Edges{Top: 4}}},
@@ -1087,6 +1088,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									},
 								},
 							},
+							a.playerBuffBar(),
 							partyRow(0),
 							partyRow(1),
 							partyRow(2),
@@ -1405,6 +1407,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
+							a.bossDebuffBar(),
 							core.Show{
 								When: func() bool { return a.hud.Get().targetName != "" },
 								Then: func(*core.Scope) core.Node {

@@ -1383,3 +1383,101 @@ func TestCaptureWeatherVisualAudit(t *testing.T) {
 	settle(45)
 	savePNG("04_weather_snow")
 }
+
+func TestCaptureBuffSystemVisualAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_BUFF_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_BUFF_AUDIT_DIR to capture Buff/Debuff HUD screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "buff-visual-audit",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		for range 5 {
+			app.Advance(time.Second / 30)
+			time.Sleep(10 * time.Millisecond)
+		}
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	}, "initial Hub profile")
+
+	// Activate all 3 battle elixirs/feast + Guild + Trinity Party so Hub HUD shows a full rich Buff bar!
+	useBagItem := func(id string) {
+		for _, bi := range state.profileSig.Get().Bag {
+			if bi.ItemID == id {
+				_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdUseBagSlot, Arg: bi.Slot})
+				return
+			}
+		}
+	}
+	useBagItem("elixir-fury")
+	useBagItem("elixir-aegis")
+	useBagItem("feast-starlight")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActJoinPreset0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActAutoFill})
+
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		return vm != nil && len(vm.playerBuffs) >= 6
+	}, "6 active buffs (3 timed + 3 passive) on Hub HUD")
+	savePNG("01_hub_buff_bar")
+
+	// Enter Frostspire Heroic Dungeon via server command, cast Aegis Ward (slot 3) & wait for combat buffs + Boss status bar!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: 1})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 1})
+	waitFor(func() bool {
+		return state.hud.Get().zone == protocol.ZoneDungeon
+	}, "entering Frostspire Heroic dungeon")
+	app.Press("id:skill-btn-3")
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		if vm == nil {
+			return false
+		}
+		for _, bf := range vm.playerBuffs {
+			if bf.Kind == protocol.BuffAegisShield {
+				return true
+			}
+		}
+		return false
+	}, "Aegis Shield buff active in Dungeon")
+	savePNG("02_dungeon_buffs")
+}

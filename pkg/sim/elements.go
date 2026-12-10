@@ -60,10 +60,20 @@ func (w *World) rollCrit(critChance float64) bool {
 }
 
 func (p *playerState) critChance() float64 {
-	if p.profile == nil {
-		return 0.15
+	base := 0.15
+	if p.profile != nil {
+		base = p.profile.StatBonuses().TotalCritChance()
 	}
-	return p.profile.StatBonuses().TotalCritChance()
+	if p.sheet != nil {
+		base += p.sheet.Value("crit_bonus")
+	}
+	if base < 0.05 {
+		base = 0.05
+	}
+	if base > 0.90 {
+		base = 0.90
+	}
+	return base
 }
 
 func (p *playerState) reactionMultiplier() float64 {
@@ -74,10 +84,19 @@ func (p *playerState) reactionMultiplier() float64 {
 }
 
 func (p *playerState) healMultiplier() float64 {
-	if p.profile == nil {
-		return 1.0
+	mult := 1.0
+	if p.profile != nil {
+		mult = p.profile.StatBonuses().HealMultiplier()
 	}
-	return p.profile.StatBonuses().HealMultiplier()
+	if p.sheet != nil {
+		if hm := p.sheet.Value("heal_mult"); hm > 0 {
+			mult *= hm
+		}
+		if p.sheet.HasTag("status.buff.feast") {
+			mult *= 1.10
+		}
+	}
+	return mult
 }
 
 func (p *playerState) skillRankMultiplier(skillID string) float64 {

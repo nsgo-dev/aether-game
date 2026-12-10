@@ -16,6 +16,21 @@ items:
     description: Restores 50% of maximum mana immediately.
     maxStack: 20
     tags: [consumable, potion]
+  - id: elixir-fury
+    name: Elixir of Fury
+    description: Grants +18% damage and +8% critical strike chance for 5 minutes.
+    maxStack: 20
+    tags: [consumable, potion, rare]
+  - id: elixir-aegis
+    name: Elixir of Aegis
+    description: Reduces damage taken by 15% and increases movement speed by 12% for 5 minutes.
+    maxStack: 20
+    tags: [consumable, potion, rare]
+  - id: feast-starlight
+    name: Starlight Feast
+    description: Restores 8 health per second and grants +10% damage & healing for 5 minutes.
+    maxStack: 20
+    tags: [consumable, food, epic]
 
   # Weapons
   - id: skyward-blade

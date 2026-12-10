@@ -258,10 +258,13 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		stream:            lootStream,
 	}
 
-	// Starter adventurer supply kit: 2 Health Potions, 2 Mana Potions, and real
+	// Starter adventurer supply kit: potions, combat buff elixirs/feast, and real
 	// starter WoW paperdoll gear (all unequippable into the 48-slot bag!).
 	_, _ = p.Bag.Add("health-potion", 2)
 	_, _ = p.Bag.Add("mana-potion", 2)
+	_, _ = p.Bag.Add("elixir-fury", 2)
+	_, _ = p.Bag.Add("elixir-aegis", 2)
+	_, _ = p.Bag.Add("feast-starlight", 2)
 	starterEquip := []string{
 		"starter-blade",
 		"starter-cuirass",

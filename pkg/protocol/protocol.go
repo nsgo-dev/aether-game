@@ -78,7 +78,45 @@ const (
 	CmdFriendAction    uint8 = 25 // Arg = FriendAct* sub-action (gift/claim/remove/block/accept/decline/gift-all)
 	CmdPartyAction     uint8 = 26 // Arg = PartyAct* sub-action (create/join/leave/autofill/loot/ready/launch/recruit/kick/target)
 	CmdQueueAction     uint8 = 27 // Arg = packed join (0..83) or QueueActCancel/Accept/Decline
+	CmdCancelBuff      uint8 = 28 // Arg = Buff* kind to cancel a timed beneficial player buff
 )
+
+// Replicated Buff / Debuff kind identifiers carried in Snapshot.
+const (
+	BuffNone              uint8 = 0
+	BuffAegisShield       uint8 = 1  // 圣佑护盾 (-50% 承伤, +15% 移速)
+	BuffTauntResolve      uint8 = 2  // 战意咆哮 (+12% 移速, +10% 伤害)
+	BuffSanctuaryWard     uint8 = 3  // 圣殿庇护 (-28% 承伤)
+	BuffSanctuaryHoT      uint8 = 4  // 圣光回春 (每秒回血)
+	BuffArcaneSurge       uint8 = 5  // 奥术涌动 (+20% 伤害, +15% 移速, +6% 暴击)
+	BuffCelestialBastion  uint8 = 6  // 炽焰壁垒 (-38% 承伤, +12% 伤害)
+	BuffElixirFury        uint8 = 7  // 狂战合剂 (+18% 伤害, +8% 暴击)
+	BuffElixirAegis       uint8 = 8  // 磐石合剂 (-15% 承伤, +12% 移速)
+	BuffFeastStarlight    uint8 = 9  // 星辉盛宴 (+8/s 回血, +10% 伤害/治疗)
+	BuffSanctuaryBlessing uint8 = 10 // 神像赐福 (+10% 移速, +8% 治疗, -8% 承伤)
+	BuffPartyTrinity      uint8 = 11 // 铁三角共鸣 (常驻)
+	BuffGuildBlessing     uint8 = 12 // 公会守护 (常驻)
+	BuffFriendBond        uint8 = 13 // 好友羁绊 (常驻)
+
+	BuffAbyssalCurse uint8 = 128 // 深渊诅咒 (持续伤害, -12% 输出, 最高 2 层)
+	BuffSolarBurn    uint8 = 129 // 烈焰灼烧 (持续灼烧, 最高 3 层)
+	BuffBossExposed  uint8 = 130 // 破防易伤 (+30% 承伤)
+	BuffBossShielded uint8 = 131 // 晶柱护盾 (首领减伤护盾)
+
+	BuffFlagDebuff  uint8 = 1 << 0
+	BuffFlagPassive uint8 = 1 << 1
+
+	MaxPlayerBuffs = 12
+	MaxBossBuffs   = 8
+)
+
+// BuffView represents one active buff or debuff replicated in snapshots (5 bytes on wire).
+type BuffView struct {
+	Kind         uint8
+	Stacks       uint8
+	Flags        uint8
+	RemainingSec uint16
+}
 
 // Dungeon Finder / Random Dungeon Matchmaking constants for CmdQueueAction.
 const (
@@ -476,6 +514,7 @@ type BossSnapshot struct {
 	TelegraphZ        float32
 	TelegraphRadius   float32
 	TelegraphProgress float32
+	Buffs             []BuffView
 }
 
 // PlayerSnapshot describes one player's (or AI ally's) authoritative state in a room snapshot.
@@ -503,6 +542,7 @@ type PlayerSnapshot struct {
 	HealingDone   int32
 	Flags         uint8
 	GearVisual    uint16
+	Buffs         []BuffView
 }
 
 // CombatEvent is a short-lived visual/combat feedback event broadcast in recent snapshots.
@@ -879,6 +919,15 @@ func EncodeSnapshot(m Snapshot) []byte {
 	buf = appendF32(buf, b.TelegraphZ)
 	buf = appendF32(buf, b.TelegraphRadius)
 	buf = appendF32(buf, b.TelegraphProgress)
+	bossBuffs := b.Buffs
+	if len(bossBuffs) > MaxBossBuffs {
+		bossBuffs = bossBuffs[:MaxBossBuffs]
+	}
+	buf = append(buf, uint8(len(bossBuffs)))
+	for _, bf := range bossBuffs {
+		buf = append(buf, bf.Kind, bf.Stacks, bf.Flags)
+		buf = binary.LittleEndian.AppendUint16(buf, bf.RemainingSec)
+	}
 
 	adds := m.Adds
 	if len(adds) > MaxAdds {
@@ -930,6 +979,15 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.HealingDone))
 		buf = append(buf, p.Flags)
 		buf = binary.LittleEndian.AppendUint16(buf, p.GearVisual)
+		pBuffs := p.Buffs
+		if len(pBuffs) > MaxPlayerBuffs {
+			pBuffs = pBuffs[:MaxPlayerBuffs]
+		}
+		buf = append(buf, uint8(len(pBuffs)))
+		for _, bf := range pBuffs {
+			buf = append(buf, bf.Kind, bf.Stacks, bf.Flags)
+			buf = binary.LittleEndian.AppendUint16(buf, bf.RemainingSec)
+		}
 	}
 
 	buf = append(buf, uint8(len(events)))
@@ -1039,6 +1097,30 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 	}
 	if b.TelegraphProgress, err = r.readF32(); err != nil {
 		return Snapshot{}, err
+	}
+	bbCount, err := r.readU8()
+	if err != nil {
+		return Snapshot{}, err
+	}
+	if int(bbCount) > MaxBossBuffs {
+		return Snapshot{}, ErrLimitExceed
+	}
+	if bbCount > 0 {
+		b.Buffs = make([]BuffView, bbCount)
+		for i := range int(bbCount) {
+			if b.Buffs[i].Kind, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if b.Buffs[i].Stacks, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if b.Buffs[i].Flags, err = r.readU8(); err != nil {
+				return Snapshot{}, err
+			}
+			if b.Buffs[i].RemainingSec, err = r.readU16(); err != nil {
+				return Snapshot{}, err
+			}
+		}
 	}
 
 	addCount, err := r.readU8()
@@ -1227,6 +1309,30 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 		}
 		if p.GearVisual, err = r.readU16(); err != nil {
 			return Snapshot{}, err
+		}
+		pbCount, err := r.readU8()
+		if err != nil {
+			return Snapshot{}, err
+		}
+		if int(pbCount) > MaxPlayerBuffs {
+			return Snapshot{}, ErrLimitExceed
+		}
+		if pbCount > 0 {
+			p.Buffs = make([]BuffView, pbCount)
+			for i := range int(pbCount) {
+				if p.Buffs[i].Kind, err = r.readU8(); err != nil {
+					return Snapshot{}, err
+				}
+				if p.Buffs[i].Stacks, err = r.readU8(); err != nil {
+					return Snapshot{}, err
+				}
+				if p.Buffs[i].Flags, err = r.readU8(); err != nil {
+					return Snapshot{}, err
+				}
+				if p.Buffs[i].RemainingSec, err = r.readU16(); err != nil {
+					return Snapshot{}, err
+				}
+			}
 		}
 	}
 

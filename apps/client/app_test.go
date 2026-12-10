@@ -2317,3 +2317,92 @@ func TestRandomDungeonMatchmakingUIAndPartySync(t *testing.T) {
 		return vm.zone == protocol.ZoneDungeon && pv != nil && pv.HasTrinity && len(pv.Members) == 4 && len(vm.partyMembers) == 5
 	}, "accepting Random Dungeon Ready Check and entering Dungeon with 5-player Trinity squad")
 }
+
+func TestBuffSystemElixirsSkillsCancelAndHUD(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "BuffHero",
+			room:          "buff-sys-room",
+			classIdx:      0,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	hasBuff := func(kind uint8) bool {
+		vm := state.hud.Get()
+		if vm == nil {
+			return false
+		}
+		for _, bf := range vm.playerBuffs {
+			if bf.Kind == kind {
+				return true
+			}
+		}
+		return false
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1 && hasBuff(protocol.BuffFriendBond)
+	}, "initial profile with passive Friend Bond buff")
+
+	// 1. Drink starter elixirs & feast via CmdUseBagSlot -> all 3 timed buffs appear on HUD!
+	useBagItem := func(id string) {
+		t.Helper()
+		for _, bi := range state.profileSig.Get().Bag {
+			if bi.ItemID == id {
+				_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdUseBagSlot, Arg: bi.Slot})
+				return
+			}
+		}
+		t.Fatalf("starter item %q not found in bag", id)
+	}
+	useBagItem("elixir-fury")
+	useBagItem("elixir-aegis")
+	useBagItem("feast-starlight")
+	waitFor(func() bool {
+		return hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffElixirAegis) && hasBuff(protocol.BuffFeastStarlight)
+	}, "elixir and feast buffs synced to HUD")
+	app.Advance(time.Second / 30)
+	if app.Find("id:hud-player-buffs") == nil || app.Find("id:hud-buff-0") == nil || app.Find("id:hud-buff-2") == nil {
+		t.Fatal("expected player buff bar tiles on HUD")
+	}
+
+	// 2. Clicking the first timed buff tile (hud-buff-0 = BuffElixirFury) cancels it via CmdCancelBuff!
+	app.Press("id:hud-buff-0")
+	waitFor(func() bool {
+		return !hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffElixirAegis)
+	}, "cancelling BuffElixirFury by clicking HUD buff tile")
+
+	// 3. Join Guild + form Trinity Party -> passive Guild Blessing & Party Trinity auras appear!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActJoinPreset0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActAutoFill})
+	waitFor(func() bool {
+		return hasBuff(protocol.BuffGuildBlessing) && hasBuff(protocol.BuffPartyTrinity) && hasBuff(protocol.BuffElixirAegis)
+	}, "passive Guild + Trinity buffs appearing while timed elixir preserved")
+
+	// 4. Enter Dungeon & cast Aegis Ward (skill-btn-3) -> BuffAegisShield appears on Dungeon HUD!
+	state.enterSelectedDungeon(0, 0)
+	waitFor(func() bool {
+		return state.hud.Get().zone == protocol.ZoneDungeon
+	}, "entering Dungeon")
+	app.Press("id:skill-btn-3")
+	waitFor(func() bool {
+		return hasBuff(protocol.BuffAegisShield)
+	}, "BuffAegisShield appearing on Dungeon HUD after casting skill 3")
+}

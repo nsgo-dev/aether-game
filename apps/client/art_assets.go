@@ -96,9 +96,12 @@ func skillIconSource(classIdx uint8, slotIdx int) core.ImageSource {
 
 var itemIconFiles = map[string]string{
 	// Consumables & Currency
-	"health-potion": "icon_potion_hp.jpg",
-	"mana-potion":   "icon_potion_mp.jpg",
-	"aether-shard":  "icon_shard.jpg",
+	"health-potion":   "icon_potion_hp.jpg",
+	"mana-potion":     "icon_potion_mp.jpg",
+	"elixir-fury":     "icon_potion_hp.jpg",
+	"elixir-aegis":    "icon_potion_mp.jpg",
+	"feast-starlight": "icon_shard.jpg",
+	"aether-shard":    "icon_shard.jpg",
 
 	// Weapons (10 unique)
 	"starter-blade":       "item_starter_blade.jpg",

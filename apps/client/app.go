@@ -114,6 +114,8 @@ type hudViewModel struct {
 	shielded          bool
 	cursed            bool
 	gliding           bool
+	playerBuffs       []protocol.BuffView
+	bossBuffs         []protocol.BuffView
 }
 
 type chatLineItem struct {
@@ -173,6 +175,7 @@ type clientApp struct {
 	bagShowPouches  *core.Signal[bool]
 	selectedBagSlot *core.Signal[int]
 	hoveredItem     *core.Signal[itemHoverTarget]
+	hoveredBuff     *core.Signal[buffHoverTarget]
 	tooltipHeight   *core.Signal[core.Points]
 	viewportSize    core.Size
 	questOpen       *core.Signal[bool]
@@ -461,6 +464,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		bagShowPouches:  core.NewSignal(cx, false),
 		selectedBagSlot: core.NewSignal(cx, 0),
 		hoveredItem:     core.NewSignal(cx, itemHoverTarget{}),
+		hoveredBuff:     core.NewSignal(cx, buffHoverTarget{}),
 		tooltipHeight:   core.NewSignal(cx, core.Points(160)),
 		viewportSize:    core.Size{Width: windowWidth, Height: windowHeight},
 		questOpen:       core.NewSignal(cx, false),
@@ -694,6 +698,7 @@ func (a *clientApp) closeAllModals() {
 	a.settingsOpen.Set(false)
 	a.weatherMenuOpen.Set(false)
 	a.hoveredItem.Set(itemHoverTarget{})
+	a.hoveredBuff.Set(buffHoverTarget{})
 	a.dlgState.Set(&dialogueViewState{open: false})
 }
 
@@ -1463,7 +1468,9 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.shielded != b.shielded ||
 		a.cursed != b.cursed ||
 		a.gliding != b.gliding ||
-		len(a.partyMembers) != len(b.partyMembers) {
+		len(a.partyMembers) != len(b.partyMembers) ||
+		len(a.playerBuffs) != len(b.playerBuffs) ||
+		len(a.bossBuffs) != len(b.bossBuffs) {
 		return false
 	}
 	for i := range a.cooldowns {
@@ -1473,6 +1480,16 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 	}
 	for i := range a.partyMembers {
 		if a.partyMembers[i] != b.partyMembers[i] {
+			return false
+		}
+	}
+	for i := range a.playerBuffs {
+		if a.playerBuffs[i] != b.playerBuffs[i] {
+			return false
+		}
+	}
+	for i := range a.bossBuffs {
+		if a.bossBuffs[i] != b.bossBuffs[i] {
 			return false
 		}
 	}
@@ -1651,6 +1668,10 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	}
 
 	vm.partyMembers = make([]partyMemberVM, 0, len(snap.Players))
+	if len(snap.Boss.Buffs) > 0 {
+		vm.bossBuffs = make([]protocol.BuffView, len(snap.Boss.Buffs))
+		copy(vm.bossBuffs, snap.Boss.Buffs)
+	}
 	var totalDmg, totalHeal int32
 	var topThreat int32 = -1
 	var localTargetID uint32
@@ -1706,6 +1727,10 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.shielded = p.Flags&protocol.PlayerFlagShielded != 0
 			vm.cursed = p.Flags&protocol.PlayerFlagCursed != 0
 			vm.gliding = p.Flags&protocol.PlayerFlagGliding != 0
+			if len(p.Buffs) > 0 {
+				vm.playerBuffs = make([]protocol.BuffView, len(p.Buffs))
+				copy(vm.playerBuffs, p.Buffs)
+			}
 
 			if snap.Zone == protocol.ZoneHub {
 				// Check proximity to any of the 4 Sanctuary Town NPCs.
@@ -2200,6 +2225,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				Then: func(*core.Scope) core.Node { return a.dialogueOverlay() },
 			},
 			a.itemTooltipOverlay(),
+			a.buffTooltipOverlay(),
 		},
 	}
 	return root

@@ -473,3 +473,44 @@ func TestDungeonQueueProtocolRoundTrip(t *testing.T) {
 		t.Fatalf("Queue round-trip mismatch: %+v", got.Queue)
 	}
 }
+
+func TestSnapshotBuffViewRoundTrip(t *testing.T) {
+	want := protocol.Snapshot{
+		RoomID: 7,
+		Tick:   123,
+		Zone:   protocol.ZoneDungeon,
+		Boss: protocol.BossSnapshot{
+			EntityID: 1,
+			HP:       800,
+			MaxHP:    1000,
+			Buffs: []protocol.BuffView{
+				{Kind: protocol.BuffBossExposed, Stacks: 1, Flags: protocol.BuffFlagDebuff, RemainingSec: 4},
+				{Kind: protocol.BuffSolarBurn, Stacks: 3, Flags: protocol.BuffFlagDebuff, RemainingSec: 5},
+			},
+		},
+		Players: []protocol.PlayerSnapshot{
+			{
+				PeerID: 1,
+				Name:   "星澜",
+				HP:     500,
+				MaxHP:  600,
+				Buffs: []protocol.BuffView{
+					{Kind: protocol.BuffElixirFury, Stacks: 1, Flags: 0, RemainingSec: 295},
+					{Kind: protocol.BuffPartyTrinity, Stacks: 1, Flags: protocol.BuffFlagPassive, RemainingSec: 0},
+					{Kind: protocol.BuffAbyssalCurse, Stacks: 2, Flags: protocol.BuffFlagDebuff, RemainingSec: 7},
+				},
+			},
+		},
+	}
+	wire := protocol.EncodeSnapshot(want)
+	got, err := protocol.DecodeSnapshot(wire)
+	if err != nil {
+		t.Fatalf("DecodeSnapshot: %v", err)
+	}
+	if len(got.Boss.Buffs) != 2 || got.Boss.Buffs[1].Kind != protocol.BuffSolarBurn || got.Boss.Buffs[1].Stacks != 3 {
+		t.Fatalf("Boss.Buffs mismatch: %+v", got.Boss.Buffs)
+	}
+	if len(got.Players) != 1 || len(got.Players[0].Buffs) != 3 || got.Players[0].Buffs[0].RemainingSec != 295 || got.Players[0].Buffs[2].Stacks != 2 {
+		t.Fatalf("Player.Buffs mismatch: %+v", got.Players[0].Buffs)
+	}
+}

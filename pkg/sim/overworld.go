@@ -126,6 +126,13 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 							Label:      notice,
 						})
 					}
+					if wp.IsStatue && !p.sheet.HasTag("status.buff.blessing") {
+						if w.applyNamedBuff(p, "statue:"+wp.ID, "sanctuary-blessing") {
+							_ = p.sheet.SetBase("health", p.maxHealth)
+							_ = p.sheet.SetBase("mana", p.maxMana)
+							w.markProfileDirty(p.peerID, "Blessed by Statue: 神像赐福 (+10% 移速, -8% 承伤)")
+						}
+					}
 				}
 			}
 			// Auto-collect floating Anemoculi (+10 permanent Max Stamina each).

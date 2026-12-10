@@ -17,6 +17,18 @@ stats:
     base: 1.0
     min: 0.25
     max: 3.0
+  - name: damage_mult
+    base: 1.0
+    min: 0.25
+    max: 3.0
+  - name: heal_mult
+    base: 1.0
+    min: 0.25
+    max: 3.0
+  - name: crit_bonus
+    base: 0.0
+    min: -0.5
+    max: 0.60
 effects:
   - name: shield-slam-dmg
     kind: instant
@@ -89,6 +101,9 @@ effects:
       - stat: move_speed
         op: mul
         value: 1.12
+      - stat: damage_mult
+        op: mul
+        value: 1.10
   - name: holy-mend-heal
     kind: instant
     modifiers:
@@ -129,6 +144,12 @@ effects:
       - stat: move_speed
         op: mul
         value: 1.15
+      - stat: damage_mult
+        op: mul
+        value: 1.20
+      - stat: crit_bonus
+        op: add
+        value: 0.06
   - name: abyssal-curse
     kind: timed
     steps: 240
@@ -177,6 +198,9 @@ effects:
       - stat: damage_taken
         op: mul
         value: 0.62
+      - stat: damage_mult
+        op: mul
+        value: 1.12
   - name: radiant-bloom-dmg
     kind: instant
     modifiers:
@@ -207,3 +231,68 @@ effects:
       - stat: health
         op: add
         value: -148
+  - name: elixir-fury-buff
+    kind: timed
+    steps: 9000
+    grantTags:
+      - status.buff.elixir.fury
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: damage_mult
+        op: mul
+        value: 1.18
+      - stat: crit_bonus
+        op: add
+        value: 0.08
+  - name: elixir-aegis-buff
+    kind: timed
+    steps: 9000
+    grantTags:
+      - status.buff.elixir.aegis
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: damage_taken
+        op: mul
+        value: 0.85
+      - stat: move_speed
+        op: mul
+        value: 1.12
+  - name: feast-starlight-buff
+    kind: timed
+    steps: 9000
+    period: 30
+    grantTags:
+      - status.buff.feast
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: health
+        op: add
+        value: 8
+  - name: sanctuary-blessing
+    kind: timed
+    steps: 18000
+    grantTags:
+      - status.buff.blessing
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: move_speed
+        op: mul
+        value: 1.10
+      - stat: heal_mult
+        op: mul
+        value: 1.08
+      - stat: damage_taken
+        op: mul
+        value: 0.92

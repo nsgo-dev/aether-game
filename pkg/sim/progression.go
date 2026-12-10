@@ -155,6 +155,48 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				w.persistProfile(p)
 				w.markProfileDirty(p.peerID, "Used Mana Potion")
 			}
+		case "elixir-fury":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				w.applyNamedBuff(p, "item:elixir-fury", "elixir-fury-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "Activated buff: 狂战合剂 (+18% 伤害, +8% 暴击)")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "狂战合剂",
+				})
+			}
+		case "elixir-aegis":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				w.applyNamedBuff(p, "item:elixir-aegis", "elixir-aegis-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "Activated buff: 磐石合剂 (-15% 承伤, +12% 移速)")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "磐石合剂",
+				})
+			}
+		case "feast-starlight":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				w.applyNamedBuff(p, "item:feast-starlight", "feast-starlight-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "Activated buff: 星辉盛宴 (+8/s 回血, +10% 攻疗)")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "星辉盛宴",
+				})
+			}
 		default:
 			w.markProfileDirty(p.peerID, "Open Forge tab to craft")
 		}
@@ -673,6 +715,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdQueueAction:
 		w.handleQueueAction(p, cmd.Arg)
+
+	case protocol.CmdCancelBuff:
+		w.cancelPlayerBuff(p, cmd.Arg)
 	}
 }
 
@@ -944,6 +989,7 @@ func (w *World) applyProfileStats(p *playerState, refill bool) {
 	}
 	_ = sheet.SetBase("health", curHP)
 	_ = sheet.SetBase("mana", curMP)
+	w.preserveTimedEffects(p.sheet, sheet)
 	p.sheet = sheet
 	if p.caster != nil {
 		p.caster.Sheet = sheet
@@ -1209,8 +1255,20 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 }
 
 func (p *playerState) damageMultiplier() float64 {
-	if p.profile == nil {
-		return 1.0
+	mult := 1.0
+	if p.profile != nil {
+		mult = p.profile.StatBonuses().DamageMultiplier()
 	}
-	return p.profile.StatBonuses().DamageMultiplier()
+	if p.sheet != nil {
+		if dm := p.sheet.Value("damage_mult"); dm > 0 {
+			mult *= dm
+		}
+		if p.sheet.HasTag("status.buff.feast") {
+			mult *= 1.10
+		}
+		if p.sheet.HasTag("status.debuff.curse") {
+			mult *= 0.88
+		}
+	}
+	return mult
 }

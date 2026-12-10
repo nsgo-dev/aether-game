@@ -266,6 +266,9 @@ func newCombatSheet(maxHP, maxMana, moveSpeed float64) (*stats.Sheet, error) {
 		stats.Def{Name: "mana", Base: maxMana, Min: stats.Float(0), Max: stats.Float(maxMana)},
 		stats.Def{Name: "move_speed", Base: moveSpeed, Min: stats.Float(1), Max: stats.Float(20)},
 		stats.Def{Name: "damage_taken", Base: 1.0, Min: stats.Float(0.25), Max: stats.Float(3.0)},
+		stats.Def{Name: "damage_mult", Base: 1.0, Min: stats.Float(0.25), Max: stats.Float(3.0)},
+		stats.Def{Name: "heal_mult", Base: 1.0, Min: stats.Float(0.25), Max: stats.Float(3.0)},
+		stats.Def{Name: "crit_bonus", Base: 0.0, Min: stats.Float(-0.5), Max: stats.Float(0.60)},
 	)
 }
 
@@ -1775,6 +1778,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			HealingDone:  p.healingDone,
 			Flags:        flags,
 			GearVisual:   gearVis,
+			Buffs:        w.collectPlayerBuffs(p),
 		})
 	}
 
@@ -1902,6 +1906,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			TelegraphZ:        w.boss.telegraphZ,
 			TelegraphRadius:   telegraphRadius,
 			TelegraphProgress: bossCastProg,
+			Buffs:             w.collectBossBuffs(),
 		},
 		Adds:    adds,
 		Players: players,
