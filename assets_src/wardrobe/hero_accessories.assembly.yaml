@@ -23,6 +23,7 @@ parts:
     transferSkinFrom: hero
   - id: back_wings
     cad: gear_back_wings.cad.yaml
+    pos: [0, 0, 0.032]
     transferSkinFrom: hero
   - id: back_bow
     cad: gear_back_bow.cad.yaml

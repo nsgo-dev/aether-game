@@ -7,6 +7,7 @@ import (
 	"image/draw"
 	"math"
 	"strings"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -215,13 +216,17 @@ func loadKilnSkinnedParts(raw []byte, base *VRMAvatar, sanitizeAccessories bool)
 				}
 			}
 
+			albedo := getMatImage(prim.Material)
+			if sanitizeAccessories && albedo == nil {
+				albedo = BuildAccessoryAlbedoTexture(partName, slot, tint)
+			}
 			parts = append(parts, KilnWardrobePart{
 				Name:    partName,
 				Slot:    slot,
 				Tint:    tint,
 				Variant: variant,
 				Mesh:    sm,
-				Albedo:  getMatImage(prim.Material),
+				Albedo:  albedo,
 			})
 		}
 	}
@@ -488,80 +493,91 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 
 	// Desired weapon axis (+Y in model space: hilt -> blade tip / staff orb), tight palm nudge in
 	// Idle world space (X < 0 is outward right of hero, Z > 0 is forward), and model-Y grip shift.
+	// All Kiln CAD weapons are authored at 1:1 anime meter scale with grip centered at (0,0,0) and
+	// cutting edge / recurve bow belly on +X (handbow barrel on +Z).
 	var worldAxis math3d.Vec3
 	var worldOffset math3d.Vec3
 	var modelYShift float32
-	weapScale := float32(0.44)
+	weapScale := float32(0.96)
 	switch kind {
 	case "staff":
 		// Upright staff held squarely in palm, gently forward-outward to clear wide skirt & pauldron.
 		worldAxis = math3d.Vec3{X: 0.04, Y: 0.97, Z: 0.24}.Norm()
-		worldOffset = math3d.Vec3{X: -0.028, Y: 0.000, Z: 0.022}
-		modelYShift = 0.26
-		weapScale = 0.48
+		worldOffset = math3d.Vec3{X: -0.028, Y: 0.000, Z: 0.024}
+		modelYShift = 0.16
+		weapScale = 0.94
 	case "wand":
 		// Compact magical wand held gracefully upward-forward right inside the palm.
 		worldAxis = math3d.Vec3{X: -0.20, Y: 0.88, Z: 0.42}.Norm()
 		worldOffset = math3d.Vec3{X: -0.016, Y: 0.000, Z: 0.014}
-		modelYShift = 0.04
-		weapScale = 0.50
+		modelYShift = 0.02
+		weapScale = 0.94
 	case "axe1h":
-		// Sleek single-handed battleaxe hanging gracefully downward-outward in the palm.
+		// Single-handed crescent battleaxe hanging gracefully downward-outward with blade strictly forward.
 		worldAxis = math3d.Vec3{X: -0.36, Y: -0.84, Z: 0.41}.Norm()
-		worldOffset = math3d.Vec3{X: -0.018, Y: 0.000, Z: 0.014}
-		modelYShift = 0.04
-		weapScale = 0.36
+		worldOffset = math3d.Vec3{X: -0.018, Y: 0.000, Z: 0.016}
+		modelYShift = 0.02
+		weapScale = 0.96
 	case "hammer":
-		// Refined anime-proportioned twin battleaxe hanging cleanly downward-outward from the palm.
+		// Paladin warhammer hanging cleanly downward-outward from the palm.
 		worldAxis = math3d.Vec3{X: -0.38, Y: -0.82, Z: 0.43}.Norm()
-		worldOffset = math3d.Vec3{X: -0.020, Y: 0.000, Z: 0.016}
-		modelYShift = 0.06
-		weapScale = 0.33
-	case "bow", "handbow":
-		// KayKit crossbows extend forward along model +Z and bow limbs along model ±X.
-		weapScale = 0.34
-		worldOffset = math3d.Vec3{X: -0.026, Y: 0.004, Z: 0.024}
-		if kind == "handbow" {
-			weapScale = 0.38
-			worldOffset = math3d.Vec3{X: -0.020, Y: 0.004, Z: 0.020}
-		}
+		worldOffset = math3d.Vec3{X: -0.022, Y: 0.000, Z: 0.018}
+		modelYShift = 0.02
+		weapScale = 0.94
+	case "bow":
+		// Vertical silverwing recurve bow: limbs along ±Y, arched belly on +X (forward), bowstring on -X.
+		worldAxis = math3d.Vec3{X: -0.18, Y: 0.94, Z: 0.29}.Norm()
+		worldOffset = math3d.Vec3{X: -0.040, Y: 0.010, Z: 0.032}
+		modelYShift = 0.0
+		weapScale = 0.92
+	case "handbow":
+		// Compact gilded hand crossbow: barrel along model +Z, bow limbs along model ±X.
+		weapScale = 0.92
+		worldOffset = math3d.Vec3{X: -0.032, Y: 0.012, Z: 0.028}
 		worldAxis = math3d.Vec3{X: -0.28, Y: -0.36, Z: 0.89}.Norm()
 	case "sword":
 		// One-handed knight sword angled gracefully downward-outward from the palm.
 		worldAxis = math3d.Vec3{X: -0.36, Y: -0.84, Z: 0.41}.Norm()
-		worldOffset = math3d.Vec3{X: -0.016, Y: 0.000, Z: 0.012}
-		modelYShift = 0.04
-		weapScale = 0.44
+		worldOffset = math3d.Vec3{X: -0.016, Y: 0.000, Z: 0.014}
+		modelYShift = 0.02
+		weapScale = 0.96
 	case "dagger":
 		worldAxis = math3d.Vec3{X: -0.34, Y: -0.84, Z: 0.42}.Norm()
 		worldOffset = math3d.Vec3{X: -0.014, Y: 0.000, Z: 0.012}
-		modelYShift = 0.02
-		weapScale = 0.34
-	default:
-		// Greatswords / claymores (astral, frost): sleek downward-outward anime knight stance.
+		modelYShift = 0.00
+		weapScale = 0.94
+	case "astral":
+		// Starfall greatsword: majestic downward-outward anime knight stance.
 		worldAxis = math3d.Vec3{X: -0.38, Y: -0.82, Z: 0.43}.Norm()
 		worldOffset = math3d.Vec3{X: -0.020, Y: 0.000, Z: 0.016}
-		modelYShift = 0.06
-		weapScale = 0.44
+		modelYShift = 0.02
+		weapScale = 0.84
+	default:
+		// Frost runeblade and default longswords.
+		worldAxis = math3d.Vec3{X: -0.38, Y: -0.82, Z: 0.43}.Norm()
+		worldOffset = math3d.Vec3{X: -0.018, Y: 0.000, Z: 0.016}
+		modelYShift = 0.02
+		weapScale = 0.96
 	}
 	scale *= weapScale
 
 	var worldX, worldY, worldZ math3d.Vec3
-	if kind == "bow" || kind == "handbow" {
+	if kind == "handbow" {
 		// Crossbow barrel points along model +Z, bow arms along model ±X (tilted slightly to clear dress).
 		worldZ = worldAxis
 		upRef := math3d.Vec3{X: -0.24, Y: 0.97, Z: 0}.Norm()
 		worldX = upRef.Cross(worldZ).Norm()
 		worldY = worldZ.Cross(worldX).Norm()
 	} else {
-		// Orient model +Z (flat face of sword/axe) outward (-X) so model +X (wide crossguard & axe blade)
-		// lies parallel to the hero's sagittal forward-vertical plane instead of stabbing inward into the skirt!
+		// Project world +Z perpendicular to worldY so model +X (axe cutting edge, recurve bow belly,
+		// wide crossguard) ALWAYS points strictly FORWARD (+Z) whether worldY points up or down,
+		// keeping a strictly right-handed basis (worldZ = worldX × worldY, det = +1).
 		worldY = worldAxis
-		outward := math3d.Vec3{X: -1, Y: 0, Z: 0}
-		if math.Abs(float64(worldY.Dot(outward))) > 0.90 {
-			outward = math3d.Vec3{X: 0, Y: 0, Z: 1}
+		fwdRef := math3d.Vec3{X: 0, Y: 0, Z: 1}
+		if math.Abs(float64(worldY.Dot(fwdRef))) > 0.95 {
+			fwdRef = math3d.Vec3{X: 0, Y: 1, Z: 0}
 		}
-		worldX = worldY.Cross(outward).Norm()
+		worldX = fwdRef.Sub(worldY.Scale(fwdRef.Dot(worldY))).Norm()
 		worldZ = worldX.Cross(worldY).Norm()
 	}
 
@@ -655,13 +671,7 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 				col = [3]float32{linearToSRGB01(bf.X), linearToSRGB01(bf.Y), linearToSRGB01(bf.Z)}
 			}
 			if albedo == nil {
-				nrgba := BuildWeaponAlbedoTexture(mesh.Name)
-				albedo = image.NewRGBA(nrgba.Bounds())
-				draw.Draw(albedo, albedo.Bounds(), nrgba, nrgba.Bounds().Min, draw.Src)
-			}
-			// Apply subtle frost-crystal or astral-gold tint accents when frost/astral shares blade geometry
-			if kind == "frost" {
-				col = [3]float32{0.78, 0.92, 1.0}
+				albedo = BuildWeaponAlbedoRGBA(mesh.Name)
 			}
 			out = append(out, KilnWeaponPart{
 				Name:      mesh.Name,
@@ -712,23 +722,23 @@ func LoadKilnOffhandGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponP
 	switch kind {
 	case "grimoire":
 		// Open floating catalyst/grimoire hovering cleanly beside & slightly above the left palm.
-		offScale = 0.31 * scale
+		offScale = 1.00 * scale
 		offset = math3d.Vec3{X: 0.132, Y: 0.125, Z: 0.088}
 		rot = math3d.RotateY(0.45).Mul(math3d.RotateX(0.48)).Mul(math3d.RotateZ(-0.16))
 	case "codex":
 		// Closed gilded spellbook hovering gracefully beside the left palm.
-		offScale = 0.36 * scale
+		offScale = 1.02 * scale
 		offset = math3d.Vec3{X: 0.125, Y: 0.115, Z: 0.085}
 		rot = math3d.RotateY(0.65).Mul(math3d.RotateX(0.32)).Mul(math3d.RotateZ(-0.22))
 	case "badge", "spikes", "square":
 		// Ornate radiant kite / spiked / royal tower shield held crisply on outer left hand.
-		offScale = 0.33 * scale
-		offset = math3d.Vec3{X: 0.098, Y: 0.020, Z: 0.042}
+		offScale = 0.96 * scale
+		offset = math3d.Vec3{X: 0.095, Y: 0.020, Z: 0.042}
 		rot = math3d.RotateY(0.72).Mul(math3d.RotateX(-0.08)).Mul(math3d.RotateZ(0.06))
 	default:
 		// Round buckler shield (round, barbarian) held on the outer left hand facing outward-front.
-		offScale = 0.34 * scale
-		offset = math3d.Vec3{X: 0.092, Y: 0.020, Z: 0.038}
+		offScale = 0.98 * scale
+		offset = math3d.Vec3{X: 0.090, Y: 0.020, Z: 0.038}
 		rot = math3d.RotateY(0.72).Mul(math3d.RotateX(-0.08)).Mul(math3d.RotateZ(0.06))
 	}
 
@@ -813,9 +823,7 @@ func LoadKilnOffhandGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponP
 				col = [3]float32{linearToSRGB01(bf.X), linearToSRGB01(bf.Y), linearToSRGB01(bf.Z)}
 			}
 			if albedo == nil {
-				nrgba := BuildWeaponAlbedoTexture(mesh.Name)
-				albedo = image.NewRGBA(nrgba.Bounds())
-				draw.Draw(albedo, albedo.Bounds(), nrgba, nrgba.Bounds().Min, draw.Src)
+				albedo = BuildWeaponAlbedoRGBA(mesh.Name)
 			}
 			out = append(out, KilnWeaponPart{
 				Name:      mesh.Name,
@@ -916,70 +924,196 @@ func BuildStudioPedestalTexture() *image.NRGBA {
 	return img
 }
 
-// BuildWeaponAlbedoTexture synthesizes a crisp 256x256 Genshin-style painterly
-// weapon surface texture (brushed blade steel with arcane fuller glow, engraved gold
-// filigree, diamond-wrapped leather grip, or crystalline caustic facets) multiplied
-// cleanly by each weapon submesh's base color tint.
-func BuildWeaponAlbedoTexture(partName string) *image.NRGBA {
-	const size = 256
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	l := strings.ToLower(partName)
+var (
+	painterlyTexMu      sync.Mutex
+	weaponTexNRGBACache = make(map[string]*image.NRGBA)
+	weaponTexRGBACache  = make(map[string]*image.RGBA)
+	accTexRGBACache     = make(map[string]*image.RGBA)
+)
 
-	isGem := strings.Contains(l, "gem") || strings.Contains(l, "orb") || strings.Contains(l, "crystal") || strings.Contains(l, "string")
-	isGrip := strings.Contains(l, "haft") || strings.Contains(l, "grip") || strings.Contains(l, "shaft") || strings.Contains(l, "riser")
-	isGold := strings.Contains(l, "guard") || strings.Contains(l, "pommel") || strings.Contains(l, "collar") || strings.Contains(l, "band") || strings.Contains(l, "wing") || strings.Contains(l, "crescent") || strings.Contains(l, "bow")
+func classifyWeaponTextureArchetype(partName string) string {
+	l := strings.ToLower(partName)
+	switch {
+	case strings.Contains(l, "page"):
+		return "page"
+	case strings.Contains(l, "cover"):
+		return "cover"
+	case strings.Contains(l, "shield"):
+		return "shield"
+	case strings.Contains(l, "gem") || strings.Contains(l, "orb") || strings.Contains(l, "crystal") || strings.Contains(l, "string") || strings.Contains(l, "star"):
+		return "gem"
+	case strings.Contains(l, "haft") || strings.Contains(l, "grip") || strings.Contains(l, "shaft") || strings.Contains(l, "riser") || strings.Contains(l, "stock"):
+		return "grip"
+	case strings.Contains(l, "wing"):
+		return "wing"
+	case strings.Contains(l, "guard") || strings.Contains(l, "pommel") || strings.Contains(l, "collar") || strings.Contains(l, "band") || strings.Contains(l, "crescent") || strings.Contains(l, "bow") || strings.Contains(l, "frame") || strings.Contains(l, "clasp") || strings.Contains(l, "trim") || strings.Contains(l, "vine") || strings.Contains(l, "cross"):
+		return "gold"
+	default:
+		return "blade"
+	}
+}
+
+// BuildWeaponAlbedoRGBA returns a cached 512x512 RGBA painterly texture shared by
+// weapon and offhand submeshes of the same material archetype so GPU uploads dedupe.
+func BuildWeaponAlbedoRGBA(partName string) *image.RGBA {
+	arch := classifyWeaponTextureArchetype(partName)
+	painterlyTexMu.Lock()
+	if cached, ok := weaponTexRGBACache[arch]; ok {
+		painterlyTexMu.Unlock()
+		return cached
+	}
+	painterlyTexMu.Unlock()
+
+	nrgba := BuildWeaponAlbedoTexture(partName)
+	rgba := image.NewRGBA(nrgba.Bounds())
+	draw.Draw(rgba, rgba.Bounds(), nrgba, nrgba.Bounds().Min, draw.Src)
+
+	painterlyTexMu.Lock()
+	weaponTexRGBACache[arch] = rgba
+	painterlyTexMu.Unlock()
+	return rgba
+}
+
+// BuildWeaponAlbedoTexture synthesizes a crisp 512x512 Genshin-style painterly
+// weapon/offhand surface texture (brushed blade steel with arcane fuller glow,
+// engraved gold filigree, enameled shield sunburst, parchment spell-circle pages,
+// embossed grimoire leather, diamond-wrapped leather grip, or crystalline caustic
+// facets) multiplied cleanly by each submesh's base color tint.
+func BuildWeaponAlbedoTexture(partName string) *image.NRGBA {
+	arch := classifyWeaponTextureArchetype(partName)
+	painterlyTexMu.Lock()
+	if cached, ok := weaponTexNRGBACache[arch]; ok {
+		painterlyTexMu.Unlock()
+		return cached
+	}
+	painterlyTexMu.Unlock()
+
+	const size = 512
+	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 
 	for y := range size {
 		v := float64(y) / float64(size-1)
 		for x := range size {
 			u := float64(x) / float64(size-1)
 			var r, g, b float64
-			switch {
-			case isGem:
+			switch arch {
+			case "page":
+				// Warm illuminated vellum parchment with glowing golden arcane circle & script lines
+				nx := (u - 0.5) * 2.0
+				ny := (v - 0.5) * 2.0
+				rad := math.Hypot(nx, ny)
+				ang := math.Atan2(ny, nx)
+				fiber := math.Sin(u*110.0+v*23.0)*0.018 + math.Cos(v*85.0-u*17.0)*0.018
+				vignette := 1.0 - 0.14*math.Min(1.0, rad*rad)
+				base := 0.94*vignette + fiber
+				r, g, b = base*1.02, base*0.99, base*0.92
+				// Concentric golden magic circle & 8-point star glyphs
+				if math.Abs(rad-0.68) < 0.022 || math.Abs(rad-0.46) < 0.016 {
+					r, g, b = 1.00, 0.88, 0.52
+				} else if rad < 0.68 && rad > 0.46 && math.Cos(ang*12.0) > 0.65 {
+					r, g, b = 0.98, 0.86, 0.55
+				} else if rad < 0.44 && math.Abs(math.Sin(ang*4.0)) < 0.045 {
+					r, g, b = 0.95, 0.82, 0.48
+				}
+				// Fine horizontal arcane script lines near top/bottom margins
+				if (v > 0.14 && v < 0.24) || (v > 0.76 && v < 0.86) {
+					line := math.Sin(v*180.0) * math.Sin(u*48.0+math.Floor(v*30.0))
+					if line > 0.45 && u > 0.12 && u < 0.88 {
+						r *= 0.80
+						g *= 0.76
+						b *= 0.68
+					}
+				}
+			case "cover":
+				// Royal embossed bookbinding leather with gilded border scrollwork & pebble grain
+				grain := math.Sin(u*190.0+math.Sin(v*60.0)*2.0)*0.028 + math.Cos(v*170.0+u*40.0)*0.022
+				bx := math.Min(u, 1.0-u)
+				by := math.Min(v, 1.0-v)
+				border := math.Min(bx, by)
+				lum := 0.88 + grain
+				r, g, b = lum*1.02, lum*0.98, lum*0.96
+				if border > 0.07 && border < 0.105 {
+					scroll := 0.06 * math.Sin((u+v)*90.0)
+					r, g, b = 1.02+scroll, 0.94+scroll, 0.76+scroll
+				} else if border < 0.04 {
+					r *= 0.84
+					g *= 0.82
+					b *= 0.82
+				}
+			case "shield":
+				// Brushed enameled shield face with subtle radial sunburst sheen & engraved perimeter flute
+				nx := (u - 0.5) * 2.0
+				ny := (v - 0.5) * 2.0
+				rad := math.Hypot(nx, ny)
+				ang := math.Atan2(ny, nx)
+				sunburst := 0.045 * math.Cos(ang*16.0) * math.Exp(-rad*1.1)
+				dome := 0.15 * (1.0 - math.Min(1.0, rad*rad*0.85))
+				brush := math.Sin(rad*140.0)*0.018 + math.Sin(u*95.0-v*75.0)*0.014
+				flute := 0.0
+				if math.Abs(rad-0.78) < 0.032 {
+					flute = 0.12
+				} else if math.Abs(rad-0.73) < 0.018 {
+					flute = -0.14
+				}
+				lum := 0.86 + dome + sunburst + brush + flute
+				r, g, b = lum*0.99, lum*1.00, lum*1.03
+			case "wing":
+				// Layered directional feather barbs with pearlescent sheen
+				barb := math.Sin(v*160.0+math.Sin(u*14.0)*3.5)*0.055 + math.Cos(u*36.0)*0.03
+				quill := 0.0
+				if math.Abs(u-0.5) < 0.035 {
+					quill = 0.10 * (1.0 - math.Abs(u-0.5)/0.035)
+				}
+				tipGlow := 0.10 * v
+				lum := 0.88 + barb + quill + tipGlow
+				r, g, b = lum*1.01, lum*1.00, lum*1.02
+			case "gem":
 				// Faceted crystal inner glow + caustic star highlight
 				dx := math.Abs(u - 0.5)
 				dy := math.Abs(v - 0.5)
-				facet := math.Sin((u+v)*18.0)*0.08 + math.Cos((u-v)*14.0)*0.08
-				core := 1.0 - math.Min(1.0, (dx+dy)*1.15)
-				lum := 0.80 + 0.28*core + facet
-				r, g, b = lum*0.96, lum*1.00, lum*1.04
-			case isGrip:
+				facet := math.Sin((u+v)*24.0)*0.09 + math.Cos((u-v)*20.0)*0.09
+				star := math.Exp(-math.Min(dx, dy)*26.0) * 0.22 * math.Exp(-(dx+dy)*2.5)
+				core := 1.0 - math.Min(1.0, (dx+dy)*1.10)
+				lum := 0.78 + 0.30*core + facet + star
+				r, g, b = lum*0.96, lum*1.01, lum*1.06
+			case "grip":
 				// Criss-cross leather wrap bands with warm stitching highlights
-				diag1 := math.Abs(math.Mod(u*6.0+v*10.0, 1.0) - 0.5)
-				diag2 := math.Abs(math.Mod(u*6.0-v*10.0+10.0, 1.0) - 0.5)
+				diag1 := math.Abs(math.Mod(u*7.0+v*12.0, 1.0) - 0.5)
+				diag2 := math.Abs(math.Mod(u*7.0-v*12.0+12.0, 1.0) - 0.5)
 				groove := 0.0
-				if diag1 < 0.07 || diag2 < 0.07 {
+				if diag1 < 0.065 || diag2 < 0.065 {
 					groove = -0.22
+				} else if diag1 < 0.10 || diag2 < 0.10 {
+					groove = 0.06
 				}
-				grain := math.Sin(v*95.0+u*13.0) * 0.03
+				grain := math.Sin(v*135.0+u*21.0)*0.028 + math.Cos(u*110.0-v*37.0)*0.018
 				lum := 0.90 + groove + grain
 				r, g, b = lum*1.02, lum*0.97, lum*0.93
-			case isGold:
+			case "gold":
 				// Brushed champagne-gold filigree with engraved floral wave & bevel sheen
-				wave := math.Sin(u*math.Pi*12.0)*math.Cos(v*math.Pi*6.0)*0.10 + math.Sin(v*math.Pi*24.0)*0.04
+				wave := math.Sin(u*math.Pi*16.0)*math.Cos(v*math.Pi*8.0)*0.09 + math.Sin(v*math.Pi*32.0)*0.04
+				brush := math.Sin(u*190.0+v*15.0) * 0.018
 				bevel := 0.14 * math.Sin(u*math.Pi)
-				lum := 0.88 + bevel + wave
-				r, g, b = lum*1.03, lum*0.99, lum*0.90
+				lum := 0.87 + bevel + wave + brush
+				r, g, b = lum*1.04, lum*0.99, lum*0.89
 			default:
-				// Brushed anime fantasy blade steel: bright beveled edge, dark fuller center, glowing etched runes!
+				// Brushed anime fantasy blade steel: bright beveled edge, dark fuller center, glowing etched runes
 				centerDist := math.Abs(u - 0.5)
-				edgeSheen := 0.18 * math.Pow(math.Min(1.0, centerDist*2.1), 1.6)
+				edgeSheen := 0.20 * math.Pow(math.Min(1.0, centerDist*2.1), 1.5)
 				fuller := 0.0
 				if centerDist < 0.085 {
 					fuller = -0.18 * (1.0 - centerDist/0.085)
 				}
-				// Subtle brushed metal grain along blade length
-				brush := math.Sin(u*140.0)*0.025 + math.Sin(v*32.0)*0.03
-				// Luminous carved arcane chevron runes along center spine
+				damascus := math.Sin(v*64.0+math.Sin(u*28.0)*2.4)*0.025 + math.Sin(u*180.0)*0.02
 				runeGlow := 0.0
 				if centerDist < 0.095 {
-					rv := math.Mod(v*9.0, 1.0)
+					rv := math.Mod(v*10.0, 1.0)
 					chev := math.Abs(rv - 0.5 - centerDist*2.4)
-					if chev < 0.06 {
+					if chev < 0.055 {
 						runeGlow = 0.30
 					}
 				}
-				lum := 0.84 + edgeSheen + fuller + brush
+				lum := 0.84 + edgeSheen + fuller + damascus
 				r = lum*0.97 + runeGlow*0.75
 				g = lum*0.99 + runeGlow*0.95
 				b = lum*1.03 + runeGlow*1.10
@@ -992,5 +1126,136 @@ func BuildWeaponAlbedoTexture(partName string) *image.NRGBA {
 			})
 		}
 	}
+
+	painterlyTexMu.Lock()
+	weaponTexNRGBACache[arch] = img
+	painterlyTexMu.Unlock()
 	return img
+}
+
+func classifyAccessoryTextureArchetype(partName string, slot WardrobeSlot, tint WardrobeTintRole) string {
+	l := strings.ToLower(partName)
+	switch {
+	case tint == TintGem:
+		return "acc_gem"
+	case strings.Contains(l, "wing") || strings.Contains(l, "feather"):
+		return "acc_feather"
+	case strings.Contains(l, "catear"):
+		return "acc_velvet"
+	case strings.Contains(l, "bow") || strings.Contains(l, "hairpin") || strings.Contains(l, "headband") || strings.Contains(l, "cape"):
+		if tint == TintTrim {
+			return "acc_gold"
+		}
+		return "acc_silk"
+	case tint == TintTrim || slot == SlotNeck || slot == SlotTabard:
+		return "acc_gold"
+	case slot == SlotWaist:
+		return "acc_leather"
+	default:
+		// Pauldrons, bracers, gauntlets, greaves: enameled knight plate with filigree trim
+		return "acc_armor"
+	}
+}
+
+// BuildAccessoryAlbedoTexture returns a cached 512x512 painterly RGBA surface
+// texture matched to each accessory's material archetype (feathers, satin ribbon,
+// plush velvet cat ears, engraved enamel armor plate, stitched belt leather,
+// faceted crystals, or brushed champagne gold filigree).
+func BuildAccessoryAlbedoTexture(partName string, slot WardrobeSlot, tint WardrobeTintRole) *image.RGBA {
+	arch := classifyAccessoryTextureArchetype(partName, slot, tint)
+	painterlyTexMu.Lock()
+	if cached, ok := accTexRGBACache[arch]; ok {
+		painterlyTexMu.Unlock()
+		return cached
+	}
+	painterlyTexMu.Unlock()
+
+	const size = 512
+	rgba := image.NewRGBA(image.Rect(0, 0, size, size))
+
+	for y := range size {
+		v := float64(y) / float64(size-1)
+		for x := range size {
+			u := float64(x) / float64(size-1)
+			var r, g, b float64
+			switch arch {
+			case "acc_gem":
+				dx := math.Abs(u - 0.5)
+				dy := math.Abs(v - 0.5)
+				facet := math.Sin((u+v)*26.0)*0.09 + math.Cos((u-v)*22.0)*0.09
+				star := math.Exp(-math.Min(dx, dy)*24.0) * 0.24 * math.Exp(-(dx+dy)*2.2)
+				core := 1.0 - math.Min(1.0, (dx+dy)*1.12)
+				lum := 0.80 + 0.28*core + facet + star
+				r, g, b = lum*0.97, lum*1.01, lum*1.06
+			case "acc_feather":
+				// Soft fine feather barbs & luminous pearl tip gradient
+				barb := math.Sin(v*170.0+math.Sin(u*16.0)*3.8)*0.06 + math.Cos(u*44.0+v*18.0)*0.025
+				quill := 0.0
+				if math.Abs(u-0.5) < 0.04 {
+					quill = 0.09 * (1.0 - math.Abs(u-0.5)/0.04)
+				}
+				lum := 0.89 + barb + quill + 0.08*math.Sin(v*math.Pi)
+				r, g, b = lum*1.01, lum*1.00, lum*1.03
+			case "acc_velvet":
+				// Plush fine velvet/fur grain with soft warm inner shading
+				fur := math.Sin(u*150.0+math.Sin(v*90.0)*2.0)*0.03 + math.Cos(v*180.0+u*35.0)*0.025
+				sheen := 0.10 * math.Sin(u*math.Pi) * math.Sin(v*math.Pi)
+				lum := 0.88 + sheen + fur
+				r, g, b = lum*1.02, lum*0.98, lum*1.00
+			case "acc_silk":
+				// Fine diagonal satin twill weave + delicate scalloped lace edge sheen
+				twill := math.Sin((u*180.0 + v*180.0)) * 0.022
+				fold := 0.09*math.Sin(u*math.Pi*4.0)*0.5 + 0.08*math.Sin(v*math.Pi)
+				lace := 0.0
+				if v < 0.12 || v > 0.88 {
+					if math.Sin(u*math.Pi*24.0) > 0.25 {
+						lace = 0.10
+					}
+				}
+				lum := 0.90 + twill + fold + lace
+				r, g, b = lum*1.02, lum*1.00, lum*1.01
+			case "acc_leather":
+				// Pebbled saddle leather with crisp parallel gold edge stitching
+				grain := math.Sin(u*175.0+math.Cos(v*120.0)*2.5)*0.032 + math.Cos(v*160.0)*0.022
+				lum := 0.88 + grain
+				r, g, b = lum*1.02, lum*0.97, lum*0.93
+				if (math.Abs(v-0.14) < 0.022 || math.Abs(v-0.86) < 0.022) && math.Sin(u*math.Pi*36.0) > 0.2 {
+					r, g, b = 1.04, 0.96, 0.78
+				}
+			case "acc_gold":
+				// Brushed champagne gold filigree with engraved scroll relief
+				wave := math.Sin(u*math.Pi*16.0)*math.Cos(v*math.Pi*8.0)*0.085 + math.Sin(v*math.Pi*28.0)*0.035
+				bevel := 0.12 * math.Sin(u*math.Pi)
+				brush := math.Sin(u*200.0) * 0.016
+				lum := 0.88 + bevel + wave + brush
+				r, g, b = lum*1.04, lum*0.99, lum*0.89
+			default:
+				// Enameled knight armor plate: smooth curved specular gradient + recessed filigree border
+				brush := math.Sin(u*150.0+v*24.0)*0.022 + math.Cos(v*95.0)*0.018
+				dome := 0.12 * math.Sin(u*math.Pi) * math.Sin(v*math.Pi)
+				bx := math.Min(u, 1.0-u)
+				by := math.Min(v, 1.0-v)
+				border := math.Min(bx, by)
+				filigree := 0.0
+				if border > 0.06 && border < 0.10 {
+					filigree = 0.11 + 0.04*math.Sin((u+v)*80.0)
+				} else if border >= 0.10 && border < 0.12 {
+					filigree = -0.10
+				}
+				lum := 0.87 + dome + brush + filigree
+				r, g, b = lum*0.99, lum*1.00, lum*1.03
+			}
+			rgba.SetRGBA(x, y, color.RGBA{
+				R: uint8(clamp01(float32(r)) * 255),
+				G: uint8(clamp01(float32(g)) * 255),
+				B: uint8(clamp01(float32(b)) * 255),
+				A: 255,
+			})
+		}
+	}
+
+	painterlyTexMu.Lock()
+	accTexRGBACache[arch] = rgba
+	painterlyTexMu.Unlock()
+	return rgba
 }

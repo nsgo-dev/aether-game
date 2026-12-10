@@ -1,0 +1,76 @@
+version: 1
+name: weapon_handbow
+units: m
+materials:
+  stock_dark:
+    color: '#3f3554'
+    roughness: 0.55
+    metallic: 0.25
+  trim_gold:
+    color: '#f2d488'
+    roughness: 0.24
+    metallic: 0.88
+  string_glow:
+    color: '#8ef4ff'
+    roughness: 0.12
+    metallic: 0.12
+parts:
+  # Sleek gilded one-handed arcane arbalest (barrel points along +Z, pistol grip at origin Y=0)
+  - name: grip
+    material: stock_dark
+    primitive: revolve
+    segments: 14
+    profile:
+      - [0.000, -0.115]
+      - [0.011, -0.108]
+      - [0.013,  0.000]
+      - [0.015,  0.062]
+      - [0.000,  0.068]
+  - name: stock_rail
+    material: stock_dark
+    primitive: loft
+    sections:
+      - [[-0.016, 0.050, -0.110], [ 0.016, 0.050, -0.110], [ 0.014, 0.088, -0.110], [-0.014, 0.088, -0.110]]
+      - [[-0.020, 0.052,  0.080], [ 0.020, 0.052,  0.080], [ 0.018, 0.094,  0.080], [-0.018, 0.094,  0.080]]
+      - [[-0.015, 0.056,  0.295], [ 0.015, 0.056,  0.295], [ 0.012, 0.086,  0.295], [-0.012, 0.086,  0.295]]
+      - [[-0.006, 0.064,  0.340], [ 0.006, 0.064,  0.340], [ 0.005, 0.076,  0.340], [-0.005, 0.076,  0.340]]
+  # Sweeping golden winged arbalest bow limbs
+  - name: bow_limbs
+    material: trim_gold
+    primitive: sweep
+    profile:
+      - [-0.008, -0.010]
+      - [ 0.008, -0.010]
+      - [ 0.010,  0.000]
+      - [ 0.007,  0.010]
+      - [-0.007,  0.010]
+      - [-0.010,  0.000]
+    path:
+      - [-0.245, 0.078,  0.145]
+      - [-0.175, 0.080,  0.238]
+      - [-0.080, 0.076,  0.290]
+      - [ 0.000, 0.074,  0.305]
+      - [ 0.080, 0.076,  0.290]
+      - [ 0.175, 0.080,  0.238]
+      - [ 0.245, 0.078,  0.145]
+  # Luminous energy bowstring
+  - name: bowstring
+    material: string_glow
+    primitive: sweep
+    profile:
+      - [-0.003, -0.003]
+      - [ 0.003, -0.003]
+      - [ 0.003,  0.003]
+      - [-0.003,  0.003]
+    path:
+      - [-0.240, 0.078, 0.145]
+      - [ 0.000, 0.082, 0.055]
+      - [ 0.240, 0.078, 0.145]
+  # Glowing starlight bolt resting in the flight groove
+  - name: bolt_gem
+    material: string_glow
+    primitive: loft
+    sections:
+      - [[ 0.000, 0.084, 0.055], [ 0.004, 0.088, 0.055], [ 0.000, 0.092, 0.055], [-0.004, 0.088, 0.055]]
+      - [[ 0.000, 0.082, 0.315], [ 0.010, 0.088, 0.315], [ 0.000, 0.094, 0.315], [-0.010, 0.088, 0.315]]
+      - [[ 0.000, 0.086, 0.385], [ 0.002, 0.088, 0.385], [ 0.000, 0.090, 0.385], [-0.002, 0.088, 0.385]]

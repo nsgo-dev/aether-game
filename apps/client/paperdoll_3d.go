@@ -302,7 +302,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		pedTex, _ := render3d.UploadTexture(cx, dev, toonchar.BuildStudioPedestalTexture(), render3d.TextureUpload{
 			Label:    "paperdoll.pedestal.tex",
 			SRGB:     true,
-			Mipmaps:  false,
+			Mipmaps:  true,
 			Retained: true,
 		})
 		pedMatDef := render3d.DefaultToonMaterial()
@@ -343,15 +343,16 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 			}
 			r.vrmMeshes[i] = mesh
 			if part.Albedo != nil {
-				// Close-up 264x413 paperdoll: 512px for hair/iris/face, 256px for small decals -> ~13x less upload per C open!
-				maxDim := 512
+				// High-craft mipmapped close-up textures (1024px for hair/iris/face, 512px for decals)
+				// cached on CPU so Character Window stays razor-sharp without jaggies or open lag.
+				maxDim := 1024
 				if part.Role == toonchar.VRMPartFaceDecal {
-					maxDim = 256
+					maxDim = 512
 				}
 				tex, err := render3d.UploadTexture(cx, dev, cachedDownscaledRGBA(part.Albedo, maxDim), render3d.TextureUpload{
 					Label:    fmt.Sprintf("paperdoll.vrm.tex.%d", i),
 					SRGB:     true,
-					Mipmaps:  false,
+					Mipmaps:  true,
 					Retained: true,
 				})
 				if err != nil {
@@ -368,7 +369,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 			}); err == nil {
 				r.vrmPalette = vpal
 			}
-			r.vrmWardrobe = newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, false, 512, "pd.wardrobe")
+			r.vrmWardrobe = newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, true, 1024, "pd.wardrobe")
 		}
 	}
 

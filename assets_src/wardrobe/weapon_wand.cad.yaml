@@ -1,0 +1,96 @@
+version: 1
+name: weapon_wand
+units: m
+materials:
+  trim_gold:
+    color: '#f2d88e'
+    roughness: 0.22
+    metallic: 0.88
+  shaft_pearl:
+    color: '#ffe6f2'
+    roughness: 0.34
+    metallic: 0.18
+  gem_core:
+    color: '#ff7ec4'
+    roughness: 0.10
+    metallic: 0.12
+  wing_pearl:
+    color: '#fff6fc'
+    roughness: 0.28
+    metallic: 0.25
+parts:
+  # Slender magical-girl starlight moon wand (grip centered at Y=0, length ~0.58m)
+  - name: grip
+    material: shaft_pearl
+    primitive: revolve
+    segments: 16
+    profile:
+      - [0.000, -0.155]
+      - [0.009, -0.148]
+      - [0.011,  0.000]
+      - [0.012,  0.220]
+      - [0.016,  0.285]
+      - [0.000,  0.295]
+  - name: pommel
+    material: trim_gold
+    primitive: revolve
+    segments: 16
+    profile:
+      - [0.000, -0.190]
+      - [0.014, -0.172]
+      - [0.017, -0.155]
+      - [0.010, -0.145]
+      - [0.000, -0.142]
+  - name: collar
+    material: trim_gold
+    primitive: revolve
+    segments: 16
+    profile:
+      - [0.000, 0.268]
+      - [0.020, 0.278]
+      - [0.026, 0.296]
+      - [0.016, 0.312]
+      - [0.000, 0.316]
+  # Golden crescent moon cradle crowning the wand
+  - name: crescent
+    material: trim_gold
+    primitive: sweep
+    profile:
+      - [-0.008, -0.006]
+      - [ 0.008, -0.006]
+      - [ 0.010,  0.000]
+      - [ 0.007,  0.007]
+      - [-0.007,  0.007]
+      - [-0.010,  0.000]
+    path:
+      - [-0.056, 0.448, 0.000]
+      - [-0.082, 0.396, 0.000]
+      - [-0.062, 0.332, 0.000]
+      - [ 0.000, 0.310, 0.000]
+      - [ 0.062, 0.332, 0.000]
+      - [ 0.082, 0.396, 0.000]
+      - [ 0.056, 0.448, 0.000]
+  # Delicate twin angel mini-wings flanking the collar
+  - name: wing_r
+    material: wing_pearl
+    primitive: loft
+    sections:
+      - [[0.022, 0.296,  0.008], [0.022, 0.296, -0.008], [0.022, 0.282, -0.006], [0.022, 0.282,  0.006]]
+      - [[0.068, 0.326,  0.008], [0.068, 0.326, -0.008], [0.068, 0.298, -0.006], [0.068, 0.298,  0.006]]
+      - [[0.106, 0.354,  0.004], [0.106, 0.354, -0.004], [0.106, 0.338, -0.004], [0.106, 0.338,  0.004]]
+  - name: wing_l
+    material: wing_pearl
+    primitive: loft
+    mirror: x
+    sections:
+      - [[0.022, 0.296,  0.008], [0.022, 0.296, -0.008], [0.022, 0.282, -0.006], [0.022, 0.282,  0.006]]
+      - [[0.068, 0.326,  0.008], [0.068, 0.326, -0.008], [0.068, 0.298, -0.006], [0.068, 0.298,  0.006]]
+      - [[0.106, 0.354,  0.004], [0.106, 0.354, -0.004], [0.106, 0.338, -0.004], [0.106, 0.338,  0.004]]
+  # Luminous floating starlight heart crystal
+  - name: orb_gem
+    material: gem_core
+    primitive: loft
+    sections:
+      - [[ 0.000, 0.352, 0.000], [ 0.002, 0.352,  0.002], [-0.002, 0.352,  0.002], [ 0.000, 0.352, -0.002]]
+      - [[ 0.028, 0.392, 0.000], [ 0.000, 0.392,  0.028], [-0.028, 0.392,  0.000], [ 0.000, 0.392, -0.028]]
+      - [[ 0.000, 0.436, 0.000], [ 0.002, 0.436,  0.002], [-0.002, 0.436,  0.002], [ 0.000, 0.436, -0.002]]

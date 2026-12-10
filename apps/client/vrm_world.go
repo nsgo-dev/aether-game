@@ -81,6 +81,7 @@ type vrmWardrobeGPUMeshes struct {
 	accessories []vrmWardrobeGPUPart
 	weapons     map[string][]vrmWeaponGPUPart
 	offhands    map[string][]vrmWeaponGPUPart
+	texCache    map[*image.RGBA]*render3d.GPUTexture
 }
 
 type vrmWardrobeMatSet struct {
@@ -373,10 +374,35 @@ func newVRMWardrobeGPUMeshes(
 		accessories: make([]vrmWardrobeGPUPart, 0, len(cpu.accessories)),
 		weapons:     make(map[string][]vrmWeaponGPUPart, len(cpu.weapons)),
 		offhands:    make(map[string][]vrmWeaponGPUPart, len(cpu.offhands)),
+		texCache:    make(map[*image.RGBA]*render3d.GPUTexture, 32),
 	}
-	// Accessories are tiny untextured meshes (~1.8k tris total, 0 images) — upload immediately.
+	// Accessories share ~7 cached painterly textures (deduped via texCache) — upload immediately.
 	wm.accessories = wm.uploadParts("acc", cpu.accessories)
 	return wm
+}
+
+func (wm *vrmWardrobeGPUMeshes) uploadSharedTex(label string, src *image.RGBA) *render3d.GPUTexture {
+	if src == nil {
+		return nil
+	}
+	if cached, ok := wm.texCache[src]; ok {
+		return cached
+	}
+	img := image.Image(src)
+	if wm.maxTexDim > 0 {
+		img = cachedDownscaledRGBA(src, wm.maxTexDim)
+	}
+	tex, err := render3d.UploadTexture(wm.cx, wm.dev, img, render3d.TextureUpload{
+		Label:    label,
+		SRGB:     true,
+		Mipmaps:  wm.mipmaps,
+		Retained: true,
+	})
+	if err != nil {
+		return nil
+	}
+	wm.texCache[src] = tex
+	return tex
 }
 
 func (wm *vrmWardrobeGPUMeshes) uploadParts(tag string, src []toonchar.KilnWardrobePart) []vrmWardrobeGPUPart {
@@ -389,19 +415,7 @@ func (wm *vrmWardrobeGPUMeshes) uploadParts(tag string, src []toonchar.KilnWardr
 		if err != nil {
 			continue
 		}
-		var gtex *render3d.GPUTexture
-		if p.Albedo != nil {
-			img := image.Image(p.Albedo)
-			if wm.maxTexDim > 0 {
-				img = cachedDownscaledRGBA(p.Albedo, wm.maxTexDim)
-			}
-			gtex, _ = render3d.UploadTexture(wm.cx, wm.dev, img, render3d.TextureUpload{
-				Label:    fmt.Sprintf("%s.%s.tex.%d.%s", wm.prefix, tag, i, p.Name),
-				SRGB:     true,
-				Mipmaps:  wm.mipmaps,
-				Retained: true,
-			})
-		}
+		gtex := wm.uploadSharedTex(fmt.Sprintf("%s.%s.tex.%d.%s", wm.prefix, tag, i, p.Name), p.Albedo)
 		dst = append(dst, vrmWardrobeGPUPart{
 			mesh:    gm,
 			tex:     gtex,
@@ -452,19 +466,7 @@ func (wm *vrmWardrobeGPUMeshes) weaponPartsFor(kind string) []vrmWeaponGPUPart {
 		if err != nil {
 			continue
 		}
-		var wtex *render3d.GPUTexture
-		if wp.Albedo != nil {
-			img := image.Image(wp.Albedo)
-			if wm.maxTexDim > 0 {
-				img = cachedDownscaledRGBA(wp.Albedo, wm.maxTexDim)
-			}
-			wtex, _ = render3d.UploadTexture(wm.cx, wm.dev, img, render3d.TextureUpload{
-				Label:    fmt.Sprintf("%s.weap.tex.%s.%d", wm.prefix, kind, i),
-				SRGB:     true,
-				Mipmaps:  wm.mipmaps,
-				Retained: true,
-			})
-		}
+		wtex := wm.uploadSharedTex(fmt.Sprintf("%s.weap.tex.%s.%d", wm.prefix, kind, i), wp.Albedo)
 		m := render3d.DefaultToonMaterial()
 		m.BaseColorFactor = [4]float32{wp.BaseColor[0], wp.BaseColor[1], wp.BaseColor[2], 1}
 		m.BaseColorTexture = wtex
@@ -510,19 +512,7 @@ func (wm *vrmWardrobeGPUMeshes) offhandPartsFor(kind string) []vrmWeaponGPUPart 
 		if err != nil {
 			continue
 		}
-		var otex *render3d.GPUTexture
-		if op.Albedo != nil {
-			img := image.Image(op.Albedo)
-			if wm.maxTexDim > 0 {
-				img = cachedDownscaledRGBA(op.Albedo, wm.maxTexDim)
-			}
-			otex, _ = render3d.UploadTexture(wm.cx, wm.dev, img, render3d.TextureUpload{
-				Label:    fmt.Sprintf("%s.offhand.tex.%s.%d", wm.prefix, kind, i),
-				SRGB:     true,
-				Mipmaps:  wm.mipmaps,
-				Retained: true,
-			})
-		}
+		otex := wm.uploadSharedTex(fmt.Sprintf("%s.offhand.tex.%s.%d", wm.prefix, kind, i), op.Albedo)
 		m := render3d.DefaultToonMaterial()
 		m.BaseColorFactor = [4]float32{op.BaseColor[0], op.BaseColor[1], op.BaseColor[2], 1}
 		m.BaseColorTexture = otex

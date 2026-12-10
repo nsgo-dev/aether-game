@@ -1,0 +1,99 @@
+version: 1
+name: offhand_grimoire
+units: m
+materials:
+  cover_violet:
+    color: '#4e2e6e'
+    roughness: 0.42
+    metallic: 0.20
+  page_parchment:
+    color: '#f8f0dc'
+    roughness: 0.65
+    metallic: 0.02
+  trim_gold:
+    color: '#f4d67c'
+    roughness: 0.22
+    metallic: 0.88
+  gem_core:
+    color: '#c87cff'
+    roughness: 0.10
+    metallic: 0.12
+parts:
+  # Open Floating Aether Grimoire (royal violet gold-bound cover + curved rune parchment pages + floating star crystal)
+  - name: cover_left
+    material: cover_violet
+    primitive: loft
+    sections:
+      - [[-0.006, -0.108, -0.020], [-0.006,  0.108, -0.020], [-0.006,  0.108, -0.006], [-0.006, -0.108, -0.006]]
+      - [[-0.072, -0.108,  0.006], [-0.072,  0.108,  0.006], [-0.072,  0.108,  0.018], [-0.072, -0.108,  0.018]]
+      - [[-0.145, -0.108,  0.032], [-0.145,  0.108,  0.032], [-0.145,  0.108,  0.042], [-0.145, -0.108,  0.042]]
+  - name: cover_right
+    material: cover_violet
+    primitive: loft
+    mirror: x
+    sections:
+      - [[-0.006, -0.108, -0.020], [-0.006,  0.108, -0.020], [-0.006,  0.108, -0.006], [-0.006, -0.108, -0.006]]
+      - [[-0.072, -0.108,  0.006], [-0.072,  0.108,  0.006], [-0.072,  0.108,  0.018], [-0.072, -0.108,  0.018]]
+      - [[-0.145, -0.108,  0.032], [-0.145,  0.108,  0.032], [-0.145,  0.108,  0.042], [-0.145, -0.108,  0.042]]
+  # Curved parchment page block (textured with golden arcane rune calligraphy!)
+  - name: page_left
+    material: page_parchment
+    primitive: loft
+    sections:
+      - [[-0.004, -0.098, -0.004], [-0.004,  0.098, -0.004], [-0.004,  0.098,  0.014], [-0.004, -0.098,  0.014]]
+      - [[-0.066, -0.098,  0.018], [-0.066,  0.098,  0.018], [-0.066,  0.098,  0.042], [-0.066, -0.098,  0.042]]
+      - [[-0.132, -0.098,  0.040], [-0.132,  0.098,  0.040], [-0.132,  0.098,  0.056], [-0.132, -0.098,  0.056]]
+  - name: page_right
+    material: page_parchment
+    primitive: loft
+    mirror: x
+    sections:
+      - [[-0.004, -0.098, -0.004], [-0.004,  0.098, -0.004], [-0.004,  0.098,  0.014], [-0.004, -0.098,  0.014]]
+      - [[-0.066, -0.098,  0.018], [-0.066,  0.098,  0.018], [-0.066,  0.098,  0.042], [-0.066, -0.098,  0.042]]
+      - [[-0.132, -0.098,  0.040], [-0.132,  0.098,  0.040], [-0.132,  0.098,  0.056], [-0.132, -0.098,  0.056]]
+  # Golden spine & gilded border frames
+  - name: guard_spine
+    material: trim_gold
+    primitive: sweep
+    profile:
+      - [-0.014, -0.008]
+      - [ 0.014, -0.008]
+      - [ 0.016,  0.000]
+      - [ 0.010,  0.010]
+      - [-0.010,  0.010]
+      - [-0.016,  0.000]
+    path:
+      - [0.000, -0.112, -0.016]
+      - [0.000,  0.000, -0.018]
+      - [0.000,  0.112, -0.016]
+  - name: guard_edge_l
+    material: trim_gold
+    primitive: sweep
+    profile:
+      - [-0.005, -0.006]
+      - [ 0.005, -0.006]
+      - [ 0.005,  0.006]
+      - [-0.005,  0.006]
+    path:
+      - [-0.146, -0.108, 0.036]
+      - [-0.146,  0.108, 0.036]
+  - name: guard_edge_r
+    material: trim_gold
+    primitive: sweep
+    mirror: x
+    profile:
+      - [-0.005, -0.006]
+      - [ 0.005, -0.006]
+      - [ 0.005,  0.006]
+      - [-0.005,  0.006]
+    path:
+      - [-0.146, -0.108, 0.036]
+      - [-0.146,  0.108, 0.036]
+  # Levitating astral focus crystal hovering just above the open pages
+  - name: orb_gem
+    material: gem_core
+    primitive: loft
+    sections:
+      - [[ 0.000, -0.028, 0.058], [ 0.002, -0.028, 0.060], [-0.002, -0.028, 0.060], [ 0.000, -0.028, 0.054]]
+      - [[ 0.024,  0.000, 0.060], [ 0.000,  0.000, 0.084], [-0.024,  0.000, 0.060], [ 0.000,  0.000, 0.044]]
+      - [[ 0.000,  0.028, 0.058], [ 0.002,  0.028, 0.060], [-0.002,  0.028, 0.060], [ 0.000,  0.028, 0.054]]

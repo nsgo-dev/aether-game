@@ -156,13 +156,9 @@ func TestGenerate3DItemIcons(t *testing.T) {
 					col = [3]float32{toSRGB(bf.X), toSRGB(bf.Y), toSRGB(bf.Z)}
 				}
 				if tex == nil {
-					nrgba := toonchar.BuildWeaponAlbedoTexture(mesh.Name)
-					tex = image.NewRGBA(nrgba.Bounds())
-					draw.Draw(tex, tex.Bounds(), nrgba, nrgba.Bounds().Min, draw.Src)
+					tex = toonchar.BuildWeaponAlbedoRGBA(mesh.Name)
 				}
-				if isFrost {
-					col = [3]float32{0.78, 0.92, 1.0}
-				}
+				_ = isFrost
 				col[0] *= extraTint[0]
 				col[1] *= extraTint[1]
 				col[2] *= extraTint[2]
@@ -316,7 +312,7 @@ func TestGenerate3DItemIcons(t *testing.T) {
 				cHex = gemHex
 				spec = 0.55
 			}
-			out = append(out, iconDrawItem{mesh: sm, tint: hexToRGB3(cHex), spec: spec})
+			out = append(out, iconDrawItem{mesh: sm, tex: p.Albedo, tint: hexToRGB3(cHex), spec: spec})
 		}
 		if len(out) == 0 {
 			t.Fatalf("no accessory parts for slot=%d variant=%q", slot, variant)
@@ -354,9 +350,9 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		{fileName: "item_astral_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[6])},      // 曜金王庭 (outfit_royal gold)
 
 		// 3 Offhand Shields & Grimoire (matching exact 3D offhand_*.glb models!)
-		{fileName: "gear_offhand.jpg", glowRGB: glowRare, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("round")},
-		{fileName: "item_radiant_aegis.jpg", glowRGB: glowEpic, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("badge")},
-		{fileName: "item_aether_grimoire.jpg", glowRGB: glowLegend, yaw: 0.24, pitch: 0.36, tiltZ: -0.12, zoomMul: 1.06, parts: loadRawOffhand("grimoire")},
+		{fileName: "gear_offhand.jpg", glowRGB: glowRare, yaw: 0.30, pitch: 0.08, zoomMul: 1.06, parts: loadRawOffhand("round")},
+		{fileName: "item_radiant_aegis.jpg", glowRGB: glowEpic, yaw: 0.30, pitch: 0.08, zoomMul: 1.06, parts: loadRawOffhand("badge")},
+		{fileName: "item_aether_grimoire.jpg", glowRGB: glowLegend, yaw: 0.18, pitch: 0.22, tiltZ: -0.08, zoomMul: 1.08, parts: loadRawOffhand("grimoire")},
 
 		// 3 Feminine Anime Hair Accessories (matching exact 3D hero_accessories.glb head variants!)
 		{fileName: "gear_helm.jpg", glowRGB: glowEpic, yaw: -1.15, pitch: 0.14, zoomMul: 1.08, parts: loadHeadpiece("hairpin", "", 0xffdce8, 0xf2d692, 0x5ccaff)},
@@ -365,15 +361,15 @@ func TestGenerate3DItemIcons(t *testing.T) {
 
 		// Expanded 4 Mainhand Weapons
 		{fileName: "item_starlight_wand.jpg", glowRGB: glowEpic, yaw: 0.24, pitch: 0.08, tiltZ: -0.68, zoomMul: 1.06, parts: loadRawWeapon("wand", [3]float32{1, 1, 1})},
-		{fileName: "item_windcleaver_axe.jpg", glowRGB: glowRare, yaw: 0.28, pitch: 0.06, tiltZ: -0.64, zoomMul: 1.06, parts: loadRawWeapon("axe1h", [3]float32{1, 1, 1})},
-		{fileName: "item_silverwing_crossbow.jpg", glowRGB: glowEpic, yaw: 0.65, pitch: 0.45, tiltZ: -0.30, zoomMul: 1.06, parts: loadRawWeapon("bow", [3]float32{1, 1, 1})},
-		{fileName: "item_gleam_handbow.jpg", glowRGB: glowEpic, yaw: 0.65, pitch: 0.45, tiltZ: -0.30, zoomMul: 1.06, parts: loadRawWeapon("handbow", [3]float32{1, 1, 1})},
+		{fileName: "item_windcleaver_axe.jpg", glowRGB: glowRare, yaw: 0.24, pitch: 0.06, tiltZ: -0.64, zoomMul: 1.08, parts: loadRawWeapon("axe1h", [3]float32{1, 1, 1})},
+		{fileName: "item_silverwing_crossbow.jpg", glowRGB: glowEpic, yaw: 0.28, pitch: 0.06, tiltZ: -0.58, zoomMul: 1.08, parts: loadRawWeapon("bow", [3]float32{1, 1, 1})},
+		{fileName: "item_gleam_handbow.jpg", glowRGB: glowEpic, yaw: 0.65, pitch: 0.42, tiltZ: -0.28, zoomMul: 1.06, parts: loadRawWeapon("handbow", [3]float32{1, 1, 1})},
 
 		// Expanded 4 Offhands
-		{fileName: "item_windwood_buckler.jpg", glowRGB: glowRare, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("barbarian")},
-		{fileName: "item_thorned_bulwark.jpg", glowRGB: glowEpic, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("spikes")},
-		{fileName: "item_celestial_codex.jpg", glowRGB: glowEpic, yaw: 0.52, pitch: 0.24, tiltZ: -0.18, zoomMul: 1.06, parts: loadRawOffhand("codex")},
-		{fileName: "item_royal_tower_shield.jpg", glowRGB: glowLegend, yaw: 0.32, pitch: 0.10, zoomMul: 1.04, parts: loadRawOffhand("square")},
+		{fileName: "item_windwood_buckler.jpg", glowRGB: glowRare, yaw: 0.30, pitch: 0.08, zoomMul: 1.06, parts: loadRawOffhand("barbarian")},
+		{fileName: "item_thorned_bulwark.jpg", glowRGB: glowEpic, yaw: 0.30, pitch: 0.08, zoomMul: 1.06, parts: loadRawOffhand("spikes")},
+		{fileName: "item_celestial_codex.jpg", glowRGB: glowEpic, yaw: 0.36, pitch: 0.16, tiltZ: -0.14, zoomMul: 1.08, parts: loadRawOffhand("codex")},
+		{fileName: "item_royal_tower_shield.jpg", glowRGB: glowLegend, yaw: 0.30, pitch: 0.08, zoomMul: 1.06, parts: loadRawOffhand("square")},
 
 		// Expanded 4 Outfits (Sakura & Shino CC0 VRoid models + curated dyes)
 		{fileName: "item_sakura_kimono.jpg", glowRGB: glowEpic, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[8])},
@@ -1041,6 +1037,24 @@ func TestAuditExpansionShowcase(t *testing.T) {
 				0: "astral-greatsword", 1: "astral-plate", 3: "astral-crown", 4: "crescent-pendant",
 				5: "lionheart-pauldrons", 6: "seraphim-mantle", 8: "aether-order-tabard",
 				11: "obsidian-belt", 12: "astral-greaves", 13: "windstrider-boots",
+			},
+			yaw: -1.57,
+		},
+		{
+			name: "side90_axe1h",
+			eq: [protocol.EquipSlots]string{
+				0: "windcleaver-axe", 1: "astral-plate", 3: "astral-crown", 4: "crescent-pendant",
+				5: "lionheart-pauldrons", 6: "seraphim-mantle", 8: "aether-order-tabard",
+				9: "runic-vambraces", 11: "obsidian-belt", 12: "astral-greaves", 13: "windstrider-boots",
+				17: "radiant-aegis",
+			},
+			yaw: -1.57,
+		},
+		{
+			name: "side90_bow_shield",
+			eq: [protocol.EquipSlots]string{
+				0: "silverwing-crossbow", 1: "academy-sailor-dress", 3: "cat-ear-band", 6: "seraph-wings",
+				17: "royal-tower-shield",
 			},
 			yaw: -1.57,
 		},
