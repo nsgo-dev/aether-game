@@ -776,16 +776,25 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												core.View{
 													Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, Padding: core.Symmetric(0, 9)},
 													Children: []core.Node{
-														core.Text{Content: m.name, Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 11, FontWeight: core.FontWeightBold}},
+														core.Text{
+															ContentFunc: func() string {
+																vm := a.hud.Get()
+																if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
+																	return vm.partyMembers[memberIdx].name
+																}
+																return m.name
+															},
+															Style: core.Style{Color: core.RGB(0xfffdf6), FontSize: 11, FontWeight: core.FontWeightBold},
+														},
 														core.Text{
 															ContentFunc: func() string {
 																pct := float32(100)
 																vm := a.hud.Get()
-																if m.isSelf && vm.selfMaxHP > 0 {
-																	pct = fillPercent(vm.selfHP, vm.selfMaxHP)
-																} else if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
+																if groupIdx == 0 && memberIdx < len(vm.partyMembers) {
 																	pm := vm.partyMembers[memberIdx]
 																	pct = fillPercent(pm.hp, pm.maxHP)
+																} else if m.isSelf && vm.selfMaxHP > 0 {
+																	pct = fillPercent(vm.selfHP, vm.selfMaxHP)
 																}
 																return fmt.Sprintf("%.0f%%", pct)
 															},
@@ -1083,6 +1092,10 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							partyRow(2),
 							partyRow(3),
 							partyRow(4),
+							a.hubPartyCompanionRow(0),
+							a.hubPartyCompanionRow(1),
+							a.hubPartyCompanionRow(2),
+							a.hubPartyCompanionRow(3),
 										},
 									}
 								},
@@ -1117,16 +1130,59 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													if !vm.connected {
 														return "正在连接晨曦港..."
 													}
-													return "队伍已就绪：潮汐神殿 · 10 人"
+													if pv := a.activeParty(); pv != nil {
+														return fmt.Sprintf("小队 %d/5 · %s [%s]", len(pv.Members)+1, dungeonWingDisplayName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff))
+													}
+													return "未组队 · 潮汐神殿随时可战"
 												},
 												Style: textStyle(12, aeIvory),
 											},
 											base.Button{
-												TestID:  "hud-enter-dungeon-pill",
-												OnPress: func(core.PressEvent) { a.toggleHubDungeon() },
-												Style:   core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+												TestID: "hud-party-btn",
+												OnPress: func(core.PressEvent) {
+													open := !a.partyOpen.Get()
+													a.closeAllModals()
+													a.partyOpen.Set(open)
+												},
+												Style: core.Style{
+													Background:   core.RGBA(0x1e293b, 0.92),
+													BorderWidth:  1,
+													BorderColor:  aeGoldBorder,
+													CornerRadius: 999,
+													Padding:      core.Symmetric(4, 11),
+												},
 												Children: []core.Node{
-													core.Text{Content: "进入副本", Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
+													core.Text{
+														ContentFunc: func() string {
+															if a.activeParty() != nil {
+																return "管理队伍"
+															}
+															return "组队大厅"
+														},
+														Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold},
+													},
+												},
+											},
+											base.Button{
+												TestID: "hud-enter-dungeon-pill",
+												OnPress: func(core.PressEvent) {
+													if a.activeParty() != nil {
+														a.sendPartyCmd(protocol.PartyActLaunch)
+														return
+													}
+													a.toggleHubDungeon()
+												},
+												Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+												Children: []core.Node{
+													core.Text{
+														ContentFunc: func() string {
+															if a.activeParty() != nil {
+																return "全队进本"
+															}
+															return "进入副本"
+														},
+														Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold},
+													},
 												},
 											},
 										},

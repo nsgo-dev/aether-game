@@ -283,6 +283,28 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 	if !reflect.DeepEqual(gotProf5, prof) {
 		t.Fatalf("DecodeProfile with Friends and nil Guild = %+v, want %+v", gotProf5, prof)
 	}
+
+	// Verify PartyView round-trip inside ProfileUpdate.
+	prof.Party = &protocol.PartyView{
+		Name:       "寒霜圣殿 · 英雄开荒队",
+		TargetWing: 1,
+		TargetDiff: 1,
+		LootMode:   1,
+		ReadyCheck: true,
+		HasTrinity: true,
+		Members: []protocol.PartyMemberView{
+			{Name: "诺艾尔", Class: 0, Level: 12, Ready: true},
+			{Name: "芭芭拉", Class: 1, Level: 12, Ready: true},
+			{Name: "莫娜", Class: 2, Level: 12, Ready: true},
+		},
+	}
+	gotProf6, err := protocol.DecodeProfile(protocol.EncodeProfile(prof))
+	if err != nil {
+		t.Fatalf("DecodeProfile with Party: %v", err)
+	}
+	if !reflect.DeepEqual(gotProf6, prof) {
+		t.Fatalf("DecodeProfile with Party = %+v, want %+v", gotProf6, prof)
+	}
 }
 
 func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {

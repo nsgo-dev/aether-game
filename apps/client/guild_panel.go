@@ -610,8 +610,13 @@ func (a *clientApp) guildModal() core.Node {
 							a.guildOpen.Set(false)
 							a.chatOpen.Set(true)
 						}),
-						navyPillBtn(fmt.Sprintf("guild-party-%d", idx), "邀约秘境", func() {
-							a.appendLocalSystemChat("已向公会成员 " + a.guildMembers[idx].name + " 发送秘境邀约")
+						navyPillBtn(fmt.Sprintf("guild-party-%d", idx), "邀请入队", func() {
+							if a.session != nil {
+								_ = a.session.SendChat("/party invite " + a.guildMembers[idx].name)
+							}
+							a.closeAllModals()
+							a.partyTab.Set(0)
+							a.partyOpen.Set(true)
 						}),
 					},
 				},

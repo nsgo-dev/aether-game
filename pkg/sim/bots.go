@@ -17,11 +17,11 @@ func botPeerForClass(classIdx uint8) netplay.PeerID {
 	return BotPeerBase + netplay.PeerID(classIdx+1)
 }
 
-// syncBots ensures the encounter maintains a full 3-role trinity (Tank/Healer/DPS)
-// when fillBots is enabled and at least one human player is present. Joining human
-// players automatically replace bots filling their role.
+// syncBots ensures the encounter maintains either the leader's custom-formed
+// party companions (when Party.Active && len(Party.Members) > 0) or a default
+// 3-role trinity (Tank/Healer/DPS) when fillBots is enabled in a dungeon.
 func (w *World) syncBots() {
-	if !w.fillBots || w.HumanCount() == 0 || w.zone != protocol.ZoneDungeon {
+	if w.HumanCount() == 0 || w.zone != protocol.ZoneDungeon {
 		for id, p := range w.players {
 			if p.isBot {
 				delete(w.players, id)
@@ -31,6 +31,61 @@ func (w *World) syncBots() {
 			}
 		}
 		return
+	}
+
+	// Check if a human player has an active formed party with recruited companions.
+	var customLeader *playerState
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if !p.isBot && p.profile != nil && p.profile.Party.Active && len(p.profile.Party.Members) > 0 {
+			customLeader = p
+			break
+		}
+	}
+	if customLeader != nil {
+		want := make(map[netplay.PeerID]bool, len(customLeader.profile.Party.Members))
+		for i, m := range customLeader.profile.Party.Members {
+			botID := BotPeerBase + netplay.PeerID(10+i)
+			want[botID] = true
+			if cur, exists := w.players[botID]; !exists || cur.name != m.Name || cur.classIdx != m.Class%3 {
+				delete(w.players, botID)
+				ap := protocol.DefaultAppearance(m.Class % 3)
+				ap.HairColor = uint8((int(m.Class)*2 + i) % 8)
+				ap.OutfitColor = uint8((int(m.Class)*2 + i) % 6)
+				_ = w.addParticipant(botID, m.Name, m.Class%3, protocol.GenderFemale, ap, true)
+			}
+		}
+		for id, p := range w.players {
+			if p.isBot && !want[id] {
+				delete(w.players, id)
+				if w.boss.targetPeer == id {
+					w.boss.targetPeer = 0
+				}
+			}
+		}
+		return
+	}
+
+	if !w.fillBots {
+		for id, p := range w.players {
+			if p.isBot {
+				delete(w.players, id)
+				if w.boss.targetPeer == id {
+					w.boss.targetPeer = 0
+				}
+			}
+		}
+		return
+	}
+
+	// Remove any leftover custom party bots before restoring default 3-role bots.
+	for id, p := range w.players {
+		if p.isBot && id >= BotPeerBase+10 {
+			delete(w.players, id)
+			if w.boss.targetPeer == id {
+				w.boss.targetPeer = 0
+			}
+		}
 	}
 
 	humans := w.HumanCount()

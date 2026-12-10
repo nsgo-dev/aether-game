@@ -1,0 +1,318 @@
+package progression
+
+import (
+	"fmt"
+	"strings"
+)
+
+const (
+	// MaxPartyCompanions is the maximum number of recruited companions alongside the player (5-person party).
+	MaxPartyCompanions = 4
+)
+
+// Party loot distribution rules.
+const (
+	PartyLootFree   uint8 = 0 // 自由拾取
+	PartyLootNeed   uint8 = 1 // 需求优先
+	PartyLootMaster uint8 = 2 // 队长分配
+)
+
+// PartyMemberRecord is one persisted party companion alongside the local hero.
+type PartyMemberRecord struct {
+	Name  string `json:"name"`
+	Class uint8  `json:"class"` // 0=Vanguard(Tank), 1=Cleric(Healer), 2=Arcanist(DPS)
+	Level uint16 `json:"level"`
+	Ready bool   `json:"ready,omitempty"`
+}
+
+// PartyState holds one character's persisted party composition, target dungeon,
+// loot rule, and ready-check state.
+type PartyState struct {
+	Active     bool                `json:"active,omitempty"`
+	Name       string              `json:"name,omitempty"`
+	TargetWing uint8               `json:"targetWing,omitempty"`
+	TargetDiff uint8               `json:"targetDiff,omitempty"`
+	LootMode   uint8               `json:"lootMode,omitempty"`
+	ReadyCheck bool                `json:"readyCheck,omitempty"`
+	Members    []PartyMemberRecord `json:"members,omitempty"`
+}
+
+// PartyRecruitDef describes one Sanctuary AI companion available for party recruitment.
+type PartyRecruitDef struct {
+	Name      string
+	Class     uint8
+	Level     uint16
+	Specialty string
+}
+
+// PartyRecruitPool lists the 6 recruitable Sanctuary companions (2 per role).
+var PartyRecruitPool = [6]PartyRecruitDef{
+	{Name: "诺艾尔", Class: 0, Level: 12, Specialty: "铁壁嘲讽 · 精准打断"},
+	{Name: "铁砧", Class: 0, Level: 11, Specialty: "重盾格挡 · 高额护盾"},
+	{Name: "芭芭拉", Class: 1, Level: 12, Specialty: "群体圣疗 · 秒解诅咒"},
+	{Name: "白芷", Class: 1, Level: 10, Specialty: "持续回春 · 稳血护航"},
+	{Name: "莫娜", Class: 2, Level: 12, Specialty: "星陨爆发 · 快速转火"},
+	{Name: "岚雀", Class: 2, Level: 12, Specialty: "高暴击输出 · 机动走位"},
+}
+
+// PublicPartyDef describes one pre-formed public recruitment listing players can join.
+type PublicPartyDef struct {
+	Title      string
+	TargetWing uint8
+	TargetDiff uint8
+	LootMode   uint8
+	Desc       string
+	Members    []PartyMemberRecord
+}
+
+// PublicParties lists 3 active Sanctuary recruitment board squads.
+var PublicParties = [3]PublicPartyDef{
+	{
+		Title:      "潮汐神殿 · 速刷小队",
+		TargetWing: 0,
+		TargetDiff: 0,
+		LootMode:   PartyLootNeed,
+		Desc:       "日常速刷潮汐女妖，缺 1 位冒险者直接开车！",
+		Members: []PartyMemberRecord{
+			{Name: "铁砧", Class: 0, Level: 11, Ready: true},
+			{Name: "白芷", Class: 1, Level: 10, Ready: true},
+			{Name: "岚雀", Class: 2, Level: 12, Ready: true},
+		},
+	},
+	{
+		Title:      "寒霜圣殿 · 英雄开荒队",
+		TargetWing: 1,
+		TargetDiff: 1,
+		LootMode:   PartyLootNeed,
+		Desc:       "稳定转火冰霜晶柱，高配双奶坦护航。",
+		Members: []PartyMemberRecord{
+			{Name: "诺艾尔", Class: 0, Level: 12, Ready: true},
+			{Name: "芭芭拉", Class: 1, Level: 12, Ready: true},
+			{Name: "莫娜", Class: 2, Level: 12, Ready: true},
+		},
+	},
+	{
+		Title:      "星陨圣殿 · 史诗冲层队",
+		TargetWing: 2,
+		TargetDiff: 2,
+		LootMode:   PartyLootMaster,
+		Desc:       "冲击星陨圣殿史诗 M+ S 评级，来强力队友！",
+		Members: []PartyMemberRecord{
+			{Name: "诺艾尔", Class: 0, Level: 14, Ready: true},
+			{Name: "白芷", Class: 1, Level: 13, Ready: true},
+			{Name: "莫娜", Class: 2, Level: 14, Ready: true},
+			{Name: "岚雀", Class: 2, Level: 13, Ready: true},
+		},
+	},
+}
+
+// InParty reports whether the character is currently in an active party.
+func (p *Profile) InParty() bool {
+	return p.Party.Active
+}
+
+// PartyRoleCoverage returns which trinity roles (Tank=0, Healer=1, DPS=2) are covered
+// by the local hero plus all active party members.
+func (p *Profile) PartyRoleCoverage() (hasTank, hasHealer, hasDPS bool) {
+	if !p.Party.Active {
+		return false, false, false
+	}
+	mark := func(cls uint8) {
+		switch cls % 3 {
+		case 0:
+			hasTank = true
+		case 1:
+			hasHealer = true
+		default:
+			hasDPS = true
+		}
+	}
+	mark(p.Class)
+	for _, m := range p.Party.Members {
+		mark(m.Class)
+	}
+	return hasTank, hasHealer, hasDPS
+}
+
+// HasPartyTrinity reports whether the active party covers Tank, Healer, and DPS.
+func (p *Profile) HasPartyTrinity() bool {
+	t, h, d := p.PartyRoleCoverage()
+	return t && h && d
+}
+
+// PartySynergyBonus returns passive HP, Power, and Crit bonuses granted by active party synergy.
+// Each companion grants +15 HP and +3 Power; a complete Tank+Healer+DPS trinity adds
+// Trinity Resonance (+40 HP, +10 Power, +3% Crit).
+func (p *Profile) PartySynergyBonus() (hp, power, crit float64) {
+	if !p.Party.Active || len(p.Party.Members) == 0 {
+		return 0, 0, 0
+	}
+	n := float64(min(MaxPartyCompanions, len(p.Party.Members)))
+	hp = n * 15
+	power = n * 3
+	if p.HasPartyTrinity() {
+		hp += 40
+		power += 10
+		crit += 0.03
+	}
+	return hp, power, crit
+}
+
+// CreateParty forms a new party with the local player as Party Leader.
+func (p *Profile) CreateParty(wing, diff uint8) {
+	p.Party = PartyState{
+		Active:     true,
+		Name:       p.Name + "的冒险小队",
+		TargetWing: wing % 3,
+		TargetDiff: diff % 3,
+		LootMode:   PartyLootNeed,
+	}
+}
+
+// JoinPublicParty joins one of the 3 curated public recruitment parties.
+func (p *Profile) JoinPublicParty(idx int) (string, error) {
+	if idx < 0 || idx >= len(PublicParties) {
+		return "", fmt.Errorf("progression: invalid public party %d", idx)
+	}
+	pub := PublicParties[idx]
+	members := make([]PartyMemberRecord, len(pub.Members))
+	copy(members, pub.Members)
+	p.Party = PartyState{
+		Active:     true,
+		Name:       pub.Title,
+		TargetWing: pub.TargetWing,
+		TargetDiff: pub.TargetDiff,
+		LootMode:   pub.LootMode,
+		ReadyCheck: true,
+		Members:    members,
+	}
+	return pub.Title, nil
+}
+
+// LeaveParty exits or disbands the current party.
+func (p *Profile) LeaveParty() error {
+	if !p.Party.Active {
+		return fmt.Errorf("progression: not in a party")
+	}
+	p.Party = PartyState{}
+	return nil
+}
+
+// RecruitPartyCompanion adds one Sanctuary companion from PartyRecruitPool.
+func (p *Profile) RecruitPartyCompanion(poolIdx int) (string, error) {
+	if poolIdx < 0 || poolIdx >= len(PartyRecruitPool) {
+		return "", fmt.Errorf("progression: invalid companion index %d", poolIdx)
+	}
+	c := PartyRecruitPool[poolIdx]
+	return p.InvitePartyMember(c.Name, c.Class, c.Level)
+}
+
+// InvitePartyMember adds a named companion or friend into the active party (auto-creating
+// a party if not yet formed).
+func (p *Profile) InvitePartyMember(name string, classIdx uint8, level uint16) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("progression: empty member name")
+	}
+	if !p.Party.Active {
+		p.CreateParty(0, 0)
+	}
+	for _, m := range p.Party.Members {
+		if strings.EqualFold(m.Name, name) {
+			return name, fmt.Errorf("progression: %q already in party", name)
+		}
+	}
+	if len(p.Party.Members) >= MaxPartyCompanions {
+		return "", fmt.Errorf("progression: party is full (5/5)")
+	}
+	if level < 1 {
+		level = uint16(max(1, p.Level))
+	}
+	p.Party.Members = append(p.Party.Members, PartyMemberRecord{
+		Name:  name,
+		Class: classIdx % 3,
+		Level: level,
+		Ready: true,
+	})
+	return name, nil
+}
+
+// InviteFriendToParty looks up a friend by name and recruits them into the party.
+func (p *Profile) InviteFriendToParty(name string) (string, error) {
+	p.EnsureFriendsSeeded()
+	name = strings.TrimSpace(name)
+	for _, f := range p.Friends {
+		if !f.Blocked && strings.EqualFold(f.Name, name) {
+			return p.InvitePartyMember(f.Name, f.Class, f.Level)
+		}
+	}
+	// Allow inviting any Sanctuary adventurer by name even if not yet on friends list.
+	sum := 0
+	for _, r := range name {
+		sum += int(r)
+	}
+	return p.InvitePartyMember(name, uint8(sum%3), uint16(max(1, p.Level+1)))
+}
+
+// KickPartyMember removes the companion at memberIdx from the party.
+func (p *Profile) KickPartyMember(memberIdx int) (string, error) {
+	if !p.Party.Active || memberIdx < 0 || memberIdx >= len(p.Party.Members) {
+		return "", fmt.Errorf("progression: invalid party member index %d", memberIdx)
+	}
+	name := p.Party.Members[memberIdx].Name
+	p.Party.Members = append(p.Party.Members[:memberIdx], p.Party.Members[memberIdx+1:]...)
+	return name, nil
+}
+
+// AutoFillPartyTrinity forms a party if needed and recruits missing Tank / Healer / DPS roles.
+func (p *Profile) AutoFillPartyTrinity() int {
+	if !p.Party.Active {
+		p.CreateParty(0, 0)
+	}
+	added := 0
+	t, h, d := p.PartyRoleCoverage()
+	need := [3]bool{!t, !h, !d}
+	defaults := [3]int{0, 2, 4} // 诺艾尔 (Tank), 芭芭拉 (Healer), 莫娜 (DPS)
+	for role := range 3 {
+		if !need[role] || len(p.Party.Members) >= MaxPartyCompanions {
+			continue
+		}
+		if _, err := p.RecruitPartyCompanion(defaults[role]); err == nil {
+			added++
+		} else if _, err2 := p.RecruitPartyCompanion(defaults[role] + 1); err2 == nil {
+			added++
+		}
+	}
+	return added
+}
+
+// CyclePartyLootMode advances the party loot distribution mode.
+func (p *Profile) CyclePartyLootMode() uint8 {
+	if !p.Party.Active {
+		p.CreateParty(0, 0)
+	}
+	p.Party.LootMode = (p.Party.LootMode + 1) % 3
+	return p.Party.LootMode
+}
+
+// TriggerPartyReadyCheck marks all party members ready for launch.
+func (p *Profile) TriggerPartyReadyCheck() error {
+	if !p.Party.Active {
+		return fmt.Errorf("progression: not in a party")
+	}
+	p.Party.ReadyCheck = true
+	for i := range p.Party.Members {
+		p.Party.Members[i].Ready = true
+	}
+	return nil
+}
+
+// SetPartyTarget updates the party's target dungeon wing and/or difficulty.
+func (p *Profile) SetPartyTarget(wing, diff uint8) {
+	if !p.Party.Active {
+		p.CreateParty(wing, diff)
+		return
+	}
+	p.Party.TargetWing = wing % 3
+	p.Party.TargetDiff = diff % 3
+}

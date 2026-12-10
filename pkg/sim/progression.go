@@ -586,6 +586,91 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, notice)
+
+	case protocol.CmdPartyAction:
+		if p.profile == nil {
+			return
+		}
+		var notice string
+		switch {
+		case cmd.Arg == protocol.PartyActCreate:
+			p.profile.CreateParty(w.encounterIdx, w.difficulty)
+			w.applyProfileStats(p, false)
+			notice = "Created party " + p.profile.Party.Name
+		case cmd.Arg >= protocol.PartyActJoinPublic0 && cmd.Arg < protocol.PartyActJoinPublic0+3:
+			idx := int(cmd.Arg - protocol.PartyActJoinPublic0)
+			title, err := p.profile.JoinPublicParty(idx)
+			if err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			notice = "Joined party " + title
+		case cmd.Arg == protocol.PartyActLeave:
+			if err := p.profile.LeaveParty(); err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			notice = "Left party"
+		case cmd.Arg == protocol.PartyActAutoFill:
+			added := p.profile.AutoFillPartyTrinity()
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			if added > 0 {
+				notice = fmt.Sprintf("Recruited %d Trinity companion(s)", added)
+			} else {
+				notice = "Party Trinity already complete"
+			}
+		case cmd.Arg == protocol.PartyActCycleLoot:
+			mode := p.profile.CyclePartyLootMode()
+			labels := [3]string{"Free-for-All", "Need Before Greed", "Master Looter"}
+			notice = "Loot mode: " + labels[mode%3]
+		case cmd.Arg == protocol.PartyActReadyCheck:
+			if err := p.profile.TriggerPartyReadyCheck(); err != nil {
+				return
+			}
+			notice = "Ready check complete: all members ready!"
+		case cmd.Arg == protocol.PartyActLaunch:
+			if !p.profile.InParty() {
+				p.profile.AutoFillPartyTrinity()
+			}
+			w.difficulty = p.profile.Party.TargetDiff % 3
+			w.persistProfile(p)
+			w.enterDungeon(p.profile.Party.TargetWing % 3)
+			return
+		case cmd.Arg >= protocol.PartyActRecruitBase && cmd.Arg < protocol.PartyActRecruitBase+6:
+			idx := int(cmd.Arg - protocol.PartyActRecruitBase)
+			name, err := p.profile.RecruitPartyCompanion(idx)
+			if err != nil {
+				w.markProfileDirty(p.peerID, "Party full or member already joined")
+				return
+			}
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			notice = "Recruited " + name + " into party"
+		case cmd.Arg >= protocol.PartyActKickBase && cmd.Arg < protocol.PartyActKickBase+4:
+			idx := int(cmd.Arg - protocol.PartyActKickBase)
+			name, err := p.profile.KickPartyMember(idx)
+			if err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			notice = "Removed " + name + " from party"
+		case cmd.Arg >= protocol.PartyActSetWingBase && cmd.Arg < protocol.PartyActSetWingBase+3:
+			wing := cmd.Arg - protocol.PartyActSetWingBase
+			p.profile.SetPartyTarget(wing, p.profile.Party.TargetDiff)
+			notice = "Updated party target wing"
+		case cmd.Arg >= protocol.PartyActSetDiffBase && cmd.Arg < protocol.PartyActSetDiffBase+3:
+			diff := cmd.Arg - protocol.PartyActSetDiffBase
+			p.profile.SetPartyTarget(p.profile.Party.TargetWing, diff)
+			notice = "Updated party difficulty"
+		default:
+			return
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, notice)
 	}
 }
 
@@ -670,6 +755,25 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			w.persistProfile(p)
 			w.markProfileDirty(p.peerID, "Added friend "+rec.Name)
 			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已添加好友「%s」（羁绊 Lv.1，对方寄来了一份见面礼！）", rec.Name), System: true}, true
+		}
+	}
+	if strings.HasPrefix(lower, "/party ") {
+		if p.profile == nil {
+			return protocol.ChatMessage{}, false
+		}
+		rest := strings.TrimSpace(text[len("/party "):])
+		lowerRest := strings.ToLower(rest)
+		if strings.HasPrefix(lowerRest, "invite ") {
+			target := strings.TrimSpace(rest[len("invite "):])
+			name, err := p.profile.InviteFriendToParty(target)
+			if err != nil {
+				return protocol.ChatMessage{Sender: "System", Text: "邀请入队失败：队伍已满或对方已在队中", System: true}, true
+			}
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, "Invited "+name+" to party")
+			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("「%s」已加入你的冒险小队！（当前 %d/5 人）", name, len(p.profile.Party.Members)+1), System: true}, true
 		}
 	}
 	if strings.HasPrefix(text, "@") && p.profile != nil {
@@ -1025,6 +1129,27 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 			Message: rq.Message,
 		}
 	}
+	var partyView *protocol.PartyView
+	if prof.InParty() {
+		pm := make([]protocol.PartyMemberView, len(prof.Party.Members))
+		for i, m := range prof.Party.Members {
+			pm[i] = protocol.PartyMemberView{
+				Name:  m.Name,
+				Class: m.Class,
+				Level: m.Level,
+				Ready: m.Ready,
+			}
+		}
+		partyView = &protocol.PartyView{
+			Name:       prof.Party.Name,
+			TargetWing: prof.Party.TargetWing,
+			TargetDiff: prof.Party.TargetDiff,
+			LootMode:   prof.Party.LootMode,
+			ReadyCheck: prof.Party.ReadyCheck,
+			HasTrinity: prof.HasPartyTrinity(),
+			Members:    pm,
+		}
+	}
 	return protocol.ProfileUpdate{
 		Level:               uint16(prof.Level),
 		XP:                  uint32(prof.XP),
@@ -1053,6 +1178,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		FriendAffinityTotal: prof.TotalFriendAffinity(),
 		Friends:             friendViews,
 		FriendRequests:      reqViews,
+		Party:               partyView,
 	}
 }
 

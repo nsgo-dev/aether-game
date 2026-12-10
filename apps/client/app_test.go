@@ -2142,3 +2142,75 @@ func TestFriendSystemRequestsGiftsBondAndAddRemove(t *testing.T) {
 		return false
 	}, "adding custom friend 青羽")
 }
+
+func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "PartyHero",
+			room:          "party-sys-room",
+			classIdx:      0,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(4 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	}, "initial snapshot & profile")
+
+	// 1. Open Party modal via top HUD pill button -> starts in Public Recruitment / Create lobby.
+	app.Press("id:hud-party-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:party-modal") == nil || app.Find("id:party-join-0") == nil || app.Find("id:party-quick-trinity-btn") == nil {
+		t.Fatal("expected Party lobby modal with public recruitment & quick trinity create buttons")
+	}
+
+	// 2. Click One-Click Trinity Party -> forms party, recruits Healer + DPS, applies +70 HP Trinity Resonance!
+	hpBefore := state.profileSig.Get().BonusHP
+	app.Press("id:party-quick-trinity-btn")
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && pv.HasTrinity && len(pv.Members) == 2 && state.profileSig.Get().BonusHP == hpBefore+70
+	}, "forming Trinity party with +70 HP resonance")
+
+	// 3. Switch to Recruit tab and invite an online friend (岚雀) into the party.
+	app.Press("id:party-tab-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:party-inv-friend-0")
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && len(pv.Members) == 3
+	}, "inviting online friend into party")
+
+	// 4. Switch back to Roster tab, select Frostspire Heroic, trigger Ready Check, and Launch Dungeon!
+	app.Press("id:party-tab-0")
+	app.Advance(time.Second / 30)
+	app.Press("id:party-wing-1")
+	app.Press("id:party-diff-1")
+	app.Press("id:party-ready-btn")
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && pv.TargetWing == 1 && pv.TargetDiff == 1 && pv.ReadyCheck
+	}, "setting Frostspire Heroic target and ready check")
+
+	app.Press("id:party-launch-btn")
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		return vm.zone == protocol.ZoneDungeon && vm.encounterIdx == 1 && vm.difficulty == 1 && len(vm.partyMembers) == 4
+	}, "launching 4-member custom party into Frostspire Heroic dungeon")
+}

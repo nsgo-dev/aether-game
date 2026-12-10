@@ -76,6 +76,22 @@ const (
 	CmdSalvageBagSlot  uint8 = 23 // Arg = bag slot 0..47, salvage one gear item into Gold + Aether Shards
 	CmdGuildAction     uint8 = 24 // Arg = GuildAct* sub-action (join/check-in/donate/leave/perk/shop)
 	CmdFriendAction    uint8 = 25 // Arg = FriendAct* sub-action (gift/claim/remove/block/accept/decline/gift-all)
+	CmdPartyAction     uint8 = 26 // Arg = PartyAct* sub-action (create/join/leave/autofill/loot/ready/launch/recruit/kick/target)
+)
+
+// Sub-action arguments for CmdPartyAction.
+const (
+	PartyActCreate       uint8 = 0  // create new party as leader
+	PartyActJoinPublic0  uint8 = 1  // 1..3 -> join public party preset 0..2
+	PartyActLeave        uint8 = 10 // leave / disband party
+	PartyActAutoFill     uint8 = 11 // auto-fill missing Tank/Healer/DPS trinity roles
+	PartyActCycleLoot    uint8 = 12 // cycle loot distribution rule
+	PartyActReadyCheck   uint8 = 13 // trigger party ready check
+	PartyActLaunch       uint8 = 14 // launch entire party into TargetWing at TargetDiff
+	PartyActRecruitBase  uint8 = 20 // 20..25 -> recruit companion 0..5 from PartyRecruitPool
+	PartyActKickBase     uint8 = 30 // 30..33 -> kick party member index 0..3
+	PartyActSetWingBase  uint8 = 40 // 40..42 -> set target dungeon wing 0..2
+	PartyActSetDiffBase  uint8 = 50 // 50..52 -> set target difficulty 0..2
 )
 
 // Sub-action arguments for CmdFriendAction.
@@ -552,6 +568,25 @@ type FriendRequestView struct {
 	Message string
 }
 
+// PartyMemberView summarizes one recruited party member alongside the player.
+type PartyMemberView struct {
+	Name  string
+	Class uint8
+	Level uint16
+	Ready bool
+}
+
+// PartyView summarizes the player's authoritative party state.
+type PartyView struct {
+	Name       string
+	TargetWing uint8
+	TargetDiff uint8
+	LootMode   uint8
+	ReadyCheck bool
+	HasTrinity bool
+	Members    []PartyMemberView
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
 	Level               uint16
@@ -581,6 +616,7 @@ type ProfileUpdate struct {
 	FriendAffinityTotal uint32
 	Friends             []FriendView
 	FriendRequests      []FriendRequestView
+	Party               *PartyView
 }
 
 // EncodeJoin serializes a Join request.
@@ -1240,10 +1276,11 @@ func EncodeProfile(p ProfileUpdate) []byte {
 	}
 	hasGuild := p.Guild != nil && p.Guild.Name != ""
 	hasFriends := len(p.Friends) > 0 || len(p.FriendRequests) > 0 || p.FriendAffinityTotal > 0
-	if p.UnlockedOutfits != 0 || hasDungeonMeta || hasGuild || hasFriends {
+	hasParty := p.Party != nil && p.Party.Name != ""
+	if p.UnlockedOutfits != 0 || hasDungeonMeta || hasGuild || hasFriends || hasParty {
 		buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedOutfits)
 	}
-	if hasDungeonMeta || hasGuild || hasFriends {
+	if hasDungeonMeta || hasGuild || hasFriends || hasParty {
 		for w := range 3 {
 			for d := range 3 {
 				buf = binary.LittleEndian.AppendUint16(buf, p.WingClears[w][d])
@@ -1277,7 +1314,7 @@ func EncodeProfile(p ProfileUpdate) []byte {
 			}
 		}
 	}
-	if hasGuild || hasFriends {
+	if hasGuild || hasFriends || hasParty {
 		if !hasGuild {
 			buf = append(buf, 0)
 		} else {
@@ -1300,7 +1337,7 @@ func EncodeProfile(p ProfileUpdate) []byte {
 			buf = append(buf, g.PerkLevels[:]...)
 		}
 	}
-	if hasFriends {
+	if hasFriends || hasParty {
 		friends := p.Friends
 		if len(friends) > 24 {
 			friends = friends[:24]
@@ -1338,6 +1375,33 @@ func EncodeProfile(p ProfileUpdate) []byte {
 			buf = append(buf, rq.Class)
 			buf = binary.LittleEndian.AppendUint16(buf, rq.Level)
 			buf = appendString(buf, clampStr(rq.Message, 160))
+		}
+	}
+	if hasParty {
+		pv := p.Party
+		pFlag := uint8(1)
+		if pv.ReadyCheck {
+			pFlag |= 2
+		}
+		if pv.HasTrinity {
+			pFlag |= 4
+		}
+		members := pv.Members
+		if len(members) > 4 {
+			members = members[:4]
+		}
+		buf = append(buf, pFlag)
+		buf = appendString(buf, clampStr(pv.Name, 64))
+		buf = append(buf, pv.TargetWing, pv.TargetDiff, pv.LootMode, uint8(len(members)))
+		for _, m := range members {
+			buf = appendString(buf, clampStr(m.Name, 48))
+			buf = append(buf, m.Class)
+			buf = binary.LittleEndian.AppendUint16(buf, m.Level)
+			rdy := uint8(0)
+			if m.Ready {
+				rdy = 1
+			}
+			buf = append(buf, rdy)
 		}
 	}
 	return buf
@@ -1630,6 +1694,57 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 					return ProfileUpdate{}, err
 				}
 			}
+		}
+	}
+	if len(r.b) >= 1 {
+		pFlag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if pFlag&1 != 0 {
+			pv := &PartyView{
+				ReadyCheck: pFlag&2 != 0,
+				HasTrinity: pFlag&4 != 0,
+			}
+			if pv.Name, err = r.readString(64); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if pv.TargetWing, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if pv.TargetDiff, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if pv.LootMode, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			mc, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			if mc > 4 {
+				return ProfileUpdate{}, ErrLimitExceed
+			}
+			if mc > 0 {
+				pv.Members = make([]PartyMemberView, mc)
+				for i := range int(mc) {
+					if pv.Members[i].Name, err = r.readString(48); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if pv.Members[i].Class, err = r.readU8(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if pv.Members[i].Level, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					rdy, err := r.readU8()
+					if err != nil {
+						return ProfileUpdate{}, err
+					}
+					pv.Members[i].Ready = rdy != 0
+				}
+			}
+			out.Party = pv
 		}
 	}
 	return out, nil

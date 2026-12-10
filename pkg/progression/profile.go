@@ -135,6 +135,7 @@ type ProfileSnapshot struct {
 	FriendsInitialized bool                     `json:"friendsInit,omitempty"`
 	Friends            []FriendRecord           `json:"friends,omitempty"`
 	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
+	Party              PartyState               `json:"party,omitempty"`
 	Bag                inventory.ContainerState `json:"bag"`
 	Equipment         inventory.EquipmentState `json:"equipment"`
 	Quests            quest.Snapshot           `json:"quests"`
@@ -182,6 +183,7 @@ type Profile struct {
 	FriendsInitialized bool
 	Friends            []FriendRecord
 	FriendRequests     []FriendRequestRecord
+	Party              PartyState
 
 	Bag    *inventory.Container
 	Equip  *inventory.Equipment
@@ -672,6 +674,10 @@ func (p *Profile) StatBonuses() StatBonuses {
 	fHP, fPow := p.FriendBondStatBonus()
 	b.MaxHealth += fHP
 	b.PowerBonus += fPow
+	pHP, pPow, pCrit := p.PartySynergyBonus()
+	b.MaxHealth += pHP
+	b.PowerBonus += pPow
+	b.CritChance += pCrit
 	return b
 }
 
@@ -1175,6 +1181,11 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 	copy(friendsCopy, p.Friends)
 	reqsCopy := make([]FriendRequestRecord, len(p.FriendRequests))
 	copy(reqsCopy, p.FriendRequests)
+	partyCopy := p.Party
+	if len(p.Party.Members) > 0 {
+		partyCopy.Members = make([]PartyMemberRecord, len(p.Party.Members))
+		copy(partyCopy.Members, p.Party.Members)
+	}
 	return ProfileSnapshot{
 		Version:            SnapshotVersion,
 		Name:               p.Name,
@@ -1199,6 +1210,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		FriendsInitialized: p.FriendsInitialized,
 		Friends:            friendsCopy,
 		FriendRequests:     reqsCopy,
+		Party:              partyCopy,
 		Bag:                p.Bag.Snapshot(),
 		Equipment:          p.Equip.Snapshot(),
 		Quests:             p.Quests.Snapshot(),
@@ -1290,6 +1302,13 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 		p.FriendRequests = nil
 	}
 	p.EnsureFriendsSeeded()
+	p.Party = snap.Party
+	if len(snap.Party.Members) > 0 {
+		p.Party.Members = make([]PartyMemberRecord, len(snap.Party.Members))
+		copy(p.Party.Members, snap.Party.Members)
+	} else {
+		p.Party.Members = nil
+	}
 	p.Quests.StartReady()
 	return nil
 }

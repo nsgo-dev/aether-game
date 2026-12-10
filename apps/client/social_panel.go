@@ -392,11 +392,14 @@ func (a *clientApp) socialModal() core.Node {
 										a.chatOpen.Set(true)
 									}
 								}),
-								compactActionBtn(fmt.Sprintf("friend-invite-%d", idx), "邀本", aeCreamBg, aeNavy, aeCreamBorder, func() {
+								compactActionBtn(fmt.Sprintf("friend-invite-%d", idx), "邀队", aeCreamBg, aeNavy, aeCreamBorder, func() {
 									if f, ok := getFriend(); ok {
-										a.appendLocalSystemChat("已邀请好友 " + f.Name + " 共闯秘境")
+										if a.session != nil {
+											_ = a.session.SendChat("/party invite " + f.Name)
+										}
 										a.closeAllModals()
-										a.lfgOpen.Set(true)
+										a.partyTab.Set(0)
+										a.partyOpen.Set(true)
 									}
 								}),
 								compactActionBtn(fmt.Sprintf("friend-block-%d", idx), "拉黑", aeCreamBg, aeTextSubOnCr, aeCreamBorder, func() {

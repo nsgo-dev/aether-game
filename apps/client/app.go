@@ -199,6 +199,8 @@ type clientApp struct {
 	guildNameDraft   *core.Signal[string]
 	guildTagDraft    *core.Signal[string]
 	guildNoticeDraft *core.Signal[string]
+	partyOpen        *core.Signal[bool]
+	partyTab         *core.Signal[int]
 	auctionOpen     *core.Signal[bool]
 	auctionCat      *core.Signal[string]
 	auctionQuery    *core.Signal[string]
@@ -373,6 +375,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("meter", input.Key("p"))
 	actions.Bind("social", input.Key("o"))
 	actions.Bind("guild", input.Key("f"))
+	actions.Bind("party", input.Key("x"))
 	actions.Bind("auction", input.Key("y"))
 	actions.Bind("lfg", input.Key("i"))
 	actions.Bind("shop", input.Key("u"))
@@ -488,6 +491,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		guildNameDraft:   core.NewSignal(cx, ""),
 		guildTagDraft:    core.NewSignal(cx, ""),
 		guildNoticeDraft: core.NewSignal(cx, ""),
+		partyOpen:        core.NewSignal(cx, false),
+		partyTab:         core.NewSignal(cx, 0),
 		auctionOpen:     core.NewSignal(cx, false),
 		auctionCat:      core.NewSignal(cx, "全部"),
 		auctionQuery:    core.NewSignal(cx, ""),
@@ -686,6 +691,7 @@ func (a *clientApp) closeAllModals() {
 	a.meterOpen.Set(false)
 	a.socialOpen.Set(false)
 	a.guildOpen.Set(false)
+	a.partyOpen.Set(false)
 	a.auctionOpen.Set(false)
 	a.lfgOpen.Set(false)
 	a.settingsOpen.Set(false)
@@ -694,7 +700,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.settingsOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -963,6 +969,11 @@ func (a *clientApp) step() {
 		open := !a.guildOpen.Get()
 		a.closeAllModals()
 		a.guildOpen.Set(open)
+	}
+	if a.actions.JustPressed("party") {
+		open := !a.partyOpen.Get()
+		a.closeAllModals()
+		a.partyOpen.Set(open)
 	}
 	if a.actions.JustPressed("auction") {
 		open := !a.auctionOpen.Get()
@@ -2007,6 +2018,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.guildOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.guildModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.partyOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.partyModal() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.auctionOpen.Get() },

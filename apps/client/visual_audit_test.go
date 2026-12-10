@@ -981,3 +981,83 @@ func TestCaptureFriendSystemAudit(t *testing.T) {
 	savePNG(app, "04_friends_blacklist")
 	t.Log("captured 04_friends_blacklist.png")
 }
+
+func TestCapturePartySystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_PARTY_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_PARTY_AUDIT_DIR to capture Party System UI + GPU audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	savePNG := func(app *nsgotest.App, name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+	}
+
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		_, node := newApp(cx, appOptions{
+			room:          "party-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(15 * time.Millisecond)
+		}
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if app.Exists("id:hud-player-frame") {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitFrames(4)
+
+	// 1. Open Party Lobby (Public Recruitment Board + Create Party card).
+	app.Press("id:hud-party-btn")
+	waitFrames(3)
+	savePNG(app, "01_party_lobby")
+	t.Log("captured 01_party_lobby.png")
+
+	// 2. Click One-Click Trinity Party + select Frostspire Heroic + Ready Check -> capture Roster + HUD!
+	app.Press("id:party-quick-trinity-btn")
+	waitFrames(3)
+	app.Press("id:party-wing-1")
+	app.Press("id:party-diff-1")
+	app.Press("id:party-ready-btn")
+	waitFrames(3)
+	savePNG(app, "02_party_roster")
+	t.Log("captured 02_party_roster.png")
+
+	// 3. Switch to Recruit Teammates tab + invite online friend 岚雀 -> capture Recruit tab!
+	app.Press("id:party-tab-1")
+	waitFrames(3)
+	app.Press("id:party-inv-friend-0")
+	waitFrames(3)
+	savePNG(app, "03_party_recruit")
+	t.Log("captured 03_party_recruit.png")
+
+	// 4. Switch back to Roster & Launch Party into Frostspire Heroic -> capture live Dungeon Combat with real party!
+	app.Press("id:party-tab-0")
+	waitFrames(2)
+	app.Press("id:party-launch-btn")
+	waitFrames(8)
+	savePNG(app, "04_party_dungeon_launch")
+	t.Log("captured 04_party_dungeon_launch.png")
+}
