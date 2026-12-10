@@ -26,12 +26,12 @@ var MountCatalog = [5]MountDef{
 	{
 		ID:        1,
 		Key:       "mount_steed",
-		Name:      "风鸣白驹",
-		Subtitle:  "地面疾驰 · 圣殿天马",
+		Name:      "圣殿战驹",
+		Subtitle:  "地面疾驰 · 皇家重甲战马",
 		Rarity:    "rare",
 		SpeedPct:  45,
 		PriceGold: 0,
-		Desc:      "风起草原圣殿骑士团驯养的洁白独角骏马，佩有皇家金饰鞍具，可随心驰骋于艾洛利亚大陆。",
+		Desc:      "风起草原圣殿骑士团驯养的重甲栗色战马，配以精钢马面甲、猩红锦鞍与全套马镫缰绳，可随心驰骋于艾洛利亚大陆。",
 	},
 	{
 		ID:        2,

@@ -32,66 +32,72 @@ type mountVisualSpec struct {
 	pose         toonchar.MountPose
 	shadowRadius float32
 	auraKind     uint8 // 0=none, 1=arcane, 2=crystal, 3=gold
+	brightBoost  float32
 }
 
 // mountVisualSpecs indexes per-mount 3D calibration by progression.MountID (1..5).
 var mountVisualSpecs = [6]mountVisualSpec{
 	{},
-	{ // 1: Windborne Steed (风鸣白驹)
+	{ // 1: Royal Armored Charger (圣殿战驹)
 		fileName:     "mount_steed.glb",
-		scale:        1.08,
+		scale:        1.04,
 		gallopBob:    0.075,
-		gallopPitch:  0.065,
-		seatY:        0.50,
-		seatZ:        -0.06,
+		gallopPitch:  0.060,
+		seatY:        0.47,
+		seatZ:        -0.14,
 		pose:         toonchar.MountPoseStraddle,
-		shadowRadius: 1.18,
+		shadowRadius: 1.24,
+		brightBoost:  1.35,
 	},
-	{ // 2: Frostmane Dire Wolf (极寒霜狼)
+	{ // 2: Frostmane Alpha Wolf (极寒霜狼)
 		fileName:     "mount_wolf.glb",
-		scale:        1.12,
-		gallopBob:    0.068,
+		scale:        1.06,
+		gallopBob:    0.065,
 		gallopPitch:  0.055,
-		seatY:        0.40,
-		seatZ:        -0.08,
+		seatY:        0.32,
+		seatZ:        0.10,
 		pose:         toonchar.MountPoseStraddle,
-		shadowRadius: 1.15,
+		shadowRadius: 1.22,
+		brightBoost:  1.45,
 	},
 	{ // 3: Starlight Broom (星辉飞帚)
 		fileName:     "mount_broom.glb",
-		scale:        1.08,
-		hoverBaseY:   0.30,
-		hoverAmp:     0.08,
+		scale:        1.06,
+		hoverBaseY:   0.62,
+		hoverAmp:     0.07,
 		hoverFreq:    2.4,
-		seatY:        0.04,
-		seatZ:        -0.02,
+		seatY:        -0.34,
+		seatZ:        0.06,
 		pose:         toonchar.MountPoseStraddle,
 		shadowRadius: 0.96,
 		auraKind:     1,
+		brightBoost:  1.0,
 	},
 	{ // 4: Celestial Greatsword (以太御剑)
 		fileName:     "mount_sword.glb",
-		scale:        1.12,
-		hoverBaseY:   0.32,
+		scale:        1.06,
+		hoverBaseY:   0.46,
 		hoverAmp:     0.07,
 		hoverFreq:    2.2,
-		seatY:        0.49,
-		seatZ:        0.12,
+		seatY:        0.11,
+		seatZ:        0.18,
 		pose:         toonchar.MountPoseSwordSurf,
 		shadowRadius: 1.05,
 		auraKind:     2,
+		brightBoost:  1.15,
 	},
 	{ // 5: Astral Phoenix (天穹星鸾)
 		fileName:     "mount_phoenix.glb",
-		scale:        1.10,
-		hoverBaseY:   0.38,
+		scale:        1.06,
+		hoverBaseY:   0.72,
 		hoverAmp:     0.10,
 		hoverFreq:    2.1,
-		seatY:        0.45,
-		seatZ:        -0.06,
+		seatY:        -0.27,
+		seatZ:        0.30,
 		pose:         toonchar.MountPoseStraddle,
-		shadowRadius: 1.30,
+		shadowRadius: 1.38,
 		auraKind:     3,
+		brightBoost:  1.08,
 	},
 }
 
@@ -118,7 +124,7 @@ func (r *toonRenderer) setupMountModels(
 		if !ok {
 			continue
 		}
-		r.mountModels[id] = loadMountPropGPU(cx, dev, envPipe, defaults, envRampTex, spec.fileName)
+		r.mountModels[id] = loadMountPropGPU(cx, dev, envPipe, defaults, envRampTex, spec.fileName, spec.brightBoost)
 	}
 }
 
@@ -129,6 +135,7 @@ func loadMountPropGPU(
 	defaults *render3d.MaterialDefaults,
 	envRampTex *render3d.GPUTexture,
 	fileName string,
+	brightBoost float32,
 ) *worldPropGPU {
 	raw, err := embeddedMountsFS.ReadFile("assets/models/mounts/" + fileName)
 	if err != nil {
@@ -216,21 +223,32 @@ func loadMountPropGPU(
 				continue
 			}
 			baseCol := [4]float32{1, 1, 1, 1}
+			alphaCut := float32(0)
 			if prim.Material >= 0 && prim.Material < len(doc.Materials) {
-				bf := doc.Materials[prim.Material].BaseColorFactor
+				mat := doc.Materials[prim.Material]
+				bf := mat.BaseColorFactor
 				if bf.X > 0 || bf.Y > 0 || bf.Z > 0 || bf.W > 0 {
 					baseCol = [4]float32{bf.X, bf.Y, bf.Z, bf.W}
 				}
+				if mat.AlphaMode == "MASK" || mat.AlphaMode == "BLEND" {
+					alphaCut = 0.38
+				}
+			}
+			if brightBoost > 0 {
+				baseCol[0] *= brightBoost
+				baseCol[1] *= brightBoost
+				baseCol[2] *= brightBoost
 			}
 			em, err := envPipe.NewMaterial(cx, dev, defaults, toonchar.EnvMaterialDesc{
 				BaseColor:    baseCol,
 				BaseTexture:  getTex(prim.Material),
 				RampTexture:  envRampTex,
-				ShadowColor:  [3]float32{0.58, 0.62, 0.78},
-				RimColor:     [3]float32{0.42, 0.64, 0.88},
-				RimPower:     3.2,
-				SpecStrength: 0.24,
-				FogStrength:  0.65,
+				ShadowColor:  [3]float32{0.66, 0.70, 0.84},
+				RimColor:     [3]float32{0.52, 0.72, 0.94},
+				RimPower:     2.8,
+				SpecStrength: 0.28,
+				FogStrength:  0.60,
+				AlphaCutoff:  alphaCut,
 			}, fmt.Sprintf("mount.%s.mat.%d.%d", fileName, mi, pi))
 			if err != nil {
 				continue

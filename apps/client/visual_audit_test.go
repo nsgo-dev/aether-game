@@ -1554,10 +1554,16 @@ func TestCaptureMountVisualAudit(t *testing.T) {
 		return state.hasSnap && state.profileSig.Get() != nil && state.profileSig.Get().Gold == 3500
 	}, "initial Hub profile")
 
-	// Position a crisp 3/4 side-front close-up orbit camera to inspect rider-to-saddle contact cleanly.
-	state.camDist = 5.0
-	state.camPitch = 0.18
-	state.camYaw = 2.15
+	// Turn hero to yaw=1.05 (~60°), then reset camYaw=0 (sim keeps p.yaw when in.Yaw==0)
+	// so the camera captures a crisp 3/4 front-side profile of every mount and rider!
+	state.camDist = 4.6
+	state.camPitch = 0.16
+	state.camYaw = 1.05
+	for range 3 {
+		app.Advance(time.Second / 30)
+		time.Sleep(12 * time.Millisecond)
+	}
+	state.camYaw = 0.0
 
 	// Unlock mounts 2..5 so all 5 mounts are ready to inspect.
 	for id := uint8(2); id <= 5; id++ {
