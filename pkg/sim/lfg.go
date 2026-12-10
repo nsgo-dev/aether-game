@@ -1,0 +1,320 @@
+package sim
+
+import (
+	"fmt"
+
+	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+)
+
+const (
+	lfgSearchSecondsFull = 3
+	lfgSearchSecondsFast = 2
+	lfgReadyCheckSeconds = 25
+)
+
+type lfgQueueState struct {
+	state        uint8
+	random       bool
+	wing         uint8
+	diff         uint8
+	roleMask     uint8
+	assignedRole uint8
+	callToArms   uint8
+	ctaEligible  bool
+	searchTicks  int
+	readyTicks   int
+	targetTicks  int
+	baseMembers  int // members already present at queue join (partial party + co-queued humans)
+	tanksFound   uint8
+	healersFound uint8
+	dpsFound     uint8
+	bonusGold    uint16
+	bonusXP      uint16
+	bonusShards  uint8
+	matched      []progression.PartyMemberRecord
+}
+
+func (w *World) handleQueueAction(p *playerState, arg uint8) {
+	if p.profile == nil || p.isBot {
+		return
+	}
+	switch arg {
+	case protocol.QueueActCancel:
+		if p.queue.state == protocol.QueueStateIdle {
+			return
+		}
+		p.queue = lfgQueueState{}
+		w.markProfileDirty(p.peerID, "Left dungeon matchmaking queue")
+		return
+
+	case protocol.QueueActDecline:
+		if p.queue.state != protocol.QueueStateReady {
+			return
+		}
+		p.queue = lfgQueueState{}
+		w.markProfileDirty(p.peerID, "Declined ready check; left dungeon queue")
+		return
+
+	case protocol.QueueActAccept:
+		if p.queue.state != protocol.QueueStateReady {
+			return
+		}
+		q := p.queue
+		p.profile.ApplyMatchedSquad(q.wing, q.diff, q.random, q.matched)
+		p.queue = lfgQueueState{}
+		w.difficulty = q.diff % 3
+		w.persistProfile(p)
+		w.enterDungeonWithMatch(q.wing, q.random, q.ctaEligible)
+		return
+	}
+
+	wing, diff, roleMask, ok := protocol.UnpackQueueJoin(arg)
+	if !ok {
+		return
+	}
+	isRandom := wing == protocol.QueueWingRandom
+	ctaMask := progression.CallToArmsMask()
+	assigned := progression.AssignQueueRole(p.classIdx, roleMask, ctaMask)
+	ctaEligible := isRandom && (ctaMask&(1<<assigned) != 0)
+
+	var bonusGold, bonusXP, bonusShards int
+	if isRandom {
+		bonusGold, bonusXP, bonusShards = progression.RandomDungeonBonus(diff, !p.profile.DailyRandomClaimed, ctaEligible)
+	}
+
+	// Include any other human peers currently queued in this room for the same mode & difficulty.
+	var coHumans []progression.PartyMemberRecord
+	for _, id := range w.sortedPeerIDs() {
+		other := w.players[id]
+		if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
+			continue
+		}
+		if other.queue.state == protocol.QueueStateSearching && other.queue.random == isRandom && other.queue.diff == diff {
+			coHumans = append(coHumans, progression.PartyMemberRecord{
+				Name:  other.name,
+				Class: other.queue.assignedRole,
+				Level: uint16(max(1, other.profile.Level)),
+				Ready: true,
+			})
+		}
+	}
+
+	entropy := w.tick ^ (uint64(p.peerID) * 0x9e3779b97f4a7c15) ^ uint64(p.profile.RandomDungeonClears)*31
+	matched := p.profile.BuildMatchedSquad(assigned, entropy, coHumans)
+
+	baseMembers := len(coHumans)
+	if p.profile.Party.Active {
+		baseMembers += len(p.profile.Party.Members)
+	}
+	if baseMembers > len(matched) {
+		baseMembers = len(matched)
+	}
+
+	searchSec := lfgSearchSecondsFull
+	if baseMembers >= 2 {
+		searchSec = lfgSearchSecondsFast
+	}
+	targetTicks := max(1, searchSec*max(1, w.tickRate))
+
+	selectedWing := wing
+	if isRandom {
+		selectedWing = 0
+	}
+	q := lfgQueueState{
+		state:        protocol.QueueStateSearching,
+		random:       isRandom,
+		wing:         selectedWing,
+		diff:         diff % 3,
+		roleMask:     roleMask,
+		assignedRole: assigned,
+		callToArms:   ctaMask,
+		ctaEligible:  ctaEligible,
+		searchTicks:  0,
+		targetTicks:  targetTicks,
+		baseMembers:  baseMembers,
+		bonusGold:    uint16(max(0, bonusGold)),
+		bonusXP:      uint16(max(0, bonusXP)),
+		bonusShards:  uint8(max(0, bonusShards)),
+		matched:      matched,
+	}
+	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(assigned, matched[:baseMembers])
+	p.queue = q
+
+	modeLabel := "Dungeon"
+	if isRandom {
+		modeLabel = "Random Dungeon"
+	}
+	w.markProfileDirty(p.peerID, fmt.Sprintf("Queued for %s (%s)", modeLabel, difficultyName(diff)))
+}
+
+func countQueueRoles(playerRole uint8, members []progression.PartyMemberRecord) (tanks, healers, dps uint8) {
+	inc := func(role uint8) {
+		switch role % 3 {
+		case 0:
+			if tanks < 1 {
+				tanks++
+			}
+		case 1:
+			if healers < 1 {
+				healers++
+			}
+		default:
+			if dps < 3 {
+				dps++
+			}
+		}
+	}
+	inc(playerRole)
+	for _, m := range members {
+		inc(m.Class)
+	}
+	return tanks, healers, dps
+}
+
+func difficultyName(diff uint8) string {
+	switch diff % 3 {
+	case 1:
+		return "Heroic"
+	case 2:
+		return "Mythic"
+	default:
+		return "Normal"
+	}
+}
+
+// stepDungeonQueue advances server-authoritative matchmaking timers, progressive
+// role-slot fills, multi-human room pairing, and ready-check countdowns.
+func (w *World) stepDungeonQueue() {
+	rate := max(1, w.tickRate)
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p == nil || p.isBot || p.profile == nil {
+			continue
+		}
+		switch p.queue.state {
+		case protocol.QueueStateSearching:
+			p.queue.searchTicks++
+			prevT, prevH, prevD := p.queue.tanksFound, p.queue.healersFound, p.queue.dpsFound
+
+			// Progressively reveal matched teammates across the search window so the
+			// player sees Tank / Healer / DPS slots fill organically.
+			total := len(p.queue.matched)
+			remaining := max(0, total-p.queue.baseMembers)
+			visible := p.queue.baseMembers
+			if remaining > 0 && p.queue.targetTicks > 0 {
+				filled := (p.queue.searchTicks * (remaining + 1)) / p.queue.targetTicks
+				if filled > remaining {
+					filled = remaining
+				}
+				visible += filled
+			}
+			if visible > total {
+				visible = total
+			}
+			p.queue.tanksFound, p.queue.healersFound, p.queue.dpsFound = countQueueRoles(p.queue.assignedRole, p.queue.matched[:visible])
+
+			if p.queue.searchTicks >= p.queue.targetTicks {
+				w.promoteQueueToReady(p)
+				continue
+			}
+			if p.queue.searchTicks%rate == 0 || p.queue.tanksFound != prevT || p.queue.healersFound != prevH || p.queue.dpsFound != prevD {
+				w.markProfileDirty(p.peerID, "")
+			}
+
+		case protocol.QueueStateReady:
+			if p.queue.readyTicks > 0 {
+				p.queue.readyTicks--
+			}
+			if p.queue.readyTicks <= 0 {
+				p.queue = lfgQueueState{}
+				w.markProfileDirty(p.peerID, "Ready check timed out; left dungeon queue")
+				continue
+			}
+			if p.queue.readyTicks%rate == 0 {
+				w.markProfileDirty(p.peerID, "")
+			}
+		}
+	}
+}
+
+func (w *World) promoteQueueToReady(p *playerState) {
+	q := &p.queue
+	if q.random {
+		q.wing = p.profile.RollRandomWing(w.tick ^ (uint64(p.peerID) * 1315423911))
+	}
+	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(q.assignedRole, q.matched)
+	q.state = protocol.QueueStateReady
+	q.readyTicks = lfgReadyCheckSeconds * max(1, w.tickRate)
+	w.markProfileDirty(p.peerID, "Dungeon match ready!")
+
+	// Pair any co-queued human in the same room into the same rolled wing & ready check.
+	for _, id := range w.sortedPeerIDs() {
+		if id == p.peerID {
+			continue
+		}
+		other := w.players[id]
+		if other == nil || other.isBot || other.profile == nil {
+			continue
+		}
+		if other.queue.state == protocol.QueueStateSearching && other.queue.random == q.random && other.queue.diff == q.diff {
+			other.queue.wing = q.wing
+			other.queue.tanksFound, other.queue.healersFound, other.queue.dpsFound = countQueueRoles(other.queue.assignedRole, other.queue.matched)
+			other.queue.state = protocol.QueueStateReady
+			other.queue.readyTicks = lfgReadyCheckSeconds * max(1, w.tickRate)
+			w.markProfileDirty(other.peerID, "Dungeon match ready!")
+		}
+	}
+}
+
+func (w *World) enterDungeonWithMatch(wing uint8, isRandom bool, ctaEligible bool) {
+	w.enterDungeon(wing)
+	w.activeRandomRun = isRandom
+	w.activeRandomCTA = ctaEligible
+}
+
+func (w *World) buildQueueView(p *playerState) *protocol.DungeonQueueView {
+	if p == nil || p.queue.state == protocol.QueueStateIdle {
+		return nil
+	}
+	rate := max(1, w.tickRate)
+	q := p.queue
+	var readySec uint8
+	if q.state == protocol.QueueStateReady {
+		sec := (q.readyTicks + rate - 1) / rate
+		if sec > 255 {
+			sec = 255
+		}
+		readySec = uint8(max(0, sec))
+	}
+	var matched []protocol.PartyMemberView
+	if q.state == protocol.QueueStateReady && len(q.matched) > 0 {
+		matched = make([]protocol.PartyMemberView, len(q.matched))
+		for i, m := range q.matched {
+			matched[i] = protocol.PartyMemberView{
+				Name:  m.Name,
+				Class: m.Class,
+				Level: m.Level,
+				Ready: m.Ready,
+			}
+		}
+	}
+	return &protocol.DungeonQueueView{
+		State:        q.state,
+		Random:       q.random,
+		Wing:         q.wing,
+		Difficulty:   q.diff,
+		RoleMask:     q.roleMask,
+		AssignedRole: q.assignedRole,
+		ElapsedSec:   uint16(q.searchTicks / rate),
+		ReadyLeftSec: readySec,
+		TanksFound:   q.tanksFound,
+		HealersFound: q.healersFound,
+		DPSFound:     q.dpsFound,
+		CallToArms:   q.callToArms,
+		BonusGold:    q.bonusGold,
+		BonusXP:      q.bonusXP,
+		BonusShards:  q.bonusShards,
+		Matched:      matched,
+	}
+}

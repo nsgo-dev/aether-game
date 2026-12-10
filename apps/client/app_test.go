@@ -1524,13 +1524,17 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 		t.Fatal("expected LFG modal to open")
 	}
 	app.Press("id:lfg-queue-btn")
-	app.Advance(time.Second / 30)
-	for range 4*30 + 5 {
-		state.step()
+	qDeadline := time.Now().Add(6 * time.Second)
+	for time.Now().Before(qDeadline) {
+		app.Advance(time.Second / 30)
+		if q := state.activeQueue(); q != nil && q.State == protocol.QueueStateReady {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
 	}
 	app.Advance(time.Second / 30)
 	if app.Find("id:ready-check-modal") == nil {
-		t.Fatal("expected LFG Ready Check modal after queue completes")
+		t.Fatal("expected LFG Ready Check modal after server matchmaking completes")
 	}
 	app.Press("id:ready-check-accept")
 	dDeadline := time.Now().Add(3 * time.Second)
@@ -2213,4 +2217,103 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 		vm := state.hud.Get()
 		return vm.zone == protocol.ZoneDungeon && vm.encounterIdx == 1 && vm.difficulty == 1 && len(vm.partyMembers) == 4
 	}, "launching 4-member custom party into Frostspire Heroic dungeon")
+}
+
+func TestRandomDungeonMatchmakingUIAndPartySync(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			name:          "RandomHero",
+			room:          "random-lfg-room",
+			classIdx:      0,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	}, "initial snapshot & profile")
+
+	// 1. Click top HUD Random Match button -> opens LFG modal directly in Random mode.
+	app.Press("id:hud-random-queue-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:lfg-modal") == nil || app.Find("id:lfg-random-bonus-preview") == nil || app.Find("id:lfg-queue-btn") == nil {
+		t.Fatal("expected Random Dungeon Finder modal to open with bonus preview and queue CTA")
+	}
+
+	// 2. Select Heroic and start Random queue -> close modal -> HUD queue tracker pill appears!
+	app.Press("id:lfg-diff-1")
+	app.Press("id:lfg-queue-btn")
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateSearching && q.Random && q.Difficulty == 1
+	}, "entering server-authoritative Random Heroic queue")
+
+	app.Press("id:lfg-close")
+	app.Advance(time.Second / 30)
+	if app.Find("id:hud-queue-pill") == nil {
+		t.Fatal("expected top-center HUD queue tracker pill while searching")
+	}
+
+	// 3. Cancel from HUD queue pill -> returns cleanly to idle Hub bar.
+	app.Press("id:hud-queue-cancel")
+	waitFor(func() bool {
+		return state.activeQueue() == nil
+	}, "cancelling queue from HUD tracker pill")
+	app.Advance(time.Second / 30)
+	if app.Find("id:boss-frame") == nil {
+		t.Fatal("expected idle Hub pill (boss-frame) to reappear after cancelling queue")
+	}
+
+	// 4. Re-queue Random Normal -> wait for Ready Check -> decline -> re-queue -> accept into Dungeon!
+	app.Press("id:hud-random-queue-btn")
+	app.Advance(time.Second / 30)
+	app.Press("id:lfg-diff-0")
+	app.Press("id:lfg-queue-btn")
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateReady
+	}, "server Ready Check overlay with 5 matched players")
+	app.Advance(time.Second / 30)
+	if app.Find("id:ready-check-modal") == nil || app.Find("id:ready-check-target") == nil || app.Find("id:ready-check-timer") == nil {
+		t.Fatal("expected Ready Check modal with rolled target and countdown timer")
+	}
+
+	app.Press("id:ready-check-decline")
+	waitFor(func() bool {
+		return state.activeQueue() == nil
+	}, "declining Ready Check")
+	app.Advance(time.Second / 30)
+
+	app.Press("id:lfg-queue-btn")
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateReady && len(q.Matched) == 4
+	}, "second Random Dungeon Ready Check")
+	app.Advance(time.Second / 30)
+	if app.Find("id:ready-check-modal") == nil {
+		t.Fatal("expected second Ready Check modal")
+	}
+
+	app.Press("id:ready-check-accept")
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		pv := state.activeParty()
+		return vm.zone == protocol.ZoneDungeon && pv != nil && pv.HasTrinity && len(pv.Members) == 4 && len(vm.partyMembers) == 5
+	}, "accepting Random Dungeon Ready Check and entering Dungeon with 5-player Trinity squad")
 }

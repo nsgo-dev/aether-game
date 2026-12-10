@@ -77,7 +77,54 @@ const (
 	CmdGuildAction     uint8 = 24 // Arg = GuildAct* sub-action (join/check-in/donate/leave/perk/shop)
 	CmdFriendAction    uint8 = 25 // Arg = FriendAct* sub-action (gift/claim/remove/block/accept/decline/gift-all)
 	CmdPartyAction     uint8 = 26 // Arg = PartyAct* sub-action (create/join/leave/autofill/loot/ready/launch/recruit/kick/target)
+	CmdQueueAction     uint8 = 27 // Arg = packed join (0..83) or QueueActCancel/Accept/Decline
 )
+
+// Dungeon Finder / Random Dungeon Matchmaking constants for CmdQueueAction.
+const (
+	// QueueWingRandom requests a random dungeon across all 3 wings with bonus rewards.
+	QueueWingRandom uint8 = 3
+
+	QueueRoleTank   uint8 = 1 << 0
+	QueueRoleHealer uint8 = 1 << 1
+	QueueRoleDPS    uint8 = 1 << 2
+
+	QueueActCancel  uint8 = 240 // leave active matchmaking queue
+	QueueActAccept  uint8 = 241 // accept ready check and enter matched dungeon
+	QueueActDecline uint8 = 242 // decline ready check and leave queue
+
+	QueueStateIdle      uint8 = 0
+	QueueStateSearching uint8 = 1
+	QueueStateReady     uint8 = 2
+)
+
+// PackQueueJoin packs (wing 0..2 or QueueWingRandom=3, diff 0..2, roleMask 1..7)
+// into a single CmdQueueAction.Arg byte (0..83).
+func PackQueueJoin(wing, diff, roleMask uint8) uint8 {
+	if wing > QueueWingRandom {
+		wing = QueueWingRandom
+	}
+	if diff > 2 {
+		diff = 0
+	}
+	mask := roleMask & 0x07
+	if mask == 0 {
+		mask = QueueRoleDPS
+	}
+	return (wing*3+diff)*7 + (mask - 1)
+}
+
+// UnpackQueueJoin decodes a packed join Arg (0..83) back into wing, difficulty, and roleMask.
+func UnpackQueueJoin(arg uint8) (wing, diff, roleMask uint8, ok bool) {
+	if arg >= 84 {
+		return 0, 0, 0, false
+	}
+	roleMask = (arg % 7) + 1
+	rem := arg / 7
+	diff = rem % 3
+	wing = rem / 3
+	return wing, diff, roleMask, true
+}
 
 // Sub-action arguments for CmdPartyAction.
 const (
@@ -522,13 +569,17 @@ type QuestView struct {
 // DungeonClearView summarizes the most recent dungeon clear rewards for the
 // client's Victory Settlement overlay.
 type DungeonClearView struct {
-	Wing       uint8
-	Difficulty uint8
-	ClearSec   uint16
-	GoldGained uint32
-	XPGained   uint32
-	NewBest    bool
-	Drops      []BagItemView
+	Wing         uint8
+	Difficulty   uint8
+	ClearSec     uint16
+	GoldGained   uint32
+	XPGained     uint32
+	NewBest      bool
+	RandomBonus  bool
+	RandomGold   uint16
+	RandomXP     uint16
+	RandomShards uint8
+	Drops        []BagItemView
 }
 
 // GuildView carries one character's authoritative guild summary from server to client.
@@ -587,6 +638,27 @@ type PartyView struct {
 	Members    []PartyMemberView
 }
 
+// DungeonQueueView carries the server-authoritative Random / Specific Dungeon
+// Finder matchmaking state, role slot progress, Call-to-Arms bonus, and ready check.
+type DungeonQueueView struct {
+	State        uint8 // QueueStateIdle, QueueStateSearching, QueueStateReady
+	Random       bool  // true when queued for Random Dungeon
+	Wing         uint8 // rolled or selected wing (0..2)
+	Difficulty   uint8 // 0=Normal, 1=Heroic, 2=Mythic
+	RoleMask     uint8 // selected role bitmask (QueueRoleTank|Healer|DPS)
+	AssignedRole uint8 // 0=Tank, 1=Healer, 2=DPS
+	ElapsedSec   uint16
+	ReadyLeftSec uint8
+	TanksFound   uint8 // 0..1
+	HealersFound uint8 // 0..1
+	DPSFound     uint8 // 0..3
+	CallToArms   uint8 // bitmask of in-demand roles granting bonus supplies
+	BonusGold    uint16
+	BonusXP      uint16
+	BonusShards  uint8
+	Matched      []PartyMemberView // up to 4 matched teammates
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
 	Level               uint16
@@ -617,6 +689,9 @@ type ProfileUpdate struct {
 	Friends             []FriendView
 	FriendRequests      []FriendRequestView
 	Party               *PartyView
+	RandomClears        uint16
+	DailyRandomClaimed  bool
+	Queue               *DungeonQueueView
 }
 
 // EncodeJoin serializes a Join request.
@@ -1296,10 +1371,18 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		if lc.NewBest {
 			flag |= 2
 		}
+		if lc.RandomBonus {
+			flag |= 4
+		}
 		buf = append(buf, flag, lc.Wing, lc.Difficulty)
 		buf = binary.LittleEndian.AppendUint16(buf, lc.ClearSec)
 		buf = binary.LittleEndian.AppendUint32(buf, lc.GoldGained)
 		buf = binary.LittleEndian.AppendUint32(buf, lc.XPGained)
+		if lc.RandomBonus {
+			buf = binary.LittleEndian.AppendUint16(buf, lc.RandomGold)
+			buf = binary.LittleEndian.AppendUint16(buf, lc.RandomXP)
+			buf = append(buf, lc.RandomShards)
+		}
 		buf = append(buf, uint8(len(drops)))
 		for _, dr := range drops {
 			buf = appendString(buf, clampStr(dr.ItemID, MaxItemIDLen))
@@ -1384,6 +1467,41 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		buf = appendString(buf, clampStr(pv.Name, 64))
 		buf = append(buf, pv.TargetWing, pv.TargetDiff, pv.LootMode, uint8(len(members)))
 		for _, m := range members {
+			buf = appendString(buf, clampStr(m.Name, 48))
+			buf = append(buf, m.Class)
+			buf = binary.LittleEndian.AppendUint16(buf, m.Level)
+			rdy := uint8(0)
+			if m.Ready {
+				rdy = 1
+			}
+			buf = append(buf, rdy)
+		}
+	}
+	buf = binary.LittleEndian.AppendUint16(buf, p.RandomClears)
+	dailyFlag := uint8(0)
+	if p.DailyRandomClaimed {
+		dailyFlag = 1
+	}
+	buf = append(buf, dailyFlag)
+	if p.Queue == nil || p.Queue.State == QueueStateIdle {
+		buf = append(buf, 0)
+	} else {
+		qv := p.Queue
+		qFlag := uint8(1)
+		if qv.Random {
+			qFlag |= 2
+		}
+		matched := qv.Matched
+		if len(matched) > 4 {
+			matched = matched[:4]
+		}
+		buf = append(buf, qFlag, qv.State, qv.Wing, qv.Difficulty, qv.RoleMask, qv.AssignedRole)
+		buf = binary.LittleEndian.AppendUint16(buf, qv.ElapsedSec)
+		buf = append(buf, qv.ReadyLeftSec, qv.TanksFound, qv.HealersFound, qv.DPSFound, qv.CallToArms)
+		buf = binary.LittleEndian.AppendUint16(buf, qv.BonusGold)
+		buf = binary.LittleEndian.AppendUint16(buf, qv.BonusXP)
+		buf = append(buf, qv.BonusShards, uint8(len(matched)))
+		for _, m := range matched {
 			buf = appendString(buf, clampStr(m.Name, 48))
 			buf = append(buf, m.Class)
 			buf = binary.LittleEndian.AppendUint16(buf, m.Level)
@@ -1537,7 +1655,10 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		return ProfileUpdate{}, err
 	}
 	if clearFlag&1 != 0 {
-		lc := &DungeonClearView{NewBest: clearFlag&2 != 0}
+		lc := &DungeonClearView{
+			NewBest:     clearFlag&2 != 0,
+			RandomBonus: clearFlag&4 != 0,
+		}
 		if lc.Wing, err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
 		}
@@ -1552,6 +1673,17 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		}
 		if lc.XPGained, err = r.readU32(); err != nil {
 			return ProfileUpdate{}, err
+		}
+		if lc.RandomBonus {
+			if lc.RandomGold, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if lc.RandomXP, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if lc.RandomShards, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
 		}
 		dc, err := r.readU8()
 		if err != nil {
@@ -1726,6 +1858,90 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			}
 		}
 		out.Party = pv
+	}
+	if out.RandomClears, err = r.readU16(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	dailyFlag, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	out.DailyRandomClaimed = dailyFlag != 0
+	qFlag, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if qFlag&1 != 0 {
+		qv := &DungeonQueueView{Random: qFlag&2 != 0}
+		if qv.State, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.Wing, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.Difficulty, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.RoleMask, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.AssignedRole, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.ElapsedSec, err = r.readU16(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.ReadyLeftSec, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.TanksFound, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.HealersFound, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.DPSFound, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.CallToArms, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.BonusGold, err = r.readU16(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.BonusXP, err = r.readU16(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if qv.BonusShards, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		mc, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if mc > 4 {
+			return ProfileUpdate{}, ErrLimitExceed
+		}
+		if mc > 0 {
+			qv.Matched = make([]PartyMemberView, mc)
+			for i := range int(mc) {
+				if qv.Matched[i].Name, err = r.readString(48); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if qv.Matched[i].Class, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if qv.Matched[i].Level, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				rdy, err := r.readU8()
+				if err != nil {
+					return ProfileUpdate{}, err
+				}
+				qv.Matched[i].Ready = rdy != 0
+			}
+		}
+		out.Queue = qv
 	}
 	return out, nil
 }

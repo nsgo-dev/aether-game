@@ -1110,81 +1110,164 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							core.Show{
 								When: func() bool { return a.hud.Get().zone == protocol.ZoneHub || !a.hud.Get().connected },
 								Then: func(*core.Scope) core.Node {
-									return core.View{
-										Style: core.Style{
-											Direction:    core.Row,
-											AlignItems:   core.AlignCenter,
-											Background:   aeHudDark,
-											BorderWidth:  1,
-											BorderColor:  aeHudGoldStrong,
-											CornerRadius: 999,
-											Padding:      core.Edges{Top: 5, Bottom: 5, Left: 14, Right: 6},
-											Gap:          10,
+									return core.Show{
+										When: func() bool {
+											q := a.activeQueue()
+											return q != nil && q.State == protocol.QueueStateSearching
 										},
-										Children: []core.Node{
-											core.Icon{SVG: lucide.Castle(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldText}},
-											core.Text{
-												TestID: "boss-frame",
-												ContentFunc: func() string {
-													vm := a.hud.Get()
-													if !vm.connected {
-														return "正在连接晨曦港..."
-													}
-													if pv := a.activeParty(); pv != nil {
-														return fmt.Sprintf("小队 %d/5 · %s [%s]", len(pv.Members)+1, dungeonWingDisplayName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff))
-													}
-													return "未组队 · 潮汐神殿随时可战"
-												},
-												Style: textStyle(12, aeIvory),
-											},
-											base.Button{
-												TestID: "hud-party-btn",
-												OnPress: func(core.PressEvent) {
-													open := !a.partyOpen.Get()
-													a.closeAllModals()
-													a.partyOpen.Set(open)
-												},
+										Then: func(*core.Scope) core.Node {
+											return core.View{
+												TestID: "hud-queue-pill",
 												Style: core.Style{
-													Background:   core.RGBA(0x1e293b, 0.92),
-													BorderWidth:  1,
-													BorderColor:  aeGoldBorder,
+													Direction:    core.Row,
+													AlignItems:   core.AlignCenter,
+													Background:   core.RGBA(0x1e1348, 0.94),
+													BorderWidth:  1.4,
+													BorderColor:  aeGold,
 													CornerRadius: 999,
-													Padding:      core.Symmetric(4, 11),
+													Padding:      core.Edges{Top: 5, Bottom: 5, Left: 13, Right: 6},
+													Gap:          9,
 												},
 												Children: []core.Node{
-													core.Text{
-														ContentFunc: func() string {
-															if a.activeParty() != nil {
-																return "管理队伍"
-															}
-															return "组队大厅"
+													core.Icon{SVG: lucide.Dices(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldText}},
+													base.Button{
+														TestID: "hud-queue-open-btn",
+														OnPress: func(core.PressEvent) {
+															a.closeAllModals()
+															a.lfgOpen.Set(true)
 														},
-														Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string {
+																	q := a.activeQueue()
+																	if q == nil {
+																		return ""
+																	}
+																	title := "随机秘境"
+																	if !q.Random {
+																		title = dungeonWingShortName(q.Wing)
+																	}
+																	return fmt.Sprintf("%s[%s] 匹配中 %s · 坦%d/1 奶%d/1 输%d/3",
+																		title, dungeonDifficultyLabel(q.Difficulty), formatQueueTimer(q.ElapsedSec),
+																		q.TanksFound, q.HealersFound, q.DPSFound)
+																},
+																Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 12, FontWeight: core.FontWeightBold},
+															},
+														},
+													},
+													base.Button{
+														TestID: "hud-queue-cancel",
+														OnPress: func(core.PressEvent) {
+															a.sendQueueAction(protocol.QueueActCancel)
+														},
+														Style: core.Style{
+															Background:   core.RGBA(0x334155, 0.9),
+															BorderWidth:  1,
+															BorderColor:  core.RGBA(0xf87171, 0.7),
+															CornerRadius: 999,
+															Padding:      core.Symmetric(3, 10),
+														},
+														Children: []core.Node{
+															core.Text{Content: "取消", Style: core.Style{Color: core.RGB(0xfecaca), FontSize: 11, FontWeight: core.FontWeightBold}},
+														},
 													},
 												},
-											},
-											base.Button{
-												TestID: "hud-enter-dungeon-pill",
-												OnPress: func(core.PressEvent) {
-													if a.activeParty() != nil {
-														a.sendPartyCmd(protocol.PartyActLaunch)
-														return
-													}
-													a.toggleHubDungeon()
+											}
+										},
+										Else: func(*core.Scope) core.Node {
+											return core.View{
+												Style: core.Style{
+													Direction:    core.Row,
+													AlignItems:   core.AlignCenter,
+													Background:   aeHudDark,
+													BorderWidth:  1,
+													BorderColor:  aeHudGoldStrong,
+													CornerRadius: 999,
+													Padding:      core.Edges{Top: 5, Bottom: 5, Left: 14, Right: 6},
+													Gap:          8,
 												},
-												Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 												Children: []core.Node{
+													core.Icon{SVG: lucide.Castle(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldText}},
 													core.Text{
+														TestID: "boss-frame",
 														ContentFunc: func() string {
-															if a.activeParty() != nil {
-																return "全队进本"
+															vm := a.hud.Get()
+															if !vm.connected {
+																return "正在连接晨曦港..."
 															}
-															return "进入副本"
+															if pv := a.activeParty(); pv != nil {
+																return fmt.Sprintf("小队 %d/5 · %s [%s]", len(pv.Members)+1, dungeonWingDisplayName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff))
+															}
+															return "未组队 · 潮汐神殿随时可战"
 														},
-														Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold},
+														Style: textStyle(12, aeIvory),
+													},
+													base.Button{
+														TestID: "hud-party-btn",
+														OnPress: func(core.PressEvent) {
+															open := !a.partyOpen.Get()
+															a.closeAllModals()
+															a.partyOpen.Set(open)
+														},
+														Style: core.Style{
+															Background:   core.RGBA(0x1e293b, 0.92),
+															BorderWidth:  1,
+															BorderColor:  aeGoldBorder,
+															CornerRadius: 999,
+															Padding:      core.Symmetric(4, 10),
+														},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string {
+																	if a.activeParty() != nil {
+																		return "管理队伍"
+																	}
+																	return "组队大厅"
+																},
+																Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold},
+															},
+														},
+													},
+													base.Button{
+														TestID: "hud-random-queue-btn",
+														OnPress: func(core.PressEvent) {
+															a.openRandomDungeonFinder()
+														},
+														Style: core.Style{
+															Background:   core.RGB(0x5b21b6),
+															BorderWidth:  1,
+															BorderColor:  core.RGB(0xc4b5fd),
+															CornerRadius: 999,
+															Padding:      core.Symmetric(4, 10),
+														},
+														Children: []core.Node{
+															core.Text{Content: "随机匹配", Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 11, FontWeight: core.FontWeightBold}},
+														},
+													},
+													base.Button{
+														TestID: "hud-enter-dungeon-pill",
+														OnPress: func(core.PressEvent) {
+															if a.activeParty() != nil {
+																a.sendPartyCmd(protocol.PartyActLaunch)
+																return
+															}
+															a.toggleHubDungeon()
+														},
+														Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(4, 11)},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string {
+																	if a.activeParty() != nil {
+																		return "全队进本"
+																	}
+																	return "进入副本"
+																},
+																Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold},
+															},
+														},
 													},
 												},
-											},
+											}
 										},
 									}
 								},
@@ -2241,7 +2324,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										a.closeAllModals()
 										a.auctionOpen.Set(open)
 									}),
-									microIconBtn("dock-lfg", "副本秘境 I", 36, lucide.Shield, func() bool { return a.lfgOpen.Get() || a.lfgQueued.Get() >= 0 }, false, func() bool { return a.lfgQueued.Get() >= 0 }, func() {
+									microIconBtn("dock-lfg", "副本秘境 I", 36, lucide.Shield, func() bool { return a.lfgOpen.Get() || a.activeQueue() != nil }, false, func() bool { return a.activeQueue() != nil }, func() {
 										open := !a.lfgOpen.Get()
 										a.closeAllModals()
 										a.lfgOpen.Set(open)
@@ -2662,6 +2745,45 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 						},
 					},
 
+					// Random Dungeon Extra Bonus Banner (when cleared via Random Matchmaking)
+					core.Show{
+						When: func() bool {
+							prof := a.profileSig.Get()
+							return prof != nil && prof.LastClear != nil && prof.LastClear.RandomBonus
+						},
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "victory-random-bonus",
+								Style: core.Style{
+									Width:          core.Pct(100),
+									Direction:      core.Row,
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+									Background:     core.RGBA(0x3b1f78, 0.92),
+									BorderWidth:    1.2,
+									BorderColor:    aeGold,
+									CornerRadius:   10,
+									Padding:        core.Symmetric(7, 12),
+									Gap:            8,
+								},
+								Children: []core.Node{
+									core.Icon{SVG: lucide.Dices(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldText}},
+									core.Text{
+										ContentFunc: func() string {
+											prof := a.profileSig.Get()
+											if prof == nil || prof.LastClear == nil {
+												return ""
+											}
+											lc := prof.LastClear
+											return fmt.Sprintf("随机秘境额外奖励：金币 +%d · 经验 +%d · 星辉结晶 ×%d", lc.RandomGold, lc.RandomXP, lc.RandomShards)
+										},
+										Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 12, FontWeight: core.FontWeightBold},
+									},
+								},
+							}
+						},
+					},
+
 					// Loot Drops Section
 					core.View{
 						Style: core.Style{
@@ -2727,6 +2849,24 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 										},
 										Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold},
 									},
+								},
+							},
+							base.Button{
+								TestID: "victory-requeue-random-btn",
+								OnPress: func(core.PressEvent) {
+									_, diff, _, _, _, _, _ := clearInfo()
+									a.victoryDismissed.Set(true)
+									a.startDungeonQueue(lfgSelectRandom, diff)
+								},
+								Style: core.Style{
+									Background:   core.RGB(0x5b21b6),
+									BorderWidth:  1.2,
+									BorderColor:  core.RGB(0xc4b5fd),
+									CornerRadius: 999,
+									Padding:      core.Symmetric(9, 16),
+								},
+								Children: []core.Node{
+									core.Text{Content: "再排随机", Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 13, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{

@@ -5,13 +5,19 @@ import (
 	"math"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/icons/lucide"
 )
+
+const lfgSelectRandom = -1
 
 type dungeonWingMeta struct {
 	wingIdx   uint8
 	title     string
+	shortName string
 	subtitle  string
 	bossTitle string
 	req       string
@@ -24,6 +30,7 @@ var dungeonWingMetas = [3]dungeonWingMeta{
 	{
 		wingIdx:   0,
 		title:     "潮汐神殿 · 以太尖塔",
+		shortName: "潮汐神殿",
 		subtitle:  "沉没神殿 · 5 人秘境",
 		bossTitle: "潮汐女妖 · 艾瑟琳",
 		req:       "推荐 Lv.1+",
@@ -34,6 +41,7 @@ var dungeonWingMetas = [3]dungeonWingMeta{
 	{
 		wingIdx:   1,
 		title:     "寒霜圣殿",
+		shortName: "寒霜圣殿",
 		subtitle:  "永冻冰晶 · 5 人秘境",
 		bossTitle: "极寒主宰 · 冰霜女王",
 		req:       "推荐 Lv.3+",
@@ -44,6 +52,7 @@ var dungeonWingMetas = [3]dungeonWingMeta{
 	{
 		wingIdx:   2,
 		title:     "星陨圣殿",
+		shortName: "星陨圣殿",
 		subtitle:  "天穹星阵 · 5 人秘境",
 		bossTitle: "星穹裁决者",
 		req:       "推荐 Lv.5+",
@@ -75,6 +84,10 @@ func formatClearTime(sec uint16) string {
 	return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
 }
 
+func formatQueueTimer(sec uint16) string {
+	return fmt.Sprintf("%02d:%02d", sec/60, sec%60)
+}
+
 func minNonZeroU16(vals ...uint16) uint16 {
 	var best uint16
 	for _, v := range vals {
@@ -99,11 +112,68 @@ func dungeonWingDisplayName(wing uint8) string {
 	return dungeonWingMetas[0].title
 }
 
+func dungeonWingShortName(wing uint8) string {
+	if int(wing) < len(dungeonWingMetas) {
+		return dungeonWingMetas[wing].shortName
+	}
+	return dungeonWingMetas[0].shortName
+}
+
 func (a *clientApp) dungeonEncounterForWing(wing int) data.EncounterDef {
 	if wing < 0 || wing >= len(a.bundle.Encounters.Encounters) {
 		wing = 0
 	}
 	return a.bundle.EncounterByIndex(uint8(wing))
+}
+
+func (a *clientApp) activeQueue() *protocol.DungeonQueueView {
+	prof := a.profileSig.Get()
+	if prof == nil || prof.Queue == nil || prof.Queue.State == protocol.QueueStateIdle {
+		return nil
+	}
+	return prof.Queue
+}
+
+func (a *clientApp) lfgRoleMask() uint8 {
+	var mask uint8
+	if a.lfgRoleTank.Get() {
+		mask |= protocol.QueueRoleTank
+	}
+	if a.lfgRoleHeal.Get() {
+		mask |= protocol.QueueRoleHealer
+	}
+	if a.lfgRoleDPS.Get() {
+		mask |= protocol.QueueRoleDPS
+	}
+	if mask == 0 {
+		mask = 1 << (a.activeClassIdx() % 3)
+	}
+	return mask
+}
+
+func (a *clientApp) sendQueueAction(arg uint8) {
+	if a.session == nil {
+		return
+	}
+	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdQueueAction, Arg: arg})
+}
+
+func (a *clientApp) startDungeonQueue(sel int, diff uint8) {
+	mask := a.lfgRoleMask()
+	wing := protocol.QueueWingRandom
+	label := "随机秘境"
+	if sel >= 0 && sel < len(dungeonWingMetas) {
+		wing = uint8(sel)
+		label = dungeonWingMetas[sel].title
+	}
+	a.sendQueueAction(protocol.PackQueueJoin(wing, diff, mask))
+	a.appendLocalSystemChat(fmt.Sprintf("已加入匹配队列：%s（%s）", label, dungeonDifficultyLabel(diff)))
+}
+
+func (a *clientApp) openRandomDungeonFinder() {
+	a.closeAllModals()
+	a.lfgSelected.Set(lfgSelectRandom)
+	a.lfgOpen.Set(true)
 }
 
 func (a *clientApp) lfgModal() core.Node {
@@ -118,10 +188,32 @@ func (a *clientApp) lfgModal() core.Node {
 		wingLoot[w] = items
 	}
 
-	roleBtn := func(testID, label string, sig *core.Signal[bool]) core.Node {
+	ctaMask := progression.CallToArmsMask()
+
+	roleBtn := func(testID, label string, roleBit uint8, sig *core.Signal[bool]) core.Node {
+		isCTA := ctaMask&roleBit != 0
 		return base.Button{
-			TestID:  testID,
-			OnPress: func(core.PressEvent) { sig.Set(!sig.Get()) },
+			TestID: testID,
+			OnPress: func(core.PressEvent) {
+				next := !sig.Get()
+				// Keep at least one role active.
+				if !next {
+					otherCount := 0
+					if a.lfgRoleTank.Get() && roleBit != protocol.QueueRoleTank {
+						otherCount++
+					}
+					if a.lfgRoleHeal.Get() && roleBit != protocol.QueueRoleHealer {
+						otherCount++
+					}
+					if a.lfgRoleDPS.Get() && roleBit != protocol.QueueRoleDPS {
+						otherCount++
+					}
+					if otherCount == 0 {
+						return
+					}
+				}
+				sig.Set(next)
+			},
 			StyleFunc: func() core.Style {
 				on := sig.Get()
 				bg := aeCreamCard
@@ -133,13 +225,16 @@ func (a *clientApp) lfgModal() core.Node {
 					bw = 1.6
 				}
 				return core.Style{
-					FlexGrow:     1,
-					Background:   bg,
-					BorderWidth:  bw,
-					BorderColor:  border,
-					CornerRadius: 10,
-					Padding:      core.Symmetric(7, 8),
-					AlignItems:   core.AlignCenter,
+					FlexGrow:       1,
+					Direction:      core.Row,
+					JustifyContent: core.JustifyCenter,
+					AlignItems:     core.AlignCenter,
+					Background:     bg,
+					BorderWidth:    bw,
+					BorderColor:    border,
+					CornerRadius:   10,
+					Padding:        core.Symmetric(7, 8),
+					Gap:            5,
 				}
 			},
 			Children: []core.Node{
@@ -151,6 +246,23 @@ func (a *clientApp) lfgModal() core.Node {
 							col = aeGoldDarkText
 						}
 						return core.Style{Color: col, FontSize: 12, FontWeight: core.FontWeightBold}
+					},
+				},
+				core.Show{
+					When: func() bool { return isCTA && a.lfgSelected.Get() == lfgSelectRandom },
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							Style: core.Style{
+								Background:   core.RGB(0xfef3c7),
+								BorderWidth:  1,
+								BorderColor:  core.RGB(0xd97706),
+								CornerRadius: 999,
+								Padding:      core.Symmetric(1, 5),
+							},
+							Children: []core.Node{
+								core.Text{Content: "+补给", Style: core.Style{Color: core.RGB(0x92400e), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+							},
+						}
 					},
 				},
 			},
@@ -179,7 +291,7 @@ func (a *clientApp) lfgModal() core.Node {
 					BorderWidth:  bw,
 					BorderColor:  border,
 					CornerRadius: 10,
-					Padding:      core.Symmetric(7, 10),
+					Padding:      core.Symmetric(6, 10),
 					AlignItems:   core.AlignCenter,
 					Gap:          1,
 				}
@@ -203,11 +315,118 @@ func (a *clientApp) lfgModal() core.Node {
 		}
 	}
 
-	wingRows := make([]core.Node, len(dungeonWingMetas))
+	// Featured Random Dungeon card at top of left column.
+	randomCard := base.Button{
+		TestID:  "lfg-act-random",
+		OnPress: func(core.PressEvent) { a.lfgSelected.Set(lfgSelectRandom) },
+		StyleFunc: func() core.Style {
+			sel := a.lfgSelected.Get() == lfgSelectRandom
+			bg := core.RGB(0xfdf7e7)
+			border := core.RGB(0xd97706)
+			bw := core.Points(1.2)
+			if sel {
+				bg = aeCreamSelBg
+				border = core.RGB(0x7c3aed)
+				bw = 2.0
+			}
+			return core.Style{
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Background:   bg,
+				BorderWidth:  bw,
+				BorderColor:  border,
+				CornerRadius: 12,
+				Padding:      core.Symmetric(9, 11),
+				Gap:          10,
+			}
+		},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{
+					Width:          core.Pt(44),
+					Height:         core.Pt(44),
+					CornerRadius:   9,
+					BorderWidth:    1.4,
+					BorderColor:    aeGold,
+					Background:     core.RGB(0x2e1065),
+					JustifyContent: core.JustifyCenter,
+					AlignItems:     core.AlignCenter,
+				},
+				Children: []core.Node{
+					core.Icon{SVG: lucide.Dices(), Style: core.Style{Width: core.Pt(22), Height: core.Pt(22), Color: aeGoldText}},
+				},
+			},
+			core.View{
+				Style: core.Style{FlexGrow: 1, Gap: 2},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+						Children: []core.Node{
+							core.Text{
+								Content: "随机秘境",
+								StyleFunc: func() core.Style {
+									col := core.RGB(0x5b21b6)
+									if a.lfgSelected.Get() == lfgSelectRandom {
+										col = aeGoldDarkText
+									}
+									return core.Style{Color: col, FontSize: 13.5, FontWeight: core.FontWeightBold}
+								},
+							},
+							core.View{
+								StyleFunc: func() core.Style {
+									prof := a.profileSig.Get()
+									claimed := prof != nil && prof.DailyRandomClaimed
+									bg := core.RGB(0x7c3aed)
+									if claimed {
+										bg = core.RGB(0x15803d)
+									}
+									return core.Style{
+										Background:   bg,
+										CornerRadius: 999,
+										Padding:      core.Symmetric(1, 6),
+									}
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											prof := a.profileSig.Get()
+											if prof != nil && prof.DailyRandomClaimed {
+												return "额外奖励"
+											}
+											return "首胜 1.5×"
+										},
+										Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9.5, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+						},
+					},
+					core.Text{
+						Content: "随机 3 大秘境 · 智能 5 人铁三角匹配",
+						Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
+					},
+					core.Text{
+						ContentFunc: func() string {
+							prof := a.profileSig.Get()
+							rc := uint16(0)
+							if prof != nil {
+								rc = prof.RandomClears
+							}
+							return fmt.Sprintf("随机通关 %d 次 · 坦/奶享紧缺补给", rc)
+						},
+						Style: core.Style{Color: core.RGB(0x7c3aed), FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+					},
+				},
+			},
+		},
+	}
+
+	wingRows := make([]core.Node, 0, len(dungeonWingMetas)+1)
+	wingRows = append(wingRows, randomCard)
 	for i, wm := range dungeonWingMetas {
 		idx := i
 		meta := wm
-		wingRows[i] = base.Button{
+		wingRows = append(wingRows, base.Button{
 			TestID:  fmt.Sprintf("lfg-act-%d", idx),
 			OnPress: func(core.PressEvent) { a.lfgSelected.Set(idx) },
 			StyleFunc: func() core.Style {
@@ -227,15 +446,15 @@ func (a *clientApp) lfgModal() core.Node {
 					BorderWidth:  bw,
 					BorderColor:  border,
 					CornerRadius: 12,
-					Padding:      core.Symmetric(10, 12),
-					Gap:          11,
+					Padding:      core.Symmetric(8, 11),
+					Gap:          10,
 				}
 			},
 			Children: []core.Node{
 				core.View{
 					Style: core.Style{
-						Width:        core.Pt(50),
-						Height:       core.Pt(50),
+						Width:        core.Pt(44),
+						Height:       core.Pt(44),
 						CornerRadius: 9,
 						BorderWidth:  1.4,
 						BorderColor:  meta.accent,
@@ -245,12 +464,12 @@ func (a *clientApp) lfgModal() core.Node {
 					Children: []core.Node{
 						core.Image{
 							Source: artImageSource(meta.art),
-							Style:  core.Style{Width: core.Pt(50), Height: core.Pt(50)},
+							Style:  core.Style{Width: core.Pt(44), Height: core.Pt(44)},
 						},
 					},
 				},
 				core.View{
-					Style: core.Style{FlexGrow: 1, Gap: 2},
+					Style: core.Style{FlexGrow: 1, Gap: 1},
 					Children: []core.Node{
 						core.Text{
 							Content: meta.title,
@@ -259,12 +478,12 @@ func (a *clientApp) lfgModal() core.Node {
 								if a.lfgSelected.Get() == idx {
 									col = aeGoldDarkText
 								}
-								return core.Style{Color: col, FontSize: 13.5, FontWeight: core.FontWeightBold}
+								return core.Style{Color: col, FontSize: 13, FontWeight: core.FontWeightBold}
 							},
 						},
 						core.Text{
 							Content: meta.bossTitle + " · " + meta.req,
-							Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+							Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
 						},
 						core.Text{
 							ContentFunc: func() string {
@@ -284,9 +503,50 @@ func (a *clientApp) lfgModal() core.Node {
 								}
 								return fmt.Sprintf("%s：已通关 %d 次 · 最快 %s", dungeonDifficultyLabel(uint8(diff)), clears, formatClearTime(best))
 							},
-							Style: core.Style{Color: meta.accent, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+							Style: core.Style{Color: meta.accent, FontSize: 10, FontWeight: core.FontWeightSemibold},
 						},
 					},
+				},
+			},
+		})
+	}
+
+	queueRoleChip := func(label string, filledFn func(*protocol.DungeonQueueView) (uint8, uint8)) core.Node {
+		return core.View{
+			StyleFunc: func() core.Style {
+				q := a.activeQueue()
+				cur, maxV := uint8(0), uint8(1)
+				if q != nil {
+					cur, maxV = filledFn(q)
+				}
+				bg := core.RGBA(0x1e293b, 0.9)
+				border := core.RGBA(0x64748b, 0.6)
+				if cur >= maxV {
+					bg = core.RGBA(0x14532d, 0.92)
+					border = core.RGB(0x4ade80)
+				}
+				return core.Style{
+					FlexGrow:       1,
+					Background:     bg,
+					BorderWidth:    1,
+					BorderColor:    border,
+					CornerRadius:   999,
+					Padding:        core.Symmetric(3, 6),
+					JustifyContent: core.JustifyCenter,
+					AlignItems:     core.AlignCenter,
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					ContentFunc: func() string {
+						q := a.activeQueue()
+						if q == nil {
+							return label
+						}
+						cur, maxV := filledFn(q)
+						return fmt.Sprintf("%s %d/%d", label, cur, maxV)
+					},
+					Style: core.Style{Color: aeIvory, FontSize: 10, FontWeight: core.FontWeightBold},
 				},
 			},
 		}
@@ -298,17 +558,14 @@ func (a *clientApp) lfgModal() core.Node {
 			When: func() bool {
 				sel := a.lfgSelected.Get()
 				if sel < 0 || sel >= len(wingLoot) {
-					sel = 0
+					return false
 				}
 				return slot < len(wingLoot[sel])
 			},
 			Then: func(*core.Scope) core.Node {
 				getID := func() string {
 					sel := a.lfgSelected.Get()
-					if sel < 0 || sel >= len(wingLoot) {
-						sel = 0
-					}
-					if slot >= len(wingLoot[sel]) {
+					if sel < 0 || sel >= len(wingLoot) || slot >= len(wingLoot[sel]) {
 						return ""
 					}
 					return wingLoot[sel][slot]
@@ -364,57 +621,74 @@ func (a *clientApp) lfgModal() core.Node {
 	}
 
 	leftCol := core.View{
-		Style: core.Style{Width: core.Pt(318), Gap: 8},
+		Style: core.Style{Width: core.Pt(318), Gap: 7},
 		Children: append(wingRows,
-			core.View{
-				Style: creamCardStyle(core.Symmetric(9, 12), 4),
-				Children: []core.Node{
-					core.Text{
-						ContentFunc: func() string {
-							prof := a.profileSig.Get()
-							total := uint32(0)
-							if prof != nil {
-								total = prof.Clears
-							}
-							return fmt.Sprintf("秘境总通关：%d 次 · 通关必得装备与星辉结晶", total)
-						},
-						Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
-					},
-					core.Text{
-						Content: "也可直接前往主城北部三座传送门按 E 快速开启对应秘境。",
-						Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
-					},
-				},
-			},
 			core.Show{
-				When: func() bool { return a.lfgQueued.Get() >= 0 },
+				When: func() bool { return a.activeQueue() != nil },
 				Then: func(*core.Scope) core.Node {
 					return core.View{
 						TestID: "lfg-queue-banner",
 						Style: core.Style{
-							Direction:      core.Row,
-							JustifyContent: core.JustifySpaceBetween,
-							AlignItems:     core.AlignCenter,
-							Background:     aeNavyDark,
-							CornerRadius:   11,
-							Padding:        core.Symmetric(8, 12),
-							Gap:            8,
+							Background:   aeNavyDark,
+							BorderWidth:  1.2,
+							BorderColor:  aeGoldBorder,
+							CornerRadius: 11,
+							Padding:      core.Symmetric(8, 10),
+							Gap:          6,
 						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 6},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											q := a.activeQueue()
+											if q == nil {
+												return ""
+											}
+											name := "随机秘境"
+											if !q.Random {
+												name = dungeonWingShortName(q.Wing)
+											}
+											return fmt.Sprintf("匹配中：%s[%s] · %s", name, dungeonDifficultyLabel(q.Difficulty), formatQueueTimer(q.ElapsedSec))
+										},
+										Style: core.Style{Color: aeNavyIvory, FontSize: 11, FontWeight: core.FontWeightBold},
+									},
+									creamLinePillBtn("lfg-cancel-btn", "取消", func() {
+										a.sendQueueAction(protocol.QueueActCancel)
+									}),
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, Gap: 5},
+								Children: []core.Node{
+									queueRoleChip("坦克", func(q *protocol.DungeonQueueView) (uint8, uint8) { return q.TanksFound, 1 }),
+									queueRoleChip("治疗", func(q *protocol.DungeonQueueView) (uint8, uint8) { return q.HealersFound, 1 }),
+									queueRoleChip("输出", func(q *protocol.DungeonQueueView) (uint8, uint8) { return q.DPSFound, 3 }),
+								},
+							},
+						},
+					}
+				},
+				Else: func(*core.Scope) core.Node {
+					return core.View{
+						Style: creamCardStyle(core.Symmetric(8, 11), 2),
 						Children: []core.Node{
 							core.Text{
 								ContentFunc: func() string {
-									q := a.lfgQueued.Get()
-									if q < 0 || q >= len(dungeonWingMetas) {
-										return ""
+									prof := a.profileSig.Get()
+									total := uint32(0)
+									if prof != nil {
+										total = prof.Clears
 									}
-									return fmt.Sprintf("匹配中：%s（%s）· %ds", dungeonWingMetas[q].title, dungeonDifficultyLabel(a.lfgQueuedDiff), a.lfgElapsed.Get())
+									return fmt.Sprintf("秘境总通关：%d 次 · 通关必得装备与星辉结晶", total)
 								},
-								Style: core.Style{Color: aeNavyIvory, FontSize: 11.5, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold},
 							},
-							creamLinePillBtn("lfg-cancel-btn", "取消", func() {
-								a.lfgQueued.Set(-1)
-								a.lfgElapsed.Set(0)
-							}),
+							core.Text{
+								Content: "排队期间可关闭窗口在主城自由活动，顶部将实时显示匹配进度。",
+								Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10},
+							},
 						},
 					}
 				},
@@ -422,17 +696,120 @@ func (a *clientApp) lfgModal() core.Node {
 		),
 	}
 
-	rightCol := core.View{
-		Style: core.Style{FlexGrow: 1, Gap: 10},
-		Children: []core.Node{
-			// 3-tier difficulty selector
-			core.View{
-				Style:    core.Style{Direction: core.Row, Gap: 8},
-				Children: diffBtns,
+	// Pool mini-badges for Random Dungeon view.
+	poolChips := make([]core.Node, len(dungeonWingMetas))
+	for i, wm := range dungeonWingMetas {
+		m := wm
+		poolChips[i] = core.View{
+			Style: core.Style{
+				FlexGrow:     1,
+				Direction:    core.Row,
+				AlignItems:   core.AlignCenter,
+				Background:   aeCreamBg,
+				BorderWidth:  1,
+				BorderColor:  aeCreamBorder,
+				CornerRadius: 9,
+				Padding:      core.Symmetric(5, 7),
+				Gap:          6,
 			},
-			// Encounter details + boss stats + mechanics
+			Children: []core.Node{
+				core.Image{
+					Source: artImageSource(m.art),
+					Style:  core.Style{Width: core.Pt(24), Height: core.Pt(24), CornerRadius: 5},
+				},
+				core.Text{Content: m.shortName, Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
+			},
+		}
+	}
+
+	// Random Dungeon detail pane (shown when lfgSelected == lfgSelectRandom).
+	randomDetailPane := core.View{
+		Style: core.Style{Gap: 9},
+		Children: []core.Node{
 			core.View{
-				Style: creamCardStyle(core.All(12), 5),
+				Style: creamCardStyle(core.All(12), 7),
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							core.Text{Content: "随机秘境 · 5 人铁三角智能匹配", Style: core.Style{Color: aeNavy, FontSize: 14, FontWeight: core.FontWeightBold}},
+							core.Text{
+								ContentFunc: func() string {
+									prof := a.profileSig.Get()
+									if prof != nil && prof.DailyRandomClaimed {
+										return "今日首胜已领"
+									}
+									return "今日首胜 1.5×"
+								},
+								StyleFunc: func() core.Style {
+									prof := a.profileSig.Get()
+									col := core.RGB(0x7c3aed)
+									if prof != nil && prof.DailyRandomClaimed {
+										col = core.RGB(0x15803d)
+									}
+									return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
+								},
+							},
+						},
+					},
+					core.Text{
+						Content: "从以下 3 座秘境随机抽取目标（避免连续重复），自动凑齐 1 坦 + 1 奶 + 3 输出阵容：",
+						Style:   core.Style{Color: aeTextSubOnCr, FontSize: 11},
+					},
+					core.View{
+						Style:    core.Style{Direction: core.Row, Gap: 7},
+						Children: poolChips,
+					},
+				},
+			},
+			core.View{
+				Style: creamCardStyle(core.All(12), 6),
+				Children: []core.Node{
+					core.Text{Content: "随机秘境通关额外奖励", Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+					core.Text{
+						TestID: "lfg-random-bonus-preview",
+						ContentFunc: func() string {
+							prof := a.profileSig.Get()
+							dailyFirst := prof == nil || !prof.DailyRandomClaimed
+							diff := a.lfgDifficulty.Get()
+							assigned := progression.AssignQueueRole(a.activeClassIdx(), a.lfgRoleMask(), ctaMask)
+							cta := ctaMask&(1<<assigned) != 0
+							g, xp, sh := progression.RandomDungeonBonus(diff, dailyFirst, cta)
+							tag := ""
+							if dailyFirst {
+								tag += "（含每日首胜 1.5×"
+								if cta {
+									tag += " + 紧缺职责补给）"
+								} else {
+									tag += "）"
+								}
+							} else if cta {
+								tag += "（含紧缺职责补给）"
+							}
+							return fmt.Sprintf("金币 +%d · 经验 +%d · 星辉结晶 ×%d%s", g, xp, sh, tag)
+						},
+						Style: core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
+					},
+					core.Text{
+						ContentFunc: func() string {
+							if pv := a.activeParty(); pv != nil {
+								return fmt.Sprintf("队伍联动：当前小队 %d/5 人，匹配将保留现有队友并补齐 5 人铁三角。", len(pv.Members)+1)
+							}
+							return "优先匹配在线好友与圣殿冒险者，成队进本即激活 5 人铁三角共鸣加成。"
+						},
+						Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11, FontWeight: core.FontWeightSemibold},
+					},
+				},
+			},
+		},
+	}
+
+	// Specific wing detail pane (shown when lfgSelected >= 0).
+	specificDetailPane := core.View{
+		Style: core.Style{Gap: 9},
+		Children: []core.Node{
+			core.View{
+				Style: creamCardStyle(core.All(11), 5),
 				Children: []core.Node{
 					core.View{
 						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
@@ -445,7 +822,7 @@ func (a *clientApp) lfgModal() core.Node {
 									}
 									return dungeonWingMetas[sel].title
 								},
-								Style: core.Style{Color: aeNavy, FontSize: 14.5, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeNavy, FontSize: 14, FontWeight: core.FontWeightBold},
 							},
 							core.Text{
 								ContentFunc: func() string {
@@ -470,7 +847,7 @@ func (a *clientApp) lfgModal() core.Node {
 							}
 							return "机制：" + dungeonWingMetas[sel].mechanics
 						},
-						Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5},
+						Style: core.Style{Color: aeTextSubOnCr, FontSize: 11},
 					},
 					core.Text{
 						ContentFunc: func() string {
@@ -484,17 +861,16 @@ func (a *clientApp) lfgModal() core.Node {
 							shards := 4 + diff*2
 							return fmt.Sprintf("预计收益：经验 +%d · 金币 +%d · 星辉结晶 ×%d", xp, gold, shards)
 						},
-						Style: core.Style{Color: aeGoldDarkText, FontSize: 11.5, FontWeight: core.FontWeightSemibold},
+						Style: core.Style{Color: aeGoldDarkText, FontSize: 11, FontWeight: core.FontWeightSemibold},
 					},
 				},
 			},
-			// Real loot preview icons from data/loot.yaml
 			core.View{
-				Style: creamCardStyle(core.Symmetric(10, 12), 7),
+				Style: creamCardStyle(core.Symmetric(9, 11), 6),
 				Children: []core.Node{
 					core.Text{
 						Content: "首领掉落预览（悬停查看属性）",
-						Style:   core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
+						Style:   core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
 					},
 					core.View{
 						Style:    core.Style{Direction: core.Row, Gap: 8},
@@ -506,67 +882,142 @@ func (a *clientApp) lfgModal() core.Node {
 					},
 				},
 			},
+		},
+	}
+
+	rightCol := core.View{
+		Style: core.Style{FlexGrow: 1, Gap: 9},
+		Children: []core.Node{
+			// 3-tier difficulty selector
+			core.View{
+				Style:    core.Style{Direction: core.Row, Gap: 8},
+				Children: diffBtns,
+			},
+			core.Show{
+				When: func() bool { return a.lfgSelected.Get() == lfgSelectRandom },
+				Then: func(*core.Scope) core.Node { return randomDetailPane },
+				Else: func(*core.Scope) core.Node { return specificDetailPane },
+			},
 			// Compact role selector
 			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
 				Children: []core.Node{
 					core.Text{Content: "职责", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
-					roleBtn("lfg-role-tank", "坦克", a.lfgRoleTank),
-					roleBtn("lfg-role-heal", "治疗", a.lfgRoleHeal),
-					roleBtn("lfg-role-dps", "输出", a.lfgRoleDPS),
+					roleBtn("lfg-role-tank", "坦克", protocol.QueueRoleTank, a.lfgRoleTank),
+					roleBtn("lfg-role-heal", "治疗", protocol.QueueRoleHealer, a.lfgRoleHeal),
+					roleBtn("lfg-role-dps", "输出", protocol.QueueRoleDPS, a.lfgRoleDPS),
 				},
 			},
-			// Direct Challenge + LFG Matchmaking actions
-			core.View{
-				Style: core.Style{Direction: core.Row, Gap: 10},
-				Children: []core.Node{
-					base.Button{
-						TestID: "lfg-enter-btn",
-						OnPress: func(core.PressEvent) {
-							sel := a.lfgSelected.Get()
-							if sel < 0 || sel >= len(dungeonWingMetas) {
-								sel = 0
-							}
-							diff := a.lfgDifficulty.Get()
-							a.appendLocalSystemChat(fmt.Sprintf("已进入秘境：%s（%s）", dungeonWingMetas[sel].title, dungeonDifficultyLabel(diff)))
-							a.enterSelectedDungeon(uint8(sel), diff)
-						},
-						Style: core.Style{
-							FlexGrow:       1,
-							Background:     aeGold,
-							BorderWidth:    1.4,
-							BorderColor:    aeGoldDarkText,
-							CornerRadius:   999,
-							Padding:        core.Symmetric(10, 14),
-							JustifyContent: core.JustifyCenter,
-							AlignItems:     core.AlignCenter,
-						},
+			// Primary actions: Random Matchmaking OR Direct Challenge + Specific Matchmaking
+			core.Show{
+				When: func() bool { return a.lfgSelected.Get() == lfgSelectRandom },
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						Style: core.Style{Direction: core.Row, Gap: 10},
 						Children: []core.Node{
-							core.Text{Content: "立即挑战（AI 助战）", Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold}},
+							core.Show{
+								When: func() bool { return a.activeQueue() == nil },
+								Then: func(*core.Scope) core.Node {
+									return base.Button{
+										TestID: "lfg-queue-btn",
+										OnPress: func(core.PressEvent) {
+											a.startDungeonQueue(lfgSelectRandom, a.lfgDifficulty.Get())
+										},
+										Style: core.Style{
+											FlexGrow:       1,
+											Background:     aeGold,
+											BorderWidth:    1.4,
+											BorderColor:    aeGoldDarkText,
+											CornerRadius:   999,
+											Padding:        core.Symmetric(10, 16),
+											JustifyContent: core.JustifyCenter,
+											AlignItems:     core.AlignCenter,
+										},
+										Children: []core.Node{
+											core.Text{Content: "开始随机副本匹配", Style: core.Style{Color: aeGoldBtnText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
+										},
+									}
+								},
+								Else: func(*core.Scope) core.Node {
+									return base.Button{
+										TestID: "lfg-cancel-main-btn",
+										OnPress: func(core.PressEvent) {
+											a.sendQueueAction(protocol.QueueActCancel)
+										},
+										Style: core.Style{
+											FlexGrow:       1,
+											Background:     aeNavyDark,
+											BorderWidth:    1.2,
+											BorderColor:    aeGoldBorder,
+											CornerRadius:   999,
+											Padding:        core.Symmetric(10, 16),
+											JustifyContent: core.JustifyCenter,
+											AlignItems:     core.AlignCenter,
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													q := a.activeQueue()
+													if q == nil {
+														return "取消匹配"
+													}
+													return fmt.Sprintf("正在匹配（%s）· 点击取消队列", formatQueueTimer(q.ElapsedSec))
+												},
+												Style: core.Style{Color: aeNavyIvory, FontSize: 13, FontWeight: core.FontWeightBold},
+											},
+										},
+									}
+								},
+							},
 						},
-					},
-					core.Show{
-						When: func() bool { return a.lfgQueued.Get() < 0 },
-						Then: func(*core.Scope) core.Node {
-							return navyPillBtn("lfg-queue-btn", "组队匹配", func() {
-								sel := a.lfgSelected.Get()
-								if sel < 0 || sel >= len(dungeonWingMetas) {
-									sel = 0
-								}
-								a.lfgQueuedDiff = a.lfgDifficulty.Get()
-								a.lfgQueued.Set(sel)
-								a.lfgElapsed.Set(0)
-								a.appendLocalSystemChat(fmt.Sprintf("已加入匹配队列：%s（%s）", dungeonWingMetas[sel].title, dungeonDifficultyLabel(a.lfgQueuedDiff)))
-							})
+					}
+				},
+				Else: func(*core.Scope) core.Node {
+					return core.View{
+						Style: core.Style{Direction: core.Row, Gap: 10},
+						Children: []core.Node{
+							base.Button{
+								TestID: "lfg-enter-btn",
+								OnPress: func(core.PressEvent) {
+									sel := a.lfgSelected.Get()
+									if sel < 0 || sel >= len(dungeonWingMetas) {
+										sel = 0
+									}
+									diff := a.lfgDifficulty.Get()
+									a.appendLocalSystemChat(fmt.Sprintf("已进入秘境：%s（%s）", dungeonWingMetas[sel].title, dungeonDifficultyLabel(diff)))
+									a.enterSelectedDungeon(uint8(sel), diff)
+								},
+								Style: core.Style{
+									FlexGrow:       1,
+									Background:     aeGold,
+									BorderWidth:    1.4,
+									BorderColor:    aeGoldDarkText,
+									CornerRadius:   999,
+									Padding:        core.Symmetric(10, 14),
+									JustifyContent: core.JustifyCenter,
+									AlignItems:     core.AlignCenter,
+								},
+								Children: []core.Node{
+									core.Text{Content: "立即挑战（AI 助战）", Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold}},
+								},
+							},
+							core.Show{
+								When: func() bool { return a.activeQueue() == nil },
+								Then: func(*core.Scope) core.Node {
+									return navyPillBtn("lfg-queue-btn", "指定副本匹配", func() {
+										a.startDungeonQueue(a.lfgSelected.Get(), a.lfgDifficulty.Get())
+									})
+								},
+							},
 						},
-					},
+					}
 				},
 			},
 		},
 	}
 
 	body := core.View{
-		Style: core.Style{Direction: core.Row, Gap: 16},
+		Style: core.Style{Direction: core.Row, Gap: 15},
 		Children: []core.Node{
 			leftCol,
 			rightCol,
@@ -575,69 +1026,267 @@ func (a *clientApp) lfgModal() core.Node {
 
 	return a.creamPanelWindow(
 		"lfg", "lfg-modal", "lfg-titlebar", "lfg-close",
-		"副本秘境",
-		func() string { return "选择秘境与难度，携 AI 圣殿小队立即出征或组队匹配" },
+		"副本秘境 · 随机匹配",
+		func() string {
+			if a.lfgSelected.Get() == lfgSelectRandom {
+				return "随机秘境智能匹配 5 人铁三角阵容，通关享额外金币、经验与星辉结晶"
+			}
+			return "选择指定秘境与难度，立即挑战或加入 5 人组队匹配队列"
+		},
 		nil,
-		790, 515, core.Point{},
+		796, 545, core.Point{},
 		func() { a.lfgOpen.Set(false) },
 		body,
 	)
 }
 
 func (a *clientApp) readyCheckOverlay() core.Node {
+	memberRow := func(idx int) core.Node {
+		return core.View{
+			Style: core.Style{
+				Width:          core.Pct(100),
+				Direction:      core.Row,
+				JustifyContent: core.JustifySpaceBetween,
+				AlignItems:     core.AlignCenter,
+				Background:     core.RGBA(0x162040, 0.85),
+				BorderWidth:    1,
+				BorderColor:    core.RGBA(0x64748b, 0.35),
+				CornerRadius:   9,
+				Padding:        core.Symmetric(6, 10),
+			},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+					Children: []core.Node{
+						core.View{
+							StyleFunc: func() core.Style {
+								role := a.activeClassIdx() % 3
+								if q := a.activeQueue(); q != nil {
+									if idx == 0 {
+										role = q.AssignedRole % 3
+									} else if idx-1 < len(q.Matched) {
+										role = q.Matched[idx-1].Class % 3
+									}
+								}
+								_, bg, border, _ := zhPartyRole(role)
+								return core.Style{
+									Background:   bg,
+									BorderWidth:  1,
+									BorderColor:  border,
+									CornerRadius: 999,
+									Padding:      core.Symmetric(1, 7),
+								}
+							},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										role := a.activeClassIdx() % 3
+										if q := a.activeQueue(); q != nil {
+											if idx == 0 {
+												role = q.AssignedRole % 3
+											} else if idx-1 < len(q.Matched) {
+												role = q.Matched[idx-1].Class % 3
+											}
+										}
+										lbl, _, _, _ := zhPartyRole(role)
+										return lbl
+									},
+									StyleFunc: func() core.Style {
+										role := a.activeClassIdx() % 3
+										if q := a.activeQueue(); q != nil {
+											if idx == 0 {
+												role = q.AssignedRole % 3
+											} else if idx-1 < len(q.Matched) {
+												role = q.Matched[idx-1].Class % 3
+											}
+										}
+										_, _, _, fg := zhPartyRole(role)
+										return core.Style{Color: fg, FontSize: 10, FontWeight: core.FontWeightBold}
+									},
+								},
+							},
+						},
+						core.Text{
+							ContentFunc: func() string {
+								if idx == 0 {
+									return a.activeHeroName() + "（你）"
+								}
+								if q := a.activeQueue(); q != nil && idx-1 < len(q.Matched) {
+									m := q.Matched[idx-1]
+									return fmt.Sprintf("%s · Lv.%d", m.Name, m.Level)
+								}
+								return ""
+							},
+							Style: core.Style{Color: aeIvory, FontSize: 12, FontWeight: core.FontWeightSemibold},
+						},
+					},
+				},
+				core.Text{
+					ContentFunc: func() string {
+						if idx == 0 {
+							return "待确认"
+						}
+						return "已就绪"
+					},
+					StyleFunc: func() core.Style {
+						if idx == 0 {
+							return core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}
+						}
+						return core.Style{Color: core.RGB(0x4ade80), FontSize: 11, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+	}
+
+	squadRows := make([]core.Node, 5)
+	for i := range 5 {
+		squadRows[i] = memberRow(i)
+	}
+
 	return core.View{
 		TestID: "ready-check-modal",
 		Style: core.Style{
 			Position:       core.Absolute,
+			ZIndex:         50000,
 			Top:            core.Pt(0),
 			Right:          core.Pt(0),
 			Bottom:         core.Pt(0),
 			Left:           core.Pt(0),
-			Background:     core.RGBA(0x080c1e, 0.45),
+			Background:     core.RGBA(0x080c1e, 0.52),
 			JustifyContent: core.JustifyCenter,
 			AlignItems:     core.AlignCenter,
 		},
 		Children: []core.Node{
 			core.View{
 				Style: core.Style{
-					Width:        core.Pt(420),
-					Background:   core.RGBA(0x0e152c, 0.94),
-					BorderWidth:  1.2,
-					BorderColor:  core.RGBA(0xf3d48a, 0.65),
+					Width:        core.Pt(468),
+					Background:   core.RGBA(0x0e152c, 0.96),
+					BorderWidth:  1.6,
+					BorderColor:  core.RGBA(0xf3d48a, 0.78),
 					CornerRadius: 18,
-					Padding:      core.All(24),
+					Padding:      core.All(22),
 					AlignItems:   core.AlignCenter,
-					Gap:          14,
+					Gap:          12,
 				},
 				Children: []core.Node{
-					core.Text{Content: "队伍已就绪", Style: core.Style{Color: aeIvory, FontSize: 22, FontWeight: core.FontWeightBold}},
-					core.Text{
-						ContentFunc: func() string {
-							idx := a.lfgReadyIdx.Get()
-							if idx < 0 || idx >= len(dungeonWingMetas) {
-								return "秘境小队已集结：坦克 · 治疗 · 输出就绪"
-							}
-							return fmt.Sprintf("「%s · %s」小队已就绪：%s · 治疗 白芷 · 圣殿助战", dungeonWingMetas[idx].title, dungeonDifficultyLabel(a.lfgQueuedDiff), a.activeHeroName())
-						},
-						Style: core.Style{Color: aeSoft, FontSize: 13},
-					},
+					// Header + countdown pill
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 12},
+						Style: core.Style{Width: core.Pct(100), Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string {
+									if q := a.activeQueue(); q != nil && q.Random {
+										return "随机秘境 · 队伍已就绪"
+									}
+									return "秘境小队已就绪"
+								},
+								Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 20, FontWeight: core.FontWeightBold},
+							},
+							core.View{
+								Style: core.Style{
+									Background:   core.RGB(0x7c3aed),
+									CornerRadius: 999,
+									Padding:      core.Symmetric(3, 10),
+								},
+								Children: []core.Node{
+									core.Text{
+										TestID: "ready-check-timer",
+										ContentFunc: func() string {
+											if q := a.activeQueue(); q != nil {
+												return fmt.Sprintf("剩余 %ds", q.ReadyLeftSec)
+											}
+											return ""
+										},
+										Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+						},
+					},
+					// Rolled dungeon target banner
+					core.View{
+						Style: core.Style{
+							Width:        core.Pct(100),
+							Direction:    core.Row,
+							AlignItems:   core.AlignCenter,
+							Background:   core.RGBA(0x162040, 0.92),
+							BorderWidth:  1,
+							BorderColor:  core.RGBA(0xf3d48a, 0.4),
+							CornerRadius: 12,
+							Padding:      core.Symmetric(9, 11),
+							Gap:          11,
+						},
+						Children: []core.Node{
+							core.Image{
+								SourceFunc: func() core.ImageSource {
+									idx := 0
+									if q := a.activeQueue(); q != nil && int(q.Wing) < len(dungeonWingMetas) {
+										idx = int(q.Wing)
+									}
+									return artImageSource(dungeonWingMetas[idx].art)
+								},
+								Style: core.Style{Width: core.Pt(46), Height: core.Pt(46), CornerRadius: 8},
+							},
+							core.View{
+								Style: core.Style{FlexGrow: 1, Gap: 2},
+								Children: []core.Node{
+									core.Text{
+										TestID: "ready-check-target",
+										ContentFunc: func() string {
+											q := a.activeQueue()
+											if q == nil {
+												return ""
+											}
+											return fmt.Sprintf("%s · %s难度", dungeonWingDisplayName(q.Wing), dungeonDifficultyLabel(q.Difficulty))
+										},
+										Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										ContentFunc: func() string {
+											q := a.activeQueue()
+											if q == nil {
+												return ""
+											}
+											if q.Random && q.BonusGold > 0 {
+												return fmt.Sprintf("随机额外奖励：金币 +%d · 经验 +%d · 星辉结晶 ×%d", q.BonusGold, q.BonusXP, q.BonusShards)
+											}
+											return "5 人铁三角阵容已集结，进入即激活团队共鸣"
+										},
+										Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightSemibold},
+									},
+								},
+							},
+						},
+					},
+					// 5-player matched squad list
+					core.View{
+						Style:    core.Style{Width: core.Pct(100), Gap: 5},
+						Children: squadRows,
+					},
+					// Decline / Accept buttons
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 12, Padding: core.Edges{Top: 2}},
 						Children: []core.Node{
 							base.Button{
-								TestID:  "ready-check-decline",
-								OnPress: func(core.PressEvent) { a.lfgReadyIdx.Set(-1) },
-								Style:   core.Style{BorderWidth: 1, BorderColor: aeGoldText, CornerRadius: 999, Padding: core.Symmetric(9, 22)},
+								TestID: "ready-check-decline",
+								OnPress: func(core.PressEvent) {
+									a.sendQueueAction(protocol.QueueActDecline)
+								},
+								Style: core.Style{
+									BorderWidth:  1,
+									BorderColor:  aeGoldText,
+									CornerRadius: 999,
+									Padding:      core.Symmetric(9, 22),
+								},
 								Children: []core.Node{
 									core.Text{Content: "离开队列", Style: core.Style{Color: aeGoldText, FontSize: 13, FontWeight: core.FontWeightBold}},
 								},
 							},
 							goldPillBtn("ready-check-accept", "进入秘境", func() {
-								idx := a.lfgReadyIdx.Get()
-								if idx < 0 || idx >= len(dungeonWingMetas) {
-									idx = 0
-								}
-								a.enterSelectedDungeon(uint8(idx), a.lfgQueuedDiff)
+								a.victoryDismissed.Set(false)
+								a.closeAllModals()
+								a.sendQueueAction(protocol.QueueActAccept)
 							}),
 						},
 					},

@@ -104,6 +104,7 @@ type playerState struct {
 	castTargetZ   float32
 	castSkillSlot uint8
 	lastClear     *protocol.DungeonClearView
+	queue         lfgQueueState
 }
 
 type bossState struct {
@@ -160,8 +161,10 @@ type World struct {
 	encounterTicks uint64
 	encounterState uint8
 	resetTicks     int
-	fillBots       bool
-	bundle         *data.Bundle
+	fillBots        bool
+	activeRandomRun bool
+	activeRandomCTA bool
+	bundle          *data.Bundle
 	terrain        *world3d.Heightmap
 	store          progression.Store
 	dirtyProfiles  map[netplay.PeerID]string
@@ -438,6 +441,7 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 func (w *World) Step() {
 	w.tick++
 	w.pruneEvents()
+	w.stepDungeonQueue()
 
 	dt := float32(1.0 / float64(w.tickRate))
 	peerIDs := w.sortedPeerIDs()

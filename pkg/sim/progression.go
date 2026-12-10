@@ -670,6 +670,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, notice)
+
+	case protocol.CmdQueueAction:
+		w.handleQueueAction(p, cmd.Arg)
 	}
 }
 
@@ -838,6 +841,8 @@ func (w *World) nextRoll(maxVal int) int {
 func (w *World) enterDungeon(wing uint8) {
 	w.encounterIdx = wing % uint8(len(w.bundle.Encounters.Encounters))
 	w.zone = protocol.ZoneDungeon
+	w.activeRandomRun = false
+	w.activeRandomCTA = false
 	_ = w.resetEncounter()
 	w.syncBots()
 	enc := w.currentEncounter()
@@ -860,6 +865,8 @@ func (w *World) enterDungeon(wing uint8) {
 
 func (w *World) returnToHub() {
 	w.zone = protocol.ZoneHub
+	w.activeRandomRun = false
+	w.activeRandomCTA = false
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
 	w.boss.castKind = bossCastNone
@@ -973,14 +980,32 @@ func (w *World) awardVictoryRewards() {
 				Count:  uint16(max(1, d.Count)),
 			})
 		}
+		totalGold := uint32(max(0, res.GoldGained))
+		totalXP := uint32(max(0, res.XPGained))
+		var randBonus bool
+		var randGold, randXP uint16
+		var randShards uint8
+		if w.activeRandomRun {
+			rg, rx, rs, _ := p.profile.GrantRandomDungeonBonus(w.difficulty, w.activeRandomCTA)
+			randBonus = true
+			randGold = uint16(max(0, rg))
+			randXP = uint16(max(0, rx))
+			randShards = uint8(max(0, rs))
+			totalGold += uint32(rg)
+			totalXP += uint32(rx)
+		}
 		p.lastClear = &protocol.DungeonClearView{
-			Wing:       w.encounterIdx,
-			Difficulty: w.difficulty,
-			ClearSec:   uint16(math.Round(float64(clearSec))),
-			GoldGained: uint32(max(0, res.GoldGained)),
-			XPGained:   uint32(max(0, res.XPGained)),
-			NewBest:    isNewBest,
-			Drops:      clearDrops,
+			Wing:         w.encounterIdx,
+			Difficulty:   w.difficulty,
+			ClearSec:     uint16(math.Round(float64(clearSec))),
+			GoldGained:   totalGold,
+			XPGained:     totalXP,
+			NewBest:      isNewBest,
+			RandomBonus:  randBonus,
+			RandomGold:   randGold,
+			RandomXP:     randXP,
+			RandomShards: randShards,
+			Drops:        clearDrops,
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
@@ -1177,6 +1202,9 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Friends:             friendViews,
 		FriendRequests:      reqViews,
 		Party:               partyView,
+		RandomClears:        uint16(max(0, prof.RandomDungeonClears)),
+		DailyRandomClaimed:  prof.DailyRandomClaimed,
+		Queue:               w.buildQueueView(p),
 	}
 }
 

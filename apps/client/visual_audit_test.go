@@ -1213,3 +1213,95 @@ func TestCaptureWeaponStancesAudit(t *testing.T) {
 	waitFrames(12)
 	savePNG("08_stance_axe_shield")
 }
+
+func TestCaptureRandomDungeonAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_RANDOM_LFG_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_RANDOM_LFG_AUDIT_DIR to capture Random Dungeon Matchmaking screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "random-lfg-audit",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		for range 4 {
+			app.Advance(time.Second / 30)
+			time.Sleep(10 * time.Millisecond)
+		}
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get().Level >= 1
+	}, "initial Hub snapshot")
+
+	// 1. Open Random Dungeon Finder modal from Hub top pill -> capture Random Mode UI.
+	app.Press("id:hud-random-queue-btn")
+	app.Advance(time.Second / 30)
+	app.Press("id:lfg-diff-1")
+	app.Advance(time.Second / 30)
+	savePNG("01_lfg_random_modal")
+
+	// 2. Start Random Heroic queue -> close modal -> wait for live timer + slot fill -> capture HUD Queue Tracker Pill.
+	app.Press("id:lfg-queue-btn")
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateSearching && q.ElapsedSec >= 1 && q.DPSFound >= 1
+	}, "active searching queue with live timer and progressive slot fill")
+	app.Press("id:lfg-close")
+	app.Advance(time.Second / 30)
+	savePNG("02_hud_queue_searching")
+
+	// 3. Wait for server Ready Check overlay -> capture 5-player matched squad & rolled wing!
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateReady
+	}, "server Ready Check overlay")
+	app.Advance(time.Second / 30)
+	if app.Find("id:ready-check-modal") == nil {
+		t.Fatal("expected ready-check-modal visible")
+	}
+	savePNG("03_ready_check_overlay")
+
+	// 4. Accept Ready Check -> capture inside rolled Random Dungeon with 5-player matched squad!
+	app.Press("id:ready-check-accept")
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		return vm.zone == protocol.ZoneDungeon && len(vm.partyMembers) == 5
+	}, "entering rolled Random Dungeon with 5-player matched squad")
+	savePNG("04_dungeon_matched_party")
+}

@@ -127,9 +127,11 @@ type ProfileSnapshot struct {
 	OpenedChests       map[string]bool          `json:"openedChests,omitempty"`
 	UnlockedWaypoints  map[string]bool          `json:"unlockedWaypoints,omitempty"`
 	CollectedOculi     map[string]bool          `json:"collectedOculi,omitempty"`
-	DungeonClears      map[string]int           `json:"dungeonClears,omitempty"`
-	DungeonBestSec     map[string]float32       `json:"dungeonBestSec,omitempty"`
-	Guild              GuildState               `json:"guild,omitempty"`
+	DungeonClears       map[string]int           `json:"dungeonClears,omitempty"`
+	DungeonBestSec      map[string]float32       `json:"dungeonBestSec,omitempty"`
+	RandomDungeonClears int                      `json:"randomDungeonClears,omitempty"`
+	DailyRandomClaimed  bool                     `json:"dailyRandomClaimed,omitempty"`
+	Guild               GuildState               `json:"guild,omitempty"`
 	Friends            []FriendRecord           `json:"friends,omitempty"`
 	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
 	Party              PartyState               `json:"party,omitempty"`
@@ -174,9 +176,12 @@ type Profile struct {
 	OpenedChests      map[string]bool
 	UnlockedWaypoints map[string]bool
 	CollectedOculi    map[string]bool
-	DungeonClears      map[string]int
-	DungeonBestSec     map[string]float32
-	Guild              GuildState
+	DungeonClears       map[string]int
+	DungeonBestSec      map[string]float32
+	RandomDungeonClears int
+	DailyRandomClaimed  bool
+	LastRandomWing      int8 // -1 when none rolled yet; avoids repeating consecutive random wings
+	Guild               GuildState
 	Friends            []FriendRecord
 	FriendRequests     []FriendRequestRecord
 	Party              PartyState
@@ -245,6 +250,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		CollectedOculi:    make(map[string]bool),
 		DungeonClears:     make(map[string]int),
 		DungeonBestSec:    make(map[string]float32),
+		LastRandomWing:    -1,
 		Bag:               bag,
 		Equip:             equip,
 		Quests:            qlog,
@@ -1200,9 +1206,11 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		OpenedChests:      chests,
 		UnlockedWaypoints: wps,
 		CollectedOculi:    oculi,
-		DungeonClears:     dClears,
-		DungeonBestSec:    dBest,
-		Guild:             p.Guild,
+		DungeonClears:       dClears,
+		DungeonBestSec:      dBest,
+		RandomDungeonClears: p.RandomDungeonClears,
+		DailyRandomClaimed:  p.DailyRandomClaimed,
+		Guild:               p.Guild,
 		Friends:           friendsCopy,
 		FriendRequests:    reqsCopy,
 		Party:             partyCopy,
@@ -1278,6 +1286,9 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	for k, v := range snap.DungeonBestSec {
 		p.DungeonBestSec[k] = v
 	}
+	p.RandomDungeonClears = snap.RandomDungeonClears
+	p.DailyRandomClaimed = snap.DailyRandomClaimed
+	p.LastRandomWing = -1
 	p.Guild = snap.Guild
 	if len(snap.Friends) > 0 {
 		p.Friends = make([]FriendRecord, len(snap.Friends))

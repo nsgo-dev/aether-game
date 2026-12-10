@@ -226,7 +226,10 @@ func (a *clientApp) partyModal() core.Node {
 						a.sendPartyCmd(protocol.PartyActAutoFill)
 						a.partyTab.Set(0)
 					}),
-					navyPillBtn("party-create-btn", "创建空队伍", func() {
+					navyPillBtn("party-random-lfg-btn", "随机副本匹配", func() {
+						a.openRandomDungeonFinder()
+					}),
+					creamLinePillBtn("party-create-btn", "创建空队伍", func() {
 						a.sendPartyCmd(protocol.PartyActCreate)
 						a.partyTab.Set(0)
 					}),
@@ -620,6 +623,7 @@ func (a *clientApp) partyModal() core.Node {
 						Style: core.Style{Direction: core.Row, Gap: 8},
 						Children: []core.Node{
 							navyPillBtn("party-autofill-btn", "补齐铁三角", func() { a.sendPartyCmd(protocol.PartyActAutoFill) }),
+							creamLinePillBtn("party-roster-random-btn", "随机匹配", func() { a.openRandomDungeonFinder() }),
 							creamLinePillBtn("party-ready-btn", "就位确认", func() { a.sendPartyCmd(protocol.PartyActReadyCheck) }),
 							creamLinePillBtn("party-goto-recruit-btn", "招募队友 →", func() { a.partyTab.Set(1) }),
 							creamLinePillBtn("party-leave-btn", "离队", func() { a.sendPartyCmd(protocol.PartyActLeave) }),

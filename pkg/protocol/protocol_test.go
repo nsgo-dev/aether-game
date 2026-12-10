@@ -400,3 +400,76 @@ func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {
 		t.Fatalf("expected belt/arms/lower bits set, got 0x%x", accVis)
 	}
 }
+
+func TestDungeonQueueProtocolRoundTrip(t *testing.T) {
+	for wing := uint8(0); wing <= protocol.QueueWingRandom; wing++ {
+		for diff := uint8(0); diff < 3; diff++ {
+			for mask := uint8(1); mask <= 7; mask++ {
+				packed := protocol.PackQueueJoin(wing, diff, mask)
+				gw, gd, gm, ok := protocol.UnpackQueueJoin(packed)
+				if !ok || gw != wing || gd != diff || gm != mask {
+					t.Fatalf("PackQueueJoin(%d,%d,%d)=%d -> (%d,%d,%d,%v)", wing, diff, mask, packed, gw, gd, gm, ok)
+				}
+			}
+		}
+	}
+	if _, _, _, ok := protocol.UnpackQueueJoin(protocol.QueueActCancel); ok {
+		t.Fatal("expected QueueActCancel not to unpack as join arg")
+	}
+
+	want := protocol.ProfileUpdate{
+		Level:              8,
+		RandomClears:       5,
+		DailyRandomClaimed: true,
+		LastClear: &protocol.DungeonClearView{
+			Wing:         2,
+			Difficulty:   1,
+			ClearSec:     42,
+			GoldGained:   380,
+			XPGained:     310,
+			NewBest:      true,
+			RandomBonus:  true,
+			RandomGold:   210,
+			RandomXP:     195,
+			RandomShards: 5,
+			Drops:        []protocol.BagItemView{{ItemID: "aether-shard", Count: 5}},
+		},
+		Queue: &protocol.DungeonQueueView{
+			State:        protocol.QueueStateReady,
+			Random:       true,
+			Wing:         1,
+			Difficulty:   1,
+			RoleMask:     protocol.QueueRoleTank | protocol.QueueRoleDPS,
+			AssignedRole: 0,
+			ElapsedSec:   3,
+			ReadyLeftSec: 22,
+			TanksFound:   1,
+			HealersFound: 1,
+			DPSFound:     3,
+			CallToArms:   protocol.QueueRoleTank | protocol.QueueRoleHealer,
+			BonusGold:    270,
+			BonusXP:      210,
+			BonusShards:  6,
+			Matched: []protocol.PartyMemberView{
+				{Name: "白芷", Class: 1, Level: 10, Ready: true},
+				{Name: "莫娜", Class: 2, Level: 12, Ready: true},
+				{Name: "岚雀", Class: 2, Level: 12, Ready: true},
+				{Name: "绯音", Class: 2, Level: 9, Ready: true},
+			},
+		},
+	}
+	wire := protocol.EncodeProfile(want)
+	got, err := protocol.DecodeProfile(wire)
+	if err != nil {
+		t.Fatalf("DecodeProfile: %v", err)
+	}
+	if got.RandomClears != want.RandomClears || !got.DailyRandomClaimed {
+		t.Fatalf("RandomClears/Daily mismatch: got (%d,%v) want (%d,%v)", got.RandomClears, got.DailyRandomClaimed, want.RandomClears, want.DailyRandomClaimed)
+	}
+	if got.LastClear == nil || !got.LastClear.RandomBonus || got.LastClear.RandomGold != 210 || got.LastClear.RandomXP != 195 || got.LastClear.RandomShards != 5 {
+		t.Fatalf("LastClear random bonus mismatch: %+v", got.LastClear)
+	}
+	if got.Queue == nil || got.Queue.State != protocol.QueueStateReady || !got.Queue.Random || got.Queue.Wing != 1 || got.Queue.ReadyLeftSec != 22 || len(got.Queue.Matched) != 4 || got.Queue.BonusGold != 270 {
+		t.Fatalf("Queue round-trip mismatch: %+v", got.Queue)
+	}
+}

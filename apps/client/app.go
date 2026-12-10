@@ -207,15 +207,11 @@ type clientApp struct {
 	auctionVer      *core.Signal[int]
 	auctionMsg      *core.Signal[string]
 	lfgOpen          *core.Signal[bool]
-	lfgSelected      *core.Signal[int]
+	lfgSelected      *core.Signal[int] // -1 = Random Dungeon, 0..2 = Specific Wing
 	lfgDifficulty    *core.Signal[uint8]
 	lfgRoleTank      *core.Signal[bool]
 	lfgRoleHeal      *core.Signal[bool]
 	lfgRoleDPS       *core.Signal[bool]
-	lfgQueued        *core.Signal[int]
-	lfgQueuedDiff    uint8
-	lfgElapsed       *core.Signal[int]
-	lfgReadyIdx      *core.Signal[int]
 	victoryDismissed *core.Signal[bool]
 	settingsOpen    *core.Signal[bool]
 	settingsTab     *core.Signal[int]
@@ -247,7 +243,6 @@ type clientApp struct {
 	bagFilterCat      *core.Signal[int]
 	loadingToHub      bool
 	loadingTick       int
-	lfgTick           int
 
 	bonusGold     int
 	guildContrib  int
@@ -494,14 +489,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		auctionVer:      core.NewSignal(cx, 0),
 		auctionMsg:      core.NewSignal(cx, ""),
 		lfgOpen:          core.NewSignal(cx, false),
-		lfgSelected:      core.NewSignal(cx, 0),
+		lfgSelected:      core.NewSignal(cx, lfgSelectRandom),
 		lfgDifficulty:    core.NewSignal(cx, uint8(0)),
 		lfgRoleTank:      core.NewSignal(cx, true),
 		lfgRoleHeal:      core.NewSignal(cx, false),
 		lfgRoleDPS:       core.NewSignal(cx, true),
-		lfgQueued:        core.NewSignal(cx, -1),
-		lfgElapsed:       core.NewSignal(cx, 0),
-		lfgReadyIdx:      core.NewSignal(cx, -1),
 		victoryDismissed: core.NewSignal(cx, false),
 		settingsOpen:    core.NewSignal(cx, false),
 		settingsTab:     core.NewSignal(cx, 0),
@@ -741,9 +733,6 @@ func (a *clientApp) enterSelectedDungeon(wing, diff uint8) {
 	a.lfgSelected.Set(int(wing))
 	a.lfgDifficulty.Set(diff)
 	a.victoryDismissed.Set(false)
-	a.lfgQueued.Set(-1)
-	a.lfgElapsed.Set(0)
-	a.lfgReadyIdx.Set(-1)
 	a.closeAllModals()
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: diff})
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: wing})
@@ -840,8 +829,8 @@ func (a *clientApp) step() {
 	}
 
 	if a.actions.JustPressed("cancel") {
-		if a.lfgReadyIdx.Get() >= 0 {
-			a.lfgReadyIdx.Set(-1)
+		if q := a.activeQueue(); q != nil && q.State == protocol.QueueStateReady {
+			a.sendQueueAction(protocol.QueueActDecline)
 		} else if !a.winStack.CloseTop() {
 			if a.anyModalOpen() {
 				a.closeAllModals()
@@ -983,20 +972,6 @@ func (a *clientApp) step() {
 		open := !a.shopOpen.Get()
 		a.closeAllModals()
 		a.shopOpen.Set(open)
-	}
-	if q := a.lfgQueued.Get(); q >= 0 {
-		a.lfgTick++
-		if a.lfgTick >= sim.DefaultTickRate {
-			a.lfgTick = 0
-			el := a.lfgElapsed.Get() + 1
-			a.lfgElapsed.Set(el)
-			if el >= 4 {
-				a.lfgQueued.Set(-1)
-				a.lfgElapsed.Set(0)
-				a.lfgOpen.Set(false)
-				a.lfgReadyIdx.Set(q)
-			}
-		}
 	}
 	if a.actions.JustPressed("interact") {
 		a.interactNearbyNPC()
@@ -1214,6 +1189,47 @@ func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
 		copy(qs, p.Quests)
 		p.Quests = qs
 	}
+	if p.LastClear != nil {
+		lc := *p.LastClear
+		if len(lc.Drops) > 0 {
+			drops := make([]protocol.BagItemView, len(lc.Drops))
+			copy(drops, lc.Drops)
+			lc.Drops = drops
+		}
+		p.LastClear = &lc
+	}
+	if p.Guild != nil {
+		g := *p.Guild
+		p.Guild = &g
+	}
+	if len(p.Friends) > 0 {
+		fs := make([]protocol.FriendView, len(p.Friends))
+		copy(fs, p.Friends)
+		p.Friends = fs
+	}
+	if len(p.FriendRequests) > 0 {
+		rs := make([]protocol.FriendRequestView, len(p.FriendRequests))
+		copy(rs, p.FriendRequests)
+		p.FriendRequests = rs
+	}
+	if p.Party != nil {
+		pv := *p.Party
+		if len(pv.Members) > 0 {
+			ms := make([]protocol.PartyMemberView, len(pv.Members))
+			copy(ms, pv.Members)
+			pv.Members = ms
+		}
+		p.Party = &pv
+	}
+	if p.Queue != nil {
+		qv := *p.Queue
+		if len(qv.Matched) > 0 {
+			ms := make([]protocol.PartyMemberView, len(qv.Matched))
+			copy(ms, qv.Matched)
+			qv.Matched = ms
+		}
+		p.Queue = &qv
+	}
 	return p
 }
 
@@ -1236,8 +1252,15 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		a.SkillRanks != b.SkillRanks ||
 		a.LastNotice != b.LastNotice ||
 		a.UnlockedOutfits != b.UnlockedOutfits ||
+		a.WingClears != b.WingClears ||
+		a.WingBestSec != b.WingBestSec ||
+		a.FriendAffinityTotal != b.FriendAffinityTotal ||
+		a.RandomClears != b.RandomClears ||
+		a.DailyRandomClaimed != b.DailyRandomClaimed ||
 		len(a.Bag) != len(b.Bag) ||
-		len(a.Quests) != len(b.Quests) {
+		len(a.Quests) != len(b.Quests) ||
+		len(a.Friends) != len(b.Friends) ||
+		len(a.FriendRequests) != len(b.FriendRequests) {
 		return false
 	}
 	for i := range a.Bag {
@@ -1248,6 +1271,93 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 	for i := range a.Quests {
 		if a.Quests[i] != b.Quests[i] {
 			return false
+		}
+	}
+	for i := range a.Friends {
+		if a.Friends[i] != b.Friends[i] {
+			return false
+		}
+	}
+	for i := range a.FriendRequests {
+		if a.FriendRequests[i] != b.FriendRequests[i] {
+			return false
+		}
+	}
+	if (a.LastClear == nil) != (b.LastClear == nil) {
+		return false
+	}
+	if a.LastClear != nil {
+		if a.LastClear.Wing != b.LastClear.Wing ||
+			a.LastClear.Difficulty != b.LastClear.Difficulty ||
+			a.LastClear.ClearSec != b.LastClear.ClearSec ||
+			a.LastClear.GoldGained != b.LastClear.GoldGained ||
+			a.LastClear.XPGained != b.LastClear.XPGained ||
+			a.LastClear.NewBest != b.LastClear.NewBest ||
+			a.LastClear.RandomBonus != b.LastClear.RandomBonus ||
+			a.LastClear.RandomGold != b.LastClear.RandomGold ||
+			a.LastClear.RandomXP != b.LastClear.RandomXP ||
+			a.LastClear.RandomShards != b.LastClear.RandomShards ||
+			len(a.LastClear.Drops) != len(b.LastClear.Drops) {
+			return false
+		}
+		for i := range a.LastClear.Drops {
+			if a.LastClear.Drops[i] != b.LastClear.Drops[i] {
+				return false
+			}
+		}
+	}
+	if (a.Guild == nil) != (b.Guild == nil) {
+		return false
+	}
+	if a.Guild != nil && *a.Guild != *b.Guild {
+		return false
+	}
+	if (a.Party == nil) != (b.Party == nil) {
+		return false
+	}
+	if a.Party != nil {
+		if a.Party.Name != b.Party.Name ||
+			a.Party.TargetWing != b.Party.TargetWing ||
+			a.Party.TargetDiff != b.Party.TargetDiff ||
+			a.Party.LootMode != b.Party.LootMode ||
+			a.Party.ReadyCheck != b.Party.ReadyCheck ||
+			a.Party.HasTrinity != b.Party.HasTrinity ||
+			len(a.Party.Members) != len(b.Party.Members) {
+			return false
+		}
+		for i := range a.Party.Members {
+			if a.Party.Members[i] != b.Party.Members[i] {
+				return false
+			}
+		}
+	}
+	if (a.Queue == nil) != (b.Queue == nil) {
+		return false
+	}
+	if a.Queue != nil {
+		qa, qb := a.Queue, b.Queue
+		if qa.State != qb.State ||
+			qa.Random != qb.Random ||
+			qa.Wing != qb.Wing ||
+			qa.Difficulty != qb.Difficulty ||
+			qa.RoleMask != qb.RoleMask ||
+			qa.AssignedRole != qb.AssignedRole ||
+			qa.ElapsedSec != qb.ElapsedSec ||
+			qa.ReadyLeftSec != qb.ReadyLeftSec ||
+			qa.TanksFound != qb.TanksFound ||
+			qa.HealersFound != qb.HealersFound ||
+			qa.DPSFound != qb.DPSFound ||
+			qa.CallToArms != qb.CallToArms ||
+			qa.BonusGold != qb.BonusGold ||
+			qa.BonusXP != qb.BonusXP ||
+			qa.BonusShards != qb.BonusShards ||
+			len(qa.Matched) != len(qb.Matched) {
+			return false
+		}
+		for i := range qa.Matched {
+			if qa.Matched[i] != qb.Matched[i] {
+				return false
+			}
 		}
 	}
 	return true
@@ -2030,7 +2140,13 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				Then: func(*core.Scope) core.Node { return a.settingsModal() },
 			},
 			core.Show{
-				When: func() bool { return !a.inLobby.Get() && a.lfgReadyIdx.Get() >= 0 },
+				When: func() bool {
+					if a.inLobby.Get() {
+						return false
+					}
+					q := a.activeQueue()
+					return q != nil && q.State == protocol.QueueStateReady
+				},
 				Then: func(*core.Scope) core.Node { return a.readyCheckOverlay() },
 			},
 			core.Show{
