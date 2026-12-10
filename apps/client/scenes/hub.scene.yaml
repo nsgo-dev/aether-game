@@ -1,0 +1,3631 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v4.json
+version: 4
+name: Windrise Sanctuary Hub
+backgroundColor: '#7ac4fa'
+environment:
+  sky:
+    kind: gradient
+    zenith: '#3e96f2'
+    horizon: '#b6e4ff'
+    ground: '#72b8d8'
+    rotation:
+      - 0
+      - 0
+      - 0
+  ambientColor: '#d8e8ff'
+  ambientIntensity: 0.45
+  fog:
+    mode: linear
+    color: '#a8d8fa'
+    start: 85
+    end: 320
+  tonemapping: aces
+  exposure: 1
+  glow:
+    intensity: 0.35
+    threshold: 0.88
+  ssao:
+    radius: 0.55
+    intensity: 0.9
+    samples: 8
+  antialiasing: fxaa
+layers:
+  - name: lights_and_cameras
+    objects:
+      - id: sun_light
+        "y": 40
+        rotX: -0.78
+        rotY: 0.52
+        light:
+          kind: directional
+          color: '#fff5e0'
+          intensity: 2.2
+          shadows: true
+          shadow:
+            bias: 0.001
+            normalBias: 0.02
+            softness: 1.2
+            maxDistance: 90
+      - id: main_camera
+        "y": 7.5
+        posZ: 18.5
+        rotX: -0.34
+        camera:
+          projection: perspective
+          fov: 49.2
+          near: 0.15
+          far: 380
+          current: true
+  - name: architecture
+    objects:
+      - id: plaza_pillar_0
+        x: 14.413
+        "y": 0.132
+        posZ: 5.97
+        rotY: -1.963
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 160
+        properties:
+          cullOffsetY: 2.4
+          cullRadius: 4.5
+          softShadowDist: 70.0
+          softShadowRadius: 1.15
+      - id: plaza_torch_0
+        x: 13.165
+        "y": 0.046
+        posZ: 5.453
+        rotY: -1.963
+        model: assets/models/world/world_torch.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 95
+        properties:
+          cullOffsetY: 1.1
+          cullRadius: 2.2
+      - id: plaza_pillar_1
+        x: 5.97
+        "y": 0.1
+        posZ: 14.413
+        rotY: -2.749
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 160
+        properties:
+          cullOffsetY: 2.4
+          cullRadius: 4.5
+          softShadowDist: 70.0
+          softShadowRadius: 1.15
+      - id: plaza_pillar_2
+        x: -5.97
+        "y": -0.028
+        posZ: 14.413
+        rotY: 2.749
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 160
+        properties:
+          cullOffsetY: 2.4
+          cullRadius: 4.5
+          softShadowDist: 70.0
+          softShadowRadius: 1.15
+      - id: plaza_torch_2
+        x: -5.453
+        "y": -0.012
+        posZ: 13.165
+        rotY: 2.749
+        model: assets/models/world/world_torch.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 95
+        properties:
+          cullOffsetY: 1.1
+          cullRadius: 2.2
+      - id: plaza_pillar_3
+        x: -14.413
+        "y": -0.11
+        posZ: 5.97
+        rotY: 1.963
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 160
+        properties:
+          cullOffsetY: 2.4
+          cullRadius: 4.5
+          softShadowDist: 70.0
+          softShadowRadius: 1.15
+      - id: plaza_pillar_4
+        x: -14.413
+        "y": -0.017
+        posZ: -5.97
+        rotY: 1.178
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 160
+        properties:
+          cullOffsetY: 2.4
+          cullRadius: 4.5
+          softShadowDist: 70.0
+          softShadowRadius: 1.15
+      - id: plaza_torch_4
+        x: -13.165
+        "y": -0.011
+        posZ: -5.453
+        rotY: 1.178
+        model: assets/models/world/world_torch.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 95
+        properties:
+          cullOffsetY: 1.1
+          cullRadius: 2.2
+      - id: plaza_pillar_5
+        x: -5.97
+        "y": -0.009
+        posZ: -14.413
+        rotY: 0.393
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 160
+        properties:
+          cullOffsetY: 2.4
+          cullRadius: 4.5
+          softShadowDist: 70.0
+          softShadowRadius: 1.15
+      - id: plaza_pillar_6
+        x: 5.97
+        "y": -0.015
+        posZ: -14.413
+        rotY: -0.393
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 160
+        properties:
+          cullOffsetY: 2.4
+          cullRadius: 4.5
+          softShadowDist: 70.0
+          softShadowRadius: 1.15
+      - id: plaza_torch_6
+        x: 5.453
+        "y": -0.01
+        posZ: -13.165
+        rotY: -0.393
+        model: assets/models/world/world_torch.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 95
+        properties:
+          cullOffsetY: 1.1
+          cullRadius: 2.2
+      - id: plaza_pillar_7
+        x: 14.413
+        "y": 0.087
+        posZ: -5.97
+        rotY: -1.178
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 160
+        properties:
+          cullOffsetY: 2.4
+          cullRadius: 4.5
+          softShadowDist: 70.0
+          softShadowRadius: 1.15
+      - id: road_0_1
+        x: -14.104
+        "y": 0.016
+        posZ: -9.804
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_0_2
+        x: -16.072
+        "y": 0.192
+        posZ: -11.172
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_0_3
+        x: -18.04
+        "y": 0.574
+        posZ: -12.54
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_0_4
+        x: -20.008
+        "y": 1.588
+        posZ: -13.908
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_0_5
+        x: -21.976
+        "y": 2.486
+        posZ: -15.276
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_0_6
+        x: -23.944
+        "y": 3.377
+        posZ: -16.644
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_0_7
+        x: -25.912
+        "y": 4.368
+        posZ: -18.012
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_0_8
+        x: -27.88
+        "y": 5.325
+        posZ: -19.38
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_1_1
+        x: -6.536
+        "y": -0.04
+        posZ: 15.824
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_1_2
+        x: -7.448
+        "y": -0.112
+        posZ: 18.032
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_1_3
+        x: -8.36
+        "y": -0.119
+        posZ: 20.24
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_1_4
+        x: -9.272
+        "y": -0.087
+        posZ: 22.448
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_1_5
+        x: -10.184
+        "y": -0.045
+        posZ: 24.656
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_1_6
+        x: -11.096
+        "y": 0.123
+        posZ: 26.864
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_1_7
+        x: -12.008
+        "y": 0.285
+        posZ: 29.072
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_1_8
+        x: -12.92
+        "y": 0.478
+        posZ: 31.28
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_2_1
+        x: 14.792
+        "y": 0.711
+        posZ: 8.6
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_2_2
+        x: 16.856
+        "y": 2.115
+        posZ: 9.8
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_2_3
+        x: 18.92
+        "y": 3.906
+        posZ: 11
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_2_4
+        x: 20.984
+        "y": 5.043
+        posZ: 12.2
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_2_5
+        x: 23.048
+        "y": 5.599
+        posZ: 13.4
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_2_6
+        x: 25.112
+        "y": 5.694
+        posZ: 14.6
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_2_7
+        x: 27.176
+        "y": 5.525
+        posZ: 15.8
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: road_2_8
+        x: 29.24
+        "y": 5.357
+        posZ: 17
+        scaleX: 1.35
+        scaleZ: 1.35
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 68
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 1.8
+          mat: stone
+          prim: disc
+      - id: east_ruins_dais
+        x: 38
+        "y": 4.257
+        posZ: 22
+        scaleX: 6.4
+        scaleZ: 6.4
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 140
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 7.0
+          mat: stone
+          prim: disc
+      - id: east_ruins_pillar_0
+        x: 43.2
+        "y": 3.39
+        posZ: 22
+        rotY: -1.571
+        scaleX: 0.78
+        scaleY: 0.88
+        scaleZ: 0.78
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 140
+        properties:
+          cullOffsetY: 2.2
+          cullRadius: 4.0
+      - id: east_ruins_pillar_1
+        x: 40.6
+        "y": 3.642
+        posZ: 26.503
+        rotY: -2.618
+        scaleX: 0.78
+        scaleY: 0.62
+        scaleZ: 0.78
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 140
+        properties:
+          cullOffsetY: 2.2
+          cullRadius: 4.0
+      - id: east_ruins_pillar_2
+        x: 35.4
+        "y": 4.131
+        posZ: 26.503
+        rotY: 2.618
+        scaleX: 0.78
+        scaleY: 0.88
+        scaleZ: 0.78
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 140
+        properties:
+          cullOffsetY: 2.2
+          cullRadius: 4.0
+      - id: east_ruins_pillar_3
+        x: 32.8
+        "y": 4.674
+        posZ: 22
+        rotY: 1.571
+        scaleX: 0.78
+        scaleY: 0.62
+        scaleZ: 0.78
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 140
+        properties:
+          cullOffsetY: 2.2
+          cullRadius: 4.0
+      - id: east_ruins_pillar_4
+        x: 35.4
+        "y": 4.674
+        posZ: 17.497
+        rotY: 0.524
+        scaleX: 0.78
+        scaleY: 0.88
+        scaleZ: 0.78
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 140
+        properties:
+          cullOffsetY: 2.2
+          cullRadius: 4.0
+      - id: east_ruins_pillar_5
+        x: 40.6
+        "y": 3.903
+        posZ: 17.497
+        rotY: -0.524
+        scaleX: 0.78
+        scaleY: 0.62
+        scaleZ: 0.78
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 140
+        properties:
+          cullOffsetY: 2.2
+          cullRadius: 4.0
+      - id: windrise_windmill
+        x: -26
+        "y": 6.753
+        posZ: -30
+        rotY: 0.55
+        model: assets/models/world/world_windmill.glb
+        visibilityRange:
+          end: 185
+        properties:
+          cullOffsetY: 6.2
+          cullRadius: 11.0
+      - id: portal_arch_sanctum
+        posZ: -9.5
+        scaleX: 0.76
+        scaleY: 0.92
+        scaleZ: 0.76
+        model: assets/models/world/world_arch.glb
+        visibilityRange:
+          end: 165
+        properties:
+          cullOffsetY: 2.6
+          cullRadius: 5.4
+      - id: portal_arch_frost
+        x: 6.5
+        posZ: -8.2
+        rotY: -0.67
+        scaleX: 0.76
+        scaleY: 0.92
+        scaleZ: 0.76
+        model: assets/models/world/world_arch.glb
+        visibilityRange:
+          end: 165
+        properties:
+          cullOffsetY: 2.6
+          cullRadius: 5.4
+      - id: portal_arch_astral
+        x: -6.5
+        posZ: -8.2
+        rotY: 0.67
+        scaleX: 0.76
+        scaleY: 0.92
+        scaleZ: 0.76
+        model: assets/models/world/world_arch.glb
+        visibilityRange:
+          end: 165
+        properties:
+          cullOffsetY: 2.6
+          cullRadius: 5.4
+      - id: forge_well
+        x: -7.6
+        "y": 0.02
+        posZ: 3
+        rotY: 0.6
+        scaleX: 0.72
+        scaleY: 0.72
+        scaleZ: 0.72
+        model: assets/models/world/world_well.glb
+        visibilityRange:
+          end: 105
+        properties:
+          cullOffsetY: 1.2
+          cullRadius: 3.2
+      - id: cottage_nw
+        x: -24.5
+        "y": 4.195
+        posZ: -18.5
+        rotY: 0.58
+        scaleX: 1.05
+        scaleY: 1.05
+        scaleZ: 1.05
+        model: assets/models/world/world_cottage.glb
+        visibilityRange:
+          end: 180
+        properties:
+          cullOffsetY: 3.6
+          cullRadius: 8.5
+      - id: tavern_ne
+        x: 24.5
+        "y": 2.469
+        posZ: -18.5
+        rotY: -0.58
+        scaleX: 1.05
+        scaleY: 1.05
+        scaleZ: 1.05
+        model: assets/models/world/world_tavern.glb
+        visibilityRange:
+          end: 180
+        properties:
+          cullOffsetY: 3.6
+          cullRadius: 8.5
+      - id: cottage_sw
+        x: -25
+        "y": -2.6
+        posZ: 14.5
+        rotY: 1.18
+        model: assets/models/world/world_cottage.glb
+        visibilityRange:
+          end: 180
+        properties:
+          cullOffsetY: 3.6
+          cullRadius: 8.5
+      - id: tavern_se
+        x: 25
+        "y": 5.659
+        posZ: 14.5
+        rotY: -1.18
+        model: assets/models/world/world_tavern.glb
+        visibilityRange:
+          end: 180
+        properties:
+          cullOffsetY: 3.6
+          cullRadius: 8.5
+      - id: plaza_lantern_0
+        x: 14.2
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 90
+        tint: '#6e4e36'
+        properties:
+          cullOffsetY: 1.6
+          cullRadius: 2.5
+          mat: treeTrunk
+          prim: lantern
+        children:
+          - id: plaza_lantern_orb_0
+            x: 0.48
+            "y": 2.84
+            scaleX: 0.16
+            scaleY: 0.22
+            scaleZ: 0.16
+            mesh: sphere
+            castShadow: "off"
+            visibilityRange:
+              end: 90
+            tint: '#ffdf78'
+            properties:
+              blend: additive
+              cullRadius: 1.0
+              mat: bossGold
+              prim: sphere
+      - id: plaza_lantern_1
+        x: 7.1
+        "y": 0.022
+        posZ: 12.298
+        rotY: -1.047
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 90
+        tint: '#6e4e36'
+        properties:
+          cullOffsetY: 1.6
+          cullRadius: 2.5
+          mat: treeTrunk
+          prim: lantern
+        children:
+          - id: plaza_lantern_orb_1
+            x: 0.48
+            "y": 2.84
+            scaleX: 0.16
+            scaleY: 0.22
+            scaleZ: 0.16
+            mesh: sphere
+            castShadow: "off"
+            visibilityRange:
+              end: 90
+            tint: '#ffdf78'
+            properties:
+              blend: additive
+              cullRadius: 1.0
+              mat: bossGold
+              prim: sphere
+      - id: plaza_lantern_2
+        x: -7.1
+        "y": -0.07
+        posZ: 12.298
+        rotY: -2.094
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 90
+        tint: '#6e4e36'
+        properties:
+          cullOffsetY: 1.6
+          cullRadius: 2.5
+          mat: treeTrunk
+          prim: lantern
+        children:
+          - id: plaza_lantern_orb_2
+            x: 0.48
+            "y": 2.84
+            scaleX: 0.16
+            scaleY: 0.22
+            scaleZ: 0.16
+            mesh: sphere
+            castShadow: "off"
+            visibilityRange:
+              end: 90
+            tint: '#ffdf78'
+            properties:
+              blend: additive
+              cullRadius: 1.0
+              mat: bossGold
+              prim: sphere
+      - id: plaza_lantern_3
+        x: -14.2
+        rotY: -3.142
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 90
+        tint: '#6e4e36'
+        properties:
+          cullOffsetY: 1.6
+          cullRadius: 2.5
+          mat: treeTrunk
+          prim: lantern
+        children:
+          - id: plaza_lantern_orb_3
+            x: 0.48
+            "y": 2.84
+            scaleX: 0.16
+            scaleY: 0.22
+            scaleZ: 0.16
+            mesh: sphere
+            castShadow: "off"
+            visibilityRange:
+              end: 90
+            tint: '#ffdf78'
+            properties:
+              blend: additive
+              cullRadius: 1.0
+              mat: bossGold
+              prim: sphere
+      - id: plaza_lantern_4
+        x: -7.1
+        "y": -0.005
+        posZ: -12.298
+        rotY: 2.094
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 90
+        tint: '#6e4e36'
+        properties:
+          cullOffsetY: 1.6
+          cullRadius: 2.5
+          mat: treeTrunk
+          prim: lantern
+        children:
+          - id: plaza_lantern_orb_4
+            x: 0.48
+            "y": 2.84
+            scaleX: 0.16
+            scaleY: 0.22
+            scaleZ: 0.16
+            mesh: sphere
+            castShadow: "off"
+            visibilityRange:
+              end: 90
+            tint: '#ffdf78'
+            properties:
+              blend: additive
+              cullRadius: 1.0
+              mat: bossGold
+              prim: sphere
+      - id: plaza_lantern_5
+        x: 7.1
+        "y": -0.016
+        posZ: -12.298
+        rotY: 1.047
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 90
+        tint: '#6e4e36'
+        properties:
+          cullOffsetY: 1.6
+          cullRadius: 2.5
+          mat: treeTrunk
+          prim: lantern
+        children:
+          - id: plaza_lantern_orb_5
+            x: 0.48
+            "y": 2.84
+            scaleX: 0.16
+            scaleY: 0.22
+            scaleZ: 0.16
+            mesh: sphere
+            castShadow: "off"
+            visibilityRange:
+              end: 90
+            tint: '#ffdf78'
+            properties:
+              blend: additive
+              cullRadius: 1.0
+              mat: bossGold
+              prim: sphere
+      - id: emerald_pier_deck
+        x: -16
+        "y": 0.24
+        posZ: 31.5
+        scaleX: 2.5
+        scaleY: 0.22
+        scaleZ: 7.4
+        mesh: box
+        castShadow: "off"
+        visibilityRange:
+          end: 120
+        tint: '#6e4e36'
+        properties:
+          cullRadius: 8.0
+          mat: treeTrunk
+          prim: box
+      - id: emerald_pier_lantern
+        x: -14.9
+        "y": 0.29
+        posZ: 34.8
+        rotY: -3.142
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 110
+        tint: '#6e4e36'
+        properties:
+          cullOffsetY: 1.6
+          cullRadius: 2.5
+          mat: treeTrunk
+          prim: lantern
+        children:
+          - id: emerald_pier_lantern_orb
+            x: 0.48
+            "y": 2.84
+            scaleX: 0.16
+            scaleY: 0.22
+            scaleZ: 0.16
+            mesh: sphere
+            castShadow: "off"
+            visibilityRange:
+              end: 110
+            tint: '#ffdf78'
+            properties:
+              blend: additive
+              cullRadius: 1.0
+              mat: bossGold
+              prim: sphere
+      - id: emerald_pier_post_0
+        x: -17.15
+        "y": -0.31
+        posZ: 28.5
+        scaleX: 0.26
+        scaleY: 1.55
+        scaleZ: 0.26
+        mesh: box
+        castShadow: "off"
+        visibilityRange:
+          end: 100
+        tint: '#6e4e36'
+        properties:
+          cullRadius: 2.0
+          mat: treeTrunk
+          prim: box
+      - id: emerald_pier_post_1
+        x: -14.85
+        "y": -0.31
+        posZ: 28.5
+        scaleX: 0.26
+        scaleY: 1.55
+        scaleZ: 0.26
+        mesh: box
+        castShadow: "off"
+        visibilityRange:
+          end: 100
+        tint: '#6e4e36'
+        properties:
+          cullRadius: 2.0
+          mat: treeTrunk
+          prim: box
+      - id: emerald_pier_post_2
+        x: -17.15
+        "y": -0.31
+        posZ: 31.5
+        scaleX: 0.26
+        scaleY: 1.55
+        scaleZ: 0.26
+        mesh: box
+        castShadow: "off"
+        visibilityRange:
+          end: 100
+        tint: '#6e4e36'
+        properties:
+          cullRadius: 2.0
+          mat: treeTrunk
+          prim: box
+      - id: emerald_pier_post_3
+        x: -14.85
+        "y": -0.31
+        posZ: 31.5
+        scaleX: 0.26
+        scaleY: 1.55
+        scaleZ: 0.26
+        mesh: box
+        castShadow: "off"
+        visibilityRange:
+          end: 100
+        tint: '#6e4e36'
+        properties:
+          cullRadius: 2.0
+          mat: treeTrunk
+          prim: box
+      - id: emerald_pier_post_4
+        x: -17.15
+        "y": -0.31
+        posZ: 34.6
+        scaleX: 0.26
+        scaleY: 1.55
+        scaleZ: 0.26
+        mesh: box
+        castShadow: "off"
+        visibilityRange:
+          end: 100
+        tint: '#6e4e36'
+        properties:
+          cullRadius: 2.0
+          mat: treeTrunk
+          prim: box
+      - id: emerald_pier_post_5
+        x: -14.85
+        "y": -0.31
+        posZ: 34.6
+        scaleX: 0.26
+        scaleY: 1.55
+        scaleZ: 0.26
+        mesh: box
+        castShadow: "off"
+        visibilityRange:
+          end: 100
+        tint: '#6e4e36'
+        properties:
+          cullRadius: 2.0
+          mat: treeTrunk
+          prim: box
+      - id: dragonfrost_crystal_0
+        x: -140
+        "y": 25.554
+        posZ: -145
+        scaleX: 1.6
+        scaleY: 3.8
+        scaleZ: 1.6
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 195
+        tint: '#7de6ff'
+        properties:
+          cullRadius: 5.0
+          mat: crystal
+          prim: crystal
+      - id: dragonfrost_tree_1
+        x: -145.272
+        "y": 20.388
+        posZ: -132.272
+        rotY: 0.785
+        scaleX: 1.1
+        scaleY: 1.15
+        scaleZ: 1.1
+        model: assets/models/world/world_tree_sakura.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.5
+          cullRadius: 6.8
+      - id: dragonfrost_crystal_2
+        x: -158
+        "y": 20.468
+        posZ: -127
+        rotY: 1.571
+        scaleX: 1.6
+        scaleY: 3.8
+        scaleZ: 1.6
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 195
+        tint: '#7de6ff'
+        properties:
+          cullRadius: 5.0
+          mat: crystal
+          prim: crystal
+      - id: dragonfrost_tree_3
+        x: -170.728
+        "y": 20.643
+        posZ: -132.272
+        rotY: 2.356
+        scaleX: 1.1
+        scaleY: 1.15
+        scaleZ: 1.1
+        model: assets/models/world/world_tree_sakura.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.5
+          cullRadius: 6.8
+      - id: dragonfrost_crystal_4
+        x: -176
+        "y": 26.313
+        posZ: -145
+        rotY: -3.142
+        scaleX: 1.6
+        scaleY: 3.8
+        scaleZ: 1.6
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 195
+        tint: '#7de6ff'
+        properties:
+          cullRadius: 5.0
+          mat: crystal
+          prim: crystal
+      - id: dragonfrost_tree_5
+        x: -170.728
+        "y": 27.407
+        posZ: -157.728
+        rotY: -2.356
+        scaleX: 1.1
+        scaleY: 1.15
+        scaleZ: 1.1
+        model: assets/models/world/world_tree_sakura.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.5
+          cullRadius: 6.8
+      - id: dragonfrost_crystal_6
+        x: -158
+        "y": 31.096
+        posZ: -163
+        rotY: -1.571
+        scaleX: 1.6
+        scaleY: 3.8
+        scaleZ: 1.6
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 195
+        tint: '#7de6ff'
+        properties:
+          cullRadius: 5.0
+          mat: crystal
+          prim: crystal
+      - id: dragonfrost_tree_7
+        x: -145.272
+        "y": 26.188
+        posZ: -157.728
+        rotY: -0.785
+        scaleX: 1.1
+        scaleY: 1.15
+        scaleZ: 1.1
+        model: assets/models/world/world_tree_sakura.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.5
+          cullRadius: 6.8
+      - id: amber_canyon_arch
+        x: 175
+        "y": 8.115
+        posZ: -102
+        scaleX: 1.85
+        scaleY: 1.9
+        scaleZ: 1.85
+        model: assets/models/world/world_arch.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 5.0
+          cullRadius: 10.0
+      - id: amber_pillar_0
+        x: 197
+        "y": 7.416
+        posZ: -115
+        scaleX: 1.35
+        scaleY: 1.7
+        scaleZ: 1.35
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.0
+          cullRadius: 6.0
+      - id: amber_tree_1
+        x: 190.556
+        "y": 10.701
+        posZ: -99.444
+        rotY: 0.785
+        scaleX: 1.05
+        scaleY: 1.05
+        scaleZ: 1.05
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.5
+          cullRadius: 6.5
+      - id: amber_pillar_2
+        x: 175
+        "y": 8.77
+        posZ: -93
+        rotY: 1.571
+        scaleX: 1.35
+        scaleY: 1.7
+        scaleZ: 1.35
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.0
+          cullRadius: 6.0
+      - id: amber_tree_3
+        x: 159.444
+        "y": 7.279
+        posZ: -99.444
+        rotY: 2.356
+        scaleX: 1.05
+        scaleY: 1.05
+        scaleZ: 1.05
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.5
+          cullRadius: 6.5
+      - id: amber_pillar_4
+        x: 153
+        "y": 9.182
+        posZ: -115
+        rotY: -3.142
+        scaleX: 1.35
+        scaleY: 1.7
+        scaleZ: 1.35
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.0
+          cullRadius: 6.0
+      - id: amber_tree_5
+        x: 159.444
+        "y": 10.745
+        posZ: -130.556
+        rotY: -2.356
+        scaleX: 1.05
+        scaleY: 1.05
+        scaleZ: 1.05
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.5
+          cullRadius: 6.5
+      - id: amber_pillar_6
+        x: 175
+        "y": 8.653
+        posZ: -137
+        rotY: -1.571
+        scaleX: 1.35
+        scaleY: 1.7
+        scaleZ: 1.35
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.0
+          cullRadius: 6.0
+      - id: amber_tree_7
+        x: 190.556
+        "y": 6.263
+        posZ: -130.556
+        rotY: -0.785
+        scaleX: 1.05
+        scaleY: 1.05
+        scaleZ: 1.05
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 4.5
+          cullRadius: 6.5
+      - id: wetlands_temple_dais
+        x: 98
+        "y": 7.366
+        posZ: 192
+        scaleX: 12
+        scaleZ: 12
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 195
+        tint: '#d4cfc4'
+        properties:
+          cullRadius: 13.0
+          mat: stone
+          prim: disc
+      - id: wetlands_pillar_0
+        x: 108.5
+        "y": 5.72
+        posZ: 192
+        scaleX: 0.95
+        scaleY: 1.35
+        scaleZ: 0.95
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 3.2
+          cullRadius: 5.0
+      - id: wetlands_pillar_1
+        x: 105.425
+        "y": 6.18
+        posZ: 199.425
+        rotY: 0.785
+        scaleX: 0.95
+        scaleY: 1.35
+        scaleZ: 0.95
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 3.2
+          cullRadius: 5.0
+      - id: wetlands_pillar_2
+        x: 98
+        "y": 7.598
+        posZ: 202.5
+        rotY: 1.571
+        scaleX: 0.95
+        scaleY: 1.35
+        scaleZ: 0.95
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 3.2
+          cullRadius: 5.0
+      - id: wetlands_pillar_3
+        x: 90.575
+        "y": 8.378
+        posZ: 199.425
+        rotY: 2.356
+        scaleX: 0.95
+        scaleY: 1.35
+        scaleZ: 0.95
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 3.2
+          cullRadius: 5.0
+      - id: wetlands_pillar_4
+        x: 87.5
+        "y": 7.517
+        posZ: 192
+        rotY: -3.142
+        scaleX: 0.95
+        scaleY: 1.35
+        scaleZ: 0.95
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 3.2
+          cullRadius: 5.0
+      - id: wetlands_pillar_5
+        x: 90.575
+        "y": 6.009
+        posZ: 184.575
+        rotY: -2.356
+        scaleX: 0.95
+        scaleY: 1.35
+        scaleZ: 0.95
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 3.2
+          cullRadius: 5.0
+      - id: wetlands_pillar_6
+        x: 98
+        "y": 5.66
+        posZ: 181.5
+        rotY: -1.571
+        scaleX: 0.95
+        scaleY: 1.35
+        scaleZ: 0.95
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 3.2
+          cullRadius: 5.0
+      - id: wetlands_pillar_7
+        x: 105.425
+        "y": 5.99
+        posZ: 184.575
+        rotY: -0.785
+        scaleX: 0.95
+        scaleY: 1.35
+        scaleZ: 0.95
+        model: assets/models/world/world_pillar.glb
+        visibilityRange:
+          end: 195
+        properties:
+          cullOffsetY: 3.2
+          cullRadius: 5.0
+  - name: fountain
+    objects:
+      - id: hub_fountain_basin
+        "y": 0.02
+        posZ: -3.8
+        mesh: cylinder
+        visibilityRange:
+          end: 130
+        tint: '#d4cfc4'
+        properties:
+          cullOffsetY: 1.5
+          cullRadius: 4.0
+          mat: stone
+          prim: fountain
+          softShadowDist: 100.0
+          softShadowRadius: 3.1
+      - id: hub_fountain_water
+        "y": 0.76
+        posZ: -3.8
+        scaleX: 2.32
+        scaleZ: 2.32
+        mesh: cylinder
+        castShadow: "off"
+        visibilityRange:
+          end: 130
+        tint: '#54b8f2'
+        properties:
+          blend: alpha
+          cullRadius: 3.0
+          mat: water
+          prim: disc
+      - id: hub_fountain_torch_l
+        x: -3.2
+        "y": 0.02
+        posZ: -3.8
+        model: assets/models/world/world_torch.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 110
+        properties:
+          cullOffsetY: 1.1
+          cullRadius: 2.2
+      - id: hub_fountain_torch_r
+        x: 3.2
+        "y": 0.02
+        posZ: -3.8
+        model: assets/models/world/world_torch.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 110
+        properties:
+          cullOffsetY: 1.1
+          cullRadius: 2.2
+  - name: foliage
+    objects:
+      - id: hub_tree_a
+        x: 20.761
+        "y": 3.488
+        posZ: 6.65
+        scaleX: 0.88
+        scaleY: 0.88
+        scaleZ: 0.88
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 3.696000099182129
+          cullRadius: 5.455999851226807
+          softShadowDist: 75.0
+          softShadowRadius: 1.9359999895095825
+      - id: hub_tree_b
+        x: 17.924
+        "y": 5.023
+        posZ: 16.995
+        rotY: 1.15
+        scaleX: 0.984
+        scaleY: 0.984
+        scaleZ: 0.984
+        model: assets/models/world/world_tree_sakura.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.13100004196167
+          cullRadius: 6.0980000495910645
+          softShadowDist: 75.0
+          softShadowRadius: 2.1640000343322754
+      - id: hub_tree_c
+        x: 9.805
+        "y": 2.431
+        posZ: 25.8
+        rotY: 2.3
+        scaleX: 1.087
+        scaleY: 1.087
+        scaleZ: 1.087
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.565999984741211
+          cullRadius: 6.741000175476074
+          softShadowDist: 75.0
+          softShadowRadius: 2.3919999599456787
+      - id: hub_tree_d
+        x: -1.864
+        "y": 0.57
+        posZ: 21.72
+        rotY: -2.833
+        scaleX: 0.911
+        scaleY: 0.911
+        scaleZ: 0.911
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 3.825000047683716
+          cullRadius: 5.646999835968018
+          softShadowDist: 75.0
+          softShadowRadius: 2.003999948501587
+      - id: hub_tree_e
+        x: -12.58
+        "y": -0.586
+        posZ: 21.256
+        rotY: -1.683
+        scaleX: 1.014
+        scaleY: 1.014
+        scaleZ: 1.014
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.260000228881836
+          cullRadius: 6.289000034332275
+          softShadowDist: 75.0
+          softShadowRadius: 2.2320001125335693
+      - id: hub_tree_f
+        x: -22.971
+        "y": -2.509
+        posZ: 15.3
+        rotY: -0.533
+        scaleX: 1.118
+        scaleY: 1.118
+        scaleZ: 1.118
+        model: assets/models/world/world_tree_sakura.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.696000099182129
+          cullRadius: 6.932000160217285
+          softShadowDist: 75.0
+          softShadowRadius: 2.4600000381469727
+      - id: hub_tree_g
+        x: -21.59
+        "y": -1.718
+        posZ: 3.016
+        rotY: 0.617
+        scaleX: 0.942
+        scaleY: 0.942
+        scaleZ: 0.942
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 3.9549999237060547
+          cullRadius: 5.8379998207092285
+          softShadowDist: 75.0
+          softShadowRadius: 2.072000026702881
+      - id: hub_tree_h
+        x: -23.523
+        "y": -0.285
+        posZ: -7.535
+        rotY: 1.767
+        scaleX: 1.045
+        scaleY: 1.045
+        scaleZ: 1.045
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.389999866485596
+          cullRadius: 6.480000019073486
+          softShadowDist: 75.0
+          softShadowRadius: 2.2990000247955322
+      - id: hub_tree_i
+        x: -21.77
+        "y": 4.025
+        posZ: -20.642
+        rotY: 2.917
+        scaleX: 1.149
+        scaleY: 1.149
+        scaleZ: 1.149
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.824999809265137
+          cullRadius: 7.123000144958496
+          softShadowDist: 75.0
+          softShadowRadius: 2.5269999504089355
+      - id: hub_tree_j
+        x: -14.388
+        "y": 2.308
+        posZ: -37.858
+        rotY: -2.216
+        scaleX: 0.972
+        scaleY: 0.972
+        scaleZ: 0.972
+        model: assets/models/world/world_tree_sakura.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.084000110626221
+          cullRadius: 6.0289998054504395
+          softShadowDist: 75.0
+          softShadowRadius: 2.1389999389648438
+      - id: hub_tree_k
+        x: 4.36
+        "y": 0.893
+        posZ: -50.813
+        rotY: -1.066
+        scaleX: 1.076
+        scaleY: 1.076
+        scaleZ: 1.076
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.519000053405762
+          cullRadius: 6.671000003814697
+          softShadowDist: 75.0
+          softShadowRadius: 2.367000102996826
+      - id: hub_tree_l
+        x: 31.323
+        "y": -2.6
+        posZ: -52.925
+        rotY: 0.084
+        scaleX: 0.9
+        scaleY: 0.9
+        scaleZ: 0.9
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 3.7780001163482666
+          cullRadius: 5.578000068664551
+          softShadowDist: 75.0
+          softShadowRadius: 1.9789999723434448
+      - id: hub_tree_m
+        x: 24.968
+        "y": 2.787
+        posZ: -16.631
+        rotY: 1.234
+        scaleX: 1.003
+        scaleY: 1.003
+        scaleZ: 1.003
+        model: assets/models/world/world_tree_green.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.2129998207092285
+          cullRadius: 6.21999979019165
+          softShadowDist: 75.0
+          softShadowRadius: 2.2070000171661377
+      - id: hub_tree_n
+        x: 40.111
+        "y": 4.829
+        posZ: -5.603
+        rotY: 2.384
+        scaleX: 1.107
+        scaleY: 1.107
+        scaleZ: 1.107
+        model: assets/models/world/world_tree_sakura.glb
+        visibilityRange:
+          end: 155
+        properties:
+          cullOffsetY: 4.64900016784668
+          cullRadius: 6.861999988555908
+          softShadowDist: 75.0
+          softShadowRadius: 2.434999942779541
+      - id: hub_bush_0
+        x: 18.825
+        "y": 1.739
+        posZ: 3.231
+        scaleX: 0.88
+        scaleY: 0.88
+        scaleZ: 0.88
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.7039999961853027
+          cullRadius: 2.111999988555908
+      - id: hub_bush_1
+        x: 14.203
+        "y": 2.528
+        posZ: 14.574
+        rotY: 1.4
+        scaleX: 1.026
+        scaleY: 1.026
+        scaleZ: 1.026
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.8209999799728394
+          cullRadius: 2.4630000591278076
+      - id: hub_bush_2
+        x: 3.103
+        "y": 1.205
+        posZ: 21.376
+        rotY: 2.8
+        scaleX: 1.172
+        scaleY: 1.172
+        scaleZ: 1.172
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.9380000233650208
+          cullRadius: 2.813999891281128
+      - id: hub_bush_3
+        x: -8.89
+        "y": -0.205
+        posZ: 16.905
+        rotY: -2.083
+        scaleX: 0.979
+        scaleY: 0.979
+        scaleZ: 0.979
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.7829999923706055
+          cullRadius: 2.3489999771118164
+      - id: hub_bush_4
+        x: -18.25
+        "y": -1.58
+        posZ: 9.004
+        rotY: -0.683
+        scaleX: 1.125
+        scaleY: 1.125
+        scaleZ: 1.125
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.8999999761581421
+          cullRadius: 2.700000047683716
+      - id: hub_bush_5
+        x: -21.289
+        "y": -1.159
+        posZ: -3.654
+        rotY: 0.717
+        scaleX: 0.931
+        scaleY: 0.931
+        scaleZ: 0.931
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.7450000047683716
+          cullRadius: 2.2339999675750732
+      - id: hub_bush_6
+        x: -13.33
+        "y": 0.195
+        posZ: -13.679
+        rotY: 2.117
+        scaleX: 1.077
+        scaleY: 1.077
+        scaleZ: 1.077
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.8619999885559082
+          cullRadius: 2.5850000381469727
+      - id: hub_bush_7
+        x: -2.923
+        "y": -0.562
+        posZ: -20.139
+        rotY: -2.766
+        scaleX: 0.883
+        scaleY: 0.883
+        scaleZ: 0.883
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.7070000171661377
+          cullRadius: 2.119999885559082
+      - id: hub_bush_8
+        x: 10.054
+        "y": -0.581
+        posZ: -19.117
+        rotY: -1.366
+        scaleX: 1.03
+        scaleY: 1.03
+        scaleZ: 1.03
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.8240000009536743
+          cullRadius: 2.4709999561309814
+      - id: hub_bush_9
+        x: 17.129
+        "y": 0.898
+        posZ: -8.451
+        rotY: 0.034
+        scaleX: 1.176
+        scaleY: 1.176
+        scaleZ: 1.176
+        model: assets/models/world/world_bush.glb
+        castShadow: "off"
+        visibilityRange:
+          end: 88
+        properties:
+          cullOffsetY: 0.9409999847412109
+          cullRadius: 2.822000026702881
+      - id: grass_tuft_aa
+        x: 15.6
+        "y": 0.221
+        scaleX: 0.85
+        scaleY: 0.85
+        scaleZ: 0.85
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ab
+        x: -15.485
+        "y": -1.15
+        posZ: 14.185
+        rotY: 2.4
+        scaleX: 0.995
+        scaleY: 0.995
+        scaleZ: 0.995
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ac
+        x: 2.031
+        "y": -1.341
+        posZ: -23.148
+        rotY: -1.483
+        scaleX: 1.14
+        scaleY: 1.14
+        scaleZ: 1.14
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ad
+        x: 15.183
+        "y": 4.472
+        posZ: 19.803
+        rotY: 0.917
+        scaleX: 1.285
+        scaleY: 1.285
+        scaleZ: 1.285
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ae
+        x: -25.996
+        "y": -1.141
+        posZ: -4.598
+        rotY: -2.967
+        scaleX: 0.93
+        scaleY: 0.93
+        scaleZ: 0.93
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_af
+        x: 23.35
+        "y": 2.579
+        posZ: -14.854
+        rotY: -0.567
+        scaleX: 1.075
+        scaleY: 1.075
+        scaleZ: 1.075
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ag
+        x: -7.483
+        "y": 0.399
+        posZ: 27.839
+        rotY: 1.833
+        scaleX: 1.22
+        scaleY: 1.22
+        scaleZ: 1.22
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ah
+        x: -13.776
+        "y": 1.851
+        posZ: -26.523
+        rotY: -2.05
+        scaleX: 0.865
+        scaleY: 0.865
+        scaleZ: 0.865
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ai
+        x: 29
+        "y": 5.344
+        posZ: 10.59
+        rotY: 0.35
+        scaleX: 1.01
+        scaleY: 1.01
+        scaleZ: 1.01
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_aj
+        x: -29.394
+        "y": -2.6
+        posZ: 12.134
+        rotY: 2.75
+        scaleX: 1.155
+        scaleY: 1.155
+        scaleZ: 1.155
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ak
+        x: 13.849
+        "y": -0.848
+        posZ: -29.596
+        rotY: -1.133
+        scaleX: 1.3
+        scaleY: 1.3
+        scaleZ: 1.3
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_al
+        x: 10.03
+        "y": 0.904
+        posZ: 31.973
+        rotY: 1.267
+        scaleX: 0.945
+        scaleY: 0.945
+        scaleZ: 0.945
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_am
+        x: -29.683
+        "y": 4.777
+        posZ: -17.2
+        rotY: -2.616
+        scaleX: 1.09
+        scaleY: 1.09
+        scaleZ: 1.09
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_an
+        x: 34.252
+        "y": 4.79
+        posZ: -7.532
+        rotY: -0.216
+        scaleX: 1.235
+        scaleY: 1.235
+        scaleZ: 1.235
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ap
+        x: -4.694
+        "y": -0.261
+        posZ: -36.211
+        rotY: -1.7
+        scaleX: 1.025
+        scaleY: 1.025
+        scaleZ: 1.025
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_aq
+        x: 28.446
+        "y": 4.697
+        posZ: 23.972
+        rotY: 0.7
+        scaleX: 1.17
+        scaleY: 1.17
+        scaleZ: 1.17
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ar
+        x: -37.832
+        "y": -1.408
+        posZ: 1.567
+        rotY: 3.1
+        scaleX: 1.315
+        scaleY: 1.315
+        scaleZ: 1.315
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_as
+        x: 27.296
+        "y": 1.688
+        posZ: -27.166
+        rotY: -0.783
+        scaleX: 0.96
+        scaleY: 0.96
+        scaleZ: 0.96
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_at
+        x: -1.805
+        "y": 0.206
+        posZ: 39.096
+        rotY: 1.617
+        scaleX: 1.105
+        scaleY: 1.105
+        scaleZ: 1.105
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_au
+        x: -25.47
+        "y": 6.573
+        posZ: -30.517
+        rotY: -2.266
+        scaleX: 1.25
+        scaleY: 1.25
+        scaleZ: 1.25
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_av
+        x: 39.986
+        "y": 4.309
+        posZ: 5.377
+        rotY: 0.134
+        scaleX: 0.895
+        scaleY: 0.895
+        scaleZ: 0.895
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_aw
+        x: -33.595
+        "y": -1.703
+        posZ: 23.378
+        rotY: 2.534
+        scaleX: 1.04
+        scaleY: 1.04
+        scaleZ: 1.04
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ax
+        x: 9.105
+        "y": -0.737
+        posZ: -40.486
+        rotY: -1.35
+        scaleX: 1.185
+        scaleY: 1.185
+        scaleZ: 1.185
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ay
+        x: 20.912
+        "y": 0.676
+        posZ: 36.487
+        rotY: 1.05
+        scaleX: 1.33
+        scaleY: 1.33
+        scaleZ: 1.33
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_az
+        x: -40.586
+        "y": 3.722
+        posZ: -12.944
+        rotY: -2.833
+        scaleX: 0.975
+        scaleY: 0.975
+        scaleZ: 0.975
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ba
+        x: 39.156
+        "y": 4.384
+        posZ: -18.095
+        rotY: -0.433
+        scaleX: 1.12
+        scaleY: 1.12
+        scaleZ: 1.12
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bc
+        x: -14.955
+        "y": 2.433
+        posZ: -41.566
+        rotY: -1.916
+        scaleX: 0.91
+        scaleY: 0.91
+        scaleZ: 0.91
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bd
+        x: 39.552
+        "y": 3.983
+        posZ: 20.783
+        rotY: 0.484
+        scaleX: 1.055
+        scaleY: 1.055
+        scaleZ: 1.055
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_be
+        x: -43.684
+        "y": -1.82
+        posZ: 11.519
+        rotY: 2.884
+        scaleX: 1.2
+        scaleY: 1.2
+        scaleZ: 1.2
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bf
+        x: 24.694
+        "y": -0.801
+        posZ: -38.413
+        rotY: -0.999
+        scaleX: 1.345
+        scaleY: 1.345
+        scaleZ: 1.345
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bg
+        x: 7.821
+        "y": -1.341
+        posZ: 45.479
+        rotY: 1.4
+        scaleX: 0.99
+        scaleY: 0.99
+        scaleZ: 0.99
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bh
+        x: -36.862
+        "y": 7.934
+        posZ: -28.542
+        rotY: -2.483
+        scaleX: 1.135
+        scaleY: 1.135
+        scaleZ: 1.135
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bi
+        x: 46.926
+        "y": 4.032
+        posZ: -3.893
+        rotY: -0.083
+        scaleX: 1.28
+        scaleY: 1.28
+        scaleZ: 1.28
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bj
+        x: -32.284
+        "y": -0.032
+        posZ: 34.906
+        rotY: 2.317
+        scaleX: 0.925
+        scaleY: 0.925
+        scaleZ: 0.925
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bk
+        x: 0.229
+        "y": 1.06
+        posZ: -47.999
+        rotY: -1.566
+        scaleX: 1.07
+        scaleY: 1.07
+        scaleZ: 1.07
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bl
+        x: 32.555
+        "y": 2.393
+        posZ: 35.879
+        rotY: 0.834
+        scaleX: 1.215
+        scaleY: 1.215
+        scaleZ: 1.215
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bm
+        x: -48.68
+        "y": 1.712
+        posZ: -4.506
+        rotY: -3.049
+        scaleX: 0.86
+        scaleY: 0.86
+        scaleZ: 0.86
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bn
+        x: 39.285
+        "y": 1.994
+        posZ: -29.824
+        rotY: -0.649
+        scaleX: 1.005
+        scaleY: 1.005
+        scaleZ: 1.005
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bp
+        x: -26.73
+        "y": 5.021
+        posZ: -42.464
+        rotY: -2.133
+        scaleX: 1.295
+        scaleY: 1.295
+        scaleZ: 1.295
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bq
+        x: 48.798
+        "y": 2.81
+        posZ: 13.367
+        rotY: 0.267
+        scaleX: 0.94
+        scaleY: 0.94
+        scaleZ: 0.94
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_br
+        x: -45.38
+        "y": -2.454
+        posZ: 23.296
+        rotY: 2.667
+        scaleX: 1.085
+        scaleY: 1.085
+        scaleZ: 1.085
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bs
+        x: 17.867
+        "y": -1.678
+        posZ: -48.215
+        rotY: -1.216
+        scaleX: 1.23
+        scaleY: 1.23
+        scaleZ: 1.23
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bt
+        x: 19.547
+        "y": -2.173
+        posZ: 47.997
+        rotY: 1.184
+        scaleX: 0.875
+        scaleY: 0.875
+        scaleZ: 0.875
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bu
+        x: -47.196
+        "y": 5.22
+        posZ: -22.359
+        rotY: -2.699
+        scaleX: 1.02
+        scaleY: 1.02
+        scaleZ: 1.02
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bv
+        x: 50.283
+        "y": 3.274
+        posZ: -15.511
+        rotY: -0.299
+        scaleX: 1.165
+        scaleY: 1.165
+        scaleZ: 1.165
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bx
+        x: -11.22
+        "y": 2.569
+        posZ: -52.208
+        rotY: -1.782
+        scaleX: 0.955
+        scaleY: 0.955
+        scaleZ: 0.955
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_by
+        x: 43.852
+        "y": 3.055
+        posZ: 31.14
+        rotY: 0.617
+        scaleX: 1.1
+        scaleY: 1.1
+        scaleZ: 1.1
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_bz
+        x: -53.747
+        "y": 0.197
+        posZ: 6.707
+        rotY: 3.017
+        scaleX: 1.245
+        scaleY: 1.245
+        scaleZ: 1.245
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_ca
+        x: 35.344
+        "y": -1.506
+        posZ: -41.538
+        rotY: -0.866
+        scaleX: 0.89
+        scaleY: 0.89
+        scaleZ: 0.89
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_cb
+        x: 2.011
+        "y": -0.78
+        posZ: 54.876
+        rotY: 1.534
+        scaleX: 1.035
+        scaleY: 1.035
+        scaleZ: 1.035
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_cc
+        x: -38.81
+        "y": 6.334
+        posZ: -39.368
+        rotY: -2.349
+        scaleX: 1.18
+        scaleY: 1.18
+        scaleZ: 1.18
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+      - id: grass_tuft_cd
+        x: 55.575
+        "y": 2.25
+        posZ: 2.832
+        rotY: 0.051
+        scaleX: 1.325
+        scaleY: 1.325
+        scaleZ: 1.325
+        mesh: plane
+        castShadow: "off"
+        visibilityRange:
+          end: 55
+        tint: '#5cc24e'
+        properties:
+          cullOffsetY: 0.5
+          cullRadius: 1.5
+          mat: grassTuft
+          prim: grassTuft
+  - name: sky_backdrop
+    objects:
+      - id: ocean_sea
+        "y": -3.2
+        scaleX: 460
+        scaleZ: 460
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#388fdb'
+        properties:
+          cullRadius: 500.0
+          mat: oceanBlue
+          prim: disc
+      - id: island_sky_citadel
+        groups:
+          - floating_island
+        x: -18
+        "y": 28
+        posZ: -56
+        properties:
+          bobAmp: 0.45
+          bobPhase: -2.3399999141693115
+          bobSpeed: 0.45
+          cullRadius: 46.29999923706055
+        children:
+          - id: island_sky_citadel_rock
+            rotX: -3.142
+            scaleX: 21.84
+            scaleY: 14.5
+            scaleZ: 21.84
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_sky_citadel_meadow
+            "y": 0.08
+            scaleX: 12.48
+            scaleZ: 12.48
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_sky_citadel_tree_0
+            x: 7.516
+            "y": 0.08
+            posZ: 3.178
+            scaleX: 0.72
+            scaleY: 0.72
+            scaleZ: 0.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_sky_citadel_tree_1
+            x: -3.178
+            "y": 0.08
+            posZ: 7.516
+            scaleX: 0.72
+            scaleY: 0.72
+            scaleZ: 0.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_sky_citadel_tree_2
+            x: -7.516
+            "y": 0.08
+            posZ: -3.178
+            scaleX: 0.72
+            scaleY: 0.72
+            scaleZ: 0.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_sky_citadel_tree_3
+            x: 3.178
+            "y": 0.08
+            posZ: -7.516
+            scaleX: 0.72
+            scaleY: 0.72
+            scaleZ: 0.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_sky_citadel_castle
+            "y": 0.06
+            rotY: 0.32
+            scaleX: 1.15
+            scaleY: 1.15
+            scaleZ: 1.15
+            model: assets/models/world/world_castle.glb
+            castShadow: "off"
+          - id: island_sky_citadel_waterfall
+            x: 8.64
+            "y": -15.6
+            posZ: 3.36
+            scaleX: 1.5
+            scaleY: 31.2
+            scaleZ: 0.9
+            mesh: box
+            castShadow: "off"
+            tint: '#d1f5ff'
+            properties:
+              blend: alpha
+              mat: waterfall
+              prim: box
+              waterfallToSeaY: -3.200000047683716
+          - id: island_sky_citadel_mist
+            x: 8.64
+            "y": -30.95
+            posZ: 3.36
+            scaleX: 3.4
+            scaleZ: 3.4
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#f7fbff'
+            properties:
+              blend: alpha
+              mat: cloudWhite
+              pinToSeaY: -2.950000047683716
+              prim: disc
+      - id: island_windrise
+        groups:
+          - floating_island
+        x: 26
+        "y": 26
+        posZ: -64
+        properties:
+          bobAmp: 0.45
+          bobPhase: 3.380000114440918
+          bobSpeed: 0.45
+          cullRadius: 24.360000610351562
+        children:
+          - id: island_windrise_rock
+            rotX: -3.142
+            scaleX: 11.284
+            scaleY: 12
+            scaleZ: 11.284
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_windrise_meadow
+            "y": 0.08
+            scaleX: 6.448
+            scaleZ: 6.448
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_windrise_tree_0
+            x: 3.883
+            "y": 0.08
+            posZ: 1.642
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_windrise_tree_1
+            x: -3.363
+            "y": 0.08
+            posZ: 2.542
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_windrise_tree_2
+            x: -0.52
+            "y": 0.08
+            posZ: -4.184
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+      - id: island_silverleaf
+        groups:
+          - floating_island
+        x: 42
+        "y": 16
+        posZ: -42
+        properties:
+          bobAmp: 0.45
+          bobPhase: 5.460000038146973
+          bobSpeed: 0.45
+          cullRadius: 20.34000015258789
+        children:
+          - id: island_silverleaf_rock
+            rotX: -3.142
+            scaleX: 8.736
+            scaleY: 9.5
+            scaleZ: 8.736
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_silverleaf_meadow
+            "y": 0.08
+            scaleX: 4.992
+            scaleZ: 4.992
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_silverleaf_tree_0
+            x: 3.006
+            "y": 0.08
+            posZ: 1.271
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_silverleaf_tree_1
+            x: -2.604
+            "y": 0.08
+            posZ: 1.968
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_silverleaf_tree_2
+            x: -0.402
+            "y": 0.08
+            posZ: -3.239
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+      - id: island_amber
+        groups:
+          - floating_island
+        x: -44
+        "y": 18
+        posZ: -36
+        properties:
+          bobAmp: 0.45
+          bobPhase: -5.71999979019165
+          bobSpeed: 0.45
+          cullRadius: 22.200000762939453
+        children:
+          - id: island_amber_rock
+            rotX: -3.142
+            scaleX: 10.01
+            scaleY: 10.5
+            scaleZ: 10.01
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_amber_meadow
+            "y": 0.08
+            scaleX: 5.72
+            scaleZ: 5.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_amber_tree_0
+            x: 3.445
+            "y": 0.08
+            posZ: 1.456
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_amber_tree_1
+            x: -2.984
+            "y": 0.08
+            posZ: 2.255
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_amber_tree_2
+            x: -0.461
+            "y": 0.08
+            posZ: -3.711
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_amber_waterfall
+            x: 3.96
+            "y": -10.6
+            posZ: 1.54
+            scaleX: 1.5
+            scaleY: 21.2
+            scaleZ: 0.9
+            mesh: box
+            castShadow: "off"
+            tint: '#d1f5ff'
+            properties:
+              blend: alpha
+              mat: waterfall
+              prim: box
+              waterfallToSeaY: -3.200000047683716
+          - id: island_amber_mist
+            x: 3.96
+            "y": -20.95
+            posZ: 1.54
+            scaleX: 3.4
+            scaleZ: 3.4
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#f7fbff'
+            properties:
+              blend: alpha
+              mat: cloudWhite
+              pinToSeaY: -2.950000047683716
+              prim: disc
+      - id: island_thunder
+        groups:
+          - floating_island
+        x: 4
+        "y": 34
+        posZ: -92
+        properties:
+          bobAmp: 0.45
+          bobPhase: 0.5199999809265137
+          bobSpeed: 0.45
+          cullRadius: 27.899999618530273
+        children:
+          - id: island_thunder_rock
+            rotX: -3.142
+            scaleX: 13.65
+            scaleY: 14
+            scaleZ: 13.65
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_thunder_meadow
+            "y": 0.08
+            scaleX: 7.8
+            scaleZ: 7.8
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_thunder_tree_0
+            x: 4.697
+            "y": 0.08
+            posZ: 1.986
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_thunder_tree_1
+            x: -4.069
+            "y": 0.08
+            posZ: 3.075
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_thunder_tree_2
+            x: -0.629
+            "y": 0.08
+            posZ: -5.061
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+      - id: island_starfall
+        groups:
+          - floating_island
+        x: -58
+        "y": 28
+        posZ: -80
+        properties:
+          bobAmp: 0.45
+          bobPhase: -7.539999961853027
+          bobSpeed: 0.45
+          cullRadius: 25.200000762939453
+        children:
+          - id: island_starfall_rock
+            rotX: -3.142
+            scaleX: 11.83
+            scaleY: 12.5
+            scaleZ: 11.83
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_starfall_meadow
+            "y": 0.08
+            scaleX: 6.76
+            scaleZ: 6.76
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_starfall_tree_0
+            x: 4.071
+            "y": 0.08
+            posZ: 1.721
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_starfall_tree_1
+            x: -3.526
+            "y": 0.08
+            posZ: 2.665
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_starfall_tree_2
+            x: -0.545
+            "y": 0.08
+            posZ: -4.386
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+      - id: coast_sunken_altar
+        groups:
+          - horizon_landmark
+        x: 20
+        "y": 4.2
+        posZ: -30
+        properties:
+          cullRadius: 15.0
+        children:
+          - id: coast_altar_floor
+            scaleX: 10.5
+            scaleY: 1.4
+            scaleZ: 10.5
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#b3e0fa'
+            properties:
+              mat: altarFloor
+              prim: disc
+          - id: coast_altar_ring
+            "y": 0.16
+            rotX: 1.571
+            scaleX: 8.8
+            scaleY: 8.8
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7de6ff'
+            properties:
+              blend: additive
+              mat: crystal
+              prim: thinRing
+          - id: coast_altar_pillar_0
+            x: 9.2
+            rotY: -1.571
+            scaleX: 0.95
+            scaleY: 0.978
+            scaleZ: 0.95
+            model: assets/models/world/world_pillar.glb
+            castShadow: "off"
+          - id: coast_altar_pillar_1
+            x: 6.505
+            posZ: 6.505
+            rotY: -2.356
+            scaleX: 0.95
+            scaleY: 1.37
+            scaleZ: 0.95
+            model: assets/models/world/world_pillar.glb
+            castShadow: "off"
+          - id: coast_altar_pillar_2
+            posZ: 9.2
+            rotY: 3.142
+            scaleX: 0.95
+            scaleY: 1.761
+            scaleZ: 0.95
+            model: assets/models/world/world_pillar.glb
+            castShadow: "off"
+          - id: coast_altar_pillar_3
+            x: -6.505
+            posZ: 6.505
+            rotY: 2.356
+            scaleX: 0.95
+            scaleY: 0.978
+            scaleZ: 0.95
+            model: assets/models/world/world_pillar.glb
+            castShadow: "off"
+          - id: coast_altar_pillar_4
+            x: -9.2
+            rotY: 1.571
+            scaleX: 0.95
+            scaleY: 1.37
+            scaleZ: 0.95
+            model: assets/models/world/world_pillar.glb
+            castShadow: "off"
+          - id: coast_altar_pillar_5
+            x: -6.505
+            posZ: -6.505
+            rotY: 0.785
+            scaleX: 0.95
+            scaleY: 1.761
+            scaleZ: 0.95
+            model: assets/models/world/world_pillar.glb
+            castShadow: "off"
+          - id: coast_altar_pillar_6
+            posZ: -9.2
+            scaleX: 0.95
+            scaleY: 0.978
+            scaleZ: 0.95
+            model: assets/models/world/world_pillar.glb
+            castShadow: "off"
+          - id: coast_altar_pillar_7
+            x: 6.505
+            posZ: -6.505
+            rotY: -0.785
+            scaleX: 0.95
+            scaleY: 1.37
+            scaleZ: 0.95
+            model: assets/models/world/world_pillar.glb
+            castShadow: "off"
+      - id: cloud_0
+        x: -38
+        "y": 12
+        posZ: -72
+        scaleX: 13.775
+        scaleY: 7.41
+        scaleZ: 8.74
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 15.199999809265137
+          driftAmp: 1.8
+          driftPhase: -1.899999976158142
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_1
+        x: -28
+        "y": 14
+        posZ: -76
+        scaleX: 17.4
+        scaleY: 9.36
+        scaleZ: 11.04
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 19.200000762939453
+          driftAmp: 1.8
+          driftPhase: -1.399999976158142
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_2
+        x: -18
+        "y": 11
+        posZ: -74
+        scaleX: 12.325
+        scaleY: 6.63
+        scaleZ: 7.82
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 13.600000381469727
+          driftAmp: 1.8
+          driftPhase: -0.8999999761581421
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_3
+        x: 14
+        "y": 15
+        posZ: -78
+        scaleX: 16.675
+        scaleY: 8.97
+        scaleZ: 10.58
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 18.399999618530273
+          driftAmp: 1.8
+          driftPhase: 0.699999988079071
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_4
+        x: 25
+        "y": 17
+        posZ: -80
+        scaleX: 20.3
+        scaleY: 10.92
+        scaleZ: 12.88
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 22.399999618530273
+          driftAmp: 1.8
+          driftPhase: 1.25
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_5
+        x: 36
+        "y": 13
+        posZ: -74
+        scaleX: 14.21
+        scaleY: 7.644
+        scaleZ: 9.016
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 15.680000305175781
+          driftAmp: 1.8
+          driftPhase: 1.7999999523162842
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_6
+        x: 58
+        "y": 14
+        posZ: -52
+        scaleX: 15.95
+        scaleY: 8.58
+        scaleZ: 10.12
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 17.600000381469727
+          driftAmp: 1.8
+          driftPhase: 2.9000000953674316
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_7
+        x: -62
+        "y": 13
+        posZ: -54
+        scaleX: 15.225
+        scaleY: 8.19
+        scaleZ: 9.66
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 16.799999237060547
+          driftAmp: 1.8
+          driftPhase: -3.0999999046325684
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_8
+        "y": 12
+        posZ: -108
+        scaleX: 21.75
+        scaleY: 11.7
+        scaleZ: 13.8
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 24.0
+          driftAmp: 1.8
+          driftPhase: 0.0
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere

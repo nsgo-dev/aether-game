@@ -273,6 +273,8 @@ type toonRenderer struct {
 	hubFountainProps   []staticProp
 	dungeonStaticProps []staticProp
 	dungeonCanopyProps []staticProp
+	hubBackdrop        []sceneBackdropNode
+	dungeonBackdrop    []sceneBackdropNode
 	waypointY          []float32
 	chestY             []float32
 	oculiY             []float32
@@ -1028,7 +1030,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return err
 	}
 	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex, cpuMeshes)
-	r.buildStaticProps()
+	if err := r.buildStaticProps(); err != nil {
+		return err
+	}
 	r.hubStaticProps = bakeStaticProps(cx, dev, r.hubStaticProps, cpuMeshes, "aether.hub.batch")
 	r.hubFountainProps = bakeStaticProps(cx, dev, r.hubFountainProps, cpuMeshes, "aether.fountain.batch")
 	r.dungeonStaticProps = bakeStaticProps(cx, dev, r.dungeonStaticProps, cpuMeshes, "aether.dungeon.batch")
@@ -1216,16 +1220,8 @@ func makeStaticProp(x, y, z, radius, maxDist float32, mesh *render3d.GPUMesh, ma
 	}
 }
 
-func (r *toonRenderer) buildStaticProps() {
-	arenaR := sim.DefaultArenaRadius
-	hub := make([]staticProp, 0, 260)
-	addHub := func(p staticProp) { hub = append(hub, p) }
-	addSoftShadowProp := func(dst *[]staticProp, x, y, z, radius, maxDist float32) {
-		xf := math3d.Translate(math3d.Vec3{X: x, Y: y + 0.032, Z: z}).Mul(math3d.Scale(math3d.Vec3{X: radius, Y: 1, Z: radius}))
-		*dst = append(*dst, makeStaticProp(x, y, z, radius+0.5, maxDist, r.discMesh, r.matShadowSoft, xf, toonchar.EnvAlpha, false))
-	}
-
-	// Precompute terrain ground heights for all static world markers.
+func (r *toonRenderer) buildStaticProps() error {
+	// Precompute terrain ground heights for all dynamic gameplay markers.
 	r.waypointY = make([]float32, len(world.Waypoints))
 	for i, wp := range world.Waypoints {
 		r.waypointY[i] = world.GroundHeight(r.terrain, wp.X, wp.Z)
@@ -1254,341 +1250,8 @@ func (r *toonRenderer) buildStaticProps() {
 	r.ruinsY = world.GroundHeight(r.terrain, 38.0, 22.0)
 	r.wmY = world.GroundHeight(r.terrain, -26.0, -30.0)
 
-	// Group Hub static props by material to maximize EnvRenderer material batching.
-	// 1. Stone structures (carved KayKit pillars with knight banners, ruins, windmill, portal doorways, courtyard well & torches).
-	const pillarCount = 8
-	for i := range pillarCount {
-		ang := (float64(i) + 0.5) * (2 * math.Pi / pillarCount)
-		px := float32(math.Cos(ang)) * (arenaR - 2.4)
-		pz := float32(math.Sin(ang)) * (arenaR - 2.4)
-		py := world.GroundHeight(r.terrain, px, pz)
-		yaw := float32(math.Atan2(float64(-px), float64(-pz)))
-		if r.propPillar.valid() {
-			addStaticWorldProp(addHub, r.propPillar, px, py+2.4, pz, 4.5, 160,
-				math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}).Mul(math3d.RotateY(yaw)), true)
-		} else {
-			addHub(makeStaticProp(px, py+2.5, pz, 4.5, 160, r.columnMesh, r.matStone, math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz}), toonchar.EnvOpaque, true))
-		}
-		if r.propTorch.valid() && i%2 == 0 {
-			tx := px + float32(math.Sin(float64(yaw)))*1.35
-			tz := pz + float32(math.Cos(float64(yaw)))*1.35
-			ty := world.GroundHeight(r.terrain, tx, tz)
-			addStaticWorldProp(addHub, r.propTorch, tx, ty+1.1, tz, 2.2, 95,
-				math3d.Translate(math3d.Vec3{X: tx, Y: ty, Z: tz}).Mul(math3d.RotateY(yaw)), false)
-		}
-		addSoftShadowProp(&hub, px, py, pz, 1.15, 70)
-	}
-	roadDirs := [][2]float32{{-0.82, -0.57}, {-0.38, 0.92}, {0.86, 0.50}}
-	for _, dir := range roadDirs {
-		for step := 1; step <= 8; step++ {
-			d := 14.8 + float32(step)*2.4
-			rx, rz := dir[0]*d, dir[1]*d
-			ry := world.GroundHeight(r.terrain, rx, rz)
-			xf := math3d.Translate(math3d.Vec3{X: rx, Y: ry + 0.04, Z: rz}).Mul(math3d.Scale(math3d.Vec3{X: 1.35, Y: 1, Z: 1.35}))
-			addHub(makeStaticProp(rx, ry, rz, 1.8, 68, r.discMesh, r.matStone, xf, toonchar.EnvOpaque, false))
-		}
-	}
-	ruinsX, ruinsZ, ruinsY := float32(38.0), float32(22.0), r.ruinsY
-	addHub(makeStaticProp(ruinsX, ruinsY, ruinsZ, 7.0, 140, r.discMesh, r.matStone,
-		math3d.Translate(math3d.Vec3{X: ruinsX, Y: ruinsY + 0.14, Z: ruinsZ}).Mul(math3d.Scale(math3d.Vec3{X: 6.4, Y: 1, Z: 6.4})),
-		toonchar.EnvOpaque, false))
-	for ci := range 6 {
-		ang := float64(ci) * (2 * math.Pi / 6.0)
-		cx, cz := ruinsX+float32(math.Cos(ang))*5.2, ruinsZ+float32(math.Sin(ang))*5.2
-		cy := world.GroundHeight(r.terrain, cx, cz)
-		hScale := float32(0.88)
-		if ci%2 == 1 {
-			hScale = 0.62
-		}
-		yaw := float32(math.Atan2(float64(ruinsX-cx), float64(ruinsZ-cz)))
-		xf := math3d.Translate(math3d.Vec3{X: cx, Y: cy, Z: cz}).Mul(math3d.RotateY(yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.78, Y: hScale, Z: 0.78}))
-		if r.propPillar.valid() {
-			addStaticWorldProp(addHub, r.propPillar, cx, cy+2.2, cz, 4.0, 140, xf, true)
-		} else {
-			addHub(makeStaticProp(cx, cy+2.2, cz, 4.0, 140, r.columnMesh, r.matStone, xf, toonchar.EnvOpaque, true))
-		}
-	}
-	wmX, wmZ, wmY := float32(-26.0), float32(-30.0), r.wmY
-	wmBase := math3d.Translate(math3d.Vec3{X: wmX, Y: wmY, Z: wmZ}).Mul(math3d.RotateY(0.55))
-	if r.propWindmill.valid() {
-		addStaticWorldProp(addHub, r.propWindmill, wmX, wmY+6.2, wmZ, 11.0, 185, wmBase, true)
-	} else {
-		addHub(makeStaticProp(wmX, wmY+6.0, wmZ, 9.0, 180, r.windmillMesh, r.matStone, wmBase, toonchar.EnvOpaque, true))
-	}
-	portalCoords := [3][2]float32{
-		{sim.HubPortalX, sim.HubPortalZ},
-		{sim.FrostPortalX, sim.FrostPortalZ},
-		{sim.AstralPortalX, sim.AstralPortalZ},
-	}
-	for i, pc := range portalCoords {
-		py := r.portalY[i]
-		yaw := float32(math.Atan2(float64(-pc[0]), float64(-pc[1])))
-		if r.propArch.valid() {
-			addStaticWorldProp(addHub, r.propArch, pc[0], py+2.6, pc[1], 5.4, 165,
-				math3d.Translate(math3d.Vec3{X: pc[0], Y: py, Z: pc[1]}).Mul(math3d.RotateY(yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.76, Y: 0.92, Z: 0.76})), true)
-		} else {
-			addHub(makeStaticProp(pc[0], py+3.0, pc[1], 5.5, 160, r.archMesh, r.matStone, math3d.Translate(math3d.Vec3{X: pc[0], Y: py, Z: pc[1]}), toonchar.EnvOpaque, true))
-		}
-	}
-	if r.propWell.valid() {
-		addStaticWorldProp(addHub, r.propWell, sim.HubForgeNPCX-1.8, 1.2, sim.HubForgeNPCZ, 3.2, 105,
-			math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX - 1.8, Y: 0.02, Z: sim.HubForgeNPCZ}).Mul(math3d.RotateY(0.6)).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: 0.72, Z: 0.72})), true)
-	} else {
-		addHub(makeStaticProp(sim.HubForgeNPCX-1.4, 0.8, sim.HubForgeNPCZ, 2.5, 90, r.fountainMesh, r.matStone,
-			math3d.Translate(math3d.Vec3{X: sim.HubForgeNPCX - 1.4, Y: 0.02, Z: sim.HubForgeNPCZ}).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 0.42, Z: 0.36})),
-			toonchar.EnvOpaque, false))
-	}
-
-	// 2. Lush Quaternius Ghibli green & sakura trees + flowering plaza-rim bushes
-	// (balanced count keeps Sanctuary Plaza lush while staying well within GPU alpha-test budget).
-	type treeRec struct {
-		x, y, z, sc float32
-		sakura      bool
-		xf          math3d.Mat4
-	}
-	var hubTrees []treeRec
-	for i := range 14 {
-		ang := float64(i)*(2*math.Pi/14.0) + 0.31
-		dist := arenaR + 3.8 + float32(i%3)*2.9
-		if i >= 8 {
-			dist = 30.0 + float32(i%4)*10.5
-		}
-		tx, tz := float32(math.Cos(ang))*dist, float32(math.Sin(ang))*dist
-		if math.Hypot(float64(tx+16), float64(tz-40)) < 13.5 {
-			continue
-		}
-		ty := world.GroundHeight(r.terrain, tx, tz)
-		sc := float32(0.88 + 0.28*math.Mod(float64(i)*0.37, 1.0))
-		xf := math3d.Translate(math3d.Vec3{X: tx, Y: ty, Z: tz}).Mul(math3d.RotateY(float32(i) * 1.15)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc}))
-		hubTrees = append(hubTrees, treeRec{x: tx, y: ty, z: tz, sc: sc, sakura: i%4 == 1, xf: xf})
-	}
-	if r.propTreeGreen.valid() {
-		for _, tr := range hubTrees {
-			prop := r.propTreeGreen
-			if tr.sakura && r.propTreeSakura.valid() {
-				prop = r.propTreeSakura
-			}
-			addStaticWorldProp(addHub, prop, tr.x, tr.y+4.2*tr.sc, tr.z, 6.2*tr.sc, 155, tr.xf, true)
-		}
-	} else {
-		for _, tr := range hubTrees {
-			addHub(makeStaticProp(tr.x, tr.y+3.0*tr.sc, tr.z, 5.2*tr.sc, 150, r.trunkMesh, r.matTreeTrunk, tr.xf, toonchar.EnvOpaque, true))
-		}
-		for _, tr := range hubTrees {
-			addHub(makeStaticProp(tr.x, tr.y+4.2*tr.sc, tr.z, 5.5*tr.sc, 150, r.canopyMesh, r.matCanopyGreen, tr.xf, toonchar.EnvOpaque, true))
-		}
-	}
-	for _, tr := range hubTrees {
-		addSoftShadowProp(&hub, tr.x, tr.y, tr.z, 2.2*tr.sc, 75)
-	}
-	if r.propBush.valid() {
-		for bi := range 10 {
-			ang := float64(bi)*(2*math.Pi/10.0) + 0.17
-			rad := arenaR + 1.1 + float32(bi%3)*1.25
-			bx, bz := float32(math.Cos(ang))*rad, float32(math.Sin(ang))*rad
-			by := world.GroundHeight(r.terrain, bx, bz)
-			bsc := float32(0.88 + 0.34*math.Mod(float64(bi)*0.43, 1.0))
-			xf := math3d.Translate(math3d.Vec3{X: bx, Y: by, Z: bz}).Mul(math3d.RotateY(float32(bi) * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: bsc, Y: bsc, Z: bsc}))
-			addStaticWorldProp(addHub, r.propBush, bx, by+0.8*bsc, bz, 2.4*bsc, 88, xf, false)
-		}
-	}
-
-	// 3. Meadow grass tufts (strictly culled beyond 55m, never cast directional shadows).
-	for i := range 56 {
-		ang := float64(i) * 2.39996
-		rad := 15.6 + float32(math.Sqrt(float64(i)))*5.4
-		gx, gz := float32(math.Cos(ang))*rad, float32(math.Sin(ang))*rad
-		if math.Hypot(float64(gx+16), float64(gz-40)) < 12.8 {
-			continue
-		}
-		gy := world.GroundHeight(r.terrain, gx, gz)
-		gsc := float32(0.85 + 0.50*math.Mod(float64(i)*0.29, 1.0))
-		xf := math3d.Translate(math3d.Vec3{X: gx, Y: gy, Z: gz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: gsc, Y: gsc, Z: gsc}))
-		addHub(makeStaticProp(gx, gy+0.5, gz, 1.5, 55, r.grassTuftMesh, r.matGrassTuft, xf, toonchar.EnvOpaque, false))
-	}
-
-	// 4. Medieval Blue-Roofed Cottages & Taverns (KayKit Medieval Hexagon CC0).
-	cottages := [][4]float32{
-		{-24.5, -18.5, 0.58, 1.05},
-		{24.5, -18.5, -0.58, 1.05},
-		{-25.0, 14.5, 1.18, 1.00},
-		{25.0, 14.5, -1.18, 1.00},
-	}
-	cottageXfs := make([]math3d.Mat4, len(cottages))
-	cottageYs := make([]float32, len(cottages))
-	for i, c := range cottages {
-		cy := world.GroundHeight(r.terrain, c[0], c[1])
-		cottageYs[i] = cy
-		cottageXfs[i] = math3d.Translate(math3d.Vec3{X: c[0], Y: cy, Z: c[1]}).Mul(math3d.RotateY(c[2])).Mul(math3d.Scale(math3d.Vec3{X: c[3], Y: c[3], Z: c[3]}))
-	}
-	if r.propCottage.valid() {
-		for i, c := range cottages {
-			bProp := r.propCottage
-			if i%2 == 1 && r.propTavern.valid() {
-				bProp = r.propTavern
-			}
-			addStaticWorldProp(addHub, bProp, c[0], cottageYs[i]+3.6, c[1], 8.5, 180, cottageXfs[i], true)
-		}
-	} else {
-		for i, c := range cottages {
-			addHub(makeStaticProp(c[0], cottageYs[i]+3.0, c[1], 7.0, 175, r.cottageMesh, r.matTimberWall, cottageXfs[i], toonchar.EnvOpaque, true))
-		}
-		for i, c := range cottages {
-			addHub(makeStaticProp(c[0], cottageYs[i]+4.5, c[1], 7.5, 175, r.roofMesh, r.matRoofTile, cottageXfs[i], toonchar.EnvOpaque, true))
-		}
-	}
-	if !r.propWindmill.valid() {
-		addHub(makeStaticProp(wmX, wmY+12.5, wmZ, 6.0, 180, r.coneMesh, r.matRoofTile,
-			wmBase.Mul(math3d.Translate(math3d.Vec3{Y: 11.5})).Mul(math3d.Scale(math3d.Vec3{X: 4.6, Y: 3.8, Z: 4.6})),
-			toonchar.EnvOpaque, true))
-	}
-
-	// 5. Lanterns + Emerald Lake Wooden Pier.
-	for i := range 6 {
-		ang := float64(i) * (2 * math.Pi / 6.0)
-		lx, lz := float32(math.Cos(ang))*14.2, float32(math.Sin(ang))*14.2
-		ly := world.GroundHeight(r.terrain, lx, lz)
-		rot := float32(math.Atan2(float64(-lx), float64(-lz))) + math.Pi/2
-		lBase := math3d.Translate(math3d.Vec3{X: lx, Y: ly, Z: lz}).Mul(math3d.RotateY(rot))
-		addHub(makeStaticProp(lx, ly+1.6, lz, 2.5, 90, r.lanternMesh, r.matTreeTrunk, lBase, toonchar.EnvOpaque, false))
-		addHub(makeStaticProp(lx, ly+2.84, lz, 1.0, 90, r.sphereMesh, r.matBossGold,
-			lBase.Mul(math3d.Translate(math3d.Vec3{X: 0.48, Y: 2.84})).Mul(math3d.Scale(math3d.Vec3{X: 0.16, Y: 0.22, Z: 0.16})),
-			toonchar.EnvAdditive, false))
-	}
-	pierX, pierY := float32(-16.0), float32(0.24)
-	addHub(makeStaticProp(pierX, pierY, 31.5, 8.0, 120, r.boxMesh, r.matTreeTrunk,
-		math3d.Translate(math3d.Vec3{X: pierX, Y: pierY, Z: 31.5}).Mul(math3d.Scale(math3d.Vec3{X: 2.5, Y: 0.22, Z: 7.4})),
-		toonchar.EnvOpaque, false))
-	addHub(makeStaticProp(pierX+1.1, pierY+1.6, 34.8, 2.5, 110, r.lanternMesh, r.matTreeTrunk,
-		math3d.Translate(math3d.Vec3{X: pierX + 1.1, Y: pierY + 0.05, Z: 34.8}).Mul(math3d.RotateY(math.Pi)),
-		toonchar.EnvOpaque, false))
-	addHub(makeStaticProp(pierX+0.62, pierY+2.89, 34.8, 1.0, 110, r.sphereMesh, r.matBossGold,
-		math3d.Translate(math3d.Vec3{X: pierX + 0.62, Y: pierY + 2.89, Z: 34.8}).Mul(math3d.Scale(math3d.Vec3{X: 0.16, Y: 0.22, Z: 0.16})),
-		toonchar.EnvAdditive, false))
-	for _, pz := range []float32{28.5, 31.5, 34.6} {
-		for _, pxOff := range []float32{-1.15, 1.15} {
-			addHub(makeStaticProp(pierX+pxOff, pierY-0.55, pz, 2.0, 100, r.boxMesh, r.matTreeTrunk,
-				math3d.Translate(math3d.Vec3{X: pierX + pxOff, Y: pierY - 0.55, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 0.26, Y: 1.55, Z: 0.26})),
-				toonchar.EnvOpaque, false))
-		}
-	}
-
-	// 6. Three Biome Landmarks (Dragonfrost, Amber Canyon, Emerald Wetlands).
-	for fi := range 8 {
-		ang := float64(fi) * (2 * math.Pi / 8.0)
-		fx, fz := -158.0+float32(math.Cos(ang))*18.0, -145.0+float32(math.Sin(ang))*18.0
-		fy := world.GroundHeight(r.terrain, fx, fz)
-		if fi%2 == 0 {
-			xf := math3d.Translate(math3d.Vec3{X: fx, Y: fy + 2.2, Z: fz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.6, Y: 3.8, Z: 1.6}))
-			addHub(makeStaticProp(fx, fy+2.2, fz, 5.0, 195, r.crystalMesh, r.matCrystal, xf, toonchar.EnvOpaque, false))
-		} else if r.propTreeSakura.valid() {
-			xf := math3d.Translate(math3d.Vec3{X: fx, Y: fy, Z: fz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.1, Y: 1.15, Z: 1.1}))
-			addStaticWorldProp(addHub, r.propTreeSakura, fx, fy+4.5, fz, 6.8, 195, xf, true)
-		} else {
-			xf := math3d.Translate(math3d.Vec3{X: fx, Y: fy, Z: fz}).Mul(math3d.Scale(math3d.Vec3{X: 1.25, Y: 1.35, Z: 1.25}))
-			addHub(makeStaticProp(fx, fy+3.5, fz, 6.0, 195, r.trunkMesh, r.matTreeTrunk, xf, toonchar.EnvOpaque, true))
-			addHub(makeStaticProp(fx, fy+5.0, fz, 6.5, 195, r.canopyMesh, r.matCanopyFrost, xf, toonchar.EnvOpaque, true))
-		}
-	}
-	ay := world.GroundHeight(r.terrain, 175, -115)
-	if r.propArch.valid() {
-		addStaticWorldProp(addHub, r.propArch, 175, ay+5.0, -102, 10.0, 195,
-			math3d.Translate(math3d.Vec3{X: 175, Y: ay, Z: -102}).Mul(math3d.Scale(math3d.Vec3{X: 1.85, Y: 1.9, Z: 1.85})), true)
-	} else {
-		addHub(makeStaticProp(175, ay+5.0, -102, 10.0, 195, r.archMesh, r.matSandstone,
-			math3d.Translate(math3d.Vec3{X: 175, Y: ay, Z: -102}).Mul(math3d.Scale(math3d.Vec3{X: 2.1, Y: 2.2, Z: 2.1})),
-			toonchar.EnvOpaque, true))
-	}
-	for ai := range 8 {
-		ang := float64(ai) * (2 * math.Pi / 8.0)
-		ax, az := 175.0+float32(math.Cos(ang))*22.0, -115.0+float32(math.Sin(ang))*22.0
-		ahy := world.GroundHeight(r.terrain, ax, az)
-		if ai%2 == 0 {
-			xf := math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.35, Y: 1.7, Z: 1.35}))
-			if r.propPillar.valid() {
-				addStaticWorldProp(addHub, r.propPillar, ax, ahy+4.0, az, 6.0, 195, xf, true)
-			} else {
-				addHub(makeStaticProp(ax, ahy+4.0, az, 6.0, 195, r.columnMesh, r.matSandstone, xf, toonchar.EnvOpaque, true))
-			}
-		} else if r.propTreeGreen.valid() {
-			xf := math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 1.05, Y: 1.05, Z: 1.05}))
-			addStaticWorldProp(addHub, r.propTreeGreen, ax, ahy+4.5, az, 6.5, 195, xf, true)
-		} else {
-			xf := math3d.Translate(math3d.Vec3{X: ax, Y: ahy, Z: az}).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1.15}))
-			addHub(makeStaticProp(ax, ahy+3.5, az, 5.5, 195, r.trunkMesh, r.matTreeTrunk, xf, toonchar.EnvOpaque, true))
-			addHub(makeStaticProp(ax, ahy+4.8, az, 6.0, 195, r.canopyMesh, r.matCanopyGold, xf, toonchar.EnvOpaque, true))
-		}
-	}
-	ty := world.GroundHeight(r.terrain, 98, 192)
-	addHub(makeStaticProp(98, ty, 192, 13.0, 195, r.discMesh, r.matStone,
-		math3d.Translate(math3d.Vec3{X: 98, Y: ty + 0.16, Z: 192}).Mul(math3d.Scale(math3d.Vec3{X: 12.0, Y: 1, Z: 12.0})),
-		toonchar.EnvOpaque, false))
-	for si := range 8 {
-		ang := float64(si) * (2 * math.Pi / 8.0)
-		sx, sz := 98.0+float32(math.Cos(ang))*10.5, 192.0+float32(math.Sin(ang))*10.5
-		sy := world.GroundHeight(r.terrain, sx, sz)
-		xf := math3d.Translate(math3d.Vec3{X: sx, Y: sy, Z: sz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 1.35, Z: 0.95}))
-		if r.propPillar.valid() {
-			addStaticWorldProp(addHub, r.propPillar, sx, sy+3.2, sz, 5.0, 195, xf, true)
-		} else {
-			addHub(makeStaticProp(sx, sy+3.2, sz, 5.0, 195, r.columnMesh, r.matStone, xf, toonchar.EnvOpaque, true))
-		}
-	}
-	r.hubStaticProps = hub
-
-	// Hub Fountain + flanking KayKit stone torches (emitted only when !lobbyPreview).
-	fX, fZ := float32(0), float32(-3.8)
-	fountain := make([]staticProp, 0, 8)
-	addFountain := func(p staticProp) { fountain = append(fountain, p) }
-	addSoftShadowProp(&fountain, fX, 0, fZ, 3.1, 100)
-	fountain = append(fountain,
-		makeStaticProp(fX, 1.5, fZ, 4.0, 130, r.fountainMesh, r.matStone, math3d.Translate(math3d.Vec3{X: fX, Y: 0.02, Z: fZ}), toonchar.EnvOpaque, true),
-		makeStaticProp(fX, 0.76, fZ, 3.0, 130, r.discMesh, r.matWater, math3d.Translate(math3d.Vec3{X: fX, Y: 0.76, Z: fZ}).Mul(math3d.Scale(math3d.Vec3{X: 2.32, Y: 1, Z: 2.32})), toonchar.EnvAlpha, false),
-	)
-	if r.propTorch.valid() {
-		for _, offX := range []float32{-3.2, 3.2} {
-			addStaticWorldProp(addFountain, r.propTorch, fX+offX, 1.1, fZ, 2.2, 110,
-				math3d.Translate(math3d.Vec3{X: fX + offX, Y: 0.02, Z: fZ}), false)
-		}
-	}
-	r.hubFountainProps = fountain
-
-	// Dungeon static props (carved pillars + Ghibli trees + soft shadows).
-	dung := make([]staticProp, 0, 64)
-	addDung := func(p staticProp) { dung = append(dung, p) }
-	dungCan := make([]staticProp, 0, 12)
-	for i := range pillarCount {
-		ang := (float64(i) + 0.5) * (2 * math.Pi / pillarCount)
-		px, pz := float32(math.Cos(ang))*(arenaR-2.4), float32(math.Sin(ang))*(arenaR-2.4)
-		yaw := float32(math.Atan2(float64(-px), float64(-pz)))
-		if r.propPillar.valid() {
-			addStaticWorldProp(addDung, r.propPillar, px, 2.4, pz, 4.5, 0,
-				math3d.Translate(math3d.Vec3{X: px, Y: 0, Z: pz}).Mul(math3d.RotateY(yaw)), true)
-		} else {
-			dung = append(dung, makeStaticProp(px, 2.5, pz, 4.5, 0, r.columnMesh, r.matStone, math3d.Translate(math3d.Vec3{X: px, Y: 0, Z: pz}), toonchar.EnvOpaque, true))
-		}
-		addSoftShadowProp(&dung, px, 0, pz, 1.15, 0)
-	}
-	for i := range 8 {
-		ang := float64(i)*(2*math.Pi/8.0) + 0.31
-		dist := arenaR + 3.8 + float32(i%3)*2.8
-		tx, tz := float32(math.Cos(ang))*dist, float32(math.Sin(ang))*dist
-		sc := float32(0.84 + 0.30*math.Mod(float64(i)*0.37, 1.0))
-		xf := math3d.Translate(math3d.Vec3{X: tx, Y: 0, Z: tz}).Mul(math3d.RotateY(float32(i) * 1.15)).Mul(math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc}))
-		if r.propTreeGreen.valid() {
-			tProp := r.propTreeGreen
-			if i%3 == 1 && r.propTreeSakura.valid() {
-				tProp = r.propTreeSakura
-			}
-			addStaticWorldProp(addDung, tProp, tx, 4.2*sc, tz, 6.2*sc, 0, xf, true)
-		} else {
-			dung = append(dung, makeStaticProp(tx, 3.0*sc, tz, 5.2*sc, 0, r.trunkMesh, r.matTreeTrunk, xf, toonchar.EnvOpaque, true))
-			dungCan = append(dungCan, makeStaticProp(tx, 4.2*sc, tz, 5.5*sc, 0, r.canopyMesh, nil, xf, toonchar.EnvOpaque, true))
-		}
-		addSoftShadowProp(&dung, tx, 0, tz, 2.2*sc, 0)
-	}
-	r.dungeonStaticProps = dung
-	r.dungeonCanopyProps = dungCan
+	// Load static world props & animated sky/arena backdrops from NSGo v4 scenes/*.scene.yaml.
+	return r.loadWorldScenes()
 }
 
 func (r *toonRenderer) resolveCharacterAssets(dev *gpu.Device, classIdx, gender uint8, ap protocol.Appearance) classGPUAssets {
@@ -2290,6 +1953,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 	} else {
+		emitStaticProps(r.dungeonStaticProps, nil)
 		r.drawAeloriaSunkenTempleArena(dev, snap, elapsedSec, dt, bossFlash)
 	}
 

@@ -1,0 +1,533 @@
+package main
+
+import (
+	"embed"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/scene3d"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/nsgo/core"
+)
+
+//go:embed scenes/*.scene.yaml
+var embeddedScenesFS embed.FS
+
+// sceneBackdropNode holds one top-level (possibly animated) object subtree from
+// a .scene.yaml sky_backdrop or animated arena layer so floating islands, clouds,
+// waterfalls, and rotating rune rings are driven directly by YAML scene data.
+type sceneBackdropNode struct {
+	id         string
+	basePos    math3d.Vec3
+	rotX       float32
+	rotY       float32
+	rotZ       float32
+	scale      math3d.Vec3
+	cullRadius float32
+
+	bobAmp   float32
+	bobSpeed float32
+	bobPhase float32
+
+	driftAmp   float32
+	driftSpeed float32
+	driftPhase float32
+
+	spinZSpeed float32
+
+	// Optional waterfall/mist sea-pinning relative to parent island Y.
+	hasWaterfallSeaY bool
+	waterfallSeaY    float32
+	hasPinSeaY       bool
+	pinSeaY          float32
+
+	// Render payload (either a glTF worldPropGPU or a procedural EnvDraw mesh+material).
+	prop     *worldPropGPU
+	prim     string
+	mesh     *render3d.GPUMesh
+	mat      *toonchar.EnvMaterial
+	blend    toonchar.EnvBlendMode
+	children []sceneBackdropNode
+}
+
+// loadSceneDoc reads and validates an NSGo v4 .scene.yaml file, preferring the
+// on-disk file when running from the project directory (for instant hot-editing
+// under `nsgo dev`) and falling back to the embedded copy in release/WASM builds.
+func loadSceneDoc(relPath string) (*sceneformat.SceneDoc, error) {
+	var raw []byte
+	var err error
+	if data, diskErr := os.ReadFile(relPath); diskErr == nil {
+		raw = data
+	} else if data, diskErr := os.ReadFile(filepath.Join("apps", "client", relPath)); diskErr == nil {
+		raw = data
+	} else {
+		raw, err = embeddedScenesFS.ReadFile(relPath)
+		if err != nil {
+			return nil, fmt.Errorf("read scene %s: %w", relPath, err)
+		}
+	}
+	doc, err := sceneformat.Parse(raw)
+	if err != nil {
+		return nil, fmt.Errorf("parse scene %s: %w", relPath, err)
+	}
+	if err := sceneformat.Validate(doc); err != nil {
+		return nil, fmt.Errorf("validate scene %s: %w", relPath, err)
+	}
+	return doc, nil
+}
+
+func scenePropFloat(m map[string]any, key string, def float32) (float32, bool) {
+	if m == nil {
+		return def, false
+	}
+	v, ok := m[key]
+	if !ok {
+		return def, false
+	}
+	switch n := v.(type) {
+	case float64:
+		return float32(n), true
+	case float32:
+		return n, true
+	case int:
+		return float32(n), true
+	case int64:
+		return float32(n), true
+	default:
+		return def, false
+	}
+}
+
+func scenePropString(m map[string]any, key string) string {
+	if m == nil {
+		return ""
+	}
+	s, _ := m[key].(string)
+	return s
+}
+
+func sceneBlendMode(m map[string]any) toonchar.EnvBlendMode {
+	switch scenePropString(m, "blend") {
+	case "alpha":
+		return toonchar.EnvAlpha
+	case "additive":
+		return toonchar.EnvAdditive
+	default:
+		return toonchar.EnvOpaque
+	}
+}
+
+func (r *toonRenderer) resolveSceneModel(modelPath string) *worldPropGPU {
+	switch modelPath {
+	case "assets/models/world/world_pillar.glb":
+		return r.propPillar
+	case "assets/models/world/world_torch.glb":
+		return r.propTorch
+	case "assets/models/world/world_windmill.glb":
+		return r.propWindmill
+	case "assets/models/world/world_arch.glb":
+		return r.propArch
+	case "assets/models/world/world_well.glb":
+		return r.propWell
+	case "assets/models/world/world_cottage.glb":
+		return r.propCottage
+	case "assets/models/world/world_tavern.glb":
+		return r.propTavern
+	case "assets/models/world/world_tree_green.glb":
+		return r.propTreeGreen
+	case "assets/models/world/world_tree_sakura.glb":
+		return r.propTreeSakura
+	case "assets/models/world/world_bush.glb":
+		return r.propBush
+	case "assets/models/world/world_castle.glb":
+		return r.propCastle
+	default:
+		return nil
+	}
+}
+
+func (r *toonRenderer) resolveScenePrim(prim string) *render3d.GPUMesh {
+	switch prim {
+	case "disc":
+		return r.discMesh
+	case "cone":
+		return r.coneMesh
+	case "box":
+		return r.boxMesh
+	case "sphere":
+		return r.sphereMesh
+	case "column":
+		return r.columnMesh
+	case "fountain":
+		return r.fountainMesh
+	case "lantern":
+		return r.lanternMesh
+	case "grassTuft":
+		return r.grassTuftMesh
+	case "crystal":
+		return r.crystalMesh
+	case "thinRing":
+		return r.thinRingMesh
+	default:
+		return nil
+	}
+}
+
+func (r *toonRenderer) resolveSceneMat(matName string) *toonchar.EnvMaterial {
+	switch matName {
+	case "stone":
+		return r.matStone
+	case "water":
+		return r.matWater
+	case "treeTrunk":
+		return r.matTreeTrunk
+	case "bossGold":
+		return r.matBossGold
+	case "crystal":
+		return r.matCrystal
+	case "grassTuft":
+		return r.matGrassTuft
+	case "oceanBlue":
+		return r.matOceanBlue
+	case "islandRock":
+		return r.matIslandRock
+	case "islandGrass":
+		return r.matIslandGrass
+	case "canopyGreen":
+		return r.matCanopyGreen
+	case "waterfall":
+		return r.matWaterfall
+	case "cloudWhite":
+		return r.matCloudWhite
+	case "altarFloor":
+		return r.matAltarFloor
+	case "altarStone":
+		return r.matAltarStone
+	case "pedestal":
+		return r.matPedestal
+	case "goldFX":
+		return r.matGoldFX
+	case "arcaneFX":
+		return r.matArcaneFX
+	default:
+		return r.matStone
+	}
+}
+
+func sceneObjScale(o *sceneformat.ObjectDoc) math3d.Vec3 {
+	sx, sy, sz := float32(1), float32(1), float32(1)
+	if o.ScaleX != nil {
+		sx = *o.ScaleX
+	}
+	if o.ScaleY != nil {
+		sy = *o.ScaleY
+	}
+	if o.ScaleZ != nil {
+		sz = *o.ScaleZ
+	}
+	return math3d.Vec3{X: sx, Y: sy, Z: sz}
+}
+
+func isAnimatedSceneObject(o *sceneformat.ObjectDoc) bool {
+	if o == nil {
+		return false
+	}
+	if _, ok := scenePropFloat(o.Properties, "bobAmp", 0); ok {
+		return true
+	}
+	if _, ok := scenePropFloat(o.Properties, "driftAmp", 0); ok {
+		return true
+	}
+	if _, ok := scenePropFloat(o.Properties, "spinZSpeed", 0); ok {
+		return true
+	}
+	return false
+}
+
+func (r *toonRenderer) compileBackdropNode(o *sceneformat.ObjectDoc) sceneBackdropNode {
+	n := sceneBackdropNode{
+		id:      o.ID,
+		basePos: math3d.Vec3{X: o.X, Y: o.Y, Z: o.PosZ},
+		rotX:    o.RotX,
+		rotY:    o.RotY,
+		rotZ:    o.RotZ,
+		scale:   sceneObjScale(o),
+		blend:   sceneBlendMode(o.Properties),
+	}
+	n.cullRadius, _ = scenePropFloat(o.Properties, "cullRadius", 0)
+	n.bobAmp, _ = scenePropFloat(o.Properties, "bobAmp", 0)
+	n.bobSpeed, _ = scenePropFloat(o.Properties, "bobSpeed", 0)
+	n.bobPhase, _ = scenePropFloat(o.Properties, "bobPhase", 0)
+	n.driftAmp, _ = scenePropFloat(o.Properties, "driftAmp", 0)
+	n.driftSpeed, _ = scenePropFloat(o.Properties, "driftSpeed", 0)
+	n.driftPhase, _ = scenePropFloat(o.Properties, "driftPhase", 0)
+	n.spinZSpeed, _ = scenePropFloat(o.Properties, "spinZSpeed", 0)
+	n.waterfallSeaY, n.hasWaterfallSeaY = scenePropFloat(o.Properties, "waterfallToSeaY", 0)
+	n.pinSeaY, n.hasPinSeaY = scenePropFloat(o.Properties, "pinToSeaY", 0)
+
+	if o.Model != "" {
+		n.prop = r.resolveSceneModel(o.Model)
+	} else {
+		n.prim = scenePropString(o.Properties, "prim")
+		n.mesh = r.resolveScenePrim(n.prim)
+		n.mat = r.resolveSceneMat(scenePropString(o.Properties, "mat"))
+	}
+	if len(o.Children) > 0 {
+		n.children = make([]sceneBackdropNode, 0, len(o.Children))
+		for ci := range o.Children {
+			n.children = append(n.children, r.compileBackdropNode(&o.Children[ci]))
+		}
+	}
+	return n
+}
+
+func (r *toonRenderer) appendStaticSceneLayer(dst *[]staticProp, animatedDst *[]sceneBackdropNode, doc *sceneformat.SceneDoc, layerName string) {
+	root := scene3d.NewNode("root")
+	builtNodes, err := sceneformat.BuildNodes3D(doc, root)
+	if err != nil {
+		return
+	}
+	addProp := func(p staticProp) { *dst = append(*dst, p) }
+	addSoftShadow := func(x, y, z, radius, maxDist float32) {
+		xf := math3d.Translate(math3d.Vec3{X: x, Y: y + 0.032, Z: z}).Mul(math3d.Scale(math3d.Vec3{X: radius, Y: 1, Z: radius}))
+		*dst = append(*dst, makeStaticProp(x, y, z, radius+0.5, maxDist, r.discMesh, r.matShadowSoft, xf, toonchar.EnvAlpha, false))
+	}
+
+	for li := range doc.Layers {
+		l := &doc.Layers[li]
+		if l.Name != layerName {
+			continue
+		}
+		var walkStatic func(objs []sceneformat.ObjectDoc)
+		walkStatic = func(objs []sceneformat.ObjectDoc) {
+			for oi := range objs {
+				o := &objs[oi]
+				if !o.IsVisible() {
+					continue
+				}
+				if isAnimatedSceneObject(o) {
+					if animatedDst != nil {
+						*animatedDst = append(*animatedDst, r.compileBackdropNode(o))
+					}
+					continue
+				}
+				node := builtNodes.Objects[o.ID]
+				if node != nil {
+					xf := node.WorldMatrix()
+					wp := node.WorldTransform().Pos
+					cullRad, _ := scenePropFloat(o.Properties, "cullRadius", 4.0)
+					cullOffY, _ := scenePropFloat(o.Properties, "cullOffsetY", 0)
+					maxDist := float32(0)
+					if o.VisibilityRange != nil && o.VisibilityRange.End > 0 {
+						maxDist = o.VisibilityRange.End
+					}
+					castShadow := o.CastShadow != sceneformat.CastShadowOff
+					blend := sceneBlendMode(o.Properties)
+
+					if o.Model != "" {
+						if prop := r.resolveSceneModel(o.Model); prop.valid() {
+							addStaticWorldProp(addProp, prop, wp.X, wp.Y+cullOffY, wp.Z, cullRad, maxDist, xf, castShadow)
+						}
+					} else if prim := scenePropString(o.Properties, "prim"); prim != "" {
+						if mesh := r.resolveScenePrim(prim); mesh != nil {
+							mat := r.resolveSceneMat(scenePropString(o.Properties, "mat"))
+							addProp(makeStaticProp(wp.X, wp.Y+cullOffY, wp.Z, cullRad, maxDist, mesh, mat, xf, blend, castShadow))
+						}
+					}
+					if sr, ok := scenePropFloat(o.Properties, "softShadowRadius", 0); ok && sr > 0 {
+						sd, _ := scenePropFloat(o.Properties, "softShadowDist", 75)
+						addSoftShadow(wp.X, wp.Y, wp.Z, sr, sd)
+					}
+				}
+				if len(o.Children) > 0 {
+					walkStatic(o.Children)
+				}
+			}
+		}
+		walkStatic(l.Objects)
+	}
+}
+
+func (r *toonRenderer) loadWorldScenes() error {
+	hubDoc, err := loadSceneDoc("scenes/hub.scene.yaml")
+	if err != nil {
+		return err
+	}
+	dungeonDoc, err := loadSceneDoc("scenes/dungeon.scene.yaml")
+	if err != nil {
+		return err
+	}
+
+	if hubDoc.BackgroundColor != "" {
+		if c, err := core.ParseColor(hubDoc.BackgroundColor); err == nil {
+			skyColor = c
+		}
+	}
+
+	hubStatic := make([]staticProp, 0, 260)
+	hubFountain := make([]staticProp, 0, 12)
+	var hubBackdrop []sceneBackdropNode
+	r.appendStaticSceneLayer(&hubStatic, &hubBackdrop, hubDoc, "architecture")
+	r.appendStaticSceneLayer(&hubStatic, &hubBackdrop, hubDoc, "foliage")
+	r.appendStaticSceneLayer(&hubFountain, nil, hubDoc, "fountain")
+	for li := range hubDoc.Layers {
+		if hubDoc.Layers[li].Name == "sky_backdrop" {
+			for oi := range hubDoc.Layers[li].Objects {
+				hubBackdrop = append(hubBackdrop, r.compileBackdropNode(&hubDoc.Layers[li].Objects[oi]))
+			}
+		}
+	}
+	r.hubStaticProps = hubStatic
+	r.hubFountainProps = hubFountain
+	r.hubBackdrop = hubBackdrop
+
+	dungStatic := make([]staticProp, 0, 80)
+	var dungBackdrop []sceneBackdropNode
+	r.appendStaticSceneLayer(&dungStatic, &dungBackdrop, dungeonDoc, "arena")
+	for li := range dungeonDoc.Layers {
+		if dungeonDoc.Layers[li].Name == "sky_backdrop" {
+			for oi := range dungeonDoc.Layers[li].Objects {
+				dungBackdrop = append(dungBackdrop, r.compileBackdropNode(&dungeonDoc.Layers[li].Objects[oi]))
+			}
+		}
+	}
+	r.dungeonStaticProps = dungStatic
+	r.dungeonBackdrop = dungBackdrop
+	return nil
+}
+
+func (r *toonRenderer) emitBackdropNodes(nodes []sceneBackdropNode, frustum viewFrustum, elapsedSec float32) {
+	for i := range nodes {
+		n := &nodes[i]
+		px, py, pz := n.basePos.X, n.basePos.Y, n.basePos.Z
+		if n.bobAmp != 0 {
+			py += float32(math.Sin(float64(elapsedSec*n.bobSpeed+n.bobPhase))) * n.bobAmp
+		}
+		if n.driftAmp != 0 {
+			px += float32(math.Sin(float64(elapsedSec*n.driftSpeed+n.driftPhase))) * n.driftAmp
+		}
+		if n.cullRadius > 0 && !frustum.intersectsSphere(px, py, pz, n.cullRadius) {
+			continue
+		}
+		var parentXf math3d.Mat4
+		if n.spinZSpeed != 0 {
+			// Spin in the object's local plane (e.g. horizontal rune rings laid flat via rotX=pi/2).
+			parentXf = math3d.Translate(math3d.Vec3{X: px, Y: py, Z: pz})
+			if n.rotX != 0 {
+				parentXf = parentXf.Mul(math3d.RotateX(n.rotX))
+			}
+			if n.rotY != 0 {
+				parentXf = parentXf.Mul(math3d.RotateY(n.rotY))
+			}
+			parentXf = parentXf.Mul(math3d.RotateZ(n.rotZ + elapsedSec*n.spinZSpeed))
+			if n.scale.X != 1 || n.scale.Y != 1 || n.scale.Z != 1 {
+				parentXf = parentXf.Mul(math3d.Scale(n.scale))
+			}
+		} else {
+			parentXf = composeNodeMat(px, py, pz, n.rotX, n.rotY, n.rotZ, n.scale)
+		}
+		r.emitBackdropNodeDraw(n, parentXf, py)
+		for ci := range n.children {
+			ch := &n.children[ci]
+			if ch.hasWaterfallSeaY {
+				wfH := py - ch.waterfallSeaY
+				if wfH > 2 && ch.mesh != nil && ch.mat != nil {
+					xf := math3d.Translate(math3d.Vec3{
+						X: px + ch.basePos.X,
+						Y: ch.waterfallSeaY + wfH*0.5,
+						Z: pz + ch.basePos.Z,
+					}).Mul(math3d.Scale(math3d.Vec3{X: ch.scale.X, Y: wfH, Z: ch.scale.Z}))
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      ch.mesh,
+						Material:  ch.mat,
+						Transform: xf,
+						Blend:     ch.blend,
+					})
+				}
+				continue
+			}
+			if ch.hasPinSeaY {
+				if ch.mesh != nil && ch.mat != nil {
+					xf := math3d.Translate(math3d.Vec3{
+						X: px + ch.basePos.X,
+						Y: ch.pinSeaY,
+						Z: pz + ch.basePos.Z,
+					}).Mul(math3d.Scale(ch.scale))
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      ch.mesh,
+						Material:  ch.mat,
+						Transform: xf,
+						Blend:     ch.blend,
+					})
+				}
+				continue
+			}
+			chRotZ := ch.rotZ
+			if ch.spinZSpeed != 0 {
+				chRotZ += elapsedSec * ch.spinZSpeed
+			}
+			childLocal := composeNodeMat(ch.basePos.X, ch.basePos.Y, ch.basePos.Z, ch.rotX, ch.rotY, chRotZ, ch.scale)
+			childWorld := parentXf.Mul(childLocal)
+			r.emitBackdropNodeDraw(ch, childWorld, py+ch.basePos.Y)
+		}
+	}
+}
+
+func composeNodeMat(x, y, z, rx, ry, rz float32, scale math3d.Vec3) math3d.Mat4 {
+	m := math3d.Translate(math3d.Vec3{X: x, Y: y, Z: z})
+	if rz != 0 {
+		m = m.Mul(math3d.RotateZ(rz))
+	}
+	if ry != 0 {
+		m = m.Mul(math3d.RotateY(ry))
+	}
+	if rx != 0 {
+		m = m.Mul(math3d.RotateX(rx))
+	}
+	if scale.X != 1 || scale.Y != 1 || scale.Z != 1 {
+		m = m.Mul(math3d.Scale(scale))
+	}
+	return m
+}
+
+func (r *toonRenderer) emitBackdropNodeDraw(n *sceneBackdropNode, xf math3d.Mat4, _ float32) {
+	if n.prop.valid() {
+		r.envDraws = appendWorldPropDraws(r.envDraws, n.prop, xf, false)
+		return
+	}
+	if n.prim == "stylizedTree" {
+		nrm := toonchar.NormalMatrixOf(xf)
+		r.envDraws = append(r.envDraws,
+			toonchar.EnvDraw{
+				Mesh:      r.trunkMesh,
+				Material:  r.matTreeTrunk,
+				Transform: xf,
+				Normal:    nrm,
+				HasNormal: true,
+				Blend:     toonchar.EnvOpaque,
+			},
+			toonchar.EnvDraw{
+				Mesh:      r.canopyMesh,
+				Material:  r.matCanopyGreen,
+				Transform: xf,
+				Normal:    nrm,
+				HasNormal: true,
+				Blend:     toonchar.EnvOpaque,
+			},
+		)
+		return
+	}
+	if n.mesh != nil && n.mat != nil {
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+			Mesh:      n.mesh,
+			Material:  n.mat,
+			Transform: xf,
+			Blend:     n.blend,
+		})
+	}
+}

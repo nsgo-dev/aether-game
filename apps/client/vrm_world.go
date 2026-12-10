@@ -1281,217 +1281,21 @@ func vrmColorsFromAppearance(classIdx uint8, ap protocol.Appearance, presetIdx i
 	return hairHex, eyeHex, skirtHex
 }
 
-// drawAeloriaSkyWorld renders the iconic floating islands, blue-roofed white
-// Sky Citadel castle, cascading waterfall, sparkling azure ocean, fluffy
-// cumulus clouds, Sunken Temple rune platform, and character showcase pedestal
-// matching /Users/e-hu/Downloads/艾洛利亚 v3 完整版.html.
+// drawAeloriaSkyWorld emits the data-driven sky backdrop (azure ocean, floating
+// sky islands, Sky Citadel castle, waterfalls, horizon landmarks, cumulus clouds)
+// loaded from scenes/hub.scene.yaml or scenes/dungeon.scene.yaml, plus the
+// showcase pedestal during Character Select / Create.
 func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode sceneViewMode, frustum viewFrustum) {
 	if r.matCastleWhite == nil {
 		return
 	}
-
-	// 1. Sparkling azure sea surrounding the floating archipelago.
-	seaY := float32(-3.2)
 	if zone == protocol.ZoneDungeon {
-		seaY = -4.0
-	}
-	r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-		Mesh:      r.discMesh,
-		Material:  r.matOceanBlue,
-		Transform: math3d.Translate(math3d.Vec3{Y: seaY}).Mul(math3d.Scale(math3d.Vec3{X: 460, Y: 1, Z: 460})),
-		Normal:    math3d.Mat4Identity(),
-		HasNormal: true,
-		Blend:     toonchar.EnvOpaque,
-	})
-
-	// 2. Heroic Floating Fairytale Castle Island (Sky Citadel 天穹城) with waterfall.
-	drawFloatingIsland := func(cx, cy, cz, rad, depth float32, withCastle, withWaterfall bool) {
-		bob := float32(math.Sin(float64(elapsedSec*0.45+cx*0.13))) * 0.45
-		y := cy + bob
-		cullRad := rad*1.8 + depth*0.6 + 6.0
-		if withCastle {
-			cullRad += 10.0
-		}
-		if !frustum.intersectsSphere(cx, y, cz, cullRad) {
-			return
-		}
-		// Inverted rock cone body (coneMesh base at Y=0, radius 0.55, tip at Y=+1 -> RotateX(Pi) puts base flush at Y=y!).
-		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-			Mesh:      r.coneMesh,
-			Material:  r.matIslandRock,
-			Transform: math3d.Translate(math3d.Vec3{X: cx, Y: y, Z: cz}).Mul(math3d.RotateX(math.Pi)).Mul(math3d.Scale(math3d.Vec3{X: rad * 1.82, Y: depth, Z: rad * 1.82})),
-			Blend:     toonchar.EnvOpaque,
-		})
-		// Lush bright green top meadow cap sitting flush on top of the rock cone.
-		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-			Mesh:      r.discMesh,
-			Material:  r.matIslandGrass,
-			Transform: math3d.Translate(math3d.Vec3{X: cx, Y: y + 0.08, Z: cz}).Mul(math3d.Scale(math3d.Vec3{X: rad * 1.04, Y: 1.0, Z: rad * 1.04})),
-			Blend:     toonchar.EnvOpaque,
-		})
-		// Lightweight stylized trees perched on distant floating islands (55-100m away in the sky)
-		// to avoid rendering ~190k close-up alpha-tested leaf triangles on distant sky props every frame.
-		treeCount := 3
-		if withCastle {
-			treeCount = 4
-		}
-		for ti := range treeCount {
-			ang := float64(ti)*(2*math.Pi/float64(treeCount)) + 0.4
-			tr := rad * 0.68
-			tx := cx + float32(math.Cos(ang))*tr
-			tz := cz + float32(math.Sin(ang))*tr
-			tsc := float32(0.55)
-			if withCastle {
-				tsc = 0.72
-			}
-			xf := math3d.Translate(math3d.Vec3{X: tx, Y: y + 0.08, Z: tz}).Mul(math3d.Scale(math3d.Vec3{X: tsc, Y: tsc, Z: tsc}))
-			nrm := toonchar.NormalMatrixOf(xf)
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
-					Mesh:      r.trunkMesh,
-					Material:  r.matTreeTrunk,
-					Transform: xf,
-					Normal:    nrm,
-					HasNormal: true,
-					Blend:     toonchar.EnvOpaque,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.canopyMesh,
-					Material:  r.matCanopyGreen,
-					Transform: xf,
-					Normal:    nrm,
-					HasNormal: true,
-					Blend:     toonchar.EnvOpaque,
-				},
-			)
-		}
-		if withCastle {
-			if r.propCastle.valid() {
-				castleXf := math3d.Translate(math3d.Vec3{X: cx, Y: y + 0.06, Z: cz}).
-					Mul(math3d.RotateY(0.32)).
-					Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1.15}))
-				r.envDraws = appendWorldPropDraws(r.envDraws, r.propCastle, castleXf, false)
-			} else {
-				// Fallback geometric spires when world_castle.glb is unavailable.
-				spires := [][4]float32{
-					{0, 0, 2.8, 12.5},
-					{-4.0, 2.2, 1.9, 8.8},
-					{4.0, 2.0, 1.9, 9.2},
-					{-2.8, -3.2, 1.7, 7.8},
-					{3.2, -3.0, 1.8, 8.4},
-				}
-				for _, sp := range spires {
-					sx, sz, sr, sh := cx+sp[0], cz+sp[1], sp[2], sp[3]
-					r.envDraws = append(r.envDraws,
-						toonchar.EnvDraw{
-							Mesh:      r.columnMesh,
-							Material:  r.matCastleWhite,
-							Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + 0.05, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr, Y: sh / 4.34, Z: sr})),
-							Blend:     toonchar.EnvOpaque,
-						},
-						toonchar.EnvDraw{
-							Mesh:      r.discMesh,
-							Material:  r.matGoldFX,
-							Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + sh + 0.06, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr * 0.85, Y: 1.0, Z: sr * 0.85})),
-							Blend:     toonchar.EnvOpaque,
-						},
-						toonchar.EnvDraw{
-							Mesh:      r.coneMesh,
-							Material:  r.matCastleBlue,
-							Transform: math3d.Translate(math3d.Vec3{X: sx, Y: y + sh + 0.02, Z: sz}).Mul(math3d.Scale(math3d.Vec3{X: sr * 1.65, Y: sr * 2.4, Z: sr * 1.65})),
-							Blend:     toonchar.EnvOpaque,
-						},
-					)
-				}
-			}
-		}
-		if withWaterfall {
-			wfH := y - seaY
-			if wfH > 2 {
-				r.envDraws = append(r.envDraws,
-					toonchar.EnvDraw{
-						Mesh:      r.boxMesh,
-						Material:  r.matWaterfall,
-						Transform: math3d.Translate(math3d.Vec3{X: cx + rad*0.72, Y: seaY + wfH*0.5, Z: cz + rad*0.28}).Mul(math3d.Scale(math3d.Vec3{X: 1.5, Y: wfH, Z: 0.9})),
-						Blend:     toonchar.EnvAlpha,
-					},
-					toonchar.EnvDraw{
-						Mesh:      r.discMesh,
-						Material:  r.matCloudWhite,
-						Transform: math3d.Translate(math3d.Vec3{X: cx + rad*0.72, Y: seaY + 0.25, Z: cz + rad*0.28}).Mul(math3d.Scale(math3d.Vec3{X: 3.4, Y: 1, Z: 3.4})),
-						Blend:     toonchar.EnvAlpha,
-					},
-				)
-			}
-		}
+		r.emitBackdropNodes(r.dungeonBackdrop, frustum, elapsedSec)
+	} else {
+		r.emitBackdropNodes(r.hubBackdrop, frustum, elapsedSec)
 	}
 
-	// Main Sky Citadel floating island cleanly framed above the plaza horizon!
-	drawFloatingIsland(-18, 28, -56, 12.0, 14.5, true, true)
-	// Satellite floating islands (Windrise, Silverleaf, Amber Highlands, Thunder Gorge, Starfall).
-	drawFloatingIsland(26, 26, -64, 6.2, 12, false, false)
-	drawFloatingIsland(42, 16, -42, 4.8, 9.5, false, false)
-	drawFloatingIsland(-44, 18, -36, 5.5, 10.5, false, true)
-	drawFloatingIsland(4, 34, -92, 7.5, 14, false, false)
-	drawFloatingIsland(-58, 28, -80, 6.5, 12.5, false, false)
-
-	// 3. Sunken Temple glowing rune altar floating off the east coast.
-	if zone == protocol.ZoneHub && frustum.intersectsSphere(20, 6.5, -30, 15.0) {
-		ax, ay, az := float32(20), float32(4.2), float32(-30)
-		r.envDraws = append(r.envDraws,
-			toonchar.EnvDraw{
-				Mesh:      r.discMesh,
-				Material:  r.matAltarFloor,
-				Transform: math3d.Translate(math3d.Vec3{X: ax, Y: ay, Z: az}).Mul(math3d.Scale(math3d.Vec3{X: 10.5, Y: 1.4, Z: 10.5})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.thinRingMesh,
-				Material:  r.matCrystal,
-				Transform: math3d.Translate(math3d.Vec3{X: ax, Y: ay + 0.16, Z: az}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 8.8, Y: 8.8, Z: 1})),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-		for pi := range 8 {
-			ang := float64(pi) * (2 * math.Pi / 8.0)
-			px := ax + float32(math.Cos(ang))*9.2
-			pz := az + float32(math.Sin(ang))*9.2
-			ph := float32(4.5 + float64(pi%3)*1.8)
-			if r.propPillar.valid() {
-				yaw := float32(math.Atan2(float64(ax-px), float64(az-pz)))
-				xf := math3d.Translate(math3d.Vec3{X: px, Y: ay, Z: pz}).Mul(math3d.RotateY(yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: ph / 4.6, Z: 0.95}))
-				r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, xf, false)
-			} else {
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.columnMesh,
-					Material:  r.matAltarStone,
-					Transform: math3d.Translate(math3d.Vec3{X: px, Y: ay, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 0.75, Y: ph / 5.0, Z: 0.75})),
-					Blend:     toonchar.EnvOpaque,
-				})
-			}
-		}
-	}
-
-	// 4. Stylized fluffy white cumulus clouds ringing the horizon.
-	clouds := [][4]float32{
-		{-38, 12, -72, 9.5}, {-28, 14, -76, 12.0}, {-18, 11, -74, 8.5},
-		{14, 15, -78, 11.5}, {25, 17, -80, 14.0}, {36, 13, -74, 9.8},
-		{58, 14, -52, 11.0}, {-62, 13, -54, 10.5}, {0, 12, -108, 15.0},
-	}
-	for _, cl := range clouds {
-		drift := float32(math.Sin(float64(elapsedSec*0.08+cl[0]*0.05))) * 1.8
-		if !frustum.intersectsSphere(cl[0]+drift, cl[1], cl[2], cl[3]*1.6) {
-			continue
-		}
-		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-			Mesh:      r.sphereMesh,
-			Material:  r.matCloudWhite,
-			Transform: math3d.Translate(math3d.Vec3{X: cl[0] + drift, Y: cl[1], Z: cl[2]}).Mul(math3d.Scale(math3d.Vec3{X: cl[3] * 1.45, Y: cl[3] * 0.78, Z: cl[3] * 0.92})),
-			Blend:     toonchar.EnvAlpha,
-		})
-	}
-
-	// 5. Glowing cream-gold rune showcase pedestal under the hero in Character Select / Create.
+	// Glowing cream-gold rune showcase pedestal under the hero in Character Select / Create.
 	if mode == sceneCharSelect || mode == sceneCharCreate {
 		r.envDraws = append(r.envDraws,
 			toonchar.EnvDraw{
@@ -1516,47 +1320,9 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, mode 
 	}
 }
 
-// drawAeloriaSunkenTempleArena replaces the dull stone arena with the glowing
-// cyan hexagram rune altar + 8 obelisks + Giant Tide Siren Boss (艾瑟琳) from 08_combat.png.
+// drawAeloriaSunkenTempleArena renders the dynamic Giant Tide Siren Boss (艾瑟琳)
+// and her rotating rune ring on top of the static arena loaded from scenes/dungeon.scene.yaml.
 func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protocol.Snapshot, elapsedSec float32, dt time.Duration, bossFlash bool) {
-	arenaR := float32(15.5)
-	// Radiant icy-blue rune altar platform.
-	r.envDraws = append(r.envDraws,
-		toonchar.EnvDraw{
-			Mesh:      r.discMesh,
-			Material:  r.matAltarFloor,
-			Transform: math3d.Translate(math3d.Vec3{Y: 0.01}).Mul(math3d.Scale(math3d.Vec3{X: arenaR, Y: 1.2, Z: arenaR})),
-			Normal:    math3d.Mat4Identity(),
-			HasNormal: true,
-			Blend:     toonchar.EnvOpaque,
-		},
-		toonchar.EnvDraw{
-			Mesh:      r.thinRingMesh,
-			Material:  r.matCrystal,
-			Transform: math3d.Translate(math3d.Vec3{Y: 0.05}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: arenaR * 0.94, Y: arenaR * 0.94, Z: 1})),
-			Blend:     toonchar.EnvAdditive,
-		},
-		toonchar.EnvDraw{
-			Mesh:      r.thinRingMesh,
-			Material:  r.matCrystal,
-			Transform: math3d.Translate(math3d.Vec3{Y: 0.06}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 0.15)).Mul(math3d.Scale(math3d.Vec3{X: arenaR * 0.58, Y: arenaR * 0.58, Z: 1})),
-			Blend:     toonchar.EnvAdditive,
-		},
-	)
-	// 8 tapered stone obelisks ringing the altar edge (offset by +0.5 step so camera sightline at Z+ is unobstructed!).
-	for i := range 8 {
-		ang := (float64(i) + 0.5) * (2 * math.Pi / 8.0)
-		px := float32(math.Cos(ang)) * (arenaR - 0.9)
-		pz := float32(math.Sin(ang)) * (arenaR - 0.9)
-		ph := float32(4.4 + float64(i%3)*1.6)
-		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-			Mesh:      r.columnMesh,
-			Material:  r.matAltarStone,
-			Transform: math3d.Translate(math3d.Vec3{X: px, Y: 0, Z: pz}).Mul(math3d.Scale(math3d.Vec3{X: 0.82, Y: ph / 4.34, Z: 0.82})),
-			Blend:     toonchar.EnvOpaque,
-		})
-	}
-
 	// Giant VRM Tide Siren Boss (潮汐女妖 · 艾瑟琳) hovering dramatically over the rune altar!
 	if snap.Boss.HP > 0 && r.vrmRig != nil {
 		if animSt, err := r.getPeerAnim(dev, netplay.PeerID(999999)); err == nil {

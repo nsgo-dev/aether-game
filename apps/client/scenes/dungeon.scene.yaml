@@ -1,0 +1,869 @@
+# yaml-language-server: $schema=https://nsgo.games/schemas/scene.v4.json
+version: 4
+name: Sunken Temple Boss Arena
+backgroundColor: '#6ab8f2'
+environment:
+  sky:
+    kind: gradient
+    zenith: '#2f78d8'
+    horizon: '#a2d6fa'
+    ground: '#4c88b8'
+    rotation:
+      - 0
+      - 0
+      - 0
+  ambientColor: '#cde4ff'
+  ambientIntensity: 0.42
+  fog:
+    mode: linear
+    color: '#98ccf2'
+    start: 75
+    end: 290
+  tonemapping: aces
+  exposure: 1
+  glow:
+    intensity: 0.4
+    threshold: 0.85
+  ssao:
+    radius: 0.55
+    intensity: 0.9
+    samples: 8
+  antialiasing: fxaa
+layers:
+  - name: lights_and_cameras
+    objects:
+      - id: arena_sun_light
+        "y": 40
+        rotX: -0.78
+        rotY: 0.52
+        light:
+          kind: directional
+          color: '#eef6ff'
+          intensity: 2.2
+          shadows: true
+          shadow:
+            bias: 0.001
+            normalBias: 0.02
+            softness: 1.2
+            maxDistance: 80
+      - id: arena_camera
+        "y": 8.5
+        posZ: 21
+        rotX: -0.36
+        camera:
+          projection: perspective
+          fov: 49.2
+          near: 0.15
+          far: 380
+          current: true
+  - name: arena
+    objects:
+      - id: sunken_altar_floor
+        "y": 0.01
+        scaleX: 15.5
+        scaleY: 1.2
+        scaleZ: 15.5
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#b3e0fa'
+        properties:
+          mat: altarFloor
+          prim: disc
+      - id: sunken_altar_ring_outer
+        "y": 0.05
+        rotX: 1.571
+        scaleX: 14.57
+        scaleY: 14.57
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#7de6ff'
+        properties:
+          blend: additive
+          mat: crystal
+          prim: thinRing
+      - id: sunken_altar_ring_inner
+        "y": 0.06
+        rotX: 1.571
+        scaleX: 8.99
+        scaleY: 8.99
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#7de6ff'
+        properties:
+          blend: additive
+          mat: crystal
+          prim: thinRing
+          spinZSpeed: 0.15
+      - id: dungeon_pillar_0
+        x: 13.119
+        posZ: 5.434
+        rotY: -1.963
+        scaleY: 1.05
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: dungeon_pillar_1
+        x: 5.434
+        posZ: 13.119
+        rotY: -2.749
+        scaleY: 1.25
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: dungeon_pillar_2
+        x: -5.434
+        posZ: 13.119
+        rotY: 2.749
+        scaleY: 1.38
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: dungeon_pillar_3
+        x: -13.119
+        posZ: 5.434
+        rotY: 1.963
+        scaleY: 1.05
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: dungeon_pillar_4
+        x: -13.119
+        posZ: -5.434
+        rotY: 1.178
+        scaleY: 1.25
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: dungeon_pillar_5
+        x: -5.434
+        posZ: -13.119
+        rotY: 0.393
+        scaleY: 1.38
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: dungeon_pillar_6
+        x: 5.434
+        posZ: -13.119
+        rotY: -0.393
+        scaleY: 1.05
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+      - id: dungeon_pillar_7
+        x: 13.119
+        posZ: -5.434
+        rotY: -1.178
+        scaleY: 1.25
+        model: assets/models/world/world_pillar.glb
+        properties:
+          cullOffsetY: 2.5
+          cullRadius: 5.0
+          softShadowDist: 0.0
+          softShadowRadius: 1.15
+  - name: sky_backdrop
+    objects:
+      - id: ocean_sea
+        "y": -4
+        scaleX: 460
+        scaleZ: 460
+        mesh: cylinder
+        castShadow: "off"
+        tint: '#388fdb'
+        properties:
+          cullRadius: 500.0
+          mat: oceanBlue
+          prim: disc
+      - id: island_sky_citadel
+        groups:
+          - floating_island
+        x: -18
+        "y": 28
+        posZ: -56
+        properties:
+          bobAmp: 0.45
+          bobPhase: -2.3399999141693115
+          bobSpeed: 0.45
+          cullRadius: 46.29999923706055
+        children:
+          - id: island_sky_citadel_rock
+            rotX: -3.142
+            scaleX: 21.84
+            scaleY: 14.5
+            scaleZ: 21.84
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_sky_citadel_meadow
+            "y": 0.08
+            scaleX: 12.48
+            scaleZ: 12.48
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_sky_citadel_tree_0
+            x: 7.516
+            "y": 0.08
+            posZ: 3.178
+            scaleX: 0.72
+            scaleY: 0.72
+            scaleZ: 0.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_sky_citadel_tree_1
+            x: -3.178
+            "y": 0.08
+            posZ: 7.516
+            scaleX: 0.72
+            scaleY: 0.72
+            scaleZ: 0.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_sky_citadel_tree_2
+            x: -7.516
+            "y": 0.08
+            posZ: -3.178
+            scaleX: 0.72
+            scaleY: 0.72
+            scaleZ: 0.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_sky_citadel_tree_3
+            x: 3.178
+            "y": 0.08
+            posZ: -7.516
+            scaleX: 0.72
+            scaleY: 0.72
+            scaleZ: 0.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_sky_citadel_castle
+            "y": 0.06
+            rotY: 0.32
+            scaleX: 1.15
+            scaleY: 1.15
+            scaleZ: 1.15
+            model: assets/models/world/world_castle.glb
+            castShadow: "off"
+          - id: island_sky_citadel_waterfall
+            x: 8.64
+            "y": -16
+            posZ: 3.36
+            scaleX: 1.5
+            scaleY: 32
+            scaleZ: 0.9
+            mesh: box
+            castShadow: "off"
+            tint: '#d1f5ff'
+            properties:
+              blend: alpha
+              mat: waterfall
+              prim: box
+              waterfallToSeaY: -4.0
+          - id: island_sky_citadel_mist
+            x: 8.64
+            "y": -31.75
+            posZ: 3.36
+            scaleX: 3.4
+            scaleZ: 3.4
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#f7fbff'
+            properties:
+              blend: alpha
+              mat: cloudWhite
+              pinToSeaY: -3.75
+              prim: disc
+      - id: island_windrise
+        groups:
+          - floating_island
+        x: 26
+        "y": 26
+        posZ: -64
+        properties:
+          bobAmp: 0.45
+          bobPhase: 3.380000114440918
+          bobSpeed: 0.45
+          cullRadius: 24.360000610351562
+        children:
+          - id: island_windrise_rock
+            rotX: -3.142
+            scaleX: 11.284
+            scaleY: 12
+            scaleZ: 11.284
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_windrise_meadow
+            "y": 0.08
+            scaleX: 6.448
+            scaleZ: 6.448
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_windrise_tree_0
+            x: 3.883
+            "y": 0.08
+            posZ: 1.642
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_windrise_tree_1
+            x: -3.363
+            "y": 0.08
+            posZ: 2.542
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_windrise_tree_2
+            x: -0.52
+            "y": 0.08
+            posZ: -4.184
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+      - id: island_silverleaf
+        groups:
+          - floating_island
+        x: 42
+        "y": 16
+        posZ: -42
+        properties:
+          bobAmp: 0.45
+          bobPhase: 5.460000038146973
+          bobSpeed: 0.45
+          cullRadius: 20.34000015258789
+        children:
+          - id: island_silverleaf_rock
+            rotX: -3.142
+            scaleX: 8.736
+            scaleY: 9.5
+            scaleZ: 8.736
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_silverleaf_meadow
+            "y": 0.08
+            scaleX: 4.992
+            scaleZ: 4.992
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_silverleaf_tree_0
+            x: 3.006
+            "y": 0.08
+            posZ: 1.271
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_silverleaf_tree_1
+            x: -2.604
+            "y": 0.08
+            posZ: 1.968
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_silverleaf_tree_2
+            x: -0.402
+            "y": 0.08
+            posZ: -3.239
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+      - id: island_amber
+        groups:
+          - floating_island
+        x: -44
+        "y": 18
+        posZ: -36
+        properties:
+          bobAmp: 0.45
+          bobPhase: -5.71999979019165
+          bobSpeed: 0.45
+          cullRadius: 22.200000762939453
+        children:
+          - id: island_amber_rock
+            rotX: -3.142
+            scaleX: 10.01
+            scaleY: 10.5
+            scaleZ: 10.01
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_amber_meadow
+            "y": 0.08
+            scaleX: 5.72
+            scaleZ: 5.72
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_amber_tree_0
+            x: 3.445
+            "y": 0.08
+            posZ: 1.456
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_amber_tree_1
+            x: -2.984
+            "y": 0.08
+            posZ: 2.255
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_amber_tree_2
+            x: -0.461
+            "y": 0.08
+            posZ: -3.711
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_amber_waterfall
+            x: 3.96
+            "y": -11
+            posZ: 1.54
+            scaleX: 1.5
+            scaleY: 22
+            scaleZ: 0.9
+            mesh: box
+            castShadow: "off"
+            tint: '#d1f5ff'
+            properties:
+              blend: alpha
+              mat: waterfall
+              prim: box
+              waterfallToSeaY: -4.0
+          - id: island_amber_mist
+            x: 3.96
+            "y": -21.75
+            posZ: 1.54
+            scaleX: 3.4
+            scaleZ: 3.4
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#f7fbff'
+            properties:
+              blend: alpha
+              mat: cloudWhite
+              pinToSeaY: -3.75
+              prim: disc
+      - id: island_thunder
+        groups:
+          - floating_island
+        x: 4
+        "y": 34
+        posZ: -92
+        properties:
+          bobAmp: 0.45
+          bobPhase: 0.5199999809265137
+          bobSpeed: 0.45
+          cullRadius: 27.899999618530273
+        children:
+          - id: island_thunder_rock
+            rotX: -3.142
+            scaleX: 13.65
+            scaleY: 14
+            scaleZ: 13.65
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_thunder_meadow
+            "y": 0.08
+            scaleX: 7.8
+            scaleZ: 7.8
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_thunder_tree_0
+            x: 4.697
+            "y": 0.08
+            posZ: 1.986
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_thunder_tree_1
+            x: -4.069
+            "y": 0.08
+            posZ: 3.075
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_thunder_tree_2
+            x: -0.629
+            "y": 0.08
+            posZ: -5.061
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+      - id: island_starfall
+        groups:
+          - floating_island
+        x: -58
+        "y": 28
+        posZ: -80
+        properties:
+          bobAmp: 0.45
+          bobPhase: -7.539999961853027
+          bobSpeed: 0.45
+          cullRadius: 25.200000762939453
+        children:
+          - id: island_starfall_rock
+            rotX: -3.142
+            scaleX: 11.83
+            scaleY: 12.5
+            scaleZ: 11.83
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#7a8594'
+            properties:
+              mat: islandRock
+              prim: cone
+          - id: island_starfall_meadow
+            "y": 0.08
+            scaleX: 6.76
+            scaleZ: 6.76
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#6ec858'
+            properties:
+              mat: islandGrass
+              prim: disc
+          - id: island_starfall_tree_0
+            x: 4.071
+            "y": 0.08
+            posZ: 1.721
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_starfall_tree_1
+            x: -3.526
+            "y": 0.08
+            posZ: 2.665
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+          - id: island_starfall_tree_2
+            x: -0.545
+            "y": 0.08
+            posZ: -4.386
+            scaleX: 0.55
+            scaleY: 0.55
+            scaleZ: 0.55
+            mesh: cylinder
+            castShadow: "off"
+            tint: '#4ea854'
+            properties:
+              mat: canopyGreen
+              prim: stylizedTree
+      - id: cloud_0
+        x: -38
+        "y": 12
+        posZ: -72
+        scaleX: 13.775
+        scaleY: 7.41
+        scaleZ: 8.74
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 15.199999809265137
+          driftAmp: 1.8
+          driftPhase: -1.899999976158142
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_1
+        x: -28
+        "y": 14
+        posZ: -76
+        scaleX: 17.4
+        scaleY: 9.36
+        scaleZ: 11.04
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 19.200000762939453
+          driftAmp: 1.8
+          driftPhase: -1.399999976158142
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_2
+        x: -18
+        "y": 11
+        posZ: -74
+        scaleX: 12.325
+        scaleY: 6.63
+        scaleZ: 7.82
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 13.600000381469727
+          driftAmp: 1.8
+          driftPhase: -0.8999999761581421
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_3
+        x: 14
+        "y": 15
+        posZ: -78
+        scaleX: 16.675
+        scaleY: 8.97
+        scaleZ: 10.58
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 18.399999618530273
+          driftAmp: 1.8
+          driftPhase: 0.699999988079071
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_4
+        x: 25
+        "y": 17
+        posZ: -80
+        scaleX: 20.3
+        scaleY: 10.92
+        scaleZ: 12.88
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 22.399999618530273
+          driftAmp: 1.8
+          driftPhase: 1.25
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_5
+        x: 36
+        "y": 13
+        posZ: -74
+        scaleX: 14.21
+        scaleY: 7.644
+        scaleZ: 9.016
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 15.680000305175781
+          driftAmp: 1.8
+          driftPhase: 1.7999999523162842
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_6
+        x: 58
+        "y": 14
+        posZ: -52
+        scaleX: 15.95
+        scaleY: 8.58
+        scaleZ: 10.12
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 17.600000381469727
+          driftAmp: 1.8
+          driftPhase: 2.9000000953674316
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_7
+        x: -62
+        "y": 13
+        posZ: -54
+        scaleX: 15.225
+        scaleY: 8.19
+        scaleZ: 9.66
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 16.799999237060547
+          driftAmp: 1.8
+          driftPhase: -3.0999999046325684
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
+      - id: cloud_8
+        "y": 12
+        posZ: -108
+        scaleX: 21.75
+        scaleY: 11.7
+        scaleZ: 13.8
+        mesh: sphere
+        castShadow: "off"
+        tint: '#f7fbff'
+        properties:
+          blend: alpha
+          cullRadius: 24.0
+          driftAmp: 1.8
+          driftPhase: 0.0
+          driftSpeed: 0.08
+          mat: cloudWhite
+          prim: sphere
