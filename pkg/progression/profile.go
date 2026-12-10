@@ -135,6 +135,21 @@ type ProfileSnapshot struct {
 	LootStream        random.State             `json:"lootStream"`
 }
 
+// EquippedIDs maps the snapshot's occupied equipment slots into the fixed
+// protocol.EquipSlots array indexed by EquipmentSlotNames order.
+func (s ProfileSnapshot) EquippedIDs() [protocol.EquipSlots]string {
+	var out [protocol.EquipSlots]string
+	for _, slot := range s.Equipment.Slots {
+		for i, name := range EquipmentSlotNames {
+			if slot.Slot == name {
+				out[i] = slot.Item
+				break
+			}
+		}
+	}
+	return out
+}
+
 // Profile holds one character's mutable progression state.
 type Profile struct {
 	bundle *data.Bundle

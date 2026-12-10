@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -1793,5 +1794,83 @@ func TestAllVisibleEquipmentSlotsChange3DWearAndAssets(t *testing.T) {
 		if tc.slot != 17 && wA.paletteKey() == wB.paletteKey() {
 			t.Fatalf("slot %s (%s vs %s) collided on paletteKey()", tc.name, tc.a, tc.b)
 		}
+	}
+}
+
+func TestCharSelectMatchesEquippedWeaponAndShield(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("load data: %v", err)
+	}
+	saveDir := t.TempDir()
+	store := localProgressionStore(appOptions{saveDir: saveDir})
+	if store == nil {
+		t.Fatal("localProgressionStore returned nil")
+	}
+	prof, err := progression.NewProfile(bundle, "盾斧测试", 0)
+	if err != nil {
+		t.Fatalf("new profile: %v", err)
+	}
+	for _, itemID := range []string{"windcleaver-axe", "royal-tower-shield", "sakura-kimono", "cat-ear-band", "seraph-wings"} {
+		if _, err := prof.Bag.Add(itemID, 1); err != nil {
+			t.Fatalf("add %s: %v", itemID, err)
+		}
+		equipped := false
+		for slot := range prof.Bag.Len() {
+			if st := prof.Bag.Slot(slot); !st.Empty() && st.Item == itemID {
+				if _, err := prof.EquipBagSlot(slot); err != nil {
+					t.Fatalf("equip %s: %v", itemID, err)
+				}
+				equipped = true
+				break
+			}
+		}
+		if !equipped {
+			t.Fatalf("failed to locate %s in bag after Add", itemID)
+		}
+	}
+	snap := prof.Snapshot()
+	if err := store.Save(snap); err != nil {
+		t.Fatalf("save snapshot: %v", err)
+	}
+	if c, ok := store.(interface{ Close() error }); ok {
+		_ = c.Close()
+	}
+
+	eq := snap.EquippedIDs()
+	if eq[0] != "windcleaver-axe" || eq[17] != "royal-tower-shield" {
+		t.Fatalf("EquippedIDs() weapon=%q offhand=%q, want windcleaver-axe & royal-tower-shield", eq[0], eq[17])
+	}
+
+	var state *clientApp
+	_ = nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "lobby-gear-room",
+			showLobby:     true,
+			ephemeralSave: false,
+			saveDir:       saveDir,
+		})
+		state.entryStage.Set(entryChars)
+		return node
+	}, nsgotest.Size(1120, 680), nsgotest.NoGPU())
+
+	prev := state.previewSnapshot(time.Now())
+	if len(prev.Players) != 1 {
+		t.Fatalf("expected 1 preview player on character select, got %d", len(prev.Players))
+	}
+	p := prev.Players[0]
+	wantVis := protocol.GearVisualFromEquipped(eq, p.Class)
+	if p.GearVisual != wantVis {
+		t.Fatalf("char select GearVisual = 0x%x, want 0x%x", p.GearVisual, wantVis)
+	}
+	if !state.hasLobbyEquipped || state.lobbyEquipped != eq {
+		t.Fatalf("lobbyEquipped mismatch: has=%v got=%v want=%v", state.hasLobbyEquipped, state.lobbyEquipped, eq)
+	}
+	// Character Select with saved character (inLobbyPreview=false) must resolve identical 3D wear as in-game.
+	charSelectWear := buildWearSpecWithEquipped(p.Class, p.Appearance, p.GearVisual, &state.lobbyEquipped, false, -1)
+	if charSelectWear.weaponKind != "axe1h" || charSelectWear.offhandKind != "square" || charSelectWear.outfitModel != "sakura" || charSelectWear.headStyle != "catears" || charSelectWear.cloakStyle != "backwings" {
+		t.Fatalf("char select wear mismatch: weapon=%q offhand=%q outfit=%q head=%q cloak=%q",
+			charSelectWear.weaponKind, charSelectWear.offhandKind, charSelectWear.outfitModel, charSelectWear.headStyle, charSelectWear.cloakStyle)
 	}
 }

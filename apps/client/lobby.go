@@ -139,6 +139,20 @@ func (a *clientApp) refreshSavedCharacters() {
 	}
 	if list, err := a.localStore.List(); err == nil {
 		a.savedChars.Set(&savedCharRoster{items: list})
+		if !a.lobbyCreating.Get() && len(list) > 0 {
+			curName := strings.TrimSpace(a.lobbyName.Get())
+			matched := false
+			for _, snap := range list {
+				if snap.Name == curName {
+					a.selectSavedCharacter(snap)
+					matched = true
+					break
+				}
+			}
+			if !matched {
+				a.selectSavedCharacter(list[0])
+			}
+		}
 	}
 }
 
@@ -174,9 +188,9 @@ func (a *clientApp) createLobbyCharacter(returnToSelect bool) error {
 	a.lobbyError.Set("")
 	a.lobbyCustomizeOpen.Set(false)
 	a.lobbyCloseup.Set(false)
+	a.lobbyCreating.Set(false)
 	a.refreshSavedCharacters()
 	if returnToSelect {
-		a.lobbyCreating.Set(false)
 		a.lobbyNotice.Set(fmt.Sprintf("已创建角色「%s」", name))
 	}
 	return nil
@@ -187,6 +201,8 @@ func (a *clientApp) startNewCharacter() {
 	a.lobbyClass.Set(2)
 	a.lobbyGender.Set(0)
 	a.lobbyAppearance.Set(protocol.DefaultAppearance(2))
+	a.lobbyEquipped = [protocol.EquipSlots]string{}
+	a.hasLobbyEquipped = false
 	a.lobbyCustomizeOpen.Set(false)
 	a.lobbyCloseup.Set(false)
 	a.lobbyError.Set("")
@@ -216,6 +232,8 @@ func (a *clientApp) selectSavedCharacter(snap progression.ProfileSnapshot) {
 	} else {
 		a.lobbyAppearance.Set(protocol.DefaultAppearance(snap.Class % 3))
 	}
+	a.lobbyEquipped = snap.EquippedIDs()
+	a.hasLobbyEquipped = true
 	a.lobbyError.Set("")
 	a.lobbyNotice.Set("")
 }
@@ -257,6 +275,8 @@ func (a *clientApp) previewSnapshot(now time.Time) protocol.Snapshot {
 		ap = a.activeAppearance()
 		name = a.activeHeroName()
 		gearVis = a.activeGearVisual()
+	} else if !a.lobbyCreating.Get() && a.hasLobbyEquipped {
+		gearVis = protocol.GearVisualFromEquipped(a.lobbyEquipped, cls)
 	}
 	yaw := float32(0.08)
 	if !a.lobbyCloseup.Get() {

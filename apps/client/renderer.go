@@ -2300,7 +2300,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					eqPtr = &r.localEquipped
 				}
 			}
-			inLobbyPreview := r.sceneMode == sceneCharSelect || r.sceneMode == sceneCharCreate
+			// Character Create showcases the curated class preset, while Character Select
+			// renders the selected saved hero's actual equipped weapons, shields, and armor.
+			inLobbyPreview := r.sceneMode == sceneCharCreate || (r.sceneMode == sceneCharSelect && !r.hasLocalEquipped)
 			wear := buildWearSpecWithEquipped(p.Class, p.Appearance, p.GearVisual, eqPtr, inLobbyPreview, presetIdx)
 			usedVRM := r.appendVRMCharacterDraws(
 				dev, animState, worldMat,

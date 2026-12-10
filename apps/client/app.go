@@ -149,6 +149,8 @@ type clientApp struct {
 	lobbyClass         *core.Signal[uint8]
 	lobbyGender        *core.Signal[uint8]
 	lobbyAppearance    *core.Signal[protocol.Appearance]
+	lobbyEquipped      [protocol.EquipSlots]string
+	hasLobbyEquipped   bool
 	lobbyCustomizeOpen *core.Signal[bool]
 	lobbyCloseup       *core.Signal[bool]
 	lobbyCreating      *core.Signal[bool]
@@ -382,6 +384,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	startClass := opts.classIdx % 3
 	startGender := opts.gender % 2
 	startAp := protocol.DefaultAppearance(startClass)
+	var startEquipped [protocol.EquipSlots]string
+	hasStartEquipped := false
 	if opts.appearance != nil {
 		startAp = opts.appearance.Normalize()
 	} else if opts.showLobby && len(savedList) > 0 {
@@ -394,6 +398,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		} else {
 			startAp = protocol.DefaultAppearance(startClass)
 		}
+		startEquipped = latest.EquippedIDs()
+		hasStartEquipped = true
 	}
 
 	clsDef := bundle.ClassByIndex(startClass)
@@ -427,6 +433,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lobbyClass:         core.NewSignal(cx, startClass),
 		lobbyGender:        core.NewSignal(cx, startGender),
 		lobbyAppearance:    core.NewSignal(cx, startAp),
+		lobbyEquipped:      startEquipped,
+		hasLobbyEquipped:   hasStartEquipped,
 		lobbyCustomizeOpen: core.NewSignal(cx, false),
 		lobbyCloseup:       core.NewSignal(cx, opts.lobbyCloseup),
 		lobbyCreating:      core.NewSignal(cx, len(savedList) == 0),
@@ -1770,6 +1778,12 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 							} else {
 								a.renderer.sceneMode = sceneCharSelect
 							}
+						}
+						if !a.lobbyCreating.Get() && a.hasLobbyEquipped {
+							a.renderer.localEquipped = a.lobbyEquipped
+							a.renderer.hasLocalEquipped = true
+						} else {
+							a.renderer.hasLocalEquipped = false
 						}
 						preview := a.previewSnapshot(now)
 						dist := float32(3.55)
