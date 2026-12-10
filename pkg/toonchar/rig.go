@@ -37,14 +37,74 @@ type RigBundle struct {
 	RestWorld   []math3d.Mat4
 }
 
+// WeaponStance selects the upper-body holding, carry, and combat posture for the
+// character's equipped main-hand weapon across World, Lobby, and Paperdoll views.
+type WeaponStance uint8
+
+const (
+	WeaponStanceUnarmed  WeaponStance = iota // relaxed unarmed mocap idle & run
+	WeaponStanceOneHand                      // knight sword, frost blade, 1h battleaxe
+	WeaponStanceTwoHand                      // astral greatsword, paladin warhammer
+	WeaponStanceStaff                        // upright arcane/cleric tall staff
+	WeaponStanceWand                         // nimble elevated caster wand
+	WeaponStanceDagger                       // low-center agile rogue/assassin guard
+	WeaponStanceBow                          // side-angled recurve bow archer stance
+	WeaponStanceCrossbow                     // leveled forward hand-crossbow aim stance
+)
+
+// OffhandStance selects the left-arm carrying posture for shields and spellbooks.
+type OffhandStance uint8
+
+const (
+	OffhandStanceNone     OffhandStance = iota // use main-hand stance's left-arm pose
+	OffhandStanceShield                        // raised front-left shield guard
+	OffhandStanceGrimoire                      // elevated front-left palm presenting spellbook/catalyst
+)
+
+// WeaponStanceForKind maps a wardrobe weapon model key to its upper-body WeaponStance.
+func WeaponStanceForKind(kind string) WeaponStance {
+	switch kind {
+	case "":
+		return WeaponStanceUnarmed
+	case "astral", "hammer":
+		return WeaponStanceTwoHand
+	case "staff":
+		return WeaponStanceStaff
+	case "wand":
+		return WeaponStanceWand
+	case "dagger":
+		return WeaponStanceDagger
+	case "bow":
+		return WeaponStanceBow
+	case "handbow":
+		return WeaponStanceCrossbow
+	default:
+		return WeaponStanceOneHand
+	}
+}
+
+// OffhandStanceForKind maps a wardrobe offhand model key to its left-arm OffhandStance.
+func OffhandStanceForKind(kind string) OffhandStance {
+	switch kind {
+	case "":
+		return OffhandStanceNone
+	case "grimoire", "codex", "book", "orb":
+		return OffhandStanceGrimoire
+	default:
+		return OffhandStanceShield
+	}
+}
+
 // AnimState describes the per-frame locomotion and combat animation inputs.
 type AnimState struct {
-	Speed    float32 // smoothed horizontal movement speed in m/s
-	YawVel   float32 // angular turn velocity in rad/s (drives hair/skirt whip)
-	Airborne bool    // mid-air jump / gliding state
-	Casting  bool
-	Down     bool
-	Time     float32 // monotonic elapsed seconds
+	Speed    float32       // smoothed horizontal movement speed in m/s
+	YawVel   float32       // angular turn velocity in rad/s (drives hair/skirt whip)
+	Airborne bool          // mid-air jump / gliding state
+	Casting  bool          // active combat skill / attack trigger
+	Down     bool          // defeated / incapacitated state
+	Time     float32       // monotonic elapsed seconds
+	Weapon   WeaponStance  // equipped main-hand weapon posture
+	Offhand  OffhandStance // equipped offhand shield/grimoire posture
 }
 
 // Animator evaluates poses layered with anim3d.SpringBones for optional -avatar GLBs.

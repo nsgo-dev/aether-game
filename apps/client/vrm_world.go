@@ -1202,6 +1202,8 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	if anim.vrmAnim == nil {
 		anim.vrmAnim = toonchar.NewVRMAnimator(r.vrmRig)
 	}
+	st.Weapon = toonchar.WeaponStanceForKind(wear.weaponKind)
+	st.Offhand = toonchar.OffhandStanceForKind(wear.offhandKind)
 	joints := anim.vrmAnim.Update(dt, worldMat, st)
 	if err := anim.palette.Update(dev, joints); err != nil {
 		return false

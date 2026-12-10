@@ -341,6 +341,106 @@ func TestVRMMocapLibraryAndSpringBones(t *testing.T) {
 	}
 }
 
+func TestVRMWeaponAndOffhandStancesProduceDistinctPoses(t *testing.T) {
+	rawVRM, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Skipf("embedded VRM not found: %v", err)
+	}
+	vrm, err := toonchar.LoadVRMAvatarBytes(rawVRM)
+	if err != nil {
+		t.Fatalf("LoadVRMAvatarBytes: %v", err)
+	}
+	rawMocap, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatalf("read vrm_mocap.bin: %v", err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(rawMocap)
+	if err != nil {
+		t.Fatalf("LoadVRMMocapBytes: %v", err)
+	}
+
+	evalStance := func(w toonchar.WeaponStance, off toonchar.OffhandStance, casting bool) []math3d.Mat4 {
+		anim := toonchar.NewVRMAnimator(vrm.Rig)
+		anim.SetMocap(lib)
+		st := toonchar.AnimState{Time: 0.25, Weapon: w, Offhand: off, Casting: casting}
+		if casting {
+			var mats []math3d.Mat4
+			for range 18 {
+				mats = anim.Update(time.Second/60, math3d.Mat4Identity(), st)
+				st.Time += 1.0 / 60.0
+			}
+			return append([]math3d.Mat4(nil), mats...)
+		}
+		return append([]math3d.Mat4(nil), anim.Update(0, math3d.Mat4Identity(), st)...)
+	}
+
+	stances := []struct {
+		name   string
+		stance toonchar.WeaponStance
+	}{
+		{"unarmed", toonchar.WeaponStanceUnarmed},
+		{"onehand", toonchar.WeaponStanceOneHand},
+		{"twohand", toonchar.WeaponStanceTwoHand},
+		{"staff", toonchar.WeaponStanceStaff},
+		{"wand", toonchar.WeaponStanceWand},
+		{"dagger", toonchar.WeaponStanceDagger},
+		{"bow", toonchar.WeaponStanceBow},
+		{"crossbow", toonchar.WeaponStanceCrossbow},
+	}
+
+	poses := make([][]math3d.Mat4, len(stances))
+	for i, tc := range stances {
+		poses[i] = evalStance(tc.stance, toonchar.OffhandStanceNone, false)
+	}
+	// Every pair of weapon stances must produce a meaningfully distinct upper-body/right-hand pose.
+	for i := 0; i < len(stances); i++ {
+		for j := i + 1; j < len(stances); j++ {
+			diff := matDiff(poses[i][toonchar.VRMRightHand], poses[j][toonchar.VRMRightHand]) +
+				matDiff(poses[i][toonchar.VRMChest], poses[j][toonchar.VRMChest])
+			if diff < 0.08 {
+				t.Fatalf("stances %q and %q too similar (rightHand+chest diff=%.4f)", stances[i].name, stances[j].name, diff)
+			}
+		}
+	}
+
+	// Offhand shield and grimoire must each produce distinct left-hand postures vs no offhand.
+	bareLeft := evalStance(toonchar.WeaponStanceOneHand, toonchar.OffhandStanceNone, false)[toonchar.VRMLeftHand]
+	shieldLeft := evalStance(toonchar.WeaponStanceOneHand, toonchar.OffhandStanceShield, false)[toonchar.VRMLeftHand]
+	grimLeft := evalStance(toonchar.WeaponStanceStaff, toonchar.OffhandStanceGrimoire, false)[toonchar.VRMLeftHand]
+	if matDiff(bareLeft, shieldLeft) < 0.10 {
+		t.Fatalf("expected shield offhand stance to visibly raise left hand (diff=%.4f)", matDiff(bareLeft, shieldLeft))
+	}
+	if matDiff(shieldLeft, grimLeft) < 0.08 {
+		t.Fatalf("expected grimoire offhand stance to differ from shield stance (diff=%.4f)", matDiff(shieldLeft, grimLeft))
+	}
+
+	// Combat casting/attack must differentiate melee (attack clip) vs staff (cast clip) vs bow (aim draw).
+	meleeHit := evalStance(toonchar.WeaponStanceOneHand, toonchar.OffhandStanceNone, true)
+	staffCast := evalStance(toonchar.WeaponStanceStaff, toonchar.OffhandStanceNone, true)
+	bowAim := evalStance(toonchar.WeaponStanceBow, toonchar.OffhandStanceNone, true)
+	if matDiff(meleeHit[toonchar.VRMRightHand], staffCast[toonchar.VRMRightHand]) < 0.15 {
+		t.Fatalf("expected melee attack pose to differ from staff cast pose")
+	}
+	if matDiff(staffCast[toonchar.VRMRightHand], bowAim[toonchar.VRMRightHand]) < 0.15 {
+		t.Fatalf("expected bow aim pose to differ from staff cast pose")
+	}
+
+	// Live weapon swap must smoothly interpolate across frames without snapping.
+	anim := toonchar.NewVRMAnimator(vrm.Rig)
+	anim.SetMocap(lib)
+	p0 := append([]math3d.Mat4(nil), anim.Update(0, math3d.Mat4Identity(), toonchar.AnimState{Weapon: toonchar.WeaponStanceOneHand})...)
+	p1 := append([]math3d.Mat4(nil), anim.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Weapon: toonchar.WeaponStanceTwoHand})...)
+	var pEnd []math3d.Mat4
+	for range 30 {
+		pEnd = append([]math3d.Mat4(nil), anim.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Weapon: toonchar.WeaponStanceTwoHand})...)
+	}
+	step1 := matDiff(p0[toonchar.VRMRightHand], p1[toonchar.VRMRightHand])
+	total := matDiff(p0[toonchar.VRMRightHand], pEnd[toonchar.VRMRightHand])
+	if step1 <= 0 || step1 >= total*0.6 {
+		t.Fatalf("expected smooth weapon stance blend (step1=%.4f total=%.4f)", step1, total)
+	}
+}
+
 func matDiff(a, b math3d.Mat4) float64 {
 	var sum float64
 	for i := range 16 {

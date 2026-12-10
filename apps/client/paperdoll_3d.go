@@ -490,7 +490,11 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	} else {
 		vrmScale := bodyScale * 1.04
 		vrmWorld := math3d.Scale(math3d.Vec3{X: vrmScale, Y: vrmScale, Z: vrmScale})
-		joints := r.vrmAnim.Update(dt, vrmWorld, toonchar.AnimState{Time: elapsedSec})
+		joints := r.vrmAnim.Update(dt, vrmWorld, toonchar.AnimState{
+			Time:    elapsedSec,
+			Weapon:  toonchar.WeaponStanceForKind(wear.weaponKind),
+			Offhand: toonchar.OffhandStanceForKind(wear.offhandKind),
+		})
 		if err := r.vrmPalette.Update(dev, joints); err != nil {
 			return err
 		}

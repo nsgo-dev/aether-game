@@ -575,6 +575,11 @@ type VRMAnimator struct {
 	downBlend float32
 	downTime  float32
 
+	// Smoothly blended upper-body weapon & offhand stance offsets (bones VRMSpine..VRMRightHand).
+	stanceInit  bool
+	stancePre   [12]math3d.Quat
+	stancePost  [12]math3d.Quat
+
 	// Secondary damped spring chains for 3-segment hair and 4-flap skirt.
 	hairSpring  [3]spring2D
 	skirtSpring [4]spring2D
@@ -695,11 +700,24 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 			jumpPose := a.mocap.Clips["jump"].SampleTime(a.idleTime)
 			pose = blendMocapFrames(pose, jumpPose, a.airBlend)
 		}
-		if a.castBlend > 0.005 && a.mocap.Clips["cast"] != nil {
-			castPose := a.mocap.Clips["cast"].SampleTime(a.castTime)
-			// Blend upper body + arms cleanly into Spell_Simple_Shoot while keeping legs moving if running!
-			for b := VRMSpine; b <= VRMRightHand; b++ {
-				pose.Rots[b] = quatSlerpShortest(pose.Rots[b], castPose.Rots[b], a.castBlend)
+		// Layer weapon & offhand upper-body stance before combat overrides so idle and
+		// running carry distinct silhouettes per weapon without disturbing footwork.
+		stanceMask := (1 - a.downBlend) * (1 - a.airBlend*0.65)
+		if st.Weapon == WeaponStanceBow || st.Weapon == WeaponStanceCrossbow {
+			a.applyWeaponStance(&pose, st.Weapon, st.Offhand, a.moveBlend, a.castBlend, stanceMask, dtSec)
+		} else {
+			a.applyWeaponStance(&pose, st.Weapon, st.Offhand, a.moveBlend, 0, stanceMask*(1-a.castBlend*0.85), dtSec)
+		}
+		if a.castBlend > 0.005 {
+			combatClip := a.mocap.Clips["cast"]
+			if (st.Weapon == WeaponStanceOneHand || st.Weapon == WeaponStanceTwoHand || st.Weapon == WeaponStanceDagger) && a.mocap.Clips["attack"] != nil {
+				combatClip = a.mocap.Clips["attack"]
+			}
+			if combatClip != nil && st.Weapon != WeaponStanceBow && st.Weapon != WeaponStanceCrossbow {
+				combatPose := combatClip.SampleTime(a.castTime)
+				for b := VRMSpine; b <= VRMRightHand; b++ {
+					pose.Rots[b] = quatSlerpShortest(pose.Rots[b], combatPose.Rots[b], a.castBlend)
+				}
 			}
 		}
 		if a.downBlend > 0.005 && a.mocap.Clips["death"] != nil {
@@ -786,4 +804,180 @@ func (a *VRMAnimator) JointWorld(idx int) math3d.Mat4 {
 		return math3d.Mat4Identity()
 	}
 	return a.worldBuf[idx]
+}
+
+// stanceAxisQ composes a quaternion from explicit character/bone-space X, Y, Z rotations (radians).
+func stanceAxisQ(rx, ry, rz float32) math3d.Quat {
+	q := math3d.QuatIdentity()
+	if ry != 0 {
+		q = q.Mul(math3d.QuatFromAxisAngle(math3d.Vec3{Y: 1}, ry))
+	}
+	if rx != 0 {
+		q = q.Mul(math3d.QuatFromAxisAngle(math3d.Vec3{X: 1}, rx))
+	}
+	if rz != 0 {
+		q = q.Mul(math3d.QuatFromAxisAngle(math3d.Vec3{Z: 1}, rz))
+	}
+	return q.Norm()
+}
+
+// applyWeaponStance smoothly blends upper-body weapon & offhand stance offsets onto
+// bones VRMSpine..VRMRightHand (indices 1..11) so each weapon class has a distinct
+// silhouette in idle, running, and ranged aiming without disturbing mocap footwork.
+func (a *VRMAnimator) applyWeaponStance(
+	pose *VRMMocapFrame,
+	weapon WeaponStance,
+	offhand OffhandStance,
+	moveBlend float32,
+	aimBlend float32,
+	weight float32,
+	dtSec float32,
+) {
+	var targetPre [12]math3d.Quat
+	var targetPost [12]math3d.Quat
+	for i := range 12 {
+		targetPre[i] = math3d.QuatIdentity()
+		targetPost[i] = math3d.QuatIdentity()
+	}
+	setPre := func(bone int, rx, ry, rz float32) {
+		targetPre[bone-VRMSpine] = stanceAxisQ(rx, ry, rz)
+	}
+	setPost := func(bone int, rx, ry, rz float32) {
+		targetPost[bone-VRMSpine] = stanceAxisQ(rx, ry, rz)
+	}
+
+	// Dampen torso twist slightly when running so the hero looks forward down the path.
+	idleW := 1 - moveBlend*0.65
+	runW := moveBlend
+
+	switch weapon {
+	case WeaponStanceUnarmed:
+		// Keep pure unarmed mocap idle & run.
+
+	case WeaponStanceOneHand:
+		// Crisp knight sword / battleaxe guard: angled torso, right arm bent forward-outward
+		// presenting the blade clearly ahead of the skirt; sweeps back-outward while running.
+		setPre(VRMChest, 0.03*idleW, 0.14*idleW, 0)
+		setPre(VRMHead, -0.02*idleW, -0.12*idleW, 0)
+		setPre(VRMRightUpperArm, -0.18*idleW+0.26*runW, 0.10*idleW, -0.18-0.10*runW)
+		setPost(VRMRightLowerArm, 0.08*idleW, 0.56*idleW+0.20*runW, 0)
+		setPost(VRMRightHand, -0.06, -0.14*idleW, 0.08)
+		setPre(VRMLeftUpperArm, -0.10*idleW, 0, 0.10*idleW)
+		setPost(VRMLeftLowerArm, 0, -0.26*idleW, 0)
+
+	case WeaponStanceTwoHand:
+		// Heroic anime heavy greatsword / warhammer stance: strong angled torso, right arm
+		// held wide and outward-low with commanding grip so the massive blade/hammer sweeps
+		// clearly outside the skirt & fully visible; trails further back while running.
+		setPre(VRMSpine, 0.04*idleW, 0.10*idleW, 0)
+		setPre(VRMChest, 0.03*idleW, 0.22*idleW, -0.04*idleW)
+		setPre(VRMHead, -0.04*idleW, -0.26*idleW, 0.03*idleW)
+		setPre(VRMRightUpperArm, 0.16*idleW+0.36*runW, -0.10*idleW, -0.34-0.12*runW)
+		setPost(VRMRightLowerArm, -0.10*idleW, 0.28*idleW+0.14*runW, 0)
+		setPost(VRMRightHand, 0.06*idleW, -0.18*idleW, -0.20*idleW)
+		setPre(VRMLeftUpperArm, -0.34*idleW, 0, 0.26*idleW)
+		setPost(VRMLeftLowerArm, 0, -0.58*idleW, 0)
+
+	case WeaponStanceStaff:
+		// Poised spellcaster / cleric upright staff stance: right arm extended forward-outward
+		// with counter-rolled wrist so the tall staff stands straight vertical (slightly outward)
+		// cleanly clear of hair, shoulder, and dress.
+		setPre(VRMChest, -0.02*idleW, -0.10*idleW, 0)
+		setPre(VRMHead, 0.02*idleW, 0.08*idleW, 0)
+		setPre(VRMRightUpperArm, -0.32*idleW-0.16*runW, 0.04*idleW, -0.32-0.06*runW)
+		setPost(VRMRightLowerArm, 0, 0.72*idleW+0.44*runW, 0)
+		setPost(VRMRightHand, 0, -0.44*idleW-0.22*runW, 0.52)
+		setPre(VRMLeftUpperArm, -0.14*idleW, 0, 0.10*idleW)
+		setPost(VRMLeftLowerArm, 0, -0.44*idleW, 0)
+
+	case WeaponStanceWand:
+		// Nimble arcane wand poise: right forearm elevated gracefully at chest height with
+		// outward clearance and a flicked wrist presenting the glowing crystal wand forward.
+		setPre(VRMChest, 0, -0.08*idleW, 0)
+		setPre(VRMHead, 0, 0.07*idleW, 0)
+		setPre(VRMRightUpperArm, -0.36*idleW-0.18*runW, 0.06*idleW, -0.28-0.06*runW)
+		setPost(VRMRightLowerArm, -0.08*idleW, 0.92*idleW+0.42*runW, 0)
+		setPost(VRMRightHand, 0.08*idleW, -0.24*idleW, -0.10*idleW)
+		setPre(VRMLeftUpperArm, -0.18*idleW, 0, 0.14*idleW)
+		setPost(VRMLeftLowerArm, 0, -0.52*idleW, 0)
+
+	case WeaponStanceDagger:
+		// Agile low-center rogue/assassin guard: sharply twisted torso, right arm held back
+		// and outward clear of the skirt hem, left arm raised forward in a defensive counter-guard.
+		setPre(VRMSpine, 0.07*idleW, 0.12*idleW, 0)
+		setPre(VRMChest, 0.05*idleW, 0.22*idleW, 0)
+		setPre(VRMHead, -0.09*idleW, -0.28*idleW, 0)
+		setPre(VRMRightUpperArm, 0.14*idleW+0.28*runW, 0, -0.34-0.10*runW)
+		setPost(VRMRightLowerArm, 0.06*idleW, 0.52*idleW+0.30*runW, 0)
+		setPost(VRMRightHand, -0.08, -0.16*idleW, -0.16)
+		setPre(VRMLeftUpperArm, -0.46*idleW, 0, 0.26*idleW)
+		setPost(VRMLeftLowerArm, 0, -0.92*idleW, 0)
+
+	case WeaponStanceBow:
+		// Side-angled recurve bow archer stance: torso turned sideways with head forward,
+		// right arm extending the tall bow cleanly outside the shoulder/hair, left hand poised at chest.
+		draw := aimBlend
+		setPre(VRMSpine, 0.02*idleW, 0.12*idleW+0.14*draw, 0)
+		setPre(VRMChest, 0.02*idleW, 0.22*idleW+0.18*draw, 0)
+		setPre(VRMHead, -0.02*idleW, -0.30*idleW-0.28*draw, 0)
+		setPre(VRMRightUpperArm, -0.52*idleW-0.24*runW-0.52*draw, 0.12*idleW, -0.38-0.18*draw)
+		setPost(VRMRightLowerArm, 0, 0.22*idleW+0.24*runW-0.18*draw, 0)
+		setPost(VRMRightHand, 0, -0.24*idleW-0.14*draw, -0.10)
+		setPre(VRMLeftUpperArm, -0.44*idleW-0.36*draw, 0, 0.24*idleW+0.24*draw)
+		setPost(VRMLeftLowerArm, 0, -1.10*idleW-0.42*draw, 0)
+
+	case WeaponStanceCrossbow:
+		// Leveled ranger hand-crossbow aim stance: right arm raised at mid-chest/hip level
+		// pointing the gilded crossbow straight ahead clear of the face and shoulder.
+		aim := aimBlend
+		setPre(VRMChest, 0.02*idleW, 0.18*idleW+0.10*aim, 0)
+		setPre(VRMHead, -0.02*idleW, -0.15*idleW-0.08*aim, 0)
+		setPre(VRMRightUpperArm, -0.32*idleW-0.20*runW-0.42*aim, 0.06*idleW, -0.26-0.08*aim)
+		setPost(VRMRightLowerArm, 0, 0.48*idleW+0.28*runW-0.14*aim, 0)
+		setPost(VRMRightHand, 0, -0.10*idleW-0.10*aim, -0.08)
+		setPre(VRMLeftUpperArm, -0.22*idleW-0.18*aim, 0, 0.16*idleW)
+		setPost(VRMLeftLowerArm, 0, -0.52*idleW-0.22*aim, 0)
+	}
+
+	// Offhand stance overrides only the left arm so shields and grimoires compose cleanly
+	// with any main-hand weapon (sword+shield, axe+tower shield, staff+grimoire, etc.).
+	switch offhand {
+	case OffhandStanceShield:
+		setPre(VRMLeftUpperArm, -0.34*idleW-0.16*runW, -0.08*idleW, 0.22+0.06*runW)
+		setPost(VRMLeftLowerArm, 0.10*idleW, -0.78*idleW-0.36*runW, 0)
+		setPost(VRMLeftHand, -0.10*idleW, 0.16*idleW, -0.08*idleW)
+	case OffhandStanceGrimoire:
+		setPre(VRMLeftUpperArm, -0.32*idleW-0.14*runW, -0.06*idleW, 0.24+0.04*runW)
+		setPost(VRMLeftLowerArm, -0.16*idleW, -0.94*idleW-0.36*runW, 0)
+		setPost(VRMLeftHand, 0.14*idleW, 0.24*idleW, -0.10*idleW)
+	}
+
+	// Smoothly slerp cached stance offsets so live weapon swaps glide naturally, while
+	// snapping immediately on first frame (or dt == 0 in unit tests / initial paperdoll open).
+	if !a.stanceInit || dtSec <= 0 {
+		a.stancePre = targetPre
+		a.stancePost = targetPost
+		a.stanceInit = true
+	} else {
+		rate := clamp01(dtSec * 12)
+		for i := range 12 {
+			a.stancePre[i] = quatSlerpShortest(a.stancePre[i], targetPre[i], rate)
+			a.stancePost[i] = quatSlerpShortest(a.stancePost[i], targetPost[i], rate)
+		}
+	}
+
+	if weight <= 0.001 {
+		return
+	}
+	ident := math3d.QuatIdentity()
+	for i := range 12 {
+		bone := VRMSpine + i
+		pre := a.stancePre[i]
+		post := a.stancePost[i]
+		if weight < 0.999 {
+			pre = quatSlerpShortest(ident, pre, weight)
+			post = quatSlerpShortest(ident, post, weight)
+		}
+		pose.Rots[bone] = pre.Mul(pose.Rots[bone]).Mul(post).Norm()
+	}
 }

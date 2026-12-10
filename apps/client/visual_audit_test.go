@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
@@ -1060,4 +1062,154 @@ func TestCapturePartySystemAudit(t *testing.T) {
 	waitFrames(8)
 	savePNG(app, "04_party_dungeon_launch")
 	t.Log("captured 04_party_dungeon_launch.png")
+}
+
+func TestCaptureWeaponStancesAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_STANCE_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_STANCE_AUDIT_DIR to capture per-weapon 3D stance screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	saveDir := t.TempDir()
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	store := localProgressionStore(appOptions{saveDir: saveDir})
+	prof, err := progression.NewProfile(bundle, "星澜", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	testItems := []string{
+		"skyward-blade",
+		"astral-greatsword",
+		"celestial-staff",
+		"starlight-wand",
+		"windcleaver-axe",
+		"silverwing-crossbow",
+		"gleam-handbow",
+		"royal-tower-shield",
+		"aether-grimoire",
+	}
+	for _, id := range testItems {
+		if _, err := prof.Bag.Add(id, 1); err != nil {
+			t.Fatalf("Bag.Add %s: %v", id, err)
+		}
+	}
+	if err := store.Save(prof.Snapshot()); err != nil {
+		t.Fatalf("store.Save: %v", err)
+	}
+	if closer, ok := store.(interface{ Close() error }); ok {
+		_ = closer.Close()
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:       "stance-audit-room",
+			name:       "星澜",
+			classIdx:   0,
+			fillBots:   false,
+			startInHub: true,
+			saveDir:    saveDir,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(18 * time.Millisecond)
+		}
+	}
+	deadline := time.Now().Add(8 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if app.Exists("id:hud-player-frame") && state.profileSig.Get() != nil {
+			break
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitFrames(4)
+
+	// Open Character Window (C) to showcase crisp close-up 3D Paperdoll poses.
+	app.Press("id:dock-char")
+	waitFrames(6)
+
+	equipByID := func(itemID string) {
+		p := state.profileSig.Get()
+		if p == nil {
+			return
+		}
+		for _, bi := range p.Bag {
+			if bi.ItemID == itemID {
+				_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEquipBagSlot, Arg: bi.Slot})
+				return
+			}
+		}
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	// 1. Starter Dagger (agile rogue stance)
+	waitFrames(10)
+	savePNG("01_stance_dagger")
+
+	// 2. Unarmed (relaxed natural stance)
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdUnequipSlot, Arg: 0})
+	waitFrames(12)
+	savePNG("02_stance_unarmed")
+
+	// 3. One-Hand Sword + Tower Shield (knight guard)
+	equipByID("skyward-blade")
+	waitFrames(4)
+	equipByID("royal-tower-shield")
+	waitFrames(12)
+	savePNG("03_stance_sword_shield")
+
+	// 4. Two-Hand Astral Greatsword (heavy heroic stance, no offhand)
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdUnequipSlot, Arg: 17})
+	waitFrames(4)
+	equipByID("astral-greatsword")
+	waitFrames(12)
+	savePNG("04_stance_greatsword")
+
+	// 5. Tall Staff + Open Grimoire (upright mage stance)
+	equipByID("celestial-staff")
+	waitFrames(4)
+	equipByID("aether-grimoire")
+	waitFrames(12)
+	savePNG("05_stance_staff_grimoire")
+
+	// 6. Silverwing Recurve Bow (archer side stance, no offhand)
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdUnequipSlot, Arg: 17})
+	waitFrames(4)
+	equipByID("silverwing-crossbow")
+	waitFrames(12)
+	savePNG("06_stance_bow")
+
+	// 7. Gleam Hand Crossbow (leveled ranger aim stance)
+	equipByID("gleam-handbow")
+	waitFrames(12)
+	savePNG("07_stance_crossbow")
+
+	// 8. Windcleaver Battleaxe + Tower Shield
+	equipByID("windcleaver-axe")
+	waitFrames(4)
+	equipByID("royal-tower-shield")
+	waitFrames(12)
+	savePNG("08_stance_axe_shield")
 }
