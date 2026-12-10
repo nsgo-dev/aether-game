@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/particles"
@@ -107,8 +108,8 @@ func TestParticleSystemCombatAndLevelUpAutoPrune(t *testing.T) {
 	}
 	ps.SpawnLevelUpPos(0, 0, 0)
 
-	if len(ps.oneShots) != len(events)+1 {
-		t.Fatalf("expected %d one-shot emitters, got %d", len(events)+1, len(ps.oneShots))
+	if len(ps.oneShots) < len(events)+1 {
+		t.Fatalf("expected at least %d one-shot emitters (including caster muzzle flashes), got %d", len(events)+1, len(ps.oneShots))
 	}
 
 	ps.StepAndUpload(nil, 50*time.Millisecond, protocol.ZoneDungeon, 0, focus, right, up, false)
@@ -160,5 +161,163 @@ func TestParticleSystemWorldAmbientZoneSwitchAndVFXOff(t *testing.T) {
 	ps.StepAndUpload(nil, 50*time.Millisecond, protocol.ZoneHub, 0, hubFocus, right, up, true)
 	if ps.addCount != 0 || ps.alphaCount != 0 {
 		t.Fatalf("vfxOff=true: expected 0 particles, got add=%d alpha=%d", ps.addCount, ps.alphaCount)
+	}
+}
+
+func TestParticleSystemActionsPotionsWeaponAndProgression(t *testing.T) {
+	ps, err := newParticleSystem3D(nil, nil, nil, 0, 0)
+	if err != nil {
+		t.Fatalf("newParticleSystem3D: %v", err)
+	}
+	right := math3d.Vec3{X: 1}
+	up := math3d.Vec3{Y: 1}
+	peer := netplay.PeerID(7)
+	pos := math3d.Vec3{}
+
+	// Initial grounded state
+	ps.UpdatePeer(peer, pos, 0, 0, 0, 0, 0, nil)
+	ps.UpdatePeerWeaponEnchant(peer, protocol.GearWeaponAstralBlade, 5)
+
+	// Trigger Dash -> Jump -> Airborne peak -> Landing -> Down -> Revive
+	ps.UpdatePeer(peer, pos, 0, 0, 9.0, protocol.PlayerFlagDashing, 0, nil)
+	if len(ps.oneShots) == 0 {
+		t.Fatalf("expected dash burst one-shot")
+	}
+	ps.oneShots = ps.oneShots[:0]
+	ps.UpdatePeer(peer, math3d.Vec3{Y: 1.8}, 0, 0, 3.0, protocol.PlayerFlagAirborne, 0, nil)
+	if len(ps.oneShots) == 0 {
+		t.Fatalf("expected jump takeoff dust burst")
+	}
+	ps.oneShots = ps.oneShots[:0]
+	ps.UpdatePeer(peer, math3d.Vec3{Y: 0}, 0, 0, 0, 0, 0, nil)
+	if len(ps.oneShots) == 0 {
+		t.Fatalf("expected landing impact dust burst")
+	}
+	ps.oneShots = ps.oneShots[:0]
+	ps.UpdatePeer(peer, pos, 0, 0, 0, protocol.PlayerFlagDown, 0, nil)
+	ps.UpdatePeer(peer, pos, 0, 0, 0, 0, 0, nil)
+	if len(ps.oneShots) == 0 {
+		t.Fatalf("expected revive pillar burst")
+	}
+
+	// Potions, Enhancement, Celebration, Teleport, StackResolve & ranged muzzle flash
+	ps.SpawnPotionBurst(0, 0, 0, false)
+	ps.SpawnPotionBurst(0, 0, 0, true)
+	ps.SpawnEnhanceBurst(0, 0, 0)
+	ps.SpawnCelebrationBurst(0, 0, 0)
+	ps.SpawnTeleportWarpPos(0, 0, 0)
+	ps.SpawnVictoryFireworks(0, -6, 0, 0, 0)
+	ps.SpawnCombatEvent(protocol.CombatEvent{
+		Kind: protocol.EventStackResolve, ToX: 0, ToZ: -4, Label: "Tidal Stack",
+	})
+	before := len(ps.oneShots)
+	ps.SpawnCombatEvent(protocol.CombatEvent{
+		Kind: protocol.EventCastHit, FromX: 0, FromZ: 0, ToX: 6, ToZ: 0, Label: "Frost Lance",
+	})
+	if len(ps.oneShots) < before+2 {
+		t.Fatalf("expected both ranged caster muzzle flash and target impact burst")
+	}
+
+	for range 10 {
+		ps.StepAndUpload(nil, 50*time.Millisecond, protocol.ZoneHub, 0, pos, right, up, false)
+	}
+	if ps.addCount == 0 {
+		t.Fatalf("expected active weapon/action/progression particles")
+	}
+}
+
+func TestParticleSystemBossTelegraphAndMonsters(t *testing.T) {
+	ps, err := newParticleSystem3D(nil, nil, nil, 0, 0)
+	if err != nil {
+		t.Fatalf("newParticleSystem3D: %v", err)
+	}
+	ps.setupAmbient([3]float32{0, 0, 0}, nil, nil)
+	right := math3d.Vec3{X: 1}
+	up := math3d.Vec3{Y: 1}
+	focus := math3d.Vec3{}
+
+	boss := protocol.BossSnapshot{
+		HP:                500,
+		MaxHP:             1000,
+		X:                 0,
+		Z:                 -6,
+		CastName:          "Abyssal Maelstrom",
+		Flags:             protocol.BossFlagInterruptible | protocol.BossFlagShielded | protocol.BossFlagExposed,
+		TelegraphKind:     protocol.TelegraphAvoid,
+		TelegraphX:        1,
+		TelegraphZ:        -3,
+		TelegraphRadius:   4.2,
+		TelegraphProgress: 0.7,
+	}
+	ps.UpdateBossAndTelegraph(protocol.ZoneDungeon, 1, boss)
+
+	adds := []protocol.AddSnapshot{
+		{EntityID: 101, Kind: 1, Element: protocol.ElementPyro, HP: 100, MaxHP: 100, X: 2, Z: -2},
+		{EntityID: 102, Kind: 3, Element: protocol.ElementElectro, HP: 100, MaxHP: 100, X: -2, Z: -2},
+		{EntityID: 103, Kind: 4, Element: protocol.ElementCryo, HP: 200, MaxHP: 200, X: 0, Z: -4},
+	}
+	ps.UpdateAdds(adds, focus)
+	for range 10 {
+		ps.StepAndUpload(nil, 50*time.Millisecond, protocol.ZoneDungeon, 1, focus, right, up, false)
+	}
+	if ps.addCount == 0 {
+		t.Fatalf("expected Boss, Telegraph, and Monster aura particles")
+	}
+
+	// Killing add 101 should spawn an elemental death shatter burst.
+	ps.oneShots = ps.oneShots[:0]
+	ps.UpdateAdds(adds[1:], focus)
+	if len(ps.oneShots) == 0 {
+		t.Fatalf("expected monster death shatter burst when add 101 was slain")
+	}
+}
+
+func TestParticleSystemLandmarksAtmosphereAndPedestal(t *testing.T) {
+	ps, err := newParticleSystem3D(nil, nil, nil, 0, 0)
+	if err != nil {
+		t.Fatalf("newParticleSystem3D: %v", err)
+	}
+	ps.setupAmbient([3]float32{0, 0, 0}, nil, nil)
+	ps.setupWorldLandmarks(worldLandmarkAnchors{
+		ruinsY:        0,
+		lanterns:      []math3d.Vec3{{X: 14, Y: 2.8, Z: 0}},
+		frostCrystals: []math3d.Vec3{{X: -140, Y: 27, Z: -145}},
+		windCurrentY:  make([]float32, len(world.WindCurrents)),
+		waypointY:     make([]float32, len(world.Waypoints)),
+		oculiY:        make([]float32, len(world.Oculi)),
+		chestY:        make([]float32, len(world.Chests)),
+	})
+	right := math3d.Vec3{X: 1}
+	up := math3d.Vec3{Y: 1}
+
+	// Initial masks, then flip waypoint/oculus/chest bits to verify instant discovery bursts!
+	ps.UpdateWorldMasks(0, 0, 0)
+	ps.oneShots = ps.oneShots[:0]
+	ps.UpdateWorldMasks(1, 1, 1)
+	if len(ps.oneShots) < 3 {
+		t.Fatalf("expected 3 discovery bursts (waypoint + oculus + chest), got %d", len(ps.oneShots))
+	}
+
+	// Weather atmosphere: Clear biome motes, Snow flurries, and Storm lightning burst.
+	ps.UpdateAtmosphere(protocol.ZoneHub, world.BiomeWindrise, weatherBlend{activeSkyKind: WeatherClear}, math3d.Vec3{})
+	for range 10 {
+		ps.StepAndUpload(nil, 50*time.Millisecond, protocol.ZoneHub, 0, math3d.Vec3{}, right, up, false)
+	}
+	if ps.addCount == 0 {
+		t.Fatalf("expected Hub landmark + biome atmosphere particles")
+	}
+
+	ps.oneShots = ps.oneShots[:0]
+	ps.UpdateAtmosphere(protocol.ZoneHub, world.BiomeDragonfrost, weatherBlend{activeSkyKind: WeatherStorm, stormFlash: 0.9}, math3d.Vec3{})
+	if len(ps.oneShots) == 0 {
+		t.Fatalf("expected storm lightning flash electric burst")
+	}
+
+	// Character Select / Create Showcase Pedestal mode.
+	for range 10 {
+		ps.StepAndUploadPedestalOnly(nil, 50*time.Millisecond, math3d.Vec3{}, right, up, false)
+	}
+	if ps.addCount == 0 {
+		t.Fatalf("expected showcase pedestal sparkles in char select mode")
 	}
 }

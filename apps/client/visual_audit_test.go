@@ -10,6 +10,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -1696,9 +1697,10 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 		return p != nil && isMountUnlockedMask(p.UnlockedMounts, 5)
 	}, "unlocking mounts")
 
-	// Frame Hub fountain (Z=-3.8), lit plaza torches, and hero with a fresh Level-Up sparkle pillar.
-	state.camDist = 7.4
-	state.camPitch = 0.22
+	// 1. Frame Hub fountain, lit torches, Blacksmith Forge embers, Quest Crystal, Plaza Lanterns,
+	// Windrise dandelion motes, live elemental Slimes, and a Celebration/Level-Up burst.
+	state.camDist = 8.2
+	state.camPitch = 0.24
 	state.camYaw = 0.35
 	stepFrames(16)
 	heroX, heroY, heroZ := float32(0), float32(0), float32(0)
@@ -1708,44 +1710,60 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 			break
 		}
 	}
-	state.renderer.particles.SpawnLevelUpPos(heroX, heroY, heroZ)
-	stepFrames(6)
-	savePNG("01_hub_ambient_levelup")
+	state.renderer.particles.SpawnCelebrationBurst(heroX, heroY, heroZ)
+	stepFrames(5)
+	savePNG("01_hub_landmarks_lanterns_forge")
 
-	// Turn hero for crisp 3/4 side-front view of mounts in motion.
-	state.camDist = 5.2
+	// 2. Hero Dash wind-burst + HP/MP Potion spirals + Weapon Enchant shimmer.
+	state.camDist = 4.8
+	state.camPitch = 0.16
+	state.camYaw = 0.25
+	state.renderer.localWeaponEnhance = 5
+	state.renderer.particles.UpdatePeerWeaponEnchant(state.session.PeerID(), protocol.GearWeaponAstralBlade, 5)
+	state.renderer.particles.SpawnDashBurst(math3d.Vec3{X: heroX, Y: heroY, Z: heroZ}, 0.8)
+	state.renderer.particles.SpawnPotionBurst(heroX, heroY, heroZ, false)
+	state.renderer.particles.SpawnPotionBurst(heroX+0.4, heroY, heroZ, true)
+	stepFrames(5)
+	savePNG("02_hero_dash_potion_enchant")
+
+	// 3. Snowy weather flurries + Frostmane Alpha Wolf glacial mist & ice crystal trail.
+	state.weather.SetManual(WeatherSnow)
+	state.weather.snapTo(WeatherSnow)
+	state.camDist = 5.4
 	state.camPitch = 0.18
 	state.camYaw = 1.05
 	stepFrames(3)
 	state.camYaw = 0.0
-
-	driveMount := func(id uint8, speed float32, name string) {
-		state.summonMountCmd(id)
-		waitFor(func() bool {
-			return state.hud.Get().mountedID == id
-		}, "summoning "+name)
-		peerID := state.session.PeerID()
-		for range 14 {
-			if pa, ok := state.renderer.peerAnims[peerID]; ok {
-				pa.smoothSpeed = speed
-				pa.lastSimMoveSec = float32(time.Since(state.renderer.startTime).Seconds()) + 2.0
-			}
-			app.Advance(time.Second / 30)
-			time.Sleep(14 * time.Millisecond)
+	state.summonMountCmd(2)
+	waitFor(func() bool {
+		return state.hud.Get().mountedID == 2
+	}, "summoning Frostmane Wolf")
+	peerID := state.session.PeerID()
+	for range 14 {
+		if pa, ok := state.renderer.peerAnims[peerID]; ok {
+			pa.smoothSpeed = 10.2
+			pa.lastSimMoveSec = float32(time.Since(state.renderer.startTime).Seconds()) + 2.0
 		}
-		savePNG(name)
+		app.Advance(time.Second / 30)
+		time.Sleep(14 * time.Millisecond)
 	}
+	savePNG("03_mounts_wolf_snow_flurry")
+	state.weather.SetManual(WeatherClear)
+	state.weather.snapTo(WeatherClear)
 
-	driveMount(1, 9.8, "02_mount_steed_dust_burst")
-	driveMount(5, 11.2, "03_mount_phoenix_embers")
-	driveMount(4, 10.5, "04_mount_sword_vfx")
+	// 4. Character Select Showcase Pedestal rising golden-violet rune sparkles.
+	state.renderer.sceneMode = sceneCharSelect
+	stepFrames(14)
+	savePNG("04_char_select_pedestal")
+	state.renderer.sceneMode = sceneWorld
 
-	// Enter Dungeon Wing 0 and trigger live combat SkillBurst + CritHit + Heal particles!
+	// 5. Enter Dungeon Wing 0: Boss ambient/casting aura + Floor Telegraph warning embers +
+	// SkillBurst + StackResolve + Crit + Heal + Monster death shatter!
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
 	waitFor(func() bool {
 		return state.hasSnap && state.lastSnap.Zone == protocol.ZoneDungeon
 	}, "entering dungeon")
-	state.camDist = 8.5
+	state.camDist = 8.8
 	state.camPitch = 0.32
 	state.camYaw = 0.25
 	stepFrames(10)
@@ -1753,20 +1771,28 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 	if state.lastSnap.Boss.MaxHP > 0 {
 		bossX, bossZ = state.lastSnap.Boss.X, state.lastSnap.Boss.Z
 	}
-	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
-		Kind: protocol.EventSkillBurst, ToX: bossX, ToZ: bossZ, Label: "Astral Nova",
+	hx, hy, hz, _ := state.localHeroPos()
+	state.renderer.particles.UpdateBossAndTelegraph(protocol.ZoneDungeon, 0, protocol.BossSnapshot{
+		HP: 500, MaxHP: 1000, X: bossX, Z: bossZ,
+		CastName: "Abyssal Maelstrom",
+		Flags: protocol.BossFlagInterruptible | protocol.BossFlagShielded,
+		TelegraphKind: protocol.TelegraphAvoid, TelegraphX: hx, TelegraphZ: hz - 1.5, TelegraphRadius: 3.4, TelegraphProgress: 0.8,
 	})
 	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
-		Kind: protocol.EventCritHit, ToX: bossX + 0.8, ToZ: bossZ + 0.6, Label: "Pyro Bolt",
+		Kind: protocol.EventSkillBurst, FromX: hx, FromZ: hz, ToX: bossX, ToZ: bossZ, Label: "Astral Nova",
 	})
-	for _, pl := range state.lastSnap.Players {
-		if pl.PeerID == state.session.PeerID() {
-			state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
-				Kind: protocol.EventHeal, ToX: pl.X, ToZ: pl.Z, Label: "Sanctuary",
-			})
-			break
-		}
-	}
-	stepFrames(3)
-	savePNG("05_dungeon_combat_burst")
+	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
+		Kind: protocol.EventStackResolve, ToX: hx + 1.8, ToZ: hz - 1.0, Label: "Tidal Stack",
+	})
+	state.renderer.particles.SpawnMonsterDeathBurst(math3d.Vec3{X: hx - 2.0, Y: 1.0, Z: hz - 1.5}, protocol.ElementPyro)
+	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
+		Kind: protocol.EventHeal, ToX: hx, ToZ: hz, Label: "Sanctuary",
+	})
+	stepFrames(4)
+	savePNG("05_dungeon_boss_telegraph_combat")
+
+	// 6. Boss Victory Celebration Fireworks!
+	state.renderer.particles.SpawnVictoryFireworks(bossX, bossZ, hx, hy, hz)
+	stepFrames(5)
+	savePNG("06_dungeon_victory_fireworks")
 }

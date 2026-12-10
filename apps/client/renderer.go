@@ -133,8 +133,9 @@ type toonRenderer struct {
 	vrmWardrobeMats  map[uint64]*vrmWardrobeMatSet
 	sceneMode        sceneViewMode
 	activePresetIdx  int
-	localEquipped    [protocol.EquipSlots]string
-	hasLocalEquipped bool
+	localEquipped      [protocol.EquipSlots]string
+	hasLocalEquipped   bool
+	localWeaponEnhance uint8
 	animeRampTex     *render3d.GPUTexture
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
@@ -242,10 +243,12 @@ type toonRenderer struct {
 	envDraws           []toonchar.EnvDraw
 	charDraws          []toonchar.Draw
 	shadowCasters      []shadowCaster
-	hubStaticProps     []staticProp
-	hubFountainProps   []staticProp
-	hubTorchAnchors    []math3d.Vec3
-	hubSakuraAnchors   []math3d.Vec3
+	hubStaticProps         []staticProp
+	hubFountainProps       []staticProp
+	hubTorchAnchors        []math3d.Vec3
+	hubSakuraAnchors       []math3d.Vec3
+	hubLanternAnchors      []math3d.Vec3
+	hubFrostCrystalAnchors []math3d.Vec3
 	dungeonStaticProps [3][]staticProp
 	dungeonCanopyProps []staticProp
 	hubBackdrop        []sceneBackdropNode
@@ -834,6 +837,15 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return fmt.Errorf("particle system: %w", err)
 	}
 	particleSys.setupAmbient(r.portalY, r.hubTorchAnchors, r.hubSakuraAnchors)
+	particleSys.setupWorldLandmarks(worldLandmarkAnchors{
+		ruinsY:        r.ruinsY,
+		lanterns:      r.hubLanternAnchors,
+		frostCrystals: r.hubFrostCrystalAnchors,
+		windCurrentY:  r.windCurrentY,
+		waypointY:     r.waypointY,
+		oculiY:        r.oculiY,
+		chestY:        r.chestY,
+	})
 	r.particles = particleSys
 	r.hubStaticProps = bakeStaticProps(cx, dev, r.hubStaticProps, cpuMeshes, "aether.hub.batch")
 	r.hubFountainProps = bakeStaticProps(cx, dev, r.hubFountainProps, cpuMeshes, "aether.fountain.batch")
@@ -1864,6 +1876,11 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.addSoftShadow(p.X, groundY, p.Z, shadowRadius)
 		if r.particles != nil {
 			r.particles.UpdatePeer(p.PeerID, math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}, groundY, p.Yaw, speed, p.Flags, p.MountID, p.Buffs)
+			var enh uint8
+			if p.PeerID == localPeer {
+				enh = r.localWeaponEnhance
+			}
+			r.particles.UpdatePeerWeaponEnchant(p.PeerID, p.GearVisual&protocol.GearVisWeaponMask, enh)
 		}
 		animInput := toonchar.AnimState{
 			Speed:     speed,
@@ -2128,12 +2145,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.appendWeatherParticles(focus, camYaw, elapsedSec, snap.Zone == protocol.ZoneHub)
 	}
 
-	// Step and upload GPU-instanced 3D particles (mounts, locomotion, buffs, combat bursts, ambient world).
-	hideParticles := r.vfxOff || lobbyPreview || isCleanVista
-	if r.particles != nil && hasBasis {
-		r.particles.StepAndUpload(dev, dt, snap.Zone, snap.EncounterIndex, focus, camBasis.Right, camBasis.Up, hideParticles)
-	}
-
 	// Dynamic weather-driven atmosphere (smoothly interpolated sun, fog, sky, and lightning flash).
 	wb := r.weather
 	if !r.hasWeather {
@@ -2155,6 +2166,26 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			charAmbIntensity: p.charAmbIntensity,
 			shadowStrength:   p.shadowStrength,
 			skyClearColor:    p.skyClearColor,
+		}
+	}
+
+	// Step and upload GPU-instanced 3D particles (mounts, locomotion, dash/jump/potion,
+	// weapon enchants, buffs, combat bursts, Boss/Telegraph, monsters, world landmarks,
+	// biome/weather atmosphere, and Character Select/Create showcase pedestal).
+	isPedestalMode := mode == sceneCharSelect || mode == sceneCharCreate
+	hideWorldParticles := r.vfxOff || lobbyPreview || isCleanVista
+	showParticles := (!hideWorldParticles || (isPedestalMode && !r.vfxOff)) && r.particles != nil
+	if r.particles != nil && hasBasis {
+		if isPedestalMode {
+			r.particles.StepAndUploadPedestalOnly(dev, dt, heroPos, camBasis.Right, camBasis.Up, r.vfxOff)
+		} else {
+			if !hideWorldParticles {
+				r.particles.UpdateWorldMasks(waypointMask, oculiMask, chestMask)
+				r.particles.UpdateBossAndTelegraph(snap.Zone, snap.EncounterIndex, snap.Boss)
+				r.particles.UpdateAdds(snap.Adds, focus)
+				r.particles.UpdateAtmosphere(snap.Zone, world.BiomeAt(focus.X, focus.Z).ID, wb, focus)
+			}
+			r.particles.StepAndUpload(dev, dt, snap.Zone, snap.EncounterIndex, focus, camBasis.Right, camBasis.Up, hideWorldParticles)
 		}
 	}
 	flash := wb.stormFlash
@@ -2309,7 +2340,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		pass.End()
 		return err
 	}
-	if !hideParticles && r.particles != nil {
+	if showParticles {
 		r.particles.DrawAlpha(pass, r.camera.BindGroup())
 	}
 	// 5. Additive luminous glow pass: wind motes, delicate astrolabe halos, energy slashes, magic VFX + 3D ribbon trails + GPU particles.
@@ -2321,7 +2352,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if hasTrails {
 			r.trailPipe.Draw(pass, r.camera.BindGroup())
 		}
-		if !hideParticles && r.particles != nil {
+		if showParticles {
 			r.particles.DrawAdditive(pass, r.camera.BindGroup())
 		}
 	}

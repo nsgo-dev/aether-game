@@ -6,6 +6,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -352,6 +353,13 @@ func (r *toonRenderer) appendStaticSceneLayer(dst *[]staticProp, animatedDst *[]
 							mat := r.resolveSceneMat(scenePropString(o.Properties, "mat"))
 							addProp(makeStaticProp(wp.X, wp.Y+cullOffY, wp.Z, cullRad, maxDist, mesh, mat, xf, blend, castShadow))
 						}
+						if collectHubAnchors {
+							if strings.HasPrefix(o.ID, "plaza_lantern_orb_") || o.ID == "emerald_pier_lantern_orb" {
+								r.hubLanternAnchors = append(r.hubLanternAnchors, wp)
+							} else if strings.HasPrefix(o.ID, "dragonfrost_crystal_") {
+								r.hubFrostCrystalAnchors = append(r.hubFrostCrystalAnchors, math3d.Vec3{X: wp.X, Y: wp.Y + 1.8, Z: wp.Z})
+							}
+						}
 					}
 					if sr, ok := scenePropFloat(o.Properties, "softShadowRadius", 0); ok && sr > 0 {
 						sd, _ := scenePropFloat(o.Properties, "softShadowDist", 75)
@@ -397,6 +405,8 @@ func (r *toonRenderer) loadWorldScenes() error {
 	var hubBackdrop []sceneBackdropNode
 	r.hubTorchAnchors = r.hubTorchAnchors[:0]
 	r.hubSakuraAnchors = r.hubSakuraAnchors[:0]
+	r.hubLanternAnchors = r.hubLanternAnchors[:0]
+	r.hubFrostCrystalAnchors = r.hubFrostCrystalAnchors[:0]
 	r.appendStaticSceneLayer(&hubStatic, &hubBackdrop, hubDoc, "architecture", true)
 	r.appendStaticSceneLayer(&hubStatic, &hubBackdrop, hubDoc, "foliage", true)
 	r.appendStaticSceneLayer(&hubFountain, nil, hubDoc, "fountain", true)

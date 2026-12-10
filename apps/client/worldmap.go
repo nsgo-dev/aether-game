@@ -214,6 +214,9 @@ func (a *clientApp) worldMapModal() core.Node {
 			OnPress: func(core.PressEvent) {
 				if a.session != nil {
 					_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: uint8(idx)})
+					if a.renderer.particles != nil && !a.renderer.vfxOff {
+						a.renderer.particles.SpawnTeleportWarpPos(wp.X, 0, wp.Z)
+					}
 					a.worldMapOpen.Set(false)
 				}
 			},
@@ -665,6 +668,9 @@ func (a *clientApp) handleWorldMapClick(sx, sy float32) {
 		if math.Hypot(float64(sx-wx), float64(sy-wy)) <= 16.0 {
 			if a.session != nil {
 				_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: uint8(i)})
+				if a.renderer.particles != nil && !a.renderer.vfxOff {
+					a.renderer.particles.SpawnTeleportWarpPos(wp.X, 0, wp.Z)
+				}
 				a.worldMapOpen.Set(false)
 			}
 			return

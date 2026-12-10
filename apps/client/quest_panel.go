@@ -74,6 +74,11 @@ func (a *clientApp) checkAchievements() {
 			a.phaseBannerText = fmt.Sprintf("成就达成 · %s (+%d 点)", it.title, it.points)
 			a.phaseBannerUntil = time.Now().Add(3000 * time.Millisecond)
 			a.appendLocalSystemChat(fmt.Sprintf("成就达成：【%s】(+%d 成就点)", it.title, it.points))
+			if a.renderer.particles != nil && !a.renderer.vfxOff {
+				if hx, hy, hz, ok := a.localHeroPos(); ok {
+					a.renderer.particles.SpawnCelebrationBurst(hx, hy, hz)
+				}
+			}
 		}
 	}
 	if a.achVer != nil {

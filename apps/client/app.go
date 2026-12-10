@@ -931,10 +931,20 @@ func (a *clientApp) step() {
 	if a.actions.JustPressed("use_hp") || a.pendingUseHP {
 		flags |= protocol.InputFlagUseHP
 		a.pendingUseHP = false
+		if a.renderer.particles != nil && !a.renderer.vfxOff {
+			if hx, hy, hz, ok := a.localHeroPos(); ok {
+				a.renderer.particles.SpawnPotionBurst(hx, hy, hz, false)
+			}
+		}
 	}
 	if a.actions.JustPressed("use_mp") || a.pendingUseMP {
 		flags |= protocol.InputFlagUseMP
 		a.pendingUseMP = false
+		if a.renderer.particles != nil && !a.renderer.vfxOff {
+			if hx, hy, hz, ok := a.localHeroPos(); ok {
+				a.renderer.particles.SpawnPotionBurst(hx, hy, hz, true)
+			}
+		}
 	}
 	if a.actions.JustPressed("bag") {
 		a.bagOpen.Set(!a.bagOpen.Get())
@@ -1029,12 +1039,58 @@ func (a *clientApp) step() {
 	a.finishStep()
 }
 
+func (a *clientApp) localHeroPos() (float32, float32, float32, bool) {
+	if !a.hasSnap || a.session == nil {
+		return 0, 0, 0, false
+	}
+	localPeer := a.session.PeerID()
+	for _, pl := range a.lastSnap.Players {
+		if pl.PeerID == localPeer {
+			return pl.X, pl.Y, pl.Z, true
+		}
+	}
+	return 0, 0, 0, false
+}
+
 func (a *clientApp) finishStep() {
 	now := time.Now()
 	a.pruneVFX(now)
 	a.pruneFloatingTexts(now)
 
 	if prof, ok := a.session.Profile(); ok {
+		a.renderer.localWeaponEnhance = prof.Enhance[0]
+		if a.hasLastProfile && a.renderer.particles != nil && !a.renderer.vfxOff {
+			if hx, hy, hz, hasPos := a.localHeroPos(); hasPos {
+				// Equipment enhancement forging sparks.
+				for i := range prof.Enhance {
+					if prof.Enhance[i] > a.lastProfile.Enhance[i] {
+						a.renderer.particles.SpawnEnhanceBurst(hx, hy, hz)
+						break
+					}
+				}
+				// Newly unlocked mount or newly completed quest celebration burst.
+				if prof.UnlockedMounts&^a.lastProfile.UnlockedMounts != 0 {
+					a.renderer.particles.SpawnCelebrationBurst(hx, hy, hz)
+				} else {
+					for _, qv := range prof.Quests {
+						if !qv.Completed {
+							continue
+						}
+						wasDone := false
+						for _, oldQ := range a.lastProfile.Quests {
+							if oldQ.Title == qv.Title && oldQ.Completed {
+								wasDone = true
+								break
+							}
+						}
+						if !wasDone {
+							a.renderer.particles.SpawnCelebrationBurst(hx, hy, hz)
+							break
+						}
+					}
+				}
+			}
+		}
 		if !a.hasLastProfile || !profilesEqual(&a.lastProfile, &prof) {
 			a.lastProfile = cloneProfile(prof)
 			a.hasLastProfile = true
@@ -1094,8 +1150,14 @@ func (a *clientApp) finishStep() {
 		}
 		a.ingestEvents(snap.Events, now)
 		if int(snap.Zone) != a.lastBGMZone {
+			prevZone := a.lastBGMZone
 			a.lastBGMZone = int(snap.Zone)
 			a.sfx.SetZoneBGM(snap.Zone == protocol.ZoneDungeon)
+			if prevZone >= 0 && a.renderer.particles != nil && !a.renderer.vfxOff {
+				if hx, hy, hz, ok := a.localHeroPos(); ok {
+					a.renderer.particles.SpawnTeleportWarpPos(hx, hy, hz)
+				}
+			}
 		}
 		ms := buildMinimapSnapshot(snap, a.session.PeerID(), a.allyTarget, a.camYaw)
 		minimapUrgent := !a.hasLastMinimap || a.lastMinimap.zone != ms.zone || a.lastMinimap.encounterIdx != ms.encounterIdx
@@ -1118,6 +1180,10 @@ func (a *clientApp) finishStep() {
 			a.achBossKills++
 			a.crystals.Set(a.crystals.Get() + 40)
 			a.appendLocalSystemChat("副本首领击败！额外奖励星辉结晶 ×40")
+			if a.renderer.particles != nil && !a.renderer.vfxOff {
+				hx, hy, hz, _ := a.localHeroPos()
+				a.renderer.particles.SpawnVictoryFireworks(snap.Boss.X, snap.Boss.Z, hx, hy, hz)
+			}
 			a.checkAchievements()
 		} else if snap.EncounterState != protocol.EncounterVictory {
 			a.prevVictory = false
