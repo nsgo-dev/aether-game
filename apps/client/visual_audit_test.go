@@ -2118,3 +2118,86 @@ func TestCaptureItemSystemAudit(t *testing.T) {
 	stepFrames(8)
 	savePNG("04_item_warehouse_sorted_with_bound_gear")
 }
+
+func TestCaptureMovementSystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_MOVE_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_MOVE_AUDIT_DIR to capture live movement system visual audit screenshots")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "move-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		for range n {
+			app.Advance(time.Second / 30)
+			time.Sleep(14 * time.Millisecond)
+		}
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil
+	}, "initial hub sync")
+
+	// 1. Toggle Walk mode & open Quick-Teleport Popover showing all 4 continent destinations!
+	app.Press("id:move-toggle-walk")
+	stepFrames(4)
+	app.Press("id:move-open-teleport")
+	stepFrames(6)
+	savePNG("01_move_hud_and_teleport_popover")
+
+	// 2. Fast-Travel straight to Emerald Pond (翡翠湖泳滩) -> live Swimming pose, water ripples & splash particles!
+	app.Press("id:teleport-ft-1")
+	stepFrames(14)
+	savePNG("02_move_swimming_emerald_lake")
+
+	// 3. Toggle Free 3D Wing Flight (飞行 G) -> soaring above lake with luminous wings & wind motes!
+	app.Press("id:move-toggle-fly")
+	stepFrames(12)
+	savePNG("03_move_free_flight_wings")
+
+	// 4. Teleport back to Sanctuary Plaza + Summon Mount (圣殿战驹) -> mounted locomotion capsule!
+	app.Press("id:move-open-teleport")
+	stepFrames(4)
+	app.Press("id:teleport-ft-0")
+	stepFrames(10)
+	app.Press("id:hud-mount-btn")
+	stepFrames(12)
+	savePNG("04_move_teleport_sanctuary_and_mount")
+}

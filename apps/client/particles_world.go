@@ -1526,3 +1526,59 @@ func (ps *particleSystem3D) SpawnVictoryFireworks(bossX, bossZ, heroX, heroY, he
 	})
 	ps.addOneShot(em, true, 88)
 }
+
+// SpawnSwimSplash emits crisp turquoise water droplets around a swimming character.
+func (ps *particleSystem3D) SpawnSwimSplash(x, y, z float32) {
+	em := particles.NewEmitter3D(particles.Emitter3DConfig{
+		Position:     math3d.Vec3{X: x, Y: y + 0.52, Z: z},
+		Direction:    math3d.Vec3{Y: 1},
+		Shape:        particles.Ring3D(0.55),
+		Blend:        particles.BlendAdditive,
+		MaxParticles: 16,
+		LifetimeMin:  360 * time.Millisecond,
+		LifetimeMax:  680 * time.Millisecond,
+		SpeedMin:     0.8,
+		SpeedMax:     2.2,
+		Spread:       1.1,
+		Gravity:      math3d.Vec3{Y: -4.6},
+		SizeMin:      0.07,
+		SizeMax:      0.16,
+		SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.7}, {T: 0.35, Value: 1.0}, {T: 1, Value: 0.0}},
+		ColorCurve: particles.ColorCurve{
+			{T: 0.0, Color: core.RGBA(0xffffff, 0.90)},
+			{T: 0.45, Color: core.RGBA(0x67e8f9, 0.78)},
+			{T: 1.0, Color: core.RGBA(0x0284c7, 0.0)},
+		},
+		Seed: ps.allocSeed(),
+	})
+	ps.addOneShot(em, true, 8)
+}
+
+// SpawnFlightWindMotes emits golden-cyan celestial wind streaks behind a flying character.
+func (ps *particleSystem3D) SpawnFlightWindMotes(x, y, z float32) {
+	em := particles.NewEmitter3D(particles.Emitter3DConfig{
+		Position:      math3d.Vec3{X: x, Y: y + 1.15, Z: z},
+		Direction:     math3d.Vec3{Y: -0.25},
+		Shape:         particles.Ring3D(0.95),
+		Billboard:     particles.BillboardStretched,
+		StretchFactor: 0.08,
+		Blend:         particles.BlendAdditive,
+		MaxParticles:  18,
+		LifetimeMin:   380 * time.Millisecond,
+		LifetimeMax:   740 * time.Millisecond,
+		SpeedMin:      1.0,
+		SpeedMax:      2.8,
+		Spread:        0.9,
+		Drag:          1.2,
+		SizeMin:       0.06,
+		SizeMax:       0.14,
+		SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.6}, {T: 0.3, Value: 1.0}, {T: 1, Value: 0.0}},
+		ColorCurve: particles.ColorCurve{
+			{T: 0.0, Color: core.RGBA(0xffffff, 0.92)},
+			{T: 0.40, Color: core.RGBA(0xfef08a, 0.85)},
+			{T: 1.0, Color: core.RGBA(0x38bdf8, 0.0)},
+		},
+		Seed: ps.allocSeed(),
+	})
+	ps.addOneShot(em, true, 10)
+}

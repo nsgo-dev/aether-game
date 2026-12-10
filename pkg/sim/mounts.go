@@ -48,6 +48,17 @@ func (w *World) mountPlayer(p *playerState, mountID uint8) {
 	}
 	p.mountedID = m.ID
 	p.gliding = false
+	if m.IsHover && p.swimming {
+		p.swimming = false
+		p.y += 0.75
+	} else if !m.IsHover && p.swimming {
+		p.mountedID = 0
+		w.markProfileDirty(p.peerID, "深水中无法召唤地面坐骑，请游回岸边或使用飞行坐骑")
+		return
+	}
+	if !m.IsHover {
+		p.flying = false
+	}
 	p.caster.Cancel()
 	w.markProfileDirty(p.peerID, fmt.Sprintf("Summoned mount: %s (+%d%% speed)", m.Name, m.SpeedPct))
 	w.emitEvent(protocol.CombatEvent{

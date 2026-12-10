@@ -18,6 +18,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/gameloop"
 	"github.com/nsgo-dev/game/pkg/dialogue"
 	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/base"
@@ -124,6 +125,8 @@ type hudViewModel struct {
 	cursed            bool
 	gliding           bool
 	mountedID         uint8
+	moveMode          uint8
+	altitude          float32
 	playerBuffs       []protocol.BuffView
 	bossBuffs         []protocol.BuffView
 }
@@ -231,6 +234,9 @@ type clientApp struct {
 	lfgRoleHeal      *core.Signal[bool]
 	lfgRoleDPS       *core.Signal[bool]
 	mountOpen        *core.Signal[bool]
+	walkMode         *core.Signal[bool]
+	autoRun          *core.Signal[bool]
+	teleportOpen     *core.Signal[bool]
 	mountSelected    *core.Signal[uint8]
 	victoryDismissed *core.Signal[bool]
 	settingsOpen    *core.Signal[bool]
@@ -329,6 +335,9 @@ type clientApp struct {
 	pendingUseHP    bool
 	pendingUseMP    bool
 
+	lastHeroX      float32
+	lastHeroZ      float32
+	hasLastHeroPos bool
 	lastSnap       protocol.Snapshot
 	hasSnap        bool
 	lastProfile    protocol.ProfileUpdate
@@ -403,6 +412,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("mount", input.KeyCode("KeyZ"), input.Key("z"))
 	actions.Bind("interact", input.Key("e"))
 	actions.Bind("pickup_loot", input.Key("f"))
+	actions.Bind("toggle_fly", input.Key("g"))
+	actions.Bind("toggle_autorun", input.Key("r"))
+	actions.Bind("toggle_walk", input.Key("/"))
+	actions.Bind("descend", input.Key("x"))
+	actions.Bind("open_teleport", input.Key("t"))
 	actions.Bind("jump", input.Key("space"))
 	actions.Bind("dash", input.Key("shift"))
 	actions.Bind("use_hp", input.Key("q"))
@@ -530,6 +544,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lfgRoleHeal:      core.NewSignal(cx, false),
 		lfgRoleDPS:       core.NewSignal(cx, true),
 		mountOpen:        core.NewSignal(cx, false),
+		walkMode:         core.NewSignal(cx, false),
+		autoRun:          core.NewSignal(cx, false),
+		teleportOpen:     core.NewSignal(cx, false),
 		mountSelected:    core.NewSignal(cx, uint8(1)),
 		victoryDismissed: core.NewSignal(cx, false),
 		settingsOpen:    core.NewSignal(cx, false),
@@ -723,6 +740,7 @@ func (a *clientApp) closeAllModals() {
 	a.auctionOpen.Set(false)
 	a.lfgOpen.Set(false)
 	a.mountOpen.Set(false)
+	a.teleportOpen.Set(false)
 	a.settingsOpen.Set(false)
 	a.weatherMenuOpen.Set(false)
 	a.hoveredItem.Set(itemHoverTarget{})
@@ -908,6 +926,13 @@ func (a *clientApp) step() {
 
 	rawX := float32(a.actions.Axis("move_x"))
 	rawZ := float32(a.actions.Axis("move_z"))
+	if rawZ != 0 {
+		if a.autoRun.Get() {
+			a.autoRun.Set(false)
+		}
+	} else if a.autoRun.Get() {
+		rawZ = -1
+	}
 	if dlg := a.dlgState.Get(); dlg != nil && dlg.open {
 		rawX, rawZ = 0, 0
 	}
@@ -943,11 +968,17 @@ func (a *clientApp) step() {
 		flags |= protocol.InputFlagRestart
 		a.pendingRestart = false
 	}
-	if a.actions.JustPressed("jump") {
+	if a.actions.Pressed("jump") || a.actions.JustPressed("jump") {
 		flags |= protocol.InputFlagJump
 	}
-	if a.actions.JustPressed("dash") {
+	if a.actions.Pressed("dash") || a.actions.JustPressed("dash") {
 		flags |= protocol.InputFlagDash
+	}
+	if a.walkMode.Get() {
+		flags |= protocol.InputFlagWalk
+	}
+	if a.actions.Pressed("descend") {
+		flags |= protocol.InputFlagDescend
 	}
 	if a.actions.JustPressed("use_hp") || a.pendingUseHP {
 		flags |= protocol.InputFlagUseHP
@@ -1036,6 +1067,20 @@ func (a *clientApp) step() {
 	}
 	if a.actions.JustPressed("pickup_loot") && a.session != nil {
 		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+	}
+	if a.actions.JustPressed("toggle_fly") && a.session != nil {
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActToggleFly})
+	}
+	if a.actions.JustPressed("toggle_autorun") {
+		a.autoRun.Set(!a.autoRun.Get())
+	}
+	if a.actions.JustPressed("toggle_walk") {
+		a.walkMode.Set(!a.walkMode.Get())
+	}
+	if a.actions.JustPressed("open_teleport") {
+		open := !a.teleportOpen.Get()
+		a.closeAllModals()
+		a.teleportOpen.Set(open)
 	}
 	if a.actions.JustPressed("auto_equip") {
 		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
@@ -1614,6 +1659,8 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.cursed != b.cursed ||
 		a.gliding != b.gliding ||
 		a.mountedID != b.mountedID ||
+		a.moveMode != b.moveMode ||
+		int(a.altitude) != int(b.altitude) ||
 		len(a.partyMembers) != len(b.partyMembers) ||
 		len(a.playerBuffs) != len(b.playerBuffs) ||
 		len(a.bossBuffs) != len(b.bossBuffs) {
@@ -1941,6 +1988,22 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.cursed = p.Flags&protocol.PlayerFlagCursed != 0
 			vm.gliding = p.Flags&protocol.PlayerFlagGliding != 0
 			vm.mountedID = p.MountID
+			vm.moveMode = p.MoveMode
+			if snap.Zone == protocol.ZoneHub {
+				gY := world.GroundHeight(a.renderer.terrain, p.X, p.Z)
+				if alt := p.Y - gY; alt > 0.2 {
+					vm.altitude = alt
+				}
+			}
+			// Detect instant teleportation (>15m jump in one frame) and trigger 3D warp arrival particles!
+			if a.hasLastHeroPos && math.Hypot(float64(p.X-a.lastHeroX), float64(p.Z-a.lastHeroZ)) > 15.0 {
+				if a.renderer.particles != nil && !a.renderer.vfxOff {
+					a.renderer.particles.SpawnTeleportWarp(math3d.Vec3{X: p.X, Y: p.Y + 0.5, Z: p.Z})
+				}
+			}
+			a.lastHeroX = p.X
+			a.lastHeroZ = p.Z
+			a.hasLastHeroPos = true
 			if len(p.Buffs) > 0 {
 				vm.playerBuffs = make([]protocol.BuffView, len(p.Buffs))
 				copy(vm.playerBuffs, p.Buffs)
@@ -2213,17 +2276,25 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				a.winStack.SetViewport(b.Size)
 			}
 		},
-		OnMouseDown: a.onMouseDown,
 		OnMouseMove: a.onMouseMove,
-		OnMouseUp:   a.onMouseUp,
-		OnWheel:     a.onWheel,
+		OnMouseUp: func(ev core.MouseButtonEvent) {
+			if ev.Button == core.MouseButtonLeft {
+				a.dragging = false
+			}
+		},
 		Children: []core.Node{
-			gpu.View(cx, gpu.ViewProps{
-				TestID:          "aether-gpu",
-				DepthFormat:     gpu.FormatDepth24Plus,
-				RetainResources: true,
-				PipelineCache:   a.pipelineCache,
-				Style:           fill,
+			core.View{
+				Style:       fill,
+				OnMouseDown: a.onMouseDown,
+				OnMouseUp:   a.onMouseUp,
+				OnWheel:     a.onWheel,
+				Children: []core.Node{
+					gpu.View(cx, gpu.ViewProps{
+						TestID:          "aether-gpu",
+						DepthFormat:     gpu.FormatDepth24Plus,
+						RetainResources: true,
+						PipelineCache:   a.pipelineCache,
+						Style:           fill,
 				OnReady: func(dev *gpu.Device) {
 					if err := a.renderer.setup(cx, dev, a.opts.avatarPath); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU setup failed: %v", err))
@@ -2320,6 +2391,8 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					a.gpuStatus.Set(fmt.Sprintf("GPU error: %v", err))
 				},
 			}),
+				},
+			},
 			core.Show{
 				When: func() bool {
 					if a.inLobby.Get() {

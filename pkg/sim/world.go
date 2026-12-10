@@ -84,6 +84,13 @@ type playerState struct {
 	comboTicks    int
 	dashTicks     int
 	gliding       bool
+	swimming      bool
+	flying        bool
+	doubleJumped  bool
+	sprinting     bool
+	walking       bool
+	moveMode      uint8
+	recallCDTicks int
 	prevJump      bool
 	prevDash      bool
 	prevUseHP     bool
@@ -347,6 +354,12 @@ func (w *World) resetEncounter() error {
 		p.y = 0
 		p.vy = 0
 		p.gliding = false
+		p.swimming = false
+		p.flying = false
+		p.doubleJumped = false
+		p.sprinting = false
+		p.walking = false
+		p.moveMode = protocol.MoveModeGround
 		p.stamina = p.maxStamina()
 		p.energy = 40
 		p.comboStep = 0
@@ -575,6 +588,9 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	if p.potionCDTicks > 0 {
 		p.potionCDTicks--
 	}
+	if p.recallCDTicks > 0 {
+		p.recallCDTicks--
+	}
 	if p.combatTicks > 0 {
 		p.combatTicks--
 	}
@@ -769,29 +785,61 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	}
 	p.prevUseMP = useMP
 
-	// Ground height under current position.
+	// Ground height & water surface under current position.
 	groundY := float32(0)
+	var waterY, waterDepth float32
+	var inWater bool
 	if w.zone == protocol.ZoneHub {
 		groundY = world.GroundHeight(w.terrain, p.x, p.z)
+		waterY, waterDepth, inWater = world.WaterSurfaceAt(w.terrain, p.x, p.z)
 	}
-	grounded := p.y <= groundY+0.05 && p.vy <= 0
+	if p.flying && w.zone != protocol.ZoneHub {
+		p.flying = false
+	}
+	grounded := !p.flying && !p.swimming && p.y <= groundY+0.05 && p.vy <= 0
+	if grounded {
+		p.doubleJumped = false
+	}
 
-	// Jump & Wind-Gliding (Space rising edge: jump from ground, or toggle glider while airborne).
+	// Jump, Water Leap, Air Double-Jump & Wind-Gliding.
 	jumpNow := in.Flags&protocol.InputFlagJump != 0
-	if jumpNow && !p.prevJump {
-		if grounded {
+	descendNow := in.Flags&protocol.InputFlagDescend != 0
+	p.walking = in.Flags&protocol.InputFlagWalk != 0 && !p.flying && !p.swimming && p.mountedID == 0
+	if !p.flying && jumpNow && !p.prevJump {
+		if p.swimming {
+			// Water Leap out of the lake!
+			p.swimming = false
+			p.vy = jumpImpulse * 0.92
+			p.gliding = false
+			p.doubleJumped = false
+			grounded = false
+		} else if grounded {
 			if p.mountedID > 0 {
 				p.vy = jumpImpulse * 1.18
 			} else {
 				p.vy = jumpImpulse
 			}
 			p.gliding = false
+			p.doubleJumped = false
 			grounded = false
 			if _, phase, _, active := p.caster.Active(); active && phase == ability.PhaseCasting {
 				p.caster.Cancel()
 			}
 		} else if p.gliding {
 			p.gliding = false
+		} else if !p.doubleJumped && p.vy > 0.5 && p.stamina >= doubleJumpStaminaCost {
+			// Air Double Jump (二段跳) on rapid second Space press during ascent.
+			p.doubleJumped = true
+			p.vy = jumpImpulse * 0.92
+			p.stamina -= doubleJumpStaminaCost
+			w.emitEvent(protocol.CombatEvent{
+				Kind:       protocol.EventHeal,
+				SourcePeer: uint32(p.peerID),
+				TargetID:   uint32(p.peerID),
+				ToX:        p.x,
+				ToZ:        p.z,
+				Label:      "踏风二段跳",
+			})
 		} else if p.stamina > 8 {
 			p.gliding = true
 			p.mountedID = 0
@@ -799,9 +847,9 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	}
 	p.prevJump = jumpNow
 
-	// Dodge-Dash (Shift rising edge: 0.28s high-speed burst + i-frames, costs 22 stamina).
+	// Dodge-Dash (Shift rising edge) & Sustained Sprint (holding Shift while moving).
 	dashNow := in.Flags&protocol.InputFlagDash != 0
-	if dashNow && !p.prevDash && p.dashTicks == 0 && p.stamina >= dashStaminaCost {
+	if !p.flying && !p.swimming && dashNow && !p.prevDash && p.dashTicks == 0 && p.stamina >= dashStaminaCost {
 		p.stamina -= dashStaminaCost
 		p.dashTicks = w.secToTicks(0.28)
 		p.gliding = false
@@ -821,11 +869,24 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		}
 	}
 
-	// Horizontal movement (enhanced speed while dashing or wind-gliding).
+	// Horizontal movement (Walk / Run / Sprint / Dash / Swim / Glide / Free 3D Flight / Mount).
 	mx, mz := in.MoveX, in.MoveZ
 	mag := float32(math.Hypot(float64(mx), float64(mz)))
-	if mag > 0.05 || p.dashTicks > 0 {
-		if mag > 0.05 {
+	moving := mag > 0.05
+	p.sprinting = dashNow && moving && p.dashTicks == 0 && !p.gliding && p.stamina > 1.5
+	if p.sprinting {
+		drain := sprintStaminaPerSec
+		if p.flying {
+			drain = flyBoostStaminaPerSec
+		}
+		p.stamina = float32(math.Max(0, float64(p.stamina)-drain*float64(dt)))
+		if p.stamina <= 0.1 {
+			p.sprinting = false
+		}
+	}
+
+	if moving || p.dashTicks > 0 {
+		if moving {
 			if mag > 1 {
 				mx /= mag
 				mz /= mag
@@ -836,14 +897,35 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 			mz = float32(math.Cos(float64(p.yaw)))
 		}
 		speed := float32(p.sheet.Value("move_speed"))
-		if p.mountedID > 0 {
-			speed *= p.mountSpeedMultiplier()
-		}
-		if p.dashTicks > 0 {
-			speed *= 2.1
-		} else if p.gliding {
-			if speed < 9.4 {
-				speed = 9.4
+		switch {
+		case p.flying:
+			if p.mountedID > 0 {
+				speed = speed * p.mountSpeedMultiplier() * 1.15
+			} else if speed < flyBaseSpeed {
+				speed = flyBaseSpeed
+			}
+			if p.sprinting {
+				speed *= flyBoostScale
+			}
+		case p.swimming:
+			speed = swimBaseSpeed
+			if p.sprinting {
+				speed = swimSprintSpeed
+			}
+		default:
+			if p.mountedID > 0 {
+				speed *= p.mountSpeedMultiplier()
+			}
+			if p.dashTicks > 0 {
+				speed *= 2.1
+			} else if p.gliding {
+				if speed < 9.4 {
+					speed = 9.4
+				}
+			} else if p.sprinting {
+				speed *= sprintSpeedScale
+			} else if p.walking {
+				speed *= walkSpeedScale
 			}
 		}
 		p.x += mx * speed * dt
@@ -862,43 +944,107 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		p.yaw = in.Yaw
 	}
 
-	// Vertical gravity & Wind-Glider physics + Stamina update.
+	// Vertical physics: Free 3D Flight | Swimming Buoyancy | Gravity & Wind-Glider + Stamina Regen.
 	newGroundY := float32(0)
 	if w.zone == protocol.ZoneHub {
 		newGroundY = world.GroundHeight(w.terrain, p.x, p.z)
+		waterY, waterDepth, inWater = world.WaterSurfaceAt(w.terrain, p.x, p.z)
 	}
-	if p.y > newGroundY+0.02 || p.vy > 0 {
-		p.vy -= gravityAccel * dt
-		if p.gliding {
-			if p.stamina <= 0 {
+	maxStam := p.maxStamina()
+
+	switch {
+	case p.flying:
+		p.vy = 0
+		if jumpNow {
+			p.y += flyAscendSpeed * dt
+		} else if descendNow {
+			p.y -= flyDescendSpeed * dt
+		}
+		maxY := newGroundY + flyMaxAltitude
+		if p.y > maxY {
+			p.y = maxY
+		}
+		if p.y <= newGroundY+0.08 && descendNow {
+			p.y = newGroundY
+			p.flying = false
+		} else if p.y < newGroundY+0.4 {
+			p.y = newGroundY + 0.4
+		}
+		if !p.sprinting && p.stamina < maxStam {
+			p.stamina = float32(math.Min(float64(maxStam), float64(p.stamina)+staminaRegenPerSec*0.5*float64(dt)))
+		}
+
+	case p.swimming:
+		if !inWater || waterDepth < swimDepthExit {
+			p.swimming = false
+			p.y = newGroundY
+			p.vy = 0
+		} else {
+			p.y = waterY - swimSurfaceOffset
+			p.vy = 0
+			p.gliding = false
+			if !p.sprinting && p.stamina < maxStam {
+				p.stamina = float32(math.Min(float64(maxStam), float64(p.stamina)+staminaRegenPerSec*0.45*float64(dt)))
+			}
+		}
+
+	default:
+		if p.y > newGroundY+0.02 || p.vy > 0 {
+			p.vy -= gravityAccel * dt
+			if p.gliding {
+				if p.stamina <= 0 {
+					p.gliding = false
+				} else {
+					p.stamina = float32(math.Max(0, float64(p.stamina)-glideStaminaPerSec*float64(dt)))
+					if p.vy < -2.4 {
+						p.vy = -2.4
+					}
+				}
+			}
+			p.y += p.vy * dt
+			if inWater && waterDepth >= swimDepthEnter && p.y <= waterY-swimSurfaceOffset && p.vy <= 0.5 {
+				p.y = waterY - swimSurfaceOffset
+				p.vy = 0
 				p.gliding = false
+				p.doubleJumped = false
+				p.swimming = true
+				if m, ok := progression.MountByID(p.mountedID); ok && !m.IsHover {
+					p.mountedID = 0
+				}
+			} else if p.y <= newGroundY {
+				p.y = newGroundY
+				p.vy = 0
+				p.gliding = false
+				p.doubleJumped = false
+			}
+		} else {
+			if inWater && waterDepth >= swimDepthEnter {
+				p.y = waterY - swimSurfaceOffset
+				p.vy = 0
+				p.gliding = false
+				p.doubleJumped = false
+				p.swimming = true
+				if m, ok := progression.MountByID(p.mountedID); ok && !m.IsHover {
+					p.mountedID = 0
+				}
 			} else {
-				p.stamina = float32(math.Max(0, float64(p.stamina)-glideStaminaPerSec*float64(dt)))
-				if p.vy < -2.4 {
-					p.vy = -2.4
+				p.y = newGroundY
+				p.vy = 0
+				p.gliding = false
+				p.doubleJumped = false
+				if p.dashTicks == 0 && !p.sprinting && p.stamina < maxStam {
+					p.stamina = float32(math.Min(float64(maxStam), float64(p.stamina)+staminaRegenPerSec*float64(dt)))
 				}
 			}
 		}
-		p.y += p.vy * dt
-		if p.y <= newGroundY {
-			p.y = newGroundY
-			p.vy = 0
-			p.gliding = false
-		}
-	} else {
-		p.y = newGroundY
-		p.vy = 0
-		p.gliding = false
-		maxStam := p.maxStamina()
-		if p.dashTicks == 0 && p.stamina < maxStam {
-			p.stamina = float32(math.Min(float64(maxStam), float64(p.stamina)+staminaRegenPerSec*float64(dt)))
-		}
 	}
+	p.moveMode = p.computeMoveMode(moving)
 
 	if in.CastSlot >= 1 && in.CastSlot <= protocol.AbilitySlots {
 		if p.mountedID > 0 {
 			p.mountedID = 0
 		}
+		p.flying = false
 		w.tryCastSlot(p, in.CastSlot, peerIDs)
 	}
 
@@ -2083,6 +2229,7 @@ func (w *World) Snapshot() protocol.Snapshot {
 			Flags:        flags,
 			GearVisual:   gearVis,
 			MountID:      p.mountedID,
+			MoveMode:     p.moveMode,
 			Buffs:        w.collectPlayerBuffs(p),
 		})
 	}

@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -2294,6 +2295,208 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											},
 										},
 									}
+								},
+							},
+							// Quick-Teleport Popover (4 Continent Scenic Anchors + Unlocked Waypoints)
+							core.Show{
+								When: func() bool { return a.teleportOpen.Get() },
+								Then: func(*core.Scope) core.Node {
+									ftButtons := make([]core.Node, 0, len(world.FastTravelSpots))
+									for i, sp := range world.FastTravelSpots {
+										idx := i
+										spot := sp
+										ftButtons = append(ftButtons, base.Button{
+											TestID: fmt.Sprintf("teleport-ft-%d", idx),
+											OnPress: func(core.PressEvent) {
+												if a.session != nil {
+													_ = a.session.SendCommand(protocol.Command{
+														Kind: protocol.CmdMovementAction,
+														Arg:  protocol.MoveActFastTravelBase + uint8(idx),
+													})
+												}
+												a.teleportOpen.Set(false)
+											},
+											Style: core.Style{
+												Width:        core.Pt(162),
+												Background:   aeCreamAlt,
+												BorderWidth:  1,
+												BorderColor:  aeGoldBorder,
+												CornerRadius: 9,
+												Padding:      core.Symmetric(6, 9),
+												Gap:          1,
+											},
+											Children: []core.Node{
+												core.Text{Content: spot.Name, Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
+												core.Text{Content: spot.Subtitle, Style: core.Style{Color: aeTextSubOnCr, FontSize: 8.5}},
+											},
+										})
+									}
+									return core.View{
+										TestID: "teleport-popover",
+										Style: core.Style{
+											Width:        core.Pt(354),
+											Background:   aeCreamBg,
+											BorderWidth:  1.6,
+											BorderColor:  aeGoldBorder,
+											CornerRadius: 14,
+											Padding:      core.All(10),
+											Gap:          7,
+										},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+												Children: []core.Node{
+													core.Text{Content: "大陆快速传送 · 锚点与景观", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
+													base.Button{
+														TestID:  "teleport-close",
+														OnPress: func(core.PressEvent) { a.teleportOpen.Set(false) },
+														Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 10, Padding: core.Symmetric(2, 7)},
+														Children: []core.Node{
+															core.Text{Content: "关闭", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}},
+														},
+													},
+												},
+											},
+											core.View{
+												Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6},
+												Children: ftButtons,
+											},
+										},
+									}
+								},
+							},
+							// Compact Locomotion Capsule (live mode badge + Walk/Fly/AutoRun/Teleport pills)
+							core.View{
+								TestID: "move-hud-capsule",
+								Style: core.Style{
+									Direction:    core.Row,
+									AlignItems:   core.AlignCenter,
+									Background:   aeHudDark,
+									BorderWidth:  1,
+									BorderColor:  aeHudGoldBorder,
+									CornerRadius: 999,
+									Padding:      core.Symmetric(3, 8),
+									Gap:          5,
+								},
+								Children: []core.Node{
+									core.Text{
+										TestID: "move-mode-badge",
+										ContentFunc: func() string {
+											vm := a.hud.Get()
+											switch vm.moveMode {
+											case protocol.MoveModeWalk:
+												return "行走"
+											case protocol.MoveModeSprint:
+												return "疾跑"
+											case protocol.MoveModeJump:
+												return "跳跃"
+											case protocol.MoveModeDoubleJump:
+												return "二段跳"
+											case protocol.MoveModeGlide:
+												return fmt.Sprintf("滑翔 %.0fm", vm.altitude)
+											case protocol.MoveModeSwim:
+												return "游泳"
+											case protocol.MoveModeFly:
+												return fmt.Sprintf("飞行 %.0fm", vm.altitude)
+											case protocol.MoveModeMountGround:
+												return "骑乘"
+											case protocol.MoveModeMountFly:
+												return fmt.Sprintf("御空 %.0fm", vm.altitude)
+											default:
+												if a.walkMode.Get() {
+													return "行走"
+												}
+												return "奔跑"
+											}
+										},
+										StyleFunc: func() core.Style {
+											vm := a.hud.Get()
+											col := aeGoldText
+											switch vm.moveMode {
+											case protocol.MoveModeSwim:
+												col = core.RGB(0x67e8f9)
+											case protocol.MoveModeFly, protocol.MoveModeMountFly:
+												col = core.RGB(0xfef08a)
+											case protocol.MoveModeGlide, protocol.MoveModeDoubleJump:
+												col = core.RGB(0x4ade80)
+											}
+											return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+										},
+									},
+									core.View{Style: core.Style{Width: core.Pt(1), Height: core.Pt(12), Background: core.RGBA(0xffffff, 0.18)}},
+									base.Button{
+										TestID:  "move-toggle-walk",
+										OnPress: func(core.PressEvent) { a.walkMode.Set(!a.walkMode.Get()) },
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.walkMode.Get() {
+												bg = core.RGBA(0x92400e, 0.92)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													if a.walkMode.Get() {
+														return "步行中"
+													}
+													return "步/跑"
+												},
+												Style: core.Style{Color: aeIvory, FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+											},
+										},
+									},
+									base.Button{
+										TestID: "move-toggle-fly",
+										OnPress: func(core.PressEvent) {
+											if a.session != nil {
+												_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActToggleFly})
+											}
+										},
+										StyleFunc: func() core.Style {
+											vm := a.hud.Get()
+											bg := core.RGBA(0x1e293b, 0.72)
+											if vm.moveMode == protocol.MoveModeFly || vm.moveMode == protocol.MoveModeMountFly {
+												bg = core.RGBA(0x0369a1, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{Content: "飞行 G", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+										},
+									},
+									base.Button{
+										TestID:  "move-toggle-autorun",
+										OnPress: func(core.PressEvent) { a.autoRun.Set(!a.autoRun.Get()) },
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.autoRun.Get() {
+												bg = core.RGBA(0x065f46, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{Content: "自动 R", Style: core.Style{Color: aeIvory, FontSize: 9.5, FontWeight: core.FontWeightSemibold}},
+										},
+									},
+									base.Button{
+										TestID: "move-open-teleport",
+										OnPress: func(core.PressEvent) {
+											open := !a.teleportOpen.Get()
+											a.closeAllModals()
+											a.teleportOpen.Set(open)
+										},
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.teleportOpen.Get() {
+												bg = core.RGBA(0x5b21b6, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{Content: "传送 T", Style: core.Style{Color: core.RGB(0xd8b4fe), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+										},
+									},
 								},
 							},
 							// Action Bar: Mount Quick-Dock + Square Gold-Bordered Slots (1-4 + Q/7) + Circular Violet E & Gold Q Orbs

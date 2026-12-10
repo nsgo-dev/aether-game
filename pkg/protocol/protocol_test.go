@@ -568,8 +568,9 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 	want.Drops = []protocol.LootDropSnapshot{
 		{DropID: 11, X: 3.5, Y: 0.2, Z: -4.1, ItemID: "aether-relic-blade", Count: 1, Gold: 85, Rarity: 4, BindKind: 1},
 	}
+	want.Players[0].MoveMode = protocol.MoveModeMountFly
 	gotDrops, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(want))
-	if err != nil || len(gotDrops.Drops) != 1 || gotDrops.Drops[0] != want.Drops[0] {
-		t.Fatalf("Snapshot.Drops round-trip failed: err=%v got=%+v", err, gotDrops.Drops)
+	if err != nil || len(gotDrops.Drops) != 1 || gotDrops.Drops[0] != want.Drops[0] || gotDrops.Players[0].MoveMode != protocol.MoveModeMountFly {
+		t.Fatalf("Snapshot.Drops/MoveMode round-trip failed: err=%v got=%+v", err, gotDrops)
 	}
 }

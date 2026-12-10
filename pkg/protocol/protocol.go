@@ -91,6 +91,28 @@ const (
 	CmdSplitBankSlot    uint8 = 36 // Arg = bank slot 0..47 -> split stack in half into empty bank slot
 	CmdBankAction       uint8 = 37 // Arg = BankAct* sub-action (sort/deposit-mats/gold/discard)
 	CmdPickupLoot       uint8 = 38 // Arg = 255 pickup all nearby drops, or 0..23 specific drop index
+	CmdMovementAction   uint8 = 39 // Arg = MoveAct* sub-action (toggle-fly/recall/fast-travel)
+)
+
+// Sub-action arguments for CmdMovementAction.
+const (
+	MoveActToggleFly      uint8 = 0  // toggle 3D free flight (wings on foot, or flying mount)
+	MoveActRecall         uint8 = 1  // Sanctuary Recall teleport back to Dawnport Fountain
+	MoveActFastTravelBase uint8 = 10 // 10..13 -> fast-travel to continent scenic hub 0..3
+)
+
+// Authoritative locomotion modes replicated in PlayerSnapshot.MoveMode.
+const (
+	MoveModeGround      uint8 = 0 // standard running / idle on land
+	MoveModeWalk        uint8 = 1 // leisurely RP walk pace
+	MoveModeSprint      uint8 = 2 // sustained high-speed sprint
+	MoveModeJump        uint8 = 3 // airborne single jump
+	MoveModeDoubleJump  uint8 = 4 // airborne Anemo double jump
+	MoveModeGlide       uint8 = 5 // wind-gliding descent / updrafts
+	MoveModeSwim        uint8 = 6 // swimming on water surface
+	MoveModeFly         uint8 = 7 // free 3D wing flight
+	MoveModeMountGround uint8 = 8 // riding ground/hover mount on terrain
+	MoveModeMountFly    uint8 = 9 // 3D skyward flight on a hover/flying mount
 )
 
 // Sub-action arguments for CmdBankAction.
@@ -477,6 +499,8 @@ const (
 	InputFlagDash      uint8 = 1 << 3
 	InputFlagUseHP     uint8 = 1 << 4
 	InputFlagUseMP     uint8 = 1 << 5
+	InputFlagWalk      uint8 = 1 << 6 // toggle leisurely walking pace
+	InputFlagDescend   uint8 = 1 << 7 // descend altitude while flying
 )
 
 // Sentinel errors returned on malformed wire packets.
@@ -623,6 +647,7 @@ type PlayerSnapshot struct {
 	Flags         uint8
 	GearVisual    uint16
 	MountID       uint8 // 0 = on foot, 1..5 = mounted fantasy mount ID
+	MoveMode      uint8 // MoveMode* authoritative locomotion mode
 	Buffs         []BuffView
 }
 
@@ -1090,7 +1115,7 @@ func EncodeSnapshot(m Snapshot) []byte {
 		buf = append(buf, p.ThreatPct, p.CombatFlags)
 		buf = append(buf, p.Flags)
 		buf = binary.LittleEndian.AppendUint16(buf, p.GearVisual)
-		buf = append(buf, p.MountID)
+		buf = append(buf, p.MountID, p.MoveMode)
 		pBuffs := p.Buffs
 		if len(pBuffs) > MaxPlayerBuffs {
 			pBuffs = pBuffs[:MaxPlayerBuffs]
@@ -1471,6 +1496,9 @@ func DecodeSnapshot(data []byte) (Snapshot, error) {
 			return Snapshot{}, err
 		}
 		if p.MountID, err = r.readU8(); err != nil {
+			return Snapshot{}, err
+		}
+		if p.MoveMode, err = r.readU8(); err != nil {
 			return Snapshot{}, err
 		}
 		pbCount, err := r.readU8()

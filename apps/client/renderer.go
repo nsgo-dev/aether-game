@@ -1904,7 +1904,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if snap.Zone == protocol.ZoneHub {
 			groundY = world.GroundHeight(r.terrain, p.X, p.Z)
 		}
-		airborne := p.Y > groundY+0.20 || p.Flags&protocol.PlayerFlagGliding != 0
+		swimming := p.MoveMode == protocol.MoveModeSwim
+		flying := p.MoveMode == protocol.MoveModeFly || p.MoveMode == protocol.MoveModeMountFly
+		airborne := !swimming && !flying && (p.Y > groundY+0.20 || p.Flags&protocol.PlayerFlagGliding != 0)
 		bodyScale := toonchar.BodyScaleFactor(p.Appearance.BodyScale)
 		worldMat := math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}).
 			Mul(math3d.RotateY(p.Yaw)).
@@ -1913,7 +1915,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		shadowRadius := float32(0.72)
 		if p.MountID > 0 {
 			if mountMat, riderMat, spec, ok := computeMountTransforms(p.MountID, p.X, p.Y, p.Z, p.Yaw, bodyScale, speed, yawVel, elapsedSec); ok {
-				r.appendMountDraws(dev, animState, dt, p.MountID, mountMat, p.X, groundY, p.Z, p.Yaw, camYaw, speed, yawVel, elapsedSec, airborne, spec)
+				r.appendMountDraws(dev, animState, dt, p.MountID, mountMat, p.X, groundY, p.Z, p.Yaw, camYaw, speed, yawVel, elapsedSec, airborne || flying, spec)
 				worldMat = riderMat
 				mountPose = spec.pose
 				shadowRadius = spec.shadowRadius
@@ -1922,21 +1924,30 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 			}
 		}
-		r.addSoftShadow(p.X, groundY, p.Z, shadowRadius)
+		if !swimming {
+			r.addSoftShadow(p.X, groundY, p.Z, shadowRadius)
+		}
 		if r.particles != nil {
 			r.particles.UpdatePeer(p.PeerID, math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}, groundY, p.Yaw, speed, p.Flags, p.MountID, p.Buffs)
+			if swimming && (snap.Tick%4 == 0) {
+				r.particles.SpawnSwimSplash(p.X, p.Y, p.Z)
+			} else if flying && (snap.Tick%3 == 0) {
+				r.particles.SpawnFlightWindMotes(p.X, p.Y, p.Z)
+			}
 		}
 		animInput := toonchar.AnimState{
 			Speed:     speed,
 			YawVel:    yawVel,
 			Airborne:  airborne,
+			Swimming:  swimming,
+			Flying:    p.MoveMode == protocol.MoveModeFly,
 			Casting:   p.CastingSlot > 0,
 			Down:      p.Flags&protocol.PlayerFlagDown != 0,
 			Time:      elapsedSec,
 			MountPose: mountPose,
 		}
 		animState.trail.Update(dt)
-		if p.Flags&(protocol.PlayerFlagDashing|protocol.PlayerFlagGliding) != 0 || speed > 5.5 || (p.MountID > 0 && speed > 2.2) {
+		if p.Flags&(protocol.PlayerFlagDashing|protocol.PlayerFlagGliding) != 0 || flying || speed > 5.5 || (p.MountID > 0 && speed > 2.2) {
 			trailY := p.Y + 1.05
 			if p.MountID > 0 {
 				trailY = p.Y + 0.90
@@ -1994,14 +2005,44 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 
-		if p.Flags&protocol.PlayerFlagGliding != 0 {
-			wingBase := worldMat.Mul(math3d.Translate(math3d.Vec3{Y: 1.52, Z: -0.25}))
+		if p.Flags&protocol.PlayerFlagGliding != 0 || p.MoveMode == protocol.MoveModeFly {
+			flap := float32(0)
+			if p.MoveMode == protocol.MoveModeFly {
+				flap = float32(math.Sin(float64(elapsedSec*6.2))) * 0.14
+			}
+			wingBase := worldMat.Mul(math3d.Translate(math3d.Vec3{Y: 1.48, Z: -0.24})).Mul(math3d.RotateX(flap)).Mul(math3d.Scale(math3d.Vec3{X: 1.18, Y: 1.18, Z: 1.18}))
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.gliderMesh,
 				Material:  r.matGoldFX,
 				Transform: wingBase,
-				Blend:     toonchar.EnvOpaque,
+				Blend:     toonchar.EnvAdditive,
 			})
+			if p.MoveMode == protocol.MoveModeFly {
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matPortalAzure,
+					Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y + 0.15, Z: p.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 2.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 0.95, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				})
+			}
+		}
+		if swimming {
+			rip1 := 0.72 + 0.42*float32(math.Mod(float64(elapsedSec*0.9), 1.0))
+			rip2 := 0.72 + 0.42*float32(math.Mod(float64(elapsedSec*0.9+0.5), 1.0))
+			r.envDraws = append(r.envDraws,
+				toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matPortalFrost,
+					Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y + 0.56, Z: p.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: rip1, Y: rip1, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				},
+				toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matGlowMote,
+					Transform: math3d.Translate(math3d.Vec3{X: p.X, Y: p.Y + 0.57, Z: p.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: rip2, Y: rip2, Z: 1})),
+					Blend:     toonchar.EnvAdditive,
+				},
+			)
 		}
 		if allyTarget != 0 && p.PeerID == allyTarget {
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{

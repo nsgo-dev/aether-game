@@ -302,7 +302,7 @@ func evalOverworldHeight(x, z float32) float32 {
 	ruins := 4.4 * math.Exp(-(ruinsDist*ruinsDist)/(2*18*18))
 
 	smallLakeDist := math.Hypot(xf+16, zf-40)
-	smallLake := -1.4 * math.Exp(-(smallLakeDist*smallLakeDist)/(2*11*11))
+	smallLake := -3.8 * math.Exp(-(smallLakeDist*smallLakeDist)/(2*9.5*9.5))
 
 	// Macro Biome 1: Dragonfrost alpine peaks rising dramatically in the NW & North.
 	frostPeak1 := math.Hypot(xf+175, zf+175)

@@ -109,6 +109,8 @@ type AnimState struct {
 	Speed     float32       // smoothed horizontal movement speed in m/s
 	YawVel    float32       // angular turn velocity in rad/s (drives hair/skirt whip)
 	Airborne  bool          // mid-air jump / gliding state
+	Swimming  bool          // water surface swimming state
+	Flying    bool          // free 3D wing flight state
 	Casting   bool          // active combat skill / attack trigger
 	Down      bool          // defeated / incapacitated state
 	Time      float32       // monotonic elapsed seconds

@@ -581,6 +581,8 @@ type VRMAnimator struct {
 	stancePost  [12]math3d.Quat
 	mountBlend  float32
 	lastMount   MountPose
+	swimBlend   float32
+	flyBlend    float32
 
 	// Secondary damped spring chains for 3-segment hair and 4-flap skirt.
 	hairSpring  [3]spring2D
@@ -642,6 +644,18 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 		targetAir = 1
 	}
 	a.airBlend += (targetAir - a.airBlend) * clamp01(dtSec*12)
+
+	targetSwim := float32(0)
+	if st.Swimming && !st.Down {
+		targetSwim = 1
+	}
+	a.swimBlend += (targetSwim - a.swimBlend) * clamp01(dtSec*10)
+
+	targetFly := float32(0)
+	if st.Flying && !st.Down {
+		targetFly = 1
+	}
+	a.flyBlend += (targetFly - a.flyBlend) * clamp01(dtSec*10)
 
 	targetDown := float32(0)
 	if st.Down {
@@ -733,6 +747,14 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 			idleBase := idleClip.SampleTime(a.idleTime)
 			mountFrame := buildMountMocapFrame(idleBase, pose, a.lastMount, st.Weapon, st.Offhand, a.moveBlend, st.YawVel, st.Time)
 			pose = blendMocapFrames(pose, mountFrame, a.mountBlend)
+		}
+		if a.swimBlend > 0.005 {
+			swimFrame := buildSwimMocapFrame(pose, a.moveBlend, st.Time)
+			pose = blendMocapFrames(pose, swimFrame, a.swimBlend)
+		}
+		if a.flyBlend > 0.005 && a.mountBlend < 0.5 {
+			flyFrame := buildFlyMocapFrame(pose, a.moveBlend, st.YawVel, st.Time)
+			pose = blendMocapFrames(pose, flyFrame, a.flyBlend)
 		}
 		if a.castBlend > 0.005 {
 			combatClip := a.mocap.Clips["cast"]
@@ -1099,5 +1121,70 @@ func buildMountMocapFrame(
 			out.Rots[VRMRightLowerArm] = stanceAxisQ(0, 0.78, 0).Mul(idleBase.Rots[VRMRightLowerArm]).Norm()
 		}
 	}
+	return out
+}
+
+// buildSwimMocapFrame poses the VRM hero for treading water (idle) or horizontal
+// breaststroke swimming (moving) with rhythmic arm sweeps and flutter kicks.
+func buildSwimMocapFrame(base VRMMocapFrame, moveBlend, elapsed float32) VRMMocapFrame {
+	out := base
+	stroke := elapsed * (2.6 + 2.4*moveBlend)
+	sinS := float32(math.Sin(float64(stroke)))
+	cosS := float32(math.Cos(float64(stroke)))
+	kick := float32(math.Sin(float64(stroke * 1.6)))
+	bob := float32(math.Sin(float64(elapsed*2.4))) * 0.04
+
+	// Pitch forward into horizontal swim posture while moving; vertical treading when idle.
+	pitch := 0.28 + 0.68*moveBlend
+	out.HipsDelta = math3d.Vec3{Y: -0.06 + bob}
+	out.Rots[VRMHips] = stanceAxisQ(pitch, 0, sinS*0.08*moveBlend)
+	out.Rots[VRMSpine] = stanceAxisQ(0.08*moveBlend, 0, -sinS*0.05*moveBlend)
+	out.Rots[VRMChest] = stanceAxisQ(-0.10*moveBlend, 0, 0)
+	// Lift head cleanly above water surface.
+	out.Rots[VRMHead] = stanceAxisQ(-(0.24 + 0.56*moveBlend), 0, 0)
+
+	// Rhythmic breaststroke / treading arm sweep at water-surface chest level.
+	armFwd := 0.42 + 0.30*sinS
+	armOut := 1.05 + 0.35*cosS
+	out.Rots[VRMLeftUpperArm] = stanceAxisQ(armFwd, 0.25*sinS, armOut)
+	out.Rots[VRMLeftLowerArm] = stanceAxisQ(-0.35-0.20*cosS, -0.45, 0.15)
+	out.Rots[VRMRightUpperArm] = stanceAxisQ(armFwd, -0.25*sinS, -armOut)
+	out.Rots[VRMRightLowerArm] = stanceAxisQ(-0.35-0.20*cosS, 0.45, -0.15)
+
+	// Alternating flutter-kick legs.
+	kickAmp := 0.24 + 0.26*moveBlend
+	out.Rots[VRMLeftUpperLeg] = stanceAxisQ(0.18+kickAmp*kick, 0, 0.08)
+	out.Rots[VRMLeftLowerLeg] = stanceAxisQ(0.32-0.18*kick, 0, 0)
+	out.Rots[VRMRightUpperLeg] = stanceAxisQ(0.18-kickAmp*kick, 0, -0.08)
+	out.Rots[VRMRightLowerLeg] = stanceAxisQ(0.32+0.18*kick, 0, 0)
+	return out
+}
+
+// buildFlyMocapFrame poses the VRM hero for free 3D wing flight: graceful hovering
+// when stationary and streamlined skyward soaring with banking when moving.
+func buildFlyMocapFrame(base VRMMocapFrame, moveBlend, yawVel, elapsed float32) VRMMocapFrame {
+	out := base
+	hover := float32(math.Sin(float64(elapsed*2.5))) * 0.055
+	bank := clampRange(-yawVel*0.18, -0.35, 0.35)
+	pitch := 0.10 + 0.42*moveBlend
+
+	out.HipsDelta = math3d.Vec3{Y: 0.08 + hover}
+	out.Rots[VRMHips] = stanceAxisQ(pitch, 0, bank)
+	out.Rots[VRMSpine] = stanceAxisQ(0.06*moveBlend, 0, -bank*0.25)
+	out.Rots[VRMChest] = stanceAxisQ(-0.08*moveBlend, 0, 0)
+	out.Rots[VRMHead] = stanceAxisQ(-pitch*0.75, 0, -bank*0.30)
+
+	// Swept-back aerodynamic arms balancing flight.
+	sweep := 0.35 + 0.45*moveBlend
+	out.Rots[VRMLeftUpperArm] = stanceAxisQ(sweep, 0, 0.68-0.15*moveBlend)
+	out.Rots[VRMLeftLowerArm] = stanceAxisQ(0, -0.28, 0.15)
+	out.Rots[VRMRightUpperArm] = stanceAxisQ(sweep, 0, -(0.68 - 0.15*moveBlend))
+	out.Rots[VRMRightLowerArm] = stanceAxisQ(0, 0.28, -0.15)
+
+	// Gracefully arched trailing legs (one slightly tucked in anime flight silhouette).
+	out.Rots[VRMLeftUpperLeg] = stanceAxisQ(0.24+0.18*moveBlend, 0, 0.07)
+	out.Rots[VRMLeftLowerLeg] = stanceAxisQ(0.42+0.10*moveBlend, 0, 0)
+	out.Rots[VRMRightUpperLeg] = stanceAxisQ(0.10+0.20*moveBlend, 0, -0.07)
+	out.Rots[VRMRightLowerLeg] = stanceAxisQ(0.22+0.12*moveBlend, 0, 0)
 	return out
 }

@@ -625,6 +625,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	case protocol.CmdPickupLoot:
 		w.pickupLootDrops(p, cmd.Arg)
 
+	case protocol.CmdMovementAction:
+		w.handleMovementAction(p, cmd.Arg)
+
 	case protocol.CmdInvestTalent:
 		if p.profile == nil {
 			return
@@ -707,15 +710,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, "Waypoint not yet unlocked")
 			return
 		}
-		if w.zone != protocol.ZoneHub {
-			w.returnToHub()
-		}
-		p.x = wp.X
-		p.z = wp.Z
-		p.y = world.GroundHeight(w.terrain, p.x, p.z)
-		p.vy = 0
-		p.gliding = false
-		w.markProfileDirty(p.peerID, "Teleported to "+wp.Name)
+		w.teleportPlayer(p, wp.X, wp.Z, wp.Name)
 
 	case protocol.CmdSetDifficulty:
 		if cmd.Arg > 2 {
