@@ -89,7 +89,7 @@ func TestSQLiteStoreCRUDOrderingAndReopen(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("Load after reopen: ok=%v err=%v", ok, err)
 	}
-	if snap.Gender != protocol.GenderMale || !snap.HasAppearance || snap.Appearance != p1.Appearance {
+	if snap.Gender != protocol.GenderMale || snap.Appearance != p1.Appearance {
 		t.Fatalf("reloaded snapshot mismatch: %+v", snap)
 	}
 
@@ -98,60 +98,6 @@ func TestSQLiteStoreCRUDOrderingAndReopen(t *testing.T) {
 	}
 	if _, ok, err := reopened.Load("星落剑士"); err != nil || ok {
 		t.Fatalf("expected deleted character absent: ok=%v err=%v", ok, err)
-	}
-}
-
-func TestSQLStoreImportLegacyJSONDirIdempotent(t *testing.T) {
-	bundle, err := data.Load()
-	if err != nil {
-		t.Fatalf("data.Load: %v", err)
-	}
-	dir := t.TempDir()
-
-	// Seed a legacy FileStore JSON character.
-	fs, err := NewFileStore(dir)
-	if err != nil {
-		t.Fatalf("NewFileStore: %v", err)
-	}
-	legacy, err := NewProfile(bundle, "旧档旅人", 2)
-	if err != nil {
-		t.Fatalf("NewProfile: %v", err)
-	}
-	legacy.Level = 3
-	legacy.Gender = protocol.GenderMale
-	legacy.Appearance = protocol.Appearance{HairStyle: 1, HairColor: 5, EyeColor: 2, EyeStyle: 2, EyeSize: 2, SkinTone: 1, OutfitColor: 2, BodyScale: 3}
-	if err := fs.Save(legacy.Snapshot()); err != nil {
-		t.Fatalf("legacy Save: %v", err)
-	}
-
-	store, err := OpenSQLiteStore(filepath.Join(dir, "aether.db"))
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore: %v", err)
-	}
-	defer func() { _ = store.Close() }()
-
-	n, err := store.ImportLegacyJSONDir(dir)
-	if err != nil || n != 1 {
-		t.Fatalf("ImportLegacyJSONDir first run: n=%d err=%v", n, err)
-	}
-
-	// Update in SQLite, then run import again -> must NOT overwrite SQLite record.
-	snap, ok, err := store.Load("旧档旅人")
-	if err != nil || !ok || snap.Level != 3 || snap.Appearance != legacy.Appearance {
-		t.Fatalf("imported snapshot mismatch: ok=%v err=%v snap=%+v", ok, err, snap)
-	}
-	snap.Level = 9
-	if err := store.Save(snap); err != nil {
-		t.Fatalf("Save updated: %v", err)
-	}
-
-	n2, err := store.ImportLegacyJSONDir(dir)
-	if err != nil || n2 != 0 {
-		t.Fatalf("ImportLegacyJSONDir second run: n=%d err=%v", n2, err)
-	}
-	after, ok, err := store.Load("旧档旅人")
-	if err != nil || !ok || after.Level != 9 {
-		t.Fatalf("expected SQLite level 9 preserved, got ok=%v err=%v lvl=%d", ok, err, after.Level)
 	}
 }
 

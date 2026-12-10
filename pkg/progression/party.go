@@ -239,7 +239,6 @@ func (p *Profile) InvitePartyMember(name string, classIdx uint8, level uint16) (
 
 // InviteFriendToParty looks up a friend by name and recruits them into the party.
 func (p *Profile) InviteFriendToParty(name string) (string, error) {
-	p.EnsureFriendsSeeded()
 	name = strings.TrimSpace(name)
 	for _, f := range p.Friends {
 		if !f.Blocked && strings.EqualFold(f.Name, name) {

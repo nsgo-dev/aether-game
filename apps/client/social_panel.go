@@ -10,14 +10,6 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-type friendEntry struct {
-	name   string
-	class  string
-	level  int
-	zone   string
-	online bool
-}
-
 type guildMember struct {
 	name   string
 	rank   string
@@ -34,17 +26,6 @@ type mailEntry struct {
 	crystals int
 	gold     int
 	claimed  bool
-}
-
-func defaultFriends() []friendEntry {
-	return []friendEntry{
-		{name: "岚雀", class: "奥术游侠", level: 12, zone: "风鸣群岛", online: true},
-		{name: "白芷", class: "星语祭司", level: 10, zone: "晨曦港", online: true},
-		{name: "铁砧", class: "圣盾先锋", level: 11, zone: "潮汐神殿", online: true},
-		{name: "绯音", class: "奥术游侠", level: 9, zone: "寒霜圣殿", online: true},
-		{name: "月见草", class: "星语祭司", level: 14, zone: "星陨圣殿", online: true},
-		{name: "霜刃", class: "圣盾先锋", level: 8, zone: "离线 2 小时", online: false},
-	}
 }
 
 func defaultGuildMembers() []guildMember {

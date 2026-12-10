@@ -37,7 +37,7 @@ func main() {
 	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI party companions")
 	startHub := flag.Bool("hub", false, "start dungeon rooms in the safe Sanctuary Hub plaza")
-	saveDir := flag.String("save-dir", "./saves", "directory for default SQLite DB and legacy JSON migration (empty uses in-memory store unless -db is set)")
+	saveDir := flag.String("save-dir", "./saves", "directory for default SQLite DB (empty uses in-memory store unless -db is set)")
 	dbDSN := flag.String("db", "", "database DSN or SQLite path (e.g. ./saves/aether.db, sqlite://..., or postgres://...)")
 	idle := flag.Duration("idle", 2*time.Minute, "stop an empty room's encounter after this duration")
 	flag.Parse()
@@ -57,11 +57,6 @@ func main() {
 			logger.Fatalf("init sql store (%s): %v", dsn, err)
 		}
 		defer func() { _ = sqlStore.Close() }()
-		if *saveDir != "" {
-			if n, err := sqlStore.ImportLegacyJSONDir(*saveDir); err == nil && n > 0 {
-				logger.Printf("migrated %d legacy JSON character profile(s) from %s into %s", n, *saveDir, sqlStore.Dialect())
-			}
-		}
 		store = sqlStore
 		logger.Printf("persisting character profiles via %s (%s)", sqlStore.Dialect(), dsn)
 	}

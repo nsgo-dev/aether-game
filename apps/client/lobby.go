@@ -227,11 +227,7 @@ func (a *clientApp) selectSavedCharacter(snap progression.ProfileSnapshot) {
 	a.lobbyName.Set(snap.Name)
 	a.lobbyClass.Set(snap.Class % 3)
 	a.lobbyGender.Set(snap.Gender % 2)
-	if snap.HasAppearance {
-		a.lobbyAppearance.Set(snap.Appearance.Normalize())
-	} else {
-		a.lobbyAppearance.Set(protocol.DefaultAppearance(snap.Class % 3))
-	}
+	a.lobbyAppearance.Set(snap.Appearance.Normalize())
 	a.lobbyEquipped = snap.EquippedIDs()
 	a.hasLobbyEquipped = true
 	a.lobbyError.Set("")

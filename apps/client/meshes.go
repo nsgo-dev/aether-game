@@ -136,59 +136,6 @@ func torusMesh(majorR, minorR float32, segs, sides int) render3d.Mesh {
 	return m
 }
 
-// sculptedColumnMesh builds a classical Mondstadt stone pillar with pedestal,
-// tapered fluted shaft, neck molding, and square capital.
-func sculptedColumnMesh() render3d.Mesh {
-	var b meshBuilder
-	// Stepped pedestal plinth
-	b.addBox(math3d.Vec3{Y: 0.22}, math3d.Vec3{X: 1.38, Y: 0.44, Z: 1.38})
-	b.addFrustum(0.44, 0.72, 0.62, 0.48, 12, 0.4)
-	// Tapered fluted shaft
-	b.addFrustum(0.72, 3.65, 0.46, 0.39, 12, 2.2)
-	// Decorative capital
-	b.addFrustum(3.65, 4.02, 0.40, 0.62, 12, 0.4)
-	b.addBox(math3d.Vec3{Y: 4.18}, math3d.Vec3{X: 1.32, Y: 0.32, Z: 1.32})
-	return b.m
-}
-
-// sculptedPortalArchMesh builds an ornate carved stone dungeon archway with
-// twin pedestal columns and a curved Gothic stone arch spanning across the top.
-func sculptedPortalArchMesh() render3d.Mesh {
-	var b meshBuilder
-	for _, sx := range [2]float32{-2.15, 2.15} {
-		b.addBox(math3d.Vec3{X: sx, Y: 0.28}, math3d.Vec3{X: 1.25, Y: 0.56, Z: 1.25})
-		b.addFrustum(0.56, 3.45, 0.44, 0.38, 10, 1.8)
-		b.appendTransformed(frustumMesh(0.44, 0.38, 2.89, 10, 1.8), math3d.Translate(math3d.Vec3{X: sx, Y: 0.56}))
-		b.addBox(math3d.Vec3{X: sx, Y: 3.60}, math3d.Vec3{X: 1.10, Y: 0.30, Z: 1.10})
-	}
-	// Clear duplicate center shaft added above; rebuild cleanly without center shaft.
-	b = meshBuilder{}
-	for _, sx := range [2]float32{-2.15, 2.15} {
-		b.addBox(math3d.Vec3{X: sx, Y: 0.28}, math3d.Vec3{X: 1.22, Y: 0.56, Z: 1.22})
-		b.appendTransformed(frustumMesh(0.42, 0.37, 2.90, 10, 1.8), math3d.Translate(math3d.Vec3{X: sx, Y: 0.56}))
-		b.addBox(math3d.Vec3{X: sx, Y: 3.60}, math3d.Vec3{X: 1.08, Y: 0.30, Z: 1.08})
-	}
-	// Curved stone arch voussoirs spanning from x=-2.15 to x=+2.15.
-	const archSegs = 9
-	for i := range archSegs {
-		t := (float64(i) + 0.5) / float64(archSegs)
-		ang := math.Pi * (1.0 - t) // Pi -> 0
-		ax := float32(math.Cos(ang)) * 2.15
-		ay := 3.55 + float32(math.Sin(ang))*1.85
-		rotZ := float32(ang - math.Pi/2)
-		segLen := float32(0.88)
-		if i == archSegs/2 {
-			// Prominent carved keystone at the apex
-			b.appendTransformed(unitCubeMesh(),
-				math3d.Translate(math3d.Vec3{X: ax, Y: ay + 0.14}).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: 0.96, Z: 0.96})))
-		} else {
-			b.appendTransformed(unitCubeMesh(),
-				math3d.Translate(math3d.Vec3{X: ax, Y: ay}).Mul(math3d.RotateZ(rotZ)).Mul(math3d.Scale(math3d.Vec3{X: segLen, Y: 0.68, Z: 0.84})))
-		}
-	}
-	return b.m
-}
-
 // crystalObeliskMesh builds a faceted hexagonal crystal prism (for Waypoints,
 // Frost Crystals, and arcane shrines).
 func crystalObeliskMesh() render3d.Mesh {
@@ -213,126 +160,6 @@ func sculptedTreeTrunkMesh() render3d.Mesh {
 	return b.m
 }
 
-// sculptedTreeCanopyMesh builds a layered painterly multi-cluster Genshin tree crown.
-func sculptedTreeCanopyMesh() render3d.Mesh {
-	var b meshBuilder
-	clusters := []struct {
-		pos   math3d.Vec3
-		scale math3d.Vec3
-	}{
-		{math3d.Vec3{X: 0.0, Y: 4.35, Z: 0.0}, math3d.Vec3{X: 2.05, Y: 1.55, Z: 2.05}},
-		{math3d.Vec3{X: -1.25, Y: 3.70, Z: 0.55}, math3d.Vec3{X: 1.45, Y: 1.15, Z: 1.45}},
-		{math3d.Vec3{X: 1.20, Y: 3.80, Z: -0.45}, math3d.Vec3{X: 1.50, Y: 1.20, Z: 1.45}},
-		{math3d.Vec3{X: 0.35, Y: 3.65, Z: 1.20}, math3d.Vec3{X: 1.35, Y: 1.10, Z: 1.35}},
-		{math3d.Vec3{X: -0.45, Y: 3.75, Z: -1.15}, math3d.Vec3{X: 1.38, Y: 1.12, Z: 1.38}},
-		{math3d.Vec3{X: 0.15, Y: 5.20, Z: -0.10}, math3d.Vec3{X: 1.25, Y: 0.95, Z: 1.25}},
-	}
-	for _, c := range clusters {
-		b.addSphere(c.pos, c.scale, 10, 14)
-	}
-	return b.m
-}
-
-// cottageBodyMesh builds a Mondstadt half-timbered medieval house body with a
-// deep stone foundation skirt so hillside cottages stay solidly grounded on slopes.
-func cottageBodyMesh() render3d.Mesh {
-	var b meshBuilder
-	// Deep buried stone foundation skirt preventing slope float on steep hills
-	b.addBox(math3d.Vec3{Y: -1.35}, math3d.Vec3{X: 5.75, Y: 2.85, Z: 4.75})
-	// Ground stone-and-timber story
-	b.addBox(math3d.Vec3{Y: 2.2}, math3d.Vec3{X: 5.6, Y: 4.4, Z: 4.6})
-	// Slightly cantilevered upper Tudor story
-	b.addBox(math3d.Vec3{Y: 4.55}, math3d.Vec3{X: 6.0, Y: 0.45, Z: 5.0})
-	// Side chimney shaft
-	b.addBox(math3d.Vec3{X: 2.4, Y: 5.2, Z: -1.2}, math3d.Vec3{X: 0.85, Y: 4.6, Z: 0.85})
-	return b.m
-}
-
-// cottageRoofMesh builds a steep pitched medieval terracotta roof with generous eaves.
-func cottageRoofMesh() render3d.Mesh {
-	var m render3d.Mesh
-	// Triangular prism roof spanning X in [-3.4, 3.4], Z in [-2.95, 2.95], ridge at Y = 7.45, eaves at Y = 4.65.
-	const (
-		halfX  = float32(3.45)
-		halfZ  = float32(3.00)
-		eaveY  = float32(4.62)
-		ridgeY = float32(7.55)
-	)
-	addQuad := func(p0, p1, p2, p3 math3d.Vec3, uvW, uvH float32) {
-		n := p1.Sub(p0).Cross(p2.Sub(p0)).Norm()
-		base := uint32(len(m.Positions))
-		m.Positions = append(m.Positions, p0, p1, p2, p3)
-		m.Normals = append(m.Normals, n, n, n, n)
-		m.UVs = append(m.UVs,
-			math3d.Vec2{X: 0, Y: uvH},
-			math3d.Vec2{X: uvW, Y: uvH},
-			math3d.Vec2{X: uvW, Y: 0},
-			math3d.Vec2{X: 0, Y: 0},
-		)
-		m.Indices = append(m.Indices, base, base+1, base+2, base, base+2, base+3)
-	}
-	addTri := func(p0, p1, p2 math3d.Vec3) {
-		n := p1.Sub(p0).Cross(p2.Sub(p0)).Norm()
-		base := uint32(len(m.Positions))
-		m.Positions = append(m.Positions, p0, p1, p2)
-		m.Normals = append(m.Normals, n, n, n)
-		m.UVs = append(m.UVs, math3d.Vec2{X: 0, Y: 1}, math3d.Vec2{X: 1, Y: 1}, math3d.Vec2{X: 0.5, Y: 0})
-		m.Indices = append(m.Indices, base, base+1, base+2)
-	}
-	// Front (+Z) slope
-	addQuad(
-		math3d.Vec3{X: -halfX, Y: eaveY, Z: halfZ},
-		math3d.Vec3{X: halfX, Y: eaveY, Z: halfZ},
-		math3d.Vec3{X: halfX, Y: ridgeY, Z: 0},
-		math3d.Vec3{X: -halfX, Y: ridgeY, Z: 0},
-		2.0, 1.5,
-	)
-	// Back (-Z) slope
-	addQuad(
-		math3d.Vec3{X: halfX, Y: eaveY, Z: -halfZ},
-		math3d.Vec3{X: -halfX, Y: eaveY, Z: -halfZ},
-		math3d.Vec3{X: -halfX, Y: ridgeY, Z: 0},
-		math3d.Vec3{X: halfX, Y: ridgeY, Z: 0},
-		2.0, 1.5,
-	)
-	// Left (-X) gable
-	addTri(
-		math3d.Vec3{X: -halfX, Y: eaveY, Z: -halfZ},
-		math3d.Vec3{X: -halfX, Y: eaveY, Z: halfZ},
-		math3d.Vec3{X: -halfX, Y: ridgeY, Z: 0},
-	)
-	// Right (+X) gable
-	addTri(
-		math3d.Vec3{X: halfX, Y: eaveY, Z: halfZ},
-		math3d.Vec3{X: halfX, Y: eaveY, Z: -halfZ},
-		math3d.Vec3{X: halfX, Y: ridgeY, Z: 0},
-	)
-	return m
-}
-
-// windmillTowerMesh builds the iconic Mondstadt stone windmill tower base.
-func windmillTowerMesh() render3d.Mesh {
-	var b meshBuilder
-	b.addFrustum(0, 1.4, 3.2, 2.75, 10, 0.7)
-	b.addFrustum(1.4, 11.2, 2.65, 1.85, 10, 3.6)
-	b.addFrustum(11.0, 11.7, 2.15, 2.15, 10, 0.3)
-	return b.m
-}
-
-// windmillSailMesh builds a 4-blade Mondstadt windmill sail rotor centered at origin in XY plane.
-func windmillSailMesh() render3d.Mesh {
-	var b meshBuilder
-	b.addSphere(math3d.Vec3{}, math3d.Vec3{X: 0.55, Y: 0.55, Z: 0.65}, 8, 10)
-	for i := range 4 {
-		rot := math3d.RotateZ(float32(i) * (math.Pi / 2))
-		// Wooden spar
-		b.appendTransformed(unitCubeMesh(), rot.Mul(math3d.Translate(math3d.Vec3{Y: 3.1})).Mul(math3d.Scale(math3d.Vec3{X: 0.22, Y: 6.0, Z: 0.14})))
-		// Canvas lattice sail
-		b.appendTransformed(unitCubeMesh(), rot.Mul(math3d.Translate(math3d.Vec3{X: 0.55, Y: 3.6})).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 4.5, Z: 0.06})))
-	}
-	return b.m
-}
-
 // fountainMesh builds an octagonal tiered Mondstadt Sanctuary Fountain.
 func fountainMesh() render3d.Mesh {
 	var b meshBuilder
@@ -341,41 +168,6 @@ func fountainMesh() render3d.Mesh {
 	b.addFrustum(0.35, 1.85, 0.75, 0.52, 8, 0.9)
 	b.addFrustum(1.85, 2.18, 1.35, 1.48, 8, 0.3)
 	b.addFrustum(2.15, 3.25, 0.34, 0.14, 8, 0.8)
-	return b.m
-}
-
-// chestMesh builds a vaulted fantasy treasure chest with arched barrel lid.
-func chestMesh() render3d.Mesh {
-	var b meshBuilder
-	b.addBox(math3d.Vec3{Y: 0.26}, math3d.Vec3{X: 1.05, Y: 0.52, Z: 0.72})
-	// Arched barrel lid along X axis
-	b.appendTransformed(frustumMesh(0.36, 0.36, 1.08, 10, 1),
-		math3d.Translate(math3d.Vec3{X: -0.54, Y: 0.52}).Mul(math3d.RotateZ(-math.Pi/2)))
-	return b.m
-}
-
-// gliderWingMesh builds a swept feathered delta wind-glider wing pair.
-func gliderWingMesh() render3d.Mesh {
-	var b meshBuilder
-	for _, side := range [2]float32{-1, 1} {
-		// Primary upper swept pinion
-		b.appendTransformed(unitCubeMesh(),
-			math3d.Translate(math3d.Vec3{X: side * 0.88, Y: 0.12, Z: -0.10}).
-				Mul(math3d.RotateZ(-side * 0.18)).
-				Mul(math3d.RotateY(side * 0.28)).
-				Mul(math3d.Scale(math3d.Vec3{X: 1.65, Y: 0.06, Z: 0.56})))
-		// Secondary trailing feather vane
-		b.appendTransformed(unitCubeMesh(),
-			math3d.Translate(math3d.Vec3{X: side * 1.15, Y: 0.02, Z: -0.34}).
-				Mul(math3d.RotateZ(-side * 0.10)).
-				Mul(math3d.RotateY(side * 0.42)).
-				Mul(math3d.Scale(math3d.Vec3{X: 1.30, Y: 0.05, Z: 0.38})))
-		// Wingtip accent plume
-		b.appendTransformed(frustumMesh(0.16, 0.02, 0.85, 6, 1),
-			math3d.Translate(math3d.Vec3{X: side * 1.58, Y: 0.22, Z: -0.28}).
-				Mul(math3d.RotateZ(-side * 1.32)).
-				Mul(math3d.RotateY(side * 0.35)))
-	}
 	return b.m
 }
 
@@ -464,46 +256,6 @@ func verticalDiscMesh(segments int) render3d.Mesh {
 	return m
 }
 
-// distantMountainRingMesh builds a sweeping Dragonspine-inspired mountain range
-// ringing the far horizon so aerial perspective fog creates vast open-world depth.
-func distantMountainRingMesh(innerR, outerR float32, segments int) render3d.Mesh {
-	var m render3d.Mesh
-	const rings = 3
-	for r := 0; r <= rings; r++ {
-		rf := float32(r) / float32(rings)
-		rad := innerR + (outerR-innerR)*rf
-		for s := 0; s <= segments; s++ {
-			sf := float32(s) / float32(segments)
-			ang := float64(sf) * 2 * math.Pi
-			x := float32(math.Cos(ang)) * rad
-			z := float32(math.Sin(ang)) * rad
-			ridge := float32(math.Abs(math.Sin(ang*4.0+0.4))*11.5 + math.Abs(math.Cos(ang*7.0-0.8))*6.5 + 4.5)
-			y := float32(-3.0)
-			if r == 1 {
-				y = ridge * 0.58
-			} else if r == 2 {
-				y = ridge
-			} else if r == 3 {
-				y = ridge * 0.35
-			}
-			m.Positions = append(m.Positions, math3d.Vec3{X: x, Y: y, Z: z})
-			m.UVs = append(m.UVs, math3d.Vec2{X: sf * 12, Y: rf})
-		}
-	}
-	stride := uint32(segments + 1)
-	for r := uint32(0); r < uint32(rings); r++ {
-		for s := uint32(0); s < uint32(segments); s++ {
-			a := r*stride + s
-			b := a + stride
-			c := b + 1
-			d := a + 1
-			m.Indices = append(m.Indices, a, d, c, a, c, b)
-		}
-	}
-	_ = m.GenerateNormals(true, 0)
-	return m
-}
-
 // mountainPeakMesh builds a sculpted individual alpine mountain peak with
 // faceted ridges so distant horizon ranges look poetic against the cloud sky
 // instead of a stretched continuous grey wall.
@@ -522,15 +274,5 @@ func lanternPostMesh() render3d.Mesh {
 	b.addFrustum(0.0, 0.35, 0.24, 0.18, 8, 0.4)
 	b.addFrustum(0.35, 3.15, 0.08, 0.06, 8, 2.0)
 	b.addBox(math3d.Vec3{X: 0.26, Y: 3.05}, math3d.Vec3{X: 0.56, Y: 0.08, Z: 0.08})
-	return b.m
-}
-
-// bossBladeMesh builds a colossal sculpted runic greatsword held by the Boss.
-func bossBladeMesh() render3d.Mesh {
-	var b meshBuilder
-	b.addFrustum(0.0, 0.55, 0.08, 0.09, 8, 1)
-	b.addBox(math3d.Vec3{Y: 0.58}, math3d.Vec3{X: 0.72, Y: 0.14, Z: 0.18})
-	b.appendTransformed(frustumMesh(0.24, 0.16, 2.35, 4, 1), math3d.Translate(math3d.Vec3{Y: 0.65}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1.0, Z: 0.32})))
-	b.appendTransformed(frustumMesh(0.16, 0.01, 0.75, 4, 1), math3d.Translate(math3d.Vec3{Y: 3.00}).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1.0, Z: 0.32})))
 	return b.m
 }

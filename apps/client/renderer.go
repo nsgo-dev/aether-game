@@ -86,21 +86,6 @@ type activeVFX struct {
 	duration  time.Duration
 }
 
-type classGPUAssets struct {
-	bodyMesh    *render3d.GPUSkinnedMesh
-	skinMesh    *render3d.GPUSkinnedMesh
-	accentsMesh *render3d.GPUSkinnedMesh
-	hairMesh    *render3d.GPUSkinnedMesh
-	faceMesh    *render3d.GPUSkinnedMesh
-	weaponMesh  *render3d.GPUSkinnedMesh
-	bodyMat     *render3d.GPUToonMaterial
-	skinMat     *render3d.GPUToonMaterial
-	accentsMat  *render3d.GPUToonMaterial
-	hairMat     *render3d.GPUToonMaterial
-	faceMat     *render3d.GPUToonMaterial
-	weaponMat   *render3d.GPUToonMaterial
-}
-
 type peerAnimState struct {
 	animator       *toonchar.Animator
 	vrmAnim        *toonchar.VRMAnimator
@@ -136,7 +121,7 @@ type toonRenderer struct {
 	camera     *render3d.CameraBuffer
 	defaults   *render3d.MaterialDefaults
 
-	rigBundle        *toonchar.RigBundle
+	rigBundle        *toonchar.RigBundle // allocated only when -avatar is set
 	vrmRig           *toonchar.RigBundle
 	vrmParts         []vrmGPUPart
 	vrmLooks         map[vrmLookKey]*vrmLookMats
@@ -147,9 +132,6 @@ type toonRenderer struct {
 	localEquipped    [protocol.EquipSlots]string
 	hasLocalEquipped bool
 	animeRampTex     *render3d.GPUTexture
-	faceSDFTex       *render3d.GPUTexture
-	classAssets      [3][2]classGPUAssets // [classIdx][gender: 0=Female, 1=Male]
-	customLooks      map[appearanceKey]classGPUAssets
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
 	peerAnims        map[netplay.PeerID]*peerAnimState
@@ -174,7 +156,6 @@ type toonRenderer struct {
 	boxMesh         *render3d.GPUMesh
 	discMesh        *render3d.GPUMesh
 	vDiscMesh       *render3d.GPUMesh
-	hillRingMesh    *render3d.GPUMesh
 	mountainMesh    *render3d.GPUMesh
 	lanternMesh     *render3d.GPUMesh
 	terrainChunks   []terrainChunk
@@ -182,28 +163,17 @@ type toonRenderer struct {
 	terrain         *world3d.Heightmap
 	sphereMesh      *render3d.GPUMesh
 
-	// Sculpted architecture, foliage, prop, Kiln GLB, Boss & VFX meshes.
-	columnMesh     *render3d.GPUMesh
-	archMesh       *render3d.GPUMesh
-	thinRingMesh   *render3d.GPUMesh
-	crystalMesh    *render3d.GPUMesh
-	trunkMesh      *render3d.GPUMesh
-	canopyMesh     *render3d.GPUMesh
-	cottageMesh    *render3d.GPUMesh
-	roofMesh       *render3d.GPUMesh
-	windmillMesh   *render3d.GPUMesh
-	sailMesh       *render3d.GPUMesh
-	fountainMesh   *render3d.GPUMesh
-	chestMesh      *render3d.GPUMesh
-	gliderMesh     *render3d.GPUMesh
-	grassTuftMesh  *render3d.GPUMesh
-	coneMesh       *render3d.GPUMesh
-	bossArmorMesh  *render3d.GPUMesh
-	bossBladeMesh  *render3d.GPUMesh
-	bossFrostMesh  *render3d.GPUMesh
-	bossAstralMesh *render3d.GPUMesh
-	slimeMesh      *render3d.GPUMesh
-	slashMesh      *render3d.GPUMesh
+	// Sculpted foliage, prop, Kiln GLB, Boss & VFX meshes.
+	thinRingMesh  *render3d.GPUMesh
+	crystalMesh   *render3d.GPUMesh
+	trunkMesh     *render3d.GPUMesh
+	canopyMesh    *render3d.GPUMesh
+	fountainMesh  *render3d.GPUMesh
+	gliderMesh    *render3d.GPUMesh
+	grassTuftMesh *render3d.GPUMesh
+	coneMesh      *render3d.GPUMesh
+	bossArmorMesh *render3d.GPUMesh
+	slashMesh     *render3d.GPUMesh
 
 	// CC0 textured world architecture, nature & Genshin-style anime slimes.
 	propCastle       *worldPropGPU
@@ -239,23 +209,16 @@ type toonRenderer struct {
 	matWater       *toonchar.EnvMaterial
 	matShadowSoft  *toonchar.EnvMaterial
 	matGrassTuft   *toonchar.EnvMaterial
-	matTimberWall  *toonchar.EnvMaterial
-	matRoofTile    *toonchar.EnvMaterial
-	matSailCloth   *toonchar.EnvMaterial
 	matTreeTrunk   *toonchar.EnvMaterial
 	matCanopyGreen *toonchar.EnvMaterial
-	matCanopyFrost *toonchar.EnvMaterial
-	matCanopyGold  *toonchar.EnvMaterial
 	matStone       *toonchar.EnvMaterial
 	matPortalAzure *toonchar.EnvMaterial
 	matPortalFrost *toonchar.EnvMaterial
 	matPortalGold  *toonchar.EnvMaterial
 	matGlowMote    *toonchar.EnvMaterial
 	matCrystal     *toonchar.EnvMaterial
-	matBossP1      *toonchar.EnvMaterial
 	matBossP2      *toonchar.EnvMaterial
 	matBossCast    *toonchar.EnvMaterial
-	matBossExposed *toonchar.EnvMaterial
 	matBossGold    *toonchar.EnvMaterial
 	matAvoid       *toonchar.EnvMaterial
 	matStack       *toonchar.EnvMaterial
@@ -283,7 +246,6 @@ type toonRenderer struct {
 	townNPCY           []float32
 	portalY            [3]float32
 	ruinsY             float32
-	wmY                float32
 	shadowValid        bool
 	lastShadowZone     uint8
 	lastShadowWing     uint8
@@ -295,10 +257,9 @@ type toonRenderer struct {
 
 func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string) error {
 	*r = toonRenderer{
-		cx:          cx,
-		peerAnims:   make(map[netplay.PeerID]*peerAnimState),
-		customLooks: make(map[appearanceKey]classGPUAssets),
-		startTime:   time.Now(),
+		cx:        cx,
+		peerAnims: make(map[netplay.PeerID]*peerAnimState),
+		startTime: time.Now(),
 	}
 
 	cam, err := render3d.NewCameraBuffer(cx, dev)
@@ -409,8 +370,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return fmt.Errorf("trail renderer: %w", err)
 	}
 
-	sunToSky := math3d.Vec3{X: 0.45, Y: 0.68, Z: 0.56}.Norm()
-	texSet, err := cachedProceduralTextures(sunToSky)
+	texSet, err := cachedProceduralTextures()
 	if err != nil {
 		return fmt.Errorf("procedural textures: %w", err)
 	}
@@ -460,12 +420,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.vDiscMesh, err = uploadMesh("aether.vdisc", verticalDiscMesh(36)); err != nil {
 		return err
 	}
-	if r.columnMesh, err = uploadMesh("aether.column", sculptedColumnMesh()); err != nil {
-		return err
-	}
-	if r.archMesh, err = uploadMesh("aether.arch", sculptedPortalArchMesh()); err != nil {
-		return err
-	}
 	if r.thinRingMesh, err = uploadMesh("aether.ring", torusMesh(1.0, 0.032, 32, 8)); err != nil {
 		return err
 	}
@@ -478,22 +432,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.canopyMesh, err = uploadGLB("aether.canopy.glb", "tree_canopy.glb"); err != nil {
 		return err
 	}
-	if r.cottageMesh, err = uploadMesh("aether.cottage", cottageBodyMesh()); err != nil {
-		return err
-	}
-	if r.roofMesh, err = uploadMesh("aether.roof", cottageRoofMesh()); err != nil {
-		return err
-	}
-	if r.windmillMesh, err = uploadMesh("aether.windmill", windmillTowerMesh()); err != nil {
-		return err
-	}
-	if r.sailMesh, err = uploadMesh("aether.sails", windmillSailMesh()); err != nil {
-		return err
-	}
 	if r.fountainMesh, err = uploadMesh("aether.fountain", fountainMesh()); err != nil {
-		return err
-	}
-	if r.chestMesh, err = uploadMesh("aether.chest", chestMesh()); err != nil {
 		return err
 	}
 	if r.gliderMesh, err = uploadGLB("aether.glider.glb", "glider.glb"); err != nil {
@@ -508,22 +447,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.bossArmorMesh, err = uploadMesh("aether.boss.armor", bossColossusMesh()); err != nil {
 		return err
 	}
-	if r.bossBladeMesh, err = uploadMesh("aether.boss.blade", bossBladeMesh()); err != nil {
-		return err
-	}
-	if r.bossFrostMesh, err = uploadGLB("aether.boss.frost.glb", "boss_frost.glb"); err != nil {
-		return err
-	}
-	if r.bossAstralMesh, err = uploadGLB("aether.boss.astral.glb", "boss_astral.glb"); err != nil {
-		return err
-	}
-	if r.slimeMesh, err = uploadGLB("aether.slime.glb", "slime.glb"); err != nil {
-		return err
-	}
 	if r.slashMesh, err = uploadMesh("aether.slash", slashCrescentMesh()); err != nil {
-		return err
-	}
-	if r.hillRingMesh, err = uploadMesh("aether.hills", rollingHillRingMesh(sim.DefaultArenaRadius-0.3, sim.DefaultArenaRadius+28.0, 56)); err != nil {
 		return err
 	}
 	if r.mountainMesh, err = uploadMesh("aether.peak", mountainPeakMesh()); err != nil {
@@ -586,27 +510,11 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return err
 	}
-	texTimber, err := uploadSRGB("tex.timber", texSet.timber)
-	if err != nil {
-		return err
-	}
-	texRoof, err := uploadSRGB("tex.roof", texSet.roof)
-	if err != nil {
-		return err
-	}
 	texBark, err := uploadSRGB("tex.bark", texSet.bark)
 	if err != nil {
 		return err
 	}
 	texLeafGreen, err := uploadSRGB("tex.leaf.green", texSet.leafGreen)
-	if err != nil {
-		return err
-	}
-	texLeafFrost, err := uploadSRGB("tex.leaf.frost", texSet.leafFrost)
-	if err != nil {
-		return err
-	}
-	texLeafAstral, err := uploadSRGB("tex.leaf.astral", texSet.leafAstral)
 	if err != nil {
 		return err
 	}
@@ -658,50 +566,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return fmt.Errorf("upload env ramp: %w", err)
 	}
-	faceSDFTex, err := render3d.UploadTexture(cx, dev,
-		toonchar.FaceSDFImage(),
-		render3d.TextureUpload{Label: "aether.face.sdf", SRGB: false, Retained: true},
-	)
-	if err != nil {
-		return fmt.Errorf("upload face sdf: %w", err)
-	}
-
-	// Build 16-bone sculpted 6-part anime character rigs with razor-thin warm outlines.
-	rigBundle, err := toonchar.NewAnimeRig()
-	if err != nil {
-		return fmt.Errorf("anime rig: %w", err)
-	}
-
-	type classLook struct {
-		name     string
-		hairRGB  [3]uint8
-		accent   [3]float32
-		weapon   [3]float32
-		eyeColor [3]uint8
-	}
-	looks := [3]classLook{
-		{
-			name:     "vanguard",
-			hairRGB:  [3]uint8{230, 236, 248},
-			accent:   [3]float32{0.18, 0.20, 0.30},
-			weapon:   [3]float32{0.86, 0.74, 0.36},
-			eyeColor: [3]uint8{62, 160, 245},
-		},
-		{
-			name:     "cleric",
-			hairRGB:  [3]uint8{246, 214, 142},
-			accent:   [3]float32{0.34, 0.28, 0.24},
-			weapon:   [3]float32{0.30, 0.84, 0.60},
-			eyeColor: [3]uint8{58, 198, 134},
-		},
-		{
-			name:     "arcanist",
-			hairRGB:  [3]uint8{124, 90, 196},
-			accent:   [3]float32{0.20, 0.16, 0.34},
-			weapon:   [3]float32{0.92, 0.66, 0.90},
-			eyeColor: [3]uint8{186, 98, 240},
-		},
-	}
 
 	makeCharMat := func(label string, base [3]float32, tex *render3d.GPUTexture, outline float32) (*render3d.GPUToonMaterial, error) {
 		m := render3d.DefaultToonMaterial()
@@ -712,88 +576,10 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		m.SpecularThreshold = 0.78
 		m.RimColor = [3]float32{0.24, 0.42, 0.66}
 		m.RimThreshold = 0.76
-		// Razor-thin Genshin warm-indigo character outline (~1px, NOT chunky black Sharpie!).
 		m.OutlineColor = [4]float32{0.16, 0.12, 0.20, 1}
 		m.OutlineWidth = outline
 		m.OutlineClipSpace = outline > 0
 		return charPipe.NewMaterial(cx, dev, defaults, m, label)
-	}
-
-	for cls := uint8(0); cls < 3; cls++ {
-		look := looks[cls]
-		outfitTex, err := uploadSRGB(look.name+".outfit.tex", toonchar.AnimeOutfitAlbedoImage(cls))
-		if err != nil {
-			return err
-		}
-		hairTex, err := uploadSRGB(look.name+".hair.tex", toonchar.AnimeHairAlbedoImage(look.hairRGB))
-		if err != nil {
-			return err
-		}
-		for gender := uint8(0); gender < 2; gender++ {
-			gTag := "f"
-			if gender == toonchar.GenderMale {
-				gTag = "m"
-			}
-			prefix := fmt.Sprintf("%s.%s", look.name, gTag)
-			meshes := toonchar.BuildCharacterMeshesForGender(rigBundle, cls, gender)
-			var ca classGPUAssets
-			if ca.bodyMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Body, render3d.MeshUpload{Label: prefix + ".body", Retained: true}); err != nil {
-				return err
-			}
-			if ca.skinMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Skin, render3d.MeshUpload{Label: prefix + ".skin", Retained: true}); err != nil {
-				return err
-			}
-			if ca.accentsMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Accents, render3d.MeshUpload{Label: prefix + ".accents", Retained: true}); err != nil {
-				return err
-			}
-			if ca.hairMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Hair, render3d.MeshUpload{Label: prefix + ".hair", Retained: true}); err != nil {
-				return err
-			}
-			if ca.faceMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Face, render3d.MeshUpload{Label: prefix + ".face", Retained: true}); err != nil {
-				return err
-			}
-			if ca.weaponMesh, err = render3d.UploadSkinnedMesh(cx, dev, meshes.Weapon, render3d.MeshUpload{Label: prefix + ".weapon", Retained: true}); err != nil {
-				return err
-			}
-			if ca.bodyMat, err = makeCharMat(prefix+".body.mat", [3]float32{1, 1, 1}, outfitTex, 0.0018); err != nil {
-				return err
-			}
-			skinTone := [3]float32{0.98, 0.85, 0.77}
-			if gender == toonchar.GenderMale {
-				skinTone = [3]float32{0.95, 0.81, 0.72}
-			}
-			if ca.skinMat, err = makeCharMat(prefix+".skin.mat", skinTone, nil, 0.0014); err != nil {
-				return err
-			}
-			if ca.accentsMat, err = makeCharMat(prefix+".accents.mat", look.accent, nil, 0.0018); err != nil {
-				return err
-			}
-			if ca.hairMat, err = makeCharMat(prefix+".hair.mat", [3]float32{1, 1, 1}, hairTex, 0.0018); err != nil {
-				return err
-			}
-			if ca.weaponMat, err = makeCharMat(prefix+".weapon.mat", look.weapon, nil, 0.0016); err != nil {
-				return err
-			}
-
-			faceAlbedo, err := uploadSRGB(prefix+".face.albedo", toonchar.AnimeFaceAlbedoImageForGender(look.eyeColor, gender))
-			if err != nil {
-				return err
-			}
-			faceDef := render3d.DefaultToonMaterial()
-			faceDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
-			faceDef.BaseColorTexture = faceAlbedo
-			faceDef.RampTexture = faceSDFTex
-			faceDef.ShadowColor = [3]float32{0.78, 0.68, 0.72}
-			faceDef.RimColor = [3]float32{0.20, 0.34, 0.48}
-			faceDef.RimThreshold = 0.82
-			faceDef.OutlineColor = [4]float32{0.20, 0.14, 0.18, 1}
-			faceDef.OutlineWidth = 0.0014
-			faceDef.OutlineClipSpace = true
-			if ca.faceMat, err = charPipe.NewMaterial(cx, dev, defaults, faceDef, prefix+".face.mat"); err != nil {
-				return err
-			}
-			r.classAssets[cls][gender] = ca
-		}
 	}
 
 	if r.matShieldChar, err = makeCharMat("shield.char", [3]float32{0.42, 0.80, 0.98}, nil, 0.0020); err != nil {
@@ -801,7 +587,12 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 
 	// Optional user-supplied high-poly glTF/VRM .glb character model via -avatar <file.glb>.
+	var customRig *toonchar.RigBundle
 	if avatarPath != "" {
+		customRig, err = toonchar.NewAnimeRig()
+		if err != nil {
+			return fmt.Errorf("custom avatar rig: %w", err)
+		}
 		av, err := toonchar.LoadCustomAvatarGLB(avatarPath)
 		if err != nil {
 			return fmt.Errorf("custom avatar: %w", err)
@@ -881,21 +672,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
-	if r.matTimberWall, err = makeEnv("env.timber", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texTimber, ShadowColor: [3]float32{0.60, 0.60, 0.72}, FogStrength: 0.95,
-	}); err != nil {
-		return err
-	}
-	if r.matRoofTile, err = makeEnv("env.roof", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texRoof, ShadowColor: [3]float32{0.58, 0.44, 0.54}, FogStrength: 0.95,
-	}); err != nil {
-		return err
-	}
-	if r.matSailCloth, err = makeEnv("env.sail", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{0.95, 0.91, 0.82, 1}, ShadowColor: [3]float32{0.64, 0.66, 0.78}, FogStrength: 0.95,
-	}); err != nil {
-		return err
-	}
 	if r.matTreeTrunk, err = makeEnv("env.trunk", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texBark, ShadowColor: [3]float32{0.46, 0.40, 0.48}, FogStrength: 1.0,
 	}); err != nil {
@@ -904,18 +680,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.matCanopyGreen, err = makeEnv("env.leaf.green", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texLeafGreen, ShadowColor: [3]float32{0.38, 0.60, 0.62},
 		RimColor: [3]float32{0.42, 0.68, 0.30}, RimPower: 3.2, FogStrength: 1.0, WindSway: 0.08,
-	}); err != nil {
-		return err
-	}
-	if r.matCanopyFrost, err = makeEnv("env.leaf.frost", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texLeafFrost, ShadowColor: [3]float32{0.44, 0.58, 0.78},
-		RimColor: [3]float32{0.58, 0.86, 1.0}, RimPower: 3.0, FogStrength: 1.0, WindSway: 0.06,
-	}); err != nil {
-		return err
-	}
-	if r.matCanopyGold, err = makeEnv("env.leaf.gold", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texLeafAstral, ShadowColor: [3]float32{0.58, 0.44, 0.38},
-		RimColor: [3]float32{0.96, 0.80, 0.36}, RimPower: 3.0, FogStrength: 1.0, WindSway: 0.07,
 	}); err != nil {
 		return err
 	}
@@ -951,12 +715,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
-	if r.matBossP1, err = makeEnv("env.boss.p1", toonchar.EnvMaterialDesc{
-		// Ancient Khaenri'ah obsidian-and-ivory celestial guardian armor
-		BaseColor: [4]float32{0.26, 0.24, 0.34, 1}, ShadowColor: [3]float32{0.16, 0.14, 0.26}, SpecStrength: 0.42, RimColor: [3]float32{0.96, 0.68, 0.32}, RimPower: 2.5, FogStrength: 0.6,
-	}); err != nil {
-		return err
-	}
 	if r.matBossP2, err = makeEnv("env.boss.p2", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{0.36, 0.20, 0.56, 1}, ShadowColor: [3]float32{0.20, 0.12, 0.38}, SpecStrength: 0.48, RimColor: [3]float32{0.86, 0.48, 0.98}, RimPower: 2.2, FogStrength: 0.6,
 	}); err != nil {
@@ -964,11 +722,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	if r.matBossCast, err = makeEnv("env.boss.cast", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{0.92, 0.42, 0.18, 1}, ShadowColor: [3]float32{0.52, 0.20, 0.18}, Emissive: 0.35, SpecStrength: 0.45, RimColor: [3]float32{1.0, 0.82, 0.42}, RimPower: 2.0, FogStrength: 0.5,
-	}); err != nil {
-		return err
-	}
-	if r.matBossExposed, err = makeEnv("env.boss.exposed", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{0.94, 0.78, 0.34, 1}, ShadowColor: [3]float32{0.62, 0.46, 0.22}, Emissive: 0.25, SpecStrength: 0.4, FogStrength: 0.5,
 	}); err != nil {
 		return err
 	}
@@ -1024,9 +777,8 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	r.fxaaPass = fxaaPass
 	r.camera = cam
 	r.defaults = defaults
-	r.rigBundle = rigBundle
+	r.rigBundle = customRig
 	r.animeRampTex = animeRampTex
-	r.faceSDFTex = faceSDFTex
 	r.terrain = terrain
 	if err := r.setupAeloriaAssets(cx, dev, defaults, envPipe, envRampTex, animeRampTex, uploadSRGB, makeCharMat); err != nil {
 		return err
@@ -1252,89 +1004,9 @@ func (r *toonRenderer) buildStaticProps() error {
 		world.GroundHeight(r.terrain, sim.AstralPortalX, sim.AstralPortalZ),
 	}
 	r.ruinsY = world.GroundHeight(r.terrain, 38.0, 22.0)
-	r.wmY = world.GroundHeight(r.terrain, -26.0, -30.0)
 
 	// Load static world props & animated sky/arena backdrops from NSGo v4 scenes/*.scene.yaml.
 	return r.loadWorldScenes()
-}
-
-func (r *toonRenderer) resolveCharacterAssets(dev *gpu.Device, classIdx, gender uint8, ap protocol.Appearance) classGPUAssets {
-	cls := classIdx % 3
-	gen := gender % 2
-	ap = ap.Normalize()
-	if ap == protocol.DefaultAppearance(cls) {
-		return r.classAssets[cls][gen]
-	}
-	key := appearanceKey{classIdx: cls, gender: gen, ap: ap}
-	if cached, ok := r.customLooks[key]; ok {
-		return cached
-	}
-	// Cap cache size to prevent unbounded VRAM growth during long face-sculpting sessions.
-	if len(r.customLooks) >= 48 {
-		clear(r.customLooks)
-	}
-	base := r.classAssets[cls][gen]
-	out := base
-
-	makeCharMat := func(label string, col [3]float32, tex *render3d.GPUTexture, outline float32) (*render3d.GPUToonMaterial, error) {
-		m := render3d.DefaultToonMaterial()
-		m.BaseColorFactor = [4]float32{col[0], col[1], col[2], 1}
-		m.BaseColorTexture = tex
-		m.RampTexture = r.animeRampTex
-		m.SpecularColor = [3]float32{0.16, 0.18, 0.22}
-		m.SpecularThreshold = 0.78
-		m.RimColor = [3]float32{0.24, 0.42, 0.66}
-		m.RimThreshold = 0.76
-		m.OutlineColor = [4]float32{0.16, 0.12, 0.20, 1}
-		m.OutlineWidth = outline
-		m.OutlineClipSpace = outline > 0
-		return r.charPipe.NewMaterial(r.cx, dev, r.defaults, m, label)
-	}
-
-	// Custom 3D hairstyle mesh + hair color texture.
-	cm := toonchar.BuildCharacterMeshesForAppearance(r.rigBundle, cls, gen, ap)
-	if hm, err := render3d.UploadSkinnedMesh(r.cx, dev, cm.Hair, render3d.MeshUpload{Label: "custom.hair", Retained: true}); err == nil {
-		out.hairMesh = hm
-	}
-	if ht, err := render3d.UploadTexture(r.cx, dev, toonchar.AnimeHairAlbedoImage(toonchar.HairPalettes[ap.HairColor].RGB), render3d.TextureUpload{Label: "custom.hair.tex", SRGB: true, Retained: true}); err == nil {
-		if hMat, err := makeCharMat("custom.hair.mat", [3]float32{1, 1, 1}, ht, 0.0018); err == nil {
-			out.hairMat = hMat
-		}
-	}
-
-	// Custom skin tone material.
-	if sMat, err := makeCharMat("custom.skin.mat", toonchar.SkinPalettes[ap.SkinTone].MatRGB, nil, 0.0014); err == nil {
-		out.skinMat = sMat
-	}
-
-	// Custom outfit colorway texture.
-	if ap.OutfitColor != 0 {
-		if ot, err := render3d.UploadTexture(r.cx, dev, toonchar.AnimeOutfitAlbedoImageCustom(cls, ap.OutfitColor), render3d.TextureUpload{Label: "custom.outfit.tex", SRGB: true, Retained: true}); err == nil {
-			if bMat, err := makeCharMat("custom.body.mat", [3]float32{1, 1, 1}, ot, 0.0018); err == nil {
-				out.bodyMat = bMat
-			}
-		}
-	}
-
-	// Custom 256x256 anime face (SkinTone + EyeColor + EyeStyle + EyeSize).
-	if ft, err := render3d.UploadTexture(r.cx, dev, toonchar.AnimeFaceAlbedoImageCustom(gen, ap), render3d.TextureUpload{Label: "custom.face.tex", SRGB: true, Retained: true}); err == nil {
-		faceDef := render3d.DefaultToonMaterial()
-		faceDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
-		faceDef.BaseColorTexture = ft
-		faceDef.RampTexture = r.faceSDFTex
-		faceDef.ShadowColor = [3]float32{0.78, 0.68, 0.72}
-		faceDef.RimColor = [3]float32{0.20, 0.34, 0.48}
-		faceDef.RimThreshold = 0.82
-		faceDef.OutlineColor = [4]float32{0.20, 0.14, 0.18, 1}
-		faceDef.OutlineWidth = 0.0014
-		faceDef.OutlineClipSpace = true
-		if fMat, err := r.charPipe.NewMaterial(r.cx, dev, r.defaults, faceDef, "custom.face.mat"); err == nil {
-			out.faceMat = fMat
-		}
-	}
-
-	r.customLooks[key] = out
-	return out
 }
 
 func (r *toonRenderer) ready() bool {
@@ -1367,8 +1039,12 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 			{T: 1, Color: core.RGBA(0xfde68a, 0.0)},
 		},
 	})
+	var customAnim *toonchar.Animator
+	if r.rigBundle != nil {
+		customAnim = toonchar.NewAnimator(r.rigBundle)
+	}
 	st := &peerAnimState{
-		animator: toonchar.NewAnimator(r.rigBundle),
+		animator: customAnim,
 		palette:  pal,
 		trail:    tr,
 	}
@@ -1522,16 +1198,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 
 	const shadowHalfBox = float32(36.0)
-	addShadowCaster := func(x, z float32, mesh *render3d.GPUMesh, xf math3d.Mat4) {
-		if len(r.shadowCasters) >= 64 || mesh == nil || !mesh.Valid() {
-			return
-		}
-		dx := x - focus.X
-		dz := z - focus.Z
-		if dx >= -shadowHalfBox && dx <= shadowHalfBox && dz >= -shadowHalfBox && dz <= shadowHalfBox {
-			r.shadowCasters = append(r.shadowCasters, shadowCaster{mesh: mesh, transform: xf})
-		}
-	}
 
 	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky around the player.
 	peakRing := float32(138.0)
@@ -1672,20 +1338,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 			}
 
-			// Rotating NW Windmill sails (skipped when textured world_windmill.glb already includes its sculpted sails).
-			if !r.propWindmill.valid() {
-				if dx, dz := -26.0-focus.X, -30.0-focus.Z; dx*dx+dz*dz < 180.0*180.0 && frustum.intersectsSphere(-26.0, r.wmY+9.8, -30.0, 9.5) {
-					wmBase := math3d.Translate(math3d.Vec3{X: -26.0, Y: r.wmY, Z: -30.0}).Mul(math3d.RotateY(0.55))
-					sailXf := wmBase.Mul(math3d.Translate(math3d.Vec3{Y: 9.8, Z: 2.35})).Mul(math3d.RotateZ(elapsedSec * 0.45))
-					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-						Mesh:      r.sailMesh,
-						Material:  r.matSailCloth,
-						Transform: sailXf,
-						Blend:     toonchar.EnvOpaque,
-					})
-				}
-			}
-
 			// Eastern Ruins floating golden relic crystal.
 			if dx, dz := 38.0-focus.X, 22.0-focus.Z; dx*dx+dz*dz < 140.0*140.0 && frustum.intersectsSphere(38.0, r.ruinsY+2.35, 22.0, 2.0) {
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -1816,17 +1468,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 				colXf := math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: colScaleY, Z: 0.56}))
 				r.addSoftShadow(wp.X, wy, wp.Z, 1.25)
-				if r.propPillar.valid() {
-					r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, colXf, true)
-				} else {
-					addShadowCaster(wp.X, wp.Z, r.columnMesh, colXf)
-					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-						Mesh:      r.columnMesh,
-						Material:  r.matStone,
-						Transform: colXf,
-						Blend:     toonchar.EnvOpaque,
-					})
-				}
+				r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, colXf, true)
 				r.envDraws = append(r.envDraws,
 					toonchar.EnvDraw{
 						Mesh:      r.crystalMesh,
@@ -1891,28 +1533,15 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					continue
 				}
 				opened := chestMask&(1<<uint(i)) != 0
-				chestMat := r.matGoldFX
-				if opened {
-					chestMat = r.matTreeTrunk
-				}
 				r.addSoftShadow(ch.X, cy, ch.Z, 0.95)
 				chestXf := math3d.Translate(math3d.Vec3{X: ch.X, Y: cy, Z: ch.Z}).Mul(math3d.RotateY(float32(i) * 0.7))
-				if r.propChest.valid() {
-					r.envDraws = appendWorldPropDraws(r.envDraws, r.propChest, chestXf, true)
-					if !opened {
-						r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-							Mesh:      r.thinRingMesh,
-							Material:  r.matBossGold,
-							Transform: math3d.Translate(math3d.Vec3{X: ch.X, Y: cy + 0.14, Z: ch.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.92, Y: 0.92, Z: 1})),
-							Blend:     toonchar.EnvAdditive,
-						})
-					}
-				} else {
+				r.envDraws = appendWorldPropDraws(r.envDraws, r.propChest, chestXf, true)
+				if !opened {
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-						Mesh:      r.chestMesh,
-						Material:  chestMat,
-						Transform: chestXf,
-						Blend:     toonchar.EnvOpaque,
+						Mesh:      r.thinRingMesh,
+						Material:  r.matBossGold,
+						Transform: math3d.Translate(math3d.Vec3{X: ch.X, Y: cy + 0.14, Z: ch.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.92, Y: 0.92, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
 					})
 				}
 			}
@@ -1946,14 +1575,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				} else if i%3 == 2 {
 					npcWear.hairHex, npcWear.topHex, npcWear.skirtHex, npcWear.cloakHex = 0x3b3d54, 0x45357d, 0x2c2059, 0x4d3a8a
 				}
-				if !r.appendVRMCharacterDraws(dev, animSt, worldMat, toonchar.AnimState{Time: elapsedSec}, dt, npcWear, false) {
-					joints, headFwd, headRight := animSt.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
-					if err := animSt.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-						continue
-					}
-					ca := r.classAssets[npc.ClassIdx%3][npc.Gender%2]
-					r.appendCharacterDraws(ca, ca.bodyMat, animSt.palette, headFwd, headRight)
-				}
+				r.appendVRMCharacterDraws(dev, animSt, worldMat, toonchar.AnimState{Time: elapsedSec}, dt, npcWear, false)
 			}
 		}
 	} else {
@@ -1983,97 +1605,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		})
 	}
 
-	// Fallback legacy sculpted boss only when VRM rig is unavailable.
-	if snap.Zone == protocol.ZoneDungeon && snap.Boss.HP > 0 && r.vrmRig == nil {
-		bossMat := r.matBossP1
-		accentMat := r.matBossGold
-		bossGeo := r.bossArmorMesh
-		if isFrost {
-			bossMat = r.matCrystal
-			accentMat = r.matShield
-			bossGeo = r.bossFrostMesh
-		} else if isAstral {
-			bossMat = r.matBossGold
-			accentMat = r.matArcaneFX
-			bossGeo = r.bossAstralMesh
-		}
-		if snap.Boss.Phase >= 2 {
-			bossMat = r.matBossP2
-		}
-		if snap.Boss.CastName != "" {
-			bossMat = r.matBossCast
-		}
-		if snap.Boss.Flags&protocol.BossFlagExposed != 0 {
-			bossMat = r.matBossExposed
-		}
-		if bossFlash {
-			bossMat = r.matBossCast
-		}
-		bob := float32(math.Sin(float64(animT*2.4))) * 0.14
-		bossBase := math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: snap.Boss.Y + bob, Z: snap.Boss.Z}).Mul(math3d.RotateY(snap.Boss.Yaw))
-		addShadowCaster(snap.Boss.X, snap.Boss.Z, bossGeo, bossBase)
-		r.addSoftShadow(snap.Boss.X, snap.Boss.Y, snap.Boss.Z, 2.3)
-		r.envDraws = append(r.envDraws,
-			// Translucent crimson target rune circle beneath Boss
-			toonchar.EnvDraw{
-				Mesh:      r.discMesh,
-				Material:  r.matAvoid,
-				Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: 0.04, Z: snap.Boss.Z}).Mul(math3d.Scale(math3d.Vec3{X: 2.35, Y: 1, Z: 2.35})),
-				Blend:     toonchar.EnvAlpha,
-			},
-			// Heroic sculpted Boss body
-			toonchar.EnvDraw{Mesh: bossGeo, Material: bossMat, Transform: bossBase, Blend: toonchar.EnvOpaque},
-			// Colossal glowing runic greatsword gripped firmly in Boss's right gauntlet (swings during cast/attacks)
-			toonchar.EnvDraw{
-				Mesh:      r.bossBladeMesh,
-				Material:  r.matGoldFX,
-				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{X: 1.44, Y: 1.28, Z: 0.16})).Mul(math3d.RotateX(0.32 + 0.45*snap.Boss.CastProgress + 0.14*float32(math.Sin(float64(elapsedSec*2.8))))).Mul(math3d.RotateZ(-0.22)),
-				Blend:     toonchar.EnvOpaque,
-			},
-			// Glowing arcane solar core crystal in chest
-			toonchar.EnvDraw{
-				Mesh:      r.crystalMesh,
-				Material:  r.matBossCast,
-				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{Y: 2.25, Z: 0.72})).Mul(math3d.Scale(math3d.Vec3{X: 0.34, Y: 0.44, Z: 0.34})),
-				Blend:     toonchar.EnvAdditive,
-			},
-			// Sleek delicate additive golden astrolabe crown rings hovering high behind head (vertical + horizontal crown so silhouette pops from any angle)
-			toonchar.EnvDraw{
-				Mesh:      r.thinRingMesh,
-				Material:  accentMat,
-				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{Y: 4.10, Z: -0.55})).Mul(math3d.RotateZ(elapsedSec * 0.7)).Mul(math3d.Scale(math3d.Vec3{X: 1.45, Y: 1.45, Z: 1})),
-				Blend:     toonchar.EnvAdditive,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.thinRingMesh,
-				Material:  r.matBossGold,
-				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{Y: 4.25})).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(-elapsedSec * 1.15)).Mul(math3d.Scale(math3d.Vec3{X: 1.32, Y: 1.32, Z: 1})),
-				Blend:     toonchar.EnvAdditive,
-			},
-			// Sleek glowing celestial energy wings flanking Boss's back
-			toonchar.EnvDraw{
-				Mesh:      r.crystalMesh,
-				Material:  accentMat,
-				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{X: -1.95, Y: 2.90, Z: -0.75})).Mul(math3d.RotateZ(0.72)).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 1.45, Z: 0.22})),
-				Blend:     toonchar.EnvAdditive,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.crystalMesh,
-				Material:  accentMat,
-				Transform: bossBase.Mul(math3d.Translate(math3d.Vec3{X: 1.95, Y: 2.90, Z: -0.75})).Mul(math3d.RotateZ(-0.72)).Mul(math3d.Scale(math3d.Vec3{X: 0.36, Y: 1.45, Z: 0.22})),
-				Blend:     toonchar.EnvAdditive,
-			},
-		)
-		if snap.Boss.Flags&protocol.BossFlagShielded != 0 {
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.thinRingMesh,
-				Material:  r.matCrystal,
-				Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: 1.65, Z: snap.Boss.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.2)).Mul(math3d.Scale(math3d.Vec3{X: 2.75, Y: 2.75, Z: 1})),
-				Blend:     toonchar.EnvAdditive,
-			})
-		}
-	}
-
 	// Encounter Adds & Open-World Monsters (Kiln-sculpted Slimes, Ruin Stalkers, Abyss Mages, World Elites).
 	var localTargetID uint32 = sim.BossEntityID
 	for _, p := range snap.Players {
@@ -2096,12 +1627,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2+float32(add.EntityID))))) * 0.44
 			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))
 			s := float32(1.42)
-			slimeMesh := r.slimeMesh
-			slimeMat := elemMat
-			if r.genshinSlimeMesh != nil {
-				slimeMesh = r.genshinSlimeMesh
-				slimeMat = r.genshinSlimeMaterial(add.Element)
-			}
+			slimeMesh := r.genshinSlimeMesh
+			slimeMat := r.genshinSlimeMaterial(add.Element)
 			yawToHero := float32(math.Atan2(float64(focus.X-add.X), float64(focus.Z-add.Z)))
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
@@ -2308,26 +1835,14 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			// Character Create showcases the curated class preset, while Character Select
 			// renders the selected saved hero's actual equipped weapons, shields, and armor.
 			inLobbyPreview := r.sceneMode == sceneCharCreate || (r.sceneMode == sceneCharSelect && !r.hasLocalEquipped)
-			wear := buildWearSpecWithEquipped(p.Class, p.Appearance, p.GearVisual, eqPtr, inLobbyPreview, presetIdx)
-			usedVRM := r.appendVRMCharacterDraws(
+			wear := buildWearSpec(p.Class, p.Appearance, p.GearVisual, eqPtr, inLobbyPreview, presetIdx)
+			r.appendVRMCharacterDraws(
 				dev, animState, worldMat,
 				animInput,
 				dt,
 				wear,
 				p.Flags&protocol.PlayerFlagShielded != 0,
 			)
-			if !usedVRM {
-				joints, headFwd, headRight := animState.animator.Evaluate(animInput, worldMat, dt)
-				if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-					return err
-				}
-				ca := r.resolveCharacterAssets(dev, p.Class, p.Gender, p.Appearance)
-				bodyMat := ca.bodyMat
-				if p.Flags&protocol.PlayerFlagShielded != 0 {
-					bodyMat = r.matShieldChar
-				}
-				r.appendCharacterDraws(ca, bodyMat, animState.palette, headFwd, headRight)
-			}
 		}
 
 		if p.Flags&protocol.PlayerFlagGliding != 0 {
@@ -2697,25 +2212,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	return nil
 }
 
-func (r *toonRenderer) appendCharacterDraws(ca classGPUAssets, bodyMat *render3d.GPUToonMaterial, pal *render3d.GPUSkinPalette, headFwd, headRight math3d.Vec3) {
-	r.charDraws = append(r.charDraws,
-		toonchar.Draw{Mesh: ca.bodyMesh, Material: bodyMat, SkinPalette: pal},
-		toonchar.Draw{Mesh: ca.skinMesh, Material: ca.skinMat, SkinPalette: pal},
-		toonchar.Draw{Mesh: ca.accentsMesh, Material: ca.accentsMat, SkinPalette: pal},
-		toonchar.Draw{Mesh: ca.hairMesh, Material: ca.hairMat, SkinPalette: pal},
-		toonchar.Draw{Mesh: ca.weaponMesh, Material: ca.weaponMat, SkinPalette: pal},
-		toonchar.Draw{
-			Mesh:        ca.faceMesh,
-			Material:    ca.faceMat,
-			SkinPalette: pal,
-			FaceSDF:     true,
-			FaceSoft:    0.06,
-			HeadForward: headFwd,
-			HeadRight:   headRight,
-		},
-	)
-}
-
 func unitCubeMesh() render3d.Mesh {
 	var m render3d.Mesh
 	faces := []struct{ n, u, v math3d.Vec3 }{
@@ -2790,36 +2286,5 @@ func unitDiscMesh(segments int) render3d.Mesh {
 	for i := uint32(1); i <= uint32(segments); i++ {
 		m.Indices = append(m.Indices, 0, i+1, i)
 	}
-	return m
-}
-
-func rollingHillRingMesh(innerR, outerR float32, segments int) render3d.Mesh {
-	var m render3d.Mesh
-	const rings = 5
-	for r := 0; r <= rings; r++ {
-		rf := float32(r) / float32(rings)
-		rad := innerR + (outerR-innerR)*rf
-		for s := 0; s <= segments; s++ {
-			sf := float32(s) / float32(segments)
-			ang := float64(sf) * 2 * math.Pi
-			x := float32(math.Cos(ang)) * rad
-			z := float32(math.Sin(ang)) * rad
-			hill := float32(math.Sin(ang*3.0)*2.2+math.Cos(ang*5.0+0.6)*1.1) + 3.2
-			y := rf * rf * hill
-			m.Positions = append(m.Positions, math3d.Vec3{X: x, Y: y, Z: z})
-			m.UVs = append(m.UVs, math3d.Vec2{X: sf * 10, Y: rf * 4})
-		}
-	}
-	stride := uint32(segments + 1)
-	for r := uint32(0); r < uint32(rings); r++ {
-		for s := uint32(0); s < uint32(segments); s++ {
-			a := r*stride + s
-			b := a + stride
-			c := b + 1
-			d := a + 1
-			m.Indices = append(m.Indices, a, d, c, a, c, b)
-		}
-	}
-	_ = m.GenerateNormals(true, 0)
 	return m
 }

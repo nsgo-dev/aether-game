@@ -3,7 +3,6 @@
 package client
 
 import (
-	"errors"
 	"math"
 	"sync"
 	"time"
@@ -134,7 +133,7 @@ func (s *Session) Step(in protocol.Input) error {
 			Appearance: ap,
 		})
 		s.mu.Unlock()
-		return sendReliableOrFallback(s.tr, s.serverPeer, joinPayload)
+		return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, joinPayload)
 	}
 	if !s.hasWelcome {
 		s.mu.Unlock()
@@ -177,7 +176,7 @@ func (s *Session) SendCommand(cmd protocol.Command) error {
 	if !ready {
 		return nil
 	}
-	return sendReliableOrFallback(s.tr, s.serverPeer, protocol.EncodeCommand(cmd))
+	return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeCommand(cmd))
 }
 
 // SendChat sends a room-scoped party chat message or slash command (e.g. "/roll").
@@ -188,12 +187,12 @@ func (s *Session) SendChat(text string) error {
 	if !ready || text == "" {
 		return nil
 	}
-	return sendReliableOrFallback(s.tr, s.serverPeer, protocol.EncodeChat(protocol.ChatMessage{Text: text}))
+	return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeChat(protocol.ChatMessage{Text: text}))
 }
 
 // RequestRoomList asks the server for a fresh list of open rooms.
 func (s *Session) RequestRoomList() error {
-	return sendReliableOrFallback(s.tr, s.serverPeer, protocol.EncodeRoomList(nil))
+	return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeRoomList(nil))
 }
 
 // Rooms returns the most recently received room browser list.
@@ -290,14 +289,6 @@ func (s *Session) RoomID() uint64 {
 
 // Close closes the underlying transport.
 func (s *Session) Close() error { return s.tr.Close() }
-
-func sendReliableOrFallback(tr netplay.Transport, to netplay.PeerID, payload []byte) error {
-	err := tr.Send(to, netplay.ChannelReliableOrdered, payload)
-	if errors.Is(err, netplay.ErrUnsupportedChannel) {
-		return tr.Send(to, netplay.ChannelUnreliable, payload)
-	}
-	return err
-}
 
 func lerpF32(a, b, t float32) float32 {
 	return a + (b-a)*t

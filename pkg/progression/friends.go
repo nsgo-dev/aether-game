@@ -67,21 +67,6 @@ func defaultSeedFriendRequests() []FriendRequestRecord {
 	}
 }
 
-// EnsureFriendsSeeded populates initial Sanctuary friends and requests for new
-// profiles or legacy saves migrated from before the Friend System existed.
-func (p *Profile) EnsureFriendsSeeded() {
-	if p.FriendsInitialized {
-		return
-	}
-	p.FriendsInitialized = true
-	if len(p.Friends) == 0 {
-		p.Friends = defaultSeedFriends()
-	}
-	if len(p.FriendRequests) == 0 {
-		p.FriendRequests = defaultSeedFriendRequests()
-	}
-}
-
 // TotalFriendAffinity sums affinity across all non-blocked friends.
 func (p *Profile) TotalFriendAffinity() uint32 {
 	var total uint32
@@ -102,7 +87,6 @@ func (p *Profile) FriendBondStatBonus() (hp float64, power float64) {
 
 // AddFriend adds a friend by name (or unblocks if previously blocked).
 func (p *Profile) AddFriend(name string) (FriendRecord, error) {
-	p.EnsureFriendsSeeded()
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return FriendRecord{}, fmt.Errorf("progression: friend name cannot be empty")
@@ -151,7 +135,6 @@ func (p *Profile) AddFriend(name string) (FriendRecord, error) {
 
 // RemoveFriend deletes the friend at idx from the character's persisted list.
 func (p *Profile) RemoveFriend(idx int) (string, error) {
-	p.EnsureFriendsSeeded()
 	if idx < 0 || idx >= len(p.Friends) {
 		return "", fmt.Errorf("progression: invalid friend index %d", idx)
 	}
@@ -162,7 +145,6 @@ func (p *Profile) RemoveFriend(idx int) (string, error) {
 
 // ToggleBlockFriend moves a friend into or out of the blacklist.
 func (p *Profile) ToggleBlockFriend(idx int) (name string, blocked bool, err error) {
-	p.EnsureFriendsSeeded()
 	if idx < 0 || idx >= len(p.Friends) {
 		return "", false, fmt.Errorf("progression: invalid friend index %d", idx)
 	}
@@ -175,7 +157,6 @@ func (p *Profile) ToggleBlockFriend(idx int) (name string, blocked bool, err err
 
 // AcceptFriendRequest promotes incoming request reqIdx into an active friend.
 func (p *Profile) AcceptFriendRequest(reqIdx int) (FriendRecord, error) {
-	p.EnsureFriendsSeeded()
 	if reqIdx < 0 || reqIdx >= len(p.FriendRequests) {
 		return FriendRecord{}, fmt.Errorf("progression: invalid friend request index %d", reqIdx)
 	}
@@ -205,7 +186,6 @@ func (p *Profile) AcceptFriendRequest(reqIdx int) (FriendRecord, error) {
 
 // DeclineFriendRequest removes incoming request reqIdx.
 func (p *Profile) DeclineFriendRequest(reqIdx int) (string, error) {
-	p.EnsureFriendsSeeded()
 	if reqIdx < 0 || reqIdx >= len(p.FriendRequests) {
 		return "", fmt.Errorf("progression: invalid friend request index %d", reqIdx)
 	}
@@ -224,7 +204,6 @@ func addAffinityCapped(cur, delta uint16) uint16 {
 // SendFriendGift sends today's friendship gift to friend idx, raising affinity
 // and awarding reciprocity Gold + Aether Shard.
 func (p *Profile) SendFriendGift(idx int) (string, error) {
-	p.EnsureFriendsSeeded()
 	if idx < 0 || idx >= len(p.Friends) {
 		return "", fmt.Errorf("progression: invalid friend index %d", idx)
 	}
@@ -248,7 +227,6 @@ func (p *Profile) SendFriendGift(idx int) (string, error) {
 // ClaimFriendGift claims a pending gift from friend idx, granting Gold, a real
 // supply item (aether-shard x2 or health-potion x1), and +20 affinity.
 func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string, qty int, err error) {
-	p.EnsureFriendsSeeded()
 	if idx < 0 || idx >= len(p.Friends) {
 		return "", 0, "", 0, fmt.Errorf("progression: invalid friend index %d", idx)
 	}
@@ -274,7 +252,6 @@ func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string
 // FriendGiftAll sends today's gift to every un-gifted active friend and claims
 // every pending friend gift in one batch.
 func (p *Profile) FriendGiftAll() (sent, claimed, totalGold, totalShards int) {
-	p.EnsureFriendsSeeded()
 	for i := range p.Friends {
 		if p.Friends[i].Blocked {
 			continue
@@ -301,7 +278,6 @@ func (p *Profile) FriendGiftAll() (sent, claimed, totalGold, totalShards int) {
 
 // BoostFriendAffinityByName adds affinity when whispering or interacting with a friend.
 func (p *Profile) BoostFriendAffinityByName(name string, delta uint16) bool {
-	p.EnsureFriendsSeeded()
 	for i := range p.Friends {
 		if !p.Friends[i].Blocked && strings.EqualFold(p.Friends[i].Name, name) {
 			p.Friends[i].Affinity = addAffinityCapped(p.Friends[i].Affinity, delta)

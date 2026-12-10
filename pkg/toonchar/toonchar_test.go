@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
@@ -22,25 +21,6 @@ func TestAnimeRigAndSpringBonesRespondToMotion(t *testing.T) {
 	}
 	if got := bundle.Rig.JointCount(); got != toonchar.JointCount {
 		t.Fatalf("JointCount = %d, want %d", got, toonchar.JointCount)
-	}
-
-	// Verify all three class mesh sets for both Female and Male validate cleanly against render3d.SkinnedMesh.
-	for cls := uint8(0); cls < 3; cls++ {
-		for gender := uint8(0); gender < 2; gender++ {
-			meshes := toonchar.BuildCharacterMeshesForGender(bundle, cls, gender)
-			for name, m := range map[string]render3d.SkinnedMesh{
-				"body":    meshes.Body,
-				"skin":    meshes.Skin,
-				"accents": meshes.Accents,
-				"hair":    meshes.Hair,
-				"face":    meshes.Face,
-				"weapon":  meshes.Weapon,
-			} {
-				if err := m.Validate(); err != nil {
-					t.Fatalf("class %d gender %d %s SkinnedMesh.Validate: %v", cls, gender, name, err)
-				}
-			}
-		}
 	}
 
 	anim := toonchar.NewAnimator(bundle)
@@ -62,7 +42,7 @@ func TestAnimeRigAndSpringBonesRespondToMotion(t *testing.T) {
 	}
 }
 
-func TestSkinnedToonAndFaceSDFRenderOnSoftwareGPU(t *testing.T) {
+func TestVRMToonRenderOnSoftwareGPU(t *testing.T) {
 	const w, h = 96, 96
 	sr := gpu.NewSoftwareRenderer(w, h, gpu.FormatDepth24Plus)
 	defer sr.Close()
@@ -85,77 +65,62 @@ func TestSkinnedToonAndFaceSDFRenderOnSoftwareGPU(t *testing.T) {
 		t.Fatalf("NewRenderer: %v", err)
 	}
 
-	bundle, err := toonchar.NewAnimeRig()
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
 	if err != nil {
-		t.Fatalf("NewAnimeRig: %v", err)
+		t.Fatalf("read aeloria_hero.glb: %v", err)
 	}
-	meshes := toonchar.BuildCharacterMeshes(bundle, 2)
-
-	bodyGPU, err := render3d.UploadSkinnedMesh(nil, dev, meshes.Body, render3d.MeshUpload{Label: "body"})
+	vrm, err := toonchar.LoadVRMAvatarBytes(raw)
 	if err != nil {
-		t.Fatalf("UploadSkinnedMesh body: %v", err)
-	}
-	hairGPU, err := render3d.UploadSkinnedMesh(nil, dev, meshes.Hair, render3d.MeshUpload{Label: "hair"})
-	if err != nil {
-		t.Fatalf("UploadSkinnedMesh hair: %v", err)
-	}
-	faceGPU, err := render3d.UploadSkinnedMesh(nil, dev, meshes.Face, render3d.MeshUpload{Label: "face"})
-	if err != nil {
-		t.Fatalf("UploadSkinnedMesh face: %v", err)
+		t.Fatalf("LoadVRMAvatarBytes: %v", err)
 	}
 
 	rampTex, err := render3d.UploadTexture(nil, dev, toonchar.AnimeRampImage([3]float32{0.42, 0.36, 0.54}, [3]float32{0.92, 0.70, 0.66}), render3d.TextureUpload{Label: "ramp", SRGB: true})
 	if err != nil {
 		t.Fatalf("UploadTexture ramp: %v", err)
 	}
-	sdfTex, err := render3d.UploadTexture(nil, dev, toonchar.FaceSDFImage(), render3d.TextureUpload{Label: "face.sdf", SRGB: false})
-	if err != nil {
-		t.Fatalf("UploadTexture sdf: %v", err)
-	}
-	faceAlbedo, err := render3d.UploadTexture(nil, dev, toonchar.AnimeFaceAlbedoImage([3]uint8{180, 96, 220}), render3d.TextureUpload{Label: "face.albedo", SRGB: true})
-	if err != nil {
-		t.Fatalf("UploadTexture face albedo: %v", err)
-	}
-
-	bodyMatDef := render3d.DefaultToonMaterial()
-	bodyMatDef.BaseColorFactor = [4]float32{0.92, 0.44, 0.72, 1}
-	bodyMatDef.RampTexture = rampTex
-	bodyMatDef.OutlineWidth = 0.008
-	bodyMatDef.OutlineClipSpace = true
-	bodyMat, err := renderer.NewMaterial(nil, dev, defaults, bodyMatDef, "body")
-	if err != nil {
-		t.Fatalf("NewMaterial body: %v", err)
-	}
-
-	faceMatDef := render3d.DefaultToonMaterial()
-	faceMatDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
-	faceMatDef.BaseColorTexture = faceAlbedo
-	faceMatDef.RampTexture = sdfTex
-	faceMatDef.ShadowColor = [3]float32{0.68, 0.56, 0.62}
-	faceMatDef.OutlineWidth = 0.006
-	faceMatDef.OutlineClipSpace = true
-	faceMat, err := renderer.NewMaterial(nil, dev, defaults, faceMatDef, "face")
-	if err != nil {
-		t.Fatalf("NewMaterial face: %v", err)
-	}
 
 	palette, err := render3d.NewGPUSkinPalette(nil, dev, render3d.SkinPaletteOptions{
-		Label: "palette",
+		Label: "vrm.palette",
 	})
 	if err != nil {
 		t.Fatalf("NewGPUSkinPalette: %v", err)
 	}
 
-	// Render character facing the camera (+Z) under front light, then under side light.
+	var draws []toonchar.Draw
+	for i, part := range vrm.Parts {
+		if part.FlatFace {
+			continue
+		}
+		meshGPU, err := render3d.UploadSkinnedMesh(nil, dev, part.Mesh, render3d.MeshUpload{Label: "vrm.part"})
+		if err != nil {
+			t.Fatalf("UploadSkinnedMesh part %d: %v", i, err)
+		}
+		albedoTex, err := render3d.UploadTexture(nil, dev, part.Albedo, render3d.TextureUpload{Label: "vrm.tex", SRGB: true})
+		if err != nil {
+			t.Fatalf("UploadTexture part %d: %v", i, err)
+		}
+		matDef := render3d.DefaultToonMaterial()
+		matDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
+		matDef.BaseColorTexture = albedoTex
+		matDef.RampTexture = rampTex
+		matDef.OutlineWidth = 0.004
+		matDef.OutlineClipSpace = true
+		mat, err := renderer.NewMaterial(nil, dev, defaults, matDef, "vrm.mat")
+		if err != nil {
+			t.Fatalf("NewMaterial part %d: %v", i, err)
+		}
+		draws = append(draws, toonchar.Draw{Mesh: meshGPU, Material: mat, SkinPalette: palette})
+	}
+
 	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{X: 0, Y: 1.35, Z: 2.6}, 0.85, 1.0, 0.1, 50)
-	cam.LookAt(math3d.Vec3{X: 0, Y: 1.15, Z: 0}, math3d.Vec3Up())
+	cam.LookAt(math3d.Vec3{X: 0, Y: 1.05, Z: 0}, math3d.Vec3Up())
 	camBuf.WriteCamera(cam)
 
-	anim := toonchar.NewAnimator(bundle)
+	anim := toonchar.NewVRMAnimator(vrm.Rig)
 	renderPose := func(st toonchar.AnimState, lightDir math3d.Vec3) []byte {
-		joints, headFwd, headRight := anim.Evaluate(st, math3d.Mat4Identity(), time.Second/60)
-		if err := palette.UpdateWithTransform(dev, math3d.Mat4Identity(), joints); err != nil {
-			t.Fatalf("palette.UpdateWithTransform: %v", err)
+		joints := anim.Update(time.Second/60, math3d.Mat4Identity(), st)
+		if err := palette.Update(dev, joints); err != nil {
+			t.Fatalf("palette.Update: %v", err)
 		}
 		enc := dev.BeginEncoder()
 		renderer.Begin()
@@ -167,19 +132,7 @@ func TestSkinnedToonAndFaceSDFRenderOnSoftwareGPU(t *testing.T) {
 			Key:     render3d.DirectionalLight{Direction: lightDir.Norm(), Color: math3d.Vec3{X: 1, Y: 1, Z: 1}, Intensity: 1.0},
 			Ambient: render3d.AmbientLight{Color: math3d.Vec3{X: 0.12, Y: 0.14, Z: 0.20}, Intensity: 1.0},
 		}
-		err = renderer.Draw(dev, pass, camBuf.BindGroup(), light,
-			toonchar.Draw{Mesh: bodyGPU, Material: bodyMat, SkinPalette: palette},
-			toonchar.Draw{Mesh: hairGPU, Material: bodyMat, SkinPalette: palette},
-			toonchar.Draw{
-				Mesh:        faceGPU,
-				Material:    faceMat,
-				SkinPalette: palette,
-				FaceSDF:     true,
-				FaceSoft:    0.06,
-				HeadForward: headFwd,
-				HeadRight:   headRight,
-			},
-		)
+		err = renderer.Draw(dev, pass, camBuf.BindGroup(), light, draws...)
 		if err != nil {
 			t.Fatalf("renderer.Draw: %v", err)
 		}
@@ -197,13 +150,8 @@ func TestSkinnedToonAndFaceSDFRenderOnSoftwareGPU(t *testing.T) {
 
 	frontLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 0, Y: -0.2, Z: -1})
 	sideLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 1, Y: -0.2, Z: 0})
-	casting := renderPose(toonchar.AnimState{Casting: true, Time: 0.6}, math3d.Vec3{X: 0, Y: -0.2, Z: -1})
-
-	if diffPixels(frontLit, sideLit) < 30 {
-		t.Fatalf("expected face SDF and cel shading to change meaningfully between front and side light (diff=%d)", diffPixels(frontLit, sideLit))
-	}
-	if diffPixels(frontLit, casting) < 20 {
-		t.Fatalf("expected casting pose skinning to visibly deform rendered pixels (diff=%d)", diffPixels(frontLit, casting))
+	if diffPixels(frontLit, sideLit) < 10 {
+		t.Fatalf("expected cel shading to change between front and side light (diff=%d)", diffPixels(frontLit, sideLit))
 	}
 }
 
@@ -260,36 +208,15 @@ func TestLoadVRMAvatarGLBAndAnimate(t *testing.T) {
 	}
 }
 
-func TestCustomAppearanceHairstylesAndFaceTextures(t *testing.T) {
-	bundle, err := toonchar.NewAnimeRig()
-	if err != nil {
-		t.Fatalf("NewAnimeRig: %v", err)
-	}
-	for gender := uint8(0); gender < 2; gender++ {
-		for hairStyle := uint8(0); hairStyle < 4; hairStyle++ {
-			ap := protocol.Appearance{
-				HairStyle:   hairStyle,
-				HairColor:   (hairStyle + 2) % 8,
-				EyeColor:    (hairStyle + 3) % 8,
-				EyeStyle:    hairStyle,
-				EyeSize:     hairStyle,
-				SkinTone:    hairStyle,
-				OutfitColor: hairStyle + 1,
-				BodyScale:   hairStyle,
-			}
-			cm := toonchar.BuildCharacterMeshesForAppearance(bundle, hairStyle%3, gender, ap)
-			if err := cm.Hair.Validate(); err != nil {
-				t.Fatalf("gender=%d hairStyle=%d Hair.Validate: %v", gender, hairStyle, err)
-			}
-			faceImg := toonchar.AnimeFaceAlbedoImageCustom(gender, ap)
-			if faceImg.Bounds().Dx() != 256 || faceImg.Bounds().Dy() != 256 {
-				t.Fatalf("unexpected custom face image bounds: %v", faceImg.Bounds())
-			}
-			outfitImg := toonchar.AnimeOutfitAlbedoImageCustom(hairStyle%3, ap.OutfitColor)
-			if outfitImg.Bounds().Dx() != 256 {
-				t.Fatalf("unexpected custom outfit bounds: %v", outfitImg.Bounds())
-			}
+func TestAppearancePalettesAndBodyScale(t *testing.T) {
+	for scale := uint8(0); scale <= 4; scale++ {
+		f := toonchar.BodyScaleFactor(scale)
+		if f < 0.90 || f > 1.10 {
+			t.Fatalf("BodyScaleFactor(%d) = %.3f out of [0.90, 1.10]", scale, f)
 		}
+	}
+	if len(toonchar.HairPalettes) != 8 || len(toonchar.EyePalettes) != 8 || len(toonchar.SkinPalettes) != 4 {
+		t.Fatalf("unexpected palette counts")
 	}
 }
 

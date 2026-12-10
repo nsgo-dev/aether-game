@@ -161,8 +161,6 @@ func (r *toonRenderer) resolveScenePrim(prim string) *render3d.GPUMesh {
 		return r.boxMesh
 	case "sphere":
 		return r.sphereMesh
-	case "column":
-		return r.columnMesh
 	case "fountain":
 		return r.fountainMesh
 	case "lantern":

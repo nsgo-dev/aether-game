@@ -18,67 +18,17 @@ import (
 // paperdollRenderer drives the dedicated embedded gpu.View inside the Character
 // Window's center 3D model box. Because it owns its own CAMetalLayer/surface
 // child of the Character Window, dragging the window moves the 3D studio
-// atomically with zero lag, zero tearing, and a guaranteed pitch-black backdrop.
-type paperdollCPULook struct {
-	meshes    toonchar.CharacterMeshes
-	outfitImg *image.NRGBA
-	hairImg   *image.NRGBA
-	faceImg   *image.NRGBA
-}
-
+// atomically with zero lag, zero tearing, and a guaranteed clean backdrop.
 var (
-	paperdollCacheMu   sync.Mutex
-	paperdollRigCache  *toonchar.RigBundle
-	paperdollRampImg   *image.NRGBA
-	paperdollSDFImg    *image.NRGBA
-	paperdollLookCache = make(map[appearanceKey]paperdollCPULook)
+	paperdollRampOnce sync.Once
+	paperdollRampImg  *image.NRGBA
 )
 
-func cachedPaperdollSharedCPU() (*toonchar.RigBundle, *image.NRGBA, *image.NRGBA, error) {
-	paperdollCacheMu.Lock()
-	defer paperdollCacheMu.Unlock()
-	if paperdollRigCache == nil {
-		rig, err := toonchar.NewAnimeRig()
-		if err != nil {
-			return nil, nil, nil, err
-		}
-		paperdollRigCache = rig
-	}
-	if paperdollRampImg == nil {
+func cachedPaperdollRampImg() *image.NRGBA {
+	paperdollRampOnce.Do(func() {
 		paperdollRampImg = toonchar.AnimeRampImage([3]float32{0.58, 0.60, 0.78}, [3]float32{0.96, 0.84, 0.80})
-	}
-	if paperdollSDFImg == nil {
-		paperdollSDFImg = toonchar.FaceSDFImage()
-	}
-	return paperdollRigCache, paperdollRampImg, paperdollSDFImg, nil
-}
-
-func cachedPaperdollCPULook(rig *toonchar.RigBundle, key appearanceKey) paperdollCPULook {
-	paperdollCacheMu.Lock()
-	if cached, ok := paperdollLookCache[key]; ok {
-		paperdollCacheMu.Unlock()
-		return cached
-	}
-	paperdollCacheMu.Unlock()
-
-	cm := toonchar.BuildCharacterMeshesForAppearance(rig, key.classIdx, key.gender, key.ap)
-	outfitImg := toonchar.AnimeOutfitAlbedoImage(key.classIdx)
-	if key.ap.OutfitColor != 0 {
-		outfitImg = toonchar.AnimeOutfitAlbedoImageCustom(key.classIdx, key.ap.OutfitColor)
-	}
-	hairImg := toonchar.AnimeHairAlbedoImage(toonchar.HairPalettes[key.ap.HairColor].RGB)
-	faceImg := toonchar.AnimeFaceAlbedoImageCustom(key.gender, key.ap)
-	look := paperdollCPULook{
-		meshes:    cm,
-		outfitImg: outfitImg,
-		hairImg:   hairImg,
-		faceImg:   faceImg,
-	}
-
-	paperdollCacheMu.Lock()
-	paperdollLookCache[key] = look
-	paperdollCacheMu.Unlock()
-	return look
+	})
+	return paperdollRampImg
 }
 
 type paperdollRenderer struct {
@@ -86,12 +36,7 @@ type paperdollRenderer struct {
 	charPipe     *toonchar.Renderer
 	camera       *render3d.CameraBuffer
 	defaults     *render3d.MaterialDefaults
-	rigBundle    *toonchar.RigBundle
 	animeRampTex *render3d.GPUTexture
-	faceSDFTex   *render3d.GPUTexture
-
-	animator *toonchar.Animator
-	palette  *render3d.GPUSkinPalette
 
 	// VRM 1.0 VRoid anime hero + unified smooth cel-shaded fantasy wardrobe & pedestal.
 	vrmAvatar       *toonchar.VRMAvatar
@@ -107,10 +52,9 @@ type paperdollRenderer struct {
 	pedestalMat     *render3d.GPUToonMaterial
 	pedestalPalette *render3d.GPUSkinPalette
 
-	hasLook    bool
-	lookKey    appearanceKey
-	lookAssets classGPUAssets
-
+	// Optional -avatar override resources (allocated lazily when avatarPath != "").
+	animator         *toonchar.Animator
+	palette          *render3d.GPUSkinPalette
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
 
@@ -220,14 +164,13 @@ func cachedVRMAvatarCPU() (*toonchar.VRMAvatar, error) {
 }
 
 func (r *paperdollRenderer) ready() bool {
-	return r != nil && r.charPipe != nil && r.camera != nil && r.animator != nil && r.palette != nil && r.palette.Valid()
+	return r != nil && r.charPipe != nil && r.camera != nil && r.vrmAvatar != nil && r.vrmAnim != nil && r.vrmPalette != nil && r.vrmPalette.Valid()
 }
 
 func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string) error {
 	r.cx = cx
 	r.startTime = time.Now()
 	r.lastDrawAt = r.startTime
-	r.hasLook = false
 
 	cam, err := render3d.NewCameraBuffer(cx, dev)
 	if err != nil {
@@ -249,40 +192,18 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 	if err != nil {
 		return fmt.Errorf("paperdoll toon renderer: %w", err)
 	}
-	rigBundle, rampImg, sdfImg, err := cachedPaperdollSharedCPU()
-	if err != nil {
-		return fmt.Errorf("paperdoll anime rig: %w", err)
-	}
 	animeRampTex, err := render3d.UploadTexture(cx, dev,
-		rampImg,
+		cachedPaperdollRampImg(),
 		render3d.TextureUpload{Label: "paperdoll.anime.ramp", SRGB: true, Retained: true},
 	)
 	if err != nil {
 		return fmt.Errorf("paperdoll anime ramp: %w", err)
 	}
-	faceSDFTex, err := render3d.UploadTexture(cx, dev,
-		sdfImg,
-		render3d.TextureUpload{Label: "paperdoll.face.sdf", SRGB: false, Retained: true},
-	)
-	if err != nil {
-		return fmt.Errorf("paperdoll face sdf: %w", err)
-	}
-	pal, err := render3d.NewGPUSkinPalette(cx, dev, render3d.SkinPaletteOptions{
-		Label:    "paperdoll.skin",
-		Retained: true,
-	})
-	if err != nil {
-		return fmt.Errorf("paperdoll skin palette: %w", err)
-	}
 
 	r.charPipe = charPipe
 	r.camera = cam
 	r.defaults = defaults
-	r.rigBundle = rigBundle
 	r.animeRampTex = animeRampTex
-	r.faceSDFTex = faceSDFTex
-	r.animator = toonchar.NewAnimator(rigBundle)
-	r.palette = pal
 	r.vrmMatCache = make(map[appearanceKey][]*render3d.GPUToonMaterial)
 	r.vrmWardrobeMats = make(map[uint64]*vrmWardrobeMatSet)
 
@@ -319,77 +240,87 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		}
 	}
 
-	if av, err := cachedVRMAvatarCPU(); err == nil && av != nil {
-		r.vrmAvatar = av
-		r.vrmAnim = toonchar.NewVRMAnimator(av.Rig)
-		r.vrmMeshes = make([]*render3d.GPUSkinnedMesh, len(av.Parts))
-		r.vrmTextures = make([]*render3d.GPUTexture, len(av.Parts))
-		r.vrmTintTextures = make([]*render3d.GPUTexture, len(av.Parts))
-		wardrobeCPU := cachedVRMWardrobeCPU(av)
-		hasWardrobeOutfits := wardrobeCPU != nil && len(wardrobeCPU.outfits) > 0
-		okAll := true
-		for i, part := range av.Parts {
-			// Skip uploading base VRM body/clothes meshes & textures that are always replaced by CC0 wardrobe outfits.
-			if hasWardrobeOutfits && (part.Role == toonchar.VRMPartSkin || part.Role == toonchar.VRMPartTop || part.Role == toonchar.VRMPartSkirt || part.Role == toonchar.VRMPartShoes) {
-				continue
+	av, err := cachedVRMAvatarCPU()
+	if err != nil || av == nil {
+		return fmt.Errorf("paperdoll load VRM hero: %w", err)
+	}
+	r.vrmAvatar = av
+	r.vrmAnim = toonchar.NewVRMAnimator(av.Rig)
+	r.vrmMeshes = make([]*render3d.GPUSkinnedMesh, len(av.Parts))
+	r.vrmTextures = make([]*render3d.GPUTexture, len(av.Parts))
+	r.vrmTintTextures = make([]*render3d.GPUTexture, len(av.Parts))
+	wardrobeCPU := cachedVRMWardrobeCPU(av)
+	hasWardrobeOutfits := wardrobeCPU != nil && len(wardrobeCPU.outfits) > 0
+	for i, part := range av.Parts {
+		// Skip uploading base VRM body/clothes meshes & textures that are always replaced by CC0 wardrobe outfits.
+		if hasWardrobeOutfits && (part.Role == toonchar.VRMPartSkin || part.Role == toonchar.VRMPartTop || part.Role == toonchar.VRMPartSkirt || part.Role == toonchar.VRMPartShoes) {
+			continue
+		}
+		mesh, err := render3d.UploadSkinnedMesh(cx, dev, part.Mesh, render3d.MeshUpload{
+			Label:    fmt.Sprintf("paperdoll.vrm.mesh.%d", i),
+			Retained: true,
+		})
+		if err != nil {
+			return fmt.Errorf("paperdoll upload VRM mesh %d: %w", i, err)
+		}
+		r.vrmMeshes[i] = mesh
+		if part.Albedo != nil {
+			maxDim := 1024
+			if part.Role == toonchar.VRMPartFaceDecal {
+				maxDim = 512
 			}
-			mesh, err := render3d.UploadSkinnedMesh(cx, dev, part.Mesh, render3d.MeshUpload{
-				Label:    fmt.Sprintf("paperdoll.vrm.mesh.%d", i),
+			tex, err := render3d.UploadTexture(cx, dev, cachedDownscaledRGBA(part.Albedo, maxDim), render3d.TextureUpload{
+				Label:    fmt.Sprintf("paperdoll.vrm.tex.%d", i),
+				SRGB:     true,
+				Mipmaps:  true,
 				Retained: true,
 			})
 			if err != nil {
-				okAll = false
-				break
+				return fmt.Errorf("paperdoll upload VRM tex %d: %w", i, err)
 			}
-			r.vrmMeshes[i] = mesh
-			if part.Albedo != nil {
-				// High-craft mipmapped close-up textures (1024px for hair/iris/face, 512px for decals)
-				// cached on CPU so Character Window stays razor-sharp without jaggies or open lag.
-				maxDim := 1024
-				if part.Role == toonchar.VRMPartFaceDecal {
-					maxDim = 512
-				}
-				tex, err := render3d.UploadTexture(cx, dev, cachedDownscaledRGBA(part.Albedo, maxDim), render3d.TextureUpload{
-					Label:    fmt.Sprintf("paperdoll.vrm.tex.%d", i),
-					SRGB:     true,
-					Mipmaps:  true,
-					Retained: true,
-				})
-				if err != nil {
-					okAll = false
-					break
-				}
-				r.vrmTextures[i] = tex
-			}
-		}
-		if okAll {
-			if vpal, err := render3d.NewGPUSkinPalette(cx, dev, render3d.SkinPaletteOptions{
-				Label:    "paperdoll.vrm.skin",
-				Retained: true,
-			}); err == nil {
-				r.vrmPalette = vpal
-			}
-			r.vrmWardrobe = newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, true, 1024, "pd.wardrobe")
+			r.vrmTextures[i] = tex
 		}
 	}
+	vpal, err := render3d.NewGPUSkinPalette(cx, dev, render3d.SkinPaletteOptions{
+		Label:    "paperdoll.vrm.skin",
+		Retained: true,
+	})
+	if err != nil {
+		return fmt.Errorf("paperdoll VRM skin palette: %w", err)
+	}
+	r.vrmPalette = vpal
+	r.vrmWardrobe = newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, true, 1024, "pd.wardrobe")
 
 	if avatarPath != "" {
-		av, err := toonchar.LoadCustomAvatarGLB(avatarPath)
+		rigBundle, err := toonchar.NewAnimeRig()
+		if err != nil {
+			return fmt.Errorf("paperdoll custom avatar rig: %w", err)
+		}
+		pal, err := render3d.NewGPUSkinPalette(cx, dev, render3d.SkinPaletteOptions{
+			Label:    "paperdoll.custom.skin",
+			Retained: true,
+		})
+		if err != nil {
+			return fmt.Errorf("paperdoll custom avatar skin palette: %w", err)
+		}
+		customAv, err := toonchar.LoadCustomAvatarGLB(avatarPath)
 		if err != nil {
 			return fmt.Errorf("paperdoll custom avatar: %w", err)
 		}
-		if r.customAvatarMesh, err = render3d.UploadSkinnedMesh(cx, dev, av.Mesh, render3d.MeshUpload{Label: "paperdoll.custom.avatar", Retained: true}); err != nil {
+		if r.customAvatarMesh, err = render3d.UploadSkinnedMesh(cx, dev, customAv.Mesh, render3d.MeshUpload{Label: "paperdoll.custom.avatar", Retained: true}); err != nil {
 			return fmt.Errorf("paperdoll upload custom avatar: %w", err)
 		}
 		var avTex *render3d.GPUTexture
-		if av.Albedo != nil {
-			if avTex, err = render3d.UploadTexture(cx, dev, av.Albedo, render3d.TextureUpload{Label: "paperdoll.custom.avatar.tex", SRGB: true, Retained: true}); err != nil {
+		if customAv.Albedo != nil {
+			if avTex, err = render3d.UploadTexture(cx, dev, customAv.Albedo, render3d.TextureUpload{Label: "paperdoll.custom.avatar.tex", SRGB: true, Retained: true}); err != nil {
 				return fmt.Errorf("paperdoll custom avatar tex: %w", err)
 			}
 		}
 		if r.customAvatarMat, err = r.makeCharMat(dev, "paperdoll.custom.avatar.mat", [3]float32{1, 1, 1}, avTex, 0.0016); err != nil {
 			return fmt.Errorf("paperdoll custom avatar mat: %w", err)
 		}
+		r.animator = toonchar.NewAnimator(rigBundle)
+		r.palette = pal
 	}
 	return nil
 }
@@ -407,98 +338,6 @@ func (r *paperdollRenderer) makeCharMat(dev *gpu.Device, label string, base [3]f
 	m.OutlineWidth = outline
 	m.OutlineClipSpace = outline > 0
 	return r.charPipe.NewMaterial(r.cx, dev, r.defaults, m, label)
-}
-
-func (r *paperdollRenderer) resolveLook(dev *gpu.Device, classIdx, gender uint8, ap protocol.Appearance) (classGPUAssets, error) {
-	cls := classIdx % 3
-	gen := gender % 2
-	ap = ap.Normalize()
-	key := appearanceKey{classIdx: cls, gender: gen, ap: ap}
-	if r.hasLook && r.lookKey == key {
-		return r.lookAssets, nil
-	}
-
-	accentCols := [3][3]float32{
-		{0.18, 0.20, 0.30},
-		{0.34, 0.28, 0.24},
-		{0.20, 0.16, 0.34},
-	}
-	weaponCols := [3][3]float32{
-		{0.86, 0.74, 0.36},
-		{0.30, 0.84, 0.60},
-		{0.92, 0.66, 0.90},
-	}
-
-	cpuLook := cachedPaperdollCPULook(r.rigBundle, key)
-	cm := cpuLook.meshes
-	var ca classGPUAssets
-	var err error
-	if ca.bodyMesh, err = render3d.UploadSkinnedMesh(r.cx, dev, cm.Body, render3d.MeshUpload{Label: "pd.body", Retained: true}); err != nil {
-		return ca, err
-	}
-	if ca.skinMesh, err = render3d.UploadSkinnedMesh(r.cx, dev, cm.Skin, render3d.MeshUpload{Label: "pd.skin", Retained: true}); err != nil {
-		return ca, err
-	}
-	if ca.accentsMesh, err = render3d.UploadSkinnedMesh(r.cx, dev, cm.Accents, render3d.MeshUpload{Label: "pd.accents", Retained: true}); err != nil {
-		return ca, err
-	}
-	if ca.hairMesh, err = render3d.UploadSkinnedMesh(r.cx, dev, cm.Hair, render3d.MeshUpload{Label: "pd.hair", Retained: true}); err != nil {
-		return ca, err
-	}
-	if ca.faceMesh, err = render3d.UploadSkinnedMesh(r.cx, dev, cm.Face, render3d.MeshUpload{Label: "pd.face", Retained: true}); err != nil {
-		return ca, err
-	}
-	if ca.weaponMesh, err = render3d.UploadSkinnedMesh(r.cx, dev, cm.Weapon, render3d.MeshUpload{Label: "pd.weapon", Retained: true}); err != nil {
-		return ca, err
-	}
-
-	outfitTex, err := render3d.UploadTexture(r.cx, dev, cpuLook.outfitImg, render3d.TextureUpload{Label: "pd.outfit.tex", SRGB: true, Retained: true})
-	if err != nil {
-		return ca, err
-	}
-	hairTex, err := render3d.UploadTexture(r.cx, dev, cpuLook.hairImg, render3d.TextureUpload{Label: "pd.hair.tex", SRGB: true, Retained: true})
-	if err != nil {
-		return ca, err
-	}
-	faceTex, err := render3d.UploadTexture(r.cx, dev, cpuLook.faceImg, render3d.TextureUpload{Label: "pd.face.tex", SRGB: true, Retained: true})
-	if err != nil {
-		return ca, err
-	}
-
-	if ca.bodyMat, err = r.makeCharMat(dev, "pd.body.mat", [3]float32{1, 1, 1}, outfitTex, 0.0018); err != nil {
-		return ca, err
-	}
-	if ca.skinMat, err = r.makeCharMat(dev, "pd.skin.mat", toonchar.SkinPalettes[ap.SkinTone].MatRGB, nil, 0.0014); err != nil {
-		return ca, err
-	}
-	if ca.accentsMat, err = r.makeCharMat(dev, "pd.accents.mat", accentCols[cls], nil, 0.0018); err != nil {
-		return ca, err
-	}
-	if ca.hairMat, err = r.makeCharMat(dev, "pd.hair.mat", [3]float32{1, 1, 1}, hairTex, 0.0018); err != nil {
-		return ca, err
-	}
-	if ca.weaponMat, err = r.makeCharMat(dev, "pd.weapon.mat", weaponCols[cls], nil, 0.0016); err != nil {
-		return ca, err
-	}
-
-	faceDef := render3d.DefaultToonMaterial()
-	faceDef.BaseColorFactor = [4]float32{1, 1, 1, 1}
-	faceDef.BaseColorTexture = faceTex
-	faceDef.RampTexture = r.faceSDFTex
-	faceDef.ShadowColor = [3]float32{0.78, 0.68, 0.72}
-	faceDef.RimColor = [3]float32{0.20, 0.34, 0.48}
-	faceDef.RimThreshold = 0.82
-	faceDef.OutlineColor = [4]float32{0.20, 0.14, 0.18, 1}
-	faceDef.OutlineWidth = 0.0014
-	faceDef.OutlineClipSpace = true
-	if ca.faceMat, err = r.charPipe.NewMaterial(r.cx, dev, r.defaults, faceDef, "pd.face.mat"); err != nil {
-		return ca, err
-	}
-
-	r.lookKey = key
-	r.lookAssets = ca
-	r.hasLook = true
-	return ca, nil
 }
 
 func (r *paperdollRenderer) resolveVRMStudioMats(dev *gpu.Device, classIdx, gender uint8, ap protocol.Appearance, wear vrmWearSpec) ([]*render3d.GPUToonMaterial, error) {
@@ -639,7 +478,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 	r.camera.WriteCamera(pdCam)
 
 	worldMat := math3d.Scale(math3d.Vec3{X: bodyScale, Y: bodyScale, Z: bodyScale})
-	wear := buildWearSpecWithEquipped(classIdx, ap, gearVis, equipped, false, -1)
+	wear := buildWearSpec(classIdx, ap, gearVis, equipped, false, -1)
 
 	var draws []toonchar.Draw
 	if r.customAvatarMesh != nil && r.customAvatarMat != nil {
@@ -648,7 +487,7 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 			return err
 		}
 		draws = []toonchar.Draw{{Mesh: r.customAvatarMesh, Material: r.customAvatarMat, SkinPalette: r.palette}}
-	} else if r.vrmAvatar != nil && r.vrmAnim != nil && r.vrmPalette != nil && r.vrmPalette.Valid() {
+	} else {
 		vrmScale := bodyScale * 1.04
 		vrmWorld := math3d.Scale(math3d.Vec3{X: vrmScale, Y: vrmScale, Z: vrmScale})
 		joints := r.vrmAnim.Update(dt, vrmWorld, toonchar.AnimState{Time: elapsedSec})
@@ -693,31 +532,6 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		if r.vrmWardrobe != nil {
 			wMats := resolveVRMWardrobeMats(r.cx, dev, r.charPipe, r.defaults, r.animeRampTex, r.vrmWardrobe, r.vrmWardrobeMats, wear, 0.0009, "pd.wardrobe")
 			draws = appendVRMWardrobeDraws(draws, r.vrmWardrobe, wMats, r.vrmPalette, wear, false, nil)
-		}
-	} else {
-		joints, headFwd, headRight := r.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
-		if err := r.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-			return err
-		}
-		ca, err := r.resolveLook(dev, classIdx, gender, ap)
-		if err != nil {
-			return err
-		}
-		draws = []toonchar.Draw{
-			{Mesh: ca.bodyMesh, Material: ca.bodyMat, SkinPalette: r.palette},
-			{Mesh: ca.skinMesh, Material: ca.skinMat, SkinPalette: r.palette},
-			{Mesh: ca.accentsMesh, Material: ca.accentsMat, SkinPalette: r.palette},
-			{Mesh: ca.hairMesh, Material: ca.hairMat, SkinPalette: r.palette},
-			{Mesh: ca.weaponMesh, Material: ca.weaponMat, SkinPalette: r.palette},
-			{
-				Mesh:        ca.faceMesh,
-				Material:    ca.faceMat,
-				SkinPalette: r.palette,
-				FaceSDF:     true,
-				FaceSoft:    0.06,
-				HeadForward: headFwd,
-				HeadRight:   headRight,
-			},
 		}
 	}
 

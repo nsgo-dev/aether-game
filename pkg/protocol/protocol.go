@@ -624,16 +624,13 @@ func EncodeJoin(m Join) []byte {
 	room := clampStr(m.Room, MaxRoomLen)
 	name := clampStr(m.Name, MaxNameLen)
 	ap := m.Appearance.Normalize()
-	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+10)
+	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+12)
 	buf = append(buf, MsgJoin)
 	buf = appendString(buf, room)
 	buf = appendString(buf, name)
 	buf = append(buf, m.Class)
 	buf = append(buf, m.Gender%2)
-	buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale)
-	if ap.CosmeticFlags != 0 || ap.WeaponSkin != 0 {
-		buf = append(buf, ap.CosmeticFlags, ap.WeaponSkin)
-	}
+	buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale, ap.CosmeticFlags, ap.WeaponSkin)
 	return buf
 }
 
@@ -658,29 +655,42 @@ func DecodeJoin(data []byte) (Join, error) {
 	if err != nil {
 		return Join{}, err
 	}
-	var gender uint8
-	if len(r.b) > 0 {
-		if g, err := r.readU8(); err == nil {
-			gender = g % 2
-		}
+	gender, err := r.readU8()
+	if err != nil {
+		return Join{}, err
 	}
-	ap := DefaultAppearance(cls)
-	if len(r.b) >= 8 {
-		ap.HairStyle, _ = r.readU8()
-		ap.HairColor, _ = r.readU8()
-		ap.EyeColor, _ = r.readU8()
-		ap.EyeStyle, _ = r.readU8()
-		ap.EyeSize, _ = r.readU8()
-		ap.SkinTone, _ = r.readU8()
-		ap.OutfitColor, _ = r.readU8()
-		ap.BodyScale, _ = r.readU8()
-		if len(r.b) >= 2 {
-			ap.CosmeticFlags, _ = r.readU8()
-			ap.WeaponSkin, _ = r.readU8()
-		}
-		ap = ap.Normalize()
+	var ap Appearance
+	if ap.HairStyle, err = r.readU8(); err != nil {
+		return Join{}, err
 	}
-	return Join{Room: room, Name: name, Class: cls, Gender: gender, Appearance: ap}, nil
+	if ap.HairColor, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	if ap.EyeColor, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	if ap.EyeStyle, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	if ap.EyeSize, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	if ap.SkinTone, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	if ap.OutfitColor, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	if ap.BodyScale, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	if ap.CosmeticFlags, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	if ap.WeaponSkin, err = r.readU8(); err != nil {
+		return Join{}, err
+	}
+	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize()}, nil
 }
 
 // EncodeWelcome serializes a Welcome reply.
@@ -1263,121 +1273,101 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		}
 	}
 	buf = appendString(buf, clampStr(p.LastNotice, MaxNoticeLen))
-	hasDungeonMeta := p.LastClear != nil
-	if !hasDungeonMeta {
-		for w := range 3 {
-			for d := range 3 {
-				if p.WingClears[w][d] != 0 || p.WingBestSec[w][d] != 0 {
-					hasDungeonMeta = true
-					break
-				}
-			}
+	buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedOutfits)
+	for w := range 3 {
+		for d := range 3 {
+			buf = binary.LittleEndian.AppendUint16(buf, p.WingClears[w][d])
 		}
 	}
-	hasGuild := p.Guild != nil && p.Guild.Name != ""
-	hasFriends := len(p.Friends) > 0 || len(p.FriendRequests) > 0 || p.FriendAffinityTotal > 0
-	hasParty := p.Party != nil && p.Party.Name != ""
-	if p.UnlockedOutfits != 0 || hasDungeonMeta || hasGuild || hasFriends || hasParty {
-		buf = binary.LittleEndian.AppendUint16(buf, p.UnlockedOutfits)
-	}
-	if hasDungeonMeta || hasGuild || hasFriends || hasParty {
-		for w := range 3 {
-			for d := range 3 {
-				buf = binary.LittleEndian.AppendUint16(buf, p.WingClears[w][d])
-			}
-		}
-		for w := range 3 {
-			for d := range 3 {
-				buf = binary.LittleEndian.AppendUint16(buf, p.WingBestSec[w][d])
-			}
-		}
-		if p.LastClear == nil {
-			buf = append(buf, 0)
-		} else {
-			lc := p.LastClear
-			drops := lc.Drops
-			if len(drops) > 12 {
-				drops = drops[:12]
-			}
-			flag := uint8(1)
-			if lc.NewBest {
-				flag |= 2
-			}
-			buf = append(buf, flag, lc.Wing, lc.Difficulty)
-			buf = binary.LittleEndian.AppendUint16(buf, lc.ClearSec)
-			buf = binary.LittleEndian.AppendUint32(buf, lc.GoldGained)
-			buf = binary.LittleEndian.AppendUint32(buf, lc.XPGained)
-			buf = append(buf, uint8(len(drops)))
-			for _, dr := range drops {
-				buf = appendString(buf, clampStr(dr.ItemID, MaxItemIDLen))
-				buf = binary.LittleEndian.AppendUint16(buf, dr.Count)
-			}
+	for w := range 3 {
+		for d := range 3 {
+			buf = binary.LittleEndian.AppendUint16(buf, p.WingBestSec[w][d])
 		}
 	}
-	if hasGuild || hasFriends || hasParty {
-		if !hasGuild {
-			buf = append(buf, 0)
-		} else {
-			g := p.Guild
-			gFlag := uint8(1)
-			if g.CheckedInToday {
-				gFlag |= 2
-			}
-			buf = append(buf, gFlag)
-			buf = appendString(buf, clampStr(g.Name, 64))
-			buf = appendString(buf, clampStr(g.Tag, 16))
-			buf = appendString(buf, clampStr(g.Notice, 255))
-			buf = append(buf, g.Rank)
-			buf = binary.LittleEndian.AppendUint16(buf, g.Level)
-			buf = binary.LittleEndian.AppendUint32(buf, g.XP)
-			buf = binary.LittleEndian.AppendUint32(buf, g.NextXP)
-			buf = binary.LittleEndian.AppendUint32(buf, g.Funds)
-			buf = binary.LittleEndian.AppendUint32(buf, g.Contrib)
-			buf = binary.LittleEndian.AppendUint16(buf, g.CheckInCount)
-			buf = append(buf, g.PerkLevels[:]...)
+	if p.LastClear == nil {
+		buf = append(buf, 0)
+	} else {
+		lc := p.LastClear
+		drops := lc.Drops
+		if len(drops) > 12 {
+			drops = drops[:12]
+		}
+		flag := uint8(1)
+		if lc.NewBest {
+			flag |= 2
+		}
+		buf = append(buf, flag, lc.Wing, lc.Difficulty)
+		buf = binary.LittleEndian.AppendUint16(buf, lc.ClearSec)
+		buf = binary.LittleEndian.AppendUint32(buf, lc.GoldGained)
+		buf = binary.LittleEndian.AppendUint32(buf, lc.XPGained)
+		buf = append(buf, uint8(len(drops)))
+		for _, dr := range drops {
+			buf = appendString(buf, clampStr(dr.ItemID, MaxItemIDLen))
+			buf = binary.LittleEndian.AppendUint16(buf, dr.Count)
 		}
 	}
-	if hasFriends || hasParty {
-		friends := p.Friends
-		if len(friends) > 24 {
-			friends = friends[:24]
+	if p.Guild == nil || p.Guild.Name == "" {
+		buf = append(buf, 0)
+	} else {
+		g := p.Guild
+		gFlag := uint8(1)
+		if g.CheckedInToday {
+			gFlag |= 2
 		}
-		reqs := p.FriendRequests
-		if len(reqs) > 8 {
-			reqs = reqs[:8]
-		}
-		buf = binary.LittleEndian.AppendUint32(buf, p.FriendAffinityTotal)
-		buf = append(buf, uint8(len(friends)))
-		for _, f := range friends {
-			buf = appendString(buf, clampStr(f.Name, 48))
-			buf = append(buf, f.Class)
-			buf = binary.LittleEndian.AppendUint16(buf, f.Level)
-			buf = appendString(buf, clampStr(f.Zone, 48))
-			buf = binary.LittleEndian.AppendUint16(buf, f.Affinity)
-			var flags uint8
-			if f.Online {
-				flags |= 1 << 0
-			}
-			if f.GiftedToday {
-				flags |= 1 << 1
-			}
-			if f.GiftPending {
-				flags |= 1 << 2
-			}
-			if f.Blocked {
-				flags |= 1 << 3
-			}
-			buf = append(buf, flags)
-		}
-		buf = append(buf, uint8(len(reqs)))
-		for _, rq := range reqs {
-			buf = appendString(buf, clampStr(rq.Name, 48))
-			buf = append(buf, rq.Class)
-			buf = binary.LittleEndian.AppendUint16(buf, rq.Level)
-			buf = appendString(buf, clampStr(rq.Message, 160))
-		}
+		buf = append(buf, gFlag)
+		buf = appendString(buf, clampStr(g.Name, 64))
+		buf = appendString(buf, clampStr(g.Tag, 16))
+		buf = appendString(buf, clampStr(g.Notice, 255))
+		buf = append(buf, g.Rank)
+		buf = binary.LittleEndian.AppendUint16(buf, g.Level)
+		buf = binary.LittleEndian.AppendUint32(buf, g.XP)
+		buf = binary.LittleEndian.AppendUint32(buf, g.NextXP)
+		buf = binary.LittleEndian.AppendUint32(buf, g.Funds)
+		buf = binary.LittleEndian.AppendUint32(buf, g.Contrib)
+		buf = binary.LittleEndian.AppendUint16(buf, g.CheckInCount)
+		buf = append(buf, g.PerkLevels[:]...)
 	}
-	if hasParty {
+	friends := p.Friends
+	if len(friends) > 24 {
+		friends = friends[:24]
+	}
+	reqs := p.FriendRequests
+	if len(reqs) > 8 {
+		reqs = reqs[:8]
+	}
+	buf = binary.LittleEndian.AppendUint32(buf, p.FriendAffinityTotal)
+	buf = append(buf, uint8(len(friends)))
+	for _, f := range friends {
+		buf = appendString(buf, clampStr(f.Name, 48))
+		buf = append(buf, f.Class)
+		buf = binary.LittleEndian.AppendUint16(buf, f.Level)
+		buf = appendString(buf, clampStr(f.Zone, 48))
+		buf = binary.LittleEndian.AppendUint16(buf, f.Affinity)
+		var flags uint8
+		if f.Online {
+			flags |= 1 << 0
+		}
+		if f.GiftedToday {
+			flags |= 1 << 1
+		}
+		if f.GiftPending {
+			flags |= 1 << 2
+		}
+		if f.Blocked {
+			flags |= 1 << 3
+		}
+		buf = append(buf, flags)
+	}
+	buf = append(buf, uint8(len(reqs)))
+	for _, rq := range reqs {
+		buf = appendString(buf, clampStr(rq.Name, 48))
+		buf = append(buf, rq.Class)
+		buf = binary.LittleEndian.AppendUint16(buf, rq.Level)
+		buf = appendString(buf, clampStr(rq.Message, 160))
+	}
+	if p.Party == nil || p.Party.Name == "" {
+		buf = append(buf, 0)
+	} else {
 		pv := p.Party
 		pFlag := uint8(1)
 		if pv.ReadyCheck {
@@ -1525,227 +1515,217 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	if out.LastNotice, err = r.readString(MaxNoticeLen); err != nil {
 		return ProfileUpdate{}, err
 	}
-	if len(r.b) >= 2 {
-		if out.UnlockedOutfits, err = r.readU16(); err != nil {
-			return ProfileUpdate{}, err
+	if out.UnlockedOutfits, err = r.readU16(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	for w := range 3 {
+		for d := range 3 {
+			if out.WingClears[w][d], err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
 		}
 	}
-	if len(r.b) >= 37 {
-		for w := range 3 {
-			for d := range 3 {
-				if out.WingClears[w][d], err = r.readU16(); err != nil {
-					return ProfileUpdate{}, err
-				}
+	for w := range 3 {
+		for d := range 3 {
+			if out.WingBestSec[w][d], err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
 			}
 		}
-		for w := range 3 {
-			for d := range 3 {
-				if out.WingBestSec[w][d], err = r.readU16(); err != nil {
-					return ProfileUpdate{}, err
-				}
-			}
+	}
+	clearFlag, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if clearFlag&1 != 0 {
+		lc := &DungeonClearView{NewBest: clearFlag&2 != 0}
+		if lc.Wing, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
 		}
-		flag, err := r.readU8()
+		if lc.Difficulty, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if lc.ClearSec, err = r.readU16(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if lc.GoldGained, err = r.readU32(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if lc.XPGained, err = r.readU32(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		dc, err := r.readU8()
 		if err != nil {
 			return ProfileUpdate{}, err
 		}
-		if flag&1 != 0 {
-			lc := &DungeonClearView{NewBest: flag&2 != 0}
-			if lc.Wing, err = r.readU8(); err != nil {
+		if dc > 12 {
+			return ProfileUpdate{}, ErrLimitExceed
+		}
+		if dc > 0 {
+			lc.Drops = make([]BagItemView, dc)
+			for i := range int(dc) {
+				if lc.Drops[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if lc.Drops[i].Count, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+		}
+		out.LastClear = lc
+	}
+	gFlag, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if gFlag&1 != 0 {
+		gv := &GuildView{CheckedInToday: gFlag&2 != 0}
+		if gv.Name, err = r.readString(64); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.Tag, err = r.readString(16); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.Notice, err = r.readString(255); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.Rank, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.Level, err = r.readU16(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.XP, err = r.readU32(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.NextXP, err = r.readU32(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.Funds, err = r.readU32(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.Contrib, err = r.readU32(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if gv.CheckInCount, err = r.readU16(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		for i := range 4 {
+			if gv.PerkLevels[i], err = r.readU8(); err != nil {
 				return ProfileUpdate{}, err
 			}
-			if lc.Difficulty, err = r.readU8(); err != nil {
+		}
+		out.Guild = gv
+	}
+	if out.FriendAffinityTotal, err = r.readU32(); err != nil {
+		return ProfileUpdate{}, err
+	}
+	fc, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if fc > 24 {
+		return ProfileUpdate{}, ErrLimitExceed
+	}
+	if fc > 0 {
+		out.Friends = make([]FriendView, fc)
+		for i := range int(fc) {
+			if out.Friends[i].Name, err = r.readString(48); err != nil {
 				return ProfileUpdate{}, err
 			}
-			if lc.ClearSec, err = r.readU16(); err != nil {
+			if out.Friends[i].Class, err = r.readU8(); err != nil {
 				return ProfileUpdate{}, err
 			}
-			if lc.GoldGained, err = r.readU32(); err != nil {
+			if out.Friends[i].Level, err = r.readU16(); err != nil {
 				return ProfileUpdate{}, err
 			}
-			if lc.XPGained, err = r.readU32(); err != nil {
+			if out.Friends[i].Zone, err = r.readString(48); err != nil {
 				return ProfileUpdate{}, err
 			}
-			dc, err := r.readU8()
+			if out.Friends[i].Affinity, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			flags, err := r.readU8()
 			if err != nil {
 				return ProfileUpdate{}, err
 			}
-			if dc > 12 {
-				return ProfileUpdate{}, ErrLimitExceed
-			}
-			if dc > 0 {
-				lc.Drops = make([]BagItemView, dc)
-				for i := range int(dc) {
-					if lc.Drops[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
-						return ProfileUpdate{}, err
-					}
-					if lc.Drops[i].Count, err = r.readU16(); err != nil {
-						return ProfileUpdate{}, err
-					}
-				}
-			}
-			out.LastClear = lc
+			out.Friends[i].Online = flags&(1<<0) != 0
+			out.Friends[i].GiftedToday = flags&(1<<1) != 0
+			out.Friends[i].GiftPending = flags&(1<<2) != 0
+			out.Friends[i].Blocked = flags&(1<<3) != 0
 		}
 	}
-	if len(r.b) >= 1 {
-		gFlag, err := r.readU8()
+	rc, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if rc > 8 {
+		return ProfileUpdate{}, ErrLimitExceed
+	}
+	if rc > 0 {
+		out.FriendRequests = make([]FriendRequestView, rc)
+		for i := range int(rc) {
+			if out.FriendRequests[i].Name, err = r.readString(48); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.FriendRequests[i].Class, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.FriendRequests[i].Level, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if out.FriendRequests[i].Message, err = r.readString(160); err != nil {
+				return ProfileUpdate{}, err
+			}
+		}
+	}
+	pFlag, err := r.readU8()
+	if err != nil {
+		return ProfileUpdate{}, err
+	}
+	if pFlag&1 != 0 {
+		pv := &PartyView{
+			ReadyCheck: pFlag&2 != 0,
+			HasTrinity: pFlag&4 != 0,
+		}
+		if pv.Name, err = r.readString(64); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if pv.TargetWing, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if pv.TargetDiff, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if pv.LootMode, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		mc, err := r.readU8()
 		if err != nil {
 			return ProfileUpdate{}, err
 		}
-		if gFlag&1 != 0 {
-			gv := &GuildView{CheckedInToday: gFlag&2 != 0}
-			if gv.Name, err = r.readString(64); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.Tag, err = r.readString(16); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.Notice, err = r.readString(255); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.Rank, err = r.readU8(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.Level, err = r.readU16(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.XP, err = r.readU32(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.NextXP, err = r.readU32(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.Funds, err = r.readU32(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.Contrib, err = r.readU32(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if gv.CheckInCount, err = r.readU16(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			for i := range 4 {
-				if gv.PerkLevels[i], err = r.readU8(); err != nil {
-					return ProfileUpdate{}, err
-				}
-			}
-			out.Guild = gv
-		}
-	}
-	if len(r.b) >= 6 {
-		if out.FriendAffinityTotal, err = r.readU32(); err != nil {
-			return ProfileUpdate{}, err
-		}
-		fc, err := r.readU8()
-		if err != nil {
-			return ProfileUpdate{}, err
-		}
-		if fc > 24 {
+		if mc > 4 {
 			return ProfileUpdate{}, ErrLimitExceed
 		}
-		if fc > 0 {
-			out.Friends = make([]FriendView, fc)
-			for i := range int(fc) {
-				if out.Friends[i].Name, err = r.readString(48); err != nil {
+		if mc > 0 {
+			pv.Members = make([]PartyMemberView, mc)
+			for i := range int(mc) {
+				if pv.Members[i].Name, err = r.readString(48); err != nil {
 					return ProfileUpdate{}, err
 				}
-				if out.Friends[i].Class, err = r.readU8(); err != nil {
+				if pv.Members[i].Class, err = r.readU8(); err != nil {
 					return ProfileUpdate{}, err
 				}
-				if out.Friends[i].Level, err = r.readU16(); err != nil {
+				if pv.Members[i].Level, err = r.readU16(); err != nil {
 					return ProfileUpdate{}, err
 				}
-				if out.Friends[i].Zone, err = r.readString(48); err != nil {
-					return ProfileUpdate{}, err
-				}
-				if out.Friends[i].Affinity, err = r.readU16(); err != nil {
-					return ProfileUpdate{}, err
-				}
-				flags, err := r.readU8()
+				rdy, err := r.readU8()
 				if err != nil {
 					return ProfileUpdate{}, err
 				}
-				out.Friends[i].Online = flags&(1<<0) != 0
-				out.Friends[i].GiftedToday = flags&(1<<1) != 0
-				out.Friends[i].GiftPending = flags&(1<<2) != 0
-				out.Friends[i].Blocked = flags&(1<<3) != 0
+				pv.Members[i].Ready = rdy != 0
 			}
 		}
-		rc, err := r.readU8()
-		if err != nil {
-			return ProfileUpdate{}, err
-		}
-		if rc > 8 {
-			return ProfileUpdate{}, ErrLimitExceed
-		}
-		if rc > 0 {
-			out.FriendRequests = make([]FriendRequestView, rc)
-			for i := range int(rc) {
-				if out.FriendRequests[i].Name, err = r.readString(48); err != nil {
-					return ProfileUpdate{}, err
-				}
-				if out.FriendRequests[i].Class, err = r.readU8(); err != nil {
-					return ProfileUpdate{}, err
-				}
-				if out.FriendRequests[i].Level, err = r.readU16(); err != nil {
-					return ProfileUpdate{}, err
-				}
-				if out.FriendRequests[i].Message, err = r.readString(160); err != nil {
-					return ProfileUpdate{}, err
-				}
-			}
-		}
-	}
-	if len(r.b) >= 1 {
-		pFlag, err := r.readU8()
-		if err != nil {
-			return ProfileUpdate{}, err
-		}
-		if pFlag&1 != 0 {
-			pv := &PartyView{
-				ReadyCheck: pFlag&2 != 0,
-				HasTrinity: pFlag&4 != 0,
-			}
-			if pv.Name, err = r.readString(64); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if pv.TargetWing, err = r.readU8(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if pv.TargetDiff, err = r.readU8(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			if pv.LootMode, err = r.readU8(); err != nil {
-				return ProfileUpdate{}, err
-			}
-			mc, err := r.readU8()
-			if err != nil {
-				return ProfileUpdate{}, err
-			}
-			if mc > 4 {
-				return ProfileUpdate{}, ErrLimitExceed
-			}
-			if mc > 0 {
-				pv.Members = make([]PartyMemberView, mc)
-				for i := range int(mc) {
-					if pv.Members[i].Name, err = r.readString(48); err != nil {
-						return ProfileUpdate{}, err
-					}
-					if pv.Members[i].Class, err = r.readU8(); err != nil {
-						return ProfileUpdate{}, err
-					}
-					if pv.Members[i].Level, err = r.readU16(); err != nil {
-						return ProfileUpdate{}, err
-					}
-					rdy, err := r.readU8()
-					if err != nil {
-						return ProfileUpdate{}, err
-					}
-					pv.Members[i].Ready = rdy != 0
-				}
-			}
-			out.Party = pv
-		}
+		out.Party = pv
 	}
 	return out, nil
 }

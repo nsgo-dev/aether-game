@@ -339,11 +339,6 @@ func (w *World) AddPlayer(peer netplay.PeerID, name string, classIdx uint8) erro
 	return w.AddPlayerWithAppearance(peer, name, classIdx, protocol.GenderFemale, protocol.DefaultAppearance(classIdx))
 }
 
-// AddPlayerWithGender spawns or updates a human player entity with an explicit gender (0=Female, 1=Male).
-func (w *World) AddPlayerWithGender(peer netplay.PeerID, name string, classIdx, gender uint8) error {
-	return w.AddPlayerWithAppearance(peer, name, classIdx, gender, protocol.DefaultAppearance(classIdx))
-}
-
 // AddPlayerWithAppearance spawns or updates a human player entity with custom face & style appearance.
 func (w *World) AddPlayerWithAppearance(peer netplay.PeerID, name string, classIdx, gender uint8, ap protocol.Appearance) error {
 	if err := w.addParticipant(peer, name, classIdx, gender%2, ap.Normalize(), false); err != nil {

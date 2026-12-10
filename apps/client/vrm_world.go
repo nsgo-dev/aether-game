@@ -718,11 +718,7 @@ func appendVRMWardrobeDraws(
 	return dst
 }
 
-func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, inLobby bool, lobbyPreset int) vrmWearSpec {
-	return buildWearSpecWithEquipped(classIdx, ap, gearVis, nil, inLobby, lobbyPreset)
-}
-
-func buildWearSpecWithEquipped(classIdx uint8, ap protocol.Appearance, gearVis uint16, equipped *[protocol.EquipSlots]string, inLobby bool, lobbyPreset int) vrmWearSpec {
+func buildWearSpec(classIdx uint8, ap protocol.Appearance, gearVis uint16, equipped *[protocol.EquipSlots]string, inLobby bool, lobbyPreset int) vrmWearSpec {
 	ap = ap.Normalize()
 	// Default (0) preserves Victoria Rubin's untouched studio blonde-rose hair + emerald bow & sapphire jewel eyes.
 	hairHex := uint32(0xffffff)
@@ -1070,7 +1066,7 @@ func (r *toonRenderer) setupAeloriaAssets(
 	// so opening Character Window (C) never re-parses the 3.6 MB GLB & 16 PNGs.
 	vrm, err := cachedVRMAvatarCPU()
 	if err != nil || vrm == nil {
-		return nil // non-fatal fallback if asset missing
+		return fmt.Errorf("load VRM hero: %w", err)
 	}
 	r.vrmRig = vrm.Rig
 	r.vrmParts = make([]vrmGPUPart, 0, len(vrm.Parts))
@@ -1251,34 +1247,6 @@ func vrmWeaponForClass(classIdx uint8, presetIdx int) string {
 	default:
 		return "staff"
 	}
-}
-
-func vrmColorsFromAppearance(classIdx uint8, ap protocol.Appearance, presetIdx int) (hairHex, eyeHex, skirtHex uint32) {
-	// Default palette from mockup (golden hair, golden eyes, cobalt skirt for Paladin Starlan).
-	hairHex = 0xf7dc8e
-	eyeHex = 0xf2c14e
-	skirtHex = 0x3b4a8a
-	if int(ap.HairColor) < len(toonchar.HairPalettes) {
-		hairHex = toonchar.HairPalettes[ap.HairColor].Hex
-	}
-	if int(ap.EyeColor) < len(toonchar.EyePalettes) {
-		eyeHex = toonchar.EyePalettes[ap.EyeColor].Hex
-	}
-	if presetIdx >= 0 && presetIdx < len(aeloriaClasses) {
-		skirtHex = aeloriaClasses[presetIdx].accentHex
-	} else if int(ap.OutfitColor) < len(toonchar.OutfitPalettes) {
-		skirtHex = toonchar.OutfitPalettes[ap.OutfitColor].Hex
-	} else {
-		switch classIdx % 3 {
-		case 0:
-			skirtHex = 0x3b4a8a
-		case 1:
-			skirtHex = 0x2f7ab8
-		default:
-			skirtHex = 0x62449c
-		}
-	}
-	return hairHex, eyeHex, skirtHex
 }
 
 // drawAeloriaSkyWorld emits the data-driven sky backdrop (azure ocean, floating

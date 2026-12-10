@@ -251,7 +251,6 @@ type clientApp struct {
 
 	bonusGold     int
 	guildContrib  int
-	friends       []friendEntry
 	guildMembers  []guildMember
 	mails         []mailEntry
 	auctions      []auctionListing
@@ -407,11 +406,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		startName = latest.Name
 		startClass = latest.Class % 3
 		startGender = latest.Gender % 2
-		if latest.HasAppearance {
-			startAp = latest.Appearance.Normalize()
-		} else {
-			startAp = protocol.DefaultAppearance(startClass)
-		}
+		startAp = latest.Appearance.Normalize()
 		startEquipped = latest.EquippedIDs()
 		hasStartEquipped = true
 	}
@@ -540,7 +535,6 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		createClassIdx:    core.NewSignal(cx, 1), // Paladin (圣骑士) default per mockup
 		mapSelectedRegion: core.NewSignal(cx, 1), // Windrise Archipelago (风鸣群岛) default
 		bagFilterCat:      core.NewSignal(cx, 0),
-		friends:           defaultFriends(),
 		guildMembers:      defaultGuildMembers(),
 		mails:             defaultMails(),
 		auctions:          defaultAuctionListings(),

@@ -69,8 +69,8 @@ func (a *clientApp) activeEquipped() *[protocol.EquipSlots]string {
 }
 
 func (a *clientApp) unlockedOutfitsMask() uint16 {
-	if prof := a.profileSig.Get(); prof != nil && prof.UnlockedOutfits != 0 {
-		return prof.UnlockedOutfits | protocol.DefaultUnlockedOutfits
+	if prof := a.profileSig.Get(); prof != nil {
+		return prof.UnlockedOutfits
 	}
 	return protocol.DefaultUnlockedOutfits
 }

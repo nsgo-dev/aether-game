@@ -4,7 +4,6 @@ package server
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"sync"
 	"sync/atomic"
@@ -478,9 +477,5 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 }
 
 func sendControl(tr netplay.Transport, to netplay.PeerID, payload []byte) error {
-	err := tr.Send(to, netplay.ChannelReliableOrdered, payload)
-	if errors.Is(err, netplay.ErrUnsupportedChannel) {
-		return tr.Send(to, netplay.ChannelUnreliable, payload)
-	}
-	return err
+	return tr.Send(to, netplay.ChannelReliableOrdered, payload)
 }

@@ -1059,8 +1059,8 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		tipB.Origin.Y < cardB.Origin.Y || tipB.Origin.Y > cardB.Origin.Y+cardB.Size.Height+32 {
 		t.Fatalf("expected item-tooltip near cursor over char-equip-3: card=%+v tip=%+v", cardB, tipB)
 	}
-	if got := app.Find("id:item-tooltip-name").Text; !strings.Contains(got, "星辉圣殿战盔") {
-		t.Fatalf("expected item-tooltip-name to contain 星辉圣殿战盔, got %q", got)
+	if got := app.Find("id:item-tooltip-name").Text; !strings.Contains(got, "星辉樱缎发饰") {
+		t.Fatalf("expected item-tooltip-name to contain 星辉樱缎发饰, got %q", got)
 	}
 	if got := app.Find("id:item-tooltip-hint").Text; !strings.Contains(got, "卸下") {
 		t.Fatalf("expected item-tooltip-hint to mention unequip, got %q", got)
@@ -1135,8 +1135,8 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	if !app.Exists("id:item-tooltip") {
 		t.Fatalf("expected hovering %s in Bag to show item-tooltip", helmSel)
 	}
-	if got := app.Find("id:item-tooltip-name").Text; !strings.Contains(got, "星辉圣殿战盔") {
-		t.Fatalf("expected Bag tooltip name to contain 星辉圣殿战盔, got %q", got)
+	if got := app.Find("id:item-tooltip-name").Text; !strings.Contains(got, "星辉樱缎发饰") {
+		t.Fatalf("expected Bag tooltip name to contain 星辉樱缎发饰, got %q", got)
 	}
 	if got := app.Find("id:item-tooltip-hint").Text; !strings.Contains(got, "双击穿戴") {
 		t.Fatalf("expected Bag gear tooltip hint to mention 双击穿戴, got %q", got)
@@ -1592,7 +1592,7 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	if ap := state.activeAppearance(); ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0 {
 		t.Fatalf("expected fresh character to start in follow-gear mode, got flags=0x%x", ap.CosmeticFlags)
 	}
-	starterWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
+	starterWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), nil, false, -1)
 	if starterWear.outfitModel != "royal" {
 		t.Fatalf("expected starter-cuirass to resolve to royal outfit, got %+v", starterWear)
 	}
@@ -1602,7 +1602,7 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	if len(prevSnap.Players) != 1 || prevSnap.Players[0].GearVisual != state.activeGearVisual() {
 		t.Fatalf("previewSnapshot GearVisual mismatch: got %+v want 0x%x", prevSnap.Players, state.activeGearVisual())
 	}
-	prevWear := buildWearSpec(prevSnap.Players[0].Class, prevSnap.Players[0].Appearance, prevSnap.Players[0].GearVisual, false, -1)
+	prevWear := buildWearSpec(prevSnap.Players[0].Class, prevSnap.Players[0].Appearance, prevSnap.Players[0].GearVisual, nil, false, -1)
 	if prevWear != starterWear {
 		t.Fatalf("B/C preview wear %+v != paperdoll wear %+v", prevWear, starterWear)
 	}
@@ -1614,17 +1614,17 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	waitFor(func() bool {
 		return state.activeGearVisual()&protocol.GearVisHasChest == 0
 	}, "chest unequip clearing GearVisHasChest")
-	unequippedWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
+	unequippedWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), nil, false, -1)
 	if unequippedWear.outfitModel != "verdant" {
 		t.Fatalf("expected unequipped chest to switch 3D outfit to verdant casual wear, got %+v", unequippedWear)
 	}
 	// Verify all distinct high-tier chest armors map to distinct 3D models/palettes in follow-gear mode.
 	var robeEq [protocol.EquipSlots]string
 	robeEq[1] = "starweave-robe"
-	robeWear := buildWearSpec(0, state.activeAppearance(), protocol.GearVisualFromEquipped(robeEq, 0), false, -1)
+	robeWear := buildWearSpec(0, state.activeAppearance(), protocol.GearVisualFromEquipped(robeEq, 0), nil, false, -1)
 	var frostEq [protocol.EquipSlots]string
 	frostEq[1] = "frostweave-mantle"
-	frostWear := buildWearSpec(0, state.activeAppearance(), protocol.GearVisualFromEquipped(frostEq, 0), false, -1)
+	frostWear := buildWearSpec(0, state.activeAppearance(), protocol.GearVisualFromEquipped(frostEq, 0), nil, false, -1)
 	if robeWear.outfitModel != "starfall" || frostWear.outfitModel != "tide" {
 		t.Fatalf("expected armor-driven models starfall/tide, got robe=%s frost=%s", robeWear.outfitModel, frostWear.outfitModel)
 	}
@@ -1652,7 +1652,7 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	}, "server appearance sync after wardrobe edits")
 
 	// Verify effective 3D wear spec reflects Crimson transmog override (even while chest slot is empty!) + Astral Greatsword + Hidden Helm.
-	wear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
+	wear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), nil, false, -1)
 	if wear.outfitModel != "royal" || wear.topHex != aeloriaOutfits[1].topHex || wear.weaponKind != "astral" || wear.showHelm {
 		t.Fatalf("unexpected wear spec after wardrobe edits: %+v", wear)
 	}
@@ -1662,7 +1662,7 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	waitFor(func() bool {
 		return state.activeAppearance().CosmeticFlags&protocol.CosmeticOutfitTransmog == 0
 	}, "wardrobe follow-gear clearing CosmeticOutfitTransmog")
-	revertedWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), false, -1)
+	revertedWear := buildWearSpec(0, state.activeAppearance(), state.activeGearVisual(), nil, false, -1)
 	if revertedWear.outfitModel != "verdant" {
 		t.Fatalf("expected follow-gear revert to verdant (empty chest), got %+v", revertedWear)
 	}
@@ -1782,9 +1782,9 @@ func TestAllVisibleEquipmentSlotsChange3DWearAndAssets(t *testing.T) {
 		eqA, eqB := baseEq, baseEq
 		eqA[tc.slot] = tc.a
 		eqB[tc.slot] = tc.b
-		wBase := buildWearSpecWithEquipped(0, ap, protocol.GearVisualFromEquipped(baseEq, 0), &baseEq, false, -1)
-		wA := buildWearSpecWithEquipped(0, ap, protocol.GearVisualFromEquipped(eqA, 0), &eqA, false, -1)
-		wB := buildWearSpecWithEquipped(0, ap, protocol.GearVisualFromEquipped(eqB, 0), &eqB, false, -1)
+		wBase := buildWearSpec(0, ap, protocol.GearVisualFromEquipped(baseEq, 0), &baseEq, false, -1)
+		wA := buildWearSpec(0, ap, protocol.GearVisualFromEquipped(eqA, 0), &eqA, false, -1)
+		wB := buildWearSpec(0, ap, protocol.GearVisualFromEquipped(eqB, 0), &eqB, false, -1)
 		if wA == wBase {
 			t.Fatalf("slot %s (%s) produced no 3D wear change over unequipped", tc.name, tc.a)
 		}
@@ -1868,7 +1868,7 @@ func TestCharSelectMatchesEquippedWeaponAndShield(t *testing.T) {
 		t.Fatalf("lobbyEquipped mismatch: has=%v got=%v want=%v", state.hasLobbyEquipped, state.lobbyEquipped, eq)
 	}
 	// Character Select with saved character (inLobbyPreview=false) must resolve identical 3D wear as in-game.
-	charSelectWear := buildWearSpecWithEquipped(p.Class, p.Appearance, p.GearVisual, &state.lobbyEquipped, false, -1)
+	charSelectWear := buildWearSpec(p.Class, p.Appearance, p.GearVisual, &state.lobbyEquipped, false, -1)
 	if charSelectWear.weaponKind != "axe1h" || charSelectWear.offhandKind != "square" || charSelectWear.outfitModel != "sakura" || charSelectWear.headStyle != "catears" || charSelectWear.cloakStyle != "backwings" {
 		t.Fatalf("char select wear mismatch: weapon=%q offhand=%q outfit=%q head=%q cloak=%q",
 			charSelectWear.weaponKind, charSelectWear.offhandKind, charSelectWear.outfitModel, charSelectWear.headStyle, charSelectWear.cloakStyle)

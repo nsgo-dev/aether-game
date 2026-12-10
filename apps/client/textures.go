@@ -6,7 +6,6 @@ import (
 	"math"
 	"sync"
 
-	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
 
@@ -17,12 +16,8 @@ type proceduralTextureSet struct {
 	frost       *image.NRGBA
 	astral      *image.NRGBA
 	masonry     image.Image
-	timber      image.Image
-	roof        image.Image
 	bark        *image.NRGBA
 	leafGreen   *image.NRGBA
-	leafFrost   *image.NRGBA
-	leafAstral  *image.NRGBA
 	water       *image.NRGBA
 	avoid       *image.NRGBA
 	stack       *image.NRGBA
@@ -39,55 +34,37 @@ var (
 	texCacheErr  error
 )
 
-func cachedProceduralTextures(sunDir math3d.Vec3) (*proceduralTextureSet, error) {
+func cachedProceduralTextures() (*proceduralTextureSet, error) {
 	texCacheOnce.Do(func() {
-		// Prefer hand-painted Genshin studio artwork embedded under assets/art/.
-		if skyImg, err := decodeEmbeddedArtImage("sky_mondstadt.jpg"); err == nil {
-			texCache.sky, texCacheErr = render3d.CubemapFromEquirectangular(skyImg, 128, false)
-		} else {
-			texCache.sky, texCacheErr = buildAnimeSkyCubemap(sunDir)
+		skyImg, err := decodeEmbeddedArtImage("sky_mondstadt.jpg")
+		if err != nil {
+			texCacheErr = err
+			return
 		}
+		texCache.sky, texCacheErr = render3d.CubemapFromEquirectangular(skyImg, 128, false)
 		if texCacheErr != nil {
 			return
 		}
-		if img, err := decodeEmbeddedArtImage("tex_grass.jpg"); err == nil {
-			texCache.grass = img
-		} else {
-			texCache.grass = texGrassMeadow()
+		grassImg, err := decodeEmbeddedArtImage("tex_grass.jpg")
+		if err != nil {
+			texCacheErr = err
+			return
 		}
+		texCache.grass = grassImg
 		texCache.plaza = texCobblePlaza()
 		texCache.frost = texFrostPlaza()
 		texCache.astral = texAstralPlaza()
-		if img, err := decodeEmbeddedArtImage("tex_stone.jpg"); err == nil {
-			texCache.masonry = img
-		} else {
-			texCache.masonry = texStoneMasonry()
+		stoneImg, err := decodeEmbeddedArtImage("tex_stone.jpg")
+		if err != nil {
+			texCacheErr = err
+			return
 		}
-		if img, err := decodeEmbeddedArtImage("tex_timber.jpg"); err == nil {
-			texCache.timber = img
-		} else {
-			texCache.timber = texTimberWall()
-		}
-		if img, err := decodeEmbeddedArtImage("tex_roof.jpg"); err == nil {
-			texCache.roof = img
-		} else {
-			texCache.roof = texRoofShingles()
-		}
+		texCache.masonry = stoneImg
 		texCache.bark = texTreeBark()
 		texCache.leafGreen = texFoliage(
 			[3]float64{0.22, 0.56, 0.42},
 			[3]float64{0.38, 0.74, 0.36},
 			[3]float64{0.62, 0.88, 0.38},
-		)
-		texCache.leafFrost = texFoliage(
-			[3]float64{0.38, 0.58, 0.80},
-			[3]float64{0.62, 0.80, 0.94},
-			[3]float64{0.86, 0.94, 1.00},
-		)
-		texCache.leafAstral = texFoliage(
-			[3]float64{0.68, 0.46, 0.24},
-			[3]float64{0.90, 0.70, 0.32},
-			[3]float64{0.99, 0.88, 0.52},
 		)
 		texCache.water = texWater()
 		texCache.avoid = texTelegraphRing([3]float64{0.96, 0.26, 0.28}, [3]float64{0.86, 0.18, 0.24})
@@ -177,95 +154,6 @@ func mixRGB(a, b [3]float64, t float64) [3]float64 {
 		a[1] + (b[1]-a[1])*t,
 		a[2] + (b[2]-a[2])*t,
 	}
-}
-
-// buildAnimeSkyCubemap paints a luminous Genshin Mondstadt sky with airy azure
-// zenith, warm pastel cream horizon, golden sun glow, and soft painterly clouds.
-func buildAnimeSkyCubemap(sunDir math3d.Vec3) (*render3d.Cubemap, error) {
-	const w, h = 256, 128
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	sun := sunDir.Norm()
-
-	zenith := [3]float64{0.16, 0.46, 0.88}
-	midSky := [3]float64{0.42, 0.74, 0.98}
-	horizon := [3]float64{0.84, 0.94, 0.99}
-	ground := [3]float64{0.58, 0.80, 0.86}
-	cloudLit := [3]float64{1.00, 0.99, 0.97}
-	cloudShade := [3]float64{0.78, 0.88, 0.97}
-
-	for y := range h {
-		v := (float64(y) + 0.5) / float64(h)
-		theta := v * math.Pi
-		sinT, cosT := math.Sin(theta), math.Cos(theta)
-		for x := range w {
-			u := (float64(x) + 0.5) / float64(w)
-			phi := (u - 0.5) * 2 * math.Pi
-			dx := float32(sinT * math.Cos(phi))
-			dy := float32(cosT)
-			dz := float32(sinT * math.Sin(phi))
-
-			var col [3]float64
-			if dy >= 0 {
-				elev := math.Pow(float64(dy), 0.52)
-				if elev < 0.44 {
-					col = mixRGB(horizon, midSky, elev/0.44)
-				} else {
-					col = mixRGB(midSky, zenith, (elev-0.44)/0.56)
-				}
-			} else {
-				col = mixRGB(horizon, ground, clamp01(float64(-dy)*3.5))
-			}
-
-			sunDot := float64(dx*sun.X + dy*sun.Y + dz*sun.Z)
-			if sunDot > 0 {
-				halo := math.Pow(sunDot, 7) * 0.42
-				core := math.Pow(sunDot, 180) * 0.85
-				col[0] += halo*1.00 + core*1.00
-				col[1] += halo*0.92 + core*0.97
-				col[2] += halo*0.72 + core*0.84
-			}
-
-			// Dreamy fluffy Genshin cumulus cloud belt hovering near the horizon.
-			if dy > 0.03 && dy < 0.52 {
-				band := math.Sin(clamp01((float64(dy)-0.03)/0.49) * math.Pi)
-				cv := clamp01((float64(dy) - 0.03) / 0.49)
-				n := fbm2D(u, cv*0.45, 5, 4, 41)
-				cloudMask := smoothstep64(0.30, 0.52, n*band)
-				if cloudMask > 0.01 {
-					litFrac := clamp01(0.40 + cv*0.75 + math.Max(0, sunDot)*0.22)
-					cCol := mixRGB(cloudShade, cloudLit, smoothstep64(0.38, 0.72, litFrac))
-					col = mixRGB(col, cCol, cloudMask*0.88)
-				}
-			}
-
-			c := rgb8(col[0], col[1], col[2])
-			img.SetRGBA(x, y, color.RGBA{R: c.R, G: c.G, B: c.B, A: 255})
-		}
-	}
-	return render3d.CubemapFromEquirectangular(img, 64, false)
-}
-
-// texGrassMeadow paints a luminous spring Mondstadt meadow (warm chartreuse sunlit
-// tops flowing into fresh emerald and cool teal shadows — zero harsh white dots).
-func texGrassMeadow() *image.NRGBA {
-	const size = 256
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	tealShade := [3]float64{0.26, 0.58, 0.36}
-	emeraldMid := [3]float64{0.42, 0.74, 0.34}
-	sunChartreuse := [3]float64{0.62, 0.84, 0.36}
-
-	for y := range size {
-		v := float64(y) / float64(size)
-		for x := range size {
-			u := float64(x) / float64(size)
-			macro := fbm2D(u, v, 3, 3, 101)
-			strokes := smoothNoise2D(u, v*0.4, 20, 211)
-			col := mixRGB(tealShade, emeraldMid, smoothstep64(0.25, 0.75, macro))
-			col = mixRGB(col, sunChartreuse, smoothstep64(0.45, 0.85, macro*0.6+strokes*0.4)*0.65)
-			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
-		}
-	}
-	return img
 }
 
 // texCobblePlaza paints a smooth, high-resolution 512x512 pale Mondstadt
@@ -380,124 +268,6 @@ func texAstralPlaza() *image.NRGBA {
 			col := mixRGB(marbleDark, marbleMid, n)
 			ring := math.Max(1.0-smoothstep64(0.006, 0.015, math.Abs(r-0.90)), 1.0-smoothstep64(0.006, 0.015, math.Abs(r-0.56)))
 			col = mixRGB(col, gold, ring*0.9)
-			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
-		}
-	}
-	return img
-}
-
-// texStoneMasonry paints airy sunlit Mondstadt ivory-limestone masonry with subtle joints.
-func texStoneMasonry() *image.NRGBA {
-	const size = 256
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	light := [3]float64{0.92, 0.90, 0.84}
-	mid := [3]float64{0.82, 0.79, 0.74}
-	mortar := [3]float64{0.68, 0.65, 0.61}
-	moss := [3]float64{0.46, 0.68, 0.44}
-
-	for y := range size {
-		v := float64(y) / float64(size)
-		row := int(v * 8)
-		rf := v*8 - float64(row)
-		for x := range size {
-			u := float64(x) / float64(size)
-			off := 0.0
-			if row%2 == 1 {
-				off = 0.5
-			}
-			cx := u*4 + off
-			colIdx := int(math.Floor(cx))
-			cf := cx - float64(colIdx)
-
-			tint := hash2D(colIdx, row, 16, 809)
-			n := fbm2D(u, v, 6, 3, 811)
-			col := mixRGB(mid, light, 0.35+0.65*tint)
-			col = mixRGB(col, mid, n*0.18)
-
-			seam := 1.0 - smoothstep64(0.015, 0.055, math.Min(math.Min(rf, 1-rf), math.Min(cf, 1-cf)))
-			col = mixRGB(col, mortar, seam*0.55)
-			if v > 0.80 {
-				col = mixRGB(col, moss, clamp01((v-0.80)/0.20)*n*0.42)
-			}
-			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
-		}
-	}
-	return img
-}
-
-// texTimberWall paints refined Mondstadt cream-stucco cottages with slim chestnut
-// beams and soft sky-lit leaded cottage windows.
-func texTimberWall() *image.NRGBA {
-	const size = 256
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	plaster := [3]float64{0.95, 0.91, 0.84}
-	plasterShade := [3]float64{0.87, 0.82, 0.74}
-	chestnut := [3]float64{0.48, 0.34, 0.25}
-	stoneBase := [3]float64{0.78, 0.75, 0.70}
-	winGlass := [3]float64{0.62, 0.80, 0.90}
-	winWarm := [3]float64{0.98, 0.88, 0.62}
-
-	for y := range size {
-		v := float64(y) / float64(size)
-		for x := range size {
-			u := float64(x) / float64(size)
-			n := fbm2D(u, v, 6, 2, 901)
-			col := mixRGB(plasterShade, plaster, n)
-
-			if v > 0.78 {
-				col = mixRGB(stoneBase, [3]float64{0.68, 0.66, 0.62}, n*0.35)
-			}
-			// Refined slim chestnut timber frame (NOT chunky black bars).
-			inPost := u < 0.045 || u > 0.955 || math.Abs(u-0.5) < 0.022
-			inRail := v < 0.045 || math.Abs(v-0.48) < 0.022 || math.Abs(v-0.78) < 0.026
-			if inPost || inRail {
-				col = chestnut
-			}
-
-			// Soft warm sunlit arched cottage windows.
-			for _, wx := range [2]float64{0.27, 0.73} {
-				dx := math.Abs(u - wx)
-				if dx < 0.105 && v > 0.16 && v < 0.39 {
-					if dx > 0.092 || v < 0.175 || v > 0.375 || dx < 0.008 || math.Abs(v-0.275) < 0.008 {
-						col = chestnut
-					} else {
-						glow := clamp01((v - 0.17) / 0.21)
-						col = mixRGB(winGlass, winWarm, glow*0.75)
-					}
-				}
-			}
-			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
-		}
-	}
-	return img
-}
-
-// texRoofShingles paints warm sunlit pastel-terracotta Mondstadt roof tiles.
-func texRoofShingles() *image.NRGBA {
-	const size = 256
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	tileA := [3]float64{0.80, 0.42, 0.30}
-	tileB := [3]float64{0.70, 0.34, 0.25}
-	seam := [3]float64{0.52, 0.24, 0.20}
-
-	for y := range size {
-		v := float64(y) / float64(size)
-		row := int(v * 12)
-		rf := v*12 - float64(row)
-		for x := range size {
-			u := float64(x) / float64(size)
-			off := 0.0
-			if row%2 == 1 {
-				off = 0.5
-			}
-			cx := u*10 + off
-			colIdx := int(math.Floor(cx))
-			cf := cx - float64(colIdx)
-			tint := hash2D(colIdx, row, 20, 977)
-			col := mixRGB(tileB, tileA, 0.35+0.65*tint)
-			if rf > 0.86 || cf < 0.05 {
-				col = seam
-			}
 			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
 		}
 	}

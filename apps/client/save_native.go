@@ -16,9 +16,6 @@ func localProgressionStore(opts appOptions) progression.Store {
 	if opts.dbDSN != "" {
 		store, err := progression.OpenStore(opts.dbDSN)
 		if err == nil {
-			if opts.saveDir != "" {
-				_, _ = store.ImportLegacyJSONDir(opts.saveDir)
-			}
 			return store
 		}
 	}
@@ -36,7 +33,5 @@ func localProgressionStore(opts appOptions) progression.Store {
 	if err != nil {
 		return progression.NewMemoryStore()
 	}
-	// Seamlessly import any legacy JSON character saves created before SQLite migration.
-	_, _ = store.ImportLegacyJSONDir(dir)
 	return store
 }

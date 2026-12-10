@@ -172,8 +172,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			return
 		}
 		outfitIdx := cmd.Arg % 12
-		mask := p.profile.UnlockedOutfits | protocol.DefaultUnlockedOutfits
-		if mask&(1<<outfitIdx) == 0 {
+		if p.profile.UnlockedOutfits&(1<<outfitIdx) == 0 {
 			w.markProfileDirty(p.peerID, "Unlock this outfit in Shop or Wardrobe first")
 			return
 		}
@@ -230,7 +229,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			return
 		}
 		outfitIdx := cmd.Arg % 12
-		p.profile.UnlockedOutfits = (p.profile.UnlockedOutfits | protocol.DefaultUnlockedOutfits) | (1 << outfitIdx)
+		p.profile.UnlockedOutfits |= 1 << outfitIdx
 		p.appearance.OutfitColor = outfitIdx
 		p.appearance.CosmeticFlags |= protocol.CosmeticOutfitTransmog
 		p.appearance = p.appearance.Normalize()
@@ -1105,7 +1104,6 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 			PerkLevels:     prof.Guild.PerkLevels,
 		}
 	}
-	prof.EnsureFriendsSeeded()
 	friendViews := make([]protocol.FriendView, len(prof.Friends))
 	for i, f := range prof.Friends {
 		friendViews[i] = protocol.FriendView{
@@ -1170,7 +1168,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Bag:                 bag,
 		Quests:              quests,
 		LastNotice:          notice,
-		UnlockedOutfits:     prof.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
+		UnlockedOutfits:     prof.UnlockedOutfits,
 		WingClears:          wingClears,
 		WingBestSec:         wingBestSec,
 		LastClear:           p.lastClear,

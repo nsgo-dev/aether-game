@@ -32,7 +32,6 @@ const (
 )
 
 // EquipmentSlotNames lists all 18 typed WoW paperdoll equipment slots in protocol order.
-// Indices 0..2 stay weapon/armor/trinket for backwards compatibility with earlier saves.
 var EquipmentSlotNames = [protocol.EquipSlots]string{
 	"weapon",   // 0: Main Hand
 	"armor",    // 1: Chest
@@ -115,24 +114,22 @@ type ProfileSnapshot struct {
 	Version           int                      `json:"version"`
 	Name              string                   `json:"name"`
 	Class             uint8                    `json:"class"`
-	Gender            uint8                    `json:"gender,omitempty"`
-	Appearance        protocol.Appearance      `json:"appearance,omitempty"`
-	HasAppearance     bool                     `json:"hasAppearance,omitempty"`
-	UnlockedOutfits   uint16                   `json:"unlockedOutfits,omitempty"`
-	Level             int                      `json:"level"`
-	XP                int                      `json:"xp"`
-	Clears            int                      `json:"clears"`
-	Gold              int                      `json:"gold"`
-	Enhance           [protocol.EquipSlots]int `json:"enhance"`
-	Talents           map[string]int           `json:"talents,omitempty"`
-	SkillRanks        map[string]int           `json:"skillRanks,omitempty"`
-	OpenedChests      map[string]bool          `json:"openedChests,omitempty"`
-	UnlockedWaypoints map[string]bool          `json:"unlockedWaypoints,omitempty"`
-	CollectedOculi    map[string]bool          `json:"collectedOculi,omitempty"`
+	Gender             uint8                    `json:"gender,omitempty"`
+	Appearance         protocol.Appearance      `json:"appearance"`
+	UnlockedOutfits    uint16                   `json:"unlockedOutfits"`
+	Level              int                      `json:"level"`
+	XP                 int                      `json:"xp"`
+	Clears             int                      `json:"clears"`
+	Gold               int                      `json:"gold"`
+	Enhance            [protocol.EquipSlots]int `json:"enhance"`
+	Talents            map[string]int           `json:"talents,omitempty"`
+	SkillRanks         map[string]int           `json:"skillRanks,omitempty"`
+	OpenedChests       map[string]bool          `json:"openedChests,omitempty"`
+	UnlockedWaypoints  map[string]bool          `json:"unlockedWaypoints,omitempty"`
+	CollectedOculi     map[string]bool          `json:"collectedOculi,omitempty"`
 	DungeonClears      map[string]int           `json:"dungeonClears,omitempty"`
 	DungeonBestSec     map[string]float32       `json:"dungeonBestSec,omitempty"`
 	Guild              GuildState               `json:"guild,omitempty"`
-	FriendsInitialized bool                     `json:"friendsInit,omitempty"`
 	Friends            []FriendRecord           `json:"friends,omitempty"`
 	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
 	Party              PartyState               `json:"party,omitempty"`
@@ -180,7 +177,6 @@ type Profile struct {
 	DungeonClears      map[string]int
 	DungeonBestSec     map[string]float32
 	Guild              GuildState
-	FriendsInitialized bool
 	Friends            []FriendRecord
 	FriendRequests     []FriendRequestRecord
 	Party              PartyState
@@ -305,7 +301,8 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		}
 	}
 	qlog.StartReady()
-	p.EnsureFriendsSeeded()
+	p.Friends = defaultSeedFriends()
+	p.FriendRequests = defaultSeedFriendRequests()
 
 	return p, nil
 }
@@ -1187,42 +1184,40 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		copy(partyCopy.Members, p.Party.Members)
 	}
 	return ProfileSnapshot{
-		Version:            SnapshotVersion,
-		Name:               p.Name,
-		Class:              p.Class,
-		Gender:             p.Gender % 2,
-		Appearance:         p.Appearance.Normalize(),
-		HasAppearance:      true,
-		UnlockedOutfits:    p.UnlockedOutfits | protocol.DefaultUnlockedOutfits,
-		Level:              p.Level,
-		XP:                 p.XP,
-		Clears:             p.Clears,
-		Gold:               p.Gold,
-		Enhance:            p.Enhance,
-		Talents:            talents,
-		SkillRanks:         ranks,
-		OpenedChests:       chests,
-		UnlockedWaypoints:  wps,
-		CollectedOculi:     oculi,
-		DungeonClears:      dClears,
-		DungeonBestSec:     dBest,
-		Guild:              p.Guild,
-		FriendsInitialized: p.FriendsInitialized,
-		Friends:            friendsCopy,
-		FriendRequests:     reqsCopy,
-		Party:              partyCopy,
-		Bag:                p.Bag.Snapshot(),
-		Equipment:          p.Equip.Snapshot(),
-		Quests:             p.Quests.Snapshot(),
-		LootPity:           p.Loot.State(),
-		LootStream:         p.stream.State(),
+		Version:           SnapshotVersion,
+		Name:              p.Name,
+		Class:             p.Class,
+		Gender:            p.Gender % 2,
+		Appearance:        p.Appearance.Normalize(),
+		UnlockedOutfits:   p.UnlockedOutfits,
+		Level:             p.Level,
+		XP:                p.XP,
+		Clears:            p.Clears,
+		Gold:              p.Gold,
+		Enhance:           p.Enhance,
+		Talents:           talents,
+		SkillRanks:        ranks,
+		OpenedChests:      chests,
+		UnlockedWaypoints: wps,
+		CollectedOculi:    oculi,
+		DungeonClears:     dClears,
+		DungeonBestSec:    dBest,
+		Guild:             p.Guild,
+		Friends:           friendsCopy,
+		FriendRequests:    reqsCopy,
+		Party:             partyCopy,
+		Bag:               p.Bag.Snapshot(),
+		Equipment:         p.Equip.Snapshot(),
+		Quests:            p.Quests.Snapshot(),
+		LootPity:          p.Loot.State(),
+		LootStream:        p.stream.State(),
 	}
 }
 
-// Restore loads a previously persisted ProfileSnapshot (v1, v2, or v3) into p.
+// Restore loads a previously persisted ProfileSnapshot into p.
 func (p *Profile) Restore(snap ProfileSnapshot) error {
-	if snap.Version < 1 || snap.Version > SnapshotVersion {
-		return fmt.Errorf("progression: unsupported snapshot version %d", snap.Version)
+	if snap.Version != SnapshotVersion {
+		return fmt.Errorf("progression: unsupported snapshot version %d (want %d)", snap.Version, SnapshotVersion)
 	}
 	if snap.Level < 1 {
 		snap.Level = 1
@@ -1243,12 +1238,8 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.Name = snap.Name
 	p.Class = snap.Class
 	p.Gender = snap.Gender % 2
-	if snap.HasAppearance {
-		p.Appearance = snap.Appearance.Normalize()
-	} else {
-		p.Appearance = protocol.DefaultAppearance(snap.Class)
-	}
-	p.UnlockedOutfits = snap.UnlockedOutfits | protocol.DefaultUnlockedOutfits
+	p.Appearance = snap.Appearance.Normalize()
+	p.UnlockedOutfits = snap.UnlockedOutfits
 	p.Level = snap.Level
 	p.XP = snap.XP
 	p.Clears = snap.Clears
@@ -1288,7 +1279,6 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 		p.DungeonBestSec[k] = v
 	}
 	p.Guild = snap.Guild
-	p.FriendsInitialized = snap.FriendsInitialized
 	if len(snap.Friends) > 0 {
 		p.Friends = make([]FriendRecord, len(snap.Friends))
 		copy(p.Friends, snap.Friends)
@@ -1301,7 +1291,6 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	} else {
 		p.FriendRequests = nil
 	}
-	p.EnsureFriendsSeeded()
 	p.Party = snap.Party
 	if len(snap.Party.Members) > 0 {
 		p.Party.Members = make([]PartyMemberRecord, len(snap.Party.Members))

@@ -48,16 +48,11 @@ func artImageSource(name string) core.ImageSource {
 	}
 	artSourceMu.RUnlock()
 
-	var src core.ImageSource
-	if rgba, err := decodeEmbeddedArtImage(name); err == nil && rgba != nil {
-		src = core.ImageSource{Pixels: rgba}
-	} else {
-		raw, rerr := embeddedArtFS.ReadFile("assets/art/" + name)
-		if rerr != nil {
-			return core.ImageSource{}
-		}
-		src = core.ImageSource{Data: raw}
+	rgba, err := decodeEmbeddedArtImage(name)
+	if err != nil || rgba == nil {
+		return core.ImageSource{}
 	}
+	src := core.ImageSource{Pixels: rgba}
 	artSourceMu.Lock()
 	if existing, ok := artSourceCache[name]; ok {
 		artSourceMu.Unlock()
@@ -66,10 +61,6 @@ func artImageSource(name string) core.ImageSource {
 	artSourceCache[name] = src
 	artSourceMu.Unlock()
 	return src
-}
-
-func classPortraitSource(classIdx uint8) core.ImageSource {
-	return classPortraitSourceForGender(classIdx, 0)
 }
 
 func classPortraitSourceForGender(classIdx, gender uint8) core.ImageSource {

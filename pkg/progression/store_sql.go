@@ -328,39 +328,4 @@ func (s *SQLStore) Delete(name string) error {
 	return nil
 }
 
-// ImportLegacyJSONDir imports any legacy FileStore *.json character saves from
-// dir into SQLStore without overwriting characters already stored in SQL.
-func (s *SQLStore) ImportLegacyJSONDir(dir string) (int, error) {
-	if strings.TrimSpace(dir) == "" {
-		return 0, nil
-	}
-	info, err := os.Stat(dir)
-	if err != nil || !info.IsDir() {
-		return 0, nil
-	}
-	fs, err := NewFileStore(dir)
-	if err != nil {
-		return 0, err
-	}
-	legacy, err := fs.List()
-	if err != nil {
-		return 0, err
-	}
-	imported := 0
-	// Insert oldest-first so the newest legacy character gets the latest updated_at.
-	for i := len(legacy) - 1; i >= 0; i-- {
-		snap := legacy[i]
-		if _, exists, err := s.Load(snap.Name); err != nil {
-			return imported, err
-		} else if exists {
-			continue
-		}
-		if err := s.Save(snap); err != nil {
-			return imported, err
-		}
-		imported++
-	}
-	return imported, nil
-}
-
 var _ Store = (*SQLStore)(nil)

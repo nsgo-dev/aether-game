@@ -38,10 +38,7 @@ func TestGenerate3DItemIcons(t *testing.T) {
 	if err != nil || vrm == nil {
 		t.Fatalf("load VRM avatar: %v", err)
 	}
-	_, rampImg, _, err := cachedPaperdollSharedCPU()
-	if err != nil {
-		t.Fatalf("load ramp: %v", err)
-	}
+	rampImg := cachedPaperdollRampImg()
 
 	type iconDrawItem struct {
 		mesh render3d.SkinnedMesh
