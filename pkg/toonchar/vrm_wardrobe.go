@@ -469,77 +469,80 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 	_ = doc.ComputeWorldMatrices()
 
 	// Solve exact rest-space transform from Idle_Loop frame 0 VRMRightHand skin matrix.
+	// Use the true distal palm grip center (5.5cm past the wrist joint along rest -X)
+	// so every weapon handle sits squarely inside the heroine's curled fingers with zero floating!
 	idleJoints := NewVRMAnimator(base.Rig).Update(0, math3d.Mat4Identity(), AnimState{})
 	idleSkin := idleJoints[VRMRightHand]
 	invIdleSkin, ok := idleSkin.Inverse()
 	if !ok {
 		invIdleSkin = math3d.Mat4Identity()
 	}
-	restHandPos := base.Rig.RestWorld[VRMRightHand].TransformPoint(math3d.Vec3{})
-	idleHandPos := idleSkin.TransformPoint(restHandPos)
+	restWristPos := base.Rig.RestWorld[VRMRightHand].TransformPoint(math3d.Vec3{})
+	restPalmPos := restWristPos.Add(math3d.Vec3{X: -0.055 * base.Scale, Y: -0.008 * base.Scale, Z: 0.014 * base.Scale})
+	idlePalmPos := idleSkin.TransformPoint(restPalmPos)
 
 	scale := base.Scale
 	if scale <= 0 {
 		scale = 1
 	}
 
-	// Desired weapon axis (+Y in model space: hilt -> blade tip / staff orb), palm offset in
+	// Desired weapon axis (+Y in model space: hilt -> blade tip / staff orb), tight palm nudge in
 	// Idle world space (X < 0 is outward right of hero, Z > 0 is forward), and model-Y grip shift.
 	var worldAxis math3d.Vec3
 	var worldOffset math3d.Vec3
 	var modelYShift float32
-	weapScale := float32(0.48)
+	weapScale := float32(0.44)
 	switch kind {
 	case "staff":
-		// Hold lower-mid shaft cleanly outside the flared skirt & pauldron; top leans subtly forward.
-		worldAxis = math3d.Vec3{X: 0.04, Y: 0.96, Z: 0.28}.Norm()
-		worldOffset = math3d.Vec3{X: -0.075, Y: 0.035, Z: 0.075}
-		modelYShift = 0.34
-		weapScale = 0.50
+		// Upright staff held squarely in palm, gently forward-outward to clear wide skirt & pauldron.
+		worldAxis = math3d.Vec3{X: 0.04, Y: 0.97, Z: 0.24}.Norm()
+		worldOffset = math3d.Vec3{X: -0.028, Y: 0.000, Z: 0.022}
+		modelYShift = 0.26
+		weapScale = 0.48
 	case "wand":
-		// Compact magical wand held gracefully upward-outward in right hand.
-		worldAxis = math3d.Vec3{X: -0.24, Y: 0.86, Z: 0.45}.Norm()
-		worldOffset = math3d.Vec3{X: -0.055, Y: 0.025, Z: 0.062}
-		modelYShift = 0.08
-		weapScale = 0.56
+		// Compact magical wand held gracefully upward-forward right inside the palm.
+		worldAxis = math3d.Vec3{X: -0.20, Y: 0.88, Z: 0.42}.Norm()
+		worldOffset = math3d.Vec3{X: -0.016, Y: 0.000, Z: 0.014}
+		modelYShift = 0.04
+		weapScale = 0.50
 	case "axe1h":
-		// Single-handed windward battleaxe angled outward-forward clear of wide skirts.
-		worldAxis = math3d.Vec3{X: -0.48, Y: -0.52, Z: 0.70}.Norm()
-		worldOffset = math3d.Vec3{X: -0.050, Y: 0.015, Z: 0.052}
-		modelYShift = 0.08
-		weapScale = 0.44
+		// Sleek single-handed battleaxe hanging gracefully downward-outward in the palm.
+		worldAxis = math3d.Vec3{X: -0.36, Y: -0.84, Z: 0.41}.Norm()
+		worldOffset = math3d.Vec3{X: -0.018, Y: 0.000, Z: 0.014}
+		modelYShift = 0.04
+		weapScale = 0.36
 	case "hammer":
-		// Battleaxe held forward-outward-down with axe edge oriented along sagittal forward plane.
-		worldAxis = math3d.Vec3{X: -0.50, Y: -0.52, Z: 0.69}.Norm()
-		worldOffset = math3d.Vec3{X: -0.055, Y: 0.015, Z: 0.055}
-		modelYShift = 0.12
-		weapScale = 0.42
+		// Refined anime-proportioned twin battleaxe hanging cleanly downward-outward from the palm.
+		worldAxis = math3d.Vec3{X: -0.38, Y: -0.82, Z: 0.43}.Norm()
+		worldOffset = math3d.Vec3{X: -0.020, Y: 0.000, Z: 0.016}
+		modelYShift = 0.06
+		weapScale = 0.33
 	case "bow", "handbow":
 		// KayKit crossbows extend forward along model +Z and bow limbs along model ±X.
-		weapScale = 0.36
-		worldOffset = math3d.Vec3{X: -0.058, Y: 0.015, Z: 0.068}
+		weapScale = 0.34
+		worldOffset = math3d.Vec3{X: -0.026, Y: 0.004, Z: 0.024}
 		if kind == "handbow" {
-			weapScale = 0.40
-			worldOffset = math3d.Vec3{X: -0.048, Y: 0.015, Z: 0.062}
+			weapScale = 0.38
+			worldOffset = math3d.Vec3{X: -0.020, Y: 0.004, Z: 0.020}
 		}
-		worldAxis = math3d.Vec3{X: -0.34, Y: -0.22, Z: 0.91}.Norm()
+		worldAxis = math3d.Vec3{X: -0.28, Y: -0.36, Z: 0.89}.Norm()
 	case "sword":
-		// One-handed sword angled cleanly outward & forward, clear of wide dress hems.
-		worldAxis = math3d.Vec3{X: -0.48, Y: -0.54, Z: 0.69}.Norm()
-		worldOffset = math3d.Vec3{X: -0.045, Y: 0.015, Z: 0.048}
-		modelYShift = 0.10
-		weapScale = 0.46
+		// One-handed knight sword angled gracefully downward-outward from the palm.
+		worldAxis = math3d.Vec3{X: -0.36, Y: -0.84, Z: 0.41}.Norm()
+		worldOffset = math3d.Vec3{X: -0.016, Y: 0.000, Z: 0.012}
+		modelYShift = 0.04
+		weapScale = 0.44
 	case "dagger":
-		worldAxis = math3d.Vec3{X: -0.46, Y: -0.54, Z: 0.70}.Norm()
-		worldOffset = math3d.Vec3{X: -0.042, Y: 0.012, Z: 0.048}
-		modelYShift = 0.06
-		weapScale = 0.36
+		worldAxis = math3d.Vec3{X: -0.34, Y: -0.84, Z: 0.42}.Norm()
+		worldOffset = math3d.Vec3{X: -0.014, Y: 0.000, Z: 0.012}
+		modelYShift = 0.02
+		weapScale = 0.34
 	default:
-		// Greatswords / claymores (astral, frost): sleek anime knight forward-outward stance.
-		worldAxis = math3d.Vec3{X: -0.52, Y: -0.50, Z: 0.69}.Norm()
-		worldOffset = math3d.Vec3{X: -0.055, Y: 0.018, Z: 0.055}
-		modelYShift = 0.12
-		weapScale = 0.46
+		// Greatswords / claymores (astral, frost): sleek downward-outward anime knight stance.
+		worldAxis = math3d.Vec3{X: -0.38, Y: -0.82, Z: 0.43}.Norm()
+		worldOffset = math3d.Vec3{X: -0.020, Y: 0.000, Z: 0.016}
+		modelYShift = 0.06
+		weapScale = 0.44
 	}
 	scale *= weapScale
 
@@ -562,7 +565,7 @@ func LoadKilnWeaponGLB(raw []byte, base *VRMAvatar, kind string) ([]KilnWeaponPa
 		worldZ = worldX.Cross(worldY).Norm()
 	}
 
-	gripOrigin := idleHandPos.Add(worldOffset)
+	gripOrigin := idlePalmPos.Add(worldOffset)
 	desiredIdle := math3d.Mat4{
 		worldX.X * scale, worldX.Y * scale, worldX.Z * scale, 0,
 		worldY.X * scale, worldY.Y * scale, worldY.Z * scale, 0,

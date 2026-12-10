@@ -1025,6 +1025,35 @@ func TestAuditExpansionShowcase(t *testing.T) {
 			},
 			yaw: 2.72,
 		},
+		{
+			name: "side90_full_axe",
+			eq: [protocol.EquipSlots]string{
+				0: "aether-relic-blade", 1: "astral-plate", 3: "astral-crown", 4: "crescent-pendant",
+				5: "lionheart-pauldrons", 6: "seraphim-mantle", 8: "aether-order-tabard",
+				9: "runic-vambraces", 11: "obsidian-belt", 12: "astral-greaves", 13: "windstrider-boots",
+				17: "celestial-codex",
+			},
+			yaw: -1.57,
+		},
+		{
+			name: "side90_sword",
+			eq: [protocol.EquipSlots]string{
+				0: "astral-greatsword", 1: "astral-plate", 3: "astral-crown", 4: "crescent-pendant",
+				5: "lionheart-pauldrons", 6: "seraphim-mantle", 8: "aether-order-tabard",
+				11: "obsidian-belt", 12: "astral-greaves", 13: "windstrider-boots",
+			},
+			yaw: -1.57,
+		},
+		{
+			name: "front_full_axe",
+			eq: [protocol.EquipSlots]string{
+				0: "aether-relic-blade", 1: "astral-plate", 3: "astral-crown", 4: "crescent-pendant",
+				5: "lionheart-pauldrons", 6: "seraphim-mantle", 8: "aether-order-tabard",
+				9: "runic-vambraces", 11: "obsidian-belt", 12: "astral-greaves", 13: "windstrider-boots",
+				17: "celestial-codex",
+			},
+			yaw: -0.18,
+		},
 	}
 
 	var cur *shot
