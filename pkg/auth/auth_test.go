@@ -16,6 +16,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
 func TestSessionAndJoinTokensAreNotInterchangeable(t *testing.T) {
@@ -360,5 +361,38 @@ func TestGameAndAccountURLs(t *testing.T) {
 	}
 	if _, err := auth.NormalizeGameURL("ftp://x"); err == nil {
 		t.Fatal("unsupported schemes must be rejected")
+	}
+}
+
+// A join token for the longest allowed account name must fit the wire: MsgJoin clamps the token to protocol.MaxAuthTokenLen, and a clipped token never verifies.
+func TestJoinTokenForLongestAccountSurvivesTheWire(t *testing.T) {
+	const secret = "wire-secret"
+	account := strings.Repeat("a", auth.MaxAccountLen)
+	name := strings.Repeat("n", protocol.MaxNameLen)
+	now := time.Unix(1750000000, 0)
+	exp := now.Add(auth.DefaultTokenTTL).Unix()
+	token := auth.SignJoinToken(secret, account, name, exp)
+	if len(token) > protocol.MaxAuthTokenLen {
+		t.Fatalf("join token for a %d-byte account is %d bytes, over protocol.MaxAuthTokenLen=%d", len(account), len(token), protocol.MaxAuthTokenLen)
+	}
+
+	join, err := protocol.DecodeJoin(protocol.EncodeJoin(protocol.Join{Name: name, AuthToken: token}))
+	if err != nil {
+		t.Fatalf("DecodeJoin: %v", err)
+	}
+	if join.AuthToken != token {
+		t.Fatalf("the token was clipped on the wire: sent %d bytes, got %d", len(token), len(join.AuthToken))
+	}
+
+	store := progression.NewMemoryStore()
+	if err := store.CreateAccount(progression.Account{Name: account}); err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+	if err := store.BindCharacter(account, name, now); err != nil {
+		t.Fatalf("BindCharacter: %v", err)
+	}
+	verify := auth.JoinVerifier(secret, store, func() time.Time { return now })
+	if err := verify(join.Name, join.AuthToken); err != nil {
+		t.Fatalf("JoinVerifier rejected the decoded token: %v", err)
 	}
 }
