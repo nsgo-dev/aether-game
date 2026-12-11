@@ -50,6 +50,9 @@ func NewBank(cx *core.Scope) *Bank {
 		HubBGMBytes()
 		DungeonBGMBytes()
 		BossBGMBytes()
+		for _, k := range []ZoneKey{ZoneKeyPlains, ZoneKeyPeaks, ZoneKeyCanyon, ZoneKeyWetlands, ZoneKeyPvP} {
+			zoneThemeBytes(k)
+		}
 	}()
 	return b
 }
@@ -107,8 +110,57 @@ const (
 	ZoneKeyDungeon
 	// ZoneKeyBoss is the faster, heavier boss-encounter theme.
 	ZoneKeyBoss
+	// ZoneKeyPlains is the open Windrise Plains wilderness theme.
+	ZoneKeyPlains
+	// ZoneKeyPeaks is the Dragonfrost Peaks wilderness theme.
+	ZoneKeyPeaks
+	// ZoneKeyCanyon is the Amber Canyon wilderness theme.
+	ZoneKeyCanyon
+	// ZoneKeyWetlands is the Emerald Wetlands wilderness theme.
+	ZoneKeyWetlands
+	// ZoneKeyPvP is the march played in PvP matches and 10-player raids.
+	ZoneKeyPvP
 	zoneKeyCount
 )
+
+// BGMCrossfade is how long a zone change fades the old track out while the new one fades in.
+const BGMCrossfade = 1500 * time.Millisecond
+
+// AllZoneKeys lists every ZoneKey, in declaration order.
+func AllZoneKeys() []ZoneKey {
+	out := make([]ZoneKey, 0, zoneKeyCount)
+	for k := range zoneKeyCount {
+		out = append(out, k)
+	}
+	return out
+}
+
+// String names the zone key for logs and tests.
+func (k ZoneKey) String() string {
+	switch k {
+	case ZoneKeyHub:
+		return "town"
+	case ZoneKeyDungeon:
+		return "dungeon"
+	case ZoneKeyBoss:
+		return "boss"
+	case ZoneKeyPlains:
+		return "plains"
+	case ZoneKeyPeaks:
+		return "peaks"
+	case ZoneKeyCanyon:
+		return "canyon"
+	case ZoneKeyWetlands:
+		return "wetlands"
+	case ZoneKeyPvP:
+		return "pvp"
+	default:
+		return "unknown"
+	}
+}
+
+// HasTrack reports whether key has its own synthesized track (unknown keys fall back to the town theme).
+func HasTrack(key ZoneKey) bool { return key < zoneKeyCount }
 
 // BGMBytes returns the looping WAV track for key; unknown keys fall back to the hub theme.
 func BGMBytes(key ZoneKey) []byte {
@@ -117,6 +169,8 @@ func BGMBytes(key ZoneKey) []byte {
 		return DungeonBGMBytes()
 	case ZoneKeyBoss:
 		return BossBGMBytes()
+	case ZoneKeyPlains, ZoneKeyPeaks, ZoneKeyCanyon, ZoneKeyWetlands, ZoneKeyPvP:
+		return zoneThemeBytes(key)
 	default:
 		return HubBGMBytes()
 	}
@@ -170,7 +224,7 @@ func (b *Bank) startZoneBGM() {
 	if b.music == nil {
 		return
 	}
-	b.music.PlayLooped(audio.Source{Data: BGMBytes(b.zone)}, 0, 500*time.Millisecond)
+	b.music.PlayLooped(audio.Source{Data: BGMBytes(b.zone)}, 0, BGMCrossfade)
 }
 
 // StopBGM fades out and stops active background music.
@@ -226,6 +280,60 @@ var eventSounds = map[uint8]EventSound{
 	protocol.EventDodge:        {Cue: CueDodge, Volume: 0.55, Rate: 1, Jitter: true},
 	protocol.EventCastFail:     {Cue: CueCastFail, Volume: 0.45, Rate: 1},
 	protocol.EventAchievement:  {Cue: CueAchievement, Volume: 0.85, Rate: 1},
+
+	// Combat-log kinds (combat_ext.go).
+	protocol.EventDeath:         {Cue: CueDeath, Volume: 0.8, Rate: 1},
+	protocol.EventKill:          {Cue: CueKill, Volume: 0.5, Rate: 1, Jitter: true},
+	protocol.EventBuffApplied:   {Cue: CueBuff, Volume: 0.35, Rate: 1, Jitter: true},
+	protocol.EventDebuffApplied: {Cue: CueDebuff, Volume: 0.3, Rate: 1, Jitter: true},
+}
+
+// UIAction identifies a player-facing UI moment that has its own procedural cue.
+type UIAction uint8
+
+const (
+	UIPanelOpen UIAction = iota
+	UIPanelClose
+	UIError
+	UILoot
+	UILevelUp
+	UIQuestComplete
+	uiActionCount
+)
+
+// AllUIActions lists every UIAction, in declaration order.
+func AllUIActions() []UIAction {
+	out := make([]UIAction, 0, uiActionCount)
+	for a := range uiActionCount {
+		out = append(out, a)
+	}
+	return out
+}
+
+// uiSounds maps every UIAction to its cue; TestEveryUIActionHasACue keeps it complete.
+var uiSounds = map[UIAction]EventSound{
+	UIPanelOpen:     {Cue: CuePanelOpen, Volume: 0.4, Rate: 1},
+	UIPanelClose:    {Cue: CuePanelClose, Volume: 0.35, Rate: 1},
+	UIError:         {Cue: CueError, Volume: 0.55, Rate: 1},
+	UILoot:          {Cue: CueLoot, Volume: 0.7, Rate: 1},
+	UILevelUp:       {Cue: CueLevelUp, Volume: 0.85, Rate: 1},
+	UIQuestComplete: {Cue: CueQuestComplete, Volume: 0.8, Rate: 1},
+}
+
+// UISoundFor returns the cue mapping of a UI action; ok is false for unknown actions.
+func UISoundFor(a UIAction) (EventSound, bool) {
+	s, ok := uiSounds[a]
+	return s, ok
+}
+
+// PlayUI plays the cue of a UI action.
+func (b *Bank) PlayUI(a UIAction) {
+	if b == nil || b.muted {
+		return
+	}
+	if s, ok := uiSounds[a]; ok {
+		b.Play(s.Cue, s.Volume, s.Rate)
+	}
 }
 
 // EventSoundFor returns the sound mapping for a protocol combat event kind; ok is false for kinds this package does not know.
