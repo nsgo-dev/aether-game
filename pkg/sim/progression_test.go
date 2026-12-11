@@ -8,6 +8,26 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
+// Restore reports clamped numbers through RestoreChanges too; the login notice must count them apart from migrated items.
+func TestRestoreNoticeCountsNumericCorrectionsApartFromItems(t *testing.T) {
+	item := progression.ItemRestoreChange{Container: "bag", Slot: "3", From: "old-sword", To: "new-sword", Count: 1}
+	num := progression.ItemRestoreChange{Container: progression.RestoreChangeNumeric, Slot: "gold", From: "-5", To: "0", Count: 1}
+	cases := []struct {
+		changes []progression.ItemRestoreChange
+		want    string
+	}{
+		{nil, ""},
+		{[]progression.ItemRestoreChange{item, item}, "存档中有 2 件已下架或改名的物品已自动迁移"},
+		{[]progression.ItemRestoreChange{num, num, num}, "存档中有 3 项超出范围的数值已修正"},
+		{[]progression.ItemRestoreChange{item, num, num}, "存档中有 1 件已下架或改名的物品已自动迁移，2 项超出范围的数值已修正"},
+	}
+	for _, c := range cases {
+		if got := restoreNotice(c.changes); got != c.want {
+			t.Fatalf("restoreNotice(%d changes) = %q, want %q", len(c.changes), got, c.want)
+		}
+	}
+}
+
 // A Join request may not wear a wardrobe outfit the character has not unlocked: CmdSetOutfit refuses it, so the join path must too.
 func TestJoinAppearanceRespectsOutfitUnlocks(t *testing.T) {
 	store := progression.NewMemoryStore()

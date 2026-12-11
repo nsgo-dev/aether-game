@@ -1511,10 +1511,7 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 	p.appearance = joinAppearance(p.appearance, prof.Appearance, prof.UnlockedOutfits)
 	prof.Appearance = p.appearance
 	p.profile = prof
-	notice := ""
-	if n := len(prof.RestoreChanges); n > 0 {
-		notice = fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移", n)
-	}
+	notice := restoreNotice(prof.RestoreChanges)
 	if w.zone == protocol.ZoneDungeon {
 		res := prof.OnEnterDungeon()
 		if len(res.CompletedQuests) > 0 {
@@ -1526,6 +1523,27 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 	w.markProfileDirty(p.peerID, notice)
 	w.persistProfile(p)
 	return nil
+}
+
+// restoreNotice words the login notice for what Restore changed in a save: migrated or removed items, and numeric fields (gold, level, ranks, enhancement, talents) clamped back into range, counted separately so a corrected number is not reported as an item.
+func restoreNotice(changes []progression.ItemRestoreChange) string {
+	items, numbers := 0, 0
+	for _, c := range changes {
+		if c.Container == progression.RestoreChangeNumeric {
+			numbers++
+		} else {
+			items++
+		}
+	}
+	switch {
+	case items > 0 && numbers > 0:
+		return fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移，%d 项超出范围的数值已修正", items, numbers)
+	case items > 0:
+		return fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移", items)
+	case numbers > 0:
+		return fmt.Sprintf("存档中有 %d 项超出范围的数值已修正", numbers)
+	}
+	return ""
 }
 
 // joinAppearance returns the look a joining character may wear: the requested face and body, and the requested wardrobe outfit transmog only when that outfit's bit is set in unlocked. Without the transmog flag the world draws the outfit of the equipped chest armor and OutfitColor is only the character-creation preview, so it passes through. A transmog request for a locked outfit keeps the saved transmog when that outfit is unlocked; otherwise the character follows its armor again, keeping the saved OutfitColor (outfit 0 when even that is locked; a brand-new save has the default outfit).
