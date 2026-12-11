@@ -1,7 +1,9 @@
 package progression_test
 
 import (
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -124,5 +126,178 @@ func TestLegacyGuildMigration(t *testing.T) {
 	prof.Guild.Rank = progression.GuildRankMember
 	if _, ok := prof.LegacyGuild(); ok {
 		t.Fatal("a non-leader legacy membership must not register a guild")
+	}
+}
+
+func rankedGuild() progression.GuildRecord {
+	return progression.GuildRecord{Name: "星辰旅团", Tag: "STAR", Level: 1, Members: []progression.GuildMember{
+		{Name: "Leader", Rank: progression.GuildRankLeader},
+		{Name: "Officer", Rank: progression.GuildRankOfficer},
+		{Name: "Elite", Rank: progression.GuildRankElite},
+		{Name: "Member", Rank: progression.GuildRankMember},
+		{Name: "Initiate", Rank: progression.GuildRankInitiate},
+	}}
+}
+
+// Every rank's default permissions: who may invite, kick, promote, edit the MOTD and withdraw from the bank.
+func TestGuildDefaultRankPermissions(t *testing.T) {
+	g := rankedGuild()
+	want := map[string]map[uint8]bool{
+		"Leader":   {progression.GuildPermInvite: true, progression.GuildPermKick: true, progression.GuildPermPromote: true, progression.GuildPermEditMOTD: true, progression.GuildPermBankWithdraw: true},
+		"Officer":  {progression.GuildPermInvite: true, progression.GuildPermKick: true, progression.GuildPermPromote: true, progression.GuildPermEditMOTD: true, progression.GuildPermBankWithdraw: true},
+		"Elite":    {progression.GuildPermInvite: true, progression.GuildPermBankWithdraw: true},
+		"Member":   {progression.GuildPermBankWithdraw: true},
+		"Initiate": {},
+	}
+	perms := []uint8{progression.GuildPermInvite, progression.GuildPermKick, progression.GuildPermPromote, progression.GuildPermEditMOTD, progression.GuildPermBankWithdraw}
+	for name, has := range want {
+		for _, perm := range perms {
+			if got := g.Can(progression.CanonicalName(name), perm); got != has[perm] {
+				t.Errorf("%s Can(%#x) = %v, want %v", name, perm, got, has[perm])
+			}
+		}
+	}
+	if g.Can("stranger", progression.GuildPermInvite) {
+		t.Fatal("a non-member holds no permission")
+	}
+}
+
+func TestGuildRankPermsAreConfigurable(t *testing.T) {
+	g := rankedGuild()
+	if err := g.SetRankPerm(progression.GuildRankInitiate, progression.GuildRankPerm{Flags: progression.GuildPermInvite | progression.GuildPermEditMOTD, GoldPerDay: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if !g.Can("initiate", progression.GuildPermInvite) || !g.Can("initiate", progression.GuildPermEditMOTD) || g.Can("initiate", progression.GuildPermKick) {
+		t.Fatal("initiate permissions must follow the configuration")
+	}
+	if err := g.SetRankPerm(progression.GuildRankOfficer, progression.GuildRankPerm{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, perm := range []uint8{progression.GuildPermInvite, progression.GuildPermKick, progression.GuildPermPromote, progression.GuildPermEditMOTD, progression.GuildPermBankWithdraw} {
+		if g.Can("officer", perm) {
+			t.Fatalf("a stripped officer must not hold %#x", perm)
+		}
+	}
+	if err := g.SetRankPerm(progression.GuildRankLeader, progression.GuildRankPerm{}); err == nil {
+		t.Fatal("the leader's permissions must not be configurable")
+	}
+	if !g.Can("leader", progression.GuildPermKick) {
+		t.Fatal("the leader always holds every permission")
+	}
+	// Unknown flag bits are dropped.
+	_ = g.SetRankPerm(progression.GuildRankMember, progression.GuildRankPerm{Flags: 0xFF})
+	if g.RankPerm(progression.GuildRankMember).Flags != progression.GuildPermAll {
+		t.Fatalf("flags = %#x, want only known bits", g.RankPerm(progression.GuildRankMember).Flags)
+	}
+}
+
+func TestGuildBankWithdrawLimitPerDay(t *testing.T) {
+	g := rankedGuild()
+	day1 := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	if err := g.DepositGold("Member", 1000, day1); err != nil {
+		t.Fatal(err)
+	}
+	// Members may take 50 gold per day by default.
+	if err := g.WithdrawGold("Member", 30, day1); err != nil {
+		t.Fatal(err)
+	}
+	if gold, _ := g.WithdrawRemaining("member", day1); gold != 20 {
+		t.Fatalf("remaining after 30 = %d, want 20", gold)
+	}
+	if err := g.WithdrawGold("Member", 21, day1); !errors.Is(err, progression.ErrGuildWithdrawLimit) {
+		t.Fatalf("over the daily limit = %v, want ErrGuildWithdrawLimit", err)
+	}
+	if err := g.WithdrawGold("Member", 20, day1); err != nil {
+		t.Fatalf("exactly the rest of the limit = %v", err)
+	}
+	if err := g.WithdrawGold("Initiate", 1, day1); !errors.Is(err, progression.ErrGuildPermission) {
+		t.Fatalf("initiate withdraw = %v, want ErrGuildPermission", err)
+	}
+	// The limit resets on the next day.
+	day2 := day1.Add(24 * time.Hour)
+	if gold, _ := g.WithdrawRemaining("member", day2); gold != 50 {
+		t.Fatalf("remaining on the next day = %d, want 50", gold)
+	}
+	// The leader is unlimited but cannot overdraw the bank.
+	if err := g.WithdrawGold("Leader", 950, day1); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.WithdrawGold("Leader", 1, day1); !errors.Is(err, progression.ErrGuildBankEmpty) {
+		t.Fatalf("overdraw = %v, want ErrGuildBankEmpty", err)
+	}
+	if err := g.DepositGold("Stranger", 5, day1); !errors.Is(err, progression.ErrGuildPermission) {
+		t.Fatalf("non-member deposit = %v, want ErrGuildPermission", err)
+	}
+	// Items: members take 1 per day.
+	if err := g.DepositItem("Elite", "potion-purify", 5, day1); err != nil {
+		t.Fatal(err)
+	}
+	if _, n, err := g.WithdrawItem("Member", 0, 2, day1); !errors.Is(err, progression.ErrGuildWithdrawLimit) || n != 0 {
+		t.Fatalf("2 items for a member = %d, %v; want the item limit", n, err)
+	}
+	if id, n, err := g.WithdrawItem("Member", 0, 1, day1); err != nil || id != "potion-purify" || n != 1 {
+		t.Fatalf("1 item = %q x%d, %v", id, n, err)
+	}
+	if _, _, err := g.WithdrawItem("Member", 0, 1, day1); !errors.Is(err, progression.ErrGuildWithdrawLimit) {
+		t.Fatalf("second item today = %v, want the item limit", err)
+	}
+	if id, n, err := g.WithdrawItem("Officer", 0, 0, day1); err != nil || id != "potion-purify" || n != 4 {
+		t.Fatalf("officer takes the whole stack = %q x%d, %v", id, n, err)
+	}
+	if len(g.Bank) != 0 {
+		t.Fatalf("emptied stack must free its slot, bank = %+v", g.Bank)
+	}
+	// Every movement is logged, newest last.
+	// Refused withdrawals are not logged: deposit 1000, take 30, take 20, leader 950, item deposit, member item, officer stack.
+	if len(g.BankLog) != 7 {
+		t.Fatalf("bank log has %d entries, want 7: %+v", len(g.BankLog), g.BankLog)
+	}
+	last := g.BankLog[len(g.BankLog)-1]
+	if last.Member != "Officer" || last.Kind != progression.GuildTxWithdraw || last.ItemID != "potion-purify" || last.Count != 4 {
+		t.Fatalf("last log entry = %+v", last)
+	}
+}
+
+func TestGuildBankLogIsCapped(t *testing.T) {
+	g := rankedGuild()
+	now := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for range progression.GuildBankLogCap + 10 {
+		if err := g.DepositGold("Member", 1, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(g.BankLog) != progression.GuildBankLogCap {
+		t.Fatalf("log length = %d, want %d", len(g.BankLog), progression.GuildBankLogCap)
+	}
+}
+
+func TestGuildBankRejectsBoundItems(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	prof, err := progression.NewProfile(bundle, "Banker", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := prof.AddBagItemStrict("potion-purify", 3); err != nil {
+		t.Fatal(err)
+	}
+	slot := -1
+	for i := range progression.BagSize {
+		if st := prof.Bag.Slot(i); !st.Empty() && st.Item == "potion-purify" && st.Count >= 2 {
+			slot = i
+		}
+	}
+	if slot < 0 {
+		t.Fatal("no potion stack in the bag")
+	}
+	prof.BagBound[slot] = true
+	if _, _, err := prof.TakeBagStackForGuildBank(slot, 0); err == nil {
+		t.Fatal("bound items must not enter the guild bank")
+	}
+	prof.BagBound[slot] = false
+	if id, n, err := prof.TakeBagStackForGuildBank(slot, 2); err != nil || id != "potion-purify" || n != 2 {
+		t.Fatalf("take 2 = %q x%d, %v", id, n, err)
 	}
 }

@@ -207,12 +207,52 @@ func (f *WordFilter) Skeleton(s string) string {
 	return out
 }
 
-// NameHasProfanity reports whether name contains a listed word anywhere, after confusable folding (names have no word breaks, so "xXfuckXx" and "Fuсk" with a Cyrillic letter both count).
+// visibleNameBreak reports the separators a player can see between the words of a name. Zero-width characters are not breaks: they are dropped inside a word, so they cannot split a listed word.
+func visibleNameBreak(r rune) bool {
+	switch r {
+	case 0x200B, 0x200C, 0x200D, 0xFEFF:
+		return false
+	}
+	return nameSeparator(r)
+}
+
+// NameHasProfanity reports whether name contains a listed word after confusable folding. Inside one word every entry matches anywhere ("xXfuckXx" and "Fuсk" with a Cyrillic letter both count). Across visible word breaks, zh entries still match anywhere ("傻 逼"), while en entries must start at a word start, so spaced-out spellings like "f u c k" are caught but "Night Watch" (which folds to "nightwatch") is not.
 func (f *WordFilter) NameHasProfanity(name string) bool {
-	sk := f.Skeleton(name)
+	var parts []string
+	for _, field := range strings.FieldsFunc(name, visibleNameBreak) {
+		if sk := f.Skeleton(field); sk != "" {
+			parts = append(parts, sk)
+		}
+	}
+	joined := strings.Join(parts, "")
+	starts := make(map[int]bool, len(parts))
+	off := 0
+	for _, p := range parts {
+		starts[off] = true
+		off += len(p)
+	}
 	for _, w := range f.nameWords {
-		if strings.Contains(sk, w) {
-			return true
+		for _, p := range parts {
+			if strings.Contains(p, w) {
+				return true
+			}
+		}
+		ascii := true
+		for i := range len(w) {
+			if w[i] >= utf8.RuneSelf {
+				ascii = false
+				break
+			}
+		}
+		for i := 0; i <= len(joined); {
+			j := strings.Index(joined[i:], w)
+			if j < 0 {
+				break
+			}
+			if !ascii || starts[i+j] {
+				return true
+			}
+			i += j + 1
 		}
 	}
 	return false

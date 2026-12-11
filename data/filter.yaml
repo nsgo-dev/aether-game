@@ -1,5 +1,5 @@
 # Server-side chat and name filter. Chat lines have every listed word masked with '*'; character and guild names that contain one are rejected.
-# zh entries match anywhere in the text. en entries match case-insensitively at the start of a word (so "fucking" is caught while "Scunthorpe" is not); names have no word breaks, so en entries match anywhere in a name.
+# zh entries match anywhere in the text. en entries match case-insensitively at the start of a word (so "fucking" is caught while "Scunthorpe" is not); in names, every entry matches anywhere inside one word, zh entries also match across spaces, and en entries match across spaces only from a word start ("f u c k" is caught, "Night Watch" is not).
 version: 1
 words:
   zh:
