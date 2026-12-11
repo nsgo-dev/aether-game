@@ -320,6 +320,23 @@ func TestChannelChatRouting(t *testing.T) {
 	}
 }
 
+func TestHubShardDoesNotAnnounceRoomLeaders(t *testing.T) {
+	const a, b netplay.PeerID = 1, 2
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{a: "Amber", b: "Bennett"})
+	clear(w.dirtyProfiles)
+	w.RemovePlayer(a)
+	if got := w.dirtyProfiles[b]; strings.Contains(got, "队长") {
+		t.Fatalf("hub shard announced a leader change to a bystander: %q", got)
+	}
+	w.players[b].lastActiveTick = 0
+	for range int(defaultLeaderIdleSec+1) * w.tickRate {
+		w.Step()
+	}
+	if got := w.dirtyProfiles[b]; strings.Contains(got, "队长") {
+		t.Fatalf("hub shard announced an idle leader hand-off: %q", got)
+	}
+}
+
 func TestStandaloneRoomKeepsRoomWideBehavior(t *testing.T) {
 	w := newShardTestWorld(t, RoleStandalone, map[netplay.PeerID]string{1: "Amber"})
 	w.SetStartInHub(true)
