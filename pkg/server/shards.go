@@ -145,6 +145,8 @@ func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byt
 		return nil
 	}
 	note.RoomID = dst.ID()
+	// The destination's join tag lets a client that loses its connection rejoin this room (its party's instance, or the same hub shard) instead of whatever room it first logged in to.
+	note.Tag = s.ensureRoomTagLocked(dst.ID())
 	raw := protocol.EncodeZoneTransfer(note)
 	out := make(map[netplay.PeerID][]byte, len(movers))
 	var failed []netplay.PeerID

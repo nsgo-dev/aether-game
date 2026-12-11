@@ -98,6 +98,10 @@ func (s *Session) Poll() {
 				s.mu.Lock()
 				// The old room's world has let go of this character: drop its snapshots (the new room's ticks start over) and hold input until the destination room welcomes us.
 				s.transfer = zt
+				if zt.Tag != "" {
+					// Room now names where the server moved us, so a reconnect rejoins this room rather than the one first logged in to.
+					s.opts.Room = zt.Tag
+				}
 				s.moving = true
 				s.hasWelcome = false
 				s.hasSnapshot = false
