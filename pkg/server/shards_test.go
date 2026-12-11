@@ -213,6 +213,35 @@ func TestClosedAutoRoomTagFallsBackToTheHub(t *testing.T) {
 	}
 }
 
+// Room IDs restart at 1 with the process, so an automatic tag a client kept across a server restart (another boot nonce, or the old "room-<id>" form) must not name the room that now has that ID: the reconnect lands in the open world.
+func TestAutoRoomTagFromEarlierServerLifetimeFallsBackToTheHub(t *testing.T) {
+	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
+	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
+	defer amber.Close()
+	stepUntil(t, "amber seated", amber.HasSnapshot, amber)
+	hub := amber.RoomID()
+	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "amber in her instance", func() bool {
+		z, _, ok := snapZone(amber)
+		return ok && amber.RoomID() != hub && z == protocol.ZoneDungeon
+	}, amber)
+	id := strconv.FormatUint(amber.RoomID(), 10)
+	for i, stale := range []string{"room-" + id, "room-0old0-" + id} {
+		name := []string{"Diluc", "Kaeya"}[i]
+		s := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: name, Room: stale})
+		defer s.Close()
+		stepUntil(t, name+" seated", s.HasSnapshot, amber, s)
+		if s.RoomID() != hub {
+			t.Fatalf("stale tag %q must quick-join the hub %d, got room %d", stale, hub, s.RoomID())
+		}
+	}
+	if n := len(srv.Rooms.List()); n != 2 {
+		t.Fatalf("stale tags must not create rooms, have %d rooms", n)
+	}
+}
+
 // A per-party instance is private: an outsider naming its automatic "room-<id>" tag in Join is refused and never seated in the party's run.
 func TestOutsiderCannotJoinAPartyInstanceByTag(t *testing.T) {
 	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
@@ -229,7 +258,10 @@ func TestOutsiderCannotJoinAPartyInstanceByTag(t *testing.T) {
 	}, amber)
 	instance := amber.RoomID()
 
-	tag := "room-" + strconv.FormatUint(instance, 10)
+	tag := amber.Room()
+	if !strings.HasPrefix(tag, "room-") || !strings.HasSuffix(tag, "-"+strconv.FormatUint(instance, 10)) {
+		t.Fatalf("instance tag = %q, want an automatic tag of room %d", tag, instance)
+	}
 	diluc := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Diluc", Room: tag})
 	defer diluc.Close()
 	stepUntil(t, "diluc refused", func() bool {
@@ -366,8 +398,8 @@ func TestInstanceMemberReconnectsIntoTheInstance(t *testing.T) {
 		return instance != 0 && instance != hub && bennett.RoomID() == instance && oka && za == protocol.ZoneDungeon
 	}, amber, bennett)
 	tag := amber.Room()
-	if want := "room-" + strconv.FormatUint(instance, 10); tag != want {
-		t.Fatalf("session room after the zone transfer = %q, want the instance tag %q", tag, want)
+	if !strings.HasPrefix(tag, "room-") || !strings.HasSuffix(tag, "-"+strconv.FormatUint(instance, 10)) {
+		t.Fatalf("session room after the zone transfer = %q, want the automatic tag of instance %d", tag, instance)
 	}
 
 	// Amber's connection drops; the client redials with the room its session reports.

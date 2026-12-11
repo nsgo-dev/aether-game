@@ -241,6 +241,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if secret != "" {
 		rc.serverCfg.RequireAuth = true
 		rc.serverCfg.AuthVerify = auth.JoinVerifier(secret, accounts, time.Now)
+		rc.serverCfg.AuthPrecheck = auth.JoinTokenPrecheck(secret, time.Now)
 		rc.serverCfg.AccountCharacters = auth.AccountCharacters(accounts)
 		if tlsCfg == nil && ((rc.wsAddr != "" && !isLoopbackAddr(rc.wsAddr)) || (rc.authAddr != "" && !isLoopbackAddr(rc.authAddr))) {
 			logger.Printf("WARNING: no -tls-cert/-tls-key: passwords and session tokens cross the network in plaintext; terminate TLS here or in a reverse proxy")

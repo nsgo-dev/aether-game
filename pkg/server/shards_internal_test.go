@@ -65,6 +65,22 @@ func TestEventPickerKeepsFarCombatOutOfTheOpenWorldView(t *testing.T) {
 	}
 }
 
+// A peer whose ID equals a far-away monster's entity ID must not treat hits on that monster as its own: they neither take priority over nearby events nor pass the open-world distance filter.
+func TestEventPickerIgnoresFarMonsterSharingTheObserversID(t *testing.T) {
+	const observer = netplay.PeerID(137)
+	events := make([]protocol.CombatEvent, 0, protocol.MaxEvents+2)
+	for i := range protocol.MaxEvents {
+		events = append(events, protocol.CombatEvent{ID: uint32(i + 1), Kind: protocol.EventCastHit, SourcePeer: 5, TargetID: uint32(observer), ToX: 500, ToZ: 500})
+	}
+	events = append(events, protocol.CombatEvent{ID: 900, Kind: protocol.EventCastHit, SourcePeer: 6, TargetID: 101, ToX: 4, ToZ: 4})
+	events = append(events, protocol.CombatEvent{ID: 901, Kind: protocol.EventPlayerHit, TargetID: uint32(observer), ToX: 1, ToZ: 1})
+	var p eventPicker
+	got := p.pick(observer, 0, 0, true, events)
+	if len(got) != 2 || got[0].ID != 900 || got[1].ID != 901 {
+		t.Fatalf("events = %+v, want only the nearby fight and the observer's own hit", got)
+	}
+}
+
 func TestEventPickerKeepsTheObserversOwnEventAmongManyConcurrentOnes(t *testing.T) {
 	const observer = netplay.PeerID(7)
 	events := make([]protocol.CombatEvent, 0, 21)

@@ -628,6 +628,17 @@ func JoinVerifier(secret string, accounts progression.AccountStore, now func() t
 	}
 }
 
+// JoinTokenPrecheck returns the store-free part of JoinVerifier, the join token's signature and expiry check, for server.Config.AuthPrecheck: the game server runs it on its routing loop before reserving the character's name, so a forged token cannot hold another player's name while the full check queries the store.
+func JoinTokenPrecheck(secret string, now func() time.Time) func(name, token string) error {
+	if now == nil {
+		now = time.Now
+	}
+	return func(name, token string) error {
+		_, err := VerifyJoinToken(secret, name, token, now())
+		return err
+	}
+}
+
 func (s *Service) handleDeleteCharacter(w http.ResponseWriter, r *http.Request) {
 	account, ok := s.session(w, r)
 	if !ok {

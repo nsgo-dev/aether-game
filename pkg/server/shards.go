@@ -456,7 +456,15 @@ type eventPicker struct {
 // pick returns the events of events for observer: the newest events the observer caused or received come first, then the newest other events. With nearOnly, another player's event only qualifies when its impact point (ToX, ToZ) lies within eventViewRadius of (ox, oz).
 func (p *eventPicker) pick(observer netplay.PeerID, ox, oz float32, nearOnly bool, events []protocol.CombatEvent) []protocol.CombatEvent {
 	id := uint32(observer)
-	involved := func(e *protocol.CombatEvent) bool { return e.SourcePeer == id || e.TargetID == id }
+	const r2 = eventViewRadius * eventViewRadius
+	near := func(e *protocol.CombatEvent) bool {
+		dx, dz := e.ToX-ox, e.ToZ-oz
+		return dx*dx+dz*dz <= r2
+	}
+	// TargetID holds peer IDs and monster entity IDs alike (adds from 10, wild mobs from 100, while peer IDs grow with every connection), so a TargetID equal to the observer's peer ID only marks the observer's own event when its impact point, which the sim sets to the target's position, is near the observer; otherwise a hit on a far-away monster that shares the number would take the observer's own events' priority.
+	involved := func(e *protocol.CombatEvent) bool {
+		return e.SourcePeer == id || (e.TargetID == id && (!nearOnly || near(e)))
+	}
 	p.keep = slices.Grow(p.keep[:0], len(events))[:len(events)]
 	clear(p.keep)
 	n := 0
@@ -466,17 +474,13 @@ func (p *eventPicker) pick(observer netplay.PeerID, ox, oz float32, nearOnly boo
 			n++
 		}
 	}
-	const r2 = eventViewRadius * eventViewRadius
 	for i := len(events) - 1; i >= 0 && n < protocol.MaxEvents; i-- {
 		e := &events[i]
 		if p.keep[i] {
 			continue
 		}
-		if nearOnly {
-			dx, dz := e.ToX-ox, e.ToZ-oz
-			if dx*dx+dz*dz > r2 {
-				continue
-			}
+		if nearOnly && !near(e) {
+			continue
 		}
 		p.keep[i] = true
 		n++
