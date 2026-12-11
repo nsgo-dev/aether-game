@@ -570,9 +570,151 @@ func zhMode(mode string) string {
 	}
 }
 
+// zhNoticeExact translates the server's fixed English ProfileUpdate notices that carry no parameters.
+var zhNoticeExact = map[string]string{
+	"Unlocked and equipped new outfit":                 "已解锁并穿戴新时装",
+	"Left party":                                       "已离开队伍",
+	"Party full or member already joined":              "队伍已满或该成员已在队中",
+	"Party Trinity already complete":                   "队伍铁三角已齐全",
+	"Updated party difficulty":                         "已更新队伍难度",
+	"Updated party target wing":                        "已更新队伍目标秘境",
+	"Declined ready check; left dungeon queue":         "已拒绝就位确认，退出地下城队列",
+	"Left dungeon matchmaking queue":                   "已退出地下城匹配队列",
+	"Ready check complete: all members ready!":         "就位确认完成：全员就绪！",
+	"Ready check timed out; left dungeon queue":        "就位确认超时，已退出地下城队列",
+	"Mount is not unlocked yet":                        "该坐骑尚未解锁",
+	"Mounts cannot be summoned inside dungeons":        "副本内无法召唤坐骑",
+	"Need more Gold or Aether Shards to upgrade skill": "金币或以太碎片不足，无法升级技能",
+	"Unlock this outfit in Shop or Wardrobe first":     "请先在商城或衣橱解锁该时装",
+	"Updated cosmetic visibility":                      "已更新外观显示设置",
+	"Updated eye color":                                "已更换瞳色",
+	"Updated hair color":                               "已更换发色",
+}
+
+// zhQueueModes and zhLootModes translate the labels the server formats into "Queued for %s (%s)" and "Loot mode: %s". The raid queue labels drop the server's "(Cross-Realm)" tag: there is no cross-realm directory behind it.
+var (
+	zhQueueModes = map[string]string{
+		"Dungeon":                             "地下城",
+		"Random Dungeon":                      "随机地下城",
+		"Random 10-Player Raid (Cross-Realm)": "随机 10 人团队副本",
+		"10-Player Raid Finder (Cross-Realm)": "10 人团队查找器",
+	}
+	zhLootModes = map[string]string{
+		"Free-for-All":      "自由拾取",
+		"Need Before Greed": "需求优先",
+		"Master Looter":     "队长分配",
+	}
+)
+
+// zhNoticePattern translates the parameterised English notices the server formats with fmt.Sprintf.
+func zhNoticePattern(raw string) (string, bool) {
+	if rest, ok := strings.CutPrefix(raw, "Unlocked mount: "); ok {
+		return "已解锁坐骑：" + zhName(rest), true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Selected mount: "); ok {
+		return "已选择坐骑：" + zhName(rest), true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Summoned mount: "); ok {
+		if i := strings.LastIndex(rest, " (+"); i > 0 && strings.HasSuffix(rest, "% speed)") {
+			pct := strings.TrimSuffix(rest[i+len(" (+"):], "% speed)")
+			return fmt.Sprintf("已召唤坐骑：%s（移速 +%s%%）", zhName(rest[:i]), pct), true
+		}
+		return "已召唤坐骑：" + zhName(rest), true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Collected "); ok {
+		if name, ok := strings.CutSuffix(rest, " (+10 Max Stamina)"); ok {
+			return "已收集 " + zhName(name) + "（最大体力 +10）", true
+		}
+		return "已收集 " + zhName(rest), true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Queued for "); ok {
+		if i := strings.LastIndex(rest, " ("); i > 0 && strings.HasSuffix(rest, ")") {
+			mode, diff := rest[:i], strings.TrimSuffix(rest[i+2:], ")")
+			if zh, ok := zhQueueModes[mode]; ok {
+				mode = zh
+			}
+			return fmt.Sprintf("已加入匹配队列：%s（%s）", mode, zhDifficulty(diff)), true
+		}
+		return "已加入匹配队列：" + rest, true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Cancelled buff: "); ok {
+		return "已取消增益：" + rest, true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Activated buff: "); ok {
+		return "已激活增益：" + rest, true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Blessed by Statue: "); ok {
+		return "已获得" + rest, true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Salvaged "); ok {
+		var gold, shards int
+		if i := strings.LastIndex(rest, " (+"); i > 0 {
+			if _, err := fmt.Sscanf(rest[i:], " (+%dg, +%d shards)", &gold, &shards); err == nil {
+				what := rest[:i]
+				var n int
+				if _, err := fmt.Sscanf(what, "%d gear", &n); err == nil && what == fmt.Sprintf("%d gear", n) {
+					what = fmt.Sprintf("%d 件装备", n)
+				} else {
+					what = zhName(what)
+				}
+				return fmt.Sprintf("已分解 %s（+%d 金币，+%d 以太碎片）", what, gold, shards), true
+			}
+		}
+		return "", false
+	}
+	var gold, shards int
+	if _, err := fmt.Sscanf(raw, "Chest: +%dG +%d Shards", &gold, &shards); err == nil && raw == fmt.Sprintf("Chest: +%dG +%d Shards", gold, shards) {
+		return fmt.Sprintf("开启宝箱：+%d 金币，+%d 以太碎片", gold, shards), true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Upgraded "); ok {
+		if i := strings.LastIndex(rest, " to Lv."); i > 0 {
+			return fmt.Sprintf("技能「%s」已升至 Lv.%s", zhName(rest[:i]), rest[i+len(" to Lv."):]), true
+		}
+	}
+	if rest, ok := strings.CutPrefix(raw, "Recruited "); ok {
+		if n, ok := strings.CutSuffix(rest, " Trinity companion(s)"); ok {
+			return "已招募 " + n + " 名铁三角同伴", true
+		}
+		if name, ok := strings.CutSuffix(rest, " into party"); ok {
+			return "已邀请 " + zhName(name) + " 加入队伍", true
+		}
+	}
+	if rest, ok := strings.CutPrefix(raw, "Removed "); ok {
+		if name, ok := strings.CutSuffix(rest, " from party"); ok {
+			return "已将 " + zhName(name) + " 移出队伍", true
+		}
+	}
+	if rest, ok := strings.CutPrefix(raw, "Created party "); ok {
+		return "已创建队伍：" + rest, true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Joined party "); ok {
+		return "已加入队伍：" + rest, true
+	}
+	if rest, ok := strings.CutPrefix(raw, "Loot mode: "); ok {
+		if zh, ok := zhLootModes[rest]; ok {
+			rest = zh
+		}
+		return "拾取模式：" + rest, true
+	}
+	return "", false
+}
+
 func zhNotice(raw string) string {
 	if raw == "" {
 		return ""
+	}
+	if s, ok := zhNoticeExact[raw]; ok {
+		return s
+	}
+	if s, ok := zhNoticePattern(raw); ok {
+		return s
+	}
+	// Keystone results and loot are joined with " · " (e.g. "<keystone> · Loot: ..."): translate each part on its own.
+	if parts := strings.Split(raw, " · "); len(parts) > 1 {
+		for i, part := range parts {
+			parts[i] = zhNotice(part)
+		}
+		return strings.Join(parts, " · ")
 	}
 	switch raw {
 	case "Gear already optimal":
@@ -719,6 +861,8 @@ func zhDifficulty(name string) string {
 		return "英雄"
 	case "Mythic":
 		return "史诗"
+	case "Mythic+":
+		return "史诗 M+"
 	default:
 		return "普通"
 	}

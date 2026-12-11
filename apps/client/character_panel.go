@@ -85,14 +85,12 @@ func (a *clientApp) equipOrUnlockOutfit(outfitIdx uint8) {
 		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetOutfit, Arg: outfitIdx})
 		return
 	}
-	cur := a.crystals.Get()
-	if cur < def.crystalCost {
+	if cur := a.crystals.Get(); a.activeEconomy() != nil && cur < def.crystalCost {
 		a.appendLocalSystemChat(fmt.Sprintf("解锁「%s」需要 %d 枚星辉结晶（当前 %d 枚）", def.name, def.crystalCost, cur))
 		return
 	}
-	a.crystals.Set(cur - def.crystalCost)
+	// The server deducts the crystals and reports the result as a notice; the balance follows the next profile.
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdUnlockOutfit, Arg: outfitIdx})
-	a.appendLocalSystemChat(fmt.Sprintf("已解锁并穿戴外观【%s】！", def.name))
 }
 
 func (a *clientApp) activeHeroName() string {

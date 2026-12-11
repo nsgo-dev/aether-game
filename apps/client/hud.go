@@ -685,50 +685,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 
 	resolveChatRows := func() []chatLineItem {
 		vm := a.hud.Get()
-		tab := a.chatTab.Get()
-		var rows []chatLineItem
-		switch tab {
-		case 1: // 小队
-			for _, it := range vm.chatItems {
-				if it.kind == 1 {
-					rows = append(rows, it)
-				}
-			}
-		case 2: // 战斗
-			for _, line := range vm.combatItems {
-				rows = append(rows, chatLineItem{kind: 2, text: line})
-			}
-		default: // 综合
-			for _, it := range vm.chatItems {
-				rows = append(rows, it)
-			}
-			for _, line := range vm.combatItems {
-				rows = append(rows, chatLineItem{kind: 2, text: line})
-			}
-		}
-		if len(rows) == 0 {
-			switch tab {
-			case 1:
-				rows = []chatLineItem{
-					{kind: 0, text: "小队频道暂无消息，按 Enter 发送队伍消息"},
-				}
-			case 2:
-				rows = []chatLineItem{
-					{kind: 0, text: "战斗记录就绪：技能伤害、暴击、元素反应与治疗将实时显示于此"},
-				}
-			default:
-				rows = []chatLineItem{
-					{kind: 0, text: "[世界] 月见草：潮汐神殿 10 人缺一个治疗，装等 480+"},
-					{kind: 1, sender: "铁砧", text: "今晚八点开荒艾瑟琳，记得带水抗药"},
-					{kind: 1, sender: "白芷", text: "我好了，等星澜开门~"},
-					{kind: 0, text: "欢迎来到风鸣群岛 · 按 Enter 发言或 /roll 掷骰"},
-				}
-			}
-		}
-		if len(rows) > 6 {
-			rows = rows[len(rows)-6:]
-		}
-		return rows
+		return chatRowsForTab(a.chatTab.Get(), vm.chatItems, vm.combatItems, 6)
 	}
 
 	chatRowNode := func(rowIdx int) core.Node {
@@ -741,15 +698,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						if rowIdx >= len(rows) {
 							return ""
 						}
-						it := rows[rowIdx]
-						switch it.kind {
-						case 0:
-							return "[系统] " + it.text
-						case 2:
-							return "[战斗] " + it.text
-						default:
-							return fmt.Sprintf("[小队] %s：%s", it.sender, it.text)
-						}
+						return chatRowText(rows[rowIdx])
 					},
 					StyleFunc: func() core.Style {
 						rows := resolveChatRows()
@@ -1867,6 +1816,65 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												ContentFunc: func() string { return a.hud.Get().phaseBanner },
 												Style:       textStyle(13, core.RGB(0xfde68a)),
 											},
+										},
+									}
+								},
+							},
+							core.Show{
+								When: func() bool { return a.hud.Get().noticeToast != "" },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID: "notice-toast",
+										Style: core.Style{
+											Background:   core.RGBA(0x0f172a, 0.82),
+											BorderWidth:  1,
+											BorderColor:  core.RGBA(0xffffff, 0.22),
+											CornerRadius: 8,
+											Padding:      core.Symmetric(5, 14),
+										},
+										Children: []core.Node{
+											core.Text{
+												TestID:      "notice-toast-text",
+												ContentFunc: func() string { return a.hud.Get().noticeToast },
+												Style:       textStyle(12, core.RGB(0xe2e8f0)),
+											},
+										},
+									}
+								},
+							},
+							core.Show{
+								When: func() bool { return a.pendingPartyInviteFrom() != "" },
+								Then: func(*core.Scope) core.Node {
+									inviteBtn := func(testID, label string, bg core.Color, accept bool) core.Node {
+										return base.Button{
+											TestID:  testID,
+											OnPress: func(core.PressEvent) { a.respondPartyInvite(accept) },
+											Style:   core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+											Children: []core.Node{
+												core.Text{Content: label, Style: core.Style{Color: aeIvory, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+											},
+										}
+									}
+									return core.View{
+										TestID: "hud-party-invite",
+										Style: core.Style{
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Gap:          8,
+											Background:   core.RGBA(0x0f172a, 0.88),
+											BorderWidth:  1.2,
+											BorderColor:  aeHudGoldStrong,
+											CornerRadius: 10,
+											Padding:      core.Symmetric(6, 12),
+										},
+										Children: []core.Node{
+											core.Text{
+												TestID:      "hud-party-invite-text",
+												ContentFunc: func() string { return partyInvitePromptText(a.pendingPartyInviteFrom()) },
+												Style:       textStyle(12.5, core.RGB(0xfde68a)),
+											},
+											inviteBtn("hud-party-invite-accept", "接受", core.RGB(0x15803d), true),
+											inviteBtn("hud-party-invite-decline", "拒绝", core.RGB(0x64748b), false),
 										},
 									}
 								},

@@ -169,25 +169,21 @@ func (a *clientApp) sendQueueAction(arg uint8) {
 func (a *clientApp) startDungeonQueue(sel int, diff uint8) {
 	mask := a.lfgRoleMask()
 	wing := protocol.QueueWingRandom
-	label := "随机秘境"
 	if sel >= 0 && sel < len(dungeonWingMetas) {
 		wing = uint8(sel)
-		label = dungeonWingMetas[sel].title
 	}
+	// The server's queue notice confirms (or refuses) the join; no local success line.
 	a.sendQueueAction(protocol.PackQueueJoin(wing, diff, mask))
-	a.appendLocalSystemChat(fmt.Sprintf("已加入地下城查找器队列：%s（%s）", label, dungeonDifficultyLabel(diff)))
 }
 
 func (a *clientApp) startRaidQueue(sel int, diff uint8) {
 	mask := a.lfgRoleMask()
 	boss := protocol.QueueRaidRandom
-	label := "随机 10 人团本"
 	if sel >= 0 && sel < len(data.RaidBosses) {
 		boss = uint8(sel)
-		label = data.RaidBosses[sel].Name
 	}
+	// The server's queue notice confirms (or refuses) the join; no local success line.
 	a.sendQueueAction(protocol.PackRaidQueueJoin(boss, diff, mask))
-	a.appendLocalSystemChat(fmt.Sprintf("已加入跨服团队查找器：%s（%s · 10人）", label, dungeonDifficultyLabel(diff)))
 }
 
 func (a *clientApp) openRandomDungeonFinder() {
@@ -1031,9 +1027,7 @@ func (a *clientApp) lfgModal() core.Node {
 									if sel < 0 || sel >= len(dungeonWingMetas) {
 										sel = 0
 									}
-									diff := a.lfgDifficulty.Get()
-									a.appendLocalSystemChat(fmt.Sprintf("已进入秘境：%s（%s）", dungeonWingMetas[sel].title, dungeonDifficultyLabel(diff)))
-									a.enterSelectedDungeon(uint8(sel), diff)
+									a.enterSelectedDungeon(uint8(sel), a.lfgDifficulty.Get())
 								},
 								Style: core.Style{
 									FlexGrow:       1,
@@ -1092,26 +1086,26 @@ func (a *clientApp) lfgModal() core.Node {
 
 	return a.creamPanelWindow(
 		"lfg", "lfg-modal", "lfg-titlebar", "lfg-close",
-		"副本匹配 · 地下城 / 团队查找器与跨服组队",
+		"副本匹配 · 地下城 / 团队查找器与 AI 练习小队",
 		func() string {
 			switch a.lfgTab.Get() {
 			case 1:
-				return "「星穹深渊圣殿」10 人跨服团队查找器（2 坦 / 2 奶 / 6 攻）· 随机团本奖励与三首领开荒"
+				return "「星穹深渊圣殿」10 人团队查找器（2 坦 / 2 奶 / 6 攻）· 随机团本奖励与三首领开荒"
 			case 2:
-				return "跨服预组队招募大厅 · 与风鸣群岛 / 龙脊雪域 / 星陨之巅 / 翡翠圣域冒险者实时互通组队"
+				return "AI 练习小队 · 由 AI 同伴组成的预组队，随时加入练习"
 			case 3:
 				return "查看五人地下城 4 难度速通纪录、M+ 最高钥石层数与团队副本每周进度锁"
 			default:
 				if a.lfgSelected.Get() == lfgSelectRandom {
-					return "地下城查找器 · 5 人铁三角跨服智能匹配 · 支持普通/英雄/史诗/M+ 词缀挑战"
+					return "地下城查找器 · 5 人铁三角匹配 · 支持普通/英雄/史诗/M+ 词缀挑战"
 				}
-				return "选择五人地下城与难度（普通 / 英雄 / 史诗 / M+），立即满编挑战或加入跨服队列"
+				return "选择五人地下城与难度（普通 / 英雄 / 史诗 / M+），立即满编挑战或加入匹配队列"
 			}
 		},
 		[]creamTabSpec{
 			{testID: "lfg-tab-0", label: "地下城查找器", active: func() bool { return a.lfgTab.Get() == 0 }, onTap: func() { a.lfgTab.Set(0) }},
 			{testID: "lfg-tab-1", label: "团队查找器", active: func() bool { return a.lfgTab.Get() == 1 }, onTap: func() { a.lfgTab.Set(1) }},
-			{testID: "lfg-tab-2", label: "跨服组队", active: func() bool { return a.lfgTab.Get() == 2 }, onTap: func() { a.lfgTab.Set(2) }},
+			{testID: "lfg-tab-2", label: "AI 练习小队", active: func() bool { return a.lfgTab.Get() == 2 }, onTap: func() { a.lfgTab.Set(2) }},
 			{testID: "lfg-tab-3", label: "副本进度", active: func() bool { return a.lfgTab.Get() == 3 }, onTap: func() { a.lfgTab.Set(3) }},
 		},
 		820, 565, core.Point{},

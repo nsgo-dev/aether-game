@@ -16,6 +16,11 @@ const (
 	entryLoading  = 4
 )
 
+// clientBuildVersion is the one client version shown on the launcher, login, and settings screens. It must match `version` in apps/client/nsgo.yaml (TestClientBuildVersionMatchesNsgoYAML).
+const clientBuildVersion = "0.2.0"
+
+func clientVersionLabel() string { return "v" + clientBuildVersion }
+
 // realmOccupancyColor colors a room by real occupancy: green with space, gold when nearly full, coral when full, grey when unknown.
 func realmOccupancyColor(e realmEntry) core.Color {
 	switch {
@@ -108,13 +113,13 @@ func (a *clientApp) launcherScreen() core.Node {
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
 						Children: []core.Node{
 							core.Text{Content: "✦ 艾洛利亚启动器", Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
-							core.Text{Content: "国际服 · 简体中文", Style: core.Style{Color: aeSoft, FontSize: 11.5}},
+							core.Text{Content: "简体中文", Style: core.Style{Color: aeSoft, FontSize: 11.5}},
 						},
 					},
-					core.Text{Content: "v3.2.0", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+					core.Text{TestID: "launcher-version", Content: clientVersionLabel(), Style: core.Style{Color: aeMuted, FontSize: 11.5}},
 				},
 			},
-			// Middle Left Hero Title + Version Banner & Notices
+			// Middle Left Hero Title
 			core.View{
 				Style: core.Style{
 					FlexGrow:       1,
@@ -129,93 +134,6 @@ func (a *clientApp) launcherScreen() core.Node {
 							core.Text{Content: "艾洛利亚", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 52, FontWeight: core.FontWeightBold}},
 							core.Text{Content: "浮 空 纪 元", Style: core.Style{Color: core.RGB(0xffe9b8), FontSize: 22, FontWeight: core.FontWeightBold}},
 							core.Text{Content: "乘风而起，于七座浮空岛之间书写你的誓约", Style: core.Style{Color: aeIvory, FontSize: 14, Padding: core.Edges{Top: 6}}},
-						},
-					},
-					core.View{
-						Style: core.Style{Width: core.Pt(520), Gap: 10},
-						Children: []core.Node{
-							// 3.2 Tidal Echoes ocean-blue feature card with character keyart on right
-							core.View{
-								Style: core.Style{
-									Direction:      core.Row,
-									JustifyContent: core.JustifySpaceBetween,
-									AlignItems:     core.AlignCenter,
-									Height:         core.Pt(162),
-									Background:     core.RGBA(0x1a4a78, 0.90),
-									BorderWidth:    1,
-									BorderColor:    core.RGBA(0xf3d48a, 0.55),
-									CornerRadius:   14,
-									Padding:        core.Edges{Top: 14, Bottom: 14, Left: 22, Right: 14},
-									Overflow:       core.Hidden,
-									Gap:            12,
-								},
-								Children: []core.Node{
-									core.View{
-										Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 6},
-										Children: []core.Node{
-											core.View{
-												Style: core.Style{AlignSelf: core.AlignStart, Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(2, 10)},
-												Children: []core.Node{
-													core.Text{Content: "新版本", Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
-												},
-											},
-											core.Text{Content: "3.2「潮汐回响」", Style: core.Style{Color: aeIvory, FontSize: 25, FontWeight: core.FontWeightBold}},
-											core.Text{Content: "新区域「沉没神殿」· 新职业「织风者」· 12月12日全服开启", Style: core.Style{Color: core.RGB(0xddf2fa), FontSize: 12.5}},
-										},
-									},
-									core.Image{
-										Source: artImageSource("portrait_cleric.jpg"),
-										Style: core.Style{
-											Width:        core.Pt(122),
-											Height:       core.Pt(138),
-											CornerRadius: 10,
-											BorderWidth:  1,
-											BorderColor:  core.RGBA(0xf3d48a, 0.45),
-											Overflow:     core.Hidden,
-										},
-									},
-								},
-							},
-							// .dark-lite Notice Card
-							core.View{
-								Style: core.Style{
-									Background:   aeHudDarkLite,
-									CornerRadius: 14,
-									Padding:      core.Symmetric(12, 16),
-									Gap:          7,
-								},
-								Children: []core.Node{
-									core.View{
-										Style: core.Style{Direction: core.Row, Gap: 18},
-										Children: []core.Node{
-											core.Text{Content: "公告", Style: core.Style{Color: aeGoldText, FontSize: 13, FontWeight: core.FontWeightBold}},
-											core.Text{Content: "活动", Style: core.Style{Color: aeMuted, FontSize: 13}},
-											core.Text{Content: "资讯", Style: core.Style{Color: aeMuted, FontSize: 13}},
-										},
-									},
-									core.View{
-										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
-										Children: []core.Node{
-											core.Text{Content: "3.2 版本「潮汐回响」更新说明与维护补偿", Style: core.Style{Color: aeIvory, FontSize: 12}},
-											core.Text{Content: "12/09", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
-										},
-									},
-									core.View{
-										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
-										Children: []core.Node{
-											core.Text{Content: "限时活动「星落之夜」：登录即领 300 枚星辉结晶", Style: core.Style{Color: aeIvory, FontSize: 12}},
-											core.Text{Content: "12/08", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
-										},
-									},
-									core.View{
-										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
-										Children: []core.Node{
-											core.Text{Content: "新职业「织风者」技能前瞻：以风为弦，治愈与切割", Style: core.Style{Color: aeIvory, FontSize: 12}},
-											core.Text{Content: "12/05", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
-										},
-									},
-								},
-							},
 						},
 					},
 				},
@@ -233,21 +151,9 @@ func (a *clientApp) launcherScreen() core.Node {
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{FlexGrow: 1, MaxWidth: core.Pt(640), Gap: 8},
+						Style: core.Style{FlexGrow: 1, MaxWidth: core.Pt(640)},
 						Children: []core.Node{
-							core.View{
-								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
-								Children: []core.Node{
-									core.Text{Content: "游戏已是最新版本 v3.2.0 · 资源校验完成", Style: core.Style{Color: aeIvory, FontSize: 12.5}},
-									core.Text{Content: "已安装 42.8 GB · Aeloria", Style: core.Style{Color: aeMuted, FontSize: 12}},
-								},
-							},
-							core.View{
-								Style: core.Style{Height: core.Pt(6), Background: core.RGBA(0x000000, 0.45), CornerRadius: 4, Overflow: core.Hidden},
-								Children: []core.Node{
-									core.View{Style: core.Style{Width: core.Pct(100), Height: core.Pt(6), Background: aeGold}},
-								},
-							},
+							core.Text{Content: "艾洛利亚：浮空纪元 " + clientVersionLabel(), Style: core.Style{Color: aeIvory, FontSize: 12.5}},
 						},
 					},
 					core.View{
@@ -664,7 +570,7 @@ func (a *clientApp) loginScreen() core.Node {
 							},
 						},
 					},
-					core.Text{Content: "v3.2.0 · 国际服", Style: core.Style{Color: core.RGB(0xdce6f5), FontSize: 11.5}},
+					core.Text{TestID: "login-version", Content: clientVersionLabel(), Style: core.Style{Color: core.RGB(0xdce6f5), FontSize: 11.5}},
 				},
 			},
 		},

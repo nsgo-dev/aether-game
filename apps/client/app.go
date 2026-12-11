@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"strings"
 	"time"
 
@@ -110,6 +111,7 @@ type hudViewModel struct {
 	bannerLine        string
 	transferLine      string // non-empty while the server moves this player to another room
 	phaseBanner       string
+	noticeToast       string
 	questLine         string
 	mainQuestTitle    string
 	trackedQuests     [2]trackedQuestRow
@@ -170,9 +172,10 @@ type hudViewModel struct {
 }
 
 type chatLineItem struct {
-	kind   uint8 // 0=system, 1=party, 2=combat
-	sender string
-	text   string
+	kind    uint8 // 0=system, 1=player, 2=combat, 3=empty-tab hint (chatKindHint)
+	channel uint8 // protocol.ChatChannel* of a player line
+	sender  string
+	text    string
 }
 
 type savedCharRoster struct {
@@ -268,7 +271,11 @@ type clientApp struct {
 	friendDraft      *core.Signal[string]
 	friendSubTab     *core.Signal[int]
 	friendOnlineOnly *core.Signal[bool]
-	selectedMail     *core.Signal[int]
+	selectedMail     *core.Signal[int] // MailView.ID of the selected letter, 0 = none
+	mailDeleteArm    confirmArm
+	mailDeleteArmVer *core.Signal[int]
+	charDeleteArm    confirmArm
+	charDeleteArmVer *core.Signal[int]
 	guildOpen        *core.Signal[bool]
 	guildTab         *core.Signal[int]
 	guildNameDraft   *core.Signal[string]
@@ -426,6 +433,8 @@ type clientApp struct {
 	bossHitFlashUntil time.Time
 	phaseBannerText   string
 	phaseBannerUntil  time.Time
+	noticeToastText   string    // translated server notice shown as a short HUD toast
+	noticeToastUntil  time.Time // when the notice toast hides
 	lastKnownLevel    uint16
 	allyTarget        netplay.PeerID
 	pendingCastSlot uint8
@@ -611,8 +620,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		shopTab:         core.NewSignal(cx, 0),
 		shopSubMode:     core.NewSignal(cx, 0),
 		shopCategory:    core.NewSignal(cx, 0),
-		crystals:        core.NewSignal(cx, 1620),
-		gachaVer:        core.NewSignal(cx, 0),
+		crystals:        core.NewSignal(cx, 0), // the server's Economy view sets the real balance
+		gachaVer:       core.NewSignal(cx, 0),
 		gachaMsg:        core.NewSignal(cx, ""),
 		meterOpen:       core.NewSignal(cx, false),
 		meterTab:        core.NewSignal(cx, 0),
@@ -623,7 +632,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		friendSubTab:     core.NewSignal(cx, 0),
 		friendOnlineOnly: core.NewSignal(cx, false),
 		selectedMail:     core.NewSignal(cx, 0),
-		guildOpen:        core.NewSignal(cx, false),
+		mailDeleteArmVer: core.NewSignal(cx, 0),
+		charDeleteArmVer: core.NewSignal(cx, 0),
+		guildOpen:       core.NewSignal(cx, false),
 		guildTab:         core.NewSignal(cx, 0),
 		guildNameDraft:   core.NewSignal(cx, ""),
 		guildTagDraft:    core.NewSignal(cx, ""),
@@ -637,7 +648,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		auctionQuery:    core.NewSignal(cx, ""),
 		auctionVer:      core.NewSignal(cx, 0),
 		auctionMsg:      core.NewSignal(cx, ""),
-		mailToDraft:     core.NewSignal(cx, "铁砧-风鸣群岛"),
+		mailToDraft:     core.NewSignal(cx, ""),
 		mailGoldDraft:   core.NewSignal(cx, 50),
 		profOpen:         core.NewSignal(cx, false),
 		profTab:          core.NewSignal(cx, 0),
@@ -864,6 +875,20 @@ func (a *clientApp) totalGold() int {
 	return 0
 }
 
+// noticeToastDuration is how long a server notice stays on the HUD toast; the line also stays in system chat.
+const noticeToastDuration = 4 * time.Second
+
+// showServerNotice surfaces a server ProfileUpdate notice: translated into system chat and a short HUD toast.
+func (a *clientApp) showServerNotice(raw string, now time.Time) {
+	text := zhNotice(raw)
+	if text == "" {
+		return
+	}
+	a.noticeToastText = text
+	a.noticeToastUntil = now.Add(noticeToastDuration)
+	a.appendLocalSystemChat(text)
+}
+
 func (a *clientApp) appendLocalSystemChat(text string) {
 	a.localSysChat = append(a.localSysChat, chatLineItem{kind: 0, text: text})
 	a.localChatVer++
@@ -1028,7 +1053,11 @@ func (a *clientApp) submitChat(text string) {
 		msg = strings.TrimSpace(a.chatDraft.Get())
 	}
 	if msg != "" && a.session != nil {
-		_ = a.session.SendChat(msg)
+		if chatTabSendsParty(a.chatTab.Get(), msg) {
+			_ = a.session.SendChannelChat(protocol.ChatChannelParty, "", msg)
+		} else {
+			_ = a.session.SendChat(msg)
+		}
 	}
 	a.chatDraft.Set("")
 	a.chatOpen.Set(false)
@@ -1507,6 +1536,10 @@ func (a *clientApp) finishStep() {
 			}
 		}
 		if !a.hasLastProfile || !profilesEqual(&a.lastProfile, &prof) {
+			// The server attaches LastNotice only to the update that produced it, so a changed profile carrying a notice is a new result to surface (refusals included).
+			if prof.LastNotice != "" {
+				a.showServerNotice(prof.LastNotice, now)
+			}
 			a.lastProfile = cloneProfile(prof)
 			a.hasLastProfile = true
 			var indexed [48]protocol.BagItemView
@@ -2157,6 +2190,39 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 			return false
 		}
 	}
+	return socialViewsEqual(a.Social, b.Social)
+}
+
+// socialViewsEqual reports whether two SocialViews show the same prompts and lists, so a pending party invite or duel challenge alone still refreshes the profile signal.
+func socialViewsEqual(a, b *protocol.SocialView) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.PartyInviteFrom != b.PartyInviteFrom ||
+		a.DuelFrom != b.DuelFrom ||
+		a.PvPQueue != b.PvPQueue ||
+		a.PvPQueueSec != b.PvPQueueSec ||
+		a.PvPPractice != b.PvPPractice ||
+		a.PvPMatch != b.PvPMatch ||
+		a.AuctionPage != b.AuctionPage ||
+		a.AuctionPages != b.AuctionPages ||
+		a.BoardRanks != b.BoardRanks ||
+		(a.Transfer == nil) != (b.Transfer == nil) ||
+		!slices.Equal(a.GuildInvites, b.GuildInvites) ||
+		!slices.Equal(a.DuelCandidates, b.DuelCandidates) ||
+		!slices.Equal(a.LFGHumans, b.LFGHumans) ||
+		!slices.Equal(a.GuildMembers, b.GuildMembers) ||
+		!slices.Equal(a.GuildDirectory, b.GuildDirectory) {
+		return false
+	}
+	if a.Transfer != nil && *a.Transfer != *b.Transfer {
+		return false
+	}
+	for i := range a.Leaderboards {
+		if !slices.Equal(a.Leaderboards[i], b.Leaderboards[i]) {
+			return false
+		}
+	}
 	return true
 }
 
@@ -2202,6 +2268,7 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.bannerLine != b.bannerLine ||
 		a.transferLine != b.transferLine ||
 		a.phaseBanner != b.phaseBanner ||
+		a.noticeToast != b.noticeToast ||
 		a.questLine != b.questLine ||
 		a.mainQuestTitle != b.mainQuestTitle ||
 		a.trackedQuestCount != b.trackedQuestCount ||
@@ -2284,14 +2351,33 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 	return true
 }
 
+// combatEventRange is how far (metres, on the ground plane) from the local hero an open-world combat event still plays its sound and floating numbers.
+const combatEventRange = 45
+
+// combatEventNearLocal reports whether ev should play its sound and floating text for the local player at (hx, hz): always when the player is its source or target or its position is unknown, otherwise when either end of the event lies within combatEventRange.
+func combatEventNearLocal(ev protocol.CombatEvent, localPeer uint32, hx, hz float32, hasPos bool) bool {
+	if !hasPos || ev.SourcePeer == localPeer || (localPeer != 0 && ev.TargetID == localPeer) {
+		return true
+	}
+	within := func(x, z float32) bool {
+		dx, dz := x-hx, z-hz
+		return dx*dx+dz*dz <= combatEventRange*combatEventRange
+	}
+	return within(ev.FromX, ev.FromZ) || within(ev.ToX, ev.ToZ)
+}
+
 func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
+	hx, _, hz, hasPos := a.localHeroPos()
 	for _, ev := range events {
 		if ev.ID <= a.seenEventID {
 			continue
 		}
 		a.seenEventID = ev.ID
-		a.sfx.PlayEvent(ev)
-		a.spawnFloatingText(ev, now)
+		// Open-world rooms broadcast every fight in the hub: only nearby ones (or ones involving this player) make sound and numbers.
+		if a.lastSnap.Zone == protocol.ZoneDungeon || combatEventNearLocal(ev, uint32(a.session.PeerID()), hx, hz, hasPos) {
+			a.sfx.PlayEvent(ev)
+			a.spawnFloatingText(ev, now)
+		}
 
 		dur := 450 * time.Millisecond
 		if ev.Kind == protocol.EventSkillBurst {
@@ -2868,6 +2954,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	if !a.phaseBannerUntil.IsZero() && time.Now().Before(a.phaseBannerUntil) {
 		vm.phaseBanner = a.phaseBannerText
 	}
+	if a.noticeToastText != "" && time.Now().Before(a.noticeToastUntil) {
+		vm.noticeToast = a.noticeToastText
+	}
 	return vm
 }
 
@@ -2916,7 +3005,7 @@ func buildChatItems(log []protocol.ChatMessage) []chatLineItem {
 		if m.System {
 			out = append(out, chatLineItem{kind: 0, text: zhChatText(m.Text, true)})
 		} else {
-			out = append(out, chatLineItem{kind: 1, sender: chatSenderLabel(m), text: m.Text})
+			out = append(out, chatLineItem{kind: 1, channel: m.Channel, sender: chatSenderLabel(m), text: m.Text})
 		}
 	}
 	return out
