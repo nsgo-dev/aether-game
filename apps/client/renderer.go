@@ -293,6 +293,10 @@ type toonRenderer struct {
 	matArcaneFX    *toonchar.EnvMaterial
 	matGoldFX      *toonchar.EnvMaterial
 
+	// Per-frame scratch for the snapshot's ExtTagTelegraphs ground decals.
+	teleScratch  []protocol.Telegraph
+	decalScratch []groundDecal
+
 	envDraws               []toonchar.EnvDraw
 	charDraws              []toonchar.Draw
 	shadowCasters          []shadowCaster
@@ -1247,6 +1251,32 @@ func trsYMat4(x, y, z, yaw, sx, sy, sz float32) math3d.Mat4 {
 	}
 }
 
+// appendTelegraphDecal queues the ground decal of one telegraph at ground height y: a translucent disc of the telegraph's radius in its shape's color, a ring that closes in on the edge as the impact nears, and for a donut the safe inner circle.
+func (r *toonRenderer) appendTelegraphDecal(d groundDecal, y float32) {
+	g := decalGeometryFor(d, y)
+	fill, rim := r.matAvoid, r.matBossGold
+	switch d.Shape {
+	case protocol.TelegraphStack:
+		fill = r.matStack
+	case protocol.TelegraphTankBuster:
+		rim = r.matAvoid
+	case protocol.TelegraphShockwave:
+		fill, rim = r.matBossP2, r.matBossP2
+	case protocol.TelegraphTargeted:
+		rim = r.matAvoid
+	}
+	if g.HasDisc {
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.discMesh, Material: fill, Transform: g.Disc, Blend: toonchar.EnvAlpha})
+	}
+	r.envDraws = append(r.envDraws,
+		toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: rim, Transform: g.Edge, Blend: toonchar.EnvAdditive},
+		toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: rim, Transform: g.Progress, Blend: toonchar.EnvAdditive},
+	)
+	if g.HasSafe {
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: r.matHealFX, Transform: g.Safe, Blend: toonchar.EnvAdditive})
+	}
+}
+
 // donutSafeRingMat4 returns the ground-ring transform of a shockwave donut's safe inner circle around the telegraph center. ok is false when the boss is not casting a donut or the snapshot carries no inner radius.
 func donutSafeRingMat4(b protocol.BossSnapshot) (math3d.Mat4, bool) {
 	if b.TelegraphKind != protocol.TelegraphShockwave || b.TelegraphInnerRadius <= 0 {
@@ -1970,8 +2000,23 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.drawAeloriaSunkenTempleArena(dev, snap, elapsedSec, dt, bossFlash)
 	}
 
-	// Translucent Boss floor mechanic rune telegraph (see stone flagstones right through it!).
-	if snap.Boss.TelegraphRadius > 0 && snap.Boss.TelegraphKind != protocol.TelegraphNone {
+	// Ground telegraph decals from the snapshot's ExtTagTelegraphs list (boss casts, explosive orbs, wild monster specials), drawn with the server's shape and radii. Servers that do not send the list fall back to the boss snapshot's single telegraph below.
+	r.decalScratch = r.decalScratch[:0]
+	if payload, ok := protocol.ExtGet(snap.Ext, protocol.ExtTagTelegraphs); ok {
+		if tgs, err := protocol.DecodeTelegraphs(r.teleScratch[:0], payload); err == nil {
+			r.teleScratch = tgs
+			r.decalScratch = telegraphDecals(r.decalScratch, tgs, snap.Players, snap.Tick, sim.DefaultTickRate)
+		}
+	}
+	if len(r.decalScratch) > 0 {
+		for _, d := range r.decalScratch {
+			y := float32(0)
+			if snap.Zone == protocol.ZoneHub {
+				y = world.GroundHeight(r.terrain, d.X, d.Z)
+			}
+			r.appendTelegraphDecal(d, y)
+		}
+	} else if snap.Boss.TelegraphRadius > 0 && snap.Boss.TelegraphKind != protocol.TelegraphNone {
 		teleMat := r.matAvoid
 		ringMat := r.matBossGold
 		switch snap.Boss.TelegraphKind {
@@ -2169,8 +2214,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				Blend:     toonchar.EnvOpaque,
 			})
 		}
-		// Monster AI Telegraph / Enrage Visual Feedback Rings!
-		if add.AIState == protocol.MobAICast {
+		// Monster AI Telegraph / Enrage Visual Feedback Rings! A monster whose cast is in the telegraph list already has its exact ground decal; the growing ring only stands in for servers that do not send the list.
+		if add.AIState == protocol.MobAICast && !hasDecalFor(r.decalScratch, add.EntityID) {
 			castR := float32(1.4 + 2.4*add.CastProgress)
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{

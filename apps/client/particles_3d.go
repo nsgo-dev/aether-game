@@ -956,6 +956,11 @@ func combatLabelParticleColors(label string) (uint32, uint32) {
 func (ps *particleSystem3D) SpawnCombatEvent(ev protocol.CombatEvent) {
 	target := math3d.Vec3{X: ev.ToX, Y: 1.25, Z: ev.ToZ}
 	c0, c1 := combatLabelParticleColors(ev.Label)
+	// Player skills and elemental reactions play their own effect from vfx_table.go; the muzzle flash takes the skill's colors.
+	def, _, hasDef := vfxForEvent(ev)
+	if hasDef {
+		c0, c1 = def.Core, def.Edge
+	}
 
 	// Caster muzzle flash for ranged / burst attacks so spells visually launch from the caster too.
 	if ev.Kind == protocol.EventCastHit || ev.Kind == protocol.EventCritHit || ev.Kind == protocol.EventSkillBurst {
@@ -988,6 +993,13 @@ func (ps *particleSystem3D) SpawnCombatEvent(ev protocol.CombatEvent) {
 			})
 			ps.addOneShot(muzzle, true, 14)
 		}
+	}
+
+	if hasDef {
+		crit := ev.Kind == protocol.EventCritHit || ev.Kind == protocol.EventCritHeal
+		cfg := vfxEmitterConfig(def, ev, crit, ps.allocSeed())
+		ps.addOneShot(particles.NewEmitter3D(cfg), true, cfg.MaxParticles-8)
+		return
 	}
 
 	switch ev.Kind {
