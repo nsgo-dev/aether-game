@@ -58,6 +58,10 @@ func TestBanAndMuteExpire(t *testing.T) {
 	if _, banned := hub.IsBanned("外挂"); !banned {
 		t.Fatal("the 30-minute ban must still be active at 10 minutes")
 	}
+	// Sanction writes are queued off the caller's goroutine.
+	if err := hub.FlushSanctions(); err != nil {
+		t.Fatal(err)
+	}
 	list, _ := store.ListSanctions()
 	if len(list) != 1 || list[0].Target != "外挂" {
 		t.Fatalf("expired mute must be pruned from the store, got %+v", list)
@@ -86,6 +90,9 @@ func TestSanctionsSurviveRestartAndPermanentBan(t *testing.T) {
 	first.BanPlayer("短封号", "警告", 60)
 	first.MutePlayer("禁言号", "刷屏", 5)
 	first.UnbanPlayer("短封号")
+	if err := first.FlushSanctions(); err != nil {
+		t.Fatal(err)
+	}
 
 	clock.Advance(10 * time.Minute)
 	// A new hub on the same store stands in for a server restart.

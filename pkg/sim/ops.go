@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -75,6 +76,8 @@ type LiveOpsHub struct {
 	now func() time.Time
 	// store persists bans and mutes when set (see AttachSanctionStore).
 	store progression.SanctionStore
+	// sanctionWriter writes sanction changes to store off the World goroutines, strictly in order and retried on failure (the same writer the SocialHub uses); created on first use.
+	sanctionWriter *socialWriter
 	// listeners are told about every new ban or mute, outside mu, so servers can kick online targets.
 	listeners []func(target string, kind uint8, reason string)
 }
@@ -190,8 +193,41 @@ func (h *LiveOpsHub) OnSanction(fn func(target string, kind uint8, reason string
 	h.listeners = append(h.listeners, fn)
 }
 
-// sanction records a ban or mute lasting d (d <= 0 is permanent), persists it, and notifies listeners.
-func (h *LiveOpsHub) sanction(kind uint8, target, reason string, d time.Duration) (protocol.BanRecordView, error) {
+// sanctionPersistWait bounds how long an operator call that reports persistence errors (BanPlayerFor, MutePlayerFor) waits for its queued write.
+const sanctionPersistWait = 5 * time.Second
+
+// persistSanctionLocked queues a sanction store write on the sanction writer. The caller holds h.mu; enqueueing never blocks.
+func (h *LiveOpsHub) persistSanctionLocked(desc string, op func(progression.SanctionStore) error) {
+	store := h.store
+	if store == nil {
+		return
+	}
+	if h.sanctionWriter == nil {
+		h.sanctionWriter = newSocialWriter(nil, h.RecordAntiCheatAlert, socialWriteRetryBase, socialWriteRetryMax)
+	}
+	h.sanctionWriter.enqueue(socialOp{desc: desc, run: func(progression.SocialStore) error { return op(store) }})
+}
+
+// FlushSanctions waits until every queued sanction write reached the store, giving up after socialFlushTimeout.
+func (h *LiveOpsHub) FlushSanctions() error {
+	h.mu.Lock()
+	w := h.sanctionWriter
+	h.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+	done := make(chan struct{})
+	w.enqueue(socialOp{desc: "flush sanctions", run: func(progression.SocialStore) error { close(done); return nil }})
+	select {
+	case <-done:
+		return nil
+	case <-time.After(socialFlushTimeout):
+		return fmt.Errorf("sanction writes still pending after %s", socialFlushTimeout)
+	}
+}
+
+// sanction records a ban or mute lasting d (d <= 0 is permanent), persists it, and notifies listeners. The write goes through the sanction writer; with wait the call blocks (up to sanctionPersistWait) for the first attempt and reports its error, otherwise it returns at once. A failed write keeps being retried either way.
+func (h *LiveOpsHub) sanction(kind uint8, target, reason string, d time.Duration, wait bool) (protocol.BanRecordView, error) {
 	target = strings.TrimSpace(target)
 	reason = strings.TrimSpace(reason)
 	h.mu.Lock()
@@ -204,17 +240,32 @@ func (h *LiveOpsHub) sanction(kind uint8, target, reason string, d time.Duration
 		entry.expiresAt = now.Add(d)
 	}
 	h.bans[banKey(target, kind)] = entry
-	store := h.store
+	persisted := h.store != nil
+	first := make(chan error, 1)
+	sn := progression.Sanction{Target: target, Kind: kind, Reason: reason, CreatedAt: entry.createdAt, ExpiresAt: entry.expiresAt}
+	attempted := false // only touched by the writer goroutine
+	h.persistSanctionLocked("save sanction "+target, func(st progression.SanctionStore) error {
+		err := st.SaveSanction(sn)
+		if !attempted {
+			attempted = true
+			first <- err
+		}
+		return err
+	})
 	listeners := slices.Clone(h.listeners)
 	h.mu.Unlock()
 
 	rec := entry.view
 	rec.RemainingMin = entry.remainingMinutes(now)
 	var err error
-	if store != nil {
-		err = store.SaveSanction(progression.Sanction{Target: target, Kind: kind, Reason: reason, CreatedAt: entry.createdAt, ExpiresAt: entry.expiresAt})
+	if persisted && wait {
+		select {
+		case err = <-first:
+		case <-time.After(sanctionPersistWait):
+			err = errors.New("写入仍在排队")
+		}
 		if err != nil {
-			h.RecordAntiCheatAlert(fmt.Sprintf("封禁/禁言记录持久化失败（%s）：%v", target, err))
+			h.RecordAntiCheatAlert(fmt.Sprintf("封禁/禁言记录持久化失败（%s）：%v，写入将自动重试", target, err))
 		}
 	}
 	for _, fn := range listeners {
@@ -232,13 +283,10 @@ func (h *LiveOpsHub) lift(kind uint8, target string) bool {
 		delete(h.bans, k)
 	}
 	active := ok && entry.active(h.clock())
-	store := h.store
-	h.mu.Unlock()
-	if ok && store != nil {
-		if err := store.DeleteSanction(target, kind); err != nil {
-			h.RecordAntiCheatAlert(fmt.Sprintf("解除封禁/禁言记录失败（%s）：%v", target, err))
-		}
+	if ok {
+		h.persistSanctionLocked("delete sanction "+target, func(st progression.SanctionStore) error { return st.DeleteSanction(target, kind) })
 	}
+	h.mu.Unlock()
 	return active
 }
 
@@ -261,12 +309,11 @@ func (h *LiveOpsHub) activeSanction(target string, kind uint8) (string, bool) {
 	pruned := still && cur.createdAt.Equal(entry.createdAt) && !cur.active(now)
 	if pruned {
 		delete(h.bans, k)
+		// Pruned on the caller's goroutine (often a World tick): the store delete goes through the writer instead of blocking here.
+		t := entry.view.Target
+		h.persistSanctionLocked("prune sanction "+t, func(st progression.SanctionStore) error { return st.DeleteSanction(t, kind) })
 	}
-	store := h.store
 	h.mu.Unlock()
-	if pruned && store != nil {
-		_ = store.DeleteSanction(entry.view.Target, kind)
-	}
 	if still && !pruned && cur.active(now) {
 		return cur.view.Reason, true
 	}
@@ -374,7 +421,7 @@ func (h *LiveOpsHub) ReviewReport(idx int, ban bool) (protocol.PlayerReportView,
 	out := *rp
 	h.mu.Unlock()
 	if ban {
-		_, _ = h.sanction(0, out.Target, "举报核实："+out.Reason, 1440*time.Minute)
+		_, _ = h.sanction(0, out.Target, "举报核实："+out.Reason, 1440*time.Minute, false)
 	}
 	return out, true
 }
@@ -384,16 +431,28 @@ func (h *LiveOpsHub) BanPlayer(target, reason string, minutes uint16) protocol.B
 	if minutes == 0 {
 		minutes = 1440
 	}
-	rec, _ := h.BanPlayerFor(target, reason, time.Duration(minutes)*time.Minute)
+	// In-game GM commands run on a World goroutine: the write is queued, never waited for.
+	rec, _ := h.sanction(0, target, banReason(reason), time.Duration(minutes)*time.Minute, false)
 	return rec
 }
 
-// BanPlayerFor bans target for d (d <= 0 is permanent). The ban is applied even when persisting it fails; the error reports that it will not survive a restart.
-func (h *LiveOpsHub) BanPlayerFor(target, reason string, d time.Duration) (protocol.BanRecordView, error) {
+func banReason(reason string) string {
 	if strings.TrimSpace(reason) == "" {
-		reason = "违反游戏安全条例"
+		return "违反游戏安全条例"
 	}
-	return h.sanction(0, target, reason, d)
+	return reason
+}
+
+func muteReason(reason string) string {
+	if strings.TrimSpace(reason) == "" {
+		return "违规言论禁言"
+	}
+	return reason
+}
+
+// BanPlayerFor bans target for d (d <= 0 is permanent). The ban is applied even when persisting it fails; the error reports that the first write attempt failed (it keeps being retried). It waits for the write, so call it from operator tooling, not from a World tick.
+func (h *LiveOpsHub) BanPlayerFor(target, reason string, d time.Duration) (protocol.BanRecordView, error) {
+	return h.sanction(0, target, banReason(reason), d, true)
 }
 
 // UnbanPlayer removes an active ban for target.
@@ -406,16 +465,13 @@ func (h *LiveOpsHub) MutePlayer(target, reason string, minutes uint16) protocol.
 	if minutes == 0 {
 		minutes = 60
 	}
-	rec, _ := h.MutePlayerFor(target, reason, time.Duration(minutes)*time.Minute)
+	rec, _ := h.sanction(1, target, muteReason(reason), time.Duration(minutes)*time.Minute, false)
 	return rec
 }
 
 // MutePlayerFor mutes target for d (d <= 0 is permanent), with the same persistence contract as BanPlayerFor.
 func (h *LiveOpsHub) MutePlayerFor(target, reason string, d time.Duration) (protocol.BanRecordView, error) {
-	if strings.TrimSpace(reason) == "" {
-		reason = "违规言论禁言"
-	}
-	return h.sanction(1, target, reason, d)
+	return h.sanction(1, target, muteReason(reason), d, true)
 }
 
 // UnmutePlayer lifts an active chat mute for target.
