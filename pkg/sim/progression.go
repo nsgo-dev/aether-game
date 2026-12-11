@@ -1543,7 +1543,12 @@ func loadProfile(bundle *data.Bundle, store progression.Store, name string, clas
 	if store == nil {
 		return prof, nil
 	}
-	snap, ok, err := store.Load(name)
+	load := store.Load
+	if q, ok := store.(*progression.SaveQueue); ok {
+		// A login reads the newest queued snapshot instead of flushing it first: the flush waits for every sender Hold linked to this character, and such a hold can be waiting for this very login to seat the character and link its letter, which would never happen.
+		load = q.Peek
+	}
+	snap, ok, err := load(name)
 	if err != nil {
 		return nil, fmt.Errorf("sim: load profile %q: %w", name, err)
 	}
