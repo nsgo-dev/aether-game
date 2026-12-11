@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,8 +132,10 @@ type detCoverage struct {
 func runDeterminism(t *testing.T, log []detEvent) ([][]byte, detCoverage) {
 	t.Helper()
 	base := time.Date(2026, time.March, 2, 12, 0, 0, 0, time.UTC)
+	// The social hub refreshes leaderboards on its own goroutine and reads the clock there, so the clock's tick is atomic.
+	var clockTick atomic.Int64
+	clock := func() time.Time { return base.Add(time.Duration(clockTick.Load()) * time.Second / DefaultTickRate) }
 	tick := 0
-	clock := func() time.Time { return base.Add(time.Duration(tick) * time.Second / DefaultTickRate) }
 
 	hub := NewLiveOpsHub()
 	hub.SetClock(clock)
@@ -157,6 +160,7 @@ func runDeterminism(t *testing.T, log []detEvent) ([][]byte, detCoverage) {
 	next := 0
 	var bossMax int32
 	for tick = 0; tick < detTicks; tick++ {
+		clockTick.Store(int64(tick))
 		for ; next < len(log) && log[next].tick == tick; next++ {
 			ev := log[next]
 			switch {
