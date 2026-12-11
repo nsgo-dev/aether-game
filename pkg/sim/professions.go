@@ -29,6 +29,11 @@ func (w *World) stepGatherRespawn(p *playerState) {
 	}
 	var respawnedNames []string
 	for i := range world.GatherNodes {
+		if mask&(1<<uint(i)) != 0 && p.gatherRespawnTicks[i] == 0 {
+			// The harvested mask is persisted but the countdown is not: a node restored from a save (relog or a hub <-> instance transfer) starts a fresh respawn timer instead of staying harvested forever.
+			p.gatherRespawnTicks[i] = w.secToTicks(gatherRespawnSec)
+			continue
+		}
 		if p.gatherRespawnTicks[i] > 0 {
 			p.gatherRespawnTicks[i]--
 			if p.gatherRespawnTicks[i] == 0 {

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -256,5 +257,39 @@ func TestGatherRequiresProximityAndDailyRefreshIsCapped(t *testing.T) {
 	up = w.DrainProfileUpdates()[peer]
 	if up.Professions.TotalGathered != 2 || up.Professions.GatheredMask&1 == 0 {
 		t.Fatalf("second refresh on the same UTC day must be refused, got %+v notice=%q", up.Professions, up.LastNotice)
+	}
+}
+
+// TestGatheredNodeRespawnsAfterReseat drops and re-seats a player right after a harvest (a relog or a hub <-> instance transfer): the persisted harvested bit must still count down and clear instead of staying locked for the rest of the day.
+func TestGatheredNodeRespawnsAfterReseat(t *testing.T) {
+	w, err := sim.NewWorld(410, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStore(progression.NewMemoryStore())
+	w.SetStartInHub(true)
+
+	peer := netplay.PeerID(1)
+	if err := w.AddPlayer(peer, "星澜", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.TeleportPlayerForTest(peer, world.GatherNodes[0].X, world.GatherNodes[0].Z)
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
+	if up := w.DrainProfileUpdates()[peer]; up.Professions == nil || up.Professions.GatheredMask&1 == 0 {
+		t.Fatalf("expected node 0 harvested, got %+v", up.Professions)
+	}
+	w.RemovePlayer(peer)
+	if err := w.AddPlayer(peer, "星澜", 0); err != nil {
+		t.Fatalf("re-seat: %v", err)
+	}
+	if up := w.DrainProfileUpdates()[peer]; up.Professions == nil || up.Professions.GatheredMask&1 == 0 {
+		t.Fatalf("expected the harvested bit to survive the re-seat, got %+v", up.Professions)
+	}
+	for range 46*sim.DefaultTickRate + 2 {
+		w.Step()
+	}
+	up := w.DrainProfileUpdates()[peer]
+	if up.Professions == nil || up.Professions.GatheredMask&1 != 0 {
+		t.Fatalf("expected node 0 to respawn after the re-seat, got %+v", up.Professions)
 	}
 }
