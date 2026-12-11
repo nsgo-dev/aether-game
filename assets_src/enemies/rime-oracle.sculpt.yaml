@@ -1,0 +1,58 @@
+version: 1
+name: rime-oracle
+resolution: 50
+smoothness: 0.10
+mirror: x
+color: '#b8e3f7'
+roughness: 0.3
+primitives:
+  # Slender robe with a frozen train
+  - shape: capsule
+    a: [0, 0.24, -0.06]
+    b: [0, 1.50, 0]
+    radius: 0.46
+    radiusB: 0.22
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 0.20, -0.42]
+    radii: [0.40, 0.12, 0.40]
+    k: 0.10
+    mirror: false
+  # Head and icicle crown
+  - shape: ellipsoid
+    pos: [0, 1.80, 0.02]
+    radii: [0.22, 0.26, 0.22]
+    k: 0.08
+    mirror: false
+  - shape: capsule
+    a: [0, 1.98, 0]
+    b: [0, 2.44, -0.04]
+    radius: 0.06
+    radiusB: 0.01
+    k: 0.03
+    mirror: false
+  - shape: capsule
+    a: [0.12, 1.96, 0]
+    b: [0.26, 2.30, -0.04]
+    radius: 0.05
+    radiusB: 0.01
+    k: 0.03
+  # Arms
+  - shape: capsule
+    a: [0.24, 1.48, 0]
+    b: [0.50, 1.02, 0.18]
+    radius: 0.08
+    radiusB: 0.10
+    k: 0.06
+  # Crystal staff with a hexagonal focus
+  - shape: capsule
+    a: [0.56, 0.10, 0.22]
+    b: [0.56, 2.30, 0.22]
+    radius: 0.03
+    k: 0.02
+  - shape: capsule
+    a: [0.56, 2.30, 0.22]
+    b: [0.56, 2.74, 0.22]
+    radius: 0.12
+    radiusB: 0.02
+    k: 0.04

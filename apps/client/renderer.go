@@ -231,6 +231,8 @@ type toonRenderer struct {
 
 	// Kiln-sculpted boss models (assets_src/boss_*.sculpt.yaml); nil when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the procedural colossus (world boss).
 	kilnBosses [kilnBossCount]kilnBossGPU
+	// Kiln-sculpted open-world enemy models by world.EnemyTypes id (enemy_models.go); a missing entry falls back to the procedural look of the monster's Kind.
+	enemyModels map[string]*enemyModelGPU
 
 	// CC0 textured world architecture, nature & cel-shaded anime slimes.
 	propCastle     *worldPropGPU
@@ -837,6 +839,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.matBossGold, err = makeEnv("env.boss.gold", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{0.96, 0.80, 0.42, 0.48}, Emissive: 0.72, FogStrength: 0.35,
 	}); err != nil {
+		return err
+	}
+	if err := r.initEnemyModels(uploadMesh, makeEnv); err != nil {
 		return err
 	}
 	for i, kb := range kilnBossModels {
@@ -2067,7 +2072,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 		elemMat := r.elementMaterial(add.Element)
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
-		switch add.Kind {
+		kind := add.Kind
+		if r.drawEnemyModel(snap.Zone, add, elapsedSec, elemMat) {
+			kind = enemyDrawnKind
+		}
+		switch kind {
+		case enemyDrawnKind:
 		case 1: // Glossy expressive anime Elemental Slime facing patrol/target yaw!
 			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2+float32(add.EntityID))))) * 0.44
 			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))

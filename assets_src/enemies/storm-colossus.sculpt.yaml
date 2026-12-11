@@ -1,0 +1,52 @@
+version: 1
+name: storm-colossus
+resolution: 56
+smoothness: 0.12
+mirror: x
+color: '#8f9bb0'
+roughness: 0.65
+primitives:
+  # Massive boulder torso
+  - shape: ellipsoid
+    pos: [0, 1.80, 0]
+    radii: [0.90, 0.80, 0.66]
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 1.04, 0.04]
+    radii: [0.60, 0.36, 0.48]
+    k: 0.14
+    mirror: false
+  # Pillar legs
+  - shape: capsule
+    a: [0.40, 0.96, 0]
+    b: [0.46, 0.14, 0.04]
+    radius: 0.28
+    radiusB: 0.32
+    k: 0.10
+  # Floating shoulder stones
+  - shape: sphere
+    pos: [1.22, 2.46, -0.06]
+    radius: 0.36
+  # Long gorilla arms ending in stone fists
+  - shape: capsule
+    a: [0.92, 2.10, 0.02]
+    b: [1.12, 1.00, 0.22]
+    radius: 0.22
+    radiusB: 0.20
+    k: 0.10
+  - shape: sphere
+    pos: [1.16, 0.78, 0.26]
+    radius: 0.34
+    k: 0.08
+  # Small head sunk into the shoulders with a storm-rune brow
+  - shape: ellipsoid
+    pos: [0, 2.66, 0.22]
+    radii: [0.34, 0.28, 0.30]
+    k: 0.12
+    mirror: false
+  - shape: box
+    pos: [0, 2.70, 0.50]
+    size: [0.36, 0.06, 0.12]
+    op: subtract
+    k: 0.01
+    mirror: false

@@ -1,0 +1,57 @@
+version: 1
+name: tide-warden
+resolution: 56
+smoothness: 0.11
+mirror: x
+color: '#2f7d86'
+roughness: 0.4
+primitives:
+  # Crab-shell carapace on an upright body
+  - shape: ellipsoid
+    pos: [0, 1.70, -0.06]
+    radii: [0.96, 0.62, 0.70]
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 1.04, 0.06]
+    radii: [0.56, 0.44, 0.44]
+    k: 0.12
+    mirror: false
+  # Shell spikes along the rim
+  - shape: capsule
+    a: [0.70, 1.90, -0.30]
+    b: [1.02, 2.30, -0.46]
+    radius: 0.12
+    radiusB: 0.02
+    k: 0.05
+  # Jointed legs
+  - shape: capsule
+    a: [0.40, 1.00, 0]
+    b: [0.62, 0.10, 0.10]
+    radius: 0.16
+    radiusB: 0.12
+    k: 0.08
+  # Great claws
+  - shape: capsule
+    a: [0.86, 1.60, 0.10]
+    b: [1.16, 1.20, 0.56]
+    radius: 0.16
+    k: 0.08
+  - shape: ellipsoid
+    pos: [1.24, 1.16, 0.84]
+    radii: [0.30, 0.22, 0.38]
+    k: 0.06
+  - shape: box
+    pos: [1.24, 1.16, 1.06]
+    size: [0.12, 0.30, 0.30]
+    op: subtract
+    k: 0.02
+  # Eye stalks
+  - shape: capsule
+    a: [0.18, 2.16, 0.30]
+    b: [0.24, 2.50, 0.36]
+    radius: 0.05
+    k: 0.04
+  - shape: sphere
+    pos: [0.24, 2.54, 0.36]
+    radius: 0.09
+    k: 0.03

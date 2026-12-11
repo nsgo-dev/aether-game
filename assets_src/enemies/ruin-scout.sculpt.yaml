@@ -1,0 +1,68 @@
+version: 1
+name: ruin-scout
+resolution: 52
+smoothness: 0.10
+mirror: x
+color: '#b9a98a'
+roughness: 0.6
+primitives:
+  # Weathered stone torso and hips
+  - shape: ellipsoid
+    pos: [0, 1.22, 0]
+    radii: [0.42, 0.50, 0.30]
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 0.78, 0]
+    radii: [0.34, 0.20, 0.26]
+    mirror: false
+    k: 0.08
+  # Blocky helm with a visor slit
+  - shape: box
+    pos: [0, 1.88, 0.02]
+    size: [0.40, 0.36, 0.38]
+    round: 0.08
+    k: 0.06
+    mirror: false
+  - shape: box
+    pos: [0, 1.90, 0.22]
+    size: [0.30, 0.05, 0.10]
+    op: subtract
+    k: 0.01
+    mirror: false
+  # Legs
+  - shape: capsule
+    a: [0.18, 0.70, 0]
+    b: [0.22, 0.10, 0.02]
+    radius: 0.13
+    radiusB: 0.11
+    k: 0.06
+  # Shoulder plates and arms
+  - shape: ellipsoid
+    pos: [0.50, 1.56, 0]
+    radii: [0.20, 0.14, 0.20]
+    k: 0.06
+  - shape: capsule
+    a: [0.52, 1.46, 0]
+    b: [0.62, 1.00, 0.16]
+    radius: 0.10
+    radiusB: 0.09
+    k: 0.06
+  # Round shield on the left arm (mirrored to both, the right one is the buckler)
+  - shape: ellipsoid
+    pos: [0.74, 1.10, 0.30]
+    radii: [0.08, 0.34, 0.34]
+    k: 0.04
+  # Spear shaft held upright in front
+  - shape: capsule
+    a: [0, 0.20, 0.42]
+    b: [0, 2.40, 0.42]
+    radius: 0.07
+    k: 0.02
+    mirror: false
+  - shape: capsule
+    a: [0, 2.36, 0.42]
+    b: [0, 2.68, 0.42]
+    radius: 0.12
+    radiusB: 0.04
+    k: 0.02
+    mirror: false

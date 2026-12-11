@@ -229,6 +229,106 @@ var MonsterCamps = []MonsterCampDef{
 	{ID: "mob-starter-s", Name: "遗迹斥候", Kind: 2, Element: 0, Level: 2, MaxLevel: 3, X: 4.0, Z: 18.0, MaxHP: 175, Damage: 15, Gold: 32, XP: 55, Shards: 2},
 }
 
+// Enemy signature abilities (EnemyType.Ability): the special attack pkg/sim's monster AI winds up, telegraphs and resolves for every monster of the type.
+const (
+	AbilitySlimeLeap    = "slime-leap"    // leap onto a locked circle near the target
+	AbilityShieldCleave = "shield-cleave" // single-target tank buster that sunders armor
+	AbilityArcaneNova   = "arcane-nova"   // ground circle under the target that burns or chills
+	AbilitySeismicSlam  = "seismic-slam"  // wide ring around the elite that sunders armor
+	AbilityFrostBreath  = "frost-breath"  // cone of frost in front of the monster that chills
+	AbilityBlizzard     = "blizzard"      // wide slow-landing ice storm under the target
+	AbilityMagmaBurst   = "magma-burst"   // leap that leaves the landing circle burning
+	AbilityVenomSting   = "venom-sting"   // locked single-target sting that poisons
+	AbilityPounce       = "pounce"        // dash onto the target from range and strike
+	AbilityTidalPulse   = "tidal-pulse"   // ring of water around the caster that knocks targets back
+)
+
+// EnemyType is one kind of non-boss open-world enemy: its name, home biome, signature ability, and the Kiln model it is drawn with (apps/client/assets/models/enemies/<ID>.glb, sculpted from assets_src/enemies/<ID>.sculpt.yaml).
+type EnemyType struct {
+	ID      string
+	Name    string
+	Biome   BiomeID
+	Ability string
+}
+
+// EnemyTypes lists every non-boss open-world enemy type; each biome has its own.
+var EnemyTypes = []EnemyType{
+	// Windrise Plains
+	{ID: "gale-slime", Name: "风野史莱姆", Biome: BiomeWindrise, Ability: AbilitySlimeLeap},
+	{ID: "ruin-scout", Name: "遗迹哨兵", Biome: BiomeWindrise, Ability: AbilityShieldCleave},
+	{ID: "void-adept", Name: "虚渊术士", Biome: BiomeWindrise, Ability: AbilityArcaneNova},
+	{ID: "storm-colossus", Name: "风暴巨像", Biome: BiomeWindrise, Ability: AbilitySeismicSlam},
+	// Dragonfrost Peaks
+	{ID: "rime-slime", Name: "霜晶史莱姆", Biome: BiomeDragonfrost, Ability: AbilitySlimeLeap},
+	{ID: "rime-oracle", Name: "冰穹术士", Biome: BiomeDragonfrost, Ability: AbilityBlizzard},
+	{ID: "frost-sentinel", Name: "霜晶重机", Biome: BiomeDragonfrost, Ability: AbilityShieldCleave},
+	{ID: "frost-wyrmling", Name: "霜鳞幼龙", Biome: BiomeDragonfrost, Ability: AbilityFrostBreath},
+	// Amber Canyon
+	{ID: "magma-slime", Name: "炽岩史莱姆", Biome: BiomeAmberCanyon, Ability: AbilityMagmaBurst},
+	{ID: "ember-adept", Name: "琥珀炎术士", Biome: BiomeAmberCanyon, Ability: AbilityArcaneNova},
+	{ID: "canyon-sentry", Name: "赤岩哨卫", Biome: BiomeAmberCanyon, Ability: AbilityShieldCleave},
+	{ID: "sand-scorpion", Name: "赤砂巨蝎", Biome: BiomeAmberCanyon, Ability: AbilityVenomSting},
+	{ID: "mesa-golem", Name: "丹崖石卫", Biome: BiomeAmberCanyon, Ability: AbilitySeismicSlam},
+	// Emerald Wetlands
+	{ID: "marsh-slime", Name: "泽地史莱姆", Biome: BiomeWetlands, Ability: AbilitySlimeLeap},
+	{ID: "reed-stalker", Name: "苇荡伏猎者", Biome: BiomeWetlands, Ability: AbilityPounce},
+	{ID: "temple-priest", Name: "神庙祭司", Biome: BiomeWetlands, Ability: AbilityArcaneNova},
+	{ID: "tide-caller", Name: "潮音唤灵师", Biome: BiomeWetlands, Ability: AbilityTidalPulse},
+	{ID: "tide-warden", Name: "神庙潮汐精英", Biome: BiomeWetlands, Ability: AbilitySeismicSlam},
+}
+
+// campEnemyTypes assigns every non-boss camp of MonsterCamps (by camp ID) its EnemyTypes ID.
+var campEnemyTypes = map[string]string{
+	"mob-slime-e1": "gale-slime", "mob-slime-e2": "gale-slime", "mob-slime-w1": "gale-slime",
+	"mob-starter-ne": "gale-slime", "mob-starter-nw": "gale-slime", "mob-starter-e": "gale-slime", "mob-starter-w": "gale-slime",
+	"mob-stalker-s1": "ruin-scout", "mob-stalker-s2": "ruin-scout", "mob-stalker-n1": "ruin-scout", "mob-starter-s": "ruin-scout",
+	"mob-mage-w1": "void-adept", "mob-mage-e1": "void-adept",
+	"mob-elite-ruins": "storm-colossus", "mob-elite-cliff": "storm-colossus",
+	"mob-frost-slime1": "rime-slime", "mob-frost-slime2": "rime-slime",
+	"mob-frost-mage": "rime-oracle", "mob-frost-oracle": "rime-oracle",
+	"mob-frost-guard":    "frost-sentinel",
+	"mob-frost-wyrmling": "frost-wyrmling",
+	"mob-amber-slime1":   "magma-slime",
+	"mob-amber-mage":     "ember-adept",
+	"mob-amber-stalker1": "canyon-sentry", "mob-amber-stalker2": "canyon-sentry",
+	"mob-amber-scorpion":  "sand-scorpion",
+	"mob-amber-sentinel":  "mesa-golem",
+	"mob-wet-slime1":      "marsh-slime",
+	"mob-wet-reedstalker": "reed-stalker", "mob-wet-stalker": "reed-stalker",
+	"mob-wet-mage":       "temple-priest",
+	"mob-wet-tidecaller": "tide-caller",
+	"mob-wet-elite":      "tide-warden",
+}
+
+// EnemyTypeByID returns the EnemyTypes entry id.
+func EnemyTypeByID(id string) (EnemyType, bool) {
+	for _, t := range EnemyTypes {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return EnemyType{}, false
+}
+
+// EnemyTypeOfCamp returns the enemy type of camp c; World Bosses have none.
+func EnemyTypeOfCamp(c MonsterCampDef) (EnemyType, bool) {
+	id, ok := campEnemyTypes[c.ID]
+	if !ok {
+		return EnemyType{}, false
+	}
+	return EnemyTypeByID(id)
+}
+
+// EnemyTypeOfName returns the enemy type of the camp named name, as a snapshot names a monster. Camps that share a name always share a type (TestEveryCampHasAnEnemyType).
+func EnemyTypeOfName(name string) (EnemyType, bool) {
+	for _, c := range MonsterCamps {
+		if c.Name == name {
+			return EnemyTypeOfCamp(c)
+		}
+	}
+	return EnemyType{}, false
+}
+
 // CampLevelScale returns the health and damage multipliers a monster of camp c gets when it rolls level lvl: +6% health and +4% damage per level above c.Level. Levels at or below c.Level scale by 1.
 func CampLevelScale(c MonsterCampDef, lvl uint8) (hpMult, dmgMult float64) {
 	if lvl <= c.Level {

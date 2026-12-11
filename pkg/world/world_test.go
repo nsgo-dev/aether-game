@@ -241,3 +241,37 @@ func TestGatherNodesSpanBiomesKindsAndRespawnBand(t *testing.T) {
 		t.Fatalf("want nodes for all 3 gathering skills, got %d", len(skills))
 	}
 }
+
+// TestEveryCampHasAnEnemyType checks that every non-boss camp has an enemy type of the biome it stands in, that camps sharing a name (which is how a snapshot names a monster) share a type, and that type ids are unique.
+func TestEveryCampHasAnEnemyType(t *testing.T) {
+	ids := map[string]bool{}
+	for _, et := range world.EnemyTypes {
+		if et.ID == "" || et.Name == "" || et.Ability == "" || ids[et.ID] {
+			t.Fatalf("bad or duplicate enemy type %+v", et)
+		}
+		ids[et.ID] = true
+	}
+	byName := map[string]string{}
+	for _, c := range world.MonsterCamps {
+		et, ok := world.EnemyTypeOfCamp(c)
+		if strings.HasPrefix(c.ID, "worldboss-") {
+			if ok {
+				t.Fatalf("World Boss %s must not have an enemy type", c.ID)
+			}
+			continue
+		}
+		if !ok {
+			t.Fatalf("camp %s has no enemy type", c.ID)
+		}
+		if b := world.BiomeAt(c.X, c.Z); b.ID != et.Biome {
+			t.Fatalf("camp %s (%s) stands in %s but its type %s belongs to biome %d", c.ID, c.Name, b.Name, et.ID, et.Biome)
+		}
+		if prev, seen := byName[c.Name]; seen && prev != et.ID {
+			t.Fatalf("camps named %s have types %s and %s", c.Name, prev, et.ID)
+		}
+		byName[c.Name] = et.ID
+		if got, ok := world.EnemyTypeOfName(c.Name); !ok || got.ID != et.ID {
+			t.Fatalf("EnemyTypeOfName(%s) = %+v, want %s", c.Name, got, et.ID)
+		}
+	}
+}

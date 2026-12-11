@@ -1,0 +1,42 @@
+version: 1
+name: void-adept
+resolution: 50
+smoothness: 0.11
+mirror: x
+color: '#6b4fa6'
+roughness: 0.55
+primitives:
+  # Floating robe flaring at the hem
+  - shape: capsule
+    a: [0, 0.30, 0]
+    b: [0, 1.40, 0]
+    radius: 0.52
+    radiusB: 0.26
+    mirror: false
+  # Deep cowl with an empty face
+  - shape: ellipsoid
+    pos: [0, 1.72, 0.02]
+    radii: [0.30, 0.34, 0.30]
+    k: 0.10
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 1.68, 0.24]
+    radii: [0.18, 0.22, 0.16]
+    op: subtract
+    k: 0.04
+    mirror: false
+  # Wide sleeves raised in casting
+  - shape: capsule
+    a: [0.28, 1.40, 0]
+    b: [0.66, 1.22, 0.30]
+    radius: 0.12
+    radiusB: 0.20
+    k: 0.08
+  # Orbiting void shards
+  - shape: ellipsoid
+    pos: [0.86, 1.72, -0.10]
+    radii: [0.10, 0.20, 0.10]
+  - shape: sphere
+    pos: [0, 2.26, -0.10]
+    radius: 0.12
+    mirror: false

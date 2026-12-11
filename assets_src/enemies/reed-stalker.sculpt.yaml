@@ -1,0 +1,65 @@
+version: 1
+name: reed-stalker
+resolution: 54
+smoothness: 0.10
+mirror: x
+color: '#6f9a4a'
+roughness: 0.6
+primitives:
+  # Lean crouching feline body
+  - shape: ellipsoid
+    pos: [0, 0.72, -0.06]
+    radii: [0.32, 0.30, 0.78]
+    mirror: false
+  # Low wedge head with ears
+  - shape: ellipsoid
+    pos: [0, 0.86, 0.86]
+    radii: [0.22, 0.18, 0.30]
+    k: 0.08
+    mirror: false
+  - shape: capsule
+    a: [0.12, 1.00, 0.80]
+    b: [0.18, 1.22, 0.70]
+    radius: 0.05
+    radiusB: 0.01
+    k: 0.03
+  # Long legs, coiled to spring
+  - shape: capsule
+    a: [0.22, 0.64, 0.42]
+    b: [0.28, 0.06, 0.58]
+    radius: 0.08
+    radiusB: 0.06
+    k: 0.05
+  - shape: capsule
+    a: [0.22, 0.66, -0.50]
+    b: [0.30, 0.30, -0.70]
+    radius: 0.10
+    k: 0.05
+  - shape: capsule
+    a: [0.30, 0.30, -0.70]
+    b: [0.28, 0.06, -0.48]
+    radius: 0.07
+    radiusB: 0.05
+    k: 0.04
+  # Reed-blade spines along the back
+  - shape: capsule
+    a: [0, 0.94, 0.10]
+    b: [0, 1.36, -0.10]
+    radius: 0.08
+    radiusB: 0.03
+    k: 0.03
+    mirror: false
+  - shape: capsule
+    a: [0.08, 0.94, -0.24]
+    b: [0.14, 1.30, -0.48]
+    radius: 0.07
+    radiusB: 0.03
+    k: 0.03
+  # Whip tail
+  - shape: tube
+    k: 0.05
+    mirror: false
+    points:
+      - {pos: [0, 0.76, -0.80], radius: 0.08}
+      - {pos: [0, 0.94, -1.24], radius: 0.05}
+      - {pos: [0, 1.20, -1.48], radius: 0.02}
