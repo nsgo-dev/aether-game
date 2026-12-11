@@ -11,6 +11,7 @@ require (
 	github.com/nsgo-dev/game v0.5.1-0.20261209143352-228011a1ac6d
 	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261208.0.20261209142258-e23d9d421399
 	go.yaml.in/yaml/v3 v3.0.6
+	golang.org/x/text v0.44.0
 	modernc.org/sqlite v1.64.0
 )
 
@@ -65,7 +66,6 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/term v0.48.0 // indirect
-	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.16.0 // indirect
 	golang.org/x/xerrors v0.0.0-20240903120638-7835f813f4da // indirect
 	modernc.org/libc v1.80.1 // indirect

@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,7 @@ type Config struct {
 	GMNames       []string
 	RequireAuth   bool
 	AuthVerify    func(name, token string) error
+	NameLocks     *NameLocks // online-name registry; share one across Servers backed by the same store (nil creates a private one)
 	IdleTimeout   time.Duration
 	EmptyTimeout  time.Duration
 	HostStep      time.Duration
@@ -70,8 +72,10 @@ type Server struct {
 	roomTag      map[uint64]string
 	stoppedEpoch map[uint64]uint64
 	profiles     map[netplay.PeerID]peerProfile
-	activeNames  map[string]netplay.PeerID
-	peerNames    map[netplay.PeerID]string
+	names        *NameLocks
+	id           uint64
+	peerNames    map[netplay.PeerID]string // canonical name per peer; present exactly while the peer holds its name lock
+	inWorld      map[netplay.PeerID]uint64 // room whose sim.World holds the peer, until that world removes and persists it
 	started      atomic.Int64
 	stopped      atomic.Int64
 	roomSent     atomic.Int64
@@ -117,8 +121,13 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		roomTag:      make(map[uint64]string),
 		stoppedEpoch: make(map[uint64]uint64),
 		profiles:     make(map[netplay.PeerID]peerProfile),
-		activeNames:  make(map[string]netplay.PeerID),
+		names:        cfg.NameLocks,
+		id:           serverSeq.Add(1),
 		peerNames:    make(map[netplay.PeerID]string),
+		inWorld:      make(map[netplay.PeerID]uint64),
+	}
+	if s.names == nil {
+		s.names = NewNameLocks()
 	}
 
 	runner := &gameserver.Runner{}
@@ -167,17 +176,73 @@ func (s *Server) SnapshotsSent() int64 { return s.roomSent.Load() }
 
 func (s *Server) onEvent(ev netplay.PeerEvent) {
 	if ev.Kind == netplay.PeerLeft || ev.Kind == netplay.PeerDropped {
+		// Host has already removed the peer from every room. If a world still holds the player, its match releases the name lock after RemovePlayer has persisted the profile, so a fast reconnect cannot load a stale save.
 		s.mu.Lock()
-		delete(s.profiles, ev.Peer)
-		if norm, ok := s.peerNames[ev.Peer]; ok {
-			delete(s.peerNames, ev.Peer)
-			if s.activeNames[norm] == ev.Peer {
-				delete(s.activeNames, norm)
-			}
-		}
+		s.releaseIfIdleLocked(ev.Peer)
 		s.mu.Unlock()
 		s.pruneClosedTags()
 	}
+}
+
+func (s *Server) owner(peer netplay.PeerID) nameOwner {
+	return nameOwner{server: s.id, peer: peer}
+}
+
+// releaseLocked drops peer's name lock and profile; the caller holds s.mu.
+func (s *Server) releaseLocked(peer netplay.PeerID) {
+	delete(s.profiles, peer)
+	if canon, ok := s.peerNames[peer]; ok {
+		delete(s.peerNames, peer)
+		s.names.release(canon, s.owner(peer))
+	}
+}
+
+// releaseIfIdleLocked releases peer's name lock once no world holds the player and it is not a member of any room; the caller holds s.mu.
+func (s *Server) releaseIfIdleLocked(peer netplay.PeerID) {
+	if _, held := s.inWorld[peer]; held {
+		return
+	}
+	if s.isRoomMemberLocked(peer) {
+		return
+	}
+	s.releaseLocked(peer)
+}
+
+func (s *Server) isRoomMemberLocked(peer netplay.PeerID) bool {
+	for _, info := range s.Rooms.List() {
+		room, ok := s.Rooms.Get(info.ID)
+		if !ok || room == nil {
+			continue
+		}
+		if slices.Contains(room.Members(), peer) {
+			return true
+		}
+	}
+	return false
+}
+
+// claimWorldSeat marks peer as entering roomID's world and returns its join profile. It refuses peers without a held name lock, and defers peers another world still holds until that world has removed and persisted them.
+func (s *Server) claimWorldSeat(peer netplay.PeerID, roomID uint64) (peerProfile, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.peerNames[peer]; !ok {
+		return peerProfile{}, false
+	}
+	if cur, ok := s.inWorld[peer]; ok && cur != roomID {
+		return peerProfile{}, false
+	}
+	s.inWorld[peer] = roomID
+	return s.profiles[peer], true
+}
+
+// leaveWorld records that roomID's world no longer holds peer, then releases the name lock if the peer is gone.
+func (s *Server) leaveWorld(peer netplay.PeerID, roomID uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.inWorld[peer] == roomID {
+		delete(s.inWorld, peer)
+	}
+	s.releaseIfIdleLocked(peer)
 }
 
 func (s *Server) sendReject(peer netplay.PeerID, text string) {
@@ -204,7 +269,8 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			return nil
 		}
 		name := strings.TrimSpace(req.Name)
-		if name == "" {
+		canon := progression.CanonicalName(name)
+		if canon == "" {
 			s.sendReject(packet.From, "登录被拒绝：角色名不能为空")
 			return nil
 		}
@@ -214,7 +280,8 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		}
 		if s.cfg.AuthVerify != nil {
 			if err := s.cfg.AuthVerify(name, req.AuthToken); err != nil {
-				s.sendReject(packet.From, "登录被拒绝：账号凭证验证失败（"+err.Error()+"）")
+				// Do not echo verifier internals (expiry vs. signature) back to the client.
+				s.sendReject(packet.From, "登录被拒绝：账号凭证验证失败")
 				return nil
 			}
 		}
@@ -235,20 +302,19 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 				}
 			}
 		}
-		norm := strings.ToLower(name)
 		s.mu.Lock()
-		if owner, exists := s.activeNames[norm]; exists && owner != packet.From {
+		// A connection keeps the identity it first logged in with: the world, store and lock all track that name, so a mid-session rename would desync them.
+		if prev, had := s.peerNames[packet.From]; had && prev != canon {
 			s.mu.Unlock()
-			s.sendReject(packet.From, "登录被拒绝：角色名已在线，请勿重复登录")
+			s.sendReject(packet.From, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
 			return nil
 		}
-		if prev, had := s.peerNames[packet.From]; had && prev != norm {
-			if s.activeNames[prev] == packet.From {
-				delete(s.activeNames, prev)
-			}
+		if !s.names.acquire(canon, s.owner(packet.From)) {
+			s.mu.Unlock()
+			s.sendReject(packet.From, "登录被拒绝：角色名已在线（或正在下线保存），请勿重复登录")
+			return nil
 		}
-		s.activeNames[norm] = packet.From
-		s.peerNames[packet.From] = norm
+		s.peerNames[packet.From] = canon
 		s.profiles[packet.From] = peerProfile{
 			name:       name,
 			class:      req.Class,
@@ -259,14 +325,9 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 
 		joined, err := s.seatPeer(packet.From, req.Room, room)
 		if err != nil {
+			// Keep the lock while a world still holds the player (its match releases it after RemovePlayer); otherwise the peer is in no room and the name is free again.
 			s.mu.Lock()
-			delete(s.profiles, packet.From)
-			if s.peerNames[packet.From] == norm {
-				delete(s.peerNames, packet.From)
-			}
-			if s.activeNames[norm] == packet.From {
-				delete(s.activeNames, norm)
-			}
+			s.releaseIfIdleLocked(packet.From)
 			s.mu.Unlock()
 			s.sendReject(packet.From, "登录被拒绝：加入房间失败（"+err.Error()+"）")
 			return nil
@@ -336,6 +397,8 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 		return nil, err
 	}
 	if err := s.ensureRunningLocked(room); err != nil {
+		// Do not leave a rejected peer parked in a room that will never seat it.
+		s.Rooms.Leave(room.ID(), peer)
 		return nil, err
 	}
 	return room, nil
@@ -448,12 +511,6 @@ func (s *Server) roomSummaries() []protocol.RoomSummary {
 	return out
 }
 
-func (s *Server) profileFor(peer netplay.PeerID) peerProfile {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.profiles[peer]
-}
-
 func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	roomID := room.ID()
 	epoch := room.Epoch()
@@ -490,19 +547,15 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			for _, m := range members {
 				active[m] = struct{}{}
 				if _, exists := seated[m]; !exists {
-					prof := s.profileFor(m)
+					prof, ok := s.claimWorldSeat(m, roomID)
+					if !ok {
+						// Not logged in, or another room's world has not yet removed and persisted this player; retry next tick.
+						continue
+					}
 					if err := world.AddPlayerWithAppearance(m, prof.name, prof.class, prof.gender, prof.appearance); err != nil {
 						s.sendReject(m, "进入世界失败：角色存档加载异常，已阻止写入以保护存档")
 						s.Rooms.Leave(roomID, m)
-						s.mu.Lock()
-						delete(s.profiles, m)
-						if norm, ok := s.peerNames[m]; ok {
-							delete(s.peerNames, m)
-							if s.activeNames[norm] == m {
-								delete(s.activeNames, norm)
-							}
-						}
-						s.mu.Unlock()
+						s.leaveWorld(m, roomID)
 						continue
 					}
 					seated[m] = struct{}{}
@@ -542,6 +595,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				if _, ok := active[m]; !ok {
 					world.RemovePlayer(m)
 					delete(seated, m)
+					s.leaveWorld(m, roomID)
 				}
 			}
 
@@ -589,6 +643,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			}
 		},
 		OnStop: func() {
+			// OnStop runs on the match goroutine after its final tick: flush every player still in this world so their name locks are not leaked.
+			for m := range seated {
+				world.RemovePlayer(m)
+				delete(seated, m)
+				s.leaveWorld(m, roomID)
+			}
 			s.mu.Lock()
 			s.stoppedEpoch[roomID] = epoch
 			s.mu.Unlock()

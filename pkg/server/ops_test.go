@@ -62,11 +62,13 @@ func TestServerRejectsBannedPlayerOnJoin(t *testing.T) {
 
 func TestServerAuthVerifyAndDuplicateLoginProtection(t *testing.T) {
 	lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
+	locks := server.NewNameLocks()
 	srv := server.New(lb, server.Config{
 		RoomCapacity: 5,
 		TickRate:     sim.DefaultTickRate,
 		HostStep:     2 * time.Millisecond,
 		StartInHub:   true,
+		NameLocks:    locks,
 		RequireAuth:  true,
 		AuthVerify: func(name, token string) error {
 			if token != "valid-"+name {
@@ -99,6 +101,9 @@ func TestServerAuthVerifyAndDuplicateLoginProtection(t *testing.T) {
 		}
 		for _, msg := range badSess.ChatLog() {
 			if msg.System && strings.Contains(msg.Text, "凭证") {
+				if strings.Contains(msg.Text, "bad token") {
+					t.Fatalf("auth rejection must not leak verifier error text: %q", msg.Text)
+				}
 				rejected = true
 				break
 			}
@@ -164,7 +169,8 @@ func TestServerAuthVerifyAndDuplicateLoginProtection(t *testing.T) {
 	w1, _ := s1.Welcome()
 	_ = s1.Close()
 	lb.Disconnect(w1.PeerID)
-	time.Sleep(40 * time.Millisecond)
+	// The lock is released only after the room's world has removed and persisted the player (next match tick).
+	waitUntil(t, "name lock release after disconnect", func() bool { return !locks.Held("星澜") })
 	s3 := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{
 		Room:      "auth-room",
 		Name:      "星澜",

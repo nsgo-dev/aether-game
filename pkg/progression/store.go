@@ -5,7 +5,7 @@ import (
 	"sync"
 )
 
-// Store persists character ProfileSnapshots keyed by character name.
+// Store persists character ProfileSnapshots keyed by CanonicalName(name). Load falls back to the exact name for saves written before canonical keys existed; the next Save moves them under the canonical key.
 type Store interface {
 	Load(name string) (ProfileSnapshot, bool, error)
 	Save(snap ProfileSnapshot) error
@@ -25,19 +25,26 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{data: make(map[string]ProfileSnapshot)}
 }
 
-// Load returns the saved snapshot for name, if present.
+// Load returns the saved snapshot for CanonicalName(name), falling back to the exact name.
 func (m *MemoryStore) Load(name string) (ProfileSnapshot, bool, error) {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	if snap, ok := m.data[CanonicalName(name)]; ok {
+		return snap, true, nil
+	}
 	snap, ok := m.data[name]
 	return snap, ok, nil
 }
 
-// Save stores snap under snap.Name.
+// Save stores snap under CanonicalName(snap.Name) and drops any legacy exact-name entry.
 func (m *MemoryStore) Save(snap ProfileSnapshot) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.data[snap.Name] = snap
+	key := CanonicalName(snap.Name)
+	m.data[key] = snap
+	if snap.Name != key {
+		delete(m.data, snap.Name)
+	}
 	return nil
 }
 
@@ -61,10 +68,11 @@ func (m *MemoryStore) List() ([]ProfileSnapshot, error) {
 	return out, nil
 }
 
-// Delete removes name from the in-memory store.
+// Delete removes both the canonical and the exact-name entry for name.
 func (m *MemoryStore) Delete(name string) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	delete(m.data, CanonicalName(name))
 	delete(m.data, name)
 	return nil
 }

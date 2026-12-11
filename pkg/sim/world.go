@@ -534,6 +534,10 @@ func (w *World) SaveErrorCount() int { return w.saveErrCount }
 
 // RemovePlayer removes a disconnected human peer from the encounter.
 func (w *World) RemovePlayer(peer netplay.PeerID) {
+	// Flush the final profile before the player leaves so the server can release the character's name lock knowing the store is current.
+	if p, ok := w.players[peer]; ok {
+		w.persistProfile(p)
+	}
 	delete(w.players, peer)
 	w.peersDirty = true
 	if w.leaderPeer == peer {

@@ -296,10 +296,14 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 	return nil
 }
 
-// Load returns the saved ProfileSnapshot for name, if present.
+// Load returns the saved ProfileSnapshot for CanonicalName(name), falling back to the exact name for rows saved before canonical keys.
 func (s *SQLStore) Load(name string) (ProfileSnapshot, bool, error) {
 	var raw []byte
-	err := s.stmtLoad.QueryRow(name).Scan(&raw)
+	key := CanonicalName(name)
+	err := s.stmtLoad.QueryRow(key).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) && name != key {
+		err = s.stmtLoad.QueryRow(name).Scan(&raw)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProfileSnapshot{}, false, nil
 	}
@@ -313,7 +317,7 @@ func (s *SQLStore) Load(name string) (ProfileSnapshot, bool, error) {
 	return snap, true, nil
 }
 
-// Save upserts snap into the characters table.
+// Save upserts snap under CanonicalName(snap.Name) and, in the same transaction, removes a legacy row keyed by the exact display name.
 func (s *SQLStore) Save(snap ProfileSnapshot) error {
 	if strings.TrimSpace(snap.Name) == "" {
 		return errors.New("progression: cannot save profile with empty name")
@@ -328,7 +332,7 @@ func (s *SQLStore) Save(snap ProfileSnapshot) error {
 	}
 	raw := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 	lvl := max(1, snap.Level)
-	_, err := s.stmtSave.Exec(snap.Name, int(snap.Class), int(snap.Gender%2), lvl, time.Now().UTC().UnixNano(), string(raw))
+	err := s.saveRow(snap.Name, CanonicalName(snap.Name), int(snap.Class), int(snap.Gender%2), lvl, string(raw))
 	if buf.Cap() <= 1<<20 {
 		sqlJSONBufPool.Put(buf)
 	}
@@ -336,6 +340,27 @@ func (s *SQLStore) Save(snap ProfileSnapshot) error {
 		return fmt.Errorf("progression: save %q: %w", snap.Name, err)
 	}
 	return nil
+}
+
+func (s *SQLStore) saveRow(display, key string, class, gender, level int, payload string) error {
+	now := time.Now().UTC().UnixNano()
+	if display == key {
+		_, err := s.stmtSave.Exec(key, class, gender, level, now, payload)
+		return err
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	if _, err := tx.Stmt(s.stmtSave).Exec(key, class, gender, level, now, payload); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	if _, err := tx.Stmt(s.stmtDelete).Exec(display); err != nil {
+		_ = tx.Rollback()
+		return err
+	}
+	return tx.Commit()
 }
 
 // List returns all saved character snapshots ordered by most recently saved first.
@@ -366,8 +391,11 @@ func (s *SQLStore) List() ([]ProfileSnapshot, error) {
 	return out, nil
 }
 
-// Delete removes name from the characters table.
+// Delete removes both the canonical and the legacy exact-name row for name.
 func (s *SQLStore) Delete(name string) error {
+	if _, err := s.stmtDelete.Exec(CanonicalName(name)); err != nil {
+		return fmt.Errorf("progression: delete %q: %w", name, err)
+	}
 	if _, err := s.stmtDelete.Exec(name); err != nil {
 		return fmt.Errorf("progression: delete %q: %w", name, err)
 	}

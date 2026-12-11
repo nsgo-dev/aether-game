@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -107,6 +108,65 @@ func TestAdminOpsRejectsEmptyTokenAndNonLoopbackStartup(t *testing.T) {
 	}, log.New(io.Discard, "", 0))
 	if err == nil {
 		t.Fatal("expected run() to refuse non-loopback -metrics without -admin-token")
+	}
+}
+
+func TestRunRefusesGMUsersWithoutAuthSecret(t *testing.T) {
+	for _, secret := range []string{"", "   "} {
+		err := run(context.Background(), runConfig{
+			wsAddr:     "127.0.0.1:0",
+			gmUsers:    []string{"GameMaster"},
+			authSecret: secret,
+		}, log.New(io.Discard, "", 0))
+		if err == nil || !strings.Contains(err.Error(), "-gm-users requires -auth-secret") {
+			t.Fatalf("authSecret=%q: expected refusal to start with spoofable GM whitelist, got %v", secret, err)
+		}
+	}
+}
+
+func TestRunWarnsWhenJoinAuthDisabled(t *testing.T) {
+	var buf bytes.Buffer
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_ = run(ctx, runConfig{wsAddr: "127.0.0.1:0"}, log.New(&buf, "", 0))
+	if !strings.Contains(buf.String(), "authentication is DISABLED") {
+		t.Fatalf("expected prominent auth-disabled warning, got log %q", buf.String())
+	}
+}
+
+func TestAdminTokenIsTrimmedConsistently(t *testing.T) {
+	hub := sim.NewLiveOpsHub()
+	mux := http.NewServeMux()
+	registerAdminRoutes(mux, hub, "  secret-token \n")
+	req := httptest.NewRequest(http.MethodGet, "/admin/ops", nil)
+	req.Header.Set("X-Admin-Token", "secret-token")
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("trimmed admin token must authorize, got %d", rec.Code)
+	}
+
+	mux = http.NewServeMux()
+	registerAdminRoutes(mux, hub, "   ")
+	req = httptest.NewRequest(http.MethodGet, "/admin/ops", nil)
+	req.Header.Set("X-Admin-Token", "   ")
+	rec = httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("whitespace-only admin token must fail closed, got %d", rec.Code)
+	}
+}
+
+func TestJoinTokenBindsCanonicalName(t *testing.T) {
+	now := time.Unix(1750000000, 0)
+	tok := signJoinToken("super-secret", "Alice", now.Add(time.Hour).Unix())
+	for _, variant := range []string{"alice", " ALICE ", "Alice"} {
+		if err := verifyJoinToken("super-secret", variant, tok, now); err != nil {
+			t.Fatalf("token for Alice must verify for canonical-equal %q: %v", variant, err)
+		}
+	}
+	if err := verifyJoinToken("super-secret", "Alicia", tok, now); err == nil {
+		t.Fatal("token must not verify for a different canonical name")
 	}
 }
 

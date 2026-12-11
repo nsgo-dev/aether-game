@@ -127,7 +127,7 @@ func isLoopbackAddr(addr string) bool {
 
 // signJoinToken issues an HMAC-SHA256 MsgJoin token bound to name and expiry unix timestamp.
 func signJoinToken(secret, name string, expUnix int64) string {
-	norm := strings.ToLower(strings.TrimSpace(name))
+	norm := progression.CanonicalName(name)
 	mac := hmac.New(sha256.New, []byte(secret))
 	_, _ = fmt.Fprintf(mac, "%s:%d", norm, expUnix)
 	return fmt.Sprintf("%d.%s", expUnix, hex.EncodeToString(mac.Sum(nil)))
@@ -160,17 +160,29 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if rc.wsAddr == "" && rc.udpAddr == "" {
 		return errors.New("at least one of -ws or -udp must be set")
 	}
-	if rc.metricsAddr != "" && strings.TrimSpace(rc.adminToken) == "" && !isLoopbackAddr(rc.metricsAddr) {
+	adminToken := strings.TrimSpace(rc.adminToken)
+	if rc.metricsAddr != "" && adminToken == "" && !isLoopbackAddr(rc.metricsAddr) {
 		return fmt.Errorf("refusing to expose -metrics on non-loopback address %q without -admin-token", rc.metricsAddr)
+	}
+	secret := strings.TrimSpace(rc.authSecret)
+	if len(rc.gmUsers) > 0 && secret == "" {
+		// Without signed join tokens any client can claim any name, which would make the GM whitelist spoofable.
+		return errors.New("refusing to start: -gm-users requires -auth-secret (unauthenticated join names can impersonate GMs)")
 	}
 	if len(rc.gmUsers) > 0 {
 		rc.serverCfg.GMNames = append([]string(nil), rc.gmUsers...)
 	}
-	if secret := strings.TrimSpace(rc.authSecret); secret != "" {
+	if secret != "" {
 		rc.serverCfg.RequireAuth = true
 		rc.serverCfg.AuthVerify = func(name, token string) error {
 			return verifyJoinToken(secret, name, token, time.Now())
 		}
+	} else {
+		logger.Printf("WARNING: -auth-secret is empty: join authentication is DISABLED and any client can log in as any character name; set -auth-secret on public servers")
+	}
+	// One registry across the WebSocket and UDP servers so a character cannot be online on both transports.
+	if rc.serverCfg.NameLocks == nil {
+		rc.serverCfg.NameLocks = server.NewNameLocks()
 	}
 
 	auth := netplay.Auth{}
@@ -250,7 +262,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		}
 		mux := http.NewServeMux()
 		mux.Handle("/", health)
-		registerAdminRoutes(mux, opsHub, rc.adminToken)
+		registerAdminRoutes(mux, opsHub, adminToken)
 		httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 		logger.Printf("health, metrics & live-ops admin API on http://%s", ln.Addr())
 		go func() {
@@ -294,6 +306,8 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 }
 
 func registerAdminRoutes(mux *http.ServeMux, hub *sim.LiveOpsHub, token string) {
+	// Trim exactly like the startup check in run(), so a whitespace-padded flag value is neither "set" for the exposure check nor unmatchable here.
+	token = strings.TrimSpace(token)
 	authorized := func(r *http.Request) bool {
 		if token == "" {
 			return false

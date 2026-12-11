@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
@@ -89,11 +90,11 @@ func NewLiveOpsHub() *LiveOpsHub {
 }
 
 func banKey(target string, kind uint8) string {
-	return strings.ToLower(strings.TrimSpace(target)) + ":" + strconv.Itoa(int(kind))
+	return progression.CanonicalName(target) + ":" + strconv.Itoa(int(kind))
 }
 
 func normPlayerName(name string) string {
-	return strings.ToLower(strings.TrimSpace(name))
+	return progression.CanonicalName(name)
 }
 
 // SetGMNames replaces the authorized GM character whitelist.
