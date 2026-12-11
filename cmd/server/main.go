@@ -277,7 +277,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		}
 		social.RefreshLeaderboardsNow()
 	}
-	closers := []func() error{func() error { social.Flush(); return nil }}
+	closers := []func() error{social.Flush}
 	closeAll := func() {
 		for _, fn := range closers {
 			_ = fn()
@@ -307,6 +307,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			},
 		)
 		health.AddCollector(server.SaveQueueCollector(saves))
+		health.AddCollector(server.SocialQueueCollector(social))
 	}
 
 	if rc.wsAddr != "" {
@@ -356,6 +357,8 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			IsBanned:       opsHub.IsBanned,
 			AllowedOrigins: rc.allowedOrigins,
 			TrustedProxies: proxies,
+			// A deleted character leaves its guild (handing leadership over), friend lists, invites and the leaderboards.
+			OnCharacterDeleted: social.ForgetCharacter,
 		}
 		addr, err := serveHTTP(rc.authAddr, tlsCfg, svc.Handler(), logger, "account API", &closers)
 		if err != nil {
@@ -414,7 +417,9 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	cancel()
 	<-monitorDone
 	// Write the last guild, Auction House and friend changes the stopped rooms made.
-	social.Flush()
+	if err := social.Flush(); err != nil {
+		logger.Printf("shutdown: %v (%+v)", err, social.Stats())
+	}
 
 	// Every server has stopped and each room's OnStop has queued and flushed its players, so this final flush writes whatever is left (retries, offline mail) before the store closes.
 	if err := saves.Close(); err != nil {
