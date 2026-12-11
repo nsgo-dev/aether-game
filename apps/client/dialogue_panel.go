@@ -370,10 +370,10 @@ func (a *clientApp) dialogueOverlay() core.Node {
 				dotBg := aeGold
 				dotText := "!"
 				if idx == 0 {
-					dotBg = core.RGB(0xffffff)
+					dotBg = aeWhite
 					dotText = "★"
 				} else if idx >= 2 {
-					dotBg = core.RGB(0xd8cbb0)
+					dotBg = aeDotIdle
 					dotText = "→"
 				}
 				return base.Button{
@@ -401,7 +401,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 						Width:        core.Pt(400),
 						Direction:    core.Row,
 						AlignItems:   core.AlignCenter,
-						Background:   core.RGBA(0xefe8da, 0.96),
+						Background:   aeCreamGlass,
 						BorderWidth:  1,
 						BorderColor:  aeCreamFrame,
 						CornerRadius: 999,
@@ -491,7 +491,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 									bg := aeHudDark
 									border := aeHudGoldBorder
 									if a.dlgAutoPlay.Get() {
-										bg = core.RGBA(0x1e40af, 0.90)
+										bg = aeChoiceSel
 										border = aeGold
 									}
 									return core.Style{
@@ -629,9 +629,9 @@ func (a *clientApp) dialogueOverlay() core.Node {
 					},
 					core.View{
 						Style: core.Style{
-							Background:  core.RGBA(0x0b1230, 0.84),
+							Background:  aeDialogBg,
 							BorderWidth: 1,
-							BorderColor: core.RGBA(0xf3d48a, 0.22),
+							BorderColor: aeHudGoldFaint,
 							Padding:     core.Edges{Top: 22, Bottom: 26, Left: 64, Right: 64},
 							AlignItems:  core.AlignCenter,
 							Gap:         10,
@@ -683,7 +683,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 											a.applyDialogueStep(node, step)
 										},
 										Style: core.Style{
-											Background:   core.RGBA(0xf2c14e, 0.16),
+											Background:   aeGoldWash,
 											BorderWidth:  1,
 											BorderColor:  aeHudGoldStrong,
 											CornerRadius: 999,

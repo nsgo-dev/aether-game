@@ -483,7 +483,7 @@ func (a *clientApp) guildModal() core.Node {
 													}
 													return "0"
 												},
-												Style: core.Style{Color: core.RGB(0x15803d), FontSize: 14, FontWeight: core.FontWeightBold},
+												Style: core.Style{Color: aeSuccessText, FontSize: 14, FontWeight: core.FontWeightBold},
 											},
 										},
 									},
@@ -649,7 +649,7 @@ func (a *clientApp) guildModal() core.Node {
 									crit := float64(g.PerkLevels[3]) * 1.5
 									return fmt.Sprintf("最大生命 +%d  ·  攻击强度 +%d  ·  移动速度 +%.2f  ·  暴击率 +%.1f%%", hp, pwr, spd, crit)
 								},
-								Style: core.Style{Color: core.RGB(0x15803d), FontSize: 12.5, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeSuccessText, FontSize: 12.5, FontWeight: core.FontWeightBold},
 							},
 							core.Text{
 								Content: "提示：通关任意难度秘境都会自动为公会提供额外资金、经验与个人贡献。",
@@ -680,7 +680,7 @@ func (a *clientApp) guildModal() core.Node {
 			core.View{
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
 				Children: []core.Node{
-					core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: core.RGB(0x2f9e5b)}},
+					core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: aeOnline}},
 					core.Text{
 						ContentFunc: func() string { return a.activeHeroName() + "（我）" },
 						Style:       core.Style{Width: core.Pt(112), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
@@ -715,7 +715,7 @@ func (a *clientApp) guildModal() core.Node {
 					}
 					return "贡献 0"
 				},
-				Style: core.Style{Color: core.RGB(0x15803d), FontSize: 12, FontWeight: core.FontWeightBold},
+				Style: core.Style{Color: aeSuccessText, FontSize: 12, FontWeight: core.FontWeightBold},
 			},
 		},
 	})
@@ -753,9 +753,9 @@ func (a *clientApp) guildModal() core.Node {
 							Children: []core.Node{
 								core.View{
 									StyleFunc: func() core.Style {
-										col := core.RGB(0x9aa0b2)
+										col := aeOffline
 										if m, _ := member(idx); m.online {
-											col = core.RGB(0x2f9e5b)
+											col = aeOnline
 										}
 										return core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}
 									},
@@ -900,7 +900,7 @@ func (a *clientApp) guildModal() core.Node {
 							return fmt.Sprintf("当前生效：暴击率 +%.1f%%（%s）", float64(lv)*1.5, pk.BonusLabel)
 						}
 					},
-					Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11.5, FontWeight: core.FontWeightBold},
+					Style: core.Style{Color: aeSuccessText, FontSize: 11.5, FontWeight: core.FontWeightBold},
 				},
 				base.Button{
 					TestID: fmt.Sprintf("guild-perk-%d", idx),
@@ -1089,7 +1089,7 @@ func (a *clientApp) guildModal() core.Node {
 							}
 							return "我的可用贡献：0 点"
 						},
-						Style: core.Style{Color: core.RGB(0x15803d), FontSize: 13, FontWeight: core.FontWeightBold},
+						Style: core.Style{Color: aeSuccessText, FontSize: 13, FontWeight: core.FontWeightBold},
 					},
 				},
 			},

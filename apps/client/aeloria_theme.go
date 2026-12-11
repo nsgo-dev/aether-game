@@ -43,6 +43,15 @@ var (
 	aeToggleOff     = core.RGB(0xcfc6b2)
 	aeScrim         = core.RGBA(0x0e152c, 0.72)
 	aeErrorText     = core.RGB(0xb4232a)
+	aeSuccessText   = core.RGB(0x15803d)
+	aeOnline        = core.RGB(0x2f9e5b)
+	aeOffline       = core.RGB(0x9aa0b2)
+	aeDotIdle       = core.RGB(0xd8cbb0)
+	aeCreamGlass    = core.RGBA(0xefe8da, 0.96)
+	aeChoiceSel     = core.RGBA(0x1e40af, 0.90)
+	aeDialogBg      = core.RGBA(0x0b1230, 0.84)
+	aeHudGoldFaint  = core.RGBA(0xf3d48a, 0.22)
+	aeGoldWash      = core.RGBA(0xf2c14e, 0.16)
 )
 
 type creamTabSpec struct {

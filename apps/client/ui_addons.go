@@ -720,9 +720,12 @@ func (a *clientApp) addonModal() core.Node {
 			core.Text{
 				ContentFunc: func() string {
 					if act := a.capturingKeyAction.Get(); act != "" {
-						return fmt.Sprintf("正在为【%s】录按键：请按任意键绑定（按 Esc 取消）", a.keybindLabelZh(act))
+						return a.tr("settings.kb.prompt", a.tr("keybind."+act))
 					}
-					return "点击任意按键胶囊即可录键改绑，冲突按键自动互换并同步刷新动作条角标"
+					if n := a.rebindNotice.Get(); n != "" {
+						return n
+					}
+					return a.tr("settings.kb.hint")
 				},
 				StyleFunc: func() core.Style {
 					col := aeNavy
@@ -781,7 +784,7 @@ func (a *clientApp) addonModal() core.Node {
 								core.Text{Content: kb.category, Style: core.Style{Color: aeTextSubOnCr, FontSize: 9, FontWeight: core.FontWeightBold}},
 							},
 						},
-						core.Text{Content: kb.label, Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightSemibold}},
+						core.Text{ContentFunc: func() string { return a.tr("keybind." + kb.action) }, Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightSemibold}},
 					},
 				},
 				base.Button{
@@ -817,7 +820,7 @@ func (a *clientApp) addonModal() core.Node {
 						core.Text{
 							ContentFunc: func() string {
 								if a.capturingKeyAction.Get() == kb.action {
-									return "按键..."
+									return a.tr("settings.kb.capturing")
 								}
 								return a.keybindDisplay(kb.action)
 							},
