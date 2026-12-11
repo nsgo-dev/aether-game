@@ -79,6 +79,11 @@ func (a *clientApp) skillModal() core.Node {
 						core.View{
 							Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
 							Children: []core.Node{
+								core.Image{
+									TestID: fmt.Sprintf("skill-icon-%d", slotIdx),
+									Source: skillIcon(sk.ID),
+									Style:  core.Style{Width: core.Pt(30), Height: core.Pt(30)},
+								},
 								core.Text{
 									Content: zhSkill(sk),
 									Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 14, FontWeight: core.FontWeightBold},
