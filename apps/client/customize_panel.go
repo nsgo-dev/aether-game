@@ -115,13 +115,13 @@ func (a *clientApp) customizePanel() core.Node {
 					fn()
 				},
 				Style: core.Style{
-					Width:        core.Pt(26),
-					Height:       core.Pt(22),
-					Background:   core.RGBA(0x1e293b, 0.92),
-					BorderWidth:  1,
-					BorderColor:  core.RGBA(0x64748b, 0.6),
-					CornerRadius: 6,
-					AlignItems:   core.AlignCenter,
+					Width:          core.Pt(26),
+					Height:         core.Pt(22),
+					Background:     core.RGBA(0x1e293b, 0.92),
+					BorderWidth:    1,
+					BorderColor:    core.RGBA(0x64748b, 0.6),
+					CornerRadius:   6,
+					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
 				},
 				Children: []core.Node{

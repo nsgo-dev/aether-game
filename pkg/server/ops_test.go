@@ -225,7 +225,7 @@ func (f *failingLoadStore) Save(_ progression.ProfileSnapshot) error {
 	return nil
 }
 func (f *failingLoadStore) List() ([]progression.ProfileSnapshot, error) { return nil, nil }
-func (f *failingLoadStore) Delete(_ string) error                       { return nil }
+func (f *failingLoadStore) Delete(_ string) error                        { return nil }
 
 func TestServerRejectsJoinOnProfileStoreErrorWithoutOverwriting(t *testing.T) {
 	st := &failingLoadStore{err: errors.New("db connection dropped")}
