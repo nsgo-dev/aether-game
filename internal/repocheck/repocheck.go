@@ -93,7 +93,6 @@ var TemporaryAllowlist = map[string][]string{
 	"pkg/sim/instances.go":                      {"史诗钥石"},
 	"pkg/sim/realm.go":                          {"mythic+"},
 	"apps/client/app_test.go":                   {"史诗钥石"},
-	"apps/client/realm_panel.go":                {"大秘境"},
 	// Server runtime stream: test player names and a hearthstone comment.
 	"pkg/server/shards_test.go": {"diluc", "kaeya", "chongyun"},
 	"pkg/sim/shards_test.go":    {"chongyun"},
