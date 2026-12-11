@@ -3,6 +3,7 @@
 package progression
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -242,3 +243,42 @@ func (s *SQLStore) ListSocialPending() ([]SocialPending, error) {
 }
 
 var _ SocialStore = (*SQLStore)(nil)
+
+// NameKeyOwner implements NameKeyStore.
+func (s *SQLStore) NameKeyOwner(key string) (string, bool, error) {
+	var owner string
+	err := s.db.QueryRow(s.dialect.rebind(`SELECT char_name FROM character_name_keys WHERE name_key = ?`), key).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("progression: name key %q: %w", key, err)
+	}
+	return owner, true, nil
+}
+
+// ClaimNameKey implements NameKeyStore.
+func (s *SQLStore) ClaimNameKey(key, character string) error {
+	if key == "" {
+		return errors.New("progression: empty name key")
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO character_name_keys (name_key, char_name, created_at) VALUES (?, ?, ?)
+ON CONFLICT(name_key) DO UPDATE SET char_name = excluded.char_name, created_at = excluded.created_at`), key, character, time.Now().UTC().UnixNano()); err != nil {
+		return fmt.Errorf("progression: claim name key %q: %w", key, err)
+	}
+	return nil
+}
+
+// ReleaseNameKey implements NameKeyStore.
+func (s *SQLStore) ReleaseNameKey(key, character string) error {
+	owner, ok, err := s.NameKeyOwner(key)
+	if err != nil || !ok || CanonicalName(owner) != CanonicalName(character) {
+		return err
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`DELETE FROM character_name_keys WHERE name_key = ?`), key); err != nil {
+		return fmt.Errorf("progression: release name key %q: %w", key, err)
+	}
+	return nil
+}
+
+var _ NameKeyStore = (*SQLStore)(nil)

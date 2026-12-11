@@ -15,7 +15,9 @@ const (
 
 const (
 	// MaxFriends is the maximum number of friends (including blocked ones) per character.
-	MaxFriends = 24
+	MaxFriends = 100
+	// LegacyFriendSlots is how many friends the fixed ProfileUpdate friend list and the index-based FriendAct* commands address (friend index 0..23); the rest of the list travels in paged protocol.ExtTagFriendPage blocks and is addressed by name (protocol.SocialCmd).
+	LegacyFriendSlots = 24
 	// MaxFriendRequests is the maximum number of pending incoming friend requests.
 	MaxFriendRequests = 8
 	// MaxFriendAffinity is the affinity cap per individual friend.
@@ -138,6 +140,23 @@ func (p *Profile) IsBlocking(name string) bool {
 		return p.Friends[i].Blocked
 	}
 	return false
+}
+
+// SyncFriendBlocks sets each friend's Blocked flag from isBlocked (the server block list is authoritative) and reports whether any flag changed. A newly blocked friend's pending gift is dropped.
+func (p *Profile) SyncFriendBlocks(isBlocked func(name string) bool) bool {
+	changed := false
+	for i := range p.Friends {
+		b := isBlocked(p.Friends[i].Name)
+		if p.Friends[i].Blocked == b {
+			continue
+		}
+		p.Friends[i].Blocked = b
+		if b {
+			p.Friends[i].GiftPending = false
+		}
+		changed = true
+	}
+	return changed
 }
 
 // ToggleBlockFriend moves a friend into or out of the blacklist.

@@ -227,18 +227,18 @@ func TestAccountChainRegisterLoginCreateAndJoin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
-	ch, err := api.CreateCharacter(ctx, alice.Session, auth.CreateCharacterRequest{Name: "星澜", Class: 1, Gender: 1})
+	ch, err := api.CreateCharacter(ctx, alice.Session, auth.CreateCharacterRequest{Name: "星澜客", Class: 1, Gender: 1})
 	if err != nil {
 		t.Fatalf("create character: %v", err)
 	}
-	if ch.JoinToken == "" || ch.Profile.Name != "星澜" || ch.Profile.Class != 1 {
+	if ch.JoinToken == "" || ch.Profile.Name != "星澜客" || ch.Profile.Class != 1 {
 		t.Fatalf("created character = %+v", ch)
 	}
-	if owner, ok, _ := store.CharacterOwner("星澜"); !ok || owner != "alice@example.com" {
+	if owner, ok, _ := store.CharacterOwner("星澜客"); !ok || owner != "alice@example.com" {
 		t.Fatalf("character must be bound to alice, owner=%q ok=%v", owner, ok)
 	}
 	roster, err := api.Characters(ctx, alice.Session)
-	if err != nil || len(roster) != 1 || roster[0].Profile.Name != "星澜" {
+	if err != nil || len(roster) != 1 || roster[0].Profile.Name != "星澜客" {
 		t.Fatalf("roster = %+v, %v", roster, err)
 	}
 
@@ -246,7 +246,7 @@ func TestAccountChainRegisterLoginCreateAndJoin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register bob: %v", err)
 	}
-	if _, err := api.CreateCharacter(ctx, bob.Session, auth.CreateCharacterRequest{Name: "星澜"}); err == nil {
+	if _, err := api.CreateCharacter(ctx, bob.Session, auth.CreateCharacterRequest{Name: "星澜客"}); err == nil {
 		t.Fatal("a character name owned by another account must not be claimable")
 	}
 	bobChar, err := api.CreateCharacter(ctx, bob.Session, auth.CreateCharacterRequest{Name: "Bobby"})
@@ -254,18 +254,18 @@ func TestAccountChainRegisterLoginCreateAndJoin(t *testing.T) {
 		t.Fatalf("create bob character: %v", err)
 	}
 
-	if err := joinOutcome(t, wsAddr, "星澜", roster[0].JoinToken); err != nil {
+	if err := joinOutcome(t, wsAddr, "星澜客", roster[0].JoinToken); err != nil {
 		t.Fatalf("owner's join token must be welcomed: %v", err)
 	}
-	if err := joinOutcome(t, wsAddr, "星澜", bobChar.JoinToken); err == nil {
+	if err := joinOutcome(t, wsAddr, "星澜客", bobChar.JoinToken); err == nil {
 		t.Fatal("bob's token must not open alice's character")
 	}
-	if err := joinOutcome(t, wsAddr, "星澜", ""); err == nil {
+	if err := joinOutcome(t, wsAddr, "星澜客", ""); err == nil {
 		t.Fatal("a join without a token must be rejected on an authenticated server")
 	}
 	// A token whose account no longer owns the character (deleted and re-registered by someone else) must stop working.
-	forged := auth.SignJoinToken("chain-secret", "bob", "星澜", time.Now().Add(time.Hour).Unix())
-	if err := joinOutcome(t, wsAddr, "星澜", forged); err == nil {
+	forged := auth.SignJoinToken("chain-secret", "bob", "星澜客", time.Now().Add(time.Hour).Unix())
+	if err := joinOutcome(t, wsAddr, "星澜客", forged); err == nil {
 		t.Fatal("a validly signed token for a non-owner account must be rejected")
 	}
 
@@ -306,10 +306,10 @@ func TestDeletedCharacterLeavesSocialRegistries(t *testing.T) {
 	social := ops.Social()
 	social.SetOnline(nil, 0, sim.Presence{Name: "Chief", Level: 5}, progression.LeaderboardScores{Level: 5})
 	social.SetOnline(nil, 0, sim.Presence{Name: "Heir", Level: 5}, progression.LeaderboardScores{Level: 5})
-	if _, err := social.RegisterGuild("Chief", "长风", "CF", nil); err != nil {
+	if _, err := social.RegisterGuild("Chief", "长风会", "CF", nil); err != nil {
 		t.Fatalf("RegisterGuild: %v", err)
 	}
-	if _, err := social.JoinGuildByName("Heir", "长风"); err != nil {
+	if _, err := social.JoinGuildByName("Heir", "长风会"); err != nil {
 		t.Fatalf("join: %v", err)
 	}
 	social.SetOffline(nil, "Chief")

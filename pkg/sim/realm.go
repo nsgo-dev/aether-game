@@ -62,6 +62,10 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 	switch {
 	case arg <= protocol.RealmActDuelDecline || arg == protocol.RealmActArena2v2Queue:
 		// Arena / Battleground queues, practice matches and duels are real fights (pvp.go).
+		if other := w.duelCounterpart(p, arg); other != "" && w.social().Blocked(p.name, other) {
+			w.markProfileDirty(p.peerID, "无法与 "+other+" 切磋："+errBlocked.Error())
+			return
+		}
 		w.handlePvPAction(p, arg)
 		return
 
@@ -187,7 +191,17 @@ func (w *World) handleRealmChatCommand(p *playerState, text, lower string) (prot
 	switch {
 	case lower == "/duel" || strings.HasPrefix(lower, "/duel "):
 		// Replies to realm commands only concern the asker; the duel target hears about a challenge through its own notice.
-		return privateReplyFrom(p, "荣耀殿堂", w.challengeDuelByName(p, strings.TrimSpace(text[len("/duel"):]))), true
+		name := strings.TrimSpace(text[len("/duel"):])
+		other := name
+		if other == "" {
+			if from := w.players[p.soc.duelFrom]; from != nil {
+				other = from.name
+			}
+		}
+		if other != "" && w.social().Blocked(p.name, other) {
+			return privateReplyFrom(p, "荣耀殿堂", "无法与 "+other+" 切磋："+errBlocked.Error()), true
+		}
+		return privateReplyFrom(p, "荣耀殿堂", w.challengeDuelByName(p, name)), true
 	case lower == "/pvp":
 		rv := w.buildRealmSystemView(p)
 		rankName := progression.PvPRankNames[min(int(rv.PvPRank), len(progression.PvPRankNames)-1)]
@@ -258,4 +272,19 @@ func (w *World) onRealmBossClear(p *playerState, encounterIdx uint8) {
 	p.profile.RecordCodexKill(codexIdx)
 	p.profile.AddFactionRep(0, 80)
 	p.profile.AddFactionRep(1, 120)
+}
+
+// duelCounterpart returns the name of the other player a duel action (challenge a candidate, or accept the pending challenge) involves, or "" for other realm actions.
+func (w *World) duelCounterpart(p *playerState, arg uint8) string {
+	switch {
+	case arg >= protocol.RealmActDuelBase && arg < protocol.RealmActDuelBase+protocol.MaxDuelCandidates:
+		if cands := w.duelCandidates(p); int(arg-protocol.RealmActDuelBase) < len(cands) {
+			return cands[arg-protocol.RealmActDuelBase].name
+		}
+	case arg == protocol.RealmActDuelAccept:
+		if from := w.players[p.soc.duelFrom]; from != nil {
+			return from.name
+		}
+	}
+	return ""
 }

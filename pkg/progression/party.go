@@ -292,10 +292,44 @@ func (p *Profile) InviteOnlinePlayer(name string, classIdx uint8, level uint16) 
 // KickPartyMember removes the companion at memberIdx from the party.
 // SyncPartyRegistry mirrors the server's party registry into p's party: real players in mates (p's registered party mates) that p's party does not list are added, creating the party when needed, and real players named in prev (the previous mirror, canonical names) that are no longer mates are removed. AI companions and real players the registry never listed are kept. It reports whether the party changed.
 func (p *Profile) SyncPartyRegistry(mates []PartyMemberRecord, prev []string) bool {
+	return p.SyncPartyRegistryMode(mates, prev, false)
+}
+
+// SyncPartyRegistryMode is SyncPartyRegistry for a registry party that is a 10-player raid group when raid is set: the mirrored party switches to raid mode before members are added (so up to MaxRaidCompanions fit), and each mirrored real player's Ready flag follows its registry ready check answer.
+func (p *Profile) SyncPartyRegistryMode(mates []PartyMemberRecord, prev []string, raid bool) bool {
 	changed := false
 	want := make(map[string]bool, len(mates))
+	ready := make(map[string]bool, len(mates))
 	for _, m := range mates {
 		want[CanonicalName(m.Name)] = true
+		ready[CanonicalName(m.Name)] = m.Ready
+	}
+	if len(mates) > 0 {
+		if !p.Party.Active {
+			p.CreateParty(0, 0)
+			changed = true
+		}
+		if p.Party.IsRaid != raid {
+			if raid {
+				p.Party.IsRaid = true
+				if p.Party.TargetWing < data.RaidWingStart {
+					p.Party.TargetWing = data.RaidWingStart
+				}
+			} else if len(p.Party.Members) <= MaxPartyCompanions {
+				p.Party.IsRaid = false
+				if p.Party.TargetWing >= data.RaidWingStart {
+					p.Party.TargetWing = 0
+				}
+			}
+			changed = true
+		}
+		for i := range p.Party.Members {
+			m := &p.Party.Members[i]
+			if key := CanonicalName(m.Name); m.Human && want[key] && m.Ready != ready[key] {
+				m.Ready = ready[key]
+				changed = true
+			}
+		}
 	}
 	if p.Party.Active {
 		kept := p.Party.Members[:0]
@@ -315,6 +349,7 @@ func (p *Profile) SyncPartyRegistry(mates []PartyMemberRecord, prev []string) bo
 			continue
 		}
 		if err := p.InviteOnlinePlayer(m.Name, m.Class, m.Level); err == nil {
+			p.Party.Members[len(p.Party.Members)-1].Ready = m.Ready
 			changed = true
 		}
 	}
@@ -370,16 +405,21 @@ func (p *Profile) CyclePartyLootMode() uint8 {
 	return p.Party.LootMode
 }
 
-// TriggerPartyReadyCheck marks all party members ready for launch.
-func (p *Profile) TriggerPartyReadyCheck() error {
+// TriggerPartyReadyCheck starts a ready check in the profile's own view of the party: AI companions answer at once (they are always ready), while real players are reset to not ready until their own answer arrives through the server's party registry (SyncPartyRegistry). It returns how many real players still have to answer.
+func (p *Profile) TriggerPartyReadyCheck() (int, error) {
 	if !p.Party.Active {
-		return fmt.Errorf("progression: not in a party")
+		return 0, fmt.Errorf("progression: not in a party")
 	}
 	p.Party.ReadyCheck = true
+	waiting := 0
 	for i := range p.Party.Members {
-		p.Party.Members[i].Ready = true
+		human := p.Party.Members[i].Human
+		p.Party.Members[i].Ready = !human
+		if human {
+			waiting++
+		}
 	}
-	return nil
+	return waiting, nil
 }
 
 // SetPartyTarget updates the party's target dungeon/raid wing and/or difficulty.

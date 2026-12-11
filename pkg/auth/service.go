@@ -162,6 +162,8 @@ type Service struct {
 	bundle    *data.Bundle
 	bundleErr error
 	createMu  sync.Mutex // serializes character creation, deletion and restore so the per-account cap cannot be raced past
+	// nameKeysFilled marks the one-time backfill of the name key index (guarded by createMu).
+	nameKeysFilled bool
 }
 
 func (s *Service) now() time.Time {
@@ -637,8 +639,72 @@ func (s *Service) handleCharacters(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// ValidateNewCharacterName checks the name of a character being created: ValidateCharacterName's wire rules plus the server name filter (progression.ValidateCharacterName: 3 to 16 characters from the allowed script set, no reserved or filtered names). It returns the normalized name.
+func ValidateNewCharacterName(raw string) (string, error) {
+	if _, err := ValidateCharacterName(raw); err != nil {
+		return "", err
+	}
+	name, err := progression.ValidateCharacterName(raw)
+	if err != nil {
+		var ne *progression.NameError
+		if errors.As(err, &ne) {
+			return "", &ValidationError{Code: ne.Code, Message: ne.Message}
+		}
+		return "", &ValidationError{Code: "invalid_name", Message: err.Error()}
+	}
+	return name, nil
+}
+
+// nameKeys returns the store holding the name uniqueness index, if any.
+func (s *Service) nameKeys() progression.NameKeyStore {
+	if ks, ok := s.Accounts.(progression.NameKeyStore); ok {
+		return ks
+	}
+	if ks, ok := s.Profiles.(progression.NameKeyStore); ok {
+		return ks
+	}
+	return nil
+}
+
+// backfillNameKeys indexes the saved characters that predate the name key index, once per process (called with createMu held). A failure is retried on the next creation.
+func (s *Service) backfillNameKeys(ks progression.NameKeyStore) {
+	if s.nameKeysFilled {
+		return
+	}
+	snaps, err := s.Profiles.List()
+	if err != nil {
+		s.log().Error("name key backfill failed", "event", "auth.namekeys.error", "err", err)
+		return
+	}
+	for _, snap := range snaps {
+		key := progression.NameKey(snap.Name)
+		if key == "" {
+			continue
+		}
+		if _, taken, err := ks.NameKeyOwner(key); err != nil || taken {
+			continue
+		}
+		_ = ks.ClaimNameKey(key, snap.Name)
+	}
+	s.nameKeysFilled = true
+}
+
+// lookAlikeTaken reports whether another existing character's name has the same confusable skeleton as name (differs only by case or look-alike characters).
+func (s *Service) lookAlikeTaken(ks progression.NameKeyStore, name string) (bool, error) {
+	owner, ok, err := ks.NameKeyOwner(progression.NameKey(name))
+	if err != nil || !ok || progression.CanonicalName(owner) == progression.CanonicalName(name) {
+		return false, err
+	}
+	// The index can outlive a purged character: only a name some account still owns (or a save still holds) blocks the look-alike.
+	if _, owned, err := s.Accounts.CharacterOwner(owner); err != nil || owned {
+		return owned, err
+	}
+	_, saved, err := s.Profiles.Load(owner)
+	return saved, err
+}
+
 func (s *Service) createCharacter(w http.ResponseWriter, session progression.Account, req CreateCharacterRequest) {
-	name, err := ValidateCharacterName(req.Name)
+	name, err := ValidateNewCharacterName(req.Name)
 	if err != nil {
 		writeValidation(w, err)
 		return
@@ -705,6 +771,19 @@ func (s *Service) createCharacter(w http.ResponseWriter, session progression.Acc
 		writeError(w, http.StatusConflict, "roster_full", fmt.Sprintf("每个账号最多创建 %d 个角色", MaxCharactersPerAccount))
 		return
 	}
+	ks := s.nameKeys()
+	if ks != nil {
+		s.backfillNameKeys(ks)
+		taken, err := s.lookAlikeTaken(ks, name)
+		if err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "创建角色失败，请稍后再试")
+			return
+		}
+		if taken {
+			writeError(w, http.StatusConflict, "name_taken", fmt.Sprintf("角色名「%s」与已有角色名过于相似", name))
+			return
+		}
+	}
 	prof, err := progression.NewProfile(s.bundle, name, req.Class)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "创建角色失败，请稍后再试")
@@ -739,6 +818,11 @@ func (s *Service) createCharacter(w http.ResponseWriter, session progression.Acc
 		}
 		writeError(w, http.StatusInternalServerError, "internal", "保存角色失败，请稍后再试")
 		return
+	}
+	if ks != nil {
+		if err := ks.ClaimNameKey(progression.NameKey(name), name); err != nil {
+			s.log().Error("name key claim failed", "event", "auth.namekeys.error", "player", name, "err", err)
+		}
 	}
 	if reclaim {
 		// Taking the name back as a fresh character forfeits restoring the deleted one.

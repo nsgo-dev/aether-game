@@ -114,10 +114,18 @@ func TestSharedGuildLifecycleAcrossRooms(t *testing.T) {
 		t.Fatal("accepted invite must join the guild")
 	}
 
-	// The leader leaving hands leadership over; the last member leaving disbands the guild.
+	// The leader cannot leave without handing leadership over (this used to hand it over silently); after /guild leader it may leave, and the last member disbands the guild.
 	w1.ApplyCommand(1, protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActLeave})
+	if _, rank, ok := social.GuildOf("Leader"); !ok || rank != progression.GuildRankLeader {
+		t.Fatalf("a leader leaving without a transfer must be refused: ok=%v rank=%d", ok, rank)
+	}
+	w1.HandleChat(1, protocol.ChatMessage{Text: "/guild leader Member"})
 	if _, rank, ok := social.GuildOf("Member"); !ok || rank != progression.GuildRankLeader {
-		t.Fatalf("leadership must pass to the remaining member: ok=%v rank=%d", ok, rank)
+		t.Fatalf("leadership must pass to the named member: ok=%v rank=%d", ok, rank)
+	}
+	w1.ApplyCommand(1, protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActLeave})
+	if _, _, ok := social.GuildOf("Leader"); ok {
+		t.Fatal("the former leader must be able to leave after the transfer")
 	}
 	w2.ApplyCommand(2, protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActLeave})
 	if len(social.GuildDirectory()) != 0 {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"maps"
+	"math"
 	"slices"
 	"sort"
 	"strconv"
@@ -32,8 +33,8 @@ const (
 	vendorAuctionIDBase uint32 = 0xFFFF0000
 	// leaderboardRefreshInterval is how often the leaderboards are recomputed from the stored profiles.
 	leaderboardRefreshInterval = 60 * time.Second
-	// leaderboardRows is the number of rows kept per leaderboard.
-	leaderboardRows = protocol.MaxLeaderboardRows
+	// leaderboardRows is the number of rows kept per leaderboard (the top 100).
+	leaderboardRows = protocol.MaxBoardRows
 	// maxGuildInvites caps pending guild invites per character.
 	maxGuildInvites = protocol.MaxGuildInvites
 	// maxInboxChats caps undelivered direct chat lines per character.
@@ -82,10 +83,11 @@ type knownCharacter struct {
 	Scores progression.LeaderboardScores
 }
 
-// LeaderRow is one leaderboard row.
+// LeaderRow is one leaderboard row. Rows with equal scores share a Rank (1, 2, 2, 4) and are listed by name.
 type LeaderRow struct {
+	Rank  uint16
 	Name  string
-	Class uint8
+	Class uint8 // character class; on the guild board the member count
 	Score uint32
 }
 
@@ -185,8 +187,15 @@ type SocialHub struct {
 	letters       []auctionLetter
 	nextLetterID  uint64
 
-	boards        [progression.BoardCount][]LeaderRow
-	ranks         map[string][progression.BoardCount]uint16
+	boards [progression.AllBoardCount][]LeaderRow
+	// ranks is each character's rank per board, boardTotals the ranked entries per board, and guildRanks each guild's rank on the guild board (canonical guild key).
+	ranks       map[string][progression.AllBoardCount]uint16
+	boardTotals [progression.AllBoardCount]int
+	guildRanks  map[string]uint16
+	// dungeonIDs are the encounter IDs of the five-player dungeons, one best-time board each (set by the first World that attaches).
+	dungeonIDs []string
+	// dungeonNames are the display names of dungeonIDs.
+	dungeonNames  []string
 	lastRefresh   time.Time
 	refreshing    bool
 	refreshSerial uint64
@@ -211,6 +220,26 @@ type SocialHub struct {
 	partyOf map[string]string
 	// inboxStored marks characters whose undelivered chat lines were persisted at logout, so draining them deletes the row.
 	inboxStored map[string]bool
+
+	// blocks is every character's server-side block list: blocker key -> blocked key -> blocked display name. Persisted as SocialPendingBlocks rows.
+	blocks map[string]map[string]string
+	// replyTo is who /r answers for each character: the display name of the last player that whispered it.
+	replyTo map[string]string
+	// offlineAt records when a party member went offline; members offline longer than partyReconnectGrace leave their party.
+	offlineAt map[string]time.Time
+	// readyChecks holds the running party ready check per party leader key.
+	readyChecks map[string]*partyReadyCheck
+
+	// The role-based group finder (lfg.go).
+	roleQueue      []*roleEntry
+	proposals      map[uint32]*roleProposal
+	proposalOf     map[string]uint32
+	nextProposalID uint32
+	roleLockouts   map[string]time.Time
+	roleWaits      [3][]time.Duration
+	roleGroups     map[string]*roleGroup
+	roleGroupOf    map[string]string
+	roleStepAt     time.Time
 }
 
 func newSocialHub() *SocialHub {
@@ -230,7 +259,17 @@ func newSocialHub() *SocialHub {
 		auctions:      make(map[uint32]*progression.AuctionListing),
 		nextAuctionID: 1,
 		vendorSold:    make(map[int]int),
-		ranks:         make(map[string][progression.BoardCount]uint16),
+		ranks:         make(map[string][progression.AllBoardCount]uint16),
+		guildRanks:    make(map[string]uint16),
+		blocks:        make(map[string]map[string]string),
+		replyTo:       make(map[string]string),
+		offlineAt:     make(map[string]time.Time),
+		readyChecks:   make(map[string]*partyReadyCheck),
+		proposals:     make(map[uint32]*roleProposal),
+		proposalOf:    make(map[string]uint32),
+		roleLockouts:  make(map[string]time.Time),
+		roleGroups:    make(map[string]*roleGroup),
+		roleGroupOf:   make(map[string]string),
 		matches:       make(map[uint32]*pvpMatch),
 		matchOf:       make(map[string]uint32),
 		nextMatchID:   1,
@@ -666,16 +705,39 @@ func (s *SocialHub) applyPendingLocked(p progression.SocialPending) {
 		if _, taken := s.partyOf[p.Target]; taken {
 			return
 		}
-		party := &progression.PartyRegistryRecord{Leader: rec.Leader}
+		party := &progression.PartyRegistryRecord{Leader: rec.Leader, Raid: rec.Raid}
 		s.parties[p.Target] = party
 		s.partyOf[p.Target] = p.Target
+		// Nobody is online right after a load: every member gets the reconnect grace from now, and the party sweep drops whoever does not come back in time.
+		now := s.clock()
+		if _, online := s.online[p.Target]; !online {
+			s.offlineAt[p.Target] = now
+		}
 		for _, m := range rec.Members {
 			mk := progression.CanonicalName(m.Name)
-			if _, taken := s.partyOf[mk]; mk == "" || taken {
+			if _, taken := s.partyOf[mk]; mk == "" || taken || len(party.Members) >= partyCap(party.Raid)-1 {
 				continue
 			}
 			party.Members = append(party.Members, m)
 			s.partyOf[mk] = p.Target
+			if _, online := s.online[mk]; !online {
+				s.offlineAt[mk] = now
+			}
+		}
+	case progression.SocialPendingBlocks:
+		var names []string
+		if json.Unmarshal(p.Payload, &names) != nil || p.Target == "" {
+			return
+		}
+		set := s.blocks[p.Target]
+		if set == nil {
+			set = make(map[string]string, len(names))
+			s.blocks[p.Target] = set
+		}
+		for _, n := range names {
+			if k := progression.CanonicalName(n); k != "" && len(set) < maxBlocked {
+				set[k] = n
+			}
 		}
 	case progression.SocialPendingHubState:
 		if p.Target != hubStateVendor {
@@ -801,6 +863,13 @@ func (s *SocialHub) SetOnline(w *World, peer netplay.PeerID, pres Presence, scor
 	// A character created since its name was cached as unknown (or forgotten) exists now.
 	delete(s.missing, key)
 	delete(s.forgotten, key)
+	if _, away := s.offlineAt[key]; away {
+		// Back within the reconnect grace: the party kept the slot.
+		delete(s.offlineAt, key)
+		if lk, in := s.partyOf[key]; in {
+			s.bumpPartyLocked(lk)
+		}
+	}
 	if !was || prev.world != w || prev.Zone != pres.Zone || prev.Level != pres.Level || prev.Class != pres.Class {
 		s.bumpFriendsAndGuildLocked(key)
 	}
@@ -815,6 +884,11 @@ func (s *SocialHub) SetOffline(w *World, name string) {
 		delete(s.online, key)
 		s.removeFromQueuesLocked(key)
 		s.bumpFriendsAndGuildLocked(key)
+		if lk, in := s.partyOf[key]; in {
+			// The party keeps the member's slot for partyReconnectGrace (stepPartiesLocked drops it afterwards).
+			s.offlineAt[key] = s.clock()
+			s.bumpPartyLocked(lk)
+		}
 		// Chat lines that arrived after the World's last drain wait for the next login, across a restart too.
 		if q := s.inbox[key]; len(q) > 0 {
 			s.inboxStored[key] = true
@@ -978,15 +1052,44 @@ func (s *SocialHub) TakeChats(name string) []protocol.ChatMessage {
 
 // Whisper delivers a private message from one online character to another, anywhere on the server.
 func (s *SocialHub) Whisper(from, to, text string) (string, error) {
-	tk := progression.CanonicalName(to)
+	fk, tk := progression.CanonicalName(from), progression.CanonicalName(to)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := s.online[tk]
 	if !ok {
 		return "", errNotOnline
 	}
-	s.pushChatLocked(tk, protocol.ChatMessage{Sender: from + " 悄悄地说", Text: text})
+	if s.blockedEitherLocked(fk, tk) {
+		return "", errBlocked
+	}
+	s.pushChatLocked(tk, protocol.ChatMessage{Sender: from, Text: progression.MaskChat(text), Channel: protocol.ChatChannelWhisper, Target: e.Name})
+	s.replyTo[tk] = from
+	s.bumpLocked(tk)
 	return e.Name, nil
+}
+
+// CheckWhisper validates a whisper from one character to another before it is routed: the target must be online and neither may have blocked the other. On success it records from as the target's /r reply target and returns the target's display name.
+func (s *SocialHub) CheckWhisper(from, to string) (string, error) {
+	fk, tk := progression.CanonicalName(from), progression.CanonicalName(to)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.online[tk]
+	if !ok {
+		return "", errNotOnline
+	}
+	if s.blockedEitherLocked(fk, tk) {
+		return "", errBlocked
+	}
+	s.replyTo[tk] = from
+	s.bumpLocked(tk)
+	return e.Name, nil
+}
+
+// ReplyTarget returns who name's /r answers (the last player that whispered it), or "".
+func (s *SocialHub) ReplyTarget(name string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.replyTo[progression.CanonicalName(name)]
 }
 
 // GuildChat sends text to every online member of from's guild, from included. It returns the number of members reached.
@@ -998,11 +1101,13 @@ func (s *SocialHub) GuildChat(from, text string) (int, error) {
 	if g == nil {
 		return 0, errNotInGuild
 	}
+	text = progression.MaskChat(text)
 	n := 0
 	for _, m := range g.Members {
 		mk := progression.CanonicalName(m.Name)
 		if _, ok := s.online[mk]; ok {
-			s.pushChatLocked(mk, protocol.ChatMessage{Sender: "[公会] " + from, Text: text})
+			// ChatTagGuild labels the line as guild chat; older clients show it as a say line from the sender.
+			s.pushChatLocked(mk, protocol.ChatMessage{Sender: from, Text: text, Target: ChatTagGuild})
 			n++
 		}
 	}
@@ -1037,12 +1142,19 @@ func (s *SocialHub) saveGuildLocked(g *progression.GuildRecord) {
 
 // RegisterGuild registers a new guild founded by founder (charge runs under the hub lock and must only touch the founder's own profile). Guild names are unique server-wide.
 func (s *SocialHub) RegisterGuild(founder, name, tag string, charge func() error) (progression.GuildRecord, error) {
-	name, tag, err := progression.SanitizeGuildName(name, tag)
+	name, err := progression.ValidateGuildName(name)
 	if err != nil {
+		return progression.GuildRecord{}, err
+	}
+	if tag, err = progression.ValidateGuildTag(tag, name); err != nil {
+		return progression.GuildRecord{}, err
+	}
+	if _, _, err := progression.SanitizeGuildName(name, tag); err != nil {
 		return progression.GuildRecord{}, err
 	}
 	fk := progression.CanonicalName(founder)
 	gk := progression.CanonicalName(name)
+	nameKey := progression.NameKey(name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.memberOf[fk] != "" {
@@ -1050,6 +1162,12 @@ func (s *SocialHub) RegisterGuild(founder, name, tag string, charge func() error
 	}
 	if _, taken := s.guilds[gk]; taken {
 		return progression.GuildRecord{}, fmt.Errorf("公会名「%s」已被使用", name)
+	}
+	for _, g := range s.guilds {
+		// Names that differ only by case or look-alike characters are the same guild name.
+		if progression.NameKey(g.Name) == nameKey {
+			return progression.GuildRecord{}, fmt.Errorf("公会名「%s」与已有公会「%s」过于相似", name, g.Name)
+		}
 	}
 	if charge != nil {
 		if err := charge(); err != nil {
@@ -1163,8 +1281,11 @@ func (s *SocialHub) InviteToGuild(inviter, target string) (string, error) {
 	if g == nil {
 		return "", errNotInGuild
 	}
-	if r := g.Members[g.Member(ik)].Rank; r < progression.GuildRankOfficer {
+	if !g.Can(ik, progression.GuildPermInvite) {
 		return "", errGuildRank
+	}
+	if s.blockedEitherLocked(ik, tk) {
+		return "", errBlocked
 	}
 	if s.memberOf[tk] != "" {
 		return "", fmt.Errorf("%s 已在公会中", display)
@@ -1223,7 +1344,10 @@ func (s *SocialHub) RespondGuildInvite(name string, idx int, accept bool) (progr
 	return g.Clone(), nil
 }
 
-// LeaveGuild removes character name from its guild. A leaving leader hands the guild to the highest-ranked longest-serving member; the last member leaving disbands it.
+// errLeaderMustTransfer refuses a leader's leave: the leader first hands leadership over (TransferGuildLeader) or disbands the guild (DisbandGuild).
+var errLeaderMustTransfer = errors.New("会长不能直接退出公会，请先转让会长职位或解散公会")
+
+// LeaveGuild removes character name from its guild. The leader cannot leave: it must transfer leadership or disband the guild first.
 func (s *SocialHub) LeaveGuild(name string) (string, error) {
 	key := progression.CanonicalName(name)
 	s.mu.Lock()
@@ -1232,8 +1356,196 @@ func (s *SocialHub) LeaveGuild(name string) (string, error) {
 	if g == nil {
 		return "", errNotInGuild
 	}
+	if rank, _ := g.MemberRank(key); rank == progression.GuildRankLeader {
+		if len(g.Members) > 1 {
+			return "", errLeaderMustTransfer
+		}
+		// The last member leaving disbands the guild, so the bank must be empty first, as for /guild disband.
+		if g.BankGold > 0 || len(g.Bank) > 0 {
+			return "", fmt.Errorf("请先取出公会银行中的金币和物品再解散公会")
+		}
+	}
 	s.removeMemberLocked(g, key)
 	return g.Name, nil
+}
+
+// guildOfLocked returns actor's guild and rank.
+func (s *SocialHub) guildOfLocked(actorKey string) (*progression.GuildRecord, uint8, error) {
+	g := s.guilds[s.memberOf[actorKey]]
+	if g == nil {
+		return nil, 0, errNotInGuild
+	}
+	rank, ok := g.MemberRank(actorKey)
+	if !ok {
+		return nil, 0, errNotInGuild
+	}
+	return g, rank, nil
+}
+
+// notifyGuildLocked sends a system line to every online member of g.
+func (s *SocialHub) notifyGuildLocked(g *progression.GuildRecord, text string) {
+	for _, m := range g.Members {
+		mk := progression.CanonicalName(m.Name)
+		if _, ok := s.online[mk]; ok {
+			s.pushChatLocked(mk, protocol.ChatMessage{Sender: "公会", Text: text, System: true})
+		}
+	}
+}
+
+// TransferGuildLeader hands actor's guild leadership to the member named target; actor becomes an officer. Only the leader may.
+func (s *SocialHub) TransferGuildLeader(actor, target string) (string, error) {
+	ak, tk := progression.CanonicalName(actor), progression.CanonicalName(target)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, rank, err := s.guildOfLocked(ak)
+	if err != nil {
+		return "", err
+	}
+	if rank != progression.GuildRankLeader {
+		return "", errGuildRank
+	}
+	ti := g.Member(tk)
+	if ti < 0 || tk == ak {
+		return "", fmt.Errorf("「%s」不是本公会的其他成员", target)
+	}
+	g.Members[ti].Rank = progression.GuildRankLeader
+	g.Members[g.Member(ak)].Rank = progression.GuildRankOfficer
+	s.saveGuildLocked(g)
+	s.notifyGuildLocked(g, fmt.Sprintf("%s 将会长职位转让给了 %s", actor, g.Members[ti].Name))
+	return g.Members[ti].Name, nil
+}
+
+// DisbandGuild dissolves actor's guild (leader only). The guild bank must be emptied first so no gold or item is lost.
+func (s *SocialHub) DisbandGuild(actor string) (string, error) {
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, rank, err := s.guildOfLocked(ak)
+	if err != nil {
+		return "", err
+	}
+	if rank != progression.GuildRankLeader {
+		return "", errGuildRank
+	}
+	if g.BankGold > 0 || len(g.Bank) > 0 {
+		return "", fmt.Errorf("请先取出公会银行中的金币和物品再解散公会")
+	}
+	name := g.Name
+	s.notifyGuildLocked(g, fmt.Sprintf("公会「%s」已被会长 %s 解散", name, actor))
+	for len(g.Members) > 0 {
+		// The leader goes last, so removeMemberLocked never promotes anyone and the final removal deletes the guild.
+		last := len(g.Members) - 1
+		if g.Members[last].Rank == progression.GuildRankLeader && last > 0 {
+			g.Members[0], g.Members[last] = g.Members[last], g.Members[0]
+		}
+		s.removeMemberLocked(g, progression.CanonicalName(g.Members[len(g.Members)-1].Name))
+	}
+	return name, nil
+}
+
+// SetGuildRankPerm configures what rank may do in actor's guild (leader only): permission flags and the daily bank withdraw limits.
+func (s *SocialHub) SetGuildRankPerm(actor string, rank uint8, perm progression.GuildRankPerm) error {
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, myRank, err := s.guildOfLocked(ak)
+	if err != nil {
+		return err
+	}
+	if myRank != progression.GuildRankLeader {
+		return errGuildRank
+	}
+	if err := g.SetRankPerm(rank, perm); err != nil {
+		return err
+	}
+	s.saveGuildLocked(g)
+	return nil
+}
+
+// GuildBankDepositGold moves amount gold from actor into its guild bank; charge (run under the hub lock, touching only actor's own profile) takes the gold and fails when actor cannot pay.
+func (s *SocialHub) GuildBankDepositGold(actor string, amount uint32, charge func() error) error {
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, _, err := s.guildOfLocked(ak)
+	if err != nil {
+		return err
+	}
+	if amount == 0 || uint64(g.BankGold)+uint64(amount) > progression.GuildBankMaxGold {
+		return progression.ErrGuildBankFull
+	}
+	if err := charge(); err != nil {
+		return err
+	}
+	if err := g.DepositGold(actor, amount, s.clock()); err != nil {
+		return err
+	}
+	s.saveGuildLocked(g)
+	return nil
+}
+
+// GuildBankWithdrawGold moves amount gold from actor's guild bank to actor, within its rank's daily limit; credit (under the hub lock, actor's own profile only) pays it out and may refuse (for example at the gold cap) before anything leaves the bank.
+func (s *SocialHub) GuildBankWithdrawGold(actor string, amount uint32, credit func() error) error {
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, _, err := s.guildOfLocked(ak)
+	if err != nil {
+		return err
+	}
+	trial := g.Clone()
+	if err := trial.WithdrawGold(actor, amount, s.clock()); err != nil {
+		return err
+	}
+	if err := credit(); err != nil {
+		return err
+	}
+	*g = trial
+	s.saveGuildLocked(g)
+	return nil
+}
+
+// GuildBankDepositItem stores count of itemID that take (under the hub lock, actor's own profile only) removes from actor's bag.
+func (s *SocialHub) GuildBankDepositItem(actor string, take func() (string, int, error), giveBack func(string, int)) (string, int, error) {
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, _, err := s.guildOfLocked(ak)
+	if err != nil {
+		return "", 0, err
+	}
+	itemID, n, err := take()
+	if err != nil {
+		return "", 0, err
+	}
+	if err := g.DepositItem(actor, itemID, n, s.clock()); err != nil {
+		giveBack(itemID, n)
+		return "", 0, err
+	}
+	s.saveGuildLocked(g)
+	return itemID, n, nil
+}
+
+// GuildBankWithdrawItem takes count items from guild bank slot for actor within its rank's daily item limit; give (actor's own profile only) puts them in the bag and may refuse (bag full) before anything leaves the bank.
+func (s *SocialHub) GuildBankWithdrawItem(actor string, slot, count int, give func(itemID string, n int) error) (string, int, error) {
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g, _, err := s.guildOfLocked(ak)
+	if err != nil {
+		return "", 0, err
+	}
+	trial := g.Clone()
+	itemID, n, err := trial.WithdrawItem(actor, slot, count, s.clock())
+	if err != nil {
+		return "", 0, err
+	}
+	if err := give(itemID, n); err != nil {
+		return "", 0, err
+	}
+	*g = trial
+	s.saveGuildLocked(g)
+	return itemID, n, nil
 }
 
 // ForgetCharacter removes every trace of the deleted character name from the shared registries and persists the result: it leaves its guild (a leader hands the guild to the highest-ranked longest-serving member, the last member disbands it), its friendships, friend requests and gifts in both directions are deleted, its pending guild and party invites (received and sent), undelivered chat lines and queued party joins are dropped, it leaves the PvP and LFG queues, and it disappears from the presence cache and the leaderboards. Undelivered Auction House letters to it are left to the letter pump, which reports and drops letters for characters that no longer exist.
@@ -1289,6 +1601,18 @@ func (s *SocialHub) ForgetCharacter(name string) {
 	delete(s.transfers, key)
 	delete(s.known, key)
 	delete(s.ranks, key)
+	delete(s.replyTo, key)
+	delete(s.offlineAt, key)
+	if _, ok := s.blocks[key]; ok {
+		delete(s.blocks, key)
+		s.savePendingLocked(progression.SocialPendingBlocks, key, nil, 0)
+	}
+	for _, blocker := range slices.Sorted(maps.Keys(s.blocks)) {
+		if _, ok := s.blocks[blocker][key]; ok {
+			delete(s.blocks[blocker], key)
+			s.saveBlocksLocked(blocker)
+		}
+	}
 	for b := range s.boards {
 		s.boards[b] = slices.DeleteFunc(slices.Clone(s.boards[b]), func(r LeaderRow) bool { return progression.CanonicalName(r.Name) == key })
 	}
@@ -1354,7 +1678,7 @@ func (s *SocialHub) KickGuildMember(actor string, idx int) (string, error) {
 	}
 	me := g.Members[g.Member(ak)]
 	target := g.Members[idx]
-	if me.Rank < progression.GuildRankOfficer || target.Rank >= me.Rank {
+	if !g.RankPerm(me.Rank).Has(progression.GuildPermKick) || target.Rank >= me.Rank {
 		return "", errGuildRank
 	}
 	tk := progression.CanonicalName(target.Name)
@@ -1380,7 +1704,11 @@ func (s *SocialHub) SetGuildMemberRank(actor string, idx int, up bool) (string, 
 	meIdx := g.Member(ak)
 	me := g.Members[meIdx]
 	t := &g.Members[idx]
-	if me.Rank < progression.GuildRankOfficer || t.Rank >= me.Rank || idx == meIdx {
+	if !g.RankPerm(me.Rank).Has(progression.GuildPermPromote) || t.Rank >= me.Rank || idx == meIdx {
+		return "", 0, errGuildRank
+	}
+	if up && me.Rank != progression.GuildRankLeader && t.Rank+1 >= me.Rank {
+		// Only the leader can raise someone to the actor's own rank.
 		return "", 0, errGuildRank
 	}
 	switch {
@@ -1417,10 +1745,10 @@ func (s *SocialHub) SetGuildNotice(actor, notice string) error {
 	if g == nil {
 		return errNotInGuild
 	}
-	if g.Members[g.Member(ak)].Rank < progression.GuildRankOfficer {
+	if !g.Can(ak, progression.GuildPermEditMOTD) {
 		return errGuildRank
 	}
-	g.Notice = notice
+	g.Notice = progression.MaskChat(notice)
 	s.saveGuildLocked(g)
 	return nil
 }
@@ -1501,6 +1829,9 @@ func (s *SocialHub) RequestFriend(from, to, message string) (string, bool, error
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.blockedEitherLocked(fk, tk) {
+		return "", false, errBlocked
+	}
 	if l, ok := s.links[linkKey(fk, tk)]; ok {
 		if l.Accepted {
 			return display, false, fmt.Errorf("%s 已是你的好友", display)
@@ -1528,7 +1859,7 @@ func (s *SocialHub) RequestFriend(from, to, message string) (string, bool, error
 	if r := []rune(strings.TrimSpace(message)); len(r) > 40 {
 		message = string(r[:40])
 	}
-	l := progression.FriendLink{From: from, To: display, Message: strings.TrimSpace(message), CreatedAt: s.clock().Unix()}
+	l := progression.FriendLink{From: from, To: display, Message: progression.MaskChat(strings.TrimSpace(message)), CreatedAt: s.clock().Unix()}
 	s.links[linkKey(fk, tk)] = l
 	s.saveLinkLocked(linkKey(fk, tk))
 	s.bumpLocked(fk, tk)
@@ -1700,6 +2031,122 @@ func (s *SocialHub) ClaimGift(name, from string) error {
 	}
 	s.bumpLocked(tk)
 	return nil
+}
+
+// ---- block list ----
+
+// maxBlocked caps one character's block list.
+const maxBlocked = 100
+
+// errBlocked refuses an interaction one of the two characters blocked. It does not say who blocked whom.
+var errBlocked = errors.New("对方拒绝与你互动（屏蔽中）")
+
+// saveBlocksLocked persists blocker's block list (deleting the row when it is empty).
+func (s *SocialHub) saveBlocksLocked(blocker string) {
+	set := s.blocks[blocker]
+	if len(set) == 0 {
+		delete(s.blocks, blocker)
+		s.savePendingLocked(progression.SocialPendingBlocks, blocker, nil, 0)
+		return
+	}
+	names := make([]string, 0, len(set))
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		names = append(names, set[k])
+	}
+	s.savePendingLocked(progression.SocialPendingBlocks, blocker, names, s.clock().Unix())
+}
+
+// Block adds target to name's server-side block list. A blocked character can no longer whisper name, invite it to a party or guild, send it friend requests, trade, duel or mail with it, and the same holds the other way round. Blocking also drops pending friend requests and party invites between the two.
+func (s *SocialHub) Block(name, target string) (string, error) {
+	display, err := s.characterExists(name, target)
+	if err != nil {
+		return "", err
+	}
+	bk, tk := progression.CanonicalName(name), progression.CanonicalName(display)
+	if bk == tk {
+		return "", fmt.Errorf("不能屏蔽自己")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	set := s.blocks[bk]
+	if _, ok := set[tk]; ok {
+		return display, fmt.Errorf("%s 已在屏蔽列表中", display)
+	}
+	if len(set) >= maxBlocked {
+		return "", fmt.Errorf("屏蔽列表已满（%d）", maxBlocked)
+	}
+	if set == nil {
+		set = make(map[string]string)
+		s.blocks[bk] = set
+	}
+	set[tk] = display
+	s.saveBlocksLocked(bk)
+	// Pending friend requests between the two are dropped; an existing friendship stays listed (marked blocked) until either side removes it.
+	for _, k := range [][2]string{linkKey(bk, tk), linkKey(tk, bk)} {
+		if l, ok := s.links[k]; ok && !l.Accepted {
+			delete(s.links, k)
+			from, to := l.From, l.To
+			s.persist("delete friend link", func(st progression.SocialStore) error { return st.DeleteFriendLink(from, to) })
+		}
+	}
+	if s.partyInvites[bk] == tk {
+		s.dropPartyInviteLocked(bk)
+	}
+	if s.partyInvites[tk] == bk {
+		s.dropPartyInviteLocked(tk)
+	}
+	s.bumpLocked(bk, tk)
+	return display, nil
+}
+
+// Unblock removes target from name's block list.
+func (s *SocialHub) Unblock(name, target string) error {
+	bk, tk := progression.CanonicalName(name), progression.CanonicalName(target)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.blocks[bk][tk]; !ok {
+		return fmt.Errorf("%s 不在屏蔽列表中", target)
+	}
+	delete(s.blocks[bk], tk)
+	s.saveBlocksLocked(bk)
+	s.bumpLocked(bk, tk)
+	return nil
+}
+
+// IsBlocked reports whether blocker has blocked other.
+func (s *SocialHub) IsBlocked(blocker, other string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.blocks[progression.CanonicalName(blocker)][progression.CanonicalName(other)]
+	return ok
+}
+
+// blockedEitherLocked reports whether canonical a blocked b or b blocked a.
+func (s *SocialHub) blockedEitherLocked(a, b string) bool {
+	if _, ok := s.blocks[a][b]; ok {
+		return true
+	}
+	_, ok := s.blocks[b][a]
+	return ok
+}
+
+// Blocked reports whether a and b may not interact because either blocked the other.
+func (s *SocialHub) Blocked(a, b string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.blockedEitherLocked(progression.CanonicalName(a), progression.CanonicalName(b))
+}
+
+// BlockList returns the display names name has blocked, sorted.
+func (s *SocialHub) BlockList(name string) []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	set := s.blocks[progression.CanonicalName(name)]
+	out := make([]string, 0, len(set))
+	for _, k := range slices.Sorted(maps.Keys(set)) {
+		out = append(out, set[k])
+	}
+	return out
 }
 
 // ---- auction house ----
@@ -2097,38 +2544,160 @@ func (s *SocialHub) refreshLeaderboards(store progression.Store) {
 	for key, e := range s.online {
 		s.known[key] = knownCharacter{Name: e.Name, Class: e.Class, Level: e.Level, Scores: e.scores}
 	}
-	keys := slices.Sorted(maps.Keys(s.known))
-	clear(s.ranks)
-	for b := range progression.BoardCount {
-		order := slices.Clone(keys)
-		sort.SliceStable(order, func(i, j int) bool {
-			return s.known[order[i]].Scores.Score(b) > s.known[order[j]].Scores.Score(b)
-		})
-		rows := make([]LeaderRow, 0, min(len(order), leaderboardRows))
-		for i, k := range order {
-			c := s.known[k]
-			r := s.ranks[k]
-			r[b] = uint16(min(i+1, 65535))
-			s.ranks[k] = r
-			if len(rows) < leaderboardRows {
-				rows = append(rows, LeaderRow{Name: c.Name, Class: c.Class, Score: c.Scores.Score(b)})
-			}
-		}
-		s.boards[b] = rows
-	}
+	s.rankBoardsLocked()
 	s.refreshSerial++
 }
 
-// Leaderboards returns the cached boards and character name's rank on each (0 = unranked).
+// boardEntry is one candidate row while ranking a board: higher sort ranks first, and equal sort values tie.
+type boardEntry struct {
+	key   string // canonical character or guild key, the final tie-break
+	name  string
+	class uint8
+	score uint32
+	sort  uint64
+}
+
+// rankEntries orders entries (best first; ties by key), assigns competition ranks (1, 2, 2, 4) and returns the top leaderboardRows rows plus every entry's rank.
+func rankEntries(entries []boardEntry) ([]LeaderRow, map[string]uint16) {
+	slices.SortFunc(entries, func(a, b boardEntry) int {
+		switch {
+		case a.sort > b.sort:
+			return -1
+		case a.sort < b.sort:
+			return 1
+		}
+		return strings.Compare(a.key, b.key)
+	})
+	rows := make([]LeaderRow, 0, min(len(entries), leaderboardRows))
+	ranks := make(map[string]uint16, len(entries))
+	rank := 0
+	for i, e := range entries {
+		if i == 0 || e.sort != entries[i-1].sort {
+			rank = i + 1
+		}
+		r := uint16(min(rank, 65535))
+		ranks[e.key] = r
+		if len(rows) < leaderboardRows {
+			rows = append(rows, LeaderRow{Rank: r, Name: e.name, Class: e.class, Score: e.score})
+		}
+	}
+	return rows, ranks
+}
+
+// rankBoardsLocked recomputes every board from s.known (characters) and s.guilds.
+func (s *SocialHub) rankBoardsLocked() {
+	clear(s.ranks)
+	for b := range progression.AllBoardCount {
+		var entries []boardEntry
+		switch {
+		case b < progression.BoardCount:
+			for k, c := range s.known {
+				sc := c.Scores.Score(b)
+				entries = append(entries, boardEntry{key: k, name: c.Name, class: c.Class, score: sc, sort: uint64(sc)})
+			}
+		case b == progression.BoardGuildLevel:
+			for gk, g := range s.guilds {
+				// Guilds of equal level are ordered by the experience toward their next level; equal level and experience tie.
+				lv := max(1, g.Level)
+				entries = append(entries, boardEntry{key: gk, name: g.Name, class: uint8(min(len(g.Members), 255)), score: uint32(lv), sort: uint64(lv)<<32 | uint64(g.XP)})
+			}
+		default:
+			i := b - progression.BoardMythicTime0
+			if i >= len(s.dungeonIDs) {
+				break
+			}
+			id := s.dungeonIDs[i]
+			for k, c := range s.known {
+				sec, ok := c.Scores.MythicSec(id)
+				if !ok {
+					continue
+				}
+				// Faster is better: invert the time so the shared descending order applies.
+				entries = append(entries, boardEntry{key: k, name: c.Name, class: c.Class, score: sec, sort: uint64(math.MaxUint32 - sec)})
+			}
+		}
+		rows, ranks := rankEntries(entries)
+		s.boards[b] = rows
+		s.boardTotals[b] = len(entries)
+		if b == progression.BoardGuildLevel {
+			s.guildRanks = ranks
+			continue
+		}
+		for k, r := range ranks {
+			cur := s.ranks[k]
+			cur[b] = r
+			s.ranks[k] = cur
+		}
+	}
+}
+
+// SetDungeons records the encounter IDs and display names of the five-player dungeons, which get one fastest Mythic Ascent clear board each and are the role finder's dungeons. Only the first call has an effect.
+func (s *SocialHub) SetDungeons(ids, names []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.dungeonIDs) > 0 {
+		return
+	}
+	s.dungeonIDs = slices.Clone(ids[:min(len(ids), progression.AllBoardCount-progression.BoardMythicTime0)])
+	s.dungeonNames = slices.Clone(names[:min(len(names), len(s.dungeonIDs))])
+}
+
+// Leaderboards returns the cached legacy character boards and character name's rank on each (0 = unranked).
 func (s *SocialHub) Leaderboards(name string) ([progression.BoardCount][]LeaderRow, [progression.BoardCount]uint16) {
 	key := progression.CanonicalName(name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var out [progression.BoardCount][]LeaderRow
+	var ranks [progression.BoardCount]uint16
+	all := s.ranks[key]
 	for b := range out {
 		out[b] = slices.Clone(s.boards[b])
+		ranks[b] = all[b]
 	}
-	return out, s.ranks[key]
+	return out, ranks
+}
+
+// BoardPage is one page of a leaderboard with the viewer's own standing.
+type BoardPage struct {
+	Board    int
+	Page     int
+	Total    int
+	OwnRank  uint16
+	OwnScore uint32
+	Rows     []LeaderRow
+	Age      time.Duration
+}
+
+// LeaderboardPage returns page (of protocol.MaxBoardPageRows rows) of board for character name: its own rank and score, or on the guild board its guild's.
+func (s *SocialHub) LeaderboardPage(name string, board, page int) BoardPage {
+	key := progression.CanonicalName(name)
+	board = min(max(board, 0), progression.AllBoardCount-1)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	rows := s.boards[board]
+	pages := max(1, (len(rows)+protocol.MaxBoardPageRows-1)/protocol.MaxBoardPageRows)
+	page = min(max(page, 0), pages-1)
+	out := BoardPage{Board: board, Page: page, Total: s.boardTotals[board]}
+	if !s.lastRefresh.IsZero() {
+		out.Age = s.clock().Sub(s.lastRefresh)
+	}
+	lo := page * protocol.MaxBoardPageRows
+	out.Rows = slices.Clone(rows[min(lo, len(rows)):min(lo+protocol.MaxBoardPageRows, len(rows))])
+	if board == progression.BoardGuildLevel {
+		if g := s.guilds[s.memberOf[key]]; g != nil {
+			out.OwnRank, out.OwnScore = s.guildRanks[g.Key()], uint32(max(1, g.Level))
+		}
+		return out
+	}
+	out.OwnRank = s.ranks[key][board]
+	if c, ok := s.known[key]; ok {
+		if board < progression.BoardCount {
+			out.OwnScore = c.Scores.Score(board)
+		} else if i := board - progression.BoardMythicTime0; i < len(s.dungeonIDs) {
+			out.OwnScore, _ = c.Scores.MythicSec(s.dungeonIDs[i])
+		}
+	}
+	return out
 }
 
 // ---- room transfers ----
@@ -2165,6 +2734,7 @@ func (s *SocialHub) removeFromQueuesLocked(key string) {
 		s.pvpQueues[k] = slices.DeleteFunc(s.pvpQueues[k], func(e pvpQueueEntry) bool { return e.key == key })
 	}
 	s.removeLFGLocked(key)
+	s.removeRoleLocked(key)
 }
 
 // ---- PvP queues ----
@@ -2662,6 +3232,15 @@ func (s *SocialHub) InviteToParty(from, to string) (string, error) {
 	if !ok {
 		return "", fmt.Errorf("「%s」不在线或不存在，只能邀请在线的真实玩家", to)
 	}
+	if s.blockedEitherLocked(fk, tk) {
+		return "", errBlocked
+	}
+	if lk, in := s.partyOf[fk]; in && lk != fk {
+		return "", fmt.Errorf("只有队长可以邀请队员")
+	}
+	if party := s.parties[fk]; party != nil && len(party.Members) >= partyCap(party.Raid)-1 {
+		return "", fmt.Errorf("队伍已满（%d 人）", partyCap(party.Raid))
+	}
 	s.partyInvites[tk] = fk
 	now := s.clock().Unix()
 	s.partyInviteAt[tk] = now
@@ -2700,7 +3279,13 @@ func (s *SocialHub) RespondPartyInvite(name string, class uint8, level uint16, a
 	if lk, in := s.partyOf[ik]; in && lk != ik {
 		return "", fmt.Errorf("%s 已加入其他队伍，邀请已失效", inviter.Name)
 	}
+	if s.blockedEitherLocked(ik, key) {
+		return "", errBlocked
+	}
 	party := s.parties[ik]
+	if party != nil && len(party.Members) >= partyCap(party.Raid)-1 {
+		return "", fmt.Errorf("%s 的队伍已满（%d 人）", inviter.Name, partyCap(party.Raid))
+	}
 	if party == nil {
 		party = &progression.PartyRegistryRecord{Leader: inviter.Name}
 		s.parties[ik] = party
@@ -2767,7 +3352,7 @@ func (s *SocialHub) savePartyLocked(leaderKey string) {
 		s.savePendingLocked(progression.SocialPendingParty, leaderKey, nil, 0)
 		return
 	}
-	rec := progression.PartyRegistryRecord{Leader: party.Leader, Members: slices.Clone(party.Members)}
+	rec := progression.PartyRegistryRecord{Leader: party.Leader, Raid: party.Raid, Members: slices.Clone(party.Members)}
 	s.savePendingLocked(progression.SocialPendingParty, leaderKey, rec, s.clock().Unix())
 }
 
@@ -2815,15 +3400,33 @@ func (s *SocialHub) PartyMates(name string) []progression.PartyMemberRecord {
 	var out []progression.PartyMemberRecord
 	if lk != key {
 		pres := s.presenceLocked(lk, party.Leader)
-		out = append(out, progression.PartyMemberRecord{Name: party.Leader, Class: pres.Class, Level: max(1, pres.Level), Human: true})
+		out = append(out, progression.PartyMemberRecord{Name: party.Leader, Class: pres.Class, Level: max(1, pres.Level), Human: true, Ready: s.readyFlagLocked(lk, lk)})
 	}
 	for _, m := range party.Members {
-		if progression.CanonicalName(m.Name) == key {
+		mk := progression.CanonicalName(m.Name)
+		if mk == key {
 			continue
 		}
-		out = append(out, progression.PartyMemberRecord{Name: m.Name, Class: m.Class, Level: max(1, m.Level), Human: true})
+		out = append(out, progression.PartyMemberRecord{Name: m.Name, Class: m.Class, Level: max(1, m.Level), Human: true, Ready: s.readyFlagLocked(lk, mk)})
 	}
 	return out
+}
+
+// readyFlagLocked is the profile Ready flag of member mk of the party led by lk: false while a running ready check has no yes from it, true otherwise.
+func (s *SocialHub) readyFlagLocked(lk, mk string) bool {
+	rc := s.readyChecks[lk]
+	if rc == nil {
+		return true
+	}
+	return rc.answers[mk] == protocol.ReadyYes
+}
+
+// PartyIsRaid reports whether name's registered party is a 10-player raid group.
+func (s *SocialHub) PartyIsRaid(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, ok := s.partyOf[progression.CanonicalName(name)]
+	return ok && s.parties[lk] != nil && s.parties[lk].Raid
 }
 
 // removeFromPartyLocked takes key out of its registered party; a leaving leader disbands the party. It returns the leader key of the party key was in ("" when none).
@@ -2835,14 +3438,17 @@ func (s *SocialHub) removeFromPartyLocked(key, reason string) string {
 	party := s.parties[lk]
 	s.bumpPartyLocked(lk)
 	s.bumpLocked(key)
+	delete(s.offlineAt, key)
 	if party == nil {
 		delete(s.partyOf, key)
 		return lk
 	}
 	if lk == key {
+		delete(s.readyChecks, lk)
 		for _, m := range party.Members {
 			mk := progression.CanonicalName(m.Name)
 			delete(s.partyOf, mk)
+			delete(s.offlineAt, mk)
 			if reason != "" {
 				s.pushChatLocked(mk, protocol.ChatMessage{Sender: "组队", Text: reason, System: true})
 			}
@@ -2854,9 +3460,14 @@ func (s *SocialHub) removeFromPartyLocked(key, reason string) string {
 	}
 	delete(s.partyOf, key)
 	party.Members = slices.DeleteFunc(party.Members, func(m progression.PartyRegistryMember) bool { return progression.CanonicalName(m.Name) == key })
+	if rc := s.readyChecks[lk]; rc != nil {
+		delete(rc.answers, key)
+	}
 	if len(party.Members) == 0 {
 		delete(s.partyOf, lk)
 		delete(s.parties, lk)
+		delete(s.readyChecks, lk)
+		delete(s.offlineAt, lk)
 	}
 	s.savePartyLocked(lk)
 	return lk
@@ -2899,4 +3510,308 @@ func (s *SocialHub) PartyJoinFailed(leader, joiner, reason string) {
 	delete(s.transfers, jk)
 	s.pushChatLocked(jk, protocol.ChatMessage{Sender: "组队", Text: fmt.Sprintf("加入 %s 的队伍失败：%s", leader, reason), System: true})
 	s.bumpLocked(jk)
+}
+
+// ---- party leadership, raid groups, ready checks and reconnects ----
+
+const (
+	// partyReconnectGrace is how long a disconnected member keeps its party slot.
+	partyReconnectGrace = 5 * time.Minute
+	// partyReadyCheckTime is how long a party ready check waits for answers.
+	partyReadyCheckTime = 30 * time.Second
+	// PartyCreditRange is the distance in metres within which party members share kill quest credit and XP.
+	PartyCreditRange = 50.0
+)
+
+// partyCap is the number of real players a party (5) or raid group (10) holds, leader included.
+func partyCap(raid bool) int {
+	if raid {
+		return progression.MaxRaidCompanions + 1
+	}
+	return progression.MaxPartyCompanions + 1
+}
+
+// partyReadyCheck is a running ready check of one registered party.
+type partyReadyCheck struct {
+	started time.Time
+	// answers maps each member key (leader included) to protocol.ReadyYes or protocol.ReadyNo; missing keys have not answered.
+	answers map[string]uint8
+}
+
+// partyKeysLocked lists the member keys of the party led by lk, leader first.
+func (s *SocialHub) partyKeysLocked(lk string) []string {
+	party := s.parties[lk]
+	if party == nil {
+		return nil
+	}
+	keys := []string{lk}
+	for _, m := range party.Members {
+		keys = append(keys, progression.CanonicalName(m.Name))
+	}
+	return keys
+}
+
+// partyNoticeLocked sends a party system line to every member of the party led by lk.
+func (s *SocialHub) partyNoticeLocked(lk, text string) {
+	for _, k := range s.partyKeysLocked(lk) {
+		s.pushChatLocked(k, protocol.ChatMessage{Sender: "组队", Text: text, System: true})
+	}
+}
+
+// leaderOfLocked returns the leader key of the party key leads, or an error when key leads none.
+func (s *SocialHub) leaderOfLocked(key string) (string, error) {
+	lk, ok := s.partyOf[key]
+	if !ok || s.parties[lk] == nil {
+		return "", fmt.Errorf("你不在玩家队伍中")
+	}
+	if lk != key {
+		return "", fmt.Errorf("只有队长可以这样做")
+	}
+	return lk, nil
+}
+
+// transferLeaderLocked makes member tk the leader of the party led by lk: the registry is re-keyed under tk and the old leader becomes a regular member.
+func (s *SocialHub) transferLeaderLocked(lk, tk string) {
+	party := s.parties[lk]
+	if party == nil || lk == tk || s.partyOf[tk] != lk {
+		return
+	}
+	oldPres := s.presenceLocked(lk, party.Leader)
+	next := &progression.PartyRegistryRecord{Raid: party.Raid}
+	for _, m := range party.Members {
+		if progression.CanonicalName(m.Name) == tk {
+			next.Leader = m.Name
+			continue
+		}
+		next.Members = append(next.Members, m)
+	}
+	next.Members = append(next.Members, progression.PartyRegistryMember{Name: party.Leader, Class: oldPres.Class, Level: max(1, oldPres.Level)})
+	delete(s.parties, lk)
+	s.parties[tk] = next
+	for _, k := range s.partyKeysLocked(tk) {
+		s.partyOf[k] = tk
+	}
+	if rc := s.readyChecks[lk]; rc != nil {
+		delete(s.readyChecks, lk)
+		s.readyChecks[tk] = rc
+	}
+	if joins := s.partyJoins[lk]; len(joins) > 0 {
+		delete(s.partyJoins, lk)
+		s.partyJoins[tk] = append(s.partyJoins[tk], joins...)
+	}
+	s.savePartyLocked(lk)
+	s.savePartyLocked(tk)
+	s.bumpPartyLocked(tk)
+	s.partyNoticeLocked(tk, next.Leader+" 成为了新的队长")
+}
+
+// TransferPartyLeader hands leadership of the party leader leads to member target.
+func (s *SocialHub) TransferPartyLeader(leader, target string) error {
+	key, tk := progression.CanonicalName(leader), progression.CanonicalName(target)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, err := s.leaderOfLocked(key)
+	if err != nil {
+		return err
+	}
+	if tk == lk {
+		return fmt.Errorf("你已经是队长")
+	}
+	if s.partyOf[tk] != lk {
+		return fmt.Errorf("「%s」不在你的队伍中", target)
+	}
+	s.transferLeaderLocked(lk, tk)
+	return nil
+}
+
+// SetPartyRaid converts the party leader leads into a 10-player raid group (raid) or back into a 5-player party; converting back needs at most 5 players.
+func (s *SocialHub) SetPartyRaid(leader string, raid bool) error {
+	key := progression.CanonicalName(leader)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, err := s.leaderOfLocked(key)
+	if err != nil {
+		return err
+	}
+	party := s.parties[lk]
+	if party.Raid == raid {
+		return nil
+	}
+	if !raid && len(party.Members)+1 > partyCap(false) {
+		return fmt.Errorf("团队超过 %d 人，无法转回小队", partyCap(false))
+	}
+	party.Raid = raid
+	s.savePartyLocked(lk)
+	s.bumpPartyLocked(lk)
+	if raid {
+		s.partyNoticeLocked(lk, "队伍已转为团队（最多 10 人）")
+	} else {
+		s.partyNoticeLocked(lk, "团队已转回小队（最多 5 人）")
+	}
+	return nil
+}
+
+// StartPartyReadyCheck starts a ready check in the party leader leads. The leader counts as ready; every other member has partyReadyCheckTime to answer with /ready or /notready. It returns how many members it waits for.
+func (s *SocialHub) StartPartyReadyCheck(leader string) (int, error) {
+	key := progression.CanonicalName(leader)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, err := s.leaderOfLocked(key)
+	if err != nil {
+		return 0, err
+	}
+	if rc := s.readyChecks[lk]; rc != nil {
+		return 0, fmt.Errorf("就位确认正在进行中")
+	}
+	s.readyChecks[lk] = &partyReadyCheck{started: s.clock(), answers: map[string]uint8{lk: protocol.ReadyYes}}
+	s.bumpPartyLocked(lk)
+	party := s.parties[lk]
+	s.partyNoticeLocked(lk, fmt.Sprintf("%s 发起了就位确认（%d 秒），输入 /ready 确认或 /notready 拒绝", party.Leader, int(partyReadyCheckTime/time.Second)))
+	return len(party.Members), nil
+}
+
+// AnswerPartyReadyCheck records name's answer to its party's running ready check.
+func (s *SocialHub) AnswerPartyReadyCheck(name string, ready bool) error {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, ok := s.partyOf[key]
+	rc := s.readyChecks[lk]
+	if !ok || rc == nil {
+		return fmt.Errorf("当前没有进行中的就位确认")
+	}
+	answer := protocol.ReadyNo
+	if ready {
+		answer = protocol.ReadyYes
+	}
+	rc.answers[key] = answer
+	s.bumpPartyLocked(lk)
+	if !ready {
+		s.partyNoticeLocked(lk, name+" 尚未就位")
+	}
+	s.finishReadyCheckLocked(lk, false)
+	return nil
+}
+
+// finishReadyCheckLocked ends the ready check of the party led by lk once every member answered, or when expired is set, and announces the result.
+func (s *SocialHub) finishReadyCheckLocked(lk string, expired bool) {
+	rc := s.readyChecks[lk]
+	party := s.parties[lk]
+	if rc == nil || party == nil {
+		delete(s.readyChecks, lk)
+		return
+	}
+	var notReady, noAnswer []string
+	names := map[string]string{lk: party.Leader}
+	for _, m := range party.Members {
+		names[progression.CanonicalName(m.Name)] = m.Name
+	}
+	for _, k := range s.partyKeysLocked(lk) {
+		switch rc.answers[k] {
+		case protocol.ReadyYes:
+		case protocol.ReadyNo:
+			notReady = append(notReady, names[k])
+		default:
+			noAnswer = append(noAnswer, names[k])
+		}
+	}
+	if len(noAnswer) > 0 && !expired {
+		return
+	}
+	delete(s.readyChecks, lk)
+	s.bumpPartyLocked(lk)
+	switch {
+	case len(notReady) == 0 && len(noAnswer) == 0:
+		s.partyNoticeLocked(lk, "就位确认完成：全员就位")
+	default:
+		text := "就位确认结束："
+		if len(notReady) > 0 {
+			text += "未就位 " + strings.Join(notReady, "、") + "；"
+		}
+		if len(noAnswer) > 0 {
+			text += "未响应 " + strings.Join(noAnswer, "、")
+		}
+		s.partyNoticeLocked(lk, strings.TrimSuffix(text, "；"))
+	}
+}
+
+// StepParties expires finished ready checks and drops party members that stayed offline longer than partyReconnectGrace (a leader first hands the party to an online member; with nobody online the party disbands). Worlds call it once a second.
+func (s *SocialHub) StepParties() {
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, lk := range slices.Sorted(maps.Keys(s.readyChecks)) {
+		if now.Sub(s.readyChecks[lk].started) >= partyReadyCheckTime {
+			s.finishReadyCheckLocked(lk, true)
+		}
+	}
+	for _, key := range slices.Sorted(maps.Keys(s.offlineAt)) {
+		at := s.offlineAt[key]
+		if now.Sub(at) < partyReconnectGrace {
+			continue
+		}
+		delete(s.offlineAt, key)
+		if _, online := s.online[key]; online {
+			continue
+		}
+		lk, in := s.partyOf[key]
+		if !in || s.parties[lk] == nil {
+			continue
+		}
+		if lk == key {
+			heir := ""
+			for _, k := range s.partyKeysLocked(lk)[1:] {
+				if _, online := s.online[k]; online {
+					heir = k
+					break
+				}
+			}
+			if heir == "" {
+				s.removeFromPartyLocked(lk, "队长离线超过 5 分钟，队伍已解散")
+				continue
+			}
+			s.transferLeaderLocked(lk, heir)
+			lk = heir
+		}
+		display := key
+		if k, ok := s.known[key]; ok && k.Name != "" {
+			display = k.Name
+		}
+		s.removeFromPartyLocked(key, "")
+		if s.parties[lk] != nil {
+			s.partyNoticeLocked(lk, display+" 离线超过 5 分钟，已离开队伍")
+		}
+	}
+}
+
+// PartyDetail builds the party panel view of name's registered party.
+func (s *SocialHub) PartyDetail(name string) (protocol.PartyDetail, bool) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, ok := s.partyOf[key]
+	party := s.parties[lk]
+	if !ok || party == nil {
+		return protocol.PartyDetail{}, false
+	}
+	out := protocol.PartyDetail{Leader: party.Leader, Raid: party.Raid, Cap: uint8(partyCap(party.Raid))}
+	rc := s.readyChecks[lk]
+	if rc != nil {
+		left := partyReadyCheckTime - s.clock().Sub(rc.started)
+		out.ReadyLeft = uint8(max(1, min(255, int(math.Ceil(left.Seconds())))))
+	}
+	add := func(k, display string) {
+		pres := s.presenceLocked(k, display)
+		_, online := s.online[k]
+		d := protocol.PartyMemberDetail{Name: display, Class: pres.Class, Level: pres.Level, Online: online, Zone: pres.Zone}
+		if rc != nil {
+			d.Ready = rc.answers[k]
+		}
+		out.Members = append(out.Members, d)
+	}
+	add(lk, party.Leader)
+	for _, m := range party.Members {
+		add(progression.CanonicalName(m.Name), m.Name)
+	}
+	return out, true
 }

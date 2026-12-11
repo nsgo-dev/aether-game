@@ -56,8 +56,24 @@ func TestPartyLifecycleTrinityResonanceAndPersistence(t *testing.T) {
 		t.Fatalf("CyclePartyLootMode = %d, want %d", mode, progression.PartyLootMaster)
 	}
 	prof.SetPartyTarget(1, 2)
-	if err := prof.TriggerPartyReadyCheck(); err != nil {
+	waiting, err := prof.TriggerPartyReadyCheck()
+	if err != nil {
 		t.Fatalf("TriggerPartyReadyCheck: %v", err)
+	}
+	// The party holds one real player (invited above) and AI companions: only the AI answer at once.
+	humans := 0
+	for _, m := range prof.Party.Members {
+		if m.Human {
+			humans++
+			if m.Ready {
+				t.Fatalf("a real player must not be marked ready before answering: %+v", m)
+			}
+		} else if !m.Ready {
+			t.Fatalf("an AI companion answers the ready check at once: %+v", m)
+		}
+	}
+	if waiting != humans {
+		t.Fatalf("ready check waits for %d players, want %d", waiting, humans)
 	}
 	snap := prof.Snapshot()
 	restored, err := progression.NewProfile(bundle, "PartyTester", 0)

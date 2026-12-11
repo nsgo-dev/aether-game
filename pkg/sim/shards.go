@@ -1,8 +1,13 @@
 package sim
 
 import (
+	"errors"
+	"fmt"
 	"math"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -34,10 +39,16 @@ const (
 	hubPortalRetrySec = 3.0
 	// worldChatCooldownSec is the minimum gap between one player's world-channel lines.
 	worldChatCooldownSec = 2.0
-	// chatBurstLines is how many chat lines (say, channels and slash commands) one player may send back to back before the per-player flood limit applies.
-	chatBurstLines = 5
-	// chatRefillSec is how long one spent chat line takes to come back once the burst is used up.
-	chatRefillSec = 1.0
+	// chatFloodLines is how many chat lines (say, channels and slash commands) one player may send within chatFloodWindowSec; the next line inside the window mutes the player for chatFloodMuteSec.
+	chatFloodLines = 5
+	// chatFloodWindowSec is the sliding window of the per-player flood limit.
+	chatFloodWindowSec = 5.0
+	// chatFloodMuteSec is how long a player who broke the flood limit stays muted.
+	chatFloodMuteSec = 30.0
+	// chatMaxRunes caps one chat line in characters.
+	chatMaxRunes = 255
+	// sayRange is how far (metres) an open-world say line carries; yell reaches the whole room.
+	sayRange = 30.0
 	// whisperTargetCooldownSec is the minimum gap between two whispers from one player to the same target.
 	whisperTargetCooldownSec = 1.0
 	// maxWhisperCooldownTargets bounds the per-player map of recent whisper targets.
@@ -84,31 +95,108 @@ type playerShardState struct {
 	hubDifficulty uint8 // difficulty this player selected in a hub shard for their next instance
 	portalTryTick uint64
 	worldChatTick uint64 // 1 + the tick of this player's last world-channel line (0 = never)
-	// chatTokens is the per-player chat flood bucket: up to chatBurstLines lines, refilled one line per chatRefillSec since chatRefillTick. chatBucketInit marks it as filled once.
-	chatTokens     float64
-	chatRefillTick uint64
-	chatBucketInit bool
+	// chatTicks are the ticks of this player's chat lines inside the current flood window (at most chatFloodLines); chatMuteUntil is the first tick after a flood mute (0 = none).
+	chatTicks     []uint64
+	chatMuteUntil uint64
 	// whisperTicks maps a whisper target's canonical name to 1 + the tick of this player's last whisper to it.
 	whisperTicks map[string]uint64
 }
 
-// takeChatToken spends one line of p's chat flood bucket and reports whether p may send another chat line now.
+// takeChatToken records one chat line of p against the flood limit and reports whether p may send it: at most chatFloodLines lines per chatFloodWindowSec, and the line after that mutes p for chatFloodMuteSec.
 func (w *World) takeChatToken(p *playerState) bool {
 	st := &p.shard
-	if !st.chatBucketInit {
-		st.chatBucketInit = true
-		st.chatTokens = chatBurstLines
-		st.chatRefillTick = w.tick
-	}
-	if w.tick > st.chatRefillTick {
-		st.chatTokens = min(chatBurstLines, st.chatTokens+float64(w.tick-st.chatRefillTick)/float64(w.secToTicks(chatRefillSec)))
-		st.chatRefillTick = w.tick
-	}
-	if st.chatTokens < 1 {
+	if w.chatMuteLeft(p) > 0 {
 		return false
 	}
-	st.chatTokens--
+	window := uint64(w.secToTicks(chatFloodWindowSec))
+	st.chatTicks = slices.DeleteFunc(st.chatTicks, func(t uint64) bool { return w.tick-t >= window })
+	if len(st.chatTicks) >= chatFloodLines {
+		st.chatTicks = st.chatTicks[:0]
+		st.chatMuteUntil = w.tick + uint64(w.secToTicks(chatFloodMuteSec))
+		w.markProfileNotice(p.peerID, "")
+		return false
+	}
+	st.chatTicks = append(st.chatTicks, w.tick)
 	return true
+}
+
+// refundChatToken gives back p's latest flood-limit line.
+func (w *World) refundChatToken(p *playerState) {
+	if n := len(p.shard.chatTicks); n > 0 {
+		p.shard.chatTicks = p.shard.chatTicks[:n-1]
+	}
+}
+
+// chatMuteLeft returns the whole seconds left on p's flood mute (0 when p may chat).
+func (w *World) chatMuteLeft(p *playerState) int {
+	until := p.shard.chatMuteUntil
+	if until <= w.tick {
+		return 0
+	}
+	rate := uint64(max(1, w.tickRate))
+	return int((until - w.tick + rate - 1) / rate)
+}
+
+// chatTextProblem returns why a chat line may not be sent (too long, invalid UTF-8 or control characters), or "".
+func chatTextProblem(text string) string {
+	if !utf8.ValidString(text) {
+		return "消息包含无效字符"
+	}
+	if utf8.RuneCountInString(text) > chatMaxRunes {
+		return fmt.Sprintf("消息过长（最多 %d 字）", chatMaxRunes)
+	}
+	for _, r := range text {
+		// Bidi overrides and isolates can make a line read differently from what it says.
+		if unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+			return "消息包含不允许的控制字符"
+		}
+	}
+	return ""
+}
+
+// clampChatBytes cuts text to the protocol.MaxChatLen bytes a chat packet carries, at a character boundary.
+func clampChatBytes(text string) string {
+	if len(text) <= protocol.MaxChatLen {
+		return text
+	}
+	cut := protocol.MaxChatLen
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
+}
+
+// Chat line tags carried in ChatMessage.Target of non-whisper lines: they label the yell, trade, raid and guild channels inside the wire's say, world and party channels, so older clients still show the line.
+const (
+	ChatTagYell  = "#yell"
+	ChatTagTrade = "#trade"
+	ChatTagRaid  = "#raid"
+	ChatTagGuild = "#guild"
+)
+
+// sayLine delivers an open-world say line from p to the humans within sayRange. When every human in the room is in range it returns the line for the server's room broadcast (handled=true); otherwise it pushes the line to each listener directly and returns handled=false so nothing is broadcast.
+func (w *World) sayLine(p *playerState, text string) (protocol.ChatMessage, bool) {
+	msg := protocol.ChatMessage{Sender: p.name, Text: text}
+	if w.zone != protocol.ZoneHub {
+		return msg, true
+	}
+	var listeners []*playerState
+	all := true
+	for _, q := range w.humans() {
+		dx, dz := float64(q.x-p.x), float64(q.z-p.z)
+		if dx*dx+dz*dz <= sayRange*sayRange {
+			listeners = append(listeners, q)
+		} else {
+			all = false
+		}
+	}
+	if all {
+		return msg, true
+	}
+	for _, q := range listeners {
+		w.pushDirectChat(q.peerID, msg)
+	}
+	return protocol.ChatMessage{}, false
 }
 
 // allowWhisperTo reports whether p may whisper target now, recording the whisper when it may: one player can reach the same target at most once per whisperTargetCooldownSec.
@@ -722,15 +810,28 @@ func privateReplyFrom(p *playerState, sender, text string) protocol.ChatMessage 
 func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text, lower string) (protocol.ChatMessage, bool) {
 	channel := msg.Channel
 	target := strings.TrimSpace(msg.Target)
+	tag := ""
+	if channel != protocol.ChatChannelWhisper {
+		// A non-whisper line may name its sub-channel in Target (ChatTagYell, ChatTagTrade, ChatTagRaid).
+		tag, target = target, ""
+	}
 	body := text
 	if channel == protocol.ChatChannelSay {
 		switch {
+		case strings.HasPrefix(lower, "/s "), strings.HasPrefix(lower, "/say "):
+			body, tag = text[strings.IndexByte(text, ' ')+1:], ""
+		case strings.HasPrefix(lower, "/y "), strings.HasPrefix(lower, "/yell "):
+			body, tag = text[strings.IndexByte(text, ' ')+1:], ChatTagYell
 		case strings.HasPrefix(lower, "/p "):
-			channel, body = protocol.ChatChannelParty, text[len("/p "):]
+			channel, body, tag = protocol.ChatChannelParty, text[len("/p "):], ""
+		case strings.HasPrefix(lower, "/ra "), strings.HasPrefix(lower, "/raid "):
+			channel, body, tag = protocol.ChatChannelParty, text[strings.IndexByte(text, ' ')+1:], ChatTagRaid
 		case strings.HasPrefix(lower, "/world "):
-			channel, body = protocol.ChatChannelWorld, text[len("/world "):]
+			channel, body, tag = protocol.ChatChannelWorld, text[len("/world "):], ""
 		case strings.HasPrefix(lower, "/1 "):
-			channel, body = protocol.ChatChannelWorld, text[len("/1 "):]
+			channel, body, tag = protocol.ChatChannelWorld, text[len("/1 "):], ""
+		case strings.HasPrefix(lower, "/2 "), strings.HasPrefix(lower, "/tc "):
+			channel, body, tag = protocol.ChatChannelWorld, text[strings.IndexByte(text, ' ')+1:], ChatTagTrade
 		case strings.HasPrefix(lower, "/w "), strings.HasPrefix(lower, "/whisper "), strings.HasPrefix(lower, "/tell "):
 			rest := strings.TrimSpace(text[strings.IndexByte(text, ' ')+1:])
 			sp := strings.IndexByte(rest, ' ')
@@ -738,28 +839,58 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 				return privateSystemReply(p, "用法：/w <角色名> <内容>"), true
 			}
 			channel, target, body = protocol.ChatChannelWhisper, rest[:sp], rest[sp+1:]
+		case lower == "/r" || strings.HasPrefix(lower, "/r "):
+			to := w.social().ReplyTarget(p.name)
+			if to == "" {
+				return privateSystemReply(p, "还没有人密语过你，无法回复"), true
+			}
+			channel, target, body = protocol.ChatChannelWhisper, to, strings.TrimPrefix(text[min(len(text), 2):], " ")
+			if strings.TrimSpace(body) == "" {
+				return privateSystemReply(p, "用法：/r <内容>（回复 "+to+"）"), true
+			}
+		case tag == ChatTagYell:
 		default:
 			return protocol.ChatMessage{}, false
 		}
 	}
-	body = strings.TrimSpace(body)
+	body = progression.MaskChat(strings.TrimSpace(body))
 	if body == "" {
 		return protocol.ChatMessage{}, false
 	}
 	switch channel {
+	case protocol.ChatChannelSay:
+		if tag == ChatTagYell {
+			// A yell reaches every player in this room.
+			return protocol.ChatMessage{Sender: p.name, Text: body, Target: ChatTagYell}, true
+		}
+		if out, ok := w.sayLine(p, body); ok {
+			return out, true
+		}
+		return protocol.ChatMessage{}, true
 	case protocol.ChatChannelParty:
 		if len(w.PartyRoster(p.peerID)) <= 1 {
 			return privateSystemReply(p, "你不在队伍中"), true
 		}
-		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelParty}, true
+		out := protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelParty}
+		if tag == ChatTagRaid {
+			if !w.social().PartyIsRaid(p.name) && (p.profile == nil || !p.profile.Party.IsRaid) {
+				return privateSystemReply(p, "你不在团队中"), true
+			}
+			out.Target = ChatTagRaid
+		}
+		return out, true
 	case protocol.ChatChannelWorld:
-		// World chat reaches every player on the server, so each player may post at most once per worldChatCooldownSec.
+		// World and trade chat reach every player on the server, so each player may post there at most once per worldChatCooldownSec.
 		cooldown := uint64(w.secToTicks(worldChatCooldownSec))
 		if p.shard.worldChatTick != 0 && w.tick-(p.shard.worldChatTick-1) < cooldown {
 			return privateSystemReply(p, "世界频道发言过于频繁，请稍后再试"), true
 		}
 		p.shard.worldChatTick = w.tick + 1
-		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWorld}, true
+		out := protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWorld}
+		if tag == ChatTagTrade {
+			out.Target = ChatTagTrade
+		}
+		return out, true
 	case protocol.ChatChannelWhisper:
 		if target == "" {
 			return privateSystemReply(p, "用法：/w <角色名> <内容>"), true
@@ -770,7 +901,16 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 		if !w.allowWhisperTo(p, target) {
 			return privateSystemReply(p, "对同一玩家的密语过于频繁，请稍后再试"), true
 		}
-		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWhisper, Target: target}, true
+		// The hub knows every online character on the server: an offline or blocked target is refused here, and the target's /r answers p.
+		name, err := w.social().CheckWhisper(p.name, target)
+		if errors.Is(err, errNotOnline) && w.humanSeated(target) {
+			// A guest without a profile never registers with the hub, but it is seated right here.
+			name, err = target, nil
+		}
+		if err != nil {
+			return privateSystemReply(p, "密语失败：「"+target+"」"+err.Error()), true
+		}
+		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWhisper, Target: name}, true
 	}
 	return protocol.ChatMessage{}, false
 }

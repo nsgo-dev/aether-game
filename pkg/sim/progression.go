@@ -78,6 +78,15 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	if w.interceptCombatRulesCommand(p, cmd) {
 		return
 	}
+	if cmd.Arg == protocol.SocialCmdArg && cmd.Ext != nil {
+		// A name-addressed social command (social_ext.go) rides any social command kind.
+		if raw, ok := protocol.ExtGet(*cmd.Ext, protocol.ExtTagSocialCmd); ok {
+			if c, err := protocol.DecodeSocialCmd(raw); err == nil {
+				w.handleSocialCmd(p, c)
+			}
+			return
+		}
+	}
 	switch cmd.Kind {
 	case protocol.CmdAutoEquip:
 		if p.profile == nil {
@@ -970,10 +979,27 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			labels := [3]string{"Free-for-All", "Need Before Greed", "Master Looter"}
 			notice = "Loot mode: " + labels[mode%3]
 		case cmd.Arg == protocol.PartyActReadyCheck:
-			if err := p.profile.TriggerPartyReadyCheck(); err != nil {
+			if w.social().PartyLeaderName(p.name) != "" {
+				waiting, err := w.social().StartPartyReadyCheck(p.name)
+				if err != nil {
+					w.markProfileDirty(p.peerID, err.Error())
+					return
+				}
+				if _, err := p.profile.TriggerPartyReadyCheck(); err != nil {
+					return
+				}
+				notice = fmt.Sprintf("就位确认已发起，等待 %d 名队员响应（%d 秒）", waiting, int(partyReadyCheckTime/time.Second))
+				break
+			}
+			waiting, err := p.profile.TriggerPartyReadyCheck()
+			if err != nil {
 				return
 			}
-			notice = "Ready check complete: all members ready!"
+			if waiting == 0 {
+				notice = "Ready check complete: all members ready!"
+			} else {
+				notice = fmt.Sprintf("就位确认已发起，等待 %d 名队员响应", waiting)
+			}
 		case cmd.Arg == protocol.PartyActLaunch:
 			if !w.requireRoomLeader(p, "仅队长可带队出发进入副本") {
 				return
@@ -1049,6 +1075,13 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				notice = "当前队伍人数已满"
 			}
 		case cmd.Arg == protocol.PartyActToggleRaid:
+			if w.social().PartyLeaderName(p.name) != "" {
+				// A real player party switches in the shared registry first, so every member's mirror follows.
+				if err := w.social().SetPartyRaid(p.name, !w.social().PartyIsRaid(p.name)); err != nil {
+					w.markProfileDirty(p.peerID, err.Error())
+					return
+				}
+			}
 			isRaid := p.profile.TogglePartyRaidMode()
 			w.applyProfileStats(p, false)
 			w.syncBots()
@@ -1086,6 +1119,13 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.handleEconomyAction(p, cmd.Arg, cmd.Ref)
 
 	case protocol.CmdTradeAction:
+		if cmd.Arg < 8 && int(cmd.Arg) >= len(CrossRealmTraders) {
+			// Opening a trade with a live player: a block in either direction refuses it.
+			if target := w.liveTradeTarget(p, int(cmd.Arg)-len(CrossRealmTraders)); target != nil && w.social().Blocked(p.name, target.name) {
+				w.markProfileDirty(p.peerID, "无法与 "+target.name+" 交易："+errBlocked.Error())
+				return
+			}
+		}
 		w.handleTradeAction(p, cmd.Arg)
 
 	case protocol.CmdProfessionAction:
@@ -1125,16 +1165,36 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if text == "" {
 		return protocol.ChatMessage{}, false
 	}
-	if len(text) > protocol.MaxChatLen {
-		text = text[:protocol.MaxChatLen]
+	if problem := chatTextProblem(text); problem != "" {
+		return privateSystemReply(p, problem), true
 	}
+	text = clampChatBytes(text)
 	p.lastActiveTick = w.tick
 
 	// Every reply below that only concerns the asker is a private system line (privateSystemReply or pushDirectChat): a returned message without a channel is broadcast to the whole room by the server.
-	if !w.takeChatToken(p) {
-		return privateSystemReply(p, "发言过于频繁，请稍后再试"), true
-	}
 	lower := strings.ToLower(text)
+	left := w.chatMuteLeft(p)
+	if left > 0 && !chatCommandAllowedWhileMuted(lower) {
+		return privateSystemReply(p, fmt.Sprintf("发言过于频繁，已被禁言，%d 秒后恢复", left)), true
+	}
+	if left == 0 && !w.takeChatToken(p) {
+		return privateSystemReply(p, fmt.Sprintf("发言过于频繁（%d 秒内最多 %d 条），已被禁言 %d 秒", int(chatFloodWindowSec), chatFloodLines, w.chatMuteLeft(p))), true
+	}
+	out, ok := w.handleChatLine(p, msg, text, lower)
+	if left == 0 && ok && isPrivateReplyTo(out, p) {
+		// A line that was only answered privately (a usage error, a refusal, a private command reply) never reached anyone else, so it does not count against the flood limit.
+		w.refundChatToken(p)
+	}
+	return out, ok
+}
+
+// isPrivateReplyTo reports whether msg is a private system line for p (privateSystemReply / privateReplyFrom).
+func isPrivateReplyTo(msg protocol.ChatMessage, p *playerState) bool {
+	return msg.System && msg.Channel == protocol.ChatChannelWhisper && msg.Target == p.name
+}
+
+// handleChatLine is HandleChat for a validated line that passed the flood limit.
+func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, lower string) (protocol.ChatMessage, bool) {
 	if lower == "/help" {
 		// A chat line is clamped to protocol.MaxChatLen bytes, so the social commands go to the asker as a second, private line.
 		w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "System", Text: helpSocialCommands, System: true, Channel: protocol.ChatChannelWhisper, Target: p.name})
@@ -1147,8 +1207,26 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if lower == "/leader" || strings.HasPrefix(lower, "/leader ") {
 		return w.handleLeaderChat(p, text), true
 	}
-	if lower == "/ready" {
+	if lower == "/ready" || lower == "/notready" {
+		ready := lower == "/ready"
+		if err := w.social().AnswerPartyReadyCheck(p.name, ready); err == nil {
+			// The answer is announced to the party by the ready check itself (a refusal at once, the result when every member answered).
+			return privateSystemReply(p, map[bool]string{true: "你已确认就位", false: "你已标记为未就位"}[ready]), true
+		}
+		if !ready {
+			return privateSystemReply(p, "当前没有进行中的就位确认"), true
+		}
 		return w.groupSystemLine(p, fmt.Sprintf("%s is ready for combat!", p.name)), true
+	}
+	if lower == "/readycheck" {
+		waiting, err := w.social().StartPartyReadyCheck(p.name)
+		if err != nil {
+			return privateSystemReply(p, "就位确认："+err.Error()), true
+		}
+		if p.profile != nil {
+			_, _ = p.profile.TriggerPartyReadyCheck()
+		}
+		return privateSystemReply(p, fmt.Sprintf("就位确认已发起，等待 %d 名队员响应", waiting)), true
 	}
 	if outMsg, handled := w.handleOpsChatCommand(p, text, lower); handled {
 		return outMsg, true
@@ -1163,6 +1241,10 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		}
 	}
 	if outMsg, handled := w.routeChannelChat(p, msg, text, lower); handled {
+		if outMsg.Text == "" {
+			// Delivered directly (a range-limited say line).
+			return protocol.ChatMessage{}, false
+		}
 		return outMsg, true
 	}
 	if p.profile != nil {
@@ -1196,6 +1278,9 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 				continue
 			}
 			if strings.EqualFold(other.name, target) {
+				if w.social().Blocked(p.name, other.name) {
+					return privateSystemReply(p, "无法与 "+other.name+" 交易："+errBlocked.Error()), true
+				}
 				w.handleTradeAction(p, protocol.TradeActOpenPartnerBase+uint8(len(CrossRealmTraders)+otherIdx))
 				// Opening a trade with a live player is a request, an accept, or a refusal; echo the trade layer's own notice so the chat reply never claims a trade started when it did not.
 				reply := w.dirtyProfiles[p.peerID]
@@ -1217,6 +1302,9 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			return privateSystemReply(p, "用法：/mail <收件人> <金币> [背包格] [付费取件金]"), true
 		}
 		recipient := args[0]
+		if w.social().Blocked(p.name, progression.StripLocalRealm(recipient)) {
+			return privateSystemReply(p, "寄信失败："+errBlocked.Error()), true
+		}
 		gold, ok := parseMailGold(args[1])
 		if !ok {
 			return privateSystemReply(p, "邮寄金币数量无效"), true
@@ -1268,11 +1356,7 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		return w.groupSystemLine(p, fmt.Sprintf("%s rolls %d (1-%d)", p.name, roll, maxVal)), true
 	}
 
-	return protocol.ChatMessage{
-		Sender: p.name,
-		Text:   text,
-		System: false,
-	}, true
+	return w.sayLine(p, progression.MaskChat(text))
 }
 
 // groupSystemLine is a public system line about p (a /roll result or a /ready call): it goes to p's party when p is in one, and to the room otherwise.
@@ -1298,6 +1382,22 @@ func chatCommandAllowedWhileMuted(lower string) bool {
 		return len(fields) == 0 || fields[0] != "announce"
 	}
 	return false
+}
+
+// liveTradeTarget resolves the live-player index of a trade command the same way handleTradeAction does: the idx-th other human with a profile in PeerID order.
+func (w *World) liveTradeTarget(p *playerState, idx int) *playerState {
+	seen := 0
+	for _, id := range w.sortedPeerIDs() {
+		other := w.players[id]
+		if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
+			continue
+		}
+		if seen == idx {
+			return other
+		}
+		seen++
+	}
+	return nil
 }
 
 // parseMailGold parses a /mail gold or cash-on-delivery amount. Only base-10 values that fit a mail's uint32 gold field (and the platform int) are accepted, so an oversized number is refused instead of wrapping.
@@ -2163,7 +2263,8 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Ops:                 w.buildOpsSystemView(p),
 		Realm:               w.buildRealmSystemView(p),
 		Social:              w.buildSocialView(p),
-		Ext:                 w.questsStoryExt(p),
+		// The quests-story (0x20..) and social (0x50..) tag ranges are disjoint, so the two blocks concatenate without overwriting each other.
+		Ext:                 append(w.questsStoryExt(p), w.buildSocialExt(p)...),
 	}
 }
 

@@ -116,30 +116,80 @@ func TestRollAndReadyGoToThePartyWhenGrouped(t *testing.T) {
 	}
 }
 
-func TestChatFloodLimitRefusesPrivatelyAndRefills(t *testing.T) {
+// The flood limit allows chatFloodLines lines per chatFloodWindowSec; the next line inside the window mutes the player for chatFloodMuteSec. (This replaces the old token bucket that refilled one line per second and never muted.)
+func TestChatFloodLimitMutesForThirtySeconds(t *testing.T) {
 	w, _ := newChatTestWorld(t)
-	for i := range chatBurstLines {
+	for i := range chatFloodLines {
 		out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "spam"})
 		if !ok || out.System || out.Text != "spam" {
-			t.Fatalf("line %d inside the burst = %+v ok=%v", i+1, out, ok)
+			t.Fatalf("line %d inside the window = %+v ok=%v", i+1, out, ok)
 		}
 	}
-	for _, line := range []string{"spam", "/roll", "/ready"} {
-		out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: line})
-		if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "频繁") {
-			t.Fatalf("%q past the burst = %+v ok=%v, want a private flood notice", line, out, ok)
-		}
+	out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "spam"})
+	if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "禁言") {
+		t.Fatalf("sixth line inside 5 s = %+v ok=%v, want a private mute notice", out, ok)
 	}
-	// Another player's bucket is independent.
+	// Another player's limit is independent.
 	if out, _ := w.HandleChat(chatBennett, protocol.ChatMessage{Text: "hi"}); out.System {
 		t.Fatalf("Bennett was throttled by Amber's flood: %+v", out)
 	}
-	stepSecond(w)
-	if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "again"}); out.System || out.Text != "again" {
-		t.Fatalf("after a second one line should be back, got %+v", out)
+	for sec := 1; sec < int(chatFloodMuteSec); sec++ {
+		stepSecond(w)
+		if sec%5 != 0 {
+			continue
+		}
+		for _, line := range []string{"still here", "/roll", "/ready"} {
+			if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: line}); !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "禁言") {
+				t.Fatalf("%q %d s into the mute = %+v, want the private mute notice", line, sec, out)
+			}
+		}
 	}
-	if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "again"}); !isPrivateTo(out, "Amber") {
-		t.Fatalf("one second refills one line only, got %+v", out)
+	if left := w.chatMuteLeft(w.players[chatAmber]); left != 1 {
+		t.Fatalf("mute left after 29 s = %d, want 1", left)
+	}
+	stepSecond(w)
+	if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "back"}); out.System || out.Text != "back" {
+		t.Fatalf("after the 30 s mute chat must work again, got %+v", out)
+	}
+}
+
+// Lines spread over more than the 5 s window never trip the flood limit.
+func TestChatFloodWindowSlides(t *testing.T) {
+	w, _ := newChatTestWorld(t)
+	for i := range 20 {
+		if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "steady"}); out.System {
+			t.Fatalf("line %d at one per second was refused: %+v", i+1, out)
+		}
+		stepSecond(w)
+	}
+}
+
+func TestChatRejectsOverlongAndControlCharacters(t *testing.T) {
+	w, _ := newChatTestWorld(t)
+	long := strings.Repeat("a", chatMaxRunes+1)
+	if out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: long}); !ok || !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "255") {
+		t.Fatalf("256-rune line = %+v ok=%v, want a private refusal", out, ok)
+	}
+	if problem := chatTextProblem(strings.Repeat("字", chatMaxRunes)); problem != "" {
+		t.Fatalf("255 runes must be allowed, got %q", problem)
+	}
+	for _, bad := range []string{"bell\a", "new\nline", "tab\there", "esc\x1b[31m", "rtl" + string(rune(0x202E)) + "override", "iso" + string(rune(0x2066)) + "late"} {
+		if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: bad}); !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "控制字符") {
+			t.Fatalf("%q = %+v, want a control character refusal", bad, out)
+		}
+		stepSecond(w)
+	}
+}
+
+func TestChatMasksProfanity(t *testing.T) {
+	w, _ := newChatTestWorld(t)
+	out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "you shit 傻逼"})
+	if strings.Contains(out.Text, "shit") || strings.Contains(out.Text, "傻逼") || !strings.Contains(out.Text, "****") || !strings.Contains(out.Text, "you") {
+		t.Fatalf("say line = %q, want the profanity masked", out.Text)
+	}
+	out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/world 傻逼"})
+	if out.Channel != protocol.ChatChannelWorld || out.Text != "**" {
+		t.Fatalf("world line = %+v, want a masked world line", out)
 	}
 }
 
