@@ -46,13 +46,14 @@ classes:
       - id: disrupt-bash
         label: Disrupt Bash
         power: 18
+        onHitEffects: [cc-stun]
         kind: interrupt
         element: storm
         manaCost: 10
         energyGain: 20
         threat: 90
         range: 5.0
-        description: "雷霆打断：打断首领可打断吟唱并施加 5 秒破防易伤，附着雷元素触发脆雷。"
+        description: "雷霆打断：打断首领可打断吟唱并施加 5 秒破防易伤，附着雷元素触发脆雷；使非首领目标昏迷 1.5 秒。"
       - id: gale-shatter
         label: Gale Shatter
         power: 42
@@ -91,7 +92,7 @@ classes:
     skills:
       - id: radiant-bolt
         label: Radiant Bolt
-        power: 24
+        power: 36
         comboFinisherMult: 1.45
         comboFinisherEnergy: 12
         comboWindowSec: 3.2
@@ -137,7 +138,7 @@ classes:
         description: "全队庇护：为全队施加 5 秒 28% 减伤护盾与持续生命恢复。"
       - id: radiant-bloom
         label: Radiant Bloom
-        power: 38
+        power: 57
         heal: 56
         onHitEffects: [frostbite]
         kind: aoe
@@ -150,7 +151,7 @@ classes:
         description: "秘法战技（范围）：在 10m 范围内绽放冰辉圣泉，群疗全队的同时对周围敌怪造成冰霜伤害。"
       - id: astral-benediction
         label: Astral Benediction
-        power: 48
+        power: 72
         heal: 120
         cleanse: true
         partyEffects: [sanctuary-hot]
@@ -198,14 +199,14 @@ classes:
       - id: frost-interrupt
         label: Counterspell
         power: 16
-        onHitEffects: [frostbite]
+        onHitEffects: [frostbite, cc-silence]
         kind: interrupt
         element: frost
         manaCost: 12
         energyGain: 20
         threat: 40
         range: 16.5
-        description: "寒霜反制：远程打断首领读条并造成破防易伤，附着冰元素可配合火技触发 2.0× 蒸爆。"
+        description: "寒霜反制：远程打断首领读条并造成破防易伤，附着冰元素可配合火技触发 2.0× 蒸爆；使非首领目标沉默 2 秒。"
       - id: starfall-burst
         label: Starfall
         power: 76
@@ -219,6 +220,7 @@ classes:
       - id: storm-nova
         label: Storm Nova
         power: 54
+        onHitEffects: [cc-root]
         kind: aoe
         element: storm
         manaCost: 18
@@ -226,7 +228,7 @@ classes:
         threat: 110
         range: 16.5
         aoeRadius: 7.5
-        description: "秘法战技（范围）：在目标处引爆 7.5m 雷霆新星，对范围内所有敌怪造成雷伤并触发闪燃/脆雷。"
+        description: "秘法战技（范围）：在目标处引爆 7.5m 雷霆新星，对范围内所有敌怪造成雷伤并触发闪燃/脆雷，定身非首领目标 2 秒。"
       - id: celestial-cataclysm
         label: Celestial Cataclysm
         power: 148

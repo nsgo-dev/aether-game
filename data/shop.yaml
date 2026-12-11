@@ -1,4 +1,5 @@
 version: 1
+# items is the Gold price list; its order is the CmdBuyItem / ShopActBuy5Base index, so entries are only ever appended. A Gold item can only be bought from a vendor below that lists it, within that vendor's range.
 items:
   - item: health-potion
     price: 25
@@ -47,3 +48,55 @@ items:
     price: 170
   - item: mithril-bracers
     price: 170
+
+# vendors places the stock at Sanctuary Town NPCs (pkg/world TownNPCs ids). Selling and buyback work within range of any vendor; buying needs the vendor that lists the offer. Every offer can be bought with CmdShopAction ShopActVendorBuyBase + offer index (Ref = vendor index + 1); an offer whose item is also in the items list above must carry the same Gold price there, and CmdBuyItem buys it by its items index. currency is gold (default), honor or valor.
+vendors:
+  - id: general
+    npc: merchant
+    name: 补给商店
+    range: 15
+    offers:
+      - {item: health-potion, price: 25}
+      - {item: mana-potion, price: 25}
+      - {item: elixir-fury, price: 35}
+      - {item: elixir-aegis, price: 35}
+      - {item: feast-starlight, price: 45}
+      - {item: scroll-haste, price: 40}
+      - {item: potion-purify, price: 35}
+      - {item: crystal-hearth, price: 55}
+      - {item: zenith-blade, price: 120}
+      - {item: knight-cuirass, price: 120}
+      - {item: windsong-signet, price: 240}
+      - {item: starweave-robe, price: 220}
+      - {item: frostweave-mantle, price: 280}
+      - {item: moonsilk-shirt, price: 48}
+      - {item: crescent-pendant, price: 170}
+      - {item: silverwing-boots, price: 170}
+      - {item: mithril-bracers, price: 170}
+  - id: supplies
+    npc: forgemaster
+    name: 工匠材料铺
+    range: 15
+    offers:
+      - {item: gem-ruby, price: 60}
+      - {item: gem-sapphire, price: 60}
+      - {item: gem-emerald, price: 60}
+      - {item: gem-topaz, price: 90}
+      - {item: gem-amethyst, price: 90}
+      - {item: gem-diamond, price: 160}
+      # Profession materials, priced at twice the 12 Gold a material sells for.
+      - {item: iron-ore, price: 24}
+      - {item: sunleaf-herb, price: 24}
+      - {item: frost-fish, price: 24}
+      - {item: wild-meat, price: 24}
+  - id: quartermaster
+    npc: sanctuaryguard
+    name: 荣誉军需官
+    range: 15
+    offers:
+      - {item: valkyrie-diadem, price: 450, currency: valor}
+      - {item: zephyr-amulet, price: 400, currency: valor}
+      - {item: frostfang-pauldrons, price: 450, currency: valor}
+      - {item: windstrider-boots, price: 500, currency: honor}
+      - {item: celestial-girdle, price: 500, currency: honor}
+      - {item: radiant-aegis, price: 600, currency: honor}

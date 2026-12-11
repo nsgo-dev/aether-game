@@ -47,7 +47,7 @@ effects:
     modifiers:
       - stat: health
         op: add
-        value: -24
+        value: -36
   - name: arcane-bolt-dmg
     kind: instant
     modifiers:
@@ -85,6 +85,10 @@ effects:
     steps: 150
     grantTags:
       - status.buff.shield
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
     modifiers:
       - stat: damage_taken
         op: mul
@@ -97,6 +101,10 @@ effects:
     steps: 90
     grantTags:
       - status.buff.resolve
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
     modifiers:
       - stat: move_speed
         op: mul
@@ -121,6 +129,10 @@ effects:
     steps: 150
     grantTags:
       - status.buff.shield
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
     modifiers:
       - stat: damage_taken
         op: mul
@@ -131,6 +143,10 @@ effects:
     period: 30
     grantTags:
       - status.buff.regen
+    stacking:
+      limit: 1
+      by: source
+      onReapply: refresh
     modifiers:
       - stat: health
         op: add
@@ -140,6 +156,10 @@ effects:
     steps: 120
     grantTags:
       - status.buff.surge
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
     modifiers:
       - stat: move_speed
         op: mul
@@ -176,6 +196,10 @@ effects:
       - status.debuff.exposed
     grantTags:
       - status.debuff.exposed
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
     modifiers:
       - stat: damage_taken
         op: mul
@@ -197,6 +221,10 @@ effects:
     steps: 180
     grantTags:
       - status.buff.shield
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
     modifiers:
       - stat: damage_taken
         op: mul
@@ -209,7 +237,7 @@ effects:
     modifiers:
       - stat: health
         op: add
-        value: -38
+        value: -57
   - name: radiant-bloom-heal
     kind: instant
     modifiers:
@@ -322,8 +350,10 @@ effects:
     steps: 180
     tags:
       - status.debuff.frostbite
+      - status.cc.slow
     grantTags:
       - status.debuff.frostbite
+      - status.cc.slow
     stacking:
       limit: 1
       by: target
@@ -477,3 +507,56 @@ effects:
       - stat: crit_bonus
         op: add
         value: 0.05
+  # Crowd control (combat_rules.yaml crowdControl): the simulation enforces the granted status.cc.* tags (stun blocks movement and casting, root blocks movement, silence blocks casting). steps is the full-strength duration; PvP diminishing returns shorten it.
+  - name: cc-stun
+    kind: timed
+    steps: 45
+    tags:
+      - status.cc.stun
+    grantTags:
+      - status.cc.stun
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+  - name: cc-root
+    kind: timed
+    steps: 60
+    tags:
+      - status.cc.root
+    grantTags:
+      - status.cc.root
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+  - name: cc-silence
+    kind: timed
+    steps: 60
+    tags:
+      - status.cc.silence
+    grantTags:
+      - status.cc.silence
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+  # Death cost (combat_rules.yaml death.costEffect): released or resurrected players fight at 75% damage and healing for 60 s.
+  - name: weakened
+    kind: timed
+    steps: 1800
+    tags:
+      - status.debuff.weakened
+    grantTags:
+      - status.debuff.weakened
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: damage_mult
+        op: mul
+        value: 0.75
+      - stat: heal_mult
+        op: mul
+        value: 0.75
