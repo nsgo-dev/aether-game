@@ -759,7 +759,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						}
 						return core.Style{
 							Color:         col,
-							FontSize:      10.5,
+							FontSize:      a.a11yParams().ChatFontSize,
 							FontWeight:    core.FontWeightMedium,
 							NumberOfLines: 2,
 							TextOverflow:  core.EllipsizeTail,
@@ -774,6 +774,14 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 		PointerEvents: core.PointerEventsBoxNone,
 		StyleFunc: func() core.Style {
 			topPad := core.Points(14) + desktop.TitleBar(cx).Top
+			if a.a11yParams().UIScale != 1 {
+				// Accessibility UI scale: lay the HUD out at viewport/scale and scale it back up from the top-left corner.
+				st := a.uiScaleStyle()
+				st.Padding = core.Edges{Top: topPad, Right: 14, Bottom: 14, Left: 14}
+				st.PaddingEnv = core.EnvAll(core.EnvSafeArea)
+				st.JustifyContent = core.JustifySpaceBetween
+				return st
+			}
 			return core.Style{
 				Position:       core.Absolute,
 				Top:            core.Pt(0),

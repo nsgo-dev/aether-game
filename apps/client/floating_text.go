@@ -836,6 +836,7 @@ func (a *clientApp) floatingTextLayer() core.Node {
 
 			// 2. 3D-projected floating combat numbers, crits, and elemental reactions.
 			if a.setShowDmg == nil || a.setShowDmg.Get() {
+				textScale := a.a11yParams().CombatTextScale
 				for _, item := range ff.items {
 					u := float32(ff.now.Sub(item.startedAt).Seconds() / item.duration.Seconds())
 					if u < 0 || u > 1 {
@@ -846,7 +847,7 @@ func (a *clientApp) floatingTextLayer() core.Node {
 					if !ok {
 						continue
 					}
-					font := core.Font{Size: item.size, Weight: core.FontWeightBold}
+					font := core.Font{Size: item.size * core.Points(textScale), Weight: core.FontWeightBold}
 					d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(item.text, sx+1.5, sy+1.5, font)
 					d.SetFillColor(item.color).FillText(item.text, sx, sy, font)
 				}

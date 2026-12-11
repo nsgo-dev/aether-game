@@ -740,19 +740,10 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 			}
 		}
 	} else {
-		// Active Boss floor telegraph (Avoid red / Stack gold).
+		// Active Boss floor telegraph, in the accessibility palette's color with a per-kind shape cue.
 		if ms.teleKind != protocol.TelegraphNone && ms.teleRadius > 0 {
 			tx, ty := toMap(ms.teleX, ms.teleZ)
-			tr := ms.teleRadius * scale
-			fill := core.RGBA(0xef4444, 0.28)
-			stroke := core.RGBA(0xf87171, 0.85)
-			if ms.teleKind == protocol.TelegraphStack {
-				fill = core.RGBA(0xfacc15, 0.28)
-				stroke = core.RGBA(0xfde047, 0.90)
-			}
-			d.BeginPath().Arc(tx, ty, tr, 0, twoPiF, false).ClosePath()
-			d.SetFillColor(fill).Fill()
-			d.SetStrokeColor(stroke).SetLineWidth(1.4).Stroke()
+			drawTelegraphMarker(d, tx, ty, ms.teleRadius*scale, ms.teleKind, activeRenderSettings().Palette)
 		}
 
 		// Adds (Frost Crystals / Astral Orbs).
@@ -839,6 +830,33 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 	// Outer golden bezel ring (#E8C77A) matching 07_world.png.
 	d.BeginPath().Arc(cx, cy, radius, 0, float32(2*math.Pi), false).ClosePath()
 	d.SetStrokeColor(core.RGB(0xe8c77a)).SetLineWidth(2.8).Stroke()
+}
+
+// drawTelegraphMarker draws a boss floor telegraph of radius r at (x, y): a translucent fill and ring in the palette's color, plus the kind's shape cue (telegraphShapes) so the kinds stay distinct without color.
+func drawTelegraphMarker(d *core.Drawing, x, y, r float32, kind uint8, pal colorPalette) {
+	const twoPiF = float32(2 * math.Pi)
+	rgb, ok := (a11yParams{Palette: pal}).telegraphRGB(kind)
+	if !ok {
+		return
+	}
+	d.BeginPath().Arc(x, y, r, 0, twoPiF, false).ClosePath()
+	d.SetFillColor(core.RGBA(rgb, 0.28)).Fill()
+	d.SetStrokeColor(core.RGBA(rgb, 0.9)).SetLineWidth(1.4).Stroke()
+	cue := core.RGBA(0xffffff, 0.9)
+	switch telegraphShape(kind) {
+	case "double-ring":
+		d.BeginPath().Arc(x, y, r*0.55, 0, twoPiF, false).ClosePath()
+		d.SetStrokeColor(cue).SetLineWidth(1.2).Stroke()
+	case "crosshair":
+		d.BeginPath().MoveTo(x-r, y).LineTo(x+r, y).MoveTo(x, y-r).LineTo(x, y+r)
+		d.SetStrokeColor(cue).SetLineWidth(1.2).Stroke()
+	case "dashed-rings":
+		for i := range 8 {
+			a0 := float32(i) * twoPiF / 8
+			d.BeginPath().Arc(x, y, r*0.6, a0, a0+twoPiF/16, false)
+			d.SetStrokeColor(cue).SetLineWidth(1.2).Stroke()
+		}
+	}
 }
 
 func drawDiamond(d *core.Drawing, x, y, r float32, col core.Color) {

@@ -173,6 +173,7 @@ type persistedUIConfig struct {
 	MinimapFilters  uint8                `json:"minimapFilters,omitempty"` // bit0=gather, bit1=mobs, bit2=npc, bit3=pets
 	ActionBarLocked bool                 `json:"actionBarLocked,omitempty"`
 	GearPresets     [2]gearLoadoutPreset `json:"gearPresets,omitempty"`
+	Settings        *gameSettings        `json:"settings,omitempty"` // nil in configs saved before the settings panel persisted
 }
 
 const (
@@ -221,6 +222,8 @@ func (a *clientApp) initUISystems() {
 		{Name: "配装方案 1"},
 		{Name: "配装方案 2"},
 	}
+	settings := defaultGameSettings()
+	defer func() { a.applySettings(settings, false) }()
 	if !a.opts.ephemeralSave {
 		if raw, ok := a.loadUIConfigRaw(); ok {
 			var cfg persistedUIConfig
@@ -242,6 +245,9 @@ func (a *clientApp) initUISystems() {
 					a.minimapFilters.Set(cfg.MinimapFilters)
 				}
 				a.actionBarLocked.Set(cfg.ActionBarLocked)
+				if cfg.Settings != nil {
+					settings = cfg.Settings.normalized()
+				}
 				for i := range 2 {
 					if cfg.GearPresets[i].Name != "" {
 						a.gearPresets[i] = cfg.GearPresets[i]
@@ -265,6 +271,10 @@ func (a *clientApp) saveUIConfig() {
 		MinimapFilters:  a.minimapFilters.Get(),
 		ActionBarLocked: a.actionBarLocked.Get(),
 		GearPresets:     a.gearPresets,
+	}
+	if a.prefs != nil {
+		s := a.prefs.settings.GetUntracked()
+		cfg.Settings = &s
 	}
 	if data, err := json.MarshalIndent(cfg, "", "  "); err == nil {
 		a.storeUIConfigRaw(data)
@@ -390,27 +400,47 @@ func (a *clientApp) applyAllKeybinds() {
 	}
 }
 
-// rebindAction assigns newKey to action, swapping away any conflicting rebindable action. Keys reserved by fixedKeybinds (movement, Tab, F1-F3, Space, Shift, Enter, Escape) are refused.
-func (a *clientApp) rebindAction(action, newKey string) {
+// rebindResult reports what a rebind did: Refused names the fixed action holding a reserved key; Swapped names the rebindable action that held the key and now has the rebound action's old key.
+type rebindResult struct {
+	OK      bool
+	Refused string
+	Swapped string
+}
+
+// keybindConflict reports which action already holds key k for a rebind of action: a fixed action (reserved, refused) or another rebindable action (swapped).
+func (a *clientApp) keybindConflict(action, k string) (fixedOwner, rebindOwner string) {
+	for _, fk := range fixedKeybinds {
+		if slices.Contains(fk.keys, k) {
+			return fk.action, ""
+		}
+	}
+	for _, kb := range rebindableKeybinds {
+		if kb.action != action && a.uiKeybinds[kb.action] == k {
+			return "", kb.action
+		}
+	}
+	return "", ""
+}
+
+// rebindAction assigns newKey to action, detecting conflicts: a key reserved by fixedKeybinds (movement, Tab, F1-F3, Space, Shift, Enter, Escape) is refused, and a key held by another rebindable action is swapped with it. The localized outcome goes to rebindNotice (shown in the settings panel) and to the system chat.
+func (a *clientApp) rebindAction(action, newKey string) rebindResult {
 	newKey = strings.TrimSpace(strings.ToLower(newKey))
 	if newKey == "" {
-		return
-	}
-	if owner, reserved := reservedKeys()[newKey]; reserved {
-		if newKey != "escape" && newKey != "enter" {
-			a.appendLocalSystemChat(fmt.Sprintf("[%s] 已被固定操作（%s）占用，请换一个按键", formatKeyLabel(newKey), owner))
-		}
-		return
+		return rebindResult{}
 	}
 	if a.uiKeybinds == nil {
 		a.uiKeybinds = defaultUIKeybinds()
 	}
-	oldKey := a.uiKeybinds[action]
-	for otherAct, k := range a.uiKeybinds {
-		if otherAct != action && k == newKey {
-			a.uiKeybinds[otherAct] = oldKey
-			break
+	fixedOwner, rebindOwner := a.keybindConflict(action, newKey)
+	if fixedOwner != "" {
+		if newKey != "escape" && newKey != "enter" {
+			a.setRebindNotice(tr("settings.kb.reserved", formatKeyLabel(newKey), tr("keybind."+fixedOwner)))
 		}
+		return rebindResult{Refused: fixedOwner}
+	}
+	oldKey := a.uiKeybinds[action]
+	if rebindOwner != "" {
+		a.uiKeybinds[rebindOwner] = oldKey
 	}
 	a.uiKeybinds[action] = newKey
 	a.applyAllKeybinds()
@@ -419,16 +449,23 @@ func (a *clientApp) rebindAction(action, newKey string) {
 	}
 	a.capturingKeyAction.Set("")
 	a.saveUIConfig()
-	a.appendLocalSystemChat(fmt.Sprintf("已将【%s】快捷键更新为 [%s]", a.keybindLabelZh(action), formatKeyLabel(newKey)))
+	if rebindOwner != "" {
+		a.setRebindNotice(tr("settings.kb.swapped", tr("keybind."+action), formatKeyLabel(newKey), tr("keybind."+rebindOwner), formatKeyLabel(oldKey)))
+	} else {
+		a.setRebindNotice(tr("settings.kb.bound", tr("keybind."+action), formatKeyLabel(newKey)))
+	}
+	return rebindResult{OK: true, Swapped: rebindOwner}
+}
+
+func (a *clientApp) setRebindNotice(msg string) {
+	if a.rebindNotice != nil {
+		a.rebindNotice.Set(msg)
+	}
+	a.appendLocalSystemChat(msg)
 }
 
 func (a *clientApp) keybindLabelZh(action string) string {
-	for _, kb := range rebindableKeybinds {
-		if kb.action == action {
-			return kb.label
-		}
-	}
-	return action
+	return tr("keybind." + action)
 }
 
 func (a *clientApp) applyKeybindPreset(compact bool) {

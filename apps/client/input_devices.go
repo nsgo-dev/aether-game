@@ -274,8 +274,9 @@ func (a *clientApp) orbitCamera(dx, dy float32) {
 	if a.anyModalOpen() {
 		return
 	}
-	a.camYaw -= dx * dragTurnRate
-	a.camPitch = clampCamPitch(a.camPitch + dy*dragPitchRate)
+	yawRate, pitchRate := mouseLookRates(a.settingsSnapshot())
+	a.camYaw -= dx * yawRate
+	a.camPitch = clampCamPitch(a.camPitch + dy*pitchRate)
 }
 
 func clampCamPitch(p float32) float32 {

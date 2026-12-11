@@ -1294,6 +1294,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	if w <= 0 || h <= 0 {
 		return nil
 	}
+	rs := activeRenderSettings()
 
 	dt := time.Second / 60
 	if !r.lastDrawAt.IsZero() {
@@ -1380,7 +1381,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 
 	orbit := scene3d.NewOrbitController(focus, camDist)
 	orbit.SetAngles(camYaw, camPitch)
-	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(w)/float32(h), cameraNear, cameraFar)
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(w)/float32(h), cameraNear, min(float32(cameraFar), rs.ViewDistance))
 	orbit.Apply(cam)
 	r.lastViewProj = cam.ViewProj()
 	r.hasViewProj = true
@@ -2670,7 +2671,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.particles.cullFrustum = nil
 		}
 	}
-	flash := wb.stormFlash
+	flash := wb.stormFlash * rs.FlashIntensity
 	addFlash3 := func(c [3]float32, amt float32) [3]float32 {
 		return [3]float32{
 			min(float32(1.4), c[0]+amt*0.72),
@@ -2721,11 +2722,18 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		},
 	}
 
-	if err := r.postStack.Resize(dev, uint32(w), uint32(h)); err != nil {
+	// Player graphics settings (ui_config_settings.go): bloom/SSAO stages and the render scale. A scaled scene only renders when the FXAA present pass upsamples it to the window; the direct swapchain path keeps full size.
+	_ = r.postStack.SetBloom(rs.Bloom, render3d.BloomConfig{})
+	_ = r.postStack.SetSSAO(rs.SSAO, render3d.SSAOConfig{})
+	sw, sh := w, h
+	if r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid() {
+		sw, sh = scaledRenderSize(w, h, rs.RenderScale)
+	}
+	if err := r.postStack.Resize(dev, uint32(sw), uint32(sh)); err != nil {
 		return err
 	}
 	if r.fxaaTarget != nil {
-		if _, err := r.fxaaTarget.Resize(dev, uint32(w), uint32(h)); err != nil {
+		if _, err := r.fxaaTarget.Resize(dev, uint32(sw), uint32(sh)); err != nil {
 			return err
 		}
 	}

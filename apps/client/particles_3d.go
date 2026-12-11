@@ -845,6 +845,12 @@ func (ps *particleSystem3D) addOneShot(em *particles.Emitter3D, additive bool, b
 	if em == nil {
 		return
 	}
+	// Accessibility particle intensity (accessibility.go) scales every one-shot burst; 0 drops them.
+	k := activeRenderSettings().ParticleIntensity
+	if k <= 0 {
+		return
+	}
+	burstCount = scaledBurstCount(burstCount, k)
 	if burstCount > 0 {
 		em.Burst(burstCount)
 	}

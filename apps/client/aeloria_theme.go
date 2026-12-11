@@ -39,21 +39,38 @@ var (
 	aeBlue          = core.RGB(0x5fb8f0)
 	aeRed           = core.RGB(0xd9534f)
 	aeCoral         = core.RGB(0xff9b96)
+	aeWhite         = core.RGB(0xffffff)
+	aeToggleOff     = core.RGB(0xcfc6b2)
+	aeScrim         = core.RGBA(0x0e152c, 0.72)
+	aeErrorText     = core.RGB(0xb4232a)
 )
 
 type creamTabSpec struct {
-	testID string
-	label  string
-	active func() bool
-	onTap  func()
+	testID    string
+	label     string
+	labelFunc func() string // reactive label (localized tabs); overrides label when set
+	active    func() bool
+	onTap     func()
 }
 
-// creamPanelWindow renders the signature Aeloria .cream (#EFE8DA) floating panel
-// with inner gold .frame (#D6C192), serif title/subtitle, #E2D8C4 pill tabs,
-// and circular #3B4255 close button.
+// creamPanelWindow renders the signature Aeloria .cream (#EFE8DA) floating panel with inner gold .frame (#D6C192), serif title/subtitle, #E2D8C4 pill tabs, and circular #3B4255 close button.
 func (a *clientApp) creamPanelWindow(
 	id, testID, titlebarID, closeID string,
 	title string,
+	subFunc func() string,
+	tabs []creamTabSpec,
+	w, h core.Points,
+	initialOffset core.Point,
+	onClose func(),
+	body core.Node,
+) core.Node {
+	return a.creamPanelWindowFunc(id, testID, titlebarID, closeID, func() string { return title }, subFunc, tabs, w, h, initialOffset, onClose, body)
+}
+
+// creamPanelWindowFunc is creamPanelWindow with a reactive title, so a localized title follows a runtime language switch.
+func (a *clientApp) creamPanelWindowFunc(
+	id, testID, titlebarID, closeID string,
+	titleFunc func() string,
 	subFunc func() string,
 	tabs []creamTabSpec,
 	w, h core.Points,
@@ -80,7 +97,13 @@ func (a *clientApp) creamPanelWindow(
 			},
 			Children: []core.Node{
 				core.Text{
-					Content: spec.label,
+					TestID: spec.testID + "-label",
+					ContentFunc: func() string {
+						if spec.labelFunc != nil {
+							return spec.labelFunc()
+						}
+						return spec.label
+					},
 					StyleFunc: func() core.Style {
 						col := aeTextMutedOnCr
 						wt := core.FontWeightMedium
@@ -160,7 +183,7 @@ func (a *clientApp) creamPanelWindow(
 								PointerEvents: core.PointerEventsNone,
 								Style:         core.Style{Gap: 2},
 								Children: []core.Node{
-									core.Text{Content: title, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
+									core.Text{ContentFunc: titleFunc, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
 									core.Text{
 										ContentFunc: subFunc,
 										Style:       core.Style{Color: aeTextSubOnCr, FontSize: 11.5},
@@ -244,6 +267,21 @@ func creamLinePillBtn(testID, label string, onPress func()) core.Node {
 }
 
 func creamRarityColor(rar string) core.Color {
+	// Colorblind palettes replace the cream-tuned defaults with the palette's tier colors.
+	if pal := activeRenderSettings().Palette; pal != paletteDefault {
+		tier := rarityCommon
+		switch rar {
+		case "传说":
+			tier = rarityLegendary
+		case "史诗":
+			tier = rarityEpic
+		case "稀有":
+			tier = rarityRare
+		case "优秀":
+			tier = rarityUncommon
+		}
+		return (a11yParams{Palette: pal}).rarityColor(tier)
+	}
 	switch rar {
 	case "传说":
 		return core.RGB(0xa85f1c)
