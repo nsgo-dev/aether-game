@@ -261,6 +261,37 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 				`CREATE INDEX IF NOT EXISTS idx_characters_updated_at ON characters (updated_at DESC)`,
 			},
 		},
+		// Versions 20+ hold the account and live-ops schema; they are numbered apart from the character schema so parallel schema work cannot reuse a version number, which would make the second migration silently skip.
+		{
+			version: 20,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS accounts (
+					name TEXT PRIMARY KEY,
+					password_hash TEXT NOT NULL,
+					created_at BIGINT NOT NULL
+				)`,
+				`CREATE TABLE IF NOT EXISTS account_characters (
+					char_name TEXT PRIMARY KEY,
+					account TEXT NOT NULL,
+					created_at BIGINT NOT NULL
+				)`,
+				`CREATE INDEX IF NOT EXISTS idx_account_characters_account ON account_characters (account)`,
+			},
+		},
+		{
+			version: 21,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS sanctions (
+					target TEXT NOT NULL,
+					kind INTEGER NOT NULL,
+					display TEXT NOT NULL,
+					reason TEXT NOT NULL,
+					created_at BIGINT NOT NULL,
+					expires_at BIGINT NOT NULL,
+					PRIMARY KEY (target, kind)
+				)`,
+			},
+		},
 	}
 
 	checkSQL := s.dialect.rebind(`SELECT version FROM schema_migrations WHERE version = ?`)

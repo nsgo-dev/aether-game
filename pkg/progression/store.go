@@ -18,6 +18,7 @@ type Store interface {
 type MemoryStore struct {
 	mu   sync.RWMutex
 	data map[string]ProfileSnapshot
+	ext  *memoryAccounts // accounts, character ownership and sanctions (see accounts.go); created on first use
 }
 
 // NewMemoryStore creates an empty MemoryStore.
