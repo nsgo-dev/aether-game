@@ -29,10 +29,71 @@ const (
 	hubAOIMinPlayers = 12
 )
 
-// transferJob is a room move queued by a match goroutine and carried out on the Host goroutine.
+// transferJob is a room move queued by a match goroutine and carried out on the Host goroutine. A rehome job moves every member of a room whose tick panicked (and which has ended) into a fresh hub shard.
 type transferJob struct {
-	from uint64
-	t    sim.ShardTransfer
+	from   uint64
+	t      sim.ShardTransfer
+	rehome bool
+}
+
+func roomKindName(kind uint8) string {
+	switch kind {
+	case roomHub:
+		return "hub"
+	case roomInstance:
+		return "instance"
+	default:
+		return "standalone"
+	}
+}
+
+// evacuate secures peer's character out of a world whose tick panicked: its profile goes to the save queue first, then the world removes it normally (final save, mail and social presence). If the damaged world panics again while removing it, the save already queued stands and the mail ownership the world held is given up, so the next world can load the character.
+func (s *Server) evacuate(world *sim.World, peer netplay.PeerID) {
+	name := ""
+	func() {
+		defer func() { _ = recover() }()
+		world.EndSessionActions(peer)
+		if c, ok := world.CaptureCarry(peer); ok {
+			name = c.Name
+		}
+		world.QueueProfileSave(peer)
+	}()
+	defer func() {
+		if v := recover(); v != nil {
+			s.cfg.Logf("server: removing peer %d from a failed room panicked again: %v", peer, v)
+			if name != "" {
+				func() {
+					defer func() { _ = recover() }()
+					world.AbandonProfileLoad(name)
+				}()
+			}
+		}
+	}()
+	world.RemovePlayer(peer)
+}
+
+// queueRehome asks the Host goroutine to move every peer of roomID, whose tick panicked, into a fresh hub shard.
+func (s *Server) queueRehome(roomID uint64, peers []netplay.PeerID) {
+	s.mu.Lock()
+	s.transferJobs = append(s.transferJobs, transferJob{from: roomID, rehome: true, t: sim.ShardTransfer{Kind: protocol.ZoneTransferToHub, Peers: peers}})
+	s.hasTransfers.Store(true)
+	s.mu.Unlock()
+}
+
+// freshHubLocked returns the hub shard players rescued from failed room src go to: a newly created shard when the room caps allow one, else any other live hub shard with room for need players; the caller holds s.mu.
+func (s *Server) freshHubLocked(src uint64, need int) (*gameserver.Room, error) {
+	if err := s.checkRoomCapsLocked(0, nil); err == nil {
+		return s.newRoomLocked(roomHub, s.cfg.HubCapacity, false)
+	}
+	for _, info := range s.Rooms.List() {
+		if info.ID == src || s.roomKind[info.ID] != roomHub || info.State == gameserver.RoomEnded || info.Members+need > info.Capacity {
+			continue
+		}
+		if room, ok := s.Rooms.Get(info.ID); ok {
+			return room, nil
+		}
+	}
+	return nil, ErrServerFull
 }
 
 // transferCancel tells the source world that the server could not move peers.
@@ -92,7 +153,16 @@ func (s *Server) runTransfers() {
 		raw  []byte
 	}
 	var notes []note
+	var stranded []netplay.PeerID
 	for _, job := range jobs {
+		if job.rehome {
+			moved, failed := s.executeRehomeLocked(job)
+			for peer, raw := range moved {
+				notes = append(notes, note{peer: peer, raw: raw})
+			}
+			stranded = append(stranded, failed...)
+			continue
+		}
 		for peer, raw := range s.executeTransferLocked(job) {
 			notes = append(notes, note{peer: peer, raw: raw})
 		}
@@ -103,6 +173,58 @@ func (s *Server) runTransfers() {
 			s.bytesOut.Add(uint64(len(n.raw)))
 		}
 	}
+	for _, p := range stranded {
+		// No hub shard could take the player (server full): its character is saved, so disconnect it to reconnect later rather than leave it in a dead room.
+		const reason = "所在区域发生故障且暂无可用分线，角色已保存，请稍后重新连接"
+		s.sendRejectCode(p, protocol.JoinRejectServerFull, reason)
+		_ = s.Host.Transport.Kick(p, reason)
+	}
+}
+
+// executeRehomeLocked moves the members of a room whose tick panicked into a fresh hub shard and returns the MsgZoneTransfer for each moved peer and the peers no shard could take; the caller holds s.mu.
+func (s *Server) executeRehomeLocked(job transferJob) (map[netplay.PeerID][]byte, []netplay.PeerID) {
+	src, ok := s.Rooms.Get(job.from)
+	if !ok {
+		return nil, nil
+	}
+	var movers []netplay.PeerID
+	for _, p := range job.t.Peers {
+		if roomHasMember(src, p) {
+			movers = append(movers, p)
+		}
+	}
+	if len(movers) == 0 {
+		return nil, nil
+	}
+	dst, err := s.freshHubLocked(job.from, len(movers))
+	if err != nil {
+		for _, p := range movers {
+			s.Rooms.Leave(src.ID(), p)
+		}
+		return nil, movers
+	}
+	note := protocol.ZoneTransfer{Kind: protocol.ZoneTransferToHub, RoomID: dst.ID(), Tag: s.ensureRoomTagLocked(dst.ID())}
+	raw := protocol.EncodeZoneTransfer(note)
+	out := make(map[netplay.PeerID][]byte, len(movers))
+	var failed []netplay.PeerID
+	for _, p := range movers {
+		s.Rooms.Leave(src.ID(), p)
+		if _, err := s.Rooms.Join(dst.ID(), p); err != nil {
+			failed = append(failed, p)
+			continue
+		}
+		out[p] = raw
+	}
+	if len(out) > 0 {
+		if err := s.ensureRunningLocked(dst); err != nil {
+			for p := range out {
+				s.Rooms.Leave(dst.ID(), p)
+				failed = append(failed, p)
+			}
+			clear(out)
+		}
+	}
+	return out, failed
 }
 
 // executeTransferLocked moves job's peers and returns the MsgZoneTransfer to send to each moved peer; the caller holds s.mu.
@@ -159,6 +281,7 @@ func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byt
 			continue
 		}
 		out[p] = raw
+		s.movedOut[p] = src.ID()
 	}
 	if job.t.Kind == protocol.ZoneTransferToInstance {
 		// The instance waits only for the party members who actually moved: one who disconnected before the move or whose join was refused must not hold the run for the whole assembly timeout. newMatch reads this spec when ensureRunningLocked starts the room.
@@ -169,6 +292,7 @@ func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byt
 			for p := range out {
 				s.Rooms.Leave(dst.ID(), p)
 				_, _ = s.Rooms.Join(src.ID(), p)
+				delete(s.movedOut, p)
 				failed = append(failed, p)
 			}
 			clear(out)

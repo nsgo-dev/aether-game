@@ -3,6 +3,7 @@ package server_test
 import (
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -45,7 +46,8 @@ func hasChat(s *client.Session, match func(protocol.ChatMessage) bool) bool {
 
 func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 	locks := server.NewNameLocks()
-	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour, NameLocks: locks})
+	clock := newTestClock()
+	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour, NameLocks: locks, Now: clock.Now})
 	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
 	bennett := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Bennett", Class: 1})
 	chongyun := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Chongyun", Class: 0})
@@ -163,22 +165,63 @@ func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 		t.Fatal("a personal recall must not pull the rest of the party out")
 	}
 
-	// The leader ends the run: the empty instance room is closed right away instead of waiting for EmptyTimeout.
+	// The leader ends the run: the empty instance room is closed once the instance grace period has passed (not right away, so a disconnected member could still have come back), instead of waiting for EmptyTimeout.
 	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub}); err != nil {
 		t.Fatal(err)
 	}
-	stepUntil(t, "Amber back and the instance closed", func() bool {
+	stepUntil(t, "Amber back in the hub", func() bool {
 		z, _, ok := snapZone(amber)
-		if !ok || amber.RoomID() != hub || z != protocol.ZoneHub {
-			return false
-		}
-		for _, info := range srv.Rooms.List() {
-			if info.ID == instance && info.State != gameserver.RoomEnded {
-				return false
-			}
-		}
-		return true
+		return ok && amber.RoomID() == hub && z == protocol.ZoneHub
 	}, all...)
+	awaitInstanceEndAfterGrace(t, srv, clock, instance, all...)
+}
+
+// testClock is a manually advanced Config.Now.
+type testClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newTestClock() *testClock { return &testClock{now: time.Unix(1_800_000_000, 0)} }
+
+func (c *testClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *testClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+func instanceLive(srv *server.Server, id uint64) bool {
+	for _, info := range srv.Rooms.List() {
+		if info.ID == id && info.State != gameserver.RoomEnded {
+			return true
+		}
+	}
+	return false
+}
+
+// awaitInstanceEndAfterGrace advances clock in steps until the empty instance room ends, and fails if that happened before DefaultInstanceGrace (give or take one step) had passed on the clock.
+func awaitInstanceEndAfterGrace(t *testing.T, srv *server.Server, clock *testClock, instance uint64, sessions ...*client.Session) {
+	t.Helper()
+	const step = 5 * time.Second
+	var advanced time.Duration
+	stepUntil(t, "empty instance torn down after the grace period", func() bool {
+		if !instanceLive(srv, instance) {
+			return true
+		}
+		clock.Advance(step)
+		advanced += step
+		time.Sleep(20 * time.Millisecond) // let the instance's match tick on the new time
+		return false
+	}, sessions...)
+	if advanced < server.DefaultInstanceGrace-step {
+		t.Fatalf("empty instance ended after %v on the clock, want at least the %v grace period", advanced, server.DefaultInstanceGrace)
+	}
 }
 
 // Social transfers (party invites, LFG groups, the trip back after a PvP match) name rooms by their automatic "room-<id>" tag, and hub instances end as soon as they empty. A tag whose room is gone must lead back to the open world instead of a fresh, empty standalone room.

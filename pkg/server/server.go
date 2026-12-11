@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
+	"runtime/debug"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,6 +59,17 @@ type Config struct {
 
 	// AccountCharacters returns every character name on the account that owns name (see auth.AccountCharacters). When set, a ban on any of them refuses the join, so a banned player cannot keep playing on another character. Nil checks only the joining name.
 	AccountCharacters func(name string) []string
+
+	// InstanceGrace is how long an instance room whose last player left keeps running before it is torn down, so a party member who disconnected can return to the same run (default DefaultInstanceGrace, at least MinInstanceGrace). New raises EmptyTimeout and IdleTimeout to InstanceGrace plus a margin so the framework never stops an instance first.
+	InstanceGrace time.Duration
+	// SeatHold is how long a character that disconnected from an instance keeps its seat there and its carried combat state (default DefaultSeatHold).
+	SeatHold time.Duration
+	// Now is the clock of the instance grace period, seat holds and carried state; nil uses time.Now.
+	Now func() time.Time
+	// BeforeStep, when set, runs on a room's match goroutine right before every world step with the room's ID and world. It is an instrumentation hook (and the fault-injection point of the room panic tests); a panic in it is handled like a panic in the step.
+	BeforeStep func(roomID uint64, world *sim.World)
+	// Logf receives room panic reports (room ID, recovered value and stack); nil uses log.Printf.
+	Logf func(format string, args ...any)
 }
 
 // DefaultGuard enforces per-peer packet and payload limits against abuse.
@@ -129,6 +142,13 @@ type Server struct {
 	roomSent    atomic.Int64
 	bytesIn     atomic.Uint64
 	bytesOut    atomic.Uint64
+	// Runtime (runtime.go): tick and snapshot latency, recovered room panics, combat state carried between worlds by character, instance seats held for disconnected characters, and peers the server moved out of a room (so their removal there is not taken for a disconnect).
+	tickHist   latencyHistogram
+	snapHist   latencyHistogram
+	roomPanics atomic.Uint64
+	carries    map[string]carryEntry
+	seatHolds  map[string]seatHold
+	movedOut   map[netplay.PeerID]uint64
 }
 
 // New constructs a Server driving transport with cfg.
@@ -159,6 +179,23 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	}
 	if cfg.MaxAuthPending <= 0 {
 		cfg.MaxAuthPending = DefaultMaxAuthPending
+	}
+	if cfg.InstanceGrace <= 0 {
+		cfg.InstanceGrace = DefaultInstanceGrace
+	}
+	cfg.InstanceGrace = max(cfg.InstanceGrace, MinInstanceGrace)
+	if cfg.SeatHold <= 0 {
+		cfg.SeatHold = DefaultSeatHold
+	}
+	// An empty instance must outlive its grace period: the framework closes empty rooms after EmptyTimeout and stops idle matches after IdleTimeout, either of which would end the run early.
+	cfg.EmptyTimeout = max(cfg.EmptyTimeout, cfg.InstanceGrace+graceMargin)
+	idle := cfg.IdleTimeout
+	if idle <= 0 {
+		idle = gameserver.DefaultIdleTimeout
+	}
+	cfg.IdleTimeout = max(idle, cfg.InstanceGrace+graceMargin)
+	if cfg.Logf == nil {
+		cfg.Logf = log.Printf
 	}
 	guard := cfg.Guard
 	if guard == nil {
@@ -202,6 +239,9 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		authRetryAt:   make(map[netplay.PeerID]time.Time),
 		peerAlts:      make(map[netplay.PeerID][]string),
 		chat:          cfg.Chat,
+		carries:       make(map[string]carryEntry),
+		seatHolds:     make(map[string]seatHold),
+		movedOut:      make(map[netplay.PeerID]uint64),
 	}
 	if s.chat == nil {
 		s.chat = NewChatHub()
@@ -359,6 +399,7 @@ func (s *Server) releaseLocked(peer netplay.PeerID) {
 	delete(s.profiles, peer)
 	delete(s.arrivals, peer)
 	delete(s.peerAlts, peer)
+	delete(s.movedOut, peer)
 	if canon, ok := s.peerNames[peer]; ok {
 		delete(s.peerNames, peer)
 		s.chat.unregister(canon, s.owner(peer))
@@ -790,6 +831,12 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 		}
 	}
 	tag = s.resolveAutoTagLocked(tag)
+	if tag == "" && current == nil {
+		// A character that disconnected from an instance within Config.SeatHold goes back to its seat there, even when the reconnecting client lost the instance's tag.
+		if held := s.heldInstanceTagLocked(s.peerNames[peer]); held != "" {
+			tag = held
+		}
+	}
 	if tag != "" && s.instanceRefusesLocked(tag, peer) {
 		return nil, ErrInstancePrivate
 	}
@@ -830,6 +877,9 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 		// Do not leave a rejected peer parked in a room that will never seat it.
 		s.Rooms.Leave(room.ID(), peer)
 		return nil, err
+	}
+	if canon := s.peerNames[peer]; canon != "" {
+		delete(s.seatHolds, canon)
 	}
 	return room, nil
 }
@@ -1206,7 +1256,10 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	loading := make(map[netplay.PeerID]string) // claimed peers whose save is being loaded by a background job, with the character name
 	active := make(map[netplay.PeerID]struct{}, s.cfg.RoomCapacity)
 	snaps := newSnapshotSender()
-	hadPlayers := false // an instance room ends once the party it was made for has left
+	hadPlayers := false // an instance room ends once the party it was made for has left and InstanceGrace passed
+	var emptySince time.Time
+	// poisoned is set once a tick of this room panicked: the world's state can no longer be trusted, so it never steps again, its players were saved and are being moved to a fresh hub shard, and the room has ended.
+	poisoned := false
 	var profBuf []byte
 	var fullSnap protocol.Snapshot
 	var targets []netplay.PeerID
@@ -1229,8 +1282,8 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				s.leaveWorld(m, roomID)
 				return
 			}
-			if !roomHasMember(room, m) {
-				// The peer left (or switched rooms) while its save was loading; nothing was seated or saved.
+			if poisoned || !roomHasMember(room, m) {
+				// The peer left (or switched rooms) while its save was loading, or this room's tick panicked meanwhile; nothing was seated or saved.
 				world.AbandonProfileLoad(prof.name)
 				s.leaveWorld(m, roomID)
 				return
@@ -1244,16 +1297,63 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			if spot, ok := s.takeArrival(m, roomID); ok {
 				world.PlaceArrival(m, spot.x, spot.z)
 			}
+			// HP, resources, cooldowns and buffs the character had in the room it came from (or before it disconnected).
+			if c, ok := s.takeCarry(prof.name); ok {
+				world.ApplyCarry(m, c)
+			}
 			seated[m] = struct{}{}
 			s.markSeated(m, roomID)
 			s.sendWelcome(m, roomID)
 		})
 	}
 
+	// removeSeated takes peer out of the world (queuing its final save) and records what the next world needs: its carried combat state and, for a disconnect from an instance, its held seat.
+	removeSeated := func(m netplay.PeerID) {
+		world.EndSessionActions(m)
+		name := ""
+		if c, ok := world.CaptureCarry(m); ok {
+			name = c.Name
+			s.storeCarry(c)
+		}
+		world.RemovePlayer(m)
+		delete(seated, m)
+		s.noteWorldExit(m, name, roomID, kind)
+		s.leaveWorld(m, roomID)
+	}
+	// onPanic secures and re-homes this room's players after a tick panicked; it runs on the match goroutine inside the recover.
+	onPanic := func(v any, stack []byte) {
+		poisoned = true
+		s.roomPanics.Add(1)
+		s.cfg.Logf("server: room %d (%s) tick panicked; saving %d players and moving them to a fresh hub shard: %v\n%s", roomID, roomKindName(kind), len(seated), v, stack)
+		for m := range seated {
+			s.evacuate(world, m)
+			delete(seated, m)
+			s.leaveWorld(m, roomID)
+		}
+		// Players whose save is still loading are released by their load callback, which sees poisoned.
+		func() {
+			defer func() { _ = recover() }()
+			_ = world.FlushSaves()
+		}()
+		s.queueRehome(roomID, room.Members())
+		room.End()
+	}
+
 	match = &gameserver.Match{
 		Name: fmt.Sprintf("dungeon-%d", roomID),
 		Rate: s.cfg.TickRate,
 		Update: func(time.Duration) {
+			if poisoned {
+				return
+			}
+			tickStart := time.Now()
+			defer func() {
+				if v := recover(); v != nil {
+					onPanic(v, debug.Stack())
+					return
+				}
+				s.tickHist.record(time.Since(tickStart))
+			}()
 			if world.RoomTag() == "" {
 				// Every room gets a joinable tag so party invites and LFG groups can send players here (quick-join rooms have none of their own).
 				world.SetRoomTag(s.ensureRoomTag(roomID))
@@ -1302,9 +1402,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			}
 			for m := range seated {
 				if _, ok := active[m]; !ok {
-					world.RemovePlayer(m)
-					delete(seated, m)
-					s.leaveWorld(m, roomID)
+					removeSeated(m)
 				}
 			}
 			for _, c := range s.takeCancels(roomID) {
@@ -1317,18 +1415,31 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				}
 			}
 
+			if hook := s.cfg.BeforeStep; hook != nil {
+				hook(roomID, world)
+			}
 			world.Step()
+			stepDone := time.Now()
 			room.Advance()
 			if ts := world.DrainTransfers(); len(ts) > 0 {
 				s.queueTransfers(roomID, ts)
 			}
 			if kind == roomInstance {
-				if len(seated) > 0 {
-					hadPlayers = true
-				} else if hadPlayers && len(members) == 0 && len(loading) == 0 {
-					// Nobody can rejoin an instance room, so end it now instead of holding a room slot for EmptyTimeout.
-					room.End()
-					return
+				switch {
+				case len(seated) > 0 || len(members) > 0 || len(loading) > 0:
+					if len(seated) > 0 {
+						hadPlayers = true
+					}
+					emptySince = time.Time{}
+				case hadPlayers:
+					// The party has left. Keep the run for InstanceGrace so a member who disconnected can come back to it (its seat is held, see noteWorldExit), then end the room instead of holding a room slot for EmptyTimeout.
+					now := s.now()
+					if emptySince.IsZero() {
+						emptySince = now
+					} else if now.Sub(emptySince) >= s.cfg.InstanceGrace {
+						room.End()
+						return
+					}
 				}
 			}
 
@@ -1365,13 +1476,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				preview = world.HubPreview
 			}
 			snaps.send(s, &fullSnap, targets, preview)
+			s.snapHist.record(time.Since(stepDone))
 		},
 		OnStop: func() {
 			// OnStop runs on the match goroutine after its final tick and after the Runner delivered every pending load callback: remove every player still in this world so their name locks are not leaked, and write their saves before the room is gone.
 			for m := range seated {
-				world.RemovePlayer(m)
-				delete(seated, m)
-				s.leaveWorld(m, roomID)
+				removeSeated(m)
 			}
 			for m, name := range loading {
 				// Only reached if the Runner dropped a load callback; undo the claim without saving.
