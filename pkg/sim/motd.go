@@ -42,8 +42,8 @@ const MOTDSender = "服务器公告"
 func DefaultMOTD() MOTD {
 	return MOTD{
 		Text: map[string]string{
-			protocol.LocaleZH: "欢迎来到以太大陆！请遵守社区规范，按 F8 可举报违规玩家。",
-			protocol.LocaleEN: "Welcome to Aether! Please follow the community rules; press F8 to report a player.",
+			protocol.LocaleZH: "欢迎来到以太大陆！请遵守社区规范；可在社交面板的玩家行或用 /report 举报违规玩家。",
+			protocol.LocaleEN: "Welcome to Aether! Please follow the community rules; report a player from their row in the Social panel or with /report.",
 		},
 		Notes: map[string]string{},
 	}

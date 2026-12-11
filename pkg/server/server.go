@@ -579,7 +579,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		// The version handshake runs before anything else: a client without the version field predates it and counts as protocol.ProtocolVersionLegacy, which decodes every optional trailer and is accepted unless an operator raised MinClientVersion.
 		ver := protocol.JoinClientVersion(req)
 		if code, ok := protocol.VersionCheck(ver, s.cfg.MinClientVersion); !ok {
-			s.sendRejectCode(packet.From, code, versionRejectText(code, ver, s.cfg.MinClientVersion))
+			s.sendRejectCode(packet.From, code, versionRejectText(code, ver, s.cfg.MinClientVersion, protocol.JoinLocale(req)))
 			return nil
 		}
 		name := strings.TrimSpace(req.Name)

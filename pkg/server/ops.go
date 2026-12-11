@@ -145,13 +145,19 @@ func (s *Server) CommandPacketsDropped() uint64 { return s.commandDropped.Load()
 // AFKKicks returns how many characters were disconnected for idling (sim.AFKPolicy).
 func (s *Server) AFKKicks() uint64 { return s.afkKicks.Load() }
 
-// versionRejectText is the fallback text of a version rejection for clients that do not localize the code.
-func versionRejectText(code uint8, version uint16, minVersion uint16) string {
+// versionRejectText is the update message of a version rejection in the locale the Join announced (legacy clients announce none and get Chinese, the only language they shipped). Clients that know the reject code may show their own text instead.
+func versionRejectText(code uint8, version, minVersion uint16, locale string) string {
 	if minVersion == 0 {
 		minVersion = protocol.MinProtocolVersion
 	}
-	if code == protocol.JoinRejectClientTooNew {
+	en := protocol.NormalizeLocale(locale) == protocol.LocaleEN
+	switch {
+	case code == protocol.JoinRejectClientTooNew && en:
+		return fmt.Sprintf("Login refused: this client speaks protocol v%d, newer than the server (v%d). Wait for the server update or use a matching client.", version, protocol.ProtocolVersion)
+	case code == protocol.JoinRejectClientTooNew:
 		return fmt.Sprintf("登录被拒绝：客户端协议版本 v%d 高于服务器（v%d），请等待服务器更新或使用匹配的客户端", version, protocol.ProtocolVersion)
+	case en:
+		return fmt.Sprintf("Login refused: this client is out of date (protocol v%d, the server needs at least v%d). Please update the game.", version, minVersion)
 	}
 	return fmt.Sprintf("登录被拒绝：客户端版本过旧（协议 v%d，服务器要求至少 v%d），请更新客户端", version, minVersion)
 }

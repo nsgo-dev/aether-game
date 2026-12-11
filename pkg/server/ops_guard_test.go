@@ -186,8 +186,17 @@ func TestJoinProtocolVersionHandshake(t *testing.T) {
 	if rej := joinWithExt(t, lb, "Ancient", versionExt(protocol.ProtocolVersionLegacy-1)); rej == nil || rej.Code != protocol.JoinRejectClientTooOld {
 		t.Fatalf("too-old client = %+v", rej)
 	}
-	if rej := joinWithExt(t, lb, "Future", versionExt(protocol.ProtocolVersion+1)); rej == nil || rej.Code != protocol.JoinRejectClientTooNew {
+	if rej := joinWithExt(t, lb, "Future", versionExt(protocol.ProtocolVersion+1)); rej == nil || rej.Code != protocol.JoinRejectClientTooNew || !strings.Contains(rej.Reason, "高于服务器") {
 		t.Fatalf("too-new client = %+v", rej)
+	}
+	// The update message follows the locale the Join announced.
+	enOld := append(versionExt(protocol.ProtocolVersionLegacy-1), protocol.ExtField{Tag: protocol.ExtTagClientLocale, Data: []byte(protocol.LocaleEN)})
+	if rej := joinWithExt(t, lb, "AncientEn", enOld); rej == nil || rej.Code != protocol.JoinRejectClientTooOld || !strings.Contains(rej.Reason, "Please update the game") {
+		t.Fatalf("too-old English client = %+v", rej)
+	}
+	enNew := append(versionExt(protocol.ProtocolVersion+1), protocol.ExtField{Tag: protocol.ExtTagClientLocale, Data: []byte(protocol.LocaleEN)})
+	if rej := joinWithExt(t, lb, "FutureEn", enNew); rej == nil || rej.Code != protocol.JoinRejectClientTooNew || !strings.Contains(rej.Reason, "newer than the server") {
+		t.Fatalf("too-new English client = %+v", rej)
 	}
 
 	_, strict := startTestServer(t, server.Config{MinClientVersion: protocol.ProtocolVersion})
