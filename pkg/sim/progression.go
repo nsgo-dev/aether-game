@@ -1548,11 +1548,11 @@ func (w *World) returnToHub() {
 	w.forceFiveMan = false
 	w.keystoneLevel = 0
 	w.affixMask = 0
+	// The run's difficulty and the boss's enrage and phase end with the run, so none of them carry over into the open world or the next instance.
+	w.difficulty = data.DiffNormal
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
-	w.boss.castKind = bossCastNone
-	w.boss.castTicks = 0
-	w.boss.castTotal = 0
+	w.clearBossEncounterState()
 	w.syncBots()
 	ids := w.sortedPeerIDs()
 	for idx, id := range ids {
@@ -1563,6 +1563,7 @@ func (w *World) returnToHub() {
 		p.lastClear = nil
 		p.x, p.z = spawnPosForIndex(idx)
 		p.yaw = math.Pi
+		p.respawnTicks = 0
 		w.applyProfileStats(p, true)
 		if !p.isBot {
 			w.markProfileDirty(p.peerID, "Returned to Sanctuary Hub")
@@ -1591,9 +1592,12 @@ func (w *World) initPlayerProfile(p *playerState) error {
 				w.abandonMailPresence(p.name)
 				return fmt.Errorf("sim: restore profile %q: %w", p.name, err)
 			}
-			prof.Class = p.classIdx
-			prof.Gender = p.gender
-			prof.Appearance = p.appearance
+			// The saved class is authoritative for an existing character: the Join request's class only applies to a brand-new save. Class changes go through the class trainer (SwitchClass).
+			if n := uint8(len(w.bundle.Classes.Classes)); n > 0 {
+				prof.Class %= n
+			}
+			p.classIdx = prof.Class
+			p.classDef = w.bundle.ClassByIndex(p.classIdx)
 		}
 	}
 	prof.Gender = p.gender
@@ -1632,6 +1636,10 @@ func (w *World) applyProfileStats(p *playerState, refill bool) {
 	curMP := maxMP
 	if !refill && p.sheet != nil {
 		curHP = math.Min(maxHP, p.sheet.Value("health"))
+		curMP = math.Min(maxMP, p.sheet.Value("mana"))
+	} else if p.sheet != nil && p.sheet.Value("health") <= 0 && w.zone == protocol.ZoneDungeon && w.encounterState == protocol.EncounterActive {
+		// A refill (level-up, gear or talent change) never revives a player who died during a live boss encounter; only the encounter ending does.
+		curHP = 0
 		curMP = math.Min(maxMP, p.sheet.Value("mana"))
 	}
 	sheet, err := newCombatSheet(maxHP, maxMP, moveSpd)

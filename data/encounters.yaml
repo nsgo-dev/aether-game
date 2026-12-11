@@ -1,4 +1,63 @@
-version: 1
+version: 2
+
+# Boss tuning shared by every encounter. Each encounter's `boss:` block overrides scalar keys and rotation phases, and merges mechanics by id (an existing id overrides only the keys it sets, a new id adds a mechanic).
+# Mechanic kinds are reusable primitives: nova (avoid circle), interrupt (interruptible cast), stack (shared soak), tank-buster, donut (ring around the boss, safe inside innerRadius and beyond radius), orbs (explosive orbs to kill before they detonate) and adds (summoned helpers).
+# hardOnly mechanics are skipped on Normal 5-player runs (they run on raids and on Heroic or harder). Every encounter needs one signature mechanic of its own.
+bossDefaults:
+  moveSpeed: 4.2
+  meleeRange: 3.0
+  meleeDamage: 22
+  meleeP1Sec: 2.0
+  meleeP2Sec: 1.6
+  abilityP1Sec: 6.5
+  abilityP2Sec: 5.2
+  abilityP3Mult: 0.80
+  openingMeleeSec: 1.5
+  openingAbilitySec: 3.5
+  interruptLockoutSec: 3.2
+  phase2Pct: 0.50
+  phase2PctHard: 0.65
+  phase3Pct: 0.30
+  mechanics:
+    - id: solar-nova
+      kind: nova
+      castName: Solar Nova
+      castSec: 2.2
+      radius: 4.5
+      damage: 60
+    - id: void-bolt
+      kind: interrupt
+      castName: Void Bolt
+      castSec: 2.0
+      damage: 42
+      curse: true
+    - id: convergence
+      kind: stack
+      castName: Aether Convergence
+      castSec: 2.8
+      radius: 4.2
+      damage: 180
+    - id: tank-buster
+      kind: tank-buster
+      castName: 碎盾重击
+      castSec: 1.9
+      radius: 2.6
+      damage: 76
+      sunder: true
+      hardOnly: true
+    - id: shockwave
+      kind: donut
+      castName: 星穹冲击波
+      castSec: 2.3
+      innerRadius: 4.2
+      radius: 10.5
+      damage: 56
+      knockback: 3.8
+      hardOnly: true
+  rotation:
+    phase1: [tank-buster, void-bolt, solar-nova]
+    phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave]
+
 encounters:
   # ==================== 五人地下城 (5-Player Dungeons, Wings 0..2) ====================
   - id: aether-spire
@@ -11,7 +70,20 @@ encounters:
     hasAdds: false
     partySize: 5
     enrageSec: 180
-    hasTankBuster: true
+    boss:
+      mechanics:
+        # Signature: a wind lance on the farthest player punishes ranged players who drift away from the group.
+        - id: gale-lance
+          kind: nova
+          castName: Gale Lance
+          castSec: 2.4
+          radius: 5.5
+          damage: 54
+          target: farthest
+          signature: true
+      rotation:
+        phase1: [tank-buster, void-bolt, solar-nova, gale-lance]
+        phase2: [convergence, void-bolt, solar-nova, tank-buster, gale-lance]
   - id: frostspire-sanctum
     name: Frostspire Sanctum
     bossID: glacial-sovereign
@@ -25,8 +97,29 @@ encounters:
     addCount: 2
     partySize: 5
     enrageSec: 180
-    hasTankBuster: true
-    hasShockwave: true
+    boss:
+      mechanics:
+        - id: solar-nova
+          castName: Glacial Ring
+        - id: void-bolt
+          castName: Cryo Resonance
+          damage: 28
+          partyWide: true
+        - id: convergence
+          castName: Frost Convergence
+        # Signature: a permafrost ring sweeps almost the whole arena, so the party must collapse under the boss.
+        - id: permafrost-surge
+          kind: donut
+          castName: Permafrost Surge
+          castSec: 2.8
+          innerRadius: 4.2
+          radius: 17
+          damage: 48
+          knockback: 2.0
+          signature: true
+      rotation:
+        phase1: [tank-buster, void-bolt, solar-nova, permafrost-surge]
+        phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave, permafrost-surge]
   - id: astral-citadel
     name: Astral Citadel
     bossID: astral-arbiter
@@ -40,8 +133,30 @@ encounters:
     addCount: 2
     partySize: 5
     enrageSec: 170
-    hasTankBuster: true
-    hasShockwave: true
+    boss:
+      mechanics:
+        - id: solar-nova
+          castName: Celestial Nova
+        - id: void-bolt
+          castName: Astral Judgment
+          damage: 28
+          partyWide: true
+        - id: convergence
+          castName: Starlight Convergence
+        # Signature: the Arbiter seeds star cores that blow up on the whole party unless DPS switch to them.
+        - id: arbiter-cores
+          kind: orbs
+          castName: Arbiter's Star Cores
+          castSec: 1.6
+          count: 2
+          addName: 仲裁星核
+          addHP: 120
+          fuseSec: 8
+          damage: 40
+          signature: true
+      rotation:
+        phase1: [tank-buster, void-bolt, solar-nova, arbiter-cores]
+        phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave, arbiter-cores]
 
   # ==================== 十人团队副本：星穹深渊圣殿 (10-Player Raid, Wings 3..5) ====================
   - id: raid-abyssal-warden
@@ -59,7 +174,23 @@ encounters:
     partySize: 10
     raidBossIdx: 0
     enrageSec: 210
-    hasTankBuster: true
+    boss:
+      mechanics:
+        - id: void-bolt
+          damage: 28
+          partyWide: true
+        # Signature: the Warden calls abyssal thralls that the tanks must pick up and the raid must cleave down.
+        - id: abyssal-thralls
+          kind: adds
+          castName: Abyssal Reinforcements
+          castSec: 2.0
+          count: 2
+          addName: 深渊爪牙
+          addHP: 180
+          signature: true
+      rotation:
+        phase1: [tank-buster, void-bolt, solar-nova, abyssal-thralls]
+        phase2: [convergence, void-bolt, solar-nova, tank-buster, abyssal-thralls]
   - id: raid-frostfire-twins
     name: Abyssal Sanctum - Frostfire Twins
     bossID: frostfire-twins
@@ -75,8 +206,29 @@ encounters:
     partySize: 10
     raidBossIdx: 1
     enrageSec: 200
-    hasTankBuster: true
-    hasShockwave: true
+    boss:
+      mechanics:
+        - id: solar-nova
+          castName: Glacial Ring
+        - id: void-bolt
+          castName: Cryo Resonance
+          damage: 28
+          partyWide: true
+        - id: convergence
+          castName: Frost Convergence
+        # Signature: a twin-flame meteor needs at least four soakers, otherwise it scorches the whole raid.
+        - id: twin-flame-meteor
+          kind: stack
+          castName: Twin Flame Meteor
+          castSec: 3.2
+          radius: 4.6
+          damage: 300
+          minSoakers: 4
+          failDamage: 90
+          signature: true
+      rotation:
+        phase1: [tank-buster, void-bolt, solar-nova, twin-flame-meteor]
+        phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave, twin-flame-meteor]
   - id: raid-eclipse-emperor
     name: Abyssal Sanctum - Eclipse Emperor
     bossID: eclipse-emperor
@@ -92,5 +244,26 @@ encounters:
     partySize: 10
     raidBossIdx: 2
     enrageSec: 190
-    hasTankBuster: true
-    hasShockwave: true
+    boss:
+      explosiveOrbs: true
+      mechanics:
+        - id: solar-nova
+          castName: Celestial Nova
+        - id: void-bolt
+          castName: Astral Judgment
+          damage: 28
+          partyWide: true
+        - id: convergence
+          castName: Starlight Convergence
+        # Signature: a long eclipse cast that cripples and curses the whole raid unless someone interrupts it.
+        - id: eclipse-judgment
+          kind: interrupt
+          castName: Eclipse Judgment
+          castSec: 3.2
+          damage: 70
+          partyWide: true
+          curse: true
+          signature: true
+      rotation:
+        phase1: [tank-buster, void-bolt, solar-nova, eclipse-judgment]
+        phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave, eclipse-judgment]

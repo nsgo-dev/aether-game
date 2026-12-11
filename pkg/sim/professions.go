@@ -216,26 +216,8 @@ func (w *World) useArcaneBomb(p *playerState, slot int) {
 				dmg, isCrit := w.applyScaledDamage(p, w.boss.sheet, baseDmg, 1.0, 1.0, true, false, 0)
 				hits++
 				totalDmg += dmg
-				if w.boss.castKind == bossCastVoidBolt && w.boss.castTotal > 0 {
-					w.boss.castKind = bossCastNone
-					w.boss.castTicks = 0
-					w.boss.castTotal = 0
-					w.boss.abilityCooldown = w.secToTicks(3.2)
-					if eff, ok := w.bundle.Effects["boss-exposed"]; ok {
-						_, _ = w.boss.sheet.Apply(p.caster.Source, eff)
-					}
+				if w.interruptBossCast(p, dmg, "奥术震荡打断!") {
 					interrupted++
-					w.emitEvent(protocol.CombatEvent{
-						Kind:       protocol.EventInterrupt,
-						SourcePeer: uint32(p.peerID),
-						TargetID:   BossEntityID,
-						FromX:      p.x,
-						FromZ:      p.z,
-						ToX:        w.boss.x,
-						ToZ:        w.boss.z,
-						Value:      dmg,
-						Label:      "奥术震荡打断!",
-					})
 				} else {
 					evKind := protocol.EventCastHit
 					if isCrit {

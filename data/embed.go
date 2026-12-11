@@ -44,6 +44,8 @@ func (k SkillKind) Valid() bool {
 }
 
 // SkillSlotDef binds one of a class's 6 action-bar slots to an ability ID and combat tuning.
+//
+// Cooldowns and cast times live on the ability in abilities.yaml. The numeric coefficients the simulation applies on top of the ability (base power, heal, shield, combo finisher, on-hit and party effects) live here because ability.Parse refuses unknown fields, so abilities.yaml cannot carry game-specific tuning.
 type SkillSlotDef struct {
 	ID          string    `yaml:"id"`
 	Label       string    `yaml:"label"`
@@ -56,6 +58,37 @@ type SkillSlotDef struct {
 	Range       float64   `yaml:"range"`
 	AoERadius   float64   `yaml:"aoeRadius,omitempty"`
 	Description string    `yaml:"description,omitempty"`
+
+	// Power is the base damage of one hit before damage multipliers, rank, combo, variance and crit. Damage, interrupt, aoe and burst skills need it.
+	Power float64 `yaml:"power,omitempty"`
+	// Heal is the base direct heal before heal multipliers, rank and crit. Heal-ally and dispel skills heal their target; party-buff skills heal the caster; aoe and burst skills heal every group member in range.
+	Heal float64 `yaml:"heal,omitempty"`
+	// ShieldPct grants an absorb shield worth this fraction of max health for ShieldSec seconds: to the caster for self-buff skills, to every group member in range for party-buff, aoe and burst skills.
+	ShieldPct float64 `yaml:"shieldPct,omitempty"`
+	ShieldSec float64 `yaml:"shieldSec,omitempty"`
+	// GuaranteedCrit makes every hit of the skill a critical hit.
+	GuaranteedCrit bool `yaml:"guaranteedCrit,omitempty"`
+	// Cleanse removes curses from every group member the skill heals.
+	Cleanse bool `yaml:"cleanse,omitempty"`
+	// OnHitEffects are stats.yaml effects applied to every enemy the skill damages, in order.
+	OnHitEffects []string `yaml:"onHitEffects,omitempty,flow"`
+	// PartyEffects are stats.yaml effects applied to every group member in range, in order.
+	PartyEffects []string `yaml:"partyEffects,omitempty,flow"`
+	// ComboFinisherMult, ComboFinisherEnergy and ComboWindowSec tune the 3-hit normal-attack chain of slot 1: the third hit within the window deals ComboFinisherMult damage and grants ComboFinisherEnergy extra energy.
+	ComboFinisherMult   float64 `yaml:"comboFinisherMult,omitempty"`
+	ComboFinisherEnergy float64 `yaml:"comboFinisherEnergy,omitempty"`
+	ComboWindowSec      float64 `yaml:"comboWindowSec,omitempty"`
+
+	// AppliesTargetEffect reports whether the ability's abilities.yaml definition subtracts (damage) or adds (heal) exactly Power or Heal on its target through an instant `to: target` effect before the simulation resolves the skill. Load computes it.
+	AppliesTargetEffect bool `yaml:"-"`
+}
+
+// SupportRadius returns the radius around the caster in which a group heal, buff, shield or cleanse from this skill reaches allies: AoERadius when set, otherwise Range.
+func (s SkillSlotDef) SupportRadius() float64 {
+	if s.AoERadius > 0 {
+		return s.AoERadius
+	}
+	return s.Range
 }
 
 // ClassDef defines a playable combat role and its starting tuning values.
@@ -103,14 +136,137 @@ type EncounterDef struct {
 	PartySize     int     `yaml:"partySize,omitempty"`
 	RaidBossIdx   int     `yaml:"raidBossIdx,omitempty"`
 	EnrageSec     int     `yaml:"enrageSec,omitempty"`
-	HasTankBuster bool    `yaml:"hasTankBuster,omitempty"`
-	HasShockwave  bool    `yaml:"hasShockwave,omitempty"`
+	// Boss is the resolved boss tuning: bossDefaults with this encounter's `boss:` overrides applied. Load fills it.
+	Boss BossTuning `yaml:"-"`
+}
+
+// BossMechanicKind names the reusable boss mechanic primitive a mechanic is built from.
+type BossMechanicKind string
+
+const (
+	// MechNova is a telegraphed circle on a player that hits everyone still inside when the cast ends.
+	MechNova BossMechanicKind = "nova"
+	// MechInterrupt is an interruptible cast that hits its target, or the whole party when PartyWide, if nobody interrupts it.
+	MechInterrupt BossMechanicKind = "interrupt"
+	// MechStack is a soak circle on a marked player whose Damage is split among everyone inside.
+	MechStack BossMechanicKind = "stack"
+	// MechTankBuster is a heavy hit on the boss's current threat target.
+	MechTankBuster BossMechanicKind = "tank-buster"
+	// MechDonut is an expanding ring around the boss: players inside InnerRadius or beyond Radius are safe.
+	MechDonut BossMechanicKind = "donut"
+	// MechOrbs spawns Count explosive orbs that detonate on the whole party after FuseSec unless killed.
+	MechOrbs BossMechanicKind = "orbs"
+	// MechAdds summons Count extra adds that fight alongside the boss.
+	MechAdds BossMechanicKind = "adds"
+)
+
+// Valid reports whether k is a recognized mechanic primitive.
+func (k BossMechanicKind) Valid() bool {
+	switch k {
+	case MechNova, MechInterrupt, MechStack, MechTankBuster, MechDonut, MechOrbs, MechAdds:
+		return true
+	default:
+		return false
+	}
+}
+
+// Nova target selectors.
+const (
+	MechTargetThreat   = "threat"
+	MechTargetFarthest = "farthest"
+)
+
+// BossMechanic is one boss cast in a rotation: a primitive plus its parameters.
+type BossMechanic struct {
+	ID       string           `yaml:"id"`
+	Kind     BossMechanicKind `yaml:"kind"`
+	CastName string           `yaml:"castName"`
+	CastSec  float64          `yaml:"castSec"`
+	// Damage is the hit per player; for stack it is the total split among soakers; for orbs it is each orb's detonation.
+	Damage float64 `yaml:"damage,omitempty"`
+	// Radius is the nova, stack or tank-buster telegraph radius, or the donut's outer radius.
+	Radius float64 `yaml:"radius,omitempty"`
+	// InnerRadius is the donut's safe inner radius. The client draws the safe ring at 4.2m, so keep donuts at 4.2 until the snapshot carries it.
+	InnerRadius float64 `yaml:"innerRadius,omitempty"`
+	// Knockback pushes donut victims outward by this many meters.
+	Knockback float64 `yaml:"knockback,omitempty"`
+	// Target selects the nova's victim: "threat" (default) or "farthest" alive player.
+	Target string `yaml:"target,omitempty"`
+	// PartyWide makes an interrupt cast hit every alive player instead of its target.
+	PartyWide bool `yaml:"partyWide,omitempty"`
+	// Curse applies abyssal-curse to every player an interrupt cast hits.
+	Curse bool `yaml:"curse,omitempty"`
+	// Sunder applies sunder-armor to the tank-buster victim.
+	Sunder bool `yaml:"sunder,omitempty"`
+	// MinSoakers, when > 0, makes a stack with fewer soakers fail: every alive player takes FailDamage instead of the split.
+	MinSoakers int     `yaml:"minSoakers,omitempty"`
+	FailDamage float64 `yaml:"failDamage,omitempty"`
+	// Count, AddName, AddHP and FuseSec configure orbs and adds. AddHP is scaled by difficulty.
+	Count   int     `yaml:"count,omitempty"`
+	AddName string  `yaml:"addName,omitempty"`
+	AddHP   float64 `yaml:"addHP,omitempty"`
+	FuseSec float64 `yaml:"fuseSec,omitempty"`
+	// HardOnly limits the mechanic to raids and Heroic or harder difficulties.
+	HardOnly bool `yaml:"hardOnly,omitempty"`
+	// Signature marks the boss-specific mechanic that sets this encounter apart.
+	Signature bool `yaml:"signature,omitempty"`
+}
+
+// BossRotation lists mechanic IDs cast in order; Phase2 is used from phase 2 on.
+type BossRotation struct {
+	Phase1 []string `yaml:"phase1"`
+	Phase2 []string `yaml:"phase2"`
+}
+
+// BossTuning holds every number the simulation uses to run one boss.
+type BossTuning struct {
+	MoveSpeed           float64 `yaml:"moveSpeed"`
+	MeleeRange          float64 `yaml:"meleeRange"`
+	MeleeDamage         float64 `yaml:"meleeDamage"`
+	MeleeP1Sec          float64 `yaml:"meleeP1Sec"`
+	MeleeP2Sec          float64 `yaml:"meleeP2Sec"`
+	AbilityP1Sec        float64 `yaml:"abilityP1Sec"`
+	AbilityP2Sec        float64 `yaml:"abilityP2Sec"`
+	AbilityP3Mult       float64 `yaml:"abilityP3Mult"`
+	OpeningMeleeSec     float64 `yaml:"openingMeleeSec"`
+	OpeningAbilitySec   float64 `yaml:"openingAbilitySec"`
+	InterruptLockoutSec float64 `yaml:"interruptLockoutSec"`
+	// Phase2Pct is the HP fraction for phase 2 on Normal 5-player runs; Phase2PctHard on raids and Heroic+. Phase3Pct starts phase 3 on raids and Heroic+.
+	Phase2Pct     float64 `yaml:"phase2Pct"`
+	Phase2PctHard float64 `yaml:"phase2PctHard"`
+	Phase3Pct     float64 `yaml:"phase3Pct"`
+	// ExplosiveOrbs spawns periodic explosive orbs from phase 2 on every difficulty.
+	ExplosiveOrbs bool           `yaml:"explosiveOrbs,omitempty"`
+	Mechanics     []BossMechanic `yaml:"mechanics"`
+	Rotation      BossRotation   `yaml:"rotation"`
+}
+
+// Mechanic returns the mechanic with id, or nil.
+func (t *BossTuning) Mechanic(id string) *BossMechanic {
+	for i := range t.Mechanics {
+		if t.Mechanics[i].ID == id {
+			return &t.Mechanics[i]
+		}
+	}
+	return nil
 }
 
 // EncounterCatalog is the root document of encounters.yaml.
 type EncounterCatalog struct {
 	Version    int            `yaml:"version"`
 	Encounters []EncounterDef `yaml:"encounters"`
+}
+
+// encounterDoc and encounterFileDoc mirror encounters.yaml before boss overrides are merged onto bossDefaults.
+type encounterDoc struct {
+	EncounterDef `yaml:",inline"`
+	BossNode     yaml.Node `yaml:"boss"`
+}
+
+type encounterFileDoc struct {
+	Version      int            `yaml:"version"`
+	BossDefaults yaml.Node      `yaml:"bossDefaults"`
+	Encounters   []encounterDoc `yaml:"encounters"`
 }
 
 // TalentDef describes one investable node in a class's 6-talent skill tree.
@@ -277,12 +433,9 @@ func Load() (*Bundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("data: read encounters.yaml: %w", err)
 	}
-	var encounters EncounterCatalog
-	if err := yaml.Unmarshal(encRaw, &encounters); err != nil {
-		return nil, fmt.Errorf("data: parse encounters.yaml: %w", err)
-	}
-	if encounters.Version != 1 || len(encounters.Encounters) == 0 {
-		return nil, fmt.Errorf("data: invalid encounters.yaml version %d or empty encounters", encounters.Version)
+	encounters, err := parseEncounters(encRaw)
+	if err != nil {
+		return nil, err
 	}
 	lootTables := make(map[string]struct{}, len(lootDoc.Tables))
 	for _, tbl := range lootDoc.Tables {
@@ -297,25 +450,31 @@ func Load() (*Bundle, error) {
 		}
 	}
 
-	knownAbilities := make(map[string]struct{}, len(abilitySet.Abilities))
+	knownAbilities := make(map[string]ability.Def, len(abilitySet.Abilities))
 	for _, a := range abilitySet.Abilities {
-		knownAbilities[a.ID] = struct{}{}
+		knownAbilities[a.ID] = a
 	}
 	effectsByName := make(map[string]stats.Effect, len(statsFile.Effects))
 	for _, e := range statsFile.Effects {
 		effectsByName[e.Name] = e
 	}
 
-	for _, c := range classes.Classes {
+	for ci := range classes.Classes {
+		c := &classes.Classes[ci]
 		if c.ID == "" || c.Name == "" || c.MaxHealth <= 0 || len(c.Skills) != 6 {
 			return nil, fmt.Errorf("data: invalid class %q", c.ID)
 		}
-		for _, sk := range c.Skills {
-			if _, ok := knownAbilities[sk.ID]; !ok {
+		for si := range c.Skills {
+			sk := &c.Skills[si]
+			def, ok := knownAbilities[sk.ID]
+			if !ok {
 				return nil, fmt.Errorf("data: class %q references unknown ability %q", c.ID, sk.ID)
 			}
 			if sk.Label == "" || !sk.Kind.Valid() || sk.ManaCost < 0 || sk.Range < 0 {
 				return nil, fmt.Errorf("data: class %q has invalid skill %q", c.ID, sk.ID)
+			}
+			if err := validateSkillTuning(sk, si, def, effectsByName); err != nil {
+				return nil, fmt.Errorf("data: class %q skill %q: %w", c.ID, sk.ID, err)
 			}
 		}
 	}

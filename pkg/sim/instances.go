@@ -11,11 +11,8 @@ import (
 )
 
 const (
-	bossTankBusterCastSec = 1.9
-	bossShockwaveCastSec  = 2.3
-	bossShockwaveInnerR   = 4.2  // players inside < 4.2m are safe from the expanding donut ring
-	bossShockwaveOuterR   = 10.5 // players between 4.2m and 10.5m are hit & knocked back
-	explosiveOrbFuseSec   = 7.0
+	explosiveOrbFuseSec = 7.0
+	explosiveOrbDamage  = 52.0
 )
 
 func (w *World) handleInstanceAction(p *playerState, arg uint8) {
@@ -253,19 +250,23 @@ func (w *World) detonateExplosiveOrb(a *addState, peerIDs []netplay.PeerID) {
 	_ = a.sheet.SetBase("health", 0)
 	a.rewardClaimed = true
 	a.explosiveTicks = 0
+	dmg := explosiveOrbDamage
+	if a.explodeDamage > 0 {
+		dmg = a.explodeDamage
+	}
 	for _, id := range peerIDs {
 		p := w.players[id]
 		if p.sheet.Value("health") <= 0 {
 			continue
 		}
-		w.damagePlayerFrom(p, 52, a.x, a.z, "易爆宝珠引爆")
+		w.damagePlayerFrom(p, dmg, a.x, a.z, "易爆宝珠引爆")
 	}
 	w.emitEvent(protocol.CombatEvent{
 		Kind:     protocol.EventCastHit,
 		TargetID: a.entityID,
 		ToX:      a.x,
 		ToZ:      a.z,
-		Value:    52,
+		Value:    int32(dmg),
 		Label:    "易爆虚空珠引爆!",
 	})
 }

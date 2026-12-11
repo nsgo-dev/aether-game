@@ -11,6 +11,11 @@ classes:
     skills:
       - id: shield-slam
         label: Shield Slam
+        power: 22
+        comboFinisherMult: 1.45
+        comboFinisherEnergy: 12
+        comboWindowSec: 3.2
+        onHitEffects: [sunder-armor, frostbite]
         kind: damage
         element: cryo
         manaCost: 6
@@ -29,6 +34,8 @@ classes:
         description: "强力嘲讽：瞬间夺取首领第一仇恨并提升自身移速，确保队友安全输出。"
       - id: aegis-ward
         label: Aegis Ward
+        shieldPct: 0.22
+        shieldSec: 5.0
         kind: self-buff
         element: cryo
         manaCost: 12
@@ -38,6 +45,7 @@ classes:
         description: "防御姿态：展开圣佑护盾，5 秒内减伤 50% 并提升移动速度。"
       - id: disrupt-bash
         label: Disrupt Bash
+        power: 18
         kind: interrupt
         element: electro
         manaCost: 10
@@ -47,6 +55,8 @@ classes:
         description: "雷霆打断：打断首领可打断吟唱并施加 5 秒破防易伤，附着雷元素触发超导。"
       - id: gale-shatter
         label: Gale Shatter
+        power: 42
+        onHitEffects: [sunder-armor]
         kind: aoe
         element: anemo
         manaCost: 16
@@ -57,6 +67,10 @@ classes:
         description: "元素战技（范围）：以自身为中心引爆 6.5m 风压震荡，横扫周围所有敌怪并触发风元素扩散。"
       - id: celestial-bastion
         label: Celestial Bastion
+        power: 110
+        shieldPct: 0.26
+        shieldSec: 6.0
+        partyEffects: [celestial-bastion-ward]
         kind: burst
         element: pyro
         manaCost: 0
@@ -77,6 +91,10 @@ classes:
     skills:
       - id: radiant-bolt
         label: Radiant Bolt
+        power: 24
+        comboFinisherMult: 1.45
+        comboFinisherEnergy: 12
+        comboWindowSec: 3.2
         kind: damage
         element: anemo
         manaCost: 8
@@ -86,6 +104,7 @@ classes:
         description: "三段连击普攻：发射圣光风矢攻击敌人，第 3 段造成 1.45× 扩散伤害并额外恢复元素充能。"
       - id: holy-mend
         label: Holy Mend
+        heal: 74
         kind: heal-ally
         element: anemo
         manaCost: 16
@@ -95,6 +114,7 @@ classes:
         description: "单体圣疗：为选中队友（F1-F3）或血量最低的队友恢复大量生命。"
       - id: purify-pulse
         label: Purify Pulse
+        heal: 28
         kind: dispel
         element: cryo
         manaCost: 14
@@ -104,6 +124,10 @@ classes:
         description: "净化脉冲：优先驱散队友身上的深渊诅咒，并附带恢复生命。"
       - id: sanctuary-barrier
         label: Sanctuary
+        heal: 42
+        shieldPct: 0.18
+        shieldSec: 5.0
+        partyEffects: [sanctuary-ward, sanctuary-hot]
         kind: party-buff
         element: anemo
         manaCost: 24
@@ -113,6 +137,9 @@ classes:
         description: "全队庇护：为全队施加 5 秒 28% 减伤护盾与持续生命恢复。"
       - id: radiant-bloom
         label: Radiant Bloom
+        power: 38
+        heal: 56
+        onHitEffects: [frostbite]
         kind: aoe
         element: cryo
         manaCost: 20
@@ -123,6 +150,10 @@ classes:
         description: "元素战技（范围）：在 10m 范围内绽放冰辉圣泉，群疗全队的同时对周围敌怪造成冰霜伤害。"
       - id: astral-benediction
         label: Astral Benediction
+        power: 48
+        heal: 120
+        cleanse: true
+        partyEffects: [sanctuary-hot]
         kind: burst
         element: anemo
         manaCost: 0
@@ -143,6 +174,10 @@ classes:
     skills:
       - id: arcane-bolt
         label: Arcane Bolt
+        power: 34
+        comboFinisherMult: 1.45
+        comboFinisherEnergy: 12
+        comboWindowSec: 3.2
         kind: damage
         element: electro
         manaCost: 8
@@ -152,6 +187,7 @@ classes:
         description: "三段连击普攻：释放奥术雷弹攻击目标，第 3 段终结技造成 1.45× 雷伤并额外充能。"
       - id: solar-burn
         label: Solar Burn
+        power: 10
         kind: damage
         element: pyro
         manaCost: 12
@@ -161,6 +197,8 @@ classes:
         description: "炽炎灼烧：附着强效火元素并叠加最多 3 层持续灼烧，易与冰/雷触发融化或超载。"
       - id: frost-interrupt
         label: Counterspell
+        power: 16
+        onHitEffects: [frostbite]
         kind: interrupt
         element: cryo
         manaCost: 12
@@ -170,6 +208,7 @@ classes:
         description: "寒霜反制：远程打断首领读条并造成破防易伤，附着冰元素可配合火技触发 2.0× 融化。"
       - id: starfall-burst
         label: Starfall
+        power: 76
         kind: damage
         element: electro
         manaCost: 22
@@ -179,6 +218,7 @@ classes:
         description: "星辰坠落：高爆发单体雷霆轰击并获得 4 秒奥术涌动移速加成。"
       - id: storm-nova
         label: Storm Nova
+        power: 54
         kind: aoe
         element: electro
         manaCost: 18
@@ -189,6 +229,8 @@ classes:
         description: "元素战技（范围）：在目标处引爆 7.5m 雷霆新星，对范围内所有敌怪造成雷伤并触发超载/超导。"
       - id: celestial-cataclysm
         label: Celestial Cataclysm
+        power: 148
+        guaranteedCrit: true
         kind: burst
         element: pyro
         manaCost: 0
