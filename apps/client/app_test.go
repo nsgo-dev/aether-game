@@ -1425,15 +1425,16 @@ func TestEntryFlowLauncherLoginServersAndLoading(t *testing.T) {
 	if app.Find("id:screen-servers") == nil {
 		t.Fatal("expected Server Select screen after login")
 	}
-	// Maintenance server (index 5 in Asia) should not enter.
-	app.Press("id:server-btn-5")
-	app.Advance(time.Second / 30)
-	app.Press("id:server-enter-btn")
-	app.Advance(time.Second / 30)
-	if state.entryStage.Get() != entryServers {
-		t.Fatalf("expected maintenance server to block entry, got stage %d", state.entryStage.Get())
+	// The embedded local server is the only realm offline: no fabricated remote servers, latency or load.
+	if !app.Exists("id:server-btn-0") || app.Exists("id:server-btn-1") {
+		t.Fatal("local mode must list exactly the local realm")
 	}
-	// Select active server 0 and enter Character Select lobby.
+	if status := app.Find("id:server-detail-status"); status == nil {
+		t.Fatal("expected the realm status line")
+	}
+	if got := state.realmStatusLine(); strings.Contains(got, "ms") {
+		t.Fatalf("local realm must not show a latency, got %q", got)
+	}
 	app.Press("id:server-btn-0")
 	app.Advance(time.Second / 30)
 	app.Press("id:server-enter-btn")

@@ -16,93 +16,18 @@ const (
 	entryLoading  = 4
 )
 
-type realmServer struct {
-	name    string
-	status  string // 流畅 / 繁忙 / 爆满 / 维护
-	tag     string // 推荐 / 新服 / ""
-	pingMS  int
-	opened  string
-	loadPct int
-}
-
-type realmRegion struct {
-	id      string
-	name    string
-	sub     string
-	servers []realmServer
-}
-
-var realmRegions = []realmRegion{
-	{
-		id: "asia", name: "亚洲 · 东京", sub: "中日韩玩家推荐",
-		servers: []realmServer{
-			{name: "晨星", status: "流畅", tag: "推荐", pingMS: 38, opened: "2024.03", loadPct: 62},
-			{name: "苍穹之誓", status: "繁忙", tag: "", pingMS: 41, opened: "2024.03", loadPct: 84},
-			{name: "风鸣港", status: "流畅", tag: "新服", pingMS: 36, opened: "2026.12", loadPct: 35},
-			{name: "银月湾", status: "爆满", tag: "", pingMS: 44, opened: "2024.06", loadPct: 99},
-			{name: "潮汐神殿", status: "流畅", tag: "", pingMS: 39, opened: "2025.01", loadPct: 48},
-			{name: "雷鸣峡谷", status: "维护", tag: "", pingMS: 0, opened: "2025.08", loadPct: 0},
-			{name: "琥珀高地", status: "繁忙", tag: "", pingMS: 42, opened: "2025.04", loadPct: 78},
-			{name: "星落原野", status: "流畅", tag: "", pingMS: 40, opened: "2025.10", loadPct: 41},
-		},
-	},
-	{
-		id: "sea", name: "亚洲 · 新加坡", sub: "东南亚 / 港澳台",
-		servers: []realmServer{
-			{name: "南风群岛", status: "流畅", tag: "推荐", pingMS: 72, opened: "2024.05", loadPct: 55},
-			{name: "珊瑚之心", status: "繁忙", tag: "", pingMS: 75, opened: "2024.05", loadPct: 81},
-			{name: "翡翠沙洲", status: "流畅", tag: "新服", pingMS: 70, opened: "2026.12", loadPct: 30},
-			{name: "赤阳岬", status: "爆满", tag: "", pingMS: 78, opened: "2024.09", loadPct: 98},
-		},
-	},
-	{
-		id: "na", name: "北美", sub: "North America",
-		servers: []realmServer{
-			{name: "Dawnspire", status: "流畅", tag: "推荐", pingMS: 128, opened: "2024.03", loadPct: 58},
-			{name: "Stormreach", status: "繁忙", tag: "", pingMS: 131, opened: "2024.03", loadPct: 83},
-			{name: "Mistvale", status: "流畅", tag: "新服", pingMS: 126, opened: "2026.12", loadPct: 28},
-			{name: "Ironcrest", status: "维护", tag: "", pingMS: 0, opened: "2025.03", loadPct: 0},
-		},
-	},
-	{
-		id: "eu", name: "欧洲", sub: "Europe",
-		servers: []realmServer{
-			{name: "Silvermere", status: "流畅", tag: "推荐", pingMS: 212, opened: "2024.03", loadPct: 60},
-			{name: "Brightwater", status: "繁忙", tag: "", pingMS: 218, opened: "2024.04", loadPct: 80},
-			{name: "Emberfall", status: "流畅", tag: "新服", pingMS: 209, opened: "2026.12", loadPct: 33},
-			{name: "Frostholm", status: "爆满", tag: "", pingMS: 221, opened: "2024.10", loadPct: 97},
-		},
-	},
-}
-
-func serverStatusColor(status string) core.Color {
-	switch status {
-	case "流畅":
-		return aeGreen
-	case "繁忙":
-		return aeGold
-	case "爆满":
-		return core.RGB(0xff7a6b)
-	default:
+// realmOccupancyColor colors a room by real occupancy: green with space, gold when nearly full, coral when full, grey when unknown.
+func realmOccupancyColor(e realmEntry) core.Color {
+	switch {
+	case e.capacity == 0:
 		return core.RGB(0x8a93a8)
+	case e.full():
+		return core.RGB(0xff7a6b)
+	case e.members*5 >= e.capacity*4:
+		return aeGold
+	default:
+		return aeGreen
 	}
-}
-
-func (a *clientApp) selectedRegion() realmRegion {
-	idx := a.selectedRegionIdx.Get()
-	if idx < 0 || idx >= len(realmRegions) {
-		idx = 0
-	}
-	return realmRegions[idx]
-}
-
-func (a *clientApp) selectedServer() realmServer {
-	reg := a.selectedRegion()
-	idx := a.selectedServerIdx.Get()
-	if idx < 0 || idx >= len(reg.servers) {
-		idx = 0
-	}
-	return reg.servers[idx]
 }
 
 func (a *clientApp) beginWorldLoading(startInHub bool) {
@@ -371,8 +296,12 @@ func (a *clientApp) loginScreen() core.Node {
 		return base.Button{
 			TestID: testID,
 			OnPress: func(core.PressEvent) {
+				if a.remoteMode() {
+					a.acct.loginError.Set("该服务器未开放 " + label + " 登录，请使用账号密码")
+					return
+				}
 				a.loginAccount.Set(label + " 旅者")
-				a.entryStage.Set(entryServers)
+				a.submitLogin(false)
 			},
 			Style: core.Style{
 				FlexGrow:       1,
@@ -545,6 +474,35 @@ func (a *clientApp) loginScreen() core.Node {
 											},
 										},
 									},
+									// Cream Pill Server Address Input with leading Globe icon; empty enters the embedded local realm
+									core.View{
+										Style: core.Style{
+											Height:       core.Pt(46),
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Background:   aeCreamCard,
+											BorderWidth:  1,
+											BorderColor:  aeCreamInputBdr,
+											CornerRadius: 999,
+											Padding:      core.Symmetric(0, 16),
+											Gap:          10,
+										},
+										Children: []core.Node{
+											core.Icon{SVG: lucide.Globe(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: core.RGB(0x9a8a66)}},
+											base.Input{
+												TestID:      "login-server-input",
+												Placeholder: "服务器地址（留空为本地服务器）",
+												Value:       func() string { return a.lobbyWS.Get() },
+												OnChange:    func(v string) { a.lobbyWS.Set(v) },
+												Style: core.Style{
+													FlexGrow:   1,
+													Background: core.RGBA(0x000000, 0),
+													Color:      core.RGB(0x2a3042),
+													FontSize:   13.5,
+												},
+											},
+										},
+									},
 									// Cream Pill Email Input with leading User icon
 									core.View{
 										Style: core.Style{
@@ -562,7 +520,7 @@ func (a *clientApp) loginScreen() core.Node {
 											core.Icon{SVG: lucide.User(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: core.RGB(0x9a8a66)}},
 											base.Input{
 												TestID:      "login-email-input",
-												Placeholder: "邮箱账号",
+												Placeholder: "邮箱 / 账号",
 												Value:       func() string { return a.loginAccount.Get() },
 												OnChange:    func(v string) { a.loginAccount.Set(v) },
 												Style: core.Style{
@@ -620,10 +578,20 @@ func (a *clientApp) loginScreen() core.Node {
 											core.Text{Content: "我已阅读并同意《服务条款》与《隐私政策》", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11.5}},
 										},
 									},
+									core.Show{
+										When: func() bool { return a.acct.loginError.Get() != "" },
+										Then: func(*core.Scope) core.Node {
+											return core.Text{
+												TestID:      "login-error",
+												ContentFunc: func() string { return a.acct.loginError.Get() },
+												Style:       core.Style{Color: core.RGB(0xb4232a), FontSize: 12, FontWeight: core.FontWeightSemibold},
+											}
+										},
+									},
 									// Signature .btn-navy with left circular golden dot
 									base.Button{
 										TestID:  "login-submit-btn",
-										OnPress: func(core.PressEvent) { a.entryStage.Set(entryServers) },
+										OnPress: func(core.PressEvent) { a.submitLogin(false) },
 										Style: core.Style{
 											Height:         core.Pt(50),
 											Direction:      core.Row,
@@ -651,7 +619,15 @@ func (a *clientApp) loginScreen() core.Node {
 													core.Text{Content: "→", Style: core.Style{Color: aeGoldBtnText, FontSize: 16, FontWeight: core.FontWeightBold}},
 												},
 											},
-											core.Text{Content: "登  录", Style: core.Style{Color: aeNavyIvory, FontSize: 17, FontWeight: core.FontWeightBold}},
+											core.Text{
+												ContentFunc: func() string {
+													if a.acct.busy.Get() {
+														return "登录中…"
+													}
+													return "登  录"
+												},
+												Style: core.Style{Color: aeNavyIvory, FontSize: 17, FontWeight: core.FontWeightBold},
+											},
 										},
 									},
 									core.View{
@@ -675,7 +651,13 @@ func (a *clientApp) loginScreen() core.Node {
 										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifyCenter, Gap: 4},
 										Children: []core.Node{
 											core.Text{Content: "还没有账号？", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12}},
-											core.Text{Content: "立即注册", Style: core.Style{Color: core.RGB(0x8a6520), FontSize: 12, FontWeight: core.FontWeightBold}},
+											base.Button{
+												TestID:  "login-register-btn",
+												OnPress: func(core.PressEvent) { a.submitLogin(true) },
+												Children: []core.Node{
+													core.Text{Content: "立即注册", Style: core.Style{Color: core.RGB(0x8a6520), FontSize: 12, FontWeight: core.FontWeightBold}},
+												},
+											},
 										},
 									},
 								},
@@ -690,38 +672,57 @@ func (a *clientApp) loginScreen() core.Node {
 }
 
 func (a *clientApp) serverSelectScreen() core.Node {
-	regionNodes := make([]core.Node, len(realmRegions))
-	for i, r := range realmRegions {
-		idx := i
-		reg := r
-		regionNodes[i] = base.Button{
-			TestID: fmt.Sprintf("region-btn-%d", idx),
+	// The left column names the one server this client is pointed at: the embedded local realm, or the configured dedicated server.
+	regionNodes := []core.Node{
+		base.Button{
+			TestID: "region-btn-0",
 			OnPress: func(core.PressEvent) {
-				a.selectedRegionIdx.Set(idx)
 				a.selectedServerIdx.Set(0)
 			},
-			StyleFunc: func() core.Style {
-				active := a.selectedRegionIdx.Get() == idx
-				bg := core.RGBA(0x0e152c, 0.72)
-				border := core.RGBA(0xffffff, 0.14)
-				if active {
-					bg = core.RGBA(0xf3d48a, 0.18)
-					border = aeGoldText
-				}
-				return core.Style{
-					Background:   bg,
-					BorderWidth:  1,
-					BorderColor:  border,
-					CornerRadius: 12,
-					Padding:      core.Symmetric(11, 14),
-					Gap:          2,
-				}
+			Style: core.Style{
+				Background:   core.RGBA(0xf3d48a, 0.18),
+				BorderWidth:  1,
+				BorderColor:  aeGoldText,
+				CornerRadius: 12,
+				Padding:      core.Symmetric(11, 14),
+				Gap:          2,
 			},
 			Children: []core.Node{
-				core.Text{Content: reg.name, Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold}},
-				core.Text{Content: reg.sub, Style: core.Style{Color: aeMuted, FontSize: 11}},
+				core.Text{ContentFunc: a.realmName, Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold}},
+				core.Text{
+					ContentFunc: func() string {
+						if a.remoteMode() {
+							return "专用服务器"
+						}
+						return "内置权威服务器"
+					},
+					Style: core.Style{Color: aeMuted, FontSize: 11},
+				},
 			},
-		}
+		},
+		core.Show{
+			When: a.remoteMode,
+			Then: func(*core.Scope) core.Node {
+				return base.Button{
+					TestID:  "servers-refresh",
+					OnPress: func(core.PressEvent) { a.refreshRealms() },
+					Style: core.Style{
+						Direction:    core.Row,
+						AlignItems:   core.AlignCenter,
+						Gap:          8,
+						Background:   core.RGBA(0x0e152c, 0.72),
+						BorderWidth:  1,
+						BorderColor:  core.RGBA(0xffffff, 0.14),
+						CornerRadius: 12,
+						Padding:      core.Symmetric(9, 14),
+					},
+					Children: []core.Node{
+						core.Icon{SVG: lucide.RefreshCw(), Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: aeGoldText}},
+						core.Text{Content: "刷新房间列表", Style: core.Style{Color: aeIvory, FontSize: 12.5}},
+					},
+				}
+			},
+		},
 	}
 
 	legendRow := func(col core.Color, txt string) core.Node {
@@ -736,7 +737,7 @@ func (a *clientApp) serverSelectScreen() core.Node {
 
 	serverSlot := func(idx int) core.Node {
 		return core.Show{
-			When: func() bool { return idx < len(a.selectedRegion().servers) },
+			When: func() bool { return idx < len(a.realmEntries()) },
 			Then: func(*core.Scope) core.Node {
 				return base.Button{
 					TestID: fmt.Sprintf("server-btn-%d", idx),
@@ -773,33 +774,24 @@ func (a *clientApp) serverSelectScreen() core.Node {
 									Children: []core.Node{
 										core.Text{
 											ContentFunc: func() string {
-												reg := a.selectedRegion()
-												if idx >= len(reg.servers) {
+												entries := a.realmEntries()
+												if idx >= len(entries) {
 													return ""
 												}
-												return reg.servers[idx].name
+												return entries[idx].name
 											},
 											Style: core.Style{Color: aeIvory, FontSize: 15, FontWeight: core.FontWeightBold},
 										},
 										core.Show{
 											When: func() bool {
-												reg := a.selectedRegion()
-												return idx < len(reg.servers) && reg.servers[idx].tag != ""
+												entries := a.realmEntries()
+												return idx < len(entries) && entries[idx].isNew
 											},
 											Then: func(*core.Scope) core.Node {
 												return core.View{
 													Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(1, 8)},
 													Children: []core.Node{
-														core.Text{
-															ContentFunc: func() string {
-																reg := a.selectedRegion()
-																if idx >= len(reg.servers) {
-																	return ""
-																}
-																return reg.servers[idx].tag
-															},
-															Style: core.Style{Color: aeGoldBtnText, FontSize: 10.5, FontWeight: core.FontWeightBold},
-														},
+														core.Text{Content: "新建", Style: core.Style{Color: aeGoldBtnText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 													},
 												}
 											},
@@ -811,21 +803,29 @@ func (a *clientApp) serverSelectScreen() core.Node {
 									Children: []core.Node{
 										core.View{
 											StyleFunc: func() core.Style {
-												reg := a.selectedRegion()
+												entries := a.realmEntries()
 												col := core.RGB(0x8a93a8)
-												if idx < len(reg.servers) {
-													col = serverStatusColor(reg.servers[idx].status)
+												if idx < len(entries) {
+													col = realmOccupancyColor(entries[idx])
 												}
 												return core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}
 											},
 										},
 										core.Text{
 											ContentFunc: func() string {
-												reg := a.selectedRegion()
-												if idx >= len(reg.servers) {
+												entries := a.realmEntries()
+												if idx >= len(entries) {
 													return ""
 												}
-												return reg.servers[idx].status
+												e := entries[idx]
+												switch {
+												case !a.remoteMode():
+													return "本地"
+												case e.isNew:
+													return "进入时创建"
+												default:
+													return fmt.Sprintf("在线 %d/%d", e.members, e.capacity)
+												}
 											},
 											Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 11.5},
 										},
@@ -946,10 +946,10 @@ func (a *clientApp) serverSelectScreen() core.Node {
 							core.View{
 								Style: core.Style{Background: aeHudDarkLite, CornerRadius: 14, Padding: core.All(13), Gap: 6},
 								Children: []core.Node{
-									legendRow(aeGreen, "流畅"),
-									legendRow(aeGold, "繁忙"),
-									legendRow(core.RGB(0xff7a6b), "爆满（需排队）"),
-									legendRow(core.RGB(0x8a93a8), "维护中"),
+									legendRow(aeGreen, "有空位"),
+									legendRow(aeGold, "接近满员"),
+									legendRow(core.RGB(0xff7a6b), "已满"),
+									legendRow(core.RGB(0x8a93a8), "未开放 / 本地"),
 								},
 							},
 						},
@@ -962,12 +962,22 @@ func (a *clientApp) serverSelectScreen() core.Node {
 								Children: []core.Node{
 									core.Text{
 										ContentFunc: func() string {
-											r := a.selectedRegion()
-											return fmt.Sprintf("%s · %d 个服务器", r.name, len(r.servers))
+											if !a.remoteMode() {
+												return "本地服务器"
+											}
+											return fmt.Sprintf("%s · %d 个房间", a.realmName(), len(a.realmEntries()))
 										},
 										Style: core.Style{Color: aeMuted, FontSize: 12},
 									},
-									core.Text{Content: "上次登录：晨星", Style: core.Style{Color: aeMuted, FontSize: 12}},
+									core.Text{
+										ContentFunc: func() string {
+											if rb := a.acct.realms.Get(); a.remoteMode() && rb != nil && rb.rttMS > 0 {
+												return fmt.Sprintf("延迟 %d ms", rb.rttMS)
+											}
+											return ""
+										},
+										Style: core.Style{Color: aeMuted, FontSize: 12},
+									},
 								},
 							},
 							core.View{
@@ -991,42 +1001,37 @@ func (a *clientApp) serverSelectScreen() core.Node {
 								Style: core.Style{Gap: 12},
 								Children: []core.Node{
 									core.Text{
-										ContentFunc: func() string { return a.selectedRegion().name },
+										ContentFunc: a.realmName,
 										Style:       core.Style{Color: aeMuted, FontSize: 12.5},
 									},
 									core.Text{
 										TestID:      "server-detail-name",
-										ContentFunc: func() string { return a.selectedServer().name },
+										ContentFunc: func() string { return a.selectedRealm().name },
 										Style:       core.Style{Color: aeIvory, FontSize: 30, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
-										ContentFunc: func() string {
-											s := a.selectedServer()
-											if s.status == "维护" {
-												return "维护中 · 预计 16:00 开放"
-											}
-											return fmt.Sprintf("%s  ·  延迟 %d ms  ·  开服 %s", s.status, s.pingMS, s.opened)
-										},
-										Style: core.Style{Color: aeSoft, FontSize: 12.5},
+										TestID:      "server-detail-status",
+										ContentFunc: a.realmStatusLine,
+										Style:       core.Style{Color: aeSoft, FontSize: 12.5},
 									},
-									core.View{
-										Style: core.Style{Gap: 5},
-										Children: []core.Node{
-											core.Text{
-												ContentFunc: func() string { return fmt.Sprintf("在线人数  %d%%", a.selectedServer().loadPct) },
-												Style:       core.Style{Color: aeMuted, FontSize: 11.5},
-											},
-											core.View{
+									core.Show{
+										When: func() bool { return a.selectedRealm().capacity > 0 },
+										Then: func(*core.Scope) core.Node {
+											return core.View{
 												Style: core.Style{Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.14), CornerRadius: 4, Overflow: core.Hidden},
 												Children: []core.Node{
 													core.View{
 														StyleFunc: func() core.Style {
-															s := a.selectedServer()
-															return core.Style{Width: core.Pct(float32(s.loadPct)), Height: core.Pt(6), Background: serverStatusColor(s.status)}
+															e := a.selectedRealm()
+															pct := float32(0)
+															if e.capacity > 0 {
+																pct = float32(100*min(e.members, e.capacity)) / float32(e.capacity)
+															}
+															return core.Style{Width: core.Pct(pct), Height: core.Pt(6), Background: realmOccupancyColor(e)}
 														},
 													},
 												},
-											},
+											}
 										},
 									},
 									core.View{Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xf3d48a, 0.25)}},
@@ -1041,15 +1046,15 @@ func (a *clientApp) serverSelectScreen() core.Node {
 							base.Button{
 								TestID: "server-enter-btn",
 								OnPress: func(core.PressEvent) {
-									if a.selectedServer().status == "维护" {
+									if blocked, _ := a.realmEnterBlocked(); blocked {
 										return
 									}
-									a.lobbyRoom.Set(a.selectedServer().name)
+									a.lobbyRoom.Set(a.selectedRealm().tag)
 									a.entryStage.Set(entryChars)
 								},
 								StyleFunc: func() core.Style {
 									bg := aeGold
-									if a.selectedServer().status == "维护" {
+									if blocked, _ := a.realmEnterBlocked(); blocked {
 										bg = core.RGBA(0xf2c14e, 0.35)
 									}
 									return core.Style{Height: core.Pt(50), Background: bg, CornerRadius: 999, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter}
@@ -1057,8 +1062,8 @@ func (a *clientApp) serverSelectScreen() core.Node {
 								Children: []core.Node{
 									core.Text{
 										ContentFunc: func() string {
-											if a.selectedServer().status == "维护" {
-												return "服务器维护中"
+											if blocked, why := a.realmEnterBlocked(); blocked {
+												return why
 											}
 											return "进入服务器"
 										},
@@ -1092,7 +1097,7 @@ func (a *clientApp) loadingScreen() core.Node {
 				Style: core.Style{Gap: 8, MaxWidth: core.Pt(480)},
 				Children: []core.Node{
 					core.Text{
-						ContentFunc: func() string { return "风 鸣 群 岛  ·  " + a.selectedServer().name },
+						ContentFunc: func() string { return "风 鸣 群 岛  ·  " + a.realmName() },
 						Style:       core.Style{Color: aeNavyIvory, FontSize: 13.5, FontWeight: core.FontWeightSemibold},
 					},
 					core.Text{

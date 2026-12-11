@@ -36,6 +36,7 @@ const (
 
 type appOptions struct {
 	wsURL         string
+	authURL       string // account API base URL override; empty derives it from the server address
 	authToken     string
 	room          string
 	name          string
@@ -205,6 +206,8 @@ type clientApp struct {
 	savedChars         *core.Signal[*savedCharRoster]
 	localStore         progression.Store
 	lobbyOrbitYaw      float32
+
+	acct *accountState // remote account session, server address persistence and room browser
 
 	bagOpen         *core.Signal[bool]
 	charOpen        *core.Signal[bool]
@@ -738,8 +741,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		weatherMenuOpen:   core.NewSignal(cx, false),
 		entryStage:        core.NewSignal(cx, entryChars),
 		loginMode:         core.NewSignal(cx, 0),
-		loginAccount:      core.NewSignal(cx, "traveler.aeloria@gmail.com"),
-		loginPass:         core.NewSignal(cx, "aeloria2026"),
+		loginAccount:      core.NewSignal(cx, ""),
+		loginPass:         core.NewSignal(cx, ""),
 		selectedRegionIdx: core.NewSignal(cx, 0),
 		selectedServerIdx: core.NewSignal(cx, 0),
 		loadingProgress:   core.NewSignal(cx, 18),
@@ -769,6 +772,17 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		camPitch:        cameraPitch,
 		camDist:         cameraDistance,
 		lastBGMZone:     -1,
+	}
+
+	app.acct = newAccountState(cx, opts.authURL)
+	// The lobby remembers the last server address and account; an explicit -ws (or a test transport) wins, and -quick never picks up a stored remote address.
+	if opts.showLobby && opts.wsURL == "" && opts.transport == nil {
+		if addr, ok := app.acct.storage.GetItem(settingServerAddr); ok {
+			app.lobbyWS.Set(addr)
+		}
+	}
+	if acct, ok := app.acct.storage.GetItem(settingAccount); ok {
+		app.loginAccount.Set(acct)
 	}
 
 	app.winStack = base.NewWindowStack(cx)
@@ -1077,6 +1091,7 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 }
 
 func (a *clientApp) step() {
+	a.drainAccountResults()
 	a.actions.Step()
 	if !a.inLobby.Get() && a.session == nil && a.reconnect.active {
 		a.stepReconnect(time.Now())

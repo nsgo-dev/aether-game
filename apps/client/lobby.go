@@ -55,7 +55,11 @@ func (a *clientApp) connect(startInHub bool) {
 		name = "旅行者"
 	}
 	room := strings.TrimSpace(a.lobbyRoom.Get())
-	wsURL := strings.TrimSpace(a.lobbyWS.Get())
+	wsURL, urlErr := a.gameURL()
+	if urlErr != nil {
+		a.lobbyError.Set("服务器地址格式不正确")
+		return
+	}
 	classIdx := a.lobbyClass.Get()
 	gender := a.lobbyGender.Get() % 2
 
@@ -79,10 +83,17 @@ func (a *clientApp) connect(startInHub bool) {
 		a.mode = "custom"
 	case wsURL != "":
 		if a.inLobby.Get() && a.lobbyCreating.Get() {
+			if a.accountsEnabled() {
+				// The account service creates and binds the character; entering resumes once it answers.
+				a.createRemoteCharacter(func() { a.connect(startInHub) })
+				return
+			}
 			if err := a.createLobbyCharacter(false); err != nil {
 				return
 			}
 		}
+		// A server with accounts rejects a missing or foreign token with its own reason, shown back on character select.
+		authToken = a.joinTokenFor(name)
 		tr, err = netplay.DialWebSocket(wsURL, nil)
 		a.mode = wsURL
 	default:
@@ -168,8 +179,12 @@ func (a *clientApp) startSession(tr netplay.Transport, serverPeer netplay.PeerID
 	a.focusWorldRoot()
 }
 
-// refreshSavedCharacters reloads the roster from the local store. A List failure is surfaced in the lobby and returned, and the previous roster is kept rather than replaced by an empty one.
+// refreshSavedCharacters reloads the roster: from the remote account service when logged in to a dedicated server (asynchronously), otherwise from the local store. A local List failure is surfaced in the lobby and returned, and the previous roster is kept rather than replaced by an empty one.
 func (a *clientApp) refreshSavedCharacters() error {
+	if a.accountsEnabled() {
+		a.fetchRemoteRoster(nil)
+		return nil
+	}
 	if a.localStore == nil {
 		return nil
 	}
@@ -178,6 +193,12 @@ func (a *clientApp) refreshSavedCharacters() error {
 		a.lobbyError.Set(fmt.Sprintf("读取角色列表失败：%v", err))
 		return err
 	}
+	a.applyRoster(list)
+	return nil
+}
+
+// applyRoster shows list and keeps the current character selected when it is still present.
+func (a *clientApp) applyRoster(list []progression.ProfileSnapshot) {
 	a.savedChars.Set(&savedCharRoster{items: list})
 	if !a.lobbyCreating.Get() && len(list) > 0 {
 		curName := strings.TrimSpace(a.lobbyName.Get())
@@ -193,10 +214,14 @@ func (a *clientApp) refreshSavedCharacters() error {
 			a.selectSavedCharacter(list[0])
 		}
 	}
-	return nil
 }
 
+// createLobbyCharacter saves the lobby's new character: on the account service when logged in to a dedicated server (asynchronously; the roster updates when it answers), otherwise in the local store.
 func (a *clientApp) createLobbyCharacter(returnToSelect bool) error {
+	if a.accountsEnabled() {
+		a.createRemoteCharacter(nil)
+		return nil
+	}
 	if a.localStore == nil {
 		return nil
 	}
@@ -281,11 +306,15 @@ func (a *clientApp) selectSavedCharacter(snap progression.ProfileSnapshot) {
 }
 
 func (a *clientApp) deleteCurrentSavedCharacter() {
-	if a.localStore == nil {
-		return
-	}
 	name := strings.TrimSpace(a.lobbyName.Get())
 	if name == "" {
+		return
+	}
+	if a.accountsEnabled() {
+		a.deleteRemoteCharacter(name)
+		return
+	}
+	if a.localStore == nil {
 		return
 	}
 	if err := a.localStore.Delete(name); err != nil {
@@ -624,7 +653,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 										},
 										core.Text{
 											ContentFunc: func() string {
-												return fmt.Sprintf("服务器 · %s（%s）", a.selectedServer().name, a.selectedRegion().name)
+												return a.serverLabel()
 											},
 											Style: core.Style{Color: aeSoft, FontSize: 11.5},
 										},
@@ -1253,7 +1282,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 										},
 										core.Text{
 											ContentFunc: func() string {
-												return fmt.Sprintf("服务器 · %s（%s）", a.selectedServer().name, a.selectedRegion().name)
+												return a.serverLabel()
 											},
 											Style: core.Style{Color: aeSoft, FontSize: 11.5},
 										},
