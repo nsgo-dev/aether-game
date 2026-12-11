@@ -90,9 +90,9 @@ func init() {
 		"lobby.zone.instance": "Dungeon · %s",
 		"lobby.location":      "Location",
 		"lobby.newchar":       "New character",
-		"elem.冰":              "Cryo",
-		"elem.风":              "Anemo",
-		"elem.雷":              "Electro",
+		"elem.冰":              "Frost",
+		"elem.风":              "Gale",
+		"elem.雷":              "Storm",
 	})
 }
 
