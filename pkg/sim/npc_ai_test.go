@@ -2,8 +2,10 @@ package sim_test
 
 import (
 	"math"
+	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -242,5 +244,135 @@ func TestWildMonsterPatrolAlertCastAndEvadeAI(t *testing.T) {
 	}
 	if !sawEvade {
 		t.Fatal("expected wild monster to enter MobAIEvade when target retreats to Sanctuary Town")
+	}
+}
+
+// vendorDistances returns how far peer stands from each shop.yaml vendor's NPC, read from the snapshot.
+func vendorDistances(t *testing.T, w *sim.World) map[string]float64 {
+	t.Helper()
+	snap := w.Snapshot()
+	if len(snap.Players) == 0 {
+		t.Fatal("no player in snapshot")
+	}
+	me := snap.Players[0]
+	out := make(map[string]float64)
+	for _, v := range data.Vendors() {
+		for _, n := range snap.NPCs {
+			if world.TownNPCs[n.NPCIdx].ID == v.NPC {
+				out[v.ID] = math.Hypot(float64(n.X-me.X), float64(n.Z-me.Z))
+			}
+		}
+	}
+	return out
+}
+
+func shopIndex(t *testing.T, item string) uint8 {
+	t.Helper()
+	b, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	for i, e := range b.Shop.Items {
+		if e.Item == item {
+			return uint8(i)
+		}
+	}
+	t.Fatalf("%s is not in shop.yaml", item)
+	return 0
+}
+
+// Three vendors (general, profession supplies, Honor/Valor quartermaster) sell their own stock: buying needs the vendor that lists the item within its range, selling pays gold, the last 12 sales can be bought back at the sale price, and every trade is refused out of range.
+func TestVendorsBuySellBuybackAndRange(t *testing.T) {
+	vendors := data.Vendors()
+	ids := map[string]bool{}
+	for _, v := range vendors {
+		ids[v.ID] = true
+	}
+	if len(vendors) < 3 || !ids["general"] || !ids["supplies"] || !ids["quartermaster"] {
+		t.Fatalf("vendors = %v, want general, supplies and quartermaster", ids)
+	}
+	w, err := sim.NewWorld(303, 30)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(3)
+	if err := w.AddPlayer(peer, "Shopper", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.Step()
+	w.DrainProfileUpdates()
+	potion, ruby := shopIndex(t, "health-potion"), shopIndex(t, "gem-ruby")
+
+	// At the spawn every town vendor is in range: buy a potion (general) and a ruby (supplies).
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdBuyItem, Arg: potion})
+	upd := w.DrainProfileUpdates()[peer]
+	if upd.Gold != 75 {
+		t.Fatalf("gold after buying a potion = %d, want 75", upd.Gold)
+	}
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdBuyItem, Arg: ruby})
+	upd = w.DrainProfileUpdates()[peer]
+	if upd.Gold != 15 {
+		t.Fatalf("gold after buying a ruby = %d, want 15", upd.Gold)
+	}
+	// Sell the potion: gold goes up and the sale lands in buyback at its sale price.
+	slot := -1
+	for _, b := range upd.Bag {
+		if b.ItemID == "health-potion" {
+			slot = int(b.Slot)
+		}
+	}
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdShopAction, Arg: protocol.ShopActSellSlotBase + uint8(slot)})
+	upd = w.DrainProfileUpdates()[peer]
+	if upd.Gold <= 15 || len(upd.Buyback) != 1 || upd.Buyback[0].ItemID != "health-potion" || uint32(upd.Buyback[0].Price) != upd.Gold-15 {
+		t.Fatalf("sell: gold %d buyback %+v", upd.Gold, upd.Buyback)
+	}
+	afterSell := upd.Gold
+
+	// Walk out of town: every vendor is out of range, so buying, selling and buyback are all refused.
+	for i := range 150 {
+		w.ApplyInput(peer, protocol.Input{Seq: uint32(i + 1), MoveZ: 1})
+		w.Step()
+	}
+	for id, d := range vendorDistances(t, w) {
+		if d <= 15 {
+			t.Fatalf("vendor %s still %.1f m away after walking out", id, d)
+		}
+	}
+	w.DrainProfileUpdates()
+	for _, cmd := range []protocol.Command{
+		{Kind: protocol.CmdBuyItem, Arg: potion},
+		{Kind: protocol.CmdShopAction, Arg: protocol.ShopActBuy5Base + potion},
+		{Kind: protocol.CmdShopAction, Arg: protocol.ShopActBuybackBase},
+		{Kind: protocol.CmdShopAction, Arg: protocol.ShopActSellJunk},
+		{Kind: protocol.CmdShopAction, Arg: protocol.ShopActVendorBuyBase, Ref: 1},
+	} {
+		w.ApplyCommand(peer, cmd)
+		upd = w.DrainProfileUpdates()[peer]
+		if upd.Gold != afterSell || len(upd.Buyback) != 1 || !strings.Contains(upd.LastNotice, "太远") {
+			t.Fatalf("out-of-range %+v: gold %d (want %d), buyback %d, notice %q", cmd, upd.Gold, afterSell, len(upd.Buyback), upd.LastNotice)
+		}
+	}
+
+	// Back in town the buyback restores the potion at its sale price.
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActRecall})
+	w.Step()
+	w.DrainProfileUpdates()
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdShopAction, Arg: protocol.ShopActBuybackBase})
+	upd = w.DrainProfileUpdates()[peer]
+	if upd.Gold != 15 || len(upd.Buyback) != 0 {
+		t.Fatalf("buyback: gold %d buyback %+v, want 15 and empty", upd.Gold, upd.Buyback)
+	}
+	// Currency vendors charge their own currency: the quartermaster refuses a player without Honor/Valor.
+	qm := -1
+	for i, v := range vendors {
+		if v.ID == "quartermaster" {
+			qm = i
+		}
+	}
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdShopAction, Arg: protocol.ShopActVendorBuyBase, Ref: uint16(qm + 1)})
+	upd = w.DrainProfileUpdates()[peer]
+	if upd.Gold != 15 || !strings.Contains(upd.LastNotice, "货币不足") {
+		t.Fatalf("quartermaster without currency: gold %d notice %q", upd.Gold, upd.LastNotice)
 	}
 }

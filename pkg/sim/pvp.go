@@ -171,14 +171,14 @@ func pvpHitCap(victim *playerState) float64 {
 }
 
 // resolvePvPHit applies one authoritative PvP hit from attacker to victim with the normal damage formula (power, rank, combo, crit) and the victim's dodge, shields and damage_taken, capped at pvpMaxHitPct of the victim's max health so nobody can be one-shot. Duels never land inside Sanctuary Town.
-func (w *World) resolvePvPHit(attacker, victim *playerState, base, rankMult, comboMult float64, guaranteedCrit bool, label string) {
+func (w *World) resolvePvPHit(attacker, victim *playerState, base, rankMult, comboMult float64, guaranteedCrit bool, label string) bool {
 	if f := victim.soc.fight; f != nil && f.kind == progression.PvPDuel && (inSanctuaryTown(attacker) || inSanctuaryTown(victim)) {
-		w.emitCastFail(attacker, "安全区内禁止切磋")
-		return
+		w.emitCastFail(attacker, protocol.CastFailSafeZone)
+		return false
 	}
 	est, isCrit := w.applyScaledDamage(attacker, w.pvpScratchSheet(), base, rankMult, comboMult, false, guaranteedCrit, 0)
 	if est <= 0 {
-		return
+		return false
 	}
 	raw := math.Min(float64(est), pvpHitCap(victim))
 	kind := protocol.EventCastHit
@@ -188,6 +188,7 @@ func (w *World) resolvePvPHit(attacker, victim *playerState, base, rankMult, com
 	w.emitEvent(protocol.CombatEvent{Kind: kind, SourcePeer: uint32(attacker.peerID), TargetID: uint32(victim.peerID), FromX: attacker.x, FromZ: attacker.z, ToX: victim.x, ToZ: victim.z, Value: int32(math.Round(raw)), Label: label})
 	w.damagePlayerFrom(victim, raw, attacker.x, attacker.z, label)
 	w.checkPvPDefeat(victim)
+	return true
 }
 
 // pvpAoEHits hits every opponent of p within rad of (cx, cz) with an AoE / Burst skill.

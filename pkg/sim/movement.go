@@ -28,6 +28,54 @@ const (
 	recallCooldownSec     = 30.0
 )
 
+// dashSpeedScale is the Dodge-Dash speed multiplier.
+const dashSpeedScale = 2.1
+
+// moveSpeedCap is the stats.yaml move_speed maximum: no stack of speed buffs can raise the base run speed above it.
+func (w *World) moveSpeedCap() float32 {
+	for _, d := range w.bundle.Stats.Stats {
+		if d.Name == "move_speed" && d.Max != nil {
+			return float32(*d.Max)
+		}
+	}
+	return 20
+}
+
+// maxHorizontalSpeed is the fastest horizontal speed p's current movement mode allows: the move_speed cap through the same mode multipliers stepPlayer applies (mount, flight boost, glide floor, dash, sprint), so no legitimate state can exceed it.
+func (w *World) maxHorizontalSpeed(p *playerState) float32 {
+	run := w.moveSpeedCap()
+	switch {
+	case p.flying:
+		fly := max(run*p.mountSpeedMultiplier()*1.15, flyBaseSpeed)
+		return fly * flyBoostScale
+	case p.swimming:
+		return swimSprintSpeed
+	}
+	run *= p.mountSpeedMultiplier()
+	return max(run*dashSpeedScale, run*sprintSpeedScale, 9.4)
+}
+
+// enforceSpeedLimit validates p's horizontal move this tick from (fromX, fromZ): a step faster than maxHorizontalSpeed by more than combat_rules.yaml movement.speedTolerance is clamped back to the maximum speed and flagged to anti-cheat. It reports whether the move was clamped.
+func (w *World) enforceSpeedLimit(p *playerState, fromX, fromZ, dt float32) bool {
+	if dt <= 0 {
+		return false
+	}
+	dx, dz := p.x-fromX, p.z-fromZ
+	dist := float32(math.Hypot(float64(dx), float64(dz)))
+	limit := w.maxHorizontalSpeed(p) * dt
+	if dist <= limit*float32(1+w.rules.Movement.SpeedTolerance) {
+		return false
+	}
+	scale := limit / dist
+	p.x = fromX + dx*scale
+	p.z = fromZ + dz*scale
+	p.cr.speedFlags++
+	if !p.isBot {
+		w.recordAntiCheatViolation(p, protocol.AntiCheatFlagSpeed, 10, fmt.Sprintf("移动速度 %.1f 超出上限 %.1f，已校正位置", dist/dt, limit/dt))
+	}
+	return true
+}
+
 func (p *playerState) computeMoveMode(moving bool) uint8 {
 	if p.flying {
 		if p.mountedID > 0 {

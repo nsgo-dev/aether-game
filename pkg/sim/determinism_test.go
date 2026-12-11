@@ -109,8 +109,9 @@ func detInputLog() []detEvent {
 		}
 		switch tick {
 		case detDuelTick - detRestTicks:
-			// Rest inside the Sanctuary Town safe plaza: a duelist resting next to a camp would be attacked for the whole rest and never leave combat.
+			// An open-world death waits for a spirit release (or the 60 s auto-release), so release right away; then rest inside the Sanctuary Town safe plaza, because a duelist resting next to a camp would be attacked for the whole rest and never leave combat.
 			for _, peer := range []netplay.PeerID{detPeerMage, detPeerBlade} {
+				log = append(log, detEvent{tick: tick, peer: peer, cmd: &protocol.Command{Kind: protocol.CmdCombatAction, Arg: protocol.CombatActRelease}})
 				spot := [2]float32{float32(peer) * 2, -6}
 				log = append(log, detEvent{tick: tick, peer: peer, place: &spot})
 			}

@@ -590,7 +590,7 @@ func (w *World) applyPetDamageToTarget(owner *playerState, prefTarget uint32, dm
 		if elem == protocol.ElementNone || dmg <= 0 {
 			return
 		}
-		newElem, reactDmg, reactLabel, _ := resolveElementalReaction(*curElem, elem, float64(dmg), owner.reactionMultiplier())
+		newElem, reactDmg, reactLabel, _ := w.reactWithICD(targetID, *curElem, elem, float64(dmg), owner.reactionMultiplier())
 		*curElem = newElem
 		if newElem != protocol.ElementNone {
 			*elemTicks = w.secToTicks(8.0)

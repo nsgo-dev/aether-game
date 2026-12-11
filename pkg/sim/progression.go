@@ -75,6 +75,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	}
 	defer w.beginActor(p)()
 	defer w.tutorialCommandObserver(p, cmd)()
+	if w.interceptCombatRulesCommand(p, cmd) {
+		return
+	}
 	switch cmd.Kind {
 	case protocol.CmdAutoEquip:
 		if p.profile == nil {
@@ -771,7 +774,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.handleMovementAction(p, cmd.Arg)
 
 	case protocol.CmdShopAction:
-		w.handleShopAction(p, cmd.Arg)
+		w.handleShopAction(p, cmd.Arg, cmd.Ref)
 
 	case protocol.CmdTrainerAction:
 		w.handleTrainerAction(p, cmd.Arg)
@@ -1936,7 +1939,9 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 		if !ok || p.profile == nil {
 			continue
 		}
-		out[peer] = w.withOpenWorldProfileExt(p, w.buildProfileUpdate(p, notice))
+		u := w.withOpenWorldProfileExt(p, w.buildProfileUpdate(p, notice))
+		u.Ext = w.appendCombatRulesExt(p, u.Ext)
+		out[peer] = u
 	}
 	clear(w.dirtyProfiles)
 	return out

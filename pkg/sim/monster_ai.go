@@ -347,6 +347,17 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 		}
 	}
 
+	if m.aiState != protocol.MobAIEvade {
+		// Crowd control (combat_rules.yaml): stunned mobs skip their turn, rooted ones cannot move.
+		stop, restore := w.enemyCC(m.sheet, &m.x, &m.z)
+		if stop {
+			return
+		}
+		if restore != nil {
+			defer restore()
+		}
+	}
+
 	hdx, hdz := m.x-m.camp.X, m.z-m.camp.Z
 	homeDistSq := hdx*hdx + hdz*hdz
 
