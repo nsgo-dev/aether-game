@@ -80,6 +80,122 @@ type LiveOpsHub struct {
 	sanctionWriter *socialWriter
 	// listeners are told about every new ban or mute, outside mu, so servers can kick online targets.
 	listeners []func(target string, kind uint8, reason string)
+	// holds are short in-memory join blocks keyed by canonical name (see HoldCharacter): IsBanned reports them, so the join path every server already runs refuses the character while an operator rewrites its save.
+	holds map[string]holdEntry
+}
+
+type holdEntry struct {
+	reason string
+	count  int
+}
+
+// OnlinePlayer is one character currently in a room, as tracked by the shared SocialHub presence registry the rooms keep up to date.
+type OnlinePlayer struct {
+	Name    string `json:"name"`
+	Class   uint8  `json:"class"`
+	Level   uint16 `json:"level"`
+	Zone    string `json:"zone"`
+	RoomTag string `json:"room"`
+}
+
+// OnlinePlayers lists every character the rooms sharing this hub registered as online, sorted by name.
+func (h *LiveOpsHub) OnlinePlayers() []OnlinePlayer {
+	s := h.Social()
+	s.mu.Lock()
+	out := make([]OnlinePlayer, 0, len(s.online))
+	for _, e := range s.online {
+		out = append(out, OnlinePlayer{Name: e.Name, Class: e.Class, Level: e.Level, Zone: e.Zone, RoomTag: e.RoomTag})
+	}
+	s.mu.Unlock()
+	slices.SortFunc(out, func(a, b OnlinePlayer) int {
+		return strings.Compare(progression.CanonicalName(a.Name), progression.CanonicalName(b.Name))
+	})
+	return out
+}
+
+// OnlinePlayer returns the presence of one online character.
+func (h *LiveOpsHub) OnlinePlayer(name string) (OnlinePlayer, bool) {
+	e, ok := h.Social().onlineEntry(name)
+	if !ok {
+		return OnlinePlayer{}, false
+	}
+	return OnlinePlayer{Name: e.Name, Class: e.Class, Level: e.Level, Zone: e.Zone, RoomTag: e.RoomTag}, true
+}
+
+// HoldCharacter blocks name from joining (IsBanned reports reason while held) until the returned release runs, without recording a ban: operator tools that rewrite an offline character's save use it so the character cannot log in midway and overwrite the rewrite. Holds nest; release is idempotent.
+func (h *LiveOpsHub) HoldCharacter(name, reason string) (release func()) {
+	key := normPlayerName(name)
+	if key == "" {
+		return func() {}
+	}
+	h.mu.Lock()
+	if h.holds == nil {
+		h.holds = make(map[string]holdEntry)
+	}
+	e := h.holds[key]
+	e.count++
+	if e.reason == "" {
+		e.reason = reason
+	}
+	h.holds[key] = e
+	h.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			e := h.holds[key]
+			if e.count <= 1 {
+				delete(h.holds, key)
+				return
+			}
+			e.count--
+			h.holds[key] = e
+		})
+	}
+}
+
+func (h *LiveOpsHub) held(target string) (string, bool) {
+	key := normPlayerName(target)
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	e, ok := h.holds[key]
+	return e.reason, ok
+}
+
+// ResetReports drops every queued player report, including the sample report NewLiveOpsHub seeds for the offline demo, so a dedicated server's moderation queue only holds reports its players filed.
+func (h *LiveOpsHub) ResetReports() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reports = nil
+}
+
+// Reports returns the moderation queue, newest first.
+func (h *LiveOpsHub) Reports() []protocol.PlayerReportView {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return slices.Clone(h.reports)
+}
+
+// Sanctions returns every active ban (kind 0) and mute (kind 1) with its expiry (zero for permanent), sorted by kind then target.
+func (h *LiveOpsHub) Sanctions() []progression.Sanction {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	now := h.clock()
+	var out []progression.Sanction
+	for _, b := range h.bans {
+		if !b.active(now) {
+			continue
+		}
+		out = append(out, progression.Sanction{Target: b.view.Target, Kind: b.view.Kind, Reason: b.view.Reason, CreatedAt: b.createdAt, ExpiresAt: b.expiresAt})
+	}
+	slices.SortFunc(out, func(a, b progression.Sanction) int {
+		if a.Kind != b.Kind {
+			return int(a.Kind) - int(b.Kind)
+		}
+		return strings.Compare(progression.CanonicalName(a.Target), progression.CanonicalName(b.Target))
+	})
+	return out
 }
 
 // sanctionEntry is a ban or mute with its absolute expiry; the wire view's RemainingMin is derived from expiresAt when read.
@@ -479,8 +595,11 @@ func (h *LiveOpsHub) UnmutePlayer(target string) bool {
 	return h.lift(1, target)
 }
 
-// IsBanned checks if target has an unexpired account ban and returns its reason.
+// IsBanned checks if target has an unexpired account ban, or an operator hold (see HoldCharacter), and returns its reason.
 func (h *LiveOpsHub) IsBanned(target string) (string, bool) {
+	if reason, ok := h.held(target); ok {
+		return reason, true
+	}
 	return h.activeSanction(target, 0)
 }
 
