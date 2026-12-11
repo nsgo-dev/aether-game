@@ -20,6 +20,8 @@ type Options struct {
 	Gender     uint8
 	Appearance *protocol.Appearance
 	AuthToken  string
+	// Locale is the display locale ("zh-CN" or "en") announced on Join so server texts sent at login arrive in it; empty leaves the server default.
+	Locale string
 }
 
 // Session drives Join handshake, per-tick Input transmission, Snapshot reception,
@@ -305,6 +307,8 @@ func (s *Session) Step(in protocol.Input) error {
 			Gender:     s.opts.Gender % 2,
 			Appearance: ap,
 			AuthToken:  s.opts.AuthToken,
+			// The protocol version handshake (and the locale) ride the Join's extension block.
+			Ext: protocol.ClientJoinExt(s.opts.Locale),
 		})
 		s.mu.Unlock()
 		err := s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, joinPayload)
