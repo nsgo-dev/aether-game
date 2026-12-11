@@ -3823,6 +3823,39 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					return a.dungeonVictoryOverlay()
 				},
 			},
+			// Loading screen while the server moves the party between a hub shard and its instance.
+			core.Show{
+				When: func() bool {
+					vm := a.hud.Get()
+					return vm != nil && vm.transferLine != ""
+				},
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						TestID: "zone-transfer-overlay",
+						Style: core.Style{
+							Position:       core.Absolute,
+							Top:            core.Pt(0),
+							Right:          core.Pt(0),
+							Bottom:         core.Pt(0),
+							Left:           core.Pt(0),
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							Background:     core.RGBA(0x0b0a14, 0.92),
+						},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string {
+									if vm := a.hud.Get(); vm != nil {
+										return vm.transferLine
+									}
+									return ""
+								},
+								Style: textStyle(18, core.RGB(0xfde68a)),
+							},
+						},
+					}
+				},
+			},
 		},
 	}
 }

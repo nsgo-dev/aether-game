@@ -21,7 +21,13 @@ import (
 
 // Config configures an authoritative Server instance.
 type Config struct {
-	RoomCapacity  int
+	RoomCapacity int // players per tagged (standalone) room, and per quick-join room without StartInHub
+	// HubCapacity is the player cap of one open-world hub shard (default DefaultHubCapacity). With StartInHub, quick-join fills hub shards, and entering a dungeon moves the party into its own instance room.
+	HubCapacity int
+	// InstanceCapacity is the player cap of one per-party instance room (default sim.MaxInstanceHumans, a full raid).
+	InstanceCapacity int
+	// Chat routes world chat, party chat and whispers across rooms; share one across Servers of a process (nil creates a private one).
+	Chat          *ChatHub
 	MaxRooms      int
 	TickRate      int
 	FillBots      bool
@@ -82,13 +88,22 @@ type Server struct {
 	ownsSaves    bool                      // saves was created for this Server (cfg.Store was a plain Store), so Run flushes it on exit
 	// roomCreates holds room-creation timestamps per canonical character name rather than per PeerID, so reconnecting does not reset the limit. The transports expose no remote address to key by IP (see the framework gap noted on rateKeyLocked).
 	roomCreates map[string][]time.Time
-	running     atomic.Bool
-	lastPump    atomic.Int64 // unix nanos of the Host loop's last transport drain
-	started     atomic.Int64
-	stopped     atomic.Int64
-	roomSent    atomic.Int64
-	bytesIn     atomic.Uint64
-	bytesOut    atomic.Uint64
+	// Hub/instance split (shards.go): room kinds, instance run specs and the hub shard each instance came from, room moves queued by matches for the Host goroutine, cancellations for the source worlds, and where moved players appear.
+	roomKind      map[uint64]uint8
+	instanceSpecs map[uint64]sim.InstanceSpec
+	instanceHome  map[uint64]uint64
+	transferJobs  []transferJob
+	hasTransfers  atomic.Bool
+	cancels       map[uint64][]transferCancel
+	arrivals      map[netplay.PeerID]arrivalSpot
+	chat          *ChatHub
+	running       atomic.Bool
+	lastPump      atomic.Int64 // unix nanos of the Host loop's last transport drain
+	started       atomic.Int64
+	stopped       atomic.Int64
+	roomSent      atomic.Int64
+	bytesIn       atomic.Uint64
+	bytesOut      atomic.Uint64
 }
 
 // New constructs a Server driving transport with cfg.
@@ -96,6 +111,15 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	if cfg.RoomCapacity <= 0 {
 		cfg.RoomCapacity = 5
 	}
+	cfg.RoomCapacity = min(cfg.RoomCapacity, maxRoomCapacity)
+	if cfg.HubCapacity <= 0 {
+		cfg.HubCapacity = DefaultHubCapacity
+	}
+	cfg.HubCapacity = min(cfg.HubCapacity, maxRoomCapacity)
+	if cfg.InstanceCapacity <= 0 {
+		cfg.InstanceCapacity = sim.MaxInstanceHumans
+	}
+	cfg.InstanceCapacity = min(cfg.InstanceCapacity, maxRoomCapacity)
 	if cfg.MaxRooms <= 0 {
 		cfg.MaxRooms = 64
 	}
@@ -122,19 +146,32 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	}
 
 	s := &Server{
-		Rooms:        rooms,
-		Ops:          opsHub,
-		cfg:          cfg,
-		tagged:       make(map[string]uint64),
-		roomTag:      make(map[uint64]string),
-		stoppedEpoch: make(map[uint64]uint64),
-		profiles:     make(map[netplay.PeerID]peerProfile),
-		names:        cfg.NameLocks,
-		id:           serverSeq.Add(1),
-		peerNames:    make(map[netplay.PeerID]string),
-		inWorld:      make(map[netplay.PeerID]uint64),
-		seatedIn:     make(map[netplay.PeerID]uint64),
-		roomCreates:  make(map[string][]time.Time),
+		Rooms:         rooms,
+		Ops:           opsHub,
+		cfg:           cfg,
+		tagged:        make(map[string]uint64),
+		roomTag:       make(map[uint64]string),
+		stoppedEpoch:  make(map[uint64]uint64),
+		profiles:      make(map[netplay.PeerID]peerProfile),
+		names:         cfg.NameLocks,
+		id:            serverSeq.Add(1),
+		peerNames:     make(map[netplay.PeerID]string),
+		inWorld:       make(map[netplay.PeerID]uint64),
+		seatedIn:      make(map[netplay.PeerID]uint64),
+		roomCreates:   make(map[string][]time.Time),
+		roomKind:      make(map[uint64]uint8),
+		instanceSpecs: make(map[uint64]sim.InstanceSpec),
+		instanceHome:  make(map[uint64]uint64),
+		cancels:       make(map[uint64][]transferCancel),
+		arrivals:      make(map[netplay.PeerID]arrivalSpot),
+		chat:          cfg.Chat,
+	}
+	if s.chat == nil {
+		s.chat = NewChatHub()
+	}
+	if cfg.Store == nil {
+		// Characters move between hub shards and instances, so every room needs the same store even without persistence; a World left without one would keep a private in-memory store and lose the character's progress at the first room switch.
+		cfg.Store = progression.NewMemoryStore()
 	}
 	if cfg.Store != nil {
 		_, shared := cfg.Store.(*progression.SaveQueue)
@@ -167,7 +204,7 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	}
 
 	s.Host = &gameserver.Host{
-		Transport:   &pumpTransport{Transport: transport, beat: &s.lastPump},
+		Transport:   &pumpTransport{Transport: transport, beat: &s.lastPump, idle: s.runTransfers},
 		Guard:       guard,
 		Rooms:       rooms,
 		Runner:      runner,
@@ -199,15 +236,21 @@ func (s *Server) Run(ctx context.Context) error {
 func (s *Server) SaveQueue() *progression.SaveQueue { return s.saves }
 
 // pumpTransport records every Host loop drain. gameserver.Host offers no loop heartbeat or liveness accessor, and NextEvent is the one call it makes on every step whether or not traffic arrives, so readiness checks wrap the transport to observe it.
+//
+// The same hook runs idle once per drain, right after the peer events and before packet routing. gameserver.Host also offers no way to run server code on its goroutine, and room moves must run there to stay serialized with Host.leaveEveryRoom (a move from a match goroutine could re-add a peer that just disconnected to a room the Host already swept).
 type pumpTransport struct {
 	gameserver.Transport
 	beat *atomic.Int64
+	idle func()
 }
 
 func (p *pumpTransport) NextEvent() (netplay.PeerEvent, bool) {
 	ev, ok := p.Transport.NextEvent()
 	if !ok {
 		p.beat.Store(time.Now().UnixNano())
+		if p.idle != nil {
+			p.idle()
+		}
 	}
 	return ev, ok
 }
@@ -273,8 +316,10 @@ func (s *Server) owner(peer netplay.PeerID) nameOwner {
 // releaseLocked drops peer's name lock and profile; the caller holds s.mu.
 func (s *Server) releaseLocked(peer netplay.PeerID) {
 	delete(s.profiles, peer)
+	delete(s.arrivals, peer)
 	if canon, ok := s.peerNames[peer]; ok {
 		delete(s.peerNames, peer)
+		s.chat.unregister(canon, s.owner(peer))
 		s.names.release(canon, s.owner(peer))
 	}
 }
@@ -429,6 +474,14 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			return nil
 		}
 		s.peerNames[packet.From] = canon
+		peer := packet.From
+		s.chat.register(canon, s.owner(peer), func(raw []byte) bool {
+			if err := sendControl(s.Host.Transport, peer, raw); err != nil {
+				return false
+			}
+			s.bytesOut.Add(uint64(len(raw)))
+			return true
+		})
 		s.profiles[packet.From] = peerProfile{
 			name:       name,
 			class:      req.Class,
@@ -577,7 +630,7 @@ func (s *Server) joinQuickLocked(peer netplay.PeerID) (*gameserver.Room, error) 
 			return join.Room, nil
 		}
 	}
-	room, err := s.createRoomLocked(peer)
+	room, err := s.createQuickRoomLocked(peer)
 	if err != nil {
 		return nil, err
 	}
@@ -625,6 +678,17 @@ func (s *Server) needsNewRoomLocked(tag string) bool {
 
 // checkRoomCreateLocked enforces the live-room cap, the total-room hard cap and the per-peer creation rate. leaving is the room the peer is about to vacate (nil if none); if the peer is its only member it no longer counts as live.
 func (s *Server) checkRoomCreateLocked(peer netplay.PeerID, leaving *gameserver.Room, now time.Time) error {
+	if err := s.checkRoomCapsLocked(peer, leaving); err != nil {
+		return err
+	}
+	if len(s.recentRoomCreatesLocked(s.rateKeyLocked(peer), now)) >= roomCreateBurst {
+		return fmt.Errorf("%w (%d per %s)", ErrRoomCreateRateLimited, roomCreateBurst, roomCreateWindow)
+	}
+	return nil
+}
+
+// checkRoomCapsLocked enforces the live-room cap and the total-room hard cap; see checkRoomCreateLocked.
+func (s *Server) checkRoomCapsLocked(peer netplay.PeerID, leaving *gameserver.Room) error {
 	if limit := s.cfg.MaxRooms; limit > 0 {
 		live, total := 0, 0
 		for _, info := range s.Rooms.List() {
@@ -640,9 +704,6 @@ func (s *Server) checkRoomCreateLocked(peer netplay.PeerID, leaving *gameserver.
 		if live >= limit || total >= maxTotalRoomsFactor*limit {
 			return fmt.Errorf("%w (%d)", ErrServerFull, limit)
 		}
-	}
-	if len(s.recentRoomCreatesLocked(s.rateKeyLocked(peer), now)) >= roomCreateBurst {
-		return fmt.Errorf("%w (%d per %s)", ErrRoomCreateRateLimited, roomCreateBurst, roomCreateWindow)
 	}
 	return nil
 }
@@ -681,17 +742,15 @@ func (s *Server) pruneRoomCreatesLocked(now time.Time) {
 
 // createRoomLocked creates a room for peer after re-checking the creation limits and records the creation for rate limiting.
 func (s *Server) createRoomLocked(peer netplay.PeerID) (*gameserver.Room, error) {
-	now := time.Now()
-	if err := s.checkRoomCreateLocked(peer, nil, now); err != nil {
-		return nil, err
+	return s.createRoomOfKindLocked(peer, roomStandalone, s.cfg.RoomCapacity, false)
+}
+
+// createQuickRoomLocked creates the room quick-join seats peer in: a hub shard with StartInHub, otherwise a standalone room.
+func (s *Server) createQuickRoomLocked(peer netplay.PeerID) (*gameserver.Room, error) {
+	if s.cfg.StartInHub {
+		return s.createRoomOfKindLocked(peer, roomHub, s.cfg.HubCapacity, false)
 	}
-	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
-	if err != nil {
-		return nil, err
-	}
-	key := s.rateKeyLocked(peer)
-	s.roomCreates[key] = append(s.roomCreates[key], now)
-	return room, nil
+	return s.createRoomLocked(peer)
 }
 
 func roomHasMember(room *gameserver.Room, peer netplay.PeerID) bool {
@@ -724,6 +783,14 @@ func (s *Server) pruneClosedTags() {
 			delete(s.stoppedEpoch, id)
 		}
 	}
+	for id := range s.roomKind {
+		if _, ok := s.Rooms.Get(id); !ok {
+			delete(s.roomKind, id)
+			delete(s.instanceSpecs, id)
+			delete(s.instanceHome, id)
+			delete(s.cancels, id)
+		}
+	}
 }
 
 func (s *Server) roomSummaries() []protocol.RoomSummary {
@@ -754,8 +821,19 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		world.SetStore(s.cfg.Store)
 	}
 	world.SetLiveOpsHub(s.Ops)
-	world.SetStartInHub(s.cfg.StartInHub)
+	s.mu.Lock()
+	kind := s.roomKind[roomID]
+	spec := s.instanceSpecs[roomID]
+	s.mu.Unlock()
 	world.SetFillBots(s.cfg.FillBots)
+	switch kind {
+	case roomHub:
+		world.SetRole(sim.RoleHub)
+	case roomInstance:
+		world.SetInstance(spec)
+	default:
+		world.SetStartInHub(s.cfg.StartInHub)
+	}
 
 	s.started.Add(1)
 	if s.cfg.OnMatchStart != nil {
@@ -765,10 +843,9 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	seated := make(map[netplay.PeerID]struct{})
 	loading := make(map[netplay.PeerID]string) // claimed peers whose save is being loaded by a background job, with the character name
 	active := make(map[netplay.PeerID]struct{}, s.cfg.RoomCapacity)
-	hubAOI := sim.NewHubAOI(32.0, 2) // 160m world partitioned in 32m cells for large hubs
-	var snapBuf []byte
+	snaps := newSnapshotSender()
+	hadPlayers := false // an instance room ends once the party it was made for has left
 	var profBuf []byte
-	var aoiPlayers []protocol.PlayerSnapshot
 	var fullSnap protocol.Snapshot
 	var targets []netplay.PeerID
 
@@ -801,6 +878,9 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				s.Rooms.Leave(roomID, m)
 				s.leaveWorld(m, roomID)
 				return
+			}
+			if spot, ok := s.takeArrival(m, roomID); ok {
+				world.PlaceArrival(m, spot.x, spot.z)
 			}
 			seated[m] = struct{}{}
 			s.markSeated(m, roomID)
@@ -848,12 +928,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					case protocol.MsgChat:
 						if chat, err := protocol.DecodeChat(pkt.Payload); err == nil {
 							if out, ok := world.HandleChat(m, chat); ok {
-								raw := protocol.EncodeChat(out)
-								for _, dst := range members {
-									if err := sendControl(s.Host.Transport, dst, raw); err == nil {
-										s.bytesOut.Add(uint64(len(raw)))
-									}
-								}
+								s.routeChat(world, m, members, out)
 							}
 						}
 					}
@@ -866,9 +941,24 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					s.leaveWorld(m, roomID)
 				}
 			}
+			for _, c := range s.takeCancels(roomID) {
+				world.CancelTransfer(c.peers, c.reason)
+			}
 
 			world.Step()
 			room.Advance()
+			if ts := world.DrainTransfers(); len(ts) > 0 {
+				s.queueTransfers(roomID, ts)
+			}
+			if kind == roomInstance {
+				if len(seated) > 0 {
+					hadPlayers = true
+				} else if hadPlayers && len(members) == 0 && len(loading) == 0 {
+					// Nobody can rejoin an instance room, so end it now instead of holding a room slot for EmptyTimeout.
+					room.End()
+					return
+				}
+			}
 
 			if updates := world.DrainProfileUpdates(); len(updates) > 0 {
 				for peer, prof := range updates {
@@ -890,32 +980,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				return
 			}
 			world.FillSnapshot(&fullSnap)
-			// In large Sanctuary Hub / Overworld populations (>12 players), apply
-			// netplay.GridInterest spatial AOI filtering per observer unless all peers
-			// are mutually visible (in which case one shared broadcast encoding suffices).
-			if fullSnap.Zone == protocol.ZoneHub && len(fullSnap.Players) > 12 {
-				hubAOI.PreparePlayers(fullSnap.Players)
-				if !hubAOI.AllMutuallyVisible() {
-					for _, m := range targets {
-						peerSnap := fullSnap
-						aoiPlayers = hubAOI.FilterPlayersInto(aoiPlayers[:0], m, fullSnap.Players)
-						peerSnap.Players = aoiPlayers
-						snapBuf = protocol.EncodeSnapshotAppend(snapBuf[:0], peerSnap)
-						if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, snapBuf); err == nil {
-							s.roomSent.Add(1)
-							s.bytesOut.Add(uint64(len(snapBuf)))
-						}
-					}
-					return
-				}
+			// Populated open worlds are filtered per observer by netplay.GridInterest (HubAOI) unless everyone is mutually visible, and every observer gets at most the protocol.MaxPlayers players nearest it; a hub shard also shows each player its own run settings.
+			var preview func(netplay.PeerID) (uint8, uint8, uint8, bool)
+			if kind == roomHub {
+				preview = world.HubPreview
 			}
-			snapBuf = protocol.EncodeSnapshotAppend(snapBuf[:0], fullSnap)
-			for _, m := range targets {
-				if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, snapBuf); err == nil {
-					s.roomSent.Add(1)
-					s.bytesOut.Add(uint64(len(snapBuf)))
-				}
-			}
+			snaps.send(s, &fullSnap, targets, preview)
 		},
 		OnStop: func() {
 			// OnStop runs on the match goroutine after its final tick and after the Runner delivered every pending load callback: remove every player still in this world so their name locks are not leaked, and write their saves before the room is gone.

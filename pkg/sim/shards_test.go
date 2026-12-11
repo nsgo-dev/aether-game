@@ -289,8 +289,15 @@ func TestChannelChatRouting(t *testing.T) {
 	if out.Channel != protocol.ChatChannelWorld || out.Text != "LFG Spire" {
 		t.Fatalf("world = %+v", out)
 	}
+	out, _ = w.HandleChat(a, protocol.ChatMessage{Text: "/1 spam"})
+	if !out.System || out.Target != "Amber" {
+		t.Fatalf("a second world line inside the cooldown should be refused privately, got %+v", out)
+	}
+	for range int(worldChatCooldownSec)*w.tickRate + 1 {
+		w.Step()
+	}
 	out, _ = w.HandleChat(a, protocol.ChatMessage{Text: "hello", Channel: protocol.ChatChannelWorld})
-	if out.Channel != protocol.ChatChannelWorld || out.Text != "hello" {
+	if out.Channel != protocol.ChatChannelWorld || out.Text != "hello" || out.System {
 		t.Fatalf("explicit world channel = %+v", out)
 	}
 	out, _ = w.HandleChat(a, protocol.ChatMessage{Text: "/p pull?"})

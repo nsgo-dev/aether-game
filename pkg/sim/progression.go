@@ -1257,7 +1257,7 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if lower == "/help" {
 		return protocol.ChatMessage{
 			Sender: "System",
-			Text:   "Commands: /roll [max], /ready, /leader [name], /report <name> <reason>, /redeem <code>, /gm <subcmd>, /help",
+			Text:   "Commands: /p, /world, /w <name>, /roll [max], /ready, /leader [name], /report <name> <why>, /redeem <code>, /gm <cmd>, /help",
 			System: true,
 		}, true
 	}

@@ -46,11 +46,13 @@ func main() {
 	tlsKey := flag.String("tls-key", "", "PEM private key matching -tls-cert")
 	allowedOrigins := flag.String("allowed-origins", "", "comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API; empty allows any")
 	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix")
-	roomSize := flag.Int("room-size", 5, "maximum players per dungeon room")
+	roomSize := flag.Int("room-size", 5, "maximum players per tagged (private lobby) room")
+	hubSize := flag.Int("hub-size", server.DefaultHubCapacity, "maximum players per open-world hub shard (with -hub)")
+	instanceSize := flag.Int("instance-size", sim.MaxInstanceHumans, "maximum players per dungeon/raid instance room (with -hub)")
 	maxRooms := flag.Int("max-rooms", 64, "maximum concurrent active rooms (DoS protection)")
 	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI party companions")
-	startHub := flag.Bool("hub", false, "start dungeon rooms in the safe Sanctuary Hub plaza")
+	startHub := flag.Bool("hub", true, "quick-join large open-world hub shards and run every dungeon in its own per-party instance room (false: legacy dungeon-only rooms)")
 	saveDir := flag.String("save-dir", "./saves", "directory for default SQLite DB (empty uses in-memory store unless -db is set)")
 	dbDSN := flag.String("db", "", "database DSN or SQLite path (e.g. ./saves/aether.db, sqlite://..., or postgres://...)")
 	idle := flag.Duration("idle", 2*time.Minute, "stop an empty room's encounter after this duration")
@@ -88,13 +90,15 @@ func main() {
 		allowedOrigins: parseCSVNames(*allowedOrigins),
 		tokenPrefix:    *tokenPrefix,
 		serverCfg: server.Config{
-			RoomCapacity: *roomSize,
-			MaxRooms:     *maxRooms,
-			TickRate:     *rate,
-			FillBots:     *fillBots,
-			StartInHub:   *startHub,
-			Store:        store,
-			IdleTimeout:  *idle,
+			RoomCapacity:     *roomSize,
+			HubCapacity:      *hubSize,
+			InstanceCapacity: *instanceSize,
+			MaxRooms:         *maxRooms,
+			TickRate:         *rate,
+			FillBots:         *fillBots,
+			StartInHub:       *startHub,
+			Store:            store,
+			IdleTimeout:      *idle,
 		},
 	}, logger)
 	if err != nil {
@@ -219,6 +223,10 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	// One registry across the WebSocket and UDP servers so a character cannot be online on both transports.
 	if rc.serverCfg.NameLocks == nil {
 		rc.serverCfg.NameLocks = server.NewNameLocks()
+	}
+	// One chat hub too, so world chat, party chat and whispers reach players on either transport.
+	if rc.serverCfg.Chat == nil {
+		rc.serverCfg.Chat = server.NewChatHub()
 	}
 
 	netAuth := netplay.Auth{}

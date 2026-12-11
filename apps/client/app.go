@@ -108,6 +108,7 @@ type hudViewModel struct {
 	chatItems         []chatLineItem
 	combatItems       []string
 	bannerLine        string
+	transferLine      string // non-empty while the server moves this player to another room
 	phaseBanner       string
 	questLine         string
 	mainQuestTitle    string
@@ -1618,6 +1619,12 @@ func (a *clientApp) finishStep() {
 			a.hasLastHUD = true
 			a.hud.Set(&vm)
 		}
+	} else if zt, moving := a.session.Transferring(); moving && a.hasLastHUD && a.lastHUD.transferLine == "" {
+		// The session dropped the old room's snapshots, so no new HUD model is built until the destination room's first snapshot; raise the loading screen over the last one meanwhile.
+		vm := a.lastHUD
+		vm.transferLine = zoneTransferLine(zt)
+		a.lastHUD = vm
+		a.hud.Set(&vm)
 	}
 	if a.weather != nil {
 		zone := uint8(protocol.ZoneHub)
@@ -2169,6 +2176,7 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.feedLine != b.feedLine ||
 		a.chatLine != b.chatLine ||
 		a.bannerLine != b.bannerLine ||
+		a.transferLine != b.transferLine ||
 		a.phaseBanner != b.phaseBanner ||
 		a.questLine != b.questLine ||
 		a.mainQuestTitle != b.mainQuestTitle ||
@@ -2830,6 +2838,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	if a.connLostBanner != "" {
 		vm.bannerLine = a.connLostBanner
 	}
+	if zt, moving := a.session.Transferring(); moving {
+		vm.transferLine = zoneTransferLine(zt)
+	}
 	if !a.phaseBannerUntil.IsZero() && time.Now().Before(a.phaseBannerUntil) {
 		vm.phaseBanner = a.phaseBannerText
 	}
@@ -2881,7 +2892,7 @@ func buildChatItems(log []protocol.ChatMessage) []chatLineItem {
 		if m.System {
 			out = append(out, chatLineItem{kind: 0, text: zhChatText(m.Text, true)})
 		} else {
-			out = append(out, chatLineItem{kind: 1, sender: zhName(m.Sender), text: m.Text})
+			out = append(out, chatLineItem{kind: 1, sender: chatSenderLabel(m), text: m.Text})
 		}
 	}
 	return out
@@ -2900,7 +2911,7 @@ func formatChatFeed(log []protocol.ChatMessage) string {
 		if m.System {
 			lines = append(lines, "[系统] "+zhChatText(m.Text, true))
 		} else {
-			lines = append(lines, fmt.Sprintf("%s：%s", zhName(m.Sender), m.Text))
+			lines = append(lines, fmt.Sprintf("%s：%s", chatSenderLabel(m), m.Text))
 		}
 	}
 	return strings.Join(lines, "\n")

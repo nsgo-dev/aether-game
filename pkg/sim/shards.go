@@ -29,6 +29,8 @@ const (
 	transferTimeoutSec = 10.0
 	// hubPortalRetrySec throttles how often a player standing in a hub portal retries a refused instance request.
 	hubPortalRetrySec = 3.0
+	// worldChatCooldownSec is the minimum gap between one player's world-channel lines.
+	worldChatCooldownSec = 2.0
 )
 
 // InstanceSpec describes the run a new instance room starts once its party has arrived.
@@ -70,6 +72,7 @@ type playerShardState struct {
 	transferTicks int   // > 0 while the server is moving this player to another room
 	hubDifficulty uint8 // difficulty this player selected in a hub shard for their next instance
 	portalTryTick uint64
+	worldChatTick uint64 // 1 + the tick of this player's last world-channel line (0 = never)
 }
 
 // SetRole makes w a hub shard or keeps the standalone single-room behavior. Use SetInstance for instance rooms.
@@ -451,6 +454,12 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 		}
 		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelParty}, true
 	case protocol.ChatChannelWorld:
+		// World chat reaches every player on the server, so each player may post at most once per worldChatCooldownSec.
+		cooldown := uint64(w.secToTicks(worldChatCooldownSec))
+		if p.shard.worldChatTick != 0 && w.tick-(p.shard.worldChatTick-1) < cooldown {
+			return privateSystemReply(p, "世界频道发言过于频繁，请稍后再试"), true
+		}
+		p.shard.worldChatTick = w.tick + 1
 		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWorld}, true
 	case protocol.ChatChannelWhisper:
 		if target == "" {

@@ -1,0 +1,189 @@
+package server_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/aether-game/pkg/client"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/server"
+	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/online/gameserver"
+)
+
+// stepUntil steps every session until cond holds, failing after a generous deadline (room moves save and reload characters on background jobs).
+func stepUntil(t *testing.T, what string, cond func() bool, sessions ...*client.Session) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, s := range sessions {
+			_ = s.Step(protocol.Input{})
+		}
+		if cond() {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+func snapZone(s *client.Session) (uint8, int, bool) {
+	snap, ok := s.Snapshot()
+	return snap.Zone, len(snap.Players), ok
+}
+
+func hasChat(s *client.Session, match func(protocol.ChatMessage) bool) bool {
+	for _, m := range s.ChatLog() {
+		if match(m) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
+	locks := server.NewNameLocks()
+	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour, NameLocks: locks})
+	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
+	bennett := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Bennett", Class: 1})
+	chongyun := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Chongyun", Class: 0})
+	all := []*client.Session{amber, bennett, chongyun}
+	for _, s := range all {
+		defer s.Close()
+	}
+
+	stepUntil(t, "everyone seated", func() bool {
+		return amber.HasSnapshot() && bennett.HasSnapshot() && chongyun.HasSnapshot()
+	}, all...)
+	hub := amber.RoomID()
+	if bennett.RoomID() != hub || chongyun.RoomID() != hub {
+		t.Fatalf("quick-join should fill one hub shard: rooms %d %d %d", hub, bennett.RoomID(), chongyun.RoomID())
+	}
+	for _, info := range srv.Rooms.List() {
+		if info.ID == hub && (info.Capacity != server.DefaultHubCapacity || info.Label["kind"] != "hub") {
+			t.Fatalf("hub shard info = %+v, want a %d-player hub", info, server.DefaultHubCapacity)
+		}
+	}
+
+	if err := amber.SendChat("/party invite Bennett"); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "party formed", func() bool {
+		return hasChat(amber, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "Bennett") })
+	}, all...)
+
+	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
+		t.Fatal(err)
+	}
+	sawLoading := false
+	var instance uint64
+	stepUntil(t, "party seated in its instance", func() bool {
+		if zt, moving := amber.Transferring(); moving && zt.Kind == protocol.ZoneTransferToInstance {
+			sawLoading = true
+		}
+		if _, moving := chongyun.Transferring(); moving {
+			t.Fatal("a player outside the party must not be moved")
+		}
+		instance = amber.RoomID()
+		za, _, oka := snapZone(amber)
+		zb, _, okb := snapZone(bennett)
+		return instance != hub && bennett.RoomID() == instance && oka && okb && za == protocol.ZoneDungeon && zb == protocol.ZoneDungeon
+	}, all...)
+	if !sawLoading {
+		t.Fatal("the leader should have been told about the room switch")
+	}
+	stepUntil(t, "hub shard shows only the bystander", func() bool {
+		z, n, ok := snapZone(chongyun)
+		return ok && z == protocol.ZoneHub && n == 1 && chongyun.RoomID() == hub
+	}, all...)
+	if !locks.Held("Amber") || !locks.Held("Bennett") {
+		t.Fatal("moving between rooms must keep the characters' name locks")
+	}
+	for _, info := range srv.Rooms.List() {
+		if info.ID == instance && !info.Private {
+			t.Fatalf("instance room must be private so quick-join and the room list skip it: %+v", info)
+		}
+	}
+
+	// Chat crosses rooms: a whisper from the hub into the instance, world chat from the instance into the hub, and party chat stays with the party.
+	_ = chongyun.SendChat("/w Amber need a hand?")
+	_ = bennett.SendChat("/world LFG healer here")
+	_ = amber.SendChat("/p pull on three")
+	stepUntil(t, "cross-room chat", func() bool {
+		whisper := hasChat(amber, func(m protocol.ChatMessage) bool {
+			return m.Channel == protocol.ChatChannelWhisper && m.Sender == "Chongyun" && m.Text == "need a hand?"
+		})
+		worldLine := hasChat(chongyun, func(m protocol.ChatMessage) bool {
+			return m.Channel == protocol.ChatChannelWorld && m.Sender == "Bennett"
+		})
+		party := hasChat(bennett, func(m protocol.ChatMessage) bool {
+			return m.Channel == protocol.ChatChannelParty && m.Text == "pull on three"
+		})
+		return whisper && worldLine && party
+	}, all...)
+	if hasChat(chongyun, func(m protocol.ChatMessage) bool { return m.Channel == protocol.ChatChannelParty }) {
+		t.Fatal("party chat leaked to a player outside the party")
+	}
+
+	// Bennett recalls on its own: only Bennett returns to the hub shard it came from, at the recall spot.
+	if err := bennett.SendCommand(protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActRecall}); err != nil {
+		t.Fatal(err)
+	}
+	spot := world.FastTravelSpots[0]
+	stepUntil(t, "Bennett back in the hub shard", func() bool {
+		snap, ok := bennett.Snapshot()
+		if !ok || bennett.RoomID() != hub || snap.Zone != protocol.ZoneHub {
+			return false
+		}
+		for _, p := range snap.Players {
+			if p.Name == "Bennett" {
+				dx, dz := p.X-spot.X, p.Z-spot.Z
+				return dx*dx+dz*dz < 4
+			}
+		}
+		return false
+	}, all...)
+	if amber.RoomID() != instance {
+		t.Fatal("a personal recall must not pull the rest of the party out")
+	}
+
+	// The leader ends the run: the empty instance room is closed right away instead of waiting for EmptyTimeout.
+	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub}); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "Amber back and the instance closed", func() bool {
+		z, _, ok := snapZone(amber)
+		if !ok || amber.RoomID() != hub || z != protocol.ZoneHub {
+			return false
+		}
+		for _, info := range srv.Rooms.List() {
+			if info.ID == instance && info.State != gameserver.RoomEnded {
+				return false
+			}
+		}
+		return true
+	}, all...)
+}
+
+func TestWhisperToOfflinePlayerGetsPrivateNotice(t *testing.T) {
+	_, lb := startTestServer(t, server.Config{})
+	a := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber"})
+	b := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Bennett"})
+	defer a.Close()
+	defer b.Close()
+	stepUntil(t, "seated", func() bool { return a.HasSnapshot() && b.HasSnapshot() }, a, b)
+	_ = a.SendChat("/w Nobody hello")
+	_ = a.SendChat("/p anyone?")
+	stepUntil(t, "offline notice", func() bool {
+		return hasChat(a, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "Nobody") }) &&
+			hasChat(a, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "队伍") })
+	}, a, b)
+	time.Sleep(50 * time.Millisecond)
+	b.Poll()
+	if hasChat(b, func(m protocol.ChatMessage) bool {
+		return strings.Contains(m.Text, "Nobody") || strings.Contains(m.Text, "队伍")
+	}) {
+		t.Fatal("private system replies must not be broadcast to the room")
+	}
+}
