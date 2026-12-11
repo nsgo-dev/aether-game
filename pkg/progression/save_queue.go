@@ -54,6 +54,8 @@ type SaveQueue struct {
 	// holds counts the active Holds per character; holdFrom is the enqueue sequence when the count went from zero to one, so only snapshots queued after the hold began are held back.
 	holds    map[string]int
 	holdFrom map[string]uint64
+	// deleted marks characters removed through Delete: later background snapshots of them (Enqueue, EnqueueGroup, Release links, for example from an offline mail job that read the save before the delete) are dropped, so a deleted save is never written back. A synchronous Save (creating the character again) clears the mark.
+	deleted  map[string]bool
 	running  bool
 	wake     chan struct{}
 	closed   bool
@@ -109,6 +111,7 @@ func NewSaveQueueWithBackoff(inner Store, base, maxWait time.Duration) *SaveQueu
 		failing:   make(map[string]error),
 		holds:     make(map[string]int),
 		holdFrom:  make(map[string]uint64),
+		deleted:   make(map[string]bool),
 		wake:      make(chan struct{}, 1),
 	}
 	q.idle = sync.NewCond(&q.mu)
@@ -296,6 +299,9 @@ func mergeGroup(old []string, self string, add []string) []string {
 
 // putLocked stores raw as key's pending snapshot, keeping the queue position of an older pending snapshot, the retry deadline of a failing one and its group links; group (which may include key) is added to those links.
 func (q *SaveQueue) putLocked(key string, raw []byte, group []string) {
+	if q.deleted[key] {
+		return
+	}
 	q.seq++
 	next := &queuedSave{raw: raw, seq: q.seq}
 	if old, ok := q.pending[key]; ok {
@@ -333,6 +339,8 @@ func (q *SaveQueue) Save(snap ProfileSnapshot) error {
 		return fmt.Errorf("progression: encode %q: %w", snap.Name, err)
 	}
 	q.mu.Lock()
+	// An explicit synchronous save creates the character (again): it is no longer deleted.
+	delete(q.deleted, key)
 	q.putLocked(key, raw, nil)
 	q.mu.Unlock()
 	return q.flushKey(key)
@@ -342,6 +350,26 @@ func (q *SaveQueue) Save(snap ProfileSnapshot) error {
 func (q *SaveQueue) Load(name string) (ProfileSnapshot, bool, error) {
 	if err := q.flushKey(CanonicalName(name)); err != nil {
 		return ProfileSnapshot{}, false, fmt.Errorf("progression: unsaved progress for %q could not be written: %w", name, err)
+	}
+	return q.inner.Load(name)
+}
+
+// Lookup returns name's snapshot for a read-only existence check without writing or waiting on the queue: the queued snapshot when one waits, otherwise whatever the wrapped Store holds (a write in flight for name may or may not be visible yet). Unlike Load and Peek it never flushes, waits for a write in flight or blocks on a Hold, so a simulation tick may call it; the store read itself still costs one round trip.
+func (q *SaveQueue) Lookup(name string) (ProfileSnapshot, bool, error) {
+	key := CanonicalName(name)
+	q.mu.Lock()
+	item, ok := q.pending[key]
+	var raw []byte
+	if ok {
+		raw = item.raw
+	}
+	q.mu.Unlock()
+	if ok {
+		var snap ProfileSnapshot
+		if err := json.Unmarshal(raw, &snap); err != nil {
+			return ProfileSnapshot{}, false, fmt.Errorf("progression: decode queued %q: %w", name, err)
+		}
+		return snap, true, nil
 	}
 	return q.inner.Load(name)
 }
@@ -375,10 +403,11 @@ func (q *SaveQueue) List() ([]ProfileSnapshot, error) {
 	return q.inner.List()
 }
 
-// Delete drops any queued snapshot for name, waits for a write in flight, and deletes it from the wrapped Store.
+// Delete drops any queued snapshot for name, waits for a write in flight, and deletes it from the wrapped Store. Background snapshots of name queued later are dropped until a synchronous Save creates the character again.
 func (q *SaveQueue) Delete(name string) error {
 	key := CanonicalName(name)
 	q.mu.Lock()
+	q.deleted[key] = true
 	delete(q.pending, key)
 	delete(q.failing, key)
 	for q.inflight[key] {

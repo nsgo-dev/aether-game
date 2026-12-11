@@ -91,6 +91,38 @@ func TestCreditGoldCapsAtMaxGold(t *testing.T) {
 	}
 }
 
+// TestRestoreMovesGoldAboveCapIntoVault keeps carried gold above MaxGold (a save written before every credit was capped) by moving the excess into the Warehouse Vault, and only cuts what fits nowhere.
+func TestRestoreMovesGoldAboveCapIntoVault(t *testing.T) {
+	src := newHardeningProfile(t, "Rich")
+	snap := src.Snapshot()
+	snap.Gold = MaxGold + 400_000_000
+	snap.BankGold = 1000
+	p := newHardeningProfile(t, "Rich")
+	if err := p.Restore(snap); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if p.Gold != MaxGold || p.BankGold != 1000+400_000_000 {
+		t.Fatalf("excess gold must move into the vault: gold=%d bank=%d", p.Gold, p.BankGold)
+	}
+	vaulted := false
+	for _, c := range p.RestoreChanges {
+		vaulted = vaulted || (c.Container == RestoreChangeNumeric && c.Slot == RestoreFieldGoldToVault && c.From == "1000" && c.To == "400001000")
+	}
+	if !vaulted {
+		t.Fatalf("the move into the vault must be reported: %+v", p.RestoreChanges)
+	}
+
+	// A full vault takes nothing; only then is the excess cut.
+	snap.BankGold = MaxGold
+	q := newHardeningProfile(t, "Rich")
+	if err := q.Restore(snap); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if q.Gold != MaxGold || q.BankGold != MaxGold {
+		t.Fatalf("with a full vault gold must clamp: gold=%d bank=%d", q.Gold, q.BankGold)
+	}
+}
+
 // TestRestoreClampsNumericFields bounds corrupted numeric save fields on Restore and reports each correction in RestoreChanges.
 func TestRestoreClampsNumericFields(t *testing.T) {
 	src := newHardeningProfile(t, "Corrupt")

@@ -509,6 +509,19 @@ func (p *Profile) OnOverworldKillCamp(campID string, campKind uint8, gold, xp, s
 	}
 }
 
+// OnOverworldKillPackFollower credits the kill of a camp pack member other than its leader: only its share of the camp's gold and XP. Season XP, shards, loot and quest kill credit are paid once per camp through the leader's OnOverworldKillCamp, so a pack of several monsters pays what one camp did.
+func (p *Profile) OnOverworldKillPackFollower(gold, xp int) RewardSummary {
+	p.pendingCompleted = nil
+	p.pendingXP = 0
+	got := p.creditGold(gold)
+	p.Achievements.Stats.TotalKills++
+	if got > 0 {
+		p.Achievements.Stats.TotalGoldEarned += uint64(got)
+	}
+	leveled := p.AddXP(xp)
+	return RewardSummary{GoldGained: got, XPGained: xp, LeveledUp: leveled}
+}
+
 // QuestSummaryText builds a concise human-readable objective progress string for def.
 func (p *Profile) QuestSummaryText(def quest.Quest) string {
 	st := p.QuestStateOf(def.ID)

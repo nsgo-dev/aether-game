@@ -1,6 +1,7 @@
 package progression_test
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
@@ -88,6 +89,23 @@ func TestRaidFinderAndCrossRealmPartyGrouping(t *testing.T) {
 		}
 		if !m.Human && m.Realm != progression.AICompanionRealm {
 			t.Fatalf("AI fill member %q must be labeled %q, got realm %q", m.Name, progression.AICompanionRealm, m.Realm)
+		}
+	}
+}
+
+// The AI practice squads are fixed AI-companion groups: their titles, descriptions and realm must not claim cross-realm players, other realms, voice chat or an all-server board.
+func TestCrossRealmListingsMakeNoCrossRealmClaims(t *testing.T) {
+	banned := []string{"跨服", "语音", "全服", "冲榜", "风鸣群岛", "龙脊雪域", "星陨之巅", "翡翠圣域"}
+	for _, l := range progression.CrossRealmListings {
+		if l.Realm != progression.AICompanionRealm {
+			t.Errorf("listing %s realm = %q, want %q", l.ID, l.Realm, progression.AICompanionRealm)
+		}
+		for _, text := range []string{l.Title, l.Desc} {
+			for _, word := range banned {
+				if strings.Contains(text, word) {
+					t.Errorf("listing %s text %q claims %q", l.ID, text, word)
+				}
+			}
 		}
 	}
 }

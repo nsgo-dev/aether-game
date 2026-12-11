@@ -101,6 +101,9 @@ func clearEmptyBound(c *inventory.Container, bound []bool) {
 // MaxProfileLevel bounds a restored character level. Normal play never gets near it; it only stops a corrupted or hand-edited save from carrying a level that overflows the uint16 protocol fields or grants an absurd talent budget.
 const MaxProfileLevel = 999
 
+// RestoreFieldGoldToVault is the ItemRestoreChange.Slot of a numeric change that moved carried gold above MaxGold into the Warehouse Vault (From and To are the vault balance before and after).
+const RestoreFieldGoldToVault = "goldToVault"
+
 // RestoreChangeNumeric is the ItemRestoreChange.Container of a numeric field Restore clamped into its valid range (Slot names the field, From and To the saved and restored values).
 const RestoreChangeNumeric = "numeric"
 
@@ -111,13 +114,20 @@ func numericRestoreChange(field string, from, to int) ItemRestoreChange {
 // clampRestoredNumbers bounds the numeric fields Restore copied from a save (Gold, BankGold, Level, XP, skill ranks, slot enhancement, talents) to the ranges normal play can produce and reports every correction. savedLevel is the level as stored in the save, before Restore clamped p.Level.
 func (p *Profile) clampRestoredNumbers(savedLevel int) []ItemRestoreChange {
 	var out []ItemRestoreChange
-	if g := clampGold(p.Gold); g != p.Gold {
-		out = append(out, numericRestoreChange("gold", p.Gold, g))
-		p.Gold = g
-	}
 	if g := clampGold(p.BankGold); g != p.BankGold {
 		out = append(out, numericRestoreChange("bankGold", p.BankGold, g))
 		p.BankGold = g
+	}
+	if p.Gold > MaxGold {
+		// Carried gold above the cap (a save written before every credit was capped) moves into the Warehouse Vault as far as it has room, instead of being deleted; only what fits nowhere is cut.
+		if moved := min(p.Gold-MaxGold, MaxGold-p.BankGold); moved > 0 {
+			out = append(out, numericRestoreChange(RestoreFieldGoldToVault, p.BankGold, p.BankGold+moved))
+			p.BankGold += moved
+		}
+	}
+	if g := clampGold(p.Gold); g != p.Gold {
+		out = append(out, numericRestoreChange("gold", p.Gold, g))
+		p.Gold = g
 	}
 	if savedLevel != p.Level {
 		out = append(out, numericRestoreChange("level", savedLevel, p.Level))

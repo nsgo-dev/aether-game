@@ -548,12 +548,21 @@ func (p *Profile) HasDeliveredMail(ref string) bool {
 
 // PushMail delivers a new mail to the front of the character's mailbox, keeping at most protocol.MaxMailItems visible letters. Only claimed or attachment-free letters are ever evicted; when every slot still holds unclaimed attachments the new letter waits in the persisted MailOverflow queue and moves in as soon as a slot frees up. When that queue already holds MaxMailOverflow letters the letter is refused with ErrMailQueueFull and nothing changes.
 func (p *Profile) PushMail(m MailRecord) error {
+	return p.pushMail(m, false)
+}
+
+// PushSettlementMail is PushMail for a settlement letter whose value already left another character (COD proceeds, a returned COD item, a refund): it is never refused, so it may grow the MailOverflow queue past MaxMailOverflow. Only the courier's forced deliveries use it; each one is paid for by a real trade, which bounds the growth.
+func (p *Profile) PushSettlementMail(m MailRecord) {
+	_ = p.pushMail(m, true)
+}
+
+func (p *Profile) pushMail(m MailRecord, force bool) error {
 	p.EnsureEconomyInitialized()
 	if m.Ref != "" && p.HasDeliveredMail(m.Ref) {
 		// Already delivered (a redelivery after a restart): report success so the sender drops its copy.
 		return nil
 	}
-	if !p.CanQueueMail(1) {
+	if !force && !p.CanQueueMail(1) {
 		return ErrMailQueueFull
 	}
 	if m.Ref != "" {

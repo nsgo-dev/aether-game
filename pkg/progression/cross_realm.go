@@ -55,8 +55,8 @@ type CrossRealmListingDef struct {
 var CrossRealmListings = [6]CrossRealmListingDef{
 	{
 		ID:         "xr-spire-normal",
-		Title:      "潮汐神殿 · 跨服速通车",
-		Realm:      "风鸣群岛",
+		Title:      "潮汐神殿 · AI 速通练习队",
+		Realm:      AICompanionRealm,
 		Leader:     "铁砧",
 		Category:   XRealmCatDungeon,
 		IsRaid:     false,
@@ -65,7 +65,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		LootMode:   PartyLootNeed,
 		MinLv:      1,
 		PingMs:     24,
-		Desc:       "跨服日常速刷潮汐女妖，缺 1~2 位直接开打，不挑职业！",
+		Desc:       "AI 同伴陪你日常速刷潮汐女妖，加入即开打，不挑职业。",
 		Members: []PartyMemberRecord{
 			{Name: "铁砧", Realm: "风鸣群岛", Class: 0, Level: 11, Ready: true},
 			{Name: "白芷", Realm: "翡翠圣域", Class: 1, Level: 10, Ready: true},
@@ -74,8 +74,8 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 	},
 	{
 		ID:         "xr-frost-heroic",
-		Title:      "寒霜圣殿 · 英雄转火稳过队",
-		Realm:      "龙脊雪域",
+		Title:      "寒霜圣殿 · 英雄 AI 练习队",
+		Realm:      AICompanionRealm,
 		Leader:     "诺艾尔",
 		Category:   XRealmCatDungeon,
 		IsRaid:     false,
@@ -84,7 +84,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		LootMode:   PartyLootNeed,
 		MinLv:      3,
 		PingMs:     31,
-		Desc:       "P2 秒转冰霜晶柱、及时驱散霜蚀，欢迎跨服萌新与老手。",
+		Desc:       "P2 秒转冰霜晶柱、及时驱散霜蚀，适合练习英雄难度机制。",
 		Members: []PartyMemberRecord{
 			{Name: "诺艾尔", Realm: "龙脊雪域", Class: 0, Level: 12, Ready: true},
 			{Name: "芭芭拉", Realm: "风鸣群岛", Class: 1, Level: 12, Ready: true},
@@ -93,8 +93,8 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 	},
 	{
 		ID:         "xr-astral-mplus",
-		Title:      "星陨圣殿 +7 层 · 跨服限时冲层",
-		Realm:      "星陨之巅",
+		Title:      "星陨圣殿 +7 层 · AI 限时冲层练习",
+		Realm:      AICompanionRealm,
 		Leader:     "霜刃",
 		Category:   XRealmCatMPlus,
 		IsRaid:     false,
@@ -114,8 +114,8 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 	},
 	{
 		ID:         "xr-raid-b1",
-		Title:      "星穹深渊 · 10 人跨服教学团 (1/3)",
-		Realm:      "翡翠圣域",
+		Title:      "星穹深渊 · 10 人 AI 教学团 (1/3)",
+		Realm:      AICompanionRealm,
 		Leader:     "诺艾尔",
 		Category:   XRealmCatRaid,
 		IsRaid:     true,
@@ -124,7 +124,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		LootMode:   PartyLootNeed,
 		MinLv:      5,
 		PingMs:     26,
-		Desc:       "一号首领深渊守门者，双坦换坦教学 + 语音指挥，缺最后 1 人发车！",
+		Desc:       "一号首领深渊守门者，AI 同伴演示双坦换坦，加入即发车。",
 		Members: []PartyMemberRecord{
 			{Name: "诺艾尔", Realm: "翡翠圣域", Class: 0, Level: 12, Ready: true},
 			{Name: "铁砧", Realm: "风鸣群岛", Class: 0, Level: 11, Ready: true},
@@ -138,8 +138,8 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 	},
 	{
 		ID:         "xr-raid-b2",
-		Title:      "霜焰双子 · 英雄 10 人跨服开荒团 (2/3)",
-		Realm:      "龙脊雪域",
+		Title:      "霜焰双子 · 英雄 10 人 AI 开荒团 (2/3)",
+		Realm:      AICompanionRealm,
 		Leader:     "铁砧",
 		Category:   XRealmCatRaid,
 		IsRaid:     true,
@@ -162,8 +162,8 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 	},
 	{
 		ID:         "xr-raid-b3",
-		Title:      "蚀星主宰 · 史诗 10 人全通冲榜团 (3/3)",
-		Realm:      "星陨之巅",
+		Title:      "蚀星主宰 · 史诗 10 人 AI 全通团 (3/3)",
+		Realm:      AICompanionRealm,
 		Leader:     "刻晴",
 		Category:   XRealmCatRaid,
 		IsRaid:     true,

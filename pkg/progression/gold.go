@@ -17,6 +17,17 @@ func (p *Profile) creditGold(amount int) int {
 	return amount
 }
 
+// CreditGold is creditGold for callers outside this package (the simulation's loot, pet, raid bonus and GM credits): it adds amount to the carried Gold capped at MaxGold and returns the Gold actually credited, so a credit never pushes a save past the cap that Restore enforces.
+func (p *Profile) CreditGold(amount int) int {
+	return p.creditGold(amount)
+}
+
+// GoldFits reports whether the carried Gold after paying spend and receiving gain stays within [0, MaxGold], for exchanges (player and trader trades) that must be refused rather than capped.
+func (p *Profile) GoldFits(spend, gain int) bool {
+	after := p.Gold - spend + gain
+	return after >= 0 && after <= MaxGold
+}
+
 // clampGold bounds a restored balance to [0, MaxGold].
 func clampGold(v int) int {
 	return min(max(v, 0), MaxGold)
