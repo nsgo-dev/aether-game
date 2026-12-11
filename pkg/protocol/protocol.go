@@ -187,9 +187,9 @@ const MaxAchievements = 24
 
 // Sub-action arguments for CmdAchievementAction.
 const (
-	AchActClaimBase        uint8 = 0   // 0..23 -> claim completed achievement index 0..23
+	AchActClaimBase        uint8 = 0   // 0..59 -> claim completed achievement catalog index 0..59
 	AchActClaimAll         uint8 = 60  // claim all completed unclaimed achievements at once
-	AchActEquipTitleBase   uint8 = 80  // 80 -> unequip title; 81..90 -> equip unlocked title ID 1..10
+	AchActEquipTitleBase   uint8 = 80  // 80 -> unequip title; 81..96 -> equip unlocked title ID 1..16
 	AchActClaimExploreBase uint8 = 100 // 100..103 -> claim 50% biome milestone; 104..107 -> claim 100% biome milestone
 )
 

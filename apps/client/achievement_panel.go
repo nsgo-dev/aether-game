@@ -19,6 +19,45 @@ func (a *clientApp) activeAchView() *protocol.AchievementSystemView {
 	return prof.Achievements
 }
 
+// achStatus is the replicated state of the whole achievement catalog: the fixed AchievementSystemView covers the first protocol.MaxAchievements entries and the ExtTagAchievements profile field carries the full masks plus the progress of the rest.
+type achStatus struct {
+	completed, claimed uint64
+	progress           [progression.AchievementCount]uint32
+}
+
+func (s achStatus) done(idx uint8) bool      { return s.completed&(1<<idx) != 0 }
+func (s achStatus) claimedAt(idx uint8) bool { return s.claimed&(1<<idx) != 0 }
+func (s achStatus) ready() int               { return bits.OnesCount64(s.completed &^ s.claimed) }
+
+// achStatusOf merges prof's fixed achievement view with its ExtTagAchievements field; a server that does not send the field yields the fixed entries only.
+func achStatusOf(prof *protocol.ProfileUpdate) achStatus {
+	var s achStatus
+	if prof == nil || prof.Achievements == nil {
+		return s
+	}
+	ac := prof.Achievements
+	s.completed, s.claimed = uint64(ac.CompletedMask), uint64(ac.ClaimedMask)
+	copy(s.progress[:], ac.Progress[:])
+	raw, ok := protocol.ExtGet(prof.Ext, protocol.ExtTagAchievements)
+	if !ok {
+		return s
+	}
+	ext, err := protocol.DecodeAchievementExt(raw)
+	if err != nil {
+		return s
+	}
+	const all = uint64(1)<<progression.AchievementCount - 1
+	s.completed, s.claimed = ext.Completed&all, ext.Claimed&all
+	for idx, v := range ext.Progress {
+		if int(idx) >= protocol.MaxAchievements && int(idx) < progression.AchievementCount {
+			s.progress[idx] = v
+		}
+	}
+	return s
+}
+
+func (a *clientApp) achStatus() achStatus { return achStatusOf(a.profileSig.Get()) }
+
 func (a *clientApp) activeTitleDef() (progression.TitleDef, bool) {
 	ac := a.activeAchView()
 	if ac == nil || ac.ActiveTitle == 0 {
@@ -32,8 +71,7 @@ func (a *clientApp) unclaimedAchievementCount() int {
 	if ac == nil {
 		return 0
 	}
-	ready := ac.CompletedMask &^ ac.ClaimedMask
-	cnt := bits.OnesCount32(ready)
+	cnt := a.achStatus().ready()
 	for b := range 4 {
 		if ac.BiomePct[b] >= 50 && ac.ExploreClaimedMask&(1<<uint(b)) == 0 {
 			cnt++
@@ -84,13 +122,19 @@ func achCategoryColor(cat string) (bg, fg core.Color) {
 		return core.RGB(0xd1fae5), core.RGB(0x065f46)
 	case progression.AchCatCollection:
 		return core.RGB(0xf3e8ff), core.RGB(0x6b21a8)
+	case progression.AchCatDungeon:
+		return core.RGB(0xede9fe), core.RGB(0x5b21b6)
+	case progression.AchCatPvP:
+		return core.RGB(0xffe4e6), core.RGB(0x9f1239)
+	case progression.AchCatSocial:
+		return core.RGB(0xfce7f3), core.RGB(0x9d174d)
 	default:
 		return aeCreamPillBg, aeNavy
 	}
 }
 
 func (a *clientApp) achievementModal() core.Node {
-	achCategories := []string{"全部", progression.AchCatGrowth, progression.AchCatCombat, progression.AchCatExplore, progression.AchCatProfession, progression.AchCatCompanion, progression.AchCatCollection}
+	achCategories := []string{"全部", progression.AchCatGrowth, progression.AchCatCombat, progression.AchCatExplore, progression.AchCatDungeon, progression.AchCatPvP, progression.AchCatProfession, progression.AchCatSocial, progression.AchCatCompanion, progression.AchCatCollection}
 
 	// ── Tab 0: Achievements Overview & Rewards ─────────────────────────────────
 	summaryBanner := core.View{
@@ -133,11 +177,11 @@ func (a *clientApp) achievementModal() core.Node {
 								ContentFunc: func() string {
 									ac := a.activeAchView()
 									if ac == nil {
-										return "成就点数 0 · 已达成 0/24"
+										return fmt.Sprintf("成就点数 0 · 已达成 0/%d", progression.AchievementCount)
 									}
-									done := bits.OnesCount32(ac.CompletedMask)
+									done := bits.OnesCount64(a.achStatus().completed)
 									_, next := progression.AchievementRank(int(ac.TotalPoints))
-									return fmt.Sprintf("成就点数 %d / %d · 已达成 %d/%d", ac.TotalPoints, next, done, protocol.MaxAchievements)
+									return fmt.Sprintf("成就点数 %d / %d · 已达成 %d/%d", ac.TotalPoints, next, done, progression.AchievementCount)
 								},
 								Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
 							},
@@ -166,11 +210,7 @@ func (a *clientApp) achievementModal() core.Node {
 				TestID:  "ach-claim-all",
 				OnPress: func(core.PressEvent) { a.sendAchCmd(protocol.AchActClaimAll) },
 				StyleFunc: func() core.Style {
-					ac := a.activeAchView()
-					ready := 0
-					if ac != nil {
-						ready = bits.OnesCount32(ac.CompletedMask &^ ac.ClaimedMask)
-					}
+					ready := a.achStatus().ready()
 					bg := aeCreamPillBg
 					if ready > 0 {
 						bg = aeGold
@@ -186,20 +226,15 @@ func (a *clientApp) achievementModal() core.Node {
 				Children: []core.Node{
 					core.Text{
 						ContentFunc: func() string {
-							ac := a.activeAchView()
-							ready := 0
-							if ac != nil {
-								ready = bits.OnesCount32(ac.CompletedMask &^ ac.ClaimedMask)
-							}
+							ready := a.achStatus().ready()
 							if ready > 0 {
 								return fmt.Sprintf("一键领取 (%d)", ready)
 							}
 							return "全部已领"
 						},
 						StyleFunc: func() core.Style {
-							ac := a.activeAchView()
 							col := aeTextSubOnCr
-							if ac != nil && (ac.CompletedMask&^ac.ClaimedMask) != 0 {
+							if a.achStatus().ready() > 0 {
 								col = aeGoldBtnText
 							}
 							return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
@@ -252,12 +287,7 @@ func (a *clientApp) achievementModal() core.Node {
 	for i := range progression.AchievementCatalog {
 		def := progression.AchievementCatalog[i]
 		catBg, catFg := achCategoryColor(def.Category)
-		rewardStr := fmt.Sprintf("+%dG · +%d星辉", def.RewardGold, def.RewardShards)
-		if def.UnlockTitleID > 0 {
-			if td, ok := progression.TitleByID(def.UnlockTitleID); ok {
-				rewardStr += fmt.Sprintf(" · 称号「%s」", td.Name)
-			}
-		}
+		rewardStr := progression.AchievementRewardText(def)
 		achCards = append(achCards, core.Show{
 			When: func() bool {
 				fi := a.achCatFilter.Get()
@@ -270,9 +300,8 @@ func (a *clientApp) achievementModal() core.Node {
 				return core.View{
 					TestID: fmt.Sprintf("ach-card-%d", def.Idx),
 					StyleFunc: func() core.Style {
-						ac := a.activeAchView()
-						done := ac != nil && ac.CompletedMask&(1<<def.Idx) != 0
-						claimed := ac != nil && ac.ClaimedMask&(1<<def.Idx) != 0
+						st := a.achStatus()
+						done, claimed := st.done(def.Idx), st.claimedAt(def.Idx)
 						bdr := aeCreamBorder
 						bg := aeCreamCard
 						bw := core.Points(1)
@@ -324,11 +353,7 @@ func (a *clientApp) achievementModal() core.Node {
 									Children: []core.Node{
 										core.View{
 											StyleFunc: func() core.Style {
-												ac := a.activeAchView()
-												var cur uint32
-												if ac != nil {
-													cur = ac.Progress[def.Idx]
-												}
+												cur := a.achStatus().progress[def.Idx]
 												pct := float32(0)
 												if def.Target > 0 {
 													pct = min(float32(100), float32(cur)/float32(def.Target)*100)
@@ -343,12 +368,9 @@ func (a *clientApp) achievementModal() core.Node {
 									},
 								},
 								core.Text{
+									TestID: fmt.Sprintf("ach-progress-%d", def.Idx),
 									ContentFunc: func() string {
-										ac := a.activeAchView()
-										var cur uint32
-										if ac != nil {
-											cur = ac.Progress[def.Idx]
-										}
+										cur := a.achStatus().progress[def.Idx]
 										if cur > def.Target {
 											cur = def.Target
 										}
@@ -369,9 +391,8 @@ func (a *clientApp) achievementModal() core.Node {
 									TestID:  fmt.Sprintf("ach-claim-%d", def.Idx),
 									OnPress: func(core.PressEvent) { a.sendAchCmd(protocol.AchActClaimBase + def.Idx) },
 									StyleFunc: func() core.Style {
-										ac := a.activeAchView()
-										done := ac != nil && ac.CompletedMask&(1<<def.Idx) != 0
-										claimed := ac != nil && ac.ClaimedMask&(1<<def.Idx) != 0
+										st := a.achStatus()
+										done, claimed := st.done(def.Idx), st.claimedAt(def.Idx)
 										bg := aeCreamAlt
 										if done && !claimed {
 											bg = aeGold
@@ -383,9 +404,8 @@ func (a *clientApp) achievementModal() core.Node {
 									Children: []core.Node{
 										core.Text{
 											ContentFunc: func() string {
-												ac := a.activeAchView()
-												done := ac != nil && ac.CompletedMask&(1<<def.Idx) != 0
-												claimed := ac != nil && ac.ClaimedMask&(1<<def.Idx) != 0
+												st := a.achStatus()
+												done, claimed := st.done(def.Idx), st.claimedAt(def.Idx)
 												if claimed {
 													return "已领取"
 												}
@@ -395,9 +415,8 @@ func (a *clientApp) achievementModal() core.Node {
 												return "进行中"
 											},
 											StyleFunc: func() core.Style {
-												ac := a.activeAchView()
-												done := ac != nil && ac.CompletedMask&(1<<def.Idx) != 0
-												claimed := ac != nil && ac.ClaimedMask&(1<<def.Idx) != 0
+												st := a.achStatus()
+												done, claimed := st.done(def.Idx), st.claimedAt(def.Idx)
 												col := aeTextSubOnCr
 												if claimed {
 													col = core.RGB(0x166534)
@@ -1041,8 +1060,8 @@ func (a *clientApp) achievementModal() core.Node {
 				return "成就 · 称号 · 探索 · 统计 · 按 F5 打开或关闭"
 			}
 			rank, _ := progression.AchievementRank(int(ac.TotalPoints))
-			done := bits.OnesCount32(ac.CompletedMask)
-			return fmt.Sprintf("%s · 成就点 %d · 已达成 %d/%d · 按 F5 打开或关闭", rank, ac.TotalPoints, done, protocol.MaxAchievements)
+			done := bits.OnesCount64(a.achStatus().completed)
+			return fmt.Sprintf("%s · 成就点 %d · 已达成 %d/%d · 按 F5 打开或关闭", rank, ac.TotalPoints, done, progression.AchievementCount)
 		},
 		tabs,
 		core.Points(860),

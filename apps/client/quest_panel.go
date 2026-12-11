@@ -939,7 +939,7 @@ func (a *clientApp) questModal() core.Node {
 							core.Text{
 								ContentFunc: func() string {
 									if ac := a.activeAchView(); ac != nil {
-										return fmt.Sprintf("成就总分 %d 点 · 已解锁 %d/24 项成就 · 称号 / 探索 / 统计", ac.TotalPoints, bits.OnesCount32(ac.CompletedMask))
+										return fmt.Sprintf("成就总分 %d 点 · 已解锁 %d/%d 项成就 · 称号 / 探索 / 统计", ac.TotalPoints, bits.OnesCount64(a.achStatus().completed), progression.AchievementCount)
 									}
 									return "点击右侧按钮进入完整成就与称号殿堂"
 								},

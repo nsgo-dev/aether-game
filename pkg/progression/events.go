@@ -1,10 +1,12 @@
 package progression
 
 import (
+	"errors"
 	"fmt"
 	"math/bits"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 )
@@ -217,6 +219,37 @@ type EventState struct {
 	SeasonRating               int    `json:"seasonRating,omitempty"`
 	SeasonPassClaimedMask      uint16 `json:"seasonPassClaimedMask,omitempty"`
 	SeasonChallengeClaimedMask uint8  `json:"seasonChallengeClaimedMask,omitempty"`
+	// FestivalWindow keys the data.Festivals occurrence (window id @ opening date) the festival fields above belong to; empty on saves from before festivals were scheduled.
+	FestivalWindow string `json:"festivalWindow,omitempty"`
+}
+
+// ErrNoFestival is returned by festival claims while no festival window is open on the server clock.
+var ErrNoFestival = errors.New("当前没有进行中的节日活动，节日奖励将在下一期节日开启后发放")
+
+// FestivalWindowAt reports the festival window open at now on the server clock, with its exact start and end.
+func FestivalWindowAt(now time.Time) (w data.FestivalWindow, start, end time.Time, ok bool) {
+	return data.Festivals().Active(now)
+}
+
+// SyncFestivalWindow moves the festival state onto the window open at now and reports whether one is open. Entering a new occurrence switches FestivalID to it and starts a fresh check-in track, quest board and blessing, so whatever the previous window left unclaimed lapses with it. A legacy save with no window key adopts the open window and keeps its progress.
+func (p *Profile) SyncFestivalWindow(now time.Time) bool {
+	p.EnsureEventsInitialized()
+	w, start, _, ok := FestivalWindowAt(now)
+	if !ok {
+		return false
+	}
+	key := w.ID + "@" + start.Format("2006-01-02")
+	if p.Events.FestivalWindow != key {
+		if p.Events.FestivalWindow != "" {
+			p.Events.CheckInDays = 0
+			p.Events.CheckInDate = ""
+			p.Events.FestivalBlessed = false
+			p.Events.FestQuestClaimedMask = 0
+		}
+		p.Events.FestivalWindow = key
+	}
+	p.Events.FestivalID = w.Festival
+	return true
 }
 
 // EnsureEventsInitialized initializes default Season Lv.1 state on new or legacy saves.
@@ -261,6 +294,9 @@ func (p *Profile) AddSeasonXP(amount int) (newLevel uint8, leveled bool) {
 func (p *Profile) ClaimFestivalCheckIn(now time.Time) (FestivalCheckInDay, error) {
 	p.EnsureEventsInitialized()
 	p.EnsureEconomyInitialized()
+	if !p.SyncFestivalWindow(now) {
+		return FestivalCheckInDay{}, ErrNoFestival
+	}
 	today := now.UTC().Format("2006-01-02")
 	if p.Events.CheckInDate == today && p.Events.CheckInDays > 0 {
 		return FestivalCheckInDay{}, fmt.Errorf("今日已完成节日签到，明天再来领取下一日好礼")
@@ -292,19 +328,28 @@ func (p *Profile) ClaimFestivalCheckIn(now time.Time) (FestivalCheckInDay, error
 	return dayDef, nil
 }
 
-// MarkFestivalBlessed records that the player received the Festival Blessing.
-func (p *Profile) MarkFestivalBlessed() {
-	p.EnsureEventsInitialized()
+// MarkFestivalBlessed records that the player received the blessing of the festival open at now; it fails with ErrNoFestival outside every festival window.
+func (p *Profile) MarkFestivalBlessed(now time.Time) error {
+	if !p.SyncFestivalWindow(now) {
+		return ErrNoFestival
+	}
 	p.Events.FestivalBlessed = true
+	return nil
 }
 
-// SwitchFestivalTheme changes the active seasonal celebration theme (0..2).
-func (p *Profile) SwitchFestivalTheme(id uint8) (FestivalDef, error) {
-	p.EnsureEventsInitialized()
+// SwitchFestivalTheme answers a request to celebrate festival id at now. The celebrated festival follows the data/events.yaml schedule, so the request only succeeds for the festival already open; otherwise the error names the festival that is running and when it ends.
+func (p *Profile) SwitchFestivalTheme(now time.Time, id uint8) (FestivalDef, error) {
 	if int(id) >= len(FestivalCatalog) {
 		return FestivalDef{}, fmt.Errorf("无效节日主题")
 	}
-	p.Events.FestivalID = id
+	if !p.SyncFestivalWindow(now) {
+		return FestivalDef{}, ErrNoFestival
+	}
+	if p.Events.FestivalID != id {
+		_, _, end, _ := FestivalWindowAt(now)
+		cur := FestivalCatalog[p.Events.FestivalID]
+		return FestivalDef{}, fmt.Errorf("节日按服务器日程轮换：当前为【%s】，持续至 %s (UTC)", cur.Name, end.Format("01-02"))
+	}
 	return FestivalCatalog[id], nil
 }
 
@@ -333,11 +378,26 @@ func (p *Profile) festivalQuestProgress(idx uint8) uint16 {
 	}
 }
 
-// ClaimFestivalQuest claims the token, Gold, and Season XP reward for Festival Quest idx (0..3).
-func (p *Profile) ClaimFestivalQuest(idx uint8) (FestivalQuestDef, error) {
+// FestivalEventWindow describes the festival schedule at now for the ExtTagEventWindow profile field: the open window, or the next one when none is open.
+func FestivalEventWindow(now time.Time) (protocol.EventWindow, bool) {
+	w, start, end, ok := FestivalWindowAt(now)
+	active := ok
+	if !ok {
+		if w, start, end, ok = data.Festivals().Next(now); !ok {
+			return protocol.EventWindow{}, false
+		}
+	}
+	return protocol.EventWindow{ServerNow: now.Unix(), Start: start.Unix(), End: end.Unix(), Festival: w.Festival, Active: active}, true
+}
+
+// ClaimFestivalQuest claims the token, Gold, and Season XP reward for Festival Quest idx (0..3) of the festival open at now.
+func (p *Profile) ClaimFestivalQuest(now time.Time, idx uint8) (FestivalQuestDef, error) {
 	p.EnsureEventsInitialized()
 	if int(idx) >= len(FestivalQuestCatalog) {
 		return FestivalQuestDef{}, fmt.Errorf("无效节日任务")
+	}
+	if !p.SyncFestivalWindow(now) {
+		return FestivalQuestDef{}, ErrNoFestival
 	}
 	def := FestivalQuestCatalog[idx]
 	bit := uint8(1 << idx)
@@ -356,12 +416,15 @@ func (p *Profile) ClaimFestivalQuest(idx uint8) (FestivalQuestDef, error) {
 	return def, nil
 }
 
-// BuyFestivalShopItem spends Festival Tokens to purchase FestivalShopCatalog[idx].
-func (p *Profile) BuyFestivalShopItem(idx uint8) (FestivalShopItemDef, error) {
+// BuyFestivalShopItem spends Festival Tokens to purchase FestivalShopCatalog[idx]; the festival shop only trades while a festival window is open at now.
+func (p *Profile) BuyFestivalShopItem(now time.Time, idx uint8) (FestivalShopItemDef, error) {
 	p.EnsureEventsInitialized()
 	p.EnsureEconomyInitialized()
 	if int(idx) >= len(FestivalShopCatalog) {
 		return FestivalShopItemDef{}, fmt.Errorf("无效兑换商品")
+	}
+	if !p.SyncFestivalWindow(now) {
+		return FestivalShopItemDef{}, ErrNoFestival
 	}
 	def := FestivalShopCatalog[idx]
 	if p.Events.FestivalTokens < def.CostToken {
@@ -488,7 +551,7 @@ func (p *Profile) seasonChallengeProgress(idx uint8) uint16 {
 		if p.Pets.DuelWins >= 1 {
 			return 2
 		}
-		return uint16(bits.OnesCount32(p.Achievements.CompletedMask))
+		return uint16(bits.OnesCount64(p.Achievements.CompletedMask))
 	default:
 		return 0
 	}
@@ -519,7 +582,7 @@ func (p *Profile) ClaimSeasonChallenge(idx uint8) (SeasonChallengeDef, error) {
 
 // EventSystemView builds the replicated wire view for ProfileUpdate.Events.
 func (p *Profile) EventSystemView(now time.Time) *protocol.EventSystemView {
-	p.EnsureEventsInitialized()
+	p.SyncFestivalWindow(now)
 	today := now.UTC().Format("2006-01-02")
 	v := &protocol.EventSystemView{
 		FestivalID:                 p.Events.FestivalID,

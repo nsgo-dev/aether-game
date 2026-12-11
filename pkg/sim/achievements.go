@@ -35,19 +35,16 @@ func (w *World) handleAchievementAction(p *playerState, arg uint8) {
 	var notice string
 
 	switch {
-	case arg < protocol.MaxAchievements: // AchActClaimBase..+23
+	case int(arg) < progression.AchievementCount: // AchActClaimBase+idx for every catalog index
 		def, err := p.profile.ClaimAchievement(arg)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		extra := ""
-		if def.UnlockTitleID > 0 {
-			if td, ok := progression.TitleByID(def.UnlockTitleID); ok {
-				extra = fmt.Sprintf(" · 解锁称号【%s】", td.Name)
-			}
+		if def.RewardMount > 0 || def.RewardPet > 0 {
+			w.applyProfileStats(p, false)
 		}
-		notice = fmt.Sprintf("领取成就【%s】：+%d 金 · +%d 星辉%s", def.Title, def.RewardGold, def.RewardShards, extra)
+		notice = fmt.Sprintf("领取成就【%s】：%s", def.Title, progression.AchievementRewardText(def))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventAchievement,
 			SourcePeer: uint32(p.peerID),
@@ -73,7 +70,7 @@ func (w *World) handleAchievementAction(p *playerState, arg uint8) {
 			Label:      "成就领奖",
 		})
 
-	case arg >= protocol.AchActEquipTitleBase && arg <= protocol.AchActEquipTitleBase+10:
+	case arg >= protocol.AchActEquipTitleBase && int(arg) <= int(protocol.AchActEquipTitleBase)+len(progression.TitleCatalog):
 		titleID := arg - protocol.AchActEquipTitleBase
 		msg, err := p.profile.EquipTitle(titleID)
 		if err != nil {

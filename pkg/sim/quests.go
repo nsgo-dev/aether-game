@@ -288,12 +288,18 @@ func (w *World) stepQuestLocations(p *playerState) {
 
 // questsStoryExt builds the quests-and-story extension fields (ExtRangeQuestsStory) of p's ProfileUpdate.
 func (w *World) questsStoryExt(p *playerState) []protocol.ExtField {
-	if p == nil || p.profile == nil || w.bundle == nil || w.bundle.Quests == nil {
+	if p == nil || p.profile == nil {
 		return nil
 	}
 	var ext []protocol.ExtField
-	if payload := questProgressExt(p.profile, w.bundle.Quests.Quests); payload != nil {
-		ext = protocol.ExtSet(ext, protocol.ExtTagQuestProgress, payload)
+	if w.bundle != nil && w.bundle.Quests != nil {
+		if payload := questProgressExt(p.profile, w.bundle.Quests.Quests); payload != nil {
+			ext = protocol.ExtSet(ext, protocol.ExtTagQuestProgress, payload)
+		}
+	}
+	ext = protocol.ExtSet(ext, protocol.ExtTagAchievements, p.profile.AchievementExtPayload())
+	if win, ok := progression.FestivalEventWindow(w.now()); ok {
+		ext = protocol.ExtSet(ext, protocol.ExtTagEventWindow, protocol.AppendEventWindow(nil, win))
 	}
 	return ext
 }

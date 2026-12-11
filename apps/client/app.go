@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -2208,7 +2209,35 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 			return false
 		}
 	}
+	// Achievement and event progress and the extension fields (quests past the fixed list, the full achievement catalog, the festival window) change without touching anything compared above.
+	if !viewPtrEqual(a.Achievements, b.Achievements) || !viewPtrEqual(a.Events, b.Events) || !extFieldsEqual(a.Ext, b.Ext) {
+		return false
+	}
 	return socialViewsEqual(a.Social, b.Social)
+}
+
+func viewPtrEqual[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func extFieldsEqual(a, b []protocol.ExtField) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		da, db := a[i].Data, b[i].Data
+		// The festival window leads with the server time the update was built at; two updates that differ only there show the same thing.
+		if a[i].Tag == protocol.ExtTagEventWindow && len(da) > 8 && len(db) > 8 {
+			da, db = da[8:], db[8:]
+		}
+		if a[i].Tag != b[i].Tag || !bytes.Equal(da, db) {
+			return false
+		}
+	}
+	return true
 }
 
 // socialViewsEqual reports whether two SocialViews show the same prompts and lists, so a pending party invite or duel challenge alone still refreshes the profile signal.

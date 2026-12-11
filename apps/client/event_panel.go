@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
@@ -22,6 +24,37 @@ func (a *clientApp) sendEventCmd(arg uint8) {
 		return
 	}
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEventAction, Arg: arg})
+}
+
+// festivalCountdownText renders the server's festival window (ExtTagEventWindow) as the time left in the open festival or until the next one; it is empty when the server sent no window.
+func festivalCountdownText(prof *protocol.ProfileUpdate) string {
+	if prof == nil {
+		return ""
+	}
+	raw, ok := protocol.ExtGet(prof.Ext, protocol.ExtTagEventWindow)
+	if !ok {
+		return ""
+	}
+	win, err := protocol.DecodeEventWindow(raw)
+	if err != nil {
+		return ""
+	}
+	span := func(sec int64) string {
+		sec = max(sec, 0)
+		if sec >= 86400 {
+			return tr("festival.days", sec/86400, sec%86400/3600)
+		}
+		return tr("festival.hours", sec/3600, sec%3600/60)
+	}
+	date := func(unix int64) string { return time.Unix(unix, 0).UTC().Format("01-02") }
+	if win.Active {
+		return tr("festival.ends", date(win.End), span(win.End-win.ServerNow))
+	}
+	name := ""
+	if int(win.Festival) < len(progression.FestivalCatalog) {
+		name = progression.FestivalCatalog[win.Festival].Name
+	}
+	return tr("festival.next", name, date(win.Start), span(win.Start-win.ServerNow))
 }
 
 func (a *clientApp) readyEventRewardCount() int {
@@ -181,13 +214,18 @@ func (a *clientApp) eventModal() core.Node {
 		},
 	}
 
-	// Festival theme switcher + 7-day check-in strip
-	themeBtns := make([]core.Node, len(progression.FestivalCatalog))
-	for i := range progression.FestivalCatalog {
-		fDef := progression.FestivalCatalog[i]
-		themeBtns[i] = base.Button{
-			TestID:  fmt.Sprintf("event-theme-%d", fDef.ID),
-			OnPress: func(core.PressEvent) { a.sendEventCmd(protocol.EventActSwitchFestivalBase + fDef.ID) },
+	// Festival schedule (from data/events.yaml, highlighted by the server's window) + 7-day check-in strip
+	schedule := data.Festivals().Windows
+	themeBtns := make([]core.Node, 0, len(schedule)+1)
+	themeBtns = append(themeBtns, core.Text{
+		TestID:      "event-fest-window",
+		ContentFunc: func() string { return festivalCountdownText(a.profileSig.Get()) },
+		Style:       core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
+	})
+	for _, win := range schedule {
+		fDef := progression.FestivalCatalog[win.Festival]
+		themeBtns = append(themeBtns, core.View{
+			TestID: "event-theme-" + win.ID,
 			StyleFunc: func() core.Style {
 				active := false
 				if ev := a.activeEventView(); ev != nil && ev.FestivalID == fDef.ID {
@@ -203,7 +241,7 @@ func (a *clientApp) eventModal() core.Node {
 			},
 			Children: []core.Node{
 				core.Text{
-					Content: fDef.Name,
+					Content: fDef.Name + " " + tr("festival.range", win.Start, win.End),
 					StyleFunc: func() core.Style {
 						col := aeNavy
 						if ev := a.activeEventView(); ev != nil && ev.FestivalID == fDef.ID {
@@ -213,7 +251,7 @@ func (a *clientApp) eventModal() core.Node {
 					},
 				},
 			},
-		}
+		})
 	}
 
 	checkInRow := make([]core.Node, 7)
@@ -418,12 +456,10 @@ func (a *clientApp) eventModal() core.Node {
 		Children: []core.Node{
 			festivalBanner,
 			core.View{
-				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-				Children: []core.Node{
-					core.Text{Content: "7 日庆典签到（Day 1 即领 300 星辉结晶）", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
-					core.View{Style: core.Style{Direction: core.Row, Gap: 5}, Children: themeBtns},
-				},
+				Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: 5},
+				Children: themeBtns,
 			},
+			core.Text{Content: "7 日庆典签到（Day 1 即领 300 星辉结晶）", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 			core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: checkInRow},
 			core.Text{Content: "节日限定任务", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 			core.View{Style: core.Style{Direction: core.Row, Gap: 8}, Children: []core.Node{festQuestCards[0], festQuestCards[1]}},

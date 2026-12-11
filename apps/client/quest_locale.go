@@ -14,6 +14,11 @@ func init() {
 		"npcquest.close":    "收起",
 		"npcquest.giver":    "发布：%s",
 		"npcquest.turninat": "交付：%s",
+		"festival.ends":     "本期至 %s (UTC) · 剩余 %s",
+		"festival.next":     "下一期【%s】%s (UTC) 开启 · 还有 %s",
+		"festival.days":     "%d 天 %d 小时",
+		"festival.hours":    "%d 小时 %d 分",
+		"festival.range":    "%s – %s",
 	})
 	RegisterLocaleStrings(localeEn, map[string]string{
 		"questlog.region":   "%s · Lv.%d",
@@ -27,6 +32,11 @@ func init() {
 		"npcquest.close":    "Hide",
 		"npcquest.giver":    "From: %s",
 		"npcquest.turninat": "Turn in: %s",
+		"festival.ends":     "Runs until %s (UTC) · %s left",
+		"festival.next":     "Next: %s opens %s (UTC) · in %s",
+		"festival.days":     "%dd %dh",
+		"festival.hours":    "%dh %dm",
+		"festival.range":    "%s – %s",
 	})
 	registerLocaleNamespace(localeEn, "questtitle", enQuestTitles)
 }
