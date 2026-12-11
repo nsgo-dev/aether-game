@@ -224,6 +224,7 @@ type World struct {
 	lootDrops   []worldLootDrop
 	nextDropID  uint32
 	players     map[netplay.PeerID]*playerState
+	leaderPeer  netplay.PeerID
 	nextEventID uint32
 	events      []timedEvent
 	worldEvent     worldEventRuntimeState
@@ -492,8 +493,37 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gende
 		return err
 	}
 	w.players[peer] = p
+	if !isBot && w.leaderPeer == 0 {
+		w.leaderPeer = peer
+	}
 	w.peersDirty = true
 	return nil
+}
+
+// LeaderPeer returns the PeerID of the current room leader (first seated human peer).
+func (w *World) LeaderPeer() netplay.PeerID { return w.leaderPeer }
+
+func (w *World) isRoomLeader(p *playerState) bool {
+	if p == nil || p.isBot {
+		return false
+	}
+	if w.leaderPeer == 0 || p.peerID == w.leaderPeer {
+		return true
+	}
+	humanCount := 0
+	for _, pl := range w.players {
+		if pl != nil && !pl.isBot {
+			humanCount++
+		}
+	}
+	return humanCount <= 1
+}
+
+func (w *World) inTownSafeZone(p *playerState) bool {
+	if p == nil || w.zone != protocol.ZoneHub {
+		return false
+	}
+	return p.x*p.x+p.z*p.z < float32(world.TownSafeRadius*world.TownSafeRadius)
 }
 
 // LastSaveError returns the most recent profile persistence error recorded by this World.
@@ -506,6 +536,15 @@ func (w *World) SaveErrorCount() int { return w.saveErrCount }
 func (w *World) RemovePlayer(peer netplay.PeerID) {
 	delete(w.players, peer)
 	w.peersDirty = true
+	if w.leaderPeer == peer {
+		w.leaderPeer = 0
+		for _, id := range w.sortedPeerIDs() {
+			if pl := w.players[id]; pl != nil && !pl.isBot {
+				w.leaderPeer = id
+				break
+			}
+		}
+	}
 	if w.boss.targetPeer == peer {
 		w.boss.targetPeer = 0
 	}
@@ -539,10 +578,14 @@ func (w *World) Step() {
 	dt := float32(1.0 / float64(w.tickRate))
 	peerIDs := w.sortedPeerIDs()
 
-	// Check for explicit restart request from any human player.
+	// Check for explicit restart request (room leader only when multiple humans are present).
 	for _, p := range w.humanPlayers {
 		if p.hasInput && p.pendingInput.Flags&protocol.InputFlagRestart != 0 {
 			p.pendingInput.Flags &^= protocol.InputFlagRestart
+			if !w.isRoomLeader(p) {
+				w.markProfileDirty(p.peerID, "仅队长可重置副本战斗")
+				continue
+			}
 			_ = w.resetEncounter()
 			return
 		}
@@ -1144,14 +1187,14 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 
 	case data.SkillAoE, data.SkillBurst:
 		// Support self-centered (Vanguard/Cleric) and target-centered (Arcanist) AoE/Burst.
-		targetSheet = p.sheet
-		targetPeer = p.peerID
+		// Keep targetSheet nil so ability.Caster only applies `to: self` buffs and never
+		// deals `to: target` AoE damage to the caster; resolveAoEOrBurst applies all AoE hits.
+		targetSheet = nil
+		targetPeer = 0
 		tx, tz = p.x, p.z
 		if w.zone == protocol.ZoneDungeon && w.boss.sheet.Value("health") > 0 {
 			dist := math.Hypot(float64(w.boss.x-p.x), float64(w.boss.z-p.z))
 			if sk.Range <= 0 || dist <= sk.Range {
-				targetSheet = w.boss.sheet
-				targetPeer = 0
 				tx, tz = w.boss.x, w.boss.z
 				p.yaw = float32(math.Atan2(float64(w.boss.x-p.x), float64(w.boss.z-p.z)))
 			}
@@ -1160,14 +1203,17 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 			if rng <= 0 {
 				rng = sk.AoERadius
 			}
-			if mob := w.nearestAliveWildMob(p.x, p.z, rng); mob != nil {
-				p.targetID = mob.entityID
-				targetSheet = mob.sheet
-				targetPeer = 0
-				tx, tz = mob.x, mob.z
-				p.yaw = float32(math.Atan2(float64(mob.x-p.x), float64(mob.z-p.z)))
+			if !w.inTownSafeZone(p) {
+				if mob := w.nearestAliveWildMob(p.x, p.z, rng); mob != nil {
+					p.targetID = mob.entityID
+					tx, tz = mob.x, mob.z
+					p.yaw = float32(math.Atan2(float64(mob.x-p.x), float64(mob.z-p.z)))
+				} else if p.classDef.Role == "dps" {
+					// Arcanist AoE/Burst can still detonate directly in front of the hero for open-world feel.
+					tx = p.x + float32(math.Sin(float64(p.yaw)))*6.0
+					tz = p.z + float32(math.Cos(float64(p.yaw)))*6.0
+				}
 			} else if p.classDef.Role == "dps" {
-				// Arcanist AoE/Burst can still detonate directly in front of the hero for open-world feel.
 				tx = p.x + float32(math.Sin(float64(p.yaw)))*6.0
 				tz = p.z + float32(math.Cos(float64(p.yaw)))*6.0
 			}
@@ -1200,6 +1246,10 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 
 	default: // SkillDamage, SkillTaunt, SkillInterrupt
 		if w.zone == protocol.ZoneHub {
+			if w.inTownSafeZone(p) {
+				w.emitCastFail(p, "安全区内无法攻击野外魔物")
+				return
+			}
 			mob := w.findAliveWildMob(p.targetID)
 			if mob == nil || (sk.Range > 0 && math.Hypot(float64(mob.x-p.x), float64(mob.z-p.z)) > sk.Range) {
 				rng := sk.Range
@@ -1646,20 +1696,22 @@ func (w *World) resolveAoEOrBurst(p *playerState, sk data.SkillSlotDef, rankMult
 	}
 	var targets []hitTarget
 	if w.zone == protocol.ZoneHub {
-		for _, m := range w.wildMobs {
-			if m.respawnTicks > 0 || m.sheet.Value("health") <= 0 {
-				continue
-			}
-			if math.Hypot(float64(m.x-cx), float64(m.z-cz)) <= rad {
-				targets = append(targets, hitTarget{
-					entityID:  m.entityID,
-					x:         m.x,
-					z:         m.z,
-					sheet:     m.sheet,
-					elem:      &m.element,
-					elemTicks: &m.elementTicks,
-					wildMob:   m,
-				})
+		if !w.inTownSafeZone(p) {
+			for _, m := range w.wildMobs {
+				if m.respawnTicks > 0 || m.sheet.Value("health") <= 0 {
+					continue
+				}
+				if math.Hypot(float64(m.x-cx), float64(m.z-cz)) <= rad {
+					targets = append(targets, hitTarget{
+						entityID:  m.entityID,
+						x:         m.x,
+						z:         m.z,
+						sheet:     m.sheet,
+						elem:      &m.element,
+						elemTicks: &m.elementTicks,
+						wildMob:   m,
+					})
+				}
 			}
 		}
 	} else {

@@ -130,6 +130,7 @@ func (a *clientApp) connect(startInHub bool) {
 	}
 
 	a.lobbyError.Set("")
+	a.connLostBanner = ""
 	a.hasSnap = false
 	a.seenEventID = 0
 	a.lastKnownLevel = 0

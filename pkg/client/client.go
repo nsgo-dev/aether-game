@@ -46,6 +46,9 @@ type Session struct {
 	chatVer     uint64
 	rooms       []protocol.RoomSummary
 	seq         uint32
+	lastRecv    time.Time
+	lastErr     error
+	sendErrs    int
 }
 
 // NewSession binds a client session to tr targeting serverPeer.
@@ -71,6 +74,10 @@ func (s *Session) Poll() {
 		if len(pkt.Payload) == 0 {
 			continue
 		}
+		s.mu.Lock()
+		s.lastRecv = now
+		s.lastErr = nil
+		s.mu.Unlock()
 		switch pkt.Payload[0] {
 		case protocol.MsgWelcome:
 			if w, err := protocol.DecodeWelcome(pkt.Payload); err == nil {
@@ -149,7 +156,9 @@ func (s *Session) Step(in protocol.Input) error {
 			AuthToken:  s.opts.AuthToken,
 		})
 		s.mu.Unlock()
-		return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, joinPayload)
+		err := s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, joinPayload)
+		s.recordSendErr(err)
+		return err
 	}
 	if !s.hasWelcome {
 		s.mu.Unlock()
@@ -160,7 +169,33 @@ func (s *Session) Step(in protocol.Input) error {
 	s.mu.Unlock()
 
 	payload := protocol.EncodeInput(in)
-	return s.tr.Send(s.serverPeer, netplay.ChannelUnreliable, payload)
+	err := s.tr.Send(s.serverPeer, netplay.ChannelUnreliable, payload)
+	s.recordSendErr(err)
+	return err
+}
+
+func (s *Session) recordSendErr(err error) {
+	if err == nil {
+		return
+	}
+	s.mu.Lock()
+	s.lastErr = err
+	s.sendErrs++
+	s.mu.Unlock()
+}
+
+// LastRecvTime reports the timestamp of the most recent inbound packet received from the server.
+func (s *Session) LastRecvTime() time.Time {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastRecv
+}
+
+// LastError returns the most recent transport Send error observed by this Session.
+func (s *Session) LastError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastErr
 }
 
 // Welcome returns the server's Welcome parameters once joined.
@@ -214,7 +249,9 @@ func (s *Session) SendCommand(cmd protocol.Command) error {
 	if !ready {
 		return nil
 	}
-	return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeCommand(cmd))
+	err := s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeCommand(cmd))
+	s.recordSendErr(err)
+	return err
 }
 
 // SendChat sends a room-scoped party chat message or slash command (e.g. "/roll").

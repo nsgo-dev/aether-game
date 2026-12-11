@@ -42,6 +42,7 @@ func main() {
 	authSecret := flag.String("auth-secret", "", "HMAC-SHA256 secret requiring signed MsgJoin session tokens (recommended for public servers)")
 	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix")
 	roomSize := flag.Int("room-size", 5, "maximum players per dungeon room")
+	maxRooms := flag.Int("max-rooms", 64, "maximum concurrent active rooms (DoS protection)")
 	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI party companions")
 	startHub := flag.Bool("hub", false, "start dungeon rooms in the safe Sanctuary Hub plaza")
@@ -78,6 +79,7 @@ func main() {
 		tokenPrefix: *tokenPrefix,
 		serverCfg: server.Config{
 			RoomCapacity: *roomSize,
+			MaxRooms:     *maxRooms,
 			TickRate:     *rate,
 			FillBots:     *fillBots,
 			StartInHub:   *startHub,

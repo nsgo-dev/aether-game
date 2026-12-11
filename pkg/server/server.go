@@ -20,6 +20,7 @@ import (
 // Config configures an authoritative Server instance.
 type Config struct {
 	RoomCapacity  int
+	MaxRooms      int
 	TickRate      int
 	FillBots      bool
 	StartInHub    bool
@@ -82,6 +83,9 @@ type Server struct {
 func New(transport gameserver.Transport, cfg Config) *Server {
 	if cfg.RoomCapacity <= 0 {
 		cfg.RoomCapacity = 5
+	}
+	if cfg.MaxRooms <= 0 {
+		cfg.MaxRooms = 64
 	}
 	if cfg.TickRate <= 0 {
 		cfg.TickRate = sim.DefaultTickRate
@@ -363,6 +367,9 @@ func (s *Server) joinTaggedLocked(tag string, peer netplay.PeerID) (*gameserver.
 		}
 		delete(s.tagged, tag)
 	}
+	if s.cfg.MaxRooms > 0 && len(s.Rooms.List()) >= s.cfg.MaxRooms {
+		return nil, fmt.Errorf("server room limit reached (%d)", s.cfg.MaxRooms)
+	}
 	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
 	if err != nil {
 		return nil, err
@@ -389,6 +396,9 @@ func (s *Server) joinQuickLocked(peer netplay.PeerID) (*gameserver.Room, error) 
 		if err == nil {
 			return join.Room, nil
 		}
+	}
+	if s.cfg.MaxRooms > 0 && len(s.Rooms.List()) >= s.cfg.MaxRooms {
+		return nil, fmt.Errorf("server room limit reached (%d)", s.cfg.MaxRooms)
 	}
 	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
 	if err != nil {

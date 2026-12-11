@@ -364,8 +364,11 @@ type clientApp struct {
 	achPulls      int
 	achDonated    bool
 	achNotified   map[string]bool
-	prevVictory   bool
-	pendingRestart bool
+	prevVictory       bool
+	pendingRestart    bool
+	lastReconnectAt   time.Time
+	reconnectAttempts int
+	connLostBanner    string
 
 	mapZoom      *core.Signal[float32]
 	mapPanX      *core.Signal[float32]
@@ -1095,7 +1098,7 @@ func (a *clientApp) step() {
 			a.actions.Reset()
 			a.focusWorldRoot()
 		}
-		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
+		a.stepSession(protocol.Input{Yaw: a.camYaw, TargetID: 0, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
 		return
 	}
@@ -1117,7 +1120,7 @@ func (a *clientApp) step() {
 		a.closeAllModals()
 		a.actions.Reset()
 		a.chatOpen.Set(true)
-		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
+		a.stepSession(protocol.Input{Yaw: a.camYaw, TargetID: 0, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
 		return
 	}
@@ -1331,7 +1334,7 @@ func (a *clientApp) step() {
 		a.teleportOpen.Set(open)
 	}
 	if a.actions.JustPressed("auto_equip") {
-		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
+		a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip}))
 	}
 	if a.actions.JustPressed("toggle_zone") {
 		a.toggleHubDungeon()
@@ -1340,20 +1343,72 @@ func (a *clientApp) step() {
 		a.cycleNextWing()
 	}
 	if a.actions.JustPressed("craft") {
-		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdCraft, Arg: 255})
+		a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdCraft, Arg: 255}))
 	}
 
-	_ = a.session.Step(protocol.Input{
+	a.stepSession(protocol.Input{
 		MoveX:      worldX,
 		MoveZ:      worldZ,
 		Yaw:        a.camYaw,
-		TargetID:   sim.BossEntityID,
+		TargetID:   0,
 		AllyTarget: uint32(a.allyTarget),
 		CastSlot:   castSlot,
 		Flags:      flags,
 	})
 
 	a.finishStep()
+}
+
+func (a *clientApp) handleSendErr(err error) {
+	if err == nil {
+		return
+	}
+	a.connLostBanner = fmt.Sprintf("网络发送失败：%v", err)
+}
+
+func (a *clientApp) stepSession(in protocol.Input) {
+	if a.session == nil {
+		return
+	}
+	err := a.session.Step(in)
+	if err == nil {
+		err = a.session.LastError()
+	}
+	now := time.Now()
+	isRemote := a.mode != "" && a.mode != "local-server" && a.mode != "custom"
+	stale := false
+	if isRemote && a.hasSnap {
+		if last := a.session.LastRecvTime(); !last.IsZero() && now.Sub(last) > 8*time.Second {
+			stale = true
+		}
+	}
+	if err == nil && !stale {
+		a.reconnectAttempts = 0
+		a.connLostBanner = ""
+		return
+	}
+	if !isRemote {
+		if err != nil {
+			a.connLostBanner = fmt.Sprintf("本地会话异常：%v", err)
+		}
+		return
+	}
+	if a.reconnectAttempts >= 5 {
+		a.disconnect()
+		a.lobbyError.Set("与服务器断开连接（重连 5 次失败），请检查网络后重新登录")
+		a.inLobby.Set(true)
+		return
+	}
+	a.connLostBanner = fmt.Sprintf("与服务器断开连接，正在尝试第 %d/5 次重连...", a.reconnectAttempts+1)
+	if a.lastReconnectAt.IsZero() || now.Sub(a.lastReconnectAt) >= 3*time.Second {
+		a.lastReconnectAt = now
+		a.reconnectAttempts++
+		startHub := true
+		if vm := a.hud.Get(); vm != nil {
+			startHub = vm.zone == protocol.ZoneHub
+		}
+		a.connect(startHub)
+	}
 }
 
 func (a *clientApp) localHeroPos() (float32, float32, float32, bool) {
@@ -2757,6 +2812,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal)
 	case protocol.EncounterWipe:
 		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 R 重新挑战", snap.EncounterSec)
+	}
+	if a.connLostBanner != "" {
+		vm.bannerLine = a.connLostBanner
 	}
 	if !a.phaseBannerUntil.IsZero() && time.Now().Before(a.phaseBannerUntil) {
 		vm.phaseBanner = a.phaseBannerText

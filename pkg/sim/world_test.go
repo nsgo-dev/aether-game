@@ -525,3 +525,104 @@ func TestPersistenceSafetyNeverOverwritesOnLoadOrRestoreFailure(t *testing.T) {
 		t.Fatalf("expected save error recorded, count=%d err=%v", w3.SaveErrorCount(), w3.LastSaveError())
 	}
 }
+
+func TestRoomLeaderPermissionsAoENoSelfDamageSafeZoneAndTabPersistence(t *testing.T) {
+	// 1. Room leader permissions & leadership transfer
+	w, err := sim.NewWorld(95, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	leader := netplay.PeerID(1)
+	member := netplay.PeerID(2)
+	if err := w.AddPlayer(leader, "队长", 2); err != nil {
+		t.Fatalf("AddPlayer leader: %v", err)
+	}
+	if err := w.AddPlayer(member, "队员", 2); err != nil {
+		t.Fatalf("AddPlayer member: %v", err)
+	}
+	if w.LeaderPeer() != leader {
+		t.Fatalf("LeaderPeer = %d, want %d", w.LeaderPeer(), leader)
+	}
+
+	// Non-leader cannot enter dungeon or switch difficulty.
+	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: 2})
+	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 1})
+	if w.Zone() != protocol.ZoneHub || w.Snapshot().Difficulty != 0 {
+		t.Fatalf("non-leader must not change room zone/difficulty: zone=%d diff=%d", w.Zone(), w.Snapshot().Difficulty)
+	}
+
+	// Leader enters dungeon and damages boss; non-leader pressing R must NOT reset boss HP!
+	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if w.Zone() != protocol.ZoneDungeon {
+		t.Fatalf("leader should enter dungeon, zone=%d", w.Zone())
+	}
+	bossMax := w.Snapshot().Boss.HP
+	for range 30 {
+		w.ApplyInput(leader, protocol.Input{CastSlot: 1})
+		w.Step()
+	}
+	damagedHP := w.Snapshot().Boss.HP
+	if damagedHP >= bossMax {
+		t.Fatalf("expected boss damaged before restart test: hp=%d/%d", damagedHP, bossMax)
+	}
+	w.ApplyInput(member, protocol.Input{Flags: protocol.InputFlagRestart})
+	w.Step()
+	if w.Snapshot().Boss.HP > damagedHP {
+		t.Fatalf("non-leader InputFlagRestart must NOT reset encounter: hp=%d > %d", w.Snapshot().Boss.HP, damagedHP)
+	}
+	// Non-leader cannot return room to hub either.
+	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdReturnHub})
+	if w.Zone() != protocol.ZoneDungeon {
+		t.Fatal("non-leader must not pull room back to Hub")
+	}
+	// When leader disconnects, member becomes leader and can return to hub.
+	w.RemovePlayer(leader)
+	if w.LeaderPeer() != member {
+		t.Fatalf("expected leadership transfer to %d, got %d", member, w.LeaderPeer())
+	}
+	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdReturnHub})
+	if w.Zone() != protocol.ZoneHub {
+		t.Fatal("promoted leader should be able to return to hub")
+	}
+
+	// 2. AoE must NEVER deal self-damage to caster, and safe-zone casts must NOT damage wild mobs.
+	w2, _ := sim.NewWorld(96, sim.DefaultTickRate)
+	w2.SetStartInHub(true)
+	hero := netplay.PeerID(10)
+	_ = w2.AddPlayer(hero, "奥术师", 2)
+	hpBefore := w2.Snapshot().Players[0].HP
+	w2.ApplyInput(hero, protocol.Input{CastSlot: 5}) // Storm Nova AoE with no target in range
+	for range 10 {
+		w2.Step()
+	}
+	if hpAfter := w2.Snapshot().Players[0].HP; hpAfter < hpBefore {
+		t.Fatalf("AoE skill dealt self-damage to caster: %d -> %d", hpBefore, hpAfter)
+	}
+	// In TownSafeZone (0,0), normal/AoE casts cannot damage wild mobs.
+	snap2 := w2.Snapshot()
+	for _, add := range snap2.Adds {
+		if add.HP < add.MaxHP {
+			t.Fatalf("safe-zone AoE must not damage wild mob %s (%d/%d)", add.Name, add.HP, add.MaxHP)
+		}
+	}
+
+	// 3. Tab target persists when subsequent frames send TargetID == 0.
+	w3, _ := sim.NewWorld(97, sim.DefaultTickRate)
+	w3.SetStartInHub(false)
+	w3.SetFillBots(false)
+	p := netplay.PeerID(20)
+	_ = w3.AddPlayer(p, "霜刃", 2)
+	w3.ApplyCommand(p, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 1})
+	// Drive boss until adds spawn (or verify Tab keeps selected target when TargetID=0).
+	w3.ApplyInput(p, protocol.Input{Flags: protocol.InputFlagTabTarget})
+	w3.Step()
+	tabTarget := w3.Snapshot().Players[0].TargetID
+	for range 5 {
+		w3.ApplyInput(p, protocol.Input{TargetID: 0})
+		w3.Step()
+	}
+	if got := w3.Snapshot().Players[0].TargetID; got != tabTarget {
+		t.Fatalf("TargetID=0 frame must preserve server Tab target: got %d want %d", got, tabTarget)
+	}
+}

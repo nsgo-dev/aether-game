@@ -526,10 +526,18 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.markProfileDirty(p.peerID, fmt.Sprintf("Salvaged %s (+%dg, +%d shards)", name, gold, shards))
 
 	case protocol.CmdEnterDungeon:
+		if !w.isRoomLeader(p) {
+			w.markProfileDirty(p.peerID, "仅队长可开启副本")
+			return
+		}
 		w.enterDungeon(cmd.Arg)
 
 	case protocol.CmdReturnHub:
 		if w.zone == protocol.ZoneDungeon {
+			if !w.isRoomLeader(p) {
+				w.markProfileDirty(p.peerID, "仅队长可将队伍传回主城")
+				return
+			}
 			w.returnToHub()
 		}
 
@@ -831,9 +839,17 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, "Waypoint not yet unlocked")
 			return
 		}
+		if w.zone != protocol.ZoneHub && !w.isRoomLeader(p) {
+			w.markProfileDirty(p.peerID, "副本中仅队长可全队传送回主城")
+			return
+		}
 		w.teleportPlayer(p, wp.X, wp.Z, wp.Name)
 
 	case protocol.CmdSetDifficulty:
+		if !w.isRoomLeader(p) {
+			w.markProfileDirty(p.peerID, "仅队长可切换副本难度")
+			return
+		}
 		if cmd.Arg >= data.DifficultyCount {
 			cmd.Arg = data.DifficultyCount - 1
 		}

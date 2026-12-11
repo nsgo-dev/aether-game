@@ -239,3 +239,57 @@ func TestServerRejectsJoinOnProfileStoreErrorWithoutOverwriting(t *testing.T) {
 	}
 	t.Fatal("timed out waiting for profile-load rejection notice")
 }
+
+func TestServerMaxRoomsCapRejectsExcessRooms(t *testing.T) {
+	lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
+	srv := server.New(lb, server.Config{
+		RoomCapacity: 5,
+		MaxRooms:     2,
+		TickRate:     sim.DefaultTickRate,
+		HostStep:     2 * time.Millisecond,
+		StartInHub:   true,
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	join := func(room, name string) *client.Session {
+		s := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Room: room, Name: name})
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			_ = s.Step(protocol.Input{})
+			if s.RoomID() != 0 {
+				return s
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("session %s failed to join room %s", name, room)
+		return nil
+	}
+	s1 := join("cap-1", "玩家一")
+	defer s1.Close()
+	s2 := join("cap-2", "玩家二")
+	defer s2.Close()
+
+	// 3rd room exceeds MaxRooms=2 and must be rejected cleanly.
+	s3 := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Room: "cap-3", Name: "玩家三"})
+	defer s3.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = s3.Step(protocol.Input{})
+		if s3.RoomID() != 0 {
+			t.Fatal("3rd room should have been rejected when MaxRooms=2")
+		}
+		for _, msg := range s3.ChatLog() {
+			if msg.System && strings.Contains(msg.Text, "limit") {
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for MaxRooms rejection notice")
+}
