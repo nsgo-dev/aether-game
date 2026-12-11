@@ -63,94 +63,6 @@ func TestEconomyCurrenciesAndExchange(t *testing.T) {
 	}
 }
 
-func TestEconomyAuctionHouseBuyoutBidPostCancelAndSettle(t *testing.T) {
-	b, err := data.Load()
-	if err != nil {
-		t.Fatalf("data.Load: %v", err)
-	}
-	p, err := progression.NewProfile(b, "星澜", 0)
-	if err != nil {
-		t.Fatalf("NewProfile: %v", err)
-	}
-	p.Gold = 1000
-
-	// 1. Buyout listing 5 (health-potion x5, buyout 40G) -> deducts 40G & delivers item to Mail[0].
-	rec, err := p.BuyoutAuction(5)
-	if err != nil {
-		t.Fatalf("BuyoutAuction: %v", err)
-	}
-	if p.Gold != 1000-int(rec.Buyout) {
-		t.Fatalf("expected Gold=%d, got %d", 1000-int(rec.Buyout), p.Gold)
-	}
-	if len(p.Economy.Mails) == 0 || p.Economy.Mails[0].ItemID != rec.ItemID || p.Economy.Mails[0].ItemCount != rec.Count {
-		t.Fatalf("expected buyout item delivered to Mail[0], got %+v", p.Economy.Mails[0])
-	}
-	potBefore := p.Bag.Count(rec.ItemID)
-	if _, err := p.ClaimMail(0); err != nil {
-		t.Fatalf("ClaimMail buyout item: %v", err)
-	}
-	if p.Bag.Count(rec.ItemID) != potBefore+int(rec.Count) {
-		t.Fatalf("expected claimed buyout item in bag: %d -> %d", potBefore, p.Bag.Count(rec.ItemID))
-	}
-
-	// 2. Bid on listing 0 -> raises bid and records HighestBidder.
-	bidBefore := p.Economy.Auctions[0].Bid
-	updated, won, err := p.BidAuction(0)
-	if err != nil || won {
-		t.Fatalf("BidAuction: won=%v err=%v", won, err)
-	}
-	if updated.Bid <= bidBefore || updated.HighestBidder != p.Name {
-		t.Fatalf("expected raised bid & HighestBidder=%s, got %+v", p.Name, updated)
-	}
-
-	// 3. Post unbound bag item -> Cancel returns via Mail!
-	slot := -1
-	for i := range progression.BagSize {
-		if st := p.Bag.Slot(i); !st.Empty() && !p.BagBound[i] {
-			slot = i
-			break
-		}
-	}
-	if slot < 0 {
-		t.Fatal("expected at least one unbound starter bag item")
-	}
-	postedItem := p.Bag.Slot(slot).Item
-	posted, err := p.PostAuctionFromBag(slot)
-	if err != nil {
-		t.Fatalf("PostAuctionFromBag: %v", err)
-	}
-	if !posted.IsMine || posted.ItemID != postedItem || !p.Bag.Slot(slot).Empty() {
-		t.Fatalf("unexpected posted auction: %+v", posted)
-	}
-	if _, err := p.CancelAuction(0); err != nil {
-		t.Fatalf("CancelAuction: %v", err)
-	}
-	if p.Economy.Mails[0].ItemID != postedItem {
-		t.Fatalf("expected cancelled item returned in Mail[0], got %+v", p.Economy.Mails[0])
-	}
-	if _, err := p.ClaimMail(0); err != nil {
-		t.Fatalf("ClaimMail cancelled item: %v", err)
-	}
-
-	// 4. Re-post & Settle sale -> pays net Gold (after 5% fee) to Mail!
-	for i := range progression.BagSize {
-		if st := p.Bag.Slot(i); !st.Empty() && st.Item == postedItem {
-			slot = i
-			break
-		}
-	}
-	if _, err := p.PostAuctionFromBag(slot); err != nil {
-		t.Fatalf("PostAuctionFromBag #2: %v", err)
-	}
-	_, netGold, err := p.SettlePlayerAuction(0)
-	if err != nil || netGold <= 0 {
-		t.Fatalf("SettlePlayerAuction: net=%d err=%v", netGold, err)
-	}
-	if int(p.Economy.Mails[0].Gold) != netGold {
-		t.Fatalf("expected net gold %d in Mail[0], got %+v", netGold, p.Economy.Mails[0])
-	}
-}
-
 func TestEconomyMailCODClaimAllSendAndSnapshotRestore(t *testing.T) {
 	b, err := data.Load()
 	if err != nil {
@@ -161,20 +73,32 @@ func TestEconomyMailCODClaimAllSendAndSnapshotRestore(t *testing.T) {
 		t.Fatalf("NewProfile: %v", err)
 	}
 
-	// Starter inbox has Mail 0 (+300 Crystals), Mail 1 (+240 Gold), Mail 4 (COD 50G -> aether-shard x4).
+	// The starter inbox only holds the real system compensation letter (+300 Crystals); the fake NPC player letters (gold gift, COD offer) are gone. A COD letter from a real player arrives through the mail courier.
+	if len(p.Economy.Mails) != 1 || p.Economy.Mails[0].Crystals != 300 {
+		t.Fatalf("starter inbox = %+v, want only the system compensation letter", p.Economy.Mails)
+	}
+	p.Gold = 1000
+	if err := p.PushMail(progression.MailRecord{Sender: "铁砧", Subject: "COD 出售", ItemID: "aether-shard", ItemCount: 4, CODGold: 50}); err != nil {
+		t.Fatalf("PushMail COD: %v", err)
+	}
 	claimed, g, c, _ := p.ClaimAllMails()
-	if claimed != 2 || g != 240 || c != 300 {
+	if claimed != 1 || g != 0 || c != 300 {
 		t.Fatalf("ClaimAllMails should claim non-COD mails only: claimed=%d g=%d c=%d", claimed, g, c)
 	}
-	// COD mail (index 4) must still be unclaimed!
-	if p.Economy.Mails[4].Claimed || p.Economy.Mails[4].CODGold != 50 {
-		t.Fatalf("expected COD mail 4 to remain unclaimed, got %+v", p.Economy.Mails[4])
+	codIdx := -1
+	for i, m := range p.Economy.Mails {
+		if m.CODGold == 50 {
+			codIdx = i
+		}
+	}
+	if codIdx < 0 || p.Economy.Mails[codIdx].Claimed {
+		t.Fatalf("expected COD mail to remain unclaimed, got %+v", p.Economy.Mails)
 	}
 
-	// Claim COD mail 4: deducts 50G and puts aether-shard x4 into bag.
+	// Claim the COD mail: deducts 50G and puts aether-shard x4 into bag.
 	goldBeforeCOD := p.Gold
 	shardsBeforeCOD := p.Bag.Count("aether-shard")
-	if _, err := p.ClaimMail(4); err != nil {
+	if _, err := p.ClaimMail(codIdx); err != nil {
 		t.Fatalf("ClaimMail COD: %v", err)
 	}
 	if p.Gold != goldBeforeCOD-50 || p.Bag.Count("aether-shard") != shardsBeforeCOD+4 {
@@ -245,10 +169,9 @@ func TestEconomyExploitsClosedBagOverflowGuildFriendsArenaCosmeticsGachaAndAHRef
 		t.Fatalf("ClaimMail must roll back COD gold and keep mail unclaimed: gold=%d claimed=%v", p.Gold, p.Economy.Mails[0].Claimed)
 	}
 
-	// Guild buy with full bag must not deduct Contrib!
-	if _, err := p.JoinGuildPreset(0); err != nil {
-		t.Fatalf("JoinGuildPreset: %v", err)
-	}
+	// Guild buy with full bag must not deduct Contrib! Guild membership is mirrored from the shared server guild registry.
+	guildA := &progression.GuildRecord{Name: "风语者", Tag: "WIND", Level: 1, Members: []progression.GuildMember{{Name: "AuditTester", Rank: progression.GuildRankMember}}}
+	p.ApplyGuildRecord(guildA, progression.GuildRankMember)
 	contribBefore := p.Guild.Contrib
 	if _, _, err := p.GuildBuyShopItem(0); err == nil {
 		t.Fatal("GuildBuyShopItem must fail when bag is full")
@@ -258,57 +181,54 @@ func TestEconomyExploitsClosedBagOverflowGuildFriendsArenaCosmeticsGachaAndAHRef
 	}
 
 	// 2. Guild leave + rejoin exploit: cannot check in twice in one day or farm starter contrib!
-	if _, err := p.GuildCheckIn(); err != nil {
+	if err := p.GuildCheckIn(); err != nil {
 		t.Fatalf("first GuildCheckIn: %v", err)
 	}
-	if err := p.LeaveGuild(); err != nil {
-		t.Fatalf("LeaveGuild: %v", err)
-	}
-	if _, err := p.JoinGuildPreset(1); err != nil {
-		t.Fatalf("rejoin JoinGuildPreset: %v", err)
-	}
+	p.ApplyGuildRecord(nil, 0)
+	guildB := &progression.GuildRecord{Name: "霜誓", Tag: "FROST", Level: 1, Members: []progression.GuildMember{{Name: "AuditTester", Rank: progression.GuildRankMember}}}
+	p.ApplyGuildRecord(guildB, progression.GuildRankMember)
 	if p.Guild.Contrib != 0 {
 		t.Fatalf("rejoining a guild must not re-grant starter contrib, got %d", p.Guild.Contrib)
 	}
-	if _, err := p.GuildCheckIn(); err == nil {
+	if err := p.GuildCheckIn(); err == nil {
 		t.Fatal("must not be able to GuildCheckIn twice in the same day via Leave/Join")
 	}
 
-	// 3. Friend remove/re-add exploit: AddFriend sets GiftPending=false and daily cap stops farming.
-	added, err := p.AddFriend("FakeFriend01")
-	if err != nil {
-		t.Fatalf("AddFriend: %v", err)
-	}
-	if added.GiftPending {
-		t.Fatal("AddFriend must not spawn a free GiftPending")
+	// 3. Friend remove/re-add exploit: a newly synced real friend has no free GiftPending, and the daily send cap stops farming through unfriend/refriend churn.
+	p.SyncFriends([]string{"RealFriend01"}, nil, nil)
+	if p.Friends[0].GiftPending {
+		t.Fatal("a new friend must not spawn a free GiftPending")
 	}
 	for i := range int(progression.MaxDailyFriendGifts) + 3 {
 		name := "SpamFriend" + string(rune('A'+i))
-		_, _ = p.AddFriend(name)
+		p.SyncFriends([]string{name}, nil, nil)
 		_, sendErr := p.SendFriendGift(0)
 		if i >= int(progression.MaxDailyFriendGifts) && sendErr == nil {
 			t.Fatalf("expected SendFriendGift to hit daily cap at iteration %d", i)
 		}
-		_, _ = p.RemoveFriend(0)
+		p.SyncFriends(nil, nil, nil)
+	}
+	// A gift can only be claimed when the server registry reports one pending from that real friend.
+	p.SyncFriends([]string{"RealFriend01"}, nil, nil)
+	if _, _, _, _, err := p.ClaimFriendGift(0); err == nil {
+		t.Fatal("ClaimFriendGift must fail without a gift pending in the registry")
 	}
 
-	// 4. Arena cooldown, BG daily cap, Homestead daily harvest cap.
+	// 4. PvP reward daily caps (results come from fights the simulation played out), Homestead daily harvest cap.
 	p.Gold = 1000
-	_, _, h1, _ := p.ResolveArenaMatch(0)
-	if h1 <= 0 {
-		t.Fatalf("first arena match should reward honor, got %d", h1)
+	for range progression.MaxDailyArenaRewards {
+		p.RecordPvPResult(progression.PvPArena, true, 1000, "对手")
 	}
-	goldAfter1 := p.Gold
-	_, _, h2, _ := p.ResolveArenaMatch(0)
-	if h2 != 0 || p.Gold != goldAfter1 {
-		t.Fatalf("immediate second arena match must be blocked by cooldown: h2=%d gold=%d->%d", h2, goldAfter1, p.Gold)
+	goldAfterArenaCap := p.Gold
+	if _, h, _ := p.RecordPvPResult(progression.PvPArena, true, 1000, "对手"); h != 0 || p.Gold != goldAfterArenaCap {
+		t.Fatalf("arena past daily cap must award no honor or gold: h=%d gold=%d->%d", h, goldAfterArenaCap, p.Gold)
 	}
 	for range progression.MaxDailyBGRewards {
-		p.ResolveBattleground()
+		p.RecordPvPResult(progression.PvPBattleground, true, 1000, "对手")
 	}
 	goldAfterBGCap := p.Gold
-	if hBG, gBG, _ := p.ResolveBattleground(); hBG != 0 || gBG != 0 || p.Gold != goldAfterBGCap {
-		t.Fatalf("BG past daily cap must award 0: h=%d g=%d", hBG, gBG)
+	if _, hBG, _ := p.RecordPvPResult(progression.PvPBattleground, true, 1000, "对手"); hBG != 0 || p.Gold != goldAfterBGCap {
+		t.Fatalf("BG past daily cap must award 0: h=%d gold=%d->%d", hBG, goldAfterBGCap, p.Gold)
 	}
 	for range progression.MaxDailyHomesteadHarvests {
 		p.HarvestHomestead()
@@ -336,23 +256,5 @@ func TestEconomyExploitsClosedBagOverflowGuildFriendsArenaCosmeticsGachaAndAHRef
 	wres, err := p.PullWish(10)
 	if err != nil || len(wres.Pulls) != 10 || p.Economy.Crystals != 0 || wres.MailedCount == 0 || len(p.Economy.Mails) == 0 || p.Economy.Mails[0].Sender != "星光祈愿" {
 		t.Fatalf("PullWish(10) must deduct 1600 crystals and deliver real rewards: res=%+v cryst=%d err=%v", wres, p.Economy.Crystals, err)
-	}
-
-	// 6. Auction House bid refund on RefreshAuctionMarket.
-	p.Gold = 5000
-	rec, won, err := p.BidAuction(0)
-	if err != nil || won {
-		t.Fatalf("BidAuction(0): rec=%+v won=%v err=%v", rec, won, err)
-	}
-	p.RefreshAuctionMarket()
-	// The mailbox is full of unclaimed gacha attachments, so the refund waits in the overflow queue instead of evicting any of them.
-	refunded := false
-	for _, m := range append(append([]progression.MailRecord(nil), p.Economy.Mails...), p.Economy.MailOverflow...) {
-		if m.Gold == rec.Bid && m.Sender == "拍卖行" {
-			refunded = true
-		}
-	}
-	if !refunded {
-		t.Fatalf("expected escrowed AH bid %dG refunded via mail on refresh, mails=%+v overflow=%+v", rec.Bid, p.Economy.Mails, p.Economy.MailOverflow)
 	}
 }

@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -14,6 +15,8 @@ const (
 	gadgetCDSec      = 8.0
 	arcaneBombRange  = 14.5
 	royalFeastRange  = 15.0
+	// gatherRange is the server-side harvest radius around a node: the client prompt radius (4.2m) plus slack for snapshot latency.
+	gatherRange = 6.0
 )
 
 func (w *World) stepGatherRespawn(p *playerState) {
@@ -26,6 +29,11 @@ func (w *World) stepGatherRespawn(p *playerState) {
 	}
 	var respawnedNames []string
 	for i := range world.GatherNodes {
+		if mask&(1<<uint(i)) != 0 && p.gatherRespawnTicks[i] == 0 {
+			// The harvested mask is persisted but the countdown is not: a node restored from a save (relog or a hub <-> instance transfer) starts a fresh respawn timer instead of staying harvested forever.
+			p.gatherRespawnTicks[i] = w.secToTicks(gatherRespawnSec)
+			continue
+		}
 		if p.gatherRespawnTicks[i] > 0 {
 			p.gatherRespawnTicks[i]--
 			if p.gatherRespawnTicks[i] == 0 {
@@ -55,6 +63,11 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 	switch {
 	case arg < uint8(len(world.GatherNodes)): // ProfActGatherBase..+11
 		nodeIdx := int(arg - protocol.ProfActGatherBase)
+		node := world.GatherNodes[nodeIdx]
+		if w.zone != protocol.ZoneHub || math.Hypot(float64(p.x-node.X), float64(p.z-node.Z)) > gatherRange {
+			w.markProfileDirty(p.peerID, fmt.Sprintf("距离「%s」太远，请走到资源点旁再采集", node.Name))
+			return
+		}
 		res, err := p.profile.GatherNode(nodeIdx, entropy)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
@@ -98,10 +111,13 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 		w.handleProfessionCraft(p, int(arg-protocol.ProfActCraft5Base), 5, entropy)
 
 	case arg == protocol.ProfActResetGather:
-		p.profile.RefreshGatherNodes()
+		if err := p.profile.ResetGatherNodesDaily(time.Now()); err != nil {
+			w.markProfileDirty(p.peerID, err.Error())
+			return
+		}
 		p.gatherRespawnTicks = [len(world.GatherNodes)]int{}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "已巡回刷新全部 12 处野外采集资源点！")
+		w.markProfileDirty(p.peerID, "已巡回刷新全部 12 处野外采集资源点！（今日次数已用完）")
 
 	case arg >= protocol.ProfActTrainBase && arg < protocol.ProfActTrainBase+data.ProfessionCount:
 		profIdx := arg - protocol.ProfActTrainBase
@@ -205,26 +221,8 @@ func (w *World) useArcaneBomb(p *playerState, slot int) {
 				dmg, isCrit := w.applyScaledDamage(p, w.boss.sheet, baseDmg, 1.0, 1.0, true, false, 0)
 				hits++
 				totalDmg += dmg
-				if w.boss.castKind == bossCastVoidBolt && w.boss.castTotal > 0 {
-					w.boss.castKind = bossCastNone
-					w.boss.castTicks = 0
-					w.boss.castTotal = 0
-					w.boss.abilityCooldown = w.secToTicks(3.2)
-					if eff, ok := w.bundle.Effects["boss-exposed"]; ok {
-						_, _ = w.boss.sheet.Apply(p.caster.Source, eff)
-					}
+				if w.interruptBossCast(p, dmg, "奥术震荡打断!") {
 					interrupted++
-					w.emitEvent(protocol.CombatEvent{
-						Kind:       protocol.EventInterrupt,
-						SourcePeer: uint32(p.peerID),
-						TargetID:   BossEntityID,
-						FromX:      p.x,
-						FromZ:      p.z,
-						ToX:        w.boss.x,
-						ToZ:        w.boss.z,
-						Value:      dmg,
-						Label:      "奥术震荡打断!",
-					})
 				} else {
 					evKind := protocol.EventCastHit
 					if isCrit {

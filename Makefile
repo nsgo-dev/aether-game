@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models run-server dev-client dev-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models run-server dev-client dev-web build-web test test-headless vet-all tidy clean
 
 build-models:
 	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_colossus.glb assets_src/boss_colossus.sculpt.yaml
@@ -18,13 +18,17 @@ build-loadtest:
 	CGO_ENABLED=0 go build -o bin/aether-loadtest ./cmd/loadtest
 
 run-server:
-	go run ./cmd/server -ws :8443 -udp :8444 -metrics :8081
+	go run ./cmd/server -ws :8443 -udp :8444 -metrics 127.0.0.1:8081 -allow-anonymous
 
 dev-client:
 	cd apps/client && go tool nsgo dev
 
 dev-web:
 	cd apps/client && go tool nsgo dev -target web
+
+# Release web bundle in apps/client/dist: nsgo release builds link with -s -w, -trimpath and the nsgo_release tag (no dev client), and ship .br/.gz siblings; the wasm is about 3.8 MB smaller than a plain go build.
+build-web:
+	cd apps/client && go tool nsgo build -target web
 
 test:
 	go test -race ./data/... ./pkg/... ./cmd/...

@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -34,10 +35,11 @@ const (
 	HubQuestNPCZ float32 = 3.0
 )
 
-// SetStore injects the persistent progression.Store used for human players.
+// SetStore injects the persistent progression.Store used for human players. Profile writes go through a progression.SaveQueue: pass the queue shared by every World on the same database (a plain Store gets a private queue), so a character moving between rooms always loads its latest save.
 func (w *World) SetStore(store progression.Store) {
 	if store != nil {
-		w.store = store
+		w.saves = progression.NewSaveQueue(store)
+		w.store = w.saves
 	}
 }
 
@@ -62,11 +64,16 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		return
 	}
 	p.lastActiveTick = w.tick
+	if p.shard.transferTicks > 0 {
+		// The server is moving this player to another room; its profile is about to be saved and handed over, so nothing may change it here.
+		return
+	}
 	if !(cmd.Kind == protocol.CmdOpsAction && cmd.Arg == protocol.OpsActGMClearAntiCheat && w.ensureOpsHub().IsGMName(p.name)) {
 		if !w.checkCommandAntiCheat(p, cmd) {
 			return
 		}
 	}
+	defer w.beginActor(p)()
 	switch cmd.Kind {
 	case protocol.CmdAutoEquip:
 		if p.profile == nil {
@@ -224,6 +231,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				return
 			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
+				if w.shard.role == RoleInstance {
+					// Personal: only this player leaves the instance for the town plaza.
+					w.persistProfile(p)
+					w.exitInstance(p, 0, 4.5, "圣殿归途")
+					return
+				}
 				if w.zone != protocol.ZoneHub {
 					w.returnToHub()
 				}
@@ -857,14 +870,26 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		if cmd.Arg >= data.DifficultyCount {
 			cmd.Arg = data.DifficultyCount - 1
 		}
-		w.difficulty = cmd.Arg
-		w.keystoneLevel = 0
-		if w.difficulty == data.DiffMythicPlus && p.profile != nil {
-			w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+		if w.shard.role == RoleHub {
+			w.setHubDifficulty(p, cmd.Arg)
+			return
 		}
-		w.affixMask = data.ActiveAffixesForRun(w.difficulty, w.keystoneLevel)
 		if w.zone == protocol.ZoneDungeon {
+			// Switching difficulty inside an instance restarts it as a new run: it must pass the same keystone and lockout rules as entering, and abandons an unfinished keystone run.
+			if block := w.runEntryBlock(p, w.encounterIdx, cmd.Arg); block != "" {
+				w.markProfileDirty(p.peerID, block)
+				return
+			}
+			w.difficulty = cmd.Arg
+			w.configureRun(p, w.encounterIdx)
 			_ = w.resetEncounter()
+		} else {
+			w.difficulty = cmd.Arg
+			w.keystoneLevel = 0
+			if w.difficulty == data.DiffMythicPlus && p.profile != nil {
+				w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+			}
+			w.affixMask = data.ActiveAffixesForRun(w.difficulty, w.keystoneLevel)
 		}
 		diffLabel := data.DifficultyByID(w.difficulty).Label
 		w.markProfileDirty(p.peerID, "Difficulty: "+diffLabel)
@@ -890,141 +915,10 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		})
 
 	case protocol.CmdGuildAction:
-		if p.profile == nil {
-			return
-		}
-		var notice string
-		switch {
-		case cmd.Arg <= protocol.GuildActJoinPreset2:
-			name, err := p.profile.JoinGuildPreset(int(cmd.Arg))
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = "Joined guild " + name
-		case cmd.Arg == protocol.GuildActCheckIn:
-			leveled, err := p.profile.GuildCheckIn()
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Already checked in today")
-				return
-			}
-			notice = "Guild check-in: +60 Contrib +50 Funds +20G"
-			if leveled {
-				notice = fmt.Sprintf("Guild leveled up to Lv.%d!", p.profile.Guild.Level)
-			}
-		case cmd.Arg == protocol.GuildActDonateGold:
-			leveled, err := p.profile.GuildDonateGold()
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Need 50 Gold to donate to guild")
-				return
-			}
-			notice = "Donated 50G: +100 Contrib +90 Funds"
-			if leveled {
-				notice = fmt.Sprintf("Guild leveled up to Lv.%d!", p.profile.Guild.Level)
-			}
-		case cmd.Arg == protocol.GuildActLeave:
-			if err := p.profile.LeaveGuild(); err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = "Left guild"
-		case cmd.Arg >= protocol.GuildActUpgradePerk0 && cmd.Arg < protocol.GuildActUpgradePerk0+4:
-			perkIdx := int(cmd.Arg - protocol.GuildActUpgradePerk0)
-			name, lv, err := p.profile.GuildUpgradePerk(perkIdx)
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Need more Guild Funds to upgrade tech")
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = fmt.Sprintf("Upgraded %s to Lv.%d", name, lv)
-		case cmd.Arg >= protocol.GuildActBuyShop0 && cmd.Arg < protocol.GuildActBuyShop0+uint8(len(progression.GuildShopItems)):
-			shopIdx := int(cmd.Arg - protocol.GuildActBuyShop0)
-			name, qty, err := p.profile.GuildBuyShopItem(shopIdx)
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Insufficient Guild Contrib or Level")
-				return
-			}
-			if qty > 1 {
-				notice = fmt.Sprintf("Guild Shop: %s x%d", name, qty)
-			} else {
-				notice = "Guild Shop: " + name
-			}
-		default:
-			return
-		}
-		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, notice)
+		w.handleGuildAction(p, cmd.Arg)
 
 	case protocol.CmdFriendAction:
-		if p.profile == nil {
-			return
-		}
-		var notice string
-		switch {
-		case cmd.Arg < 24:
-			name, err := p.profile.SendFriendGift(int(cmd.Arg))
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Already gifted today")
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = fmt.Sprintf("Gifted %s (+25 Affinity +15G +1 Shard)", name)
-		case cmd.Arg >= protocol.FriendActClaimGiftBase && cmd.Arg < protocol.FriendActClaimGiftBase+24:
-			idx := int(cmd.Arg - protocol.FriendActClaimGiftBase)
-			name, gold, _, _, err := p.profile.ClaimFriendGift(idx)
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = fmt.Sprintf("Claimed gift from %s (+%dG +20 Affinity)", name, gold)
-		case cmd.Arg >= protocol.FriendActRemoveBase && cmd.Arg < protocol.FriendActRemoveBase+24:
-			idx := int(cmd.Arg - protocol.FriendActRemoveBase)
-			name, err := p.profile.RemoveFriend(idx)
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = "Removed friend " + name
-		case cmd.Arg >= protocol.FriendActToggleBlockBase && cmd.Arg < protocol.FriendActToggleBlockBase+24:
-			idx := int(cmd.Arg - protocol.FriendActToggleBlockBase)
-			name, blocked, err := p.profile.ToggleBlockFriend(idx)
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			if blocked {
-				notice = "Blocked " + name
-			} else {
-				notice = "Unblocked " + name
-			}
-		case cmd.Arg >= protocol.FriendActAcceptReqBase && cmd.Arg < protocol.FriendActAcceptReqBase+8:
-			reqIdx := int(cmd.Arg - protocol.FriendActAcceptReqBase)
-			rec, err := p.profile.AcceptFriendRequest(reqIdx)
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = "Added friend " + rec.Name
-		case cmd.Arg >= protocol.FriendActDeclineReqBase && cmd.Arg < protocol.FriendActDeclineReqBase+8:
-			reqIdx := int(cmd.Arg - protocol.FriendActDeclineReqBase)
-			name, err := p.profile.DeclineFriendRequest(reqIdx)
-			if err != nil {
-				return
-			}
-			notice = "Declined request from " + name
-		case cmd.Arg == protocol.FriendActGiftAll:
-			sent, claimed, totalG, _ := p.profile.FriendGiftAll()
-			if sent == 0 && claimed == 0 {
-				w.markProfileDirty(p.peerID, "All daily friend gifts already exchanged")
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = fmt.Sprintf("Friend gifts: sent %d, claimed %d (+%dG)", sent, claimed, totalG)
-		default:
-			return
-		}
-		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, notice)
+		w.handleFriendAction(p, cmd.Arg)
 
 	case protocol.CmdPartyAction:
 		if p.profile == nil {
@@ -1079,12 +973,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			}
 			diff := p.profile.Party.TargetDiff % data.DifficultyCount
 			wing := p.profile.Party.TargetWing % data.TotalEncounterCount
-			w.difficulty = diff
-			w.keystoneLevel = 0
-			if diff == data.DiffMythicPlus {
-				w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+			if block := w.runEntryBlock(p, wing, diff); block != "" {
+				w.markProfileDirty(p.peerID, block)
+				return
 			}
-			w.affixMask = data.ActiveAffixesForRun(diff, w.keystoneLevel)
+			w.difficulty = diff
 			w.forceFiveMan = !p.profile.Party.IsRaid && wing < data.FivePlayerWingCount
 			w.persistProfile(p)
 			w.enterDungeon(wing)
@@ -1203,6 +1096,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	}
 }
 
+// The /help reply is split in two lines, each within protocol.MaxChatLen bytes.
+const (
+	helpCoreCommands   = "Commands: /p, /world, /w <name>, /roll [max], /ready, /leader [name], /report <name> <why>, /redeem <code>, /gm <cmd>, /help"
+	helpSocialCommands = "Social: /g <msg>, @<name> <msg>, /guild create|invite|notice, /friend add|remove <name>, /invite <name>, /accept, /duel <name>"
+)
+
 // HandleChat validates and formats an incoming room chat message, executing
 // server-side slash commands such as "/roll", "/ready", and "/help".
 func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (protocol.ChatMessage, bool) {
@@ -1231,9 +1130,11 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		}, true
 	}
 	if lower == "/help" {
+		// A chat line is clamped to protocol.MaxChatLen bytes, so the social commands go to the asker as a second, private line.
+		w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "System", Text: helpSocialCommands, System: true})
 		return protocol.ChatMessage{
 			Sender: "System",
-			Text:   "Commands: /roll [max], /ready, /leader [name], /report <name> <reason>, /redeem <code>, /gm <subcmd>, /help",
+			Text:   helpCoreCommands,
 			System: true,
 		}, true
 	}
@@ -1250,57 +1151,16 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			System: true,
 		}, true
 	}
-	if strings.HasPrefix(lower, "/guild ") {
-		if p.profile == nil {
-			return protocol.ChatMessage{}, false
-		}
-		rest := strings.TrimSpace(text[len("/guild "):])
-		lowerRest := strings.ToLower(rest)
-		if strings.HasPrefix(lowerRest, "create ") {
-			args := strings.Fields(strings.TrimSpace(rest[len("create "):]))
-			if len(args) == 0 {
-				return protocol.ChatMessage{Sender: "System", Text: "Usage: /guild create <name> [tag]", System: true}, true
-			}
-			gName := args[0]
-			gTag := ""
-			if len(args) >= 2 {
-				gTag = args[1]
-			}
-			created, err := p.profile.CreateGuild(gName, gTag)
-			if err != nil {
-				return protocol.ChatMessage{Sender: "System", Text: "创建公会失败：需要 100 金币且公会名不能为空", System: true}, true
-			}
-			w.applyProfileStats(p, false)
-			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "Created guild "+created)
-			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("%s 创建了公会「%s」[%s]！", p.name, created, p.profile.Guild.Tag), System: true}, true
-		}
-		if strings.HasPrefix(lowerRest, "notice ") {
-			noticeText := strings.TrimSpace(rest[len("notice "):])
-			if err := p.profile.GuildSetNotice(noticeText); err != nil {
-				return protocol.ChatMessage{Sender: "System", Text: "修改公告失败：请先加入公会并输入有效公告", System: true}, true
-			}
-			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "Updated guild notice")
-			return protocol.ChatMessage{Sender: "System", Text: "公会公告已更新", System: true}, true
-		}
+	if outMsg, handled := w.routeChannelChat(p, msg, text, lower); handled {
+		return outMsg, true
 	}
-	if strings.HasPrefix(lower, "/friend ") {
-		if p.profile == nil {
-			return protocol.ChatMessage{}, false
-		}
-		rest := strings.TrimSpace(text[len("/friend "):])
-		lowerRest := strings.ToLower(rest)
-		if strings.HasPrefix(lowerRest, "add ") {
-			target := strings.TrimSpace(rest[len("add "):])
-			rec, err := p.profile.AddFriend(target)
-			if err != nil {
-				return protocol.ChatMessage{Sender: "System", Text: "添加好友失败：" + err.Error(), System: true}, true
+	if p.profile != nil {
+		// Guild / friend / party / whisper commands go through the shared SocialHub; their replies are private (DrainDirectChats), never broadcast to the room.
+		if reply, handled := w.handleSocialChat(p, text, lower); handled {
+			if reply != "" {
+				w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "System", Text: reply, System: true})
 			}
-			w.applyProfileStats(p, false)
-			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "Added friend "+rec.Name)
-			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已添加好友「%s」（羁绊 Lv.1，对方寄来了一份见面礼！）", rec.Name), System: true}, true
+			return protocol.ChatMessage{}, false
 		}
 	}
 	if strings.HasPrefix(lower, "/trade ") {
@@ -1364,86 +1224,13 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		// Deliver to the live, queued, or offline recipient; on any failure (unknown character, full mailbox, storage error) undo the postage, gold, and item deduction.
 		if err := w.deliverMail(recipient, sent, true); err != nil {
 			p.profile.RefundSentMail(sent)
-			w.persistProfile(p)
+			w.persistProfileSoon(p)
 			w.markProfileDirty(p.peerID, "寄信失败："+err.Error())
 			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("寄信失败：%v（邮资与附件已退回）", err), System: true}, true
 		}
-		w.persistProfile(p)
+		w.persistProfileSoon(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
 		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 邮资 %d 金）", recipient, gold, progression.MailPostageGold), System: true}, true
-	}
-	if strings.HasPrefix(lower, "/invite ") {
-		if p.profile == nil {
-			return protocol.ChatMessage{}, false
-		}
-		target := strings.TrimSpace(text[len("/invite "):])
-		name, realm, err := p.profile.InviteCrossRealmPlayer(target)
-		if err != nil {
-			return protocol.ChatMessage{Sender: "System", Text: "跨服邀请失败：队伍已满或对方已在队中", System: true}, true
-		}
-		w.applyProfileStats(p, false)
-		w.syncBots()
-		w.persistProfile(p)
-		capSize := 5
-		if p.profile.Party.IsRaid {
-			capSize = 10
-		}
-		w.markProfileDirty(p.peerID, fmt.Sprintf("跨服邀请 %s-%s 入队", name, realm))
-		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("跨服玩家「%s-%s」已加入队伍！（当前 %d/%d 人）", name, realm, len(p.profile.Party.Members)+1, capSize), System: true}, true
-	}
-	if strings.HasPrefix(lower, "/party ") {
-		if p.profile == nil {
-			return protocol.ChatMessage{}, false
-		}
-		rest := strings.TrimSpace(text[len("/party "):])
-		lowerRest := strings.ToLower(rest)
-		if strings.HasPrefix(lowerRest, "invite ") {
-			target := strings.TrimSpace(rest[len("invite "):])
-			if strings.Contains(target, "-") {
-				name, realm, err := p.profile.InviteCrossRealmPlayer(target)
-				if err != nil {
-					return protocol.ChatMessage{Sender: "System", Text: "跨服邀请失败：队伍已满或对方已在队中", System: true}, true
-				}
-				w.applyProfileStats(p, false)
-				w.syncBots()
-				w.persistProfile(p)
-				capSize := 5
-				if p.profile.Party.IsRaid {
-					capSize = 10
-				}
-				w.markProfileDirty(p.peerID, fmt.Sprintf("跨服邀请 %s-%s 入队", name, realm))
-				return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("跨服玩家「%s-%s」已加入队伍！（当前 %d/%d 人）", name, realm, len(p.profile.Party.Members)+1, capSize), System: true}, true
-			}
-			name, err := p.profile.InviteFriendToParty(target)
-			if err != nil {
-				return protocol.ChatMessage{Sender: "System", Text: "邀请入队失败：队伍已满或对方已在队中", System: true}, true
-			}
-			w.applyProfileStats(p, false)
-			w.syncBots()
-			w.persistProfile(p)
-			capSize := 5
-			if p.profile.Party.IsRaid {
-				capSize = 10
-			}
-			w.markProfileDirty(p.peerID, "Invited "+name+" to party")
-			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("「%s」已加入你的冒险小队！（当前 %d/%d 人）", name, len(p.profile.Party.Members)+1, capSize), System: true}, true
-		}
-	}
-	if strings.HasPrefix(text, "@") && p.profile != nil {
-		if sp := strings.IndexByte(text, ' '); sp > 1 {
-			target := strings.TrimSpace(text[1:sp])
-			body := strings.TrimSpace(text[sp+1:])
-			if target != "" && body != "" && p.profile.BoostFriendAffinityByName(target, 5) {
-				w.applyProfileStats(p, false)
-				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, fmt.Sprintf("Whispered %s (+5 Affinity)", target))
-				return protocol.ChatMessage{
-					Sender: target,
-					Text:   fmt.Sprintf("收到你的消息啦「%s」~ 随时喊我一起下秘境！（亲密度 +5）", body),
-					System: false,
-				}, true
-			}
-		}
 	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
 		maxVal := 100
@@ -1489,11 +1276,27 @@ func (w *World) nextRoll(maxVal int) int {
 	return int(z%uint64(maxVal)) + 1
 }
 
-func (w *World) enterDungeon(wing uint8) {
-	w.encounterIdx = wing % uint8(len(w.bundle.Encounters.Encounters))
+// enterDungeon moves the room into encounter wing on w.difficulty. It refuses (and reports false) when the run leader's keystone or weekly lockout does not allow the run; see runEntryBlock.
+func (w *World) enterDungeon(wing uint8) bool {
+	if w.shard.role == RoleHub {
+		return w.requestInstance(wing)
+	}
+	wing %= uint8(len(w.bundle.Encounters.Encounters))
+	leader := w.runLeader()
+	if block := w.runEntryBlock(leader, wing, w.difficulty); block != "" {
+		w.notifyRunBlocked(leader, block)
+		if w.zone == protocol.ZoneHub {
+			w.forceFiveMan = false
+			w.keystoneLevel = 0
+			w.affixMask = 0
+		}
+		return false
+	}
+	w.encounterIdx = wing
 	w.zone = protocol.ZoneDungeon
 	w.activeRandomRun = false
 	w.activeRandomCTA = false
+	w.configureRun(leader, wing)
 	_ = w.resetEncounter()
 	w.syncBots()
 	enc := w.currentEncounter()
@@ -1508,25 +1311,39 @@ func (w *World) enterDungeon(wing uint8) {
 		w.applyProfileStats(p, true)
 		w.persistProfile(p)
 		notice := "Entered " + enc.Name
+		if r := w.rewards.run; r.active {
+			notice = fmt.Sprintf("史诗钥石 +%d %s：限时 %d 秒", r.level, enc.Name, int(r.limitSec))
+		}
 		if len(res.CompletedQuests) > 0 {
 			notice = "Quest complete: " + res.CompletedQuests[0]
 		}
 		w.markProfileDirty(p.peerID, notice)
 	}
+	return true
 }
 
 func (w *World) returnToHub() {
+	switch w.shard.role {
+	case RoleHub:
+		// Already in the open world; repositioning here would teleport every player of the shard.
+		return
+	case RoleInstance:
+		w.returnPartyToHub()
+		return
+	}
+	w.abandonKeystoneRun()
+	w.rewards.run = keystoneRunState{}
 	w.zone = protocol.ZoneHub
 	w.activeRandomRun = false
 	w.activeRandomCTA = false
 	w.forceFiveMan = false
 	w.keystoneLevel = 0
 	w.affixMask = 0
+	// The run's difficulty and the boss's enrage and phase end with the run, so none of them carry over into the open world or the next instance.
+	w.difficulty = data.DiffNormal
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
-	w.boss.castKind = bossCastNone
-	w.boss.castTicks = 0
-	w.boss.castTotal = 0
+	w.clearBossEncounterState()
 	w.syncBots()
 	ids := w.sortedPeerIDs()
 	for idx, id := range ids {
@@ -1537,6 +1354,7 @@ func (w *World) returnToHub() {
 		p.lastClear = nil
 		p.x, p.z = spawnPosForIndex(idx)
 		p.yaw = math.Pi
+		p.respawnTicks = 0
 		w.applyProfileStats(p, true)
 		if !p.isBot {
 			w.markProfileDirty(p.peerID, "Returned to Sanctuary Hub")
@@ -1544,32 +1362,111 @@ func (w *World) returnToHub() {
 	}
 }
 
-func (w *World) initPlayerProfile(p *playerState) error {
+// loadProfile builds name's profile from its saved snapshot in store (a fresh profile when there is none). It touches no World state, so it may run on any goroutine.
+func loadProfile(bundle *data.Bundle, store progression.Store, name string, classIdx uint8) (*progression.Profile, error) {
+	prof, err := progression.NewProfile(bundle, name, classIdx)
+	if err != nil {
+		return nil, fmt.Errorf("sim: new profile %q: %w", name, err)
+	}
+	if store == nil {
+		return prof, nil
+	}
+	snap, ok, err := store.Load(name)
+	if err != nil {
+		return nil, fmt.Errorf("sim: load profile %q: %w", name, err)
+	}
+	if ok {
+		if err := prof.Restore(snap); err != nil {
+			return nil, fmt.Errorf("sim: restore profile %q: %w", name, err)
+		}
+	}
+	return prof, nil
+}
+
+// ProfileLoad is a character profile loaded off the World's goroutine by the function BeginProfileLoad returns. Hand it to AddLoadedPlayer, or to AbandonProfileLoad when the player is gone before it is seated.
+type ProfileLoad struct {
+	name     string
+	classIdx uint8
+	prof     *progression.Profile
+	err      error
+}
+
+// Err reports why the load failed (store error or a save Restore rejects), or nil.
+func (l *ProfileLoad) Err() error {
+	if l == nil {
+		return errors.New("sim: no profile load")
+	}
+	return l.err
+}
+
+// Name returns the character name being loaded.
+func (l *ProfileLoad) Name() string {
+	if l == nil {
+		return ""
+	}
+	return l.name
+}
+
+// BeginProfileLoad claims name's mail ownership for this World and returns a function that loads and restores its saved profile. The returned function does no World access and is meant to run on a background goroutine, so a slow store never stalls the room tick; BeginProfileLoad and the AddLoadedPlayer / AbandonProfileLoad that consume its result run on the World's goroutine. Claiming before the load keeps the mail courier's guarantee: an offline letter either lands in the snapshot this load reads or is queued for this room.
+func (w *World) BeginProfileLoad(name string, classIdx uint8) func() *ProfileLoad {
+	if n := uint8(len(w.bundle.Classes.Classes)); n > 0 {
+		classIdx %= n
+	}
+	w.claimMailPresence(name)
+	bundle, store := w.bundle, w.store
+	return func() *ProfileLoad {
+		prof, err := loadProfile(bundle, store, name, classIdx)
+		return &ProfileLoad{name: name, classIdx: classIdx, prof: prof, err: err}
+	}
+}
+
+// AbandonProfileLoad gives up the mail ownership BeginProfileLoad claimed for name without saving anything.
+func (w *World) AbandonProfileLoad(name string) {
+	w.abandonMailPresence(name)
+}
+
+// AddLoadedPlayer seats peer with the profile a BeginProfileLoad function produced, so the save is read once and never on the World's goroutine. A failed load releases the claimed mail ownership and returns its error without seating or saving anything.
+func (w *World) AddLoadedPlayer(peer netplay.PeerID, load *ProfileLoad, gender uint8, ap protocol.Appearance) error {
+	if load == nil {
+		return errors.New("sim: no profile load")
+	}
+	if load.err != nil || load.prof == nil {
+		w.abandonMailPresence(load.name)
+		return load.Err()
+	}
+	if _, exists := w.players[peer]; exists {
+		// addParticipant would only refresh the existing entry and discard this profile; keep the ownership the existing entry already holds.
+		return w.AddPlayerWithAppearance(peer, load.name, load.classIdx, gender, ap)
+	}
+	if err := w.addParticipantWith(peer, load.name, load.classIdx, gender%2, ap.Normalize(), false, load.prof); err != nil {
+		w.abandonMailPresence(load.name)
+		return err
+	}
+	w.syncBots()
+	return nil
+}
+
+func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile) error {
 	if p.isBot {
 		return nil
 	}
-	prof, err := progression.NewProfile(w.bundle, p.name, p.classIdx)
-	if err != nil {
-		return fmt.Errorf("sim: new profile %q: %w", p.name, err)
-	}
-	// Claim mail ownership before loading so offline deliveries either land in the snapshot we load or queue for this room.
-	w.claimMailPresence(p.name)
-	if w.store != nil {
-		snap, ok, err := w.store.Load(p.name)
+	prof := preloaded
+	if prof == nil {
+		// Claim mail ownership before loading so offline deliveries either land in the snapshot we load or queue for this room.
+		w.claimMailPresence(p.name)
+		var err error
+		prof, err = loadProfile(w.bundle, w.store, p.name, p.classIdx)
 		if err != nil {
 			w.abandonMailPresence(p.name)
-			return fmt.Errorf("sim: load profile %q: %w", p.name, err)
-		}
-		if ok {
-			if err := prof.Restore(snap); err != nil {
-				w.abandonMailPresence(p.name)
-				return fmt.Errorf("sim: restore profile %q: %w", p.name, err)
-			}
-			prof.Class = p.classIdx
-			prof.Gender = p.gender
-			prof.Appearance = p.appearance
+			return err
 		}
 	}
+	// The saved class is authoritative for an existing character: the Join request's class only applies to a brand-new save (loadProfile keeps the restored class). Class changes go through the class trainer (SwitchClass).
+	if n := uint8(len(w.bundle.Classes.Classes)); n > 0 {
+		prof.Class %= n
+	}
+	p.classIdx = prof.Class
+	p.classDef = w.bundle.ClassByIndex(p.classIdx)
 	prof.Gender = p.gender
 	prof.Appearance = p.appearance
 	p.profile = prof
@@ -1584,6 +1481,7 @@ func (w *World) initPlayerProfile(p *playerState) error {
 		}
 	}
 	w.applyProfileStats(p, true)
+	w.onSocialLogin(p)
 	w.markProfileDirty(p.peerID, notice)
 	w.persistProfile(p)
 	return nil
@@ -1607,6 +1505,10 @@ func (w *World) applyProfileStats(p *playerState, refill bool) {
 	if !refill && p.sheet != nil {
 		curHP = math.Min(maxHP, p.sheet.Value("health"))
 		curMP = math.Min(maxMP, p.sheet.Value("mana"))
+	} else if p.sheet != nil && p.sheet.Value("health") <= 0 && w.zone == protocol.ZoneDungeon && w.encounterState == protocol.EncounterActive {
+		// A refill (level-up, gear or talent change) never revives a player who died during a live boss encounter; only the encounter ending does.
+		curHP = 0
+		curMP = math.Min(maxMP, p.sheet.Value("mana"))
 	}
 	sheet, err := newCombatSheet(maxHP, maxMP, moveSpd)
 	if err != nil {
@@ -1623,43 +1525,113 @@ func (w *World) applyProfileStats(p *playerState, refill bool) {
 	refreshPlayerGearVis(p)
 }
 
+// persistProfile records that p's profile changed. It is cheap enough to call after every command: flushDirtyProfiles hands each changed profile to the save queue at most once per saveFlushIntervalSeconds, and the queue writes it off the World's goroutine. Use persistProfileNow for changes that must reach the store immediately.
 func (w *World) persistProfile(p *playerState) {
-	if p.isBot || p.profile == nil || w.store == nil {
+	if p.isBot || p.profile == nil || w.saves == nil {
 		return
 	}
-	if err := w.store.Save(p.profile.Snapshot()); err != nil {
-		// Store outages are counted separately (SaveErrorCount / LastSaveError) instead of flooding the 6-entry anti-cheat alert ring.
-		w.lastSaveErr = err
-		w.saveErrCount++
-		if !p.saveFailed {
-			p.saveFailed = true
-			w.markProfileNotice(p.peerID, "警告：存档写入失败，将自动重试；请联系管理员检查存储服务")
-		}
-		return
-	}
-	p.saveFailed = false
+	p.persistDirty = true
 }
 
-// saveRetryIntervalSeconds bounds how often profiles whose last Store.Save failed are retried, so an outage costs at most one write attempt per affected player per interval.
-const saveRetryIntervalSeconds = 5
-
-// retryFailedSaves re-persists every human profile whose last save failed, at most once per saveRetryIntervalSeconds.
-func (w *World) retryFailedSaves() {
-	if w.store == nil {
+// persistProfileSoon marks p's profile for a write at the start of the next tick instead of the next flush interval, for changes whose loss in a crash would duplicate or destroy value across characters: trades, mail and COD settlement, auction and crystal spending. Deferring to the tick boundary means a burst of such commands still costs one snapshot per tick.
+func (w *World) persistProfileSoon(p *playerState) {
+	if p.isBot || p.profile == nil || w.saves == nil {
 		return
 	}
-	interval := uint64(max(1, w.tickRate*saveRetryIntervalSeconds))
+	p.persistDirty = true
+	p.persistUrgent = true
+	w.urgentSaves = true
+}
+
+// persistProfileNow snapshots p's profile and queues it for an immediate background write. Logout uses it because the player is gone after this tick.
+func (w *World) persistProfileNow(p *playerState) {
+	if p.isBot || p.profile == nil || w.saves == nil {
+		return
+	}
+	p.persistDirty = false
+	p.persistUrgent = false
+	w.saves.Enqueue(p.profile.Snapshot())
+}
+
+// saveFlushIntervalSeconds bounds how often a changed profile is snapshotted and queued, so a player spamming cheap commands costs at most one write per interval instead of one per command.
+const saveFlushIntervalSeconds = 5
+
+// flushDirtyProfiles queues every changed profile once per saveFlushIntervalSeconds and refreshes each player's save-failure state from the queue, which retries failed writes on its own backoff.
+func (w *World) flushDirtyProfiles() {
+	if w.saves == nil {
+		return
+	}
+	if w.urgentSaves {
+		w.urgentSaves = false
+		for _, id := range w.sortedPeerIDs() {
+			if p := w.players[id]; p != nil && p.persistUrgent {
+				w.persistProfileNow(p)
+			}
+		}
+	}
+	interval := uint64(max(1, w.tickRate*saveFlushIntervalSeconds))
 	if w.tick%interval != 0 {
 		return
 	}
+	w.queueDirtyProfiles()
+	w.refreshSaveHealth()
+	w.pruneDeparted()
+}
+
+func (w *World) queueDirtyProfiles() {
 	for _, id := range w.sortedPeerIDs() {
-		if p := w.players[id]; p != nil && p.saveFailed {
-			w.persistProfile(p)
+		if p := w.players[id]; p != nil && p.persistDirty {
+			w.persistProfileNow(p)
 		}
 	}
 }
 
-// PendingSaveRetries returns how many connected players have unsaved progress waiting for a Store.Save retry.
+// refreshSaveHealth mirrors the save queue's failure state onto each player and warns a player once per outage. Store outages are reported here and through the queue's stats instead of flooding the 6-entry anti-cheat alert ring.
+func (w *World) refreshSaveHealth() {
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p == nil || p.isBot || p.profile == nil {
+			continue
+		}
+		failing, _ := w.saves.Failing(p.name)
+		if failing && !p.saveFailed {
+			w.markProfileNotice(p.peerID, "警告：存档写入失败，将自动重试；请联系管理员检查存储服务")
+		}
+		p.saveFailed = failing
+	}
+}
+
+// pruneDeparted forgets removed characters whose final write has completed.
+func (w *World) pruneDeparted() {
+	kept := w.departed[:0]
+	for _, name := range w.departed {
+		if w.saves.Queued(name) {
+			kept = append(kept, name)
+		}
+	}
+	clear(w.departed[len(kept):])
+	w.departed = kept
+}
+
+// FlushSaves queues every changed profile and waits until the profiles of this World's players, and of the players it removed since, are written. The server calls it on room shutdown after removing every player. It blocks on the store, so it must not run inside a normal tick; call it on the World's goroutine.
+func (w *World) FlushSaves() error {
+	if w.saves == nil {
+		return nil
+	}
+	w.queueDirtyProfiles()
+	names := append([]string(nil), w.departed...)
+	for _, id := range w.sortedPeerIDs() {
+		if p := w.players[id]; p != nil && !p.isBot && p.profile != nil {
+			names = append(names, p.name)
+		}
+	}
+	err := w.saves.FlushNames(names...)
+	w.refreshSaveHealth()
+	w.pruneDeparted()
+	return err
+}
+
+// PendingSaveRetries returns how many connected players have unsaved progress waiting for the save queue to retry a failed write.
 func (w *World) PendingSaveRetries() int {
 	n := 0
 	for _, p := range w.players {
@@ -1676,16 +1648,61 @@ func (w *World) awardVictoryRewards() {
 	if clearSec < 1 {
 		clearSec = 1
 	}
+	// A 5-player Mythic+ kill only pays out as the completion of a live keystone run; re-killing the boss after the run finished (Retry) or without a run pays the locked token.
+	mplusDungeon := w.difficulty == data.DiffMythicPlus && !enc.IsRaid
+	keyOut := w.settleKeystoneRun()
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
 		if p.isBot || p.profile == nil {
+			continue
+		}
+		baseClear := protocol.DungeonClearView{
+			Wing:       w.encounterIdx,
+			Difficulty: w.difficulty,
+			ClearSec:   uint16(math.Round(float64(clearSec))),
+		}
+		if ok, reason := w.rewardEligible(p); !ok {
+			p.lastClear = &baseClear
+			w.markProfileDirty(p.peerID, reason)
+			continue
+		}
+		keyNotice := w.keystoneClearNotice(keyOut, p)
+		if p.profile.BossLootLocked(enc, w.difficulty) || (mplusDungeon && !keyOut.valid) {
+			res := p.profile.OnLockedBossDefeated(enc.BossID)
+			locked := baseClear
+			locked.XPGained = uint32(max(0, res.XPGained))
+			locked.Drops = []protocol.BagItemView{{ItemID: "aether-shard", Count: uint16(progression.LockedBossTokenShards)}}
+			p.lastClear = &locked
+			w.applyProfileStats(p, res.LeveledUp)
+			w.persistProfile(p)
+			notice := fmt.Sprintf("本周已获得该首领奖励：仅获得 %d 枚以太碎片", progression.LockedBossTokenShards)
+			if mplusDungeon && !keyOut.valid {
+				notice = fmt.Sprintf("没有进行中的钥石挑战：仅获得 %d 枚以太碎片", progression.LockedBossTokenShards)
+			}
+			if keyNotice != "" {
+				notice = keyNotice + " · " + notice
+			}
+			w.markProfileDirty(p.peerID, notice)
 			continue
 		}
 		res, err := p.profile.OnBossDefeatedWithDifficulty(enc.BossID, enc.LootTable, w.difficulty)
 		if err != nil {
 			continue
 		}
-		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, w.keystoneLevel, clearSec)
+		var timedKey uint8
+		if mplusDungeon && keyOut.timed {
+			timedKey = keyOut.level
+		}
+		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, timedKey, clearSec)
+		if !enc.IsRaid && (w.difficulty == data.DiffMythic || w.difficulty == data.DiffMythicPlus) && !p.profile.HasKeystone() {
+			p.profile.GrantKeystone(progression.MinKeystoneLevel, w.rollKeystoneWing())
+			got := fmt.Sprintf("获得史诗钥石 +%d %s", progression.MinKeystoneLevel, w.bundle.EncounterByIndex(p.profile.Instance.KeystoneWing).Name)
+			if keyNotice != "" {
+				keyNotice += " · " + got
+			} else {
+				keyNotice = got
+			}
+		}
 		_, _ = p.profile.GrantDungeonCurrencies(w.difficulty, enc.IsRaid)
 		w.onRealmBossClear(p, w.encounterIdx)
 		clearDrops := make([]protocol.BagItemView, 0, len(res.Drops))
@@ -1758,6 +1775,9 @@ func (w *World) awardVictoryRewards() {
 		if len(res.CompletedQuests) > 0 {
 			notice = "Quest done + " + notice
 		}
+		if keyNotice != "" {
+			notice = keyNotice + " · " + notice
+		}
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
@@ -1788,6 +1808,7 @@ func (w *World) markProfileNotice(peer netplay.PeerID, notice string) {
 // DrainProfileUpdates returns and clears all pending ProfileUpdate payloads for
 // human players whose progression changed since the last drain.
 func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate {
+	w.reportLostGrants()
 	if len(w.dirtyProfiles) == 0 {
 		return nil
 	}
@@ -1801,6 +1822,24 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 	}
 	clear(w.dirtyProfiles)
 	return out
+}
+
+// reportLostGrants surfaces system rewards a profile could not deliver because its Bag, Warehouse and capped mail queue were all full: each loss goes to the ops alert ring and the player sees a warning instead of the reward silently vanishing.
+func (w *World) reportLostGrants() {
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p == nil || p.isBot || p.profile == nil {
+			continue
+		}
+		lost := p.profile.TakeLostGrants()
+		if len(lost) == 0 {
+			continue
+		}
+		for _, l := range lost {
+			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[邮件系统] %s 邮箱队列已满，奖励无法投递：%s", p.name, l))
+		}
+		w.markProfileDirty(p.peerID, fmt.Sprintf("警告：行囊、仓库与邮箱均已满，%d 份奖励无法投递（%s）；请立即清理邮箱", len(lost), lost[0]))
+	}
 }
 
 func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.ProfileUpdate {
@@ -1881,12 +1920,14 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 	}
 	friendViews := make([]protocol.FriendView, len(prof.Friends))
 	for i, f := range prof.Friends {
+		// Class, level, online status and location come from the shared presence registry, not the save.
+		pres := w.social().PresenceOf(f.Name)
 		friendViews[i] = protocol.FriendView{
 			Name:        f.Name,
-			Class:       f.Class,
-			Level:       f.Level,
-			Zone:        f.Zone,
-			Online:      f.Online,
+			Class:       pres.Class,
+			Level:       pres.Level,
+			Zone:        pres.Zone,
+			Online:      pres.Online,
 			Affinity:    f.Affinity,
 			GiftedToday: f.GiftedToday,
 			GiftPending: f.GiftPending,
@@ -1979,6 +2020,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Events:              prof.EventSystemView(time.Now()),
 		Ops:                 w.buildOpsSystemView(p),
 		Realm:               w.buildRealmSystemView(p),
+		Social:              w.buildSocialView(p),
 	}
 }
 

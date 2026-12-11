@@ -18,12 +18,25 @@ func TestRealmPvPFactionsHomesteadLeaderboardsCodexAndPersistence(t *testing.T) 
 	}
 	p.Gold = 1500
 
-	// 1. PvP: Arena, Battleground, Duel & Honor Quartermaster
-	_, _, h1, _ := p.ResolveArenaMatch(0)
-	h2, _, _ := p.ResolveBattleground()
-	h3, _ := p.ResolveDuel(1)
+	// 1. PvP: results of fights the simulation played out (Arena Elo, Battleground, Duel) & Honor Quartermaster
+	startRating := p.Realm.ArenaRating
+	d1, h1, _ := p.RecordPvPResult(progression.PvPArena, true, startRating, "对手")
+	_, h2, _ := p.RecordPvPResult(progression.PvPBattleground, true, 1000, "对手")
+	_, h3, _ := p.RecordPvPResult(progression.PvPDuel, true, 1000, "对手")
 	if h1 <= 0 || h2 <= 0 || h3 <= 0 || p.Economy.Honor < 100 {
 		t.Fatalf("expected Honor earned from PvP, got %d (%d/%d/%d)", p.Economy.Honor, h1, h2, h3)
+	}
+	if d1 != 16 || p.Realm.ArenaRating != startRating+16 || p.Realm.ArenaWins != 1 {
+		t.Fatalf("an even-rated arena win must add 16 Elo: delta=%d rating=%d->%d wins=%d", d1, startRating, p.Realm.ArenaRating, p.Realm.ArenaWins)
+	}
+	ratingBefore := p.Realm.ArenaRating
+	if d, _, _ := p.RecordPvPResult(progression.PvPPracticeArena, true, 0, "AI 陪练·剑士"); d != 0 || p.Realm.ArenaRating != ratingBefore || p.Realm.ArenaWins != 1 {
+		t.Fatalf("practice fights against AI bots must not touch rating or wins: d=%d rating=%d", d, p.Realm.ArenaRating)
+	}
+	p.Realm.ArenaRating = progression.ArenaMinRating
+	p.RecordPvPResult(progression.PvPArena, false, 2000, "对手")
+	if p.Realm.ArenaRating != progression.ArenaMinRating {
+		t.Fatalf("arena rating must not drop below the floor, got %d", p.Realm.ArenaRating)
 	}
 	if _, err := p.BuyHonorReward(0); err != nil {
 		t.Fatalf("BuyHonorReward(0): %v", err)
@@ -59,12 +72,15 @@ func TestRealmPvPFactionsHomesteadLeaderboardsCodexAndPersistence(t *testing.T) 
 		t.Fatalf("unexpected harvest result: gold=%d shards=%d count=%d", gold, shards, p.Realm.HomeHarvestCount)
 	}
 
-	// 4. Leaderboards & Weekly Claim
-	rows, rank := progression.ComputeLeaderboard(0, p.Name, "晨星守望", 1500)
-	if len(rows) != 6 || rank != 1 {
-		t.Fatalf("expected rank #1 for score 1500, got rank=%d len=%d", rank, len(rows))
+	// 4. Leaderboard scores come from the stored profile; the server ranks them (sim.SocialHub). Weekly claim pays by the real rank.
+	scores := p.LeaderboardScores()
+	if scores.Score(progression.BoardLevel) != uint32(p.Level) || scores.Score(progression.BoardPvPRating) != uint32(p.Realm.ArenaRating) {
+		t.Fatalf("leaderboard scores = %+v, want level %d and rating %d", scores, p.Level, p.Realm.ArenaRating)
 	}
-	cryst, _, err := p.ClaimWeeklyLeaderboardReward(rank)
+	if got := progression.ScoresFromSnapshot(p.Snapshot()); got != scores {
+		t.Fatalf("ScoresFromSnapshot = %+v, want %+v", got, scores)
+	}
+	cryst, _, err := p.ClaimWeeklyLeaderboardReward(1)
 	if err != nil || cryst != 360 {
 		t.Fatalf("ClaimWeeklyLeaderboardReward(1): cryst=%d err=%v", cryst, err)
 	}

@@ -173,7 +173,7 @@ func synthLoot() []float64 {
 	return out
 }
 
-func encodeWAV(samples []float64) []byte {
+func encodeWAV[T float32 | float64](samples []T) []byte {
 	const (
 		channels      = 1
 		bitsPerSample = 16
@@ -200,7 +200,8 @@ func encodeWAV(samples []float64) []byte {
 	binary.LittleEndian.PutUint32(buf[40:44], uint32(dataSize))
 
 	off := 44
-	for _, s := range samples {
+	for _, v := range samples {
+		s := float64(v)
 		if math.IsNaN(s) || math.IsInf(s, 0) {
 			s = 0
 		}

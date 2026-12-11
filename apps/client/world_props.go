@@ -210,6 +210,9 @@ func addStaticWorldProp(addFn func(staticProp), prop *worldPropGPU, x, y, z, rad
 
 // buildGenshinSlimeMesh creates a smooth bouncy Genshin-style teardrop slime dome
 // grounded at Y=0 with clean spherical UV mapping (U=0.5 facing +Z front for the face!).
+// genshinSlimeRadius is the widest horizontal radius of the procedural slime body (buildGenshinSlimeMesh); the Kiln slime model is scaled to the same footprint.
+const genshinSlimeRadius = 0.66
+
 func buildGenshinSlimeMesh() render3d.Mesh {
 	const rings = 20
 	const slices = 28
@@ -354,7 +357,12 @@ func (r *toonRenderer) setupWorldProps(
 	r.propTreeSakura = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_sakura.glb", 0.09, cpuMeshes)
 	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06, cpuMeshes)
 
-	if gm, err := render3d.UploadMesh(cx, dev, buildGenshinSlimeMesh(), render3d.MeshUpload{
+	// The Kiln-sculpted slime.glb is the slime body; the procedural teardrop is the fallback when it cannot be loaded.
+	slimeMesh := buildGenshinSlimeMesh()
+	if kiln, err := loadEmbeddedGLBMesh("slime.glb"); err == nil {
+		slimeMesh = prepareKilnSlimeMesh(kiln, genshinSlimeRadius)
+	}
+	if gm, err := render3d.UploadMesh(cx, dev, slimeMesh, render3d.MeshUpload{
 		Label:    "world.genshin_slime",
 		Retained: true,
 	}); err == nil {

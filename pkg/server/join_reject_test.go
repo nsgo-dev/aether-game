@@ -222,9 +222,11 @@ func TestServerRejectsRestoreFailureBeforeWelcome(t *testing.T) {
 		_, ok := sess.JoinRejected()
 		return ok
 	})
-	if _, exists := roomByTag(srv, "corrupt"); exists {
-		t.Fatal("restore failure must not create or seat a room")
-	}
+	// The save is loaded by the room's world after the peer joins the room (off the routing loop), so the room exists; the rejected peer must have been removed from it again.
+	waitUntil(t, "rejected peer leaves the room", func() bool {
+		info, exists := roomByTag(srv, "corrupt")
+		return !exists || info.Members == 0
+	})
 	if st.saves != 0 {
 		t.Fatalf("Store.Save must not be called for a rejected corrupt profile, got %d", st.saves)
 	}

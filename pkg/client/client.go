@@ -3,6 +3,7 @@
 package client
 
 import (
+	"errors"
 	"math"
 	"sync"
 	"time"
@@ -32,6 +33,8 @@ type Session struct {
 	joinSent    bool
 	welcome     protocol.Welcome
 	hasWelcome  bool
+	transfer    protocol.ZoneTransfer // latest server-driven room switch
+	moving      bool                  // a room switch is in progress: waiting for the destination room's Welcome
 	reject      protocol.JoinReject
 	hasReject   bool
 	ring        [3]protocol.Snapshot
@@ -87,6 +90,18 @@ func (s *Session) Poll() {
 				s.welcome = w
 				s.hasWelcome = true
 				s.hasReject = false
+				s.moving = false
+				s.mu.Unlock()
+			}
+		case protocol.MsgZoneTransfer:
+			if zt, err := protocol.DecodeZoneTransfer(pkt.Payload); err == nil {
+				s.mu.Lock()
+				// The old room's world has let go of this character: drop its snapshots (the new room's ticks start over) and hold input until the destination room welcomes us.
+				s.transfer = zt
+				s.moving = true
+				s.hasWelcome = false
+				s.hasSnapshot = false
+				s.hasPrev = false
 				s.mu.Unlock()
 			}
 		case protocol.MsgJoinReject:
@@ -103,13 +118,22 @@ func (s *Session) Poll() {
 			}
 		case protocol.MsgSnapshot:
 			s.mu.Lock()
+			if s.moving {
+				// In-flight snapshots of the room we just left.
+				s.mu.Unlock()
+				continue
+			}
 			dst := &s.ring[s.freeIdx]
 			if err := protocol.DecodeSnapshotInto(pkt.Payload, dst); err == nil {
-				if !s.hasSnapshot {
+				// A late snapshot of a previous room is dropped: its tick numbering is unrelated to the current room's.
+				staleRoom := s.hasWelcome && s.welcome.RoomID != 0 && dst.RoomID != s.welcome.RoomID
+				switch {
+				case staleRoom:
+				case !s.hasSnapshot:
 					s.curIdx, s.freeIdx = s.freeIdx, s.curIdx
 					s.currTime = now
 					s.hasSnapshot = true
-				} else if dst.Tick > s.ring[s.curIdx].Tick {
+				case dst.Tick > s.ring[s.curIdx].Tick:
 					oldPrev := s.prevIdx
 					s.prevIdx = s.curIdx
 					s.curIdx = s.freeIdx
@@ -117,7 +141,7 @@ func (s *Session) Poll() {
 					s.prevTime = s.currTime
 					s.currTime = now
 					s.hasPrev = true
-				} else if dst.Tick == s.ring[s.curIdx].Tick {
+				case dst.Tick == s.ring[s.curIdx].Tick:
 					s.curIdx, s.freeIdx = s.freeIdx, s.curIdx
 					s.currTime = now
 				}
@@ -306,9 +330,57 @@ func (s *Session) SendChat(text string) error {
 	return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeChat(protocol.ChatMessage{Text: text}))
 }
 
+// SendChannelChat sends text on a chat channel (protocol.ChatChannel*); target names the recipient of a whisper.
+func (s *Session) SendChannelChat(channel uint8, target, text string) error {
+	s.mu.Lock()
+	ready := s.hasWelcome
+	s.mu.Unlock()
+	if !ready || text == "" {
+		return nil
+	}
+	return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeChat(protocol.ChatMessage{Text: text, Channel: channel, Target: target}))
+}
+
+// Transferring reports whether the server is moving this session to another room (a dungeon instance or a hub shard), with the announced destination. It turns false once the destination room's Welcome arrives.
+func (s *Session) Transferring() (protocol.ZoneTransfer, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.transfer, s.moving
+}
+
 // RequestRoomList asks the server for a fresh list of open rooms.
 func (s *Session) RequestRoomList() error {
 	return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeRoomList(nil))
+}
+
+// ErrRoomListTimeout is returned by ProbeRoomList when the server does not answer in time.
+var ErrRoomListTimeout = errors.New("client: room list request timed out")
+
+// ProbeRoomList asks the server behind tr for its open rooms without joining and returns them with the measured request round-trip time. It consumes every packet tr receives meanwhile, so use a transport dedicated to the probe.
+func ProbeRoomList(tr netplay.Transport, serverPeer netplay.PeerID, timeout time.Duration) ([]protocol.RoomSummary, time.Duration, error) {
+	start := time.Now()
+	if err := tr.Send(serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeRoomList(nil)); err != nil {
+		return nil, 0, err
+	}
+	deadline := start.Add(timeout)
+	for time.Now().Before(deadline) {
+		for {
+			pkt, ok := tr.Recv()
+			if !ok {
+				break
+			}
+			if len(pkt.Payload) == 0 || pkt.Payload[0] != protocol.MsgRoomList {
+				continue
+			}
+			list, err := protocol.DecodeRoomList(pkt.Payload)
+			if err != nil {
+				return nil, 0, err
+			}
+			return list, time.Since(start), nil
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return nil, 0, ErrRoomListTimeout
 }
 
 // Rooms returns the most recently received room browser list.

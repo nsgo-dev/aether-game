@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -22,7 +23,8 @@ func TestSimFivePlayerMythicPlusAndTenPlayerRaidProgression(t *testing.T) {
 	}
 	_ = w.DrainProfileUpdates()
 
-	// 1. Select M+ Keystone +9 and enter 5-player Wing 1 (Frostspire Sanctum) at Mythic+!
+	// 1. Holding a +10 Frostspire keystone, run it at +9 and enter 5-player Wing 1 (Frostspire Sanctum) at Mythic+!
+	w.GrantKeystoneForTest(peer, 10, 1)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActSelectKeyBase + 9})
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActEnterDungeonBase + 1*4 + data.DiffMythicPlus})
 	snap := w.Snapshot()
@@ -69,7 +71,25 @@ func TestSimFivePlayerMythicPlusAndTenPlayerRaidProgression(t *testing.T) {
 	won := false
 	var winProf protocol.ProfileUpdate
 	for range 3200 {
-		w.ApplyInput(peer, protocol.Input{TargetID: sim.BossEntityID, CastSlot: 1})
+		// The leader is a melee Vanguard: close in on the boss so it really takes part in the fight (boss rewards require participation).
+		var moveX, moveZ float32
+		cur := w.Snapshot()
+		for _, pl := range cur.Players {
+			if pl.PeerID != peer {
+				continue
+			}
+			if dx := cur.Boss.X - pl.X; dx > 1.5 {
+				moveX = 1
+			} else if dx < -1.5 {
+				moveX = -1
+			}
+			if dz := cur.Boss.Z - pl.Z; dz > 1.5 {
+				moveZ = 1
+			} else if dz < -1.5 {
+				moveZ = -1
+			}
+		}
+		w.ApplyInput(peer, protocol.Input{MoveX: moveX, MoveZ: moveZ, TargetID: sim.BossEntityID, CastSlot: 1})
 		w.Step()
 		s := w.Snapshot()
 		if s.Boss.Phase >= 2 {
@@ -122,7 +142,8 @@ func TestSimFivePlayerMythicPlusAndTenPlayerRaidProgression(t *testing.T) {
 		t.Fatalf("expected Resume Raid to enter Boss 2 (idx=1), got raid=%v idx=%d", snapResume.IsRaid, snapResume.RaidBossIdx)
 	}
 
-	// 6. Reset Raid Lockout -> clears RaidBossMask back to 0!
+	// 6. Paid Reset Raid Lockout -> clears RaidBossMask back to 0!
+	w.GrantForTest(peer, progression.RaidLockoutResetCost, nil)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActResetRaid})
 	resetProf := w.DrainProfileUpdates()[peer]
 	if resetProf.InstanceProgress == nil || resetProf.InstanceProgress.RaidBossMask[data.DiffNormal] != 0 {

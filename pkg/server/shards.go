@@ -1,0 +1,414 @@
+package server
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/game/pkg/online/gameserver"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+)
+
+// Room kinds. With Config.StartInHub, quick-join rooms are large open-world hub shards and every dungeon or raid runs in its own per-party instance room; tagged rooms stay standalone rooms that switch everyone between the open world and an instance together.
+const (
+	roomStandalone uint8 = iota
+	roomHub
+	roomInstance
+)
+
+const (
+	// DefaultHubCapacity is the default player cap of one hub shard.
+	DefaultHubCapacity = 50
+	// maxRoomCapacity is the largest capacity a room summary can report.
+	maxRoomCapacity = 255
+	// hubAOIMinPlayers is the shard population above which snapshots are filtered per observer by HubAOI.
+	hubAOIMinPlayers = 12
+)
+
+// transferJob is a room move queued by a match goroutine and carried out on the Host goroutine.
+type transferJob struct {
+	from uint64
+	t    sim.ShardTransfer
+}
+
+// transferCancel tells the source world that the server could not move peers.
+type transferCancel struct {
+	peers  []netplay.PeerID
+	reason string
+}
+
+// arrivalSpot places a player who moved into a hub shard.
+type arrivalSpot struct {
+	room uint64
+	x, z float32
+}
+
+// queueTransfers hands room moves from roomID's world to the Host goroutine.
+func (s *Server) queueTransfers(roomID uint64, ts []sim.ShardTransfer) {
+	s.mu.Lock()
+	for _, t := range ts {
+		s.transferJobs = append(s.transferJobs, transferJob{from: roomID, t: t})
+	}
+	s.hasTransfers.Store(true)
+	s.mu.Unlock()
+}
+
+// takeCancels returns and clears the transfer cancellations for roomID's world.
+func (s *Server) takeCancels(roomID uint64) []transferCancel {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.cancels[roomID]
+	delete(s.cancels, roomID)
+	return out
+}
+
+// takeArrival returns and clears where peer should appear in roomID.
+func (s *Server) takeArrival(peer netplay.PeerID, roomID uint64) (arrivalSpot, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	spot, ok := s.arrivals[peer]
+	if !ok || spot.room != roomID {
+		return arrivalSpot{}, false
+	}
+	delete(s.arrivals, peer)
+	return spot, true
+}
+
+// runTransfers carries out queued room moves. It runs on the Host goroutine between draining peer events and routing packets (see pumpTransport), so it is serialized with Host.leaveEveryRoom: a peer that disconnected is already out of every room, and one that disconnects later is removed from its new room too.
+func (s *Server) runTransfers() {
+	if !s.hasTransfers.Load() {
+		return
+	}
+	s.mu.Lock()
+	jobs := s.transferJobs
+	s.transferJobs = nil
+	s.hasTransfers.Store(false)
+	type note struct {
+		peer netplay.PeerID
+		raw  []byte
+	}
+	var notes []note
+	for _, job := range jobs {
+		for peer, raw := range s.executeTransferLocked(job) {
+			notes = append(notes, note{peer: peer, raw: raw})
+		}
+	}
+	s.mu.Unlock()
+	for _, n := range notes {
+		if err := sendControl(s.Host.Transport, n.peer, n.raw); err == nil {
+			s.bytesOut.Add(uint64(len(n.raw)))
+		}
+	}
+}
+
+// executeTransferLocked moves job's peers and returns the MsgZoneTransfer to send to each moved peer; the caller holds s.mu.
+func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byte {
+	src, ok := s.Rooms.Get(job.from)
+	if !ok {
+		return nil
+	}
+	var movers []netplay.PeerID
+	for _, p := range job.t.Peers {
+		if _, logged := s.peerNames[p]; logged && roomHasMember(src, p) {
+			movers = append(movers, p)
+		}
+	}
+	if len(movers) == 0 {
+		return nil
+	}
+	var (
+		dst  *gameserver.Room
+		err  error
+		note protocol.ZoneTransfer
+	)
+	switch job.t.Kind {
+	case protocol.ZoneTransferToInstance:
+		dst, err = s.createRoomOfKindLocked(movers[0], roomInstance, max(s.cfg.InstanceCapacity, len(movers)), true)
+		if err != nil {
+			s.cancelLocked(job.from, movers, "副本开启失败："+err.Error())
+			return nil
+		}
+		s.instanceSpecs[dst.ID()] = job.t.Spec
+		s.instanceHome[dst.ID()] = job.from
+		note = protocol.ZoneTransfer{Kind: protocol.ZoneTransferToInstance, Wing: job.t.Spec.Wing, Difficulty: job.t.Spec.Difficulty}
+	case protocol.ZoneTransferToHub:
+		dst, err = s.hubForLocked(movers[0], s.instanceHome[job.from], len(movers))
+		if err != nil {
+			s.cancelLocked(job.from, movers, "返回主城失败："+err.Error())
+			return nil
+		}
+		note = protocol.ZoneTransfer{Kind: protocol.ZoneTransferToHub}
+	default:
+		return nil
+	}
+	note.RoomID = dst.ID()
+	raw := protocol.EncodeZoneTransfer(note)
+	out := make(map[netplay.PeerID][]byte, len(movers))
+	var failed []netplay.PeerID
+	for _, p := range movers {
+		s.Rooms.Leave(src.ID(), p)
+		if _, err := s.Rooms.Join(dst.ID(), p); err != nil {
+			// The destination refused the join: put the peer back in the slot it just left.
+			_, _ = s.Rooms.Join(src.ID(), p)
+			failed = append(failed, p)
+			continue
+		}
+		out[p] = raw
+	}
+	if len(out) > 0 {
+		if err := s.ensureRunningLocked(dst); err != nil {
+			for p := range out {
+				s.Rooms.Leave(dst.ID(), p)
+				_, _ = s.Rooms.Join(src.ID(), p)
+				failed = append(failed, p)
+			}
+			clear(out)
+		}
+	}
+	if len(failed) > 0 {
+		s.cancelLocked(job.from, failed, "目标区域已满或无法开启，请稍后重试")
+	}
+	if job.t.Kind == protocol.ZoneTransferToHub && job.t.HasSpot {
+		for p := range out {
+			s.arrivals[p] = arrivalSpot{room: dst.ID(), x: job.t.SpotX, z: job.t.SpotZ}
+		}
+	}
+	return out
+}
+
+func (s *Server) cancelLocked(roomID uint64, peers []netplay.PeerID, reason string) {
+	s.cancels[roomID] = append(s.cancels[roomID], transferCancel{peers: append([]netplay.PeerID(nil), peers...), reason: reason})
+}
+
+// hubForLocked picks the hub shard players leaving an instance go to: the shard they came from when it still has room, else any open shard with room, else a new shard.
+func (s *Server) hubForLocked(peer netplay.PeerID, home uint64, need int) (*gameserver.Room, error) {
+	fits := func(id uint64) (*gameserver.Room, bool) {
+		if s.roomKind[id] != roomHub {
+			return nil, false
+		}
+		room, ok := s.Rooms.Get(id)
+		if !ok || room.State() == gameserver.RoomEnded || len(room.Members())+need > room.Capacity() {
+			return nil, false
+		}
+		return room, true
+	}
+	if home != 0 {
+		if room, ok := fits(home); ok {
+			return room, nil
+		}
+	}
+	for _, info := range s.Rooms.List() {
+		if room, ok := fits(info.ID); ok {
+			return room, nil
+		}
+	}
+	// Returning players must not be stranded by the per-character creation rate, so only the room caps apply here.
+	if err := s.checkRoomCapsLocked(peer, nil); err != nil {
+		return nil, err
+	}
+	return s.newRoomLocked(roomHub, s.cfg.HubCapacity, false)
+}
+
+// createRoomOfKindLocked creates a room of kind for peer after the room caps and peer's creation rate, and records the creation.
+func (s *Server) createRoomOfKindLocked(peer netplay.PeerID, kind uint8, capacity int, private bool) (*gameserver.Room, error) {
+	now := time.Now()
+	if err := s.checkRoomCreateLocked(peer, nil, now); err != nil {
+		return nil, err
+	}
+	room, err := s.newRoomLocked(kind, capacity, private)
+	if err != nil {
+		return nil, err
+	}
+	key := s.rateKeyLocked(peer)
+	s.roomCreates[key] = append(s.roomCreates[key], now)
+	return room, nil
+}
+
+// newRoomLocked creates a room of kind without any limit checks.
+func (s *Server) newRoomLocked(kind uint8, capacity int, private bool) (*gameserver.Room, error) {
+	room, err := s.Rooms.Create(min(max(capacity, 1), maxRoomCapacity), private)
+	if err != nil {
+		return nil, err
+	}
+	s.roomKind[room.ID()] = kind
+	switch kind {
+	case roomHub:
+		room.SetLabel(map[string]string{"kind": "hub"})
+	case roomInstance:
+		room.SetLabel(map[string]string{"kind": "instance"})
+	}
+	return room, nil
+}
+
+// snapshotSender encodes and sends one room's snapshots, filtering players per observer where a shared broadcast would be too large.
+type snapshotSender struct {
+	aoi      *sim.HubAOI
+	filtered []protocol.PlayerSnapshot
+	capper   nearestCapper
+	buf      []byte
+	shared   []sharedSnapshot // encodings reused by observers with the same run settings, valid while gen matches
+	gen      uint64
+}
+
+// sharedSnapshot is one tick's broadcast encoding for observers that see identical content.
+type sharedSnapshot struct {
+	key [3]uint8 // difficulty, keystone level, affix mask
+	gen uint64
+	buf []byte
+}
+
+// maxSharedSnapshots bounds the cached broadcast encodings; distinct run settings beyond it are encoded per observer.
+const maxSharedSnapshots = 8
+
+func newSnapshotSender() *snapshotSender {
+	return &snapshotSender{aoi: sim.NewHubAOI(32.0, 2)}
+}
+
+// send delivers full to every target. Players are filtered by HubAOI in a populated open world and capped to the protocol.MaxPlayers nearest the observer (the observer always included); in a hub shard each observer also sees its own run settings from preview. Observers that end up with identical content share one encoding.
+func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []netplay.PeerID, preview func(netplay.PeerID) (uint8, uint8, uint8, bool)) {
+	filter := full.Zone == protocol.ZoneHub && len(full.Players) > hubAOIMinPlayers
+	if filter {
+		ss.aoi.PreparePlayers(full.Players)
+		filter = !ss.aoi.AllMutuallyVisible()
+	}
+	perPeer := filter || len(full.Players) > protocol.MaxPlayers
+	ss.gen++
+	for _, m := range targets {
+		peerSnap := *full
+		if preview != nil {
+			if d, k, a, ok := preview(m); ok {
+				peerSnap.Difficulty, peerSnap.KeystoneLevel, peerSnap.AffixMask = d, k, a
+			}
+		}
+		var raw []byte
+		if perPeer {
+			players := full.Players
+			if filter {
+				ss.filtered = ss.aoi.FilterPlayersInto(ss.filtered[:0], m, players)
+				players = ss.filtered
+			}
+			peerSnap.Players = ss.capper.capFor(m, players)
+			ss.buf = protocol.EncodeSnapshotAppend(ss.buf[:0], peerSnap)
+			raw = ss.buf
+		} else {
+			raw = ss.sharedEncoding(&peerSnap)
+		}
+		if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, raw); err == nil {
+			s.roomSent.Add(1)
+			s.bytesOut.Add(uint64(len(raw)))
+		}
+	}
+}
+
+// sharedEncoding returns this tick's encoding of snap, encoding it once per distinct run-settings key.
+func (ss *snapshotSender) sharedEncoding(snap *protocol.Snapshot) []byte {
+	key := [3]uint8{snap.Difficulty, snap.KeystoneLevel, snap.AffixMask}
+	free := -1
+	for i := range ss.shared {
+		e := &ss.shared[i]
+		if e.key == key {
+			if e.gen != ss.gen {
+				e.buf = protocol.EncodeSnapshotAppend(e.buf[:0], *snap)
+				e.gen = ss.gen
+			}
+			return e.buf
+		}
+		if free < 0 && e.gen != ss.gen {
+			free = i
+		}
+	}
+	switch {
+	case len(ss.shared) < maxSharedSnapshots:
+		ss.shared = append(ss.shared, sharedSnapshot{key: key})
+		free = len(ss.shared) - 1
+	case free < 0:
+		ss.buf = protocol.EncodeSnapshotAppend(ss.buf[:0], *snap)
+		return ss.buf
+	}
+	e := &ss.shared[free]
+	e.key, e.gen = key, ss.gen
+	e.buf = protocol.EncodeSnapshotAppend(e.buf[:0], *snap)
+	return e.buf
+}
+
+// nearestCapper keeps the protocol.MaxPlayers players nearest an observer, the observer first in priority, preserving input order.
+type nearestCapper struct {
+	idx  []int
+	dist []float32
+	out  []protocol.PlayerSnapshot
+}
+
+func (c *nearestCapper) capFor(observer netplay.PeerID, players []protocol.PlayerSnapshot) []protocol.PlayerSnapshot {
+	if len(players) <= protocol.MaxPlayers {
+		return players
+	}
+	var ox, oz float32
+	for i := range players {
+		if players[i].PeerID == observer {
+			ox, oz = players[i].X, players[i].Z
+			break
+		}
+	}
+	c.idx = c.idx[:0]
+	c.dist = c.dist[:0]
+	for i := range players {
+		c.idx = append(c.idx, i)
+		d := float32(-1)
+		if players[i].PeerID != observer {
+			dx, dz := players[i].X-ox, players[i].Z-oz
+			d = dx*dx + dz*dz
+		}
+		c.dist = append(c.dist, d)
+	}
+	slices.SortFunc(c.idx, func(a, b int) int { return cmp.Or(cmp.Compare(c.dist[a], c.dist[b]), cmp.Compare(a, b)) })
+	keep := c.idx[:protocol.MaxPlayers]
+	slices.Sort(keep)
+	c.out = c.out[:0]
+	for _, i := range keep {
+		c.out = append(c.out, players[i])
+	}
+	return c.out
+}
+
+// routeChat delivers a chat line from peer by its channel: the room for say, the party roster, everyone on the chat hub for world, and the named character for a whisper (echoed back to the sender). A whisper-channel system line is a private reply to peer.
+func (s *Server) routeChat(world *sim.World, peer netplay.PeerID, members []netplay.PeerID, out protocol.ChatMessage) {
+	raw := protocol.EncodeChat(out)
+	toPeer := func(dst netplay.PeerID, payload []byte) {
+		if err := sendControl(s.Host.Transport, dst, payload); err == nil {
+			s.bytesOut.Add(uint64(len(payload)))
+		}
+	}
+	switch out.Channel {
+	case protocol.ChatChannelParty:
+		delivered := false
+		for _, name := range world.PartyRoster(peer) {
+			if s.chat.deliver(name, raw) {
+				delivered = true
+			}
+		}
+		if !delivered {
+			toPeer(peer, raw)
+		}
+	case protocol.ChatChannelWorld:
+		if s.chat.broadcast(raw) == 0 {
+			toPeer(peer, raw)
+		}
+	case protocol.ChatChannelWhisper:
+		if out.System {
+			toPeer(peer, raw)
+			return
+		}
+		if !s.chat.deliver(out.Target, raw) {
+			toPeer(peer, protocol.EncodeChat(protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("%s 不在线", out.Target), System: true, Channel: protocol.ChatChannelWhisper, Target: out.Sender}))
+			return
+		}
+		toPeer(peer, raw)
+	default:
+		for _, dst := range members {
+			toPeer(dst, raw)
+		}
+	}
+}

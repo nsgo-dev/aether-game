@@ -15,86 +15,104 @@ type gachaPull struct {
 	name  string
 }
 
+// gachaState mirrors the server's authoritative Starlight Wish view (protocol.WishView); the client never rolls.
 type gachaState struct {
-	pity5 int
-	pity4 int
-	last  []gachaPull
-	rng   uint64
+	pity5   int
+	pity4   int
+	last    []gachaPull
+	seenSeq uint32
+	synced  bool
+	pending bool
 }
 
-func (g *gachaState) nextFloat() float64 {
-	if g.rng == 0 {
-		g.rng = 0x9e3779b97f4a7c15
-	}
-	g.rng += 0x9e3779b97f4a7c15
-	z := g.rng
-	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
-	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
-	z = z ^ (z >> 31)
-	return float64(z>>11) / float64(uint64(1)<<53)
-}
-
-var (
-	gachaPool5RateUp = []string{"艾瑟琳 · 潮汐之心"}
-	gachaPool5Std    = []string{"岚雀 · 疾风游侠", "铁砧 · 岩心壁垒", "星穹裁决之刃"}
-	gachaPool4       = []string{"鸣弦 · 织风者", "白芷 · 潮音祭司", "绯音 · 炎爆法师", "晨曦审判者之锤", "潮汐守护者肩甲", "霜晶指环"}
-	gachaPool3       = []string{"琥珀铁剑", "学徒法杖", "旅者短弓", "风鸣羽披风", "星尘矿石 ×5", "强效治疗药水 ×3"}
-)
-
+// doGachaPull asks the server to roll a 1- or 10-pull wish. The results, pity and crystal balance are shown when the server's profile update arrives (applyWishView).
 func (a *clientApp) doGachaPull(count int) {
 	cost := 160 * count
-	cur := a.crystals.Get()
-	if cur < cost {
+	if a.crystals.Get() < cost {
 		a.gachaMsg.Set(fmt.Sprintf("星辉结晶不足，需要 %d 枚", cost))
 		return
 	}
-	a.crystals.Set(cur - cost)
+	if a.session == nil {
+		a.gachaMsg.Set("未连接服务器，无法祈愿")
+		return
+	}
 	if count >= 10 {
 		a.sendEconomyCmd(protocol.EconActSpendCrystals1600)
 	} else {
 		a.sendEconomyCmd(protocol.EconActSpendCrystals160)
 	}
-	out := make([]gachaPull, 0, count)
-	gotFive := ""
-	for range count {
-		a.gacha.pity5++
-		a.gacha.pity4++
-		a.achPulls++
-		p5 := 0.006
-		if a.gacha.pity5 >= 74 {
-			p5 += float64(a.gacha.pity5-73) * 0.06
+	a.gacha.pending = true
+	a.gachaMsg.Set("祈愿中…")
+}
+
+// applyWishView adopts the server's pity counters and, when Seq advanced, the server-rolled results of the latest pull. notice is the update's LastNotice, shown when a pending pull was refused.
+func (a *clientApp) applyWishView(wv *protocol.WishView, notice string) {
+	if wv == nil {
+		return
+	}
+	changed := a.gacha.pity5 != int(wv.Pity5) || a.gacha.pity4 != int(wv.Pity4)
+	a.gacha.pity5 = int(wv.Pity5)
+	a.gacha.pity4 = int(wv.Pity4)
+	if !a.gacha.synced {
+		// First view of this session: adopt the counter without replaying an old result as new.
+		a.gacha.synced = true
+		a.gacha.seenSeq = wv.Seq
+		if changed {
+			a.gachaVer.Set(a.gachaVer.Get() + 1)
 		}
-		r := a.gacha.nextFloat()
-		var res gachaPull
-		if r < p5 || a.gacha.pity5 >= 90 {
-			if a.gacha.nextFloat() < 0.5 {
-				res = gachaPull{stars: 5, name: gachaPool5RateUp[0]}
-			} else {
-				idx := int(a.gacha.nextFloat()*float64(len(gachaPool5Std))) % len(gachaPool5Std)
-				res = gachaPull{stars: 5, name: gachaPool5Std[idx]}
-			}
-			a.gacha.pity5 = 0
-			a.gacha.pity4 = 0
-			gotFive = res.name
-		} else if r < p5+0.051 || a.gacha.pity4 >= 10 {
-			idx := int(a.gacha.nextFloat()*float64(len(gachaPool4))) % len(gachaPool4)
-			res = gachaPull{stars: 4, name: gachaPool4[idx]}
-			a.gacha.pity4 = 0
-		} else {
-			idx := int(a.gacha.nextFloat()*float64(len(gachaPool3))) % len(gachaPool3)
-			res = gachaPull{stars: 3, name: gachaPool3[idx]}
+		return
+	}
+	if wv.Seq == a.gacha.seenSeq {
+		if a.gacha.pending && notice != "" {
+			a.gacha.pending = false
+			a.gachaMsg.Set(notice)
 		}
-		out = append(out, res)
+		if changed {
+			a.gachaVer.Set(a.gachaVer.Get() + 1)
+		}
+		return
+	}
+	a.gacha.seenSeq = wv.Seq
+	a.gacha.pending = false
+	if len(wv.Pulls) == 0 {
+		a.gachaVer.Set(a.gachaVer.Get() + 1)
+		return
+	}
+	out := make([]gachaPull, 0, len(wv.Pulls))
+	best := gachaPull{}
+	for _, pl := range wv.Pulls {
+		name := zhItemByID(a.bundle, pl.ItemID)
+		if pl.Qty > 1 {
+			name = fmt.Sprintf("%s ×%d", name, pl.Qty)
+		}
+		gp := gachaPull{stars: int(pl.Stars), name: name}
+		if gp.stars > best.stars {
+			best = gp
+		}
+		out = append(out, gp)
 	}
 	a.gacha.last = out
+	a.achPulls += len(out)
 	a.gachaVer.Set(a.gachaVer.Get() + 1)
-	if gotFive != "" {
-		a.gachaMsg.Set("金光降临！获得 5★【" + gotFive + "】")
-		a.appendLocalSystemChat("星辉祈愿出金！获得 5★【" + gotFive + "】")
+	if best.stars >= 5 {
+		a.gachaMsg.Set("金光降临！获得 5★【" + best.name + "】")
+		a.appendLocalSystemChat("星辉祈愿出金！获得 5★【" + best.name + "】")
 	} else {
 		a.gachaMsg.Set(fmt.Sprintf("距离 5 星保底还有 %d 次", 90-a.gacha.pity5))
 	}
 	a.checkAchievements()
+}
+
+// wishPoolBadges lists the 5★ and 4★ rewards of the server's wish pool.
+func (a *clientApp) wishPoolBadges() []core.Node {
+	var out []core.Node
+	for _, id := range progression.WishPoolItemIDs(5) {
+		out = append(out, creamPillBadge("5★ "+zhItemByID(a.bundle, id), aeGold, aeGoldBtnText))
+	}
+	for _, id := range progression.WishPoolItemIDs(4) {
+		out = append(out, creamPillBadge("4★ "+zhItemByID(a.bundle, id), core.RGB(0x8e74c8), core.RGB(0xffffff)))
+	}
+	return out
 }
 
 func (a *clientApp) shopItemMatchesCategory(itemID string, cat int) bool {
@@ -670,16 +688,13 @@ func (a *clientApp) shopModal() core.Node {
 											core.View{
 												Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 6},
 												Children: []core.Node{
-													core.Text{Content: "限定祈愿 · 3.2 上半", Style: core.Style{Color: core.RGB(0xbff2f8), FontSize: 11.5, FontWeight: core.FontWeightBold}},
-													core.Text{Content: "潮汐之歌", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
-													core.Text{Content: "限定 5 星角色「艾瑟琳 · 潮汐之心」（水 · 法师）概率提升。", Style: core.Style{Color: aeIvory, FontSize: 12}},
+													core.Text{Content: "常驻祈愿", Style: core.Style{Color: core.RGB(0xbff2f8), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "星辉祈愿", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "5★ 基础概率 0.6%，4★ 5.1%；奖励由服务器抽取并直接放入背包（满时转入邮箱）。", Style: core.Style{Color: aeIvory, FontSize: 12}},
 													core.View{
-														Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, Padding: core.Edges{Top: 4}},
-														Children: []core.Node{
-															creamPillBadge("5★ 艾瑟琳", aeGold, aeGoldBtnText),
-															creamPillBadge("4★ 鸣弦", core.RGB(0x8e74c8), core.RGB(0xffffff)),
-															creamPillBadge("4★ 白芷", core.RGB(0x8e74c8), core.RGB(0xffffff)),
-														},
+														TestID:   "gacha-pool",
+														Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, Padding: core.Edges{Top: 4}},
+														Children: a.wishPoolBadges(),
 													},
 												},
 											},

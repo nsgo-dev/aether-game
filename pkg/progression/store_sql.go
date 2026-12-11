@@ -131,31 +131,38 @@ func OpenSQLiteStore(path string) (*SQLStore, error) {
 		}
 	}
 
-	db, err := sql.Open("sqlite", path)
+	if isMemory {
+		// Every connection to ":memory:" opens its own empty database, so an in-memory store must stay on one connection.
+		db, err := sql.Open("sqlite", path)
+		if err != nil {
+			return nil, fmt.Errorf("progression: open sqlite %s: %w", path, err)
+		}
+		db.SetMaxOpenConns(1)
+		db.SetMaxIdleConns(1)
+		for _, p := range []string{"PRAGMA busy_timeout = 5000;", "PRAGMA foreign_keys = ON;"} {
+			if _, err := db.Exec(p); err != nil {
+				_ = db.Close()
+				return nil, fmt.Errorf("progression: sqlite %s: %w", p, err)
+			}
+		}
+		store, err := newSQLStore(db, DialectSQLite, true)
+		if err != nil {
+			_ = db.Close()
+			return nil, err
+		}
+		return store, nil
+	}
+
+	db, err := sql.Open("sqlite", sqliteFileDSN(path))
 	if err != nil {
 		return nil, fmt.Errorf("progression: open sqlite %s: %w", path, err)
 	}
-	// Single-connection pool prevents SQLITE_BUSY write contention across goroutines.
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
-
-	pragmas := []string{
-		"PRAGMA busy_timeout = 5000;",
-		"PRAGMA foreign_keys = ON;",
-	}
-	if !isMemory {
-		pragmas = append(pragmas,
-			"PRAGMA journal_mode = WAL;",
-			"PRAGMA synchronous = NORMAL;",
-			"PRAGMA temp_store = MEMORY;",
-			"PRAGMA cache_size = -16000;",
-		)
-	}
-	for _, p := range pragmas {
-		if _, err := db.Exec(p); err != nil {
-			_ = db.Close()
-			return nil, fmt.Errorf("progression: sqlite %s: %w", p, err)
-		}
+	// WAL lets readers (logins, the account API, admin listings) run while the profile writer commits. Writers still serialize inside SQLite; busy_timeout makes them wait instead of failing with SQLITE_BUSY, and _txlock=immediate takes the write lock at BEGIN so two transactions can never deadlock upgrading read locks. The pragmas travel in the DSN so every pooled connection gets them, not just the first.
+	db.SetMaxOpenConns(sqliteMaxOpenConns)
+	db.SetMaxIdleConns(sqliteMaxOpenConns)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("progression: open sqlite %s: %w", path, err)
 	}
 
 	store, err := newSQLStore(db, DialectSQLite, true)
@@ -164,6 +171,18 @@ func OpenSQLiteStore(path string) (*SQLStore, error) {
 		return nil, err
 	}
 	return store, nil
+}
+
+// sqliteMaxOpenConns bounds the pool of a file-backed SQLite store: enough for concurrent readers next to the single writer, small enough that waiting writers stay cheap.
+const sqliteMaxOpenConns = 4
+
+// sqliteFileDSN appends the per-connection pragmas (WAL, busy timeout, foreign keys, synchronous=NORMAL, cache sizing) and immediate write transactions to a file path, keeping any query the caller already supplied.
+func sqliteFileDSN(path string) string {
+	params := "_pragma=busy_timeout(5000)&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=temp_store(MEMORY)&_pragma=cache_size(-16000)&_txlock=immediate"
+	if strings.Contains(path, "?") {
+		return path + "&" + params
+	}
+	return path + "?" + params
 }
 
 // NewSQLStore wraps an existing *sql.DB (SQLite or PostgreSQL) and runs schema
@@ -259,6 +278,74 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 					payload TEXT NOT NULL
 				)`,
 				`CREATE INDEX IF NOT EXISTS idx_characters_updated_at ON characters (updated_at DESC)`,
+			},
+		},
+		// Versions 20+ hold the account and live-ops schema; they are numbered apart from the character schema so parallel schema work cannot reuse a version number, which would make the second migration silently skip.
+		{
+			version: 20,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS accounts (
+					name TEXT PRIMARY KEY,
+					password_hash TEXT NOT NULL,
+					created_at BIGINT NOT NULL
+				)`,
+				`CREATE TABLE IF NOT EXISTS account_characters (
+					char_name TEXT PRIMARY KEY,
+					account TEXT NOT NULL,
+					created_at BIGINT NOT NULL
+				)`,
+				`CREATE INDEX IF NOT EXISTS idx_account_characters_account ON account_characters (account)`,
+			},
+		},
+		{
+			version: 21,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS sanctions (
+					target TEXT NOT NULL,
+					kind INTEGER NOT NULL,
+					display TEXT NOT NULL,
+					reason TEXT NOT NULL,
+					created_at BIGINT NOT NULL,
+					expires_at BIGINT NOT NULL,
+					PRIMARY KEY (target, kind)
+				)`,
+			},
+		},
+		// Versions 30+ hold the server-shared social registries (guilds, Auction House, friend links).
+		{
+			version: 30,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS guilds (
+					name TEXT PRIMARY KEY,
+					updated_at BIGINT NOT NULL,
+					payload TEXT NOT NULL
+				)`,
+				`CREATE TABLE IF NOT EXISTS auctions (
+					id BIGINT PRIMARY KEY,
+					seller TEXT NOT NULL,
+					expires_at BIGINT NOT NULL,
+					payload TEXT NOT NULL
+				)`,
+				`CREATE INDEX IF NOT EXISTS idx_auctions_expires_at ON auctions (expires_at)`,
+				`CREATE TABLE IF NOT EXISTS friend_links (
+					from_name TEXT NOT NULL,
+					to_name TEXT NOT NULL,
+					accepted INTEGER NOT NULL DEFAULT 0,
+					created_at BIGINT NOT NULL,
+					payload TEXT NOT NULL,
+					PRIMARY KEY (from_name, to_name)
+				)`,
+				`CREATE INDEX IF NOT EXISTS idx_friend_links_to ON friend_links (to_name)`,
+			},
+		},
+		{
+			version: 31,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS auction_letters (
+					id BIGINT PRIMARY KEY,
+					recipient TEXT NOT NULL,
+					payload TEXT NOT NULL
+				)`,
 			},
 		},
 	}

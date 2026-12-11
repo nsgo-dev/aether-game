@@ -1,0 +1,164 @@
+package main
+
+import (
+	"testing"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/input"
+	"github.com/nsgo-dev/nsgo/core"
+	"github.com/nsgo-dev/nsgo/nsgotest"
+)
+
+func TestDefaultKeybindsHaveNoConflicts(t *testing.T) {
+	for _, preset := range []struct {
+		name string
+		key  func(keybindSlotDef) string
+	}{
+		{"default", func(kb keybindSlotDef) string { return kb.defaultKey }},
+		{"compact", func(kb keybindSlotDef) string { return kb.compactKey }},
+	} {
+		owner := map[string]string{}
+		for _, fk := range fixedKeybinds {
+			for _, k := range fk.keys {
+				if prev, dup := owner[k]; dup {
+					t.Errorf("%s: key %q bound to both %s and %s", preset.name, k, prev, fk.action)
+				}
+				owner[k] = fk.action
+			}
+		}
+		seenAction := map[string]bool{}
+		for _, kb := range rebindableKeybinds {
+			if seenAction[kb.action] {
+				t.Errorf("action %s listed twice in rebindableKeybinds", kb.action)
+			}
+			seenAction[kb.action] = true
+			k := preset.key(kb)
+			if k == "" {
+				t.Errorf("%s: action %s has no key", preset.name, kb.action)
+				continue
+			}
+			if prev, dup := owner[k]; dup {
+				t.Errorf("%s: key %q bound to both %s and %s", preset.name, k, prev, kb.action)
+			}
+			owner[k] = kb.action
+		}
+	}
+}
+
+func TestBoundDefaultActionsShareNoInput(t *testing.T) {
+	actions := input.NewActions()
+	bindDefaultKeys(actions)
+	owner := map[input.Input]string{}
+	for _, name := range actions.ActionNames() {
+		for _, in := range actions.Bindings(name) {
+			if prev, dup := owner[in]; dup {
+				t.Errorf("input %+v bound to both %s and %s", in, prev, name)
+			}
+			owner[in] = name
+		}
+	}
+	// Every action the step loop polls must have a default binding.
+	for _, kb := range rebindableKeybinds {
+		if len(actions.Bindings(kb.action)) == 0 {
+			t.Errorf("action %s has no default binding", kb.action)
+		}
+	}
+}
+
+func TestNormalizeKeybindsResolvesLegacyConflicts(t *testing.T) {
+	m := defaultUIKeybinds()
+	// A config saved by an older build: compact skill6 on R (now the restart default) and a reserved key.
+	m["skill6"] = "r"
+	m["guild"] = "space"
+	m["party"] = "b"
+	normalizeKeybinds(m)
+	if m["skill6"] != "r" {
+		t.Fatalf("skill6 should keep r (earlier in table), got %q", m["skill6"])
+	}
+	if m["restart"] != "7" && m["restart"] != "" {
+		t.Fatalf("restart should move off r to its compact key, got %q", m["restart"])
+	}
+	if m["guild"] != "]" {
+		t.Fatalf("guild must not keep a reserved key, got %q", m["guild"])
+	}
+	used := reservedKeys()
+	for _, kb := range rebindableKeybinds {
+		k := m[kb.action]
+		if k == "" {
+			continue
+		}
+		if prev, dup := used[k]; dup {
+			t.Fatalf("after normalize key %q is shared by %s and %s", k, prev, kb.action)
+		}
+		used[k] = kb.action
+	}
+}
+
+func TestDefaultKeysFireOnlyOneAction(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: "kb-room", name: "Keys", classIdx: 0, ephemeralSave: true})
+		return node
+	}, nsgotest.Size(900, 600), nsgotest.NoGPU())
+
+	const step = time.Second / 30
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(step)
+		if _, ok := state.session.Snapshot(); ok {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	if _, ok := state.session.Snapshot(); !ok {
+		t.Fatal("expected embedded session snapshot")
+	}
+
+	press := func(k string) {
+		app.KeyDown(k)
+		app.Advance(step)
+		app.KeyUp(k)
+		app.Advance(step)
+	}
+	// F loots and must not open the guild window.
+	press("f")
+	if state.guildOpen.Get() {
+		t.Fatal("F opened the guild window; it must only pick up loot")
+	}
+	// R restarts and must not toggle auto-run.
+	press("r")
+	if state.autoRun.Get() {
+		t.Fatal("R toggled auto-run; it must only restart the encounter")
+	}
+	// X is held for descend and must not open the party window.
+	press("x")
+	if state.partyOpen.Get() {
+		t.Fatal("X opened the party window; it must only descend")
+	}
+	// T opens the teleport window (it no longer doubles as skill 6).
+	press("t")
+	if !state.teleportOpen.Get() {
+		t.Fatal("T should open the teleport window")
+	}
+	state.closeAllModals()
+	press("]")
+	if !state.guildOpen.Get() {
+		t.Fatal("] should open the guild window")
+	}
+	state.closeAllModals()
+	press("`")
+	if !state.autoRun.Get() {
+		t.Fatal("` should toggle auto-run")
+	}
+
+	// Rebinding onto a reserved key is refused; rebinding onto another action's key swaps them.
+	state.rebindAction("skill1", "space")
+	if state.keybindKey("skill1") != "1" {
+		t.Fatalf("skill1 must not take reserved Space, got %q", state.keybindKey("skill1"))
+	}
+	state.rebindAction("guild", "r")
+	if state.keybindKey("guild") != "r" || state.keybindKey("restart") != "]" {
+		t.Fatalf("expected guild/restart swap, got guild=%q restart=%q", state.keybindKey("guild"), state.keybindKey("restart"))
+	}
+}

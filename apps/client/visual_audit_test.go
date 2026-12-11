@@ -880,15 +880,17 @@ func TestCaptureGuildSystemAudit(t *testing.T) {
 	}
 	waitFrames(4)
 
-	// 1. Open Guild modal (No Guild state -> Lobby with 3 preset guilds & Create Guild card).
+	// 1. Open Guild modal (No Guild state -> Lobby with the server guild directory & Create Guild card).
 	app.Press("id:dock-guild")
 	waitFrames(3)
 	savePNG(app, "01_guild_lobby")
 	t.Log("captured 01_guild_lobby.png")
 
-	// 2. Join preset guild 0 (晨星守望) + Daily Check-In -> capture Overview tab & HUD <晨星> tag.
-	app.Press("id:guild-join-0")
-	waitFrames(4)
+	// 2. Found a real shared guild (星辰旅团) + Daily Check-In -> capture Overview tab & HUD <星辰> tag.
+	app.Type("id:guild-create-name", "星辰旅团")
+	app.Type("id:guild-create-tag", "星辰")
+	app.Press("id:guild-create-btn")
+	waitFrames(8)
 	app.Press("id:guild-checkin-btn")
 	waitFrames(3)
 	savePNG(app, "02_guild_overview")
@@ -1081,7 +1083,7 @@ func TestCaptureWeaponStancesAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "星澜", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
@@ -1454,7 +1456,7 @@ func TestCaptureBuffSystemVisualAudit(t *testing.T) {
 	useBagItem("elixir-fury")
 	useBagItem("elixir-aegis")
 	useBagItem("feast-starlight")
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActJoinPreset0})
+	_ = state.session.SendChat("/guild create 星辰旅团 星辰")
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActAutoFill})
 
 	waitFor(func() bool {
@@ -1499,7 +1501,7 @@ func TestCaptureMountVisualAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "星澜", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
@@ -1630,7 +1632,7 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "星澜", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
@@ -2550,12 +2552,13 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "星澜", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
 	}
 	// Seed realistic mid-week clears so Progress Matrix & Raid Lockout cards display rich live data.
+	prof.GrantKeystone(10, 1)
 	prof.SetKeystoneLevel(9)
 	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffNormal, 0, 46)
 	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffMythicPlus, 9, 98)
@@ -2786,8 +2789,8 @@ func TestCaptureMatchmakingAudit(t *testing.T) {
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActJoinXRealm0 + 4})
 	waitFor(func() bool {
 		pv := state.activeParty()
-		return pv != nil && pv.CrossRealm && pv.IsRaid
-	}, "joining Cross-Realm Heroic Raid premade squad")
+		return pv != nil && pv.IsRaid && pv.Realm == progression.AICompanionRealm
+	}, "joining AI companion Heroic Raid premade squad")
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActXRealmFill})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActToggleXList})
 	waitFor(func() bool {
@@ -2994,14 +2997,14 @@ func TestCaptureProfessionsAudit(t *testing.T) {
 		return state.hasSnap && state.hasLastProfile && state.session != nil && state.activeProfessions() != nil
 	}, "initial hub + Professions sync")
 
-	// Harvest 2 Dawnport nodes (Ore + Herb) & train Blacksmithing to Lv.2 before opening modal.
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
+	// Teleport to the Sanctuary statue beside the Herb node (gathering is range-checked on the server), harvest it & train Blacksmithing to Lv.2 before opening modal.
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 1})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActTrainBase + data.ProfBlacksmithing})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActCraftBase + 12}) // Cook Seared Silverfish
 	waitFor(func() bool {
 		pv := state.activeProfessions()
-		return pv != nil && pv.TotalGathered >= 2 && pv.Levels[data.ProfBlacksmithing] >= 2 && pv.TotalCrafted >= 1
+		return pv != nil && pv.TotalGathered >= 1 && pv.Levels[data.ProfBlacksmithing] >= 2 && pv.TotalCrafted >= 1
 	}, "pre-audit gather + train + craft")
 
 	// 1. Tab 0 (野外采集): 12 Overworld Resource Nodes + 6 Custom Raw Material Icons Strip!
@@ -3655,10 +3658,8 @@ func TestCaptureRealmAudit(t *testing.T) {
 	// Seed active gameplay progression across all 5 systems for crisp showcase screenshots!
 	postUI(func() {
 		state.sendOpsCmd(protocol.OpsActGMGold500)
-		state.sendRealmCmd(protocol.RealmActArenaMatchBase + 0)
+		// PvP results only come from real fights; queue for the 2v2 battleground so the PvP tab shows the live queue status.
 		state.sendRealmCmd(protocol.RealmActBattleground)
-		state.sendRealmCmd(protocol.RealmActDuelBase + 0)
-		state.sendRealmCmd(protocol.RealmActHonorBuyBase + 0)
 		state.sendRealmCmd(protocol.RealmActFactionDonateBase + 0)
 		state.sendRealmCmd(protocol.RealmActFactionDonateBase + 1)
 		state.sendRealmCmd(protocol.RealmActFactionClaimBase + 0)
@@ -3670,7 +3671,7 @@ func TestCaptureRealmAudit(t *testing.T) {
 	})
 	waitFor(func() bool {
 		rm := state.liveRealmView()
-		return rm != nil && rm.BGWins >= 1 && rm.HomeFurniture[3] >= 1 && rm.CodexClaimedMask&1 != 0
+		return rm != nil && rm.HomeFurniture[3] >= 1 && rm.CodexClaimedMask&1 != 0
 	}, "seeded Realm Hall state")
 	stepFrames(10)
 

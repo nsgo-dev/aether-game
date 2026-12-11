@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	"log"
 	"math"
 	"time"
 
@@ -21,6 +22,18 @@ import (
 )
 
 var skyColor = core.RGB(0x7ac4fa)
+
+// loadOptionalAvatar loads the -avatar .glb when one is set. It returns (nil, nil) without a path, and (nil, err) for a file that cannot be used, so callers fall back to the default character model instead of failing renderer setup.
+func loadOptionalAvatar(path string) (*toonchar.CustomAvatar, error) {
+	if path == "" {
+		return nil, nil
+	}
+	av, err := toonchar.LoadCustomAvatarGLB(path)
+	if err != nil {
+		return nil, err
+	}
+	return av, nil
+}
 
 const (
 	cameraFOV      = 0.86
@@ -187,6 +200,9 @@ type toonRenderer struct {
 	coneMesh      *render3d.GPUMesh
 	bossArmorMesh *render3d.GPUMesh
 	slashMesh     *render3d.GPUMesh
+
+	// Kiln-sculpted boss models (assets_src/boss_*.sculpt.yaml); nil when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the procedural colossus (world boss).
+	kilnBosses [kilnBossCount]kilnBossGPU
 
 	// CC0 textured world architecture, nature & Genshin-style anime slimes.
 	propCastle       *worldPropGPU
@@ -479,6 +495,14 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.bossArmorMesh, err = uploadMesh("aether.boss.armor", bossColossusMesh()); err != nil {
 		return err
 	}
+	for i, kb := range kilnBossModels {
+		gm, gerr := uploadGLB("aether.boss.kiln."+kb.file, kb.file)
+		if gerr != nil {
+			log.Printf("aether: boss model %s: %v (using the fallback model)", kb.file, gerr)
+			continue
+		}
+		r.kilnBosses[i].mesh = gm
+	}
 	if r.slashMesh, err = uploadMesh("aether.slash", slashCrescentMesh()); err != nil {
 		return err
 	}
@@ -624,14 +648,15 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 
 	// Optional user-supplied high-poly glTF/VRM .glb character model via -avatar <file.glb>.
 	var customRig *toonchar.RigBundle
-	if avatarPath != "" {
+	// A bad user file (unparseable, or a skin without recognizable humanoid bones) only costs the custom look: log it and keep the default hero instead of failing the whole 3D setup.
+	av, avErr := loadOptionalAvatar(avatarPath)
+	if avErr != nil {
+		log.Printf("aether: -avatar %s: %v (using the default character model)", avatarPath, avErr)
+	}
+	if av != nil {
 		customRig, err = toonchar.NewAnimeRig()
 		if err != nil {
 			return fmt.Errorf("custom avatar rig: %w", err)
-		}
-		av, err := toonchar.LoadCustomAvatarGLB(avatarPath)
-		if err != nil {
-			return fmt.Errorf("custom avatar: %w", err)
 		}
 		if r.customAvatarMesh, err = render3d.UploadSkinnedMesh(cx, dev, av.Mesh, render3d.MeshUpload{Label: "custom.avatar", Retained: true}); err != nil {
 			return fmt.Errorf("upload custom avatar: %w", err)
@@ -780,6 +805,16 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		BaseColor: [4]float32{0.96, 0.80, 0.42, 0.48}, Emissive: 0.72, FogStrength: 0.35,
 	}); err != nil {
 		return err
+	}
+	for i, kb := range kilnBossModels {
+		if r.kilnBosses[i].mesh == nil {
+			continue
+		}
+		if r.kilnBosses[i].mat, err = makeEnv("env.boss.kiln."+kb.file, toonchar.EnvMaterialDesc{
+			BaseColor: kb.base, ShadowColor: kb.shadow, SpecStrength: 0.5, RimColor: kb.rim, RimPower: 2.2, FogStrength: 0.6,
+		}); err != nil {
+			return err
+		}
 	}
 	if r.matAvoid, err = makeEnv("env.tele.avoid", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texAvoid, Emissive: 0.92, FogStrength: 0.4,
@@ -2073,11 +2108,16 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				},
 			)
 		case 4: // World Boss Elite Sentinel
+			// World Bosses use their own Kiln-sculpted model; field elites (and a model that failed to load) keep the colossus mesh.
+			bodyMesh, bodyMat, bodyScale := r.bossArmorMesh, r.matBossP2, float32(0.85)
+			if kb := r.kilnBoss(worldBossKilnModel(add)); kb != nil {
+				bodyMesh, bodyMat, bodyScale = kb.mesh, kb.mat, 1.0
+			}
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
-					Mesh:      r.bossArmorMesh,
-					Material:  r.matBossP2,
-					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 0.85, 0.85, 0.85),
+					Mesh:      bodyMesh,
+					Material:  bodyMat,
+					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, bodyScale, bodyScale, bodyScale),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{

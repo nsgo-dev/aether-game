@@ -3,10 +3,12 @@ package sim
 import (
 	"fmt"
 	"math"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -63,10 +65,45 @@ type LiveOpsHub struct {
 	gmNames       map[string]bool
 	announcements []protocol.AnnouncementView
 	reports       []protocol.PlayerReportView
-	bans          map[string]protocol.BanRecordView // keyed by lower(target)+":"+kind
+	bans          map[string]sanctionEntry // keyed by banKey(target, kind)
 	alerts        []string
 	// mail routes player and system letters between rooms sharing this hub (see mailCourier).
 	mail *mailCourier
+	// social is the server-wide guild / friend / Auction House / leaderboard / PvP / LFG registry (see SocialHub), created on first use.
+	social *SocialHub
+	// now is the clock used for sanction expiry; nil uses time.Now.
+	now func() time.Time
+	// store persists bans and mutes when set (see AttachSanctionStore).
+	store progression.SanctionStore
+	// listeners are told about every new ban or mute, outside mu, so servers can kick online targets.
+	listeners []func(target string, kind uint8, reason string)
+}
+
+// sanctionEntry is a ban or mute with its absolute expiry; the wire view's RemainingMin is derived from expiresAt when read.
+type sanctionEntry struct {
+	view      protocol.BanRecordView
+	createdAt time.Time
+	expiresAt time.Time // zero means permanent
+}
+
+func (e sanctionEntry) active(now time.Time) bool {
+	return e.expiresAt.IsZero() || now.Before(e.expiresAt)
+}
+
+// remainingMinutes rounds the time left up to whole minutes, capped to the wire field; permanent sanctions report 0.
+func (e sanctionEntry) remainingMinutes(now time.Time) uint16 {
+	if e.expiresAt.IsZero() {
+		return 0
+	}
+	left := e.expiresAt.Sub(now)
+	if left <= 0 {
+		return 0
+	}
+	mins := (left + time.Minute - 1) / time.Minute
+	if mins > math.MaxUint16 {
+		return math.MaxUint16
+	}
+	return uint16(mins)
 }
 
 // NewLiveOpsHub constructs an initialized LiveOpsHub with default operational announcements.
@@ -75,7 +112,7 @@ func NewLiveOpsHub() *LiveOpsHub {
 		nextAnnID:    3,
 		nextReportID: 1,
 		gmNames:      make(map[string]bool),
-		bans:         make(map[string]protocol.BanRecordView),
+		bans:         make(map[string]sanctionEntry),
 		mail:         newMailCourier(),
 		announcements: []protocol.AnnouncementView{
 			{ID: 1, Kind: 0, Title: "3.2「星落之夜」庆典开启", Body: "登录签到即领 300 星辉结晶，按 F6 参与星陨世界事件与 S1 星穹纪元通行证！"},
@@ -86,10 +123,154 @@ func NewLiveOpsHub() *LiveOpsHub {
 			{ID: 1, Reporter: "白芷-晨曦港", Target: "影刃·零", Reason: "疑似使用外挂 / 加速作弊", Status: 0},
 		},
 	}
-	h.bans["影刃·零:1"] = protocol.BanRecordView{
-		Target: "影刃·零", Kind: 1, Reason: "世界频道刷屏禁言", RemainingMin: 60,
+	created := time.Now()
+	h.bans[banKey("影刃·零", 1)] = sanctionEntry{
+		view:      protocol.BanRecordView{Target: "影刃·零", Kind: 1, Reason: "世界频道刷屏禁言"},
+		createdAt: created,
+		expiresAt: created.Add(60 * time.Minute),
 	}
 	return h
+}
+
+// SetClock replaces the clock used for sanction expiry (tests).
+func (h *LiveOpsHub) SetClock(now func() time.Time) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.now = now
+}
+
+func (h *LiveOpsHub) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
+// AttachSanctionStore loads the bans and mutes persisted in store, replacing the in-memory sample entries, and persists every later change there. Expired records are dropped from the store while loading.
+func (h *LiveOpsHub) AttachSanctionStore(store progression.SanctionStore) error {
+	if store == nil {
+		return nil
+	}
+	list, err := store.ListSanctions()
+	if err != nil {
+		return fmt.Errorf("load sanctions: %w", err)
+	}
+	h.mu.Lock()
+	now := h.clock()
+	h.store = store
+	clear(h.bans)
+	var expired []progression.Sanction
+	for _, sn := range list {
+		if !sn.Active(now) {
+			expired = append(expired, sn)
+			continue
+		}
+		h.bans[banKey(sn.Target, sn.Kind)] = sanctionEntry{
+			view:      protocol.BanRecordView{Target: sn.Target, Kind: sn.Kind, Reason: sn.Reason},
+			createdAt: sn.CreatedAt,
+			expiresAt: sn.ExpiresAt,
+		}
+	}
+	h.mu.Unlock()
+	for _, sn := range expired {
+		if err := store.DeleteSanction(sn.Target, sn.Kind); err != nil {
+			return fmt.Errorf("drop expired sanction %q: %w", sn.Target, err)
+		}
+	}
+	return nil
+}
+
+// OnSanction registers fn to run after every ban (kind 0) or mute (kind 1) is recorded. fn runs on the caller's goroutine without the hub lock held.
+func (h *LiveOpsHub) OnSanction(fn func(target string, kind uint8, reason string)) {
+	if fn == nil {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.listeners = append(h.listeners, fn)
+}
+
+// sanction records a ban or mute lasting d (d <= 0 is permanent), persists it, and notifies listeners.
+func (h *LiveOpsHub) sanction(kind uint8, target, reason string, d time.Duration) (protocol.BanRecordView, error) {
+	target = strings.TrimSpace(target)
+	reason = strings.TrimSpace(reason)
+	h.mu.Lock()
+	now := h.clock()
+	entry := sanctionEntry{
+		view:      protocol.BanRecordView{Target: target, Kind: kind, Reason: reason},
+		createdAt: now,
+	}
+	if d > 0 {
+		entry.expiresAt = now.Add(d)
+	}
+	h.bans[banKey(target, kind)] = entry
+	store := h.store
+	listeners := slices.Clone(h.listeners)
+	h.mu.Unlock()
+
+	rec := entry.view
+	rec.RemainingMin = entry.remainingMinutes(now)
+	var err error
+	if store != nil {
+		err = store.SaveSanction(progression.Sanction{Target: target, Kind: kind, Reason: reason, CreatedAt: entry.createdAt, ExpiresAt: entry.expiresAt})
+		if err != nil {
+			h.RecordAntiCheatAlert(fmt.Sprintf("封禁/禁言记录持久化失败（%s）：%v", target, err))
+		}
+	}
+	for _, fn := range listeners {
+		fn(target, kind, reason)
+	}
+	return rec, err
+}
+
+// lift removes an active ban or mute and deletes its persisted record.
+func (h *LiveOpsHub) lift(kind uint8, target string) bool {
+	k := banKey(target, kind)
+	h.mu.Lock()
+	entry, ok := h.bans[k]
+	if ok {
+		delete(h.bans, k)
+	}
+	active := ok && entry.active(h.clock())
+	store := h.store
+	h.mu.Unlock()
+	if ok && store != nil {
+		if err := store.DeleteSanction(target, kind); err != nil {
+			h.RecordAntiCheatAlert(fmt.Sprintf("解除封禁/禁言记录失败（%s）：%v", target, err))
+		}
+	}
+	return active
+}
+
+// activeSanction returns the reason of an unexpired sanction; an expired one is pruned from memory and the store.
+func (h *LiveOpsHub) activeSanction(target string, kind uint8) (string, bool) {
+	k := banKey(target, kind)
+	h.mu.RLock()
+	entry, ok := h.bans[k]
+	now := h.clock()
+	h.mu.RUnlock()
+	if !ok {
+		return "", false
+	}
+	if entry.active(now) {
+		return entry.view.Reason, true
+	}
+	h.mu.Lock()
+	// Re-check under the write lock: a new sanction may have replaced the expired one meanwhile.
+	cur, still := h.bans[k]
+	pruned := still && cur.createdAt.Equal(entry.createdAt) && !cur.active(now)
+	if pruned {
+		delete(h.bans, k)
+	}
+	store := h.store
+	h.mu.Unlock()
+	if pruned && store != nil {
+		_ = store.DeleteSanction(entry.view.Target, kind)
+	}
+	if still && !pruned && cur.active(now) {
+		return cur.view.Reason, true
+	}
+	return "", false
 }
 
 func banKey(target string, kind uint8) string {
@@ -180,107 +361,76 @@ func (h *LiveOpsHub) SubmitReport(reporter, target, reason string) protocol.Play
 // ReviewReport resolves report at idx (ban=true upholds and bans target; ban=false dismisses).
 func (h *LiveOpsHub) ReviewReport(idx int, ban bool) (protocol.PlayerReportView, bool) {
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if idx < 0 || idx >= len(h.reports) {
+		h.mu.Unlock()
 		return protocol.PlayerReportView{}, false
 	}
 	rp := &h.reports[idx]
 	if ban {
 		rp.Status = 1
-		h.bans[banKey(rp.Target, 0)] = protocol.BanRecordView{
-			Target:       rp.Target,
-			Kind:         0,
-			Reason:       "举报核实：" + rp.Reason,
-			RemainingMin: 1440,
-		}
 	} else {
 		rp.Status = 2
 	}
-	return *rp, true
+	out := *rp
+	h.mu.Unlock()
+	if ban {
+		_, _ = h.sanction(0, out.Target, "举报核实："+out.Reason, 1440*time.Minute)
+	}
+	return out, true
 }
 
-// BanPlayer bans target for minutes (0 = permanent/1440m display).
+// BanPlayer bans target for minutes (0 defaults to 1440 minutes).
 func (h *LiveOpsHub) BanPlayer(target, reason string, minutes uint16) protocol.BanRecordView {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if minutes == 0 {
 		minutes = 1440
 	}
+	rec, _ := h.BanPlayerFor(target, reason, time.Duration(minutes)*time.Minute)
+	return rec
+}
+
+// BanPlayerFor bans target for d (d <= 0 is permanent). The ban is applied even when persisting it fails; the error reports that it will not survive a restart.
+func (h *LiveOpsHub) BanPlayerFor(target, reason string, d time.Duration) (protocol.BanRecordView, error) {
 	if strings.TrimSpace(reason) == "" {
 		reason = "违反游戏安全条例"
 	}
-	rec := protocol.BanRecordView{
-		Target:       strings.TrimSpace(target),
-		Kind:         0,
-		Reason:       strings.TrimSpace(reason),
-		RemainingMin: minutes,
-	}
-	h.bans[banKey(rec.Target, 0)] = rec
-	return rec
+	return h.sanction(0, target, reason, d)
 }
 
 // UnbanPlayer removes an active ban for target.
 func (h *LiveOpsHub) UnbanPlayer(target string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	k := banKey(target, 0)
-	if _, ok := h.bans[k]; !ok {
-		return false
-	}
-	delete(h.bans, k)
-	return true
+	return h.lift(0, target)
 }
 
-// MutePlayer mutes target from sending chat messages.
+// MutePlayer mutes target from sending chat messages for minutes (0 defaults to 60 minutes).
 func (h *LiveOpsHub) MutePlayer(target, reason string, minutes uint16) protocol.BanRecordView {
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if minutes == 0 {
 		minutes = 60
 	}
+	rec, _ := h.MutePlayerFor(target, reason, time.Duration(minutes)*time.Minute)
+	return rec
+}
+
+// MutePlayerFor mutes target for d (d <= 0 is permanent), with the same persistence contract as BanPlayerFor.
+func (h *LiveOpsHub) MutePlayerFor(target, reason string, d time.Duration) (protocol.BanRecordView, error) {
 	if strings.TrimSpace(reason) == "" {
 		reason = "违规言论禁言"
 	}
-	rec := protocol.BanRecordView{
-		Target:       strings.TrimSpace(target),
-		Kind:         1,
-		Reason:       strings.TrimSpace(reason),
-		RemainingMin: minutes,
-	}
-	h.bans[banKey(rec.Target, 1)] = rec
-	return rec
+	return h.sanction(1, target, reason, d)
 }
 
 // UnmutePlayer lifts an active chat mute for target.
 func (h *LiveOpsHub) UnmutePlayer(target string) bool {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	k := banKey(target, 1)
-	if _, ok := h.bans[k]; !ok {
-		return false
-	}
-	delete(h.bans, k)
-	return true
+	return h.lift(1, target)
 }
 
-// IsBanned checks if target has an active account ban and returns its reason.
+// IsBanned checks if target has an unexpired account ban and returns its reason.
 func (h *LiveOpsHub) IsBanned(target string) (string, bool) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if rec, ok := h.bans[banKey(target, 0)]; ok {
-		return rec.Reason, true
-	}
-	return "", false
+	return h.activeSanction(target, 0)
 }
 
-// IsMuted checks if target has an active chat mute and returns its reason.
+// IsMuted checks if target has an unexpired chat mute and returns its reason.
 func (h *LiveOpsHub) IsMuted(target string) (string, bool) {
-	h.mu.RLock()
-	defer h.mu.RUnlock()
-	if rec, ok := h.bans[banKey(target, 1)]; ok {
-		return rec.Reason, true
-	}
-	return "", false
+	return h.activeSanction(target, 1)
 }
 
 // RecordAntiCheatAlert appends a global anti-cheat audit alert.
@@ -300,8 +450,14 @@ func (h *LiveOpsHub) Snapshot() (anns []protocol.AnnouncementView, reps []protoc
 	anns = append([]protocol.AnnouncementView(nil), h.announcements...)
 	reps = append([]protocol.PlayerReportView(nil), h.reports...)
 	alerts = append([]string(nil), h.alerts...)
+	now := h.clock()
 	for _, b := range h.bans {
-		bans = append(bans, b)
+		if !b.active(now) {
+			continue
+		}
+		view := b.view
+		view.RemainingMin = b.remainingMinutes(now)
+		bans = append(bans, view)
 	}
 	sort.Slice(bans, func(i, j int) bool {
 		if bans[i].Kind != bans[j].Kind {

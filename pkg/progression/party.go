@@ -26,7 +26,12 @@ type PartyMemberRecord struct {
 	Class uint8  `json:"class"` // 0=Vanguard(Tank), 1=Cleric(Healer), 2=Arcanist(DPS)
 	Level uint16 `json:"level"`
 	Ready bool   `json:"ready,omitempty"`
+	// Human marks a real character (invited online player or a human matched by the group finder). Members without it are AI companions that the dungeon spawns as bots.
+	Human bool `json:"human,omitempty"`
 }
+
+// AICompanionRealm is the realm label every AI companion carries in party and group-finder rosters, so the client shows it as an AI teammate rather than a player from another server.
+const AICompanionRealm = "AI 同伴"
 
 // PartyState holds one character's persisted party or 10-player cross-realm raid state.
 type PartyState struct {
@@ -240,6 +245,7 @@ func (p *Profile) InvitePartyMember(name string, classIdx uint8, level uint16) (
 	}
 	p.Party.Members = append(p.Party.Members, PartyMemberRecord{
 		Name:  name,
+		Realm: AICompanionRealm,
 		Class: classIdx % 3,
 		Level: level,
 		Ready: true,
@@ -247,20 +253,39 @@ func (p *Profile) InvitePartyMember(name string, classIdx uint8, level uint16) (
 	return name, nil
 }
 
-// InviteFriendToParty looks up a friend by name and recruits them into the party.
-func (p *Profile) InviteFriendToParty(name string) (string, error) {
+// InviteOnlinePlayer adds a real online character (looked up and validated by the server) to the party as a human member. Raid groups take up to MaxRaidCompanions members, parties MaxPartyCompanions.
+func (p *Profile) InviteOnlinePlayer(name string, classIdx uint8, level uint16) error {
 	name = strings.TrimSpace(name)
-	for _, f := range p.Friends {
-		if !f.Blocked && strings.EqualFold(f.Name, name) {
-			return p.InvitePartyMember(f.Name, f.Class, f.Level)
+	if name == "" {
+		return fmt.Errorf("邀请对象不能为空")
+	}
+	if CanonicalName(name) == CanonicalName(p.Name) {
+		return fmt.Errorf("不能邀请自己")
+	}
+	if !p.Party.Active {
+		p.CreateParty(0, 0)
+	}
+	limit := MaxPartyCompanions
+	if p.Party.IsRaid {
+		limit = MaxRaidCompanions
+	}
+	for _, m := range p.Party.Members {
+		if CanonicalName(m.Name) == CanonicalName(name) {
+			return fmt.Errorf("「%s」已在队伍中", name)
 		}
 	}
-	// Allow inviting any Sanctuary adventurer by name even if not yet on friends list.
-	sum := 0
-	for _, r := range name {
-		sum += int(r)
+	if len(p.Party.Members) >= limit {
+		return fmt.Errorf("队伍已满")
 	}
-	return p.InvitePartyMember(name, uint8(sum%3), uint16(max(1, p.Level+1)))
+	p.Party.Members = append(p.Party.Members, PartyMemberRecord{
+		Name:  name,
+		Realm: LocalRealmName,
+		Class: classIdx % 3,
+		Level: max(1, level),
+		Ready: true,
+		Human: true,
+	})
+	return nil
 }
 
 // KickPartyMember removes the companion at memberIdx from the party.

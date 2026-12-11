@@ -13,6 +13,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -394,10 +395,10 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 		t.Fatalf("expected /roll system broadcast in chat HUD, got %q (log=%+v)", state.hud.Get().chatLine, state.session.ChatLog())
 	}
 
-	// Press K to trigger shard craft command and verify server responds with profile notice.
-	app.KeyDown("k")
+	// Press the quick-forge key (9; K now only opens the professions panel) to trigger the shard craft command and verify the server responds with a profile notice.
+	app.KeyDown("9")
 	app.Advance(step)
-	app.KeyUp("k")
+	app.KeyUp("9")
 
 	gotNotice := false
 	deadline = time.Now().Add(3 * time.Second)
@@ -411,7 +412,7 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	}
 	if !gotNotice {
 		prof, _ := state.session.Profile()
-		t.Fatalf("expected craft feedback notice after K key, got %q", prof.LastNotice)
+		t.Fatalf("expected craft feedback notice after the quick-forge key, got %q", prof.LastNotice)
 	}
 }
 
@@ -1425,15 +1426,16 @@ func TestEntryFlowLauncherLoginServersAndLoading(t *testing.T) {
 	if app.Find("id:screen-servers") == nil {
 		t.Fatal("expected Server Select screen after login")
 	}
-	// Maintenance server (index 5 in Asia) should not enter.
-	app.Press("id:server-btn-5")
-	app.Advance(time.Second / 30)
-	app.Press("id:server-enter-btn")
-	app.Advance(time.Second / 30)
-	if state.entryStage.Get() != entryServers {
-		t.Fatalf("expected maintenance server to block entry, got stage %d", state.entryStage.Get())
+	// The embedded local server is the only realm offline: no fabricated remote servers, latency or load.
+	if !app.Exists("id:server-btn-0") || app.Exists("id:server-btn-1") {
+		t.Fatal("local mode must list exactly the local realm")
 	}
-	// Select active server 0 and enter Character Select lobby.
+	if status := app.Find("id:server-detail-status"); status == nil {
+		t.Fatal("expected the realm status line")
+	}
+	if got := state.realmStatusLine(); strings.Contains(got, "ms") {
+		t.Fatalf("local realm must not show a latency, got %q", got)
+	}
 	app.Press("id:server-btn-0")
 	app.Advance(time.Second / 30)
 	app.Press("id:server-enter-btn")
@@ -1508,13 +1510,11 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 	app.Press("id:mail-claim-btn")
 	waitForEcon(func() bool { return state.crystals.Get() == crystalsBefore+300 }, "server mail +300 crystals claim")
 
-	// Claim mail 1 (+240 gold) so player has plenty of gold for Auction House.
-	app.Press("id:mail-row-1")
-	app.Advance(time.Second / 30)
-	app.Press("id:mail-claim-btn")
-	waitForEcon(func() bool { return state.totalGold() >= 240 }, "server mail +240 gold claim")
+	// The fake NPC gold letter is gone; GM gold gives the player plenty of gold for the Auction House.
+	state.sendOpsCmd(protocol.OpsActGMGold500)
+	waitForEcon(func() bool { return state.totalGold() >= 500 }, "GM +500 gold")
 
-	// 2. Auction House: filter Consumables & buyout item (server-authoritative!).
+	// 2. Auction House: filter Consumables & buyout the labeled NPC vendor stock (server-authoritative!).
 	app.Press("id:dock-auction")
 	app.Advance(time.Second / 30)
 	if app.Find("id:auction-modal") == nil {
@@ -1526,7 +1526,7 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 	app.Press("id:auction-buy-0")
 	waitForEcon(func() bool { return state.totalGold() < goldBeforeAH }, "server Auction House buyout spending gold")
 
-	// 3. Shop & Starlight Wish: 10-pull gacha deducts 1600 crystals & renders 10 result cards.
+	// 3. Shop & Starlight Wish: the server rolls the 10-pull, deducts 1600 crystals, and the client renders exactly the 10 server results.
 	app.Press("id:dock-shop")
 	app.Advance(time.Second / 30)
 	app.Press("id:shop-tab-1")
@@ -1534,8 +1534,15 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 	crystalsPreWish := state.crystals.Get()
 	app.Press("id:gacha-pull-10")
 	app.Advance(time.Second / 30)
-	if state.crystals.Get() != crystalsPreWish-1600 || app.Find("id:gacha-card-9") == nil {
-		t.Fatalf("expected 10-pull gacha to deduct 1600 crystals and show 10 cards, crystals=%d", state.crystals.Get())
+	waitForEcon(func() bool { return state.crystals.Get() == crystalsPreWish-1600 && app.Find("id:gacha-card-9") != nil }, "server 10-pull wish result")
+	wish := state.activeEconomy().Wish
+	if wish == nil || len(wish.Pulls) != 10 || len(state.gacha.last) != 10 || state.gacha.pity5 != int(wish.Pity5) {
+		t.Fatalf("expected client gacha display to mirror the server wish view, got view=%+v shown=%+v pity=%d", wish, state.gacha.last, state.gacha.pity5)
+	}
+	for i, pl := range wish.Pulls {
+		if state.gacha.last[i].stars != int(pl.Stars) || !strings.HasPrefix(state.gacha.last[i].name, zhItemByID(state.bundle, pl.ItemID)) {
+			t.Fatalf("card %d shows %+v but the server rolled %+v", i, state.gacha.last[i], pl)
+		}
 	}
 
 	// 4. Quest Log & Achievements tab: verifies achievement progress updates (10 pulls done!).
@@ -1856,7 +1863,7 @@ func TestCharSelectMatchesEquippedWeaponAndShield(t *testing.T) {
 		t.Fatalf("load data: %v", err)
 	}
 	saveDir := t.TempDir()
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	if store == nil {
 		t.Fatal("localProgressionStore returned nil")
 	}
@@ -2014,12 +2021,12 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		t.Fatalf("expected S grade for 38s clear, got %q", g)
 	}
 
-	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) advances to Wing 1 Mythic+ (diff 3)!
+	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) without an owned keystone skips Mythic+ (which only opens the owned keystone's dungeon) and advances to Wing 2 Normal.
 	app.Press("id:victory-next-btn")
 	waitFor(func() bool {
 		cur := state.hud.Get()
-		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 1 && cur.difficulty == 3
-	}, "advancing to Frostspire Sanctum (Wing 1) Mythic+ (diff 3) via victory-next-btn")
+		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 2 && cur.difficulty == data.DiffNormal
+	}, "advancing to Astral Citadel (Wing 2) Normal via victory-next-btn")
 }
 
 func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
@@ -2052,23 +2059,26 @@ func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
 		return state.hasSnap && state.profileSig.Get().Level >= 1
 	}, "initial snapshot & profile")
 
-	// 1. Open Guild modal via dock-guild; starts in No-Guild lobby with preset guilds & create form.
+	// 1. Open Guild modal via dock-guild; starts in the No-Guild lobby with the create form. There are no NPC preset guilds: the server directory is empty until a real character founds one.
 	app.Press("id:dock-guild")
 	app.Advance(time.Second / 30)
-	if app.Find("id:guild-modal") == nil || app.Find("id:guild-join-0") == nil || app.Find("id:guild-create-btn") == nil {
-		t.Fatal("expected Guild modal lobby with preset join and create buttons")
+	if app.Find("id:guild-modal") == nil || app.Find("id:guild-create-btn") == nil {
+		t.Fatal("expected Guild modal lobby with the create button")
+	}
+	if app.Exists("id:guild-join-0") {
+		t.Fatal("no preset guild may be offered for joining")
 	}
 
-	// 2. Join preset guild 0 (晨星守望) -> authoritative server syncs GuildView & +35 HP / +8 Power perks.
-	baseHP := state.profileSig.Get().BonusHP
-	app.Press("id:guild-join-0")
+	// 2. Found a real shared guild with the starter gold -> the server registers it and syncs GuildView.
+	app.Type("id:guild-create-name", "星辰旅团")
+	app.Type("id:guild-create-tag", "星辰")
+	app.Press("id:guild-create-btn")
 	waitFor(func() bool {
 		g := state.activeGuild()
-		return g != nil && g.Name == "晨星守望" && g.Tag == "晨星"
-	}, "joining preset guild 晨星守望")
-	if state.profileSig.Get().BonusHP != baseHP+35 {
-		t.Fatalf("expected preset guild Perk 0 (+35 HP) to apply immediately, before=%d after=%d", baseHP, state.profileSig.Get().BonusHP)
-	}
+		return g != nil && g.Name == "星辰旅团" && g.Tag == "星辰" && g.Rank == progression.GuildRankLeader
+	}, "founding guild 星辰旅团")
+	// Gold for the donation below.
+	state.sendOpsCmd(protocol.OpsActGMGold500)
 
 	// 3. Daily check-in + Donate 50G -> Contrib & Funds increase.
 	beforeContrib := state.activeGuild().Contrib
@@ -2084,15 +2094,15 @@ func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
 		return g != nil && g.Contrib >= beforeContrib+160
 	}, "guild 50G donation")
 
-	// 4. Switch to Perks tab and upgrade Perk 0 (Lv.1 -> Lv.2, +35 more HP).
+	// 4. Switch to Perks tab and upgrade Perk 0 with the shared guild funds (Lv.0 -> Lv.1, +35 HP).
 	app.Press("id:guild-tab-2")
 	app.Advance(time.Second / 30)
 	hpBeforeUpgrade := state.profileSig.Get().BonusHP
 	app.Press("id:guild-perk-0")
 	waitFor(func() bool {
 		g := state.activeGuild()
-		return g != nil && g.PerkLevels[0] == 2 && state.profileSig.Get().BonusHP == hpBeforeUpgrade+35
-	}, "upgrading guild perk 0 to Lv.2")
+		return g != nil && g.PerkLevels[0] == 1 && state.profileSig.Get().BonusHP == hpBeforeUpgrade+35
+	}, "upgrading guild perk 0 to Lv.1")
 
 	// 5. Switch to Guild Shop tab and purchase item 2 (aether-shard x5).
 	app.Press("id:guild-tab-3")
@@ -2106,6 +2116,8 @@ func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
 }
 
 func TestFriendSystemRequestsGiftsBondAndAddRemove(t *testing.T) {
+	// Friends are real characters on the server: a second session (岚雀) joins the same shared server.
+	lb := startSharedTestServer(t)
 	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
@@ -2115,15 +2127,19 @@ func TestFriendSystemRequestsGiftsBondAndAddRemove(t *testing.T) {
 			classIdx:      0,
 			startInHub:    true,
 			ephemeralSave: true,
+			transport:     lb.Dial(),
+			serverPeer:    lb.LocalID(),
 		})
 		return node
 	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+	peer := dialTestPeer(t, lb, "friend-sys-room", "岚雀", 1)
 
 	waitFor := func(cond func() bool, msg string) {
 		t.Helper()
-		deadline := time.Now().Add(4 * time.Second)
+		deadline := time.Now().Add(6 * time.Second)
 		for time.Now().Before(deadline) {
 			app.Advance(time.Second / 30)
+			_ = peer.Step(protocol.Input{})
 			if cond() {
 				return
 			}
@@ -2133,8 +2149,17 @@ func TestFriendSystemRequestsGiftsBondAndAddRemove(t *testing.T) {
 	}
 	waitFor(func() bool {
 		prof := state.profileSig.Get()
-		return state.hasSnap && prof != nil && len(prof.Friends) > 0 && len(prof.FriendRequests) > 0
-	}, "initial friend list and requests sync")
+		return state.hasSnap && prof != nil && peer.HasSnapshot()
+	}, "both characters seated")
+	if p := state.profileSig.Get(); len(p.Friends) != 0 || len(p.FriendRequests) != 0 {
+		t.Fatalf("a new character must not have fake NPC friends or requests: %+v / %+v", p.Friends, p.FriendRequests)
+	}
+	// 岚雀 sends a real friend request.
+	_ = peer.SendChat("/friend add FriendHero")
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return len(p.FriendRequests) == 1 && p.FriendRequests[0].Name == "岚雀"
+	}, "incoming friend request from a real character")
 
 	// 1. Open Social modal -> Friends tab is active by default with sub-tabs & Gift All button.
 	app.Press("id:dock-social")
@@ -2154,15 +2179,19 @@ func TestFriendSystemRequestsGiftsBondAndAddRemove(t *testing.T) {
 		return len(p.FriendRequests) == reqsBefore-1 && len(p.Friends) == friendsBefore+1
 	}, "accepting incoming friend request 0")
 
-	// 3. Click One-Click Gift All -> Gold, Affinity, and Bond BonusHP all increase authoritatively!
+	// 3. 岚雀 sends a gift; One-Click Gift All sends ours and claims theirs -> Gold and Affinity increase authoritatively. (Bond HP tiers need 100+ affinity and are covered in pkg/sim.)
+	_ = peer.SendCommand(protocol.Command{Kind: protocol.CmdFriendAction, Arg: protocol.FriendActSendGiftBase})
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return len(p.Friends) == 1 && p.Friends[0].GiftPending
+	}, "pending gift from the real friend")
 	affBefore := state.profileSig.Get().FriendAffinityTotal
-	hpBefore := state.profileSig.Get().BonusHP
 	goldBefore := state.profileSig.Get().Gold
 	app.Press("id:friend-gift-all-btn")
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p.FriendAffinityTotal > affBefore && p.Gold > goldBefore && p.BonusHP > hpBefore
-	}, "one-click friend gift all raising gold, affinity, and bond HP bonus")
+		return p.FriendAffinityTotal >= affBefore+45 && p.Gold >= goldBefore+40
+	}, "one-click friend gift all raising gold and affinity")
 
 	// 4. Switch back to Friends list, block friend 0 -> verify Blacklist sub-tab shows unblock button.
 	app.Press("id:friend-sub-0")
@@ -2181,22 +2210,31 @@ func TestFriendSystemRequestsGiftsBondAndAddRemove(t *testing.T) {
 		return !state.profileSig.Get().Friends[0].Blocked
 	}, "unblocking friend 0")
 
-	// 5. Add a custom friend via /friend add input & button.
+	// 5. Remove the friend, then send a new request via the /friend add input & button; 岚雀 accepts it.
 	app.Press("id:friend-sub-0")
 	app.Advance(time.Second / 30)
-	app.Type("id:friend-add-input", "青羽")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdFriendAction, Arg: protocol.FriendActRemoveBase})
+	waitFor(func() bool { return len(state.profileSig.Get().Friends) == 0 }, "removing friend 岚雀")
+	app.Type("id:friend-add-input", "岚雀")
 	app.Press("id:friend-add-btn")
+	accepted := false
 	waitFor(func() bool {
+		if pp, ok := peer.Profile(); ok && !accepted && len(pp.FriendRequests) == 1 {
+			accepted = true
+			_ = peer.SendCommand(protocol.Command{Kind: protocol.CmdFriendAction, Arg: protocol.FriendActAcceptReqBase})
+		}
 		for _, f := range state.profileSig.Get().Friends {
-			if f.Name == "青羽" {
+			if f.Name == "岚雀" {
 				return true
 			}
 		}
 		return false
-	}, "adding custom friend 青羽")
+	}, "re-adding 岚雀 through a real friend request")
 }
 
 func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
+	// The recruit tab invites real online friends: a second character (岚雀) joins the same shared server and befriends PartyHero.
+	lb := startSharedTestServer(t)
 	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
@@ -2206,15 +2244,19 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 			classIdx:      0,
 			startInHub:    true,
 			ephemeralSave: true,
+			transport:     lb.Dial(),
+			serverPeer:    lb.LocalID(),
 		})
 		return node
 	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+	peer := dialTestPeer(t, lb, "party-sys-room", "岚雀", 1)
 
 	waitFor := func(cond func() bool, msg string) {
 		t.Helper()
-		deadline := time.Now().Add(4 * time.Second)
+		deadline := time.Now().Add(6 * time.Second)
 		for time.Now().Before(deadline) {
 			app.Advance(time.Second / 30)
+			_ = peer.Step(protocol.Input{})
 			if cond() {
 				return
 			}
@@ -2223,8 +2265,15 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 		t.Fatalf("timed out waiting for %s", msg)
 	}
 	waitFor(func() bool {
-		return state.hasSnap && state.profileSig.Get().Level >= 1
+		return state.hasSnap && state.profileSig.Get() != nil && state.profileSig.Get().Level >= 1 && peer.HasSnapshot()
 	}, "initial snapshot & profile")
+	_ = peer.SendChat("/friend add PartyHero")
+	waitFor(func() bool { return len(state.profileSig.Get().FriendRequests) == 1 }, "friend request from 岚雀")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdFriendAction, Arg: protocol.FriendActAcceptReqBase})
+	waitFor(func() bool {
+		fs := state.profileSig.Get().Friends
+		return len(fs) == 1 && fs[0].Online
+	}, "岚雀 listed as an online friend")
 
 	// 1. Open Party modal via top HUD pill button -> starts in Public Recruitment / Create lobby.
 	app.Press("id:hud-party-btn")
@@ -2241,13 +2290,30 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 		return pv != nil && pv.HasTrinity && len(pv.Members) == 2 && state.profileSig.Get().BonusHP == hpBefore+70
 	}, "forming Trinity party with +70 HP resonance")
 
-	// 3. Switch to Recruit tab and invite an online friend (岚雀) into the party.
+	// 3. Switch to Recruit tab and invite the online friend (岚雀); the invite reaches the real character, who accepts it.
 	app.Press("id:party-tab-1")
 	app.Advance(time.Second / 30)
 	app.Press("id:party-inv-friend-0")
+	accepted := false
 	waitFor(func() bool {
+		if !accepted {
+			for _, c := range peer.ChatLog() {
+				if strings.Contains(c.Text, "PartyHero 邀请你加入队伍") {
+					accepted = true
+					_ = peer.SendChat("/accept")
+				}
+			}
+		}
 		pv := state.activeParty()
-		return pv != nil && len(pv.Members) == 3
+		if pv == nil || len(pv.Members) != 3 {
+			return false
+		}
+		for _, m := range pv.Members {
+			if m.Name == "岚雀" {
+				return true
+			}
+		}
+		return false
 	}, "inviting online friend into party")
 
 	// 4. Switch back to Roster tab, select Frostspire Heroic, trigger Ready Check, and Launch Dungeon!
@@ -2407,8 +2473,12 @@ func TestBuffSystemElixirsSkillsCancelAndHUD(t *testing.T) {
 	}
 
 	waitFor(func() bool {
-		return state.hasSnap && state.profileSig.Get().Level >= 1 && hasBuff(protocol.BuffFriendBond)
-	}, "initial profile with passive Friend Bond buff")
+		return state.hasSnap && state.profileSig.Get() != nil && state.profileSig.Get().Level >= 1
+	}, "initial snapshot & profile")
+	// A new character has no fake NPC friends, so no Friend Bond aura; the bond between real friends is covered in pkg/sim TestBuffSystem.
+	if hasBuff(protocol.BuffFriendBond) {
+		t.Fatal("a new character must not start with a Friend Bond buff from seeded NPC friends")
+	}
 
 	// 1. Drink starter elixirs & feast via CmdUseBagSlot -> all 3 timed buffs appear on HUD!
 	useBagItem := func(id string) {
@@ -2439,7 +2509,7 @@ func TestBuffSystemElixirsSkillsCancelAndHUD(t *testing.T) {
 	}, "cancelling BuffElixirFury by clicking HUD buff tile")
 
 	// 3. Join Guild + form Trinity Party -> passive Guild Blessing & Party Trinity auras appear!
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActJoinPreset0})
+	_ = state.session.SendChat("/guild create 星辰旅团 星辰")
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActAutoFill})
 	waitFor(func() bool {
 		return hasBuff(protocol.BuffGuildBlessing) && hasBuff(protocol.BuffPartyTrinity) && hasBuff(protocol.BuffElixirAegis)
@@ -2462,7 +2532,7 @@ func TestMountSystemUnlockSummonSwitchAndHUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "MountTester", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
@@ -2835,7 +2905,7 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 		}
 	}
 
-	// 2. Select Mythic+ (diff 3) -> verify M+ Keystone selector & affix bar, bump key to +5!
+	// 2. Select Mythic+ (diff 3) -> verify M+ Keystone bar & affix bar. A fresh character owns no keystone, so the server refuses to raise the level instead of letting the client pick any key.
 	app.Press("id:lfg-diff-3")
 	app.Advance(time.Second / 30)
 	if app.Find("id:lfg-mplus-bar") == nil || app.Find("id:lfg-key-plus") == nil {
@@ -2847,8 +2917,11 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 	}
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p != nil && p.InstanceProgress != nil && p.InstanceProgress.SelectedKeyLevel == 5
-	}, "M+ Keystone level increment to +5")
+		return p != nil && strings.Contains(p.LastNotice, "尚未持有史诗钥石")
+	}, "server refusing keystone selection without an owned keystone")
+	if p := state.profileSig.Get(); p.InstanceProgress == nil || p.InstanceProgress.SelectedKeyLevel != 0 || p.InstanceProgress.OwnedKeyLevel != 0 {
+		t.Fatalf("keystone selection without a keystone must not change the key, got %+v", p.InstanceProgress)
+	}
 
 	// 3. Switch to 副本进度 tab (lfg-tab-3) -> verify Lockout & Vault cards exist.
 	app.Press("id:lfg-tab-3")
@@ -2931,8 +3004,8 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 	app.Press("id:xr-join-3")
 	waitFor(func() bool {
 		pv := state.activeParty()
-		return pv != nil && pv.CrossRealm && pv.IsRaid
-	}, "joining Cross-Realm 10-player Raid premade squad")
+		return pv != nil && pv.IsRaid && pv.Realm == progression.AICompanionRealm && !pv.CrossRealm
+	}, "joining AI companion 10-player Raid premade squad")
 
 	app.Press("id:xr-autofill-btn")
 	waitFor(func() bool {
@@ -2955,8 +3028,8 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 	app.Press("id:lfg-raid-queue-btn")
 	waitFor(func() bool {
 		q := state.activeQueue()
-		return q != nil && q.State == protocol.QueueStateSearching && q.IsRaid && q.CrossRealm
-	}, "entering 10-player Cross-Realm Raid Finder queue")
+		return q != nil && q.State == protocol.QueueStateSearching && q.IsRaid && !q.CrossRealm
+	}, "entering 10-player Raid Finder queue (no other real players online, so no cross-realm tag)")
 
 	// 4. Wait for 10-player Ready Check -> verify 2-column 10-player Raid grid -> Accept -> Enter 10-man Raid!
 	waitFor(func() bool {
@@ -3028,7 +3101,7 @@ func TestEconomyCurrenciesAuctionTradeAndMailUI(t *testing.T) {
 		return state.totalGold() == goldPre+120 && state.activeEconomy().Valor == valorPre-50
 	}, "Valor -> Gold currency exchange")
 
-	// 3. Tab 0 (拍卖行): Post unbound Bag item -> Cross-Realm Settle -> Mail receives Gold!
+	// 3. Tab 0 (拍卖行): Post unbound Bag item into the shared Auction House (deposit charged) -> cancel it -> the item comes back by Mail.
 	app.Press("id:auction-tab-0")
 	app.Advance(time.Second / 30)
 	app.Press("id:auction-sub-1")
@@ -3036,16 +3109,20 @@ func TestEconomyCurrenciesAuctionTradeAndMailUI(t *testing.T) {
 	if app.Find("id:auction-post-btn-0") == nil {
 		t.Fatal("expected unbound bag items in 寄售背包物品 sub-tab")
 	}
+	goldPrePost := state.totalGold()
 	app.Press("id:auction-post-btn-0")
 	waitFor(func() bool {
 		ah := state.activeAuctions()
-		return len(ah) > 0 && ah[0].IsMine
-	}, "posting bag item to Auction House")
-	app.Press("id:auction-settle-0")
+		return len(ah) > 0 && ah[0].IsMine && state.totalGold() < goldPrePost
+	}, "posting bag item to Auction House with a deposit")
+	if app.Exists("id:auction-settle-0") {
+		t.Fatal("the fake NPC buyer settle button must be gone")
+	}
+	app.Press("id:auction-cancel-0")
 	waitFor(func() bool {
 		ms := state.activeMails()
-		return len(ms) > 0 && strings.Contains(ms[0].Subject, "寄售成交") && ms[0].Gold > 0
-	}, "settling Auction House listing into Mail payout")
+		return len(ms) > 0 && strings.Contains(ms[0].Subject, "已下架退回") && ms[0].ItemID != ""
+	}, "cancelling the listing returns the item by Mail")
 
 	// 4. Tab 2 (玩家交易): Open trade with 铁砧-风鸣群岛 -> offer 50G + bag item -> Lock -> Confirm!
 	app.Press("id:auction-tab-2")
@@ -3068,12 +3145,18 @@ func TestEconomyCurrenciesAuctionTradeAndMailUI(t *testing.T) {
 		return state.activeTrade() == nil && state.totalGold() == goldBeforeTrade-50
 	}, "completing atomic trade")
 
-	// 5. Tab 3 (邮箱收发): Claim All non-COD attachments + pay COD letter!
+	// 5. Tab 3 (邮箱收发): Claim All non-COD attachments, including the item returned by the cancelled listing. (There is no seeded gold mail any more, so the check is on the returned item.)
 	app.Press("id:auction-tab-3")
 	app.Advance(time.Second / 30)
-	goldBeforeMail := state.totalGold()
 	app.Press("id:econ-mail-claim-all-btn")
-	waitFor(func() bool { return state.totalGold() > goldBeforeMail }, "Claim All Mail attachments")
+	waitFor(func() bool {
+		for _, m := range state.activeMails() {
+			if m.CODGold == 0 && !m.Claimed && (m.ItemID != "" || m.Gold > 0 || m.Crystals > 0) {
+				return false
+			}
+		}
+		return true
+	}, "Claim All Mail attachments")
 }
 
 func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T) {
@@ -3119,23 +3202,61 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 		}
 	}
 
-	// 2. Tab 0 (野外采集): harvest Ore Vein (0) & Herb Patch (1), then Refresh nodes!
-	oreBefore := state.bagItemCount("iron-ore")
+	// 2. Tab 0 (野外采集): the server only harvests nodes within reach, so a remote press on Ore Vein (0) is refused; teleport to the Sanctuary statue next to Herb Patch (1), harvest it, then spend today's single node refresh.
 	app.Press("id:gather-btn-0")
 	waitFor(func() bool {
-		pv := state.activeProfessions()
-		return pv != nil && pv.TotalGathered >= 1 && state.bagItemCount("iron-ore") > oreBefore
-	}, "harvesting Ore Vein node 0")
+		up := state.profileSig.Get()
+		return up != nil && strings.Contains(up.LastNotice, "太远")
+	}, "remote gather on Ore Vein node 0 refused")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
+	waitFor(func() bool {
+		herb := world.GatherNodes[1]
+		for _, pl := range state.lastSnap.Players {
+			if pl.PeerID == state.session.PeerID() {
+				dx, dz := pl.X-herb.X, pl.Z-herb.Z
+				return dx*dx+dz*dz <= 4*4
+			}
+		}
+		return false
+	}, "teleporting to the Sanctuary statue")
+	herbBefore := state.bagItemCount("sunleaf-herb")
 	app.Press("id:gather-btn-1")
 	waitFor(func() bool {
 		pv := state.activeProfessions()
-		return pv != nil && pv.TotalGathered >= 2
+		return pv != nil && pv.TotalGathered >= 1 && state.bagItemCount("sunleaf-herb") > herbBefore
 	}, "harvesting Herb Patch node 1")
 	app.Press("id:prof-refresh-nodes-btn")
 	waitFor(func() bool {
 		pv := state.activeProfessions()
-		return pv != nil && pv.GatheredMask == 0
+		return pv != nil && pv.GatheredMask == 0 && pv.GatherResetUsed
 	}, "refreshing all gather nodes")
+
+	// The starter pouch holds 4 iron ore but the Blacksmithing, Engineering and Artificing crafts below need 6, so walk east from the statue to the Ore Vein (node 0) and harvest it in range.
+	app.Press("id:prof-close")
+	app.Advance(time.Second / 30)
+	ore := world.GatherNodes[0]
+	nearOre := func() bool {
+		for _, pl := range state.lastSnap.Players {
+			if pl.PeerID == state.session.PeerID() {
+				dx, dz := pl.X-ore.X, pl.Z-ore.Z
+				return dx*dx+dz*dz <= 3*3
+			}
+		}
+		return false
+	}
+	app.KeyDown("d")
+	waitFor(nearOre, "walking east to the Ore Vein")
+	app.KeyUp("d")
+	app.Press("id:hud-prof-btn")
+	app.Advance(time.Second / 30)
+	app.Press("id:prof-tab-0")
+	app.Advance(time.Second / 30)
+	oreBefore := state.bagItemCount("iron-ore")
+	app.Press("id:gather-btn-0")
+	waitFor(func() bool {
+		pv := state.activeProfessions()
+		return pv != nil && pv.TotalGathered >= 2 && state.bagItemCount("iron-ore") > oreBefore
+	}, "harvesting Ore Vein node 0 in range")
 
 	// 3. Craft across all 5 crafting tabs: Alchemy(0), Blacksmithing(4), Engineering(8), Cooking(12), Artificing(16)!
 	craftSteps := []struct {
@@ -3804,16 +3925,20 @@ func TestRealmHallPvPFactionsHomesteadLeaderboardCodexUI(t *testing.T) {
 	if app.Find("id:realm-modal") == nil {
 		t.Fatal("expected realm-modal to open")
 	}
+	// Battleground joins the real server queue (no instant dice-roll win); leaving clears it.
 	app.Press("id:realm-pvp-bg")
 	waitFor(func() bool {
-		rm := state.liveRealmView()
-		return rm != nil && rm.BGWins >= 1
-	}, "Battleground win")
-	app.Press("id:realm-honor-buy-0")
+		p := state.profileSig.Get()
+		return p != nil && p.Social != nil && p.Social.PvPQueue == 2 && app.Exists("id:realm-pvp-queue-status")
+	}, "Battleground queue")
+	if rm := state.liveRealmView(); rm.BGWins != 0 {
+		t.Fatalf("queueing must not award a battleground win, got %d", rm.BGWins)
+	}
+	app.Press("id:realm-pvp-leave-queue")
 	waitFor(func() bool {
-		rm := state.liveRealmView()
-		return rm != nil && rm.HonorBoughtMask&1 != 0
-	}, "Honor Quartermaster purchase")
+		p := state.profileSig.Get()
+		return p != nil && p.Social != nil && p.Social.PvPQueue == 0
+	}, "leaving the PvP queue")
 
 	// 2. Tab 1 (Factions): Donate + Claim Friendly reward
 	app.Press("id:realm-tab-1")
@@ -3844,6 +3969,11 @@ func TestRealmHallPvPFactionsHomesteadLeaderboardCodexUI(t *testing.T) {
 	app.Press("id:realm-tab-3")
 	app.Advance(time.Second / 30)
 	app.Press("id:realm-lb-1")
+	// The boards come from the server's leaderboard cache built from real characters; this character is ranked once it refreshes.
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return p != nil && p.Social != nil && p.Social.BoardRanks[1] > 0 && len(p.Social.Leaderboards[1]) > 0 && app.Exists("id:realm-lb-row-0")
+	}, "server leaderboard rows")
 	app.Press("id:realm-lb-claim")
 	waitFor(func() bool {
 		rm := state.liveRealmView()

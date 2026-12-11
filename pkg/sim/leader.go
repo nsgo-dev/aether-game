@@ -29,9 +29,9 @@ func (w *World) requireRoomLeader(p *playerState, notice string) bool {
 	return false
 }
 
-// allowRoomWideHubReturn gates actions that call returnToHub (and so move the whole room) when used outside the hub: in the hub they only move p, so anyone may use them; inside an instance only the leader may.
+// allowRoomWideHubReturn gates actions that call returnToHub (and so move the whole room) when used outside the hub: in the hub they only move p, so anyone may use them; inside a standalone room's instance only the leader may. In a per-party instance room they only move p out to a hub shard, so anyone may use them there too.
 func (w *World) allowRoomWideHubReturn(p *playerState, notice string) bool {
-	if w.zone == protocol.ZoneHub {
+	if w.zone == protocol.ZoneHub || w.shard.role == RoleInstance {
 		return true
 	}
 	return w.requireRoomLeader(p, notice)
@@ -82,6 +82,10 @@ func (w *World) transferLeader(to *playerState, reason string) {
 		return
 	}
 	w.leaderPeer = to.peerID
+	if w.shard.role == RoleHub {
+		// A hub shard has no room leader to announce: everyone there acts for themselves and their own party.
+		return
+	}
 	notice := fmt.Sprintf("队长已移交给 %s（%s）", to.name, reason)
 	for _, p := range w.players {
 		if p != nil && !p.isBot {
@@ -92,6 +96,9 @@ func (w *World) transferLeader(to *playerState, reason string) {
 
 // stepLeaderIdle hands leadership to the earliest-joined active human once the current leader has been idle for the configured window. Called once per simulated second.
 func (w *World) stepLeaderIdle() {
+	if w.shard.role == RoleHub {
+		return
+	}
 	leader := w.players[w.leaderPeer]
 	if leader == nil || leader.isBot {
 		return

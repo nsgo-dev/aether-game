@@ -63,19 +63,44 @@ func TestBuffSystemElixirsPreservationCancelPassivesAndBossDebuffs(t *testing.T)
 	if _, ok := findBuff(pBuffs, protocol.BuffFeastStarlight); !ok {
 		t.Fatalf("expected BuffFeastStarlight in snapshot, got %+v", pBuffs)
 	}
-	// Seed friends total affinity >= 100 so passive BuffFriendBond should automatically be active!
+	// Friends are real characters: befriend a second online player (mutual /friend add accepts), then raise affinity >= 100 so passive BuffFriendBond becomes active.
+	friendPeer := netplay.PeerID(2)
+	if err := w.AddPlayer(friendPeer, "岚雀", 1); err != nil {
+		t.Fatalf("AddPlayer friend: %v", err)
+	}
+	w.HandleChat(peer, protocol.ChatMessage{Text: "/friend add 岚雀"})
+	w.HandleChat(friendPeer, protocol.ChatMessage{Text: "/friend add 星澜"})
+	w.Step()
+	if !w.SetFriendAffinityForTest(peer, "岚雀", 120) {
+		t.Fatal("岚雀 must be a real friend after mutual requests")
+	}
+	snap = w.Snapshot()
+	pBuffs = nil
+	for _, pl := range snap.Players {
+		if pl.PeerID == peer {
+			pBuffs = pl.Buffs
+		}
+	}
 	if bf, ok := findBuff(pBuffs, protocol.BuffFriendBond); !ok || bf.Flags&protocol.BuffFlagPassive == 0 {
 		t.Fatalf("expected passive BuffFriendBond aura, got %+v", pBuffs)
 	}
+	// The friendship (and its bond) survives the friend logging off.
+	w.RemovePlayer(friendPeer)
+	w.Step()
 
 	// 2. Rebuilding combat sheet (e.g. forming Trinity party / joining guild) preserves active timed elixirs
 	//    AND activates passive BuffPartyTrinity + BuffGuildBlessing!
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActAutoFill})
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdGuildAction, Arg: protocol.GuildActJoinPreset0})
+	w.GrantForTest(peer, 200, nil)
+	w.HandleChat(peer, protocol.ChatMessage{Text: "/guild create 星辰旅团 STAR"})
 	_ = w.DrainProfileUpdates()
 
 	snap = w.Snapshot()
-	pBuffs = snap.Players[0].Buffs
+	for _, pl := range snap.Players {
+		if pl.PeerID == peer {
+			pBuffs = pl.Buffs
+		}
+	}
 	if _, ok := findBuff(pBuffs, protocol.BuffElixirFury); !ok {
 		t.Fatalf("expected BuffElixirFury preserved after applyProfileStats rebuild, got %+v", pBuffs)
 	}

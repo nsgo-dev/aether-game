@@ -307,7 +307,7 @@ func (p *Profile) BuildMatchedRaidSquad(assignedRole uint8, entropy uint64, extr
 				if uint16(p.Level) > lvl {
 					lvl = uint16(p.Level)
 				}
-				if addMember(PartyMemberRecord{Name: c.Name, Realm: c.Realm, Class: c.Class, Level: lvl, Ready: true}) {
+				if addMember(PartyMemberRecord{Name: c.Name, Realm: AICompanionRealm, Class: c.Class, Level: lvl, Ready: true}) {
 					picked = true
 					break
 				}
@@ -353,7 +353,7 @@ func (p *Profile) ApplyMatchedRaidSquad(bossIdx, diff uint8, isRandom bool, memb
 	for i := range copied {
 		copied[i].Ready = true
 		if copied[i].Realm == "" {
-			copied[i].Realm = ConnectedRealms[(i+1)%len(ConnectedRealms)]
+			copied[i].Realm = AICompanionRealm
 		}
 	}
 	p.Party = PartyState{
@@ -364,7 +364,7 @@ func (p *Profile) ApplyMatchedRaidSquad(bossIdx, diff uint8, isRandom bool, memb
 		TargetDiff: d,
 		LootMode:   lootMode,
 		ReadyCheck: true,
-		CrossRealm: true,
+		CrossRealm: false,
 		IsRaid:     true,
 		Members:    copied,
 	}
@@ -383,15 +383,20 @@ func (p *Profile) JoinCrossRealmListing(idx int) (CrossRealmListingDef, error) {
 	n := min(len(l.Members), maxComp)
 	members := make([]PartyMemberRecord, n)
 	copy(members, l.Members[:n])
+	// The board's premade squads are AI companion groups, not players from other servers.
+	for i := range members {
+		members[i].Realm = AICompanionRealm
+		members[i].Human = false
+	}
 	p.Party = PartyState{
 		Active:     true,
 		Name:       l.Title,
-		Realm:      l.Realm,
+		Realm:      AICompanionRealm,
 		TargetWing: l.TargetWing,
 		TargetDiff: l.TargetDiff,
 		LootMode:   l.LootMode,
 		ReadyCheck: true,
-		CrossRealm: true,
+		CrossRealm: false,
 		IsRaid:     l.IsRaid,
 		Members:    members,
 	}
@@ -448,7 +453,6 @@ func (p *Profile) CrossRealmAutoFill(entropy uint64) int {
 	if !p.Party.Active {
 		p.CreateParty(0, 0)
 	}
-	p.Party.CrossRealm = true
 	if p.Party.Realm == "" {
 		p.Party.Realm = LocalRealmName
 	}
@@ -460,54 +464,4 @@ func (p *Profile) CrossRealmAutoFill(entropy uint64) int {
 	}
 	p.Party.ReadyCheck = true
 	return max(0, len(p.Party.Members)-before)
-}
-
-// InviteCrossRealmPlayer parses "Name-Realm" (or "Name") and recruits the player
-// into the current party/raid, marking CrossRealm=true when from another realm.
-func (p *Profile) InviteCrossRealmPlayer(spec string) (name, realm string, err error) {
-	spec = strings.TrimSpace(spec)
-	if spec == "" {
-		return "", "", fmt.Errorf("progression: empty invite target")
-	}
-	name = spec
-	realm = LocalRealmName
-	if before, after, ok := strings.Cut(spec, "-"); ok {
-		name = strings.TrimSpace(before)
-		if r := strings.TrimSpace(after); r != "" {
-			realm = r
-		}
-	}
-	if name == "" {
-		return "", "", fmt.Errorf("progression: empty player name")
-	}
-	if !p.Party.Active {
-		p.CreateParty(0, 0)
-	}
-	maxComp := MaxPartyCompanions
-	if p.Party.IsRaid {
-		maxComp = MaxRaidCompanions
-	}
-	if len(p.Party.Members) >= maxComp {
-		return name, realm, fmt.Errorf("progression: squad is full")
-	}
-	for _, m := range p.Party.Members {
-		if strings.EqualFold(m.Name, name) {
-			return name, realm, fmt.Errorf("progression: %q already in squad", name)
-		}
-	}
-	sum := 0
-	for _, r := range name {
-		sum += int(r)
-	}
-	p.Party.Members = append(p.Party.Members, PartyMemberRecord{
-		Name:  name,
-		Realm: realm,
-		Class: uint8(sum % 3),
-		Level: uint16(max(1, p.Level+sum%3)),
-		Ready: true,
-	})
-	if realm != LocalRealmName {
-		p.Party.CrossRealm = true
-	}
-	return name, realm, nil
 }

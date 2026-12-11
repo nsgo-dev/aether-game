@@ -22,23 +22,21 @@ func TestEconomyAuctionMailAndCurrencyExchangeSim(t *testing.T) {
 		t.Fatalf("AddPlayer: %v", err)
 	}
 	initUp := w.DrainProfileUpdates()[peer]
-	if initUp.Economy == nil || len(initUp.Economy.Auctions) != 8 || len(initUp.Economy.Mails) != 5 {
-		t.Fatalf("expected 8 auctions and 5 starter mails, got %+v", initUp.Economy)
+	// The Auction House page only holds the clearly labeled NPC vendor stock while no real player has listed anything, and the inbox only the real system letter (the fake NPC player letters are gone).
+	if initUp.Economy == nil || len(initUp.Economy.Auctions) == 0 || len(initUp.Economy.Mails) != 1 {
+		t.Fatalf("expected vendor stock and 1 starter mail, got %+v", initUp.Economy)
+	}
+	for _, a := range initUp.Economy.Auctions {
+		if !strings.HasPrefix(a.Realm, "NPC 补给") || a.IsMine {
+			t.Fatalf("vendor listing must be labeled NPC stock, got %+v", a)
+		}
 	}
 
-	// 1. ClaimAllMails -> claims Mail 0 (+300 Crystals) and Mail 1 (+240 Gold), skips COD Mail 4!
+	// 1. ClaimAllMails -> claims the system letter (+300 Crystals).
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimAllMail})
 	up := w.DrainProfileUpdates()[peer]
-	if up.Gold != initUp.Gold+240 || up.Economy.Crystals != initUp.Economy.Crystals+300 {
-		t.Fatalf("expected +240G +300C from ClaimAllMails, got gold=%d crystals=%d", up.Gold, up.Economy.Crystals)
-	}
-
-	// 2. Claim COD Mail (index 4: pay 50G -> receive aether-shard x4).
-	goldBeforeCOD := up.Gold
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimMailBase + 4})
-	up = w.DrainProfileUpdates()[peer]
-	if up.Gold != goldBeforeCOD-50 {
-		t.Fatalf("expected COD claim to deduct 50G: before=%d after=%d", goldBeforeCOD, up.Gold)
+	if up.Gold != initUp.Gold || up.Economy.Crystals != initUp.Economy.Crystals+300 {
+		t.Fatalf("expected +300C from ClaimAllMails, got gold=%d crystals=%d", up.Gold, up.Economy.Crystals)
 	}
 
 	// 3. Currency Exchange offer 0 (50 Valor -> +120 Gold).
@@ -49,27 +47,7 @@ func TestEconomyAuctionMailAndCurrencyExchangeSim(t *testing.T) {
 	if up.Gold != goldBeforeEx+120 || up.Economy.Valor != valorBeforeEx-50 {
 		t.Fatalf("expected Valor->Gold exchange, got gold=%d valor=%d", up.Gold, up.Economy.Valor)
 	}
-
-	// 4. Buyout Auction listing 5 (health-potion x5, 40G) -> delivers real item to Mail[0].
-	goldBeforeAH := up.Gold
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActBuyoutBase + 5})
-	up = w.DrainProfileUpdates()[peer]
-	if up.Gold != goldBeforeAH-40 || len(up.Economy.Mails) == 0 || up.Economy.Mails[0].ItemID != "health-potion" {
-		t.Fatalf("expected buyout health-potion delivered to Mail[0], got gold=%d mail0=%+v", up.Gold, up.Economy.Mails[0])
-	}
-
-	// 5. Post unbound bag slot 0 to Auction House -> Settle sale -> net Gold delivered to Mail[0]!
-	postSlot := up.Bag[0].Slot
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActPostBagBase + postSlot})
-	up = w.DrainProfileUpdates()[peer]
-	if len(up.Economy.Auctions) == 0 || !up.Economy.Auctions[0].IsMine {
-		t.Fatalf("expected player-owned listing at Auctions[0], got %+v", up.Economy.Auctions[0])
-	}
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActSettleAHBase + 0})
-	up = w.DrainProfileUpdates()[peer]
-	if up.Economy.Mails[0].Gold == 0 {
-		t.Fatalf("expected AH sale gold payout in Mail[0], got %+v", up.Economy.Mails[0])
-	}
+	// The shared Auction House is covered by social_test.go.
 }
 
 func TestDirectTradeCrossRealmAndTwoHumanPeersSim(t *testing.T) {
@@ -87,8 +65,9 @@ func TestDirectTradeCrossRealmAndTwoHumanPeersSim(t *testing.T) {
 	if err := w.AddPlayer(p2, "岚羽", 2); err != nil {
 		t.Fatalf("AddPlayer p2: %v", err)
 	}
-	// Claim starter AH payout mail (+240G) so p1 has ample Gold for both trades and mail.
-	w.ApplyCommand(p1, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimMailBase + 1})
+	// Give p1 ample Gold for both trades and mail.
+	w.GrantForTest(p1, 240, nil)
+	w.ApplyCommand(p1, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimAllMail})
 	up1 := w.DrainProfileUpdates()[p1]
 
 	// 1. Cross-Realm Sanctuary Trader trade (index 0 = 铁砧-风鸣群岛): offer 50G -> Lock -> Confirm -> gains aether-shard!

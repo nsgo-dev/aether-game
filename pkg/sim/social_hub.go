@@ -1,0 +1,1987 @@
+package sim
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
+)
+
+const (
+	// auctionDuration is how long a shared Auction House listing stays up before it expires (sold to the high bidder, or returned to the seller by mail).
+	auctionDuration = 24 * time.Hour
+	// maxAuctionsPerSeller caps the live listings one character may hold.
+	maxAuctionsPerSeller = 8
+	// vendorDailyStock is how many of each NPC vendor listing the Auction House sells server-wide per UTC day.
+	vendorDailyStock = 3
+	// vendorAuctionSeller labels the NPC vendor listings so players never mistake them for player sellers.
+	vendorAuctionSeller = "拍卖行商会"
+	vendorAuctionRealm  = "NPC 补给"
+	// vendorAuctionIDBase is the ID range of the NPC vendor listings (player listing IDs stay far below it).
+	vendorAuctionIDBase uint32 = 0xFFFF0000
+	// leaderboardRefreshInterval is how often the leaderboards are recomputed from the stored profiles.
+	leaderboardRefreshInterval = 60 * time.Second
+	// leaderboardRows is the number of rows kept per leaderboard.
+	leaderboardRows = protocol.MaxLeaderboardRows
+	// maxGuildInvites caps pending guild invites per character.
+	maxGuildInvites = protocol.MaxGuildInvites
+	// maxInboxChats caps undelivered direct chat lines per character.
+	maxInboxChats = 32
+	// pvpPracticeOfferAfter is how long a PvP queue may stay unfilled before a labelled practice match against AI bots is offered.
+	pvpPracticeOfferAfter = 30 * time.Second
+	// pvpMatchGatherTimeout cancels a found PvP match whose players have not all arrived in the match room.
+	pvpMatchGatherTimeout = 60 * time.Second
+	// lfgMaxGroupWait closes an open cross-room LFG group to new humans after this long.
+	lfgMaxGroupWait = 45 * time.Second
+	// settlementAlertAfter is how many failed delivery attempts an Auction House letter makes before it is reported to the operators. The letter itself is never dropped: it stays queued (and persisted) until the recipient's mailbox has room.
+	settlementAlertAfter = 50
+	// settlementRetryMax caps the backoff between delivery attempts of a letter whose recipient's mailbox is full.
+	settlementRetryMax = 5 * time.Minute
+)
+
+var (
+	errGuildNotFound   = errors.New("公会不存在")
+	errNotInGuild      = errors.New("你不在任何公会中")
+	errGuildRank       = errors.New("公会职位不足")
+	errNoSuchCharacter = errors.New("找不到该角色")
+	errNotOnline       = errors.New("对方不在线")
+)
+
+// Presence describes where a character currently is, for friend lists, guild rosters and invites.
+type Presence struct {
+	Name    string
+	Online  bool
+	Class   uint8
+	Level   uint16
+	Zone    string
+	RoomTag string
+}
+
+type presenceEntry struct {
+	Presence
+	world  *World
+	peer   netplay.PeerID
+	scores progression.LeaderboardScores
+}
+
+type knownCharacter struct {
+	Name   string
+	Class  uint8
+	Level  uint16
+	Scores progression.LeaderboardScores
+}
+
+// LeaderRow is one leaderboard row.
+type LeaderRow struct {
+	Name  string
+	Class uint8
+	Score uint32
+}
+
+type auctionLetter struct {
+	id        uint64
+	recipient string
+	mail      progression.MailRecord
+	attempts  int
+	retryAt   time.Time
+}
+
+// RoomTransfer asks a client to move to another room (a found PvP match or LFG group). Seq increases per character, so the client follows each request once.
+type RoomTransfer struct {
+	Seq    uint32
+	Tag    string
+	Reason string
+}
+
+type pvpQueueEntry struct {
+	key, name string
+	rating    uint16
+	since     time.Time
+	offered   bool
+}
+
+type pvpMatch struct {
+	id      uint32
+	kind    progression.PvPKind
+	tag     string
+	teams   [2][]string // canonical names
+	names   map[string]string
+	origins map[string]string // room tag each player came from, to send it back after a fight in a dedicated match room
+	created time.Time
+	started bool
+}
+
+type lfgEntry struct {
+	key, name string
+	class     uint8
+	role      uint8
+	level     uint16
+	isRaid    bool
+	random    bool
+	diff      uint8
+	wing      uint8
+	since     time.Time
+	world     *World
+	// members are the real players that joined this entry's open group (only on group leaders).
+	members []progression.PartyMemberRecord
+}
+
+type partyJoin struct {
+	name  string
+	class uint8
+	level uint16
+}
+
+// SocialHub is the server-wide registry behind the MMO layer: online presence, guilds, friends, the shared Auction House, leaderboards, direct chat (whispers and guild chat), PvP queues and cross-room LFG. It is shared by every World attached to the same LiveOpsHub.
+//
+// Worlds run on separate goroutines, so all hub state is guarded by mu and the hub never touches a playerState or Profile. Worlds pull changes for the characters they own (Version, TakeChats, TakeTransfer, ...) on their own goroutine. Callbacks passed to the hub (auction charges) only touch the calling character's own profile.
+type SocialHub struct {
+	mu       sync.Mutex
+	now      func() time.Time
+	store    progression.SocialStore
+	profiles progression.Store
+	attached bool
+	writer   *socialWriter
+
+	online   map[string]*presenceEntry
+	known    map[string]knownCharacter
+	versions map[string]uint64
+	inbox    map[string][]protocol.ChatMessage
+
+	guilds   map[string]*progression.GuildRecord
+	memberOf map[string]string
+	invites  map[string][]string
+
+	links map[[2]string]progression.FriendLink
+	gifts map[[2]string]string
+
+	auctions      map[uint32]*progression.AuctionListing
+	nextAuctionID uint32
+	vendorDay     string
+	vendorSold    map[int]int
+	letters       []auctionLetter
+	nextLetterID  uint64
+
+	boards        [progression.BoardCount][]LeaderRow
+	ranks         map[string][progression.BoardCount]uint16
+	lastRefresh   time.Time
+	refreshing    bool
+	refreshSerial uint64
+
+	pvpQueues   [2][]pvpQueueEntry
+	matches     map[uint32]*pvpMatch
+	matchOf     map[string]uint32
+	nextMatchID uint32
+	transfers   map[string]RoomTransfer
+	transferSeq map[string]uint32
+
+	lfg         []*lfgEntry
+	lfgLeaderOf map[string]string
+
+	partyInvites map[string]string
+	partyJoins   map[string][]partyJoin
+}
+
+func newSocialHub() *SocialHub {
+	return &SocialHub{
+		online:        make(map[string]*presenceEntry),
+		known:         make(map[string]knownCharacter),
+		versions:      make(map[string]uint64),
+		inbox:         make(map[string][]protocol.ChatMessage),
+		guilds:        make(map[string]*progression.GuildRecord),
+		memberOf:      make(map[string]string),
+		invites:       make(map[string][]string),
+		links:         make(map[[2]string]progression.FriendLink),
+		gifts:         make(map[[2]string]string),
+		auctions:      make(map[uint32]*progression.AuctionListing),
+		nextAuctionID: 1,
+		vendorSold:    make(map[int]int),
+		ranks:         make(map[string][progression.BoardCount]uint16),
+		matches:       make(map[uint32]*pvpMatch),
+		matchOf:       make(map[string]uint32),
+		nextMatchID:   1,
+		transfers:     make(map[string]RoomTransfer),
+		transferSeq:   make(map[string]uint32),
+		lfgLeaderOf:   make(map[string]string),
+		partyInvites:  make(map[string]string),
+		partyJoins:    make(map[string][]partyJoin),
+	}
+}
+
+// Social returns the server-shared SocialHub of h.
+func (h *LiveOpsHub) Social() *SocialHub {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.social == nil {
+		h.social = newSocialHub()
+	}
+	return h.social
+}
+
+// social returns the SocialHub shared by every World on w's LiveOpsHub, attaching w's store on first use.
+func (w *World) social() *SocialHub {
+	s := w.ensureOpsHub().Social()
+	s.attachFromWorld(w)
+	return s
+}
+
+func (s *SocialHub) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// SetClock replaces the hub clock (tests).
+func (s *SocialHub) SetClock(now func() time.Time) {
+	s.mu.Lock()
+	s.now = now
+	s.mu.Unlock()
+}
+
+// socialWriter persists hub changes off the World goroutines, in order.
+type socialWriter struct {
+	ops  chan func(progression.SocialStore)
+	done chan struct{}
+}
+
+func (s *SocialHub) persist(op func(progression.SocialStore)) {
+	if s.store == nil {
+		return
+	}
+	if s.writer == nil {
+		w := &socialWriter{ops: make(chan func(progression.SocialStore), 1024), done: make(chan struct{})}
+		store := s.store
+		go func() {
+			for op := range w.ops {
+				op(store)
+			}
+			close(w.done)
+		}()
+		s.writer = w
+	}
+	// Block when the writer is far behind rather than write inline: an inline write could overtake queued older writes of the same record. The writer never takes s.mu, so waiting here under the hub lock cannot deadlock.
+	s.writer.ops <- op
+}
+
+// Flush waits until every queued registry write has reached the store.
+func (s *SocialHub) Flush() {
+	s.mu.Lock()
+	w := s.writer
+	s.mu.Unlock()
+	if w == nil {
+		return
+	}
+	done := make(chan struct{})
+	w.ops <- func(progression.SocialStore) { close(done) }
+	<-done
+}
+
+// socialStoreOf unwraps a SaveQueue to find a store that also persists the social registries.
+func socialStoreOf(store progression.Store) progression.SocialStore {
+	for store != nil {
+		if ss, ok := store.(progression.SocialStore); ok {
+			return ss
+		}
+		q, ok := store.(*progression.SaveQueue)
+		if !ok {
+			return nil
+		}
+		store = q.Inner()
+	}
+	return nil
+}
+
+func (s *SocialHub) attachFromWorld(w *World) {
+	s.mu.Lock()
+	attached := s.attached
+	s.mu.Unlock()
+	if attached || w.store == nil {
+		return
+	}
+	if err := s.Attach(w.store); err != nil {
+		w.ensureOpsHub().RecordAntiCheatAlert("[社交系统] 加载公会/拍卖行/好友数据失败：" + err.Error())
+	}
+}
+
+// Attach loads the persisted guilds, Auction House listings and friend links from store (when it implements progression.SocialStore, directly or behind a SaveQueue) and persists every later change there. Profiles in store feed the leaderboards and offline character lookups. Only the first call has an effect.
+func (s *SocialHub) Attach(store progression.Store) error {
+	s.mu.Lock()
+	if s.attached {
+		s.mu.Unlock()
+		return nil
+	}
+	s.attached = true
+	s.profiles = store
+	ss := socialStoreOf(store)
+	s.store = ss
+	s.mu.Unlock()
+	if ss == nil {
+		return nil
+	}
+	guilds, err := ss.ListGuilds()
+	if err != nil {
+		return fmt.Errorf("load guilds: %w", err)
+	}
+	auctions, err := ss.ListAuctions()
+	if err != nil {
+		return fmt.Errorf("load auctions: %w", err)
+	}
+	links, err := ss.ListFriendLinks()
+	if err != nil {
+		return fmt.Errorf("load friend links: %w", err)
+	}
+	letters, err := ss.ListAuctionLetters()
+	if err != nil {
+		return fmt.Errorf("load auction letters: %w", err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// Letters settled before the last shutdown are delivered first, ahead of any queued since this hub started.
+	restored := make([]auctionLetter, 0, len(letters)+len(s.letters))
+	for _, l := range letters {
+		restored = append(restored, auctionLetter{id: l.ID, recipient: l.Recipient, mail: l.Mail})
+		s.nextLetterID = max(s.nextLetterID, l.ID)
+	}
+	for _, l := range s.letters {
+		// Letters queued before Attach were never persisted: give them fresh ids past the restored rows and persist them now.
+		s.nextLetterID++
+		l.id = s.nextLetterID
+		rec := progression.AuctionLetter{ID: l.id, Recipient: l.recipient, Mail: l.mail}
+		s.persist(func(st progression.SocialStore) { _ = st.SaveAuctionLetter(rec) })
+		restored = append(restored, l)
+	}
+	s.letters = restored
+	for i := range guilds {
+		g := guilds[i].Clone()
+		s.guilds[g.Key()] = &g
+		for _, m := range g.Members {
+			s.memberOf[progression.CanonicalName(m.Name)] = g.Key()
+		}
+	}
+	for i := range auctions {
+		a := auctions[i]
+		s.auctions[a.ID] = &a
+		if a.ID >= s.nextAuctionID {
+			s.nextAuctionID = a.ID + 1
+		}
+	}
+	for _, l := range links {
+		s.links[[2]string{l.FromKey(), l.ToKey()}] = l
+	}
+	return nil
+}
+
+func (s *SocialHub) bumpLocked(keys ...string) {
+	for _, k := range keys {
+		if k != "" {
+			s.versions[k]++
+		}
+	}
+}
+
+// Version returns the change counter of character name; a World resyncs the character's social state when it changes. A leaderboard refresh changes every character's view, so the refresh serial is part of the counter (both parts only grow, so the sum changes whenever either does).
+func (s *SocialHub) Version(name string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.versions[progression.CanonicalName(name)] + s.refreshSerial
+}
+
+// ---- presence ----
+
+// SetOnline registers character p as online in world w (or refreshes its presence details).
+func (s *SocialHub) SetOnline(w *World, peer netplay.PeerID, pres Presence, scores progression.LeaderboardScores) {
+	key := progression.CanonicalName(pres.Name)
+	if key == "" {
+		return
+	}
+	pres.Online = true
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	prev, was := s.online[key]
+	s.online[key] = &presenceEntry{Presence: pres, world: w, peer: peer, scores: scores}
+	s.known[key] = knownCharacter{Name: pres.Name, Class: pres.Class, Level: pres.Level, Scores: scores}
+	if !was || prev.world != w || prev.Zone != pres.Zone || prev.Level != pres.Level || prev.Class != pres.Class {
+		s.bumpFriendsAndGuildLocked(key)
+	}
+}
+
+// SetOffline removes character name's presence, but only if world w still owns it (a room switch registers the new room first).
+func (s *SocialHub) SetOffline(w *World, name string) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if e, ok := s.online[key]; ok && e.world == w {
+		delete(s.online, key)
+		s.removeFromQueuesLocked(key)
+		s.bumpFriendsAndGuildLocked(key)
+	}
+}
+
+func (s *SocialHub) bumpFriendsAndGuildLocked(key string) {
+	for k, l := range s.links {
+		if !l.Accepted {
+			continue
+		}
+		if k[0] == key {
+			s.versions[k[1]]++
+		} else if k[1] == key {
+			s.versions[k[0]]++
+		}
+	}
+	if gk := s.memberOf[key]; gk != "" {
+		if g := s.guilds[gk]; g != nil {
+			for _, m := range g.Members {
+				s.versions[progression.CanonicalName(m.Name)]++
+			}
+		}
+	}
+}
+
+// PresenceOf returns where character name is. Offline characters report their last known class and level.
+func (s *SocialHub) PresenceOf(name string) Presence {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.presenceLocked(key, name)
+}
+
+func (s *SocialHub) presenceLocked(key, name string) Presence {
+	if e, ok := s.online[key]; ok {
+		return e.Presence
+	}
+	if k, ok := s.known[key]; ok {
+		return Presence{Name: k.Name, Class: k.Class, Level: k.Level, Zone: "离线"}
+	}
+	return Presence{Name: name, Zone: "离线"}
+}
+
+// onlineEntry returns the presence entry of an online character.
+func (s *SocialHub) onlineEntry(name string) (presenceEntry, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.online[progression.CanonicalName(name)]
+	if !ok {
+		return presenceEntry{}, false
+	}
+	return *e, true
+}
+
+// characterExists reports whether name is a real character (online, seen this session, or saved). It returns the display name.
+func (s *SocialHub) characterExists(name string) (string, bool) {
+	key := progression.CanonicalName(name)
+	if key == "" {
+		return "", false
+	}
+	s.mu.Lock()
+	if e, ok := s.online[key]; ok {
+		s.mu.Unlock()
+		return e.Name, true
+	}
+	if k, ok := s.known[key]; ok {
+		s.mu.Unlock()
+		return k.Name, true
+	}
+	store := s.profiles
+	s.mu.Unlock()
+	if store == nil {
+		return "", false
+	}
+	snap, ok, err := store.Load(strings.TrimSpace(name))
+	if err != nil || !ok {
+		return "", false
+	}
+	scores := progression.ScoresFromSnapshot(snap)
+	s.mu.Lock()
+	s.known[key] = knownCharacter{Name: snap.Name, Class: snap.Class, Level: uint16(max(1, snap.Level)), Scores: scores}
+	s.mu.Unlock()
+	return snap.Name, true
+}
+
+// ---- direct chat ----
+
+func (s *SocialHub) pushChatLocked(key string, msg protocol.ChatMessage) {
+	q := s.inbox[key]
+	if len(q) >= maxInboxChats {
+		q = q[1:]
+	}
+	s.inbox[key] = append(q, msg)
+}
+
+// TakeChats returns and clears the direct chat lines waiting for character name.
+func (s *SocialHub) TakeChats(name string) []protocol.ChatMessage {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.inbox[key]
+	delete(s.inbox, key)
+	return out
+}
+
+// Whisper delivers a private message from one online character to another, anywhere on the server.
+func (s *SocialHub) Whisper(from, to, text string) (string, error) {
+	tk := progression.CanonicalName(to)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.online[tk]
+	if !ok {
+		return "", errNotOnline
+	}
+	s.pushChatLocked(tk, protocol.ChatMessage{Sender: from + " 悄悄地说", Text: text})
+	return e.Name, nil
+}
+
+// GuildChat sends text to every online member of from's guild, from included. It returns the number of members reached.
+func (s *SocialHub) GuildChat(from, text string) (int, error) {
+	fk := progression.CanonicalName(from)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[fk]]
+	if g == nil {
+		return 0, errNotInGuild
+	}
+	n := 0
+	for _, m := range g.Members {
+		mk := progression.CanonicalName(m.Name)
+		if _, ok := s.online[mk]; ok {
+			s.pushChatLocked(mk, protocol.ChatMessage{Sender: "[公会] " + from, Text: text})
+			n++
+		}
+	}
+	return n, nil
+}
+
+// ---- guilds ----
+
+// GuildOf returns a copy of the guild character name belongs to and its rank there.
+func (s *SocialHub) GuildOf(name string) (progression.GuildRecord, uint8, bool) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[key]]
+	if g == nil {
+		return progression.GuildRecord{}, 0, false
+	}
+	idx := g.Member(key)
+	if idx < 0 {
+		return progression.GuildRecord{}, 0, false
+	}
+	return g.Clone(), g.Members[idx].Rank, true
+}
+
+func (s *SocialHub) saveGuildLocked(g *progression.GuildRecord) {
+	c := g.Clone()
+	s.persist(func(st progression.SocialStore) { _ = st.SaveGuild(c) })
+	for _, m := range g.Members {
+		s.versions[progression.CanonicalName(m.Name)]++
+	}
+}
+
+// RegisterGuild registers a new guild founded by founder (charge runs under the hub lock and must only touch the founder's own profile). Guild names are unique server-wide.
+func (s *SocialHub) RegisterGuild(founder, name, tag string, charge func() error) (progression.GuildRecord, error) {
+	name, tag, err := progression.SanitizeGuildName(name, tag)
+	if err != nil {
+		return progression.GuildRecord{}, err
+	}
+	fk := progression.CanonicalName(founder)
+	gk := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.memberOf[fk] != "" {
+		return progression.GuildRecord{}, fmt.Errorf("已在公会中，请先退出当前公会")
+	}
+	if _, taken := s.guilds[gk]; taken {
+		return progression.GuildRecord{}, fmt.Errorf("公会名「%s」已被使用", name)
+	}
+	if charge != nil {
+		if err := charge(); err != nil {
+			return progression.GuildRecord{}, err
+		}
+	}
+	now := s.clock().Unix()
+	g := &progression.GuildRecord{
+		Name: name, Tag: tag, Level: 1, Open: true, CreatedAt: now,
+		Members: []progression.GuildMember{{Name: founder, Rank: progression.GuildRankLeader, JoinedAt: now}},
+	}
+	s.guilds[gk] = g
+	s.memberOf[fk] = gk
+	delete(s.invites, fk)
+	s.saveGuildLocked(g)
+	return g.Clone(), nil
+}
+
+// adoptLegacyGuild registers a guild saved privately by an older build (led by its only member) unless the name is taken.
+func (s *SocialHub) adoptLegacyGuild(g progression.GuildRecord) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(g.Members) != 1 {
+		return false
+	}
+	fk := progression.CanonicalName(g.Members[0].Name)
+	if _, taken := s.guilds[g.Key()]; taken || s.memberOf[fk] != "" {
+		return false
+	}
+	g.Open = true
+	rec := g.Clone()
+	s.guilds[g.Key()] = &rec
+	s.memberOf[fk] = g.Key()
+	s.saveGuildLocked(&rec)
+	return true
+}
+
+func (s *SocialHub) joinGuildLocked(key, display string, g *progression.GuildRecord) error {
+	if s.memberOf[key] != "" {
+		return fmt.Errorf("已在公会中，请先退出当前公会")
+	}
+	if len(g.Members) >= progression.GuildMaxMembers {
+		return fmt.Errorf("公会「%s」成员已满（%d 人）", g.Name, progression.GuildMaxMembers)
+	}
+	g.Members = append(g.Members, progression.GuildMember{Name: display, Rank: progression.GuildRankInitiate, JoinedAt: s.clock().Unix()})
+	s.memberOf[key] = g.Key()
+	delete(s.invites, key)
+	s.saveGuildLocked(g)
+	return nil
+}
+
+// GuildDirectory lists up to protocol.MaxGuildDirectory guilds (highest level first) for the join browser.
+func (s *SocialHub) GuildDirectory() []progression.GuildRecord {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.guildDirectoryLocked()
+}
+
+func (s *SocialHub) guildDirectoryLocked() []progression.GuildRecord {
+	out := make([]progression.GuildRecord, 0, len(s.guilds))
+	for _, g := range s.guilds {
+		out = append(out, *g)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Level != out[j].Level {
+			return out[i].Level > out[j].Level
+		}
+		if len(out[i].Members) != len(out[j].Members) {
+			return len(out[i].Members) > len(out[j].Members)
+		}
+		return out[i].Key() < out[j].Key()
+	})
+	if len(out) > protocol.MaxGuildDirectory {
+		out = out[:protocol.MaxGuildDirectory]
+	}
+	for i := range out {
+		out[i] = out[i].Clone()
+	}
+	return out
+}
+
+// JoinGuildByName joins character name to the open guild guildName (or one that invited it).
+func (s *SocialHub) JoinGuildByName(name, guildName string) (progression.GuildRecord, error) {
+	key := progression.CanonicalName(name)
+	gk := progression.CanonicalName(guildName)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[gk]
+	if g == nil {
+		return progression.GuildRecord{}, errGuildNotFound
+	}
+	if !g.Open && !slices.Contains(s.invites[key], gk) {
+		return progression.GuildRecord{}, fmt.Errorf("公会「%s」仅限邀请加入", g.Name)
+	}
+	if err := s.joinGuildLocked(key, name, g); err != nil {
+		return progression.GuildRecord{}, err
+	}
+	return g.Clone(), nil
+}
+
+// InviteToGuild invites target to inviter's guild (Officer or Leader only).
+func (s *SocialHub) InviteToGuild(inviter, target string) (string, error) {
+	display, ok := s.characterExists(target)
+	if !ok {
+		return "", errNoSuchCharacter
+	}
+	ik, tk := progression.CanonicalName(inviter), progression.CanonicalName(display)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[ik]]
+	if g == nil {
+		return "", errNotInGuild
+	}
+	if r := g.Members[g.Member(ik)].Rank; r < progression.GuildRankOfficer {
+		return "", errGuildRank
+	}
+	if s.memberOf[tk] != "" {
+		return "", fmt.Errorf("%s 已在公会中", display)
+	}
+	inv := slices.DeleteFunc(s.invites[tk], func(k string) bool { return k == g.Key() })
+	inv = append(inv, g.Key())
+	if len(inv) > maxGuildInvites {
+		inv = inv[len(inv)-maxGuildInvites:]
+	}
+	s.invites[tk] = inv
+	s.bumpLocked(tk)
+	if _, online := s.online[tk]; online {
+		s.pushChatLocked(tk, protocol.ChatMessage{Sender: "公会", Text: fmt.Sprintf("%s 邀请你加入公会「%s」，打开公会面板接受邀请", inviter, g.Name), System: true})
+	}
+	return display, nil
+}
+
+// GuildInvites returns the names of the guilds that invited character name.
+func (s *SocialHub) GuildInvites(name string) []string {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []string
+	for _, gk := range s.invites[key] {
+		if g := s.guilds[gk]; g != nil {
+			out = append(out, g.Name)
+		}
+	}
+	return out
+}
+
+// RespondGuildInvite accepts or declines pending guild invite idx of character name.
+func (s *SocialHub) RespondGuildInvite(name string, idx int, accept bool) (progression.GuildRecord, error) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	inv := s.invites[key]
+	if idx < 0 || idx >= len(inv) {
+		return progression.GuildRecord{}, fmt.Errorf("无效的公会邀请")
+	}
+	gk := inv[idx]
+	s.invites[key] = slices.Delete(slices.Clone(inv), idx, idx+1)
+	s.bumpLocked(key)
+	g := s.guilds[gk]
+	if g == nil {
+		return progression.GuildRecord{}, errGuildNotFound
+	}
+	if !accept {
+		return g.Clone(), nil
+	}
+	if err := s.joinGuildLocked(key, name, g); err != nil {
+		return progression.GuildRecord{}, err
+	}
+	return g.Clone(), nil
+}
+
+// LeaveGuild removes character name from its guild. A leaving leader hands the guild to the highest-ranked longest-serving member; the last member leaving disbands it.
+func (s *SocialHub) LeaveGuild(name string) (string, error) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[key]]
+	if g == nil {
+		return "", errNotInGuild
+	}
+	s.removeMemberLocked(g, key)
+	return g.Name, nil
+}
+
+func (s *SocialHub) removeMemberLocked(g *progression.GuildRecord, key string) {
+	idx := g.Member(key)
+	if idx < 0 {
+		return
+	}
+	wasLeader := g.Members[idx].Rank == progression.GuildRankLeader
+	g.Members = slices.Delete(g.Members, idx, idx+1)
+	delete(s.memberOf, key)
+	s.bumpLocked(key)
+	if len(g.Members) == 0 {
+		delete(s.guilds, g.Key())
+		name := g.Name
+		s.persist(func(st progression.SocialStore) { _ = st.DeleteGuild(name) })
+		for k, inv := range s.invites {
+			s.invites[k] = slices.DeleteFunc(inv, func(gk string) bool { return gk == g.Key() })
+		}
+		return
+	}
+	if wasLeader {
+		best := 0
+		for i, m := range g.Members {
+			if m.Rank > g.Members[best].Rank {
+				best = i
+			}
+		}
+		g.Members[best].Rank = progression.GuildRankLeader
+	}
+	s.saveGuildLocked(g)
+}
+
+// KickGuildMember removes member idx (roster order) from actor's guild. Officers may remove lower ranks; nobody can remove the leader.
+func (s *SocialHub) KickGuildMember(actor string, idx int) (string, error) {
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[ak]]
+	if g == nil {
+		return "", errNotInGuild
+	}
+	if idx < 0 || idx >= len(g.Members) {
+		return "", fmt.Errorf("无效的成员编号")
+	}
+	me := g.Members[g.Member(ak)]
+	target := g.Members[idx]
+	if me.Rank < progression.GuildRankOfficer || target.Rank >= me.Rank {
+		return "", errGuildRank
+	}
+	tk := progression.CanonicalName(target.Name)
+	s.removeMemberLocked(g, tk)
+	if _, online := s.online[tk]; online {
+		s.pushChatLocked(tk, protocol.ChatMessage{Sender: "公会", Text: fmt.Sprintf("你已被 %s 移出公会「%s」", actor, g.Name), System: true})
+	}
+	return target.Name, nil
+}
+
+// SetGuildMemberRank raises (up true) or lowers member idx's rank by one. Only ranks below the actor's can be changed, and promoting to Leader hands leadership over (Leader only).
+func (s *SocialHub) SetGuildMemberRank(actor string, idx int, up bool) (string, uint8, error) {
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[ak]]
+	if g == nil {
+		return "", 0, errNotInGuild
+	}
+	if idx < 0 || idx >= len(g.Members) {
+		return "", 0, fmt.Errorf("无效的成员编号")
+	}
+	meIdx := g.Member(ak)
+	me := g.Members[meIdx]
+	t := &g.Members[idx]
+	if me.Rank < progression.GuildRankOfficer || t.Rank >= me.Rank || idx == meIdx {
+		return "", 0, errGuildRank
+	}
+	switch {
+	case up && t.Rank+1 == progression.GuildRankLeader:
+		if me.Rank != progression.GuildRankLeader {
+			return "", 0, errGuildRank
+		}
+		t.Rank = progression.GuildRankLeader
+		g.Members[meIdx].Rank = progression.GuildRankOfficer
+	case up:
+		t.Rank++
+	case t.Rank == progression.GuildRankInitiate:
+		return "", 0, fmt.Errorf("%s 已是最低职位", t.Name)
+	default:
+		t.Rank--
+	}
+	s.saveGuildLocked(g)
+	return t.Name, t.Rank, nil
+}
+
+// SetGuildNotice updates actor's guild notice (Officer or Leader).
+func (s *SocialHub) SetGuildNotice(actor, notice string) error {
+	notice = strings.TrimSpace(notice)
+	if notice == "" {
+		return fmt.Errorf("公告不能为空")
+	}
+	if r := []rune(notice); len(r) > 60 {
+		notice = string(r[:60])
+	}
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[ak]]
+	if g == nil {
+		return errNotInGuild
+	}
+	if g.Members[g.Member(ak)].Rank < progression.GuildRankOfficer {
+		return errGuildRank
+	}
+	g.Notice = notice
+	s.saveGuildLocked(g)
+	return nil
+}
+
+// UpgradeGuildPerk spends guild funds to raise perk idx of actor's guild (Officer or Leader).
+func (s *SocialHub) UpgradeGuildPerk(actor string, idx int) (string, uint8, error) {
+	if idx < 0 || idx >= len(progression.GuildPerks) {
+		return "", 0, fmt.Errorf("无效的公会科技")
+	}
+	ak := progression.CanonicalName(actor)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[ak]]
+	if g == nil {
+		return "", 0, errNotInGuild
+	}
+	if g.Members[g.Member(ak)].Rank < progression.GuildRankOfficer {
+		return "", 0, errGuildRank
+	}
+	cur := g.Perks[idx]
+	if cur >= progression.GuildMaxPerkLevel {
+		return "", 0, fmt.Errorf("该科技已满级")
+	}
+	if uint8(min(uint16(255), g.Level)) <= cur {
+		return "", 0, fmt.Errorf("需要公会等级 %d", cur+1)
+	}
+	cost := progression.GuildPerkUpgradeCost(cur)
+	if g.Funds < cost {
+		return "", 0, fmt.Errorf("公会资金不足（需要 %d，当前 %d）", cost, g.Funds)
+	}
+	g.Funds -= cost
+	g.Perks[idx]++
+	s.saveGuildLocked(g)
+	return progression.GuildPerks[idx].Name, g.Perks[idx], nil
+}
+
+// ContributeGuild adds guild XP and funds that character name earned for its guild. It reports whether the guild levelled up.
+func (s *SocialHub) ContributeGuild(name string, xp, funds uint32) bool {
+	if xp == 0 && funds == 0 {
+		return false
+	}
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	g := s.guilds[s.memberOf[key]]
+	if g == nil {
+		return false
+	}
+	g.Funds += funds
+	leveled := g.AddGuildXP(xp)
+	s.saveGuildLocked(g)
+	return leveled
+}
+
+// ---- friends ----
+
+func linkKey(a, b string) [2]string { return [2]string{a, b} }
+
+func (s *SocialHub) friendCountLocked(key string) int {
+	n := 0
+	for k, l := range s.links {
+		if l.Accepted && (k[0] == key || k[1] == key) {
+			n++
+		}
+	}
+	return n
+}
+
+// RequestFriend sends a friend request from one real character to another. A request to someone who already asked you accepts theirs.
+func (s *SocialHub) RequestFriend(from, to, message string) (string, bool, error) {
+	display, ok := s.characterExists(to)
+	if !ok {
+		return "", false, errNoSuchCharacter
+	}
+	fk, tk := progression.CanonicalName(from), progression.CanonicalName(display)
+	if fk == tk {
+		return "", false, fmt.Errorf("不能添加自己为好友")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l, ok := s.links[linkKey(fk, tk)]; ok {
+		if l.Accepted {
+			return display, false, fmt.Errorf("%s 已是你的好友", display)
+		}
+		return display, false, fmt.Errorf("已向 %s 发送过好友申请", display)
+	}
+	if l, ok := s.links[linkKey(tk, fk)]; ok {
+		if l.Accepted {
+			return display, false, fmt.Errorf("%s 已是你的好友", display)
+		}
+		return display, true, s.acceptLocked(tk, fk)
+	}
+	if s.friendCountLocked(fk) >= progression.MaxFriends {
+		return "", false, fmt.Errorf("好友数量已达上限（%d）", progression.MaxFriends)
+	}
+	pending := 0
+	for k, l := range s.links {
+		if !l.Accepted && k[1] == tk {
+			pending++
+		}
+	}
+	if pending >= progression.MaxFriendRequests {
+		return "", false, fmt.Errorf("%s 的好友申请列表已满", display)
+	}
+	if r := []rune(strings.TrimSpace(message)); len(r) > 40 {
+		message = string(r[:40])
+	}
+	l := progression.FriendLink{From: from, To: display, Message: strings.TrimSpace(message), CreatedAt: s.clock().Unix()}
+	s.links[linkKey(fk, tk)] = l
+	s.persist(func(st progression.SocialStore) { _ = st.SaveFriendLink(l) })
+	s.bumpLocked(fk, tk)
+	if _, online := s.online[tk]; online {
+		s.pushChatLocked(tk, protocol.ChatMessage{Sender: "好友", Text: fmt.Sprintf("%s 向你发送了好友申请，打开好友面板处理", from), System: true})
+	}
+	return display, false, nil
+}
+
+func (s *SocialHub) acceptLocked(fromKey, toKey string) error {
+	l, ok := s.links[linkKey(fromKey, toKey)]
+	if !ok || l.Accepted {
+		return fmt.Errorf("好友申请不存在")
+	}
+	if s.friendCountLocked(fromKey) >= progression.MaxFriends || s.friendCountLocked(toKey) >= progression.MaxFriends {
+		return fmt.Errorf("好友数量已达上限（%d）", progression.MaxFriends)
+	}
+	l.Accepted = true
+	s.links[linkKey(fromKey, toKey)] = l
+	s.persist(func(st progression.SocialStore) { _ = st.SaveFriendLink(l) })
+	s.bumpLocked(fromKey, toKey)
+	return nil
+}
+
+// RespondFriendRequest accepts or declines the pending request fromName sent to character name.
+func (s *SocialHub) RespondFriendRequest(name, fromName string, accept bool) error {
+	tk, fk := progression.CanonicalName(name), progression.CanonicalName(fromName)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	l, ok := s.links[linkKey(fk, tk)]
+	if !ok || l.Accepted {
+		return fmt.Errorf("好友申请不存在")
+	}
+	if accept {
+		return s.acceptLocked(fk, tk)
+	}
+	delete(s.links, linkKey(fk, tk))
+	from, to := l.From, l.To
+	s.persist(func(st progression.SocialStore) { _ = st.DeleteFriendLink(from, to) })
+	s.bumpLocked(fk, tk)
+	return nil
+}
+
+// RemoveFriend ends the friendship between a and b.
+func (s *SocialHub) RemoveFriend(a, b string) error {
+	ak, bk := progression.CanonicalName(a), progression.CanonicalName(b)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := false
+	for _, k := range [][2]string{linkKey(ak, bk), linkKey(bk, ak)} {
+		if l, ok := s.links[k]; ok {
+			delete(s.links, k)
+			delete(s.gifts, k)
+			from, to := l.From, l.To
+			s.persist(func(st progression.SocialStore) { _ = st.DeleteFriendLink(from, to) })
+			found = true
+		}
+	}
+	if !found {
+		return fmt.Errorf("%s 不是你的好友", b)
+	}
+	s.bumpLocked(ak, bk)
+	return nil
+}
+
+// FriendState returns character name's accepted friends (display names, oldest first), today's unclaimed gifts sent to it (by canonical sender), and its incoming requests.
+func (s *SocialHub) FriendState(name string) ([]string, map[string]bool, []progression.FriendRequestRecord) {
+	key := progression.CanonicalName(name)
+	today := progression.DailyCycleKey(s.clock())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	type friend struct {
+		name string
+		at   int64
+	}
+	var friends []friend
+	var reqs []progression.FriendLink
+	pending := make(map[string]bool)
+	for k, l := range s.links {
+		switch {
+		case l.Accepted && k[0] == key:
+			friends = append(friends, friend{l.To, l.CreatedAt})
+		case l.Accepted && k[1] == key:
+			friends = append(friends, friend{l.From, l.CreatedAt})
+		case !l.Accepted && k[1] == key:
+			reqs = append(reqs, l)
+		}
+	}
+	for k, day := range s.gifts {
+		if k[1] == key && day == today {
+			pending[k[0]] = true
+		}
+	}
+	sort.Slice(friends, func(i, j int) bool {
+		if friends[i].at != friends[j].at {
+			return friends[i].at < friends[j].at
+		}
+		return progression.CanonicalName(friends[i].name) < progression.CanonicalName(friends[j].name)
+	})
+	sort.Slice(reqs, func(i, j int) bool { return reqs[i].CreatedAt < reqs[j].CreatedAt })
+	names := make([]string, len(friends))
+	for i, f := range friends {
+		names[i] = f.name
+	}
+	out := make([]progression.FriendRequestRecord, 0, len(reqs))
+	for _, l := range reqs {
+		pres := s.presenceLocked(l.FromKey(), l.From)
+		out = append(out, progression.FriendRequestRecord{Name: l.From, Class: pres.Class, Level: pres.Level, Message: l.Message})
+	}
+	return names, pending, out
+}
+
+func (s *SocialHub) areFriendsLocked(a, b string) bool {
+	if l, ok := s.links[linkKey(a, b)]; ok && l.Accepted {
+		return true
+	}
+	l, ok := s.links[linkKey(b, a)]
+	return ok && l.Accepted
+}
+
+// SendGift records today's friendship gift from one real friend to another.
+func (s *SocialHub) SendGift(from, to string) error {
+	fk, tk := progression.CanonicalName(from), progression.CanonicalName(to)
+	today := progression.DailyCycleKey(s.clock())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.areFriendsLocked(fk, tk) {
+		return fmt.Errorf("%s 不是你的好友", to)
+	}
+	if g := s.gifts[linkKey(fk, tk)]; g == today || g == "claimed:"+today {
+		return fmt.Errorf("今天已向 %s 赠礼", to)
+	}
+	s.gifts[linkKey(fk, tk)] = today
+	s.bumpLocked(tk)
+	return nil
+}
+
+// ClaimGift consumes the gift from sent to character name today.
+func (s *SocialHub) ClaimGift(name, from string) error {
+	tk, fk := progression.CanonicalName(name), progression.CanonicalName(from)
+	today := progression.DailyCycleKey(s.clock())
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gifts[linkKey(fk, tk)] != today {
+		return fmt.Errorf("没有来自 %s 的待领礼物", from)
+	}
+	s.gifts[linkKey(fk, tk)] = "claimed:" + today
+	s.bumpLocked(tk)
+	return nil
+}
+
+// ---- auction house ----
+
+// AuctionEntry is one row of a character's Auction House page.
+type AuctionEntry struct {
+	progression.AuctionListing
+	Vendor    bool
+	Stock     int
+	HoursLeft uint8
+}
+
+func (s *SocialHub) rollVendorDayLocked(now time.Time) {
+	if day := progression.DailyCycleKey(now); s.vendorDay != day {
+		s.vendorDay = day
+		clear(s.vendorSold)
+	}
+}
+
+// AuctionPage returns page (0-based, wrapping) of the shared Auction House as seen by viewer: player listings newest first, then the NPC vendor stock. Each page holds at most protocol.MaxAuctionListings rows.
+func (s *SocialHub) AuctionPage(viewer *progression.Profile, page int) ([]AuctionEntry, int) {
+	now := s.clock()
+	vendor := viewer.VendorAuctionStock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.rollVendorDayLocked(now)
+	rows := make([]AuctionEntry, 0, len(s.auctions)+len(vendor))
+	for _, a := range s.auctions {
+		left := max(0, a.ExpiresAt-now.Unix())
+		rows = append(rows, AuctionEntry{AuctionListing: *a, HoursLeft: uint8(min(int64(99), (left+3599)/3600))})
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].ID > rows[j].ID })
+	for i, v := range vendor {
+		left := vendorDailyStock - s.vendorSold[i]
+		if left <= 0 {
+			continue
+		}
+		rows = append(rows, AuctionEntry{
+			AuctionListing: progression.AuctionListing{ID: vendorAuctionIDBase + uint32(i), ItemID: v.ItemID, Count: v.Count, Seller: vendorAuctionSeller, Buyout: v.Buyout},
+			Vendor:         true,
+			Stock:          left,
+			HoursLeft:      24,
+		})
+	}
+	pages := max(1, (len(rows)+protocol.MaxAuctionListings-1)/protocol.MaxAuctionListings)
+	page = ((page % pages) + pages) % pages
+	start := page * protocol.MaxAuctionListings
+	end := min(len(rows), start+protocol.MaxAuctionListings)
+	if start >= end {
+		return nil, pages
+	}
+	return rows[start:end], pages
+}
+
+func (s *SocialHub) queueLetterLocked(recipient string, m progression.MailRecord) {
+	if m.Date == "" {
+		m.Date = s.clock().Format("01/02")
+	}
+	s.nextLetterID++
+	l := auctionLetter{id: s.nextLetterID, recipient: recipient, mail: m}
+	s.letters = append(s.letters, l)
+	rec := progression.AuctionLetter{ID: l.id, Recipient: recipient, Mail: m}
+	s.persist(func(st progression.SocialStore) { _ = st.SaveAuctionLetter(rec) })
+}
+
+// QueueLetter queues (and persists) an Auction House letter for recipient, delivered by the next letter pump.
+func (s *SocialHub) QueueLetter(recipient string, m progression.MailRecord) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.queueLetterLocked(recipient, m)
+}
+
+// TakeLetters returns up to n queued Auction House letters that are due for delivery, for a World to deliver through the mail courier. Letters waiting out a retry backoff stay queued.
+func (s *SocialHub) TakeLetters(n int) []auctionLetter {
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []auctionLetter
+	kept := s.letters[:0]
+	for _, l := range s.letters {
+		if len(out) < n && !l.retryAt.After(now) {
+			out = append(out, l)
+			continue
+		}
+		kept = append(kept, l)
+	}
+	clear(s.letters[len(kept):])
+	s.letters = kept
+	return out
+}
+
+// letterDelivered removes a delivered letter from the persisted queue.
+func (s *SocialHub) letterDelivered(l auctionLetter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.persist(func(st progression.SocialStore) { _ = st.DeleteAuctionLetter(l.id) })
+}
+
+// requeueLetter puts back a letter whose recipient's mailbox was full, retrying after a growing backoff. It never drops the letter; it reports true once, when the letter reaches settlementAlertAfter failed attempts, so the caller can alert the operators.
+func (s *SocialHub) requeueLetter(l auctionLetter) bool {
+	l.attempts++
+	l.retryAt = s.clock().Add(min(settlementRetryMax, time.Duration(l.attempts)*time.Second))
+	s.mu.Lock()
+	s.letters = append(s.letters, l)
+	s.mu.Unlock()
+	return l.attempts == settlementAlertAfter
+}
+
+// PostAuction registers a listing for an item the seller already moved into escrow (progression.EscrowBagItemForAuction).
+func (s *SocialHub) PostAuction(seller, itemID string, count uint16, buyout, deposit uint32) (uint32, error) {
+	sk := progression.CanonicalName(seller)
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	mine := 0
+	for _, a := range s.auctions {
+		if progression.CanonicalName(a.Seller) == sk {
+			mine++
+		}
+	}
+	if mine >= maxAuctionsPerSeller {
+		return 0, fmt.Errorf("寄售数量已达上限（%d 件）", maxAuctionsPerSeller)
+	}
+	a := &progression.AuctionListing{
+		ID: s.nextAuctionID, ItemID: itemID, Count: count, Seller: seller,
+		Bid: max(1, buyout*7/10), Buyout: buyout, Deposit: deposit,
+		PostedAt: now.Unix(), ExpiresAt: now.Add(auctionDuration).Unix(),
+	}
+	s.nextAuctionID++
+	s.auctions[a.ID] = a
+	c := *a
+	s.persist(func(st progression.SocialStore) { _ = st.SaveAuction(c) })
+	return a.ID, nil
+}
+
+// adoptLegacyAuction moves a listing saved privately by an older build into the shared Auction House, keeping its prices; it fails when the seller already holds the maximum number of listings.
+func (s *SocialHub) adoptLegacyAuction(seller string, a progression.AuctionRecord) bool {
+	_, err := s.PostAuction(seller, a.ItemID, a.Count, max(a.Buyout, 1), 0)
+	return err == nil
+}
+
+func (s *SocialHub) itemLetter(subject, body, itemID string, count uint16) progression.MailRecord {
+	return progression.MailRecord{Sender: "拍卖行", Subject: subject, Body: body, ItemID: itemID, ItemCount: count}
+}
+
+func (s *SocialHub) goldLetter(subject, body string, gold uint32) progression.MailRecord {
+	return progression.MailRecord{Sender: "拍卖行", Subject: subject, Body: body, Gold: gold}
+}
+
+func (s *SocialHub) dropAuctionLocked(id uint32) {
+	delete(s.auctions, id)
+	s.persist(func(st progression.SocialStore) { _ = st.DeleteAuction(id) })
+}
+
+// settleSaleLocked completes a sale of a to buyer at price: the item goes to the buyer and the price minus the auction cut to the seller, both by mail.
+func (s *SocialHub) settleSaleLocked(a *progression.AuctionListing, buyer string, price uint32, itemName string) {
+	cut := progression.AuctionCut(price)
+	s.queueLetterLocked(buyer, s.itemLetter(fmt.Sprintf("拍卖成交：%s ×%d", itemName, a.Count), fmt.Sprintf("你以 %d 金买下 %s 寄售的【%s】×%d，请领取附件。", price, a.Seller, itemName, a.Count), a.ItemID, a.Count))
+	s.queueLetterLocked(a.Seller, s.goldLetter(fmt.Sprintf("寄售成交：%s ×%d", itemName, a.Count), fmt.Sprintf("%s 以 %d 金买下了你的【%s】×%d，扣除 %d%% 拍卖行手续费（%d 金）后实得 %d 金。", buyer, price, itemName, a.Count, progression.AuctionFeePct, cut, price-cut), price-cut))
+	s.dropAuctionLocked(a.ID)
+}
+
+func (s *SocialHub) refundBidLocked(a *progression.AuctionListing, reason string) {
+	if a.HighBidder == "" {
+		return
+	}
+	s.queueLetterLocked(a.HighBidder, s.goldLetter(fmt.Sprintf("竞价退还：%d 金", a.Bid), reason, a.Bid))
+}
+
+// BuyoutAuction buys listing id outright. charge(cost) runs under the hub lock and must only debit the buyer's own profile; vendor listings draw on the daily NPC stock and their gold leaves the economy.
+func (s *SocialHub) BuyoutAuction(buyer string, id uint32, itemName func(string) string, vendorPrice func(int) (progression.AuctionRecord, bool), charge func(cost uint32) error) (uint32, error) {
+	bk := progression.CanonicalName(buyer)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id >= vendorAuctionIDBase {
+		idx := int(id - vendorAuctionIDBase)
+		v, ok := vendorPrice(idx)
+		if !ok {
+			return 0, fmt.Errorf("拍品已下架")
+		}
+		s.rollVendorDayLocked(s.clock())
+		if s.vendorSold[idx] >= vendorDailyStock {
+			return 0, fmt.Errorf("今日 NPC 补给已售罄，明日再来")
+		}
+		if err := charge(v.Buyout); err != nil {
+			return 0, err
+		}
+		s.vendorSold[idx]++
+		s.queueLetterLocked(buyer, s.itemLetter(fmt.Sprintf("NPC 补给成交：%s ×%d", itemName(v.ItemID), v.Count), fmt.Sprintf("你以 %d 金购买了拍卖行商会的补给【%s】×%d，请领取附件。", v.Buyout, itemName(v.ItemID), v.Count), v.ItemID, v.Count))
+		return v.Buyout, nil
+	}
+	a := s.auctions[id]
+	if a == nil {
+		return 0, fmt.Errorf("拍品已售出或下架")
+	}
+	if progression.CanonicalName(a.Seller) == bk {
+		return 0, fmt.Errorf("无法购买自己寄售的商品")
+	}
+	cost := a.Buyout
+	ownBid := progression.CanonicalName(a.HighBidder) == bk
+	if ownBid {
+		cost = a.Buyout - min(a.Buyout, a.Bid)
+	}
+	if err := charge(cost); err != nil {
+		return 0, err
+	}
+	if !ownBid {
+		s.refundBidLocked(a, fmt.Sprintf("拍品 #%d 已被一口价买下，你的出价已全额退还。", a.ID))
+	}
+	s.settleSaleLocked(a, buyer, a.Buyout, itemName(a.ItemID))
+	return a.Buyout, nil
+}
+
+// BidAuction raises the bid on listing id by at least 5% (min 1 gold). The bidder's gold is held by the auction house and the previous high bidder is refunded by mail; a bid that reaches the buyout buys the listing.
+func (s *SocialHub) BidAuction(bidder string, id uint32, itemName func(string) string, charge func(cost uint32) error) (uint32, bool, error) {
+	bk := progression.CanonicalName(bidder)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id >= vendorAuctionIDBase {
+		return 0, false, fmt.Errorf("NPC 补给仅支持一口价")
+	}
+	a := s.auctions[id]
+	if a == nil {
+		return 0, false, fmt.Errorf("拍品已售出或下架")
+	}
+	if progression.CanonicalName(a.Seller) == bk {
+		return 0, false, fmt.Errorf("无法对自己寄售的商品出价")
+	}
+	newBid := a.Bid
+	if a.HighBidder != "" {
+		newBid = a.Bid + max(1, a.Bid/20)
+	}
+	ownBid := progression.CanonicalName(a.HighBidder) == bk
+	if newBid >= a.Buyout {
+		cost := a.Buyout
+		if ownBid {
+			cost = a.Buyout - min(a.Buyout, a.Bid)
+		}
+		if err := charge(cost); err != nil {
+			return 0, false, err
+		}
+		if !ownBid {
+			s.refundBidLocked(a, fmt.Sprintf("拍品 #%d 已被一口价买下，你的出价已全额退还。", a.ID))
+		}
+		s.settleSaleLocked(a, bidder, a.Buyout, itemName(a.ItemID))
+		return a.Buyout, true, nil
+	}
+	cost := newBid
+	if ownBid {
+		cost = newBid - a.Bid
+	}
+	if err := charge(cost); err != nil {
+		return 0, false, err
+	}
+	if !ownBid {
+		s.refundBidLocked(a, fmt.Sprintf("你在拍品 #%d 上的出价已被 %s 超过，出价已全额退还。", a.ID, bidder))
+	}
+	a.Bid = newBid
+	a.HighBidder = bidder
+	c := *a
+	s.persist(func(st progression.SocialStore) { _ = st.SaveAuction(c) })
+	return newBid, false, nil
+}
+
+// CancelAuction withdraws seller's listing id (only while nobody has bid); the item comes back by mail and the deposit is kept.
+func (s *SocialHub) CancelAuction(seller string, id uint32, itemName func(string) string) error {
+	sk := progression.CanonicalName(seller)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	a := s.auctions[id]
+	if a == nil || progression.CanonicalName(a.Seller) != sk {
+		return fmt.Errorf("只能下架自己的寄售商品")
+	}
+	if a.HighBidder != "" {
+		return fmt.Errorf("已有玩家出价，无法下架")
+	}
+	s.queueLetterLocked(a.Seller, s.itemLetter(fmt.Sprintf("已下架退回：%s ×%d", itemName(a.ItemID), a.Count), "你取消了该件拍品的寄售，原物品已退回（上架押金不退）。", a.ItemID, a.Count))
+	s.dropAuctionLocked(id)
+	return nil
+}
+
+// ExpireAuctions settles every listing past its expiry: sold to the high bidder at the current bid, or returned to the seller by mail.
+func (s *SocialHub) ExpireAuctions(itemName func(string) string) int {
+	now := s.clock().Unix()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, id := range slices.Sorted(maps.Keys(s.auctions)) {
+		a := s.auctions[id]
+		if a.ExpiresAt > now {
+			continue
+		}
+		n++
+		if a.HighBidder != "" {
+			s.settleSaleLocked(a, a.HighBidder, a.Bid, itemName(a.ItemID))
+			continue
+		}
+		s.queueLetterLocked(a.Seller, s.itemLetter(fmt.Sprintf("寄售到期退回：%s ×%d", itemName(a.ItemID), a.Count), "你的寄售已到期且无人出价，原物品已退回（上架押金不退）。", a.ItemID, a.Count))
+		s.dropAuctionLocked(id)
+	}
+	return n
+}
+
+// ---- leaderboards ----
+
+// MaybeRefreshLeaderboards recomputes the leaderboards from the stored profiles in the background when the cache is older than leaderboardRefreshInterval.
+func (s *SocialHub) MaybeRefreshLeaderboards() {
+	now := s.clock()
+	s.mu.Lock()
+	if s.refreshing || (!s.lastRefresh.IsZero() && now.Sub(s.lastRefresh) < leaderboardRefreshInterval) {
+		s.mu.Unlock()
+		return
+	}
+	s.refreshing = true
+	s.lastRefresh = now
+	store := s.profiles
+	s.mu.Unlock()
+	go s.refreshLeaderboards(store)
+}
+
+// RefreshLeaderboardsNow recomputes the leaderboards synchronously (startup and tests).
+func (s *SocialHub) RefreshLeaderboardsNow() {
+	s.mu.Lock()
+	s.refreshing = true
+	s.lastRefresh = s.clock()
+	store := s.profiles
+	s.mu.Unlock()
+	s.refreshLeaderboards(store)
+}
+
+func (s *SocialHub) refreshLeaderboards(store progression.Store) {
+	var snaps []progression.ProfileSnapshot
+	if store != nil {
+		snaps, _ = store.List()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshing = false
+	for _, snap := range snaps {
+		key := progression.CanonicalName(snap.Name)
+		if key == "" {
+			continue
+		}
+		if _, online := s.online[key]; online {
+			continue
+		}
+		s.known[key] = knownCharacter{Name: snap.Name, Class: snap.Class, Level: uint16(max(1, snap.Level)), Scores: progression.ScoresFromSnapshot(snap)}
+	}
+	for key, e := range s.online {
+		s.known[key] = knownCharacter{Name: e.Name, Class: e.Class, Level: e.Level, Scores: e.scores}
+	}
+	keys := slices.Sorted(maps.Keys(s.known))
+	clear(s.ranks)
+	for b := range progression.BoardCount {
+		order := slices.Clone(keys)
+		sort.SliceStable(order, func(i, j int) bool {
+			return s.known[order[i]].Scores.Score(b) > s.known[order[j]].Scores.Score(b)
+		})
+		rows := make([]LeaderRow, 0, min(len(order), leaderboardRows))
+		for i, k := range order {
+			c := s.known[k]
+			r := s.ranks[k]
+			r[b] = uint16(min(i+1, 65535))
+			s.ranks[k] = r
+			if len(rows) < leaderboardRows {
+				rows = append(rows, LeaderRow{Name: c.Name, Class: c.Class, Score: c.Scores.Score(b)})
+			}
+		}
+		s.boards[b] = rows
+	}
+	s.refreshSerial++
+}
+
+// Leaderboards returns the cached boards and character name's rank on each (0 = unranked).
+func (s *SocialHub) Leaderboards(name string) ([progression.BoardCount][]LeaderRow, [progression.BoardCount]uint16) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out [progression.BoardCount][]LeaderRow
+	for b := range out {
+		out[b] = slices.Clone(s.boards[b])
+	}
+	return out, s.ranks[key]
+}
+
+// ---- room transfers ----
+
+func (s *SocialHub) setTransferLocked(key, tag, reason string) {
+	s.transferSeq[key]++
+	s.transfers[key] = RoomTransfer{Seq: s.transferSeq[key], Tag: tag, Reason: reason}
+	s.bumpLocked(key)
+}
+
+// Transfer returns the pending room transfer of character name, if any.
+func (s *SocialHub) Transfer(name string) (RoomTransfer, bool) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	t, ok := s.transfers[key]
+	return t, ok
+}
+
+// clearTransfer drops name's pending transfer once it arrived in the destination room (or the reason went away).
+func (s *SocialHub) clearTransfer(name, roomTag string) bool {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if t, ok := s.transfers[key]; ok && (roomTag == "" || t.Tag == roomTag) {
+		delete(s.transfers, key)
+		return true
+	}
+	return false
+}
+
+func (s *SocialHub) removeFromQueuesLocked(key string) {
+	for k := range s.pvpQueues {
+		s.pvpQueues[k] = slices.DeleteFunc(s.pvpQueues[k], func(e pvpQueueEntry) bool { return e.key == key })
+	}
+	s.removeLFGLocked(key)
+}
+
+// ---- PvP queues ----
+
+func pvpQueueIndex(kind progression.PvPKind) int {
+	if kind == progression.PvPBattleground {
+		return 1
+	}
+	return 0
+}
+
+// pvpTeamSize is the players per side: 1v1 arena, 2v2 battleground.
+func pvpTeamSize(kind progression.PvPKind) int {
+	if kind == progression.PvPBattleground {
+		return 2
+	}
+	return 1
+}
+
+// QueuePvP adds an online character to the arena or battleground queue.
+func (s *SocialHub) QueuePvP(name string, kind progression.PvPKind, rating uint16) error {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.online[key]; !ok {
+		return errNotOnline
+	}
+	if _, busy := s.matchOf[key]; busy {
+		return fmt.Errorf("你已在一场 PvP 对局中")
+	}
+	s.removeFromQueuesLocked(key)
+	qi := pvpQueueIndex(kind)
+	s.pvpQueues[qi] = append(s.pvpQueues[qi], pvpQueueEntry{key: key, name: s.online[key].Name, rating: rating, since: s.clock()})
+	s.bumpLocked(key)
+	return nil
+}
+
+// LeavePvPQueue removes character name from both PvP queues.
+func (s *SocialHub) LeavePvPQueue(name string) bool {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	found := false
+	for k := range s.pvpQueues {
+		before := len(s.pvpQueues[k])
+		s.pvpQueues[k] = slices.DeleteFunc(s.pvpQueues[k], func(e pvpQueueEntry) bool { return e.key == key })
+		found = found || len(s.pvpQueues[k]) != before
+	}
+	s.bumpLocked(key)
+	return found
+}
+
+// PvPQueueStatus reports which queue (0 none, 1 arena, 2 battleground) character name waits in, for how long, and whether a practice match is on offer.
+func (s *SocialHub) PvPQueueStatus(name string) (queue uint8, waited time.Duration, practice bool) {
+	key := progression.CanonicalName(name)
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for qi, q := range s.pvpQueues {
+		for _, e := range q {
+			if e.key == key {
+				return uint8(qi + 1), now.Sub(e.since), e.offered
+			}
+		}
+	}
+	return 0, 0, false
+}
+
+// StepPvP pairs queued players into matches and offers practice matches to queues that stayed unfilled for pvpPracticeOfferAfter. Players of a found match who are not already together in one room are asked to move to the match room. It returns the characters newly offered a practice match.
+func (s *SocialHub) StepPvP() []string {
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var offered []string
+	for qi := range s.pvpQueues {
+		kind := progression.PvPArena
+		if qi == 1 {
+			kind = progression.PvPBattleground
+		}
+		need := 2 * pvpTeamSize(kind)
+		q := s.pvpQueues[qi]
+		// Drop entries whose character went offline.
+		q = slices.DeleteFunc(q, func(e pvpQueueEntry) bool { _, ok := s.online[e.key]; return !ok })
+		sort.SliceStable(q, func(i, j int) bool { return q[i].rating < q[j].rating })
+		for len(q) >= need {
+			group := slices.Clone(q[:need])
+			q = q[need:]
+			s.createMatchLocked(kind, group, now)
+		}
+		for i := range q {
+			if !q[i].offered && now.Sub(q[i].since) >= pvpPracticeOfferAfter {
+				q[i].offered = true
+				offered = append(offered, q[i].name)
+				s.bumpLocked(q[i].key)
+			}
+		}
+		s.pvpQueues[qi] = q
+	}
+	for id, m := range s.matches {
+		if !m.started && now.Sub(m.created) > pvpMatchGatherTimeout {
+			s.cancelMatchLocked(id, "对手未能及时进入对战房间，对局已取消")
+		}
+	}
+	return offered
+}
+
+func (s *SocialHub) createMatchLocked(kind progression.PvPKind, group []pvpQueueEntry, now time.Time) {
+	m := &pvpMatch{id: s.nextMatchID, kind: kind, created: now, names: make(map[string]string), origins: make(map[string]string)}
+	s.nextMatchID++
+	m.tag = fmt.Sprintf("pvp-%d", m.id)
+	// Alternate by rating so both teams are balanced.
+	for i, e := range group {
+		team := i % 2
+		if (i/2)%2 == 1 {
+			team = 1 - team
+		}
+		m.teams[team] = append(m.teams[team], e.key)
+		m.names[e.key] = e.name
+		m.origins[e.key] = s.online[e.key].RoomTag
+	}
+	together := true
+	var w *World
+	for _, e := range group {
+		pe := s.online[e.key]
+		if w == nil {
+			w = pe.world
+		} else if pe.world != w {
+			together = false
+		}
+	}
+	if together && w != nil {
+		m.tag = ""
+	}
+	s.matches[m.id] = m
+	for _, e := range group {
+		s.matchOf[e.key] = m.id
+		if m.tag != "" {
+			s.setTransferLocked(e.key, m.tag, "PvP 匹配成功，正在前往对战房间")
+		}
+		s.bumpLocked(e.key)
+	}
+}
+
+func (s *SocialHub) cancelMatchLocked(id uint32, reason string) {
+	m := s.matches[id]
+	if m == nil {
+		return
+	}
+	delete(s.matches, id)
+	for _, team := range m.teams {
+		for _, k := range team {
+			delete(s.matchOf, k)
+			if t, ok := s.transfers[k]; ok && t.Tag == m.tag {
+				delete(s.transfers, k)
+			}
+			if _, online := s.online[k]; online {
+				s.pushChatLocked(k, protocol.ChatMessage{Sender: "荣耀殿堂", Text: reason, System: true})
+			}
+			s.bumpLocked(k)
+		}
+	}
+}
+
+// PvPMatchFor reports the found, not yet started match of character name when every participant is online in world w.
+func (s *SocialHub) PvPMatchFor(w *World, name string) (id uint32, kind progression.PvPKind, teams [2][]string, ready bool) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.matches[s.matchOf[key]]
+	if m == nil || m.started {
+		return 0, 0, teams, false
+	}
+	for t, team := range m.teams {
+		for _, k := range team {
+			e, ok := s.online[k]
+			if !ok || e.world != w {
+				return 0, 0, teams, false
+			}
+			teams[t] = append(teams[t], e.Name)
+		}
+	}
+	m.started = true
+	for _, team := range m.teams {
+		for _, k := range team {
+			delete(s.transfers, k)
+		}
+	}
+	return m.id, m.kind, teams, true
+}
+
+// FinishPvPMatch closes match id.
+func (s *SocialHub) FinishPvPMatch(id uint32) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	m := s.matches[id]
+	if m == nil {
+		return
+	}
+	delete(s.matches, id)
+	for _, team := range m.teams {
+		for _, k := range team {
+			delete(s.matchOf, k)
+			s.bumpLocked(k)
+			if origin := m.origins[k]; m.tag != "" && origin != "" && origin != m.tag {
+				s.setTransferLocked(k, origin, "对局结束，正在返回原房间")
+			}
+		}
+	}
+}
+
+// OtherWorldsOnline reports whether any character is online in a World other than w.
+func (s *SocialHub) OtherWorldsOnline(w *World) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, e := range s.online {
+		if e.world != w {
+			return true
+		}
+	}
+	return false
+}
+
+// InPvPMatch reports whether character name has a found or running PvP match.
+func (s *SocialHub) InPvPMatch(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.matchOf[progression.CanonicalName(name)]
+	return ok
+}
+
+// ---- cross-room LFG ----
+
+func lfgCaps(isRaid bool) (tanks, healers, dps int) {
+	if isRaid {
+		return 2, 2, 6
+	}
+	return 1, 1, 3
+}
+
+func (e *lfgEntry) compatible(o *lfgEntry) bool {
+	return e.isRaid == o.isRaid && e.random == o.random && e.diff == o.diff && (e.random || e.wing == o.wing)
+}
+
+func (e *lfgEntry) roleCounts() (t, h, d int) {
+	count := func(role uint8) {
+		switch role % 3 {
+		case 0:
+			t++
+		case 1:
+			h++
+		default:
+			d++
+		}
+	}
+	count(e.role)
+	for _, m := range e.members {
+		count(m.Class)
+	}
+	return t, h, d
+}
+
+func (e *lfgEntry) hasRoom(role uint8) bool {
+	t, h, d := e.roleCounts()
+	ct, ch, cd := lfgCaps(e.isRaid)
+	switch role % 3 {
+	case 0:
+		return t < ct
+	case 1:
+		return h < ch
+	default:
+		return d < cd
+	}
+}
+
+// LFGEnqueue adds a character to the cross-room dungeon/raid finder. When a compatible open group led by another real player has a free slot for the character's role, the character joins it: it leaves the queue and is asked to move to the leader's room. It returns the leader's name when it joined a group.
+func (s *SocialHub) LFGEnqueue(w *World, name string, class, role uint8, level uint16, isRaid, random bool, diff, wing uint8) (string, error) {
+	key := progression.CanonicalName(name)
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeLFGLocked(key)
+	e := &lfgEntry{key: key, name: name, class: class, role: role, level: level, isRaid: isRaid, random: random, diff: diff, wing: wing, since: now, world: w}
+	// w is the caller's own World, so reading its shard role here is safe.
+	sharedHub := w != nil && w.shard.role == RoleHub
+	for _, leader := range s.lfg {
+		// Co-queued players in the same standalone room already pair through the room's own ready check (promoteQueueToReady). A hub shard holds many unrelated players and enters dungeons per party, so its players group through the finder like players in other rooms.
+		if leader.world == w && !sharedHub {
+			continue
+		}
+		if !leader.compatible(e) || now.Sub(leader.since) > lfgMaxGroupWait || !leader.hasRoom(role) {
+			continue
+		}
+		ct, ch, cd := lfgCaps(isRaid)
+		if len(leader.members)+1 >= ct+ch+cd {
+			continue
+		}
+		leader.members = append(leader.members, progression.PartyMemberRecord{Name: name, Realm: progression.LocalRealmName, Class: role, Level: level, Ready: true, Human: true})
+		s.lfgLeaderOf[key] = leader.key
+		s.bumpLocked(leader.key, key)
+		// The leader keeps its queue in its own room; a member elsewhere is asked to move there.
+		if lp, ok := s.online[leader.key]; ok && leader.world != w && lp.RoomTag != "" {
+			s.setTransferLocked(key, lp.RoomTag, fmt.Sprintf("已加入 %s 的真人队伍，正在前往队长所在房间", leader.name))
+		}
+		return leader.name, nil
+	}
+	s.lfg = append(s.lfg, e)
+	return "", nil
+}
+
+func (s *SocialHub) removeLFGLocked(key string) {
+	if lk, ok := s.lfgLeaderOf[key]; ok {
+		delete(s.lfgLeaderOf, key)
+		for _, l := range s.lfg {
+			if l.key == lk {
+				l.members = slices.DeleteFunc(l.members, func(m progression.PartyMemberRecord) bool { return progression.CanonicalName(m.Name) == key })
+				s.bumpLocked(lk)
+			}
+		}
+	}
+	for i, l := range s.lfg {
+		if l.key != key {
+			continue
+		}
+		s.lfg = slices.Delete(s.lfg, i, i+1)
+		for _, m := range l.members {
+			mk := progression.CanonicalName(m.Name)
+			delete(s.lfgLeaderOf, mk)
+			s.bumpLocked(mk)
+		}
+		return
+	}
+}
+
+// LFGLeave removes character name from the finder (as a queued leader or a group member).
+func (s *SocialHub) LFGLeave(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removeLFGLocked(progression.CanonicalName(name))
+}
+
+// LFGGroup returns the real players who joined character name's open group, and whether name is itself a member of someone else's group (with that leader's name).
+func (s *SocialHub) LFGGroup(name string) (members []progression.PartyMemberRecord, leader string) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if lk, ok := s.lfgLeaderOf[key]; ok {
+		for _, l := range s.lfg {
+			if l.key == lk {
+				return slices.Clone(l.members), l.name
+			}
+		}
+	}
+	for _, l := range s.lfg {
+		if l.key == key {
+			return slices.Clone(l.members), ""
+		}
+	}
+	return nil, ""
+}
+
+// ---- party invites ----
+
+// InviteToParty sends an invite from one online character to another online character, matched by canonical name.
+func (s *SocialHub) InviteToParty(from, to string) (string, error) {
+	fk, tk := progression.CanonicalName(from), progression.CanonicalName(to)
+	if fk == tk {
+		return "", fmt.Errorf("不能邀请自己")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e, ok := s.online[tk]
+	if !ok {
+		return "", fmt.Errorf("「%s」不在线或不存在，只能邀请在线的真实玩家", to)
+	}
+	s.partyInvites[tk] = fk
+	s.pushChatLocked(tk, protocol.ChatMessage{Sender: "组队", Text: fmt.Sprintf("%s 邀请你加入队伍，输入 /accept 接受或 /decline 拒绝", from), System: true})
+	return e.Name, nil
+}
+
+// RespondPartyInvite accepts or declines the pending party invite of character name. On accept the inviter's World adds the member on its next pull, and a member in another room is asked to move to the inviter's room.
+func (s *SocialHub) RespondPartyInvite(name string, class uint8, level uint16, accept bool) (string, error) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ik, ok := s.partyInvites[key]
+	if !ok {
+		return "", fmt.Errorf("没有待处理的组队邀请")
+	}
+	delete(s.partyInvites, key)
+	inviter, online := s.online[ik]
+	if !online {
+		return "", fmt.Errorf("邀请者已离线")
+	}
+	if !accept {
+		s.pushChatLocked(ik, protocol.ChatMessage{Sender: "组队", Text: name + " 拒绝了你的组队邀请", System: true})
+		return inviter.Name, nil
+	}
+	s.partyJoins[ik] = append(s.partyJoins[ik], partyJoin{name: name, class: class, level: level})
+	s.bumpLocked(ik)
+	if me, ok := s.online[key]; ok && me.world != inviter.world && inviter.RoomTag != "" {
+		s.setTransferLocked(key, inviter.RoomTag, fmt.Sprintf("已加入 %s 的队伍，正在前往队长所在房间", inviter.Name))
+	}
+	return inviter.Name, nil
+}
+
+// TakePartyJoins returns and clears the accepted invites waiting for inviter name.
+func (s *SocialHub) TakePartyJoins(name string) []partyJoin {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.partyJoins[key]
+	delete(s.partyJoins, key)
+	return out
+}

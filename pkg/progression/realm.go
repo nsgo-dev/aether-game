@@ -2,13 +2,11 @@ package progression
 
 import (
 	"fmt"
-	"sort"
+	"math"
 	"time"
 )
 
 const (
-	// ArenaCooldownSec enforces a minimum interval between rewarded Arena matches.
-	ArenaCooldownSec int64 = 10
 	// MaxDailyArenaRewards caps rewarded Arena matches per UTC day.
 	MaxDailyArenaRewards uint8 = 5
 	// MaxDailyBGRewards caps rewarded Battleground matches per UTC day.
@@ -19,32 +17,29 @@ const (
 	MaxDailyHomesteadHarvests uint8 = 3
 )
 
-// ArenaOpponentDef describes one ranked 1v1 Arena gladiator opponent.
-type ArenaOpponentDef struct {
-	Idx        uint8
-	Name       string
-	Title      string
-	ClassLabel string
-	Rating     int
-	ReqPower   uint32
-	HonorWin   int
-	ColorRGB   uint32
-}
+// PvPKind identifies the kind of a finished PvP fight for RecordPvPResult.
+type PvPKind uint8
 
-// ArenaOpponentCatalog lists 4 ranked 1v1 Arena gladiators across rating tiers.
-var ArenaOpponentCatalog = [4]ArenaOpponentDef{
-	{Idx: 0, Name: "巴顿 · 铁壁卫士", Title: "新锐角斗士", ClassLabel: "圣盾先锋", Rating: 1180, ReqPower: 180, HonorWin: 55, ColorRGB: 0x0ea5e9},
-	{Idx: 1, Name: "莉拉 · 霜火织法", Title: "决斗大师", ClassLabel: "奥术星使", Rating: 1360, ReqPower: 340, HonorWin: 80, ColorRGB: 0x7c3aed},
-	{Idx: 2, Name: "凯恩 · 暗影剑舞", Title: "统帅级角斗士", ClassLabel: "影刃游侠", Rating: 1560, ReqPower: 520, HonorWin: 110, ColorRGB: 0xd97706},
-	{Idx: 3, Name: "赛勒斯 · 星穹元帅", Title: "大元帅守擂者", ClassLabel: "全能宗师", Rating: 1780, ReqPower: 760, HonorWin: 150, ColorRGB: 0xdc2626},
-}
+// PvP fight kinds. Practice kinds are fights against clearly labeled AI sparring bots offered when a queue cannot fill; they never change rating or win counts.
+const (
+	PvPDuel PvPKind = iota
+	PvPArena
+	PvPBattleground
+	PvPPracticeArena
+	PvPPracticeBattleground
+)
 
-// DuelChallengerCatalog lists 4 sanctuary sparring duelists.
-var DuelChallengerCatalog = [4]string{
-	"守城骑士 · 劳伦斯",
-	"风鸣游侠 · 岚雀",
-	"潮音祭司 · 白芷",
-	"炎爆法师 · 绯音",
+// ArenaMinRating is the floor of the persisted Elo arena rating.
+const ArenaMinRating = 800
+
+// EloDelta returns the Elo rating change (K = 32) for a player rated rating who won or lost against opp.
+func EloDelta(rating, opp uint16, won bool) int {
+	expected := 1 / (1 + math.Pow(10, (float64(opp)-float64(rating))/400))
+	score := 0.0
+	if won {
+		score = 1
+	}
+	return int(math.Round(32 * (score - expected)))
 }
 
 // HonorShopDef describes one PvP Honor Quartermaster reward item.
@@ -225,90 +220,6 @@ var CodexCatalog = [8]CodexEntryDef{
 	{Idx: 7, Name: "星穹仲裁官 · 奥瑞安", Category: "秘境首领", Zone: "星界堡垒", Element: "雷 / 星辉", Weakness: "团队爆发 / 减伤覆盖", Drops: "传说饰品 · 大量星辉结晶", Lore: "星界堡垒的终极守门人，以审判之光考验每位踏足星穹的冒险者。", RewardCry: 120},
 }
 
-// LeaderboardEntry is one row displayed in the 4 Server Leaderboards.
-type LeaderboardEntry struct {
-	Rank   uint8
-	Name   string
-	Guild  string
-	Score  uint32
-	IsSelf bool
-}
-
-type presetLeader struct {
-	Name  string
-	Guild string
-	Score uint32
-}
-
-var presetLeaderboards = [4][5]presetLeader{
-	// 0: Combat Power
-	{
-		{Name: "星穹元帅·赛勒斯", Guild: "<星辉黎明>", Score: 1280},
-		{Name: "圣盾·阿瑟", Guild: "<晨星守望>", Score: 1040},
-		{Name: "绯音·炎爆宗师", Guild: "<苍穹秘社>", Score: 860},
-		{Name: "岚雀·疾风游侠", Guild: "<翡翠长风>", Score: 640},
-		{Name: "铁砧·岩心壁垒", Guild: "<晨星守望>", Score: 420},
-	},
-	// 1: Arena Rating
-	{
-		{Name: "赛勒斯·角斗之王", Guild: "<星辉黎明>", Score: 1940},
-		{Name: "凯恩·暗影剑舞", Guild: "<影月议会>", Score: 1710},
-		{Name: "莉拉·霜火织法", Guild: "<苍穹秘社>", Score: 1520},
-		{Name: "巴顿·铁壁卫士", Guild: "<晨星守望>", Score: 1340},
-		{Name: "月见草·奶霸", Guild: "<翡翠长风>", Score: 1230},
-	},
-	// 2: Achievement Points
-	{
-		{Name: "博学者·伊芙琳", Guild: "<苍穹秘社>", Score: 480},
-		{Name: "探险家·洛克", Guild: "<翡翠长风>", Score: 360},
-		{Name: "收藏家·露西亚", Guild: "<星辉黎明>", Score: 240},
-		{Name: "白芷·晨曦港", Guild: "<晨星守望>", Score: 140},
-		{Name: "旅人·克劳德", Guild: "<自由联盟>", Score: 80},
-	},
-	// 3: Homestead Prosperity
-	{
-		{Name: "庄园主·薇薇安", Guild: "<星辉黎明>", Score: 2600},
-		{Name: "工匠大师·瓦格纳", Guild: "<琥珀商盟>", Score: 1850},
-		{Name: "花语者·艾米", Guild: "<翡翠长风>", Score: 1120},
-		{Name: "炼金师·索伦", Guild: "<苍穹秘社>", Score: 680},
-		{Name: "铁砧·风鸣群岛", Guild: "<晨星守望>", Score: 320},
-	},
-}
-
-// ComputeLeaderboard merges the current player into boardIdx (0..3) and returns sorted top entries + self rank (1-based).
-func ComputeLeaderboard(boardIdx int, selfName, selfGuild string, selfScore uint32) ([]LeaderboardEntry, uint8) {
-	if boardIdx < 0 || boardIdx >= len(presetLeaderboards) {
-		boardIdx = 0
-	}
-	if selfName == "" {
-		selfName = "冒险者"
-	}
-	if selfGuild == "" {
-		selfGuild = "<自由冒险者>"
-	} else if selfGuild[0] != '<' {
-		selfGuild = "<" + selfGuild + ">"
-	}
-	rows := make([]LeaderboardEntry, 0, 6)
-	for _, r := range presetLeaderboards[boardIdx] {
-		rows = append(rows, LeaderboardEntry{Name: r.Name, Guild: r.Guild, Score: r.Score})
-	}
-	rows = append(rows, LeaderboardEntry{Name: selfName, Guild: selfGuild, Score: selfScore, IsSelf: true})
-	sort.SliceStable(rows, func(i, j int) bool {
-		if rows[i].Score != rows[j].Score {
-			return rows[i].Score > rows[j].Score
-		}
-		return rows[i].IsSelf && !rows[j].IsSelf
-	})
-	var selfRank uint8 = 6
-	for i := range rows {
-		rows[i].Rank = uint8(i + 1)
-		if rows[i].IsSelf {
-			selfRank = rows[i].Rank
-		}
-	}
-	return rows, selfRank
-}
-
 // RealmState persists PvP, Faction Reputation, Starlight Homestead, Leaderboard & Bestiary Codex progress.
 type RealmState struct {
 	ArenaRating        uint16    `json:"arenaRating,omitempty"`
@@ -332,6 +243,7 @@ type RealmState struct {
 	HomeHarvestDate    string    `json:"homeHarvestDate,omitempty"`
 	HomeHarvestsToday  uint8     `json:"homeHarvestsToday,omitempty"`
 	WeeklyRankClaimed  bool      `json:"weeklyRankClaimed,omitempty"`
+	WeeklyRankCycle    string    `json:"weeklyRankCycle,omitempty"` // ISO week (WeeklyCycleKey) WeeklyRankClaimed belongs to
 	CodexUnlockedMask  uint16    `json:"codexUnlockedMask,omitempty"`
 	CodexClaimedMask   uint16    `json:"codexClaimedMask,omitempty"`
 	CodexKills         [8]uint16 `json:"codexKills,omitempty"`
@@ -376,6 +288,24 @@ func (p *Profile) HomesteadProsperity() uint16 {
 	return total
 }
 
+// EnsureRealmWeeklyCycle clears the weekly leaderboard reward claim when the UTC ISO week advances, and reports whether it did. A save without a recorded week (from before the cycle was tracked) is assigned the current week and keeps its claim, so it frees up at the next rollover.
+func (p *Profile) EnsureRealmWeeklyCycle(now time.Time) bool {
+	wk := WeeklyCycleKey(now)
+	if p.Realm.WeeklyRankCycle == "" {
+		p.Realm.WeeklyRankCycle = wk
+		return false
+	}
+	if p.Realm.WeeklyRankCycle == wk {
+		return false
+	}
+	p.Realm.WeeklyRankCycle = wk
+	if !p.Realm.WeeklyRankClaimed {
+		return false
+	}
+	p.Realm.WeeklyRankClaimed = false
+	return true
+}
+
 func (p *Profile) ensurePvPDailyCycle(now time.Time) {
 	today := DailyCycleKey(now)
 	if p.Realm.PvPRewardDate != today {
@@ -386,109 +316,78 @@ func (p *Profile) ensurePvPDailyCycle(now time.Time) {
 	}
 }
 
-// ResolveArenaMatch runs an authoritative 1v1 Arena match against ArenaOpponentCatalog[oppIdx].
-func (p *Profile) ResolveArenaMatch(oppIdx int) (won bool, ratingDelta int, honorGain int, summary string) {
+// RecordPvPResult applies the outcome of a PvP fight the simulation actually played out (no dice): opponents is a display label for the summary and oppRating the opponents' average arena rating. Arena fights move the persisted Elo rating (EloDelta) and win/loss counters; battlegrounds and duels count wins; practice fights against AI bots only pay honor. Honor and gold are paid for at most the daily reward cap of each mode (MaxDailyArenaRewards, MaxDailyBGRewards, MaxDailyDuelRewards), so repeated fights cannot be farmed.
+func (p *Profile) RecordPvPResult(kind PvPKind, won bool, oppRating uint16, opponents string) (ratingDelta, honorGain int, summary string) {
 	p.EnsureRealmInitialized()
-	now := time.Now()
-	p.ensurePvPDailyCycle(now)
-	if p.Realm.LastArenaUnix > 0 && now.Unix()-p.Realm.LastArenaUnix < ArenaCooldownSec {
-		rem := ArenaCooldownSec - (now.Unix() - p.Realm.LastArenaUnix)
-		summary = fmt.Sprintf("竞技场匹配冷却中，请 %d 秒后再试", rem)
-		p.Realm.LastPvPSummary = summary
-		return false, 0, 0, summary
-	}
-	if p.Realm.ArenaMatchesToday >= MaxDailyArenaRewards {
-		summary = fmt.Sprintf("今日竞技场赏金场次已达上限（%d/%d），明日重置", p.Realm.ArenaMatchesToday, MaxDailyArenaRewards)
-		p.Realm.LastPvPSummary = summary
-		return false, 0, 0, summary
-	}
-	p.Realm.LastArenaUnix = now.Unix()
-	p.Realm.ArenaMatchesToday++
-	if oppIdx < 0 || oppIdx >= len(ArenaOpponentCatalog) {
-		oppIdx = 0
-	}
-	opp := ArenaOpponentCatalog[oppIdx]
-	power := p.CombatPowerScore()
-	// Strong win chance when power meets or approaches opponent, plus deterministic momentum.
-	winChance := 0.72 + float64(int(power)-int(opp.ReqPower))/900.0 + float64(p.Realm.ArenaStreak)*0.03
-	if winChance < 0.35 {
-		winChance = 0.35
-	}
-	if winChance > 0.94 {
-		winChance = 0.94
-	}
-	roll := 0.45
-	if p.stream != nil {
-		roll = p.stream.Float64()
-	}
-	won = roll <= winChance
+	p.ensurePvPDailyCycle(time.Now())
+	outcome := "败北"
 	if won {
-		ratingDelta = 24 + oppIdx*6
-		p.Realm.ArenaRating += uint16(ratingDelta)
-		p.Realm.ArenaWins++
-		if p.Realm.ArenaStreak < 99 {
-			p.Realm.ArenaStreak++
+		outcome = "胜利"
+	}
+	switch kind {
+	case PvPArena:
+		ratingDelta = EloDelta(p.Realm.ArenaRating, oppRating, won)
+		p.Realm.ArenaRating = uint16(max(ArenaMinRating, int(p.Realm.ArenaRating)+ratingDelta))
+		if won {
+			p.Realm.ArenaWins++
+			if p.Realm.ArenaStreak < 99 {
+				p.Realm.ArenaStreak++
+			}
+		} else {
+			p.Realm.ArenaLosses++
+			p.Realm.ArenaStreak = 0
 		}
-		honorGain = opp.HonorWin + int(p.Realm.ArenaStreak)*5
-		p.Economy.Honor += honorGain
-		p.Gold += 60 + oppIdx*20
-		summary = fmt.Sprintf("1v1 竞技场击败【%s】！积分 +%d (%d)，荣誉 +%d", opp.Name, ratingDelta, p.Realm.ArenaRating, honorGain)
-	} else {
-		ratingDelta = -12
-		if p.Realm.ArenaRating > 1000 {
-			p.Realm.ArenaRating -= 12
+		if p.Realm.ArenaMatchesToday < MaxDailyArenaRewards {
+			p.Realm.ArenaMatchesToday++
+			honorGain = 20
+			if won {
+				honorGain = 60 + int(min(p.Realm.ArenaStreak, 10))*5
+				p.Gold += 60
+			}
 		}
-		p.Realm.ArenaLosses++
-		p.Realm.ArenaStreak = 0
-		honorGain = 20
-		p.Economy.Honor += honorGain
-		summary = fmt.Sprintf("1v1 竞技场惜败于【%s】，积分 -12 (%d)，保底荣誉 +%d", opp.Name, p.Realm.ArenaRating, honorGain)
+		summary = fmt.Sprintf("1v1 竞技场对阵【%s】%s，积分 %+d（%d）", opponents, outcome, ratingDelta, p.Realm.ArenaRating)
+	case PvPBattleground:
+		if won {
+			p.Realm.BGWins++
+		}
+		if p.Realm.BGMatchesToday < MaxDailyBGRewards {
+			p.Realm.BGMatchesToday++
+			honorGain = 40
+			if won {
+				honorGain = 115 + min(45, int(p.Level)*5)
+				p.Gold += 120
+				p.AddXP(80)
+			}
+		}
+		summary = fmt.Sprintf("战场对阵【%s】%s", opponents, outcome)
+	case PvPDuel:
+		if won {
+			p.Realm.DuelWins++
+			if p.Realm.DuelMatchesToday < MaxDailyDuelRewards {
+				p.Realm.DuelMatchesToday++
+				honorGain = 30
+			}
+		}
+		summary = fmt.Sprintf("切磋对决【%s】%s", opponents, outcome)
+	case PvPPracticeArena, PvPPracticeBattleground:
+		used, limit := &p.Realm.ArenaMatchesToday, MaxDailyArenaRewards
+		if kind == PvPPracticeBattleground {
+			used, limit = &p.Realm.BGMatchesToday, MaxDailyBGRewards
+		}
+		if won && *used < limit {
+			*used++
+			honorGain = 25
+		}
+		summary = fmt.Sprintf("AI 陪练赛对阵【%s】%s（陪练赛不计积分）", opponents, outcome)
 	}
-	p.Realm.LastPvPSummary = summary
-	return won, ratingDelta, honorGain, summary
-}
-
-// ResolveBattleground runs an authoritative 10v10 Stormvale Battleground match.
-func (p *Profile) ResolveBattleground() (honorGain int, goldGain int, summary string) {
-	p.EnsureRealmInitialized()
-	p.ensurePvPDailyCycle(time.Now())
-	if p.Realm.BGMatchesToday >= MaxDailyBGRewards {
-		summary = fmt.Sprintf("今日战场赏金次数已达上限（%d/%d），明日重置", p.Realm.BGMatchesToday, MaxDailyBGRewards)
-		p.Realm.LastPvPSummary = summary
-		return 0, 0, summary
-	}
-	p.Realm.BGMatchesToday++
-	p.Realm.BGWins++
-	honorGain = 115 + min(45, int(p.Level)*5)
-	goldGain = 120
 	p.Economy.Honor += honorGain
-	p.Gold += goldGain
-	p.AddXP(80)
-	summary = fmt.Sprintf("风暴谷 10v10 战场大捷！夺旗 3/3，获得 %d 荣誉点、%d 金币", honorGain, goldGain)
-	p.Realm.LastPvPSummary = summary
-	return honorGain, goldGain, summary
-}
-
-// ResolveDuel executes a friendly open-world sparring duel against DuelChallengerCatalog[idx].
-func (p *Profile) ResolveDuel(idx int) (honorGain int, summary string) {
-	p.EnsureRealmInitialized()
-	p.ensurePvPDailyCycle(time.Now())
-	if p.Realm.DuelMatchesToday >= MaxDailyDuelRewards {
-		summary = fmt.Sprintf("今日切磋荣誉次数已达上限（%d/%d），明日重置", p.Realm.DuelMatchesToday, MaxDailyDuelRewards)
-		p.Realm.LastPvPSummary = summary
-		return 0, summary
+	if honorGain > 0 {
+		summary += fmt.Sprintf("，荣誉 +%d", honorGain)
+	} else if won || kind == PvPArena || kind == PvPBattleground {
+		summary += "（今日赏金次数已用完）"
 	}
-	p.Realm.DuelMatchesToday++
-	if idx < 0 || idx >= len(DuelChallengerCatalog) {
-		idx = 0
-	}
-	rival := DuelChallengerCatalog[idx]
-	p.Realm.DuelWins++
-	honorGain = 30
-	p.Economy.Honor += honorGain
-	summary = fmt.Sprintf("野外切磋战胜【%s】！连招评分 S，获得 %d 荣誉点", rival, honorGain)
 	p.Realm.LastPvPSummary = summary
-	return honorGain, summary
+	return ratingDelta, honorGain, summary
 }
 
 // BuyHonorReward spends Economy.Honor to claim HonorShopCatalog[idx].
@@ -656,6 +555,7 @@ func (p *Profile) HarvestHomestead() (gold int, shards int, essence int) {
 // ClaimWeeklyLeaderboardReward claims the weekly Leaderboard Crystals & Gold bonus based on best rank.
 func (p *Profile) ClaimWeeklyLeaderboardReward(bestRank uint8) (crystals int, gold int, err error) {
 	p.EnsureRealmInitialized()
+	p.EnsureRealmWeeklyCycle(time.Now())
 	if p.Realm.WeeklyRankClaimed {
 		return 0, 0, fmt.Errorf("本周全服排行榜结算奖励已领取")
 	}

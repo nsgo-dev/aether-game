@@ -21,6 +21,12 @@ func (a *clientApp) activeProfessions() *protocol.ProfessionView {
 	return prof.Professions
 }
 
+// gatherResetUsed reports whether the server says today's (UTC) gathering node refresh is already spent.
+func (a *clientApp) gatherResetUsed() bool {
+	pv := a.activeProfessions()
+	return pv != nil && pv.GatherResetUsed
+}
+
 func (a *clientApp) sendProfessionCmd(arg uint8) {
 	if a.session == nil {
 		return
@@ -341,17 +347,36 @@ func (a *clientApp) professionsModal() core.Node {
 								When: func() bool { return a.profTab.Get() == int(data.ProfGathering) },
 								Then: func(*core.Scope) core.Node {
 									return base.Button{
-										TestID:  "prof-refresh-nodes-btn",
-										OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActResetGather) },
-										Style: core.Style{
-											Background:   aeCreamCard,
-											BorderWidth:  1,
-											BorderColor:  aeGoldBorder,
-											CornerRadius: 999,
-											Padding:      core.Symmetric(5, 11),
+										TestID: "prof-refresh-nodes-btn",
+										OnPress: func(core.PressEvent) {
+											if a.gatherResetUsed() {
+												return
+											}
+											a.sendProfessionCmd(protocol.ProfActResetGather)
+										},
+										StyleFunc: func() core.Style {
+											bg := aeCreamCard
+											if a.gatherResetUsed() {
+												bg = aeCreamPillBg
+											}
+											return core.Style{
+												Background:   bg,
+												BorderWidth:  1,
+												BorderColor:  aeGoldBorder,
+												CornerRadius: 999,
+												Padding:      core.Symmetric(5, 11),
+											}
 										},
 										Children: []core.Node{
-											core.Text{Content: "巡回刷新资源点", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+											core.Text{
+												ContentFunc: func() string {
+													if a.gatherResetUsed() {
+														return "今日已刷新（UTC 0 点重置）"
+													}
+													return "巡回刷新资源点（今日 1 次）"
+												},
+												Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold},
+											},
 										},
 									}
 								},

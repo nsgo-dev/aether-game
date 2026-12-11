@@ -183,6 +183,62 @@ func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {
 	}
 }
 
+func TestLoadCustomAvatarMapsVRMSkinOntoRigBySide(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatalf("read aeloria_hero.glb: %v", err)
+	}
+	av, err := toonchar.LoadCustomAvatarBytes(raw)
+	if err != nil {
+		t.Fatalf("LoadCustomAvatarBytes: %v", err)
+	}
+	if av.Mapping != "vrm-humanoid" {
+		t.Fatalf("mapping %q, want vrm-humanoid", av.Mapping)
+	}
+	if err := av.Mesh.Validate(); err != nil {
+		t.Fatalf("SkinnedMesh.Validate: %v", err)
+	}
+	// Every vertex dominated by a paired limb joint must sit on that joint's side of the rig (the rig's L joints are at -X).
+	type tally struct{ ok, total int }
+	sides := map[uint16]*tally{toonchar.JointArmL: {}, toonchar.JointArmR: {}, toonchar.JointLegL: {}, toonchar.JointLegR: {}}
+	used := map[uint16]bool{}
+	for i, j := range av.Mesh.Joints {
+		w := av.Mesh.Weights[i]
+		ws := [4]float32{w.X, w.Y, w.Z, w.W}
+		best := 0
+		for k := range 4 {
+			if ws[k] > ws[best] {
+				best = k
+			}
+		}
+		dom := j[best]
+		used[dom] = true
+		tl, paired := sides[dom]
+		if !paired {
+			continue
+		}
+		tl.total++
+		x := av.Mesh.Positions[i].X
+		if (dom == toonchar.JointArmL || dom == toonchar.JointLegL) == (x < 0) {
+			tl.ok++
+		}
+	}
+	for j, tl := range sides {
+		if tl.total == 0 {
+			t.Errorf("no vertices bound to limb joint %d", j)
+			continue
+		}
+		if frac := float64(tl.ok) / float64(tl.total); frac < 0.95 {
+			t.Errorf("limb joint %d: only %.0f%% of its %d vertices are on its side", j, 100*frac, tl.total)
+		}
+	}
+	for _, j := range []uint16{toonchar.JointHips, toonchar.JointSpine, toonchar.JointChest, toonchar.JointHead} {
+		if !used[j] {
+			t.Errorf("no vertices bound to torso/head joint %d", j)
+		}
+	}
+}
+
 func TestLoadVRMAvatarGLBAndAnimate(t *testing.T) {
 	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
 	if err != nil {

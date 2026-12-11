@@ -90,7 +90,48 @@ func UnpackItemFlags(flags uint8) (soulbound bool, kind uint8) {
 	return flags&1 != 0, (flags >> 1) & 0x03
 }
 
-// addIntoContainer inserts count of itemID into dst while tracking per-slot soulbound state.
+// effectiveSoulbound reports the bind state a new copy of itemID takes: BoP items are always soulbound.
+func (p *Profile) effectiveSoulbound(itemID string, soulbound bool) bool {
+	return soulbound || ItemBindKind(p.bundle, itemID) == BindOnPickup
+}
+
+// boundRoom returns how many more of itemID with the given soulbound state dst can hold. Only stacks that share that exact bind state count, so a bound copy never merges into a tradable stack and vice versa.
+func (p *Profile) boundRoom(dst *inventory.Container, bound *[BagSize]bool, itemID string, soulbound bool) int {
+	if dst == nil {
+		return 0
+	}
+	def, ok := p.bundle.Items.Item(itemID)
+	if !ok {
+		return 0
+	}
+	soulbound = p.effectiveSoulbound(itemID, soulbound)
+	maxStack := def.EffectiveMaxStack()
+	n := 0
+	for i := range dst.Len() {
+		st := dst.Slot(i)
+		switch {
+		case st.Empty():
+			n += maxStack
+		case st.Item == itemID && bound[i] == soulbound && st.Count < maxStack:
+			n += maxStack - st.Count
+		}
+	}
+	return n
+}
+
+// placeInSlot puts n of itemID into dst slot i (empty, or holding the same item with room) through a one-slot scratch container, because inventory.Container.Add cannot target a slot or skip stacks (https://github.com/nsgo-dev/nsgo-game/issues/3910).
+func (p *Profile) placeInSlot(dst *inventory.Container, i int, itemID string, n int) error {
+	scratch, err := inventory.NewContainer(p.bundle.Items, 1)
+	if err != nil {
+		return err
+	}
+	if err := scratch.AddAll(itemID, n); err != nil {
+		return err
+	}
+	return scratch.SplitTo(0, dst, i, n)
+}
+
+// addIntoContainer inserts up to count of itemID into dst while tracking per-slot soulbound state. It only tops up stacks with the identical bind state, then fills empty slots, so bound and unbound copies never share a stack. It returns how many fit.
 func (p *Profile) addIntoContainer(dst *inventory.Container, bound *[BagSize]bool, itemID string, count int, soulbound bool) (added int, err error) {
 	if dst == nil || count <= 0 {
 		return 0, nil
@@ -99,15 +140,8 @@ func (p *Profile) addIntoContainer(dst *inventory.Container, bound *[BagSize]boo
 	if !ok {
 		return 0, fmt.Errorf("progression: unknown item %q", itemID)
 	}
-	if ItemBindKind(p.bundle, itemID) == BindOnPickup {
-		soulbound = true
-	}
-	maxStack := max(1, def.MaxStack)
-	before := make([]int, dst.Len())
-	for i := range dst.Len() {
-		before[i] = dst.Slot(i).Count
-	}
-	// If stackable, try merging into existing matching stacks with identical bound state first.
+	soulbound = p.effectiveSoulbound(itemID, soulbound)
+	maxStack := def.EffectiveMaxStack()
 	rem := count
 	if maxStack > 1 {
 		for i := range dst.Len() {
@@ -118,28 +152,28 @@ func (p *Profile) addIntoContainer(dst *inventory.Container, bound *[BagSize]boo
 			if st.Empty() || st.Item != itemID || bound[i] != soulbound || st.Count >= maxStack {
 				continue
 			}
-			space := maxStack - st.Count
-			take := min(rem, space)
-			// Use temporary container snapshot splice only if needed; simplest safe path is direct Add when all matching stacks share bound state.
-			_ = take
-		}
-	}
-	leftover, err := dst.Add(itemID, rem)
-	if err != nil {
-		return 0, err
-	}
-	added = count - leftover
-	for i := range dst.Len() {
-		st := dst.Slot(i)
-		if !st.Empty() && st.Item == itemID && st.Count > before[i] {
-			if before[i] == 0 {
-				bound[i] = soulbound
-			} else if soulbound {
-				bound[i] = true
+			n := min(rem, maxStack-st.Count)
+			if err := p.placeInSlot(dst, i, itemID, n); err != nil {
+				return count - rem, err
 			}
+			rem -= n
 		}
 	}
-	return added, nil
+	for i := range dst.Len() {
+		if rem <= 0 {
+			break
+		}
+		if !dst.Slot(i).Empty() {
+			continue
+		}
+		n := min(rem, maxStack)
+		if err := p.placeInSlot(dst, i, itemID, n); err != nil {
+			return count - rem, err
+		}
+		bound[i] = soulbound
+		rem -= n
+	}
+	return count - rem, nil
 }
 
 // AddItemWithBind adds count of itemID to Bag (preserving BoP / forceBound binding).
@@ -216,27 +250,18 @@ func (p *Profile) transferSlot(src *inventory.Container, srcBound *[BagSize]bool
 	if !ok {
 		return "", 0, fmt.Errorf("progression: unknown item %q", st.Item)
 	}
-	wasBound := srcBound[srcSlot] || ItemBindKind(p.bundle, st.Item) == BindOnPickup
-	before := make([]int, dst.Len())
-	for i := range dst.Len() {
-		before[i] = dst.Slot(i).Count
-	}
-	moved, err = src.Transfer(srcSlot, dst)
-	if err != nil {
-		return "", 0, err
-	}
-	if moved == 0 {
+	wasBound := p.effectiveSoulbound(st.Item, srcBound[srcSlot])
+	// Move only what fits into stacks of the same bind state (or empty slots); the rest stays in the source slot.
+	n := min(st.Count, p.boundRoom(dst, dstBound, st.Item, wasBound))
+	if n == 0 {
 		return def.Name, 0, fmt.Errorf("progression: destination container is full")
 	}
-	for i := range dst.Len() {
-		ds := dst.Slot(i)
-		if !ds.Empty() && ds.Item == st.Item && ds.Count > before[i] {
-			if before[i] == 0 {
-				dstBound[i] = wasBound
-			} else if wasBound {
-				dstBound[i] = true
-			}
-		}
+	if _, err := src.RemoveAt(srcSlot, n); err != nil {
+		return "", 0, err
+	}
+	moved, err = p.addIntoContainer(dst, dstBound, st.Item, n, wasBound)
+	if err != nil || moved != n {
+		return "", moved, fmt.Errorf("progression: transfer placed %d of %d %s: %v", moved, n, st.Item, err)
 	}
 	if src.Slot(srcSlot).Empty() {
 		srcBound[srcSlot] = false

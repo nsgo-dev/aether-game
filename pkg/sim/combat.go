@@ -214,24 +214,13 @@ func (w *World) applyDirectHeal(
 	return actual, overheal, isCrit
 }
 
-// applyCombatDebuffs applies signature combat debuffs (Sunder Armor, Frostbite)
-// onto the struck enemy target sheet.
-func (w *World) applyCombatDebuffs(p *playerState, abilityID string, targetSheet *stats.Sheet) {
+// applyCombatDebuffs applies the skill's onHitEffects (Sunder Armor, Frostbite, ...) onto the struck enemy target sheet.
+func (w *World) applyCombatDebuffs(p *playerState, sk data.SkillSlotDef, targetSheet *stats.Sheet) {
 	if p == nil || targetSheet == nil {
 		return
 	}
-	switch abilityID {
-	case "shield-slam", "gale-shatter":
-		if eff, ok := w.bundle.Effects["sunder-armor"]; ok {
-			_, _ = targetSheet.Apply(p.caster.Source, eff)
-		}
-	case "frost-interrupt", "radiant-bloom":
-		if eff, ok := w.bundle.Effects["frostbite"]; ok {
-			_, _ = targetSheet.Apply(p.caster.Source, eff)
-		}
-	}
-	if abilityID == "shield-slam" {
-		if eff, ok := w.bundle.Effects["frostbite"]; ok {
+	for _, name := range sk.OnHitEffects {
+		if eff, ok := w.bundle.Effects[name]; ok {
 			_, _ = targetSheet.Apply(p.caster.Source, eff)
 		}
 	}

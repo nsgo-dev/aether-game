@@ -1615,6 +1615,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 															diffTag := zhDifficultyByID(vm.difficulty)
 															if vm.difficulty == data.DiffMythicPlus && vm.keystoneLevel > 0 {
 																diffTag = fmt.Sprintf("M+%d", vm.keystoneLevel)
+																if vm.keystoneRun {
+																	diffTag += " " + keystoneTimerLabel(vm.keystoneLimit, vm.keystoneElapse)
+																}
 															}
 															prefix := ""
 															if vm.isRaid {
@@ -3820,6 +3823,39 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					return a.dungeonVictoryOverlay()
 				},
 			},
+			// Loading screen while the server moves the party between a hub shard and its instance.
+			core.Show{
+				When: func() bool {
+					vm := a.hud.Get()
+					return vm != nil && vm.transferLine != ""
+				},
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						TestID: "zone-transfer-overlay",
+						Style: core.Style{
+							Position:       core.Absolute,
+							Top:            core.Pt(0),
+							Right:          core.Pt(0),
+							Bottom:         core.Pt(0),
+							Left:           core.Pt(0),
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifyCenter,
+							Background:     core.RGBA(0x0b0a14, 0.92),
+						},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string {
+									if vm := a.hud.Get(); vm != nil {
+										return vm.transferLine
+									}
+									return ""
+								},
+								Style: textStyle(18, core.RGB(0xfde68a)),
+							},
+						},
+					}
+				},
+			},
 		},
 	}
 }
@@ -3869,11 +3905,17 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 			}
 			return data.RaidWingStart, diff, "再战深渊圣殿"
 		}
-		if diff+1 < data.DifficultyCount {
+		// Mythic+ only opens the owned keystone's dungeon, so the M+ suggestion follows the keystone and is skipped without one.
+		prof := a.profileSig.Get()
+		keyLevel := ownedKeystoneFromProfile(prof)
+		if diff+1 < data.DiffMythicPlus {
 			nextWing = wing
 			nextDiff = diff + 1
 			label = fmt.Sprintf("挑战%s难度", dungeonDifficultyLabel(nextDiff))
 			return
+		}
+		if keyLevel > 0 {
+			return prof.InstanceProgress.KeystoneWing, data.DiffMythicPlus, fmt.Sprintf("开启钥石 +%d · %s", selectedKeystoneFromProfile(prof), dungeonWingDisplayName(prof.InstanceProgress.KeystoneWing))
 		}
 		if wing < 2 {
 			nextWing = wing + 1
@@ -3881,7 +3923,7 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 			label = fmt.Sprintf("前往%s", dungeonWingDisplayName(nextWing))
 			return
 		}
-		return 0, data.DiffMythicPlus, "再战潮汐 M+"
+		return 0, data.DiffNormal, fmt.Sprintf("前往%s", dungeonWingDisplayName(0))
 	}
 
 	dropTile := func(idx int) core.Node {

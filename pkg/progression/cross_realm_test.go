@@ -24,23 +24,20 @@ func TestRaidFinderAndCrossRealmPartyGrouping(t *testing.T) {
 	}
 	var roles [3]int
 	roles[0] = 1 // player is Tank
-	crossRealmCount := 0
 	for _, m := range raidMembers {
 		roles[m.Class%3]++
-		if m.Realm != "" && m.Realm != progression.LocalRealmName {
-			crossRealmCount++
+		// Raid Finder fill is AI companions, never fabricated players from other servers.
+		if m.Human || m.Realm != progression.AICompanionRealm {
+			t.Fatalf("Raid Finder fill member must be an AI companion: %+v", m)
 		}
 	}
 	if roles != [3]int{2, 2, 6} {
 		t.Fatalf("Raid Finder role distribution = %v, want [2 2 6]", roles)
 	}
-	if crossRealmCount == 0 {
-		t.Fatal("expected Raid Finder teammates to include cross-realm players")
-	}
 
-	// 2. ApplyMatchedRaidSquad activates 10-player Cross-Realm Raid Party & persists across Snapshot/Restore!
+	// 2. ApplyMatchedRaidSquad activates a 10-player AI-filled raid party (not flagged cross-realm) & persists across Snapshot/Restore.
 	p.ApplyMatchedRaidSquad(1, data.DiffHeroic, true, raidMembers)
-	if !p.Party.Active || !p.Party.IsRaid || !p.Party.CrossRealm || p.Party.TargetWing != data.RaidWingStart+1 || p.Party.TargetDiff != data.DiffHeroic {
+	if !p.Party.Active || !p.Party.IsRaid || p.Party.CrossRealm || p.Party.TargetWing != data.RaidWingStart+1 || p.Party.TargetDiff != data.DiffHeroic {
 		t.Fatalf("unexpected raid party state: %+v", p.Party)
 	}
 	snap := p.Snapshot()
@@ -51,16 +48,20 @@ func TestRaidFinderAndCrossRealmPartyGrouping(t *testing.T) {
 	if err := restored.Restore(snap); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if !restored.Party.IsRaid || !restored.Party.CrossRealm || len(restored.Party.Members) != 9 {
-		t.Fatalf("restored cross-realm raid party mismatch: %+v", restored.Party)
+	if !restored.Party.IsRaid || restored.Party.CrossRealm || len(restored.Party.Members) != 9 {
+		t.Fatalf("restored raid party mismatch: %+v", restored.Party)
 	}
 
-	// 3. Join a Cross-Realm M+ Listing -> sets CrossRealm=true, Realm, TargetDiff=M+, KeyLevel=7!
-	listing, err := restored.JoinCrossRealmListing(2)
-	if err != nil {
+	// 3. Join a board M+ listing -> an AI companion premade (labeled, not cross-realm), TargetDiff=M+. The listing's +7 does not hand the player a keystone: Mythic+ only runs keys the player owns.
+	if _, err := restored.JoinCrossRealmListing(2); err != nil {
 		t.Fatalf("JoinCrossRealmListing(2): %v", err)
 	}
-	if !restored.Party.CrossRealm || restored.Party.Realm != listing.Realm || restored.Party.TargetDiff != data.DiffMythicPlus || restored.ActiveKeystoneLevel() != 7 {
+	for _, m := range restored.Party.Members {
+		if m.Human || m.Realm != progression.AICompanionRealm {
+			t.Fatalf("listing member must be labeled AI companion: %+v", m)
+		}
+	}
+	if restored.Party.CrossRealm || restored.Party.Realm != progression.AICompanionRealm || restored.Party.TargetDiff != data.DiffMythicPlus || restored.ActiveKeystoneLevel() != 0 {
 		t.Fatalf("unexpected cross-realm M+ join state: party=%+v key=%d", restored.Party, restored.ActiveKeystoneLevel())
 	}
 
@@ -73,12 +74,20 @@ func TestRaidFinderAndCrossRealmPartyGrouping(t *testing.T) {
 	if !restored.ToggleCrossRealmListing() || !restored.Party.ListedCrossRealm || !restored.Party.CrossRealm {
 		t.Fatalf("ToggleCrossRealmListing failed: %+v", restored.Party)
 	}
-	name, realm, err := restored.InviteCrossRealmPlayer("千夜-龙脊雪域")
-	if err != nil || name != "千夜" || realm != "龙脊雪域" {
-		t.Fatalf("InviteCrossRealmPlayer failed: name=%q realm=%q err=%v", name, realm, err)
+	// A real online character joins through InviteOnlinePlayer (the server only calls it for an accepted invite); the rest is AI companion fill, labeled as such.
+	if err := restored.InviteOnlinePlayer("千夜", 1, 20); err != nil {
+		t.Fatalf("InviteOnlinePlayer: %v", err)
 	}
 	added := restored.CrossRealmAutoFill(99)
 	if added != 8 || len(restored.Party.Members) != 9 {
 		t.Fatalf("CrossRealmAutoFill added=%d totalMembers=%d, want 8 and 9", added, len(restored.Party.Members))
+	}
+	for _, m := range restored.Party.Members {
+		if m.Human != (m.Name == "千夜") {
+			t.Fatalf("only the invited real character may be Human: %+v", m)
+		}
+		if !m.Human && m.Realm != progression.AICompanionRealm {
+			t.Fatalf("AI fill member %q must be labeled %q, got realm %q", m.Name, progression.AICompanionRealm, m.Realm)
+		}
 	}
 }

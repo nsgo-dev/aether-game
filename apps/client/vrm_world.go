@@ -181,6 +181,53 @@ func (d *vrmWardrobeCPUData) offhandParts(kind string) ([]toonchar.KilnWeaponPar
 	return nil, weaponAnchor{}
 }
 
+// drawKilnDungeonBoss draws a dungeon boss with its Kiln-sculpted model (about 3.5 m tall, scaled to the VRM boss's ~6 m) plus the wing's rune rings.
+func (r *toonRenderer) drawKilnDungeonBoss(kb *kilnBossGPU, snap protocol.Snapshot, elapsedSec float32, bossFlash bool) {
+	bob := float32(math.Sin(float64(elapsedSec*1.8))) * 0.22
+	mat := kb.mat
+	if (bossFlash || snap.Boss.Flags&protocol.BossFlagShielded != 0) && r.matBossCast != nil {
+		mat = r.matBossCast
+	}
+	const scale = 1.7
+	r.addSoftShadow(snap.Boss.X, snap.Boss.Y, snap.Boss.Z, 2.4)
+	r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+		Mesh:      kb.mesh,
+		Material:  mat,
+		Transform: trsYMat4(snap.Boss.X, snap.Boss.Y+0.25+bob, snap.Boss.Z, snap.Boss.Yaw, scale, scale, scale),
+		Blend:     toonchar.EnvOpaque,
+	})
+	ringMat, outerRingMat := r.matCrystal, r.matPortalFrost
+	if snap.EncounterIndex%3 == 2 {
+		ringMat, outerRingMat = r.matGoldFX, r.matArcaneFX
+	}
+	r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+		Mesh:      r.thinRingMesh,
+		Material:  ringMat,
+		Transform: groundRingMat4(snap.Boss.X, 0.09, snap.Boss.Z, 3.2, -elapsedSec*0.5),
+		Blend:     toonchar.EnvAdditive,
+	})
+	if outerRingMat != nil {
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+			Mesh:      r.thinRingMesh,
+			Material:  outerRingMat,
+			Transform: groundRingMat4(snap.Boss.X, 0.10, snap.Boss.Z, 4.1, elapsedSec*0.35),
+			Blend:     toonchar.EnvAdditive,
+		})
+	}
+}
+
+// bossOffhandKind returns the offhand model key (an embedded assets/models/wardrobe/offhand_<kind>.glb) a dungeon wing's boss holds: the Glacial Monarch's radiant badge shield, the Astral Arbiter's codex and the Tide Siren's grimoire.
+func bossOffhandKind(wing int) string {
+	switch wing % 3 {
+	case 1:
+		return "badge"
+	case 2:
+		return "codex"
+	default:
+		return "grimoire"
+	}
+}
+
 func computeWeaponAnchor(parts []toonchar.KilnWeaponPart, wristPos math3d.Vec3) weaponAnchor {
 	var tip math3d.Vec3
 	var maxDistSq float32 = -1
@@ -1373,7 +1420,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 }
 
 func vrmWeaponForClass(classIdx uint8, presetIdx int) string {
-	// Map 8 mockup classes when chosen, otherwise 3 core protocol classes.
+	// The character-creation preset (one per protocol class) when set, otherwise the protocol class.
 	if presetIdx >= 0 && presetIdx < len(aeloriaClasses) {
 		return aeloriaClasses[presetIdx].weapon
 	}
@@ -1430,6 +1477,13 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, encou
 // drawAeloriaSunkenTempleArena renders the dynamic themed Giant VRM Boss and
 // her rotating rune ring on top of the active dungeon wing's .scene.yaml arena.
 func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protocol.Snapshot, elapsedSec float32, dt time.Duration, bossFlash bool) {
+	if snap.Boss.HP > 0 {
+		// Bosses with a Kiln-sculpted model draw it; the humanoid wing 0 boss and any model that failed to load use the VRM character below.
+		if kb := r.kilnBoss(dungeonKilnBoss(snap.EncounterIndex)); kb != nil {
+			r.drawKilnDungeonBoss(kb, snap, elapsedSec, bossFlash)
+			return
+		}
+	}
 	if snap.Boss.HP > 0 && r.vrmRig != nil {
 		if animSt, err := r.getPeerAnim(dev, netplay.PeerID(999999)); err == nil {
 			bob := float32(math.Sin(float64(elapsedSec*1.8))) * 0.22
@@ -1449,7 +1503,7 @@ func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protoc
 					hairHex:     0xd6eeff, eyeHex: 0x56d8ff,
 					topHex: 0xdff4ff, skirtHex: 0x2a69a8, shoeHex: 0x1e4c7a,
 					trimHex: 0xa6ecff, cloakHex: 0x3b86cc, gemHex: 0xbef5ff,
-					weaponKind: "frost", offhandKind: "shield_badge",
+					weaponKind: "frost", offhandKind: bossOffhandKind(1),
 					headStyle: "wings", cloakStyle: "backwings",
 					showHelm: true, showShoulders: true, showCloak: true, showChest: true,
 					showWrists: true, showHands: true, showWaist: true, showFeet: true,
@@ -1463,7 +1517,7 @@ func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protoc
 					hairHex:     0x9e7ef5, eyeHex: 0xffd966,
 					topHex: 0x4b2a88, skirtHex: 0x26154d, shoeHex: 0x1d103c,
 					trimHex: 0xf7cf65, cloakHex: 0x5d35a3, gemHex: 0xffe280,
-					weaponKind: "astral", offhandKind: "book",
+					weaponKind: "astral", offhandKind: bossOffhandKind(2),
 					headStyle: "headband", cloakStyle: "halo",
 					showHelm: true, showShoulders: true, showCloak: true, showChest: true,
 					showWrists: true, showHands: true, showWaist: true, showFeet: true,
@@ -1477,7 +1531,7 @@ func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protoc
 					hairHex:     0x2c8c84, eyeHex: 0x7de6f5,
 					topHex: 0x1a567a, skirtHex: 0x163f5e, shoeHex: 0x12324d,
 					trimHex: 0x7de6f5, cloakHex: 0x1f6b99, gemHex: 0x7ef2ff,
-					weaponKind: "staff", offhandKind: "orb",
+					weaponKind: "staff", offhandKind: bossOffhandKind(0),
 					headStyle: "wings", cloakStyle: "backwings",
 					showHelm: true, showShoulders: true, showCloak: true, showChest: true,
 					showWrists: true, showHands: true, showWaist: true, showFeet: true,

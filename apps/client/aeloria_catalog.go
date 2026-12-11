@@ -1,35 +1,14 @@
 package main
 
-import (
-	"github.com/nsgo-dev/nsgo/core"
-)
-
-type aeloriaRace struct {
-	name    string
-	initial string
-	color   uint32
-	desc    string
-}
-
-type aeloriaFaction struct {
-	id    string
-	name  string
-	bg    core.Color
-	races []aeloriaRace
-}
-
+// aeloriaClass is the character-creation presentation of one playable class. The class name, role and skill names come from data/classes.yaml through the data bundle.
 type aeloriaClass struct {
-	name      string
 	weapon    string
 	elem      string
 	elemHex   uint32
 	accentHex uint32
-	protoCls  uint8 // maps to authoritative protocol class 0=Vanguard, 1=Cleric, 2=Arcanist
-	roles     []string
 	diff      int
 	iconKind  string
 	desc      string
-	skills    []string
 }
 
 type aeloriaSwatch struct {
@@ -51,77 +30,19 @@ type aeloriaRegion struct {
 	hasQ    bool
 }
 
-var aeloriaFactions = []aeloriaFaction{
-	{
-		id:   "dawn",
-		name: "晨曦联盟",
-		bg:   core.RGBA(0xf2c14e, 0.22),
-		races: []aeloriaRace{
-			{name: "天穹人", initial: "穹", color: 0xf6d98b, desc: "浮岛王都的骑士后裔 · 天赋「乘风」：滑翔体力消耗 -20%"},
-			{name: "月泉精灵", initial: "月", color: 0x9cc8f5, desc: "银叶林的长寿者 · 天赋「月影」：脱战后进入隐匿"},
-			{name: "岩心矮人", initial: "岩", color: 0xe3b98a, desc: "琥珀高地的工匠 · 天赋「岩躯」：物理伤害 -2%"},
-		},
-	},
-	{
-		id:   "dusk",
-		name: "暮影同盟",
-		bg:   core.RGBA(0xb48cf2, 0.24),
-		races: []aeloriaRace{
-			{name: "灵狐族", initial: "狐", color: 0x9ee3b0, desc: "狐耳的幻术一族 · 天赋「狐火迷踪」：短距离闪避"},
-			{name: "龙裔", initial: "龙", color: 0xf2a38a, desc: "身负古龙血脉 · 天赋「龙息」：前方锥形火焰伤害"},
-			{name: "霜角兽人", initial: "霜", color: 0xb9d4f0, desc: "北境冰原战士 · 天赋「战吼」：10 秒攻击力 +8%"},
-		},
-	},
-}
-
+// aeloriaClasses lists exactly the playable classes of data/classes.yaml, indexed by protocol class (0=Vanguard, 1=Cleric, 2=Arcanist). The weapons match vrmWeaponForClass so every player sees the same weapon on a hero. TestCreateClassesMatchClassTable keeps the two in step.
 var aeloriaClasses = []aeloriaClass{
 	{
-		name: "战士", weapon: "sword", elem: "岩", elemHex: 0xe8c06a, accentHex: 0x9a6a3c, protoCls: 0,
-		roles: []string{"坦克", "输出"}, diff: 2, iconKind: "sword",
-		desc:   "身披重甲冲锋在前的战场支柱。以怒气驱动技能，岩元素「结晶」反应可为队友提供护盾。",
-		skills: []string{"冲锋", "盾墙", "岩崩斩", "怒气"},
+		weapon: "hammer", elem: "冰", elemHex: 0x9be6f2, accentHex: 0x38bdf8, diff: 1, iconKind: "shield",
+		desc: "顶在最前方的坦克。圣盾猛击与嘲讽怒吼牢牢吸住首领仇恨，圣佑护盾减伤自保，元素爆发为全队展开减伤壁垒。",
 	},
 	{
-		name: "圣骑士", weapon: "hammer", elem: "雷", elemHex: 0xc3a2f7, accentHex: 0x3b4a8a, protoCls: 0,
-		roles: []string{"坦克", "治疗", "输出"}, diff: 2, iconKind: "shield",
-		desc:   "以誓约之力守护同伴的骑士，可在坦克、治疗与输出三种专精之间切换，元素爆发「雷霆审判」打击范围内所有敌人。",
-		skills: []string{"圣光审判", "守护誓约", "雷霆之锤", "圣能"},
+		weapon: "staff", elem: "风", elemHex: 0x7fe3c6, accentHex: 0x4ade80, diff: 2, iconKind: "sun",
+		desc: "维系队伍的治疗者。用 F1–F3 选中队友施放圣疗与净化，全队庇护与冰辉圣泉照顾整个队伍，元素爆发巨额群疗并驱散诅咒。",
 	},
 	{
-		name: "游侠", weapon: "bow", elem: "风", elemHex: 0x7fe3c6, accentHex: 0x4f8a72, protoCls: 2,
-		roles: []string{"输出"}, diff: 1, iconKind: "bow",
-		desc:   "精于远程射击与驯养野兽的猎手，可召唤风灵伙伴协同作战，适合新手上手。",
-		skills: []string{"疾风箭", "驯兽", "风之印记", "集中值"},
-	},
-	{
-		name: "法师", weapon: "staff", elem: "火", elemHex: 0xff9b70, accentHex: 0xa8564a, protoCls: 2,
-		roles: []string{"输出"}, diff: 2, iconKind: "star",
-		desc:   "操纵元素的奥术学者，擅长衔接「蒸发」「融化」等元素反应，在短时间内打出爆发伤害。",
-		skills: []string{"炎爆术", "寒冰屏障", "闪现", "法力"},
-	},
-	{
-		name: "祭司", weapon: "staff", elem: "水", elemHex: 0x6fc3f5, accentHex: 0x4a7fb4, protoCls: 1,
-		roles: []string{"治疗", "输出"}, diff: 2, iconKind: "sun",
-		desc:   "聆听潮汐之声的神职者，以水元素治愈伤痛，或化作暗潮侵蚀敌人。",
-		skills: []string{"潮汐愈合", "净化", "暗潮", "法力"},
-	},
-	{
-		name: "潜行者", weapon: "dagger", elem: "冰", elemHex: 0x9be6f2, accentHex: 0x46566e, protoCls: 2,
-		roles: []string{"输出"}, diff: 3, iconKind: "dagger",
-		desc:   "隐于阴影的刺客，连击点与毒药构成复杂而致命的输出循环，冰元素可冻结目标。",
-		skills: []string{"潜行", "背刺", "霜刃", "连击点"},
-	},
-	{
-		name: "德鲁伊", weapon: "staff", elem: "草", elemHex: 0x9bda78, accentHex: 0x5d7f48, protoCls: 1,
-		roles: []string{"坦克", "治疗", "输出"}, diff: 3, iconKind: "leaf",
-		desc:   "自然的守护者，可变身熊、猫或树人，四种专精覆盖所有定位。",
-		skills: []string{"熊形态", "生命绽放", "星辰坠落", "变形"},
-	},
-	{
-		name: "织风者", weapon: "staff", elem: "风", elemHex: 0x86ead6, accentHex: 0x4a9688, protoCls: 1,
-		roles: []string{"治疗", "输出"}, diff: 3, iconKind: "wind",
-		desc:   "3.2 版本新职业。以风为弦的乐师，琴音可治愈队友，也能化作风刃切割敌人。",
-		skills: []string{"风之协奏", "回旋风刃", "天籁", "旋律"},
+		weapon: "staff", elem: "雷", elemHex: 0xc3a2f7, accentHex: 0xf472b6, diff: 2, iconKind: "star",
+		desc: "远程元素输出。以雷弹、炽炎灼烧与寒霜反制衔接融化、超载等元素反应，寒霜反制可打断首领读条，元素爆发召唤天星陨落。",
 	},
 }
 

@@ -4,8 +4,10 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
@@ -27,6 +29,8 @@ func TestProfessionsGatheringCraftingTrainingAndFoodUseSim(t *testing.T) {
 
 	// 1. Gather Dawnport nodes 0..3 (Ore, Herb, Fish, Arcane Gear).
 	for node := uint8(0); node < 4; node++ {
+		gn := world.GatherNodes[node]
+		w.TeleportPlayerForTest(peer, gn.X, gn.Z)
 		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + node})
 	}
 	up = w.DrainProfileUpdates()[peer]
@@ -34,11 +38,14 @@ func TestProfessionsGatheringCraftingTrainingAndFoodUseSim(t *testing.T) {
 		t.Fatalf("expected 4 gathered nodes with mask 0x0F, got %+v", up.Professions)
 	}
 
-	// 2. Refresh gather nodes clears GatheredMask.
+	// 2. Refresh gather nodes clears GatheredMask (once per UTC day).
+	if up.Professions.GatherResetUsed {
+		t.Fatal("expected today's node refresh to be available before first use")
+	}
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActResetGather})
 	up = w.DrainProfileUpdates()[peer]
-	if up.Professions.GatheredMask != 0 {
-		t.Fatalf("expected GatheredMask cleared, got 0x%x", up.Professions.GatheredMask)
+	if up.Professions.GatheredMask != 0 || !up.Professions.GatherResetUsed {
+		t.Fatalf("expected GatheredMask cleared and daily refresh spent, got 0x%x used=%v", up.Professions.GatheredMask, up.Professions.GatherResetUsed)
 	}
 
 	// 3. Craft across all 5 disciplines: Alchemy(0), Blacksmithing(4), Engineering(8), Cooking(12), Artificing(16).
@@ -94,6 +101,7 @@ func TestProfessionsSpecsAutoRespawnGadgetsAndRoyalBanquetSim(t *testing.T) {
 	_ = w.DrainProfileUpdates()
 
 	// 1. Harvest node 0 -> step 45s in Overworld -> verify automatic timed node respawn!
+	w.TeleportPlayerForTest(peer, world.GatherNodes[0].X, world.GatherNodes[0].Z)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
 	up := w.DrainProfileUpdates()[peer]
 	if up.Professions.GatheredMask&1 == 0 {
@@ -117,13 +125,16 @@ func TestProfessionsSpecsAutoRespawnGadgetsAndRoyalBanquetSim(t *testing.T) {
 
 	// 3. Train professions up so we can craft & test signature high-tier items:
 	//    flask-arcane (20), whetstone-star (22), arcane-bomb (24), rocket-boots (25), cooked-skewers (26), feast-royal (27).
-	for range 60 {
-		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
-		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 1})
-		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 2})
-		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 3})
-		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActResetGather})
-	}
+	// Node refreshes are limited to one per UTC day, so the materials and gold this used to farm with 60 gather+reset loops are granted directly.
+	w.GrantForTest(peer, 5000, map[string]int{
+		"iron-ore":          80,
+		"sunleaf-herb":      80,
+		"frost-fish":        80,
+		"arcane-gear":       80,
+		"wild-meat":         40,
+		"starlight-essence": 40,
+		"aether-shard":      40,
+	})
 	// Train Alchemy(1), Blacksmithing(2), Engineering(3), Cooking(4) to Lv.10+
 	for _, prof := range []uint8{data.ProfAlchemy, data.ProfBlacksmithing, data.ProfEngineering, data.ProfCooking} {
 		for range 14 {
@@ -202,5 +213,83 @@ func TestProfessionsSpecsAutoRespawnGadgetsAndRoyalBanquetSim(t *testing.T) {
 	bossHPAfter := w.Snapshot().Boss.HP
 	if bossHPAfter >= bossHPBefore {
 		t.Fatalf("expected Arcane Concussion Bomb to damage Boss: before=%d after=%d", bossHPBefore, bossHPAfter)
+	}
+}
+
+func TestGatherRequiresProximityAndDailyRefreshIsCapped(t *testing.T) {
+	w, err := sim.NewWorld(411, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(1)
+	if err := w.AddPlayer(peer, "星澜", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	_ = w.DrainProfileUpdates()
+
+	// A node 60m away cannot be harvested remotely: no items, gold or counters change.
+	far := world.GatherNodes[11]
+	w.TeleportPlayerForTest(peer, far.X+60, far.Z)
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
+	up := w.DrainProfileUpdates()[peer]
+	if up.Professions == nil || up.Professions.TotalGathered != 0 || up.Professions.GatheredMask != 0 {
+		t.Fatalf("remote gather must be refused, got %+v notice=%q", up.Professions, up.LastNotice)
+	}
+
+	// Standing next to the node works.
+	gn := world.GatherNodes[0]
+	w.TeleportPlayerForTest(peer, gn.X+1, gn.Z)
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
+	up = w.DrainProfileUpdates()[peer]
+	if up.Professions.TotalGathered != 1 || up.Professions.GatheredMask&1 == 0 {
+		t.Fatalf("adjacent gather should succeed, got %+v notice=%q", up.Professions, up.LastNotice)
+	}
+
+	// First refresh of the UTC day works, the second one is refused and the node stays harvested.
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActResetGather})
+	up = w.DrainProfileUpdates()[peer]
+	if up.Professions.GatheredMask != 0 || !up.Professions.GatherResetUsed {
+		t.Fatalf("first daily refresh should clear the mask, got %+v", up.Professions)
+	}
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActResetGather})
+	up = w.DrainProfileUpdates()[peer]
+	if up.Professions.TotalGathered != 2 || up.Professions.GatheredMask&1 == 0 {
+		t.Fatalf("second refresh on the same UTC day must be refused, got %+v notice=%q", up.Professions, up.LastNotice)
+	}
+}
+
+// TestGatheredNodeRespawnsAfterReseat drops and re-seats a player right after a harvest (a relog or a hub <-> instance transfer): the persisted harvested bit must still count down and clear instead of staying locked for the rest of the day.
+func TestGatheredNodeRespawnsAfterReseat(t *testing.T) {
+	w, err := sim.NewWorld(410, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStore(progression.NewMemoryStore())
+	w.SetStartInHub(true)
+
+	peer := netplay.PeerID(1)
+	if err := w.AddPlayer(peer, "星澜", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.TeleportPlayerForTest(peer, world.GatherNodes[0].X, world.GatherNodes[0].Z)
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
+	if up := w.DrainProfileUpdates()[peer]; up.Professions == nil || up.Professions.GatheredMask&1 == 0 {
+		t.Fatalf("expected node 0 harvested, got %+v", up.Professions)
+	}
+	w.RemovePlayer(peer)
+	if err := w.AddPlayer(peer, "星澜", 0); err != nil {
+		t.Fatalf("re-seat: %v", err)
+	}
+	if up := w.DrainProfileUpdates()[peer]; up.Professions == nil || up.Professions.GatheredMask&1 == 0 {
+		t.Fatalf("expected the harvested bit to survive the re-seat, got %+v", up.Professions)
+	}
+	for range 46*sim.DefaultTickRate + 2 {
+		w.Step()
+	}
+	up := w.DrainProfileUpdates()[peer]
+	if up.Professions == nil || up.Professions.GatheredMask&1 != 0 {
+		t.Fatalf("expected node 0 to respawn after the re-seat, got %+v", up.Professions)
 	}
 }

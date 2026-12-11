@@ -45,6 +45,11 @@ func NewBank(cx *core.Scope) *Bank {
 			}
 		})
 	}
+	// The sectioned BGM tracks take a few hundred milliseconds each to synthesize; render them off the caller's goroutine so the first SetZoneBGM rarely has to wait.
+	go func() {
+		HubBGMBytes()
+		DungeonBGMBytes()
+	}()
 	return b
 }
 

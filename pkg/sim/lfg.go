@@ -12,6 +12,10 @@ const (
 	lfgSearchSecondsFull = 3
 	lfgSearchSecondsFast = 2
 	lfgReadyCheckSeconds = 25
+	// lfgHumanWaitSeconds is how long the finder waits for real players from other rooms before AI companions fill the open slots.
+	lfgHumanWaitSeconds = 15
+	// lfgGatherSeconds is how long a ready group waits for matched real players to arrive in the leader's room.
+	lfgGatherSeconds = 30
 )
 
 type lfgQueueState struct {
@@ -41,6 +45,10 @@ type lfgQueueState struct {
 func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	if p.profile == nil || p.isBot {
 		return
+	}
+	if arg == protocol.QueueActCancel || ((arg == protocol.QueueActDecline || arg == protocol.QueueActAccept) && p.queue.state == protocol.QueueStateReady) {
+		// Cancelling or answering the ready check takes the character out of the cross-room finder; an accepted group is complete.
+		defer w.social().LFGLeave(p.name)
 	}
 	switch arg {
 	case protocol.QueueActCancel:
@@ -77,12 +85,15 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 		q := p.queue
 		diff := q.diff % data.DifficultyCount
 		p.queue = lfgQueueState{}
-		w.difficulty = diff
-		w.keystoneLevel = 0
-		if diff == data.DiffMythicPlus {
-			w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+		wing := q.wing % data.FivePlayerWingCount
+		if q.isRaid {
+			wing = data.RaidWingStart + (q.wing % data.RaidBossCount)
 		}
-		w.affixMask = data.ActiveAffixesForRun(diff, w.keystoneLevel)
+		if block := w.runEntryBlock(p, wing, diff); block != "" {
+			w.markProfileDirty(p.peerID, block+"，已退出匹配队列")
+			return
+		}
+		w.difficulty = diff
 		if q.isRaid {
 			p.profile.ApplyMatchedRaidSquad(q.wing, diff, q.random, q.matched)
 			w.forceFiveMan = false
@@ -111,6 +122,17 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 
 	diff = diff % data.DifficultyCount
 	isRandom := (!isRaid && target == protocol.QueueWingRandom) || (isRaid && target == protocol.QueueRaidRandom)
+	if !isRaid && diff == data.DiffMythicPlus {
+		// Mythic+ runs the queuer's own keystone: refuse up front instead of failing at the ready check.
+		checkWing := target
+		if _, kw, ok := p.profile.Keystone(); ok && isRandom {
+			checkWing = kw
+		}
+		if block := w.runEntryBlock(p, checkWing%data.FivePlayerWingCount, diff); block != "" {
+			w.markProfileDirty(p.peerID, block)
+			return
+		}
+	}
 	ctaMask := progression.CallToArmsMask()
 	assigned := progression.AssignQueueRole(p.classIdx, roleMask, ctaMask)
 	ctaEligible := isRandom && (ctaMask&(1<<assigned) != 0)
@@ -171,9 +193,10 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	if isRandom {
 		selectedWing = 0
 	}
+	// The [跨服] tag means real players from other rooms are in the group; AI companion fill never counts.
 	hasCrossRealm := false
 	for _, m := range matched {
-		if m.Realm != "" && m.Realm != progression.LocalRealmName {
+		if m.Human {
 			hasCrossRealm = true
 			break
 		}
@@ -200,6 +223,17 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	}
 	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(isRaid, assigned, matched[:baseMembers])
 	p.queue = q
+
+	// Cross-room finder: join an open group led by a real player elsewhere on the server, or open one others can join. AI companions only fill the slots no real player took.
+	hub := w.social()
+	if leader, err := hub.LFGEnqueue(w, p.name, p.classIdx, assigned, uint16(max(1, p.profile.Level)), isRaid, isRandom, diff, selectedWing); err == nil && leader != "" {
+		p.queue = lfgQueueState{}
+		w.markProfileDirty(p.peerID, fmt.Sprintf("已加入真人玩家 %s 的队伍，由队长确认进入副本", leader))
+		return
+	}
+	if hub.OtherWorldsOnline(w) || (w.shard.role == RoleHub && w.HumanCount() > 1) {
+		p.queue.targetTicks = max(p.queue.targetTicks, lfgHumanWaitSeconds*max(1, w.tickRate))
+	}
 
 	modeLabel := "Dungeon"
 	if isRaid {
@@ -287,6 +321,14 @@ func (w *World) stepDungeonQueue() {
 			p.queue.tanksFound, p.queue.healersFound, p.queue.dpsFound = countQueueRoles(p.queue.isRaid, p.queue.assignedRole, p.queue.matched[:visible])
 
 			if p.queue.searchTicks >= p.queue.targetTicks {
+				// Matched real players from other rooms get lfgGatherSeconds to arrive; no-shows are replaced by AI companions.
+				if w.lfgHumansMissing(p) && p.queue.searchTicks < p.queue.targetTicks+lfgGatherSeconds*rate {
+					if p.queue.searchTicks%rate == 0 {
+						w.markProfileDirty(p.peerID, "等待真人队友进入房间…")
+					}
+					continue
+				}
+				w.dropAbsentLFGHumans(p)
 				w.promoteQueueToReady(p)
 				continue
 			}
@@ -299,6 +341,7 @@ func (w *World) stepDungeonQueue() {
 				p.queue.readyTicks--
 			}
 			if p.queue.readyTicks <= 0 {
+				w.social().LFGLeave(p.name)
 				p.queue = lfgQueueState{}
 				w.markProfileDirty(p.peerID, "Ready check timed out; left dungeon queue")
 				continue
@@ -316,6 +359,9 @@ func (w *World) promoteQueueToReady(p *playerState) {
 	if q.random {
 		if q.isRaid {
 			q.wing = p.profile.RollRandomRaidBoss(q.diff, entropy)
+		} else if _, kw, ok := p.profile.Keystone(); ok && q.diff == data.DiffMythicPlus {
+			// A random Mythic+ match runs the queuer's own keystone, so it lands in the keystone's dungeon.
+			q.wing = kw
 		} else {
 			q.wing = p.profile.RollRandomWing(entropy)
 		}
@@ -329,7 +375,10 @@ func (w *World) promoteQueueToReady(p *playerState) {
 	}
 	w.markProfileDirty(p.peerID, readyMsg)
 
-	// Pair any co-queued human in the same room into the same rolled wing & ready check.
+	// Pair any co-queued human in the same room into the same rolled wing & ready check. A hub shard enters dungeons per party, so pairing every searching stranger there would only pop unrelated ready checks; hub players group through the cross-room finder instead (SocialHub.LFGEnqueue).
+	if w.shard.role == RoleHub {
+		return
+	}
 	for _, id := range w.sortedPeerIDs() {
 		if id == p.peerID {
 			continue
@@ -352,7 +401,13 @@ func (w *World) promoteQueueToReady(p *playerState) {
 }
 
 func (w *World) enterDungeonWithMatch(wing uint8, isRandom bool, ctaEligible bool) {
-	w.enterDungeon(wing)
+	// A hub shard hands the match flags to the new instance through its request instead of keeping them on the shard.
+	w.shard.matchRandom, w.shard.matchCTA = isRandom, ctaEligible
+	entered := w.enterDungeon(wing)
+	w.shard.matchRandom, w.shard.matchCTA = false, false
+	if !entered || w.shard.role == RoleHub {
+		return
+	}
 	w.activeRandomRun = isRandom
 	w.activeRandomCTA = ctaEligible
 }

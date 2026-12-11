@@ -3,19 +3,20 @@ package sim
 import (
 	"math"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
-// skillElement returns the Genshin-style elemental affinity of one ability ID.
-func skillElement(abilityID string) uint8 {
-	switch abilityID {
-	case "solar-burn", "celestial-bastion", "celestial-cataclysm":
+// skillElement returns the Genshin-style elemental affinity a skill's hits apply, from its classes.yaml element.
+func skillElement(sk data.SkillSlotDef) uint8 {
+	switch sk.Element {
+	case "pyro":
 		return protocol.ElementPyro
-	case "frost-interrupt", "shield-slam", "radiant-bloom":
+	case "cryo":
 		return protocol.ElementCryo
-	case "arcane-bolt", "starfall-burst", "storm-nova", "disrupt-bash":
+	case "electro":
 		return protocol.ElementElectro
-	case "radiant-bolt", "gale-shatter", "astral-benediction":
+	case "anemo":
 		return protocol.ElementAnemo
 	default:
 		return protocol.ElementNone

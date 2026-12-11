@@ -3,8 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -50,6 +49,30 @@ type keybindSlotDef struct {
 	compactKey string
 }
 
+// fixedKeybindDef is a binding the rebind panel never moves: movement, targeting, jump/dash, chat and cancel. Its keys are reserved, so a rebind can never steal them.
+type fixedKeybindDef struct {
+	action string
+	label  string
+	keys   []string
+	codes  []string
+}
+
+var fixedKeybinds = []fixedKeybindDef{
+	{action: "left", label: "左移", keys: []string{"a", "left"}, codes: []string{"KeyA"}},
+	{action: "right", label: "右移", keys: []string{"d", "right"}, codes: []string{"KeyD"}},
+	{action: "forward", label: "前进", keys: []string{"w", "up"}, codes: []string{"KeyW"}},
+	{action: "backward", label: "后退", keys: []string{"s", "down"}, codes: []string{"KeyS"}},
+	{action: "target", label: "切换目标", keys: []string{"tab"}},
+	{action: "ally1", label: "选择队友 1", keys: []string{"f1"}},
+	{action: "ally2", label: "选择队友 2", keys: []string{"f2"}},
+	{action: "ally3", label: "选择队友 3", keys: []string{"f3"}},
+	{action: "jump", label: "跳跃 / 滑翔", keys: []string{"space"}},
+	{action: "dash", label: "冲刺闪避", keys: []string{"shift"}},
+	{action: "chat", label: "聊天", keys: []string{"enter"}},
+	{action: "cancel", label: "取消 / 菜单", keys: []string{"escape"}},
+}
+
+// rebindableKeybinds lists every keyboard action the player can rebind. Each default key (and each compact-preset key) is used by exactly one action across this table and fixedKeybinds; TestDefaultKeybindsHaveNoConflicts enforces it.
 var rebindableKeybinds = []keybindSlotDef{
 	{action: "skill1", label: "技能槽 1（普攻连招）", category: "动作条", defaultKey: "1", compactKey: "1"},
 	{action: "skill2", label: "技能槽 2（核心战技）", category: "动作条", defaultKey: "2", compactKey: "2"},
@@ -59,12 +82,32 @@ var rebindableKeybinds = []keybindSlotDef{
 	{action: "skill6", label: "技能槽 6（元素爆发）", category: "动作条", defaultKey: "6", compactKey: "r"},
 	{action: "use_hp", label: "生命药水", category: "动作条", defaultKey: "q", compactKey: "5"},
 	{action: "use_mp", label: "法力药水", category: "动作条", defaultKey: "7", compactKey: "6"},
+	{action: "restart", label: "重新挑战副本", category: "行动", defaultKey: "r", compactKey: "7"},
 	{action: "mount", label: "召唤 / 收起坐骑", category: "行动", defaultKey: "z", compactKey: "z"},
 	{action: "interact", label: "互动 / 对话 / 采集", category: "行动", defaultKey: "e", compactKey: "e"},
+	{action: "pickup_loot", label: "拾取战利品", category: "行动", defaultKey: "f", compactKey: "f"},
+	{action: "toggle_fly", label: "飞行 / 降落切换", category: "行动", defaultKey: "g", compactKey: "g"},
+	{action: "descend", label: "飞行下降（按住）", category: "行动", defaultKey: "x", compactKey: "x"},
+	{action: "toggle_autorun", label: "自动奔跑", category: "行动", defaultKey: "`", compactKey: "`"},
+	{action: "toggle_walk", label: "步行 / 奔跑切换", category: "行动", defaultKey: "/", compactKey: "/"},
+	{action: "open_teleport", label: "传送锚点", category: "行动", defaultKey: "t", compactKey: "t"},
+	{action: "auto_equip", label: "一键换上更好装备", category: "行动", defaultKey: "8", compactKey: "8"},
+	{action: "craft", label: "快速锻造", category: "行动", defaultKey: "9", compactKey: "9"},
+	{action: "toggle_zone", label: "主城 / 副本切换", category: "行动", defaultKey: "h", compactKey: "h"},
+	{action: "next_wing", label: "切换副本区域", category: "行动", defaultKey: "j", compactKey: "j"},
 	{action: "character", label: "角色面板", category: "界面", defaultKey: "c", compactKey: "c"},
 	{action: "bag", label: "背包与强化", category: "界面", defaultKey: "b", compactKey: "b"},
+	{action: "skills", label: "技能书", category: "界面", defaultKey: "v", compactKey: "v"},
+	{action: "talents", label: "天赋", category: "界面", defaultKey: "n", compactKey: "n"},
 	{action: "quest_log", label: "任务日志", category: "界面", defaultKey: "l", compactKey: "l"},
 	{action: "minimap", label: "世界大地图", category: "界面", defaultKey: "m", compactKey: "m"},
+	{action: "meter", label: "伤害统计", category: "界面", defaultKey: "p", compactKey: "p"},
+	{action: "social", label: "好友", category: "界面", defaultKey: "o", compactKey: "o"},
+	{action: "party", label: "队伍", category: "界面", defaultKey: "[", compactKey: "["},
+	{action: "guild", label: "公会", category: "界面", defaultKey: "]", compactKey: "]"},
+	{action: "auction", label: "拍卖行", category: "界面", defaultKey: "y", compactKey: "y"},
+	{action: "lfg", label: "队伍查找器", category: "界面", defaultKey: "i", compactKey: "i"},
+	{action: "shop", label: "商城", category: "界面", defaultKey: "u", compactKey: "u"},
 	{action: "professions", label: "专业工坊", category: "界面", defaultKey: "k", compactKey: "k"},
 	{action: "pets", label: "伙伴与召唤中心", category: "界面", defaultKey: "f4", compactKey: "f4"},
 	{action: "achievements", label: "成就与称号殿堂", category: "界面", defaultKey: "f5", compactKey: "f5"},
@@ -72,6 +115,45 @@ var rebindableKeybinds = []keybindSlotDef{
 	{action: "addons", label: "UI 插件与快捷键", category: "界面", defaultKey: "f7", compactKey: "f7"},
 	{action: "ops", label: "运营与安全中心", category: "界面", defaultKey: "f8", compactKey: "f8"},
 	{action: "realm", label: "荣耀殿堂（PvP/声望/庄园/排行/图鉴）", category: "界面", defaultKey: "f9", compactKey: "f9"},
+}
+
+// reservedKeys maps each key held by fixedKeybinds, which no rebindable action may take, to the label of its action.
+func reservedKeys() map[string]string {
+	m := make(map[string]string, 16)
+	for _, fk := range fixedKeybinds {
+		for _, k := range fk.keys {
+			m[k] = fk.label
+		}
+	}
+	return m
+}
+
+// normalizeKeybinds resolves duplicate or reserved keys in m (for example a config saved by an older build whose defaults collided) in table order: a conflicting action falls back to its default key, then its compact key, and is left unbound when both are taken.
+func normalizeKeybinds(m map[string]string) {
+	used := reservedKeys()
+	for _, kb := range rebindableKeybinds {
+		k, ok := m[kb.action]
+		if !ok {
+			k = kb.defaultKey
+		}
+		if k == "" {
+			m[kb.action] = ""
+			continue
+		}
+		if _, taken := used[k]; taken {
+			k = ""
+			for _, alt := range []string{kb.defaultKey, kb.compactKey} {
+				if _, taken := used[alt]; !taken && alt != "" {
+					k = alt
+					break
+				}
+			}
+		}
+		m[kb.action] = k
+		if k != "" {
+			used[k] = kb.action
+		}
+	}
 }
 
 type gearLoadoutPreset struct {
@@ -130,14 +212,6 @@ func defaultUIKeybinds() map[string]string {
 	return m
 }
 
-func uiConfigPath() string {
-	dir, err := os.UserConfigDir()
-	if err != nil || dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, "aether-game", "ui_config.json")
-}
-
 func (a *clientApp) initUISystems() {
 	a.uiAddons = defaultUIAddons()
 	a.uiKeybinds = defaultUIKeybinds()
@@ -146,30 +220,29 @@ func (a *clientApp) initUISystems() {
 		{Name: "配装方案 2"},
 	}
 	if !a.opts.ephemeralSave {
-		if path := uiConfigPath(); path != "" {
-			if raw, err := os.ReadFile(path); err == nil {
-				var cfg persistedUIConfig
-				if json.Unmarshal(raw, &cfg) == nil {
-					for k, v := range cfg.Addons {
-						a.uiAddons[k] = v
+		if raw, ok := a.loadUIConfigRaw(); ok {
+			var cfg persistedUIConfig
+			if json.Unmarshal(raw, &cfg) == nil {
+				for k, v := range cfg.Addons {
+					a.uiAddons[k] = v
+				}
+				for k, v := range cfg.Keybinds {
+					if _, known := a.uiKeybinds[k]; known && v != "" {
+						a.uiKeybinds[k] = strings.ToLower(v)
 					}
-					for k, v := range cfg.Keybinds {
-						if v != "" {
-							a.uiKeybinds[k] = strings.ToLower(v)
-						}
-					}
-					if cfg.MinimapZoom >= 0.7 && cfg.MinimapZoom <= 1.6 {
-						a.minimapZoom.Set(cfg.MinimapZoom)
-					}
-					a.minimapRotate.Set(cfg.MinimapRotate)
-					if cfg.MinimapFilters != 0 {
-						a.minimapFilters.Set(cfg.MinimapFilters)
-					}
-					a.actionBarLocked.Set(cfg.ActionBarLocked)
-					for i := range 2 {
-						if cfg.GearPresets[i].Name != "" {
-							a.gearPresets[i] = cfg.GearPresets[i]
-						}
+				}
+				normalizeKeybinds(a.uiKeybinds)
+				if cfg.MinimapZoom >= 0.7 && cfg.MinimapZoom <= 1.6 {
+					a.minimapZoom.Set(cfg.MinimapZoom)
+				}
+				a.minimapRotate.Set(cfg.MinimapRotate)
+				if cfg.MinimapFilters != 0 {
+					a.minimapFilters.Set(cfg.MinimapFilters)
+				}
+				a.actionBarLocked.Set(cfg.ActionBarLocked)
+				for i := range 2 {
+					if cfg.GearPresets[i].Name != "" {
+						a.gearPresets[i] = cfg.GearPresets[i]
 					}
 				}
 			}
@@ -182,11 +255,6 @@ func (a *clientApp) saveUIConfig() {
 	if a.opts.ephemeralSave {
 		return
 	}
-	path := uiConfigPath()
-	if path == "" {
-		return
-	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	cfg := persistedUIConfig{
 		Addons:          a.uiAddons,
 		Keybinds:        a.uiKeybinds,
@@ -197,7 +265,7 @@ func (a *clientApp) saveUIConfig() {
 		GearPresets:     a.gearPresets,
 	}
 	if data, err := json.MarshalIndent(cfg, "", "  "); err == nil {
-		_ = os.WriteFile(path, data, 0o644)
+		a.storeUIConfigRaw(data)
 	}
 }
 
@@ -223,7 +291,7 @@ func (a *clientApp) keybindKey(action string) string {
 	if a.uiKeybindVer != nil {
 		_ = a.uiKeybindVer.Get()
 	}
-	if k := a.uiKeybinds[action]; k != "" {
+	if k, ok := a.uiKeybinds[action]; ok {
 		return k
 	}
 	for _, kb := range rebindableKeybinds {
@@ -231,7 +299,65 @@ func (a *clientApp) keybindKey(action string) string {
 			return kb.defaultKey
 		}
 	}
+	for _, fk := range fixedKeybinds {
+		if fk.action == action && len(fk.keys) > 0 {
+			return fk.keys[0]
+		}
+	}
 	return ""
+}
+
+// bindDefaultKeys binds every fixed and rebindable action to its default keys.
+func bindDefaultKeys(actions *input.Actions) {
+	for _, fk := range fixedKeybinds {
+		inputs := make([]input.Input, 0, len(fk.keys)+len(fk.codes))
+		for _, c := range fk.codes {
+			inputs = append(inputs, input.KeyCode(c))
+		}
+		for _, k := range fk.keys {
+			inputs = append(inputs, input.Key(k))
+		}
+		inputs = appendGamepadInputs(inputs, fk.action)
+		actions.Bind(fk.action, inputs...)
+	}
+	for _, kb := range rebindableKeybinds {
+		bindRebindableKey(actions, kb.action, kb.defaultKey)
+	}
+}
+
+// bindRebindableKey binds action to keyboard key k (none when k is empty) plus its fixed controller buttons.
+func bindRebindableKey(actions *input.Actions, action, k string) {
+	inputs := make([]input.Input, 0, 3)
+	switch {
+	case k == "":
+	case action == "mount" && k == "z":
+		inputs = append(inputs, input.KeyCode("KeyZ"), input.Key("z"))
+	default:
+		inputs = append(inputs, input.Key(k))
+	}
+	inputs = appendGamepadInputs(inputs, action)
+	actions.Unbind(action)
+	if len(inputs) > 0 {
+		actions.Bind(action, inputs...)
+	}
+}
+
+// keyIsBound reports whether k (a core.KeyEvent.Key name) triggers any game action, so the world view consumes it.
+func (a *clientApp) keyIsBound(k string) bool {
+	if k == "" || k == "enter" || k == "escape" {
+		return false
+	}
+	for _, fk := range fixedKeybinds {
+		if slices.Contains(fk.keys, k) {
+			return true
+		}
+	}
+	for _, kb := range rebindableKeybinds {
+		if a.keybindKey(kb.action) == k {
+			return true
+		}
+	}
+	return false
 }
 
 func formatKeyLabel(k string) string {
@@ -254,23 +380,24 @@ func (a *clientApp) applyAllKeybinds() {
 		return
 	}
 	for _, kb := range rebindableKeybinds {
-		k := a.uiKeybinds[kb.action]
-		if k == "" {
+		k, ok := a.uiKeybinds[kb.action]
+		if !ok {
 			k = kb.defaultKey
 		}
-		a.actions.Unbind(kb.action)
-		if kb.action == "mount" && k == "z" {
-			a.actions.Bind(kb.action, input.KeyCode("KeyZ"), input.Key("z"))
-		} else {
-			a.actions.Bind(kb.action, input.Key(k))
-		}
+		bindRebindableKey(a.actions, kb.action, k)
 	}
 }
 
-// rebindAction assigns newKey to action, swapping away any conflicting rebindable action.
+// rebindAction assigns newKey to action, swapping away any conflicting rebindable action. Keys reserved by fixedKeybinds (movement, Tab, F1-F3, Space, Shift, Enter, Escape) are refused.
 func (a *clientApp) rebindAction(action, newKey string) {
 	newKey = strings.TrimSpace(strings.ToLower(newKey))
-	if newKey == "" || newKey == "escape" || newKey == "enter" || newKey == "w" || newKey == "a" || newKey == "s" || newKey == "d" {
+	if newKey == "" {
+		return
+	}
+	if owner, reserved := reservedKeys()[newKey]; reserved {
+		if newKey != "escape" && newKey != "enter" {
+			a.appendLocalSystemChat(fmt.Sprintf("[%s] 已被固定操作（%s）占用，请换一个按键", formatKeyLabel(newKey), owner))
+		}
 		return
 	}
 	if a.uiKeybinds == nil {

@@ -75,8 +75,10 @@ func TestMailDeliversToOfflineRecipientAndRefundsUnknown(t *testing.T) {
 func TestCODAcrossRoomsPaysSellerAndRefusalReturnsItem(t *testing.T) {
 	store := progression.NewMemoryStore()
 	hub := NewLiveOpsHub()
-	w1 := newSharedWorld(t, 711, store, hub)
-	w2 := newSharedWorld(t, 712, store, hub)
+	// Rooms on one database share one save queue (as server.New and cmd/server arrange), so the seller's queued logout save is written before room 2's offline COD delivery loads it.
+	shared := progression.NewSaveQueue(store)
+	w1 := newSharedWorld(t, 711, shared, hub)
+	w2 := newSharedWorld(t, 712, shared, hub)
 	if err := w1.AddPlayer(1, "Seller", 0); err != nil {
 		t.Fatalf("AddPlayer seller: %v", err)
 	}
@@ -150,12 +152,20 @@ func TestBattlegroundDailyCapGrantsNoReputation(t *testing.T) {
 	if err := w.AddPlayer(1, "BGFarmer", 0); err != nil {
 		t.Fatalf("AddPlayer: %v", err)
 	}
-	p := w.players[1]
+	if err := w.AddPlayer(2, "BGFoe", 1); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	p, foe := w.players[1], w.players[2]
+	// Battleground results come from fights the simulation played out; win the daily rewarded number of them.
+	winBG := func() {
+		f := w.startPvPFight(progression.PvPBattleground, 0, [2][]*playerState{{p}, {foe}})
+		w.finishPvPFight(f, 0)
+	}
 	for range progression.MaxDailyBGRewards {
-		w.ApplyCommand(1, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActBattleground})
+		winBG()
 	}
 	rep0, rep2, honor := p.profile.Realm.FactionRep[0], p.profile.Realm.FactionRep[2], p.profile.Economy.Honor
-	w.ApplyCommand(1, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActBattleground})
+	winBG()
 	if p.profile.Realm.FactionRep[0] != rep0 || p.profile.Realm.FactionRep[2] != rep2 || p.profile.Economy.Honor != honor {
 		t.Fatalf("capped battleground still granted rewards: rep0 %d->%d rep2 %d->%d honor %d->%d", rep0, p.profile.Realm.FactionRep[0], rep2, p.profile.Realm.FactionRep[2], honor, p.profile.Economy.Honor)
 	}
@@ -213,7 +223,9 @@ func TestLootOwnerLockAllowsPartyAndReleasesAfterTimeout(t *testing.T) {
 	if len(w.lootDrops) != 1 {
 		t.Fatal("a non-party player must not loot the killer's drop during the owner lock")
 	}
-	killer.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: "Ally"}}}
+	// A real party lists each other as human members on both rosters.
+	killer.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: "Ally", Human: true}}}
+	ally.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: "Killer", Human: true}}}
 	rubies := ally.profile.Bag.Count("gem-ruby") + ally.profile.Bank.Count("gem-ruby")
 	w.ApplyCommand(ally.peerID, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
 	if len(w.lootDrops) != 0 || ally.profile.Bag.Count("gem-ruby")+ally.profile.Bank.Count("gem-ruby") != rubies+1 {

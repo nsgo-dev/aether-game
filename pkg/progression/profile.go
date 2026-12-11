@@ -191,6 +191,10 @@ func (s ProfileSnapshot) EquippedIDs() [protocol.EquipSlots]string {
 type Profile struct {
 	bundle *data.Bundle
 
+	// guildXPDelta and guildFundsDelta accumulate guild-wide XP and funds this character earned for its shared guild (check-in, donations, dungeon clears) until the server hands them to the guild registry (TakeGuildContribution).
+	guildXPDelta    uint32
+	guildFundsDelta uint32
+
 	Name              string
 	Class             uint8
 	Gender            uint8
@@ -263,6 +267,9 @@ type Profile struct {
 
 	equipCache      [protocol.EquipSlots]equipSlotCache
 	equipCacheValid bool
+
+	// lostGrants records system rewards that could not be delivered because Bag, Warehouse and the capped mail queue were all full; the server drains it with TakeLostGrants and reports each loss to the player and the ops alert ring.
+	lostGrants []string
 }
 
 type equipSlotCache struct {
@@ -454,8 +461,6 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	p.EnsureEventsInitialized()
 	p.EnsureRealmInitialized()
 	p.EvaluateAchievements()
-	p.Friends = defaultSeedFriends()
-	p.FriendRequests = defaultSeedFriendRequests()
 
 	return p, nil
 }
@@ -580,7 +585,7 @@ func (p *Profile) addBagStrict(itemID string, qty int, forceBound bool) error {
 	if _, ok := p.bundle.Items.Item(itemID); !ok {
 		return fmt.Errorf("progression: unknown item %q", itemID)
 	}
-	if p.Bag.Room(itemID) < qty {
+	if p.boundRoom(p.Bag, &p.BagBound, itemID, forceBound) < qty {
 		return fmt.Errorf("行囊已满，空间不足（需要容纳 %s ×%d）", itemID, qty)
 	}
 	added, err := p.addIntoContainer(p.Bag, &p.BagBound, itemID, qty, forceBound)
@@ -604,8 +609,8 @@ func (p *Profile) AddBagItemOrMail(itemID string, qty int, sender, subject strin
 	if _, ok := p.bundle.Items.Item(itemID); !ok {
 		return false
 	}
-	p.mailItems(itemID, qty, ItemBindKind(p.bundle, itemID) == BindOnPickup, sender, subject)
-	return true
+	// A full mail queue records the loss in lostGrants for the server to report; mailed is then false.
+	return p.mailItems(itemID, qty, ItemBindKind(p.bundle, itemID) == BindOnPickup, sender, subject) == nil
 }
 
 // grantItem delivers an earned reward into the Bag, overflowing into the Warehouse and finally the Mailbox, so rewards are never silently dropped. It reports whether any part was mailed.
@@ -622,15 +627,14 @@ func (p *Profile) grantItem(itemID string, qty int, sender, subject string) (mai
 	if rem <= 0 {
 		return false
 	}
-	p.mailItems(itemID, rem, bound, sender, subject)
-	return true
+	return p.mailItems(itemID, rem, bound, sender, subject) == nil
 }
 
 // maxMailItemCount is the largest item quantity one letter can carry (MailRecord.ItemCount is uint16).
 const maxMailItemCount = math.MaxUint16
 
-// mailItems sends qty of itemID to the Mailbox, split across as many letters as needed.
-func (p *Profile) mailItems(itemID string, qty int, bound bool, sender, subject string) {
+// mailItems sends qty of itemID to the Mailbox, split across as many letters as needed. When the mail queue is full (ErrMailQueueFull) the undeliverable remainder is recorded in lostGrants for the server to report, and the error is returned.
+func (p *Profile) mailItems(itemID string, qty int, bound bool, sender, subject string) error {
 	if sender == "" {
 		sender = "圣殿驿站"
 	}
@@ -639,7 +643,7 @@ func (p *Profile) mailItems(itemID string, qty int, bound bool, sender, subject 
 	}
 	for qty > 0 {
 		n := min(qty, maxMailItemCount)
-		p.PushMail(MailRecord{
+		if err := p.PushMail(MailRecord{
 			Sender:    sender,
 			Date:      time.Now().Format("01/02"),
 			Subject:   subject,
@@ -647,9 +651,20 @@ func (p *Profile) mailItems(itemID string, qty int, bound bool, sender, subject 
 			ItemID:    itemID,
 			ItemCount: uint16(n),
 			ItemBound: bound,
-		})
+		}); err != nil {
+			p.lostGrants = append(p.lostGrants, fmt.Sprintf("%s：%s ×%d", subject, itemID, qty))
+			return err
+		}
 		qty -= n
 	}
+	return nil
+}
+
+// TakeLostGrants returns and clears the system rewards that could not be delivered since the last call (see mailItems).
+func (p *Profile) TakeLostGrants() []string {
+	lost := p.lostGrants
+	p.lostGrants = nil
+	return lost
 }
 
 // BuyShopIndex purchases the merchant item at idx using Gold.

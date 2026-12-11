@@ -27,17 +27,18 @@ func TestRealmSystemPvPFactionsHomesteadLeaderboardCodexSim(t *testing.T) {
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdOpsAction, Arg: protocol.OpsActGMGold500})
 	_ = w.DrainProfileUpdates()
 
-	// 1. PvP: Arena + Battleground + Duel + Honor Quartermaster purchase
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActArenaMatchBase + 0})
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActBattleground})
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActDuelBase + 0})
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActHonorBuyBase + 0})
+	// 1. PvP: queueing for the arena joins the real server queue (no instant dice-roll result), and leaving clears it. Fights themselves are covered by pvp_test.go.
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActArenaQueue})
 	up := w.DrainProfileUpdates()[peer]
-	if up.Realm == nil {
-		t.Fatal("expected ProfileUpdate.Realm populated")
+	if up.Realm == nil || up.Social == nil {
+		t.Fatal("expected ProfileUpdate.Realm and Social populated")
 	}
-	if up.Realm.BGWins != 1 || up.Realm.DuelWins != 1 || up.Realm.HonorBoughtMask&1 == 0 {
-		t.Fatalf("unexpected PvP state: %+v", up.Realm)
+	if up.Social.PvPQueue != 1 || up.Realm.ArenaWins != 0 || up.Realm.ArenaLosses != 0 {
+		t.Fatalf("arena queue must wait for a real opponent: queue=%d realm=%+v", up.Social.PvPQueue, up.Realm)
+	}
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActPvPLeaveQueue})
+	if up = w.DrainProfileUpdates()[peer]; up.Social == nil || up.Social.PvPQueue != 0 {
+		t.Fatalf("leaving the queue must clear it, got %+v", up.Social)
 	}
 
 	// 2. Factions: Commission + Claim Friendly tier 0
@@ -72,7 +73,8 @@ func TestRealmSystemPvPFactionsHomesteadLeaderboardCodexSim(t *testing.T) {
 		t.Fatal("expected BuffHomesteadRested active in Snapshot after RealmActHomeRestBuff")
 	}
 
-	// 4. Leaderboard Weekly Claim + Bestiary Codex Study
+	// 4. Leaderboard Weekly Claim (paid by the real server rank) + Bestiary Codex Study
+	hub.Social().RefreshLeaderboardsNow()
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActLeaderboardClaim})
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActCodexStudyBase + 0})
 	up = w.DrainProfileUpdates()[peer]

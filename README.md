@@ -33,11 +33,15 @@ Controls:
 - `WASD` / Arrow keys: Move (moving interrupts active spell casts)
 - Left mouse click: Basic attack · Left mouse drag: Orbit & pitch camera · Mouse wheel: Zoom camera
 - `Space`: Jump / deploy Wind Glider mid-air (soar higher inside emerald Anemo Wind Currents) · `Shift`: Dodge-Dash with i-frames
-- `1`–`6` / `T` (or click 6-slot action bar): `1`/LMB 3-hit combo, `2`–`4` core skills, `5` Elemental AoE, `6`/`T` 100-energy Elemental Burst · `V`: Skill Book & Upgrades · `Q`/`7`: Health/Mana Potions · `Tab`: Cycle Boss / Adds · `F1`–`F3`: Select ally
+- `1`–`6` (or click 6-slot action bar): `1`/LMB 3-hit combo, `2`–`4` core skills, `5` Elemental AoE, `6` 100-energy Elemental Burst · `V`: Skill Book & Upgrades · `Q`/`7`: Health/Mana Potions · `Tab`: Cycle Boss / Adds · `F1`–`F3`: Select ally
 - Optional custom hero model: `cd apps/client && go tool nsgo dev -- -avatar /path/to/hero.glb`
-- `B`: Graphical Character / Equipment / 16-Slot Bag & Forge · `L`: Quest Log · `M`: Expand Radar Minimap
-- `E`: Interact with Hub NPCs (Forgemaster / Quest Keeper) · `G`: Auto-equip · `K`: Quick forge
+- `B`: Graphical Character / Equipment / 16-Slot Bag & Forge · `L`: Quest Log · `M`: Expand Radar Minimap · `K`: Professions · `[` / `]`: Party / Guild
+- `E`: Interact with Hub NPCs (Forgemaster / Quest Keeper) · `F`: Pick up loot · `G`: Fly toggle (hold `X` to descend) · `T`: Teleport waypoints · `8`: Auto-equip · `9`: Quick forge · `` ` ``: Auto-run
 - `Enter`: Party chat (supports `/roll` and `/roll <max>`) · `H`: Hub / Dungeon toggle · `J`: Cycle 3 dungeon wings · `R`: Restart encounter
+- Every default key drives exactly one action; all of them except movement, `Tab`, `F1`–`F3`, `Space`, `Shift`, `Enter` and `Esc` can be rebound in the UI Add-ons panel (`F7`).
+- Game controller (standard layout): left stick move, right stick camera, `X`/Square attack, `LB` `RB` `LT` `RT` skills 2–5, right-stick click skill 6, `A` jump, `B` dash, `Y` interact, D-pad potions / target / loot, `Start` menu, `Back` map.
+- Touch screens (iOS, Android, mobile web): floating move stick on the left, attack / jump / dash / interact / skill 2–6 / potion / target buttons on the right, one-finger drag on the world to orbit the camera. The controls appear on the first touch and hide again when a keyboard or controller is used.
+- Saves: native builds keep characters in SQLite under the OS config directory; the web build keeps them in the browser's local storage. If neither can be opened, the lobby shows a warning that progress only lives in memory.
 
 ### Play multiplayer against the dedicated server
 

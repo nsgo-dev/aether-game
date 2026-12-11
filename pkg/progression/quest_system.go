@@ -85,6 +85,7 @@ func (p *Profile) EnsureQuestCycles(now time.Time) (dailyReset, weeklyReset bool
 	} else if p.DailyCycle != day {
 		p.DailyCycle = day
 		p.DailyBonusClaimed = false
+		p.DailyRandomClaimed = false
 		p.Guild.CheckedInToday = p.GuildCheckInDate == day
 		if p.FriendGiftDate != day {
 			p.FriendGiftDate = day

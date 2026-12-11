@@ -22,11 +22,13 @@ func main() {
 	saveDir := flag.String("save-dir", "", "optional character save directory for local mode (defaults to OS user config dir)")
 	dbDSN := flag.String("db", "", "optional database DSN (SQLite file path, sqlite://..., or postgres://...; defaults to <save-dir>/aether.db)")
 	avatarGLB := flag.String("avatar", "", "optional path to a custom glTF/VRM .glb character model")
-	authToken := flag.String("auth-token", "", "optional signed session auth token for dedicated server login")
+	authToken := flag.String("auth-token", "", "optional signed join token for dedicated server login without the account screen (-quick)")
+	authURL := flag.String("auth-url", "", "account API base URL (default: the server address's host on port 8445)")
 	flag.Parse()
 
 	opts := appOptions{
 		wsURL:           *wsURL,
+		authURL:         *authURL,
 		authToken:       *authToken,
 		room:            *room,
 		name:            *name,
@@ -39,6 +41,7 @@ func main() {
 		saveDir:         *saveDir,
 		dbDSN:           *dbDSN,
 		avatarPath:      *avatarGLB,
+		touchControls:   true,
 	}
 
 	nsgo.Run(

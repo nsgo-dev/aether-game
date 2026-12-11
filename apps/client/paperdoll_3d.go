@@ -299,7 +299,8 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 	r.vrmPalette = vpal
 	r.vrmWardrobe = newVRMWardrobeGPUMeshes(cx, dev, charPipe, defaults, animeRampTex, av, 0, true, 1024, "pd.wardrobe")
 
-	if avatarPath != "" {
+	// A bad -avatar file falls back to the default paperdoll model (the 3D world renderer logs the reason).
+	if customAv, _ := loadOptionalAvatar(avatarPath); customAv != nil {
 		rigBundle, err := toonchar.NewAnimeRig()
 		if err != nil {
 			return fmt.Errorf("paperdoll custom avatar rig: %w", err)
@@ -310,10 +311,6 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		})
 		if err != nil {
 			return fmt.Errorf("paperdoll custom avatar skin palette: %w", err)
-		}
-		customAv, err := toonchar.LoadCustomAvatarGLB(avatarPath)
-		if err != nil {
-			return fmt.Errorf("paperdoll custom avatar: %w", err)
 		}
 		if r.customAvatarMesh, err = render3d.UploadSkinnedMesh(cx, dev, customAv.Mesh, render3d.MeshUpload{Label: "paperdoll.custom.avatar", Retained: true}); err != nil {
 			return fmt.Errorf("paperdoll upload custom avatar: %w", err)

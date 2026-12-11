@@ -50,50 +50,10 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 	p.profile.EnsureEconomyInitialized()
 	var notice string
 	switch {
-	case arg < 16: // EconActBuyoutBase..+15
-		rec, err := p.profile.BuyoutAuction(int(arg - protocol.EconActBuyoutBase))
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		notice = fmt.Sprintf("一口价成交：%s ×%d（-%d 金，物品已寄至邮箱）", w.itemDisplayName(rec.ItemID), rec.Count, rec.Buyout)
-
-	case arg >= protocol.EconActBidBase && arg < protocol.EconActBidBase+16:
-		rec, won, err := p.profile.BidAuction(int(arg - protocol.EconActBidBase))
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		if won {
-			notice = fmt.Sprintf("竞价达成一口价：%s ×%d 已寄至邮箱", w.itemDisplayName(rec.ItemID), rec.Count)
-		} else {
-			notice = fmt.Sprintf("出价领先：%s 当前竞价 %d 金", w.itemDisplayName(rec.ItemID), rec.Bid)
-		}
-
-	case arg >= protocol.EconActCancelAHBase && arg < protocol.EconActCancelAHBase+16:
-		rec, err := p.profile.CancelAuction(int(arg - protocol.EconActCancelAHBase))
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		notice = fmt.Sprintf("已下架 %s ×%d，原物品已退回邮箱", w.itemDisplayName(rec.ItemID), rec.Count)
-
-	case arg >= protocol.EconActSettleAHBase && arg < protocol.EconActSettleAHBase+16:
-		rec, netGold, err := p.profile.SettlePlayerAuction(int(arg - protocol.EconActSettleAHBase))
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		notice = fmt.Sprintf("跨服成交：%s ×%d 售出，实得 %d 金已寄至邮箱", w.itemDisplayName(rec.ItemID), rec.Count, netGold)
-
-	case arg >= protocol.EconActPostBagBase && arg < protocol.EconActPostBagBase+progression.BagSize:
-		bagSlot := int(arg - protocol.EconActPostBagBase)
-		rec, err := p.profile.PostAuctionFromBag(bagSlot)
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		notice = fmt.Sprintf("上架拍卖行：%s ×%d（一口价 %d 金）", w.itemDisplayName(rec.ItemID), rec.Count, rec.Buyout)
+	case arg < protocol.EconActPostBagBase+progression.BagSize || arg == protocol.EconActRefreshAH:
+		// Shared server-wide Auction House (see SocialHub): buyout, bid, cancel, status, post and paging.
+		w.handleAuctionAction(p, arg)
+		return
 
 	case arg >= protocol.EconActClaimMailBase && arg < protocol.EconActClaimMailBase+16:
 		idx := int(arg - protocol.EconActClaimMailBase)
@@ -150,20 +110,15 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 		idx := int(arg - protocol.EconActSendQuickMail0)
 		tr := CrossRealmTraders[idx%len(CrossRealmTraders)]
 		recipient := tr.Name + "-" + tr.Realm
-		sent, err := p.profile.SendMail(recipient, 50, -1, 0)
+		giftQty, err := p.profile.SendTraderQuickMail(recipient, tr.OfferItem, time.Now())
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		p.profile.PushMail(progression.MailRecord{
-			Sender:    recipient,
-			Date:      time.Now().Format("01/02"),
-			Subject:   "回信：收到你的 50 金资助！",
-			Body:      fmt.Sprintf("多谢 %s 寄来的 %d 金！回赠一份冒险补给，祝开荒顺利。", p.name, sent.Gold),
-			ItemID:    tr.OfferItem,
-			ItemCount: 2,
-		})
-		notice = fmt.Sprintf("已向 %s 寄出 50 金（邮资 5 金），对方已寄回回礼！", recipient)
+		notice = fmt.Sprintf("已向 %s 寄出 %d 金（邮资 %d 金），对方已寄回谢信", recipient, progression.QuickMailGold, progression.MailPostageGold)
+		if giftQty > 0 {
+			notice = fmt.Sprintf("已向 %s 寄出 %d 金（邮资 %d 金），对方回赠 %s ×%d", recipient, progression.QuickMailGold, progression.MailPostageGold, w.itemDisplayName(tr.OfferItem), giftQty)
+		}
 
 	case arg >= protocol.EconActExchangeBase && arg < protocol.EconActExchangeBase+10:
 		msg, err := p.profile.ExchangeCurrency(int(arg - protocol.EconActExchangeBase))
@@ -179,6 +134,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
+		recordWishResult(p, res)
 		notice = fmt.Sprintf("星光单抽获得 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
 
 	case arg == protocol.EconActSpendCrystals1600:
@@ -187,16 +143,14 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
+		recordWishResult(p, res)
 		notice = fmt.Sprintf("星光十连获得最高 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
-
-	case arg == protocol.EconActRefreshAH:
-		p.profile.RefreshAuctionMarket()
-		notice = "已刷新跨服拍卖行实时行情"
 
 	default:
 		return
 	}
-	w.persistProfile(p)
+	// Auction, mail/COD settlement and crystal spending move value between characters or burn premium currency, so they are written at once rather than on the next flush interval.
+	w.persistProfileSoon(p)
 	w.markProfileDirty(p.peerID, notice)
 }
 
@@ -212,9 +166,10 @@ func (w *World) recomputeTraderCounterOffer(p *playerState) {
 		return
 	}
 	tr := CrossRealmTraders[p.trade.partnerIdx%len(CrossRealmTraders)]
+	// The trader buys the player's items at the merchant buy-back price and sells its own stock at the market value (twice the buy-back), with no minimum quantity or gold floor, so no gold -> item -> gold (or item -> gold -> item) round trip can ever gain value.
 	totalVal := int(p.trade.myGold)
 	for _, it := range p.trade.myItems {
-		totalVal += p.profile.ItemMarketValue(it.ItemID, int(it.Count))
+		totalVal += progression.ItemSellPrice(w.bundle, it.ItemID) * int(it.Count)
 	}
 	p.trade.partnerItems = nil
 	p.trade.partnerGold = 0
@@ -226,21 +181,25 @@ func (w *World) recomputeTraderCounterOffer(p *playerState) {
 	}
 	if p.trade.myGold > 0 && len(p.trade.myItems) == 0 {
 		// Player offers Gold -> Trader counter-offers specialty items of fair value!
-		unitVal := max(15, p.profile.ItemMarketValue(tr.OfferItem, 1))
-		qty := max(1, min(10, totalVal/unitVal))
+		unitVal := p.profile.ItemMarketValue(tr.OfferItem, 1)
+		qty := min(10, totalVal/unitVal)
+		if qty <= 0 {
+			// Not enough gold for even one unit: no counter-offer, so the trade cannot be locked.
+			return
+		}
 		p.trade.partnerItems = []protocol.TradeItemView{{BagSlot: 0, ItemID: tr.OfferItem, Count: uint16(qty)}}
 		leftover := totalVal - qty*unitVal
-		if leftover >= 12 {
+		if leftover >= p.profile.ItemMarketValue(tr.AltItem, 1) {
 			p.trade.partnerItems = append(p.trade.partnerItems, protocol.TradeItemView{BagSlot: 1, ItemID: tr.AltItem, Count: 1})
 		}
 	} else {
-		// Player offers Bag items (+ optional Gold) -> Trader offers fair Gold + 1 specialty item!
-		itemVal := max(12, p.profile.ItemMarketValue(tr.OfferItem, 1))
+		// Player offers Bag items (+ optional Gold) -> Trader pays the buy-back value, swapping part of it for 1 specialty item when it covers the item's market value.
+		itemVal := p.profile.ItemMarketValue(tr.OfferItem, 1)
 		if totalVal > itemVal+10 {
 			p.trade.partnerItems = []protocol.TradeItemView{{BagSlot: 0, ItemID: tr.OfferItem, Count: 1}}
-			p.trade.partnerGold = uint32(max(10, totalVal-itemVal))
+			p.trade.partnerGold = uint32(totalVal - itemVal)
 		} else {
-			p.trade.partnerGold = uint32(max(15, totalVal))
+			p.trade.partnerGold = uint32(totalVal)
 		}
 	}
 }
@@ -396,6 +355,10 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, "请先放入交易物品或金币")
 			return
 		}
+		if p.trade.partnerIdx >= 0 && !p.trade.myLocked && p.trade.partnerGold == 0 && len(p.trade.partnerItems) == 0 {
+			w.markProfileDirty(p.peerID, "出价不足，商人没有可交换的货品")
+			return
+		}
 		p.trade.myLocked = !p.trade.myLocked
 		if p.trade.partnerIdx >= 0 {
 			if p.trade.myLocked && (p.trade.myGold > 0 || len(p.trade.myItems) > 0) {
@@ -512,8 +475,8 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 		pName, oName := p.name, other.name
 		p.trade = nil
 		other.trade = nil
-		w.persistProfile(p)
-		w.persistProfile(other)
+		w.persistProfileSoon(p)
+		w.persistProfileSoon(other)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("与玩家 %s 的交易已完成！", oName))
 		w.markProfileDirty(other.peerID, fmt.Sprintf("与玩家 %s 的交易已完成！", pName))
 		return nil
@@ -534,7 +497,7 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 	}
 	partnerFull := tr.partnerName + "-" + tr.partnerRealm
 	p.trade = nil
-	w.persistProfile(p)
+	w.persistProfileSoon(p)
 	w.markProfileDirty(p.peerID, fmt.Sprintf("与 %s 交易完成！获得：%s", partnerFull, strings.Join(gained, " · ")))
 	return nil
 }
@@ -545,22 +508,7 @@ func (w *World) buildEconomyView(p *playerState) *protocol.EconomyView {
 	}
 	p.profile.EnsureEconomyInitialized()
 	ec := p.profile.Economy
-	auctions := make([]protocol.AuctionListingView, 0, min(len(ec.Auctions), protocol.MaxAuctionListings))
-	for i := range min(len(ec.Auctions), protocol.MaxAuctionListings) {
-		a := ec.Auctions[i]
-		auctions = append(auctions, protocol.AuctionListingView{
-			ID:            a.ID,
-			ItemID:        a.ItemID,
-			Count:         a.Count,
-			Seller:        a.Seller,
-			Realm:         a.Realm,
-			Bid:           a.Bid,
-			Buyout:        a.Buyout,
-			HighestBidder: a.HighestBidder,
-			HoursLeft:     a.HoursLeft,
-			IsMine:        a.IsMine,
-		})
-	}
+	auctions := w.buildAuctionViews(p)
 	mails := make([]protocol.MailView, 0, min(len(ec.Mails), protocol.MaxMailItems))
 	for i := range min(len(ec.Mails), protocol.MaxMailItems) {
 		m := ec.Mails[i]
@@ -599,5 +547,22 @@ func (w *World) buildEconomyView(p *playerState) *protocol.EconomyView {
 		Auctions: auctions,
 		Mails:    mails,
 		Trade:    tv,
+		Wish: &protocol.WishView{
+			Seq:   p.wishSeq,
+			Pity5: min(ec.WishPity5, 90),
+			Pity4: min(ec.WishPity4, 10),
+			Pulls: append([]protocol.WishPullView(nil), p.lastWish...),
+		},
 	}
+}
+
+// recordWishResult keeps the authoritative pull results for the profile view, so the client displays exactly what the server rolled.
+func recordWishResult(p *playerState, res progression.WishResult) {
+	pulls := make([]protocol.WishPullView, 0, min(len(res.Pulls), protocol.MaxWishPulls))
+	for i := range min(len(res.Pulls), protocol.MaxWishPulls) {
+		pl := res.Pulls[i]
+		pulls = append(pulls, protocol.WishPullView{Stars: pl.Stars, ItemID: pl.ItemID, Qty: uint16(min(max(pl.Qty, 0), 0xffff))})
+	}
+	p.lastWish = pulls
+	p.wishSeq++
 }

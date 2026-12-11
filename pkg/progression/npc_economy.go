@@ -147,12 +147,12 @@ func (p *Profile) BuybackIndex(idx int) (name string, count int, price int, err 
 	if p.Gold < rec.Price {
 		return "", 0, 0, fmt.Errorf("progression: need %d gold to buyback", rec.Price)
 	}
+	if p.boundRoom(p.Bag, &p.BagBound, rec.ItemID, rec.Bound) < rec.Count {
+		return "", 0, 0, fmt.Errorf("progression: not enough bag space for buyback")
+	}
 	added, err := p.addIntoContainer(p.Bag, &p.BagBound, rec.ItemID, rec.Count, rec.Bound)
 	if err != nil || added < rec.Count {
-		if added > 0 {
-			_ = p.Bag.Remove(rec.ItemID, added)
-		}
-		return "", 0, 0, fmt.Errorf("progression: not enough bag space for buyback")
+		return "", 0, 0, fmt.Errorf("progression: buyback placed %d of %d %s: %v", added, rec.Count, rec.ItemID, err)
 	}
 	p.Gold -= rec.Price
 	p.Buyback = append(p.Buyback[:idx], p.Buyback[idx+1:]...)

@@ -206,7 +206,8 @@ func TestPetSystemTreatsComboDuelBeastTankingAndAuraBuffSim(t *testing.T) {
 	}
 
 	// 2. Gather fish + cook cooked-frostfish -> feed via PetActFeedTreatBase (+100 XP, 0 Gold)!
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 2})
+	// The player is inside the dungeon where overworld nodes cannot be harvested (gathering is range- and zone-checked), so the fish a pier gather would yield is granted directly.
+	w.GrantForTest(peer, 0, map[string]int{"frost-fish": 4})
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActCraftBase + 12})
 	up := w.DrainProfileUpdates()[peer]
 	goldBefore := up.Gold

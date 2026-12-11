@@ -63,6 +63,11 @@ func (w *World) teleportPlayer(p *playerState, x, z float32, label string) {
 	if p == nil {
 		return
 	}
+	if w.shard.role == RoleInstance {
+		// Only p leaves the instance; the server places it at the destination in a hub shard.
+		w.exitInstance(p, x, z, label)
+		return
+	}
 	// Departure warp burst at old position.
 	w.emitEvent(protocol.CombatEvent{
 		Kind:       protocol.EventLootDrop,

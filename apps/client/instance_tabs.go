@@ -44,11 +44,35 @@ func raidAnyFullCleared(prof *protocol.ProfileUpdate) bool {
 	return false
 }
 
+// selectedKeystoneFromProfile returns the level the owned keystone will be run at, or 0 without a keystone.
 func selectedKeystoneFromProfile(prof *protocol.ProfileUpdate) uint8 {
-	if prof != nil && prof.InstanceProgress != nil && prof.InstanceProgress.SelectedKeyLevel >= progression.MinKeystoneLevel {
-		return prof.InstanceProgress.SelectedKeyLevel
+	owned := ownedKeystoneFromProfile(prof)
+	if owned == 0 {
+		return 0
 	}
-	return progression.MinKeystoneLevel
+	if sel := prof.InstanceProgress.SelectedKeyLevel; sel >= progression.MinKeystoneLevel && sel <= owned {
+		return sel
+	}
+	return owned
+}
+
+// ownedKeystoneFromProfile returns the owned keystone level, or 0 without a keystone.
+func ownedKeystoneFromProfile(prof *protocol.ProfileUpdate) uint8 {
+	if prof == nil || prof.InstanceProgress == nil || prof.InstanceProgress.OwnedKeyLevel < progression.MinKeystoneLevel {
+		return 0
+	}
+	return prof.InstanceProgress.OwnedKeyLevel
+}
+
+// keystoneTimerLabel formats the remaining keystone run time as m:ss, or the overtime as +m:ss once the timer ran out.
+func keystoneTimerLabel(limitSec, elapsedSec uint16) string {
+	rem := int(limitSec) - int(elapsedSec)
+	sign := ""
+	if rem < 0 {
+		sign = "+"
+		rem = -rem
+	}
+	return fmt.Sprintf("%s%d:%02d", sign, rem/60, rem%60)
 }
 
 // mythicPlusKeyBar renders the compact M+ Keystone level selector (+2..+15) and
@@ -58,16 +82,22 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 		return base.Button{
 			TestID: testID,
 			OnPress: func(core.PressEvent) {
+				// The server only runs the owned keystone, at any level from +2 up to the owned level.
+				owned := int(ownedKeystoneFromProfile(a.profileSig.Get()))
+				if owned == 0 {
+					a.sendInstanceAction(protocol.InstanceActSelectKeyBase + progression.MinKeystoneLevel)
+					return
+				}
 				cur := int(a.lfgKeyLevel.Get())
-				if cur < int(progression.MinKeystoneLevel) {
+				if cur < int(progression.MinKeystoneLevel) || cur > owned {
 					cur = int(selectedKeystoneFromProfile(a.profileSig.Get()))
 				}
 				next := cur + delta
 				if next < int(progression.MinKeystoneLevel) {
 					next = int(progression.MinKeystoneLevel)
 				}
-				if next > int(progression.MaxKeystoneLevel) {
-					next = int(progression.MaxKeystoneLevel)
+				if next > owned {
+					next = owned
 				}
 				a.lfgKeyLevel.Set(uint8(next))
 				a.sendInstanceAction(protocol.InstanceActSelectKeyBase + uint8(next))
@@ -113,11 +143,17 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 							core.Text{
 								TestID: "lfg-key-level",
 								ContentFunc: func() string {
-									kl := a.lfgKeyLevel.Get()
-									if kl < progression.MinKeystoneLevel {
-										kl = selectedKeystoneFromProfile(a.profileSig.Get())
+									prof := a.profileSig.Get()
+									owned := ownedKeystoneFromProfile(prof)
+									if owned == 0 {
+										return "未持有钥石"
 									}
-									return fmt.Sprintf("+%d 层", kl)
+									kl := a.lfgKeyLevel.Get()
+									if kl < progression.MinKeystoneLevel || kl > owned {
+										kl = selectedKeystoneFromProfile(prof)
+									}
+									wing := prof.InstanceProgress.KeystoneWing
+									return fmt.Sprintf("+%d 层 · %s", kl, zhName(a.dungeonEncounterForWing(int(wing)).Name))
 								},
 								Style: core.Style{Color: core.RGB(0xb45309), FontSize: 12, FontWeight: core.FontWeightBold},
 							},

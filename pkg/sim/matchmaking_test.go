@@ -28,8 +28,8 @@ func TestRaidFinderTenPlayerCrossRealmMatchmaking(t *testing.T) {
 	joinArg := protocol.PackRaidQueueJoin(protocol.QueueRaidRandom, data.DiffHeroic, protocol.QueueRoleTank)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdQueueAction, Arg: joinArg})
 	up := w.DrainProfileUpdates()[peer]
-	if up.Queue == nil || up.Queue.State != protocol.QueueStateSearching || !up.Queue.IsRaid || !up.Queue.Random || !up.Queue.CrossRealm {
-		t.Fatalf("expected Searching Cross-Realm Raid Finder queue, got %+v", up.Queue)
+	if up.Queue == nil || up.Queue.State != protocol.QueueStateSearching || !up.Queue.IsRaid || !up.Queue.Random || up.Queue.CrossRealm {
+		t.Fatalf("expected Searching Raid Finder queue without a cross-realm tag (no real players from other rooms), got %+v", up.Queue)
 	}
 	if up.Queue.Difficulty != data.DiffHeroic || up.Queue.BonusGold == 0 || up.Queue.BonusShards == 0 {
 		t.Fatalf("expected Heroic Raid Finder bonus, got %+v", up.Queue)
@@ -47,21 +47,17 @@ func TestRaidFinderTenPlayerCrossRealmMatchmaking(t *testing.T) {
 	if ready == nil {
 		t.Fatal("expected 10-player Raid Finder to reach Ready Check within 4s")
 	}
-	if !ready.IsRaid || !ready.CrossRealm || len(ready.Matched) != 9 {
-		t.Fatalf("expected 9 cross-realm matched raid teammates, got isRaid=%v xrealm=%v len=%d", ready.IsRaid, ready.CrossRealm, len(ready.Matched))
+	if !ready.IsRaid || ready.CrossRealm || len(ready.Matched) != 9 {
+		t.Fatalf("expected 9 AI companion raid teammates, got isRaid=%v xrealm=%v len=%d", ready.IsRaid, ready.CrossRealm, len(ready.Matched))
 	}
 	if ready.TanksFound != 2 || ready.HealersFound != 2 || ready.DPSFound != 6 {
 		t.Fatalf("expected full 2T/2H/6D raid composition, got %dT/%dH/%dD", ready.TanksFound, ready.HealersFound, ready.DPSFound)
 	}
-	hasRemoteRealm := false
+	// With no other real players online, every slot is AI companion fill and labeled as such.
 	for _, m := range ready.Matched {
-		if m.Realm != "" && m.Realm != progression.LocalRealmName {
-			hasRemoteRealm = true
-			break
+		if m.Realm != progression.AICompanionRealm {
+			t.Fatalf("expected AI companion fill labeled %q, got %+v", progression.AICompanionRealm, ready.Matched)
 		}
-	}
-	if !hasRemoteRealm {
-		t.Fatalf("expected cross-realm teammates with remote realm tags, got %+v", ready.Matched)
 	}
 
 	// Accept Ready Check -> enters 10-player Raid with all 10 fighters (1 human + 9 matched teammates).
@@ -73,8 +69,8 @@ func TestRaidFinderTenPlayerCrossRealmMatchmaking(t *testing.T) {
 		t.Fatalf("expected Raid encounter index >= %d, got %d", data.RaidWingStart, w.EncounterIndex())
 	}
 	acceptUp := w.DrainProfileUpdates()[peer]
-	if acceptUp.Party == nil || !acceptUp.Party.IsRaid || !acceptUp.Party.CrossRealm || len(acceptUp.Party.Members) != 9 {
-		t.Fatalf("expected 10-player Cross-Realm Raid party formed, got %+v", acceptUp.Party)
+	if acceptUp.Party == nil || !acceptUp.Party.IsRaid || acceptUp.Party.CrossRealm || len(acceptUp.Party.Members) != 9 {
+		t.Fatalf("expected 10-player AI-filled Raid party formed, got %+v", acceptUp.Party)
 	}
 	snap := w.Snapshot()
 	if len(snap.Players) != 10 {
@@ -106,7 +102,8 @@ func TestDungeonFinderMythicPlusPreservesDifficultyAndAffixes(t *testing.T) {
 	}
 	_ = w.DrainProfileUpdates()
 
-	// Queue for Wing 1 at Mythic+ (diff=3) via Dungeon Finder.
+	// Queue for Wing 1 at Mythic+ (diff=3) via Dungeon Finder, running the player's own Wing 1 keystone.
+	w.GrantKeystoneForTest(peer, 4, 1)
 	joinArg := protocol.PackQueueJoin(1, data.DiffMythicPlus, protocol.QueueRoleDPS)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdQueueAction, Arg: joinArg})
 	up := w.DrainProfileUpdates()[peer]
@@ -155,8 +152,8 @@ func TestCrossRealmPartyCommandsAndSlashInvite(t *testing.T) {
 	// 1. Join a Cross-Realm 10-Player Raid premade listing (index 3 = Raid Normal).
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActJoinXRealm0 + 3})
 	up := w.DrainProfileUpdates()[peer]
-	if up.Party == nil || !up.Party.CrossRealm || !up.Party.IsRaid || up.Party.Realm == "" {
-		t.Fatalf("expected Cross-Realm Raid party after joining listing 3, got %+v", up.Party)
+	if up.Party == nil || up.Party.CrossRealm || !up.Party.IsRaid || up.Party.Realm != progression.AICompanionRealm {
+		t.Fatalf("expected AI companion Raid premade after joining listing 3, got %+v", up.Party)
 	}
 
 	// 2. Cross-Realm Auto-Fill tops up the 10-man Raid to 9 companions (10 players total).
@@ -185,13 +182,22 @@ func TestCrossRealmPartyCommandsAndSlashInvite(t *testing.T) {
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActLeave})
 	_ = w.DrainProfileUpdates()
 
-	reply, ok := w.HandleChat(peer, protocol.ChatMessage{Text: "/invite 苍羽-风鸣群岛"})
-	if !ok || !strings.Contains(reply.Text, "苍羽-风鸣群岛") {
-		t.Fatalf("expected cross-realm /invite confirmation, got ok=%v msg=%+v", ok, reply)
+	// /invite only reaches real online characters; a made-up "Name-Realm" no longer conjures a fake teammate.
+	// Social replies are private direct chats to the sender, never a room broadcast.
+	if _, broadcast := w.HandleChat(peer, protocol.ChatMessage{Text: "/invite 苍羽-风鸣群岛"}); broadcast {
+		t.Fatal("/invite must not broadcast to the room")
 	}
-	up = w.DrainProfileUpdates()[peer]
-	if up.Party == nil || !up.Party.CrossRealm || len(up.Party.Members) != 1 || up.Party.Members[0].Realm != "风鸣群岛" {
-		t.Fatalf("expected cross-realm invited member in party, got %+v", up.Party)
+	failed := false
+	for _, c := range w.DrainDirectChats() {
+		if c.Peer == peer && strings.Contains(c.Msg.Text, "邀请入队失败") {
+			failed = true
+		}
+	}
+	if !failed {
+		t.Fatal("expected /invite of an offline name to fail with a private reply")
+	}
+	if up := w.DrainProfileUpdates()[peer]; up.Party != nil && len(up.Party.Members) != 0 {
+		t.Fatalf("failed /invite must not add a member, got %+v", up.Party)
 	}
 
 	// Convert 5-man party to 10-man Raid mode.

@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 )
 
@@ -157,9 +158,14 @@ func TestAdminTokenIsTrimmedConsistently(t *testing.T) {
 	}
 }
 
+func verifyJoinToken(secret, name, token string, now time.Time) error {
+	_, err := auth.VerifyJoinToken(secret, name, token, now)
+	return err
+}
+
 func TestJoinTokenBindsCanonicalName(t *testing.T) {
 	now := time.Unix(1750000000, 0)
-	tok := signJoinToken("super-secret", "Alice", now.Add(time.Hour).Unix())
+	tok := auth.SignJoinToken("super-secret", "alice-account", "Alice", now.Add(time.Hour).Unix())
 	for _, variant := range []string{"alice", " ALICE ", "Alice"} {
 		if err := verifyJoinToken("super-secret", variant, tok, now); err != nil {
 			t.Fatalf("token for Alice must verify for canonical-equal %q: %v", variant, err)
@@ -172,7 +178,7 @@ func TestJoinTokenBindsCanonicalName(t *testing.T) {
 
 func TestSignAndVerifyJoinToken(t *testing.T) {
 	now := time.Unix(1750000000, 0)
-	tok := signJoinToken("super-secret", "星澜", now.Add(time.Hour).Unix())
+	tok := auth.SignJoinToken("super-secret", "acct", "星澜", now.Add(time.Hour).Unix())
 	if err := verifyJoinToken("super-secret", "星澜", tok, now); err != nil {
 		t.Fatalf("expected valid token, got %v", err)
 	}

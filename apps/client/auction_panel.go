@@ -378,18 +378,6 @@ func (a *clientApp) auctionModal() core.Node {
 									Style: core.Style{Direction: core.Row, Gap: 6},
 									Children: []core.Node{
 										base.Button{
-											TestID: fmt.Sprintf("auction-settle-%d", visIdx),
-											OnPress: func(core.PressEvent) {
-												if realIdx, _, ok := getItem(); ok {
-													a.sendEconomyCmd(protocol.EconActSettleAHBase + uint8(realIdx))
-												}
-											},
-											Style: core.Style{Background: aeGold, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
-											Children: []core.Node{
-												core.Text{Content: "跨服结算", Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
-											},
-										},
-										base.Button{
 											TestID: fmt.Sprintf("auction-cancel-%d", visIdx),
 											OnPress: func(core.PressEvent) {
 												if realIdx, _, ok := getItem(); ok {
@@ -518,10 +506,11 @@ func (a *clientApp) auctionModal() core.Node {
 										core.Text{
 											ContentFunc: func() string {
 												if bi, ok := getBag(); ok {
+													// Mirrors the server's suggested buyout (Profile.ItemMarketValue) and AuctionDeposit.
 													unit := max(6, progression.ItemSellPrice(a.bundle, bi.ItemID))
-													buyout := max(20, unit*int(bi.Count)*2)
-													deposit := max(2, buyout*progression.AuctionFeePct/100)
-													return fmt.Sprintf("参考一口价 %d 金 · 上架押金 %d 金 · 成交扣 5%% 手续费", buyout, deposit)
+													buyout := unit * int(bi.Count) * 2
+													deposit := progression.AuctionDeposit(uint32(buyout))
+													return fmt.Sprintf("一口价 %d 金 · 押金 %d 金（不退） · 成交扣 %d%% 手续费", buyout, deposit, progression.AuctionFeePct)
 												}
 												return ""
 											},
@@ -566,7 +555,7 @@ func (a *clientApp) auctionModal() core.Node {
 					core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
 						Children: []core.Node{
-							subTabBtn(0, "auction-sub-0", "浏览跨服拍品"),
+							subTabBtn(0, "auction-sub-0", "浏览全服拍品"),
 							subTabBtn(1, "auction-sub-1", "寄售背包物品"),
 						},
 					},
@@ -574,8 +563,15 @@ func (a *clientApp) auctionModal() core.Node {
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 						Children: []core.Node{
 							core.Text{
-								Content: "拍得物品自动寄至邮箱 · 成交扣 5% 手续费",
-								Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
+								TestID: "auction-page",
+								ContentFunc: func() string {
+									page, pages := 1, 1
+									if prof := a.profileSig.Get(); prof != nil && prof.Social != nil {
+										page, pages = int(prof.Social.AuctionPage)+1, max(1, int(prof.Social.AuctionPages))
+									}
+									return fmt.Sprintf("拍得物品寄至邮箱 · 第 %d/%d 页", page, pages)
+								},
+								Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
 							},
 							base.Button{
 								TestID:  "auction-refresh-btn",
@@ -588,7 +584,7 @@ func (a *clientApp) auctionModal() core.Node {
 									Padding:      core.Symmetric(4, 11),
 								},
 								Children: []core.Node{
-									core.Text{Content: "刷新行情", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "下一页", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 						},
@@ -643,7 +639,7 @@ func (a *clientApp) auctionModal() core.Node {
 						Style:  core.Style{Gap: 7},
 						Children: []core.Node{
 							core.Text{
-								Content: "选择行囊中未绑定物品上架跨服拍卖行（上架后可在浏览页「跨服结算」或「下架」）：",
+								Content: "选择未绑定物品上架全服拍卖行，寄售 24 小时，无人出价时可下架：",
 								Style:   core.Style{Color: aeTextSubOnCr, FontSize: 11, FontWeight: core.FontWeightSemibold},
 							},
 							core.Scroll{

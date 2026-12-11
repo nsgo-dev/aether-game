@@ -3,9 +3,13 @@ package sim
 import (
 	"math"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
+
+// noBossMechanic stands in for the active cast's parameters while the boss is idle, so bot positioning reads zero radii instead of a nil pointer.
+var noBossMechanic data.BossMechanic
 
 var botNames = [3]string{
 	"Noelle (AI)",
@@ -123,6 +127,10 @@ func (w *World) syncBots() {
 				if slot >= 9 {
 					break
 				}
+				if m.Human || w.humanSeated(m.Name) {
+					// Real players join as themselves, and a member who is here in person needs no AI stand-in; only AI companions get a bot body.
+					continue
+				}
 				c := m.Class % 3
 				botID := BotPeerBase + netplay.PeerID(10+slot)
 				slot++
@@ -177,6 +185,10 @@ func (w *World) syncBots() {
 		want := make(map[netplay.PeerID]bool, limit)
 		for i := range limit {
 			m := customLeader.profile.Party.Members[i]
+			if m.Human || w.humanSeated(m.Name) {
+				// Real players join as themselves, and a member who is here in person needs no AI stand-in; only AI companions get a bot body.
+				continue
+			}
 			botID := BotPeerBase + netplay.PeerID(10+i)
 			want[botID] = true
 			if cur, exists := w.players[botID]; !exists || cur.name != m.Name || cur.classIdx != m.Class%3 {
@@ -275,11 +287,15 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 	}
 
 	// 1. High-priority mechanic positioning: dodge red Nova circle, soak gold Stack circle, or tuck inside Shockwave safe ring.
+	mech := w.boss.castMech
+	if mech == nil || w.boss.castTotal <= 0 {
+		mech = &noBossMechanic
+	}
 	if w.boss.castKind == bossCastSolarNova && w.boss.castTotal > 0 {
 		dx := p.x - w.boss.telegraphX
 		dz := p.z - w.boss.telegraphZ
 		dist := float32(math.Hypot(float64(dx), float64(dz)))
-		if dist < bossNovaRadius+0.9 {
+		if dist < float32(mech.Radius)+0.9 {
 			if dist < 0.05 {
 				dx, dz = 1, 0
 			}
@@ -293,7 +309,7 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 		dx := w.boss.telegraphX - p.x
 		dz := w.boss.telegraphZ - p.z
 		dist := float32(math.Hypot(float64(dx), float64(dz)))
-		if dist > bossStackRadius*0.55 {
+		if dist > float32(mech.Radius)*0.55 {
 			in.MoveX = dx
 			in.MoveZ = dz
 		}
@@ -301,7 +317,7 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 		dx := w.boss.x - p.x
 		dz := w.boss.z - p.z
 		dist := float32(math.Hypot(float64(dx), float64(dz)))
-		if dist >= bossShockwaveInnerR-0.4 && dist <= bossShockwaveOuterR+0.5 {
+		if dist >= float32(mech.InnerRadius)-0.4 && dist <= float32(mech.Radius)+0.5 {
 			in.MoveX = dx
 			in.MoveZ = dz
 		}
