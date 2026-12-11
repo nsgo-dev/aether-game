@@ -40,7 +40,7 @@ func TestMultiRoomConcurrentWebSocketLoadtest(t *testing.T) {
 		wsURL:    fmt.Sprintf("ws://%s", ws.Addr()),
 		clients:  9,
 		rooms:    3,
-		duration: 1200 * time.Millisecond,
+		duration: 3000 * time.Millisecond,
 		rate:     sim.DefaultTickRate,
 	})
 	if err != nil {

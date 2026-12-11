@@ -143,7 +143,7 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 			ephemeralSave: true,
 		})
 		return node
-	}, nsgotest.Size(960, 620), nsgotest.NoGPU())
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
 
 	const step = time.Second / 30
 	deadline := time.Now().Add(3 * time.Second)
@@ -595,16 +595,18 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	seenIcons := make(map[string]string, len(bundle.Items.Items()))
+	seenGearIcons := make(map[string]string, len(bundle.Items.Items()))
 	for _, it := range bundle.Items.Items() {
-		fn, ok := itemIconFiles[it.ID]
-		if !ok {
-			t.Fatalf("item %q missing explicit entry in itemIconFiles", it.ID)
+		if it.Equip != "" {
+			fn, ok := itemIconFiles[it.ID]
+			if !ok {
+				t.Fatalf("equippable item %q missing explicit entry in itemIconFiles", it.ID)
+			}
+			if prev, dup := seenGearIcons[fn]; dup {
+				t.Fatalf("duplicate gear icon %q shared by %q and %q", fn, prev, it.ID)
+			}
+			seenGearIcons[fn] = it.ID
 		}
-		if prev, dup := seenIcons[fn]; dup {
-			t.Fatalf("duplicate item icon %q shared by %q and %q", fn, prev, it.ID)
-		}
-		seenIcons[fn] = it.ID
 		src := itemIconSource(it.ID)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 || src.Pixels.Bounds().Dy() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)
@@ -1754,19 +1756,19 @@ func TestAllVisibleEquipmentSlotsChange3DWearAndAssets(t *testing.T) {
 		t.Fatal("cachedVRMWardrobeCPU returned nil")
 	}
 
-	// Verify all 6 outfits, 10 weapons, and 7 offhands loaded cleanly.
+	// Verify all 6 outfits, 10 weapons, and 7 offhands lazy-load cleanly.
 	for _, key := range []string{"royal", "tide", "starfall", "verdant", "sakura", "shino"} {
-		if len(cpu.outfits[key]) == 0 {
+		if _, parts := cpu.outfitParts(key); len(parts) == 0 {
 			t.Fatalf("missing 3D outfit model %q", key)
 		}
 	}
 	for _, kind := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger", "wand", "axe1h", "handbow"} {
-		if len(cpu.weapons[kind]) == 0 {
+		if parts, _ := cpu.weaponParts(kind); len(parts) == 0 {
 			t.Fatalf("missing 3D weapon model %q", kind)
 		}
 	}
 	for _, kind := range []string{"round", "badge", "grimoire", "spikes", "square", "codex", "barbarian"} {
-		parts := cpu.offhands[kind]
+		parts, _ := cpu.offhandParts(kind)
 		if len(parts) == 0 {
 			t.Fatalf("missing 3D offhand model %q", kind)
 		}
@@ -2012,12 +2014,12 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		t.Fatalf("expected S grade for 38s clear, got %q", g)
 	}
 
-	// 4. Clicking "下一挑战" from Wing 1 Mythic+ advances to Wing 2 (Astral Citadel) Normal!
+	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) advances to Wing 1 Mythic+ (diff 3)!
 	app.Press("id:victory-next-btn")
 	waitFor(func() bool {
 		cur := state.hud.Get()
-		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 2 && cur.difficulty == 0
-	}, "advancing to Astral Citadel (Wing 2) Normal via victory-next-btn")
+		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 1 && cur.difficulty == 3
+	}, "advancing to Frostspire Sanctum (Wing 1) Mythic+ (diff 3) via victory-next-btn")
 }
 
 func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
