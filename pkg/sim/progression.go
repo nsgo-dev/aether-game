@@ -1190,7 +1190,12 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			}
 			if strings.EqualFold(other.name, target) {
 				w.handleTradeAction(p, protocol.TradeActOpenPartnerBase+uint8(len(CrossRealmTraders)+otherIdx))
-				return privateSystemReply(p, fmt.Sprintf("已向在线玩家 %s 发起面对面交易", other.name)), true
+				// Opening a trade with a live player is a request, an accept, or a refusal; echo the trade layer's own notice so the chat reply never claims a trade started when it did not.
+				reply := w.dirtyProfiles[p.peerID]
+				if reply == "" {
+					reply = fmt.Sprintf("已向玩家 %s 发送交易请求，等待对方接受", other.name)
+				}
+				return privateSystemReply(p, reply), true
 			}
 			otherIdx++
 		}

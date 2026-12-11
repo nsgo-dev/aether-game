@@ -87,16 +87,16 @@ func TestDirectTradeCrossRealmAndTwoHumanPeersSim(t *testing.T) {
 
 	// 2. Live 2-Human Peer-to-Peer Trade via /trade 岚羽!
 	reply, ok := w.HandleChat(p1, protocol.ChatMessage{Text: "/trade 岚羽"})
-	if !ok || !strings.Contains(reply.Text, "岚羽") {
-		t.Fatalf("expected /trade confirmation, got ok=%v msg=%+v", ok, reply)
+	if !ok || !strings.Contains(reply.Text, "岚羽") || !strings.Contains(reply.Text, "交易请求") || strings.Contains(reply.Text, "发起面对面交易") {
+		t.Fatalf("expected /trade request confirmation, got ok=%v msg=%+v", ok, reply)
 	}
 	// Opening a trade with a player is a request: nothing starts until the other player accepts with /trade in turn.
 	ups := w.DrainProfileUpdates()
 	if ups[p1].Economy.Trade != nil || ups[p2].Economy.Trade != nil {
 		t.Fatalf("a trade request must not open a session before the partner accepts")
 	}
-	if _, ok := w.HandleChat(p2, protocol.ChatMessage{Text: "/trade 星澜"}); !ok {
-		t.Fatal("expected /trade accept to be handled")
+	if acc, ok := w.HandleChat(p2, protocol.ChatMessage{Text: "/trade 星澜"}); !ok || !strings.Contains(acc.Text, "交易开始") {
+		t.Fatalf("expected /trade accept to start the trade, got ok=%v msg=%+v", ok, acc)
 	}
 	ups = w.DrainProfileUpdates()
 	if ups[p1].Economy.Trade == nil || ups[p2].Economy.Trade == nil {
