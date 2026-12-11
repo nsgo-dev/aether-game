@@ -54,7 +54,7 @@ func contentMigration(cat *inventory.Catalog, saved []string) (map[string]string
 func restoreContainerContent(c *inventory.Container, st inventory.ContainerState) (inventory.RestoreReport, error) {
 	ids := make([]string, 0, len(st.Slots))
 	for _, s := range st.Slots {
-		// RestoreMigrated silently skips stacks with a non-positive count (its split loop never runs) where the strict Restore reports ErrInvalidCount; keep rejecting them as corruption.
+		// RestoreMigrated silently skips stacks with a non-positive count (its split loop never runs) where the strict Restore reports ErrInvalidCount; keep rejecting them as corruption. Remove once https://github.com/nsgo-dev/nsgo-game/issues/3900 is fixed.
 		if s.Count < 1 {
 			return inventory.RestoreReport{}, fmt.Errorf("%w: %d %q in slot %d", inventory.ErrInvalidCount, s.Count, s.Item, s.Slot)
 		}
