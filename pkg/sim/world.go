@@ -134,6 +134,10 @@ type playerState struct {
 	respawnTicks       int
 	pendingInput       protocol.Input
 	hasInput           bool
+	ackSeq             uint32                 // Input.Seq of the newest input the last tick applied, acknowledged in the snapshot (ExtTagInputAck)
+	ackSpeed           float32                // horizontal speed (m/s) the last tick moved this player at
+	ahQuery            *protocol.AuctionQuery // the player's Auction House search; nil = every listing, newest first
+	ahTotal            int                    // listings matching ahQuery when the page was last built
 	manaFrac           float64
 	castTarget         netplay.PeerID
 	castTargetX        float32
@@ -723,6 +727,7 @@ func (w *World) Step() {
 	w.pruneLootDrops()
 	w.deliverPendingMail()
 	w.stepSocial()
+	w.stepPeerTrades()
 	w.stepDungeonQueue()
 
 	dt := float32(1.0 / float64(w.tickRate))

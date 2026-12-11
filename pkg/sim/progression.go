@@ -1135,7 +1135,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.handleInstanceAction(p, cmd.Arg)
 
 	case protocol.CmdEconomyAction:
-		w.handleEconomyAction(p, cmd.Arg, cmd.Ref)
+		w.handleEconomyAction(p, cmd.Arg, cmd.Ref, cmd.Ext)
 
 	case protocol.CmdTradeAction:
 		if cmd.Arg < 8 && int(cmd.Arg) >= len(CrossRealmTraders) {
@@ -2070,6 +2070,7 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 		u := w.withOpenWorldProfileExt(p, w.buildProfileUpdate(p, notice))
 		u.Ext = w.appendCombatRulesExt(p, u.Ext)
 		u.Ext = w.appendCoreLoopExt(p, u.Ext)
+		u.Ext = w.appendEconomyExt(p, u.Ext)
 		// The social fields go last: their paged lists are the largest fields, and the encoder drops whatever no longer fits protocol.MaxExtBytes, so the small state fields above always arrive.
 		u.Ext = append(u.Ext, w.buildSocialExt(p)...)
 		out[peer] = u

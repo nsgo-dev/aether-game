@@ -679,7 +679,7 @@ func (w *World) handleAuctionAction(p *playerState, arg uint8) {
 
 // buildAuctionViews renders p's current shared Auction House page and remembers the listing IDs behind each row for index-based commands.
 func (w *World) buildAuctionViews(p *playerState) []protocol.AuctionListingView {
-	rows, pages := w.social().AuctionPage(p.profile, p.soc.ahPage)
+	rows, pages := w.auctionSearchPage(p)
 	p.soc.ahPages = pages
 	p.soc.ahPage = ((p.soc.ahPage % pages) + pages) % pages
 	p.soc.ahIDs = p.soc.ahIDs[:0]

@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -2168,6 +2169,74 @@ func (s *SocialHub) rollVendorDayLocked(now time.Time) {
 
 // AuctionPage returns page (0-based, wrapping) of the shared Auction House as seen by viewer: player listings newest first, then the NPC vendor stock. Each page holds at most protocol.MaxAuctionListings rows.
 func (s *SocialHub) AuctionPage(viewer *progression.Profile, page int) ([]AuctionEntry, int) {
+	q := protocol.DefaultAuctionQuery()
+	rows, pages, _ := s.AuctionSearch(viewer, q, page, nil)
+	return rows, pages
+}
+
+// AuctionItemInfo is what an Auction House search knows about an item: its catalog name, equipment slot (empty for items that cannot be equipped), AuctionSlot* category, rarity tier (0..4) and item level (0 for items without one).
+type AuctionItemInfo struct {
+	Name     string
+	Slot     string
+	Category string
+	Rarity   uint8
+	Level    uint8
+}
+
+// auctionMatches reports whether an item described by info (with id itemID) passes the filters of q.
+func auctionMatches(q protocol.AuctionQuery, itemID string, info AuctionItemInfo) bool {
+	if q.Name != "" || len(q.IDs) > 0 {
+		needle := strings.ToLower(strings.TrimSpace(q.Name))
+		hit := slices.Contains(q.IDs, itemID)
+		if !hit && needle != "" {
+			hit = strings.Contains(strings.ToLower(info.Name), needle) || strings.Contains(strings.ToLower(itemID), needle)
+		}
+		if !hit {
+			return false
+		}
+	}
+	switch q.Slot {
+	case "":
+	case protocol.AuctionSlotGear:
+		if info.Slot == "" {
+			return false
+		}
+	case protocol.AuctionSlotConsumable, protocol.AuctionSlotMaterial:
+		if info.Category != q.Slot {
+			return false
+		}
+	default:
+		if info.Slot != q.Slot {
+			return false
+		}
+	}
+	if q.Rarity != protocol.AuctionRarityAny && info.Rarity != q.Rarity {
+		return false
+	}
+	if q.MinLevel > 0 && info.Level < q.MinLevel {
+		return false
+	}
+	if q.MaxLevel > 0 && info.Level > q.MaxLevel {
+		return false
+	}
+	return true
+}
+
+// AuctionSearch returns page (0-based, wrapping) of the shared Auction House listings matching q as seen by viewer, the page count and the number of matches. describe resolves item metadata for the filters and the name and level sorts (nil filters on ids alone). The default order lists player listings newest first, then the NPC vendor stock; the other orders sort player and vendor rows together and break ties newest first. Each page holds at most protocol.MaxAuctionListings rows. q.Page is ignored in favour of page.
+func (s *SocialHub) AuctionSearch(viewer *progression.Profile, q protocol.AuctionQuery, page int, describe func(itemID string) AuctionItemInfo) ([]AuctionEntry, int, int) {
+	q = q.Normalize()
+	if describe == nil {
+		describe = func(itemID string) AuctionItemInfo { return AuctionItemInfo{Name: itemID, Rarity: 0} }
+	}
+	info := map[string]AuctionItemInfo{}
+	infoOf := func(itemID string) AuctionItemInfo {
+		v, ok := info[itemID]
+		if !ok {
+			v = describe(itemID)
+			info[itemID] = v
+		}
+		return v
+	}
 	now := s.clock()
 	vendor := viewer.VendorAuctionStock()
 	s.mu.Lock()
@@ -2175,30 +2244,65 @@ func (s *SocialHub) AuctionPage(viewer *progression.Profile, page int) ([]Auctio
 	s.rollVendorDayLocked(now)
 	rows := make([]AuctionEntry, 0, len(s.auctions)+len(vendor))
 	for _, a := range s.auctions {
+		if !auctionMatches(q, a.ItemID, infoOf(a.ItemID)) {
+			continue
+		}
 		left := max(0, a.ExpiresAt-now.Unix())
 		rows = append(rows, AuctionEntry{AuctionListing: *a, HoursLeft: uint8(min(int64(99), (left+3599)/3600))})
 	}
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID > rows[j].ID })
 	for i, v := range vendor {
 		left := vendorDailyStock - s.vendorSold[i]
-		if left <= 0 {
+		if left <= 0 || !auctionMatches(q, v.ItemID, infoOf(v.ItemID)) {
 			continue
 		}
 		rows = append(rows, AuctionEntry{
-			AuctionListing: progression.AuctionListing{ID: vendorAuctionIDBase + uint32(i), ItemID: v.ItemID, Count: v.Count, Seller: vendorAuctionSeller, Buyout: v.Buyout},
+			AuctionListing: progression.AuctionListing{ID: vendorAuctionIDBase + uint32(i), ItemID: v.ItemID, Count: v.Count, Seller: vendorAuctionSeller, Buyout: v.Buyout, ExpiresAt: now.Add(24 * time.Hour).Unix()},
 			Vendor:         true,
 			Stock:          left,
 			HoursLeft:      24,
 		})
 	}
-	pages := max(1, (len(rows)+protocol.MaxAuctionListings-1)/protocol.MaxAuctionListings)
+	if q.Sort != protocol.AuctionSortNewest {
+		// Vendor rows (IDs from vendorAuctionIDBase) tie-break after player rows, newest first.
+		newer := func(a, b AuctionEntry) int {
+			if a.Vendor != b.Vendor {
+				if a.Vendor {
+					return 1
+				}
+				return -1
+			}
+			return cmp.Compare(b.ID, a.ID)
+		}
+		slices.SortStableFunc(rows, func(a, b AuctionEntry) int {
+			var c int
+			switch q.Sort {
+			case protocol.AuctionSortPriceAsc:
+				c = cmp.Compare(a.Buyout, b.Buyout)
+			case protocol.AuctionSortPriceDesc:
+				c = cmp.Compare(b.Buyout, a.Buyout)
+			case protocol.AuctionSortName:
+				c = strings.Compare(strings.ToLower(infoOf(a.ItemID).Name), strings.ToLower(infoOf(b.ItemID).Name))
+			case protocol.AuctionSortLevelDesc:
+				c = cmp.Compare(infoOf(b.ItemID).Level, infoOf(a.ItemID).Level)
+			case protocol.AuctionSortTimeLeft:
+				c = cmp.Compare(a.ExpiresAt, b.ExpiresAt)
+			}
+			if c != 0 {
+				return c
+			}
+			return newer(a, b)
+		})
+	}
+	total := len(rows)
+	pages := max(1, (total+protocol.MaxAuctionListings-1)/protocol.MaxAuctionListings)
 	page = ((page % pages) + pages) % pages
 	start := page * protocol.MaxAuctionListings
-	end := min(len(rows), start+protocol.MaxAuctionListings)
+	end := min(total, start+protocol.MaxAuctionListings)
 	if start >= end {
-		return nil, pages
+		return nil, pages, total
 	}
-	return rows[start:end], pages
+	return rows[start:end], pages, total
 }
 
 func (s *SocialHub) queueLetterLocked(recipient string, m progression.MailRecord) {

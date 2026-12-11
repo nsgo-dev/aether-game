@@ -3,6 +3,7 @@ package sim
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
 
@@ -46,13 +47,36 @@ type tradeSessionState struct {
 	partnerItems  []protocol.TradeItemView
 }
 
-func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16) {
+func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *[]protocol.ExtField) {
 	if p == nil || p.profile == nil || p.isBot {
 		return
 	}
 	p.profile.EnsureEconomyInitialized()
 	var notice string
 	switch {
+	case arg == protocol.EconActPrevAH:
+		p.soc.ahPage--
+		w.markProfileDirty(p.peerID, "拍卖行翻页")
+		return
+
+	case arg == protocol.EconActSearchAH:
+		q := protocol.DefaultAuctionQuery()
+		if ext != nil {
+			if raw, ok := protocol.ExtGet(*ext, protocol.ExtTagAuctionQuery); ok {
+				parsed, err := protocol.DecodeAuctionQuery(raw)
+				if err != nil {
+					w.markProfileDirty(p.peerID, "拍卖行搜索条件无效")
+					return
+				}
+				q = parsed
+			}
+		}
+		p.soc.ahPage = int(q.Page)
+		q.Page = 0
+		p.ahQuery = &q
+		w.markProfileDirty(p.peerID, "")
+		return
+
 	case arg < protocol.EconActPostBagBase+progression.BagSize || arg == protocol.EconActRefreshAH:
 		// Shared server-wide Auction House (see SocialHub): buyout, bid, cancel, status, post and paging.
 		w.handleAuctionAction(p, arg)
@@ -258,6 +282,58 @@ func (w *World) lostReturnAlert(owner string, m progression.MailRecord) func(err
 	}
 }
 
+// auctionQueryOf returns p's Auction House search (every listing, newest first, when the player has not searched).
+func auctionQueryOf(p *playerState) protocol.AuctionQuery {
+	if p.ahQuery == nil {
+		return protocol.DefaultAuctionQuery()
+	}
+	return *p.ahQuery
+}
+
+// auctionSearchPage returns p's current Auction House page under p's search, and the page count; it records the number of matches for the ExtTagAuctionResult field.
+func (w *World) auctionSearchPage(p *playerState) ([]AuctionEntry, int) {
+	rows, pages, total := w.social().AuctionSearch(p.profile, auctionQueryOf(p), p.soc.ahPage, w.describeAuctionItem)
+	p.ahTotal = total
+	return rows, pages
+}
+
+// describeAuctionItem resolves the catalog metadata the Auction House filters and sorts on: name, equipment slot, category, rarity tier and item level (item_meta.yaml).
+func (w *World) describeAuctionItem(itemID string) AuctionItemInfo {
+	info := AuctionItemInfo{Name: itemID}
+	def, ok := w.bundle.Items.Item(itemID)
+	if !ok {
+		return info
+	}
+	if def.Name != "" {
+		info.Name = def.Name
+	}
+	info.Slot = def.Equip
+	switch {
+	case def.Equip != "":
+		info.Category = protocol.AuctionSlotGear
+	case def.HasTag("consumable"):
+		info.Category = protocol.AuctionSlotConsumable
+	default:
+		info.Category = protocol.AuctionSlotMaterial
+	}
+	info.Rarity = progression.ItemRarityTier(w.bundle, itemID)
+	if m, ok := w.bundle.ItemMeta(itemID); ok {
+		info.Level = uint8(min(255, max(0, m.ItemLevel)))
+	}
+	return info
+}
+
+// appendEconomyExt adds the economy fields of p's profile update: the Auction House search result (ExtTagAuctionResult) describing the page in EconomyView.Auctions.
+func (w *World) appendEconomyExt(p *playerState, ext []protocol.ExtField) []protocol.ExtField {
+	if p == nil || p.profile == nil || p.soc.ahPages == 0 {
+		return ext
+	}
+	q := auctionQueryOf(p)
+	q.Page = uint16(max(0, p.soc.ahPage))
+	res := protocol.AuctionResult{Query: q, Pages: uint16(min(p.soc.ahPages, math.MaxUint16)), Total: uint16(min(p.ahTotal, math.MaxUint16))}
+	return protocol.ExtSet(ext, protocol.ExtTagAuctionResult, protocol.AppendAuctionResult(nil, res))
+}
+
 func (w *World) itemDisplayName(itemID string) string {
 	if def, ok := w.bundle.Items.Item(itemID); ok && def.Name != "" {
 		return def.Name
@@ -377,7 +453,7 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 			}
 		}
 		if len(p.trade.myItems) >= protocol.MaxTradeItems {
-			w.markProfileDirty(p.peerID, "交易栏最多放置 4 件物品")
+			w.markProfileDirty(p.peerID, fmt.Sprintf("交易栏最多放置 %d 件物品", protocol.MaxTradeItems))
 			return
 		}
 		p.trade.myItems = append(p.trade.myItems, protocol.TradeItemView{
@@ -514,6 +590,12 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 
 // openPeerTrade handles p opening a trade with another live player. Opening is a request: the target accepts by opening a trade with p in turn (the trade panel or /trade <name>), and only then do both sessions start. A target already trading with someone else is refused and keeps its session. It returns the notice for p and whether the request or the trade went through.
 func (w *World) openPeerTrade(p, target *playerState) (string, bool) {
+	if w.social().Blocked(p.name, target.name) {
+		return "无法与 " + target.name + " 交易：" + errBlocked.Error(), false
+	}
+	if reason := w.peerTradeBlock(p, target); reason != "" {
+		return reason, false
+	}
 	if t := target.trade; t != nil && t.active {
 		if t.partnerPeer == p.peerID && p.trade != nil && p.trade.active && p.trade.partnerPeer == target.peerID {
 			return fmt.Sprintf("已在与玩家 %s 交易中", target.name), false
@@ -532,6 +614,54 @@ func (w *World) openPeerTrade(p, target *playerState) (string, bool) {
 	p.trade = &tradeSessionState{requested: true, partnerIdx: -1, partnerPeer: target.peerID, partnerName: target.name, partnerRealm: progression.LocalRealmName}
 	w.markProfileDirty(target.peerID, fmt.Sprintf("%s 请求与你交易：输入 /trade %s 或在交易面板选择对方即可接受", p.name, p.name))
 	return fmt.Sprintf("已向玩家 %s 发送交易请求，等待对方接受", target.name), true
+}
+
+// tradeMaxDistance is how far apart (meters, in 3D) two players may stand while they trade; a trade request or an open trade between players farther apart is refused or cancelled.
+const tradeMaxDistance = 10.0
+
+// peerTradeBlock returns why p and other cannot trade right now, or "": a trade needs both players alive, out of combat and within tradeMaxDistance of each other.
+func (w *World) peerTradeBlock(p, other *playerState) string {
+	switch {
+	case p.isDead():
+		return "你已阵亡，无法交易"
+	case other.isDead():
+		return fmt.Sprintf("%s 已阵亡，无法交易", other.name)
+	case p.combatTicks > 0:
+		return "战斗中无法交易"
+	case other.combatTicks > 0:
+		return fmt.Sprintf("%s 正在战斗中，无法交易", other.name)
+	}
+	dx, dy, dz := float64(p.x-other.x), float64(p.y-other.y), float64(p.z-other.z)
+	if math.Sqrt(dx*dx+dy*dy+dz*dz) > tradeMaxDistance {
+		return fmt.Sprintf("与 %s 的距离超过 %.0f 米，无法交易", other.name, tradeMaxDistance)
+	}
+	return ""
+}
+
+// stepPeerTrades cancels every live trade (and pending trade request) between players that can no longer trade: a partner that disconnected or left the room, died, entered combat or moved beyond tradeMaxDistance. Nothing changes hands before both sides confirm, so a cancel never moves gold or items. It runs once per world tick.
+func (w *World) stepPeerTrades() {
+	for _, p := range w.humanPlayers {
+		t := p.trade
+		if t == nil || t.partnerPeer == 0 || (!t.active && !t.requested) {
+			continue
+		}
+		other := w.players[t.partnerPeer]
+		if other == nil || other.isBot || other.profile == nil {
+			p.trade = nil
+			w.markProfileDirty(p.peerID, "交易对象已离开，交易已取消")
+			continue
+		}
+		reason := w.peerTradeBlock(p, other)
+		if reason == "" {
+			continue
+		}
+		if ot := other.trade; ot != nil && ot.partnerPeer == p.peerID {
+			other.trade = nil
+			w.markProfileDirty(other.peerID, "交易已取消："+w.peerTradeBlock(other, p))
+		}
+		p.trade = nil
+		w.markProfileDirty(p.peerID, "交易已取消："+reason)
+	}
 }
 
 // cancelPeerTrade ends p's current live trade (telling the partner) before p starts another one.
@@ -562,6 +692,15 @@ func (w *World) syncLivePeerTrade(p *playerState) {
 		p.trade.partnerLocked = false
 	}
 	w.markProfileDirty(other.peerID, "")
+}
+
+// tradeItemQty lists the item quantities of one side of a trade.
+func tradeItemQty(items []protocol.TradeItemView) []progression.ItemQty {
+	out := make([]progression.ItemQty, len(items))
+	for i, it := range items {
+		out[i] = progression.ItemQty{ItemID: it.ItemID, Qty: int(it.Count)}
+	}
+	return out
 }
 
 func (w *World) executeAtomicTrade(p *playerState) error {
@@ -599,6 +738,16 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 		}
 		if !other.profile.GoldFits(int(other.trade.myGold), int(tr.myGold)) {
 			return fmt.Errorf("交易后对方的金币将超过上限 %d，交易已中止", progression.MaxGold)
+		}
+		if reason := w.peerTradeBlock(p, other); reason != "" {
+			return fmt.Errorf("%s，交易已中止", reason)
+		}
+		// Each side's incoming items must fit its bag (counting the stacks it hands over) or its mail queue, or the swap is refused before anything moves.
+		if !p.profile.CanDeliverItems(tradeItemQty(other.trade.myItems), len(tr.myItems)) {
+			return fmt.Errorf("你的行囊与邮箱都放不下对方的物品，交易已中止")
+		}
+		if !other.profile.CanDeliverItems(tradeItemQty(tr.myItems), len(other.trade.myItems)) {
+			return fmt.Errorf("对方的行囊与邮箱都放不下你的物品，交易已中止")
 		}
 		// Remove both sides' items & transfer Gold.
 		for _, it := range tr.myItems {
