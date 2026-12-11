@@ -3,8 +3,6 @@ package main
 import (
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 
@@ -214,14 +212,6 @@ func defaultUIKeybinds() map[string]string {
 	return m
 }
 
-func uiConfigPath() string {
-	dir, err := os.UserConfigDir()
-	if err != nil || dir == "" {
-		return ""
-	}
-	return filepath.Join(dir, "aether-game", "ui_config.json")
-}
-
 func (a *clientApp) initUISystems() {
 	a.uiAddons = defaultUIAddons()
 	a.uiKeybinds = defaultUIKeybinds()
@@ -230,31 +220,29 @@ func (a *clientApp) initUISystems() {
 		{Name: "配装方案 2"},
 	}
 	if !a.opts.ephemeralSave {
-		if path := uiConfigPath(); path != "" {
-			if raw, err := os.ReadFile(path); err == nil {
-				var cfg persistedUIConfig
-				if json.Unmarshal(raw, &cfg) == nil {
-					for k, v := range cfg.Addons {
-						a.uiAddons[k] = v
+		if raw, ok := a.loadUIConfigRaw(); ok {
+			var cfg persistedUIConfig
+			if json.Unmarshal(raw, &cfg) == nil {
+				for k, v := range cfg.Addons {
+					a.uiAddons[k] = v
+				}
+				for k, v := range cfg.Keybinds {
+					if _, known := a.uiKeybinds[k]; known && v != "" {
+						a.uiKeybinds[k] = strings.ToLower(v)
 					}
-					for k, v := range cfg.Keybinds {
-						if _, known := a.uiKeybinds[k]; known && v != "" {
-							a.uiKeybinds[k] = strings.ToLower(v)
-						}
-					}
-					normalizeKeybinds(a.uiKeybinds)
-					if cfg.MinimapZoom >= 0.7 && cfg.MinimapZoom <= 1.6 {
-						a.minimapZoom.Set(cfg.MinimapZoom)
-					}
-					a.minimapRotate.Set(cfg.MinimapRotate)
-					if cfg.MinimapFilters != 0 {
-						a.minimapFilters.Set(cfg.MinimapFilters)
-					}
-					a.actionBarLocked.Set(cfg.ActionBarLocked)
-					for i := range 2 {
-						if cfg.GearPresets[i].Name != "" {
-							a.gearPresets[i] = cfg.GearPresets[i]
-						}
+				}
+				normalizeKeybinds(a.uiKeybinds)
+				if cfg.MinimapZoom >= 0.7 && cfg.MinimapZoom <= 1.6 {
+					a.minimapZoom.Set(cfg.MinimapZoom)
+				}
+				a.minimapRotate.Set(cfg.MinimapRotate)
+				if cfg.MinimapFilters != 0 {
+					a.minimapFilters.Set(cfg.MinimapFilters)
+				}
+				a.actionBarLocked.Set(cfg.ActionBarLocked)
+				for i := range 2 {
+					if cfg.GearPresets[i].Name != "" {
+						a.gearPresets[i] = cfg.GearPresets[i]
 					}
 				}
 			}
@@ -267,11 +255,6 @@ func (a *clientApp) saveUIConfig() {
 	if a.opts.ephemeralSave {
 		return
 	}
-	path := uiConfigPath()
-	if path == "" {
-		return
-	}
-	_ = os.MkdirAll(filepath.Dir(path), 0o755)
 	cfg := persistedUIConfig{
 		Addons:          a.uiAddons,
 		Keybinds:        a.uiKeybinds,
@@ -282,7 +265,7 @@ func (a *clientApp) saveUIConfig() {
 		GearPresets:     a.gearPresets,
 	}
 	if data, err := json.MarshalIndent(cfg, "", "  "); err == nil {
-		_ = os.WriteFile(path, data, 0o644)
+		a.storeUIConfigRaw(data)
 	}
 }
 

@@ -1436,6 +1436,24 @@ func (a *clientApp) localHeroPos() (float32, float32, float32, bool) {
 	return 0, 0, 0, false
 }
 
+// trackVictoryEdge runs the client-side effects of a boss victory once per win: achievement counters and fireworks. It grants nothing: rewards are server-authoritative, so the crystal balance only changes through the server's Economy view.
+func (a *clientApp) trackVictoryEdge(snap protocol.Snapshot) {
+	if snap.EncounterState != protocol.EncounterVictory {
+		a.prevVictory = false
+		return
+	}
+	if a.prevVictory {
+		return
+	}
+	a.prevVictory = true
+	a.achBossKills++
+	if a.renderer.particles != nil && !a.renderer.vfxOff {
+		hx, hy, hz, _ := a.localHeroPos()
+		a.renderer.particles.SpawnVictoryFireworks(snap.Boss.X, snap.Boss.Z, hx, hy, hz)
+	}
+	a.checkAchievements()
+}
+
 func (a *clientApp) finishStep() {
 	now := time.Now()
 	a.pruneVFX(now)
@@ -1610,19 +1628,7 @@ func (a *clientApp) finishStep() {
 				a.checkAchievements()
 			}
 		}
-		if snap.EncounterState == protocol.EncounterVictory && !a.prevVictory {
-			a.prevVictory = true
-			a.achBossKills++
-			a.crystals.Set(a.crystals.Get() + 40)
-			a.appendLocalSystemChat("副本首领击败！额外奖励星辉结晶 ×40")
-			if a.renderer.particles != nil && !a.renderer.vfxOff {
-				hx, hy, hz, _ := a.localHeroPos()
-				a.renderer.particles.SpawnVictoryFireworks(snap.Boss.X, snap.Boss.Z, hx, hy, hz)
-			}
-			a.checkAchievements()
-		} else if snap.EncounterState != protocol.EncounterVictory {
-			a.prevVictory = false
-		}
+		a.trackVictoryEdge(snap)
 		if !a.hasLastHUD || !hudModelsEqual(&a.lastHUD, &vm) {
 			if len(vm.partyMembers) > 0 {
 				vm.partyMembers = append([]partyMemberVM(nil), vm.partyMembers...)
