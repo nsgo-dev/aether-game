@@ -59,6 +59,8 @@ func pvpKindLabel(k progression.PvPKind) string {
 	switch k {
 	case progression.PvPArena:
 		return "1v1 竞技场"
+	case progression.PvPArena2v2:
+		return "2v2 竞技场"
 	case progression.PvPBattleground:
 		return "2v2 战场"
 	case progression.PvPPracticeArena:
@@ -151,18 +153,40 @@ func (w *World) pvpLockedTarget(p *playerState) *playerState {
 	return nil
 }
 
-// resolvePvPHit applies one authoritative PvP hit from attacker to victim with the normal damage formula (power, rank, combo, crit) and the victim's dodge, shields and damage_taken.
+// pvpMaxHitPct is the PvP anti-burst modifier: no single PvP hit takes more than this share of the victim's max health, after the victim's damage taken modifiers.
+const pvpMaxHitPct = 0.40
+
+// inSanctuaryTown reports whether p stands inside the Sanctuary Town safe zone.
+func inSanctuaryTown(p *playerState) bool {
+	return p.x*p.x+p.z*p.z < world.TownSafeRadius*world.TownSafeRadius
+}
+
+// pvpHitCap returns the largest raw hit (before the victim's damage_taken, which damagePlayerFrom applies) that keeps the final damage within pvpMaxHitPct of victim's max health.
+func pvpHitCap(victim *playerState) float64 {
+	limit := math.Floor(victim.maxHealth * pvpMaxHitPct)
+	if mult := victim.sheet.Value("damage_taken"); mult > 0 {
+		return limit / mult
+	}
+	return limit
+}
+
+// resolvePvPHit applies one authoritative PvP hit from attacker to victim with the normal damage formula (power, rank, combo, crit) and the victim's dodge, shields and damage_taken, capped at pvpMaxHitPct of the victim's max health so nobody can be one-shot. Duels never land inside Sanctuary Town.
 func (w *World) resolvePvPHit(attacker, victim *playerState, base, rankMult, comboMult float64, guaranteedCrit bool, label string) {
+	if f := victim.soc.fight; f != nil && f.kind == progression.PvPDuel && (inSanctuaryTown(attacker) || inSanctuaryTown(victim)) {
+		w.emitCastFail(attacker, "安全区内禁止切磋")
+		return
+	}
 	est, isCrit := w.applyScaledDamage(attacker, w.pvpScratchSheet(), base, rankMult, comboMult, false, guaranteedCrit, 0)
 	if est <= 0 {
 		return
 	}
+	raw := math.Min(float64(est), pvpHitCap(victim))
 	kind := protocol.EventCastHit
 	if isCrit {
 		kind = protocol.EventCritHit
 	}
-	w.emitEvent(protocol.CombatEvent{Kind: kind, SourcePeer: uint32(attacker.peerID), TargetID: uint32(victim.peerID), FromX: attacker.x, FromZ: attacker.z, ToX: victim.x, ToZ: victim.z, Value: est, Label: label})
-	w.damagePlayerFrom(victim, float64(est), attacker.x, attacker.z, label)
+	w.emitEvent(protocol.CombatEvent{Kind: kind, SourcePeer: uint32(attacker.peerID), TargetID: uint32(victim.peerID), FromX: attacker.x, FromZ: attacker.z, ToX: victim.x, ToZ: victim.z, Value: int32(math.Round(raw)), Label: label})
+	w.damagePlayerFrom(victim, raw, attacker.x, attacker.z, label)
 	w.checkPvPDefeat(victim)
 }
 
@@ -225,6 +249,7 @@ func (w *World) startPvPFight(kind progression.PvPKind, matchID uint32, teams [2
 			f.teams[t] = append(f.teams[t], p.peerID)
 			f.names[p.peerID] = p.name
 			p.profile.EnsureRealmInitialized()
+			p.profile.EnsurePvPSeason(w.now())
 			f.ratings[p.peerID] = p.profile.Realm.ArenaRating
 			p.soc.fight = f
 			p.soc.duelFrom = 0
@@ -279,9 +304,9 @@ func (w *World) finishPvPFight(f *pvpFight, winner int) {
 				continue
 			}
 			won := t == winner
-			_, honor, summary := p.profile.RecordPvPResult(f.kind, won, f.avgRating(1-t), w.pvpTeamLabel(f, 1-t))
+			_, honor, summary := p.profile.RecordPvPResultAt(w.now(), f.kind, won, f.avgRating(1-t), w.pvpTeamLabel(f, 1-t))
 			// Faction reputation follows the same daily reward cap as honor, so capped fights cannot farm it.
-			if won && honor > 0 && f.kind == progression.PvPArena {
+			if won && honor > 0 && f.kind.Rated() {
 				p.profile.AddFactionRep(0, 40)
 			}
 			if won && honor > 0 && f.kind == progression.PvPBattleground {
@@ -316,7 +341,7 @@ func (w *World) abandonPvPFight(p *playerState) {
 	// The leaver takes the loss now (rating, losses, streak): finishPvPFight only pays players still in the fight, so leaving a losing match must not protect the leaver's record. The caller (RemovePlayer) saves the profile right after.
 	p.soc.fight = nil
 	if p.profile != nil {
-		_, _, _ = p.profile.RecordPvPResult(f.kind, false, f.avgRating(1-t), w.pvpTeamLabel(f, 1-t))
+		_, _, _ = p.profile.RecordPvPResultAt(w.now(), f.kind, false, f.avgRating(1-t), w.pvpTeamLabel(f, 1-t))
 	}
 	for _, id := range f.teams[t] {
 		if !f.defeated[id] && w.players[id] != nil && id != p.peerID {
@@ -501,6 +526,9 @@ func (w *World) challengeDuel(p, target *playerState) string {
 	if pvpEntryBlock(target) != "" {
 		return "对方阵亡或正在战斗中，暂时无法切磋"
 	}
+	if inSanctuaryTown(p) || inSanctuaryTown(target) {
+		return duelTownBlock
+	}
 	if math.Hypot(float64(target.x-p.x), float64(target.z-p.z)) > 40 {
 		return "对方距离太远（需在 40 米内）"
 	}
@@ -550,33 +578,53 @@ func (w *World) acceptDuel(p *playerState) {
 		w.markProfileDirty(p.peerID, "对方阵亡或正在战斗中，暂时无法切磋")
 		return
 	}
+	if inSanctuaryTown(p) || inSanctuaryTown(from) {
+		w.markProfileDirty(p.peerID, duelTownBlock)
+		return
+	}
 	w.startPvPFight(progression.PvPDuel, 0, [2][]*playerState{{from}, {p}})
 }
+
+// duelTownBlock is the notice for a duel challenged or accepted inside the Sanctuary Town safe zone.
+const duelTownBlock = "主城安全区内禁止切磋，请先离开主城"
 
 // handlePvPAction handles the PvP RealmAct sub-actions.
 func (w *World) handlePvPAction(p *playerState, arg uint8) {
 	hub := w.social()
 	notice := ""
 	switch {
-	case arg == protocol.RealmActArenaQueue || arg == protocol.RealmActBattleground:
+	case arg == protocol.RealmActArenaQueue || arg == protocol.RealmActBattleground || arg == protocol.RealmActArena2v2Queue:
 		kind := progression.PvPArena
-		if arg == protocol.RealmActBattleground {
+		switch arg {
+		case protocol.RealmActBattleground:
 			kind = progression.PvPBattleground
+		case protocol.RealmActArena2v2Queue:
+			kind = progression.PvPArena2v2
 		}
 		if p.soc.fight != nil {
 			notice = "你已在一场 PvP 对局中"
 			break
 		}
 		p.profile.EnsureRealmInitialized()
+		p.profile.EnsurePvPSeason(w.now())
 		if err := hub.QueuePvP(p.name, kind, p.profile.Realm.ArenaRating); err != nil {
 			notice = "加入队列失败：" + err.Error()
 			break
 		}
 		notice = fmt.Sprintf("已加入全服%s队列，正在匹配真实玩家", pvpKindLabel(kind))
+		if kind.Rated() {
+			notice = fmt.Sprintf("已加入全服%s队列，按赛季积分（%d）匹配真实玩家", pvpKindLabel(kind), p.profile.Realm.ArenaRating)
+		}
 	case arg == protocol.RealmActPvPLeaveQueue:
-		if hub.LeavePvPQueue(p.name) {
+		left, dodged := hub.LeavePvPQueue(p.name)
+		switch {
+		case dodged:
+			// Dodging a found rated match is settled as a loss right away (applyPvPDodges).
+			w.applyPvPDodges(p)
+			return
+		case left:
 			notice = "已退出 PvP 匹配队列"
-		} else {
+		default:
 			notice = "当前不在 PvP 匹配队列中"
 		}
 	case arg == protocol.RealmActArenaPractice || arg == protocol.RealmActBGPractice:
@@ -621,8 +669,32 @@ func (w *World) handlePvPAction(p *playerState, arg uint8) {
 	w.markProfileDirty(p.peerID, notice)
 }
 
-// startReadyPvPMatches starts hub matches whose players have all arrived in this World.
+// applyPvPDodges settles the rated matches p dodged (left the queue after a match was found, or never arrived before the gather timeout) as losses against the opposing team's mean rating, then saves the profile.
+func (w *World) applyPvPDodges(p *playerState) {
+	if p == nil || p.profile == nil {
+		return
+	}
+	dodges := w.social().TakePvPDodges(p.name)
+	if len(dodges) == 0 {
+		return
+	}
+	for _, d := range dodges {
+		_, _, summary := p.profile.RecordPvPResultAt(w.now(), d.kind, false, d.oppRating, "逃避对局")
+		if p.profile.Realm.ArenaDodgePenalty < 65535 {
+			p.profile.Realm.ArenaDodgePenalty++
+		}
+		w.markProfileDirty(p.peerID, "放弃已匹配的排位对局，按败北结算："+summary)
+	}
+	w.persistProfile(p)
+}
+
+// startReadyPvPMatches settles dodged rated matches and starts hub matches whose players have all arrived in this World.
 func (w *World) startReadyPvPMatches() {
+	for _, p := range w.humans() {
+		if p.profile != nil {
+			w.applyPvPDodges(p)
+		}
+	}
 	if w.zone != protocol.ZoneHub {
 		return
 	}

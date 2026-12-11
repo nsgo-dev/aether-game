@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"math"
 	"time"
+
+	"github.com/nsgo-dev/aether-game/data"
 )
 
 const (
@@ -27,7 +29,15 @@ const (
 	PvPBattleground
 	PvPPracticeArena
 	PvPPracticeBattleground
+	// PvPArena2v2 is the rated 2v2 Arena: teams are matched by rating and every fighter's personal season rating moves by EloDelta against the opposing team's mean rating.
+	PvPArena2v2
 )
+
+// Rated reports whether fights of kind move the season arena rating.
+func (k PvPKind) Rated() bool { return k == PvPArena || k == PvPArena2v2 }
+
+// ArenaStartRating is the rating every character starts each PvP season with.
+const ArenaStartRating = 1200
 
 // ArenaMinRating is the floor of the persisted Elo arena rating.
 const ArenaMinRating = 800
@@ -247,12 +257,43 @@ type RealmState struct {
 	CodexUnlockedMask  uint16    `json:"codexUnlockedMask,omitempty"`
 	CodexClaimedMask   uint16    `json:"codexClaimedMask,omitempty"`
 	CodexKills         [8]uint16 `json:"codexKills,omitempty"`
+	// ArenaSeason is the PvP season (data.PvPSeasonID) ArenaRating and the Season* record belong to; 0 on saves from before seasons.
+	ArenaSeason       uint16 `json:"arenaSeason,omitempty"`
+	SeasonWins        uint16 `json:"seasonWins,omitempty"`
+	SeasonLosses      uint16 `json:"seasonLosses,omitempty"`
+	SeasonBestRating  uint16 `json:"seasonBestRating,omitempty"`
+	PrevSeasonRating  uint16 `json:"prevSeasonRating,omitempty"`
+	Arena2v2Wins      uint16 `json:"arena2v2Wins,omitempty"`
+	Arena2v2Losses    uint16 `json:"arena2v2Losses,omitempty"`
+	ArenaDodgePenalty uint16 `json:"arenaDodgePenalty,omitempty"` // rated matches lost by dodging a found match or leaving a running one
+}
+
+// EnsurePvPSeason moves the character into the PvP season containing now and reports whether it rolled over. A new season stores the final rating of the last one in PrevSeasonRating, resets ArenaRating to ArenaStartRating and clears the season record and streak; lifetime win counters stay. Seasons only move forward, so a clock reading an earlier season never resets anything. A save from before seasons adopts the current season without a reset.
+func (p *Profile) EnsurePvPSeason(now time.Time) bool {
+	p.EnsureRealmInitialized()
+	id := data.PvPSeasonID(now)
+	if p.Realm.ArenaSeason == 0 {
+		p.Realm.ArenaSeason = id
+		p.Realm.SeasonBestRating = max(p.Realm.SeasonBestRating, p.Realm.ArenaRating)
+		return false
+	}
+	if id <= p.Realm.ArenaSeason {
+		return false
+	}
+	p.Realm.PrevSeasonRating = p.Realm.ArenaRating
+	p.Realm.ArenaSeason = id
+	p.Realm.ArenaRating = ArenaStartRating
+	p.Realm.SeasonBestRating = ArenaStartRating
+	p.Realm.SeasonWins = 0
+	p.Realm.SeasonLosses = 0
+	p.Realm.ArenaStreak = 0
+	return true
 }
 
 // EnsureRealmInitialized guarantees sensible starter values for new and migrated profiles.
 func (p *Profile) EnsureRealmInitialized() {
 	if p.Realm.ArenaRating == 0 {
-		p.Realm.ArenaRating = 1200
+		p.Realm.ArenaRating = ArenaStartRating
 	}
 	if p.Realm.HomeLevel == 0 {
 		p.Realm.HomeLevel = 1
@@ -318,23 +359,38 @@ func (p *Profile) ensurePvPDailyCycle(now time.Time) {
 
 // RecordPvPResult applies the outcome of a PvP fight the simulation actually played out (no dice): opponents is a display label for the summary and oppRating the opponents' average arena rating. Arena fights move the persisted Elo rating (EloDelta) and win/loss counters; battlegrounds and duels count wins; practice fights against AI bots only pay honor. Honor and gold are paid for at most the daily reward cap of each mode (MaxDailyArenaRewards, MaxDailyBGRewards, MaxDailyDuelRewards), so repeated fights cannot be farmed.
 func (p *Profile) RecordPvPResult(kind PvPKind, won bool, oppRating uint16, opponents string) (ratingDelta, honorGain int, summary string) {
+	return p.RecordPvPResultAt(time.Now(), kind, won, oppRating, opponents)
+}
+
+// RecordPvPResultAt is RecordPvPResult on the server clock now: the result first rolls the character into the PvP season containing now (EnsurePvPSeason), so a rated fight always moves the current season's rating. Rated 1v1 and 2v2 Arena fights share the personal season rating; oppRating is the opposing team's mean rating.
+func (p *Profile) RecordPvPResultAt(now time.Time, kind PvPKind, won bool, oppRating uint16, opponents string) (ratingDelta, honorGain int, summary string) {
 	p.EnsureRealmInitialized()
-	p.ensurePvPDailyCycle(time.Now())
+	p.EnsurePvPSeason(now)
+	p.ensurePvPDailyCycle(now)
 	outcome := "败北"
 	if won {
 		outcome = "胜利"
 	}
 	switch kind {
-	case PvPArena:
+	case PvPArena, PvPArena2v2:
 		ratingDelta = EloDelta(p.Realm.ArenaRating, oppRating, won)
 		p.Realm.ArenaRating = uint16(max(ArenaMinRating, int(p.Realm.ArenaRating)+ratingDelta))
+		p.Realm.SeasonBestRating = max(p.Realm.SeasonBestRating, p.Realm.ArenaRating)
 		if won {
 			p.Realm.ArenaWins++
+			p.Realm.SeasonWins++
+			if kind == PvPArena2v2 {
+				p.Realm.Arena2v2Wins++
+			}
 			if p.Realm.ArenaStreak < 99 {
 				p.Realm.ArenaStreak++
 			}
 		} else {
 			p.Realm.ArenaLosses++
+			p.Realm.SeasonLosses++
+			if kind == PvPArena2v2 {
+				p.Realm.Arena2v2Losses++
+			}
 			p.Realm.ArenaStreak = 0
 		}
 		if p.Realm.ArenaMatchesToday < MaxDailyArenaRewards {
@@ -345,7 +401,11 @@ func (p *Profile) RecordPvPResult(kind PvPKind, won bool, oppRating uint16, oppo
 				p.creditGold(60)
 			}
 		}
-		summary = fmt.Sprintf("1v1 竞技场对阵【%s】%s，积分 %+d（%d）", opponents, outcome, ratingDelta, p.Realm.ArenaRating)
+		mode := "1v1 竞技场"
+		if kind == PvPArena2v2 {
+			mode = "2v2 竞技场"
+		}
+		summary = fmt.Sprintf("%s对阵【%s】%s，S%d 赛季积分 %+d（%d）", mode, opponents, outcome, p.Realm.ArenaSeason, ratingDelta, p.Realm.ArenaRating)
 	case PvPBattleground:
 		if won {
 			p.Realm.BGWins++
@@ -383,7 +443,7 @@ func (p *Profile) RecordPvPResult(kind PvPKind, won bool, oppRating uint16, oppo
 	p.Economy.Honor += honorGain
 	if honorGain > 0 {
 		summary += fmt.Sprintf("，荣誉 +%d", honorGain)
-	} else if won || kind == PvPArena || kind == PvPBattleground {
+	} else if won || kind.Rated() || kind == PvPBattleground {
 		summary += "（今日赏金次数已用完）"
 	}
 	p.Realm.LastPvPSummary = summary

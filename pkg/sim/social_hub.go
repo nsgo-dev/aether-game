@@ -114,6 +114,7 @@ type pvpQueueEntry struct {
 type pvpMatch struct {
 	id      uint32
 	kind    progression.PvPKind
+	ratings map[string]uint16 // queued rating per canonical name, for dodge penalties
 	tag     string
 	teams   [2][]string // canonical names
 	names   map[string]string
@@ -190,7 +191,8 @@ type SocialHub struct {
 	refreshing    bool
 	refreshSerial uint64
 
-	pvpQueues   [2][]pvpQueueEntry
+	pvpQueues   [3][]pvpQueueEntry // 0 rated 1v1 Arena, 1 Battleground, 2 rated 2v2 Arena (pvpQueueIndex)
+	pvpDodges   map[string][]PvPDodge
 	matches     map[uint32]*pvpMatch
 	matchOf     map[string]uint32
 	nextMatchID uint32
@@ -2168,18 +2170,116 @@ func (s *SocialHub) removeFromQueuesLocked(key string) {
 // ---- PvP queues ----
 
 func pvpQueueIndex(kind progression.PvPKind) int {
-	if kind == progression.PvPBattleground {
+	switch kind {
+	case progression.PvPBattleground:
 		return 1
+	case progression.PvPArena2v2:
+		return 2
 	}
 	return 0
 }
 
-// pvpTeamSize is the players per side: 1v1 arena, 2v2 battleground.
+// pvpQueueKind is the inverse of pvpQueueIndex.
+func pvpQueueKind(qi int) progression.PvPKind {
+	switch qi {
+	case 1:
+		return progression.PvPBattleground
+	case 2:
+		return progression.PvPArena2v2
+	}
+	return progression.PvPArena
+}
+
+// pvpTeamSize is the players per side: 1v1 arena, 2v2 battleground and 2v2 arena.
 func pvpTeamSize(kind progression.PvPKind) int {
-	if kind == progression.PvPBattleground {
+	if kind == progression.PvPBattleground || kind == progression.PvPArena2v2 {
 		return 2
 	}
 	return 1
+}
+
+// Rated queue matching window: a rated match only forms when the spread between its highest and lowest queued rating fits the window of every member. The window starts at pvpRatingWindowBase and widens by pvpRatingWindowStep for every pvpRatingWindowEvery a player has waited, up to pvpRatingWindowMax, so close ratings match at once and lonely ratings still find a match eventually.
+const (
+	pvpRatingWindowBase  = 150
+	pvpRatingWindowStep  = 50
+	pvpRatingWindowEvery = 10 * time.Second
+	pvpRatingWindowMax   = 800
+)
+
+// pvpRatingWindow is the largest rating spread a player who has waited this long accepts.
+func pvpRatingWindow(waited time.Duration) int {
+	if waited < 0 {
+		waited = 0
+	}
+	return min(pvpRatingWindowMax, pvpRatingWindowBase+pvpRatingWindowStep*int(waited/pvpRatingWindowEvery))
+}
+
+// PvPDodge is a rated match a character dodged: it left the queue after the match was found, or never arrived in the match room before the gather timeout. The World the character is online in settles it as a loss against OppRating (the opposing team's mean queued rating).
+type PvPDodge struct {
+	kind      progression.PvPKind
+	oppRating uint16
+}
+
+// TakePvPDodges returns and clears the dodged rated matches of character name.
+func (s *SocialHub) TakePvPDodges(name string) []PvPDodge {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.pvpDodges[key]
+	delete(s.pvpDodges, key)
+	return out
+}
+
+// recordDodgeLocked books a loss for key, which dodged rated match m.
+func (s *SocialHub) recordDodgeLocked(m *pvpMatch, key string) {
+	if !m.kind.Rated() {
+		return
+	}
+	team := -1
+	for t, members := range m.teams {
+		if slices.Contains(members, key) {
+			team = t
+		}
+	}
+	if team < 0 {
+		return
+	}
+	sum, n := 0, 0
+	for _, k := range m.teams[1-team] {
+		sum += int(m.ratings[k])
+		n++
+	}
+	opp := uint16(progression.ArenaStartRating)
+	if n > 0 {
+		opp = uint16(sum / n)
+	}
+	if s.pvpDodges == nil {
+		s.pvpDodges = make(map[string][]PvPDodge)
+	}
+	s.pvpDodges[key] = append(s.pvpDodges[key], PvPDodge{kind: m.kind, oppRating: opp})
+}
+
+// formRatedGroups takes groups of need players out of q (sorted by rating) whose rating spread fits every member's pvpRatingWindow, scanning from the lowest rating, and returns the groups and what is left waiting.
+func formRatedGroups(q []pvpQueueEntry, need int, now time.Time) (groups [][]pvpQueueEntry, rest []pvpQueueEntry) {
+	rest = q
+	for i := 0; i+need <= len(rest); {
+		group := rest[i : i+need]
+		spread := int(group[need-1].rating) - int(group[0].rating)
+		fits := true
+		for _, e := range group {
+			if spread > pvpRatingWindow(now.Sub(e.since)) {
+				fits = false
+				break
+			}
+		}
+		if !fits {
+			i++
+			continue
+		}
+		groups = append(groups, slices.Clone(group))
+		rest = append(slices.Clone(rest[:i]), rest[i+need:]...)
+	}
+	return groups, rest
 }
 
 // QueuePvP adds an online character to the arena or battleground queue.
@@ -2200,22 +2300,31 @@ func (s *SocialHub) QueuePvP(name string, kind progression.PvPKind, rating uint1
 	return nil
 }
 
-// LeavePvPQueue removes character name from both PvP queues.
-func (s *SocialHub) LeavePvPQueue(name string) bool {
+// LeavePvPQueue removes character name from every PvP queue. Leaving after a rated match was found but before it started is a dodge: the match is cancelled for everyone, the leaver is booked a loss (TakePvPDodges) and dodged reports true.
+func (s *SocialHub) LeavePvPQueue(name string) (left, dodged bool) {
 	key := progression.CanonicalName(name)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	found := false
 	for k := range s.pvpQueues {
 		before := len(s.pvpQueues[k])
 		s.pvpQueues[k] = slices.DeleteFunc(s.pvpQueues[k], func(e pvpQueueEntry) bool { return e.key == key })
-		found = found || len(s.pvpQueues[k]) != before
+		left = left || len(s.pvpQueues[k]) != before
+	}
+	if id, ok := s.matchOf[key]; ok {
+		if m := s.matches[id]; m != nil && !m.started {
+			if m.kind.Rated() {
+				s.recordDodgeLocked(m, key)
+				dodged = true
+			}
+			s.cancelMatchLocked(id, m.names[key]+" 放弃了已匹配的对局，对局已取消")
+			left = true
+		}
 	}
 	s.bumpLocked(key)
-	return found
+	return left, dodged
 }
 
-// PvPQueueStatus reports which queue (0 none, 1 arena, 2 battleground) character name waits in, for how long, and whether a practice match is on offer.
+// PvPQueueStatus reports which queue (protocol.PvPQueue*: 0 none, 1 arena, 2 battleground, 3 2v2 arena) character name waits in, for how long, and whether a practice match is on offer.
 func (s *SocialHub) PvPQueueStatus(name string) (queue uint8, waited time.Duration, practice bool) {
 	key := progression.CanonicalName(name)
 	now := s.clock()
@@ -2238,19 +2347,25 @@ func (s *SocialHub) StepPvP() []string {
 	defer s.mu.Unlock()
 	var offered []string
 	for qi := range s.pvpQueues {
-		kind := progression.PvPArena
-		if qi == 1 {
-			kind = progression.PvPBattleground
-		}
+		kind := pvpQueueKind(qi)
 		need := 2 * pvpTeamSize(kind)
 		q := s.pvpQueues[qi]
 		// Drop entries whose character went offline.
 		q = slices.DeleteFunc(q, func(e pvpQueueEntry) bool { _, ok := s.online[e.key]; return !ok })
 		sort.SliceStable(q, func(i, j int) bool { return q[i].rating < q[j].rating })
-		for len(q) >= need {
-			group := slices.Clone(q[:need])
-			q = q[need:]
-			s.createMatchLocked(kind, group, now)
+		if kind.Rated() {
+			// Rated queues match by rating: a group forms only within every member's widening rating window.
+			var groups [][]pvpQueueEntry
+			groups, q = formRatedGroups(q, need, now)
+			for _, group := range groups {
+				s.createMatchLocked(kind, group, now)
+			}
+		} else {
+			for len(q) >= need {
+				group := slices.Clone(q[:need])
+				q = q[need:]
+				s.createMatchLocked(kind, group, now)
+			}
 		}
 		for i := range q {
 			if !q[i].offered && now.Sub(q[i].since) >= pvpPracticeOfferAfter {
@@ -2263,6 +2378,15 @@ func (s *SocialHub) StepPvP() []string {
 	}
 	for id, m := range s.matches {
 		if !m.started && now.Sub(m.created) > pvpMatchGatherTimeout {
+			// A rated match that times out because a player never arrived (went offline, or stayed out of the match room) counts as a dodge for that player.
+			for _, team := range m.teams {
+				for _, k := range team {
+					e, online := s.online[k]
+					if !online || (m.tag != "" && e.RoomTag != m.tag) {
+						s.recordDodgeLocked(m, k)
+					}
+				}
+			}
 			s.cancelMatchLocked(id, "对手未能及时进入对战房间，对局已取消")
 		}
 	}
@@ -2270,7 +2394,7 @@ func (s *SocialHub) StepPvP() []string {
 }
 
 func (s *SocialHub) createMatchLocked(kind progression.PvPKind, group []pvpQueueEntry, now time.Time) {
-	m := &pvpMatch{id: s.nextMatchID, kind: kind, created: now, names: make(map[string]string), origins: make(map[string]string)}
+	m := &pvpMatch{id: s.nextMatchID, kind: kind, created: now, names: make(map[string]string), origins: make(map[string]string), ratings: make(map[string]uint16, len(group))}
 	s.nextMatchID++
 	m.tag = fmt.Sprintf("pvp-%d", m.id)
 	// Alternate by rating so both teams are balanced.
@@ -2281,6 +2405,7 @@ func (s *SocialHub) createMatchLocked(kind progression.PvPKind, group []pvpQueue
 		}
 		m.teams[team] = append(m.teams[team], e.key)
 		m.names[e.key] = e.name
+		m.ratings[e.key] = e.rating
 		m.origins[e.key] = s.online[e.key].RoomTag
 	}
 	together := true

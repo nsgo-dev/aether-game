@@ -4,7 +4,9 @@ import (
 	"fmt"
 	"math/bits"
 	"strings"
+	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
@@ -25,6 +27,17 @@ func (a *clientApp) liveRealmView() *protocol.RealmSystemView {
 	return prof.Realm
 }
 
+// pvpSeasonLine names the current PvP rating season (data.PvPSeasonID) and how many days are left before its ratings reset.
+func pvpSeasonLine(now time.Time) string {
+	id := data.PvPSeasonID(now)
+	left := data.PvPSeasonEnd(id).Sub(now)
+	days := int(left.Hours() / 24)
+	if left > time.Duration(days)*24*time.Hour {
+		days++
+	}
+	return fmt.Sprintf("S%d 排位赛季 · %d 天后结算并重置积分 · 1v1 与 2v2 共用赛季积分", id, days)
+}
+
 // realmModal renders the unified Endgame & World Systems Hall (F9):
 // PvP Arena/Battleground/Duel/Honor, Faction Reputations, Starlight Homestead,
 // Server Leaderboards, and Monster Bestiary Codex.
@@ -35,7 +48,7 @@ func (a *clientApp) realmModal() core.Node {
 		prof := a.profileSig.Get()
 		rating, wins, losses, bgWins, duelWins := uint16(1200), uint16(0), uint16(0), uint16(0), uint16(0)
 		var streak, rankIdx, honorMask uint8
-		lastSummary := "排队 1v1 竞技场、2v2 战场或与同房间玩家切磋，赢取荣誉点数与军阶！"
+		lastSummary := "排队 1v1 / 2v2 排位竞技场、2v2 战场或在主城外与同房间玩家切磋，赢取荣誉点数与军阶！"
 		honor := 0
 		if prof != nil && prof.Economy != nil {
 			honor = int(prof.Economy.Honor)
@@ -79,7 +92,7 @@ func (a *clientApp) realmModal() core.Node {
 								},
 								core.Text{
 									TestID:  "realm-pvp-stats",
-									Content: fmt.Sprintf("竞技场 %d 分 (%d胜/%d负 · %d连胜) · 战场 %d 胜 · 切磋 %d 胜 · 荣誉 %d", rating, wins, losses, streak, bgWins, duelWins, honor),
+									Content: fmt.Sprintf("赛季积分 %d (%d胜/%d负 · %d连胜) · 战场 %d 胜 · 切磋 %d 胜 · 荣誉 %d", rating, wins, losses, streak, bgWins, duelWins, honor),
 									Style:   core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
 								},
 							},
@@ -132,18 +145,22 @@ func (a *clientApp) realmModal() core.Node {
 			queueStatus = sv.PvPMatch
 		case sv.PvPQueue == 1:
 			queueStatus = fmt.Sprintf("1v1 竞技场匹配中 · 已等待 %d 秒", sv.PvPQueueSec)
-		case sv.PvPQueue == 2:
+		case sv.PvPQueue == protocol.PvPQueueBattleground:
 			queueStatus = fmt.Sprintf("2v2 战场匹配中 · 已等待 %d 秒", sv.PvPQueueSec)
+		case sv.PvPQueue == protocol.PvPQueueArena2v2:
+			queueStatus = fmt.Sprintf("2v2 竞技场按积分匹配中 · 已等待 %d 秒", sv.PvPQueueSec)
 		}
 		if sv.PvPPractice {
 			queueStatus += " · 暂无足够真实玩家，可开始 AI 陪练赛"
 		}
 		arenaRows := []core.Node{
 			core.Text{TestID: "realm-pvp-queue-status", Content: queueStatus, Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightSemibold}},
+			core.Text{TestID: "realm-pvp-season", Content: pvpSeasonLine(time.Now()), Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}},
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{
 					pvpBtn("realm-arena-queue", "1v1 排位排队", core.RGB(0xdc2626), protocol.RealmActArenaQueue),
+					pvpBtn("realm-arena2v2-queue", "2v2 排位排队", core.RGB(0xb91c1c), protocol.RealmActArena2v2Queue),
 					pvpBtn("realm-arena-practice", "AI 陪练竞技场", core.RGB(0x64748b), protocol.RealmActArenaPractice),
 					pvpBtn("realm-bg-practice", "AI 陪练战场", core.RGB(0x64748b), protocol.RealmActBGPractice),
 				},

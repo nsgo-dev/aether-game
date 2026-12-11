@@ -649,6 +649,9 @@ func TestDuelIsConsentedNonLethalAndFoughtWithRealHits(t *testing.T) {
 		t.Fatalf("AddPlayer: %v", err)
 	}
 	a, b := w.players[1], w.players[2]
+	// Duels are never fought inside Sanctuary Town; meet on the open road north of it.
+	w.teleportPlayer(a, 0, -30, "test")
+	w.teleportPlayer(b, 2, -30, "test")
 
 	// A challenge alone starts nothing; hits without a fight do nothing.
 	w.HandleChat(1, protocol.ChatMessage{Text: "/duel Rival"})

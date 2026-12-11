@@ -14,6 +14,7 @@ func (w *World) buildRealmSystemView(p *playerState) *protocol.RealmSystemView {
 	}
 	prof := p.profile
 	prof.EnsureRealmInitialized()
+	prof.EnsurePvPSeason(w.now())
 	power := prof.CombatPowerScore()
 	prosp := prof.HomesteadProsperity()
 	// SelfRanks are the character's real places on the server leaderboards (level, PvP rating, achievements, Mythic+), computed from stored profiles; 0 = not ranked yet.
@@ -59,7 +60,7 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 	var notice string
 
 	switch {
-	case arg <= protocol.RealmActDuelDecline:
+	case arg <= protocol.RealmActDuelDecline || arg == protocol.RealmActArena2v2Queue:
 		// Arena / Battleground queues, practice matches and duels are real fights (pvp.go).
 		w.handlePvPAction(p, arg)
 		return
