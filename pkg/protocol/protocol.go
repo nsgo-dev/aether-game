@@ -100,6 +100,16 @@ const (
 	CmdInstanceAction   uint8 = 43 // Arg = InstanceAct* sub-action (enter-5p/enter-raid/resume/next-boss/reset/vault/key-level)
 	CmdEconomyAction    uint8 = 44 // Arg = EconAct* sub-action (auction buyout/bid/post/cancel/settle, mail claim/delete/send, currency exchange)
 	CmdTradeAction      uint8 = 45 // Arg = TradeAct* sub-action (open partner, add/remove bag item, gold, lock, confirm, cancel)
+	CmdProfessionAction uint8 = 46 // Arg = ProfAct* sub-action (gather node, craft x1/x3, refresh nodes, master training)
+)
+
+// Sub-action arguments for CmdProfessionAction.
+const (
+	ProfActGatherBase  uint8 = 0   // 0..11 -> harvest overworld gather node 0..11
+	ProfActCraftBase   uint8 = 32  // 32..63 -> craft profession recipe 0..31 (x1)
+	ProfActCraft3Base  uint8 = 64  // 64..95 -> batch craft profession recipe 0..31 (x3)
+	ProfActResetGather uint8 = 120 // refresh/respawn gathered resource nodes
+	ProfActTrainBase   uint8 = 130 // 130..135 -> pay 40G at Profession Master for +100 Skill XP in profession 0..5
 )
 
 // Sub-action arguments for CmdEconomyAction.
@@ -1088,6 +1098,16 @@ type EconomyView struct {
 	Trade    *TradeView
 }
 
+// ProfessionView replicates authoritative skill levels, XP progress, harvested
+// node mask, and lifetime gathering/crafting counters across all 6 professions.
+type ProfessionView struct {
+	Levels        [6]uint16
+	XPs           [6]uint16
+	GatheredMask  uint16
+	TotalGathered uint32
+	TotalCrafted  uint32
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
 	Level               uint16
@@ -1134,6 +1154,7 @@ type ProfileUpdate struct {
 	DailyBonusClaimed   bool
 	InstanceProgress    *InstanceProgressView
 	Economy             *EconomyView
+	Professions         *ProfessionView
 }
 
 // EncodeJoin serializes a Join request.
@@ -2387,6 +2408,21 @@ func EncodeProfile(p ProfileUpdate) []byte {
 			}
 		}
 	}
+	if p.Professions == nil {
+		buf = append(buf, 0)
+	} else {
+		pr := p.Professions
+		buf = append(buf, 1)
+		for i := range 6 {
+			buf = binary.LittleEndian.AppendUint16(buf, pr.Levels[i])
+		}
+		for i := range 6 {
+			buf = binary.LittleEndian.AppendUint16(buf, pr.XPs[i])
+		}
+		buf = binary.LittleEndian.AppendUint16(buf, pr.GatheredMask)
+		buf = binary.LittleEndian.AppendUint32(buf, pr.TotalGathered)
+		buf = binary.LittleEndian.AppendUint32(buf, pr.TotalCrafted)
+	}
 	return buf
 }
 
@@ -3143,6 +3179,35 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 				ec.Trade = tr
 			}
 			out.Economy = ec
+		}
+	}
+	if len(r.b) > 0 {
+		prFlag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if prFlag != 0 {
+			pr := &ProfessionView{}
+			for i := range 6 {
+				if pr.Levels[i], err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			for i := range 6 {
+				if pr.XPs[i], err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			if pr.GatheredMask, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if pr.TotalGathered, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if pr.TotalCrafted, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			out.Professions = pr
 		}
 	}
 	return out, nil

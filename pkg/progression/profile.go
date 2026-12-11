@@ -137,6 +137,7 @@ type ProfileSnapshot struct {
 	DailyRandomClaimed  bool                     `json:"dailyRandomClaimed,omitempty"`
 	Instance            InstanceState            `json:"instance,omitempty"`
 	Economy             EconomyState             `json:"economy,omitempty"`
+	Professions         ProfessionState          `json:"professions,omitempty"`
 	Guild               GuildState               `json:"guild,omitempty"`
 	Friends            []FriendRecord           `json:"friends,omitempty"`
 	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
@@ -206,6 +207,7 @@ type Profile struct {
 	LastRandomWing      int8 // -1 when none rolled yet; avoids repeating consecutive random wings
 	Instance            InstanceState
 	Economy             EconomyState
+	Professions         ProfessionState
 	Guild               GuildState
 	Friends            []FriendRecord
 	FriendRequests     []FriendRequestRecord
@@ -316,6 +318,14 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	_, _ = p.Bag.Add("crystal-hearth", 1)
 	_, _ = p.Bag.Add("gem-ruby", 1)
 	_, _ = p.Bag.Add("gem-topaz", 1)
+	// Starter profession raw material sample pouch so players can try Alchemy,
+	// Blacksmithing, Engineering, Cooking, and Artificing immediately.
+	_, _ = p.Bag.Add("iron-ore", 4)
+	_, _ = p.Bag.Add("sunleaf-herb", 4)
+	_, _ = p.Bag.Add("frost-fish", 3)
+	_, _ = p.Bag.Add("wild-meat", 3)
+	_, _ = p.Bag.Add("arcane-gear", 3)
+	_, _ = p.Bag.Add("starlight-essence", 2)
 	starterEquip := []string{
 		"starter-blade",
 		"starter-cuirass",
@@ -380,6 +390,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	p.initQuestTracking(now)
 	p.initInstanceState(now)
 	p.initEconomyState()
+	p.initProfessionState()
 	p.Friends = defaultSeedFriends()
 	p.FriendRequests = defaultSeedFriendRequests()
 
@@ -777,6 +788,7 @@ func (p *Profile) StatBonuses() StatBonuses {
 	b.MaxHealth += pHP
 	b.PowerBonus += pPow
 	b.CritChance += pCrit
+	b.Add(p.ProfessionStatBonuses())
 	return b
 }
 
@@ -1253,6 +1265,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		DailyRandomClaimed:  p.DailyRandomClaimed,
 		Instance:            p.Instance,
 		Economy:             cloneEconomyState(p.Economy),
+		Professions:         p.Professions,
 		Guild:               p.Guild,
 		Friends:           friendsCopy,
 		FriendRequests:    reqsCopy,
@@ -1369,6 +1382,8 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.EnsureInstanceCycle(time.Now())
 	p.Economy = cloneEconomyState(snap.Economy)
 	p.EnsureEconomyInitialized()
+	p.Professions = snap.Professions
+	p.EnsureProfessionsInitialized()
 	p.Guild = snap.Guild
 	if len(snap.Friends) > 0 {
 		p.Friends = make([]FriendRecord, len(snap.Friends))

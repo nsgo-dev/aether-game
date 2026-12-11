@@ -3032,3 +3032,96 @@ func TestEconomyCurrenciesAuctionTradeAndMailUI(t *testing.T) {
 	app.Press("id:econ-mail-claim-all-btn")
 	waitFor(func() bool { return state.totalGold() > goldBeforeMail }, "Claim All Mail attachments")
 }
+
+func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "professions-ui-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool { return state.activeProfessions() != nil }, "initial Professions sync")
+
+	// 1. Open Professions Workshop via hud-prof-btn -> verify all 6 tabs exist.
+	app.Press("id:hud-prof-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:prof-modal") == nil {
+		t.Fatal("expected prof-modal to open")
+	}
+	for i := range 6 {
+		if app.Find(fmt.Sprintf("id:prof-tab-%d", i)) == nil {
+			t.Fatalf("missing profession tab prof-tab-%d", i)
+		}
+	}
+
+	// 2. Tab 0 (野外采集): harvest Ore Vein (0) & Herb Patch (1), then Refresh nodes!
+	oreBefore := state.bagItemCount("iron-ore")
+	app.Press("id:gather-btn-0")
+	waitFor(func() bool {
+		pv := state.activeProfessions()
+		return pv != nil && pv.TotalGathered >= 1 && state.bagItemCount("iron-ore") > oreBefore
+	}, "harvesting Ore Vein node 0")
+	app.Press("id:gather-btn-1")
+	waitFor(func() bool {
+		pv := state.activeProfessions()
+		return pv != nil && pv.TotalGathered >= 2
+	}, "harvesting Herb Patch node 1")
+	app.Press("id:prof-refresh-nodes-btn")
+	waitFor(func() bool {
+		pv := state.activeProfessions()
+		return pv != nil && pv.GatheredMask == 0
+	}, "refreshing all gather nodes")
+
+	// 3. Craft across all 5 crafting tabs: Alchemy(0), Blacksmithing(4), Engineering(8), Cooking(12), Artificing(16)!
+	craftSteps := []struct {
+		tab    int
+		recipe int
+	}{
+		{1, 0},
+		{2, 4},
+		{3, 8},
+		{4, 12},
+		{5, 16},
+	}
+	for idx, cs := range craftSteps {
+		app.Press(fmt.Sprintf("id:prof-tab-%d", cs.tab))
+		app.Advance(time.Second / 30)
+		app.Press(fmt.Sprintf("id:prof-craft-%d", cs.recipe))
+		wantTotal := uint32(idx + 1)
+		waitFor(func() bool {
+			pv := state.activeProfessions()
+			return pv != nil && pv.TotalCrafted >= wantTotal
+		}, fmt.Sprintf("crafting profession tab %d recipe %d", cs.tab, cs.recipe))
+	}
+
+	// 4. Master Training on Blacksmithing (tab 2) -> raises skill level to Lv.2+!
+	app.Press("id:prof-tab-2")
+	app.Advance(time.Second / 30)
+	app.Press("id:prof-train-btn")
+	waitFor(func() bool {
+		pv := state.activeProfessions()
+		return pv != nil && pv.Levels[2] >= 2
+	}, "Blacksmithing master training to Lv.2+")
+}

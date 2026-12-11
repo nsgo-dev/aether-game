@@ -731,3 +731,24 @@ func TestEconomyViewProtocolRoundTrip(t *testing.T) {
 		t.Fatalf("EconomyView round-trip mismatch:\ngot  = %+v\nwant = %+v", got.Economy, want.Economy)
 	}
 }
+
+func TestProfessionViewProtocolRoundTrip(t *testing.T) {
+	want := protocol.ProfileUpdate{
+		Level: 10,
+		Gold:  880,
+		Professions: &protocol.ProfessionView{
+			Levels:        [6]uint16{12, 8, 15, 6, 9, 5},
+			XPs:           [6]uint16{45, 70, 12, 95, 30, 80},
+			GatheredMask:  0x03A5,
+			TotalGathered: 42,
+			TotalCrafted:  27,
+		},
+	}
+	got, err := protocol.DecodeProfile(protocol.EncodeProfile(want))
+	if err != nil {
+		t.Fatalf("DecodeProfile(Professions): %v", err)
+	}
+	if !reflect.DeepEqual(got.Professions, want.Professions) {
+		t.Fatalf("ProfessionView round-trip mismatch:\ngot  = %+v\nwant = %+v", got.Professions, want.Professions)
+	}
+}

@@ -254,6 +254,8 @@ type clientApp struct {
 	auctionMsg      *core.Signal[string]
 	mailToDraft     *core.Signal[string]
 	mailGoldDraft   *core.Signal[int]
+	profOpen        *core.Signal[bool]
+	profTab         *core.Signal[int] // 0=采集, 1=炼金, 2=锻造, 3=工程, 4=烹饪, 5=附魔制造
 	lfgOpen          *core.Signal[bool]
 	lfgTab           *core.Signal[int] // 0=地下城查找器, 1=团队查找器, 2=跨服组队, 3=副本进度
 	lfgSelected      *core.Signal[int] // -1 = Random Dungeon, 0..2 = Specific Wing
@@ -437,6 +439,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("guild", input.Key("f"))
 	actions.Bind("party", input.Key("x"))
 	actions.Bind("auction", input.Key("y"))
+	actions.Bind("professions", input.Key("k"))
 	actions.Bind("lfg", input.Key("i"))
 	actions.Bind("shop", input.Key("u"))
 	actions.Bind("mount", input.KeyCode("KeyZ"), input.Key("z"))
@@ -576,6 +579,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		auctionMsg:      core.NewSignal(cx, ""),
 		mailToDraft:     core.NewSignal(cx, "铁砧-风鸣群岛"),
 		mailGoldDraft:   core.NewSignal(cx, 50),
+		profOpen:        core.NewSignal(cx, false),
+		profTab:         core.NewSignal(cx, 0),
 		lfgOpen:          core.NewSignal(cx, false),
 		lfgTab:           core.NewSignal(cx, 0),
 		lfgSelected:      core.NewSignal(cx, lfgSelectRandom),
@@ -777,6 +782,7 @@ func (a *clientApp) closeAllModals() {
 	a.guildOpen.Set(false)
 	a.partyOpen.Set(false)
 	a.auctionOpen.Set(false)
+	a.profOpen.Set(false)
 	a.lfgOpen.Set(false)
 	a.mountOpen.Set(false)
 	a.teleportOpen.Set(false)
@@ -788,7 +794,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -882,6 +888,8 @@ func (a *clientApp) interactNearbyNPC() {
 		a.closeAllModals()
 		a.lfgSelected.Set(wing)
 		a.lfgOpen.Set(true)
+	case 5:
+		a.sendProfessionCmd(protocol.ProfActGatherBase + uint8(vm.interactIdx))
 	}
 }
 
@@ -1109,6 +1117,11 @@ func (a *clientApp) step() {
 		open := !a.auctionOpen.Get()
 		a.closeAllModals()
 		a.auctionOpen.Set(open)
+	}
+	if a.actions.JustPressed("professions") {
+		open := !a.profOpen.Get()
+		a.closeAllModals()
+		a.profOpen.Set(open)
 	}
 	if a.actions.JustPressed("lfg") {
 		open := !a.lfgOpen.Get()
@@ -1565,6 +1578,10 @@ func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
 		}
 		p.Economy = &ec
 	}
+	if p.Professions != nil {
+		pr := *p.Professions
+		p.Professions = &pr
+	}
 	return p
 }
 
@@ -1768,6 +1785,12 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 				}
 			}
 		}
+	}
+	if (a.Professions == nil) != (b.Professions == nil) {
+		return false
+	}
+	if a.Professions != nil && *a.Professions != *b.Professions {
+		return false
 	}
 	return true
 }
@@ -2255,6 +2278,24 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 							vm.interactKind = 3
 							vm.interactIdx = wi
 							vm.npcPrompt = fmt.Sprintf("按 E 打开「%s」秘境面板", pt.name)
+							break
+						}
+					}
+				}
+				// Check proximity to Overworld Gathering Nodes so E harvests directly in 3D world.
+				if vm.interactKind == 0 {
+					var gMask uint16
+					if a.hasLastProfile && a.lastProfile.Professions != nil {
+						gMask = a.lastProfile.Professions.GatheredMask
+					}
+					for gi, gn := range world.GatherNodes {
+						if gMask&(1<<uint(gi)) != 0 {
+							continue
+						}
+						if math.Hypot(float64(p.X-gn.X), float64(p.Z-gn.Z)) <= 4.2 {
+							vm.interactKind = 5
+							vm.interactIdx = gi
+							vm.npcPrompt = fmt.Sprintf("按 E 采集 %s", gn.Name)
 							break
 						}
 					}
@@ -2769,6 +2810,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.auctionOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.auctionModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.profOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.professionsModal() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.lfgOpen.Get() },

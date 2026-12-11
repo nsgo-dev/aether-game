@@ -208,6 +208,9 @@ func itemIconSource(itemID string) core.ImageSource {
 	if g, ok := progression.GemByItemID(itemID); ok {
 		return gemIconSource(g)
 	}
+	if src, ok := professionItemIconSource(itemID); ok {
+		return src
+	}
 	if fn, ok := itemIconFiles[itemID]; ok {
 		return artImageSource(fn)
 	}
@@ -285,4 +288,145 @@ func gemIconSource(g progression.GemDef) core.ImageSource {
 	artSourceCache[key] = src
 	artSourceMu.Unlock()
 	return src
+}
+
+// professionItemIconSource synthesizes distinct 64x64 painted RPG icons for
+// gathered raw materials and crafted cooking dishes.
+func professionItemIconSource(itemID string) (core.ImageSource, bool) {
+	type iconSpec struct {
+		shape  string // "ore", "herb", "fish", "meat", "gear", "essence", "dish-fish", "dish-roast"
+		priRGB uint32
+		secRGB uint32
+	}
+	specs := map[string]iconSpec{
+		"iron-ore":          {shape: "ore", priRGB: 0x94a3b8, secRGB: 0x38bdf8},
+		"sunleaf-herb":      {shape: "herb", priRGB: 0x22c55e, secRGB: 0xfde047},
+		"frost-fish":        {shape: "fish", priRGB: 0x38bdf8, secRGB: 0xe0f2fe},
+		"wild-meat":         {shape: "meat", priRGB: 0xdc2626, secRGB: 0xfef2f2},
+		"arcane-gear":       {shape: "gear", priRGB: 0xf59e0b, secRGB: 0x7c3aed},
+		"starlight-essence": {shape: "essence", priRGB: 0xa855f7, secRGB: 0x38bdf8},
+		"cooked-frostfish":  {shape: "dish-fish", priRGB: 0xf97316, secRGB: 0xfef3c7},
+		"cooked-roast":      {shape: "dish-roast", priRGB: 0xb45309, secRGB: 0xfde68a},
+	}
+	sp, ok := specs[itemID]
+	if !ok {
+		return core.ImageSource{}, false
+	}
+	key := "proficon:" + itemID
+	artSourceMu.RLock()
+	if src, ok := artSourceCache[key]; ok {
+		artSourceMu.RUnlock()
+		return src, true
+	}
+	artSourceMu.RUnlock()
+
+	const sz = 64
+	img := image.NewRGBA(image.Rect(0, 0, sz, sz))
+	pr, pg, pb := float64((sp.priRGB>>16)&0xff), float64((sp.priRGB>>8)&0xff), float64(sp.priRGB&0xff)
+	sr, sg, sb := float64((sp.secRGB>>16)&0xff), float64((sp.secRGB>>8)&0xff), float64(sp.secRGB&0xff)
+	cx, cy := 32.0, 32.0
+	for y := range sz {
+		for x := range sz {
+			dx := (float64(x) + 0.5 - cx) / 24.0
+			dy := (float64(y) + 0.5 - cy) / 24.0
+			d := math.Hypot(dx, dy)
+			ang := math.Atan2(dy, dx)
+			glow := math.Exp(-d * d * 1.5)
+			r := 18.0 + pr*0.20*glow
+			gr := 16.0 + pg*0.20*glow
+			b := 26.0 + pb*0.22*glow
+			hit := false
+			useSec := false
+			shade := 1.0 - 0.35*(dx*0.6+dy*0.8)
+
+			switch sp.shape {
+			case "ore":
+				rad := 0.82 + 0.14*math.Sin(ang*5.0+0.6) + 0.08*math.Cos(ang*3.0)
+				if d < rad {
+					hit = true
+					if math.Abs(dx-dy*0.6) < 0.12 && d < 0.68 {
+						useSec = true
+					}
+				}
+			case "herb":
+				// 3 luminous leaves + golden bud
+				leaf1 := math.Hypot((dx+0.28)*1.3, (dy+0.1)*0.85) < 0.48
+				leaf2 := math.Hypot((dx-0.28)*1.3, (dy+0.1)*0.85) < 0.48
+				leaf3 := math.Hypot(dx*1.4, (dy+0.34)*0.9) < 0.46
+				stem := math.Abs(dx) < 0.09 && dy > 0.1 && dy < 0.85
+				if leaf1 || leaf2 || leaf3 || stem {
+					hit = true
+					if d < 0.28 && dy < 0.0 {
+						useSec = true
+					}
+				}
+			case "fish", "dish-fish":
+				// Sleek silver/golden fish silhouette + tail fin
+				body := (dx*dx)/(0.62*0.62)+(dy*dy)/(0.32*0.32) < 1.0
+				tail := dx > 0.45 && dx < 0.92 && math.Abs(dy) < (dx-0.38)*0.75
+				plate := sp.shape == "dish-fish" && d < 0.92 && d > 0.72
+				if plate {
+					hit = true
+					useSec = true
+					shade *= 0.85
+				} else if body || tail {
+					hit = true
+					if math.Hypot(dx+0.35, dy+0.05) < 0.09 {
+						useSec = true
+					}
+				}
+			case "meat", "dish-roast":
+				roast := (dx*dx)/(0.74*0.74)+(dy*dy)/(0.56*0.56) < 1.0
+				bone := math.Hypot(dx-0.25, dy+0.12) < 0.18
+				if roast {
+					hit = true
+					if bone || (sp.shape == "dish-roast" && math.Sin(dx*14.0+dy*8.0) > 0.72) {
+						useSec = true
+					}
+				}
+			case "gear":
+				teeth := 0.78 + 0.16*math.Copysign(1, math.Sin(ang*8.0))
+				if d < teeth && d > 0.30 {
+					hit = true
+					if d < 0.46 {
+						useSec = true
+					}
+				}
+			case "essence":
+				star := 0.56 + 0.34*math.Pow(math.Abs(math.Cos(ang*2.0)), 3.0)
+				if d < star {
+					hit = true
+					if d < 0.36 {
+						useSec = true
+					}
+				}
+			}
+
+			if hit {
+				cr, cg, cb := pr, pg, pb
+				if useSec {
+					cr, cg, cb = sr, sg, sb
+				}
+				spec := math.Exp(-((dx+0.25)*(dx+0.25)+(dy+0.32)*(dy+0.32))*16.0) * 140.0
+				r = math.Min(255, cr*shade+spec)
+				gr = math.Min(255, cg*shade+spec)
+				b = math.Min(255, cb*shade+spec)
+			}
+			img.SetRGBA(x, y, color.RGBA{
+				R: uint8(max(0, min(255, int(r)))),
+				G: uint8(max(0, min(255, int(gr)))),
+				B: uint8(max(0, min(255, int(b)))),
+				A: 255,
+			})
+		}
+	}
+	src := core.ImageSource{Pixels: img}
+	artSourceMu.Lock()
+	if existing, ok := artSourceCache[key]; ok {
+		artSourceMu.Unlock()
+		return existing, true
+	}
+	artSourceCache[key] = src
+	artSourceMu.Unlock()
+	return src, true
 }

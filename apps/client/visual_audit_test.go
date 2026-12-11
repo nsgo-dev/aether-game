@@ -2924,3 +2924,105 @@ func TestCaptureEconomyAudit(t *testing.T) {
 	stepFrames(8)
 	savePNG("04_mail_inbox_cod_and_compose")
 }
+
+// TestCaptureProfessionsAudit captures 4 real macOS Metal screenshots of the
+// 6-Profession Workshop (Gathering 12 nodes, Blacksmithing, Engineering, Cooking).
+//
+// Run with:
+//   AETHER_PROFESSIONS_AUDIT_DIR=/tmp/professions_audit nsgo test -target macos -timeout 60s -v -run TestCaptureProfessionsAudit ./apps/client
+func TestCaptureProfessionsAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_PROFESSIONS_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_PROFESSIONS_AUDIT_DIR to capture professions visual audit PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", outDir, err)
+	}
+
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "professions-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil && state.activeProfessions() != nil
+	}, "initial hub + Professions sync")
+
+	// Harvest 2 Dawnport nodes (Ore + Herb) & train Blacksmithing to Lv.2 before opening modal.
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 1})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActTrainBase + data.ProfBlacksmithing})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActCraftBase + 12}) // Cook Seared Silverfish
+	waitFor(func() bool {
+		pv := state.activeProfessions()
+		return pv != nil && pv.TotalGathered >= 2 && pv.Levels[data.ProfBlacksmithing] >= 2 && pv.TotalCrafted >= 1
+	}, "pre-audit gather + train + craft")
+
+	// 1. Tab 0 (野外采集): 12 Overworld Resource Nodes + 6 Custom Raw Material Icons Strip!
+	postUI(func() {
+		state.profTab.Set(0)
+		state.profOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("01_professions_gathering_nodes")
+
+	// 2. Tab 2 (锻造): Lv.2 Blacksmithing Mastery + 4 Weapon/Armor/Shard Recipes!
+	postUI(func() { state.profTab.Set(int(data.ProfBlacksmithing)) })
+	stepFrames(8)
+	savePNG("02_professions_blacksmithing")
+
+	// 3. Tab 3 (工程): Engineering Passive + 4 Scroll/Hearthstone/Trinket Recipes!
+	postUI(func() { state.profTab.Set(int(data.ProfEngineering)) })
+	stepFrames(8)
+	savePNG("03_professions_engineering")
+
+	// 4. Tab 4 (烹饪): Cooking Mastery + Custom Painted Silverfish/Roast/Starlight Feast Recipes!
+	postUI(func() { state.profTab.Set(int(data.ProfCooking)) })
+	stepFrames(8)
+	savePNG("04_professions_cooking")
+}

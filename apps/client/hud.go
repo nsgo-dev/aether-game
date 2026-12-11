@@ -2692,6 +2692,24 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											core.Text{Content: "传送 T", Style: core.Style{Color: core.RGB(0xd8b4fe), FontSize: 9.5, FontWeight: core.FontWeightBold}},
 										},
 									},
+									base.Button{
+										TestID: "hud-prof-btn",
+										OnPress: func(core.PressEvent) {
+											open := !a.profOpen.Get()
+											a.closeAllModals()
+											a.profOpen.Set(open)
+										},
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.profOpen.Get() {
+												bg = core.RGBA(0xb45309, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{Content: "专业 K", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+										},
+									},
 								},
 							},
 							// Action Bar: Mount Quick-Dock + Square Gold-Bordered Slots (1-4 + Q/7) + Circular Violet E & Gold Q Orbs

@@ -659,3 +659,47 @@ items:
     description: Five-star prismatic diamond uniting vitality, power, crit, and haste.
     maxStack: 20
     tags: [gem, material, legendary]
+
+  # Profession Raw Materials (Gathered from 12 Overworld Resource Nodes)
+  - id: iron-ore
+    name: Stariron Ore
+    description: Dense starforged iron vein mined across Windrise cliffs and Dragonspine ridges.
+    maxStack: 999
+    tags: [material, ore]
+  - id: sunleaf-herb
+    name: Sunleaf Herb
+    description: Luminous dawn-blossom herb harvested for alchemy potions and restorative elixirs.
+    maxStack: 999
+    tags: [material, herb]
+  - id: frost-fish
+    name: Glacial Silverfish
+    description: Crisp cold-water trout caught along Dawnport shores and Frostpeak rivers.
+    maxStack: 999
+    tags: [material, fish]
+  - id: wild-meat
+    name: Frostmane Prime Cut
+    description: Lean wild venison and flank gathered across emerald plains for hearty feasts.
+    maxStack: 999
+    tags: [material, food-mat]
+  - id: arcane-gear
+    name: Arcane Clockwork Gear
+    description: Precision runic sprocket salvaged from ancient sanctuary mechanisms for engineering.
+    maxStack: 999
+    tags: [material, rare]
+  - id: starlight-essence
+    name: Starlight Essence
+    description: Pure condensed astral dew distilled from celestial ley-line crystals.
+    maxStack: 999
+    tags: [material, epic]
+
+  # Crafted Cooking Dishes
+  - id: cooked-frostfish
+    name: Seared Glacial Silverfish
+    description: Restores 35% health and grants crisp agility during dungeon delves.
+    maxStack: 20
+    tags: [consumable, food, rare]
+  - id: cooked-roast
+    name: Honey-Glazed Sanctuary Roast
+    description: Restores 45% health and fortifies combat vigor for 5 minutes.
+    maxStack: 20
+    tags: [consumable, food, epic]

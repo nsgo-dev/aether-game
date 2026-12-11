@@ -161,6 +161,14 @@ var (
 		"gem-topaz":              "破晓黄玉",
 		"gem-amethyst":           "星陨紫晶",
 		"gem-diamond":            "圣辉璀璨钻",
+		"iron-ore":               "星铁矿石",
+		"sunleaf-herb":           "晨曦草",
+		"frost-fish":             "冰川银鱼",
+		"wild-meat":              "霜原兽肉",
+		"arcane-gear":            "奥术齿轮",
+		"starlight-essence":      "星光精粹",
+		"cooked-frostfish":       "秘制冰川银鱼",
+		"cooked-roast":           "蜂蜜霜原烤肉",
 	}
 	zhItemDisplayNames = map[string]string{
 		"Aether Shard":       "以太碎片",
@@ -295,6 +303,14 @@ var (
 		"gem-topaz":              "可镶嵌宝石 · 暴击 +4% · 攻击 +8。右键或在角色锻造页镶嵌至装备。",
 		"gem-amethyst":           "可镶嵌宝石 · 元素反应 +12% · 暴击 +2%。右键或在角色锻造页镶嵌至装备。",
 		"gem-diamond":            "5★ 传奇宝石 · 生命 +55 · 攻击 +14 · 暴击 +3% · 冷却 -3%。",
+		"iron-ore":               "野外采集矿石 · 锻造武器、胸甲与以太强化碎片的核心原料。",
+		"sunleaf-herb":           "野外采集草药 · 炼金调配生命/法力药剂与战斗合剂的核心原料。",
+		"frost-fish":             "野外垂钓鲜鱼 · 烹饪烤鱼与星辉盛宴的珍贵海产食材。",
+		"wild-meat":              "野外狩猎兽肉 · 烹饪蜂蜜烤肉与团本盛宴的优质食材。",
+		"arcane-gear":            "远古遗迹零件 · 工程制造迅捷卷轴、炉石与精密饰品的核心部件。",
+		"starlight-essence":      "星脉凝聚精粹 · 高阶炼金、锻造、工程与宝石附魔制造的稀有灵材。",
+		"cooked-frostfish":       "烹饪料理 · 食用立即恢复 35% 最大生命与 30 点体力。",
+		"cooked-roast":           "烹饪料理 · 食用立即恢复 45% 最大生命并激活星辉盛宴战斗增益。",
 	}
 	zhQuestTitles = map[string]string{
 		"Into the Aether Spire":          "踏入以太尖塔",

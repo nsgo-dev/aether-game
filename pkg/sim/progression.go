@@ -263,6 +263,42 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 					Label:      "磐石合剂",
 				})
 			}
+		case "cooked-frostfish":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				heal := math.Round(p.maxHealth * 0.35)
+				cur := p.sheet.Value("health")
+				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
+				p.stamina = min(100, p.stamina+30)
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, fmt.Sprintf("享用秘制冰川银鱼：恢复 %.0f 生命与 30 体力", heal))
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Value:      int32(heal),
+					Label:      "秘制烤鱼",
+				})
+			}
+		case "cooked-roast":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				heal := math.Round(p.maxHealth * 0.45)
+				cur := p.sheet.Value("health")
+				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
+				w.applyNamedBuff(p, "item:cooked-roast", "feast-starlight-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, fmt.Sprintf("享用蜂蜜霜原烤肉：恢复 %.0f 生命并激活战意增益", heal))
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Value:      int32(heal),
+					Label:      "蜂蜜烤肉",
+				})
+			}
 		case "feast-starlight":
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:feast-starlight", "feast-starlight-buff")
@@ -1044,6 +1080,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdTradeAction:
 		w.handleTradeAction(p, cmd.Arg)
+
+	case protocol.CmdProfessionAction:
+		w.handleProfessionAction(p, cmd.Arg)
 	}
 }
 
@@ -1751,6 +1790,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		DailyBonusClaimed:   prof.DailyBonusClaimed,
 		InstanceProgress:    prof.BuildInstanceProgressView(w.bundle.Encounters.Encounters),
 		Economy:             w.buildEconomyView(p),
+		Professions:         prof.BuildProfessionView(),
 	}
 }
 

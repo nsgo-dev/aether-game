@@ -714,6 +714,23 @@ func (a *clientApp) bagModal() core.Node {
 									headerTab(2, "bag-tab-bank", "仓库"),
 									headerTab(1, "bag-tab-forge", "锻造"),
 									base.Button{
+										TestID: "bag-open-prof-btn",
+										OnPress: func(core.PressEvent) {
+											a.closeAllModals()
+											a.profOpen.Set(true)
+										},
+										Style: core.Style{
+											Background:   aeGold,
+											BorderWidth:  1,
+											BorderColor:  aeGoldBorder,
+											CornerRadius: 999,
+											Padding:      core.Symmetric(3, 9),
+										},
+										Children: []core.Node{
+											core.Text{Content: "专业 K", Style: core.Style{Color: aeGoldBtnText, FontSize: 10, FontWeight: core.FontWeightBold}},
+										},
+									},
+									base.Button{
 										TestID: "bag-close",
 										OnPress: func(core.PressEvent) {
 											a.bagOpen.Set(false)
