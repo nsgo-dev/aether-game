@@ -720,22 +720,26 @@ func mailComposeError(to string) string {
 	return ""
 }
 
+// mailDeletable mirrors the server rule in progression.Profile.DeleteMail: a letter with unclaimed attachments cannot be deleted, except an unpaid COD letter, whose deletion refuses the delivery.
+func mailDeletable(m protocol.MailView) bool {
+	return mailNeedsCODPayment(m) || !mailHasUnclaimedAttachment(m)
+}
+
 // mailDeleteLabel is the delete button label for letter m (ok when one is selected); armed means the first press of the two-step confirm happened.
 func mailDeleteLabel(m protocol.MailView, armed bool) string {
+	if !mailDeletable(m) {
+		return "请先领取附件"
+	}
 	if !armed {
 		if mailNeedsCODPayment(m) {
 			return "拒收 / 退回信件"
 		}
 		return "删除信件"
 	}
-	switch {
-	case mailNeedsCODPayment(m):
+	if mailNeedsCODPayment(m) {
 		return "再次点击确认拒收（物品退回寄件人）"
-	case mailHasUnclaimedAttachment(m):
-		return "再次点击确认删除（未领取的附件将一并删除）"
-	default:
-		return "再次点击确认删除"
 	}
+	return "再次点击确认删除"
 }
 
 // sendComposedMail sends the compose bar's gold letter to the typed recipient; an empty recipient sends nothing.
@@ -763,7 +767,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 			When: func() bool { return idx < len(a.activeMails()) },
 			Then: func(*core.Scope) core.Node {
 				return base.Button{
-					TestID:  fmt.Sprintf("%smail-row-%d", idPrefix, idx),
+					TestID: fmt.Sprintf("%smail-row-%d", idPrefix, idx),
 					OnPress: func(core.PressEvent) {
 						if ms := a.activeMails(); idx < len(ms) {
 							a.selectedMail.Set(int(ms[idx].ID))
@@ -1179,13 +1183,13 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 								Children: []core.Node{
 									base.Button{
 										TestID:   idPrefix + "mail-delete-btn",
-										Disabled: func() bool { _, _, ok := selectedMailView(); return !ok },
+										Disabled: func() bool { _, m, ok := selectedMailView(); return !ok || !mailDeletable(m) },
 										OnPress: func(core.PressEvent) {
 											idx, m, ok := selectedMailView()
-											if !ok {
+											if !ok || !mailDeletable(m) {
 												return
 											}
-											// Two presses within the confirm window: a stray click must not destroy an unclaimed attachment.
+											// Two presses within the confirm window: a stray click must not delete a letter or refuse a COD delivery.
 											if a.mailDeleteArm.press(fmt.Sprint(m.ID), time.Now()) {
 												a.sendEconomyRefCmd(protocol.EconActDeleteMailBase+uint8(idx), m.ID)
 											}

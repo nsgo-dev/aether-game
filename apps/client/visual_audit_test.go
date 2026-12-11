@@ -3007,9 +3007,16 @@ func TestCaptureEconomyAudit(t *testing.T) {
 	stepFrames(8)
 	savePNG("03_player_trade_two_sided")
 
-	// 4. Tab 3 (邮箱收发): Select COD letter (index 4: 铁砧-风鸣群岛, 50G COD -> aether-shard x4) & capture!
+	// 4. Tab 3 (邮箱收发): Select the first unpaid COD letter (铁砧-风鸣群岛, 50G COD -> aether-shard x4) by its stable mail ID & capture!
 	postUI(func() {
-		state.selectedMail.Set(4)
+		if ec := state.activeEconomy(); ec != nil {
+			for _, m := range ec.Mails {
+				if mailNeedsCODPayment(m) {
+					state.selectedMail.Set(int(m.ID))
+					break
+				}
+			}
+		}
 		state.auctionTab.Set(3)
 	})
 	stepFrames(8)

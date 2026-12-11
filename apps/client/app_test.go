@@ -4257,8 +4257,14 @@ func TestMailSelectionByIDAndComposeRules(t *testing.T) {
 	if mailComposeError("") == "" || mailComposeError("   ") == "" || mailComposeError("星澜") != "" {
 		t.Fatal("an empty recipient must block sending")
 	}
-	if got := mailDeleteLabel(inbox[2], true); !strings.Contains(got, "附件") {
-		t.Fatalf("armed delete of a letter with an attachment = %q, want a warning", got)
+	// The server refuses deleting a letter whose attachment was not claimed, so the button says so instead of offering a delete.
+	if got := mailDeleteLabel(inbox[2], true); mailDeletable(inbox[2]) || got != "请先领取附件" {
+		t.Fatalf("delete of a letter with an unclaimed attachment = %q (deletable=%v), want it refused", got, mailDeletable(inbox[2]))
+	}
+	claimed := inbox[2]
+	claimed.Claimed = true
+	if !mailDeletable(claimed) || !mailDeletable(inbox[0]) || mailDeleteLabel(claimed, true) != "再次点击确认删除" {
+		t.Fatal("claimed letters and letters without attachments can be deleted after the confirm")
 	}
 	cod := protocol.MailView{ID: 104, CODGold: 50, ItemID: "aether-shard", ItemCount: 4}
 	if !mailNeedsCODPayment(cod) || !strings.Contains(mailDeleteLabel(cod, true), "拒收") {
