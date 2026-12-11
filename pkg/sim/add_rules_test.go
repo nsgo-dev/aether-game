@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"math"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
@@ -255,4 +256,72 @@ func TestHealingTotemHealsOnlyTheOwnersGroup(t *testing.T) {
 	}
 	expectUntouched(t, stranger, before[2])
 	expectUntouched(t, rival, before[3])
+}
+
+func tauntSkillID(t *testing.T, p *playerState) string {
+	t.Helper()
+	for _, sk := range p.classDef.Skills {
+		if sk.Kind == data.SkillTaunt {
+			return sk.ID
+		}
+	}
+	t.Fatalf("%s has no taunt", p.name)
+	return ""
+}
+
+func dist2D(ax, az, bx, bz float32) float64 {
+	return math.Hypot(float64(ax-bx), float64(az-bz))
+}
+
+// A summoned thrall chases its top-threat player into melee range and hits it; a tank's taunt on the thrall pulls it onto the tank.
+func TestThrallChasesTopThreatAndTauntPullsItToTheTank(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 3, data.DiffNormal, 0, 1, 2)
+	tank, healer, dps := ps[0], ps[1], ps[2]
+	clearAdds(w, isVanguard)
+	forceBossCast(t, w, "abyssal-thralls", tank)
+	w.resolveBossCast(w.sortedPeerIDs(), tank)
+	var thrall *addState
+	for _, a := range w.adds {
+		if a.mechanicID == "abyssal-thralls" && a.sheet.Value("health") > 0 {
+			thrall = a
+			break
+		}
+	}
+	if thrall == nil || thrall.meleeDamage != 16 {
+		t.Fatalf("thrall %+v, want a melee add with the encounters.yaml addDamage 16", thrall)
+	}
+	clearAdds(w, func(a *addState) bool { return a != thrall })
+
+	tank.x, tank.z = -10, 4
+	healer.x, healer.z = 0, 10
+	dps.x, dps.z = 10, 4
+	// The dps hits the thrall and tops its threat table.
+	w.applyScaledDamage(dps, thrall.sheet, 20, 1, 1, false, false, 0)
+	if thrall.threat[dps.peerID] <= 0 {
+		t.Fatal("damage on a thrall must feed its threat table")
+	}
+
+	run := func(victim *playerState) {
+		t.Helper()
+		minHP := hp(victim)
+		for range w.secToTicks(12) {
+			w.stepAdds(w.sortedPeerIDs())
+			minHP = math.Min(minHP, hp(victim))
+		}
+		if d := dist2D(thrall.x, thrall.z, victim.x, victim.z); d > float64(addMeleeRange)+0.01 {
+			t.Fatalf("thrall stopped %.1fm from %s, want melee range", d, victim.name)
+		}
+		if minHP >= victim.maxHealth {
+			t.Fatalf("thrall never hit %s", victim.name)
+		}
+	}
+	run(dps)
+
+	_ = tank.sheet.SetBase("health", tank.maxHealth)
+	tank.targetID = thrall.entityID
+	w.onAbilityActivated(tank, tauntSkillID(t, tank))
+	if thrall.fixatePeer != tank.peerID {
+		t.Fatal("taunting a targeted thrall must fixate it on the tank")
+	}
+	run(tank)
 }

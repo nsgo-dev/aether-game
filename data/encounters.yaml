@@ -18,6 +18,8 @@ bossDefaults:
   phase2Pct: 0.50
   phase2PctHard: 0.65
   phase3Pct: 0.30
+  # addDamage is the melee swing of vanguard adds and summoned adds that chase their top-threat player (before difficulty scaling).
+  addDamage: 10
   mechanics:
     - id: solar-nova
       kind: nova
@@ -187,6 +189,7 @@ encounters:
           count: 2
           addName: 深渊爪牙
           addHP: 180
+          addDamage: 16
           signature: true
       rotation:
         phase1: [tank-buster, void-bolt, solar-nova, abyssal-thralls]

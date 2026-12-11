@@ -121,21 +121,21 @@ type ClassCatalog struct {
 
 // EncounterDef defines one playable dungeon or raid boss encounter, its loot table, and boss mechanics.
 type EncounterDef struct {
-	ID            string  `yaml:"id"`
-	Name          string  `yaml:"name"`
-	BossID        string  `yaml:"bossID"`
-	BossName      string  `yaml:"bossName"`
-	BossMaxHP     float64 `yaml:"bossMaxHP"`
-	LootTable     string  `yaml:"lootTable"`
-	Theme         string  `yaml:"theme"`
-	HasAdds       bool    `yaml:"hasAdds"`
-	AddName       string  `yaml:"addName"`
-	AddMaxHP      float64 `yaml:"addMaxHP"`
-	AddCount      int     `yaml:"addCount"`
-	IsRaid        bool    `yaml:"isRaid,omitempty"`
-	PartySize     int     `yaml:"partySize,omitempty"`
-	RaidBossIdx   int     `yaml:"raidBossIdx,omitempty"`
-	EnrageSec     int     `yaml:"enrageSec,omitempty"`
+	ID          string  `yaml:"id"`
+	Name        string  `yaml:"name"`
+	BossID      string  `yaml:"bossID"`
+	BossName    string  `yaml:"bossName"`
+	BossMaxHP   float64 `yaml:"bossMaxHP"`
+	LootTable   string  `yaml:"lootTable"`
+	Theme       string  `yaml:"theme"`
+	HasAdds     bool    `yaml:"hasAdds"`
+	AddName     string  `yaml:"addName"`
+	AddMaxHP    float64 `yaml:"addMaxHP"`
+	AddCount    int     `yaml:"addCount"`
+	IsRaid      bool    `yaml:"isRaid,omitempty"`
+	PartySize   int     `yaml:"partySize,omitempty"`
+	RaidBossIdx int     `yaml:"raidBossIdx,omitempty"`
+	EnrageSec   int     `yaml:"enrageSec,omitempty"`
 	// Boss is the resolved boss tuning: bossDefaults with this encounter's `boss:` overrides applied. Load fills it.
 	Boss BossTuning `yaml:"-"`
 }
@@ -206,6 +206,8 @@ type BossMechanic struct {
 	AddName string  `yaml:"addName,omitempty"`
 	AddHP   float64 `yaml:"addHP,omitempty"`
 	FuseSec float64 `yaml:"fuseSec,omitempty"`
+	// AddDamage is the melee swing of each helper an adds mechanic summons; 0 uses the boss tuning's addDamage.
+	AddDamage float64 `yaml:"addDamage,omitempty"`
 	// HardOnly limits the mechanic to raids and Heroic or harder difficulties.
 	HardOnly bool `yaml:"hardOnly,omitempty"`
 	// Signature marks the boss-specific mechanic that sets this encounter apart.
@@ -235,6 +237,8 @@ type BossTuning struct {
 	Phase2Pct     float64 `yaml:"phase2Pct"`
 	Phase2PctHard float64 `yaml:"phase2PctHard"`
 	Phase3Pct     float64 `yaml:"phase3Pct"`
+	// AddDamage is the melee swing of the encounter's vanguard adds and the default for summoned adds (before difficulty scaling); 0 uses the simulation default.
+	AddDamage float64 `yaml:"addDamage,omitempty"`
 	// ExplosiveOrbs spawns periodic explosive orbs from phase 2 on every difficulty.
 	ExplosiveOrbs bool           `yaml:"explosiveOrbs,omitempty"`
 	Mechanics     []BossMechanic `yaml:"mechanics"`

@@ -616,6 +616,7 @@ func (w *World) applyPetDamageToTarget(owner *playerState, prefTarget uint32, dm
 				hp := math.Max(0, a.sheet.Value("health")-float64(dmg))
 				_ = a.sheet.SetBase("health", hp)
 				owner.damageDone += dmg
+				w.addAddThreat(a, owner, float64(dmg)/2)
 				w.emitEvent(protocol.CombatEvent{
 					Kind: evKind, SourcePeer: uint32(owner.peerID), TargetID: a.entityID,
 					FromX: fromX, FromZ: fromZ, ToX: a.x, ToZ: a.z, Value: dmg, Label: label,

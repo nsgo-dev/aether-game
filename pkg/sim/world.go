@@ -205,6 +205,12 @@ type addState struct {
 	shards         int
 	rewardClaimed  bool
 	paidSlot       uint8 // 1-based bit in World.runPaidAdds for adds that pay once per run (vanguard pair, phase crystals); 0 = pays on every kill
+	// Melee adds (vanguards, summoned thralls) chase and swing at their top-threat player; crystals and orbs stay put.
+	meleeDamage float64
+	meleeCD     int
+	threat      map[netplay.PeerID]float64
+	fixatePeer  netplay.PeerID
+	fixateTicks int
 }
 
 type timedEvent struct {
@@ -871,6 +877,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 			healer.overhealing += over
 			if actual > 0 {
 				w.addCombatThreat(healer, float64(actual)*0.35)
+				w.addHealThreat(healer, float64(actual)*0.35)
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHoTTick,
 					SourcePeer: uint32(healer.peerID),
@@ -1460,8 +1467,8 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 			p.yaw = float32(math.Atan2(float64(mob.x-p.x), float64(mob.z-p.z)))
 			break
 		}
-		if sk.Kind == data.SkillDamage {
-			if add := w.findAliveAdd(p.targetID); add != nil {
+		if sk.Kind == data.SkillDamage || sk.Kind == data.SkillTaunt {
+			if add := w.findAliveAdd(p.targetID); add != nil && (sk.Kind == data.SkillDamage || add.meleeDamage > 0) {
 				dist := math.Hypot(float64(add.x-p.x), float64(add.z-p.z))
 				if sk.Range > 0 && dist > sk.Range {
 					w.emitCastFail(p, "超出射程")
@@ -1709,7 +1716,12 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 			}
 		}
 		p.threat = maxThreat + 220
-		if w.zone == protocol.ZoneDungeon && w.boss.sheet.Value("health") > 0 {
+		tauntID, tauntX, tauntZ := BossEntityID, w.boss.x, w.boss.z
+		if add := w.findAliveAdd(p.targetID); w.zone == protocol.ZoneDungeon && add != nil && add.meleeDamage > 0 {
+			// Taunting a targeted melee add peels it onto the tank instead of the boss.
+			w.onAddTaunt(add, p)
+			tauntID, tauntX, tauntZ = add.entityID, add.x, add.z
+		} else if w.zone == protocol.ZoneDungeon && w.boss.sheet.Value("health") > 0 {
 			w.boss.targetPeer = p.peerID
 			w.boss.fixatePeer = p.peerID
 			w.boss.fixateTicks = w.secToTicks(tauntFixateSec)
@@ -1727,11 +1739,11 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventTaunt,
 			SourcePeer: uint32(p.peerID),
-			TargetID:   BossEntityID,
+			TargetID:   tauntID,
 			FromX:      p.x,
 			FromZ:      p.z,
-			ToX:        w.boss.x,
-			ToZ:        w.boss.z,
+			ToX:        tauntX,
+			ToZ:        tauntZ,
 			Label:      sk.Label,
 		})
 
@@ -2534,8 +2546,13 @@ func (w *World) spawnMechanicHelpers(m *data.BossMechanic) {
 			pulseCooldown: w.secToTicks(4.5),
 			mechanicID:    m.ID,
 			xp:            25,
+			meleeDamage:   m.AddDamage,
+		}
+		if a.meleeDamage <= 0 {
+			a.meleeDamage = w.addMeleeDamage()
 		}
 		if isOrb {
+			a.meleeDamage = 0
 			a.kind = 0
 			a.element = protocol.ElementPyro
 			a.pulseCooldown = w.secToTicks(99)
@@ -3084,6 +3101,7 @@ func (w *World) spawnVanguardAdds() {
 		w.adds = append(w.adds, &addState{
 			entityID:      w.allocAddID(),
 			paidSlot:      vanguardPaidSlot + uint8(i),
+			meleeDamage:   w.addMeleeDamage(),
 			kind:          kind,
 			level:         lvl,
 			name:          name,
@@ -3230,6 +3248,10 @@ func (w *World) stepAdds(peerIDs []netplay.PeerID) {
 			}
 			continue
 		}
+		if a.meleeDamage > 0 {
+			w.stepMeleeAdd(a, peerIDs)
+			continue
+		}
 		if a.pulseCooldown > 0 {
 			a.pulseCooldown--
 			continue
@@ -3253,6 +3275,129 @@ func (w *World) stepAdds(peerIDs []netplay.PeerID) {
 			w.damagePlayer(nearest, 10)
 		}
 	}
+}
+
+// addMeleeDamage is the melee swing of the active encounter's vanguard and summoned adds (encounters.yaml addDamage).
+func (w *World) addMeleeDamage() float64 {
+	if d := w.bossTuning().AddDamage; d > 0 {
+		return d
+	}
+	return defaultAddMeleeDamage
+}
+
+// stepMeleeAdd runs one tick of a melee add: it chases its threat target into melee range and swings at it.
+func (w *World) stepMeleeAdd(a *addState, peerIDs []netplay.PeerID) {
+	if a.meleeCD > 0 {
+		a.meleeCD--
+	}
+	target := w.addThreatTarget(a, peerIDs)
+	if target == nil {
+		return
+	}
+	dx, dz := target.x-a.x, target.z-a.z
+	dist := float32(math.Hypot(float64(dx), float64(dz)))
+	if dist > addMeleeRange {
+		step := addMoveSpeed / float32(max(1, w.tickRate))
+		if step > dist-addMeleeRange {
+			step = dist - addMeleeRange
+		}
+		a.x += dx / dist * step
+		a.z += dz / dist * step
+		a.x, a.z = clampArena(a.x, a.z, w.arenaRadius-1.0)
+		return
+	}
+	if a.meleeCD == 0 {
+		w.damagePlayerFrom(target, a.meleeDamage, a.x, a.z, a.name)
+		a.meleeCD = w.secToTicks(addMeleeSec)
+	}
+}
+
+// addThreatTarget returns the alive player melee add a attacks: the tank that taunted it while the fixate lasts, else its top-threat player, else (not engaged yet) the nearest alive player, who goes onto its threat table.
+func (w *World) addThreatTarget(a *addState, peerIDs []netplay.PeerID) *playerState {
+	if a.fixateTicks > 0 {
+		a.fixateTicks--
+		if p := w.players[a.fixatePeer]; p != nil && p.sheet.Value("health") > 0 {
+			return p
+		}
+	}
+	var best *playerState
+	bestThreat := 0.0
+	for _, id := range peerIDs {
+		p := w.players[id]
+		if p == nil || p.sheet.Value("health") <= 0 {
+			continue
+		}
+		if t := a.threat[id]; t > bestThreat {
+			best, bestThreat = p, t
+		}
+	}
+	if best != nil {
+		return best
+	}
+	bestD := math.MaxFloat64
+	for _, id := range peerIDs {
+		p := w.players[id]
+		if p == nil || p.sheet.Value("health") <= 0 {
+			continue
+		}
+		if d := math.Hypot(float64(p.x-a.x), float64(p.z-a.z)); d < bestD {
+			best, bestD = p, d
+		}
+	}
+	if best != nil {
+		w.addAddThreat(a, best, 1)
+	}
+	return best
+}
+
+// addAddThreat credits p with threat on melee add a, scaled by p's class threat multiplier like boss threat.
+func (w *World) addAddThreat(a *addState, p *playerState, amount float64) {
+	if a == nil || p == nil || a.meleeDamage <= 0 || amount <= 0 {
+		return
+	}
+	if a.threat == nil {
+		a.threat = make(map[netplay.PeerID]float64)
+	}
+	a.threat[p.peerID] += amount * p.classDef.ThreatMultiplier
+}
+
+// addHealThreat spreads a heal's threat to every melee add already engaged in the fight, so healers draw adds the tank lets loose.
+func (w *World) addHealThreat(healer *playerState, amount float64) {
+	if w.zone != protocol.ZoneDungeon {
+		return
+	}
+	for _, a := range w.adds {
+		if len(a.threat) > 0 && a.sheet.Value("health") > 0 {
+			w.addAddThreat(a, healer, amount)
+		}
+	}
+}
+
+// addBySheet returns the live add whose stat sheet is sheet, or nil.
+func (w *World) addBySheet(sheet *stats.Sheet) *addState {
+	if sheet == nil {
+		return nil
+	}
+	for _, a := range w.adds {
+		if a.sheet == sheet && a.sheet.Value("health") > 0 {
+			return a
+		}
+	}
+	return nil
+}
+
+// onAddTaunt fixates melee add a on tank and puts the tank on top of its threat table, mirroring onWildMobTaunt.
+func (w *World) onAddTaunt(a *addState, tank *playerState) {
+	if a.threat == nil {
+		a.threat = make(map[netplay.PeerID]float64)
+	}
+	top := 0.0
+	for _, v := range a.threat {
+		top = max(top, v)
+	}
+	a.threat[tank.peerID] = top + addTauntThreat
+	a.fixatePeer = tank.peerID
+	a.fixateTicks = w.secToTicks(tauntFixateSec)
 }
 
 func (w *World) hasAliveAdds() bool {

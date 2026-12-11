@@ -231,6 +231,9 @@ func validateBossTuning(t *BossTuning) error {
 			return fmt.Errorf("%s must be finite and > 0", name)
 		}
 	}
+	if !finiteNonNegative(t.AddDamage) {
+		return errors.New("addDamage must be finite and non-negative")
+	}
 	for name, v := range map[string]float64{"phase2Pct": t.Phase2Pct, "phase2PctHard": t.Phase2PctHard, "phase3Pct": t.Phase3Pct} {
 		if !(v > 0 && v < 1) {
 			return fmt.Errorf("%s must be between 0 and 1", name)
@@ -275,7 +278,7 @@ func validateBossMechanic(m *BossMechanic) error {
 	if m.CastName == "" || !finitePositive(m.CastSec) {
 		return errors.New("needs castName and castSec > 0")
 	}
-	for _, v := range []float64{m.Damage, m.Radius, m.InnerRadius, m.Knockback, m.FailDamage, m.AddHP, m.FuseSec} {
+	for _, v := range []float64{m.Damage, m.Radius, m.InnerRadius, m.Knockback, m.FailDamage, m.AddHP, m.FuseSec, m.AddDamage} {
 		if !finiteNonNegative(v) {
 			return errors.New("values must be finite and non-negative")
 		}
