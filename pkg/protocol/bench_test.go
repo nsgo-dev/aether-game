@@ -1,7 +1,9 @@
 package protocol_test
 
 import (
+	"runtime/debug"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -176,4 +178,108 @@ func BenchmarkDecodeProfileFull(b *testing.B) {
 			b.Fatal(err)
 		}
 	}
+}
+
+// fullHubSnapshot is the largest per-observer snapshot of a crowded hub shard: protocol.MaxPlayers players with buffs, protocol.MaxAdds monsters and protocol.MaxEvents combat events.
+func fullHubSnapshot() protocol.Snapshot {
+	snap := sampleHubSnapshot()
+	base := snap.Players[0]
+	snap.Players = snap.Players[:0]
+	for i := range protocol.MaxPlayers {
+		p := base
+		p.PeerID = netplay.PeerID(i + 1)
+		p.X, p.Z = float32(i%8)*4, float32(i/8)*4
+		snap.Players = append(snap.Players, p)
+	}
+	add := snap.Adds[0]
+	snap.Adds = snap.Adds[:0]
+	for i := range protocol.MaxAdds {
+		a := add
+		a.EntityID = uint32(100 + i)
+		snap.Adds = append(snap.Adds, a)
+	}
+	for i := range protocol.MaxEvents {
+		snap.Events = append(snap.Events, protocol.CombatEvent{ID: uint32(i + 1), Kind: 1, SourcePeer: 1, TargetID: 100, ToX: 3, ToZ: 4, Value: 120})
+	}
+	return snap
+}
+
+// BenchmarkEncodeSnapshotFullHub encodes the largest hub snapshot into a reused buffer, as the server's snapshot sender does for every observer.
+func BenchmarkEncodeSnapshotFullHub(b *testing.B) {
+	snap := fullHubSnapshot()
+	var buf []byte
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		buf = protocol.EncodeSnapshotAppend(buf[:0], snap)
+	}
+	b.SetBytes(int64(len(buf)))
+}
+
+// BenchmarkSnapshotDeltaFullHub encodes one observer's delta of the largest hub snapshot against the previous one.
+func BenchmarkSnapshotDeltaFullHub(b *testing.B) {
+	prev := protocol.EncodeSnapshot(fullHubSnapshot())
+	next := fullHubSnapshot()
+	next.Tick += 3
+	for i := range next.Players {
+		next.Players[i].X += 0.3
+	}
+	cur := protocol.EncodeSnapshot(next)
+	var enc protocol.DeltaEncoder
+	var buf []byte
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		buf = enc.AppendDelta(buf[:0], 1200, prev, cur)
+	}
+}
+
+// The snapshot encoders are on every observer's path every tick; these ceilings (well above the reference numbers in docs/server-runtime.md, scaled under -race) make a regression fail CI.
+func TestSnapshotEncodeCeilings(t *testing.T) {
+	if testing.Short() {
+		t.Skip("benchmark ceilings run without -short")
+	}
+	scale := time.Duration(1)
+	if raceEnabled() {
+		scale = 10
+	}
+	for _, c := range []struct {
+		name   string
+		bench  func(*testing.B)
+		perOp  time.Duration
+		allocs int64
+	}{
+		{"encode full hub snapshot", BenchmarkEncodeSnapshotFullHub, 25 * time.Microsecond, 0},
+		{"delta-encode full hub snapshot", BenchmarkSnapshotDeltaFullHub, 150 * time.Microsecond, 0},
+	} {
+		var best testing.BenchmarkResult
+		for i := range 3 {
+			r := testing.Benchmark(c.bench)
+			if i == 0 || r.NsPerOp() < best.NsPerOp() {
+				best = r
+			}
+		}
+		perOp := time.Duration(best.NsPerOp())
+		t.Logf("%s: %v/op (ceiling %v), %d allocs/op, %d B/op", c.name, perOp, c.perOp*scale, best.AllocsPerOp(), best.AllocedBytesPerOp())
+		if perOp > c.perOp*scale {
+			t.Errorf("%s: %v per op exceeds the %v ceiling", c.name, perOp, c.perOp*scale)
+		}
+		if best.AllocsPerOp() > c.allocs {
+			t.Errorf("%s: %d allocations per op exceed the ceiling of %d", c.name, best.AllocsPerOp(), c.allocs)
+		}
+	}
+}
+
+// raceEnabled reports whether the test binary was built with -race.
+func raceEnabled() bool {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return false
+	}
+	for _, s := range info.Settings {
+		if s.Key == "-race" {
+			return s.Value == "true"
+		}
+	}
+	return false
 }
