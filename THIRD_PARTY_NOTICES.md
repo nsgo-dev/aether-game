@@ -2,6 +2,76 @@
 
 Aether's own source code is licensed under the Apache License 2.0 (see `LICENSE`). The client embeds third-party assets under their own licenses, listed below. Per-directory details and the packing scripts are recorded in the `PROVENANCE.md` file next to each asset group.
 
+## Go modules
+
+Every module that `go.mod` requires, direct and indirect, with the license (SPDX expression) of the version pinned there. Some of them are only used by the `go tool nsgo` / `go tool game` build tooling and are not linked into the client or server binaries. The Go standard library and toolchain are BSD-3-Clause. `internal/notices` fails when this table and `go.mod` disagree, or when a declared license does not match the module's license file.
+
+| Module | Version | License |
+|---|---|---|
+| `github.com/nsgo-dev/game` | `v0.5.1-0.20261209143352-228011a1ac6d` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo` | `v0.5.1-nightly.20261208.0.20261209142258-e23d9d421399` | Apache-2.0 |
+| `go.yaml.in/yaml/v3` | `v3.0.6` | MIT AND Apache-2.0 |
+| `golang.org/x/crypto` | `v0.59.0` | BSD-3-Clause |
+| `golang.org/x/text` | `v0.44.0` | BSD-3-Clause |
+| `modernc.org/sqlite` | `v1.64.0` | BSD-3-Clause |
+| `cloud.google.com/go/compute/metadata` | `v0.10.0` | Apache-2.0 |
+| `github.com/MoeForge/moego` | `v0.1.0-alpha.3` | MIT |
+| `github.com/MoeForge/moejs` | `v0.1.1` | Apache-2.0 |
+| `github.com/andybalholm/brotli` | `v1.3.0` | MIT |
+| `github.com/clipperhouse/displaywidth` | `v0.11.0` | MIT |
+| `github.com/clipperhouse/uax29/v2` | `v2.7.0` | MIT |
+| `github.com/davecgh/go-spew` | `v1.1.1` | ISC |
+| `github.com/dunglas/httpsfv` | `v1.1.1` | BSD-3-Clause |
+| `github.com/dustin/go-humanize` | `v1.1.0` | MIT |
+| `github.com/ebitengine/purego` | `v0.11.3` | Apache-2.0 |
+| `github.com/evanw/esbuild` | `v0.28.2` | MIT |
+| `github.com/gdamore/encoding` | `v1.0.1` | Apache-2.0 |
+| `github.com/gdamore/tcell/v3` | `v3.6.0` | Apache-2.0 |
+| `github.com/go-sourcemap/sourcemap` | `v2.1.4+incompatible` | BSD-2-Clause |
+| `github.com/go-text/typesetting` | `v0.3.5` | Unlicense OR BSD-3-Clause |
+| `github.com/google/jsonschema-go` | `v0.4.3` | MIT |
+| `github.com/google/licenseclassifier/v2` | `v2.0.0` | Apache-2.0 |
+| `github.com/google/pprof` | `v0.0.0-20261016150608-1facf8f91b50` | Apache-2.0 |
+| `github.com/google/uuid` | `v1.6.0` | BSD-3-Clause |
+| `github.com/hschendel/stl` | `v1.0.5` | MIT |
+| `github.com/lucasb-eyer/go-colorful` | `v1.4.1` | MIT |
+| `github.com/makiuchi-d/gozxing` | `v0.1.1` | MIT |
+| `github.com/mattn/go-isatty` | `v0.0.24` | MIT |
+| `github.com/modelcontextprotocol/go-sdk` | `v1.9.0` | Apache-2.0 AND MIT |
+| `github.com/ncruces/go-strftime` | `v1.1.0` | MIT |
+| `github.com/nsgo-dev/nsgo-tsx` | `v0.0.0-20261209112431-ae58df1c4950` | Apache-2.0 |
+| `github.com/quic-go/qpack` | `v0.6.0` | MIT |
+| `github.com/quic-go/quic-go` | `v0.66.0` | MIT |
+| `github.com/quic-go/webtransport-go` | `v0.13.0` | MIT |
+| `github.com/remyoudompheng/bigfft` | `v0.0.0-20230129092748-24d4a6f8daec` | BSD-3-Clause |
+| `github.com/richardlehane/mscfb` | `v1.0.9` | Apache-2.0 |
+| `github.com/richardlehane/msoleps` | `v1.0.6` | Apache-2.0 |
+| `github.com/segmentio/asm` | `v1.2.1` | MIT-0 |
+| `github.com/segmentio/encoding` | `v0.5.4` | MIT |
+| `github.com/sergi/go-diff` | `v1.4.5` | MIT |
+| `github.com/tiendc/go-deepcopy` | `v1.7.2` | MIT |
+| `github.com/udhos/gwob` | `v1.1.0` | MIT |
+| `github.com/xuri/efp` | `v0.0.3-0.20260924042702-217b81952dec` | BSD-3-Clause |
+| `github.com/xuri/excelize/v2` | `v2.11.1` | BSD-3-Clause |
+| `github.com/xuri/nfp` | `v0.0.2-0.20250530014748-2ddeb826f9a9` | BSD-3-Clause |
+| `github.com/yosida95/uritemplate/v3` | `v3.0.2` | BSD-3-Clause |
+| `github.com/yuin/goldmark` | `v1.8.7` | MIT |
+| `golang.org/x/image` | `v0.48.0` | BSD-3-Clause |
+| `golang.org/x/mod` | `v0.43.0` | BSD-3-Clause |
+| `golang.org/x/net` | `v0.63.0` | BSD-3-Clause |
+| `golang.org/x/oauth2` | `v0.38.0` | BSD-3-Clause |
+| `golang.org/x/sync` | `v0.25.0` | BSD-3-Clause |
+| `golang.org/x/sys` | `v0.50.0` | BSD-3-Clause |
+| `golang.org/x/term` | `v0.48.0` | BSD-3-Clause |
+| `golang.org/x/time` | `v0.16.0` | BSD-3-Clause |
+| `golang.org/x/xerrors` | `v0.0.0-20240903120638-7835f813f4da` | BSD-3-Clause |
+| `modernc.org/libc` | `v1.80.1` | BSD-3-Clause |
+| `modernc.org/mathutil` | `v1.7.1` | BSD-3-Clause |
+| `modernc.org/memory` | `v1.12.1` | BSD-3-Clause |
+| `rsc.io/qr` | `v0.2.0` | BSD-3-Clause |
+
+Notes: `go.yaml.in/yaml/v3` keeps its original MIT-licensed files alongside the Apache-2.0 remainder; `github.com/modelcontextprotocol/go-sdk` is mid-way through relicensing from MIT to Apache-2.0, so both apply; `modernc.org/sqlite` is a translation of SQLite, which is in the public domain; `modernc.org/libc` lists the third-party code it carries in its `LICENSE-3RD-PARTY.md`.
+
 ## Creative Commons Attribution 4.0 (CC BY 4.0)
 
 License text: https://creativecommons.org/licenses/by/4.0/
