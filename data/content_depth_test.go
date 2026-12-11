@@ -21,8 +21,9 @@ func TestQuestCatalogFitsTheProtocolAndEveryTargetExists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if n := len(b.Quests.Quests); n > protocol.MaxQuests {
-		t.Fatalf("%d quests exceed protocol.MaxQuests (%d); ProfileUpdate would silently drop the tail", n, protocol.MaxQuests)
+	// Quests past protocol.MaxQuests ride the ExtTagQuestProgress extension field, which addresses up to MaxQuestCatalog catalog entries.
+	if n := len(b.Quests.Quests); n > protocol.MaxQuestCatalog {
+		t.Fatalf("%d quests exceed protocol.MaxQuestCatalog (%d); ProfileUpdate would silently drop the tail", n, protocol.MaxQuestCatalog)
 	}
 	bosses := map[string]bool{}
 	for _, enc := range b.Encounters.Encounters {
@@ -51,7 +52,8 @@ func TestQuestCatalogFitsTheProtocolAndEveryTargetExists(t *testing.T) {
 			case "talk":
 				ok = b.NPCDialogue.HasNode(o.Target)
 			case "reach":
-				ok = questReachTargets[o.Target]
+				_, _, located := world.QuestLocation(o.Target)
+				ok = questReachTargets[o.Target] || located
 			}
 			if !ok {
 				t.Errorf("quest %q objective %q: %s target %q is never emitted by the game", q.ID, o.ID, o.Kind, o.Target)

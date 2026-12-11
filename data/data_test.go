@@ -37,8 +37,8 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if bundle.Loot == nil {
 		t.Fatal("expected compiled loot library")
 	}
-	if len(bundle.Quests.Quests) != 24 {
-		t.Fatalf("quests count = %d, want 24 across all 5 categories", len(bundle.Quests.Quests))
+	if len(bundle.Quests.Quests) < 45 {
+		t.Fatalf("quests count = %d, want >= 45 across all 5 categories", len(bundle.Quests.Quests))
 	}
 	var catCounts [5]int
 	for _, q := range bundle.Quests.Quests {

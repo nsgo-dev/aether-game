@@ -223,6 +223,7 @@ func (s *Session) Poll() {
 			}
 		case protocol.MsgProfile:
 			if prof, err := protocol.DecodeProfile(pkt.Payload); err == nil {
+				mergeQuestExt(&prof)
 				s.mu.Lock()
 				s.profile = prof
 				s.hasProfile = true

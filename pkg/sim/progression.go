@@ -6,7 +6,6 @@ import (
 	"math"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -1075,7 +1074,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.handleMountAction(p, cmd.Arg)
 
 	case protocol.CmdQuestAction:
-		w.handleQuestAction(p, cmd.Arg)
+		w.handleQuestAction(p, cmd.Arg, cmd.Ref)
 
 	case protocol.CmdInstanceAction:
 		w.handleInstanceAction(p, cmd.Arg)
@@ -2155,10 +2154,11 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Professions:         prof.BuildProfessionView(),
 		Pets:                w.buildPetSystemView(p),
 		Achievements:        prof.AchievementSystemView(),
-		Events:              prof.EventSystemView(time.Now()),
+		Events:              prof.EventSystemView(w.now()),
 		Ops:                 w.buildOpsSystemView(p),
 		Realm:               w.buildRealmSystemView(p),
 		Social:              w.buildSocialView(p),
+		Ext:                 w.questsStoryExt(p),
 	}
 }
 

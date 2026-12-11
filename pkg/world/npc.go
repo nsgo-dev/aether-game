@@ -12,7 +12,12 @@ const (
 	NPCRoleDungeon  NPCRole = 3
 	NPCRoleTrainer  NPCRole = 4
 	NPCRoleGuard    NPCRole = 5
+	// NPCRoleOutpost is a story NPC stationed at a biome waypoint outside Sanctuary Town; outposts give and take back the regional main-story and side quests.
+	NPCRoleOutpost NPCRole = 6
 )
+
+// NPCInteractRadius is the server-authoritative reach, in metres, for talking to an NPC and for accepting or turning in the quests it gives. The client shows its "press E" prompt at 4 m; the extra 2 m absorbs patrol movement and snapshot latency. A quest command sent from farther away is refused.
+const NPCInteractRadius float32 = 6.0
 
 // PatrolWaypoint defines one stop on a deterministic NPC or monster patrol loop.
 type PatrolWaypoint struct {
@@ -42,7 +47,7 @@ type NPCDef struct {
 	WeaponKind  string
 }
 
-// TownNPCs lists the 6 living Sanctuary Town NPCs (indices 0..3 preserve original layout).
+// TownNPCs lists the 6 living Sanctuary Town NPCs and the 4 biome outpost NPCs (indices 0..3 preserve original layout). protocol.MaxNPCs (16) caps the list.
 var TownNPCs = []NPCDef{
 	{
 		ID: "forgemaster", Name: "铸星工匠·铎恩", Title: "锻炉强化与星铸神兵锻造师", Badge: "锻造",
@@ -89,6 +94,82 @@ var TownNPCs = []NPCDef{
 		},
 		HairHex: 0xc9d8eb, TopHex: 0xdbeafe, SkirtHex: 0x1e3a8a, CloakHex: 0x2563eb, WeaponKind: "sword",
 	},
+	// Biome outposts (indices 6..9): each stands beside the region's waypoint so the main story hands the player from one biome to the next.
+	{
+		ID: "plainsranger", Name: "草原巡林人·薇拉", Title: "风起高崖前哨 · 原野委托", Badge: "!",
+		Role: NPCRoleOutpost, YarnNode: "PlainsRanger", ClassIdx: 2, Gender: 0,
+		X: -40.5, Z: -23.0, Yaw: 2.4,
+		HairHex: 0x7c5a3a, TopHex: 0x3f6212, SkirtHex: 0x365314, CloakHex: 0x4d7c0f, WeaponKind: "staff",
+	},
+	{
+		ID: "frostwarden", Name: "霜境守望者·伯格", Title: "龙脊雪原前哨 · 雪原委托", Badge: "!",
+		Role: NPCRoleOutpost, YarnNode: "FrostWarden", ClassIdx: 0, Gender: 1,
+		X: -164.0, Z: -139.0, Yaw: -0.8,
+		HairHex: 0xe2e8f0, TopHex: 0x334155, SkirtHex: 0x1e293b, CloakHex: 0x0c4a6e, WeaponKind: "hammer",
+	},
+	{
+		ID: "canyonscholar", Name: "峡谷考古学者·赛琳", Title: "琥珀峡谷前哨 · 遗迹委托", Badge: "!",
+		Role: NPCRoleOutpost, YarnNode: "CanyonScholar", ClassIdx: 1, Gender: 0,
+		X: 181.0, Z: -109.0, Yaw: 0.6,
+		HairHex: 0x9a3412, TopHex: 0xfef3c7, SkirtHex: 0x92400e, CloakHex: 0xb45309, WeaponKind: "staff",
+	},
+	{
+		ID: "templekeeper", Name: "湖泽神庙守护者·奈欧", Title: "翡翠湖泽前哨 · 神庙委托", Badge: "!",
+		Role: NPCRoleOutpost, YarnNode: "TempleKeeper", ClassIdx: 1, Gender: 1,
+		X: 101.0, Z: 184.0, Yaw: 1.9,
+		HairHex: 0x134e4a, TopHex: 0xecfeff, SkirtHex: 0x115e59, CloakHex: 0x0f766e, WeaponKind: "sword",
+	},
+}
+
+// QuestReachRadius is how close (metres, horizontal) a player must come to a quest location for a reach objective to count.
+const QuestReachRadius float32 = 8.0
+
+// QuestLocation resolves a quest target id to its position on the continent: a waypoint (wp-*), a wind current (wind-*), a treasure chest (chest-*), a monster camp or world boss (mob-*, worldboss-*), a gather node (node-*) or a Town / outpost NPC by id or Yarn node. ok is false for ids that are not overworld places, such as dungeon encounter ids.
+func QuestLocation(id string) (x, z float32, ok bool) {
+	for _, w := range Waypoints {
+		if w.ID == id {
+			return w.X, w.Z, true
+		}
+	}
+	for _, c := range WindCurrents {
+		if c.ID == id {
+			return c.X, c.Z, true
+		}
+	}
+	for _, c := range Chests {
+		if c.ID == id {
+			return c.X, c.Z, true
+		}
+	}
+	for _, c := range MonsterCamps {
+		if c.ID == id {
+			return c.X, c.Z, true
+		}
+	}
+	for _, n := range GatherNodes {
+		if n.ID == id {
+			return n.X, n.Z, true
+		}
+	}
+	for _, n := range TownNPCs {
+		if n.ID == id || n.YarnNode == id {
+			if len(n.Patrol) > 0 {
+				return n.Patrol[0].X, n.Patrol[0].Z, true
+			}
+			return n.X, n.Z, true
+		}
+	}
+	return 0, 0, false
+}
+
+// NPCIndexByYarnNode returns the TownNPCs index of the NPC whose dialogue node is node, or -1.
+func NPCIndexByYarnNode(node string) int {
+	for i, n := range TownNPCs {
+		if n.YarnNode == node {
+			return i
+		}
+	}
+	return -1
 }
 
 // FindNPCByYarnNode looks up a TownNPC definition by its Yarn dialogue node name.

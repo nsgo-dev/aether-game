@@ -552,6 +552,10 @@ func TestCarryStateSurvivesHubToInstanceAndBack(t *testing.T) {
 	}
 	questIdx, questID := -1, ""
 	for i, q := range hub.bundle.Quests.Quests {
+		// enter-spire completes the moment the instance starts, so it would not stay Active across the hop.
+		if q.ID == "enter-spire" {
+			continue
+		}
 		if _, err := p.profile.AcceptQuest(i); err == nil {
 			questIdx, questID = i, q.ID
 			break

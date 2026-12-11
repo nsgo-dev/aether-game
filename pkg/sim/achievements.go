@@ -21,6 +21,8 @@ type achRuntimeState struct {
 	syncedHeal  int32
 	syncedTaken int32
 	syncedCrits uint16
+	// questReachAccum throttles quest reach-objective checks to every questReachInterval seconds.
+	questReachAccum float32
 }
 
 // handleAchievementAction executes authoritative Achievement, Title, and Biome Exploration
@@ -153,6 +155,11 @@ func (w *World) stepAchievementsAndStats(peerIDs []netplay.PeerID, dt float32) {
 			}
 		}
 		if w.zone == protocol.ZoneHub {
+			rt.questReachAccum += dt
+			if rt.questReachAccum >= questReachInterval {
+				rt.questReachAccum = 0
+				w.stepQuestLocations(p)
+			}
 			biome := world.BiomeAt(p.x, p.z)
 			if p.profile.MarkBiomeVisited(biome.ID) {
 				dirty = true

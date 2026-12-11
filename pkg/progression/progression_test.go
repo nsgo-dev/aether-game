@@ -19,10 +19,19 @@ func TestProgressionLootPityQuestsEquipAndPersistence(t *testing.T) {
 		t.Fatalf("NewProfile: %v", err)
 	}
 
-	// Entering the spire completes the starter reach quest and unlocks slay-sentinel.
+	// Quests are accepted from their giver and turned in before the next step opens: entering the spire completes enter-spire, and turning it in unlocks slay-sentinel.
+	if _, err := p.AcceptQuest(p.QuestIndexByID("enter-spire")); err != nil {
+		t.Fatalf("AcceptQuest(enter-spire): %v", err)
+	}
 	enterRes := p.OnEnterDungeon()
 	if !slices.Contains(enterRes.CompletedQuests, "enter-spire") {
 		t.Fatalf("expected enter-spire completion, got %v", enterRes.CompletedQuests)
+	}
+	if _, _, _, _, _, err := p.ClaimQuest(p.QuestIndexByID("enter-spire")); err != nil {
+		t.Fatalf("ClaimQuest(enter-spire): %v", err)
+	}
+	if _, err := p.AcceptQuest(p.QuestIndexByID("slay-sentinel")); err != nil {
+		t.Fatalf("AcceptQuest(slay-sentinel): %v", err)
 	}
 
 	// Defeating the sentinel 4 times guarantees at least one 5-star legendary drop via hard pity,
@@ -44,6 +53,14 @@ func TestProgressionLootPityQuestsEquipAndPersistence(t *testing.T) {
 		}
 		if slices.Contains(res.CompletedQuests, "master-spire") {
 			completedMaster = true
+		}
+		if slices.Contains(res.CompletedQuests, "slay-sentinel") {
+			if _, _, _, _, _, err := p.ClaimQuest(p.QuestIndexByID("slay-sentinel")); err != nil {
+				t.Fatalf("ClaimQuest(slay-sentinel): %v", err)
+			}
+			if _, err := p.AcceptQuest(p.QuestIndexByID("master-spire")); err != nil {
+				t.Fatalf("AcceptQuest(master-spire): %v", err)
+			}
 		}
 	}
 	if !sawLegendary {

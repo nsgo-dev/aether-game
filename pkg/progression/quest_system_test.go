@@ -1,6 +1,7 @@
 package progression_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -8,6 +9,16 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
+
+func questCategoryCount(b *data.Bundle, cat data.QuestCategory, startable func(id string) bool) int {
+	n := 0
+	for _, q := range b.Quests.Quests {
+		if data.MetaForQuest(q.ID).Category == cat && (startable == nil || startable(q.ID)) {
+			n++
+		}
+	}
+	return n
+}
 
 func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 	bundle, err := data.Load()
@@ -19,42 +30,56 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 		t.Fatalf("NewProfile: %v", err)
 	}
 
-	// 1. Starter state: Main (enter-spire), Daily (daily-wild-patrol), Weekly (weekly-dungeon-master), World (world-windrise-elites) active.
-	if st := p.QuestStateOf("enter-spire"); st != protocol.QuestStateActive {
-		t.Fatalf("enter-spire state = %d, want Active", st)
+	// 1. A fresh character starts only the story intro; every other quest waits at its giver.
+	if st := p.QuestStateOf("main-01-awakening"); st != protocol.QuestStateActive {
+		t.Fatalf("main-01-awakening state = %d, want Active", st)
 	}
-	if st := p.QuestStateOf("daily-wild-patrol"); st != protocol.QuestStateActive {
-		t.Fatalf("daily-wild-patrol state = %d, want Active", st)
+	if !p.IsQuestTracked("main-01-awakening") {
+		t.Fatal("expected the story intro to be tracked")
 	}
-	if st := p.QuestStateOf("weekly-dungeon-master"); st != protocol.QuestStateActive {
-		t.Fatalf("weekly-dungeon-master state = %d, want Active", st)
+	for _, id := range []string{"enter-spire", "daily-wild-patrol", "weekly-dungeon-master", "world-windrise-elites"} {
+		if st := p.QuestStateOf(id); st != protocol.QuestStateAvailable {
+			t.Fatalf("%s state = %d, want Available until accepted from its giver", id, st)
+		}
 	}
-	if st := p.QuestStateOf("world-windrise-elites"); st != protocol.QuestStateActive {
-		t.Fatalf("world-windrise-elites state = %d, want Active", st)
-	}
-	if !p.IsQuestTracked("enter-spire") || !p.IsQuestTracked("daily-wild-patrol") || !p.IsQuestTracked("world-windrise-elites") {
-		t.Fatal("expected starter quests to be tracked by default")
-	}
-
-	// Main Story cannot be abandoned.
-	mainIdx := p.QuestIndexByID("enter-spire")
-	if _, err := p.AbandonQuest(mainIdx); err == nil {
-		t.Fatal("expected abandoning Main Story quest to fail")
+	if n := p.ActiveQuestCount(); n != 1 {
+		t.Fatalf("ActiveQuestCount = %d, want 1", n)
 	}
 
-	// 2. Side Quest lifecycle: Accept -> Talk NPC + Trainer Service -> ReadyClaim -> Claim rewards!
+	// Story quests can be abandoned and re-accepted.
+	mainIdx := p.QuestIndexByID("main-01-awakening")
+	if _, err := p.AbandonQuest(mainIdx); err != nil {
+		t.Fatalf("AbandonQuest(main-01-awakening): %v", err)
+	}
+	if st := p.QuestStateOf("main-01-awakening"); st != protocol.QuestStateAvailable {
+		t.Fatalf("abandoned main-01-awakening state = %d, want Available", st)
+	}
+	if _, err := p.AcceptQuest(mainIdx); err != nil {
+		t.Fatalf("re-accept main-01-awakening: %v", err)
+	}
+	// The next story step stays locked until the intro is turned in, not merely completed.
+	nextIdx := p.QuestIndexByID("main-02-rim-patrol")
+	p.OnTalkNPC("QuestKeeper")
+	if st := p.QuestStateOf("main-01-awakening"); st != protocol.QuestStateReadyClaim {
+		t.Fatalf("main-01-awakening after talk = %d, want ReadyClaim", st)
+	}
+	if _, err := p.AcceptQuest(nextIdx); err == nil {
+		t.Fatal("main-02-rim-patrol accepted before main-01-awakening was turned in")
+	}
+	if _, _, _, _, _, err := p.ClaimQuest(mainIdx); err != nil {
+		t.Fatalf("ClaimQuest(main-01-awakening): %v", err)
+	}
+	if _, err := p.AcceptQuest(nextIdx); err != nil {
+		t.Fatalf("AcceptQuest(main-02-rim-patrol) after turn-in: %v", err)
+	}
+
+	// 2. Side Quest lifecycle: Accept -> Talk NPC + Trainer Service -> ReadyClaim -> Claim rewards.
 	sideIdx := p.QuestIndexByID("side-trainer-visit")
 	if sideIdx < 0 {
 		t.Fatal("missing side-trainer-visit quest")
 	}
-	if p.QuestStateOf("side-trainer-visit") != protocol.QuestStateAvailable {
-		t.Fatalf("side-trainer-visit initial state = %d, want Available", p.QuestStateOf("side-trainer-visit"))
-	}
 	if _, err := p.AcceptQuest(sideIdx); err != nil {
 		t.Fatalf("AcceptQuest(side-trainer-visit): %v", err)
-	}
-	if p.QuestStateOf("side-trainer-visit") != protocol.QuestStateActive {
-		t.Fatalf("side-trainer-visit state after accept = %d, want Active", p.QuestStateOf("side-trainer-visit"))
 	}
 	p.OnTalkNPC("ClassTrainer")
 	if p.QuestStateOf("side-trainer-visit") != protocol.QuestStateActive {
@@ -76,7 +101,7 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 		t.Fatalf("side-trainer-visit after claim = %d, want Claimed", p.QuestStateOf("side-trainer-visit"))
 	}
 
-	// Abandon + Track toggle on another Side Quest.
+	// Abandon + Track toggle on another Side Quest; abandoning returns it to its giver.
 	skyseedIdx := p.QuestIndexByID("side-wind-skyseeds")
 	if _, err := p.AcceptQuest(skyseedIdx); err != nil {
 		t.Fatalf("AcceptQuest(side-wind-skyseeds): %v", err)
@@ -93,45 +118,46 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 		t.Fatalf("expected abandoned side quest to return to Available, got %d", p.QuestStateOf("side-wind-skyseeds"))
 	}
 
-	// 3. Daily Commissions: Accept all 4 -> Complete all 4 -> Claim all 4 -> Claim 4/4 Milestone Bonus -> Refresh!
-	if accepted := p.AcceptAllByCategory(data.QuestCatDaily); accepted != 3 {
-		t.Fatalf("AcceptAllByCategory(Daily) = %d, want 3 (since daily-wild-patrol was already active)", accepted)
+	// 3. Daily Commissions: a batch accept filtered to one giver takes only that giver's dailies.
+	onlyQuestKeeper := func(m data.QuestMeta) bool { return m.GiverNPC == "QuestKeeper" }
+	wantKeeper := 0
+	for _, q := range bundle.Quests.Quests {
+		if m := data.MetaForQuest(q.ID); m.Category == data.QuestCatDaily && m.GiverNPC == "QuestKeeper" {
+			wantKeeper++
+		}
 	}
-	// Complete daily-wild-patrol (3 wild mobs)
+	if accepted := p.AcceptAllByCategory(data.QuestCatDaily, onlyQuestKeeper); accepted != wantKeeper {
+		t.Fatalf("AcceptAllByCategory(Daily, QuestKeeper) = %d, want %d", accepted, wantKeeper)
+	}
 	for range 3 {
 		p.OnOverworldKillCamp("mob-slime-e1", 1, 20, 30, 1)
 	}
-	// Complete daily-treasure-hunt (1 overworld exploration)
 	if _, err := p.OpenChest(0); err != nil {
 		t.Fatalf("OpenChest(0): %v", err)
 	}
-	// Complete daily-dungeon-run (1 dungeon boss)
 	if _, err := p.OnBossDefeated("aether-sentinel", "boss-sentinel"); err != nil {
 		t.Fatalf("OnBossDefeated: %v", err)
 	}
-	// Complete daily-social-bond (1 friend gift). Friends are real characters synced from the server registry; there are no seeded NPC friends.
+	// Friends are real characters synced from the server registry; there are no seeded NPC friends.
 	p.SyncFriends([]string{"岚雀"}, nil, nil)
 	if _, err := p.SendFriendGift(0); err != nil {
 		t.Fatalf("SendFriendGift(0): %v", err)
 	}
-
-	// Daily bonus must fail before all 4 are claimed.
-	if _, _, _, _, err := p.ClaimDailyCommissionBonus(); err == nil {
-		t.Fatal("expected ClaimDailyCommissionBonus to fail before claiming all 4 dailies")
-	}
 	dailyIDs := []string{"daily-wild-patrol", "daily-treasure-hunt", "daily-dungeon-run", "daily-social-bond"}
-	for _, id := range dailyIDs {
-		idx := p.QuestIndexByID(id)
+	for i, id := range dailyIDs {
+		if _, _, _, _, err := p.ClaimDailyCommissionBonus(); err == nil {
+			t.Fatalf("daily bonus opened after %d of %d turn-ins", i, progression.DailyBonusRequired)
+		}
 		if p.QuestStateOf(id) != protocol.QuestStateReadyClaim {
 			t.Fatalf("daily %q state = %d, want ReadyClaim", id, p.QuestStateOf(id))
 		}
-		if _, _, _, _, _, err := p.ClaimQuest(idx); err != nil {
+		if _, _, _, _, _, err := p.ClaimQuest(p.QuestIndexByID(id)); err != nil {
 			t.Fatalf("ClaimQuest(%s): %v", id, err)
 		}
 	}
 	done, total := p.DailyCompletedCount()
-	if done != 4 || total != 4 {
-		t.Fatalf("DailyCompletedCount = %d/%d, want 4/4", done, total)
+	if done != 4 || total != questCategoryCount(bundle, data.QuestCatDaily, nil) || total < 6 {
+		t.Fatalf("DailyCompletedCount = %d/%d, want 4/%d (>= 6 dailies)", done, total, questCategoryCount(bundle, data.QuestCatDaily, nil))
 	}
 	diamondBefore := p.Bag.Count(progression.DailyBonusGemItem)
 	bGold, bXP, bShards, _, err := p.ClaimDailyCommissionBonus()
@@ -144,35 +170,33 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 	if p.Bag.Count(progression.DailyBonusGemItem) != diamondBefore+1 {
 		t.Fatalf("expected +1 %s from daily milestone chest", progression.DailyBonusGemItem)
 	}
-	// Duplicate claim must fail.
 	if _, _, _, _, err := p.ClaimDailyCommissionBonus(); err == nil {
 		t.Fatal("expected duplicate daily bonus claim to fail")
 	}
 
-	// 4. Weekly Challenges: Accept remaining, complete weekly-dungeon-master (already 1/3, defeat 2 more bosses), claim!
-	if accepted := p.AcceptAllByCategory(data.QuestCatWeekly); accepted != 2 {
-		t.Fatalf("AcceptAllByCategory(Weekly) = %d, want 2", accepted)
+	// 4. Weekly Challenges: weekly-abyssal-sanctum stays locked behind conquer-astral.
+	wantWeekly := questCategoryCount(bundle, data.QuestCatWeekly, nil) - 1
+	if accepted := p.AcceptAllByCategory(data.QuestCatWeekly, nil); accepted != wantWeekly {
+		t.Fatalf("AcceptAllByCategory(Weekly) = %d, want %d", accepted, wantWeekly)
 	}
-	for range 2 {
+	for range 3 {
 		if _, err := p.OnBossDefeated("glacial-sovereign", "boss-sentinel"); err != nil {
 			t.Fatalf("OnBossDefeated weekly: %v", err)
 		}
 	}
-	wkIdx := p.QuestIndexByID("weekly-dungeon-master")
 	if p.QuestStateOf("weekly-dungeon-master") != protocol.QuestStateReadyClaim {
 		t.Fatalf("weekly-dungeon-master state = %d, want ReadyClaim", p.QuestStateOf("weekly-dungeon-master"))
 	}
-	if _, _, _, _, _, err := p.ClaimQuest(wkIdx); err != nil {
+	if _, _, _, _, _, err := p.ClaimQuest(p.QuestIndexByID("weekly-dungeon-master")); err != nil {
 		t.Fatalf("ClaimQuest(weekly-dungeon-master): %v", err)
 	}
-	wDone, wTotal := p.WeeklyCompletedCount()
-	if wDone != 1 || wTotal != 4 {
-		t.Fatalf("WeeklyCompletedCount = %d/%d, want 1/4", wDone, wTotal)
+	if wDone, wTotal := p.WeeklyCompletedCount(); wDone != 1 || wTotal < 3 {
+		t.Fatalf("WeeklyCompletedCount = %d/%d, want 1/>=3", wDone, wTotal)
 	}
 
-	// 5. World Quests: Accept all -> Defeat 2 Windrise Elites + Dragonfrost World Boss -> Claim!
-	if accepted := p.AcceptAllByCategory(data.QuestCatWorld); accepted != 2 {
-		t.Fatalf("AcceptAllByCategory(World) = %d, want 2", accepted)
+	// 5. World Quests: Accept the QuestKeeper bounties -> Defeat 2 Windrise Elites + Dragonfrost World Boss -> Claim.
+	if accepted := p.AcceptAllByCategory(data.QuestCatWorld, onlyQuestKeeper); accepted < 2 {
+		t.Fatalf("AcceptAllByCategory(World, QuestKeeper) = %d, want >= 2", accepted)
 	}
 	p.OnOverworldKillCamp("mob-elite-ruins", 4, 95, 120, 5)
 	p.OnOverworldKillCamp("mob-elite-cliff", 4, 95, 120, 5)
@@ -187,7 +211,7 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 		t.Fatalf("ClaimQuest(world-windrise-elites): %v", err)
 	}
 
-	// 6. Snapshot / Restore persistence preserves all 5-tier quest states, claimed IDs, and daily bonus flag!
+	// 6. Snapshot / Restore persistence preserves quest states, claimed IDs, and the daily bonus flag.
 	snap := p.Snapshot()
 	restored, err := progression.NewProfile(bundle, "QuestHero", 0)
 	if err != nil {
@@ -205,28 +229,108 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 	if restored.QuestStateOf("world-dragonfrost-boss") != protocol.QuestStateReadyClaim {
 		t.Fatalf("restored world-dragonfrost-boss state = %d, want ReadyClaim", restored.QuestStateOf("world-dragonfrost-boss"))
 	}
+	if restored.QuestStateOf("main-02-rim-patrol") != protocol.QuestStateActive {
+		t.Fatalf("restored main-02-rim-patrol state = %d, want Active", restored.QuestStateOf("main-02-rim-patrol"))
+	}
 
-	// 7. Manual Daily & Weekly refresh + date rollover reset cleanly.
-	if reset := restored.RefreshDailyQuests(); reset != 4 {
-		t.Fatalf("RefreshDailyQuests = %d, want 4", reset)
+	// 7. Refresh follows the server clock: nothing resets within the same day or week, everything resets after the rollover.
+	now := time.Now()
+	if reset := restored.RefreshDailyQuests(now); reset != 0 {
+		t.Fatalf("RefreshDailyQuests(same day) = %d, want 0", reset)
+	}
+	if restored.QuestStateOf("daily-wild-patrol") != protocol.QuestStateClaimed || !restored.DailyBonusClaimed {
+		t.Fatal("same-day refresh must not reset a turned-in daily or the daily bonus")
+	}
+	if reset := restored.RefreshWeeklyQuests(now); reset != 0 {
+		t.Fatalf("RefreshWeeklyQuests(same week) = %d, want 0", reset)
+	}
+	tomorrow := now.AddDate(0, 0, 1)
+	if reset := restored.RefreshDailyQuests(tomorrow); reset != questCategoryCount(bundle, data.QuestCatDaily, nil) {
+		t.Fatalf("RefreshDailyQuests(tomorrow) = %d, want %d", reset, questCategoryCount(bundle, data.QuestCatDaily, nil))
 	}
 	if restored.DailyBonusClaimed {
-		t.Fatal("expected RefreshDailyQuests to clear DailyBonusClaimed")
+		t.Fatal("expected the day rollover to clear DailyBonusClaimed")
 	}
 	if restored.QuestStateOf("daily-wild-patrol") != protocol.QuestStateAvailable {
 		t.Fatalf("expected refreshed daily to be Available, got %d", restored.QuestStateOf("daily-wild-patrol"))
 	}
-	if reset := restored.RefreshWeeklyQuests(); reset != 4 {
-		t.Fatalf("RefreshWeeklyQuests = %d, want 4", reset)
+	nextWeek := now.AddDate(0, 0, 8)
+	if reset := restored.RefreshWeeklyQuests(nextWeek); reset != questCategoryCount(bundle, data.QuestCatWeekly, nil) {
+		t.Fatalf("RefreshWeeklyQuests(next week) = %d, want %d", reset, questCategoryCount(bundle, data.QuestCatWeekly, nil))
 	}
 	if restored.QuestStateOf("weekly-dungeon-master") != protocol.QuestStateAvailable {
 		t.Fatalf("expected refreshed weekly to be Available, got %d", restored.QuestStateOf("weekly-dungeon-master"))
 	}
-
-	// Next-week rollover check.
-	nextWeek := time.Now().AddDate(0, 0, 14)
-	dReset, wReset := restored.EnsureQuestCycles(nextWeek)
+	dReset, wReset := restored.EnsureQuestCycles(now.AddDate(0, 0, 22))
 	if !dReset || !wReset {
-		t.Fatalf("EnsureQuestCycles(+14d) = (%v, %v), want (true, true)", dReset, wReset)
+		t.Fatalf("EnsureQuestCycles(+22d) = (%v, %v), want (true, true)", dReset, wReset)
+	}
+}
+
+func TestQuestLogCapsActiveQuests(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	p, err := progression.NewProfile(bundle, "Collector", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	var refused []int
+	for i := range bundle.Quests.Quests {
+		if p.QuestStateOf(bundle.Quests.Quests[i].ID) != protocol.QuestStateAvailable {
+			continue
+		}
+		_, err := p.AcceptQuest(i)
+		if errors.Is(err, progression.ErrQuestLogFull) {
+			refused = append(refused, i)
+		}
+	}
+	if n := p.ActiveQuestCount(); n != data.MaxActiveQuests {
+		t.Fatalf("ActiveQuestCount = %d after accepting everything, want the cap %d", n, data.MaxActiveQuests)
+	}
+	if len(refused) == 0 {
+		t.Fatal("no accept was refused with ErrQuestLogFull past the cap")
+	}
+	// Abandoning one quest frees a slot for a refused quest.
+	for i, q := range bundle.Quests.Quests {
+		if p.QuestStateOf(q.ID) == protocol.QuestStateActive {
+			if _, err := p.AbandonQuest(i); err != nil {
+				t.Fatalf("AbandonQuest(%s): %v", q.ID, err)
+			}
+			break
+		}
+	}
+	if _, err := p.AcceptQuest(refused[0]); err != nil {
+		t.Fatalf("AcceptQuest after abandoning one: %v", err)
+	}
+	if n := p.ActiveQuestCount(); n != data.MaxActiveQuests {
+		t.Fatalf("ActiveQuestCount = %d, want %d", n, data.MaxActiveQuests)
+	}
+}
+
+func TestQuestProgressReportsObjectiveCountsOnlyWhileActive(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	p, err := progression.NewProfile(bundle, "Tracker", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	if got := p.QuestProgress("daily-wild-patrol"); got != nil {
+		t.Fatalf("QuestProgress(not accepted) = %v, want nil", got)
+	}
+	if _, err := p.AcceptQuest(p.QuestIndexByID("daily-wild-patrol")); err != nil {
+		t.Fatal(err)
+	}
+	p.OnOverworldKillCamp("mob-slime-e1", 1, 20, 30, 1)
+	got := p.QuestProgress("daily-wild-patrol")
+	if len(got) == 0 || got[0] != 1 {
+		t.Fatalf("QuestProgress after one kill = %v, want first objective 1", got)
+	}
+	def := bundle.Quests.Quest("daily-wild-patrol")
+	if want := data.QuestSummary(*def, protocol.QuestStateActive, got); p.QuestSummaryText(*def) != want {
+		t.Fatalf("QuestSummaryText = %q, want the shared data.QuestSummary %q", p.QuestSummaryText(*def), want)
 	}
 }
