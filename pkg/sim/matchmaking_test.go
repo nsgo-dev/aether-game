@@ -47,20 +47,15 @@ func TestRaidFinderTenPlayerCrossRealmMatchmaking(t *testing.T) {
 	if ready == nil {
 		t.Fatal("expected 10-player Raid Finder to reach Ready Check within 4s")
 	}
-	if !ready.IsRaid || ready.CrossRealm || len(ready.Matched) != 9 {
-		t.Fatalf("expected 9 AI companion raid teammates, got isRaid=%v xrealm=%v len=%d", ready.IsRaid, ready.CrossRealm, len(ready.Matched))
+	// AI companions sit raids out, so with no other real players online the finder promises no teammates: only the queuer's own tank seat is filled.
+	if !ready.IsRaid || ready.CrossRealm || len(ready.Matched) != 0 {
+		t.Fatalf("expected no AI raid teammates, got isRaid=%v xrealm=%v matched=%+v", ready.IsRaid, ready.CrossRealm, ready.Matched)
 	}
-	if ready.TanksFound != 2 || ready.HealersFound != 2 || ready.DPSFound != 6 {
-		t.Fatalf("expected full 2T/2H/6D raid composition, got %dT/%dH/%dD", ready.TanksFound, ready.HealersFound, ready.DPSFound)
-	}
-	// With no other real players online, every slot is AI companion fill and labeled as such.
-	for _, m := range ready.Matched {
-		if m.Realm != progression.AICompanionRealm {
-			t.Fatalf("expected AI companion fill labeled %q, got %+v", progression.AICompanionRealm, ready.Matched)
-		}
+	if ready.TanksFound != 1 || ready.HealersFound != 0 || ready.DPSFound != 0 {
+		t.Fatalf("expected only the queuer's tank seat, got %dT/%dH/%dD", ready.TanksFound, ready.HealersFound, ready.DPSFound)
 	}
 
-	// Accept Ready Check -> enters 10-player Raid with all 10 fighters (1 human + 9 matched teammates).
+	// Accept Ready Check -> enters the 10-player Raid alone: no AI stand-ins are seated.
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdQueueAction, Arg: protocol.QueueActAccept})
 	if w.Zone() != protocol.ZoneDungeon {
 		t.Fatalf("expected ZoneDungeon after Raid Finder accept, got %d", w.Zone())
@@ -69,23 +64,15 @@ func TestRaidFinderTenPlayerCrossRealmMatchmaking(t *testing.T) {
 		t.Fatalf("expected Raid encounter index >= %d, got %d", data.RaidWingStart, w.EncounterIndex())
 	}
 	acceptUp := w.DrainProfileUpdates()[peer]
-	if acceptUp.Party == nil || !acceptUp.Party.IsRaid || acceptUp.Party.CrossRealm || len(acceptUp.Party.Members) != 9 {
-		t.Fatalf("expected 10-player AI-filled Raid party formed, got %+v", acceptUp.Party)
-	}
-	snap := w.Snapshot()
-	if len(snap.Players) != 10 {
-		t.Fatalf("expected 10 live fighters in Raid arena, got %d", len(snap.Players))
-	}
-	// Verify the matched teammates' actual names are spawned in the arena.
-	foundMatched := false
-	for _, pl := range snap.Players {
-		if pl.Name == ready.Matched[0].Name {
-			foundMatched = true
-			break
+	if acceptUp.Party != nil {
+		for _, m := range acceptUp.Party.Members {
+			if m.Realm == progression.AICompanionRealm {
+				t.Fatalf("raid party lists AI companion %+v", m)
+			}
 		}
 	}
-	if !foundMatched {
-		t.Fatalf("expected matched cross-realm teammate %q in Raid arena snapshot", ready.Matched[0].Name)
+	if snap := w.Snapshot(); len(snap.Players) != 1 {
+		t.Fatalf("expected only the real raider in the Raid arena, got %d", len(snap.Players))
 	}
 }
 
@@ -131,8 +118,9 @@ func TestDungeonFinderMythicPlusPreservesDifficultyAndAffixes(t *testing.T) {
 	if snap.KeystoneLevel < 2 || snap.AffixMask == 0 {
 		t.Fatalf("expected active M+ keystone & affixes, got key=%d affixes=%d", snap.KeystoneLevel, snap.AffixMask)
 	}
-	if len(snap.Players) != 5 {
-		t.Fatalf("expected 5 players in M+ dungeon, got %d", len(snap.Players))
+	// AI companions sit Mythic Ascent out, so the finder seats only the real player.
+	if len(snap.Players) != 1 {
+		t.Fatalf("expected only the real player in the M+ dungeon, got %d", len(snap.Players))
 	}
 }
 
@@ -176,11 +164,11 @@ func TestCrossRealmPartyCommandsAndSlashInvite(t *testing.T) {
 		t.Fatalf("the recruiting flag must not claim an all-server board: %q", up.LastNotice)
 	}
 
-	// 4. Launch directly into the Raid boss!
+	// 4. Launch directly into the Raid boss! AI companions sit raids out, so the leader goes in alone.
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActLaunch})
 	snap := w.Snapshot()
-	if snap.Zone != protocol.ZoneDungeon || snap.EncounterIndex < data.RaidWingStart || len(snap.Players) != 10 {
-		t.Fatalf("expected 10-man Raid launch, got zone=%d enc=%d players=%d", snap.Zone, snap.EncounterIndex, len(snap.Players))
+	if snap.Zone != protocol.ZoneDungeon || snap.EncounterIndex < data.RaidWingStart || len(snap.Players) != 1 {
+		t.Fatalf("expected a raid launch with only the real player, got zone=%d enc=%d players=%d", snap.Zone, snap.EncounterIndex, len(snap.Players))
 	}
 
 	// 5. Return to hub, leave party, and test /invite 苍羽-风鸣群岛 + ToggleRaid.

@@ -16,7 +16,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml talents.yaml shop.yaml npc.yarn enhance.yaml
+//go:embed stats.yaml abilities.yaml classes.yaml items.yaml item_meta.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml talents.yaml shop.yaml npc.yarn enhance.yaml
 var embeddedFS embed.FS
 
 // EnhanceCost is the price of one enhancement from level From to From+1.
@@ -207,8 +207,12 @@ type EncounterDef struct {
 	PartySize   int     `yaml:"partySize,omitempty"`
 	RaidBossIdx int     `yaml:"raidBossIdx,omitempty"`
 	EnrageSec   int     `yaml:"enrageSec,omitempty"`
+	// TrashLootTable is rolled by every eligible killer of the encounter's once-per-run adds outside a wing's own packs: the vanguard pair and the phase crystals.
+	TrashLootTable string `yaml:"trashLootTable"`
 	// Boss is the resolved boss tuning: bossDefaults with this encounter's `boss:` overrides applied. Load fills it.
 	Boss BossTuning `yaml:"-"`
+	// Wing is the ordered trash-pack and boss route of a 5-player wing (the encounter's `wing:` block); nil for raid bosses. Load fills it.
+	Wing *WingRoute `yaml:"-"`
 }
 
 // BossMechanicKind names the reusable boss mechanic primitive a mechanic is built from.
@@ -283,7 +287,20 @@ type BossMechanic struct {
 	HardOnly bool `yaml:"hardOnly,omitempty"`
 	// Signature marks the boss-specific mechanic that sets this encounter apart.
 	Signature bool `yaml:"signature,omitempty"`
+	// Role marks a must-handle role check (MechRoleInterrupt or MechRoleSoak). From Heroic up, failing it costs every alive player FailPct of their max health on top of the mechanic's own damage.
+	Role    string  `yaml:"role,omitempty"`
+	FailPct float64 `yaml:"failPct,omitempty"`
 }
+
+// Role mechanic kinds (BossMechanic.Role).
+const (
+	// MechRoleInterrupt is an interruptible cast that must be interrupted.
+	MechRoleInterrupt = "interrupt"
+	// MechRoleSoak is a stack that needs at least MinSoakers players inside it.
+	MechRoleSoak = "soak"
+	// MinRoleFailPct is the smallest group penalty (share of max health) a role mechanic may carry.
+	MinRoleFailPct = 0.25
+)
 
 // BossRotation lists mechanic IDs cast in order; Phase2 is used from phase 2 on.
 type BossRotation struct {
@@ -408,6 +425,7 @@ type Bundle struct {
 	Quests         *quest.Book
 	itemStats      map[string]ItemStatRow
 	talentsByClass map[string][]TalentDef
+	itemMeta       map[string]ItemMeta
 }
 
 // Load parses and cross-validates all embedded YAML game data files.
@@ -450,6 +468,14 @@ func Load() (*Bundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("data: parse items.yaml: %w", err)
 	}
+	itemMetaRaw, err := embeddedFS.ReadFile("item_meta.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read item_meta.yaml: %w", err)
+	}
+	itemMeta, err := parseItemMeta(itemMetaRaw, itemsCat)
+	if err != nil {
+		return nil, err
+	}
 
 	recipesRaw, err := embeddedFS.ReadFile("recipes.yaml")
 	if err != nil {
@@ -482,10 +508,6 @@ func Load() (*Bundle, error) {
 				return nil, fmt.Errorf("data: loot table %q entry item %q missing from items.yaml", tbl.Name, e.Item)
 			}
 		}
-	}
-	lootLib, err := loot.New(lootDoc)
-	if err != nil {
-		return nil, fmt.Errorf("data: compile loot.yaml: %w", err)
 	}
 
 	questsRaw, err := embeddedFS.ReadFile("quests.yaml")
@@ -523,6 +545,27 @@ func Load() (*Bundle, error) {
 		if _, ok := lootTables[enc.LootTable]; !ok {
 			return nil, fmt.Errorf("data: encounter %q references unknown loot table %q", enc.ID, enc.LootTable)
 		}
+		if _, ok := lootTables[enc.TrashLootTable]; !ok {
+			return nil, fmt.Errorf("data: encounter %q references unknown trash loot table %q", enc.ID, enc.TrashLootTable)
+		}
+	}
+	if err := attachWingRoutes(encRaw, &encounters, lootTables); err != nil {
+		return nil, err
+	}
+	if err := validateRoleMechanics(&encounters); err != nil {
+		return nil, err
+	}
+	for kind, table := range WildMobLootTables {
+		if _, ok := lootTables[table]; !ok {
+			return nil, fmt.Errorf("data: wild monster kind %d references unknown loot table %q", kind, table)
+		}
+	}
+	if err := addPersonalLootTables(lootDoc, encounters.BossLootTables(), itemsCat, itemMeta); err != nil {
+		return nil, err
+	}
+	lootLib, err := loot.New(lootDoc)
+	if err != nil {
+		return nil, fmt.Errorf("data: compile loot.yaml: %w", err)
 	}
 
 	knownAbilities := make(map[string]ability.Def, len(abilitySet.Abilities))
@@ -630,6 +673,7 @@ func Load() (*Bundle, error) {
 		Quests:         questBook,
 		itemStats:      itemStats,
 		talentsByClass: talentsByClass,
+		itemMeta:       itemMeta,
 	}, nil
 }
 

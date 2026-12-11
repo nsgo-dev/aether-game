@@ -301,6 +301,7 @@ func (w *World) rebuildLFGMatched(p *playerState, keep func(progression.PartyMem
 	} else {
 		q.matched = p.profile.BuildMatchedSquad(q.assignedRole, entropy, humans)
 	}
+	q.matched = dropFinderCompanions(q.isRaid, q.diff, q.matched)
 	q.baseMembers = min(len(humans), len(q.matched))
 	q.crossRealm = len(humans) > 0
 	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(q.isRaid, q.assignedRole, q.matched[:q.baseMembers])

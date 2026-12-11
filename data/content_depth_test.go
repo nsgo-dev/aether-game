@@ -184,13 +184,13 @@ func TestBossLootTablesHaveDepth(t *testing.T) {
 			}
 		}
 	}
+	// Boss gear sits in nested epic / legendary sub-tables (the epic pity target), so depth counts every distinct item a boss table can yield.
 	for _, enc := range b.Encounters.Encounters {
-		n, ok := tables[enc.LootTable]
-		if !ok {
+		if _, ok := tables[enc.LootTable]; !ok {
 			t.Fatalf("%s loot table %q missing", enc.ID, enc.LootTable)
 		}
-		if n < want[enc.LootTable] {
-			t.Errorf("%s: %d entries, want >= %d", enc.LootTable, n, want[enc.LootTable])
+		if n := len(b.LootPreviewItems(enc.LootTable)); n < want[enc.LootTable] {
+			t.Errorf("%s: %d distinct items, want >= %d", enc.LootTable, n, want[enc.LootTable])
 		}
 	}
 	// Profile.CraftFirstAvailable treats the last affordable recipe as the highest tier, so the book must stay sorted by shard cost.

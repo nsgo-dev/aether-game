@@ -201,7 +201,7 @@ func (w *World) notifyRunBlocked(leader *playerState, notice string) {
 
 // keystoneTimerSec is the Mythic Ascent run timer for encounter wing: a margin over the boss's effective, difficulty-scaled enrage, so the timer can actually expire before the enrage wipes the party.
 func (w *World) keystoneTimerSec(wing uint8) float64 {
-	return math.Round(w.enrageLimitSecFor(wing) * keystoneTimerMult)
+	return math.Round(w.enrageLimitSecFor(wing)*keystoneTimerMult + wingRouteTimerSec(w.bundle.EncounterByIndex(wing)))
 }
 
 func (w *World) keystoneElapsedSec() float64 {
@@ -239,6 +239,7 @@ func (w *World) configureRun(leader *playerState, wing uint8) {
 		}
 	}
 	w.affixMask = w.runAffixes(w.difficulty, w.keystoneLevel)
+	w.beginWingRun(wing)
 }
 
 // abandonKeystoneRun depletes the owner's keystone when an unfinished keystone run is left (recall, new instance, difficulty change, or the owner disconnecting).

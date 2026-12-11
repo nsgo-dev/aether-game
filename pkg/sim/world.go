@@ -210,6 +210,8 @@ type addState struct {
 	shards         int
 	rewardClaimed  bool
 	paidSlot       uint8 // 1-based bit in World.runPaidAdds for adds that pay once per run (vanguard pair, phase crystals); 0 = pays on every kill
+	// lootTable is the loot.yaml table every eligible killer rolls when a once-per-run add's kill pays (trash packs, vanguards, phase crystals); empty means no loot.
+	lootTable string
 	// Melee adds (vanguards, summoned thralls) chase and swing at their top-threat player; crystals and orbs stay put.
 	meleeDamage float64
 	meleeCD     int
@@ -253,6 +255,7 @@ type World struct {
 	dirtyProfiles   map[netplay.PeerID]string
 
 	boss bossState
+	wing wingRunState // 5-player wing route progress: trash packs, mini-boss, final boss (instances.go)
 	adds []*addState
 	// addTargetScratch is reused by SnapshotInto to collect the add targets it publishes.
 	addTargetScratch []protocol.AddTarget
@@ -351,7 +354,7 @@ func (w *World) difficultyDamageScale() float64 {
 }
 
 func (w *World) bossScaledMaxHP() float64 {
-	return math.Round(w.currentEncounter().BossMaxHP * w.difficultyHPScale())
+	return math.Round(w.stageBossBaseHP() * w.difficultyHPScale())
 }
 
 // SetFillBots enables or disables automatic AI party companions for missing trinity roles.
@@ -404,6 +407,9 @@ func (w *World) currentEncounter() data.EncounterDef {
 
 // bossTuning returns the active encounter's boss tuning from encounters.yaml (read-only).
 func (w *World) bossTuning() *data.BossTuning {
+	if t := w.wingBossTuning(); t != nil {
+		return t
+	}
 	return w.bundle.BossTuningByIndex(w.encounterIdx)
 }
 
@@ -438,7 +444,7 @@ func (w *World) resetEncounter() error {
 	}
 	w.adds = nil
 	w.nextAddID = AddEntityBase
-	w.spawnVanguardAdds()
+	w.setupEncounterStage()
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
 	w.resetTicks = 0
@@ -792,6 +798,9 @@ func (w *World) Step() {
 	// in the Victory Settlement overlay (resetTicks = 0).
 	if w.boss.sheet.Value("health") <= 0 {
 		w.emitKill(BossEntityID, 0, w.boss.x, w.boss.z)
+		if w.onWingBossDefeated(peerIDs) {
+			return
+		}
 		w.encounterState = protocol.EncounterVictory
 		w.resetTicks = 0
 		w.boss.castKind = bossCastNone
@@ -2051,6 +2060,9 @@ func (w *World) applyPartyEffects(caster, ally *playerState, sk data.SkillSlotDe
 }
 
 func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
+	if w.stepSealedBoss(peerIDs) {
+		return
+	}
 	hpBefore := w.boss.sheet.Value("health")
 	w.boss.sheet.Step()
 	hp := w.boss.sheet.Value("health")
@@ -3104,6 +3116,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 		dst.Ext = protocol.ExtSet(dst.Ext, protocol.ExtTagAddTargets, protocol.AppendAddTargets(nil, addTargets))
 	}
 	w.appendTelegraphExt(dst)
+	w.appendWingStageExt(dst)
 }
 
 func (w *World) spawnVanguardAdds() {
@@ -3173,6 +3186,7 @@ func (w *World) spawnVanguardAdds() {
 			xp:            32 + int(w.encounterIdx)*10,
 			gold:          20 + int(w.encounterIdx)*6,
 			shards:        1,
+			lootTable:     w.currentEncounter().TrashLootTable,
 		})
 	}
 }
@@ -3215,6 +3229,7 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 			xp:            38 + int(w.encounterIdx)*10,
 			gold:          24 + int(w.encounterIdx)*6,
 			shards:        1,
+			lootTable:     enc.TrashLootTable,
 		})
 	}
 }
@@ -3277,6 +3292,7 @@ func (w *World) awardDungeonAddKill(a *addState) {
 		if res.LeveledUp {
 			notice = fmt.Sprintf("升级 Lv.%d! +%dXP", p.profile.Level, res.XPGained)
 		}
+		notice += w.rollAddLoot(p, a)
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,

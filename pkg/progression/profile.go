@@ -1132,7 +1132,7 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 	p.pendingXP = 0
 	p.Clears++
 
-	drops, err := p.Loot.Roll(lootTable)
+	drops, err := p.Loot.Roll(p.PersonalLootTable(lootTable))
 	if err != nil {
 		return RewardSummary{}, fmt.Errorf("progression: roll loot %q: %w", lootTable, err)
 	}

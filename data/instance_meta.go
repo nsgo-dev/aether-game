@@ -1,8 +1,13 @@
 package data
 
 import (
+	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Instance catalog layout constants shared by simulation, progression, and client UI.
@@ -273,4 +278,308 @@ var RaidBosses = [RaidBossCount]RaidBossMeta{
 		Mechanics:     []string{"三阶段狂暴", "易爆虚空珠", "碎盾破甲", "全团分摊", "冲击波"},
 		Summary:       "完整三阶段首领战：P3 阶段刷出易爆虚空珠并加速狂暴，务必打断审判并转火宝珠。",
 	},
+}
+
+// Wing route minimums every 5-player wing must meet (validated by Load).
+const (
+	MinWingPacks  = 3
+	MinWingBosses = 2
+	// MinFinalBossMechanicKinds is how many distinct mechanic primitives a wing's final boss must cast on Normal, across its two phases.
+	MinFinalBossMechanicKinds = 3
+	// WingStageTimerSec is the Mythic Ascent timer allowance added per trash pack and mini-boss of a wing route on top of the final boss's enrage-based timer.
+	WingStageTimerSec = 45.0
+)
+
+// WingStageKind tells a route stage's kind.
+type WingStageKind uint8
+
+const (
+	// WingStagePack is a trash pack: every add of the pack must die.
+	WingStagePack WingStageKind = iota
+	// WingStageBoss is a boss: a mini-boss, or the wing's final boss as the last stage.
+	WingStageBoss
+)
+
+// WingPackDef is one trash pack of a wing route: Count melee adds that chase their top-threat player and swing for Damage (before difficulty scaling) every few seconds.
+type WingPackDef struct {
+	ID      string  `yaml:"id"`
+	Name    string  `yaml:"name"`
+	Count   int     `yaml:"count"`
+	HP      float64 `yaml:"hp"`
+	Damage  float64 `yaml:"damage"`
+	Level   uint8   `yaml:"level"`
+	Kind    uint8   `yaml:"kind"`
+	Element string  `yaml:"element"`
+	XP      int     `yaml:"xp"`
+	Gold    int     `yaml:"gold"`
+	// LootTable is rolled for every eligible party member on each kill of one of the pack's adds.
+	LootTable string `yaml:"lootTable"`
+}
+
+// WingBossDef is a mini-boss of a wing route, with its own boss tuning (bossDefaults merged with its `boss:` overrides).
+type WingBossDef struct {
+	ID        string
+	Name      string
+	MaxHP     float64
+	LootTable string
+	Boss      BossTuning
+}
+
+// WingStage is one step of a wing route. Index points into WingRoute.Packs for a pack, into WingRoute.MiniBosses for a mini-boss, and is -1 for the wing's final boss.
+type WingStage struct {
+	Kind  WingStageKind
+	Index int
+}
+
+// Final reports whether s is the wing's final boss.
+func (s WingStage) Final() bool { return s.Kind == WingStageBoss && s.Index < 0 }
+
+// WingRoute is the ordered run through a 5-player wing.
+type WingRoute struct {
+	Packs      []WingPackDef
+	MiniBosses []WingBossDef
+	Stages     []WingStage
+}
+
+// PackCount is the number of trash pack stages on the route.
+func (r *WingRoute) PackCount() int {
+	n := 0
+	for _, s := range r.Stages {
+		if s.Kind == WingStagePack {
+			n++
+		}
+	}
+	return n
+}
+
+// BossCount is the number of boss stages on the route, the final boss included.
+func (r *WingRoute) BossCount() int {
+	return len(r.Stages) - r.PackCount()
+}
+
+// wingDoc mirrors one encounter's `wing:` block before mini-boss tuning is merged.
+type wingDoc struct {
+	Packs      []WingPackDef `yaml:"packs"`
+	MiniBosses []struct {
+		ID        string    `yaml:"id"`
+		Name      string    `yaml:"name"`
+		MaxHP     float64   `yaml:"maxHP"`
+		LootTable string    `yaml:"lootTable"`
+		BossNode  yaml.Node `yaml:"boss"`
+	} `yaml:"miniBosses"`
+	Route []string `yaml:"route"`
+}
+
+type wingFileDoc struct {
+	BossDefaults yaml.Node `yaml:"bossDefaults"`
+	Encounters   []struct {
+		ID   string   `yaml:"id"`
+		Wing *wingDoc `yaml:"wing"`
+	} `yaml:"encounters"`
+}
+
+// attachWingRoutes parses the `wing:` block of every encounter in encounters.yaml into cat and validates each 5-player wing: at least MinWingPacks trash packs and MinWingBosses bosses, ending on the encounter's own boss, every pack and mini-boss naming a loot table in lootTables, and a final boss with two phases and at least MinFinalBossMechanicKinds distinct Normal mechanics.
+func attachWingRoutes(raw []byte, cat *EncounterCatalog, lootTables map[string]struct{}) error {
+	var doc wingFileDoc
+	if err := yaml.Unmarshal(raw, &doc); err != nil {
+		return fmt.Errorf("data: parse encounters.yaml wings: %w", err)
+	}
+	var defaults BossTuning
+	if err := doc.BossDefaults.Decode(&defaults); err != nil {
+		return fmt.Errorf("data: parse encounters.yaml bossDefaults: %w", err)
+	}
+	if len(doc.Encounters) != len(cat.Encounters) {
+		return fmt.Errorf("data: encounters.yaml wings: %d encounters, want %d", len(doc.Encounters), len(cat.Encounters))
+	}
+	for i := range cat.Encounters {
+		enc := &cat.Encounters[i]
+		wd := doc.Encounters[i].Wing
+		if enc.IsRaid {
+			if wd != nil {
+				return fmt.Errorf("data: raid encounter %q must not have a wing route", enc.ID)
+			}
+			continue
+		}
+		if wd == nil {
+			return fmt.Errorf("data: 5-player encounter %q has no wing route", enc.ID)
+		}
+		route, err := buildWingRoute(enc, wd, defaults, lootTables)
+		if err != nil {
+			return fmt.Errorf("data: encounter %q wing: %w", enc.ID, err)
+		}
+		enc.Wing = route
+	}
+	return nil
+}
+
+func buildWingRoute(enc *EncounterDef, wd *wingDoc, defaults BossTuning, lootTables map[string]struct{}) (*WingRoute, error) {
+	route := &WingRoute{Packs: wd.Packs}
+	packIdx := make(map[string]int, len(wd.Packs))
+	for i, p := range wd.Packs {
+		if p.ID == "" || p.Name == "" {
+			return nil, fmt.Errorf("pack %d needs id and name", i)
+		}
+		if _, dup := packIdx[p.ID]; dup {
+			return nil, fmt.Errorf("duplicate pack %q", p.ID)
+		}
+		packIdx[p.ID] = i
+		if p.Count < 2 || p.Count > 6 || !finitePositive(p.HP) || !finitePositive(p.Damage) || p.Level == 0 || p.XP <= 0 || p.Gold < 0 {
+			return nil, fmt.Errorf("pack %q needs count 2..6, hp > 0, damage > 0, level > 0 and xp > 0", p.ID)
+		}
+		switch p.Element {
+		case "ember", "frost", "storm", "gale":
+		default:
+			return nil, fmt.Errorf("pack %q has unknown element %q", p.ID, p.Element)
+		}
+		if _, ok := lootTables[p.LootTable]; !ok {
+			return nil, fmt.Errorf("pack %q references unknown loot table %q", p.ID, p.LootTable)
+		}
+	}
+	bossIdx := make(map[string]int, len(wd.MiniBosses))
+	for i, mb := range wd.MiniBosses {
+		if mb.ID == "" || mb.Name == "" || !finitePositive(mb.MaxHP) {
+			return nil, fmt.Errorf("mini-boss %d needs id, name and maxHP > 0", i)
+		}
+		if _, dup := bossIdx[mb.ID]; dup || mb.ID == enc.BossID {
+			return nil, fmt.Errorf("duplicate boss %q", mb.ID)
+		}
+		if _, ok := lootTables[mb.LootTable]; !ok {
+			return nil, fmt.Errorf("mini-boss %q references unknown loot table %q", mb.ID, mb.LootTable)
+		}
+		tuning, err := mergeBossTuning(defaults, &mb.BossNode)
+		if err != nil {
+			return nil, fmt.Errorf("mini-boss %q: %w", mb.ID, err)
+		}
+		if err := validateBossTuning(&tuning); err != nil {
+			return nil, fmt.Errorf("mini-boss %q: %w", mb.ID, err)
+		}
+		bossIdx[mb.ID] = i
+		route.MiniBosses = append(route.MiniBosses, WingBossDef{ID: mb.ID, Name: mb.Name, MaxHP: mb.MaxHP, LootTable: mb.LootTable, Boss: tuning})
+	}
+	usedPacks := make(map[string]bool, len(wd.Packs))
+	usedBosses := make(map[string]bool, len(wd.MiniBosses))
+	for _, step := range wd.Route {
+		kind, ref, ok := strings.Cut(step, ":")
+		if !ok {
+			return nil, fmt.Errorf("route stage %q must be pack:<id> or boss:<id>", step)
+		}
+		switch kind {
+		case "pack":
+			i, found := packIdx[ref]
+			if !found || usedPacks[ref] {
+				return nil, fmt.Errorf("route stage %q names an unknown or repeated pack", step)
+			}
+			usedPacks[ref] = true
+			route.Stages = append(route.Stages, WingStage{Kind: WingStagePack, Index: i})
+		case "boss":
+			if ref == enc.BossID {
+				route.Stages = append(route.Stages, WingStage{Kind: WingStageBoss, Index: -1})
+				continue
+			}
+			i, found := bossIdx[ref]
+			if !found || usedBosses[ref] {
+				return nil, fmt.Errorf("route stage %q names an unknown or repeated boss", step)
+			}
+			usedBosses[ref] = true
+			route.Stages = append(route.Stages, WingStage{Kind: WingStageBoss, Index: i})
+		default:
+			return nil, fmt.Errorf("route stage %q must be pack:<id> or boss:<id>", step)
+		}
+	}
+	if len(usedPacks) != len(wd.Packs) || len(usedBosses) != len(wd.MiniBosses) {
+		return nil, errors.New("every pack and mini-boss must appear on the route")
+	}
+	if n := len(route.Stages); n == 0 || !route.Stages[n-1].Final() {
+		return nil, fmt.Errorf("route must end on boss:%s", enc.BossID)
+	}
+	for _, s := range route.Stages[:len(route.Stages)-1] {
+		if s.Final() {
+			return nil, fmt.Errorf("boss:%s must be the last stage only", enc.BossID)
+		}
+	}
+	if route.PackCount() < MinWingPacks || route.BossCount() < MinWingBosses {
+		return nil, fmt.Errorf("route has %d packs and %d bosses, want at least %d and %d", route.PackCount(), route.BossCount(), MinWingPacks, MinWingBosses)
+	}
+	if n := FinalBossNormalMechanicKinds(&enc.Boss); n < MinFinalBossMechanicKinds {
+		return nil, fmt.Errorf("final boss casts %d distinct mechanic kinds on Normal, want at least %d", n, MinFinalBossMechanicKinds)
+	}
+	if len(enc.Boss.Rotation.Phase1) == 0 || len(enc.Boss.Rotation.Phase2) == 0 {
+		return nil, errors.New("final boss needs a phase 1 and a phase 2 rotation")
+	}
+	return route, nil
+}
+
+// FinalBossNormalMechanicKinds counts the distinct mechanic primitives a boss casts on Normal across both rotation phases (hardOnly mechanics excluded).
+func FinalBossNormalMechanicKinds(t *BossTuning) int {
+	kinds := make(map[BossMechanicKind]bool)
+	for _, id := range slices.Concat(t.Rotation.Phase1, t.Rotation.Phase2) {
+		if m := t.Mechanic(id); m != nil && !m.HardOnly {
+			kinds[m.Kind] = true
+		}
+	}
+	return len(kinds)
+}
+
+// RoleMechanics returns the role-check mechanics a boss casts in either phase (the Heroic+ rotation, hardOnly mechanics included).
+func RoleMechanics(t *BossTuning) []*BossMechanic {
+	var out []*BossMechanic
+	seen := make(map[string]bool)
+	for _, id := range slices.Concat(t.Rotation.Phase1, t.Rotation.Phase2) {
+		m := t.Mechanic(id)
+		if m == nil || m.Role == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, m)
+	}
+	return out
+}
+
+// validateRoleMechanics checks every role-tagged mechanic (an interrupt role on an interrupt cast, a soak role on a stack with minSoakers, failPct in [MinRoleFailPct, 1]) and that every 5-player final boss and raid boss casts at least one.
+func validateRoleMechanics(cat *EncounterCatalog) error {
+	check := func(owner string, t *BossTuning) error {
+		for i := range t.Mechanics {
+			m := &t.Mechanics[i]
+			if m.Role == "" {
+				if m.FailPct != 0 {
+					return fmt.Errorf("data: %s mechanic %q sets failPct without a role", owner, m.ID)
+				}
+				continue
+			}
+			switch m.Role {
+			case MechRoleInterrupt:
+				if m.Kind != MechInterrupt {
+					return fmt.Errorf("data: %s mechanic %q: role interrupt needs kind interrupt", owner, m.ID)
+				}
+			case MechRoleSoak:
+				if m.Kind != MechStack || m.MinSoakers <= 0 {
+					return fmt.Errorf("data: %s mechanic %q: role soak needs a stack with minSoakers", owner, m.ID)
+				}
+			default:
+				return fmt.Errorf("data: %s mechanic %q has unknown role %q", owner, m.ID, m.Role)
+			}
+			if !(m.FailPct >= MinRoleFailPct && m.FailPct <= 1) {
+				return fmt.Errorf("data: %s mechanic %q failPct %.2f must be in [%.2f, 1]", owner, m.ID, m.FailPct, MinRoleFailPct)
+			}
+		}
+		return nil
+	}
+	for i := range cat.Encounters {
+		enc := &cat.Encounters[i]
+		if err := check("encounter "+enc.ID, &enc.Boss); err != nil {
+			return err
+		}
+		if len(RoleMechanics(&enc.Boss)) == 0 {
+			return fmt.Errorf("data: encounter %q final boss has no role mechanic (interrupt or soak)", enc.ID)
+		}
+		if enc.Wing == nil {
+			continue
+		}
+		for j := range enc.Wing.MiniBosses {
+			if err := check("mini-boss "+enc.Wing.MiniBosses[j].ID, &enc.Wing.MiniBosses[j].Boss); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

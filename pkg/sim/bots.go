@@ -2,8 +2,10 @@ package sim
 
 import (
 	"math"
+	"slices"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
@@ -89,7 +91,16 @@ func (w *World) syncRaidOrFiveManBots(targetTanks, targetHealers, targetDPS int)
 // or the default 3-role solo Trinity companions.
 func (w *World) syncBots() {
 	w.peersDirty = true
-	if w.HumanCount() == 0 || w.zone != protocol.ZoneDungeon {
+	disabled := w.zone == protocol.ZoneDungeon && w.companionsDisabled()
+	if w.HumanCount() == 0 || w.zone != protocol.ZoneDungeon || disabled {
+		if disabled {
+			// Tell a leader whose party lists AI companions why they stayed behind.
+			for _, id := range w.sortedPeerIDs() {
+				if p := w.players[id]; !p.isBot && p.profile != nil && p.profile.Party.Active && slices.ContainsFunc(p.profile.Party.Members, func(m progression.PartyMemberRecord) bool { return !m.Human }) {
+					w.markProfileDirty(p.peerID, "AI 同伴不参与团队副本与秘境钥石挑战，仅真人玩家进入")
+				}
+			}
+		}
 		for id, p := range w.players {
 			if p.isBot {
 				delete(w.players, id)
@@ -262,14 +273,54 @@ func (w *World) syncBots() {
 	}
 }
 
+// companionsDisabled reports whether AI companions sit this encounter out: raids and Mythic Ascent (M+) keystone runs are for real players only, so syncBots seats no bots there.
+func (w *World) companionsDisabled() bool {
+	return w.currentEncounter().IsRaid || w.difficulty == data.DiffMythicPlus
+}
+
+// botTrashFocus picks the trash add the companions fight while the boss is sealed behind a pack: the first living add in spawn order, so the whole party focuses one target. loose is a living melee add hitting someone other than tank (nil when tank is nil or none is loose), for the tank to taunt back.
+func (w *World) botTrashFocus(tank *playerState) (focus, loose *addState) {
+	for _, a := range w.adds {
+		if a.sheet.Value("health") <= 0 {
+			continue
+		}
+		if focus == nil {
+			focus = a
+		}
+		if tank != nil && loose == nil && a.meleeDamage > 0 && a.targetPeer != 0 && a.targetPeer != tank.peerID {
+			loose = a
+		}
+	}
+	return focus, loose
+}
+
 func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 	if p.sheet.Value("health") <= 0 || w.boss.sheet.Value("health") <= 0 {
 		return
 	}
 
 	in := protocol.Input{TargetID: BossEntityID}
+	// While a trash pack keeps the boss sealed, the party fights the pack: everyone focuses one add, positioned around it instead of the boss, and the tank taunts any add that peels off onto someone else.
+	sealed := w.bossSealed()
+	focusX, focusZ := w.boss.x, w.boss.z
+	var loose *addState
+	if sealed {
+		var tank *playerState
+		if p.classIdx == 0 {
+			tank = p
+		}
+		focus, l := w.botTrashFocus(tank)
+		if focus == nil {
+			p.pendingInput = protocol.Input{}
+			p.hasInput = true
+			return
+		}
+		loose = l
+		in.TargetID = focus.entityID
+		focusX, focusZ = focus.x, focus.z
+	}
 	// AI DPS prioritizes shattering Explosive Orbs first, then Frost Crystals / Shield Adds.
-	if p.classIdx == 2 {
+	if p.classIdx == 2 && !sealed {
 		for _, a := range w.adds {
 			if a.explosiveTicks > 0 && a.sheet.Value("health") > 0 {
 				in.TargetID = a.entityID
@@ -323,9 +374,9 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 		}
 	}
 
-	// 2. Role positioning when not already moving for mechanics.
-	dxBoss := w.boss.x - p.x
-	dzBoss := w.boss.z - p.z
+	// 2. Role positioning when not already moving for mechanics, around the boss or the trash add in focus.
+	dxBoss := focusX - p.x
+	dzBoss := focusZ - p.z
 	distBoss := float32(math.Hypot(float64(dxBoss), float64(dzBoss)))
 	if in.MoveX == 0 && in.MoveZ == 0 {
 		switch p.classIdx {
@@ -364,7 +415,10 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 				needTankSwap = true
 			}
 		}
-		if w.boss.castKind == bossCastVoidBolt && distBoss <= 4.6 && w.botSkillReady(p, 3) {
+		if loose != nil && w.botSkillReady(p, 1) && (p.classDef.Skills[1].Range <= 0 || math.Hypot(float64(loose.x-p.x), float64(loose.z-p.z)) <= p.classDef.Skills[1].Range) {
+			in.TargetID = loose.entityID
+			in.CastSlot = 2 // Taunt Roar peels the loose trash add back onto the tank
+		} else if w.boss.castKind == bossCastVoidBolt && distBoss <= 4.6 && w.botSkillReady(p, 3) {
 			in.CastSlot = 4 // Disrupt Bash
 		} else if (w.boss.castKind == bossCastTankBuster && w.boss.castTargetPeer == p.peerID) && w.botSkillReady(p, 2) {
 			in.CastSlot = 3 // Aegis Ward defensive for Tank Buster
@@ -396,8 +450,8 @@ func (w *World) driveBot(p *playerState, peerIDs []netplay.PeerID) {
 			in.CastSlot = 3 // Counterspell
 		} else if distBoss <= 16.0 && w.botSkillReady(p, 1) {
 			in.CastSlot = 2 // Solar Burn (instant)
-		} else if !moving && distBoss <= 16.0 && w.botSkillReady(p, 3) {
-			in.CastSlot = 4 // Starfall
+		} else if !sealed && !moving && distBoss <= 16.0 && w.botSkillReady(p, 3) {
+			in.CastSlot = 4 // Starfall (on the boss; a sealed boss would absorb it)
 		} else if !moving && distBoss <= 16.0 && w.botSkillReady(p, 0) {
 			in.CastSlot = 1 // Arcane Bolt
 		}

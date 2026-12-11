@@ -77,6 +77,8 @@ func TestElementalReactionsMythicScalingAndOverworldMobs(t *testing.T) {
 	// Mythic difficulty (2) scales Aether Sentinel from 1800 -> 3960 HP.
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: 2})
 	w.Step()
+	// The difficulty change restarts the wing run on its first trash pack; this test is about the boss itself.
+	w.SkipWingToFinalBossForTest()
 	snap := w.Snapshot()
 	if snap.Difficulty != 2 || snap.Boss.MaxHP != 3960 {
 		t.Fatalf("Mythic boss MaxHP = %d (diff=%d), want 3960 (diff=2)", snap.Boss.MaxHP, snap.Difficulty)

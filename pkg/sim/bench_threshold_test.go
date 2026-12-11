@@ -154,6 +154,8 @@ func newBenchDungeon(tb testing.TB) (*sim.World, netplay.PeerID) {
 	if w.Zone() != protocol.ZoneDungeon {
 		tb.Fatal("bench party did not enter the dungeon")
 	}
+	// The scene measures the boss fight, so it skips the wing's trash packs and mini-boss.
+	w.SkipWingToFinalBossForTest()
 	_ = w.DrainProfileUpdates()
 	return w, peer
 }

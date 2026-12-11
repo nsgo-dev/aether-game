@@ -216,6 +216,12 @@ func runDeterminism(t *testing.T, log []detEvent) ([][]byte, detCoverage) {
 					cov.bossDamage = true
 				}
 			}
+			// A wing run opens on trash packs with the boss sealed, so damage to the pack counts as the encounter taking damage.
+			for _, a := range snap.Adds {
+				if a.HP < a.MaxHP {
+					cov.bossDamage = true
+				}
+			}
 		}
 		if p := w.players[detPeerMage]; p != nil && p.soc.fight == nil && cov.duelTicks > 0 && cov.duelEndTick == 0 {
 			cov.duelEndTick = tick

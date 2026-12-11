@@ -1,0 +1,109 @@
+# Itemization metadata for every equippable item in items.yaml: its item level and the class roles (tank / healer / dps, see classes.yaml) it is built for.
+# It lives beside items.yaml because the inventory schema (nsgo game pkg/inventory) parses items strictly and has no extension fields.
+#
+# Item-level tiers (data.ItemTierFor):
+#   leveling        ilvl  1..29  starter, quest and overworld gear
+#   normal-dungeon  ilvl 30..49  Normal 5-player wings
+#   heroic-mythic   ilvl 50..69  Heroic / Mythic wings
+#   raid-mplus      ilvl 70+     raids and Mythic Ascent (M+) keystones
+#
+# Stat budget (data.ItemStatBudget): points = itemLevel x rarity multiplier x slot multiplier, where points weigh health 1, mana 1, power 4, crit and cdr 1000 per 1.0, move_speed 50 and reaction 300; every item's stat points stay within 10% of its budget.
+version: 1
+items:
+  zenith-blade: {itemLevel: 29, roles: [tank, healer, dps]}
+  celestial-staff: {itemLevel: 50, roles: [healer, dps]}
+  aether-relic-blade: {itemLevel: 80, roles: [tank, healer, dps]}
+  knight-cuirass: {itemLevel: 35, roles: [tank]}
+  starweave-robe: {itemLevel: 49, roles: [healer, dps]}
+  aether-aegis-plate: {itemLevel: 62, roles: [tank]}
+  windsong-signet: {itemLevel: 28, roles: [tank, healer, dps]}
+  dawn-emblem: {itemLevel: 86, roles: [tank, healer, dps]}
+  glacier-blade: {itemLevel: 54, roles: [tank, dps]}
+  frostweave-mantle: {itemLevel: 61, roles: [tank, healer, dps]}
+  sovereign-sigil: {itemLevel: 77, roles: [tank, healer, dps]}
+  astral-greatsword: {itemLevel: 87, roles: [tank, dps]}
+  astral-plate: {itemLevel: 84, roles: [tank]}
+  crown-of-eternity: {itemLevel: 89, roles: [tank, healer, dps]}
+  starter-blade: {itemLevel: 10, roles: [tank, healer, dps]}
+  starter-cuirass: {itemLevel: 10, roles: [tank, healer, dps]}
+  starter-charm: {itemLevel: 10, roles: [tank, healer, dps]}
+  starlight-helm: {itemLevel: 25, roles: [tank, healer, dps]}
+  crescent-pendant: {itemLevel: 27, roles: [tank, healer, dps]}
+  lionheart-pauldrons: {itemLevel: 29, roles: [tank, healer, dps]}
+  windwing-cloak: {itemLevel: 21, roles: [tank, healer, dps]}
+  moonsilk-shirt: {itemLevel: 19, roles: [tank, healer, dps]}
+  aether-order-tabard: {itemLevel: 46, roles: [tank, healer, dps]}
+  mithril-bracers: {itemLevel: 21, roles: [tank, healer, dps]}
+  dragonscale-gauntlets: {itemLevel: 24, roles: [tank, healer, dps]}
+  obsidian-belt: {itemLevel: 21, roles: [tank, healer, dps]}
+  sanctum-greaves: {itemLevel: 26, roles: [tank, healer, dps]}
+  silverwing-boots: {itemLevel: 28, roles: [tank, healer, dps]}
+  crimson-signet: {itemLevel: 29, roles: [tank, healer, dps]}
+  amethyst-band: {itemLevel: 38, roles: [tank, healer, dps]}
+  phoenix-ember-charm: {itemLevel: 31, roles: [tank, healer, dps]}
+  astral-aegis-shield: {itemLevel: 29, roles: [tank]}
+  valkyrie-diadem: {itemLevel: 60, roles: [tank, healer, dps]}
+  astral-crown: {itemLevel: 82, roles: [tank, healer, dps]}
+  zephyr-amulet: {itemLevel: 62, roles: [tank, healer, dps]}
+  frostfang-pauldrons: {itemLevel: 81, roles: [tank, healer, dps]}
+  seraphim-mantle: {itemLevel: 70, roles: [tank, healer, dps]}
+  runic-vambraces: {itemLevel: 75, roles: [tank, healer, dps]}
+  starforged-gauntlets: {itemLevel: 78, roles: [tank, healer, dps]}
+  celestial-girdle: {itemLevel: 76, roles: [tank, healer, dps]}
+  glacial-cuisses: {itemLevel: 67, roles: [tank, healer, dps]}
+  astral-greaves: {itemLevel: 86, roles: [tank, healer, dps]}
+  windstrider-boots: {itemLevel: 76, roles: [tank, healer, dps]}
+  sunfire-band: {itemLevel: 60, roles: [tank, healer, dps]}
+  lunaria-signet: {itemLevel: 88, roles: [tank, healer, dps]}
+  starlight-chalice: {itemLevel: 76, roles: [tank, healer, dps]}
+  radiant-aegis: {itemLevel: 63, roles: [tank]}
+  aether-grimoire: {itemLevel: 87, roles: [healer, dps]}
+  starlight-wand: {itemLevel: 53, roles: [healer, dps]}
+  windcleaver-axe: {itemLevel: 39, roles: [tank, dps]}
+  silverwing-crossbow: {itemLevel: 57, roles: [dps]}
+  gleam-handbow: {itemLevel: 48, roles: [dps]}
+  windwood-buckler: {itemLevel: 42, roles: [tank]}
+  thorned-bulwark: {itemLevel: 70, roles: [tank]}
+  celestial-codex: {itemLevel: 77, roles: [healer, dps]}
+  royal-tower-shield: {itemLevel: 82, roles: [tank]}
+  sakura-kimono: {itemLevel: 61, roles: [tank, healer, dps]}
+  academy-sailor-dress: {itemLevel: 63, roles: [healer, dps]}
+  rose-witch-gown: {itemLevel: 79, roles: [healer, dps]}
+  azure-academy-uniform: {itemLevel: 71, roles: [tank, healer, dps]}
+  sakura-bow: {itemLevel: 61, roles: [tank, healer, dps]}
+  cat-ear-band: {itemLevel: 78, roles: [tank, healer, dps]}
+  seraph-wings: {itemLevel: 83, roles: [tank, healer, dps]}
+  ribbon-cape: {itemLevel: 65, roles: [tank, healer, dps]}
+  gale-chime-talisman: {itemLevel: 40, roles: [tank, healer, dps]}
+  frostbloom-reliquary: {itemLevel: 60, roles: [tank, healer, dps]}
+  riverstone-locket: {itemLevel: 21, roles: [tank, healer, dps]}
+  rimefire-idol: {itemLevel: 60, roles: [tank, healer, dps]}
+  wayfarer-hood: {itemLevel: 40, roles: [tank, healer, dps]}
+  wayfarer-leggings: {itemLevel: 40, roles: [tank, healer, dps]}
+  spire-scout-spaulders: {itemLevel: 40, roles: [tank, healer, dps]}
+  glacierguard-spaulders: {itemLevel: 61, roles: [tank, healer, dps]}
+  spire-scout-gloves: {itemLevel: 40, roles: [tank, healer, dps]}
+  glacierguard-grips: {itemLevel: 61, roles: [tank, healer, dps]}
+  spire-scout-sash: {itemLevel: 40, roles: [tank, healer, dps]}
+  glacierguard-cinch: {itemLevel: 61, roles: [tank, healer, dps]}
+  spire-scout-treads: {itemLevel: 40, roles: [tank, healer, dps]}
+  glacierguard-sabatons: {itemLevel: 61, roles: [tank, healer, dps]}
+  spire-scout-cuffs: {itemLevel: 40, roles: [tank, healer, dps]}
+  glacierguard-bindings: {itemLevel: 61, roles: [tank, healer, dps]}
+  gale-knot-choker: {itemLevel: 40, roles: [tank, healer, dps]}
+  orbit-heart-pendant: {itemLevel: 80, roles: [tank, healer, dps]}
+  wayfarer-cloak: {itemLevel: 40, roles: [tank, healer, dps]}
+  tidewatch-band: {itemLevel: 40, roles: [tank, healer, dps]}
+  starcore-seal: {itemLevel: 80, roles: [tank, healer, dps]}
+  copper-loop: {itemLevel: 19, roles: [tank, healer, dps]}
+  frostlace-ring: {itemLevel: 60, roles: [tank, healer, dps]}
+  linen-undershirt: {itemLevel: 42, roles: [tank, healer, dps]}
+  spidersilk-undershirt: {itemLevel: 60, roles: [tank, healer, dps]}
+  astral-silk-undershirt: {itemLevel: 81, roles: [tank, healer, dps]}
+  militia-tabard: {itemLevel: 21, roles: [tank, healer, dps]}
+  spire-warden-tabard: {itemLevel: 60, roles: [tank, healer, dps]}
+  arbiter-tabard: {itemLevel: 79, roles: [tank, healer, dps]}
+  willow-focus-rod: {itemLevel: 40, roles: [healer, dps]}
+  apprentice-focus: {itemLevel: 20, roles: [healer, dps]}
+  tideglass-orb: {itemLevel: 41, roles: [healer, dps]}
+  frostlight-tome: {itemLevel: 60, roles: [healer, dps]}

@@ -34,11 +34,10 @@ func TestProgressionLootPityQuestsEquipAndPersistence(t *testing.T) {
 		t.Fatalf("AcceptQuest(slay-sentinel): %v", err)
 	}
 
-	// Defeating the sentinel 4 times guarantees at least one 5-star legendary drop via hard pity,
-	// completes slay-sentinel and master-spire, and levels up the character.
-	sawLegendary := false
+	// Defeating the sentinel data.EpicPityKills times guarantees at least one epic-or-better drop via the epic hard pity, completes slay-sentinel and master-spire, and levels up the character.
+	sawEpic := false
 	completedMaster := false
-	for range 4 {
+	for range data.EpicPityKills {
 		res, err := p.OnBossDefeated("aether-sentinel", "boss-sentinel")
 		if err != nil {
 			t.Fatalf("OnBossDefeated: %v", err)
@@ -47,8 +46,8 @@ func TestProgressionLootPityQuestsEquipAndPersistence(t *testing.T) {
 			t.Fatal("expected boss drops")
 		}
 		for _, d := range res.Drops {
-			if def, ok := bundle.Items.Item(d.Item); ok && def.HasTag("legendary") {
-				sawLegendary = true
+			if def, ok := bundle.Items.Item(d.Item); ok && data.ItemRarity(def) >= data.RarityEpic {
+				sawEpic = true
 			}
 		}
 		if slices.Contains(res.CompletedQuests, "master-spire") {
@@ -63,11 +62,11 @@ func TestProgressionLootPityQuestsEquipAndPersistence(t *testing.T) {
 			}
 		}
 	}
-	if !sawLegendary {
-		t.Fatal("expected 4-clear hard pity to guarantee a legendary drop")
+	if !sawEpic {
+		t.Fatalf("expected %d-clear hard pity to guarantee an epic drop", data.EpicPityKills)
 	}
 	if !completedMaster {
-		t.Fatal("expected master-spire quest to complete within 4 clears")
+		t.Fatalf("expected master-spire quest to complete within %d clears", data.EpicPityKills)
 	}
 	if p.Level <= 1 {
 		t.Fatalf("expected character to level up, level=%d", p.Level)

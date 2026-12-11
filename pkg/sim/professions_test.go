@@ -202,7 +202,8 @@ func TestProfessionsSpecsAutoRespawnGadgetsAndRoyalBanquetSim(t *testing.T) {
 		}
 	}
 
-	// Detonate Arcane Concussion Bomb in Dungeon near Boss -> verify real damage dealt!
+	// Detonate Arcane Concussion Bomb in Dungeon near Boss -> verify real damage dealt! The boss is sealed while the wing's trash packs stand, so go straight to it.
+	w.SkipWingToFinalBossForTest()
 	bossHPBefore := w.Snapshot().Boss.HP
 	bombSlot := findSlot(up, "arcane-bomb")
 	if bombSlot < 0 {

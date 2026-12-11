@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -288,9 +289,13 @@ func (w *World) riftFractures() int {
 	return int(w.boss.sheet.Value(riftFractureStat))
 }
 
-// onCoordinationFailure records a failed raid coordination mechanic (an unsoaked stack, an uninterrupted interrupt cast, an orb left to detonate): it adds one Rift Fracture stack, and the data.RaidFractureLimit-th stack makes the boss cast Rift Collapse, killing every raider. 5-player dungeons keep their per-mechanic penalties only.
+// onCoordinationFailure records a failed coordination mechanic (an unsoaked stack, an uninterrupted interrupt cast, an orb left to detonate). A failed role mechanic (data.BossMechanic.Role) on Heroic or harder first costs every alive player its FailPct of max health. In raids every failure then adds one Rift Fracture stack, and the data.RaidFractureLimit-th stack makes the boss cast Rift Collapse, killing every raider; 5-player dungeons keep their per-mechanic penalties only.
 func (w *World) onCoordinationFailure(mechanic string) {
-	if w.zone != protocol.ZoneDungeon || w.encounterState != protocol.EncounterActive || !w.currentEncounter().IsRaid || w.boss.sheet == nil || w.boss.sheet.Value("health") <= 0 {
+	if w.zone != protocol.ZoneDungeon || w.encounterState != protocol.EncounterActive || w.boss.sheet == nil || w.boss.sheet.Value("health") <= 0 {
+		return
+	}
+	w.applyRoleMechanicFailure(mechanic)
+	if !w.currentEncounter().IsRaid {
 		return
 	}
 	if !w.boss.sheet.Has(riftFractureStat) {
@@ -396,4 +401,424 @@ func (w *World) clearEncounterDebuffs(p *playerState) {
 // runAffixes is the keystone affix mask of a run at diff and keystone level key in this week of the server clock's affix rotation.
 func (w *World) runAffixes(diff, key uint8) uint8 {
 	return data.ActiveAffixesForRun(diff, key, data.AffixWeekIndex(w.now()))
+}
+
+// applyRoleMechanicFailure punishes a failed role mechanic (an interrupt nobody interrupted, a soak without enough soakers) on Heroic or harder: every alive player loses the mechanic's FailPct of max health, ignoring shields and dodge. mechanic is the cast name onCoordinationFailure reports; only the boss cast resolving right now counts, so an orb detonating mid-cast never blames the cast in progress.
+func (w *World) applyRoleMechanicFailure(mechanic string) {
+	m := w.boss.castMech
+	if m == nil || m.Role == "" || m.FailPct <= 0 || m.CastName != mechanic || w.boss.castTotal <= 0 || w.boss.castTicks < w.boss.castTotal {
+		return
+	}
+	if w.difficulty < data.DiffHeroic {
+		return
+	}
+	label := fmt.Sprintf("职责机制失败：%s", m.CastName)
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p.sheet.Value("health") > 0 {
+			w.killPlayerUnavoidably(p, p.maxHealth*m.FailPct, label)
+		}
+	}
+	w.emitEvent(protocol.CombatEvent{
+		Kind:     protocol.EventPhaseChange,
+		TargetID: BossEntityID,
+		ToX:      w.boss.x,
+		ToZ:      w.boss.z,
+		Value:    int32(w.boss.phase),
+		Label:    fmt.Sprintf("%s · 全队损失 %d%% 生命", label, int(math.Round(m.FailPct*100))),
+	})
+}
+
+// ---- 5-player wing routes ----
+
+// wingRunState is a run's progress through a 5-player wing route (data.WingRoute): the stage the party is on, the adds of the trash pack in play, and what fell so far. A World that has not started a wing run (raids, a fresh World before its first entry) fights its encounter boss alone, with the vanguard pair.
+type wingRunState struct {
+	active bool
+	wing   uint8
+	stage  int
+	// packAdds are the entity IDs of the current trash pack's adds.
+	packAdds []uint32
+	// packsCleared and bossesDown count the trash packs cleared and bosses (mini-bosses and the final boss) killed on this route run.
+	packsCleared int
+	bossesDown   int
+}
+
+// wingPackFirstSlot is the World.runPaidAdds bit (1-based) of the first trash-pack add of a wing route; later adds count down from it. Wing runs spawn no vanguard pair, so the vanguard bits (1..8) hold the mini-bosses' once-per-run rewards, and the crystal bits at the low end stay free for the final boss's phase-2 crystals.
+const (
+	wingPackFirstSlot  = 64
+	maxWingPackAdds    = 40
+	wingStageStartNote = "第 %d/%d 波 · %s ×%d"
+)
+
+// wingRouteTimerSec is the Mythic Ascent timer allowance a 5-player wing's trash packs and mini-bosses add on top of its final boss's timer.
+func wingRouteTimerSec(enc data.EncounterDef) float64 {
+	if enc.Wing == nil {
+		return 0
+	}
+	return float64(len(enc.Wing.Stages)-1) * data.WingStageTimerSec
+}
+
+// wingRoute returns the route of the wing run in progress, or nil when the room is not on a wing route.
+func (w *World) wingRoute() *data.WingRoute {
+	if !w.wing.active || w.zone != protocol.ZoneDungeon || w.encounterIdx != w.wing.wing {
+		return nil
+	}
+	return w.currentEncounter().Wing
+}
+
+// beginWingRun starts a fresh run of wing's route (from its first trash pack). configureRun calls it for every new run; raid encounters have no route.
+func (w *World) beginWingRun(wing uint8) {
+	w.wing = wingRunState{active: w.bundle.EncounterByIndex(wing).Wing != nil, wing: wing}
+}
+
+// StartWingRoute restarts the current 5-player encounter as a full wing run (trash packs, mini-boss, final boss) instead of the lone final-boss fight a new World opens with. The server calls it for dungeon-only rooms; it does nothing for raid encounters.
+func (w *World) StartWingRoute() {
+	w.beginWingRun(w.encounterIdx)
+	if w.wingRoute() != nil {
+		w.runPaidAdds = 0
+		_ = w.resetEncounter()
+	}
+}
+
+// currentWingStage returns the current stage of the wing run in progress and its route (nil when there is none).
+func (w *World) currentWingStage() (data.WingStage, *data.WingRoute) {
+	route := w.wingRoute()
+	if route == nil || w.wing.stage >= len(route.Stages) {
+		return data.WingStage{}, nil
+	}
+	return route.Stages[w.wing.stage], route
+}
+
+// stageMiniBoss returns the mini-boss the party fights at, or is sealed off from by, the current stage; nil when that boss is the encounter's final boss or there is no wing run.
+func (w *World) stageMiniBoss() *data.WingBossDef {
+	route := w.wingRoute()
+	if route == nil {
+		return nil
+	}
+	for i := w.wing.stage; i < len(route.Stages); i++ {
+		if s := route.Stages[i]; s.Kind == data.WingStageBoss {
+			if s.Final() {
+				return nil
+			}
+			return &route.MiniBosses[s.Index]
+		}
+	}
+	return nil
+}
+
+// wingBossTuning is the boss tuning of the current stage's mini-boss, or nil for the encounter's own boss.
+func (w *World) wingBossTuning() *data.BossTuning {
+	if mb := w.stageMiniBoss(); mb != nil {
+		return &mb.Boss
+	}
+	return nil
+}
+
+// stageBossBaseHP is the unscaled max health of the boss the current stage fights or seals: a mini-boss's, else the encounter boss's.
+func (w *World) stageBossBaseHP() float64 {
+	if mb := w.stageMiniBoss(); mb != nil {
+		return mb.MaxHP
+	}
+	return w.currentEncounter().BossMaxHP
+}
+
+// stageBossName is the display name of the boss the current stage fights or seals.
+func (w *World) stageBossName() string {
+	if mb := w.stageMiniBoss(); mb != nil {
+		return mb.Name
+	}
+	return w.currentEncounter().BossName
+}
+
+// bossSealed reports whether the party is clearing a trash pack: the next boss waits sealed and immune until the pack is dead.
+func (w *World) bossSealed() bool {
+	s, route := w.currentWingStage()
+	return route != nil && s.Kind == data.WingStagePack
+}
+
+// setupEncounterStage spawns the adds an encounter (re)starts with: the current trash pack of a wing run, nothing for a wing run's boss stage, and the vanguard pair otherwise.
+func (w *World) setupEncounterStage() {
+	s, route := w.currentWingStage()
+	if route == nil {
+		w.spawnVanguardAdds()
+		return
+	}
+	w.adds = nil
+	w.wing.packAdds = w.wing.packAdds[:0]
+	if s.Kind == data.WingStagePack {
+		w.spawnWingPack(route, w.wing.stage)
+	}
+}
+
+// wingPackSlot is the runPaidAdds bit of add i of the pack at route stage stageIdx, so every trash add pays its XP, gold and loot once per run however often a wipe respawns its pack.
+func wingPackSlot(route *data.WingRoute, stageIdx, i int) uint8 {
+	k := i
+	for _, s := range route.Stages[:stageIdx] {
+		if s.Kind == data.WingStagePack {
+			k += route.Packs[s.Index].Count
+		}
+	}
+	return uint8(wingPackFirstSlot - min(k, maxWingPackAdds-1))
+}
+
+// spawnWingPack spawns the trash pack of route stage stageIdx in front of the sealed boss.
+func (w *World) spawnWingPack(route *data.WingRoute, stageIdx int) {
+	pack := route.Packs[route.Stages[stageIdx].Index]
+	hp := math.Round(pack.HP * w.difficultyHPScale())
+	if w.affixMask&data.AffixFortified != 0 {
+		hp = math.Round(hp * 1.35)
+	}
+	elem := skillElement(data.SkillSlotDef{Element: pack.Element})
+	for i := range pack.Count {
+		sh, err := newCombatSheet(hp, 0, 1)
+		if err != nil {
+			continue
+		}
+		x := (float32(i) - float32(pack.Count-1)/2) * 3.2
+		z := float32(-1.5)
+		if i%2 == 1 {
+			z = -3.6
+		}
+		id := w.allocAddID()
+		w.adds = append(w.adds, &addState{
+			entityID:      id,
+			paidSlot:      wingPackSlot(route, stageIdx, i),
+			meleeDamage:   pack.Damage,
+			kind:          pack.Kind,
+			level:         pack.Level + w.difficulty*2,
+			name:          pack.Name,
+			x:             x,
+			z:             z,
+			maxHP:         hp,
+			sheet:         sh,
+			element:       elem,
+			pulseCooldown: w.secToTicks(4.2),
+			shieldsBoss:   true,
+			xp:            pack.XP,
+			gold:          pack.Gold,
+			shards:        1,
+			lootTable:     pack.LootTable,
+		})
+		w.wing.packAdds = append(w.wing.packAdds, id)
+	}
+	packNo := 0
+	for _, s := range route.Stages[:stageIdx+1] {
+		if s.Kind == data.WingStagePack {
+			packNo++
+		}
+	}
+	w.emitEvent(protocol.CombatEvent{
+		Kind:     protocol.EventPhaseChange,
+		TargetID: BossEntityID,
+		ToX:      0,
+		ToZ:      -2,
+		Value:    1,
+		Label:    fmt.Sprintf(wingStageStartNote, packNo, route.PackCount(), pack.Name, pack.Count),
+	})
+}
+
+// wingAdd returns the add with entity ID id, alive or dead.
+func (w *World) wingAdd(id uint32) *addState {
+	for _, a := range w.adds {
+		if a.entityID == id {
+			return a
+		}
+	}
+	return nil
+}
+
+// stepSealedBoss runs one tick of a trash-pack stage in place of the boss: the seal keeps the waiting boss at full health and idle, the pack's adds fight (stepAdds pays each trash kill's XP, gold and loot roll once per run), and the stage advances once the whole pack is dead. It reports false when the room is not on a trash-pack stage.
+func (w *World) stepSealedBoss(peerIDs []netplay.PeerID) bool {
+	s, route := w.currentWingStage()
+	if route == nil || s.Kind != data.WingStagePack {
+		return false
+	}
+	// The seal absorbs every hit: whatever reached the boss (a DoT, an AoE) is undone and its debuffs are dropped.
+	w.boss.sheet.Step()
+	w.boss.sheet.RemoveEffectsByTag("status.debuff")
+	_ = w.boss.sheet.SetBase("health", w.bossScaledMaxHP())
+	w.boss.targetPeer = 0
+	w.boss.castKind = bossCastNone
+	w.boss.castMech = nil
+	w.boss.castTicks = 0
+	w.boss.castTotal = 0
+	w.stepEncounterPressure(peerIDs)
+	w.stepAdds(peerIDs)
+	for _, id := range w.wing.packAdds {
+		if a := w.wingAdd(id); a != nil && a.sheet.Value("health") > 0 {
+			return true
+		}
+	}
+	w.advanceWingStage(peerIDs)
+	return true
+}
+
+// rollAddLoot rolls a once-per-run add's loot table for p, whose kill awardDungeonAddKill is paying right now, and returns the notice suffix naming the drops (empty when nothing dropped). Adds that pay on every kill (summoned thralls, orbs) carry no loot, so restarts cannot farm them.
+func (w *World) rollAddLoot(p *playerState, a *addState) string {
+	if a.paidSlot == 0 || a.lootTable == "" || p.profile == nil {
+		return ""
+	}
+	drops, err := p.profile.RollTrashLoot(a.lootTable)
+	if err != nil || len(drops) == 0 {
+		return ""
+	}
+	names := make([]string, 0, len(drops))
+	for _, d := range drops {
+		names = append(names, fmt.Sprintf("%s×%d", w.itemName(d.Item), d.Count))
+	}
+	w.persistProfile(p)
+	return " · 战利品：" + strings.Join(names, "、")
+}
+
+// itemName is an item's display name, or its ID when the catalog has none.
+func (w *World) itemName(itemID string) string {
+	if def, ok := w.bundle.Items.Item(itemID); ok && def.Name != "" {
+		return def.Name
+	}
+	return itemID
+}
+
+// advanceWingStage moves the wing run past its cleared stage: fallen party members get back up, and the next trash pack spawns (the next boss stays sealed) or the next boss breaks its seal and engages.
+func (w *World) advanceWingStage(peerIDs []netplay.PeerID) {
+	s, route := w.currentWingStage()
+	if route == nil || w.wing.stage+1 >= len(route.Stages) {
+		return
+	}
+	if s.Kind == data.WingStagePack {
+		w.wing.packsCleared++
+	} else {
+		w.wing.bossesDown++
+	}
+	w.wing.stage++
+	w.reviveFallenAfterVictory(peerIDs)
+	w.adds = nil
+	w.wing.packAdds = w.wing.packAdds[:0]
+	next := route.Stages[w.wing.stage]
+	if next.Kind == data.WingStagePack {
+		w.rebuildStageBoss()
+		w.spawnWingPack(route, w.wing.stage)
+		return
+	}
+	w.rebuildStageBoss()
+	w.encounterTicks = 0
+	for _, id := range peerIDs {
+		p := w.players[id]
+		p.threat = 0
+		p.part = encounterParticipation{}
+	}
+	w.emitEvent(protocol.CombatEvent{
+		Kind:     protocol.EventPhaseChange,
+		TargetID: BossEntityID,
+		ToX:      w.boss.x,
+		ToZ:      w.boss.z,
+		Value:    1,
+		Label:    "封印破碎 · 首领现身：" + w.stageBossName(),
+	})
+}
+
+// rebuildStageBoss gives the boss of the current stage a fresh sheet and state at its throne (the same start resetEncounter gives the encounter boss).
+func (w *World) rebuildStageBoss() {
+	t := w.bossTuning()
+	sheet, err := newCombatSheet(w.bossScaledMaxHP(), 0, t.MoveSpeed)
+	if err != nil {
+		return
+	}
+	w.boss = bossState{
+		z:               -6,
+		sheet:           sheet,
+		phase:           1,
+		meleeCooldown:   w.secToTicks(t.OpeningMeleeSec),
+		abilityCooldown: w.secToTicks(t.OpeningAbilitySec),
+	}
+}
+
+// onWingBossDefeated handles a boss kill on a wing run. A mini-boss pays its rewards and the run moves on to the next stage, so it reports true and the encounter stays active; the final boss only counts toward the run and reports false, so the regular victory follows.
+func (w *World) onWingBossDefeated(peerIDs []netplay.PeerID) bool {
+	s, route := w.currentWingStage()
+	if route == nil || s.Kind != data.WingStageBoss {
+		return false
+	}
+	if s.Final() {
+		w.wing.bossesDown++
+		return false
+	}
+	w.awardMiniBossRewards(&route.MiniBosses[s.Index], s.Index)
+	w.advanceWingStage(peerIDs)
+	return true
+}
+
+// awardMiniBossRewards pays a mini-boss kill once per run (by its vanguard-range paid bit): every human who took part, and whose weekly lockout on the wing has not closed its loot, rolls the mini-boss's personal loot and gets its XP and gold.
+func (w *World) awardMiniBossRewards(mb *data.WingBossDef, idx int) {
+	bit := uint64(1) << uint(idx)
+	repeat := w.runPaidAdds&bit != 0
+	w.runPaidAdds |= bit
+	enc := w.currentEncounter()
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p.isBot || p.profile == nil {
+			continue
+		}
+		if repeat {
+			w.markProfileDirty(p.peerID, "击败 "+mb.Name+" · 本次副本已领取该首领奖励")
+			continue
+		}
+		if ok, reason := w.rewardEligible(p); !ok {
+			w.markProfileDirty(p.peerID, reason)
+			continue
+		}
+		if p.profile.BossLootLocked(enc, w.difficulty) {
+			w.markProfileDirty(p.peerID, "击败 "+mb.Name+" · 本周已获得该副本奖励")
+			continue
+		}
+		res, err := p.profile.OnMiniBossDefeated(mb.ID, mb.LootTable, w.difficulty)
+		if err != nil {
+			continue
+		}
+		w.applyProfileStats(p, res.LeveledUp)
+		w.persistProfile(p)
+		names := make([]string, 0, len(res.Drops))
+		for _, d := range res.Drops {
+			names = append(names, fmt.Sprintf("%s×%d", w.itemName(d.Item), d.Count))
+		}
+		notice := fmt.Sprintf("击败 %s · +%dXP +%dG", mb.Name, res.XPGained, res.GoldGained)
+		if len(names) > 0 {
+			notice += " · 战利品：" + strings.Join(names, "、")
+		}
+		w.markProfileDirty(p.peerID, notice)
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventLootDrop,
+			SourcePeer: uint32(p.peerID),
+			ToX:        w.boss.x,
+			ToZ:        w.boss.z,
+			Value:      int32(res.XPGained),
+			Label:      notice,
+		})
+	}
+}
+
+// appendWingStageExt adds the wing route progress to a snapshot (protocol.ExtTagWingStage), so clients can show the stage, the trash left and the name of the boss in play.
+func (w *World) appendWingStageExt(dst *protocol.Snapshot) {
+	s, route := w.currentWingStage()
+	if route == nil {
+		return
+	}
+	v := protocol.WingStageView{
+		Stage:        uint8(w.wing.stage),
+		Stages:       uint8(len(route.Stages)),
+		Kind:         uint8(s.Kind),
+		PacksCleared: uint8(w.wing.packsCleared),
+		Packs:        uint8(route.PackCount()),
+		BossesDown:   uint8(w.wing.bossesDown),
+		Bosses:       uint8(route.BossCount()),
+		BossName:     w.stageBossName(),
+	}
+	if s.Kind == data.WingStagePack {
+		v.PackName = route.Packs[s.Index].Name
+		for _, id := range w.wing.packAdds {
+			if a := w.wingAdd(id); a != nil && a.sheet.Value("health") > 0 {
+				v.AddsLeft++
+			}
+		}
+	}
+	dst.Ext = protocol.ExtSet(dst.Ext, protocol.ExtTagWingStage, protocol.AppendWingStage(nil, v))
 }

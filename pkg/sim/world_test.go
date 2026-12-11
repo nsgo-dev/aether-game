@@ -240,9 +240,9 @@ func TestHubPortalTransitionLootAndEquipUpgrades(t *testing.T) {
 		t.Fatalf("expected profile update with quest reward shards after entering spire, got ok=%v prof=%+v", ok, prof)
 	}
 
-	// Fight until Victory so boss drops gear and completes slay-sentinel (rewarding Zenith Blade).
+	// Fight through the whole wing (three trash packs, the mini-boss, the final boss) until Victory so the boss drops gear and completes slay-sentinel (rewarding Zenith Blade).
 	victory := false
-	for range 2600 {
+	for range 12000 {
 		w.ApplyInput(hero, protocol.Input{CastSlot: 1})
 		w.Step()
 		if w.Snapshot().EncounterState == protocol.EncounterVictory {
@@ -605,6 +605,8 @@ func TestRoomLeaderPermissionsAoENoSelfDamageSafeZoneAndTabPersistence(t *testin
 	if w.Zone() != protocol.ZoneDungeon {
 		t.Fatalf("leader should enter dungeon, zone=%d", w.Zone())
 	}
+	// The boss is sealed behind the wing's trash packs; this test is about restarting a boss fight.
+	w.SkipWingToFinalBossForTest()
 	bossMax := w.Snapshot().Boss.HP
 	for range 30 {
 		w.ApplyInput(leader, protocol.Input{CastSlot: 1})

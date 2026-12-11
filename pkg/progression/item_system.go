@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/loot"
+	"github.com/nsgo-dev/game/pkg/quest"
 )
 
 const (
@@ -476,16 +477,68 @@ func (p *Profile) RollOverworldDrops(mobKind uint8) []loot.Drop {
 	if p.Loot == nil {
 		return nil
 	}
-	table := "wild-mob-common"
-	switch mobKind {
-	case 3:
-		table = "wild-mob-caster"
-	case 4:
-		table = "wild-mob-elite"
+	table, ok := data.WildMobLootTables[mobKind]
+	if !ok {
+		table = data.WildMobLootTables[1]
 	}
 	drops, err := p.Loot.Roll(table)
 	if err != nil {
 		return nil
 	}
 	return drops
+}
+
+// PersonalLootTable is the copy of boss loot table the character rolls: the one filtered to their class role (personal loot), or table itself when it is not a boss table.
+func (p *Profile) PersonalLootTable(table string) string {
+	return p.bundle.PersonalLootTable(table, p.bundle.RoleForClass(p.Class))
+}
+
+// RollTrashLoot rolls a dungeon trash table once for this character and delivers the drops (Bag, then Warehouse, then Mailbox), advancing collect quests. It returns the drops.
+func (p *Profile) RollTrashLoot(table string) ([]loot.Drop, error) {
+	if p.Loot == nil {
+		return nil, fmt.Errorf("progression: no loot roller")
+	}
+	drops, err := p.Loot.Roll(table)
+	if err != nil {
+		return nil, fmt.Errorf("progression: roll loot %q: %w", table, err)
+	}
+	for _, d := range drops {
+		p.grantItem(d.Item, d.Count, "副本战利品", "小怪战利品补发")
+		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
+	}
+	p.Achievements.Stats.TotalKills++
+	return drops, nil
+}
+
+// OnMiniBossDefeated pays a wing mini-boss kill: one roll of its personal loot table, bonus shards by difficulty, Gold, XP and quest progress. Unlike a final boss it does not count as a dungeon clear.
+func (p *Profile) OnMiniBossDefeated(bossID, lootTable string, difficulty uint8) (RewardSummary, error) {
+	p.pendingCompleted = nil
+	p.pendingXP = 0
+	drops, err := p.Loot.Roll(p.PersonalLootTable(lootTable))
+	if err != nil {
+		return RewardSummary{}, fmt.Errorf("progression: roll loot %q: %w", lootTable, err)
+	}
+	if bonus := int(difficulty) * 2; bonus > 0 {
+		drops = append(drops, loot.Drop{Item: "aether-shard", Count: bonus})
+	}
+	for _, d := range drops {
+		p.grantItem(d.Item, d.Count, "副本战利品", "首领战利品补发")
+		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
+	}
+	p.Quests.Handle(quest.Defeated{Enemy: bossID, Amount: 1}.Event())
+	gold := 45 + int(difficulty)*35
+	p.creditGold(gold)
+	p.Achievements.Stats.TotalKills++
+	p.Achievements.Stats.BossKills++
+	p.Achievements.Stats.TotalGoldEarned += uint64(max(0, gold))
+	p.AddSeasonXP(60)
+	xp := 50 + int(difficulty)*25 + p.pendingXP
+	leveled := p.AddXP(xp)
+	return RewardSummary{
+		Drops:           drops,
+		CompletedQuests: append([]string(nil), p.pendingCompleted...),
+		GoldGained:      gold,
+		XPGained:        xp,
+		LeveledUp:       leveled,
+	}, nil
 }

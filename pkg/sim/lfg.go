@@ -2,6 +2,7 @@ package sim
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -174,6 +175,7 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	} else {
 		matched = p.profile.BuildMatchedSquad(assigned, entropy, coHumans)
 	}
+	matched = dropFinderCompanions(isRaid, diff, matched)
 
 	baseMembers := len(coHumans)
 	if p.profile.Party.Active {
@@ -246,6 +248,16 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 		modeLabel = "Random Dungeon"
 	}
 	w.markProfileDirty(p.peerID, fmt.Sprintf("Queued for %s (%s)", modeLabel, difficultyName(diff)))
+}
+
+// dropFinderCompanions removes AI companion fill from a raid or Mythic Ascent finder group: companions sit those out (World.companionsDisabled), so the finder groups only real players there instead of promising teammates who would never arrive.
+func dropFinderCompanions(isRaid bool, diff uint8, matched []progression.PartyMemberRecord) []progression.PartyMemberRecord {
+	if !isRaid && diff != data.DiffMythicPlus {
+		return matched
+	}
+	return slices.DeleteFunc(matched, func(m progression.PartyMemberRecord) bool {
+		return !m.Human && m.Realm == progression.AICompanionRealm
+	})
 }
 
 func countQueueRoles(isRaid bool, playerRole uint8, members []progression.PartyMemberRecord) (tanks, healers, dps uint8) {

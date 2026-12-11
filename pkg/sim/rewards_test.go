@@ -247,11 +247,16 @@ func TestKeystoneTimerTracksTheScaledEnrage(t *testing.T) {
 	}
 	enrage := w.bossEnrageLimitSec()
 	base := float64(w.currentEncounter().EnrageSec)
-	if want := math.Round(enrage * keystoneTimerMult); r.limitSec != want {
-		t.Fatalf("keystone limit %.0fs, want %.0fs (1.15x the %.0fs scaled enrage)", r.limitSec, want, enrage)
+	// The wing's trash packs and mini-boss add a fixed allowance per stage on top of the final boss's margin.
+	route := wingRouteTimerSec(w.currentEncounter())
+	if route <= 0 {
+		t.Fatal("a 5-player wing should add a route allowance to the keystone timer")
 	}
-	if r.limitSec <= enrage || r.limitSec >= base {
-		t.Fatalf("keystone limit %.0fs should sit just above the %.0fs scaled enrage, below the %.0fs base", r.limitSec, enrage, base)
+	if want := math.Round(enrage*keystoneTimerMult + route); r.limitSec != want {
+		t.Fatalf("keystone limit %.0fs, want %.0fs (1.15x the %.0fs scaled enrage + %.0fs route)", r.limitSec, want, enrage, route)
+	}
+	if boss := r.limitSec - route; boss <= enrage || boss >= base {
+		t.Fatalf("keystone boss share %.0fs should sit just above the %.0fs scaled enrage, below the %.0fs base", boss, enrage, base)
 	}
 }
 
