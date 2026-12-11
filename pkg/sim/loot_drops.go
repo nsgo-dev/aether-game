@@ -139,6 +139,7 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 		totalGold     int
 		overflowCount int
 		leftOnGround  bool
+		goldCapped    bool
 		lastLabel     string
 		remaining     = make([]worldLootDrop, 0, len(w.lootDrops))
 	)
@@ -168,10 +169,14 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 			if err != nil || added == 0 {
 				// If bag & bank are both full, claim gold at most once and zero it on the remaining drop.
 				if d.gold > 0 {
-					p.profile.Gold += int(d.gold)
-					totalGold += int(d.gold)
-					pickedCount++
-					d.gold = 0
+					// Credited up to MaxGold; gold above the cap stays on the drop.
+					got := p.profile.CreditGold(int(d.gold))
+					totalGold += got
+					if got > 0 {
+						pickedCount++
+					}
+					d.gold -= uint16(got)
+					goldCapped = goldCapped || d.gold > 0
 				}
 				remaining = append(remaining, d)
 				continue
@@ -190,13 +195,22 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 			}
 		}
 		if d.gold > 0 {
-			p.profile.Gold += int(d.gold)
-			totalGold += int(d.gold)
-			d.gold = 0
+			// Credited up to MaxGold; gold above the cap stays on the ground instead of being written past the cap that Restore enforces.
+			got := p.profile.CreditGold(int(d.gold))
+			totalGold += got
+			d.gold -= uint16(got)
 		}
-		if partial {
+		switch {
+		case partial:
 			remaining = append(remaining, d)
 			leftOnGround = true
+			goldCapped = goldCapped || d.gold > 0
+		case d.gold > 0:
+			// The item (if any) was picked up in full; only the gold above the cap stays.
+			left := d
+			left.itemID, left.count = "", 0
+			remaining = append(remaining, left)
+			goldCapped = true
 		}
 		pickedCount++
 		w.emitEvent(protocol.CombatEvent{
@@ -227,6 +241,9 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 	}
 	if leftOnGround {
 		notice += " · 背包与仓库已满，剩余战利品留在地上"
+	}
+	if goldCapped {
+		notice += fmt.Sprintf(" · 携带金币已达上限 %d，剩余金币留在地上", progression.MaxGold)
 	}
 	w.markProfileDirty(p.peerID, notice)
 }

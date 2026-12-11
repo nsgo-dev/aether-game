@@ -102,6 +102,53 @@ func TestSocialWriterRetriesFailedWrites(t *testing.T) {
 	}
 }
 
+// TestFailingLetterFlushDoesNotBlockSocialWrites keeps a delivered Auction House letter's row while its recipient's profile write keeps failing, without holding up the registry writes queued behind it; the row is deleted once the profile write succeeds.
+func TestFailingLetterFlushDoesNotBlockSocialWrites(t *testing.T) {
+	store := newFlakyStore()
+	s := newTestSocialHub(t, store)
+	s.QueueLetter("Buyer", progression.MailRecord{Sender: "拍卖行", Subject: "拍卖成交", Gold: 10})
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	letters := s.TakeLetters(1)
+	if len(letters) != 1 {
+		t.Fatalf("TakeLetters = %+v", letters)
+	}
+	var healthy atomic.Bool
+	flush := func() error {
+		if healthy.Load() {
+			return nil
+		}
+		return errInjected
+	}
+	s.letterDelivered(letters[0], flush)
+	id, err := s.PostAuction("Seller", "health-potion", 1, 100, 5)
+	if err != nil {
+		t.Fatalf("PostAuction: %v", err)
+	}
+	if err := s.Flush(); err != nil {
+		t.Fatalf("a failing letter flush must not block later writes: %v", err)
+	}
+	if rows, _ := store.MemoryStore.ListAuctions(); len(rows) != 1 || rows[0].ID != id {
+		t.Fatalf("the later auction write must land, rows = %+v", rows)
+	}
+	if rows, _ := store.ListAuctionLetters(); len(rows) != 1 {
+		t.Fatalf("the letter row must stay while the recipient's profile is not durable, rows = %+v", rows)
+	}
+	healthy.Store(true)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		_ = s.Flush()
+		if rows, _ := store.ListAuctionLetters(); len(rows) == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the letter row must be deleted once the profile write succeeds")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // TestSocialWriterAlertsAfterRepeatedFailures raises one operator alert once a write failed socialWriteAlertAfter times.
 func TestSocialWriterAlertsAfterRepeatedFailures(t *testing.T) {
 	store := newFlakyStore()

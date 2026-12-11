@@ -302,6 +302,13 @@ func (w *World) requestInstance(wing uint8) bool {
 
 // partyEntryRefusal returns why actor may not open an instance for its group, or "" when actor may: a solo player or the party leader leads the run, while a party member (of a leader seated in this World, or of a group-finder group led from elsewhere) must wait for the leader, so a member never splits off into a solo instance.
 func (w *World) partyEntryRefusal(actor *playerState) string {
+	// Real parties (formed by /invite + /accept) are led by whoever the SocialHub registry names: every member's profile mirrors the whole party, so the profile alone would make each member look like its own leader.
+	if leader := w.social().PartyLeaderName(actor.name); leader != "" && progression.CanonicalName(leader) != progression.CanonicalName(actor.name) {
+		if w.humanSeated(leader) {
+			return "只有队长可以带队进入副本"
+		}
+		return "队长不在当前分线"
+	}
 	if leader := w.partyLeaderOf(actor); leader != nil {
 		if leader != actor {
 			return "只有队长可以带队进入副本"
@@ -471,6 +478,12 @@ func (w *World) PartyRoster(peer netplay.PeerID) []string {
 }
 
 func (w *World) partyLeaderOf(p *playerState) *playerState {
+	// The registry knows who leads a real party; a member's own profile mirror lists every mate and would make it its own leader.
+	if leader := w.social().PartyLeaderName(p.name); leader != "" && progression.CanonicalName(leader) != progression.CanonicalName(p.name) {
+		if q := w.humanByName(leader); q != nil && q.profile != nil {
+			return q
+		}
+	}
 	if p.profile != nil && p.profile.Party.Active && len(p.profile.Party.Members) > 0 {
 		return p
 	}

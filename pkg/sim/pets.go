@@ -420,7 +420,7 @@ func (w *World) stepPetDuelTurn(p *playerState, move uint8) {
 	if dl.wildHP <= 0 {
 		dl.outcome = 1
 		wDef := progression.WildPetDuelCatalog[dl.wildIdx]
-		p.profile.Gold += wDef.RewardGold
+		p.profile.CreditGold(wDef.RewardGold)
 		p.profile.Pets.DuelWins++
 		lv, leveled := p.profile.AddBattlePetXP(petID, wDef.RewardPetXP)
 		extra := ""

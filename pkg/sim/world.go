@@ -250,7 +250,7 @@ type World struct {
 	adds []*addState
 	// nextAddID is the next encounter add entity ID handed out by allocAddID; resetEncounter rewinds it so IDs stay unique across every add of one fight.
 	nextAddID uint32
-	// runPaidAdds marks the per-run add slots (vanguard pair, phase crystals) whose kill rewards were already paid this run. configureRun clears it; resetEncounter does not, so a leader restart cannot respawn and re-farm them.
+	// runPaidAdds marks the per-run add slots (vanguard pair, phase crystals) whose kill rewards were already paid in this instance. enterDungeon clears it only when the room enters the wing from outside it; a leader restart, wipe reset, re-entry or in-instance difficulty change keeps it, so none of them can respawn and re-farm the paid adds.
 	runPaidAdds     uint64
 	wildMobs        []*wildMobState
 	townNPCs        []*townNPCState

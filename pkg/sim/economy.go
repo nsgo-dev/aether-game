@@ -215,7 +215,8 @@ func (w *World) forwardCODPayment(p *playerState, claim progression.MailClaim, n
 	c, env := w.courier(), w.mailEnv()
 	onOffline := func(err error) {
 		if err != nil {
-			c.returnLetter(claimant, progression.CODRefundMail(gold, seller, err.Error()), env, nil)
+			refund := progression.CODRefundMail(gold, seller, err.Error())
+			c.returnLetter(claimant, refund, env, w.lostReturnAlert(claimant, refund))
 		}
 	}
 	if err := w.deliverMailWith(seller, pay, mailDelivery{sender: p, force: true, onOffline: onOffline}); err != nil {
@@ -230,7 +231,8 @@ func (w *World) mailRefundOnFailure(sender, recipient string, sent progression.M
 	c, env := w.courier(), w.mailEnv()
 	return func(err error) {
 		if err != nil {
-			c.returnLetter(sender, progression.SentMailRefund(sent, recipient, err.Error()), env, nil)
+			refund := progression.SentMailRefund(sent, recipient, err.Error())
+			c.returnLetter(sender, refund, env, w.lostReturnAlert(sender, refund))
 		}
 	}
 }
@@ -243,7 +245,15 @@ func (w *World) returnToSelfOnFailure(owner string, letter progression.MailRecor
 			return
 		}
 		back := progression.MailRecord{Sender: "跨服驿站", Subject: subject, Body: "收件人暂时无法接收（" + err.Error() + "），物品已返还给你。", ItemID: letter.ItemID, ItemCount: letter.ItemCount, ItemBound: letter.ItemBound}
-		c.returnLetter(owner, back, env, nil)
+		c.returnLetter(owner, back, env, w.lostReturnAlert(owner, back))
+	}
+}
+
+// lostReturnAlert returns the callback that records an operator alert when a returned letter (a refund or a returned item) to owner could not be delivered after every retry, so the lost value can be restored by hand instead of vanishing silently. It runs on the courier goroutine and touches only the thread-safe LiveOpsHub.
+func (w *World) lostReturnAlert(owner string, m progression.MailRecord) func(error) {
+	ops := w.ensureOpsHub()
+	return func(err error) {
+		ops.RecordAntiCheatAlert(fmt.Sprintf("[邮件] 无法退回给 %s 的邮件（%s：%d 金 · %d 结晶 · %s ×%d）：%v", owner, m.Subject, m.Gold, m.Crystals, m.ItemID, m.ItemCount, err))
 	}
 }
 
@@ -582,6 +592,13 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 				return fmt.Errorf("对方交易物品状态已变化，交易已中止")
 			}
 		}
+		// A trade whose result would carry either side past MaxGold is refused, never capped: capping would destroy gold one side handed over.
+		if !p.profile.GoldFits(int(tr.myGold), int(other.trade.myGold)) {
+			return fmt.Errorf("交易后你的金币将超过上限 %d，请先存入仓库，交易已中止", progression.MaxGold)
+		}
+		if !other.profile.GoldFits(int(other.trade.myGold), int(tr.myGold)) {
+			return fmt.Errorf("交易后对方的金币将超过上限 %d，交易已中止", progression.MaxGold)
+		}
 		// Remove both sides' items & transfer Gold.
 		for _, it := range tr.myItems {
 			_, _ = p.profile.Bag.RemoveAt(int(it.BagSlot), int(it.Count))
@@ -608,6 +625,9 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 	}
 
 	// Case 2: Cross-Realm Sanctuary Trader atomic trade!
+	if !p.profile.GoldFits(int(tr.myGold), int(tr.partnerGold)) {
+		return fmt.Errorf("交易后你的金币将超过上限 %d，请先存入仓库，交易已中止", progression.MaxGold)
+	}
 	for _, it := range tr.myItems {
 		_, _ = p.profile.Bag.RemoveAt(int(it.BagSlot), int(it.Count))
 	}

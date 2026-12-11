@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/stats"
 )
@@ -38,6 +39,8 @@ type wildMobState struct {
 	rewardClaimed bool
 	fullHP        bool
 	maxHPInt      int32
+	// packFollower marks a camp pack member other than its leader: it pays only its share of the camp's gold and XP (campPackRewards), while shards, loot, season XP and quest kill credit come once per camp, from the leader.
+	packFollower bool
 
 	aiState      uint8
 	patrolPts    []world.PatrolWaypoint
@@ -59,8 +62,8 @@ func (w *World) initOverworldMobs() {
 	w.wildMobs = make([]*wildMobState, 0, len(world.MonsterCamps)*maxCampPack)
 	for i, camp := range world.MonsterCamps {
 		for j := range campPackSize(camp, i) {
-			// Each pack member keeps the camp's identity and rewards but has its own home spot, so leashing, patrols and respawns stay around that spot.
-			home := campPackHome(camp, i, j)
+			// Each pack member keeps the camp's identity but has its own home spot, so leashing, patrols and respawns stay around that spot; the camp's rewards are split across the pack.
+			home := campPackRewards(campPackHome(camp, i, j), campPackSize(camp, i), j)
 			sh, err := newCombatSheet(home.MaxHP, 0, 3.2)
 			if err != nil {
 				continue
@@ -77,6 +80,7 @@ func (w *World) initOverworldMobs() {
 				element:      home.Element,
 				fullHP:       true,
 				maxHPInt:     int32(math.Round(home.MaxHP)),
+				packFollower: j > 0,
 				aiState:      protocol.MobAIPatrol,
 				patrolPts:    world.MonsterPatrolRoute(home, idx),
 				patrolYawIdx: -1,
@@ -100,6 +104,21 @@ func campPackSize(camp world.MonsterCampDef, i int) int {
 		return 1
 	}
 	return minCampPack + i%(maxCampPack-minCampPack+1)
+}
+
+// campPackRewards returns camp with pack member j's share of the camp rewards, so clearing a pack of n pays what one camp kill paid before packs: gold and XP are split evenly (the leader, j = 0, takes the remainder), and the leader keeps every shard (its kill also rolls the loot and gives the quest credit).
+func campPackRewards(camp world.MonsterCampDef, n, j int) world.MonsterCampDef {
+	if n <= 1 {
+		return camp
+	}
+	gold, xp := camp.Gold/n, camp.XP/n
+	if j == 0 {
+		camp.Gold -= gold * (n - 1)
+		camp.XP -= xp * (n - 1)
+		return camp
+	}
+	camp.Gold, camp.XP, camp.Shards = gold, xp, 0
+	return camp
 }
 
 // campPackHome returns camp with X and Z moved to pack member j's home spot: the leader (j = 0) stands at the camp center and the others on a ring around it, kept out of the town safe zone and deep water and inside the continent like patrol points.
@@ -436,11 +455,18 @@ func (w *World) wildKillRecipients(m *wildMobState) []*playerState {
 // awardWildMobKill grants kill credit, XP, gold, and personal loot to every player in wildKillRecipients.
 func (w *World) awardWildMobKill(m *wildMobState) {
 	for _, p := range w.wildKillRecipients(m) {
-		res := p.profile.OnOverworldKillCamp(m.camp.ID, m.camp.Kind, m.camp.Gold, m.camp.XP, m.camp.Shards)
+		var res progression.RewardSummary
+		var drops []loot.Drop
+		if m.packFollower {
+			// A follower pays only its share of the camp's gold and XP; the pack leader's kill gives the shards, loot and quest credit once per camp.
+			res = p.profile.OnOverworldKillPackFollower(m.camp.Gold, m.camp.XP)
+		} else {
+			res = p.profile.OnOverworldKillCamp(m.camp.ID, m.camp.Kind, m.camp.Gold, m.camp.XP, m.camp.Shards)
+			// Roll real overworld monster item drops and spawn glowing 3D ground loot drops.
+			drops = p.profile.RollOverworldDrops(m.camp.Kind)
+		}
 		w.onOverworldKillNearWorldEvent(p, m.x, m.z)
 		w.onRealmWildMobKill(p, m.camp.Kind, m.x, m.z)
-		// Roll real overworld monster item drops and spawn glowing 3D ground loot drops.
-		drops := p.profile.RollOverworldDrops(m.camp.Kind)
 		for i, d := range drops {
 			angle := float64(i)*2.1 + float64(w.tick%13)*0.4
 			dist := float32(0.55 + float64(i%3)*0.30)

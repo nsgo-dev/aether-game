@@ -674,9 +674,9 @@ func (w *World) handleOpsAction(p *playerState, arg uint8) {
 		notice = fmt.Sprintf("举报已受理 #%d：已举报【%s】（%s）", rp.ID, rp.Target, rp.Reason)
 
 	case arg == protocol.OpsActGMGold500:
-		p.profile.Gold += 500
-		p.profile.Achievements.Stats.TotalGoldEarned += 500
-		notice = "[GM] 已发放 +500 金币"
+		got := p.profile.CreditGold(500)
+		p.profile.Achievements.Stats.TotalGoldEarned += uint64(got)
+		notice = fmt.Sprintf("[GM] 已发放 +%d 金币", got)
 
 	case arg == protocol.OpsActGMCrystals500:
 		p.profile.EnsureEconomyInitialized()
@@ -817,7 +817,7 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 					amt = v
 				}
 			}
-			p.profile.Gold += amt
+			amt = p.profile.CreditGold(amt)
 			p.profile.Achievements.Stats.TotalGoldEarned += uint64(amt)
 			w.persistProfile(p)
 			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%dG", amt))

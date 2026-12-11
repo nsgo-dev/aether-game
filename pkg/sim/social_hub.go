@@ -918,7 +918,12 @@ func (s *SocialHub) characterExists(requester, name string) (string, error) {
 	}
 	s.lookups[rk] = append(recent, now)
 	s.mu.Unlock()
-	snap, ok, err := store.Load(strings.TrimSpace(name))
+	load := store.Load
+	if q, isQueue := store.(*progression.SaveQueue); isQueue {
+		// SaveQueue.Load would first write the character's queued snapshot (or wait for its write in flight or a Hold) on this World goroutine; an existence check only needs to read.
+		load = q.Lookup
+	}
+	snap, ok, err := load(strings.TrimSpace(name))
 	if err != nil {
 		return "", errNoSuchCharacter
 	}
@@ -1793,9 +1798,34 @@ func (s *SocialHub) letterDelivered(l auctionLetter, flush func() error) {
 	s.persist(fmt.Sprintf("delete delivered auction letter %d", id), func(st progression.SocialStore) error {
 		if flush != nil {
 			if err := flush(); err != nil {
-				return fmt.Errorf("write recipient profile: %w", err)
+				// Retried off the shared registry queue: one recipient whose profile write keeps failing must not stall every guild, auction and friend write queued behind it. The row stays until the profile is durable.
+				go s.retryLetterFlush(id, flush, err)
+				return nil
 			}
 		}
+		return st.DeleteAuctionLetter(id)
+	})
+}
+
+// retryLetterFlush keeps writing the profile that holds delivered letter id, with the registry writer's backoff, and queues the row's deletion once it succeeds. It raises one operator alert after socialWriteAlertAfter failed attempts. If the server stops first the row survives and the letter's Ref makes its redelivery a no-op.
+func (s *SocialHub) retryLetterFlush(id uint64, flush func() error, err error) {
+	s.mu.Lock()
+	base, alert := socialWriteRetryBase, s.alert
+	if s.retryBase > 0 {
+		base = s.retryBase
+	}
+	s.mu.Unlock()
+	limit := max(base, socialWriteRetryMax)
+	for attempts := 1; err != nil; attempts++ {
+		if attempts == socialWriteAlertAfter && alert != nil {
+			alert(fmt.Sprintf("[拍卖行] 邮件 %d 收件人存档连续写入失败 %d 次：%v，仍在重试", id, attempts, err))
+		}
+		time.Sleep(min(limit, base<<min(attempts-1, 16)))
+		err = flush()
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.persist(fmt.Sprintf("delete delivered auction letter %d", id), func(st progression.SocialStore) error {
 		return st.DeleteAuctionLetter(id)
 	})
 }
@@ -2627,6 +2657,21 @@ func (s *SocialHub) bumpPartyLocked(leaderKey string) {
 		keys = append(keys, progression.CanonicalName(m.Name))
 	}
 	s.bumpLocked(keys...)
+}
+
+// PartyLeaderName returns the display name of the leader of name's registered player party (name itself when it leads one), or "" when name is in no registered party. Unlike the profile mirror, where every member's party lists all the others, the registry knows who leads.
+func (s *SocialHub) PartyLeaderName(name string) string {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, ok := s.partyOf[key]
+	if !ok {
+		return ""
+	}
+	if party := s.parties[lk]; party != nil && party.Leader != "" {
+		return party.Leader
+	}
+	return lk
 }
 
 // PartyMates returns the real players in name's registered party other than name itself (leader first), as profile party members.

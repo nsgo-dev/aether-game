@@ -238,9 +238,9 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	modeLabel := "Dungeon"
 	if isRaid {
 		if isRandom {
-			modeLabel = "Random 10-Player Raid (Cross-Realm)"
+			modeLabel = "Random 10-Player Raid"
 		} else {
-			modeLabel = "10-Player Raid Finder (Cross-Realm)"
+			modeLabel = "10-Player Raid Finder"
 		}
 	} else if isRandom {
 		modeLabel = "Random Dungeon"
@@ -371,7 +371,7 @@ func (w *World) promoteQueueToReady(p *playerState) {
 	q.readyTicks = lfgReadyCheckSeconds * max(1, w.tickRate)
 	readyMsg := "Dungeon match ready!"
 	if q.isRaid {
-		readyMsg = "10-Player Raid match ready (Cross-Realm)!"
+		readyMsg = "10-Player Raid match ready!"
 	}
 	w.markProfileDirty(p.peerID, readyMsg)
 

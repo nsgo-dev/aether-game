@@ -20,6 +20,7 @@ func TestRestoreNoticeCountsNumericCorrectionsApartFromItems(t *testing.T) {
 		{[]progression.ItemRestoreChange{item, item}, "存档中有 2 件已下架或改名的物品已自动迁移"},
 		{[]progression.ItemRestoreChange{num, num, num}, "存档中有 3 项超出范围的数值已修正"},
 		{[]progression.ItemRestoreChange{item, num, num}, "存档中有 1 件已下架或改名的物品已自动迁移，2 项超出范围的数值已修正"},
+		{[]progression.ItemRestoreChange{{Container: progression.RestoreChangeNumeric, Slot: progression.RestoreFieldGoldToVault, From: "100", To: "400", Count: 1}}, "携带金币超出上限 2000000000，超出的 300 金已存入仓库"},
 	}
 	for _, c := range cases {
 		if got := restoreNotice(c.changes); got != c.want {

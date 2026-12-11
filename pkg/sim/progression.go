@@ -875,7 +875,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			return
 		}
 		if w.zone == protocol.ZoneDungeon {
-			// Switching difficulty inside an instance restarts it as a new run: it must pass the same keystone and lockout rules as entering, and abandons an unfinished keystone run.
+			// Switching difficulty inside an instance restarts it as a new run: it must pass the same keystone and lockout rules as entering, and abandons an unfinished keystone run. The instance's paid add slots (runPaidAdds) survive the restart, so toggling difficulty cannot re-farm the vanguards.
 			if block := w.runEntryBlock(p, w.encounterIdx, cmd.Arg); block != "" {
 				w.markProfileDirty(p.peerID, block)
 				return
@@ -1022,14 +1022,15 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			}
 			w.applyProfileStats(p, false)
 			w.syncBots()
-			notice = fmt.Sprintf("已加入跨服队伍「%s」（%s）", listing.Title, listing.Realm)
+			notice = fmt.Sprintf("已加入 AI 练习队「%s」", listing.Title)
 		case cmd.Arg == protocol.PartyActToggleXList:
+			// The flag only marks the party as recruiting in its own panel: there is no cross-realm directory that other players could browse.
 			listed := p.profile.ToggleCrossRealmListing()
 			w.applyProfileStats(p, false)
 			if listed {
-				notice = "已发布至跨服招募大厅 · 全服玩家可申请加入"
+				notice = "已将队伍标记为招募中"
 			} else {
-				notice = "已从跨服招募大厅下架队伍"
+				notice = "已取消队伍的招募标记"
 			}
 		case cmd.Arg == protocol.PartyActXRealmFill:
 			entropy := w.tick ^ (uint64(p.peerID) * 0x9e3779b97f4a7c15)
@@ -1240,7 +1241,8 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			return privateSystemReply(p, fmt.Sprintf("寄信失败：%v（邮资与附件已退回）", err)), true
 		}
 		w.persistProfileSoon(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
+		// The private chat reply below already confirms the letter; a notice too would show the same news twice in system chat.
+		w.markProfileDirty(p.peerID, "")
 		return privateSystemReply(p, fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 邮资 %d 金）", recipient, gold, progression.MailPostageGold)), true
 	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
@@ -1332,6 +1334,10 @@ func (w *World) enterDungeon(wing uint8) bool {
 			w.affixMask = 0
 		}
 		return false
+	}
+	// The per-run paid add slots belong to the instance: they clear only when the room enters a wing from outside it (or a different wing), never when the same instance is restarted in place, so re-entering or re-difficulting cannot respawn and re-pay the vanguards.
+	if w.zone != protocol.ZoneDungeon || w.encounterIdx != wing {
+		w.runPaidAdds = 0
 	}
 	w.encounterIdx = wing
 	w.zone = protocol.ZoneDungeon
@@ -1539,23 +1545,36 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 
 // restoreNotice words the login notice for what Restore changed in a save: migrated or removed items, and numeric fields (gold, level, ranks, enhancement, talents) clamped back into range, counted separately so a corrected number is not reported as an item.
 func restoreNotice(changes []progression.ItemRestoreChange) string {
-	items, numbers := 0, 0
+	items, numbers, vaulted := 0, 0, 0
 	for _, c := range changes {
-		if c.Container == progression.RestoreChangeNumeric {
+		switch {
+		case c.Container == progression.RestoreChangeNumeric && c.Slot == progression.RestoreFieldGoldToVault:
+			from, _ := strconv.Atoi(c.From)
+			to, _ := strconv.Atoi(c.To)
+			vaulted += to - from
+		case c.Container == progression.RestoreChangeNumeric:
 			numbers++
-		} else {
+		default:
 			items++
 		}
 	}
+	var notice string
 	switch {
 	case items > 0 && numbers > 0:
-		return fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移，%d 项超出范围的数值已修正", items, numbers)
+		notice = fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移，%d 项超出范围的数值已修正", items, numbers)
 	case items > 0:
-		return fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移", items)
+		notice = fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移", items)
 	case numbers > 0:
-		return fmt.Sprintf("存档中有 %d 项超出范围的数值已修正", numbers)
+		notice = fmt.Sprintf("存档中有 %d 项超出范围的数值已修正", numbers)
 	}
-	return ""
+	if vaulted > 0 {
+		vault := fmt.Sprintf("携带金币超出上限 %d，超出的 %d 金已存入仓库", progression.MaxGold, vaulted)
+		if notice == "" {
+			return vault
+		}
+		return notice + "；" + vault
+	}
+	return notice
 }
 
 // joinAppearance returns the look a joining character may wear: the requested face and body, and the requested wardrobe outfit transmog only when that outfit's bit is set in unlocked. Without the transmog flag the world draws the outfit of the equipped chest armor and OutfitColor is only the character-creation preview, so it passes through. A transmog request for a locked outfit keeps the saved transmog when that outfit is unlocked; otherwise the character follows its armor again, keeping the saved OutfitColor (outfit 0 when even that is locked; a brand-new save has the default outfit).
@@ -1812,9 +1831,7 @@ func (w *World) awardVictoryRewards() {
 			if enc.IsRaid {
 				extraG, extraX, extraS := progression.RaidFinderBonus(w.difficulty, false, w.activeRandomCTA)
 				if extraG > rg {
-					diffG := extraG - rg
-					p.profile.Gold += diffG
-					rg = extraG
+					rg += p.profile.CreditGold(extraG - rg)
 				}
 				if extraX > rx {
 					diffX := extraX - rx
