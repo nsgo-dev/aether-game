@@ -1571,6 +1571,9 @@ func (w *World) initPlayerProfile(p *playerState) error {
 	prof.Appearance = p.appearance
 	p.profile = prof
 	notice := ""
+	if n := len(prof.RestoreChanges); n > 0 {
+		notice = fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移", n)
+	}
 	if w.zone == protocol.ZoneDungeon {
 		res := prof.OnEnterDungeon()
 		if len(res.CompletedQuests) > 0 {
@@ -1622,11 +1625,46 @@ func (w *World) persistProfile(p *playerState) {
 		return
 	}
 	if err := w.store.Save(p.profile.Snapshot()); err != nil {
+		// Store outages are counted separately (SaveErrorCount / LastSaveError) instead of flooding the 6-entry anti-cheat alert ring.
 		w.lastSaveErr = err
 		w.saveErrCount++
-		w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[存档系统] 保存 %s 失败: %v", p.name, err))
-		w.markProfileDirty(p.peerID, "警告：存档写入失败，请联系管理员检查存储服务")
+		if !p.saveFailed {
+			p.saveFailed = true
+			w.markProfileNotice(p.peerID, "警告：存档写入失败，将自动重试；请联系管理员检查存储服务")
+		}
+		return
 	}
+	p.saveFailed = false
+}
+
+// saveRetryIntervalSeconds bounds how often profiles whose last Store.Save failed are retried, so an outage costs at most one write attempt per affected player per interval.
+const saveRetryIntervalSeconds = 5
+
+// retryFailedSaves re-persists every human profile whose last save failed, at most once per saveRetryIntervalSeconds.
+func (w *World) retryFailedSaves() {
+	if w.store == nil {
+		return
+	}
+	interval := uint64(max(1, w.tickRate*saveRetryIntervalSeconds))
+	if w.tick%interval != 0 {
+		return
+	}
+	for _, id := range w.sortedPeerIDs() {
+		if p := w.players[id]; p != nil && p.saveFailed {
+			w.persistProfile(p)
+		}
+	}
+}
+
+// PendingSaveRetries returns how many connected players have unsaved progress waiting for a Store.Save retry.
+func (w *World) PendingSaveRetries() int {
+	n := 0
+	for _, p := range w.players {
+		if p.saveFailed {
+			n++
+		}
+	}
+	return n
 }
 
 func (w *World) awardVictoryRewards() {
@@ -1734,6 +1772,14 @@ func (w *World) markProfileDirty(peer netplay.PeerID, notice string) {
 		w.dirtyProfiles = make(map[netplay.PeerID]string)
 	}
 	w.dirtyProfiles[peer] = notice
+}
+
+// markProfileNotice marks peer dirty with notice unless a non-empty notice is already pending for this drain, so system warnings never overwrite a gameplay notice the player has not seen yet.
+func (w *World) markProfileNotice(peer netplay.PeerID, notice string) {
+	if pending, ok := w.dirtyProfiles[peer]; ok && pending != "" {
+		return
+	}
+	w.markProfileDirty(peer, notice)
 }
 
 // DrainProfileUpdates returns and clears all pending ProfileUpdate payloads for

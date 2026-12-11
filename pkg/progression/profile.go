@@ -27,8 +27,8 @@ const (
 	MaxEnhanceLevel = 10
 	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
 	MaxSkillRank = 5
-	// SnapshotVersion is the persisted profile schema version.
-	SnapshotVersion = 3
+	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write.
+	SnapshotVersion = 4
 )
 
 // EquipmentSlotNames lists all 18 typed WoW paperdoll equipment slots in protocol order.
@@ -252,6 +252,9 @@ type Profile struct {
 	WorldDoneIDs      map[string]bool
 	Loot      *loot.Roller
 	stream    *random.Stream
+
+	// RestoreChanges lists the saved items the last Restore renamed or dropped because data/items.yaml no longer defines them; nil when the save matched the catalog.
+	RestoreChanges []ItemRestoreChange
 
 	pendingCompleted []string
 	pendingXP        int
@@ -1470,6 +1473,10 @@ func MigrateSnapshot(snap ProfileSnapshot) (ProfileSnapshot, error) {
 		}
 		snap.Version = 3
 	}
+	if snap.Version < 4 {
+		// v4 only adds fields whose zero values are valid defaults (the Ensure*Initialized helpers fill them on Restore), so no transform is needed.
+		snap.Version = 4
+	}
 	return snap, nil
 }
 
@@ -1483,24 +1490,36 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	if snap.Level < 1 {
 		snap.Level = 1
 	}
-	if err := p.Bag.Restore(snap.Bag); err != nil {
+	var changes []ItemRestoreChange
+	bagReport, err := restoreContainerContent(p.Bag, snap.Bag)
+	if err != nil {
 		return fmt.Errorf("progression: restore bag: %w", err)
 	}
+	changes = appendRestoreChanges(changes, "bag", bagReport)
 	p.BagBound = snap.BagBound
+	clearEmptyBound(p.Bag, p.BagBound[:])
 	if p.Bank != nil {
 		if len(snap.Bank.Slots) > 0 {
-			if err := p.Bank.Restore(snap.Bank); err != nil {
+			bankReport, err := restoreContainerContent(p.Bank, snap.Bank)
+			if err != nil {
 				return fmt.Errorf("progression: restore bank: %w", err)
 			}
+			changes = appendRestoreChanges(changes, "bank", bankReport)
 		} else {
 			p.Bank.Clear()
 		}
 	}
 	p.BankBound = snap.BankBound
+	if p.Bank != nil {
+		clearEmptyBound(p.Bank, p.BankBound[:])
+	}
 	p.BankGold = snap.BankGold
-	if err := p.Equip.Restore(snap.Equipment); err != nil {
+	equipReport, err := restoreEquipmentContent(p.Equip, snap.Equipment)
+	if err != nil {
 		return fmt.Errorf("progression: restore equipment: %w", err)
 	}
+	changes = appendRestoreChanges(changes, "equipment", equipReport)
+	p.RestoreChanges = changes
 	p.equipCacheValid = false
 	if err := p.Quests.Restore(snap.Quests); err != nil {
 		return fmt.Errorf("progression: restore quests: %w", err)

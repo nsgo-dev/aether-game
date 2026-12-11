@@ -155,27 +155,32 @@ func (a *clientApp) connect(startInHub bool) {
 	})
 }
 
-func (a *clientApp) refreshSavedCharacters() {
+// refreshSavedCharacters reloads the roster from the local store. A List failure is surfaced in the lobby and returned, and the previous roster is kept rather than replaced by an empty one.
+func (a *clientApp) refreshSavedCharacters() error {
 	if a.localStore == nil {
-		return
+		return nil
 	}
-	if list, err := a.localStore.List(); err == nil {
-		a.savedChars.Set(&savedCharRoster{items: list})
-		if !a.lobbyCreating.Get() && len(list) > 0 {
-			curName := strings.TrimSpace(a.lobbyName.Get())
-			matched := false
-			for _, snap := range list {
-				if snap.Name == curName {
-					a.selectSavedCharacter(snap)
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				a.selectSavedCharacter(list[0])
+	list, err := a.localStore.List()
+	if err != nil {
+		a.lobbyError.Set(fmt.Sprintf("读取角色列表失败：%v", err))
+		return err
+	}
+	a.savedChars.Set(&savedCharRoster{items: list})
+	if !a.lobbyCreating.Get() && len(list) > 0 {
+		curName := strings.TrimSpace(a.lobbyName.Get())
+		matched := false
+		for _, snap := range list {
+			if snap.Name == curName {
+				a.selectSavedCharacter(snap)
+				matched = true
+				break
 			}
 		}
+		if !matched {
+			a.selectSavedCharacter(list[0])
+		}
 	}
+	return nil
 }
 
 func (a *clientApp) createLobbyCharacter(returnToSelect bool) error {
@@ -187,7 +192,13 @@ func (a *clientApp) createLobbyCharacter(returnToSelect bool) error {
 		name = "旅行者"
 		a.lobbyName.Set(name)
 	}
-	if _, exists, err := a.localStore.Load(name); err == nil && exists {
+	// A failed Load must block creation: the store's Save upserts, so treating the error as "not found" would overwrite an existing character with a fresh Lv.1 profile.
+	_, exists, err := a.localStore.Load(name)
+	if err != nil {
+		a.lobbyError.Set(fmt.Sprintf("读取存档失败，无法确认角色「%s」是否已存在：%v", name, err))
+		return fmt.Errorf("check character %q: %w", name, err)
+	}
+	if exists {
 		a.lobbyError.Set(fmt.Sprintf("角色「%s」已存在，请更换名称", name))
 		return fmt.Errorf("character %q already exists", name)
 	}
@@ -264,8 +275,13 @@ func (a *clientApp) deleteCurrentSavedCharacter() {
 	if name == "" {
 		return
 	}
-	_ = a.localStore.Delete(name)
-	a.refreshSavedCharacters()
+	if err := a.localStore.Delete(name); err != nil {
+		a.lobbyError.Set(fmt.Sprintf("删除角色「%s」失败：%v", name, err))
+		return
+	}
+	if err := a.refreshSavedCharacters(); err != nil {
+		return
+	}
 	list := a.savedChars.Get().items
 	if len(list) > 0 {
 		a.selectSavedCharacter(list[0])

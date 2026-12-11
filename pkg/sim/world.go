@@ -75,6 +75,7 @@ type playerState struct {
 	classDef      data.ClassDef
 	isBot         bool
 	profile       *progression.Profile
+	saveFailed    bool // last Store.Save of profile failed; retried by retryFailedSaves
 	maxHealth     float64
 	maxMana       float64
 	x, y, z       float32
@@ -534,8 +535,8 @@ func (w *World) SaveErrorCount() int { return w.saveErrCount }
 
 // RemovePlayer removes a disconnected human peer from the encounter.
 func (w *World) RemovePlayer(peer netplay.PeerID) {
-	// Flush the final profile before the player leaves so the server can release the character's name lock knowing the store is current.
-	if p, ok := w.players[peer]; ok {
+	// Flush the final profile before the player leaves: progress since the last save (or a failed save waiting for retry) is not lost, and the server can release the character's name lock knowing the store is current.
+	if p, ok := w.players[peer]; ok && !p.isBot {
 		w.persistProfile(p)
 	}
 	delete(w.players, peer)
@@ -575,6 +576,7 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 // Step advances the entire dungeon encounter by one fixed simulation tick.
 func (w *World) Step() {
 	w.tick++
+	w.retryFailedSaves()
 	w.pruneEvents()
 	w.pruneLootDrops()
 	w.stepDungeonQueue()

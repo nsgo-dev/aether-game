@@ -545,7 +545,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.WatchLifecycle(cx)
 
 	localStore := localProgressionStore(opts)
-	savedList, _ := localStore.List()
+	savedList, listErr := localStore.List()
+	startLobbyError := ""
+	if listErr != nil {
+		startLobbyError = fmt.Sprintf("读取角色列表失败：%v", listErr)
+	}
 
 	startName := opts.name
 	startClass := opts.classIdx % 3
@@ -601,7 +605,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lobbyCustomizeOpen: core.NewSignal(cx, false),
 		lobbyCloseup:       core.NewSignal(cx, opts.lobbyCloseup),
 		lobbyCreating:      core.NewSignal(cx, len(savedList) == 0),
-		lobbyError:         core.NewSignal(cx, ""),
+		lobbyError:         core.NewSignal(cx, startLobbyError),
 		lobbyNotice:        core.NewSignal(cx, ""),
 		savedChars:         core.NewSignal(cx, &savedCharRoster{items: savedList}),
 		localStore:         localStore,
