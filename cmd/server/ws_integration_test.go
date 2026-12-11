@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"math"
 	"slices"
 	"strings"
@@ -24,6 +25,40 @@ type wsPlayer struct {
 	name, account string
 	class, role   uint8
 	sess          *client.Session
+	// follow, when set, is the player this one walks toward each frame (outside combat) until it stands within followRange of them.
+	follow *wsPlayer
+}
+
+// followRange is how close a following player walks to its partner: well inside the server's 10 m trade distance.
+const followRange = 3
+
+// positionOf returns the position of player name in s's latest snapshot.
+func positionOf(s *client.Session, name string) (x, z float32, ok bool) {
+	snap, has := s.Snapshot()
+	if !has {
+		return 0, 0, false
+	}
+	for _, p := range snap.Players {
+		if p.Name == name {
+			return p.X, p.Z, true
+		}
+	}
+	return 0, 0, false
+}
+
+// followInput walks pl toward pl.follow; it is the zero Input once they stand within followRange or either position is unknown.
+func followInput(pl *wsPlayer) protocol.Input {
+	mx, mz, ok1 := positionOf(pl.sess, pl.name)
+	tx, tz, ok2 := positionOf(pl.sess, pl.follow.name)
+	if !ok1 || !ok2 {
+		return protocol.Input{}
+	}
+	dx, dz := tx-mx, tz-mz
+	dist := float32(math.Hypot(float64(dx), float64(dz)))
+	if dist <= followRange {
+		return protocol.Input{}
+	}
+	return protocol.Input{MoveX: dx / dist, MoveZ: dz / dist}
 }
 
 // wsParty drives the sessions of a party over WebSocket.
@@ -52,8 +87,11 @@ func (p *wsParty) frame() {
 	p.tick++
 	for _, pl := range p.players {
 		in := protocol.Input{}
-		if p.fight {
+		switch {
+		case p.fight:
 			in = combatInput(pl, p.tick)
+		case pl.follow != nil:
+			in = followInput(pl)
 		}
 		_ = pl.sess.Step(in)
 	}
@@ -211,8 +249,15 @@ func TestFivePlayersOverWebSocketGroupClearTradeMailAndReconnect(t *testing.T) {
 		return true
 	})
 
-	// Player trade: Ember gives Frost 50 gold through the trade window.
+	// Player trade: Ember gives Frost 50 gold through the trade window. The server only opens a trade between players within 10 m of each other, and hub spawns are spread out, so Frost first walks over to Ember.
 	ember, frost := party.by("Ember"), party.by("Frost")
+	frost.follow = ember
+	party.stepUntil("Frost next to Ember", 20*time.Second, func() bool {
+		ex, ez, ok1 := positionOf(frost.sess, "Ember")
+		fx, fz, ok2 := positionOf(frost.sess, "Frost")
+		return ok1 && ok2 && math.Hypot(float64(ex-fx), float64(ez-fz)) <= followRange+0.5
+	})
+	frost.follow = nil
 	_ = ember.sess.SendChat("/trade Frost")
 	party.stepUntil("trade request", 10*time.Second, func() bool {
 		prof, _ := frost.sess.Profile()
@@ -287,7 +332,12 @@ func TestFivePlayersOverWebSocketGroupClearTradeMailAndReconnect(t *testing.T) {
 
 	// The run, with Frost dropping out a few seconds in and coming back through a fresh login.
 	party.fight = true
-	party.pause(5 * time.Second)
+	party.pause(2 * time.Second)
+	if snap, ok := party.players[0].sess.Snapshot(); ok && snap.EncounterState == protocol.EncounterVictory {
+		t.Fatal("the boss died before Frost's disconnect; the reconnect would not happen mid-run")
+	}
+	// The others hold their attacks while Frost is away, so the levelled group cannot finish the boss before Frost is back to share the clear.
+	party.fight = false
 	_ = frost.sess.Close()
 	party.players = slices.DeleteFunc(party.players, func(pl *wsPlayer) bool { return pl == frost })
 	party.pause(2 * time.Second)
@@ -311,6 +361,7 @@ func TestFivePlayersOverWebSocketGroupClearTradeMailAndReconnect(t *testing.T) {
 		snap, ok := frost.sess.Snapshot()
 		return ok && frost.sess.RoomID() == instance && snap.Zone == protocol.ZoneDungeon
 	})
+	party.fight = true
 
 	start := time.Now()
 	lastLog := start
@@ -330,10 +381,17 @@ func TestFivePlayersOverWebSocketGroupClearTradeMailAndReconnect(t *testing.T) {
 	})
 	t.Logf("dungeon cleared in %v", time.Since(start).Round(time.Second))
 	// The clear is credited to the whole group, the reconnected player included.
+	var missing string
+	t.Cleanup(func() {
+		if t.Failed() && missing != "" {
+			t.Logf("last member without the clear: %s", missing)
+		}
+	})
 	party.stepUntil("clear credited to every member", 10*time.Second, func() bool {
 		for _, pl := range party.players {
 			prof, _ := pl.sess.Profile()
 			if pl.sess.RoomID() != instance || prof.WingClears[0][data.DiffNormal] != clearsBefore[pl.name]+1 {
+				missing = fmt.Sprintf("%s room %d (instance %d), clears %d (before %d)", pl.name, pl.sess.RoomID(), instance, prof.WingClears[0][data.DiffNormal], clearsBefore[pl.name])
 				return false
 			}
 		}
