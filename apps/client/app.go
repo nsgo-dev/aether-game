@@ -429,6 +429,12 @@ type clientApp struct {
 	hoveredDock  *core.Signal[string] // hover tooltip text for the bottom-right micro-menu / bag bar
 	locale       *core.Signal[string] // current UI locale (locale.go), zh-CN by default
 
+	prefs         *prefsState                        // persisted player settings (ui_config_settings.go)
+	heldLatches   map[string]*bool                   // toggle-mode state of held-key actions (accessibility.go)
+	rebindNotice  *core.Signal[string]               // result of the last key rebind, shown in the settings panel
+	reconnectView *core.Signal[reconnectOverlayView] // full-screen reconnect overlay (reconnect.go)
+	uiSounds      uiSoundState                       // UI cue edge tracking (ui_sounds.go)
+
 	cancelLocal context.CancelFunc
 	localDone   chan error
 	startedAt   time.Time
@@ -524,6 +530,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	if err != nil {
 		panic(fmt.Errorf("load embedded game data: %w", err))
 	}
+	registerDataLocale(bundle)
 
 	actions := input.NewActions()
 	// Movement binds both physical KeyCode (immune to IME/layout shifts) and logical Key (for headless tests & arrows). Every default key maps to exactly one action (see fixedKeybinds / rebindableKeybinds).
@@ -762,6 +769,9 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		hoveredSkill:      core.NewSignal(cx, -1),
 		hoveredDock:       core.NewSignal(cx, ""),
 		locale:            newLocaleSignal(cx),
+		prefs:             newPrefsState(cx),
+		rebindNotice:      core.NewSignal(cx, ""),
+		reconnectView:     core.NewSignal(cx, reconnectOverlayView{}),
 		startedAt:         time.Now(),
 		camPitch:          cameraPitch,
 		camDist:           cameraDistance,
@@ -897,7 +907,7 @@ const noticeToastDuration = 4 * time.Second
 
 // showServerNotice surfaces a server ProfileUpdate notice: translated into system chat and a short HUD toast.
 func (a *clientApp) showServerNotice(raw string, now time.Time) {
-	text := zhNotice(raw)
+	text := noticeText(raw)
 	if text == "" {
 		return
 	}
@@ -1114,6 +1124,7 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 func (a *clientApp) step() {
 	a.drainAccountResults()
 	a.actions.Step()
+	a.stepUISounds()
 	a.stepInputDevices(time.Second / sim.DefaultTickRate)
 	if !a.inLobby.Get() && a.session == nil && a.reconnect.active {
 		a.stepReconnect(time.Now())
@@ -1226,13 +1237,14 @@ func (a *clientApp) step() {
 	if a.actions.Pressed("jump") || a.actions.JustPressed("jump") {
 		flags |= protocol.InputFlagJump
 	}
-	if a.actions.Pressed("dash") || a.actions.JustPressed("dash") {
+	// Shift (dash, then sprint while held) and descend are the held keys; the toggle-held-keys accessibility option latches them per press.
+	if a.heldAction("dash") {
 		flags |= protocol.InputFlagDash
 	}
 	if a.walkMode.Get() {
 		flags |= protocol.InputFlagWalk
 	}
-	if a.actions.Pressed("descend") {
+	if a.heldAction("descend") {
 		flags |= protocol.InputFlagDescend
 	}
 	if a.actions.JustPressed("use_hp") || a.pendingUseHP {
@@ -1450,6 +1462,7 @@ func (a *clientApp) stepSession(in protocol.Input) {
 	if hasSnapshot && a.reconnect.active {
 		// Only the first snapshot proves the rejoin fully succeeded; until then failed attempts keep counting.
 		a.reconnect.finish()
+		a.hideReconnectOverlay()
 		a.connLostBanner = ""
 	}
 	isRemote := a.reconnect.url != ""
@@ -1601,8 +1614,9 @@ func (a *clientApp) finishStep() {
 		}
 		if prof.Level > 0 {
 			if a.lastKnownLevel > 0 && prof.Level > a.lastKnownLevel {
-				a.phaseBannerText = fmt.Sprintf("等级提升！Lv.%d  ·  生命+18  法力+6  攻击+5  天赋点+1", prof.Level)
+				a.phaseBannerText = tr("banner.levelup", prof.Level)
 				a.phaseBannerUntil = now.Add(3600 * time.Millisecond)
+				a.sfx.PlayUI(sfx.UILevelUp)
 				if a.hasSnap {
 					for _, pl := range a.lastSnap.Players {
 						if pl.PeerID == a.session.PeerID() {
@@ -1624,6 +1638,7 @@ func (a *clientApp) finishStep() {
 			}
 			a.lastKnownLevel = prof.Level
 		}
+		a.noteQuestLog(prof.Quests)
 	}
 	if a.session.SnapshotInto(&a.lastSnap) {
 		snap := a.lastSnap
@@ -1632,18 +1647,23 @@ func (a *clientApp) finishStep() {
 		}
 		a.hasSnap = true
 		localPeer := a.session.PeerID()
+		var place bgmPlace
 		for _, pl := range snap.Players {
 			if pl.PeerID == localPeer {
 				ap := pl.Appearance.Normalize()
 				if a.lobbyAppearance.Get() != ap {
 					a.lobbyAppearance.Set(ap)
 				}
+				place.x, place.z, place.hasPos = pl.X, pl.Z, true
 				break
 			}
 		}
+		if prof := a.profileSig.GetUntracked(); prof != nil && prof.Social != nil && prof.Social.PvPMatch != "" {
+			place.inPvP = true
+		}
 		a.ingestEvents(snap.Events, now)
-		// SetZoneKey only restarts the music when the key changes, so it is safe every snapshot and switches to the boss theme while a boss is engaged.
-		a.sfx.SetZoneKey(bgmZoneKey(&snap))
+		// SetZoneKey only restarts the music (crossfading) when the key changes, so it is safe every snapshot: it follows the biome, the town, a PvP match and an engaged boss.
+		a.sfx.SetZoneKey(bgmZoneKey(&snap, place))
 		if int(snap.Zone) != a.lastBGMZone {
 			prevZone := a.lastBGMZone
 			a.lastBGMZone = int(snap.Zone)
@@ -2425,9 +2445,35 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 }
 
 // bgmZoneKey picks the music for snap: the boss theme while a dungeon boss is alive and engaged (it has a target or has taken damage), the dungeon theme elsewhere in a dungeon, and the hub theme outside.
-func bgmZoneKey(snap *protocol.Snapshot) sfx.ZoneKey {
+// bgmPlace is where the local hero is, for picking the music: its ground position (when known) and whether a PvP match is running.
+type bgmPlace struct {
+	x, z   float32
+	hasPos bool
+	inPvP  bool
+}
+
+// bgmTownRadius is how far from the Sanctuary Town center the town theme keeps playing before the biome's wilderness theme takes over.
+const bgmTownRadius = world.TownSafeRadius * 2.5
+
+// bgmZoneKey picks the music for a snapshot: the PvP theme during a match, the boss theme while a dungeon boss is engaged, the dungeon theme otherwise inside instances, the town theme in and around Sanctuary Town, and the biome's own theme in the open world.
+func bgmZoneKey(snap *protocol.Snapshot, at bgmPlace) sfx.ZoneKey {
+	if at.inPvP {
+		return sfx.ZoneKeyPvP
+	}
 	if snap.Zone != protocol.ZoneDungeon {
-		return sfx.ZoneKeyHub
+		if !at.hasPos || at.x*at.x+at.z*at.z <= bgmTownRadius*bgmTownRadius {
+			return sfx.ZoneKeyHub
+		}
+		switch world.BiomeAt(at.x, at.z).ID {
+		case world.BiomeDragonfrost:
+			return sfx.ZoneKeyPeaks
+		case world.BiomeAmberCanyon:
+			return sfx.ZoneKeyCanyon
+		case world.BiomeWetlands:
+			return sfx.ZoneKeyWetlands
+		default:
+			return sfx.ZoneKeyPlains
+		}
 	}
 	b := snap.Boss
 	if b.MaxHP > 0 && b.HP > 0 && (b.TargetPeer != 0 || b.HP < b.MaxHP) {
@@ -2488,16 +2534,16 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 		}
 		switch ev.Kind {
 		case protocol.EventPhaseChange:
-			a.phaseBannerText = fmt.Sprintf("阶段 %d · %s", ev.Value, zhName(ev.Label))
+			a.phaseBannerText = tr("banner.phase", ev.Value, zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(3200 * time.Millisecond)
 		case protocol.EventReaction:
-			a.phaseBannerText = fmt.Sprintf("元素反应 · %s (+%d)", zhReactionName(ev.Label), ev.Value)
+			a.phaseBannerText = tr("banner.reaction", zhReactionName(ev.Label), ev.Value)
 			a.phaseBannerUntil = now.Add(1800 * time.Millisecond)
 		case protocol.EventInterrupt:
-			a.phaseBannerText = fmt.Sprintf("成功打断 · %s", zhName(ev.Label))
+			a.phaseBannerText = tr("banner.interrupt", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2200 * time.Millisecond)
 		case protocol.EventSkillBurst:
-			a.phaseBannerText = fmt.Sprintf("秘法战技 / 爆发 · %s", zhName(ev.Label))
+			a.phaseBannerText = tr("banner.burst", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2000 * time.Millisecond)
 		case protocol.EventCastFail:
 			// Value carries the server's reason code; the banner shows it in the UI language.
@@ -3285,8 +3331,9 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 		if a.inLobby.Get() {
 			a.lobbyOrbitYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate * 1.4
 		} else {
-			a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate
-			a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * dragPitchRate
+			yawRate, pitchRate := mouseLookRates(a.settingsSnapshot())
+			a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * yawRate
+			a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * pitchRate
 			if a.camPitch < 0.18 {
 				a.camPitch = 0.18
 			}
@@ -3462,13 +3509,16 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 								rem := float32(a.shakeUntil.Sub(now).Seconds()) / 0.18
 								shakeAmt = a.shakeMag * min(1.0, rem)
 							}
+							ap := a.a11yParams()
+							shakeAmt *= ap.ShakeScale
 							if eq := a.activeEquipped(); eq != nil {
 								a.renderer.localEquipped = *eq
 								a.renderer.hasLocalEquipped = true
 							} else {
 								a.renderer.hasLocalEquipped = false
 							}
-							bossFlash := now.Before(a.bossHitFlashUntil)
+							// Reduced flashing suppresses the full-arena boss hit flash.
+							bossFlash := now.Before(a.bossHitFlashUntil) && ap.FlashIntensity >= 1
 							if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, skyseedMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
 								a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 							}
@@ -3671,6 +3721,8 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			},
 			a.itemTooltipOverlay(),
 			a.buffTooltipOverlay(),
+			// Topmost: the reconnect overlay blocks the world while the client redials.
+			a.reconnectOverlay(),
 		},
 	}
 	if a.touch != nil {

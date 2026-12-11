@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -186,18 +187,55 @@ func (a *clientApp) returnToLogin(reason string) {
 }
 
 // sessionExpiredText is shown on the login screen when the account session ran out.
-const sessionExpiredText = "登录已失效，请重新登录"
+func sessionExpiredText() string { return tr("login.sessionexpired") }
 
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"login.sessionexpired": "登录已失效，请重新登录",
+		"login.badaddr":        "服务器地址格式不正确",
+		"login.nopasskey":      "该服务器暂不支持通行密钥登录，请使用账号密码",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"login.sessionexpired": "Your login expired. Please log in again",
+		"login.badaddr":        "The server address is not valid",
+		"login.nopasskey":      "This server does not support passkey login yet; use your account and password",
+	})
+}
+
+// accountErrorText is the localized message of an account-service failure (authErrorText).
 func accountErrorText(err error) string {
-	var apiErr *auth.APIError
-	if errors.As(err, &apiErr) && apiErr.Message != "" {
-		return apiErr.Message
+	return authErrorText(err)
+}
+
+// loginFieldErrors validates the login form with the same rules the account service enforces (pkg/auth), so a bad account name or password is reported inline before any request. Empty fields report nothing until submit (submit=true).
+func loginFieldErrors(account, password string, submit bool) (accountErr, passwordErr string) {
+	if strings.TrimSpace(account) != "" || submit {
+		if _, err := auth.NormalizeAccountName(account); err != nil {
+			accountErr = authErrorText(err)
+		}
 	}
-	var urlErr *url.Error
-	if errors.As(err, &urlErr) {
-		return "无法连接账号服务，请检查服务器地址"
+	if password != "" || submit {
+		if err := auth.ValidatePassword(password); err != nil {
+			passwordErr = authErrorText(err)
+		}
 	}
-	return err.Error()
+	return accountErr, passwordErr
+}
+
+// loginFieldHint is the inline validation line under a login field; it shows only for a remote server, since the embedded local realm needs no credentials.
+func (a *clientApp) loginFieldHint(testID string, msg func() string) core.Node {
+	text := func() string {
+		if strings.TrimSpace(a.lobbyWS.Get()) == "" {
+			return ""
+		}
+		return msg()
+	}
+	return core.Show{
+		When: func() bool { return text() != "" },
+		Then: func(*core.Scope) core.Node {
+			return core.Text{TestID: testID, ContentFunc: text, Style: core.Style{Color: aeErrorText, FontSize: 11.5, Padding: core.Edges{Left: 16}}}
+		},
+	}
 }
 
 func (a *clientApp) persistSetting(key, value string) {
@@ -219,7 +257,7 @@ func (a *clientApp) submitLogin(register bool) {
 	a.acct.loginError.Set("")
 	gu, err := a.gameURL()
 	if err != nil {
-		a.acct.loginError.Set("服务器地址格式不正确")
+		a.acct.loginError.Set(tr("login.badaddr"))
 		return
 	}
 	a.persistSetting(settingServerAddr, a.lobbyWS.Get())
@@ -236,16 +274,23 @@ func (a *clientApp) submitLogin(register bool) {
 		return
 	}
 	if a.loginMode.Get() != 0 {
-		a.acct.loginError.Set("该服务器暂不支持通行密钥登录，请使用账号密码")
+		a.acct.loginError.Set(tr("login.nopasskey"))
 		return
 	}
 	api, err := a.accountClient()
 	if err != nil {
-		a.acct.loginError.Set("服务器地址格式不正确")
+		a.acct.loginError.Set(tr("login.badaddr"))
 		return
 	}
 	account := strings.TrimSpace(a.loginAccount.Get())
 	password := a.loginPass.Get()
+	// Filled-in fields must pass the account service's rules; empty ones still go to the server, since an anonymous server needs no credentials and a regular one answers with its own error.
+	if accErr, pwErr := loginFieldErrors(account, password, false); accErr != "" || pwErr != "" {
+		// The inline field messages under the inputs already show which rule failed; the form error repeats the first one.
+		a.acct.loginError.Set(cmp.Or(accErr, pwErr))
+		a.playErrorCue(cmp.Or(accErr, pwErr))
+		return
+	}
 	a.acct.busy.Set(true)
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -270,7 +315,9 @@ func (a *clientApp) submitLogin(register bool) {
 		a.acct.post(func() {
 			a.acct.busy.Set(false)
 			if err != nil {
-				a.acct.loginError.Set(accountErrorText(err))
+				msg := accountErrorText(err)
+				a.acct.loginError.Set(msg)
+				a.playErrorCue(msg)
 				return
 			}
 			a.acct.account = resp.Account
@@ -336,7 +383,7 @@ func (a *clientApp) fetchRemoteRoster(after func()) {
 		a.acct.post(func() {
 			if err != nil {
 				if sessionExpired(err) {
-					a.returnToLogin(sessionExpiredText)
+					a.returnToLogin(sessionExpiredText())
 					return
 				}
 				a.lobbyError.Set("读取角色列表失败：" + accountErrorText(err))

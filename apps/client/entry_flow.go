@@ -452,6 +452,10 @@ func (a *clientApp) loginScreen() core.Node {
 											},
 										},
 									},
+									a.loginFieldHint("login-account-hint", func() string {
+										accErr, _ := loginFieldErrors(a.loginAccount.Get(), "", false)
+										return accErr
+									}),
 									// Cream Pill Password Input with leading Lock icon + Forgot Password
 									core.Show{
 										When: func() bool { return a.loginMode.Get() == 0 },
@@ -488,6 +492,13 @@ func (a *clientApp) loginScreen() core.Node {
 											}
 										},
 									},
+									a.loginFieldHint("login-pass-hint", func() string {
+										if a.loginMode.Get() != 0 {
+											return ""
+										}
+										_, pwErr := loginFieldErrors("", a.loginPass.Get(), false)
+										return pwErr
+									}),
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 										Children: []core.Node{
