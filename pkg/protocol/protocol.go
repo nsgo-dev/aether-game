@@ -48,7 +48,7 @@ const (
 	MaxBankItems     = 48
 	MaxLootDrops     = 24
 	MaxNPCs          = 16
-	MaxBuybackItems  = 8
+	MaxBuybackItems  = 12 // the last 12 sold stacks stay repurchasable until logout
 	EquipSlots       = 18
 	MaxQuests        = 24
 	MaxPlayers       = 32
@@ -323,7 +323,7 @@ const (
 const (
 	ShopActBuy5Base     uint8 = 0   // 0..31 -> buy 5x stackable shop item index 0..31
 	ShopActSellSlotBase uint8 = 100 // 100..147 -> sell bag slot 0..47 to merchant (adds to Buyback)
-	ShopActBuybackBase  uint8 = 160 // 160..167 -> buy back recent sold entry 0..7
+	ShopActBuybackBase  uint8 = 160 // 160..171 -> buy back recent sold entry 0..MaxBuybackItems-1
 	ShopActSellJunk     uint8 = 240 // sell all surplus/inferior non-equipped gear in bag
 )
 
