@@ -123,7 +123,7 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	diff = diff % data.DifficultyCount
 	isRandom := (!isRaid && target == protocol.QueueWingRandom) || (isRaid && target == protocol.QueueRaidRandom)
 	if !isRaid && diff == data.DiffMythicPlus {
-		// Mythic+ runs the queuer's own keystone: refuse up front instead of failing at the ready check.
+		// Mythic Ascent runs the queuer's own keystone: refuse up front instead of failing at the ready check.
 		checkWing := target
 		if _, kw, ok := p.profile.Keystone(); ok && isRandom {
 			checkWing = kw
@@ -283,7 +283,7 @@ func difficultyName(diff uint8) string {
 	case data.DiffMythic:
 		return "Mythic"
 	case data.DiffMythicPlus:
-		return "Mythic+"
+		return "Mythic Ascent"
 	default:
 		return "Normal"
 	}
@@ -360,7 +360,7 @@ func (w *World) promoteQueueToReady(p *playerState) {
 		if q.isRaid {
 			q.wing = p.profile.RollRandomRaidBoss(q.diff, entropy)
 		} else if _, kw, ok := p.profile.Keystone(); ok && q.diff == data.DiffMythicPlus {
-			// A random Mythic+ match runs the queuer's own keystone, so it lands in the keystone's dungeon.
+			// A random Mythic Ascent match runs the queuer's own keystone, so it lands in the keystone's dungeon.
 			q.wing = kw
 		} else {
 			q.wing = p.profile.RollRandomWing(entropy)

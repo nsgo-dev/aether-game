@@ -1359,7 +1359,7 @@ func (w *World) enterDungeon(wing uint8) bool {
 		w.persistProfile(p)
 		notice := "Entered " + enc.Name
 		if r := w.rewards.run; r.active {
-			notice = fmt.Sprintf("史诗钥石 +%d %s：限时 %d 秒", r.level, enc.Name, int(r.limitSec))
+			notice = fmt.Sprintf("秘境钥石 +%d %s：限时 %d 秒", r.level, enc.Name, int(r.limitSec))
 		}
 		if len(res.CompletedQuests) > 0 {
 			notice = "Quest complete: " + res.CompletedQuests[0]
@@ -1757,7 +1757,7 @@ func (w *World) awardVictoryRewards() {
 	if clearSec < 1 {
 		clearSec = 1
 	}
-	// A 5-player Mythic+ kill only pays out as the completion of a live keystone run; re-killing the boss after the run finished (Retry) or without a run pays the locked token.
+	// A 5-player Mythic Ascent kill only pays out as the completion of a live keystone run; re-killing the boss after the run finished (Retry) or without a run pays the locked token.
 	mplusDungeon := w.difficulty == data.DiffMythicPlus && !enc.IsRaid
 	keyOut := w.settleKeystoneRun()
 	for _, id := range w.sortedPeerIDs() {
@@ -1805,7 +1805,7 @@ func (w *World) awardVictoryRewards() {
 		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, timedKey, clearSec)
 		if !enc.IsRaid && (w.difficulty == data.DiffMythic || w.difficulty == data.DiffMythicPlus) && !p.profile.HasKeystone() {
 			p.profile.GrantKeystone(progression.MinKeystoneLevel, w.rollKeystoneWing())
-			got := fmt.Sprintf("获得史诗钥石 +%d %s", progression.MinKeystoneLevel, w.bundle.EncounterByIndex(p.profile.Instance.KeystoneWing).Name)
+			got := fmt.Sprintf("获得秘境钥石 +%d %s", progression.MinKeystoneLevel, w.bundle.EncounterByIndex(p.profile.Instance.KeystoneWing).Name)
 			if keyNotice != "" {
 				keyNotice += " · " + got
 			} else {
@@ -2096,7 +2096,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		TalentRanks:         prof.TalentRanksForActiveClass(),
 		OpenedChestMask:     prof.OpenedChestMask(),
 		WaypointMask:        prof.WaypointMask(),
-		OculiMask:           prof.OculiMask(),
+		SkyseedMask:         prof.SkyseedMask(),
 		SkillRanks:          prof.SkillRanksForActiveClass(),
 		Bag:                 bag,
 		Quests:              quests,

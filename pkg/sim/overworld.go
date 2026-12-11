@@ -194,7 +194,7 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 		w.stepPlayer(p, peerIDs, dt)
 		w.stepGatherRespawn(p)
 
-		// Anemo Wind Currents lift players smoothly skyward into Wind-Gliding!
+		// Gale updrafts lift players smoothly upward into Wind-Gliding!
 		for _, wc := range world.WindCurrents {
 			dx, dz := p.x-wc.X, p.z-wc.Z
 			if dx*dx+dz*dz <= wc.Radius*wc.Radius {
@@ -213,7 +213,7 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 			}
 		}
 
-		// Auto-unlock overworld Teleport Waypoints & Statues of The Seven on approach.
+		// Auto-unlock overworld Teleport Waypoints & Aether Obelisks on approach.
 		if p.profile != nil {
 			for wpIdx, wp := range world.Waypoints {
 				dx, dz := p.x-wp.X, p.z-wp.Z
@@ -240,14 +240,14 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 					}
 				}
 			}
-			// Auto-collect floating Anemoculi (+10 permanent Max Stamina each).
+			// Auto-collect floating Skyseeds (+10 permanent Max Stamina each).
 			// Check squared horizontal distance BEFORE sampling terrain height!
-			for ocIdx, oc := range world.Oculi {
+			for ocIdx, oc := range world.Skyseeds {
 				dx, dz := p.x-oc.X, p.z-oc.Z
 				if dx*dx+dz*dz <= 3.6*3.6 {
 					ocY := world.GroundHeight(w.terrain, oc.X, oc.Z) + oc.Y
 					if math.Abs(float64(p.y+1.0-ocY)) <= 4.2 {
-						if collected, ok := p.profile.CollectOculus(ocIdx); ok {
+						if collected, ok := p.profile.CollectSkyseed(ocIdx); ok {
 							p.stamina = p.maxStamina()
 							w.applyProfileStats(p, false)
 							w.persistProfile(p)

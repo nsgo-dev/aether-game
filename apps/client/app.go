@@ -415,7 +415,7 @@ type clientApp struct {
 	chatDraft    *core.Signal[string]
 	chatTab      *core.Signal[int]    // 0=综合, 1=小队, 2=战斗
 	hoveredSkill *core.Signal[int]    // -1=none, 0..5=skill, 6=HP potion, 7=MP potion
-	hoveredDock  *core.Signal[string] // hover tooltip text for WoW bottom-right micro-menu / bag bar
+	hoveredDock  *core.Signal[string] // hover tooltip text for the bottom-right micro-menu / bag bar
 
 	cancelLocal context.CancelFunc
 	localDone   chan error
@@ -1976,7 +1976,7 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		a.TalentRanks != b.TalentRanks ||
 		a.OpenedChestMask != b.OpenedChestMask ||
 		a.WaypointMask != b.WaypointMask ||
-		a.OculiMask != b.OculiMask ||
+		a.SkyseedMask != b.SkyseedMask ||
 		a.SkillRanks != b.SkillRanks ||
 		a.LastNotice != b.LastNotice ||
 		a.UnlockedOutfits != b.UnlockedOutfits ||
@@ -2422,7 +2422,7 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 			a.phaseBannerText = fmt.Sprintf("成功打断 · %s", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2200 * time.Millisecond)
 		case protocol.EventSkillBurst:
-			a.phaseBannerText = fmt.Sprintf("元素战技 / 爆发 · %s", zhName(ev.Label))
+			a.phaseBannerText = fmt.Sprintf("秘法战技 / 爆发 · %s", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2000 * time.Millisecond)
 		case protocol.EventCastFail:
 			if ev.SourcePeer == uint32(a.session.PeerID()) && ev.Label != "" {
@@ -3194,7 +3194,7 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 
 func (a *clientApp) onMouseUp(ev core.MouseButtonEvent) {
 	if ev.Button == core.MouseButtonLeft {
-		// Quick left-click on the 3D world fires basic attack (Genshin LMB combat feel).
+		// Quick left-click on the 3D world fires basic attack (action-RPG LMB combat feel).
 		if a.dragging && !a.dragMoved && !a.inLobby.Get() && !a.anyModalOpen() && !a.chatOpen.Get() {
 			a.pendingCastSlot = 1
 		}
@@ -3341,11 +3341,11 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 							snap = a.interpSnap
 						}
 					}
-					var chestMask, wpMask, oculiMask, gatherMask uint16
+					var chestMask, wpMask, skyseedMask, gatherMask uint16
 					if prof := a.profileSig.Get(); prof != nil {
 						chestMask = prof.OpenedChestMask
 						wpMask = prof.WaypointMask
-						oculiMask = prof.OculiMask
+						skyseedMask = prof.SkyseedMask
 						if prof.Professions != nil {
 							gatherMask = prof.Professions.GatheredMask
 						}
@@ -3363,7 +3363,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						a.renderer.hasLocalEquipped = false
 					}
 					bossFlash := now.Before(a.bossHitFlashUntil)
-					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, oculiMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
+					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, skyseedMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
 					}
 				},

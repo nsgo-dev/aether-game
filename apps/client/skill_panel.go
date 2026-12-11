@@ -12,13 +12,13 @@ import (
 
 func skillElementTag(elem string) (string, core.Color) {
 	switch elem {
-	case "pyro":
+	case "ember":
 		return "火元素", core.RGB(0xfb923c)
-	case "cryo":
+	case "frost":
 		return "冰元素", core.RGB(0x67e8f9)
-	case "electro":
+	case "storm":
 		return "雷元素", core.RGB(0xc084fc)
-	case "anemo":
+	case "gale":
 		return "风元素", core.RGB(0x34d399)
 	default:
 		return "物理", core.RGB(0x94a3b8)
@@ -30,9 +30,9 @@ func skillSlotBadge(idx int, kind data.SkillKind) string {
 	case 0:
 		return "1 / 左键 · 三段连击"
 	case 4:
-		return "5 · 元素战技 AoE"
+		return "5 · 秘法战技 AoE"
 	case 5:
-		return "6 / T · 元素爆发"
+		return "6 / T · 奥义爆发"
 	default:
 		switch kind {
 		case data.SkillTaunt:
@@ -230,7 +230,7 @@ func (a *clientApp) skillModal() core.Node {
 										Style: core.Style{Gap: 2},
 										Children: []core.Node{
 											core.Text{
-												Content: fmt.Sprintf("%s · 职业技能书与强化（6 槽连击 + 元素爆发）", zhClass(cls)),
+												Content: fmt.Sprintf("%s · 职业技能书与强化（6 槽连击 + 奥义爆发）", zhClass(cls)),
 												Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 16, FontWeight: core.FontWeightBold},
 											},
 											core.Text{
@@ -241,7 +241,7 @@ func (a *clientApp) skillModal() core.Node {
 														gold = prof.Gold
 														shards = bagItemCount(prof, "aether-shard")
 													}
-													return fmt.Sprintf("金币 %d · 以太碎片 %d · 普攻与战技积攒元素充能，满 100 释放 6/T 元素爆发", gold, shards)
+													return fmt.Sprintf("金币 %d · 以太碎片 %d · 普攻与战技积攒元素充能，满 100 释放 6/T 奥义爆发", gold, shards)
 												},
 												Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 11},
 											},
@@ -285,7 +285,7 @@ func (a *clientApp) skillModal() core.Node {
 						},
 						Children: []core.Node{
 							core.Text{
-								Content: "元素反应连携：融化（火+冰）+80% 爆发伤害  ·  超载（火+雷）+65% 爆破伤害  ·  超导（冰+雷）+45% 伤害并施加破防易伤  ·  扩散（风+任意）+50% 连锁反应",
+								Content: "元素反应连携：蒸爆（火+冰）+80% 爆发伤害  ·  闪燃（火+雷）+65% 爆破伤害  ·  脆雷（冰+雷）+45% 伤害并施加破防易伤  ·  风散（风+任意）+50% 连锁反应",
 								Style:   core.Style{Color: core.RGB(0xfef3c7), FontSize: 11, FontWeight: core.FontWeightSemibold},
 							},
 						},

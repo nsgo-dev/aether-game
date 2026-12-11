@@ -1,5 +1,5 @@
 // Package progression manages persistent character growth: level & XP,
-// Gold (Mora), inventory bag & equipment slots (pkg/inventory), equipment
+// Gold, inventory bag & equipment slots (pkg/inventory), equipment
 // enhancement (+0..+10), class talent trees, merchant purchases, overworld
 // chests & teleport waypoints, pity-protected boss drops (pkg/loot),
 // quest tracking & rewards (pkg/quest), and derived combat bonuses.
@@ -21,7 +21,7 @@ import (
 )
 
 const (
-	// BagSize is the number of item slots in a character's inventory bag (8x6 WoW grid).
+	// BagSize is the number of item slots in a character's inventory bag (8x6 grid).
 	BagSize = 48
 	// MaxEnhanceLevel is the cap for equipment slot enhancement (+10).
 	MaxEnhanceLevel = 10
@@ -31,7 +31,7 @@ const (
 	SnapshotVersion = 4
 )
 
-// EquipmentSlotNames lists all 18 typed WoW paperdoll equipment slots in protocol order.
+// EquipmentSlotNames lists all 18 typed paperdoll equipment slots in protocol order.
 var EquipmentSlotNames = [protocol.EquipSlots]string{
 	"weapon",   // 0: Main Hand
 	"armor",    // 1: Chest
@@ -130,7 +130,8 @@ type ProfileSnapshot struct {
 	SkillRanks         map[string]int           `json:"skillRanks,omitempty"`
 	OpenedChests       map[string]bool          `json:"openedChests,omitempty"`
 	UnlockedWaypoints  map[string]bool          `json:"unlockedWaypoints,omitempty"`
-	CollectedOculi     map[string]bool          `json:"collectedOculi,omitempty"`
+	CollectedSkyseeds  map[string]bool          `json:"collectedSkyseeds,omitempty"`
+	legacySnapshotFields
 	DungeonClears       map[string]int           `json:"dungeonClears,omitempty"`
 	DungeonBestSec      map[string]float32       `json:"dungeonBestSec,omitempty"`
 	RandomDungeonClears int                      `json:"randomDungeonClears,omitempty"`
@@ -213,7 +214,7 @@ type Profile struct {
 	SkillRanks        map[string]int
 	OpenedChests      map[string]bool
 	UnlockedWaypoints map[string]bool
-	CollectedOculi    map[string]bool
+	CollectedSkyseeds map[string]bool
 	DungeonClears       map[string]int
 	DungeonBestSec      map[string]float32
 	RandomDungeonClears int
@@ -359,7 +360,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		SkillRanks:        make(map[string]int),
 		OpenedChests:      make(map[string]bool),
 		UnlockedWaypoints: wps,
-		CollectedOculi:    make(map[string]bool),
+		CollectedSkyseeds: make(map[string]bool),
 		DungeonClears:     make(map[string]int),
 		DungeonBestSec:    make(map[string]float32),
 		LastRandomWing:    -1,
@@ -372,7 +373,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	}
 
 	// Starter adventurer supply kit: potions, combat buff elixirs/feast, and real
-	// starter WoW paperdoll gear (all unequippable into the 48-slot bag!).
+	// starter paperdoll gear (all unequippable into the 48-slot bag!).
 	_, _ = p.Bag.Add("health-potion", 2)
 	_, _ = p.Bag.Add("mana-potion", 2)
 	_, _ = p.Bag.Add("elixir-fury", 2)
@@ -785,56 +786,55 @@ func (p *Profile) WaypointMask() uint16 {
 	return mask
 }
 
-// CollectOculus claims an overworld Anemoculus once per character, awarding Gold,
-// XP, and permanent +10 Max Stamina scaling.
-func (p *Profile) CollectOculus(idx int) (world.OculusDef, bool) {
-	if idx < 0 || idx >= len(world.Oculi) {
-		return world.OculusDef{}, false
+// CollectSkyseed claims an overworld Skyseed once per character, awarding Gold, XP, and permanent +10 Max Stamina scaling.
+func (p *Profile) CollectSkyseed(idx int) (world.SkyseedDef, bool) {
+	if idx < 0 || idx >= len(world.Skyseeds) {
+		return world.SkyseedDef{}, false
 	}
-	oc := world.Oculi[idx]
-	if p.CollectedOculi[oc.ID] {
+	oc := world.Skyseeds[idx]
+	if p.CollectedSkyseeds[oc.ID] {
 		return oc, false
 	}
-	p.CollectedOculi[oc.ID] = true
+	p.CollectedSkyseeds[oc.ID] = true
 	p.creditGold(60)
 	p.Achievements.Stats.TotalGoldEarned += 60
-	p.RecordQuestEvent(quest.Collected{Item: "anemoculus", Amount: 1}.Event())
+	p.RecordQuestEvent(quest.Collected{Item: "skyseed", Amount: 1}.Event())
 	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
 	p.AddXP(50)
 	return oc, true
 }
 
-// OculiMask packs collected Anemoculi into a wire bitmask.
-func (p *Profile) OculiMask() uint16 {
-	if len(p.CollectedOculi) == 0 {
+// SkyseedMask packs collected Skyseeds into a wire bitmask.
+func (p *Profile) SkyseedMask() uint16 {
+	if len(p.CollectedSkyseeds) == 0 {
 		return 0
 	}
 	var mask uint16
-	for i, oc := range world.Oculi {
-		if i < 16 && p.CollectedOculi[oc.ID] {
+	for i, oc := range world.Skyseeds {
+		if i < 16 && p.CollectedSkyseeds[oc.ID] {
 			mask |= 1 << uint(i)
 		}
 	}
 	return mask
 }
 
-// OculiCount returns how many Anemoculi have been collected by this character.
-func (p *Profile) OculiCount() int {
-	if len(p.CollectedOculi) == 0 {
+// SkyseedCount returns how many Skyseeds have been collected by this character.
+func (p *Profile) SkyseedCount() int {
+	if len(p.CollectedSkyseeds) == 0 {
 		return 0
 	}
 	n := 0
-	for _, oc := range world.Oculi {
-		if p.CollectedOculi[oc.ID] {
+	for _, oc := range world.Skyseeds {
+		if p.CollectedSkyseeds[oc.ID] {
 			n++
 		}
 	}
 	return n
 }
 
-// MaxStaminaBonus returns the permanent stamina increase granted by collected Anemoculi (+10 each).
+// MaxStaminaBonus returns the permanent stamina increase granted by collected Skyseeds (+10 each).
 func (p *Profile) MaxStaminaBonus() float32 {
-	return float32(p.OculiCount()) * 10.0
+	return float32(p.SkyseedCount()) * 10.0
 }
 
 // SkillRank returns the learned rank (1..MaxSkillRank) of skillID.
@@ -1409,9 +1409,9 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 	for k, v := range p.UnlockedWaypoints {
 		wps[k] = v
 	}
-	oculi := make(map[string]bool, len(p.CollectedOculi))
-	for k, v := range p.CollectedOculi {
-		oculi[k] = v
+	skyseeds := make(map[string]bool, len(p.CollectedSkyseeds))
+	for k, v := range p.CollectedSkyseeds {
+		skyseeds[k] = v
 	}
 	ranks := make(map[string]int, len(p.SkillRanks))
 	for k, v := range p.SkillRanks {
@@ -1466,7 +1466,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		SkillRanks:        ranks,
 		OpenedChests:      chests,
 		UnlockedWaypoints: wps,
-		CollectedOculi:    oculi,
+		CollectedSkyseeds: skyseeds,
 		DungeonClears:       dClears,
 		DungeonBestSec:      dBest,
 		RandomDungeonClears: p.RandomDungeonClears,
@@ -1544,6 +1544,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 		return err
 	}
 	snap = migrated
+	migrateLegacyIDs(&snap)
 	var changes []ItemRestoreChange
 	bagReport, err := restoreContainerContent(p.Bag, snap.Bag)
 	if err != nil {
@@ -1622,9 +1623,9 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	for k, v := range snap.UnlockedWaypoints {
 		p.UnlockedWaypoints[k] = v
 	}
-	p.CollectedOculi = make(map[string]bool, len(snap.CollectedOculi))
-	for k, v := range snap.CollectedOculi {
-		p.CollectedOculi[k] = v
+	p.CollectedSkyseeds = make(map[string]bool, len(snap.CollectedSkyseeds))
+	for k, v := range snap.CollectedSkyseeds {
+		p.CollectedSkyseeds[k] = v
 	}
 	p.DungeonClears = make(map[string]int, len(snap.DungeonClears))
 	for k, v := range snap.DungeonClears {

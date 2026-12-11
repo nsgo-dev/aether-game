@@ -577,16 +577,16 @@ func (a *clientApp) worldMapModal() core.Node {
 										Draw: func(d *core.Drawing, size core.Size) {
 											ms := a.minimap.Get()
 											prof := a.profileSig.Get()
-											var chestMask, wpMask, oculiMask, gatherMask uint16
+											var chestMask, wpMask, skyseedMask, gatherMask uint16
 											if prof != nil {
 												chestMask = prof.OpenedChestMask
 												wpMask = prof.WaypointMask
-												oculiMask = prof.OculiMask
+												skyseedMask = prof.SkyseedMask
 												if prof.Professions != nil {
 													gatherMask = prof.Professions.GatheredMask
 												}
 											}
-											a.drawWorldMapOverlay(d, float32(size.Width), float32(size.Height), ms, chestMask, wpMask, oculiMask, gatherMask)
+											a.drawWorldMapOverlay(d, float32(size.Width), float32(size.Height), ms, chestMask, wpMask, skyseedMask, gatherMask)
 										},
 									},
 									// Bottom-left floating legend pill inside viewport
@@ -605,9 +605,9 @@ func (a *clientApp) worldMapModal() core.Node {
 											Padding:      core.Symmetric(5, 14),
 										},
 										Children: []core.Node{
-											legendDot(0xf0cd74, "七天神像"),
+											legendDot(0xf0cd74, "以太方尖碑"),
 											legendDot(0x63d6c4, "传送锚点"),
-											legendDot(0x7be07b, "风神瞳"),
+											legendDot(0x7be07b, "灵种"),
 											legendDot(0x22c55e, "采集点"),
 											legendDot(0xe85a5a, "世界首领"),
 										},
@@ -644,22 +644,22 @@ func (a *clientApp) worldMapModal() core.Node {
 										TestID: "worldmap-progress",
 										ContentFunc: func() string {
 											prof := a.profileSig.Get()
-											wps, chests, oculi := 1, 0, 0
+											wps, chests, skyseeds := 1, 0, 0
 											if prof != nil {
 												wps = popcount16(prof.WaypointMask)
 												chests = popcount16(prof.OpenedChestMask)
-												oculi = popcount16(prof.OculiMask)
+												skyseeds = popcount16(prof.SkyseedMask)
 											}
-											total := len(world.Waypoints) + len(world.Chests) + len(world.Oculi)
-											pct := (wps + chests + oculi) * 100 / max(1, total)
-											return fmt.Sprintf("总探索度 %d%% · 锚点 %d/%d · 宝箱 %d/%d\n风神瞳 %d/%d（已获 +%d 体力上限）",
-												pct, wps, len(world.Waypoints), chests, len(world.Chests), oculi, len(world.Oculi), oculi*10)
+											total := len(world.Waypoints) + len(world.Chests) + len(world.Skyseeds)
+											pct := (wps + chests + skyseeds) * 100 / max(1, total)
+											return fmt.Sprintf("总探索度 %d%% · 锚点 %d/%d · 宝箱 %d/%d\n灵种 %d/%d（已获 +%d 体力上限）",
+												pct, wps, len(world.Waypoints), chests, len(world.Chests), skyseeds, len(world.Skyseeds), skyseeds*10)
 										},
 										Style: core.Style{Color: aeIvory, FontSize: 11.5},
 									},
 								},
 							},
-							core.Text{Content: "七天神像与传送锚点（点击直传）", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "以太方尖碑与传送锚点（点击直传）", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
 							core.Scroll{
 								Style: core.Style{FlexGrow: 1},
 								Children: []core.Node{
@@ -721,7 +721,7 @@ func (a *clientApp) handleWorldMapClick(sx, sy float32) {
 	a.mapPinActive.Set(true)
 }
 
-func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minimapSnapshot, chestMask, wpMask, oculiMask, gatherMask uint16) {
+func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minimapSnapshot, chestMask, wpMask, skyseedMask, gatherMask uint16) {
 	if w <= 10 || h <= 10 {
 		return
 	}
@@ -731,7 +731,7 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		return a.worldToMapScreen(wx, wz, w, h)
 	}
 
-	// Region Fog-of-War shroud over outer biomes whose Statue of The Seven hasn't been unlocked yet.
+	// Region Fog-of-War shroud over outer biomes whose Aether Obelisk hasn't been unlocked yet.
 	for _, b := range world.Biomes {
 		if b.ID == world.BiomeWindrise {
 			continue
@@ -758,7 +758,7 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		d.SetStrokeColor(core.RGBA(0xf8fafc, 0.08)).SetLineWidth(1).Stroke()
 	}
 
-	// 6 Anemo Wind Current updraft rings.
+	// 6 Gale updraft rings.
 	for _, wc := range world.WindCurrents {
 		px, py := toPt(wc.X, wc.Z)
 		d.BeginPath().Arc(px, py, max(5.0, wc.Radius*sc*1.1), 0, float32(2*math.Pi), false).ClosePath()
@@ -789,9 +789,9 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		d.SetStrokeColor(core.RGBA(0x0f172a, 0.8)).SetLineWidth(1).Stroke()
 	}
 
-	// 12 Collectible Anemoculi (emerald-cyan glowing star diamonds).
-	for i, oc := range world.Oculi {
-		if oculiMask&(1<<uint(i)) != 0 {
+	// 12 Collectible Skyseeds (emerald-cyan glowing star diamonds).
+	for i, oc := range world.Skyseeds {
+		if skyseedMask&(1<<uint(i)) != 0 {
 			continue
 		}
 		px, py := toPt(oc.X, oc.Z)
@@ -824,7 +824,7 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		}
 	}
 
-	// 8 Statues of The Seven & Teleport Waypoints.
+	// 8 Aether Obelisks & Teleport Waypoints.
 	for i, wp := range world.Waypoints {
 		px, py := toPt(wp.X, wp.Z)
 		unlocked := wpMask&(1<<uint(i)) != 0

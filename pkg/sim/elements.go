@@ -7,25 +7,31 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
-// skillElement returns the Genshin-style elemental affinity a skill's hits apply, from its classes.yaml element.
+// skillElement returns the elemental affinity (Ember, Frost, Storm, Gale) a skill's hits apply, from its classes.yaml element.
 func skillElement(sk data.SkillSlotDef) uint8 {
 	switch sk.Element {
-	case "pyro":
-		return protocol.ElementPyro
-	case "cryo":
-		return protocol.ElementCryo
-	case "electro":
-		return protocol.ElementElectro
-	case "anemo":
-		return protocol.ElementAnemo
+	case "ember":
+		return protocol.ElementEmber
+	case "frost":
+		return protocol.ElementFrost
+	case "storm":
+		return protocol.ElementStorm
+	case "gale":
+		return protocol.ElementGale
 	default:
 		return protocol.ElementNone
 	}
 }
 
-// resolveElementalReaction combines an existing aura on a target with an
-// incoming elemental hit, returning the resulting aura, bonus reaction damage,
-// reaction label, and whether Superconduct exposed the target's defenses.
+// Elemental reaction labels carried by protocol.EventReaction events.
+const (
+	ReactionSteamburst    = "Steamburst"    // Ember + Frost
+	ReactionFlashfire     = "Flashfire"     // Ember + Storm
+	ReactionBrittlecharge = "Brittlecharge" // Frost + Storm, exposes defenses
+	ReactionGalespread    = "Galespread"    // Gale + any other element
+)
+
+// resolveElementalReaction combines an existing aura on a target with an incoming elemental hit, returning the resulting aura, bonus reaction damage, reaction label, and whether Brittlecharge exposed the target's defenses.
 func resolveElementalReaction(curElem, incoming uint8, baseDmg, reactionMult float64) (newElem uint8, bonusDmg float64, label string, expose bool) {
 	if incoming == protocol.ElementNone || baseDmg <= 0 {
 		return curElem, 0, "", false
@@ -39,14 +45,14 @@ func resolveElementalReaction(curElem, incoming uint8, baseDmg, reactionMult flo
 		a, b = b, a
 	}
 	switch {
-	case a == protocol.ElementPyro && b == protocol.ElementCryo:
-		return protocol.ElementNone, math.Round(baseDmg * 0.80 * reactionMult), "Melt", false
-	case a == protocol.ElementPyro && b == protocol.ElementElectro:
-		return protocol.ElementNone, math.Round(baseDmg * 0.65 * reactionMult), "Overload", false
-	case a == protocol.ElementCryo && b == protocol.ElementElectro:
-		return protocol.ElementNone, math.Round(baseDmg * 0.45 * reactionMult), "Superconduct", true
-	case b == protocol.ElementAnemo:
-		return protocol.ElementNone, math.Round(baseDmg * 0.50 * reactionMult), "Swirl", false
+	case a == protocol.ElementEmber && b == protocol.ElementFrost:
+		return protocol.ElementNone, math.Round(baseDmg * 0.80 * reactionMult), ReactionSteamburst, false
+	case a == protocol.ElementEmber && b == protocol.ElementStorm:
+		return protocol.ElementNone, math.Round(baseDmg * 0.65 * reactionMult), ReactionFlashfire, false
+	case a == protocol.ElementFrost && b == protocol.ElementStorm:
+		return protocol.ElementNone, math.Round(baseDmg * 0.45 * reactionMult), ReactionBrittlecharge, true
+	case b == protocol.ElementGale:
+		return protocol.ElementNone, math.Round(baseDmg * 0.50 * reactionMult), ReactionGalespread, false
 	default:
 		return incoming, 0, "", false
 	}

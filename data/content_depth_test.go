@@ -12,7 +12,7 @@ import (
 // questProgressTokens are the synthetic quest targets that pkg/progression emits besides real item, camp, and boss IDs.
 var (
 	questDefeatTokens  = map[string]bool{"any-wild-mob": true, "any-dungeon-boss": true, "windrise-elite": true}
-	questCollectTokens = map[string]bool{"trainer-session": true, "shop-purchase": true, "overworld-chest": true, "overworld-explore": true, "anemoculus": true, "gear-refine": true, "social-act": true}
+	questCollectTokens = map[string]bool{"trainer-session": true, "shop-purchase": true, "overworld-chest": true, "overworld-explore": true, "skyseed": true, "gear-refine": true, "social-act": true}
 	questReachTargets  = map[string]bool{"spire-dungeon": true}
 )
 

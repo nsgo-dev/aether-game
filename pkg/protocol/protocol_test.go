@@ -305,9 +305,9 @@ func TestCommandAndProfileRoundTrip(t *testing.T) {
 		ReadyCheck: true,
 		HasTrinity: true,
 		Members: []protocol.PartyMemberView{
-			{Name: "诺艾尔", Class: 0, Level: 12, Ready: true},
-			{Name: "芭芭拉", Class: 1, Level: 12, Ready: true},
-			{Name: "莫娜", Class: 2, Level: 12, Ready: true},
+			{Name: "薇洛", Class: 0, Level: 12, Ready: true},
+			{Name: "塞拉菲", Class: 1, Level: 12, Ready: true},
+			{Name: "星璃", Class: 2, Level: 12, Ready: true},
 		},
 	}
 	gotProf6, err := protocol.DecodeProfile(protocol.EncodeProfile(prof))
@@ -350,7 +350,7 @@ func TestGearVisualFromEquippedArmorTiersAndTransmogFlag(t *testing.T) {
 	}{
 		{"", protocol.GearWeaponNone},
 		{"starter-blade", protocol.GearWeaponDagger},
-		{"skyward-blade", protocol.GearWeaponSword},
+		{"zenith-blade", protocol.GearWeaponSword},
 		{"celestial-staff", protocol.GearWeaponStaff},
 		{"glacier-blade", protocol.GearWeaponFrostBlade},
 		{"aether-relic-blade", protocol.GearWeaponHammer},
@@ -464,7 +464,7 @@ func TestDungeonQueueProtocolRoundTrip(t *testing.T) {
 			BonusShards:  6,
 			Matched: []protocol.PartyMemberView{
 				{Name: "白芷", Class: 1, Level: 10, Ready: true},
-				{Name: "莫娜", Class: 2, Level: 12, Ready: true},
+				{Name: "星璃", Class: 2, Level: 12, Ready: true},
 				{Name: "岚雀", Class: 2, Level: 12, Ready: true},
 				{Name: "绯音", Class: 2, Level: 9, Ready: true},
 			},
@@ -573,7 +573,7 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 	}
 	want.Players[0].MoveMode = protocol.MoveModeMountFly
 	want.Adds = []protocol.AddSnapshot{
-		{EntityID: 101, Kind: 3, Element: protocol.ElementPyro, Level: 5, Name: "AbyssMage", X: 14.2, Y: 0.5, Z: -9.8, Yaw: 1.25, HP: 240, MaxHP: 310, AIState: protocol.MobAICast, CastProgress: 0.65},
+		{EntityID: 101, Kind: 3, Element: protocol.ElementEmber, Level: 5, Name: "VoidCaster", X: 14.2, Y: 0.5, Z: -9.8, Yaw: 1.25, HP: 240, MaxHP: 310, AIState: protocol.MobAICast, CastProgress: 0.65},
 	}
 	want.NPCs = []protocol.NPCSnapshot{
 		{NPCIdx: 5, X: 8.5, Y: 0.0, Z: 2.2, Yaw: -0.75, MoveSpeed: 2.15, State: protocol.NPCStatePatrol},
@@ -664,14 +664,14 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 			IsRaid:           true,
 			ListedCrossRealm: true,
 			Members: []protocol.PartyMemberView{
-				{Name: "诺艾尔", Realm: "风鸣群岛", Class: 0, Level: 12, Ready: true},
-				{Name: "芭芭拉", Realm: "龙脊雪域", Class: 1, Level: 12, Ready: true},
+				{Name: "薇洛", Realm: "风鸣群岛", Class: 0, Level: 12, Ready: true},
+				{Name: "塞拉菲", Realm: "龙脊雪域", Class: 1, Level: 12, Ready: true},
 				{Name: "白芷", Realm: "星陨之巅", Class: 1, Level: 11, Ready: true},
-				{Name: "莫娜", Realm: "翡翠圣域", Class: 2, Level: 13, Ready: true},
+				{Name: "星璃", Realm: "翡翠圣域", Class: 2, Level: 13, Ready: true},
 				{Name: "岚雀", Realm: "风鸣群岛", Class: 2, Level: 12, Ready: true},
 				{Name: "绯音", Realm: "龙脊雪域", Class: 2, Level: 12, Ready: true},
 				{Name: "星语", Realm: "星陨之巅", Class: 2, Level: 11, Ready: true},
-				{Name: "刻晴", Realm: "翡翠圣域", Class: 2, Level: 14, Ready: true},
+				{Name: "霁月", Realm: "翡翠圣域", Class: 2, Level: 14, Ready: true},
 				{Name: "霜刃", Realm: "晨曦之境", Class: 2, Level: 12, Ready: true},
 			},
 		},
@@ -692,13 +692,13 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 			BonusShards:  8,
 			Matched: []protocol.PartyMemberView{
 				{Name: "铁砧", Realm: "龙脊雪域", Class: 0, Level: 12, Ready: true},
-				{Name: "芭芭拉", Realm: "风鸣群岛", Class: 1, Level: 12, Ready: true},
+				{Name: "塞拉菲", Realm: "风鸣群岛", Class: 1, Level: 12, Ready: true},
 				{Name: "白芷", Realm: "星陨之巅", Class: 1, Level: 11, Ready: true},
-				{Name: "莫娜", Realm: "翡翠圣域", Class: 2, Level: 13, Ready: true},
+				{Name: "星璃", Realm: "翡翠圣域", Class: 2, Level: 13, Ready: true},
 				{Name: "岚雀", Realm: "风鸣群岛", Class: 2, Level: 12, Ready: true},
 				{Name: "绯音", Realm: "龙脊雪域", Class: 2, Level: 12, Ready: true},
 				{Name: "星语", Realm: "星陨之巅", Class: 2, Level: 11, Ready: true},
-				{Name: "刻晴", Realm: "翡翠圣域", Class: 2, Level: 14, Ready: true},
+				{Name: "霁月", Realm: "翡翠圣域", Class: 2, Level: 14, Ready: true},
 				{Name: "霜刃", Realm: "风鸣群岛", Class: 2, Level: 12, Ready: true},
 			},
 		},

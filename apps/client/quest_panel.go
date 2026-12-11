@@ -93,7 +93,7 @@ func (a *clientApp) achievementList() []achievementItem {
 		{id: "lv2", category: "成长", title: "初出茅庐", desc: "角色等级达到 2 级", cur: min(lvl, 2), target: 2, points: 10},
 		{id: "kills", category: "战斗", title: "荒野猎手", desc: "累计击败 5 名敌人", cur: min(a.achKills, 5), target: 5, points: 15},
 		{id: "boss", category: "副本", title: "深渊终结者", desc: "击败任意一位副本首领", cur: min(a.achBossKills, 1), target: 1, points: 25},
-		{id: "glide", category: "探索", title: "风之旅者", desc: "使用风之翼累计滑翔 15 秒", cur: min(int(a.achGlideSec), 15), target: 15, points: 10},
+		{id: "glide", category: "探索", title: "风之旅者", desc: "使用滑翔翼累计滑翔 15 秒", cur: min(int(a.achGlideSec), 15), target: 15, points: 10},
 		{id: "wp", category: "探索", title: "群岛巡礼", desc: "激活 3 座传送锚点", cur: min(waypoints, 3), target: 3, points: 15},
 		{id: "pulls", category: "收藏", title: "祈愿者", desc: "完成 10 次星辉祈愿", cur: min(a.achPulls, 10), target: 10, points: 10},
 		{id: "gear", category: "装备", title: "整装待发", desc: "同时穿戴 3 件及以上装备", cur: min(equipped, 3), target: 3, points: 10},

@@ -59,12 +59,12 @@ func dungeonKilnBoss(encounterIndex uint8) int {
 	return encounterKilnBosses[encounterIndex]
 }
 
-// worldBossKilnModel returns the Kiln model of an open-world World Boss (a Kind 4 add named 【世界首领】…), or -1 for ordinary Kind 4 elites: the cryo dragon guardian of the Dragonfrost Peaks uses the frost model, the Amber Canyon colossus the colossus model.
+// worldBossKilnModel returns the Kiln model of an open-world World Boss (a Kind 4 add named 【世界首领】…), or -1 for ordinary Kind 4 elites: the frost dragon guardian of the Dragonfrost Peaks uses the frost model, the Amber Canyon colossus the colossus model.
 func worldBossKilnModel(add protocol.AddSnapshot) int {
 	if add.Kind != 4 || !strings.HasPrefix(add.Name, "【世界首领】") {
 		return -1
 	}
-	if add.Element == protocol.ElementCryo {
+	if add.Element == protocol.ElementFrost {
 		return kilnBossFrost
 	}
 	return kilnBossColossus
@@ -78,7 +78,7 @@ func (r *toonRenderer) kilnBoss(idx int) *kilnBossGPU {
 	return &r.kilnBosses[idx]
 }
 
-// prepareKilnSlimeMesh fits the Kiln slime.glb to the procedural slime's footprint (ground at y=0, widest radius slimeRadius) and recomputes its UVs in the layout buildGenshinSlimeTexture paints: U wraps around the body with U=0.5 facing +Z (the face), V runs from the top apex (0) to the base (1). Triangles that straddle the U seam at the back get duplicated vertices with U shifted by one, so the face is never smeared across them.
+// prepareKilnSlimeMesh fits the Kiln slime.glb to the procedural slime's footprint (ground at y=0, widest radius slimeRadius) and recomputes its UVs in the layout buildToonSlimeTexture paints: U wraps around the body with U=0.5 facing +Z (the face), V runs from the top apex (0) to the base (1). Triangles that straddle the U seam at the back get duplicated vertices with U shifted by one, so the face is never smeared across them.
 func prepareKilnSlimeMesh(src render3d.Mesh, slimeRadius float32) render3d.Mesh {
 	if len(src.Positions) == 0 {
 		return src

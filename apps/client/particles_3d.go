@@ -101,11 +101,11 @@ type particleSystem3D struct {
 	hubRuinsRelic    *particles.Emitter3D
 	hubWindCurrents  []landmarkEmitter
 	hubWaypoints     []landmarkEmitter
-	hubOculi         []landmarkEmitter
+	hubSkyseeds         []landmarkEmitter
 	hubChests        []landmarkEmitter
 	hubGatherNodes   []landmarkEmitter
 	waypointMask     uint16
-	oculiMask        uint16
+	skyseedMask        uint16
 	chestMask        uint16
 	gatherMask       uint16
 	masksInit        bool
@@ -323,7 +323,7 @@ func (ps *particleSystem3D) setupAmbient(portalY [3]float32, torches, sakuras []
 	}
 	portalColors := [3][2]uint32{
 		{0x7dd3fc, 0x0284c7}, // Tide Azure
-		{0xe0f2fe, 0x38bdf8}, // Frostspire Cryo
+		{0xe0f2fe, 0x38bdf8}, // Frostspire Ice
 		{0xfef08a, 0xc084fc}, // Astral Gold-Violet
 	}
 	for i := range 3 {
@@ -932,13 +932,13 @@ func (ps *particleSystem3D) SpawnLevelUp(pos math3d.Vec3) {
 func combatLabelParticleColors(label string) (uint32, uint32) {
 	s := strings.ToLower(label)
 	switch {
-	case strings.Contains(s, "pyro"), strings.Contains(s, "fire"), strings.Contains(s, "solar"), strings.Contains(s, "flame"), strings.Contains(s, "burn"), strings.Contains(s, "vaporize"), strings.Contains(s, "melt"):
+	case strings.Contains(s, "ember"), strings.Contains(s, "fire"), strings.Contains(s, "solar"), strings.Contains(s, "flame"), strings.Contains(s, "burn"), strings.Contains(s, "steamburst"), strings.Contains(s, "flashfire"):
 		return 0xfef08a, 0xef4444
-	case strings.Contains(s, "cryo"), strings.Contains(s, "frost"), strings.Contains(s, "ice"), strings.Contains(s, "glacial"), strings.Contains(s, "tide"), strings.Contains(s, "hydro"):
+	case strings.Contains(s, "frost"), strings.Contains(s, "ice"), strings.Contains(s, "glacial"), strings.Contains(s, "tide"):
 		return 0xffffff, 0x38bdf8
-	case strings.Contains(s, "electro"), strings.Contains(s, "arcane"), strings.Contains(s, "void"), strings.Contains(s, "abyss"), strings.Contains(s, "star"), strings.Contains(s, "astral"):
+	case strings.Contains(s, "storm"), strings.Contains(s, "brittlecharge"), strings.Contains(s, "arcane"), strings.Contains(s, "void"), strings.Contains(s, "abyss"), strings.Contains(s, "star"), strings.Contains(s, "astral"):
 		return 0xf5d0fe, 0xa855f7
-	case strings.Contains(s, "anemo"), strings.Contains(s, "wind"), strings.Contains(s, "gale"), strings.Contains(s, "swirl"):
+	case strings.Contains(s, "wind"), strings.Contains(s, "gale"), strings.Contains(s, "galespread"):
 		return 0xd1fae5, 0x34d399
 	default:
 		return 0xfef3c7, 0xf59e0b
@@ -1569,8 +1569,8 @@ func (ps *particleSystem3D) StepAndUpload(
 					pack(wp.em, wp.additive)
 				}
 			}
-			for i, oc := range ps.hubOculi {
-				if ps.oculiMask&(1<<uint(i)) != 0 {
+			for i, oc := range ps.hubSkyseeds {
+				if ps.skyseedMask&(1<<uint(i)) != 0 {
 					continue
 				}
 				dx, dz := oc.pos.X-focus.X, oc.pos.Z-focus.Z

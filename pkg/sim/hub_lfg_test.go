@@ -16,10 +16,10 @@ func TestHubLFGGroupsSameShardPlayersIntoOneInstance(t *testing.T) {
 	w := newSharedWorld(t, 940, progression.NewMemoryStore(), NewLiveOpsHub())
 	w.SetFillBots(false)
 	w.SetRole(RoleHub)
-	if err := w.AddPlayer(tank, "Noelle", 0); err != nil {
+	if err := w.AddPlayer(tank, "Velora", 0); err != nil {
 		t.Fatalf("AddPlayer tank: %v", err)
 	}
-	if err := w.AddPlayer(healer, "Barbara", 1); err != nil {
+	if err := w.AddPlayer(healer, "Seren", 1); err != nil {
 		t.Fatalf("AddPlayer healer: %v", err)
 	}
 	stepSecond(w)
@@ -32,11 +32,11 @@ func TestHubLFGGroupsSameShardPlayersIntoOneInstance(t *testing.T) {
 	if st := w.players[healer].queue.state; st != protocol.QueueStateIdle {
 		t.Fatalf("healer in the same hub must join the tank's open group instead of searching alone, got state %d", st)
 	}
-	members, _ := w.social().LFGGroup("Noelle")
-	if len(members) != 1 || members[0].Name != "Barbara" || !members[0].Human {
+	members, _ := w.social().LFGGroup("Velora")
+	if len(members) != 1 || members[0].Name != "Seren" || !members[0].Human {
 		t.Fatalf("tank's group = %+v, want the healer as a real member", members)
 	}
-	if tr, ok := w.social().Transfer("Barbara"); ok {
+	if tr, ok := w.social().Transfer("Seren"); ok {
 		t.Fatalf("a member already in the leader's shard must not be sent anywhere, got %+v", tr)
 	}
 
@@ -51,7 +51,7 @@ func TestHubLFGGroupsSameShardPlayersIntoOneInstance(t *testing.T) {
 	if !ready {
 		t.Fatal("tank's group never reached the ready check")
 	}
-	if !slices.ContainsFunc(w.players[tank].queue.matched, func(m progression.PartyMemberRecord) bool { return m.Human && m.Name == "Barbara" }) {
+	if !slices.ContainsFunc(w.players[tank].queue.matched, func(m progression.PartyMemberRecord) bool { return m.Human && m.Name == "Seren" }) {
 		t.Fatalf("matched squad must hold the real healer, got %+v", w.players[tank].queue.matched)
 	}
 	_ = w.DrainTransfers()

@@ -9,11 +9,11 @@ import (
 )
 
 const (
-	mobCastNone       uint8 = 0
-	mobCastSlimeLeap  uint8 = 1
+	mobCastNone        uint8 = 0
+	mobCastSlimeLeap   uint8 = 1
 	mobCastHeavyCleave uint8 = 2
-	mobCastElemBolt   uint8 = 3
-	mobCastArcaneNova uint8 = 4
+	mobCastElemBolt    uint8 = 3
+	mobCastArcaneNova  uint8 = 4
 	mobCastSeismicSlam uint8 = 5
 	mobCastElemBarrage uint8 = 6
 
@@ -454,7 +454,7 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 	}
 
 	switch m.camp.Kind {
-	case 3: // Abyss Mage — Ranged Caster + Kiting AI!
+	case 3: // Void Caster — Ranged Caster + Kiting AI!
 		const kiteMin = float32(4.8)
 		const castMax = float32(10.5)
 		spd := m.chaseSpeed()
@@ -609,7 +609,7 @@ func (w *World) resolveWildMobSpecial(m *wildMobState, target *playerState, peer
 			ddx, ddz := p.x-target.x, p.z-target.z
 			if ddx*ddx+ddz*ddz <= 4.2*4.2 {
 				w.damagePlayerFrom(p, m.camp.Damage*1.55*dmgScale, m.x, m.z, "奥术星环")
-				if m.camp.Element == protocol.ElementCryo {
+				if m.camp.Element == protocol.ElementFrost {
 					w.applyNamedBuff(p, "mob:frost", "frostbite")
 				} else {
 					w.applyNamedBuff(p, "mob:burn", "solar-burn")
@@ -636,7 +636,7 @@ func (w *World) resolveWildMobSpecial(m *wildMobState, target *playerState, peer
 		ddx, ddz := target.x-m.x, target.z-m.z
 		if ddx*ddx+ddz*ddz <= 16.0*16.0 {
 			w.damagePlayerFrom(target, m.camp.Damage*1.55*dmgScale, m.x, m.z, "首领元素齐射")
-			if m.camp.Element == protocol.ElementCryo {
+			if m.camp.Element == protocol.ElementFrost {
 				w.applyNamedBuff(target, "mob:frost", "frostbite")
 			}
 		}

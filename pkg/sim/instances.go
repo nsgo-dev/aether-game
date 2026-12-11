@@ -228,7 +228,7 @@ func (w *World) spawnExplosiveOrb() {
 	w.adds = append(w.adds, &addState{
 		entityID:       nextID,
 		kind:           0,
-		element:        protocol.ElementPyro,
+		element:        protocol.ElementEmber,
 		level:          uint8(6 + w.difficulty*2),
 		name:           "易爆虚空珠",
 		x:              ox,

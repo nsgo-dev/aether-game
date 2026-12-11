@@ -97,7 +97,7 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 	case protocol.BuffSanctuaryBlessing:
 		return buffVisualMeta{
 			name: "神像赐福", category: "世界祝福",
-			desc: "七天神像庇护：移速 +10% · 治疗 +8% · 承伤 -8%",
+			desc: "以太方尖碑庇护：移速 +10% · 治疗 +8% · 承伤 -8%",
 			hint: "点击图标可取消此祝福",
 			icon: lucide.Sun, accent: core.RGB(0xfef08a), bg: core.RGBA(0x362a0b, 0.92), border: core.RGB(0xfacc15), cancelable: true,
 		}

@@ -93,12 +93,12 @@ func (w *World) scaledSummonPower(p *playerState, def progression.CombatSummonDe
 
 func summonElementFor(defIdx uint8) uint8 {
 	switch defIdx {
-	case 0: // 星穹水元素 -> Cryo
-		return protocol.ElementCryo
-	case 1: // 奥术机枪炮台 -> Electro
-		return protocol.ElementElectro
-	case 3: // 暗影女武神 -> Pyro/Astral burst
-		return protocol.ElementPyro
+	case 0: // 星穹水元素 -> Frost
+		return protocol.ElementFrost
+	case 1: // 奥术机枪炮台 -> Storm
+		return protocol.ElementStorm
+	case 3: // 暗影女武神 -> Ember/Astral burst
+		return protocol.ElementEmber
 	default:
 		return protocol.ElementNone
 	}
@@ -499,11 +499,11 @@ func (w *World) triggerHunterBeastSpecial(p *playerState) {
 	elem := protocol.ElementNone
 	switch def.ID {
 	case 1:
-		elem = protocol.ElementCryo
+		elem = protocol.ElementFrost
 	case 3:
-		elem = protocol.ElementAnemo
+		elem = protocol.ElementGale
 	case 4:
-		elem = protocol.ElementElectro
+		elem = protocol.ElementStorm
 	}
 	tx, tz, hit := w.applyPetDamageToTarget(p, p.targetID, dmg, def.SpecialName, p.pets.beastX, p.pets.beastZ, elem)
 	if hit {

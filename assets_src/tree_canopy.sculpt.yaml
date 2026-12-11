@@ -6,7 +6,7 @@ mirror: x
 color: '#469e4a'
 roughness: 0.72
 primitives:
-  # Lush smooth-blended Genshin painterly anime foliage crown (zero sphere seams)
+  # Lush smooth-blended painterly anime foliage crown (zero sphere seams)
   - shape: ellipsoid
     pos: [0, 4.35, 0]
     radii: [1.85, 1.42, 1.85]

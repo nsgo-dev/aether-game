@@ -38,7 +38,7 @@ var (
 
 func cachedProceduralTextures() (*proceduralTextureSet, error) {
 	texCacheOnce.Do(func() {
-		skyImg, err := decodeEmbeddedArtImage("sky_mondstadt.jpg")
+		skyImg, err := decodeEmbeddedArtImage("sky_windrise.jpg")
 		if err != nil {
 			texCacheErr = err
 			return
@@ -164,7 +164,7 @@ func mixRGB(a, b [3]float64, t float64) [3]float64 {
 	}
 }
 
-// texCobblePlaza paints a smooth, high-resolution 512x512 pale Mondstadt
+// texCobblePlaza paints a smooth, high-resolution 512x512 pale Windrise
 // ivory-limestone sanctuary plaza with whisper-soft mortar joints and refined
 // champagne-gold compass inlay (NO dark pixelated brown brick blocks).
 func texCobblePlaza() *image.NRGBA {
@@ -215,7 +215,7 @@ func texCobblePlaza() *image.NRGBA {
 			}
 			col = mixRGB(col, goldInlay, goldRing*0.88)
 
-			// Delicate pastel-azure & gold central Mondstadt star crest medallion.
+			// Delicate pastel-azure & gold central Windrise star crest medallion.
 			if r < 0.295 {
 				starAngle := math.Mod(ang, math.Pi/4) - math.Pi/8
 				starEdge := 0.25 * math.Cos(math.Pi/8) / math.Cos(starAngle)
@@ -300,7 +300,7 @@ func texTreeBark() *image.NRGBA {
 	return img
 }
 
-// texFoliage paints luminous painterly Genshin leaf canopy clusters.
+// texFoliage paints luminous painterly anime leaf canopy clusters.
 func texFoliage(shadowCol, midCol, hiCol [3]float64) *image.NRGBA {
 	const size = 256
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
@@ -348,7 +348,7 @@ func texWater() *image.NRGBA {
 	return img
 }
 
-// texTelegraphRing paints a crisp translucent WoW/Genshin boss floor rune circle
+// texTelegraphRing paints a crisp translucent MMO boss floor rune circle
 // so players see the plaza stone right through the interior hazard zone.
 func texTelegraphRing(outerCol, innerCol [3]float64) *image.NRGBA {
 	const size = 256
@@ -392,7 +392,7 @@ func texSoftShadow() *image.NRGBA {
 	return img
 }
 
-// texPortalVeil paints an ethereal translucent Genshin Domain Gateway aurora curtain
+// texPortalVeil paints an ethereal translucent dungeon Gateway aurora curtain
 // with swirling stardust filaments fading smoothly to transparent edges.
 func texPortalVeil(tint, bright [3]float64) *image.NRGBA {
 	const size = 256

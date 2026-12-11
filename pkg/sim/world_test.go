@@ -239,7 +239,7 @@ func TestHubPortalTransitionLootAndEquipUpgrades(t *testing.T) {
 		t.Fatalf("expected profile update with quest reward shards after entering spire, got ok=%v prof=%+v", ok, prof)
 	}
 
-	// Fight until Victory so boss drops gear and completes slay-sentinel (rewarding Skyward Blade).
+	// Fight until Victory so boss drops gear and completes slay-sentinel (rewarding Zenith Blade).
 	victory := false
 	for range 2600 {
 		w.ApplyInput(hero, protocol.Input{CastSlot: 1})

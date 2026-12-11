@@ -365,12 +365,12 @@ const (
 	MoveModeWalk        uint8 = 1 // leisurely RP walk pace
 	MoveModeSprint      uint8 = 2 // sustained high-speed sprint
 	MoveModeJump        uint8 = 3 // airborne single jump
-	MoveModeDoubleJump  uint8 = 4 // airborne Anemo double jump
+	MoveModeDoubleJump  uint8 = 4 // airborne Gale double jump
 	MoveModeGlide       uint8 = 5 // wind-gliding descent / updrafts
 	MoveModeSwim        uint8 = 6 // swimming on water surface
 	MoveModeFly         uint8 = 7 // free 3D wing flight
 	MoveModeMountGround uint8 = 8 // riding ground/hover mount on terrain
-	MoveModeMountFly    uint8 = 9 // 3D skyward flight on a hover/flying mount
+	MoveModeMountFly    uint8 = 9 // 3D free flight on a hover/flying mount
 )
 
 // Sub-action arguments for CmdBankAction.
@@ -651,7 +651,7 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 		vis |= GearWeaponNone
 	case "starter-blade":
 		vis |= GearWeaponDagger
-	case "skyward-blade":
+	case "zenith-blade":
 		vis |= GearWeaponSword
 	case "celestial-staff", "starlight-wand":
 		vis |= GearWeaponStaff
@@ -728,11 +728,11 @@ func GearVisualFromEquipped(equipped [EquipSlots]string, classIdx uint8) uint16 
 
 // Elemental aura identifiers shared by abilities, bosses, monsters, and reactions.
 const (
-	ElementNone    uint8 = 0
-	ElementPyro    uint8 = 1
-	ElementCryo    uint8 = 2
-	ElementElectro uint8 = 3
-	ElementAnemo   uint8 = 4
+	ElementNone  uint8 = 0
+	ElementEmber uint8 = 1
+	ElementFrost uint8 = 2
+	ElementStorm uint8 = 3
+	ElementGale  uint8 = 4
 )
 
 // Player status bit flags packed into PlayerSnapshot.Flags.
@@ -831,7 +831,7 @@ const (
 // shared across the Lobby 3D preview, wire protocol, and saved profiles.
 type Appearance struct {
 	HairStyle     uint8 `json:"hairStyle"`               // 0..3 (4 distinct 3D hairstyles per gender)
-	HairColor     uint8 `json:"hairColor"`               // 0..7 (8 Genshin anime hair palettes)
+	HairColor     uint8 `json:"hairColor"`               // 0..7 (8 anime hair palettes)
 	EyeColor      uint8 `json:"eyeColor"`                // 0..7 (8 jewel iris colors)
 	EyeStyle      uint8 `json:"eyeStyle"`                // 0..3 (0=Almond, 1=Gentle, 2=Sharp, 3=Starlight)
 	EyeSize       uint8 `json:"eyeSize"`                 // 0..4 (2 = 1.00x default)
@@ -983,7 +983,7 @@ type CombatEvent struct {
 // AddSnapshot describes one active encounter add/crystal or overworld monster targetable via Tab.
 type AddSnapshot struct {
 	EntityID     uint32
-	Kind         uint8 // 0=Crystal/Orb, 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite
+	Kind         uint8 // 0=Crystal/Orb, 1=Slime, 2=RuinStalker, 3=VoidCaster, 4=WorldElite
 	Element      uint8
 	Level        uint8
 	Name         string
@@ -1061,9 +1061,9 @@ type Snapshot struct {
 	EncounterSec   float32
 	IsRaid         bool   // true when inside 10-player Raid instance
 	RaidBossIdx    uint8  // 0..2 sequential boss index inside Raid
-	KeystoneLevel  uint8  // 0 for Normal/Heroic/Mythic, 2..15 for Mythic+
-	AffixMask      uint8  // active Mythic+ affix bitmask
-	KeystoneRun    bool   // true while a timed Mythic+ keystone run is in progress or just finished
+	KeystoneLevel  uint8  // 0 for Normal/Heroic/Mythic, 2..15 for Mythic Ascent
+	AffixMask      uint8  // active Mythic Ascent affix bitmask
+	KeystoneRun    bool   // true while a timed Mythic Ascent keystone run is in progress or just finished
 	KeystoneLimit  uint16 // keystone run timer in seconds
 	KeystoneElapse uint16 // seconds elapsed since the keystone run started (frozen once the boss dies)
 	Boss           BossSnapshot
@@ -1188,7 +1188,7 @@ type DungeonQueueView struct {
 	IsRaid       bool  // true when queued in 10-player Raid Finder (2T/2H/6D)
 	CrossRealm   bool  // true when matchmaking across connected realms
 	Wing         uint8 // rolled or selected dungeon wing (0..2) or raid boss (0..2)
-	Difficulty   uint8 // 0=Normal, 1=Heroic, 2=Mythic, 3=Mythic+
+	Difficulty   uint8 // 0=Normal, 1=Heroic, 2=Mythic, 3=Mythic Ascent
 	RoleMask     uint8 // selected role bitmask (QueueRoleTank|Healer|DPS)
 	AssignedRole uint8 // 0=Tank, 1=Healer, 2=DPS
 	ElapsedSec   uint16
@@ -1468,7 +1468,7 @@ type RealmSystemView struct {
 // Protocol limits for the shared social payload (SocialView).
 const (
 	MaxLeaderboardRows = 10
-	LeaderboardCount   = 4 // level, PvP rating, achievement points, best Mythic+ keystone
+	LeaderboardCount   = 4 // level, PvP rating, achievement points, best Mythic Ascent keystone
 	MaxGuildRoster     = 40
 	MaxGuildDirectory  = 8
 	MaxGuildInvites    = 4
@@ -1541,7 +1541,7 @@ type ProfileUpdate struct {
 	BonusHP             int32
 	BonusPower          int32
 	BonusSpeed          float32
-	Equipped            [EquipSlots]string // 18 WoW paperdoll equipment slots
+	Equipped            [EquipSlots]string // 18 paperdoll equipment slots
 	Enhance             [EquipSlots]uint8  // +0..+10 enhancement level per equip slot
 	Enchants            [EquipSlots]uint8  // 0 = none, 1..8 = slot enchantment ID
 	Gems                [EquipSlots]uint8  // 0 = none, 1..6 = socketed gem ID
@@ -1552,7 +1552,7 @@ type ProfileUpdate struct {
 	TalentRanks         [6]uint8
 	OpenedChestMask     uint16
 	WaypointMask        uint16
-	OculiMask           uint16
+	SkyseedMask         uint16
 	SkillRanks          [AbilitySlots]uint8
 	Bag                 []BagItemView
 	Quests              []QuestView
@@ -2856,7 +2856,7 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 	}
 	buf = binary.LittleEndian.AppendUint16(buf, p.OpenedChestMask)
 	buf = binary.LittleEndian.AppendUint16(buf, p.WaypointMask)
-	buf = binary.LittleEndian.AppendUint16(buf, p.OculiMask)
+	buf = binary.LittleEndian.AppendUint16(buf, p.SkyseedMask)
 	for i := range AbilitySlots {
 		buf = append(buf, p.SkillRanks[i])
 	}
@@ -3785,7 +3785,7 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	if out.WaypointMask, err = r.readU16(); err != nil {
 		return ProfileUpdate{}, err
 	}
-	if out.OculiMask, err = r.readU16(); err != nil {
+	if out.SkyseedMask, err = r.readU16(); err != nil {
 		return ProfileUpdate{}, err
 	}
 	for i := range AbilitySlots {

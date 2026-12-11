@@ -60,9 +60,9 @@ func TestAchievementSystemClaimTitleExplorationAndSnapshotRestore(t *testing.T) 
 			_, _ = p.OpenChest(i)
 		}
 	}
-	for i, oc := range world.Oculi {
+	for i, oc := range world.Skyseeds {
 		if world.BiomeAt(oc.X, oc.Z).ID == world.BiomeWindrise {
-			p.CollectOculus(i)
+			p.CollectSkyseed(i)
 		}
 	}
 	for i, gn := range world.GatherNodes {

@@ -15,7 +15,7 @@ materials:
     roughness: 0.10
     metallic: 0.12
 parts:
-  # === STYLE 1 (starlight-helm): Genshin-style asymmetrical side star-blossom & silk ribbon hairpin ===
+  # === STYLE 1 (starlight-helm): anime-style asymmetrical side star-blossom & silk ribbon hairpin ===
   # Nestled gracefully on the hero's open right temple (-X, balancing her left-side ponytail on +X).
   # Hair surface at right temple (Y=1.50..1.55, Z=+0.05) is X=-0.111; clip hugs X=-0.112..-0.145.
 

@@ -59,11 +59,11 @@ type PartyRecruitDef struct {
 
 // PartyRecruitPool lists the 6 recruitable Sanctuary companions (2 per role).
 var PartyRecruitPool = [6]PartyRecruitDef{
-	{Name: "诺艾尔", Class: 0, Level: 12, Specialty: "铁壁嘲讽 · 精准打断"},
+	{Name: "薇洛", Class: 0, Level: 12, Specialty: "铁壁嘲讽 · 精准打断"},
 	{Name: "铁砧", Class: 0, Level: 11, Specialty: "重盾格挡 · 高额护盾"},
-	{Name: "芭芭拉", Class: 1, Level: 12, Specialty: "群体圣疗 · 秒解诅咒"},
+	{Name: "塞拉菲", Class: 1, Level: 12, Specialty: "群体圣疗 · 秒解诅咒"},
 	{Name: "白芷", Class: 1, Level: 10, Specialty: "持续回春 · 稳血护航"},
-	{Name: "莫娜", Class: 2, Level: 12, Specialty: "星陨爆发 · 快速转火"},
+	{Name: "星璃", Class: 2, Level: 12, Specialty: "星陨爆发 · 快速转火"},
 	{Name: "岚雀", Class: 2, Level: 12, Specialty: "高暴击输出 · 机动走位"},
 }
 
@@ -98,9 +98,9 @@ var PublicParties = [3]PublicPartyDef{
 		LootMode:   PartyLootNeed,
 		Desc:       "稳定转火冰霜晶柱，高配双奶坦护航。",
 		Members: []PartyMemberRecord{
-			{Name: "诺艾尔", Class: 0, Level: 12, Ready: true},
-			{Name: "芭芭拉", Class: 1, Level: 12, Ready: true},
-			{Name: "莫娜", Class: 2, Level: 12, Ready: true},
+			{Name: "薇洛", Class: 0, Level: 12, Ready: true},
+			{Name: "塞拉菲", Class: 1, Level: 12, Ready: true},
+			{Name: "星璃", Class: 2, Level: 12, Ready: true},
 		},
 	},
 	{
@@ -110,9 +110,9 @@ var PublicParties = [3]PublicPartyDef{
 		LootMode:   PartyLootMaster,
 		Desc:       "冲击星陨圣殿史诗 M+ S 评级，来强力队友！",
 		Members: []PartyMemberRecord{
-			{Name: "诺艾尔", Class: 0, Level: 14, Ready: true},
+			{Name: "薇洛", Class: 0, Level: 14, Ready: true},
 			{Name: "白芷", Class: 1, Level: 13, Ready: true},
-			{Name: "莫娜", Class: 2, Level: 14, Ready: true},
+			{Name: "星璃", Class: 2, Level: 14, Ready: true},
 			{Name: "岚雀", Class: 2, Level: 13, Ready: true},
 		},
 	},
@@ -347,7 +347,7 @@ func (p *Profile) AutoFillPartyTrinity() int {
 	added := 0
 	t, h, d := p.PartyRoleCoverage()
 	need := [3]bool{!t, !h, !d}
-	defaults := [3]int{0, 2, 4} // 诺艾尔 (Tank), 芭芭拉 (Healer), 莫娜 (DPS)
+	defaults := [3]int{0, 2, 4} // 薇洛 (Tank), 塞拉菲 (Healer), 星璃 (DPS)
 	for role := range 3 {
 		if !need[role] || len(p.Party.Members) >= MaxPartyCompanions {
 			continue

@@ -158,7 +158,7 @@ func TestEconomyExploitsClosedBagOverflowGuildFriendsArenaCosmeticsGachaAndAHRef
 	p.PushMail(progression.MailRecord{
 		Sender:    "铁砧",
 		Subject:   "COD 测试",
-		ItemID:    "skyward-blade",
+		ItemID:    "zenith-blade",
 		ItemCount: 1,
 		CODGold:   100,
 	})

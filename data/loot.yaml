@@ -11,7 +11,7 @@ tables:
           min: 3
           max: 6
     entries:
-      - item: skyward-blade
+      - item: zenith-blade
         weight: 2.0
       - item: knight-cuirass
         weight: 2.0
@@ -204,7 +204,7 @@ tables:
         weight: 0.7
       - item: gem-emerald
         weight: 0.7
-      - item: skyward-blade
+      - item: zenith-blade
         weight: 0.4
       - item: knight-cuirass
         weight: 0.4

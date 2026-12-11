@@ -37,7 +37,7 @@ var QuestCatalogMeta = map[string]QuestMeta{
 	// --- 支线任务 (Side Quests) ---
 	"side-trainer-visit":      {ID: "side-trainer-visit", Category: QuestCatSide, Region: "晨曦港演武坪", GiverNPC: "ClassTrainer", RecommendedLv: 1, FastTravelIdx: 0, AutoTrack: false},
 	"side-merchant-supply":    {ID: "side-merchant-supply", Category: QuestCatSide, Region: "晨曦港集市", GiverNPC: "Merchant", RecommendedLv: 1, FastTravelIdx: 0, AutoTrack: false},
-	"side-wind-oculi":         {ID: "side-wind-oculi", Category: QuestCatSide, Region: "风起草原", GiverNPC: "QuestKeeper", RecommendedLv: 2, FastTravelIdx: 1, AutoTrack: false},
+	"side-wind-skyseeds":      {ID: "side-wind-skyseeds", Category: QuestCatSide, Region: "风起草原", GiverNPC: "QuestKeeper", RecommendedLv: 2, FastTravelIdx: 1, AutoTrack: false},
 	"side-blacksmith-mastery": {ID: "side-blacksmith-mastery", Category: QuestCatSide, Region: "晨曦港锻炉", GiverNPC: "Forgemaster", RecommendedLv: 2, FastTravelIdx: 0, AutoTrack: false},
 	"side-frost-expedition":   {ID: "side-frost-expedition", Category: QuestCatSide, Region: "龙脊雪原", GiverNPC: "QuestKeeper", RecommendedLv: 7, FastTravelIdx: 2, AutoTrack: false},
 	"side-amber-sentinels":    {ID: "side-amber-sentinels", Category: QuestCatSide, Region: "琥珀峡谷", GiverNPC: "QuestKeeper", RecommendedLv: 8, FastTravelIdx: 3, AutoTrack: false},

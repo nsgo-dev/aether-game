@@ -95,7 +95,7 @@ func TestParticleSystemCombatAndLevelUpAutoPrune(t *testing.T) {
 	focus := math3d.Vec3{}
 
 	events := []protocol.CombatEvent{
-		{Kind: protocol.EventCastHit, ToX: 2, ToZ: 2, Label: "Pyro Bolt"},
+		{Kind: protocol.EventCastHit, ToX: 2, ToZ: 2, Label: "Ember Bolt"},
 		{Kind: protocol.EventCritHit, ToX: 3, ToZ: 1, Label: "Frost Lance"},
 		{Kind: protocol.EventReaction, ToX: 4, ToZ: 0, Label: "Vaporize"},
 		{Kind: protocol.EventSkillBurst, ToX: 0, ToZ: -2, Label: "Astral Nova"},
@@ -260,9 +260,9 @@ func TestParticleSystemBossTelegraphAndMonsters(t *testing.T) {
 	ps.UpdateBossAndTelegraph(protocol.ZoneDungeon, 1, boss)
 
 	adds := []protocol.AddSnapshot{
-		{EntityID: 101, Kind: 1, Element: protocol.ElementPyro, HP: 100, MaxHP: 100, X: 2, Z: -2},
-		{EntityID: 102, Kind: 3, Element: protocol.ElementElectro, HP: 100, MaxHP: 100, X: -2, Z: -2},
-		{EntityID: 103, Kind: 4, Element: protocol.ElementCryo, HP: 200, MaxHP: 200, X: 0, Z: -4},
+		{EntityID: 101, Kind: 1, Element: protocol.ElementEmber, HP: 100, MaxHP: 100, X: 2, Z: -2},
+		{EntityID: 102, Kind: 3, Element: protocol.ElementStorm, HP: 100, MaxHP: 100, X: -2, Z: -2},
+		{EntityID: 103, Kind: 4, Element: protocol.ElementFrost, HP: 200, MaxHP: 200, X: 0, Z: -4},
 	}
 	ps.UpdateAdds(adds, focus)
 	for range 10 {
@@ -292,18 +292,18 @@ func TestParticleSystemLandmarksAtmosphereAndPedestal(t *testing.T) {
 		frostCrystals: []math3d.Vec3{{X: -140, Y: 27, Z: -145}},
 		windCurrentY:  make([]float32, len(world.WindCurrents)),
 		waypointY:     make([]float32, len(world.Waypoints)),
-		oculiY:        make([]float32, len(world.Oculi)),
+		skyseedY:      make([]float32, len(world.Skyseeds)),
 		chestY:        make([]float32, len(world.Chests)),
 	})
 	right := math3d.Vec3{X: 1}
 	up := math3d.Vec3{Y: 1}
 
-	// Initial masks, then flip waypoint/oculus/chest bits to verify instant discovery bursts!
+	// Initial masks, then flip waypoint/skyseed/chest bits to verify instant discovery bursts!
 	ps.UpdateWorldMasks(0, 0, 0)
 	ps.oneShots = ps.oneShots[:0]
 	ps.UpdateWorldMasks(1, 1, 1)
 	if len(ps.oneShots) < 3 {
-		t.Fatalf("expected 3 discovery bursts (waypoint + oculus + chest), got %d", len(ps.oneShots))
+		t.Fatalf("expected 3 discovery bursts (waypoint + skyseed + chest), got %d", len(ps.oneShots))
 	}
 
 	// Weather atmosphere: Clear biome motes, Snow flurries, and Storm lightning burst.

@@ -703,7 +703,7 @@ func resolveVRMWardrobeMats(
 		m.BaseColorFactor = [4]float32{rgb[0], rgb[1], rgb[2], 1}
 		m.BaseColorTexture = part.tex
 		m.RampTexture = rampTex
-		// Pure matte Genshin/MToon cel-shading on cloth & skin (ZERO plastic specular glare!)
+		// Pure matte MToon cel-shading on cloth & skin (ZERO plastic specular glare!)
 		m.ShadowColor = [3]float32{0.84, 0.85, 0.92}
 		m.RimColor = [3]float32{0.18, 0.22, 0.30}
 		m.RimThreshold = 0.82

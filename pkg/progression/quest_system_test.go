@@ -77,20 +77,20 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 	}
 
 	// Abandon + Track toggle on another Side Quest.
-	oculiIdx := p.QuestIndexByID("side-wind-oculi")
-	if _, err := p.AcceptQuest(oculiIdx); err != nil {
-		t.Fatalf("AcceptQuest(side-wind-oculi): %v", err)
+	skyseedIdx := p.QuestIndexByID("side-wind-skyseeds")
+	if _, err := p.AcceptQuest(skyseedIdx); err != nil {
+		t.Fatalf("AcceptQuest(side-wind-skyseeds): %v", err)
 	}
-	if _, tracked, err := p.ToggleTrackQuest(oculiIdx); err != nil {
+	if _, tracked, err := p.ToggleTrackQuest(skyseedIdx); err != nil {
 		t.Fatalf("ToggleTrackQuest: %v", err)
-	} else if tracked == !p.IsQuestTracked("side-wind-oculi") {
+	} else if tracked == !p.IsQuestTracked("side-wind-skyseeds") {
 		t.Fatal("tracked state mismatch after toggle")
 	}
-	if _, err := p.AbandonQuest(oculiIdx); err != nil {
-		t.Fatalf("AbandonQuest(side-wind-oculi): %v", err)
+	if _, err := p.AbandonQuest(skyseedIdx); err != nil {
+		t.Fatalf("AbandonQuest(side-wind-skyseeds): %v", err)
 	}
-	if p.QuestStateOf("side-wind-oculi") != protocol.QuestStateAvailable {
-		t.Fatalf("expected abandoned side quest to return to Available, got %d", p.QuestStateOf("side-wind-oculi"))
+	if p.QuestStateOf("side-wind-skyseeds") != protocol.QuestStateAvailable {
+		t.Fatalf("expected abandoned side quest to return to Available, got %d", p.QuestStateOf("side-wind-skyseeds"))
 	}
 
 	// 3. Daily Commissions: Accept all 4 -> Complete all 4 -> Claim all 4 -> Claim 4/4 Milestone Bonus -> Refresh!

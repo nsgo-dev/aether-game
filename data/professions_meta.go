@@ -5,7 +5,7 @@ const (
 	ProfGathering     uint8 = 0 // 采集（采矿 / 采药 / 垂钓 / 灵材）
 	ProfAlchemy       uint8 = 1 // 炼金（药剂与战斗合剂）
 	ProfBlacksmithing uint8 = 2 // 锻造（武器、防具与以太碎片）
-	ProfEngineering   uint8 = 3 // 工程（卷轴、炉石与精密装置）
+	ProfEngineering   uint8 = 3 // 工程（卷轴、归乡石与精密装置）
 	ProfCooking       uint8 = 4 // 烹饪（烤鱼、烤肉与星辉盛宴）
 	ProfArtificing    uint8 = 5 // 附魔制造（宝石精炼与魔导工艺）
 	ProfessionCount   uint8 = 6
@@ -75,7 +75,7 @@ var ProfessionCatalog = [ProfessionCount]ProfessionMeta{
 		ID:          ProfEngineering,
 		Key:         "engineering",
 		Name:        "工程",
-		Tagline:     "卷轴 / 炉石 / 震荡炸弹 / 火箭推进",
+		Tagline:     "卷轴 / 归乡石 / 震荡炸弹 / 火箭推进",
 		PassiveName: "奥术机巧",
 		PassiveDesc: "每 5 级 +1% 暴击率、每 10 级 -1% 技能冷却",
 		AccentRGB:   0x1d4ed8,
@@ -175,11 +175,11 @@ var ProfessionRecipes = [30]ProfessionRecipeDef{
 		OutputItem: "aether-shard", OutputCount: 4,
 	},
 	{
-		ID: "bs-skyward-blade", Profession: ProfBlacksmithing,
+		ID: "bs-zenith-blade", Profession: ProfBlacksmithing,
 		Name: "锻造 · 风穹利刃", Desc: "轻盈迅捷的稀有星铁长剑，可自用或上架拍卖行",
 		ReqLevel: 2, SkillXP: 42, GoldCost: 20,
 		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 4}, {ItemID: "starlight-essence", Count: 1}},
-		OutputItem: "skyward-blade", OutputCount: 1,
+		OutputItem: "zenith-blade", OutputCount: 1,
 	},
 	{
 		ID: "bs-knight-cuirass", Profession: ProfBlacksmithing,
@@ -206,7 +206,7 @@ var ProfessionRecipes = [30]ProfessionRecipeDef{
 	},
 	{
 		ID: "eng-crystal-hearth", Profession: ProfEngineering,
-		Name: "制造 · 圣殿回城炉石", Desc: "随时瞬间传送回晨曦港圣泉并回满生命与法力",
+		Name: "制造 · 圣殿归乡石", Desc: "随时瞬间传送回晨曦港圣泉并回满生命与法力",
 		ReqLevel: 2, SkillXP: 38, GoldCost: 15,
 		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 2}, {ItemID: "starlight-essence", Count: 1}},
 		OutputItem: "crystal-hearth", OutputCount: 1,

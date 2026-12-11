@@ -102,13 +102,13 @@ func TestDungeonFinderMythicPlusPreservesDifficultyAndAffixes(t *testing.T) {
 	}
 	_ = w.DrainProfileUpdates()
 
-	// Queue for Wing 1 at Mythic+ (diff=3) via Dungeon Finder, running the player's own Wing 1 keystone.
+	// Queue for Wing 1 at Mythic Ascent (diff=3) via Dungeon Finder, running the player's own Wing 1 keystone.
 	w.GrantKeystoneForTest(peer, 4, 1)
 	joinArg := protocol.PackQueueJoin(1, data.DiffMythicPlus, protocol.QueueRoleDPS)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdQueueAction, Arg: joinArg})
 	up := w.DrainProfileUpdates()[peer]
 	if up.Queue == nil || up.Queue.Difficulty != data.DiffMythicPlus {
-		t.Fatalf("expected Mythic+ (3) in Dungeon Finder queue, got %+v", up.Queue)
+		t.Fatalf("expected Mythic Ascent (3) in Dungeon Finder queue, got %+v", up.Queue)
 	}
 
 	var ready *protocol.DungeonQueueView
@@ -120,13 +120,13 @@ func TestDungeonFinderMythicPlusPreservesDifficultyAndAffixes(t *testing.T) {
 		}
 	}
 	if ready == nil || ready.Difficulty != data.DiffMythicPlus || ready.Wing != 1 {
-		t.Fatalf("expected Mythic+ Wing 1 ready check, got %+v", ready)
+		t.Fatalf("expected Mythic Ascent Wing 1 ready check, got %+v", ready)
 	}
 
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdQueueAction, Arg: protocol.QueueActAccept})
 	snap := w.Snapshot()
 	if snap.Zone != protocol.ZoneDungeon || snap.EncounterIndex != 1 || snap.Difficulty != data.DiffMythicPlus {
-		t.Fatalf("expected Mythic+ Wing 1 dungeon, got zone=%d enc=%d diff=%d", snap.Zone, snap.EncounterIndex, snap.Difficulty)
+		t.Fatalf("expected Mythic Ascent Wing 1 dungeon, got zone=%d enc=%d diff=%d", snap.Zone, snap.EncounterIndex, snap.Difficulty)
 	}
 	if snap.KeystoneLevel < 2 || snap.AffixMask == 0 {
 		t.Fatalf("expected active M+ keystone & affixes, got key=%d affixes=%d", snap.KeystoneLevel, snap.AffixMask)

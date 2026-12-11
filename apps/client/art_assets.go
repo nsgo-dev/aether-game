@@ -110,7 +110,7 @@ var itemIconFiles = map[string]string{
 
 	// Weapons (10 unique)
 	"starter-blade":       "item_starter_blade.jpg",
-	"skyward-blade":       "item_skyward_blade.jpg",
+	"zenith-blade":        "item_zenith_blade.jpg",
 	"celestial-staff":     "item_celestial_staff.jpg",
 	"glacier-blade":       "item_glacier_blade.jpg",
 	"aether-relic-blade":  "item_aether_relic_blade.jpg",
@@ -485,7 +485,7 @@ func professionItemIconSource(itemID string) (core.ImageSource, bool) {
 					}
 				}
 			case "hearth":
-				// Faceted diamond sanctuary hearthstone with golden swirl core
+				// Faceted diamond sanctuary homestone with golden spiral core
 				dia := math.Abs(dx)*1.15 + math.Abs(dy)*0.92
 				if dia < 0.84 {
 					hit = true

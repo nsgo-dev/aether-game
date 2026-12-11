@@ -36,7 +36,7 @@ quests:
         text: Collect Aether Shards
     rewards:
       - kind: item
-        id: skyward-blade
+        id: zenith-blade
         amount: 1
       - kind: xp
         id: xp
@@ -140,7 +140,7 @@ quests:
         amount: 180
   - id: side-merchant-supply
     title: 行商的远行补给
-    description: 向行商·凯瑟琳采购 2 份旅途补给，并在风起原野开启 1 座野外宝箱。
+    description: 向行商·莉奥拉采购 2 份旅途补给，并在风起原野开启 1 座野外宝箱。
     autoStart: false
     objectives:
       - id: buy-supplies
@@ -163,16 +163,16 @@ quests:
       - kind: xp
         id: xp
         amount: 200
-  - id: side-wind-oculi
-    title: 风神瞳的共鸣
-    description: 探索风起草原的高崖与湖畔，收集 2 枚散落的风神瞳以永久提升体力上限。
+  - id: side-wind-skyseeds
+    title: 灵种的共鸣
+    description: 探索风起草原的高崖与湖畔，收集 2 枚散落的灵种以永久提升体力上限。
     autoStart: false
     objectives:
-      - id: collect-oculi
+      - id: collect-skyseeds
         kind: collect
-        target: anemoculus
+        target: skyseed
         count: 2
-        text: 收集野外风神瞳
+        text: 收集野外灵种
     rewards:
       - kind: gold
         id: gold
@@ -367,7 +367,7 @@ quests:
   # ==================== 世界任务 (World Quests) ====================
   - id: world-windrise-elites
     title: 翡翠遗迹肃清
-    description: 风起草原古代遗迹与高崖聚集了大批遗迹巡逻兵与深渊法师，前往清剿 2 名强敌。
+    description: 风起草原古代遗迹与高崖聚集了大批遗迹巡逻兵与虚渊术士，前往清剿 2 名强敌。
     autoStart: false
     repeatable: true
     objectives:
@@ -375,7 +375,7 @@ quests:
         kind: defeat
         target: windrise-elite
         count: 2
-        text: 击败遗迹守卫/深渊法师/精英
+        text: 击败古迹哨卫/虚渊术士/精英
     rewards:
       - kind: gold
         id: gold
@@ -442,14 +442,14 @@ quests:
   # Appended at the end so existing quest catalog indices stay stable. pkg/protocol caps ProfileUpdate.Quests at MaxQuests (24); data tests enforce the cap.
   - id: side-frost-expedition
     title: 龙脊雪原远征
-    description: 星谕使者·琴委托你深入龙脊雪原，击退深渊冰法师与霜晶遗迹重机，并带回 6 份星铁矿石加固圣殿结界。
+    description: 星谕使者·艾琳娜委托你深入龙脊雪原，击退虚渊霜术士与霜晶遗迹重机，并带回 6 份星铁矿石加固圣殿结界。
     autoStart: false
     objectives:
       - id: slay-frost-mage
         kind: defeat
         target: mob-frost-mage
         count: 1
-        text: 击败龙脊深渊冰法师
+        text: 击败龙脊虚渊霜术士
       - id: slay-frost-guard
         kind: defeat
         target: mob-frost-guard
@@ -472,7 +472,7 @@ quests:
         amount: 380
   - id: side-amber-sentinels
     title: 赤岩哨兵之谜
-    description: 远征第二站：琥珀峡谷的遗迹守卫与雷霆哨兵日夜巡逻，击败它们和琥珀深渊火法师，揭开赤岩古战场的秘密。
+    description: 远征第二站：琥珀峡谷的古迹哨卫与雷霆哨兵日夜巡逻，击败它们和琥珀虚渊炎术士，揭开赤岩古战场的秘密。
     autoStart: false
     requires: [side-frost-expedition]
     objectives:
@@ -480,7 +480,7 @@ quests:
         kind: defeat
         target: mob-amber-stalker1
         count: 1
-        text: 击败赤岩遗迹守卫
+        text: 击败赤岩古迹哨卫
       - id: slay-amber-stalker2
         kind: defeat
         target: mob-amber-stalker2
@@ -490,7 +490,7 @@ quests:
         kind: defeat
         target: mob-amber-mage
         count: 1
-        text: 击败琥珀深渊火法师
+        text: 击败琥珀虚渊炎术士
     rewards:
       - kind: gold
         id: gold

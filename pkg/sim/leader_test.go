@@ -59,7 +59,7 @@ func TestNonLeaderCannotTriggerRoomWideInstanceActions(t *testing.T) {
 		t.Fatalf("non-leader queue accept: zone=%d queue=%d, want hub and idle", w.Zone(), m.queue.state)
 	}
 
-	// Leader opens a dungeon; non-leader may not pull the room back by recall, fast travel, waypoint or hearthstone.
+	// Leader opens a dungeon; non-leader may not pull the room back by recall, fast travel, waypoint or homestone.
 	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
 	if w.Zone() != protocol.ZoneDungeon {
 		t.Fatalf("leader should enter the dungeon, zone=%d", w.Zone())
@@ -93,7 +93,7 @@ func TestNonLeaderCannotTriggerRoomWideInstanceActions(t *testing.T) {
 	}
 	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdUseBagSlot, Arg: uint8(slot)})
 	if w.Zone() != protocol.ZoneDungeon || m.profile.Bag.Slot(slot).Item != "crystal-hearth" {
-		t.Fatalf("non-leader hearthstone: zone=%d item=%q, want dungeon and stone kept", w.Zone(), m.profile.Bag.Slot(slot).Item)
+		t.Fatalf("non-leader homestone: zone=%d item=%q, want dungeon and stone kept", w.Zone(), m.profile.Bag.Slot(slot).Item)
 	}
 	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActNextBoss})
 	if got := w.dirtyProfiles[member]; got != leaderTestNotice {

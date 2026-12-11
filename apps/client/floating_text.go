@@ -711,14 +711,14 @@ func (a *clientApp) pruneFloatingTexts(now time.Time) {
 
 func zhReactionName(label string) string {
 	switch label {
-	case "Melt":
-		return "融化"
-	case "Overload":
-		return "超载"
-	case "Superconduct":
-		return "超导"
-	case "Swirl":
-		return "扩散"
+	case sim.ReactionSteamburst:
+		return "蒸爆"
+	case sim.ReactionFlashfire:
+		return "闪燃"
+	case sim.ReactionBrittlecharge:
+		return "脆雷"
+	case sim.ReactionGalespread:
+		return "风散"
 	default:
 		return label
 	}
@@ -726,13 +726,13 @@ func zhReactionName(label string) string {
 
 func reactionColor(label string) core.Color {
 	switch label {
-	case "Melt":
+	case sim.ReactionSteamburst:
 		return core.RGB(0xfb923c)
-	case "Overload":
+	case sim.ReactionFlashfire:
 		return core.RGB(0xf472b6)
-	case "Superconduct":
+	case sim.ReactionBrittlecharge:
 		return core.RGB(0x67e8f9)
-	case "Swirl":
+	case sim.ReactionGalespread:
 		return core.RGB(0x34d399)
 	default:
 		return core.RGB(0xfde047)
@@ -834,7 +834,7 @@ func (a *clientApp) floatingTextLayer() core.Node {
 				}
 			}
 
-			// 2. 3D-projected floating combat numbers, crits, and Genshin elemental reactions.
+			// 2. 3D-projected floating combat numbers, crits, and elemental reactions.
 			if a.setShowDmg == nil || a.setShowDmg.Get() {
 				for _, item := range ff.items {
 					u := float32(ff.now.Sub(item.startedAt).Seconds() / item.duration.Seconds())

@@ -651,9 +651,9 @@ func (a *clientApp) achievementModal() core.Node {
 					visited := bits.OnesCount8(ac.VisitedBiomeMask & 0x0f)
 					wps := bits.OnesCount16(prof.WaypointMask)
 					chests := bits.OnesCount16(prof.OpenedChestMask)
-					oculi := bits.OnesCount16(prof.OculiMask)
-					return fmt.Sprintf("大陆总探索度 %d%% · 生态区 %d/4 · 锚点 %d/%d · 宝箱 %d/%d · 风神瞳 %d/%d",
-						sumPct/4, visited, wps, len(world.Waypoints), chests, len(world.Chests), oculi, len(world.Oculi))
+					skyseeds := bits.OnesCount16(prof.SkyseedMask)
+					return fmt.Sprintf("大陆总探索度 %d%% · 生态区 %d/4 · 锚点 %d/%d · 宝箱 %d/%d · 灵种 %d/%d",
+						sumPct/4, visited, wps, len(world.Waypoints), chests, len(world.Chests), skyseeds, len(world.Skyseeds))
 				},
 				Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
 			},
@@ -692,7 +692,7 @@ func (a *clientApp) achievementModal() core.Node {
 			if prof.Professions != nil {
 				gMask = prof.Professions.GatheredMask
 			}
-			return progression.BiomeExplorationSummary(bIdx, ac.VisitedBiomeMask, prof.WaypointMask, prof.OpenedChestMask, prof.OculiMask, gMask)
+			return progression.BiomeExplorationSummary(bIdx, ac.VisitedBiomeMask, prof.WaypointMask, prof.OpenedChestMask, prof.SkyseedMask, gMask)
 		}
 		milestoneBtn := func(tier uint8, reqPct uint8, label string, testID string) core.Node {
 			bit := uint8(1 << uint(bIdx))
@@ -827,9 +827,9 @@ func (a *clientApp) achievementModal() core.Node {
 				core.Text{
 					ContentFunc: func() string {
 						bd := getBD()
-						base := fmt.Sprintf("锚点 %d/%d  ·  宝箱 %d/%d  ·  风神瞳 %d/%d",
+						base := fmt.Sprintf("锚点 %d/%d  ·  宝箱 %d/%d  ·  灵种 %d/%d",
 							bd.WaypointsDone, bd.WaypointsTot, bd.ChestsDone, bd.ChestsTot,
-							bd.OculiDone, bd.OculiTot)
+							bd.SkyseedsDone, bd.SkyseedsTot)
 						if bd.GatherTot > 0 {
 							base += fmt.Sprintf("  ·  采集点 %d/%d", bd.GatherDone, bd.GatherTot)
 						}
@@ -910,7 +910,7 @@ func (a *clientApp) achievementModal() core.Node {
 	)
 	exploreCard := statCard("ach-stats-explore", "探索与旅程", core.RGB(0x0284c7),
 		statRow("累计行进距离", func() string { return fmt.Sprintf("%d 米", getStats().DistanceMeters) }, aeNavy),
-		statRow("风之翼累计滑翔", func() string { return formatDurationZh(getStats().GlideSeconds) }, core.RGB(0x0284c7)),
+		statRow("滑翔翼累计滑翔", func() string { return formatDurationZh(getStats().GlideSeconds) }, core.RGB(0x0284c7)),
 		statRow("已踏足大陆生态区", func() string {
 			if ac := a.activeAchView(); ac != nil {
 				return fmt.Sprintf("%d / 4", bits.OnesCount8(ac.VisitedBiomeMask&0x0f))
@@ -929,9 +929,9 @@ func (a *clientApp) achievementModal() core.Node {
 			}
 			return "0 / 16"
 		}, core.RGB(0xb45309)),
-		statRow("散失风神瞳收集", func() string {
+		statRow("散失灵种收集", func() string {
 			if prof := a.profileSig.Get(); prof != nil {
-				return fmt.Sprintf("%d / %d", bits.OnesCount16(prof.OculiMask), len(world.Oculi))
+				return fmt.Sprintf("%d / %d", bits.OnesCount16(prof.SkyseedMask), len(world.Skyseeds))
 			}
 			return "0 / 12"
 		}, core.RGB(0x0d9488)),

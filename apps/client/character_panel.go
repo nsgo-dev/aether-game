@@ -134,7 +134,7 @@ func (a *clientApp) mythicRatingScore(prof *protocol.ProfileUpdate) int {
 	rating := int(prof.Clears)*220 + int(max(uint16(1), prof.Level)-1)*65
 	rating += bits.OnesCount16(prof.WaypointMask) * 35
 	rating += bits.OnesCount16(prof.OpenedChestMask) * 20
-	rating += bits.OnesCount16(prof.OculiMask) * 30
+	rating += bits.OnesCount16(prof.SkyseedMask) * 30
 	return rating
 }
 
@@ -160,7 +160,7 @@ func (a *clientApp) itemSlotLevel(prof *protocol.ProfileUpdate, slotIdx int) int
 	return baseLvl + int(prof.Enhance[slotIdx])*6
 }
 
-// characterModal renders a WoW Dragonflight/TWW-style 18-slot obsidian Paperdoll
+// characterModal renders an MMO-style 18-slot obsidian Paperdoll
 // Character Window: Left 8 Gear Cards | Tall Live 3D Studio Viewport | Right 8 Gear Cards
 // (or Attributes/Reputation/Currency via exterior vertical tabs), Bottom Row
 // (Main Hand | 8 Keystone Dungeon Medallions | Off Hand), and top-right Red/Gold Close button.
@@ -175,7 +175,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 
 	const colEnchant = 0x2e8b57
 
-	// realEquipCard binds every one of the 18 WoW paperdoll slots directly to prof.Equipped[slotIdx].
+	// realEquipCard binds every one of the 18 paperdoll slots directly to prof.Equipped[slotIdx].
 	// Clicking an equipped card unequips the item into the 48-slot Bag (CmdUnequipSlot); clicking
 	// the compact "+" corner pill enhances that slot (CmdEnhanceSlot).
 	realEquipCard := func(testID string, slotIdx int, slotLabel, emptyIconArt string, chevronLeft, chevronRight bool, cardH core.Points) core.Node {
@@ -404,7 +404,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	// Left Paperdoll Column: 8 real WoW slots (Head, Neck, Shoulder, Back, Chest, Shirt, Tabard, Wrist)
+	// Left Paperdoll Column: 8 real slots (Head, Neck, Shoulder, Back, Chest, Shirt, Tabard, Wrist)
 	leftGearColumn := func() core.Node {
 		return core.View{
 			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 3},
@@ -421,7 +421,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	// Right Paperdoll Column (Default Tab 0): 8 real WoW slots (Hands, Waist, Legs, Feet, Ring 1, Ring 2, Trinket 1, Trinket 2)
+	// Right Paperdoll Column (Default Tab 0): 8 real slots (Hands, Waist, Legs, Feet, Ring 1, Ring 2, Trinket 1, Trinket 2)
 	rightGearColumn := func() core.Node {
 		return core.View{
 			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 3},
@@ -1840,7 +1840,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		},
 	}
 
-	// Bottom-Center 8 WoW Mythic+ Keystone Medallions (painted emblem + glowing level number + code + score)
+	// Bottom-Center 8 Mythic Ascent Keystone Medallions (painted emblem + glowing level number + code + score)
 	dungeonMedallion := func(artName, code string, tierFn func() string, scoreFn func() string, tierCol core.Color) core.Node {
 		return core.View{
 			Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, Gap: 1},
@@ -2183,7 +2183,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												if p == nil {
 													return "0"
 												}
-												return fmt.Sprintf("%d", bits.OnesCount16(p.OculiMask))
+												return fmt.Sprintf("%d", bits.OnesCount16(p.SkyseedMask))
 											}, func() string { return "收集" }, core.RGB(0x67e8f9)),
 											dungeonMedallion("dungeon_6.jpg", "英雄", func() string {
 												p := a.profileSig.Get()

@@ -438,7 +438,7 @@ func (r *toonRenderer) drawCombatSummon3D(dev *gpu.Device, pe protocol.PetSnapsh
 	}
 
 	switch pe.ModelID {
-	case 1: // 星穹水元素: sculpted crystal elemental floating over hydro rune ring
+	case 1: // 星穹水元素: sculpted crystal elemental floating over tide rune ring
 		prop := r.getCombatSummonModel(dev, 1)
 		hover := 0.22 + float32(math.Sin(float64(phase*0.9)))*0.14
 		if prop.valid() {

@@ -12,9 +12,9 @@ import (
 var noBossMechanic data.BossMechanic
 
 var botNames = [3]string{
-	"Noelle (AI)",
-	"Barbara (AI)",
-	"Mona (AI)",
+	"Velo (AI)",
+	"Seraphy (AI)",
+	"Lumi (AI)",
 }
 
 func botPeerForClass(classIdx uint8) netplay.PeerID {
@@ -30,15 +30,15 @@ type raidBotPreset struct {
 }
 
 var raidBotRoster = []raidBotPreset{
-	{name: "诺艾尔", class: 0, gender: protocol.GenderFemale, hair: 0, outfit: 0},
+	{name: "薇洛", class: 0, gender: protocol.GenderFemale, hair: 0, outfit: 0},
 	{name: "铁砧", class: 0, gender: protocol.GenderMale, hair: 1, outfit: 1},
-	{name: "芭芭拉", class: 1, gender: protocol.GenderFemale, hair: 1, outfit: 2},
+	{name: "塞拉菲", class: 1, gender: protocol.GenderFemale, hair: 1, outfit: 2},
 	{name: "白芷", class: 1, gender: protocol.GenderFemale, hair: 3, outfit: 3},
-	{name: "莫娜", class: 2, gender: protocol.GenderFemale, hair: 2, outfit: 4},
+	{name: "星璃", class: 2, gender: protocol.GenderFemale, hair: 2, outfit: 4},
 	{name: "岚雀", class: 2, gender: protocol.GenderFemale, hair: 4, outfit: 5},
 	{name: "绯音", class: 2, gender: protocol.GenderFemale, hair: 5, outfit: 1},
 	{name: "星语", class: 2, gender: protocol.GenderFemale, hair: 6, outfit: 2},
-	{name: "刻晴", class: 2, gender: protocol.GenderFemale, hair: 7, outfit: 3},
+	{name: "霁月", class: 2, gender: protocol.GenderFemale, hair: 7, outfit: 3},
 	{name: "霜刃", class: 2, gender: protocol.GenderMale, hair: 0, outfit: 4},
 }
 

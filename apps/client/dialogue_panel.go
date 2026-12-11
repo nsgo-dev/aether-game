@@ -323,7 +323,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 		}
 	}
 
-	// Full-screen cinematic Genshin-style NPC dialogue with dynamic NPC service card.
+	// Full-screen cinematic anime-style NPC dialogue with dynamic NPC service card.
 	return core.View{
 		TestID: "dialogue-modal",
 		Style: core.Style{

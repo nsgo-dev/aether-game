@@ -430,7 +430,7 @@ func (a *clientApp) lfgModal() core.Node {
 						},
 					},
 					core.Text{
-						Content: "随机 3 大秘境 · 智能 5 人铁三角匹配",
+						Content: "随机 3 处秘境 · 智能 5 人铁三角匹配",
 						Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
 					},
 					core.Text{
@@ -931,7 +931,7 @@ func (a *clientApp) lfgModal() core.Node {
 	rightCol := core.View{
 		Style: core.Style{FlexGrow: 1, Gap: 9},
 		Children: []core.Node{
-			// 4-tier difficulty selector + Mythic+ Keystone & Affix bar
+			// 4-tier difficulty selector + Mythic Ascent Keystone & Affix bar
 			core.View{
 				Style:    core.Style{Direction: core.Row, Gap: 6},
 				Children: diffBtns,

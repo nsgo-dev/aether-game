@@ -28,9 +28,9 @@ func TestKilnBossModelSelection(t *testing.T) {
 	if dungeonKilnBoss(1) != kilnBossFrost || dungeonKilnBoss(2) != kilnBossAstral || dungeonKilnBoss(0) != -1 {
 		t.Fatalf("dungeon boss models = %d %d %d", dungeonKilnBoss(0), dungeonKilnBoss(1), dungeonKilnBoss(2))
 	}
-	frost := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementCryo, Name: "【世界首领】龙脊霜龙守卫"}
-	amber := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementPyro, Name: "【世界首领】琥珀古岩巨像"}
-	elite := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementCryo, Name: "神庙潮汐精英"}
+	frost := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementFrost, Name: "【世界首领】龙脊霜龙守卫"}
+	amber := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementEmber, Name: "【世界首领】琥珀古岩巨像"}
+	elite := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementFrost, Name: "神庙潮汐精英"}
 	if worldBossKilnModel(frost) != kilnBossFrost || worldBossKilnModel(amber) != kilnBossColossus || worldBossKilnModel(elite) != -1 {
 		t.Fatalf("world boss models: frost=%d amber=%d elite=%d", worldBossKilnModel(frost), worldBossKilnModel(amber), worldBossKilnModel(elite))
 	}
@@ -47,7 +47,7 @@ func TestKilnSlimeMeshFitsAndHasSeamFreeUVs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := prepareKilnSlimeMesh(src, genshinSlimeRadius)
+	m := prepareKilnSlimeMesh(src, toonSlimeRadius)
 	if len(m.UVs) != len(m.Positions) || len(m.Normals) != len(m.Positions) || len(m.Indices) != len(src.Indices) {
 		t.Fatalf("mesh streams out of step: pos=%d uv=%d norm=%d idx=%d (src idx %d)", len(m.Positions), len(m.UVs), len(m.Normals), len(m.Indices), len(src.Indices))
 	}
@@ -56,8 +56,8 @@ func TestKilnSlimeMeshFitsAndHasSeamFreeUVs(t *testing.T) {
 		minY = min(minY, p.Y)
 		maxR = max(maxR, float32(math.Hypot(float64(p.X), float64(p.Z))))
 	}
-	if math.Abs(float64(minY)) > 1e-4 || math.Abs(float64(maxR-genshinSlimeRadius)) > 1e-3 {
-		t.Fatalf("slime must rest on y=0 with radius %.2f, got minY=%.4f radius=%.4f", genshinSlimeRadius, minY, maxR)
+	if math.Abs(float64(minY)) > 1e-4 || math.Abs(float64(maxR-toonSlimeRadius)) > 1e-3 {
+		t.Fatalf("slime must rest on y=0 with radius %.2f, got minY=%.4f radius=%.4f", toonSlimeRadius, minY, maxR)
 	}
 	for i := 0; i+2 < len(m.Indices); i += 3 {
 		lo, hi := float32(math.MaxFloat32), float32(-math.MaxFloat32)
@@ -69,7 +69,7 @@ func TestKilnSlimeMeshFitsAndHasSeamFreeUVs(t *testing.T) {
 				t.Fatalf("V out of range: %v", uv)
 			}
 			p := m.Positions[idx]
-			if math.Hypot(float64(p.X), float64(p.Z)) < 0.02*genshinSlimeRadius {
+			if math.Hypot(float64(p.X), float64(p.Z)) < 0.02*toonSlimeRadius {
 				pole = true // U is undefined on the vertical axis
 			}
 			lo, hi = min(lo, uv.X), max(hi, uv.X)

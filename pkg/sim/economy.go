@@ -26,7 +26,7 @@ var CrossRealmTraders = [4]CrossRealmTraderDef{
 	{Name: "铁砧", Realm: "风鸣群岛", Specialty: "强化碎片与矿石", OfferItem: "aether-shard", AltItem: "gem-ruby"},
 	{Name: "白芷", Realm: "翡翠圣域", Specialty: "秘境合剂与药水", OfferItem: "elixir-fury", AltItem: "health-potion"},
 	{Name: "岚雀", Realm: "龙脊雪域", Specialty: "团本大餐与卷轴", OfferItem: "feast-starlight", AltItem: "scroll-haste"},
-	{Name: "莫娜", Realm: "星陨之巅", Specialty: "附魔宝石与护盾剂", OfferItem: "gem-topaz", AltItem: "elixir-aegis"},
+	{Name: "星璃", Realm: "星陨之巅", Specialty: "附魔宝石与护盾剂", OfferItem: "gem-topaz", AltItem: "elixir-aegis"},
 }
 
 type tradeSessionState struct {

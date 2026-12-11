@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://nsgo.games/schemas/inventory.v1.json
-version: 1
+version: 2
 items:
   - id: aether-shard
     name: Aether Shard
@@ -42,14 +42,14 @@ items:
     maxStack: 20
     tags: [consumable, potion, rare]
   - id: crystal-hearth
-    name: Sanctuary Hearthstone
+    name: Sanctuary Homestone
     description: Returns immediately to Dawnport Sanctuary Fountain and restores full health and mana.
     maxStack: 5
     tags: [consumable, scroll, epic]
 
   # Weapons
-  - id: skyward-blade
-    name: Skyward Blade
+  - id: zenith-blade
+    name: Zenith Blade
     description: Light wind-forged weapon suited for spire expeditions.
     equip: weapon
     tags: [rare, gear]
@@ -79,7 +79,7 @@ items:
   # Armor
   - id: knight-cuirass
     name: Knight Cuirass
-    description: Favonius-styled plate reinforcing front-line vitality.
+    description: Sanctuary-guard plate reinforcing front-line vitality.
     equip: armor
     tags: [rare, gear]
     stats:
@@ -138,7 +138,7 @@ items:
       move_speed: 0.3
   - id: frostweave-mantle
     name: Frostweave Mantle
-    description: Shimmering cryo-spun cloak shielding bearers against glacial blasts.
+    description: Shimmering frost-spun cloak shielding bearers against glacial blasts.
     equip: armor
     tags: [epic, gear, frost]
     stats:
@@ -187,10 +187,10 @@ items:
       mana: 45
       move_speed: 0.8
 
-  # Starter & Paperdoll Equipment across all 18 WoW slots
+  # Starter & Paperdoll Equipment across all 18 paperdoll slots
   - id: starter-blade
     name: Windrunner Shortsword
-    description: Light Mondstadt steel blade issued to new adventurers.
+    description: Light Windrise steel blade issued to new adventurers.
     equip: weapon
     tags: [uncommon, gear]
     stats:
@@ -206,7 +206,7 @@ items:
       power: 2
   - id: starter-charm
     name: Breeze Compass
-    description: Small anemo-attuned charm worn by wandering knights.
+    description: Small gale-attuned charm worn by wandering knights.
     equip: trinket
     tags: [uncommon, gear]
     stats:
@@ -239,7 +239,7 @@ items:
       health: 25
   - id: windwing-cloak
     name: Crimson Windwing Cloak
-    description: Royal velvet mantle stitched with gliding anemo sigils.
+    description: Royal velvet mantle stitched with gliding gale sigils.
     equip: cloak
     tags: [epic, gear]
     stats:
@@ -248,7 +248,7 @@ items:
       move_speed: 0.2
   - id: moonsilk-shirt
     name: Moonsilk Formal Shirt
-    description: Tailored ivory-and-gold adventurer shirt from the Mondstadt loom.
+    description: Tailored ivory-and-gold adventurer shirt from the Windrise loom.
     equip: shirt
     tags: [uncommon, gear]
     stats:
@@ -429,7 +429,7 @@ items:
       move_speed: 0.3
   - id: windstrider-boots
     name: Windstrider Plume Boots
-    description: Winged expedition boots blessed by Mondstadt tailwinds.
+    description: Winged expedition boots blessed by Windrise tailwinds.
     equip: feet
     tags: [epic, gear]
     stats:
@@ -500,7 +500,7 @@ items:
       health: 45
   - id: silverwing-crossbow
     name: Silverwing Heavy Crossbow
-    description: Precision wind-forged repeater crossbow crafted for skyward hunters.
+    description: Precision wind-forged repeater crossbow crafted for cliffside hunters.
     equip: weapon
     tags: [epic, gear]
     stats:
@@ -564,7 +564,7 @@ items:
       move_speed: 0.3
   - id: academy-sailor-dress
     name: Sanctuary Academy Dress
-    description: Crisp ribboned sailor collar tunic and pleated skirt from the Skyward Academy.
+    description: Crisp ribboned sailor collar tunic and pleated skirt from the Zenith Academy.
     equip: armor
     tags: [epic, gear]
     stats:
@@ -641,7 +641,7 @@ items:
     tags: [gem, material, rare]
   - id: gem-emerald
     name: Windwing Emerald
-    description: Verdant anemo emerald that fortifies vitality and movement speed.
+    description: Verdant gale emerald that fortifies vitality and movement speed.
     maxStack: 20
     tags: [gem, material, rare]
   - id: gem-topaz
@@ -733,3 +733,7 @@ items:
     description: Engineering propulsion burst granting +55% movement speed for 12s and restoring 50 stamina immediately.
     maxStack: 20
     tags: [consumable, gadget, epic]
+
+# Legacy save IDs: saves written before the original-naming pass hold these item IDs; Profile.Restore maps them onto the current items (internal/repocheck allows the legacy spellings only in this section).
+renamed:
+  skyward-blade: zenith-blade

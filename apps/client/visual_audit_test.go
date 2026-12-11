@@ -77,7 +77,7 @@ func TestCaptureVisualAudit(t *testing.T) {
 		}
 	}
 
-	capture("01_lobby_genshin", appOptions{
+	capture("01_lobby_cel", appOptions{
 		room:          "windrise-01",
 		name:          "旅行者",
 		classIdx:      0,
@@ -87,7 +87,7 @@ func TestCaptureVisualAudit(t *testing.T) {
 		ephemeralSave: true,
 	}, protocol.ZoneHub, true)
 
-	capture("05_lobby_male_genshin", appOptions{
+	capture("05_lobby_male_cel", appOptions{
 		room:          "windrise-01",
 		name:          "空",
 		classIdx:      0,
@@ -119,7 +119,7 @@ func TestCaptureVisualAudit(t *testing.T) {
 		ephemeralSave: true,
 	}, protocol.ZoneHub, true)
 
-	capture("02_overworld_genshin", appOptions{
+	capture("02_overworld_cel", appOptions{
 		room:          "audit-hub",
 		name:          "旅行者",
 		classIdx:      2,
@@ -128,7 +128,7 @@ func TestCaptureVisualAudit(t *testing.T) {
 		ephemeralSave: true,
 	}, protocol.ZoneHub, false)
 
-	capture("03_dungeon_boss_genshin", appOptions{
+	capture("03_dungeon_boss_cel", appOptions{
 		room:          "audit-spire",
 		name:          "星界法师",
 		classIdx:      2,
@@ -1174,7 +1174,7 @@ func TestCaptureWeaponStancesAudit(t *testing.T) {
 		t.Fatalf("NewProfile: %v", err)
 	}
 	testItems := []string{
-		"skyward-blade",
+		"zenith-blade",
 		"astral-greatsword",
 		"celestial-staff",
 		"starlight-wand",
@@ -1264,7 +1264,7 @@ func TestCaptureWeaponStancesAudit(t *testing.T) {
 	savePNG("02_stance_unarmed")
 
 	// 3. One-Hand Sword + Tower Shield (knight guard)
-	equipByID("skyward-blade")
+	equipByID("zenith-blade")
 	waitFrames(4)
 	equipByID("royal-tower-shield")
 	waitFrames(12)
@@ -1894,7 +1894,7 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
 		Kind: protocol.EventStackResolve, ToX: hx + 1.8, ToZ: hz - 1.0, Label: "Tidal Stack",
 	})
-	state.renderer.particles.SpawnMonsterDeathBurst(math3d.Vec3{X: hx - 2.0, Y: 1.0, Z: hz - 1.5}, protocol.ElementPyro)
+	state.renderer.particles.SpawnMonsterDeathBurst(math3d.Vec3{X: hx - 2.0, Y: 1.0, Z: hz - 1.5}, protocol.ElementEmber)
 	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
 		Kind: protocol.EventHeal, ToX: hx, ToZ: hz, Label: "Sanctuary",
 	})
@@ -2712,7 +2712,7 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 		return state.hasSnap && state.hasLastProfile && state.session != nil && p != nil && p.InstanceProgress != nil
 	}, "initial hub + InstanceProgress sync")
 
-	// 1. Instance Hub Tab 0 (五人地下城): Wing 1 selected at Mythic+ (+9 with all 3 affixes!).
+	// 1. Instance Hub Tab 0 (五人地下城): Wing 1 selected at Mythic Ascent (+9 with all 3 affixes!).
 	postUI(func() {
 		state.lfgTab.Set(0)
 		state.lfgSelected.Set(1)
@@ -3115,7 +3115,7 @@ func TestCaptureProfessionsAudit(t *testing.T) {
 	stepFrames(8)
 	savePNG("02_professions_blacksmithing")
 
-	// 3. Tab 3 (工程): Engineering Passive + 4 Scroll/Hearthstone/Trinket Recipes!
+	// 3. Tab 3 (工程): Engineering Passive + 4 Scroll/Homestone/Trinket Recipes!
 	postUI(func() { state.profTab.Set(int(data.ProfEngineering)) })
 	stepFrames(8)
 	savePNG("03_professions_engineering")

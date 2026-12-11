@@ -18,19 +18,19 @@ const (
 	rewardMinPresentPct = 50
 	// rewardMinAlivePct is the share of a boss fight a player must have spent alive to earn its rewards.
 	rewardMinAlivePct = 35
-	// keystoneTimerMult scales an encounter's effective (difficulty-scaled) enrage limit into its Mythic+ keystone run timer.
+	// keystoneTimerMult scales an encounter's effective (difficulty-scaled) enrage limit into its Mythic Ascent keystone run timer.
 	keystoneTimerMult = 1.15
 	// runBlockedNoticeSec throttles repeated "cannot enter" notices (e.g. while standing in a portal).
 	runBlockedNoticeSec = 2.0
 )
 
-// rewardRuntimeState holds the World's wall clock, cycle check schedule, and the active Mythic+ keystone run.
+// rewardRuntimeState holds the World's wall clock, cycle check schedule, and the active Mythic Ascent keystone run.
 type rewardRuntimeState struct {
 	clock func() time.Time
 	run   keystoneRunState
 }
 
-// keystoneRunState is one timed Mythic+ run started from the room leader's owned keystone.
+// keystoneRunState is one timed Mythic Ascent run started from the room leader's owned keystone.
 type keystoneRunState struct {
 	active    bool // a keystone run was started in this instance
 	done      bool // the run finished (boss killed) or was abandoned; no further keystone rewards
@@ -105,7 +105,7 @@ func (w *World) trackEncounterParticipation() {
 	if r.active && !r.done && !r.timeUp && w.keystoneElapsedSec() > r.limitSec {
 		r.timeUp = true
 		for _, p := range w.humanPlayers {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("史诗钥石 +%d 计时结束：完成后钥石将降级", r.level))
+			w.markProfileDirty(p.peerID, fmt.Sprintf("秘境钥石 +%d 计时结束：完成后钥石将降级", r.level))
 		}
 	}
 }
@@ -137,7 +137,7 @@ func (w *World) runLeader() *playerState {
 	return nil
 }
 
-// runEntryBlock returns why leader may not open encounter wing on diff, or "" when allowed. Mythic+ 5-player runs need the leader's own keystone for that wing; raid bosses and Mythic 5-player wings already looted in the leader's weekly lockout stay closed until the weekly reset (or a paid raid reset).
+// runEntryBlock returns why leader may not open encounter wing on diff, or "" when allowed. Mythic Ascent 5-player runs need the leader's own keystone for that wing; raid bosses and Mythic 5-player wings already looted in the leader's weekly lockout stay closed until the weekly reset (or a paid raid reset).
 func (w *World) runEntryBlock(leader *playerState, wing, diff uint8) string {
 	if leader == nil || leader.profile == nil {
 		return ""
@@ -199,7 +199,7 @@ func (w *World) notifyRunBlocked(leader *playerState, notice string) {
 	w.markProfileDirty(leader.peerID, notice)
 }
 
-// keystoneTimerSec is the Mythic+ run timer for encounter wing: a margin over the boss's effective, difficulty-scaled enrage, so the timer can actually expire before the enrage wipes the party.
+// keystoneTimerSec is the Mythic Ascent run timer for encounter wing: a margin over the boss's effective, difficulty-scaled enrage, so the timer can actually expire before the enrage wipes the party.
 func (w *World) keystoneTimerSec(wing uint8) float64 {
 	return math.Round(w.enrageLimitSecFor(wing) * keystoneTimerMult)
 }
@@ -216,7 +216,7 @@ func (w *World) keystoneElapsedSec() float64 {
 	return float64(end-r.startTick) / float64(max(1, w.tickRate))
 }
 
-// configureRun sets the keystone level and affixes for a run of wing on w.difficulty led by leader, abandoning any unfinished keystone run first. A 5-player Mythic+ run consumes the leader's owned keystone (validated by runEntryBlock) and starts its timer; a Mythic+ raid has no keystone and uses the base tier.
+// configureRun sets the keystone level and affixes for a run of wing on w.difficulty led by leader, abandoning any unfinished keystone run first. A 5-player Mythic Ascent run consumes the leader's owned keystone (validated by runEntryBlock) and starts its timer; a Mythic Ascent raid has no keystone and uses the base tier.
 func (w *World) configureRun(leader *playerState, wing uint8) {
 	w.abandonKeystoneRun()
 	w.rewards.run = keystoneRunState{}
@@ -255,7 +255,7 @@ func (w *World) abandonKeystoneRun() {
 	}
 	newLevel := owner.profile.DepleteKeystone(r.level)
 	w.persistProfile(owner)
-	w.markProfileDirty(owner.peerID, fmt.Sprintf("放弃史诗钥石 +%d：钥石降级为 +%d", r.level, newLevel))
+	w.markProfileDirty(owner.peerID, fmt.Sprintf("放弃秘境钥石 +%d：钥石降级为 +%d", r.level, newLevel))
 }
 
 // onRunMemberLeave settles state tied to a departing player: the keystone owner leaving abandons the run.

@@ -174,7 +174,7 @@ func defaultSeedAuctions() []AuctionRecord {
 		{ID: 5, ItemID: "aether-shard", Count: 5, Seller: "白芷", Realm: "翡翠圣域", Bid: 55, Buyout: 75, HoursLeft: 6},
 		{ID: 6, ItemID: "health-potion", Count: 5, Seller: "月见草", Realm: "翡翠圣域", Bid: 28, Buyout: 40, HoursLeft: 24},
 		{ID: 7, ItemID: "mana-potion", Count: 5, Seller: "清露", Realm: "龙脊雪域", Bid: 28, Buyout: 40, HoursLeft: 24},
-		{ID: 8, ItemID: "astral-greatsword", Count: 1, Seller: "刻晴", Realm: "星陨之巅", Bid: 330, Buyout: 420, HoursLeft: 8},
+		{ID: 8, ItemID: "astral-greatsword", Count: 1, Seller: "霁月", Realm: "星陨之巅", Bid: 330, Buyout: 420, HoursLeft: 8},
 	}
 }
 
@@ -366,7 +366,7 @@ var (
 		id   string
 		name string
 	}{
-		{id: "skyward-blade", name: "天空之刃"},
+		{id: "zenith-blade", name: "天穹之刃"},
 		{id: "gem-ruby", name: "炽炎红宝石"},
 		{id: "gem-topaz", name: "星耀黄宝石"},
 	}

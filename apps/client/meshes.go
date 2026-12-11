@@ -160,7 +160,7 @@ func sculptedTreeTrunkMesh() render3d.Mesh {
 	return b.m
 }
 
-// fountainMesh builds an octagonal tiered Mondstadt Sanctuary Fountain.
+// fountainMesh builds an octagonal tiered Windrise Sanctuary Fountain.
 func fountainMesh() render3d.Mesh {
 	var b meshBuilder
 	b.addFrustum(0.0, 0.42, 2.65, 2.55, 8, 0.3)
@@ -234,7 +234,7 @@ func slashCrescentMesh() render3d.Mesh {
 }
 
 // verticalDiscMesh builds a double-sided upright circular disc in the XY plane
-// for ethereal translucent Genshin Domain portal curtains and glowing halo flares.
+// for ethereal translucent dungeon portal curtains and glowing halo flares.
 func verticalDiscMesh(segments int) render3d.Mesh {
 	n := math3d.Vec3{Z: 1}
 	m := render3d.Mesh{
@@ -268,7 +268,7 @@ func mountainPeakMesh() render3d.Mesh {
 	return b.m
 }
 
-// lanternPostMesh builds a charming Mondstadt Sanctuary Plaza lamp post.
+// lanternPostMesh builds a charming Windrise Sanctuary Plaza lamp post.
 func lanternPostMesh() render3d.Mesh {
 	var b meshBuilder
 	b.addFrustum(0.0, 0.35, 0.24, 0.18, 8, 0.4)

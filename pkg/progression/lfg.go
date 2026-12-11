@@ -9,14 +9,14 @@ import (
 // Extended Sanctuary adventurer roster used by Dungeon Finder to always form a
 // full 5-player trinity squad (1 Tank, 1 Healer, 3 DPS) without duplicate names.
 var lfgAdventurerPool = []PartyRecruitDef{
-	{Name: "诺艾尔", Class: 0, Level: 12, Specialty: "铁壁嘲讽 · 精准打断"},
+	{Name: "薇洛", Class: 0, Level: 12, Specialty: "铁壁嘲讽 · 精准打断"},
 	{Name: "铁砧", Class: 0, Level: 11, Specialty: "重盾格挡 · 高额护盾"},
 	{Name: "霜刃", Class: 0, Level: 10, Specialty: "寒冰守卫 · 稳固仇恨"},
-	{Name: "芭芭拉", Class: 1, Level: 12, Specialty: "群体圣疗 · 秒解诅咒"},
+	{Name: "塞拉菲", Class: 1, Level: 12, Specialty: "群体圣疗 · 秒解诅咒"},
 	{Name: "白芷", Class: 1, Level: 10, Specialty: "持续回春 · 稳血护航"},
 	{Name: "月见草", Class: 1, Level: 13, Specialty: "圣光护盾 · 救急抬血"},
 	{Name: "清露", Class: 1, Level: 9, Specialty: "水镜净疗 · 群体回蓝"},
-	{Name: "莫娜", Class: 2, Level: 12, Specialty: "星陨爆发 · 快速转火"},
+	{Name: "星璃", Class: 2, Level: 12, Specialty: "星陨爆发 · 快速转火"},
 	{Name: "岚雀", Class: 2, Level: 12, Specialty: "高暴击输出 · 机动走位"},
 	{Name: "绯音", Class: 2, Level: 11, Specialty: "烈焰连携 · 爆发清场"},
 	{Name: "琥珀糖", Class: 2, Level: 10, Specialty: "奥术箭雨 · 远程压制"},
@@ -63,7 +63,7 @@ func AssignQueueRole(classIdx, roleMask, callToArms uint8) uint8 {
 }
 
 // RandomDungeonBonus computes the authoritative extra rewards for clearing a
-// Random Dungeon at diff (0=Normal, 1=Heroic, 2=Mythic, 3=Mythic+), accounting for the
+// Random Dungeon at diff (0=Normal, 1=Heroic, 2=Mythic, 3=Mythic Ascent), accounting for the
 // daily first-clear bonus (1.5x Gold/XP + 2 extra shards) and Call-to-Arms bonus.
 func RandomDungeonBonus(diff uint8, dailyFirst bool, callToArms bool) (gold, xp, shards int) {
 	switch diff % 4 {

@@ -235,7 +235,7 @@ func TestKeystoneTimedClearUpgradesAndRetryPaysNothing(t *testing.T) {
 	}
 }
 
-// The keystone timer is a margin over the boss's effective (Mythic+-scaled) enrage, not over the unscaled base enrage, so running over the timer is reachable before the enrage settles the fight.
+// The keystone timer is a margin over the boss's effective (Mythic Ascent-scaled) enrage, not over the unscaled base enrage, so running over the timer is reachable before the enrage settles the fight.
 func TestKeystoneTimerTracksTheScaledEnrage(t *testing.T) {
 	const leader netplay.PeerID = 1
 	w := newLeaderTestWorld(t, leader)

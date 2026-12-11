@@ -1659,7 +1659,7 @@ func buildSwimMocapFrame(base VRMMocapFrame, moveBlend, elapsed float32) VRMMoca
 }
 
 // buildFlyMocapFrame poses the VRM hero for free 3D wing flight: graceful hovering
-// when stationary and streamlined skyward soaring with banking when moving.
+// when stationary and streamlined upward soaring with banking when moving.
 func buildFlyMocapFrame(base VRMMocapFrame, moveBlend, yawVel, elapsed float32) VRMMocapFrame {
 	out := base
 	hover := float32(math.Sin(float64(elapsed*2.5))) * 0.055

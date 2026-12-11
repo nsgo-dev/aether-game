@@ -104,7 +104,7 @@ encounters:
         - id: solar-nova
           castName: Glacial Ring
         - id: void-bolt
-          castName: Cryo Resonance
+          castName: Frost Resonance
           damage: 28
           partyWide: true
         - id: convergence
@@ -269,7 +269,7 @@ encounters:
         - id: solar-nova
           castName: Glacial Ring
         - id: void-bolt
-          castName: Cryo Resonance
+          castName: Frost Resonance
           damage: 28
           partyWide: true
         - id: convergence

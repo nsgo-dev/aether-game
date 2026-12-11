@@ -38,7 +38,7 @@ var AchievementCatalog = [protocol.MaxAchievements]AchievementDef{
 	{Idx: 0, ID: "lv2", Category: AchCatGrowth, Title: "初出茅庐", Desc: "角色等级达到 2 级", Target: 2, Points: 10, RewardGold: 60, RewardShards: 2},
 	{Idx: 1, ID: "kills", Category: AchCatCombat, Title: "荒野猎手", Desc: "累计击败 5 名敌人", Target: 5, Points: 15, RewardGold: 100, RewardShards: 3, UnlockTitleID: 2},
 	{Idx: 2, ID: "boss", Category: AchCatCombat, Title: "深渊终结者", Desc: "击败任意一位副本首领", Target: 1, Points: 25, RewardGold: 180, RewardShards: 5, UnlockTitleID: 3},
-	{Idx: 3, ID: "glide", Category: AchCatExplore, Title: "风之旅者", Desc: "使用风之翼累计滑翔 15 秒", Target: 15, Points: 10, RewardGold: 80, RewardShards: 2},
+	{Idx: 3, ID: "glide", Category: AchCatExplore, Title: "风之旅者", Desc: "使用滑翔翼累计滑翔 15 秒", Target: 15, Points: 10, RewardGold: 80, RewardShards: 2},
 	{Idx: 4, ID: "wp", Category: AchCatExplore, Title: "群岛巡礼", Desc: "激活 3 座传送锚点", Target: 3, Points: 15, RewardGold: 120, RewardShards: 3},
 	{Idx: 5, ID: "pulls", Category: AchCatCollection, Title: "祈愿者", Desc: "完成 10 次星辉祈愿", Target: 10, Points: 10, RewardGold: 100, RewardShards: 3, UnlockTitleID: 7},
 	{Idx: 6, ID: "gear", Category: AchCatGrowth, Title: "整装待发", Desc: "同时穿戴 3 件及以上装备", Target: 3, Points: 10, RewardGold: 80, RewardShards: 2, UnlockTitleID: 1},
@@ -51,7 +51,7 @@ var AchievementCatalog = [protocol.MaxAchievements]AchievementDef{
 	{Idx: 12, ID: "react10", Category: AchCatCombat, Title: "元素大师", Desc: "累计触发 10 次元素反应", Target: 10, Points: 20, RewardGold: 150, RewardShards: 4, UnlockTitleID: 4},
 	{Idx: 13, ID: "worldboss", Category: AchCatCombat, Title: "世界猎龙者", Desc: "击败 1 名大世界精英或世界首领", Target: 1, Points: 30, RewardGold: 240, RewardShards: 6},
 	{Idx: 14, ID: "chest4", Category: AchCatExplore, Title: "秘境寻宝家", Desc: "开启 4 个大世界宝箱", Target: 4, Points: 15, RewardGold: 140, RewardShards: 4, UnlockTitleID: 8},
-	{Idx: 15, ID: "oculi4", Category: AchCatExplore, Title: "风神眷顾", Desc: "收集 4 枚散失的风神瞳", Target: 4, Points: 20, RewardGold: 180, RewardShards: 5},
+	{Idx: 15, ID: "skyseeds4", Category: AchCatExplore, Title: "灵种眷顾", Desc: "收集 4 枚散失的灵种", Target: 4, Points: 20, RewardGold: 180, RewardShards: 5},
 	{Idx: 16, ID: "biomes4", Category: AchCatExplore, Title: "大陆踏勘者", Desc: "踏足全部 4 座大陆生态区", Target: 4, Points: 25, RewardGold: 220, RewardShards: 6, UnlockTitleID: 5},
 	{Idx: 17, ID: "gather5", Category: AchCatProfession, Title: "巧手采撷", Desc: "累计采集 5 次野外资源点", Target: 5, Points: 15, RewardGold: 100, RewardShards: 2},
 	{Idx: 18, ID: "craft5", Category: AchCatProfession, Title: "星辉工匠", Desc: "累计制造 5 件专业成品", Target: 5, Points: 20, RewardGold: 150, RewardShards: 4, UnlockTitleID: 6},
@@ -156,8 +156,8 @@ type BiomeExplorationBreakdown struct {
 	WaypointsTot  int
 	ChestsDone    int
 	ChestsTot     int
-	OculiDone     int
-	OculiTot      int
+	SkyseedsDone  int
+	SkyseedsTot   int
 	GatherDone    int
 	GatherTot     int
 	Percent       uint8
@@ -190,11 +190,11 @@ func (p *Profile) BiomeExploration(biomeIdx int) BiomeExplorationBreakdown {
 			}
 		}
 	}
-	for _, oc := range world.Oculi {
+	for _, oc := range world.Skyseeds {
 		if world.BiomeAt(oc.X, oc.Z).ID == bid {
-			out.OculiTot++
-			if p.CollectedOculi[oc.ID] {
-				out.OculiDone++
+			out.SkyseedsTot++
+			if p.CollectedSkyseeds[oc.ID] {
+				out.SkyseedsDone++
 			}
 		}
 	}
@@ -221,9 +221,9 @@ func (p *Profile) BiomeExploration(biomeIdx int) BiomeExplorationBreakdown {
 		den += 30.0
 		num += 30.0 * float64(out.ChestsDone) / float64(out.ChestsTot)
 	}
-	if out.OculiTot > 0 {
+	if out.SkyseedsTot > 0 {
 		den += 15.0
-		num += 15.0 * float64(out.OculiDone) / float64(out.OculiTot)
+		num += 15.0 * float64(out.SkyseedsDone) / float64(out.SkyseedsTot)
 	}
 	if out.GatherTot > 0 {
 		den += 10.0
@@ -244,7 +244,7 @@ func (p *Profile) BiomeExploration(biomeIdx int) BiomeExplorationBreakdown {
 
 // BiomeExplorationSummary computes live exploration breakdown directly from replicated profile masks.
 // Useful for client UI rendering without duplicating exploration formulas.
-func BiomeExplorationSummary(biomeIdx int, visitedMask uint8, wpMask, chestMask, oculiMask, gatherMask uint16) BiomeExplorationBreakdown {
+func BiomeExplorationSummary(biomeIdx int, visitedMask uint8, wpMask, chestMask, skyseedMask, gatherMask uint16) BiomeExplorationBreakdown {
 	if biomeIdx < 0 || biomeIdx >= len(world.Biomes) {
 		return BiomeExplorationBreakdown{}
 	}
@@ -269,11 +269,11 @@ func BiomeExplorationSummary(biomeIdx int, visitedMask uint8, wpMask, chestMask,
 			}
 		}
 	}
-	for i, oc := range world.Oculi {
+	for i, oc := range world.Skyseeds {
 		if world.BiomeAt(oc.X, oc.Z).ID == bid {
-			out.OculiTot++
-			if oculiMask&(1<<uint(i)) != 0 {
-				out.OculiDone++
+			out.SkyseedsTot++
+			if skyseedMask&(1<<uint(i)) != 0 {
+				out.SkyseedsDone++
 			}
 		}
 	}
@@ -298,9 +298,9 @@ func BiomeExplorationSummary(biomeIdx int, visitedMask uint8, wpMask, chestMask,
 		den += 30.0
 		num += 30.0 * float64(out.ChestsDone) / float64(out.ChestsTot)
 	}
-	if out.OculiTot > 0 {
+	if out.SkyseedsTot > 0 {
 		den += 15.0
-		num += 15.0 * float64(out.OculiDone) / float64(out.OculiTot)
+		num += 15.0 * float64(out.SkyseedsDone) / float64(out.SkyseedsTot)
 	}
 	if out.GatherTot > 0 {
 		den += 10.0
@@ -429,11 +429,11 @@ func (p *Profile) achievementProgressValueReady(idx uint8, precomputedPoints int
 			return 0
 		}
 		return uint32(bits.OnesCount16(p.OpenedChestMask()))
-	case 15: // 4 oculi
-		if len(p.CollectedOculi) == 0 {
+	case 15: // 4 skyseeds
+		if len(p.CollectedSkyseeds) == 0 {
 			return 0
 		}
-		return uint32(bits.OnesCount16(p.OculiMask()))
+		return uint32(bits.OnesCount16(p.SkyseedMask()))
 	case 16: // 4 biomes visited
 		return uint32(bits.OnesCount8(p.Achievements.VisitedBiomeMask & 0x0f))
 	case 17: // 5 gathers
@@ -489,10 +489,10 @@ func (p *Profile) EvaluateAchievements() []AchievementDef {
 				}
 				continue
 			}
-			// Fast skip: waypoint/chest/oculi maps cannot satisfy Target if fewer entries exist.
+			// Fast skip: waypoint/chest/skyseed maps cannot satisfy Target if fewer entries exist.
 			if (def.Idx == 4 && len(p.UnlockedWaypoints) < int(def.Target)) ||
 				(def.Idx == 14 && len(p.OpenedChests) < int(def.Target)) ||
-				(def.Idx == 15 && len(p.CollectedOculi) < int(def.Target)) {
+				(def.Idx == 15 && len(p.CollectedSkyseeds) < int(def.Target)) {
 				continue
 			}
 			pts := -1

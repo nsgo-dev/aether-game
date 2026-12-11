@@ -82,17 +82,17 @@ func TestElementalReactionsMythicScalingAndOverworldMobs(t *testing.T) {
 		t.Fatalf("Mythic boss MaxHP = %d (diff=%d), want 3960 (diff=2)", snap.Boss.MaxHP, snap.Difficulty)
 	}
 
-	// Trigger Pyro (Solar Burn, slot 2) then Electro (Arcane Bolt, slot 1) -> Overload reaction!
+	// Trigger Ember (Solar Burn, slot 2) then Storm (Arcane Bolt, slot 1) -> Flashfire reaction!
 	w.ApplyInput(peer, protocol.Input{CastSlot: 2})
 	w.Step()
 	w.ApplyInput(peer, protocol.Input{})
 	for range 45 {
 		w.Step()
 	}
-	if w.Snapshot().Boss.Element != protocol.ElementPyro {
-		t.Fatalf("expected Pyro aura on boss after Solar Burn, got %d", w.Snapshot().Boss.Element)
+	if w.Snapshot().Boss.Element != protocol.ElementEmber {
+		t.Fatalf("expected Ember aura on boss after Solar Burn, got %d", w.Snapshot().Boss.Element)
 	}
-	// Cast Electro (Arcane Bolt, slot 1) to detonate Overload!
+	// Cast Storm (Arcane Bolt, slot 1) to detonate Flashfire!
 	w.ApplyInput(peer, protocol.Input{CastSlot: 1})
 	w.Step()
 	w.ApplyInput(peer, protocol.Input{})
@@ -100,13 +100,13 @@ func TestElementalReactionsMythicScalingAndOverworldMobs(t *testing.T) {
 	for range 45 {
 		w.Step()
 		for _, ev := range w.Snapshot().Events {
-			if ev.Kind == protocol.EventReaction && ev.Label == "Overload" {
+			if ev.Kind == protocol.EventReaction && ev.Label == sim.ReactionFlashfire {
 				sawReaction = true
 			}
 		}
 	}
 	if !sawReaction {
-		t.Fatal("expected Pyro + Electro to trigger Overload elemental reaction")
+		t.Fatal("expected Ember + Storm to trigger the Flashfire elemental reaction")
 	}
 
 	// Return to Overworld (ZoneHub): every regular camp spawns a pack of 2-4 monsters (2 + camp index mod 3) and every world elite or boss spawns alone.
@@ -187,7 +187,7 @@ func TestOverworldWindCurrentUpdraft(t *testing.T) {
 	}
 	after := w.Snapshot().Players[0]
 	if after.Y <= beforeY+4.0 || after.Flags&protocol.PlayerFlagGliding == 0 {
-		t.Fatalf("expected Anemo wind current to lift player into gliding: beforeY=%.2f y=%.2f flags=%b", beforeY, after.Y, after.Flags)
+		t.Fatalf("expected Gale updraft to lift player into gliding: beforeY=%.2f y=%.2f flags=%b", beforeY, after.Y, after.Flags)
 	}
 }
 
@@ -197,7 +197,7 @@ func TestSkillComboAoEBurstAndUpgrade(t *testing.T) {
 		t.Fatalf("NewWorld: %v", err)
 	}
 	peer := netplay.PeerID(30)
-	if err := w.AddPlayer(peer, "Keqing", 2); err != nil {
+	if err := w.AddPlayer(peer, "Jiyue", 2); err != nil {
 		t.Fatalf("AddPlayer: %v", err)
 	}
 
@@ -268,18 +268,18 @@ func TestSkillComboAoEBurstAndUpgrade(t *testing.T) {
 	}
 }
 
-func TestOverworldAnemoculusBoostsMaxStamina(t *testing.T) {
+func TestOverworldSkyseedBoostsMaxStamina(t *testing.T) {
 	w, err := sim.NewWorld(205, 30)
 	if err != nil {
 		t.Fatalf("NewWorld: %v", err)
 	}
 	w.SetStartInHub(true)
 	peer := netplay.PeerID(31)
-	if err := w.AddPlayer(peer, "Venti", 2); err != nil {
+	if err := w.AddPlayer(peer, "Corvin", 2); err != nil {
 		t.Fatalf("AddPlayer: %v", err)
 	}
-	// Walk directly to oculus-plaza-east (32, -18) and jump to collect it.
-	oc := world.Oculi[1]
+	// Walk directly to skyseed-plaza-east (32, -18) and jump to collect it.
+	oc := world.Skyseeds[1]
 	for range 260 {
 		p := w.Snapshot().Players[0]
 		dx := oc.X - p.X
@@ -307,7 +307,7 @@ func TestOverworldAnemoculusBoostsMaxStamina(t *testing.T) {
 	}
 	after := w.Snapshot().Players[0]
 	if after.MaxStamina < 109.5 {
-		t.Fatalf("expected collecting Anemoculus to raise MaxStamina from 100 -> 110, got %.1f", after.MaxStamina)
+		t.Fatalf("expected collecting a Skyseed to raise MaxStamina from 100 -> 110, got %.1f", after.MaxStamina)
 	}
 }
 

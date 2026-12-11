@@ -232,7 +232,7 @@ type toonRenderer struct {
 	// Kiln-sculpted boss models (assets_src/boss_*.sculpt.yaml); nil when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the procedural colossus (world boss).
 	kilnBosses [kilnBossCount]kilnBossGPU
 
-	// CC0 textured world architecture, nature & Genshin-style anime slimes.
+	// CC0 textured world architecture, nature & cel-shaded anime slimes.
 	propCastle       *worldPropGPU
 	propCottage      *worldPropGPU
 	propTavern       *worldPropGPU
@@ -247,17 +247,17 @@ type toonRenderer struct {
 	propBush         *worldPropGPU
 	mountModels      [6]*mountSkinnedGPU
 	petModels        *petModelsGPU
-	genshinSlimeMesh *render3d.GPUMesh
-	matSlimeHydro    *toonchar.EnvMaterial
-	matSlimeAnemo    *toonchar.EnvMaterial
-	matSlimeElectro  *toonchar.EnvMaterial
-	matSlimePyro     *toonchar.EnvMaterial
-	matSlimeCryo     *toonchar.EnvMaterial
+	toonSlimeMesh *render3d.GPUMesh
+	matSlimeTide     *toonchar.EnvMaterial
+	matSlimeGale     *toonchar.EnvMaterial
+	matSlimeStorm    *toonchar.EnvMaterial
+	matSlimeEmber    *toonchar.EnvMaterial
+	matSlimeFrost    *toonchar.EnvMaterial
 
 	lastViewProj math3d.Mat4
 	hasViewProj  bool
 
-	// Stylized Genshin environment & VFX materials (opaque, translucent alpha, additive glow).
+	// Stylized environment & VFX materials (opaque, translucent alpha, additive glow).
 	matMeadow      *toonchar.EnvMaterial
 	matBiomeGround *toonchar.EnvMaterial
 	matSandstone   *toonchar.EnvMaterial
@@ -307,7 +307,7 @@ type toonRenderer struct {
 	dungeonSkyColors       [3]core.Color
 	waypointY              []float32
 	chestY                 []float32
-	oculiY                 []float32
+	skyseedY                 []float32
 	gatherNodeY            []float32
 	windCurrentY           []float32
 	townNPCY               []float32
@@ -345,7 +345,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	depthFmt := gpu.FormatDepth32Float
 	// Soft contact shadows + 3x3 PCF directional shadows already ground cel-shaded
 	// objects; disabling full-screen depth SSAO and using 1-pass half-res Bloom
-	// cuts post-processing passes by >50% while preserving Genshin glow.
+	// cuts post-processing passes by >50% while preserving the stylized glow.
 	bloomCfg := render3d.BloomConfig{
 		Threshold:  0.84,
 		SoftKnee:   0.38,
@@ -644,7 +644,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return err
 	}
 
-	// Luminous cool-periwinkle shadow + warm peach terminator ramp (signature Genshin look).
+	// Luminous cool-periwinkle shadow + warm peach terminator ramp (signature Aether look).
 	animeRampTex, err := render3d.UploadTexture(cx, dev,
 		toonchar.AnimeRampImage([3]float32{0.58, 0.60, 0.78}, [3]float32{0.96, 0.84, 0.80}),
 		render3d.TextureUpload{Label: "aether.anime.ramp", SRGB: true, Retained: true},
@@ -920,7 +920,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		frostCrystals: r.hubFrostCrystalAnchors,
 		windCurrentY:  r.windCurrentY,
 		waypointY:     r.waypointY,
-		oculiY:        r.oculiY,
+		skyseedY:        r.skyseedY,
 		chestY:        r.chestY,
 		gatherNodeY:   r.gatherNodeY,
 	})
@@ -1124,9 +1124,9 @@ func (r *toonRenderer) buildStaticProps() error {
 	for i, ch := range world.Chests {
 		r.chestY[i] = world.GroundHeight(r.terrain, ch.X, ch.Z)
 	}
-	r.oculiY = make([]float32, len(world.Oculi))
-	for i, oc := range world.Oculi {
-		r.oculiY[i] = world.GroundHeight(r.terrain, oc.X, oc.Z)
+	r.skyseedY = make([]float32, len(world.Skyseeds))
+	for i, oc := range world.Skyseeds {
+		r.skyseedY[i] = world.GroundHeight(r.terrain, oc.X, oc.Z)
 	}
 	r.gatherNodeY = make([]float32, len(world.GatherNodes))
 	for i, gn := range world.GatherNodes {
@@ -1206,13 +1206,13 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 
 func (r *toonRenderer) elementMaterial(elem uint8) *toonchar.EnvMaterial {
 	switch elem {
-	case protocol.ElementPyro:
+	case protocol.ElementEmber:
 		return r.matBossCast
-	case protocol.ElementCryo:
+	case protocol.ElementFrost:
 		return r.matCrystal
-	case protocol.ElementElectro:
+	case protocol.ElementStorm:
 		return r.matCurse
-	case protocol.ElementAnemo:
+	case protocol.ElementGale:
 		return r.matHealFX
 	default:
 		return r.matShield
@@ -1280,7 +1280,7 @@ func (r *toonRenderer) addSoftShadow(x, y, z, radius float32) {
 	})
 }
 
-func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, oculiMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
+func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, skyseedMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
 	if !r.ready() || r.skipDraw {
 		return nil
 	}
@@ -1502,7 +1502,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 
-		// Floating luminous Anemo dandelion wind motes + overworld landmarks (skipped in clean vista/showcase modes).
+		// Floating luminous Gale dandelion wind motes + overworld landmarks (skipped in clean vista/showcase modes).
 		if !isCleanVista {
 			if focus.X*focus.X+focus.Z*focus.Z < 55.0*55.0 {
 				for i := range 12 {
@@ -1535,7 +1535,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				})
 			}
 
-			// Authoritative Anemo Wind Current Updrafts (culled beyond 75m or outside frustum).
+			// Authoritative Gale Updrafts (culled beyond 75m or outside frustum).
 			for wi, wc := range world.WindCurrents {
 				dx, dz := wc.X-focus.X, wc.Z-focus.Z
 				if dx*dx+dz*dz > 75.0*75.0 {
@@ -1638,7 +1638,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				})
 			}
 
-			// Sculpted Teleport Waypoints & Statues of The Seven across all 4 biomes.
+			// Sculpted Teleport Waypoints & Aether Obelisks across all 4 biomes.
 			for i, wp := range world.Waypoints {
 				dx, dz := wp.X-focus.X, wp.Z-focus.Z
 				if dx*dx+dz*dz > 175.0*175.0 {
@@ -1686,16 +1686,16 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 			}
 
-			// 12 Collectible Floating Anemoculi (culled by squared distance & frustum).
-			for i, oc := range world.Oculi {
-				if oculiMask&(1<<uint(i)) != 0 {
+			// 12 Collectible Floating Skyseeds (culled by squared distance & frustum).
+			for i, oc := range world.Skyseeds {
+				if skyseedMask&(1<<uint(i)) != 0 {
 					continue
 				}
 				dx, dz := oc.X-focus.X, oc.Z-focus.Z
 				if dx*dx+dz*dz > 135.0*135.0 {
 					continue
 				}
-				oy := r.oculiY[i] + oc.Y + 0.25*float32(math.Sin(float64(elapsedSec*3.0+float32(i))))
+				oy := r.skyseedY[i] + oc.Y + 0.25*float32(math.Sin(float64(elapsedSec*3.0+float32(i))))
 				if !frustum.intersectsSphere(oc.X, oy, oc.Z, 1.5) {
 					continue
 				}
@@ -2002,7 +2002,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	// Encounter Adds & Open-World Monsters (Kiln-sculpted Slimes, Ruin Stalkers, Abyss Mages, World Elites).
+	// Encounter Adds & Open-World Monsters (Kiln-sculpted Slimes, Ruin Stalkers, Void Casters, World Elites).
 	var localTargetID uint32 = sim.BossEntityID
 	for _, p := range snap.Players {
 		if p.PeerID == localPeer && p.TargetID != 0 {
@@ -2068,12 +2068,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		elemMat := r.elementMaterial(add.Element)
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
 		switch add.Kind {
-		case 1: // Glossy Genshin-style expressive anime Elemental Slime facing patrol/target yaw!
+		case 1: // Glossy expressive anime Elemental Slime facing patrol/target yaw!
 			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2+float32(add.EntityID))))) * 0.44
 			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))
 			s := float32(1.42)
-			slimeMesh := r.genshinSlimeMesh
-			slimeMat := r.genshinSlimeMaterial(add.Element)
+			slimeMesh := r.toonSlimeMesh
+			slimeMat := r.toonSlimeMaterial(add.Element)
 			slimeYaw := add.Yaw
 			if slimeYaw == 0 {
 				slimeYaw = float32(math.Atan2(float64(focus.X-add.X), float64(focus.Z-add.Z)))
@@ -2107,7 +2107,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-		case 3: // Abyss Mage
+		case 3: // Void Caster
 			hover := add.Y + 0.95 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
@@ -2536,7 +2536,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-			// 12-particle radial elemental burst for crisp Genshin impact feedback.
+			// 12-particle radial elemental burst for crisp hit-impact feedback.
 			for k := range 12 {
 				ang := float64(k)*(2*math.Pi/12.0) + float64(fx.ev.ID)*0.37
 				rad := 0.45 + u*2.85*(0.75+0.25*float32(k%3))
@@ -2649,7 +2649,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.particles.StepAndUploadPedestalOnly(dev, dt, heroPos, localPeer, camBasis.Right, camBasis.Up, r.vfxOff)
 		} else {
 			if !hideWorldParticles {
-				r.particles.UpdateWorldMasks(waypointMask, oculiMask, chestMask)
+				r.particles.UpdateWorldMasks(waypointMask, skyseedMask, chestMask)
 				r.particles.UpdateGatherMask(r.gatherMask)
 				r.particles.UpdateBossAndTelegraph(snap.Zone, snap.EncounterIndex, snap.Boss)
 				r.particles.UpdateAdds(snap.Adds, focus)
@@ -2801,7 +2801,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		pass.End()
 		return err
 	}
-	// 3. Weather-graded Makoto Shinkai / Mondstadt cloud skybox at far depth 1.0.
+	// 3. Weather-graded painterly Windrise cloud skybox at far depth 1.0.
 	activeSkyGroup := r.skyGroup
 	if int(wb.activeSkyKind) < len(r.skyGroups) && r.skyGroups[wb.activeSkyKind] != nil {
 		activeSkyGroup = r.skyGroups[wb.activeSkyKind]

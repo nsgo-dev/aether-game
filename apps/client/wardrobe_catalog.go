@@ -72,7 +72,7 @@ var aeloriaOutfits = []aeloriaOutfitDef{
 	},
 	{
 		id: 8, name: "绯樱星舞", tag: "限定外观", crystalCost: 600, modelKey: "sakura",
-		desc:     "风花节限定樱粉外搭与百褶短裙礼装，轻盈元气。",
+		desc:     "春樱祭限定樱粉外搭与百褶短裙礼装，轻盈元气。",
 		topHex:   0xffffff, skirtHex: 0xffffff, shoeHex: 0xffffff,
 		trimHex:  0xf4d692, cloakHex: 0xffa8c4, gemHex: 0xff88b4,
 	},

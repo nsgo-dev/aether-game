@@ -6,7 +6,7 @@ mirror: x
 color: '#f58442'
 roughness: 0.25
 primitives:
-  # Plump bouncy Genshin-style elemental slime droplet body
+  # Plump bouncy cel-shaded elemental slime droplet body
   - shape: ellipsoid
     pos: [0, 0.48, 0]
     radii: [0.78, 0.56, 0.76]

@@ -270,7 +270,7 @@ type World struct {
 	humanPlayers    []*playerState
 	peersDirty      bool
 	aggroableHumans []*playerState
-	rewards         rewardRuntimeState // wall clock, cycle rollovers, and the Mythic+ keystone run (rewards.go)
+	rewards         rewardRuntimeState // wall clock, cycle rollovers, and the Mythic Ascent keystone run (rewards.go)
 	shard           shardState         // hub shard / per-party instance role (shards.go)
 	soc             worldSocial        // room tag, outgoing direct chats and running PvP fights (social.go, pvp.go)
 }
@@ -1609,7 +1609,7 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 		baseMag := sk.Power
 		comboMult := 1.0
 		comboLabel := sk.Label
-		// Slot 1 drives a 3-hit Genshin Normal Attack combo chain (3rd hit finisher: comboFinisherMult damage + bonus energy).
+		// Slot 1 drives a 3-hit normal attack combo chain (3rd hit finisher: comboFinisherMult damage + bonus energy).
 		if idx == 0 {
 			p.comboStep = (p.comboStep % 3) + 1
 			p.comboTicks = w.secToTicks(sk.ComboWindowSec)
@@ -1678,7 +1678,7 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 			Label:      comboLabel,
 		})
 
-		// Genshin-style Elemental Aura & Reaction resolution.
+		// Elemental aura & reaction resolution (elements.go).
 		if inElem := skillElement(sk); inElem != protocol.ElementNone && est > 0 {
 			newElem, reactDmg, reactLabel, expose := resolveElementalReaction(*targetElem, inElem, float64(est), p.reactionMultiplier())
 			*targetElem = newElem
@@ -2105,7 +2105,7 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 		})
 	}
 
-	// Phase 2 -> Phase 3 Final Stand transition at <= phase3Pct HP (Heroic+/Raid/Mythic+).
+	// Phase 2 -> Phase 3 Final Stand transition at <= phase3Pct HP (Heroic+/Raid/Mythic Ascent).
 	if w.boss.phase == 2 && hp <= w.bossScaledMaxHP()*t.Phase3Pct && w.hardMechanicsActive() {
 		w.boss.phase = 3
 		p3Label := "阶段三：终焉爆发！"
@@ -2126,7 +2126,7 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 		}
 	}
 
-	// Periodic Explosive Orbs on Mythic+ Explosive affix, Mythic P3, or bosses with explosiveOrbs (Raid Final Boss) from P2.
+	// Periodic void orbs on the Mythic Ascent orb affix (data.AffixExplosive), Mythic P3, or bosses with explosiveOrbs (Raid Final Boss) from P2.
 	if w.boss.phase >= 2 && (w.affixMask&data.AffixExplosive != 0 || t.ExplosiveOrbs || (w.difficulty >= data.DiffMythic && w.boss.phase >= 3)) {
 		if w.boss.explosiveCD > 0 {
 			w.boss.explosiveCD--
@@ -2392,7 +2392,7 @@ func (w *World) resolveBossCast(peerIDs []netplay.PeerID, fallback *playerState)
 	case bossCastVoidBolt:
 		var victims []*playerState
 		if m.PartyWide {
-			// Party-wide casts (Cryo Resonance, Eclipse Judgment) afflict everyone if uninterrupted.
+			// Party-wide casts (Frost Resonance, Eclipse Judgment) afflict everyone if uninterrupted.
 			for _, id := range peerIDs {
 				if p := w.players[id]; p.sheet.Value("health") > 0 {
 					victims = append(victims, p)
@@ -2556,7 +2556,7 @@ func (w *World) spawnMechanicHelpers(m *data.BossMechanic) {
 		if isOrb {
 			a.meleeDamage = 0
 			a.kind = 0
-			a.element = protocol.ElementPyro
+			a.element = protocol.ElementEmber
 			a.pulseCooldown = w.secToTicks(99)
 			a.explosiveTicks = w.secToTicks(m.FuseSec)
 			a.explodeDamage = m.Damage
@@ -3059,38 +3059,38 @@ func (w *World) spawnVanguardAdds() {
 	w.adds = nil
 	name := "尖塔哨兵"
 	kind := uint8(1)
-	elem := uint8(protocol.ElementAnemo)
+	elem := uint8(protocol.ElementGale)
 	lvl := uint8(3)
 	baseHP := 125.0
 	switch w.encounterIdx {
 	case 1:
 		name = "寒霜史莱姆"
 		kind = 1
-		elem = protocol.ElementCryo
+		elem = protocol.ElementFrost
 		lvl = 5
 		baseHP = 155.0
 	case 2:
 		name = "星界守卫"
 		kind = 2
-		elem = protocol.ElementElectro
+		elem = protocol.ElementStorm
 		lvl = 7
 		baseHP = 185.0
 	case 3:
 		name = "深渊外庭卫兵"
 		kind = 2
-		elem = protocol.ElementPyro
+		elem = protocol.ElementEmber
 		lvl = 8
 		baseHP = 240.0
 	case 4:
 		name = "霜焰侍从"
 		kind = 3
-		elem = protocol.ElementCryo
+		elem = protocol.ElementFrost
 		lvl = 9
 		baseHP = 270.0
 	case 5:
 		name = "蚀星禁卫"
 		kind = 3
-		elem = protocol.ElementElectro
+		elem = protocol.ElementStorm
 		lvl = 10
 		baseHP = 300.0
 	}

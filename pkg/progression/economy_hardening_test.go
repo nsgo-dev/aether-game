@@ -27,7 +27,7 @@ func fillBagWithGear(t *testing.T, p *Profile) {
 	p.Bag.Clear()
 	p.BagBound = [BagSize]bool{}
 	for range BagSize {
-		if _, err := p.Bag.Add("skyward-blade", 1); err != nil {
+		if _, err := p.Bag.Add("zenith-blade", 1); err != nil {
 			t.Fatalf("fill bag: %v", err)
 		}
 	}
@@ -218,7 +218,7 @@ func TestRewardsOverflowToMailWhenBagAndBankFull(t *testing.T) {
 	fillBagWithGear(t, p)
 	p.Bank.Clear()
 	for range BankSize {
-		_, _ = p.Bank.Add("skyward-blade", 1)
+		_, _ = p.Bank.Add("zenith-blade", 1)
 	}
 	p.Instance.WeeklyClears = DungeonVaultTarget
 	if _, _, _, _, err := p.ClaimDungeonWeeklyVault(); err != nil {

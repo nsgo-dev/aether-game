@@ -208,12 +208,12 @@ func addStaticWorldProp(addFn func(staticProp), prop *worldPropGPU, x, y, z, rad
 	}
 }
 
-// buildGenshinSlimeMesh creates a smooth bouncy Genshin-style teardrop slime dome
+// buildToonSlimeMesh creates a smooth bouncy cel-shaded teardrop slime dome
 // grounded at Y=0 with clean spherical UV mapping (U=0.5 facing +Z front for the face!).
-// genshinSlimeRadius is the widest horizontal radius of the procedural slime body (buildGenshinSlimeMesh); the Kiln slime model is scaled to the same footprint.
-const genshinSlimeRadius = 0.66
+// toonSlimeRadius is the widest horizontal radius of the procedural slime body (buildToonSlimeMesh); the Kiln slime model is scaled to the same footprint.
+const toonSlimeRadius = 0.66
 
-func buildGenshinSlimeMesh() render3d.Mesh {
+func buildToonSlimeMesh() render3d.Mesh {
 	const rings = 20
 	const slices = 28
 	var m render3d.Mesh
@@ -257,10 +257,10 @@ func buildGenshinSlimeMesh() render3d.Mesh {
 	return m
 }
 
-// buildGenshinSlimeTexture paints a glossy Genshin-style elemental slime surface
+// buildToonSlimeTexture paints a glossy cel-shaded elemental slime surface
 // with vertical translucent jelly gradient, cute expressive almond anime eyes with
 // sparkling starlight catchlights, rosy cheeks, and soft curved smile.
-func buildGenshinSlimeTexture(topCol, midCol, botCol color.NRGBA) *image.NRGBA {
+func buildToonSlimeTexture(topCol, midCol, botCol color.NRGBA) *image.NRGBA {
 	const size = 256
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	lerpC := func(a, b color.NRGBA, t float64) color.NRGBA {
@@ -306,7 +306,7 @@ func buildGenshinSlimeTexture(topCol, midCol, botCol color.NRGBA) *image.NRGBA {
 					c = lerpC(c, blush, (1.0-bd*bd)*0.55)
 				}
 			}
-			// Cute dark glossy Genshin almond eyes (u around 0.448 and 0.552, v ~ 0.54)
+			// Cute dark glossy almond eyes (u around 0.448 and 0.552, v ~ 0.54)
 			for _, ex := range []float64{0.448, 0.552} {
 				ed := math.Hypot((u-ex)/0.020, (v-0.545)/0.044)
 				if ed < 1.0 {
@@ -358,18 +358,18 @@ func (r *toonRenderer) setupWorldProps(
 	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06, cpuMeshes)
 
 	// The Kiln-sculpted slime.glb is the slime body; the procedural teardrop is the fallback when it cannot be loaded.
-	slimeMesh := buildGenshinSlimeMesh()
+	slimeMesh := buildToonSlimeMesh()
 	if kiln, err := loadEmbeddedGLBMesh("slime.glb"); err == nil {
-		slimeMesh = prepareKilnSlimeMesh(kiln, genshinSlimeRadius)
+		slimeMesh = prepareKilnSlimeMesh(kiln, toonSlimeRadius)
 	}
 	if gm, err := render3d.UploadMesh(cx, dev, slimeMesh, render3d.MeshUpload{
-		Label:    "world.genshin_slime",
+		Label:    "world.toon_slime",
 		Retained: true,
 	}); err == nil {
-		r.genshinSlimeMesh = gm
+		r.toonSlimeMesh = gm
 	}
 	makeSlimeMat := func(label string, top, mid, bot color.NRGBA, shadow, rim [3]float32) *toonchar.EnvMaterial {
-		texImg := buildGenshinSlimeTexture(top, mid, bot)
+		texImg := buildToonSlimeTexture(top, mid, bot)
 		gtex, err := render3d.UploadTexture(cx, dev, texImg, render3d.TextureUpload{
 			Label:    label + ".tex",
 			SRGB:     true,
@@ -394,54 +394,54 @@ func (r *toonRenderer) setupWorldProps(
 		}
 		return em
 	}
-	r.matSlimeHydro = makeSlimeMat("world.slime.hydro",
+	r.matSlimeTide = makeSlimeMat("world.slime.tide",
 		color.NRGBA{R: 138, G: 230, B: 255, A: 255},
 		color.NRGBA{R: 54, G: 176, B: 248, A: 255},
 		color.NRGBA{R: 28, G: 108, B: 212, A: 255},
 		[3]float32{0.34, 0.56, 0.86}, [3]float32{0.68, 0.94, 1.0})
-	r.matSlimeAnemo = makeSlimeMat("world.slime.anemo",
+	r.matSlimeGale = makeSlimeMat("world.slime.gale",
 		color.NRGBA{R: 162, G: 250, B: 222, A: 255},
 		color.NRGBA{R: 62, G: 214, B: 174, A: 255},
 		color.NRGBA{R: 28, G: 148, B: 126, A: 255},
 		[3]float32{0.34, 0.72, 0.66}, [3]float32{0.72, 1.0, 0.88})
-	r.matSlimeElectro = makeSlimeMat("world.slime.electro",
+	r.matSlimeStorm = makeSlimeMat("world.slime.storm",
 		color.NRGBA{R: 224, G: 168, B: 255, A: 255},
 		color.NRGBA{R: 158, G: 84, B: 240, A: 255},
 		color.NRGBA{R: 92, G: 44, B: 176, A: 255},
 		[3]float32{0.48, 0.34, 0.76}, [3]float32{0.92, 0.72, 1.0})
-	r.matSlimePyro = makeSlimeMat("world.slime.pyro",
+	r.matSlimeEmber = makeSlimeMat("world.slime.ember",
 		color.NRGBA{R: 255, G: 178, B: 124, A: 255},
 		color.NRGBA{R: 245, G: 96, B: 68, A: 255},
 		color.NRGBA{R: 186, G: 44, B: 42, A: 255},
 		[3]float32{0.76, 0.34, 0.36}, [3]float32{1.0, 0.84, 0.56})
-	r.matSlimeCryo = makeSlimeMat("world.slime.cryo",
+	r.matSlimeFrost = makeSlimeMat("world.slime.frost",
 		color.NRGBA{R: 214, G: 248, B: 255, A: 255},
 		color.NRGBA{R: 120, G: 216, B: 248, A: 255},
 		color.NRGBA{R: 68, G: 154, B: 218, A: 255},
 		[3]float32{0.50, 0.70, 0.90}, [3]float32{0.84, 0.98, 1.0})
 }
 
-func (r *toonRenderer) genshinSlimeMaterial(elem uint8) *toonchar.EnvMaterial {
+func (r *toonRenderer) toonSlimeMaterial(elem uint8) *toonchar.EnvMaterial {
 	switch elem {
-	case protocol.ElementPyro:
-		if r.matSlimePyro != nil {
-			return r.matSlimePyro
+	case protocol.ElementEmber:
+		if r.matSlimeEmber != nil {
+			return r.matSlimeEmber
 		}
-	case protocol.ElementCryo:
-		if r.matSlimeCryo != nil {
-			return r.matSlimeCryo
+	case protocol.ElementFrost:
+		if r.matSlimeFrost != nil {
+			return r.matSlimeFrost
 		}
-	case protocol.ElementElectro:
-		if r.matSlimeElectro != nil {
-			return r.matSlimeElectro
+	case protocol.ElementStorm:
+		if r.matSlimeStorm != nil {
+			return r.matSlimeStorm
 		}
-	case protocol.ElementAnemo:
-		if r.matSlimeAnemo != nil {
-			return r.matSlimeAnemo
+	case protocol.ElementGale:
+		if r.matSlimeGale != nil {
+			return r.matSlimeGale
 		}
 	default:
-		if r.matSlimeHydro != nil {
-			return r.matSlimeHydro
+		if r.matSlimeTide != nil {
+			return r.matSlimeTide
 		}
 	}
 	return r.elementMaterial(elem)

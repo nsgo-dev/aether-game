@@ -45,28 +45,28 @@ type NPCDef struct {
 // TownNPCs lists the 6 living Sanctuary Town NPCs (indices 0..3 preserve original layout).
 var TownNPCs = []NPCDef{
 	{
-		ID: "forgemaster", Name: "铸星工匠·瓦格纳", Title: "锻炉强化与圣遗物锻造师", Badge: "锻造",
+		ID: "forgemaster", Name: "铸星工匠·铎恩", Title: "锻炉强化与星铸神兵锻造师", Badge: "锻造",
 		Role: NPCRoleForge, YarnNode: "Forgemaster", ClassIdx: 0, Gender: 1,
 		X: -5.8, Z: 3.0, Yaw: 0.9,
 		HairHex: 0x8b6a4e, TopHex: 0x5c3a28, SkirtHex: 0x332620, CloakHex: 0x7c2d12, WeaponKind: "hammer",
 	},
 	{
-		ID: "questkeeper", Name: "星谕使者·琴", Title: "风起大陆主线与悬赏任务官", Badge: "!",
+		ID: "questkeeper", Name: "星谕使者·艾琳娜", Title: "风起大陆主线与悬赏任务官", Badge: "!",
 		Role: NPCRoleQuest, YarnNode: "QuestKeeper", ClassIdx: 1, Gender: 0,
 		X: 5.8, Z: 3.0, Yaw: -0.9,
-		HairHex: 0xf0c988, TopHex: 0xf0e8d8, SkirtHex: 0x286299, CloakHex: 0x1d4ed8, WeaponKind: "sword",
+		HairHex: 0xb9a6e8, TopHex: 0xf0e8d8, SkirtHex: 0x5b3f8c, CloakHex: 0x7c3aed, WeaponKind: "sword",
 	},
 	{
-		ID: "merchant", Name: "行商·凯瑟琳", Title: "补给商店 · 收购与回购", Badge: "商店",
+		ID: "merchant", Name: "行商·莉奥拉", Title: "补给商店 · 收购与回购", Badge: "商店",
 		Role: NPCRoleMerchant, YarnNode: "Merchant", ClassIdx: 2, Gender: 0,
 		X: -5.8, Z: -3.2, Yaw: 2.2,
 		HairHex: 0x3b3d54, TopHex: 0x1f6e5c, SkirtHex: 0x184e43, CloakHex: 0x115e59, WeaponKind: "staff",
 	},
 	{
-		ID: "dungeonguide", Name: "副本向导·迪卢克", Title: "团队秘境与高难挑战接引官", Badge: "秘境",
+		ID: "dungeonguide", Name: "副本向导·伊斯特", Title: "团队秘境与高难挑战接引官", Badge: "秘境",
 		Role: NPCRoleDungeon, YarnNode: "DungeonGuide", ClassIdx: 0, Gender: 1,
 		X: 5.8, Z: -3.2, Yaw: -2.2,
-		HairHex: 0xb83232, TopHex: 0x262938, SkirtHex: 0x1a1c28, CloakHex: 0x7f1d1d, WeaponKind: "sword",
+		HairHex: 0x2f4f6f, TopHex: 0x262938, SkirtHex: 0x1a1c28, CloakHex: 0x1e3a5f, WeaponKind: "sword",
 	},
 	{
 		ID: "classtrainer", Name: "职业导师·艾尔莎", Title: "技能进修 · 天赋洗点 · 专精转职", Badge: "导师",
@@ -113,7 +113,7 @@ func MonsterPatrolRoute(camp MonsterCampDef, seedIdx int) []PatrolWaypoint {
 	case 2: // Ruin Stalker: methodical guard patrol
 		radius = 5.6
 		waitBase = 2.0
-	case 3: // Abyss Mage: arcane perimeter sweep
+	case 3: // Void Caster: arcane perimeter sweep
 		radius = 4.8
 		waitBase = 2.2
 	case 4: // World Elite / World Boss: commanding wide patrol

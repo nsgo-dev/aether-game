@@ -51,7 +51,7 @@ type CrossRealmListingDef struct {
 }
 
 // CrossRealmListings holds 6 active cross-realm premade groups across 5-player
-// Dungeons, Mythic+ Keystones, and 10-player Raid wings.
+// Dungeons, Mythic Ascent Keystones, and 10-player Raid wings.
 var CrossRealmListings = [6]CrossRealmListingDef{
 	{
 		ID:         "xr-spire-normal",
@@ -76,7 +76,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		ID:         "xr-frost-heroic",
 		Title:      "寒霜圣殿 · 英雄 AI 练习队",
 		Realm:      AICompanionRealm,
-		Leader:     "诺艾尔",
+		Leader:     "薇洛",
 		Category:   XRealmCatDungeon,
 		IsRaid:     false,
 		TargetWing: 1,
@@ -86,8 +86,8 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		PingMs:     31,
 		Desc:       "P2 秒转冰霜晶柱、及时驱散霜蚀，适合练习英雄难度机制。",
 		Members: []PartyMemberRecord{
-			{Name: "诺艾尔", Realm: "龙脊雪域", Class: 0, Level: 12, Ready: true},
-			{Name: "芭芭拉", Realm: "风鸣群岛", Class: 1, Level: 12, Ready: true},
+			{Name: "薇洛", Realm: "龙脊雪域", Class: 0, Level: 12, Ready: true},
+			{Name: "塞拉菲", Realm: "风鸣群岛", Class: 1, Level: 12, Ready: true},
 			{Name: "绯音", Realm: "星陨之巅", Class: 2, Level: 11, Ready: true},
 		},
 	},
@@ -108,7 +108,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		Members: []PartyMemberRecord{
 			{Name: "霜刃", Realm: "星陨之巅", Class: 0, Level: 13, Ready: true},
 			{Name: "月见草", Realm: "龙脊雪域", Class: 1, Level: 14, Ready: true},
-			{Name: "莫娜", Realm: "星陨之巅", Class: 2, Level: 13, Ready: true},
+			{Name: "星璃", Realm: "星陨之巅", Class: 2, Level: 13, Ready: true},
 			{Name: "琥珀糖", Realm: "风鸣群岛", Class: 2, Level: 12, Ready: true},
 		},
 	},
@@ -116,7 +116,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		ID:         "xr-raid-b1",
 		Title:      "星穹深渊 · 10 人 AI 教学团 (1/3)",
 		Realm:      AICompanionRealm,
-		Leader:     "诺艾尔",
+		Leader:     "薇洛",
 		Category:   XRealmCatRaid,
 		IsRaid:     true,
 		TargetWing: 3,
@@ -126,11 +126,11 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		PingMs:     26,
 		Desc:       "一号首领深渊守门者，AI 同伴演示双坦换坦，加入即发车。",
 		Members: []PartyMemberRecord{
-			{Name: "诺艾尔", Realm: "翡翠圣域", Class: 0, Level: 12, Ready: true},
+			{Name: "薇洛", Realm: "翡翠圣域", Class: 0, Level: 12, Ready: true},
 			{Name: "铁砧", Realm: "风鸣群岛", Class: 0, Level: 11, Ready: true},
-			{Name: "芭芭拉", Realm: "翡翠圣域", Class: 1, Level: 12, Ready: true},
+			{Name: "塞拉菲", Realm: "翡翠圣域", Class: 1, Level: 12, Ready: true},
 			{Name: "白芷", Realm: "龙脊雪域", Class: 1, Level: 11, Ready: true},
-			{Name: "莫娜", Realm: "星陨之巅", Class: 2, Level: 12, Ready: true},
+			{Name: "星璃", Realm: "星陨之巅", Class: 2, Level: 12, Ready: true},
 			{Name: "岚雀", Realm: "风鸣群岛", Class: 2, Level: 12, Ready: true},
 			{Name: "绯音", Realm: "翡翠圣域", Class: 2, Level: 11, Ready: true},
 			{Name: "星语", Realm: "龙脊雪域", Class: 2, Level: 11, Ready: true},
@@ -154,8 +154,8 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 			{Name: "霜刃", Realm: "星陨之巅", Class: 0, Level: 13, Ready: true},
 			{Name: "月见草", Realm: "龙脊雪域", Class: 1, Level: 14, Ready: true},
 			{Name: "清露", Realm: "风鸣群岛", Class: 1, Level: 12, Ready: true},
-			{Name: "刻晴", Realm: "星陨之巅", Class: 2, Level: 14, Ready: true},
-			{Name: "莫娜", Realm: "翡翠圣域", Class: 2, Level: 13, Ready: true},
+			{Name: "霁月", Realm: "星陨之巅", Class: 2, Level: 14, Ready: true},
+			{Name: "星璃", Realm: "翡翠圣域", Class: 2, Level: 13, Ready: true},
 			{Name: "岚雀", Realm: "风鸣群岛", Class: 2, Level: 13, Ready: true},
 			{Name: "青羽", Realm: "龙脊雪域", Class: 2, Level: 12, Ready: true},
 		},
@@ -164,7 +164,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		ID:         "xr-raid-b3",
 		Title:      "蚀星主宰 · 史诗 10 人 AI 全通团 (3/3)",
 		Realm:      AICompanionRealm,
-		Leader:     "刻晴",
+		Leader:     "霁月",
 		Category:   XRealmCatRaid,
 		IsRaid:     true,
 		TargetWing: 5,
@@ -174,12 +174,12 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		PingMs:     29,
 		Desc:       "终极首领蚀星主宰三阶段狂暴伐木，稳定打断审判 + 速清易爆虚空珠！",
 		Members: []PartyMemberRecord{
-			{Name: "诺艾尔", Realm: "星陨之巅", Class: 0, Level: 15, Ready: true},
+			{Name: "薇洛", Realm: "星陨之巅", Class: 0, Level: 15, Ready: true},
 			{Name: "霜刃", Realm: "龙脊雪域", Class: 0, Level: 14, Ready: true},
-			{Name: "芭芭拉", Realm: "星陨之巅", Class: 1, Level: 15, Ready: true},
+			{Name: "塞拉菲", Realm: "星陨之巅", Class: 1, Level: 15, Ready: true},
 			{Name: "月见草", Realm: "翡翠圣域", Class: 1, Level: 14, Ready: true},
-			{Name: "刻晴", Realm: "星陨之巅", Class: 2, Level: 15, Ready: true},
-			{Name: "莫娜", Realm: "风鸣群岛", Class: 2, Level: 15, Ready: true},
+			{Name: "霁月", Realm: "星陨之巅", Class: 2, Level: 15, Ready: true},
+			{Name: "星璃", Realm: "风鸣群岛", Class: 2, Level: 15, Ready: true},
 			{Name: "绯音", Realm: "龙脊雪域", Class: 2, Level: 14, Ready: true},
 			{Name: "星语", Realm: "翡翠圣域", Class: 2, Level: 14, Ready: true},
 			{Name: "琥珀糖", Realm: "风鸣群岛", Class: 2, Level: 14, Ready: true},
@@ -194,22 +194,22 @@ var crossRealmAdventurerPool = []struct {
 	Class uint8
 	Level uint16
 }{
-	{Name: "诺艾尔", Realm: "风鸣群岛", Class: 0, Level: 12},
+	{Name: "薇洛", Realm: "风鸣群岛", Class: 0, Level: 12},
 	{Name: "铁砧", Realm: "龙脊雪域", Class: 0, Level: 12},
 	{Name: "霜刃", Realm: "星陨之巅", Class: 0, Level: 13},
 	{Name: "磐石", Realm: "翡翠圣域", Class: 0, Level: 11},
-	{Name: "芭芭拉", Realm: "风鸣群岛", Class: 1, Level: 12},
+	{Name: "塞拉菲", Realm: "风鸣群岛", Class: 1, Level: 12},
 	{Name: "白芷", Realm: "翡翠圣域", Class: 1, Level: 11},
 	{Name: "月见草", Realm: "龙脊雪域", Class: 1, Level: 13},
 	{Name: "清露", Realm: "星陨之巅", Class: 1, Level: 11},
-	{Name: "莫娜", Realm: "星陨之巅", Class: 2, Level: 13},
+	{Name: "星璃", Realm: "星陨之巅", Class: 2, Level: 13},
 	{Name: "岚雀", Realm: "风鸣群岛", Class: 2, Level: 12},
 	{Name: "绯音", Realm: "龙脊雪域", Class: 2, Level: 12},
 	{Name: "星语", Realm: "翡翠圣域", Class: 2, Level: 11},
-	{Name: "刻晴", Realm: "星陨之巅", Class: 2, Level: 14},
+	{Name: "霁月", Realm: "星陨之巅", Class: 2, Level: 14},
 	{Name: "琥珀糖", Realm: "风鸣群岛", Class: 2, Level: 12},
 	{Name: "青羽", Realm: "龙脊雪域", Class: 2, Level: 12},
-	{Name: "千织", Realm: "翡翠圣域", Class: 2, Level: 13},
+	{Name: "织羽", Realm: "翡翠圣域", Class: 2, Level: 13},
 }
 
 // RaidFinderBonus computes authoritative Raid Finder (10-player LFR) completion rewards.

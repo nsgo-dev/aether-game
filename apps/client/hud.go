@@ -364,7 +364,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					},
 					Style: iconFill,
 				},
-				// Top-right classic WoW keybind badge
+				// Top-right classic MMO keybind badge
 				core.View{
 					PointerEvents: core.PointerEventsNone,
 					Style: core.Style{
@@ -1036,7 +1036,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													}
 													status := fmt.Sprintf("%s · %s", heroName, vm.className)
 													if vm.gliding {
-														status += " [风之翼]"
+														status += " [滑翔翼]"
 													}
 													if vm.shielded {
 														status += " [护盾]"
@@ -1054,7 +1054,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													TextOverflow:  core.EllipsizeTail,
 												},
 											},
-											// Prominent WoW Player HP bar with overlaid HP/MaxHP readout
+											// Prominent Player HP bar with overlaid HP/MaxHP readout
 											core.View{
 												TestID: "hud-hp-bar",
 												Style: core.Style{
@@ -1977,7 +1977,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 						},
 					},
-					// Top-Right: Circular Radar Minimap + WoW Right-Side Objective Tracker + Combat Feed
+					// Top-Right: Circular Radar Minimap + Right-Side Objective Tracker + Combat Feed
 					core.View{
 						PointerEvents: core.PointerEventsBoxNone,
 						Style:         core.Style{AlignItems: core.AlignEnd, MaxWidth: core.Pt(244), Gap: 8},
@@ -2391,12 +2391,12 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 				PointerEvents: core.PointerEventsBoxNone,
 				Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignEnd, Gap: 6},
 				Children: []core.Node{
-					// Bottom-Left: Authentic WoW Tabbed Chat Frame (综合 / 小队 / 战斗 + Full Input Bar)
+					// Bottom-Left: Tabbed Chat Frame (综合 / 小队 / 战斗 + Full Input Bar)
 					core.View{
 						TestID: "chat-frame",
 						Style:  core.Style{Width: core.Pt(276), AlignItems: core.AlignStart, Gap: 3},
 						Children: []core.Node{
-							// WoW Chat Channel Tabs + Quick /roll button
+							// Chat Channel Tabs + Quick /roll button
 							core.View{
 								Style: core.Style{
 									Width:          core.Pt(276),
@@ -2603,7 +2603,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
-							// Compact WoW Cast Bar (visible only while casting a skill)
+							// Compact Cast Bar (visible only while casting a skill)
 							core.Show{
 								When: func() bool { return a.hud.Get().castSlot > 0 },
 								Then: func(*core.Scope) core.Node {
@@ -2654,7 +2654,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
-							// WoW Spell Hover Tooltip anchored cleanly above Action Bar
+							// Spell Hover Tooltip anchored cleanly above Action Bar
 							core.Show{
 								When: func() bool { return a.hoveredSkill.Get() >= 0 },
 								Then: func(*core.Scope) core.Node {
@@ -3329,7 +3329,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 							// Action Bar: Mount Quick-Dock + Square Gold-Bordered Slots (1-4 + Q/7) + Circular Violet E & Gold Q Orbs
 							core.View{
-								TestID: "wow-action-bar",
+								TestID: "hud-action-bar",
 								Style: core.Style{
 									Direction:  core.Row,
 									AlignItems: core.AlignEnd,
@@ -3570,7 +3570,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											},
 										},
 									},
-									// Signature circular Genshin Elemental Skill (5) & Elemental Burst (6) orbs
+									// Signature circular Elemental Skill (5) & Elemental Burst (6) orbs
 									skillSlot(4),
 									skillSlot(5),
 								},
@@ -3646,7 +3646,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					},
 					// Bottom-Right: Exact 5x2 .sq Gold-Bordered Micro-Menu Grid from Aeloria v3 Mockup
 					core.View{
-						TestID: "wow-micro-dock",
+						TestID: "hud-micro-dock",
 						Style:  core.Style{AlignItems: core.AlignEnd, Gap: 5},
 						Children: []core.Node{
 							core.Show{
@@ -3673,7 +3673,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 							// Row 1 (5 icons): 角色 C | 背包 B | 天赋 N | 任务 L | 地图 M (unified gold-line .sq grid matching 07_world.png)
 							core.View{
-								TestID: "wow-bag-bar",
+								TestID: "hud-bag-bar",
 								Style:  core.Style{Direction: core.Row, Gap: 5},
 								Children: []core.Node{
 									microIconBtn("dock-char", "角色 C", 36, lucide.User, func() bool { return a.charOpen.Get() }, false, nil, func() {
@@ -3711,7 +3711,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							},
 							// Row 2 (5 icons): 社交 O | 拍卖行 Y | 组队查找 I | 商城祈愿 U (金色高亮) | 设置 Esc
 							core.View{
-								TestID: "wow-micro-menu",
+								TestID: "hud-micro-menu",
 								Style:  core.Style{Direction: core.Row, Gap: 5},
 								Children: []core.Node{
 									microIconBtn("dock-social", "社交 O", 36, lucide.Users, func() bool { return a.socialOpen.Get() }, false, func() bool {
@@ -3913,7 +3913,7 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 			}
 			return data.RaidWingStart, diff, "再战深渊圣殿"
 		}
-		// Mythic+ only opens the owned keystone's dungeon, so the M+ suggestion follows the keystone and is skipped without one.
+		// Mythic Ascent only opens the owned keystone's dungeon, so the M+ suggestion follows the keystone and is skipped without one.
 		prof := a.profileSig.Get()
 		keyLevel := ownedKeystoneFromProfile(prof)
 		if diff+1 < data.DiffMythicPlus {

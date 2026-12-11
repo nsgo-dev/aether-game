@@ -145,7 +145,7 @@ func TestTalentsEnhancementShopChestsAndWaypoints(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	p, err := progression.NewProfile(bundle, "Diluc", 2)
+	p, err := progression.NewProfile(bundle, "Corvin", 2)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
 	}
@@ -213,8 +213,8 @@ func TestSortBagAndSalvageJunkPreservesUpgrades(t *testing.T) {
 		t.Fatal("expected astral-greatsword to auto-equip")
 	}
 	// Fill bag with duplicate low weapons + two genuine upgrades (astral-plate, astral-crown) + new full-slot gear.
-	_, _ = p.Bag.Add("skyward-blade", 1)
-	_, _ = p.Bag.Add("skyward-blade", 1)
+	_, _ = p.Bag.Add("zenith-blade", 1)
+	_, _ = p.Bag.Add("zenith-blade", 1)
 	_, _ = p.Bag.Add("celestial-staff", 1)
 	_, _ = p.Bag.Add("astral-plate", 1)
 	_, _ = p.Bag.Add("knight-cuirass", 1)
@@ -234,9 +234,9 @@ func TestSortBagAndSalvageJunkPreservesUpgrades(t *testing.T) {
 		t.Fatalf("expected best upgrades preserved: plate=%d crown=%d", p.Bag.Count("astral-plate"), p.Bag.Count("astral-crown"))
 	}
 	// Inferior duplicates must be gone!
-	if p.Bag.Count("skyward-blade") != 0 || p.Bag.Count("knight-cuirass") != 0 || p.Bag.Count("valkyrie-diadem") != 0 {
-		t.Fatalf("expected inferior gear salvaged: skyward=%d knight=%d diadem=%d",
-			p.Bag.Count("skyward-blade"), p.Bag.Count("knight-cuirass"), p.Bag.Count("valkyrie-diadem"))
+	if p.Bag.Count("zenith-blade") != 0 || p.Bag.Count("knight-cuirass") != 0 || p.Bag.Count("valkyrie-diadem") != 0 {
+		t.Fatalf("expected inferior gear salvaged: zenith=%d knight=%d diadem=%d",
+			p.Bag.Count("zenith-blade"), p.Bag.Count("knight-cuirass"), p.Bag.Count("valkyrie-diadem"))
 	}
 	// Consumables and shards must be compacted to the front after SortBag!
 	if p.Bag.Count("health-potion") != 2 || p.Bag.Count("mana-potion") != 2 || p.Bag.Count("aether-shard") < shards {

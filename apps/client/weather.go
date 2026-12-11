@@ -355,7 +355,7 @@ func (ws *weatherSystem) pickAutoWeather(zone, wing uint8, biome world.BiomeID, 
 		table = []WeatherKind{WeatherRain, WeatherStorm, WeatherCloudy, WeatherRain}
 	case world.BiomeAmberCanyon:
 		table = []WeatherKind{WeatherClear, WeatherCloudy, WeatherClear, WeatherStorm}
-	default: // BiomeWindrise (Sanctuary Hub & Mondstadt meadow)
+	default: // BiomeWindrise (Sanctuary Hub & Windrise meadow)
 		table = []WeatherKind{WeatherClear, WeatherCloudy, WeatherRain, WeatherClear, WeatherStorm, WeatherClear, WeatherSnow}
 	}
 	return table[int(step)%len(table)]

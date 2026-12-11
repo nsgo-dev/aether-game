@@ -187,9 +187,9 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 			cur.Zone, len(cur.Players), len(prof.Bag))
 	}
 
-	// Verify WoW Bagnon-style All-in-One Bag modal, 48-slot grid, Forge tab, and native OnPan dragging!
+	// Verify combined All-in-One Bag modal, 48-slot grid, Forge tab, and native OnPan dragging!
 	if app.Find("id:bag-modal") == nil || app.Find("id:bag-slot-0") == nil || app.Find("id:bag-slot-15") == nil {
-		t.Fatal("expected WoW Bagnon-style bag modal with dense square slots")
+		t.Fatal("expected combined bag modal with dense square slots")
 	}
 	bagStart := state.winStack.Offset("bag")
 	if bagStart.X <= 50 {
@@ -533,7 +533,7 @@ func TestEmbeddedPetGLBModelsLoadCleanly(t *testing.T) {
 
 func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	artFiles := []string{
-		"sky_mondstadt.jpg",
+		"sky_windrise.jpg",
 		"tex_grass.jpg",
 		"tex_stone.jpg",
 		"tex_timber.jpg",
@@ -613,7 +613,7 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)
 		}
 	}
-	for _, id := range []string{"skyward-blade", "health-potion", "mana-potion", "astral-shard"} {
+	for _, id := range []string{"zenith-blade", "health-potion", "mana-potion", "astral-shard"} {
 		src := itemIconSource(id)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", id)
@@ -727,7 +727,7 @@ func TestLobbyGenderSelectionSyncsToServer(t *testing.T) {
 		var node core.Node
 		state, node = newApp(cx, appOptions{
 			room:          "gender-room",
-			name:          "迪卢克",
+			name:          "伊斯特",
 			classIdx:      0,
 			gender:        0,
 			fillBots:      false,
@@ -969,7 +969,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	targetHP := app.Find("id:target-hp-bar")
 
 	if pfB := playerFrame.Bounds(); pfB.Origin.X > 60 || pfB.Origin.Y > 60 {
-		t.Fatalf("expected WoW Player Unit Frame docked at top-left, got %+v", pfB)
+		t.Fatalf("expected Player Unit Frame docked at top-left, got %+v", pfB)
 	}
 	if hpBar.Bounds().Size.Width <= 0 || hpFill.Bounds().Size.Width <= 0 {
 		t.Fatalf("expected non-zero player HP bar geometry: bar=%+v fill=%+v", hpBar.Bounds(), hpFill.Bounds())
@@ -981,20 +981,20 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected auto-targeted mob HP bar in Hub: frame=%+v hp=%+v", targetFrame.Bounds(), targetHP.Bounds())
 	}
 
-	// Verify WoW Square Icon Action Bar + Potion Slots + Tabbed Chat Frame fit cleanly at 1120pt width.
-	actionBar := app.Find("id:wow-action-bar")
+	// Verify Square Icon Action Bar + Potion Slots + Tabbed Chat Frame fit cleanly at 1120pt width.
+	actionBar := app.Find("id:hud-action-bar")
 	chatFrame := app.Find("id:chat-frame")
 	if actionBar == nil || chatFrame == nil {
-		t.Fatal("expected WoW action bar and tabbed chat frame on HUD")
+		t.Fatal("expected action bar and tabbed chat frame on HUD")
 	}
 	if ab := actionBar.Bounds(); ab.Size.Width <= 350 || ab.Origin.X+ab.Size.Width > 1120 {
-		t.Fatalf("unexpected WoW action bar bounds: %+v", ab)
+		t.Fatalf("unexpected action bar bounds: %+v", ab)
 	}
 	if s1 := app.Find("id:skill-btn-1").Bounds(); s1.Size.Width != 46 || s1.Size.Height != 46 {
-		t.Fatalf("expected 46x46 square WoW skill slot, got %+v", s1)
+		t.Fatalf("expected 46x46 square skill slot, got %+v", s1)
 	}
 	if cf := chatFrame.Bounds(); cf.Size.Width != 276 || cf.Origin.X > 30 {
-		t.Fatalf("expected 276pt bottom-left WoW chat frame, got %+v", cf)
+		t.Fatalf("expected 276pt bottom-left chat frame, got %+v", cf)
 	}
 	app.Press("id:chat-tab-2")
 	app.Advance(time.Second / 30)
@@ -1007,19 +1007,19 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	state.hoveredSkill.Set(0)
 	app.Advance(time.Second / 30)
 	if app.Find("id:skill-tooltip") == nil {
-		t.Fatal("expected WoW spell hover tooltip above action bar when hovering skill slot 1")
+		t.Fatal("expected spell hover tooltip above action bar when hovering skill slot 1")
 	}
 	state.hoveredSkill.Set(-1)
 	app.Advance(time.Second / 30)
 
-	// Verify Bottom-Right WoW Bag Bar & Icon Micro-Menu replace text buttons cleanly.
-	microMenu := app.Find("id:wow-micro-menu")
-	bagBar := app.Find("id:wow-bag-bar")
+	// Verify Bottom-Right Bag Bar & Icon Micro-Menu replace text buttons cleanly.
+	microMenu := app.Find("id:hud-micro-menu")
+	bagBar := app.Find("id:hud-bag-bar")
 	if microMenu == nil || bagBar == nil {
-		t.Fatal("expected WoW bottom-right icon micro-menu and painted bag bar")
+		t.Fatal("expected bottom-right icon micro-menu and painted bag bar")
 	}
 	if mm := microMenu.Bounds(); mm.Origin.X+mm.Size.Width > 1120 || mm.Size.Width < 190 {
-		t.Fatalf("unexpected WoW micro-menu bounds: %+v", mm)
+		t.Fatalf("unexpected micro-menu bounds: %+v", mm)
 	}
 	if db := app.Find("id:dock-bag").Bounds(); db.Size.Width != 36 || db.Size.Height != 36 {
 		t.Fatalf("expected 36x36 square painted backpack button, got %+v", db)
@@ -1030,7 +1030,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	state.hoveredDock.Set("角色信息 · 快捷键 C")
 	app.Advance(time.Second / 30)
 	if app.Find("id:dock-tooltip") == nil {
-		t.Fatal("expected hover tooltip above WoW micro-menu")
+		t.Fatal("expected hover tooltip above micro-menu")
 	}
 	state.hoveredDock.Set("")
 	app.Advance(time.Second / 30)
@@ -1046,13 +1046,13 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected >= 5 nearby overworld monster overhead HP plates, got %d", mobPlates)
 	}
 
-	// Open WoW 3-Column Paperdoll Character Window via C key (live 3D hero viewport + gear + stats + exterior tabs).
+	// Open 3-Column Paperdoll Character Window via C key (live 3D hero viewport + gear + stats + exterior tabs).
 	app.KeyDown("c")
 	app.Advance(time.Second / 30)
 	app.KeyUp("c")
 	app.Advance(time.Second / 30)
 	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-viewport") == nil || app.Find("id:char-3d-gpu") == nil {
-		t.Fatal("expected WoW 3-column Paperdoll Character Window with embedded 3D gpu.View")
+		t.Fatal("expected 3-column Paperdoll Character Window with embedded 3D gpu.View")
 	}
 	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") {
 		t.Fatalf("unexpected character window title: %q", nameNode.Text)
@@ -1061,7 +1061,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("unexpected character window level: %q", lvlNode.Text)
 	}
 	if app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil || app.Find("id:char-equip-2") == nil {
-		t.Fatal("expected full 18-slot WoW paperdoll with mainhand, chest, and trinket visible by default")
+		t.Fatal("expected full 18-slot paperdoll with mainhand, chest, and trinket visible by default")
 	}
 	// Verify artImageSource caches pre-decoded *image.RGBA pointers so NSGo
 	// mounts icons synchronously with zero async JPEG decode or fade-in.
@@ -1084,7 +1084,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatal("expected minimap signal to remain unchanged across idle ticks when world state did not change")
 	}
 
-	// Character Window should open left-docked (classic WoW placement), then track 1:1 on drag.
+	// Character Window should open left-docked (classic placement), then track 1:1 on drag.
 	startOff := state.winStack.Offset("character")
 	if startOff.X >= -50 {
 		t.Fatalf("expected Character Window to default to left-docked offset, got startOff=%v", startOff)
@@ -1097,12 +1097,12 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected 1:1 titlebar OnPan drag delta of (+75,+15) without jump, got start=%v end=%v delta=(%.1f,%.1f)", startOff, got, dx, dy)
 	}
 
-	// Verify clicking any equipped WoW paperdoll slot (e.g. Helm = slot 3) unequips it into Bag,
+	// Verify clicking any equipped paperdoll slot (e.g. Helm = slot 3) unequips it into Bag,
 	// and equipping it from Bag puts it right back onto the Character Window!
 	if state.profileSig.Get().Equipped[3] != "starlight-helm" {
 		t.Fatalf("expected starter starlight-helm equipped in slot 3, got %q", state.profileSig.Get().Equipped[3])
 	}
-	// Hovering an equipped card displays the WoW item tooltip right beside the cursor inside the window.
+	// Hovering an equipped card displays the item tooltip right beside the cursor inside the window.
 	app.Hover("id:char-equip-3")
 	app.Advance(time.Second / 30)
 	if !app.Exists("id:item-tooltip") {
@@ -1271,14 +1271,14 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	app.Press("id:character-close")
 	app.Advance(time.Second / 30)
 	if len(app.Query("id:character-modal")) != 0 {
-		t.Fatal("expected character-close button to close WoW Character Window")
+		t.Fatal("expected character-close button to close Character Window")
 	}
 
-	// Clicking the bottom-HUD hero portrait also opens WoW Character Window and remounts char-3d-gpu.
+	// Clicking the bottom-HUD hero portrait also opens Character Window and remounts char-3d-gpu.
 	app.Press("id:hud-portrait-btn")
 	app.Advance(time.Second / 30)
 	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-gpu") == nil {
-		t.Fatal("expected clicking hero portrait to reopen WoW Character Window with char-3d-gpu")
+		t.Fatal("expected clicking hero portrait to reopen Character Window with char-3d-gpu")
 	}
 }
 
@@ -1993,7 +1993,7 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		return state.hasSnap && state.profileSig.Get().Level >= 1
 	}, "initial snapshot & profile")
 
-	// 1. Open Dungeon Panel, select Wing 1 (Frostspire Sanctum) + Mythic+ (diff=2), verify real loot preview tiles.
+	// 1. Open Dungeon Panel, select Wing 1 (Frostspire Sanctum) + Mythic Ascent (diff=2), verify real loot preview tiles.
 	app.Press("id:dock-lfg")
 	app.Advance(time.Second / 30)
 	if app.Find("id:lfg-modal") == nil {
@@ -2006,12 +2006,12 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		t.Fatal("expected real loot preview icon tiles (lfg-loot-0..5) inside Dungeon Challenge panel")
 	}
 
-	// 2. Click Instant Enter (AI 助战) -> enters Frostspire Sanctum at Mythic+ difficulty.
+	// 2. Click Instant Enter (AI 助战) -> enters Frostspire Sanctum at Mythic Ascent difficulty.
 	app.Press("id:lfg-enter-btn")
 	waitFor(func() bool {
 		vm := state.hud.Get()
 		return vm.zone == protocol.ZoneDungeon && vm.encounterIdx == 1 && vm.difficulty == 2
-	}, "entering Frostspire Sanctum (Wing 1) at Mythic+ (diff 2)")
+	}, "entering Frostspire Sanctum (Wing 1) at Mythic Ascent (diff 2)")
 
 	// 3. Simulate a dungeon victory with LastClear payload and verify the Victory Settlement Overlay.
 	prof := *state.profileSig.Get()
@@ -2049,7 +2049,7 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		t.Fatalf("expected S grade for 38s clear, got %q", g)
 	}
 
-	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) without an owned keystone skips Mythic+ (which only opens the owned keystone's dungeon) and advances to Wing 2 Normal.
+	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) without an owned keystone skips Mythic Ascent (which only opens the owned keystone's dungeon) and advances to Wing 2 Normal.
 	app.Press("id:victory-next-btn")
 	waitFor(func() bool {
 		cur := state.hud.Get()
@@ -2933,11 +2933,11 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 		}
 	}
 
-	// 2. Select Mythic+ (diff 3) -> verify M+ Keystone bar & affix bar. A fresh character owns no keystone, so the server refuses to raise the level instead of letting the client pick any key.
+	// 2. Select Mythic Ascent (diff 3) -> verify M+ Keystone bar & affix bar. A fresh character owns no keystone, so the server refuses to raise the level instead of letting the client pick any key.
 	app.Press("id:lfg-diff-3")
 	app.Advance(time.Second / 30)
 	if app.Find("id:lfg-mplus-bar") == nil || app.Find("id:lfg-key-plus") == nil {
-		t.Fatal("expected M+ Keystone bar when Mythic+ difficulty is selected")
+		t.Fatal("expected M+ Keystone bar when Mythic Ascent difficulty is selected")
 	}
 	for range 3 {
 		app.Press("id:lfg-key-plus")
@@ -4120,9 +4120,9 @@ func TestZhNoticeTranslatesRemainingServerNotices(t *testing.T) {
 		"Unlocked and equipped new outfit":                     "已解锁并穿戴新时装",
 		"Selected mount: 风语狼":                                  "已选择坐骑：风语狼",
 		"Summoned mount: 风语狼 (+60% speed)":                     "已召唤坐骑：风语狼（移速 +60%）",
-		"Collected 风神瞳 (+10 Max Stamina)":                       "已收集 风神瞳（最大体力 +10）",
+		"Collected 灵种 (+10 Max Stamina)":                        "已收集 灵种（最大体力 +10）",
 		"Queued for Random 10-Player Raid (Cross-Realm) (Heroic)": "已加入匹配队列：随机 10 人团队副本（英雄）",
-		"Queued for Dungeon (Mythic+)":                           "已加入匹配队列：地下城（史诗 M+）",
+		"Queued for Dungeon (Mythic Ascent)":                           "已加入匹配队列：地下城（史诗秘境）",
 		"Cancelled buff: 狂战合剂":                                  "已取消增益：狂战合剂",
 		"Salvaged 3 gear (+30g, +6 shards)":                      "已分解 3 件装备（+30 金币，+6 以太碎片）",
 		"Chest: +50G +3 Shards":                                  "开启宝箱：+50 金币，+3 以太碎片",

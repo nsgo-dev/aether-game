@@ -6,18 +6,18 @@ A cel-shaded 3D dungeon MMORPG built in pure Go on [NSGo](https://github.com/nsg
 
 - **Authoritative From Day One**: Solo local launches run the exact same `pkg/server` + `pkg/sim` stack in-process over `netplay` loopback; passing `-ws` connects to a standalone dedicated server.
 - **Open-World Hub Shards and Per-Party Instances**: With `-hub` (the default) the dedicated server quick-joins players into open-world hub shards of up to `-hub-size` players (default 50) and runs every dungeon or raid in its own instance room of up to `-instance-size` players (default 10). Entering a dungeon portal moves the party into a fresh instance; leaving moves everyone back to a hub shard. Tagged rooms (`-room <tag>`) stay standalone rooms that switch the whole room between the open world and a dungeon together.
-- **Genshin × WoW 6-Slot Skill System (18 YAML-Driven Skills, 3-Hit Combos, AoE & Elemental Bursts)**:
-  - **Vanguard (Tank, `-class 0`)**: `Shield Slam` (3-hit combo), `Taunt Roar`, `Aegis Ward`, `Disrupt Bash` (interrupt), `Gale Shatter` (Anemo AoE), `Celestial Bastion` (100-energy Pyro Burst + party ward)
-  - **Cleric (Healer, `-class 1`)**: `Radiant Bolt` (3-hit combo), `Holy Mend`, `Purify Pulse` (dispel), `Sanctuary`, `Radiant Bloom` (Cryo AoE heal + frost pulse), `Astral Benediction` (100-energy Anemo Burst party heal + cleanse)
-  - **Arcanist (DPS, `-class 2`)**: `Arcane Bolt` (3-hit combo), `Solar Burn`, `Counterspell` (interrupt), `Starfall`, `Storm Nova` (Electro AoE), `Celestial Cataclysm` (100-energy Pyro guaranteed-crit meteor Burst)
+- **Action-Combat × Trinity-MMO 6-Slot Skill System (18 YAML-Driven Skills, 3-Hit Combos, AoE & Elemental Bursts)**:
+  - **Vanguard (Tank, `-class 0`)**: `Shield Slam` (3-hit combo), `Taunt Roar`, `Aegis Ward`, `Disrupt Bash` (interrupt), `Gale Shatter` (Gale AoE), `Celestial Bastion` (100-energy Ember Burst + party ward)
+  - **Cleric (Healer, `-class 1`)**: `Radiant Bolt` (3-hit combo), `Holy Mend`, `Purify Pulse` (dispel), `Sanctuary`, `Radiant Bloom` (Frost AoE heal + frost pulse), `Astral Benediction` (100-energy Gale Burst party heal + cleanse)
+  - **Arcanist (DPS, `-class 2`)**: `Arcane Bolt` (3-hit combo), `Solar Burn`, `Counterspell` (interrupt), `Starfall`, `Storm Nova` (Storm AoE), `Celestial Cataclysm` (100-energy Ember guaranteed-crit meteor Burst)
   - **Skill Book & Upgrades (`V`)**: Level every active skill from `Lv.1` to `Lv.5` (`+12%` effectiveness per rank) using Gold & Aether Shards, with live Elemental Energy gauge (`0..100`) and 3-hit combo indicator on the 6-slot action bar.
-- **640 m × 640 m Four-Biome Open World & World Map (`M`)**: 8×8 chunked heightfield continent with shader multi-biome splatting across **Windrise Plains** (Sanctuary Town), **Dragonfrost Peaks**, **Amber Canyon**, and **Emerald Wetlands** (lake & Sunken Temple); **8 Statues of The Seven / Waypoints**, **16 Treasure Chests**, **12 Anemoculi (`+10` permanent Max Stamina each)**, **6 Anemo Wind Currents**, **12 gathering nodes**, and **27 wild monster camps + 2 World Bosses**. `M` opens the contour **World Map** with pan/zoom (`0.8×..3.0×`), region fog-of-war, click-to-teleport, and custom tracking pins shown on the top compass.
-- **Genshin Elemental Reactions, Critical Hits & Floating Combat Numbers**: Skills apply `Pyro`, `Cryo`, `Electro`, and `Anemo` auras that detonate into **Melt**, **Overload**, **Superconduct** (DEF expose), and **Swirl**, paired with critical hits and 3D-projected floating combat popups.
+- **640 m × 640 m Four-Biome Open World & World Map (`M`)**: 8×8 chunked heightfield continent with shader multi-biome splatting across **Windrise Plains** (Sanctuary Town), **Dragonfrost Peaks**, **Amber Canyon**, and **Emerald Wetlands** (lake & Sunken Temple); **8 Aether Obelisks / Waypoints**, **16 Treasure Chests**, **12 Skyseeds (`+10` permanent Max Stamina each)**, **6 Gale Updrafts**, **12 gathering nodes**, and **27 wild monster camps + 2 World Bosses**. `M` opens the contour **World Map** with pan/zoom (`0.8×..3.0×`), region fog-of-war, click-to-teleport, and custom tracking pins shown on the top compass.
+- **Elemental Reactions, Critical Hits & Floating Combat Numbers**: Skills apply `Ember`, `Frost`, `Storm`, and `Gale` auras that detonate into **Steamburst**, **Flashfire**, **Brittlecharge** (DEF expose), and **Galespread**, paired with critical hits and 3D-projected floating combat popups.
 - **Dungeons, Raids and Four Difficulty Tiers**:
   - **Three 5-player dungeon wings and three 10-player raid bosses (`data/encounters.yaml`)**: `Aether Spire` (`Aether Sentinel`), `Frostspire Sanctum` (`Glacial Sovereign`), `Astral Citadel` (`Astral Arbiter`), and the Abyssal Sanctum raid (`Abyssal Warden`, `Frostfire Twins`, `Eclipse Emperor`). Every boss has its own signature mechanic and a phase-2 rotation built from data-driven primitives (nova, interrupt, stack soak, tank buster, donut, explosive orbs, summoned adds).
-  - **Four difficulty tiers**: `Normal` (1.0× HP), `Heroic` (1.5×), `Mythic` (2.2×), and `Mythic+` (2.8× HP with keystone levels and rotating affixes), with matching reward multipliers.
+  - **Four difficulty tiers**: `Normal` (1.0× HP), `Heroic` (1.5×), `Mythic` (2.2×), and `Mythic Ascent` (2.8× HP with keystone levels and rotating affixes), with matching reward multipliers.
   - **18 Class Talents (`N`)**: 6 investable talents across 2 specialization branches per class (1 point per level, full reset supported).
-  - **Equipment Enhancement (`+0..+10`), Consumables (`Q` / `7`) & Merchant Shop**: Spend Gold & Shards to enhance equipment slots, buy potions & gear from Merchant Katheryne, and drink Health/Mana Potions mid-combat.
+  - **Equipment Enhancement (`+0..+10`), Consumables (`Q` / `7`) & Merchant Shop**: Spend Gold & Shards to enhance equipment slots, buy potions & gear from Merchant Liora, and drink Health/Mana Potions mid-combat.
   - **24 quests** across main story, side quests (including a three-leg continental expedition chain through Dragonfrost Peaks, Amber Canyon, and Emerald Wetlands), daily and weekly commissions (including a weekly Abyssal Sanctum raid quest), and world bounties.
   - **Yarn Spinner Branching NPC Dialogue (`E`)**: 6 Town NPCs (Forgemaster, Quest Keeper, Merchant, Dungeon Guide, Class Trainer, Sanctuary Guard) powered by `pkg/dialogue.Runner` (`data/npc.yarn`).
 - **MMO Social Layer**: A server-wide `SocialHub` shared by every room provides online presence, guilds (ranks, perks, shop, guild chat), friends (requests, gifts, block list), whispers, cross-room LFG and PvP queues, leaderboards, an Auction House whose listed items are held in escrow until sold or returned, and a mail courier that delivers letters to characters in any room or offline. Live operations (announcements, player reports, bans and mutes persisted in the store, anti-cheat alerts) run through the `LiveOpsHub` and the token-protected `/admin/*` HTTP API.
@@ -37,7 +37,7 @@ make dev-client
 Controls:
 - `WASD` / Arrow keys: Move (moving interrupts active spell casts)
 - Left mouse click: Basic attack · Left mouse drag: Orbit & pitch camera · Mouse wheel: Zoom camera
-- `Space`: Jump / deploy Wind Glider mid-air (soar higher inside Anemo Wind Currents) · `Shift`: Dodge-Dash with i-frames
+- `Space`: Jump / deploy Wind Glider mid-air (soar higher inside Gale Updrafts) · `Shift`: Dodge-Dash with i-frames
 - `1`–`6` (or click the 6-slot action bar): `1`/LMB 3-hit combo, `2`–`4` core skills, `5` Elemental AoE, `6` 100-energy Elemental Burst · `V`: Skill Book & Upgrades · `Q` / `7`: Health / Mana Potions · `Tab`: Cycle Boss / Adds · `F1`–`F3`: Select ally
 - Optional custom hero model: `cd apps/client && go tool nsgo dev -- -avatar /path/to/hero.glb`
 - `C`: Character & Equipment · `B`: 48-slot Bag, Enhancement & Forge · `L`: Quest Log · `M`: World Map · `K`: Professions · `O`: Friends · `[` / `]`: Party / Guild · `Y`: Auction House · `I`: Group Finder
@@ -119,6 +119,16 @@ docker run -p 8443:8443 -p 8444:8444/udp -p 8445:8445 -v aether-data:/data aethe
 ### Backups
 
 All persistent state (characters, accounts, guilds, auction listings, mail, friends, sanctions) lives in the one database. For SQLite, take online backups with `sqlite3 /data/aether.db ".backup '/backups/aether-$(date +%F).db'"` (safe while the server runs in WAL mode) or copy the `aether.db`, `aether.db-wal` and `aether.db-shm` files together while the server is stopped. Restore by stopping the server and putting the backup in place of `aether.db`.
+
+## Naming
+
+Aether is an original setting. Every place, character, element, reaction, item and system name in the game is our own and must not borrow names from existing games:
+
+- Elements: `Ember` (火), `Frost` (冰), `Storm` (雷), `Gale` (风), `Tide` (水). Reactions: `Steamburst` (蒸爆, Ember + Frost), `Flashfire` (闪燃, Ember + Storm), `Brittlecharge` (脆雷, Frost + Storm), `Galespread` (风散, Gale + any).
+- World: the `Windrise` (风起) plains around Sanctuary Town, `Aether Obelisks` (以太方尖碑) as teleport waypoints, `Skyseeds` (灵种) as the stamina collectibles, `Gale Updrafts` for the glider currents.
+- Systems: `Mythic Ascent` (史诗秘境) keystone dungeons with `秘境钥石` keystones, `秘法战技` / `奥义爆发` for the elemental skill and burst slots, the `Sanctuary Homestone` (归乡石) recall item.
+
+`internal/repocheck` enforces this: its denylist test fails when a known name from another game appears in code, data, assets or docs. Old save IDs that were renamed are remapped on load (`data/items.yaml` `renamed:` and `pkg/progression/legacy_ids.go`), which are the only places allowed to spell them.
 
 ## Test & Verify
 

@@ -471,7 +471,7 @@ func (p *Profile) SortBank() {
 }
 
 // RollOverworldDrops rolls real item drops for a defeated overworld monster kind
-// (1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite).
+// (1=Slime, 2=RuinStalker, 3=VoidCaster, 4=WorldElite).
 func (p *Profile) RollOverworldDrops(mobKind uint8) []loot.Drop {
 	if p.Loot == nil {
 		return nil

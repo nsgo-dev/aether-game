@@ -37,9 +37,9 @@ func TestFourBiomeContinentTerrainAndLandmarks(t *testing.T) {
 	}
 
 	// Verify continent exploration capacities fit cleanly within uint16 bitmasks.
-	if len(world.Waypoints) != 8 || len(world.Chests) != 16 || len(world.Oculi) != 12 || len(world.WindCurrents) != 6 {
-		t.Fatalf("unexpected landmark counts: wp=%d chests=%d oculi=%d winds=%d",
-			len(world.Waypoints), len(world.Chests), len(world.Oculi), len(world.WindCurrents))
+	if len(world.Waypoints) != 8 || len(world.Chests) != 16 || len(world.Skyseeds) != 12 || len(world.WindCurrents) != 6 {
+		t.Fatalf("unexpected landmark counts: wp=%d chests=%d skyseeds=%d winds=%d",
+			len(world.Waypoints), len(world.Chests), len(world.Skyseeds), len(world.WindCurrents))
 	}
 	if len(world.MonsterCamps) < 20 {
 		t.Fatalf("expected >= 20 monster camps across 4 biomes, got %d", len(world.MonsterCamps))

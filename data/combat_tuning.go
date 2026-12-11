@@ -38,7 +38,7 @@ func validateSkillTuning(sk *SkillSlotDef, slot int, def ability.Def, effects ma
 		}
 	}
 	switch sk.Element {
-	case "", "pyro", "cryo", "electro", "anemo":
+	case "", "ember", "frost", "storm", "gale":
 	default:
 		return fmt.Errorf("unknown element %q", sk.Element)
 	}

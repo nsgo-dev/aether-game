@@ -208,11 +208,11 @@ func TestLootPartialPickupLeavesRemainderOnGround(t *testing.T) {
 	prof.BagBound = [progression.BagSize]bool{}
 	_, _ = prof.Bag.Add("aether-shard", 995)
 	for range progression.BagSize - 1 {
-		_, _ = prof.Bag.Add("skyward-blade", 1)
+		_, _ = prof.Bag.Add("zenith-blade", 1)
 	}
 	prof.Bank.Clear()
 	for range progression.BankSize {
-		_, _ = prof.Bank.Add("skyward-blade", 1)
+		_, _ = prof.Bank.Add("zenith-blade", 1)
 	}
 	gold := prof.Gold
 

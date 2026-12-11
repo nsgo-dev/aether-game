@@ -1,10 +1,7 @@
 // Package world defines the shared 640m x 640m deterministic four-biome
 // open-world heightfield (Aethelgard / Windrise Continent, backed by NSGo
 // Game's pkg/world3d.Heightmap), Sanctuary Town safe zone, 4 distinct biomes,
-// 8 teleport waypoints / Statues of The Seven, 16 treasure chests, 12
-// collectible Anemoculi, 6 Anemo wind currents, 4 town NPCs, and 24 wild
-// monster camps + 2 roaming World Bosses. It has zero UI/GPU dependencies so
-// server simulation and 3D rendering sample identical terrain heights.
+// 8 teleport waypoints / Aether Obelisks, 16 treasure chests, 12 collectible Skyseeds, 6 Gale updrafts, 4 town NPCs, and 24 wild monster camps + 2 roaming World Bosses. It has zero UI/GPU dependencies so server simulation and 3D rendering sample identical terrain heights.
 package world
 
 import (
@@ -30,7 +27,7 @@ const (
 type BiomeID uint8
 
 const (
-	BiomeWindrise    BiomeID = 0 // Central lush Mondstadt meadow & Sanctuary Town
+	BiomeWindrise    BiomeID = 0 // Central lush Windrise meadow & Sanctuary Town
 	BiomeDragonfrost BiomeID = 1 // NW/North high-altitude snowy peaks & frozen shrine
 	BiomeAmberCanyon BiomeID = 2 // NE/East warm terracotta sandstone mesas & ancient ruins
 	BiomeWetlands    BiomeID = 3 // South/SW shimmering Emerald Lake basin & sunken temple
@@ -48,13 +45,13 @@ type BiomeDef struct {
 
 // Biomes lists the four seamless open-world biomes.
 var Biomes = [4]BiomeDef{
-	{ID: BiomeWindrise, Name: "风起草原", Subtitle: "蒙德风格圣殿主城与绿野丘陵", CenterX: 0, CenterZ: 0, RevealWPID: 0},
+	{ID: BiomeWindrise, Name: "风起草原", Subtitle: "风车圣殿主城与绿野丘陵", CenterX: 0, CenterZ: 0, RevealWPID: 0},
 	{ID: BiomeDragonfrost, Name: "龙脊雪原", Subtitle: "极寒高海拔冰晶雪峰与冻土祭坛", CenterX: -145, CenterZ: -145, RevealWPID: 3},
 	{ID: BiomeAmberCanyon, Name: "琥珀峡谷", Subtitle: "赤岩丹霞高地与古岩巨像战场", CenterX: 165, CenterZ: -45, RevealWPID: 5},
 	{ID: BiomeWetlands, Name: "翡翠湖泽", Subtitle: "碧波大湖、栈桥群岛与沉没神庙", CenterX: 15, CenterZ: 175, RevealWPID: 7},
 }
 
-// WaypointDef describes an unlockable fast-travel anchor or Statue of The Seven.
+// WaypointDef describes an unlockable fast-travel anchor or Aether Obelisk.
 type WaypointDef struct {
 	ID              string
 	Name            string
@@ -74,8 +71,8 @@ type ChestDef struct {
 	ItemID string
 }
 
-// OculusDef describes a floating Anemoculus collectible orb (+10 permanent Max Stamina).
-type OculusDef struct {
+// SkyseedDef describes a floating Skyseed collectible orb (+10 permanent Max Stamina).
+type SkyseedDef struct {
 	ID      string
 	Name    string
 	X, Y, Z float32 // Y is height offset above ground
@@ -87,8 +84,8 @@ type OculusDef struct {
 type MonsterCampDef struct {
 	ID      string
 	Name    string
-	Kind    uint8 // 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite/WorldBoss
-	Element uint8 // 1=Pyro, 2=Cryo, 3=Electro, 4=Anemo
+	Kind    uint8 // 1=Slime, 2=RuinStalker, 3=VoidCaster, 4=WorldElite/WorldBoss
+	Element uint8 // 1=Ember, 2=Frost, 3=Storm, 4=Gale
 	Level   uint8
 	X, Z    float32
 	MaxHP   float64
@@ -98,7 +95,7 @@ type MonsterCampDef struct {
 	Shards  int
 }
 
-// WindCurrentDef describes an Anemo updraft wind field that lifts gliding players skyward.
+// WindCurrentDef describes a Gale updraft wind field that lifts gliding players upward.
 type WindCurrentDef struct {
 	ID         string
 	Name       string
@@ -107,7 +104,7 @@ type WindCurrentDef struct {
 	LiftHeight float32
 }
 
-// WindCurrents lists the 6 overworld Anemo updraft columns across the continent.
+// WindCurrents lists the 6 overworld Gale updraft columns across the continent.
 var WindCurrents = []WindCurrentDef{
 	{ID: "wind-cliff", Name: "风起高崖风场", X: -18, Z: -8, Radius: 4.5, LiftHeight: 15.0},
 	{ID: "wind-lake", Name: "翡翠湖风场", X: -10, Z: 25, Radius: 4.2, LiftHeight: 13.0},
@@ -117,17 +114,17 @@ var WindCurrents = []WindCurrentDef{
 	{ID: "wind-temple", Name: "沉没神庙风场", X: 65, Z: 155, Radius: 5.2, LiftHeight: 19.0},
 }
 
-// Waypoints lists the 8 overworld teleport anchors & Statues of The Seven.
+// Waypoints lists the 8 overworld teleport anchors & Aether Obelisks.
 // Indices 0..2 keep their original Windrise Plains coordinates for compatibility.
 var Waypoints = []WaypointDef{
-	{ID: "wp-sanctuary", Name: "圣殿广场七天神像", Region: BiomeWindrise, IsStatue: true, X: -9.8, Z: 5.2, DefaultUnlocked: true},
+	{ID: "wp-sanctuary", Name: "圣殿广场以太方尖碑", Region: BiomeWindrise, IsStatue: true, X: -9.8, Z: 5.2, DefaultUnlocked: true},
 	{ID: "wp-windcliff", Name: "风起高崖锚点", Region: BiomeWindrise, X: -36, Z: -24, DefaultUnlocked: false},
 	{ID: "wp-ruins", Name: "古代遗迹锚点", Region: BiomeWindrise, X: 38, Z: 22, DefaultUnlocked: false},
-	{ID: "wp-dragonfrost-statue", Name: "龙脊雪原七天神像", Region: BiomeDragonfrost, IsStatue: true, X: -158, Z: -145, DefaultUnlocked: false},
+	{ID: "wp-dragonfrost-statue", Name: "龙脊雪原以太方尖碑", Region: BiomeDragonfrost, IsStatue: true, X: -158, Z: -145, DefaultUnlocked: false},
 	{ID: "wp-frost-ridge", Name: "寒霜峰顶锚点", Region: BiomeDragonfrost, X: -45, Z: -225, DefaultUnlocked: false},
-	{ID: "wp-amber-statue", Name: "琥珀峡谷七天神像", Region: BiomeAmberCanyon, IsStatue: true, X: 175, Z: -115, DefaultUnlocked: false},
+	{ID: "wp-amber-statue", Name: "琥珀峡谷以太方尖碑", Region: BiomeAmberCanyon, IsStatue: true, X: 175, Z: -115, DefaultUnlocked: false},
 	{ID: "wp-amber-mesa", Name: "赤岩古道锚点", Region: BiomeAmberCanyon, X: 215, Z: 55, DefaultUnlocked: false},
-	{ID: "wp-wetlands-statue", Name: "翡翠神庙七天神像", Region: BiomeWetlands, IsStatue: true, X: 95, Z: 188, DefaultUnlocked: false},
+	{ID: "wp-wetlands-statue", Name: "翡翠神庙以太方尖碑", Region: BiomeWetlands, IsStatue: true, X: 95, Z: 188, DefaultUnlocked: false},
 }
 
 // Chests lists the 16 discoverable overworld treasure chests across all 4 biomes.
@@ -150,20 +147,20 @@ var Chests = []ChestDef{
 	{ID: "chest-south-cliff", Name: "南岸灯塔秘藏", X: -175, Z: 150, Gold: 210, Shards: 9, ItemID: "frostweave-mantle"},
 }
 
-// Oculi lists the 12 floating Anemoculus collectibles scattered across the continent.
-var Oculi = []OculusDef{
-	{ID: "oculus-windmill", Name: "风车之巅风神瞳", X: -26, Y: 4.5, Z: -30},
-	{ID: "oculus-plaza-east", Name: "圣殿东崖风神瞳", X: 32, Y: 3.2, Z: -18},
-	{ID: "oculus-lake-pier", Name: "翡翠栈桥风神瞳", X: -16, Y: 3.5, Z: 36},
-	{ID: "oculus-ruins-altar", Name: "古遗迹祭坛风神瞳", X: 38, Y: 4.2, Z: 22},
-	{ID: "oculus-frost-pass", Name: "霜风隘口风神瞳", X: -115, Y: 4.0, Z: -102},
-	{ID: "oculus-frost-statue", Name: "龙脊冰峰风神瞳", X: -168, Y: 5.5, Z: -172},
-	{ID: "oculus-north-peak", Name: "极北雪冠风神瞳", X: -38, Y: 4.8, Z: -215},
-	{ID: "oculus-amber-gate", Name: "琥珀峡口风神瞳", X: 140, Y: 4.5, Z: -80},
-	{ID: "oculus-amber-pillar", Name: "赤岩天柱风神瞳", X: 195, Y: 5.2, Z: -120},
-	{ID: "oculus-east-mesa", Name: "丹霞绝顶风神瞳", X: 208, Y: 4.2, Z: 48},
-	{ID: "oculus-emerald-isle", Name: "翡翠湖心风神瞳", X: -60, Y: 3.8, Z: 168},
-	{ID: "oculus-sunken-temple", Name: "沉没神庙风神瞳", X: 98, Y: 5.0, Z: 195},
+// Skyseeds lists the 12 floating Skyseed collectibles scattered across the continent. Saves written before the rename keyed them by a legacy ID; pkg/progression maps those on restore.
+var Skyseeds = []SkyseedDef{
+	{ID: "skyseed-windmill", Name: "风车之巅灵种", X: -26, Y: 4.5, Z: -30},
+	{ID: "skyseed-plaza-east", Name: "圣殿东崖灵种", X: 32, Y: 3.2, Z: -18},
+	{ID: "skyseed-lake-pier", Name: "翡翠栈桥灵种", X: -16, Y: 3.5, Z: 36},
+	{ID: "skyseed-ruins-altar", Name: "古遗迹祭坛灵种", X: 38, Y: 4.2, Z: 22},
+	{ID: "skyseed-frost-pass", Name: "霜风隘口灵种", X: -115, Y: 4.0, Z: -102},
+	{ID: "skyseed-frost-statue", Name: "龙脊冰峰灵种", X: -168, Y: 5.5, Z: -172},
+	{ID: "skyseed-north-peak", Name: "极北雪冠灵种", X: -38, Y: 4.8, Z: -215},
+	{ID: "skyseed-amber-gate", Name: "琥珀峡口灵种", X: 140, Y: 4.5, Z: -80},
+	{ID: "skyseed-amber-pillar", Name: "赤岩天柱灵种", X: 195, Y: 5.2, Z: -120},
+	{ID: "skyseed-east-mesa", Name: "丹霞绝顶灵种", X: 208, Y: 4.2, Z: 48},
+	{ID: "skyseed-emerald-isle", Name: "翡翠湖心灵种", X: -60, Y: 3.8, Z: 168},
+	{ID: "skyseed-sunken-temple", Name: "沉没神庙灵种", X: 98, Y: 5.0, Z: 195},
 }
 
 // TownNPCs are declared in npc.go with patrol routes and service metadata.
@@ -176,8 +173,8 @@ var MonsterCamps = []MonsterCampDef{
 	{ID: "mob-slime-w1", Name: "冰史莱姆", Kind: 1, Element: 2, Level: 2, X: -24, Z: 8, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
 	{ID: "mob-stalker-s1", Name: "遗迹巡逻兵", Kind: 2, Element: 0, Level: 3, X: 8, Z: 28, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
 	{ID: "mob-stalker-s2", Name: "遗迹突袭者", Kind: 2, Element: 3, Level: 3, X: -10, Z: 30, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
-	{ID: "mob-mage-w1", Name: "深渊冰法师", Kind: 3, Element: 2, Level: 4, X: -34, Z: -16, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
-	{ID: "mob-mage-e1", Name: "深渊火法师", Kind: 3, Element: 1, Level: 4, X: 34, Z: -18, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
+	{ID: "mob-mage-w1", Name: "虚渊霜术士", Kind: 3, Element: 2, Level: 4, X: -34, Z: -16, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
+	{ID: "mob-mage-e1", Name: "虚渊炎术士", Kind: 3, Element: 1, Level: 4, X: 34, Z: -18, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
 	{ID: "mob-stalker-n1", Name: "星岭守卫", Kind: 2, Element: 3, Level: 4, X: 18, Z: -38, MaxHP: 280, Damage: 21, Gold: 45, XP: 58, Shards: 2},
 	{ID: "mob-elite-ruins", Name: "翡翠遗迹精英", Kind: 4, Element: 2, Level: 6, X: 40, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
 	{ID: "mob-elite-cliff", Name: "风崖风暴巨像", Kind: 4, Element: 4, Level: 6, X: -38, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
@@ -185,14 +182,14 @@ var MonsterCamps = []MonsterCampDef{
 	// Dragonfrost Peaks (NW / North snowfield)
 	{ID: "mob-frost-slime1", Name: "极寒冰史莱姆", Kind: 1, Element: 2, Level: 5, X: -98, Z: -96, MaxHP: 220, Damage: 18, Gold: 36, XP: 46, Shards: 2},
 	{ID: "mob-frost-slime2", Name: "雪原冰史莱姆", Kind: 1, Element: 2, Level: 5, X: -125, Z: -132, MaxHP: 230, Damage: 19, Gold: 38, XP: 48, Shards: 2},
-	{ID: "mob-frost-mage", Name: "龙脊深渊冰法师", Kind: 3, Element: 2, Level: 7, X: -145, Z: -150, MaxHP: 420, Damage: 28, Gold: 72, XP: 90, Shards: 4},
+	{ID: "mob-frost-mage", Name: "龙脊虚渊霜术士", Kind: 3, Element: 2, Level: 7, X: -145, Z: -150, MaxHP: 420, Damage: 28, Gold: 72, XP: 90, Shards: 4},
 	{ID: "mob-frost-guard", Name: "霜晶遗迹重机", Kind: 2, Element: 2, Level: 8, X: -60, Z: -195, MaxHP: 460, Damage: 29, Gold: 78, XP: 96, Shards: 4},
 	{ID: "worldboss-frost", Name: "【世界首领】龙脊霜龙守卫", Kind: 4, Element: 2, Level: 10, X: -178, Z: -182, MaxHP: 1450, Damage: 42, Gold: 260, XP: 320, Shards: 12},
 
 	// Amber Canyon (NE / East terracotta mesas)
 	{ID: "mob-amber-slime1", Name: "炽岩火史莱姆", Kind: 1, Element: 1, Level: 5, X: 118, Z: -55, MaxHP: 220, Damage: 19, Gold: 36, XP: 46, Shards: 2},
-	{ID: "mob-amber-mage", Name: "琥珀深渊火法师", Kind: 3, Element: 1, Level: 7, X: 158, Z: -98, MaxHP: 430, Damage: 29, Gold: 74, XP: 92, Shards: 4},
-	{ID: "mob-amber-stalker1", Name: "赤岩遗迹守卫", Kind: 2, Element: 3, Level: 8, X: 198, Z: 38, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
+	{ID: "mob-amber-mage", Name: "琥珀虚渊炎术士", Kind: 3, Element: 1, Level: 7, X: 158, Z: -98, MaxHP: 430, Damage: 29, Gold: 74, XP: 92, Shards: 4},
+	{ID: "mob-amber-stalker1", Name: "赤岩古迹哨卫", Kind: 2, Element: 3, Level: 8, X: 198, Z: 38, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
 	{ID: "mob-amber-stalker2", Name: "丹霞雷霆哨兵", Kind: 2, Element: 3, Level: 8, X: 225, Z: 62, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
 	{ID: "worldboss-amber", Name: "【世界首领】琥珀古岩巨像", Kind: 4, Element: 1, Level: 10, X: 202, Z: -142, MaxHP: 1500, Damage: 44, Gold: 280, XP: 340, Shards: 12},
 
@@ -300,7 +297,7 @@ func evalOverworldHeight(x, z float32) float32 {
 	xf := float64(x)
 	zf := float64(z)
 
-	// Rolling base Mondstadt meadows.
+	// Rolling base Windrise meadows.
 	hills := 2.4*math.Sin(xf*0.045)*math.Cos(zf*0.042) +
 		1.6*math.Sin((xf+zf)*0.072) +
 		0.8*math.Cos((xf-zf)*0.11)

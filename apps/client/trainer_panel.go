@@ -382,7 +382,7 @@ func (a *clientApp) trainerModal() core.Node {
 								Children: []core.Node{
 									makeClassCard(0, "圣盾先锋", "坦克", "高额护盾、群体嘲讽与破招打断，稳控野外精英与秘境首领仇恨。"),
 									makeClassCard(1, "星辉牧师", "治疗", "圣光单体治疗、群体庇护与减益驱散，保障小队续航与安全。"),
-									makeClassCard(2, "奥术学者", "输出", "火/雷/冰元素爆发与高暴击连携，快速触发超载与融化反应。"),
+									makeClassCard(2, "奥术学者", "输出", "火/雷/冰奥义爆发与高暴击连携，快速触发闪燃与蒸爆反应。"),
 								},
 							},
 							core.View{
@@ -402,7 +402,7 @@ func (a *clientApp) trainerModal() core.Node {
 										Style: core.Style{FlexGrow: 1, Gap: 3},
 										Children: []core.Node{
 											core.Text{Content: "圣殿战备赐福", Style: core.Style{Color: aeGoldText, FontSize: 15, FontWeight: core.FontWeightBold}},
-											core.Text{Content: "瞬间回满生命、法力、体力与 100% 元素爆发充能，并获得移速与减伤祝福。", Style: core.Style{Color: aeIvory, FontSize: 11.5}},
+											core.Text{Content: "瞬间回满生命、法力、体力与 100% 奥义爆发充能，并获得移速与减伤祝福。", Style: core.Style{Color: aeIvory, FontSize: 11.5}},
 										},
 									},
 									base.Button{
