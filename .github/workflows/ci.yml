@@ -10,6 +10,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # gofmt -l must print nothing: any listed file fails the job.
+  gofmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt -l
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:"
+            echo "$unformatted"
+            exit 1
+          fi
+
   test-and-vet:
     strategy:
       fail-fast: false
@@ -34,6 +53,94 @@ jobs:
       - name: Build dedicated server binary
         shell: bash
         run: CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server
+
+  # Cross-target vet from one host: every desktop GOOS plus WebAssembly, all with cgo off (the repository is pure Go).
+  vet-cross:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: windows
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: js
+            goarch: wasm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ${{ matrix.goos }}/${{ matrix.goarch }}
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          if [ "$GOOS" = js ]; then
+            go vet ./data/... ./pkg/... ./internal/... ./apps/client/...
+          else
+            go vet ./data/... ./pkg/... ./cmd/... ./internal/... ./apps/client/...
+          fi
+
+  # Every pkg/protocol decoder has a native fuzz target (scripts/fuzz-protocol.sh runs them one by one): 30 s each on main, a short smoke on pull requests.
+  protocol-fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Fuzz every decoder
+        shell: bash
+        env:
+          FUZZTIME: ${{ github.event_name == 'push' && '30s' || '3s' }}
+        run: scripts/fuzz-protocol.sh
+      - name: Keep the crashing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: protocol-fuzz-crashers
+          path: pkg/protocol/testdata/fuzz
+          if-no-files-found: ignore
+
+  # A real dedicated server binary (CGO_ENABLED=0) on loopback, driven by cmd/loadtest bots over WebSocket; any BREACH fails the job.
+  loadtest-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Server plus 24 bots for 20 s
+        run: scripts/loadtest-smoke.sh
+
+  # The release web build: the download before the login screen must stay within 25 MiB gzip.
+  web-size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build the web client and measure it
+        run: scripts/web-size-check.sh
+
+  # The distroless server image: builds, stays under 40 MB, runs as non-root, and exits 0 on SIGTERM (docker stop).
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check the image
+        run: scripts/container-check.sh
 
   # Each desktop OS builds its own client package with the Makefile target and uploads it.
   package-desktop:

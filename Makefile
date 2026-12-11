@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -108,6 +108,26 @@ vet-all:
 	GOOS=windows CGO_ENABLED=0 go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
 	GOOS=js GOARCH=wasm go vet ./data/... ./pkg/... ./apps/client/...
 	$(MAKE) vet-android
+
+gofmt-check:
+	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt -l lists unformatted files:"; echo "$$out"; exit 1; fi
+
+# Doc counts, the server flag table and the key tables against the code. AETHER_WRITE_DOCS=1 regenerates docs/facts.yaml and the generated blocks.
+docs-check:
+	go test ./internal/docscheck
+
+# Every pkg/protocol decoder fuzz target for FUZZTIME each (default 30s); CI runs it on every push to main.
+fuzz-protocol:
+	scripts/fuzz-protocol.sh
+
+loadtest-smoke:
+	scripts/loadtest-smoke.sh
+
+web-size:
+	scripts/web-size-check.sh
+
+container-check:
+	scripts/container-check.sh
 
 tidy:
 	go mod tidy
