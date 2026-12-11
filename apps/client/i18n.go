@@ -383,21 +383,21 @@ var (
 )
 
 func zhClass(cls data.ClassDef) string {
-	if s, ok := zhClassNames[cls.ID]; ok {
+	if s, ok := lookupLocale("class", cls.ID); ok {
 		return s
 	}
 	return cls.Name
 }
 
 func zhRole(role string) string {
-	if s, ok := zhRoleNames[strings.ToLower(role)]; ok {
+	if s, ok := lookupLocale("role", strings.ToLower(role)); ok {
 		return s
 	}
 	return role
 }
 
 func zhSkill(sk data.SkillSlotDef) string {
-	if s, ok := zhSkillNames[sk.ID]; ok {
+	if s, ok := lookupLocale("skill", sk.ID); ok {
 		return s
 	}
 	return sk.Label
@@ -409,17 +409,10 @@ func zhName(raw string) string {
 	if len(raw) == 0 || raw[0] >= 0x80 {
 		return raw
 	}
-	if s, ok := zhEncounterNames[raw]; ok {
-		return s
-	}
-	if s, ok := zhSkillLabels[raw]; ok {
-		return s
-	}
-	if s, ok := zhItemDisplayNames[raw]; ok {
-		return s
-	}
-	if s, ok := zhBotNames[raw]; ok {
-		return s
+	for _, ns := range [...]string{"encounter", "skilllabel", "itemname", "bot"} {
+		if s, ok := lookupLocale(ns, raw); ok {
+			return s
+		}
 	}
 	return raw
 }
@@ -428,7 +421,7 @@ func zhItemByID(bundle *data.Bundle, id string) string {
 	if id == "" {
 		return "空槽位"
 	}
-	if s, ok := zhItemNames[id]; ok {
+	if s, ok := lookupLocale("item", id); ok {
 		return s
 	}
 	if bundle != nil && bundle.Items != nil {
@@ -440,7 +433,7 @@ func zhItemByID(bundle *data.Bundle, id string) string {
 }
 
 func zhItemDesc(bundle *data.Bundle, id string) string {
-	if s, ok := zhItemDescs[id]; ok {
+	if s, ok := lookupLocale("itemdesc", id); ok {
 		return s
 	}
 	if bundle != nil && bundle.Items != nil {
@@ -537,7 +530,7 @@ func zhSlotGlyph(bundle *data.Bundle, id string) string {
 }
 
 func zhQuestTitle(title string) string {
-	if s, ok := zhQuestTitles[title]; ok {
+	if s, ok := lookupLocale("questtitle", title); ok {
 		return s
 	}
 	return title
@@ -546,9 +539,11 @@ func zhQuestTitle(title string) string {
 func zhQuestSummary(summary string) string {
 	parts := strings.Split(summary, " · ")
 	for i, part := range parts {
-		for en, zh := range zhObjectiveText {
+		for en := range zhObjectiveText {
 			if strings.HasPrefix(part, en) {
-				part = zh + strings.TrimPrefix(part, en)
+				if s, ok := lookupLocale("objective", en); ok {
+					part = s + strings.TrimPrefix(part, en)
+				}
 				break
 			}
 		}
@@ -632,7 +627,7 @@ func zhNoticePattern(raw string) (string, bool) {
 	if rest, ok := strings.CutPrefix(raw, "Queued for "); ok {
 		if i := strings.LastIndex(rest, " ("); i > 0 && strings.HasSuffix(rest, ")") {
 			mode, diff := rest[:i], strings.TrimSuffix(rest[i+2:], ")")
-			if zh, ok := zhQueueModes[mode]; ok {
+			if zh, ok := lookupLocale("queue", mode); ok {
 				mode = zh
 			}
 			return fmt.Sprintf("已加入匹配队列：%s（%s）", mode, zhDifficulty(diff)), true
@@ -693,7 +688,7 @@ func zhNoticePattern(raw string) (string, bool) {
 		return "已加入队伍：" + rest, true
 	}
 	if rest, ok := strings.CutPrefix(raw, "Loot mode: "); ok {
-		if zh, ok := zhLootModes[rest]; ok {
+		if zh, ok := lookupLocale("loot", rest); ok {
 			rest = zh
 		}
 		return "拾取模式：" + rest, true
@@ -705,7 +700,7 @@ func zhNotice(raw string) string {
 	if raw == "" {
 		return ""
 	}
-	if s, ok := zhNoticeExact[raw]; ok {
+	if s, ok := lookupLocale("notice", raw); ok {
 		return s
 	}
 	if s, ok := zhNoticePattern(raw); ok {
@@ -865,8 +860,11 @@ func zhDifficulty(name string) string {
 		return "史诗"
 	case "Mythic Ascent":
 		return "史诗秘境"
-	default:
+	case "Normal", "":
 		return "普通"
+	default:
+		// Difficulty notices carry data.DifficultyDef labels, which are already Chinese.
+		return name
 	}
 }
 

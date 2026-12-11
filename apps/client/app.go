@@ -416,6 +416,7 @@ type clientApp struct {
 	chatTab      *core.Signal[int]    // 0=综合, 1=小队, 2=战斗
 	hoveredSkill *core.Signal[int]    // -1=none, 0..5=skill, 6=HP potion, 7=MP potion
 	hoveredDock  *core.Signal[string] // hover tooltip text for the bottom-right micro-menu / bag bar
+	locale       *core.Signal[string] // current UI locale (locale.go), zh-CN by default
 
 	cancelLocal context.CancelFunc
 	localDone   chan error
@@ -746,6 +747,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		chatTab:           core.NewSignal(cx, 0),
 		hoveredSkill:      core.NewSignal(cx, -1),
 		hoveredDock:       core.NewSignal(cx, ""),
+		locale:            newLocaleSignal(cx),
 		startedAt:         time.Now(),
 		camPitch:          cameraPitch,
 		camDist:           cameraDistance,

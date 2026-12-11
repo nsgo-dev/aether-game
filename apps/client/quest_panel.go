@@ -203,8 +203,8 @@ func (a *clientApp) questModal() core.Node {
 		catBg, catFg := questCategoryColors(meta.Category)
 		catLabel := data.QuestCategoryName(meta.Category)
 		rewardsText := a.formatQuestRewards(q)
-		desc := zhQuestDescs[q.ID]
-		if desc == "" {
+		desc, ok := lookupLocale("questdesc", q.ID)
+		if !ok || desc == "" {
 			desc = q.Description
 		}
 		isMain := meta.Category == data.QuestCatMain
