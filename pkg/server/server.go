@@ -204,6 +204,10 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 
 	rooms := gameserver.NewRooms()
 	rooms.EmptyTimeout = cfg.EmptyTimeout
+	if cfg.Now != nil {
+		// Empty rooms close on the same clock as instance grace periods and seat holds.
+		rooms.Now = cfg.Now
+	}
 
 	opsHub := cfg.Ops
 	if opsHub == nil {
@@ -958,7 +962,7 @@ func (s *Server) joinQuickLocked(peer netplay.PeerID) (*gameserver.Room, error) 
 	return join.Room, nil
 }
 
-// Room creation limits. Live rooms (with members, not ended) are capped at MaxRooms; empty rooms waiting for EmptyTimeout still count toward a hard cap of maxTotalRoomsFactor×MaxRooms so join/leave churn cannot pile up unbounded worlds; each peer may create at most roomCreateBurst rooms per roomCreateWindow.
+// Room creation limits. Live rooms (with members, not ended) are capped at MaxRooms; empty rooms whose match still runs (and holds its world) while they wait for EmptyTimeout count toward a hard cap of maxTotalRoomsFactor×MaxRooms so join/leave churn cannot pile up unbounded worlds. Ended rooms (a torn-down instance, a room stopped after a panic) have stopped their match and saved and dropped their players, so they are left out, otherwise instance churn would fill the hard cap with dead rooms for EmptyTimeout and refuse every new dungeon run. Each peer may create at most roomCreateBurst rooms per roomCreateWindow.
 const (
 	maxTotalRoomsFactor = 2
 	roomCreateBurst     = 6
@@ -1042,8 +1046,11 @@ func (s *Server) checkRoomCapsLocked(peer netplay.PeerID, leaving *gameserver.Ro
 	if limit := s.cfg.MaxRooms; limit > 0 {
 		live, total := 0, 0
 		for _, info := range s.Rooms.List() {
+			if info.State == gameserver.RoomEnded {
+				continue
+			}
 			total++
-			if info.State == gameserver.RoomEnded || info.Members == 0 {
+			if info.Members == 0 {
 				continue
 			}
 			if leaving != nil && info.ID == leaving.ID() && info.Members == 1 && roomHasMember(leaving, peer) {
@@ -1303,6 +1310,8 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			if spot, ok := s.takeArrival(m, roomID); ok {
 				world.PlaceArrival(m, spot.x, spot.z)
 			}
+			// Never seat anyone inside a dungeon portal: that would pull them into an instance on their first tick.
+			world.SettleHubArrival(m)
 			// HP, resources, cooldowns and buffs the character had in the room it came from (or before it disconnected).
 			if c, ok := s.takeCarry(prof.name); ok {
 				world.ApplyCarry(m, c)

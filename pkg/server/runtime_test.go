@@ -294,3 +294,35 @@ func TestRoomPanicIsIsolatedSavedAndRehomed(t *testing.T) {
 		t.Fatalf("metrics missing the panic counter:\n%s", metrics.String())
 	}
 }
+
+// Torn-down instances linger as ended rooms until EmptyTimeout closes them. They must not count toward the room hard cap, or a busy server's dungeon churn would fill it with dead rooms and refuse every new run (found by the soak test).
+func TestEndedInstancesDoNotFillTheRoomCap(t *testing.T) {
+	clock := newTestClock()
+	srv, lb := startTestServer(t, server.Config{MaxRooms: 2, EmptyTimeout: time.Hour, Now: clock.Now})
+	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
+	defer amber.Close()
+	stepUntil(t, "amber seated in the hub", amber.HasSnapshot, amber)
+	hub := amber.RoomID()
+	for run := range 4 {
+		if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
+			t.Fatal(err)
+		}
+		var instance uint64
+		stepUntil(t, "amber in a new instance", func() bool {
+			z, _, ok := snapZone(amber)
+			instance = amber.RoomID()
+			return ok && instance != hub && z == protocol.ZoneDungeon
+		}, amber)
+		if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdReturnHub}); err != nil {
+			t.Fatal(err)
+		}
+		stepUntil(t, "amber back in the hub", func() bool {
+			z, _, ok := snapZone(amber)
+			return ok && amber.RoomID() == hub && z == protocol.ZoneHub
+		}, amber)
+		awaitInstanceEndAfterGrace(t, srv, clock, instance, amber)
+		if ended := len(srv.Rooms.List()) - 1; ended != run+1 {
+			t.Fatalf("after run %d: %d ended instance rooms still listed, want %d lingering for EmptyTimeout", run+1, ended, run+1)
+		}
+	}
+}

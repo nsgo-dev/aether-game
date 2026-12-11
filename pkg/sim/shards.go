@@ -223,6 +223,37 @@ func (w *World) PlaceArrival(peer netplay.PeerID, x, z float32) {
 	p.flying = false
 }
 
+// hubPortalArrivalMargin is how far outside a dungeon portal's trigger radius SettleHubArrival leaves a player.
+const hubPortalArrivalMargin float32 = 0.5
+
+// insideHubPortal reports whether (x, z) is within HubPortalRadius plus margin of any of the plaza's dungeon portals.
+func insideHubPortal(x, z, margin float32) bool {
+	r := HubPortalRadius + margin
+	for _, c := range [...][2]float32{{HubPortalX, HubPortalZ}, {FrostPortalX, FrostPortalZ}, {AstralPortalX, AstralPortalZ}} {
+		if dx, dz := x-c[0], z-c[1]; dx*dx+dz*dz <= r*r {
+			return true
+		}
+	}
+	return false
+}
+
+// SettleHubArrival moves a player who was just seated in an open-world room out of any dungeon portal's trigger circle, stepping it south (towards the town square, away from the portals on the plaza's north side). Without it a player whose spawn slot or arrival spot falls inside a portal (the spawn fan of spawnPosForIndex puts, for example, the 12th and 13th player of a room inside the Aether Spire portal) is pulled into a dungeon instance on its first tick, and a player returning from that instance is bounced straight back in. The server calls it after seating every player.
+func (w *World) SettleHubArrival(peer netplay.PeerID) {
+	p := w.players[peer]
+	if p == nil || p.isBot || w.zone != protocol.ZoneHub || !insideHubPortal(p.x, p.z, 0) {
+		return
+	}
+	for range 64 {
+		p.z += hubPortalArrivalMargin
+		if !insideHubPortal(p.x, p.z, hubPortalArrivalMargin) {
+			break
+		}
+	}
+	p.z = clampF32(p.z, -world.OverworldHalfExtent, world.OverworldHalfExtent)
+	p.y = world.GroundHeight(w.terrain, p.x, p.z)
+	p.vy = 0
+}
+
 // HubPreview returns the run settings peer selected for its next instance in a hub shard (difficulty, keystone level and affixes), which replace the room-wide values in that peer's snapshot. ok is false outside a hub shard.
 func (w *World) HubPreview(peer netplay.PeerID) (difficulty, keystone, affixes uint8, ok bool) {
 	p := w.players[peer]

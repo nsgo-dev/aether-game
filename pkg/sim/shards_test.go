@@ -676,3 +676,33 @@ func TestEndSessionActionsCancelsTheLiveTrade(t *testing.T) {
 		t.Fatalf("partner notice = %q", w.dirtyProfiles[2])
 	}
 }
+
+// The spawn fan places some newcomers of a busy hub shard inside a dungeon portal; once seated they must stand outside every portal, so nobody is pulled into an instance on their first tick (or bounced straight back into one when they return from it).
+func TestSettleHubArrivalKeepsNewcomersOutOfPortals(t *testing.T) {
+	names := map[netplay.PeerID]string{}
+	for i := range 16 {
+		names[netplay.PeerID(i+1)] = "Hub" + string(rune('A'+i))
+	}
+	w := newShardTestWorld(t, RoleHub, names)
+	inside := 0
+	for id := range names {
+		if p := w.players[id]; insideHubPortal(p.x, p.z, 0) {
+			inside++
+		}
+	}
+	if inside == 0 {
+		t.Fatal("no spawn slot of a 16-player hub lies inside a portal; this test no longer covers the case it guards")
+	}
+	for id := range names {
+		w.SettleHubArrival(id)
+		if p := w.players[id]; insideHubPortal(p.x, p.z, 0) {
+			t.Fatalf("%s still inside a portal at (%.1f, %.1f)", p.name, p.x, p.z)
+		}
+	}
+	for range 3 * DefaultTickRate {
+		w.Step()
+	}
+	if moves := w.DrainTransfers(); len(moves) != 0 {
+		t.Fatalf("settled newcomers were sent into instances: %+v", moves)
+	}
+}
