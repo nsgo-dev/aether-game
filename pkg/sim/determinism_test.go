@@ -33,7 +33,11 @@ type detEvent struct {
 	input *protocol.Input
 	cmd   *protocol.Command
 	chat  string
+	place *[2]float32 // teleports the peer to (x, z) through the server's own teleport path
 }
+
+// detDuelSpot is where the duelists are placed before the duel: outside the Sanctuary Town safe plaza (duels are refused inside it) and beyond the aggro range of the nearest wild camps, matching the duel spot of the social and PvP rule tests.
+var detDuelSpot = map[netplay.PeerID][2]float32{detPeerMage: {0, -30}, detPeerBlade: {2, -30}}
 
 // detInputLog builds the scripted log: wandering, jumping, dashing, potions, tab-targeting and all six skill slots in the open world; a consented duel with both players casting at each other; then the leader opens the first dungeon wing and both fight the boss.
 func detInputLog() []detEvent {
@@ -53,7 +57,7 @@ func detInputLog() []detEvent {
 				// Leave the plaza southwards, away from the Spire Portal north of it.
 				in.MoveZ = 1
 			case tick >= detDuelTick-detRestTicks && tick < detDuelTick:
-				// Rest before the duel: drink a potion and leave combat (respawning first after an open-world death) so both may duel; the waypoint teleport below brings them together.
+				// Rest before the duel: drink a potion and leave combat (respawning first after an open-world death) so both may duel; the waypoint teleport below brings them together and the placement at detDuelSpot then moves them out of the safe plaza.
 				if tick == detDuelTick-detRestTicks {
 					in.Flags |= protocol.InputFlagUseHP
 				}
@@ -107,6 +111,11 @@ func detInputLog() []detEvent {
 		case detDuelTick - 90:
 			for _, peer := range []netplay.PeerID{detPeerMage, detPeerBlade} {
 				log = append(log, detEvent{tick: tick, peer: peer, cmd: &protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0}})
+			}
+		case detDuelTick - 30:
+			for _, peer := range []netplay.PeerID{detPeerMage, detPeerBlade} {
+				spot := detDuelSpot[peer]
+				log = append(log, detEvent{tick: tick, peer: peer, place: &spot})
 			}
 		case detDuelTick:
 			log = append(log, detEvent{tick: tick, peer: detPeerMage, chat: "/duel Bravo"})
@@ -168,6 +177,8 @@ func runDeterminism(t *testing.T, log []detEvent) ([][]byte, detCoverage) {
 				w.ApplyInput(ev.peer, *ev.input)
 			case ev.cmd != nil:
 				w.ApplyCommand(ev.peer, *ev.cmd)
+			case ev.place != nil:
+				w.teleportPlayer(w.players[ev.peer], ev.place[0], ev.place[1], "切磋场地")
 			case ev.chat != "":
 				if reply, ok := w.HandleChat(ev.peer, protocol.ChatMessage{Text: ev.chat}); ok {
 					cov.notes = append(cov.notes, reply.Text)
