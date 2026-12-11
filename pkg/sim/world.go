@@ -73,7 +73,9 @@ type playerState struct {
 	classDef      data.ClassDef
 	isBot         bool
 	profile       *progression.Profile
-	saveFailed       bool    // last Store.Save of profile failed; retried by retryFailedSaves
+	saveFailed       bool    // the save queue reports this character's latest write failed; it retries on its own
+	persistDirty     bool    // profile changed since it was last handed to the save queue; flushed by flushDirtyProfiles
+	persistUrgent    bool    // persistDirty with a value-moving change; queued at the start of the next tick
 	joinSeq          uint64  // monotonically increasing seat order, used for leader succession
 	lastActiveTick   uint64  // last tick with real input/command/chat activity
 	lastInputYaw     float32 // previous input yaw, to detect camera-turn activity
@@ -221,10 +223,11 @@ type World struct {
 	affixMask       uint8
 	bundle          *data.Bundle
 	terrain        *world3d.Heightmap
-	store          progression.Store
+	store          progression.Store      // the save queue below, typed as a Store for the mail courier and loaders
+	saves          *progression.SaveQueue // write-behind queue in front of the persistent store; nil without a store
+	departed       []string               // characters removed since the last FlushSaves, so a room shutdown can wait for their final writes
+	urgentSaves    bool                   // some player has persistUrgent set
 	dirtyProfiles  map[netplay.PeerID]string
-	lastSaveErr    error
-	saveErrCount   int
 
 	boss        bossState
 	adds        []*addState
@@ -265,10 +268,10 @@ func NewWorld(roomID uint64, tickRate int) (*World, error) {
 		zone:          protocol.ZoneDungeon,
 		bundle:        bundle,
 		terrain:       world.OverworldTerrain(),
-		store:         progression.NewMemoryStore(),
 		dirtyProfiles: make(map[netplay.PeerID]string),
 		players:       make(map[netplay.PeerID]*playerState),
 	}
+	w.SetStore(progression.NewMemoryStore())
 	w.initOverworldMobs()
 	w.initTownNPCs()
 	if err := w.resetEncounter(); err != nil {
@@ -473,6 +476,11 @@ func (w *World) AddPlayerWithAppearance(peer netplay.PeerID, name string, classI
 }
 
 func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gender uint8, ap protocol.Appearance, isBot bool) error {
+	return w.addParticipantWith(peer, name, classIdx, gender, ap, isBot, nil)
+}
+
+// addParticipantWith is addParticipant with an optional profile already loaded off the World's goroutine (see AddLoadedPlayer); nil loads it from the store.
+func (w *World) addParticipantWith(peer netplay.PeerID, name string, classIdx, gender uint8, ap protocol.Appearance, isBot bool, preloaded *progression.Profile) error {
 	if existing, ok := w.players[peer]; ok {
 		if name != "" {
 			existing.name = name
@@ -528,7 +536,7 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gende
 		}
 	}
 
-	if err := w.initPlayerProfile(p); err != nil {
+	if err := w.initPlayerProfile(p, preloaded); err != nil {
 		return err
 	}
 	w.nextJoinSeq++
@@ -576,19 +584,32 @@ func (w *World) inTownSafePoint(x, z float32) bool {
 	return x*x+z*z < float32(world.TownSafeRadius*world.TownSafeRadius)
 }
 
-// LastSaveError returns the most recent profile persistence error recorded by this World.
-func (w *World) LastSaveError() error { return w.lastSaveErr }
+// LastSaveError returns the most recent profile write error of the save queue this World uses (shared by every World on the same store).
+func (w *World) LastSaveError() error {
+	if w.saves == nil {
+		return nil
+	}
+	return w.saves.Stats().LastError
+}
 
-// SaveErrorCount returns the total number of failed Store.Save calls on this World.
-func (w *World) SaveErrorCount() int { return w.saveErrCount }
+// SaveErrorCount returns the number of failed profile writes of the save queue this World uses (shared by every World on the same store).
+func (w *World) SaveErrorCount() int {
+	if w.saves == nil {
+		return 0
+	}
+	return int(w.saves.Stats().Failures)
+}
 
 // RemovePlayer removes a disconnected human peer from the encounter.
 func (w *World) RemovePlayer(peer netplay.PeerID) {
-	// Flush the final profile before the player leaves: progress since the last save (or a failed save waiting for retry) is not lost, and the server can release the character's name lock knowing the store is current. When this World owns the player's mail, releaseMailPresence saves under the courier lock together with any queued letters.
+	// Queue the final profile before the player leaves: progress since the last flush is not lost, and because the save queue writes a character's queued snapshot before any Load of it, the server can release the name lock right away and a fast reconnect still loads this save. When this World owns the player's mail, releaseMailPresence queues the save under the courier lock together with any queued letters.
 	if p, ok := w.players[peer]; ok && !p.isBot {
 		w.onRunMemberLeave(p)
 		if !w.releaseMailPresence(p) {
-			w.persistProfile(p)
+			w.persistProfileNow(p)
+		}
+		if p.profile != nil && w.saves != nil {
+			w.departed = append(w.departed, p.name)
 		}
 	}
 	delete(w.players, peer)
@@ -627,7 +648,7 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 // Step advances the entire dungeon encounter by one fixed simulation tick.
 func (w *World) Step() {
 	w.tick++
-	w.retryFailedSaves()
+	w.flushDirtyProfiles()
 	if w.tick%uint64(max(1, w.tickRate)) == 0 {
 		w.stepLeaderIdle()
 	}

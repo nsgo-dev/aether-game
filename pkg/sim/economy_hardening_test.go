@@ -75,8 +75,10 @@ func TestMailDeliversToOfflineRecipientAndRefundsUnknown(t *testing.T) {
 func TestCODAcrossRoomsPaysSellerAndRefusalReturnsItem(t *testing.T) {
 	store := progression.NewMemoryStore()
 	hub := NewLiveOpsHub()
-	w1 := newSharedWorld(t, 711, store, hub)
-	w2 := newSharedWorld(t, 712, store, hub)
+	// Rooms on one database share one save queue (as server.New and cmd/server arrange), so the seller's queued logout save is written before room 2's offline COD delivery loads it.
+	shared := progression.NewSaveQueue(store)
+	w1 := newSharedWorld(t, 711, shared, hub)
+	w2 := newSharedWorld(t, 712, shared, hub)
 	if err := w1.AddPlayer(1, "Seller", 0); err != nil {
 		t.Fatalf("AddPlayer seller: %v", err)
 	}

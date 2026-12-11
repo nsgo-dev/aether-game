@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strconv"
@@ -34,10 +35,11 @@ const (
 	HubQuestNPCZ float32 = 3.0
 )
 
-// SetStore injects the persistent progression.Store used for human players.
+// SetStore injects the persistent progression.Store used for human players. Profile writes go through a progression.SaveQueue: pass the queue shared by every World on the same database (a plain Store gets a private queue), so a character moving between rooms always loads its latest save.
 func (w *World) SetStore(store progression.Store) {
 	if store != nil {
-		w.store = store
+		w.saves = progression.NewSaveQueue(store)
+		w.store = w.saves
 	}
 }
 
@@ -1371,11 +1373,11 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		// Deliver to the live, queued, or offline recipient; on any failure (unknown character, full mailbox, storage error) undo the postage, gold, and item deduction.
 		if err := w.deliverMail(recipient, sent, true); err != nil {
 			p.profile.RefundSentMail(sent)
-			w.persistProfile(p)
+			w.persistProfileSoon(p)
 			w.markProfileDirty(p.peerID, "寄信失败："+err.Error())
 			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("寄信失败：%v（邮资与附件已退回）", err), System: true}, true
 		}
-		w.persistProfile(p)
+		w.persistProfileSoon(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
 		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 邮资 %d 金）", recipient, gold, progression.MailPostageGold), System: true}, true
 	}
@@ -1571,35 +1573,111 @@ func (w *World) returnToHub() {
 	}
 }
 
-func (w *World) initPlayerProfile(p *playerState) error {
+// loadProfile builds name's profile from its saved snapshot in store (a fresh profile when there is none). It touches no World state, so it may run on any goroutine.
+func loadProfile(bundle *data.Bundle, store progression.Store, name string, classIdx uint8) (*progression.Profile, error) {
+	prof, err := progression.NewProfile(bundle, name, classIdx)
+	if err != nil {
+		return nil, fmt.Errorf("sim: new profile %q: %w", name, err)
+	}
+	if store == nil {
+		return prof, nil
+	}
+	snap, ok, err := store.Load(name)
+	if err != nil {
+		return nil, fmt.Errorf("sim: load profile %q: %w", name, err)
+	}
+	if ok {
+		if err := prof.Restore(snap); err != nil {
+			return nil, fmt.Errorf("sim: restore profile %q: %w", name, err)
+		}
+	}
+	return prof, nil
+}
+
+// ProfileLoad is a character profile loaded off the World's goroutine by the function BeginProfileLoad returns. Hand it to AddLoadedPlayer, or to AbandonProfileLoad when the player is gone before it is seated.
+type ProfileLoad struct {
+	name     string
+	classIdx uint8
+	prof     *progression.Profile
+	err      error
+}
+
+// Err reports why the load failed (store error or a save Restore rejects), or nil.
+func (l *ProfileLoad) Err() error {
+	if l == nil {
+		return errors.New("sim: no profile load")
+	}
+	return l.err
+}
+
+// Name returns the character name being loaded.
+func (l *ProfileLoad) Name() string {
+	if l == nil {
+		return ""
+	}
+	return l.name
+}
+
+// BeginProfileLoad claims name's mail ownership for this World and returns a function that loads and restores its saved profile. The returned function does no World access and is meant to run on a background goroutine, so a slow store never stalls the room tick; BeginProfileLoad and the AddLoadedPlayer / AbandonProfileLoad that consume its result run on the World's goroutine. Claiming before the load keeps the mail courier's guarantee: an offline letter either lands in the snapshot this load reads or is queued for this room.
+func (w *World) BeginProfileLoad(name string, classIdx uint8) func() *ProfileLoad {
+	if n := uint8(len(w.bundle.Classes.Classes)); n > 0 {
+		classIdx %= n
+	}
+	w.claimMailPresence(name)
+	bundle, store := w.bundle, w.store
+	return func() *ProfileLoad {
+		prof, err := loadProfile(bundle, store, name, classIdx)
+		return &ProfileLoad{name: name, classIdx: classIdx, prof: prof, err: err}
+	}
+}
+
+// AbandonProfileLoad gives up the mail ownership BeginProfileLoad claimed for name without saving anything.
+func (w *World) AbandonProfileLoad(name string) {
+	w.abandonMailPresence(name)
+}
+
+// AddLoadedPlayer seats peer with the profile a BeginProfileLoad function produced, so the save is read once and never on the World's goroutine. A failed load releases the claimed mail ownership and returns its error without seating or saving anything.
+func (w *World) AddLoadedPlayer(peer netplay.PeerID, load *ProfileLoad, gender uint8, ap protocol.Appearance) error {
+	if load == nil {
+		return errors.New("sim: no profile load")
+	}
+	if load.err != nil || load.prof == nil {
+		w.abandonMailPresence(load.name)
+		return load.Err()
+	}
+	if _, exists := w.players[peer]; exists {
+		// addParticipant would only refresh the existing entry and discard this profile; keep the ownership the existing entry already holds.
+		return w.AddPlayerWithAppearance(peer, load.name, load.classIdx, gender, ap)
+	}
+	if err := w.addParticipantWith(peer, load.name, load.classIdx, gender%2, ap.Normalize(), false, load.prof); err != nil {
+		w.abandonMailPresence(load.name)
+		return err
+	}
+	w.syncBots()
+	return nil
+}
+
+func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile) error {
 	if p.isBot {
 		return nil
 	}
-	prof, err := progression.NewProfile(w.bundle, p.name, p.classIdx)
-	if err != nil {
-		return fmt.Errorf("sim: new profile %q: %w", p.name, err)
-	}
-	// Claim mail ownership before loading so offline deliveries either land in the snapshot we load or queue for this room.
-	w.claimMailPresence(p.name)
-	if w.store != nil {
-		snap, ok, err := w.store.Load(p.name)
+	prof := preloaded
+	if prof == nil {
+		// Claim mail ownership before loading so offline deliveries either land in the snapshot we load or queue for this room.
+		w.claimMailPresence(p.name)
+		var err error
+		prof, err = loadProfile(w.bundle, w.store, p.name, p.classIdx)
 		if err != nil {
 			w.abandonMailPresence(p.name)
-			return fmt.Errorf("sim: load profile %q: %w", p.name, err)
-		}
-		if ok {
-			if err := prof.Restore(snap); err != nil {
-				w.abandonMailPresence(p.name)
-				return fmt.Errorf("sim: restore profile %q: %w", p.name, err)
-			}
-			// The saved class is authoritative for an existing character: the Join request's class only applies to a brand-new save. Class changes go through the class trainer (SwitchClass).
-			if n := uint8(len(w.bundle.Classes.Classes)); n > 0 {
-				prof.Class %= n
-			}
-			p.classIdx = prof.Class
-			p.classDef = w.bundle.ClassByIndex(p.classIdx)
+			return err
 		}
 	}
+	// The saved class is authoritative for an existing character: the Join request's class only applies to a brand-new save (loadProfile keeps the restored class). Class changes go through the class trainer (SwitchClass).
+	if n := uint8(len(w.bundle.Classes.Classes)); n > 0 {
+		prof.Class %= n
+	}
+	p.classIdx = prof.Class
+	p.classDef = w.bundle.ClassByIndex(p.classIdx)
 	prof.Gender = p.gender
 	prof.Appearance = p.appearance
 	p.profile = prof
@@ -1657,43 +1735,113 @@ func (w *World) applyProfileStats(p *playerState, refill bool) {
 	refreshPlayerGearVis(p)
 }
 
+// persistProfile records that p's profile changed. It is cheap enough to call after every command: flushDirtyProfiles hands each changed profile to the save queue at most once per saveFlushIntervalSeconds, and the queue writes it off the World's goroutine. Use persistProfileNow for changes that must reach the store immediately.
 func (w *World) persistProfile(p *playerState) {
-	if p.isBot || p.profile == nil || w.store == nil {
+	if p.isBot || p.profile == nil || w.saves == nil {
 		return
 	}
-	if err := w.store.Save(p.profile.Snapshot()); err != nil {
-		// Store outages are counted separately (SaveErrorCount / LastSaveError) instead of flooding the 6-entry anti-cheat alert ring.
-		w.lastSaveErr = err
-		w.saveErrCount++
-		if !p.saveFailed {
-			p.saveFailed = true
-			w.markProfileNotice(p.peerID, "警告：存档写入失败，将自动重试；请联系管理员检查存储服务")
-		}
-		return
-	}
-	p.saveFailed = false
+	p.persistDirty = true
 }
 
-// saveRetryIntervalSeconds bounds how often profiles whose last Store.Save failed are retried, so an outage costs at most one write attempt per affected player per interval.
-const saveRetryIntervalSeconds = 5
-
-// retryFailedSaves re-persists every human profile whose last save failed, at most once per saveRetryIntervalSeconds.
-func (w *World) retryFailedSaves() {
-	if w.store == nil {
+// persistProfileSoon marks p's profile for a write at the start of the next tick instead of the next flush interval, for changes whose loss in a crash would duplicate or destroy value across characters: trades, mail and COD settlement, auction and crystal spending. Deferring to the tick boundary means a burst of such commands still costs one snapshot per tick.
+func (w *World) persistProfileSoon(p *playerState) {
+	if p.isBot || p.profile == nil || w.saves == nil {
 		return
 	}
-	interval := uint64(max(1, w.tickRate*saveRetryIntervalSeconds))
+	p.persistDirty = true
+	p.persistUrgent = true
+	w.urgentSaves = true
+}
+
+// persistProfileNow snapshots p's profile and queues it for an immediate background write. Logout uses it because the player is gone after this tick.
+func (w *World) persistProfileNow(p *playerState) {
+	if p.isBot || p.profile == nil || w.saves == nil {
+		return
+	}
+	p.persistDirty = false
+	p.persistUrgent = false
+	w.saves.Enqueue(p.profile.Snapshot())
+}
+
+// saveFlushIntervalSeconds bounds how often a changed profile is snapshotted and queued, so a player spamming cheap commands costs at most one write per interval instead of one per command.
+const saveFlushIntervalSeconds = 5
+
+// flushDirtyProfiles queues every changed profile once per saveFlushIntervalSeconds and refreshes each player's save-failure state from the queue, which retries failed writes on its own backoff.
+func (w *World) flushDirtyProfiles() {
+	if w.saves == nil {
+		return
+	}
+	if w.urgentSaves {
+		w.urgentSaves = false
+		for _, id := range w.sortedPeerIDs() {
+			if p := w.players[id]; p != nil && p.persistUrgent {
+				w.persistProfileNow(p)
+			}
+		}
+	}
+	interval := uint64(max(1, w.tickRate*saveFlushIntervalSeconds))
 	if w.tick%interval != 0 {
 		return
 	}
+	w.queueDirtyProfiles()
+	w.refreshSaveHealth()
+	w.pruneDeparted()
+}
+
+func (w *World) queueDirtyProfiles() {
 	for _, id := range w.sortedPeerIDs() {
-		if p := w.players[id]; p != nil && p.saveFailed {
-			w.persistProfile(p)
+		if p := w.players[id]; p != nil && p.persistDirty {
+			w.persistProfileNow(p)
 		}
 	}
 }
 
-// PendingSaveRetries returns how many connected players have unsaved progress waiting for a Store.Save retry.
+// refreshSaveHealth mirrors the save queue's failure state onto each player and warns a player once per outage. Store outages are reported here and through the queue's stats instead of flooding the 6-entry anti-cheat alert ring.
+func (w *World) refreshSaveHealth() {
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p == nil || p.isBot || p.profile == nil {
+			continue
+		}
+		failing, _ := w.saves.Failing(p.name)
+		if failing && !p.saveFailed {
+			w.markProfileNotice(p.peerID, "警告：存档写入失败，将自动重试；请联系管理员检查存储服务")
+		}
+		p.saveFailed = failing
+	}
+}
+
+// pruneDeparted forgets removed characters whose final write has completed.
+func (w *World) pruneDeparted() {
+	kept := w.departed[:0]
+	for _, name := range w.departed {
+		if w.saves.Queued(name) {
+			kept = append(kept, name)
+		}
+	}
+	clear(w.departed[len(kept):])
+	w.departed = kept
+}
+
+// FlushSaves queues every changed profile and waits until the profiles of this World's players, and of the players it removed since, are written. The server calls it on room shutdown after removing every player. It blocks on the store, so it must not run inside a normal tick; call it on the World's goroutine.
+func (w *World) FlushSaves() error {
+	if w.saves == nil {
+		return nil
+	}
+	w.queueDirtyProfiles()
+	names := append([]string(nil), w.departed...)
+	for _, id := range w.sortedPeerIDs() {
+		if p := w.players[id]; p != nil && !p.isBot && p.profile != nil {
+			names = append(names, p.name)
+		}
+	}
+	err := w.saves.FlushNames(names...)
+	w.refreshSaveHealth()
+	w.pruneDeparted()
+	return err
+}
+
+// PendingSaveRetries returns how many connected players have unsaved progress waiting for the save queue to retry a failed write.
 func (w *World) PendingSaveRetries() int {
 	n := 0
 	for _, p := range w.players {

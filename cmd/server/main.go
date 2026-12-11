@@ -195,7 +195,14 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if rc.serverCfg.Store == nil {
 		rc.serverCfg.Store = progression.NewMemoryStore()
 	}
-	accounts, ok := rc.serverCfg.Store.(progression.AccountStore)
+	// Character saves from every room on both transports go through one write-behind queue, so commands never wait on the database and a character moving between rooms or transports always loads its latest save. Accounts, sanctions and the readiness ping keep using the underlying store directly.
+	rawStore := rc.serverCfg.Store
+	if q, ok := rawStore.(*progression.SaveQueue); ok {
+		rawStore = q.Inner()
+	}
+	saves := progression.NewSaveQueue(rc.serverCfg.Store)
+	rc.serverCfg.Store = saves
+	accounts, ok := rawStore.(progression.AccountStore)
 	if !ok {
 		accounts = progression.NewMemoryStore()
 	}
@@ -230,7 +237,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		opsHub = sim.NewLiveOpsHub()
 		rc.serverCfg.Ops = opsHub
 	}
-	if sanctions, ok := rc.serverCfg.Store.(progression.SanctionStore); ok {
+	if sanctions, ok := rawStore.(progression.SanctionStore); ok {
 		if err := opsHub.AttachSanctionStore(sanctions); err != nil {
 			return fmt.Errorf("load persisted bans: %w", err)
 		}
@@ -246,7 +253,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if readyStall <= 0 {
 		readyStall = defaultReadyStall
 	}
-	pinger, _ := rc.serverCfg.Store.(progression.Pinger)
+	pinger, _ := rawStore.(progression.Pinger)
 
 	var health *gameserver.Health
 	if rc.metricsAddr != "" {
@@ -264,6 +271,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 				return total
 			},
 		)
+		health.AddCollector(server.SaveQueueCollector(saves))
 	}
 
 	if rc.wsAddr != "" {
@@ -341,6 +349,12 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	monitorDone := make(chan struct{})
+	go func() {
+		defer close(monitorDone)
+		logSaveQueue(runCtx, saves, saveQueueLogInterval, logger)
+	}()
+
 	errCh := make(chan error, len(servers))
 	var wg sync.WaitGroup
 	for _, srv := range servers {
@@ -355,6 +369,15 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	}
 	wg.Wait()
 	close(errCh)
+	cancel()
+	<-monitorDone
+
+	// Every server has stopped and each room's OnStop has queued and flushed its players, so this final flush writes whatever is left (retries, offline mail) before the store closes.
+	if err := saves.Close(); err != nil {
+		logger.Printf("shutdown: some character saves could not be written: %v (%s)", err, saves.Stats())
+	} else {
+		logger.Printf("shutdown: character saves flushed (%s)", saves.Stats())
+	}
 
 	for err := range errCh {
 		if err != nil {
@@ -362,6 +385,33 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		}
 	}
 	return nil
+}
+
+// saveQueueLogInterval is how often logSaveQueue checks the save queue for new write failures.
+const saveQueueLogInterval = 30 * time.Second
+
+// logSaveQueue logs the save queue's state whenever new write failures appeared since the last check, and once more when the failures clear, until ctx ends. It complements the /metrics gauges for deployments that run without -metrics.
+func logSaveQueue(ctx context.Context, saves *progression.SaveQueue, every time.Duration, logger *log.Logger) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	var lastFailures uint64
+	wasFailing := false
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		st := saves.Stats()
+		switch {
+		case st.Failures > lastFailures:
+			logger.Printf("WARNING: character save writes are failing and will be retried (%s)", st)
+		case wasFailing && st.Failing == 0:
+			logger.Printf("character save writes recovered (%s)", st)
+		}
+		lastFailures = st.Failures
+		wasFailing = st.Failing > 0
+	}
 }
 
 // serveHTTP starts an HTTP server for handler on addr (TLS when tlsCfg is set), registers its shutdown in closers and returns the bound address.

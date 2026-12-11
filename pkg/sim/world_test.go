@@ -2,6 +2,7 @@ package sim_test
 
 import (
 	"errors"
+	"sync"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -451,7 +452,9 @@ func TestOverworldStarterMobsNearSpawnAutoTargetAndGrantXP(t *testing.T) {
 	}
 }
 
+// faultInjectStore is safe for concurrent use: the World's save queue calls Save from its background writer while the test reads the counters.
 type faultInjectStore struct {
+	mu        sync.Mutex
 	loadErr   error
 	saveErr   error
 	snap      progression.ProfileSnapshot
@@ -460,6 +463,8 @@ type faultInjectStore struct {
 }
 
 func (f *faultInjectStore) Load(_ string) (progression.ProfileSnapshot, bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	if f.loadErr != nil {
 		return progression.ProfileSnapshot{}, false, f.loadErr
 	}
@@ -467,6 +472,8 @@ func (f *faultInjectStore) Load(_ string) (progression.ProfileSnapshot, bool, er
 }
 
 func (f *faultInjectStore) Save(snap progression.ProfileSnapshot) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.saveCalls++
 	if f.saveErr != nil {
 		return f.saveErr
@@ -474,6 +481,24 @@ func (f *faultInjectStore) Save(snap progression.ProfileSnapshot) error {
 	f.snap = snap
 	f.hasSnap = true
 	return nil
+}
+
+func (f *faultInjectStore) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.saveCalls
+}
+
+func (f *faultInjectStore) saved() (progression.ProfileSnapshot, bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.snap, f.hasSnap
+}
+
+func (f *faultInjectStore) setSaveErr(err error) {
+	f.mu.Lock()
+	f.saveErr = err
+	f.mu.Unlock()
 }
 
 func (f *faultInjectStore) List() ([]progression.ProfileSnapshot, error) { return nil, nil }
@@ -520,6 +545,10 @@ func TestPersistenceSafetyNeverOverwritesOnLoadOrRestoreFailure(t *testing.T) {
 	w3.SetStore(stSaveErr)
 	if err := w3.AddPlayer(netplay.PeerID(12), "新玩家", 0); err != nil {
 		t.Fatalf("AddPlayer on new profile with save error should still load in memory: %v", err)
+	}
+	// Saves are write-behind now: flush to force the write that fails.
+	if err := w3.FlushSaves(); err == nil {
+		t.Fatal("FlushSaves must report the failed write")
 	}
 	if w3.SaveErrorCount() == 0 || w3.LastSaveError() == nil {
 		t.Fatalf("expected save error recorded, count=%d err=%v", w3.SaveErrorCount(), w3.LastSaveError())

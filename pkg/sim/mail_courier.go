@@ -75,7 +75,8 @@ func (w *World) releaseMailPresence(p *playerState) bool {
 	if len(c.pending[key]) == 0 {
 		delete(c.pending, key)
 	}
-	w.persistProfile(p)
+	// Queued (not written) under the lock: once ownership is released an offline delivery's store.Load writes this snapshot first, so ordering holds without blocking the tick on the store.
+	w.persistProfileNow(p)
 	delete(c.owners, key)
 	return true
 }
@@ -118,7 +119,7 @@ func (w *World) deliverPendingMail() {
 		if delivered == 0 {
 			continue
 		}
-		w.persistProfile(d.p)
+		w.persistProfileSoon(d.p)
 		w.markProfileDirty(d.p.peerID, fmt.Sprintf("收到 %d 封新邮件", delivered))
 	}
 }
@@ -150,7 +151,7 @@ func (w *World) deliverMail(recipient string, m progression.MailRecord, requireR
 		if err := other.profile.PushMail(m); err != nil {
 			return errMailboxFull
 		}
-		w.persistProfile(other)
+		w.persistProfileSoon(other)
 		w.markProfileDirty(other.peerID, "收到一封新邮件："+m.Subject)
 		return nil
 	}
@@ -158,7 +159,8 @@ func (w *World) deliverMail(recipient string, m progression.MailRecord, requireR
 	c := w.courier()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if owner, online := c.owners[key]; online && owner != w {
+	// owner == w here means this World claimed the character but is still loading it off its goroutine (BeginProfileLoad); the letter waits in the queue like one for another room, because an offline Load/Save now could race that load and be overwritten.
+	if _, online := c.owners[key]; online {
 		// The cross-room queue is bounded like the profile's own MailOverflow, so a flood of letters to a busy recipient is refused (and refunded by the caller) instead of growing without limit.
 		if len(c.pending[key]) >= progression.MaxMailOverflow {
 			return errMailboxFull

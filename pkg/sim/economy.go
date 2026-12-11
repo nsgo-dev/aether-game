@@ -200,7 +200,8 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 	default:
 		return
 	}
-	w.persistProfile(p)
+	// Auction, mail/COD settlement and crystal spending move value between characters or burn premium currency, so they are written at once rather than on the next flush interval.
+	w.persistProfileSoon(p)
 	w.markProfileDirty(p.peerID, notice)
 }
 
@@ -516,8 +517,8 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 		pName, oName := p.name, other.name
 		p.trade = nil
 		other.trade = nil
-		w.persistProfile(p)
-		w.persistProfile(other)
+		w.persistProfileSoon(p)
+		w.persistProfileSoon(other)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("与玩家 %s 的交易已完成！", oName))
 		w.markProfileDirty(other.peerID, fmt.Sprintf("与玩家 %s 的交易已完成！", pName))
 		return nil
@@ -538,7 +539,7 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 	}
 	partnerFull := tr.partnerName + "-" + tr.partnerRealm
 	p.trade = nil
-	w.persistProfile(p)
+	w.persistProfileSoon(p)
 	w.markProfileDirty(p.peerID, fmt.Sprintf("与 %s 交易完成！获得：%s", partnerFull, strings.Join(gained, " · ")))
 	return nil
 }

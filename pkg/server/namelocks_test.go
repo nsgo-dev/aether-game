@@ -127,10 +127,12 @@ func TestSeatedPeerCannotChangeNameViaJoin(t *testing.T) {
 }
 
 // lockObservingStore records, for every Save, whether the character's name lock was still held at that moment.
+// lockObservingStore records the order of Save and Load calls that reach the underlying store, and whether the character's name lock was held at the time.
 type lockObservingStore struct {
 	*progression.MemoryStore
 	locks *server.NameLocks
 	mu    sync.Mutex
+	ops   []string // "save" or "load"
 	saves []bool
 }
 
@@ -138,8 +140,16 @@ func (s *lockObservingStore) Save(snap progression.ProfileSnapshot) error {
 	held := s.locks.Held(snap.Name)
 	s.mu.Lock()
 	s.saves = append(s.saves, held)
+	s.ops = append(s.ops, "save")
 	s.mu.Unlock()
 	return s.MemoryStore.Save(snap)
+}
+
+func (s *lockObservingStore) Load(name string) (progression.ProfileSnapshot, bool, error) {
+	s.mu.Lock()
+	s.ops = append(s.ops, "load")
+	s.mu.Unlock()
+	return s.MemoryStore.Load(name)
 }
 
 func (s *lockObservingStore) snapshot() []bool {
@@ -148,34 +158,49 @@ func (s *lockObservingStore) snapshot() []bool {
 	return append([]bool(nil), s.saves...)
 }
 
-func TestDisconnectReleasesNameOnlyAfterWorldPersists(t *testing.T) {
+func (s *lockObservingStore) opLog() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.ops...)
+}
+
+// The final save is queued, not written, when the world removes the player, so the name lock is released without waiting on the store. The save queue writes a character's queued snapshot before any Load of it, so a fast reconnect still loads the final save.
+func TestDisconnectFinalSaveIsWrittenBeforeReconnectLoads(t *testing.T) {
 	locks := server.NewNameLocks()
 	st := &lockObservingStore{MemoryStore: progression.NewMemoryStore(), locks: locks}
 	lb := startLockServer(t, server.Config{NameLocks: locks, Store: st})
 
 	sess := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Room: "persist", Name: "Bob"})
 	waitJoined(t, sess)
-	waitUntil(t, "initial profile save", func() bool { return len(st.snapshot()) > 0 })
 
 	w, _ := sess.Welcome()
-	before := len(st.snapshot())
+	before := len(st.opLog())
 	_ = sess.Close()
 	lb.Disconnect(w.PeerID)
-
 	waitUntil(t, "name lock release", func() bool { return !locks.Held("Bob") })
-	saves := st.snapshot()
-	if len(saves) <= before {
-		t.Fatalf("expected a final profile save on removal before the lock was released (saves before=%d after=%d)", before, len(saves))
-	}
-	for i, held := range saves {
-		if !held {
-			t.Fatalf("save #%d ran after the name lock was released; a fast reconnect could load a stale profile", i)
-		}
-	}
 
 	again := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Room: "persist", Name: "bob"})
 	defer again.Close()
 	waitJoined(t, again)
+
+	ops := st.opLog()[before:]
+	firstLoad := -1
+	for i, op := range ops {
+		if op == "load" {
+			firstLoad = i
+			break
+		}
+	}
+	if firstLoad < 0 {
+		t.Fatalf("reconnect did not load the save: ops=%v", ops)
+	}
+	saved := false
+	for _, op := range ops[:firstLoad] {
+		saved = saved || op == "save"
+	}
+	if !saved {
+		t.Fatalf("the final save must reach the store before the reconnect loads it, ops=%v", ops)
+	}
 }
 
 func TestFailedRoomSwitchDoesNotLeakNameLock(t *testing.T) {
