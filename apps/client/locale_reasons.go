@@ -106,6 +106,10 @@ func init() {
 		"reason.join.session-in-use":   "当前连接已登录其他角色，切换角色请重新连接",
 		"reason.join.save-unreadable":  "角色存档读取失败或已损坏，已阻止登录以保护存档",
 		"reason.join.kicked":           "已被管理员移出服务器",
+		"reason.join.client-too-old":   "客户端版本过旧，请更新客户端",
+		"reason.join.client-too-new":   "客户端版本比服务器新，请等待服务器更新",
+		"reason.join.afk":              "长时间未操作，已断开连接（进度已保存）",
+		"reason.join.cheat-kick":       "多次检测到异常操作，暂时禁止登录",
 
 		"reason.instancequeue.none": "已离开副本排队",
 		"reason.instancequeue.full": "副本房间已满，正在排队",
@@ -173,6 +177,10 @@ func init() {
 		"reason.join.session-in-use":   "This connection is logged in with another character; reconnect to switch",
 		"reason.join.save-unreadable":  "The character save could not be read; login was blocked to protect it",
 		"reason.join.kicked":           "You were removed from the server by an operator",
+		"reason.join.client-too-old":   "Your client is too old; please update the game",
+		"reason.join.client-too-new":   "Your client is newer than the server; wait for the server update",
+		"reason.join.afk":              "Disconnected for being away too long (progress saved)",
+		"reason.join.cheat-kick":       "Repeated anti-cheat violations; login is locked for a short while",
 
 		"reason.instancequeue.none": "Left the dungeon queue",
 		"reason.instancequeue.full": "All dungeon instances are full; you are queued",

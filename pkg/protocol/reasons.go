@@ -118,6 +118,10 @@ func init() {
 		JoinRejectSessionInUse:    "session-in-use",
 		JoinRejectSaveUnreadable:  "save-unreadable",
 		JoinRejectKicked:          "kicked",
+		JoinRejectClientTooOld:    "client-too-old",
+		JoinRejectClientTooNew:    "client-too-new",
+		JoinRejectAFK:             "afk",
+		JoinRejectCheatKick:       "cheat-kick",
 	})
 	RegisterReasonCodes(ReasonDomainInstanceQueue, map[uint8]string{
 		InstanceQueueNone: "none",
