@@ -17,6 +17,8 @@ const (
 	GuildCreateGoldCost = 100
 	// GuildDonateGoldCost is the gold cost per guild donation.
 	GuildDonateGoldCost = 50
+	// GuildMaxMembers caps the roster of one shared guild.
+	GuildMaxMembers = 40
 )
 
 // Guild rank identifiers.
@@ -28,8 +30,7 @@ const (
 	GuildRankLeader   uint8 = 4 // 会长
 )
 
-// GuildState holds one character's persisted guild membership, progression,
-// funds, contribution points, daily check-in flag, and 4 passive tech perks.
+// GuildState is one character's view of its shared guild. Name, Tag, Notice, Rank, Level, XP, Funds and PerkLevels mirror the server guild registry (see ApplyGuildRecord); Contrib, CheckInCount and CheckedInToday are this character's own progress.
 type GuildState struct {
 	Name           string   `json:"name,omitempty"`
 	Tag            string   `json:"tag,omitempty"`
@@ -44,55 +45,8 @@ type GuildState struct {
 	PerkLevels     [4]uint8 `json:"perkLevels,omitempty"`
 }
 
-// GuildPresetDef defines one of the Sanctuary's joinable guilds.
-type GuildPresetDef struct {
-	Name        string
-	Tag         string
-	Alliance    string
-	Motto       string
-	Notice      string
-	BaseLevel   uint16
-	BaseFunds   uint32
-	MemberCount int
-	BasePerks   [4]uint8
-}
-
-// GuildPresets lists the 3 curated Sanctuary guilds players can join immediately.
-var GuildPresets = [3]GuildPresetDef{
-	{
-		Name:        "晨星守望",
-		Tag:         "晨星",
-		Alliance:    "晨曦联盟",
-		Motto:       "每周三、五 20:00 秘境开荒，欢迎萌新与老手同行。",
-		Notice:      "本周目标：潮汐神殿与寒霜圣殿英雄全通！每日签到捐献可加速升级圣殿科技。",
-		BaseLevel:   3,
-		BaseFunds:   220,
-		MemberCount: 46,
-		BasePerks:   [4]uint8{1, 1, 0, 0},
-	},
-	{
-		Name:        "银翼议会",
-		Tag:         "银翼",
-		Alliance:    "风鸣远征",
-		Motto:       "专注探索、采集、锻造与轻松休闲社交。",
-		Notice:      "周末组织风鸣群岛宝箱与神瞳全收集活动，公会商店已补货强化碎片。",
-		BaseLevel:   2,
-		BaseFunds:   180,
-		MemberCount: 38,
-		BasePerks:   [4]uint8{1, 0, 1, 0},
-	},
-	{
-		Name:        "星落圣团",
-		Tag:         "星落",
-		Alliance:    "星穹秘境",
-		Motto:       "冲击史诗 M+ 速通榜单，高配坦克治疗齐全。",
-		Notice:      "星陨圣殿史诗 M+ 冲榜中，优先点满星辉战意与圣光暴击科技！",
-		BaseLevel:   4,
-		BaseFunds:   260,
-		MemberCount: 52,
-		BasePerks:   [4]uint8{1, 1, 0, 1},
-	},
-}
+// legacyPresetGuildNames are the NPC guilds older builds let every character "join" privately. They never existed as shared guilds, so saved memberships in them are dropped on login.
+var legacyPresetGuildNames = [...]string{"晨星守望", "银翼议会", "星落圣团"}
 
 // GuildPerkDef describes one passive guild technology bonus applied to StatBonuses.
 type GuildPerkDef struct {
@@ -169,70 +123,12 @@ func GuildPerkUpgradeCost(curLv uint8) uint32 {
 	return 120 + uint32(curLv)*80
 }
 
-// InGuild reports whether the character currently belongs to a guild.
-func (p *Profile) InGuild() bool {
-	if p.Guild.Name == "" {
-		return false
-	}
-	return strings.TrimSpace(p.Guild.Name) != ""
-}
-
-// addGuildXP adds XP to the character's guild and handles automatic level-ups.
-func (p *Profile) addGuildXP(amount uint32) bool {
-	if !p.InGuild() || amount == 0 {
-		return false
-	}
-	if p.Guild.Level < 1 {
-		p.Guild.Level = 1
-	}
-	p.Guild.XP += amount
-	leveled := false
-	for p.Guild.Level < GuildMaxLevel {
-		need := GuildXPForNextLevel(p.Guild.Level)
-		if p.Guild.XP < need {
-			break
-		}
-		p.Guild.XP -= need
-		p.Guild.Level++
-		p.Guild.Funds += 100
-		leveled = true
-	}
-	return leveled
-}
-
-// JoinGuildPreset joins one of the 3 curated Sanctuary guilds.
-func (p *Profile) JoinGuildPreset(idx int) (string, error) {
-	if idx < 0 || idx >= len(GuildPresets) {
-		return "", fmt.Errorf("progression: invalid guild preset %d", idx)
-	}
-	pr := GuildPresets[idx]
-	today := DailyCycleKey(time.Now())
-	starterContrib := uint32(0)
-	if !p.GuildStarterGranted {
-		starterContrib = 120
-		p.GuildStarterGranted = true
-	}
-	p.Guild = GuildState{
-		Name:           pr.Name,
-		Tag:            pr.Tag,
-		Notice:         pr.Notice,
-		Rank:           GuildRankMember,
-		Level:          pr.BaseLevel,
-		XP:             60,
-		Funds:          pr.BaseFunds,
-		Contrib:        starterContrib,
-		CheckedInToday: p.GuildCheckInDate == today,
-		PerkLevels:     pr.BasePerks,
-	}
-	return pr.Name, nil
-}
-
-// CreateGuild founds a new custom guild, promoting the character to Guild Leader.
-func (p *Profile) CreateGuild(name, tag string) (string, error) {
+// SanitizeGuildName trims and clamps a guild name (16 runes) and tag (4 runes; defaults to the first two runes of the name).
+func SanitizeGuildName(name, tag string) (string, string, error) {
 	name = strings.TrimSpace(name)
 	tag = strings.TrimSpace(tag)
 	if name == "" {
-		return "", fmt.Errorf("progression: guild name cannot be empty")
+		return "", "", fmt.Errorf("公会名不能为空")
 	}
 	if len([]rune(name)) > 16 {
 		name = string([]rune(name)[:16])
@@ -246,100 +142,145 @@ func (p *Profile) CreateGuild(name, tag string) (string, error) {
 	} else if len([]rune(tag)) > 4 {
 		tag = string([]rune(tag)[:4])
 	}
-	if p.Gold < GuildCreateGoldCost {
-		return "", fmt.Errorf("progression: need %d gold to create guild", GuildCreateGoldCost)
+	for _, legacy := range legacyPresetGuildNames {
+		if CanonicalName(name) == CanonicalName(legacy) {
+			return "", "", fmt.Errorf("公会名「%s」为保留名称", name)
+		}
 	}
-	p.Gold -= GuildCreateGoldCost
-	today := DailyCycleKey(time.Now())
-	starterContrib := uint32(0)
-	if !p.GuildStarterGranted {
-		starterContrib = 150
-		p.GuildStarterGranted = true
-	}
-	p.Guild = GuildState{
-		Name:           name,
-		Tag:            tag,
-		Notice:         fmt.Sprintf("欢迎加入「%s」！每日签到与捐献可提升公会等级并解锁全员科技加成。", name),
-		Rank:           GuildRankLeader,
-		Level:          1,
-		XP:             0,
-		Funds:          150,
-		Contrib:        starterContrib,
-		CheckedInToday: p.GuildCheckInDate == today,
-	}
-	return name, nil
+	return name, tag, nil
 }
 
-// LeaveGuild exits the character's current guild.
-func (p *Profile) LeaveGuild() error {
+// InGuild reports whether the character currently belongs to a guild.
+func (p *Profile) InGuild() bool {
+	return strings.TrimSpace(p.Guild.Name) != ""
+}
+
+// contributeGuild queues guild-wide XP and funds this character earned for its guild.
+func (p *Profile) contributeGuild(xp, funds uint32) {
 	if !p.InGuild() {
-		return fmt.Errorf("progression: not in a guild")
+		return
 	}
-	p.Guild = GuildState{}
+	p.guildXPDelta += xp
+	p.guildFundsDelta += funds
+}
+
+// TakeGuildContribution returns and clears the guild XP and funds queued since the last call, for the server to add to the shared guild.
+func (p *Profile) TakeGuildContribution() (xp, funds uint32) {
+	xp, funds = p.guildXPDelta, p.guildFundsDelta
+	p.guildXPDelta, p.guildFundsDelta = 0, 0
+	return xp, funds
+}
+
+// ApplyGuildRecord mirrors the shared guild g (where the character holds rank) into p.Guild, keeping the character's own contribution and check-in progress while it stays in the same guild. A nil g clears the membership.
+func (p *Profile) ApplyGuildRecord(g *GuildRecord, rank uint8) {
+	if g == nil {
+		if p.InGuild() {
+			p.Guild = GuildState{}
+			p.guildXPDelta, p.guildFundsDelta = 0, 0
+		}
+		return
+	}
+	same := CanonicalName(p.Guild.Name) == g.Key()
+	contrib, count := p.Guild.Contrib, p.Guild.CheckInCount
+	if !same {
+		contrib, count = 0, 0
+		p.guildXPDelta, p.guildFundsDelta = 0, 0
+		if !p.GuildStarterGranted {
+			p.GuildStarterGranted = true
+			contrib = 120
+			if rank == GuildRankLeader {
+				contrib = 150
+			}
+		}
+	}
+	p.Guild = GuildState{
+		Name:           g.Name,
+		Tag:            g.Tag,
+		Notice:         g.Notice,
+		Rank:           rank,
+		Level:          max(1, g.Level),
+		XP:             g.XP,
+		Funds:          g.Funds,
+		Contrib:        contrib,
+		CheckInCount:   count,
+		CheckedInToday: p.GuildCheckInDate == DailyCycleKey(time.Now()),
+		PerkLevels:     g.Perks,
+	}
+}
+
+// LegacyGuild reports the guild membership saved by older builds, where every guild was a private copy inside one character's save. A custom guild this character led is returned as a GuildRecord (with this character as its only member) so the server can register it as a real shared guild; preset NPC guilds and non-leader memberships return ok false.
+func (p *Profile) LegacyGuild() (GuildRecord, bool) {
+	if !p.InGuild() || p.Guild.Rank != GuildRankLeader {
+		return GuildRecord{}, false
+	}
+	for _, legacy := range legacyPresetGuildNames {
+		if CanonicalName(p.Guild.Name) == CanonicalName(legacy) {
+			return GuildRecord{}, false
+		}
+	}
+	return GuildRecord{
+		Name:      p.Guild.Name,
+		Tag:       p.Guild.Tag,
+		Notice:    p.Guild.Notice,
+		Level:     max(1, p.Guild.Level),
+		XP:        p.Guild.XP,
+		Funds:     p.Guild.Funds,
+		Perks:     p.Guild.PerkLevels,
+		CreatedAt: time.Now().Unix(),
+		Members:   []GuildMember{{Name: p.Name, Rank: GuildRankLeader, JoinedAt: time.Now().Unix()}},
+	}, true
+}
+
+// ChargeGuildFounding deducts GuildCreateGoldCost (a gold sink) for founding a guild.
+func (p *Profile) ChargeGuildFounding() error {
+	if p.InGuild() {
+		return fmt.Errorf("已在公会中，请先退出当前公会")
+	}
+	if p.Gold < GuildCreateGoldCost {
+		return fmt.Errorf("创建公会需要 %d 金币", GuildCreateGoldCost)
+	}
+	p.Gold -= GuildCreateGoldCost
 	return nil
 }
 
-// GuildCheckIn performs the daily guild check-in, granting Contrib, Funds, XP, and bonus Gold.
-func (p *Profile) GuildCheckIn() (leveled bool, err error) {
+// GuildCheckIn performs the daily guild check-in: the character earns Contrib and bonus Gold, and queues guild XP and funds for the shared guild.
+func (p *Profile) GuildCheckIn() error {
 	if !p.InGuild() {
-		return false, fmt.Errorf("progression: not in a guild")
+		return fmt.Errorf("progression: not in a guild")
 	}
 	now := time.Now()
 	p.EnsureQuestCycles(now)
 	today := DailyCycleKey(now)
 	if p.Guild.CheckedInToday || p.GuildCheckInDate == today {
 		p.Guild.CheckedInToday = true
-		return false, fmt.Errorf("progression: already checked in today")
+		return fmt.Errorf("progression: already checked in today")
 	}
 	p.Guild.CheckedInToday = true
 	p.GuildCheckInDate = today
 	p.Guild.CheckInCount++
 	p.Guild.Contrib += 60
-	p.Guild.Funds += 50
 	p.Gold += 20
+	p.contributeGuild(60, 50)
 	p.RecordQuestEvent(quest.Collected{Item: "social-act", Amount: 1}.Event())
-	return p.addGuildXP(60), nil
+	return nil
 }
 
-// GuildDonateGold donates 50 Gold to the guild for +100 Contrib, +90 Funds, and +90 Guild XP.
-func (p *Profile) GuildDonateGold() (leveled bool, err error) {
+// GuildDonateGold donates 50 Gold: +100 personal Contrib, and +90 funds and +90 XP queued for the shared guild.
+func (p *Profile) GuildDonateGold() error {
 	if !p.InGuild() {
-		return false, fmt.Errorf("progression: not in a guild")
+		return fmt.Errorf("progression: not in a guild")
 	}
 	if p.Gold < GuildDonateGoldCost {
-		return false, fmt.Errorf("progression: need %d gold to donate", GuildDonateGoldCost)
+		return fmt.Errorf("progression: need %d gold to donate", GuildDonateGoldCost)
 	}
 	p.Gold -= GuildDonateGoldCost
 	p.Guild.Contrib += 100
-	p.Guild.Funds += 90
 	p.Achievements.Stats.GuildDonates++
-	return p.addGuildXP(90), nil
+	p.contributeGuild(90, 90)
+	return nil
 }
 
-// GuildUpgradePerk spends Guild Funds to upgrade one of the 4 passive guild tech perks.
-func (p *Profile) GuildUpgradePerk(perkIdx int) (string, uint8, error) {
-	if !p.InGuild() {
-		return "", 0, fmt.Errorf("progression: not in a guild")
-	}
-	if perkIdx < 0 || perkIdx >= len(GuildPerks) {
-		return "", 0, fmt.Errorf("progression: invalid guild perk %d", perkIdx)
-	}
-	cur := p.Guild.PerkLevels[perkIdx]
-	if cur >= GuildMaxPerkLevel {
-		return GuildPerks[perkIdx].Name, cur, fmt.Errorf("progression: perk already max level")
-	}
-	cost := GuildPerkUpgradeCost(cur)
-	if p.Guild.Funds < cost {
-		return GuildPerks[perkIdx].Name, cur, fmt.Errorf("progression: need %d guild funds", cost)
-	}
-	p.Guild.Funds -= cost
-	p.Guild.PerkLevels[perkIdx] = cur + 1
-	p.Guild.Contrib += 30
-	_ = p.addGuildXP(40)
-	return GuildPerks[perkIdx].Name, cur + 1, nil
-}
-
-// GuildBuyShopItem purchases one item from GuildShopItems using personal Guild Contribution.
+// GuildBuyShopItem purchases one item from GuildShopItems using personal Guild Contribution; the shared guild's level gates the stock.
 func (p *Profile) GuildBuyShopItem(shopIdx int) (string, int, error) {
 	if !p.InGuild() {
 		return "", 0, fmt.Errorf("progression: not in a guild")
@@ -365,29 +306,12 @@ func (p *Profile) GuildBuyShopItem(shopIdx int) (string, int, error) {
 	return name, entry.Count, nil
 }
 
-// GuildSetNotice updates the guild announcement (sanitized to 120 runes).
-func (p *Profile) GuildSetNotice(text string) error {
-	if !p.InGuild() {
-		return fmt.Errorf("progression: not in a guild")
-	}
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return fmt.Errorf("progression: empty guild notice")
-	}
-	if runes := []rune(text); len(runes) > 120 {
-		text = string(runes[:120])
-	}
-	p.Guild.Notice = text
-	return nil
-}
-
-// AwardGuildDungeonBonus grants Guild XP, Funds, and personal Contribution upon clearing a dungeon.
+// AwardGuildDungeonBonus grants personal Contribution upon clearing a dungeon and queues guild XP and funds for the shared guild.
 func (p *Profile) AwardGuildDungeonBonus(difficulty uint8) {
 	if !p.InGuild() {
 		return
 	}
 	d := uint32(difficulty % 3)
 	p.Guild.Contrib += 30 + d*20
-	p.Guild.Funds += 30 + d*20
-	_ = p.addGuildXP(40 + d*25)
+	p.contributeGuild(40+d*25, 30+d*20)
 }

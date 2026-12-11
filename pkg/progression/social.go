@@ -1,0 +1,277 @@
+package progression
+
+import (
+	"slices"
+	"strings"
+)
+
+// GuildMember is one real character's membership in a shared server guild.
+type GuildMember struct {
+	Name     string `json:"name"` // display name as the character logged in
+	Rank     uint8  `json:"rank"` // GuildRank* constant
+	JoinedAt int64  `json:"joinedAt,omitempty"`
+}
+
+// GuildRecord is one server-wide guild shared by every character on the server. Level, XP, funds, perks, notice and the roster are guild-wide; each member's contribution points and daily check-in stay in that member's own save (Profile.Guild).
+type GuildRecord struct {
+	Name      string        `json:"name"`
+	Tag       string        `json:"tag"`
+	Notice    string        `json:"notice,omitempty"`
+	Level     uint16        `json:"level"`
+	XP        uint32        `json:"xp,omitempty"`
+	Funds     uint32        `json:"funds,omitempty"`
+	Perks     [4]uint8      `json:"perks,omitzero"`
+	Open      bool          `json:"open,omitempty"` // anyone may join without an invite
+	CreatedAt int64         `json:"createdAt,omitempty"`
+	Members   []GuildMember `json:"members,omitempty"`
+}
+
+// Key returns the canonical registry key of the guild name.
+func (g GuildRecord) Key() string { return CanonicalName(g.Name) }
+
+// Clone returns a deep copy of g.
+func (g GuildRecord) Clone() GuildRecord {
+	g.Members = slices.Clone(g.Members)
+	return g
+}
+
+// Member returns the index of the member whose canonical name is key, or -1.
+func (g GuildRecord) Member(key string) int {
+	for i, m := range g.Members {
+		if CanonicalName(m.Name) == key {
+			return i
+		}
+	}
+	return -1
+}
+
+// AddGuildXP adds amount guild XP, levelling up (each level adds 100 funds) until GuildMaxLevel. It reports whether the guild levelled up.
+func (g *GuildRecord) AddGuildXP(amount uint32) bool {
+	if g.Level < 1 {
+		g.Level = 1
+	}
+	g.XP += amount
+	leveled := false
+	for g.Level < GuildMaxLevel {
+		need := GuildXPForNextLevel(g.Level)
+		if g.XP < need {
+			break
+		}
+		g.XP -= need
+		g.Level++
+		g.Funds += 100
+		leveled = true
+	}
+	return leveled
+}
+
+// AuctionListing is one player listing on the shared server Auction House. The item is held in escrow by the listing, and the highest bid by the auction house, until it sells, expires or is cancelled.
+type AuctionListing struct {
+	ID         uint32 `json:"id"`
+	ItemID     string `json:"itemId"`
+	Count      uint16 `json:"count"`
+	Seller     string `json:"seller"` // display name
+	Bid        uint32 `json:"bid"`    // current highest bid, or the starting bid when HighBidder is empty
+	Buyout     uint32 `json:"buyout"`
+	HighBidder string `json:"highBidder,omitempty"`
+	Deposit    uint32 `json:"deposit,omitempty"`
+	PostedAt   int64  `json:"postedAt"`  // unix seconds
+	ExpiresAt  int64  `json:"expiresAt"` // unix seconds
+}
+
+// FriendLink is a friend request (Accepted false, From asked To) or an accepted friendship between two real characters, keyed by their canonical names.
+type FriendLink struct {
+	From      string `json:"from"` // display name of the requester
+	To        string `json:"to"`   // display name of the recipient
+	Accepted  bool   `json:"accepted,omitempty"`
+	Message   string `json:"message,omitempty"`
+	CreatedAt int64  `json:"createdAt,omitempty"`
+}
+
+// FromKey and ToKey return the canonical names of the two characters.
+func (l FriendLink) FromKey() string { return CanonicalName(l.From) }
+func (l FriendLink) ToKey() string   { return CanonicalName(l.To) }
+
+// SocialStore persists the server-shared social registries: guilds, Auction House listings and friend links.
+type SocialStore interface {
+	SaveGuild(g GuildRecord) error
+	DeleteGuild(name string) error
+	ListGuilds() ([]GuildRecord, error)
+	SaveAuction(a AuctionListing) error
+	DeleteAuction(id uint32) error
+	ListAuctions() ([]AuctionListing, error)
+	SaveFriendLink(l FriendLink) error
+	DeleteFriendLink(from, to string) error
+	ListFriendLinks() ([]FriendLink, error)
+}
+
+// LeaderboardScores are the four server leaderboard scores of one character.
+type LeaderboardScores struct {
+	Level        uint32 // character level
+	PvPRating    uint32 // arena rating
+	Achievements uint32 // achievement points
+	MythicPlus   uint32 // best keystone level completed in time
+}
+
+// Leaderboard board indices.
+const (
+	BoardLevel = iota
+	BoardPvPRating
+	BoardAchievements
+	BoardMythicPlus
+	BoardCount
+)
+
+// Score returns the board value of s for board idx.
+func (s LeaderboardScores) Score(board int) uint32 {
+	switch board {
+	case BoardPvPRating:
+		return s.PvPRating
+	case BoardAchievements:
+		return s.Achievements
+	case BoardMythicPlus:
+		return s.MythicPlus
+	default:
+		return s.Level
+	}
+}
+
+// ScoresFromSnapshot computes the leaderboard scores of a saved character without restoring the whole profile.
+func ScoresFromSnapshot(s ProfileSnapshot) LeaderboardScores {
+	var ach uint32
+	for _, def := range AchievementCatalog {
+		if s.Achievements.CompletedMask&(1<<def.Idx) != 0 {
+			ach += uint32(def.Points)
+		}
+	}
+	rating := uint32(s.Realm.ArenaRating)
+	if rating == 0 {
+		rating = 1200
+	}
+	return LeaderboardScores{
+		Level:        uint32(max(1, s.Level)),
+		PvPRating:    rating,
+		Achievements: ach,
+		MythicPlus:   uint32(s.Instance.BestKeyLevel),
+	}
+}
+
+// LeaderboardScores computes the live leaderboard scores of p.
+func (p *Profile) LeaderboardScores() LeaderboardScores {
+	p.EnsureRealmInitialized()
+	return LeaderboardScores{
+		Level:        uint32(max(1, p.Level)),
+		PvPRating:    uint32(p.Realm.ArenaRating),
+		Achievements: uint32(p.AchievementPoints()),
+		MythicPlus:   uint32(p.Instance.BestKeyLevel),
+	}
+}
+
+// memorySocial is MemoryStore's SocialStore state.
+type memorySocial struct {
+	guilds   map[string]GuildRecord
+	auctions map[uint32]AuctionListing
+	links    map[[2]string]FriendLink
+}
+
+func (m *MemoryStore) socialLocked() *memorySocial {
+	if m.social == nil {
+		m.social = &memorySocial{
+			guilds:   make(map[string]GuildRecord),
+			auctions: make(map[uint32]AuctionListing),
+			links:    make(map[[2]string]FriendLink),
+		}
+	}
+	return m.social
+}
+
+// SaveGuild implements SocialStore.
+func (m *MemoryStore) SaveGuild(g GuildRecord) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.socialLocked().guilds[g.Key()] = g.Clone()
+	return nil
+}
+
+// DeleteGuild implements SocialStore.
+func (m *MemoryStore) DeleteGuild(name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.socialLocked().guilds, CanonicalName(name))
+	return nil
+}
+
+// ListGuilds implements SocialStore.
+func (m *MemoryStore) ListGuilds() ([]GuildRecord, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]GuildRecord, 0, len(m.socialLocked().guilds))
+	for _, g := range m.social.guilds {
+		out = append(out, g.Clone())
+	}
+	slices.SortFunc(out, func(a, b GuildRecord) int { return strings.Compare(a.Key(), b.Key()) })
+	return out, nil
+}
+
+// SaveAuction implements SocialStore.
+func (m *MemoryStore) SaveAuction(a AuctionListing) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.socialLocked().auctions[a.ID] = a
+	return nil
+}
+
+// DeleteAuction implements SocialStore.
+func (m *MemoryStore) DeleteAuction(id uint32) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.socialLocked().auctions, id)
+	return nil
+}
+
+// ListAuctions implements SocialStore.
+func (m *MemoryStore) ListAuctions() ([]AuctionListing, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]AuctionListing, 0, len(m.socialLocked().auctions))
+	for _, a := range m.social.auctions {
+		out = append(out, a)
+	}
+	slices.SortFunc(out, func(a, b AuctionListing) int { return int(a.ID) - int(b.ID) })
+	return out, nil
+}
+
+// SaveFriendLink implements SocialStore.
+func (m *MemoryStore) SaveFriendLink(l FriendLink) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.socialLocked().links[[2]string{l.FromKey(), l.ToKey()}] = l
+	return nil
+}
+
+// DeleteFriendLink implements SocialStore.
+func (m *MemoryStore) DeleteFriendLink(from, to string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.socialLocked().links, [2]string{CanonicalName(from), CanonicalName(to)})
+	return nil
+}
+
+// ListFriendLinks implements SocialStore.
+func (m *MemoryStore) ListFriendLinks() ([]FriendLink, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]FriendLink, 0, len(m.socialLocked().links))
+	for _, l := range m.social.links {
+		out = append(out, l)
+	}
+	slices.SortFunc(out, func(a, b FriendLink) int {
+		if c := strings.Compare(a.FromKey(), b.FromKey()); c != 0 {
+			return c
+		}
+		return strings.Compare(a.ToKey(), b.ToKey())
+	})
+	return out, nil
+}
+
+var _ SocialStore = (*MemoryStore)(nil)

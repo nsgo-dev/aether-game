@@ -121,9 +121,14 @@ const (
 
 // Sub-action arguments for CmdRealmAction.
 const (
-	RealmActArenaMatchBase    uint8 = 0  // 0..3 -> ranked 1v1 Arena match vs gladiator 0..3
-	RealmActBattleground      uint8 = 10 // 10v10 Stormvale Battleground skirmish
-	RealmActDuelBase          uint8 = 12 // 12..15 -> open-world Duel vs challenger 0..3
+	RealmActArenaQueue        uint8 = 0  // join the server-wide ranked 1v1 Arena queue (real players)
+	RealmActArenaPractice     uint8 = 1  // labelled practice Arena match against an AI bot (real combat, no rating)
+	RealmActPvPLeaveQueue     uint8 = 2  // leave the Arena / Battleground queue
+	RealmActBattleground      uint8 = 10 // join the server-wide 2v2 Battleground queue (real players)
+	RealmActBGPractice        uint8 = 11 // labelled practice Battleground against AI bots (real combat, no rating)
+	RealmActDuelBase          uint8 = 12 // 12..15 -> challenge duel candidate 0..3 (SocialView.DuelCandidates)
+	RealmActDuelAccept        uint8 = 16 // accept the pending duel challenge
+	RealmActDuelDecline       uint8 = 17 // decline the pending duel challenge
 	RealmActHonorBuyBase      uint8 = 20 // 20..23 -> buy PvP Honor Quartermaster reward 0..3
 	RealmActFactionDonateBase uint8 = 30 // 30..33 -> complete Faction commission / donate (+Rep)
 	RealmActFactionClaimBase  uint8 = 40 // 40..51 -> claim Faction (f*3 + tier) reward (f=0..3, tier=0..2)
@@ -239,9 +244,9 @@ const (
 // Sub-action arguments for CmdEconomyAction.
 const (
 	EconActBuyoutBase        uint8 = 0   // 0..15 -> buyout auction listing index 0..15
-	EconActBidBase           uint8 = 16  // 16..31 -> place +10% bid on auction listing index 0..15
+	EconActBidBase           uint8 = 16  // 16..31 -> raise the bid (+5%, min 1 Gold) on auction listing index 0..15
 	EconActCancelAHBase      uint8 = 32  // 32..47 -> cancel player-owned auction listing index 0..15
-	EconActSettleAHBase      uint8 = 48  // 48..63 -> settle player-owned auction sale (cross-realm buyer)
+	EconActSettleAHBase      uint8 = 48  // 48..63 -> show the sale status of a player-owned listing (sales settle when a real player buys or the listing expires)
 	EconActPostBagBase       uint8 = 64  // 64..111 -> list bag slot 0..47 on Auction House
 	EconActClaimMailBase     uint8 = 128 // 128..143 -> claim attachment (or pay COD) for mail index 0..15
 	EconActDeleteMailBase    uint8 = 144 // 144..159 -> delete mail index 0..15
@@ -250,7 +255,7 @@ const (
 	EconActExchangeBase      uint8 = 180 // 180..189 -> currency exchange offer index 0..9
 	EconActSpendCrystals160  uint8 = 190 // deduct 160 Crystals (single Starlight Wish)
 	EconActSpendCrystals1600 uint8 = 191 // deduct 1600 Crystals (10-pull Starlight Wish)
-	EconActRefreshAH         uint8 = 195 // refresh cross-realm Auction House market listings
+	EconActRefreshAH         uint8 = 195 // show the next page of the shared Auction House
 )
 
 // Sub-action arguments for CmdTradeAction.
@@ -568,14 +573,17 @@ const (
 
 // Sub-action arguments for CmdGuildAction.
 const (
-	GuildActJoinPreset0  uint8 = 0
-	GuildActJoinPreset1  uint8 = 1
-	GuildActJoinPreset2  uint8 = 2
-	GuildActCheckIn      uint8 = 10
-	GuildActDonateGold   uint8 = 11
-	GuildActLeave        uint8 = 12
-	GuildActUpgradePerk0 uint8 = 20 // 20..23 -> perk index 0..3
-	GuildActBuyShop0     uint8 = 30 // 30..35 -> guild shop index 0..5
+	GuildActJoinDirBase       uint8 = 0 // 0..7 -> join open guild SocialView.GuildDirectory[i]
+	GuildActCheckIn           uint8 = 10
+	GuildActDonateGold        uint8 = 11
+	GuildActLeave             uint8 = 12
+	GuildActUpgradePerk0      uint8 = 20  // 20..23 -> perk index 0..3 (Officer+, spends guild funds)
+	GuildActBuyShop0          uint8 = 30  // 30..35 -> guild shop index 0..5
+	GuildActAcceptInviteBase  uint8 = 40  // 40..43 -> accept guild invite SocialView.GuildInvites[i]
+	GuildActDeclineInviteBase uint8 = 44  // 44..47 -> decline guild invite i
+	GuildActKickBase          uint8 = 50  // 50..89 -> remove roster member SocialView.GuildMembers[i] (Officer+)
+	GuildActPromoteBase       uint8 = 100 // 100..139 -> promote roster member i (Officer+)
+	GuildActDemoteBase        uint8 = 140 // 140..179 -> demote roster member i (Officer+)
 )
 
 // OutfitFollowGear is passed as CmdSetOutfit.Arg to clear outfit transmog and follow equipped chest armor.
@@ -1452,6 +1460,70 @@ type RealmSystemView struct {
 	CodexKills         [8]uint16
 }
 
+// Protocol limits for the shared social payload (SocialView).
+const (
+	MaxLeaderboardRows = 10
+	LeaderboardCount   = 4 // level, PvP rating, achievement points, best Mythic+ keystone
+	MaxGuildRoster     = 40
+	MaxGuildDirectory  = 8
+	MaxGuildInvites    = 4
+	MaxDuelCandidates  = 4
+	MaxLFGHumans       = 9
+	MaxRoomTagLen      = 32
+)
+
+// LeaderboardRowView is one row of a server leaderboard computed from the stored character profiles.
+type LeaderboardRowView struct {
+	Name  string
+	Class uint8
+	Score uint32
+}
+
+// GuildMemberView is one real character on the player's shared guild roster.
+type GuildMemberView struct {
+	Name   string
+	Class  uint8
+	Level  uint16
+	Rank   uint8
+	Online bool
+	Zone   string
+}
+
+// GuildDirectoryView is one guild in the server guild browser.
+type GuildDirectoryView struct {
+	Name    string
+	Tag     string
+	Level   uint16
+	Members uint8
+	Open    bool
+}
+
+// RoomTransferView asks the client to move to room Tag (a found PvP match or LFG group). Seq increases per request, so the client follows each one once.
+type RoomTransferView struct {
+	Seq    uint32
+	Tag    string
+	Reason string
+}
+
+// SocialView replicates the server-shared MMO layer for one character: guild roster, guild browser and invites, leaderboards, duel candidates in the room, PvP and LFG queue status, the Auction House page, and any pending room transfer.
+type SocialView struct {
+	GuildMembers   []GuildMemberView
+	GuildDirectory []GuildDirectoryView
+	GuildInvites   []string
+	Leaderboards   [LeaderboardCount][]LeaderboardRowView
+	BoardRanks     [LeaderboardCount]uint16 // 0 = unranked
+	DuelCandidates []string
+	DuelFrom       string // pending duel challenger
+	PvPQueue       uint8  // 0 none, 1 arena, 2 battleground
+	PvPQueueSec    uint16
+	PvPPractice    bool   // the queue has not filled in time and a labelled practice match against AI bots is offered
+	PvPMatch       string // status of the running PvP match, empty when none
+	LFGHumans      []string
+	AuctionPage    uint8
+	AuctionPages   uint8
+	Transfer       *RoomTransferView
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
 	Level               uint16
@@ -1504,6 +1576,7 @@ type ProfileUpdate struct {
 	Events              *EventSystemView
 	Ops                 *OpsSystemView
 	Realm               *RealmSystemView
+	Social              *SocialView
 }
 
 // EncodeJoin serializes a Join request.
@@ -3346,7 +3419,243 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 			buf = binary.LittleEndian.AppendUint16(buf, rm.CodexKills[i])
 		}
 	}
+	return appendSocialView(buf, p.Social)
+}
+
+// appendSocialView appends the optional SocialView tail section (a 0 flag byte when absent).
+func appendSocialView(buf []byte, sv *SocialView) []byte {
+	if sv == nil {
+		return append(buf, 0)
+	}
+	flag := uint8(1)
+	if sv.PvPPractice {
+		flag |= 2
+	}
+	if sv.Transfer != nil {
+		flag |= 4
+	}
+	buf = append(buf, flag)
+	roster := sv.GuildMembers
+	if len(roster) > MaxGuildRoster {
+		roster = roster[:MaxGuildRoster]
+	}
+	buf = append(buf, uint8(len(roster)))
+	for _, m := range roster {
+		buf = appendString(buf, clampStr(m.Name, MaxNameLen))
+		buf = append(buf, m.Class)
+		buf = binary.LittleEndian.AppendUint16(buf, m.Level)
+		online := uint8(0)
+		if m.Online {
+			online = 1
+		}
+		buf = append(buf, m.Rank, online)
+		buf = appendString(buf, clampStr(m.Zone, MaxNameLen))
+	}
+	dir := sv.GuildDirectory
+	if len(dir) > MaxGuildDirectory {
+		dir = dir[:MaxGuildDirectory]
+	}
+	buf = append(buf, uint8(len(dir)))
+	for _, g := range dir {
+		buf = appendString(buf, clampStr(g.Name, MaxNameLen))
+		buf = appendString(buf, clampStr(g.Tag, MaxNameLen))
+		buf = binary.LittleEndian.AppendUint16(buf, g.Level)
+		open := uint8(0)
+		if g.Open {
+			open = 1
+		}
+		buf = append(buf, g.Members, open)
+	}
+	buf = appendStringList(buf, sv.GuildInvites, MaxGuildInvites)
+	for b := range LeaderboardCount {
+		rows := sv.Leaderboards[b]
+		if len(rows) > MaxLeaderboardRows {
+			rows = rows[:MaxLeaderboardRows]
+		}
+		buf = append(buf, uint8(len(rows)))
+		for _, r := range rows {
+			buf = appendString(buf, clampStr(r.Name, MaxNameLen))
+			buf = append(buf, r.Class)
+			buf = binary.LittleEndian.AppendUint32(buf, r.Score)
+		}
+		buf = binary.LittleEndian.AppendUint16(buf, sv.BoardRanks[b])
+	}
+	buf = appendStringList(buf, sv.DuelCandidates, MaxDuelCandidates)
+	buf = appendString(buf, clampStr(sv.DuelFrom, MaxNameLen))
+	buf = append(buf, sv.PvPQueue)
+	buf = binary.LittleEndian.AppendUint16(buf, sv.PvPQueueSec)
+	buf = appendString(buf, clampStr(sv.PvPMatch, MaxNoticeLen))
+	buf = appendStringList(buf, sv.LFGHumans, MaxLFGHumans)
+	buf = append(buf, sv.AuctionPage, sv.AuctionPages)
+	if sv.Transfer != nil {
+		buf = binary.LittleEndian.AppendUint32(buf, sv.Transfer.Seq)
+		buf = appendString(buf, clampStr(sv.Transfer.Tag, MaxRoomTagLen))
+		buf = appendString(buf, clampStr(sv.Transfer.Reason, MaxNoticeLen))
+	}
 	return buf
+}
+
+func appendStringList(buf []byte, list []string, maxN int) []byte {
+	if len(list) > maxN {
+		list = list[:maxN]
+	}
+	buf = append(buf, uint8(len(list)))
+	for _, s := range list {
+		buf = appendString(buf, clampStr(s, MaxNameLen))
+	}
+	return buf
+}
+
+func (r *reader) readStringList(maxN int) ([]string, error) {
+	n, err := r.readU8()
+	if err != nil {
+		return nil, err
+	}
+	if int(n) > maxN {
+		return nil, ErrLimitExceed
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	out := make([]string, n)
+	for i := range out {
+		if out[i], err = r.readString(MaxNameLen); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+
+// readSocialView decodes the SocialView tail section written by appendSocialView.
+func (r *reader) readSocialView() (*SocialView, error) {
+	flag, err := r.readU8()
+	if err != nil || flag&1 == 0 {
+		return nil, err
+	}
+	sv := &SocialView{PvPPractice: flag&2 != 0}
+	n, err := r.readU8()
+	if err != nil {
+		return nil, err
+	}
+	if int(n) > MaxGuildRoster {
+		return nil, ErrLimitExceed
+	}
+	for range int(n) {
+		var m GuildMemberView
+		if m.Name, err = r.readString(MaxNameLen); err != nil {
+			return nil, err
+		}
+		if m.Class, err = r.readU8(); err != nil {
+			return nil, err
+		}
+		if m.Level, err = r.readU16(); err != nil {
+			return nil, err
+		}
+		if m.Rank, err = r.readU8(); err != nil {
+			return nil, err
+		}
+		online, err := r.readU8()
+		if err != nil {
+			return nil, err
+		}
+		m.Online = online != 0
+		if m.Zone, err = r.readString(MaxNameLen); err != nil {
+			return nil, err
+		}
+		sv.GuildMembers = append(sv.GuildMembers, m)
+	}
+	if n, err = r.readU8(); err != nil {
+		return nil, err
+	}
+	if int(n) > MaxGuildDirectory {
+		return nil, ErrLimitExceed
+	}
+	for range int(n) {
+		var g GuildDirectoryView
+		if g.Name, err = r.readString(MaxNameLen); err != nil {
+			return nil, err
+		}
+		if g.Tag, err = r.readString(MaxNameLen); err != nil {
+			return nil, err
+		}
+		if g.Level, err = r.readU16(); err != nil {
+			return nil, err
+		}
+		if g.Members, err = r.readU8(); err != nil {
+			return nil, err
+		}
+		open, err := r.readU8()
+		if err != nil {
+			return nil, err
+		}
+		g.Open = open != 0
+		sv.GuildDirectory = append(sv.GuildDirectory, g)
+	}
+	if sv.GuildInvites, err = r.readStringList(MaxGuildInvites); err != nil {
+		return nil, err
+	}
+	for b := range LeaderboardCount {
+		if n, err = r.readU8(); err != nil {
+			return nil, err
+		}
+		if int(n) > MaxLeaderboardRows {
+			return nil, ErrLimitExceed
+		}
+		for range int(n) {
+			var row LeaderboardRowView
+			if row.Name, err = r.readString(MaxNameLen); err != nil {
+				return nil, err
+			}
+			if row.Class, err = r.readU8(); err != nil {
+				return nil, err
+			}
+			if row.Score, err = r.readU32(); err != nil {
+				return nil, err
+			}
+			sv.Leaderboards[b] = append(sv.Leaderboards[b], row)
+		}
+		if sv.BoardRanks[b], err = r.readU16(); err != nil {
+			return nil, err
+		}
+	}
+	if sv.DuelCandidates, err = r.readStringList(MaxDuelCandidates); err != nil {
+		return nil, err
+	}
+	if sv.DuelFrom, err = r.readString(MaxNameLen); err != nil {
+		return nil, err
+	}
+	if sv.PvPQueue, err = r.readU8(); err != nil {
+		return nil, err
+	}
+	if sv.PvPQueueSec, err = r.readU16(); err != nil {
+		return nil, err
+	}
+	if sv.PvPMatch, err = r.readString(MaxNoticeLen); err != nil {
+		return nil, err
+	}
+	if sv.LFGHumans, err = r.readStringList(MaxLFGHumans); err != nil {
+		return nil, err
+	}
+	if sv.AuctionPage, err = r.readU8(); err != nil {
+		return nil, err
+	}
+	if sv.AuctionPages, err = r.readU8(); err != nil {
+		return nil, err
+	}
+	if flag&4 != 0 {
+		t := &RoomTransferView{}
+		if t.Seq, err = r.readU32(); err != nil {
+			return nil, err
+		}
+		if t.Tag, err = r.readString(MaxRoomTagLen); err != nil {
+			return nil, err
+		}
+		if t.Reason, err = r.readString(MaxNoticeLen); err != nil {
+			return nil, err
+		}
+		sv.Transfer = t
+	}
+	return sv, nil
 }
 
 // DecodeProfile parses a ProfileUpdate packet.
@@ -4622,6 +4931,13 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			}
 			out.Realm = rm
 		}
+	}
+	if r.remaining() > 0 {
+		sv, err := r.readSocialView()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		out.Social = sv
 	}
 	return out, nil
 }

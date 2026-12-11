@@ -370,7 +370,6 @@ type clientApp struct {
 	loadingTick       int
 
 	guildContrib  int
-	guildMembers  []guildMember
 	gacha         gachaState
 	localSysChat  []chatLineItem
 	achKills      int
@@ -383,6 +382,10 @@ type clientApp struct {
 	pendingRestart    bool
 	reconnect         reconnectState
 	connLostBanner    string
+	// Server-directed room transfers (PvP match, LFG group, party invite): last followed transfer Seq, and the room to fall back to if the move is refused.
+	lastTransferSeq uint32
+	transferFrom    string
+	transferPending bool
 
 	mapZoom      *core.Signal[float32]
 	mapPanX      *core.Signal[float32]
@@ -716,7 +719,6 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		loadingProgress:   core.NewSignal(cx, 18),
 		mapSelectedRegion: core.NewSignal(cx, 1), // Windrise Archipelago (风鸣群岛) default
 		bagFilterCat:      core.NewSignal(cx, 0),
-		guildMembers:      defaultGuildMembers(),
 		gacha:             gachaState{},
 		achNotified:       make(map[string]bool),
 		mapZoom:         core.NewSignal(cx, float32(1.0)),
@@ -1370,8 +1372,24 @@ func (a *clientApp) stepSession(in protocol.Input) {
 	}
 	now := time.Now()
 	if rej, rejected := a.session.JoinRejected(); rejected {
+		if a.transferPending {
+			// A refused room transfer (room cap, full room) leaves the peer seated in its old room on the server, so rejoin it instead of dropping to character select.
+			a.transferPending = false
+			a.session.SwitchRoom(a.transferFrom)
+			a.setConnLostBanner("无法进入目标房间（" + rejectReason(rej) + "），已返回原房间")
+			return
+		}
 		a.handleJoinReject(rej, now)
 		return
+	}
+	if a.session.HasSnapshot() {
+		a.transferPending = false
+		prevRoom := a.session.Room()
+		if view, moved := a.session.FollowRoomTransfer(&a.lastTransferSeq); moved {
+			a.transferPending = true
+			a.transferFrom = prevRoom
+			a.setConnLostBanner("正在进入：" + view.Reason)
+		}
 	}
 	hasSnapshot := a.session.HasSnapshot()
 	if hasSnapshot && a.reconnect.active {

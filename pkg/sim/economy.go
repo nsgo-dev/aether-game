@@ -50,50 +50,10 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 	p.profile.EnsureEconomyInitialized()
 	var notice string
 	switch {
-	case arg < 16: // EconActBuyoutBase..+15
-		rec, err := p.profile.BuyoutAuction(int(arg - protocol.EconActBuyoutBase))
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		notice = fmt.Sprintf("一口价成交：%s ×%d（-%d 金，物品已寄至邮箱）", w.itemDisplayName(rec.ItemID), rec.Count, rec.Buyout)
-
-	case arg >= protocol.EconActBidBase && arg < protocol.EconActBidBase+16:
-		rec, won, err := p.profile.BidAuction(int(arg - protocol.EconActBidBase))
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		if won {
-			notice = fmt.Sprintf("竞价达成一口价：%s ×%d 已寄至邮箱", w.itemDisplayName(rec.ItemID), rec.Count)
-		} else {
-			notice = fmt.Sprintf("出价领先：%s 当前竞价 %d 金", w.itemDisplayName(rec.ItemID), rec.Bid)
-		}
-
-	case arg >= protocol.EconActCancelAHBase && arg < protocol.EconActCancelAHBase+16:
-		rec, err := p.profile.CancelAuction(int(arg - protocol.EconActCancelAHBase))
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		notice = fmt.Sprintf("已下架 %s ×%d，原物品已退回邮箱", w.itemDisplayName(rec.ItemID), rec.Count)
-
-	case arg >= protocol.EconActSettleAHBase && arg < protocol.EconActSettleAHBase+16:
-		rec, netGold, err := p.profile.SettlePlayerAuction(int(arg - protocol.EconActSettleAHBase))
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		notice = fmt.Sprintf("拍卖行收购商成交：%s ×%d 售出，实得 %d 金已寄至邮箱", w.itemDisplayName(rec.ItemID), rec.Count, netGold)
-
-	case arg >= protocol.EconActPostBagBase && arg < protocol.EconActPostBagBase+progression.BagSize:
-		bagSlot := int(arg - protocol.EconActPostBagBase)
-		rec, err := p.profile.PostAuctionFromBag(bagSlot)
-		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
-			return
-		}
-		notice = fmt.Sprintf("上架拍卖行：%s ×%d（一口价 %d 金）", w.itemDisplayName(rec.ItemID), rec.Count, rec.Buyout)
+	case arg < protocol.EconActPostBagBase+progression.BagSize || arg == protocol.EconActRefreshAH:
+		// Shared server-wide Auction House (see SocialHub): buyout, bid, cancel, status, post and paging.
+		w.handleAuctionAction(p, arg)
+		return
 
 	case arg >= protocol.EconActClaimMailBase && arg < protocol.EconActClaimMailBase+16:
 		idx := int(arg - protocol.EconActClaimMailBase)
@@ -185,17 +145,6 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 		}
 		recordWishResult(p, res)
 		notice = fmt.Sprintf("星光十连获得最高 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
-
-	case arg == protocol.EconActRefreshAH:
-		restocked, err := p.profile.RefreshAuctionMarket()
-		if err != nil {
-			w.markProfileDirty(p.peerID, "刷新拍卖行失败："+err.Error())
-			return
-		}
-		notice = "已刷新拍卖行：NPC 货架今日已补货"
-		if !restocked {
-			notice = "拍卖行 NPC 货架每日 UTC 0 点补货一次，今日已售出的拍品不会再补"
-		}
 
 	default:
 		return
@@ -550,22 +499,7 @@ func (w *World) buildEconomyView(p *playerState) *protocol.EconomyView {
 	}
 	p.profile.EnsureEconomyInitialized()
 	ec := p.profile.Economy
-	auctions := make([]protocol.AuctionListingView, 0, min(len(ec.Auctions), protocol.MaxAuctionListings))
-	for i := range min(len(ec.Auctions), protocol.MaxAuctionListings) {
-		a := ec.Auctions[i]
-		auctions = append(auctions, protocol.AuctionListingView{
-			ID:            a.ID,
-			ItemID:        a.ItemID,
-			Count:         a.Count,
-			Seller:        a.Seller,
-			Realm:         a.Realm,
-			Bid:           a.Bid,
-			Buyout:        a.Buyout,
-			HighestBidder: a.HighestBidder,
-			HoursLeft:     a.HoursLeft,
-			IsMine:        a.IsMine,
-		})
-	}
+	auctions := w.buildAuctionViews(p)
 	mails := make([]protocol.MailView, 0, min(len(ec.Mails), protocol.MaxMailItems))
 	for i := range min(len(ec.Mails), protocol.MaxMailItems) {
 		m := ec.Mails[i]

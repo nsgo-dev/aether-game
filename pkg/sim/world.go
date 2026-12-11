@@ -135,6 +135,7 @@ type playerState struct {
 	mountedID     uint8 // 0 = on foot, 1..5 = active mount ID
 	lastClear     *protocol.DungeonClearView
 	queue         lfgQueueState
+	soc           playerSocial // shared social sync state, Auction House page, duel invite and PvP fight (social.go, pvp.go)
 	trade         *tradeSessionState
 	wishSeq       uint32                      // bumped on every successful Starlight Wish
 	lastWish      []protocol.WishPullView     // server-rolled results of the latest Starlight Wish
@@ -252,6 +253,7 @@ type World struct {
 	aggroableHumans []*playerState
 	rewards         rewardRuntimeState // wall clock, cycle rollovers, and the Mythic+ keystone run (rewards.go)
 	shard           shardState         // hub shard / per-party instance role (shards.go)
+	soc             worldSocial        // room tag, outgoing direct chats and running PvP fights (social.go, pvp.go)
 }
 
 // NewWorld constructs an authoritative dungeon encounter for roomID.
@@ -612,6 +614,7 @@ func (w *World) RemovePlayer(peer netplay.PeerID) {
 	// Queue the final profile before the player leaves: progress since the last flush is not lost, and because the save queue writes a character's queued snapshot before any Load of it, the server can release the name lock right away and a fast reconnect still loads this save. When this World owns the player's mail, releaseMailPresence queues the save under the courier lock together with any queued letters.
 	if p, ok := w.players[peer]; ok && !p.isBot {
 		w.onRunMemberLeave(p)
+		w.onSocialLeave(p)
 		if !w.releaseMailPresence(p) {
 			w.persistProfileNow(p)
 		}
@@ -666,6 +669,7 @@ func (w *World) Step() {
 	w.pruneEvents()
 	w.pruneLootDrops()
 	w.deliverPendingMail()
+	w.stepSocial()
 	w.stepDungeonQueue()
 
 	dt := float32(1.0 / float64(w.tickRate))
@@ -1349,7 +1353,10 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 			if rng <= 0 {
 				rng = sk.AoERadius
 			}
-			if !w.inTownSafeZone(p) {
+			if opp := w.pvpTarget(p, rng); opp != nil && sk.Range > 0 {
+				tx, tz = opp.x, opp.z
+				p.yaw = float32(math.Atan2(float64(opp.x-p.x), float64(opp.z-p.z)))
+			} else if !w.inTownSafeZone(p) {
 				if mob := w.nearestAliveWildMob(p.x, p.z, rng); mob != nil {
 					p.targetID = mob.entityID
 					tx, tz = mob.x, mob.z
@@ -1396,6 +1403,17 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 
 	default: // SkillDamage, SkillTaunt, SkillInterrupt
 		if w.zone == protocol.ZoneHub {
+			// A consented duel / matched arena opponent is a valid target anywhere (pvp.go); the hit lands through damagePlayerFrom.
+			if sk.Kind == data.SkillDamage {
+				if opp := w.pvpTarget(p, sk.Range); opp != nil {
+					p.targetID = uint32(opp.peerID)
+					targetSheet = w.pvpScratchSheet()
+					targetPeer = 0
+					tx, tz = opp.x, opp.z
+					p.yaw = float32(math.Atan2(float64(opp.x-p.x), float64(opp.z-p.z)))
+					break
+				}
+			}
 			if w.inTownSafeZone(p) {
 				w.emitCastFail(p, "安全区内无法攻击野外魔物")
 				return
@@ -1561,6 +1579,10 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 
 		var wildTarget *wildMobState
 		if w.zone == protocol.ZoneHub {
+			if opp := w.pvpLockedTarget(p); opp != nil {
+				w.resolvePvPHit(p, opp, baseMag, rankMult, comboMult, sk.GuaranteedCrit, comboLabel)
+				return
+			}
 			wildTarget = w.findAliveWildMob(p.targetID)
 			if wildTarget == nil || wildTarget.aiState == protocol.MobAIEvade {
 				return
@@ -1787,6 +1809,9 @@ func (w *World) resolveAoEOrBurst(p *playerState, sk data.SkillSlotDef, rankMult
 			}
 		}
 	}
+
+	// PvP opponents inside the blast take the hit too (pvp.go).
+	w.pvpAoEHits(p, sk.Power, rankMult, cx, cz, rad, sk.Label)
 
 	type hitTarget struct {
 		entityID    uint32

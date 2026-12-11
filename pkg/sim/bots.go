@@ -127,8 +127,8 @@ func (w *World) syncBots() {
 				if slot >= 9 {
 					break
 				}
-				if w.humanSeated(m.Name) {
-					// A party member who is here in person needs no AI stand-in.
+				if m.Human || w.humanSeated(m.Name) {
+					// Real players join as themselves, and a member who is here in person needs no AI stand-in; only AI companions get a bot body.
 					continue
 				}
 				c := m.Class % 3
@@ -185,8 +185,8 @@ func (w *World) syncBots() {
 		want := make(map[netplay.PeerID]bool, limit)
 		for i := range limit {
 			m := customLeader.profile.Party.Members[i]
-			if w.humanSeated(m.Name) {
-				// A party member who is here in person needs no AI stand-in.
+			if m.Human || w.humanSeated(m.Name) {
+				// Real players join as themselves, and a member who is here in person needs no AI stand-in; only AI companions get a bot body.
 				continue
 			}
 			botID := BotPeerBase + netplay.PeerID(10+i)

@@ -12,6 +12,10 @@ const (
 	lfgSearchSecondsFull = 3
 	lfgSearchSecondsFast = 2
 	lfgReadyCheckSeconds = 25
+	// lfgHumanWaitSeconds is how long the finder waits for real players from other rooms before AI companions fill the open slots.
+	lfgHumanWaitSeconds = 15
+	// lfgGatherSeconds is how long a ready group waits for matched real players to arrive in the leader's room.
+	lfgGatherSeconds = 30
 )
 
 type lfgQueueState struct {
@@ -41,6 +45,10 @@ type lfgQueueState struct {
 func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	if p.profile == nil || p.isBot {
 		return
+	}
+	if arg == protocol.QueueActCancel || ((arg == protocol.QueueActDecline || arg == protocol.QueueActAccept) && p.queue.state == protocol.QueueStateReady) {
+		// Cancelling or answering the ready check takes the character out of the cross-room finder; an accepted group is complete.
+		defer w.social().LFGLeave(p.name)
 	}
 	switch arg {
 	case protocol.QueueActCancel:
@@ -185,9 +193,10 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	if isRandom {
 		selectedWing = 0
 	}
+	// The [跨服] tag means real players from other rooms are in the group; AI companion fill never counts.
 	hasCrossRealm := false
 	for _, m := range matched {
-		if m.Realm != "" && m.Realm != progression.LocalRealmName {
+		if m.Human {
 			hasCrossRealm = true
 			break
 		}
@@ -214,6 +223,17 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	}
 	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(isRaid, assigned, matched[:baseMembers])
 	p.queue = q
+
+	// Cross-room finder: join an open group led by a real player elsewhere on the server, or open one others can join. AI companions only fill the slots no real player took.
+	hub := w.social()
+	if leader, err := hub.LFGEnqueue(w, p.name, p.classIdx, assigned, uint16(max(1, p.profile.Level)), isRaid, isRandom, diff, selectedWing); err == nil && leader != "" {
+		p.queue = lfgQueueState{}
+		w.markProfileDirty(p.peerID, fmt.Sprintf("已加入真人玩家 %s 的队伍，由队长确认进入副本", leader))
+		return
+	}
+	if hub.OtherWorldsOnline(w) {
+		p.queue.targetTicks = max(p.queue.targetTicks, lfgHumanWaitSeconds*max(1, w.tickRate))
+	}
 
 	modeLabel := "Dungeon"
 	if isRaid {
@@ -301,6 +321,14 @@ func (w *World) stepDungeonQueue() {
 			p.queue.tanksFound, p.queue.healersFound, p.queue.dpsFound = countQueueRoles(p.queue.isRaid, p.queue.assignedRole, p.queue.matched[:visible])
 
 			if p.queue.searchTicks >= p.queue.targetTicks {
+				// Matched real players from other rooms get lfgGatherSeconds to arrive; no-shows are replaced by AI companions.
+				if w.lfgHumansMissing(p) && p.queue.searchTicks < p.queue.targetTicks+lfgGatherSeconds*rate {
+					if p.queue.searchTicks%rate == 0 {
+						w.markProfileDirty(p.peerID, "等待真人队友进入房间…")
+					}
+					continue
+				}
+				w.dropAbsentLFGHumans(p)
 				w.promoteQueueToReady(p)
 				continue
 			}
@@ -313,6 +341,7 @@ func (w *World) stepDungeonQueue() {
 				p.queue.readyTicks--
 			}
 			if p.queue.readyTicks <= 0 {
+				w.social().LFGLeave(p.name)
 				p.queue = lfgQueueState{}
 				w.markProfileDirty(p.peerID, "Ready check timed out; left dungeon queue")
 				continue

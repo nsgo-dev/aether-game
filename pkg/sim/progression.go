@@ -915,141 +915,10 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		})
 
 	case protocol.CmdGuildAction:
-		if p.profile == nil {
-			return
-		}
-		var notice string
-		switch {
-		case cmd.Arg <= protocol.GuildActJoinPreset2:
-			name, err := p.profile.JoinGuildPreset(int(cmd.Arg))
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = "Joined guild " + name
-		case cmd.Arg == protocol.GuildActCheckIn:
-			leveled, err := p.profile.GuildCheckIn()
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Already checked in today")
-				return
-			}
-			notice = "Guild check-in: +60 Contrib +50 Funds +20G"
-			if leveled {
-				notice = fmt.Sprintf("Guild leveled up to Lv.%d!", p.profile.Guild.Level)
-			}
-		case cmd.Arg == protocol.GuildActDonateGold:
-			leveled, err := p.profile.GuildDonateGold()
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Need 50 Gold to donate to guild")
-				return
-			}
-			notice = "Donated 50G: +100 Contrib +90 Funds"
-			if leveled {
-				notice = fmt.Sprintf("Guild leveled up to Lv.%d!", p.profile.Guild.Level)
-			}
-		case cmd.Arg == protocol.GuildActLeave:
-			if err := p.profile.LeaveGuild(); err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = "Left guild"
-		case cmd.Arg >= protocol.GuildActUpgradePerk0 && cmd.Arg < protocol.GuildActUpgradePerk0+4:
-			perkIdx := int(cmd.Arg - protocol.GuildActUpgradePerk0)
-			name, lv, err := p.profile.GuildUpgradePerk(perkIdx)
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Need more Guild Funds to upgrade tech")
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = fmt.Sprintf("Upgraded %s to Lv.%d", name, lv)
-		case cmd.Arg >= protocol.GuildActBuyShop0 && cmd.Arg < protocol.GuildActBuyShop0+uint8(len(progression.GuildShopItems)):
-			shopIdx := int(cmd.Arg - protocol.GuildActBuyShop0)
-			name, qty, err := p.profile.GuildBuyShopItem(shopIdx)
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Insufficient Guild Contrib or Level")
-				return
-			}
-			if qty > 1 {
-				notice = fmt.Sprintf("Guild Shop: %s x%d", name, qty)
-			} else {
-				notice = "Guild Shop: " + name
-			}
-		default:
-			return
-		}
-		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, notice)
+		w.handleGuildAction(p, cmd.Arg)
 
 	case protocol.CmdFriendAction:
-		if p.profile == nil {
-			return
-		}
-		var notice string
-		switch {
-		case cmd.Arg < 24:
-			name, err := p.profile.SendFriendGift(int(cmd.Arg))
-			if err != nil {
-				w.markProfileDirty(p.peerID, "Already gifted today")
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = fmt.Sprintf("Gifted %s (+25 Affinity +15G +1 Shard)", name)
-		case cmd.Arg >= protocol.FriendActClaimGiftBase && cmd.Arg < protocol.FriendActClaimGiftBase+24:
-			idx := int(cmd.Arg - protocol.FriendActClaimGiftBase)
-			name, gold, _, _, err := p.profile.ClaimFriendGift(idx)
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = fmt.Sprintf("Claimed gift from %s (+%dG +20 Affinity)", name, gold)
-		case cmd.Arg >= protocol.FriendActRemoveBase && cmd.Arg < protocol.FriendActRemoveBase+24:
-			idx := int(cmd.Arg - protocol.FriendActRemoveBase)
-			name, err := p.profile.RemoveFriend(idx)
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = "Removed friend " + name
-		case cmd.Arg >= protocol.FriendActToggleBlockBase && cmd.Arg < protocol.FriendActToggleBlockBase+24:
-			idx := int(cmd.Arg - protocol.FriendActToggleBlockBase)
-			name, blocked, err := p.profile.ToggleBlockFriend(idx)
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			if blocked {
-				notice = "Blocked " + name
-			} else {
-				notice = "Unblocked " + name
-			}
-		case cmd.Arg >= protocol.FriendActAcceptReqBase && cmd.Arg < protocol.FriendActAcceptReqBase+8:
-			reqIdx := int(cmd.Arg - protocol.FriendActAcceptReqBase)
-			rec, err := p.profile.AcceptFriendRequest(reqIdx)
-			if err != nil {
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = "Added friend " + rec.Name
-		case cmd.Arg >= protocol.FriendActDeclineReqBase && cmd.Arg < protocol.FriendActDeclineReqBase+8:
-			reqIdx := int(cmd.Arg - protocol.FriendActDeclineReqBase)
-			name, err := p.profile.DeclineFriendRequest(reqIdx)
-			if err != nil {
-				return
-			}
-			notice = "Declined request from " + name
-		case cmd.Arg == protocol.FriendActGiftAll:
-			sent, claimed, totalG, _ := p.profile.FriendGiftAll()
-			if sent == 0 && claimed == 0 {
-				w.markProfileDirty(p.peerID, "All daily friend gifts already exchanged")
-				return
-			}
-			w.applyProfileStats(p, false)
-			notice = fmt.Sprintf("Friend gifts: sent %d, claimed %d (+%dG)", sent, claimed, totalG)
-		default:
-			return
-		}
-		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, notice)
+		w.handleFriendAction(p, cmd.Arg)
 
 	case protocol.CmdPartyAction:
 		if p.profile == nil {
@@ -1227,6 +1096,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	}
 }
 
+// The /help reply is split in two lines, each within protocol.MaxChatLen bytes.
+const (
+	helpCoreCommands   = "Commands: /p, /world, /w <name>, /roll [max], /ready, /leader [name], /report <name> <why>, /redeem <code>, /gm <cmd>, /help"
+	helpSocialCommands = "Social: /g <msg>, @<name> <msg>, /guild create|invite|notice, /friend add|remove <name>, /invite <name>, /accept, /duel <name>"
+)
+
 // HandleChat validates and formats an incoming room chat message, executing
 // server-side slash commands such as "/roll", "/ready", and "/help".
 func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (protocol.ChatMessage, bool) {
@@ -1255,9 +1130,11 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		}, true
 	}
 	if lower == "/help" {
+		// A chat line is clamped to protocol.MaxChatLen bytes, so the social commands go to the asker as a second, private line.
+		w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "System", Text: helpSocialCommands, System: true})
 		return protocol.ChatMessage{
 			Sender: "System",
-			Text:   "Commands: /p, /world, /w <name>, /roll [max], /ready, /leader [name], /report <name> <why>, /redeem <code>, /gm <cmd>, /help",
+			Text:   helpCoreCommands,
 			System: true,
 		}, true
 	}
@@ -1277,57 +1154,13 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if outMsg, handled := w.routeChannelChat(p, msg, text, lower); handled {
 		return outMsg, true
 	}
-	if strings.HasPrefix(lower, "/guild ") {
-		if p.profile == nil {
+	if p.profile != nil {
+		// Guild / friend / party / whisper commands go through the shared SocialHub; their replies are private (DrainDirectChats), never broadcast to the room.
+		if reply, handled := w.handleSocialChat(p, text, lower); handled {
+			if reply != "" {
+				w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "System", Text: reply, System: true})
+			}
 			return protocol.ChatMessage{}, false
-		}
-		rest := strings.TrimSpace(text[len("/guild "):])
-		lowerRest := strings.ToLower(rest)
-		if strings.HasPrefix(lowerRest, "create ") {
-			args := strings.Fields(strings.TrimSpace(rest[len("create "):]))
-			if len(args) == 0 {
-				return protocol.ChatMessage{Sender: "System", Text: "Usage: /guild create <name> [tag]", System: true}, true
-			}
-			gName := args[0]
-			gTag := ""
-			if len(args) >= 2 {
-				gTag = args[1]
-			}
-			created, err := p.profile.CreateGuild(gName, gTag)
-			if err != nil {
-				return protocol.ChatMessage{Sender: "System", Text: "创建公会失败：需要 100 金币且公会名不能为空", System: true}, true
-			}
-			w.applyProfileStats(p, false)
-			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "Created guild "+created)
-			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("%s 创建了公会「%s」[%s]！", p.name, created, p.profile.Guild.Tag), System: true}, true
-		}
-		if strings.HasPrefix(lowerRest, "notice ") {
-			noticeText := strings.TrimSpace(rest[len("notice "):])
-			if err := p.profile.GuildSetNotice(noticeText); err != nil {
-				return protocol.ChatMessage{Sender: "System", Text: "修改公告失败：请先加入公会并输入有效公告", System: true}, true
-			}
-			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "Updated guild notice")
-			return protocol.ChatMessage{Sender: "System", Text: "公会公告已更新", System: true}, true
-		}
-	}
-	if strings.HasPrefix(lower, "/friend ") {
-		if p.profile == nil {
-			return protocol.ChatMessage{}, false
-		}
-		rest := strings.TrimSpace(text[len("/friend "):])
-		lowerRest := strings.ToLower(rest)
-		if strings.HasPrefix(lowerRest, "add ") {
-			target := strings.TrimSpace(rest[len("add "):])
-			rec, err := p.profile.AddFriend(target)
-			if err != nil {
-				return protocol.ChatMessage{Sender: "System", Text: "添加好友失败：" + err.Error(), System: true}, true
-			}
-			w.applyProfileStats(p, false)
-			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "Added friend "+rec.Name)
-			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已添加好友「%s」（羁绊 Lv.1，对方寄来了一份见面礼！）", rec.Name), System: true}, true
 		}
 	}
 	if strings.HasPrefix(lower, "/trade ") {
@@ -1398,79 +1231,6 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		w.persistProfileSoon(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
 		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 邮资 %d 金）", recipient, gold, progression.MailPostageGold), System: true}, true
-	}
-	if strings.HasPrefix(lower, "/invite ") {
-		if p.profile == nil {
-			return protocol.ChatMessage{}, false
-		}
-		target := strings.TrimSpace(text[len("/invite "):])
-		name, realm, err := p.profile.InviteCrossRealmPlayer(target)
-		if err != nil {
-			return protocol.ChatMessage{Sender: "System", Text: "跨服邀请失败：队伍已满或对方已在队中", System: true}, true
-		}
-		w.applyProfileStats(p, false)
-		w.syncBots()
-		w.persistProfile(p)
-		capSize := 5
-		if p.profile.Party.IsRaid {
-			capSize = 10
-		}
-		w.markProfileDirty(p.peerID, fmt.Sprintf("跨服邀请 %s-%s 入队", name, realm))
-		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("跨服玩家「%s-%s」已加入队伍！（当前 %d/%d 人）", name, realm, len(p.profile.Party.Members)+1, capSize), System: true}, true
-	}
-	if strings.HasPrefix(lower, "/party ") {
-		if p.profile == nil {
-			return protocol.ChatMessage{}, false
-		}
-		rest := strings.TrimSpace(text[len("/party "):])
-		lowerRest := strings.ToLower(rest)
-		if strings.HasPrefix(lowerRest, "invite ") {
-			target := strings.TrimSpace(rest[len("invite "):])
-			if strings.Contains(target, "-") {
-				name, realm, err := p.profile.InviteCrossRealmPlayer(target)
-				if err != nil {
-					return protocol.ChatMessage{Sender: "System", Text: "跨服邀请失败：队伍已满或对方已在队中", System: true}, true
-				}
-				w.applyProfileStats(p, false)
-				w.syncBots()
-				w.persistProfile(p)
-				capSize := 5
-				if p.profile.Party.IsRaid {
-					capSize = 10
-				}
-				w.markProfileDirty(p.peerID, fmt.Sprintf("跨服邀请 %s-%s 入队", name, realm))
-				return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("跨服玩家「%s-%s」已加入队伍！（当前 %d/%d 人）", name, realm, len(p.profile.Party.Members)+1, capSize), System: true}, true
-			}
-			name, err := p.profile.InviteFriendToParty(target)
-			if err != nil {
-				return protocol.ChatMessage{Sender: "System", Text: "邀请入队失败：队伍已满或对方已在队中", System: true}, true
-			}
-			w.applyProfileStats(p, false)
-			w.syncBots()
-			w.persistProfile(p)
-			capSize := 5
-			if p.profile.Party.IsRaid {
-				capSize = 10
-			}
-			w.markProfileDirty(p.peerID, "Invited "+name+" to party")
-			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("「%s」已加入你的冒险小队！（当前 %d/%d 人）", name, len(p.profile.Party.Members)+1, capSize), System: true}, true
-		}
-	}
-	if strings.HasPrefix(text, "@") && p.profile != nil {
-		if sp := strings.IndexByte(text, ' '); sp > 1 {
-			target := strings.TrimSpace(text[1:sp])
-			body := strings.TrimSpace(text[sp+1:])
-			if target != "" && body != "" && p.profile.BoostFriendAffinityByName(target, 5) {
-				w.applyProfileStats(p, false)
-				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, fmt.Sprintf("Whispered %s (+5 Affinity)", target))
-				return protocol.ChatMessage{
-					Sender: target,
-					Text:   fmt.Sprintf("收到你的消息啦「%s」~ 随时喊我一起下秘境！（亲密度 +5）", body),
-					System: false,
-				}, true
-			}
-		}
 	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
 		maxVal := 100
@@ -1721,6 +1481,7 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 		}
 	}
 	w.applyProfileStats(p, true)
+	w.onSocialLogin(p)
 	w.markProfileDirty(p.peerID, notice)
 	w.persistProfile(p)
 	return nil
@@ -2159,12 +1920,14 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 	}
 	friendViews := make([]protocol.FriendView, len(prof.Friends))
 	for i, f := range prof.Friends {
+		// Class, level, online status and location come from the shared presence registry, not the save.
+		pres := w.social().PresenceOf(f.Name)
 		friendViews[i] = protocol.FriendView{
 			Name:        f.Name,
-			Class:       f.Class,
-			Level:       f.Level,
-			Zone:        f.Zone,
-			Online:      f.Online,
+			Class:       pres.Class,
+			Level:       pres.Level,
+			Zone:        pres.Zone,
+			Online:      pres.Online,
 			Affinity:    f.Affinity,
 			GiftedToday: f.GiftedToday,
 			GiftPending: f.GiftPending,
@@ -2257,6 +2020,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Events:              prof.EventSystemView(time.Now()),
 		Ops:                 w.buildOpsSystemView(p),
 		Realm:               w.buildRealmSystemView(p),
+		Social:              w.buildSocialView(p),
 	}
 }
 

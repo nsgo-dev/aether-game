@@ -14,7 +14,7 @@ const (
 )
 
 const (
-	// MaxFriends is the maximum number of friends + blocked entries stored per character.
+	// MaxFriends is the maximum number of friends (including blocked ones) per character.
 	MaxFriends = 24
 	// MaxFriendRequests is the maximum number of pending incoming friend requests.
 	MaxFriendRequests = 8
@@ -22,7 +22,7 @@ const (
 	MaxFriendAffinity uint16 = 500
 )
 
-// FriendRecord is one persisted friend (or blocked user when Blocked == true).
+// FriendRecord is this character's side of one real friendship: affinity, today's gift flags and whether the friend is blocked. The friendship itself lives in the server friend registry (FriendLink); SyncFriends keeps this list in step with it. Class, Level, Zone and Online are presence details the server fills in when building the client view.
 type FriendRecord struct {
 	Name        string `json:"name"`
 	Class       uint8  `json:"class"`
@@ -35,7 +35,7 @@ type FriendRecord struct {
 	Blocked     bool   `json:"blocked,omitempty"`
 }
 
-// FriendRequestRecord is one persisted incoming friend application.
+// FriendRequestRecord is one pending incoming friend request from a real character.
 type FriendRequestRecord struct {
 	Name    string `json:"name"`
 	Class   uint8  `json:"class"`
@@ -57,24 +57,6 @@ func FriendBondLevel(affinity uint16) (level uint8, title string) {
 	}
 }
 
-func defaultSeedFriends() []FriendRecord {
-	return []FriendRecord{
-		{Name: "岚雀", Class: 2, Level: 12, Zone: "风鸣群岛", Online: true, Affinity: 195, GiftPending: true},
-		{Name: "白芷", Class: 1, Level: 10, Zone: "晨曦港", Online: true, Affinity: 130, GiftPending: true},
-		{Name: "铁砧", Class: 0, Level: 11, Zone: "潮汐神殿", Online: true, Affinity: 95},
-		{Name: "绯音", Class: 2, Level: 9, Zone: "寒霜圣殿", Online: true, Affinity: 60},
-		{Name: "月见草", Class: 1, Level: 14, Zone: "星陨圣殿", Online: true, Affinity: 45},
-		{Name: "霜刃", Class: 0, Level: 8, Zone: "离线 2 小时", Online: false, Affinity: 30},
-	}
-}
-
-func defaultSeedFriendRequests() []FriendRequestRecord {
-	return []FriendRequestRecord{
-		{Name: "琥珀糖", Class: 2, Level: 9, Message: "刚才在潮汐神殿配合很默契，加个好友一起刷英雄本？"},
-		{Name: "清露", Class: 1, Level: 7, Message: "看你的穿搭好好看，交个朋友常一起互赠礼物吧~"},
-	}
-}
-
 // TotalFriendAffinity sums affinity across all non-blocked friends.
 func (p *Profile) TotalFriendAffinity() uint32 {
 	var total uint32
@@ -93,62 +75,69 @@ func (p *Profile) FriendBondStatBonus() (hp float64, power float64) {
 	return float64(tiers) * 10, float64(tiers) * 2
 }
 
-// AddFriend adds a friend by name (or unblocks if previously blocked).
-func (p *Profile) AddFriend(name string) (FriendRecord, error) {
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return FriendRecord{}, fmt.Errorf("progression: friend name cannot be empty")
+// SyncFriends makes p.Friends hold exactly the real friends named in friends (in that order), keeping affinity, gift and block state for friends already present and starting new ones at 20 affinity. pendingFrom lists friends with an unclaimed gift for this character today; requests replaces the incoming request list. It reports whether anything changed.
+func (p *Profile) SyncFriends(friends []string, pendingFrom map[string]bool, requests []FriendRequestRecord) bool {
+	p.ensureFriendGiftCycle(time.Now())
+	old := make(map[string]FriendRecord, len(p.Friends))
+	for _, f := range p.Friends {
+		old[CanonicalName(f.Name)] = f
 	}
-	if runes := []rune(name); len(runes) > 16 {
-		name = string(runes[:16])
+	next := make([]FriendRecord, 0, min(len(friends), MaxFriends))
+	changed := len(friends) != len(p.Friends)
+	for i, name := range friends {
+		if len(next) >= MaxFriends {
+			break
+		}
+		key := CanonicalName(name)
+		rec, ok := old[key]
+		if !ok {
+			rec = FriendRecord{Name: name, Affinity: 20}
+			changed = true
+		} else if i < len(p.Friends) && CanonicalName(p.Friends[i].Name) != key {
+			changed = true
+		}
+		pending := pendingFrom[key] && !rec.Blocked
+		if rec.GiftPending != pending {
+			rec.GiftPending = pending
+			changed = true
+		}
+		next = append(next, rec)
 	}
-	if strings.EqualFold(name, p.Name) {
-		return FriendRecord{}, fmt.Errorf("progression: cannot add yourself as friend")
+	if len(requests) > MaxFriendRequests {
+		requests = requests[:MaxFriendRequests]
 	}
-	for i := range p.Friends {
-		if strings.EqualFold(p.Friends[i].Name, name) {
-			if p.Friends[i].Blocked {
-				p.Friends[i].Blocked = false
-				return p.Friends[i], nil
+	if len(requests) != len(p.FriendRequests) {
+		changed = true
+	} else {
+		for i := range requests {
+			if requests[i] != p.FriendRequests[i] {
+				changed = true
+				break
 			}
-			return FriendRecord{}, fmt.Errorf("progression: %q is already a friend", name)
 		}
 	}
-	if len(p.Friends) >= MaxFriends {
-		return FriendRecord{}, fmt.Errorf("progression: friend list is full (%d)", MaxFriends)
-	}
-	// If the person already sent us a pending request, accept it cleanly.
-	for i, req := range p.FriendRequests {
-		if strings.EqualFold(req.Name, name) {
-			return p.AcceptFriendRequest(i)
-		}
-	}
-	// Deterministic class/level derived from name so new friends feel varied.
-	sum := 0
-	for _, r := range name {
-		sum += int(r)
-	}
-	rec := FriendRecord{
-		Name:        name,
-		Class:       uint8(sum % 3),
-		Level:       uint16(max(1, p.Level+sum%4)),
-		Zone:        "晨曦港",
-		Online:      true,
-		Affinity:    20,
-		GiftPending: false,
-	}
-	p.Friends = append([]FriendRecord{rec}, p.Friends...)
-	return rec, nil
+	p.Friends = next
+	p.FriendRequests = append([]FriendRequestRecord(nil), requests...)
+	return changed
 }
 
-// RemoveFriend deletes the friend at idx from the character's persisted list.
-func (p *Profile) RemoveFriend(idx int) (string, error) {
-	if idx < 0 || idx >= len(p.Friends) {
-		return "", fmt.Errorf("progression: invalid friend index %d", idx)
+// FriendIndex returns the index of the friend named name (canonical comparison), or -1.
+func (p *Profile) FriendIndex(name string) int {
+	key := CanonicalName(name)
+	for i := range p.Friends {
+		if CanonicalName(p.Friends[i].Name) == key {
+			return i
+		}
 	}
-	name := p.Friends[idx].Name
-	p.Friends = append(p.Friends[:idx], p.Friends[idx+1:]...)
-	return name, nil
+	return -1
+}
+
+// IsBlocking reports whether name is a friend this character has blocked.
+func (p *Profile) IsBlocking(name string) bool {
+	if i := p.FriendIndex(name); i >= 0 {
+		return p.Friends[i].Blocked
+	}
+	return false
 }
 
 // ToggleBlockFriend moves a friend into or out of the blacklist.
@@ -161,45 +150,6 @@ func (p *Profile) ToggleBlockFriend(idx int) (name string, blocked bool, err err
 		p.Friends[idx].GiftPending = false
 	}
 	return p.Friends[idx].Name, p.Friends[idx].Blocked, nil
-}
-
-// AcceptFriendRequest promotes incoming request reqIdx into an active friend.
-func (p *Profile) AcceptFriendRequest(reqIdx int) (FriendRecord, error) {
-	if reqIdx < 0 || reqIdx >= len(p.FriendRequests) {
-		return FriendRecord{}, fmt.Errorf("progression: invalid friend request index %d", reqIdx)
-	}
-	if len(p.Friends) >= MaxFriends {
-		return FriendRecord{}, fmt.Errorf("progression: friend list is full")
-	}
-	req := p.FriendRequests[reqIdx]
-	p.FriendRequests = append(p.FriendRequests[:reqIdx], p.FriendRequests[reqIdx+1:]...)
-	for i := range p.Friends {
-		if strings.EqualFold(p.Friends[i].Name, req.Name) {
-			p.Friends[i].Blocked = false
-			return p.Friends[i], nil
-		}
-	}
-	rec := FriendRecord{
-		Name:        req.Name,
-		Class:       req.Class % 3,
-		Level:       max(uint16(1), req.Level),
-		Zone:        "晨曦港",
-		Online:      true,
-		Affinity:    25,
-		GiftPending: true,
-	}
-	p.Friends = append([]FriendRecord{rec}, p.Friends...)
-	return rec, nil
-}
-
-// DeclineFriendRequest removes incoming request reqIdx.
-func (p *Profile) DeclineFriendRequest(reqIdx int) (string, error) {
-	if reqIdx < 0 || reqIdx >= len(p.FriendRequests) {
-		return "", fmt.Errorf("progression: invalid friend request index %d", reqIdx)
-	}
-	name := p.FriendRequests[reqIdx].Name
-	p.FriendRequests = append(p.FriendRequests[:reqIdx], p.FriendRequests[reqIdx+1:]...)
-	return name, nil
 }
 
 func addAffinityCapped(cur, delta uint16) uint16 {
@@ -221,8 +171,7 @@ func (p *Profile) ensureFriendGiftCycle(now time.Time) {
 	}
 }
 
-// SendFriendGift sends today's friendship gift to friend idx, raising affinity
-// and awarding reciprocity Gold + Aether Shard.
+// SendFriendGift sends today's friendship gift to real friend idx, raising affinity and awarding reciprocity Gold + Aether Shard. The caller records the gift in the server friend registry so the friend can claim it.
 func (p *Profile) SendFriendGift(idx int) (string, error) {
 	p.ensureFriendGiftCycle(time.Now())
 	if idx < 0 || idx >= len(p.Friends) {
@@ -243,15 +192,11 @@ func (p *Profile) SendFriendGift(idx int) (string, error) {
 	f.Affinity = addAffinityCapped(f.Affinity, 25)
 	p.Gold += 15
 	p.AddBagItemOrMail("aether-shard", 1, "好友互赠", "好友回礼补发：以太碎片")
-	if f.Online && p.FriendGiftsClaimedToday < MaxDailyFriendGifts {
-		f.GiftPending = true
-	}
 	p.RecordQuestEvent(quest.Collected{Item: "social-act", Amount: 1}.Event())
 	return f.Name, nil
 }
 
-// ClaimFriendGift claims a pending gift from friend idx, granting Gold, a real
-// supply item (aether-shard x2 or health-potion x1), and +20 affinity.
+// ClaimFriendGift claims the gift real friend idx sent today (GiftPending, synced from the server friend registry), granting Gold, a supply item (aether-shard x2 or health-potion x1), and +20 affinity. The caller consumes the gift in the registry first.
 func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string, qty int, err error) {
 	p.ensureFriendGiftCycle(time.Now())
 	if idx < 0 || idx >= len(p.Friends) {
@@ -280,31 +225,14 @@ func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string
 	return f.Name, gold, itemID, qty, nil
 }
 
-// FriendGiftAll sends today's gift to every un-gifted active friend and claims
-// every pending friend gift in one batch.
-func (p *Profile) FriendGiftAll() (sent, claimed, totalGold, totalShards int) {
-	for i := range p.Friends {
-		if p.Friends[i].Blocked {
-			continue
-		}
-		if !p.Friends[i].GiftedToday {
-			if _, err := p.SendFriendGift(i); err == nil {
-				sent++
-				totalGold += 15
-				totalShards++
-			}
-		}
-		if p.Friends[i].GiftPending {
-			if _, g, itemID, qty, err := p.ClaimFriendGift(i); err == nil {
-				claimed++
-				totalGold += g
-				if itemID == "aether-shard" {
-					totalShards += qty
-				}
-			}
-		}
+// CanClaimFriendGift reports whether ClaimFriendGift(idx) would succeed right now, without changing anything.
+func (p *Profile) CanClaimFriendGift(idx int) bool {
+	p.ensureFriendGiftCycle(time.Now())
+	if idx < 0 || idx >= len(p.Friends) || p.FriendGiftsClaimedToday >= MaxDailyFriendGifts {
+		return false
 	}
-	return sent, claimed, totalGold, totalShards
+	f := p.Friends[idx]
+	return !f.Blocked && f.GiftPending
 }
 
 // BoostFriendAffinityByName adds affinity when whispering or interacting with a friend.

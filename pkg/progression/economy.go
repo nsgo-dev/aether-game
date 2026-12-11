@@ -180,56 +180,23 @@ func defaultSeedMails() []MailRecord {
 			Body:     "旅者您好，3.2 版本维护已完成，感谢您的耐心等待。附件为维护补偿，请及时领取。",
 			Crystals: 300,
 		},
-		{
-			ID:      2,
-			Sender:  "拍卖行",
-			Date:    "12/10",
-			Subject: "出售成功：以太强化碎片 ×12",
-			Body:    "你的跨服拍品已由风鸣群岛冒险者拍下，扣除 5% 手续费后所得金币见附件。",
-			Gold:    240,
-		},
-		{
-			ID:      3,
-			Sender:  "公会 · 晨星守望",
-			Date:    "12/11",
-			Subject: "今晚 20:00 开荒星穹深渊圣殿",
-			Body:    "集合石在晨曦港，请带好狂怒药剂、星光大餐和修理费，双坦请提前 10 分钟进组。",
-		},
-		{
-			ID:      4,
-			Sender:  "岚雀",
-			Date:    "12/10",
-			Subject: "周末一起刷潮汐神殿 M+？",
-			Body:    "我手里有一把 +7 钥匙，你来当主坦的话掉落装备都优先让你~",
-		},
-		{
-			ID:        5,
-			Sender:    "铁砧-风鸣群岛",
-			Date:      "12/11",
-			Subject:   "【付费取件】以太碎片 ×4",
-			Body:      "刚在星陨之巅挖到的以太碎片，按行会优惠价 50 金寄给你，付清即刻入包！",
-			ItemID:    "aether-shard",
-			ItemCount: 4,
-			CODGold:   50,
-		},
 	}
 }
 
+// initEconomyState starts a fresh economy. The Auction House is shared server-wide (sim.SocialHub), so no private listings are seeded into the save; Economy.Auctions only survives for migrating saves from older builds (TakeLegacyAuctions).
 func (p *Profile) initEconomyState() {
 	p.Economy = EconomyState{
-		Initialized:    true,
-		Crystals:       DefaultStartCrystals,
-		Valor:          DefaultStartValor,
-		Honor:          DefaultStartHonor,
-		NextAuctionID:  100,
-		NextMailID:     100,
-		Auctions:       p.seedAuctions(),
-		Mails:          defaultSeedMails(),
-		AuctionSeedDay: DailyCycleKey(time.Now()),
+		Initialized:   true,
+		Crystals:      DefaultStartCrystals,
+		Valor:         DefaultStartValor,
+		Honor:         DefaultStartHonor,
+		NextAuctionID: 100,
+		NextMailID:    100,
+		Mails:         defaultSeedMails(),
 	}
 }
 
-// seedAuctions returns the NPC seed listings with each buyout lifted to at least 125% of the merchant buy-back price (plus 1), so buying a seeded listing and selling it to a vendor or the auction-house NPC buyer can never turn a profit.
+// seedAuctions returns the NPC vendor listings with each buyout lifted to at least 125% of the merchant buy-back price (plus 1), so buying a vendor listing and selling it to a merchant can never turn a profit.
 func (p *Profile) seedAuctions() []AuctionRecord {
 	seeds := defaultSeedAuctions()
 	for i := range seeds {
@@ -239,17 +206,6 @@ func (p *Profile) seedAuctions() []AuctionRecord {
 		s.Bid = min(max(s.Bid, s.Buyout*7/10), s.Buyout-1)
 	}
 	return seeds
-}
-
-// npcAuctionBuyerPrice is the gross gold the auction-house NPC buyer pays for count of itemID: never above the merchant buy-back price nor the cheapest seeded NPC listing per unit, so after the AuctionFeePct cut and the listing deposit a buy-then-relist loop always loses gold.
-func (p *Profile) npcAuctionBuyerPrice(itemID string, count int) int {
-	unit := ItemSellPrice(p.bundle, itemID)
-	for _, s := range p.seedAuctions() {
-		if s.ItemID == itemID && s.Count > 0 {
-			unit = min(unit, int(s.Buyout)/int(s.Count))
-		}
-	}
-	return max(1, unit*max(1, count))
 }
 
 // EnsureEconomyInitialized backfills default economy balances, Auction House
@@ -630,191 +586,61 @@ func (p *Profile) CanReceivePlayerMail() bool {
 	return len(p.Economy.Mails) < protocol.MaxMailItems || p.evictableMailIndex() >= 0
 }
 
-// BuyoutAuction purchases listing idx at its Buyout price, deducting Gold on the
-// server and delivering the real item directly to the character's Mailbox!
-func (p *Profile) BuyoutAuction(idx int) (AuctionRecord, error) {
-	p.EnsureEconomyInitialized()
-	if idx < 0 || idx >= len(p.Economy.Auctions) {
-		return AuctionRecord{}, fmt.Errorf("无效拍品编号")
-	}
-	rec := p.Economy.Auctions[idx]
-	if rec.IsMine {
-		return AuctionRecord{}, fmt.Errorf("无法拍下自己上架的商品")
-	}
-	cost := int(rec.Buyout)
-	if strings.EqualFold(rec.HighestBidder, p.Name) && rec.Bid < rec.Buyout {
-		cost = int(rec.Buyout - rec.Bid)
-	}
-	if p.Gold < cost {
-		return AuctionRecord{}, fmt.Errorf("金币不足（需 %d 金，当前持有 %d 金）", cost, p.Gold)
-	}
-	itemName := rec.ItemID
-	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
-		itemName = def.Name
-	}
-	// Mail the item first: a full mail queue refuses the purchase before any gold moves.
-	if err := p.PushMail(MailRecord{
-		Sender:    "拍卖行",
-		Date:      time.Now().Format("01/02"),
-		Subject:   fmt.Sprintf("一口价成交：%s ×%d", itemName, rec.Count),
-		Body:      fmt.Sprintf("你以 %d 金拍下来自 %s-%s 的【%s】×%d，请领取附件入包。", rec.Buyout, rec.Seller, rec.Realm, itemName, rec.Count),
-		ItemID:    rec.ItemID,
-		ItemCount: rec.Count,
-	}); err != nil {
-		return AuctionRecord{}, err
-	}
-	p.Gold -= cost
-	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
-	return rec, nil
+// AuctionDeposit is the non-refundable listing fee (a gold sink) for a shared Auction House listing with the given buyout: AuctionFeePct of the buyout, at least 2 Gold.
+func AuctionDeposit(buyout uint32) uint32 {
+	return max(2, buyout*AuctionFeePct/100)
 }
 
-// BidAuction places a +10% competitive bid on listing idx. If the new bid reaches
-// Buyout, it completes immediately and delivers the item to Mail.
-func (p *Profile) BidAuction(idx int) (AuctionRecord, bool, error) {
-	p.EnsureEconomyInitialized()
-	if idx < 0 || idx >= len(p.Economy.Auctions) {
-		return AuctionRecord{}, false, fmt.Errorf("无效拍品编号")
-	}
-	rec := p.Economy.Auctions[idx]
-	if rec.IsMine {
-		return AuctionRecord{}, false, fmt.Errorf("无法对自己上架的商品竞价")
-	}
-	inc := max(uint32(10), rec.Bid/10)
-	newBid := rec.Bid + inc
-	if newBid >= rec.Buyout {
-		won, err := p.BuyoutAuction(idx)
-		return won, true, err
-	}
-	charge := int(newBid)
-	if strings.EqualFold(rec.HighestBidder, p.Name) {
-		charge = int(newBid - rec.Bid)
-	}
-	if p.Gold < charge {
-		return AuctionRecord{}, false, fmt.Errorf("金币不足（竞价需 %d 金，当前持有 %d 金）", charge, p.Gold)
-	}
-	p.Gold -= charge
-	rec.Bid = newBid
-	rec.HighestBidder = p.Name
-	p.Economy.Auctions[idx] = rec
-	return rec, false, nil
+// AuctionCut is the auction house's AuctionFeePct cut (a gold sink) taken from a sale price before the seller is paid.
+func AuctionCut(price uint32) uint32 {
+	return price * AuctionFeePct / 100
 }
 
-// PostAuctionFromBag lists an unbound Bag item on the Auction House at the NPC buyer's price (npcAuctionBuyerPrice), charging a 5% deposit (min 2 Gold) and removing the stack from the Bag.
-func (p *Profile) PostAuctionFromBag(bagSlot int) (AuctionRecord, error) {
-	p.EnsureEconomyInitialized()
-	if len(p.Economy.Auctions) >= protocol.MaxAuctionListings {
-		return AuctionRecord{}, fmt.Errorf("拍卖行当前挂单已满（最多 %d 件）", protocol.MaxAuctionListings)
-	}
+// DefaultAuctionBuyout is the buyout the Auction House suggests for count of itemID when the seller does not name a price: the item's market value (ItemMarketValue).
+func (p *Profile) DefaultAuctionBuyout(itemID string, count int) uint32 {
+	return uint32(p.ItemMarketValue(itemID, count))
+}
+
+// EscrowBagItemForAuction takes the whole unbound stack in bagSlot out of the Bag into Auction House escrow and charges the AuctionDeposit for buyout. The caller registers the listing in the shared Auction House; if that fails it must call ReturnAuctionEscrow.
+func (p *Profile) EscrowBagItemForAuction(bagSlot int, buyout uint32) (itemID string, qty uint16, deposit uint32, err error) {
 	if bagSlot < 0 || bagSlot >= BagSize {
-		return AuctionRecord{}, fmt.Errorf("无效背包格子")
+		return "", 0, 0, fmt.Errorf("无效背包格子")
 	}
 	st := p.Bag.Slot(bagSlot)
 	if st.Empty() {
-		return AuctionRecord{}, fmt.Errorf("该背包格为空")
+		return "", 0, 0, fmt.Errorf("该背包格为空")
 	}
 	if p.BagBound[bagSlot] {
-		return AuctionRecord{}, fmt.Errorf("已绑定物品无法上架拍卖行")
+		return "", 0, 0, fmt.Errorf("已绑定物品无法上架拍卖行")
 	}
-	buyout := p.npcAuctionBuyerPrice(st.Item, st.Count)
-	bid := buyout * 80 / 100
-	deposit := max(2, buyout*AuctionFeePct/100)
-	if p.Gold < deposit {
-		return AuctionRecord{}, fmt.Errorf("押金不足（上架需 %d 金押金）", deposit)
+	if buyout < 1 {
+		return "", 0, 0, fmt.Errorf("一口价必须大于 0")
 	}
-	itemID := st.Item
-	qty := st.Count
-	if _, err := p.Bag.RemoveAt(bagSlot, qty); err != nil {
-		return AuctionRecord{}, err
+	deposit = AuctionDeposit(buyout)
+	if p.Gold < int(deposit) {
+		return "", 0, 0, fmt.Errorf("押金不足（上架需 %d 金押金）", deposit)
 	}
-	p.Gold -= deposit
-	rec := AuctionRecord{
-		ID:        p.Economy.NextAuctionID,
-		ItemID:    itemID,
-		Count:     uint16(qty),
-		Seller:    p.Name,
-		Realm:     LocalRealmName,
-		Bid:       uint32(bid),
-		Buyout:    uint32(buyout),
-		HoursLeft: 24,
-		IsMine:    true,
+	itemID, count := st.Item, st.Count
+	if _, err := p.Bag.RemoveAt(bagSlot, count); err != nil {
+		return "", 0, 0, err
 	}
-	p.Economy.NextAuctionID++
-	p.Economy.Auctions = append([]AuctionRecord{rec}, p.Economy.Auctions...)
-	return rec, nil
+	p.Gold -= int(deposit)
+	return itemID, uint16(count), deposit, nil
 }
 
-// CancelAuction cancels a player-owned listing and returns the item via Mail.
-func (p *Profile) CancelAuction(idx int) (AuctionRecord, error) {
-	p.EnsureEconomyInitialized()
-	if idx < 0 || idx >= len(p.Economy.Auctions) {
-		return AuctionRecord{}, fmt.Errorf("无效拍品编号")
-	}
-	rec := p.Economy.Auctions[idx]
-	if !rec.IsMine {
-		return AuctionRecord{}, fmt.Errorf("只能下架自己的寄售商品")
-	}
-	itemName := rec.ItemID
-	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
-		itemName = def.Name
-	}
-	if err := p.PushMail(MailRecord{
-		Sender:    "拍卖行",
-		Date:      time.Now().Format("01/02"),
-		Subject:   fmt.Sprintf("已下架退回：%s ×%d", itemName, rec.Count),
-		Body:      "你取消了该件拍品的寄售，原物品已通过邮件退回。",
-		ItemID:    rec.ItemID,
-		ItemCount: rec.Count,
-	}); err != nil {
-		return AuctionRecord{}, err
-	}
-	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
-	return rec, nil
+// ReturnAuctionEscrow undoes EscrowBagItemForAuction when the listing could not be registered: the deposit is refunded and the item goes back to the Bag (or Mailbox).
+func (p *Profile) ReturnAuctionEscrow(itemID string, qty uint16, deposit uint32) {
+	p.Gold += int(deposit)
+	p.AddBagItemOrMail(itemID, int(qty), "拍卖行", "上架失败退回")
 }
 
-// SettlePlayerAuction sells the player's listing to the auction-house NPC buyer. The NPC pays at most npcAuctionBuyerPrice (also for listings posted before that cap existed), minus the AuctionFeePct cut, and the net Gold arrives via Mail. There is no fictitious player buyer paying above market.
-func (p *Profile) SettlePlayerAuction(idx int) (AuctionRecord, int, error) {
-	p.EnsureEconomyInitialized()
-	if idx < 0 || idx >= len(p.Economy.Auctions) {
-		return AuctionRecord{}, 0, fmt.Errorf("无效拍品编号")
-	}
-	rec := p.Economy.Auctions[idx]
-	if !rec.IsMine {
-		return AuctionRecord{}, 0, fmt.Errorf("只能结算自己的寄售商品")
-	}
-	gross := min(int(rec.Buyout), p.npcAuctionBuyerPrice(rec.ItemID, int(rec.Count)))
-	fee := gross * AuctionFeePct / 100
-	netGold := max(1, gross-fee)
-	itemName := rec.ItemID
-	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
-		itemName = def.Name
-	}
-	if err := p.PushMail(MailRecord{
-		Sender:  "拍卖行",
-		Date:    time.Now().Format("01/02"),
-		Subject: fmt.Sprintf("寄售成交：%s ×%d", itemName, rec.Count),
-		Body:    fmt.Sprintf("拍卖行收购商以 %d 金收购了你的【%s】×%d，扣除 %d%% 手续费（%d 金）后实得 %d 金。", gross, itemName, rec.Count, AuctionFeePct, fee, netGold),
-		Gold:    uint32(netGold),
-	}); err != nil {
-		return AuctionRecord{}, 0, err
-	}
-	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
-	return rec, netGold, nil
+// VendorAuctionStock returns the NPC vendor listings the shared Auction House offers in limited daily supply, priced so buying one and selling it to a merchant can never turn a profit.
+func (p *Profile) VendorAuctionStock() []AuctionRecord {
+	return p.seedAuctions()
 }
 
-// RefreshAuctionMarket restocks the NPC listings at most once per UTC day (see refreshAuctionMarketAt). It reports whether a restock happened.
-func (p *Profile) RefreshAuctionMarket() (bool, error) {
-	return p.refreshAuctionMarketAt(time.Now())
-}
-
-// refreshAuctionMarketAt keeps player-owned listings and, when the UTC day has changed since AuctionSeedDay, replaces the NPC listings with a fresh seed, refunding any escrowed bids this character placed on the replaced listings via Mail. Within the same UTC day it changes nothing, so listings bought today stay sold out. A restock that cannot mail every refund is refused before anything changes.
-func (p *Profile) refreshAuctionMarketAt(now time.Time) (bool, error) {
-	p.EnsureEconomyInitialized()
-	today := DailyCycleKey(now)
-	if p.Economy.AuctionSeedDay == today {
-		return false, nil
-	}
-	var mine []AuctionRecord
-	var refunds []MailRecord
+// TakeLegacyAuctions empties the private Auction House copy older builds kept in each save. It returns the character's own listings (to move into the shared Auction House or mail back) and refund letters for gold this character had bid on the private NPC listings.
+func (p *Profile) TakeLegacyAuctions() (mine []AuctionRecord, refunds []MailRecord) {
 	for _, a := range p.Economy.Auctions {
 		if a.IsMine {
 			mine = append(mine, a)
@@ -823,33 +649,14 @@ func (p *Profile) refreshAuctionMarketAt(now time.Time) (bool, error) {
 		if strings.EqualFold(a.HighestBidder, p.Name) && a.Bid > 0 {
 			refunds = append(refunds, MailRecord{
 				Sender:  "拍卖行",
-				Date:    now.Format("01/02"),
 				Subject: fmt.Sprintf("竞价退还：%d 金", a.Bid),
-				Body:    fmt.Sprintf("你在拍品 #%d 上的领先出价（%d 金）因行情刷新/竞拍结束已全额退还。", a.ID, a.Bid),
+				Body:    "拍卖行已升级为全服共享交易，你在旧行情拍品上的领先出价已全额退还。",
 				Gold:    a.Bid,
 			})
 		}
 	}
-	if !p.CanQueueMail(len(refunds)) {
-		return false, ErrMailQueueFull
-	}
-	for _, m := range refunds {
-		if err := p.PushMail(m); err != nil {
-			return false, err
-		}
-	}
-	seeded := p.seedAuctions()
-	out := make([]AuctionRecord, 0, len(mine)+len(seeded))
-	out = append(out, mine...)
-	for _, s := range seeded {
-		if len(out) >= protocol.MaxAuctionListings {
-			break
-		}
-		out = append(out, s)
-	}
-	p.Economy.Auctions = out
-	p.Economy.AuctionSeedDay = today
-	return true, nil
+	p.Economy.Auctions = nil
+	return mine, refunds
 }
 
 // MailClaim reports the outcome of claiming one letter.

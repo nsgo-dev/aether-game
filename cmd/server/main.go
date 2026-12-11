@@ -250,7 +250,15 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			return fmt.Errorf("load persisted bans: %w", err)
 		}
 	}
-	var closers []func() error
+	// Load the shared guilds, Auction House and friend registry up front (instead of on the first room's tick) and build the first leaderboards.
+	social := opsHub.Social()
+	if rc.serverCfg.Store != nil {
+		if err := social.Attach(rc.serverCfg.Store); err != nil {
+			return fmt.Errorf("load social registries: %w", err)
+		}
+		social.RefreshLeaderboardsNow()
+	}
+	closers := []func() error{func() error { social.Flush(); return nil }}
 	closeAll := func() {
 		for _, fn := range closers {
 			_ = fn()
@@ -379,6 +387,8 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	close(errCh)
 	cancel()
 	<-monitorDone
+	// Write the last guild, Auction House and friend changes the stopped rooms made.
+	social.Flush()
 
 	// Every server has stopped and each room's OnStop has queued and flushed its players, so this final flush writes whatever is left (retries, offline mail) before the store closes.
 	if err := saves.Close(); err != nil {

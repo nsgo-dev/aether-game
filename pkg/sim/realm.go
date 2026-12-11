@@ -16,15 +16,14 @@ func (w *World) buildRealmSystemView(p *playerState) *protocol.RealmSystemView {
 	prof.EnsureRealmInitialized()
 	power := prof.CombatPowerScore()
 	prosp := prof.HomesteadProsperity()
-	achPts := uint32(0)
-	if av := prof.AchievementSystemView(); av != nil {
-		achPts = uint32(av.TotalPoints)
+	// SelfRanks are the character's real places on the server leaderboards (level, PvP rating, achievements, Mythic+), computed from stored profiles; 0 = not ranked yet.
+	_, ranks := w.social().Leaderboards(prof.Name)
+	var selfRanks [4]uint8
+	for i, r := range ranks {
+		if r > 0 {
+			selfRanks[i] = uint8(min(r, 255))
+		}
 	}
-	guildName := prof.Guild.Name
-	_, rPower := progression.ComputeLeaderboard(0, prof.Name, guildName, power)
-	_, rArena := progression.ComputeLeaderboard(1, prof.Name, guildName, uint32(prof.Realm.ArenaRating))
-	_, rAch := progression.ComputeLeaderboard(2, prof.Name, guildName, achPts)
-	_, rHome := progression.ComputeLeaderboard(3, prof.Name, guildName, uint32(prosp))
 
 	return &protocol.RealmSystemView{
 		ArenaRating:        prof.Realm.ArenaRating,
@@ -43,7 +42,7 @@ func (w *World) buildRealmSystemView(p *playerState) *protocol.RealmSystemView {
 		HomeFurniture:      prof.Realm.HomeFurniture,
 		HomeHarvestCount:   prof.Realm.HomeHarvestCount,
 		WeeklyRankClaimed:  prof.Realm.WeeklyRankClaimed,
-		SelfRanks:          [4]uint8{rPower, rArena, rAch, rHome},
+		SelfRanks:          selfRanks,
 		PowerScore:         power,
 		CodexUnlockedMask:  prof.Realm.CodexUnlockedMask,
 		CodexClaimedMask:   prof.Realm.CodexClaimedMask,
@@ -60,58 +59,10 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 	var notice string
 
 	switch {
-	case arg >= protocol.RealmActArenaMatchBase && arg < protocol.RealmActArenaMatchBase+4:
-		oppIdx := int(arg - protocol.RealmActArenaMatchBase)
-		won, _, honorGain, summary := prof.ResolveArenaMatch(oppIdx)
-		if won {
-			prof.AddFactionRep(0, 40) // Dawn Knights arena recognition
-		}
-		notice = summary
-		w.emitEvent(protocol.CombatEvent{
-			Kind:       protocol.EventHeal,
-			SourcePeer: uint32(p.peerID),
-			ToX:        p.x,
-			ToZ:        p.z,
-			Value:      int32(honorGain),
-			Label:      fmt.Sprintf("竞技场 +%d 荣誉", honorGain),
-		})
-
-	case arg == protocol.RealmActBattleground:
-		honorGain, _, summary := prof.ResolveBattleground()
-		if honorGain == 0 {
-			// Daily battleground reward cap reached: no honor, reputation, or banner.
-			w.markProfileDirty(p.peerID, summary)
-			return
-		}
-		prof.AddFactionRep(0, 60)
-		prof.AddFactionRep(2, 40)
-		w.applyProfileStats(p, false)
-		notice = summary
-		w.emitEvent(protocol.CombatEvent{
-			Kind:       protocol.EventHeal,
-			SourcePeer: uint32(p.peerID),
-			ToX:        p.x,
-			ToZ:        p.z,
-			Value:      int32(honorGain),
-			Label:      fmt.Sprintf("战场胜利 +%d 荣誉", honorGain),
-		})
-
-	case arg >= protocol.RealmActDuelBase && arg < protocol.RealmActDuelBase+4:
-		idx := int(arg - protocol.RealmActDuelBase)
-		honorGain, summary := prof.ResolveDuel(idx)
-		if honorGain == 0 {
-			w.markProfileDirty(p.peerID, summary)
-			return
-		}
-		notice = summary
-		w.emitEvent(protocol.CombatEvent{
-			Kind:       protocol.EventHeal,
-			SourcePeer: uint32(p.peerID),
-			ToX:        p.x,
-			ToZ:        p.z,
-			Value:      int32(honorGain),
-			Label:      fmt.Sprintf("切磋胜 +%d 荣誉", honorGain),
-		})
+	case arg <= protocol.RealmActDuelDecline:
+		// Arena / Battleground queues, practice matches and duels are real fights (pvp.go).
+		w.handlePvPAction(p, arg)
+		return
 
 	case arg >= protocol.RealmActHonorBuyBase && arg < protocol.RealmActHonorBuyBase+4:
 		idx := int(arg - protocol.RealmActHonorBuyBase)
@@ -193,11 +144,15 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 
 	case arg == protocol.RealmActLeaderboardClaim:
 		rv := w.buildRealmSystemView(p)
-		best := rv.SelfRanks[0]
-		for _, r := range rv.SelfRanks[1:] {
-			if r < best {
+		best := uint8(0)
+		for _, r := range rv.SelfRanks {
+			if r > 0 && (best == 0 || r < best) {
 				best = r
 			}
+		}
+		if best == 0 {
+			w.markProfileDirty(p.peerID, "尚未进入任何全服排行榜，排行榜每分钟根据全服角色存档刷新")
+			return
 		}
 		crystals, gold, err := prof.ClaimWeeklyLeaderboardReward(best)
 		if err != nil {
@@ -230,10 +185,7 @@ func (w *World) handleRealmChatCommand(p *playerState, text, lower string) (prot
 	}
 	switch {
 	case lower == "/duel" || strings.HasPrefix(lower, "/duel "):
-		_, summary := p.profile.ResolveDuel(0)
-		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, summary)
-		return protocol.ChatMessage{Sender: "荣耀殿堂", Text: summary, System: true}, true
+		return protocol.ChatMessage{Sender: "荣耀殿堂", Text: w.challengeDuelByName(p, strings.TrimSpace(text[len("/duel"):])), System: true}, true
 	case lower == "/pvp":
 		rv := w.buildRealmSystemView(p)
 		rankName := progression.PvPRankNames[min(int(rv.PvPRank), len(progression.PvPRankNames)-1)]

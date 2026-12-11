@@ -810,6 +810,22 @@ func (s *Server) roomSummaries() []protocol.RoomSummary {
 	return out
 }
 
+// ensureRoomTag returns the join tag of room roomID, registering "room-<id>" for rooms created without one.
+func (s *Server) ensureRoomTag(roomID uint64) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if tag := s.roomTag[roomID]; tag != "" {
+		return tag
+	}
+	tag := fmt.Sprintf("room-%d", roomID)
+	if _, taken := s.tagged[tag]; taken {
+		return ""
+	}
+	s.tagged[tag] = roomID
+	s.roomTag[roomID] = tag
+	return tag
+}
+
 func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	roomID := room.ID()
 	epoch := room.Epoch()
@@ -892,6 +908,10 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		Name: fmt.Sprintf("dungeon-%d", roomID),
 		Rate: s.cfg.TickRate,
 		Update: func(time.Duration) {
+			if world.RoomTag() == "" {
+				// Every room gets a joinable tag so party invites and LFG groups can send players here (quick-join rooms have none of their own).
+				world.SetRoomTag(s.ensureRoomTag(roomID))
+			}
 			members := room.Members()
 			clear(active)
 			for _, m := range members {
@@ -966,6 +986,13 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					if err := sendControl(s.Host.Transport, peer, profBuf); err == nil {
 						s.bytesOut.Add(uint64(len(profBuf)))
 					}
+				}
+			}
+			// Whispers, guild chat and private command replies go to one peer each.
+			for _, dc := range world.DrainDirectChats() {
+				raw := protocol.EncodeChat(dc.Msg)
+				if err := sendControl(s.Host.Transport, dc.Peer, raw); err == nil {
+					s.bytesOut.Add(uint64(len(raw)))
 				}
 			}
 

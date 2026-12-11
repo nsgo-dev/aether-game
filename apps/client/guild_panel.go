@@ -41,52 +41,99 @@ func (a *clientApp) sendGuildCmd(arg uint8) {
 }
 
 func (a *clientApp) guildModal() core.Node {
-	// --- State A: Not yet in a guild (Guild Lobby: Join Preset or Create Custom) ---
-	presetCards := make([]core.Node, len(progression.GuildPresets))
-	for i, pr := range progression.GuildPresets {
+	// --- State A: Not yet in a guild (server guild browser, pending invites, or found a new guild) ---
+	social := func() *protocol.SocialView {
+		if prof := a.profileSig.Get(); prof != nil {
+			return prof.Social
+		}
+		return nil
+	}
+	dirEntry := func(idx int) (protocol.GuildDirectoryView, bool) {
+		sv := social()
+		if sv == nil || idx >= len(sv.GuildDirectory) {
+			return protocol.GuildDirectoryView{}, false
+		}
+		return sv.GuildDirectory[idx], true
+	}
+	inviteAt := func(idx int) (string, bool) {
+		sv := social()
+		if sv == nil || idx >= len(sv.GuildInvites) {
+			return "", false
+		}
+		return sv.GuildInvites[idx], true
+	}
+	presetCards := make([]core.Node, 0, protocol.MaxGuildInvites+protocol.MaxGuildDirectory+1)
+	for i := range protocol.MaxGuildInvites {
 		idx := i
-		p := pr
-		presetCards[i] = core.View{
-			Style: core.Style{
-				Direction:      core.Row,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifySpaceBetween,
-				Background:     aeCreamCard,
-				BorderWidth:    1,
-				BorderColor:    aeCreamBorder,
-				CornerRadius:   12,
-				Padding:        core.Symmetric(11, 14),
-				Gap:            12,
+		presetCards = append(presetCards, core.Show{
+			When: func() bool { _, ok := inviteAt(idx); return ok },
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Background: aeCreamSelBg, BorderWidth: 1.4, BorderColor: aeGoldBorder, CornerRadius: 12, Padding: core.Symmetric(9, 14), Gap: 10},
+					Children: []core.Node{
+						core.Text{ContentFunc: func() string { n, _ := inviteAt(idx); return "公会邀请：「" + n + "」" }, Style: core.Style{FlexGrow: 1, Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold}},
+						navyPillBtn(fmt.Sprintf("guild-invite-accept-%d", idx), "接受", func() { a.sendGuildCmd(protocol.GuildActAcceptInviteBase + uint8(idx)) }),
+						creamLinePillBtn(fmt.Sprintf("guild-invite-decline-%d", idx), "拒绝", func() { a.sendGuildCmd(protocol.GuildActDeclineInviteBase + uint8(idx)) }),
+					},
+				}
 			},
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{FlexGrow: 1, Gap: 3},
+		})
+	}
+	presetCards = append(presetCards, core.Show{
+		When: func() bool { _, ok := dirEntry(0); return !ok },
+		Then: func(*core.Scope) core.Node {
+			return core.Text{Content: "本服还没有公会，创建第一个吧", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12}}
+		},
+	})
+	for i := range protocol.MaxGuildDirectory {
+		idx := i
+		presetCards = append(presetCards, core.Show{
+			When: func() bool { _, ok := dirEntry(idx); return ok },
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					Style: core.Style{
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Background:     aeCreamCard,
+						BorderWidth:    1,
+						BorderColor:    aeCreamBorder,
+						CornerRadius:   12,
+						Padding:        core.Symmetric(11, 14),
+						Gap:            12,
+					},
 					Children: []core.Node{
 						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, FlexGrow: 1},
 							Children: []core.Node{
 								core.View{
 									Style: core.Style{Background: aeGold, CornerRadius: 6, Padding: core.Symmetric(2, 7)},
 									Children: []core.Node{
-										core.Text{Content: p.Tag, Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
+										core.Text{ContentFunc: func() string { g, _ := dirEntry(idx); return g.Tag }, Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
-								core.Text{Content: p.Name, Style: core.Style{Color: aeNavy, FontSize: 14.5, FontWeight: core.FontWeightBold}},
+								core.Text{ContentFunc: func() string { g, _ := dirEntry(idx); return g.Name }, Style: core.Style{Color: aeNavy, FontSize: 14.5, FontWeight: core.FontWeightBold}},
 								core.Text{
-									Content: fmt.Sprintf("Lv.%d · %d/60人 · %s", p.BaseLevel, p.MemberCount, p.Alliance),
-									Style:   core.Style{Color: aeTextSubOnCr, FontSize: 11},
+									ContentFunc: func() string {
+										g, _ := dirEntry(idx)
+										mode := "公开招募"
+										if !g.Open {
+											mode = "仅限邀请"
+										}
+										return fmt.Sprintf("Lv.%d · %d/%d人 · %s", g.Level, g.Members, progression.GuildMaxMembers, mode)
+									},
+									Style: core.Style{Color: aeTextSubOnCr, FontSize: 11},
 								},
 							},
 						},
-						core.Text{Content: p.Motto, Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11.5}},
+						navyPillBtn(fmt.Sprintf("guild-join-%d", idx), "加入公会", func() {
+							a.sendGuildCmd(protocol.GuildActJoinDirBase + uint8(idx))
+							a.guildTab.Set(0)
+						}),
 					},
-				},
-				navyPillBtn(fmt.Sprintf("guild-join-%d", idx), "加入公会", func() {
-					a.sendGuildCmd(uint8(idx))
-					a.guildTab.Set(0)
-				}),
+				}
 			},
-		}
+		})
 	}
 
 	noGuildView := core.View{
@@ -95,7 +142,7 @@ func (a *clientApp) guildModal() core.Node {
 			core.View{
 				Style: core.Style{Width: core.Pt(420), Gap: 9},
 				Children: append([]core.Node{
-					core.Text{Content: "推荐圣殿公会", Style: core.Style{Color: aeNavy, FontSize: 13.5, FontWeight: core.FontWeightBold}},
+					core.Text{Content: "本服公会", Style: core.Style{Color: aeNavy, FontSize: 13.5, FontWeight: core.FontWeightBold}},
 				}, presetCards...),
 			},
 			core.View{
@@ -111,7 +158,7 @@ func (a *clientApp) guildModal() core.Node {
 				Children: []core.Node{
 					core.Text{Content: "创建我的公会", Style: core.Style{Color: aeNavy, FontSize: 15, FontWeight: core.FontWeightBold}},
 					core.Text{
-						Content: "创立专属公会即任会长，赠送 150 资金与 150 贡献，可升级全员科技并编辑公告。",
+						Content: "创立公会即任会长；全服玩家可在公会列表加入，副会长以上可用 /ginvite <名字> 邀请。",
 						Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11.5},
 					},
 					core.Text{Content: "公会名称（最多 16 字）", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
@@ -225,7 +272,7 @@ func (a *clientApp) guildModal() core.Node {
 									if g == nil {
 										return ""
 									}
-									return fmt.Sprintf("Lv.%d · 职位：%s · 成员 %d/60", g.Level, zhGuildRank(g.Rank), len(a.guildMembers)+1)
+									return fmt.Sprintf("Lv.%d · 职位：%s · 成员 %d/%d", g.Level, zhGuildRank(g.Rank), len(a.realGuildMembers())+1, progression.GuildMaxMembers)
 								},
 								Style: core.Style{Color: aeTextSubOnCr, FontSize: 12, FontWeight: core.FontWeightSemibold},
 							},
@@ -498,7 +545,7 @@ func (a *clientApp) guildModal() core.Node {
 	}
 
 	// Tab 1: Roster (Self + Guildmates)
-	rosterRows := make([]core.Node, 0, len(a.guildMembers)+1)
+	rosterRows := make([]core.Node, 0, len(a.realGuildMembers())+1)
 	// Row 0: Local player
 	rosterRows = append(rosterRows, core.View{
 		Style: core.Style{
@@ -554,72 +601,114 @@ func (a *clientApp) guildModal() core.Node {
 			},
 		},
 	})
-	for i := range a.guildMembers {
+	// Real guildmates replicated by the server; fixed slots so the roster follows profile updates.
+	member := func(idx int) (guildMember, bool) {
+		ms := a.realGuildMembers()
+		if idx >= len(ms) {
+			return guildMember{}, false
+		}
+		return ms[idx], true
+	}
+	canManage := func() bool {
+		g := a.activeGuild()
+		return g != nil && g.Rank >= progression.GuildRankOfficer
+	}
+	for i := range protocol.MaxGuildRoster {
 		idx := i
-		rosterRows = append(rosterRows, core.View{
-			Style: core.Style{
-				Direction:      core.Row,
-				AlignItems:     core.AlignCenter,
-				JustifyContent: core.JustifySpaceBetween,
-				Background:     aeCreamCard,
-				BorderWidth:    1,
-				BorderColor:    aeCreamBorder,
-				CornerRadius:   11,
-				Padding:        core.Symmetric(8, 12),
-			},
-			Children: []core.Node{
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
+		rosterRows = append(rosterRows, core.Show{
+			When: func() bool { _, ok := member(idx); return ok },
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					Style: core.Style{
+						Direction:      core.Row,
+						AlignItems:     core.AlignCenter,
+						JustifyContent: core.JustifySpaceBetween,
+						Background:     aeCreamCard,
+						BorderWidth:    1,
+						BorderColor:    aeCreamBorder,
+						CornerRadius:   11,
+						Padding:        core.Symmetric(8, 12),
+					},
 					Children: []core.Node{
 						core.View{
-							StyleFunc: func() core.Style {
-								col := core.RGB(0x9aa0b2)
-								if a.guildMembers[idx].online {
-									col = core.RGB(0x2f9e5b)
-								}
-								return core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}
-							},
-						},
-						core.Text{
-							Content: a.guildMembers[idx].name,
-							Style:   core.Style{Width: core.Pt(112), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
-						},
-						core.View{
-							Style: core.Style{Background: aeCreamPillBg, CornerRadius: 999, Padding: core.Symmetric(2, 9)},
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
 							Children: []core.Node{
+								core.View{
+									StyleFunc: func() core.Style {
+										col := core.RGB(0x9aa0b2)
+										if m, _ := member(idx); m.online {
+											col = core.RGB(0x2f9e5b)
+										}
+										return core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}
+									},
+								},
+								core.Text{
+									ContentFunc: func() string { m, _ := member(idx); return m.name },
+									Style:       core.Style{Width: core.Pt(112), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
+								},
+								core.View{
+									Style: core.Style{Background: aeCreamPillBg, CornerRadius: 999, Padding: core.Symmetric(2, 9)},
+									Children: []core.Node{
+										core.Text{
+											ContentFunc: func() string { m, _ := member(idx); return m.rank },
+											Style:       core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightSemibold},
+										},
+									},
+								},
 								core.Text{
 									ContentFunc: func() string {
-										_ = a.socialVer.Get()
-										return a.guildMembers[idx].rank
+										m, _ := member(idx)
+										where := "离线"
+										if m.online {
+											where = m.zone
+										}
+										return fmt.Sprintf("Lv.%d %s · %s", m.level, m.class, where)
 									},
-									Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightSemibold},
+									Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12},
 								},
 							},
 						},
-						core.Text{
-							Content: fmt.Sprintf("Lv.%d %s", a.guildMembers[idx].level, a.guildMembers[idx].class),
-							Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 12},
+						core.View{
+							Style: core.Style{Direction: core.Row, Gap: 6},
+							Children: []core.Node{
+								creamLinePillBtn(fmt.Sprintf("guild-whisper-%d", idx), "私聊", func() {
+									m, _ := member(idx)
+									a.chatDraft.Set("@" + m.name + " ")
+									a.guildOpen.Set(false)
+									a.chatOpen.Set(true)
+								}),
+								navyPillBtn(fmt.Sprintf("guild-party-%d", idx), "邀请入队", func() {
+									m, _ := member(idx)
+									if a.session != nil {
+										_ = a.session.SendChat("/invite " + m.name)
+									}
+								}),
+								core.Show{
+									When: canManage,
+									Then: func(*core.Scope) core.Node {
+										return core.View{
+											Style: core.Style{Direction: core.Row, Gap: 6},
+											Children: []core.Node{
+												creamLinePillBtn(fmt.Sprintf("guild-promote-%d", idx), "晋升", func() {
+													m, _ := member(idx)
+													a.sendGuildCmd(protocol.GuildActPromoteBase + uint8(m.rosterIdx))
+												}),
+												creamLinePillBtn(fmt.Sprintf("guild-demote-%d", idx), "降职", func() {
+													m, _ := member(idx)
+													a.sendGuildCmd(protocol.GuildActDemoteBase + uint8(m.rosterIdx))
+												}),
+												creamLinePillBtn(fmt.Sprintf("guild-kick-%d", idx), "移出", func() {
+													m, _ := member(idx)
+													a.sendGuildCmd(protocol.GuildActKickBase + uint8(m.rosterIdx))
+												}),
+											},
+										}
+									},
+								},
+							},
 						},
 					},
-				},
-				core.View{
-					Style: core.Style{Direction: core.Row, Gap: 6},
-					Children: []core.Node{
-						creamLinePillBtn(fmt.Sprintf("guild-whisper-%d", idx), "私聊", func() {
-							a.chatDraft.Set("@" + a.guildMembers[idx].name + " ")
-							a.guildOpen.Set(false)
-							a.chatOpen.Set(true)
-						}),
-						navyPillBtn(fmt.Sprintf("guild-party-%d", idx), "邀请入队", func() {
-							if a.session != nil {
-								_ = a.session.SendChat("/party invite " + a.guildMembers[idx].name)
-							}
-							a.closeAllModals()
-							a.partyTab.Set(0)
-							a.partyOpen.Set(true)
-						}),
-					},
-				},
+				}
 			},
 		})
 	}

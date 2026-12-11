@@ -311,6 +311,33 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 				)`,
 			},
 		},
+		// Versions 30+ hold the server-shared social registries (guilds, Auction House, friend links).
+		{
+			version: 30,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS guilds (
+					name TEXT PRIMARY KEY,
+					updated_at BIGINT NOT NULL,
+					payload TEXT NOT NULL
+				)`,
+				`CREATE TABLE IF NOT EXISTS auctions (
+					id BIGINT PRIMARY KEY,
+					seller TEXT NOT NULL,
+					expires_at BIGINT NOT NULL,
+					payload TEXT NOT NULL
+				)`,
+				`CREATE INDEX IF NOT EXISTS idx_auctions_expires_at ON auctions (expires_at)`,
+				`CREATE TABLE IF NOT EXISTS friend_links (
+					from_name TEXT NOT NULL,
+					to_name TEXT NOT NULL,
+					accepted INTEGER NOT NULL DEFAULT 0,
+					created_at BIGINT NOT NULL,
+					payload TEXT NOT NULL,
+					PRIMARY KEY (from_name, to_name)
+				)`,
+				`CREATE INDEX IF NOT EXISTS idx_friend_links_to ON friend_links (to_name)`,
+			},
+		},
 	}
 
 	checkSQL := s.dialect.rebind(`SELECT version FROM schema_migrations WHERE version = ?`)

@@ -281,9 +281,12 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 			m.sheet.Step()
 		}
 		if (!idlePatrol || !m.fullHP) && m.sheet.Value("health") <= 0 {
+			// Practice sparring bots (pvp.go) pay no monster rewards; their fight ends on the next PvP step.
 			if !m.rewardClaimed {
 				m.rewardClaimed = true
-				w.awardWildMobKill(m)
+				if !isPracticeBot(m) {
+					w.awardWildMobKill(m)
+				}
 			}
 			m.respawnTicks = w.secToTicks(wildMobRespawnSecFor(m.camp))
 			continue

@@ -19,6 +19,8 @@ type MemoryStore struct {
 	mu   sync.RWMutex
 	data map[string]ProfileSnapshot
 	ext  *memoryAccounts // accounts, character ownership and sanctions (see accounts.go); created on first use
+	// social holds guilds, auction listings and friend links (see social.go); created on first use
+	social *memorySocial
 }
 
 // NewMemoryStore creates an empty MemoryStore.

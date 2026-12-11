@@ -1,0 +1,159 @@
+//go:build !js
+
+package progression
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+func (s *SQLStore) listPayloads(query string, each func(raw []byte) error) error {
+	rows, err := s.db.Query(query)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		if err := each(raw); err != nil {
+			return err
+		}
+	}
+	return rows.Err()
+}
+
+// SaveGuild implements SocialStore.
+func (s *SQLStore) SaveGuild(g GuildRecord) error {
+	key := g.Key()
+	if key == "" {
+		return errors.New("progression: empty guild name")
+	}
+	raw, err := json.Marshal(g)
+	if err != nil {
+		return fmt.Errorf("progression: encode guild %q: %w", key, err)
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO guilds (name, updated_at, payload) VALUES (?, ?, ?)
+ON CONFLICT(name) DO UPDATE SET updated_at = excluded.updated_at, payload = excluded.payload`), key, time.Now().UTC().UnixNano(), string(raw)); err != nil {
+		return fmt.Errorf("progression: save guild %q: %w", key, err)
+	}
+	return nil
+}
+
+// DeleteGuild implements SocialStore.
+func (s *SQLStore) DeleteGuild(name string) error {
+	if _, err := s.db.Exec(s.dialect.rebind(`DELETE FROM guilds WHERE name = ?`), CanonicalName(name)); err != nil {
+		return fmt.Errorf("progression: delete guild %q: %w", name, err)
+	}
+	return nil
+}
+
+// ListGuilds implements SocialStore.
+func (s *SQLStore) ListGuilds() ([]GuildRecord, error) {
+	var out []GuildRecord
+	err := s.listPayloads(`SELECT payload FROM guilds ORDER BY name ASC`, func(raw []byte) error {
+		var g GuildRecord
+		if err := json.Unmarshal(raw, &g); err != nil {
+			return err
+		}
+		if strings.TrimSpace(g.Name) != "" {
+			out = append(out, g)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("progression: list guilds: %w", err)
+	}
+	return out, nil
+}
+
+// SaveAuction implements SocialStore.
+func (s *SQLStore) SaveAuction(a AuctionListing) error {
+	raw, err := json.Marshal(a)
+	if err != nil {
+		return fmt.Errorf("progression: encode auction %d: %w", a.ID, err)
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO auctions (id, seller, expires_at, payload) VALUES (?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET seller = excluded.seller, expires_at = excluded.expires_at, payload = excluded.payload`), int64(a.ID), CanonicalName(a.Seller), a.ExpiresAt, string(raw)); err != nil {
+		return fmt.Errorf("progression: save auction %d: %w", a.ID, err)
+	}
+	return nil
+}
+
+// DeleteAuction implements SocialStore.
+func (s *SQLStore) DeleteAuction(id uint32) error {
+	if _, err := s.db.Exec(s.dialect.rebind(`DELETE FROM auctions WHERE id = ?`), int64(id)); err != nil {
+		return fmt.Errorf("progression: delete auction %d: %w", id, err)
+	}
+	return nil
+}
+
+// ListAuctions implements SocialStore.
+func (s *SQLStore) ListAuctions() ([]AuctionListing, error) {
+	var out []AuctionListing
+	err := s.listPayloads(`SELECT payload FROM auctions ORDER BY id ASC`, func(raw []byte) error {
+		var a AuctionListing
+		if err := json.Unmarshal(raw, &a); err != nil {
+			return err
+		}
+		out = append(out, a)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("progression: list auctions: %w", err)
+	}
+	return out, nil
+}
+
+// SaveFriendLink implements SocialStore.
+func (s *SQLStore) SaveFriendLink(l FriendLink) error {
+	from, to := l.FromKey(), l.ToKey()
+	if from == "" || to == "" {
+		return errors.New("progression: friend link needs two names")
+	}
+	raw, err := json.Marshal(l)
+	if err != nil {
+		return fmt.Errorf("progression: encode friend link: %w", err)
+	}
+	accepted := 0
+	if l.Accepted {
+		accepted = 1
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO friend_links (from_name, to_name, accepted, created_at, payload) VALUES (?, ?, ?, ?, ?)
+ON CONFLICT(from_name, to_name) DO UPDATE SET accepted = excluded.accepted, payload = excluded.payload`), from, to, accepted, l.CreatedAt, string(raw)); err != nil {
+		return fmt.Errorf("progression: save friend link %q->%q: %w", from, to, err)
+	}
+	return nil
+}
+
+// DeleteFriendLink implements SocialStore.
+func (s *SQLStore) DeleteFriendLink(from, to string) error {
+	if _, err := s.db.Exec(s.dialect.rebind(`DELETE FROM friend_links WHERE from_name = ? AND to_name = ?`), CanonicalName(from), CanonicalName(to)); err != nil {
+		return fmt.Errorf("progression: delete friend link: %w", err)
+	}
+	return nil
+}
+
+// ListFriendLinks implements SocialStore.
+func (s *SQLStore) ListFriendLinks() ([]FriendLink, error) {
+	var out []FriendLink
+	err := s.listPayloads(`SELECT payload FROM friend_links ORDER BY from_name ASC, to_name ASC`, func(raw []byte) error {
+		var l FriendLink
+		if err := json.Unmarshal(raw, &l); err != nil {
+			return err
+		}
+		out = append(out, l)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("progression: list friend links: %w", err)
+	}
+	return out, nil
+}
+
+var _ SocialStore = (*SQLStore)(nil)

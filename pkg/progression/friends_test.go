@@ -7,7 +7,8 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 )
 
-func TestFriendSystemRequestsGiftsBondBlockAndPersistence(t *testing.T) {
+// Friends are real characters mirrored from the server friend registry (sim.SocialHub) through SyncFriends; a fresh character starts with no fake NPC friends or requests.
+func TestFriendSystemSyncGiftsBondBlockAndPersistence(t *testing.T) {
 	bundle, err := data.Load()
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
@@ -16,53 +17,64 @@ func TestFriendSystemRequestsGiftsBondBlockAndPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
 	}
-	if len(prof.Friends) == 0 || len(prof.FriendRequests) == 0 {
-		t.Fatalf("expected seeded initial friends (%d) and requests (%d)", len(prof.Friends), len(prof.FriendRequests))
+	if len(prof.Friends) != 0 || len(prof.FriendRequests) != 0 {
+		t.Fatalf("a new character must not have seeded NPC friends (%d) or requests (%d)", len(prof.Friends), len(prof.FriendRequests))
 	}
 
-	// 1. Accept incoming friend request 0 -> moves into Friends list with welcome gift.
-	reqCountBefore := len(prof.FriendRequests)
-	friendCountBefore := len(prof.Friends)
-	accepted, err := prof.AcceptFriendRequest(0)
-	if err != nil {
-		t.Fatalf("AcceptFriendRequest: %v", err)
+	// 1. Registry sync: two friends (one with a gift pending) and one incoming request.
+	reqs := []progression.FriendRequestRecord{{Name: "青羽"}}
+	if !prof.SyncFriends([]string{"岚雀", "白芷"}, map[string]bool{progression.CanonicalName("白芷"): true}, reqs) {
+		t.Fatal("first sync must report a change")
 	}
-	if len(prof.FriendRequests) != reqCountBefore-1 || len(prof.Friends) != friendCountBefore+1 || !accepted.GiftPending {
-		t.Fatalf("unexpected state after accept: reqs=%d friends=%d accepted=%+v", len(prof.FriendRequests), len(prof.Friends), accepted)
+	if len(prof.Friends) != 2 || prof.Friends[0].GiftPending || !prof.Friends[1].GiftPending || len(prof.FriendRequests) != 1 {
+		t.Fatalf("unexpected synced state: friends=%+v reqs=%+v", prof.Friends, prof.FriendRequests)
 	}
-
-	// 2. Decline remaining request 0.
-	if _, err := prof.DeclineFriendRequest(0); err != nil {
-		t.Fatalf("DeclineFriendRequest: %v", err)
+	if prof.SyncFriends([]string{"岚雀", "白芷"}, map[string]bool{progression.CanonicalName("白芷"): true}, reqs) {
+		t.Fatal("identical sync must report no change")
 	}
 
-	// 3. One-click FriendGiftAll increases Gold, Shards, TotalAffinity, and raises Bond StatBonuses!
-	goldBefore := prof.Gold
+	// 2. Gifts: sending raises affinity; claiming works only for the pending gift.
 	affBefore := prof.TotalFriendAffinity()
-	hpBefore := prof.StatBonuses().MaxHealth
-	sent, claimed, totalG, _ := prof.FriendGiftAll()
-	if sent == 0 || claimed == 0 || totalG <= 0 || prof.Gold <= goldBefore || prof.TotalFriendAffinity() <= affBefore {
-		t.Fatalf("expected FriendGiftAll rewards: sent=%d claimed=%d gold=%d->%d aff=%d->%d",
-			sent, claimed, goldBefore, prof.Gold, affBefore, prof.TotalFriendAffinity())
+	if _, err := prof.SendFriendGift(0); err != nil {
+		t.Fatalf("SendFriendGift: %v", err)
 	}
-	if prof.StatBonuses().MaxHealth <= hpBefore {
-		t.Fatalf("expected total affinity >= 600 to boost FriendBondStatBonus HP: before=%.1f after=%.1f (aff=%d)",
-			hpBefore, prof.StatBonuses().MaxHealth, prof.TotalFriendAffinity())
+	if _, err := prof.SendFriendGift(0); err == nil {
+		t.Fatal("a friend can only be gifted once per day")
+	}
+	if _, _, _, _, err := prof.ClaimFriendGift(0); err == nil {
+		t.Fatal("claim without a pending gift must fail")
+	}
+	if !prof.CanClaimFriendGift(1) {
+		t.Fatal("pending gift from friend 1 must be claimable")
+	}
+	goldBefore := prof.Gold
+	if _, gold, _, _, err := prof.ClaimFriendGift(1); err != nil || gold <= 0 || prof.Gold <= goldBefore {
+		t.Fatalf("ClaimFriendGift(1): gold=%d err=%v", gold, err)
+	}
+	if prof.TotalFriendAffinity() <= affBefore {
+		t.Fatalf("gifts must raise affinity: %d -> %d", affBefore, prof.TotalFriendAffinity())
 	}
 
-	// 4. Add custom friend, Block & Unblock, then Remove.
-	added, err := prof.AddFriend("青羽")
-	if err != nil || added.Name != "青羽" {
-		t.Fatalf("AddFriend(青羽): rec=%+v err=%v", added, err)
+	// 3. Affinity survives a re-sync of the same friends; a removed friend disappears.
+	aff := prof.Friends[0].Affinity
+	prof.SyncFriends([]string{"白芷", "岚雀"}, nil, nil)
+	if i := prof.FriendIndex("岚雀"); i != 1 || prof.Friends[i].Affinity != aff {
+		t.Fatalf("re-sync must keep affinity: idx=%d friends=%+v", i, prof.Friends)
 	}
-	if _, blocked, err := prof.ToggleBlockFriend(0); err != nil || !blocked {
+
+	// 4. Block & Unblock: a blocked friend's gift is never pending.
+	if _, blocked, err := prof.ToggleBlockFriend(0); err != nil || !blocked || !prof.IsBlocking("白芷") {
 		t.Fatalf("ToggleBlockFriend(0) block: blocked=%v err=%v", blocked, err)
+	}
+	prof.SyncFriends([]string{"白芷", "岚雀"}, map[string]bool{progression.CanonicalName("白芷"): true}, nil)
+	if prof.Friends[0].GiftPending {
+		t.Fatal("blocked friend must not have a pending gift")
 	}
 	if _, blocked, err := prof.ToggleBlockFriend(0); err != nil || blocked {
 		t.Fatalf("ToggleBlockFriend(0) unblock: blocked=%v err=%v", blocked, err)
 	}
 
-	// 5. Snapshot & Restore preserves Friends, Affinity, Blocked state, and Requests.
+	// 5. Snapshot & Restore preserves Friends and Affinity.
 	snap := prof.Snapshot()
 	restored, err := progression.NewProfile(bundle, "FriendTester", 0)
 	if err != nil {
@@ -72,11 +84,10 @@ func TestFriendSystemRequestsGiftsBondBlockAndPersistence(t *testing.T) {
 		t.Fatalf("Restore: %v", err)
 	}
 	if len(restored.Friends) != len(prof.Friends) || restored.TotalFriendAffinity() != prof.TotalFriendAffinity() {
-		t.Fatalf("restored friends mismatch: len=%d/%d aff=%d/%d",
-			len(restored.Friends), len(prof.Friends), restored.TotalFriendAffinity(), prof.TotalFriendAffinity())
+		t.Fatalf("restored friends mismatch: len=%d/%d aff=%d/%d", len(restored.Friends), len(prof.Friends), restored.TotalFriendAffinity(), prof.TotalFriendAffinity())
 	}
-
-	if removed, err := restored.RemoveFriend(0); err != nil || removed != "青羽" {
-		t.Fatalf("RemoveFriend(0): removed=%q err=%v", removed, err)
+	prof.SyncFriends(nil, nil, nil)
+	if len(prof.Friends) != 0 {
+		t.Fatalf("removing every friend in the registry must clear the list, got %+v", prof.Friends)
 	}
 }

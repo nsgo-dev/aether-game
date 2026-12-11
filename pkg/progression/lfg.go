@@ -146,23 +146,10 @@ func (p *Profile) BuildMatchedSquad(assignedRole uint8, entropy uint64, extraHum
 		}
 	}
 
-	// Build candidate list per role: online friends first, then Sanctuary adventurer pool
-	// rotated by entropy so consecutive matches bring fresh faces.
+	// Remaining slots are filled with AI companions from the Sanctuary adventurer pool, rotated by entropy so consecutive matches bring fresh faces. They are labeled AICompanionRealm; real players only ever come from extraHumans.
 	fillRole := func(role uint8, target int) {
 		for counts[role] < target && len(out) < MaxPartyCompanions {
 			picked := false
-			for _, f := range p.Friends {
-				if f.Blocked || !f.Online || f.Class%3 != role {
-					continue
-				}
-				if addMember(PartyMemberRecord{Name: f.Name, Realm: LocalRealmName, Class: f.Class, Level: f.Level, Ready: true}) {
-					picked = true
-					break
-				}
-			}
-			if picked {
-				continue
-			}
 			n := len(lfgAdventurerPool)
 			start := int((entropy + uint64(len(out)*3+int(role))) % uint64(n))
 			for off := range n {
@@ -174,8 +161,7 @@ func (p *Profile) BuildMatchedSquad(assignedRole uint8, entropy uint64, extraHum
 				if uint16(p.Level) > lvl {
 					lvl = uint16(p.Level)
 				}
-				realm := ConnectedRealms[1+((start+off)%(len(ConnectedRealms)-1))]
-				if addMember(PartyMemberRecord{Name: c.Name, Realm: realm, Class: c.Class, Level: lvl, Ready: true}) {
+				if addMember(PartyMemberRecord{Name: c.Name, Realm: AICompanionRealm, Class: c.Class, Level: lvl, Ready: true}) {
 					picked = true
 					break
 				}
@@ -222,7 +208,7 @@ func (p *Profile) ApplyMatchedSquad(wing, diff uint8, isRandom bool, members []P
 	hasCrossRealm := false
 	for i := range copied {
 		copied[i].Ready = true
-		if copied[i].Realm != "" && copied[i].Realm != LocalRealmName {
+		if copied[i].Realm != "" && copied[i].Realm != LocalRealmName && copied[i].Realm != AICompanionRealm {
 			hasCrossRealm = true
 		}
 	}

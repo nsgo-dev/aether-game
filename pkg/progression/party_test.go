@@ -37,9 +37,15 @@ func TestPartyLifecycleTrinityResonanceAndPersistence(t *testing.T) {
 		t.Fatalf("CritChance after Trinity = %.3f, want >= %.3f", afterTrinity.CritChance, baseCrit+0.03)
 	}
 
-	// 2. Invite an online friend (岚雀) into the party -> 3 companions (+15 more HP).
-	if _, err := prof.InviteFriendToParty("岚雀"); err != nil {
-		t.Fatalf("InviteFriendToParty(岚雀): %v", err)
+	// 2. A real online character (岚雀, validated by the server) joins the party -> 3 companions (+15 more HP).
+	if err := prof.InviteOnlinePlayer("岚雀", 1, 10); err != nil {
+		t.Fatalf("InviteOnlinePlayer(岚雀): %v", err)
+	}
+	if err := prof.InviteOnlinePlayer("岚雀", 1, 10); err == nil {
+		t.Fatal("inviting the same character twice must fail")
+	}
+	if err := prof.InviteOnlinePlayer(prof.Name, 0, 10); err == nil {
+		t.Fatal("inviting yourself must fail")
 	}
 	if len(prof.Party.Members) != 3 || prof.StatBonuses().MaxHealth != baseHP+85 {
 		t.Fatalf("expected 3 companions and +85 HP, got len=%d hp=%.1f", len(prof.Party.Members), prof.StatBonuses().MaxHealth)

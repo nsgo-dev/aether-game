@@ -16,17 +16,26 @@ type guildMember struct {
 	class  string
 	level  int
 	online bool
+	zone   string
+	// rosterIdx is the member's index in SocialView.GuildMembers, used by kick / promote / demote commands.
+	rosterIdx int
 }
 
-func defaultGuildMembers() []guildMember {
-	return []guildMember{
-		{name: "铁砧", rank: "会长", class: "战士", level: 45, online: true},
-		{name: "月见草", rank: "副会长", class: "祭司", level: 50, online: true},
-		{name: "岚雀", rank: "精英", class: "游侠", level: 60, online: true},
-		{name: "白芷", rank: "成员", class: "祭司", level: 44, online: true},
-		{name: "霜刃", rank: "成员", class: "潜行者", level: 47, online: false},
-		{name: "琥珀糖", rank: "新人", class: "法师", level: 39, online: false},
+// realGuildMembers returns the other real characters on the player's shared guild roster, as replicated by the server (SocialView.GuildMembers).
+func (a *clientApp) realGuildMembers() []guildMember {
+	prof := a.profileSig.Get()
+	if prof == nil || prof.Social == nil {
+		return nil
 	}
+	self := strings.ToLower(strings.TrimSpace(a.activeHeroName()))
+	out := make([]guildMember, 0, len(prof.Social.GuildMembers))
+	for i, m := range prof.Social.GuildMembers {
+		if strings.ToLower(strings.TrimSpace(m.Name)) == self {
+			continue
+		}
+		out = append(out, guildMember{name: m.Name, rank: zhGuildRank(m.Rank), class: zhClassShort(m.Class), level: int(max(1, m.Level)), online: m.Online, zone: m.Zone, rosterIdx: i})
+	}
+	return out
 }
 
 func zhClassShort(classIdx uint8) string {
@@ -560,7 +569,7 @@ func (a *clientApp) socialModal() core.Node {
 		return core.Show{
 			When: func() bool {
 				_ = a.socialVer.Get()
-				return idx < len(a.guildMembers)
+				return idx < len(a.realGuildMembers())
 			},
 			Then: func(*core.Scope) core.Node {
 				return core.View{
@@ -581,7 +590,7 @@ func (a *clientApp) socialModal() core.Node {
 								core.View{
 									StyleFunc: func() core.Style {
 										col := core.RGB(0x9aa0b2)
-										if idx < len(a.guildMembers) && a.guildMembers[idx].online {
+										if idx < len(a.realGuildMembers()) && a.realGuildMembers()[idx].online {
 											col = core.RGB(0x2f9e5b)
 										}
 										return core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}
@@ -589,10 +598,10 @@ func (a *clientApp) socialModal() core.Node {
 								},
 								core.Text{
 									ContentFunc: func() string {
-										if idx >= len(a.guildMembers) {
+										if idx >= len(a.realGuildMembers()) {
 											return ""
 										}
-										return a.guildMembers[idx].name
+										return a.realGuildMembers()[idx].name
 									},
 									Style: core.Style{Width: core.Pt(78), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
 								},
@@ -601,10 +610,10 @@ func (a *clientApp) socialModal() core.Node {
 									Children: []core.Node{
 										core.Text{
 											ContentFunc: func() string {
-												if idx >= len(a.guildMembers) {
+												if idx >= len(a.realGuildMembers()) {
 													return ""
 												}
-												return a.guildMembers[idx].rank
+												return a.realGuildMembers()[idx].rank
 											},
 											Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightSemibold},
 										},
@@ -614,10 +623,10 @@ func (a *clientApp) socialModal() core.Node {
 						},
 						core.Text{
 							ContentFunc: func() string {
-								if idx >= len(a.guildMembers) {
+								if idx >= len(a.realGuildMembers()) {
 									return ""
 								}
-								m := a.guildMembers[idx]
+								m := a.realGuildMembers()[idx]
 								return fmt.Sprintf("%d 级 %s", m.level, m.class)
 							},
 							Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12},

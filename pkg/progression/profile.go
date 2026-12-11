@@ -191,6 +191,10 @@ func (s ProfileSnapshot) EquippedIDs() [protocol.EquipSlots]string {
 type Profile struct {
 	bundle *data.Bundle
 
+	// guildXPDelta and guildFundsDelta accumulate guild-wide XP and funds this character earned for its shared guild (check-in, donations, dungeon clears) until the server hands them to the guild registry (TakeGuildContribution).
+	guildXPDelta    uint32
+	guildFundsDelta uint32
+
 	Name              string
 	Class             uint8
 	Gender            uint8
@@ -457,8 +461,6 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	p.EnsureEventsInitialized()
 	p.EnsureRealmInitialized()
 	p.EvaluateAchievements()
-	p.Friends = defaultSeedFriends()
-	p.FriendRequests = defaultSeedFriendRequests()
 
 	return p, nil
 }

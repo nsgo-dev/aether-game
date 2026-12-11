@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math/bits"
+	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -34,7 +35,7 @@ func (a *clientApp) realmModal() core.Node {
 		prof := a.profileSig.Get()
 		rating, wins, losses, bgWins, duelWins := uint16(1200), uint16(0), uint16(0), uint16(0), uint16(0)
 		var streak, rankIdx, honorMask uint8
-		lastSummary := "参与 1v1 竞技场、10v10 风暴谷战场或野外切磋赢取荣誉点数与军阶！"
+		lastSummary := "排队 1v1 竞技场、2v2 战场或与同房间玩家切磋，赢取荣誉点数与军阶！"
 		honor := 0
 		if prof != nil && prof.Economy != nil {
 			honor = int(prof.Economy.Honor)
@@ -91,15 +92,15 @@ func (a *clientApp) realmModal() core.Node {
 									OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActBattleground) },
 									Style:   core.Style{Background: core.RGB(0x7c3aed), CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 									Children: []core.Node{
-										core.Text{Content: "10v10 风暴谷战场", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
+										core.Text{Content: "2v2 战场排队", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
 								base.Button{
-									TestID:  "realm-pvp-duel-0",
-									OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActDuelBase + 0) },
+									TestID:  "realm-pvp-leave-queue",
+									OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActPvPLeaveQueue) },
 									Style:   core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 									Children: []core.Node{
-										core.Text{Content: "野外切磋决斗", Style: core.Style{Color: aeNavyIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
+										core.Text{Content: "退出排队", Style: core.Style{Color: aeNavyIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
 							},
@@ -110,62 +111,62 @@ func (a *clientApp) realmModal() core.Node {
 			},
 		}
 
-		// 2x2 Ranked Arena Opponents
-		arenaRows := make([]core.Node, 0, 2)
-		for r := 0; r < len(progression.ArenaOpponentCatalog); r += 2 {
-			pair := make([]core.Node, 0, 2)
-			for j := r; j < r+2 && j < len(progression.ArenaOpponentCatalog); j++ {
-				idx := j
-				opp := progression.ArenaOpponentCatalog[j]
-				pair = append(pair, core.View{
-					Style: core.Style{
-						FlexGrow:       1,
-						FlexBasis:      core.Pt(0),
-						Direction:      core.Row,
-						AlignItems:     core.AlignCenter,
-						JustifyContent: core.JustifySpaceBetween,
-						Background:     aeCreamCard,
-						BorderWidth:    1,
-						BorderColor:    aeCreamBorder,
-						CornerRadius:   11,
-						Padding:        core.Symmetric(7, 11),
-						Gap:            8,
-					},
-					Children: []core.Node{
-						core.View{
-							Style: core.Style{FlexGrow: 1, Gap: 2},
-							Children: []core.Node{
-								core.View{
-									Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
-									Children: []core.Node{
-										core.View{
-											Style: core.Style{Background: core.RGB(opp.ColorRGB), CornerRadius: 999, Padding: core.Symmetric(1, 7)},
-											Children: []core.Node{
-												core.Text{Content: opp.Title, Style: core.Style{Color: aeIvory, FontSize: 9.5, FontWeight: core.FontWeightBold}},
-											},
-										},
-										core.Text{Content: opp.Name, Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
-									},
-								},
-								core.Text{
-									Content: fmt.Sprintf("%s · 对手积分 %d · 胜场 +%d 荣誉", opp.ClassLabel, opp.Rating, opp.HonorWin),
-									Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
-								},
-							},
-						},
-						base.Button{
-							TestID:  fmt.Sprintf("realm-arena-%d", idx),
-							OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActArenaMatchBase + uint8(idx)) },
-							Style:   core.Style{Background: core.RGB(0xdc2626), CornerRadius: 999, Padding: core.Symmetric(5, 11)},
-							Children: []core.Node{
-								core.Text{Content: "1v1 排位", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
-							},
-						},
-					},
-				})
-			}
-			arenaRows = append(arenaRows, core.View{Style: core.Style{Direction: core.Row, Gap: 8}, Children: pair})
+		// Real PvP: server-wide queues, labelled AI practice matches, and duels with players in this room.
+		var sv protocol.SocialView
+		if prof != nil && prof.Social != nil {
+			sv = *prof.Social
 		}
+		pvpBtn := func(testID, label string, bg core.Color, arg uint8) core.Node {
+			return base.Button{
+				TestID:  testID,
+				OnPress: func(core.PressEvent) { a.sendRealmCmd(arg) },
+				Style:   core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
+				Children: []core.Node{
+					core.Text{Content: label, Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
+				},
+			}
+		}
+		queueStatus := "未在排队"
+		switch {
+		case sv.PvPMatch != "":
+			queueStatus = sv.PvPMatch
+		case sv.PvPQueue == 1:
+			queueStatus = fmt.Sprintf("1v1 竞技场匹配中 · 已等待 %d 秒", sv.PvPQueueSec)
+		case sv.PvPQueue == 2:
+			queueStatus = fmt.Sprintf("2v2 战场匹配中 · 已等待 %d 秒", sv.PvPQueueSec)
+		}
+		if sv.PvPPractice {
+			queueStatus += " · 暂无足够真实玩家，可开始 AI 陪练赛"
+		}
+		arenaRows := []core.Node{
+			core.Text{TestID: "realm-pvp-queue-status", Content: queueStatus, Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightSemibold}},
+			core.View{
+				Style: core.Style{Direction: core.Row, Gap: 8},
+				Children: []core.Node{
+					pvpBtn("realm-arena-queue", "1v1 排位排队", core.RGB(0xdc2626), protocol.RealmActArenaQueue),
+					pvpBtn("realm-arena-practice", "AI 陪练竞技场", core.RGB(0x64748b), protocol.RealmActArenaPractice),
+					pvpBtn("realm-bg-practice", "AI 陪练战场", core.RGB(0x64748b), protocol.RealmActBGPractice),
+				},
+			},
+		}
+		if sv.DuelFrom != "" {
+			arenaRows = append(arenaRows, core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, Background: aeCreamSelBg, CornerRadius: 11, Padding: core.Symmetric(7, 11)},
+				Children: []core.Node{
+					core.Text{Content: sv.DuelFrom + " 向你发起切磋", Style: core.Style{FlexGrow: 1, Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
+					pvpBtn("realm-duel-accept", "接受", core.RGB(0x15803d), protocol.RealmActDuelAccept),
+					pvpBtn("realm-duel-decline", "拒绝", core.RGB(0x64748b), protocol.RealmActDuelDecline),
+				},
+			})
+		}
+		duelRow := make([]core.Node, 0, len(sv.DuelCandidates)+1)
+		for i, name := range sv.DuelCandidates {
+			duelRow = append(duelRow, pvpBtn(fmt.Sprintf("realm-pvp-duel-%d", i), "切磋 "+name, aeNavy, protocol.RealmActDuelBase+uint8(i)))
+		}
+		if len(duelRow) == 0 {
+			duelRow = append(duelRow, core.Text{Content: "当前房间没有其他玩家可切磋", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}})
+		}
+		arenaRows = append(arenaRows, core.View{Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter}, Children: duelRow})
 
 		// 2x2 Honor Quartermaster Shop
 		shopRows := make([]core.Node, 0, 2)
@@ -224,7 +225,7 @@ func (a *clientApp) realmModal() core.Node {
 
 		children := []core.Node{
 			banner,
-			core.Text{Content: "1v1 竞技场排位演武（胜场提升积分、军阶与荣誉点）", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
+			core.Text{Content: "全服 PvP 匹配（真实玩家对战，胜负改变竞技场积分）", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
 		}
 		children = append(children, arenaRows...)
 		children = append(children, core.Text{Content: "PvP 荣誉军需官（消耗荣誉点数兑换军阶奖励）", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}})
@@ -530,31 +531,34 @@ func (a *clientApp) realmModal() core.Node {
 		rm := a.liveRealmView()
 		prof := a.profileSig.Get()
 		boardIdx := a.realmLBTab.Get()
-		boardNames := [4]string{"综合战力榜", "竞技场积分榜", "成就点数榜", "庄园繁荣榜"}
-		unitNames := [4]string{"战力", "积分", "成就点", "繁荣度"}
+		boardNames := [protocol.LeaderboardCount]string{"等级榜", "竞技场积分榜", "成就点数榜", "大秘境榜"}
+		unitNames := [protocol.LeaderboardCount]string{"级", "积分", "成就点", "层"}
+		boardIdx %= protocol.LeaderboardCount
 
-		selfScore := uint32(120)
 		claimed := false
 		if rm != nil {
 			claimed = rm.WeeklyRankClaimed
-			switch boardIdx {
-			case 0:
-				selfScore = rm.PowerScore
-			case 1:
-				selfScore = uint32(rm.ArenaRating)
-			case 2:
-				if prof != nil && prof.Achievements != nil {
-					selfScore = uint32(prof.Achievements.TotalPoints)
-				}
-			case 3:
-				selfScore = uint32(rm.HomeProsperity)
+		}
+		// Rows come from the server's leaderboard cache, computed from every stored character profile.
+		type lbEntry struct {
+			Rank   int
+			Name   string
+			Guild  string
+			Score  uint32
+			IsSelf bool
+		}
+		var entries []lbEntry
+		selfRank := uint16(0)
+		if prof != nil && prof.Social != nil {
+			selfRank = prof.Social.BoardRanks[boardIdx]
+			for i, r := range prof.Social.Leaderboards[boardIdx] {
+				entries = append(entries, lbEntry{Rank: i + 1, Name: r.Name, Guild: zhClassShort(r.Class), Score: r.Score, IsSelf: strings.EqualFold(r.Name, a.activeHeroName())})
 			}
 		}
-		guildName := ""
-		if prof != nil && prof.Guild != nil {
-			guildName = prof.Guild.Name
+		selfLine := fmt.Sprintf("【%s】尚未上榜（排行榜每分钟根据全服角色存档刷新）", boardNames[boardIdx])
+		if selfRank > 0 {
+			selfLine = fmt.Sprintf("当前【%s】全服排名：第 %d 名 · Top1 周奖 360 结晶 / Top3 240 结晶 / 上榜 160 结晶", boardNames[boardIdx], selfRank)
 		}
-		entries, selfRank := progression.ComputeLeaderboard(boardIdx, a.opts.name, guildName, selfScore)
 
 		boardPills := make([]core.Node, 4)
 		for i := range 4 {
@@ -610,8 +614,11 @@ func (a *clientApp) realmModal() core.Node {
 			},
 		}
 
-		rowNodes := make([]core.Node, 0, len(entries))
-		for _, e := range entries {
+		rowNodes := make([]core.Node, 0, len(entries)+1)
+		if len(entries) == 0 {
+			rowNodes = append(rowNodes, core.Text{TestID: "realm-lb-empty", Content: "排行榜生成中", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11.5}})
+		}
+		for i, e := range entries {
 			rankBg := aeCreamAlt
 			rankCol := aeNavy
 			switch e.Rank {
@@ -638,6 +645,7 @@ func (a *clientApp) realmModal() core.Node {
 				nameText += "（我）"
 			}
 			rowNodes = append(rowNodes, core.View{
+				TestID: fmt.Sprintf("realm-lb-row-%d", i),
 				Style: core.Style{
 					Direction:      core.Row,
 					AlignItems:     core.AlignCenter,
@@ -681,7 +689,7 @@ func (a *clientApp) realmModal() core.Node {
 							topBar,
 							core.Text{
 								TestID:  "realm-lb-self",
-								Content: fmt.Sprintf("当前【%s】实时排名：第 %d 名（%d %s） · Top1 周奖 360 结晶 / Top3 240 结晶 / 上榜 160 结晶", boardNames[boardIdx], selfRank, selfScore, unitNames[boardIdx]),
+								Content: selfLine,
 								Style:   core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
 							},
 						},
@@ -835,7 +843,11 @@ func (a *clientApp) realmModal() core.Node {
 				return "PvP 竞技 · 阵营声望 · 星穹庄园 · 全服排行 · 博物图鉴 · 按 F9 开关"
 			}
 			rk := progression.PvPRankNames[min(int(rm.PvPRank), len(progression.PvPRankNames)-1)]
-			return fmt.Sprintf("PvP %s (%d分) · 庄园 Lv.%d (繁荣 %d) · 战力榜 #%d · 图鉴 %d/8 · 按 F9 开关", rk, rm.ArenaRating, max(uint8(1), rm.HomeLevel), rm.HomeProsperity, max(uint8(1), rm.SelfRanks[0]), bits.OnesCount16(rm.CodexUnlockedMask&0xff))
+			lvRank := "未上榜"
+			if rm.SelfRanks[0] > 0 {
+				lvRank = fmt.Sprintf("#%d", rm.SelfRanks[0])
+			}
+			return fmt.Sprintf("PvP %s (%d分) · 庄园 Lv.%d (繁荣 %d) · 等级榜 %s · 图鉴 %d/8 · 按 F9 开关", rk, rm.ArenaRating, max(uint8(1), rm.HomeLevel), rm.HomeProsperity, lvRank, bits.OnesCount16(rm.CodexUnlockedMask&0xff))
 		},
 		[]creamTabSpec{
 			{testID: "realm-tab-0", label: "PvP 竞技", active: func() bool { return a.realmTab.Get() == 0 }, onTap: func() { a.realmTab.Set(0) }},

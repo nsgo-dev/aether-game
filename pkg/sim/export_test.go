@@ -27,3 +27,18 @@ func (w *World) GrantKeystoneForTest(peer netplay.PeerID, level, wing uint8) {
 		p.profile.GrantKeystone(level, wing)
 	}
 }
+
+// SetFriendAffinityForTest sets the affinity of a player's real friend name and rebuilds the combat sheet, so external tests can reach friend bond tiers without a week of gifts.
+func (w *World) SetFriendAffinityForTest(peer netplay.PeerID, name string, affinity uint16) bool {
+	p := w.players[peer]
+	if p == nil || p.profile == nil {
+		return false
+	}
+	i := p.profile.FriendIndex(name)
+	if i < 0 {
+		return false
+	}
+	p.profile.Friends[i].Affinity = affinity
+	w.applyProfileStats(p, false)
+	return true
+}

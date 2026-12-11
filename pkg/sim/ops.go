@@ -69,6 +69,8 @@ type LiveOpsHub struct {
 	alerts        []string
 	// mail routes player and system letters between rooms sharing this hub (see mailCourier).
 	mail *mailCourier
+	// social is the server-wide guild / friend / Auction House / leaderboard / PvP / LFG registry (see SocialHub), created on first use.
+	social *SocialHub
 	// now is the clock used for sanction expiry; nil uses time.Now.
 	now func() time.Time
 	// store persists bans and mutes when set (see AttachSanctionStore).

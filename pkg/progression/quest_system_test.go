@@ -109,7 +109,8 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 	if _, err := p.OnBossDefeated("aether-sentinel", "boss-sentinel"); err != nil {
 		t.Fatalf("OnBossDefeated: %v", err)
 	}
-	// Complete daily-social-bond (1 friend gift)
+	// Complete daily-social-bond (1 friend gift). Friends are real characters synced from the server registry; there are no seeded NPC friends.
+	p.SyncFriends([]string{"岚雀"}, nil, nil)
 	if _, err := p.SendFriendGift(0); err != nil {
 		t.Fatalf("SendFriendGift(0): %v", err)
 	}
