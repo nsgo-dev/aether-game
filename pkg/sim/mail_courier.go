@@ -32,7 +32,8 @@ func newMailCourier() *mailCourier {
 	}
 }
 
-func mailKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+// mailKey is the courier's key of a character: its canonical name, the same key the Store, the SocialHub and the name locks use, so differently normalized spellings (case, width, NFC/NFD) of one name reach the same mailbox.
+func mailKey(name string) string { return progression.CanonicalName(name) }
 
 // courier returns the server-shared mail courier attached to w's LiveOpsHub.
 func (w *World) courier() *mailCourier {
@@ -136,6 +137,8 @@ func pushMails(prof *progression.Profile, mails []progression.MailRecord) []prog
 
 // deliverMail delivers letter m to character recipient wherever it is: directly into a live profile in this room, queued for the room that owns it, or written into its saved snapshot when offline. With requireRoom (player-to-player mail) a recipient whose mailbox is full is refused with errMailboxFull where that can be checked synchronously. Any letter, system mail included, is refused with errMailboxFull when the recipient's capped mail queue (progression.MaxMailOverflow) or the cross-room pending queue is full. It returns errMailRecipientNotFound when no such character exists.
 func (w *World) deliverMail(recipient string, m progression.MailRecord, requireRoom bool) error {
+	// The mail UI shows local characters as "Name-<LocalRealmName>"; that address means the local character Name.
+	recipient = progression.StripLocalRealm(recipient)
 	key := mailKey(recipient)
 	if key == "" {
 		return errMailRecipientNotFound

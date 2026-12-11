@@ -1,11 +1,14 @@
 package sim
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"maps"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -149,12 +152,23 @@ type SocialHub struct {
 	store    progression.SocialStore
 	profiles progression.Store
 	attached bool
-	writer   *socialWriter
+	// loading is set while one Attach reads the store, so a concurrent Attach does not load twice; attachRetryAt spaces out retries after a failed load.
+	loading       bool
+	attachRetryAt time.Time
+	writer        *socialWriter
+	// alert reports operator alerts (the LiveOpsHub's anti-cheat/ops feed); retryBase overrides the writer's backoff base (tests).
+	alert     func(string)
+	retryBase time.Duration
 
-	online   map[string]*presenceEntry
-	known    map[string]knownCharacter
-	versions map[string]uint64
-	inbox    map[string][]protocol.ChatMessage
+	online map[string]*presenceEntry
+	known  map[string]knownCharacter
+	// missing caches names the store did not know (until the expiry time), and lookups the recent store reads per requesting character, so unknown-name lookups cannot hammer the store from the World goroutines.
+	missing map[string]time.Time
+	lookups map[string][]time.Time
+	// forgotten records when each deleted character was forgotten, so a leaderboard refresh that read the store before the deletion does not bring it back.
+	forgotten map[string]time.Time
+	versions  map[string]uint64
+	inbox     map[string][]protocol.ChatMessage
 
 	guilds   map[string]*progression.GuildRecord
 	memberOf map[string]string
@@ -187,13 +201,20 @@ type SocialHub struct {
 	lfgLeaderOf map[string]string
 
 	partyInvites map[string]string
-	partyJoins   map[string][]partyJoin
+	// partyInviteAt is when each pending party invite was sent (unix seconds), kept with the persisted row.
+	partyInviteAt map[string]int64
+	partyJoins    map[string][]partyJoin
+	// inboxStored marks characters whose undelivered chat lines were persisted at logout, so draining them deletes the row.
+	inboxStored map[string]bool
 }
 
 func newSocialHub() *SocialHub {
 	return &SocialHub{
 		online:        make(map[string]*presenceEntry),
 		known:         make(map[string]knownCharacter),
+		missing:       make(map[string]time.Time),
+		lookups:       make(map[string][]time.Time),
+		forgotten:     make(map[string]time.Time),
 		versions:      make(map[string]uint64),
 		inbox:         make(map[string][]protocol.ChatMessage),
 		guilds:        make(map[string]*progression.GuildRecord),
@@ -212,7 +233,9 @@ func newSocialHub() *SocialHub {
 		transferSeq:   make(map[string]uint32),
 		lfgLeaderOf:   make(map[string]string),
 		partyInvites:  make(map[string]string),
+		partyInviteAt: make(map[string]int64),
 		partyJoins:    make(map[string][]partyJoin),
+		inboxStored:   make(map[string]bool),
 	}
 }
 
@@ -222,6 +245,7 @@ func (h *LiveOpsHub) Social() *SocialHub {
 	defer h.mu.Unlock()
 	if h.social == nil {
 		h.social = newSocialHub()
+		h.social.alert = h.RecordAntiCheatAlert
 	}
 	return h.social
 }
@@ -247,42 +271,147 @@ func (s *SocialHub) SetClock(now func() time.Time) {
 	s.mu.Unlock()
 }
 
-// socialWriter persists hub changes off the World goroutines, in order.
+// socialWriter persists hub changes off the World goroutines, strictly in order. Its queue is unbounded, so enqueueing (done under the hub lock) never blocks a World tick even while the store is down; a failed write is retried with capped exponential backoff and is never skipped, because a later write of the same record must not land before it.
 type socialWriter struct {
-	ops  chan func(progression.SocialStore)
-	done chan struct{}
+	store progression.SocialStore
+	alert func(string)
+	base  time.Duration
+	limit time.Duration
+
+	mu       sync.Mutex
+	wake     *sync.Cond
+	queue    []socialOp
+	failures uint64
+	failing  bool
 }
 
-func (s *SocialHub) persist(op func(progression.SocialStore)) {
+// socialOp is one queued registry write; desc names it in logs and alerts.
+type socialOp struct {
+	desc string
+	run  func(progression.SocialStore) error
+}
+
+const (
+	// socialWriteRetryBase and socialWriteRetryMax bound the backoff between attempts of a failing registry write.
+	socialWriteRetryBase = 100 * time.Millisecond
+	socialWriteRetryMax  = 10 * time.Second
+	// socialWriteAlertAfter is how many failed attempts of one write raise an operator alert (once per write).
+	socialWriteAlertAfter = 10
+	// socialFlushTimeout bounds how long Flush waits for the queue to drain, so a store outage cannot hang shutdown forever.
+	socialFlushTimeout = 30 * time.Second
+)
+
+// SocialStats reports the registry writer's state for metrics and readiness.
+type SocialStats struct {
+	// Pending counts queued registry writes, including one being retried.
+	Pending int
+	// Failures counts failed write attempts since start.
+	Failures uint64
+	// Failing reports that the write at the head of the queue last failed and is waiting for a retry.
+	Failing bool
+}
+
+func newSocialWriter(store progression.SocialStore, alert func(string), base, limit time.Duration) *socialWriter {
+	w := &socialWriter{store: store, alert: alert, base: base, limit: limit}
+	w.wake = sync.NewCond(&w.mu)
+	go w.run()
+	return w
+}
+
+func (w *socialWriter) enqueue(op socialOp) {
+	w.mu.Lock()
+	w.queue = append(w.queue, op)
+	w.mu.Unlock()
+	w.wake.Signal()
+}
+
+func (w *socialWriter) run() {
+	attempts := 0
+	for {
+		w.mu.Lock()
+		for len(w.queue) == 0 {
+			w.wake.Wait()
+		}
+		op := w.queue[0]
+		w.mu.Unlock()
+		err := op.run(w.store)
+		w.mu.Lock()
+		if err == nil {
+			w.queue[0] = socialOp{}
+			w.queue = w.queue[1:]
+			recovered := w.failing
+			w.failing = false
+			w.mu.Unlock()
+			if recovered {
+				log.Printf("social registry writes recovered after %d failed attempts of %s", attempts, op.desc)
+			}
+			attempts = 0
+			continue
+		}
+		w.failures++
+		first := !w.failing
+		w.failing = true
+		w.mu.Unlock()
+		attempts++
+		if first {
+			// Logged once per burst of failures; the counter and the pending gauge track the rest.
+			log.Printf("social registry write %s failed, retrying with backoff: %v", op.desc, err)
+		}
+		if attempts == socialWriteAlertAfter && w.alert != nil {
+			w.alert(fmt.Sprintf("[社交系统] 数据写入连续失败 %d 次（%s）：%v，写入仍在重试", attempts, op.desc, err))
+		}
+		time.Sleep(min(w.limit, w.base<<min(attempts-1, 16)))
+	}
+}
+
+func (w *socialWriter) stats() SocialStats {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return SocialStats{Pending: len(w.queue), Failures: w.failures, Failing: w.failing}
+}
+
+// persist queues a registry write. Callers hold s.mu; enqueueing never blocks.
+func (s *SocialHub) persist(desc string, op func(progression.SocialStore) error) {
 	if s.store == nil {
 		return
 	}
 	if s.writer == nil {
-		w := &socialWriter{ops: make(chan func(progression.SocialStore), 1024), done: make(chan struct{})}
-		store := s.store
-		go func() {
-			for op := range w.ops {
-				op(store)
-			}
-			close(w.done)
-		}()
-		s.writer = w
+		base, limit := socialWriteRetryBase, socialWriteRetryMax
+		if s.retryBase > 0 {
+			base = s.retryBase
+		}
+		s.writer = newSocialWriter(s.store, s.alert, base, max(base, limit))
 	}
-	// Block when the writer is far behind rather than write inline: an inline write could overtake queued older writes of the same record. The writer never takes s.mu, so waiting here under the hub lock cannot deadlock.
-	s.writer.ops <- op
+	s.writer.enqueue(socialOp{desc: desc, run: op})
 }
 
-// Flush waits until every queued registry write has reached the store.
-func (s *SocialHub) Flush() {
+// Stats reports the registry writer's backlog and failures.
+func (s *SocialHub) Stats() SocialStats {
 	s.mu.Lock()
 	w := s.writer
 	s.mu.Unlock()
 	if w == nil {
-		return
+		return SocialStats{}
+	}
+	return w.stats()
+}
+
+// Flush waits until every registry write queued so far has reached the store. It gives up after socialFlushTimeout (the writes stay queued and keep retrying) and reports that as an error.
+func (s *SocialHub) Flush() error {
+	s.mu.Lock()
+	w := s.writer
+	s.mu.Unlock()
+	if w == nil {
+		return nil
 	}
 	done := make(chan struct{})
-	w.ops <- func(progression.SocialStore) { close(done) }
-	<-done
+	w.enqueue(socialOp{desc: "flush", run: func(progression.SocialStore) error { close(done); return nil }})
+	select {
+	case <-done:
+		return nil
+	case <-time.After(socialFlushTimeout):
+		return fmt.Errorf("social registry writes still pending after %s (%d queued)", socialFlushTimeout, w.stats().Pending)
+	}
 }
 
 // socialStoreOf unwraps a SaveQueue to find a store that also persists the social registries.
@@ -300,54 +429,112 @@ func socialStoreOf(store progression.Store) progression.SocialStore {
 	return nil
 }
 
+// socialAttachRetry spaces out the World-driven retries of a failed registry load.
+const socialAttachRetry = 5 * time.Second
+
 func (s *SocialHub) attachFromWorld(w *World) {
+	now := s.clock()
 	s.mu.Lock()
-	attached := s.attached
+	skip := s.attached || s.loading || now.Before(s.attachRetryAt)
 	s.mu.Unlock()
-	if attached || w.store == nil {
+	if skip || w.store == nil {
 		return
 	}
 	if err := s.Attach(w.store); err != nil {
-		w.ensureOpsHub().RecordAntiCheatAlert("[社交系统] 加载公会/拍卖行/好友数据失败：" + err.Error())
+		s.mu.Lock()
+		s.attachRetryAt = now.Add(socialAttachRetry)
+		s.mu.Unlock()
+		w.ensureOpsHub().RecordAntiCheatAlert("[社交系统] 加载公会/拍卖行/好友数据失败，稍后重试：" + err.Error())
 	}
 }
 
-// Attach loads the persisted guilds, Auction House listings and friend links from store (when it implements progression.SocialStore, directly or behind a SaveQueue) and persists every later change there. Profiles in store feed the leaderboards and offline character lookups. Only the first call has an effect.
+// socialPendingTTL is how long a persisted pending row of each kind stays valid; older rows are dropped on load.
+var socialPendingTTL = map[string]time.Duration{
+	progression.SocialPendingGuildInvites: 7 * 24 * time.Hour,
+	progression.SocialPendingPartyInvite:  10 * time.Minute,
+	progression.SocialPendingInbox:        7 * 24 * time.Hour,
+}
+
+// hubStateVendor is the SocialPendingHubState target holding the NPC vendor stock sold today.
+const hubStateVendor = "vendor"
+
+type vendorState struct {
+	Day  string      `json:"day"`
+	Sold map[int]int `json:"sold,omitempty"`
+}
+
+// Attach loads the persisted guilds, Auction House listings, letters, friend links (with gifts) and pending invites, chat lines and hub counters from store (when it implements progression.SocialStore, directly or behind a SaveQueue) and persists every later change there. Profiles in store feed the leaderboards and offline character lookups. The hub only switches to the store once every load succeeded: a failed load leaves the hub detached (changes made meanwhile stay in memory and are not written over the stored rows) and a later call retries. After one successful call further calls have no effect.
+//
+// PvP and LFG queues are deliberately session-only: they only make sense for characters that are online in this process.
 func (s *SocialHub) Attach(store progression.Store) error {
 	s.mu.Lock()
-	if s.attached {
+	if s.attached || s.loading {
 		s.mu.Unlock()
 		return nil
 	}
-	s.attached = true
-	s.profiles = store
+	if s.profiles == nil {
+		s.profiles = store
+	}
 	ss := socialStoreOf(store)
-	s.store = ss
-	s.mu.Unlock()
 	if ss == nil {
+		s.attached = true
+		s.profiles = store
+		s.mu.Unlock()
 		return nil
 	}
-	guilds, err := ss.ListGuilds()
-	if err != nil {
-		return fmt.Errorf("load guilds: %w", err)
-	}
-	auctions, err := ss.ListAuctions()
-	if err != nil {
-		return fmt.Errorf("load auctions: %w", err)
-	}
-	links, err := ss.ListFriendLinks()
-	if err != nil {
-		return fmt.Errorf("load friend links: %w", err)
-	}
-	letters, err := ss.ListAuctionLetters()
-	if err != nil {
-		return fmt.Errorf("load auction letters: %w", err)
-	}
+	s.loading = true
+	s.mu.Unlock()
+	loaded, err := loadSocial(ss)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.loading = false
+	if err != nil {
+		return err
+	}
+	s.attached = true
+	s.profiles = store
+	s.store = ss
+	s.applyLoadedLocked(loaded)
+	return nil
+}
+
+type socialSnapshot struct {
+	guilds   []progression.GuildRecord
+	auctions []progression.AuctionListing
+	links    []progression.FriendLink
+	letters  []progression.AuctionLetter
+	pending  []progression.SocialPending
+}
+
+func loadSocial(ss progression.SocialStore) (socialSnapshot, error) {
+	var out socialSnapshot
+	var err error
+	if out.guilds, err = ss.ListGuilds(); err != nil {
+		return out, fmt.Errorf("load guilds: %w", err)
+	}
+	if out.auctions, err = ss.ListAuctions(); err != nil {
+		return out, fmt.Errorf("load auctions: %w", err)
+	}
+	if out.links, err = ss.ListFriendLinks(); err != nil {
+		return out, fmt.Errorf("load friend links: %w", err)
+	}
+	if out.letters, err = ss.ListAuctionLetters(); err != nil {
+		return out, fmt.Errorf("load auction letters: %w", err)
+	}
+	if out.pending, err = ss.ListSocialPending(); err != nil {
+		return out, fmt.Errorf("load pending social state: %w", err)
+	}
+	return out, nil
+}
+
+func (s *SocialHub) applyLoadedLocked(loaded socialSnapshot) {
 	// Letters settled before the last shutdown are delivered first, ahead of any queued since this hub started.
-	restored := make([]auctionLetter, 0, len(letters)+len(s.letters))
-	for _, l := range letters {
+	restored := make([]auctionLetter, 0, len(loaded.letters)+len(s.letters))
+	for _, l := range loaded.letters {
+		if l.Mail.Ref == "" {
+			// Rows queued by an older build: their id is stable, so the same ref is derived on every load.
+			l.Mail.Ref = legacyAuctionLetterRef(l.ID)
+		}
 		restored = append(restored, auctionLetter{id: l.ID, recipient: l.Recipient, mail: l.Mail})
 		s.nextLetterID = max(s.nextLetterID, l.ID)
 	}
@@ -355,29 +542,205 @@ func (s *SocialHub) Attach(store progression.Store) error {
 		// Letters queued before Attach were never persisted: give them fresh ids past the restored rows and persist them now.
 		s.nextLetterID++
 		l.id = s.nextLetterID
+		l.mail.Ref = auctionLetterRef(l.id, s.clock())
 		rec := progression.AuctionLetter{ID: l.id, Recipient: l.recipient, Mail: l.mail}
-		s.persist(func(st progression.SocialStore) { _ = st.SaveAuctionLetter(rec) })
+		s.persist(fmt.Sprintf("save auction letter %d", rec.ID), func(st progression.SocialStore) error { return st.SaveAuctionLetter(rec) })
 		restored = append(restored, l)
 	}
 	s.letters = restored
-	for i := range guilds {
-		g := guilds[i].Clone()
+	// Changes made while the hub was detached (a failed or not yet run load) were never written. The stored rows win on conflict; everything else is kept and written now.
+	early := s.guilds
+	s.guilds = make(map[string]*progression.GuildRecord, len(loaded.guilds)+len(early))
+	for i := range loaded.guilds {
+		g := loaded.guilds[i].Clone()
 		s.guilds[g.Key()] = &g
-		for _, m := range g.Members {
-			s.memberOf[progression.CanonicalName(m.Name)] = g.Key()
+	}
+	for _, gk := range slices.Sorted(maps.Keys(early)) {
+		if _, taken := s.guilds[gk]; !taken {
+			s.guilds[gk] = early[gk]
+			s.saveGuildLocked(early[gk])
 		}
 	}
-	for i := range auctions {
-		a := auctions[i]
+	clear(s.memberOf)
+	for _, gk := range slices.Sorted(maps.Keys(s.guilds)) {
+		for _, m := range s.guilds[gk].Members {
+			s.memberOf[progression.CanonicalName(m.Name)] = gk
+		}
+	}
+	earlyAuctions := s.auctions
+	s.auctions = make(map[uint32]*progression.AuctionListing, len(loaded.auctions)+len(earlyAuctions))
+	s.nextAuctionID = max(s.nextAuctionID, 1)
+	for i := range loaded.auctions {
+		a := loaded.auctions[i]
 		s.auctions[a.ID] = &a
 		if a.ID >= s.nextAuctionID {
 			s.nextAuctionID = a.ID + 1
 		}
 	}
-	for _, l := range links {
-		s.links[[2]string{l.FromKey(), l.ToKey()}] = l
+	for _, id := range slices.Sorted(maps.Keys(earlyAuctions)) {
+		// Listings posted while detached hold escrowed items: renumber them past the stored rows instead of letting a stored row replace them.
+		a := earlyAuctions[id]
+		a.ID = s.nextAuctionID
+		s.nextAuctionID++
+		s.auctions[a.ID] = a
+		c := *a
+		s.persist(fmt.Sprintf("save auction %d", c.ID), func(st progression.SocialStore) error { return st.SaveAuction(c) })
 	}
-	return nil
+	earlyLinks := s.links
+	s.links = make(map[[2]string]progression.FriendLink, len(loaded.links)+len(earlyLinks))
+	for _, l := range loaded.links {
+		fk, tk := l.FromKey(), l.ToKey()
+		s.links[linkKey(fk, tk)] = l
+		if v := giftState(l.GiftDay, l.GiftClaimedDay); v != "" {
+			s.gifts[linkKey(fk, tk)] = v
+		}
+		if v := giftState(l.ReturnGiftDay, l.ReturnGiftClaimedDay); v != "" {
+			s.gifts[linkKey(tk, fk)] = v
+		}
+	}
+	for _, k := range slices.SortedFunc(maps.Keys(earlyLinks), compareLinkKeys) {
+		if _, ok := s.giftLinkLocked(k[0], k[1]); ok {
+			continue
+		}
+		s.links[k] = earlyLinks[k]
+		s.saveLinkLocked(k)
+	}
+	now := s.clock()
+	for _, p := range loaded.pending {
+		if ttl, ok := socialPendingTTL[p.Kind]; ok && now.Sub(time.Unix(p.CreatedAt, 0)) > ttl {
+			kind, target := p.Kind, p.Target
+			s.persist("expire pending "+kind, func(st progression.SocialStore) error { return st.DeleteSocialPending(kind, target) })
+			continue
+		}
+		s.applyPendingLocked(p)
+	}
+}
+
+// applyPendingLocked restores one persisted pending row. Rows that fail to decode are skipped: they only hold short-lived convenience state.
+func (s *SocialHub) applyPendingLocked(p progression.SocialPending) {
+	switch p.Kind {
+	case progression.SocialPendingGuildInvites:
+		var keys []string
+		if json.Unmarshal(p.Payload, &keys) == nil && len(keys) > 0 {
+			merged := slices.Clone(keys)
+			for _, k := range s.invites[p.Target] {
+				if !slices.Contains(merged, k) {
+					merged = append(merged, k)
+				}
+			}
+			if len(merged) > maxGuildInvites {
+				merged = merged[len(merged)-maxGuildInvites:]
+			}
+			s.invites[p.Target] = merged
+		}
+	case progression.SocialPendingPartyInvite:
+		var inviter string
+		if json.Unmarshal(p.Payload, &inviter) == nil && inviter != "" {
+			if _, ok := s.partyInvites[p.Target]; !ok {
+				s.partyInvites[p.Target] = inviter
+				s.partyInviteAt[p.Target] = p.CreatedAt
+			}
+		}
+	case progression.SocialPendingInbox:
+		var msgs []protocol.ChatMessage
+		if json.Unmarshal(p.Payload, &msgs) == nil && len(msgs) > 0 {
+			q := append(msgs, s.inbox[p.Target]...)
+			if len(q) > maxInboxChats {
+				q = q[len(q)-maxInboxChats:]
+			}
+			s.inbox[p.Target] = q
+			s.inboxStored[p.Target] = true
+		}
+	case progression.SocialPendingHubState:
+		if p.Target != hubStateVendor {
+			return
+		}
+		var v vendorState
+		if json.Unmarshal(p.Payload, &v) == nil && v.Day != "" && (s.vendorDay == "" || s.vendorDay == v.Day) {
+			s.vendorDay = v.Day
+			for idx, n := range v.Sold {
+				s.vendorSold[idx] = max(s.vendorSold[idx], n)
+			}
+		}
+	}
+}
+
+// giftState turns a persisted gift day pair into the hub's gift value: "" (none), day (sent, unclaimed) or "claimed:"+day.
+func giftState(day, claimedDay string) string {
+	switch {
+	case day == "":
+		return ""
+	case claimedDay == day:
+		return "claimed:" + day
+	default:
+		return day
+	}
+}
+
+// giftDays is the inverse of giftState.
+func giftDays(v string) (day, claimedDay string) {
+	if d, ok := strings.CutPrefix(v, "claimed:"); ok {
+		return d, d
+	}
+	return v, ""
+}
+
+// auctionLetterRef builds the idempotency ref of Auction House letter id, stored with the persisted letter so every redelivery carries the same ref. Letter ids restart from the highest stored row after a restart (and from zero once the queue was empty), so the ref adds the time the letter was queued: a new letter can never reuse the ref of one delivered before the restart.
+func auctionLetterRef(id uint64, queued time.Time) string {
+	return "ah:" + strconv.FormatUint(id, 10) + ":" + strconv.FormatInt(queued.UnixNano(), 36)
+}
+
+// legacyAuctionLetterRef is the ref derived for a letter row persisted by a build that stored no ref; it is stable across loads of that row.
+func legacyAuctionLetterRef(id uint64) string { return "ah:" + strconv.FormatUint(id, 10) }
+
+// savePendingLocked persists (or, with a nil payload, deletes) the pending row kind/target.
+func (s *SocialHub) savePendingLocked(kind, target string, payload any, createdAt int64) {
+	if payload == nil {
+		s.persist("delete pending "+kind, func(st progression.SocialStore) error { return st.DeleteSocialPending(kind, target) })
+		return
+	}
+	raw, err := json.Marshal(payload)
+	if err != nil {
+		return
+	}
+	row := progression.SocialPending{Kind: kind, Target: target, Payload: raw, CreatedAt: createdAt}
+	s.persist("save pending "+kind, func(st progression.SocialStore) error { return st.SaveSocialPending(row) })
+}
+
+// saveGuildInvitesLocked persists target's pending guild invites.
+func (s *SocialHub) saveGuildInvitesLocked(target string) {
+	if inv := s.invites[target]; len(inv) > 0 {
+		s.savePendingLocked(progression.SocialPendingGuildInvites, target, slices.Clone(inv), s.clock().Unix())
+		return
+	}
+	delete(s.invites, target)
+	s.savePendingLocked(progression.SocialPendingGuildInvites, target, nil, 0)
+}
+
+// clearGuildInvitesLocked drops every pending guild invite of target (and its persisted row, if it had any).
+func (s *SocialHub) clearGuildInvitesLocked(target string) {
+	if _, ok := s.invites[target]; !ok {
+		return
+	}
+	delete(s.invites, target)
+	s.savePendingLocked(progression.SocialPendingGuildInvites, target, nil, 0)
+}
+
+// saveVendorLocked persists today's NPC vendor sales.
+func (s *SocialHub) saveVendorLocked() {
+	s.savePendingLocked(progression.SocialPendingHubState, hubStateVendor, vendorState{Day: s.vendorDay, Sold: maps.Clone(s.vendorSold)}, s.clock().Unix())
+}
+
+// saveLinkLocked persists friend link k (keyed by canonical from/to) with the daily gifts in both directions.
+func (s *SocialHub) saveLinkLocked(k [2]string) {
+	l, ok := s.links[k]
+	if !ok {
+		return
+	}
+	l.GiftDay, l.GiftClaimedDay = giftDays(s.gifts[k])
+	l.ReturnGiftDay, l.ReturnGiftClaimedDay = giftDays(s.gifts[linkKey(k[1], k[0])])
+	s.links[k] = l
+	s.persist("save friend link", func(st progression.SocialStore) error { return st.SaveFriendLink(l) })
 }
 
 func (s *SocialHub) bumpLocked(keys ...string) {
@@ -409,6 +772,9 @@ func (s *SocialHub) SetOnline(w *World, peer netplay.PeerID, pres Presence, scor
 	prev, was := s.online[key]
 	s.online[key] = &presenceEntry{Presence: pres, world: w, peer: peer, scores: scores}
 	s.known[key] = knownCharacter{Name: pres.Name, Class: pres.Class, Level: pres.Level, Scores: scores}
+	// A character created since its name was cached as unknown (or forgotten) exists now.
+	delete(s.missing, key)
+	delete(s.forgotten, key)
 	if !was || prev.world != w || prev.Zone != pres.Zone || prev.Level != pres.Level || prev.Class != pres.Class {
 		s.bumpFriendsAndGuildLocked(key)
 	}
@@ -423,6 +789,11 @@ func (s *SocialHub) SetOffline(w *World, name string) {
 		delete(s.online, key)
 		s.removeFromQueuesLocked(key)
 		s.bumpFriendsAndGuildLocked(key)
+		// Chat lines that arrived after the World's last drain wait for the next login, across a restart too.
+		if q := s.inbox[key]; len(q) > 0 {
+			s.inboxStored[key] = true
+			s.savePendingLocked(progression.SocialPendingInbox, key, slices.Clone(q), s.clock().Unix())
+		}
 	}
 }
 
@@ -475,35 +846,79 @@ func (s *SocialHub) onlineEntry(name string) (presenceEntry, bool) {
 	return *e, true
 }
 
-// characterExists reports whether name is a real character (online, seen this session, or saved). It returns the display name.
-func (s *SocialHub) characterExists(name string) (string, bool) {
+const (
+	// missingNameTTL is how long a name the store did not know is answered from the negative cache.
+	missingNameTTL = 60 * time.Second
+	// lookupWindow and lookupBurst throttle the store reads one character's lookups may cause.
+	lookupWindow = 10 * time.Second
+	lookupBurst  = 5
+)
+
+// errLookupThrottled refuses a lookup that would read the store more often than lookupBurst per lookupWindow for one requester.
+var errLookupThrottled = errors.New("查询过于频繁，请稍后再试")
+
+// characterExists reports whether name is a real character (online, seen this session, or saved) and returns its display name. Lookups run on World goroutines, so store reads are bounded: a name the store did not know is remembered for missingNameTTL, and requester (a canonical or display character name) may cause at most lookupBurst store reads per lookupWindow (errLookupThrottled beyond that). It returns errNoSuchCharacter for unknown names.
+func (s *SocialHub) characterExists(requester, name string) (string, error) {
 	key := progression.CanonicalName(name)
 	if key == "" {
-		return "", false
+		return "", errNoSuchCharacter
 	}
+	now := s.clock()
+	rk := progression.CanonicalName(requester)
 	s.mu.Lock()
 	if e, ok := s.online[key]; ok {
 		s.mu.Unlock()
-		return e.Name, true
+		return e.Name, nil
 	}
 	if k, ok := s.known[key]; ok {
 		s.mu.Unlock()
-		return k.Name, true
+		return k.Name, nil
+	}
+	if until, ok := s.missing[key]; ok {
+		if now.Before(until) {
+			s.mu.Unlock()
+			return "", errNoSuchCharacter
+		}
+		delete(s.missing, key)
 	}
 	store := s.profiles
-	s.mu.Unlock()
 	if store == nil {
-		return "", false
+		s.mu.Unlock()
+		return "", errNoSuchCharacter
 	}
-	snap, ok, err := store.Load(strings.TrimSpace(name))
-	if err != nil || !ok {
-		return "", false
+	recent := slices.DeleteFunc(s.lookups[rk], func(t time.Time) bool { return now.Sub(t) >= lookupWindow })
+	if len(recent) >= lookupBurst {
+		s.lookups[rk] = recent
+		s.mu.Unlock()
+		return "", errLookupThrottled
 	}
-	scores := progression.ScoresFromSnapshot(snap)
-	s.mu.Lock()
-	s.known[key] = knownCharacter{Name: snap.Name, Class: snap.Class, Level: uint16(max(1, snap.Level)), Scores: scores}
+	s.lookups[rk] = append(recent, now)
 	s.mu.Unlock()
-	return snap.Name, true
+	snap, ok, err := store.Load(strings.TrimSpace(name))
+	if err != nil {
+		return "", errNoSuchCharacter
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !ok {
+		s.pruneMissingLocked(now)
+		s.missing[key] = now.Add(missingNameTTL)
+		return "", errNoSuchCharacter
+	}
+	s.known[key] = knownCharacter{Name: snap.Name, Class: snap.Class, Level: uint16(max(1, snap.Level)), Scores: progression.ScoresFromSnapshot(snap)}
+	return snap.Name, nil
+}
+
+// pruneMissingLocked drops expired negative-cache entries once the cache grows, so probing many names cannot grow it without bound.
+func (s *SocialHub) pruneMissingLocked(now time.Time) {
+	if len(s.missing) < 1024 {
+		return
+	}
+	for k, until := range s.missing {
+		if !now.Before(until) {
+			delete(s.missing, k)
+		}
+	}
 }
 
 // ---- direct chat ----
@@ -523,6 +938,10 @@ func (s *SocialHub) TakeChats(name string) []protocol.ChatMessage {
 	defer s.mu.Unlock()
 	out := s.inbox[key]
 	delete(s.inbox, key)
+	if s.inboxStored[key] {
+		delete(s.inboxStored, key)
+		s.savePendingLocked(progression.SocialPendingInbox, key, nil, 0)
+	}
 	return out
 }
 
@@ -579,7 +998,7 @@ func (s *SocialHub) GuildOf(name string) (progression.GuildRecord, uint8, bool) 
 
 func (s *SocialHub) saveGuildLocked(g *progression.GuildRecord) {
 	c := g.Clone()
-	s.persist(func(st progression.SocialStore) { _ = st.SaveGuild(c) })
+	s.persist("save guild "+c.Name, func(st progression.SocialStore) error { return st.SaveGuild(c) })
 	for _, m := range g.Members {
 		s.versions[progression.CanonicalName(m.Name)]++
 	}
@@ -613,7 +1032,7 @@ func (s *SocialHub) RegisterGuild(founder, name, tag string, charge func() error
 	}
 	s.guilds[gk] = g
 	s.memberOf[fk] = gk
-	delete(s.invites, fk)
+	s.clearGuildInvitesLocked(fk)
 	s.saveGuildLocked(g)
 	return g.Clone(), nil
 }
@@ -646,7 +1065,7 @@ func (s *SocialHub) joinGuildLocked(key, display string, g *progression.GuildRec
 	}
 	g.Members = append(g.Members, progression.GuildMember{Name: display, Rank: progression.GuildRankInitiate, JoinedAt: s.clock().Unix()})
 	s.memberOf[key] = g.Key()
-	delete(s.invites, key)
+	s.clearGuildInvitesLocked(key)
 	s.saveGuildLocked(g)
 	return nil
 }
@@ -702,9 +1121,9 @@ func (s *SocialHub) JoinGuildByName(name, guildName string) (progression.GuildRe
 
 // InviteToGuild invites target to inviter's guild (Officer or Leader only).
 func (s *SocialHub) InviteToGuild(inviter, target string) (string, error) {
-	display, ok := s.characterExists(target)
-	if !ok {
-		return "", errNoSuchCharacter
+	display, err := s.characterExists(inviter, target)
+	if err != nil {
+		return "", err
 	}
 	ik, tk := progression.CanonicalName(inviter), progression.CanonicalName(display)
 	s.mu.Lock()
@@ -725,6 +1144,7 @@ func (s *SocialHub) InviteToGuild(inviter, target string) (string, error) {
 		inv = inv[len(inv)-maxGuildInvites:]
 	}
 	s.invites[tk] = inv
+	s.saveGuildInvitesLocked(tk)
 	s.bumpLocked(tk)
 	if _, online := s.online[tk]; online {
 		s.pushChatLocked(tk, protocol.ChatMessage{Sender: "公会", Text: fmt.Sprintf("%s 邀请你加入公会「%s」，打开公会面板接受邀请", inviter, g.Name), System: true})
@@ -757,6 +1177,7 @@ func (s *SocialHub) RespondGuildInvite(name string, idx int, accept bool) (progr
 	}
 	gk := inv[idx]
 	s.invites[key] = slices.Delete(slices.Clone(inv), idx, idx+1)
+	s.saveGuildInvitesLocked(key)
 	s.bumpLocked(key)
 	g := s.guilds[gk]
 	if g == nil {
@@ -784,6 +1205,74 @@ func (s *SocialHub) LeaveGuild(name string) (string, error) {
 	return g.Name, nil
 }
 
+// ForgetCharacter removes every trace of the deleted character name from the shared registries and persists the result: it leaves its guild (a leader hands the guild to the highest-ranked longest-serving member, the last member disbands it), its friendships, friend requests and gifts in both directions are deleted, its pending guild and party invites (received and sent), undelivered chat lines and queued party joins are dropped, it leaves the PvP and LFG queues, and it disappears from the presence cache and the leaderboards. Undelivered Auction House letters to it are left to the letter pump, which reports and drops letters for characters that no longer exist.
+func (s *SocialHub) ForgetCharacter(name string) {
+	key := progression.CanonicalName(name)
+	if key == "" {
+		return
+	}
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if g := s.guilds[s.memberOf[key]]; g != nil {
+		s.removeMemberLocked(g, key)
+	}
+	delete(s.memberOf, key)
+	s.clearGuildInvitesLocked(key)
+	var peers []string
+	for _, k := range slices.SortedFunc(maps.Keys(s.links), compareLinkKeys) {
+		switch key {
+		case k[0]:
+			peers = append(peers, k[1])
+		case k[1]:
+			peers = append(peers, k[0])
+		}
+	}
+	for _, other := range peers {
+		s.dropLinksLocked(key, other)
+		s.bumpLocked(other)
+	}
+	for k := range s.gifts {
+		if k[0] == key || k[1] == key {
+			delete(s.gifts, k)
+		}
+	}
+	s.dropPartyInviteLocked(key)
+	for _, target := range slices.Sorted(maps.Keys(s.partyInvites)) {
+		if s.partyInvites[target] == key {
+			s.dropPartyInviteLocked(target)
+			s.bumpLocked(target)
+		}
+	}
+	delete(s.partyJoins, key)
+	for inviter, joins := range s.partyJoins {
+		s.partyJoins[inviter] = slices.DeleteFunc(joins, func(j partyJoin) bool { return progression.CanonicalName(j.name) == key })
+	}
+	delete(s.inbox, key)
+	if s.inboxStored[key] {
+		delete(s.inboxStored, key)
+		s.savePendingLocked(progression.SocialPendingInbox, key, nil, 0)
+	}
+	s.removeFromQueuesLocked(key)
+	delete(s.transfers, key)
+	delete(s.known, key)
+	delete(s.ranks, key)
+	for b := range s.boards {
+		s.boards[b] = slices.DeleteFunc(slices.Clone(s.boards[b]), func(r LeaderRow) bool { return progression.CanonicalName(r.Name) == key })
+	}
+	s.forgotten[key] = now
+	s.missing[key] = now.Add(missingNameTTL)
+	s.refreshSerial++
+	s.bumpLocked(key)
+}
+
+func compareLinkKeys(a, b [2]string) int {
+	if c := strings.Compare(a[0], b[0]); c != 0 {
+		return c
+	}
+	return strings.Compare(a[1], b[1])
+}
+
 func (s *SocialHub) removeMemberLocked(g *progression.GuildRecord, key string) {
 	idx := g.Member(key)
 	if idx < 0 {
@@ -796,9 +1285,14 @@ func (s *SocialHub) removeMemberLocked(g *progression.GuildRecord, key string) {
 	if len(g.Members) == 0 {
 		delete(s.guilds, g.Key())
 		name := g.Name
-		s.persist(func(st progression.SocialStore) { _ = st.DeleteGuild(name) })
-		for k, inv := range s.invites {
+		s.persist("delete guild "+name, func(st progression.SocialStore) error { return st.DeleteGuild(name) })
+		for _, k := range slices.Sorted(maps.Keys(s.invites)) {
+			inv := s.invites[k]
+			if !slices.Contains(inv, g.Key()) {
+				continue
+			}
 			s.invites[k] = slices.DeleteFunc(inv, func(gk string) bool { return gk == g.Key() })
+			s.saveGuildInvitesLocked(k)
 		}
 		return
 	}
@@ -965,9 +1459,9 @@ func (s *SocialHub) friendCountLocked(key string) int {
 
 // RequestFriend sends a friend request from one real character to another. A request to someone who already asked you accepts theirs.
 func (s *SocialHub) RequestFriend(from, to, message string) (string, bool, error) {
-	display, ok := s.characterExists(to)
-	if !ok {
-		return "", false, errNoSuchCharacter
+	display, err := s.characterExists(from, to)
+	if err != nil {
+		return "", false, err
 	}
 	fk, tk := progression.CanonicalName(from), progression.CanonicalName(display)
 	if fk == tk {
@@ -1004,7 +1498,7 @@ func (s *SocialHub) RequestFriend(from, to, message string) (string, bool, error
 	}
 	l := progression.FriendLink{From: from, To: display, Message: strings.TrimSpace(message), CreatedAt: s.clock().Unix()}
 	s.links[linkKey(fk, tk)] = l
-	s.persist(func(st progression.SocialStore) { _ = st.SaveFriendLink(l) })
+	s.saveLinkLocked(linkKey(fk, tk))
 	s.bumpLocked(fk, tk)
 	if _, online := s.online[tk]; online {
 		s.pushChatLocked(tk, protocol.ChatMessage{Sender: "好友", Text: fmt.Sprintf("%s 向你发送了好友申请，打开好友面板处理", from), System: true})
@@ -1022,7 +1516,7 @@ func (s *SocialHub) acceptLocked(fromKey, toKey string) error {
 	}
 	l.Accepted = true
 	s.links[linkKey(fromKey, toKey)] = l
-	s.persist(func(st progression.SocialStore) { _ = st.SaveFriendLink(l) })
+	s.saveLinkLocked(linkKey(fromKey, toKey))
 	s.bumpLocked(fromKey, toKey)
 	return nil
 }
@@ -1041,7 +1535,7 @@ func (s *SocialHub) RespondFriendRequest(name, fromName string, accept bool) err
 	}
 	delete(s.links, linkKey(fk, tk))
 	from, to := l.From, l.To
-	s.persist(func(st progression.SocialStore) { _ = st.DeleteFriendLink(from, to) })
+	s.persist("delete friend link", func(st progression.SocialStore) error { return st.DeleteFriendLink(from, to) })
 	s.bumpLocked(fk, tk)
 	return nil
 }
@@ -1051,21 +1545,37 @@ func (s *SocialHub) RemoveFriend(a, b string) error {
 	ak, bk := progression.CanonicalName(a), progression.CanonicalName(b)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	found := false
-	for _, k := range [][2]string{linkKey(ak, bk), linkKey(bk, ak)} {
-		if l, ok := s.links[k]; ok {
-			delete(s.links, k)
-			delete(s.gifts, k)
-			from, to := l.From, l.To
-			s.persist(func(st progression.SocialStore) { _ = st.DeleteFriendLink(from, to) })
-			found = true
-		}
-	}
-	if !found {
+	if !s.dropLinksLocked(ak, bk) {
 		return fmt.Errorf("%s 不是你的好友", b)
 	}
 	s.bumpLocked(ak, bk)
 	return nil
+}
+
+// dropLinksLocked deletes the friend links (and gifts) between canonical names a and b in both directions and reports whether any existed.
+func (s *SocialHub) dropLinksLocked(a, b string) bool {
+	found := false
+	for _, k := range [][2]string{linkKey(a, b), linkKey(b, a)} {
+		delete(s.gifts, k)
+		if l, ok := s.links[k]; ok {
+			delete(s.links, k)
+			from, to := l.From, l.To
+			s.persist("delete friend link", func(st progression.SocialStore) error { return st.DeleteFriendLink(from, to) })
+			found = true
+		}
+	}
+	return found
+}
+
+// giftLinkLocked returns the key of the friend link between canonical names a and b (either direction).
+func (s *SocialHub) giftLinkLocked(a, b string) ([2]string, bool) {
+	if _, ok := s.links[linkKey(a, b)]; ok {
+		return linkKey(a, b), true
+	}
+	if _, ok := s.links[linkKey(b, a)]; ok {
+		return linkKey(b, a), true
+	}
+	return [2]string{}, false
 }
 
 // FriendState returns character name's accepted friends (display names, oldest first), today's unclaimed gifts sent to it (by canonical sender), and its incoming requests.
@@ -1136,6 +1646,9 @@ func (s *SocialHub) SendGift(from, to string) error {
 		return fmt.Errorf("今天已向 %s 赠礼", to)
 	}
 	s.gifts[linkKey(fk, tk)] = today
+	if k, ok := s.giftLinkLocked(fk, tk); ok {
+		s.saveLinkLocked(k)
+	}
 	s.bumpLocked(tk)
 	return nil
 }
@@ -1150,6 +1663,9 @@ func (s *SocialHub) ClaimGift(name, from string) error {
 		return fmt.Errorf("没有来自 %s 的待领礼物", from)
 	}
 	s.gifts[linkKey(fk, tk)] = "claimed:" + today
+	if k, ok := s.giftLinkLocked(fk, tk); ok {
+		s.saveLinkLocked(k)
+	}
 	s.bumpLocked(tk)
 	return nil
 }
@@ -1211,10 +1727,11 @@ func (s *SocialHub) queueLetterLocked(recipient string, m progression.MailRecord
 		m.Date = s.clock().Format("01/02")
 	}
 	s.nextLetterID++
+	m.Ref = auctionLetterRef(s.nextLetterID, s.clock())
 	l := auctionLetter{id: s.nextLetterID, recipient: recipient, mail: m}
 	s.letters = append(s.letters, l)
 	rec := progression.AuctionLetter{ID: l.id, Recipient: recipient, Mail: m}
-	s.persist(func(st progression.SocialStore) { _ = st.SaveAuctionLetter(rec) })
+	s.persist(fmt.Sprintf("save auction letter %d", rec.ID), func(st progression.SocialStore) error { return st.SaveAuctionLetter(rec) })
 }
 
 // QueueLetter queues (and persists) an Auction House letter for recipient, delivered by the next letter pump.
@@ -1243,11 +1760,19 @@ func (s *SocialHub) TakeLetters(n int) []auctionLetter {
 	return out
 }
 
-// letterDelivered removes a delivered letter from the persisted queue.
-func (s *SocialHub) letterDelivered(l auctionLetter) {
+// letterDelivered removes a delivered letter from the persisted queue. flush (when set) writes the recipient's profile, which now holds the letter, and runs on the registry writer before the row is deleted: if the server stops before the profile is durable the row survives and the letter is redelivered, and the letter's Ref makes that redelivery a no-op once the profile did reach the store.
+func (s *SocialHub) letterDelivered(l auctionLetter, flush func() error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.persist(func(st progression.SocialStore) { _ = st.DeleteAuctionLetter(l.id) })
+	id := l.id
+	s.persist(fmt.Sprintf("delete delivered auction letter %d", id), func(st progression.SocialStore) error {
+		if flush != nil {
+			if err := flush(); err != nil {
+				return fmt.Errorf("write recipient profile: %w", err)
+			}
+		}
+		return st.DeleteAuctionLetter(id)
+	})
 }
 
 // requeueLetter puts back a letter whose recipient's mailbox was full, retrying after a growing backoff. It never drops the letter; it reports true once, when the letter reaches settlementAlertAfter failed attempts, so the caller can alert the operators.
@@ -1283,7 +1808,7 @@ func (s *SocialHub) PostAuction(seller, itemID string, count uint16, buyout, dep
 	s.nextAuctionID++
 	s.auctions[a.ID] = a
 	c := *a
-	s.persist(func(st progression.SocialStore) { _ = st.SaveAuction(c) })
+	s.persist(fmt.Sprintf("save auction %d", c.ID), func(st progression.SocialStore) error { return st.SaveAuction(c) })
 	return a.ID, nil
 }
 
@@ -1303,7 +1828,7 @@ func (s *SocialHub) goldLetter(subject, body string, gold uint32) progression.Ma
 
 func (s *SocialHub) dropAuctionLocked(id uint32) {
 	delete(s.auctions, id)
-	s.persist(func(st progression.SocialStore) { _ = st.DeleteAuction(id) })
+	s.persist(fmt.Sprintf("delete auction %d", id), func(st progression.SocialStore) error { return st.DeleteAuction(id) })
 }
 
 // settleSaleLocked completes a sale of a to buyer at price: the item goes to the buyer and the price minus the auction cut to the seller, both by mail.
@@ -1340,6 +1865,7 @@ func (s *SocialHub) BuyoutAuction(buyer string, id uint32, itemName func(string)
 			return 0, err
 		}
 		s.vendorSold[idx]++
+		s.saveVendorLocked()
 		s.queueLetterLocked(buyer, s.itemLetter(fmt.Sprintf("NPC 补给成交：%s ×%d", itemName(v.ItemID), v.Count), fmt.Sprintf("你以 %d 金购买了拍卖行商会的补给【%s】×%d，请领取附件。", v.Buyout, itemName(v.ItemID), v.Count), v.ItemID, v.Count))
 		return v.Buyout, nil
 	}
@@ -1412,7 +1938,7 @@ func (s *SocialHub) BidAuction(bidder string, id uint32, itemName func(string) s
 	a.Bid = newBid
 	a.HighBidder = bidder
 	c := *a
-	s.persist(func(st progression.SocialStore) { _ = st.SaveAuction(c) })
+	s.persist(fmt.Sprintf("save auction %d", c.ID), func(st progression.SocialStore) error { return st.SaveAuction(c) })
 	return newBid, false, nil
 }
 
@@ -1483,6 +2009,7 @@ func (s *SocialHub) RefreshLeaderboardsNow() {
 }
 
 func (s *SocialHub) refreshLeaderboards(store progression.Store) {
+	started := s.clock()
 	var snaps []progression.ProfileSnapshot
 	if store != nil {
 		snaps, _ = store.List()
@@ -1490,6 +2017,11 @@ func (s *SocialHub) refreshLeaderboards(store progression.Store) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.refreshing = false
+	for k, at := range s.forgotten {
+		if at.Before(started) {
+			delete(s.forgotten, k)
+		}
+	}
 	for _, snap := range snaps {
 		key := progression.CanonicalName(snap.Name)
 		if key == "" {
@@ -1498,6 +2030,11 @@ func (s *SocialHub) refreshLeaderboards(store progression.Store) {
 		if _, online := s.online[key]; online {
 			continue
 		}
+		if at, ok := s.forgotten[key]; ok && !at.Before(started) {
+			// Deleted while this refresh was reading the store.
+			continue
+		}
+		delete(s.missing, key)
 		s.known[key] = knownCharacter{Name: snap.Name, Class: snap.Class, Level: uint16(max(1, snap.Level)), Scores: progression.ScoresFromSnapshot(snap)}
 	}
 	for key, e := range s.online {
@@ -1946,6 +2483,9 @@ func (s *SocialHub) InviteToParty(from, to string) (string, error) {
 		return "", fmt.Errorf("「%s」不在线或不存在，只能邀请在线的真实玩家", to)
 	}
 	s.partyInvites[tk] = fk
+	now := s.clock().Unix()
+	s.partyInviteAt[tk] = now
+	s.savePendingLocked(progression.SocialPendingPartyInvite, tk, fk, now)
 	s.pushChatLocked(tk, protocol.ChatMessage{Sender: "组队", Text: fmt.Sprintf("%s 邀请你加入队伍，输入 /accept 接受或 /decline 拒绝", from), System: true})
 	return e.Name, nil
 }
@@ -1959,7 +2499,11 @@ func (s *SocialHub) RespondPartyInvite(name string, class uint8, level uint16, a
 	if !ok {
 		return "", fmt.Errorf("没有待处理的组队邀请")
 	}
-	delete(s.partyInvites, key)
+	at := s.partyInviteAt[key]
+	s.dropPartyInviteLocked(key)
+	if ttl := socialPendingTTL[progression.SocialPendingPartyInvite]; at > 0 && s.clock().Sub(time.Unix(at, 0)) > ttl {
+		return "", fmt.Errorf("组队邀请已过期")
+	}
 	inviter, online := s.online[ik]
 	if !online {
 		return "", fmt.Errorf("邀请者已离线")
@@ -1974,6 +2518,16 @@ func (s *SocialHub) RespondPartyInvite(name string, class uint8, level uint16, a
 		s.setTransferLocked(key, inviter.RoomTag, fmt.Sprintf("已加入 %s 的队伍，正在前往队长所在房间", inviter.Name))
 	}
 	return inviter.Name, nil
+}
+
+// dropPartyInviteLocked clears target's pending party invite and its persisted row.
+func (s *SocialHub) dropPartyInviteLocked(target string) {
+	if _, ok := s.partyInvites[target]; !ok {
+		return
+	}
+	delete(s.partyInvites, target)
+	delete(s.partyInviteAt, target)
+	s.savePendingLocked(progression.SocialPendingPartyInvite, target, nil, 0)
 }
 
 // TakePartyJoins returns and clears the accepted invites waiting for inviter name.

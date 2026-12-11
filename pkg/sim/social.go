@@ -232,10 +232,19 @@ func (w *World) pumpAuctionLetters() {
 		err := w.deliverMail(l.recipient, l.mail, false)
 		switch {
 		case err == nil:
-			hub.letterDelivered(l)
+			var flush func() error
+			if w.saves != nil {
+				// A recipient live in this room got the letter in memory only: queue its snapshot now, so the writer's flush below (run before the letter row is deleted) makes the delivery durable. Offline deliveries were already written synchronously by deliverMail.
+				if p := w.humanByName(progression.StripLocalRealm(l.recipient)); p != nil {
+					w.persistProfileNow(p)
+				}
+				saves, recipient := w.saves, progression.StripLocalRealm(l.recipient)
+				flush = func() error { return saves.FlushNames(recipient) }
+			}
+			hub.letterDelivered(l, flush)
 		case errors.Is(err, errMailRecipientNotFound):
 			// The recipient no longer exists (for example a deleted character): nobody can ever receive the letter.
-			hub.letterDelivered(l)
+			hub.letterDelivered(l, nil)
 			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[拍卖行] 无法投递给 %s 的邮件（%s）：%v", l.recipient, l.mail.Subject, err))
 		default:
 			// A full mailbox or a store error: keep the letter queued and retry, because its value already left the buyer or the listing.

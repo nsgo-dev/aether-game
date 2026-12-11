@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -73,5 +74,112 @@ func TestAuctionLettersSurviveFullMailboxAndRestart(t *testing.T) {
 	}
 	if !found {
 		t.Fatal("the buyer never received the letter")
+	}
+}
+
+func lettersWithRef(snap progression.ProfileSnapshot, ref string) int {
+	n := 0
+	for _, m := range append(slices.Clone(snap.Economy.Mails), snap.Economy.MailOverflow...) {
+		if m.Ref == ref {
+			n++
+		}
+	}
+	return n
+}
+
+// TestAuctionLetterDeliveryIsIdempotent credits a letter delivered twice only once, makes the live recipient's profile durable before the letter row is deleted, and gives every letter a distinct ref.
+func TestAuctionLetterDeliveryIsIdempotent(t *testing.T) {
+	store := progression.NewMemoryStore()
+	hub := NewLiveOpsHub()
+	w := newSharedWorld(t, 861, store, hub)
+	if err := w.AddPlayer(1, "Buyer", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	social := w.social()
+	social.QueueLetter("Buyer", progression.MailRecord{Sender: "拍卖行", Subject: "寄售成交", Gold: 300})
+	social.QueueLetter("Buyer", progression.MailRecord{Sender: "拍卖行", Subject: "寄售成交", Gold: 300})
+	letters := social.TakeLetters(2)
+	if len(letters) != 2 || letters[0].mail.Ref == "" || letters[0].mail.Ref == letters[1].mail.Ref {
+		t.Fatalf("each letter needs its own ref: %+v", letters)
+	}
+	l := letters[0]
+	for range 2 {
+		if err := w.deliverMail(l.recipient, l.mail, false); err != nil {
+			t.Fatalf("deliverMail: %v", err)
+		}
+	}
+	if n := lettersWithRef(w.players[1].profile.Snapshot(), l.mail.Ref); n != 1 {
+		t.Fatalf("a letter delivered twice must arrive once, got %d copies", n)
+	}
+
+	// Through the pump (the first letter a second time): once the rows are gone the recipient's stored profile already holds the letters, each once.
+	social.requeueLetter(letters[0])
+	social.requeueLetter(letters[1])
+	social.mu.Lock()
+	for i := range social.letters {
+		social.letters[i].retryAt = time.Time{}
+	}
+	social.mu.Unlock()
+	w.pumpAuctionLetters()
+	if err := social.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if rows, _ := store.ListAuctionLetters(); len(rows) != 0 {
+		t.Fatalf("delivered letter rows must be deleted, got %+v", rows)
+	}
+	snap, ok, err := store.Load("Buyer")
+	if err != nil || !ok || lettersWithRef(snap, letters[0].mail.Ref) != 1 || lettersWithRef(snap, letters[1].mail.Ref) != 1 {
+		t.Fatalf("the stored profile must hold the letter before its row is deleted: ok=%v err=%v", ok, err)
+	}
+}
+
+// TestAuctionLetterRedeliveryAfterRestartIsNoOp simulates a crash between delivering a letter to an offline character and deleting its row: the restarted server redelivers it, and the recipient still ends up with one copy.
+func TestAuctionLetterRedeliveryAfterRestartIsNoOp(t *testing.T) {
+	store := progression.NewMemoryStore()
+	hub := NewLiveOpsHub()
+	w := newSharedWorld(t, 862, store, hub)
+	if err := w.AddPlayer(1, "Seller", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.RemovePlayer(1)
+	if err := w.saves.Flush(); err != nil {
+		t.Fatalf("flush saves: %v", err)
+	}
+	social := w.social()
+	social.QueueLetter("Seller", progression.MailRecord{Sender: "拍卖行", Subject: "寄售成交", Gold: 500})
+	if err := social.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	rows, _ := store.ListAuctionLetters()
+	if len(rows) != 1 {
+		t.Fatalf("letter must be persisted, rows = %+v", rows)
+	}
+	pending := rows[0]
+	w.pumpAuctionLetters()
+	if err := social.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	// The crash: the delete never happened.
+	if err := store.SaveAuctionLetter(pending); err != nil {
+		t.Fatal(err)
+	}
+	before, _, _ := store.Load("Seller")
+	goldBefore := before.Gold
+
+	restarted := NewLiveOpsHub()
+	w2 := newSharedWorld(t, 863, store, restarted)
+	w2.pumpAuctionLetters()
+	if err := w2.social().Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	snap, _, _ := store.Load("Seller")
+	if n := lettersWithRef(snap, pending.Mail.Ref); n != 1 {
+		t.Fatalf("redelivery after a restart duplicated the letter: %d copies", n)
+	}
+	if snap.Gold != goldBefore {
+		t.Fatalf("redelivery changed gold: %d -> %d", goldBefore, snap.Gold)
+	}
+	if rows, _ := store.ListAuctionLetters(); len(rows) != 0 {
+		t.Fatalf("the redelivered row must be deleted, rows = %+v", rows)
 	}
 }
