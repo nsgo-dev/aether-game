@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
@@ -16,6 +17,8 @@ const (
 type lfgQueueState struct {
 	state        uint8
 	random       bool
+	isRaid       bool
+	crossRealm   bool
 	wing         uint8
 	diff         uint8
 	roleMask     uint8
@@ -44,8 +47,13 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 		if p.queue.state == protocol.QueueStateIdle {
 			return
 		}
+		wasRaid := p.queue.isRaid
 		p.queue = lfgQueueState{}
-		w.markProfileDirty(p.peerID, "Left dungeon matchmaking queue")
+		if wasRaid {
+			w.markProfileDirty(p.peerID, "已取消 10 人团队查找器匹配")
+		} else {
+			w.markProfileDirty(p.peerID, "Left dungeon matchmaking queue")
+		}
 		return
 
 	case protocol.QueueActDecline:
@@ -61,26 +69,53 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 			return
 		}
 		q := p.queue
-		p.profile.ApplyMatchedSquad(q.wing, q.diff, q.random, q.matched)
+		diff := q.diff % data.DifficultyCount
 		p.queue = lfgQueueState{}
-		w.difficulty = q.diff % 3
-		w.persistProfile(p)
-		w.enterDungeonWithMatch(q.wing, q.random, q.ctaEligible)
+		w.difficulty = diff
+		w.keystoneLevel = 0
+		if diff == data.DiffMythicPlus {
+			w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+		}
+		w.affixMask = data.ActiveAffixesForRun(diff, w.keystoneLevel)
+		if q.isRaid {
+			p.profile.ApplyMatchedRaidSquad(q.wing, diff, q.random, q.matched)
+			w.forceFiveMan = false
+			w.persistProfile(p)
+			w.enterDungeonWithMatch(data.RaidWingStart+(q.wing%data.RaidBossCount), q.random, q.ctaEligible)
+		} else {
+			p.profile.ApplyMatchedSquad(q.wing, diff, q.random, q.matched)
+			w.forceFiveMan = true
+			w.persistProfile(p)
+			w.enterDungeonWithMatch(q.wing%data.FivePlayerWingCount, q.random, q.ctaEligible)
+		}
 		return
 	}
 
-	wing, diff, roleMask, ok := protocol.UnpackQueueJoin(arg)
-	if !ok {
+	var isRaid bool
+	var target, diff, roleMask uint8
+	if wIdx, d, rm, ok := protocol.UnpackQueueJoin(arg); ok {
+		isRaid = false
+		target, diff, roleMask = wIdx, d, rm
+	} else if bIdx, d, rm, ok := protocol.UnpackRaidQueueJoin(arg); ok {
+		isRaid = true
+		target, diff, roleMask = bIdx, d, rm
+	} else {
 		return
 	}
-	isRandom := wing == protocol.QueueWingRandom
+
+	diff = diff % data.DifficultyCount
+	isRandom := (!isRaid && target == protocol.QueueWingRandom) || (isRaid && target == protocol.QueueRaidRandom)
 	ctaMask := progression.CallToArmsMask()
 	assigned := progression.AssignQueueRole(p.classIdx, roleMask, ctaMask)
 	ctaEligible := isRandom && (ctaMask&(1<<assigned) != 0)
 
 	var bonusGold, bonusXP, bonusShards int
 	if isRandom {
-		bonusGold, bonusXP, bonusShards = progression.RandomDungeonBonus(diff, !p.profile.DailyRandomClaimed, ctaEligible)
+		if isRaid {
+			bonusGold, bonusXP, bonusShards = progression.RaidFinderBonus(diff, !p.profile.DailyRandomClaimed, ctaEligible)
+		} else {
+			bonusGold, bonusXP, bonusShards = progression.RandomDungeonBonus(diff, !p.profile.DailyRandomClaimed, ctaEligible)
+		}
 	}
 
 	// Include any other human peers currently queued in this room for the same mode & difficulty.
@@ -90,9 +125,13 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 		if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
 			continue
 		}
-		if other.queue.state == protocol.QueueStateSearching && other.queue.random == isRandom && other.queue.diff == diff {
+		if other.queue.state == protocol.QueueStateSearching &&
+			other.queue.isRaid == isRaid &&
+			other.queue.random == isRandom &&
+			other.queue.diff == diff {
 			coHumans = append(coHumans, progression.PartyMemberRecord{
 				Name:  other.name,
+				Realm: progression.LocalRealmName,
 				Class: other.queue.assignedRole,
 				Level: uint16(max(1, other.profile.Level)),
 				Ready: true,
@@ -101,7 +140,12 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	}
 
 	entropy := w.tick ^ (uint64(p.peerID) * 0x9e3779b97f4a7c15) ^ uint64(p.profile.RandomDungeonClears)*31
-	matched := p.profile.BuildMatchedSquad(assigned, entropy, coHumans)
+	var matched []progression.PartyMemberRecord
+	if isRaid {
+		matched = p.profile.BuildMatchedRaidSquad(assigned, entropy, coHumans)
+	} else {
+		matched = p.profile.BuildMatchedSquad(assigned, entropy, coHumans)
+	}
 
 	baseMembers := len(coHumans)
 	if p.profile.Party.Active {
@@ -117,15 +161,25 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 	}
 	targetTicks := max(1, searchSec*max(1, w.tickRate))
 
-	selectedWing := wing
+	selectedWing := target
 	if isRandom {
 		selectedWing = 0
 	}
+	hasCrossRealm := false
+	for _, m := range matched {
+		if m.Realm != "" && m.Realm != progression.LocalRealmName {
+			hasCrossRealm = true
+			break
+		}
+	}
+
 	q := lfgQueueState{
 		state:        protocol.QueueStateSearching,
 		random:       isRandom,
+		isRaid:       isRaid,
+		crossRealm:   hasCrossRealm,
 		wing:         selectedWing,
-		diff:         diff % 3,
+		diff:         diff,
 		roleMask:     roleMask,
 		assignedRole: assigned,
 		callToArms:   ctaMask,
@@ -138,29 +192,39 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 		bonusShards:  uint8(max(0, bonusShards)),
 		matched:      matched,
 	}
-	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(assigned, matched[:baseMembers])
+	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(isRaid, assigned, matched[:baseMembers])
 	p.queue = q
 
 	modeLabel := "Dungeon"
-	if isRandom {
+	if isRaid {
+		if isRandom {
+			modeLabel = "Random 10-Player Raid (Cross-Realm)"
+		} else {
+			modeLabel = "10-Player Raid Finder (Cross-Realm)"
+		}
+	} else if isRandom {
 		modeLabel = "Random Dungeon"
 	}
 	w.markProfileDirty(p.peerID, fmt.Sprintf("Queued for %s (%s)", modeLabel, difficultyName(diff)))
 }
 
-func countQueueRoles(playerRole uint8, members []progression.PartyMemberRecord) (tanks, healers, dps uint8) {
+func countQueueRoles(isRaid bool, playerRole uint8, members []progression.PartyMemberRecord) (tanks, healers, dps uint8) {
+	maxT, maxH, maxD := uint8(1), uint8(1), uint8(3)
+	if isRaid {
+		maxT, maxH, maxD = 2, 2, 6
+	}
 	inc := func(role uint8) {
 		switch role % 3 {
 		case 0:
-			if tanks < 1 {
+			if tanks < maxT {
 				tanks++
 			}
 		case 1:
-			if healers < 1 {
+			if healers < maxH {
 				healers++
 			}
 		default:
-			if dps < 3 {
+			if dps < maxD {
 				dps++
 			}
 		}
@@ -173,11 +237,13 @@ func countQueueRoles(playerRole uint8, members []progression.PartyMemberRecord) 
 }
 
 func difficultyName(diff uint8) string {
-	switch diff % 3 {
-	case 1:
+	switch diff % data.DifficultyCount {
+	case data.DiffHeroic:
 		return "Heroic"
-	case 2:
+	case data.DiffMythic:
 		return "Mythic"
+	case data.DiffMythicPlus:
+		return "Mythic+"
 	default:
 		return "Normal"
 	}
@@ -212,7 +278,7 @@ func (w *World) stepDungeonQueue() {
 			if visible > total {
 				visible = total
 			}
-			p.queue.tanksFound, p.queue.healersFound, p.queue.dpsFound = countQueueRoles(p.queue.assignedRole, p.queue.matched[:visible])
+			p.queue.tanksFound, p.queue.healersFound, p.queue.dpsFound = countQueueRoles(p.queue.isRaid, p.queue.assignedRole, p.queue.matched[:visible])
 
 			if p.queue.searchTicks >= p.queue.targetTicks {
 				w.promoteQueueToReady(p)
@@ -240,13 +306,22 @@ func (w *World) stepDungeonQueue() {
 
 func (w *World) promoteQueueToReady(p *playerState) {
 	q := &p.queue
+	entropy := w.tick ^ (uint64(p.peerID) * 1315423911)
 	if q.random {
-		q.wing = p.profile.RollRandomWing(w.tick ^ (uint64(p.peerID) * 1315423911))
+		if q.isRaid {
+			q.wing = p.profile.RollRandomRaidBoss(q.diff, entropy)
+		} else {
+			q.wing = p.profile.RollRandomWing(entropy)
+		}
 	}
-	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(q.assignedRole, q.matched)
+	q.tanksFound, q.healersFound, q.dpsFound = countQueueRoles(q.isRaid, q.assignedRole, q.matched)
 	q.state = protocol.QueueStateReady
 	q.readyTicks = lfgReadyCheckSeconds * max(1, w.tickRate)
-	w.markProfileDirty(p.peerID, "Dungeon match ready!")
+	readyMsg := "Dungeon match ready!"
+	if q.isRaid {
+		readyMsg = "10-Player Raid match ready (Cross-Realm)!"
+	}
+	w.markProfileDirty(p.peerID, readyMsg)
 
 	// Pair any co-queued human in the same room into the same rolled wing & ready check.
 	for _, id := range w.sortedPeerIDs() {
@@ -257,12 +332,15 @@ func (w *World) promoteQueueToReady(p *playerState) {
 		if other == nil || other.isBot || other.profile == nil {
 			continue
 		}
-		if other.queue.state == protocol.QueueStateSearching && other.queue.random == q.random && other.queue.diff == q.diff {
+		if other.queue.state == protocol.QueueStateSearching &&
+			other.queue.isRaid == q.isRaid &&
+			other.queue.random == q.random &&
+			other.queue.diff == q.diff {
 			other.queue.wing = q.wing
-			other.queue.tanksFound, other.queue.healersFound, other.queue.dpsFound = countQueueRoles(other.queue.assignedRole, other.queue.matched)
+			other.queue.tanksFound, other.queue.healersFound, other.queue.dpsFound = countQueueRoles(other.queue.isRaid, other.queue.assignedRole, other.queue.matched)
 			other.queue.state = protocol.QueueStateReady
 			other.queue.readyTicks = lfgReadyCheckSeconds * max(1, w.tickRate)
-			w.markProfileDirty(other.peerID, "Dungeon match ready!")
+			w.markProfileDirty(other.peerID, readyMsg)
 		}
 	}
 }
@@ -293,6 +371,7 @@ func (w *World) buildQueueView(p *playerState) *protocol.DungeonQueueView {
 		for i, m := range q.matched {
 			matched[i] = protocol.PartyMemberView{
 				Name:  m.Name,
+				Realm: m.Realm,
 				Class: m.Class,
 				Level: m.Level,
 				Ready: m.Ready,
@@ -302,6 +381,8 @@ func (w *World) buildQueueView(p *playerState) *protocol.DungeonQueueView {
 	return &protocol.DungeonQueueView{
 		State:        q.state,
 		Random:       q.random,
+		IsRaid:       q.isRaid,
+		CrossRealm:   q.crossRealm,
 		Wing:         q.wing,
 		Difficulty:   q.diff,
 		RoleMask:     q.roleMask,

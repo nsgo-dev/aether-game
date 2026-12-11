@@ -277,6 +277,10 @@ type BuffView struct {
 const (
 	// QueueWingRandom requests a random dungeon across all 3 wings with bonus rewards.
 	QueueWingRandom uint8 = 3
+	// QueueRaidRandom requests a random 10-player Raid boss (0..2) with Raid Finder bonus rewards.
+	QueueRaidRandom uint8 = 3
+	// QueueRaidBase is the starting CmdQueueAction.Arg offset for 10-player Raid Finder queues (120..231).
+	QueueRaidBase uint8 = 120
 
 	QueueRoleTank   uint8 = 1 << 0
 	QueueRoleHealer uint8 = 1 << 1
@@ -319,6 +323,35 @@ func UnpackQueueJoin(arg uint8) (wing, diff, roleMask uint8, ok bool) {
 	return wing, diff, roleMask, true
 }
 
+// PackRaidQueueJoin packs a 10-player Raid Finder queue request
+// (bossOrRandom 0..2 or QueueRaidRandom=3, diff 0..3, roleMask 1..7) into 120..231.
+func PackRaidQueueJoin(bossOrRandom, diff, roleMask uint8) uint8 {
+	if bossOrRandom > QueueRaidRandom {
+		bossOrRandom = QueueRaidRandom
+	}
+	if diff > 3 {
+		diff = 0
+	}
+	mask := roleMask & 0x07
+	if mask == 0 {
+		mask = QueueRoleDPS
+	}
+	return QueueRaidBase + (bossOrRandom*4+diff)*7 + (mask - 1)
+}
+
+// UnpackRaidQueueJoin decodes a packed Raid Finder Arg (120..231) back into bossOrRandom, difficulty, and roleMask.
+func UnpackRaidQueueJoin(arg uint8) (bossOrRandom, diff, roleMask uint8, ok bool) {
+	if arg < QueueRaidBase || arg >= QueueRaidBase+112 {
+		return 0, 0, 0, false
+	}
+	rel := arg - QueueRaidBase
+	roleMask = (rel % 7) + 1
+	rem := rel / 7
+	diff = rem % 4
+	bossOrRandom = rem / 4
+	return bossOrRandom, diff, roleMask, true
+}
+
 // Sub-action arguments for CmdPartyAction.
 const (
 	PartyActCreate       uint8 = 0  // create new party as leader
@@ -331,7 +364,12 @@ const (
 	PartyActRecruitBase  uint8 = 20 // 20..25 -> recruit companion 0..5 from PartyRecruitPool
 	PartyActKickBase     uint8 = 30 // 30..33 -> kick party member index 0..3
 	PartyActSetWingBase  uint8 = 40 // 40..42 -> set target dungeon wing 0..2
-	PartyActSetDiffBase  uint8 = 50 // 50..52 -> set target difficulty 0..2
+	PartyActSetDiffBase  uint8 = 50 // 50..53 -> set target difficulty 0..3
+	PartyActJoinXRealm0  uint8 = 60 // 60..67 -> join Cross-Realm premade listing 0..7
+	PartyActToggleXList  uint8 = 70 // toggle publishing current squad on Cross-Realm Recruitment Board
+	PartyActXRealmFill   uint8 = 71 // auto-fill missing 5-man or 10-man Raid slots with cross-realm adventurers
+	PartyActToggleRaid   uint8 = 72 // convert active party between 5-player Dungeon squad and 10-player Raid group
+	PartyActSetTarget0   uint8 = 80 // 80..85 -> set target wing 0..5 (including Raid bosses 3..5)
 )
 
 // Sub-action arguments for CmdFriendAction.
@@ -886,44 +924,51 @@ type FriendRequestView struct {
 	Message string
 }
 
-// PartyMemberView summarizes one recruited party member alongside the player.
+// PartyMemberView summarizes one recruited or cross-realm matched party/raid member.
 type PartyMemberView struct {
 	Name  string
+	Realm string // Cross-realm server name (empty or local realm for home server)
 	Class uint8
 	Level uint16
 	Ready bool
 }
 
-// PartyView summarizes the player's authoritative party state.
+// PartyView summarizes the player's authoritative party or cross-realm raid state.
 type PartyView struct {
-	Name       string
-	TargetWing uint8
-	TargetDiff uint8
-	LootMode   uint8
-	ReadyCheck bool
-	HasTrinity bool
-	Members    []PartyMemberView
+	Name             string
+	Realm            string // Leader / host server realm name
+	TargetWing       uint8
+	TargetDiff       uint8
+	LootMode         uint8
+	ReadyCheck       bool
+	HasTrinity       bool
+	CrossRealm       bool // true when formed with or hosted across realms
+	IsRaid           bool // true for 10-player Raid group, false for 5-player Dungeon party
+	ListedCrossRealm bool // true when actively listed on Cross-Realm Recruitment Board
+	Members          []PartyMemberView
 }
 
-// DungeonQueueView carries the server-authoritative Random / Specific Dungeon
-// Finder matchmaking state, role slot progress, Call-to-Arms bonus, and ready check.
+// DungeonQueueView carries the server-authoritative Dungeon Finder & 10-Player Raid Finder
+// matchmaking state, role slot progress, Call-to-Arms bonus, cross-realm flag, and ready check.
 type DungeonQueueView struct {
 	State        uint8 // QueueStateIdle, QueueStateSearching, QueueStateReady
-	Random       bool  // true when queued for Random Dungeon
-	Wing         uint8 // rolled or selected wing (0..2)
-	Difficulty   uint8 // 0=Normal, 1=Heroic, 2=Mythic
+	Random       bool  // true when queued for Random Dungeon / Random Raid
+	IsRaid       bool  // true when queued in 10-player Raid Finder (2T/2H/6D)
+	CrossRealm   bool  // true when matchmaking across connected realms
+	Wing         uint8 // rolled or selected dungeon wing (0..2) or raid boss (0..2)
+	Difficulty   uint8 // 0=Normal, 1=Heroic, 2=Mythic, 3=Mythic+
 	RoleMask     uint8 // selected role bitmask (QueueRoleTank|Healer|DPS)
 	AssignedRole uint8 // 0=Tank, 1=Healer, 2=DPS
 	ElapsedSec   uint16
 	ReadyLeftSec uint8
-	TanksFound   uint8 // 0..1
-	HealersFound uint8 // 0..1
-	DPSFound     uint8 // 0..3
+	TanksFound   uint8 // 0..1 (Dungeon) or 0..2 (Raid)
+	HealersFound uint8 // 0..1 (Dungeon) or 0..2 (Raid)
+	DPSFound     uint8 // 0..3 (Dungeon) or 0..6 (Raid)
 	CallToArms   uint8 // bitmask of in-demand roles granting bonus supplies
 	BonusGold    uint16
 	BonusXP      uint16
 	BonusShards  uint8
-	Matched      []PartyMemberView // up to 4 matched teammates
+	Matched      []PartyMemberView // up to 4 (Dungeon) or 9 (Raid) matched teammates
 }
 
 // InstanceProgressView summarizes authoritative 5-player Dungeon M+ records,
@@ -2021,15 +2066,26 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		if pv.HasTrinity {
 			pFlag |= 4
 		}
+		if pv.CrossRealm {
+			pFlag |= 8
+		}
+		if pv.IsRaid {
+			pFlag |= 16
+		}
+		if pv.ListedCrossRealm {
+			pFlag |= 32
+		}
 		members := pv.Members
-		if len(members) > 4 {
-			members = members[:4]
+		if len(members) > 9 {
+			members = members[:9]
 		}
 		buf = append(buf, pFlag)
 		buf = appendString(buf, clampStr(pv.Name, 64))
+		buf = appendString(buf, clampStr(pv.Realm, 32))
 		buf = append(buf, pv.TargetWing, pv.TargetDiff, pv.LootMode, uint8(len(members)))
 		for _, m := range members {
 			buf = appendString(buf, clampStr(m.Name, 48))
+			buf = appendString(buf, clampStr(m.Realm, 32))
 			buf = append(buf, m.Class)
 			buf = binary.LittleEndian.AppendUint16(buf, m.Level)
 			rdy := uint8(0)
@@ -2055,9 +2111,15 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		if qv.Random {
 			qFlag |= 2
 		}
+		if qv.IsRaid {
+			qFlag |= 4
+		}
+		if qv.CrossRealm {
+			qFlag |= 8
+		}
 		matched := qv.Matched
-		if len(matched) > 4 {
-			matched = matched[:4]
+		if len(matched) > 9 {
+			matched = matched[:9]
 		}
 		buf = append(buf, qFlag, qv.State, qv.Wing, qv.Difficulty, qv.RoleMask, qv.AssignedRole)
 		buf = binary.LittleEndian.AppendUint16(buf, qv.ElapsedSec)
@@ -2067,6 +2129,7 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		buf = append(buf, qv.BonusShards, uint8(len(matched)))
 		for _, m := range matched {
 			buf = appendString(buf, clampStr(m.Name, 48))
+			buf = appendString(buf, clampStr(m.Realm, 32))
 			buf = append(buf, m.Class)
 			buf = binary.LittleEndian.AppendUint16(buf, m.Level)
 			rdy := uint8(0)
@@ -2464,10 +2527,16 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	}
 	if pFlag&1 != 0 {
 		pv := &PartyView{
-			ReadyCheck: pFlag&2 != 0,
-			HasTrinity: pFlag&4 != 0,
+			ReadyCheck:       pFlag&2 != 0,
+			HasTrinity:       pFlag&4 != 0,
+			CrossRealm:       pFlag&8 != 0,
+			IsRaid:           pFlag&16 != 0,
+			ListedCrossRealm: pFlag&32 != 0,
 		}
 		if pv.Name, err = r.readString(64); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if pv.Realm, err = r.readString(32); err != nil {
 			return ProfileUpdate{}, err
 		}
 		if pv.TargetWing, err = r.readU8(); err != nil {
@@ -2483,13 +2552,16 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		if err != nil {
 			return ProfileUpdate{}, err
 		}
-		if mc > 4 {
+		if mc > 9 {
 			return ProfileUpdate{}, ErrLimitExceed
 		}
 		if mc > 0 {
 			pv.Members = make([]PartyMemberView, mc)
 			for i := range int(mc) {
 				if pv.Members[i].Name, err = r.readString(48); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if pv.Members[i].Realm, err = r.readString(32); err != nil {
 					return ProfileUpdate{}, err
 				}
 				if pv.Members[i].Class, err = r.readU8(); err != nil {
@@ -2526,7 +2598,11 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		return ProfileUpdate{}, err
 	}
 	if qFlag&1 != 0 {
-		qv := &DungeonQueueView{Random: qFlag&2 != 0}
+		qv := &DungeonQueueView{
+			Random:     qFlag&2 != 0,
+			IsRaid:     qFlag&4 != 0,
+			CrossRealm: qFlag&8 != 0,
+		}
 		if qv.State, err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
 		}
@@ -2573,13 +2649,16 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		if err != nil {
 			return ProfileUpdate{}, err
 		}
-		if mc > 4 {
+		if mc > 9 {
 			return ProfileUpdate{}, ErrLimitExceed
 		}
 		if mc > 0 {
 			qv.Matched = make([]PartyMemberView, mc)
 			for i := range int(mc) {
 				if qv.Matched[i].Name, err = r.readString(48); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if qv.Matched[i].Realm, err = r.readString(32); err != nil {
 					return ProfileUpdate{}, err
 				}
 				if qv.Matched[i].Class, err = r.readU8(); err != nil {

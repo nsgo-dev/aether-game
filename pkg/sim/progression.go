@@ -939,9 +939,17 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if !p.profile.InParty() {
 				p.profile.AutoFillPartyTrinity()
 			}
-			w.difficulty = p.profile.Party.TargetDiff % 3
+			diff := p.profile.Party.TargetDiff % data.DifficultyCount
+			wing := p.profile.Party.TargetWing % data.TotalEncounterCount
+			w.difficulty = diff
+			w.keystoneLevel = 0
+			if diff == data.DiffMythicPlus {
+				w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+			}
+			w.affixMask = data.ActiveAffixesForRun(diff, w.keystoneLevel)
+			w.forceFiveMan = !p.profile.Party.IsRaid && wing < data.FivePlayerWingCount
 			w.persistProfile(p)
-			w.enterDungeon(p.profile.Party.TargetWing % 3)
+			w.enterDungeon(wing)
 			return
 		case cmd.Arg >= protocol.PartyActRecruitBase && cmd.Arg < protocol.PartyActRecruitBase+6:
 			idx := int(cmd.Arg - protocol.PartyActRecruitBase)
@@ -953,7 +961,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			notice = "Recruited " + name + " into party"
-		case cmd.Arg >= protocol.PartyActKickBase && cmd.Arg < protocol.PartyActKickBase+4:
+		case cmd.Arg >= protocol.PartyActKickBase && cmd.Arg < protocol.PartyActKickBase+9:
 			idx := int(cmd.Arg - protocol.PartyActKickBase)
 			name, err := p.profile.KickPartyMember(idx)
 			if err != nil {
@@ -966,10 +974,50 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			wing := cmd.Arg - protocol.PartyActSetWingBase
 			p.profile.SetPartyTarget(wing, p.profile.Party.TargetDiff)
 			notice = "Updated party target wing"
-		case cmd.Arg >= protocol.PartyActSetDiffBase && cmd.Arg < protocol.PartyActSetDiffBase+3:
+		case cmd.Arg >= protocol.PartyActSetDiffBase && cmd.Arg < protocol.PartyActSetDiffBase+4:
 			diff := cmd.Arg - protocol.PartyActSetDiffBase
 			p.profile.SetPartyTarget(p.profile.Party.TargetWing, diff)
 			notice = "Updated party difficulty"
+		case cmd.Arg >= protocol.PartyActJoinXRealm0 && cmd.Arg < protocol.PartyActJoinXRealm0+8:
+			idx := int(cmd.Arg - protocol.PartyActJoinXRealm0)
+			listing, err := p.profile.JoinCrossRealmListing(idx)
+			if err != nil {
+				return
+			}
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			notice = fmt.Sprintf("已加入跨服队伍「%s」（%s）", listing.Title, listing.Realm)
+		case cmd.Arg == protocol.PartyActToggleXList:
+			listed := p.profile.ToggleCrossRealmListing()
+			w.applyProfileStats(p, false)
+			if listed {
+				notice = "已发布至跨服招募大厅 · 全服玩家可申请加入"
+			} else {
+				notice = "已从跨服招募大厅下架队伍"
+			}
+		case cmd.Arg == protocol.PartyActXRealmFill:
+			entropy := w.tick ^ (uint64(p.peerID) * 0x9e3779b97f4a7c15)
+			added := p.profile.CrossRealmAutoFill(entropy)
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			if added > 0 {
+				notice = fmt.Sprintf("跨服自动补员：已匹配 %d 名跨服冒险者入队", added)
+			} else {
+				notice = "当前队伍人数已满"
+			}
+		case cmd.Arg == protocol.PartyActToggleRaid:
+			isRaid := p.profile.TogglePartyRaidMode()
+			w.applyProfileStats(p, false)
+			w.syncBots()
+			if isRaid {
+				notice = "已转为 10 人团队模式（2坦/2奶/6攻）"
+			} else {
+				notice = "已转为 5 人地下城小队模式"
+			}
+		case cmd.Arg >= protocol.PartyActSetTarget0 && cmd.Arg < protocol.PartyActSetTarget0+data.TotalEncounterCount:
+			wing := cmd.Arg - protocol.PartyActSetTarget0
+			p.profile.SetPartyTarget(wing, p.profile.Party.TargetDiff)
+			notice = "已更新队伍目标副本"
 		default:
 			return
 		}
@@ -1076,6 +1124,25 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已添加好友「%s」（羁绊 Lv.1，对方寄来了一份见面礼！）", rec.Name), System: true}, true
 		}
 	}
+	if strings.HasPrefix(lower, "/invite ") {
+		if p.profile == nil {
+			return protocol.ChatMessage{}, false
+		}
+		target := strings.TrimSpace(text[len("/invite "):])
+		name, realm, err := p.profile.InviteCrossRealmPlayer(target)
+		if err != nil {
+			return protocol.ChatMessage{Sender: "System", Text: "跨服邀请失败：队伍已满或对方已在队中", System: true}, true
+		}
+		w.applyProfileStats(p, false)
+		w.syncBots()
+		w.persistProfile(p)
+		capSize := 5
+		if p.profile.Party.IsRaid {
+			capSize = 10
+		}
+		w.markProfileDirty(p.peerID, fmt.Sprintf("跨服邀请 %s-%s 入队", name, realm))
+		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("跨服玩家「%s-%s」已加入队伍！（当前 %d/%d 人）", name, realm, len(p.profile.Party.Members)+1, capSize), System: true}, true
+	}
 	if strings.HasPrefix(lower, "/party ") {
 		if p.profile == nil {
 			return protocol.ChatMessage{}, false
@@ -1084,6 +1151,21 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		lowerRest := strings.ToLower(rest)
 		if strings.HasPrefix(lowerRest, "invite ") {
 			target := strings.TrimSpace(rest[len("invite "):])
+			if strings.Contains(target, "-") {
+				name, realm, err := p.profile.InviteCrossRealmPlayer(target)
+				if err != nil {
+					return protocol.ChatMessage{Sender: "System", Text: "跨服邀请失败：队伍已满或对方已在队中", System: true}, true
+				}
+				w.applyProfileStats(p, false)
+				w.syncBots()
+				w.persistProfile(p)
+				capSize := 5
+				if p.profile.Party.IsRaid {
+					capSize = 10
+				}
+				w.markProfileDirty(p.peerID, fmt.Sprintf("跨服邀请 %s-%s 入队", name, realm))
+				return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("跨服玩家「%s-%s」已加入队伍！（当前 %d/%d 人）", name, realm, len(p.profile.Party.Members)+1, capSize), System: true}, true
+			}
 			name, err := p.profile.InviteFriendToParty(target)
 			if err != nil {
 				return protocol.ChatMessage{Sender: "System", Text: "邀请入队失败：队伍已满或对方已在队中", System: true}, true
@@ -1091,8 +1173,12 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			w.persistProfile(p)
+			capSize := 5
+			if p.profile.Party.IsRaid {
+				capSize = 10
+			}
 			w.markProfileDirty(p.peerID, "Invited "+name+" to party")
-			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("「%s」已加入你的冒险小队！（当前 %d/5 人）", name, len(p.profile.Party.Members)+1), System: true}, true
+			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("「%s」已加入你的冒险小队！（当前 %d/%d 人）", name, len(p.profile.Party.Members)+1, capSize), System: true}, true
 		}
 	}
 	if strings.HasPrefix(text, "@") && p.profile != nil {
@@ -1309,6 +1395,23 @@ func (w *World) awardVictoryRewards() {
 		var randShards uint8
 		if w.activeRandomRun {
 			rg, rx, rs, _ := p.profile.GrantRandomDungeonBonus(w.difficulty, w.activeRandomCTA)
+			if enc.IsRaid {
+				extraG, extraX, extraS := progression.RaidFinderBonus(w.difficulty, false, w.activeRandomCTA)
+				if extraG > rg {
+					diffG := extraG - rg
+					p.profile.Gold += diffG
+					rg = extraG
+				}
+				if extraX > rx {
+					diffX := extraX - rx
+					_ = p.profile.AddXP(diffX)
+					rx = extraX
+				}
+				if extraS > rs {
+					_, _ = p.profile.Bag.Add("aether-shard", extraS-rs)
+					rs = extraS
+				}
+			}
 			randBonus = true
 			randGold = uint16(max(0, rg))
 			randXP = uint16(max(0, rx))
@@ -1490,19 +1593,24 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		for i, m := range prof.Party.Members {
 			pm[i] = protocol.PartyMemberView{
 				Name:  m.Name,
+				Realm: m.Realm,
 				Class: m.Class,
 				Level: m.Level,
 				Ready: m.Ready,
 			}
 		}
 		partyView = &protocol.PartyView{
-			Name:       prof.Party.Name,
-			TargetWing: prof.Party.TargetWing,
-			TargetDiff: prof.Party.TargetDiff,
-			LootMode:   prof.Party.LootMode,
-			ReadyCheck: prof.Party.ReadyCheck,
-			HasTrinity: prof.HasPartyTrinity(),
-			Members:    pm,
+			Name:             prof.Party.Name,
+			Realm:            prof.Party.Realm,
+			TargetWing:       prof.Party.TargetWing,
+			TargetDiff:       prof.Party.TargetDiff,
+			LootMode:         prof.Party.LootMode,
+			ReadyCheck:       prof.Party.ReadyCheck,
+			HasTrinity:       prof.HasPartyTrinity(),
+			CrossRealm:       prof.Party.CrossRealm,
+			IsRaid:           prof.Party.IsRaid,
+			ListedCrossRealm: prof.Party.ListedCrossRealm,
+			Members:          pm,
 		}
 	}
 	return protocol.ProfileUpdate{

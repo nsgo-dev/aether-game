@@ -2642,8 +2642,8 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 	stepFrames(8)
 	savePNG("02_instance_hub_10p_raid")
 
-	// 3. Instance Hub Tab 2 (副本进度): Weekly Raid Lockout, Dungeon Vault, and 4-difficulty Matrix.
-	postUI(func() { state.lfgTab.Set(2) })
+	// 3. Instance Hub Tab 3 (副本进度): Weekly Raid Lockout, Dungeon Vault, and 4-difficulty Matrix.
+	postUI(func() { state.lfgTab.Set(3) })
 	stepFrames(8)
 	savePNG("03_instance_hub_progress_lockout")
 
@@ -2669,4 +2669,134 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 	state.camPitch = 0.34
 	stepFrames(5)
 	savePNG("04_live_10man_raid_combat")
+}
+
+// TestCaptureMatchmakingAudit captures 4 real macOS Metal screenshots of the
+// Matchmaking System (Dungeon Finder, 10-Player Cross-Realm Raid Finder,
+// 10-Player Ready Check, and Cross-Realm Premade Group Board + Party Roster).
+//
+// Run with:
+//   AETHER_MATCHMAKING_AUDIT_DIR=/tmp/matchmaking_audit nsgo test -target macos -timeout 60s -v -run TestCaptureMatchmakingAudit ./apps/client
+func TestCaptureMatchmakingAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_MATCHMAKING_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_MATCHMAKING_AUDIT_DIR to capture matchmaking visual audit PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", outDir, err)
+	}
+
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "matchmaking-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil && state.profileSig.Get() != nil
+	}, "initial hub sync")
+
+	// 1. Open Matchmaking Hub Tab 1 (团队查找器) & start 10-player Cross-Realm Raid Finder queue!
+	postUI(func() {
+		state.lfgTab.Set(1)
+		state.lfgDifficulty.Set(data.DiffHeroic)
+		state.lfgOpen.Set(true)
+	})
+	stepFrames(6)
+	_ = state.session.SendCommand(protocol.Command{
+		Kind: protocol.CmdQueueAction,
+		Arg:  protocol.PackRaidQueueJoin(protocol.QueueRaidRandom, data.DiffHeroic, protocol.QueueRoleTank),
+	})
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateSearching && q.IsRaid
+	}, "10-player Raid Finder searching state")
+	stepFrames(3)
+	savePNG("01_raid_finder_searching")
+
+	// 2. Wait for 10-player Cross-Realm Ready Check modal (2-column 10-man roster with realm tags)!
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateReady && q.IsRaid && len(q.Matched) == 9
+	}, "10-player Raid Finder Ready Check")
+	stepFrames(8)
+	savePNG("02_raid_finder_ready_check_10man")
+
+	// Decline Ready Check to inspect Cross-Realm Premade Board cleanly.
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdQueueAction, Arg: protocol.QueueActDecline})
+	waitFor(func() bool { return state.activeQueue() == nil }, "queue cleared after decline")
+
+	// 3. Switch to Tab 2 (跨服组队) showing all 6 Cross-Realm premade listings + Host controls!
+	postUI(func() {
+		state.xrealmCatFilter.Set(0)
+		state.lfgTab.Set(2)
+		state.lfgOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("03_cross_realm_premade_board")
+
+	// 4. Join Cross-Realm 10-man Raid listing -> Cross-Realm Auto-Fill -> Publish Recruitment -> open Party modal!
+	// Close lfg-modal first so waitFor's app.Advance pumps networking without core.Scroll mounted.
+	postUI(func() { state.lfgOpen.Set(false) })
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActJoinXRealm0 + 4})
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && pv.CrossRealm && pv.IsRaid
+	}, "joining Cross-Realm Heroic Raid premade squad")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActXRealmFill})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActToggleXList})
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && len(pv.Members) == 9 && pv.ListedCrossRealm
+	}, "Cross-Realm 10-man squad filled & listed")
+	postUI(func() {
+		state.partyTab.Set(0)
+		state.partyOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("04_cross_realm_party_active_hud")
 }

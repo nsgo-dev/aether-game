@@ -2801,18 +2801,18 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 		return p != nil && p.InstanceProgress != nil && p.InstanceProgress.SelectedKeyLevel == 5
 	}, "M+ Keystone level increment to +5")
 
-	// 3. Switch to 副本进度 tab (lfg-tab-2) -> verify Lockout & Vault cards exist.
-	app.Press("id:lfg-tab-2")
+	// 3. Switch to 副本进度 tab (lfg-tab-3) -> verify Lockout & Vault cards exist.
+	app.Press("id:lfg-tab-3")
 	app.Advance(time.Second / 30)
 	if app.Find("id:raid-lockout-card") == nil || app.Find("id:dungeon-vault-card") == nil {
 		t.Fatal("expected raid-lockout-card and dungeon-vault-card in 副本进度 tab")
 	}
 
-	// 4. Switch to 团队副本 tab (lfg-tab-1) -> verify all 3 Raid Boss cards -> Enter 10-man Raid Boss 1!
+	// 4. Switch to 团队查找器 tab (lfg-tab-1) -> verify all 3 Raid Boss cards -> Enter 10-man Raid Boss 1!
 	app.Press("id:lfg-tab-1")
 	app.Advance(time.Second / 30)
 	if app.Find("id:raid-boss-card-0") == nil || app.Find("id:raid-boss-card-1") == nil || app.Find("id:raid-boss-card-2") == nil {
-		t.Fatal("expected all 3 Raid Boss cards in 团队副本 tab")
+		t.Fatal("expected all 3 Raid Boss cards in 团队查找器 tab")
 	}
 	app.Press("id:raid-diff-0")
 	app.Advance(time.Second / 30)
@@ -2824,4 +2824,104 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 	if app.Find("id:raid-10man-frames") == nil || app.Find("id:boss-frame") == nil {
 		t.Fatal("expected live 10-player raid frames and boss frame in Raid HUD")
 	}
+}
+
+func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "matchmaking-xrealm-ui-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get() != nil
+	}, "initial hub sync")
+
+	// 1. Open Matchmaking Hub -> verify all 4 tabs exist.
+	app.Press("id:dock-lfg")
+	app.Advance(time.Second / 30)
+	for i := range 4 {
+		if app.Find(fmt.Sprintf("id:lfg-tab-%d", i)) == nil {
+			t.Fatalf("missing matchmaking tab lfg-tab-%d", i)
+		}
+	}
+
+	// 2. Switch to Cross-Realm Party tab (lfg-tab-2) -> filter Raid -> Join Cross-Realm 10-man Raid -> Auto-Fill -> Publish Listing!
+	app.Press("id:lfg-tab-2")
+	app.Advance(time.Second / 30)
+	if app.Find("id:lfg-xrealm-view") == nil || app.Find("id:xr-listing-0") == nil || app.Find("id:xr-listing-3") == nil {
+		t.Fatal("expected Cross-Realm premade group board with listings")
+	}
+	app.Press("id:xr-cat-3")
+	app.Advance(time.Second / 30)
+	if app.Exists("id:xr-listing-0") || !app.Exists("id:xr-listing-3") {
+		t.Fatal("expected Raid category filter to hide 5-man listing 0 and keep Raid listing 3")
+	}
+	app.Press("id:xr-join-3")
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && pv.CrossRealm && pv.IsRaid
+	}, "joining Cross-Realm 10-player Raid premade squad")
+
+	app.Press("id:xr-autofill-btn")
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && len(pv.Members) == 9
+	}, "Cross-Realm Auto-Fill completing 10-player Raid roster")
+
+	app.Press("id:xr-toggle-list-btn")
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && pv.ListedCrossRealm
+	}, "publishing squad on Cross-Realm Recruitment Board")
+
+	// 3. Switch to 团队查找器 tab (lfg-tab-1) -> start Random 10-Player Raid Finder queue!
+	app.Press("id:lfg-tab-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:raid-finder-bar") == nil || app.Find("id:lfg-raid-queue-btn") == nil {
+		t.Fatal("expected Raid Finder bar and queue button in 团队查找器 tab")
+	}
+	app.Press("id:lfg-raid-queue-btn")
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateSearching && q.IsRaid && q.CrossRealm
+	}, "entering 10-player Cross-Realm Raid Finder queue")
+
+	// 4. Wait for 10-player Ready Check -> verify 2-column 10-player Raid grid -> Accept -> Enter 10-man Raid!
+	waitFor(func() bool {
+		q := state.activeQueue()
+		return q != nil && q.State == protocol.QueueStateReady && q.IsRaid && len(q.Matched) == 9
+	}, "10-player Cross-Realm Raid Finder Ready Check")
+	app.Advance(time.Second / 30)
+	if app.Find("id:ready-check-modal") == nil || app.Find("id:ready-check-raid-grid") == nil {
+		t.Fatal("expected ready-check-modal with 10-player ready-check-raid-grid")
+	}
+
+	app.Press("id:ready-check-accept")
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		return vm.zone == protocol.ZoneDungeon && vm.isRaid && len(vm.partyMembers) == 10
+	}, "entering 10-player Raid via Raid Finder Ready Check")
 }

@@ -1341,6 +1341,15 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																	if q == nil {
 																		return ""
 																	}
+																	if q.IsRaid {
+																		title := "跨服随机团本"
+																		if !q.Random {
+																			title = "跨服团本·" + dungeonWingShortName(data.RaidWingStart+q.Wing)
+																		}
+																		return fmt.Sprintf("%s[%s] 匹配中 %s · 坦%d/2 奶%d/2 输%d/6",
+																			title, dungeonDifficultyLabel(q.Difficulty), formatQueueTimer(q.ElapsedSec),
+																			q.TanksFound, q.HealersFound, q.DPSFound)
+																	}
 																	title := "随机秘境"
 																	if !q.Random {
 																		title = dungeonWingShortName(q.Wing)
@@ -1394,7 +1403,22 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																return "正在连接晨曦港..."
 															}
 															if pv := a.activeParty(); pv != nil {
-																return fmt.Sprintf("小队 %d/5 · %s [%s]", len(pv.Members)+1, dungeonWingDisplayName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff))
+																prefix := "小队"
+																capSize := 5
+																if pv.IsRaid {
+																	prefix = "团本"
+																	capSize = 10
+																}
+																if pv.CrossRealm {
+																	prefix = "[跨服] " + prefix
+																}
+																listTag := ""
+																if pv.ListedCrossRealm {
+																	listTag = " · 招募中"
+																}
+																return fmt.Sprintf("%s %d/%d · %s [%s]%s",
+																	prefix, len(pv.Members)+1, capSize,
+																	dungeonWingShortName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff), listTag)
 															}
 															return "未组队 · 潮汐神殿随时可战"
 														},

@@ -3,6 +3,8 @@ package progression
 import (
 	"fmt"
 	"strings"
+
+	"github.com/nsgo-dev/aether-game/data"
 )
 
 const (
@@ -17,24 +19,28 @@ const (
 	PartyLootMaster uint8 = 2 // 队长分配
 )
 
-// PartyMemberRecord is one persisted party companion alongside the local hero.
+// PartyMemberRecord is one persisted party or raid companion alongside the local hero.
 type PartyMemberRecord struct {
 	Name  string `json:"name"`
+	Realm string `json:"realm,omitempty"`
 	Class uint8  `json:"class"` // 0=Vanguard(Tank), 1=Cleric(Healer), 2=Arcanist(DPS)
 	Level uint16 `json:"level"`
 	Ready bool   `json:"ready,omitempty"`
 }
 
-// PartyState holds one character's persisted party composition, target dungeon,
-// loot rule, and ready-check state.
+// PartyState holds one character's persisted party or 10-player cross-realm raid state.
 type PartyState struct {
-	Active     bool                `json:"active,omitempty"`
-	Name       string              `json:"name,omitempty"`
-	TargetWing uint8               `json:"targetWing,omitempty"`
-	TargetDiff uint8               `json:"targetDiff,omitempty"`
-	LootMode   uint8               `json:"lootMode,omitempty"`
-	ReadyCheck bool                `json:"readyCheck,omitempty"`
-	Members    []PartyMemberRecord `json:"members,omitempty"`
+	Active           bool                `json:"active,omitempty"`
+	Name             string              `json:"name,omitempty"`
+	Realm            string              `json:"realm,omitempty"`
+	TargetWing       uint8               `json:"targetWing,omitempty"`
+	TargetDiff       uint8               `json:"targetDiff,omitempty"`
+	LootMode         uint8               `json:"lootMode,omitempty"`
+	ReadyCheck       bool                `json:"readyCheck,omitempty"`
+	CrossRealm       bool                `json:"crossRealm,omitempty"`
+	IsRaid           bool                `json:"isRaid,omitempty"`
+	ListedCrossRealm bool                `json:"listedCrossRealm,omitempty"`
+	Members          []PartyMemberRecord `json:"members,omitempty"`
 }
 
 // PartyRecruitDef describes one Sanctuary AI companion available for party recruitment.
@@ -160,12 +166,16 @@ func (p *Profile) PartySynergyBonus() (hp, power, crit float64) {
 
 // CreateParty forms a new party with the local player as Party Leader.
 func (p *Profile) CreateParty(wing, diff uint8) {
+	w := wing % data.TotalEncounterCount
+	d := diff % data.DifficultyCount
 	p.Party = PartyState{
 		Active:     true,
 		Name:       p.Name + "的冒险小队",
-		TargetWing: wing % 3,
-		TargetDiff: diff % 3,
+		Realm:      LocalRealmName,
+		TargetWing: w,
+		TargetDiff: d,
 		LootMode:   PartyLootNeed,
+		IsRaid:     w >= data.RaidWingStart,
 	}
 }
 
@@ -306,12 +316,16 @@ func (p *Profile) TriggerPartyReadyCheck() error {
 	return nil
 }
 
-// SetPartyTarget updates the party's target dungeon wing and/or difficulty.
+// SetPartyTarget updates the party's target dungeon/raid wing and/or difficulty.
 func (p *Profile) SetPartyTarget(wing, diff uint8) {
 	if !p.Party.Active {
 		p.CreateParty(wing, diff)
 		return
 	}
-	p.Party.TargetWing = wing % 3
-	p.Party.TargetDiff = diff % 3
+	w := wing % data.TotalEncounterCount
+	p.Party.TargetWing = w
+	p.Party.TargetDiff = diff % data.DifficultyCount
+	if w >= data.RaidWingStart {
+		p.Party.IsRaid = true
+	}
 }

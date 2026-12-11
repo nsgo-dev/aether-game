@@ -77,6 +77,9 @@ func (a *clientApp) hubPartyCompanionRow(idx int) core.Node {
 									}
 									m := pv.Members[idx]
 									roleLbl, _, _, _ := zhPartyRole(m.Class)
+									if m.Realm != "" && m.Realm != progression.LocalRealmName {
+										return fmt.Sprintf("[%s] %s · %s", roleLbl, m.Name, m.Realm)
+									}
 									return fmt.Sprintf("[%s] %s", roleLbl, m.Name)
 								},
 								Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold},
@@ -226,7 +229,10 @@ func (a *clientApp) partyModal() core.Node {
 						a.sendPartyCmd(protocol.PartyActAutoFill)
 						a.partyTab.Set(0)
 					}),
-					navyPillBtn("party-random-lfg-btn", "随机副本匹配", func() {
+					navyPillBtn("party-open-xrealm-btn", "跨服组队大厅", func() {
+						a.openCrossRealmFinder()
+					}),
+					creamLinePillBtn("party-random-lfg-btn", "随机副本匹配", func() {
 						a.openRandomDungeonFinder()
 					}),
 					creamLinePillBtn("party-create-btn", "创建空队伍", func() {
@@ -299,7 +305,7 @@ func (a *clientApp) partyModal() core.Node {
 				return core.View{
 					TestID: fmt.Sprintf("party-roster-%d", idx),
 					Style: core.Style{
-						Width:          core.Pt(744),
+						Width:          core.Pt(736),
 						Direction:      core.Row,
 						AlignItems:     core.AlignCenter,
 						JustifyContent: core.JustifySpaceBetween,
@@ -361,6 +367,34 @@ func (a *clientApp) partyModal() core.Node {
 										return ""
 									},
 									Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12},
+								},
+								core.View{
+									StyleFunc: func() core.Style {
+										realm := progression.LocalRealmName
+										if m, ok := getMem(); ok && m.Realm != "" {
+											realm = m.Realm
+										}
+										rBg, rBdr, _ := realmAccentColor(realm)
+										return core.Style{Background: rBg, BorderWidth: 1, BorderColor: rBdr, CornerRadius: 999, Padding: core.Symmetric(1, 7)}
+									},
+									Children: []core.Node{
+										core.Text{
+											ContentFunc: func() string {
+												if m, ok := getMem(); ok && m.Realm != "" {
+													return m.Realm
+												}
+												return progression.LocalRealmName
+											},
+											StyleFunc: func() core.Style {
+												realm := progression.LocalRealmName
+												if m, ok := getMem(); ok && m.Realm != "" {
+													realm = m.Realm
+												}
+												_, _, rFg := realmAccentColor(realm)
+												return core.Style{Color: rFg, FontSize: 9.5, FontWeight: core.FontWeightBold}
+											},
+										},
+									},
 								},
 							},
 						},
@@ -531,54 +565,71 @@ func (a *clientApp) partyModal() core.Node {
 					},
 				},
 			},
-			// Roster Rows (Leader + up to 4 companions)
-			core.View{
-				Style: core.Style{Gap: 6},
+			// Roster Rows (Leader + up to 9 companions in scrollable view for 10-man Raid support)
+			core.Scroll{
+				TestID: "party-roster-scroll",
+				Style:  core.Style{Height: core.Pt(218)},
 				Children: []core.Node{
-					// Row 0: Local Player (Leader)
 					core.View{
-						Style: core.Style{
-							Width:          core.Pt(744),
-							Direction:      core.Row,
-							AlignItems:     core.AlignCenter,
-							JustifyContent: core.JustifySpaceBetween,
-							Background:     aeCreamSelBg,
-							BorderWidth:    1.4,
-							BorderColor:    aeGoldBorder,
-							CornerRadius:   11,
-							Padding:        core.Symmetric(8, 12),
-						},
+						Style: core.Style{Gap: 5},
 						Children: []core.Node{
+							// Row 0: Local Player (Leader)
 							core.View{
-								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9},
+								Style: core.Style{
+									Width:          core.Pt(736),
+									Direction:      core.Row,
+									AlignItems:     core.AlignCenter,
+									JustifyContent: core.JustifySpaceBetween,
+									Background:     aeCreamSelBg,
+									BorderWidth:    1.4,
+									BorderColor:    aeGoldBorder,
+									CornerRadius:   11,
+									Padding:        core.Symmetric(7, 12),
+								},
 								Children: []core.Node{
-									core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: core.RGB(0x2f9e5b)}},
-									core.Text{
-										ContentFunc: func() string { return a.activeHeroName() },
-										Style:       core.Style{Width: core.Pt(92), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
-									},
 									core.View{
-										Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9},
 										Children: []core.Node{
-											core.Text{Content: "队长", Style: core.Style{Color: aeGoldBtnText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+											core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: core.RGB(0x2f9e5b)}},
+											core.Text{
+												ContentFunc: func() string { return a.activeHeroName() },
+												Style:       core.Style{Width: core.Pt(92), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
+											},
+											core.View{
+												Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+												Children: []core.Node{
+													core.Text{Content: "队长", Style: core.Style{Color: aeGoldBtnText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+												},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													vm := a.hud.Get()
+													return fmt.Sprintf("Lv.%d %s", max(uint16(1), vm.level), vm.className)
+												},
+												Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12},
+											},
+											core.View{
+												Style: core.Style{Background: aeCreamBg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(1, 7)},
+												Children: []core.Node{
+													core.Text{Content: progression.LocalRealmName, Style: core.Style{Color: aeGoldDarkText, FontSize: 9.5, FontWeight: core.FontWeightBold}},
+												},
+											},
 										},
 									},
-									core.Text{
-										ContentFunc: func() string {
-											vm := a.hud.Get()
-											return fmt.Sprintf("Lv.%d %s", max(uint16(1), vm.level), vm.className)
-										},
-										Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12},
-									},
+									core.Text{Content: "已就绪 ✓", Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11.5, FontWeight: core.FontWeightBold}},
 								},
 							},
-							core.Text{Content: "已就绪 ✓", Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+							memberRow(0),
+							memberRow(1),
+							memberRow(2),
+							memberRow(3),
+							memberRow(4),
+							memberRow(5),
+							memberRow(6),
+							memberRow(7),
+							memberRow(8),
 						},
 					},
-					memberRow(0),
-					memberRow(1),
-					memberRow(2),
-					memberRow(3),
 				},
 			},
 			// Target Dungeon + Difficulty selector bar
@@ -592,25 +643,26 @@ func (a *clientApp) partyModal() core.Node {
 					BorderWidth:    1,
 					BorderColor:    aeCreamBorder,
 					CornerRadius:   12,
-					Padding:        core.Symmetric(8, 12),
+					Padding:        core.Symmetric(7, 11),
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
 						Children: []core.Node{
-							core.Text{Content: "目标秘境", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "目标", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 							wingChip(0, "潮汐神殿"),
 							wingChip(1, "寒霜圣殿"),
 							wingChip(2, "星陨圣殿"),
 						},
 					},
 					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
 						Children: []core.Node{
-							core.Text{Content: "难度", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "难度", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 							diffChip(0, "普通"),
 							diffChip(1, "英雄"),
-							diffChip(2, "史诗 M+"),
+							diffChip(2, "史诗"),
+							diffChip(3, "M+"),
 						},
 					},
 				},
@@ -620,16 +672,17 @@ func (a *clientApp) partyModal() core.Node {
 				Style: core.Style{Width: core.Pt(744), Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 8},
+						Style: core.Style{Direction: core.Row, Gap: 6},
 						Children: []core.Node{
 							navyPillBtn("party-autofill-btn", "补齐铁三角", func() { a.sendPartyCmd(protocol.PartyActAutoFill) }),
-							creamLinePillBtn("party-roster-random-btn", "随机匹配", func() { a.openRandomDungeonFinder() }),
+							navyPillBtn("party-xrealm-fill-btn", "跨服补员", func() { a.sendPartyCmd(protocol.PartyActXRealmFill) }),
+							creamLinePillBtn("party-roster-xrealm-btn", "跨服大厅", func() { a.openCrossRealmFinder() }),
 							creamLinePillBtn("party-ready-btn", "就位确认", func() { a.sendPartyCmd(protocol.PartyActReadyCheck) }),
-							creamLinePillBtn("party-goto-recruit-btn", "招募队友 →", func() { a.partyTab.Set(1) }),
+							creamLinePillBtn("party-goto-recruit-btn", "招募 →", func() { a.partyTab.Set(1) }),
 							creamLinePillBtn("party-leave-btn", "离队", func() { a.sendPartyCmd(protocol.PartyActLeave) }),
 						},
 					},
-					goldPillBtn("party-launch-btn", "全队出发 · 进入秘境", func() {
+					goldPillBtn("party-launch-btn", "全队出发", func() {
 						a.closeAllModals()
 						a.sendPartyCmd(protocol.PartyActLaunch)
 					}),
@@ -879,9 +932,23 @@ func (a *clientApp) partyModal() core.Node {
 		"组队大厅",
 		func() string {
 			if pv := a.activeParty(); pv != nil {
-				return fmt.Sprintf("%s · %d / 5 人 · 目标：%s（%s）", pv.Name, len(pv.Members)+1, dungeonWingDisplayName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff))
+				capSize := 5
+				if pv.IsRaid {
+					capSize = 10
+				}
+				xTag := ""
+				if pv.CrossRealm {
+					xTag = "[跨服] "
+				}
+				listTag := ""
+				if pv.ListedCrossRealm {
+					listTag = " · 跨服招募中"
+				}
+				return fmt.Sprintf("%s%s · %d / %d 人 · 目标：%s（%s）%s",
+					xTag, pv.Name, len(pv.Members)+1, capSize,
+					dungeonWingDisplayName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff), listTag)
 			}
-			return "加入公共招募小队或创建 5 人铁三角冒险小队，共享强力队伍共鸣加成"
+			return "加入公共/跨服招募队伍或创建 5 人小队 / 10 人团队，共享队伍共鸣加成"
 		},
 		[]creamTabSpec{
 			{testID: "party-tab-0", label: "我的队伍", active: func() bool { return a.partyTab.Get() == 0 }, onTap: func() { a.partyTab.Set(0) }},

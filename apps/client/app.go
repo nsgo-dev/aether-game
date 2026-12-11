@@ -251,8 +251,10 @@ type clientApp struct {
 	auctionVer      *core.Signal[int]
 	auctionMsg      *core.Signal[string]
 	lfgOpen          *core.Signal[bool]
-	lfgTab           *core.Signal[int] // 0=五人地下城, 1=团队副本, 2=副本进度
+	lfgTab           *core.Signal[int] // 0=地下城查找器, 1=团队查找器, 2=跨服组队, 3=副本进度
 	lfgSelected      *core.Signal[int] // -1 = Random Dungeon, 0..2 = Specific Wing
+	raidFinderTarget *core.Signal[int] // -1 = Random Raid Boss, 0..2 = Specific Raid Boss
+	xrealmCatFilter  *core.Signal[int] // 0=全部, 1=五人地下城, 2=史诗M+, 3=十人团本
 	lfgDifficulty    *core.Signal[uint8]
 	lfgKeyLevel      *core.Signal[uint8]
 	lfgRoleTank      *core.Signal[bool]
@@ -572,6 +574,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lfgOpen:          core.NewSignal(cx, false),
 		lfgTab:           core.NewSignal(cx, 0),
 		lfgSelected:      core.NewSignal(cx, lfgSelectRandom),
+		raidFinderTarget: core.NewSignal(cx, lfgSelectRandom),
+		xrealmCatFilter:  core.NewSignal(cx, 0),
 		lfgDifficulty:    core.NewSignal(cx, uint8(0)),
 		lfgKeyLevel:      core.NewSignal(cx, progression.MinKeystoneLevel),
 		lfgRoleTank:      core.NewSignal(cx, true),
@@ -1641,11 +1645,15 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 	}
 	if a.Party != nil {
 		if a.Party.Name != b.Party.Name ||
+			a.Party.Realm != b.Party.Realm ||
 			a.Party.TargetWing != b.Party.TargetWing ||
 			a.Party.TargetDiff != b.Party.TargetDiff ||
 			a.Party.LootMode != b.Party.LootMode ||
 			a.Party.ReadyCheck != b.Party.ReadyCheck ||
 			a.Party.HasTrinity != b.Party.HasTrinity ||
+			a.Party.CrossRealm != b.Party.CrossRealm ||
+			a.Party.IsRaid != b.Party.IsRaid ||
+			a.Party.ListedCrossRealm != b.Party.ListedCrossRealm ||
 			len(a.Party.Members) != len(b.Party.Members) {
 			return false
 		}
@@ -1662,6 +1670,8 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		qa, qb := a.Queue, b.Queue
 		if qa.State != qb.State ||
 			qa.Random != qb.Random ||
+			qa.IsRaid != qb.IsRaid ||
+			qa.CrossRealm != qb.CrossRealm ||
 			qa.Wing != qb.Wing ||
 			qa.Difficulty != qb.Difficulty ||
 			qa.RoleMask != qb.RoleMask ||

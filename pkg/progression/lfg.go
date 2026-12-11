@@ -155,7 +155,7 @@ func (p *Profile) BuildMatchedSquad(assignedRole uint8, entropy uint64, extraHum
 				if f.Blocked || !f.Online || f.Class%3 != role {
 					continue
 				}
-				if addMember(PartyMemberRecord{Name: f.Name, Class: f.Class, Level: f.Level, Ready: true}) {
+				if addMember(PartyMemberRecord{Name: f.Name, Realm: LocalRealmName, Class: f.Class, Level: f.Level, Ready: true}) {
 					picked = true
 					break
 				}
@@ -174,7 +174,8 @@ func (p *Profile) BuildMatchedSquad(assignedRole uint8, entropy uint64, extraHum
 				if uint16(p.Level) > lvl {
 					lvl = uint16(p.Level)
 				}
-				if addMember(PartyMemberRecord{Name: c.Name, Class: c.Class, Level: lvl, Ready: true}) {
+				realm := ConnectedRealms[1+((start+off)%(len(ConnectedRealms)-1))]
+				if addMember(PartyMemberRecord{Name: c.Name, Realm: realm, Class: c.Class, Level: lvl, Ready: true}) {
 					picked = true
 					break
 				}
@@ -206,28 +207,35 @@ func (p *Profile) BuildMatchedSquad(assignedRole uint8, entropy uint64, extraHum
 // HUD party frames, Trinity Resonance stats, and in-dungeon 3D VRM companions all sync.
 func (p *Profile) ApplyMatchedSquad(wing, diff uint8, isRandom bool, members []PartyMemberRecord) {
 	w := wing % 3
-	d := diff % 3
+	d := diff % 4
 	lootMode := uint8(PartyLootNeed)
 	if p.Party.Active {
 		lootMode = p.Party.LootMode % 3
 	}
-	prefix := "匹配小队 · "
+	prefix := "跨服匹配 · "
 	if isRandom {
 		prefix = "随机秘境小队 · "
 	}
 	n := min(len(members), MaxPartyCompanions)
 	copied := make([]PartyMemberRecord, n)
 	copy(copied, members[:n])
+	hasCrossRealm := false
 	for i := range copied {
 		copied[i].Ready = true
+		if copied[i].Realm != "" && copied[i].Realm != LocalRealmName {
+			hasCrossRealm = true
+		}
 	}
 	p.Party = PartyState{
 		Active:     true,
 		Name:       prefix + lfgWingShortNames[w],
+		Realm:      LocalRealmName,
 		TargetWing: w,
 		TargetDiff: d,
 		LootMode:   lootMode,
 		ReadyCheck: true,
+		CrossRealm: hasCrossRealm,
+		IsRaid:     false,
 		Members:    copied,
 	}
 }

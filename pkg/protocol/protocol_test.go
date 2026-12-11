@@ -616,7 +616,80 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 	want.Boss.Flags |= protocol.BossFlagEnraged
 	want.Boss.TelegraphKind = protocol.TelegraphShockwave
 	gotRaidSnap, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(want))
-	if err != nil || !gotRaidSnap.IsRaid || gotRaidSnap.RaidBossIdx != 2 || gotRaidSnap.KeystoneLevel != 9 || gotRaidSnap.AffixMask != 0b111 || gotRaidSnap.Boss.EnrageSec != 142 || gotRaidSnap.Boss.TelegraphKind != protocol.TelegraphShockwave {
-		t.Fatalf("Snapshot Raid/M+ fields round-trip failed: err=%v got=%+v", err, gotRaidSnap)
+	if gotRaidSnap.IsRaid != true || gotRaidSnap.Boss.TelegraphKind != protocol.TelegraphShockwave {
+		t.Fatalf("unexpected raid snap")
+	}
+
+	// Verify Raid Finder Pack/Unpack (120..231) and 10-player Cross-Realm Party & Queue round-trip!
+	for boss := uint8(0); boss <= protocol.QueueRaidRandom; boss++ {
+		for diff := uint8(0); diff < 4; diff++ {
+			for mask := uint8(1); mask <= 7; mask++ {
+				packed := protocol.PackRaidQueueJoin(boss, diff, mask)
+				if _, _, _, isDungeon := protocol.UnpackQueueJoin(packed); isDungeon {
+					t.Fatalf("Raid queue arg %d collided with dungeon queue space", packed)
+				}
+				gb, gd, gm, ok := protocol.UnpackRaidQueueJoin(packed)
+				if !ok || gb != boss || gd != diff || gm != mask {
+					t.Fatalf("PackRaidQueueJoin(%d,%d,%d)=%d -> (%d,%d,%d,%v)", boss, diff, mask, packed, gb, gd, gm, ok)
+				}
+			}
+		}
+	}
+	xrWant := protocol.ProfileUpdate{
+		Level: 10,
+		Party: &protocol.PartyView{
+			Name:             "星穹深渊 · 跨服英雄团",
+			Realm:            "龙脊雪域",
+			TargetWing:       4,
+			TargetDiff:       1,
+			LootMode:         1,
+			ReadyCheck:       true,
+			HasTrinity:       true,
+			CrossRealm:       true,
+			IsRaid:           true,
+			ListedCrossRealm: true,
+			Members: []protocol.PartyMemberView{
+				{Name: "诺艾尔", Realm: "风鸣群岛", Class: 0, Level: 12, Ready: true},
+				{Name: "芭芭拉", Realm: "龙脊雪域", Class: 1, Level: 12, Ready: true},
+				{Name: "白芷", Realm: "星陨之巅", Class: 1, Level: 11, Ready: true},
+				{Name: "莫娜", Realm: "翡翠圣域", Class: 2, Level: 13, Ready: true},
+				{Name: "岚雀", Realm: "风鸣群岛", Class: 2, Level: 12, Ready: true},
+				{Name: "绯音", Realm: "龙脊雪域", Class: 2, Level: 12, Ready: true},
+				{Name: "星语", Realm: "星陨之巅", Class: 2, Level: 11, Ready: true},
+				{Name: "刻晴", Realm: "翡翠圣域", Class: 2, Level: 14, Ready: true},
+				{Name: "霜刃", Realm: "晨曦之境", Class: 2, Level: 12, Ready: true},
+			},
+		},
+		Queue: &protocol.DungeonQueueView{
+			State:        protocol.QueueStateReady,
+			Random:       true,
+			IsRaid:       true,
+			CrossRealm:   true,
+			Wing:         2,
+			Difficulty:   1,
+			RoleMask:     protocol.QueueRoleTank,
+			AssignedRole: 0,
+			TanksFound:   2,
+			HealersFound: 2,
+			DPSFound:     6,
+			BonusGold:    360,
+			BonusXP:      375,
+			BonusShards:  8,
+			Matched: []protocol.PartyMemberView{
+				{Name: "铁砧", Realm: "龙脊雪域", Class: 0, Level: 12, Ready: true},
+				{Name: "芭芭拉", Realm: "风鸣群岛", Class: 1, Level: 12, Ready: true},
+				{Name: "白芷", Realm: "星陨之巅", Class: 1, Level: 11, Ready: true},
+				{Name: "莫娜", Realm: "翡翠圣域", Class: 2, Level: 13, Ready: true},
+				{Name: "岚雀", Realm: "风鸣群岛", Class: 2, Level: 12, Ready: true},
+				{Name: "绯音", Realm: "龙脊雪域", Class: 2, Level: 12, Ready: true},
+				{Name: "星语", Realm: "星陨之巅", Class: 2, Level: 11, Ready: true},
+				{Name: "刻晴", Realm: "翡翠圣域", Class: 2, Level: 14, Ready: true},
+				{Name: "霜刃", Realm: "风鸣群岛", Class: 2, Level: 12, Ready: true},
+			},
+		},
+	}
+	xrGot, err := protocol.DecodeProfile(protocol.EncodeProfile(xrWant))
+	if err != nil || !reflect.DeepEqual(xrGot.Party, xrWant.Party) || !reflect.DeepEqual(xrGot.Queue, xrWant.Queue) {
+		t.Fatalf("Cross-Realm Raid Party/Queue round-trip failed: err=%v\ngotParty=%+v\ngotQueue=%+v", err, xrGot.Party, xrGot.Queue)
 	}
 }

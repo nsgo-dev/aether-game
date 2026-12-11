@@ -186,14 +186,14 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 					Background:     bg,
 					BorderWidth:    1.2,
 					BorderColor:    bd,
-					CornerRadius:   12,
-					Padding:        core.Symmetric(8, 12),
+					CornerRadius:   11,
+					Padding:        core.Symmetric(6, 11),
 					Gap:            10,
 				}
 			},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{FlexGrow: 1, Gap: 4},
+					Style: core.Style{FlexGrow: 1, Gap: 3},
 					Children: []core.Node{
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
@@ -204,14 +204,14 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 										core.Text{Content: fmt.Sprintf("%d/3", idx+1), Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 9.5, FontWeight: core.FontWeightBold}},
 									},
 								},
-								core.Text{Content: meta.Name, Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold}},
+								core.Text{Content: meta.Name, Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
 								core.Text{
 									ContentFunc: func() string {
 										d := data.DifficultyByID(a.lfgDifficulty.Get())
 										hp := int(enc.BossMaxHP * d.HPMult)
 										return fmt.Sprintf("Lv.%d+ · 首领生命 %d", meta.RecommendedLv, hp)
 									},
-									Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
+									Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10},
 								},
 								core.Text{
 									ContentFunc: func() string {
@@ -227,14 +227,14 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 										if mask&(1<<uint(idx)) != 0 {
 											col = core.RGB(0x15803d)
 										}
-										return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
+										return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
 									},
 								},
 							},
 						},
 						core.Text{
 							Content: meta.Summary,
-							Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+							Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 						},
 						core.View{
 							Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5},
@@ -242,21 +242,96 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 						},
 					},
 				},
-				base.Button{
-					TestID: fmt.Sprintf("raid-enter-boss-%d", idx),
-					OnPress: func(core.PressEvent) {
-						diff := a.lfgDifficulty.Get()
-						a.enterSelectedDungeon(meta.WingIdx, diff)
-					},
-					Style: core.Style{
-						Background:   aeGold,
-						BorderWidth:  1.1,
-						BorderColor:  aeGoldBorder,
-						CornerRadius: 999,
-						Padding:      core.Symmetric(6, 13),
-					},
+				core.View{
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 					Children: []core.Node{
-						core.Text{Content: "挑战首领", Style: core.Style{Color: aeGoldBtnText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+						base.Button{
+							TestID: fmt.Sprintf("raid-queue-boss-%d", idx),
+							OnPress: func(core.PressEvent) {
+								a.raidFinderTarget.Set(idx)
+								a.startRaidQueue(idx, a.lfgDifficulty.Get())
+							},
+							Style: core.Style{
+								Background:   aeNavy,
+								BorderWidth:  1,
+								BorderColor:  aeNavy,
+								CornerRadius: 999,
+								Padding:      core.Symmetric(5, 10),
+							},
+							Children: []core.Node{
+								core.Text{Content: "跨服匹配", Style: core.Style{Color: aeNavyIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+							},
+						},
+						base.Button{
+							TestID: fmt.Sprintf("raid-enter-boss-%d", idx),
+							OnPress: func(core.PressEvent) {
+								diff := a.lfgDifficulty.Get()
+								a.enterSelectedDungeon(meta.WingIdx, diff)
+							},
+							Style: core.Style{
+								Background:   aeGold,
+								BorderWidth:  1.1,
+								BorderColor:  aeGoldBorder,
+								CornerRadius: 999,
+								Padding:      core.Symmetric(5, 11),
+							},
+							Children: []core.Node{
+								core.Text{Content: "直接挑战", Style: core.Style{Color: aeGoldBtnText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+							},
+						},
+					},
+				},
+			},
+		}
+	}
+
+	raidRoleBtn := func(testID, label string, roleBit uint8, sig *core.Signal[bool]) core.Node {
+		return base.Button{
+			TestID: testID,
+			OnPress: func(core.PressEvent) {
+				next := !sig.Get()
+				if !next {
+					other := 0
+					if a.lfgRoleTank.Get() && roleBit != protocol.QueueRoleTank {
+						other++
+					}
+					if a.lfgRoleHeal.Get() && roleBit != protocol.QueueRoleHealer {
+						other++
+					}
+					if a.lfgRoleDPS.Get() && roleBit != protocol.QueueRoleDPS {
+						other++
+					}
+					if other == 0 {
+						return
+					}
+				}
+				sig.Set(next)
+			},
+			StyleFunc: func() core.Style {
+				on := sig.Get()
+				bg := aeCreamCard
+				bdr := aeCreamBorder
+				if on {
+					bg = aeCreamSelBg
+					bdr = core.RGB(0x7c3aed)
+				}
+				return core.Style{
+					Background:   bg,
+					BorderWidth:  1.2,
+					BorderColor:  bdr,
+					CornerRadius: 999,
+					Padding:      core.Symmetric(3, 10),
+				}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: label,
+					StyleFunc: func() core.Style {
+						col := aeNavy
+						if sig.Get() {
+							col = core.RGB(0x5b21b6)
+						}
+						return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
@@ -265,7 +340,7 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 
 	return core.View{
 		TestID: "lfg-raid-view",
-		Style:  core.Style{Gap: 8},
+		Style:  core.Style{Gap: 6},
 		Children: []core.Node{
 			// 4-Difficulty selector bar
 			core.View{
@@ -273,38 +348,124 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 				Children: diffBtns,
 			},
 			a.mythicPlusKeyBar(),
-			// Raid Header Summary Banner
+			// 10-Player Cross-Realm Raid Finder Bar (LFR)
 			core.View{
+				TestID: "raid-finder-bar",
 				Style: core.Style{
-					Direction:      core.Row,
-					JustifyContent: core.JustifySpaceBetween,
-					AlignItems:     core.AlignCenter,
-					Background:     aeCreamAlt,
-					BorderWidth:    1,
-					BorderColor:    aeCreamBorder,
-					CornerRadius:   10,
-					Padding:        core.Symmetric(6, 12),
+					Background:   core.RGB(0xf5f3ff),
+					BorderWidth:  1.2,
+					BorderColor:  core.RGB(0x7c3aed),
+					CornerRadius: 11,
+					Padding:      core.Symmetric(7, 11),
+					Gap:          5,
 				},
 				Children: []core.Node{
-					core.Text{
-						ContentFunc: func() string {
-							prof := a.profileSig.Get()
-							diff := a.lfgDifficulty.Get()
-							done := bits.OnesCount8(raidBossMaskForDiff(prof, diff))
-							lockID := uint32(0)
-							if prof != nil && prof.InstanceProgress != nil {
-								lockID = prof.InstanceProgress.RaidLockoutID
-							}
-							return fmt.Sprintf("「%s」10 人团本（2 坦 · 2 奶 · 6 攻）· %s进度 %d/3 · 进度ID #%d",
-								data.RaidName, dungeonDifficultyLabel(diff), done, lockID)
+					core.View{
+						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 8},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{Background: core.RGB(0x5b21b6), CornerRadius: 999, Padding: core.Symmetric(1, 7)},
+										Children: []core.Node{
+											core.Text{Content: "跨服团队查找器", Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+										},
+									},
+									core.Text{
+										ContentFunc: func() string {
+											prof := a.profileSig.Get()
+											diff := a.lfgDifficulty.Get()
+											done := bits.OnesCount8(raidBossMaskForDiff(prof, diff))
+											lockID := uint32(0)
+											if prof != nil && prof.InstanceProgress != nil {
+												lockID = prof.InstanceProgress.RaidLockoutID
+											}
+											return fmt.Sprintf("「%s」2坦/2奶/6攻 · %s进度 %d/3 · ID #%d",
+												data.RaidName, dungeonDifficultyLabel(diff), done, lockID)
+										},
+										Style: core.Style{Color: core.RGB(0x4c1d95), FontSize: 11, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+								Children: []core.Node{
+									core.Text{Content: "职责", Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									raidRoleBtn("raid-role-tank", "坦克", protocol.QueueRoleTank, a.lfgRoleTank),
+									raidRoleBtn("raid-role-heal", "治疗", protocol.QueueRoleHealer, a.lfgRoleHeal),
+									raidRoleBtn("raid-role-dps", "输出", protocol.QueueRoleDPS, a.lfgRoleDPS),
+								},
+							},
 						},
-						Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 8},
+						Children: []core.Node{
+							core.Text{
+								TestID: "raid-finder-bonus-text",
+								ContentFunc: func() string {
+									if q := a.activeQueue(); q != nil && q.IsRaid {
+										return fmt.Sprintf("跨服团本匹配中（%s）· 坦克 %d/2 · 治疗 %d/2 · 输出 %d/6",
+											formatQueueTimer(q.ElapsedSec), q.TanksFound, q.HealersFound, q.DPSFound)
+									}
+									prof := a.profileSig.Get()
+									dailyFirst := prof == nil || !prof.DailyRandomClaimed
+									g, xp, sh := progression.RaidFinderBonus(a.lfgDifficulty.Get(), dailyFirst, true)
+									return fmt.Sprintf("随机 10 人团本跨服匹配奖励：金币 +%d · 经验 +%d · 星辉结晶 ×%d（含紧缺补给）", g, xp, sh)
+								},
+								Style: core.Style{Color: core.RGB(0x6d28d9), FontSize: 10.5, FontWeight: core.FontWeightBold},
+							},
+							core.Show{
+								When: func() bool {
+									q := a.activeQueue()
+									return q != nil && q.IsRaid
+								},
+								Then: func(*core.Scope) core.Node {
+									return base.Button{
+										TestID: "lfg-raid-cancel-btn",
+										OnPress: func(core.PressEvent) {
+											a.sendQueueAction(protocol.QueueActCancel)
+										},
+										Style: core.Style{
+											Background:   aeNavyDark,
+											BorderWidth:  1,
+											BorderColor:  aeGoldBorder,
+											CornerRadius: 999,
+											Padding:      core.Symmetric(5, 13),
+										},
+										Children: []core.Node{
+											core.Text{Content: "取消团本匹配", Style: core.Style{Color: aeNavyIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
+										},
+									}
+								},
+								Else: func(*core.Scope) core.Node {
+									return base.Button{
+										TestID: "lfg-raid-queue-btn",
+										OnPress: func(core.PressEvent) {
+											a.raidFinderTarget.Set(lfgSelectRandom)
+											a.startRaidQueue(lfgSelectRandom, a.lfgDifficulty.Get())
+										},
+										Style: core.Style{
+											Background:   core.RGB(0x6d28d9),
+											BorderWidth:  1.2,
+											BorderColor:  core.RGB(0x4c1d95),
+											CornerRadius: 999,
+											Padding:      core.Symmetric(5, 14),
+										},
+										Children: []core.Node{
+											core.Text{Content: "随机 10 人团本匹配（跨服）", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11, FontWeight: core.FontWeightBold}},
+										},
+									}
+								},
+							},
+						},
 					},
 				},
 			},
 			// 3 Sequential Raid Bosses
 			core.View{
-				Style:    core.Style{Gap: 7},
+				Style:    core.Style{Gap: 5},
 				Children: bossCards,
 			},
 			// Bottom Action Bar: Resume Raid + Claim 3/3 Vault + Reset Lockout
@@ -325,7 +486,7 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 							BorderWidth:    1.3,
 							BorderColor:    aeGoldDarkText,
 							CornerRadius:   999,
-							Padding:        core.Symmetric(8, 16),
+							Padding:        core.Symmetric(7, 16),
 							JustifyContent: core.JustifyCenter,
 							AlignItems:     core.AlignCenter,
 						},
@@ -342,7 +503,7 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 									}
 									return fmt.Sprintf("继续 10 人团本开荒（第 %d/3 首领 · %s）", nextIdx+1, data.RaidBosses[nextIdx].Name)
 								},
-								Style: core.Style{Color: aeGoldBtnText, FontSize: 12.5, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold},
 							},
 						},
 					},
@@ -369,7 +530,7 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 								BorderWidth:  1.1,
 								BorderColor:  bd,
 								CornerRadius: 999,
-								Padding:      core.Symmetric(8, 13),
+								Padding:      core.Symmetric(7, 12),
 							}
 						},
 						Children: []core.Node{
@@ -385,12 +546,12 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 									prof := a.profileSig.Get()
 									claimed := prof != nil && prof.InstanceProgress != nil && prof.InstanceProgress.RaidChestClaimed
 									if claimed {
-										return core.Style{Color: core.RGB(0x166534), FontSize: 11.5, FontWeight: core.FontWeightBold}
+										return core.Style{Color: core.RGB(0x166534), FontSize: 11, FontWeight: core.FontWeightBold}
 									}
 									if raidAnyFullCleared(prof) {
-										return core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold}
+										return core.Style{Color: core.RGB(0xffffff), FontSize: 11, FontWeight: core.FontWeightBold}
 									}
-									return core.Style{Color: aeTextSubOnCr, FontSize: 11.5, FontWeight: core.FontWeightBold}
+									return core.Style{Color: aeTextSubOnCr, FontSize: 11, FontWeight: core.FontWeightBold}
 								},
 							},
 						},
@@ -405,10 +566,10 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 							BorderWidth:  1,
 							BorderColor:  aeCreamBorder,
 							CornerRadius: 999,
-							Padding:      core.Symmetric(8, 12),
+							Padding:      core.Symmetric(7, 11),
 						},
 						Children: []core.Node{
-							core.Text{Content: "重置进度", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "重置进度", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 						},
 					},
 				},

@@ -175,13 +175,31 @@ func (a *clientApp) startDungeonQueue(sel int, diff uint8) {
 		label = dungeonWingMetas[sel].title
 	}
 	a.sendQueueAction(protocol.PackQueueJoin(wing, diff, mask))
-	a.appendLocalSystemChat(fmt.Sprintf("已加入匹配队列：%s（%s）", label, dungeonDifficultyLabel(diff)))
+	a.appendLocalSystemChat(fmt.Sprintf("已加入地下城查找器队列：%s（%s）", label, dungeonDifficultyLabel(diff)))
+}
+
+func (a *clientApp) startRaidQueue(sel int, diff uint8) {
+	mask := a.lfgRoleMask()
+	boss := protocol.QueueRaidRandom
+	label := "随机 10 人团本"
+	if sel >= 0 && sel < len(data.RaidBosses) {
+		boss = uint8(sel)
+		label = data.RaidBosses[sel].Name
+	}
+	a.sendQueueAction(protocol.PackRaidQueueJoin(boss, diff, mask))
+	a.appendLocalSystemChat(fmt.Sprintf("已加入跨服团队查找器：%s（%s · 10人）", label, dungeonDifficultyLabel(diff)))
 }
 
 func (a *clientApp) openRandomDungeonFinder() {
 	a.closeAllModals()
 	a.lfgTab.Set(0)
 	a.lfgSelected.Set(lfgSelectRandom)
+	a.lfgOpen.Set(true)
+}
+
+func (a *clientApp) openCrossRealmFinder() {
+	a.closeAllModals()
+	a.lfgTab.Set(2)
 	a.lfgOpen.Set(true)
 }
 
@@ -656,7 +674,12 @@ func (a *clientApp) lfgModal() core.Node {
 												return ""
 											}
 											name := "随机秘境"
-											if !q.Random {
+											if q.IsRaid {
+												name = "跨服随机团本"
+												if !q.Random {
+													name = "跨服团本·" + dungeonWingShortName(data.RaidWingStart+q.Wing)
+												}
+											} else if !q.Random {
 												name = dungeonWingShortName(q.Wing)
 											}
 											return fmt.Sprintf("匹配中：%s[%s] · %s", name, dungeonDifficultyLabel(q.Difficulty), formatQueueTimer(q.ElapsedSec))
@@ -671,9 +694,24 @@ func (a *clientApp) lfgModal() core.Node {
 							core.View{
 								Style: core.Style{Direction: core.Row, Gap: 5},
 								Children: []core.Node{
-									queueRoleChip("坦克", func(q *protocol.DungeonQueueView) (uint8, uint8) { return q.TanksFound, 1 }),
-									queueRoleChip("治疗", func(q *protocol.DungeonQueueView) (uint8, uint8) { return q.HealersFound, 1 }),
-									queueRoleChip("输出", func(q *protocol.DungeonQueueView) (uint8, uint8) { return q.DPSFound, 3 }),
+									queueRoleChip("坦克", func(q *protocol.DungeonQueueView) (uint8, uint8) {
+										if q.IsRaid {
+											return q.TanksFound, 2
+										}
+										return q.TanksFound, 1
+									}),
+									queueRoleChip("治疗", func(q *protocol.DungeonQueueView) (uint8, uint8) {
+										if q.IsRaid {
+											return q.HealersFound, 2
+										}
+										return q.HealersFound, 1
+									}),
+									queueRoleChip("输出", func(q *protocol.DungeonQueueView) (uint8, uint8) {
+										if q.IsRaid {
+											return q.DPSFound, 6
+										}
+										return q.DPSFound, 3
+									}),
 								},
 							},
 						},
@@ -1041,31 +1079,40 @@ func (a *clientApp) lfgModal() core.Node {
 			return core.Show{
 				When: func() bool { return a.lfgTab.Get() == 1 },
 				Then: func(*core.Scope) core.Node { return a.raidTabView(raidDiffBtns) },
-				Else: func(*core.Scope) core.Node { return a.instanceProgressTabView() },
+				Else: func(*core.Scope) core.Node {
+					return core.Show{
+						When: func() bool { return a.lfgTab.Get() == 2 },
+						Then: func(*core.Scope) core.Node { return a.crossRealmTabView() },
+						Else: func(*core.Scope) core.Node { return a.instanceProgressTabView() },
+					}
+				},
 			}
 		},
 	}
 
 	return a.creamPanelWindow(
 		"lfg", "lfg-modal", "lfg-titlebar", "lfg-close",
-		"副本秘境 · 地下城与团队副本",
+		"副本匹配 · 地下城 / 团队查找器与跨服组队",
 		func() string {
 			switch a.lfgTab.Get() {
 			case 1:
-				return "「星穹深渊圣殿」10 人团队副本 · 2 坦 / 2 奶 / 6 攻 · 三首领连续开荒与每周宝库"
+				return "「星穹深渊圣殿」10 人跨服团队查找器（2 坦 / 2 奶 / 6 攻）· 随机团本奖励与三首领开荒"
 			case 2:
+				return "跨服预组队招募大厅 · 与风鸣群岛 / 龙脊雪域 / 星陨之巅 / 翡翠圣域冒险者实时互通组队"
+			case 3:
 				return "查看五人地下城 4 难度速通纪录、M+ 最高钥石层数与团队副本每周进度锁"
 			default:
 				if a.lfgSelected.Get() == lfgSelectRandom {
-					return "随机五人地下城智能匹配铁三角阵容 · 支持普通/英雄/史诗/M+ 词缀挑战"
+					return "地下城查找器 · 5 人铁三角跨服智能匹配 · 支持普通/英雄/史诗/M+ 词缀挑战"
 				}
-				return "选择五人地下城与难度（普通 / 英雄 / 史诗 / M+），立即满编挑战或加入队列"
+				return "选择五人地下城与难度（普通 / 英雄 / 史诗 / M+），立即满编挑战或加入跨服队列"
 			}
 		},
 		[]creamTabSpec{
-			{testID: "lfg-tab-0", label: "五人地下城", active: func() bool { return a.lfgTab.Get() == 0 }, onTap: func() { a.lfgTab.Set(0) }},
-			{testID: "lfg-tab-1", label: "团队副本", active: func() bool { return a.lfgTab.Get() == 1 }, onTap: func() { a.lfgTab.Set(1) }},
-			{testID: "lfg-tab-2", label: "副本进度", active: func() bool { return a.lfgTab.Get() == 2 }, onTap: func() { a.lfgTab.Set(2) }},
+			{testID: "lfg-tab-0", label: "地下城查找器", active: func() bool { return a.lfgTab.Get() == 0 }, onTap: func() { a.lfgTab.Set(0) }},
+			{testID: "lfg-tab-1", label: "团队查找器", active: func() bool { return a.lfgTab.Get() == 1 }, onTap: func() { a.lfgTab.Set(1) }},
+			{testID: "lfg-tab-2", label: "跨服组队", active: func() bool { return a.lfgTab.Get() == 2 }, onTap: func() { a.lfgTab.Set(2) }},
+			{testID: "lfg-tab-3", label: "副本进度", active: func() bool { return a.lfgTab.Get() == 3 }, onTap: func() { a.lfgTab.Set(3) }},
 		},
 		820, 565, core.Point{},
 		func() { a.lfgOpen.Set(false) },
@@ -1074,7 +1121,13 @@ func (a *clientApp) lfgModal() core.Node {
 }
 
 func (a *clientApp) readyCheckOverlay() core.Node {
-	memberRow := func(idx int) core.Node {
+	memberRow := func(idx int, compact bool) core.Node {
+		pad := core.Symmetric(6, 10)
+		nameFS := core.Points(12)
+		if compact {
+			pad = core.Symmetric(4, 8)
+			nameFS = 11
+		}
 		return core.View{
 			Style: core.Style{
 				Width:          core.Pct(100),
@@ -1085,11 +1138,12 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 				BorderWidth:    1,
 				BorderColor:    core.RGBA(0x64748b, 0.35),
 				CornerRadius:   9,
-				Padding:        core.Symmetric(6, 10),
+				Padding:        pad,
+				Gap:            6,
 			},
 			Children: []core.Node{
 				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 					Children: []core.Node{
 						core.View{
 							StyleFunc: func() core.Style {
@@ -1107,7 +1161,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 									BorderWidth:  1,
 									BorderColor:  border,
 									CornerRadius: 999,
-									Padding:      core.Symmetric(1, 7),
+									Padding:      core.Symmetric(1, 6),
 								}
 							},
 							Children: []core.Node{
@@ -1134,7 +1188,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 											}
 										}
 										_, _, _, fg := zhPartyRole(role)
-										return core.Style{Color: fg, FontSize: 10, FontWeight: core.FontWeightBold}
+										return core.Style{Color: fg, FontSize: 9.5, FontWeight: core.FontWeightBold}
 									},
 								},
 							},
@@ -1146,11 +1200,23 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 								}
 								if q := a.activeQueue(); q != nil && idx-1 < len(q.Matched) {
 									m := q.Matched[idx-1]
-									return fmt.Sprintf("%s · Lv.%d", m.Name, m.Level)
+									return fmt.Sprintf("%s Lv.%d", m.Name, m.Level)
 								}
 								return ""
 							},
-							Style: core.Style{Color: aeIvory, FontSize: 12, FontWeight: core.FontWeightSemibold},
+							Style: core.Style{Color: aeIvory, FontSize: nameFS, FontWeight: core.FontWeightSemibold},
+						},
+						core.Text{
+							ContentFunc: func() string {
+								if idx == 0 {
+									return "· " + progression.LocalRealmName
+								}
+								if q := a.activeQueue(); q != nil && idx-1 < len(q.Matched) && q.Matched[idx-1].Realm != "" {
+									return "· " + q.Matched[idx-1].Realm
+								}
+								return ""
+							},
+							Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 9.5, FontWeight: core.FontWeightSemibold},
 						},
 					},
 				},
@@ -1163,18 +1229,24 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 					},
 					StyleFunc: func() core.Style {
 						if idx == 0 {
-							return core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}
+							return core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}
 						}
-						return core.Style{Color: core.RGB(0x4ade80), FontSize: 11, FontWeight: core.FontWeightBold}
+						return core.Style{Color: core.RGB(0x4ade80), FontSize: 10.5, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
 		}
 	}
 
-	squadRows := make([]core.Node, 5)
+	squadRows5 := make([]core.Node, 5)
 	for i := range 5 {
-		squadRows[i] = memberRow(i)
+		squadRows5[i] = memberRow(i, false)
+	}
+	raidCol1 := make([]core.Node, 5)
+	raidCol2 := make([]core.Node, 5)
+	for i := range 5 {
+		raidCol1[i] = memberRow(i, true)
+		raidCol2[i] = memberRow(i+5, true)
 	}
 
 	return core.View{
@@ -1192,29 +1264,67 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 		},
 		Children: []core.Node{
 			core.View{
-				Style: core.Style{
-					Width:        core.Pt(468),
-					Background:   core.RGBA(0x0e152c, 0.96),
-					BorderWidth:  1.6,
-					BorderColor:  core.RGBA(0xf3d48a, 0.78),
-					CornerRadius: 18,
-					Padding:      core.All(22),
-					AlignItems:   core.AlignCenter,
-					Gap:          12,
+				StyleFunc: func() core.Style {
+					w := core.Points(486)
+					if q := a.activeQueue(); q != nil && q.IsRaid {
+						w = 640
+					}
+					return core.Style{
+						Width:        core.Pt(w),
+						Background:   core.RGBA(0x0e152c, 0.96),
+						BorderWidth:  1.6,
+						BorderColor:  core.RGBA(0xf3d48a, 0.78),
+						CornerRadius: 18,
+						Padding:      core.All(20),
+						AlignItems:   core.AlignCenter,
+						Gap:          11,
+					}
 				},
 				Children: []core.Node{
-					// Header + countdown pill
+					// Header + Cross-Realm badge + countdown pill
 					core.View{
 						Style: core.Style{Width: core.Pct(100), Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 						Children: []core.Node{
-							core.Text{
-								ContentFunc: func() string {
-									if q := a.activeQueue(); q != nil && q.Random {
-										return "随机秘境 · 队伍已就绪"
-									}
-									return "秘境小队已就绪"
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											q := a.activeQueue()
+											if q != nil && q.IsRaid {
+												if q.Random {
+													return "随机 10 人团本 · 已就绪"
+												}
+												return "10 人团队查找器 · 已就绪"
+											}
+											if q != nil && q.Random {
+												return "随机秘境 · 队伍已就绪"
+											}
+											return "秘境小队已就绪"
+										},
+										Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 19, FontWeight: core.FontWeightBold},
+									},
+									core.Show{
+										When: func() bool {
+											q := a.activeQueue()
+											return q != nil && q.CrossRealm
+										},
+										Then: func(*core.Scope) core.Node {
+											return core.View{
+												Style: core.Style{
+													Background:   core.RGB(0x0369a1),
+													BorderWidth:  1,
+													BorderColor:  core.RGB(0x38bdf8),
+													CornerRadius: 999,
+													Padding:      core.Symmetric(2, 8),
+												},
+												Children: []core.Node{
+													core.Text{Content: "跨服互联", Style: core.Style{Color: core.RGB(0xe0f2fe), FontSize: 10, FontWeight: core.FontWeightBold}},
+												},
+											}
+										},
+									},
 								},
-								Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 20, FontWeight: core.FontWeightBold},
 							},
 							core.View{
 								Style: core.Style{
@@ -1237,7 +1347,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 							},
 						},
 					},
-					// Rolled dungeon target banner
+					// Rolled target banner
 					core.View{
 						Style: core.Style{
 							Width:        core.Pct(100),
@@ -1253,6 +1363,9 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 						Children: []core.Node{
 							core.Image{
 								SourceFunc: func() core.ImageSource {
+									if q := a.activeQueue(); q != nil && q.IsRaid {
+										return artImageSource("dungeon_3.jpg")
+									}
 									idx := 0
 									if q := a.activeQueue(); q != nil && int(q.Wing) < len(dungeonWingMetas) {
 										idx = int(q.Wing)
@@ -1271,6 +1384,9 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 											if q == nil {
 												return ""
 											}
+											if q.IsRaid {
+												return fmt.Sprintf("%s · %s难度（10 人）", dungeonWingDisplayName(data.RaidWingStart+(q.Wing%data.RaidBossCount)), dungeonDifficultyLabel(q.Difficulty))
+											}
 											return fmt.Sprintf("%s · %s难度", dungeonWingDisplayName(q.Wing), dungeonDifficultyLabel(q.Difficulty))
 										},
 										Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold},
@@ -1284,6 +1400,9 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 											if q.Random && q.BonusGold > 0 {
 												return fmt.Sprintf("随机额外奖励：金币 +%d · 经验 +%d · 星辉结晶 ×%d", q.BonusGold, q.BonusXP, q.BonusShards)
 											}
+											if q.IsRaid {
+												return "10 人跨服团队（2 坦 / 2 奶 / 6 攻）已集结，进入即开荒团队副本"
+											}
 											return "5 人铁三角阵容已集结，进入即激活团队共鸣"
 										},
 										Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightSemibold},
@@ -1292,10 +1411,38 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 							},
 						},
 					},
-					// 5-player matched squad list
-					core.View{
-						Style:    core.Style{Width: core.Pct(100), Gap: 5},
-						Children: squadRows,
+					// Matched Roster: 2-column 10-player grid for Raid Finder, 1-column 5-player list for Dungeon Finder
+					core.Show{
+						When: func() bool {
+							q := a.activeQueue()
+							return q != nil && q.IsRaid
+						},
+						Then: func(*core.Scope) core.Node {
+							return core.View{
+								TestID: "ready-check-raid-grid",
+								Style:  core.Style{Width: core.Pct(100), Direction: core.Row, Gap: 10},
+								Children: []core.Node{
+									core.View{
+										Style: core.Style{FlexGrow: 1, Gap: 4},
+										Children: append([]core.Node{
+											core.Text{Content: "第一小队（1-5）", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+										}, raidCol1...),
+									},
+									core.View{
+										Style: core.Style{FlexGrow: 1, Gap: 4},
+										Children: append([]core.Node{
+											core.Text{Content: "第二小队（6-10）", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+										}, raidCol2...),
+									},
+								},
+							}
+						},
+						Else: func(*core.Scope) core.Node {
+							return core.View{
+								Style:    core.Style{Width: core.Pct(100), Gap: 5},
+								Children: squadRows5,
+							}
+						},
 					},
 					// Decline / Accept buttons
 					core.View{
@@ -1316,11 +1463,32 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 									core.Text{Content: "离开队列", Style: core.Style{Color: aeGoldText, FontSize: 13, FontWeight: core.FontWeightBold}},
 								},
 							},
-							goldPillBtn("ready-check-accept", "进入秘境", func() {
-								a.victoryDismissed.Set(false)
-								a.closeAllModals()
-								a.sendQueueAction(protocol.QueueActAccept)
-							}),
+							base.Button{
+								TestID: "ready-check-accept",
+								OnPress: func(core.PressEvent) {
+									a.victoryDismissed.Set(false)
+									a.closeAllModals()
+									a.sendQueueAction(protocol.QueueActAccept)
+								},
+								Style: core.Style{
+									Background:   aeGold,
+									BorderWidth:  1.2,
+									BorderColor:  aeGoldBorder,
+									CornerRadius: 999,
+									Padding:      core.Symmetric(9, 26),
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											if q := a.activeQueue(); q != nil && q.IsRaid {
+												return "进入 10 人团本"
+											}
+											return "进入秘境"
+										},
+										Style: core.Style{Color: aeGoldBtnText, FontSize: 13, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
 						},
 					},
 				},

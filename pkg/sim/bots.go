@@ -95,12 +95,6 @@ func (w *World) syncBots() {
 		return
 	}
 
-	// 10-Player Raid ("星穹深渊圣殿"): automatically fill full 2T / 2H / 6D Raid roster!
-	if w.currentEncounter().IsRaid {
-		w.syncRaidOrFiveManBots(2, 2, 6)
-		return
-	}
-
 	// Check if a human player has an active formed party with recruited companions.
 	var customLeader *playerState
 	for _, id := range w.sortedPeerIDs() {
@@ -110,9 +104,77 @@ func (w *World) syncBots() {
 			break
 		}
 	}
+
+	// 10-Player Raid ("星穹深渊圣殿"): use the player's formed/matched Raid squad if
+	// present (topping up any open seats to 10), otherwise fill default 2T/2H/6D roster.
+	if w.currentEncounter().IsRaid {
+		if customLeader != nil && customLeader.profile.Party.IsRaid {
+			want := make(map[netplay.PeerID]bool, 9)
+			var curRole [3]int
+			for _, p := range w.players {
+				if !p.isBot {
+					curRole[p.classIdx%3]++
+				}
+			}
+			slot := 0
+			for _, m := range customLeader.profile.Party.Members {
+				if slot >= 9 {
+					break
+				}
+				c := m.Class % 3
+				botID := BotPeerBase + netplay.PeerID(10+slot)
+				slot++
+				curRole[c]++
+				want[botID] = true
+				if cur, exists := w.players[botID]; !exists || cur.name != m.Name || cur.classIdx != c {
+					delete(w.players, botID)
+					ap := protocol.DefaultAppearance(c)
+					ap.HairColor = uint8((int(c)*2 + slot) % 8)
+					ap.OutfitColor = uint8((int(c)*2 + slot) % 6)
+					_ = w.addParticipant(botID, m.Name, c, protocol.GenderFemale, ap, true)
+				}
+			}
+			// Top up remaining seats to 10 total players (2T/2H/6D).
+			need := [3]int{max(0, 2-curRole[0]), max(0, 2-curRole[1]), max(0, 6-curRole[2])}
+			for _, preset := range raidBotRoster {
+				if slot >= 9 {
+					break
+				}
+				c := preset.class % 3
+				if need[c] <= 0 {
+					continue
+				}
+				need[c]--
+				botID := BotPeerBase + netplay.PeerID(10+slot)
+				slot++
+				want[botID] = true
+				if cur, exists := w.players[botID]; !exists || cur.name != preset.name || cur.classIdx != c {
+					delete(w.players, botID)
+					ap := protocol.DefaultAppearance(c)
+					ap.HairColor = preset.hair
+					ap.OutfitColor = preset.outfit
+					_ = w.addParticipant(botID, preset.name, c, preset.gender, ap, true)
+				}
+			}
+			for id, p := range w.players {
+				if p.isBot && !want[id] {
+					delete(w.players, id)
+					if w.boss.targetPeer == id {
+						w.boss.targetPeer = 0
+					}
+				}
+			}
+			return
+		}
+		w.syncRaidOrFiveManBots(2, 2, 6)
+		return
+	}
+
 	if customLeader != nil {
-		want := make(map[netplay.PeerID]bool, len(customLeader.profile.Party.Members))
-		for i, m := range customLeader.profile.Party.Members {
+		limit := min(4, len(customLeader.profile.Party.Members))
+		want := make(map[netplay.PeerID]bool, limit)
+		for i := range limit {
+			m := customLeader.profile.Party.Members[i]
 			botID := BotPeerBase + netplay.PeerID(10+i)
 			want[botID] = true
 			if cur, exists := w.players[botID]; !exists || cur.name != m.Name || cur.classIdx != m.Class%3 {
