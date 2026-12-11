@@ -109,12 +109,29 @@ func TestElementalReactionsMythicScalingAndOverworldMobs(t *testing.T) {
 		t.Fatal("expected Pyro + Electro to trigger Overload elemental reaction")
 	}
 
-	// Return to Overworld (ZoneHub): verify 10 wild monsters spawn on terrain.
+	// Return to Overworld (ZoneHub): every regular camp spawns a pack of 2-4 monsters (2 + camp index mod 3) and every world elite or boss spawns alone.
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdReturnHub})
 	w.Step()
 	hubSnap := w.Snapshot()
-	if hubSnap.Zone != protocol.ZoneHub || len(hubSnap.Adds) != len(world.MonsterCamps) {
-		t.Fatalf("expected %d overworld wild monsters, got %d (zone=%d)", len(world.MonsterCamps), len(hubSnap.Adds), hubSnap.Zone)
+	wantMobs := 0
+	for i, camp := range world.MonsterCamps {
+		if camp.Kind >= 4 {
+			wantMobs++
+		} else {
+			wantMobs += 2 + i%3
+		}
+	}
+	if hubSnap.Zone != protocol.ZoneHub || len(hubSnap.Adds) != wantMobs {
+		t.Fatalf("expected %d overworld wild monsters, got %d (zone=%d)", wantMobs, len(hubSnap.Adds), hubSnap.Zone)
+	}
+	perName := make(map[string]int)
+	for _, a := range hubSnap.Adds {
+		perName[a.Name]++
+	}
+	for i, camp := range world.MonsterCamps {
+		if camp.Kind < 4 && perName[camp.Name] < 2 {
+			t.Fatalf("camp %d %q spawned %d monsters, want a pack", i, camp.Name, perName[camp.Name])
+		}
 	}
 
 	// Invest Lv.1 talent point & buy a potion & teleport to default Sanctuary waypoint.
@@ -291,5 +308,31 @@ func TestOverworldAnemoculusBoostsMaxStamina(t *testing.T) {
 	after := w.Snapshot().Players[0]
 	if after.MaxStamina < 109.5 {
 		t.Fatalf("expected collecting Anemoculus to raise MaxStamina from 100 -> 110, got %.1f", after.MaxStamina)
+	}
+}
+
+func TestOverworldPacksSpawnDeterministicallyAroundTheirCamp(t *testing.T) {
+	spawn := func() []protocol.AddSnapshot {
+		w, err := sim.NewWorld(202, 30)
+		if err != nil {
+			t.Fatalf("NewWorld: %v", err)
+		}
+		w.SetStartInHub(true)
+		return w.Snapshot().Adds
+	}
+	a, b := spawn(), spawn()
+	if len(a) != len(b) || len(a) <= len(world.MonsterCamps) {
+		t.Fatalf("spawned %d and %d monsters for %d camps, want the same packs both times", len(a), len(b), len(world.MonsterCamps))
+	}
+	seen := make(map[[2]float32]bool, len(a))
+	for i := range a {
+		if a[i].EntityID != b[i].EntityID || a[i].X != b[i].X || a[i].Z != b[i].Z {
+			t.Fatalf("monster %d differs between two worlds: %+v vs %+v", i, a[i], b[i])
+		}
+		// Pack members fall back to the camp center only next to town or water; every other member stands apart.
+		seen[[2]float32{a[i].X, a[i].Z}] = true
+	}
+	if len(seen) <= len(world.MonsterCamps) {
+		t.Fatalf("only %d distinct spawn spots for %d monsters, want packs spread around their camps", len(seen), len(a))
 	}
 }
