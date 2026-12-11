@@ -54,6 +54,48 @@ type Session struct {
 	lastRecv    time.Time
 	lastErr     error
 	sendErrs    int
+	// Snapshot delta bases: the MsgSnapshot encodings of the latest snapshots of the current room, by tick (see protocol.MsgSnapshotDelta).
+	raws     [rawKeep]rawSnapshot
+	rawNext  int
+	deltaDec protocol.DeltaDecoder
+}
+
+// rawKeep is how many snapshot encodings the session keeps as delta bases; it is twice the server's window, so a base the server may still use is always held.
+const rawKeep = 16
+
+type rawSnapshot struct {
+	tick uint64
+	buf  []byte
+}
+
+// keepRaw stores the encoding of the snapshot of tick as a delta base; the caller holds s.mu.
+func (s *Session) keepRaw(tick uint64, raw []byte) {
+	r := &s.raws[s.rawNext]
+	r.tick = tick
+	r.buf = append(r.buf[:0], raw...)
+	s.rawNext = (s.rawNext + 1) % rawKeep
+}
+
+// rawBase returns the stored encoding a delta payload refers to, or nil; the caller holds s.mu.
+func (s *Session) rawBase(delta []byte) []byte {
+	tick, err := protocol.DeltaBaseTick(delta)
+	if err != nil || tick == 0 {
+		return nil
+	}
+	for i := range s.raws {
+		if s.raws[i].tick == tick && len(s.raws[i].buf) > 0 {
+			return s.raws[i].buf
+		}
+	}
+	return nil
+}
+
+// clearRaws forgets every delta base (the room changed, so its ticks no longer apply); the caller holds s.mu.
+func (s *Session) clearRaws() {
+	for i := range s.raws {
+		s.raws[i].tick = 0
+		s.raws[i].buf = s.raws[i].buf[:0]
+	}
 }
 
 // NewSession binds a client session to tr targeting serverPeer.
@@ -87,6 +129,9 @@ func (s *Session) Poll() {
 		case protocol.MsgWelcome:
 			if w, err := protocol.DecodeWelcome(pkt.Payload); err == nil {
 				s.mu.Lock()
+				if w.RoomID != s.welcome.RoomID {
+					s.clearRaws()
+				}
 				s.welcome = w
 				s.hasWelcome = true
 				s.hasReject = false
@@ -106,6 +151,7 @@ func (s *Session) Poll() {
 				s.hasWelcome = false
 				s.hasSnapshot = false
 				s.hasPrev = false
+				s.clearRaws()
 				s.mu.Unlock()
 			}
 		case protocol.MsgJoinReject:
@@ -120,17 +166,37 @@ func (s *Session) Poll() {
 				}
 				s.mu.Unlock()
 			}
-		case protocol.MsgSnapshot:
+		case protocol.MsgSnapshot, protocol.MsgSnapshotDelta:
 			s.mu.Lock()
 			if s.moving {
 				// In-flight snapshots of the room we just left.
 				s.mu.Unlock()
 				continue
 			}
+			payload := pkt.Payload
+			if payload[0] == protocol.MsgSnapshotDelta {
+				// A delta against a snapshot we acknowledged; one whose base we no longer hold is skipped, and the server falls back to a full snapshot once that base leaves its own window.
+				base := s.rawBase(payload)
+				if base == nil {
+					s.mu.Unlock()
+					continue
+				}
+				raw, err := s.deltaDec.Decode(payload, base)
+				if err != nil {
+					s.mu.Unlock()
+					continue
+				}
+				payload = raw
+			}
+			var ackTick uint64
 			dst := &s.ring[s.freeIdx]
-			if err := protocol.DecodeSnapshotInto(pkt.Payload, dst); err == nil {
+			if err := protocol.DecodeSnapshotInto(payload, dst); err == nil {
 				// A late snapshot of a previous room is dropped: its tick numbering is unrelated to the current room's.
 				staleRoom := s.hasWelcome && s.welcome.RoomID != 0 && dst.RoomID != s.welcome.RoomID
+				if !staleRoom {
+					s.keepRaw(dst.Tick, payload)
+					ackTick = dst.Tick
+				}
 				switch {
 				case staleRoom:
 				case !s.hasSnapshot:
@@ -151,6 +217,10 @@ func (s *Session) Poll() {
 				}
 			}
 			s.mu.Unlock()
+			if ackTick != 0 {
+				// The acknowledgement lets the server send the following snapshots as deltas against this one; servers that predate deltas ignore it.
+				_ = s.tr.Send(s.serverPeer, netplay.ChannelUnreliable, protocol.EncodeSnapshotAck(ackTick))
+			}
 		case protocol.MsgProfile:
 			if prof, err := protocol.DecodeProfile(pkt.Payload); err == nil {
 				s.mu.Lock()

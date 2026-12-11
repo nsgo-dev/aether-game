@@ -633,6 +633,12 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		}
 		return room
 
+	case protocol.MsgSnapshotAck:
+		if _, err := protocol.DecodeSnapshotAck(packet.Payload); err != nil {
+			return nil
+		}
+		return room
+
 	case protocol.MsgRoomList:
 		list := s.roomSummaries()
 		raw := protocol.EncodeRoomList(list)
@@ -1397,6 +1403,10 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 								s.routeChat(world, m, members, out)
 							}
 						}
+					case protocol.MsgSnapshotAck:
+						if tick, err := protocol.DecodeSnapshotAck(pkt.Payload); err == nil {
+							snaps.ack(m, tick)
+						}
 					}
 				}
 			}
@@ -1466,7 +1476,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					targets = append(targets, m)
 				}
 			}
-			if len(targets) == 0 {
+			if len(targets) == 0 || !snapshotDue(kind, len(targets), world.Tick()) {
 				return
 			}
 			world.FillSnapshot(&fullSnap)
