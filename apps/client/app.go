@@ -297,6 +297,7 @@ type clientApp struct {
 	auctionSubTab      *core.Signal[int] // 0=浏览拍品, 1=寄售上架
 	auctionCat         *core.Signal[string]
 	auctionQuery       *core.Signal[string]
+	auctionFilter      *core.Signal[auctionFilter]
 	auctionVer         *core.Signal[int]
 	auctionMsg         *core.Signal[string]
 	mailToDraft        *core.Signal[string]
@@ -657,6 +658,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		auctionSubTab:      core.NewSignal(cx, 0),
 		auctionCat:         core.NewSignal(cx, "全部"),
 		auctionQuery:       core.NewSignal(cx, ""),
+		auctionFilter:      core.NewSignal(cx, auctionFilter{Rarity: protocol.AuctionRarityAny}),
 		auctionVer:         core.NewSignal(cx, 0),
 		auctionMsg:         core.NewSignal(cx, ""),
 		mailToDraft:        core.NewSignal(cx, ""),

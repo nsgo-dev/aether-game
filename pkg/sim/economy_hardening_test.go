@@ -416,6 +416,16 @@ func TestAuctionSearchFiltersSortsAndPages(t *testing.T) {
 			t.Fatalf("%s: the fixture must contain at least one match", c.name)
 		}
 	}
+	// The name text also finds a seller's listings.
+	bySeller, total := collect(protocol.AuctionQuery{Name: "卖家1", Rarity: protocol.AuctionRarityAny})
+	if total != maxAuctionsPerSeller {
+		t.Fatalf("seller search found %d listings, want %d", total, maxAuctionsPerSeller)
+	}
+	for _, r := range bySeller {
+		if r.Seller != "卖家1" {
+			t.Fatalf("seller search returned %s's listing", r.Seller)
+		}
+	}
 	if levels, _ := collect(cases[len(cases)-1].q); len(levels) > 1 {
 		for i := 1; i < len(levels); i++ {
 			if w.describeAuctionItem(levels[i-1].ItemID).Level < w.describeAuctionItem(levels[i].ItemID).Level {

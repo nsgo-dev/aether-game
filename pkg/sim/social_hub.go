@@ -2183,13 +2183,13 @@ type AuctionItemInfo struct {
 	Level    uint8
 }
 
-// auctionMatches reports whether an item described by info (with id itemID) passes the filters of q.
-func auctionMatches(q protocol.AuctionQuery, itemID string, info AuctionItemInfo) bool {
+// auctionMatches reports whether a listing of an item described by info (with id itemID) posted by seller passes the filters of q. The name text matches the item name, the item id or the seller name.
+func auctionMatches(q protocol.AuctionQuery, itemID, seller string, info AuctionItemInfo) bool {
 	if q.Name != "" || len(q.IDs) > 0 {
 		needle := strings.ToLower(strings.TrimSpace(q.Name))
 		hit := slices.Contains(q.IDs, itemID)
 		if !hit && needle != "" {
-			hit = strings.Contains(strings.ToLower(info.Name), needle) || strings.Contains(strings.ToLower(itemID), needle)
+			hit = strings.Contains(strings.ToLower(info.Name), needle) || strings.Contains(strings.ToLower(itemID), needle) || strings.Contains(strings.ToLower(seller), needle)
 		}
 		if !hit {
 			return false
@@ -2244,7 +2244,7 @@ func (s *SocialHub) AuctionSearch(viewer *progression.Profile, q protocol.Auctio
 	s.rollVendorDayLocked(now)
 	rows := make([]AuctionEntry, 0, len(s.auctions)+len(vendor))
 	for _, a := range s.auctions {
-		if !auctionMatches(q, a.ItemID, infoOf(a.ItemID)) {
+		if !auctionMatches(q, a.ItemID, a.Seller, infoOf(a.ItemID)) {
 			continue
 		}
 		left := max(0, a.ExpiresAt-now.Unix())
@@ -2253,7 +2253,7 @@ func (s *SocialHub) AuctionSearch(viewer *progression.Profile, q protocol.Auctio
 	sort.Slice(rows, func(i, j int) bool { return rows[i].ID > rows[j].ID })
 	for i, v := range vendor {
 		left := vendorDailyStock - s.vendorSold[i]
-		if left <= 0 || !auctionMatches(q, v.ItemID, infoOf(v.ItemID)) {
+		if left <= 0 || !auctionMatches(q, v.ItemID, vendorAuctionSeller, infoOf(v.ItemID)) {
 			continue
 		}
 		rows = append(rows, AuctionEntry{
