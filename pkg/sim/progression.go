@@ -1526,17 +1526,23 @@ func (w *World) returnToHub() {
 	}
 }
 
-func (w *World) initPlayerProfile(p *playerState) {
+func (w *World) initPlayerProfile(p *playerState) error {
 	if p.isBot {
-		return
+		return nil
 	}
 	prof, err := progression.NewProfile(w.bundle, p.name, p.classIdx)
 	if err != nil {
-		return
+		return fmt.Errorf("sim: new profile %q: %w", p.name, err)
 	}
 	if w.store != nil {
-		if snap, ok, err := w.store.Load(p.name); err == nil && ok {
-			_ = prof.Restore(snap)
+		snap, ok, err := w.store.Load(p.name)
+		if err != nil {
+			return fmt.Errorf("sim: load profile %q: %w", p.name, err)
+		}
+		if ok {
+			if err := prof.Restore(snap); err != nil {
+				return fmt.Errorf("sim: restore profile %q: %w", p.name, err)
+			}
 			prof.Class = p.classIdx
 			prof.Gender = p.gender
 			prof.Appearance = p.appearance
@@ -1553,8 +1559,9 @@ func (w *World) initPlayerProfile(p *playerState) {
 		}
 	}
 	w.applyProfileStats(p, true)
-	w.persistProfile(p)
 	w.markProfileDirty(p.peerID, notice)
+	w.persistProfile(p)
+	return nil
 }
 
 func (w *World) applyProfileStats(p *playerState, refill bool) {
@@ -1595,7 +1602,12 @@ func (w *World) persistProfile(p *playerState) {
 	if p.isBot || p.profile == nil || w.store == nil {
 		return
 	}
-	_ = w.store.Save(p.profile.Snapshot())
+	if err := w.store.Save(p.profile.Snapshot()); err != nil {
+		w.lastSaveErr = err
+		w.saveErrCount++
+		w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[存档系统] 保存 %s 失败: %v", p.name, err))
+		w.markProfileDirty(p.peerID, "警告：存档写入失败，请联系管理员检查存储服务")
+	}
 }
 
 func (w *World) awardVictoryRewards() {

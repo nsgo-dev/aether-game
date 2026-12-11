@@ -214,6 +214,8 @@ type World struct {
 	terrain        *world3d.Heightmap
 	store          progression.Store
 	dirtyProfiles  map[netplay.PeerID]string
+	lastSaveErr    error
+	saveErrCount   int
 
 	boss        bossState
 	adds        []*addState
@@ -486,11 +488,19 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gende
 		}
 	}
 
+	if err := w.initPlayerProfile(p); err != nil {
+		return err
+	}
 	w.players[peer] = p
 	w.peersDirty = true
-	w.initPlayerProfile(p)
 	return nil
 }
+
+// LastSaveError returns the most recent profile persistence error recorded by this World.
+func (w *World) LastSaveError() error { return w.lastSaveErr }
+
+// SaveErrorCount returns the total number of failed Store.Save calls on this World.
+func (w *World) SaveErrorCount() int { return w.saveErrCount }
 
 // RemovePlayer removes a disconnected human peer from the encounter.
 func (w *World) RemovePlayer(peer netplay.PeerID) {

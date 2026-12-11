@@ -1,8 +1,10 @@
 package sim_test
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -446,5 +448,80 @@ func TestOverworldStarterMobsNearSpawnAutoTargetAndGrantXP(t *testing.T) {
 	}
 	if !gainedXP {
 		t.Fatalf("expected defeating overworld starter mob to award XP, got lvl=%d xp=%d", lastProf.Level, lastProf.XP)
+	}
+}
+
+type faultInjectStore struct {
+	loadErr   error
+	saveErr   error
+	snap      progression.ProfileSnapshot
+	hasSnap   bool
+	saveCalls int
+}
+
+func (f *faultInjectStore) Load(_ string) (progression.ProfileSnapshot, bool, error) {
+	if f.loadErr != nil {
+		return progression.ProfileSnapshot{}, false, f.loadErr
+	}
+	return f.snap, f.hasSnap, nil
+}
+
+func (f *faultInjectStore) Save(snap progression.ProfileSnapshot) error {
+	f.saveCalls++
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	f.snap = snap
+	f.hasSnap = true
+	return nil
+}
+
+func (f *faultInjectStore) List() ([]progression.ProfileSnapshot, error) { return nil, nil }
+func (f *faultInjectStore) Delete(_ string) error                       { return nil }
+
+func TestPersistenceSafetyNeverOverwritesOnLoadOrRestoreFailure(t *testing.T) {
+	// 1. Store.Load error rejects AddPlayer and NEVER calls Store.Save
+	stLoadErr := &faultInjectStore{loadErr: errors.New("sqlite busy")}
+	w, err := sim.NewWorld(90, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStore(stLoadErr)
+	if err := w.AddPlayer(netplay.PeerID(10), "老玩家", 0); err == nil {
+		t.Fatal("expected AddPlayer to fail when Store.Load fails")
+	}
+	if stLoadErr.saveCalls != 0 {
+		t.Fatalf("Store.Save must NOT be called after Load failure, got %d calls", stLoadErr.saveCalls)
+	}
+	if w.PlayerCount() != 0 {
+		t.Fatalf("failed player must not remain seated, count=%d", w.PlayerCount())
+	}
+
+	// 2. Unsupported snapshot version (Restore failure) rejects AddPlayer and NEVER overwrites DB
+	stBadVer := &faultInjectStore{
+		hasSnap: true,
+		snap:    progression.ProfileSnapshot{Version: progression.SnapshotVersion + 5, Name: "老玩家", Level: 50, Gold: 99999},
+	}
+	w2, _ := sim.NewWorld(91, sim.DefaultTickRate)
+	w2.SetStore(stBadVer)
+	if err := w2.AddPlayer(netplay.PeerID(11), "老玩家", 0); err == nil {
+		t.Fatal("expected AddPlayer to fail on unsupported snapshot version")
+	}
+	if stBadVer.saveCalls != 0 {
+		t.Fatalf("Store.Save must NOT overwrite unsupported snapshot, got %d calls", stBadVer.saveCalls)
+	}
+	if stBadVer.snap.Level != 50 || stBadVer.snap.Gold != 99999 {
+		t.Fatalf("existing snapshot was mutated: %+v", stBadVer.snap)
+	}
+
+	// 3. Store.Save error is recorded and surfaced instead of silently ignored
+	stSaveErr := &faultInjectStore{saveErr: errors.New("disk full")}
+	w3, _ := sim.NewWorld(92, sim.DefaultTickRate)
+	w3.SetStore(stSaveErr)
+	if err := w3.AddPlayer(netplay.PeerID(12), "新玩家", 0); err != nil {
+		t.Fatalf("AddPlayer on new profile with save error should still load in memory: %v", err)
+	}
+	if w3.SaveErrorCount() == 0 || w3.LastSaveError() == nil {
+		t.Fatalf("expected save error recorded, count=%d err=%v", w3.SaveErrorCount(), w3.LastSaveError())
 	}
 }

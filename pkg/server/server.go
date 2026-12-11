@@ -218,6 +218,19 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
 			return nil
 		}
+		if s.cfg.Store != nil {
+			snap, ok, loadErr := s.cfg.Store.Load(name)
+			if loadErr != nil {
+				s.sendReject(packet.From, "登录被拒绝：角色存档读取失败，已阻止登录以防止覆盖存档")
+				return nil
+			}
+			if ok {
+				if _, migErr := progression.MigrateSnapshot(snap); migErr != nil {
+					s.sendReject(packet.From, "登录被拒绝：角色存档版本不受支持或已损坏，已阻止登录以保护存档")
+					return nil
+				}
+			}
+		}
 		norm := strings.ToLower(name)
 		s.mu.Lock()
 		if owner, exists := s.activeNames[norm]; exists && owner != packet.From {
@@ -468,7 +481,20 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				active[m] = struct{}{}
 				if _, exists := seated[m]; !exists {
 					prof := s.profileFor(m)
-					_ = world.AddPlayerWithAppearance(m, prof.name, prof.class, prof.gender, prof.appearance)
+					if err := world.AddPlayerWithAppearance(m, prof.name, prof.class, prof.gender, prof.appearance); err != nil {
+						s.sendReject(m, "进入世界失败：角色存档加载异常，已阻止写入以保护存档")
+						s.Rooms.Leave(roomID, m)
+						s.mu.Lock()
+						delete(s.profiles, m)
+						if norm, ok := s.peerNames[m]; ok {
+							delete(s.peerNames, m)
+							if s.activeNames[norm] == m {
+								delete(s.activeNames, norm)
+							}
+						}
+						s.mu.Unlock()
+						continue
+					}
 					seated[m] = struct{}{}
 				}
 				for {

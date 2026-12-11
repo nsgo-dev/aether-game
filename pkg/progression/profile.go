@@ -1386,11 +1386,37 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 	}
 }
 
+// MigrateSnapshot upgrades older persisted ProfileSnapshot schema versions (1..SnapshotVersion)
+// to the current SnapshotVersion and rejects invalid or newer-than-supported versions.
+func MigrateSnapshot(snap ProfileSnapshot) (ProfileSnapshot, error) {
+	if snap.Version < 1 || snap.Version > SnapshotVersion {
+		return ProfileSnapshot{}, fmt.Errorf("progression: unsupported snapshot version %d (supported 1..%d)", snap.Version, SnapshotVersion)
+	}
+	if snap.Version < 2 {
+		snap.UnlockedMounts |= DefaultUnlockedMounts
+		if snap.SelectedMount == 0 {
+			snap.SelectedMount = 1
+		}
+		snap.Appearance = snap.Appearance.Normalize()
+		snap.Version = 2
+	}
+	if snap.Version < 3 {
+		snap.Gender %= 2
+		if snap.Level < 1 {
+			snap.Level = 1
+		}
+		snap.Version = 3
+	}
+	return snap, nil
+}
+
 // Restore loads a previously persisted ProfileSnapshot into p.
 func (p *Profile) Restore(snap ProfileSnapshot) error {
-	if snap.Version != SnapshotVersion {
-		return fmt.Errorf("progression: unsupported snapshot version %d (want %d)", snap.Version, SnapshotVersion)
+	migrated, err := MigrateSnapshot(snap)
+	if err != nil {
+		return err
 	}
+	snap = migrated
 	if snap.Level < 1 {
 		snap.Level = 1
 	}
