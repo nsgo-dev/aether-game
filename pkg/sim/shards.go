@@ -23,7 +23,7 @@ const (
 const (
 	// MaxInstanceHumans caps how many humans one instance request moves (a full 10-player raid).
 	MaxInstanceHumans = 10
-	// instanceAssembleSec is how long a new instance waits for expected party members whose saves are still loading before it starts without them.
+	// instanceAssembleSec is how long a new instance waits for expected party members whose saves are still loading before it starts without them. Members the server knows will not arrive are dropped earlier through DropExpected.
 	instanceAssembleSec = 15.0
 	// transferTimeoutSec clears a player's pending room move when the server never carried it out, so the player can act (and retry) again.
 	transferTimeoutSec = 10.0
@@ -165,6 +165,16 @@ func (w *World) SetInstance(spec InstanceSpec) {
 	w.difficulty = spec.Difficulty % data.DifficultyCount
 	w.forceFiveMan = spec.ForceFiveMan
 	w.syncBots()
+}
+
+// DropExpected stops a pending instance from waiting for the named party members (compared canonically), for example because they disconnected or their room move was cancelled; the run starts on the next Step once every remaining expected member is seated.
+func (w *World) DropExpected(names ...string) {
+	if w.shard.role != RoleInstance || !w.shard.pending {
+		return
+	}
+	for _, name := range names {
+		delete(w.shard.expected, progression.CanonicalName(name))
+	}
 }
 
 // InstancePending reports whether an instance is still waiting for its party.

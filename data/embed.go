@@ -186,7 +186,7 @@ type BossMechanic struct {
 	Damage float64 `yaml:"damage,omitempty"`
 	// Radius is the nova, stack or tank-buster telegraph radius, or the donut's outer radius.
 	Radius float64 `yaml:"radius,omitempty"`
-	// InnerRadius is the donut's safe inner radius. The client draws the safe ring at 4.2m, so keep donuts at 4.2 until the snapshot carries it.
+	// InnerRadius is the donut's safe inner radius; snapshots carry it as BossSnapshot.TelegraphInnerRadius so the client draws the safe ring at this size.
 	InnerRadius float64 `yaml:"innerRadius,omitempty"`
 	// Knockback pushes donut victims outward by this many meters.
 	Knockback float64 `yaml:"knockback,omitempty"`

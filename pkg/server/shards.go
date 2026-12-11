@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/gameserver"
@@ -131,7 +132,6 @@ func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byt
 			s.cancelLocked(job.from, movers, "副本开启失败："+err.Error())
 			return nil
 		}
-		s.instanceSpecs[dst.ID()] = job.t.Spec
 		s.instanceHome[dst.ID()] = job.from
 		note = protocol.ZoneTransfer{Kind: protocol.ZoneTransferToInstance, Wing: job.t.Spec.Wing, Difficulty: job.t.Spec.Difficulty}
 	case protocol.ZoneTransferToHub:
@@ -160,6 +160,10 @@ func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byt
 		}
 		out[p] = raw
 	}
+	if job.t.Kind == protocol.ZoneTransferToInstance {
+		// The instance waits only for the party members who actually moved: one who disconnected before the move or whose join was refused must not hold the run for the whole assembly timeout. newMatch reads this spec when ensureRunningLocked starts the room.
+		s.instanceSpecs[dst.ID()] = s.movedSpecLocked(job.t.Spec, out)
+	}
 	if len(out) > 0 {
 		if err := s.ensureRunningLocked(dst); err != nil {
 			for p := range out {
@@ -176,6 +180,43 @@ func (s *Server) executeTransferLocked(job transferJob) map[netplay.PeerID][]byt
 	if job.t.Kind == protocol.ZoneTransferToHub && job.t.HasSpot {
 		for p := range out {
 			s.arrivals[p] = arrivalSpot{room: dst.ID(), x: job.t.SpotX, z: job.t.SpotZ}
+		}
+	}
+	return out
+}
+
+// movedSpecLocked returns spec with Members reduced to the characters of moved peers (compared canonically); the caller holds s.mu.
+func (s *Server) movedSpecLocked(spec sim.InstanceSpec, moved map[netplay.PeerID][]byte) sim.InstanceSpec {
+	names := make(map[string]bool, len(moved))
+	for p := range moved {
+		if canon := s.peerNames[p]; canon != "" {
+			names[canon] = true
+		}
+	}
+	members := make([]string, 0, len(spec.Members))
+	for _, m := range spec.Members {
+		if names[progression.CanonicalName(m)] {
+			members = append(members, m)
+		}
+	}
+	spec.Members = members
+	return spec
+}
+
+// absentInstanceMembers returns the names in expected (display names) whose character is not among members, the peers currently in an instance room; such a member disconnected or left before the instance seated it.
+func (s *Server) absentInstanceMembers(expected []string, members []netplay.PeerID) []string {
+	s.mu.Lock()
+	present := make(map[string]bool, len(members))
+	for _, m := range members {
+		if canon := s.peerNames[m]; canon != "" {
+			present[canon] = true
+		}
+	}
+	s.mu.Unlock()
+	var out []string
+	for _, name := range expected {
+		if !present[progression.CanonicalName(name)] {
+			out = append(out, name)
 		}
 	}
 	return out
@@ -245,15 +286,26 @@ func (s *Server) newRoomLocked(kind uint8, capacity int, private bool) (*gameser
 	return room, nil
 }
 
-// snapshotSender encodes and sends one room's snapshots, filtering players per observer where a shared broadcast would be too large.
+// snapshotSender encodes and sends one room's snapshots, filtering players, combat events and monsters per observer where a shared broadcast would be too large or would show far-away combat.
 type snapshotSender struct {
 	aoi      *sim.HubAOI
 	filtered []protocol.PlayerSnapshot
 	capper   nearestCapper
+	events   eventPicker
+	adds     addPicker
 	buf      []byte
 	shared   []sharedSnapshot // encodings reused by observers with the same run settings, valid while gen matches
 	gen      uint64
 }
+
+const (
+	// eventViewRadius is how far from an observer (in meters, measured to the event's impact point) another player's combat event in the open world still reaches that observer's snapshot. It matches the guaranteed reach of the player AOI (two 32 m cells).
+	eventViewRadius = 64.0
+	// addViewRadius is how far from an observer an open-world monster is still sent in that observer's snapshot; world bosses and elites (AddSnapshot.Kind >= worldEliteKind) are always sent.
+	addViewRadius = 96.0
+	// worldEliteKind is the AddSnapshot.Kind of world elites and world bosses.
+	worldEliteKind = 4
+)
 
 // sharedSnapshot is one tick's broadcast encoding for observers that see identical content.
 type sharedSnapshot struct {
@@ -269,14 +321,17 @@ func newSnapshotSender() *snapshotSender {
 	return &snapshotSender{aoi: sim.NewHubAOI(32.0, 2)}
 }
 
-// send delivers full to every target. Players are filtered by HubAOI in a populated open world and capped to the protocol.MaxPlayers nearest the observer (the observer always included); in a hub shard each observer also sees its own run settings from preview. Observers that end up with identical content share one encoding.
+// send delivers full to every target. Players are filtered by HubAOI in a populated open world and capped to the protocol.MaxPlayers nearest the observer (the observer always included); in a hub shard each observer also sees its own run settings from preview. Combat events are picked per observer (its own first, and in the open world only those near it), and open-world monsters are limited to those near the observer plus every world elite, so protocol.MaxEvents and protocol.MaxAdds apply per view. Observers that end up with identical content share one encoding.
 func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []netplay.PeerID, preview func(netplay.PeerID) (uint8, uint8, uint8, bool)) {
-	filter := full.Zone == protocol.ZoneHub && len(full.Players) > hubAOIMinPlayers
+	hub := full.Zone == protocol.ZoneHub
+	filter := hub && len(full.Players) > hubAOIMinPlayers
 	if filter {
 		ss.aoi.PreparePlayers(full.Players)
 		filter = !ss.aoi.AllMutuallyVisible()
 	}
-	perPeer := filter || len(full.Players) > protocol.MaxPlayers
+	pickEvents := len(full.Events) > protocol.MaxEvents || (hub && len(full.Events) > 0)
+	pickAdds := hub && len(full.Adds) > 0
+	perPeer := filter || len(full.Players) > protocol.MaxPlayers || pickEvents || pickAdds
 	ss.gen++
 	for _, m := range targets {
 		peerSnap := *full
@@ -287,6 +342,13 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 		}
 		var raw []byte
 		if perPeer {
+			ox, oz, located := observerPos(m, full.Players)
+			if pickEvents {
+				peerSnap.Events = ss.events.pick(m, ox, oz, hub && located, full.Events)
+			}
+			if pickAdds && located {
+				peerSnap.Adds = ss.adds.pick(ox, oz, full.Adds)
+			}
 			players := full.Players
 			if filter {
 				ss.filtered = ss.aoi.FilterPlayersInto(ss.filtered[:0], m, players)
@@ -373,6 +435,94 @@ func (c *nearestCapper) capFor(observer netplay.PeerID, players []protocol.Playe
 		c.out = append(c.out, players[i])
 	}
 	return c.out
+}
+
+// observerPos returns where observer stands in players; ok is false when the observer is not among them.
+func observerPos(observer netplay.PeerID, players []protocol.PlayerSnapshot) (x, z float32, ok bool) {
+	for i := range players {
+		if players[i].PeerID == observer {
+			return players[i].X, players[i].Z, true
+		}
+	}
+	return 0, 0, false
+}
+
+// eventPicker chooses the at most protocol.MaxEvents combat events one observer receives, preserving their order.
+type eventPicker struct {
+	keep []bool
+	out  []protocol.CombatEvent
+}
+
+// pick returns the events of events for observer: the newest events the observer caused or received come first, then the newest other events. With nearOnly, another player's event only qualifies when its impact point (ToX, ToZ) lies within eventViewRadius of (ox, oz).
+func (p *eventPicker) pick(observer netplay.PeerID, ox, oz float32, nearOnly bool, events []protocol.CombatEvent) []protocol.CombatEvent {
+	id := uint32(observer)
+	involved := func(e *protocol.CombatEvent) bool { return e.SourcePeer == id || e.TargetID == id }
+	p.keep = slices.Grow(p.keep[:0], len(events))[:len(events)]
+	clear(p.keep)
+	n := 0
+	for i := len(events) - 1; i >= 0 && n < protocol.MaxEvents; i-- {
+		if involved(&events[i]) {
+			p.keep[i] = true
+			n++
+		}
+	}
+	const r2 = eventViewRadius * eventViewRadius
+	for i := len(events) - 1; i >= 0 && n < protocol.MaxEvents; i-- {
+		e := &events[i]
+		if p.keep[i] {
+			continue
+		}
+		if nearOnly {
+			dx, dz := e.ToX-ox, e.ToZ-oz
+			if dx*dx+dz*dz > r2 {
+				continue
+			}
+		}
+		p.keep[i] = true
+		n++
+	}
+	p.out = p.out[:0]
+	for i := range events {
+		if p.keep[i] {
+			p.out = append(p.out, events[i])
+		}
+	}
+	return p.out
+}
+
+// addPicker chooses the open-world monsters one observer receives: every world elite, then the nearest others within addViewRadius, at most protocol.MaxAdds in all, preserving their order.
+type addPicker struct {
+	idx  []int
+	dist []float32
+	out  []protocol.AddSnapshot
+}
+
+func (p *addPicker) pick(ox, oz float32, adds []protocol.AddSnapshot) []protocol.AddSnapshot {
+	const r2 = addViewRadius * addViewRadius
+	p.idx = p.idx[:0]
+	p.dist = slices.Grow(p.dist[:0], len(adds))[:len(adds)]
+	for i := range adds {
+		a := &adds[i]
+		dx, dz := a.X-ox, a.Z-oz
+		d := dx*dx + dz*dz
+		if a.Kind >= worldEliteKind {
+			d = -1 // always kept, ahead of every regular monster
+		} else if d > r2 {
+			continue
+		}
+		p.dist[i] = d
+		p.idx = append(p.idx, i)
+	}
+	if len(p.idx) > protocol.MaxAdds {
+		slices.SortFunc(p.idx, func(a, b int) int { return cmp.Or(cmp.Compare(p.dist[a], p.dist[b]), cmp.Compare(a, b)) })
+		p.idx = p.idx[:protocol.MaxAdds]
+		slices.Sort(p.idx)
+	}
+	p.out = p.out[:0]
+	for _, i := range p.idx {
+		p.out = append(p.out, adds[i])
+	}
+	return p.out
 }
 
 // routeChat delivers a chat line from peer by its channel: the room for say, the party roster, everyone on the chat hub for world, and the named character for a whisper (echoed back to the sender). A whisper-channel system line is a private reply to peer.

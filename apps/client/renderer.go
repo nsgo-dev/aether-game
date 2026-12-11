@@ -1242,6 +1242,14 @@ func trsYMat4(x, y, z, yaw, sx, sy, sz float32) math3d.Mat4 {
 	}
 }
 
+// donutSafeRingMat4 returns the ground-ring transform of a shockwave donut's safe inner circle around the telegraph center. ok is false when the boss is not casting a donut or the snapshot carries no inner radius.
+func donutSafeRingMat4(b protocol.BossSnapshot) (math3d.Mat4, bool) {
+	if b.TelegraphKind != protocol.TelegraphShockwave || b.TelegraphInnerRadius <= 0 {
+		return math3d.Mat4{}, false
+	}
+	return groundRingMat4(b.TelegraphX, 0.11, b.TelegraphZ, b.TelegraphInnerRadius, 0), true
+}
+
 func groundRingMat4(x, y, z, radius, spin float32) math3d.Mat4 {
 	if spin == 0 {
 		return math3d.Mat4{
@@ -1983,12 +1991,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			Transform: groundRingMat4(snap.Boss.TelegraphX, 0.10, snap.Boss.TelegraphZ, innerR, 0),
 			Blend:     toonchar.EnvAdditive,
 		})
-		// Shockwave donut inner safe-zone marker (4.2m safe circle around Boss).
-		if snap.Boss.TelegraphKind == protocol.TelegraphShockwave {
+		// Shockwave donut inner safe-zone marker, sized by the encounter's own safe radius from the snapshot.
+		if safe, ok := donutSafeRingMat4(snap.Boss); ok {
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matHealFX,
-				Transform: groundRingMat4(snap.Boss.TelegraphX, 0.11, snap.Boss.TelegraphZ, 4.2, 0),
+				Transform: safe,
 				Blend:     toonchar.EnvAdditive,
 			})
 		}

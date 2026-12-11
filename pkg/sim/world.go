@@ -54,6 +54,8 @@ const (
 	gravityAccel       = 24.0
 	jumpImpulse        = 9.6
 	eventTTL           = 12 // ticks (~400ms) so UDP/unreliable clients never miss combat events
+	// maxEventCandidates bounds the live combat events a snapshot carries before the server picks at most protocol.MaxEvents per observer (its own events first, and in the open world only nearby ones), so a busy hub cannot push one player's events out of its own view.
+	maxEventCandidates = 8 * protocol.MaxEvents
 )
 
 type bossCastKind uint8
@@ -2706,8 +2708,9 @@ func (w *World) emitEvent(ev protocol.CombatEvent) {
 		ev:         ev,
 		expireTick: w.tick + eventTTL,
 	})
-	if len(w.events) > protocol.MaxEvents {
-		w.events = w.events[len(w.events)-protocol.MaxEvents:]
+	if len(w.events) > maxEventCandidates {
+		n := copy(w.events, w.events[len(w.events)-maxEventCandidates:])
+		w.events = w.events[:n]
 	}
 }
 
@@ -2868,6 +2871,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 	var bossFlags uint8
 	var telegraphKind uint8
 	var telegraphRadius float32
+	var telegraphInner float32
 
 	enc := w.currentEncounter()
 	if w.zone == protocol.ZoneDungeon {
@@ -2902,6 +2906,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 			case bossCastShockwave:
 				telegraphKind = protocol.TelegraphShockwave
 				telegraphRadius = float32(m.Radius)
+				telegraphInner = float32(m.InnerRadius)
 			}
 		}
 	}
@@ -2989,26 +2994,27 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 	var bossSnap protocol.BossSnapshot
 	if w.zone == protocol.ZoneDungeon {
 		bossSnap = protocol.BossSnapshot{
-			EntityID:          BossEntityID,
-			X:                 w.boss.x,
-			Y:                 w.boss.y,
-			Z:                 w.boss.z,
-			Yaw:               w.boss.yaw,
-			HP:                int32(math.Round(w.boss.sheet.Value("health"))),
-			MaxHP:             int32(math.Round(w.bossScaledMaxHP())),
-			TargetPeer:        uint32(w.boss.targetPeer),
-			Phase:             w.boss.phase,
-			Flags:             bossFlags,
-			Element:           w.boss.element,
-			CastName:          bossCastName,
-			CastProgress:      bossCastProg,
-			TelegraphKind:     telegraphKind,
-			TelegraphX:        w.boss.telegraphX,
-			TelegraphZ:        w.boss.telegraphZ,
-			TelegraphRadius:   telegraphRadius,
-			TelegraphProgress: bossCastProg,
-			EnrageSec:         w.bossEnrageRemainingSec(),
-			Buffs:             w.collectBossBuffs(),
+			EntityID:             BossEntityID,
+			X:                    w.boss.x,
+			Y:                    w.boss.y,
+			Z:                    w.boss.z,
+			Yaw:                  w.boss.yaw,
+			HP:                   int32(math.Round(w.boss.sheet.Value("health"))),
+			MaxHP:                int32(math.Round(w.bossScaledMaxHP())),
+			TargetPeer:           uint32(w.boss.targetPeer),
+			Phase:                w.boss.phase,
+			Flags:                bossFlags,
+			Element:              w.boss.element,
+			CastName:             bossCastName,
+			CastProgress:         bossCastProg,
+			TelegraphKind:        telegraphKind,
+			TelegraphX:           w.boss.telegraphX,
+			TelegraphZ:           w.boss.telegraphZ,
+			TelegraphRadius:      telegraphRadius,
+			TelegraphInnerRadius: telegraphInner,
+			TelegraphProgress:    bossCastProg,
+			EnrageSec:            w.bossEnrageRemainingSec(),
+			Buffs:                w.collectBossBuffs(),
 		}
 	} else {
 		bossSnap = protocol.BossSnapshot{

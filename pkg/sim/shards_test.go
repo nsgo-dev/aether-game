@@ -206,6 +206,41 @@ func TestInstanceStartsWithoutMembersWhoNeverArrive(t *testing.T) {
 	}
 }
 
+func TestDropExpectedStartsTheInstanceWithoutWaiting(t *testing.T) {
+	w, err := NewWorld(904, DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetFillBots(false)
+	w.SetInstance(InstanceSpec{Wing: 0, Leader: "Amber", Members: []string{"Amber", "Bennett", "Chongyun"}})
+	if err := w.AddPlayer(1, "Amber", 2); err != nil {
+		t.Fatal(err)
+	}
+	w.Step()
+	if !w.InstancePending() {
+		t.Fatal("instance must wait while expected members are missing")
+	}
+	// Bennett disconnected during the move; Chongyun is still expected, so the run keeps waiting.
+	w.DropExpected(" bennett ")
+	w.Step()
+	if !w.InstancePending() {
+		t.Fatal("dropping one member must keep waiting for the others")
+	}
+	w.DropExpected("CHONGYUN", "Nobody")
+	w.Step()
+	if w.InstancePending() {
+		t.Fatal("instance should start on the next step once nobody else is expected")
+	}
+	if w.tick >= uint64(w.secToTicks(instanceAssembleSec)) {
+		t.Fatalf("instance started at tick %d, which is the assembly timeout, not the drop", w.tick)
+	}
+	// Outside a pending instance it is a no-op.
+	w.DropExpected("Amber")
+	if w.InstancePending() {
+		t.Fatal("DropExpected must not revive the assembly")
+	}
+}
+
 func TestInstanceExitsArePersonalAndPartyReturnIsLeaderGated(t *testing.T) {
 	const a, b netplay.PeerID = 1, 2
 	w, err := NewWorld(903, DefaultTickRate)

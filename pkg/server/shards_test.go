@@ -259,12 +259,71 @@ func TestWhisperToOfflinePlayerGetsPrivateNotice(t *testing.T) {
 		return hasChat(a, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "Nobody") }) &&
 			hasChat(a, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "队伍") })
 	}, a, b)
-	time.Sleep(50 * time.Millisecond)
-	b.Poll()
+	// A say-channel sentinel sent after both lines reaches b on the same ordered channel, so once b has it, any broadcast of the private replies would already have arrived.
+	_ = a.SendChat("sentinel after private replies")
+	stepUntil(t, "sentinel delivered", func() bool {
+		return hasChat(b, func(m protocol.ChatMessage) bool {
+			return m.Sender == "Amber" && m.Text == "sentinel after private replies"
+		})
+	}, a, b)
 	if hasChat(b, func(m protocol.ChatMessage) bool {
 		return strings.Contains(m.Text, "Nobody") || strings.Contains(m.Text, "队伍")
 	}) {
 		t.Fatal("private system replies must not be broadcast to the room")
+	}
+}
+
+// formParty has leader invite member through chat and member accept, stepping every session until the party exists.
+func formParty(t *testing.T, leader, member *client.Session, leaderName, memberName string, all ...*client.Session) {
+	t.Helper()
+	var lastInvite time.Time
+	stepUntil(t, "invite sent", func() bool {
+		if time.Since(lastInvite) > 500*time.Millisecond {
+			lastInvite = time.Now()
+			_ = leader.SendChat("/party invite " + memberName)
+		}
+		return hasChat(member, func(m protocol.ChatMessage) bool {
+			return m.System && strings.Contains(m.Text, leaderName) && strings.Contains(m.Text, "/accept")
+		})
+	}, all...)
+	if err := member.SendChat("/accept"); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "party formed", func() bool {
+		return hasChat(leader, func(m protocol.ChatMessage) bool {
+			return m.System && strings.Contains(m.Text, memberName+" 加入了你的队伍")
+		})
+	}, all...)
+}
+
+// A party member who disconnects while the party is being moved must not hold the instance for the whole assembly timeout: the run starts as soon as the members who did move are seated.
+func TestInstanceStartsPromptlyWhenAPartyMemberDisconnectsDuringTheMove(t *testing.T) {
+	_, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
+	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
+	bennettTr := lb.Dial()
+	bennett := client.NewSession(bennettTr, lb.LocalID(), client.Options{Name: "Bennett", Class: 1})
+	defer amber.Close()
+	defer bennett.Close()
+	stepUntil(t, "both seated", func() bool { return amber.HasSnapshot() && bennett.HasSnapshot() }, amber, bennett)
+	hub := amber.RoomID()
+	formParty(t, amber, bennett, "Amber", "Bennett", amber, bennett)
+
+	// Bennett's connection drops right as Amber opens the instance: the hub world still lists Bennett in the party it asks to move, but the server can no longer move Bennett.
+	lb.Disconnect(bennettTr.LocalID())
+	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "amber seated in her instance", func() bool {
+		z, _, ok := snapZone(amber)
+		return ok && amber.RoomID() != hub && z == protocol.ZoneDungeon
+	}, amber)
+	seatedAt := time.Now()
+	stepUntil(t, "instance run started", func() bool {
+		snap, ok := amber.Snapshot()
+		return ok && snap.EncounterSec > 0
+	}, amber)
+	if waited := time.Since(seatedAt); waited > time.Second {
+		t.Fatalf("instance started %v after Amber was seated, want under 1s (it waited for the disconnected member)", waited)
 	}
 }
 

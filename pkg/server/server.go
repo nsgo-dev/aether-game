@@ -1195,6 +1195,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			for _, c := range s.takeCancels(roomID) {
 				world.CancelTransfer(c.peers, c.reason)
 			}
+			if kind == roomInstance && world.InstancePending() {
+				// A party member who disconnected or left after the move but before its save loaded here is no longer a room member; stop waiting for it instead of holding the run for the whole assembly timeout.
+				if absent := s.absentInstanceMembers(spec.Members, members); len(absent) > 0 {
+					world.DropExpected(absent...)
+				}
+			}
 
 			world.Step()
 			room.Advance()
