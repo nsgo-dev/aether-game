@@ -31,6 +31,73 @@ const (
 // ErrMailQueueFull reports a letter refused because the visible mailbox and the MailOverflow queue are both full.
 var ErrMailQueueFull = errors.New("邮箱与待收队列均已满，请先领取或删除邮件")
 
+// ---- gold faucets and sinks ----
+
+// GoldSellBackPct caps what a merchant pays for an item it also sells for Gold: at most this percentage of the cheapest Gold price (ItemSellPrice).
+const GoldSellBackPct = 25
+
+// Gold income band of a fresh Lv.30 character over its first ten hours of open-world play (pkg/sim TestTenHourMaxLevelGoldBalance models them with the real reward and cost functions): net gold per hour after every sink, and the minimum share of the gross income the sinks take back. About 60% of the gross income is camp gold, 30% ground gold and 10% vendor sales; gear enhancement is the largest sink while the character climbs to +10, potions, Auction House fees, postage, commissions and the raid reset are the recurring ones.
+const (
+	GoldNetPerHourMin = 5000
+	GoldNetPerHourMax = 9000
+	GoldSinkShareMin  = 30 // percent of gross gold income
+)
+
+// GoldFlowKind says whether a GoldFlow creates or destroys gold. Transfers between players (trade, mail gold, Auction House payouts, guild bank) move gold without creating or destroying it and are not flows.
+type GoldFlowKind uint8
+
+const (
+	GoldFaucet GoldFlowKind = iota + 1
+	GoldSink
+)
+
+// GoldFlow documents one way gold enters or leaves the economy and the code that moves it.
+type GoldFlow struct {
+	ID        string
+	Kind      GoldFlowKind
+	Source    string // the function that credits or charges the gold
+	Recurring bool   // repeats in steady play rather than being a one-time purchase or capped progression
+}
+
+// GoldFlows is the authoritative table of gold faucets and sinks. Every Profile path that adds or removes gold outside player-to-player transfers belongs here.
+var GoldFlows = []GoldFlow{
+	// Faucets.
+	{ID: "camp-kill", Kind: GoldFaucet, Source: "Profile.OnOverworldKillCamp / OnOverworldKillPackFollower (world.MonsterCamps Gold)", Recurring: true},
+	{ID: "loot-gold", Kind: GoldFaucet, Source: "sim pickupLootDrops (half the camp gold on the first ground drop)", Recurring: true},
+	{ID: "dungeon-kill", Kind: GoldFaucet, Source: "Profile.OnOverworldKill (dungeon adds and bosses)", Recurring: true},
+	{ID: "quest-reward", Kind: GoldFaucet, Source: "Profile.ClaimQuest, ClaimFestivalQuest", Recurring: true},
+	{ID: "vendor-sell", Kind: GoldFaucet, Source: "Profile.SellBagSlot, SellJunkGear, SalvageJunk (ItemSellPrice, capped at GoldSellBackPct)", Recurring: true},
+	{ID: "achievement", Kind: GoldFaucet, Source: "Profile.ClaimAllAchievements", Recurring: false},
+	{ID: "homestead-harvest", Kind: GoldFaucet, Source: "Profile.HarvestHomestead", Recurring: true},
+	{ID: "leaderboard", Kind: GoldFaucet, Source: "Profile.ClaimWeeklyLeaderboardReward", Recurring: true},
+	// Sinks.
+	{ID: "vendor-goods", Kind: GoldSink, Source: "Profile.BuyShopIndexQty, BuyVendorOffer, BuybackIndex", Recurring: true},
+	{ID: "auction-deposit", Kind: GoldSink, Source: "Profile.EscrowBagItemForAuction (AuctionDeposit, non-refundable)", Recurring: true},
+	{ID: "auction-cut", Kind: GoldSink, Source: "sim SocialHub sale settlement (AuctionCut, AuctionFeePct of the price)", Recurring: true},
+	{ID: "mail-postage", Kind: GoldSink, Source: "Profile.SendMail (MailPostageGold)", Recurring: true},
+	{ID: "profession-craft", Kind: GoldSink, Source: "Profile.CraftProfessionRecipe (EffectiveRecipeGoldCost)", Recurring: true},
+	{ID: "profession-train", Kind: GoldSink, Source: "Profile.TrainProfession (ProfessionTrainGoldCost)", Recurring: false},
+	{ID: "enhancement", Kind: GoldSink, Source: "Profile.EnhanceSlot (data/enhance.yaml cost curve)", Recurring: false},
+	{ID: "enchant-gem", Kind: GoldSink, Source: "Profile.EnchantSlot, SocketGem", Recurring: true},
+	{ID: "skill-rank", Kind: GoldSink, Source: "Profile.UpgradeSkill (SkillUpgradeCost)", Recurring: false},
+	{ID: "raid-reset", Kind: GoldSink, Source: "Profile.ResetRaidLockout (RaidLockoutResetCost)", Recurring: true},
+	{ID: "mounts-pets", Kind: GoldSink, Source: "Profile.UnlockMount, UnlockBattlePet, FeedBattlePet, TameHunterBeast", Recurring: false},
+	{ID: "guild", Kind: GoldSink, Source: "Profile.ChargeGuildFounding, GuildDonateGold", Recurring: true},
+	{ID: "homestead-build", Kind: GoldSink, Source: "Profile.BuildOrUpgradeFacility, UpgradeHomesteadLevel", Recurring: false},
+	{ID: "faction-commission", Kind: GoldSink, Source: "Profile.CompleteFactionCommission (supply donation)", Recurring: true},
+	{ID: "currency-exchange", Kind: GoldSink, Source: "Profile.ExchangeCurrency (gold-priced offers)", Recurring: true},
+}
+
+// GoldFlowByID returns the GoldFlows entry id.
+func GoldFlowByID(id string) (GoldFlow, bool) {
+	for _, f := range GoldFlows {
+		if f.ID == id {
+			return f, true
+		}
+	}
+	return GoldFlow{}, false
+}
+
 // CurrencyExchangeDef describes one authoritative currency conversion or supply exchange.
 type CurrencyExchangeDef struct {
 	ID          string
