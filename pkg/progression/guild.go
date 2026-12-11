@@ -3,6 +3,7 @@ package progression
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/quest"
 )
@@ -205,16 +206,23 @@ func (p *Profile) JoinGuildPreset(idx int) (string, error) {
 		return "", fmt.Errorf("progression: invalid guild preset %d", idx)
 	}
 	pr := GuildPresets[idx]
+	today := DailyCycleKey(time.Now())
+	starterContrib := uint32(0)
+	if !p.GuildStarterGranted {
+		starterContrib = 120
+		p.GuildStarterGranted = true
+	}
 	p.Guild = GuildState{
-		Name:       pr.Name,
-		Tag:        pr.Tag,
-		Notice:     pr.Notice,
-		Rank:       GuildRankMember,
-		Level:      pr.BaseLevel,
-		XP:         60,
-		Funds:      pr.BaseFunds,
-		Contrib:    120,
-		PerkLevels: pr.BasePerks,
+		Name:           pr.Name,
+		Tag:            pr.Tag,
+		Notice:         pr.Notice,
+		Rank:           GuildRankMember,
+		Level:          pr.BaseLevel,
+		XP:             60,
+		Funds:          pr.BaseFunds,
+		Contrib:        starterContrib,
+		CheckedInToday: p.GuildCheckInDate == today,
+		PerkLevels:     pr.BasePerks,
 	}
 	return pr.Name, nil
 }
@@ -242,15 +250,22 @@ func (p *Profile) CreateGuild(name, tag string) (string, error) {
 		return "", fmt.Errorf("progression: need %d gold to create guild", GuildCreateGoldCost)
 	}
 	p.Gold -= GuildCreateGoldCost
+	today := DailyCycleKey(time.Now())
+	starterContrib := uint32(0)
+	if !p.GuildStarterGranted {
+		starterContrib = 150
+		p.GuildStarterGranted = true
+	}
 	p.Guild = GuildState{
-		Name:    name,
-		Tag:     tag,
-		Notice:  fmt.Sprintf("欢迎加入「%s」！每日签到与捐献可提升公会等级并解锁全员科技加成。", name),
-		Rank:    GuildRankLeader,
-		Level:   1,
-		XP:      0,
-		Funds:   150,
-		Contrib: 150,
+		Name:           name,
+		Tag:            tag,
+		Notice:         fmt.Sprintf("欢迎加入「%s」！每日签到与捐献可提升公会等级并解锁全员科技加成。", name),
+		Rank:           GuildRankLeader,
+		Level:          1,
+		XP:             0,
+		Funds:          150,
+		Contrib:        starterContrib,
+		CheckedInToday: p.GuildCheckInDate == today,
 	}
 	return name, nil
 }
@@ -269,10 +284,15 @@ func (p *Profile) GuildCheckIn() (leveled bool, err error) {
 	if !p.InGuild() {
 		return false, fmt.Errorf("progression: not in a guild")
 	}
-	if p.Guild.CheckedInToday {
+	now := time.Now()
+	p.EnsureQuestCycles(now)
+	today := DailyCycleKey(now)
+	if p.Guild.CheckedInToday || p.GuildCheckInDate == today {
+		p.Guild.CheckedInToday = true
 		return false, fmt.Errorf("progression: already checked in today")
 	}
 	p.Guild.CheckedInToday = true
+	p.GuildCheckInDate = today
 	p.Guild.CheckInCount++
 	p.Guild.Contrib += 60
 	p.Guild.Funds += 50
@@ -334,7 +354,7 @@ func (p *Profile) GuildBuyShopItem(shopIdx int) (string, int, error) {
 	if p.Guild.Contrib < entry.ContribCost {
 		return "", 0, fmt.Errorf("progression: need %d contribution", entry.ContribCost)
 	}
-	if _, err := p.Bag.Add(entry.ItemID, entry.Count); err != nil {
+	if err := p.AddBagItemStrict(entry.ItemID, entry.Count); err != nil {
 		return "", 0, err
 	}
 	p.Guild.Contrib -= entry.ContribCost

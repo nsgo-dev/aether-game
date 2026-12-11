@@ -637,7 +637,7 @@ func (p *Profile) SocketGem(slotIdx int, gemID uint8) (GemDef, bool, error) {
 	}
 	if prevID := p.Gems[slotIdx]; prevID != 0 {
 		if prevGem, exists := GemByID(prevID); exists {
-			_, _ = p.Bag.Add(prevGem.ItemID, 1)
+			p.AddBagItemOrMail(prevGem.ItemID, 1, "圣殿珠宝匠", "替换宝石退还："+prevGem.Name)
 		}
 	}
 	p.Gems[slotIdx] = gemID
@@ -659,7 +659,7 @@ func (p *Profile) UnsocketGem(slotIdx int) (GemDef, error) {
 		p.Gems[slotIdx] = 0
 		return GemDef{}, fmt.Errorf("progression: unknown gem %d", prevID)
 	}
-	if _, err := p.Bag.Add(g.ItemID, 1); err != nil {
+	if err := p.AddBagItemStrict(g.ItemID, 1); err != nil {
 		return g, fmt.Errorf("progression: bag full: %w", err)
 	}
 	p.Gems[slotIdx] = 0

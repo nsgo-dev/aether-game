@@ -254,19 +254,11 @@ func (p *Profile) GatherNode(nodeIdx int, entropy uint64) (GatherResult, error) 
 		}
 	}
 
-	if _, err := p.Bag.Add(node.ItemID, qty); err != nil {
+	if err := p.AddBagItemStrict(node.ItemID, qty); err != nil {
 		return GatherResult{}, fmt.Errorf("行囊已满，请先整理背包再采集")
 	}
 	if bonusQty > 0 {
-		if _, err := p.Bag.Add(node.BonusItem, bonusQty); err != nil {
-			p.PushMail(MailRecord{
-				Sender:    "采集驿站",
-				Subject:   "采集稀有副产物补发：" + node.Name,
-				Body:      "行囊空间不足，您采集触发的稀有副产物已寄至您的邮箱。",
-				ItemID:    node.BonusItem,
-				ItemCount: uint16(bonusQty),
-			})
-		}
+		p.AddBagItemOrMail(node.BonusItem, bonusQty, "采集驿站", "采集稀有副产物补发："+node.Name)
 	}
 
 	goldGain := 6 + int(gLv)
@@ -401,27 +393,10 @@ func (p *Profile) CraftProfessionRecipe(recipeIdx int, times int, entropy uint64
 		outQty += bonus
 		if profIdx == data.ProfBlacksmithing && spec == 1 {
 			masterworkShards = 2
-			if _, err := p.Bag.Add("aether-shard", masterworkShards); err != nil {
-				p.PushMail(MailRecord{
-					Sender:    "圣殿锻炉",
-					Subject:   "锻造大成功返还碎片",
-					Body:      "行囊空间不足，武器铸魂大成功附赠的以太碎片已寄至您的邮箱。",
-					ItemID:    "aether-shard",
-					ItemCount: uint16(masterworkShards),
-				})
-			}
+			p.AddBagItemOrMail("aether-shard", masterworkShards, "圣殿锻炉", "锻造大成功返还碎片")
 		}
 	}
-	if _, err := p.Bag.Add(rec.OutputItem, outQty); err != nil {
-		// Mail overflow so crafted items are never lost.
-		p.PushMail(MailRecord{
-			Sender:    "专业工坊",
-			Subject:   "制造物品补发：" + rec.Name,
-			Body:      "行囊空间不足，您制造的成品已通过工坊驿站寄至您的邮箱。",
-			ItemID:    rec.OutputItem,
-			ItemCount: uint16(outQty),
-		})
-	}
+	p.AddBagItemOrMail(rec.OutputItem, outQty, "专业工坊", "制造物品补发："+rec.Name)
 
 	sxp := rec.SkillXP * times
 	if crit {

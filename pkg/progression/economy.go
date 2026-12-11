@@ -120,6 +120,8 @@ type EconomyState struct {
 	Crystals      int             `json:"crystals"`
 	Valor         int             `json:"valor"`
 	Honor         int             `json:"honor"`
+	WishPity5     uint8           `json:"wishPity5,omitempty"`
+	WishPity4     uint8           `json:"wishPity4,omitempty"`
 	NextAuctionID uint16          `json:"nextAuctionId"`
 	NextMailID    uint16          `json:"nextMailId"`
 	Auctions      []AuctionRecord `json:"auctions,omitempty"`
@@ -276,6 +278,154 @@ func (p *Profile) SpendCrystals(amount int) error {
 	return nil
 }
 
+// OutfitCrystalCost returns the canonical server-authoritative Starlight Crystal
+// price required to unlock cosmetic outfit outfitIdx (0..11).
+func OutfitCrystalCost(outfitIdx uint8) int {
+	switch outfitIdx % 12 {
+	case 0, 1, 2, 3:
+		return 0
+	case 4, 5, 8, 9:
+		return 600
+	case 6, 7, 10, 11:
+		return 800
+	default:
+		return 800
+	}
+}
+
+// UnlockOutfit authoritatively verifies & deducts Starlight Crystals on the server
+// before unlocking cosmetic outfit outfitIdx. Already unlocked outfits cost 0.
+func (p *Profile) UnlockOutfit(outfitIdx uint8) (int, error) {
+	p.EnsureEconomyInitialized()
+	idx := outfitIdx % 12
+	if p.UnlockedOutfits&(1<<idx) != 0 {
+		return 0, nil
+	}
+	cost := OutfitCrystalCost(idx)
+	if cost > 0 {
+		if err := p.SpendCrystals(cost); err != nil {
+			return 0, fmt.Errorf("星辉结晶不足，解锁该外观需要 %d 枚（当前 %d 枚）", cost, p.Economy.Crystals)
+		}
+	}
+	p.UnlockedOutfits |= 1 << idx
+	return cost, nil
+}
+
+// WishPullItem describes one server-rolled Starlight Wish reward.
+type WishPullItem struct {
+	Stars  uint8
+	ItemID string
+	Name   string
+	Qty    int
+}
+
+// WishResult summarizes one authoritative 1-pull or 10-pull Starlight Wish.
+type WishResult struct {
+	Pulls       []WishPullItem
+	BestStars   uint8
+	BestName    string
+	Pity5       uint8
+	MailedCount int
+}
+
+var (
+	wishPool5Items = []struct {
+		id   string
+		name string
+	}{
+		{id: "aether-relic-blade", name: "星穹裁决之刃"},
+		{id: "astral-greatsword", name: "苍穹巨剑"},
+		{id: "celestial-staff", name: "潮汐圣典法杖"},
+	}
+	wishPool4Items = []struct {
+		id   string
+		name string
+	}{
+		{id: "skyward-blade", name: "天空之刃"},
+		{id: "gem-ruby", name: "炽炎红宝石"},
+		{id: "gem-topaz", name: "星耀黄宝石"},
+	}
+	wishPool3Items = []struct {
+		id   string
+		name string
+		qty  int
+	}{
+		{id: "aether-shard", name: "以太碎片", qty: 2},
+		{id: "health-potion", name: "强效生命药水", qty: 2},
+		{id: "mana-potion", name: "强效法力药水", qty: 2},
+	}
+)
+
+// PullWish executes an authoritative server-side Starlight Wish (count=1 or 10):
+// atomically deducts Crystals, advances persisted pity counters, rolls rewards via
+// deterministic server RNG, and delivers all real items to Bag (or Mailbox if full).
+func (p *Profile) PullWish(count int) (WishResult, error) {
+	p.EnsureEconomyInitialized()
+	if count != 1 && count != 10 {
+		return WishResult{}, fmt.Errorf("progression: invalid wish pull count %d", count)
+	}
+	cost := 160 * count
+	if err := p.SpendCrystals(cost); err != nil {
+		return WishResult{}, fmt.Errorf("星辉结晶不足（需要 %d 枚，当前 %d 枚）", cost, p.Economy.Crystals)
+	}
+	p.Achievements.Stats.TotalWishes += uint32(count)
+	res := WishResult{
+		Pulls: make([]WishPullItem, 0, count),
+	}
+	nextRand := func() float64 {
+		if p.stream != nil {
+			return p.stream.Float64()
+		}
+		return 0.5
+	}
+	for range count {
+		p.Economy.WishPity5++
+		p.Economy.WishPity4++
+		p5 := 0.006
+		if p.Economy.WishPity5 >= 74 {
+			p5 += float64(p.Economy.WishPity5-73) * 0.06
+		}
+		r := nextRand()
+		var item WishPullItem
+		switch {
+		case r < p5 || p.Economy.WishPity5 >= 90:
+			pick := wishPool5Items[int(nextRand()*float64(len(wishPool5Items)))%len(wishPool5Items)]
+			item = WishPullItem{Stars: 5, ItemID: pick.id, Name: pick.name, Qty: 1}
+			p.Economy.WishPity5 = 0
+			p.Economy.WishPity4 = 0
+			if p.AddBagItemOrMail(pick.id, 1, "星光祈愿", "5★ 祈愿奖励补发："+pick.name) {
+				res.MailedCount++
+			}
+			if p.AddBagItemOrMail("aether-shard", 10, "星光祈愿", "5★ 祈愿附赠碎片") {
+				res.MailedCount++
+			}
+		case r < p5+0.051 || p.Economy.WishPity4 >= 10:
+			pick := wishPool4Items[int(nextRand()*float64(len(wishPool4Items)))%len(wishPool4Items)]
+			item = WishPullItem{Stars: 4, ItemID: pick.id, Name: pick.name, Qty: 1}
+			p.Economy.WishPity4 = 0
+			if p.AddBagItemOrMail(pick.id, 1, "星光祈愿", "4★ 祈愿奖励补发："+pick.name) {
+				res.MailedCount++
+			}
+			if p.AddBagItemOrMail("aether-shard", 3, "星光祈愿", "4★ 祈愿附赠碎片") {
+				res.MailedCount++
+			}
+		default:
+			pick := wishPool3Items[int(nextRand()*float64(len(wishPool3Items)))%len(wishPool3Items)]
+			item = WishPullItem{Stars: 3, ItemID: pick.id, Name: pick.name, Qty: pick.qty}
+			if p.AddBagItemOrMail(pick.id, pick.qty, "星光祈愿", "祈愿补给补发："+pick.name) {
+				res.MailedCount++
+			}
+		}
+		res.Pulls = append(res.Pulls, item)
+		if item.Stars > res.BestStars {
+			res.BestStars = item.Stars
+			res.BestName = item.Name
+		}
+	}
+	res.Pity5 = p.Economy.WishPity5
+	return res, nil
+}
+
 // ExchangeCurrency executes one authoritative Currency Exchange offer.
 func (p *Profile) ExchangeCurrency(offerIdx int) (string, error) {
 	p.EnsureEconomyInitialized()
@@ -316,23 +466,19 @@ func (p *Profile) ExchangeCurrency(offerIdx int) (string, error) {
 		p.Economy.Crystals += ex.RewardCount
 		return fmt.Sprintf("兑换成功：+%d 星辉结晶", ex.RewardCount), nil
 	case "item":
-		if _, err := p.Bag.Add(ex.RewardItem, ex.RewardCount); err != nil {
-			// Deliver via mail if bag is full so currency is never lost.
-			p.PushMail(MailRecord{
-				Sender:    "货币兑换官",
-				Date:      time.Now().Format("01/02"),
-				Subject:   "兑换补发：" + ex.Title,
-				Body:      "由于行囊已满，您兑换的道具已通过系统邮件寄出，请查收。",
-				ItemID:    ex.RewardItem,
-				ItemCount: uint16(ex.RewardCount),
-			})
+		if p.AddBagItemOrMail(ex.RewardItem, ex.RewardCount, "货币兑换官", "兑换补发："+ex.Title) {
 			return "兑换成功：背包已满，已发至邮箱", nil
 		}
 		return fmt.Sprintf("兑换成功：%s", ex.Title), nil
 	case "bundle":
-		_, _ = p.Bag.Add(ex.RewardItem, ex.RewardCount)
+		mailed := p.AddBagItemOrMail(ex.RewardItem, ex.RewardCount, "货币兑换官", "兑换补发："+ex.Title)
 		if ex.ExtraItem != "" && ex.ExtraCount > 0 {
-			_, _ = p.Bag.Add(ex.ExtraItem, ex.ExtraCount)
+			if p.AddBagItemOrMail(ex.ExtraItem, ex.ExtraCount, "货币兑换官", "兑换补发："+ex.Title) {
+				mailed = true
+			}
+		}
+		if mailed {
+			return fmt.Sprintf("兑换成功：%s（部分已发至邮箱）", ex.Title), nil
 		}
 		return fmt.Sprintf("兑换成功：%s", ex.Title), nil
 	}
@@ -537,13 +683,24 @@ func (p *Profile) SettlePlayerAuction(idx int) (AuctionRecord, int, error) {
 	return rec, netGold, nil
 }
 
-// RefreshAuctionMarket keeps player-owned listings and refills cross-realm catalog listings.
+// RefreshAuctionMarket keeps player-owned listings and refills cross-realm catalog listings,
+// refunding any escrowed bids placed by this character on replaced listings via Mail.
 func (p *Profile) RefreshAuctionMarket() {
 	p.EnsureEconomyInitialized()
 	var mine []AuctionRecord
 	for _, a := range p.Economy.Auctions {
 		if a.IsMine {
 			mine = append(mine, a)
+			continue
+		}
+		if strings.EqualFold(a.HighestBidder, p.Name) && a.Bid > 0 {
+			p.PushMail(MailRecord{
+				Sender:  "拍卖行",
+				Date:    time.Now().Format("01/02"),
+				Subject: fmt.Sprintf("竞价退还：%d 金", a.Bid),
+				Body:    fmt.Sprintf("你在拍品 #%d 上的领先出价（%d 金）因行情刷新/竞拍结束已全额退还。", a.ID, a.Bid),
+				Gold:    a.Bid,
+			})
 		}
 	}
 	seeded := defaultSeedAuctions()
@@ -586,7 +743,7 @@ func (p *Profile) ClaimMail(idx int) (string, error) {
 		parts = append(parts, fmt.Sprintf("+%d 星辉结晶", m.Crystals))
 	}
 	if m.ItemID != "" && m.ItemCount > 0 {
-		if _, err := p.Bag.Add(m.ItemID, int(m.ItemCount)); err != nil {
+		if err := p.AddBagItemStrict(m.ItemID, int(m.ItemCount)); err != nil {
 			// Rollback COD payment if bag is full.
 			if m.CODGold > 0 {
 				p.Gold += int(m.CODGold)

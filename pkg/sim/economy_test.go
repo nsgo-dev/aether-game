@@ -135,5 +135,23 @@ func TestDirectTradeCrossRealmAndTwoHumanPeersSim(t *testing.T) {
 	if ups[p2].Economy.Mails[0].Gold != 25 || !strings.Contains(ups[p2].Economy.Mails[0].Sender, "星澜") {
 		t.Fatalf("expected peer2 to receive 25G mail from 星澜, got %+v", ups[p2].Economy.Mails[0])
 	}
+
+	// 4. COD mail to offline/non-existent NPC must be rejected (no fake NPC gold minting!).
+	mailsBefore := len(ups[p1].Economy.Mails)
+	codReply, ok := w.HandleChat(p1, protocol.ChatMessage{Text: "/mail OfflineFakeNPC 0 0 99999"})
+	if !ok || !strings.Contains(codReply.Text, "失败") {
+		t.Fatalf("expected offline COD mail rejected, got ok=%v msg=%+v", ok, codReply)
+	}
+	if upCheck := w.DrainProfileUpdates()[p1]; upCheck.Economy != nil && len(upCheck.Economy.Mails) > mailsBefore {
+		t.Fatal("offline COD mail must not create fake NPC payout mail")
+	}
+
+	// 5. Loot drop ownership check + no double-gold when bag/bank are full.
+	w.SpawnLootDrop(0, 0, "starter-blade", 1, 77, p1)
+	p2GoldPreLoot := ups[p2].Gold
+	w.ApplyCommand(p2, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+	if up2 := w.DrainProfileUpdates()[p2]; up2.Gold != p2GoldPreLoot {
+		t.Fatalf("peer2 must not steal peer1 owned loot drop: gold %d -> %d", p2GoldPreLoot, up2.Gold)
+	}
 	_ = progression.MailPostageGold
 }

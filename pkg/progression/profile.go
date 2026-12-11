@@ -143,9 +143,14 @@ type ProfileSnapshot struct {
 	Events              EventState               `json:"events,omitzero"`
 	Ops                 OpsState                 `json:"ops,omitzero"`
 	Realm               RealmState               `json:"realm,omitzero"`
-	Guild               GuildState               `json:"guild,omitzero"`
-	Friends            []FriendRecord           `json:"friends,omitempty"`
-	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
+	Guild                   GuildState               `json:"guild,omitzero"`
+	GuildCheckInDate        string                   `json:"guildCheckInDate,omitempty"`
+	GuildStarterGranted     bool                     `json:"guildStarterGranted,omitempty"`
+	Friends                 []FriendRecord           `json:"friends,omitempty"`
+	FriendRequests          []FriendRequestRecord    `json:"friendRequests,omitempty"`
+	FriendGiftDate          string                   `json:"friendGiftDate,omitempty"`
+	FriendGiftsSentToday    uint8                    `json:"friendGiftsSentToday,omitempty"`
+	FriendGiftsClaimedToday uint8                    `json:"friendGiftsClaimedToday,omitempty"`
 	Party              PartyState               `json:"party,omitzero"`
 	Bag                inventory.ContainerState `json:"bag"`
 	BagBound           [BagSize]bool            `json:"bagBound,omitzero"`
@@ -218,9 +223,14 @@ type Profile struct {
 	Events              EventState
 	Ops                 OpsState
 	Realm               RealmState
-	Guild               GuildState
-	Friends            []FriendRecord
-	FriendRequests     []FriendRequestRecord
+	Guild                   GuildState
+	GuildCheckInDate        string
+	GuildStarterGranted     bool
+	Friends                 []FriendRecord
+	FriendRequests          []FriendRequestRecord
+	FriendGiftDate          string
+	FriendGiftsSentToday    uint8
+	FriendGiftsClaimedToday uint8
 	Party              PartyState
 
 	Bag       *inventory.Container
@@ -549,6 +559,54 @@ func (p *Profile) EnhanceSlot(slotIdx int) (int, error) {
 	return p.Enhance[slotIdx], nil
 }
 
+// AddBagItemStrict adds qty of itemID into Bag atomically; if the bag lacks
+// space for the entire stack (Container.Add returns rem > 0) or errors, it rolls
+// back the bag and returns an error so callers never deduct currency for lost items.
+func (p *Profile) AddBagItemStrict(itemID string, qty int) error {
+	if qty <= 0 || itemID == "" {
+		return nil
+	}
+	if p.Bag == nil {
+		return fmt.Errorf("progression: bag unavailable")
+	}
+	prev := p.Bag.Snapshot()
+	rem, err := p.Bag.Add(itemID, qty)
+	if err != nil || rem > 0 {
+		_ = p.Bag.Restore(prev)
+		if err != nil {
+			return err
+		}
+		return fmt.Errorf("行囊已满，空间不足（需要容纳 %s ×%d）", itemID, qty)
+	}
+	return nil
+}
+
+// AddBagItemOrMail adds qty of itemID to Bag if space permits, or delivers it
+// cleanly to the character's Mailbox so earned/paid items are never silently lost.
+func (p *Profile) AddBagItemOrMail(itemID string, qty int, sender, subject string) (mailed bool) {
+	if qty <= 0 || itemID == "" {
+		return false
+	}
+	if err := p.AddBagItemStrict(itemID, qty); err == nil {
+		return false
+	}
+	if sender == "" {
+		sender = "圣殿驿站"
+	}
+	if subject == "" {
+		subject = "行囊满额物品补发"
+	}
+	p.PushMail(MailRecord{
+		Sender:    sender,
+		Date:      time.Now().Format("01/02"),
+		Subject:   subject,
+		Body:      "行囊空间不足，物品已通过系统邮件寄出，请整理背包后查收。",
+		ItemID:    itemID,
+		ItemCount: uint16(min(qty, 65535)),
+	})
+	return true
+}
+
 // BuyShopIndex purchases the merchant item at idx using Gold.
 func (p *Profile) BuyShopIndex(idx int) (string, error) {
 	if idx < 0 || idx >= len(p.bundle.Shop.Items) {
@@ -558,7 +616,7 @@ func (p *Profile) BuyShopIndex(idx int) (string, error) {
 	if p.Gold < entry.Price {
 		return "", fmt.Errorf("progression: not enough gold (need %d)", entry.Price)
 	}
-	if _, err := p.Bag.Add(entry.Item, 1); err != nil {
+	if err := p.AddBagItemStrict(entry.Item, 1); err != nil {
 		return "", err
 	}
 	p.Gold -= entry.Price
@@ -609,11 +667,11 @@ func (p *Profile) OpenChest(idx int) (world.ChestDef, error) {
 	p.Gold += c.Gold
 	p.Achievements.Stats.TotalGoldEarned += uint64(max(0, c.Gold))
 	if c.Shards > 0 {
-		_, _ = p.Bag.Add("aether-shard", c.Shards)
+		p.AddBagItemOrMail("aether-shard", c.Shards, "大世界宝箱", "宝箱奖励补发：以太碎片")
 		p.Quests.Handle(quest.Collected{Item: "aether-shard", Amount: c.Shards}.Event())
 	}
 	if c.ItemID != "" {
-		_, _ = p.Bag.Add(c.ItemID, 1)
+		p.AddBagItemOrMail(c.ItemID, 1, "大世界宝箱", "宝箱奖励补发")
 	}
 	p.RecordQuestEvent(quest.Collected{Item: "overworld-chest", Amount: 1}.Event())
 	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
@@ -1141,7 +1199,7 @@ func (p *Profile) SalvageBagSlot(bagSlot int) (itemName string, gold int, shards
 	p.BagBound[bagSlot] = false
 	p.Gold += gold
 	if shards > 0 {
-		_, _ = p.Bag.Add("aether-shard", shards)
+		p.AddBagItemOrMail("aether-shard", shards, "装备分解", "分解碎片补发")
 	}
 	return def.Name, gold, shards, nil
 }
@@ -1202,7 +1260,7 @@ func (p *Profile) SalvageJunk() (count int, totalGold int, totalShards int) {
 	if count > 0 {
 		p.Gold += totalGold
 		if totalShards > 0 {
-			_, _ = p.Bag.Add("aether-shard", totalShards)
+			p.AddBagItemOrMail("aether-shard", totalShards, "装备分解", "批量分解碎片补发")
 		}
 		p.SortBag()
 	}
@@ -1361,9 +1419,14 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Events:              p.Events,
 		Ops:                 p.Ops,
 		Realm:               p.Realm,
-		Guild:               p.Guild,
-		Friends:           friendsCopy,
-		FriendRequests:    reqsCopy,
+		Guild:                   p.Guild,
+		GuildCheckInDate:        p.GuildCheckInDate,
+		GuildStarterGranted:     p.GuildStarterGranted,
+		Friends:                 friendsCopy,
+		FriendRequests:          reqsCopy,
+		FriendGiftDate:          p.FriendGiftDate,
+		FriendGiftsSentToday:    p.FriendGiftsSentToday,
+		FriendGiftsClaimedToday: p.FriendGiftsClaimedToday,
 		Party:             partyCopy,
 		Bag:               p.Bag.Snapshot(),
 		BagBound:          p.BagBound,
@@ -1517,6 +1580,11 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.EnsureRealmInitialized()
 	p.EvaluateAchievements()
 	p.Guild = snap.Guild
+	p.GuildCheckInDate = snap.GuildCheckInDate
+	p.GuildStarterGranted = snap.GuildStarterGranted
+	p.FriendGiftDate = snap.FriendGiftDate
+	p.FriendGiftsSentToday = snap.FriendGiftsSentToday
+	p.FriendGiftsClaimedToday = snap.FriendGiftsClaimedToday
 	if len(snap.Friends) > 0 {
 		p.Friends = make([]FriendRecord, len(snap.Friends))
 		copy(p.Friends, snap.Friends)

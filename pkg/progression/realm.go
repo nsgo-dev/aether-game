@@ -3,6 +3,20 @@ package progression
 import (
 	"fmt"
 	"sort"
+	"time"
+)
+
+const (
+	// ArenaCooldownSec enforces a minimum interval between rewarded Arena matches.
+	ArenaCooldownSec int64 = 10
+	// MaxDailyArenaRewards caps rewarded Arena matches per UTC day.
+	MaxDailyArenaRewards uint8 = 5
+	// MaxDailyBGRewards caps rewarded Battleground matches per UTC day.
+	MaxDailyBGRewards uint8 = 3
+	// MaxDailyDuelRewards caps rewarded open-world duels per UTC day.
+	MaxDailyDuelRewards uint8 = 5
+	// MaxDailyHomesteadHarvests caps daily Homestead resource harvests per UTC day.
+	MaxDailyHomesteadHarvests uint8 = 3
 )
 
 // ArenaOpponentDef describes one ranked 1v1 Arena gladiator opponent.
@@ -303,6 +317,11 @@ type RealmState struct {
 	ArenaStreak        uint8     `json:"arenaStreak,omitempty"`
 	BGWins             uint16    `json:"bgWins,omitempty"`
 	DuelWins           uint16    `json:"duelWins,omitempty"`
+	PvPRewardDate      string    `json:"pvpRewardDate,omitempty"`
+	ArenaMatchesToday  uint8     `json:"arenaMatchesToday,omitempty"`
+	BGMatchesToday     uint8     `json:"bgMatchesToday,omitempty"`
+	DuelMatchesToday   uint8     `json:"duelMatchesToday,omitempty"`
+	LastArenaUnix      int64     `json:"lastArenaUnix,omitempty"`
 	HonorBoughtMask    uint8     `json:"honorBoughtMask,omitempty"`
 	LastPvPSummary     string    `json:"lastPvpSummary,omitempty"`
 	FactionRep         [4]uint16 `json:"factionRep,omitempty"`
@@ -310,6 +329,8 @@ type RealmState struct {
 	HomeLevel          uint8     `json:"homeLevel,omitempty"`
 	HomeFurniture      [6]uint8  `json:"homeFurniture,omitempty"`
 	HomeHarvestCount   uint16    `json:"homeHarvestCount,omitempty"`
+	HomeHarvestDate    string    `json:"homeHarvestDate,omitempty"`
+	HomeHarvestsToday  uint8     `json:"homeHarvestsToday,omitempty"`
 	WeeklyRankClaimed  bool      `json:"weeklyRankClaimed,omitempty"`
 	CodexUnlockedMask  uint16    `json:"codexUnlockedMask,omitempty"`
 	CodexClaimedMask   uint16    `json:"codexClaimedMask,omitempty"`
@@ -355,9 +376,34 @@ func (p *Profile) HomesteadProsperity() uint16 {
 	return total
 }
 
+func (p *Profile) ensurePvPDailyCycle(now time.Time) {
+	today := DailyCycleKey(now)
+	if p.Realm.PvPRewardDate != today {
+		p.Realm.PvPRewardDate = today
+		p.Realm.ArenaMatchesToday = 0
+		p.Realm.BGMatchesToday = 0
+		p.Realm.DuelMatchesToday = 0
+	}
+}
+
 // ResolveArenaMatch runs an authoritative 1v1 Arena match against ArenaOpponentCatalog[oppIdx].
 func (p *Profile) ResolveArenaMatch(oppIdx int) (won bool, ratingDelta int, honorGain int, summary string) {
 	p.EnsureRealmInitialized()
+	now := time.Now()
+	p.ensurePvPDailyCycle(now)
+	if p.Realm.LastArenaUnix > 0 && now.Unix()-p.Realm.LastArenaUnix < ArenaCooldownSec {
+		rem := ArenaCooldownSec - (now.Unix() - p.Realm.LastArenaUnix)
+		summary = fmt.Sprintf("竞技场匹配冷却中，请 %d 秒后再试", rem)
+		p.Realm.LastPvPSummary = summary
+		return false, 0, 0, summary
+	}
+	if p.Realm.ArenaMatchesToday >= MaxDailyArenaRewards {
+		summary = fmt.Sprintf("今日竞技场赏金场次已达上限（%d/%d），明日重置", p.Realm.ArenaMatchesToday, MaxDailyArenaRewards)
+		p.Realm.LastPvPSummary = summary
+		return false, 0, 0, summary
+	}
+	p.Realm.LastArenaUnix = now.Unix()
+	p.Realm.ArenaMatchesToday++
 	if oppIdx < 0 || oppIdx >= len(ArenaOpponentCatalog) {
 		oppIdx = 0
 	}
@@ -405,6 +451,13 @@ func (p *Profile) ResolveArenaMatch(oppIdx int) (won bool, ratingDelta int, hono
 // ResolveBattleground runs an authoritative 10v10 Stormvale Battleground match.
 func (p *Profile) ResolveBattleground() (honorGain int, goldGain int, summary string) {
 	p.EnsureRealmInitialized()
+	p.ensurePvPDailyCycle(time.Now())
+	if p.Realm.BGMatchesToday >= MaxDailyBGRewards {
+		summary = fmt.Sprintf("今日战场赏金次数已达上限（%d/%d），明日重置", p.Realm.BGMatchesToday, MaxDailyBGRewards)
+		p.Realm.LastPvPSummary = summary
+		return 0, 0, summary
+	}
+	p.Realm.BGMatchesToday++
 	p.Realm.BGWins++
 	honorGain = 115 + min(45, int(p.Level)*5)
 	goldGain = 120
@@ -419,6 +472,13 @@ func (p *Profile) ResolveBattleground() (honorGain int, goldGain int, summary st
 // ResolveDuel executes a friendly open-world sparring duel against DuelChallengerCatalog[idx].
 func (p *Profile) ResolveDuel(idx int) (honorGain int, summary string) {
 	p.EnsureRealmInitialized()
+	p.ensurePvPDailyCycle(time.Now())
+	if p.Realm.DuelMatchesToday >= MaxDailyDuelRewards {
+		summary = fmt.Sprintf("今日切磋荣誉次数已达上限（%d/%d），明日重置", p.Realm.DuelMatchesToday, MaxDailyDuelRewards)
+		p.Realm.LastPvPSummary = summary
+		return 0, summary
+	}
+	p.Realm.DuelMatchesToday++
 	if idx < 0 || idx >= len(DuelChallengerCatalog) {
 		idx = 0
 	}
@@ -450,16 +510,16 @@ func (p *Profile) BuyHonorReward(idx int) (HonorShopDef, error) {
 	p.Gold += item.Gold
 	p.Economy.Crystals += item.Crystals
 	if item.Shards > 0 {
-		_, _ = p.Bag.Add("aether-shard", item.Shards)
+		p.AddBagItemOrMail("aether-shard", item.Shards, "荣誉军需官", "军需奖励补发："+item.Name)
 	}
 	if item.ItemID != "" && item.ItemCnt > 0 {
-		_, _ = p.Bag.Add(item.ItemID, item.ItemCnt)
+		p.AddBagItemOrMail(item.ItemID, item.ItemCnt, "荣誉军需官", "军需奖励补发："+item.Name)
 	}
 	if idx == 0 {
-		_, _ = p.Bag.Add("health-potion", 5)
+		p.AddBagItemOrMail("health-potion", 5, "荣誉军需官", "军需补给补发")
 	}
 	if idx == 2 {
-		_, _ = p.Bag.Add("whetstone-star", 3)
+		p.AddBagItemOrMail("whetstone-star", 3, "荣誉军需官", "军需磨刀石补发")
 	}
 	return item, nil
 }
@@ -516,10 +576,10 @@ func (p *Profile) ClaimFactionTierReward(factionIdx, tierIdx int) (string, error
 	p.Gold += rew.Gold
 	p.Economy.Crystals += rew.Crystals
 	if rew.Shards > 0 {
-		_, _ = p.Bag.Add("aether-shard", rew.Shards)
+		p.AddBagItemOrMail("aether-shard", rew.Shards, fac.Name, "阵营声望奖励补发")
 	}
 	if rew.ItemID != "" && rew.ItemCnt > 0 {
-		_, _ = p.Bag.Add(rew.ItemID, rew.ItemCnt)
+		p.AddBagItemOrMail(rew.ItemID, rew.ItemCnt, fac.Name, "阵营声望奖励补发")
 	}
 	return fmt.Sprintf("已领取【%s · %s】奖励：%s", fac.Name, rew.TierLabel, rew.Desc), nil
 }
@@ -566,19 +626,28 @@ func (p *Profile) UpgradeHomesteadLevel() (uint8, error) {
 // HarvestHomestead collects passive resources scaled by Homestead level and built facilities.
 func (p *Profile) HarvestHomestead() (gold int, shards int, essence int) {
 	p.EnsureRealmInitialized()
+	today := DailyCycleKey(time.Now())
+	if p.Realm.HomeHarvestDate != today {
+		p.Realm.HomeHarvestDate = today
+		p.Realm.HomeHarvestsToday = 0
+	}
+	if p.Realm.HomeHarvestsToday >= MaxDailyHomesteadHarvests {
+		return 0, 0, 0
+	}
+	p.Realm.HomeHarvestsToday++
 	gold = 80 + int(p.Realm.HomeLevel)*40 + int(p.Realm.HomeFurniture[0])*60 + int(p.Realm.HomeFurniture[5])*80
 	shards = 2 + int(p.Realm.HomeFurniture[2])*2
 	essence = int(p.Realm.HomeFurniture[1])
 	herbs := int(p.Realm.HomeFurniture[4]) * 2
 	p.Gold += gold
 	if shards > 0 {
-		_, _ = p.Bag.Add("aether-shard", shards)
+		p.AddBagItemOrMail("aether-shard", shards, "星穹庄园", "庄园收获补发：以太碎片")
 	}
 	if essence > 0 {
-		_, _ = p.Bag.Add("starlight-essence", essence)
+		p.AddBagItemOrMail("starlight-essence", essence, "星穹庄园", "庄园收获补发：星光精华")
 	}
 	if herbs > 0 {
-		_, _ = p.Bag.Add("sunleaf-herb", herbs)
+		p.AddBagItemOrMail("sunleaf-herb", herbs, "星穹庄园", "庄园收获补发：阳叶草")
 	}
 	p.Realm.HomeHarvestCount++
 	return gold, shards, essence

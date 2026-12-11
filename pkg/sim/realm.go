@@ -152,6 +152,10 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 
 	case arg == protocol.RealmActHomeHarvest:
 		gold, shards, essence := prof.HarvestHomestead()
+		if gold == 0 && shards == 0 && essence == 0 {
+			w.markProfileDirty(p.peerID, fmt.Sprintf("今日庄园收获次数已达上限（%d/%d）", progression.MaxDailyHomesteadHarvests, progression.MaxDailyHomesteadHarvests))
+			return
+		}
 		notice = fmt.Sprintf("星穹庄园收获：+%d 金币、+%d 以太碎片", gold, shards)
 		if essence > 0 {
 			notice += fmt.Sprintf("、+%d 星光精华", essence)

@@ -133,13 +133,21 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 			remaining = append(remaining, d)
 			continue
 		}
-		if d.gold > 0 {
-			p.profile.Gold += int(d.gold)
-			totalGold += int(d.gold)
+		if d.ownerPeer != 0 && d.ownerPeer != p.peerID {
+			remaining = append(remaining, d)
+			continue
 		}
+		claimedGold := int(d.gold)
 		if d.itemID != "" && d.count > 0 {
 			addedBag, addedBank, err := p.profile.AddItemWithBind(d.itemID, int(d.count), d.bindKind == progression.BindOnPickup)
 			if err != nil || (addedBag == 0 && addedBank == 0) {
+				// If bag & bank are both full, claim gold at most once and zero it on the remaining drop.
+				if d.gold > 0 {
+					p.profile.Gold += int(d.gold)
+					totalGold += int(d.gold)
+					pickedCount++
+					d.gold = 0
+				}
 				remaining = append(remaining, d)
 				continue
 			}
@@ -151,13 +159,18 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 				lastLabel = d.itemID
 			}
 		}
+		if d.gold > 0 {
+			p.profile.Gold += int(d.gold)
+			totalGold += int(d.gold)
+			d.gold = 0
+		}
 		pickedCount++
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
 			ToX:        d.x,
 			ToZ:        d.z,
-			Value:      int32(d.gold),
+			Value:      int32(claimedGold),
 			Label:      lastLabel,
 		})
 	}

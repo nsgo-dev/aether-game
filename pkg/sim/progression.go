@@ -477,13 +477,21 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			return
 		}
 		outfitIdx := cmd.Arg % 12
-		p.profile.UnlockedOutfits |= 1 << outfitIdx
+		cost, err := p.profile.UnlockOutfit(outfitIdx)
+		if err != nil {
+			w.markProfileDirty(p.peerID, err.Error())
+			return
+		}
 		p.appearance.OutfitColor = outfitIdx
 		p.appearance.CosmeticFlags |= protocol.CosmeticOutfitTransmog
 		p.appearance = p.appearance.Normalize()
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Unlocked and equipped new outfit")
+		if cost > 0 {
+			w.markProfileDirty(p.peerID, fmt.Sprintf("消耗 %d 星辉结晶解锁并穿戴新外观", cost))
+		} else {
+			w.markProfileDirty(p.peerID, "已穿戴外观")
+		}
 
 	case protocol.CmdSortBag:
 		if p.profile == nil {
@@ -1322,33 +1330,28 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 				codGold = c
 			}
 		}
-		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
-		if err != nil {
-			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：" + err.Error(), System: true}, true
-		}
-		// Deliver live to room peer if matched, otherwise cross-realm NPC receipt/COD payout!
-		deliveredLive := false
+		var liveRecipient *playerState
 		for _, id := range w.sortedPeerIDs() {
 			other := w.players[id]
 			if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
 				continue
 			}
 			if strings.EqualFold(other.name, recipient) {
-				other.profile.PushMail(sent)
-				w.persistProfile(other)
-				w.markProfileDirty(other.peerID, fmt.Sprintf("收到来自 %s 的新邮件", p.name))
-				deliveredLive = true
+				liveRecipient = other
 				break
 			}
 		}
-		if !deliveredLive && codGold > 0 {
-			// Cross-realm recipient pays COD immediately and mails back the Gold!
-			p.profile.PushMail(progression.MailRecord{
-				Sender:  recipient,
-				Subject: fmt.Sprintf("付费取件已结清：%d 金", codGold),
-				Body:    fmt.Sprintf("%s 已签收你的付费取件邮件并支付 %d 金。", recipient, codGold),
-				Gold:    uint32(codGold),
-			})
+		if codGold > 0 && liveRecipient == nil {
+			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：付费取件（COD）仅支持寄送给当前在线的真实玩家", System: true}, true
+		}
+		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
+		if err != nil {
+			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：" + err.Error(), System: true}, true
+		}
+		if liveRecipient != nil {
+			liveRecipient.profile.PushMail(sent)
+			w.persistProfile(liveRecipient)
+			w.markProfileDirty(liveRecipient.peerID, fmt.Sprintf("收到来自 %s 的新邮件", p.name))
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
