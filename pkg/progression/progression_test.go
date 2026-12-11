@@ -166,9 +166,16 @@ func TestTalentsEnhancementShopChestsAndWaypoints(t *testing.T) {
 		t.Fatalf("NewProfile: %v", err)
 	}
 
-	// Level 1 starts with 1 talent point, 100 Gold, 2 Health Potions, and default Sanctuary Waypoint.
-	if p.AvailableTalentPoints() != 1 || p.Gold != 100 || p.Bag.Count("health-potion") != 2 {
+	// Level 1 starts with no talent point (the first comes at level 3, data/talents.yaml points), 100 Gold, 2 Health Potions, and default Sanctuary Waypoint.
+	if p.AvailableTalentPoints() != 0 || p.Gold != 100 || p.Bag.Count("health-potion") != 2 {
 		t.Fatalf("unexpected starter state: pts=%d gold=%d hpPot=%d", p.AvailableTalentPoints(), p.Gold, p.Bag.Count("health-potion"))
+	}
+	if _, err := p.InvestTalent(0); err == nil {
+		t.Fatal("a level 1 character has no talent point to spend")
+	}
+	p.Level = 3
+	if p.AvailableTalentPoints() != 1 {
+		t.Fatalf("level 3 talent points = %d, want 1", p.AvailableTalentPoints())
 	}
 	beforeDmg := p.StatBonuses().DamageMultiplier()
 	if _, err := p.InvestTalent(0); err != nil {
@@ -223,7 +230,8 @@ func TestSortBagAndSalvageJunkPreservesUpgrades(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
 	}
-	// Equip a high-tier weapon so weaker/duplicate weapons become junk.
+	// Equip a high-tier weapon so weaker/duplicate weapons become junk. Endgame gear needs the level cap.
+	p.Level = progression.LevelCap()
 	_, _ = p.Bag.Add("astral-greatsword", 1)
 	if upgraded := p.AutoEquipUpgrades(); upgraded == 0 {
 		t.Fatal("expected astral-greatsword to auto-equip")

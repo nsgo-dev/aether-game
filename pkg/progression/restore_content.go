@@ -182,8 +182,8 @@ func (p *Profile) clampRestoredNumbers(savedLevel int) []ItemRestoreChange {
 			}
 			spent += p.Talents[td.ID]
 		}
-		// More points spent than the level grants cannot be repaired rank by rank without guessing the player's build, so the class talents are refunded (the player re-spends them).
-		if spent > p.Level {
+		// More points spent than the level grants cannot be repaired rank by rank without guessing the player's build, so the class talents are refunded (the player re-spends them). Saves from before talents.yaml points (one point per level) land here once and get a free refund.
+		if spent > p.TalentPointsEarned() {
 			out = append(out, numericRestoreChange("talentPoints", spent, 0))
 			p.ResetTalents()
 		}

@@ -3,7 +3,6 @@ package progression
 import (
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/game/pkg/inventory"
@@ -22,26 +21,21 @@ const (
 	BindAccount  uint8 = 3 // 账号绑定 (BoA)
 )
 
-// ItemBindKind returns the canonical binding rule for itemID.
+// ItemBindKind returns the binding rule item_meta.yaml gives itemID (data.Bundle.ItemBindRule).
 func ItemBindKind(bundle *data.Bundle, itemID string) uint8 {
 	if bundle == nil || itemID == "" {
 		return BindNone
 	}
-	def, ok := bundle.Items.Item(itemID)
-	if !ok {
+	if _, ok := bundle.Items.Item(itemID); !ok {
 		return BindNone
 	}
-	if def.HasTag("consumable") {
-		return BindNone
-	}
-	if def.HasTag("gem") || itemID == "aether-shard" {
-		return BindAccount
-	}
-	if def.Equip != "" {
-		if strings.HasPrefix(itemID, "starter-") || def.HasTag("legendary") {
-			return BindOnPickup
-		}
+	switch bundle.ItemBindRule(itemID) {
+	case data.BindPickup:
+		return BindOnPickup
+	case data.BindEquip:
 		return BindOnEquip
+	case data.BindAccount:
+		return BindAccount
 	}
 	return BindNone
 }
@@ -79,7 +73,7 @@ func ItemRarityTier(bundle *data.Bundle, itemID string) uint8 {
 func (p *Profile) ItemFlagsForSlot(itemID string, soulbound bool) uint8 {
 	kind := ItemBindKind(p.bundle, itemID)
 	var flags uint8
-	if soulbound || kind == BindOnPickup {
+	if soulbound || kind == BindOnPickup || kind == BindAccount {
 		flags |= 1 << 0
 	}
 	flags |= (kind & 0x03) << 1
@@ -91,9 +85,10 @@ func UnpackItemFlags(flags uint8) (soulbound bool, kind uint8) {
 	return flags&1 != 0, (flags >> 1) & 0x03
 }
 
-// effectiveSoulbound reports the bind state a new copy of itemID takes: BoP items are always soulbound.
+// effectiveSoulbound reports the bind state a new copy of itemID takes: BoP items are always soulbound, and account-bound items too, since this game has no transfer between an account's characters (they can never be traded, mailed or auctioned).
 func (p *Profile) effectiveSoulbound(itemID string, soulbound bool) bool {
-	return soulbound || ItemBindKind(p.bundle, itemID) == BindOnPickup
+	kind := ItemBindKind(p.bundle, itemID)
+	return soulbound || kind == BindOnPickup || kind == BindAccount
 }
 
 // boundRoom returns how many more of itemID with the given soulbound state dst can hold. Only stacks that share that exact bind state count, so a bound copy never merges into a tradable stack and vice versa.

@@ -33,7 +33,8 @@ func TestEquipmentSetsBonusesAndThresholds(t *testing.T) {
 	}
 	baseBonuses := p.StatBonuses()
 
-	// Equipping knight-cuirass completes 4/5 Starlight Sanctum (+6% crit, +6% CDR).
+	// Equipping knight-cuirass completes 4/5 Starlight Sanctum (+6% crit, +6% CDR). It is Normal-dungeon gear, so the character first needs its equip level.
+	p.Level = 10
 	if _, err := p.Bag.Add("knight-cuirass", 1); err != nil {
 		t.Fatalf("Bag.Add knight-cuirass: %v", err)
 	}

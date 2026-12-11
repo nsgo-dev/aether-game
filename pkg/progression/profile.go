@@ -6,6 +6,7 @@
 package progression
 
 import (
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -27,8 +28,8 @@ const (
 	MaxEnhanceLevel = 10
 	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
 	MaxSkillRank = 5
-	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write. Version 5 adds the onboarding tutorial, LastZone and the Herbalism and Fishing gathering professions.
-	SnapshotVersion = 5
+	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write. Version 5 adds the onboarding tutorial, LastZone and the Herbalism and Fishing gathering professions. Version 6 adds equipment slot durability and the weekly endgame reward ledger.
+	SnapshotVersion = 6
 )
 
 // EquipmentSlotNames lists all 18 typed paperdoll equipment slots in protocol order.
@@ -173,6 +174,9 @@ type ProfileSnapshot struct {
 	LootStream              random.State             `json:"lootStream"`
 	Tutorial                TutorialState            `json:"tutorial,omitzero"`
 	LastZone                string                   `json:"lastZone,omitempty"`
+	// DurabilityLoss is the durability each equipment slot has lost (0 = fully repaired); Endgame is the weekly endgame reward ledger.
+	DurabilityLoss [protocol.EquipSlots]uint8 `json:"durabilityLoss,omitzero"`
+	Endgame        EndgameState               `json:"endgame,omitzero"`
 }
 
 // TutorialState is the persisted onboarding tutorial progress. Step is the index of the current step (protocol.TutorialStep*); the server advances it only when it observes the step's action, so a relog resumes at the same step.
@@ -317,8 +321,11 @@ type Profile struct {
 	// Tutorial is the onboarding tutorial progress; LastZone is the biome or instance key the server last saw the character in (SetLastZone).
 	Tutorial TutorialState
 	LastZone string
-	Loot     *loot.Roller
-	stream   *random.Stream
+	// DurabilityLoss is how many durability points each equipment slot has lost (durability.go); Endgame tracks the weekly endgame rewards (endgame.go).
+	DurabilityLoss [protocol.EquipSlots]uint8
+	Endgame        EndgameState
+	Loot           *loot.Roller
+	stream         *random.Stream
 	// wishStream is the Starlight Wish gacha RNG, seeded from crypto/rand on first use and deliberately not persisted.
 	wishStream *random.Stream
 
@@ -485,6 +492,12 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 			}
 		}
 	}
+	// The starter kit went in with Bag.Add, which knows nothing of binding: flag the kit items that bind on receipt (pickup and account bound) the way every later grant does.
+	for slot := range p.Bag.Len() {
+		if st := p.Bag.Slot(slot); !st.Empty() {
+			p.BagBound[slot] = p.effectiveSoulbound(st.Item, false)
+		}
+	}
 
 	qlog.OnUpdate = func(u quest.Update) {
 		if u.Kind == quest.QuestCompleted {
@@ -528,40 +541,6 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	p.EvaluateAchievements()
 
 	return p, nil
-}
-
-// NextLevelXP returns the XP threshold required to advance past the current level.
-func (p *Profile) NextLevelXP() int {
-	return 150 + (p.Level-1)*120
-}
-
-// AddXP grants experience points and advances Level as needed.
-func (p *Profile) AddXP(amount int) bool {
-	if amount <= 0 {
-		return false
-	}
-	p.XP += amount
-	leveled := false
-	for p.XP >= p.NextLevelXP() {
-		p.XP -= p.NextLevelXP()
-		p.Level++
-		leveled = true
-	}
-	return leveled
-}
-
-// AvailableTalentPoints returns unspent talent points for the character's active class.
-func (p *Profile) AvailableTalentPoints() int {
-	cls := p.bundle.ClassByIndex(p.Class)
-	spent := 0
-	for _, td := range p.bundle.TalentsForClass(cls.ID) {
-		spent += p.Talents[td.ID]
-	}
-	avail := p.Level - spent
-	if avail < 0 {
-		return 0
-	}
-	return avail
 }
 
 // TalentRanksForActiveClass returns the 6 invested talent ranks for p.Class.
@@ -974,6 +953,10 @@ func (p *Profile) StatBonuses() StatBonuses {
 	var setMasks [8]uint8
 	anySet := false
 	for i := range protocol.EquipSlots {
+		if p.DurabilityLoss[i] > 0 && p.SlotBroken(i) {
+			// A broken item grants nothing until repaired: no item stats, enchant, gem, set piece or slot enhancement.
+			continue
+		}
 		enh := p.Enhance[i]
 		if enh > 0 {
 			hp, pow := EnhanceFlatBonus(enh)
@@ -1164,7 +1147,28 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 	}, nil
 }
 
-// EquipBagSlot equips the item at bagSlot into its matching equipment slot.
+// ErrEquipLevel and ErrEquipRole are the equip restrictions of item_meta.yaml: the character's level is under the item's required level, or its class role is not one the item is built for.
+var (
+	ErrEquipLevel = errors.New("progression: character level too low for this item")
+	ErrEquipRole  = errors.New("progression: this item cannot be worn by your class")
+)
+
+// CanEquip checks the item_meta.yaml restrictions of equipping itemID: the required level (data.ItemMeta.EquipLevel) and the class roles (data.ItemMeta.Roles). It returns ErrEquipLevel or ErrEquipRole, wrapped with the requirement, or nil.
+func (p *Profile) CanEquip(itemID string) error {
+	m, ok := p.bundle.ItemMeta(itemID)
+	if !ok {
+		return nil
+	}
+	if need := m.EquipLevel(); p.Level < need {
+		return fmt.Errorf("%w (requires level %d)", ErrEquipLevel, need)
+	}
+	if role := p.bundle.RoleForClass(p.Class); !m.UsableBy(role) {
+		return fmt.Errorf("%w (%s)", ErrEquipRole, role)
+	}
+	return nil
+}
+
+// EquipBagSlot equips the item at bagSlot into its matching equipment slot, enforcing CanEquip.
 func (p *Profile) EquipBagSlot(bagSlot int) (string, error) {
 	if bagSlot < 0 || bagSlot >= p.Bag.Len() {
 		return "", fmt.Errorf("progression: invalid bag slot %d", bagSlot)
@@ -1176,6 +1180,9 @@ func (p *Profile) EquipBagSlot(bagSlot int) (string, error) {
 	def, ok := p.bundle.Items.Item(st.Item)
 	if !ok || def.Equip == "" {
 		return "", fmt.Errorf("progression: item %q is not equippable", st.Item)
+	}
+	if err := p.CanEquip(st.Item); err != nil {
+		return "", err
 	}
 	_, hadEquipped := p.Equip.Equipped(def.Equip)
 	if err := p.Equip.Equip(def.Equip, p.Bag, bagSlot); err != nil {
@@ -1230,7 +1237,7 @@ func (p *Profile) AutoEquipUpgrades() int {
 			continue
 		}
 		def, ok := p.bundle.Items.Item(st.Item)
-		if !ok || def.Equip == "" {
+		if !ok || def.Equip == "" || p.CanEquip(st.Item) != nil {
 			continue
 		}
 		newScore := p.itemScore(def)
@@ -1573,6 +1580,8 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		LootStream:              p.stream.State(),
 		Tutorial:                p.Tutorial,
 		LastZone:                p.LastZone,
+		DurabilityLoss:          p.DurabilityLoss,
+		Endgame:                 p.Endgame,
 	}
 }
 
@@ -1614,6 +1623,10 @@ func MigrateSnapshot(snap ProfileSnapshot) (ProfileSnapshot, error) {
 			}
 		}
 		snap.Version = 5
+	}
+	if snap.Version < 6 {
+		// v6 adds slot durability and the endgame ledger; their zero values are a fully repaired character with no endgame rewards this week.
+		snap.Version = 6
 	}
 	return snap, nil
 }
@@ -1675,8 +1688,12 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	} else {
 		p.SelectedMount = 1
 	}
-	p.Level = min(max(snap.Level, 1), MaxProfileLevel)
+	p.Level = min(max(snap.Level, 1), MaxProfileLevel, LevelCap())
 	p.XP = snap.XP
+	if p.Level >= LevelCap() {
+		// XP never accumulates at the level cap (AddXP); a save from before the cap existed may still carry some.
+		p.XP = 0
+	}
 	p.Clears = snap.Clears
 	p.Gold = snap.Gold
 	p.Enhance = snap.Enhance
@@ -1784,6 +1801,8 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 		p.Tutorial.Step = protocol.TutorialStepCount
 	}
 	p.LastZone = snap.LastZone
+	p.DurabilityLoss = clampDurabilityLoss(snap.DurabilityLoss)
+	p.Endgame = snap.Endgame
 	p.EnsureQuestCycles(time.Now())
 	p.Quests.StartReady()
 	return nil

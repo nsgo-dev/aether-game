@@ -5,6 +5,8 @@ import "fmt"
 const (
 	// DefaultUnlockedMounts unlocks Mount 1 (Windrunner Steed / 风鸣白驹) for all adventurers.
 	DefaultUnlockedMounts uint16 = 1 << 0
+	// MinMountSpeedPct is the smallest speed bonus any mount grants: a mounted character always moves at least 1.6x its unmounted speed.
+	MinMountSpeedPct = 60
 )
 
 // CollectibleSourceKind classifies where a collectible mount, battle pet or wardrobe appearance comes from.
@@ -53,7 +55,7 @@ type MountDef struct {
 	Name       string
 	Subtitle   string
 	Rarity     string // rare, epic, legendary
-	SpeedPct   int    // +45..+75 movement speed bonus percentage
+	SpeedPct   int    // +60..+85 movement speed bonus percentage; at least MinMountSpeedPct
 	PriceGold  int    // gold price at the mount vendor; 0 when the mount is not sold (starter or drop-only)
 	IsHover    bool   // floats smoothly above ground with banking
 	IsStanding bool   // hero stands atop blade (flying sword) instead of straddling
@@ -83,7 +85,7 @@ var MountCatalog = [6]MountDef{
 		Name:      "圣殿战驹",
 		Subtitle:  "地面疾驰 · 皇家重甲战马",
 		Rarity:    "rare",
-		SpeedPct:  45,
+		SpeedPct:  60,
 		PriceGold: 0,
 		Desc:      "风起草原圣殿骑士团驯养的重甲栗色战马，配以精钢马面甲、猩红锦鞍与全套马镫缰绳，可随心驰骋于艾洛利亚大陆。",
 		Sources:   []CollectibleSource{{Kind: SourceStarter, Name: "圣殿骑士团 · 新兵配发", Ref: "starter"}},
@@ -94,7 +96,7 @@ var MountCatalog = [6]MountDef{
 		Name:      "极寒霜狼",
 		Subtitle:  "地面疾驰 · 冰原雪狼",
 		Rarity:    "epic",
-		SpeedPct:  55,
+		SpeedPct:  65,
 		PriceGold: 280,
 		Desc:      "栖息于龙脊雪原的银白巨狼，背生寒冰晶鬃，奔行迅捷稳健，踏雪无痕。",
 		Sources:   []CollectibleSource{mountVendor},
@@ -105,7 +107,7 @@ var MountCatalog = [6]MountDef{
 		Name:      "星辉飞帚",
 		Subtitle:  "浮空御行 · 秘法魔帚",
 		Rarity:    "epic",
-		SpeedPct:  60,
+		SpeedPct:  70,
 		PriceGold: 420,
 		IsHover:   true,
 		Desc:      "由星穹议会附魔的古木飞帚，前端悬有星辉提灯与黄金星环，低空滑行轻盈灵动。",
@@ -117,7 +119,7 @@ var MountCatalog = [6]MountDef{
 		Name:       "以太御剑",
 		Subtitle:   "御剑飞行 · 仙穹圣刃",
 		Rarity:     "legendary",
-		SpeedPct:   68,
+		SpeedPct:   78,
 		PriceGold:  580,
 		IsHover:    true,
 		IsStanding: true,
@@ -130,7 +132,7 @@ var MountCatalog = [6]MountDef{
 		Name:      "天穹星鸾",
 		Subtitle:  "展翼翱翔 · 炽焰灵禽",
 		Rarity:    "legendary",
-		SpeedPct:  75,
+		SpeedPct:  85,
 		PriceGold: 800,
 		IsHover:   true,
 		Desc:      "沐浴晨曦圣火的金红星鸾，展翼近三米，乘之御风驰行享有最高移速加成。",
@@ -142,7 +144,7 @@ var MountCatalog = [6]MountDef{
 		Name:      "霜翼天鳐",
 		Subtitle:  "浮空滑翔 · 冰穹灵鳐",
 		Rarity:    "legendary",
-		SpeedPct:  70,
+		SpeedPct:  80,
 		PriceGold: 0,
 		IsHover:   true,
 		Desc:      "盘旋于龙脊雪原上空的冰穹灵鳐，双鳍如霜翼舒展，只追随击退霜龙守卫的勇者。",

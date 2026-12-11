@@ -2,6 +2,7 @@ package progression
 
 import (
 	"math"
+	"strconv"
 	"testing"
 )
 
@@ -138,7 +139,8 @@ func TestRestoreClampsNumericFields(t *testing.T) {
 	if err := p.Restore(snap); err != nil {
 		t.Fatalf("Restore: %v", err)
 	}
-	if p.Gold != 0 || p.BankGold != MaxGold || p.Level != MaxProfileLevel {
+	// A restored level is clamped to the data/stats.yaml level cap, which is far below MaxProfileLevel.
+	if p.Gold != 0 || p.BankGold != MaxGold || p.Level != LevelCap() {
 		t.Fatalf("gold/bank/level not clamped: %d %d %d", p.Gold, p.BankGold, p.Level)
 	}
 	if p.SkillRanks["some-skill"] != MaxSkillRank || p.SkillRanks["other-skill"] != 1 || p.SkillRanks["fine-skill"] != 3 {
@@ -156,7 +158,7 @@ func TestRestoreClampsNumericFields(t *testing.T) {
 	for field, want := range map[string][2]string{
 		"gold":                 {"-5", "0"},
 		"skillRank:some-skill": {"99", "5"},
-		"level":                {"5000", "999"},
+		"level":                {"5000", strconv.Itoa(LevelCap())},
 		"enhance:weapon":       {"42", "10"},
 	} {
 		c, ok := reported[field]
@@ -189,11 +191,15 @@ func TestRestoreRefundsTalentsBeyondBudget(t *testing.T) {
 		t.Skip("class has fewer than two talents")
 	}
 	snap := src.Snapshot()
-	snap.Level = 1
+	// Level 3 earns one talent point (data/talents.yaml points), so two spent points are over budget.
+	snap.Level = 3
 	snap.Talents = map[string]int{list[0].ID: 1, list[1].ID: 1}
 	p := newHardeningProfile(t, "Talented")
 	if err := p.Restore(snap); err != nil {
 		t.Fatalf("Restore: %v", err)
+	}
+	if p.TalentPointsEarned() != 1 {
+		t.Fatalf("level 3 must earn 1 talent point, got %d", p.TalentPointsEarned())
 	}
 	if p.Talents[list[0].ID] != 0 || p.Talents[list[1].ID] != 0 || p.AvailableTalentPoints() != 1 {
 		t.Fatalf("over-budget talents must be refunded: %+v", p.Talents)

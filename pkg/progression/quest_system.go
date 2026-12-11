@@ -347,6 +347,11 @@ func (p *Profile) ClaimQuest(idx int) (title string, gold int, xp int, items []s
 			}
 		}
 	}
+	if meta.Category == data.QuestCatWeekly {
+		if id, ok := p.grantWeeklyQuestEndgamePiece(); ok {
+			items = append(items, p.itemDisplayName(id)+" x1")
+		}
+	}
 	leveledUp = p.AddXP(xp)
 	delete(p.TrackedQuests, def.ID)
 	p.Quests.StartReady()
