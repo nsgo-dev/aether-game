@@ -3,6 +3,7 @@ package sim
 import (
 	"testing"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
@@ -140,20 +141,22 @@ func TestTutorialAdvancesOnlyOnObservedActionsInOrder(t *testing.T) {
 	w.ApplyCommand(p.peerID, protocol.Command{Kind: protocol.CmdEquipBagSlot, Arg: uint8(slot)})
 	d.expectStep(protocol.TutorialStepQuestFromNPC, "after equipping")
 
-	// Accepting a quest away from every town NPC does not count; accepting one next to an NPC finishes the tutorial.
+	// An accept away from every town NPC is refused by the server (quests are accepted only at their giver) and does not count; accepting one next to its giver finishes the tutorial.
 	w.TeleportPlayerForTest(p.peerID, 60, 60)
 	w.Step()
-	far := acceptableQuest(t, w, p, -1)
-	w.ApplyCommand(p.peerID, protocol.Command{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActAcceptBase + uint8(far)})
-	if p.profile.QuestStateOf(w.bundle.Quests.Quests[far].ID) != protocol.QuestStateActive {
-		t.Fatal("setup: the far quest was not accepted")
+	quest := acceptableQuest(t, w, p, -1)
+	questID := w.bundle.Quests.Quests[quest].ID
+	w.ApplyCommand(p.peerID, questCmd(protocol.QuestActAcceptBase, quest))
+	if p.profile.QuestStateOf(questID) == protocol.QuestStateActive {
+		t.Fatal("a quest was accepted far from its giver")
 	}
-	d.expectStep(protocol.TutorialStepQuestFromNPC, "a quest accepted far from any NPC")
-	npc := w.townNPCs[0]
-	w.TeleportPlayerForTest(p.peerID, npc.x+1, npc.z)
+	d.expectStep(protocol.TutorialStepQuestFromNPC, "a quest accept refused far from any NPC")
+	standByNPC(t, w, p, data.MetaForQuest(questID).GiverNPC)
 	w.Step()
-	near := acceptableQuest(t, w, p, far)
-	w.ApplyCommand(p.peerID, protocol.Command{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActAcceptBase + uint8(near)})
+	w.ApplyCommand(p.peerID, questCmd(protocol.QuestActAcceptBase, quest))
+	if p.profile.QuestStateOf(questID) != protocol.QuestStateActive {
+		t.Fatalf("the quest was not accepted next to its giver (notice %q)", w.dirtyProfiles[p.peerID])
+	}
 	if !p.profile.Tutorial.Done || p.profile.Tutorial.Active() {
 		t.Fatalf("tutorial must be finished, got %+v", p.profile.Tutorial)
 	}

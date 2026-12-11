@@ -259,7 +259,7 @@ var ProfessionRecipes = [48]ProfessionRecipeDef{
 		Name: "精工 · 龙鳞战意护手", Desc: "史诗级精工护手，蕴含双倍暴击与重击工艺",
 		ReqLevel: 6, SkillXP: 68, GoldCost: 45,
 		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 6}, {ItemID: "starlight-essence", Count: 3}},
-		OutputItem: "dragonscale-gauntlets", OutputCount: 1, DungeonTable: "boss-raid-twins",
+		OutputItem: "dragonscale-gauntlets", OutputCount: 1, DungeonTable: "raid-twins-gear",
 	},
 
 	// --- 工程 (Engineering, 8..11) ---

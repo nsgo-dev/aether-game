@@ -425,6 +425,7 @@ type snapshotSender struct {
 	events   eventPicker
 	adds     addPicker
 	tele     protocol.TelegraphFilter
+	addTgts  protocol.AddTargetFilter
 	buf      []byte
 	shared   []sharedSnapshot // encodings reused by observers with the same run settings, valid while gen matches
 	gen      uint64
@@ -491,8 +492,9 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 			}
 			if pickAdds && located {
 				peerSnap.Adds = ss.adds.pick(ox, oz, full.Adds)
-				// Only the telegraphs of monsters in this observer's view (and those aimed at it) are sent.
+				// Only the telegraphs of monsters in this observer's view (and those aimed at it) are sent, and only those monsters' attack targets.
 				peerSnap.Ext = ss.tele.ForObserver(full.Ext, uint32(m), peerSnap.Adds)
+				peerSnap.Ext = ss.addTgts.ForObserver(peerSnap.Ext, peerSnap.Adds)
 			}
 			players := full.Players
 			if filter {
@@ -662,7 +664,12 @@ type eventPicker struct {
 	out  []protocol.CombatEvent
 }
 
-// pick returns the events of events for observer: the newest events the observer caused or received come first, then the newest other events. With nearOnly, another player's event only qualifies when its impact point (ToX, ToZ) lies within eventViewRadius of (ox, oz).
+// combatLogOnlyEvent reports whether kind only feeds the combat log and draws nothing in the world (a buff or debuff starting). In the open world such an event goes only to the player who caused or received it, so a crowded hub does not spend every bystander's downstream budget on other players' effect starts.
+func combatLogOnlyEvent(kind uint8) bool {
+	return kind == protocol.EventBuffApplied || kind == protocol.EventDebuffApplied
+}
+
+// pick returns the events of events for observer: the newest events the observer caused or received come first, then the newest other events. With nearOnly, another player's event only qualifies when its impact point (ToX, ToZ) lies within eventViewRadius of (ox, oz) and it is not a combatLogOnlyEvent.
 func (p *eventPicker) pick(observer netplay.PeerID, ox, oz float32, nearOnly bool, events []protocol.CombatEvent) []protocol.CombatEvent {
 	id := uint32(observer)
 	const r2 = eventViewRadius * eventViewRadius
@@ -688,7 +695,7 @@ func (p *eventPicker) pick(observer netplay.PeerID, ox, oz float32, nearOnly boo
 		if p.keep[i] {
 			continue
 		}
-		if nearOnly && !near(e) {
+		if nearOnly && (!near(e) || combatLogOnlyEvent(e.Kind)) {
 			continue
 		}
 		p.keep[i] = true

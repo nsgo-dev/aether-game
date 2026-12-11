@@ -75,6 +75,48 @@ func AddTargetOf(payload []byte, entityID uint32) (uint32, bool) {
 	return 0, false
 }
 
+// AddTargetFilter narrows a room snapshot's ExtTagAddTargets field to the monsters one observer receives, reusing its buffers between calls. It is not safe for concurrent use.
+type AddTargetFilter struct {
+	ext []ExtField
+	buf []byte
+}
+
+// ForObserver returns ext with its ExtTagAddTargets field reduced to the entries whose EntityID is in adds (the monsters in the observer's view); the field is dropped when none remain. ext is not modified; the result is valid until the next call. Without the field, or with a malformed one, ext is returned as is.
+func (f *AddTargetFilter) ForObserver(ext []ExtField, adds []AddSnapshot) []ExtField {
+	payload, ok := ExtGet(ext, ExtTagAddTargets)
+	if !ok || len(payload) < 2 {
+		return ext
+	}
+	n := int(binary.LittleEndian.Uint16(payload))
+	if n > maxAddTargets || len(payload) != 2+8*n {
+		return ext
+	}
+	f.buf = append(f.buf[:0], 0, 0)
+	kept := 0
+	for i := range n {
+		entry := payload[2+8*i : 2+8*i+8]
+		id := binary.LittleEndian.Uint32(entry)
+		for j := range adds {
+			if adds[j].EntityID == id {
+				f.buf = append(f.buf, entry...)
+				kept++
+				break
+			}
+		}
+	}
+	binary.LittleEndian.PutUint16(f.buf, uint16(kept))
+	f.ext = f.ext[:0]
+	for _, fld := range ext {
+		if fld.Tag != ExtTagAddTargets {
+			f.ext = append(f.ext, fld)
+		}
+	}
+	if kept > 0 {
+		f.ext = append(f.ext, ExtField{Tag: ExtTagAddTargets, Data: f.buf})
+	}
+	return f.ext
+}
+
 // ExtGet returns the data of the first field with tag. It does not allocate; the returned slice aliases the field.
 func ExtGet(ext []ExtField, tag uint8) ([]byte, bool) {
 	for i := range ext {

@@ -78,12 +78,13 @@ func TestInstanceRoomCapQueuesPartyWithReasonUntilARoomFrees(t *testing.T) {
 	}
 	var queued protocol.InstanceQueueView
 	var notice string
+	// The host loop queues the move asynchronously, so the room's first update carrying the queue trailer may still hold the "entering" notice of the request tick; the queue notice follows on the next tick.
 	stepUntil(t, "Bennett queued with the instances-full reason", func() bool {
 		v, prof, ok := queueView(bennett)
 		if ok {
 			queued, notice = v, prof.LastNotice
 		}
-		return ok
+		return ok && strings.Contains(notice, "副本房间已满")
 	}, all...)
 	if queued.Reason != protocol.InstanceQueueFull || queued.Position != 1 {
 		t.Fatalf("queue view = %+v, want reason InstanceQueueFull at position 1", queued)

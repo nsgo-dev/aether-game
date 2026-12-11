@@ -42,6 +42,10 @@ func (d *questDriver) killCamp(match func(world.MonsterCampDef) bool) {
 		}
 		d.p.x, d.p.z = m.x, m.z
 		m.lastAttacker = d.p.peerID
+		if m.contrib != nil {
+			// A World Boss credits only players whose damage reached worldBossCreditThreshold; the solo driver dealt the whole kill.
+			m.contrib[d.p.peerID] = m.camp.MaxHP
+		}
 		d.w.awardWildMobKill(m)
 		return
 	}

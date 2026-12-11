@@ -50,3 +50,38 @@ func TestAddTargetsPayloadRoundTrip(t *testing.T) {
 		t.Fatalf("decoded AddTargetOf(1) = %d %v", peer, ok)
 	}
 }
+
+// TestAddTargetFilterKeepsOnlyTheObserversMonsters checks that a per-observer snapshot keeps the attack targets of the monsters in its view, drops the rest (and the field when none remain), keeps other fields and leaves the room's ext untouched.
+func TestAddTargetFilterKeepsOnlyTheObserversMonsters(t *testing.T) {
+	other := protocol.ExtField{Tag: protocol.ExtTagTelegraphs, Data: []byte{9}}
+	full := []protocol.ExtField{
+		{Tag: protocol.ExtTagAddTargets, Data: protocol.AppendAddTargets(nil, []protocol.AddTarget{{EntityID: 100, TargetPeer: 1}, {EntityID: 101, TargetPeer: 2}, {EntityID: 102, TargetPeer: 3}})},
+		other,
+	}
+	fullLen := len(full[0].Data)
+	var f protocol.AddTargetFilter
+	got := f.ForObserver(full, []protocol.AddSnapshot{{EntityID: 102}, {EntityID: 100}})
+	data, ok := protocol.ExtGet(got, protocol.ExtTagAddTargets)
+	if !ok || len(data) != 2+8*2 {
+		t.Fatalf("filtered payload = %v, want the 2 monsters in view", data)
+	}
+	if peer, ok := protocol.AddTargetOf(data, 102); !ok || peer != 3 {
+		t.Fatalf("AddTargetOf(102) = %d %v", peer, ok)
+	}
+	if _, ok := protocol.AddTargetOf(data, 101); ok {
+		t.Fatal("a monster outside the view kept its target entry")
+	}
+	if _, ok := protocol.ExtGet(got, protocol.ExtTagTelegraphs); !ok {
+		t.Fatal("the other extension field was dropped")
+	}
+	if len(full[0].Data) != fullLen {
+		t.Fatal("the room's ext was modified")
+	}
+	got = f.ForObserver(full, []protocol.AddSnapshot{{EntityID: 555}})
+	if _, ok := protocol.ExtGet(got, protocol.ExtTagAddTargets); ok || len(got) != 1 {
+		t.Fatalf("with no monster in view the field must be dropped, got %+v", got)
+	}
+	if got = f.ForObserver([]protocol.ExtField{{Tag: protocol.ExtTagAddTargets, Data: []byte{5}}}, nil); len(got) != 1 || len(got[0].Data) != 1 {
+		t.Fatal("a malformed field must pass through unchanged")
+	}
+}
