@@ -462,6 +462,11 @@ func (a *clientApp) petModal() core.Node {
 								},
 								Style: core.Style{Color: aeTextSubOnCr, FontSize: 9.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 							},
+							core.Text{
+								TestID:      fmt.Sprintf("pet-bp-sources-%d", def.ID),
+								ContentFunc: func() string { return a.collectibleSourcesText(def.Sources) },
+								Style:       core.Style{Color: aeGoldDarkText, FontSize: 9, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+							},
 						},
 					},
 					core.Show{

@@ -3236,13 +3236,15 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 
 	waitFor(func() bool { return state.activeProfessions() != nil }, "initial Professions sync")
 
-	// 1. Open Professions Workshop via hud-prof-btn -> verify all 6 tabs exist.
+	// 1. Open Professions Workshop via hud-prof-btn -> verify every profession tab exists. The workshop lists 16 gather nodes and 48 recipes, so give its first layout a few frames before pressing inside it.
 	app.Press("id:hud-prof-btn")
-	app.Advance(time.Second / 30)
+	for range 6 {
+		app.Advance(time.Second / 30)
+	}
 	if app.Find("id:prof-modal") == nil {
 		t.Fatal("expected prof-modal to open")
 	}
-	for i := range 6 {
+	for i := range int(data.ProfessionCount) {
 		if app.Find(fmt.Sprintf("id:prof-tab-%d", i)) == nil {
 			t.Fatalf("missing profession tab prof-tab-%d", i)
 		}

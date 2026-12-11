@@ -21,6 +21,69 @@ func (a *clientApp) activeProfessions() *protocol.ProfessionView {
 	return prof.Professions
 }
 
+// professionSkill returns the level, XP and specialization of profession idx. ProfessionView only has room for professions 0..5, so the server also sends every profession in protocol.ExtTagProfessions; that list is preferred, and the fixed view is the fallback for servers that predate it.
+func (a *clientApp) professionSkill(idx int) (lv, xp uint16, spec uint8) {
+	lv = 1
+	prof := a.profileSig.Get()
+	if prof == nil || idx < 0 || idx >= int(data.ProfessionCount) {
+		return lv, 0, 0
+	}
+	if payload, ok := protocol.ExtGet(prof.Ext, protocol.ExtTagProfessions); ok {
+		if skills, err := protocol.DecodeProfessionSkills(payload); err == nil && idx < len(skills) {
+			s := skills[idx]
+			return max(1, s.Level), s.XP, s.Spec
+		}
+	}
+	if pv := prof.Professions; pv != nil && idx < len(pv.Levels) {
+		return max(1, pv.Levels[idx]), pv.XPs[idx], pv.Specs[idx]
+	}
+	return lv, 0, 0
+}
+
+// professionSpecArg is the CmdProfessionAction argument that selects spec (0 clears it) for profession idx; professions 6 and 7 use the high range because 140 + 6*3 would run into the batch-craft range.
+func professionSpecArg(idx int, spec uint8) uint8 {
+	if idx >= 6 {
+		return protocol.ProfActSetSpecHiBase + uint8(idx-6)*3 + spec
+	}
+	return protocol.ProfActSetSpecBase + uint8(idx)*3 + spec
+}
+
+// professionTabOrder lists the workshop tabs: the three gathering professions first, then the five crafts.
+var professionTabOrder = [data.ProfessionCount]uint8{data.ProfMining, data.ProfHerbalism, data.ProfFishing, data.ProfAlchemy, data.ProfBlacksmithing, data.ProfEngineering, data.ProfCooking, data.ProfArtificing}
+
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"prof.tab.0":      "采矿",
+		"prof.tab.1":      "炼金",
+		"prof.tab.2":      "锻造",
+		"prof.tab.3":      "工程",
+		"prof.tab.4":      "烹饪",
+		"prof.tab.5":      "魔导",
+		"prof.tab.6":      "采药",
+		"prof.tab.7":      "渔猎",
+		"prof.node-req":   "%s · 需%s Lv.%d（当前 Lv.%d）%s",
+		"prof.node-dist":  " · 距 %dm",
+		"prof.node-yield": "产出：%s ×%d~%d · 暴击附赠 %s · 熟练度 +%d（提升几率 %d%%）· %d 秒再生",
+		"prof.gather-sum": "可采集 %d/%d · 靠近按 E 也可直接采集",
+		"prof.subtitle":   "累计采集 %d 次 · 累计制造 %d 件 · %d 项专业配方",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"prof.tab.0":      "Mining",
+		"prof.tab.1":      "Alchemy",
+		"prof.tab.2":      "Smithing",
+		"prof.tab.3":      "Engineering",
+		"prof.tab.4":      "Cooking",
+		"prof.tab.5":      "Artificing",
+		"prof.tab.6":      "Herbalism",
+		"prof.tab.7":      "Fishing",
+		"prof.node-req":   "%s · needs %s %d (yours %d)%s",
+		"prof.node-dist":  " · %dm away",
+		"prof.node-yield": "Yields %s ×%d-%d · crit bonus %s · +%d skill XP (%d%% skill-up chance) · respawns in %d s",
+		"prof.gather-sum": "%d/%d nodes ready · press E next to a node to gather",
+		"prof.subtitle":   "%d gathered · %d crafted · %d profession recipes",
+	})
+}
+
 // gatherResetUsed reports whether the server says today's (UTC) gathering node refresh is already spent.
 func (a *clientApp) gatherResetUsed() bool {
 	pv := a.activeProfessions()
@@ -32,6 +95,13 @@ func (a *clientApp) sendProfessionCmd(arg uint8) {
 		return
 	}
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: arg})
+}
+
+// sendProfessionCraft asks the server to craft recipe idx times (1, 3 or 5); recipes 32 and up use the high craft ranges (protocol.ProfessionCraftArg).
+func (a *clientApp) sendProfessionCraft(idx, times int) {
+	if arg, ok := protocol.ProfessionCraftArg(idx, times); ok {
+		a.sendProfessionCmd(arg)
+	}
 }
 
 // totalMatCount returns Bag + Warehouse combined stock so the Professions UI
@@ -192,17 +262,14 @@ func (a *clientApp) professionsModal() core.Node {
 					return
 				}
 				next := specID
-				if pv := a.activeProfessions(); pv != nil && pv.Specs[idx] == specID {
+				if _, _, cur := a.professionSkill(idx); cur == specID {
 					next = 0 // clicking active spec toggles off
 				}
-				a.sendProfessionCmd(protocol.ProfActSetSpecBase + uint8(idx)*3 + next)
+				a.sendProfessionCmd(professionSpecArg(idx, next))
 			},
 			StyleFunc: func() core.Style {
-				idx := a.profTab.Get()
-				active := false
-				if pv := a.activeProfessions(); pv != nil && idx >= 0 && idx < int(data.ProfessionCount) {
-					active = pv.Specs[idx] == specID
-				}
+				_, _, cur := a.professionSkill(a.profTab.Get())
+				active := cur == specID
 				bg := aeCreamCard
 				bdr := aeCreamBorder
 				if active {
@@ -225,15 +292,14 @@ func (a *clientApp) professionsModal() core.Node {
 							idx = 0
 						}
 						sp := data.ProfessionCatalog[idx].Specs[specID-1]
-						if pv := a.activeProfessions(); pv != nil && pv.Specs[idx] == specID {
+						if _, _, cur := a.professionSkill(idx); cur == specID {
 							return "✓ " + sp.Name
 						}
 						return sp.Name
 					},
 					StyleFunc: func() core.Style {
-						idx := a.profTab.Get()
 						col := aeNavy
-						if pv := a.activeProfessions(); pv != nil && idx >= 0 && idx < int(data.ProfessionCount) && pv.Specs[idx] == specID {
+						if _, _, cur := a.professionSkill(a.profTab.Get()); cur == specID {
 							col = aeGoldText
 						}
 						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
@@ -272,12 +338,7 @@ func (a *clientApp) professionsModal() core.Node {
 												idx = 0
 											}
 											meta := data.ProfessionCatalog[idx]
-											lv := uint16(1)
-											xp := uint16(0)
-											if pv := a.activeProfessions(); pv != nil {
-												lv = max(uint16(1), pv.Levels[idx])
-												xp = pv.XPs[idx]
-											}
+											lv, xp, _ := a.professionSkill(idx)
 											need := progression.ProfessionXPForNext(lv)
 											return fmt.Sprintf("%s · %s Lv.%d / 100（熟练度 %d/%d）",
 												meta.Name, progression.ProfessionRankTitle(lv), lv, xp, need)
@@ -302,11 +363,7 @@ func (a *clientApp) professionsModal() core.Node {
 													if idx < 0 || idx >= int(data.ProfessionCount) {
 														idx = 0
 													}
-													lv, xp := uint16(1), uint16(0)
-													if pv := a.activeProfessions(); pv != nil {
-														lv = max(uint16(1), pv.Levels[idx])
-														xp = pv.XPs[idx]
-													}
+													lv, xp, _ := a.professionSkill(idx)
 													need := max(uint16(1), progression.ProfessionXPForNext(lv))
 													pct := min(1.0, float64(xp)/float64(need))
 													if lv >= progression.MaxProfessionLevel {
@@ -330,8 +387,8 @@ func (a *clientApp) professionsModal() core.Node {
 										idx = 0
 									}
 									meta := data.ProfessionCatalog[idx]
-									if pv := a.activeProfessions(); pv != nil && pv.Specs[idx] >= 1 && pv.Specs[idx] <= 2 {
-										sp := meta.Specs[pv.Specs[idx]-1]
+									if _, _, spec := a.professionSkill(idx); spec >= 1 && spec <= 2 {
+										sp := meta.Specs[spec-1]
 										return fmt.Sprintf("被动「%s」：%s ｜ 专精「%s」：%s", meta.PassiveName, meta.PassiveDesc, sp.Name, sp.Desc)
 									}
 									return fmt.Sprintf("专业被动「%s」：%s", meta.PassiveName, meta.PassiveDesc)
@@ -344,7 +401,7 @@ func (a *clientApp) professionsModal() core.Node {
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
 							core.Show{
-								When: func() bool { return a.profTab.Get() == int(data.ProfGathering) },
+								When: func() bool { return data.IsGatheringProfession(uint8(a.profTab.Get())) },
 								Then: func(*core.Scope) core.Node {
 									return base.Button{
 										TestID: "prof-refresh-nodes-btn",
@@ -474,18 +531,19 @@ func (a *clientApp) professionsModal() core.Node {
 					if pv := a.activeProfessions(); pv != nil {
 						ready = len(world.GatherNodes) - popcount16(pv.GatheredMask&((1<<uint(len(world.GatherNodes)))-1))
 					}
-					return fmt.Sprintf("可采集 %d/%d · 野外 45 秒自动再生 · 靠近按 E 也可直接采集", ready, len(world.GatherNodes))
+					return a.tr("prof.gather-sum", ready, len(world.GatherNodes))
 				},
 				Style: core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
 			},
 		},
 	}
 
-	// Tab 0: 12 Overworld Resource Gathering Nodes (filterable, with distance & map pin tracking!)
+	// Gathering tabs: every overworld resource node (filterable, with distance, skill requirement and map pin tracking).
 	gatherRows := make([]core.Node, len(world.GatherNodes))
 	for i, gn := range world.GatherNodes {
 		idx := i
 		node := gn
+		nodeProf := progression.GatherProfession(node.Skill)
 		kLbl, kBg, kBdr, kFg := gatherKindBadge(node.Kind)
 		gatherRows[i] = core.Show{
 			When: func() bool {
@@ -542,18 +600,29 @@ func (a *clientApp) professionsModal() core.Node {
 														distTxt := ""
 														if hx, _, hz, ok := a.localHeroPos(); ok {
 															d := int(math.Round(math.Hypot(float64(hx-node.X), float64(hz-node.Z))))
-															distTxt = fmt.Sprintf(" · 距 %dm", d)
+															distTxt = a.tr("prof.node-dist", d)
 														}
-														return fmt.Sprintf("%s · 需采集 Lv.%d%s", node.ZoneName, node.ReqSkill, distTxt)
+														lv, _, _ := a.professionSkill(int(nodeProf))
+														return a.tr("prof.node-req", node.ZoneName, a.tr(fmt.Sprintf("prof.tab.%d", nodeProf)), node.ReqSkill, lv, distTxt)
 													},
-													Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10},
+													StyleFunc: func() core.Style {
+														col := aeTextMutedOnCr
+														if lv, _, _ := a.professionSkill(int(nodeProf)); lv < node.ReqSkill {
+															col = core.RGB(0xb45309)
+														}
+														return core.Style{Color: col, FontSize: 10}
+													},
 												},
 											},
 										},
 										core.Text{
-											Content: fmt.Sprintf("产出：%s ×%d~%d · 暴击双倍附赠 %s · +%d 采集熟练度",
-												zhItemByID(a.bundle, node.ItemID), node.MinQty, node.MaxQty,
-												zhItemByID(a.bundle, node.BonusItem), node.SkillXP),
+											ContentFunc: func() string {
+												lv, _, _ := a.professionSkill(int(nodeProf))
+												return a.tr("prof.node-yield",
+													zhItemByID(a.bundle, node.ItemID), node.MinQty, node.MaxQty,
+													zhItemByID(a.bundle, node.BonusItem), node.SkillXP,
+													data.SkillUpChancePct(lv, node.ReqSkill), node.RespawnSec)
+											},
 											Style: core.Style{Color: aeTextSubOnCr, FontSize: 10},
 										},
 									},
@@ -636,16 +705,12 @@ func (a *clientApp) professionsModal() core.Node {
 		},
 	}
 
-	// Tabs 1..5: 30 Multi-Profession Recipes (6 per discipline, Reagent Bank enabled!)
+	// Crafting tabs: the recipes of the selected crafting profession (Reagent Bank enabled).
 	canCraftRecipe := func(rec data.ProfessionRecipeDef, times int) bool {
 		if a.totalGold() < a.effectiveRecipeGold(rec)*times {
 			return false
 		}
-		lv := uint16(1)
-		if pv := a.activeProfessions(); pv != nil {
-			lv = max(uint16(1), pv.Levels[rec.Profession%data.ProfessionCount])
-		}
-		if lv < rec.ReqLevel {
+		if lv, _, _ := a.professionSkill(int(rec.Profession)); lv < rec.ReqLevel {
 			return false
 		}
 		for _, ing := range rec.Inputs {
@@ -799,7 +864,7 @@ func (a *clientApp) professionsModal() core.Node {
 							Children: []core.Node{
 								base.Button{
 									TestID:  fmt.Sprintf("prof-craft-%d", idx),
-									OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActCraftBase + uint8(idx)) },
+									OnPress: func(core.PressEvent) { a.sendProfessionCraft(idx, 1) },
 									StyleFunc: func() core.Style {
 										bg := aeCreamPillBg
 										if canCraftRecipe(rec, 1) {
@@ -822,7 +887,7 @@ func (a *clientApp) professionsModal() core.Node {
 								},
 								base.Button{
 									TestID:  fmt.Sprintf("prof-craft3-%d", idx),
-									OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActCraft3Base + uint8(idx)) },
+									OnPress: func(core.PressEvent) { a.sendProfessionCraft(idx, 3) },
 									StyleFunc: func() core.Style {
 										bg := aeCreamPillBg
 										bdr := aeCreamBorder
@@ -847,7 +912,7 @@ func (a *clientApp) professionsModal() core.Node {
 								},
 								base.Button{
 									TestID:  fmt.Sprintf("prof-craft5-%d", idx),
-									OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActCraft5Base + uint8(idx)) },
+									OnPress: func(core.PressEvent) { a.sendProfessionCraft(idx, 5) },
 									StyleFunc: func() core.Style {
 										bg := aeCreamPillBg
 										bdr := aeCreamBorder
@@ -902,20 +967,20 @@ func (a *clientApp) professionsModal() core.Node {
 			masteryHeader,
 			matStockStrip,
 			core.Show{
-				When: func() bool { return a.profTab.Get() == int(data.ProfGathering) },
+				When: func() bool { return data.IsGatheringProfession(uint8(a.profTab.Get())) },
 				Then: func(*core.Scope) core.Node { return gatheringTabBody },
 				Else: func(*core.Scope) core.Node { return craftingTabBody },
 			},
 		},
 	}
 
-	tabShortNames := [data.ProfessionCount]string{"采集", "炼金", "锻造", "工程", "烹饪", "魔导"}
-	tabs := make([]creamTabSpec, data.ProfessionCount)
-	for i := range int(data.ProfessionCount) {
-		idx := i
+	// Tab test IDs keep the profession index (prof-tab-6 is Herbalism) while the strip shows the gathering professions first.
+	tabs := make([]creamTabSpec, len(professionTabOrder))
+	for i, prof := range professionTabOrder {
+		idx := int(prof)
 		tabs[i] = creamTabSpec{
 			testID: fmt.Sprintf("prof-tab-%d", idx),
-			label:  tabShortNames[idx],
+			label:  tr(fmt.Sprintf("prof.tab.%d", idx)),
 			active: func() bool { return a.profTab.Get() == idx },
 			onTap:  func() { a.profTab.Set(idx) },
 		}
@@ -930,7 +995,7 @@ func (a *clientApp) professionsModal() core.Node {
 			if pv != nil {
 				gCnt, cCnt = pv.TotalGathered, pv.TotalCrafted
 			}
-			return fmt.Sprintf("累计采集 %d 次 · 累计制造 %d 件 · 含 30 项专业配方、双专精分支与仓库原料联动", gCnt, cCnt)
+			return a.tr("prof.subtitle", gCnt, cCnt, len(data.ProfessionRecipes))
 		},
 		tabs,
 		860, 588, core.Point{},
