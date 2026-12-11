@@ -406,6 +406,12 @@ func (p *Profile) CraftProfessionRecipe(recipeIdx int, times int, entropy uint64
 		}
 	}
 
+	// The output (with the largest critical bonus) goes to the bag or the mail queue; refuse before consuming anything when neither can take it.
+	maxOut := []ItemQty{{ItemID: rec.OutputItem, Qty: rec.OutputCount*times + max(1, rec.OutputCount/2) + 1}, {ItemID: "aether-shard", Qty: 2}}
+	if !p.CanDeliverItems(maxOut, 0) {
+		return CraftResult{}, ErrNoRoomForDelivery
+	}
+
 	// Consume ingredients (Bag first, then Warehouse Reagent Bank) & Gold.
 	usedBank := false
 	for _, ing := range rec.Inputs {

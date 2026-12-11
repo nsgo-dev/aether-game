@@ -315,6 +315,16 @@ func (p *Profile) ClaimQuest(idx int) (title string, gold int, xp int, items []s
 	if p.QuestStateOf(def.ID) != protocol.QuestStateReadyClaim {
 		return def.Title, 0, 0, nil, false, fmt.Errorf("progression: quest %q is not ready to claim", def.ID)
 	}
+	// Item rewards go to the bag, then the warehouse, then the mail queue; when none of them can take every item the claim is refused and the quest stays ready to claim.
+	var rewardItems []ItemQty
+	for _, rew := range def.Rewards {
+		if rew.Kind == "item" && rew.ID != "" && rew.Quantity() > 0 {
+			rewardItems = append(rewardItems, ItemQty{ItemID: rew.ID, Qty: rew.Quantity()})
+		}
+	}
+	if !p.CanDeliverItems(rewardItems, 0) {
+		return def.Title, 0, 0, nil, false, ErrNoRoomForDelivery
+	}
 	delete(p.ReadyQuests, def.ID)
 	p.ClaimedQuests[def.ID] = true
 

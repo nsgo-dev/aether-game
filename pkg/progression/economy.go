@@ -549,6 +549,75 @@ func (p *Profile) CanQueueMail(n int) bool {
 	return len(p.Economy.MailOverflow)+n <= MaxMailOverflow
 }
 
+// ItemQty is a quantity of one item, for capacity checks over several deliveries at once.
+type ItemQty struct {
+	ItemID string
+	Qty    int
+}
+
+// ErrNoRoomForDelivery refuses an action whose item rewards would fit neither the Bag nor the mail queue: nothing is charged or consumed, so the reward is never lost.
+var ErrNoRoomForDelivery = errors.New("行囊已满且邮箱待收队列已满，无法接收物品：请先整理背包或领取邮件")
+
+// CanDeliverItems reports whether every entry of items can be delivered without loss by the bag-then-mail grant path (AddBagItemOrMail, grantItem): either the mail queue has room for the letters the whole delivery could need, or everything fits the Bag outright, counting freeSlots more empty slots the caller is about to free (a trade's own outgoing stacks). Each item stacks up to its own max stack (items.yaml maxStack) and never into a stack of the other bind state. Unknown items do not fit.
+func (p *Profile) CanDeliverItems(items []ItemQty, freeSlots int) bool {
+	letters := 0
+	for _, it := range items {
+		if it.Qty > 0 {
+			letters += (it.Qty + maxMailItemCount - 1) / maxMailItemCount
+		}
+	}
+	if letters == 0 {
+		return true
+	}
+	if p.CanQueueMail(letters) {
+		return true
+	}
+	return p.bagFitsAll(items, freeSlots)
+}
+
+// bagFitsAll reports whether all of items fit the Bag at once: partial stacks of the same item and bind state are topped up first, then each item needs ceil(rest / maxStack) empty slots out of the empty slots plus freeSlots.
+func (p *Profile) bagFitsAll(items []ItemQty, freeSlots int) bool {
+	if p.Bag == nil {
+		return false
+	}
+	empty := freeSlots
+	for i := range p.Bag.Len() {
+		if p.Bag.Slot(i).Empty() {
+			empty++
+		}
+	}
+	// Several entries of one item share its partial stacks, so they are summed first.
+	merged := make([]ItemQty, 0, len(items))
+	for _, it := range items {
+		if it.Qty <= 0 {
+			continue
+		}
+		if i := slices.IndexFunc(merged, func(m ItemQty) bool { return m.ItemID == it.ItemID }); i >= 0 {
+			merged[i].Qty += it.Qty
+			continue
+		}
+		merged = append(merged, it)
+	}
+	need := 0
+	for _, it := range merged {
+		def, ok := p.bundle.Items.Item(it.ItemID)
+		if !ok {
+			return false
+		}
+		maxStack := def.EffectiveMaxStack()
+		bound := p.effectiveSoulbound(it.ItemID, false)
+		rest := it.Qty
+		for i := range p.Bag.Len() {
+			st := p.Bag.Slot(i)
+			if rest > 0 && !st.Empty() && st.Item == it.ItemID && p.BagBound[i] == bound && st.Count < maxStack {
+				rest -= min(rest, maxStack-st.Count)
+			}
+		}
+		need += (rest + maxStack - 1) / maxStack
+	}
+	return need <= empty
+}
+
 // HasDeliveredMail reports whether an idempotent letter with MailRecord.Ref ref was already delivered to p.
 func (p *Profile) HasDeliveredMail(ref string) bool {
 	return ref != "" && slices.Contains(p.Economy.DeliveredRefs, ref)
