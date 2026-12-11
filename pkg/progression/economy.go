@@ -217,10 +217,10 @@ func defaultSeedMails() []MailRecord {
 
 func (p *Profile) initEconomyState() {
 	p.Economy = EconomyState{
-		Initialized:   true,
-		Crystals:      DefaultStartCrystals,
-		Valor:         DefaultStartValor,
-		Honor:         DefaultStartHonor,
+		Initialized:    true,
+		Crystals:       DefaultStartCrystals,
+		Valor:          DefaultStartValor,
+		Honor:          DefaultStartHonor,
 		NextAuctionID:  100,
 		NextMailID:     100,
 		Auctions:       p.seedAuctions(),

@@ -3157,6 +3157,33 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 		return pv != nil && pv.GatheredMask == 0 && pv.GatherResetUsed
 	}, "refreshing all gather nodes")
 
+	// The starter pouch holds 4 iron ore but the Blacksmithing, Engineering and Artificing crafts below need 6, so walk east from the statue to the Ore Vein (node 0) and harvest it in range.
+	app.Press("id:prof-close")
+	app.Advance(time.Second / 30)
+	ore := world.GatherNodes[0]
+	nearOre := func() bool {
+		for _, pl := range state.lastSnap.Players {
+			if pl.PeerID == state.session.PeerID() {
+				dx, dz := pl.X-ore.X, pl.Z-ore.Z
+				return dx*dx+dz*dz <= 3*3
+			}
+		}
+		return false
+	}
+	app.KeyDown("d")
+	waitFor(nearOre, "walking east to the Ore Vein")
+	app.KeyUp("d")
+	app.Press("id:hud-prof-btn")
+	app.Advance(time.Second / 30)
+	app.Press("id:prof-tab-0")
+	app.Advance(time.Second / 30)
+	oreBefore := state.bagItemCount("iron-ore")
+	app.Press("id:gather-btn-0")
+	waitFor(func() bool {
+		pv := state.activeProfessions()
+		return pv != nil && pv.TotalGathered >= 2 && state.bagItemCount("iron-ore") > oreBefore
+	}, "harvesting Ore Vein node 0 in range")
+
 	// 3. Craft across all 5 crafting tabs: Alchemy(0), Blacksmithing(4), Engineering(8), Cooking(12), Artificing(16)!
 	craftSteps := []struct {
 		tab    int

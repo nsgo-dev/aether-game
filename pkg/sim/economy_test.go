@@ -52,7 +52,7 @@ func TestEconomyAuctionMailAndCurrencyExchangeSim(t *testing.T) {
 
 	// 4. Buyout Auction listing 5 (health-potion x5, priced above the vendor buy-back value) -> delivers real item to Mail[0].
 	goldBeforeAH := up.Gold
-	potionBuyout := int(up.Economy.Auctions[5].Buyout)
+	potionBuyout := up.Economy.Auctions[5].Buyout
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActBuyoutBase + 5})
 	up = w.DrainProfileUpdates()[peer]
 	if up.Gold != goldBeforeAH-potionBuyout || len(up.Economy.Mails) == 0 || up.Economy.Mails[0].ItemID != "health-potion" {
