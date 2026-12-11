@@ -252,7 +252,15 @@ func (s *SQLStore) Close() error {
 	return nil
 }
 
+// migrate brings the database to LatestSchemaVersion (see Migrations), refusing one written by a newer binary.
 func (s *SQLStore) migrate(ctx context.Context) error {
+	if err := s.ensureMigrationsTable(ctx); err != nil {
+		return err
+	}
+	return s.migrateTo(ctx, LatestSchemaVersion())
+}
+
+func (s *SQLStore) ensureMigrationsTable(ctx context.Context) error {
 	if _, err := s.db.ExecContext(ctx, `
 CREATE TABLE IF NOT EXISTS schema_migrations (
 	version INTEGER PRIMARY KEY,
@@ -260,136 +268,68 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 )`); err != nil {
 		return fmt.Errorf("progression: create schema_migrations: %w", err)
 	}
+	return nil
+}
 
-	type migration struct {
-		version int
-		stmts   []string
+// ErrSchemaTooNew is returned when a database holds migrations newer than every migration this binary knows: it was written by a newer server and an older binary must not run against it.
+var ErrSchemaTooNew = errors.New("progression: database schema is newer than this binary")
+
+// SchemaVersion returns the highest migration version recorded in the database (0 for an empty one).
+func (s *SQLStore) SchemaVersion(ctx context.Context) (int, error) {
+	return schemaVersion(ctx, s.db)
+}
+
+func schemaVersion(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) (int, error) {
+	var v sql.NullInt64
+	if err := q.QueryRowContext(ctx, `SELECT MAX(version) FROM schema_migrations`).Scan(&v); err != nil {
+		return 0, fmt.Errorf("progression: read schema version: %w", err)
 	}
-	migrations := []migration{
-		{
-			version: 1,
-			stmts: []string{
-				`CREATE TABLE IF NOT EXISTS characters (
-					name TEXT PRIMARY KEY,
-					class_idx INTEGER NOT NULL,
-					gender INTEGER NOT NULL DEFAULT 0,
-					level INTEGER NOT NULL DEFAULT 1,
-					updated_at BIGINT NOT NULL,
-					payload TEXT NOT NULL
-				)`,
-				`CREATE INDEX IF NOT EXISTS idx_characters_updated_at ON characters (updated_at DESC)`,
-			},
-		},
-		// Versions 20+ hold the account and live-ops schema; they are numbered apart from the character schema so parallel schema work cannot reuse a version number, which would make the second migration silently skip.
-		{
-			version: 20,
-			stmts: []string{
-				`CREATE TABLE IF NOT EXISTS accounts (
-					name TEXT PRIMARY KEY,
-					password_hash TEXT NOT NULL,
-					created_at BIGINT NOT NULL
-				)`,
-				`CREATE TABLE IF NOT EXISTS account_characters (
-					char_name TEXT PRIMARY KEY,
-					account TEXT NOT NULL,
-					created_at BIGINT NOT NULL
-				)`,
-				`CREATE INDEX IF NOT EXISTS idx_account_characters_account ON account_characters (account)`,
-			},
-		},
-		{
-			version: 21,
-			stmts: []string{
-				`CREATE TABLE IF NOT EXISTS sanctions (
-					target TEXT NOT NULL,
-					kind INTEGER NOT NULL,
-					display TEXT NOT NULL,
-					reason TEXT NOT NULL,
-					created_at BIGINT NOT NULL,
-					expires_at BIGINT NOT NULL,
-					PRIMARY KEY (target, kind)
-				)`,
-			},
-		},
-		// Versions 30+ hold the server-shared social registries (guilds, Auction House, friend links).
-		{
-			version: 30,
-			stmts: []string{
-				`CREATE TABLE IF NOT EXISTS guilds (
-					name TEXT PRIMARY KEY,
-					updated_at BIGINT NOT NULL,
-					payload TEXT NOT NULL
-				)`,
-				`CREATE TABLE IF NOT EXISTS auctions (
-					id BIGINT PRIMARY KEY,
-					seller TEXT NOT NULL,
-					expires_at BIGINT NOT NULL,
-					payload TEXT NOT NULL
-				)`,
-				`CREATE INDEX IF NOT EXISTS idx_auctions_expires_at ON auctions (expires_at)`,
-				`CREATE TABLE IF NOT EXISTS friend_links (
-					from_name TEXT NOT NULL,
-					to_name TEXT NOT NULL,
-					accepted INTEGER NOT NULL DEFAULT 0,
-					created_at BIGINT NOT NULL,
-					payload TEXT NOT NULL,
-					PRIMARY KEY (from_name, to_name)
-				)`,
-				`CREATE INDEX IF NOT EXISTS idx_friend_links_to ON friend_links (to_name)`,
-			},
-		},
-		{
-			version: 31,
-			stmts: []string{
-				`CREATE TABLE IF NOT EXISTS auction_letters (
-					id BIGINT PRIMARY KEY,
-					recipient TEXT NOT NULL,
-					payload TEXT NOT NULL
-				)`,
-			},
-		},
-		{
-			version: 32,
-			stmts: []string{
-				`CREATE TABLE IF NOT EXISTS social_pending (
-					kind TEXT NOT NULL,
-					target TEXT NOT NULL,
-					created_at BIGINT NOT NULL,
-					payload TEXT NOT NULL,
-					PRIMARY KEY (kind, target)
-				)`,
-			},
-		},
+	return int(v.Int64), nil
+}
+
+// migrateTo applies every registered migration up to and including version target that the database has not applied yet, in ascending order, each in its own transaction with its schema_migrations row. It refuses a database that already records a version newer than LatestSchemaVersion.
+func (s *SQLStore) migrateTo(ctx context.Context, target int) error {
+	current, err := schemaVersion(ctx, s.db)
+	if err != nil {
+		return err
+	}
+	if latest := LatestSchemaVersion(); current > latest {
+		return fmt.Errorf("%w: database is at schema version %d, this binary supports up to %d; run the newer server or restore a backup taken by this version", ErrSchemaTooNew, current, latest)
 	}
 
 	checkSQL := s.dialect.rebind(`SELECT version FROM schema_migrations WHERE version = ?`)
 	recordSQL := s.dialect.rebind(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`)
 
-	for _, m := range migrations {
+	for _, m := range Migrations() {
+		if m.Version > target {
+			break
+		}
 		var existing int
-		err := s.db.QueryRowContext(ctx, checkSQL, m.version).Scan(&existing)
+		err := s.db.QueryRowContext(ctx, checkSQL, m.Version).Scan(&existing)
 		if err == nil {
 			continue
 		}
 		if !errors.Is(err, sql.ErrNoRows) {
-			return fmt.Errorf("progression: check migration %d: %w", m.version, err)
+			return fmt.Errorf("progression: check migration %d: %w", m.Version, err)
 		}
 		tx, err := s.db.BeginTx(ctx, nil)
 		if err != nil {
-			return fmt.Errorf("progression: begin migration %d: %w", m.version, err)
+			return fmt.Errorf("progression: begin migration %d (%s): %w", m.Version, m.Name, err)
 		}
-		for _, stmt := range m.stmts {
+		for _, stmt := range m.Stmts {
 			if _, err := tx.ExecContext(ctx, stmt); err != nil {
 				_ = tx.Rollback()
-				return fmt.Errorf("progression: migration %d failed: %w", m.version, err)
+				return fmt.Errorf("progression: migration %d (%s) failed: %w", m.Version, m.Name, err)
 			}
 		}
-		if _, err := tx.ExecContext(ctx, recordSQL, m.version, time.Now().UTC().UnixNano()); err != nil {
+		if _, err := tx.ExecContext(ctx, recordSQL, m.Version, time.Now().UTC().UnixNano()); err != nil {
 			_ = tx.Rollback()
-			return fmt.Errorf("progression: record migration %d: %w", m.version, err)
+			return fmt.Errorf("progression: record migration %d: %w", m.Version, err)
 		}
 		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("progression: commit migration %d: %w", m.version, err)
+			return fmt.Errorf("progression: commit migration %d: %w", m.Version, err)
 		}
 	}
 	return nil
