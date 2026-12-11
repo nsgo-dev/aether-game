@@ -5,6 +5,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
@@ -77,6 +78,9 @@ func TestFactsFileUpToDate(t *testing.T) {
 func serverFlags(t *testing.T, root string) []ServerFlag {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), "aether-server")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", bin, "./cmd/server")
 	build.Dir = root
 	if out, err := build.CombinedOutput(); err != nil {
