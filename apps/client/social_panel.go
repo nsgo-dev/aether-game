@@ -229,8 +229,31 @@ func (a *clientApp) friendPageList() core.Node {
 	})
 }
 
-// friendRowActions are the actions of friend row i of the paged list: gifts (for friends in the legacy gift slots), whisper, party invite, block and remove.
+// reportCategories are the report reasons a player picks from, in menu order.
+var reportCategories = []uint8{protocol.ReportCategoryChat, protocol.ReportCategoryCheating, protocol.ReportCategoryName}
+
+// reportActions replaces a player row's actions with the report reasons while that player's report menu is open: picking one files the report (the server captures the player's recent chat as evidence), cancel closes the menu.
+func (a *clientApp) reportActions(testID, name string) []core.Node {
+	acts := make([]core.Node, 0, len(reportCategories)+1)
+	for _, cat := range reportCategories {
+		acts = append(acts, socialSmallBtn(fmt.Sprintf("%s-report-%s", testID, protocol.ReportCategoryKey(cat)), a.tr("social.report."+protocol.ReportCategoryKey(cat)), func() {
+			a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpReport, A: uint32(cat), Name: name})
+			a.reportTarget.Set("")
+		}))
+	}
+	return append(acts, socialSmallBtn(testID+"-report-cancel", a.tr("social.report.cancel"), func() { a.reportTarget.Set("") }))
+}
+
+// reportButton opens name's report menu on its row.
+func (a *clientApp) reportButton(testID, name string) core.Node {
+	return socialSmallBtn(testID+"-report", a.tr("social.report"), func() { a.reportTarget.Set(name) })
+}
+
+// friendRowActions are the actions of friend row i of the paged list: gifts (for friends in the legacy gift slots), whisper, party invite, block, report and remove.
 func (a *clientApp) friendRowActions(i int, name string) []core.Node {
+	if strings.EqualFold(a.reportTarget.Get(), name) {
+		return a.reportActions(fmt.Sprintf("friend-%d", i), name)
+	}
 	var acts []core.Node
 	if prof := a.profileSig.Get(); prof != nil {
 		for j, f := range prof.Friends {
@@ -265,6 +288,7 @@ func (a *clientApp) friendRowActions(i int, name string) []core.Node {
 		socialSmallBtn(fmt.Sprintf("friend-block-%d", i), a.tr("social.block"), func() {
 			a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpBlock, Name: name})
 		}),
+		a.reportButton(fmt.Sprintf("friend-%d", i), name),
 		socialSmallBtn(fmt.Sprintf("friend-del-%d", i), a.tr("social.friend.remove"), func() {
 			a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpFriendRemove, Name: name})
 		}),
@@ -278,14 +302,21 @@ func (a *clientApp) blockPageList() core.Node {
 		rows := []core.Node{core.Text{Content: a.tr("social.block.hint"), Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}}}
 		for i, n := range fp.Blocked {
 			name := n
+			acts := []core.Node{
+				socialSmallBtn(fmt.Sprintf("friend-unblock-%d", i), a.tr("social.unblock"), func() {
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpUnblock, Name: name})
+				}),
+				a.reportButton(fmt.Sprintf("block-%d", i), name),
+			}
+			if strings.EqualFold(a.reportTarget.Get(), name) {
+				acts = a.reportActions(fmt.Sprintf("block-%d", i), name)
+			}
 			rows = append(rows, core.View{
 				TestID: fmt.Sprintf("block-page-row-%d", i),
 				Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 11, Padding: core.Symmetric(7, 12)},
 				Children: []core.Node{
 					core.Text{Content: zhName(name), Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
-					socialSmallBtn(fmt.Sprintf("friend-unblock-%d", i), a.tr("social.unblock"), func() {
-						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpUnblock, Name: name})
-					}),
+					core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: acts},
 				},
 			})
 		}
@@ -317,6 +348,11 @@ func init() {
 		"social.unblock":         "解除屏蔽",
 		"social.block.hint":      "被屏蔽的玩家无法向你密语、邀请组队或公会、交易、决斗和寄信",
 		"social.block.pages":     "第 %d/%d 页 · 已屏蔽 %d 人",
+		"social.report":          "举报",
+		"social.report.chat":     "违规聊天",
+		"social.report.cheating": "疑似作弊",
+		"social.report.name":     "不当角色名",
+		"social.report.cancel":   "取消",
 		"social.chat.yell":       "大喊",
 		"social.chat.trade":      "交易",
 		"social.chat.raid":       "团队",
@@ -402,6 +438,11 @@ func init() {
 		"social.unblock":         "Unblock",
 		"social.block.hint":      "Blocked players cannot whisper, invite, trade, duel or mail you",
 		"social.block.pages":     "Page %d/%d · %d blocked",
+		"social.report":          "Report",
+		"social.report.chat":     "Abusive chat",
+		"social.report.cheating": "Cheating",
+		"social.report.name":     "Offensive name",
+		"social.report.cancel":   "Cancel",
 		"social.chat.yell":       "Yell",
 		"social.chat.trade":      "Trade",
 		"social.chat.raid":       "Raid",

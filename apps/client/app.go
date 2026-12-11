@@ -280,6 +280,7 @@ type clientApp struct {
 	friendDraft        *core.Signal[string]
 	friendSubTab       *core.Signal[int]
 	friendOnlineOnly   *core.Signal[bool]
+	reportTarget       *core.Signal[string]
 	selectedMail       *core.Signal[int] // MailView.ID of the selected letter, 0 = none
 	mailDeleteArm      confirmArm
 	mailDeleteArmVer   *core.Signal[int]
@@ -643,6 +644,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		friendDraft:        core.NewSignal(cx, ""),
 		friendSubTab:       core.NewSignal(cx, 0),
 		friendOnlineOnly:   core.NewSignal(cx, false),
+		reportTarget:       core.NewSignal(cx, ""),
 		selectedMail:       core.NewSignal(cx, 0),
 		mailDeleteArmVer:   core.NewSignal(cx, 0),
 		charDeleteArmVer:   core.NewSignal(cx, 0),
