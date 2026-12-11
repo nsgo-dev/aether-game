@@ -185,22 +185,19 @@ func (w *World) handleRealmChatCommand(p *playerState, text, lower string) (prot
 	}
 	switch {
 	case lower == "/duel" || strings.HasPrefix(lower, "/duel "):
-		return protocol.ChatMessage{Sender: "荣耀殿堂", Text: w.challengeDuelByName(p, strings.TrimSpace(text[len("/duel"):])), System: true}, true
+		// Replies to realm commands only concern the asker; the duel target hears about a challenge through its own notice.
+		return privateReplyFrom(p, "荣耀殿堂", w.challengeDuelByName(p, strings.TrimSpace(text[len("/duel"):]))), true
 	case lower == "/pvp":
 		rv := w.buildRealmSystemView(p)
 		rankName := progression.PvPRankNames[min(int(rv.PvPRank), len(progression.PvPRankNames)-1)]
-		return protocol.ChatMessage{
-			Sender: "荣耀殿堂",
-			Text:   fmt.Sprintf("PvP 军阶：%s | 竞技场 %d 分 (%d胜/%d负) | 战场 %d 胜 | 切磋 %d 胜 | 荣誉 %d", rankName, rv.ArenaRating, rv.ArenaWins, rv.ArenaLosses, rv.BGWins, rv.DuelWins, p.profile.Economy.Honor),
-			System: true,
-		}, true
+		return privateReplyFrom(p, "荣耀殿堂", fmt.Sprintf("PvP 军阶：%s | 竞技场 %d 分 (%d胜/%d负) | 战场 %d 胜 | 切磋 %d 胜 | 荣誉 %d", rankName, rv.ArenaRating, rv.ArenaWins, rv.ArenaLosses, rv.BGWins, rv.DuelWins, p.profile.Economy.Honor)), true
 	case lower == "/rep":
 		parts := make([]string, 4)
 		for i, f := range progression.FactionCatalog {
 			rep := p.profile.Realm.FactionRep[i]
 			parts[i] = fmt.Sprintf("%s %d(%s)", f.Name, rep, progression.FactionStandingLabel(rep))
 		}
-		return protocol.ChatMessage{Sender: "阵营声望", Text: strings.Join(parts, " · "), System: true}, true
+		return privateReplyFrom(p, "阵营声望", strings.Join(parts, " · ")), true
 	case lower == "/home":
 		gold, shards, essence := p.profile.HarvestHomestead()
 		w.applyNamedBuff(p, "realm:homestead-rested", "homestead-rested")
@@ -210,7 +207,7 @@ func (w *World) handleRealmChatCommand(p *playerState, text, lower string) (prot
 			msg = fmt.Sprintf("返回星穹庄园 Lv.%d 休憩，已激活休憩赐福（今日庄园收获次数已达上限 %d/%d）", p.profile.Realm.HomeLevel, progression.MaxDailyHomesteadHarvests, progression.MaxDailyHomesteadHarvests)
 		}
 		w.markProfileDirty(p.peerID, msg)
-		return protocol.ChatMessage{Sender: "星穹庄园", Text: msg, System: true}, true
+		return privateReplyFrom(p, "星穹庄园", msg), true
 	}
 	return protocol.ChatMessage{}, false
 }

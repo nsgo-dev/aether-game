@@ -17,11 +17,11 @@ import (
 
 const (
 	// HubPortalX and HubPortalZ locate the Aether Spire (Wing 0) portal in the hub plaza.
-	HubPortalX      float32 = 0
-	HubPortalZ      float32 = -9.5
+	HubPortalX float32 = 0
+	HubPortalZ float32 = -9.5
 	// FrostPortalX and FrostPortalZ locate the Frostspire Sanctum (Wing 1) portal.
-	FrostPortalX    float32 = 6.5
-	FrostPortalZ    float32 = -8.2
+	FrostPortalX float32 = 6.5
+	FrostPortalZ float32 = -8.2
 	// AstralPortalX and AstralPortalZ locate the Astral Citadel (Wing 2) portal.
 	AstralPortalX   float32 = -6.5
 	AstralPortalZ   float32 = -8.2
@@ -1032,7 +1032,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			if added > 0 {
-				notice = fmt.Sprintf("跨服自动补员：已匹配 %d 名跨服冒险者入队", added)
+				notice = fmt.Sprintf("自动补员：已补入 %d 名 AI 冒险同伴", added)
 			} else {
 				notice = "当前队伍人数已满"
 			}
@@ -1118,25 +1118,25 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	}
 	p.lastActiveTick = w.tick
 
+	// Every reply below that only concerns the asker is a private system line (privateSystemReply or pushDirectChat): a returned message without a channel is broadcast to the whole room by the server.
+	if !w.takeChatToken(p) {
+		return privateSystemReply(p, "发言过于频繁，请稍后再试"), true
+	}
 	lower := strings.ToLower(text)
+	if lower == "/help" {
+		// A chat line is clamped to protocol.MaxChatLen bytes, so the social commands go to the asker as a second, private line.
+		w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "System", Text: helpSocialCommands, System: true, Channel: protocol.ChatChannelWhisper, Target: p.name})
+		return privateSystemReply(p, helpCoreCommands), true
+	}
+	if reason, muted := w.ensureOpsHub().IsMuted(p.name); muted && !chatCommandAllowedWhileMuted(lower) {
+		// The mute reason is the player's own business, so the notice goes to the muted player only.
+		return privateSystemReply(p, fmt.Sprintf("您当前处于禁言状态（%s），无法发送消息", reason)), true
+	}
 	if lower == "/leader" || strings.HasPrefix(lower, "/leader ") {
 		return w.handleLeaderChat(p, text), true
 	}
 	if lower == "/ready" {
-		return protocol.ChatMessage{
-			Sender: "System",
-			Text:   fmt.Sprintf("%s is ready for combat!", p.name),
-			System: true,
-		}, true
-	}
-	if lower == "/help" {
-		// A chat line is clamped to protocol.MaxChatLen bytes, so the social commands go to the asker as a second, private line.
-		w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "System", Text: helpSocialCommands, System: true})
-		return protocol.ChatMessage{
-			Sender: "System",
-			Text:   helpCoreCommands,
-			System: true,
-		}, true
+		return w.groupSystemLine(p, fmt.Sprintf("%s is ready for combat!", p.name)), true
 	}
 	if outMsg, handled := w.handleOpsChatCommand(p, text, lower); handled {
 		return outMsg, true
@@ -1144,12 +1144,11 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if outMsg, handled := w.handleRealmChatCommand(p, text, lower); handled {
 		return outMsg, true
 	}
-	if reason, muted := w.ensureOpsHub().IsMuted(p.name); muted {
-		return protocol.ChatMessage{
-			Sender: "System",
-			Text:   fmt.Sprintf("您当前处于禁言状态（%s），无法发送消息", reason),
-			System: true,
-		}, true
+	if strings.HasPrefix(text, "@") {
+		// "@<name> <msg>" whispers through the SocialHub; it shares the per-target whisper cooldown of "/w".
+		if sp := strings.IndexByte(text, ' '); sp > 1 && !w.allowWhisperTo(p, strings.TrimSpace(text[1:sp])) {
+			return privateSystemReply(p, "对同一玩家的密语过于频繁，请稍后再试"), true
+		}
 	}
 	if outMsg, handled := w.routeChannelChat(p, msg, text, lower); handled {
 		return outMsg, true
@@ -1169,12 +1168,12 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		}
 		target := strings.TrimSpace(text[len("/trade "):])
 		if target == "" {
-			return protocol.ChatMessage{Sender: "System", Text: "用法：/trade <玩家名>", System: true}, true
+			return privateSystemReply(p, "用法：/trade <玩家名>"), true
 		}
 		for i, tr := range CrossRealmTraders {
 			if strings.EqualFold(tr.Name, target) || strings.HasPrefix(target, tr.Name+"-") {
 				w.handleTradeAction(p, protocol.TradeActOpenPartnerBase+uint8(i))
-				return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已向 %s-%s 发起面对面交易，按 Y 切至「玩家交易」查看", tr.Name, tr.Realm), System: true}, true
+				return privateSystemReply(p, fmt.Sprintf("已向 %s-%s 发起面对面交易，按 Y 切至「玩家交易」查看", tr.Name, tr.Realm)), true
 			}
 		}
 		// Match live human peer in same room.
@@ -1186,11 +1185,11 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			}
 			if strings.EqualFold(other.name, target) {
 				w.handleTradeAction(p, protocol.TradeActOpenPartnerBase+uint8(len(CrossRealmTraders)+otherIdx))
-				return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已向在线玩家 %s 发起面对面交易", other.name), System: true}, true
+				return privateSystemReply(p, fmt.Sprintf("已向在线玩家 %s 发起面对面交易", other.name)), true
 			}
 			otherIdx++
 		}
-		return protocol.ChatMessage{Sender: "System", Text: "未找到交易对象：" + target, System: true}, true
+		return privateSystemReply(p, "未找到交易对象："+target), true
 	}
 	if strings.HasPrefix(lower, "/mail ") {
 		if p.profile == nil {
@@ -1198,12 +1197,12 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		}
 		args := strings.Fields(strings.TrimSpace(text[len("/mail "):]))
 		if len(args) < 2 {
-			return protocol.ChatMessage{Sender: "System", Text: "用法：/mail <收件人> <金币> [背包格] [付费取件金]", System: true}, true
+			return privateSystemReply(p, "用法：/mail <收件人> <金币> [背包格] [付费取件金]"), true
 		}
 		recipient := args[0]
-		gold, err := strconv.Atoi(args[1])
-		if err != nil || gold < 0 {
-			return protocol.ChatMessage{Sender: "System", Text: "邮寄金币数量无效", System: true}, true
+		gold, ok := parseMailGold(args[1])
+		if !ok {
+			return privateSystemReply(p, "邮寄金币数量无效"), true
 		}
 		bagSlot := -1
 		codGold := 0
@@ -1213,24 +1212,26 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			}
 		}
 		if len(args) >= 4 {
-			if c, err := strconv.Atoi(args[3]); err == nil && c > 0 {
-				codGold = c
+			c, ok := parseMailGold(args[3])
+			if !ok {
+				return privateSystemReply(p, "付费取件金数量无效"), true
 			}
+			codGold = c
 		}
 		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
 		if err != nil {
-			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：" + err.Error(), System: true}, true
+			return privateSystemReply(p, "寄信失败："+err.Error()), true
 		}
 		// Deliver to the live, queued, or offline recipient; on any failure (unknown character, full mailbox, storage error) undo the postage, gold, and item deduction.
 		if err := w.deliverMail(recipient, sent, true); err != nil {
 			p.profile.RefundSentMail(sent)
 			w.persistProfileSoon(p)
 			w.markProfileDirty(p.peerID, "寄信失败："+err.Error())
-			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("寄信失败：%v（邮资与附件已退回）", err), System: true}, true
+			return privateSystemReply(p, fmt.Sprintf("寄信失败：%v（邮资与附件已退回）", err)), true
 		}
 		w.persistProfileSoon(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
-		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 邮资 %d 金）", recipient, gold, progression.MailPostageGold), System: true}, true
+		return privateSystemReply(p, fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 邮资 %d 金）", recipient, gold, progression.MailPostageGold)), true
 	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
 		maxVal := 100
@@ -1246,11 +1247,7 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			}
 		}
 		roll := w.nextRoll(maxVal)
-		return protocol.ChatMessage{
-			Sender: "System",
-			Text:   fmt.Sprintf("%s rolls %d (1-%d)", p.name, roll, maxVal),
-			System: true,
-		}, true
+		return w.groupSystemLine(p, fmt.Sprintf("%s rolls %d (1-%d)", p.name, roll, maxVal)), true
 	}
 
 	return protocol.ChatMessage{
@@ -1258,6 +1255,40 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		Text:   text,
 		System: false,
 	}, true
+}
+
+// groupSystemLine is a public system line about p (a /roll result or a /ready call): it goes to p's party when p is in one, and to the room otherwise.
+func (w *World) groupSystemLine(p *playerState, text string) protocol.ChatMessage {
+	msg := protocol.ChatMessage{Sender: "System", Text: text, System: true}
+	if len(w.PartyRoster(p.peerID)) > 1 {
+		msg.Channel = protocol.ChatChannelParty
+	}
+	return msg
+}
+
+// chatCommandAllowedWhileMuted reports whether lower is a slash command whose reply only reaches the asker, so a muted player may still use it; anything another player can see is refused while muted.
+func chatCommandAllowedWhileMuted(lower string) bool {
+	switch lower {
+	case "/help", "/pvp", "/rep", "/home", "/gm":
+		return true
+	}
+	if strings.HasPrefix(lower, "/report ") || strings.HasPrefix(lower, "/redeem ") {
+		return true
+	}
+	if strings.HasPrefix(lower, "/gm ") {
+		fields := strings.Fields(lower[len("/gm "):])
+		return len(fields) == 0 || fields[0] != "announce"
+	}
+	return false
+}
+
+// parseMailGold parses a /mail gold or cash-on-delivery amount. Only base-10 values that fit a mail's uint32 gold field (and the platform int) are accepted, so an oversized number is refused instead of wrapping.
+func parseMailGold(s string) (int, bool) {
+	v, err := strconv.ParseUint(s, 10, 32)
+	if err != nil || v > math.MaxInt {
+		return 0, false
+	}
+	return int(v), true
 }
 
 func (w *World) nextRoll(maxVal int) int {
@@ -1434,9 +1465,17 @@ func (w *World) AddLoadedPlayer(peer netplay.PeerID, load *ProfileLoad, gender u
 		w.abandonMailPresence(load.name)
 		return load.Err()
 	}
-	if _, exists := w.players[peer]; exists {
+	if existing, exists := w.players[peer]; exists {
 		// addParticipant would only refresh the existing entry and discard this profile; keep the ownership the existing entry already holds.
-		return w.AddPlayerWithAppearance(peer, load.name, load.classIdx, gender, ap)
+		if err := w.AddPlayerWithAppearance(peer, load.name, load.classIdx, gender, ap); err != nil {
+			return err
+		}
+		if existing.profile != nil {
+			// The refresh copies the requested look as is; keep the outfit unlock rule of initPlayerProfile.
+			existing.appearance = joinAppearance(existing.appearance, existing.profile.Appearance, existing.profile.UnlockedOutfits)
+			existing.profile.Appearance = existing.appearance
+		}
+		return nil
 	}
 	if err := w.addParticipantWith(peer, load.name, load.classIdx, gender%2, ap.Normalize(), false, load.prof); err != nil {
 		w.abandonMailPresence(load.name)
@@ -1468,6 +1507,8 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 	p.classIdx = prof.Class
 	p.classDef = w.bundle.ClassByIndex(p.classIdx)
 	prof.Gender = p.gender
+	// The Join request only picks face and body freely; a wardrobe outfit must already be unlocked on this character, the same rule CmdSetOutfit enforces.
+	p.appearance = joinAppearance(p.appearance, prof.Appearance, prof.UnlockedOutfits)
 	prof.Appearance = p.appearance
 	p.profile = prof
 	notice := ""
@@ -1485,6 +1526,23 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 	w.markProfileDirty(p.peerID, notice)
 	w.persistProfile(p)
 	return nil
+}
+
+// joinAppearance returns the look a joining character may wear: the requested face and body, and the requested wardrobe outfit transmog only when that outfit's bit is set in unlocked. Without the transmog flag the world draws the outfit of the equipped chest armor and OutfitColor is only the character-creation preview, so it passes through. A transmog request for a locked outfit keeps the saved transmog when that outfit is unlocked; otherwise the character follows its armor again, keeping the saved OutfitColor (outfit 0 when even that is locked; a brand-new save has the default outfit).
+func joinAppearance(requested, saved protocol.Appearance, unlocked uint16) protocol.Appearance {
+	ap := requested.Normalize()
+	if ap.CosmeticFlags&protocol.CosmeticOutfitTransmog == 0 || unlocked&(1<<ap.OutfitColor) != 0 {
+		return ap
+	}
+	saved = saved.Normalize()
+	ap.OutfitColor = saved.OutfitColor
+	if unlocked&(1<<saved.OutfitColor) == 0 {
+		ap.OutfitColor = 0
+	}
+	if saved.CosmeticFlags&protocol.CosmeticOutfitTransmog == 0 || unlocked&(1<<saved.OutfitColor) == 0 {
+		ap.CosmeticFlags &^= protocol.CosmeticOutfitTransmog
+	}
+	return ap
 }
 
 func (w *World) applyProfileStats(p *playerState, refill bool) {

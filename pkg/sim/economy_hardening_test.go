@@ -2,6 +2,7 @@ package sim
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -241,5 +242,41 @@ func TestLootOwnerLockAllowsPartyAndReleasesAfterTimeout(t *testing.T) {
 	w.ApplyCommand(stranger.peerID, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
 	if len(w.lootDrops) != 0 {
 		t.Fatal("the drop must be released to everyone after the owner lock lapses")
+	}
+}
+
+// /mail amounts are parsed as uint32 gold: a number past that range (or past int) is refused privately before any balance moves, instead of wrapping into a huge or negative int.
+func TestMailChatRejectsOversizedGoldAndCOD(t *testing.T) {
+	w := newSharedWorld(t, 721, progression.NewMemoryStore(), NewLiveOpsHub())
+	if err := w.AddPlayer(1, "星澜", 0); err != nil {
+		t.Fatalf("AddPlayer sender: %v", err)
+	}
+	if err := w.AddPlayer(2, "岚羽", 1); err != nil {
+		t.Fatalf("AddPlayer recipient: %v", err)
+	}
+	sender, recipient := w.players[1], w.players[2]
+	sender.profile.Gold = 500
+	potions := sender.profile.Bag.Count("health-potion")
+	slot := bagSlotOf(t, sender, "health-potion")
+	letters := len(recipient.profile.Economy.Mails)
+	for _, line := range []string{
+		"/mail 岚羽 9223372036854775807",
+		"/mail 岚羽 4294967296",
+		"/mail 岚羽 -5",
+		fmt.Sprintf("/mail 岚羽 0 %d 9223372036854775807", slot),
+		fmt.Sprintf("/mail 岚羽 0 %d 4294967296", slot),
+		fmt.Sprintf("/mail 岚羽 0 %d -1", slot),
+	} {
+		stepSecond(w)
+		out, ok := w.HandleChat(1, protocol.ChatMessage{Text: line})
+		if !ok || !isPrivateTo(out, "星澜") || !strings.Contains(out.Text, "无效") {
+			t.Fatalf("%q = %+v ok=%v, want a private invalid-amount reply", line, out, ok)
+		}
+		if sender.profile.Gold != 500 || sender.profile.Bag.Count("health-potion") != potions {
+			t.Fatalf("%q moved the sender's balance: gold %d potions %d", line, sender.profile.Gold, sender.profile.Bag.Count("health-potion"))
+		}
+		if n := len(recipient.profile.Economy.Mails); n != letters {
+			t.Fatalf("%q changed the recipient's mailbox from %d to %d letters", line, letters, n)
+		}
 	}
 }

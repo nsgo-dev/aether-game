@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
@@ -346,5 +347,65 @@ func TestStandaloneRoomKeepsRoomWideBehavior(t *testing.T) {
 	}
 	if got := w.DrainTransfers(); len(got) != 0 {
 		t.Fatalf("standalone room queued transfers %+v", got)
+	}
+}
+
+// A party member is not the party leader: entering a dungeon (by command or by walking into a portal) must not split it off into a solo instance, while the leader still takes the whole party in.
+func TestHubPartyMemberCannotOpenAnInstance(t *testing.T) {
+	const a, b netplay.PeerID = 1, 2
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{a: "Amber", b: "Bennett"})
+	if _, err := w.players[a].profile.InvitePartyMember("Bennett", 0, 10); err != nil {
+		t.Fatal(err)
+	}
+
+	w.ApplyCommand(b, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if got := w.DrainTransfers(); len(got) != 0 {
+		t.Fatalf("party member opened an instance: %+v", got)
+	}
+	if !strings.Contains(w.dirtyProfiles[b], "只有队长") {
+		t.Fatalf("member notice = %q, want the leader-only notice", w.dirtyProfiles[b])
+	}
+	if w.TransferPending(b) || w.TransferPending(a) {
+		t.Fatal("a refused entry must not mark anyone as moving")
+	}
+
+	pb := w.players[b]
+	pb.x, pb.z = HubPortalX, HubPortalZ
+	w.Step()
+	if got := w.DrainTransfers(); len(got) != 0 {
+		t.Fatalf("party member walking into a portal opened an instance: %+v", got)
+	}
+	pb.x, pb.z = 0, 8
+
+	w.ApplyCommand(a, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	ts := w.DrainTransfers()
+	if len(ts) != 1 || !slices.Equal(ts[0].Peers, []netplay.PeerID{a, b}) || ts[0].Spec.Leader != "Amber" {
+		t.Fatalf("leader entry = %+v, want Amber leading Bennett", ts)
+	}
+}
+
+// A member of a group-finder group whose leader plays on another shard must wait for the leader instead of entering alone.
+func TestHubGroupMemberWithRemoteLeaderCannotOpenAnInstance(t *testing.T) {
+	const b netplay.PeerID = 2
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{b: "Bennett"})
+	s := w.social()
+	s.mu.Lock()
+	s.lfg = append(s.lfg, &lfgEntry{key: progression.CanonicalName("Noelle"), name: "Noelle"})
+	s.lfgLeaderOf[progression.CanonicalName("Bennett")] = progression.CanonicalName("Noelle")
+	s.mu.Unlock()
+
+	w.ApplyCommand(b, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if got := w.DrainTransfers(); len(got) != 0 {
+		t.Fatalf("group member opened a solo instance: %+v", got)
+	}
+	if !strings.Contains(w.dirtyProfiles[b], "队长不在当前分线") {
+		t.Fatalf("member notice = %q, want the leader-elsewhere notice", w.dirtyProfiles[b])
+	}
+
+	// Once the group is gone the player may enter alone again.
+	s.LFGLeave("Noelle")
+	w.ApplyCommand(b, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if got := w.DrainTransfers(); len(got) != 1 || len(got[0].Peers) != 1 {
+		t.Fatalf("solo entry after the group ended = %+v", got)
 	}
 }

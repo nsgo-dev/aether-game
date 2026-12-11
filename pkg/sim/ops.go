@@ -713,23 +713,24 @@ func (w *World) markAllHumanProfilesDirty(notice string) {
 	}
 }
 
-// handleOpsChatCommand handles /gm, /report, and /redeem slash commands in HandleChat.
+// handleOpsChatCommand handles /gm, /report, and /redeem slash commands in HandleChat. Every reply goes to the asker only, except a GM's /gm announce, which is a public broadcast by design.
 func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protocol.ChatMessage, bool) {
 	hub := w.ensureOpsHub()
+	gmReply := func(text string) protocol.ChatMessage { return privateReplyFrom(p, "GM", text) }
 	if strings.HasPrefix(lower, "/redeem ") {
 		code := strings.TrimSpace(text[len("/redeem "):])
 		def, err := p.profile.RedeemGiftCode(code)
 		if err != nil {
-			return protocol.ChatMessage{Sender: "System", Text: err.Error(), System: true}, true
+			return privateSystemReply(p, err.Error()), true
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("兑换礼包码 %s 成功", def.Code))
-		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("兑换礼包码 %s 成功：%s", def.Code, def.Desc), System: true}, true
+		return privateSystemReply(p, fmt.Sprintf("兑换礼包码 %s 成功：%s", def.Code, def.Desc)), true
 	}
 	if strings.HasPrefix(lower, "/report ") {
 		parts := strings.Fields(strings.TrimSpace(text[len("/report "):]))
 		if len(parts) < 1 {
-			return protocol.ChatMessage{Sender: "System", Text: "用法：/report <玩家名> [原因]", System: true}, true
+			return privateSystemReply(p, "用法：/report <玩家名> [原因]"), true
 		}
 		reason := "疑似违规行为"
 		if len(parts) > 1 {
@@ -737,11 +738,11 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 		}
 		rp := hub.SubmitReport(p.name, parts[0], reason)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已提交举报 #%d", rp.ID))
-		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已受理举报 #%d：目标【%s】原因「%s」", rp.ID, rp.Target, rp.Reason), System: true}, true
+		return privateSystemReply(p, fmt.Sprintf("已受理举报 #%d：目标【%s】原因「%s」", rp.ID, rp.Target, rp.Reason)), true
 	}
 	if strings.HasPrefix(lower, "/gm ") || lower == "/gm" {
 		if !hub.IsGMName(p.name) {
-			return protocol.ChatMessage{Sender: "System", Text: "权限不足：仅授权 GM 可使用 /gm 指令", System: true}, true
+			return privateSystemReply(p, "权限不足：仅授权 GM 可使用 /gm 指令"), true
 		}
 		rest := ""
 		if len(text) > len("/gm") {
@@ -749,7 +750,7 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 		}
 		parts := strings.Fields(rest)
 		if len(parts) == 0 {
-			return protocol.ChatMessage{Sender: "System", Text: "GM指令：/gm gold <数> | crystals <数> | level | heal | announce <内容> | ban <名> <因> | unban <名> | mute <名> | unmute <名>", System: true}, true
+			return privateSystemReply(p, "GM指令：/gm gold <数> | crystals <数> | level | heal | announce <内容> | ban <名> <因> | unban <名> | mute <名> | unmute <名>"), true
 		}
 		sub := strings.ToLower(parts[0])
 		switch sub {
@@ -764,7 +765,7 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 			p.profile.Achievements.Stats.TotalGoldEarned += uint64(amt)
 			w.persistProfile(p)
 			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%dG", amt))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已为 %s 发放 %d 金币", p.name, amt), System: true}, true
+			return gmReply(fmt.Sprintf("已为 %s 发放 %d 金币", p.name, amt)), true
 		case "crystals":
 			amt := 500
 			if len(parts) >= 2 {
@@ -776,24 +777,24 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 			p.profile.Economy.Crystals += amt
 			w.persistProfile(p)
 			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%d 结晶", amt))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已为 %s 发放 %d 星辉结晶", p.name, amt), System: true}, true
+			return gmReply(fmt.Sprintf("已为 %s 发放 %d 星辉结晶", p.name, amt)), true
 		case "level":
 			w.handleOpsAction(p, protocol.OpsActGMLevelUp)
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("角色已升至 Lv.%d", p.profile.Level), System: true}, true
+			return gmReply(fmt.Sprintf("角色已升至 Lv.%d", p.profile.Level)), true
 		case "heal":
 			w.handleOpsAction(p, protocol.OpsActGMFullHeal)
-			return protocol.ChatMessage{Sender: "GM", Text: "状态已全满恢复", System: true}, true
+			return gmReply("状态已全满恢复"), true
 		case "announce":
 			body := strings.TrimSpace(rest[len(parts[0]):])
 			if body == "" {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm announce <公告内容>", System: true}, true
+				return gmReply("用法：/gm announce <公告内容>"), true
 			}
 			an := hub.PostAnnouncement(2, "GM 全服广播", body)
 			w.markAllHumanProfilesDirty("[全服公告] " + an.Body)
 			return protocol.ChatMessage{Sender: "全服公告", Text: an.Body, System: true}, true
 		case "ban":
 			if len(parts) < 2 {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm ban <玩家名> [原因]", System: true}, true
+				return gmReply("用法：/gm ban <玩家名> [原因]"), true
 			}
 			reason := "GM 封禁处理"
 			if len(parts) > 2 {
@@ -801,29 +802,30 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 			}
 			rec := hub.BanPlayer(parts[1], reason, 1440)
 			w.markAllHumanProfilesDirty(fmt.Sprintf("已封禁 %s", rec.Target))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已封禁【%s】（%s）", rec.Target, rec.Reason), System: true}, true
+			return gmReply(fmt.Sprintf("已封禁【%s】（%s）", rec.Target, rec.Reason)), true
 		case "unban":
 			if len(parts) < 2 {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm unban <玩家名>", System: true}, true
+				return gmReply("用法：/gm unban <玩家名>"), true
 			}
 			hub.UnbanPlayer(parts[1])
 			w.markAllHumanProfilesDirty(fmt.Sprintf("已解封 %s", parts[1]))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已解除【%s】封禁", parts[1]), System: true}, true
+			return gmReply(fmt.Sprintf("已解除【%s】封禁", parts[1])), true
 		case "mute":
 			if len(parts) < 2 {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm mute <玩家名>", System: true}, true
+				return gmReply("用法：/gm mute <玩家名>"), true
 			}
 			rec := hub.MutePlayer(parts[1], "GM 禁言", 60)
 			w.markAllHumanProfilesDirty(fmt.Sprintf("已禁言 %s", rec.Target))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已禁言【%s】60 分钟", rec.Target), System: true}, true
+			return gmReply(fmt.Sprintf("已禁言【%s】60 分钟", rec.Target)), true
 		case "unmute":
 			if len(parts) < 2 {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm unmute <玩家名>", System: true}, true
+				return gmReply("用法：/gm unmute <玩家名>"), true
 			}
 			hub.UnmutePlayer(parts[1])
 			w.markAllHumanProfilesDirty(fmt.Sprintf("已解除禁言 %s", parts[1]))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已解除【%s】禁言", parts[1]), System: true}, true
+			return gmReply(fmt.Sprintf("已解除【%s】禁言", parts[1])), true
 		}
+		return gmReply("未知 GM 指令：" + sub), true
 	}
 	return protocol.ChatMessage{}, false
 }
