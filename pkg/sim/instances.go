@@ -170,7 +170,12 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 }
 
 func (w *World) bossEnrageLimitSec() float64 {
-	enc := w.currentEncounter()
+	return w.enrageLimitSecFor(w.encounterIdx)
+}
+
+// enrageLimitSecFor is the difficulty-scaled hard-enrage limit of encounter wing at w.difficulty.
+func (w *World) enrageLimitSecFor(wing uint8) float64 {
+	enc := w.bundle.EncounterByIndex(wing)
 	base := float64(enc.EnrageSec)
 	if base <= 0 {
 		base = 180

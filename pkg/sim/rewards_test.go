@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -126,6 +127,7 @@ func TestBossRewardsRequireParticipation(t *testing.T) {
 		w.players[late].part.presentTicks = rewardTestFightTicks / 10 // joined in the last tenth of the fight
 		w.players[dead].part.aliveTicks = rewardTestFightTicks / 10   // dead for 90% of the fight
 		w.players[idle].damageDone = 0                                // seated and alive but did nothing
+		w.players[idle].damageTaken = 400                             // standing in boss swings is not a contribution
 	})
 	if w.players[leader].profile.Gold <= gold[leader] {
 		t.Fatal("the participating leader should be rewarded")
@@ -230,6 +232,26 @@ func TestKeystoneTimedClearUpgradesAndRetryPaysNothing(t *testing.T) {
 	}
 	if lvl, _, _ := p.profile.Keystone(); lvl != 8 {
 		t.Fatalf("a finished run must not settle the key twice, got +%d", lvl)
+	}
+}
+
+// The keystone timer is a margin over the boss's effective (Mythic+-scaled) enrage, not over the unscaled base enrage, so running over the timer is reachable before the enrage settles the fight.
+func TestKeystoneTimerTracksTheScaledEnrage(t *testing.T) {
+	const leader netplay.PeerID = 1
+	w := newLeaderTestWorld(t, leader)
+	w.players[leader].profile.GrantKeystone(5, 0)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffMythicPlus)
+	r := w.rewards.run
+	if !r.active {
+		t.Fatal("expected an active keystone run")
+	}
+	enrage := w.bossEnrageLimitSec()
+	base := float64(w.currentEncounter().EnrageSec)
+	if want := math.Round(enrage * keystoneTimerMult); r.limitSec != want {
+		t.Fatalf("keystone limit %.0fs, want %.0fs (1.15x the %.0fs scaled enrage)", r.limitSec, want, enrage)
+	}
+	if r.limitSec <= enrage || r.limitSec >= base {
+		t.Fatalf("keystone limit %.0fs should sit just above the %.0fs scaled enrage, below the %.0fs base", r.limitSec, enrage, base)
 	}
 }
 
