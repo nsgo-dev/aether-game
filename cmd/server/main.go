@@ -45,6 +45,7 @@ func main() {
 	tlsCert := flag.String("tls-cert", "", "PEM certificate for wss:// and https:// on the WebSocket and account listeners (requires -tls-key)")
 	tlsKey := flag.String("tls-key", "", "PEM private key matching -tls-cert")
 	allowedOrigins := flag.String("allowed-origins", "", "comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API; empty allows any")
+	trustedProxies := flag.String("trusted-proxies", "", "comma-separated CIDRs or IPs of reverse proxies in front of the account API; only their X-Forwarded-For names the client for login throttling")
 	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix")
 	roomSize := flag.Int("room-size", 5, "maximum players per tagged (private lobby) room")
 	hubSize := flag.Int("hub-size", server.DefaultHubCapacity, "maximum players per open-world hub shard (with -hub)")
@@ -88,6 +89,7 @@ func main() {
 		tlsCert:        *tlsCert,
 		tlsKey:         *tlsKey,
 		allowedOrigins: parseCSVNames(*allowedOrigins),
+		trustedProxies: *trustedProxies,
 		tokenPrefix:    *tokenPrefix,
 		serverCfg: server.Config{
 			RoomCapacity:     *roomSize,
@@ -118,6 +120,7 @@ type runConfig struct {
 	tlsCert        string
 	tlsKey         string
 	allowedOrigins []string
+	trustedProxies string
 	tokenPrefix    string
 	serverCfg      server.Config
 	// readyStall is how long a server's Host loop may go without draining its transport before /readyz fails; zero uses defaultReadyStall.
@@ -167,6 +170,17 @@ func loadTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
 }
 
+// metricsTLSConfig picks the TLS config of the metrics/admin listener: a non-loopback listener carries the admin bearer token, so it uses tlsCfg whenever a certificate is configured (and logs a warning when none is); a loopback listener stays plain HTTP for local scrapers.
+func metricsTLSConfig(addr string, tlsCfg *tls.Config, logger *log.Logger) *tls.Config {
+	if isLoopbackAddr(addr) {
+		return nil
+	}
+	if tlsCfg == nil {
+		logger.Printf("WARNING: -metrics %s is not loopback and no -tls-cert/-tls-key is set: the admin token crosses the network in plaintext", addr)
+	}
+	return tlsCfg
+}
+
 func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if rc.wsAddr == "" && rc.udpAddr == "" {
 		return errors.New("at least one of -ws or -udp must be set")
@@ -191,6 +205,10 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if err != nil {
 		return err
 	}
+	proxies, err := auth.ParseTrustedProxies(rc.trustedProxies)
+	if err != nil {
+		return fmt.Errorf("-trusted-proxies: %w", err)
+	}
 	if len(rc.gmUsers) > 0 {
 		rc.serverCfg.GMNames = append([]string(nil), rc.gmUsers...)
 	}
@@ -214,6 +232,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if secret != "" {
 		rc.serverCfg.RequireAuth = true
 		rc.serverCfg.AuthVerify = auth.JoinVerifier(secret, accounts, time.Now)
+		rc.serverCfg.AccountCharacters = auth.AccountCharacters(accounts)
 		if tlsCfg == nil && ((rc.wsAddr != "" && !isLoopbackAddr(rc.wsAddr)) || (rc.authAddr != "" && !isLoopbackAddr(rc.authAddr))) {
 			logger.Printf("WARNING: no -tls-cert/-tls-key: passwords and session tokens cross the network in plaintext; terminate TLS here or in a reverse proxy")
 		}
@@ -334,7 +353,9 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			Accounts:       accounts,
 			Profiles:       rc.serverCfg.Store,
 			IsOnline:       rc.serverCfg.NameLocks.Held,
+			IsBanned:       opsHub.IsBanned,
 			AllowedOrigins: rc.allowedOrigins,
+			TrustedProxies: proxies,
 		}
 		addr, err := serveHTTP(rc.authAddr, tlsCfg, svc.Handler(), logger, "account API", &closers)
 		if err != nil {
@@ -352,12 +373,17 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		mux := http.NewServeMux()
 		mux.Handle("/", health)
 		registerAdminRoutes(mux, opsHub, adminToken)
-		addr, err := serveHTTP(rc.metricsAddr, nil, mux, logger, "metrics", &closers)
+		metricsTLS := metricsTLSConfig(rc.metricsAddr, tlsCfg, logger)
+		addr, err := serveHTTP(rc.metricsAddr, metricsTLS, mux, logger, "metrics", &closers)
 		if err != nil {
 			closeAll()
 			return err
 		}
-		logger.Printf("health, metrics & live-ops admin API on http://%s", addr)
+		scheme := "http"
+		if metricsTLS != nil {
+			scheme = "https"
+		}
+		logger.Printf("health, metrics & live-ops admin API on %s://%s", scheme, addr)
 	}
 
 	defer closeAll()

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 	"sync"
@@ -25,6 +26,12 @@ const MaxCharactersPerAccount = 8
 const (
 	DefaultLoginLimit  = 10
 	DefaultLoginWindow = time.Minute
+)
+
+// Default per-account lockout: failed logins per canonical account name per window, counted across every client IP.
+const (
+	DefaultAccountFailLimit  = 10
+	DefaultAccountFailWindow = 15 * time.Minute
 )
 
 // maxBodyBytes bounds every JSON request body.
@@ -91,8 +98,14 @@ type Service struct {
 	BcryptCost int
 	// Limiter throttles login and register attempts per client IP; nil uses DefaultLoginLimit per DefaultLoginWindow.
 	Limiter *RateLimiter
+	// AccountLimiter caps failed logins per account name regardless of client IP, so a botnet cannot guess one account's password at Limiter's rate from every address; nil uses DefaultAccountFailLimit per DefaultAccountFailWindow.
+	AccountLimiter *RateLimiter
+	// TrustedProxies lists the reverse proxies (for example the TLS terminator) whose X-Forwarded-For header names the real client. Requests from other peers are keyed by their TCP address and their X-Forwarded-For is ignored.
+	TrustedProxies []netip.Prefix
 	// IsOnline reports whether a character is currently in the game; online characters cannot be deleted.
 	IsOnline func(name string) bool
+	// IsBanned reports an active ban on a character name; an account with a banned character (live or deleted) cannot create characters. Nil skips the check.
+	IsBanned func(name string) (string, bool)
 	// AllowedOrigins lists browser Origins allowed to call the API (CORS); empty allows any Origin, which is safe because the API uses bearer tokens rather than cookies.
 	AllowedOrigins []string
 	// Now is the clock; nil uses time.Now.
@@ -130,6 +143,9 @@ func (s *Service) init() {
 	s.once.Do(func() {
 		if s.Limiter == nil {
 			s.Limiter = NewRateLimiter(DefaultLoginLimit, DefaultLoginWindow)
+		}
+		if s.AccountLimiter == nil {
+			s.AccountLimiter = NewRateLimiter(DefaultAccountFailLimit, DefaultAccountFailWindow)
 		}
 		// Unknown accounts still pay for one bcrypt comparison so response timing does not reveal which account names exist.
 		s.dummyHash, _ = bcrypt.GenerateFromPassword([]byte("aether-dummy-password"), s.cost())
@@ -218,13 +234,66 @@ func decodeBody(w http.ResponseWriter, r *http.Request, dst any) bool {
 	return true
 }
 
-// clientIP is the TCP peer address. X-Forwarded-For is ignored on purpose: it is client-controlled, so trusting it would let anyone pick a fresh rate-limit key per request.
-func clientIP(r *http.Request) string {
+// clientIP is the rate-limit key of a request: the TCP peer address, unless the peer is one of TrustedProxies. X-Forwarded-For is client-controlled, so only the entries appended by trusted proxies count: the list is walked from the right and the first address that is not a trusted proxy is the client.
+func (s *Service) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
-		return r.RemoteAddr
+		host = r.RemoteAddr
+	}
+	peer, err := netip.ParseAddr(host)
+	if err != nil || !s.trustedProxy(peer) {
+		return host
+	}
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		hop, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			// A malformed entry cannot be trusted further left; key on the last trusted hop instead.
+			break
+		}
+		hop = hop.Unmap()
+		if !s.trustedProxy(hop) {
+			return hop.String()
+		}
+		host = hop.String()
 	}
 	return host
+}
+
+func (s *Service) trustedProxy(ip netip.Addr) bool {
+	ip = ip.Unmap()
+	for _, p := range s.TrustedProxies {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// ParseTrustedProxies parses a comma-separated list of CIDR prefixes or single IP addresses.
+func ParseTrustedProxies(raw string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if strings.Contains(part, "/") {
+			p, err := netip.ParsePrefix(part)
+			if err != nil {
+				return nil, fmt.Errorf("trusted proxy %q: %w", part, err)
+			}
+			out = append(out, p.Masked())
+			continue
+		}
+		ip, err := netip.ParseAddr(part)
+		if err != nil {
+			return nil, fmt.Errorf("trusted proxy %q: %w", part, err)
+		}
+		ip = ip.Unmap()
+		out = append(out, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	return out, nil
 }
 
 func (s *Service) enabled(w http.ResponseWriter) bool {
@@ -244,7 +313,7 @@ func (s *Service) handleInfo(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Service) throttle(w http.ResponseWriter, r *http.Request) bool {
-	if !s.Limiter.Allow(clientIP(r), s.now()) {
+	if !s.Limiter.Allow(s.clientIP(r), s.now()) {
 		w.Header().Set("Retry-After", fmt.Sprint(int(s.Limiter.Window/time.Second)))
 		writeError(w, http.StatusTooManyRequests, "rate_limited", "尝试过于频繁，请稍后再试")
 		return false
@@ -301,6 +370,11 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := progression.CanonicalAccountName(req.Account)
+	if s.AccountLimiter.Blocked(name, s.now()) {
+		w.Header().Set("Retry-After", fmt.Sprint(int(s.AccountLimiter.Window/time.Second)))
+		writeError(w, http.StatusTooManyRequests, "account_locked", "该账号密码错误次数过多，请稍后再试")
+		return
+	}
 	acct, ok, err := s.Accounts.LoadAccount(name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "登录失败，请稍后再试")
@@ -312,6 +386,7 @@ func (s *Service) handleLogin(w http.ResponseWriter, r *http.Request) {
 	}
 	pwOK := bcrypt.CompareHashAndPassword(hash, []byte(req.Password)) == nil
 	if !ok || !pwOK {
+		s.AccountLimiter.Allow(name, s.now())
 		writeError(w, http.StatusUnauthorized, "invalid_credentials", "账号或密码错误")
 		return
 	}
@@ -444,19 +519,33 @@ func (s *Service) createCharacter(w http.ResponseWriter, account string, req Cre
 		writeError(w, http.StatusInternalServerError, "internal", "创建角色失败，请稍后再试")
 		return
 	}
+	// Bans are issued per character but apply to the whole account: a banned player cannot start over on a fresh character.
+	if reason, banned := s.accountBan(acct.Name); banned {
+		writeError(w, http.StatusForbidden, "account_banned", "账号已封禁（"+reason+"），无法创建角色")
+		return
+	}
 	owner, owned, err := s.Accounts.CharacterOwner(name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "创建角色失败，请稍后再试")
 		return
 	}
-	if owned && owner != acct.Name {
+	// A name this account deleted earlier is held by its tombstone; only this account may take it back, as a fresh character.
+	reclaim := owned && owner == tombstoneAccount(acct.Name)
+	if owned && owner != acct.Name && !reclaim {
 		writeError(w, http.StatusConflict, "name_taken", fmt.Sprintf("角色名「%s」已被占用", name))
 		return
+	}
+	if reclaim {
+		owned = false
 	}
 	existing, hasSave, err := s.Profiles.Load(name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "创建角色失败，请稍后再试")
 		return
+	}
+	if reclaim {
+		// Any save left behind (an offline mail delivery racing the delete) belongs to the deleted character and is overwritten.
+		hasSave = false
 	}
 	if owned {
 		// Re-creating a character the account already owns returns it unchanged instead of overwriting its progress.
@@ -484,7 +573,16 @@ func (s *Service) createCharacter(w http.ResponseWriter, account string, req Cre
 	prof.Class = req.Class
 	prof.Gender = req.Gender % 2
 	prof.Appearance = req.Appearance.Normalize()
+	if reclaim {
+		if err := s.Accounts.UnbindCharacter(tombstoneAccount(acct.Name), name); err != nil {
+			writeError(w, http.StatusInternalServerError, "internal", "创建角色失败，请稍后再试")
+			return
+		}
+	}
 	if err := s.Accounts.BindCharacter(acct.Name, name, s.now()); err != nil {
+		if reclaim {
+			_ = s.Accounts.BindCharacter(tombstoneAccount(acct.Name), name, s.now())
+		}
 		if errors.Is(err, progression.ErrCharacterTaken) {
 			writeError(w, http.StatusConflict, "name_taken", fmt.Sprintf("角色名「%s」已被占用", name))
 			return
@@ -495,6 +593,9 @@ func (s *Service) createCharacter(w http.ResponseWriter, account string, req Cre
 	snap := prof.Snapshot()
 	if err := s.Profiles.Save(snap); err != nil {
 		_ = s.Accounts.UnbindCharacter(acct.Name, name)
+		if reclaim {
+			_ = s.Accounts.BindCharacter(tombstoneAccount(acct.Name), name, s.now())
+		}
 		writeError(w, http.StatusInternalServerError, "internal", "保存角色失败，请稍后再试")
 		return
 	}
@@ -535,6 +636,9 @@ func (s *Service) handleDeleteCharacter(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	name := strings.TrimSpace(req.Name)
+	// Serialized with character creation: the name moves from the account to its tombstone in two steps, and no other account may bind it in between.
+	s.createMu.Lock()
+	defer s.createMu.Unlock()
 	owner, owned, err := s.Accounts.CharacterOwner(name)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "删除角色失败，请稍后再试")
@@ -548,13 +652,78 @@ func (s *Service) handleDeleteCharacter(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusConflict, "online", "角色在线中，请先下线再删除")
 		return
 	}
-	if err := s.Profiles.Delete(name); err != nil {
+	tomb := tombstoneAccount(account)
+	if err := s.Accounts.CreateAccount(progression.Account{Name: tomb, PasswordHash: "!", CreatedAt: s.now()}); err != nil && !errors.Is(err, progression.ErrAccountExists) {
 		writeError(w, http.StatusInternalServerError, "internal", "删除角色失败，请稍后再试")
 		return
 	}
+	// Unbind first, so a join token issued for the character stops verifying before its save is removed.
 	if err := s.Accounts.UnbindCharacter(account, name); err != nil {
 		writeError(w, http.StatusInternalServerError, "internal", "删除角色失败，请稍后再试")
 		return
 	}
+	// The name stays reserved for this account through its tombstone: guild ranks, friend links, auction proceeds, queued letters and sanctions are keyed by character name, so another account must never inherit them by re-creating the name.
+	if err := s.Accounts.BindCharacter(tomb, name, s.now()); err != nil {
+		_ = s.Accounts.BindCharacter(account, name, s.now())
+		writeError(w, http.StatusInternalServerError, "internal", "删除角色失败，请稍后再试")
+		return
+	}
+	if s.IsOnline != nil && s.IsOnline(name) {
+		// A join that won the race with the unbind is still in the game: undo, so the live session keeps an owned save.
+		_ = s.Accounts.UnbindCharacter(tomb, name)
+		_ = s.Accounts.BindCharacter(account, name, s.now())
+		writeError(w, http.StatusConflict, "online", "角色在线中，请先下线再删除")
+		return
+	}
+	if err := s.Profiles.Delete(name); err != nil {
+		_ = s.Accounts.UnbindCharacter(tomb, name)
+		_ = s.Accounts.BindCharacter(account, name, s.now())
+		writeError(w, http.StatusInternalServerError, "internal", "删除角色失败，请稍后再试")
+		return
+	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
+}
+
+// AccountCharacters returns a lookup of every character name on the account that owns name, deleted characters (held by the account's tombstone) included, so a game server can apply a ban on any of them to the whole account. A name no account owns maps to nil.
+func AccountCharacters(accounts progression.AccountStore) func(name string) []string {
+	return func(name string) []string {
+		owner, ok, err := accounts.CharacterOwner(name)
+		if err != nil || !ok {
+			return nil
+		}
+		account := strings.TrimPrefix(owner, tombstonePrefix)
+		var out []string
+		for _, a := range []string{account, tombstoneAccount(account)} {
+			if acct, found, err := accounts.LoadAccount(a); err == nil && found {
+				out = append(out, acct.Characters...)
+			}
+		}
+		return out
+	}
+}
+
+// accountBan reports the reason of an active ban on any character (live or deleted) of account.
+func (s *Service) accountBan(account string) (string, bool) {
+	if s.IsBanned == nil {
+		return "", false
+	}
+	for _, a := range []string{account, tombstoneAccount(account)} {
+		acct, found, err := s.Accounts.LoadAccount(a)
+		if err != nil || !found {
+			continue
+		}
+		for _, c := range acct.Characters {
+			if reason, banned := s.IsBanned(c); banned {
+				return reason, true
+			}
+		}
+	}
+	return "", false
+}
+
+// tombstonePrefix starts the internal account that keeps the names of an account's deleted characters reserved. It contains characters NormalizeAccountName rejects, so nobody can register it, and its password hash never verifies, so nobody can log in to it.
+const tombstonePrefix = "~deleted:"
+
+func tombstoneAccount(account string) string {
+	return tombstonePrefix + progression.CanonicalAccountName(account)
 }

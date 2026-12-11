@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -209,6 +210,39 @@ func TestClosedAutoRoomTagFallsBackToTheHub(t *testing.T) {
 	}
 	if n := len(srv.Rooms.List()); n != 1 {
 		t.Fatalf("a stale transfer must not create a room, have %d rooms", n)
+	}
+}
+
+// A per-party instance is private: an outsider naming its automatic "room-<id>" tag in Join is refused and never seated in the party's run.
+func TestOutsiderCannotJoinAPartyInstanceByTag(t *testing.T) {
+	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
+	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
+	defer amber.Close()
+	stepUntil(t, "amber seated", amber.HasSnapshot, amber)
+	hub := amber.RoomID()
+	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "amber in her instance", func() bool {
+		z, _, ok := snapZone(amber)
+		return ok && amber.RoomID() != hub && z == protocol.ZoneDungeon
+	}, amber)
+	instance := amber.RoomID()
+
+	tag := "room-" + strconv.FormatUint(instance, 10)
+	diluc := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Diluc", Room: tag})
+	defer diluc.Close()
+	stepUntil(t, "diluc refused", func() bool {
+		_, rejected := diluc.JoinRejected()
+		return rejected
+	}, amber, diluc)
+	for _, info := range srv.Rooms.List() {
+		if info.ID == instance && info.Members != 1 {
+			t.Fatalf("the outsider must not be seated in the instance: %+v", info)
+		}
+	}
+	if diluc.HasSnapshot() {
+		t.Fatal("the outsider must not receive a snapshot of the instance")
 	}
 }
 

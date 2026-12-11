@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -180,12 +182,136 @@ func TestServiceDeleteRefusesOnlineAndRevokesOwnership(t *testing.T) {
 	if err := verify("Gone", ch.JoinToken); err == nil {
 		t.Fatal("a join token must stop working once its account no longer owns the character")
 	}
-	other, _ := api.Register(ctx, "newowner", "password1")
-	if _, err := api.CreateCharacter(ctx, other.Session, auth.CreateCharacterRequest{Name: "Gone"}); err != nil {
-		t.Fatalf("a deleted name becomes available: %v", err)
+	roster, err := api.Characters(ctx, login.Session)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := verify("Gone", ch.JoinToken); err == nil {
-		t.Fatal("the previous owner's token must not open the new owner's character")
+	if len(roster) != 0 {
+		t.Fatalf("a deleted character must leave the roster, got %+v", roster)
+	}
+	// Guild ranks, friend links, auction proceeds, queued letters and sanctions are keyed by character name, so another account must never inherit them by re-creating the name.
+	other, _ := api.Register(ctx, "newowner", "password1")
+	if _, err := api.CreateCharacter(ctx, other.Session, auth.CreateCharacterRequest{Name: "Gone"}); apiStatus(err) != http.StatusConflict {
+		t.Fatalf("a deleted name must stay reserved for its account, got %v", err)
+	}
+	if owner, ok, _ := store.CharacterOwner("Gone"); !ok || owner == "newowner" {
+		t.Fatalf("the deleted name must not be bound to another account: owner=%q ok=%v", owner, ok)
+	}
+	// The account that deleted it may take the name back as a fresh character.
+	again, err := api.CreateCharacter(ctx, login.Session, auth.CreateCharacterRequest{Name: "Gone"})
+	if err != nil {
+		t.Fatalf("the deleting account may re-create the name: %v", err)
+	}
+	if again.Profile.Level != 1 {
+		t.Fatalf("a re-created character starts fresh, got level %d", again.Profile.Level)
+	}
+	if err := verify("Gone", again.JoinToken); err != nil {
+		t.Fatalf("the re-created character must be joinable: %v", err)
+	}
+}
+
+// A ban on one character covers the account: it cannot create a new character, even after deleting the banned one, and the game server sees every character (deleted ones included) through AccountCharacters.
+func TestBannedAccountCannotStartOverOnANewCharacter(t *testing.T) {
+	var banned atomic.Bool
+	store := progression.NewMemoryStore()
+	svc := &auth.Service{Secret: "svc-secret", Accounts: store, Profiles: store, BcryptCost: bcrypt.MinCost}
+	svc.IsBanned = func(name string) (string, bool) {
+		return "恶意破坏", banned.Load() && progression.CanonicalName(name) == "griefer"
+	}
+	srv := httptest.NewServer(svc.Handler())
+	defer srv.Close()
+	api := auth.NewClient(srv.URL)
+	ctx := context.Background()
+	login, _ := api.Register(ctx, "griefer", "password1")
+	if _, err := api.CreateCharacter(ctx, login.Session, auth.CreateCharacterRequest{Name: "Griefer"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.CreateCharacter(ctx, login.Session, auth.CreateCharacterRequest{Name: "Alt"}); err != nil {
+		t.Fatal(err)
+	}
+	banned.Store(true)
+	if _, err := api.CreateCharacter(ctx, login.Session, auth.CreateCharacterRequest{Name: "Griefer2"}); apiStatus(err) != http.StatusForbidden {
+		t.Fatalf("a banned account must not create characters, got %v", err)
+	}
+	if err := api.DeleteCharacter(ctx, login.Session, "Griefer"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.CreateCharacter(ctx, login.Session, auth.CreateCharacterRequest{Name: "Griefer3"}); apiStatus(err) != http.StatusForbidden {
+		t.Fatalf("deleting the banned character must not lift the account ban, got %v", err)
+	}
+	chars := auth.AccountCharacters(store)("Alt")
+	if !slices.Contains(chars, "griefer") || !slices.Contains(chars, "alt") {
+		t.Fatalf("AccountCharacters must list live and deleted characters of the account, got %v", chars)
+	}
+	other, _ := api.Register(ctx, "innocent", "password1")
+	if _, err := api.CreateCharacter(ctx, other.Session, auth.CreateCharacterRequest{Name: "Clean"}); err != nil {
+		t.Fatalf("another account is not affected: %v", err)
+	}
+}
+
+// postLogin sends a login from remoteAddr with an optional X-Forwarded-For header straight to the handler and returns the status code.
+func postLogin(h http.Handler, remoteAddr, xff, account, password string) int {
+	body := strings.NewReader(`{"account":"` + account + `","password":"` + password + `"}`)
+	req := httptest.NewRequest(http.MethodPost, "/auth/login", body)
+	req.RemoteAddr = remoteAddr
+	if xff != "" {
+		req.Header.Set("X-Forwarded-For", xff)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec.Code
+}
+
+// Behind a trusted reverse proxy every request arrives from the proxy's address: the throttle must key on the client named in X-Forwarded-For, so one attacker cannot lock every player out. Peers that are not trusted proxies cannot pick their key through the header.
+func TestLoginThrottleKeysOnForwardedClientOnlyBehindTrustedProxy(t *testing.T) {
+	store := progression.NewMemoryStore()
+	proxies, err := auth.ParseTrustedProxies("127.0.0.1, 10.0.0.0/8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &auth.Service{Secret: "svc-secret", Accounts: store, Profiles: store, BcryptCost: bcrypt.MinCost, TrustedProxies: proxies, Limiter: auth.NewRateLimiter(3, time.Minute), AccountLimiter: auth.NewRateLimiter(100, time.Minute)}
+	h := svc.Handler()
+	for range 3 {
+		if code := postLogin(h, "127.0.0.1:5000", "203.0.113.9", "nobody", "wrongpass1"); code != http.StatusUnauthorized {
+			t.Fatalf("attacker attempt = %d, want 401", code)
+		}
+	}
+	if code := postLogin(h, "127.0.0.1:5000", "203.0.113.9", "nobody", "wrongpass1"); code != http.StatusTooManyRequests {
+		t.Fatalf("attacker over the limit = %d, want 429", code)
+	}
+	// Another player behind the same proxy (a spoofed left-most entry is ignored: the proxy appends the real address on the right).
+	if code := postLogin(h, "127.0.0.1:5000", "203.0.113.9, 198.51.100.7", "nobody", "wrongpass1"); code != http.StatusUnauthorized {
+		t.Fatalf("a different client behind the proxy must not share the attacker's bucket, got %d", code)
+	}
+	// An untrusted peer cannot dodge its own bucket by sending X-Forwarded-For.
+	for i := range 3 {
+		postLogin(h, "192.0.2.1:4000", "198.51.100."+strconv.Itoa(i+20), "nobody", "wrongpass1")
+	}
+	if code := postLogin(h, "192.0.2.1:4000", "198.51.100.99", "nobody", "wrongpass1"); code != http.StatusTooManyRequests {
+		t.Fatalf("an untrusted peer's X-Forwarded-For must be ignored, got %d", code)
+	}
+}
+
+// Failed logins are also counted per account across every IP, so a botnet cannot keep guessing one account's password; once locked even the right password waits out the window.
+func TestLoginLocksAccountAfterFailuresFromManyIPs(t *testing.T) {
+	store := progression.NewMemoryStore()
+	svc := &auth.Service{Secret: "svc-secret", Accounts: store, Profiles: store, BcryptCost: bcrypt.MinCost, AccountLimiter: auth.NewRateLimiter(3, time.Minute)}
+	h := svc.Handler()
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	if _, err := auth.NewClient(srv.URL).Register(context.Background(), "victim", "password1"); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 3 {
+		if code := postLogin(h, "198.51.100."+strconv.Itoa(i+1)+":1000", "", "victim", "guess"+strconv.Itoa(i)); code != http.StatusUnauthorized {
+			t.Fatalf("guess %d = %d, want 401", i, code)
+		}
+	}
+	if code := postLogin(h, "198.51.100.50:1000", "", "victim", "password1"); code != http.StatusTooManyRequests {
+		t.Fatalf("a locked account must refuse logins from any IP, got %d", code)
+	}
+	if code := postLogin(h, "198.51.100.50:1000", "", "victim2", "password1"); code == http.StatusTooManyRequests {
+		t.Fatal("the lock must only cover the guessed account")
 	}
 }
 

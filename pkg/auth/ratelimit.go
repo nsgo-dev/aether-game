@@ -47,6 +47,19 @@ func (r *RateLimiter) Allow(key string, now time.Time) bool {
 	return true
 }
 
+// Blocked reports whether key already used up its Limit inside the window, without recording an attempt. Pair it with Allow to count only some outcomes (for example failed logins).
+func (r *RateLimiter) Blocked(key string, now time.Time) bool {
+	if r == nil || r.Limit <= 0 {
+		return false
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.hits == nil {
+		return false
+	}
+	return len(r.prune(key, now)) >= r.Limit
+}
+
 // prune drops key's attempts older than Window and returns the rest; the caller holds mu.
 func (r *RateLimiter) prune(key string, now time.Time) []time.Time {
 	stamps := r.hits[key]

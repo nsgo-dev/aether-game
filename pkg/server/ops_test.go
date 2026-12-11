@@ -60,6 +60,30 @@ func TestServerRejectsBannedPlayerOnJoin(t *testing.T) {
 	t.Fatal("timed out waiting for system ban rejection notice")
 }
 
+// A ban is issued against one character but covers the account: another character of the same account is refused, a character of another account is not.
+func TestServerRejectsOtherCharactersOfABannedAccount(t *testing.T) {
+	ops := sim.NewLiveOpsHub()
+	ops.BanPlayer("Griefer", "恶意破坏", 1440)
+	accounts := map[string][]string{
+		"griefer":   {"griefer", "griefer2"},
+		"griefer2":  {"griefer", "griefer2"},
+		"bystander": {"bystander"},
+	}
+	_, lb := startTestServer(t, server.Config{
+		Ops: ops,
+		AccountCharacters: func(name string) []string {
+			return accounts[progression.CanonicalName(name)]
+		},
+	})
+	_, rej := rawJoin(t, lb.Dial(), lb.LocalID(), "alt", "Griefer2")
+	if rej == nil || !strings.Contains(rej.Reason, "封禁") {
+		t.Fatalf("an alt of a banned account must be refused, got %+v", rej)
+	}
+	if _, rej := rawJoin(t, lb.Dial(), lb.LocalID(), "alt", "Bystander"); rej != nil {
+		t.Fatalf("another account must not be affected, got %+v", rej)
+	}
+}
+
 func TestServerAuthVerifyAndDuplicateLoginProtection(t *testing.T) {
 	lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
 	locks := server.NewNameLocks()

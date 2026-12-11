@@ -46,6 +46,9 @@ type Config struct {
 	TransportName string
 	OnMatchStart  func(roomID uint64)
 	OnMatchStop   func(roomID uint64)
+
+	// AccountCharacters returns every character name on the account that owns name (see auth.AccountCharacters). When set, a ban on any of them refuses the join, so a banned player cannot keep playing on another character. Nil checks only the joining name.
+	AccountCharacters func(name string) []string
 }
 
 // DefaultGuard enforces per-peer packet and payload limits against abuse.
@@ -415,6 +418,22 @@ func (s *Server) sendRejectCode(peer netplay.PeerID, code uint8, text string) {
 }
 
 // joinRejectCode maps a seatPeer failure to the MsgJoinReject reason code.
+// accountBanned reports an active ban on name or, with Config.AccountCharacters, on any other character of the same account.
+func (s *Server) accountBanned(name string) (string, bool) {
+	if reason, banned := s.Ops.IsBanned(name); banned {
+		return reason, true
+	}
+	if s.cfg.AccountCharacters == nil {
+		return "", false
+	}
+	for _, c := range s.cfg.AccountCharacters(name) {
+		if reason, banned := s.Ops.IsBanned(c); banned {
+			return reason, true
+		}
+	}
+	return "", false
+}
+
 func joinRejectCode(err error) uint8 {
 	switch {
 	case errors.Is(err, ErrServerFull):
@@ -455,7 +474,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 				return nil
 			}
 		}
-		if reason, banned := s.Ops.IsBanned(name); banned {
+		if reason, banned := s.accountBanned(name); banned {
 			s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
 			return nil
 		}
@@ -553,6 +572,9 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 		// The destination closed and the peer already stands in the open world.
 		_ = s.ensureRunningLocked(current)
 		return current, nil
+	}
+	if tag != "" && s.instanceRefusesLocked(tag, peer) {
+		return nil, ErrInstancePrivate
 	}
 	// Check room caps before leaving the current room so a rejected switch does not strand the peer outside every room.
 	if s.needsNewRoomLocked(tag) {
@@ -657,7 +679,23 @@ const (
 var (
 	ErrServerFull            = errors.New("server room limit reached")
 	ErrRoomCreateRateLimited = errors.New("room creation rate limit exceeded")
+	ErrInstancePrivate       = errors.New("该副本属于其他队伍")
 )
+
+// instanceRefusesLocked reports whether tag names a running per-party instance room that peer is not listed in. Instances are private to the party that entered them; only a member moved in with the party may rejoin one by its tag.
+func (s *Server) instanceRefusesLocked(tag string, peer netplay.PeerID) bool {
+	id, ok := s.tagged[tag]
+	if !ok || s.roomKind[id] != roomInstance {
+		return false
+	}
+	canon := s.peerNames[peer]
+	for _, m := range s.instanceSpecs[id].Members {
+		if canon != "" && progression.CanonicalName(m) == canon {
+			return false
+		}
+	}
+	return true
+}
 
 // needsNewRoomLocked reports whether seating a peer with tag would have to create a room.
 func (s *Server) needsNewRoomLocked(tag string) bool {

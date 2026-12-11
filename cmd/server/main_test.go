@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
 	"log"
 	"testing"
@@ -41,5 +42,20 @@ func TestDedicatedServerGracefulStartAndStop(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("timed out waiting for server shutdown")
+	}
+}
+
+// A public metrics listener carries the admin bearer token, so it must use the configured certificate; loopback scrapers keep plain HTTP.
+func TestMetricsListenerUsesTLSWhenPublic(t *testing.T) {
+	logger := log.New(io.Discard, "", 0)
+	cfg := &tls.Config{MinVersion: tls.VersionTLS12}
+	if got := metricsTLSConfig("0.0.0.0:8081", cfg, logger); got != cfg {
+		t.Fatal("a non-loopback metrics listener must use the TLS config")
+	}
+	if got := metricsTLSConfig("127.0.0.1:8081", cfg, logger); got != nil {
+		t.Fatal("a loopback metrics listener stays plain HTTP")
+	}
+	if got := metricsTLSConfig("0.0.0.0:8081", nil, logger); got != nil {
+		t.Fatal("without a certificate there is no TLS config")
 	}
 }
