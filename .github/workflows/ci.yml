@@ -22,6 +22,9 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      - uses: nsgo-dev/setup-nsgo@09fdefea78fc24f7347ca253dd99e65f0fa9da84 # main, module build
+        with:
+          version: go.mod
       - name: Vet native packages
         run: go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
       - name: Vet WebAssembly client & shared packages
@@ -30,7 +33,7 @@ jobs:
       - name: Test data, simulation, protocol, server, and CLI
         run: go test -race ./data/... ./pkg/... ./cmd/...
       - name: Test headless NSGo client
-        run: go tool nsgo test ./apps/client/...
+        run: nsgo test ./apps/client/...
       - name: Build dedicated server binary
         shell: bash
         run: CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server
