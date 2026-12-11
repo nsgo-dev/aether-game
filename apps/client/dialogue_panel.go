@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/dialogue"
@@ -20,15 +21,119 @@ type dialogueViewState struct {
 	speaker string
 	text    string
 	choices []dialogue.Choice
+	// questsFor is the Yarn node of the NPC whose quest list (<<open_npc_quests>>) is shown above the choices, or "".
+	questsFor string
+}
+
+// maxDialogueChoices is how many choice buttons the dialogue overlay renders; the largest NPC menu in npc.yarn (QuestKeeper_Menu) has 10 options.
+const maxDialogueChoices = 10
+
+// maxNPCQuestRows caps the rows of the NPC quest list.
+const maxNPCQuestRows = 8
+
+// dialogueScript returns the NPC dialogue in the active UI language: npc_en.yarn for English, npc.yarn otherwise. Both share one node graph.
+func (a *clientApp) dialogueScript() *dialogue.Script {
+	if currentLocale() == localeEn {
+		return data.NPCDialogueEN()
+	}
+	if a.bundle == nil {
+		return nil
+	}
+	return a.bundle.NPCDialogue
+}
+
+// yarnServerCommands returns the server commands a dialogue command sends. The client grants nothing from dialogue: accepting quests, blessings and dungeon entry are server commands the server validates (range, prerequisites, lockouts); every other command only opens a panel.
+func yarnServerCommands(ev dialogue.Event) []protocol.Command {
+	switch ev.Command {
+	case "accept_daily_quests":
+		return []protocol.Command{{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActAcceptAllDaily}}
+	case "accept_world_quests":
+		return []protocol.Command{{Kind: protocol.CmdQuestAction, Arg: protocol.QuestActAcceptAllWorld}}
+	case "npc_bless":
+		return []protocol.Command{{Kind: protocol.CmdTrainerAction, Arg: protocol.TrainerActGrantBlessing}}
+	case "enter_dungeon":
+		if len(ev.Args) < 2 {
+			return nil
+		}
+		wing, errW := strconv.Atoi(ev.Args[0])
+		diff, errD := strconv.Atoi(ev.Args[1])
+		if errW != nil || errD != nil || wing < 0 || wing > 255 || diff < 0 || diff > 255 {
+			return nil
+		}
+		return []protocol.Command{
+			{Kind: protocol.CmdSetDifficulty, Arg: uint8(diff)},
+			{Kind: protocol.CmdEnterDungeon, Arg: uint8(wing)},
+		}
+	}
+	return nil
+}
+
+// npcQuestOffer is one row of an NPC's quest list.
+type npcQuestOffer struct {
+	Index   int    // catalog index, addressed with questActionCommand
+	ID      string // quest ID
+	Title   string // quest title as in quests.yaml
+	Summary string // objective summary from the server
+	State   uint8  // protocol.QuestState*
+	TurnIn  bool   // the NPC takes this quest in (State is QuestStateReadyClaim)
+	Locked  bool   // offered by this NPC but a prerequisite is not turned in yet
+}
+
+// Command returns the server command of the row's button: turn in for a finished quest, accept for an offered one; ok is false for rows without an action.
+func (o npcQuestOffer) Command() (protocol.Command, bool) {
+	switch {
+	case o.TurnIn:
+		return questActionCommand(protocol.QuestActClaimBase, o.Index), true
+	case o.State == protocol.QuestStateAvailable && !o.Locked:
+		return questActionCommand(protocol.QuestActAcceptBase, o.Index), true
+	}
+	return protocol.Command{}, false
+}
+
+// npcQuestOffers lists the quests NPC node deals with, from the profile's quest views: quests it hands out (available, locked behind a prerequisite or in progress) and finished quests it takes in. Repeatable quests already done for this cycle and quests that were turned in are left out.
+func npcQuestOffers(quests []protocol.QuestView, node string) []npcQuestOffer {
+	book := data.QuestBook()
+	state := make(map[string]uint8, len(quests))
+	view := make(map[string]protocol.QuestView, len(quests))
+	for _, q := range quests {
+		state[q.ID] = q.State
+		view[q.ID] = q
+	}
+	var out []npcQuestOffer
+	for i, def := range book.Quests {
+		q, ok := view[def.ID]
+		if !ok {
+			continue
+		}
+		meta := data.MetaForQuest(def.ID)
+		o := npcQuestOffer{Index: i, ID: def.ID, Title: def.Title, Summary: q.Summary, State: q.State}
+		switch {
+		case q.State == protocol.QuestStateReadyClaim && meta.TurnInNPC == node:
+			o.TurnIn = true
+		case meta.GiverNPC != node:
+			continue
+		case q.State == protocol.QuestStateAvailable:
+			for _, req := range def.Requires {
+				if state[req] != protocol.QuestStateClaimed {
+					o.Locked = true
+				}
+			}
+		case q.State != protocol.QuestStateActive:
+			continue
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 func (a *clientApp) startNPCDialogue(node string) {
-	if a.bundle == nil || a.bundle.NPCDialogue == nil || !a.bundle.NPCDialogue.HasNode(node) {
+	script := a.dialogueScript()
+	if script == nil || !script.HasNode(node) {
 		return
 	}
 	a.closeAllModals()
 	a.dlgAutoLast = time.Now()
-	a.dlgRunner = dialogue.NewRunner(a.bundle.NPCDialogue, dialogue.Options{
+	a.dlgRunner = dialogue.NewRunner(script, dialogue.Options{
 		OnCommand: func(ev dialogue.Event) {
 			a.handleYarnCommand(ev)
 		},
@@ -56,6 +161,11 @@ func (a *clientApp) applyDialogueStep(node string, step dialogue.Step) {
 	if node == "" && cur != nil {
 		node = cur.node
 	}
+	// An open NPC quest list stays open while the conversation continues; choosing another option closes it (choiceBtn).
+	questsFor := ""
+	if cur != nil {
+		questsFor = cur.questsFor
+	}
 	a.dlgAutoLast = time.Now()
 	switch step.Kind {
 	case dialogue.StepLine:
@@ -70,10 +180,11 @@ func (a *clientApp) applyDialogueStep(node string, step dialogue.Step) {
 			}
 		}
 		a.dlgState.Set(&dialogueViewState{
-			open:    true,
-			node:    node,
-			speaker: spk,
-			text:    txt,
+			open:      true,
+			node:      node,
+			speaker:   spk,
+			text:      txt,
+			questsFor: questsFor,
 		})
 	case dialogue.StepChoices:
 		speaker := ""
@@ -83,11 +194,12 @@ func (a *clientApp) applyDialogueStep(node string, step dialogue.Step) {
 			text = cur.text
 		}
 		a.dlgState.Set(&dialogueViewState{
-			open:    true,
-			node:    node,
-			speaker: speaker,
-			text:    text,
-			choices: step.Choices,
+			open:      true,
+			node:      node,
+			speaker:   speaker,
+			text:      text,
+			choices:   step.Choices,
+			questsFor: questsFor,
 		})
 	default:
 		a.dlgState.Set(&dialogueViewState{open: false})
@@ -114,7 +226,18 @@ func (a *clientApp) advanceDialogueAutoPlay(now time.Time) {
 }
 
 func (a *clientApp) handleYarnCommand(ev dialogue.Event) {
+	if a.session != nil {
+		for _, cmd := range yarnServerCommands(ev) {
+			_ = a.session.SendCommand(cmd)
+		}
+	}
 	switch ev.Command {
+	case "open_npc_quests":
+		if st := a.dlgState.Get(); st != nil {
+			next := *st
+			next.questsFor = st.node
+			a.dlgState.Set(&next)
+		}
 	case "open_bag":
 		a.bagTab.Set(0)
 		a.bagOpen.Set(true)
@@ -140,22 +263,10 @@ func (a *clientApp) handleYarnCommand(ev dialogue.Event) {
 		a.questTab.Set(0)
 		a.questOpen.Set(true)
 	case "accept_daily_quests":
-		if a.session != nil {
-			_ = a.session.SendCommand(protocol.Command{
-				Kind: protocol.CmdQuestAction,
-				Arg:  protocol.QuestActAcceptAllDaily,
-			})
-		}
 		a.questTab.Set(0)
 		a.questCatFilter.Set(3)
 		a.questOpen.Set(true)
 	case "accept_world_quests":
-		if a.session != nil {
-			_ = a.session.SendCommand(protocol.Command{
-				Kind: protocol.CmdQuestAction,
-				Arg:  protocol.QuestActAcceptAllWorld,
-			})
-		}
 		a.questTab.Set(0)
 		a.questCatFilter.Set(5)
 		a.questOpen.Set(true)
@@ -174,20 +285,6 @@ func (a *clientApp) handleYarnCommand(ev dialogue.Event) {
 	case "open_trainer":
 		a.trainerTab.Set(0)
 		a.trainerOpen.Set(true)
-	case "npc_bless":
-		if a.session != nil {
-			_ = a.session.SendCommand(protocol.Command{
-				Kind: protocol.CmdTrainerAction,
-				Arg:  protocol.TrainerActGrantBlessing,
-			})
-		}
-	case "enter_dungeon":
-		if a.session != nil && len(ev.Args) >= 2 {
-			wing, _ := strconv.Atoi(ev.Args[0])
-			diff, _ := strconv.Atoi(ev.Args[1])
-			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: uint8(diff)})
-			_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: uint8(wing)})
-		}
 	}
 }
 
@@ -224,6 +321,19 @@ func (a *clientApp) dialogueNPCCardInfo(node string) (pill, status, title, desc,
 		}
 		return "圣殿锻炉", "可强化", npc.Name, npc.Title,
 			fmt.Sprintf("· 持有以太碎片：%d 枚\n· 强化至 +3/+6/+9 激活里程碑加成", shards)
+	case world.NPCRoleOutpost:
+		offerable, ready := 0, 0
+		if prof != nil {
+			for _, o := range npcQuestOffers(prof.Quests, node) {
+				if o.TurnIn {
+					ready++
+				} else if _, ok := o.Command(); ok {
+					offerable++
+				}
+			}
+		}
+		return "前哨委托", fmt.Sprintf("%d 可接 · %d 可交付", offerable, ready), npc.Name, npc.Title,
+			"· 区域主线与支线由前哨守望者发布与验收\n· 站在守望者身旁才能接取或交付任务"
 	case world.NPCRoleDungeon:
 		return "秘境接引", "可挑战", npc.Name, npc.Title,
 			"· 以太尖塔 · 寒霜圣殿 · 星陨圣殿\n· 英雄与史诗难度掉落更高阶圣遗装"
@@ -276,6 +386,11 @@ func (a *clientApp) dialogueOverlay() core.Node {
 						node := ""
 						if st != nil {
 							node = st.node
+							if st.questsFor != "" {
+								next := *st
+								next.questsFor = ""
+								a.dlgState.Set(&next)
+							}
 						}
 						step, err := a.dlgRunner.Choose(idx)
 						if err == nil {
@@ -290,7 +405,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 						BorderWidth:  1,
 						BorderColor:  aeCreamFrame,
 						CornerRadius: 999,
-						Padding:      core.Edges{Top: 8, Bottom: 8, Left: 10, Right: 20},
+						Padding:      core.Edges{Top: 5, Bottom: 5, Left: 10, Right: 20},
 						Gap:          12,
 					},
 					Children: []core.Node{
@@ -499,9 +614,16 @@ func (a *clientApp) dialogueOverlay() core.Node {
 							return st != nil && len(st.choices) > 0
 						},
 						Then: func(*core.Scope) core.Node {
+							btns := make([]core.Node, maxDialogueChoices)
+							for i := range btns {
+								btns[i] = choiceBtn(i)
+							}
 							return core.View{
-								Style:    core.Style{AlignItems: core.AlignEnd, Padding: core.Edges{Right: 48}, Gap: 9},
-								Children: []core.Node{choiceBtn(0), choiceBtn(1), choiceBtn(2), choiceBtn(3)},
+								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifyEnd, AlignItems: core.AlignEnd, Padding: core.Edges{Right: 48}, Gap: 16},
+								Children: []core.Node{
+									a.npcQuestListPanel(),
+									core.View{Style: core.Style{AlignItems: core.AlignEnd, Gap: 7}, Children: btns},
+								},
 							}
 						},
 					},
@@ -577,6 +699,163 @@ func (a *clientApp) dialogueOverlay() core.Node {
 					},
 				},
 			},
+		},
+	}
+}
+
+// npcOffers returns the quest list of the NPC whose list is open in the dialogue, or nil.
+func (a *clientApp) npcOffers() []npcQuestOffer {
+	st := a.dlgState.Get()
+	prof := a.profileSig.Get()
+	if st == nil || st.questsFor == "" || prof == nil {
+		return nil
+	}
+	return npcQuestOffers(prof.Quests, st.questsFor)
+}
+
+// npcQuestListPanel renders the quest list opened by <<open_npc_quests>>: each row accepts or turns in through a server command, which the server checks against the NPC's interaction radius.
+func (a *clientApp) npcQuestListPanel() core.Node {
+	row := func(i int) core.Node {
+		return core.Show{
+			When: func() bool { return i < len(a.npcOffers()) && i < maxNPCQuestRows },
+			Then: func(*core.Scope) core.Node {
+				offer := func() npcQuestOffer {
+					if offers := a.npcOffers(); i < len(offers) {
+						return offers[i]
+					}
+					return npcQuestOffer{}
+				}
+				return core.View{
+					TestID: fmt.Sprintf("npc-quest-row-%d", i),
+					Style: core.Style{
+						Direction:    core.Row,
+						AlignItems:   core.AlignCenter,
+						Gap:          10,
+						Background:   aeCreamCard,
+						BorderWidth:  1,
+						BorderColor:  aeCreamBorder,
+						CornerRadius: 10,
+						Padding:      core.Symmetric(7, 10),
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{FlexGrow: 1, Gap: 2},
+							Children: []core.Node{
+								core.Text{
+									ContentFunc: func() string {
+										_ = a.locale.Get()
+										return zhQuestTitle(offer().Title)
+									},
+									Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+								},
+								core.Text{
+									ContentFunc: func() string {
+										o := offer()
+										meta := data.MetaForQuest(o.ID)
+										switch {
+										case o.Locked:
+											return a.tr("npcquest.locked")
+										case o.State == protocol.QuestStateAvailable && meta.TurnInNPC != meta.GiverNPC:
+											return a.tr("npcquest.turninat", questNPCName(meta.TurnInNPC))
+										}
+										return zhQuestSummary(o.Summary)
+									},
+									Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+								},
+							},
+						},
+						core.Show{
+							When: func() bool { _, ok := offer().Command(); return ok },
+							Then: func(*core.Scope) core.Node {
+								return base.Button{
+									TestID: fmt.Sprintf("npc-quest-action-%d", i),
+									OnPress: func(core.PressEvent) {
+										if cmd, ok := offer().Command(); ok && a.session != nil {
+											_ = a.session.SendCommand(cmd)
+										}
+									},
+									Style: core.Style{Background: aeGold, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+									Children: []core.Node{
+										core.Text{
+											ContentFunc: func() string {
+												if offer().TurnIn {
+													return a.tr("npcquest.turnin")
+												}
+												return a.tr("npcquest.accept")
+											},
+											Style: core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold},
+										},
+									},
+								}
+							},
+							Else: func(*core.Scope) core.Node {
+								return core.Text{
+									ContentFunc: func() string { return a.tr("npcquest.active") },
+									Style:       core.Style{Color: aeGoldDarkText, FontSize: 11.5, FontWeight: core.FontWeightBold},
+								}
+							},
+						},
+					},
+				}
+			},
+		}
+	}
+	rows := make([]core.Node, maxNPCQuestRows)
+	for i := range rows {
+		rows[i] = row(i)
+	}
+	return core.Show{
+		When: func() bool {
+			st := a.dlgState.Get()
+			return st != nil && st.questsFor != ""
+		},
+		Then: func(*core.Scope) core.Node {
+			return core.View{
+				TestID: "npc-quest-panel",
+				Style: core.Style{
+					Width:        core.Pt(400),
+					Background:   aeCreamBg,
+					BorderWidth:  1.2,
+					BorderColor:  aeGoldBorder,
+					CornerRadius: 16,
+					Padding:      core.All(12),
+					Gap:          7,
+				},
+				Children: append([]core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string { return a.tr("npcquest.title") },
+								Style:       core.Style{Color: aeNavy, FontSize: 15, FontWeight: core.FontWeightBold},
+							},
+							base.Button{
+								TestID: "npc-quest-close",
+								OnPress: func(core.PressEvent) {
+									if st := a.dlgState.Get(); st != nil {
+										next := *st
+										next.questsFor = ""
+										a.dlgState.Set(&next)
+									}
+								},
+								Style: core.Style{Padding: core.Symmetric(2, 8)},
+								Children: []core.Node{
+									core.Text{ContentFunc: func() string { return a.tr("npcquest.close") }, Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11.5, FontWeight: core.FontWeightSemibold}},
+								},
+							},
+						},
+					},
+					core.Show{
+						When: func() bool { return len(a.npcOffers()) == 0 },
+						Then: func(*core.Scope) core.Node {
+							return core.Text{
+								ContentFunc: func() string { return a.tr("npcquest.empty") },
+								Style:       core.Style{Color: aeTextMutedOnCr, FontSize: 12},
+							}
+						},
+					},
+				}, rows...),
+			}
 		},
 	}
 }

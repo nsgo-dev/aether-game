@@ -2794,18 +2794,16 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 		t.Fatalf("timed out waiting for %s", msg)
 	}
 
+	// The fixed ProfileUpdate list carries the first protocol.MaxQuests quests; the session merges the rest from ExtTagQuestProgress.
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return state.hasSnap && p != nil && len(p.Quests) == 24
-	}, "initial profile sync with 24 quests")
+		return state.hasSnap && p != nil && len(p.Quests) == len(data.QuestBook().Quests)
+	}, "initial profile sync with the whole quest catalog")
 
-	// 1. Live HUD Quest Tracker displays real active Main Story + live tracked Daily/World rows.
+	// 1. Live HUD Quest Tracker shows the story intro, the only quest a new character starts with.
 	vm := state.hud.Get()
-	if vm.mainQuestTitle == "" || vm.trackedQuestCount < 2 {
-		t.Fatalf("expected live HUD tracker with main quest + 2 tracked quests, got title=%q count=%d", vm.mainQuestTitle, vm.trackedQuestCount)
-	}
-	if app.Find("id:quest-tracker-sub-0") == nil || app.Find("id:quest-tracker-sub-1") == nil {
-		t.Fatal("expected live tracked commission sub-rows in HUD tracker")
+	if vm.mainQuestTitle == "" || vm.mainQuestTitle == "以太主线" {
+		t.Fatalf("expected the live HUD tracker to show the active story intro, got title=%q", vm.mainQuestTitle)
 	}
 
 	// 2. Open Quest Log modal -> verify all 6 category filter pills + 20-quest catalog.
@@ -2850,39 +2848,40 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 		return ok && qv.State == protocol.QuestStateClaimed && p.Gold > goldBefore
 	}, "claiming side-trainer-visit rewards")
 
-	// 4. Switch to Daily Commissions (cat 3) -> Accept All Daily -> Abandon one -> Refresh Daily!
+	// 4. Daily Commissions (cat 3): the Quest Keeper hands them out, so a batch accept from the spawn point, out of her range, takes nothing and says why; a manual refresh follows the server day and resets nothing mid-day.
 	app.Press("id:quest-cat-3")
 	app.Advance(time.Second / 30)
 	app.Press("id:quest-daily-accept-all")
 	waitFor(func() bool {
-		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily)
-		return active == 4
-	}, "accepting all 4 daily commissions")
+		p := state.profileSig.Get()
+		return p != nil && strings.Contains(p.LastNotice, "附近的任务发布人")
+	}, "batch daily accept refused away from the Quest Keeper")
+	if _, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily); active != 0 {
+		t.Fatalf("%d dailies accepted out of the giver's range", active)
+	}
 	app.Press("id:quest-daily-refresh")
 	waitFor(func() bool {
-		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily)
-		return active == 0
-	}, "refreshing daily commissions back to Available")
+		p := state.profileSig.Get()
+		return p != nil && strings.Contains(p.LastNotice, "服务器时间")
+	}, "daily refresh reporting the server-clock reset")
 
-	// 5. Switch to Weekly Challenges (cat 4) -> Accept All Weekly.
+	// 5. Weekly Challenges (cat 4) and 6. World Quests (cat 5): batch accepts are refused out of range the same way.
 	app.Press("id:quest-cat-4")
 	app.Advance(time.Second / 30)
 	app.Press("id:quest-weekly-accept-all")
 	waitFor(func() bool {
-		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWeekly)
-		return active == 3
-	}, "accepting all 3 weekly challenges")
-
-	// 6. Switch to World Quests (cat 5) -> Accept All World -> Verify Fast-Travel button exists!
+		p := state.profileSig.Get()
+		return p != nil && strings.Contains(p.LastNotice, "周常挑战")
+	}, "batch weekly accept answered")
 	app.Press("id:quest-cat-5")
 	app.Advance(time.Second / 30)
 	app.Press("id:quest-world-accept-all")
 	waitFor(func() bool {
-		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWorld)
-		return active == 3
-	}, "accepting all 3 world quests")
-	if app.Find("id:quest-go-world-dragonfrost-boss") == nil {
-		t.Fatal("expected Fast-Travel button quest-go-world-dragonfrost-boss on active World Quest")
+		p := state.profileSig.Get()
+		return p != nil && strings.Contains(p.LastNotice, "世界悬赏")
+	}, "batch world accept answered")
+	if _, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWorld); active != 0 {
+		t.Fatalf("%d world quests accepted out of the giver's range", active)
 	}
 	app.Press("id:quest-close")
 }

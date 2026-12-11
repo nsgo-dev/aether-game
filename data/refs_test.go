@@ -15,7 +15,7 @@ import (
 
 // yarnCommands are the dialogue commands apps/client/dialogue_panel.go dispatches; npc.yarn may only use these.
 var yarnCommands = map[string]int{ // command -> argument count
-	"open_bag": 0, "open_forge": 0, "open_professions": 0, "open_quests": 0, "open_achievements": 0, "open_events": 0,
+	"open_npc_quests": 0, "jump": 1, "open_bag": 0, "open_forge": 0, "open_professions": 0, "open_quests": 0, "open_achievements": 0, "open_events": 0,
 	"accept_daily_quests": 0, "accept_world_quests": 0, "open_map": 0, "open_shop": 0, "open_shop_sell": 0,
 	"open_warehouse": 0, "open_talents": 0, "open_trainer": 0, "open_pets": 0, "npc_bless": 0, "enter_dungeon": 2,
 }
@@ -265,7 +265,9 @@ func TestYarnDialogueReferencesRealNodesCommandsAndDungeons(t *testing.T) {
 	}
 	for line := range strings.SplitSeq(string(raw), "\n") {
 		if title, ok := strings.CutPrefix(line, "title:"); ok {
-			if _, isNPC := world.FindNPCByYarnNode(strings.TrimSpace(title)); !isNPC {
+			// An NPC's entry node is its Yarn node; its sub-nodes (menu, story) are named <entry>_<part>.
+			entry, _, _ := strings.Cut(strings.TrimSpace(title), "_")
+			if _, isNPC := world.FindNPCByYarnNode(entry); !isNPC {
 				t.Errorf("Yarn node %q belongs to no Town NPC", strings.TrimSpace(title))
 			}
 		}

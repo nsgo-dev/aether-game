@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -193,6 +194,36 @@ func (a *clientApp) sendQuestAction(arg uint8) {
 	})
 }
 
+// questActionCommand addresses catalog quest idx with a per-quest sub-action (QuestActAcceptBase, QuestActAbandonBase, QuestActClaimBase or QuestActTrackBase) through Command.Ref, which reaches every quest of the catalog, not only the first protocol.MaxQuests.
+func questActionCommand(base uint8, idx int) protocol.Command {
+	return protocol.Command{Kind: protocol.CmdQuestAction, Arg: base, Ref: protocol.QuestRef(idx)}
+}
+
+// sendQuestRef sends questActionCommand(base, idx). The server validates the action, including the distance to the quest's giver or turn-in NPC.
+func (a *clientApp) sendQuestRef(base uint8, idx int) {
+	if a.session == nil {
+		return
+	}
+	_ = a.session.SendCommand(questActionCommand(base, idx))
+}
+
+// questGiverLine is the quest card's region, level and turn-in NPC line.
+func questGiverLine(meta data.QuestMeta) string {
+	line := tr("questlog.region", meta.Region, meta.RecommendedLv)
+	if name := questNPCName(meta.TurnInNPC); name != "" {
+		line += tr("questlog.turnin", name)
+	}
+	return line
+}
+
+// questNPCName returns the display name of the NPC behind a Yarn node, or "" when there is none.
+func questNPCName(node string) string {
+	if npc, ok := world.FindNPCByYarnNode(node); ok {
+		return npc.Name
+	}
+	return ""
+}
+
 func (a *clientApp) questModal() core.Node {
 	allQuests := a.bundle.Quests.Quests
 	rows := make([]core.Node, len(allQuests))
@@ -294,7 +325,7 @@ func (a *clientApp) questModal() core.Node {
 											},
 										},
 										core.Text{
-											Content: fmt.Sprintf("%s · Lv.%d", meta.Region, meta.RecommendedLv),
+											Content: questGiverLine(meta),
 											Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, NumberOfLines: 1},
 										},
 									},
@@ -384,16 +415,13 @@ func (a *clientApp) questModal() core.Node {
 												return actionBtn(
 													"quest-claim-"+q.ID, "领取奖励",
 													aeGold, aeGoldBtnText, aeGoldBorder,
-													func() { a.sendQuestAction(protocol.QuestActClaimBase + uint8(idx)) },
+													func() { a.sendQuestRef(protocol.QuestActClaimBase, idx) },
 												)
 											},
 										},
 										// Available (non-main or startable) -> Accept
 										core.Show{
 											When: func() bool {
-												if isMain {
-													return false
-												}
 												qv, found := findQuestViewByID(a.profileSig.Get(), q.ID, q.Title)
 												return found && qv.State == protocol.QuestStateAvailable
 											},
@@ -401,7 +429,7 @@ func (a *clientApp) questModal() core.Node {
 												return actionBtn(
 													"quest-accept-"+q.ID, "接取",
 													core.RGB(0x0284c7), core.RGB(0xffffff), core.RGB(0x0369a1),
-													func() { a.sendQuestAction(protocol.QuestActAcceptBase + uint8(idx)) },
+													func() { a.sendQuestRef(protocol.QuestActAcceptBase, idx) },
 												)
 											},
 										},
@@ -416,7 +444,7 @@ func (a *clientApp) questModal() core.Node {
 												btns = append(btns, base.Button{
 													TestID: "quest-track-" + q.ID,
 													OnPress: func(core.PressEvent) {
-														a.sendQuestAction(protocol.QuestActTrackBase + uint8(idx))
+														a.sendQuestRef(protocol.QuestActTrackBase, idx)
 													},
 													StyleFunc: func() core.Style {
 														qv, _ := findQuestViewByID(a.profileSig.Get(), q.ID, q.Title)
@@ -463,13 +491,11 @@ func (a *clientApp) questModal() core.Node {
 														},
 													))
 												}
-												if !isMain {
-													btns = append(btns, actionBtn(
-														"quest-abandon-"+q.ID, "放弃",
-														core.RGB(0xfee2e2), core.RGB(0x991b1b), core.RGB(0xfca5a5),
-														func() { a.sendQuestAction(protocol.QuestActAbandonBase + uint8(idx)) },
-													))
-												}
+												btns = append(btns, actionBtn(
+													"quest-abandon-"+q.ID, "放弃",
+													core.RGB(0xfee2e2), core.RGB(0x991b1b), core.RGB(0xfca5a5),
+													func() { a.sendQuestRef(protocol.QuestActAbandonBase, idx) },
+												))
 												return core.View{
 													Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
 													Children: btns,
