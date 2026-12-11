@@ -6,6 +6,7 @@ import (
 	"context"
 	"fmt"
 	"net/http/httptest"
+	"runtime/debug"
 	"testing"
 	"time"
 
@@ -63,6 +64,100 @@ func TestMultiRoomConcurrentWebSocketLoadtest(t *testing.T) {
 	}
 	if rep.SnapshotBytes <= 0 || rep.BytesPerPeer <= 0 || rep.AvgSnapshotBytes <= 0 {
 		t.Fatalf("snapshot size stats = %d bytes, %.0f per peer, %.0f per snapshot; want them measured", rep.SnapshotBytes, rep.BytesPerPeer, rep.AvgSnapshotBytes)
+	}
+}
+
+// The capacity gate run by CI: 50 bots for 20 s against an in-process server, 70% in the open-world hub and 30% fighting in their own dungeon instances, must keep the room tick p99 within 20 ms with no unexpected disconnect, a healthy save queue and snapshots flowing (mostly delta-compressed) to every bot.
+func TestLoadtestCapacity50BotsMixedRooms(t *testing.T) {
+	if testing.Short() {
+		t.Skip("20 s capacity run skipped in -short mode")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	defer cancel()
+	limits := defaultLimits
+	if raceEnabled() {
+		// The race detector slows the fan-out tail most (measured 1.2 ms p99 without it, 38 ms with it on the same host), so the -race CI run only catches gross regressions; the 20 ms target is checked by the non-race run documented in docs/loadtest.md.
+		limits.maxTickP99 *= raceTickSlowdown
+	}
+	cfg := loadConfig{
+		clients:      50,
+		duration:     20 * time.Second,
+		rate:         sim.DefaultTickRate,
+		hub:          true,
+		dungeonShare: 0.3,
+		limits:       limits,
+	}
+	rep, err := runLocal(ctx, cfg)
+	if err != nil {
+		t.Fatalf("runLocal: %v", err)
+	}
+	t.Logf("connected=%d snapshots=%d deltas=%d gaps p50/p95/p99=%v/%v/%v tick p50/p95/p99/max=%v/%v/%v/%v fanout p99=%v rooms=%+v instance bots=%d save peak=%d disconnects=%d",
+		rep.ClientsConnected, rep.TotalSnapshots, rep.DeltaSnapshots, rep.SnapshotGaps.P50, rep.SnapshotGaps.P95, rep.SnapshotGaps.P99, rep.Tick.P50, rep.Tick.P95, rep.Tick.P99, rep.Tick.Max, rep.Fanout.P99, rep.Rooms, rep.InstanceBots, rep.SavePeak, rep.Disconnects)
+	for _, b := range rep.Breaches {
+		t.Errorf("capacity breach: %s", b)
+	}
+	if rep.Errors != 0 || rep.ClientsConnected != cfg.clients {
+		t.Fatalf("errors=%d connected=%d, want 0 and %d", rep.Errors, rep.ClientsConnected, cfg.clients)
+	}
+	if rep.TickSource != "in-process" || rep.Tick.Count == 0 || rep.SnapshotGaps.Count == 0 {
+		t.Fatalf("window not measured: tick source %q, %d ticks, %d snapshot gaps", rep.TickSource, rep.Tick.Count, rep.SnapshotGaps.Count)
+	}
+	// Hub bots walking their circles can also step into the Spire Portal and start a run of their own, so 15 is a floor.
+	if rep.Rooms.Instance < 15 || rep.Rooms.Hub < 1 || rep.InstanceBots < 15 || rep.InstanceBots >= cfg.clients {
+		t.Fatalf("room mix: %+v with %d bots in instances, want at least the 15 dungeon bots each in an instance next to a populated hub", rep.Rooms, rep.InstanceBots)
+	}
+	if rep.DeltaSnapshots*2 < rep.TotalSnapshots {
+		t.Fatalf("only %d of %d snapshots were delta-compressed", rep.DeltaSnapshots, rep.TotalSnapshots)
+	}
+	// The crowded hub shard sends at 10 Hz and instances at 30 Hz; a p99 gap of a second means a bot stopped receiving.
+	if rep.SnapshotGaps.P99 > time.Second {
+		t.Fatalf("snapshot inter-arrival p99 %v, want under 1s", rep.SnapshotGaps.P99)
+	}
+}
+
+// raceTickSlowdown scales the tick p99 limit of the capacity gate when the test binary runs under the race detector.
+const raceTickSlowdown = 4
+
+// raceEnabled reports whether the test binary was built with -race.
+func raceEnabled() bool {
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return false
+	}
+	for _, s := range info.Settings {
+		if s.Key == "-race" {
+			return s.Value == "true"
+		}
+	}
+	return false
+}
+
+func TestCheckLimitsFlagsEveryBreach(t *testing.T) {
+	cfg := loadConfig{clients: 10, hub: true, dungeonShare: 0.3, limits: defaultLimits, srv: &server.Server{}}
+	rep := loadReport{TickSource: "in-process", Tick: latencySummary{P99: 25 * time.Millisecond}, Disconnects: 1, SaveAvailable: true, SaveFailures: 2, SavePeak: 11, InstanceBots: 2}
+	got := checkLimits(rep, cfg)
+	if len(got) != 6 {
+		t.Fatalf("breaches = %q, want tick, disconnect, save failure, undrained queue, queue peak and missing dungeon bots", got)
+	}
+	rep = loadReport{TickSource: "in-process", Tick: latencySummary{P99: 5 * time.Millisecond}, SaveAvailable: true, SaveDrained: true, SavePeak: 4, InstanceBots: 3}
+	if got := checkLimits(rep, cfg); len(got) != 0 {
+		t.Fatalf("healthy run flagged %q", got)
+	}
+}
+
+func TestMetricValueParsesPrometheusText(t *testing.T) {
+	body := "# HELP aether_room_tick_seconds x\naether_room_tick_seconds{quantile=\"0.99\"} 0.0042\naether_room_tick_seconds_count 900\naether_rooms{kind=\"hub\"} 2\n"
+	if v, ok := metricValue(body, `aether_room_tick_seconds{quantile="0.99"}`); !ok || v != 0.0042 {
+		t.Fatalf("p99 = %v %v", v, ok)
+	}
+	if v, ok := metricValue(body, "aether_room_tick_seconds_count"); !ok || v != 900 {
+		t.Fatalf("count = %v %v", v, ok)
+	}
+	if _, ok := metricValue(body, `aether_rooms{kind="instance"}`); ok {
+		t.Fatal("absent metric reported present")
+	}
+	if !dungeonBot(3, 0.3) || dungeonBot(0, 0.3) {
+		t.Fatal("dungeon bots are not spread evenly")
 	}
 }
 
