@@ -2042,6 +2042,8 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 		}
 		u := w.withOpenWorldProfileExt(p, w.buildProfileUpdate(p, notice))
 		u.Ext = w.appendCombatRulesExt(p, u.Ext)
+		// The social fields go last: their paged lists are the largest fields, and the encoder drops whatever no longer fits protocol.MaxExtBytes, so the small state fields above always arrive.
+		u.Ext = append(u.Ext, w.buildSocialExt(p)...)
 		out[peer] = u
 	}
 	clear(w.dirtyProfiles)
@@ -2264,8 +2266,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Ops:                 w.buildOpsSystemView(p),
 		Realm:               w.buildRealmSystemView(p),
 		Social:              w.buildSocialView(p),
-		// The quests-story (0x20..) and social (0x50..) tag ranges are disjoint, so the two blocks concatenate without overwriting each other.
-		Ext:                 append(w.questsStoryExt(p), w.buildSocialExt(p)...),
+		Ext:                 w.questsStoryExt(p),
 	}
 }
 

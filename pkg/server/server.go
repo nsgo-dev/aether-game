@@ -1504,7 +1504,8 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				for peer, prof := range updates {
 					if v, ok := queued[peer]; ok {
 						// A party waiting for a free instance room carries its queue state on every update, so a client shows the reason and position until the move or a cancellation (an update without it) arrives.
-						prof.Ext = protocol.ExtSet(prof.Ext, protocol.ExtTagInstanceQueue, protocol.AppendInstanceQueue(nil, v))
+						// It goes first: the block ends with the large paged social fields, and fields past protocol.MaxExtBytes are dropped.
+						prof.Ext = append([]protocol.ExtField{{Tag: protocol.ExtTagInstanceQueue, Data: protocol.AppendInstanceQueue(nil, v)}}, prof.Ext...)
 					}
 					profBuf = protocol.EncodeProfileAppend(profBuf[:0], prof)
 					if err := sendControl(s.Host.Transport, peer, profBuf); err == nil {
