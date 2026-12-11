@@ -3989,6 +3989,10 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		if gv.Name, err = r.readString(64); err != nil {
 			return ProfileUpdate{}, err
 		}
+		// The encoder writes a guild block only for a named guild, so a present guild without a name is malformed (found by FuzzDecodeProfile).
+		if gv.Name == "" {
+			return ProfileUpdate{}, ErrBadMessage
+		}
 		if gv.Tag, err = r.readString(16); err != nil {
 			return ProfileUpdate{}, err
 		}
@@ -4100,6 +4104,10 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		if pv.Name, err = r.readString(64); err != nil {
 			return ProfileUpdate{}, err
 		}
+		// The encoder writes a party block only for a named party (found by FuzzDecodeProfile).
+		if pv.Name == "" {
+			return ProfileUpdate{}, ErrBadMessage
+		}
 		if pv.Realm, err = r.readString(32); err != nil {
 			return ProfileUpdate{}, err
 		}
@@ -4169,6 +4177,10 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		}
 		if qv.State, err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
+		}
+		// The encoder omits an idle queue, so a present queue block in the idle state is malformed (found by FuzzDecodeProfile).
+		if qv.State == QueueStateIdle {
+			return ProfileUpdate{}, ErrBadMessage
 		}
 		if qv.Wing, err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
