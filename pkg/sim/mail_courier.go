@@ -70,10 +70,11 @@ func (w *World) releaseMailPresence(p *playerState) bool {
 	if c.owners[key] != w {
 		return false
 	}
-	for _, m := range c.pending[key] {
-		p.profile.PushMail(m)
+	// Letters that no longer fit the capped mail queue stay pending for the character's next login instead of being dropped.
+	c.pending[key] = pushMails(p.profile, c.pending[key])
+	if len(c.pending[key]) == 0 {
+		delete(c.pending, key)
 	}
-	delete(c.pending, key)
 	w.persistProfile(p)
 	delete(c.owners, key)
 	return true
@@ -105,15 +106,34 @@ func (w *World) deliverPendingMail() {
 	}
 	c.mu.Unlock()
 	for _, d := range ready {
-		for _, m := range d.mails {
-			d.p.profile.PushMail(m)
+		left := pushMails(d.p.profile, d.mails)
+		delivered := len(d.mails) - len(left)
+		if len(left) > 0 {
+			// Re-queue what did not fit, ahead of anything that arrived meanwhile, so delivery order is kept.
+			key := mailKey(d.p.name)
+			c.mu.Lock()
+			c.pending[key] = append(left, c.pending[key]...)
+			c.mu.Unlock()
+		}
+		if delivered == 0 {
+			continue
 		}
 		w.persistProfile(d.p)
-		w.markProfileDirty(d.p.peerID, fmt.Sprintf("收到 %d 封新邮件", len(d.mails)))
+		w.markProfileDirty(d.p.peerID, fmt.Sprintf("收到 %d 封新邮件", delivered))
 	}
 }
 
-// deliverMail delivers letter m to character recipient wherever it is: directly into a live profile in this room, queued for the room that owns it, or written into its saved snapshot when offline. With requireRoom (player-to-player mail) a recipient whose mailbox is full is refused with errMailboxFull where that can be checked synchronously. It returns errMailRecipientNotFound when no such character exists.
+// pushMails delivers mails in order into prof and returns the ones that did not fit its capped mail queue.
+func pushMails(prof *progression.Profile, mails []progression.MailRecord) []progression.MailRecord {
+	for i, m := range mails {
+		if err := prof.PushMail(m); err != nil {
+			return mails[i:]
+		}
+	}
+	return nil
+}
+
+// deliverMail delivers letter m to character recipient wherever it is: directly into a live profile in this room, queued for the room that owns it, or written into its saved snapshot when offline. With requireRoom (player-to-player mail) a recipient whose mailbox is full is refused with errMailboxFull where that can be checked synchronously. Any letter, system mail included, is refused with errMailboxFull when the recipient's capped mail queue (progression.MaxMailOverflow) or the cross-room pending queue is full. It returns errMailRecipientNotFound when no such character exists.
 func (w *World) deliverMail(recipient string, m progression.MailRecord, requireRoom bool) error {
 	key := mailKey(recipient)
 	if key == "" {
@@ -127,7 +147,9 @@ func (w *World) deliverMail(recipient string, m progression.MailRecord, requireR
 		if requireRoom && !other.profile.CanReceivePlayerMail() {
 			return errMailboxFull
 		}
-		other.profile.PushMail(m)
+		if err := other.profile.PushMail(m); err != nil {
+			return errMailboxFull
+		}
 		w.persistProfile(other)
 		w.markProfileDirty(other.peerID, "收到一封新邮件："+m.Subject)
 		return nil
@@ -137,6 +159,10 @@ func (w *World) deliverMail(recipient string, m progression.MailRecord, requireR
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if owner, online := c.owners[key]; online && owner != w {
+		// The cross-room queue is bounded like the profile's own MailOverflow, so a flood of letters to a busy recipient is refused (and refunded by the caller) instead of growing without limit.
+		if len(c.pending[key]) >= progression.MaxMailOverflow {
+			return errMailboxFull
+		}
 		c.pending[key] = append(c.pending[key], m)
 		return nil
 	}
@@ -160,7 +186,9 @@ func (w *World) deliverMail(recipient string, m progression.MailRecord, requireR
 	if requireRoom && !prof.CanReceivePlayerMail() {
 		return errMailboxFull
 	}
-	prof.PushMail(m)
+	if err := prof.PushMail(m); err != nil {
+		return errMailboxFull
+	}
 	if err := w.store.Save(prof.Snapshot()); err != nil {
 		return fmt.Errorf("写入收件人存档失败：%w", err)
 	}

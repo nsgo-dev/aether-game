@@ -3,6 +3,7 @@ package progression
 import (
 	crand "crypto/rand"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -18,7 +19,16 @@ const (
 	DefaultStartHonor    = 80
 	MailPostageGold      = 5
 	AuctionFeePct        = 5
+	// MaxMailOverflow caps the persisted MailOverflow queue so no sender can grow a character's save without bound.
+	MaxMailOverflow = 200
+	// QuickMailGold is the gold a quick trader letter carries (postage is charged on top).
+	QuickMailGold = 50
+	// MaxDailyQuickMails caps quick trader letters (and their thank-you gifts) per character per UTC day.
+	MaxDailyQuickMails uint8 = 3
 )
+
+// ErrMailQueueFull reports a letter refused because the visible mailbox and the MailOverflow queue are both full.
+var ErrMailQueueFull = errors.New("邮箱与待收队列均已满，请先领取或删除邮件")
 
 // CurrencyExchangeDef describes one authoritative currency conversion or supply exchange.
 type CurrencyExchangeDef struct {
@@ -140,6 +150,11 @@ type EconomyState struct {
 	Mails         []MailRecord    `json:"mails,omitempty"`
 	// MailOverflow queues letters (oldest first) that arrived while every mailbox slot held unclaimed attachments; they move into Mails as slots free up.
 	MailOverflow []MailRecord `json:"mailOverflow,omitempty"`
+	// AuctionSeedDay is the UTC day key (DailyCycleKey) the NPC listings were last seeded; they restock at most once per UTC day and bought listings stay gone until then.
+	AuctionSeedDay string `json:"auctionSeedDay,omitempty"`
+	// QuickMailDay / QuickMailsToday count quick trader letters sent on that UTC day (capped at MaxDailyQuickMails).
+	QuickMailDay    string `json:"quickMailDay,omitempty"`
+	QuickMailsToday uint8  `json:"quickMailsToday,omitempty"`
 }
 
 func defaultSeedAuctions() []AuctionRecord {
@@ -206,11 +221,35 @@ func (p *Profile) initEconomyState() {
 		Crystals:      DefaultStartCrystals,
 		Valor:         DefaultStartValor,
 		Honor:         DefaultStartHonor,
-		NextAuctionID: 100,
-		NextMailID:    100,
-		Auctions:      defaultSeedAuctions(),
-		Mails:         defaultSeedMails(),
+		NextAuctionID:  100,
+		NextMailID:     100,
+		Auctions:       p.seedAuctions(),
+		Mails:          defaultSeedMails(),
+		AuctionSeedDay: DailyCycleKey(time.Now()),
 	}
+}
+
+// seedAuctions returns the NPC seed listings with each buyout lifted to at least 125% of the merchant buy-back price (plus 1), so buying a seeded listing and selling it to a vendor or the auction-house NPC buyer can never turn a profit.
+func (p *Profile) seedAuctions() []AuctionRecord {
+	seeds := defaultSeedAuctions()
+	for i := range seeds {
+		s := &seeds[i]
+		vendor := uint32(ItemSellPrice(p.bundle, s.ItemID)) * uint32(s.Count)
+		s.Buyout = max(s.Buyout, vendor+vendor/4+1)
+		s.Bid = min(max(s.Bid, s.Buyout*7/10), s.Buyout-1)
+	}
+	return seeds
+}
+
+// npcAuctionBuyerPrice is the gross gold the auction-house NPC buyer pays for count of itemID: never above the merchant buy-back price nor the cheapest seeded NPC listing per unit, so after the AuctionFeePct cut and the listing deposit a buy-then-relist loop always loses gold.
+func (p *Profile) npcAuctionBuyerPrice(itemID string, count int) int {
+	unit := ItemSellPrice(p.bundle, itemID)
+	for _, s := range p.seedAuctions() {
+		if s.ItemID == itemID && s.Count > 0 {
+			unit = min(unit, int(s.Buyout)/int(s.Count))
+		}
+	}
+	return max(1, unit*max(1, count))
 }
 
 // EnsureEconomyInitialized backfills default economy balances, Auction House
@@ -530,9 +569,18 @@ func (p *Profile) ExchangeCurrency(offerIdx int) (string, error) {
 	return "兑换成功", nil
 }
 
-// PushMail delivers a new mail to the front of the character's mailbox, keeping at most protocol.MaxMailItems visible letters. Only claimed or attachment-free letters are ever evicted; when every slot still holds unclaimed attachments the new letter waits in the persisted MailOverflow queue and moves in as soon as a slot frees up.
-func (p *Profile) PushMail(m MailRecord) {
+// CanQueueMail reports whether n more letters fit: the visible mailbox plus the persisted MailOverflow queue (capped at MaxMailOverflow). Callers that charge or remove something before mailing check this first.
+func (p *Profile) CanQueueMail(n int) bool {
 	p.EnsureEconomyInitialized()
+	return len(p.Economy.MailOverflow)+n <= MaxMailOverflow
+}
+
+// PushMail delivers a new mail to the front of the character's mailbox, keeping at most protocol.MaxMailItems visible letters. Only claimed or attachment-free letters are ever evicted; when every slot still holds unclaimed attachments the new letter waits in the persisted MailOverflow queue and moves in as soon as a slot frees up. When that queue already holds MaxMailOverflow letters the letter is refused with ErrMailQueueFull and nothing changes.
+func (p *Profile) PushMail(m MailRecord) error {
+	p.EnsureEconomyInitialized()
+	if !p.CanQueueMail(1) {
+		return ErrMailQueueFull
+	}
 	if m.ID == 0 {
 		m.ID = p.Economy.NextMailID
 		p.Economy.NextMailID++
@@ -542,6 +590,7 @@ func (p *Profile) PushMail(m MailRecord) {
 	}
 	p.Economy.MailOverflow = append(p.Economy.MailOverflow, m)
 	p.refillMailbox()
+	return nil
 }
 
 // refillMailbox moves queued overflow letters (oldest first) into the visible mailbox, evicting the oldest claimed or attachment-free letter when the mailbox is full. It never evicts a letter with unclaimed attachments.
@@ -599,21 +648,23 @@ func (p *Profile) BuyoutAuction(idx int) (AuctionRecord, error) {
 	if p.Gold < cost {
 		return AuctionRecord{}, fmt.Errorf("金币不足（需 %d 金，当前持有 %d 金）", cost, p.Gold)
 	}
-	p.Gold -= cost
-	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
-
 	itemName := rec.ItemID
 	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
 		itemName = def.Name
 	}
-	p.PushMail(MailRecord{
+	// Mail the item first: a full mail queue refuses the purchase before any gold moves.
+	if err := p.PushMail(MailRecord{
 		Sender:    "拍卖行",
 		Date:      time.Now().Format("01/02"),
 		Subject:   fmt.Sprintf("一口价成交：%s ×%d", itemName, rec.Count),
 		Body:      fmt.Sprintf("你以 %d 金拍下来自 %s-%s 的【%s】×%d，请领取附件入包。", rec.Buyout, rec.Seller, rec.Realm, itemName, rec.Count),
 		ItemID:    rec.ItemID,
 		ItemCount: rec.Count,
-	})
+	}); err != nil {
+		return AuctionRecord{}, err
+	}
+	p.Gold -= cost
+	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
 	return rec, nil
 }
 
@@ -648,8 +699,7 @@ func (p *Profile) BidAuction(idx int) (AuctionRecord, bool, error) {
 	return rec, false, nil
 }
 
-// PostAuctionFromBag lists an unbound Bag item on the cross-realm Auction House,
-// charging a 5% deposit (min 2 Gold) and removing the stack from the Bag.
+// PostAuctionFromBag lists an unbound Bag item on the Auction House at the NPC buyer's price (npcAuctionBuyerPrice), charging a 5% deposit (min 2 Gold) and removing the stack from the Bag.
 func (p *Profile) PostAuctionFromBag(bagSlot int) (AuctionRecord, error) {
 	p.EnsureEconomyInitialized()
 	if len(p.Economy.Auctions) >= protocol.MaxAuctionListings {
@@ -665,10 +715,7 @@ func (p *Profile) PostAuctionFromBag(bagSlot int) (AuctionRecord, error) {
 	if p.BagBound[bagSlot] {
 		return AuctionRecord{}, fmt.Errorf("已绑定物品无法上架拍卖行")
 	}
-	buyout := p.ItemMarketValue(st.Item, st.Count)
-	if buyout < 20 {
-		buyout = 20
-	}
+	buyout := p.npcAuctionBuyerPrice(st.Item, st.Count)
 	bid := buyout * 80 / 100
 	deposit := max(2, buyout*AuctionFeePct/100)
 	if p.Gold < deposit {
@@ -706,24 +753,25 @@ func (p *Profile) CancelAuction(idx int) (AuctionRecord, error) {
 	if !rec.IsMine {
 		return AuctionRecord{}, fmt.Errorf("只能下架自己的寄售商品")
 	}
-	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
 	itemName := rec.ItemID
 	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
 		itemName = def.Name
 	}
-	p.PushMail(MailRecord{
+	if err := p.PushMail(MailRecord{
 		Sender:    "拍卖行",
 		Date:      time.Now().Format("01/02"),
 		Subject:   fmt.Sprintf("已下架退回：%s ×%d", itemName, rec.Count),
 		Body:      "你取消了该件拍品的寄售，原物品已通过邮件退回。",
 		ItemID:    rec.ItemID,
 		ItemCount: rec.Count,
-	})
+	}); err != nil {
+		return AuctionRecord{}, err
+	}
+	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
 	return rec, nil
 }
 
-// SettlePlayerAuction simulates a cross-realm adventurer purchasing the player's
-// listing at Buyout, deducting the 5% AH fee and delivering net Gold via Mail.
+// SettlePlayerAuction sells the player's listing to the auction-house NPC buyer. The NPC pays at most npcAuctionBuyerPrice (also for listings posted before that cap existed), minus the AuctionFeePct cut, and the net Gold arrives via Mail. There is no fictitious player buyer paying above market.
 func (p *Profile) SettlePlayerAuction(idx int) (AuctionRecord, int, error) {
 	p.EnsureEconomyInitialized()
 	if idx < 0 || idx >= len(p.Economy.Auctions) {
@@ -733,48 +781,64 @@ func (p *Profile) SettlePlayerAuction(idx int) (AuctionRecord, int, error) {
 	if !rec.IsMine {
 		return AuctionRecord{}, 0, fmt.Errorf("只能结算自己的寄售商品")
 	}
-	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
-	fee := int(rec.Buyout) * AuctionFeePct / 100
-	netGold := max(1, int(rec.Buyout)-fee)
-	buyerRealm := ConnectedRealms[int(rec.ID)%len(ConnectedRealms)]
-	if buyerRealm == LocalRealmName {
-		buyerRealm = "风鸣群岛"
-	}
+	gross := min(int(rec.Buyout), p.npcAuctionBuyerPrice(rec.ItemID, int(rec.Count)))
+	fee := gross * AuctionFeePct / 100
+	netGold := max(1, gross-fee)
 	itemName := rec.ItemID
 	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
 		itemName = def.Name
 	}
-	p.PushMail(MailRecord{
+	if err := p.PushMail(MailRecord{
 		Sender:  "拍卖行",
 		Date:    time.Now().Format("01/02"),
 		Subject: fmt.Sprintf("寄售成交：%s ×%d", itemName, rec.Count),
-		Body:    fmt.Sprintf("来自 %s 的冒险者以 %d 金拍下了你的【%s】×%d，扣除 5%% 手续费（%d 金）后实得 %d 金。", buyerRealm, rec.Buyout, itemName, rec.Count, fee, netGold),
+		Body:    fmt.Sprintf("拍卖行收购商以 %d 金收购了你的【%s】×%d，扣除 %d%% 手续费（%d 金）后实得 %d 金。", gross, itemName, rec.Count, AuctionFeePct, fee, netGold),
 		Gold:    uint32(netGold),
-	})
+	}); err != nil {
+		return AuctionRecord{}, 0, err
+	}
+	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
 	return rec, netGold, nil
 }
 
-// RefreshAuctionMarket keeps player-owned listings and refills cross-realm catalog listings,
-// refunding any escrowed bids placed by this character on replaced listings via Mail.
-func (p *Profile) RefreshAuctionMarket() {
+// RefreshAuctionMarket restocks the NPC listings at most once per UTC day (see refreshAuctionMarketAt). It reports whether a restock happened.
+func (p *Profile) RefreshAuctionMarket() (bool, error) {
+	return p.refreshAuctionMarketAt(time.Now())
+}
+
+// refreshAuctionMarketAt keeps player-owned listings and, when the UTC day has changed since AuctionSeedDay, replaces the NPC listings with a fresh seed, refunding any escrowed bids this character placed on the replaced listings via Mail. Within the same UTC day it changes nothing, so listings bought today stay sold out. A restock that cannot mail every refund is refused before anything changes.
+func (p *Profile) refreshAuctionMarketAt(now time.Time) (bool, error) {
 	p.EnsureEconomyInitialized()
+	today := DailyCycleKey(now)
+	if p.Economy.AuctionSeedDay == today {
+		return false, nil
+	}
 	var mine []AuctionRecord
+	var refunds []MailRecord
 	for _, a := range p.Economy.Auctions {
 		if a.IsMine {
 			mine = append(mine, a)
 			continue
 		}
 		if strings.EqualFold(a.HighestBidder, p.Name) && a.Bid > 0 {
-			p.PushMail(MailRecord{
+			refunds = append(refunds, MailRecord{
 				Sender:  "拍卖行",
-				Date:    time.Now().Format("01/02"),
+				Date:    now.Format("01/02"),
 				Subject: fmt.Sprintf("竞价退还：%d 金", a.Bid),
 				Body:    fmt.Sprintf("你在拍品 #%d 上的领先出价（%d 金）因行情刷新/竞拍结束已全额退还。", a.ID, a.Bid),
 				Gold:    a.Bid,
 			})
 		}
 	}
-	seeded := defaultSeedAuctions()
+	if !p.CanQueueMail(len(refunds)) {
+		return false, ErrMailQueueFull
+	}
+	for _, m := range refunds {
+		if err := p.PushMail(m); err != nil {
+			return false, err
+		}
+	}
+	seeded := p.seedAuctions()
 	out := make([]AuctionRecord, 0, len(mine)+len(seeded))
 	out = append(out, mine...)
 	for _, s := range seeded {
@@ -784,6 +848,8 @@ func (p *Profile) RefreshAuctionMarket() {
 		out = append(out, s)
 	}
 	p.Economy.Auctions = out
+	p.Economy.AuctionSeedDay = today
+	return true, nil
 }
 
 // MailClaim reports the outcome of claiming one letter.
@@ -819,7 +885,7 @@ func (p *Profile) PrepareClaimMail(idx int) (MailRecord, error) {
 		if _, known := p.bundle.Items.Item(m.ItemID); !known {
 			return m, fmt.Errorf("progression: unknown mail item %q", m.ItemID)
 		}
-		if p.Bag.Room(m.ItemID) < int(m.ItemCount) {
+		if p.boundRoom(p.Bag, &p.BagBound, m.ItemID, m.ItemBound) < int(m.ItemCount) {
 			return m, fmt.Errorf("行囊已满，请先整理背包再领取物品附件")
 		}
 	}
@@ -1000,6 +1066,48 @@ func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int)
 		ItemCount:  itemQty,
 		CODGold:    uint32(codGold),
 	}, nil
+}
+
+// SendTraderQuickMail sends a quick letter carrying QuickMailGold (plus postage) to NPC trader recipient and queues the trader's thank-you letter. The gift of giftItem is sized so its market value (ItemMarketValue, the best price a trader pays for it) stays strictly below the letter's cost, possibly zero items. At most MaxDailyQuickMails letters per UTC day; a capped letter or a full mail queue is refused before any gold moves. It returns the gift quantity.
+func (p *Profile) SendTraderQuickMail(recipient, giftItem string, now time.Time) (int, error) {
+	p.EnsureEconomyInitialized()
+	today := DailyCycleKey(now)
+	if p.Economy.QuickMailDay != today {
+		p.Economy.QuickMailDay = today
+		p.Economy.QuickMailsToday = 0
+	}
+	if p.Economy.QuickMailsToday >= MaxDailyQuickMails {
+		return 0, fmt.Errorf("今日快捷寄信已达上限（每日 %d 封，UTC 0 点重置）", MaxDailyQuickMails)
+	}
+	if !p.CanQueueMail(1) {
+		return 0, ErrMailQueueFull
+	}
+	cost := QuickMailGold + MailPostageGold
+	giftQty := 0
+	if _, ok := p.bundle.Items.Item(giftItem); ok {
+		giftQty = (cost - 1) / max(1, p.ItemMarketValue(giftItem, 1))
+	}
+	sent, err := p.SendMail(recipient, QuickMailGold, -1, 0)
+	if err != nil {
+		return 0, err
+	}
+	reply := MailRecord{
+		Sender:  recipient,
+		Date:    now.Format("01/02"),
+		Subject: fmt.Sprintf("回信：收到你的 %d 金资助！", sent.Gold),
+		Body:    fmt.Sprintf("多谢 %s 寄来的 %d 金！祝开荒顺利。", p.Name, sent.Gold),
+	}
+	if giftQty > 0 {
+		reply.Body = fmt.Sprintf("多谢 %s 寄来的 %d 金！回赠一份冒险补给，祝开荒顺利。", p.Name, sent.Gold)
+		reply.ItemID = giftItem
+		reply.ItemCount = uint16(giftQty)
+	}
+	if err := p.PushMail(reply); err != nil {
+		p.RefundSentMail(sent)
+		return 0, err
+	}
+	p.Economy.QuickMailsToday++
+	return giftQty, nil
 }
 
 // RefundSentMail reverses a SendMail whose delivery failed: postage and attached Gold go back to the sender and the item returns to the Bag (or Mailbox if the Bag filled up meanwhile).

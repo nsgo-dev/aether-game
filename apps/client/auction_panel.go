@@ -386,7 +386,7 @@ func (a *clientApp) auctionModal() core.Node {
 											},
 											Style: core.Style{Background: aeGold, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 											Children: []core.Node{
-												core.Text{Content: "跨服结算", Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
+												core.Text{Content: "售予收购商", Style: core.Style{Color: aeGoldBtnText, FontSize: 11, FontWeight: core.FontWeightBold}},
 											},
 										},
 										base.Button{
@@ -643,7 +643,7 @@ func (a *clientApp) auctionModal() core.Node {
 						Style:  core.Style{Gap: 7},
 						Children: []core.Node{
 							core.Text{
-								Content: "选择行囊中未绑定物品上架跨服拍卖行（上架后可在浏览页「跨服结算」或「下架」）：",
+								Content: "选择行囊中未绑定物品上架跨服拍卖行（按收购商价格挂单，上架后可在浏览页「售予收购商」或「下架」）：",
 								Style:   core.Style{Color: aeTextSubOnCr, FontSize: 11, FontWeight: core.FontWeightSemibold},
 							},
 							core.Scroll{

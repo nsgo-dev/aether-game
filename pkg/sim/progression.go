@@ -1788,6 +1788,7 @@ func (w *World) markProfileNotice(peer netplay.PeerID, notice string) {
 // DrainProfileUpdates returns and clears all pending ProfileUpdate payloads for
 // human players whose progression changed since the last drain.
 func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate {
+	w.reportLostGrants()
 	if len(w.dirtyProfiles) == 0 {
 		return nil
 	}
@@ -1801,6 +1802,24 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 	}
 	clear(w.dirtyProfiles)
 	return out
+}
+
+// reportLostGrants surfaces system rewards a profile could not deliver because its Bag, Warehouse and capped mail queue were all full: each loss goes to the ops alert ring and the player sees a warning instead of the reward silently vanishing.
+func (w *World) reportLostGrants() {
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p == nil || p.isBot || p.profile == nil {
+			continue
+		}
+		lost := p.profile.TakeLostGrants()
+		if len(lost) == 0 {
+			continue
+		}
+		for _, l := range lost {
+			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[邮件系统] %s 邮箱队列已满，奖励无法投递：%s", p.name, l))
+		}
+		w.markProfileDirty(p.peerID, fmt.Sprintf("警告：行囊、仓库与邮箱均已满，%d 份奖励无法投递（%s）；请立即清理邮箱", len(lost), lost[0]))
+	}
 }
 
 func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.ProfileUpdate {

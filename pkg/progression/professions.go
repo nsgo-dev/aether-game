@@ -2,6 +2,7 @@ package progression
 
 import (
 	"fmt"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -25,6 +26,8 @@ type ProfessionState struct {
 	GatheredMask  uint16    `json:"gatheredMask,omitempty"`
 	TotalGathered uint32    `json:"totalGathered,omitempty"`
 	TotalCrafted  uint32    `json:"totalCrafted,omitempty"`
+	// GatherResetDay is the UTC day key (DailyCycleKey) of the last manual node refresh; the refresh is allowed once per UTC day.
+	GatherResetDay string `json:"gatherResetDay,omitempty"`
 }
 
 // GatherResult reports the yield from harvesting one overworld resource node.
@@ -303,6 +306,26 @@ func (p *Profile) RefreshGatherNodes() {
 	p.Professions.GatheredMask = 0
 }
 
+// GatherResetAvailable reports whether the once-per-UTC-day manual node refresh is still unused at now.
+func (p *Profile) GatherResetAvailable(now time.Time) bool {
+	p.EnsureProfessionsInitialized()
+	return p.Professions.GatherResetDay != DailyCycleKey(now)
+}
+
+// ResetGatherNodesDaily is the player-facing node refresh: it clears the harvested mask at most once per UTC day per character (persisted in GatherResetDay). A refresh with nothing harvested is refused without spending the daily use.
+func (p *Profile) ResetGatherNodesDaily(now time.Time) error {
+	p.EnsureProfessionsInitialized()
+	if !p.GatherResetAvailable(now) {
+		return fmt.Errorf("今日已巡回刷新过资源点（每日 1 次，UTC 0 点重置）")
+	}
+	if p.Professions.GatheredMask == 0 {
+		return fmt.Errorf("所有资源点均可采集，无需刷新")
+	}
+	p.Professions.GatheredMask = 0
+	p.Professions.GatherResetDay = DailyCycleKey(now)
+	return nil
+}
+
 // RespawnGatherNode clears the harvested bit for one overworld resource node.
 // Returns true if the node transitioned from harvested to available.
 func (p *Profile) RespawnGatherNode(nodeIdx int) bool {
@@ -517,5 +540,7 @@ func (p *Profile) BuildProfessionView() *protocol.ProfessionView {
 		GatheredMask:  p.Professions.GatheredMask,
 		TotalGathered: p.Professions.TotalGathered,
 		TotalCrafted:  p.Professions.TotalCrafted,
+		// Business rule: the panel greys out the refresh button once today's single use is spent.
+		GatherResetUsed: !p.GatherResetAvailable(time.Now()),
 	}
 }

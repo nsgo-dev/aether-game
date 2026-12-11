@@ -1289,6 +1289,8 @@ type ProfessionView struct {
 	GatheredMask  uint16
 	TotalGathered uint32
 	TotalCrafted  uint32
+	// GatherResetUsed reports that today's (UTC) single manual node refresh (ProfActResetGather) is already spent.
+	GatherResetUsed bool
 }
 
 // PetDuelView replicates an active turn-based Battle Pet Arena match.
@@ -3106,6 +3108,9 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 		if pr.Specs != [6]uint8{} {
 			prFlag |= 2
 		}
+		if pr.GatherResetUsed {
+			prFlag |= 4
+		}
 		buf = append(buf, prFlag)
 		for i := range 6 {
 			buf = binary.LittleEndian.AppendUint16(buf, pr.Levels[i])
@@ -4119,7 +4124,7 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			return ProfileUpdate{}, err
 		}
 		if prFlag&1 != 0 {
-			pr := &ProfessionView{}
+			pr := &ProfessionView{GatherResetUsed: prFlag&4 != 0}
 			for i := range 6 {
 				if pr.Levels[i], err = r.readU16(); err != nil {
 					return ProfileUpdate{}, err

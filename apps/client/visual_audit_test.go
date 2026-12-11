@@ -2994,14 +2994,14 @@ func TestCaptureProfessionsAudit(t *testing.T) {
 		return state.hasSnap && state.hasLastProfile && state.session != nil && state.activeProfessions() != nil
 	}, "initial hub + Professions sync")
 
-	// Harvest 2 Dawnport nodes (Ore + Herb) & train Blacksmithing to Lv.2 before opening modal.
-	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
+	// Teleport to the Sanctuary statue beside the Herb node (gathering is range-checked on the server), harvest it & train Blacksmithing to Lv.2 before opening modal.
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 1})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActTrainBase + data.ProfBlacksmithing})
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActCraftBase + 12}) // Cook Seared Silverfish
 	waitFor(func() bool {
 		pv := state.activeProfessions()
-		return pv != nil && pv.TotalGathered >= 2 && pv.Levels[data.ProfBlacksmithing] >= 2 && pv.TotalCrafted >= 1
+		return pv != nil && pv.TotalGathered >= 1 && pv.Levels[data.ProfBlacksmithing] >= 2 && pv.TotalCrafted >= 1
 	}, "pre-audit gather + train + craft")
 
 	// 1. Tab 0 (野外采集): 12 Overworld Resource Nodes + 6 Custom Raw Material Icons Strip!

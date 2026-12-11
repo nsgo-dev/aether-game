@@ -84,7 +84,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		notice = fmt.Sprintf("跨服成交：%s ×%d 售出，实得 %d 金已寄至邮箱", w.itemDisplayName(rec.ItemID), rec.Count, netGold)
+		notice = fmt.Sprintf("拍卖行收购商成交：%s ×%d 售出，实得 %d 金已寄至邮箱", w.itemDisplayName(rec.ItemID), rec.Count, netGold)
 
 	case arg >= protocol.EconActPostBagBase && arg < protocol.EconActPostBagBase+progression.BagSize:
 		bagSlot := int(arg - protocol.EconActPostBagBase)
@@ -150,20 +150,15 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 		idx := int(arg - protocol.EconActSendQuickMail0)
 		tr := CrossRealmTraders[idx%len(CrossRealmTraders)]
 		recipient := tr.Name + "-" + tr.Realm
-		sent, err := p.profile.SendMail(recipient, 50, -1, 0)
+		giftQty, err := p.profile.SendTraderQuickMail(recipient, tr.OfferItem, time.Now())
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		p.profile.PushMail(progression.MailRecord{
-			Sender:    recipient,
-			Date:      time.Now().Format("01/02"),
-			Subject:   "回信：收到你的 50 金资助！",
-			Body:      fmt.Sprintf("多谢 %s 寄来的 %d 金！回赠一份冒险补给，祝开荒顺利。", p.name, sent.Gold),
-			ItemID:    tr.OfferItem,
-			ItemCount: 2,
-		})
-		notice = fmt.Sprintf("已向 %s 寄出 50 金（邮资 5 金），对方已寄回回礼！", recipient)
+		notice = fmt.Sprintf("已向 %s 寄出 %d 金（邮资 %d 金），对方已寄回谢信", recipient, progression.QuickMailGold, progression.MailPostageGold)
+		if giftQty > 0 {
+			notice = fmt.Sprintf("已向 %s 寄出 %d 金（邮资 %d 金），对方回赠 %s ×%d", recipient, progression.QuickMailGold, progression.MailPostageGold, w.itemDisplayName(tr.OfferItem), giftQty)
+		}
 
 	case arg >= protocol.EconActExchangeBase && arg < protocol.EconActExchangeBase+10:
 		msg, err := p.profile.ExchangeCurrency(int(arg - protocol.EconActExchangeBase))
@@ -192,8 +187,15 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 		notice = fmt.Sprintf("星光十连获得最高 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
 
 	case arg == protocol.EconActRefreshAH:
-		p.profile.RefreshAuctionMarket()
-		notice = "已刷新跨服拍卖行实时行情"
+		restocked, err := p.profile.RefreshAuctionMarket()
+		if err != nil {
+			w.markProfileDirty(p.peerID, "刷新拍卖行失败："+err.Error())
+			return
+		}
+		notice = "已刷新拍卖行：NPC 货架今日已补货"
+		if !restocked {
+			notice = "拍卖行 NPC 货架每日 UTC 0 点补货一次，今日已售出的拍品不会再补"
+		}
 
 	default:
 		return

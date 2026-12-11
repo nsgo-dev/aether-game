@@ -788,12 +788,13 @@ func TestProfessionViewProtocolRoundTrip(t *testing.T) {
 		Level: 10,
 		Gold:  880,
 		Professions: &protocol.ProfessionView{
-			Levels:        [6]uint16{12, 8, 15, 6, 9, 5},
-			XPs:           [6]uint16{45, 70, 12, 95, 30, 80},
-			Specs:         [6]uint8{1, 2, 1, 2, 1, 2},
-			GatheredMask:  0x03A5,
-			TotalGathered: 42,
-			TotalCrafted:  27,
+			Levels:          [6]uint16{12, 8, 15, 6, 9, 5},
+			XPs:             [6]uint16{45, 70, 12, 95, 30, 80},
+			Specs:           [6]uint8{1, 2, 1, 2, 1, 2},
+			GatheredMask:    0x03A5,
+			TotalGathered:   42,
+			TotalCrafted:    27,
+			GatherResetUsed: true,
 		},
 	}
 	got, err := protocol.DecodeProfile(protocol.EncodeProfile(want))

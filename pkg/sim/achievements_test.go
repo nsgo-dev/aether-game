@@ -58,11 +58,15 @@ func TestAchievementTitlesExplorationAndCareerStatsSim(t *testing.T) {
 
 	// 3. Gather Windrise nodes, walk to chest-town-east (20, -4) and wp-ruins (38, 22)
 	//    to push Windrise exploration >= 50% via real gameplay, then claim 50% milestone!
+	//    Gathering is range-checked, so stand at each node and return to the start afterwards.
+	startX, startZ := w.Snapshot().Players[0].X, w.Snapshot().Players[0].Z
 	for i, gn := range world.GatherNodes {
 		if world.BiomeAt(gn.X, gn.Z).ID == world.BiomeWindrise {
+			w.TeleportPlayerForTest(peer, gn.X, gn.Z)
 			w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + uint8(i)})
 		}
 	}
+	w.TeleportPlayerForTest(peer, startX, startZ)
 	walkTo := func(tx, tz float32) {
 		for range 260 {
 			snap := w.Snapshot()

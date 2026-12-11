@@ -13,6 +13,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
@@ -3127,22 +3128,33 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 		}
 	}
 
-	// 2. Tab 0 (野外采集): harvest Ore Vein (0) & Herb Patch (1), then Refresh nodes!
-	oreBefore := state.bagItemCount("iron-ore")
+	// 2. Tab 0 (野外采集): the server only harvests nodes within reach, so a remote press on Ore Vein (0) is refused; teleport to the Sanctuary statue next to Herb Patch (1), harvest it, then spend today's single node refresh.
 	app.Press("id:gather-btn-0")
 	waitFor(func() bool {
-		pv := state.activeProfessions()
-		return pv != nil && pv.TotalGathered >= 1 && state.bagItemCount("iron-ore") > oreBefore
-	}, "harvesting Ore Vein node 0")
+		up := state.profileSig.Get()
+		return up != nil && strings.Contains(up.LastNotice, "太远")
+	}, "remote gather on Ore Vein node 0 refused")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
+	waitFor(func() bool {
+		herb := world.GatherNodes[1]
+		for _, pl := range state.lastSnap.Players {
+			if pl.PeerID == state.session.PeerID() {
+				dx, dz := pl.X-herb.X, pl.Z-herb.Z
+				return dx*dx+dz*dz <= 4*4
+			}
+		}
+		return false
+	}, "teleporting to the Sanctuary statue")
+	herbBefore := state.bagItemCount("sunleaf-herb")
 	app.Press("id:gather-btn-1")
 	waitFor(func() bool {
 		pv := state.activeProfessions()
-		return pv != nil && pv.TotalGathered >= 2
+		return pv != nil && pv.TotalGathered >= 1 && state.bagItemCount("sunleaf-herb") > herbBefore
 	}, "harvesting Herb Patch node 1")
 	app.Press("id:prof-refresh-nodes-btn")
 	waitFor(func() bool {
 		pv := state.activeProfessions()
-		return pv != nil && pv.GatheredMask == 0
+		return pv != nil && pv.GatheredMask == 0 && pv.GatherResetUsed
 	}, "refreshing all gather nodes")
 
 	// 3. Craft across all 5 crafting tabs: Alchemy(0), Blacksmithing(4), Engineering(8), Cooking(12), Artificing(16)!

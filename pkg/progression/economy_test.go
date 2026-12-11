@@ -344,7 +344,11 @@ func TestEconomyExploitsClosedBagOverflowGuildFriendsArenaCosmeticsGachaAndAHRef
 	if err != nil || won {
 		t.Fatalf("BidAuction(0): rec=%+v won=%v err=%v", rec, won, err)
 	}
-	p.RefreshAuctionMarket()
+	// NPC listings restock once per UTC day, so pretend they were last seeded on an earlier day.
+	p.Economy.AuctionSeedDay = "2000-01-01"
+	if restocked, err := p.RefreshAuctionMarket(); err != nil || !restocked {
+		t.Fatalf("RefreshAuctionMarket on a new UTC day: restocked=%v err=%v", restocked, err)
+	}
 	// The mailbox is full of unclaimed gacha attachments, so the refund waits in the overflow queue instead of evicting any of them.
 	refunded := false
 	for _, m := range append(append([]progression.MailRecord(nil), p.Economy.Mails...), p.Economy.MailOverflow...) {

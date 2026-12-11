@@ -50,11 +50,12 @@ func TestEconomyAuctionMailAndCurrencyExchangeSim(t *testing.T) {
 		t.Fatalf("expected Valor->Gold exchange, got gold=%d valor=%d", up.Gold, up.Economy.Valor)
 	}
 
-	// 4. Buyout Auction listing 5 (health-potion x5, 40G) -> delivers real item to Mail[0].
+	// 4. Buyout Auction listing 5 (health-potion x5, priced above the vendor buy-back value) -> delivers real item to Mail[0].
 	goldBeforeAH := up.Gold
+	potionBuyout := int(up.Economy.Auctions[5].Buyout)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActBuyoutBase + 5})
 	up = w.DrainProfileUpdates()[peer]
-	if up.Gold != goldBeforeAH-40 || len(up.Economy.Mails) == 0 || up.Economy.Mails[0].ItemID != "health-potion" {
+	if up.Gold != goldBeforeAH-potionBuyout || len(up.Economy.Mails) == 0 || up.Economy.Mails[0].ItemID != "health-potion" {
 		t.Fatalf("expected buyout health-potion delivered to Mail[0], got gold=%d mail0=%+v", up.Gold, up.Economy.Mails[0])
 	}
 

@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -14,6 +15,8 @@ const (
 	gadgetCDSec      = 8.0
 	arcaneBombRange  = 14.5
 	royalFeastRange  = 15.0
+	// gatherRange is the server-side harvest radius around a node: the client prompt radius (4.2m) plus slack for snapshot latency.
+	gatherRange = 6.0
 )
 
 func (w *World) stepGatherRespawn(p *playerState) {
@@ -55,6 +58,11 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 	switch {
 	case arg < uint8(len(world.GatherNodes)): // ProfActGatherBase..+11
 		nodeIdx := int(arg - protocol.ProfActGatherBase)
+		node := world.GatherNodes[nodeIdx]
+		if w.zone != protocol.ZoneHub || math.Hypot(float64(p.x-node.X), float64(p.z-node.Z)) > gatherRange {
+			w.markProfileDirty(p.peerID, fmt.Sprintf("距离「%s」太远，请走到资源点旁再采集", node.Name))
+			return
+		}
 		res, err := p.profile.GatherNode(nodeIdx, entropy)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
@@ -98,10 +106,13 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 		w.handleProfessionCraft(p, int(arg-protocol.ProfActCraft5Base), 5, entropy)
 
 	case arg == protocol.ProfActResetGather:
-		p.profile.RefreshGatherNodes()
+		if err := p.profile.ResetGatherNodesDaily(time.Now()); err != nil {
+			w.markProfileDirty(p.peerID, err.Error())
+			return
+		}
 		p.gatherRespawnTicks = [len(world.GatherNodes)]int{}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "已巡回刷新全部 12 处野外采集资源点！")
+		w.markProfileDirty(p.peerID, "已巡回刷新全部 12 处野外采集资源点！（今日次数已用完）")
 
 	case arg >= protocol.ProfActTrainBase && arg < protocol.ProfActTrainBase+data.ProfessionCount:
 		profIdx := arg - protocol.ProfActTrainBase
