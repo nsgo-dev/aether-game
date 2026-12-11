@@ -24,7 +24,105 @@ const (
 	hoverBagSlot
 	hoverBankSlot
 	hoverPreviewItem
+	// hoverBagEquipSlot is an equipped slot shown in the bag window's equipment column.
+	hoverBagEquipSlot
 )
+
+// tooltipStatDelta is one stat line of the "equip this instead" comparison; better marks a gain over the equipped item.
+type tooltipStatDelta struct {
+	text   string
+	better bool
+}
+
+// itemCompareStat is one stat the comparison reports, with how itemStatLines scales it by slot enhancement.
+type itemCompareStat struct {
+	key        string
+	label      string
+	pct        bool
+	flatPerEnh float64
+	scales     bool
+}
+
+var itemCompareStats = []itemCompareStat{
+	{key: "power", label: "攻击强度", flatPerEnh: 6, scales: true},
+	{key: "health", label: "最大生命值", flatPerEnh: 12, scales: true},
+	{key: "mana", label: "最大法力值", scales: true},
+	{key: "move_speed", label: "移动速度"},
+	{key: "crit", label: "暴击几率", pct: true},
+	{key: "cdr", label: "冷却缩减", pct: true},
+	{key: "reaction", label: "元素反应伤害", pct: true},
+}
+
+// itemCompareValue is the effective value of one stat of itemID in a slot carrying the given enhancement, using the same scaling itemStatLines prints.
+func (a *clientApp) itemCompareValue(itemID string, st itemCompareStat, enhance uint8) float64 {
+	if itemID == "" {
+		return 0
+	}
+	def, ok := a.bundle.Items.Item(itemID)
+	if !ok {
+		return 0
+	}
+	v := def.Stats[st.key]
+	if st.scales && enhance > 0 && (v != 0 || st.flatPerEnh != 0) {
+		v = math.Round(v*(1.0+float64(enhance)*0.08)) + float64(enhance)*st.flatPerEnh
+	}
+	return v
+}
+
+// itemCompareDeltas lists every stat that changes when candidateID replaces equippedID (empty when the slot is bare) in a slot with the given enhancement, gains first in stat order.
+func (a *clientApp) itemCompareDeltas(candidateID, equippedID string, enhance uint8) []tooltipStatDelta {
+	var out []tooltipStatDelta
+	for _, st := range itemCompareStats {
+		d := a.itemCompareValue(candidateID, st, enhance) - a.itemCompareValue(equippedID, st, enhance)
+		if math.Abs(d) < 1e-9 {
+			continue
+		}
+		sign := "+"
+		if d < 0 {
+			sign = "-"
+		}
+		mag := math.Abs(d)
+		var text string
+		switch {
+		case st.pct:
+			text = fmt.Sprintf("%s %s%.0f%%", st.label, sign, mag*100)
+		case mag == math.Trunc(mag):
+			text = fmt.Sprintf("%s %s%d", st.label, sign, int(mag))
+		default:
+			text = fmt.Sprintf("%s %s%.1f", st.label, sign, mag)
+		}
+		out = append(out, tooltipStatDelta{text: text, better: d > 0})
+	}
+	return out
+}
+
+// equipSlotIndex returns the equipment slot index an item with the given Equip kind occupies.
+func equipSlotIndex(equip string) (int, bool) {
+	for i, name := range progression.EquipmentSlotNames {
+		if name == equip {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// fillEquipComparison sets the comparison header and per-stat deltas of an unequipped gear tooltip against what the player wears in that slot.
+func (a *clientApp) fillEquipComparison(res *resolvedTooltipItem, prof *protocol.ProfileUpdate, itemID, equip string) {
+	idx, ok := equipSlotIndex(equip)
+	if !ok {
+		return
+	}
+	curID := prof.Equipped[idx]
+	if curID == itemID {
+		return
+	}
+	if curID == "" {
+		res.compareLabel = fmt.Sprintf("%s当前未装备", zhEquipSlotLabel(equip))
+	} else {
+		res.compareLabel = fmt.Sprintf("当前已装备：%s", zhItemByID(a.bundle, curID))
+	}
+	res.compareDeltas = a.itemCompareDeltas(itemID, curID, prof.Enhance[idx])
+}
 
 type itemHoverTarget struct {
 	kind    itemHoverKind
@@ -57,6 +155,7 @@ type resolvedTooltipItem struct {
 	setHeader     string
 	setLines      []tooltipSetLine
 	compareLabel  string
+	compareDeltas []tooltipStatDelta
 	desc          string
 	hint          string
 }
@@ -166,8 +265,14 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		isBank    bool
 	)
 	switch t.kind {
-	case hoverEquipSlot:
-		if !a.charOpen.Get() || t.slotIdx < 0 || t.slotIdx >= protocol.EquipSlots {
+	case hoverEquipSlot, hoverBagEquipSlot:
+		if t.slotIdx < 0 || t.slotIdx >= protocol.EquipSlots {
+			return resolvedTooltipItem{}, false
+		}
+		if t.kind == hoverEquipSlot && !a.charOpen.Get() {
+			return resolvedTooltipItem{}, false
+		}
+		if t.kind == hoverBagEquipSlot && (!a.bagOpen.Get() || a.bagTab.Get() != 0) {
 			return resolvedTooltipItem{}, false
 		}
 		itemID = prof.Equipped[t.slotIdx]
@@ -279,33 +384,21 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 				res.gemLine = "◇ 空宝石槽（锻造页可镶嵌）"
 				res.gemColor = core.RGB(0x94a3b8)
 			}
-			if a.charTab.Get() == 5 {
+			switch {
+			case t.kind == hoverBagEquipSlot:
+				res.hint = "双击或右键卸下 · 拖回背包格卸下"
+			case a.charTab.Get() == 5:
 				res.hint = "点击选中该部位进行强化 / 附魔 / 镶嵌"
-			} else {
+			default:
 				res.hint = "点击卸下至背包 · 锻造页可强化附魔镶嵌"
 			}
 		} else if t.kind == hoverPreviewItem {
 			res.hint = "秘境首领掉落预览"
-			for i, name := range progression.EquipmentSlotNames {
-				if name == def.Equip {
-					if curID := prof.Equipped[i]; curID != "" && curID != itemID {
-						res.compareLabel = fmt.Sprintf("当前已装备：%s", zhItemByID(a.bundle, curID))
-					}
-					break
-				}
-			}
+			a.fillEquipComparison(&res, prof, itemID, def.Equip)
 		} else {
 			g, sh := progression.SalvageYield(def)
-			res.hint = fmt.Sprintf("双击穿戴 · 右键分解 (+%d金 +%d碎片)", g, sh)
-			// Show currently equipped item in the matching slot for quick comparison.
-			for i, name := range progression.EquipmentSlotNames {
-				if name == def.Equip {
-					if curID := prof.Equipped[i]; curID != "" && curID != itemID {
-						res.compareLabel = fmt.Sprintf("当前已装备：%s", zhItemByID(a.bundle, curID))
-					}
-					break
-				}
-			}
+			res.hint = fmt.Sprintf("双击穿戴（右键同效）· 拖至装备栏穿戴 · 分解得 %d金 %d碎片", g, sh)
+			a.fillEquipComparison(&res, prof, itemID, def.Equip)
 		}
 		if setDef, ok := progression.SetForItem(itemID); ok {
 			worn := 0
@@ -778,6 +871,47 @@ func (a *clientApp) itemTooltipOverlay() core.Node {
 								},
 								Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10, FontWeight: core.FontWeightMedium},
 							}
+						},
+					},
+
+					// Per-stat change if this item replaced the equipped one (green gain, red loss)
+					core.Show{
+						When: func() bool {
+							info, ok := a.resolveHoveredItem()
+							return ok && len(info.compareDeltas) > 0
+						},
+						Then: func(*core.Scope) core.Node {
+							deltaRow := func(idx int) core.Node {
+								return core.Show{
+									When: func() bool {
+										info, ok := a.resolveHoveredItem()
+										return ok && idx < len(info.compareDeltas)
+									},
+									Then: func(*core.Scope) core.Node {
+										return core.Text{
+											TestID: fmt.Sprintf("item-tooltip-delta-%d", idx),
+											ContentFunc: func() string {
+												if info, ok := a.resolveHoveredItem(); ok && idx < len(info.compareDeltas) {
+													return info.compareDeltas[idx].text
+												}
+												return ""
+											},
+											StyleFunc: func() core.Style {
+												col := core.RGB(0xf87171)
+												if info, ok := a.resolveHoveredItem(); ok && idx < len(info.compareDeltas) && info.compareDeltas[idx].better {
+													col = core.RGB(0x4ade80)
+												}
+												return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightSemibold}
+											},
+										}
+									},
+								}
+							}
+							rows := make([]core.Node, len(itemCompareStats))
+							for i := range rows {
+								rows[i] = deltaRow(i)
+							}
+							return core.View{TestID: "item-tooltip-deltas", Style: core.Style{Gap: 2}, Children: rows}
 						},
 					},
 
