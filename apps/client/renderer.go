@@ -245,7 +245,7 @@ type toonRenderer struct {
 	propTreeGreen  *worldPropGPU
 	propTreeSakura *worldPropGPU
 	propBush       *worldPropGPU
-	mountModels    [6]*mountSkinnedGPU
+	mountModels    [len(mountVisualSpecs)]*mountSkinnedGPU
 	petModels      *petModelsGPU
 	toonSlimeMesh  *render3d.GPUMesh
 	matSlimeTide   *toonchar.EnvMaterial

@@ -15,6 +15,7 @@ build-models: build-wardrobe
 	kiln sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
 	kiln sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
 	kiln sculpt -center -smooth 3 -target-tris 1000 -unwrap-uv -o apps/client/assets/models/glider.glb assets_src/glider.sculpt.yaml
+	kiln sculpt -center -ground -smooth 3 -target-tris 1400 -unwrap-uv -o apps/client/assets/models/mounts/mount_skyray.glb assets_src/mounts/mount_skyray.sculpt.yaml
 
 # Wardrobe weapons, offhands and the hero accessories, with the flags apps/client/assets/models/wardrobe/PROVENANCE.md records.
 build-wardrobe: $(GEAR_CAD)

@@ -1,0 +1,56 @@
+version: 1
+name: mount_skyray
+resolution: 64
+smoothness: 0.10
+mirror: x
+color: '#9fd8f0'
+roughness: 0.30
+primitives:
+  # Broad flat diamond body the rider sits on, facing +Z
+  - shape: ellipsoid
+    pos: [0, 0.30, 0.05]
+    radii: [0.52, 0.17, 0.78]
+    mirror: false
+  # Low saddle hump in the middle of the back
+  - shape: ellipsoid
+    pos: [0, 0.42, -0.02]
+    radii: [0.24, 0.08, 0.30]
+    mirror: false
+    k: 0.10
+  # Leading edge of each swept wing fin
+  - shape: capsule
+    a: [0.32, 0.31, 0.22]
+    b: [1.42, 0.44, -0.24]
+    radius: 0.20
+    radiusB: 0.04
+    k: 0.16
+  # Trailing edge of each wing, closing the fin into a broad sail
+  - shape: capsule
+    a: [0.30, 0.29, -0.30]
+    b: [1.20, 0.38, -0.44]
+    radius: 0.16
+    radiusB: 0.04
+    k: 0.18
+  # Curled head fins at the front of the body
+  - shape: capsule
+    a: [0.16, 0.30, 0.74]
+    b: [0.24, 0.24, 1.02]
+    radius: 0.08
+    radiusB: 0.03
+    k: 0.06
+  # Long whip tail streaming behind
+  - shape: capsule
+    a: [0, 0.31, -0.62]
+    b: [0, 0.40, -1.95]
+    radius: 0.08
+    radiusB: 0.015
+    mirror: false
+    k: 0.08
+  # Small frost spines along the base of the tail
+  - shape: capsule
+    a: [0, 0.38, -0.72]
+    b: [0, 0.52, -0.90]
+    radius: 0.05
+    radiusB: 0.01
+    mirror: false
+    k: 0.04
