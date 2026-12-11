@@ -1,0 +1,20 @@
+{$AETHER_DOMAIN} {
+	# Account API (register, login, characters, password change).
+	handle /auth/* {
+		reverse_proxy aether:8445
+	}
+	# Game WebSocket.
+	handle /ws* {
+		reverse_proxy aether:8443
+	}
+	# The admin API and metrics are never exposed publicly.
+	handle /admin/* {
+		respond 404
+	}
+	handle {
+		respond 404
+	}
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	}
+}

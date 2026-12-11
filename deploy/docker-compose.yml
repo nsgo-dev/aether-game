@@ -1,0 +1,40 @@
+# Production layout: Caddy terminates TLS (automatic certificates) and proxies the WebSocket and the account API to the Aether server, which only listens on the compose network. UDP netplay is end-to-end encrypted by the server itself and is published directly.
+# Usage: set AETHER_DOMAIN, AETHER_AUTH_SECRET and AETHER_ADMIN_TOKEN in .env next to this file, then `docker compose up -d`.
+services:
+  aether:
+    build: ..
+    restart: unless-stopped
+    command:
+      - -behind-proxy
+      - -trusted-proxies=172.16.0.0/12
+      - -allowed-origins=https://${AETHER_DOMAIN}
+      - -auth-secret=${AETHER_AUTH_SECRET}
+      - -admin-token=${AETHER_ADMIN_TOKEN}
+      # The admin API listens on the compose network only; reach it with `docker compose exec` or an SSH tunnel, never through Caddy.
+      - -metrics=:8081
+    volumes:
+      - aether-data:/data
+    ports:
+      - "8444:8444/udp"
+    expose:
+      - "8443"
+      - "8445"
+      - "8081"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - aether
+    environment:
+      AETHER_DOMAIN: ${AETHER_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  aether-data:
+  caddy-data:
