@@ -1,13 +1,16 @@
 package sim
 
 import (
+	"math"
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/ability"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/stats"
 )
 
 // World roles. A server splits its population into large open-world hub shards and small per-party instances; a World created without a role keeps the original single-room behavior, where the whole room flips between the open world and an instance together.
@@ -425,13 +428,171 @@ func (w *World) holdForInstanceAssembly() bool {
 	spec := w.shard.spec
 	w.difficulty = spec.Difficulty % data.DifficultyCount
 	w.forceFiveMan = spec.ForceFiveMan
+	// Starting the run resets the encounter, which refills every seated player; the party walked in with the HP, resources, cooldowns and buffs it had in the open world (carried by the server's room move), so keep those instead of handing out a free refill at the portal.
+	w.sortedPeerIDs() // refreshes w.humanPlayers
+	carried := make(map[netplay.PeerID]CarryState, len(w.humanPlayers))
+	for _, p := range w.humanPlayers {
+		if c, ok := w.CaptureCarry(p.peerID); ok {
+			carried[p.peerID] = c
+		}
+	}
 	if !w.enterDungeon(spec.Wing) {
 		w.sortedPeerIDs() // refreshes w.humanPlayers
 		w.requestHubReturn(w.humanPlayers, "副本无法开启，正在返回主城", false, 0, 0)
 		return true
 	}
+	for peer, c := range carried {
+		w.ApplyCarry(peer, c)
+	}
 	w.activeRandomRun = spec.Random
 	w.activeRandomCTA = spec.CTA
+	return true
+}
+
+// CarryState is the transient part of a character that its save does not hold: current HP and mana, stamina and Elemental Energy, ability and item cooldowns, and timed buffs and debuffs. The server captures it when a world removes a character and applies it when the next world seats the same character, so moving between hub shards and instance rooms (or reconnecting) neither refills nor resets anything. Quest, party, bag and every other saved state travel through the profile save instead. Tick counts are in TickRate ticks per second.
+type CarryState struct {
+	Name     string
+	TickRate int
+	Health   float64
+	Mana     float64
+	// Dead is set when the character was dead or waiting to respawn; a dead character's HP is not carried, the destination's own revive rules apply.
+	Dead          bool
+	Stamina       float32
+	Energy        float32
+	Caster        ability.State
+	GCDTicks      int
+	PotionCDTicks int
+	GadgetCDTicks int
+	RecallCDTicks int
+	Effects       []CarriedEffect
+}
+
+// CarriedEffect is one timed buff or debuff in a CarryState.
+type CarriedEffect struct {
+	Name      string
+	Source    string
+	Remaining int // ticks left
+	Stacks    int
+}
+
+// CaptureCarry returns the carry state of the human seated as peer; ok is false for unknown peers and bots.
+func (w *World) CaptureCarry(peer netplay.PeerID) (CarryState, bool) {
+	p := w.players[peer]
+	if p == nil || p.isBot || p.sheet == nil || p.caster == nil {
+		return CarryState{}, false
+	}
+	c := CarryState{
+		Name:          p.name,
+		TickRate:      w.tickRate,
+		Health:        p.sheet.Value("health"),
+		Mana:          p.sheet.Value("mana"),
+		Stamina:       p.stamina,
+		Energy:        p.energy,
+		Caster:        p.caster.Snapshot(),
+		GCDTicks:      p.gcdTicks,
+		PotionCDTicks: p.potionCDTicks,
+		GadgetCDTicks: p.gadgetCDTicks,
+		RecallCDTicks: p.recallCDTicks,
+	}
+	c.Dead = c.Health <= 0 || p.respawnTicks > 0
+	// A cast in progress is interrupted by the move.
+	c.Caster.Active = nil
+	for _, ae := range p.sheet.ActiveEffects() {
+		if ae.Remaining <= 0 {
+			continue
+		}
+		c.Effects = append(c.Effects, CarriedEffect{Name: ae.Name, Source: ae.Source, Remaining: ae.Remaining, Stacks: max(1, ae.Stacks)})
+	}
+	return c, true
+}
+
+// ApplyCarry restores c on the human seated as peer (the same character, compared canonically) and reports whether it applied. HP and mana are clamped to the character's maxima here and never raised from zero to life; cooldowns and effect durations are rescaled when the worlds tick at different rates.
+func (w *World) ApplyCarry(peer netplay.PeerID, c CarryState) bool {
+	p := w.players[peer]
+	if p == nil || p.isBot || p.sheet == nil || p.caster == nil {
+		return false
+	}
+	if canon := progression.CanonicalName(c.Name); canon == "" || canon != progression.CanonicalName(p.name) {
+		return false
+	}
+	scale := func(ticks int) int {
+		if ticks <= 0 {
+			return 0
+		}
+		if c.TickRate <= 0 || c.TickRate == w.tickRate {
+			return ticks
+		}
+		return max(1, int(math.Round(float64(ticks)*float64(w.tickRate)/float64(c.TickRate))))
+	}
+	if !c.Dead && p.sheet.Value("health") > 0 {
+		_ = p.sheet.SetBase("health", min(max(c.Health, 1), p.maxHealth))
+	}
+	_ = p.sheet.SetBase("mana", min(max(c.Mana, 0), p.maxMana))
+	p.stamina = min(max(c.Stamina, 0), p.maxStamina())
+	p.energy = min(max(c.Energy, 0), 100)
+	if c.TickRate == w.tickRate {
+		st := c.Caster
+		st.Active = nil
+		if err := p.caster.Restore(&st); err == nil {
+			p.hasActiveCD = false
+			for _, a := range st.Abilities {
+				if a.Cooldown > 0 || a.Recharge > 0 {
+					p.hasActiveCD = true
+					break
+				}
+			}
+		}
+	}
+	p.gcdTicks = scale(c.GCDTicks)
+	p.potionCDTicks = scale(c.PotionCDTicks)
+	p.gadgetCDTicks = scale(c.GadgetCDTicks)
+	p.recallCDTicks = scale(c.RecallCDTicks)
+	active := make(map[string]bool)
+	for _, ae := range p.sheet.ActiveEffects() {
+		active[ae.Name] = true
+	}
+	for _, ce := range c.Effects {
+		if active[ce.Name] {
+			// Already applied on arrival (for example a passive aura the profile grants); applying again would stack it.
+			continue
+		}
+		eff, ok := w.bundle.Effects[ce.Name]
+		if !ok || eff.Kind == stats.EffectInstant {
+			continue
+		}
+		patched := eff
+		patched.Steps = scale(ce.Remaining)
+		for range max(1, ce.Stacks) {
+			_, _ = p.sheet.Apply(ce.Source, patched)
+		}
+	}
+	p.buffsDirty = true
+	p.cachedBuffsValid = false
+	return true
+}
+
+// EndSessionActions cancels what the human seated as peer has in flight with other players, before the server removes it from this world (a disconnect, a kicked duplicate session, a room move or a failed room): a live or requested direct trade ends and its partner is told. Nothing changes hands before both sides confirm a trade, so cancelling never moves gold or items; Auction House buys, bids and listings are single atomic commands with nothing in flight.
+func (w *World) EndSessionActions(peer netplay.PeerID) {
+	p := w.players[peer]
+	if p == nil || p.isBot || p.trade == nil {
+		return
+	}
+	if p.trade.partnerPeer != 0 {
+		if other := w.players[p.trade.partnerPeer]; other != nil && other.trade != nil && other.trade.partnerPeer == p.peerID {
+			other.trade = nil
+			w.markProfileDirty(other.peerID, p.name+" 已离开，交易已取消")
+		}
+	}
+	p.trade = nil
+}
+
+// QueueProfileSave hands the current profile of the human seated as peer to the save queue right away and reports whether there was one to save. The server uses it to secure a character's progress before tearing down a room whose tick failed.
+func (w *World) QueueProfileSave(peer netplay.PeerID) bool {
+	p := w.players[peer]
+	if p == nil || p.isBot || p.profile == nil || w.saves == nil {
+		return false
+	}
+	w.persistProfileNow(p)
 	return true
 }
 
