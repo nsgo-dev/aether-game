@@ -188,7 +188,7 @@ func (p *Profile) GrantKeystoneRewardBonus(level uint8, timed bool) (gold, shard
 	gold, shards = KeystoneRewardBonus(level, timed)
 	gold = p.CreditGold(gold)
 	if shards > 0 {
-		p.AddBagItemOrMail("aether-shard", shards, "史诗钥石", "钥石层数奖励补发")
+		p.AddBagItemOrMail("aether-shard", shards, "秘境钥石", "钥石层数奖励补发")
 	}
 	return gold, shards
 }

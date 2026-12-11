@@ -102,7 +102,7 @@ func TestMythicPlusAffixesRotateWeeklyAndStackWithKeystoneLevel(t *testing.T) {
 			t.Fatalf("week %d +%d affixes %04b, want three", week, data.AffixThirdKeyLevel, all)
 		}
 		if w.runAffixes(data.DiffMythic, 15) != 0 {
-			t.Fatal("affixes must only apply to Mythic+ runs")
+			t.Fatal("affixes must only apply to keystone runs")
 		}
 		if week < data.AffixCount {
 			if seen[row[0]] {

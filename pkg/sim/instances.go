@@ -349,7 +349,7 @@ func (w *World) killPlayerUnavoidably(p *playerState, amount float64, label stri
 	})
 }
 
-// stepEncounterPressure runs the timed encounter rules that do not belong to the boss rotation: the raid hard-enrage Annihilation pulse and the Mythic+ Tempest affix gust.
+// stepEncounterPressure runs the timed encounter rules that do not belong to the boss rotation: the raid hard-enrage Annihilation pulse and the keystone Tempest affix gust.
 func (w *World) stepEncounterPressure(peerIDs []netplay.PeerID) {
 	if w.zone != protocol.ZoneDungeon || w.encounterState != protocol.EncounterActive {
 		return
@@ -393,7 +393,7 @@ func (w *World) clearEncounterDebuffs(p *playerState) {
 	}
 }
 
-// runAffixes is the Mythic+ affix mask of a run at diff and keystone level key in this week of the server clock's affix rotation.
+// runAffixes is the keystone affix mask of a run at diff and keystone level key in this week of the server clock's affix rotation.
 func (w *World) runAffixes(diff, key uint8) uint8 {
 	return data.ActiveAffixesForRun(diff, key, data.AffixWeekIndex(w.now()))
 }

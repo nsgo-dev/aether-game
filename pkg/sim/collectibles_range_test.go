@@ -22,7 +22,7 @@ func newCollectorWorld(t *testing.T, store progression.Store, roomID uint64) (*W
 	return w, p
 }
 
-// standAt places p at (x, z) on the terrain and runs one overworld step, the pass that auto-unlocks waypoints and collects Anemoculi.
+// standAt places p at (x, z) on the terrain and runs one overworld step, the pass that auto-unlocks waypoints and collects Skyseeds.
 func standAt(w *World, p *playerState, x, z, y float32) {
 	p.x, p.z, p.y = x, z, y
 	p.vy = 0
@@ -102,27 +102,27 @@ func TestWaypointUnlocksOnlyWithinFiveMetres(t *testing.T) {
 	}
 }
 
-func TestAnemoculusCollectsOnlyWhenTouchedAndPersists(t *testing.T) {
+func TestSkyseedCollectsOnlyWhenTouchedAndPersists(t *testing.T) {
 	store := progression.NewMemoryStore()
 	w, p := newCollectorWorld(t, store, 955)
 	const idx = 0
-	oc := world.Oculi[idx]
+	oc := world.Skyseeds[idx]
 	ocY := world.GroundHeight(w.terrain, oc.X, oc.Z) + oc.Y
 	baseStamina := p.maxStamina()
 
 	// Right below it but horizontally 3.8 m away: out of reach.
 	standAt(w, p, oc.X+3.8, oc.Z, ocY-1)
-	if p.profile.CollectedOculi[oc.ID] {
-		t.Fatal("Anemoculus collected from 3.8 m away")
+	if p.profile.CollectedSkyseeds[oc.ID] {
+		t.Fatal("Skyseed collected from 3.8 m away")
 	}
 	// Horizontally on it but gliding 6 m above: out of reach.
 	standAt(w, p, oc.X, oc.Z, ocY+5)
-	if p.profile.CollectedOculi[oc.ID] {
-		t.Fatal("Anemoculus collected from 6 m above")
+	if p.profile.CollectedSkyseeds[oc.ID] {
+		t.Fatal("Skyseed collected from 6 m above")
 	}
 	standAt(w, p, oc.X+3.0, oc.Z, ocY-1)
-	if !p.profile.CollectedOculi[oc.ID] {
-		t.Fatal("Anemoculus not collected when touched")
+	if !p.profile.CollectedSkyseeds[oc.ID] {
+		t.Fatal("Skyseed not collected when touched")
 	}
 	if p.maxStamina() <= baseStamina {
 		t.Fatalf("max stamina %.0f did not grow from %.0f", p.maxStamina(), baseStamina)
@@ -130,12 +130,12 @@ func TestAnemoculusCollectsOnlyWhenTouchedAndPersists(t *testing.T) {
 	grown := p.maxStamina()
 	standAt(w, p, oc.X, oc.Z, ocY-1)
 	if p.maxStamina() != grown {
-		t.Fatal("touching a collected Anemoculus again must not grant more stamina")
+		t.Fatal("touching a collected Skyseed again must not grant more stamina")
 	}
 
 	w.RemovePlayer(1)
 	_, back := newCollectorWorld(t, store, 956)
-	if !back.profile.CollectedOculi[oc.ID] || back.maxStamina() != grown {
-		t.Fatalf("collected Anemoculus lost after logout (max stamina %.0f, want %.0f)", back.maxStamina(), grown)
+	if !back.profile.CollectedSkyseeds[oc.ID] || back.maxStamina() != grown {
+		t.Fatalf("collected Skyseed lost after logout (max stamina %.0f, want %.0f)", back.maxStamina(), grown)
 	}
 }
