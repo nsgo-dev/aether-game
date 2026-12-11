@@ -10,11 +10,15 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/world"
 )
 
+// gatherNodeRespawnSec is how long node idx stays harvested for the player who gathered it, clamped to the world's 60..600 s band.
+func gatherNodeRespawnSec(idx int) float64 {
+	return float64(min(max(world.GatherNodes[idx].RespawnSec, world.GatherRespawnMinSec), world.GatherRespawnMaxSec))
+}
+
 const (
-	gatherRespawnSec = 45.0
-	gadgetCDSec      = 8.0
-	arcaneBombRange  = 14.5
-	royalFeastRange  = 15.0
+	gadgetCDSec     = 8.0
+	arcaneBombRange = 14.5
+	royalFeastRange = 15.0
 	// gatherRange is the server-side harvest radius around a node: the client prompt radius (4.2m) plus slack for snapshot latency.
 	gatherRange = 6.0
 )
@@ -31,7 +35,7 @@ func (w *World) stepGatherRespawn(p *playerState) {
 	for i := range world.GatherNodes {
 		if mask&(1<<uint(i)) != 0 && p.gatherRespawnTicks[i] == 0 {
 			// The harvested mask is persisted but the countdown is not: a node restored from a save (relog or a hub <-> instance transfer) starts a fresh respawn timer instead of staying harvested forever.
-			p.gatherRespawnTicks[i] = w.secToTicks(gatherRespawnSec)
+			p.gatherRespawnTicks[i] = w.secToTicks(gatherNodeRespawnSec(i))
 			continue
 		}
 		if p.gatherRespawnTicks[i] > 0 {
@@ -73,7 +77,7 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		p.gatherRespawnTicks[nodeIdx] = w.secToTicks(gatherRespawnSec)
+		p.gatherRespawnTicks[nodeIdx] = w.secToTicks(gatherNodeRespawnSec(nodeIdx))
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
 		itemName := w.itemDisplayName(res.ItemID)
@@ -85,12 +89,17 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 		if res.BonusQty > 0 && res.BonusItem != "" {
 			bonusTag = fmt.Sprintf(" + %s×%d", w.itemDisplayName(res.BonusItem), res.BonusQty)
 		}
+		profName := data.ProfessionCatalog[res.Profession].Name
 		lvlTag := ""
 		if res.LeveledUp {
-			lvlTag = fmt.Sprintf(" · 采集升至 Lv.%d!", res.NewLevel)
+			lvlTag = fmt.Sprintf(" · %s升至 Lv.%d!", profName, res.NewLevel)
 		}
-		notice := fmt.Sprintf("%s采集 %s：%s×%d%s (+%d金 +%d熟练)%s",
-			tag, res.NodeName, itemName, res.Quantity, bonusTag, res.GoldGained, res.SkillXP, lvlTag)
+		skillTag := fmt.Sprintf("+%d %s熟练", res.SkillXP, profName)
+		if !res.SkillUp {
+			skillTag = fmt.Sprintf("%s熟练未提升（提升几率 %d%%）", profName, res.SkillUpChance)
+		}
+		notice := fmt.Sprintf("%s采集 %s：%s×%d%s (+%d金 %s)%s",
+			tag, res.NodeName, itemName, res.Quantity, bonusTag, res.GoldGained, skillTag, lvlTag)
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
@@ -101,14 +110,12 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 			Label:      fmt.Sprintf("+%d %s", res.Quantity, itemName),
 		})
 
-	case arg >= protocol.ProfActCraftBase && arg < protocol.ProfActCraftBase+32:
-		w.handleProfessionCraft(p, int(arg-protocol.ProfActCraftBase), 1, entropy)
+	case arg == protocol.ProfActTutorialSkip:
+		w.skipTutorial(p)
 
-	case arg >= protocol.ProfActCraft3Base && arg < protocol.ProfActCraft3Base+32:
-		w.handleProfessionCraft(p, int(arg-protocol.ProfActCraft3Base), 3, entropy)
-
-	case arg >= protocol.ProfActCraft5Base && arg < protocol.ProfActCraft5Base+32:
-		w.handleProfessionCraft(p, int(arg-protocol.ProfActCraft5Base), 5, entropy)
+	case isProfessionCraftArg(arg):
+		idx, times, _ := protocol.ProfessionCraftFromArg(arg)
+		w.handleProfessionCraft(p, idx, times, entropy)
 
 	case arg == protocol.ProfActResetGather:
 		if err := p.profile.ResetGatherNodesDaily(time.Now()); err != nil {
@@ -117,7 +124,7 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 		}
 		p.gatherRespawnTicks = [len(world.GatherNodes)]int{}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "已巡回刷新全部 12 处野外采集资源点！（今日次数已用完）")
+		w.markProfileDirty(p.peerID, fmt.Sprintf("已巡回刷新全部 %d 处野外采集资源点！（今日次数已用完）", len(world.GatherNodes)))
 
 	case arg >= protocol.ProfActTrainBase && arg < protocol.ProfActTrainBase+data.ProfessionCount:
 		profIdx := arg - protocol.ProfActTrainBase
@@ -135,10 +142,16 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 		}
 		w.markProfileDirty(p.peerID, notice)
 
-	case arg >= protocol.ProfActSetSpecBase && arg < protocol.ProfActSetSpecBase+data.ProfessionCount*3:
-		rel := arg - protocol.ProfActSetSpecBase
-		profIdx := rel / 3
-		spec := rel % 3
+	case (arg >= protocol.ProfActSetSpecBase && arg < protocol.ProfActSetSpecBase+data.ProfessionViewSlots*3) ||
+		(arg >= protocol.ProfActSetSpecHiBase && arg < protocol.ProfActSetSpecHiBase+(data.ProfessionCount-data.ProfessionViewSlots)*3):
+		var profIdx, spec uint8
+		if arg >= protocol.ProfActSetSpecHiBase {
+			rel := arg - protocol.ProfActSetSpecHiBase
+			profIdx, spec = data.ProfessionViewSlots+rel/3, rel%3
+		} else {
+			rel := arg - protocol.ProfActSetSpecBase
+			profIdx, spec = rel/3, rel%3
+		}
 		specName, err := p.profile.SelectProfessionSpec(profIdx, spec)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
@@ -150,6 +163,12 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 		notice := fmt.Sprintf("%s专精已切换为「%s」（专业被动与制造加成已生效）", meta.Name, specName)
 		w.markProfileDirty(p.peerID, notice)
 	}
+}
+
+// isProfessionCraftArg reports whether a CmdProfessionAction Arg is one of the craft ranges (recipes 0..31 low ranges, 32..47 high ranges).
+func isProfessionCraftArg(arg uint8) bool {
+	_, _, ok := protocol.ProfessionCraftFromArg(arg)
+	return ok
 }
 
 func (w *World) handleProfessionCraft(p *playerState, recipeIdx, times int, entropy uint64) {

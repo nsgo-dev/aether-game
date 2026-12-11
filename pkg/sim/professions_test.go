@@ -100,19 +100,19 @@ func TestProfessionsSpecsAutoRespawnGadgetsAndRoyalBanquetSim(t *testing.T) {
 	}
 	_ = w.DrainProfileUpdates()
 
-	// 1. Harvest node 0 -> step 45s in Overworld -> verify automatic timed node respawn!
+	// 1. Harvest node 0 -> step its RespawnSec in Overworld -> verify automatic timed node respawn!
 	w.TeleportPlayerForTest(peer, world.GatherNodes[0].X, world.GatherNodes[0].Z)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + 0})
 	up := w.DrainProfileUpdates()[peer]
 	if up.Professions.GatheredMask&1 == 0 {
 		t.Fatalf("expected node 0 harvested, mask=0x%x", up.Professions.GatheredMask)
 	}
-	for range 45*sim.DefaultTickRate + 2 {
+	for range world.GatherNodes[0].RespawnSec*sim.DefaultTickRate + 2 {
 		w.Step()
 	}
 	up = w.DrainProfileUpdates()[peer]
 	if up.Professions == nil || up.Professions.GatheredMask&1 != 0 {
-		t.Fatalf("expected node 0 to auto-respawn after 45s, got %+v", up.Professions)
+		t.Fatalf("expected node 0 to auto-respawn after %ds, got %+v", world.GatherNodes[0].RespawnSec, up.Professions)
 	}
 
 	// 2. Select Engineering Spec 1 & Blacksmithing Spec 1 via ProfActSetSpecBase.
@@ -285,7 +285,7 @@ func TestGatheredNodeRespawnsAfterReseat(t *testing.T) {
 	if up := w.DrainProfileUpdates()[peer]; up.Professions == nil || up.Professions.GatheredMask&1 == 0 {
 		t.Fatalf("expected the harvested bit to survive the re-seat, got %+v", up.Professions)
 	}
-	for range 46*sim.DefaultTickRate + 2 {
+	for range (world.GatherNodes[0].RespawnSec+1)*sim.DefaultTickRate + 2 {
 		w.Step()
 	}
 	up := w.DrainProfileUpdates()[peer]

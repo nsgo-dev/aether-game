@@ -160,6 +160,7 @@ type playerState struct {
 	buffsDirty         bool
 	part               encounterParticipation // boss-fight presence for reward eligibility (rewards.go)
 	shard              playerShardState       // pending room move and hub difficulty choice (shards.go)
+	tut                tutorialRuntime        // progress inside the current onboarding tutorial step (tutorial.go)
 }
 
 type bossState struct {
@@ -737,6 +738,7 @@ func (w *World) Step() {
 
 	w.stepPetsAndSummons(peerIDs, dt)
 	w.stepAchievementsAndStats(peerIDs, dt)
+	w.stepInstanceZoneTracking()
 
 	// If encounter ended (victory or wipe), count down to auto-reset.
 	if w.encounterState != protocol.EncounterActive {
@@ -1579,6 +1581,7 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 	if idx < 0 {
 		return
 	}
+	w.noteTutorialAbility(p, idx)
 	sk := p.classDef.Skills[idx]
 	_ = p.sheet.SetBase("mana", math.Max(0, p.sheet.Value("mana")-sk.ManaCost))
 	if sk.EnergyCost > 0 {
@@ -3075,6 +3078,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 	if len(addTargets) > 0 {
 		dst.Ext = protocol.ExtSet(dst.Ext, protocol.ExtTagAddTargets, protocol.AppendAddTargets(nil, addTargets))
 	}
+	w.appendTelegraphExt(dst)
 }
 
 func (w *World) spawnVanguardAdds() {

@@ -75,6 +75,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 	}
 	defer w.beginActor(p)()
+	defer w.tutorialCommandObserver(p, cmd)()
 	switch cmd.Kind {
 	case protocol.CmdAutoEquip:
 		if p.profile == nil {
@@ -1936,7 +1937,7 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 		if !ok || p.profile == nil {
 			continue
 		}
-		out[peer] = w.buildProfileUpdate(p, notice)
+		out[peer] = w.withOpenWorldProfileExt(p, w.buildProfileUpdate(p, notice))
 	}
 	clear(w.dirtyProfiles)
 	return out

@@ -7,6 +7,9 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
+// mountCatalogSize bounds the MountAct select/unlock/summon sub-action ranges (IDs 1..len(MountCatalog)); the ranges are 10 apart so up to 9 mounts fit.
+const mountCatalogSize = uint8(len(progression.MountCatalog))
+
 func (p *playerState) mountSpeedMultiplier() float32 {
 	if p == nil || p.mountedID == 0 {
 		return 1.0
@@ -86,7 +89,7 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 	case arg == protocol.MountActDismount:
 		w.dismountPlayer(p, "Dismounted")
 
-	case arg > protocol.MountActSelectBase && arg <= protocol.MountActSelectBase+5:
+	case arg > protocol.MountActSelectBase && arg <= protocol.MountActSelectBase+mountCatalogSize:
 		mountID := arg - protocol.MountActSelectBase
 		m, err := p.profile.SelectMount(mountID)
 		if err != nil {
@@ -99,7 +102,7 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("Selected mount: %s", m.Name))
 
-	case arg > protocol.MountActUnlockBase && arg <= protocol.MountActUnlockBase+5:
+	case arg > protocol.MountActUnlockBase && arg <= protocol.MountActUnlockBase+mountCatalogSize:
 		mountID := arg - protocol.MountActUnlockBase
 		m, err := p.profile.UnlockMount(mountID)
 		if err != nil {
@@ -116,7 +119,7 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 			Label:      "解锁坐骑 · " + m.Name,
 		})
 
-	case arg > protocol.MountActSummonBase && arg <= protocol.MountActSummonBase+5:
+	case arg > protocol.MountActSummonBase && arg <= protocol.MountActSummonBase+mountCatalogSize:
 		mountID := arg - protocol.MountActSummonBase
 		if _, err := p.profile.SelectMount(mountID); err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
