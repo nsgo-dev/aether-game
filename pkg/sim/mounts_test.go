@@ -29,7 +29,7 @@ func TestMountSummonSpeedBoostAutoDismountAndDungeonBlock(t *testing.T) {
 	}
 	footDist := w.Snapshot().Players[0].X - startX
 
-	// 2. Toggle mount in Hub -> mounts Windrunner Steed (ID 1, +45% speed) & emits BuffMounted.
+	// 2. Toggle mount in Hub -> mounts Windrunner Steed (ID 1, +60% speed) & emits BuffMounted.
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdMountAction, Arg: protocol.MountActToggle})
 	snap := w.Snapshot()
 	if snap.Players[0].MountID != 1 {
@@ -39,15 +39,15 @@ func TestMountSummonSpeedBoostAutoDismountAndDungeonBlock(t *testing.T) {
 		t.Fatalf("expected BuffMounted(Stacks=1) in snapshot, got %+v", snap.Players[0].Buffs)
 	}
 
-	// 3. Measure mounted distance moved in 15 ticks -> must be ~1.45x faster!
+	// 3. Measure mounted distance moved in 15 ticks -> every mount is at least 1.6x walking speed (progression.MinMountSpeedPct).
 	mountStartX := w.Snapshot().Players[0].X
 	for tick := range 15 {
 		w.ApplyInput(peer, protocol.Input{Seq: uint32(tick + 20), MoveX: 1})
 		w.Step()
 	}
 	mountDist := w.Snapshot().Players[0].X - mountStartX
-	if mountDist < footDist*1.35 {
-		t.Fatalf("expected mounted travel (%.2f) to be ~1.45x on-foot (%.2f)", mountDist, footDist)
+	if mountDist < footDist*1.55 {
+		t.Fatalf("expected mounted travel (%.2f) to be ~1.6x on-foot (%.2f)", mountDist, footDist)
 	}
 
 	// 4. Casting a skill auto-dismounts cleanly.

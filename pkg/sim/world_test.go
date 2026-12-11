@@ -268,7 +268,9 @@ func TestHubPortalTransitionLootAndEquipUpgrades(t *testing.T) {
 		t.Fatalf("expected EncounterVictory to remain open for settlement overlay, got state=%d", w.Snapshot().EncounterState)
 	}
 
-	// Auto-equip dropped/rewarded gear and verify hero MaxHP increases in combat snapshot.
+	// Auto-equip dropped/rewarded gear and verify hero MaxHP increases in combat snapshot. Dungeon gear has an equip level, so the hero first reaches it.
+	w.SetLevelForTest(hero, progression.LevelCap())
+	w.Step()
 	baseMaxHP := w.Snapshot().Players[0].MaxHP
 	w.ApplyCommand(hero, protocol.Command{Kind: protocol.CmdAutoEquip})
 	w.Step()

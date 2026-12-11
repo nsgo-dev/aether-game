@@ -185,6 +185,11 @@ func TestProfessionsSpecsAutoRespawnGadgetsAndRoyalBanquetSim(t *testing.T) {
 		}
 	}
 
+	// Food and gadgets each share one category cooldown (data/stats.yaml consumables): wait out the skewers' and rocket boots' cooldowns before the banquet and the bomb.
+	for range 9 * sim.DefaultTickRate {
+		w.Step()
+	}
+
 	// 5. Enter Dungeon (spawns AI teammates & Boss) -> use Royal Banquet & Arcane Bomb!
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
 	w.Step()

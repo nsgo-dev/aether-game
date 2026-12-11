@@ -136,14 +136,19 @@ func TestElementalReactionsMythicScalingAndOverworldMobs(t *testing.T) {
 		}
 	}
 
-	// Invest Lv.1 talent point & buy a potion & teleport to default Sanctuary waypoint.
+	// Invest the level 3 talent point & buy a potion (25 gold) & teleport to the default Sanctuary waypoint (sim.WaypointTeleportGold).
+	w.SetLevelForTest(peer, 3)
+	// Waypoint teleports are refused in combat: let the boss fight's combat state run out first.
+	for range 7 * 30 {
+		w.Step()
+	}
 	w.DrainProfileUpdates()
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdInvestTalent, Arg: 0})
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdBuyItem, Arg: 0})
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
 	updates := w.DrainProfileUpdates()
 	prof, ok := updates[peer]
-	if !ok || prof.TalentRanks[0] != 1 || prof.Gold != 75 {
+	if !ok || prof.TalentRanks[0] != 1 || prof.Gold != 75-sim.WaypointTeleportGold {
 		t.Fatalf("unexpected profile after talent+shop: ok=%v gold=%d ranks=%v", ok, prof.Gold, prof.TalentRanks)
 	}
 }

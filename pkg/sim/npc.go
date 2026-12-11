@@ -245,6 +245,12 @@ func (w *World) handleShopAction(p *playerState, arg uint8, ref uint16) {
 	case arg >= protocol.ShopActVendorBuyBase && arg < protocol.ShopActVendorBuyBase+protocol.MaxVendorOffers:
 		w.buyVendorOffer(p, ref, int(arg-protocol.ShopActVendorBuyBase))
 		return
+	case arg == protocol.ShopActRepairAll:
+		w.repairGear(p, -1)
+		return
+	case arg >= protocol.ShopActRepairSlotBase && arg < protocol.ShopActRepairSlotBase+protocol.EquipSlots:
+		w.repairGear(p, int(arg-protocol.ShopActRepairSlotBase))
+		return
 	case arg < 32:
 		if !w.requireVendor(p, w.shopItemID(int(arg-protocol.ShopActBuy5Base))) {
 			return
@@ -376,10 +382,7 @@ func (w *World) handleTrainerAction(p *playerState, arg uint8) {
 		w.markProfileDirty(p.peerID, "导师指点：习得天赋「"+name+"」")
 
 	case arg == protocol.TrainerActResetTalents:
-		p.profile.ResetTalents()
-		w.applyProfileStats(p, false)
-		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "职业导师已为你重置全部天赋点")
+		w.respecTalents(p)
 
 	case arg == protocol.TrainerActGrantBlessing:
 		w.applyNamedBuff(p, "npc:trainer-blessing", "sanctuary-blessing")

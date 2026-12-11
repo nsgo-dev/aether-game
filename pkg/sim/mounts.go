@@ -15,11 +15,12 @@ func (p *playerState) mountSpeedMultiplier() float32 {
 		return 1.0
 	}
 	if m, ok := progression.MountByID(p.mountedID); ok {
-		return 1.0 + float32(m.SpeedPct)/100.0
+		return 1.0 + float32(max(m.SpeedPct, progression.MinMountSpeedPct))/100.0
 	}
-	return 1.45
+	return 1.0 + float32(progression.MinMountSpeedPct)/100.0
 }
 
+// dismountPlayer takes p off its mount, telling a human player why with notice (empty for silence).
 func (w *World) dismountPlayer(p *playerState, notice string) {
 	if p == nil || p.mountedID == 0 {
 		return
@@ -34,11 +35,15 @@ func (w *World) mountPlayer(p *playerState, mountID uint8) {
 	if p == nil || p.profile == nil || p.isBot {
 		return
 	}
-	if w.zone != protocol.ZoneHub {
+	if w.zone != protocol.ZoneHub || w.shard.role == RoleInstance {
 		w.markProfileDirty(p.peerID, "Mounts cannot be summoned inside dungeons")
 		return
 	}
 	if p.sheet.Value("health") <= 0 {
+		return
+	}
+	if p.combatTicks > 0 {
+		w.markProfileDirty(p.peerID, "战斗中无法召唤坐骑")
 		return
 	}
 	if !p.profile.IsMountUnlocked(mountID) {

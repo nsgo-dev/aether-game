@@ -18,6 +18,10 @@ type combatRulesState struct {
 	speedFlags   int                 // ticks whose horizontal movement was clamped by enforceSpeedLimit
 	deathLogged  bool                // the current death is already in the combat event stream
 	lastHitLabel string              // the latest hit taken, named as the killing blow in the death event
+	// Core loop: combat hits counted toward the next durability wear point, gear that broke since the last profile drain (its cached max health and mana need a rebuild), and the remaining ticks of each consumable cooldown category.
+	wearHits       int
+	gearStatsStale bool
+	itemCD         map[string]int
 }
 
 // deathCostSource is the effect source of the death cost debuff.
@@ -35,6 +39,11 @@ func (w *World) notePlayerDeath(p *playerState) {
 	}
 	p.cr.deathLogged = true
 	if !p.isBot {
+		if p.profile != nil {
+			// Dying costs every worn durable item data/stats.yaml durability.deathLossPct of its durability.
+			lowBefore := len(p.profile.LowDurabilitySlots())
+			w.onDurabilityChanged(p, p.profile.ApplyDeathDurabilityLoss(), lowBefore)
+		}
 		w.markProfileNotice(p.peerID, "") // ships the death state (release prompt and auto-release countdown) to the client
 	}
 	w.emitEvent(protocol.CombatEvent{Kind: protocol.EventDeath, TargetID: uint32(p.peerID), ToX: p.x, ToZ: p.z, Label: p.cr.lastHitLabel})
@@ -55,6 +64,13 @@ func (p *playerState) stepCombatRulesTimers() {
 	}
 	if p.cr.resCDTicks > 0 {
 		p.cr.resCDTicks--
+	}
+	for cat, left := range p.cr.itemCD {
+		if left <= 1 {
+			delete(p.cr.itemCD, cat)
+		} else {
+			p.cr.itemCD[cat] = left - 1
+		}
 	}
 }
 

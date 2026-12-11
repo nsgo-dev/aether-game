@@ -124,12 +124,15 @@ func TestShopAndTrainerAuthoritativeCommands(t *testing.T) {
 		t.Fatalf("expected Trainer class switch to change PlayerSnapshot.Class to 2, got %d", got)
 	}
 
-	// 6. Trainer: Invest talent 0 then reset talents via Trainer.
+	// 6. Trainer: Invest talent 0 then reset talents via Trainer. The first talent point comes at level 3, and the respec costs gold.
+	w.SetLevelForTest(peer, 3)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdTrainerAction, Arg: protocol.TrainerActLearnTalentBase + 0})
 	upd = w.DrainProfileUpdates()[peer]
 	if upd.TalentRanks[0] != 1 {
 		t.Fatalf("expected Trainer talent learning to set TalentRanks[0]=1, got %v", upd.TalentRanks)
 	}
+	w.GrantForTest(peer, 100, nil)
+	_ = w.DrainProfileUpdates()
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdTrainerAction, Arg: protocol.TrainerActResetTalents})
 	upd = w.DrainProfileUpdates()[peer]
 	if upd.TalentRanks[0] != 0 || upd.TalentPoints < 1 {

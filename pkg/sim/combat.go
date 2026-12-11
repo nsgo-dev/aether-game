@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -100,11 +101,49 @@ func (p *playerState) outgoingDamageFactor() float64 {
 	return progression.DamageFactor(p.bonuses(), p.buffInputs())
 }
 
+// markInCombat records one combat hit p dealt or took (every damage path, DoT ticks included, calls it): p stays in combat for combatHoldSec, is knocked off its mount, and its gear wears (wearFromCombatHit).
 func (w *World) markInCombat(p *playerState) {
 	if p == nil {
 		return
 	}
 	p.combatTicks = w.secToTicks(combatHoldSec)
+	if p.mountedID > 0 {
+		w.dismountPlayer(p, "进入战斗，已从坐骑上下来")
+	}
+	w.wearFromCombatHit(p)
+}
+
+// wearFromCombatHit counts p's combat hits and wears one durability point off every occupied durable slot each data.DurabilityRules.WearEveryHits hits.
+func (w *World) wearFromCombatHit(p *playerState) {
+	if p.isBot || p.profile == nil {
+		return
+	}
+	p.cr.wearHits++
+	if p.cr.wearHits < data.CoreLoop().Durability.WearEveryHits {
+		return
+	}
+	p.cr.wearHits = 0
+	lowBefore := len(p.profile.LowDurabilitySlots())
+	w.onDurabilityChanged(p, p.profile.WearFromUse(), lowBefore)
+}
+
+// onDurabilityChanged refreshes p's stats and client view after its gear lost durability; broke lists the slots that just broke and lowBefore is how many slots were at low durability before the loss, so crossing the warning threshold sends a repair warning.
+func (w *World) onDurabilityChanged(p *playerState, broke []int, lowBefore int) {
+	if len(broke) == 0 {
+		if len(p.profile.LowDurabilitySlots()) > lowBefore {
+			w.markProfileNotice(p.peerID, "装备耐久度过低，请尽快到铁匠或商人处修理")
+			return
+		}
+		w.markProfileNotice(p.peerID, "")
+		return
+	}
+	// Damage and healing read the gear bonuses live (playerState.bonuses), so a broken item stops counting at once; the cached maximum health and mana are rebuilt at the next profile drain, because this runs inside damage resolution that still holds p's stat sheet.
+	p.cr.gearStatsStale = true
+	names := make([]string, 0, len(broke))
+	for _, i := range broke {
+		names = append(names, progression.EquipmentSlotNames[i])
+	}
+	w.markProfileDirty(p.peerID, fmt.Sprintf("装备已损坏（%s），失去全部属性，请到铁匠或商人处修理", strings.Join(names, "、")))
 }
 
 func (w *World) grantShield(p *playerState, amount float64, durSec float64) {

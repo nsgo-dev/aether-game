@@ -85,7 +85,8 @@ func killForXP(t *testing.T, campID string, playerLevel func(mobLevel int) int) 
 }
 
 func TestGrayMonstersGiveNoKillXP(t *testing.T) {
-	const camp = "mob-wet-tidecaller"
+	// A level 14 camp: the gray-level killer (14 + wildGrayLevelGap) stays below the level cap, where kill XP is discarded.
+	const camp = "mob-wet-slime1"
 	even, base := killForXP(t, camp, func(l int) int { return l })
 	gray, _ := killForXP(t, camp, func(l int) int { return l + wildGrayLevelGap })
 	nearGray, _ := killForXP(t, camp, func(l int) int { return l + wildGrayLevelGap - 1 })

@@ -108,6 +108,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		name, err := p.profile.EquipBagSlot(int(cmd.Arg))
 		if err != nil {
+			if notice := equipRestrictionNotice(err); notice != "" {
+				w.markProfileDirty(p.peerID, notice)
+			}
 			return
 		}
 		w.applyProfileStats(p, false)
@@ -148,10 +151,18 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				w.applyProfileStats(p, false)
 				w.persistProfile(p)
 				w.markProfileDirty(p.peerID, "Equipped "+name)
+			} else if notice := equipRestrictionNotice(err); notice != "" {
+				w.markProfileDirty(p.peerID, notice)
 			}
 			return
 		}
+		if !w.consumableAllowed(p, st.Item) {
+			return
+		}
+		defer w.afterConsumableUse(p, slot, st.Item, st.Count)
 		switch st.Item {
+		case "ember-of-rekindling":
+			w.useReviveItem(p, slot)
 		case "health-potion":
 			if p.potionCDTicks > 0 {
 				w.markProfileDirty(p.peerID, fmt.Sprintf("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
@@ -794,10 +805,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			return
 		}
 		if cmd.Arg == 255 {
-			p.profile.ResetTalents()
-			w.applyProfileStats(p, false)
-			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "Talents reset")
+			w.respecTalents(p)
 			return
 		}
 		name, err := p.profile.InvestTalent(int(cmd.Arg))
@@ -873,9 +881,19 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, "Waypoint not yet unlocked")
 			return
 		}
+		if p.combatTicks > 0 {
+			w.markProfileDirty(p.peerID, "战斗中无法传送")
+			return
+		}
+		if p.profile.Gold < WaypointTeleportGold {
+			w.markProfileDirty(p.peerID, fmt.Sprintf("传送需要 %d 金币", WaypointTeleportGold))
+			return
+		}
 		if !w.allowRoomWideHubReturn(p, "副本中仅队长可全队传送回主城") {
 			return
 		}
+		p.profile.Gold -= WaypointTeleportGold
+		w.persistProfile(p)
 		w.teleportPlayer(p, wp.X, wp.Z, wp.Name)
 
 	case protocol.CmdSetDifficulty:
@@ -1912,6 +1930,10 @@ func (w *World) awardVictoryRewards() {
 				res.Drops = append(res.Drops, loot.Drop{Item: "aether-shard", Count: keyShards})
 			}
 		}
+		// The endgame ladder piece is granted before RecordInstanceClear locks a raid boss for the week.
+		if id, ok := w.grantEndgamePiece(p, enc, keyOut); ok {
+			res.Drops = append(res.Drops, loot.Drop{Item: id, Count: 1})
+		}
 		var timedKey uint8
 		if mplusDungeon && keyOut.timed {
 			timedKey = keyOut.level
@@ -2040,8 +2062,14 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 		if !ok || p.profile == nil {
 			continue
 		}
+		if p.cr.gearStatsStale {
+			p.cr.gearStatsStale = false
+			w.applyProfileStats(p, false)
+			w.persistProfile(p)
+		}
 		u := w.withOpenWorldProfileExt(p, w.buildProfileUpdate(p, notice))
 		u.Ext = w.appendCombatRulesExt(p, u.Ext)
+		u.Ext = w.appendCoreLoopExt(p, u.Ext)
 		// The social fields go last: their paged lists are the largest fields, and the encoder drops whatever no longer fits protocol.MaxExtBytes, so the small state fields above always arrive.
 		u.Ext = append(u.Ext, w.buildSocialExt(p)...)
 		out[peer] = u
