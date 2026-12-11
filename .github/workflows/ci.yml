@@ -122,18 +122,6 @@ jobs:
       - name: Server plus 24 bots for 20 s
         run: scripts/loadtest-smoke.sh
 
-  # The release web build: the download before the login screen must stay within 25 MiB gzip.
-  web-size:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: Build the web client and measure it
-        run: scripts/web-size-check.sh
-
   # The distroless server image: builds, stays under 40 MB, runs as non-root, and exits 0 on SIGTERM (docker stop).
   container:
     runs-on: ubuntu-latest

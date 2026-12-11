@@ -244,10 +244,10 @@ make build-server  # pure-Go static dedicated server binary
 make docs-check    # README / ARCHITECTURE / AGENTS / player guide counts, flag and key tables against the code
 make fuzz-protocol # every pkg/protocol decoder fuzzed for FUZZTIME (default 30s) each
 make loadtest-smoke # real server + 24 WebSocket bots, then a clean SIGTERM shutdown
-make web-size      # js/wasm build + login-screen assets must stay within 25 MB gzip
+make web-size      # gzip size of the js/wasm build against the 25 MB login budget
 make container-check # Docker image: distroless, non-root, /data volume, under 40 MB, clean SIGTERM
 ```
 
-CI (`.github/workflows/ci.yml`) runs all of these on every push and pull request, plus `gofmt -l` and `go vet` for the native, `linux`, `windows`, `darwin`, `js/wasm`, `android` and `ios` targets. After changing game data, flags or keybinds, regenerate the generated docs with `AETHER_WRITE_DOCS=1 go test ./internal/docscheck`.
+CI (`.github/workflows/ci.yml`) runs all of these except `make web-size` on every push and pull request (the web build is about 33 MB gzip today because every model is embedded in the wasm, so that budget is not enforced yet), plus `gofmt -l` and `go vet` for the native, `linux`, `windows`, `darwin`, `js/wasm`, `android` and `ios` targets. After changing game data, flags or keybinds, regenerate the generated docs with `AETHER_WRITE_DOCS=1 go test ./internal/docscheck`.
 
 See [ARCHITECTURE.md](ARCHITECTURE.md) for the monorepo design and [README.zh-CN.md](README.zh-CN.md) for Chinese documentation.

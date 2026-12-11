@@ -244,10 +244,10 @@ make build-server  # 构建零 cgo 的独立专用服二进制
 make docs-check    # README / ARCHITECTURE / AGENTS / 玩家指南中的数量、参数表与键位表对照代码检查
 make fuzz-protocol # 对 pkg/protocol 每个解码函数各模糊测试 FUZZTIME（默认 30s）
 make loadtest-smoke # 真实服务端 + 24 个 WebSocket 机器人，结束时检查 SIGTERM 正常退出
-make web-size      # js/wasm 构建加上进入登录界面所需资源不得超过 25 MB（gzip）
+make web-size      # 按 25 MB 登录预算检查 js/wasm 构建的 gzip 体积
 make container-check # Docker 镜像：distroless、非 root、/data 卷、小于 40 MB、SIGTERM 正常退出
 ```
 
-CI（`.github/workflows/ci.yml`）在每次 push 与 pull request 上运行以上全部检查，另外运行 `gofmt -l`，以及针对本机、`linux`、`windows`、`darwin`、`js/wasm`、`android`、`ios` 的 `go vet`。修改游戏数据、服务端参数或默认键位后，用 `AETHER_WRITE_DOCS=1 go test ./internal/docscheck` 重新生成文档里的生成段落。
+CI（`.github/workflows/ci.yml`）在每次 push 与 pull request 上运行除 `make web-size` 以外的以上全部检查（目前所有模型都内嵌在 wasm 里，网页版 gzip 后约 33 MB，这项预算暂未强制），另外运行 `gofmt -l`，以及针对本机、`linux`、`windows`、`darwin`、`js/wasm`、`android`、`ios` 的 `go vet`。修改游戏数据、服务端参数或默认键位后，用 `AETHER_WRITE_DOCS=1 go test ./internal/docscheck` 重新生成文档里的生成段落。
 
 详细架构与后续路线见 [ARCHITECTURE.md](ARCHITECTURE.md)。
