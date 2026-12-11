@@ -4626,18 +4626,21 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	return out, nil
 }
 
-// ChatMessage carries a room-scoped party chat message or server command output (e.g. /roll).
+// ChatMessage carries a chat line or server command output (e.g. /roll). Channel selects who receives it (ChatChannelSay is the sender's room) and Target names the whisper recipient (or, on a delivered whisper, the other party).
 type ChatMessage struct {
-	Sender string
-	Text   string
-	System bool
+	Sender  string
+	Text    string
+	System  bool
+	Channel uint8
+	Target  string
 }
 
-// EncodeChat serializes a ChatMessage packet.
+// EncodeChat serializes a ChatMessage packet. Channel and Target are an optional trailer that is only written when set, so say-channel lines keep the original wire layout and older decoders ignore the trailer.
 func EncodeChat(m ChatMessage) []byte {
 	sender := clampStr(m.Sender, MaxNameLen)
 	text := clampStr(m.Text, MaxChatLen)
-	buf := make([]byte, 0, 4+len(sender)+len(text))
+	target := clampStr(m.Target, MaxNameLen)
+	buf := make([]byte, 0, 6+len(sender)+len(text)+len(target))
 	buf = append(buf, MsgChat)
 	if m.System {
 		buf = append(buf, 1)
@@ -4646,6 +4649,10 @@ func EncodeChat(m ChatMessage) []byte {
 	}
 	buf = appendString(buf, sender)
 	buf = appendString(buf, text)
+	if m.Channel != ChatChannelSay || target != "" {
+		buf = append(buf, m.Channel)
+		buf = appendString(buf, target)
+	}
 	return buf
 }
 
@@ -4670,11 +4677,23 @@ func DecodeChat(b []byte) (ChatMessage, error) {
 	if err != nil {
 		return ChatMessage{}, err
 	}
-	return ChatMessage{
+	msg := ChatMessage{
 		Sender: sender,
 		Text:   text,
 		System: sysFlag != 0,
-	}, nil
+	}
+	if r.remaining() > 0 {
+		if msg.Channel, err = r.readU8(); err != nil {
+			return ChatMessage{}, err
+		}
+		if msg.Channel >= ChatChannelCount {
+			return ChatMessage{}, fmt.Errorf("%w: chat channel %d", ErrBadMessage, msg.Channel)
+		}
+		if msg.Target, err = r.readString(MaxNameLen); err != nil {
+			return ChatMessage{}, err
+		}
+	}
+	return msg, nil
 }
 
 // RoomSummary describes one active server room returned in a MsgRoomList reply.

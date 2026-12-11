@@ -369,7 +369,11 @@ func (w *World) promoteQueueToReady(p *playerState) {
 }
 
 func (w *World) enterDungeonWithMatch(wing uint8, isRandom bool, ctaEligible bool) {
-	if !w.enterDungeon(wing) {
+	// A hub shard hands the match flags to the new instance through its request instead of keeping them on the shard.
+	w.shard.matchRandom, w.shard.matchCTA = isRandom, ctaEligible
+	entered := w.enterDungeon(wing)
+	w.shard.matchRandom, w.shard.matchCTA = false, false
+	if !entered || w.shard.role == RoleHub {
 		return
 	}
 	w.activeRandomRun = isRandom

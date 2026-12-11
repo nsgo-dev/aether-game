@@ -64,11 +64,16 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		return
 	}
 	p.lastActiveTick = w.tick
+	if p.shard.transferTicks > 0 {
+		// The server is moving this player to another room; its profile is about to be saved and handed over, so nothing may change it here.
+		return
+	}
 	if !(cmd.Kind == protocol.CmdOpsAction && cmd.Arg == protocol.OpsActGMClearAntiCheat && w.ensureOpsHub().IsGMName(p.name)) {
 		if !w.checkCommandAntiCheat(p, cmd) {
 			return
 		}
 	}
+	defer w.beginActor(p)()
 	switch cmd.Kind {
 	case protocol.CmdAutoEquip:
 		if p.profile == nil {
@@ -226,6 +231,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				return
 			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
+				if w.shard.role == RoleInstance {
+					// Personal: only this player leaves the instance for the town plaza.
+					w.persistProfile(p)
+					w.exitInstance(p, 0, 4.5, "圣殿归途")
+					return
+				}
 				if w.zone != protocol.ZoneHub {
 					w.returnToHub()
 				}
@@ -859,6 +870,10 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		if cmd.Arg >= data.DifficultyCount {
 			cmd.Arg = data.DifficultyCount - 1
 		}
+		if w.shard.role == RoleHub {
+			w.setHubDifficulty(p, cmd.Arg)
+			return
+		}
 		if w.zone == protocol.ZoneDungeon {
 			// Switching difficulty inside an instance restarts it as a new run: it must pass the same keystone and lockout rules as entering, and abandons an unfinished keystone run.
 			if block := w.runEntryBlock(p, w.encounterIdx, cmd.Arg); block != "" {
@@ -1259,6 +1274,9 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			System: true,
 		}, true
 	}
+	if outMsg, handled := w.routeChannelChat(p, msg, text, lower); handled {
+		return outMsg, true
+	}
 	if strings.HasPrefix(lower, "/guild ") {
 		if p.profile == nil {
 			return protocol.ChatMessage{}, false
@@ -1500,6 +1518,9 @@ func (w *World) nextRoll(maxVal int) int {
 
 // enterDungeon moves the room into encounter wing on w.difficulty. It refuses (and reports false) when the run leader's keystone or weekly lockout does not allow the run; see runEntryBlock.
 func (w *World) enterDungeon(wing uint8) bool {
+	if w.shard.role == RoleHub {
+		return w.requestInstance(wing)
+	}
 	wing %= uint8(len(w.bundle.Encounters.Encounters))
 	leader := w.runLeader()
 	if block := w.runEntryBlock(leader, wing, w.difficulty); block != "" {
@@ -1542,6 +1563,14 @@ func (w *World) enterDungeon(wing uint8) bool {
 }
 
 func (w *World) returnToHub() {
+	switch w.shard.role {
+	case RoleHub:
+		// Already in the open world; repositioning here would teleport every player of the shard.
+		return
+	case RoleInstance:
+		w.returnPartyToHub()
+		return
+	}
 	w.abandonKeystoneRun()
 	w.rewards.run = keystoneRunState{}
 	w.zone = protocol.ZoneHub

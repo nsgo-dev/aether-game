@@ -127,6 +127,10 @@ func (w *World) syncBots() {
 				if slot >= 9 {
 					break
 				}
+				if w.humanSeated(m.Name) {
+					// A party member who is here in person needs no AI stand-in.
+					continue
+				}
 				c := m.Class % 3
 				botID := BotPeerBase + netplay.PeerID(10+slot)
 				slot++
@@ -181,6 +185,10 @@ func (w *World) syncBots() {
 		want := make(map[netplay.PeerID]bool, limit)
 		for i := range limit {
 			m := customLeader.profile.Party.Members[i]
+			if w.humanSeated(m.Name) {
+				// A party member who is here in person needs no AI stand-in.
+				continue
+			}
 			botID := BotPeerBase + netplay.PeerID(10+i)
 			want[botID] = true
 			if cur, exists := w.players[botID]; !exists || cur.name != m.Name || cur.classIdx != m.Class%3 {

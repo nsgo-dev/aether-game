@@ -29,9 +29,9 @@ func (w *World) requireRoomLeader(p *playerState, notice string) bool {
 	return false
 }
 
-// allowRoomWideHubReturn gates actions that call returnToHub (and so move the whole room) when used outside the hub: in the hub they only move p, so anyone may use them; inside an instance only the leader may.
+// allowRoomWideHubReturn gates actions that call returnToHub (and so move the whole room) when used outside the hub: in the hub they only move p, so anyone may use them; inside a standalone room's instance only the leader may. In a per-party instance room they only move p out to a hub shard, so anyone may use them there too.
 func (w *World) allowRoomWideHubReturn(p *playerState, notice string) bool {
-	if w.zone == protocol.ZoneHub {
+	if w.zone == protocol.ZoneHub || w.shard.role == RoleInstance {
 		return true
 	}
 	return w.requireRoomLeader(p, notice)

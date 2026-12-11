@@ -150,6 +150,7 @@ type playerState struct {
 	buffsCacheTick   uint64
 	buffsDirty       bool
 	part             encounterParticipation // boss-fight presence for reward eligibility (rewards.go)
+	shard            playerShardState       // pending room move and hub difficulty choice (shards.go)
 }
 
 type bossState struct {
@@ -250,6 +251,7 @@ type World struct {
 	peersDirty      bool
 	aggroableHumans []*playerState
 	rewards         rewardRuntimeState // wall clock, cycle rollovers, and the Mythic+ keystone run (rewards.go)
+	shard           shardState         // hub shard / per-party instance role (shards.go)
 }
 
 // NewWorld constructs an authoritative dungeon encounter for roomID.
@@ -546,6 +548,7 @@ func (w *World) addParticipantWith(peer netplay.PeerID, name string, classIdx, g
 	if !isBot && w.leaderPeer == 0 {
 		w.leaderPeer = peer
 	}
+	w.onShardSeat(p)
 	w.peersDirty = true
 	return nil
 }
@@ -556,6 +559,10 @@ func (w *World) LeaderPeer() netplay.PeerID { return w.leaderPeer }
 func (w *World) isRoomLeader(p *playerState) bool {
 	if p == nil || p.isBot {
 		return false
+	}
+	// A hub shard has no room-wide actions: entering a dungeon moves only the acting player's party into its own instance, so every player leads themselves.
+	if w.shard.role == RoleHub {
+		return true
 	}
 	if w.leaderPeer == 0 || p.peerID == w.leaderPeer {
 		return true
@@ -648,6 +655,7 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 // Step advances the entire dungeon encounter by one fixed simulation tick.
 func (w *World) Step() {
 	w.tick++
+	w.stepShardTimers()
 	w.flushDirtyProfiles()
 	if w.tick%uint64(max(1, w.tickRate)) == 0 {
 		w.stepLeaderIdle()
@@ -667,6 +675,10 @@ func (w *World) Step() {
 	for _, p := range w.humanPlayers {
 		if p.hasInput && p.pendingInput.Flags&protocol.InputFlagRestart != 0 {
 			p.pendingInput.Flags &^= protocol.InputFlagRestart
+			if w.shard.role == RoleHub {
+				// A hub shard has no encounter to reset, and a reset would move every player in it.
+				continue
+			}
 			if !w.isRoomLeader(p) {
 				w.markProfileDirty(p.peerID, "仅队长可重置副本战斗")
 				continue
@@ -682,6 +694,9 @@ func (w *World) Step() {
 		w.stepWorldEvents(peerIDs)
 		w.stepPetsAndSummons(peerIDs, dt)
 		w.stepAchievementsAndStats(peerIDs, dt)
+		return
+	}
+	if w.holdForInstanceAssembly() {
 		return
 	}
 

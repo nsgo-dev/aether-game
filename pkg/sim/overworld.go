@@ -212,7 +212,10 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 			portalWing = 2
 		}
 		if portalWing >= 0 {
-			if w.isRoomLeader(p) {
+			if w.shard.role == RoleHub {
+				// Each player's own party goes into its own instance; nobody else in the shard moves.
+				w.enterPortal(p, uint8(portalWing))
+			} else if w.isRoomLeader(p) {
 				enteredWing = portalWing
 			} else if !p.isBot {
 				w.notifyPortalNeedsLeader(p)
