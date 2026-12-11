@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -13,6 +14,9 @@ import (
 const (
 	wildMobEntityBase uint32 = 100
 	wildMobRespawnSec        = 18.0
+	wildEliteRespawnSec      = 90.0  // Kind-4 field elites
+	worldBossRespawnSec      = 600.0 // World Bosses (camp IDs prefixed "worldboss-")
+	wildKillCreditRange      = 60.0  // tagged players and their party members must be this close to the kill to share credit
 	wildMobAggroRange        = 10.5
 	wildMobLeashRange        = 18.0
 	wildMobMeleeRange        = 2.6
@@ -278,7 +282,7 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 				m.rewardClaimed = true
 				w.awardWildMobKill(m)
 			}
-			m.respawnTicks = w.secToTicks(wildMobRespawnSec)
+			m.respawnTicks = w.secToTicks(wildMobRespawnSecFor(m.camp))
 			continue
 		}
 
@@ -296,8 +300,87 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 	}
 }
 
+// isWorldBossCamp reports whether camp is one of the open-world World Bosses.
+func isWorldBossCamp(camp world.MonsterCampDef) bool {
+	return strings.HasPrefix(camp.ID, "worldboss-")
+}
+
+// wildMobRespawnSecFor returns the respawn delay for camp: minutes for World Bosses, longer for field elites, short for regular mobs.
+func wildMobRespawnSecFor(camp world.MonsterCampDef) float64 {
+	switch {
+	case isWorldBossCamp(camp):
+		return worldBossRespawnSec
+	case camp.Kind == 4:
+		return wildEliteRespawnSec
+	default:
+		return wildMobRespawnSec
+	}
+}
+
+// partyLinked reports whether humans a and b are in the same party (either one's active party roster names the other).
+func partyLinked(a, b *playerState) bool {
+	if a == nil || b == nil || a.profile == nil || b.profile == nil {
+		return false
+	}
+	has := func(owner *playerState, name string) bool {
+		if !owner.profile.Party.Active {
+			return false
+		}
+		for _, m := range owner.profile.Party.Members {
+			if strings.EqualFold(strings.TrimSpace(m.Name), strings.TrimSpace(name)) {
+				return true
+			}
+		}
+		return false
+	}
+	return has(a, b.name) || has(b, a.name)
+}
+
+// wildKillRecipients returns every human who earns credit for killing m: each player who tagged it (damaged or taunted it, tracked in its threat table, plus the final hitter) and their party members, as long as they are in the room and within wildKillCreditRange of the kill. Sorted by PeerID for deterministic rewards.
+func (w *World) wildKillRecipients(m *wildMobState) []*playerState {
+	inRange := func(p *playerState) bool {
+		dx, dz := float64(p.x-m.x), float64(p.z-m.z)
+		return dx*dx+dz*dz <= wildKillCreditRange*wildKillCreditRange
+	}
+	eligible := func(p *playerState) bool {
+		return p != nil && !p.isBot && p.profile != nil && inRange(p)
+	}
+	chosen := make(map[netplay.PeerID]bool, len(m.threat)+1)
+	var taggers []*playerState
+	addTagger := func(id netplay.PeerID) {
+		if p := w.players[id]; !chosen[id] && eligible(p) {
+			chosen[id] = true
+			taggers = append(taggers, p)
+		}
+	}
+	for id := range m.threat {
+		addTagger(id)
+	}
+	addTagger(m.lastAttacker)
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if chosen[id] || !eligible(p) {
+			continue
+		}
+		for _, t := range taggers {
+			if partyLinked(t, p) {
+				chosen[id] = true
+				break
+			}
+		}
+	}
+	out := make([]*playerState, 0, len(chosen))
+	for _, id := range w.sortedPeerIDs() {
+		if chosen[id] {
+			out = append(out, w.players[id])
+		}
+	}
+	return out
+}
+
+// awardWildMobKill grants kill credit, XP, gold, and personal loot to every player in wildKillRecipients.
 func (w *World) awardWildMobKill(m *wildMobState) {
-	if p, ok := w.players[m.lastAttacker]; ok && !p.isBot && p.profile != nil {
+	for _, p := range w.wildKillRecipients(m) {
 		res := p.profile.OnOverworldKillCamp(m.camp.ID, m.camp.Kind, m.camp.Gold, m.camp.XP, m.camp.Shards)
 		w.onOverworldKillNearWorldEvent(p, m.x, m.z)
 		w.onRealmWildMobKill(p, m.camp.Kind, m.x, m.z)

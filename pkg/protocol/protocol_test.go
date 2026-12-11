@@ -600,6 +600,10 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 		WeeklyClears:        4,
 		RaidChestClaimed:    true,
 		DungeonVaultClaimed: false,
+		OwnedKeyLevel:       8,
+		KeystoneWing:        2,
+		DungeonLockMask:     0b101,
+		RaidResetsUsed:      1,
 	}
 	pGot3, err := protocol.DecodeProfile(protocol.EncodeProfile(pWant))
 	if err != nil || len(pGot3.Buyback) != 1 || pGot3.Buyback[0] != pWant.Buyback[0] {
@@ -618,6 +622,17 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 	gotRaidSnap, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(want))
 	if gotRaidSnap.IsRaid != true || gotRaidSnap.Boss.TelegraphKind != protocol.TelegraphShockwave {
 		t.Fatalf("unexpected raid snap")
+	}
+	if gotRaidSnap.KeystoneRun || gotRaidSnap.KeystoneLimit != 0 {
+		t.Fatalf("snapshot without a keystone run must not carry a timer, got %+v", gotRaidSnap.KeystoneLimit)
+	}
+	want.IsRaid = false
+	want.KeystoneRun = true
+	want.KeystoneLimit = 225
+	want.KeystoneElapse = 230
+	gotKeySnap, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(want))
+	if err != nil || !gotKeySnap.KeystoneRun || gotKeySnap.KeystoneLimit != 225 || gotKeySnap.KeystoneElapse != 230 || gotKeySnap.Boss.EnrageSec != 142 {
+		t.Fatalf("keystone timer round-trip failed: err=%v run=%v limit=%d elapsed=%d boss=%+v", err, gotKeySnap.KeystoneRun, gotKeySnap.KeystoneLimit, gotKeySnap.KeystoneElapse, gotKeySnap.Boss)
 	}
 
 	// Verify Raid Finder Pack/Unpack (120..231) and 10-player Cross-Realm Party & Queue round-trip!

@@ -149,6 +149,7 @@ type playerState struct {
 	cachedBuffMount  uint8
 	buffsCacheTick   uint64
 	buffsDirty       bool
+	part             encounterParticipation // boss-fight presence for reward eligibility (rewards.go)
 }
 
 type bossState struct {
@@ -244,6 +245,7 @@ type World struct {
 	humanPlayers    []*playerState
 	peersDirty      bool
 	aggroableHumans []*playerState
+	rewards         rewardRuntimeState // wall clock, cycle rollovers, and the Mythic+ keystone run (rewards.go)
 }
 
 // NewWorld constructs an authoritative dungeon encounter for roomID.
@@ -393,6 +395,7 @@ func (w *World) resetEncounter() error {
 		p.hpRegenFrac = 0
 		p.respawnTicks = 0
 		p.lastClear = nil
+		p.part = encounterParticipation{}
 		p.x, p.z = spawnPosForIndex(idx)
 		p.y = 0
 		p.vy = 0
@@ -556,6 +559,7 @@ func (w *World) SaveErrorCount() int { return w.saveErrCount }
 func (w *World) RemovePlayer(peer netplay.PeerID) {
 	// Flush the final profile before the player leaves: progress since the last save (or a failed save waiting for retry) is not lost, and the server can release the character's name lock knowing the store is current. When this World owns the player's mail, releaseMailPresence saves under the courier lock together with any queued letters.
 	if p, ok := w.players[peer]; ok && !p.isBot {
+		w.onRunMemberLeave(p)
 		if !w.releaseMailPresence(p) {
 			w.persistProfile(p)
 		}
@@ -599,6 +603,9 @@ func (w *World) Step() {
 	w.retryFailedSaves()
 	if w.tick%uint64(max(1, w.tickRate)) == 0 {
 		w.stepLeaderIdle()
+	}
+	if w.tick%uint64(max(1, w.tickRate)*cycleCheckIntervalSec) == 0 {
+		w.stepCycleRollover()
 	}
 	w.pruneEvents()
 	w.pruneLootDrops()
@@ -646,6 +653,7 @@ func (w *World) Step() {
 
 	if len(peerIDs) > 0 {
 		w.encounterTicks++
+		w.trackEncounterParticipation()
 	}
 
 	// Drive AI companions before processing player actions.
@@ -2707,7 +2715,11 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 		}
 	}
 
+	keyRun, keyLimit, keyElapsed := w.keystoneSnapshot()
 	*dst = protocol.Snapshot{
+		KeystoneRun:    keyRun,
+		KeystoneLimit:  keyLimit,
+		KeystoneElapse: keyElapsed,
 		RoomID:         w.roomID,
 		Tick:           w.tick,
 		Zone:           w.zone,

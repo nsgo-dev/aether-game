@@ -2556,6 +2556,7 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 		t.Fatalf("NewProfile: %v", err)
 	}
 	// Seed realistic mid-week clears so Progress Matrix & Raid Lockout cards display rich live data.
+	prof.GrantKeystone(10, 1)
 	prof.SetKeystoneLevel(9)
 	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffNormal, 0, 46)
 	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffMythicPlus, 9, 98)

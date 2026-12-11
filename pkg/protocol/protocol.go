@@ -1052,6 +1052,9 @@ type Snapshot struct {
 	RaidBossIdx    uint8 // 0..2 sequential boss index inside Raid
 	KeystoneLevel  uint8 // 0 for Normal/Heroic/Mythic, 2..15 for Mythic+
 	AffixMask      uint8 // active Mythic+ affix bitmask
+	KeystoneRun    bool   // true while a timed Mythic+ keystone run is in progress or just finished
+	KeystoneLimit  uint16 // keystone run timer in seconds
+	KeystoneElapse uint16 // seconds elapsed since the keystone run started (frozen once the boss dies)
 	Boss           BossSnapshot
 	Adds           []AddSnapshot
 	Players        []PlayerSnapshot
@@ -1195,11 +1198,15 @@ type InstanceProgressView struct {
 	RaidBossMask        [4]uint8  // per-difficulty 3-bit mask of defeated Raid bosses (bits 0..2)
 	RaidClears          [4]uint16 // lifetime full/boss raid clears per difficulty
 	RaidLockoutID       uint32    // deterministic weekly raid lockout identifier
-	SelectedKeyLevel    uint8     // active M+ keystone level (2..15)
-	BestKeyLevel        uint8     // highest M+ keystone level cleared
+	SelectedKeyLevel    uint8     // level the owned M+ keystone will be run at (2..OwnedKeyLevel); 0 without a keystone
+	BestKeyLevel        uint8     // highest M+ keystone level completed in time
 	WeeklyClears        uint8     // weekly instance clear counter toward Dungeon Vault (target 3)
 	RaidChestClaimed    bool      // true once 3/3 weekly Raid Vault chest is claimed
 	DungeonVaultClaimed bool      // true once weekly 5-player Dungeon Vault chest is claimed
+	OwnedKeyLevel       uint8     // owned M+ keystone level (2..15); 0 = no keystone
+	KeystoneWing        uint8     // 5-player wing (0..2) the owned keystone opens
+	DungeonLockMask     uint8     // weekly Mythic 5-player loot lockout, one bit per wing
+	RaidResetsUsed      uint8     // paid raid lockout resets used this week
 }
 
 // AuctionListingView describes one active cross-realm Auction House listing.
@@ -1690,7 +1697,14 @@ func EncodeSnapshotAppend(dst []byte, m Snapshot) []byte {
 	if m.IsRaid {
 		instFlags |= 1 << 0
 	}
+	if m.KeystoneRun {
+		instFlags |= 1 << 1
+	}
 	buf = append(buf, instFlags, m.RaidBossIdx, m.KeystoneLevel, m.AffixMask)
+	if m.KeystoneRun {
+		buf = binary.LittleEndian.AppendUint16(buf, m.KeystoneLimit)
+		buf = binary.LittleEndian.AppendUint16(buf, m.KeystoneElapse)
+	}
 
 	b := m.Boss
 	buf = binary.LittleEndian.AppendUint32(buf, b.EntityID)
@@ -2107,6 +2121,17 @@ func decodeSnapshot(data []byte, out *Snapshot, reuse bool) error {
 	}
 	if out.AffixMask, err = r.readU8(); err != nil {
 		return err
+	}
+	out.KeystoneRun = instFlags&(1<<1) != 0
+	if out.KeystoneRun {
+		if out.KeystoneLimit, err = r.readU16(); err != nil {
+			return err
+		}
+		if out.KeystoneElapse, err = r.readU16(); err != nil {
+			return err
+		}
+	} else {
+		out.KeystoneLimit, out.KeystoneElapse = 0, 0
 	}
 
 	b := &out.Boss
@@ -2988,6 +3013,7 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 		}
 		buf = binary.LittleEndian.AppendUint32(buf, ip.RaidLockoutID)
 		buf = append(buf, ip.SelectedKeyLevel, ip.BestKeyLevel, ip.WeeklyClears)
+		buf = append(buf, ip.OwnedKeyLevel, ip.KeystoneWing, ip.DungeonLockMask, ip.RaidResetsUsed)
 	}
 	if p.Economy == nil {
 		buf = append(buf, 0)
@@ -3897,6 +3923,18 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			return ProfileUpdate{}, err
 		}
 		if ip.WeeklyClears, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if ip.OwnedKeyLevel, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if ip.KeystoneWing, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if ip.DungeonLockMask, err = r.readU8(); err != nil {
+			return ProfileUpdate{}, err
+		}
+		if ip.RaidResetsUsed, err = r.readU8(); err != nil {
 			return ProfileUpdate{}, err
 		}
 		out.InstanceProgress = ip

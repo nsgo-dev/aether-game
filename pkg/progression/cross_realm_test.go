@@ -55,12 +55,12 @@ func TestRaidFinderAndCrossRealmPartyGrouping(t *testing.T) {
 		t.Fatalf("restored cross-realm raid party mismatch: %+v", restored.Party)
 	}
 
-	// 3. Join a Cross-Realm M+ Listing -> sets CrossRealm=true, Realm, TargetDiff=M+, KeyLevel=7!
+	// 3. Join a Cross-Realm M+ Listing -> sets CrossRealm=true, Realm, TargetDiff=M+. The listing's +7 does not hand the player a keystone: Mythic+ only runs keys the player owns.
 	listing, err := restored.JoinCrossRealmListing(2)
 	if err != nil {
 		t.Fatalf("JoinCrossRealmListing(2): %v", err)
 	}
-	if !restored.Party.CrossRealm || restored.Party.Realm != listing.Realm || restored.Party.TargetDiff != data.DiffMythicPlus || restored.ActiveKeystoneLevel() != 7 {
+	if !restored.Party.CrossRealm || restored.Party.Realm != listing.Realm || restored.Party.TargetDiff != data.DiffMythicPlus || restored.ActiveKeystoneLevel() != 0 {
 		t.Fatalf("unexpected cross-realm M+ join state: party=%+v key=%d", restored.Party, restored.ActiveKeystoneLevel())
 	}
 

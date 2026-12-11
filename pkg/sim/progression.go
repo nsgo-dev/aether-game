@@ -857,14 +857,22 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		if cmd.Arg >= data.DifficultyCount {
 			cmd.Arg = data.DifficultyCount - 1
 		}
-		w.difficulty = cmd.Arg
-		w.keystoneLevel = 0
-		if w.difficulty == data.DiffMythicPlus && p.profile != nil {
-			w.keystoneLevel = p.profile.ActiveKeystoneLevel()
-		}
-		w.affixMask = data.ActiveAffixesForRun(w.difficulty, w.keystoneLevel)
 		if w.zone == protocol.ZoneDungeon {
+			// Switching difficulty inside an instance restarts it as a new run: it must pass the same keystone and lockout rules as entering, and abandons an unfinished keystone run.
+			if block := w.runEntryBlock(p, w.encounterIdx, cmd.Arg); block != "" {
+				w.markProfileDirty(p.peerID, block)
+				return
+			}
+			w.difficulty = cmd.Arg
+			w.configureRun(p, w.encounterIdx)
 			_ = w.resetEncounter()
+		} else {
+			w.difficulty = cmd.Arg
+			w.keystoneLevel = 0
+			if w.difficulty == data.DiffMythicPlus && p.profile != nil {
+				w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+			}
+			w.affixMask = data.ActiveAffixesForRun(w.difficulty, w.keystoneLevel)
 		}
 		diffLabel := data.DifficultyByID(w.difficulty).Label
 		w.markProfileDirty(p.peerID, "Difficulty: "+diffLabel)
@@ -1079,12 +1087,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			}
 			diff := p.profile.Party.TargetDiff % data.DifficultyCount
 			wing := p.profile.Party.TargetWing % data.TotalEncounterCount
-			w.difficulty = diff
-			w.keystoneLevel = 0
-			if diff == data.DiffMythicPlus {
-				w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+			if block := w.runEntryBlock(p, wing, diff); block != "" {
+				w.markProfileDirty(p.peerID, block)
+				return
 			}
-			w.affixMask = data.ActiveAffixesForRun(diff, w.keystoneLevel)
+			w.difficulty = diff
 			w.forceFiveMan = !p.profile.Party.IsRaid && wing < data.FivePlayerWingCount
 			w.persistProfile(p)
 			w.enterDungeon(wing)
@@ -1489,11 +1496,24 @@ func (w *World) nextRoll(maxVal int) int {
 	return int(z%uint64(maxVal)) + 1
 }
 
-func (w *World) enterDungeon(wing uint8) {
-	w.encounterIdx = wing % uint8(len(w.bundle.Encounters.Encounters))
+// enterDungeon moves the room into encounter wing on w.difficulty. It refuses (and reports false) when the run leader's keystone or weekly lockout does not allow the run; see runEntryBlock.
+func (w *World) enterDungeon(wing uint8) bool {
+	wing %= uint8(len(w.bundle.Encounters.Encounters))
+	leader := w.runLeader()
+	if block := w.runEntryBlock(leader, wing, w.difficulty); block != "" {
+		w.notifyRunBlocked(leader, block)
+		if w.zone == protocol.ZoneHub {
+			w.forceFiveMan = false
+			w.keystoneLevel = 0
+			w.affixMask = 0
+		}
+		return false
+	}
+	w.encounterIdx = wing
 	w.zone = protocol.ZoneDungeon
 	w.activeRandomRun = false
 	w.activeRandomCTA = false
+	w.configureRun(leader, wing)
 	_ = w.resetEncounter()
 	w.syncBots()
 	enc := w.currentEncounter()
@@ -1508,14 +1528,20 @@ func (w *World) enterDungeon(wing uint8) {
 		w.applyProfileStats(p, true)
 		w.persistProfile(p)
 		notice := "Entered " + enc.Name
+		if r := w.rewards.run; r.active {
+			notice = fmt.Sprintf("史诗钥石 +%d %s：限时 %d 秒", r.level, enc.Name, int(r.limitSec))
+		}
 		if len(res.CompletedQuests) > 0 {
 			notice = "Quest complete: " + res.CompletedQuests[0]
 		}
 		w.markProfileDirty(p.peerID, notice)
 	}
+	return true
 }
 
 func (w *World) returnToHub() {
+	w.abandonKeystoneRun()
+	w.rewards.run = keystoneRunState{}
 	w.zone = protocol.ZoneHub
 	w.activeRandomRun = false
 	w.activeRandomCTA = false
@@ -1676,16 +1702,61 @@ func (w *World) awardVictoryRewards() {
 	if clearSec < 1 {
 		clearSec = 1
 	}
+	// A 5-player Mythic+ kill only pays out as the completion of a live keystone run; re-killing the boss after the run finished (Retry) or without a run pays the locked token.
+	mplusDungeon := w.difficulty == data.DiffMythicPlus && !enc.IsRaid
+	keyOut := w.settleKeystoneRun()
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
 		if p.isBot || p.profile == nil {
+			continue
+		}
+		baseClear := protocol.DungeonClearView{
+			Wing:       w.encounterIdx,
+			Difficulty: w.difficulty,
+			ClearSec:   uint16(math.Round(float64(clearSec))),
+		}
+		if ok, reason := w.rewardEligible(p); !ok {
+			p.lastClear = &baseClear
+			w.markProfileDirty(p.peerID, reason)
+			continue
+		}
+		keyNotice := w.keystoneClearNotice(keyOut, p)
+		if p.profile.BossLootLocked(enc, w.difficulty) || (mplusDungeon && !keyOut.valid) {
+			res := p.profile.OnLockedBossDefeated(enc.BossID)
+			locked := baseClear
+			locked.XPGained = uint32(max(0, res.XPGained))
+			locked.Drops = []protocol.BagItemView{{ItemID: "aether-shard", Count: uint16(progression.LockedBossTokenShards)}}
+			p.lastClear = &locked
+			w.applyProfileStats(p, res.LeveledUp)
+			w.persistProfile(p)
+			notice := fmt.Sprintf("本周已获得该首领奖励：仅获得 %d 枚以太碎片", progression.LockedBossTokenShards)
+			if mplusDungeon && !keyOut.valid {
+				notice = fmt.Sprintf("没有进行中的钥石挑战：仅获得 %d 枚以太碎片", progression.LockedBossTokenShards)
+			}
+			if keyNotice != "" {
+				notice = keyNotice + " · " + notice
+			}
+			w.markProfileDirty(p.peerID, notice)
 			continue
 		}
 		res, err := p.profile.OnBossDefeatedWithDifficulty(enc.BossID, enc.LootTable, w.difficulty)
 		if err != nil {
 			continue
 		}
-		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, w.keystoneLevel, clearSec)
+		var timedKey uint8
+		if mplusDungeon && keyOut.timed {
+			timedKey = keyOut.level
+		}
+		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, timedKey, clearSec)
+		if !enc.IsRaid && (w.difficulty == data.DiffMythic || w.difficulty == data.DiffMythicPlus) && !p.profile.HasKeystone() {
+			p.profile.GrantKeystone(progression.MinKeystoneLevel, w.rollKeystoneWing())
+			got := fmt.Sprintf("获得史诗钥石 +%d %s", progression.MinKeystoneLevel, w.bundle.EncounterByIndex(p.profile.Instance.KeystoneWing).Name)
+			if keyNotice != "" {
+				keyNotice += " · " + got
+			} else {
+				keyNotice = got
+			}
+		}
 		_, _ = p.profile.GrantDungeonCurrencies(w.difficulty, enc.IsRaid)
 		w.onRealmBossClear(p, w.encounterIdx)
 		clearDrops := make([]protocol.BagItemView, 0, len(res.Drops))
@@ -1757,6 +1828,9 @@ func (w *World) awardVictoryRewards() {
 		notice := "Loot: " + strings.Join(parts, ", ")
 		if len(res.CompletedQuests) > 0 {
 			notice = "Quest done + " + notice
+		}
+		if keyNotice != "" {
+			notice = keyNotice + " · " + notice
 		}
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{

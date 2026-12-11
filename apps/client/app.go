@@ -75,6 +75,9 @@ type hudViewModel struct {
 	raidBossIdx       uint8
 	keystoneLevel     uint8
 	affixMask         uint8
+	keystoneRun       bool
+	keystoneLimit     uint16
+	keystoneElapse    uint16
 	roomID            uint64
 	encounterState    uint8
 	encounterSec      float32
@@ -2136,6 +2139,9 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.raidBossIdx != b.raidBossIdx ||
 		a.keystoneLevel != b.keystoneLevel ||
 		a.affixMask != b.affixMask ||
+		a.keystoneRun != b.keystoneRun ||
+		a.keystoneLimit != b.keystoneLimit ||
+		a.keystoneElapse != b.keystoneElapse ||
 		a.roomID != b.roomID ||
 		a.encounterState != b.encounterState ||
 		int(a.encounterSec) != int(b.encounterSec) ||
@@ -2456,6 +2462,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		raidBossIdx:       snap.RaidBossIdx,
 		keystoneLevel:     snap.KeystoneLevel,
 		affixMask:         snap.AffixMask,
+		keystoneRun:       snap.KeystoneRun,
+		keystoneLimit:     snap.KeystoneLimit,
+		keystoneElapse:    snap.KeystoneElapse,
 		roomID:            snap.RoomID,
 		encounterState:    snap.EncounterState,
 		encounterSec:      snap.EncounterSec,

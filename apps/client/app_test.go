@@ -2023,12 +2023,12 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		t.Fatalf("expected S grade for 38s clear, got %q", g)
 	}
 
-	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) advances to Wing 1 Mythic+ (diff 3)!
+	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) without an owned keystone skips Mythic+ (which only opens the owned keystone's dungeon) and advances to Wing 2 Normal.
 	app.Press("id:victory-next-btn")
 	waitFor(func() bool {
 		cur := state.hud.Get()
-		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 1 && cur.difficulty == 3
-	}, "advancing to Frostspire Sanctum (Wing 1) Mythic+ (diff 3) via victory-next-btn")
+		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 2 && cur.difficulty == data.DiffNormal
+	}, "advancing to Astral Citadel (Wing 2) Normal via victory-next-btn")
 }
 
 func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
@@ -2844,7 +2844,7 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 		}
 	}
 
-	// 2. Select Mythic+ (diff 3) -> verify M+ Keystone selector & affix bar, bump key to +5!
+	// 2. Select Mythic+ (diff 3) -> verify M+ Keystone bar & affix bar. A fresh character owns no keystone, so the server refuses to raise the level instead of letting the client pick any key.
 	app.Press("id:lfg-diff-3")
 	app.Advance(time.Second / 30)
 	if app.Find("id:lfg-mplus-bar") == nil || app.Find("id:lfg-key-plus") == nil {
@@ -2856,8 +2856,11 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 	}
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p != nil && p.InstanceProgress != nil && p.InstanceProgress.SelectedKeyLevel == 5
-	}, "M+ Keystone level increment to +5")
+		return p != nil && strings.Contains(p.LastNotice, "尚未持有史诗钥石")
+	}, "server refusing keystone selection without an owned keystone")
+	if p := state.profileSig.Get(); p.InstanceProgress == nil || p.InstanceProgress.SelectedKeyLevel != 0 || p.InstanceProgress.OwnedKeyLevel != 0 {
+		t.Fatalf("keystone selection without a keystone must not change the key, got %+v", p.InstanceProgress)
+	}
 
 	// 3. Switch to 副本进度 tab (lfg-tab-3) -> verify Lockout & Vault cards exist.
 	app.Press("id:lfg-tab-3")

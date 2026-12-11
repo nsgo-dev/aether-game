@@ -332,6 +332,7 @@ type RealmState struct {
 	HomeHarvestDate    string    `json:"homeHarvestDate,omitempty"`
 	HomeHarvestsToday  uint8     `json:"homeHarvestsToday,omitempty"`
 	WeeklyRankClaimed  bool      `json:"weeklyRankClaimed,omitempty"`
+	WeeklyRankCycle    string    `json:"weeklyRankCycle,omitempty"` // ISO week (WeeklyCycleKey) WeeklyRankClaimed belongs to
 	CodexUnlockedMask  uint16    `json:"codexUnlockedMask,omitempty"`
 	CodexClaimedMask   uint16    `json:"codexClaimedMask,omitempty"`
 	CodexKills         [8]uint16 `json:"codexKills,omitempty"`
@@ -374,6 +375,24 @@ func (p *Profile) HomesteadProsperity() uint16 {
 		total += uint16(lv) * HomesteadFacilityCatalog[i].Prosperity
 	}
 	return total
+}
+
+// EnsureRealmWeeklyCycle clears the weekly leaderboard reward claim when the UTC ISO week advances, and reports whether it did. A save without a recorded week (from before the cycle was tracked) is assigned the current week and keeps its claim, so it frees up at the next rollover.
+func (p *Profile) EnsureRealmWeeklyCycle(now time.Time) bool {
+	wk := WeeklyCycleKey(now)
+	if p.Realm.WeeklyRankCycle == "" {
+		p.Realm.WeeklyRankCycle = wk
+		return false
+	}
+	if p.Realm.WeeklyRankCycle == wk {
+		return false
+	}
+	p.Realm.WeeklyRankCycle = wk
+	if !p.Realm.WeeklyRankClaimed {
+		return false
+	}
+	p.Realm.WeeklyRankClaimed = false
+	return true
 }
 
 func (p *Profile) ensurePvPDailyCycle(now time.Time) {
@@ -656,6 +675,7 @@ func (p *Profile) HarvestHomestead() (gold int, shards int, essence int) {
 // ClaimWeeklyLeaderboardReward claims the weekly Leaderboard Crystals & Gold bonus based on best rank.
 func (p *Profile) ClaimWeeklyLeaderboardReward(bestRank uint8) (crystals int, gold int, err error) {
 	p.EnsureRealmInitialized()
+	p.EnsureRealmWeeklyCycle(time.Now())
 	if p.Realm.WeeklyRankClaimed {
 		return 0, 0, fmt.Errorf("本周全服排行榜结算奖励已领取")
 	}

@@ -77,12 +77,15 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 		q := p.queue
 		diff := q.diff % data.DifficultyCount
 		p.queue = lfgQueueState{}
-		w.difficulty = diff
-		w.keystoneLevel = 0
-		if diff == data.DiffMythicPlus {
-			w.keystoneLevel = p.profile.ActiveKeystoneLevel()
+		wing := q.wing % data.FivePlayerWingCount
+		if q.isRaid {
+			wing = data.RaidWingStart + (q.wing % data.RaidBossCount)
 		}
-		w.affixMask = data.ActiveAffixesForRun(diff, w.keystoneLevel)
+		if block := w.runEntryBlock(p, wing, diff); block != "" {
+			w.markProfileDirty(p.peerID, block+"，已退出匹配队列")
+			return
+		}
+		w.difficulty = diff
 		if q.isRaid {
 			p.profile.ApplyMatchedRaidSquad(q.wing, diff, q.random, q.matched)
 			w.forceFiveMan = false
@@ -111,6 +114,17 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 
 	diff = diff % data.DifficultyCount
 	isRandom := (!isRaid && target == protocol.QueueWingRandom) || (isRaid && target == protocol.QueueRaidRandom)
+	if !isRaid && diff == data.DiffMythicPlus {
+		// Mythic+ runs the queuer's own keystone: refuse up front instead of failing at the ready check.
+		checkWing := target
+		if _, kw, ok := p.profile.Keystone(); ok && isRandom {
+			checkWing = kw
+		}
+		if block := w.runEntryBlock(p, checkWing%data.FivePlayerWingCount, diff); block != "" {
+			w.markProfileDirty(p.peerID, block)
+			return
+		}
+	}
 	ctaMask := progression.CallToArmsMask()
 	assigned := progression.AssignQueueRole(p.classIdx, roleMask, ctaMask)
 	ctaEligible := isRandom && (ctaMask&(1<<assigned) != 0)
@@ -316,6 +330,9 @@ func (w *World) promoteQueueToReady(p *playerState) {
 	if q.random {
 		if q.isRaid {
 			q.wing = p.profile.RollRandomRaidBoss(q.diff, entropy)
+		} else if _, kw, ok := p.profile.Keystone(); ok && q.diff == data.DiffMythicPlus {
+			// A random Mythic+ match runs the queuer's own keystone, so it lands in the keystone's dungeon.
+			q.wing = kw
 		} else {
 			q.wing = p.profile.RollRandomWing(entropy)
 		}
@@ -352,7 +369,9 @@ func (w *World) promoteQueueToReady(p *playerState) {
 }
 
 func (w *World) enterDungeonWithMatch(wing uint8, isRandom bool, ctaEligible bool) {
-	w.enterDungeon(wing)
+	if !w.enterDungeon(wing) {
+		return
+	}
 	w.activeRandomRun = isRandom
 	w.activeRandomCTA = ctaEligible
 }

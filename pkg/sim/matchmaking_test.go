@@ -106,7 +106,8 @@ func TestDungeonFinderMythicPlusPreservesDifficultyAndAffixes(t *testing.T) {
 	}
 	_ = w.DrainProfileUpdates()
 
-	// Queue for Wing 1 at Mythic+ (diff=3) via Dungeon Finder.
+	// Queue for Wing 1 at Mythic+ (diff=3) via Dungeon Finder, running the player's own Wing 1 keystone.
+	w.GrantKeystoneForTest(peer, 4, 1)
 	joinArg := protocol.PackQueueJoin(1, data.DiffMythicPlus, protocol.QueueRoleDPS)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdQueueAction, Arg: joinArg})
 	up := w.DrainProfileUpdates()[peer]
