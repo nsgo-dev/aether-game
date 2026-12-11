@@ -31,6 +31,8 @@ type Config struct {
 	InstanceCapacity int
 	// MaxInstanceRooms caps the live per-party dungeon/raid instance rooms separately from MaxRooms (0, the default, leaves instances limited by MaxRooms alone). A party entering a dungeon while the cap is reached stays queued, with an "instances full" reason and its queue position, until an instance room ends.
 	MaxInstanceRooms int
+	// SimSpeed steps every room that many times faster than real time (values below 1 mean 1, the default). Each world step still advances 1/TickRate seconds of game time, so no game rule changes; only the wall-clock pace does. Headless end-to-end tests use it to play minutes of game time in seconds.
+	SimSpeed int
 	// Chat routes world chat, party chat and whispers across rooms; share one across Servers of a process (nil creates a private one).
 	Chat        *ChatHub
 	MaxRooms    int
@@ -1386,7 +1388,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 
 	match = &gameserver.Match{
 		Name: fmt.Sprintf("dungeon-%d", roomID),
-		Rate: s.cfg.TickRate,
+		Rate: s.cfg.TickRate * max(1, s.cfg.SimSpeed),
 		Update: func(time.Duration) {
 			tickStart := time.Now()
 			beat.Store(tickStart.UnixNano())
