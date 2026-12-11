@@ -2576,7 +2576,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		a.cachedChatKey = chatKey
 		a.cachedSessChatVer = sessChatVer
 		a.cachedChatLine = formatChatFeed(rawChat)
-		a.cachedChatItems = append(buildChatItems(rawChat), a.localSysChat...)
+		a.cachedChatItems = mergeLocalSystemChat(buildChatItems(rawChat), a.localSysChat)
 	}
 	if snap.Zone != protocol.ZoneDungeon || snap.EncounterState != protocol.EncounterVictory {
 		if a.victoryDismissed.Get() {
@@ -3020,6 +3020,27 @@ func buildChatItems(log []protocol.ChatMessage) []chatLineItem {
 		} else {
 			out = append(out, chatLineItem{kind: 1, channel: m.Channel, sender: chatSenderLabel(m), text: m.Text})
 		}
+	}
+	return out
+}
+
+// mergeLocalSystemChat appends the client's local system lines (server notices, see showServerNotice) to the server chat items, skipping a local line whose text a server system line already shows: many chat commands (/trade, /accept) both reply in chat and set the same text as their notice, and either may arrive first.
+func mergeLocalSystemChat(server, local []chatLineItem) []chatLineItem {
+	if len(local) == 0 {
+		return server
+	}
+	shown := make(map[string]bool, len(server))
+	for _, it := range server {
+		if it.kind == 0 {
+			shown[it.text] = true
+		}
+	}
+	out := server
+	for _, it := range local {
+		if it.kind == 0 && shown[it.text] {
+			continue
+		}
+		out = append(out, it)
 	}
 	return out
 }

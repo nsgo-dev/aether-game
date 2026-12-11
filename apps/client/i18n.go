@@ -591,11 +591,13 @@ var zhNoticeExact = map[string]string{
 	"Updated hair color":                               "已更换发色",
 }
 
-// zhQueueModes and zhLootModes translate the labels the server formats into "Queued for %s (%s)" and "Loot mode: %s". The raid queue labels drop the server's "(Cross-Realm)" tag: there is no cross-realm directory behind it.
+// zhQueueModes and zhLootModes translate the labels the server formats into "Queued for %s (%s)" and "Loot mode: %s". Older servers tagged the raid queue labels "(Cross-Realm)"; they translate without the tag, because there is no cross-realm directory behind it.
 var (
 	zhQueueModes = map[string]string{
 		"Dungeon":                             "地下城",
 		"Random Dungeon":                      "随机地下城",
+		"Random 10-Player Raid":               "随机 10 人团队副本",
+		"10-Player Raid Finder":               "10 人团队查找器",
 		"Random 10-Player Raid (Cross-Realm)": "随机 10 人团队副本",
 		"10-Player Raid Finder (Cross-Realm)": "10 人团队查找器",
 	}

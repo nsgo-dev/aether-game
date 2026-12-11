@@ -1395,7 +1395,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 												return fmt.Sprintf("随机额外奖励：金币 +%d · 经验 +%d · 星辉结晶 ×%d", q.BonusGold, q.BonusXP, q.BonusShards)
 											}
 											if q.IsRaid {
-												return "10 人跨服团队（2 坦 / 2 奶 / 6 攻）已集结，进入即开荒团队副本"
+												return "10 人团队（2 坦 / 2 奶 / 6 攻）已集结，进入即开荒团队副本"
 											}
 											return "5 人铁三角阵容已集结，进入即激活团队共鸣"
 										},
