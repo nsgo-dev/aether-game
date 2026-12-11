@@ -17,7 +17,7 @@
   - **三座 5 人副本 + 三位 10 人团队首领（`data/encounters.yaml`）**：`以太尖塔`（以太守卫）、`霜塔圣殿`（冰霜君主）、`苍穹圣殿`（天穹裁决者），以及星穹深渊圣殿团队副本（深渊守门者·墨洛克、霜焰双子、蚀星主宰·阿斯特拉）。每位首领都有专属招牌技能，第 2 阶段技能轮换由数据驱动的机制原语组成（点名圈、打断读条、分摊、坦克重击、月环、爆炸法球、召唤小怪）。
   - **四档难度**：普通（1.0× 血量）、英雄（1.5×）、史诗（2.2×）与史诗秘境（2.8× 血量，含钥石层数与轮换词缀），奖励倍率随难度提升。
   - **18 个职业天赋（`N` 键）**：每个职业 6 个可投点天赋，分属 2 条专精分支（每级获得 1 点天赋点，支持一键重置）。
-  - **装备强化（`+0..+10`）、快捷药剂（`Q` / `7`）与行商商店**：共 126 种物品（`data/items.yaml`）与 11 个锻造配方（`data/recipes.yaml`）；消耗金币与以太碎片强化装备槽位，在行商·莉奥拉处购买药剂与装备，战斗中一键喝药。
+  - **装备强化（`+0..+10`）、快捷药剂（`Q` / `7`）与行商商店**：共 127 种物品（`data/items.yaml`）与 11 个锻造配方（`data/recipes.yaml`）；消耗金币与以太碎片强化装备槽位，在行商·莉奥拉处购买药剂与装备，战斗中一键喝药。
   - **58 个任务**：主线、支线（含横跨龙脊雪原、琥珀峡谷与翡翠湖泽的三段大陆远征任务链）、日常与周常委托（含星穹深渊圣殿团队周常）及世界悬赏。
   - **Yarn Spinner 分支 NPC 对话（`E` 键）**：共 10 位 NPC，主城六位（铸星工匠、星谕使者、行商、副本向导、职业导师、圣殿巡逻队长），四个地貌前哨各有一位任务官，基于 `pkg/dialogue.Runner`（`data/npc.yarn`）驱动。
 - **MMO 社交层**：所有房间共享的服务端 `SocialHub` 提供在线状态、公会（职阶、天赋、商店、公会频道）、好友（申请、赠礼、黑名单）、私聊、跨房间队伍查找与 PvP 匹配、排行榜、上架物品托管至售出或退回的拍卖行，以及能把信件送达任意房间或离线角色的邮件投递。运营功能（公告、举报、持久化的封禁与禁言、反作弊告警）由 `LiveOpsHub` 与需要令牌的 `/admin/*` HTTP 接口提供。
@@ -129,7 +129,7 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 
 `cmd/server` 是单个静态二进制（`make build-server`，`CGO_ENABLED=0`）。不安全的公网配置会直接拒绝启动：非回环的 `-ws`、`-udp` 或 `-auth-addr` 必须设置 `-auth-secret`（或仅供开发的 `-allow-anonymous`），`-gm-users` 需要 `-auth-secret`，公网且带账号的 `-ws` 需要 `-allowed-origins`，非回环的 `-metrics` 需要 `-admin-token`，非回环的 WebSocket、账号接口或 metrics 监听必须配置 TLS（`-tls-cert`/`-tls-key`）或声明 `-behind-proxy`。收到 `SIGTERM` 或 `SIGINT` 时，服务端停止接受登录，向在线玩家广播 `-shutdown-countdown` 倒计时，随后停止房间、写完所有存档再退出。
 
-存档写入 `<save-dir>/aether.db`（纯 Go SQLite，WAL 模式），`-db` 可指定其他 SQLite 路径。`pkg/progression` 能识别 `postgres://` DSN，但官方二进制没有注册 PostgreSQL 驱动，使用这类 DSN 会启动失败。两者都为空时存档只在内存中。当前存档结构版本 40，启动时会把旧数据库逐级迁移上来。
+存档写入 `<save-dir>/aether.db`（纯 Go SQLite，WAL 模式），`-db` 可指定其他 SQLite 路径。`pkg/progression` 能识别 `postgres://` DSN，但官方二进制没有注册 PostgreSQL 驱动，使用这类 DSN 会启动失败。两者都为空时存档只在内存中。当前存档结构版本 71，启动时会把旧数据库逐级迁移上来。
 
 ### 监听端口与参数
 
@@ -139,6 +139,8 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 | Flag | Default | Purpose |
 |---|---|---|
 | `-admin-token` | `""` | required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback) |
+| `-afk-kick-after` | `0s` | save and disconnect a player idle this long (0: 5 minutes after -afk-timeout) |
+| `-afk-timeout` | `15m0s` | flag a player idle this long as AFK: out of the group finders, no World Boss or PvP credit |
 | `-allow-anonymous` | `false` | development only: allow joining without accounts on non-loopback addresses when -auth-secret is empty |
 | `-allow-any-origin` | `false` | development only: accept WebSockets from any web page on a public authenticated -ws without -allowed-origins |
 | `-allowed-origins` | `""` | comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API cross-origin; required for a public authenticated -ws unless -allow-any-origin |
@@ -150,8 +152,12 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 | `-bcrypt-cost` | `10` | bcrypt work factor for new password hashes (10..31) |
 | `-behind-proxy` | `false` | the WebSocket, account and metrics listeners sit behind a TLS-terminating reverse proxy: allow plaintext on non-loopback addresses (without it, or -tls-cert/-tls-key, the server refuses to start) |
 | `-bots` | `true` | fill missing Tank/Healer/DPS roles with AI party companions |
+| `-cheat-lockout` | `10m0s` | how long a character kicked by the anti-cheat escalation may not log in |
+| `-cheat-strikes` | `5` | anti-cheat strikes within -cheat-window that kick a player |
+| `-cheat-window` | `1m0s` | window in which -cheat-strikes anti-cheat strikes escalate to a temporary kick |
 | `-db` | `""` | database DSN or SQLite path (e.g. ./saves/aether.db, sqlite://..., or postgres://...) |
 | `-gm-users` | `""` | comma-separated list of authorized GM character names (default: none) |
+| `-heartbeat-timeout` | `15s` | drop a WebSocket or UDP connection that answers no heartbeat ping for this long (3s..30s; the server pings every third of it) |
 | `-hub` | `true` | quick-join large open-world hub shards and run every dungeon in its own per-party instance room (false: legacy dungeon-only rooms) |
 | `-hub-size` | `50` | maximum players per open-world hub shard (with -hub) |
 | `-idle` | `2m0s` | stop an empty room's encounter after this duration |
@@ -161,6 +167,8 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 | `-max-instance-rooms` | `0` | maximum concurrent dungeon/raid instance rooms, counted separately from -max-rooms; parties entering while it is reached wait in a queue (0: instances are limited by -max-rooms only) |
 | `-max-rooms` | `64` | maximum concurrent active rooms (DoS protection) |
 | `-metrics` | `"127.0.0.1:8081"` | HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables) |
+| `-min-client-version` | `2` | oldest client protocol version accepted (this server speaks v3; clients without a version field count as v2) |
+| `-motd-file` | `""` | JSON file with the login message and version notes ({"text":{"zh-CN":…,"en":…},"notes":{…},"version":…}), applied at startup; POST /admin/motd edits it live |
 | `-rate` | `30` | fixed authoritative simulation tick rate in Hz |
 | `-register-limit` | `20` | account registrations allowed per client IP per hour |
 | `-room-size` | `5` | maximum players per tagged (private lobby) room |

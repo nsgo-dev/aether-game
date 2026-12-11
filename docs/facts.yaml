@@ -6,7 +6,7 @@ counts:
   reactions: 4 # elemental reactions (data/combat_rules.yaml)
   talents: 18 # class talents (data/talents.yaml)
   quests: 58 # quests (data/quests.yaml)
-  items: 126 # item definitions (data/items.yaml)
+  items: 127 # item definitions (data/items.yaml)
   recipes: 11 # forge recipes (data/recipes.yaml)
   dungeonWings: 3 # 5-player dungeon wings (data/encounters.yaml)
   raidBosses: 3 # 10-player raid bosses (data/encounters.yaml)
@@ -23,7 +23,7 @@ counts:
   equipSlots: 18 # equipment slots (pkg/protocol)
   maxEnhance: 10 # highest equipment enhancement level (pkg/progression)
   charactersPerAccount: 8 # characters per account (pkg/auth)
-  schemaVersion: 40 # save database schema version (pkg/progression migrations)
+  schemaVersion: 71 # save database schema version (pkg/progression migrations)
 # Default keyboard bindings (apps/client/ui_addons.go); fixed ones cannot be rebound.
 keys:
   left: {keys: ["a", "left"], fixed: true}

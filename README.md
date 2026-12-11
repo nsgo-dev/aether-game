@@ -17,7 +17,7 @@ A cel-shaded 3D dungeon MMORPG built in pure Go on [NSGo](https://github.com/nsg
   - **Three 5-player dungeon wings and three 10-player raid bosses (`data/encounters.yaml`)**: `Aether Spire` (`Aether Sentinel`), `Frostspire Sanctum` (`Glacial Sovereign`), `Astral Citadel` (`Astral Arbiter`), and the Abyssal Sanctum raid (`Abyssal Warden`, `Frostfire Twins`, `Eclipse Emperor`). Every boss has its own signature mechanic and a phase-2 rotation built from data-driven primitives (nova, interrupt, stack soak, tank buster, donut, explosive orbs, summoned adds).
   - **Four difficulty tiers**: `Normal` (1.0× HP), `Heroic` (1.5×), `Mythic` (2.2×), and `Mythic Ascent` (2.8× HP with keystone levels and rotating affixes), with matching reward multipliers.
   - **18 Class Talents (`N`)**: 6 investable talents across 2 specialization branches per class (1 point per level, full reset supported).
-  - **Equipment Enhancement (`+0..+10`), Consumables (`Q` / `7`) & Merchant Shop**: 126 item definitions (`data/items.yaml`) and 11 forge recipes (`data/recipes.yaml`); spend Gold & Shards to enhance equipment slots, buy potions & gear from Merchant Liora, and drink Health/Mana Potions mid-combat.
+  - **Equipment Enhancement (`+0..+10`), Consumables (`Q` / `7`) & Merchant Shop**: 127 item definitions (`data/items.yaml`) and 11 forge recipes (`data/recipes.yaml`); spend Gold & Shards to enhance equipment slots, buy potions & gear from Merchant Liora, and drink Health/Mana Potions mid-combat.
   - **58 quests** across main story, side quests (including a three-leg continental expedition chain through Dragonfrost Peaks, Amber Canyon, and Emerald Wetlands), daily and weekly commissions (including a weekly Abyssal Sanctum raid quest), and world bounties.
   - **Yarn Spinner Branching NPC Dialogue (`E`)**: 10 NPCs, six in Sanctuary Town (Forgemaster, Quest Keeper, Merchant, Dungeon Guide, Class Trainer, Sanctuary Guard) and one outpost quest giver in each of the four biomes, powered by `pkg/dialogue.Runner` (`data/npc.yarn`).
 - **MMO Social Layer**: A server-wide `SocialHub` shared by every room provides online presence, guilds (ranks, perks, shop, guild chat), friends (requests, gifts, block list), whispers, cross-room LFG and PvP queues, leaderboards, an Auction House whose listed items are held in escrow until sold or returned, and a mail courier that delivers letters to characters in any room or offline. Live operations (announcements, player reports, bans and mutes persisted in the store, anti-cheat alerts) run through the `LiveOpsHub` and the token-protected `/admin/*` HTTP API.
@@ -129,7 +129,7 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 
 `cmd/server` is a single static binary (`make build-server`, `CGO_ENABLED=0`). It refuses unsafe public configurations instead of guessing: a non-loopback `-ws`, `-udp` or `-auth-addr` requires `-auth-secret` (or the development-only `-allow-anonymous`), `-gm-users` requires `-auth-secret`, a public authenticated `-ws` requires `-allowed-origins`, a non-loopback `-metrics` requires `-admin-token`, and a non-loopback WebSocket, account or metrics listener requires TLS (`-tls-cert`/`-tls-key`) or `-behind-proxy`. On `SIGTERM` or `SIGINT` it stops accepting logins, broadcasts a `-shutdown-countdown` to online players, then stops the rooms and flushes every save before exiting.
 
-Saves go to `<save-dir>/aether.db` (pure-Go SQLite in WAL mode) unless `-db` names another SQLite path. `pkg/progression` also understands `postgres://` DSNs, but the stock binary does not register a PostgreSQL driver, so such a DSN fails at startup. With both empty, saves live in memory only. The save database is at schema version 40; older databases are migrated forward on start.
+Saves go to `<save-dir>/aether.db` (pure-Go SQLite in WAL mode) unless `-db` names another SQLite path. `pkg/progression` also understands `postgres://` DSNs, but the stock binary does not register a PostgreSQL driver, so such a DSN fails at startup. With both empty, saves live in memory only. The save database is at schema version 71; older databases are migrated forward on start.
 
 ### Listeners and flags
 
@@ -139,6 +139,8 @@ Every flag of `aether-server` (this table is generated from `aether-server -h`, 
 | Flag | Default | Purpose |
 |---|---|---|
 | `-admin-token` | `""` | required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback) |
+| `-afk-kick-after` | `0s` | save and disconnect a player idle this long (0: 5 minutes after -afk-timeout) |
+| `-afk-timeout` | `15m0s` | flag a player idle this long as AFK: out of the group finders, no World Boss or PvP credit |
 | `-allow-anonymous` | `false` | development only: allow joining without accounts on non-loopback addresses when -auth-secret is empty |
 | `-allow-any-origin` | `false` | development only: accept WebSockets from any web page on a public authenticated -ws without -allowed-origins |
 | `-allowed-origins` | `""` | comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API cross-origin; required for a public authenticated -ws unless -allow-any-origin |
@@ -150,8 +152,12 @@ Every flag of `aether-server` (this table is generated from `aether-server -h`, 
 | `-bcrypt-cost` | `10` | bcrypt work factor for new password hashes (10..31) |
 | `-behind-proxy` | `false` | the WebSocket, account and metrics listeners sit behind a TLS-terminating reverse proxy: allow plaintext on non-loopback addresses (without it, or -tls-cert/-tls-key, the server refuses to start) |
 | `-bots` | `true` | fill missing Tank/Healer/DPS roles with AI party companions |
+| `-cheat-lockout` | `10m0s` | how long a character kicked by the anti-cheat escalation may not log in |
+| `-cheat-strikes` | `5` | anti-cheat strikes within -cheat-window that kick a player |
+| `-cheat-window` | `1m0s` | window in which -cheat-strikes anti-cheat strikes escalate to a temporary kick |
 | `-db` | `""` | database DSN or SQLite path (e.g. ./saves/aether.db, sqlite://..., or postgres://...) |
 | `-gm-users` | `""` | comma-separated list of authorized GM character names (default: none) |
+| `-heartbeat-timeout` | `15s` | drop a WebSocket or UDP connection that answers no heartbeat ping for this long (3s..30s; the server pings every third of it) |
 | `-hub` | `true` | quick-join large open-world hub shards and run every dungeon in its own per-party instance room (false: legacy dungeon-only rooms) |
 | `-hub-size` | `50` | maximum players per open-world hub shard (with -hub) |
 | `-idle` | `2m0s` | stop an empty room's encounter after this duration |
@@ -161,6 +167,8 @@ Every flag of `aether-server` (this table is generated from `aether-server -h`, 
 | `-max-instance-rooms` | `0` | maximum concurrent dungeon/raid instance rooms, counted separately from -max-rooms; parties entering while it is reached wait in a queue (0: instances are limited by -max-rooms only) |
 | `-max-rooms` | `64` | maximum concurrent active rooms (DoS protection) |
 | `-metrics` | `"127.0.0.1:8081"` | HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables) |
+| `-min-client-version` | `2` | oldest client protocol version accepted (this server speaks v3; clients without a version field count as v2) |
+| `-motd-file` | `""` | JSON file with the login message and version notes ({"text":{"zh-CN":…,"en":…},"notes":{…},"version":…}), applied at startup; POST /admin/motd edits it live |
 | `-rate` | `30` | fixed authoritative simulation tick rate in Hz |
 | `-register-limit` | `20` | account registrations allowed per client IP per hour |
 | `-room-size` | `5` | maximum players per tagged (private lobby) room |
