@@ -417,6 +417,7 @@ type snapshotSender struct {
 	capper   nearestCapper
 	events   eventPicker
 	adds     addPicker
+	tele     protocol.TelegraphFilter
 	buf      []byte
 	shared   []sharedSnapshot // encodings reused by observers with the same run settings, valid while gen matches
 	gen      uint64
@@ -483,6 +484,8 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 			}
 			if pickAdds && located {
 				peerSnap.Adds = ss.adds.pick(ox, oz, full.Adds)
+				// Only the telegraphs of monsters in this observer's view (and those aimed at it) are sent.
+				peerSnap.Ext = ss.tele.ForObserver(full.Ext, uint32(m), peerSnap.Adds)
 			}
 			players := full.Players
 			if filter {
