@@ -29,6 +29,8 @@ type Config struct {
 	HubCapacity int
 	// InstanceCapacity is the player cap of one per-party instance room (default sim.MaxInstanceHumans, a full raid).
 	InstanceCapacity int
+	// MaxInstanceRooms caps the live per-party dungeon/raid instance rooms separately from MaxRooms (0, the default, leaves instances limited by MaxRooms alone). A party entering a dungeon while the cap is reached stays queued, with an "instances full" reason and its queue position, until an instance room ends.
+	MaxInstanceRooms int
 	// Chat routes world chat, party chat and whispers across rooms; share one across Servers of a process (nil creates a private one).
 	Chat        *ChatHub
 	MaxRooms    int
@@ -140,6 +142,7 @@ type Server struct {
 	started     atomic.Int64
 	stopped     atomic.Int64
 	roomSent    atomic.Int64
+	snapBytes   atomic.Uint64 // bytes of snapshot packets handed to the transport
 	bytesIn     atomic.Uint64
 	bytesOut    atomic.Uint64
 	// Runtime (runtime.go): tick and snapshot latency, recovered room panics, combat state carried between worlds by character, instance seats held for disconnected characters, and peers the server moved out of a room (so their removal there is not taken for a disconnect).
@@ -149,6 +152,13 @@ type Server struct {
 	carries    map[string]carryEntry
 	seatHolds  map[string]seatHold
 	movedOut   map[netplay.PeerID]uint64
+	// Lifecycle (lifecycle.go): each running room's last tick start for readiness, the shutdown drain that refuses new logins, and the parties waiting for a free instance room under Config.MaxInstanceRooms with the queue notices waiting for their source worlds.
+	roomBeats     map[uint64]*atomic.Int64
+	draining      atomic.Bool
+	instanceQueue []queuedInstance
+	queueNotes    map[uint64][]queueNote
+	hasQueue      atomic.Bool
+	queueCheckAt  time.Time
 }
 
 // New constructs a Server driving transport with cfg.
@@ -246,6 +256,8 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		carries:       make(map[string]carryEntry),
 		seatHolds:     make(map[string]seatHold),
 		movedOut:      make(map[netplay.PeerID]uint64),
+		roomBeats:     make(map[uint64]*atomic.Int64),
+		queueNotes:    make(map[uint64][]queueNote),
 	}
 	if s.chat == nil {
 		s.chat = NewChatHub()
@@ -336,12 +348,16 @@ func (p *pumpTransport) NextEvent() (netplay.PeerEvent, bool) {
 	return ev, ok
 }
 
-// Healthy reports whether Run is active and its Host loop drained the transport within maxStall of now.
+// Healthy reports whether Run is active, its Host loop drained the transport within maxStall of now, and every running room's loop started a tick within maxStall of now (see StalledRoom).
 func (s *Server) Healthy(now time.Time, maxStall time.Duration) bool {
 	if !s.running.Load() {
 		return false
 	}
-	return now.Sub(time.Unix(0, s.lastPump.Load())) <= maxStall
+	if now.Sub(time.Unix(0, s.lastPump.Load())) > maxStall {
+		return false
+	}
+	_, stalled := s.StalledRoom(now, maxStall)
+	return !stalled
 }
 
 // KickName disconnects every peer logged in as name (compared canonically) after sending reason as a join reject and system notice. It returns how many peers were kicked; the normal leave path then removes and persists the player.
@@ -566,6 +582,12 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 				return nil
 			}
 			s.admitJoin(packet.From, req, name, canon, room, nil)
+			return nil
+		}
+		if s.draining.Load() {
+			// The server is shutting down (BeginDrain): players already in the game keep playing until it stops, but no new login starts.
+			s.mu.Unlock()
+			s.sendRejectCode(packet.From, protocol.JoinRejectServerFull, DrainJoinReason)
 			return nil
 		}
 		if _, pending := s.authPending[packet.From]; pending {
@@ -1146,6 +1168,7 @@ func (s *Server) pruneClosedTags() {
 			delete(s.instanceSpecs, id)
 			delete(s.instanceHome, id)
 			delete(s.cancels, id)
+			delete(s.queueNotes, id)
 		}
 	}
 }
@@ -1258,7 +1281,14 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		world.SetInstance(spec)
 	default:
 		world.SetStartInHub(s.cfg.StartInHub)
+		if !s.cfg.StartInHub {
+			// A dungeon-only room opens straight into its wing, so it runs the full route (trash packs, mini-boss, final boss) like an instance entered from the hub.
+			world.StartWingRoute()
+		}
 	}
+
+	beat := s.trackRoomBeat(roomID)
+	metricsEvery := uint64(max(1, s.cfg.TickRate))
 
 	s.started.Add(1)
 	if s.cfg.OnMatchStart != nil {
@@ -1358,10 +1388,11 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		Name: fmt.Sprintf("dungeon-%d", roomID),
 		Rate: s.cfg.TickRate,
 		Update: func(time.Duration) {
+			tickStart := time.Now()
+			beat.Store(tickStart.UnixNano())
 			if poisoned {
 				return
 			}
-			tickStart := time.Now()
 			defer func() {
 				if v := recover(); v != nil {
 					onPanic(v, debug.Stack())
@@ -1427,6 +1458,9 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			for _, c := range s.takeCancels(roomID) {
 				world.CancelTransfer(c.peers, c.reason)
 			}
+			for _, q := range s.takeQueueNotes(roomID) {
+				world.NoteInstanceQueued(q.peers, q.notice)
+			}
 			if kind == roomInstance && world.InstancePending() {
 				// A party member who disconnected or left after the move but before its save loaded here is no longer a room member; stop waiting for it instead of holding the run for the whole assembly timeout.
 				if absent := s.absentInstanceMembers(spec.Members, members); len(absent) > 0 {
@@ -1440,6 +1474,9 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			world.Step()
 			stepDone := time.Now()
 			room.Advance()
+			if world.Tick()%metricsEvery == 0 {
+				world.PublishMetrics()
+			}
 			if ts := world.DrainTransfers(); len(ts) > 0 {
 				s.queueTransfers(roomID, ts)
 			}
@@ -1463,7 +1500,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			}
 
 			if updates := world.DrainProfileUpdates(); len(updates) > 0 {
+				queued := s.instanceQueueViews(roomID)
 				for peer, prof := range updates {
+					if v, ok := queued[peer]; ok {
+						// A party waiting for a free instance room carries its queue state on every update, so a client shows the reason and position until the move or a cancellation (an update without it) arrives.
+						prof.Ext = protocol.ExtSet(prof.Ext, protocol.ExtTagInstanceQueue, protocol.AppendInstanceQueue(nil, v))
+					}
 					profBuf = protocol.EncodeProfileAppend(profBuf[:0], prof)
 					if err := sendControl(s.Host.Transport, peer, profBuf); err == nil {
 						s.bytesOut.Add(uint64(len(profBuf)))
@@ -1510,8 +1552,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			}
 			// Failed writes stay in the save queue, which keeps retrying them and reports them through its stats and the final flush at server shutdown.
 			_ = world.FlushSaves()
+			world.ReleaseMetrics()
 			s.mu.Lock()
 			s.stoppedEpoch[roomID] = epoch
+			if s.roomBeats[roomID] == beat {
+				delete(s.roomBeats, roomID)
+			}
 			s.mu.Unlock()
 			s.stopped.Add(1)
 			if s.cfg.OnMatchStop != nil {

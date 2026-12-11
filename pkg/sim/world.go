@@ -1039,6 +1039,11 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		if p.targetID != BossEntityID && w.findAliveAdd(p.targetID) == nil {
 			p.targetID = BossEntityID
 		}
+		if p.targetID == BossEntityID {
+			if id := w.sealedTargetFallback(p); id != 0 {
+				p.targetID = id
+			}
+		}
 	} else if !w.isPvPOpponentTarget(p) {
 		// A live duel / arena opponent stays targeted; otherwise fall back to the nearest wild mob.
 		curMob := w.findAliveWildMob(p.targetID)

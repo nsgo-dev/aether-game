@@ -141,7 +141,7 @@ func (s *Server) takeArrival(peer netplay.PeerID, roomID uint64) (arrivalSpot, b
 
 // runTransfers carries out queued room moves. It runs on the Host goroutine between draining peer events and routing packets (see pumpTransport), so it is serialized with Host.leaveEveryRoom: a peer that disconnected is already out of every room, and one that disconnects later is removed from its new room too.
 func (s *Server) runTransfers() {
-	if !s.hasTransfers.Load() {
+	if !s.hasTransfers.Load() && !s.hasQueue.Load() {
 		return
 	}
 	s.mu.Lock()
@@ -154,6 +154,10 @@ func (s *Server) runTransfers() {
 	}
 	var notes []note
 	var stranded []netplay.PeerID
+	// Parties already waiting for an instance room are served first, in arrival order, before any new request can take a freed slot.
+	for peer, raw := range s.serveInstanceQueueLocked(time.Now()) {
+		notes = append(notes, note{peer: peer, raw: raw})
+	}
 	for _, job := range jobs {
 		if job.rehome {
 			moved, failed := s.executeRehomeLocked(job)
@@ -161,6 +165,9 @@ func (s *Server) runTransfers() {
 				notes = append(notes, note{peer: peer, raw: raw})
 			}
 			stranded = append(stranded, failed...)
+			continue
+		}
+		if s.queueInstanceLocked(job, time.Now()) {
 			continue
 		}
 		for peer, raw := range s.executeTransferLocked(job) {
@@ -501,6 +508,7 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 		out := ss.packFor(m, full.Tick, raw)
 		if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, out); err == nil {
 			s.roomSent.Add(1)
+			s.snapBytes.Add(uint64(len(out)))
 			s.bytesOut.Add(uint64(len(out)))
 		}
 	}

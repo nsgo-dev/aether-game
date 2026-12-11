@@ -307,7 +307,8 @@ func TestLoopbackTwoPlayerDungeonSync(t *testing.T) {
 		}
 		if s, ok := c1.Snapshot(); ok {
 			snap = s
-			if len(s.Players) == 2 && s.Boss.HP < s.Boss.MaxHP {
+			// A dungeon-only room opens on its wing's first trash pack (the boss waits sealed), so the first damage lands on the pack or, past it, on the boss.
+			if len(s.Players) == 2 && enemyDamaged(s) {
 				bossDamaged = true
 				break
 			}

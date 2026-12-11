@@ -536,6 +536,25 @@ func (w *World) bossSealed() bool {
 	return route != nil && s.Kind == data.WingStagePack
 }
 
+// sealedTargetFallback returns the living add of the current trash pack nearest to p while the boss is sealed, or 0. A player without a valid target falls back to it instead of the sealed boss, whose seal would absorb every hit.
+func (w *World) sealedTargetFallback(p *playerState) uint32 {
+	if !w.bossSealed() {
+		return 0
+	}
+	var best uint32
+	bestD := math.MaxFloat64
+	for _, id := range w.wing.packAdds {
+		a := w.wingAdd(id)
+		if a == nil || a.sheet.Value("health") <= 0 {
+			continue
+		}
+		if d := math.Hypot(float64(a.x-p.x), float64(a.z-p.z)); d < bestD {
+			best, bestD = id, d
+		}
+	}
+	return best
+}
+
 // setupEncounterStage spawns the adds an encounter (re)starts with: the current trash pack of a wing run, nothing for a wing run's boss stage, and the vanguard pair otherwise.
 func (w *World) setupEncounterStage() {
 	s, route := w.currentWingStage()
@@ -821,4 +840,19 @@ func (w *World) appendWingStageExt(dst *protocol.Snapshot) {
 		}
 	}
 	dst.Ext = protocol.ExtSet(dst.Ext, protocol.ExtTagWingStage, protocol.AppendWingStage(nil, v))
+}
+
+// NoteInstanceQueued keeps the pending instance move of peers alive while their server waits for a free instance room (its instance room cap is reached), so the move neither times out nor lets the party start another request, and shows each of them notice. The server refreshes it every few seconds for as long as the party stays queued and cancels the move (CancelTransfer) if the wait runs out.
+func (w *World) NoteInstanceQueued(peers []netplay.PeerID, notice string) {
+	timeout := w.secToTicks(transferTimeoutSec)
+	for _, id := range peers {
+		p := w.players[id]
+		if p == nil || p.isBot {
+			continue
+		}
+		p.shard.transferTicks = timeout
+		if notice != "" {
+			w.markProfileDirty(p.peerID, notice)
+		}
+	}
 }

@@ -50,6 +50,8 @@ func newAdminFixture(t *testing.T) *adminFixture {
 	if err := hub.AttachSanctionStore(store); err != nil {
 		t.Fatal(err)
 	}
+	// Sanction changes are written by a background writer; let it finish before the store closes and TempDir is removed, or a late write recreates the SQLite journal files in a directory being deleted.
+	t.Cleanup(func() { _ = hub.FlushSanctions() })
 	bundle, err := data.Load()
 	if err != nil {
 		t.Fatal(err)

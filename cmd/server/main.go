@@ -54,6 +54,8 @@ func main() {
 	hubSize := flag.Int("hub-size", server.DefaultHubCapacity, "maximum players per open-world hub shard (with -hub)")
 	instanceSize := flag.Int("instance-size", sim.MaxInstanceHumans, "maximum players per dungeon/raid instance room (with -hub)")
 	maxRooms := flag.Int("max-rooms", 64, "maximum concurrent active rooms (DoS protection)")
+	maxInstanceRooms := flag.Int("max-instance-rooms", 0, "maximum concurrent dungeon/raid instance rooms, counted separately from -max-rooms; parties entering while it is reached wait in a queue (0: instances are limited by -max-rooms only)")
+	shutdownCountdown := flag.Duration("shutdown-countdown", defaultShutdownCountdown, "on SIGTERM/SIGINT, refuse new logins and broadcast a shutdown countdown to online players for this long before the rooms stop and every save is flushed")
 	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI party companions")
 	startHub := flag.Bool("hub", true, "quick-join large open-world hub shards and run every dungeon in its own per-party instance room (false: legacy dungeon-only rooms)")
@@ -118,12 +120,14 @@ func main() {
 			HubCapacity:      *hubSize,
 			InstanceCapacity: *instanceSize,
 			MaxRooms:         *maxRooms,
+			MaxInstanceRooms: *maxInstanceRooms,
 			TickRate:         *rate,
 			FillBots:         *fillBots,
 			StartInHub:       *startHub,
 			Store:            store,
 			IdleTimeout:      *idle,
 		},
+		shutdownCountdown: *shutdownCountdown,
 	}, logger)
 	if err != nil {
 		logger.Error("exit", "event", "server.exit", "err", err)
@@ -164,10 +168,20 @@ type runConfig struct {
 	presenceLogEvery time.Duration
 	// now is the clock of the admin API and the account service; nil uses time.Now.
 	now func() time.Time
+	// shutdownCountdown is how long a stopping server refuses new logins and counts down to online players before its rooms stop; zero stops at once after one notice.
+	shutdownCountdown time.Duration
+	// shutdownFlushTimeout bounds stopping the rooms and flushing every profile, social and sanction write after the countdown; zero uses defaultShutdownFlushTimeout.
+	shutdownFlushTimeout time.Duration
 }
 
-// defaultReadyStall bounds a healthy Host loop's gap between transport drains; the loop normally drains every few milliseconds.
-const defaultReadyStall = 5 * time.Second
+// defaultReadyStall bounds a healthy Host loop's gap between transport drains and every room loop's gap between ticks; both normally run every few milliseconds (a 30 Hz room every 33 ms).
+const defaultReadyStall = 2 * time.Second
+
+// defaultShutdownCountdown is the -shutdown-countdown default: long enough for players to finish a pull's last seconds, short of the usual 30 s orchestrator termination grace once the 10 s flush bound is added.
+const defaultShutdownCountdown = 10 * time.Second
+
+// defaultShutdownFlushTimeout bounds the stop-and-flush phase of a graceful shutdown; past it run reports an error (exit status 1) instead of exiting cleanly with writes still pending.
+const defaultShutdownFlushTimeout = 10 * time.Second
 
 // storePingTimeout bounds the store reachability check behind /readyz.
 const storePingTimeout = time.Second
@@ -291,6 +305,8 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 	if logger == nil {
 		logger = discardLogger()
 	}
+	authFails := &authFailureCounter{}
+	logger = slog.New(authFails.wrap(logger.Handler()))
 	if err := validateConfig(rc); err != nil {
 		return err
 	}
@@ -433,6 +449,7 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 		)
 		health.AddCollector(server.SaveQueueCollector(saves))
 		health.AddCollector(server.SocialQueueCollector(social))
+		health.AddCollector(authFails.collector())
 	}
 
 	matchLog := func(what string) func(uint64) {
@@ -483,6 +500,12 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 		instrumentServer(srv, "udp", logger)
 		servers = append(servers, srv)
 		closers = append(closers, udp.Close)
+	}
+
+	if health != nil {
+		// Room, tick, player, snapshot, instance queue, anti-cheat and economy series need the servers, which exist only now.
+		health.AddCollector(server.RuntimeCollector(servers...))
+		health.AddCollector(server.OpsCollector(opsHub, servers...))
 	}
 
 	var svc *auth.Service
@@ -557,8 +580,19 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 
 	defer closeAll()
 
-	runCtx, cancel := context.WithCancel(ctx)
+	// The rooms run until the shutdown countdown after ctx ends (SIGTERM/SIGINT) has finished, not until ctx itself ends.
+	runCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancel()
+	stopping := make(chan time.Time, 1)
+	go func() {
+		select {
+		case <-ctx.Done():
+			drainServers(runCtx, servers, health, rc.shutdownCountdown, logger)
+			stopping <- time.Now()
+			cancel()
+		case <-runCtx.Done():
+		}
+	}()
 
 	var bg sync.WaitGroup
 	bg.Go(func() { logSaveQueue(runCtx, saves, saveQueueLogInterval, logger) })
@@ -582,24 +616,49 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 			}
 		}(srv)
 	}
-	wg.Wait()
-	close(errCh)
-	cancel()
-	bg.Wait()
-	// Write the last guild, Auction House and friend changes the stopped rooms made.
-	if err := social.Flush(); err != nil {
-		logger.Error("shutdown: social registry writes failed", "event", "shutdown.social", "err", err, "pending", social.Stats().Pending)
+	flushed := make(chan struct{})
+	go func() {
+		defer close(flushed)
+		wg.Wait()
+		close(errCh)
+		cancel()
+		bg.Wait()
+		// Write the last guild, Auction House and friend changes the stopped rooms made.
+		if err := social.Flush(); err != nil {
+			logger.Error("shutdown: social registry writes failed", "event", "shutdown.social", "err", err, "pending", social.Stats().Pending)
+		}
+		// Bans, mutes and expiry prunes are written by a background writer; wait for it so a sanction issued just before shutdown is not lost.
+		if err := opsHub.FlushSanctions(); err != nil {
+			logger.Error("shutdown: sanction writes failed", "event", "shutdown.sanctions", "err", err)
+		}
+		// Every server has stopped and each room's OnStop has queued and flushed its players, so this final flush writes whatever is left (retries, offline mail) before the store closes.
+		if err := saves.Close(); err != nil {
+			logger.Error("shutdown: some character saves could not be written", "event", "save.error", "err", err, "queue", saves.Stats().String())
+		} else {
+			logger.Info("shutdown: character saves flushed", "event", "shutdown.saves", "queue", saves.Stats().String())
+		}
+	}()
+	select {
+	case <-flushed:
+	case <-runCtx.Done():
+		// The countdown ended (or a server failed): stopping the rooms and flushing every profile, social and sanction write must finish within the flush bound.
+		flushTimeout := rc.shutdownFlushTimeout
+		if flushTimeout <= 0 {
+			flushTimeout = defaultShutdownFlushTimeout
+		}
+		timer := time.NewTimer(flushTimeout)
+		defer timer.Stop()
+		select {
+		case <-flushed:
+		case <-timer.C:
+			logger.Error("shutdown: stopping rooms and flushing saves exceeded the flush bound", "event", "shutdown.timeout", "timeout", flushTimeout.String(), "queue", saves.Stats().String(), "social_pending", social.Stats().Pending)
+			return fmt.Errorf("shutdown: rooms and saves not flushed within %s", flushTimeout)
+		}
 	}
-	// Bans, mutes and expiry prunes are written by a background writer; wait for it so a sanction issued just before shutdown is not lost.
-	if err := opsHub.FlushSanctions(); err != nil {
-		logger.Error("shutdown: sanction writes failed", "event", "shutdown.sanctions", "err", err)
-	}
-
-	// Every server has stopped and each room's OnStop has queued and flushed its players, so this final flush writes whatever is left (retries, offline mail) before the store closes.
-	if err := saves.Close(); err != nil {
-		logger.Error("shutdown: some character saves could not be written", "event", "save.error", "err", err, "queue", saves.Stats().String())
-	} else {
-		logger.Info("shutdown: character saves flushed", "event", "shutdown.saves", "queue", saves.Stats().String())
+	select {
+	case at := <-stopping:
+		logger.Info("shutdown complete", "event", "shutdown.done", "flush", time.Since(at).String())
+	default:
 	}
 
 	for err := range errCh {
@@ -721,7 +780,7 @@ func serveHTTP(addr string, tlsCfg *tls.Config, handler http.Handler, logger *sl
 	return ln.Addr(), nil
 }
 
-// ready backs /readyz: the character store must answer a ping and every server's Host loop must be running and draining its transport.
+// ready backs /readyz: the character store must answer a ping within storePingTimeout, every server's Host loop must be running and draining its transport, and no running room's loop may have gone maxStall without starting a tick.
 func ready(servers []*server.Server, pinger progression.Pinger, maxStall time.Duration, logger *slog.Logger) bool {
 	if pinger != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), storePingTimeout)
@@ -737,6 +796,10 @@ func ready(servers []*server.Server, pinger progression.Pinger, maxStall time.Du
 	}
 	now := time.Now()
 	for _, srv := range servers {
+		if room, stalled := srv.StalledRoom(now, maxStall); stalled {
+			logger.Warn("readyz: room loop stalled", "event", "readyz.room_stall", "room", fmt.Sprintf("dungeon-%d", room), "max_stall", maxStall.String())
+			return false
+		}
 		if !srv.Healthy(now, maxStall) {
 			return false
 		}

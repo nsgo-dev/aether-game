@@ -258,3 +258,31 @@ func TestCompanionsDisabledForRaidsAndMythicPlus(t *testing.T) {
 		})
 	}
 }
+
+// While a trash pack seals the boss, a player whose target is the boss (or nothing valid) is pointed at the nearest living pack add, so attacks are not absorbed by the seal; on a boss stage the boss is the target again.
+func TestSealedBossTargetFallsBackToNearestPackAdd(t *testing.T) {
+	w := newWingRunWorld(t, 77, 0)
+	if !w.bossSealed() {
+		t.Fatal("a wing run opens on a sealed trash stage")
+	}
+	w.ApplyInput(scriptedPeer, protocol.Input{TargetID: BossEntityID})
+	w.Step()
+	p := w.players[scriptedPeer]
+	if p.targetID == BossEntityID {
+		t.Fatal("the sealed boss must not stay the player's target")
+	}
+	nearest := w.sealedTargetFallback(p)
+	if p.targetID != nearest || w.wingAdd(p.targetID) == nil {
+		t.Fatalf("target = %d, want the nearest living pack add %d", p.targetID, nearest)
+	}
+
+	w.skipWingToFinalBoss()
+	if w.bossSealed() {
+		t.Fatal("the final boss stage is not sealed")
+	}
+	w.ApplyInput(scriptedPeer, protocol.Input{TargetID: BossEntityID})
+	w.Step()
+	if p.targetID != BossEntityID {
+		t.Fatalf("with no pack left the boss is the target again, got %d", p.targetID)
+	}
+}

@@ -82,6 +82,8 @@ type LiveOpsHub struct {
 	listeners []func(target string, kind uint8, reason string)
 	// holds are short in-memory join blocks keyed by canonical name (see HoldCharacter): IsBanned reports them, so the join path every server already runs refuses the character while an operator rewrites its save.
 	holds map[string]holdEntry
+	// metrics are the anti-cheat and economy gauges exported on /metrics (see metrics.go).
+	metrics opsMetrics
 }
 
 type holdEntry struct {
@@ -721,6 +723,7 @@ func (w *World) recordAntiCheatViolation(p *playerState, flag uint8, scoreDelta 
 	if len(p.ac.alerts) > 6 {
 		p.ac.alerts = p.ac.alerts[:6]
 	}
+	w.ensureOpsHub().metrics.antiCheatFlags.Add(1)
 	w.ensureOpsHub().RecordAntiCheatAlert(msg)
 	w.markProfileDirty(p.peerID, "反作弊安全盾告警："+detail)
 }
