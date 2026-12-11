@@ -313,26 +313,7 @@ func TestLockoutsResetAtTheConfiguredHourAndPersistAcrossRestart(t *testing.T) {
 		t.Fatal("returning to the current week must not reset the lockout again")
 	}
 
-	path := t.TempDir() + "/lockouts.db"
-	store, err := progression.OpenSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("OpenSQLiteStore: %v", err)
-	}
-	if err := store.Save(p.Snapshot()); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if err := store.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	reopened, err := progression.OpenSQLiteStore(path)
-	if err != nil {
-		t.Fatalf("reopen: %v", err)
-	}
-	defer reopened.Close()
-	snap, ok, err := reopened.Load(p.Name)
-	if err != nil || !ok {
-		t.Fatalf("Load after reopen: ok=%v err=%v", ok, err)
-	}
+	snap := reopenedSnapshot(t, p.Snapshot())
 	back, err := progression.NewProfile(bundle, p.Name, 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)

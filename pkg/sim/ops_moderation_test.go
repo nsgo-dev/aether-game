@@ -55,13 +55,6 @@ func opsTestWorld(t *testing.T, name string) (*World, *playerState, *LiveOpsHub,
 	return w, w.players[1], hub, clk
 }
 
-// stepSeconds advances w by whole seconds of ticks.
-func stepSeconds(w *World, sec int) {
-	for range sec * w.tickRate {
-		w.Step()
-	}
-}
-
 func alertsBy(hub *LiveOpsHub, detector, action string) []CheatAlert {
 	var out []CheatAlert
 	for _, a := range hub.CheatAlerts() {
