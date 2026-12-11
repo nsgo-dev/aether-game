@@ -440,9 +440,16 @@ func (p *Profile) RecordPvPResultAt(now time.Time, kind PvPKind, won bool, oppRa
 		}
 		summary = fmt.Sprintf("AI 陪练赛对阵【%s】%s（陪练赛不计积分）", opponents, outcome)
 	}
-	p.Economy.Honor += honorGain
+	honorCapped := false
+	if honorGain > 0 {
+		credited := p.creditCurrency(CurrencyHonor, honorGain)
+		honorCapped = credited < honorGain
+		honorGain = credited
+	}
 	if honorGain > 0 {
 		summary += fmt.Sprintf("，荣誉 +%d", honorGain)
+	} else if honorCapped {
+		summary += fmt.Sprintf("（荣誉已达上限 %d）", CurrencyCap(CurrencyHonor))
 	} else if won || kind.Rated() || kind == PvPBattleground {
 		summary += "（今日赏金次数已用完）"
 	}
@@ -467,7 +474,7 @@ func (p *Profile) BuyHonorReward(idx int) (HonorShopDef, error) {
 	p.Economy.Honor -= item.HonorCost
 	p.Realm.HonorBoughtMask |= bit
 	p.creditGold(item.Gold)
-	p.Economy.Crystals += item.Crystals
+	p.creditCurrency(CurrencyCrystals, item.Crystals)
 	if item.Shards > 0 {
 		p.AddBagItemOrMail("aether-shard", item.Shards, "荣誉军需官", "军需奖励补发："+item.Name)
 	}
@@ -533,7 +540,7 @@ func (p *Profile) ClaimFactionTierReward(factionIdx, tierIdx int) (string, error
 	}
 	p.Realm.FactionClaimedMask |= bit
 	p.creditGold(rew.Gold)
-	p.Economy.Crystals += rew.Crystals
+	p.creditCurrency(CurrencyCrystals, rew.Crystals)
 	if rew.Shards > 0 {
 		p.AddBagItemOrMail("aether-shard", rew.Shards, fac.Name, "阵营声望奖励补发")
 	}
@@ -628,7 +635,7 @@ func (p *Profile) ClaimWeeklyLeaderboardReward(bestRank uint8) (crystals int, go
 	default:
 		crystals, gold = 160, 260
 	}
-	p.Economy.Crystals += crystals
+	p.creditCurrency(CurrencyCrystals, crystals)
 	p.creditGold(gold)
 	return crystals, gold, nil
 }
@@ -661,6 +668,6 @@ func (p *Profile) StudyCodexEntry(idx int) (CodexEntryDef, error) {
 		return entry, fmt.Errorf("【%s】图鉴研习奖励已领取", entry.Name)
 	}
 	p.Realm.CodexClaimedMask |= bit
-	p.Economy.Crystals += entry.RewardCry
+	p.creditCurrency(CurrencyCrystals, entry.RewardCry)
 	return entry, nil
 }

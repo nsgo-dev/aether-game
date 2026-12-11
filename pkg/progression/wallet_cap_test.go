@@ -159,6 +159,53 @@ func TestFestivalCreditsRespectTokenAndCrystalCaps(t *testing.T) {
 	}
 }
 
+// TestRealmRewardsRespectWalletCaps routes the realm credits (PvP honor, the weekly leaderboard and Codex study crystals) through the capped credit path: balances stop at the cap, crystal overflow is mailed, and a capped honor reward says so instead of claiming the daily bounty is spent.
+func TestRealmRewardsRespectWalletCaps(t *testing.T) {
+	p := newHardeningProfile(t, "Champion")
+	p.EnsureEconomyInitialized()
+
+	p.Economy.Honor = MaxHonor - 4
+	_, honor, summary := p.RecordPvPResultAt(time.Now(), PvPBattleground, true, 1200, "测试对手")
+	if honor != 4 || p.Economy.Honor != MaxHonor || !strings.Contains(summary, "荣誉 +4") {
+		t.Fatalf("near-cap honor: gain %d balance %d summary %q", honor, p.Economy.Honor, summary)
+	}
+	_, honor, summary = p.RecordPvPResultAt(time.Now(), PvPBattleground, true, 1200, "测试对手")
+	if honor != 0 || p.Economy.Honor != MaxHonor || !strings.Contains(summary, "荣誉已达上限") || strings.Contains(summary, "赏金次数已用完") {
+		t.Fatalf("at-cap honor: gain %d balance %d summary %q", honor, p.Economy.Honor, summary)
+	}
+	p.TakeCapNotices()
+
+	_, cr0 := mailedCurrency(p)
+	p.Economy.Crystals = MaxCrystals - 10
+	crystals, _, err := p.ClaimWeeklyLeaderboardReward(50)
+	if err != nil {
+		t.Fatalf("ClaimWeeklyLeaderboardReward: %v", err)
+	}
+	if _, cr := mailedCurrency(p); p.Economy.Crystals != MaxCrystals || cr-cr0 != crystals-10 {
+		t.Fatalf("leaderboard crystals: balance %d, mailed %d of %d", p.Economy.Crystals, cr-cr0, crystals)
+	}
+
+	idx := -1
+	for i, e := range CodexCatalog {
+		if e.RewardCry > 0 {
+			idx = i
+			break
+		}
+	}
+	if idx < 0 {
+		t.Fatal("no Codex entry rewards crystals")
+	}
+	if _, err := p.StudyCodexEntry(idx); err != nil {
+		t.Fatalf("StudyCodexEntry: %v", err)
+	}
+	if p.Economy.Crystals != MaxCrystals {
+		t.Fatalf("Codex study pushed crystals to %d past the cap", p.Economy.Crystals)
+	}
+	if len(p.TakeCapNotices()) != 2 {
+		t.Fatal("both crystal overflows must queue a notice")
+	}
+}
+
 // TestRestoreClampsWalletCurrencies bounds corrupted Crystals, Valor, Honor and Festival Token balances on Restore and reports each correction.
 func TestRestoreClampsWalletCurrencies(t *testing.T) {
 	src := newHardeningProfile(t, "Corrupt")

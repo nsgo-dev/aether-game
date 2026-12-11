@@ -799,8 +799,8 @@ func (w *World) handleOpsAction(p *playerState, arg uint8) {
 
 	case arg == protocol.OpsActGMCrystals500:
 		p.profile.EnsureEconomyInitialized()
-		p.profile.Economy.Crystals += 500
-		notice = "[GM] 已发放 +500 星辉结晶"
+		got := p.profile.CreditCurrency(progression.CurrencyCrystals, 500)
+		notice = fmt.Sprintf("[GM] 已发放 +%d 星辉结晶", got)
 
 	case arg == protocol.OpsActGMLevelUp:
 		p.profile.AddXP(p.profile.NextLevelXP())
@@ -949,10 +949,10 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 				}
 			}
 			p.profile.EnsureEconomyInitialized()
-			p.profile.Economy.Crystals += amt
+			got := p.profile.CreditCurrency(progression.CurrencyCrystals, amt)
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%d 结晶", amt))
-			return gmReply(fmt.Sprintf("已为 %s 发放 %d 星辉结晶", p.name, amt)), true
+			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%d 结晶", got))
+			return gmReply(fmt.Sprintf("已为 %s 发放 %d 星辉结晶", p.name, got)), true
 		case "level":
 			w.handleOpsAction(p, protocol.OpsActGMLevelUp)
 			return gmReply(fmt.Sprintf("角色已升至 Lv.%d", p.profile.Level)), true
