@@ -2277,6 +2277,14 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 		})
 		return node
 	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+	// PartyHero must join before the second character: the first human in a room becomes its leader, and only the leader may launch the party into a dungeon. Dialing the peer right away lets it win the join on a slow runner.
+	for deadline := time.Now().Add(6 * time.Second); !state.hasSnap; {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for PartyHero to join the room")
+		}
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
 	peer := dialTestPeer(t, lb, "party-sys-room", "岚雀", 1)
 
 	waitFor := func(cond func() bool, msg string) {

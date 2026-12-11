@@ -156,6 +156,8 @@ func TestAuctionLetterRedeliveryAfterRestartIsNoOp(t *testing.T) {
 	}
 	pending := rows[0]
 	w.pumpAuctionLetters()
+	// Seller is offline, so the courier delivers on a background job and only then queues the row's deletion; Flush alone can run before that.
+	w.courier().waitJobs()
 	if err := social.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
@@ -169,6 +171,7 @@ func TestAuctionLetterRedeliveryAfterRestartIsNoOp(t *testing.T) {
 	restarted := NewLiveOpsHub()
 	w2 := newSharedWorld(t, 863, store, restarted)
 	w2.pumpAuctionLetters()
+	w2.courier().waitJobs()
 	if err := w2.social().Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
