@@ -333,12 +333,9 @@ func (a *clientApp) trainerModal() core.Node {
 								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 								Children: []core.Node{
 									core.Text{
+										TestID: "trainer-talent-points",
 										ContentFunc: func() string {
-											pts := uint8(0)
-											if prof := a.profileSig.Get(); prof != nil {
-												pts = prof.TalentPoints
-											}
-											return fmt.Sprintf("可用天赋点数：%d · 每次升级自动获得 1 点", pts)
+											return talentPointsSummary(a.profileSig.Get())
 										},
 										Style: core.Style{Color: aeGoldDarkText, FontSize: 12.5, FontWeight: core.FontWeightBold},
 									},
@@ -354,7 +351,11 @@ func (a *clientApp) trainerModal() core.Node {
 										},
 										Style: core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(5, 13)},
 										Children: []core.Node{
-											core.Text{Content: "导师免费洗点", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+											core.Text{
+												TestID:      "trainer-reset-label",
+												ContentFunc: func() string { return talentRespecLabel(a.profileSig.Get()) },
+												Style:       core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
+											},
 										},
 									},
 								},

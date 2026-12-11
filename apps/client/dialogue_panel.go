@@ -302,7 +302,7 @@ func (a *clientApp) dialogueNPCCardInfo(node string) (pill, status, title, desc,
 			pts = int(prof.TalentPoints)
 		}
 		return "职业训练师", "可进修", npc.Name, npc.Title,
-			fmt.Sprintf("· 当前专精：%s · 可用天赋点：%d\n· 支持 6 槽技能进修、免费洗点与专精切换", zhClass(cls), pts)
+			fmt.Sprintf("· 当前专精：%s · 可用天赋点：%d\n· 支持 6 槽技能进修、付费重置天赋与专精切换", zhClass(cls), pts)
 	case world.NPCRoleMerchant:
 		gold, bb := uint32(0), 0
 		if prof != nil {

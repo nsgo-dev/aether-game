@@ -156,6 +156,7 @@ type resolvedTooltipItem struct {
 	setLines      []tooltipSetLine
 	compareLabel  string
 	compareDeltas []tooltipStatDelta
+	coreLines     []tooltipCoreLine
 	desc          string
 	hint          string
 }
@@ -358,6 +359,11 @@ func (a *clientApp) resolveHoveredItem() (resolvedTooltipItem, bool) {
 		stats:       a.itemStatLines(itemID, enhance),
 		desc:        zhItemDesc(a.bundle, itemID),
 	}
+	wornIdx := -1
+	if isEquip {
+		wornIdx = t.slotIdx
+	}
+	res.coreLines = coreLoopTooltipLines(a.bundle, prof, a.activeClassIdx(), itemID, wornIdx)
 
 	switch {
 	case def.Equip != "":
@@ -649,6 +655,48 @@ func (a *clientApp) itemTooltipOverlay() core.Node {
 									return fmt.Sprintf("物品等级 %d", info.ilvl)
 								},
 								Style: core.Style{Color: core.RGB(0xfacc15), FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+							}
+						},
+					},
+
+					// Core-loop lines: durability with low / broken warnings, equip requirements, consumable cooldown category
+					core.Show{
+						When: func() bool {
+							info, ok := a.resolveHoveredItem()
+							return ok && len(info.coreLines) > 0
+						},
+						Then: func(*core.Scope) core.Node {
+							coreRow := func(idx int) core.Node {
+								return core.Show{
+									When: func() bool {
+										info, ok := a.resolveHoveredItem()
+										return ok && idx < len(info.coreLines)
+									},
+									Then: func(*core.Scope) core.Node {
+										return core.Text{
+											TestID: fmt.Sprintf("item-tooltip-core-%d", idx),
+											ContentFunc: func() string {
+												info, ok := a.resolveHoveredItem()
+												if !ok || idx >= len(info.coreLines) {
+													return ""
+												}
+												return info.coreLines[idx].text
+											},
+											StyleFunc: func() core.Style {
+												col := coreLineOK
+												if info, ok := a.resolveHoveredItem(); ok && idx < len(info.coreLines) {
+													col = info.coreLines[idx].color
+												}
+												return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightSemibold}
+											},
+										}
+									},
+								}
+							}
+							return core.View{
+								TestID:   "item-tooltip-core",
+								Style:    core.Style{Gap: 2},
+								Children: []core.Node{coreRow(0), coreRow(1), coreRow(2), coreRow(3), coreRow(4)},
 							}
 						},
 					},

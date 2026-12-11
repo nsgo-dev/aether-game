@@ -133,19 +133,26 @@ func (a *clientApp) talentModal() core.Node {
 					core.Text{
 						TestID: "talent-points",
 						ContentFunc: func() string {
-							pts := uint8(0)
-							if prof := a.profileSig.Get(); prof != nil {
-								pts = prof.TalentPoints
-							}
-							return fmt.Sprintf("可用天赋点：%d · 天赋加成实时作用于角色属性与战斗技能", pts)
+							return talentPointsSummary(a.profileSig.Get())
 						},
 						Style: core.Style{Color: aeTextSubOnCr, FontSize: 12, FontWeight: core.FontWeightSemibold},
 					},
-					creamLinePillBtn("talent-reset", "重置天赋", func() {
-						if a.session != nil {
-							_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdInvestTalent, Arg: 255})
-						}
-					}),
+					base.Button{
+						TestID: "talent-reset",
+						OnPress: func(core.PressEvent) {
+							if a.session != nil {
+								_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdInvestTalent, Arg: 255})
+							}
+						},
+						Style: core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(5, 13)},
+						Children: []core.Node{
+							core.Text{
+								TestID:      "talent-reset-label",
+								ContentFunc: func() string { return talentRespecLabel(a.profileSig.Get()) },
+								Style:       core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
+							},
+						},
+					},
 				},
 			},
 		},
