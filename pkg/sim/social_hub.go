@@ -1804,9 +1804,11 @@ func (s *SocialHub) LFGEnqueue(w *World, name string, class, role uint8, level u
 	defer s.mu.Unlock()
 	s.removeLFGLocked(key)
 	e := &lfgEntry{key: key, name: name, class: class, role: role, level: level, isRaid: isRaid, random: random, diff: diff, wing: wing, since: now, world: w}
+	// w is the caller's own World, so reading its shard role here is safe.
+	sharedHub := w != nil && w.shard.role == RoleHub
 	for _, leader := range s.lfg {
-		// Co-queued players in the same room already pair through the room's own ready check (promoteQueueToReady); the hub only bridges rooms.
-		if leader.world == w {
+		// Co-queued players in the same standalone room already pair through the room's own ready check (promoteQueueToReady). A hub shard holds many unrelated players and enters dungeons per party, so its players group through the finder like players in other rooms.
+		if leader.world == w && !sharedHub {
 			continue
 		}
 		if !leader.compatible(e) || now.Sub(leader.since) > lfgMaxGroupWait || !leader.hasRoom(role) {

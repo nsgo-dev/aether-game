@@ -14,6 +14,9 @@ func (s *Session) SwitchRoom(tag string) {
 	s.reject = protocol.JoinReject{}
 	s.hasSnapshot = false
 	s.hasPrev = false
+	// Snapshots the old room already sent are still in flight; drop them until the destination room's Welcome, since that room's ticks start over. Transferring reports this switch with a zero ZoneTransfer.
+	s.transfer = protocol.ZoneTransfer{}
+	s.moving = true
 }
 
 // Room reports the room tag the session joins (empty = quick join into any public room).

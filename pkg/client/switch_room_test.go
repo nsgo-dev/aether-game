@@ -63,3 +63,40 @@ func TestFollowRoomTransferRejoinsOncePerSeq(t *testing.T) {
 		t.Fatal("a transfer must be followed once per Seq")
 	}
 }
+
+func TestSwitchRoomDropsOldRoomSnapshotsUntilWelcome(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srv := hub.AddPeer(1)
+	cli := hub.AddPeer(2)
+	sess := client.NewSession(cli, 1, client.Options{Name: "Kazuha"})
+	defer sess.Close()
+
+	_ = sess.Step(protocol.Input{})
+	_ = srv.Send(2, netplay.ChannelReliableOrdered, protocol.EncodeWelcome(protocol.Welcome{RoomID: 1, PeerID: 2, TickRate: 30}))
+	_ = srv.Send(2, netplay.ChannelUnreliable, protocol.EncodeSnapshot(protocol.Snapshot{RoomID: 1, Tick: 900}))
+	sess.Poll()
+	if !sess.HasSnapshot() {
+		t.Fatal("expected the first room's snapshot")
+	}
+
+	sess.SwitchRoom("room-7")
+	if zt, moving := sess.Transferring(); !moving || zt.Kind != 0 {
+		t.Fatalf("a room switch must report a client-side transfer, got %+v moving=%v", zt, moving)
+	}
+	// A snapshot the old room sent before the switch arrives late; its tick numbering belongs to the old room.
+	_ = srv.Send(2, netplay.ChannelUnreliable, protocol.EncodeSnapshot(protocol.Snapshot{RoomID: 1, Tick: 901}))
+	sess.Poll()
+	if sess.HasSnapshot() {
+		t.Fatal("a late snapshot of the old room must be dropped while switching rooms")
+	}
+
+	_ = srv.Send(2, netplay.ChannelReliableOrdered, protocol.EncodeWelcome(protocol.Welcome{RoomID: 7, PeerID: 2, TickRate: 30}))
+	_ = srv.Send(2, netplay.ChannelUnreliable, protocol.EncodeSnapshot(protocol.Snapshot{RoomID: 7, Tick: 1}))
+	sess.Poll()
+	if _, moving := sess.Transferring(); moving {
+		t.Fatal("the destination room's Welcome must end the switch")
+	}
+	if !sess.HasSnapshot() || sess.RoomID() != 7 {
+		t.Fatalf("expected the new room's snapshot, has=%v room=%d", sess.HasSnapshot(), sess.RoomID())
+	}
+}

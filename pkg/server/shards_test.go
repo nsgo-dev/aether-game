@@ -66,11 +66,25 @@ func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 		}
 	}
 
-	if err := amber.SendChat("/party invite Bennett"); err != nil {
+	// Party invites go through the shared SocialHub: the invitee has to accept before the leader's party holds them.
+	// The hub learns who is online once per second, so the invite is retried until Bennett is known.
+	var lastInvite time.Time
+	stepUntil(t, "invite sent", func() bool {
+		if time.Since(lastInvite) > 500*time.Millisecond {
+			lastInvite = time.Now()
+			_ = amber.SendChat("/party invite Bennett")
+		}
+		return hasChat(bennett, func(m protocol.ChatMessage) bool {
+			return m.System && strings.Contains(m.Text, "Amber") && strings.Contains(m.Text, "/accept")
+		})
+	}, all...)
+	if err := bennett.SendChat("/accept"); err != nil {
 		t.Fatal(err)
 	}
 	stepUntil(t, "party formed", func() bool {
-		return hasChat(amber, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "Bennett") })
+		return hasChat(amber, func(m protocol.ChatMessage) bool {
+			return m.System && strings.Contains(m.Text, "Bennett 加入了你的队伍")
+		})
 	}, all...)
 
 	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
@@ -164,6 +178,38 @@ func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 		}
 		return true
 	}, all...)
+}
+
+// Social transfers (party invites, LFG groups, the trip back after a PvP match) name rooms by their automatic "room-<id>" tag, and hub instances end as soon as they empty. A tag whose room is gone must lead back to the open world instead of a fresh, empty standalone room.
+func TestClosedAutoRoomTagFallsBackToTheHub(t *testing.T) {
+	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
+	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber"})
+	diluc := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Diluc", Room: "room-99999"})
+	defer amber.Close()
+	defer diluc.Close()
+
+	stepUntil(t, "amber seated", amber.HasSnapshot, amber)
+	hub := amber.RoomID()
+	stepUntil(t, "diluc seated", diluc.HasSnapshot, amber, diluc)
+	if diluc.RoomID() != hub {
+		t.Fatalf("a closed automatic tag must quick-join the hub %d, got room %d", hub, diluc.RoomID())
+	}
+	if n := len(srv.Rooms.List()); n != 1 {
+		t.Fatalf("no extra room may be created for a closed automatic tag, have %d rooms", n)
+	}
+
+	// A player already in the hub who follows a stale transfer stays where they are.
+	amber.SwitchRoom("room-99998")
+	stepUntil(t, "amber welcomed back", func() bool {
+		_, moving := amber.Transferring()
+		return !moving && amber.HasSnapshot()
+	}, amber, diluc)
+	if amber.RoomID() != hub {
+		t.Fatalf("a stale transfer must keep the player in hub %d, got room %d", hub, amber.RoomID())
+	}
+	if n := len(srv.Rooms.List()); n != 1 {
+		t.Fatalf("a stale transfer must not create a room, have %d rooms", n)
+	}
 }
 
 func TestWhisperToOfflinePlayerGetsPrivateNotice(t *testing.T) {

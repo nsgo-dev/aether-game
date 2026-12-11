@@ -231,7 +231,7 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已加入真人玩家 %s 的队伍，由队长确认进入副本", leader))
 		return
 	}
-	if hub.OtherWorldsOnline(w) {
+	if hub.OtherWorldsOnline(w) || (w.shard.role == RoleHub && w.HumanCount() > 1) {
 		p.queue.targetTicks = max(p.queue.targetTicks, lfgHumanWaitSeconds*max(1, w.tickRate))
 	}
 
@@ -375,7 +375,10 @@ func (w *World) promoteQueueToReady(p *playerState) {
 	}
 	w.markProfileDirty(p.peerID, readyMsg)
 
-	// Pair any co-queued human in the same room into the same rolled wing & ready check.
+	// Pair any co-queued human in the same room into the same rolled wing & ready check. A hub shard enters dungeons per party, so pairing every searching stranger there would only pop unrelated ready checks; hub players group through the cross-room finder instead (SocialHub.LFGEnqueue).
+	if w.shard.role == RoleHub {
+		return
+	}
 	for _, id := range w.sortedPeerIDs() {
 		if id == p.peerID {
 			continue

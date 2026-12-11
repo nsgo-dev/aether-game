@@ -549,6 +549,11 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 			return current, nil
 		}
 	}
+	if tag = s.resolveAutoTagLocked(tag); tag == "" && current != nil && s.roomKind[current.ID()] == roomHub {
+		// The destination closed and the peer already stands in the open world.
+		_ = s.ensureRunningLocked(current)
+		return current, nil
+	}
 	// Check room caps before leaving the current room so a rejected switch does not strand the peer outside every room.
 	if s.needsNewRoomLocked(tag) {
 		if err := s.checkRoomCreateLocked(peer, current, time.Now()); err != nil {
@@ -810,6 +815,25 @@ func (s *Server) roomSummaries() []protocol.RoomSummary {
 	return out
 }
 
+// autoRoomTagPrefix starts the join tag ensureRoomTag registers for rooms created without one; the "room-<id>" namespace is reserved for those tags.
+const autoRoomTagPrefix = "room-"
+
+// resolveAutoTagLocked returns tag, or "" (quick join) when tag is an automatic "room-<id>" tag whose room no longer runs. Social transfers (a party invite, an LFG group, the trip back after a PvP match) name the destination by such a tag, and hub instances end as soon as they empty; recreating the tag would seat the player alone in a fresh standalone room instead of the open world.
+func (s *Server) resolveAutoTagLocked(tag string) string {
+	rest, ok := strings.CutPrefix(tag, autoRoomTagPrefix)
+	if !ok || rest == "" || strings.Trim(rest, "0123456789") != "" {
+		return tag
+	}
+	if id, tagged := s.tagged[tag]; tagged {
+		if room, exists := s.Rooms.Get(id); exists && room.State() != gameserver.RoomEnded {
+			return tag
+		}
+		delete(s.tagged, tag)
+		delete(s.roomTag, id)
+	}
+	return ""
+}
+
 // ensureRoomTag returns the join tag of room roomID, registering "room-<id>" for rooms created without one.
 func (s *Server) ensureRoomTag(roomID uint64) string {
 	s.mu.Lock()
@@ -817,7 +841,7 @@ func (s *Server) ensureRoomTag(roomID uint64) string {
 	if tag := s.roomTag[roomID]; tag != "" {
 		return tag
 	}
-	tag := fmt.Sprintf("room-%d", roomID)
+	tag := fmt.Sprintf("%s%d", autoRoomTagPrefix, roomID)
 	if _, taken := s.tagged[tag]; taken {
 		return ""
 	}
