@@ -61,6 +61,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	if !ok || p.isBot {
 		return
 	}
+	p.lastActiveTick = w.tick
 	if !(cmd.Kind == protocol.CmdOpsAction && cmd.Arg == protocol.OpsActGMClearAntiCheat && w.ensureOpsHub().IsGMName(p.name)) {
 		if !w.checkCommandAntiCheat(p, cmd) {
 			return
@@ -218,6 +219,10 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				})
 			}
 		case "crystal-hearth":
+			// Checked before consuming the stone: using it inside an instance pulls the whole room back to the hub.
+			if !w.allowRoomWideHubReturn(p, "副本中仅队长可使用归途石带全队回城") {
+				return
+			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				if w.zone != protocol.ZoneHub {
 					w.returnToHub()
@@ -839,8 +844,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, "Waypoint not yet unlocked")
 			return
 		}
-		if w.zone != protocol.ZoneHub && !w.isRoomLeader(p) {
-			w.markProfileDirty(p.peerID, "副本中仅队长可全队传送回主城")
+		if !w.allowRoomWideHubReturn(p, "副本中仅队长可全队传送回主城") {
 			return
 		}
 		w.teleportPlayer(p, wp.X, wp.Z, wp.Name)
@@ -1067,6 +1071,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			}
 			notice = "Ready check complete: all members ready!"
 		case cmd.Arg == protocol.PartyActLaunch:
+			if !w.requireRoomLeader(p, "仅队长可带队出发进入副本") {
+				return
+			}
 			if !p.profile.InParty() {
 				p.profile.AutoFillPartyTrinity()
 			}
@@ -1210,8 +1217,12 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if len(text) > protocol.MaxChatLen {
 		text = text[:protocol.MaxChatLen]
 	}
+	p.lastActiveTick = w.tick
 
 	lower := strings.ToLower(text)
+	if lower == "/leader" || strings.HasPrefix(lower, "/leader ") {
+		return w.handleLeaderChat(p, text), true
+	}
 	if lower == "/ready" {
 		return protocol.ChatMessage{
 			Sender: "System",
@@ -1222,7 +1233,7 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if lower == "/help" {
 		return protocol.ChatMessage{
 			Sender: "System",
-			Text:   "Commands: /roll [max], /ready, /report <name> <reason>, /redeem <code>, /gm <subcmd>, /help",
+			Text:   "Commands: /roll [max], /ready, /leader [name], /report <name> <reason>, /redeem <code>, /gm <subcmd>, /help",
 			System: true,
 		}, true
 	}

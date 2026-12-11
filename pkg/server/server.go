@@ -4,6 +4,7 @@ package server
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,6 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
@@ -76,6 +78,10 @@ type Server struct {
 	id           uint64
 	peerNames    map[netplay.PeerID]string // canonical name per peer; present exactly while the peer holds its name lock
 	inWorld      map[netplay.PeerID]uint64 // room whose sim.World holds the peer, until that world removes and persists it
+	roomCreates  map[netplay.PeerID][]time.Time
+	bundleOnce   sync.Once
+	bundle       *data.Bundle
+	bundleErr    error
 	started      atomic.Int64
 	stopped      atomic.Int64
 	roomSent     atomic.Int64
@@ -125,6 +131,7 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		id:           serverSeq.Add(1),
 		peerNames:    make(map[netplay.PeerID]string),
 		inWorld:      make(map[netplay.PeerID]uint64),
+		roomCreates:  make(map[netplay.PeerID][]time.Time),
 	}
 	if s.names == nil {
 		s.names = NewNameLocks()
@@ -178,6 +185,7 @@ func (s *Server) onEvent(ev netplay.PeerEvent) {
 	if ev.Kind == netplay.PeerLeft || ev.Kind == netplay.PeerDropped {
 		// Host has already removed the peer from every room. If a world still holds the player, its match releases the name lock after RemovePlayer has persisted the profile, so a fast reconnect cannot load a stale save.
 		s.mu.Lock()
+		delete(s.roomCreates, ev.Peer)
 		s.releaseIfIdleLocked(ev.Peer)
 		s.mu.Unlock()
 		s.pruneClosedTags()
@@ -246,6 +254,15 @@ func (s *Server) leaveWorld(peer netplay.PeerID, roomID uint64) {
 }
 
 func (s *Server) sendReject(peer netplay.PeerID, text string) {
+	s.sendRejectCode(peer, protocol.JoinRejectGeneric, text)
+}
+
+// sendRejectCode sends a coded MsgJoinReject so the client can leave its pending-join state, followed by the legacy system chat line that older clients display.
+func (s *Server) sendRejectCode(peer netplay.PeerID, code uint8, text string) {
+	rej := protocol.EncodeJoinReject(protocol.JoinReject{Code: code, Reason: text})
+	if err := sendControl(s.Host.Transport, peer, rej); err == nil {
+		s.bytesOut.Add(uint64(len(rej)))
+	}
 	raw := protocol.EncodeChat(protocol.ChatMessage{
 		Sender: "反作弊与运营系统",
 		Text:   text,
@@ -254,6 +271,42 @@ func (s *Server) sendReject(peer netplay.PeerID, text string) {
 	if err := sendControl(s.Host.Transport, peer, raw); err == nil {
 		s.bytesOut.Add(uint64(len(raw)))
 	}
+}
+
+// joinRejectCode maps a seatPeer failure to the MsgJoinReject reason code.
+func joinRejectCode(err error) uint8 {
+	switch {
+	case errors.Is(err, ErrServerFull):
+		return protocol.JoinRejectServerFull
+	case errors.Is(err, ErrRoomCreateRateLimited):
+		return protocol.JoinRejectRateLimited
+	default:
+		return protocol.JoinRejectGeneric
+	}
+}
+
+// profileBundle lazily loads the gameplay data bundle used to validate stored profiles before a Welcome is sent.
+func (s *Server) profileBundle() (*data.Bundle, error) {
+	s.bundleOnce.Do(func() {
+		s.bundle, s.bundleErr = data.Load()
+	})
+	return s.bundle, s.bundleErr
+}
+
+// validateStoredProfile runs the same Restore the room world performs on seat, into a throwaway profile, so corrupt saves are rejected before Welcome instead of stranding the client in a room it can never enter.
+func (s *Server) validateStoredProfile(name string, class uint8, snap progression.ProfileSnapshot) error {
+	bundle, err := s.profileBundle()
+	if err != nil {
+		return err
+	}
+	if n := len(bundle.Classes.Classes); n > 0 {
+		class %= uint8(n)
+	}
+	prof, err := progression.NewProfile(bundle, name, class)
+	if err != nil {
+		return err
+	}
+	return prof.Restore(snap)
 }
 
 func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver.Room {
@@ -296,7 +349,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 				return nil
 			}
 			if ok {
-				if _, migErr := progression.MigrateSnapshot(snap); migErr != nil {
+				if restoreErr := s.validateStoredProfile(name, req.Class, snap); restoreErr != nil {
 					s.sendReject(packet.From, "登录被拒绝：角色存档版本不受支持或已损坏，已阻止登录以保护存档")
 					return nil
 				}
@@ -311,7 +364,8 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		}
 		if !s.names.acquire(canon, s.owner(packet.From)) {
 			s.mu.Unlock()
-			s.sendReject(packet.From, "登录被拒绝：角色名已在线（或正在下线保存），请勿重复登录")
+			// Coded as name-online so a reconnecting client retries after backoff while the previous connection is still being removed and saved.
+			s.sendRejectCode(packet.From, protocol.JoinRejectNameOnline, "登录被拒绝：角色名已在线（或正在下线保存），请勿重复登录")
 			return nil
 		}
 		s.peerNames[packet.From] = canon
@@ -325,11 +379,11 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 
 		joined, err := s.seatPeer(packet.From, req.Room, room)
 		if err != nil {
-			// Keep the lock while a world still holds the player (its match releases it after RemovePlayer); otherwise the peer is in no room and the name is free again.
+			// Room caps are checked before leaving the current room, so a rejected room switch keeps the peer seated. Keep the lock while the peer is still in a room or a world still holds the player (its match releases it after RemovePlayer); otherwise the name is free again.
 			s.mu.Lock()
 			s.releaseIfIdleLocked(packet.From)
 			s.mu.Unlock()
-			s.sendReject(packet.From, "登录被拒绝：加入房间失败（"+err.Error()+"）")
+			s.sendRejectCode(packet.From, joinRejectCode(err), "登录被拒绝：加入房间失败（"+err.Error()+"）")
 			return nil
 		}
 		welcome := protocol.EncodeWelcome(protocol.Welcome{
@@ -383,6 +437,14 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 			_ = s.ensureRunningLocked(current)
 			return current, nil
 		}
+	}
+	// Check room caps before leaving the current room so a rejected switch does not strand the peer outside every room.
+	if s.needsNewRoomLocked(tag) {
+		if err := s.checkRoomCreateLocked(peer, current, time.Now()); err != nil {
+			return nil, err
+		}
+	}
+	if current != nil {
 		s.Rooms.Leave(current.ID(), peer)
 	}
 
@@ -430,10 +492,7 @@ func (s *Server) joinTaggedLocked(tag string, peer netplay.PeerID) (*gameserver.
 		}
 		delete(s.tagged, tag)
 	}
-	if s.cfg.MaxRooms > 0 && len(s.Rooms.List()) >= s.cfg.MaxRooms {
-		return nil, fmt.Errorf("server room limit reached (%d)", s.cfg.MaxRooms)
-	}
-	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
+	room, err := s.createRoomLocked(peer)
 	if err != nil {
 		return nil, err
 	}
@@ -460,10 +519,7 @@ func (s *Server) joinQuickLocked(peer netplay.PeerID) (*gameserver.Room, error) 
 			return join.Room, nil
 		}
 	}
-	if s.cfg.MaxRooms > 0 && len(s.Rooms.List()) >= s.cfg.MaxRooms {
-		return nil, fmt.Errorf("server room limit reached (%d)", s.cfg.MaxRooms)
-	}
-	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
+	room, err := s.createRoomLocked(peer)
 	if err != nil {
 		return nil, err
 	}
@@ -472,6 +528,108 @@ func (s *Server) joinQuickLocked(peer netplay.PeerID) (*gameserver.Room, error) 
 		return nil, err
 	}
 	return join.Room, nil
+}
+
+// Room creation limits. Live rooms (with members, not ended) are capped at MaxRooms; empty rooms waiting for EmptyTimeout still count toward a hard cap of maxTotalRoomsFactor×MaxRooms so join/leave churn cannot pile up unbounded worlds; each peer may create at most roomCreateBurst rooms per roomCreateWindow.
+const (
+	maxTotalRoomsFactor = 2
+	roomCreateBurst     = 6
+	roomCreateWindow    = time.Minute
+)
+
+// Sentinel errors returned by seatPeer so join rejections can carry a reason code.
+var (
+	ErrServerFull            = errors.New("server room limit reached")
+	ErrRoomCreateRateLimited = errors.New("room creation rate limit exceeded")
+)
+
+// needsNewRoomLocked reports whether seating a peer with tag would have to create a room.
+func (s *Server) needsNewRoomLocked(tag string) bool {
+	if tag != "" {
+		id, ok := s.tagged[tag]
+		if !ok {
+			return true
+		}
+		existing, exists := s.Rooms.Get(id)
+		return !exists || existing.State() == gameserver.RoomEnded || len(existing.Members()) >= existing.Capacity()
+	}
+	for _, info := range s.Rooms.List() {
+		if info.Private || info.HasPassword || info.State == gameserver.RoomEnded {
+			continue
+		}
+		if info.Label["tag"] != "" || info.Members >= info.Capacity {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
+// checkRoomCreateLocked enforces the live-room cap, the total-room hard cap and the per-peer creation rate. leaving is the room the peer is about to vacate (nil if none); if the peer is its only member it no longer counts as live.
+func (s *Server) checkRoomCreateLocked(peer netplay.PeerID, leaving *gameserver.Room, now time.Time) error {
+	if limit := s.cfg.MaxRooms; limit > 0 {
+		live, total := 0, 0
+		for _, info := range s.Rooms.List() {
+			total++
+			if info.State == gameserver.RoomEnded || info.Members == 0 {
+				continue
+			}
+			if leaving != nil && info.ID == leaving.ID() && info.Members == 1 && roomHasMember(leaving, peer) {
+				continue
+			}
+			live++
+		}
+		if live >= limit || total >= maxTotalRoomsFactor*limit {
+			return fmt.Errorf("%w (%d)", ErrServerFull, limit)
+		}
+	}
+	if len(s.recentRoomCreatesLocked(peer, now)) >= roomCreateBurst {
+		return fmt.Errorf("%w (%d per %s)", ErrRoomCreateRateLimited, roomCreateBurst, roomCreateWindow)
+	}
+	return nil
+}
+
+// recentRoomCreatesLocked prunes and returns peer's room-creation timestamps inside roomCreateWindow.
+func (s *Server) recentRoomCreatesLocked(peer netplay.PeerID, now time.Time) []time.Time {
+	stamps := s.roomCreates[peer]
+	kept := stamps[:0]
+	for _, at := range stamps {
+		if now.Sub(at) < roomCreateWindow {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) == 0 {
+		delete(s.roomCreates, peer)
+		return nil
+	}
+	s.roomCreates[peer] = kept
+	return kept
+}
+
+// createRoomLocked creates a room for peer after re-checking the creation limits and records the creation for rate limiting.
+func (s *Server) createRoomLocked(peer netplay.PeerID) (*gameserver.Room, error) {
+	now := time.Now()
+	if err := s.checkRoomCreateLocked(peer, nil, now); err != nil {
+		return nil, err
+	}
+	room, err := s.Rooms.Create(s.cfg.RoomCapacity, false)
+	if err != nil {
+		return nil, err
+	}
+	s.roomCreates[peer] = append(s.roomCreates[peer], now)
+	return room, nil
+}
+
+func roomHasMember(room *gameserver.Room, peer netplay.PeerID) bool {
+	if room == nil {
+		return false
+	}
+	for _, m := range room.Members() {
+		if m == peer {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Server) pruneClosedTags() {

@@ -68,6 +68,12 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 		if p.queue.state != protocol.QueueStateReady {
 			return
 		}
+		// Accepting teleports the whole room into the instance, so only the leader may; a non-leader's popped queue is cleared.
+		if !w.isRoomLeader(p) {
+			p.queue = lfgQueueState{}
+			w.markProfileDirty(p.peerID, "仅队长可确认进入副本，已退出匹配队列")
+			return
+		}
 		q := p.queue
 		diff := q.diff % data.DifficultyCount
 		p.queue = lfgQueueState{}

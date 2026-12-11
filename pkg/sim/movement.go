@@ -170,11 +170,18 @@ func (w *World) handleMovementAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, fmt.Sprintf("回城传送冷却中 (%.0fs)", math.Ceil(sec)))
 			return
 		}
+		// Checked before arming the cooldown so a refused recall does not burn it.
+		if !w.allowRoomWideHubReturn(p, "副本中仅队长可全队传送回主城") {
+			return
+		}
 		p.recallCDTicks = w.secToTicks(recallCooldownSec)
 		spot := world.FastTravelSpots[0]
 		w.teleportPlayer(p, spot.X, spot.Z, spot.Name)
 
 	case arg >= protocol.MoveActFastTravelBase && int(arg-protocol.MoveActFastTravelBase) < len(world.FastTravelSpots):
+		if !w.allowRoomWideHubReturn(p, "副本中仅队长可全队传送回主城") {
+			return
+		}
 		spot := world.FastTravelSpots[int(arg-protocol.MoveActFastTravelBase)]
 		w.teleportPlayer(p, spot.X, spot.Z, spot.Name)
 	}

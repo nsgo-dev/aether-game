@@ -24,6 +24,7 @@ import (
 )
 
 func (a *clientApp) disconnect() {
+	a.reconnect.reset()
 	if a.session != nil {
 		_ = a.session.Close()
 		a.session = nil
@@ -129,6 +130,31 @@ func (a *clientApp) connect(startInHub bool) {
 		return
 	}
 
+	ap := a.lobbyAppearance.Get().Normalize()
+	opts := client.Options{
+		Room:       room,
+		Name:       name,
+		Class:      classIdx,
+		Gender:     gender,
+		Appearance: &ap,
+		AuthToken:  authToken,
+	}
+	if a.opts.transport == nil && wsURL != "" {
+		// Remember how to redial so a dropped remote session can rejoin with the same identity.
+		a.reconnect.url = wsURL
+		a.reconnect.serverPeer = serverPeer
+		a.reconnect.opts = opts
+	}
+	a.startSession(tr, serverPeer, opts)
+	a.hud.Set(&hudViewModel{
+		mode:        zhMode(a.mode),
+		className:   zhClass(clsDef),
+		skillLabels: defaultSkills,
+	})
+}
+
+// startSession attaches a fresh client session on tr and resets per-session view state; shared by the initial connect and reconnect attempts.
+func (a *clientApp) startSession(tr netplay.Transport, serverPeer netplay.PeerID, opts client.Options) {
 	a.lobbyError.Set("")
 	a.connLostBanner = ""
 	a.hasSnap = false
@@ -136,23 +162,10 @@ func (a *clientApp) connect(startInHub bool) {
 	a.lastKnownLevel = 0
 	a.combatFeed = nil
 	a.vfx = nil
-	ap := a.lobbyAppearance.Get().Normalize()
-	a.session = client.NewSession(tr, serverPeer, client.Options{
-		Room:       room,
-		Name:       name,
-		Class:      classIdx,
-		Gender:     gender,
-		Appearance: &ap,
-		AuthToken:  authToken,
-	})
+	a.session = client.NewSession(tr, serverPeer, opts)
 	a.inLobby.Set(false)
 	a.actions.Reset()
 	a.focusWorldRoot()
-	a.hud.Set(&hudViewModel{
-		mode:        zhMode(a.mode),
-		className:   zhClass(clsDef),
-		skillLabels: defaultSkills,
-	})
 }
 
 // refreshSavedCharacters reloads the roster from the local store. A List failure is surfaced in the lobby and returned, and the previous roster is kept rather than replaced by an empty one.

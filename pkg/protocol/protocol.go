@@ -14,14 +14,23 @@ import (
 
 // Message type tags occupying byte 0 of every packet payload.
 const (
-	MsgJoin     byte = 1
-	MsgWelcome  byte = 2
-	MsgInput    byte = 3
-	MsgSnapshot byte = 4
-	MsgCommand  byte = 5
-	MsgProfile  byte = 6
-	MsgChat     byte = 7
-	MsgRoomList byte = 8
+	MsgJoin       byte = 1
+	MsgWelcome    byte = 2
+	MsgInput      byte = 3
+	MsgSnapshot   byte = 4
+	MsgCommand    byte = 5
+	MsgProfile    byte = 6
+	MsgChat       byte = 7
+	MsgRoomList   byte = 8
+	MsgJoinReject byte = 9
+)
+
+// Join rejection reason codes carried in MsgJoinReject. Unknown codes must be treated as JoinRejectGeneric.
+const (
+	JoinRejectGeneric     uint8 = 0
+	JoinRejectNameOnline  uint8 = 1
+	JoinRejectServerFull  uint8 = 2
+	JoinRejectRateLimited uint8 = 3
 )
 
 // Wire limits protecting encoders and decoders against malformed inputs.
@@ -4607,6 +4616,40 @@ func DecodeRoomList(b []byte) ([]RoomSummary, error) {
 		}
 	}
 	return out, nil
+}
+
+// JoinReject tells a client its MsgJoin was refused before any Welcome, so it can stop waiting and react to the reason code.
+type JoinReject struct {
+	Code   uint8
+	Reason string
+}
+
+// EncodeJoinReject serializes a MsgJoinReject packet, clamping Reason to MaxChatLen bytes.
+func EncodeJoinReject(m JoinReject) []byte {
+	reason := clampStr(m.Reason, MaxChatLen)
+	buf := make([]byte, 0, 3+len(reason))
+	buf = append(buf, MsgJoinReject, m.Code)
+	return appendString(buf, reason)
+}
+
+// DecodeJoinReject parses a MsgJoinReject packet.
+func DecodeJoinReject(b []byte) (JoinReject, error) {
+	if len(b) < 3 {
+		return JoinReject{}, ErrTruncated
+	}
+	if b[0] != MsgJoinReject {
+		return JoinReject{}, fmt.Errorf("%w: got %d want %d", ErrBadMessage, b[0], MsgJoinReject)
+	}
+	r := reader{b: b[1:]}
+	code, err := r.readU8()
+	if err != nil {
+		return JoinReject{}, err
+	}
+	reason, err := r.readString(MaxChatLen)
+	if err != nil {
+		return JoinReject{}, err
+	}
+	return JoinReject{Code: code, Reason: reason}, nil
 }
 
 func appendF32(dst []byte, v float32) []byte {

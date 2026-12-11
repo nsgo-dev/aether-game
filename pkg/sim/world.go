@@ -75,7 +75,11 @@ type playerState struct {
 	classDef      data.ClassDef
 	isBot         bool
 	profile       *progression.Profile
-	saveFailed    bool // last Store.Save of profile failed; retried by retryFailedSaves
+	saveFailed       bool    // last Store.Save of profile failed; retried by retryFailedSaves
+	joinSeq          uint64  // monotonically increasing seat order, used for leader succession
+	lastActiveTick   uint64  // last tick with real input/command/chat activity
+	lastInputYaw     float32 // previous input yaw, to detect camera-turn activity
+	portalNoticeTick uint64  // last tick a non-leader portal notice was sent
 	maxHealth     float64
 	maxMana       float64
 	x, y, z       float32
@@ -226,6 +230,8 @@ type World struct {
 	nextDropID  uint32
 	players     map[netplay.PeerID]*playerState
 	leaderPeer  netplay.PeerID
+	nextJoinSeq   uint64
+	leaderIdleSec float64 // leader idle window in seconds; <= 0 uses defaultLeaderIdleSec
 	nextEventID uint32
 	events      []timedEvent
 	worldEvent     worldEventRuntimeState
@@ -493,6 +499,9 @@ func (w *World) addParticipant(peer netplay.PeerID, name string, classIdx, gende
 	if err := w.initPlayerProfile(p); err != nil {
 		return err
 	}
+	w.nextJoinSeq++
+	p.joinSeq = w.nextJoinSeq
+	p.lastActiveTick = w.tick
 	w.players[peer] = p
 	if !isBot && w.leaderPeer == 0 {
 		w.leaderPeer = peer
@@ -524,7 +533,15 @@ func (w *World) inTownSafeZone(p *playerState) bool {
 	if p == nil || w.zone != protocol.ZoneHub {
 		return false
 	}
-	return p.x*p.x+p.z*p.z < float32(world.TownSafeRadius*world.TownSafeRadius)
+	return w.inTownSafePoint(p.x, p.z)
+}
+
+// inTownSafePoint reports whether (x, z) lies inside the Sanctuary Town safe zone of the hub.
+func (w *World) inTownSafePoint(x, z float32) bool {
+	if w.zone != protocol.ZoneHub {
+		return false
+	}
+	return x*x+z*z < float32(world.TownSafeRadius*world.TownSafeRadius)
 }
 
 // LastSaveError returns the most recent profile persistence error recorded by this World.
@@ -544,12 +561,10 @@ func (w *World) RemovePlayer(peer netplay.PeerID) {
 	delete(w.players, peer)
 	w.peersDirty = true
 	if w.leaderPeer == peer {
+		// Succession follows join order (longest-seated human first), not the lowest PeerID.
 		w.leaderPeer = 0
-		for _, id := range w.sortedPeerIDs() {
-			if pl := w.players[id]; pl != nil && !pl.isBot {
-				w.leaderPeer = id
-				break
-			}
+		if next := w.earliestJoinedHuman(peer, false); next != nil {
+			w.transferLeader(next, "原队长已离开")
 		}
 	}
 	if w.boss.targetPeer == peer {
@@ -565,6 +580,7 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 		return
 	}
 	w.checkInputAntiCheat(p, &in)
+	w.noteInputActivity(p, in)
 	if p.hasInput {
 		if in.CastSlot == 0 && p.pendingInput.CastSlot != 0 {
 			in.CastSlot = p.pendingInput.CastSlot
@@ -579,6 +595,9 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 func (w *World) Step() {
 	w.tick++
 	w.retryFailedSaves()
+	if w.tick%uint64(max(1, w.tickRate)) == 0 {
+		w.stepLeaderIdle()
+	}
 	w.pruneEvents()
 	w.pruneLootDrops()
 	w.deliverPendingMail()

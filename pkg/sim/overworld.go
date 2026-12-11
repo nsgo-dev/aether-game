@@ -198,14 +198,20 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 			}
 		}
 
-		if w.isRoomLeader(p) {
-			portalR2 := HubPortalRadius * HubPortalRadius
-			if dx, dz := p.x-HubPortalX, p.z-HubPortalZ; dx*dx+dz*dz <= portalR2 {
-				enteredWing = 0
-			} else if dx, dz := p.x-FrostPortalX, p.z-FrostPortalZ; dx*dx+dz*dz <= portalR2 {
-				enteredWing = 1
-			} else if dx, dz := p.x-AstralPortalX, p.z-AstralPortalZ; dx*dx+dz*dz <= portalR2 {
-				enteredWing = 2
+		portalWing := -1
+		portalR2 := HubPortalRadius * HubPortalRadius
+		if dx, dz := p.x-HubPortalX, p.z-HubPortalZ; dx*dx+dz*dz <= portalR2 {
+			portalWing = 0
+		} else if dx, dz := p.x-FrostPortalX, p.z-FrostPortalZ; dx*dx+dz*dz <= portalR2 {
+			portalWing = 1
+		} else if dx, dz := p.x-AstralPortalX, p.z-AstralPortalZ; dx*dx+dz*dz <= portalR2 {
+			portalWing = 2
+		}
+		if portalWing >= 0 {
+			if w.isRoomLeader(p) {
+				enteredWing = portalWing
+			} else if !p.isBot {
+				w.notifyPortalNeedsLeader(p)
 			}
 		}
 	}

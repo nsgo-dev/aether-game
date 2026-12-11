@@ -21,6 +21,14 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 	if p == nil || p.profile == nil {
 		return
 	}
+	// Entering/advancing instances and changing difficulty move or reset the whole room; raid lockout reset and weekly chest claims stay personal.
+	roomWide := arg < 12 ||
+		(arg >= protocol.InstanceActEnterRaidBase && arg < protocol.InstanceActEnterRaidBase+12) ||
+		(arg >= protocol.InstanceActEnterRaidResumeBase && arg < protocol.InstanceActEnterRaidResumeBase+4) ||
+		arg == protocol.InstanceActNextBoss
+	if roomWide && !w.requireRoomLeader(p, "仅队长可开启或推进副本") {
+		return
+	}
 	switch {
 	case arg < 12: // InstanceActEnterDungeonBase..+11: wing*4 + diff (5-player Dungeon)
 		wing := arg / 4
