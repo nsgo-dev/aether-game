@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -157,6 +158,91 @@ func (a *clientApp) lfgRoleMask() uint8 {
 		mask = 1 << (a.activeClassIdx() % 3)
 	}
 	return mask
+}
+
+// roleFinderStrip is the real-player group finder: it queues the selected roles for the selected dungeon and difficulty across every hub shard, shows the server's estimated wait, and answers the 30 s ready check of a found group.
+func (a *clientApp) roleFinderStrip() core.Node {
+	return core.Dynamic(func(*core.Scope) core.Node {
+		v, _ := a.extRoleQueue()
+		roleNames := func(mask uint8) string {
+			var parts []string
+			for r := range 3 {
+				if mask&(1<<r) != 0 {
+					parts = append(parts, a.tr(fmt.Sprintf("social.rf.role.%d", r)))
+				}
+			}
+			return strings.Join(parts, "/")
+		}
+		dungeon := func(wing uint8, random bool) string {
+			if random || wing == protocol.QueueWingRandom {
+				return a.tr("social.rf.random")
+			}
+			return dungeonWingShortName(wing)
+		}
+		var line string
+		var actions []core.Node
+		switch v.State {
+		case protocol.RoleQueueQueued:
+			est := a.tr("social.rf.est.none")
+			if v.EstWaitSec != protocol.RoleQueueWaitUnknown {
+				est = formatQueueTimer(v.EstWaitSec)
+			}
+			line = fmt.Sprintf("%s · %s · %s · %s", dungeon(v.Wing, v.Random), dungeonDifficultyLabel(v.Difficulty), roleNames(v.Roles), a.tr("social.rf.queued", formatQueueTimer(v.WaitedSec), est))
+			line += " · " + a.tr("social.rf.counts", v.Queued[0], v.Queued[1], v.Queued[2])
+			actions = append(actions, socialSmallBtn("rf-leave", a.tr("social.rf.leave"), func() {
+				a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpRoleQueueLeave})
+			}))
+		case protocol.RoleQueueProposal:
+			line = fmt.Sprintf("%s · %s · %s", dungeon(v.Wing, v.Random), dungeonDifficultyLabel(v.Difficulty), a.tr("social.rf.proposal", a.tr(fmt.Sprintf("social.rf.role.%d", min(v.AssignedRole, 2))), v.ProposalAccept, v.ProposalSize, v.ProposalLeft))
+			if v.MyAnswer == 0 {
+				actions = append(actions,
+					goldPillBtn("rf-accept", a.tr("social.rf.accept"), func() {
+						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpRoleQueueAnswer, A: 1})
+					}),
+					socialSmallBtn("rf-decline", a.tr("social.rf.decline"), func() {
+						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpRoleQueueAnswer, A: 0})
+					}))
+			} else {
+				line += " · " + a.tr("social.rf.answered")
+			}
+		case protocol.RoleQueueForming:
+			line = fmt.Sprintf("%s · %s · %s", dungeon(v.Wing, v.Random), dungeonDifficultyLabel(v.Difficulty), a.tr("social.rf.forming"))
+		default:
+			line = a.tr("social.rf.title")
+			if v.LockoutSec > 0 {
+				line = a.tr("social.rf.lockout", v.LockoutSec)
+			}
+			actions = append(actions, navyPillBtn("rf-join", a.tr("social.rf.join"), func() {
+				var roles uint8
+				if a.lfgRoleTank.Get() {
+					roles |= protocol.QueueRoleTank
+				}
+				if a.lfgRoleHeal.Get() {
+					roles |= protocol.QueueRoleHealer
+				}
+				if a.lfgRoleDPS.Get() {
+					roles |= protocol.QueueRoleDPS
+				}
+				if roles == 0 {
+					a.appendLocalSystemChat(a.tr("social.rf.pick"))
+					return
+				}
+				wing := protocol.QueueWingRandom
+				if sel := a.lfgSelected.Get(); sel >= 0 {
+					wing = uint8(sel)
+				}
+				a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpRoleQueueJoin, A: protocol.PackRoleQueueJoin(wing, a.lfgDifficulty.Get(), roles)})
+			}))
+		}
+		return core.View{
+			TestID: "rf-strip",
+			Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 12, Padding: core.Symmetric(7, 12), Gap: 10},
+			Children: []core.Node{
+				core.Text{TestID: "rf-status", Content: line, Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold, FlexShrink: core.Shrink(1)}},
+				core.View{Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter}, Children: actions},
+			},
+		}
+	})
 }
 
 func (a *clientApp) sendQueueAction(arg uint8) {
@@ -1059,10 +1145,16 @@ func (a *clientApp) lfgModal() core.Node {
 	}
 
 	dungeonTabBody := core.View{
-		Style: core.Style{Direction: core.Row, Gap: 15},
+		Style: core.Style{Gap: 10},
 		Children: []core.Node{
-			leftCol,
-			rightCol,
+			a.roleFinderStrip(),
+			core.View{
+				Style: core.Style{Direction: core.Row, Gap: 15},
+				Children: []core.Node{
+					leftCol,
+					rightCol,
+				},
+			},
 		},
 	}
 

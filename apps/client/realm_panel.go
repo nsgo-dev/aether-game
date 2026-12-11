@@ -13,6 +13,42 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// boardLabel names leaderboard i (progression board indices): the four character boards, the guild board and one best-time board per five-player dungeon.
+func (a *clientApp) boardLabel(i int) string {
+	if i >= progression.BoardMythicTime0 {
+		return a.tr("social.board.time", dungeonWingShortName(uint8(i-progression.BoardMythicTime0)))
+	}
+	return a.tr(fmt.Sprintf("social.board.%d", i))
+}
+
+// boardScoreText formats a score of board i: clear times as mm:ss, the rest with the board's unit.
+func (a *clientApp) boardScoreText(i int, score uint32) string {
+	if i >= progression.BoardMythicTime0 {
+		return formatClearTime(uint16(min(score, 65535)))
+	}
+	unit := a.tr(fmt.Sprintf("social.board.unit.%d", i))
+	if unit == "" {
+		return fmt.Sprintf("%d", score)
+	}
+	return fmt.Sprintf("%d %s", score, unit)
+}
+
+// activeGuildName is the player's guild name, or "".
+func (a *clientApp) activeGuildName() string {
+	if g := a.activeGuild(); g != nil {
+		return g.Name
+	}
+	return ""
+}
+
+// pagerOrEmpty returns pager, or an empty view when there is none.
+func pagerOrEmpty(pager core.Node) core.Node {
+	if pager == nil {
+		return core.View{}
+	}
+	return pager
+}
+
 func (a *clientApp) sendRealmCmd(arg uint8) {
 	if a.session != nil {
 		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdRealmAction, Arg: arg})
@@ -547,10 +583,8 @@ func (a *clientApp) realmModal() core.Node {
 	buildLeaderboardsTab := func() core.Node {
 		rm := a.liveRealmView()
 		prof := a.profileSig.Get()
-		boardIdx := a.realmLBTab.Get()
-		boardNames := [protocol.LeaderboardCount]string{"等级榜", "竞技场积分榜", "成就点数榜", "大秘境榜"}
-		unitNames := [protocol.LeaderboardCount]string{"级", "积分", "成就点", "层"}
-		boardIdx %= protocol.LeaderboardCount
+		boardIdx := a.realmLBTab.Get() % progression.AllBoardCount
+		boardName := func(i int) string { return a.boardLabel(i) }
 
 		claimed := false
 		if rm != nil {
@@ -566,19 +600,53 @@ func (a *clientApp) realmModal() core.Node {
 		}
 		var entries []lbEntry
 		selfRank := uint16(0)
-		if prof != nil && prof.Social != nil {
+		selfScore := uint32(0)
+		var pager core.Node
+		bp, hasPage := a.extBoardPage()
+		if hasPage && int(bp.Board) == boardIdx {
+			// The server's paged top-100 board: tied scores share a rank, and the player's own rank comes along on every page.
+			selfRank, selfScore = bp.OwnRank, bp.OwnScore
+			self := a.activeHeroName()
+			if boardIdx == progression.BoardGuildLevel {
+				self = a.activeGuildName()
+			}
+			for _, r := range bp.Rows {
+				sub := zhClassShort(r.Class)
+				if boardIdx == progression.BoardGuildLevel {
+					sub = a.tr("social.board.members", r.Class)
+				}
+				entries = append(entries, lbEntry{Rank: int(r.Rank), Name: r.Name, Guild: sub, Score: r.Score, IsSelf: self != "" && strings.EqualFold(r.Name, self)})
+			}
+			page, pages := int(bp.Page), pageCount(min(int(bp.Total), protocol.MaxBoardRows), protocol.MaxBoardPageRows)
+			var prev, next func()
+			if page > 0 {
+				prev = func() {
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpBoardPage, A: uint32(boardIdx), B: uint32(page - 1)})
+				}
+			}
+			if page+1 < pages {
+				next = func() {
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpBoardPage, A: uint32(boardIdx), B: uint32(page + 1)})
+				}
+			}
+			pager = socialPager("realm-lb-page", a.tr("social.board.pages", page+1, pages, protocol.MaxBoardRows, bp.AgeSec), prev, next)
+		} else if prof != nil && prof.Social != nil && boardIdx < protocol.LeaderboardCount {
+			// An older server only sends the fixed top rows of the four character boards.
 			selfRank = prof.Social.BoardRanks[boardIdx]
 			for i, r := range prof.Social.Leaderboards[boardIdx] {
 				entries = append(entries, lbEntry{Rank: i + 1, Name: r.Name, Guild: zhClassShort(r.Class), Score: r.Score, IsSelf: strings.EqualFold(r.Name, a.activeHeroName())})
+				if entries[i].IsSelf {
+					selfScore = r.Score
+				}
 			}
 		}
-		selfLine := fmt.Sprintf("【%s】尚未上榜（排行榜每分钟根据全服角色存档刷新）", boardNames[boardIdx])
+		selfLine := fmt.Sprintf("【%s】%s", boardName(boardIdx), a.tr("social.board.none"))
 		if selfRank > 0 {
-			selfLine = fmt.Sprintf("当前【%s】全服排名：第 %d 名 · Top1 周奖 360 结晶 / Top3 240 结晶 / 上榜 160 结晶", boardNames[boardIdx], selfRank)
+			selfLine = fmt.Sprintf("【%s】%s", boardName(boardIdx), a.tr("social.board.own", selfRank, a.boardScoreText(boardIdx, selfScore)))
 		}
 
-		boardPills := make([]core.Node, 4)
-		for i := range 4 {
+		boardPills := make([]core.Node, progression.AllBoardCount)
+		for i := range progression.AllBoardCount {
 			idx := i
 			active := boardIdx == idx
 			bg := aeCreamAlt
@@ -588,11 +656,14 @@ func (a *clientApp) realmModal() core.Node {
 				col = aeNavyIvory
 			}
 			boardPills[i] = base.Button{
-				TestID:  fmt.Sprintf("realm-lb-%d", idx),
-				OnPress: func(core.PressEvent) { a.realmLBTab.Set(idx) },
-				Style:   core.Style{Background: bg, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+				TestID: fmt.Sprintf("realm-lb-%d", idx),
+				OnPress: func(core.PressEvent) {
+					a.realmLBTab.Set(idx)
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpBoardPage, A: uint32(idx)})
+				},
+				Style: core.Style{Background: bg, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 				Children: []core.Node{
-					core.Text{Content: boardNames[idx], Style: core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}},
+					core.Text{Content: boardName(idx), Style: core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}},
 				},
 			}
 		}
@@ -619,7 +690,7 @@ func (a *clientApp) realmModal() core.Node {
 				Gap:            8,
 			},
 			Children: []core.Node{
-				core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: boardPills},
+				core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, FlexShrink: core.Shrink(1)}, Children: boardPills},
 				base.Button{
 					TestID:  "realm-lb-claim",
 					OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActLeaderboardClaim) },
@@ -689,7 +760,7 @@ func (a *clientApp) realmModal() core.Node {
 						},
 					},
 					core.Text{
-						Content: fmt.Sprintf("%d %s", e.Score, unitNames[boardIdx]),
+						Content: a.boardScoreText(boardIdx, e.Score),
 						Style:   core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
 					},
 				},
@@ -710,7 +781,7 @@ func (a *clientApp) realmModal() core.Node {
 								Style:   core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
 							},
 						},
-						rowNodes...,
+						append(rowNodes, pagerOrEmpty(pager))...,
 					),
 				},
 			},

@@ -127,6 +127,99 @@ func (a *clientApp) hubPartyCompanionRow(idx int) core.Node {
 	}
 }
 
+// partyDetailCard shows the real party or raid group from the server registry (members in every room, ready check answers, the 5-minute reconnect grace) with the leader's controls: ready check, raid conversion, leader transfer and kick.
+func (a *clientApp) partyDetailCard() core.Node {
+	return core.Dynamic(func(*core.Scope) core.Node {
+		d, _ := a.extPartyDetail()
+		self := a.activeHeroName()
+		isLeader := strings.EqualFold(d.Leader, self)
+		kind := a.tr("social.party.party")
+		if d.Raid {
+			kind = a.tr("social.party.raid")
+		}
+		head := a.tr("social.party.size", kind, len(d.Members), d.Cap)
+		if d.ReadyLeft > 0 {
+			head += " · " + a.tr("social.party.readyleft", d.ReadyLeft)
+		}
+		var actions []core.Node
+		if isLeader {
+			actions = append(actions, socialSmallBtn("party-ready-check", a.tr("social.party.ready"), func() {
+				a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpPartyReady})
+			}))
+			if d.Raid {
+				if len(d.Members) <= 5 {
+					actions = append(actions, socialSmallBtn("party-to-party", a.tr("social.party.toParty"), func() {
+						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpPartyRaid, A: 0})
+					}))
+				}
+			} else {
+				actions = append(actions, socialSmallBtn("party-to-raid", a.tr("social.party.toRaid"), func() {
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpPartyRaid, A: 1})
+				}))
+			}
+		} else if d.ReadyLeft > 0 {
+			actions = append(actions,
+				socialSmallBtn("party-ready-yes", a.tr("social.party.yes"), func() {
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpPartyReadyVote, A: 1})
+				}),
+				socialSmallBtn("party-ready-no", a.tr("social.party.no"), func() {
+					a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpPartyReadyVote, A: 0})
+				}))
+		}
+		chips := make([]core.Node, 0, len(d.Members))
+		for i, m := range d.Members {
+			name := m.Name
+			status := ""
+			switch m.Ready {
+			case protocol.ReadyYes:
+				status = a.tr("social.party.yes")
+			case protocol.ReadyNo:
+				status = a.tr("social.party.no")
+			default:
+				if d.ReadyLeft > 0 {
+					status = a.tr("social.party.wait")
+				}
+			}
+			if !m.Online {
+				status = a.tr("social.party.offline")
+			}
+			label := fmt.Sprintf("%s Lv.%d", zhName(name), max(1, m.Level))
+			if i == 0 {
+				label = "★ " + label
+			}
+			kids := []core.Node{core.Text{Content: label, Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}}}
+			if status != "" {
+				kids = append(kids, core.Text{Content: status, Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5}})
+			}
+			if isLeader && i > 0 {
+				kids = append(kids,
+					socialSmallBtn(fmt.Sprintf("party-leader-%d", i), a.tr("social.party.leader"), func() {
+						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpPartyLeader, Name: name})
+					}),
+					socialSmallBtn(fmt.Sprintf("party-kick-%d", i), a.tr("social.party.kick"), func() {
+						a.sendSocialCmd(protocol.SocialCmd{Op: protocol.SocialOpPartyKick, Name: name})
+					}))
+			}
+			chips = append(chips, core.View{
+				TestID:   fmt.Sprintf("party-detail-member-%d", i),
+				Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Background: aeCreamCard, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(4, 10)},
+				Children: kids,
+			})
+		}
+		return core.View{
+			TestID: "party-detail",
+			Style:  core.Style{Gap: 6, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 12, Padding: core.Symmetric(8, 11)},
+			Children: []core.Node{
+				core.View{Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 8}, Children: []core.Node{
+					core.Text{TestID: "party-detail-head", Content: head, Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
+					core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: actions},
+				}},
+				core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6}, Children: chips},
+			},
+		}
+	})
+}
+
 func (a *clientApp) sendPartyCmd(arg uint8) {
 	if a.session == nil {
 		return
@@ -933,8 +1026,12 @@ func (a *clientApp) partyModal() core.Node {
 	}
 
 	inPartyView := core.View{
-		Style: core.Style{FlexGrow: 1},
+		Style: core.Style{FlexGrow: 1, Gap: 8},
 		Children: []core.Node{
+			core.Show{
+				When: func() bool { _, ok := a.extPartyDetail(); return ok && a.partyTab.Get() == 0 },
+				Then: func(*core.Scope) core.Node { return a.partyDetailCard() },
+			},
 			core.Show{When: func() bool { return a.partyTab.Get() == 0 }, Then: func(*core.Scope) core.Node { return rosterTab }},
 			core.Show{When: func() bool { return a.partyTab.Get() == 1 }, Then: func(*core.Scope) core.Node { return recruitTab }},
 		},
