@@ -230,26 +230,23 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	}
 	app.Press("id:worldmap-close")
 
-	// Open Talent Tree via N key, invest Lv.1 point into Talent 0, and verify server sync.
+	// Open Talent Tree via N key. A level-1 hero has earned no talent point yet (the first comes at talents.yaml points.firstPointLevel), so the server refuses the investment and the synced ranks stay at 0.
 	app.KeyDown("n")
 	app.Advance(step)
 	app.KeyUp("n")
 	if !state.talentOpen.Get() || app.Find("id:talent-modal") == nil {
 		t.Fatal("expected N key to open class Talent Tree modal")
 	}
+	if prof, ok := state.session.Profile(); !ok || int(prof.Level) >= data.CoreLoop().Talents.FirstPointLevel || prof.TalentPoints != 0 {
+		t.Fatalf("a new hero must start below the first talent point level with no points, got ok=%v level=%d points=%d", ok, prof.Level, prof.TalentPoints)
+	}
 	app.Press("id:talent-invest-0")
-	learnedTalent := false
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	for range 20 {
 		app.Advance(step)
-		if prof, ok := state.session.Profile(); ok && prof.TalentRanks[0] == 1 {
-			learnedTalent = true
-			break
-		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	if !learnedTalent {
-		t.Fatal("expected talent investment to sync TalentRanks[0]==1 from server")
+	if prof, _ := state.session.Profile(); prof.TalentRanks[0] != 0 || prof.TalentPoints != 0 {
+		t.Fatalf("a talent was learned without an earned point: ranks=%v points=%d", prof.TalentRanks, prof.TalentPoints)
 	}
 	app.Press("id:talent-close")
 
@@ -1899,6 +1896,8 @@ func TestCharSelectMatchesEquippedWeaponAndShield(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new profile: %v", err)
 	}
+	// The showcase gear has required levels up to the cap.
+	prof.Level = progression.LevelCap()
 	for _, itemID := range []string{"windcleaver-axe", "royal-tower-shield", "sakura-kimono", "cat-ear-band", "seraph-wings"} {
 		if _, err := prof.Bag.Add(itemID, 1); err != nil {
 			t.Fatalf("add %s: %v", itemID, err)
@@ -2508,7 +2507,7 @@ func TestBuffSystemElixirsSkillsCancelAndHUD(t *testing.T) {
 		t.Fatal("a new character must not start with a Friend Bond buff from seeded NPC friends")
 	}
 
-	// 1. Drink starter elixirs & feast via CmdUseBagSlot -> all 3 timed buffs appear on HUD!
+	// 1. Drink a starter elixir & eat the feast via CmdUseBagSlot -> both timed buffs appear on HUD. Elixirs share one buff category, so only one elixir buff is up at a time (the sim tests cover the replacement and the shared cooldown).
 	useBagItem := func(id string) {
 		t.Helper()
 		for _, bi := range state.profileSig.Get().Bag {
@@ -2520,28 +2519,27 @@ func TestBuffSystemElixirsSkillsCancelAndHUD(t *testing.T) {
 		t.Fatalf("starter item %q not found in bag", id)
 	}
 	useBagItem("elixir-fury")
-	useBagItem("elixir-aegis")
 	useBagItem("feast-starlight")
 	waitFor(func() bool {
-		return hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffElixirAegis) && hasBuff(protocol.BuffFeastStarlight)
+		return hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffFeastStarlight)
 	}, "elixir and feast buffs synced to HUD")
 	app.Advance(time.Second / 30)
-	if app.Find("id:hud-player-buffs") == nil || app.Find("id:hud-buff-0") == nil || app.Find("id:hud-buff-2") == nil {
+	if app.Find("id:hud-player-buffs") == nil || app.Find("id:hud-buff-0") == nil || app.Find("id:hud-buff-1") == nil {
 		t.Fatal("expected player buff bar tiles on HUD")
 	}
 
 	// 2. Clicking the first timed buff tile (hud-buff-0 = BuffElixirFury) cancels it via CmdCancelBuff!
 	app.Press("id:hud-buff-0")
 	waitFor(func() bool {
-		return !hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffElixirAegis)
+		return !hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffFeastStarlight)
 	}, "cancelling BuffElixirFury by clicking HUD buff tile")
 
 	// 3. Join Guild + form Trinity Party -> passive Guild Blessing & Party Trinity auras appear!
 	_ = state.session.SendChat("/guild create 星辰旅团 星辰")
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActAutoFill})
 	waitFor(func() bool {
-		return hasBuff(protocol.BuffGuildBlessing) && hasBuff(protocol.BuffPartyTrinity) && hasBuff(protocol.BuffElixirAegis)
-	}, "passive Guild + Trinity buffs appearing while timed elixir preserved")
+		return hasBuff(protocol.BuffGuildBlessing) && hasBuff(protocol.BuffPartyTrinity) && hasBuff(protocol.BuffFeastStarlight)
+	}, "passive Guild + Trinity buffs appearing while the timed feast is preserved")
 
 	// 4. Enter Dungeon & cast Aegis Ward (skill-btn-3) -> BuffAegisShield appears on Dungeon HUD!
 	state.enterSelectedDungeon(0, 0)
