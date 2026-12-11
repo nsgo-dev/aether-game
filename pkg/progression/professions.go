@@ -16,16 +16,15 @@ const (
 	ProfessionTrainXPGrant  = 100
 )
 
-// ProfessionState persists skill levels, XP progress, specialization branches,
-// harvested node mask, and lifetime counts across all 6 professions.
+// ProfessionState persists skill levels, XP progress, specialization branches, harvested node mask, and lifetime counts across all 8 professions (data.ProfessionCount). Saves from before v5 stored 6 slots; JSON decoding leaves the new Herbalism and Fishing slots zero and MigrateSnapshot seeds them from the old gathering skill.
 type ProfessionState struct {
-	Initialized   bool      `json:"initialized"`
-	Levels        [6]uint16 `json:"levels"`
-	XPs           [6]uint16 `json:"xps"`
-	Specs         [6]uint8  `json:"specs,omitempty"`
-	GatheredMask  uint16    `json:"gatheredMask,omitempty"`
-	TotalGathered uint32    `json:"totalGathered,omitempty"`
-	TotalCrafted  uint32    `json:"totalCrafted,omitempty"`
+	Initialized   bool                         `json:"initialized"`
+	Levels        [data.ProfessionCount]uint16 `json:"levels"`
+	XPs           [data.ProfessionCount]uint16 `json:"xps"`
+	Specs         [data.ProfessionCount]uint8  `json:"specs,omitempty"`
+	GatheredMask  uint16                       `json:"gatheredMask,omitempty"`
+	TotalGathered uint32                       `json:"totalGathered,omitempty"`
+	TotalCrafted  uint32                       `json:"totalCrafted,omitempty"`
 	// GatherResetDay is the UTC day key (DailyCycleKey) of the last manual node refresh; the refresh is allowed once per UTC day.
 	GatherResetDay string `json:"gatherResetDay,omitempty"`
 }
@@ -42,6 +41,22 @@ type GatherResult struct {
 	NewLevel   uint16
 	LeveledUp  bool
 	Critical   bool
+	// Profession is the gathering profession that harvested the node; SkillUpChance is the percent chance (data.SkillUpChancePct) this harvest had to teach it, and SkillUp whether it did (SkillXP is 0 when it did not).
+	Profession    uint8
+	SkillUpChance int
+	SkillUp       bool
+}
+
+// GatherProfession returns the profession index that harvests nodes of skill.
+func GatherProfession(skill world.GatherSkill) uint8 {
+	switch skill {
+	case world.GatherSkillHerbalism:
+		return data.ProfHerbalism
+	case world.GatherSkillFishing:
+		return data.ProfFishing
+	default:
+		return data.ProfMining
+	}
 }
 
 // CraftResult reports the output from crafting one or more profession recipes.
@@ -57,6 +72,9 @@ type CraftResult struct {
 	NewLevel         uint16
 	LeveledUp        bool
 	Critical         bool
+	// SkillUpChance is the percent chance (data.SkillUpChancePct) the craft had to teach the profession, and SkillUp whether it did; SkillXP is 0 when it did not.
+	SkillUpChance int
+	SkillUp       bool
 }
 
 // ProfessionXPForNext returns the Skill XP needed to advance from level lv to lv+1.
@@ -82,16 +100,16 @@ func ProfessionRankTitle(lv uint16) string {
 }
 
 func (p *Profile) initProfessionState() {
-	p.Professions = ProfessionState{
-		Initialized: true,
-		Levels:      [6]uint16{1, 1, 1, 1, 1, 1},
+	p.Professions = ProfessionState{Initialized: true}
+	for i := range p.Professions.Levels {
+		p.Professions.Levels[i] = 1
 	}
 }
 
 // EnsureProfessionsInitialized backfills level-1 profession state for legacy saves.
 func (p *Profile) EnsureProfessionsInitialized() {
 	if p.Professions.Initialized {
-		for i := range 6 {
+		for i := range p.Professions.Levels {
 			if p.Professions.Levels[i] < 1 {
 				p.Professions.Levels[i] = 1
 			}
@@ -212,8 +230,7 @@ func (p *Profile) addProfessionXP(profIdx uint8, amount int) (newLv uint16, leve
 	return lv, leveled
 }
 
-// GatherNode harvests overworld resource node nodeIdx (0..11), rolling quantity,
-// Gathering Crit double-yield, specialization perks, bonus rare drops, and Gathering skill XP.
+// GatherNode harvests overworld resource node nodeIdx with the node's gathering profession (Mining, Herbalism or Fishing), rolling quantity, Gathering Crit double-yield, specialization perks, bonus rare drops, and a skill-up: the profession gains skill XP with data.SkillUpChancePct of its level against the node's ReqSkill. Range checks and the per-player respawn timer are the server's (pkg/sim).
 func (p *Profile) GatherNode(nodeIdx int, entropy uint64) (GatherResult, error) {
 	p.EnsureProfessionsInitialized()
 	if nodeIdx < 0 || nodeIdx >= len(world.GatherNodes) {
@@ -224,11 +241,12 @@ func (p *Profile) GatherNode(nodeIdx int, entropy uint64) (GatherResult, error) 
 	if p.Professions.GatheredMask&bit != 0 {
 		return GatherResult{}, fmt.Errorf("「%s」正在再生中，请先采集其他资源点或刷新", node.Name)
 	}
-	gLv := p.Professions.Levels[data.ProfGathering]
+	profIdx := GatherProfession(node.Skill)
+	gLv := p.Professions.Levels[profIdx]
 	if gLv < node.ReqSkill {
-		return GatherResult{}, fmt.Errorf("需要采集熟练度 Lv.%d 才可采集「%s」", node.ReqSkill, node.Name)
+		return GatherResult{}, fmt.Errorf("需要%s熟练度 Lv.%d 才可采集「%s」（当前 Lv.%d）", data.ProfessionCatalog[profIdx].Name, node.ReqSkill, node.Name, gLv)
 	}
-	gSpec := p.Professions.Specs[data.ProfGathering]
+	gSpec := p.Professions.Specs[profIdx]
 
 	// Deterministic roll from entropy + lifetime count.
 	roll := (entropy ^ (uint64(p.Professions.TotalGathered+1) * 0x9e3779b97f4a7c15) ^ uint64(nodeIdx)*131)
@@ -275,11 +293,16 @@ func (p *Profile) GatherNode(nodeIdx int, entropy uint64) (GatherResult, error) 
 	p.AddXP(15)
 	p.Professions.GatheredMask |= bit
 	p.Professions.TotalGathered++
-	sxp := node.SkillXP
-	if crit {
-		sxp = sxp * 3 / 2
+	chance := data.SkillUpChancePct(gLv, node.ReqSkill)
+	skillUp := int((roll>>23)%100) < chance
+	sxp := 0
+	if skillUp {
+		sxp = node.SkillXP
+		if crit {
+			sxp = sxp * 3 / 2
+		}
 	}
-	newLv, leveled := p.addProfessionXP(data.ProfGathering, sxp)
+	newLv, leveled := p.addProfessionXP(profIdx, sxp)
 
 	p.RecordQuestEvent(quest.Collected{Item: node.ItemID, Amount: qty}.Event())
 	if bonusQty > 0 && node.BonusItem != "" {
@@ -287,20 +310,23 @@ func (p *Profile) GatherNode(nodeIdx int, entropy uint64) (GatherResult, error) 
 	}
 
 	return GatherResult{
-		NodeName:   node.Name,
-		ItemID:     node.ItemID,
-		Quantity:   qty,
-		BonusItem:  node.BonusItem,
-		BonusQty:   bonusQty,
-		GoldGained: goldGain,
-		SkillXP:    sxp,
-		NewLevel:   newLv,
-		LeveledUp:  leveled,
-		Critical:   crit,
+		NodeName:      node.Name,
+		ItemID:        node.ItemID,
+		Quantity:      qty,
+		BonusItem:     node.BonusItem,
+		BonusQty:      bonusQty,
+		GoldGained:    goldGain,
+		SkillXP:       sxp,
+		NewLevel:      newLv,
+		LeveledUp:     leveled,
+		Critical:      crit,
+		Profession:    profIdx,
+		SkillUpChance: chance,
+		SkillUp:       skillUp,
 	}, nil
 }
 
-// RefreshGatherNodes clears the harvested node mask so all 12 resource nodes respawn.
+// RefreshGatherNodes clears the harvested node mask so every resource node respawns.
 func (p *Profile) RefreshGatherNodes() {
 	p.EnsureProfessionsInitialized()
 	p.Professions.GatheredMask = 0
@@ -421,7 +447,15 @@ func (p *Profile) CraftProfessionRecipe(recipeIdx int, times int, entropy uint64
 	}
 	p.AddBagItemOrMail(rec.OutputItem, outQty, "专业工坊", "制造物品补发："+rec.Name)
 
-	sxp := rec.SkillXP * times
+	// Each batch rolls its own skill-up against the recipe's threshold; only batches that teach grant skill XP.
+	chance := data.SkillUpChancePct(curLv, rec.ReqLevel)
+	taught := 0
+	for i := range times {
+		if int(((roll>>17)+uint64(i)*0x2545f4914f6cdd1d)%100) < chance {
+			taught++
+		}
+	}
+	sxp := rec.SkillXP * taught
 	if crit {
 		sxp = sxp * 3 / 2
 	}
@@ -452,6 +486,8 @@ func (p *Profile) CraftProfessionRecipe(recipeIdx int, times int, entropy uint64
 		NewLevel:         newLv,
 		LeveledUp:        leveled,
 		Critical:         crit,
+		SkillUpChance:    chance,
+		SkillUp:          taught > 0,
 	}, nil
 }
 
@@ -533,14 +569,26 @@ func (p *Profile) ProfessionStatBonuses() StatBonuses {
 // BuildProfessionView packs authoritative profession skill state for ProfileUpdate.
 func (p *Profile) BuildProfessionView() *protocol.ProfessionView {
 	p.EnsureProfessionsInitialized()
-	return &protocol.ProfessionView{
-		Levels:        p.Professions.Levels,
-		XPs:           p.Professions.XPs,
-		Specs:         p.Professions.Specs,
+	v := &protocol.ProfessionView{
 		GatheredMask:  p.Professions.GatheredMask,
 		TotalGathered: p.Professions.TotalGathered,
 		TotalCrafted:  p.Professions.TotalCrafted,
 		// Business rule: the panel greys out the refresh button once today's single use is spent.
 		GatherResetUsed: !p.GatherResetAvailable(time.Now()),
 	}
+	// ProfessionView's fixed arrays carry the first six professions; ProfessionSkills sends all of them in protocol.ExtTagProfessions.
+	copy(v.Levels[:], p.Professions.Levels[:data.ProfessionViewSlots])
+	copy(v.XPs[:], p.Professions.XPs[:data.ProfessionViewSlots])
+	copy(v.Specs[:], p.Professions.Specs[:data.ProfessionViewSlots])
+	return v
+}
+
+// ProfessionSkills returns every profession's level, XP and specialization in index order, for protocol.ExtTagProfessions.
+func (p *Profile) ProfessionSkills() []protocol.ProfessionSkill {
+	p.EnsureProfessionsInitialized()
+	out := make([]protocol.ProfessionSkill, data.ProfessionCount)
+	for i := range out {
+		out[i] = protocol.ProfessionSkill{Level: p.Professions.Levels[i], XP: p.Professions.XPs[i], Spec: p.Professions.Specs[i]}
+	}
+	return out
 }

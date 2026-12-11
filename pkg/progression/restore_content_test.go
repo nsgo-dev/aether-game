@@ -157,14 +157,15 @@ func TestRestoreStillRejectsCorruptSnapshots(t *testing.T) {
 	}
 }
 
-func TestSnapshotVersionV3MigratesToV4(t *testing.T) {
+// The schema is at v5 since the tutorial, LastZone and the split gathering professions landed; older saves migrate forward and newer ones are refused.
+func TestSnapshotVersionV3MigratesToCurrent(t *testing.T) {
 	_, p := newRestoreProfile(t)
-	if progression.SnapshotVersion != 4 {
-		t.Fatalf("SnapshotVersion = %d, want 4", progression.SnapshotVersion)
+	if progression.SnapshotVersion != 5 {
+		t.Fatalf("SnapshotVersion = %d, want 5", progression.SnapshotVersion)
 	}
 	snap := p.Snapshot()
-	if snap.Version != 4 {
-		t.Fatalf("new snapshots must be written as v4, got %d", snap.Version)
+	if snap.Version != 5 {
+		t.Fatalf("new snapshots must be written as v5, got %d", snap.Version)
 	}
 	v3 := snap
 	v3.Version = 3
@@ -172,12 +173,12 @@ func TestSnapshotVersionV3MigratesToV4(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrateSnapshot(v3): %v", err)
 	}
-	if mig.Version != 4 {
-		t.Fatalf("v3 migrated to %d, want 4", mig.Version)
+	if mig.Version != 5 {
+		t.Fatalf("v3 migrated to %d, want 5", mig.Version)
 	}
-	v5 := snap
-	v5.Version = 5
-	if _, err := progression.MigrateSnapshot(v5); err == nil {
-		t.Fatal("a v5 save from a newer binary must be rejected")
+	v6 := snap
+	v6.Version = 6
+	if _, err := progression.MigrateSnapshot(v6); err == nil {
+		t.Fatal("a v6 save from a newer binary must be rejected")
 	}
 }

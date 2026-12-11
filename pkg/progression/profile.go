@@ -27,8 +27,8 @@ const (
 	MaxEnhanceLevel = 10
 	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
 	MaxSkillRank = 5
-	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write.
-	SnapshotVersion = 4
+	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write. Version 5 adds the onboarding tutorial, LastZone and the Herbalism and Fishing gathering professions.
+	SnapshotVersion = 5
 )
 
 // EquipmentSlotNames lists all 18 typed paperdoll equipment slots in protocol order.
@@ -171,6 +171,65 @@ type ProfileSnapshot struct {
 	WorldDoneIDs            map[string]bool          `json:"worldDoneIDs,omitempty"`
 	LootPity                loot.State               `json:"lootPity"`
 	LootStream              random.State             `json:"lootStream"`
+	Tutorial                TutorialState            `json:"tutorial,omitzero"`
+	LastZone                string                   `json:"lastZone,omitempty"`
+}
+
+// TutorialState is the persisted onboarding tutorial progress. Step is the index of the current step (protocol.TutorialStep*); the server advances it only when it observes the step's action, so a relog resumes at the same step.
+type TutorialState struct {
+	Step    uint8 `json:"step,omitempty"`
+	Done    bool  `json:"done,omitempty"`
+	Skipped bool  `json:"skipped,omitempty"`
+}
+
+// Active reports whether the tutorial still has a step to show: it was neither finished nor skipped.
+func (t TutorialState) Active() bool {
+	return !t.Done && !t.Skipped && t.Step < protocol.TutorialStepCount
+}
+
+// View returns the tutorial state for ProfileUpdate's ExtTagTutorial.
+func (t TutorialState) View() protocol.TutorialView {
+	v := protocol.TutorialView{Step: min(t.Step, protocol.TutorialStepCount)}
+	if t.Done {
+		v.Flags |= protocol.TutorialFlagDone
+		v.Step = protocol.TutorialStepCount
+	}
+	if t.Skipped {
+		v.Flags |= protocol.TutorialFlagSkipped
+		v.Step = protocol.TutorialStepCount
+	}
+	return v
+}
+
+// CompleteTutorialStep advances the tutorial past step when step is the current one; steps are strictly ordered, so completing any other step changes nothing. It reports whether the tutorial advanced. Finishing the last step marks the tutorial done.
+func (p *Profile) CompleteTutorialStep(step uint8) bool {
+	if !p.Tutorial.Active() || p.Tutorial.Step != step {
+		return false
+	}
+	p.Tutorial.Step++
+	if p.Tutorial.Step >= protocol.TutorialStepCount {
+		p.Tutorial.Step = protocol.TutorialStepCount
+		p.Tutorial.Done = true
+	}
+	return true
+}
+
+// SkipTutorial ends the tutorial for good. It fails when the tutorial is already finished or skipped.
+func (p *Profile) SkipTutorial() error {
+	if !p.Tutorial.Active() {
+		return fmt.Errorf("progression: tutorial already finished")
+	}
+	p.Tutorial.Skipped = true
+	return nil
+}
+
+// SetLastZone records the biome key (world.BiomeDef.Key) or instance key the character was last seen in. It reports whether the value changed.
+func (p *Profile) SetLastZone(key string) bool {
+	if key == "" || p.LastZone == key {
+		return false
+	}
+	p.LastZone = key
+	return true
 }
 
 // EquippedIDs maps the snapshot's occupied equipment slots into the fixed
@@ -255,8 +314,11 @@ type Profile struct {
 	DailyDoneIDs      map[string]bool
 	WeeklyDoneIDs     map[string]bool
 	WorldDoneIDs      map[string]bool
-	Loot              *loot.Roller
-	stream            *random.Stream
+	// Tutorial is the onboarding tutorial progress; LastZone is the biome or instance key the server last saw the character in (SetLastZone).
+	Tutorial TutorialState
+	LastZone string
+	Loot     *loot.Roller
+	stream   *random.Stream
 	// wishStream is the Starlight Wish gacha RNG, seeded from crypto/rand on first use and deliberately not persisted.
 	wishStream *random.Stream
 
@@ -1509,6 +1571,8 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		WorldDoneIDs:            cloneBoolMap(p.WorldDoneIDs),
 		LootPity:                p.Loot.State(),
 		LootStream:              p.stream.State(),
+		Tutorial:                p.Tutorial,
+		LastZone:                p.LastZone,
 	}
 }
 
@@ -1536,6 +1600,20 @@ func MigrateSnapshot(snap ProfileSnapshot) (ProfileSnapshot, error) {
 	if snap.Version < 4 {
 		// v4 only adds fields whose zero values are valid defaults (the Ensure*Initialized helpers fill them on Restore), so no transform is needed.
 		snap.Version = 4
+	}
+	if snap.Version < 5 {
+		// v5 adds the onboarding tutorial: a character that already left level 1 before it existed has played past everything it teaches, so it is recorded as finished instead of starting over.
+		if snap.Level > 1 {
+			snap.Tutorial = TutorialState{Step: protocol.TutorialStepCount, Done: true}
+		}
+		// v5 splits the single gathering skill into Mining (index 0), Herbalism and Fishing: both new skills start at the old gathering level so no node the character could harvest becomes locked.
+		if snap.Professions.Initialized {
+			for _, idx := range []uint8{data.ProfHerbalism, data.ProfFishing} {
+				snap.Professions.Levels[idx] = snap.Professions.Levels[data.ProfMining]
+				snap.Professions.XPs[idx] = snap.Professions.XPs[data.ProfMining]
+			}
+		}
+		snap.Version = 5
 	}
 	return snap, nil
 }
@@ -1701,6 +1779,11 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.DailyDoneIDs = restoreBoolMap(snap.DailyDoneIDs)
 	p.WeeklyDoneIDs = restoreBoolMap(snap.WeeklyDoneIDs)
 	p.WorldDoneIDs = restoreBoolMap(snap.WorldDoneIDs)
+	p.Tutorial = snap.Tutorial
+	if p.Tutorial.Step > protocol.TutorialStepCount {
+		p.Tutorial.Step = protocol.TutorialStepCount
+	}
+	p.LastZone = snap.LastZone
 	p.EnsureQuestCycles(time.Now())
 	p.Quests.StartReady()
 	return nil

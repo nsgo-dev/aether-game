@@ -111,7 +111,7 @@ func TestProfessionsRecipesCatalogSpecsReagentBankAndBatch5(t *testing.T) {
 		t.Fatalf("data.Load: %v", err)
 	}
 
-	// 1. Validate all 30 profession recipes have valid items & 6 recipes per crafting discipline.
+	// 1. Validate every profession recipe has valid items, every crafting discipline has at least 6 recipes and gathering professions have none.
 	var counts [data.ProfessionCount]int
 	for i, rec := range data.ProfessionRecipes {
 		if _, ok := b.Items.Item(rec.OutputItem); !ok {
@@ -124,9 +124,15 @@ func TestProfessionsRecipesCatalogSpecsReagentBankAndBatch5(t *testing.T) {
 		}
 		counts[rec.Profession]++
 	}
-	for prof := data.ProfAlchemy; prof < data.ProfessionCount; prof++ {
-		if counts[prof] != 6 {
-			t.Fatalf("expected 6 recipes for profession %d, got %d", prof, counts[prof])
+	for prof := range uint8(data.ProfessionCount) {
+		if data.IsGatheringProfession(prof) {
+			if counts[prof] != 0 {
+				t.Fatalf("gathering profession %d must not own recipes, got %d", prof, counts[prof])
+			}
+			continue
+		}
+		if counts[prof] < 6 {
+			t.Fatalf("expected at least 6 recipes for crafting profession %d, got %d", prof, counts[prof])
 		}
 	}
 
