@@ -5,6 +5,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -3025,4 +3026,691 @@ func TestCaptureProfessionsAudit(t *testing.T) {
 	postUI(func() { state.profTab.Set(int(data.ProfCooking)) })
 	stepFrames(8)
 	savePNG("04_professions_cooking")
+}
+
+// TestCapturePetsAudit captures 4 real macOS Metal screenshots of the Pet & Summon
+// System (3D live Battle Pet + Hunter Beast + 2 Combat Summons with plates & HUD bar,
+// plus all 3 tabs of the Pet & Summon Center including a live Turn-Based Pet Duel).
+//
+// Run with:
+//   AETHER_PET_AUDIT_DIR=/tmp/pets_audit nsgo test -target macos -timeout 60s -v -run TestCapturePetsAudit ./apps/client
+func TestCapturePetsAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_PET_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_PET_AUDIT_DIR to capture pets visual audit PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", outDir, err)
+	}
+
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "pets-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      false,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil && state.activePetView() != nil
+	}, "initial hub + PetSystemView sync")
+
+	// Put Hunter Beast on Passive stance for the showcase photo so Frostfang Wolf poses cleanly beside the hero!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActBeastStanceBase + protocol.BeastStancePassive})
+	// Summon Battle Pet (#1 星光幼狐), Hunter Beast (#1 霜牙战狼), and 2 Combat Summons (星穹水元素 + 奥术机枪炮台)!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActSummonBattleBase + 1})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActSummonBeastBase + 1})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActCastSummonBase + 0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActCastSummonBase + 1})
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.ActiveBattlePet == 1 && pv.ActiveBeast == 1 && state.hud.Get().activeSummonCount == 2
+	}, "active Battle Pet + Hunter Beast + 2 Combat Summons")
+	// Advance frames so overhead pet/beast/summon world nameplates project and paint cleanly.
+	stepFrames(12)
+
+	// 1. Live 3D World view: Hero + Anime Fox + Alpha Wolf + Crystal Elemental + Auto-Cannon Turret!
+	savePNG("01_live_3d_pets_beast_and_summons")
+
+	// 1b. Swap to Healing Totem + Shadow Valkyrie to verify those 3D models live too!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActCastSummonBase + 2})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActCastSummonBase + 3})
+	waitFor(func() bool {
+		summary := state.hud.Get().activeSummonSummary
+		return strings.Contains(summary, "圣泉治疗图腾") && strings.Contains(summary, "暗影女武神")
+	}, "swapping Combat Summons to Healing Totem + Shadow Valkyrie")
+	for range 3 {
+		app.Advance(time.Second / 30)
+	}
+	stepFrames(10)
+	savePNG("01b_live_3d_totem_and_valkyrie")
+
+	// Start a live Turn-Based Pet Duel vs 冰原雪兔 (#1) and execute Turn 1 before opening Tab 0!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActDuelStartBase + 1})
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.Duel != nil
+	}, "starting wild Pet Battle Duel vs 冰原雪兔")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPetAction, Arg: protocol.PetActDuelMoveBase + 1})
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.Duel != nil && pv.Duel.Turn >= 2
+	}, "executing Pet Battle Turn 1")
+
+	// 2. Tab 0 (战斗宠物): Live Turn-Based Duel Arena + All 6 Battle Pets with Painted Icons!
+	postUI(func() {
+		state.petTab.Set(0)
+		state.petOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("02_pet_center_battle_pets_and_duel")
+
+	// 3. Tab 1 (猎人战兽): Stance Toggles + Tactical Commands + All 4 Hunter Beasts!
+	postUI(func() { state.petTab.Set(1) })
+	stepFrames(8)
+	savePNG("03_pet_center_hunter_beasts")
+
+	// 4. Tab 2 (战斗召唤): Active 2/2 Summons Banner + Cooldowns + All 4 Combat Summons!
+	postUI(func() { state.petTab.Set(2) })
+	stepFrames(8)
+	savePNG("04_pet_center_combat_summons")
+}
+
+func TestCaptureAchievementsAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_ACH_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_ACH_AUDIT_DIR to capture Achievement, Title, Exploration & Stats visual audit PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "ach-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil && state.activeAchView() != nil
+	}, "initial hub + AchievementSystemView sync")
+
+	// Trigger real gameplay progression: 10-pull Wish, gather 4 Windrise nodes, craft 2 items, open 2 chests, equip Title #1!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActSpendCrystals1600})
+	for i := uint8(0); i < 4; i++ {
+		_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActGatherBase + i})
+	}
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActCraftBase + 0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: protocol.ProfActCraftBase + 12})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdOpenChest, Arg: 0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdOpenChest, Arg: 1})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdAchievementAction, Arg: protocol.AchActClaimBase + 6})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdAchievementAction, Arg: protocol.AchActEquipTitleBase + 1})
+
+	waitFor(func() bool {
+		ac := state.activeAchView()
+		if ac == nil || ac.ActiveTitle != 1 || ac.Stats.TotalWishes < 10 {
+			return false
+		}
+		for _, pl := range state.lastSnap.Players {
+			if pl.PeerID == state.session.PeerID() && pl.TitleID == 1 {
+				return true
+			}
+		}
+		return false
+	}, "equipping Title #1 and completing starter wishes/chests")
+	for range 4 {
+		app.Advance(time.Second / 30)
+	}
+	stepFrames(10)
+
+	// 1. Live 3D World: Equipped Title overhead badge + HUD portrait title + HUD 成就 F5 pill!
+	savePNG("01_live_3d_title_and_hud")
+
+	// 2. Tab 0 (成就总览): Rank progress bar, category filter pills, ready/claimed/in-progress cards!
+	postUI(func() {
+		state.achTab.Set(0)
+		state.achOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("02_ach_tab0_overview")
+
+	// 3. Tab 1 (称号管理): Active Title banner + all 10 prestige Titles!
+	postUI(func() { state.achTab.Set(1) })
+	stepFrames(8)
+	savePNG("03_ach_tab1_titles")
+
+	// 4. Tab 2 (大陆探索): Real 4-Biome Continent Exploration & 50%/100% Milestone Claims!
+	postUI(func() { state.achTab.Set(2) })
+	stepFrames(8)
+	savePNG("04_ach_tab2_exploration")
+
+	// 5. Tab 3 (冒险统计): Persisted 2x2 Career Statistics Dashboard!
+	postUI(func() { state.achTab.Set(3) })
+	stepFrames(8)
+	savePNG("05_ach_tab3_career_stats")
+}
+
+func TestCaptureEventsAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_EVENT_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_EVENT_AUDIT_DIR to capture Festival, World Event & Season Pass visual audit PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "events-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil && state.activeEventView() != nil && state.hud.Get().weActive
+	}, "initial Hub + EventSystemView + live World Event sync")
+
+	// Trigger real Festival Day 1 check-in, Festival Blessing buff, Quest #0 claim, and teleport right to World Event #0 beacon!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEventAction, Arg: protocol.EventActFestCheckIn})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEventAction, Arg: protocol.EventActFestBless})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEventAction, Arg: protocol.EventActFestQuestClaimBase + 0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEventAction, Arg: protocol.EventActWETeleport})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEventAction, Arg: protocol.EventActWEContribute})
+	waitFor(func() bool {
+		ev := state.activeEventView()
+		vm := state.hud.Get()
+		return ev != nil && ev.CheckInDays == 1 && vm.weProgress >= 1 && vm.weDist <= 10
+	}, "teleporting to World Event #0 beacon & contributing")
+	for range 4 {
+		app.Advance(time.Second / 30)
+	}
+	stepFrames(10)
+
+	// 1. Live 3D World Event Sky Beacon + Ritual Rings + Festival Blessing Buff + Minimap Marker + Right HUD Tracker!
+	savePNG("01_live_3d_world_event_beacon_and_hud")
+
+	// 2. Tab 0 (节日活动): Starfall Night banner, 7-day check-in, 4 Festival Quests & 4 Token Shop Cards!
+	postUI(func() {
+		state.eventTab.Set(0)
+		state.eventOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("02_event_tab0_festival")
+
+	// 3. Tab 1 (世界事件): Live Active World Event Tracker + All 3 Dynamic Overworld Events!
+	postUI(func() { state.eventTab.Set(1) })
+	stepFrames(8)
+	savePNG("03_event_tab1_world_events")
+
+	// 4. Tab 2 (赛季活动): S1 Season Rank Banner + 10-Tier Season Pass Grid + 4 Season Challenges!
+	postUI(func() { state.eventTab.Set(2) })
+	stepFrames(8)
+	savePNG("04_event_tab2_season_pass")
+}
+
+func TestCaptureUISystemAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_UI_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_UI_AUDIT_DIR to capture UI System (Action Bar, Minimap, Character Panel, Addons, Keybinds) PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "ui-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil
+	}, "initial Hub sync")
+
+	// Enable ExtraBar, MiniDPS, and SysMonitor addons + switch Minimap to zoomed rotated mode for showcase!
+	postUI(func() {
+		state.setAddonEnabled(AddonExtraBar, true)
+		state.setAddonEnabled(AddonMiniDPS, true)
+		state.setAddonEnabled(AddonSysMonitor, true)
+		state.minimapRotate.Set(true)
+		state.saveGearPreset(0)
+	})
+	for range 4 {
+		app.Advance(time.Second / 30)
+	}
+	stepFrames(10)
+
+	// 1. Live HUD: ExtraBar 6-slot Secondary Bar + Page/Lock Dock + MiniDPS + SysMonitor + Upgraded Minimap Controls!
+	savePNG("01_live_hud_addons_extrabar_minimap")
+
+	// 2. UI Addon & Keybind Center Tab 0 (UI 插件管理)
+	postUI(func() {
+		state.addonTab.Set(0)
+		state.addonOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("02_addon_manager_tab0_plugins")
+
+	// 3. UI Addon & Keybind Center Tab 1 (交互式自定义快捷键)
+	postUI(func() { state.addonTab.Set(1) })
+	stepFrames(8)
+	savePNG("03_addon_manager_tab1_keybinds")
+
+	// 4. Upgraded Character Panel (Tab 1 = 属性: Combat Score + Gear Loadout Presets)
+	postUI(func() {
+		state.addonOpen.Set(false)
+		state.charTab.Set(1)
+		state.charOpen.Set(true)
+	})
+	stepFrames(10)
+	savePNG("04_character_panel_loadouts")
+}
+
+func TestCaptureOpsAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_OPS_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_OPS_AUDIT_DIR to capture Live-Ops System (GM, Anti-Cheat, Reports, Bans, Mall, Announcements) PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "ops-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.liveOpsView() != nil
+	}, "initial Hub + Ops sync")
+
+	// Seed rich live state: GM +500 crystals, redeem gift code 0, trigger 1 anti-cheat probe, ban target 1, submit 1 report.
+	postUI(func() {
+		state.sendOpsCmd(protocol.OpsActGMCrystals500)
+		state.sendOpsCmd(protocol.OpsActRedeemGiftBase + 0)
+		state.sendOpsCmd(protocol.OpsActReportBase + 2*4 + 1)
+		state.sendOpsCmd(protocol.OpsActGMSimulateCheat)
+		state.sendOpsCmd(protocol.OpsActGMBanToggleBase + 1)
+		state.sendOpsCmd(protocol.OpsActMallBuyPackBase + 0)
+	})
+	waitFor(func() bool {
+		ops := state.liveOpsView()
+		return ops != nil && ops.MallBoughtMask&1 != 0 && ops.AntiCheatScore > 0
+	}, "seeded live-ops state")
+	stepFrames(10)
+
+	// 1. Live HUD with top-center Announcement Ticker & bottom "运营 F8" button
+	savePNG("01_live_hud_announcement_ticker")
+
+	// 2. Ops Center Tab 0: Announcements + Gift Codes
+	postUI(func() {
+		state.opsTab.Set(0)
+		state.opsOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("02_ops_tab0_announce_gifts")
+
+	// 3. Ops Center Tab 1: Player Reporting Form + Report Queue
+	postUI(func() { state.opsTab.Set(1) })
+	stepFrames(8)
+	savePNG("03_ops_tab1_reports")
+
+	// 4. Ops Center Tab 2: Anti-Cheat Security Shield + Ban/Mute Moderation
+	postUI(func() { state.opsTab.Set(2) })
+	stepFrames(8)
+	savePNG("04_ops_tab2_anticheat_bans")
+
+	// 5. Ops Center Tab 3: GM Console + Quick Broadcast + Report Review
+	postUI(func() { state.opsTab.Set(3) })
+	stepFrames(8)
+	savePNG("05_ops_tab3_gm_console")
+
+	// 6. Featured Crystal Mall Packs (Shop Tab 3)
+	postUI(func() {
+		state.opsOpen.Set(false)
+		state.shopTab.Set(3)
+		state.shopOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("06_shop_tab3_mall_packs")
+}
+
+func TestCaptureRealmAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_REALM_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_REALM_AUDIT_DIR to capture Realm Hall (PvP, Factions, Homestead, Leaderboards, Codex) PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "realm-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.liveRealmView() != nil
+	}, "initial Hub + Realm sync")
+
+	// Seed active gameplay progression across all 5 systems for crisp showcase screenshots!
+	postUI(func() {
+		state.sendOpsCmd(protocol.OpsActGMGold500)
+		state.sendRealmCmd(protocol.RealmActArenaMatchBase + 0)
+		state.sendRealmCmd(protocol.RealmActBattleground)
+		state.sendRealmCmd(protocol.RealmActDuelBase + 0)
+		state.sendRealmCmd(protocol.RealmActHonorBuyBase + 0)
+		state.sendRealmCmd(protocol.RealmActFactionDonateBase + 0)
+		state.sendRealmCmd(protocol.RealmActFactionDonateBase + 1)
+		state.sendRealmCmd(protocol.RealmActFactionClaimBase + 0)
+		state.sendRealmCmd(protocol.RealmActHomeBuildBase + 0)
+		state.sendRealmCmd(protocol.RealmActHomeBuildBase + 3)
+		state.sendRealmCmd(protocol.RealmActHomeHarvest)
+		state.sendRealmCmd(protocol.RealmActHomeRestBuff)
+		state.sendRealmCmd(protocol.RealmActCodexStudyBase + 0)
+	})
+	waitFor(func() bool {
+		rm := state.liveRealmView()
+		return rm != nil && rm.BGWins >= 1 && rm.HomeFurniture[3] >= 1 && rm.CodexClaimedMask&1 != 0
+	}, "seeded Realm Hall state")
+	stepFrames(10)
+
+	// 1. Tab 0: PvP Arena, Battleground, Duel & Honor Quartermaster
+	postUI(func() {
+		state.realmTab.Set(0)
+		state.realmOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("01_realm_tab0_pvp")
+
+	// 2. Tab 1: 4 Continent Factions & Reputation Rewards
+	postUI(func() { state.realmTab.Set(1) })
+	stepFrames(8)
+	savePNG("02_realm_tab1_factions")
+
+	// 3. Tab 2: Starlight Homestead (Estate, Facilities, Harvest & Rested Buff)
+	postUI(func() { state.realmTab.Set(2) })
+	stepFrames(8)
+	savePNG("03_realm_tab2_homestead")
+
+	// 4. Tab 3: Server Leaderboards (4 live boards + Weekly Claim)
+	postUI(func() {
+		state.realmLBTab.Set(1)
+		state.realmTab.Set(3)
+	})
+	stepFrames(8)
+	savePNG("04_realm_tab3_leaderboards")
+
+	// 5. Tab 4: Bestiary Codex & World Encyclopedia
+	postUI(func() { state.realmTab.Set(4) })
+	stepFrames(8)
+	savePNG("05_realm_tab4_codex")
+
+	// 6. Character Panel Tab 2 (Live Faction Reputation Bars) + Live HUD Homestead Rested Buff
+	postUI(func() {
+		state.realmOpen.Set(false)
+		state.charTab.Set(2)
+		state.charOpen.Set(true)
+	})
+	stepFrames(10)
+	savePNG("06_char_tab2_reputation_and_hud_buff")
 }

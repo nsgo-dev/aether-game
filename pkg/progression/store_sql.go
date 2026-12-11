@@ -3,6 +3,7 @@
 package progression
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -13,10 +14,19 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite"
 )
+
+var sqlJSONBufPool = sync.Pool{
+	New: func() any {
+		b := new(bytes.Buffer)
+		b.Grow(4096)
+		return b
+	},
+}
 
 // SQLDialect controls SQL placeholder formatting and backend-specific setup so
 // the same SQLStore runs unchanged on SQLite today and PostgreSQL later.
@@ -50,9 +60,13 @@ func (d SQLDialect) rebind(query string) string {
 // database/sql. Indexed metadata columns (name, class_idx, gender, level,
 // updated_at) sit alongside the full JSON payload for schema-safe evolution.
 type SQLStore struct {
-	db      *sql.DB
-	dialect SQLDialect
-	ownsDB  bool
+	db         *sql.DB
+	dialect    SQLDialect
+	ownsDB     bool
+	stmtLoad   *sql.Stmt
+	stmtSave   *sql.Stmt
+	stmtList   *sql.Stmt
+	stmtDelete *sql.Stmt
 }
 
 // OpenStore opens a SQLStore from a DSN or filesystem path:
@@ -133,6 +147,8 @@ func OpenSQLiteStore(path string) (*SQLStore, error) {
 		pragmas = append(pragmas,
 			"PRAGMA journal_mode = WAL;",
 			"PRAGMA synchronous = NORMAL;",
+			"PRAGMA temp_store = MEMORY;",
+			"PRAGMA cache_size = -16000;",
 		)
 	}
 	for _, p := range pragmas {
@@ -171,14 +187,46 @@ func newSQLStore(db *sql.DB, dialect SQLDialect, ownsDB bool) (*SQLStore, error)
 	if err := s.migrate(context.Background()); err != nil {
 		return nil, err
 	}
+	var err error
+	if s.stmtLoad, err = db.Prepare(dialect.rebind(`SELECT payload FROM characters WHERE name = ?`)); err != nil {
+		return nil, fmt.Errorf("progression: prepare load: %w", err)
+	}
+	if s.stmtSave, err = db.Prepare(dialect.rebind(`
+INSERT INTO characters (name, class_idx, gender, level, updated_at, payload)
+VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(name) DO UPDATE SET
+	class_idx = excluded.class_idx,
+	gender = excluded.gender,
+	level = excluded.level,
+	updated_at = excluded.updated_at,
+	payload = excluded.payload`)); err != nil {
+		_ = s.stmtLoad.Close()
+		return nil, fmt.Errorf("progression: prepare save: %w", err)
+	}
+	if s.stmtList, err = db.Prepare(`SELECT payload FROM characters ORDER BY updated_at DESC, name ASC`); err != nil {
+		_ = s.stmtLoad.Close()
+		_ = s.stmtSave.Close()
+		return nil, fmt.Errorf("progression: prepare list: %w", err)
+	}
+	if s.stmtDelete, err = db.Prepare(dialect.rebind(`DELETE FROM characters WHERE name = ?`)); err != nil {
+		_ = s.stmtLoad.Close()
+		_ = s.stmtSave.Close()
+		_ = s.stmtList.Close()
+		return nil, fmt.Errorf("progression: prepare delete: %w", err)
+	}
 	return s, nil
 }
 
 // Dialect returns the active SQLDialect (DialectSQLite or DialectPostgres).
 func (s *SQLStore) Dialect() SQLDialect { return s.dialect }
 
-// Close releases the underlying *sql.DB if this store opened it.
+// Close releases prepared statements and the underlying *sql.DB if this store opened it.
 func (s *SQLStore) Close() error {
+	for _, st := range []*sql.Stmt{s.stmtLoad, s.stmtSave, s.stmtList, s.stmtDelete} {
+		if st != nil {
+			_ = st.Close()
+		}
+	}
 	if s.ownsDB && s.db != nil {
 		return s.db.Close()
 	}
@@ -250,9 +298,8 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 
 // Load returns the saved ProfileSnapshot for name, if present.
 func (s *SQLStore) Load(name string) (ProfileSnapshot, bool, error) {
-	query := s.dialect.rebind(`SELECT payload FROM characters WHERE name = ?`)
-	var raw string
-	err := s.db.QueryRow(query, name).Scan(&raw)
+	var raw []byte
+	err := s.stmtLoad.QueryRow(name).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ProfileSnapshot{}, false, nil
 	}
@@ -260,7 +307,7 @@ func (s *SQLStore) Load(name string) (ProfileSnapshot, bool, error) {
 		return ProfileSnapshot{}, false, fmt.Errorf("progression: load %q: %w", name, err)
 	}
 	var snap ProfileSnapshot
-	if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+	if err := json.Unmarshal(raw, &snap); err != nil {
 		return ProfileSnapshot{}, false, fmt.Errorf("progression: decode %q: %w", name, err)
 	}
 	return snap, true, nil
@@ -271,21 +318,21 @@ func (s *SQLStore) Save(snap ProfileSnapshot) error {
 	if strings.TrimSpace(snap.Name) == "" {
 		return errors.New("progression: cannot save profile with empty name")
 	}
-	raw, err := json.Marshal(snap)
-	if err != nil {
+	buf := sqlJSONBufPool.Get().(*bytes.Buffer)
+	buf.Reset()
+	enc := json.NewEncoder(buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(&snap); err != nil {
+		sqlJSONBufPool.Put(buf)
 		return fmt.Errorf("progression: encode %q: %w", snap.Name, err)
 	}
+	raw := bytes.TrimSuffix(buf.Bytes(), []byte{'\n'})
 	lvl := max(1, snap.Level)
-	query := s.dialect.rebind(`
-INSERT INTO characters (name, class_idx, gender, level, updated_at, payload)
-VALUES (?, ?, ?, ?, ?, ?)
-ON CONFLICT(name) DO UPDATE SET
-	class_idx = excluded.class_idx,
-	gender = excluded.gender,
-	level = excluded.level,
-	updated_at = excluded.updated_at,
-	payload = excluded.payload`)
-	if _, err := s.db.Exec(query, snap.Name, int(snap.Class), int(snap.Gender%2), lvl, time.Now().UTC().UnixNano(), string(raw)); err != nil {
+	_, err := s.stmtSave.Exec(snap.Name, int(snap.Class), int(snap.Gender%2), lvl, time.Now().UTC().UnixNano(), string(raw))
+	if buf.Cap() <= 1<<20 {
+		sqlJSONBufPool.Put(buf)
+	}
+	if err != nil {
 		return fmt.Errorf("progression: save %q: %w", snap.Name, err)
 	}
 	return nil
@@ -293,7 +340,7 @@ ON CONFLICT(name) DO UPDATE SET
 
 // List returns all saved character snapshots ordered by most recently saved first.
 func (s *SQLStore) List() ([]ProfileSnapshot, error) {
-	rows, err := s.db.Query(`SELECT payload FROM characters ORDER BY updated_at DESC, name ASC`)
+	rows, err := s.stmtList.Query()
 	if err != nil {
 		return nil, fmt.Errorf("progression: list characters: %w", err)
 	}
@@ -301,12 +348,12 @@ func (s *SQLStore) List() ([]ProfileSnapshot, error) {
 
 	var out []ProfileSnapshot
 	for rows.Next() {
-		var raw string
+		var raw []byte
 		if err := rows.Scan(&raw); err != nil {
 			return nil, fmt.Errorf("progression: scan character: %w", err)
 		}
 		var snap ProfileSnapshot
-		if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+		if err := json.Unmarshal(raw, &snap); err != nil {
 			continue
 		}
 		if snap.Name != "" {
@@ -321,8 +368,7 @@ func (s *SQLStore) List() ([]ProfileSnapshot, error) {
 
 // Delete removes name from the characters table.
 func (s *SQLStore) Delete(name string) error {
-	query := s.dialect.rebind(`DELETE FROM characters WHERE name = ?`)
-	if _, err := s.db.Exec(query, name); err != nil {
+	if _, err := s.stmtDelete.Exec(name); err != nil {
 		return fmt.Errorf("progression: delete %q: %w", name, err)
 	}
 	return nil

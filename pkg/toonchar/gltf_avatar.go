@@ -3,7 +3,6 @@ package toonchar
 import (
 	"fmt"
 	"image"
-	"image/draw"
 	"os"
 
 	"github.com/nsgo-dev/game/pkg/gltf"
@@ -111,10 +110,7 @@ func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
 	var albedo *image.RGBA
 	for idx := range doc.Images {
 		if decoded, err := doc.DecodeImage(idx); err == nil && decoded != nil {
-			b := decoded.Bounds()
-			rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-			draw.Draw(rgba, rgba.Bounds(), decoded, b.Min, draw.Src)
-			albedo = rgba
+			albedo = ImageToRGBAInPlace(decoded)
 			break
 		}
 	}

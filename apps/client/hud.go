@@ -5,6 +5,7 @@ import (
 	"math"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -196,7 +197,6 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 	const actionBtnSize = core.Points(46)
 
 	skillSlot := func(idx int) core.Node {
-		keyLabel := fmt.Sprintf("%d", idx+1)
 		isOrbE := idx == 4
 		isOrbQ := idx == 5
 		if isOrbE || isOrbQ {
@@ -314,8 +314,8 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						},
 					},
 					core.Text{
-						Content: keyLabel,
-						Style:   core.Style{Color: aeSoft, FontSize: 10, FontWeight: core.FontWeightBold},
+						ContentFunc: func() string { return a.keybindDisplay(fmt.Sprintf("skill%d", idx+1)) },
+						Style:       core.Style{Color: aeSoft, FontSize: 10, FontWeight: core.FontWeightBold},
 					},
 				},
 			}
@@ -377,8 +377,8 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					},
 					Children: []core.Node{
 						core.Text{
-							Content: keyLabel,
-							Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightBold},
+							ContentFunc: func() string { return a.keybindDisplay(fmt.Sprintf("skill%d", idx+1)) },
+							Style:       core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightBold},
 						},
 					},
 				},
@@ -499,7 +499,15 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						Padding:      core.Symmetric(0, 3),
 					},
 					Children: []core.Node{
-						core.Text{Content: keyLabel, Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+						core.Text{
+							ContentFunc: func() string {
+								if hoverIdx == 6 {
+									return a.keybindDisplay("use_hp")
+								}
+								return a.keybindDisplay("use_mp")
+							},
+							Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightBold},
+						},
 					},
 				},
 				core.View{
@@ -1072,7 +1080,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												ContentFunc: func() string {
 													vm := a.hud.Get()
 													heroName := a.activeHeroName()
-													if g := a.activeGuild(); g != nil && g.Tag != "" {
+													if td, ok := a.activeTitleDef(); ok {
+														heroName = fmt.Sprintf("「%s」%s", td.Name, heroName)
+													} else if g := a.activeGuild(); g != nil && g.Tag != "" {
 														heroName = fmt.Sprintf("<%s> %s", g.Tag, heroName)
 													}
 													status := fmt.Sprintf("%s · %s", heroName, vm.className)
@@ -1294,6 +1304,96 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							a.hubPartyCompanionRow(1),
 							a.hubPartyCompanionRow(2),
 							a.hubPartyCompanionRow(3),
+							// Built-in UI Plugin: MiniDPS compact live combat telemetry strip
+							core.Show{
+								When: func() bool { return a.addonEnabled(AddonMiniDPS) },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID: "hud-addon-minidps",
+										Style: core.Style{
+											Width:        core.Pt(210),
+											Background:   aeHudDark,
+											BorderWidth:  1,
+											BorderColor:  core.RGBA(0xf87171, 0.55),
+											CornerRadius: 9,
+											Padding:      core.Symmetric(5, 9),
+											Gap:          3,
+										},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+												Children: []core.Node{
+													core.Text{Content: "MiniDPS · 实时统计", Style: core.Style{Color: core.RGB(0xfca5a5), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+													core.Text{
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															return fmt.Sprintf("仇恨 %d%%", vm.selfThreatPct)
+														},
+														Style: core.Style{Color: core.RGB(0xfde047), FontSize: 9, FontWeight: core.FontWeightBold},
+													},
+												},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													vm := a.hud.Get()
+													var dmg, heal int32
+													var crit, tot uint16
+													if a.session != nil {
+														lp := a.session.PeerID()
+														for _, pm := range vm.partyMembers {
+															if pm.peer == lp {
+																dmg, heal, crit, tot = pm.damage, pm.healing, pm.critHits, pm.totalHits
+																break
+															}
+														}
+													}
+													critPct := 0
+													if tot > 0 {
+														critPct = int(crit) * 100 / int(tot)
+													}
+													sec := max(float32(1.0), vm.encounterSec)
+													return fmt.Sprintf("DPS %.0f · HPS %.0f · 暴击 %d%%", float32(dmg)/sec, float32(heal)/sec, critPct)
+												},
+												Style: core.Style{Color: aeIvory, FontSize: 10, FontWeight: core.FontWeightSemibold},
+											},
+										},
+									}
+								},
+							},
+							// Built-in UI Plugin: SysMonitor live FPS, mode & 3D coordinates bar
+							core.Show{
+								When: func() bool { return a.addonEnabled(AddonSysMonitor) },
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID: "hud-addon-sysmon",
+										Style: core.Style{
+											Width:        core.Pt(210),
+											Background:   aeHudDarkLite,
+											BorderWidth:  1,
+											BorderColor:  core.RGBA(0x38bdf8, 0.50),
+											CornerRadius: 9,
+											Padding:      core.Symmetric(4, 9),
+											Gap:          2,
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													vm := a.hud.Get()
+													return fmt.Sprintf("SysMon · %dFPS · %s", a.setFPSCap.Get(), vm.mode)
+												},
+												Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 9.5, FontWeight: core.FontWeightBold},
+											},
+											core.Text{
+												ContentFunc: func() string {
+													vm := a.hud.Get()
+													return fmt.Sprintf("坐标 X:%.0f  Y:%.1f  Z:%.0f", vm.selfX, vm.selfY, vm.selfZ)
+												},
+												Style: core.Style{Color: aeSoft, FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+											},
+										},
+									}
+								},
+							},
 										},
 									}
 								},
@@ -1783,6 +1883,87 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
+							// Live Server Announcement Ticker (top-center, dismissible, auto-reappears on new broadcast ID)
+							core.Show{
+								When: func() bool {
+									if a.addonEnabled(AddonCleanUI) {
+										return false
+									}
+									an, ok := a.latestAnnouncement()
+									return ok && an.ID != a.dismissedAnnID.Get()
+								},
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID: "hud-announcement-bar",
+										Style: core.Style{
+											Direction:      core.Row,
+											AlignItems:     core.AlignCenter,
+											JustifyContent: core.JustifySpaceBetween,
+											MaxWidth:       core.Pt(520),
+											Background:     core.RGBA(0x0f172a, 0.86),
+											BorderWidth:    1,
+											BorderColor:    core.RGBA(0x38bdf8, 0.52),
+											CornerRadius:   999,
+											Padding:        core.Symmetric(4, 12),
+											Gap:            8,
+										},
+										Children: []core.Node{
+											core.View{
+												StyleFunc: func() core.Style {
+													an, _ := a.latestAnnouncement()
+													_, col := opsAnnKindBadge(an.Kind)
+													return core.Style{Background: col, CornerRadius: 999, Padding: core.Symmetric(1, 7)}
+												},
+												Children: []core.Node{
+													core.Text{
+														ContentFunc: func() string {
+															an, _ := a.latestAnnouncement()
+															lbl, _ := opsAnnKindBadge(an.Kind)
+															return "公告·" + lbl
+														},
+														Style: core.Style{Color: aeIvory, FontSize: 9.5, FontWeight: core.FontWeightBold},
+													},
+												},
+											},
+											core.Text{
+												TestID: "hud-announcement-text",
+												ContentFunc: func() string {
+													an, ok := a.latestAnnouncement()
+													if !ok {
+														return ""
+													}
+													return an.Title
+												},
+												Style: core.Style{FlexGrow: 1, Color: core.RGB(0xe0f2fe), FontSize: 11, FontWeight: core.FontWeightBold},
+											},
+											base.Button{
+												TestID: "hud-ann-open",
+												OnPress: func(core.PressEvent) {
+													a.closeAllModals()
+													a.opsTab.Set(0)
+													a.opsOpen.Set(true)
+												},
+												Style: core.Style{Background: core.RGBA(0x0284c7, 0.85), CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+												Children: []core.Node{
+													core.Text{Content: "详情", Style: core.Style{Color: aeIvory, FontSize: 9.5, FontWeight: core.FontWeightBold}},
+												},
+											},
+											base.Button{
+												TestID: "hud-ann-close",
+												OnPress: func(core.PressEvent) {
+													if an, ok := a.latestAnnouncement(); ok {
+														a.dismissedAnnID.Set(an.ID)
+													}
+												},
+												Style: core.Style{Padding: core.Symmetric(1, 5)},
+												Children: []core.Node{
+													core.Text{Content: "×", Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 11, FontWeight: core.FontWeightBold}},
+												},
+											},
+										},
+									}
+								},
+							},
 						},
 					},
 					// Top-Right: Circular Radar Minimap + WoW Right-Side Objective Tracker + Combat Feed
@@ -2078,6 +2259,90 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 															trackedRowNode(1),
 														},
 													}
+												},
+											},
+										},
+									}
+								},
+							},
+							// Compact Live World Event Tracker Card (visible in Hub while a World Event is active)
+							core.Show{
+								When: func() bool {
+									vm := a.hud.Get()
+									return vm.zone == protocol.ZoneHub && vm.weActive && !a.addonEnabled(AddonCleanUI)
+								},
+								Then: func(*core.Scope) core.Node {
+									return core.View{
+										TestID: "hud-we-banner",
+										Style: core.Style{
+											Width:        core.Pt(226),
+											Background:   core.RGBA(0x1e1b4b, 0.88),
+											BorderWidth:  1,
+											BorderColor:  aeGoldBorder,
+											CornerRadius: 10,
+											Padding:      core.Symmetric(6, 9),
+											Gap:          4,
+										},
+										Children: []core.Node{
+											core.View{
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+												Children: []core.Node{
+													core.Text{
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															def := progression.WorldEventCatalog[min(int(vm.weIdx), len(progression.WorldEventCatalog)-1)]
+															return "世界事件 · " + def.Name
+														},
+														Style: core.Style{Color: aeGoldText, FontSize: 10, FontWeight: core.FontWeightBold},
+													},
+													core.Text{
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															if vm.weCompleted {
+																return "已完成"
+															}
+															return fmt.Sprintf("%d/%d · %ds", vm.weProgress, vm.weGoal, vm.weTimeLeft)
+														},
+														Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 9.5, FontWeight: core.FontWeightBold},
+													},
+												},
+											},
+											core.View{
+												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 6},
+												Children: []core.Node{
+													core.Text{
+														ContentFunc: func() string {
+															vm := a.hud.Get()
+															def := progression.WorldEventCatalog[min(int(vm.weIdx), len(progression.WorldEventCatalog)-1)]
+															return fmt.Sprintf("%s · %dm", def.Location, vm.weDist)
+														},
+														Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 9.5},
+													},
+													core.View{
+														Style: core.Style{Direction: core.Row, Gap: 4},
+														Children: []core.Node{
+															base.Button{
+																TestID:  "hud-we-go",
+																OnPress: func(core.PressEvent) { a.sendEventCmd(protocol.EventActWETeleport) },
+																Style:   core.Style{Background: core.RGB(0x2563eb), CornerRadius: 999, Padding: core.Symmetric(2, 7)},
+																Children: []core.Node{
+																	core.Text{Content: "前往", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9, FontWeight: core.FontWeightBold}},
+																},
+															},
+															base.Button{
+																TestID: "hud-we-open",
+																OnPress: func(core.PressEvent) {
+																	a.closeAllModals()
+																	a.eventTab.Set(1)
+																	a.eventOpen.Set(true)
+																},
+																Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(2, 7)},
+																Children: []core.Node{
+																	core.Text{Content: "详情", Style: core.Style{Color: aeGoldBtnText, FontSize: 9, FontWeight: core.FontWeightBold}},
+																},
+															},
+														},
+													},
 												},
 											},
 										},
@@ -2560,6 +2825,165 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
+							// Compact Live Hunter Beast & Combat Summons HUD Control Strip
+							core.Show{
+								When: func() bool {
+									if pv := a.activePetView(); pv != nil && (pv.ActiveBeast > 0 || pv.ActiveBattlePet > 0) {
+										return true
+									}
+									return a.hud.Get().activeSummonCount > 0
+								},
+								Then: func(*core.Scope) core.Node {
+									quickSumBtn := func(idx uint8, short string) core.Node {
+										return base.Button{
+											TestID:  fmt.Sprintf("hud-sum-%d", idx),
+											OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActCastSummonBase + idx) },
+											StyleFunc: func() core.Style {
+												cd := uint8(0)
+												if pv := a.activePetView(); pv != nil {
+													cd = pv.SummonCDs[idx]
+												}
+												bg := core.RGBA(0x7c3aed, 0.88)
+												if idx == 2 {
+													bg = core.RGBA(0x16a34a, 0.88)
+												}
+												if cd > 0 {
+													bg = core.RGBA(0x334155, 0.85)
+												}
+												return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(1.5, 6)}
+											},
+											Children: []core.Node{
+												core.Text{
+													ContentFunc: func() string {
+														if pv := a.activePetView(); pv != nil && pv.SummonCDs[idx] > 0 {
+															return fmt.Sprintf("%s%d", short, pv.SummonCDs[idx])
+														}
+														return short
+													},
+													Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9, FontWeight: core.FontWeightBold},
+												},
+											},
+										}
+									}
+									return core.View{
+										TestID: "hud-pet-bar",
+										Style: core.Style{
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Background:   aeHudDark,
+											BorderWidth:  1,
+											BorderColor:  aeHudGoldBorder,
+											CornerRadius: 999,
+											Padding:      core.Symmetric(3, 9),
+											Gap:          6,
+										},
+										Children: []core.Node{
+											core.Show{
+												When: func() bool {
+													pv := a.activePetView()
+													return pv != nil && pv.ActiveBeast > 0
+												},
+												Then: func(*core.Scope) core.Node {
+													return core.View{
+														Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
+														Children: []core.Node{
+															core.Text{
+																TestID: "hud-beast-label",
+																ContentFunc: func() string {
+																	pv := a.activePetView()
+																	if pv == nil || pv.ActiveBeast == 0 || int(pv.ActiveBeast) > len(progression.HunterBeastCatalog) {
+																		return ""
+																	}
+																	def := progression.HunterBeastCatalog[pv.ActiveBeast-1]
+																	if pv.BeastMaxHP > 0 && pv.BeastHP <= 0 {
+																		return fmt.Sprintf("战兽:%s [倒下]", def.Name)
+																	}
+																	return fmt.Sprintf("战兽:%s %d/%d [%s]", def.Name, pv.BeastHP, pv.BeastMaxHP, beastStanceLabel(pv.BeastStance))
+																},
+																Style: core.Style{Color: core.RGB(0x86efac), FontSize: 9.5, FontWeight: core.FontWeightBold},
+															},
+															base.Button{
+																TestID:  "hud-beast-atk",
+																OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActBeastCmdAttack) },
+																Style:   core.Style{Background: core.RGBA(0xdc2626, 0.85), CornerRadius: 999, Padding: core.Symmetric(1.5, 6)},
+																Children: []core.Node{
+																	core.Text{Content: "攻", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9, FontWeight: core.FontWeightBold}},
+																},
+															},
+															base.Button{
+																TestID:  "hud-beast-follow",
+																OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActBeastCmdFollow) },
+																Style:   core.Style{Background: core.RGBA(0x0284c7, 0.85), CornerRadius: 999, Padding: core.Symmetric(1.5, 6)},
+																Children: []core.Node{
+																	core.Text{Content: "跟", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9, FontWeight: core.FontWeightBold}},
+																},
+															},
+															base.Button{
+																TestID:  "hud-beast-spec",
+																OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActBeastCmdSpecial) },
+																StyleFunc: func() core.Style {
+																	bg := core.RGBA(0xd97706, 0.90)
+																	if pv := a.activePetView(); pv != nil && pv.BeastSpecCD > 0 {
+																		bg = core.RGBA(0x334155, 0.85)
+																	}
+																	return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(1.5, 6)}
+																},
+																Children: []core.Node{
+																	core.Text{
+																		ContentFunc: func() string {
+																			if pv := a.activePetView(); pv != nil && pv.BeastSpecCD > 0 {
+																				return fmt.Sprintf("技%d", pv.BeastSpecCD)
+																			}
+																			return "技"
+																		},
+																		Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9, FontWeight: core.FontWeightBold},
+																	},
+																},
+															},
+															base.Button{
+																TestID:  "hud-beast-mend",
+																OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActBeastMend) },
+																Style:   core.Style{Background: core.RGBA(0x16a34a, 0.88), CornerRadius: 999, Padding: core.Symmetric(1.5, 6)},
+																Children: []core.Node{
+																	core.Text{
+																		ContentFunc: func() string {
+																			if pv := a.activePetView(); pv != nil && pv.BeastMaxHP > 0 && pv.BeastHP <= 0 {
+																				return "复"
+																			}
+																			return "疗"
+																		},
+																		Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9, FontWeight: core.FontWeightBold},
+																	},
+																},
+															},
+														},
+													}
+												},
+											},
+											core.View{
+												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
+												Children: []core.Node{
+													quickSumBtn(0, "水"),
+													quickSumBtn(1, "炮"),
+													quickSumBtn(2, "图"),
+													quickSumBtn(3, "武"),
+												},
+											},
+											core.Text{
+												TestID: "hud-summon-label",
+												ContentFunc: func() string {
+													out := a.hud.Get().activeSummonSummary
+													if out != "" {
+														return "在场:" + out
+													}
+													return ""
+												},
+												Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 9.5, FontWeight: core.FontWeightBold},
+											},
+										},
+									}
+								},
+							},
 							// Compact Locomotion Capsule (live mode badge + Walk/Fly/AutoRun/Teleport pills)
 							core.View{
 								TestID: "move-hud-capsule",
@@ -2710,6 +3134,186 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											core.Text{Content: "专业 K", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 9.5, FontWeight: core.FontWeightBold}},
 										},
 									},
+									base.Button{
+										TestID: "hud-pet-btn",
+										OnPress: func(core.PressEvent) {
+											open := !a.petOpen.Get()
+											a.closeAllModals()
+											a.petOpen.Set(open)
+										},
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.petOpen.Get() {
+												bg = core.RGBA(0x7c3aed, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{Content: "宠物 F4", Style: core.Style{Color: core.RGB(0xe9d5ff), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+										},
+									},
+									base.Button{
+										TestID: "hud-ach-btn",
+										OnPress: func(core.PressEvent) {
+											open := !a.achOpen.Get()
+											a.closeAllModals()
+											a.achOpen.Set(open)
+										},
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.achOpen.Get() {
+												bg = core.RGBA(0xca8a04, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													if cnt := a.unclaimedAchievementCount(); cnt > 0 {
+														return fmt.Sprintf("成就 F5 · %d", cnt)
+													}
+													return "成就 F5"
+												},
+												Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 9.5, FontWeight: core.FontWeightBold},
+											},
+										},
+									},
+									base.Button{
+										TestID: "hud-event-btn",
+										OnPress: func(core.PressEvent) {
+											open := !a.eventOpen.Get()
+											a.closeAllModals()
+											a.eventOpen.Set(open)
+										},
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.eventOpen.Get() {
+												bg = core.RGBA(0xdb2777, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													if cnt := a.readyEventRewardCount(); cnt > 0 {
+														return fmt.Sprintf("活动 F6 · %d", cnt)
+													}
+													return "活动 F6"
+												},
+												Style: core.Style{Color: core.RGB(0xfbcfe8), FontSize: 9.5, FontWeight: core.FontWeightBold},
+											},
+										},
+									},
+									base.Button{
+										TestID: "hud-addon-btn",
+										OnPress: func(core.PressEvent) {
+											open := !a.addonOpen.Get()
+											a.closeAllModals()
+											a.addonOpen.Set(open)
+										},
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.addonOpen.Get() {
+												bg = core.RGBA(0x0284c7, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string { return "插件 " + a.keybindDisplay("addons") },
+												Style:       core.Style{Color: core.RGB(0xbae6fd), FontSize: 9.5, FontWeight: core.FontWeightBold},
+											},
+										},
+									},
+									base.Button{
+										TestID: "hud-ops-btn",
+										OnPress: func(core.PressEvent) {
+											open := !a.opsOpen.Get()
+											a.closeAllModals()
+											a.opsOpen.Set(open)
+										},
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.opsOpen.Get() {
+												bg = core.RGBA(0x0f766e, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string { return "运营 " + a.keybindDisplay("ops") },
+												Style:       core.Style{Color: core.RGB(0x99f6e4), FontSize: 9.5, FontWeight: core.FontWeightBold},
+											},
+										},
+									},
+									base.Button{
+										TestID: "hud-realm-btn",
+										OnPress: func(core.PressEvent) {
+											open := !a.realmOpen.Get()
+											a.closeAllModals()
+											a.realmOpen.Set(open)
+										},
+										StyleFunc: func() core.Style {
+											bg := core.RGBA(0x1e293b, 0.72)
+											if a.realmOpen.Get() {
+												bg = core.RGBA(0xb91c1c, 0.95)
+											}
+											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+										},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string { return "殿堂 " + a.keybindDisplay("realm") },
+												Style:       core.Style{Color: core.RGB(0xfecaca), FontSize: 9.5, FontWeight: core.FontWeightBold},
+											},
+										},
+									},
+								},
+							},
+							// Built-in UI Plugin: ExtraBar 6-slot Consumables & Profession Gadgets Secondary Bar
+							core.Show{
+								When: func() bool { return a.addonEnabled(AddonExtraBar) || a.actionBarPage.Get() == 1 },
+								Then: func(*core.Scope) core.Node {
+									slots := make([]core.Node, len(extraBarSlots))
+									for i, sp := range extraBarSlots {
+										spec := sp
+										slots[i] = base.Button{
+											TestID:  fmt.Sprintf("hud-extrabar-%d", i),
+											OnPress: func(core.PressEvent) { a.useBagItemByID(spec.itemID) },
+											Style: core.Style{
+												Direction:    core.Row,
+												AlignItems:   core.AlignCenter,
+												Background:   core.RGBA(0x131d38, 0.92),
+												BorderWidth:  1,
+												BorderColor:  aeHudGoldBorder,
+												CornerRadius: 7,
+												Padding:      core.Symmetric(3, 7),
+												Gap:          4,
+											},
+											Children: []core.Node{
+												core.Text{Content: spec.short, Style: core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightBold}},
+												core.Text{
+													ContentFunc: func() string {
+														return fmt.Sprintf("×%d", bagItemCount(a.profileSig.Get(), spec.itemID))
+													},
+													Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 9, FontWeight: core.FontWeightSemibold},
+												},
+											},
+										}
+									}
+									return core.View{
+										TestID: "hud-extra-bar",
+										Style: core.Style{
+											Direction:    core.Row,
+											AlignItems:   core.AlignCenter,
+											Background:   aeHudDark,
+											BorderWidth:  1,
+											BorderColor:  aeHudGoldBorder,
+											CornerRadius: 10,
+											Padding:      core.Symmetric(3, 6),
+											Gap:          4,
+										},
+										Children: slots,
+									}
 								},
 							},
 							// Action Bar: Mount Quick-Dock + Square Gold-Bordered Slots (1-4 + Q/7) + Circular Violet E & Gold Q Orbs
@@ -2802,7 +3406,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																},
 															},
 															core.Text{
-																Content: "Z",
+																ContentFunc: func() string { return a.keybindDisplay("mount") },
 																Style: core.Style{
 																	Position:   core.Absolute,
 																	Top:        core.Pt(2),
@@ -2888,6 +3492,71 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											potionSlot("potion-mp-btn", "7", "icon_potion_mp.jpg", "mana-potion", 7, func() {
 												a.pendingUseMP = true
 											}),
+											// Action Bar Page Switcher (1/2) & Lock Micro-Column
+											core.View{
+												Style: core.Style{Gap: 3, AlignItems: core.AlignCenter},
+												Children: []core.Node{
+													base.Button{
+														TestID: "hud-bar-page",
+														OnPress: func(core.PressEvent) {
+															if a.actionBarLocked.Get() {
+																return
+															}
+															a.actionBarPage.Set((a.actionBarPage.Get() + 1) % 2)
+														},
+														Style: core.Style{
+															Width:          core.Pt(22),
+															Height:         core.Pt(19),
+															Background:     core.RGBA(0x162040, 0.92),
+															BorderWidth:    1,
+															BorderColor:    aeHudGoldBorder,
+															CornerRadius:   5,
+															AlignItems:     core.AlignCenter,
+															JustifyContent: core.JustifyCenter,
+														},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string { return fmt.Sprintf("%d", a.actionBarPage.Get()+1) },
+																Style:       core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightBold},
+															},
+														},
+													},
+													base.Button{
+														TestID: "hud-bar-lock",
+														OnPress: func(core.PressEvent) {
+															a.actionBarLocked.Set(!a.actionBarLocked.Get())
+															a.saveUIConfig()
+														},
+														StyleFunc: func() core.Style {
+															bg := core.RGBA(0x162040, 0.92)
+															if a.actionBarLocked.Get() {
+																bg = core.RGBA(0xb45309, 0.95)
+															}
+															return core.Style{
+																Width:          core.Pt(22),
+																Height:         core.Pt(19),
+																Background:     bg,
+																BorderWidth:    1,
+																BorderColor:    aeHudGoldBorder,
+																CornerRadius:   5,
+																AlignItems:     core.AlignCenter,
+																JustifyContent: core.JustifyCenter,
+															}
+														},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string {
+																	if a.actionBarLocked.Get() {
+																		return "锁"
+																	}
+																	return "开"
+																},
+																Style: core.Style{Color: aeGoldText, FontSize: 8.5, FontWeight: core.FontWeightBold},
+															},
+														},
+													},
+												},
+											},
 										},
 									},
 									// Signature circular Genshin Elemental Skill (5) & Elemental Burst (6) orbs

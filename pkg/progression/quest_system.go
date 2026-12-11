@@ -85,6 +85,15 @@ func (p *Profile) EnsureQuestCycles(now time.Time) (dailyReset, weeklyReset bool
 	} else if p.DailyCycle != day {
 		p.DailyCycle = day
 		p.DailyBonusClaimed = false
+		p.Guild.CheckedInToday = p.GuildCheckInDate == day
+		if p.FriendGiftDate != day {
+			p.FriendGiftDate = day
+			p.FriendGiftsSentToday = 0
+			p.FriendGiftsClaimedToday = 0
+			for i := range p.Friends {
+				p.Friends[i].GiftedToday = false
+			}
+		}
 		p.resetCategoryCycle(data.QuestCatDaily)
 		p.resetCategoryCycle(data.QuestCatWorld)
 		dailyReset = true
@@ -470,6 +479,14 @@ func (p *Profile) OnOverworldKillCamp(campID string, campKind uint8, gold, xp, s
 	p.pendingCompleted = nil
 	p.pendingXP = 0
 	p.Gold += gold
+	p.Achievements.Stats.TotalKills++
+	if campKind >= 4 {
+		p.Achievements.Stats.WorldBossKills++
+	}
+	if gold > 0 {
+		p.Achievements.Stats.TotalGoldEarned += uint64(gold)
+	}
+	p.AddSeasonXP(25)
 	if shards > 0 {
 		_, _ = p.Bag.Add("aether-shard", shards)
 		p.Quests.Handle(quest.Collected{Item: "aether-shard", Amount: shards}.Event())

@@ -908,6 +908,144 @@ func (a *clientApp) shopModal() core.Node {
 					}
 				},
 			},
+			// Tab 3: Featured Crystal Mall Bundles & Gift Code Redemption
+			core.Show{
+				When: func() bool { return a.shopTab.Get() == 3 },
+				Then: func(*core.Scope) core.Node {
+					return core.Dynamic(func(*core.Scope) core.Node {
+						_ = a.profileSig.Get()
+						crystals := a.crystals.Get()
+						ops := a.liveOpsView()
+						var boughtMask uint16
+						var giftMask uint8
+						if ops != nil {
+							boughtMask = ops.MallBoughtMask
+							giftMask = ops.GiftRedeemedMask
+						}
+						packRows := make([]core.Node, 0, 3)
+						for rowIdx := 0; rowIdx < len(progression.MallPackCatalog); rowIdx += 2 {
+							pair := make([]core.Node, 0, 2)
+							for j := rowIdx; j < rowIdx+2 && j < len(progression.MallPackCatalog); j++ {
+								idx := j
+								pk := progression.MallPackCatalog[j]
+								bought := boughtMask&(1<<uint(idx)) != 0
+								btnBg := aeGold
+								btnCol := aeGoldBtnText
+								btnLabel := fmt.Sprintf("✦ %d 购买", pk.CrystalCost)
+								if bought {
+									btnBg = aeCreamPillBg
+									btnCol = aeTextMutedOnCr
+									btnLabel = "已限购"
+								} else if crystals < pk.CrystalCost {
+									btnBg = aeCreamAlt
+									btnCol = aeTextMutedOnCr
+								}
+								pair = append(pair, core.View{
+									Style: core.Style{
+										FlexGrow:     1,
+										FlexBasis:    core.Pt(0),
+										Background:   aeCreamCard,
+										BorderWidth:  1,
+										BorderColor:  aeCreamBorder,
+										CornerRadius: 12,
+										Padding:      core.Symmetric(8, 11),
+										Gap:          5,
+									},
+									Children: []core.Node{
+										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
+											Children: []core.Node{
+												core.Text{Content: pk.Name, Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+												core.View{
+													Style: core.Style{Background: core.RGB(pk.ColorRGB), CornerRadius: 999, Padding: core.Symmetric(1, 7)},
+													Children: []core.Node{
+														core.Text{Content: pk.Tag, Style: core.Style{Color: aeIvory, FontSize: 9.5, FontWeight: core.FontWeightBold}},
+													},
+												},
+											},
+										},
+										core.Text{Content: pk.Desc, Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5}},
+										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
+											Children: []core.Node{
+												core.Text{Content: "每角色限购 1 次", Style: core.Style{Color: core.RGB(0x0f766e), FontSize: 10, FontWeight: core.FontWeightBold}},
+												base.Button{
+													TestID:  fmt.Sprintf("mall-pack-buy-%d", idx),
+													OnPress: func(core.PressEvent) { a.sendOpsCmd(protocol.OpsActMallBuyPackBase + uint8(idx)) },
+													Style:   core.Style{Background: btnBg, CornerRadius: 999, Padding: core.Symmetric(4, 11)},
+													Children: []core.Node{
+														core.Text{Content: btnLabel, Style: core.Style{Color: btnCol, FontSize: 11, FontWeight: core.FontWeightBold}},
+													},
+												},
+											},
+										},
+									},
+								})
+							}
+							packRows = append(packRows, core.View{Style: core.Style{Direction: core.Row, Gap: 8}, Children: pair})
+						}
+
+						giftPills := make([]core.Node, 0, len(progression.GiftCodeCatalog)+1)
+						for i, gc := range progression.GiftCodeCatalog {
+							idx := i
+							redeemed := giftMask&(1<<uint(idx)) != 0
+							bg := aeNavy
+							col := aeNavyIvory
+							lbl := gc.Code
+							if redeemed {
+								bg = aeCreamPillBg
+								col = aeTextMutedOnCr
+								lbl = gc.Code + " ✓"
+							}
+							giftPills = append(giftPills, base.Button{
+								TestID:  fmt.Sprintf("mall-gift-%d", idx),
+								OnPress: func(core.PressEvent) { a.sendOpsCmd(protocol.OpsActRedeemGiftBase + uint8(idx)) },
+								Style:   core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(4, 10)},
+								Children: []core.Node{
+									core.Text{Content: lbl, Style: core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+								},
+							})
+						}
+						giftPills = append(giftPills, base.Button{
+							TestID: "mall-open-ops",
+							OnPress: func(core.PressEvent) {
+								a.closeAllModals()
+								a.opsOpen.Set(true)
+							},
+							Style: core.Style{Background: core.RGB(0x0f766e), CornerRadius: 999, Padding: core.Symmetric(4, 10)},
+							Children: []core.Node{
+								core.Text{Content: "运营公告 (F8)", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+							},
+						})
+
+						return core.Scroll{
+							Style: core.Style{MaxHeight: core.Pt(360)},
+							Children: []core.Node{
+								core.View{
+									Style: core.Style{Gap: 8},
+									Children: append(
+										packRows,
+										core.View{
+											Style: core.Style{
+												Background:   aeCreamAlt,
+												BorderWidth:  1,
+												BorderColor:  aeCreamBorder,
+												CornerRadius: 11,
+												Padding:      core.Symmetric(7, 10),
+												Gap:          5,
+											},
+											Children: []core.Node{
+												core.Text{Content: "官方福利礼包码（点击一键兑换）", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+												core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6}, Children: giftPills},
+											},
+										},
+									),
+								},
+							},
+						}
+					})
+				},
+			},
 		},
 	}
 
@@ -921,6 +1059,7 @@ func (a *clientApp) shopModal() core.Node {
 			{testID: "shop-tab-0", label: "商店", active: func() bool { return a.shopTab.Get() == 0 }, onTap: func() { a.shopTab.Set(0) }},
 			{testID: "shop-tab-1", label: "祈愿", active: func() bool { return a.shopTab.Get() == 1 }, onTap: func() { a.shopTab.Set(1) }},
 			{testID: "shop-tab-2", label: "外观时装", active: func() bool { return a.shopTab.Get() == 2 }, onTap: func() { a.shopTab.Set(2) }},
+			{testID: "shop-tab-3", label: "特惠礼包", active: func() bool { return a.shopTab.Get() == 3 }, onTap: func() { a.shopTab.Set(3) }},
 		},
 		740, 500, core.Point{},
 		func() { a.shopOpen.Set(false) },

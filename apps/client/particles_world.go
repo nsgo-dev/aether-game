@@ -24,6 +24,7 @@ type worldLandmarkAnchors struct {
 	waypointY     []float32
 	oculiY        []float32
 	chestY        []float32
+	gatherNodeY   []float32
 }
 
 // setupWorldLandmarks populates all open-world interactive & landmark emitters
@@ -322,6 +323,53 @@ func (ps *particleSystem3D) setupWorldLandmarks(a worldLandmarkAnchors) {
 		})
 	}
 
+	// Overworld Profession Gathering Nodes: color-coded ambient resource sparkles.
+	ps.hubGatherNodes = make([]landmarkEmitter, 0, len(world.GatherNodes))
+	for i, gn := range world.GatherNodes {
+		gy := float32(0)
+		if i < len(a.gatherNodeY) {
+			gy = a.gatherNodeY[i]
+		}
+		var midCol, endCol uint32
+		switch gn.Kind {
+		case world.GatherOre:
+			midCol, endCol = 0xfbbf24, 0x38bdf8
+		case world.GatherHerb:
+			midCol, endCol = 0x4ade80, 0xfde047
+		case world.GatherFish:
+			midCol, endCol = 0x38bdf8, 0xe0f2fe
+		default:
+			midCol, endCol = 0xc084fc, 0x38bdf8
+		}
+		em := particles.NewEmitter3D(particles.Emitter3DConfig{
+			Position:      math3d.Vec3{X: gn.X, Y: gy + 0.55, Z: gn.Z},
+			Direction:     math3d.Vec3{Y: 1},
+			Shape:         particles.Ring3D(0.55),
+			Blend:         particles.BlendAdditive,
+			Rate:          7,
+			MaxParticles:  20,
+			LifetimeMin:   850 * time.Millisecond,
+			LifetimeMax:   1500 * time.Millisecond,
+			SpeedMin:      0.30,
+			SpeedMax:      0.85,
+			Spread:        0.55,
+			OrbitVelocity: particles.FloatCurve{{T: 0, Value: 1.4}, {T: 1, Value: 0.4}},
+			SizeMin:       0.06,
+			SizeMax:       0.12,
+			SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.4}, {T: 0.35, Value: 1.0}, {T: 1, Value: 0.0}},
+			ColorCurve: particles.ColorCurve{
+				{T: 0.0, Color: core.RGBA(0xffffff, 0.0)},
+				{T: 0.28, Color: core.RGBA(midCol, 0.88)},
+				{T: 0.78, Color: core.RGBA(endCol, 0.58)},
+				{T: 1.0, Color: core.RGBA(endCol, 0.0)},
+			},
+			Seed: ps.allocSeed(),
+		})
+		ps.hubGatherNodes = append(ps.hubGatherNodes, landmarkEmitter{
+			pos: math3d.Vec3{X: gn.X, Y: gy + 0.55, Z: gn.Z}, maxDist2: 52 * 52, em: em, additive: true,
+		})
+	}
+
 	// Character Select / Create glowing rune pedestal emitter.
 	ps.pedestalAdd = particles.NewEmitter3D(particles.Emitter3DConfig{
 		Position:      math3d.Vec3{Y: 0.14},
@@ -380,6 +428,22 @@ func (ps *particleSystem3D) UpdateWorldMasks(waypointMask, oculiMask, chestMask 
 	ps.oculiMask = oculiMask
 	ps.chestMask = chestMask
 	ps.masksInit = true
+}
+
+// UpdateGatherMask syncs live harvested GatherNode mask and spawns harvest
+// sparkle bursts whenever a resource node is harvested.
+func (ps *particleSystem3D) UpdateGatherMask(gatherMask uint16) {
+	if ps.gatherMaskInit {
+		if diff := gatherMask &^ ps.gatherMask; diff != 0 {
+			for i, gn := range ps.hubGatherNodes {
+				if diff&(1<<uint(i)) != 0 {
+					ps.SpawnChestOpenBurst(gn.pos)
+				}
+			}
+		}
+	}
+	ps.gatherMask = gatherMask
+	ps.gatherMaskInit = true
 }
 
 // UpdatePeerWeaponPose synchronizes signature 3D weapon & magic offhand

@@ -311,14 +311,138 @@ func (a *Animator) Evaluate(st AnimState, worldMat math3d.Mat4, dt time.Duration
 	return a.skinBuf, headForward, headRight
 }
 
+// mulAffineInto writes a * b into dst for affine 3x4 matrices whose bottom row
+// is [0, 0, 0, 1], avoiding 64-byte Mat4 value copies in bone-hierarchy loops.
+// dst must not alias a or b.
+func mulAffineInto(dst, a, b *math3d.Mat4) {
+	a0, a1, a2 := a[0], a[1], a[2]
+	a4, a5, a6 := a[4], a[5], a[6]
+	a8, a9, a10 := a[8], a[9], a[10]
+
+	b0, b1, b2 := b[0], b[1], b[2]
+	dst[0] = a0*b0 + a4*b1 + a8*b2
+	dst[1] = a1*b0 + a5*b1 + a9*b2
+	dst[2] = a2*b0 + a6*b1 + a10*b2
+	dst[3] = 0
+
+	b4, b5, b6 := b[4], b[5], b[6]
+	dst[4] = a0*b4 + a4*b5 + a8*b6
+	dst[5] = a1*b4 + a5*b5 + a9*b6
+	dst[6] = a2*b4 + a6*b5 + a10*b6
+	dst[7] = 0
+
+	b8, b9, b10 := b[8], b[9], b[10]
+	dst[8] = a0*b8 + a4*b9 + a8*b10
+	dst[9] = a1*b8 + a5*b9 + a9*b10
+	dst[10] = a2*b8 + a6*b9 + a10*b10
+	dst[11] = 0
+
+	b12, b13, b14 := b[12], b[13], b[14]
+	dst[12] = a0*b12 + a4*b13 + a8*b14 + a[12]
+	dst[13] = a1*b12 + a5*b13 + a9*b14 + a[13]
+	dst[14] = a2*b12 + a6*b13 + a10*b14 + a[14]
+	dst[15] = 1
+}
+
+// mulAffineTranslateInto writes a * Translate(tx, ty, tz) into dst for an affine
+// matrix a, preserving the upper-left 3x3 (9 muls + 9 adds vs 36 muls + 27 adds).
+// dst must not alias a.
+func mulAffineTranslateInto(dst, a *math3d.Mat4, tx, ty, tz float32) {
+	a0, a1, a2 := a[0], a[1], a[2]
+	a4, a5, a6 := a[4], a[5], a[6]
+	a8, a9, a10 := a[8], a[9], a[10]
+	dst[0], dst[1], dst[2], dst[3] = a0, a1, a2, 0
+	dst[4], dst[5], dst[6], dst[7] = a4, a5, a6, 0
+	dst[8], dst[9], dst[10], dst[11] = a8, a9, a10, 0
+	dst[12] = a0*tx + a4*ty + a8*tz + a[12]
+	dst[13] = a1*tx + a5*ty + a9*tz + a[13]
+	dst[14] = a2*tx + a6*ty + a10*tz + a[14]
+	dst[15] = 1
+}
+
+func isPureTranslationMat4(m *math3d.Mat4) bool {
+	return m[0] == 1 && m[1] == 0 && m[2] == 0 && m[3] == 0 &&
+		m[4] == 0 && m[5] == 1 && m[6] == 0 && m[7] == 0 &&
+		m[8] == 0 && m[9] == 0 && m[10] == 1 && m[11] == 0 &&
+		m[15] == 1
+}
+
+func transformToMat4Into(m *math3d.Mat4, t *math3d.Transform) {
+	x, y, z, w := t.Rot.X, t.Rot.Y, t.Rot.Z, t.Rot.W
+	x2, y2, z2 := x+x, y+y, z+z
+	xx, xy, xz := x*x2, x*y2, x*z2
+	yy, yz, zz := y*y2, y*z2, z*z2
+	wx, wy, wz := w*x2, w*y2, w*z2
+	sx, sy, sz := t.Scale.X, t.Scale.Y, t.Scale.Z
+	if sx == 1 && sy == 1 && sz == 1 {
+		m[0] = 1 - (yy + zz)
+		m[1] = xy + wz
+		m[2] = xz - wy
+		m[3] = 0
+		m[4] = xy - wz
+		m[5] = 1 - (xx + zz)
+		m[6] = yz + wx
+		m[7] = 0
+		m[8] = xz + wy
+		m[9] = yz - wx
+		m[10] = 1 - (xx + yy)
+		m[11] = 0
+	} else {
+		m[0] = (1 - (yy + zz)) * sx
+		m[1] = (xy + wz) * sx
+		m[2] = (xz - wy) * sx
+		m[3] = 0
+		m[4] = (xy - wz) * sy
+		m[5] = (1 - (xx + zz)) * sy
+		m[6] = (yz + wx) * sy
+		m[7] = 0
+		m[8] = (xz + wy) * sz
+		m[9] = (yz - wx) * sz
+		m[10] = (1 - (xx + yy)) * sz
+		m[11] = 0
+	}
+	m[12] = t.Pos.X
+	m[13] = t.Pos.Y
+	m[14] = t.Pos.Z
+	m[15] = 1
+}
+
 func computeWorldMatrices(rig *anim3d.Rig, pose anim3d.Pose, dst []math3d.Mat4) {
+	var local math3d.Mat4
 	for i := range rig.JointCount() {
-		local := pose.Joints[i].ToMat4()
+		jt := &pose.Joints[i]
 		parent := rig.Parent(i)
 		if parent >= 0 {
-			dst[i] = dst[parent].Mul(local)
+			if jt.Rot.X == 0 && jt.Rot.Y == 0 && jt.Rot.Z == 0 && jt.Rot.W == 1 &&
+				jt.Scale.X == 1 && jt.Scale.Y == 1 && jt.Scale.Z == 1 {
+				mulAffineTranslateInto(&dst[i], &dst[parent], jt.Pos.X, jt.Pos.Y, jt.Pos.Z)
+			} else {
+				transformToMat4Into(&local, jt)
+				mulAffineInto(&dst[i], &dst[parent], &local)
+			}
 		} else {
-			dst[i] = local
+			transformToMat4Into(&dst[i], jt)
+		}
+	}
+}
+
+func computeWorldMatricesRoot(rig *anim3d.Rig, pose anim3d.Pose, rootWorld *math3d.Mat4, dst []math3d.Mat4) {
+	var local math3d.Mat4
+	for i := range rig.JointCount() {
+		jt := &pose.Joints[i]
+		parent := rig.Parent(i)
+		var pMat *math3d.Mat4
+		if parent >= 0 {
+			pMat = &dst[parent]
+		} else {
+			pMat = rootWorld
+		}
+		if jt.Rot.X == 0 && jt.Rot.Y == 0 && jt.Rot.Z == 0 && jt.Rot.W == 1 &&
+			jt.Scale.X == 1 && jt.Scale.Y == 1 && jt.Scale.Z == 1 {
+			mulAffineTranslateInto(&dst[i], pMat, jt.Pos.X, jt.Pos.Y, jt.Pos.Z)
+		} else {
+			transformToMat4Into(&local, jt)
+			mulAffineInto(&dst[i], pMat, &local)
 		}
 	}
 }

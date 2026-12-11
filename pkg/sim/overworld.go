@@ -31,12 +31,16 @@ type wildMobState struct {
 	respawnTicks  int
 	lastAttacker  netplay.PeerID
 	rewardClaimed bool
+	fullHP        bool
+	maxHPInt      int32
 
-	aiState     uint8
-	patrolPts   []world.PatrolWaypoint
-	patrolIdx   int
-	patrolWait  float32
-	alertTicks  int
+	aiState      uint8
+	patrolPts    []world.PatrolWaypoint
+	patrolIdx    int
+	patrolWait   float32
+	patrolYaw    float32
+	patrolYawIdx int
+	alertTicks   int
 	castKind    uint8
 	castTicks   int
 	castTotal   int
@@ -60,11 +64,14 @@ func (w *World) initOverworldMobs() {
 			x:         camp.X,
 			y:         y,
 			z:         camp.Z,
-			sheet:     sh,
-			element:   camp.Element,
-			aiState:   protocol.MobAIPatrol,
-			patrolPts: world.MonsterPatrolRoute(camp, i),
-			threat:    make(map[netplay.PeerID]float64),
+			sheet:    sh,
+			element:  camp.Element,
+			fullHP:   true,
+			maxHPInt: int32(math.Round(camp.MaxHP)),
+			aiState:      protocol.MobAIPatrol,
+			patrolPts:    world.MonsterPatrolRoute(camp, i),
+			patrolYawIdx: -1,
+			threat:       make(map[netplay.PeerID]float64),
 		})
 	}
 }
@@ -73,8 +80,20 @@ func (w *World) findAliveWildMob(entityID uint32) *wildMobState {
 	if w.zone != protocol.ZoneHub {
 		return nil
 	}
+	if entityID >= wildMobEntityBase {
+		idx := int(entityID - wildMobEntityBase)
+		if idx < len(w.wildMobs) {
+			m := w.wildMobs[idx]
+			if m.entityID == entityID {
+				if m.respawnTicks == 0 && (m.fullHP || m.sheet.Value("health") > 0) {
+					return m
+				}
+				return nil
+			}
+		}
+	}
 	for _, m := range w.wildMobs {
-		if m.entityID == entityID && m.respawnTicks == 0 && m.sheet.Value("health") > 0 {
+		if m.entityID == entityID && m.respawnTicks == 0 && (m.fullHP || m.sheet.Value("health") > 0) {
 			return m
 		}
 	}
@@ -86,15 +105,16 @@ func (w *World) nearestAliveWildMob(x, z float32, maxRange float64) *wildMobStat
 		return nil
 	}
 	var best *wildMobState
-	bestDist := maxRange
+	bestDistSq := float32(maxRange * maxRange)
 	for _, m := range w.wildMobs {
-		if m.respawnTicks > 0 || m.sheet.Value("health") <= 0 {
+		if m.respawnTicks > 0 {
 			continue
 		}
-		d := math.Hypot(float64(m.x-x), float64(m.z-z))
-		if d <= bestDist {
+		dx, dz := m.x-x, m.z-z
+		dSq := dx*dx + dz*dz
+		if dSq <= bestDistSq && m.sheet.Value("health") > 0 {
 			best = m
-			bestDist = d
+			bestDistSq = dSq
 		}
 	}
 	return best
@@ -102,16 +122,14 @@ func (w *World) nearestAliveWildMob(x, z float32, maxRange float64) *wildMobStat
 
 func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 	enteredWing := -1
-	for _, id := range peerIDs {
-		p := w.players[id]
-		if p.isBot {
-			continue
-		}
+	for _, p := range w.humanPlayers {
 		w.stepPlayer(p, peerIDs, dt)
+		w.stepGatherRespawn(p)
 
 		// Anemo Wind Currents lift players smoothly skyward into Wind-Gliding!
 		for _, wc := range world.WindCurrents {
-			if math.Hypot(float64(p.x-wc.X), float64(p.z-wc.Z)) <= float64(wc.Radius) {
+			dx, dz := p.x-wc.X, p.z-wc.Z
+			if dx*dx+dz*dz <= wc.Radius*wc.Radius {
 				ground := world.GroundHeight(w.terrain, p.x, p.z)
 				if p.y < ground+wc.LiftHeight && (p.y > ground+0.08 || p.gliding || p.pendingInput.Flags&protocol.InputFlagJump != 0) {
 					p.gliding = true
@@ -130,7 +148,8 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 		// Auto-unlock overworld Teleport Waypoints & Statues of The Seven on approach.
 		if p.profile != nil {
 			for wpIdx, wp := range world.Waypoints {
-				if math.Hypot(float64(p.x-wp.X), float64(p.z-wp.Z)) <= 5.0 {
+				dx, dz := p.x-wp.X, p.z-wp.Z
+				if dx*dx+dz*dz <= 25.0 {
 					if p.profile.UnlockWaypoint(wpIdx) {
 						w.applyProfileStats(p, false)
 						w.persistProfile(p)
@@ -154,33 +173,40 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 				}
 			}
 			// Auto-collect floating Anemoculi (+10 permanent Max Stamina each).
+			// Check squared horizontal distance BEFORE sampling terrain height!
 			for ocIdx, oc := range world.Oculi {
-				ocY := world.GroundHeight(w.terrain, oc.X, oc.Z) + oc.Y
-				if math.Hypot(float64(p.x-oc.X), float64(p.z-oc.Z)) <= 3.6 && math.Abs(float64(p.y+1.0-ocY)) <= 4.2 {
-					if collected, ok := p.profile.CollectOculus(ocIdx); ok {
-						p.stamina = p.maxStamina()
-						w.applyProfileStats(p, false)
-						w.persistProfile(p)
-						notice := fmt.Sprintf("Collected %s (+10 Max Stamina)", collected.Name)
-						w.markProfileDirty(p.peerID, notice)
-						w.emitEvent(protocol.CombatEvent{
-							Kind:       protocol.EventLootDrop,
-							SourcePeer: uint32(p.peerID),
-							ToX:        oc.X,
-							ToZ:        oc.Z,
-							Label:      notice,
-						})
+				dx, dz := p.x-oc.X, p.z-oc.Z
+				if dx*dx+dz*dz <= 3.6*3.6 {
+					ocY := world.GroundHeight(w.terrain, oc.X, oc.Z) + oc.Y
+					if math.Abs(float64(p.y+1.0-ocY)) <= 4.2 {
+						if collected, ok := p.profile.CollectOculus(ocIdx); ok {
+							p.stamina = p.maxStamina()
+							w.applyProfileStats(p, false)
+							w.persistProfile(p)
+							notice := fmt.Sprintf("Collected %s (+10 Max Stamina)", collected.Name)
+							w.markProfileDirty(p.peerID, notice)
+							w.emitEvent(protocol.CombatEvent{
+								Kind:       protocol.EventLootDrop,
+								SourcePeer: uint32(p.peerID),
+								ToX:        oc.X,
+								ToZ:        oc.Z,
+								Label:      notice,
+							})
+						}
 					}
 				}
 			}
 		}
 
-		if math.Hypot(float64(p.x-HubPortalX), float64(p.z-HubPortalZ)) <= float64(HubPortalRadius) {
-			enteredWing = 0
-		} else if math.Hypot(float64(p.x-FrostPortalX), float64(p.z-FrostPortalZ)) <= float64(HubPortalRadius) {
-			enteredWing = 1
-		} else if math.Hypot(float64(p.x-AstralPortalX), float64(p.z-AstralPortalZ)) <= float64(HubPortalRadius) {
-			enteredWing = 2
+		if w.isRoomLeader(p) {
+			portalR2 := HubPortalRadius * HubPortalRadius
+			if dx, dz := p.x-HubPortalX, p.z-HubPortalZ; dx*dx+dz*dz <= portalR2 {
+				enteredWing = 0
+			} else if dx, dz := p.x-FrostPortalX, p.z-FrostPortalZ; dx*dx+dz*dz <= portalR2 {
+				enteredWing = 1
+			} else if dx, dz := p.x-AstralPortalX, p.z-AstralPortalZ; dx*dx+dz*dz <= portalR2 {
+				enteredWing = 2
+			}
 		}
 	}
 
@@ -196,11 +222,23 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 }
 
 func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
+	safeR2 := float32(world.TownSafeRadius * world.TownSafeRadius)
+	w.aggroableHumans = w.aggroableHumans[:0]
+	for _, p := range w.humanPlayers {
+		if p.x*p.x+p.z*p.z < safeR2 {
+			continue
+		}
+		if p.sheet.Value("health") > 0 {
+			w.aggroableHumans = append(w.aggroableHumans, p)
+		}
+	}
+
 	for _, m := range w.wildMobs {
 		if m.respawnTicks > 0 {
 			m.respawnTicks--
 			if m.respawnTicks == 0 {
 				_ = m.sheet.SetBase("health", m.camp.MaxHP)
+				m.fullHP = true
 				m.x = m.camp.X
 				m.z = m.camp.Z
 				m.y = world.GroundHeight(w.terrain, m.x, m.z)
@@ -211,6 +249,7 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 				m.aiState = protocol.MobAIPatrol
 				m.patrolIdx = 0
 				m.patrolWait = 0
+				m.patrolYawIdx = -1
 				m.alertTicks = 0
 				m.castKind = mobCastNone
 				m.castTicks = 0
@@ -224,8 +263,11 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 			continue
 		}
 
-		m.sheet.Step()
-		if m.sheet.Value("health") <= 0 {
+		idlePatrol := m.aiState == protocol.MobAIPatrol && len(m.threat) == 0 && m.elementTicks == 0
+		if !idlePatrol {
+			m.sheet.Step()
+		}
+		if (!idlePatrol || !m.fullHP) && m.sheet.Value("health") <= 0 {
 			if !m.rewardClaimed {
 				m.rewardClaimed = true
 				w.awardWildMobKill(m)
@@ -251,6 +293,8 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 func (w *World) awardWildMobKill(m *wildMobState) {
 	if p, ok := w.players[m.lastAttacker]; ok && !p.isBot && p.profile != nil {
 		res := p.profile.OnOverworldKillCamp(m.camp.ID, m.camp.Kind, m.camp.Gold, m.camp.XP, m.camp.Shards)
+		w.onOverworldKillNearWorldEvent(p, m.x, m.z)
+		w.onRealmWildMobKill(p, m.camp.Kind, m.x, m.z)
 		// Roll real overworld monster item drops and spawn glowing 3D ground loot drops.
 		drops := p.profile.RollOverworldDrops(m.camp.Kind)
 		for i, d := range drops {

@@ -149,11 +149,8 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 		n = in.world_normal / n_len;
 	}
 
-	let l_len = length(scene.to_light.xyz);
-	var l = vec3<f32>(0.0, 1.0, 0.0);
-	if (l_len > 0.00001) {
-		l = scene.to_light.xyz / l_len;
-	}
+	// scene.to_light.xyz is pre-normalized on CPU in Renderer.Draw.
+	let l = scene.to_light.xyz;
 
 	let to_eye = camera.eye.xyz - in.world_pos * camera.eye.w;
 	let v_len = length(to_eye);
@@ -163,27 +160,9 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 	}
 
 	let ndl = clamp(dot(n, l), 0.0, 1.0);
-	let ramp_sample = textureSample(ramp_tex, ramp_samp, vec2<f32>(ndl, 0.5));
 
-	// Evaluate face SDF map symmetrically using horizontal light angle relative to head forward/right.
-	let f_xz_raw = vec2<f32>(scene.head_forward.x, scene.head_forward.z);
-	let r_xz_raw = vec2<f32>(scene.head_right.x, scene.head_right.z);
-	let l_xz_raw = vec2<f32>(l.x, l.z);
-	var f_xz = vec2<f32>(0.0, 1.0);
-	if (length(f_xz_raw) > 0.0001) { f_xz = normalize(f_xz_raw); }
-	var r_xz = vec2<f32>(1.0, 0.0);
-	if (length(r_xz_raw) > 0.0001) { r_xz = normalize(r_xz_raw); }
-	var l_xz = vec2<f32>(0.0, 1.0);
-	if (length(l_xz_raw) > 0.0001) { l_xz = normalize(l_xz_raw); }
-
-	let front_dot = dot(f_xz, l_xz);
-	let right_dot = dot(r_xz, l_xz);
-	var sdf_uv = in.uv;
-	if (right_dot > 0.0) {
-		sdf_uv = vec2<f32>(1.0 - in.uv.x, in.uv.y);
-	}
-	let sdf_sample = textureSample(ramp_tex, ramp_samp, sdf_uv).r;
-
+	// Uniform-branch diffuse shading: skip unused face SDF texture fetch & 3x vector
+	// normalizations on non-SDF body/hair/VRM-face fragments (95%+ of character pixels).
 	var diffuse_tint: vec3<f32>;
 	if (scene.face_params.x > 1.5) {
 		// Soft dimensional anime face shading for VRM textured faces & eyes:
@@ -192,12 +171,30 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 		let soft_ndl = mix(0.82, 1.0, toon_smoothstep(-0.25, 0.72, signed_ndl));
 		diffuse_tint = mix(material.shadow_bands.xyz, vec3<f32>(1.0, 1.0, 1.0), soft_ndl);
 	} else if (scene.face_params.x > 0.5) {
+		// Evaluate face SDF map symmetrically using horizontal light angle relative to head forward/right.
+		let f_xz_raw = vec2<f32>(scene.head_forward.x, scene.head_forward.z);
+		let r_xz_raw = vec2<f32>(scene.head_right.x, scene.head_right.z);
+		let l_xz_raw = vec2<f32>(l.x, l.z);
+		var f_xz = vec2<f32>(0.0, 1.0);
+		if (length(f_xz_raw) > 0.0001) { f_xz = normalize(f_xz_raw); }
+		var r_xz = vec2<f32>(1.0, 0.0);
+		if (length(r_xz_raw) > 0.0001) { r_xz = normalize(r_xz_raw); }
+		var l_xz = vec2<f32>(0.0, 1.0);
+		if (length(l_xz_raw) > 0.0001) { l_xz = normalize(l_xz_raw); }
+
+		let front_dot = dot(f_xz, l_xz);
+		let right_dot = dot(r_xz, l_xz);
+		var sdf_uv = in.uv;
+		if (right_dot > 0.0) {
+			sdf_uv = vec2<f32>(1.0 - in.uv.x, in.uv.y);
+		}
+		let sdf_sample = textureSample(ramp_tex, ramp_samp, sdf_uv).r;
 		let light_ratio = 0.5 - 0.5 * front_dot;
 		let soft = max(scene.face_params.y, 0.02);
 		let face_lit = toon_smoothstep(light_ratio - soft, light_ratio + soft, sdf_sample);
 		diffuse_tint = mix(material.shadow_bands.xyz, vec3<f32>(1.0, 1.0, 1.0), face_lit);
 	} else if (material.flags.x > 0.5) {
-		diffuse_tint = ramp_sample.rgb;
+		diffuse_tint = textureSample(ramp_tex, ramp_samp, vec2<f32>(ndl, 0.5)).rgb;
 	} else {
 		let band = toon_quantize_band(ndl, material.shadow_bands.w, material.thresholds.x);
 		diffuse_tint = mix(material.shadow_bands.xyz, vec3<f32>(1.0, 1.0, 1.0), band);
@@ -205,17 +202,20 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 
 	let lit_diffuse = albedo.rgb * (diffuse_tint * scene.light_color.xyz + scene.ambient_color.xyz);
 
-	var spec_factor: f32 = 0.0;
-	if (scene.face_params.x <= 0.5 && ndl > 0.0) {
+	var lit_spec = vec3<f32>(0.0, 0.0, 0.0);
+	let want_spec = scene.face_params.x <= 0.5 && ndl > 0.0;
+	let want_hair = scene.face_params.z > 0.5 && ndl > 0.0;
+	if (want_spec || want_hair) {
 		let half_sum = l + v;
 		let half_len = length(half_sum);
 		if (half_len > 0.00001) {
 			let h = half_sum / half_len;
 			let ndh = max(dot(n, h), 0.0);
-			if (ndh > 0.0) {
+			if (want_spec && ndh > 0.0) {
 				let spec_raw = pow(ndh, material.spec_color_pow.w);
 				let spec_thresh = material.thresholds.y;
 				let spec_smooth = material.thresholds.z;
+				var spec_factor: f32 = 0.0;
 				if (spec_smooth <= 0.00001) {
 					if (spec_raw >= spec_thresh) {
 						spec_factor = 1.0;
@@ -223,19 +223,14 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 				} else {
 					spec_factor = toon_smoothstep(spec_thresh - spec_smooth, spec_thresh + spec_smooth, spec_raw);
 				}
+				lit_spec = material.spec_color_pow.xyz * scene.light_color.xyz * spec_factor;
 			}
-		}
-	}
-	var lit_spec = material.spec_color_pow.xyz * scene.light_color.xyz * spec_factor;
-	if (scene.face_params.z > 0.5 && ndl > 0.0) {
-		// Genshin-style crisp narrow anime hair Angel-Ring silk highlight band across strands.
-		let half_sum_h = l + v;
-		let half_len_h = length(half_sum_h);
-		if (half_len_h > 0.00001) {
-			let hh = half_sum_h / half_len_h;
-			let ring = toon_smoothstep(0.32, 0.72, 1.0 - abs(hh.y - 0.19) * 7.8) * toon_smoothstep(0.42, 0.78, dot(n, hh));
-			let tint_hi = albedo.rgb * 0.72 + vec3<f32>(0.28, 0.27, 0.25);
-			lit_spec = lit_spec + tint_hi * scene.light_color.xyz * ring * 0.28;
+			if (want_hair) {
+				// Genshin-style crisp narrow anime hair Angel-Ring silk highlight band across strands.
+				let ring = toon_smoothstep(0.32, 0.72, 1.0 - abs(h.y - 0.19) * 7.8) * toon_smoothstep(0.42, 0.78, ndh);
+				let tint_hi = albedo.rgb * 0.72 + vec3<f32>(0.28, 0.27, 0.25);
+				lit_spec = lit_spec + tint_hi * scene.light_color.xyz * ring * 0.28;
+			}
 		}
 	}
 
@@ -563,7 +558,8 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 		return idx
 	}
 
-	for i, d := range draws {
+	for i := range draws {
+		d := &draws[i]
 		fwd := d.HeadForward
 		if fwd == (math3d.Vec3{}) {
 			fwd = math3d.Vec3{Z: 1}
@@ -608,7 +604,6 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 		r.staging = make([]byte, totalBytes)
 	}
 	buf := r.staging[:totalBytes]
-	clear(buf)
 
 	writeKey := func(idx int, k sceneKey) {
 		off := idx * int(r.sceneStride)
@@ -629,23 +624,21 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 	r.cursor = need
 
 	// Pass 1: skinned inverted-hull outlines.
+	// SkinnedToonOutlineWGSL never reads @group(2) scene uniforms, so bind it once
+	// at startSlot instead of switching dynamic offsets across characters/sub-meshes.
 	pass.SetPipeline(r.outlinePipe)
 	pass.SetBindGroup(render3d.CameraGroup, camGroup)
+	pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, uint32(startSlot)*r.sceneStride)
 	var lastMat *render3d.GPUToonMaterial
 	var lastPal *render3d.GPUSkinPalette
-	lastDynOff := ^uint32(0)
-	for i, d := range draws {
+	for i := range draws {
+		d := &draws[i]
 		if d.Mesh == nil || d.Material == nil || d.SkinPalette == nil || !d.Material.HasOutline() {
 			continue
 		}
-		dynOff := uint32(startSlot+slotIdx[i]) * r.sceneStride
 		if d.Material != lastMat {
 			d.Material.Bind(pass)
 			lastMat = d.Material
-		}
-		if dynOff != lastDynOff {
-			pass.SetBindGroup(render3d.ToonSceneGroup, r.sceneGroup, dynOff)
-			lastDynOff = dynOff
 		}
 		if d.SkinPalette != lastPal {
 			pass.SetBindGroup(SkinGroup, d.SkinPalette.BindGroup())
@@ -659,8 +652,9 @@ func (r *Renderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup *gpu.Bin
 	pass.SetBindGroup(render3d.CameraGroup, camGroup)
 	lastMat = nil
 	lastPal = nil
-	lastDynOff = ^uint32(0)
-	for i, d := range draws {
+	lastDynOff := ^uint32(0)
+	for i := range draws {
+		d := &draws[i]
 		if d.Mesh == nil || d.Material == nil || d.SkinPalette == nil {
 			continue
 		}

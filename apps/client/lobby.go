@@ -2,6 +2,10 @@ package main
 
 import (
 	"context"
+	crand "crypto/rand"
+	"crypto/subtle"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"math"
 	"math/rand/v2"
@@ -63,6 +67,7 @@ func (a *clientApp) connect(startInHub bool) {
 	var (
 		tr         netplay.Transport
 		serverPeer netplay.PeerID
+		authToken  = strings.TrimSpace(a.opts.authToken)
 		err        error
 	)
 
@@ -85,6 +90,13 @@ func (a *clientApp) connect(startInHub bool) {
 				return
 			}
 		}
+		var tokBuf [16]byte
+		if _, rerr := crand.Read(tokBuf[:]); rerr == nil {
+			authToken = hex.EncodeToString(tokBuf[:])
+		} else {
+			authToken = fmt.Sprintf("local-%d", time.Now().UnixNano())
+		}
+		expectedTok := authToken
 		lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
 		srv := server.New(lb, server.Config{
 			RoomCapacity: 5,
@@ -92,7 +104,15 @@ func (a *clientApp) connect(startInHub bool) {
 			FillBots:     a.opts.fillBots,
 			StartInHub:   startInHub,
 			Store:        a.localStore,
-			HostStep:     2 * time.Millisecond,
+			GMNames:      []string{name},
+			RequireAuth:  true,
+			AuthVerify: func(_ string, got string) error {
+				if subtle.ConstantTimeCompare([]byte(got), []byte(expectedTok)) != 1 {
+					return errors.New("local session token mismatch")
+				}
+				return nil
+			},
+			HostStep: 2 * time.Millisecond,
 		})
 		ctx, cancel := context.WithCancel(context.Background())
 		a.cancelLocal = cancel
@@ -110,6 +130,7 @@ func (a *clientApp) connect(startInHub bool) {
 	}
 
 	a.lobbyError.Set("")
+	a.connLostBanner = ""
 	a.hasSnap = false
 	a.seenEventID = 0
 	a.lastKnownLevel = 0
@@ -122,6 +143,7 @@ func (a *clientApp) connect(startInHub bool) {
 		Class:      classIdx,
 		Gender:     gender,
 		Appearance: &ap,
+		AuthToken:  authToken,
 	})
 	a.inLobby.Set(false)
 	a.actions.Reset()

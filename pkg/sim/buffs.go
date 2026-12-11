@@ -2,8 +2,8 @@ package sim
 
 import (
 	"fmt"
-	"sort"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/stats"
 )
@@ -28,6 +28,12 @@ var buffEffectSpecs = []buffEffectSpec{
 	{effectName: "feast-starlight-buff", kind: protocol.BuffFeastStarlight, cancelable: true, zhLabel: "星辉盛宴"},
 	{effectName: "sanctuary-blessing", kind: protocol.BuffSanctuaryBlessing, cancelable: true, zhLabel: "神像赐福"},
 	{effectName: "scroll-haste-buff", kind: protocol.BuffScrollHaste, cancelable: true, zhLabel: "疾风迅捷"},
+	{effectName: "flask-arcane-buff", kind: protocol.BuffFlaskArcane, cancelable: true, zhLabel: "星穹奥能合剂"},
+	{effectName: "whetstone-star-buff", kind: protocol.BuffWhetstoneStar, cancelable: true, zhLabel: "星铁磨刀石"},
+	{effectName: "rocket-boots-buff", kind: protocol.BuffRocketBoots, cancelable: true, zhLabel: "疾风喷射推进器"},
+	{effectName: "cooked-skewers-buff", kind: protocol.BuffCookedSkewers, cancelable: true, zhLabel: "星焰风味烤串"},
+	{effectName: "festival-blessing", kind: protocol.BuffFestivalBlessing, cancelable: true, zhLabel: "节日星辉赐福"},
+	{effectName: "homestead-rested", kind: protocol.BuffHomesteadRested, cancelable: true, zhLabel: "庄园休憩赐福"},
 	{effectName: "abyssal-curse", kind: protocol.BuffAbyssalCurse, debuff: true, cancelable: false, zhLabel: "深渊诅咒"},
 	{effectName: "solar-burn", kind: protocol.BuffSolarBurn, debuff: true, cancelable: false, zhLabel: "烈焰灼烧"},
 	{effectName: "boss-exposed", kind: protocol.BuffBossExposed, debuff: true, cancelable: false, zhLabel: "破防易伤"},
@@ -36,27 +42,37 @@ var buffEffectSpecs = []buffEffectSpec{
 	{effectName: "taunt-fixate", kind: protocol.BuffTauntFixate, debuff: true, cancelable: false, zhLabel: "强制嘲讽"},
 }
 
-func buffSpecByEffectName(name string) (buffEffectSpec, bool) {
+var (
+	buffSpecNameMap map[string]buffEffectSpec
+	buffSpecKindMap [256]buffEffectSpec
+	buffSpecKindOK  [256]bool
+)
+
+func init() {
+	buffSpecNameMap = make(map[string]buffEffectSpec, len(buffEffectSpecs))
 	for _, s := range buffEffectSpecs {
-		if s.effectName == name {
-			return s, true
-		}
+		buffSpecNameMap[s.effectName] = s
+		buffSpecKindMap[s.kind] = s
+		buffSpecKindOK[s.kind] = true
 	}
-	return buffEffectSpec{}, false
+}
+
+func buffSpecByEffectName(name string) (buffEffectSpec, bool) {
+	s, ok := buffSpecNameMap[name]
+	return s, ok
 }
 
 func buffSpecByKind(kind uint8) (buffEffectSpec, bool) {
-	for _, s := range buffEffectSpecs {
-		if s.kind == kind {
-			return s, true
-		}
+	if !buffSpecKindOK[kind] {
+		return buffEffectSpec{}, false
 	}
-	return buffEffectSpec{}, false
+	return buffSpecKindMap[kind], true
 }
 
-// collectSheetBuffs converts active stats.Sheet effects into sorted, wire-ready BuffViews.
+// collectSheetBuffs converts active stats.Sheet effects into sorted, wire-ready BuffViews
+// without intermediate map allocations.
 func (w *World) collectSheetBuffs(sheet *stats.Sheet, maxCount int) []protocol.BuffView {
-	if sheet == nil {
+	if sheet == nil || maxCount <= 0 {
 		return nil
 	}
 	active := sheet.ActiveEffects()
@@ -64,12 +80,13 @@ func (w *World) collectSheetBuffs(sheet *stats.Sheet, maxCount int) []protocol.B
 		return nil
 	}
 	rate := max(1, w.tickRate)
-	byKind := make(map[uint8]protocol.BuffView, len(active))
+	var buf [protocol.MaxPlayerBuffs]protocol.BuffView
+	n := 0
 	for _, ae := range active {
 		if ae.Suppressed {
 			continue
 		}
-		spec, ok := buffSpecByEffectName(ae.Name)
+		spec, ok := buffSpecNameMap[ae.Name]
 		if !ok {
 			continue
 		}
@@ -86,44 +103,58 @@ func (w *World) collectSheetBuffs(sheet *stats.Sheet, maxCount int) []protocol.B
 		if spec.debuff {
 			flags |= protocol.BuffFlagDebuff
 		}
-		if prev, exists := byKind[spec.kind]; exists {
-			sumStacks := int(prev.Stacks) + int(stacks)
-			if sumStacks > 99 {
-				sumStacks = 99
+		merged := false
+		for i := range n {
+			if buf[i].Kind == spec.kind {
+				sumStacks := int(buf[i].Stacks) + int(stacks)
+				if sumStacks > 99 {
+					sumStacks = 99
+				}
+				buf[i].Stacks = uint8(sumStacks)
+				if remSec > buf[i].RemainingSec {
+					buf[i].RemainingSec = remSec
+				}
+				merged = true
+				break
 			}
-			prev.Stacks = uint8(sumStacks)
-			if remSec > prev.RemainingSec {
-				prev.RemainingSec = remSec
-			}
-			byKind[spec.kind] = prev
-		} else {
-			byKind[spec.kind] = protocol.BuffView{
+		}
+		if !merged && n < len(buf) {
+			buf[n] = protocol.BuffView{
 				Kind:         spec.kind,
 				Stacks:       stacks,
 				Flags:        flags,
 				RemainingSec: remSec,
 			}
+			n++
 		}
 	}
-	if len(byKind) == 0 {
+	if n == 0 {
 		return nil
 	}
-	out := make([]protocol.BuffView, 0, len(byKind))
-	for _, bv := range byKind {
-		out = append(out, bv)
-	}
-	// Deterministic order: timed buffs first, then debuffs, sorted by Kind.
-	sort.Slice(out, func(i, j int) bool {
-		di := out[i].Flags&protocol.BuffFlagDebuff != 0
-		dj := out[j].Flags&protocol.BuffFlagDebuff != 0
-		if di != dj {
-			return !di
+	// Insertion sort: deterministic order (timed buffs first, then debuffs, sorted by Kind).
+	for i := 1; i < n; i++ {
+		cur := buf[i]
+		curDebuff := cur.Flags&protocol.BuffFlagDebuff != 0
+		j := i - 1
+		for j >= 0 {
+			jDebuff := buf[j].Flags&protocol.BuffFlagDebuff != 0
+			if jDebuff == curDebuff {
+				if buf[j].Kind <= cur.Kind {
+					break
+				}
+			} else if !jDebuff && curDebuff {
+				break
+			}
+			buf[j+1] = buf[j]
+			j--
 		}
-		return out[i].Kind < out[j].Kind
-	})
-	if len(out) > maxCount {
-		out = out[:maxCount]
+		buf[j+1] = cur
 	}
+	if n > maxCount {
+		n = maxCount
+	}
+	out := make([]protocol.BuffView, n, min(protocol.MaxPlayerBuffs, n+4))
+	copy(out, buf[:n])
 	return out
 }
 
@@ -131,16 +162,23 @@ func (w *World) collectPlayerBuffs(p *playerState) []protocol.BuffView {
 	if p == nil {
 		return nil
 	}
+	rate := uint64(max(1, w.tickRate))
+	// Out-of-combat Hub buff cache (1Hz refresh): avoids stats.Sheet.ActiveEffects()
+	// heap allocations on 29/30 ticks while remaining 100% immediate on any buff/mount/profile change.
+	if w.zone == protocol.ZoneHub && p.combatTicks == 0 && !p.buffsDirty && p.cachedBuffsValid && p.mountedID == p.cachedBuffMount && w.tick-p.buffsCacheTick < rate {
+		return p.cachedBuffs
+	}
 	out := w.collectSheetBuffs(p.sheet, protocol.MaxPlayerBuffs)
-	if p.mountedID > 0 && len(out) < protocol.MaxPlayerBuffs {
-		out = append([]protocol.BuffView{{
+	if p.mountedID > 0 {
+		if len(out) < protocol.MaxPlayerBuffs {
+			out = append(out, protocol.BuffView{})
+		}
+		copy(out[1:], out[:len(out)-1])
+		out[0] = protocol.BuffView{
 			Kind:         protocol.BuffMounted,
 			Stacks:       p.mountedID,
 			Flags:        0,
 			RemainingSec: 0,
-		}}, out...)
-		if len(out) > protocol.MaxPlayerBuffs {
-			out = out[:protocol.MaxPlayerBuffs]
 		}
 	}
 	// Append permanent passive synergy auras derived from active Party, Guild, and Friend Bond.
@@ -165,7 +203,15 @@ func (w *World) collectPlayerBuffs(p *playerState) []protocol.BuffView {
 		if tiers := min(uint32(6), p.profile.TotalFriendAffinity()/100); tiers > 0 {
 			addPassive(protocol.BuffFriendBond, uint8(tiers))
 		}
+		if p.profile.Pets.Initialized && p.profile.Pets.ActiveBattlePet >= 1 && int(p.profile.Pets.ActiveBattlePet) <= len(progression.BattlePetCatalog) {
+			addPassive(protocol.BuffBattlePetAura, p.profile.Pets.ActiveBattlePet)
+		}
 	}
+	p.cachedBuffs = out
+	p.cachedBuffsValid = true
+	p.cachedBuffMount = p.mountedID
+	p.buffsCacheTick = w.tick
+	p.buffsDirty = false
 	return out
 }
 
@@ -203,6 +249,9 @@ func (w *World) applyNamedBuff(p *playerState, source, effectName string) bool {
 		return false
 	}
 	_, err := p.sheet.Apply(source, eff)
+	if err == nil {
+		p.buffsDirty = true
+	}
 	return err == nil
 }
 
@@ -229,6 +278,7 @@ func (w *World) cancelPlayerBuff(p *playerState, kind uint8) {
 		}
 	}
 	if removed > 0 {
+		p.buffsDirty = true
 		w.markProfileDirty(p.peerID, fmt.Sprintf("Cancelled buff: %s", spec.zhLabel))
 	}
 }

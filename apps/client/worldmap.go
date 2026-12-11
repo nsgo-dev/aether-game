@@ -76,8 +76,9 @@ func bakeContinentMapPNG() []byte {
 				g = g*(1-snowT) + 247*snowT
 				b = b*(1-snowT) + 255*snowT
 			}
-			slope := float32(math.Hypot(float64(hx), float64(hz))) * 0.16
-			if slope > 0.32 {
+			slopeSq := (hx*hx + hz*hz) * (0.16 * 0.16)
+			if slopeSq > 0.32*0.32 {
+				slope := float32(math.Sqrt(float64(slopeSq)))
 				rockT := clampF32Local((slope-0.32)*1.5, 0, 0.72)
 				rr := float32(154)*(1-bw[2]) + float32(168)*bw[2]
 				rg := float32(146)*(1-bw[2]) + float32(102)*bw[2]
@@ -88,35 +89,37 @@ func bakeContinentMapPNG() []byte {
 			}
 
 			// Sanctuary Lake (-16, 40) and Giant Emerald Wetlands Lake (-65, 170).
-			inSmallLake := math.Hypot(float64(wx+16), float64(wz-40)) < 12.6
-			bigLakeD := math.Hypot(float64(wx+65), float64(wz-170))
-			inBigLake := bigLakeD < 50.0 && h < -0.15
+			slx, slz := wx+16, wz-40
+			inSmallLake := slx*slx+slz*slz < 12.6*12.6
+			blx, blz := wx+65, wz-170
+			bigLakeD2 := blx*blx + blz*blz
+			inBigLake := bigLakeD2 < 50.0*50.0 && h < -0.15
 			if inSmallLake || inBigLake {
 				depth := clampF32Local((-h)*0.45+0.25, 0.1, 1.0)
 				r = 46*(1-depth) + 20*depth
 				g = 176*(1-depth) + 122*depth
 				b = 208*(1-depth) + 178*depth
 				shade = 0.96
-			} else if bigLakeD < 56.0 && h < 0.75 {
+			} else if bigLakeD2 < 56.0*56.0 && h < 0.75 {
 				// Warm sandy shoreline ring.
 				r, g, b = 216, 204, 152
 			}
 
 			// Sanctuary Town pale ivory circular plaza.
-			dTown := float32(math.Hypot(float64(wx), float64(wz)))
-			if dTown < 15.5 {
+			dTownSq := wx*wx + wz*wz
+			if dTownSq < 15.5*15.5 {
 				r, g, b = 224, 219, 204
-				if dTown > 13.8 {
+				if dTownSq > 13.8*13.8 {
 					r, g, b = 210, 186, 126
 				}
 			}
 
 			// Main continent limestone roads connecting Sanctuary Town to all 3 outer Statues.
-			if distToSegment(wx, wz, 0, 0, -158, -145) < 2.6 ||
-				distToSegment(wx, wz, 0, 0, 175, -115) < 2.6 ||
-				distToSegment(wx, wz, 0, 0, 95, 188) < 2.6 ||
-				distToSegment(wx, wz, 0, 0, -55, 135) < 2.4 {
-				if !inBigLake && !inSmallLake && dTown >= 15.5 {
+			if !inBigLake && !inSmallLake && dTownSq >= 15.5*15.5 {
+				if distToSegmentSq(wx, wz, 0, 0, -158, -145) < 2.6*2.6 ||
+					distToSegmentSq(wx, wz, 0, 0, 175, -115) < 2.6*2.6 ||
+					distToSegmentSq(wx, wz, 0, 0, 95, 188) < 2.6*2.6 ||
+					distToSegmentSq(wx, wz, 0, 0, -55, 135) < 2.4*2.4 {
 					r = r*0.35 + 216*0.65
 					g = g*0.35 + 204*0.65
 					b = b*0.35 + 172*0.65
@@ -124,7 +127,7 @@ func bakeContinentMapPNG() []byte {
 			}
 
 			// Crisp topographic elevation contour lines every 3.5m.
-			if !inBigLake && !inSmallLake && dTown >= 16.0 {
+			if !inBigLake && !inSmallLake && dTownSq >= 16.0*16.0 {
 				modH := math.Mod(math.Abs(float64(h)), 3.5)
 				if modH < 0.18 || modH > 3.32 {
 					shade *= 0.87
@@ -151,15 +154,16 @@ func bakeContinentMapPNG() []byte {
 	return buf.Bytes()
 }
 
-func distToSegment(px, pz, ax, az, bx, bz float32) float32 {
+func distToSegmentSq(px, pz, ax, az, bx, bz float32) float32 {
 	abx, abz := bx-ax, bz-az
 	abLenSq := abx*abx + abz*abz
 	if abLenSq <= 1e-6 {
-		return float32(math.Hypot(float64(px-ax), float64(pz-az)))
+		dx, dz := px-ax, pz-az
+		return dx*dx + dz*dz
 	}
 	t := clampF32Local(((px-ax)*abx+(pz-az)*abz)/abLenSq, 0, 1)
-	cx, cz := ax+abx*t, az+abz*t
-	return float32(math.Hypot(float64(px-cx), float64(pz-cz)))
+	dx, dz := px-(ax+abx*t), pz-(az+abz*t)
+	return dx*dx + dz*dz
 }
 
 func clampF32Local(v, lo, hi float32) float32 {
@@ -305,7 +309,25 @@ func (a *clientApp) worldMapModal() core.Node {
 			},
 			Children: []core.Node{
 				core.Text{Content: region.name, Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightSemibold}},
-				core.Text{Content: fmt.Sprintf("%s · %d%%", region.level, region.explore), Style: core.Style{Color: aeGoldText, FontSize: 10, FontWeight: core.FontWeightMedium}},
+				core.Text{
+					ContentFunc: func() string {
+						pct := region.explore
+						if ac := a.activeAchView(); ac != nil {
+							switch rIdx {
+							case 0, 1:
+								pct = int(ac.BiomePct[0])
+							case 2, 5:
+								pct = int(ac.BiomePct[1])
+							case 3, 6:
+								pct = int(ac.BiomePct[2])
+							case 4:
+								pct = int(ac.BiomePct[3])
+							}
+						}
+						return fmt.Sprintf("%s · %d%%", region.level, pct)
+					},
+					Style: core.Style{Color: aeGoldText, FontSize: 10, FontWeight: core.FontWeightMedium},
+				},
 			},
 		}
 	}
@@ -555,13 +577,16 @@ func (a *clientApp) worldMapModal() core.Node {
 										Draw: func(d *core.Drawing, size core.Size) {
 											ms := a.minimap.Get()
 											prof := a.profileSig.Get()
-											var chestMask, wpMask, oculiMask uint16
+											var chestMask, wpMask, oculiMask, gatherMask uint16
 											if prof != nil {
 												chestMask = prof.OpenedChestMask
 												wpMask = prof.WaypointMask
 												oculiMask = prof.OculiMask
+												if prof.Professions != nil {
+													gatherMask = prof.Professions.GatheredMask
+												}
 											}
-											a.drawWorldMapOverlay(d, float32(size.Width), float32(size.Height), ms, chestMask, wpMask, oculiMask)
+											a.drawWorldMapOverlay(d, float32(size.Width), float32(size.Height), ms, chestMask, wpMask, oculiMask, gatherMask)
 										},
 									},
 									// Bottom-left floating legend pill inside viewport
@@ -583,6 +608,7 @@ func (a *clientApp) worldMapModal() core.Node {
 											legendDot(0xf0cd74, "七天神像"),
 											legendDot(0x63d6c4, "传送锚点"),
 											legendDot(0x7be07b, "风神瞳"),
+											legendDot(0x22c55e, "采集点"),
 											legendDot(0xe85a5a, "世界首领"),
 										},
 									},
@@ -676,6 +702,16 @@ func (a *clientApp) handleWorldMapClick(sx, sy float32) {
 			return
 		}
 	}
+	// Check if click landed near any Profession Gathering Node -> snap exploration pin to it!
+	for _, gn := range world.GatherNodes {
+		gx, gy := a.worldToMapScreen(gn.X, gn.Z, worldMapViewportW, worldMapViewportH)
+		if math.Hypot(float64(sx-gx), float64(sy-gy)) <= 12.0 {
+			a.mapPinX.Set(gn.X)
+			a.mapPinZ.Set(gn.Z)
+			a.mapPinActive.Set(true)
+			return
+		}
+	}
 	// Otherwise drop/move the golden custom exploration pin at clicked world coordinates!
 	wx, wz := a.mapScreenToWorld(sx, sy, worldMapViewportW, worldMapViewportH)
 	wx = clampF32Local(wx, -world.OverworldHalfExtent, world.OverworldHalfExtent)
@@ -685,7 +721,7 @@ func (a *clientApp) handleWorldMapClick(sx, sy float32) {
 	a.mapPinActive.Set(true)
 }
 
-func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minimapSnapshot, chestMask, wpMask, oculiMask uint16) {
+func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minimapSnapshot, chestMask, wpMask, oculiMask, gatherMask uint16) {
 	if w <= 10 || h <= 10 {
 		return
 	}
@@ -764,6 +800,16 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		d.SetStrokeColor(core.RGBA(0x5eead4, 0.55)).SetLineWidth(1.1).Stroke()
 	}
 
+	// 12 Overworld Profession Gathering Nodes (color-coded diamonds; dimmed when harvested).
+	for i, gn := range world.GatherNodes {
+		px, py := toPt(gn.X, gn.Z)
+		col := gatherNodeMapColor(gn.Kind)
+		if gatherMask&(1<<uint(i)) != 0 {
+			col = core.RGBA(0x64748b, 0.48)
+		}
+		drawDiamond(d, px, py, 4.4, col)
+	}
+
 	// Wild monsters & World Bosses.
 	for _, camp := range world.MonsterCamps {
 		px, py := toPt(camp.X, camp.Z)
@@ -797,6 +843,16 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 			}
 			drawDiamond(d, px, py, 6.8, col)
 		}
+	}
+
+	// Live Overworld World Event pulsing beacon & zone ring.
+	if a.hasSnap && a.lastSnap.Zone == protocol.ZoneHub && a.lastSnap.WorldEvent != nil && a.lastSnap.WorldEvent.Active {
+		we := a.lastSnap.WorldEvent
+		wx, wy := toPt(we.X, we.Z)
+		d.BeginPath().Arc(wx, wy, 15.0, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGBA(0xf59e0b, 0.24)).Fill()
+		d.SetStrokeColor(core.RGB(0xfde047)).SetLineWidth(2.0).Stroke()
+		drawDiamond(d, wx, wy, 8.2, core.RGB(0xfacc15))
 	}
 
 	// Custom Golden Exploration Pin + path line from local player.

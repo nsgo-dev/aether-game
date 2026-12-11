@@ -11,14 +11,16 @@ import (
 )
 
 type townNPCState struct {
-	idx        uint8
-	def        world.NPCDef
-	x, y, z    float32
-	yaw        float32
-	moveSpeed  float32
-	state      uint8
-	patrolIdx  int
-	patrolWait float32
+	idx          uint8
+	def          world.NPCDef
+	x, y, z      float32
+	yaw          float32
+	moveSpeed    float32
+	state        uint8
+	patrolIdx    int
+	patrolWait   float32
+	patrolYaw    float32
+	patrolYawIdx int
 }
 
 func (w *World) initTownNPCs() {
@@ -39,34 +41,47 @@ func (w *World) initTownNPCs() {
 			x:         sx,
 			y:         sy,
 			z:         sz,
-			yaw:       def.Yaw,
-			state:     st,
-			patrolIdx: 0,
+			yaw:          def.Yaw,
+			state:        st,
+			patrolIdx:    0,
+			patrolYawIdx: -1,
 		})
 	}
 }
 
 func smoothAngleLerp(cur, target, alpha float32) float32 {
-	diff := float32(math.Mod(float64(target-cur)+math.Pi, 2*math.Pi) - math.Pi)
-	if diff < -math.Pi {
-		diff += 2 * math.Pi
+	const twoPi = 2 * math.Pi
+	diff := target - cur
+	if diff > math.Pi {
+		diff -= twoPi
+		if diff > math.Pi {
+			diff -= twoPi * float32(math.Floor(float64(diff+math.Pi)/twoPi))
+		}
+	} else if diff < -math.Pi {
+		diff += twoPi
+		if diff < -math.Pi {
+			diff -= twoPi * float32(math.Floor(float64(diff+math.Pi)/twoPi))
+		}
 	}
-	return cur + diff*alpha
+	res := cur + diff*alpha
+	if res > math.Pi {
+		res -= twoPi
+	} else if res < -math.Pi {
+		res += twoPi
+	}
+	return res
 }
 
 func (w *World) stepTownNPCs(peerIDs []netplay.PeerID, dt float32) {
 	for _, npc := range w.townNPCs {
 		// Check if any human player is close enough to greet / converse.
 		var nearPlayer *playerState
-		bestDist := float64(4.0)
-		for _, id := range peerIDs {
-			p := w.players[id]
-			if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
-				continue
-			}
-			d := math.Hypot(float64(p.x-npc.x), float64(p.z-npc.z))
-			if d < bestDist {
-				bestDist = d
+		bestDistSq := float32(16.0) // 4.0m^2
+		for _, p := range w.humanPlayers {
+			dx, dz := p.x-npc.x, p.z-npc.z
+			dSq := dx*dx + dz*dz
+			if dSq < bestDistSq && p.sheet.Value("health") > 0 {
+				bestDistSq = dSq
 				nearPlayer = p
 			}
 		}
@@ -75,6 +90,7 @@ func (w *World) stepTownNPCs(peerIDs []netplay.PeerID, dt float32) {
 			// Pause patrol and smoothly turn to face the approaching player.
 			npc.moveSpeed = 0
 			npc.state = protocol.NPCStateTalking
+			npc.patrolYawIdx = -1
 			wantYaw := float32(math.Atan2(float64(nearPlayer.x-npc.x), float64(nearPlayer.z-npc.z)))
 			npc.yaw = smoothAngleLerp(npc.yaw, wantYaw, min(float32(1.0), dt*8.0))
 			continue
@@ -84,8 +100,8 @@ func (w *World) stepTownNPCs(peerIDs []netplay.PeerID, dt float32) {
 			wp := npc.def.Patrol[npc.patrolIdx%len(npc.def.Patrol)]
 			dx := wp.X - npc.x
 			dz := wp.Z - npc.z
-			dist := float32(math.Hypot(float64(dx), float64(dz)))
-			if dist <= 0.25 {
+			distSq := dx*dx + dz*dz
+			if distSq <= 0.25*0.25 {
 				npc.moveSpeed = 0
 				npc.state = protocol.NPCStateIdle
 				npc.patrolWait += dt
@@ -94,6 +110,7 @@ func (w *World) stepTownNPCs(peerIDs []netplay.PeerID, dt float32) {
 					npc.patrolIdx = (npc.patrolIdx + 1) % len(npc.def.Patrol)
 				}
 			} else {
+				dist := float32(math.Sqrt(float64(distSq)))
 				step := npc.def.PatrolSpeed * dt
 				if step > dist {
 					step = dist
@@ -101,8 +118,11 @@ func (w *World) stepTownNPCs(peerIDs []netplay.PeerID, dt float32) {
 				npc.x += (dx / dist) * step
 				npc.z += (dz / dist) * step
 				npc.y = world.GroundHeight(w.terrain, npc.x, npc.z)
-				wantYaw := float32(math.Atan2(float64(dx), float64(dz)))
-				npc.yaw = smoothAngleLerp(npc.yaw, wantYaw, min(float32(1.0), dt*7.5))
+				if npc.patrolYawIdx != npc.patrolIdx {
+					npc.patrolYaw = float32(math.Atan2(float64(dx), float64(dz)))
+					npc.patrolYawIdx = npc.patrolIdx
+				}
+				npc.yaw = smoothAngleLerp(npc.yaw, npc.patrolYaw, min(float32(1.0), dt*7.5))
 				npc.moveSpeed = npc.def.PatrolSpeed
 				npc.state = protocol.NPCStatePatrol
 			}
@@ -114,13 +134,17 @@ func (w *World) stepTownNPCs(peerIDs []netplay.PeerID, dt float32) {
 	}
 }
 
-func (w *World) npcSnapshots() []protocol.NPCSnapshot {
+func (w *World) npcSnapshotsInto(dst []protocol.NPCSnapshot) []protocol.NPCSnapshot {
 	if w.zone != protocol.ZoneHub || len(w.townNPCs) == 0 {
-		return nil
+		return dst[:0]
 	}
-	out := make([]protocol.NPCSnapshot, len(w.townNPCs))
+	if cap(dst) < len(w.townNPCs) {
+		dst = make([]protocol.NPCSnapshot, len(w.townNPCs))
+	} else {
+		dst = dst[:len(w.townNPCs)]
+	}
 	for i, npc := range w.townNPCs {
-		out[i] = protocol.NPCSnapshot{
+		dst[i] = protocol.NPCSnapshot{
 			NPCIdx:    npc.idx,
 			X:         npc.x,
 			Y:         npc.y,
@@ -130,7 +154,7 @@ func (w *World) npcSnapshots() []protocol.NPCSnapshot {
 			State:     npc.state,
 		}
 	}
-	return out
+	return dst
 }
 
 func (w *World) handleShopAction(p *playerState, arg uint8) {

@@ -6,7 +6,11 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -16,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -31,9 +36,13 @@ import (
 func main() {
 	wsAddr := flag.String("ws", ":8443", "WebSocket listen address (empty disables WebSocket)")
 	udpAddr := flag.String("udp", ":8444", "UDP listen address (empty disables UDP)")
-	metricsAddr := flag.String("metrics", ":8081", "HTTP listen address for /healthz, /readyz, and /metrics (empty disables)")
+	metricsAddr := flag.String("metrics", "127.0.0.1:8081", "HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables)")
+	adminToken := flag.String("admin-token", "", "required bearer/X-Admin-Token for /admin/* live-ops HTTP endpoints (empty denies all /admin/* requests)")
+	gmUsers := flag.String("gm-users", "", "comma-separated list of authorized GM character names (default: none)")
+	authSecret := flag.String("auth-secret", "", "HMAC-SHA256 secret requiring signed MsgJoin session tokens (recommended for public servers)")
 	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix")
 	roomSize := flag.Int("room-size", 5, "maximum players per dungeon room")
+	maxRooms := flag.Int("max-rooms", 64, "maximum concurrent active rooms (DoS protection)")
 	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI party companions")
 	startHub := flag.Bool("hub", false, "start dungeon rooms in the safe Sanctuary Hub plaza")
@@ -64,9 +73,13 @@ func main() {
 		wsAddr:      *wsAddr,
 		udpAddr:     *udpAddr,
 		metricsAddr: *metricsAddr,
+		adminToken:  *adminToken,
+		gmUsers:     parseCSVNames(*gmUsers),
+		authSecret:  *authSecret,
 		tokenPrefix: *tokenPrefix,
 		serverCfg: server.Config{
 			RoomCapacity: *roomSize,
+			MaxRooms:     *maxRooms,
 			TickRate:     *rate,
 			FillBots:     *fillBots,
 			StartInHub:   *startHub,
@@ -83,13 +96,81 @@ type runConfig struct {
 	wsAddr      string
 	udpAddr     string
 	metricsAddr string
+	adminToken  string
+	gmUsers     []string
+	authSecret  string
 	tokenPrefix string
 	serverCfg   server.Config
+}
+
+func parseCSVNames(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// signJoinToken issues an HMAC-SHA256 MsgJoin token bound to name and expiry unix timestamp.
+func signJoinToken(secret, name string, expUnix int64) string {
+	norm := strings.ToLower(strings.TrimSpace(name))
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(mac, "%s:%d", norm, expUnix)
+	return fmt.Sprintf("%d.%s", expUnix, hex.EncodeToString(mac.Sum(nil)))
+}
+
+// verifyJoinToken validates an HMAC-SHA256 MsgJoin token against name and current time.
+func verifyJoinToken(secret, name, token string, now time.Time) error {
+	if secret == "" {
+		return errors.New("auth secret not configured")
+	}
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 2 {
+		return errors.New("malformed auth token")
+	}
+	expUnix, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return errors.New("invalid token expiry")
+	}
+	if now.Unix() > expUnix {
+		return errors.New("auth token expired")
+	}
+	expected := signJoinToken(secret, name, expUnix)
+	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+		return errors.New("invalid auth signature")
+	}
+	return nil
 }
 
 func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if rc.wsAddr == "" && rc.udpAddr == "" {
 		return errors.New("at least one of -ws or -udp must be set")
+	}
+	if rc.metricsAddr != "" && strings.TrimSpace(rc.adminToken) == "" && !isLoopbackAddr(rc.metricsAddr) {
+		return fmt.Errorf("refusing to expose -metrics on non-loopback address %q without -admin-token", rc.metricsAddr)
+	}
+	if len(rc.gmUsers) > 0 {
+		rc.serverCfg.GMNames = append([]string(nil), rc.gmUsers...)
+	}
+	if secret := strings.TrimSpace(rc.authSecret); secret != "" {
+		rc.serverCfg.RequireAuth = true
+		rc.serverCfg.AuthVerify = func(name, token string) error {
+			return verifyJoinToken(secret, name, token, time.Now())
+		}
 	}
 
 	auth := netplay.Auth{}
@@ -103,6 +184,11 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	}
 
 	var servers []*server.Server
+	opsHub := rc.serverCfg.Ops
+	if opsHub == nil {
+		opsHub = sim.NewLiveOpsHub()
+		rc.serverCfg.Ops = opsHub
+	}
 	var closers []func() error
 	closeAll := func() {
 		for _, fn := range closers {
@@ -162,8 +248,11 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			closeAll()
 			return fmt.Errorf("listen metrics %s: %w", rc.metricsAddr, err)
 		}
-		httpSrv := &http.Server{Handler: health, ReadHeaderTimeout: 5 * time.Second}
-		logger.Printf("health & metrics on http://%s/metrics", ln.Addr())
+		mux := http.NewServeMux()
+		mux.Handle("/", health)
+		registerAdminRoutes(mux, opsHub, rc.adminToken)
+		httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+		logger.Printf("health, metrics & live-ops admin API on http://%s", ln.Addr())
 		go func() {
 			if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				logger.Printf("metrics server error: %v", err)
@@ -202,4 +291,106 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		}
 	}
 	return nil
+}
+
+func registerAdminRoutes(mux *http.ServeMux, hub *sim.LiveOpsHub, token string) {
+	authorized := func(r *http.Request) bool {
+		if token == "" {
+			return false
+		}
+		if got := r.Header.Get("X-Admin-Token"); subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1 {
+			return true
+		}
+		wantBearer := "Bearer " + token
+		return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(wantBearer)) == 1
+	}
+	writeJSON := func(w http.ResponseWriter, status int, v any) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(v)
+	}
+	mux.HandleFunc("/admin/ops", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		anns, reps, bans, alerts := hub.Snapshot()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"announcements": anns,
+			"reports":       reps,
+			"bans":          bans,
+			"alerts":        alerts,
+		})
+	})
+	mux.HandleFunc("/admin/announce", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Kind  uint8  `json:"kind"`
+			Title string `json:"title"`
+			Body  string `json:"body"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "invalid json", http.StatusBadRequest)
+			return
+		}
+		an := hub.PostAnnouncement(req.Kind, req.Title, req.Body)
+		writeJSON(w, http.StatusOK, an)
+	})
+	mux.HandleFunc("/admin/ban", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Target  string `json:"target"`
+			Reason  string `json:"reason"`
+			Kind    uint8  `json:"kind"` // 0=ban, 1=mute
+			Minutes uint16 `json:"minutes"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Target) == "" {
+			http.Error(w, "invalid target", http.StatusBadRequest)
+			return
+		}
+		if req.Kind == 1 {
+			writeJSON(w, http.StatusOK, hub.MutePlayer(req.Target, req.Reason, req.Minutes))
+			return
+		}
+		writeJSON(w, http.StatusOK, hub.BanPlayer(req.Target, req.Reason, req.Minutes))
+	})
+	mux.HandleFunc("/admin/unban", func(w http.ResponseWriter, r *http.Request) {
+		if !authorized(r) {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		if r.Method != http.MethodPost {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		var req struct {
+			Target string `json:"target"`
+			Kind   uint8  `json:"kind"` // 0=unban, 1=unmute
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Target) == "" {
+			http.Error(w, "invalid target", http.StatusBadRequest)
+			return
+		}
+		removed := false
+		if req.Kind == 1 {
+			removed = hub.UnmutePlayer(req.Target)
+		} else {
+			removed = hub.UnbanPlayer(req.Target)
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"target": req.Target, "removed": removed})
+	})
 }

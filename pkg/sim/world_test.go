@@ -1,8 +1,10 @@
 package sim_test
 
 import (
+	"errors"
 	"testing"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -446,5 +448,181 @@ func TestOverworldStarterMobsNearSpawnAutoTargetAndGrantXP(t *testing.T) {
 	}
 	if !gainedXP {
 		t.Fatalf("expected defeating overworld starter mob to award XP, got lvl=%d xp=%d", lastProf.Level, lastProf.XP)
+	}
+}
+
+type faultInjectStore struct {
+	loadErr   error
+	saveErr   error
+	snap      progression.ProfileSnapshot
+	hasSnap   bool
+	saveCalls int
+}
+
+func (f *faultInjectStore) Load(_ string) (progression.ProfileSnapshot, bool, error) {
+	if f.loadErr != nil {
+		return progression.ProfileSnapshot{}, false, f.loadErr
+	}
+	return f.snap, f.hasSnap, nil
+}
+
+func (f *faultInjectStore) Save(snap progression.ProfileSnapshot) error {
+	f.saveCalls++
+	if f.saveErr != nil {
+		return f.saveErr
+	}
+	f.snap = snap
+	f.hasSnap = true
+	return nil
+}
+
+func (f *faultInjectStore) List() ([]progression.ProfileSnapshot, error) { return nil, nil }
+func (f *faultInjectStore) Delete(_ string) error                       { return nil }
+
+func TestPersistenceSafetyNeverOverwritesOnLoadOrRestoreFailure(t *testing.T) {
+	// 1. Store.Load error rejects AddPlayer and NEVER calls Store.Save
+	stLoadErr := &faultInjectStore{loadErr: errors.New("sqlite busy")}
+	w, err := sim.NewWorld(90, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStore(stLoadErr)
+	if err := w.AddPlayer(netplay.PeerID(10), "老玩家", 0); err == nil {
+		t.Fatal("expected AddPlayer to fail when Store.Load fails")
+	}
+	if stLoadErr.saveCalls != 0 {
+		t.Fatalf("Store.Save must NOT be called after Load failure, got %d calls", stLoadErr.saveCalls)
+	}
+	if w.PlayerCount() != 0 {
+		t.Fatalf("failed player must not remain seated, count=%d", w.PlayerCount())
+	}
+
+	// 2. Unsupported snapshot version (Restore failure) rejects AddPlayer and NEVER overwrites DB
+	stBadVer := &faultInjectStore{
+		hasSnap: true,
+		snap:    progression.ProfileSnapshot{Version: progression.SnapshotVersion + 5, Name: "老玩家", Level: 50, Gold: 99999},
+	}
+	w2, _ := sim.NewWorld(91, sim.DefaultTickRate)
+	w2.SetStore(stBadVer)
+	if err := w2.AddPlayer(netplay.PeerID(11), "老玩家", 0); err == nil {
+		t.Fatal("expected AddPlayer to fail on unsupported snapshot version")
+	}
+	if stBadVer.saveCalls != 0 {
+		t.Fatalf("Store.Save must NOT overwrite unsupported snapshot, got %d calls", stBadVer.saveCalls)
+	}
+	if stBadVer.snap.Level != 50 || stBadVer.snap.Gold != 99999 {
+		t.Fatalf("existing snapshot was mutated: %+v", stBadVer.snap)
+	}
+
+	// 3. Store.Save error is recorded and surfaced instead of silently ignored
+	stSaveErr := &faultInjectStore{saveErr: errors.New("disk full")}
+	w3, _ := sim.NewWorld(92, sim.DefaultTickRate)
+	w3.SetStore(stSaveErr)
+	if err := w3.AddPlayer(netplay.PeerID(12), "新玩家", 0); err != nil {
+		t.Fatalf("AddPlayer on new profile with save error should still load in memory: %v", err)
+	}
+	if w3.SaveErrorCount() == 0 || w3.LastSaveError() == nil {
+		t.Fatalf("expected save error recorded, count=%d err=%v", w3.SaveErrorCount(), w3.LastSaveError())
+	}
+}
+
+func TestRoomLeaderPermissionsAoENoSelfDamageSafeZoneAndTabPersistence(t *testing.T) {
+	// 1. Room leader permissions & leadership transfer
+	w, err := sim.NewWorld(95, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	leader := netplay.PeerID(1)
+	member := netplay.PeerID(2)
+	if err := w.AddPlayer(leader, "队长", 2); err != nil {
+		t.Fatalf("AddPlayer leader: %v", err)
+	}
+	if err := w.AddPlayer(member, "队员", 2); err != nil {
+		t.Fatalf("AddPlayer member: %v", err)
+	}
+	if w.LeaderPeer() != leader {
+		t.Fatalf("LeaderPeer = %d, want %d", w.LeaderPeer(), leader)
+	}
+
+	// Non-leader cannot enter dungeon or switch difficulty.
+	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: 2})
+	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 1})
+	if w.Zone() != protocol.ZoneHub || w.Snapshot().Difficulty != 0 {
+		t.Fatalf("non-leader must not change room zone/difficulty: zone=%d diff=%d", w.Zone(), w.Snapshot().Difficulty)
+	}
+
+	// Leader enters dungeon and damages boss; non-leader pressing R must NOT reset boss HP!
+	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if w.Zone() != protocol.ZoneDungeon {
+		t.Fatalf("leader should enter dungeon, zone=%d", w.Zone())
+	}
+	bossMax := w.Snapshot().Boss.HP
+	for range 30 {
+		w.ApplyInput(leader, protocol.Input{CastSlot: 1})
+		w.Step()
+	}
+	damagedHP := w.Snapshot().Boss.HP
+	if damagedHP >= bossMax {
+		t.Fatalf("expected boss damaged before restart test: hp=%d/%d", damagedHP, bossMax)
+	}
+	w.ApplyInput(member, protocol.Input{Flags: protocol.InputFlagRestart})
+	w.Step()
+	if w.Snapshot().Boss.HP > damagedHP {
+		t.Fatalf("non-leader InputFlagRestart must NOT reset encounter: hp=%d > %d", w.Snapshot().Boss.HP, damagedHP)
+	}
+	// Non-leader cannot return room to hub either.
+	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdReturnHub})
+	if w.Zone() != protocol.ZoneDungeon {
+		t.Fatal("non-leader must not pull room back to Hub")
+	}
+	// When leader disconnects, member becomes leader and can return to hub.
+	w.RemovePlayer(leader)
+	if w.LeaderPeer() != member {
+		t.Fatalf("expected leadership transfer to %d, got %d", member, w.LeaderPeer())
+	}
+	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdReturnHub})
+	if w.Zone() != protocol.ZoneHub {
+		t.Fatal("promoted leader should be able to return to hub")
+	}
+
+	// 2. AoE must NEVER deal self-damage to caster, and safe-zone casts must NOT damage wild mobs.
+	w2, _ := sim.NewWorld(96, sim.DefaultTickRate)
+	w2.SetStartInHub(true)
+	hero := netplay.PeerID(10)
+	_ = w2.AddPlayer(hero, "奥术师", 2)
+	hpBefore := w2.Snapshot().Players[0].HP
+	w2.ApplyInput(hero, protocol.Input{CastSlot: 5}) // Storm Nova AoE with no target in range
+	for range 10 {
+		w2.Step()
+	}
+	if hpAfter := w2.Snapshot().Players[0].HP; hpAfter < hpBefore {
+		t.Fatalf("AoE skill dealt self-damage to caster: %d -> %d", hpBefore, hpAfter)
+	}
+	// In TownSafeZone (0,0), normal/AoE casts cannot damage wild mobs.
+	snap2 := w2.Snapshot()
+	for _, add := range snap2.Adds {
+		if add.HP < add.MaxHP {
+			t.Fatalf("safe-zone AoE must not damage wild mob %s (%d/%d)", add.Name, add.HP, add.MaxHP)
+		}
+	}
+
+	// 3. Tab target persists when subsequent frames send TargetID == 0.
+	w3, _ := sim.NewWorld(97, sim.DefaultTickRate)
+	w3.SetStartInHub(false)
+	w3.SetFillBots(false)
+	p := netplay.PeerID(20)
+	_ = w3.AddPlayer(p, "霜刃", 2)
+	w3.ApplyCommand(p, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 1})
+	// Drive boss until adds spawn (or verify Tab keeps selected target when TargetID=0).
+	w3.ApplyInput(p, protocol.Input{Flags: protocol.InputFlagTabTarget})
+	w3.Step()
+	tabTarget := w3.Snapshot().Players[0].TargetID
+	for range 5 {
+		w3.ApplyInput(p, protocol.Input{TargetID: 0})
+		w3.Step()
+	}
+	if got := w3.Snapshot().Players[0].TargetID; got != tabTarget {
+		t.Fatalf("TargetID=0 frame must preserve server Tab target: got %d want %d", got, tabTarget)
 	}
 }

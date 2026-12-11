@@ -40,6 +40,8 @@ type EnvMaterialDesc struct {
 
 // EnvMaterial is a GPU-bound painterly environment material.
 type EnvMaterial struct {
+	id      uint32
+	unlit   bool
 	uniform *gpu.Buffer
 	group   *gpu.BindGroup
 }
@@ -166,9 +168,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		discard;
 	}
 
-	let n = normalize(in.world_normal);
+	var n = vec3<f32>(0.0, 1.0, 0.0);
+	let need_lighting = mat.params.x < 0.995;
+	let need_biome = mat.uv_scroll.z > 0.5;
+	if (need_lighting || need_biome) {
+		n = normalize(in.world_normal);
+	}
 	var shadow_tint = mat.shadow_color.rgb;
-	if (mat.uv_scroll.z > 0.5) {
+	if (need_biome) {
 		let wx = in.world_pos.x;
 		let wz = in.world_pos.z;
 		let wy = in.world_pos.y;
@@ -202,50 +209,60 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		shadow_tint = mat.shadow_color.rgb * wg + vec3<f32>(0.54, 0.66, 0.88) * wf + vec3<f32>(0.56, 0.36, 0.32) * wa + vec3<f32>(0.34, 0.58, 0.64) * ww;
 	}
 
-	let l = normalize(scene.to_light.xyz);
-	let to_eye = camera.eye.xyz - in.world_pos * camera.eye.w;
-	let dist = length(to_eye);
+	// Fast-path pure emissive unlit VFX (soft shadows, glow motes, wind rings, telegraphs):
+	// skip 3x3 PCF shadow map sampling, ramp lookup, hemisphere, specular, Fresnel rim,
+	// and view-vector length when distance fog is also disabled.
+	var shaded = albedo.rgb * (1.0 + mat.params.x * 0.35);
+	let need_fog = mat.params.y > 0.001 && scene.fog_color.w > 0.00001;
+	// scene.to_light.xyz is pre-normalized on CPU in EnvRenderer.Draw.
+	let l = scene.to_light.xyz;
+	var dist: f32 = 0.0;
 	var v = vec3<f32>(0.0, 0.0, 1.0);
-	if (dist > 0.0001) {
-		v = to_eye / dist;
+	if (need_lighting || need_fog) {
+		let to_eye = camera.eye.xyz - in.world_pos * camera.eye.w;
+		dist = length(to_eye);
+		if (dist > 0.0001) {
+			v = to_eye / dist;
+		}
 	}
+	if (need_lighting) {
+		// Half-Lambert soft wrap modulated by real-time 3x3 PCF directional shadows
+		// so cast shadows shift surfaces smoothly into Genshin's cool periwinkle shadow tint.
+		let ndl_raw = dot(n, l);
+		let shadow_vis = sample_directional_shadow(in.world_pos, n);
+		let half_lambert = clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0);
+		let shadowed_ndl = mix(0.18, half_lambert, shadow_vis);
+		let ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(shadowed_ndl, 0.5)).rgb;
+		let shadow_blend = mix(shadow_tint, vec3<f32>(1.0), ramp);
 
-	// Half-Lambert soft wrap modulated by real-time 3x3 PCF directional shadows
-	// so cast shadows shift surfaces smoothly into Genshin's cool periwinkle shadow tint.
-	let ndl_raw = dot(n, l);
-	let shadow_vis = sample_directional_shadow(in.world_pos, n);
-	let half_lambert = clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0);
-	let shadowed_ndl = mix(0.18, half_lambert, shadow_vis);
-	let ramp = textureSample(ramp_tex, ramp_samp, vec2<f32>(shadowed_ndl, 0.5)).rgb;
-	let shadow_blend = mix(shadow_tint, vec3<f32>(1.0), ramp);
+		// Hemisphere sky + meadow ground bounce ambient light.
+		let hemi = mix(scene.ambient_ground.rgb, scene.ambient_sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+		let lit_diff = albedo.rgb * (shadow_blend * scene.light_color.rgb + hemi);
 
-	// Hemisphere sky + meadow ground bounce ambient light.
-	let hemi = mix(scene.ambient_ground.rgb, scene.ambient_sky.rgb, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-	let lit_diff = albedo.rgb * (shadow_blend * scene.light_color.rgb + hemi);
+		// Optional soft stepped specular highlight (masked by directional shadow visibility).
+		var lit_spec = vec3<f32>(0.0);
+		if (mat.params.w > 0.001 && ndl_raw > 0.0 && shadow_vis > 0.35) {
+			let h = normalize(l + v);
+			let ndh = max(dot(n, h), 0.0);
+			let sp = pow(ndh, 36.0);
+			let sp_step = smoothstep(0.32, 0.48, sp);
+			lit_spec = scene.light_color.rgb * (mat.params.w * sp_step * shadow_vis);
+		}
 
-	// Optional soft stepped specular highlight (masked by directional shadow visibility).
-	var lit_spec = vec3<f32>(0.0);
-	if (mat.params.w > 0.001 && ndl_raw > 0.0 && shadow_vis > 0.35) {
-		let h = normalize(l + v);
-		let ndh = max(dot(n, h), 0.0);
-		let sp = pow(ndh, 36.0);
-		let sp_step = smoothstep(0.32, 0.48, sp);
-		lit_spec = scene.light_color.rgb * (mat.params.w * sp_step * shadow_vis);
+		// Subtle sunlit Fresnel rim highlight.
+		var lit_rim = vec3<f32>(0.0);
+		if (mat.rim_color_pow.w > 0.001) {
+			let fresnel = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), mat.rim_color_pow.w);
+			let sun_mask = clamp(ndl_raw * 0.5 + 0.6, 0.0, 1.0);
+			lit_rim = mat.rim_color_pow.rgb * (fresnel * sun_mask);
+		}
+
+		shaded = mix(lit_diff + lit_spec + lit_rim, shaded, clamp(mat.params.x, 0.0, 1.0));
 	}
-
-	// Subtle sunlit Fresnel rim highlight.
-	var lit_rim = vec3<f32>(0.0);
-	if (mat.rim_color_pow.w > 0.001) {
-		let fresnel = pow(1.0 - clamp(dot(n, v), 0.0, 1.0), mat.rim_color_pow.w);
-		let sun_mask = clamp(ndl_raw * 0.5 + 0.6, 0.0, 1.0);
-		lit_rim = mat.rim_color_pow.rgb * (fresnel * sun_mask);
-	}
-
-	let shaded = mix(lit_diff + lit_spec + lit_rim, albedo.rgb * (1.0 + mat.params.x * 0.35), clamp(mat.params.x, 0.0, 1.0));
 
 	// Genshin aerial perspective distance mist with warm sun-direction scattering.
 	var final_rgb = shaded;
-	if (mat.params.y > 0.001 && scene.fog_color.w > 0.00001) {
+	if (need_fog) {
 		let fog_dist = max(0.0, dist - scene.fog_sun.w);
 		let fog_f = (1.0 - exp(-fog_dist * scene.fog_color.w)) * mat.params.y;
 		let sun_align = pow(max(dot(-v, l), 0.0), 5.0);
@@ -278,7 +295,9 @@ type EnvRenderer struct {
 	sceneGroup  *gpu.BindGroup
 	staging     []byte
 	slotIndices []int
+	drawOrder   []int
 	cursor      int
+	nextMatID   uint32
 }
 
 // NewEnvRenderer creates the three-pass Genshin environment & VFX renderer.
@@ -482,7 +501,8 @@ func (r *EnvRenderer) NewMaterial(cx *core.Scope, dev *gpu.Device, defaults *ren
 	if err != nil {
 		return nil, fmt.Errorf("toonchar.env: material bind group %s: %w", label, err)
 	}
-	return &EnvMaterial{uniform: uBuf, group: group}, nil
+	r.nextMatID++
+	return &EnvMaterial{id: r.nextMatID, unlit: desc.Emissive >= 0.995, uniform: uBuf, group: group}, nil
 }
 
 // Begin resets the per-frame dynamic uniform cursor.
@@ -495,12 +515,17 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 	if !r.Valid() || pass == nil || camGroup == nil || !camGroup.Valid() || shadowGroup == nil || !shadowGroup.Valid() {
 		return nil
 	}
-	count := 0
-	for _, d := range draws {
+	if cap(r.drawOrder) < len(draws) {
+		r.drawOrder = make([]int, 0, len(draws))
+	}
+	order := r.drawOrder[:0]
+	for i := range draws {
+		d := &draws[i]
 		if d.Blend == mode && d.Mesh != nil && d.Mesh.Valid() && d.Material != nil && d.Material.Valid() {
-			count++
+			order = append(order, i)
 		}
 	}
+	count := len(order)
 	if count == 0 {
 		return nil
 	}
@@ -516,6 +541,14 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 		atmo.SunColor[2] * atmo.SunIntensity,
 	}
 
+	var atmoTail [96]byte
+	putVec4(atmoTail[0:], toLight.X, toLight.Y, toLight.Z, atmo.Time)
+	putVec4(atmoTail[16:], sunRGB[0], sunRGB[1], sunRGB[2], 1)
+	putVec4(atmoTail[32:], atmo.SkyAmbient[0], atmo.SkyAmbient[1], atmo.SkyAmbient[2], 1)
+	putVec4(atmoTail[48:], atmo.GroundAmbient[0], atmo.GroundAmbient[1], atmo.GroundAmbient[2], 1)
+	putVec4(atmoTail[64:], atmo.FogColor[0], atmo.FogColor[1], atmo.FogColor[2], atmo.FogDensity)
+	putVec4(atmoTail[80:], atmo.FogSunColor[0], atmo.FogSunColor[1], atmo.FogSunColor[2], atmo.FogStart)
+
 	if cap(r.slotIndices) < len(draws) {
 		r.slotIndices = make([]int, len(draws))
 	}
@@ -524,43 +557,55 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 	identSlot := -1
 
 	slot := start
-	for i, d := range draws {
-		if d.Blend != mode || d.Mesh == nil || !d.Mesh.Valid() || d.Material == nil || !d.Material.Valid() {
-			slotIdx[i] = -1
-			continue
-		}
+	for _, i := range order {
+		d := &draws[i]
+		isIdent := d.Transform == identMat && (!d.HasNormal || d.Normal == identMat)
 		// Share a single scene uniform slot for identity-transform batched meshes
 		// so consecutive static draws avoid redundant SetBindGroup(2, dynOff) calls
 		// (workaround for https://github.com/nsgo-dev/nsgo/issues/3646).
-		if d.Transform == identMat && (!d.HasNormal || d.Normal == identMat) && identSlot >= 0 {
+		if isIdent && identSlot >= 0 {
 			slotIdx[i] = identSlot
 			continue
 		}
 		off := slot * int(r.sceneStride)
 		dst := r.staging[off : off+envSceneUniformSize]
-		putMat4(dst, 0, d.Transform)
+		putMat4(dst, 0, &d.Transform)
 		if d.HasNormal {
-			putMat4(dst, 64, d.Normal)
+			putMat4(dst, 64, &d.Normal)
+		} else if isIdent || d.Material.unlit {
+			putMat4(dst, 64, &identMat)
 		} else {
-			putMat4(dst, 64, normalMatrixOf(d.Transform))
+			nm := normalMatrixOf(&d.Transform)
+			putMat4(dst, 64, &nm)
 		}
-		putVec4(dst[128:], toLight.X, toLight.Y, toLight.Z, atmo.Time)
-		putVec4(dst[144:], sunRGB[0], sunRGB[1], sunRGB[2], 1)
-		putVec4(dst[160:], atmo.SkyAmbient[0], atmo.SkyAmbient[1], atmo.SkyAmbient[2], 1)
-		putVec4(dst[176:], atmo.GroundAmbient[0], atmo.GroundAmbient[1], atmo.GroundAmbient[2], 1)
-		putVec4(dst[192:], atmo.FogColor[0], atmo.FogColor[1], atmo.FogColor[2], atmo.FogDensity)
-		putVec4(dst[208:], atmo.FogSunColor[0], atmo.FogSunColor[1], atmo.FogSunColor[2], atmo.FogStart)
+		copy(dst[128:224], atmoTail[:])
 		slotIdx[i] = slot
-		if d.Transform == identMat && (!d.HasNormal || d.Normal == identMat) {
+		if isIdent {
 			identSlot = slot
 		}
 		slot++
 	}
+	r.drawOrder = order
 	r.cursor = slot
 
 	byteStart := uint64(start) * uint64(r.sceneStride)
 	byteEnd := uint64(slot) * uint64(r.sceneStride)
 	dev.WriteBuffer(r.sceneBuf, byteStart, r.staging[byteStart:byteEnd])
+
+	// Group order-independent draws (depth-buffered opaque & commutative additive VFX)
+	// by material ID to minimize GPU bind-group switches.
+	if (mode == EnvOpaque || mode == EnvAdditive) && len(order) > 1 {
+		for i := 1; i < len(order); i++ {
+			idx := order[i]
+			key := draws[idx].Material.id
+			j := i - 1
+			for j >= 0 && draws[order[j]].Material.id > key {
+				order[j+1] = order[j]
+				j--
+			}
+			order[j+1] = idx
+		}
+	}
 
 	var pipe *gpu.Pipeline
 	switch mode {
@@ -578,12 +623,9 @@ func (r *EnvRenderer) Draw(dev *gpu.Device, pass *gpu.RenderPass, camGroup, shad
 
 	var lastMat *EnvMaterial
 	lastDynOff := ^uint32(0)
-	for i, d := range draws {
-		s := slotIdx[i]
-		if s < 0 {
-			continue
-		}
-		dynOff := uint32(s) * r.sceneStride
+	for _, i := range order {
+		d := &draws[i]
+		dynOff := uint32(slotIdx[i]) * r.sceneStride
 		if d.Material != lastMat {
 			pass.SetBindGroup(1, d.Material.group)
 			lastMat = d.Material
@@ -642,28 +684,60 @@ func (r *EnvRenderer) ensureSceneCapacity(dev *gpu.Device, need int) error {
 	return nil
 }
 
-func putMat4(dst []byte, offset int, m math3d.Mat4) {
-	for i := range 16 {
-		binary.LittleEndian.PutUint32(dst[offset+i*4:], math.Float32bits(m[i]))
-	}
+func putMat4(dst []byte, offset int, m *math3d.Mat4) {
+	b := dst[offset : offset+64]
+	_ = b[63]
+	binary.LittleEndian.PutUint32(b[0:4], math.Float32bits(m[0]))
+	binary.LittleEndian.PutUint32(b[4:8], math.Float32bits(m[1]))
+	binary.LittleEndian.PutUint32(b[8:12], math.Float32bits(m[2]))
+	binary.LittleEndian.PutUint32(b[12:16], math.Float32bits(m[3]))
+	binary.LittleEndian.PutUint32(b[16:20], math.Float32bits(m[4]))
+	binary.LittleEndian.PutUint32(b[20:24], math.Float32bits(m[5]))
+	binary.LittleEndian.PutUint32(b[24:28], math.Float32bits(m[6]))
+	binary.LittleEndian.PutUint32(b[28:32], math.Float32bits(m[7]))
+	binary.LittleEndian.PutUint32(b[32:36], math.Float32bits(m[8]))
+	binary.LittleEndian.PutUint32(b[36:40], math.Float32bits(m[9]))
+	binary.LittleEndian.PutUint32(b[40:44], math.Float32bits(m[10]))
+	binary.LittleEndian.PutUint32(b[44:48], math.Float32bits(m[11]))
+	binary.LittleEndian.PutUint32(b[48:52], math.Float32bits(m[12]))
+	binary.LittleEndian.PutUint32(b[52:56], math.Float32bits(m[13]))
+	binary.LittleEndian.PutUint32(b[56:60], math.Float32bits(m[14]))
+	binary.LittleEndian.PutUint32(b[60:64], math.Float32bits(m[15]))
 }
 
 // NormalMatrixOf computes the transpose inverse of the upper-left 3x3 of m
 // for transforming surface normals under non-uniform scale.
 func NormalMatrixOf(m math3d.Mat4) math3d.Mat4 {
-	return normalMatrixOf(m)
+	return normalMatrixOf(&m)
 }
 
-func normalMatrixOf(m math3d.Mat4) math3d.Mat4 {
-	inv, ok := m.Inverse()
-	if !ok {
+func normalMatrixOf(m *math3d.Mat4) math3d.Mat4 {
+	// Direct upper-left 3x3 cofactor matrix divided by det equals inverse-transpose
+	// for all affine transforms (bottom row [0, 0, 0, 1]), ~3x faster than 4x4 Inverse.
+	a00, a01, a02 := m[0], m[4], m[8]
+	a10, a11, a12 := m[1], m[5], m[9]
+	a20, a21, a22 := m[2], m[6], m[10]
+
+	c00 := a11*a22 - a12*a21
+	c01 := a12*a20 - a10*a22
+	c02 := a10*a21 - a11*a20
+	det := a00*c00 + a01*c01 + a02*c02
+	if det > -1e-12 && det < 1e-12 {
 		return math3d.Mat4Identity()
 	}
-	// Transpose of upper-left 3x3 inverse.
+	invDet := 1.0 / det
+	c10 := a02*a21 - a01*a22
+	c11 := a00*a22 - a02*a20
+	c12 := a01*a20 - a00*a21
+	c20 := a01*a12 - a02*a11
+	c21 := a02*a10 - a00*a12
+	c22 := a00*a11 - a01*a10
+
 	var n math3d.Mat4
-	n[0], n[1], n[2] = inv[0], inv[4], inv[8]
-	n[4], n[5], n[6] = inv[1], inv[5], inv[9]
-	n[8], n[9], n[10] = inv[2], inv[6], inv[10]
+	// Column-major storage: col 0 = row 0 of cofactor, col 1 = row 1, col 2 = row 2.
+	n[0], n[1], n[2] = c00*invDet, c10*invDet, c20*invDet
+	n[4], n[5], n[6] = c01*invDet, c11*invDet, c21*invDet
+	n[8], n[9], n[10] = c02*invDet, c12*invDet, c22*invDet
 	n[15] = 1
 	return n
 }

@@ -101,6 +101,10 @@ type peerAnimState struct {
 	smoothSpeed    float32
 	smoothYawVel   float32
 	hasPrev        bool
+	paletteReady   bool
+	lodSeed        uint64
+	lastJoints     []math3d.Mat4
+	lodAccumDT     time.Duration
 }
 
 type appearanceKey struct {
@@ -137,6 +141,7 @@ type toonRenderer struct {
 	hasLocalEquipped   bool
 	localWeaponEnhance uint8
 	localWeaponEnchant uint8
+	gatherMask         uint16
 	animeRampTex     *render3d.GPUTexture
 	customAvatarMesh *render3d.GPUSkinnedMesh
 	customAvatarMat  *render3d.GPUToonMaterial
@@ -197,6 +202,7 @@ type toonRenderer struct {
 	propTreeSakura   *worldPropGPU
 	propBush         *worldPropGPU
 	mountModels      [6]*mountSkinnedGPU
+	petModels        *petModelsGPU
 	genshinSlimeMesh *render3d.GPUMesh
 	matSlimeHydro    *toonchar.EnvMaterial
 	matSlimeAnemo    *toonchar.EnvMaterial
@@ -258,6 +264,7 @@ type toonRenderer struct {
 	waypointY          []float32
 	chestY             []float32
 	oculiY             []float32
+	gatherNodeY        []float32
 	windCurrentY       []float32
 	townNPCY           []float32
 	portalY            [3]float32
@@ -830,6 +837,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex, cpuMeshes)
 	r.setupMountModels(cx, dev, charPipe, defaults, animeRampTex)
+	r.setupPetModels(cx, envPipe, defaults, envRampTex)
 	if err := r.buildStaticProps(); err != nil {
 		return err
 	}
@@ -846,6 +854,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		waypointY:     r.waypointY,
 		oculiY:        r.oculiY,
 		chestY:        r.chestY,
+		gatherNodeY:   r.gatherNodeY,
 	})
 	r.particles = particleSys
 	r.hubStaticProps = bakeStaticProps(cx, dev, r.hubStaticProps, cpuMeshes, "aether.hub.batch")
@@ -1051,6 +1060,10 @@ func (r *toonRenderer) buildStaticProps() error {
 	for i, oc := range world.Oculi {
 		r.oculiY[i] = world.GroundHeight(r.terrain, oc.X, oc.Z)
 	}
+	r.gatherNodeY = make([]float32, len(world.GatherNodes))
+	for i, gn := range world.GatherNodes {
+		r.gatherNodeY[i] = world.GroundHeight(r.terrain, gn.X, gn.Z)
+	}
 	r.windCurrentY = make([]float32, len(world.WindCurrents))
 	for i, wc := range world.WindCurrents {
 		r.windCurrentY[i] = world.GroundHeight(r.terrain, wc.X, wc.Z)
@@ -1114,6 +1127,7 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 	st := &peerAnimState{
 		animator:     customAnim,
 		palette:      pal,
+		lodSeed:      uint64(peer),
 		mountAnim:    toonchar.NewMountAnimator(),
 		mountPalette: mountPal,
 		trail:        tr,
@@ -1137,11 +1151,53 @@ func (r *toonRenderer) elementMaterial(elem uint8) *toonchar.EnvMaterial {
 	}
 }
 
+func translateScaleMat4(x, y, z, sx, sy, sz float32) math3d.Mat4 {
+	return math3d.Mat4{
+		sx, 0, 0, 0,
+		0, sy, 0, 0,
+		0, 0, sz, 0,
+		x, y, z, 1,
+	}
+}
+
+func trsYMat4(x, y, z, yaw, sx, sy, sz float32) math3d.Mat4 {
+	if yaw == 0 {
+		return translateScaleMat4(x, y, z, sx, sy, sz)
+	}
+	s, c := math.Sincos(float64(yaw))
+	sf, cf := float32(s), float32(c)
+	return math3d.Mat4{
+		cf * sx, 0, -sf * sx, 0,
+		0, sy, 0, 0,
+		sf * sz, 0, cf * sz, 0,
+		x, y, z, 1,
+	}
+}
+
+func groundRingMat4(x, y, z, radius, spin float32) math3d.Mat4 {
+	if spin == 0 {
+		return math3d.Mat4{
+			radius, 0, 0, 0,
+			0, 0, radius, 0,
+			0, -1, 0, 0,
+			x, y, z, 1,
+		}
+	}
+	s, c := math.Sincos(float64(spin))
+	sr, cr := float32(s)*radius, float32(c)*radius
+	return math3d.Mat4{
+		cr, 0, sr, 0,
+		-sr, 0, cr, 0,
+		0, -1, 0, 0,
+		x, y, z, 1,
+	}
+}
+
 func (r *toonRenderer) addSoftShadow(x, y, z, radius float32) {
 	r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 		Mesh:      r.discMesh,
 		Material:  r.matShadowSoft,
-		Transform: math3d.Translate(math3d.Vec3{X: x, Y: y + 0.032, Z: z}).Mul(math3d.Scale(math3d.Vec3{X: radius, Y: 1, Z: radius})),
+		Transform: translateScaleMat4(x, y+0.032, z, radius, 1, radius),
 		Normal:    math3d.Mat4Identity(),
 		HasNormal: true,
 		Blend:     toonchar.EnvAlpha,
@@ -1396,14 +1452,17 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					seed := float32(i) * 1.73
 					mx := float32(math.Sin(float64(seed*2.1+elapsedSec*0.18))) * 15.5
 					mz := float32(math.Cos(float64(seed*1.7+elapsedSec*0.14))) * 15.5
-					my := 1.2 + float32(math.Mod(float64(elapsedSec*0.42+seed*3.1), 5.2))
+					rawY := elapsedSec*0.42 + seed*3.1
+					my := 1.2 + rawY - float32(math.Floor(float64(rawY/5.2)))*5.2
 					if !frustum.intersectsSphere(mx, my, mz, 0.5) {
 						continue
 					}
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 						Mesh:      r.vDiscMesh,
 						Material:  r.matGlowMote,
-						Transform: math3d.Translate(math3d.Vec3{X: mx, Y: my, Z: mz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
+						Transform: trsYMat4(mx, my, mz, camYaw, 0.24, 0.24, 0.24),
+						Normal:    math3d.Mat4Identity(),
+						HasNormal: true,
 						Blend:     toonchar.EnvAdditive,
 					})
 				}
@@ -1430,18 +1489,22 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					continue
 				}
 				for ring := range 4 {
-					phase := float32(math.Mod(float64(elapsedSec*1.15+float32(ring)*0.25+float32(wi)*0.17), 1.0))
+					rawP := elapsedSec*1.15 + float32(ring)*0.25 + float32(wi)*0.17
+					phase := rawP - float32(math.Floor(float64(rawP)))
 					ry := wy + 0.35 + phase*wc.LiftHeight*0.82
 					rad := wc.Radius * (0.46 + 0.34*float32(math.Sin(float64(phase)*math.Pi)))
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 						Mesh:      r.thinRingMesh,
 						Material:  r.matHealFX,
-						Transform: math3d.Translate(math3d.Vec3{X: wc.X, Y: ry, Z: wc.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec*2.6 + float32(ring))).Mul(math3d.Scale(math3d.Vec3{X: rad, Y: rad, Z: 1})),
+						Transform: groundRingMat4(wc.X, ry, wc.Z, rad, elapsedSec*2.6+float32(ring)),
+						Normal:    math3d.Mat4Identity(),
+						HasNormal: true,
 						Blend:     toonchar.EnvAdditive,
 					})
 				}
 				for m := range 2 {
-					phase := float32(math.Mod(float64(elapsedSec*0.9+float32(m)*0.5+float32(wi)*0.41), 1.0))
+					rawP := elapsedSec*0.9 + float32(m)*0.5 + float32(wi)*0.41
+					phase := rawP - float32(math.Floor(float64(rawP)))
 					ang := elapsedSec*3.2 + float32(m)*3.14159
 					mx := wc.X + float32(math.Cos(float64(ang)))*wc.Radius*0.55
 					mz := wc.Z + float32(math.Sin(float64(ang)))*wc.Radius*0.55
@@ -1449,7 +1512,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 						Mesh:      r.vDiscMesh,
 						Material:  r.matGlowMote,
-						Transform: math3d.Translate(math3d.Vec3{X: mx, Y: my, Z: mz}).Mul(math3d.RotateY(camYaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.28, Y: 0.28, Z: 0.28})),
+						Transform: trsYMat4(mx, my, mz, camYaw, 0.28, 0.28, 0.28),
+						Normal:    math3d.Mat4Identity(),
+						HasNormal: true,
 						Blend:     toonchar.EnvAdditive,
 					})
 				}
@@ -1581,13 +1646,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					toonchar.EnvDraw{
 						Mesh:      r.crystalMesh,
 						Material:  r.matHealFX,
-						Transform: math3d.Translate(math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}).Mul(math3d.RotateY(elapsedSec * 2.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.56, Z: 0.42})),
+						Transform: trsYMat4(oc.X, oy, oc.Z, elapsedSec*2.2, 0.42, 0.56, 0.42),
 						Blend:     toonchar.EnvAdditive,
 					},
 					toonchar.EnvDraw{
 						Mesh:      r.thinRingMesh,
 						Material:  r.matCrystal,
-						Transform: math3d.Translate(math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}).Mul(math3d.RotateY(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.82, Y: 0.82, Z: 1})),
+						Transform: trsYMat4(oc.X, oy, oc.Z, elapsedSec*1.4, 0.82, 0.82, 1),
 						Blend:     toonchar.EnvAdditive,
 					},
 				)
@@ -1605,15 +1670,181 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 				opened := chestMask&(1<<uint(i)) != 0
 				r.addSoftShadow(ch.X, cy, ch.Z, 0.95)
-				chestXf := math3d.Translate(math3d.Vec3{X: ch.X, Y: cy, Z: ch.Z}).Mul(math3d.RotateY(float32(i) * 0.7))
+				chestXf := trsYMat4(ch.X, cy, ch.Z, float32(i)*0.7, 1, 1, 1)
 				r.envDraws = appendWorldPropDraws(r.envDraws, r.propChest, chestXf, true)
 				if !opened {
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 						Mesh:      r.thinRingMesh,
 						Material:  r.matBossGold,
-						Transform: math3d.Translate(math3d.Vec3{X: ch.X, Y: cy + 0.14, Z: ch.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.4)).Mul(math3d.Scale(math3d.Vec3{X: 0.92, Y: 0.92, Z: 1})),
+						Transform: groundRingMat4(ch.X, cy+0.14, ch.Z, 0.92, elapsedSec*1.4),
 						Blend:     toonchar.EnvAdditive,
 					})
+				}
+			}
+
+			// Live Overworld World Event 3D Sky Beacon, Ritual Rings & Arcane Core!
+			if snap.WorldEvent != nil && snap.WorldEvent.Active {
+				we := snap.WorldEvent
+				if frustum.intersectsSphere(we.X, 10.0, we.Z, 28.0) {
+					wy := world.GroundHeight(r.terrain, we.X, we.Z)
+					coreMat := r.matGoldFX
+					ringMat := r.matPortalGold
+					switch we.EventIdx {
+					case 1:
+						coreMat = r.matArcaneFX
+						ringMat = r.matBossP2
+					case 2:
+						coreMat = r.matPortalFrost
+						ringMat = r.matPortalAzure
+					}
+					weBob := 0.28 * float32(math.Sin(float64(elapsedSec*2.4)))
+					r.envDraws = append(r.envDraws,
+						// Towering translucent sky beacon visible across Windrise Plains.
+						toonchar.EnvDraw{
+							Mesh:      r.trunkMesh,
+							Material:  coreMat,
+							Transform: translateScaleMat4(we.X, wy+12.0, we.Z, 0.45, 24.0, 0.45),
+							Blend:     toonchar.EnvAdditive,
+						},
+						// Rotating inner sacred ritual ring & outer perimeter ring.
+						toonchar.EnvDraw{
+							Mesh:      r.thinRingMesh,
+							Material:  ringMat,
+							Transform: groundRingMat4(we.X, wy+0.22, we.Z, 3.4, elapsedSec*1.35),
+							Blend:     toonchar.EnvAdditive,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.thinRingMesh,
+							Material:  coreMat,
+							Transform: groundRingMat4(we.X, wy+0.16, we.Z, we.Radius*0.72, -elapsedSec*0.7),
+							Blend:     toonchar.EnvAdditive,
+						},
+						// Floating arcane starfall crystal core.
+						toonchar.EnvDraw{
+							Mesh:      r.crystalMesh,
+							Material:  coreMat,
+							Transform: trsYMat4(we.X, wy+2.35+weBob, we.Z, elapsedSec*1.8, 0.95, 1.65, 0.95),
+							Blend:     toonchar.EnvAdditive,
+						},
+					)
+				}
+			}
+
+			// 12 Overworld Profession Gathering Resource Nodes (Ore / Herb / Fish / Essence).
+			for i, gn := range world.GatherNodes {
+				dx, dz := gn.X-focus.X, gn.Z-focus.Z
+				if dx*dx+dz*dz > 110.0*110.0 {
+					continue
+				}
+				gy := float32(0)
+				if i < len(r.gatherNodeY) {
+					gy = r.gatherNodeY[i]
+				}
+				if !frustum.intersectsSphere(gn.X, gy+0.9, gn.Z, 2.0) {
+					continue
+				}
+				harvested := r.gatherMask&(1<<uint(i)) != 0
+				bob := 0.10 * float32(math.Sin(float64(elapsedSec*2.6+float32(i)*0.9)))
+				r.addSoftShadow(gn.X, gy, gn.Z, 0.78)
+				if harvested {
+					// Dimmed regenerating node stump / ripple.
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.sphereMesh,
+						Material:  r.matStone,
+						Transform: translateScaleMat4(gn.X, gy+0.14, gn.Z, 0.42, 0.18, 0.42),
+						Blend:     toonchar.EnvOpaque,
+					})
+					continue
+				}
+				switch gn.Kind {
+				case world.GatherOre:
+					// Stariron Ore Vein: basalt rock base + twin glowing ore crystals + amber ring.
+					r.envDraws = append(r.envDraws,
+						toonchar.EnvDraw{
+							Mesh:      r.sphereMesh,
+							Material:  r.matIslandRock,
+							Transform: translateScaleMat4(gn.X, gy+0.30, gn.Z, 0.72, 0.42, 0.65),
+							Blend:     toonchar.EnvOpaque,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.crystalMesh,
+							Material:  r.matPortalAzure,
+							Transform: math3d.Translate(math3d.Vec3{X: gn.X + 0.18, Y: gy + 0.62, Z: gn.Z - 0.08}).Mul(math3d.RotateZ(-0.28)).Mul(math3d.RotateY(float32(i) * 0.7)).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.52, Z: 0.24})),
+							Blend:     toonchar.EnvOpaque,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.crystalMesh,
+							Material:  r.matGoldFX,
+							Transform: math3d.Translate(math3d.Vec3{X: gn.X - 0.20, Y: gy + 0.56, Z: gn.Z + 0.14}).Mul(math3d.RotateZ(0.32)).Mul(math3d.Scale(math3d.Vec3{X: 0.20, Y: 0.44, Z: 0.20})),
+							Blend:     toonchar.EnvAdditive,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.thinRingMesh,
+							Material:  r.matBossGold,
+							Transform: groundRingMat4(gn.X, gy+0.12, gn.Z, 0.85, elapsedSec*1.1),
+							Blend:     toonchar.EnvAdditive,
+						},
+					)
+				case world.GatherHerb:
+					// Sunleaf Herb Patch: lush bush + luminous dawn flower crystals + emerald ring.
+					bushXf := trsYMat4(gn.X, gy, gn.Z, float32(i)*1.1, 0.62, 0.62, 0.62)
+					r.envDraws = appendWorldPropDraws(r.envDraws, r.propBush, bushXf, false)
+					r.envDraws = append(r.envDraws,
+						toonchar.EnvDraw{
+							Mesh:      r.crystalMesh,
+							Material:  r.matHealFX,
+							Transform: trsYMat4(gn.X, gy+0.88+bob, gn.Z, elapsedSec*1.8, 0.22, 0.34, 0.22),
+							Blend:     toonchar.EnvAdditive,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.thinRingMesh,
+							Material:  r.matHealFX,
+							Transform: groundRingMat4(gn.X, gy+0.12, gn.Z, 0.82, -elapsedSec*1.2),
+							Blend:     toonchar.EnvAdditive,
+						},
+					)
+				case world.GatherFish:
+					// Glacial Silverfish Spot: shimmering azure water rings + orbiting silver fish flash.
+					fs, fc := math.Sincos(float64(elapsedSec*2.4 + float32(i)))
+					leapX := gn.X + 0.38*float32(fc)
+					leapZ := gn.Z + 0.38*float32(fs)
+					leapY := gy + 0.32 + float32(math.Abs(math.Sin(float64(elapsedSec*3.1+float32(i)))))*0.42
+					r.envDraws = append(r.envDraws,
+						toonchar.EnvDraw{
+							Mesh:      r.thinRingMesh,
+							Material:  r.matPortalAzure,
+							Transform: groundRingMat4(gn.X, gy+0.14, gn.Z, 0.96, elapsedSec*1.5),
+							Blend:     toonchar.EnvAdditive,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.crystalMesh,
+							Material:  r.matCrystal,
+							Transform: math3d.Translate(math3d.Vec3{X: leapX, Y: leapY, Z: leapZ}).Mul(math3d.RotateY(-elapsedSec * 2.4)).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 0.14, Y: 0.38, Z: 0.10})),
+							Blend:     toonchar.EnvAdditive,
+						},
+					)
+				default:
+					// Starlight Essence / Arcane Clockwork Ruins: hovering spire + orbiting rune ring.
+					spireMat := r.matArcaneFX
+					if gn.ItemID == "arcane-gear" {
+						spireMat = r.matGoldFX
+					} else if gn.ItemID == "wild-meat" {
+						spireMat = r.matBossCast
+					}
+					r.envDraws = append(r.envDraws,
+						toonchar.EnvDraw{
+							Mesh:      r.crystalMesh,
+							Material:  spireMat,
+							Transform: trsYMat4(gn.X, gy+0.85+bob, gn.Z, elapsedSec*2.0, 0.28, 0.56, 0.28),
+							Blend:     toonchar.EnvAdditive,
+						},
+						toonchar.EnvDraw{
+							Mesh:      r.thinRingMesh,
+							Material:  spireMat,
+							Transform: math3d.Translate(math3d.Vec3{X: gn.X, Y: gy + 0.82 + bob, Z: gn.Z}).Mul(math3d.RotateY(elapsedSec * 1.6)).Mul(math3d.RotateX(0.45)).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: 0.72, Z: 1})),
+							Blend:     toonchar.EnvAdditive,
+						},
+					)
 				}
 			}
 		} // end !isCleanVista
@@ -1622,10 +1853,15 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if !lobbyPreview {
 			for i, npc := range world.TownNPCs {
 				nx, ny, nz, nyaw, nspd := npc.X, r.townNPCY[i], npc.Z, npc.Yaw, float32(0)
-				for _, ln := range snap.NPCs {
-					if int(ln.NPCIdx) == i {
-						nx, ny, nz, nyaw, nspd = ln.X, ln.Y, ln.Z, ln.Yaw, ln.MoveSpeed
-						break
+				if i < len(snap.NPCs) && int(snap.NPCs[i].NPCIdx) == i {
+					ln := snap.NPCs[i]
+					nx, ny, nz, nyaw, nspd = ln.X, ln.Y, ln.Z, ln.Yaw, ln.MoveSpeed
+				} else {
+					for _, ln := range snap.NPCs {
+						if int(ln.NPCIdx) == i {
+							nx, ny, nz, nyaw, nspd = ln.X, ln.Y, ln.Z, ln.Yaw, ln.MoveSpeed
+							break
+						}
 					}
 				}
 				dx, dz := nx-focus.X, nz-focus.Z
@@ -1648,11 +1884,11 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 						Mesh:      r.thinRingMesh,
 						Material:  ringMat,
-						Transform: math3d.Translate(math3d.Vec3{X: nx, Y: ny + 0.08, Z: nz}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 0.78, Y: 0.78, Z: 1})),
+						Transform: groundRingMat4(nx, ny+0.08, nz, 0.78, 0),
 						Blend:     toonchar.EnvAdditive,
 					})
 				}
-				worldMat := math3d.Translate(math3d.Vec3{X: nx, Y: ny, Z: nz}).Mul(math3d.RotateY(nyaw))
+				worldMat := trsYMat4(nx, ny, nz, nyaw, 1, 1, 1)
 				npcWear := vrmWearSpec{
 					hairHex: npc.HairHex, eyeHex: 0x5fb8f0,
 					topHex: npc.TopHex, skirtHex: npc.SkirtHex, shoeHex: 0x243b5c,
@@ -1662,7 +1898,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				r.appendVRMCharacterDraws(dev, animSt, worldMat, toonchar.AnimState{
 					Speed: nspd,
 					Time:  elapsedSec,
-				}, dt, npcWear, false)
+				}, dt, npcWear, false, dx*dx+dz*dz > 22.0*22.0)
 			}
 		}
 	} else {
@@ -1688,14 +1924,14 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.discMesh,
 			Material:  teleMat,
-			Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.TelegraphX, Y: 0.045, Z: snap.Boss.TelegraphZ}).Mul(math3d.Scale(math3d.Vec3{X: snap.Boss.TelegraphRadius, Y: 1, Z: snap.Boss.TelegraphRadius})),
+			Transform: translateScaleMat4(snap.Boss.TelegraphX, 0.045, snap.Boss.TelegraphZ, snap.Boss.TelegraphRadius, 1, snap.Boss.TelegraphRadius),
 			Blend:     toonchar.EnvAlpha,
 		})
 		innerR := snap.Boss.TelegraphRadius * (0.18 + 0.82*snap.Boss.TelegraphProgress)
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.thinRingMesh,
 			Material:  ringMat,
-			Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.TelegraphX, Y: 0.10, Z: snap.Boss.TelegraphZ}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: innerR, Y: innerR, Z: 1})),
+			Transform: groundRingMat4(snap.Boss.TelegraphX, 0.10, snap.Boss.TelegraphZ, innerR, 0),
 			Blend:     toonchar.EnvAdditive,
 		})
 		// Shockwave donut inner safe-zone marker (4.2m safe circle around Boss).
@@ -1703,7 +1939,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matHealFX,
-				Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.TelegraphX, Y: 0.11, Z: snap.Boss.TelegraphZ}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 4.2, Y: 4.2, Z: 1})),
+				Transform: groundRingMat4(snap.Boss.TelegraphX, 0.11, snap.Boss.TelegraphZ, 4.2, 0),
 				Blend:     toonchar.EnvAdditive,
 			})
 		}
@@ -1720,7 +1956,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	// Active 3D Ground Loot Drops (rotating rarity crystal + pulsing ring + vertical loot beam).
 	for _, ld := range snap.Drops {
 		dx, dz := ld.X-focus.X, ld.Z-focus.Z
-		if dx*dx+dz*dz > 65.0*65.0 {
+		if dx*dx+dz*dz > 65.0*65.0 || !frustum.intersectsSphere(ld.X, ld.Y+1.0, ld.Z, 2.5) {
 			continue
 		}
 		dropMat := r.matGlowMote
@@ -1745,21 +1981,21 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.crystalMesh,
 			Material:  dropMat,
-			Transform: math3d.Translate(math3d.Vec3{X: ld.X, Y: ld.Y + 0.42 + bob, Z: ld.Z}).Mul(math3d.RotateY(spin)).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.34, Z: 0.24})),
+			Transform: trsYMat4(ld.X, ld.Y+0.42+bob, ld.Z, spin, 0.24, 0.34, 0.24),
 			Blend:     toonchar.EnvAdditive,
 		})
 		pulse := 0.56 + 0.08*float32(math.Sin(float64(elapsedSec*4.0+float32(ld.DropID))))
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.thinRingMesh,
 			Material:  dropMat,
-			Transform: math3d.Translate(math3d.Vec3{X: ld.X, Y: ld.Y + 0.08, Z: ld.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: pulse, Y: pulse, Z: 1})),
+			Transform: groundRingMat4(ld.X, ld.Y+0.08, ld.Z, pulse, 0),
 			Blend:     toonchar.EnvAdditive,
 		})
 		if ld.Rarity >= 1 && r.trunkMesh != nil {
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.trunkMesh,
 				Material:  dropMat,
-				Transform: math3d.Translate(math3d.Vec3{X: ld.X, Y: ld.Y + 0.05, Z: ld.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.055, Y: beamH, Z: 0.055})),
+				Transform: translateScaleMat4(ld.X, ld.Y+0.05, ld.Z, 0.055, beamH, 0.055),
 				Blend:     toonchar.EnvAdditive,
 			})
 		}
@@ -1789,13 +2025,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{
 					Mesh:      slimeMesh,
 					Material:  slimeMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + bounce, Z: add.Z}).Mul(math3d.RotateY(slimeYaw)).Mul(math3d.Scale(math3d.Vec3{X: s * squash, Y: s / squash, Z: s * squash})),
+					Transform: trsYMat4(add.X, add.Y+bounce, add.Z, slimeYaw, s*squash, s/squash, s*squash),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
 					Material:  elemMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.12, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 1.6)).Mul(math3d.Scale(math3d.Vec3{X: 1.05, Y: 1.05, Z: 1})),
+					Transform: groundRingMat4(add.X, add.Y+0.12, add.Z, 1.05, elapsedSec*1.6),
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
@@ -1804,7 +2040,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{
 					Mesh:      r.bossArmorMesh,
 					Material:  r.matStone,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: 0.56, Z: 0.56})),
+					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 0.56, 0.56, 0.56),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -1820,19 +2056,19 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{
 					Mesh:      r.coneMesh,
 					Material:  r.matBossP2,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: hover - 0.55, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Scale(math3d.Vec3{X: 1.25, Y: 1.35, Z: 1.25})),
+					Transform: trsYMat4(add.X, hover-0.55, add.Z, add.Yaw, 1.25, 1.35, 1.25),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.coneMesh,
 					Material:  elemMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: hover + 0.95, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 0.72, Z: 0.95})),
+					Transform: trsYMat4(add.X, hover+0.95, add.Z, add.Yaw, 0.95, 0.72, 0.95),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
 					Material:  elemMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: hover + 0.2, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 2.2)).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 0.95, Z: 1})),
+					Transform: groundRingMat4(add.X, hover+0.2, add.Z, 0.95, elapsedSec*2.2),
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
@@ -1841,7 +2077,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{
 					Mesh:      r.bossArmorMesh,
 					Material:  r.matBossP2,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Scale(math3d.Vec3{X: 0.85, Y: 0.85, Z: 0.85})),
+					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 0.85, 0.85, 0.85),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -1853,11 +2089,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			)
 		default: // Frost Crystal dungeon add
 			hover := add.Y + 1.45 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
-			cMat := math3d.Translate(math3d.Vec3{X: add.X, Y: hover, Z: add.Z}).Mul(math3d.RotateY(elapsedSec * 1.5))
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.crystalMesh,
 				Material:  r.matCrystal,
-				Transform: cMat.Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1.32, Z: 1.0})),
+				Transform: trsYMat4(add.X, hover, add.Z, elapsedSec*1.5, 1.0, 1.32, 1.0),
 				Blend:     toonchar.EnvOpaque,
 			})
 		}
@@ -1868,13 +2103,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{
 					Mesh:      r.discMesh,
 					Material:  r.matAvoid,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.06, Z: add.Z}).Mul(math3d.Scale(math3d.Vec3{X: castR, Y: 1, Z: castR})),
+					Transform: translateScaleMat4(add.X, add.Y+0.06, add.Z, castR, 1, castR),
 					Blend:     toonchar.EnvAlpha,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
 					Material:  r.matGoldFX,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.14, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: castR, Y: castR, Z: 1})),
+					Transform: groundRingMat4(add.X, add.Y+0.14, add.Z, castR, 0),
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
@@ -1883,7 +2118,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matAvoid,
-				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.18, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: rageR, Y: rageR, Z: 1})),
+				Transform: groundRingMat4(add.X, add.Y+0.18, add.Z, rageR, 0),
 				Blend:     toonchar.EnvAdditive,
 			})
 		}
@@ -1892,22 +2127,34 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matBossGold,
-				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.12, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: pulse, Y: pulse, Z: 1})),
+				Transform: groundRingMat4(add.X, add.Y+0.12, add.Z, pulse, 0),
 				Blend:     toonchar.EnvAdditive,
 			})
 		} else {
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matAvoid,
-				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 0.08, Z: add.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 1.12, Y: 1.12, Z: 1})),
+				Transform: groundRingMat4(add.X, add.Y+0.08, add.Z, 1.12, 0),
 				Blend:     toonchar.EnvAdditive,
 			})
 		}
 	}
 
+	// Stylized 3D Battle Pets, Hunter Combat Beasts & Timed Combat Summons.
+	r.renderPets3D(dev, snap, focus, frustum, elapsedSec)
+
 	// Skinned 6-part anime party members with SpringBones hair/cape, Face SDF, soft shadows & GPU Trails.
 	camBasis, hasBasis := render3d.NewCameraBasis(cam.ViewMatrix(), cam.ProjMatrix())
 	for _, p := range snap.Players {
+		isLocal := p.PeerID == localPeer
+		var peerDistSq float32
+		if !isLocal && !lobbyPreview {
+			pdx, pdz := p.X-focus.X, p.Z-focus.Z
+			peerDistSq = pdx*pdx + pdz*pdz
+			if peerDistSq > 110.0*110.0 || !frustum.intersectsSphere(p.X, p.Y+1.2, p.Z, 2.8) {
+				continue
+			}
+		}
 		animState, err := r.getPeerAnim(dev, p.PeerID)
 		if err != nil {
 			return err
@@ -1919,8 +2166,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			dtSec = 1.0 / 60.0
 		}
 		if animState.hasPrev {
-			dist := float32(math.Hypot(float64(p.X-animState.prevX), float64(p.Z-animState.prevZ)))
-			if dist > 0.0005 {
+			mdx, mdz := p.X-animState.prevX, p.Z-animState.prevZ
+			distSq := mdx*mdx + mdz*mdz
+			if distSq > 0.0005*0.0005 {
+				dist := float32(math.Sqrt(float64(distSq)))
 				simDT := elapsedSec - animState.lastSimMoveSec
 				if simDT < 0.012 {
 					simDT = 0.012
@@ -1944,11 +2193,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 			// Angular turn velocity (wrapped shortest angle) drives hair & skirt whip on turns.
 			dYaw := p.Yaw - animState.prevYaw
-			for dYaw > math.Pi {
-				dYaw -= 2 * math.Pi
-			}
-			for dYaw < -math.Pi {
-				dYaw += 2 * math.Pi
+			const twoPi = 2 * math.Pi
+			if dYaw > math.Pi || dYaw < -math.Pi {
+				dYaw -= twoPi * float32(math.Floor(float64(dYaw+math.Pi)/twoPi))
 			}
 			instYawVel := dYaw / dtSec
 			animState.smoothYawVel += (instYawVel - animState.smoothYawVel) * min(float32(1), dtSec*10)
@@ -2054,6 +2301,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				dt,
 				wear,
 				p.Flags&protocol.PlayerFlagShielded != 0,
+				!isLocal && peerDistSq > 24.0*24.0,
 			)
 			if r.particles != nil && r.vrmWardrobe != nil && len(joints) > 0 {
 				var enh, ench uint8
@@ -2089,8 +2337,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 		if swimming {
-			rip1 := 0.72 + 0.42*float32(math.Mod(float64(elapsedSec*0.9), 1.0))
-			rip2 := 0.72 + 0.42*float32(math.Mod(float64(elapsedSec*0.9+0.5), 1.0))
+			t1 := elapsedSec * 0.9
+			rip1 := 0.72 + 0.42*(t1-float32(int(t1)))
+			t2 := t1 + 0.5
+			rip2 := 0.72 + 0.42*(t2-float32(int(t2)))
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
@@ -2142,9 +2392,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		case protocol.EventCastHit:
 			dx := fx.ev.ToX - fx.ev.FromX
 			dz := fx.ev.ToZ - fx.ev.FromZ
-			dist := float32(math.Hypot(float64(dx), float64(dz)))
+			distSq := dx*dx + dz*dz
 			yaw := float32(math.Atan2(float64(dx), float64(dz)))
-			if dist < 5.5 {
+			if distSq < 5.5*5.5 {
 				slashMat := math3d.Translate(math3d.Vec3{X: fx.ev.FromX, Y: 1.15, Z: fx.ev.FromZ}).
 					Mul(math3d.RotateY(yaw - 0.8 + u*1.6)).
 					Mul(math3d.Scale(math3d.Vec3{X: 1.1 + u*0.4, Y: 1.0, Z: 1.1 + u*0.4}))
@@ -2338,11 +2588,14 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		} else {
 			if !hideWorldParticles {
 				r.particles.UpdateWorldMasks(waypointMask, oculiMask, chestMask)
+				r.particles.UpdateGatherMask(r.gatherMask)
 				r.particles.UpdateBossAndTelegraph(snap.Zone, snap.EncounterIndex, snap.Boss)
 				r.particles.UpdateAdds(snap.Adds, focus)
 				r.particles.UpdateAtmosphere(snap.Zone, world.BiomeAt(focus.X, focus.Z).ID, wb, focus)
 			}
+			r.particles.cullFrustum = &frustum
 			r.particles.StepAndUpload(dev, dt, snap.Zone, snap.EncounterIndex, focus, camBasis.Right, camBasis.Up, hideWorldParticles)
+			r.particles.cullFrustum = nil
 		}
 	}
 	flash := wb.stormFlash

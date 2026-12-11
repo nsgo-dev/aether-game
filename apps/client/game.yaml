@@ -8,6 +8,13 @@ window:
   height: 680
   minWidth: 640
   minHeight: 420
+autoload:
+  mainScene: hub
+  scenes:
+    - name: hub
+      path: scenes/hub.scene.yaml
+    - name: dungeon
+      path: scenes/dungeon.scene.yaml
 input:
   actions:
     - name: left
@@ -137,3 +144,14 @@ input:
     - name: move_z
       negative: forward
       positive: backward
+export:
+  output: dist
+  presets:
+    - platform: macos
+    - platform: windows
+      targets: [windows_x64]
+    - platform: linux
+      targets: [linux_x64, linux_arm64]
+    - platform: android
+      targets: [android_arm64]
+    - platform: web

@@ -247,3 +247,52 @@ func TestSortBagAndSalvageJunkPreservesUpgrades(t *testing.T) {
 		t.Fatal("expected salvaging consumable slot 0 to fail")
 	}
 }
+
+func TestMigrateSnapshotUpgradesOlderVersionsAndRejectsFuture(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	p, err := progression.NewProfile(bundle, "LegacyHero", 1)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	p.Level = 12
+	p.Gold = 4500
+	snap := p.Snapshot()
+
+	// v1 snapshot migrates cleanly to SnapshotVersion
+	v1 := snap
+	v1.Version = 1
+	v1.UnlockedMounts = 0
+	v1.SelectedMount = 0
+	mig, err := progression.MigrateSnapshot(v1)
+	if err != nil {
+		t.Fatalf("MigrateSnapshot(v1): %v", err)
+	}
+	if mig.Version != progression.SnapshotVersion || mig.SelectedMount == 0 || mig.UnlockedMounts == 0 {
+		t.Fatalf("unexpected migrated v1 snapshot: ver=%d mount=%d mask=0x%x", mig.Version, mig.SelectedMount, mig.UnlockedMounts)
+	}
+	p2, err := progression.NewProfile(bundle, "LegacyHero", 1)
+	if err != nil {
+		t.Fatalf("NewProfile p2: %v", err)
+	}
+	if err := p2.Restore(v1); err != nil {
+		t.Fatalf("Restore(v1): %v", err)
+	}
+	if p2.Level != 12 || p2.Gold != 4500 {
+		t.Fatalf("restored v1 lost progress: level=%d gold=%d", p2.Level, p2.Gold)
+	}
+
+	// Future / invalid versions must be rejected cleanly
+	for _, badVer := range []int{0, progression.SnapshotVersion + 1, 99} {
+		bad := snap
+		bad.Version = badVer
+		if _, err := progression.MigrateSnapshot(bad); err == nil {
+			t.Fatalf("expected MigrateSnapshot(v=%d) to fail", badVer)
+		}
+		if err := p2.Restore(bad); err == nil {
+			t.Fatalf("expected Restore(v=%d) to fail", badVer)
+		}
+	}
+}

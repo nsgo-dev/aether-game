@@ -96,3 +96,38 @@ func TestEquipmentForgeCommandsAuthoritativeStats(t *testing.T) {
 		t.Fatalf("expected quick-socketed gem-diamond in slot 0, got Gems[0]=%d", afterQuick.Gems[0])
 	}
 }
+
+func TestLootDropNoDoubleGoldWhenBagAndBankFull(t *testing.T) {
+	w, err := NewWorld(778, 20)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(105)
+	if err := w.AddPlayer(peer, "FullBagHero", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	p := w.players[peer]
+	p.profile.Bag.Clear()
+	p.profile.Bank.Clear()
+	for range p.profile.Bag.Len() {
+		_, _ = p.profile.Bag.Add("starter-blade", 1)
+	}
+	for range p.profile.Bank.Len() {
+		_, _ = p.profile.Bank.Add("starter-blade", 1)
+	}
+	goldBefore := p.profile.Gold
+	w.SpawnLootDrop(p.x, p.z, "skyward-blade", 1, 125, peer)
+
+	// First pickup claims 125G once while item stays on ground because bag+bank are full.
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+	if p.profile.Gold != goldBefore+125 {
+		t.Fatalf("first pickup should grant 125G once: got %d want %d", p.profile.Gold, goldBefore+125)
+	}
+	// Second & third pickups must NOT re-grant the 125G!
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+	if p.profile.Gold != goldBefore+125 {
+		t.Fatalf("double-gold exploit detected: got %d want %d", p.profile.Gold, goldBefore+125)
+	}
+}

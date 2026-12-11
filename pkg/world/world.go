@@ -9,6 +9,7 @@ package world
 
 import (
 	"math"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/world3d"
@@ -211,8 +212,12 @@ var MonsterCamps = []MonsterCampDef{
 
 // BiomeWeights returns normalized smooth blend weights [Windrise, Dragonfrost, AmberCanyon, Wetlands] at (x, z).
 func BiomeWeights(x, z float32) [4]float32 {
-	// Distance from Sanctuary Town keeps the central 70m radius purely Windrise Plains.
-	distCenter := float32(math.Hypot(float64(x), float64(z)))
+	// Distance from Sanctuary Town keeps the central 55m radius purely Windrise Plains.
+	distSq := x*x + z*z
+	if distSq <= 55.0*55.0 {
+		return [4]float32{1, 0, 0, 0}
+	}
+	distCenter := float32(math.Sqrt(float64(distSq)))
 	outer := smoothstep(55.0, 115.0, distCenter)
 
 	// Dragonfrost: NW & North sector (x < -30 or z < -65, strongest around (-150, -150)).
@@ -248,6 +253,29 @@ func BiomeAt(x, z float32) BiomeDef {
 	return Biomes[best]
 }
 
+var (
+	overworldHeightsOnce sync.Once
+	overworldHeightsBase []float32
+)
+
+func cachedOverworldHeights() []float32 {
+	overworldHeightsOnce.Do(func() {
+		originX := -float32(gridCols-1) * cellSize * 0.5
+		originZ := -float32(gridRows-1) * cellSize * 0.5
+		heights := make([]float32, gridCols*gridRows)
+		for r := range gridRows {
+			z := originZ + float32(r)*cellSize
+			row := r * gridCols
+			for c := range gridCols {
+				x := originX + float32(c)*cellSize
+				heights[row+c] = evalOverworldHeight(x, z)
+			}
+		}
+		overworldHeightsBase = heights
+	})
+	return overworldHeightsBase
+}
+
 // OverworldTerrain constructs the deterministic 640m x 640m four-biome continent heightmap.
 func OverworldTerrain() *world3d.Heightmap {
 	hm := world3d.NewHeightmap(gridCols, gridRows, cellSize, 1.0)
@@ -256,18 +284,16 @@ func OverworldTerrain() *world3d.Heightmap {
 		Y: 0,
 		Z: -float32(gridRows-1) * cellSize * 0.5,
 	}
-	for r := range gridRows {
-		z := hm.Origin.Z + float32(r)*cellSize
-		for c := range gridCols {
-			x := hm.Origin.X + float32(c)*cellSize
-			hm.Heights[r*gridCols+c] = evalOverworldHeight(x, z)
-		}
-	}
+	copy(hm.Heights, cachedOverworldHeights())
 	return hm
 }
 
 func evalOverworldHeight(x, z float32) float32 {
-	distTown := float32(math.Hypot(float64(x), float64(z)))
+	distTownSq := x*x + z*z
+	if distTownSq <= 15.0*15.0 {
+		return 0
+	}
+	distTown := float32(math.Sqrt(float64(distTownSq)))
 	// Flat carved Sanctuary Town plaza within 16m radius, smoothly blending outward.
 	blend := smoothstep(15.0, 26.0, distTown)
 
@@ -280,37 +306,37 @@ func evalOverworldHeight(x, z float32) float32 {
 		0.8*math.Cos((xf-zf)*0.11)
 
 	// Local Windrise landmarks (preserved near Sanctuary Town).
-	cliffDist := math.Hypot(xf+36, zf+24)
-	cliff := 7.2 * math.Exp(-(cliffDist*cliffDist)/(2*16*16))
+	dx, dz := xf+36, zf+24
+	cliff := 7.2 * math.Exp(-(dx*dx+dz*dz)/(2*16*16))
 
-	ruinsDist := math.Hypot(xf-38, zf-22)
-	ruins := 4.4 * math.Exp(-(ruinsDist*ruinsDist)/(2*18*18))
+	dx, dz = xf-38, zf-22
+	ruins := 4.4 * math.Exp(-(dx*dx+dz*dz)/(2*18*18))
 
-	smallLakeDist := math.Hypot(xf+16, zf-40)
-	smallLake := -3.8 * math.Exp(-(smallLakeDist*smallLakeDist)/(2*9.5*9.5))
+	dx, dz = xf+16, zf-40
+	smallLake := -3.8 * math.Exp(-(dx*dx+dz*dz)/(2*9.5*9.5))
 
 	// Macro Biome 1: Dragonfrost alpine peaks rising dramatically in the NW & North.
-	frostPeak1 := math.Hypot(xf+175, zf+175)
-	frostPeak2 := math.Hypot(xf+55, zf+230)
-	frostElev := 22.0*math.Exp(-(frostPeak1*frostPeak1)/(2*82*82)) +
-		19.0*math.Exp(-(frostPeak2*frostPeak2)/(2*70*70)) +
+	dx1, dz1 := xf+175, zf+175
+	dx2, dz2 := xf+55, zf+230
+	frostElev := 22.0*math.Exp(-(dx1*dx1+dz1*dz1)/(2*82*82)) +
+		19.0*math.Exp(-(dx2*dx2+dz2*dz2)/(2*70*70)) +
 		4.2*math.Sin(xf*0.025)*math.Sin(zf*0.028)
 
 	// Macro Biome 2: Amber Canyon stepped red-rock mesas in the NE & East.
-	mesa1 := math.Hypot(xf-185, zf+120)
-	mesa2 := math.Hypot(xf-215, zf-55)
-	amberRaw := 14.5*math.Exp(-(mesa1*mesa1)/(2*68*68)) +
-		12.5*math.Exp(-(mesa2*mesa2)/(2*62*62))
+	mx1, mz1 := xf-185, zf+120
+	mx2, mz2 := xf-215, zf-55
+	amberRaw := 14.5*math.Exp(-(mx1*mx1+mz1*mz1)/(2*68*68)) +
+		12.5*math.Exp(-(mx2*mx2+mz2*mz2)/(2*62*62))
 	// Subtle canyon terracing for distinct mesa shelves.
 	amberElev := amberRaw + 1.2*math.Sin(amberRaw*1.1)
 
 	// Macro Biome 3: Emerald Wetlands wide lake basin + Sunken Temple raised island.
-	bigLakeDist := math.Hypot(xf+65, zf-170)
-	bigLake := -3.2 * math.Exp(-(bigLakeDist*bigLakeDist)/(2*52*52))
-	lakeIslandDist := math.Hypot(xf+65, zf-170)
-	lakeIsland := 4.4 * math.Exp(-(lakeIslandDist*lakeIslandDist)/(2*14*14))
-	templeDist := math.Hypot(xf-98, zf-192)
-	templePlateau := 5.8 * math.Exp(-(templeDist*templeDist)/(2*28*28))
+	lx, lz := xf+65, zf-170
+	lakeD2 := lx*lx + lz*lz
+	bigLake := -3.2 * math.Exp(-lakeD2/(2*52*52))
+	lakeIsland := 4.4 * math.Exp(-lakeD2/(2*14*14))
+	tx, tz := xf-98, zf-192
+	templePlateau := 5.8 * math.Exp(-(tx*tx+tz*tz)/(2*28*28))
 
 	// Outer continent mountain rim gently curving up near +/- 295m.
 	rim := 0.0
@@ -334,13 +360,62 @@ func evalOverworldHeight(x, z float32) float32 {
 
 // GroundHeight returns the exact world Y elevation on hm at (x, z), falling back to 0.
 func GroundHeight(hm *world3d.Heightmap, x, z float32) float32 {
-	if hm == nil {
+	if hm == nil || hm.Cols < 2 || hm.Rows < 2 || hm.CellSize <= 0 {
 		return 0
 	}
-	if y, ok := hm.HeightAt(x, z); ok {
-		return y
+	cols, rows := hm.Cols, hm.Rows
+	heights := hm.Heights
+	if len(heights) < cols*rows {
+		return 0
 	}
-	return 0
+	var invCell float32
+	if hm.CellSize == cellSize {
+		invCell = 1.0 / cellSize
+	} else {
+		invCell = 1.0 / hm.CellSize
+	}
+	gx := (x - hm.Origin.X) * invCell
+	gz := (z - hm.Origin.Z) * invCell
+	maxC := float32(cols - 1)
+	maxR := float32(rows - 1)
+	if gx < 0 || gz < 0 || gx > maxC || gz > maxR || gx != gx || gz != gz {
+		return 0
+	}
+	cx := int(gx)
+	cz := int(gz)
+	if cx >= cols-1 {
+		cx = cols - 2
+	}
+	if cz >= rows-1 {
+		cz = rows - 2
+	}
+	fx := gx - float32(cx)
+	if fx < 0 {
+		fx = 0
+	} else if fx > 1 {
+		fx = 1
+	}
+	fz := gz - float32(cz)
+	if fz < 0 {
+		fz = 0
+	} else if fz > 1 {
+		fz = 1
+	}
+	i0 := cz*cols + cx
+	i1 := i0 + cols
+	// BCE hint: i1+1 is the largest index accessed below.
+	_ = heights[i1+1]
+	h00 := heights[i0]
+	h10 := heights[i0+1]
+	h01 := heights[i1]
+	h11 := heights[i1+1]
+	var h float32
+	if fx+fz <= 1 {
+		h = (1-fx-fz)*h00 + fx*h10 + fz*h01
+	} else {
+		h = (1-fz)*h10 + (1-fx)*h01 + (fx+fz-1)*h11
+	}
+	return hm.Origin.Y + h*hm.HeightScale
 }
 
 func clamp01(v float32) float32 {

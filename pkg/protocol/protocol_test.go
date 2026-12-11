@@ -739,6 +739,7 @@ func TestProfessionViewProtocolRoundTrip(t *testing.T) {
 		Professions: &protocol.ProfessionView{
 			Levels:        [6]uint16{12, 8, 15, 6, 9, 5},
 			XPs:           [6]uint16{45, 70, 12, 95, 30, 80},
+			Specs:         [6]uint8{1, 2, 1, 2, 1, 2},
 			GatheredMask:  0x03A5,
 			TotalGathered: 42,
 			TotalCrafted:  27,
@@ -750,5 +751,275 @@ func TestProfessionViewProtocolRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got.Professions, want.Professions) {
 		t.Fatalf("ProfessionView round-trip mismatch:\ngot  = %+v\nwant = %+v", got.Professions, want.Professions)
+	}
+}
+
+func TestPetSnapshotAndPetSystemViewRoundTrip(t *testing.T) {
+	snapWant := protocol.Snapshot{
+		RoomID: 7,
+		Tick:   99,
+		Pets: []protocol.PetSnapshot{
+			{EntityID: 50001, OwnerPeer: 1, Kind: protocol.PetKindBattlePet, ModelID: 1, Name: "星光幼狐", X: 1.5, Y: 0.4, Z: 2.0, Yaw: 0.8, HP: 120, MaxHP: 120},
+			{EntityID: 50002, OwnerPeer: 1, Kind: protocol.PetKindHunterBeast, ModelID: 2, Name: "岩甲巨熊", X: -2.0, Y: 0, Z: 1.2, Yaw: 1.4, HP: 640, MaxHP: 640, Flags: 1},
+			{EntityID: 50003, OwnerPeer: 1, Kind: protocol.PetKindSummon, ModelID: 2, Name: "奥术机枪炮台", X: 3.1, Y: 0, Z: -1.5, Yaw: 2.1, HP: 280, MaxHP: 280, TimeLeftSec: 18, Flags: 1},
+		},
+	}
+	snapGot, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(snapWant))
+	if err != nil {
+		t.Fatalf("DecodeSnapshot(Pets): %v", err)
+	}
+	if !reflect.DeepEqual(snapGot.Pets, snapWant.Pets) {
+		t.Fatalf("Snapshot.Pets mismatch:\ngot  = %+v\nwant = %+v", snapGot.Pets, snapWant.Pets)
+	}
+
+	profWant := protocol.ProfileUpdate{
+		Level: 8,
+		Pets: &protocol.PetSystemView{
+			UnlockedBattleMask: 0x07,
+			ActiveBattlePet:    1,
+			BattleLevels:       [6]uint8{5, 3, 2, 1, 1, 1},
+			BattleXPs:          [6]uint8{40, 20, 10, 0, 0, 0},
+			DuelWins:           4,
+			TamedBeastMask:     0x03,
+			ActiveBeast:        2,
+			BeastStance:        protocol.BeastStanceDefensive,
+			BeastHP:            580,
+			BeastMaxHP:         640,
+			BeastSpecCD:        7,
+			SummonCDs:          [4]uint8{12, 0, 5, 20},
+			Duel: &protocol.PetDuelView{
+				WildIdx:   1,
+				WildName:  "冰原雪兔",
+				WildLevel: 6,
+				MyHP:      118,
+				MyMaxHP:   140,
+				WildHP:    82,
+				WildMaxHP: 130,
+				Turn:      3,
+				Outcome:   0,
+				LastLog:   "星光幼狐施放元素吐息造成 34 伤害！",
+			},
+		},
+	}
+	profGot, err := protocol.DecodeProfile(protocol.EncodeProfile(profWant))
+	if err != nil {
+		t.Fatalf("DecodeProfile(Pets): %v", err)
+	}
+	if !reflect.DeepEqual(profGot.Pets, profWant.Pets) {
+		t.Fatalf("ProfileUpdate.Pets mismatch:\ngot  = %+v\nwant = %+v", profGot.Pets, profWant.Pets)
+	}
+}
+
+func TestAchievementSystemViewAndPlayerTitleRoundTrip(t *testing.T) {
+	snapWant := protocol.Snapshot{
+		RoomID: 9,
+		Tick:   120,
+		Players: []protocol.PlayerSnapshot{
+			{PeerID: 1, Name: "星澜", Class: 0, HP: 780, MaxHP: 800, TitleID: 5, MoveMode: protocol.MoveModeGlide},
+		},
+	}
+	snapGot, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(snapWant))
+	if err != nil {
+		t.Fatalf("DecodeSnapshot(TitleID): %v", err)
+	}
+	if len(snapGot.Players) != 1 || snapGot.Players[0].TitleID != 5 {
+		t.Fatalf("expected PlayerSnapshot.TitleID == 5, got %+v", snapGot.Players)
+	}
+
+	var prog [protocol.MaxAchievements]uint32
+	prog[0] = 3
+	prog[1] = 12
+	prog[5] = 10
+	prog[16] = 4
+	profWant := protocol.ProfileUpdate{
+		Level: 6,
+		Achievements: &protocol.AchievementSystemView{
+			CompletedMask:      0x00010063,
+			ClaimedMask:        0x00000041,
+			UnlockedTitleMask:  0x0053,
+			ActiveTitle:        5,
+			VisitedBiomeMask:   0x0f,
+			ExploreClaimedMask: 0x13,
+			TotalPoints:        115,
+			Progress:           prog,
+			BiomePct:           [4]uint8{100, 62, 48, 25},
+			Stats: protocol.CareerStatsView{
+				TotalKills:       42,
+				BossKills:        3,
+				WorldBossKills:   1,
+				TotalDamageDealt: 184520,
+				TotalHealingDone: 61200,
+				TotalDamageTaken: 29110,
+				TotalCrits:       87,
+				TotalReactions:   24,
+				DistanceMeters:   3840,
+				GlideSeconds:     95,
+				PlayTimeSec:      1920,
+				TotalWishes:      20,
+				TotalGoldEarned:  4680,
+				GuildDonates:     4,
+				MailsClaimed:     6,
+			},
+		},
+	}
+	profGot, err := protocol.DecodeProfile(protocol.EncodeProfile(profWant))
+	if err != nil {
+		t.Fatalf("DecodeProfile(Achievements): %v", err)
+	}
+	if !reflect.DeepEqual(profGot.Achievements, profWant.Achievements) {
+		t.Fatalf("ProfileUpdate.Achievements mismatch:\ngot  = %+v\nwant = %+v", profGot.Achievements, profWant.Achievements)
+	}
+}
+
+func TestEventSystemViewAndWorldEventSnapshotRoundTrip(t *testing.T) {
+	snapWant := protocol.Snapshot{
+		RoomID: 11,
+		Tick:   204,
+		Zone:   protocol.ZoneHub,
+		WorldEvent: &protocol.WorldEventSnapshot{
+			Active:      true,
+			EventIdx:    1,
+			X:           36.0,
+			Y:           2.5,
+			Z:           18.0,
+			Radius:      15.0,
+			Progress:    3,
+			Goal:        5,
+			TimeLeftSec: 142,
+			Completed:   false,
+		},
+	}
+	snapGot, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(snapWant))
+	if err != nil {
+		t.Fatalf("DecodeSnapshot(WorldEvent): %v", err)
+	}
+	if !reflect.DeepEqual(snapGot.WorldEvent, snapWant.WorldEvent) {
+		t.Fatalf("Snapshot.WorldEvent mismatch:\ngot  = %+v\nwant = %+v", snapGot.WorldEvent, snapWant.WorldEvent)
+	}
+
+	profWant := protocol.ProfileUpdate{
+		Level: 4,
+		Events: &protocol.EventSystemView{
+			FestivalID:                 2,
+			CheckInDays:                3,
+			CheckInClaimedToday:        true,
+			FestivalTokens:             145,
+			FestQuestProg:              [4]uint16{1, 1, 2, 3},
+			FestQuestClaimedMask:       0x05,
+			WorldEventsCompleted:       4,
+			WorldEventRewardReady:      true,
+			SeasonLevel:                6,
+			SeasonXP:                   120,
+			SeasonRating:               310,
+			SeasonPassClaimedMask:      0x001f,
+			SeasonChallengeProg:        [4]uint16{4, 5, 3, 2},
+			SeasonChallengeClaimedMask: 0x0b,
+		},
+	}
+	profGot, err := protocol.DecodeProfile(protocol.EncodeProfile(profWant))
+	if err != nil {
+		t.Fatalf("DecodeProfile(Events): %v", err)
+	}
+	if !reflect.DeepEqual(profGot.Events, profWant.Events) {
+		t.Fatalf("ProfileUpdate.Events mismatch:\ngot  = %+v\nwant = %+v", profGot.Events, profWant.Events)
+	}
+}
+
+func TestOpsSystemViewRoundTrip(t *testing.T) {
+	profWant := protocol.ProfileUpdate{
+		Level: 5,
+		Ops: &protocol.OpsSystemView{
+			IsGM:             true,
+			Muted:            true,
+			Banned:           false,
+			BanReason:        "刷屏警告",
+			MallBoughtMask:   0x0015,
+			GiftRedeemedMask: 0x0b,
+			AntiCheatScore:   45,
+			AntiCheatFlags:   protocol.AntiCheatFlagInvalid | protocol.AntiCheatFlagFlood,
+			AntiCheatAlerts:  []string{"[星澜] 拦截异常非法位移向量注入 (风险 20/100)", "[星澜] 检测到异常高频指令洪泛 (风险 45/100)"},
+			Announcements: []protocol.AnnouncementView{
+				{ID: 7, Kind: 2, Title: "紧急补偿发放", Body: "输入 AETHER2026 领取 300 结晶"},
+				{ID: 6, Kind: 0, Title: "星落庆典", Body: "全服双倍掉率开启"},
+			},
+			Reports: []protocol.PlayerReportView{
+				{ID: 3, Reporter: "星澜", Target: "影刃·零", Reason: "疑似使用外挂 / 加速作弊", Status: 1},
+			},
+			Bans: []protocol.BanRecordView{
+				{Target: "影刃·零", Kind: 0, Reason: "举报核实封禁", RemainingMin: 1440},
+				{Target: "霜语·暗星", Kind: 1, Reason: "违规言论禁言", RemainingMin: 60},
+			},
+		},
+	}
+	profGot, err := protocol.DecodeProfile(protocol.EncodeProfile(profWant))
+	if err != nil {
+		t.Fatalf("DecodeProfile(Ops): %v", err)
+	}
+	if !reflect.DeepEqual(profGot.Ops, profWant.Ops) {
+		t.Fatalf("ProfileUpdate.Ops mismatch:\ngot  = %+v\nwant = %+v", profGot.Ops, profWant.Ops)
+	}
+}
+
+func TestJoinAuthTokenRoundTrip(t *testing.T) {
+	want := protocol.Join{
+		Room:       "spire-01",
+		Name:       "星澜",
+		Class:      2,
+		Gender:     0,
+		Appearance: protocol.DefaultAppearance(2),
+		AuthToken:  "1799999999.abcdef0123456789",
+	}
+	got, err := protocol.DecodeJoin(protocol.EncodeJoin(want))
+	if err != nil {
+		t.Fatalf("DecodeJoin: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Join mismatch:\ngot  = %+v\nwant = %+v", got, want)
+	}
+	// Legacy Join packet without trailing AuthToken must still decode cleanly.
+	wantNoTok := want
+	wantNoTok.AuthToken = ""
+	gotNoTok, err := protocol.DecodeJoin(protocol.EncodeJoin(wantNoTok))
+	if err != nil {
+		t.Fatalf("DecodeJoin(no token): %v", err)
+	}
+	if !reflect.DeepEqual(gotNoTok, wantNoTok) {
+		t.Fatalf("Join(no token) mismatch:\ngot  = %+v\nwant = %+v", gotNoTok, wantNoTok)
+	}
+}
+
+func TestRealmSystemViewRoundTrip(t *testing.T) {
+	profWant := protocol.ProfileUpdate{
+		Level: 8,
+		Realm: &protocol.RealmSystemView{
+			ArenaRating:        1485,
+			ArenaWins:          12,
+			ArenaLosses:        3,
+			ArenaStreak:        4,
+			BGWins:             5,
+			DuelWins:           7,
+			PvPRank:            4,
+			HonorBoughtMask:    0x05,
+			LastPvPSummary:     "1v1 竞技场击败【莉拉 · 霜火织法】！积分 +30",
+			FactionRep:         [4]uint16{950, 420, 310, 1800},
+			FactionClaimedMask: 0x0027,
+			HomeLevel:          3,
+			HomeProsperity:     1280,
+			HomeFurniture:      [6]uint8{2, 2, 1, 3, 1, 2},
+			HomeHarvestCount:   6,
+			WeeklyRankClaimed:  true,
+			SelfRanks:          [4]uint8{2, 3, 1, 2},
+			PowerScore:         1095,
+			CodexUnlockedMask:  0x00ff,
+			CodexClaimedMask:   0x001f,
+			CodexKills:         [8]uint16{15, 8, 6, 4, 2, 3, 1, 1},
+		},
+	}
+	profGot, err := protocol.DecodeProfile(protocol.EncodeProfile(profWant))
+	if err != nil {
+		t.Fatalf("DecodeProfile(Realm): %v", err)
+	}
+	if !reflect.DeepEqual(profGot.Realm, profWant.Realm) {
+		t.Fatalf("ProfileUpdate.Realm mismatch:\ngot  = %+v\nwant = %+v", profGot.Realm, profWant.Realm)
 	}
 }

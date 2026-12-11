@@ -483,6 +483,12 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							Content: "角色战斗属性",
 							Style:   core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold},
 						},
+						statLine("char-combat-score", "综合战力评分", func() string {
+							prof := a.profileSig.Get()
+							vm := a.hud.Get()
+							score := int(vm.selfMaxHP)/2 + int(prof.BonusPower)*6 + int(prof.BonusCritPct)*14 + int(prof.BonusCDRPct)*12 + int(a.itemLevelScore(prof)*2)
+							return fmt.Sprintf("%d", score)
+						}, aeGoldDarkText),
 						statLine("char-stat-hp", "生命值上限", func() string {
 							return fmt.Sprintf("%d (+%d)", a.hud.Get().selfMaxHP, a.profileSig.Get().BonusHP)
 						}, core.RGB(0x2e8b57)),
@@ -543,6 +549,84 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 										core.Text{Content: "强化附魔", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 									},
 								},
+							},
+						},
+						// Gear & Title Loadout Preset Switcher (Schemes 1 & 2)
+						core.View{
+							Style: core.Style{Height: core.Pt(1), Background: aeCreamBorder, Margin: core.Symmetric(4, 0)},
+						},
+						core.Text{Content: "配装与称号方案", Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+						core.View{
+							Style: core.Style{Gap: 5},
+							Children: []core.Node{
+								func(idx int) core.Node {
+									return core.View{
+										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 4},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													_ = a.uiAddonVer.Get()
+													if a.gearPresets[idx].Saved {
+														return fmt.Sprintf("方案 %d · 已存", idx+1)
+													}
+													return fmt.Sprintf("方案 %d · 空", idx+1)
+												},
+												Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+											},
+											core.View{
+												Style: core.Style{Direction: core.Row, Gap: 4},
+												Children: []core.Node{
+													base.Button{
+														TestID:  fmt.Sprintf("char-preset-save-%d", idx),
+														OnPress: func(core.PressEvent) { a.saveGearPreset(idx) },
+														Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														Children: []core.Node{core.Text{Content: "保存", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
+													},
+													base.Button{
+														TestID:  fmt.Sprintf("char-preset-load-%d", idx),
+														OnPress: func(core.PressEvent) { a.applyGearPreset(idx) },
+														Style:   core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														Children: []core.Node{core.Text{Content: "切换", Style: core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
+													},
+												},
+											},
+										},
+									}
+								}(0),
+								func(idx int) core.Node {
+									return core.View{
+										Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 4},
+										Children: []core.Node{
+											core.Text{
+												ContentFunc: func() string {
+													_ = a.uiAddonVer.Get()
+													if a.gearPresets[idx].Saved {
+														return fmt.Sprintf("方案 %d · 已存", idx+1)
+													}
+													return fmt.Sprintf("方案 %d · 空", idx+1)
+												},
+												Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+											},
+											core.View{
+												Style: core.Style{Direction: core.Row, Gap: 4},
+												Children: []core.Node{
+													base.Button{
+														TestID:  fmt.Sprintf("char-preset-save-%d", idx),
+														OnPress: func(core.PressEvent) { a.saveGearPreset(idx) },
+														Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														Children: []core.Node{core.Text{Content: "保存", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
+													},
+													base.Button{
+														TestID:  fmt.Sprintf("char-preset-load-%d", idx),
+														OnPress: func(core.PressEvent) { a.applyGearPreset(idx) },
+														Style:   core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														Children: []core.Node{core.Text{Content: "切换", Style: core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
+													},
+												},
+											},
+										},
+									}
+								}(1),
 							},
 						},
 						core.View{
@@ -620,13 +704,47 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				},
 			}
 		}
-		return core.View{
-			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 8},
+		factionBar := func(idx int) core.Node {
+			fac := progression.FactionCatalog[idx]
+			col := core.RGB(fac.ColorRGB)
+			return repCard(fac.Name+" · "+fac.Region, "友善 300 · 尊敬 900 · 崇拜 3000", func() int {
+				if rm := a.liveRealmView(); rm != nil {
+					return int(rm.FactionRep[idx])
+				}
+				return 0
+			}, 3000, col)
+		}
+		return core.Scroll{
+			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH)},
 			Children: []core.Node{
-				repCard("风鸣群岛 · 传送锚点", "七天神像与区域传送点", func() int { return bits.OnesCount16(a.profileSig.Get().WaypointMask) }, len(world.Waypoints), core.RGB(0x2563eb)),
-				repCard("大世界秘境宝箱", "浮空群岛野外宝箱收集", func() int { return bits.OnesCount16(a.profileSig.Get().OpenedChestMask) }, len(world.Chests), core.RGB(0xb45309)),
-				repCard("散失的风神瞳", "每枚永久 +10 体力上限", func() int { return bits.OnesCount16(a.profileSig.Get().OculiMask) }, len(world.Oculi), core.RGB(0x2e8b57)),
-				repCard("潮汐神殿 · 团队征服", "已完成首领击杀进度", func() int { return min(10, int(a.profileSig.Get().Clears)) }, 10, core.RGB(0x6d28d9)),
+				core.View{
+					Style: core.Style{Gap: 7},
+					Children: []core.Node{
+						factionBar(0),
+						factionBar(1),
+						factionBar(2),
+						factionBar(3),
+						base.Button{
+							TestID: "char-rep-open-realm",
+							OnPress: func(core.PressEvent) {
+								a.closeAllModals()
+								a.realmTab.Set(1)
+								a.realmOpen.Set(true)
+							},
+							Style: core.Style{Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(6, 10), AlignItems: core.AlignCenter},
+							Children: []core.Node{
+								core.Text{Content: "前往阵营声望殿堂 (F9)", Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
+							},
+						},
+						repCard("大陆生态区踏足", "风起 / 龙脊 / 琥珀 / 翡翠四区探索", func() int {
+							if ac := a.activeAchView(); ac != nil {
+								return bits.OnesCount8(ac.VisitedBiomeMask & 0x0f)
+							}
+							return 1
+						}, len(world.Biomes), core.RGB(0x0d9488)),
+						repCard("大世界秘境宝箱", "浮空群岛野外宝箱收集", func() int { return bits.OnesCount16(a.profileSig.Get().OpenedChestMask) }, len(world.Chests), core.RGB(0xb45309)),
+					},
+				},
 			},
 		}
 	}
@@ -673,6 +791,13 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				navBtn("char-jump-talent", "打开天赋树 (N)", func() { a.closeAllModals(); a.talentOpen.Set(true) }),
 				navBtn("char-jump-skills", "打开技能书 (V)", func() { a.closeAllModals(); a.skillOpen.Set(true) }),
 				navBtn("char-jump-forge", "前往碎片锻造台", func() { a.closeAllModals(); a.bagTab.Set(1); a.bagOpen.Set(true) }),
+				navBtn("char-jump-prof", "打开专业工坊 (K)", func() { a.closeAllModals(); a.profOpen.Set(true) }),
+				navBtn("char-jump-pet", "伙伴与召唤 (F4)", func() { a.closeAllModals(); a.petOpen.Set(true) }),
+				navBtn("char-jump-ach", "成就与称号 (F5)", func() { a.closeAllModals(); a.achOpen.Set(true) }),
+				navBtn("char-jump-event", "活动与赛季 (F6)", func() { a.closeAllModals(); a.eventOpen.Set(true) }),
+				navBtn("char-jump-addon", "插件与快捷键 (F7)", func() { a.closeAllModals(); a.addonOpen.Set(true) }),
+				navBtn("char-jump-ops", "运营与安全 (F8)", func() { a.closeAllModals(); a.opsOpen.Set(true) }),
+				navBtn("char-jump-realm", "荣耀殿堂 (F9)", func() { a.closeAllModals(); a.realmOpen.Set(true) }),
 			},
 		}
 	}
@@ -1868,6 +1993,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 													core.Text{
 														TestID: "char-modal-name",
 														ContentFunc: func() string {
+															if td, ok := a.activeTitleDef(); ok {
+																return fmt.Sprintf("「%s」 %s", td.Name, a.activeHeroName())
+															}
 															return a.activeHeroName()
 														},
 														Style: core.Style{Color: aeNavy, FontSize: 13.5, FontWeight: core.FontWeightBold},

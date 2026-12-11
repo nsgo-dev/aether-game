@@ -262,6 +262,8 @@ func (a *clientApp) settingsModal() core.Node {
 		{"社交 / 公会大厅", "O / F"},
 		{"组队大厅 / 副本秘境", "X / I"},
 		{"拍卖行 / 商城祈愿", "Y / U"},
+		{"专业 / 宠物 / 成就 / 活动", "K / F4 / F5 / F6"},
+		{"插件 / 运营 / 荣耀殿堂", "F7 / F8 / F9"},
 		{"战斗统计", "P"},
 		{"主城副本 / 切翼", "H / J"},
 		{"设置 / 关闭面板", "Esc"},
@@ -362,10 +364,26 @@ func (a *clientApp) settingsModal() core.Node {
 			core.Show{
 				When: func() bool { return a.settingsTab.Get() == 2 },
 				Then: func(*core.Scope) core.Node {
-					return core.Scroll{
-						Style: core.Style{MaxHeight: core.Pt(330)},
+					return core.View{
+						Style: core.Style{Gap: 8},
 						Children: []core.Node{
-							core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 7}, Children: keyNodes},
+							core.View{
+								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+								Children: []core.Node{
+									core.Text{Content: "支持点击改绑核心技能、药水与面板快捷键", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}},
+									navyPillBtn("settings-open-addons", "自定义快捷键与 UI 插件 (F7)", func() {
+										a.settingsOpen.Set(false)
+										a.addonTab.Set(1)
+										a.addonOpen.Set(true)
+									}),
+								},
+							},
+							core.Scroll{
+								Style: core.Style{MaxHeight: core.Pt(290)},
+								Children: []core.Node{
+									core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 7}, Children: keyNodes},
+								},
+							},
 						},
 					}
 				},

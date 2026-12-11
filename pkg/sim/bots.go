@@ -39,6 +39,7 @@ var raidBotRoster = []raidBotPreset{
 }
 
 func (w *World) syncRaidOrFiveManBots(targetTanks, targetHealers, targetDPS int) {
+	w.peersDirty = true
 	var curRole [3]int
 	for _, p := range w.players {
 		if !p.isBot {
@@ -83,6 +84,7 @@ func (w *World) syncRaidOrFiveManBots(targetTanks, targetHealers, targetDPS int)
 // a 5-player Dungeon Trinity roster (1T/1H/3D), custom formed party companions,
 // or the default 3-role solo Trinity companions.
 func (w *World) syncBots() {
+	w.peersDirty = true
 	if w.HumanCount() == 0 || w.zone != protocol.ZoneDungeon {
 		for id, p := range w.players {
 			if p.isBot {

@@ -124,6 +124,18 @@ func (a *clientApp) handleYarnCommand(ev dialogue.Event) {
 	case "open_warehouse":
 		a.bagTab.Set(2)
 		a.bagOpen.Set(true)
+	case "open_professions":
+		a.closeAllModals()
+		a.profOpen.Set(true)
+	case "open_pets":
+		a.closeAllModals()
+		a.petOpen.Set(true)
+	case "open_achievements":
+		a.closeAllModals()
+		a.achOpen.Set(true)
+	case "open_events":
+		a.closeAllModals()
+		a.eventOpen.Set(true)
 	case "open_quests":
 		a.questTab.Set(0)
 		a.questOpen.Set(true)

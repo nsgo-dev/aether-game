@@ -77,10 +77,14 @@ func (p *playerState) critChance() float64 {
 }
 
 func (p *playerState) reactionMultiplier() float64 {
-	if p.profile == nil {
-		return 1.0
+	mult := 1.0
+	if p.profile != nil {
+		mult = p.profile.StatBonuses().ReactionMultiplier()
 	}
-	return p.profile.StatBonuses().ReactionMultiplier()
+	if p.sheet != nil && p.sheet.HasTag("status.buff.flask.arcane") {
+		mult *= 1.15
+	}
+	return mult
 }
 
 func (p *playerState) healMultiplier() float64 {

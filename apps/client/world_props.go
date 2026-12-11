@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"image/color"
-	"image/draw"
 	"math"
 	"strings"
 
@@ -80,9 +79,7 @@ func loadWorldPropGPU(
 		if err != nil || dec == nil {
 			return nil
 		}
-		b := dec.Bounds()
-		rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-		draw.Draw(rgba, rgba.Bounds(), dec, b.Min, draw.Src)
+		rgba := toonchar.ImageToRGBAInPlace(dec)
 		gtex, err := render3d.UploadTexture(cx, dev, rgba, render3d.TextureUpload{
 			Label:    fmt.Sprintf("world.%s.tex.%d", fileName, src),
 			SRGB:     true,

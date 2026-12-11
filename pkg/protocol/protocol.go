@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
@@ -27,6 +28,7 @@ const (
 const (
 	MaxRoomLen       = 48
 	MaxNameLen       = 32
+	MaxAuthTokenLen  = 128
 	MaxCastNameLen   = 32
 	MaxEventLabelLen = 36
 	MaxItemIDLen     = 32
@@ -100,8 +102,119 @@ const (
 	CmdInstanceAction   uint8 = 43 // Arg = InstanceAct* sub-action (enter-5p/enter-raid/resume/next-boss/reset/vault/key-level)
 	CmdEconomyAction    uint8 = 44 // Arg = EconAct* sub-action (auction buyout/bid/post/cancel/settle, mail claim/delete/send, currency exchange)
 	CmdTradeAction      uint8 = 45 // Arg = TradeAct* sub-action (open partner, add/remove bag item, gold, lock, confirm, cancel)
-	CmdProfessionAction uint8 = 46 // Arg = ProfAct* sub-action (gather node, craft x1/x3, refresh nodes, master training)
+	CmdProfessionAction  uint8 = 46 // Arg = ProfAct* sub-action (gather node, craft x1/x3, refresh nodes, master training)
+	CmdPetAction         uint8 = 47 // Arg = PetAct* sub-action (battle pets, pet duel, hunter beasts, combat summons)
+	CmdAchievementAction uint8 = 48 // Arg = AchAct* sub-action (claim achievement, claim all, equip title, claim biome exploration)
+	CmdEventAction       uint8 = 49 // Arg = EventAct* sub-action (festival check-in/bless/quests/shop, world events, season pass)
+	CmdOpsAction         uint8 = 50 // Arg = OpsAct* sub-action (mall packs, gift codes, reports, GM tools, bans, anti-cheat)
+	CmdRealmAction       uint8 = 51 // Arg = RealmAct* sub-action (PvP arena/BG/duel/honor, faction rep, homestead, leaderboards, bestiary codex)
 )
+
+// Sub-action arguments for CmdRealmAction.
+const (
+	RealmActArenaMatchBase    uint8 = 0  // 0..3 -> ranked 1v1 Arena match vs gladiator 0..3
+	RealmActBattleground      uint8 = 10 // 10v10 Stormvale Battleground skirmish
+	RealmActDuelBase          uint8 = 12 // 12..15 -> open-world Duel vs challenger 0..3
+	RealmActHonorBuyBase      uint8 = 20 // 20..23 -> buy PvP Honor Quartermaster reward 0..3
+	RealmActFactionDonateBase uint8 = 30 // 30..33 -> complete Faction commission / donate (+Rep)
+	RealmActFactionClaimBase  uint8 = 40 // 40..51 -> claim Faction (f*3 + tier) reward (f=0..3, tier=0..2)
+	RealmActHomeBuildBase     uint8 = 60 // 60..65 -> construct or upgrade Homestead facility 0..5 (Lv.0..3)
+	RealmActHomeUpgrade       uint8 = 70 // upgrade Homestead estate level (Lv.1..5)
+	RealmActHomeHarvest       uint8 = 71 // harvest passive Homestead estate yield (Gold/Shards/Essence)
+	RealmActHomeRestBuff      uint8 = 72 // activate 15-minute Homestead Rested Blessing buff
+	RealmActLeaderboardClaim  uint8 = 80 // claim weekly Server Leaderboard ranking reward
+	RealmActCodexStudyBase    uint8 = 90 // 90..97 -> study/claim Bestiary Codex entry 0..7 Crystal reward
+)
+
+// Sub-action arguments for CmdOpsAction.
+const (
+	OpsActMallBuyPackBase    uint8 = 0  // 0..5 -> purchase Crystal Mall bundle pack 0..5
+	OpsActRedeemGiftBase     uint8 = 10 // 10..13 -> redeem official gift code 0..3
+	OpsActReportBase         uint8 = 20 // 20..35 -> report (targetIdx 0..3)*4 + (reasonIdx 0..3)
+	OpsActGMGold500          uint8 = 40 // GM grant +500 Gold
+	OpsActGMCrystals500      uint8 = 41 // GM grant +500 Crystals
+	OpsActGMLevelUp          uint8 = 42 // GM +1 character level
+	OpsActGMFullHeal         uint8 = 43 // GM full HP/MP/Energy restore + reset cooldowns
+	OpsActGMAnnounceBase     uint8 = 50 // 50..53 -> broadcast preset server announcement 0..3
+	OpsActGMReportDismiss0   uint8 = 60 // 60..63 -> dismiss player report index 0..3
+	OpsActGMReportBan0       uint8 = 64 // 64..67 -> uphold player report index 0..3 and ban target
+	OpsActGMBanToggleBase    uint8 = 70 // 70..73 -> toggle ban on moderation target 0..3
+	OpsActGMMuteToggleBase   uint8 = 80 // 80..83 -> toggle mute on moderation target 0..3
+	OpsActGMSimulateCheat    uint8 = 90 // GM diagnostic: run live anti-cheat anomaly probe
+	OpsActGMClearAntiCheat   uint8 = 91 // GM clear anti-cheat alerts & risk score
+)
+
+// Anti-cheat flag bits carried in OpsSystemView.AntiCheatFlags.
+const (
+	AntiCheatFlagSpeed   uint8 = 1 << 0
+	AntiCheatFlagFlood   uint8 = 1 << 1
+	AntiCheatFlagInvalid uint8 = 1 << 2
+	AntiCheatFlagFlagged uint8 = 1 << 3
+)
+
+// Sub-action arguments for CmdEventAction.
+const (
+	EventActFestCheckIn           uint8 = 0  // claim today's 7-day Festival check-in reward
+	EventActFestBless             uint8 = 1  // receive 10-minute Festival Starfall Blessing buff
+	EventActFestQuestClaimBase    uint8 = 10 // 10..13 -> claim Festival quest 0..3 reward
+	EventActFestShopBase          uint8 = 20 // 20..23 -> buy Festival exchange shop item 0..3 with Festival Tokens
+	EventActSwitchFestivalBase    uint8 = 30 // 30..32 -> switch active Festival celebration theme 0..2
+	EventActWETriggerBase         uint8 = 40 // 40..42 -> start/focus overworld World Event 0..2
+	EventActWETeleport            uint8 = 45 // fast-travel safely to perimeter of active World Event
+	EventActWEContribute          uint8 = 46 // interact/purify/assist inside active World Event radius
+	EventActWEClaimReward         uint8 = 47 // claim completed World Event chest reward
+	EventActSeasonPassClaimBase   uint8 = 60 // 60..69 -> claim Season Pass tier 1..10 (index 0..9)
+	EventActSeasonPassClaimAll    uint8 = 79 // claim all unlocked Season Pass rewards at once
+	EventActSeasonChallengeClaim0 uint8 = 80 // 80..83 -> claim Season Challenge 0..3 reward
+)
+
+// MaxAchievements caps the fixed achievement catalog bitmask/progress slots.
+const MaxAchievements = 24
+
+// Sub-action arguments for CmdAchievementAction.
+const (
+	AchActClaimBase        uint8 = 0   // 0..23 -> claim completed achievement index 0..23
+	AchActClaimAll         uint8 = 60  // claim all completed unclaimed achievements at once
+	AchActEquipTitleBase   uint8 = 80  // 80 -> unequip title; 81..90 -> equip unlocked title ID 1..10
+	AchActClaimExploreBase uint8 = 100 // 100..103 -> claim 50% biome milestone; 104..107 -> claim 100% biome milestone
+)
+
+// Sub-action arguments for CmdPetAction.
+const (
+	PetActSummonBattleBase uint8 = 0  // 0 -> dismiss battle pet; 1..6 -> summon battle pet ID 1..6
+	PetActUnlockBattleBase uint8 = 10 // 11..16 -> unlock battle pet ID 1..6 with Gold
+	PetActFeedBattleBase   uint8 = 20 // 21..26 -> feed & level up battle pet ID 1..6
+	PetActDuelStartBase    uint8 = 30 // 30..33 -> start turn-based Pet Battle vs wild opponent 0..3
+	PetActDuelMoveBase     uint8 = 35 // 35..37 -> execute Pet Battle move 0..2
+	PetActDuelFlee         uint8 = 39 // flee active Pet Battle
+	PetActSummonBeastBase  uint8 = 40 // 40 -> dismiss hunter beast; 41..44 -> summon hunter beast ID 1..4
+	PetActTameBeastBase    uint8 = 50 // 51..54 -> tame hunter beast ID 1..4
+	PetActBeastStanceBase  uint8 = 60 // 60=Assist, 61=Defensive, 62=Passive
+	PetActBeastCmdAttack   uint8 = 65 // order active Hunter Beast to attack owner's target
+	PetActBeastCmdFollow   uint8 = 66 // recall active Hunter Beast to owner's side
+	PetActBeastCmdSpecial  uint8 = 67 // trigger Hunter Beast signature combat skill
+	PetActBeastMend        uint8 = 68 // heal / revive active Hunter Beast
+	PetActCastSummonBase   uint8 = 80 // 80..83 -> cast combat summon 0..3
+	PetActDismissSummons   uint8 = 89 // dismiss all active combat summons
+	PetActFeedTreatBase    uint8 = 90 // 91..96 -> feed crafted culinary treat from Bag/Bank to Battle Pet 1..6 (+100 XP)
+)
+
+// Pet entity kinds replicated in PetSnapshot.Kind.
+const (
+	PetKindBattlePet   uint8 = 0 // Companion battle pet orbiting/following owner
+	PetKindHunterBeast uint8 = 1 // Combat-active Hunter Beast with stances & threat
+	PetKindSummon      uint8 = 2 // Timed Combat Summon (Elemental / Turret / Totem / Valkyrie)
+)
+
+// Hunter Beast AI stances replicated in PetSystemView.BeastStance.
+const (
+	BeastStanceAssist    uint8 = 0
+	BeastStanceDefensive uint8 = 1
+	BeastStancePassive   uint8 = 2
+)
+
+// MaxPetEntities caps total replicated pets/summons per world snapshot.
+const MaxPetEntities = 24
 
 // Sub-action arguments for CmdProfessionAction.
 const (
@@ -110,6 +223,8 @@ const (
 	ProfActCraft3Base  uint8 = 64  // 64..95 -> batch craft profession recipe 0..31 (x3)
 	ProfActResetGather uint8 = 120 // refresh/respawn gathered resource nodes
 	ProfActTrainBase   uint8 = 130 // 130..135 -> pay 40G at Profession Master for +100 Skill XP in profession 0..5
+	ProfActSetSpecBase uint8 = 140 // 140..157 -> select specialization: 140 + profIdx*3 + spec(0..2)
+	ProfActCraft5Base  uint8 = 160 // 160..191 -> batch craft profession recipe 0..31 (x5)
 )
 
 // Sub-action arguments for CmdEconomyAction.
@@ -300,6 +415,13 @@ const (
 	BuffFriendBond        uint8 = 13 // 好友羁绊 (常驻)
 	BuffMounted           uint8 = 14 // 坐骑疾驰 (Stacks = MountID 1..5, 点击可下马)
 	BuffScrollHaste       uint8 = 15 // 疾风迅捷 (+25% 移速, -10% 技能冷却)
+	BuffFlaskArcane       uint8 = 16 // 星穹奥能合剂 (回蓝 +5/s, -10% 冷却, +15% 元素反应)
+	BuffWhetstoneStar     uint8 = 17 // 星铁磨刀石 (+12% 武器伤害, +6% 暴击)
+	BuffRocketBoots       uint8 = 18 // 疾风喷射推进器 (+55% 移速)
+	BuffCookedSkewers     uint8 = 19 // 星焰风味烤串 (+6% 暴击, +10% 移速)
+	BuffBattlePetAura    uint8 = 20 // 战斗宠物光环 (Stacks = BattlePetID 1..6, 常驻)
+	BuffFestivalBlessing uint8 = 21 // 节日星辉赐福 (+10% 伤害/治疗/移速, +4% 暴击)
+	BuffHomesteadRested  uint8 = 22 // 庄园休憩赐福 (+12% 伤害/治疗, +10% 移速, +5% 暴击)
 
 	BuffAbyssalCurse uint8 = 128 // 深渊诅咒 (持续伤害, -12% 输出, 最高 2 层)
 	BuffSolarBurn    uint8 = 129 // 烈焰灼烧 (持续灼烧, 最高 3 层)
@@ -650,6 +772,7 @@ const (
 	EventAbsorb       uint8 = 16
 	EventDodge        uint8 = 17
 	EventCastFail     uint8 = 18
+	EventAchievement  uint8 = 19
 )
 
 // Player combat state bit flags packed into PlayerSnapshot.CombatFlags.
@@ -738,6 +861,7 @@ type Join struct {
 	Class      uint8
 	Gender     uint8
 	Appearance Appearance
+	AuthToken  string
 }
 
 // Welcome acknowledges a Join and reports the assigned room, peer ID, and match parameters.
@@ -817,6 +941,7 @@ type PlayerSnapshot struct {
 	GearVisual    uint16
 	MountID       uint8 // 0 = on foot, 1..5 = mounted fantasy mount ID
 	MoveMode      uint8 // MoveMode* authoritative locomotion mode
+	TitleID       uint8 // 0 = none, 1..10 = equipped prestige Title ID
 	Buffs         []BuffView
 }
 
@@ -876,6 +1001,34 @@ type LootDropSnapshot struct {
 	BindKind uint8 // 0=none, 1=BoP, 2=BoE, 3=Account
 }
 
+// PetSnapshot replicates one live 3D Battle Pet, Hunter Beast, or Combat Summon
+// in the authoritative world snapshot.
+type PetSnapshot struct {
+	EntityID    uint32
+	OwnerPeer   uint32
+	Kind        uint8 // PetKindBattlePet / PetKindHunterBeast / PetKindSummon
+	ModelID     uint8 // 1..6 BattlePet, 1..4 HunterBeast, 1..4 Summon
+	Name        string
+	X, Y, Z     float32
+	Yaw         float32
+	HP          int32
+	MaxHP       int32
+	TimeLeftSec uint8 // 0 for permanent pets; remaining seconds for timed summons
+	Flags       uint8 // bit 0 = attacking/casting
+}
+
+// WorldEventSnapshot replicates the currently active overworld World Event site and progress.
+type WorldEventSnapshot struct {
+	Active      bool
+	EventIdx    uint8 // 0=星陨碎片降临, 1=深渊裂隙入侵, 2=风龙古卫唤醒
+	X, Y, Z     float32
+	Radius      float32
+	Progress    uint16
+	Goal        uint16
+	TimeLeftSec uint16
+	Completed   bool
+}
+
 // Snapshot is the authoritative per-tick world state broadcast from server to room members.
 type Snapshot struct {
 	RoomID         uint64
@@ -895,6 +1048,8 @@ type Snapshot struct {
 	Events         []CombatEvent
 	Drops          []LootDropSnapshot
 	NPCs           []NPCSnapshot
+	Pets           []PetSnapshot
+	WorldEvent     *WorldEventSnapshot
 }
 
 // Command carries a low-frequency reliable player action (equip, enter dungeon, return to hub).
@@ -1098,14 +1253,167 @@ type EconomyView struct {
 	Trade    *TradeView
 }
 
-// ProfessionView replicates authoritative skill levels, XP progress, harvested
-// node mask, and lifetime gathering/crafting counters across all 6 professions.
+// ProfessionView replicates authoritative skill levels, XP progress, specializations,
+// harvested node mask, and lifetime gathering/crafting counters across all 6 professions.
 type ProfessionView struct {
 	Levels        [6]uint16
 	XPs           [6]uint16
+	Specs         [6]uint8
 	GatheredMask  uint16
 	TotalGathered uint32
 	TotalCrafted  uint32
+}
+
+// PetDuelView replicates an active turn-based Battle Pet Arena match.
+type PetDuelView struct {
+	WildIdx   uint8
+	WildName  string
+	WildLevel uint8
+	MyHP      uint16
+	MyMaxHP   uint16
+	WildHP    uint16
+	WildMaxHP uint16
+	Turn      uint8
+	Outcome   uint8 // 0=Ongoing, 1=Victory, 2=Defeat
+	LastLog   string
+}
+
+// PetSystemView replicates persistent Battle Pets, Hunter Beasts, Summon cooldowns,
+// and any active Pet Battle Duel in ProfileUpdate.
+type PetSystemView struct {
+	UnlockedBattleMask uint16
+	ActiveBattlePet    uint8
+	BattleLevels       [6]uint8
+	BattleXPs          [6]uint8
+	DuelWins           uint16
+	TamedBeastMask     uint8
+	ActiveBeast        uint8
+	BeastStance        uint8
+	BeastHP            int32
+	BeastMaxHP         int32
+	BeastSpecCD        uint8
+	SummonCDs          [4]uint8
+	Duel               *PetDuelView
+}
+
+// CareerStatsView replicates authoritative lifetime character statistics.
+type CareerStatsView struct {
+	TotalKills       uint32
+	BossKills        uint32
+	WorldBossKills   uint32
+	TotalDamageDealt uint64
+	TotalHealingDone uint64
+	TotalDamageTaken uint64
+	TotalCrits       uint32
+	TotalReactions   uint32
+	DistanceMeters   uint32
+	GlideSeconds     uint32
+	PlayTimeSec      uint32
+	TotalWishes      uint32
+	TotalGoldEarned  uint64
+	GuildDonates     uint32
+	MailsClaimed     uint32
+}
+
+// AchievementSystemView replicates authoritative achievements, titles,
+// 4-biome continent exploration, and lifetime career statistics.
+type AchievementSystemView struct {
+	CompletedMask      uint32
+	ClaimedMask        uint32
+	UnlockedTitleMask  uint16
+	ActiveTitle        uint8
+	VisitedBiomeMask   uint8
+	ExploreClaimedMask uint8
+	TotalPoints        uint16
+	Progress           [MaxAchievements]uint32
+	BiomePct           [4]uint8
+	Stats              CareerStatsView
+}
+
+// EventSystemView replicates persistent Festival, World Event, and Season Pass state.
+type EventSystemView struct {
+	FestivalID                 uint8
+	CheckInDays                uint8 // 0..7 claimed days
+	CheckInClaimedToday        bool
+	FestivalTokens             uint32
+	FestQuestProg              [4]uint16
+	FestQuestClaimedMask       uint8
+	WorldEventsCompleted       uint16
+	WorldEventRewardReady      bool
+	SeasonLevel                uint8 // 1..10
+	SeasonXP                   uint16
+	SeasonRating               uint16
+	SeasonPassClaimedMask      uint16 // bits 0..9 for Lv.1..Lv.10
+	SeasonChallengeProg        [4]uint16
+	SeasonChallengeClaimedMask uint8
+}
+
+// AnnouncementView represents one live server announcement replicated to clients.
+type AnnouncementView struct {
+	ID    uint16
+	Kind  uint8 // 0=活动, 1=维护, 2=紧急, 3=反作弊公示
+	Title string
+	Body  string
+}
+
+// PlayerReportView represents one player-submitted moderation report.
+type PlayerReportView struct {
+	ID       uint16
+	Reporter string
+	Target   string
+	Reason   string
+	Status   uint8 // 0=待处理, 1=已核实封禁, 2=已驳回
+}
+
+// BanRecordView represents one active account ban or chat mute moderation entry.
+type BanRecordView struct {
+	Target       string
+	Kind         uint8 // 0=封禁, 1=禁言
+	Reason       string
+	RemainingMin uint16
+}
+
+// OpsSystemView replicates live-ops state: GM privilege, mall bundles, gift codes,
+// anti-cheat telemetry, server announcements, player reports, and active bans/mutes.
+type OpsSystemView struct {
+	IsGM             bool
+	Muted            bool
+	Banned           bool
+	BanReason        string
+	MallBoughtMask   uint16
+	GiftRedeemedMask uint8
+	AntiCheatScore   uint16
+	AntiCheatFlags   uint8
+	AntiCheatAlerts  []string
+	Announcements    []AnnouncementView
+	Reports          []PlayerReportView
+	Bans             []BanRecordView
+}
+
+// RealmSystemView replicates PvP (Arena/Battleground/Duel/Honor), 4 Faction Reputations,
+// Starlight Homestead estate/facilities, Server Leaderboard ranks, and Bestiary Codex state.
+type RealmSystemView struct {
+	ArenaRating        uint16
+	ArenaWins          uint16
+	ArenaLosses        uint16
+	ArenaStreak        uint8
+	BGWins             uint16
+	DuelWins           uint16
+	PvPRank            uint8
+	HonorBoughtMask    uint8
+	LastPvPSummary     string
+	FactionRep         [4]uint16
+	FactionClaimedMask uint16
+	HomeLevel          uint8
+	HomeProsperity     uint16
+	HomeFurniture      [6]uint8
+	HomeHarvestCount   uint16
+	WeeklyRankClaimed  bool
+	SelfRanks          [4]uint8
+	PowerScore         uint32
+	CodexUnlockedMask  uint16
+	CodexClaimedMask   uint16
+	CodexKills         [8]uint16
 }
 
 // ProfileUpdate carries one character's progression summary from server to its owning client.
@@ -1155,20 +1463,29 @@ type ProfileUpdate struct {
 	InstanceProgress    *InstanceProgressView
 	Economy             *EconomyView
 	Professions         *ProfessionView
+	Pets                *PetSystemView
+	Achievements        *AchievementSystemView
+	Events              *EventSystemView
+	Ops                 *OpsSystemView
+	Realm               *RealmSystemView
 }
 
 // EncodeJoin serializes a Join request.
 func EncodeJoin(m Join) []byte {
 	room := clampStr(m.Room, MaxRoomLen)
 	name := clampStr(m.Name, MaxNameLen)
+	token := clampStr(m.AuthToken, MaxAuthTokenLen)
 	ap := m.Appearance.Normalize()
-	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+12)
+	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+12+1+len(token))
 	buf = append(buf, MsgJoin)
 	buf = appendString(buf, room)
 	buf = appendString(buf, name)
 	buf = append(buf, m.Class)
 	buf = append(buf, m.Gender%2)
 	buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale, ap.CosmeticFlags, ap.WeaponSkin)
+	if token != "" {
+		buf = appendString(buf, token)
+	}
 	return buf
 }
 
@@ -1228,7 +1545,13 @@ func DecodeJoin(data []byte) (Join, error) {
 	if ap.WeaponSkin, err = r.readU8(); err != nil {
 		return Join{}, err
 	}
-	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize()}, nil
+	var token string
+	if r.remaining() > 0 {
+		if token, err = r.readString(MaxAuthTokenLen); err != nil {
+			return Join{}, err
+		}
+	}
+	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize(), AuthToken: token}, nil
 }
 
 // EncodeWelcome serializes a Welcome reply.
@@ -1303,8 +1626,14 @@ func DecodeInput(data []byte) (Input, error) {
 	}, nil
 }
 
-// EncodeSnapshot serializes an authoritative room Snapshot.
+// EncodeSnapshot serializes an authoritative room Snapshot into a newly allocated buffer.
 func EncodeSnapshot(m Snapshot) []byte {
+	return EncodeSnapshotAppend(nil, m)
+}
+
+// EncodeSnapshotAppend appends a serialized Snapshot packet to dst, reusing its
+// backing array when capacity suffices to eliminate per-tick heap allocations.
+func EncodeSnapshotAppend(dst []byte, m Snapshot) []byte {
 	players := m.Players
 	if len(players) > MaxPlayers {
 		players = players[:MaxPlayers]
@@ -1313,7 +1642,13 @@ func EncodeSnapshot(m Snapshot) []byte {
 	if len(events) > MaxEvents {
 		events = events[len(events)-MaxEvents:]
 	}
-	buf := make([]byte, 0, 160+len(players)*96+len(events)*48)
+	est := 180 + len(players)*180 + len(m.Adds)*68 + len(events)*48 + len(m.NPCs)*24 + len(m.Drops)*36 + len(m.Pets)*48
+	if cap(dst)-len(dst) < est {
+		grown := make([]byte, len(dst), len(dst)+est)
+		copy(grown, dst)
+		dst = grown
+	}
+	buf := dst
 	buf = append(buf, MsgSnapshot)
 	buf = binary.LittleEndian.AppendUint64(buf, m.RoomID)
 	buf = binary.LittleEndian.AppendUint64(buf, m.Tick)
@@ -1363,71 +1698,99 @@ func EncodeSnapshot(m Snapshot) []byte {
 		adds = adds[:MaxAdds]
 	}
 	buf = append(buf, uint8(len(adds)))
-	for _, a := range adds {
-		buf = binary.LittleEndian.AppendUint32(buf, a.EntityID)
-		buf = append(buf, a.Kind)
-		buf = append(buf, a.Element)
-		buf = append(buf, a.Level)
+	for i := range adds {
+		a := &adds[i]
+		off := len(buf)
+		buf = extendBytes(buf, 7)
+		binary.LittleEndian.PutUint32(buf[off:], a.EntityID)
+		buf[off+4] = a.Kind
+		buf[off+5] = a.Element
+		buf[off+6] = a.Level
 		buf = appendString(buf, clampStr(a.Name, MaxNameLen))
-		buf = appendF32(buf, a.X)
-		buf = appendF32(buf, a.Y)
-		buf = appendF32(buf, a.Z)
-		buf = appendF32(buf, a.Yaw)
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(a.HP))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(a.MaxHP))
-		buf = append(buf, a.AIState)
-		buf = appendF32(buf, a.CastProgress)
+		off = len(buf)
+		buf = extendBytes(buf, 29)
+		binary.LittleEndian.PutUint32(buf[off+0:], math.Float32bits(a.X))
+		binary.LittleEndian.PutUint32(buf[off+4:], math.Float32bits(a.Y))
+		binary.LittleEndian.PutUint32(buf[off+8:], math.Float32bits(a.Z))
+		binary.LittleEndian.PutUint32(buf[off+12:], math.Float32bits(a.Yaw))
+		binary.LittleEndian.PutUint32(buf[off+16:], uint32(a.HP))
+		binary.LittleEndian.PutUint32(buf[off+20:], uint32(a.MaxHP))
+		buf[off+24] = a.AIState
+		binary.LittleEndian.PutUint32(buf[off+25:], math.Float32bits(a.CastProgress))
 	}
 
 	buf = append(buf, uint8(len(players)))
-	for _, p := range players {
+	for i := range players {
+		p := &players[i]
 		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.PeerID))
 		ap := p.Appearance.Normalize()
 		buf = appendString(buf, clampStr(p.Name, MaxNameLen))
-		buf = append(buf, p.Class)
-		buf = append(buf, p.Gender%2)
-		buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale, ap.CosmeticFlags, ap.WeaponSkin)
-		buf = appendF32(buf, p.X)
-		buf = appendF32(buf, p.Y)
-		buf = appendF32(buf, p.Z)
-		buf = appendF32(buf, p.Yaw)
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.HP))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.MaxHP))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Mana))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.MaxMana))
-		buf = appendF32(buf, p.Stamina)
-		buf = appendF32(buf, p.MaxStamina)
-		buf = appendF32(buf, p.Energy)
-		buf = append(buf, p.ComboStep)
-		buf = binary.LittleEndian.AppendUint32(buf, p.TargetID)
-		buf = binary.LittleEndian.AppendUint32(buf, p.AllyTarget)
-		buf = append(buf, p.CastingSlot)
-		buf = appendF32(buf, p.CastProgress)
-		for i := range AbilitySlots {
-			buf = appendF32(buf, p.Cooldowns[i])
-		}
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Threat))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.DamageDone))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.HealingDone))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Shield))
-		buf = appendF32(buf, p.GCD)
-		buf = appendF32(buf, p.PotionCD)
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.DamageTaken))
-		buf = binary.LittleEndian.AppendUint32(buf, uint32(p.Overhealing))
-		buf = binary.LittleEndian.AppendUint16(buf, p.CritHits)
-		buf = binary.LittleEndian.AppendUint16(buf, p.TotalHits)
-		buf = append(buf, p.ThreatPct, p.CombatFlags)
-		buf = append(buf, p.Flags)
-		buf = binary.LittleEndian.AppendUint16(buf, p.GearVisual)
-		buf = append(buf, p.MountID, p.MoveMode)
+		off := len(buf)
+		buf = extendBytes(buf, 138)
+		pb := buf[off : off+138]
+		pb[0] = p.Class
+		pb[1] = p.Gender % 2
+		pb[2] = ap.HairStyle
+		pb[3] = ap.HairColor
+		pb[4] = ap.EyeColor
+		pb[5] = ap.EyeStyle
+		pb[6] = ap.EyeSize
+		pb[7] = ap.SkinTone
+		pb[8] = ap.OutfitColor
+		pb[9] = ap.BodyScale
+		pb[10] = ap.CosmeticFlags
+		pb[11] = ap.WeaponSkin
+		binary.LittleEndian.PutUint32(pb[12:16], math.Float32bits(p.X))
+		binary.LittleEndian.PutUint32(pb[16:20], math.Float32bits(p.Y))
+		binary.LittleEndian.PutUint32(pb[20:24], math.Float32bits(p.Z))
+		binary.LittleEndian.PutUint32(pb[24:28], math.Float32bits(p.Yaw))
+		binary.LittleEndian.PutUint32(pb[28:32], uint32(p.HP))
+		binary.LittleEndian.PutUint32(pb[32:36], uint32(p.MaxHP))
+		binary.LittleEndian.PutUint32(pb[36:40], uint32(p.Mana))
+		binary.LittleEndian.PutUint32(pb[40:44], uint32(p.MaxMana))
+		binary.LittleEndian.PutUint32(pb[44:48], math.Float32bits(p.Stamina))
+		binary.LittleEndian.PutUint32(pb[48:52], math.Float32bits(p.MaxStamina))
+		binary.LittleEndian.PutUint32(pb[52:56], math.Float32bits(p.Energy))
+		pb[56] = p.ComboStep
+		binary.LittleEndian.PutUint32(pb[57:61], p.TargetID)
+		binary.LittleEndian.PutUint32(pb[61:65], p.AllyTarget)
+		pb[65] = p.CastingSlot
+		binary.LittleEndian.PutUint32(pb[66:70], math.Float32bits(p.CastProgress))
+		binary.LittleEndian.PutUint32(pb[70:74], math.Float32bits(p.Cooldowns[0]))
+		binary.LittleEndian.PutUint32(pb[74:78], math.Float32bits(p.Cooldowns[1]))
+		binary.LittleEndian.PutUint32(pb[78:82], math.Float32bits(p.Cooldowns[2]))
+		binary.LittleEndian.PutUint32(pb[82:86], math.Float32bits(p.Cooldowns[3]))
+		binary.LittleEndian.PutUint32(pb[86:90], math.Float32bits(p.Cooldowns[4]))
+		binary.LittleEndian.PutUint32(pb[90:94], math.Float32bits(p.Cooldowns[5]))
+		binary.LittleEndian.PutUint32(pb[94:98], uint32(p.Threat))
+		binary.LittleEndian.PutUint32(pb[98:102], uint32(p.DamageDone))
+		binary.LittleEndian.PutUint32(pb[102:106], uint32(p.HealingDone))
+		binary.LittleEndian.PutUint32(pb[106:110], uint32(p.Shield))
+		binary.LittleEndian.PutUint32(pb[110:114], math.Float32bits(p.GCD))
+		binary.LittleEndian.PutUint32(pb[114:118], math.Float32bits(p.PotionCD))
+		binary.LittleEndian.PutUint32(pb[118:122], uint32(p.DamageTaken))
+		binary.LittleEndian.PutUint32(pb[122:126], uint32(p.Overhealing))
+		binary.LittleEndian.PutUint16(pb[126:128], p.CritHits)
+		binary.LittleEndian.PutUint16(pb[128:130], p.TotalHits)
+		pb[130] = p.ThreatPct
+		pb[131] = p.CombatFlags
+		pb[132] = p.Flags
+		binary.LittleEndian.PutUint16(pb[133:135], p.GearVisual)
+		pb[135] = p.MountID
+		pb[136] = p.MoveMode
+		pb[137] = p.TitleID
 		pBuffs := p.Buffs
 		if len(pBuffs) > MaxPlayerBuffs {
 			pBuffs = pBuffs[:MaxPlayerBuffs]
 		}
 		buf = append(buf, uint8(len(pBuffs)))
 		for _, bf := range pBuffs {
-			buf = append(buf, bf.Kind, bf.Stacks, bf.Flags)
-			buf = binary.LittleEndian.AppendUint16(buf, bf.RemainingSec)
+			bOff := len(buf)
+			buf = extendBytes(buf, 5)
+			buf[bOff+0] = bf.Kind
+			buf[bOff+1] = bf.Stacks
+			buf[bOff+2] = bf.Flags
+			binary.LittleEndian.PutUint16(buf[bOff+3:bOff+5], bf.RemainingSec)
 		}
 	}
 
@@ -1465,535 +1828,800 @@ func EncodeSnapshot(m Snapshot) []byte {
 	}
 	buf = append(buf, uint8(len(npcs)))
 	for _, n := range npcs {
-		buf = append(buf, n.NPCIdx)
-		buf = appendF32(buf, n.X)
-		buf = appendF32(buf, n.Y)
-		buf = appendF32(buf, n.Z)
-		buf = appendF32(buf, n.Yaw)
-		buf = appendF32(buf, n.MoveSpeed)
-		buf = append(buf, n.State)
+		off := len(buf)
+		buf = extendBytes(buf, 22)
+		nb := buf[off : off+22]
+		nb[0] = n.NPCIdx
+		binary.LittleEndian.PutUint32(nb[1:5], math.Float32bits(n.X))
+		binary.LittleEndian.PutUint32(nb[5:9], math.Float32bits(n.Y))
+		binary.LittleEndian.PutUint32(nb[9:13], math.Float32bits(n.Z))
+		binary.LittleEndian.PutUint32(nb[13:17], math.Float32bits(n.Yaw))
+		binary.LittleEndian.PutUint32(nb[17:21], math.Float32bits(n.MoveSpeed))
+		nb[21] = n.State
+	}
+	pets := m.Pets
+	if len(pets) > MaxPetEntities {
+		pets = pets[:MaxPetEntities]
+	}
+	buf = append(buf, uint8(len(pets)))
+	for i := range pets {
+		pt := &pets[i]
+		off := len(buf)
+		buf = extendBytes(buf, 10)
+		binary.LittleEndian.PutUint32(buf[off+0:], pt.EntityID)
+		binary.LittleEndian.PutUint32(buf[off+4:], pt.OwnerPeer)
+		buf[off+8] = pt.Kind
+		buf[off+9] = pt.ModelID
+		buf = appendString(buf, clampStr(pt.Name, MaxNameLen))
+		off = len(buf)
+		buf = extendBytes(buf, 26)
+		pb := buf[off : off+26]
+		binary.LittleEndian.PutUint32(pb[0:4], math.Float32bits(pt.X))
+		binary.LittleEndian.PutUint32(pb[4:8], math.Float32bits(pt.Y))
+		binary.LittleEndian.PutUint32(pb[8:12], math.Float32bits(pt.Z))
+		binary.LittleEndian.PutUint32(pb[12:16], math.Float32bits(pt.Yaw))
+		binary.LittleEndian.PutUint32(pb[16:20], uint32(pt.HP))
+		binary.LittleEndian.PutUint32(pb[20:24], uint32(pt.MaxHP))
+		pb[24] = pt.TimeLeftSec
+		pb[25] = pt.Flags
+	}
+	if m.WorldEvent == nil || !m.WorldEvent.Active {
+		buf = append(buf, 0)
+	} else {
+		we := m.WorldEvent
+		weFlag := uint8(1)
+		if we.Completed {
+			weFlag |= 2
+		}
+		buf = append(buf, weFlag, we.EventIdx)
+		buf = appendF32(buf, we.X)
+		buf = appendF32(buf, we.Y)
+		buf = appendF32(buf, we.Z)
+		buf = appendF32(buf, we.Radius)
+		buf = binary.LittleEndian.AppendUint16(buf, we.Progress)
+		buf = binary.LittleEndian.AppendUint16(buf, we.Goal)
+		buf = binary.LittleEndian.AppendUint16(buf, we.TimeLeftSec)
 	}
 	return buf
 }
 
 // DecodeSnapshot parses an authoritative Snapshot packet.
 func DecodeSnapshot(data []byte) (Snapshot, error) {
+	var out Snapshot
+	if err := decodeSnapshot(data, &out, false); err != nil {
+		return Snapshot{}, err
+	}
+	return out, nil
+}
+
+// DecodeSnapshotInto parses an authoritative Snapshot packet into dst, reusing
+// dst's slice backing arrays and unchanged strings to avoid steady-state heap
+// allocations at 30Hz. On error, dst may be partially modified.
+func DecodeSnapshotInto(data []byte, dst *Snapshot) error {
+	if dst == nil {
+		return ErrTruncated
+	}
+	return decodeSnapshot(data, dst, true)
+}
+
+// CloneSnapshotInto deep-copies src into dst while reusing dst's existing slice
+// capacities so steady-state snapshot handoffs perform zero heap allocations.
+func CloneSnapshotInto(dst, src *Snapshot) {
+	if dst == nil || src == nil {
+		return
+	}
+	prevBossBuffs := dst.Boss.Buffs
+	prevAdds := dst.Adds
+	prevPlayers := dst.Players
+	prevEvents := dst.Events
+	prevDrops := dst.Drops
+	prevNPCs := dst.NPCs
+	prevPets := dst.Pets
+	prevWE := dst.WorldEvent
+
+	*dst = *src
+
+	if len(src.Boss.Buffs) > 0 {
+		if cap(prevBossBuffs) < len(src.Boss.Buffs) {
+			prevBossBuffs = make([]BuffView, len(src.Boss.Buffs))
+		} else {
+			prevBossBuffs = prevBossBuffs[:len(src.Boss.Buffs)]
+		}
+		copy(prevBossBuffs, src.Boss.Buffs)
+		dst.Boss.Buffs = prevBossBuffs
+	} else {
+		dst.Boss.Buffs = prevBossBuffs[:0]
+	}
+
+	if len(src.Adds) > 0 {
+		if cap(prevAdds) < len(src.Adds) {
+			prevAdds = make([]AddSnapshot, len(src.Adds))
+		} else {
+			prevAdds = prevAdds[:len(src.Adds)]
+		}
+		copy(prevAdds, src.Adds)
+		dst.Adds = prevAdds
+	} else {
+		dst.Adds = prevAdds[:0]
+	}
+
+	if len(src.Players) > 0 {
+		if cap(prevPlayers) < len(src.Players) {
+			next := make([]PlayerSnapshot, len(src.Players))
+			copy(next, prevPlayers[:min(len(prevPlayers), len(next))])
+			prevPlayers = next
+		} else {
+			prevPlayers = prevPlayers[:len(src.Players)]
+		}
+		for i := range src.Players {
+			oldBuffs := prevPlayers[i].Buffs
+			prevPlayers[i] = src.Players[i]
+			if len(src.Players[i].Buffs) > 0 {
+				if cap(oldBuffs) < len(src.Players[i].Buffs) {
+					oldBuffs = make([]BuffView, len(src.Players[i].Buffs))
+				} else {
+					oldBuffs = oldBuffs[:len(src.Players[i].Buffs)]
+				}
+				copy(oldBuffs, src.Players[i].Buffs)
+				prevPlayers[i].Buffs = oldBuffs
+			} else {
+				prevPlayers[i].Buffs = oldBuffs[:0]
+			}
+		}
+		dst.Players = prevPlayers
+	} else {
+		dst.Players = prevPlayers[:0]
+	}
+
+	if len(src.Events) > 0 {
+		if cap(prevEvents) < len(src.Events) {
+			prevEvents = make([]CombatEvent, len(src.Events))
+		} else {
+			prevEvents = prevEvents[:len(src.Events)]
+		}
+		copy(prevEvents, src.Events)
+		dst.Events = prevEvents
+	} else {
+		dst.Events = prevEvents[:0]
+	}
+
+	if len(src.Drops) > 0 {
+		if cap(prevDrops) < len(src.Drops) {
+			prevDrops = make([]LootDropSnapshot, len(src.Drops))
+		} else {
+			prevDrops = prevDrops[:len(src.Drops)]
+		}
+		copy(prevDrops, src.Drops)
+		dst.Drops = prevDrops
+	} else {
+		dst.Drops = prevDrops[:0]
+	}
+
+	if len(src.NPCs) > 0 {
+		if cap(prevNPCs) < len(src.NPCs) {
+			prevNPCs = make([]NPCSnapshot, len(src.NPCs))
+		} else {
+			prevNPCs = prevNPCs[:len(src.NPCs)]
+		}
+		copy(prevNPCs, src.NPCs)
+		dst.NPCs = prevNPCs
+	} else {
+		dst.NPCs = prevNPCs[:0]
+	}
+
+	if len(src.Pets) > 0 {
+		if cap(prevPets) < len(src.Pets) {
+			prevPets = make([]PetSnapshot, len(src.Pets))
+		} else {
+			prevPets = prevPets[:len(src.Pets)]
+		}
+		copy(prevPets, src.Pets)
+		dst.Pets = prevPets
+	} else {
+		dst.Pets = prevPets[:0]
+	}
+
+	if src.WorldEvent != nil {
+		if prevWE == nil {
+			prevWE = new(WorldEventSnapshot)
+		}
+		*prevWE = *src.WorldEvent
+		dst.WorldEvent = prevWE
+	} else {
+		dst.WorldEvent = nil
+	}
+}
+
+func decodeSnapshot(data []byte, out *Snapshot, reuse bool) error {
 	if len(data) < 1 {
-		return Snapshot{}, ErrTruncated
+		return ErrTruncated
 	}
 	if data[0] != MsgSnapshot {
-		return Snapshot{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
+		return fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
 	}
 	r := reader{b: data[1:]}
-	var out Snapshot
+	if !reuse {
+		r.wire = string(data[1:])
+	}
 	var err error
 	if out.RoomID, err = r.readU64(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if out.Tick, err = r.readU64(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if out.Zone, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if out.EncounterIndex, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if out.Difficulty, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if out.EncounterState, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if out.EncounterSec, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	instFlags, err := r.readU8()
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	out.IsRaid = instFlags&(1<<0) != 0
 	if out.RaidBossIdx, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if out.KeystoneLevel, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if out.AffixMask, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 
 	b := &out.Boss
 	if b.EntityID, err = r.readU32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.X, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.Y, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.Z, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.Yaw, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if hp, err := r.readU32(); err != nil {
-		return Snapshot{}, err
+		return err
 	} else {
 		b.HP = int32(hp)
 	}
 	if maxHP, err := r.readU32(); err != nil {
-		return Snapshot{}, err
+		return err
 	} else {
 		b.MaxHP = int32(maxHP)
 	}
 	if b.TargetPeer, err = r.readU32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.Phase, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.Flags, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.Element, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
-	if b.CastName, err = r.readString(MaxCastNameLen); err != nil {
-		return Snapshot{}, err
+	if err = r.readStringInto(&b.CastName, MaxCastNameLen); err != nil {
+		return err
 	}
 	if b.CastProgress, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.TelegraphKind, err = r.readU8(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.TelegraphX, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.TelegraphZ, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.TelegraphRadius, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.TelegraphProgress, err = r.readF32(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if b.EnrageSec, err = r.readU16(); err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	bbCount, err := r.readU8()
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if int(bbCount) > MaxBossBuffs {
-		return Snapshot{}, ErrLimitExceed
+		return ErrLimitExceed
 	}
 	if bbCount > 0 {
-		b.Buffs = make([]BuffView, bbCount)
+		if cap(b.Buffs) < int(bbCount) {
+			b.Buffs = make([]BuffView, bbCount)
+		} else {
+			b.Buffs = b.Buffs[:bbCount]
+		}
 		for i := range int(bbCount) {
 			if b.Buffs[i].Kind, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if b.Buffs[i].Stacks, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if b.Buffs[i].Flags, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if b.Buffs[i].RemainingSec, err = r.readU16(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 		}
+	} else if reuse {
+		b.Buffs = b.Buffs[:0]
+	} else {
+		b.Buffs = nil
 	}
 
 	addCount, err := r.readU8()
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if int(addCount) > MaxAdds {
-		return Snapshot{}, ErrLimitExceed
+		return ErrLimitExceed
 	}
 	if addCount > 0 {
-		out.Adds = make([]AddSnapshot, addCount)
+		if cap(out.Adds) < int(addCount) {
+			out.Adds = make([]AddSnapshot, addCount)
+		} else {
+			out.Adds = out.Adds[:addCount]
+		}
 		for i := range int(addCount) {
 			a := &out.Adds[i]
-			if a.EntityID, err = r.readU32(); err != nil {
-				return Snapshot{}, err
+			if r.pos+7 > len(r.b) {
+				return ErrTruncated
 			}
-			if a.Kind, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+			h := r.b[r.pos : r.pos+7]
+			r.pos += 7
+			a.EntityID = binary.LittleEndian.Uint32(h[0:4])
+			a.Kind = h[4]
+			a.Element = h[5]
+			a.Level = h[6]
+			if err = r.readStringInto(&a.Name, MaxNameLen); err != nil {
+				return err
 			}
-			if a.Element, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+			if r.pos+29 > len(r.b) {
+				return ErrTruncated
 			}
-			if a.Level, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+			t := r.b[r.pos : r.pos+29]
+			r.pos += 29
+			ux := binary.LittleEndian.Uint32(t[0:4])
+			uy := binary.LittleEndian.Uint32(t[4:8])
+			uz := binary.LittleEndian.Uint32(t[8:12])
+			uyaw := binary.LittleEndian.Uint32(t[12:16])
+			ucast := binary.LittleEndian.Uint32(t[25:29])
+			if ux&0x7f800000 == 0x7f800000 || uy&0x7f800000 == 0x7f800000 || uz&0x7f800000 == 0x7f800000 || uyaw&0x7f800000 == 0x7f800000 || ucast&0x7f800000 == 0x7f800000 {
+				return ErrInvalidFloat
 			}
-			if a.Name, err = r.readString(MaxNameLen); err != nil {
-				return Snapshot{}, err
-			}
-			if a.X, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if a.Y, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if a.Z, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if a.Yaw, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if v, err := r.readU32(); err != nil {
-				return Snapshot{}, err
-			} else {
-				a.HP = int32(v)
-			}
-			if v, err := r.readU32(); err != nil {
-				return Snapshot{}, err
-			} else {
-				a.MaxHP = int32(v)
-			}
-			if a.AIState, err = r.readU8(); err != nil {
-				return Snapshot{}, err
-			}
-			if a.CastProgress, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
+			a.X = math.Float32frombits(ux)
+			a.Y = math.Float32frombits(uy)
+			a.Z = math.Float32frombits(uz)
+			a.Yaw = math.Float32frombits(uyaw)
+			a.HP = int32(binary.LittleEndian.Uint32(t[16:20]))
+			a.MaxHP = int32(binary.LittleEndian.Uint32(t[20:24]))
+			a.AIState = t[24]
+			a.CastProgress = math.Float32frombits(ucast)
 		}
+	} else if reuse {
+		out.Adds = out.Adds[:0]
+	} else {
+		out.Adds = nil
 	}
 
 	count, err := r.readU8()
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if int(count) > MaxPlayers {
-		return Snapshot{}, ErrLimitExceed
+		return ErrLimitExceed
 	}
-	out.Players = make([]PlayerSnapshot, count)
+	if cap(out.Players) < int(count) {
+		next := make([]PlayerSnapshot, count)
+		if reuse {
+			copy(next, out.Players[:min(len(out.Players), int(count))])
+		}
+		out.Players = next
+	} else {
+		out.Players = out.Players[:count]
+	}
 	for i := range int(count) {
 		p := &out.Players[i]
 		peer, err := r.readU32()
 		if err != nil {
-			return Snapshot{}, err
+			return err
 		}
 		p.PeerID = netplay.PeerID(peer)
-		if p.Name, err = r.readString(MaxNameLen); err != nil {
-			return Snapshot{}, err
+		if err = r.readStringInto(&p.Name, MaxNameLen); err != nil {
+			return err
 		}
-		if p.Class, err = r.readU8(); err != nil {
-			return Snapshot{}, err
+		if r.pos+138 > len(r.b) {
+			return ErrTruncated
 		}
-		if g, err := r.readU8(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.Gender = g % 2
+		pb := r.b[r.pos : r.pos+138]
+		r.pos += 138
+		p.Class = pb[0]
+		p.Gender = pb[1] % 2
+		p.Appearance = Appearance{
+			HairStyle:     pb[2],
+			HairColor:     pb[3],
+			EyeColor:      pb[4],
+			EyeStyle:      pb[5],
+			EyeSize:       pb[6],
+			SkinTone:      pb[7],
+			OutfitColor:   pb[8],
+			BodyScale:     pb[9],
+			CosmeticFlags: pb[10],
+			WeaponSkin:    pb[11],
+		}.Normalize()
+		ux := binary.LittleEndian.Uint32(pb[12:16])
+		uy := binary.LittleEndian.Uint32(pb[16:20])
+		uz := binary.LittleEndian.Uint32(pb[20:24])
+		uyaw := binary.LittleEndian.Uint32(pb[24:28])
+		ustam := binary.LittleEndian.Uint32(pb[44:48])
+		umstam := binary.LittleEndian.Uint32(pb[48:52])
+		uener := binary.LittleEndian.Uint32(pb[52:56])
+		ucprog := binary.LittleEndian.Uint32(pb[66:70])
+		ucd0 := binary.LittleEndian.Uint32(pb[70:74])
+		ucd1 := binary.LittleEndian.Uint32(pb[74:78])
+		ucd2 := binary.LittleEndian.Uint32(pb[78:82])
+		ucd3 := binary.LittleEndian.Uint32(pb[82:86])
+		ucd4 := binary.LittleEndian.Uint32(pb[86:90])
+		ucd5 := binary.LittleEndian.Uint32(pb[90:94])
+		ugcd := binary.LittleEndian.Uint32(pb[110:114])
+		upot := binary.LittleEndian.Uint32(pb[114:118])
+		if ux&0x7f800000 == 0x7f800000 || uy&0x7f800000 == 0x7f800000 || uz&0x7f800000 == 0x7f800000 || uyaw&0x7f800000 == 0x7f800000 ||
+			ustam&0x7f800000 == 0x7f800000 || umstam&0x7f800000 == 0x7f800000 || uener&0x7f800000 == 0x7f800000 || ucprog&0x7f800000 == 0x7f800000 ||
+			ucd0&0x7f800000 == 0x7f800000 || ucd1&0x7f800000 == 0x7f800000 || ucd2&0x7f800000 == 0x7f800000 || ucd3&0x7f800000 == 0x7f800000 ||
+			ucd4&0x7f800000 == 0x7f800000 || ucd5&0x7f800000 == 0x7f800000 || ugcd&0x7f800000 == 0x7f800000 || upot&0x7f800000 == 0x7f800000 {
+			return ErrInvalidFloat
 		}
-		if p.Appearance.HairStyle, err = r.readU8(); err != nil {
-			return Snapshot{}, err
+		p.X = math.Float32frombits(ux)
+		p.Y = math.Float32frombits(uy)
+		p.Z = math.Float32frombits(uz)
+		p.Yaw = math.Float32frombits(uyaw)
+		p.HP = int32(binary.LittleEndian.Uint32(pb[28:32]))
+		p.MaxHP = int32(binary.LittleEndian.Uint32(pb[32:36]))
+		p.Mana = int32(binary.LittleEndian.Uint32(pb[36:40]))
+		p.MaxMana = int32(binary.LittleEndian.Uint32(pb[40:44]))
+		p.Stamina = math.Float32frombits(ustam)
+		p.MaxStamina = math.Float32frombits(umstam)
+		p.Energy = math.Float32frombits(uener)
+		p.ComboStep = pb[56]
+		p.TargetID = binary.LittleEndian.Uint32(pb[57:61])
+		p.AllyTarget = binary.LittleEndian.Uint32(pb[61:65])
+		p.CastingSlot = pb[65]
+		p.CastProgress = math.Float32frombits(ucprog)
+		p.Cooldowns = [AbilitySlots]float32{
+			math.Float32frombits(ucd0),
+			math.Float32frombits(ucd1),
+			math.Float32frombits(ucd2),
+			math.Float32frombits(ucd3),
+			math.Float32frombits(ucd4),
+			math.Float32frombits(ucd5),
 		}
-		if p.Appearance.HairColor, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Appearance.EyeColor, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Appearance.EyeStyle, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Appearance.EyeSize, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Appearance.SkinTone, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Appearance.OutfitColor, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Appearance.BodyScale, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Appearance.CosmeticFlags, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Appearance.WeaponSkin, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		p.Appearance = p.Appearance.Normalize()
-		if p.X, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Y, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Z, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Yaw, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.HP = int32(v)
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.MaxHP = int32(v)
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.Mana = int32(v)
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.MaxMana = int32(v)
-		}
-		if p.Stamina, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.MaxStamina, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Energy, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.ComboStep, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.TargetID, err = r.readU32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.AllyTarget, err = r.readU32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.CastingSlot, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.CastProgress, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		for s := range AbilitySlots {
-			if p.Cooldowns[s], err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.Threat = int32(v)
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.DamageDone = int32(v)
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.HealingDone = int32(v)
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.Shield = int32(v)
-		}
-		if p.GCD, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.PotionCD, err = r.readF32(); err != nil {
-			return Snapshot{}, err
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.DamageTaken = int32(v)
-		}
-		if v, err := r.readU32(); err != nil {
-			return Snapshot{}, err
-		} else {
-			p.Overhealing = int32(v)
-		}
-		if p.CritHits, err = r.readU16(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.TotalHits, err = r.readU16(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.ThreatPct, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.CombatFlags, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.Flags, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.GearVisual, err = r.readU16(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.MountID, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
-		if p.MoveMode, err = r.readU8(); err != nil {
-			return Snapshot{}, err
-		}
+		p.Threat = int32(binary.LittleEndian.Uint32(pb[94:98]))
+		p.DamageDone = int32(binary.LittleEndian.Uint32(pb[98:102]))
+		p.HealingDone = int32(binary.LittleEndian.Uint32(pb[102:106]))
+		p.Shield = int32(binary.LittleEndian.Uint32(pb[106:110]))
+		p.GCD = math.Float32frombits(ugcd)
+		p.PotionCD = math.Float32frombits(upot)
+		p.DamageTaken = int32(binary.LittleEndian.Uint32(pb[118:122]))
+		p.Overhealing = int32(binary.LittleEndian.Uint32(pb[122:126]))
+		p.CritHits = binary.LittleEndian.Uint16(pb[126:128])
+		p.TotalHits = binary.LittleEndian.Uint16(pb[128:130])
+		p.ThreatPct = pb[130]
+		p.CombatFlags = pb[131]
+		p.Flags = pb[132]
+		p.GearVisual = binary.LittleEndian.Uint16(pb[133:135])
+		p.MountID = pb[135]
+		p.MoveMode = pb[136]
+		p.TitleID = pb[137]
 		pbCount, err := r.readU8()
 		if err != nil {
-			return Snapshot{}, err
+			return err
 		}
 		if int(pbCount) > MaxPlayerBuffs {
-			return Snapshot{}, ErrLimitExceed
+			return ErrLimitExceed
 		}
 		if pbCount > 0 {
-			p.Buffs = make([]BuffView, pbCount)
-			for i := range int(pbCount) {
-				if p.Buffs[i].Kind, err = r.readU8(); err != nil {
-					return Snapshot{}, err
+			if cap(p.Buffs) < int(pbCount) {
+				p.Buffs = make([]BuffView, pbCount)
+			} else {
+				p.Buffs = p.Buffs[:pbCount]
+			}
+			for j := range int(pbCount) {
+				if p.Buffs[j].Kind, err = r.readU8(); err != nil {
+					return err
 				}
-				if p.Buffs[i].Stacks, err = r.readU8(); err != nil {
-					return Snapshot{}, err
+				if p.Buffs[j].Stacks, err = r.readU8(); err != nil {
+					return err
 				}
-				if p.Buffs[i].Flags, err = r.readU8(); err != nil {
-					return Snapshot{}, err
+				if p.Buffs[j].Flags, err = r.readU8(); err != nil {
+					return err
 				}
-				if p.Buffs[i].RemainingSec, err = r.readU16(); err != nil {
-					return Snapshot{}, err
+				if p.Buffs[j].RemainingSec, err = r.readU16(); err != nil {
+					return err
 				}
 			}
+		} else if reuse {
+			p.Buffs = p.Buffs[:0]
+		} else {
+			p.Buffs = nil
 		}
 	}
 
 	evCount, err := r.readU8()
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if int(evCount) > MaxEvents {
-		return Snapshot{}, ErrLimitExceed
+		return ErrLimitExceed
 	}
 	if evCount > 0 {
-		out.Events = make([]CombatEvent, evCount)
+		if cap(out.Events) < int(evCount) {
+			out.Events = make([]CombatEvent, evCount)
+		} else {
+			out.Events = out.Events[:evCount]
+		}
 		for i := range int(evCount) {
 			ev := &out.Events[i]
 			if ev.ID, err = r.readU32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if ev.Kind, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if ev.SourcePeer, err = r.readU32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if ev.TargetID, err = r.readU32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if ev.FromX, err = r.readF32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if ev.FromZ, err = r.readF32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if ev.ToX, err = r.readF32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if ev.ToZ, err = r.readF32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if v, err := r.readU32(); err != nil {
-				return Snapshot{}, err
+				return err
 			} else {
 				ev.Value = int32(v)
 			}
-			if ev.Label, err = r.readString(MaxEventLabelLen); err != nil {
-				return Snapshot{}, err
+			if err = r.readStringInto(&ev.Label, MaxEventLabelLen); err != nil {
+				return err
 			}
 		}
+	} else if reuse {
+		out.Events = out.Events[:0]
+	} else {
+		out.Events = nil
 	}
 
 	dropCount, err := r.readU8()
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if int(dropCount) > MaxLootDrops {
-		return Snapshot{}, ErrLimitExceed
+		return ErrLimitExceed
 	}
 	if dropCount > 0 {
-		out.Drops = make([]LootDropSnapshot, dropCount)
+		if cap(out.Drops) < int(dropCount) {
+			out.Drops = make([]LootDropSnapshot, dropCount)
+		} else {
+			out.Drops = out.Drops[:dropCount]
+		}
 		for i := range int(dropCount) {
 			d := &out.Drops[i]
 			if d.DropID, err = r.readU32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if d.X, err = r.readF32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if d.Y, err = r.readF32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if d.Z, err = r.readF32(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
-			if d.ItemID, err = r.readString(MaxItemIDLen); err != nil {
-				return Snapshot{}, err
+			if err = r.readStringInto(&d.ItemID, MaxItemIDLen); err != nil {
+				return err
 			}
 			if d.Count, err = r.readU16(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if d.Gold, err = r.readU16(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if d.Rarity, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 			if d.BindKind, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+				return err
 			}
 		}
+	} else if reuse {
+		out.Drops = out.Drops[:0]
+	} else {
+		out.Drops = nil
 	}
 
 	npcCount, err := r.readU8()
 	if err != nil {
-		return Snapshot{}, err
+		return err
 	}
 	if int(npcCount) > MaxNPCs {
-		return Snapshot{}, ErrLimitExceed
+		return ErrLimitExceed
 	}
 	if npcCount > 0 {
-		out.NPCs = make([]NPCSnapshot, npcCount)
+		if r.pos+int(npcCount)*22 > len(r.b) {
+			return ErrTruncated
+		}
+		if cap(out.NPCs) < int(npcCount) {
+			out.NPCs = make([]NPCSnapshot, npcCount)
+		} else {
+			out.NPCs = out.NPCs[:npcCount]
+		}
 		for i := range int(npcCount) {
 			n := &out.NPCs[i]
-			if n.NPCIdx, err = r.readU8(); err != nil {
-				return Snapshot{}, err
+			nb := r.b[r.pos : r.pos+22]
+			r.pos += 22
+			ux := binary.LittleEndian.Uint32(nb[1:5])
+			uy := binary.LittleEndian.Uint32(nb[5:9])
+			uz := binary.LittleEndian.Uint32(nb[9:13])
+			uyaw := binary.LittleEndian.Uint32(nb[13:17])
+			uspd := binary.LittleEndian.Uint32(nb[17:21])
+			if ux&0x7f800000 == 0x7f800000 || uy&0x7f800000 == 0x7f800000 || uz&0x7f800000 == 0x7f800000 || uyaw&0x7f800000 == 0x7f800000 || uspd&0x7f800000 == 0x7f800000 {
+				return ErrInvalidFloat
 			}
-			if n.X, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if n.Y, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if n.Z, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if n.Yaw, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if n.MoveSpeed, err = r.readF32(); err != nil {
-				return Snapshot{}, err
-			}
-			if n.State, err = r.readU8(); err != nil {
-				return Snapshot{}, err
-			}
+			n.NPCIdx = nb[0]
+			n.X = math.Float32frombits(ux)
+			n.Y = math.Float32frombits(uy)
+			n.Z = math.Float32frombits(uz)
+			n.Yaw = math.Float32frombits(uyaw)
+			n.MoveSpeed = math.Float32frombits(uspd)
+			n.State = nb[21]
 		}
+	} else if reuse {
+		out.NPCs = out.NPCs[:0]
+	} else {
+		out.NPCs = nil
 	}
 
-	return out, nil
+	if r.remaining() > 0 {
+		petCount, err := r.readU8()
+		if err != nil {
+			return err
+		}
+		if int(petCount) > MaxPetEntities {
+			return ErrLimitExceed
+		}
+		if petCount > 0 {
+			if cap(out.Pets) < int(petCount) {
+				out.Pets = make([]PetSnapshot, petCount)
+			} else {
+				out.Pets = out.Pets[:petCount]
+			}
+			for i := range int(petCount) {
+				pt := &out.Pets[i]
+				if r.pos+10 > len(r.b) {
+					return ErrTruncated
+				}
+				ph := r.b[r.pos : r.pos+10]
+				r.pos += 10
+				pt.EntityID = binary.LittleEndian.Uint32(ph[0:4])
+				pt.OwnerPeer = binary.LittleEndian.Uint32(ph[4:8])
+				pt.Kind = ph[8]
+				pt.ModelID = ph[9]
+				if err = r.readStringInto(&pt.Name, MaxNameLen); err != nil {
+					return err
+				}
+				if r.pos+26 > len(r.b) {
+					return ErrTruncated
+				}
+				pb := r.b[r.pos : r.pos+26]
+				r.pos += 26
+				ux := binary.LittleEndian.Uint32(pb[0:4])
+				uy := binary.LittleEndian.Uint32(pb[4:8])
+				uz := binary.LittleEndian.Uint32(pb[8:12])
+				uyaw := binary.LittleEndian.Uint32(pb[12:16])
+				if ux&0x7f800000 == 0x7f800000 || uy&0x7f800000 == 0x7f800000 || uz&0x7f800000 == 0x7f800000 || uyaw&0x7f800000 == 0x7f800000 {
+					return ErrInvalidFloat
+				}
+				pt.X = math.Float32frombits(ux)
+				pt.Y = math.Float32frombits(uy)
+				pt.Z = math.Float32frombits(uz)
+				pt.Yaw = math.Float32frombits(uyaw)
+				pt.HP = int32(binary.LittleEndian.Uint32(pb[16:20]))
+				pt.MaxHP = int32(binary.LittleEndian.Uint32(pb[20:24]))
+				pt.TimeLeftSec = pb[24]
+				pt.Flags = pb[25]
+			}
+		} else if reuse {
+			out.Pets = out.Pets[:0]
+		} else {
+			out.Pets = nil
+		}
+	} else if reuse {
+		out.Pets = out.Pets[:0]
+	} else {
+		out.Pets = nil
+	}
+
+	if r.remaining() > 0 {
+		weFlag, err := r.readU8()
+		if err != nil {
+			return err
+		}
+		if weFlag&1 != 0 {
+			we := out.WorldEvent
+			if we == nil {
+				we = new(WorldEventSnapshot)
+				out.WorldEvent = we
+			}
+			we.Active = true
+			we.Completed = weFlag&2 != 0
+			if we.EventIdx, err = r.readU8(); err != nil {
+				return err
+			}
+			if we.X, err = r.readF32(); err != nil {
+				return err
+			}
+			if we.Y, err = r.readF32(); err != nil {
+				return err
+			}
+			if we.Z, err = r.readF32(); err != nil {
+				return err
+			}
+			if we.Radius, err = r.readF32(); err != nil {
+				return err
+			}
+			if we.Progress, err = r.readU16(); err != nil {
+				return err
+			}
+			if we.Goal, err = r.readU16(); err != nil {
+				return err
+			}
+			if we.TimeLeftSec, err = r.readU16(); err != nil {
+				return err
+			}
+		} else {
+			out.WorldEvent = nil
+		}
+	} else {
+		out.WorldEvent = nil
+	}
+
+	return nil
 }
 
 // EncodeCommand serializes a reliable client Command.
@@ -2012,8 +2640,13 @@ func DecodeCommand(data []byte) (Command, error) {
 	return Command{Kind: data[1], Arg: data[2]}, nil
 }
 
-// EncodeProfile serializes a character ProfileUpdate packet.
+// EncodeProfile serializes a character ProfileUpdate packet into a newly allocated buffer.
 func EncodeProfile(p ProfileUpdate) []byte {
+	return EncodeProfileAppend(nil, p)
+}
+
+// EncodeProfileAppend appends a serialized ProfileUpdate packet to dst.
+func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 	bag := p.Bag
 	if len(bag) > MaxBagItems {
 		bag = bag[:MaxBagItems]
@@ -2022,7 +2655,19 @@ func EncodeProfile(p ProfileUpdate) []byte {
 	if len(quests) > MaxQuests {
 		quests = quests[:MaxQuests]
 	}
-	buf := make([]byte, 0, 128+len(bag)*20+len(quests)*48)
+	est := 512 + len(bag)*24 + len(quests)*48 + len(p.Bank)*24 + len(p.Friends)*36
+	if p.Ops != nil {
+		est += 384
+	}
+	if p.Realm != nil {
+		est += 128
+	}
+	if cap(dst)-len(dst) < est {
+		grown := make([]byte, len(dst), len(dst)+est)
+		copy(grown, dst)
+		dst = grown
+	}
+	buf := dst
 	buf = append(buf, MsgProfile)
 	buf = binary.LittleEndian.AppendUint16(buf, p.Level)
 	buf = binary.LittleEndian.AppendUint32(buf, p.XP)
@@ -2412,7 +3057,11 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		buf = append(buf, 0)
 	} else {
 		pr := p.Professions
-		buf = append(buf, 1)
+		prFlag := uint8(1)
+		if pr.Specs != [6]uint8{} {
+			prFlag |= 2
+		}
+		buf = append(buf, prFlag)
 		for i := range 6 {
 			buf = binary.LittleEndian.AppendUint16(buf, pr.Levels[i])
 		}
@@ -2422,6 +3071,204 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		buf = binary.LittleEndian.AppendUint16(buf, pr.GatheredMask)
 		buf = binary.LittleEndian.AppendUint32(buf, pr.TotalGathered)
 		buf = binary.LittleEndian.AppendUint32(buf, pr.TotalCrafted)
+		if prFlag&2 != 0 {
+			buf = append(buf, pr.Specs[:]...)
+		}
+	}
+	if p.Pets == nil {
+		buf = append(buf, 0)
+	} else {
+		ps := p.Pets
+		psFlag := uint8(1)
+		if ps.Duel != nil {
+			psFlag |= 2
+		}
+		if ps.BeastSpecCD > 0 {
+			psFlag |= 4
+		}
+		buf = append(buf, psFlag)
+		buf = binary.LittleEndian.AppendUint16(buf, ps.UnlockedBattleMask)
+		buf = append(buf, ps.ActiveBattlePet)
+		buf = append(buf, ps.BattleLevels[:]...)
+		buf = append(buf, ps.BattleXPs[:]...)
+		buf = binary.LittleEndian.AppendUint16(buf, ps.DuelWins)
+		buf = append(buf, ps.TamedBeastMask, ps.ActiveBeast, ps.BeastStance)
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(ps.BeastHP))
+		buf = binary.LittleEndian.AppendUint32(buf, uint32(ps.BeastMaxHP))
+		buf = append(buf, ps.SummonCDs[:]...)
+		if ps.Duel != nil {
+			dl := ps.Duel
+			buf = append(buf, dl.WildIdx)
+			buf = appendString(buf, clampStr(dl.WildName, MaxNameLen))
+			buf = append(buf, dl.WildLevel)
+			buf = binary.LittleEndian.AppendUint16(buf, dl.MyHP)
+			buf = binary.LittleEndian.AppendUint16(buf, dl.MyMaxHP)
+			buf = binary.LittleEndian.AppendUint16(buf, dl.WildHP)
+			buf = binary.LittleEndian.AppendUint16(buf, dl.WildMaxHP)
+			buf = append(buf, dl.Turn, dl.Outcome)
+			buf = appendString(buf, clampStr(dl.LastLog, MaxMailSubjectLen))
+		}
+		if psFlag&4 != 0 {
+			buf = append(buf, ps.BeastSpecCD)
+		}
+	}
+	if p.Achievements == nil {
+		buf = append(buf, 0)
+	} else {
+		ac := p.Achievements
+		buf = append(buf, 1)
+		buf = binary.LittleEndian.AppendUint32(buf, ac.CompletedMask)
+		buf = binary.LittleEndian.AppendUint32(buf, ac.ClaimedMask)
+		buf = binary.LittleEndian.AppendUint16(buf, ac.UnlockedTitleMask)
+		buf = append(buf, ac.ActiveTitle, ac.VisitedBiomeMask, ac.ExploreClaimedMask)
+		buf = binary.LittleEndian.AppendUint16(buf, ac.TotalPoints)
+		for i := range MaxAchievements {
+			buf = binary.LittleEndian.AppendUint32(buf, ac.Progress[i])
+		}
+		buf = append(buf, ac.BiomePct[:]...)
+		st := ac.Stats
+		buf = binary.LittleEndian.AppendUint32(buf, st.TotalKills)
+		buf = binary.LittleEndian.AppendUint32(buf, st.BossKills)
+		buf = binary.LittleEndian.AppendUint32(buf, st.WorldBossKills)
+		buf = binary.LittleEndian.AppendUint64(buf, st.TotalDamageDealt)
+		buf = binary.LittleEndian.AppendUint64(buf, st.TotalHealingDone)
+		buf = binary.LittleEndian.AppendUint64(buf, st.TotalDamageTaken)
+		buf = binary.LittleEndian.AppendUint32(buf, st.TotalCrits)
+		buf = binary.LittleEndian.AppendUint32(buf, st.TotalReactions)
+		buf = binary.LittleEndian.AppendUint32(buf, st.DistanceMeters)
+		buf = binary.LittleEndian.AppendUint32(buf, st.GlideSeconds)
+		buf = binary.LittleEndian.AppendUint32(buf, st.PlayTimeSec)
+		buf = binary.LittleEndian.AppendUint32(buf, st.TotalWishes)
+		buf = binary.LittleEndian.AppendUint64(buf, st.TotalGoldEarned)
+		buf = binary.LittleEndian.AppendUint32(buf, st.GuildDonates)
+		buf = binary.LittleEndian.AppendUint32(buf, st.MailsClaimed)
+	}
+	if p.Events == nil {
+		buf = append(buf, 0)
+	} else {
+		ev := p.Events
+		evFlags := uint8(1)
+		if ev.CheckInClaimedToday {
+			evFlags |= 2
+		}
+		if ev.WorldEventRewardReady {
+			evFlags |= 4
+		}
+		buf = append(buf, evFlags, ev.FestivalID, ev.CheckInDays)
+		buf = binary.LittleEndian.AppendUint32(buf, ev.FestivalTokens)
+		for i := range 4 {
+			buf = binary.LittleEndian.AppendUint16(buf, ev.FestQuestProg[i])
+		}
+		buf = append(buf, ev.FestQuestClaimedMask)
+		buf = binary.LittleEndian.AppendUint16(buf, ev.WorldEventsCompleted)
+		buf = append(buf, ev.SeasonLevel)
+		buf = binary.LittleEndian.AppendUint16(buf, ev.SeasonXP)
+		buf = binary.LittleEndian.AppendUint16(buf, ev.SeasonRating)
+		buf = binary.LittleEndian.AppendUint16(buf, ev.SeasonPassClaimedMask)
+		for i := range 4 {
+			buf = binary.LittleEndian.AppendUint16(buf, ev.SeasonChallengeProg[i])
+		}
+		buf = append(buf, ev.SeasonChallengeClaimedMask)
+	}
+	if p.Ops == nil {
+		buf = append(buf, 0)
+	} else {
+		op := p.Ops
+		opFlag := uint8(1)
+		if op.IsGM {
+			opFlag |= 2
+		}
+		if op.Muted {
+			opFlag |= 4
+		}
+		if op.Banned {
+			opFlag |= 8
+		}
+		buf = append(buf, opFlag)
+		buf = appendString(buf, clampStr(op.BanReason, MaxNoticeLen))
+		buf = binary.LittleEndian.AppendUint16(buf, op.MallBoughtMask)
+		buf = append(buf, op.GiftRedeemedMask)
+		buf = binary.LittleEndian.AppendUint16(buf, op.AntiCheatScore)
+		buf = append(buf, op.AntiCheatFlags)
+		alerts := op.AntiCheatAlerts
+		if len(alerts) > 6 {
+			alerts = alerts[:6]
+		}
+		buf = append(buf, uint8(len(alerts)))
+		for _, al := range alerts {
+			buf = appendString(buf, clampStr(al, MaxNoticeLen))
+		}
+		anns := op.Announcements
+		if len(anns) > 6 {
+			anns = anns[:6]
+		}
+		buf = append(buf, uint8(len(anns)))
+		for _, an := range anns {
+			buf = binary.LittleEndian.AppendUint16(buf, an.ID)
+			buf = append(buf, an.Kind)
+			buf = appendString(buf, clampStr(an.Title, MaxNoticeLen))
+			buf = appendString(buf, clampStr(an.Body, MaxChatLen))
+		}
+		reps := op.Reports
+		if len(reps) > 8 {
+			reps = reps[:8]
+		}
+		buf = append(buf, uint8(len(reps)))
+		for _, rp := range reps {
+			buf = binary.LittleEndian.AppendUint16(buf, rp.ID)
+			buf = appendString(buf, clampStr(rp.Reporter, MaxNameLen))
+			buf = appendString(buf, clampStr(rp.Target, MaxNameLen))
+			buf = appendString(buf, clampStr(rp.Reason, MaxNoticeLen))
+			buf = append(buf, rp.Status)
+		}
+		bans := op.Bans
+		if len(bans) > 8 {
+			bans = bans[:8]
+		}
+		buf = append(buf, uint8(len(bans)))
+		for _, bn := range bans {
+			buf = appendString(buf, clampStr(bn.Target, MaxNameLen))
+			buf = append(buf, bn.Kind)
+			buf = appendString(buf, clampStr(bn.Reason, MaxNoticeLen))
+			buf = binary.LittleEndian.AppendUint16(buf, bn.RemainingMin)
+		}
+	}
+	if p.Realm == nil {
+		buf = append(buf, 0)
+	} else {
+		rm := p.Realm
+		rFlag := uint8(1)
+		if rm.WeeklyRankClaimed {
+			rFlag |= 2
+		}
+		buf = append(buf, rFlag)
+		buf = binary.LittleEndian.AppendUint16(buf, rm.ArenaRating)
+		buf = binary.LittleEndian.AppendUint16(buf, rm.ArenaWins)
+		buf = binary.LittleEndian.AppendUint16(buf, rm.ArenaLosses)
+		buf = append(buf, rm.ArenaStreak)
+		buf = binary.LittleEndian.AppendUint16(buf, rm.BGWins)
+		buf = binary.LittleEndian.AppendUint16(buf, rm.DuelWins)
+		buf = append(buf, rm.PvPRank, rm.HonorBoughtMask)
+		buf = appendString(buf, clampStr(rm.LastPvPSummary, MaxNoticeLen))
+		for i := range 4 {
+			buf = binary.LittleEndian.AppendUint16(buf, rm.FactionRep[i])
+		}
+		buf = binary.LittleEndian.AppendUint16(buf, rm.FactionClaimedMask)
+		buf = append(buf, rm.HomeLevel)
+		buf = binary.LittleEndian.AppendUint16(buf, rm.HomeProsperity)
+		for i := range 6 {
+			buf = append(buf, rm.HomeFurniture[i])
+		}
+		buf = binary.LittleEndian.AppendUint16(buf, rm.HomeHarvestCount)
+		for i := range 4 {
+			buf = append(buf, rm.SelfRanks[i])
+		}
+		buf = binary.LittleEndian.AppendUint32(buf, rm.PowerScore)
+		buf = binary.LittleEndian.AppendUint16(buf, rm.CodexUnlockedMask)
+		buf = binary.LittleEndian.AppendUint16(buf, rm.CodexClaimedMask)
+		for i := range 8 {
+			buf = binary.LittleEndian.AppendUint16(buf, rm.CodexKills[i])
+		}
 	}
 	return buf
 }
@@ -2434,7 +3281,7 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 	if data[0] != MsgProfile {
 		return ProfileUpdate{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
 	}
-	r := reader{b: data[1:]}
+	r := reader{b: data[1:], wire: string(data[1:])}
 	var out ProfileUpdate
 	var err error
 	if out.Level, err = r.readU16(); err != nil {
@@ -3004,7 +3851,7 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 		}
 		out.InstanceProgress = ip
 	}
-	if len(r.b) > 0 {
+	if r.remaining() > 0 {
 		ecFlag, err := r.readU8()
 		if err != nil {
 			return ProfileUpdate{}, err
@@ -3181,12 +4028,12 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			out.Economy = ec
 		}
 	}
-	if len(r.b) > 0 {
+	if r.remaining() > 0 {
 		prFlag, err := r.readU8()
 		if err != nil {
 			return ProfileUpdate{}, err
 		}
-		if prFlag != 0 {
+		if prFlag&1 != 0 {
 			pr := &ProfessionView{}
 			for i := range 6 {
 				if pr.Levels[i], err = r.readU16(); err != nil {
@@ -3207,7 +4054,445 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			if pr.TotalCrafted, err = r.readU32(); err != nil {
 				return ProfileUpdate{}, err
 			}
+			if prFlag&2 != 0 {
+				for i := range 6 {
+					if pr.Specs[i], err = r.readU8(); err != nil {
+						return ProfileUpdate{}, err
+					}
+				}
+			}
 			out.Professions = pr
+		}
+	}
+	if r.remaining() > 0 {
+		psFlag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if psFlag&1 != 0 {
+			ps := &PetSystemView{}
+			if ps.UnlockedBattleMask, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ps.ActiveBattlePet, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range 6 {
+				if ps.BattleLevels[i], err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			for i := range 6 {
+				if ps.BattleXPs[i], err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			if ps.DuelWins, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ps.TamedBeastMask, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ps.ActiveBeast, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ps.BeastStance, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if hp, err := r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			} else {
+				ps.BeastHP = int32(hp)
+			}
+			if mhp, err := r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			} else {
+				ps.BeastMaxHP = int32(mhp)
+			}
+			for i := range 4 {
+				if ps.SummonCDs[i], err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			if psFlag&2 != 0 {
+				dl := &PetDuelView{}
+				if dl.WildIdx, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.WildName, err = r.readString(MaxNameLen); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.WildLevel, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.MyHP, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.MyMaxHP, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.WildHP, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.WildMaxHP, err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.Turn, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.Outcome, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if dl.LastLog, err = r.readString(MaxMailSubjectLen); err != nil {
+					return ProfileUpdate{}, err
+				}
+				ps.Duel = dl
+			}
+			if psFlag&4 != 0 {
+				if ps.BeastSpecCD, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			out.Pets = ps
+		}
+	}
+	if r.remaining() > 0 {
+		acFlag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if acFlag != 0 {
+			ac := &AchievementSystemView{}
+			if ac.CompletedMask, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ac.ClaimedMask, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ac.UnlockedTitleMask, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ac.ActiveTitle, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ac.VisitedBiomeMask, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ac.ExploreClaimedMask, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ac.TotalPoints, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range MaxAchievements {
+				if ac.Progress[i], err = r.readU32(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			for i := range 4 {
+				if ac.BiomePct[i], err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			st := &ac.Stats
+			if st.TotalKills, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.BossKills, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.WorldBossKills, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.TotalDamageDealt, err = r.readU64(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.TotalHealingDone, err = r.readU64(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.TotalDamageTaken, err = r.readU64(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.TotalCrits, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.TotalReactions, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.DistanceMeters, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.GlideSeconds, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.PlayTimeSec, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.TotalWishes, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.TotalGoldEarned, err = r.readU64(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.GuildDonates, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if st.MailsClaimed, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			out.Achievements = ac
+		}
+	}
+	if r.remaining() > 0 {
+		evFlags, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if evFlags&1 != 0 {
+			ev := &EventSystemView{
+				CheckInClaimedToday:   evFlags&2 != 0,
+				WorldEventRewardReady: evFlags&4 != 0,
+			}
+			if ev.FestivalID, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ev.CheckInDays, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ev.FestivalTokens, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range 4 {
+				if ev.FestQuestProg[i], err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			if ev.FestQuestClaimedMask, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ev.WorldEventsCompleted, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ev.SeasonLevel, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ev.SeasonXP, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ev.SeasonRating, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ev.SeasonPassClaimedMask, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range 4 {
+				if ev.SeasonChallengeProg[i], err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			if ev.SeasonChallengeClaimedMask, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			out.Events = ev
+		}
+	}
+	if r.remaining() > 0 {
+		opFlag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if opFlag&1 != 0 {
+			op := &OpsSystemView{
+				IsGM:   opFlag&2 != 0,
+				Muted:  opFlag&4 != 0,
+				Banned: opFlag&8 != 0,
+			}
+			if op.BanReason, err = r.readString(MaxNoticeLen); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if op.MallBoughtMask, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if op.GiftRedeemedMask, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if op.AntiCheatScore, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if op.AntiCheatFlags, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			alCnt, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			if alCnt > 6 {
+				return ProfileUpdate{}, ErrLimitExceed
+			}
+			if alCnt > 0 {
+				op.AntiCheatAlerts = make([]string, alCnt)
+				for i := range int(alCnt) {
+					if op.AntiCheatAlerts[i], err = r.readString(MaxNoticeLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+				}
+			}
+			anCnt, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			if anCnt > 6 {
+				return ProfileUpdate{}, ErrLimitExceed
+			}
+			if anCnt > 0 {
+				op.Announcements = make([]AnnouncementView, anCnt)
+				for i := range int(anCnt) {
+					if op.Announcements[i].ID, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Announcements[i].Kind, err = r.readU8(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Announcements[i].Title, err = r.readString(MaxNoticeLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Announcements[i].Body, err = r.readString(MaxChatLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+				}
+			}
+			rpCnt, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rpCnt > 8 {
+				return ProfileUpdate{}, ErrLimitExceed
+			}
+			if rpCnt > 0 {
+				op.Reports = make([]PlayerReportView, rpCnt)
+				for i := range int(rpCnt) {
+					if op.Reports[i].ID, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Reports[i].Reporter, err = r.readString(MaxNameLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Reports[i].Target, err = r.readString(MaxNameLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Reports[i].Reason, err = r.readString(MaxNoticeLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Reports[i].Status, err = r.readU8(); err != nil {
+						return ProfileUpdate{}, err
+					}
+				}
+			}
+			bnCnt, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			if bnCnt > 8 {
+				return ProfileUpdate{}, ErrLimitExceed
+			}
+			if bnCnt > 0 {
+				op.Bans = make([]BanRecordView, bnCnt)
+				for i := range int(bnCnt) {
+					if op.Bans[i].Target, err = r.readString(MaxNameLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Bans[i].Kind, err = r.readU8(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Bans[i].Reason, err = r.readString(MaxNoticeLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if op.Bans[i].RemainingMin, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+				}
+			}
+			out.Ops = op
+		}
+	}
+	if r.remaining() > 0 {
+		rFlag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if rFlag&1 != 0 {
+			rm := &RealmSystemView{
+				WeeklyRankClaimed: rFlag&2 != 0,
+			}
+			if rm.ArenaRating, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.ArenaWins, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.ArenaLosses, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.ArenaStreak, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.BGWins, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.DuelWins, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.PvPRank, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.HonorBoughtMask, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.LastPvPSummary, err = r.readString(MaxNoticeLen); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range 4 {
+				if rm.FactionRep[i], err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			if rm.FactionClaimedMask, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.HomeLevel, err = r.readU8(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.HomeProsperity, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range 6 {
+				if rm.HomeFurniture[i], err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			if rm.HomeHarvestCount, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range 4 {
+				if rm.SelfRanks[i], err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			if rm.PowerScore, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.CodexUnlockedMask, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if rm.CodexClaimedMask, err = r.readU16(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			for i := range 8 {
+				if rm.CodexKills[i], err = r.readU16(); err != nil {
+					return ProfileUpdate{}, err
+				}
+			}
+			out.Realm = rm
 		}
 	}
 	return out, nil
@@ -3333,81 +4618,153 @@ func appendString(dst []byte, s string) []byte {
 	return append(dst, s...)
 }
 
+// clampStr truncates s to at most maxLen bytes on a valid UTF-8 rune boundary.
+// Keeping UTF-8 valid also avoids crashing NSGo's apple.utf16Offsets on macOS/iOS
+// (tracked upstream at https://github.com/nsgo-dev/nsgo/issues/4037).
 func clampStr(s string, maxLen int) string {
 	if len(s) <= maxLen {
 		return s
 	}
-	return s[:maxLen]
+	cut := maxLen
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
+}
+
+func extendBytes(buf []byte, n int) []byte {
+	l := len(buf)
+	if cap(buf)-l < n {
+		next := make([]byte, l+n, max(cap(buf)*2, l+n))
+		copy(next, buf)
+		return next
+	}
+	return buf[:l+n]
 }
 
 func isFinite(v float32) bool {
-	return !math.IsNaN(float64(v)) && !math.IsInf(float64(v), 0)
+	return math.Float32bits(v)&0x7f800000 != 0x7f800000
 }
 
 type reader struct {
-	b []byte
+	b    []byte
+	wire string
+	pos  int
+}
+
+func (r *reader) remaining() int {
+	return len(r.b) - r.pos
 }
 
 func (r *reader) readU8() (uint8, error) {
-	if len(r.b) < 1 {
+	if r.pos >= len(r.b) {
 		return 0, ErrTruncated
 	}
-	v := r.b[0]
-	r.b = r.b[1:]
+	v := r.b[r.pos]
+	r.pos++
 	return v, nil
 }
 
 func (r *reader) readU16() (uint16, error) {
-	if len(r.b) < 2 {
+	if r.pos+2 > len(r.b) {
 		return 0, ErrTruncated
 	}
-	v := binary.LittleEndian.Uint16(r.b[:2])
-	r.b = r.b[2:]
+	v := binary.LittleEndian.Uint16(r.b[r.pos:])
+	r.pos += 2
 	return v, nil
 }
 
 func (r *reader) readU32() (uint32, error) {
-	if len(r.b) < 4 {
+	if r.pos+4 > len(r.b) {
 		return 0, ErrTruncated
 	}
-	v := binary.LittleEndian.Uint32(r.b[:4])
-	r.b = r.b[4:]
+	v := binary.LittleEndian.Uint32(r.b[r.pos:])
+	r.pos += 4
 	return v, nil
 }
 
 func (r *reader) readU64() (uint64, error) {
-	if len(r.b) < 8 {
+	if r.pos+8 > len(r.b) {
 		return 0, ErrTruncated
 	}
-	v := binary.LittleEndian.Uint64(r.b[:8])
-	r.b = r.b[8:]
+	v := binary.LittleEndian.Uint64(r.b[r.pos:])
+	r.pos += 8
 	return v, nil
 }
 
 func (r *reader) readF32() (float32, error) {
-	u, err := r.readU32()
-	if err != nil {
-		return 0, err
+	if r.pos+4 > len(r.b) {
+		return 0, ErrTruncated
 	}
-	f := math.Float32frombits(u)
-	if !isFinite(f) {
+	u := binary.LittleEndian.Uint32(r.b[r.pos:])
+	r.pos += 4
+	if u&0x7f800000 == 0x7f800000 {
 		return 0, ErrInvalidFloat
 	}
-	return f, nil
+	return math.Float32frombits(u), nil
 }
 
 func (r *reader) readString(maxLen int) (string, error) {
-	n, err := r.readU8()
-	if err != nil {
-		return "", err
-	}
-	if int(n) > maxLen {
-		return "", ErrLimitExceed
-	}
-	if len(r.b) < int(n) {
+	if r.pos >= len(r.b) {
 		return "", ErrTruncated
 	}
-	s := string(r.b[:n])
-	r.b = r.b[n:]
+	n := int(r.b[r.pos])
+	r.pos++
+	if n > maxLen {
+		return "", ErrLimitExceed
+	}
+	if r.pos+n > len(r.b) {
+		return "", ErrTruncated
+	}
+	if n == 0 {
+		return "", nil
+	}
+	var s string
+	if len(r.wire) >= r.pos+n {
+		s = r.wire[r.pos : r.pos+n]
+	} else {
+		s = string(r.b[r.pos : r.pos+n])
+	}
+	r.pos += n
 	return s, nil
+}
+
+func (r *reader) readStringInto(dst *string, maxLen int) error {
+	pos := r.pos
+	if pos >= len(r.b) {
+		return ErrTruncated
+	}
+	n := int(r.b[pos])
+	pos++
+	if n == 0 {
+		r.pos = pos
+		*dst = ""
+		return nil
+	}
+	end := pos + n
+	if n > maxLen || end > len(r.b) {
+		return r.readStringErr(n, maxLen)
+	}
+	raw := r.b[pos:end]
+	r.pos = end
+	if len(*dst) == n && *dst == string(raw) {
+		return nil
+	}
+	r.assignStringInto(dst, raw)
+	return nil
+}
+
+func (r *reader) readStringErr(n, maxLen int) error {
+	if n > maxLen {
+		return ErrLimitExceed
+	}
+	return ErrTruncated
+}
+
+func (r *reader) assignStringInto(dst *string, raw []byte) {
+	if len(r.wire) >= r.pos {
+		*dst = r.wire[r.pos-len(raw) : r.pos]
+	} else {
+		*dst = string(raw)
+	}
 }

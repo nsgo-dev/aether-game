@@ -145,18 +145,20 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 		notice = msg
 
 	case arg == protocol.EconActSpendCrystals160:
-		if err := p.profile.SpendCrystals(160); err != nil {
-			w.markProfileDirty(p.peerID, "星辉结晶不足（需 160）")
+		res, err := p.profile.PullWish(1)
+		if err != nil {
+			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		notice = "星光祈愿消耗 160 星辉结晶"
+		notice = fmt.Sprintf("星光单抽获得 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
 
 	case arg == protocol.EconActSpendCrystals1600:
-		if err := p.profile.SpendCrystals(1600); err != nil {
-			w.markProfileDirty(p.peerID, "星辉结晶不足（需 1600）")
+		res, err := p.profile.PullWish(10)
+		if err != nil {
+			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		notice = "星光十连祈愿消耗 1600 星辉结晶"
+		notice = fmt.Sprintf("星光十连获得最高 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
 
 	case arg == protocol.EconActRefreshAH:
 		p.profile.RefreshAuctionMarket()
@@ -473,10 +475,10 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 		p.profile.Gold = p.profile.Gold - int(tr.myGold) + int(other.trade.myGold)
 		other.profile.Gold = other.profile.Gold - int(other.trade.myGold) + int(tr.myGold)
 		for _, it := range other.trade.myItems {
-			_, _ = p.profile.Bag.Add(it.ItemID, int(it.Count))
+			p.profile.AddBagItemOrMail(it.ItemID, int(it.Count), other.name, "玩家交易物品补发")
 		}
 		for _, it := range tr.myItems {
-			_, _ = other.profile.Bag.Add(it.ItemID, int(it.Count))
+			other.profile.AddBagItemOrMail(it.ItemID, int(it.Count), p.name, "玩家交易物品补发")
 		}
 		pName, oName := p.name, other.name
 		p.trade = nil
@@ -498,16 +500,7 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 		gained = append(gained, fmt.Sprintf("+%d 金", tr.partnerGold))
 	}
 	for _, it := range tr.partnerItems {
-		if _, err := p.profile.Bag.Add(it.ItemID, int(it.Count)); err != nil {
-			p.profile.PushMail(progression.MailRecord{
-				Sender:    tr.partnerName + "-" + tr.partnerRealm,
-				Date:      time.Now().Format("01/02"),
-				Subject:   "交易物品补发",
-				Body:      "行囊已满，交易所得物品已寄至您的邮箱。",
-				ItemID:    it.ItemID,
-				ItemCount: it.Count,
-			})
-		}
+		p.profile.AddBagItemOrMail(it.ItemID, int(it.Count), tr.partnerName+"-"+tr.partnerRealm, "交易物品补发")
 		gained = append(gained, fmt.Sprintf("%s ×%d", w.itemDisplayName(it.ItemID), it.Count))
 	}
 	partnerFull := tr.partnerName + "-" + tr.partnerRealm

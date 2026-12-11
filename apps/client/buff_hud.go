@@ -136,6 +136,55 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 			hint: "点击图标可取消此卷轴效果",
 			icon: lucide.Wind, accent: core.RGB(0x2dd4bf), bg: core.RGBA(0x042f2e, 0.92), border: core.RGB(0x14b8a6), cancelable: true,
 		}
+	case protocol.BuffFlaskArcane:
+		return buffVisualMeta{
+			name: "星穹奥能合剂", category: "炼金合剂",
+			desc: "每秒回蓝 +5 · 技能冷却 -10% · 元素反应增伤 +15%",
+			hint: "点击图标可取消此合剂效果",
+			icon: lucide.FlaskConical, accent: core.RGB(0xc084fc), bg: core.RGBA(0x2e1065, 0.92), border: core.RGB(0xa855f7), cancelable: true,
+		}
+	case protocol.BuffWhetstoneStar:
+		return buffVisualMeta{
+			name: "星铁磨刀石", category: "锻造淬刃",
+			desc: "武器伤害输出 +12% · 暴击率 +6%（持续 5 分钟）",
+			hint: "点击图标可取消此淬刃效果",
+			icon: lucide.Swords, accent: core.RGB(0xfbbf24), bg: core.RGBA(0x451a03, 0.92), border: core.RGB(0xf59e0b), cancelable: true,
+		}
+	case protocol.BuffRocketBoots:
+		return buffVisualMeta{
+			name: "疾风喷射推进", category: "工程装置",
+			desc: "火箭推进全速冲刺：移动速度 +55%（持续 12 秒）",
+			hint: "点击图标可取消此推进效果",
+			icon: lucide.Zap, accent: core.RGB(0x38bdf8), bg: core.RGBA(0x082f49, 0.92), border: core.RGB(0x0ea5e9), cancelable: true,
+		}
+	case protocol.BuffCookedSkewers:
+		return buffVisualMeta{
+			name: "星焰风味烤串", category: "烹饪料理",
+			desc: "暴击率 +6% · 移动速度 +10%（持续 5 分钟）",
+			hint: "点击图标可取消此料理效果",
+			icon: lucide.Utensils, accent: core.RGB(0xfb923c), bg: core.RGBA(0x431407, 0.92), border: core.RGB(0xf97316), cancelable: true,
+		}
+	case protocol.BuffBattlePetAura:
+		return buffVisualMeta{
+			name: "宠物光环", category: "伙伴光环",
+			desc: "出战战斗宠物提供的常驻属性光环（随宠物等级成长）",
+			hint: "按 F4 打开伙伴与召唤中心管理",
+			icon: lucide.Sparkles, accent: core.RGB(0xc084fc), bg: core.RGBA(0x2e1065, 0.92), border: core.RGB(0xa855f7), cancelable: false,
+		}
+	case protocol.BuffFestivalBlessing:
+		return buffVisualMeta{
+			name: "节日星辉赐福", category: "节日祝福",
+			desc: "庆典星辉庇护：伤害 +10% · 治疗 +10% · 移速 +10% · 暴击 +4%",
+			hint: "点击图标可取消此节日赐福",
+			icon: lucide.Star, accent: core.RGB(0xfde047), bg: core.RGBA(0x3b1f5e, 0.94), border: core.RGB(0xfacc15), cancelable: true,
+		}
+	case protocol.BuffHomesteadRested:
+		return buffVisualMeta{
+			name: "庄园休憩赐福", category: "庄园增益",
+			desc: "在星穹庄园充分休憩：伤害 +12% · 治疗 +12% · 移速 +10% · 暴击 +5%",
+			hint: "点击图标可取消此庄园赐福，按 F9 管理星穹庄园",
+			icon: lucide.Castle, accent: core.RGB(0x5eead4), bg: core.RGBA(0x134e4a, 0.94), border: core.RGB(0x14b8a6), cancelable: true,
+		}
 	case protocol.BuffAbyssalCurse:
 		return buffVisualMeta{
 			name: "深渊诅咒", category: "负面减益",
@@ -205,6 +254,12 @@ func buffMetaForView(bf protocol.BuffView) buffVisualMeta {
 			meta.accent = theme.accent
 			meta.border = theme.accent
 		}
+	} else if bf.Kind == protocol.BuffBattlePetAura && bf.Stacks >= 1 && int(bf.Stacks) <= len(progression.BattlePetCatalog) {
+		def := progression.BattlePetCatalog[bf.Stacks-1]
+		meta.name = "宠物 · " + def.Name
+		meta.desc = def.AuraDesc
+		meta.accent = core.RGB(def.ColorRGB)
+		meta.border = core.RGB(def.AccentRGB)
 	}
 	return meta
 }
@@ -306,7 +361,7 @@ func (a *clientApp) playerBuffBar() core.Node {
 								core.Show{
 									When: func() bool {
 										bf, ok := getBuff()
-										return ok && bf.Kind != protocol.BuffMounted && bf.Stacks > 1
+										return ok && bf.Kind != protocol.BuffMounted && bf.Kind != protocol.BuffBattlePetAura && bf.Stacks > 1
 									},
 									Then: func(*core.Scope) core.Node {
 										return core.View{
@@ -584,7 +639,7 @@ func (a *clientApp) buffTooltipOverlay() core.Node {
 										ContentFunc: func() string {
 											bf, _ := a.resolveHoveredBuff()
 											meta := buffMetaForView(bf)
-											if bf.Kind != protocol.BuffMounted && bf.Stacks > 1 {
+											if bf.Kind != protocol.BuffMounted && bf.Kind != protocol.BuffBattlePetAura && bf.Stacks > 1 {
 												return fmt.Sprintf("%s ×%d", meta.name, bf.Stacks)
 											}
 											return meta.name

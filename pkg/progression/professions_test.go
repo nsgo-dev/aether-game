@@ -104,3 +104,91 @@ func TestProfessionsGatheringCraftingTrainingAndStatPassives(t *testing.T) {
 		t.Fatalf("ProfessionState round-trip mismatch: got=%+v want=%+v", p2.Professions, p.Professions)
 	}
 }
+
+func TestProfessionsRecipesCatalogSpecsReagentBankAndBatch5(t *testing.T) {
+	b, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+
+	// 1. Validate all 30 profession recipes have valid items & 6 recipes per crafting discipline.
+	var counts [data.ProfessionCount]int
+	for i, rec := range data.ProfessionRecipes {
+		if _, ok := b.Items.Item(rec.OutputItem); !ok {
+			t.Fatalf("recipe #%d (%s) unknown OutputItem %q", i, rec.ID, rec.OutputItem)
+		}
+		for _, ing := range rec.Inputs {
+			if _, ok := b.Items.Item(ing.ItemID); !ok {
+				t.Fatalf("recipe #%d (%s) unknown Input %q", i, rec.ID, ing.ItemID)
+			}
+		}
+		counts[rec.Profession]++
+	}
+	for prof := data.ProfAlchemy; prof < data.ProfessionCount; prof++ {
+		if counts[prof] != 6 {
+			t.Fatalf("expected 6 recipes for profession %d, got %d", prof, counts[prof])
+		}
+	}
+
+	p, err := progression.NewProfile(b, "匠魂", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	p.Gold = 5000
+	for i := range data.ProfessionCount {
+		p.Professions.Levels[i] = 15
+	}
+
+	// 2. Reagent Bank Crafting: move all materials to Bank and craft directly from Warehouse!
+	_, _ = p.Bag.Add("sunleaf-herb", 20)
+	_, _ = p.DepositAllMaterialsToBank()
+	if p.Bag.Count("sunleaf-herb") != 0 || p.Bank.Count("sunleaf-herb") < 20 {
+		t.Fatalf("expected sunleaf-herb moved to bank: bag=%d bank=%d", p.Bag.Count("sunleaf-herb"), p.Bank.Count("sunleaf-herb"))
+	}
+	craftRes, err := p.CraftProfessionRecipe(0, 5, 777) // Batch x5 Health Potion
+	if err != nil {
+		t.Fatalf("CraftProfessionRecipe x5 from Reagent Bank: %v", err)
+	}
+	if !craftRes.UsedBankMats || craftRes.OutputQty < 15 {
+		t.Fatalf("expected UsedBankMats=true and OutputQty>=15, got %+v", craftRes)
+	}
+
+	// 3. Specializations boost passives, discounts, and gathering perks.
+	baseStats := p.ProfessionStatBonuses()
+	if name, err := p.SelectProfessionSpec(data.ProfBlacksmithing, 1); err != nil || name == "" {
+		t.Fatalf("SelectProfessionSpec(BS, 1): name=%q err=%v", name, err)
+	}
+	bsSpec1Stats := p.ProfessionStatBonuses()
+	if bsSpec1Stats.PowerBonus <= baseStats.PowerBonus {
+		t.Fatalf("expected BS Spec 1 to boost PowerBonus: before=%.2f after=%.2f", baseStats.PowerBonus, bsSpec1Stats.PowerBonus)
+	}
+	if _, err := p.SelectProfessionSpec(data.ProfAlchemy, 2); err != nil {
+		t.Fatalf("SelectProfessionSpec(Alchemy, 2): %v", err)
+	}
+	recFlask := data.ProfessionRecipes[20]
+	if eff := p.EffectiveRecipeGoldCost(recFlask); eff >= recFlask.GoldCost {
+		t.Fatalf("expected Alchemy Spec 2 gold discount: base=%d eff=%d", recFlask.GoldCost, eff)
+	}
+
+	// 4. Gathering Spec 2 guarantees bonus rare drop & +50% Gold.
+	if _, err := p.SelectProfessionSpec(data.ProfGathering, 2); err != nil {
+		t.Fatalf("SelectProfessionSpec(Gathering, 2): %v", err)
+	}
+	gRes, err := p.GatherNode(0, 12345)
+	if err != nil {
+		t.Fatalf("GatherNode with Spec 2: %v", err)
+	}
+	if gRes.BonusQty < 1 {
+		t.Fatalf("expected Gathering Spec 2 guaranteed bonus drop, got %+v", gRes)
+	}
+
+	// 5. Snapshot -> Restore round-trip preserves Specs.
+	snap := p.Snapshot()
+	p2, _ := progression.NewProfile(b, "匠魂", 0)
+	if err := p2.Restore(snap); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if p2.Professions.Specs != p.Professions.Specs {
+		t.Fatalf("Specs round-trip mismatch: got=%+v want=%+v", p2.Professions.Specs, p.Professions.Specs)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -59,6 +60,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	p, ok := w.players[peer]
 	if !ok || p.isBot {
 		return
+	}
+	if !(cmd.Kind == protocol.CmdOpsAction && cmd.Arg == protocol.OpsActGMClearAntiCheat && w.ensureOpsHub().IsGMName(p.name)) {
+		if !w.checkCommandAntiCheat(p, cmd) {
+			return
+		}
 	}
 	switch cmd.Kind {
 	case protocol.CmdAutoEquip:
@@ -268,7 +274,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				heal := math.Round(p.maxHealth * 0.35)
 				cur := p.sheet.Value("health")
 				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
-				p.stamina = min(100, p.stamina+30)
+				p.stamina = min(p.maxStamina(), p.stamina+30)
 				w.persistProfile(p)
 				w.markProfileDirty(p.peerID, fmt.Sprintf("享用秘制冰川银鱼：恢复 %.0f 生命与 30 体力", heal))
 				w.emitEvent(protocol.CombatEvent{
@@ -299,6 +305,71 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 					Label:      "蜂蜜烤肉",
 				})
 			}
+		case "cooked-skewers":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				heal := math.Round(p.maxHealth * 0.30)
+				cur := p.sheet.Value("health")
+				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
+				w.applyNamedBuff(p, "item:cooked-skewers", "cooked-skewers-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, fmt.Sprintf("享用星焰风味烤串：恢复 %.0f 生命，暴击 +6%% · 移速 +10%%", heal))
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Value:      int32(heal),
+					Label:      "星焰烤串",
+				})
+			}
+		case "feast-royal":
+			w.useRoyalBanquet(p, slot)
+		case "flask-arcane":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				w.applyNamedBuff(p, "item:flask-arcane", "flask-arcane-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "饮用星穹奥能合剂（回蓝 +5/s · 冷却 -10% · 元素反应 +15%）")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "星穹奥能合剂",
+				})
+			}
+		case "whetstone-star":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				w.applyNamedBuff(p, "item:whetstone-star", "whetstone-star-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "涂抹星铁磨刀石（武器伤害 +12% · 暴击 +6%）")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "星铁磨刀石",
+				})
+			}
+		case "rocket-boots":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				p.stamina = min(p.maxStamina(), p.stamina+50)
+				w.applyNamedBuff(p, "item:rocket-boots", "rocket-boots-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "启动疾风喷射推进器（12秒移速 +55% · 恢复 50 体力）")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "喷射推进!",
+				})
+			}
+		case "arcane-bomb":
+			w.useArcaneBomb(p, slot)
 		case "feast-starlight":
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:feast-starlight", "feast-starlight-buff")
@@ -406,13 +477,21 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			return
 		}
 		outfitIdx := cmd.Arg % 12
-		p.profile.UnlockedOutfits |= 1 << outfitIdx
+		cost, err := p.profile.UnlockOutfit(outfitIdx)
+		if err != nil {
+			w.markProfileDirty(p.peerID, err.Error())
+			return
+		}
 		p.appearance.OutfitColor = outfitIdx
 		p.appearance.CosmeticFlags |= protocol.CosmeticOutfitTransmog
 		p.appearance = p.appearance.Normalize()
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Unlocked and equipped new outfit")
+		if cost > 0 {
+			w.markProfileDirty(p.peerID, fmt.Sprintf("消耗 %d 星辉结晶解锁并穿戴新外观", cost))
+		} else {
+			w.markProfileDirty(p.peerID, "已穿戴外观")
+		}
 
 	case protocol.CmdSortBag:
 		if p.profile == nil {
@@ -447,10 +526,18 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.markProfileDirty(p.peerID, fmt.Sprintf("Salvaged %s (+%dg, +%d shards)", name, gold, shards))
 
 	case protocol.CmdEnterDungeon:
+		if !w.isRoomLeader(p) {
+			w.markProfileDirty(p.peerID, "仅队长可开启副本")
+			return
+		}
 		w.enterDungeon(cmd.Arg)
 
 	case protocol.CmdReturnHub:
 		if w.zone == protocol.ZoneDungeon {
+			if !w.isRoomLeader(p) {
+				w.markProfileDirty(p.peerID, "仅队长可将队伍传回主城")
+				return
+			}
 			w.returnToHub()
 		}
 
@@ -752,9 +839,17 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, "Waypoint not yet unlocked")
 			return
 		}
+		if w.zone != protocol.ZoneHub && !w.isRoomLeader(p) {
+			w.markProfileDirty(p.peerID, "副本中仅队长可全队传送回主城")
+			return
+		}
 		w.teleportPlayer(p, wp.X, wp.Z, wp.Name)
 
 	case protocol.CmdSetDifficulty:
+		if !w.isRoomLeader(p) {
+			w.markProfileDirty(p.peerID, "仅队长可切换副本难度")
+			return
+		}
 		if cmd.Arg >= data.DifficultyCount {
 			cmd.Arg = data.DifficultyCount - 1
 		}
@@ -1083,6 +1178,21 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdProfessionAction:
 		w.handleProfessionAction(p, cmd.Arg)
+
+	case protocol.CmdPetAction:
+		w.handlePetAction(p, cmd.Arg)
+
+	case protocol.CmdAchievementAction:
+		w.handleAchievementAction(p, cmd.Arg)
+
+	case protocol.CmdEventAction:
+		w.handleEventAction(p, cmd.Arg)
+
+	case protocol.CmdOpsAction:
+		w.handleOpsAction(p, cmd.Arg)
+
+	case protocol.CmdRealmAction:
+		w.handleRealmAction(p, cmd.Arg)
 	}
 }
 
@@ -1112,7 +1222,20 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if lower == "/help" {
 		return protocol.ChatMessage{
 			Sender: "System",
-			Text:   "Commands: /roll [max], /ready, /help",
+			Text:   "Commands: /roll [max], /ready, /report <name> <reason>, /redeem <code>, /gm <subcmd>, /help",
+			System: true,
+		}, true
+	}
+	if outMsg, handled := w.handleOpsChatCommand(p, text, lower); handled {
+		return outMsg, true
+	}
+	if outMsg, handled := w.handleRealmChatCommand(p, text, lower); handled {
+		return outMsg, true
+	}
+	if reason, muted := w.ensureOpsHub().IsMuted(p.name); muted {
+		return protocol.ChatMessage{
+			Sender: "System",
+			Text:   fmt.Sprintf("您当前处于禁言状态（%s），无法发送消息", reason),
 			System: true,
 		}, true
 	}
@@ -1223,33 +1346,28 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 				codGold = c
 			}
 		}
-		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
-		if err != nil {
-			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：" + err.Error(), System: true}, true
-		}
-		// Deliver live to room peer if matched, otherwise cross-realm NPC receipt/COD payout!
-		deliveredLive := false
+		var liveRecipient *playerState
 		for _, id := range w.sortedPeerIDs() {
 			other := w.players[id]
 			if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
 				continue
 			}
 			if strings.EqualFold(other.name, recipient) {
-				other.profile.PushMail(sent)
-				w.persistProfile(other)
-				w.markProfileDirty(other.peerID, fmt.Sprintf("收到来自 %s 的新邮件", p.name))
-				deliveredLive = true
+				liveRecipient = other
 				break
 			}
 		}
-		if !deliveredLive && codGold > 0 {
-			// Cross-realm recipient pays COD immediately and mails back the Gold!
-			p.profile.PushMail(progression.MailRecord{
-				Sender:  recipient,
-				Subject: fmt.Sprintf("付费取件已结清：%d 金", codGold),
-				Body:    fmt.Sprintf("%s 已签收你的付费取件邮件并支付 %d 金。", recipient, codGold),
-				Gold:    uint32(codGold),
-			})
+		if codGold > 0 && liveRecipient == nil {
+			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：付费取件（COD）仅支持寄送给当前在线的真实玩家", System: true}, true
+		}
+		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
+		if err != nil {
+			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：" + err.Error(), System: true}, true
+		}
+		if liveRecipient != nil {
+			liveRecipient.profile.PushMail(sent)
+			w.persistProfile(liveRecipient)
+			w.markProfileDirty(liveRecipient.peerID, fmt.Sprintf("收到来自 %s 的新邮件", p.name))
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
@@ -1415,6 +1533,7 @@ func (w *World) returnToHub() {
 	for idx, id := range ids {
 		p := w.players[id]
 		p.caster.Reset()
+		p.hasActiveCD = false
 		p.threat = 0
 		p.lastClear = nil
 		p.x, p.z = spawnPosForIndex(idx)
@@ -1426,17 +1545,23 @@ func (w *World) returnToHub() {
 	}
 }
 
-func (w *World) initPlayerProfile(p *playerState) {
+func (w *World) initPlayerProfile(p *playerState) error {
 	if p.isBot {
-		return
+		return nil
 	}
 	prof, err := progression.NewProfile(w.bundle, p.name, p.classIdx)
 	if err != nil {
-		return
+		return fmt.Errorf("sim: new profile %q: %w", p.name, err)
 	}
 	if w.store != nil {
-		if snap, ok, err := w.store.Load(p.name); err == nil && ok {
-			_ = prof.Restore(snap)
+		snap, ok, err := w.store.Load(p.name)
+		if err != nil {
+			return fmt.Errorf("sim: load profile %q: %w", p.name, err)
+		}
+		if ok {
+			if err := prof.Restore(snap); err != nil {
+				return fmt.Errorf("sim: restore profile %q: %w", p.name, err)
+			}
 			prof.Class = p.classIdx
 			prof.Gender = p.gender
 			prof.Appearance = p.appearance
@@ -1453,8 +1578,9 @@ func (w *World) initPlayerProfile(p *playerState) {
 		}
 	}
 	w.applyProfileStats(p, true)
-	w.persistProfile(p)
 	w.markProfileDirty(p.peerID, notice)
+	w.persistProfile(p)
+	return nil
 }
 
 func (w *World) applyProfileStats(p *playerState, refill bool) {
@@ -1487,13 +1613,20 @@ func (w *World) applyProfileStats(p *playerState, refill bool) {
 	if p.caster != nil {
 		p.caster.Sheet = sheet
 	}
+	p.buffsDirty = true
+	refreshPlayerGearVis(p)
 }
 
 func (w *World) persistProfile(p *playerState) {
 	if p.isBot || p.profile == nil || w.store == nil {
 		return
 	}
-	_ = w.store.Save(p.profile.Snapshot())
+	if err := w.store.Save(p.profile.Snapshot()); err != nil {
+		w.lastSaveErr = err
+		w.saveErrCount++
+		w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[存档系统] 保存 %s 失败: %v", p.name, err))
+		w.markProfileDirty(p.peerID, "警告：存档写入失败，请联系管理员检查存储服务")
+	}
 }
 
 func (w *World) awardVictoryRewards() {
@@ -1513,6 +1646,7 @@ func (w *World) awardVictoryRewards() {
 		}
 		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, w.keystoneLevel, clearSec)
 		_, _ = p.profile.GrantDungeonCurrencies(w.difficulty, enc.IsRaid)
+		w.onRealmBossClear(p, w.encounterIdx)
 		clearDrops := make([]protocol.BagItemView, 0, len(res.Drops))
 		for _, d := range res.Drops {
 			clearDrops = append(clearDrops, protocol.BagItemView{
@@ -1791,6 +1925,11 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		InstanceProgress:    prof.BuildInstanceProgressView(w.bundle.Encounters.Encounters),
 		Economy:             w.buildEconomyView(p),
 		Professions:         prof.BuildProfessionView(),
+		Pets:                w.buildPetSystemView(p),
+		Achievements:        prof.AchievementSystemView(),
+		Events:              prof.EventSystemView(time.Now()),
+		Ops:                 w.buildOpsSystemView(p),
+		Realm:               w.buildRealmSystemView(p),
 	}
 }
 

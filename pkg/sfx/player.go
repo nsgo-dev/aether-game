@@ -34,6 +34,7 @@ func NewBank(cx *core.Scope) *Bank {
 	m.SetDefaultVolume("music", 0.28)
 	b.mixer = m
 	b.music = m.Music("music")
+	b.music.Loop = true
 
 	for _, cue := range AllCues() {
 		c := cue
@@ -113,7 +114,7 @@ func (b *Bank) startZoneBGM() {
 	} else {
 		wav = HubBGMBytes()
 	}
-	b.music.Play(audio.Source{Data: wav}, 500*time.Millisecond)
+	b.music.PlayLooped(audio.Source{Data: wav}, 0, 500*time.Millisecond)
 }
 
 // StopBGM fades out and stops active background music.

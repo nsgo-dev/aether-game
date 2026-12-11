@@ -3,8 +3,14 @@ package progression
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/game/pkg/quest"
+)
+
+const (
+	// MaxDailyFriendGifts caps daily friend gift sends and claims per character across remove/re-add cycles.
+	MaxDailyFriendGifts uint8 = 8
 )
 
 const (
@@ -129,7 +135,7 @@ func (p *Profile) AddFriend(name string) (FriendRecord, error) {
 		Zone:        "晨曦港",
 		Online:      true,
 		Affinity:    20,
-		GiftPending: true,
+		GiftPending: false,
 	}
 	p.Friends = append([]FriendRecord{rec}, p.Friends...)
 	return rec, nil
@@ -203,11 +209,27 @@ func addAffinityCapped(cur, delta uint16) uint16 {
 	return cur + delta
 }
 
+func (p *Profile) ensureFriendGiftCycle(now time.Time) {
+	today := DailyCycleKey(now)
+	if p.FriendGiftDate != today {
+		p.FriendGiftDate = today
+		p.FriendGiftsSentToday = 0
+		p.FriendGiftsClaimedToday = 0
+		for i := range p.Friends {
+			p.Friends[i].GiftedToday = false
+		}
+	}
+}
+
 // SendFriendGift sends today's friendship gift to friend idx, raising affinity
 // and awarding reciprocity Gold + Aether Shard.
 func (p *Profile) SendFriendGift(idx int) (string, error) {
+	p.ensureFriendGiftCycle(time.Now())
 	if idx < 0 || idx >= len(p.Friends) {
 		return "", fmt.Errorf("progression: invalid friend index %d", idx)
+	}
+	if p.FriendGiftsSentToday >= MaxDailyFriendGifts {
+		return "", fmt.Errorf("今日好友赠礼已达上限（%d/%d）", p.FriendGiftsSentToday, MaxDailyFriendGifts)
 	}
 	f := &p.Friends[idx]
 	if f.Blocked {
@@ -217,10 +239,11 @@ func (p *Profile) SendFriendGift(idx int) (string, error) {
 		return f.Name, fmt.Errorf("progression: already gifted %q today", f.Name)
 	}
 	f.GiftedToday = true
+	p.FriendGiftsSentToday++
 	f.Affinity = addAffinityCapped(f.Affinity, 25)
 	p.Gold += 15
-	_, _ = p.Bag.Add("aether-shard", 1)
-	if f.Online {
+	p.AddBagItemOrMail("aether-shard", 1, "好友互赠", "好友回礼补发：以太碎片")
+	if f.Online && p.FriendGiftsClaimedToday < MaxDailyFriendGifts {
 		f.GiftPending = true
 	}
 	p.RecordQuestEvent(quest.Collected{Item: "social-act", Amount: 1}.Event())
@@ -230,14 +253,19 @@ func (p *Profile) SendFriendGift(idx int) (string, error) {
 // ClaimFriendGift claims a pending gift from friend idx, granting Gold, a real
 // supply item (aether-shard x2 or health-potion x1), and +20 affinity.
 func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string, qty int, err error) {
+	p.ensureFriendGiftCycle(time.Now())
 	if idx < 0 || idx >= len(p.Friends) {
 		return "", 0, "", 0, fmt.Errorf("progression: invalid friend index %d", idx)
+	}
+	if p.FriendGiftsClaimedToday >= MaxDailyFriendGifts {
+		return "", 0, "", 0, fmt.Errorf("今日好友收礼已达上限（%d/%d）", p.FriendGiftsClaimedToday, MaxDailyFriendGifts)
 	}
 	f := &p.Friends[idx]
 	if f.Blocked || !f.GiftPending {
 		return f.Name, 0, "", 0, fmt.Errorf("progression: no pending gift from %q", f.Name)
 	}
 	f.GiftPending = false
+	p.FriendGiftsClaimedToday++
 	f.Affinity = addAffinityCapped(f.Affinity, 20)
 	gold = 25
 	p.Gold += gold
@@ -248,7 +276,7 @@ func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string
 		itemID = "health-potion"
 		qty = 1
 	}
-	_, _ = p.Bag.Add(itemID, qty)
+	p.AddBagItemOrMail(itemID, qty, "好友赠礼", "好友礼物补发")
 	return f.Name, gold, itemID, qty, nil
 }
 

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -21,37 +22,62 @@ type minimapEntity struct {
 	down      bool
 }
 
+type minimapPet struct {
+	x, z float32
+	kind uint8
+}
+
 type minimapSnapshot struct {
 	zone          uint8
 	encounterIdx  uint8
 	camYaw        float32
 	players       []minimapEntity
+	pets          []minimapPet
 	hasBoss       bool
 	bossX, bossZ  float32
 	bossInterrupt bool
 	teleKind      uint8
 	teleX, teleZ  float32
 	teleRadius    float32
+	hasWE         bool
+	weX, weZ      float32
+	weRadius      float32
 	adds          [][2]float32
 }
 
 func buildMinimapSnapshot(snap protocol.Snapshot, localPeer, allyTarget netplay.PeerID, camYaw float32) minimapSnapshot {
-	ms := minimapSnapshot{
-		zone:          snap.Zone,
-		encounterIdx:  snap.EncounterIndex,
-		camYaw:        camYaw,
-		hasBoss:       snap.Zone == protocol.ZoneDungeon && snap.Boss.HP > 0,
-		bossX:         snap.Boss.X,
-		bossZ:         snap.Boss.Z,
-		bossInterrupt: snap.Boss.Flags&protocol.BossFlagInterruptible != 0,
-		teleKind:      snap.Boss.TelegraphKind,
-		teleX:         snap.Boss.TelegraphX,
-		teleZ:         snap.Boss.TelegraphZ,
-		teleRadius:    snap.Boss.TelegraphRadius,
+	var ms minimapSnapshot
+	buildMinimapSnapshotInto(&ms, snap, localPeer, allyTarget, camYaw)
+	return ms
+}
+
+func buildMinimapSnapshotInto(dst *minimapSnapshot, snap protocol.Snapshot, localPeer, allyTarget netplay.PeerID, camYaw float32) {
+	dst.zone = snap.Zone
+	dst.encounterIdx = snap.EncounterIndex
+	dst.camYaw = camYaw
+	dst.hasBoss = snap.Zone == protocol.ZoneDungeon && snap.Boss.HP > 0
+	dst.bossX = snap.Boss.X
+	dst.bossZ = snap.Boss.Z
+	dst.bossInterrupt = snap.Boss.Flags&protocol.BossFlagInterruptible != 0
+	dst.teleKind = snap.Boss.TelegraphKind
+	dst.teleX = snap.Boss.TelegraphX
+	dst.teleZ = snap.Boss.TelegraphZ
+	dst.teleRadius = snap.Boss.TelegraphRadius
+	dst.hasWE = snap.Zone == protocol.ZoneHub && snap.WorldEvent != nil && snap.WorldEvent.Active
+	if dst.hasWE {
+		dst.weX = snap.WorldEvent.X
+		dst.weZ = snap.WorldEvent.Z
+		dst.weRadius = snap.WorldEvent.Radius
+	} else {
+		dst.weX, dst.weZ, dst.weRadius = 0, 0, 0
 	}
-	ms.players = make([]minimapEntity, 0, len(snap.Players))
+	if cap(dst.players) < len(snap.Players) {
+		dst.players = make([]minimapEntity, 0, len(snap.Players))
+	} else {
+		dst.players = dst.players[:0]
+	}
 	for _, p := range snap.Players {
-		ms.players = append(ms.players, minimapEntity{
+		dst.players = append(dst.players, minimapEntity{
 			x:         p.X,
 			z:         p.Z,
 			yaw:       p.Yaw,
@@ -62,14 +88,33 @@ func buildMinimapSnapshot(snap protocol.Snapshot, localPeer, allyTarget netplay.
 		})
 	}
 	if len(snap.Adds) > 0 {
-		ms.adds = make([][2]float32, 0, len(snap.Adds))
+		if cap(dst.adds) < len(snap.Adds) {
+			dst.adds = make([][2]float32, 0, len(snap.Adds))
+		} else {
+			dst.adds = dst.adds[:0]
+		}
 		for _, add := range snap.Adds {
 			if add.HP > 0 {
-				ms.adds = append(ms.adds, [2]float32{add.X, add.Z})
+				dst.adds = append(dst.adds, [2]float32{add.X, add.Z})
 			}
 		}
+	} else {
+		dst.adds = dst.adds[:0]
 	}
-	return ms
+	if len(snap.Pets) > 0 {
+		if cap(dst.pets) < len(snap.Pets) {
+			dst.pets = make([]minimapPet, 0, len(snap.Pets))
+		} else {
+			dst.pets = dst.pets[:0]
+		}
+		for _, pe := range snap.Pets {
+			if pe.Kind == protocol.PetKindHunterBeast || pe.Kind == protocol.PetKindSummon {
+				dst.pets = append(dst.pets, minimapPet{x: pe.X, z: pe.Z, kind: pe.Kind})
+			}
+		}
+	} else {
+		dst.pets = dst.pets[:0]
+	}
 }
 
 func (a *clientApp) minimapWidget() core.Node {
@@ -131,7 +176,151 @@ func (a *clientApp) minimapWidget() core.Node {
 					if ms == nil {
 						return
 					}
-					drawMinimap(d, float32(size.Width), float32(size.Height), *ms, false)
+					var gMask uint16
+					if pv := a.activeProfessions(); pv != nil {
+						gMask = pv.GatheredMask
+					}
+					drawMinimap(d, float32(size.Width), float32(size.Height), *ms, false, gMask, a.minimapZoom.Get(), a.minimapRotate.Get(), a.minimapFilters.Get())
+				},
+			},
+			// Compact Minimap Control Bar: Live (X, Z) coords + Zoom (-/+) + Rotate (北/转) + Layer Filter
+			core.View{
+				Style: core.Style{
+					Direction:      core.Row,
+					AlignItems:     core.AlignCenter,
+					JustifyContent: core.JustifySpaceBetween,
+					Width:          core.Pt(164),
+					Gap:            3,
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Background: aeHudDarkLite, BorderWidth: 1, BorderColor: core.RGBA(0xf3d48a, 0.35), CornerRadius: 999, Padding: core.Symmetric(2, 6)},
+						Children: []core.Node{
+							core.Text{
+								TestID: "minimap-coords",
+								ContentFunc: func() string {
+									vm := a.hud.Get()
+									return fmt.Sprintf("%.0f, %.0f", vm.selfX, vm.selfZ)
+								},
+								Style: core.Style{Color: aeGoldText, FontSize: 9, FontWeight: core.FontWeightBold},
+							},
+						},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, Gap: 3},
+						Children: []core.Node{
+							base.Button{
+								TestID: "minimap-zoom-out",
+								OnPress: func(core.PressEvent) {
+									z := a.minimapZoom.Get()
+									if z > 1.2 {
+										a.minimapZoom.Set(1.0)
+									} else {
+										a.minimapZoom.Set(0.75)
+									}
+									a.saveUIConfig()
+								},
+								Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+								Children: []core.Node{core.Text{Content: "-", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}}},
+							},
+							base.Button{
+								TestID: "minimap-zoom-in",
+								OnPress: func(core.PressEvent) {
+									z := a.minimapZoom.Get()
+									if z < 0.85 {
+										a.minimapZoom.Set(1.0)
+									} else {
+										a.minimapZoom.Set(1.45)
+									}
+									a.saveUIConfig()
+								},
+								Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+								Children: []core.Node{core.Text{Content: "+", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}}},
+							},
+							base.Button{
+								TestID: "minimap-rotate-btn",
+								OnPress: func(core.PressEvent) {
+									a.minimapRotate.Set(!a.minimapRotate.Get())
+									a.saveUIConfig()
+								},
+								StyleFunc: func() core.Style {
+									bg := aeHudDark
+									if a.minimapRotate.Get() {
+										bg = core.RGBA(0x0284c7, 0.92)
+									}
+									return core.Style{Width: core.Pt(20), Height: core.Pt(18), Background: bg, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string {
+											if a.minimapRotate.Get() {
+												return "转"
+											}
+											return "北"
+										},
+										Style: core.Style{Color: aeGoldText, FontSize: 8.5, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+							base.Button{
+								TestID: "minimap-filter-btn",
+								OnPress: func(core.PressEvent) {
+									a.minimapFilterOpen.Set(!a.minimapFilterOpen.Get())
+								},
+								StyleFunc: func() core.Style {
+									bg := aeHudDark
+									if a.minimapFilterOpen.Get() {
+										bg = core.RGBA(0x7c3aed, 0.92)
+									}
+									return core.Style{Width: core.Pt(20), Height: core.Pt(18), Background: bg, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter}
+								},
+								Children: []core.Node{
+									core.Text{Content: "筛", Style: core.Style{Color: aeIvory, FontSize: 8.5, FontWeight: core.FontWeightBold}},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Popover: Minimap Layer Tracking Filters
+			core.Show{
+				When: func() bool { return a.minimapFilterOpen.Get() },
+				Then: func(*core.Scope) core.Node {
+					fltBtn := func(testID, label string, bit uint8) core.Node {
+						return base.Button{
+							TestID:  testID,
+							OnPress: func(core.PressEvent) { a.toggleMinimapFilter(bit) },
+							StyleFunc: func() core.Style {
+								on := a.minimapFilters.Get()&bit != 0
+								bg := core.RGBA(0x334155, 0.85)
+								if on {
+									bg = core.RGB(0x15803d)
+								}
+								return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
+							},
+							Children: []core.Node{
+								core.Text{Content: label, Style: core.Style{Color: aeIvory, FontSize: 9, FontWeight: core.FontWeightBold}},
+							},
+						}
+					}
+					return core.View{
+						TestID: "minimap-filter-popover",
+						Style: core.Style{
+							Direction:    core.Row,
+							Background:   aeHudDark,
+							BorderWidth:  1,
+							BorderColor:  aeHudGoldBorder,
+							CornerRadius: 9,
+							Padding:      core.Symmetric(4, 6),
+							Gap:          4,
+						},
+						Children: []core.Node{
+							fltBtn("mm-flt-gather", "采集", mmFilterGather),
+							fltBtn("mm-flt-mobs", "魔物", mmFilterMobs),
+							fltBtn("mm-flt-npc", "NPC", mmFilterNPCs),
+							fltBtn("mm-flt-pets", "伙伴", mmFilterPets),
+						},
+					}
 				},
 			},
 			a.weatherWidget(),
@@ -309,9 +498,28 @@ func (a *clientApp) weatherWidget() core.Node {
 	}
 }
 
-func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded bool) {
+func gatherNodeMapColor(kind world.GatherKind) core.Color {
+	switch kind {
+	case world.GatherOre:
+		return core.RGB(0xf59e0b)
+	case world.GatherHerb:
+		return core.RGB(0x22c55e)
+	case world.GatherFish:
+		return core.RGB(0x38bdf8)
+	default:
+		return core.RGB(0xc084fc)
+	}
+}
+
+func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded bool, gatheredMask uint16, zoom float32, rotate bool, filters uint8) {
 	if w <= 8 || h <= 8 {
 		return
+	}
+	if zoom < 0.5 || zoom > 2.0 {
+		zoom = 1.0
+	}
+	if filters == 0 {
+		filters = mmFilterAll
 	}
 	cx := w * 0.5
 	cy := h * 0.5
@@ -333,15 +541,34 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 			}
 		}
 	}
-	scale := (radius - 4) / worldSpan
+	scale := ((radius - 4) / worldSpan) * zoom
 
-	toMap := func(wx, wz float32) (float32, float32) {
-		return cx + (wx-originX)*scale, cy + (wz-originZ)*scale
+	rotAngle := float64(0)
+	if rotate {
+		// Rotate map so camera forward (-sin(camYaw), -cos(camYaw)) points straight UP (0, -1).
+		rotAngle = -float64(ms.camYaw)
 	}
+	cosR, sinR := float32(math.Cos(rotAngle)), float32(math.Sin(rotAngle))
+	toMap := func(wx, wz float32) (float32, float32) {
+		dx := (wx - originX) * scale
+		dz := (wz - originZ) * scale
+		if rotate {
+			rx := dx*cosR - dz*sinR
+			rz := dx*sinR + dz*cosR
+			return cx + rx, cy + rz
+		}
+		return cx + dx, cy + dz
+	}
+
+	const twoPiF = float32(2 * math.Pi)
+	rClip := radius - 3
+	rClipSq := rClip * rClip
+	weClip := radius + 10
+	weClipSq := weClip * weClip
 
 	// Clip everything inside bright Aeloria sea-and-island minimap bezel.
 	d.Save()
-	d.BeginPath().Arc(cx, cy, radius, 0, float32(2*math.Pi), false).ClosePath()
+	d.BeginPath().Arc(cx, cy, radius, 0, twoPiF, false).ClosePath()
 	seaBg := core.RGB(0x5faad4)
 	if ms.zone == protocol.ZoneDungeon {
 		seaBg = core.RGB(0x162944)
@@ -353,16 +580,16 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 	arenaR := sim.DefaultArenaRadius * scale
 	if ms.zone == protocol.ZoneHub {
 		// Sunlit meadow island landmass + sandy coastal rim (matching 07_world.png).
-		d.BeginPath().Arc(cx, cy-radius*0.14, radius*0.92, 0, float32(2*math.Pi), false).ClosePath()
+		d.BeginPath().Arc(cx, cy-radius*0.14, radius*0.92, 0, twoPiF, false).ClosePath()
 		d.SetFillColor(core.RGB(0xe3d2a4)).Fill()
-		d.BeginPath().Arc(cx, cy-radius*0.16, radius*0.86, 0, float32(2*math.Pi), false).ClosePath()
+		d.BeginPath().Arc(cx, cy-radius*0.16, radius*0.86, 0, twoPiF, false).ClosePath()
 		d.SetFillColor(core.RGB(0x8dc26b)).Fill()
 		// Sanctuary plaza path.
-		d.BeginPath().Arc(cx, cy, arenaR*0.65, 0, float32(2*math.Pi), false).ClosePath()
+		d.BeginPath().Arc(cx, cy, arenaR*0.65, 0, twoPiF, false).ClosePath()
 		d.SetFillColor(core.RGBA(0xf2e8cf, 0.72)).Fill()
 	} else {
 		arenaFill := core.RGBA(0x4580a8, 0.78)
-		d.BeginPath().Arc(cx, cy, arenaR, 0, float32(2*math.Pi), false).ClosePath()
+		d.BeginPath().Arc(cx, cy, arenaR, 0, twoPiF, false).ClosePath()
 		d.SetFillColor(arenaFill).Fill()
 		d.SetStrokeColor(core.RGBA(0x9be6f2, 0.65)).SetLineWidth(1.2).Stroke()
 	}
@@ -379,28 +606,61 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		}
 		for _, pt := range portals {
 			px, py := toMap(pt.x, pt.z)
-			d.BeginPath().Arc(px, py, 5.5, 0, float32(2*math.Pi), false).ClosePath()
+			d.BeginPath().Arc(px, py, 5.5, 0, twoPiF, false).ClosePath()
 			d.SetFillColor(core.RGBA(0x0f172a, 0.7)).Fill()
 			d.SetStrokeColor(pt.color).SetLineWidth(2.0).Stroke()
-			d.BeginPath().Arc(px, py, 2.2, 0, float32(2*math.Pi), false).ClosePath()
+			d.BeginPath().Arc(px, py, 2.2, 0, twoPiF, false).ClosePath()
 			d.SetFillColor(pt.color).Fill()
 		}
 
 		// Forgemaster NPC (amber diamond) and Quest Keeper NPC (emerald diamond).
-		fx, fy := toMap(sim.HubForgeNPCX, sim.HubForgeNPCZ)
-		qx, qy := toMap(sim.HubQuestNPCX, sim.HubQuestNPCZ)
-		drawDiamond(d, fx, fy, 4.5, core.RGB(0xf59e0b))
-		drawDiamond(d, qx, qy, 4.5, core.RGB(0x34d399))
+		if filters&mmFilterNPCs != 0 {
+			fx, fy := toMap(sim.HubForgeNPCX, sim.HubForgeNPCZ)
+			qx, qy := toMap(sim.HubQuestNPCX, sim.HubQuestNPCZ)
+			drawDiamond(d, fx, fy, 4.5, core.RGB(0xf59e0b))
+			drawDiamond(d, qx, qy, 4.5, core.RGB(0x34d399))
+		}
+
+		// Nearby unharvested Profession Gathering Resource Nodes (color-coded by kind).
+		if filters&mmFilterGather != 0 {
+			for i, gn := range world.GatherNodes {
+				if gatheredMask&(1<<uint(i)) != 0 {
+					continue
+				}
+				gx, gy := toMap(gn.X, gn.Z)
+				dx, dy := gx-cx, gy-cy
+				if dx*dx+dy*dy > rClipSq {
+					continue
+				}
+				drawDiamond(d, gx, gy, 3.2, gatherNodeMapColor(gn.Kind))
+			}
+		}
+
+		// Active Overworld World Event star beacon & perimeter ring.
+		if ms.hasWE {
+			wx, wy := toMap(ms.weX, ms.weZ)
+			dx, dy := wx-cx, wy-cy
+			if dx*dx+dy*dy <= weClipSq {
+				wr := ms.weRadius * scale
+				d.BeginPath().Arc(wx, wy, wr, 0, twoPiF, false).ClosePath()
+				d.SetFillColor(core.RGBA(0xf59e0b, 0.20)).Fill()
+				d.SetStrokeColor(core.RGBA(0xfde047, 0.90)).SetLineWidth(1.5).Stroke()
+				drawDiamond(d, wx, wy, 5.2, core.RGB(0xfacc15))
+			}
+		}
 
 		// Nearby wild monsters & world bosses (crimson dots on overworld radar).
-		for _, add := range ms.adds {
-			ax, ay := toMap(add[0], add[1])
-			if math.Hypot(float64(ax-cx), float64(ay-cy)) > float64(radius-3) {
-				continue
+		if filters&mmFilterMobs != 0 {
+			for _, add := range ms.adds {
+				ax, ay := toMap(add[0], add[1])
+				dx, dy := ax-cx, ay-cy
+				if dx*dx+dy*dy > rClipSq {
+					continue
+				}
+				d.BeginPath().Arc(ax, ay, 3.6, 0, twoPiF, false).ClosePath()
+				d.SetFillColor(core.RGB(0xef4444)).Fill()
+				d.SetStrokeColor(core.RGB(0xfef2f2)).SetLineWidth(0.9).Stroke()
 			}
-			d.BeginPath().Arc(ax, ay, 3.6, 0, float32(2*math.Pi), false).ClosePath()
-			d.SetFillColor(core.RGB(0xef4444)).Fill()
-			d.SetStrokeColor(core.RGB(0xfef2f2)).SetLineWidth(0.9).Stroke()
 		}
 	} else {
 		// Active Boss floor telegraph (Avoid red / Stack gold).
@@ -413,7 +673,7 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 				fill = core.RGBA(0xfacc15, 0.28)
 				stroke = core.RGBA(0xfde047, 0.90)
 			}
-			d.BeginPath().Arc(tx, ty, tr, 0, float32(2*math.Pi), false).ClosePath()
+			d.BeginPath().Arc(tx, ty, tr, 0, twoPiF, false).ClosePath()
 			d.SetFillColor(fill).Fill()
 			d.SetStrokeColor(stroke).SetLineWidth(1.4).Stroke()
 		}
@@ -428,12 +688,30 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		if ms.hasBoss {
 			bx, by := toMap(ms.bossX, ms.bossZ)
 			if ms.bossInterrupt {
-				d.BeginPath().Arc(bx, by, 8.5, 0, float32(2*math.Pi), false).ClosePath()
+				d.BeginPath().Arc(bx, by, 8.5, 0, twoPiF, false).ClosePath()
 				d.SetStrokeColor(core.RGB(0xfde047)).SetLineWidth(1.6).Stroke()
 			}
-			d.BeginPath().Arc(bx, by, 5.2, 0, float32(2*math.Pi), false).ClosePath()
+			d.BeginPath().Arc(bx, by, 5.2, 0, twoPiF, false).ClosePath()
 			d.SetFillColor(core.RGB(0xef4444)).Fill()
 			d.SetStrokeColor(core.RGB(0xfef2f2)).SetLineWidth(1.2).Stroke()
+		}
+	}
+
+	// Allied Hunter Beasts (emerald circle) and Combat Summons (cyan diamond) on radar.
+	if filters&mmFilterPets != 0 {
+		for _, pet := range ms.pets {
+			px, py := toMap(pet.x, pet.z)
+			dx, dy := px-cx, py-cy
+			if dx*dx+dy*dy > rClipSq {
+				continue
+			}
+			if pet.kind == protocol.PetKindHunterBeast {
+				d.BeginPath().Arc(px, py, 3.2, 0, twoPiF, false).ClosePath()
+				d.SetFillColor(core.RGB(0x22c55e)).Fill()
+				d.SetStrokeColor(core.RGB(0xfef08a)).SetLineWidth(1.0).Stroke()
+			} else {
+				drawDiamond(d, px, py, 3.3, core.RGB(0x38bdf8))
+			}
 		}
 	}
 
@@ -461,8 +739,11 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 
 	if local != nil {
 		px, py := toMap(local.x, local.z)
-		// Camera forward direction in map space: world forward is (-sin(camYaw), -cos(camYaw)).
-		fwdAngle := float32(math.Atan2(-math.Cos(float64(ms.camYaw)), -math.Sin(float64(ms.camYaw))))
+		// Camera forward direction in map space: straight up (-pi/2) when rotated, or world camYaw.
+		fwdAngle := float32(-math.Pi / 2)
+		if !rotate {
+			fwdAngle = float32(math.Atan2(-math.Cos(float64(ms.camYaw)), -math.Sin(float64(ms.camYaw))))
+		}
 		// Translucent FOV cone.
 		d.BeginPath().MoveTo(px, py).Arc(px, py, 20, fwdAngle-0.48, fwdAngle+0.48, false).ClosePath()
 		d.SetFillColor(core.RGBA(0xfef08a, 0.20)).Fill()

@@ -13,6 +13,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/nsgo/core"
@@ -142,7 +143,7 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 			ephemeralSave: true,
 		})
 		return node
-	}, nsgotest.Size(960, 620), nsgotest.NoGPU())
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
 
 	const step = time.Second / 30
 	deadline := time.Now().Add(3 * time.Second)
@@ -489,6 +490,46 @@ func TestEmbeddedKilnGLBModelsLoadCleanly(t *testing.T) {
 	}
 }
 
+func TestEmbeddedPetGLBModelsLoadCleanly(t *testing.T) {
+	petFiles := []string{
+		"pet_fox.glb",
+		"pet_owl.glb",
+		"pet_cub.glb",
+		"pet_dragon.glb",
+		"pet_lotus.glb",
+		"pet_wisp.glb",
+		"beast_panther.glb",
+		"summon_elemental.glb",
+		"summon_turret.glb",
+		"summon_totem.glb",
+	}
+	for _, f := range petFiles {
+		raw, err := embeddedPetsFS.ReadFile("assets/models/pets/" + f)
+		if err != nil {
+			t.Fatalf("ReadFile(%s): %v", f, err)
+		}
+		doc, err := gltf.Load(raw, nil)
+		if err != nil {
+			t.Fatalf("gltf.Load(%s): %v", f, err)
+		}
+		totalPos := 0
+		for _, m := range doc.Meshes {
+			for _, prim := range m.Primitives {
+				totalPos += len(prim.Positions)
+			}
+		}
+		if totalPos < 300 {
+			t.Fatalf("pet GLB %s has unexpectedly few vertices (%d)", f, totalPos)
+		}
+		for i := range doc.Images {
+			img, err := doc.DecodeImage(i)
+			if err != nil || img == nil || img.Bounds().Dx() < 64 {
+				t.Fatalf("pet GLB %s image[%d] invalid: %v", f, i, err)
+			}
+		}
+	}
+}
+
 func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	artFiles := []string{
 		"sky_mondstadt.jpg",
@@ -554,16 +595,18 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	seenIcons := make(map[string]string, len(bundle.Items.Items()))
+	seenGearIcons := make(map[string]string, len(bundle.Items.Items()))
 	for _, it := range bundle.Items.Items() {
-		fn, ok := itemIconFiles[it.ID]
-		if !ok {
-			t.Fatalf("item %q missing explicit entry in itemIconFiles", it.ID)
+		if it.Equip != "" {
+			fn, ok := itemIconFiles[it.ID]
+			if !ok {
+				t.Fatalf("equippable item %q missing explicit entry in itemIconFiles", it.ID)
+			}
+			if prev, dup := seenGearIcons[fn]; dup {
+				t.Fatalf("duplicate gear icon %q shared by %q and %q", fn, prev, it.ID)
+			}
+			seenGearIcons[fn] = it.ID
 		}
-		if prev, dup := seenIcons[fn]; dup {
-			t.Fatalf("duplicate item icon %q shared by %q and %q", fn, prev, it.ID)
-		}
-		seenIcons[fn] = it.ID
 		src := itemIconSource(it.ID)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 || src.Pixels.Bounds().Dy() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)
@@ -1713,19 +1756,19 @@ func TestAllVisibleEquipmentSlotsChange3DWearAndAssets(t *testing.T) {
 		t.Fatal("cachedVRMWardrobeCPU returned nil")
 	}
 
-	// Verify all 6 outfits, 10 weapons, and 7 offhands loaded cleanly.
+	// Verify all 6 outfits, 10 weapons, and 7 offhands lazy-load cleanly.
 	for _, key := range []string{"royal", "tide", "starfall", "verdant", "sakura", "shino"} {
-		if len(cpu.outfits[key]) == 0 {
+		if _, parts := cpu.outfitParts(key); len(parts) == 0 {
 			t.Fatalf("missing 3D outfit model %q", key)
 		}
 	}
 	for _, kind := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger", "wand", "axe1h", "handbow"} {
-		if len(cpu.weapons[kind]) == 0 {
+		if parts, _ := cpu.weaponParts(kind); len(parts) == 0 {
 			t.Fatalf("missing 3D weapon model %q", kind)
 		}
 	}
 	for _, kind := range []string{"round", "badge", "grimoire", "spikes", "square", "codex", "barbarian"} {
-		parts := cpu.offhands[kind]
+		parts, _ := cpu.offhandParts(kind)
 		if len(parts) == 0 {
 			t.Fatalf("missing 3D offhand model %q", kind)
 		}
@@ -1971,12 +2014,12 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		t.Fatalf("expected S grade for 38s clear, got %q", g)
 	}
 
-	// 4. Clicking "下一挑战" from Wing 1 Mythic+ advances to Wing 2 (Astral Citadel) Normal!
+	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) advances to Wing 1 Mythic+ (diff 3)!
 	app.Press("id:victory-next-btn")
 	waitFor(func() bool {
 		cur := state.hud.Get()
-		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 2 && cur.difficulty == 0
-	}, "advancing to Astral Citadel (Wing 2) Normal via victory-next-btn")
+		return cur.zone == protocol.ZoneDungeon && cur.encounterIdx == 1 && cur.difficulty == 3
+	}, "advancing to Frostspire Sanctum (Wing 1) Mythic+ (diff 3) via victory-next-btn")
 }
 
 func TestGuildSystemJoinCheckInDonatePerkShopAndCreate(t *testing.T) {
@@ -3124,4 +3167,705 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 		pv := state.activeProfessions()
 		return pv != nil && pv.Levels[2] >= 2
 	}, "Blacksmithing master training to Lv.2+")
+
+	// 5. Select Specialization Branch 1 on Blacksmithing & verify synced Spec + UI filters + Gather tracking pin!
+	app.Press("id:prof-spec-1")
+	waitFor(func() bool {
+		pv := state.activeProfessions()
+		return pv != nil && pv.Specs[2] == 1
+	}, "selecting Blacksmithing Spec 1")
+
+	app.Press("id:prof-tab-0")
+	app.Advance(time.Second / 30)
+	app.Press("id:gather-track-0")
+	app.Advance(time.Second / 30)
+	if !state.mapPinActive.Get() {
+		t.Fatal("expected gather-track-0 to activate world map exploration pin")
+	}
+
+	// Verify all 6 new signature profession item icons synthesize valid RGBA pixels.
+	for _, id := range []string{"flask-arcane", "whetstone-star", "arcane-bomb", "rocket-boots", "cooked-skewers", "feast-royal"} {
+		src, ok := professionItemIconSource(id)
+		if !ok || src.Pixels == nil {
+			t.Fatalf("expected synthesized icon for %q", id)
+		}
+	}
+}
+
+func TestPetSystemBattlePetsHunterBeastsAndSummonsUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "pets-ui-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool { return state.activePetView() != nil }, "initial PetSystemView sync")
+
+	// 1. Open Pet & Summon Center via hud-pet-btn -> verify all 3 tabs mount cleanly.
+	app.Press("id:hud-pet-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:pet-modal") == nil {
+		t.Fatal("expected pet-modal to open")
+	}
+	for i := range 3 {
+		if app.Find(fmt.Sprintf("id:pet-tab-%d", i)) == nil {
+			t.Fatalf("missing pet tab pet-tab-%d", i)
+		}
+	}
+
+	// 2. Tab 0 (战斗宠物): summon starter 星光幼狐 (#1), feed once, and win a live Pet Duel!
+	app.Press("id:pet-bp-summon-1")
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.ActiveBattlePet == 1
+	}, "summoning starter Battle Pet #1")
+
+	app.Press("id:pet-bp-feed-1")
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.BattleXPs[0] >= 40
+	}, "feeding starter Battle Pet #1")
+
+	app.Press("id:pet-duel-start-0")
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.Duel != nil && pv.Duel.Outcome == 0
+	}, "starting wild Pet Battle Duel #0")
+
+	if app.Find("id:pet-duel-arena") == nil || app.Find("id:pet-duel-move-1") == nil {
+		t.Fatal("expected live pet-duel-arena & move buttons to render")
+	}
+	for range 8 {
+		pv := state.activePetView()
+		if pv != nil && pv.Duel != nil && pv.Duel.Outcome != 0 {
+			break
+		}
+		app.Press("id:pet-duel-move-1")
+		app.Advance(time.Second / 30)
+		time.Sleep(15 * time.Millisecond)
+	}
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.DuelWins >= 1
+	}, "winning Battle Pet Duel #0")
+
+	app.Press("id:pet-duel-flee")
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.Duel == nil
+	}, "clearing completed duel panel")
+
+	// Verify 4th wild duel opponent card & treat button are mounted in Tab 0 before switching tabs.
+	if app.Find("id:pet-duel-start-3") == nil || app.Find("id:pet-bp-treat-1") == nil {
+		t.Fatal("expected 4th wild duel opponent (pet-duel-start-3) and cooking treat button (pet-bp-treat-1) in Tab 0")
+	}
+
+	// 3. Tab 1 (猎人战兽): summon starter 霜牙战狼 (#1), switch stance to 防御, click 释放特技 & 治疗战兽!
+	app.Press("id:pet-tab-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:pet-beast-summon-1")
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.ActiveBeast == 1
+	}, "summoning Hunter Beast #1")
+
+	app.Press("id:pet-stance-1")
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.BeastStance == protocol.BeastStanceDefensive
+	}, "switching Hunter Beast stance to Defensive")
+
+	app.Press("id:pet-cmd-special")
+	app.Press("id:pet-cmd-mend")
+	app.Advance(time.Second / 30)
+
+	// 4. Tab 2 (战斗召唤): cast 星穹水元素 (0) & 奥术机枪炮台 (1), verify live cooldowns + 3D snapshot entities + HUD strip!
+	app.Press("id:pet-tab-2")
+	app.Advance(time.Second / 30)
+	app.Press("id:pet-summon-cast-0")
+	app.Press("id:pet-summon-cast-1")
+	waitFor(func() bool {
+		pv := state.activePetView()
+		vm := state.hud.Get()
+		return pv != nil && pv.SummonCDs[0] > 0 && pv.SummonCDs[1] > 0 && vm.activeSummonCount == 2
+	}, "casting 2 active Combat Summons into Snapshot.Pets")
+
+	// Close modal and verify live HUD Hunter Beast & Summon Control Strip is visible!
+	app.Press("id:pet-close")
+	app.Advance(time.Second / 30)
+	if app.Find("id:hud-pet-bar") == nil || app.Find("id:hud-beast-atk") == nil || app.Find("id:hud-sum-2") == nil {
+		t.Fatal("expected live hud-pet-bar with quick beast commands and quick summon pills on main HUD")
+	}
+	// Click quick-summon pill hud-sum-2 (圣泉治疗图腾) directly from main HUD!
+	app.Press("id:hud-sum-2")
+	waitFor(func() bool {
+		pv := state.activePetView()
+		return pv != nil && pv.SummonCDs[2] > 0
+	}, "casting 圣泉治疗图腾 via HUD quick summon pill hud-sum-2")
+}
+
+func TestAchievementTitlesExplorationAndStatsUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "ach-ui-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool { return state.activeAchView() != nil }, "initial AchievementSystemView sync")
+
+	// 1. Open Achievement & Title Hall via hud-ach-btn -> verify all 4 tabs mount cleanly.
+	app.Press("id:hud-ach-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:ach-modal") == nil {
+		t.Fatal("expected ach-modal to open")
+	}
+	for i := range 4 {
+		if app.Find(fmt.Sprintf("id:ach-tab-%d", i)) == nil {
+			t.Fatalf("missing achievement tab ach-tab-%d", i)
+		}
+	}
+
+	// 2. Tab 0: Claim starter achievement #6 (整装待发) via ach-claim-all & test category filter pill.
+	goldBefore := state.profileSig.Get().Gold
+	app.Press("id:ach-claim-all")
+	waitFor(func() bool {
+		ac := state.activeAchView()
+		return ac != nil && ac.ClaimedMask&(1<<6) != 0 && state.profileSig.Get().Gold > goldBefore
+	}, "claiming starter achievement via ach-claim-all")
+
+	app.Press("id:ach-cat-2") // 战斗 category filter
+	app.Advance(time.Second / 30)
+	if app.Find("id:ach-card-1") == nil {
+		t.Fatal("expected combat achievement card ach-card-1 under 战斗 filter")
+	}
+	app.Press("id:ach-cat-0") // reset to 全部
+	app.Advance(time.Second / 30)
+
+	// 3. Tab 1: Equip unlocked Title #1 (风起旅者) -> verify ActiveTitle == 1 and Title reflected in live snapshot!
+	app.Press("id:ach-tab-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:ach-title-equip-1")
+	waitFor(func() bool {
+		ac := state.activeAchView()
+		if ac == nil || ac.ActiveTitle != 1 {
+			return false
+		}
+		for _, pl := range state.lastSnap.Players {
+			if pl.PeerID == state.session.PeerID() && pl.TitleID == 1 {
+				return true
+			}
+		}
+		return false
+	}, "equipping Title #1 and replicating TitleID in snapshot")
+
+	// 4. Tab 2: Continent Exploration -> verify all 4 biome cards & milestone buttons mount.
+	app.Press("id:ach-tab-2")
+	app.Advance(time.Second / 30)
+	for b := range 4 {
+		if app.Find(fmt.Sprintf("id:ach-biome-%d", b)) == nil {
+			t.Fatalf("missing biome exploration card ach-biome-%d", b)
+		}
+	}
+
+	// 5. Tab 3: Career Statistics -> verify all 4 stat cards mount cleanly.
+	app.Press("id:ach-tab-3")
+	app.Advance(time.Second / 30)
+	for _, id := range []string{"id:ach-stats-combat", "id:ach-stats-explore", "id:ach-stats-life", "id:ach-stats-wealth"} {
+		if app.Find(id) == nil {
+			t.Fatalf("missing career statistics card %s", id)
+		}
+	}
+
+	app.Press("id:ach-close")
+	app.Advance(time.Second / 30)
+}
+
+func TestEventSystemFestivalWorldEventsAndSeasonPassUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "events-ui-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool { return state.activeEventView() != nil && state.hud.Get().weActive }, "initial EventSystemView and live World Event sync")
+
+	// Live World Event tracker banner is visible on main HUD in Hub.
+	if app.Find("id:hud-we-banner") == nil || app.Find("id:hud-event-btn") == nil {
+		t.Fatal("expected hud-we-banner and hud-event-btn on main Hub HUD")
+	}
+
+	// 1. Open Event Center via hud-event-btn -> verify all 3 tabs mount.
+	app.Press("id:hud-event-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:event-modal") == nil {
+		t.Fatal("expected event-modal to open")
+	}
+	for i := range 3 {
+		if app.Find(fmt.Sprintf("id:event-tab-%d", i)) == nil {
+			t.Fatalf("missing event tab event-tab-%d", i)
+		}
+	}
+
+	// 2. Tab 0 (节日活动): Day 1 Check-in, Blessing, claim Quest #0, and buy Shop #0!
+	app.Press("id:event-fest-checkin")
+	app.Press("id:event-fest-bless")
+	waitFor(func() bool {
+		ev := state.activeEventView()
+		return ev != nil && ev.CheckInDays == 1 && ev.FestQuestProg[0] >= 1
+	}, "claiming Festival Day 1 check-in and blessing")
+
+	app.Press("id:event-fest-claim-0")
+	waitFor(func() bool {
+		ev := state.activeEventView()
+		return ev != nil && ev.FestQuestClaimedMask&1 != 0 && ev.FestivalTokens >= 50
+	}, "claiming Festival quest #0")
+
+	app.Press("id:event-shop-buy-0")
+	waitFor(func() bool {
+		ev := state.activeEventView()
+		return ev != nil && ev.FestivalTokens == 15
+	}, "buying Festival shop item #0")
+
+	// 3. Tab 1 (世界事件): verify active banner & all 3 World Event cards mount.
+	app.Press("id:event-tab-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:event-we-active-banner") == nil || app.Find("id:event-we-card-2") == nil {
+		t.Fatal("expected active World Event banner and 3 event cards in Tab 1")
+	}
+
+	// 4. Tab 2 (赛季活动): claim unlocked Season Pass rewards via event-pass-claim-all!
+	app.Press("id:event-tab-2")
+	app.Advance(time.Second / 30)
+	if app.Find("id:event-season-banner") == nil || app.Find("id:event-pass-tier-9") == nil {
+		t.Fatal("expected Season banner and 10 Season Pass tiers in Tab 2")
+	}
+	app.Press("id:event-pass-claim-all")
+	waitFor(func() bool {
+		ev := state.activeEventView()
+		return ev != nil && ev.SeasonPassClaimedMask&0x03 == 0x03
+	}, "claiming unlocked Season Pass Lv.1-2 rewards")
+
+	app.Press("id:event-close")
+	app.Advance(time.Second / 30)
+}
+
+func TestUISystemActionBarMinimapCharacterAddonsAndKeybinds(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "ui-sys-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool { return state.hasSnap && state.hasLastProfile }, "initial Hub sync")
+
+	// 1. Minimap upgraded controls: live coords, zoom in/out, rotate toggle, and layer filter popover!
+	if app.Find("id:minimap-coords") == nil || app.Find("id:minimap-zoom-in") == nil || app.Find("id:minimap-rotate-btn") == nil {
+		t.Fatal("expected upgraded minimap controls (coords, zoom, rotate)")
+	}
+	app.Press("id:minimap-zoom-in")
+	app.Advance(time.Second / 30)
+	if state.minimapZoom.Get() <= 1.2 {
+		t.Fatalf("expected minimap zoom > 1.2 after zoom-in, got %v", state.minimapZoom.Get())
+	}
+	app.Press("id:minimap-rotate-btn")
+	app.Advance(time.Second / 30)
+	if !state.minimapRotate.Get() {
+		t.Fatal("expected minimap rotate mode toggled on")
+	}
+	app.Press("id:minimap-filter-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:minimap-filter-popover") == nil {
+		t.Fatal("expected minimap filter popover to open")
+	}
+	app.Press("id:mm-flt-mobs")
+	app.Advance(time.Second / 30)
+	if state.minimapFilters.Get()&mmFilterMobs != 0 {
+		t.Fatal("expected mm-flt-mobs to toggle mob tracking off")
+	}
+	app.Press("id:minimap-filter-btn")
+	app.Advance(time.Second / 30)
+
+	// 2. Action Bar Page Switcher & Lock toggle!
+	if app.Find("id:hud-bar-page") == nil || app.Find("id:hud-bar-lock") == nil {
+		t.Fatal("expected Action Bar page switcher & lock buttons")
+	}
+	app.Press("id:hud-bar-page")
+	app.Advance(time.Second / 30)
+	if state.actionBarPage.Get() != 1 || app.Find("id:hud-extra-bar") == nil {
+		t.Fatal("expected switching Action Bar to page 2 to reveal hud-extra-bar")
+	}
+	app.Press("id:hud-bar-lock")
+	app.Press("id:hud-bar-page") // should stay locked on page 2
+	app.Advance(time.Second / 30)
+	if state.actionBarPage.Get() != 1 {
+		t.Fatal("expected locked Action Bar to block accidental page switch")
+	}
+	app.Press("id:hud-bar-lock")
+	app.Press("id:hud-bar-page")
+	app.Advance(time.Second / 30)
+
+	// 3. UI Addon & Keybind Center (hud-addon-btn): toggle ExtraBar, MiniDPS, SysMonitor & test live keybind rebinding!
+	app.Press("id:hud-addon-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:addon-modal") == nil {
+		t.Fatal("expected addon-modal to open")
+	}
+	app.Press("id:addon-enable-all")
+	app.Advance(time.Second / 30)
+	if !state.addonEnabled(AddonExtraBar) || !state.addonEnabled(AddonMiniDPS) || !state.addonEnabled(AddonSysMonitor) {
+		t.Fatal("expected addon-enable-all to activate ExtraBar, MiniDPS, and SysMonitor")
+	}
+
+	// Tab 1: Customizable Keybinds -> apply Compact preset & rebind skill1 -> verify live conflict swap & reset!
+	app.Press("id:addon-tab-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:kb-preset-compact")
+	app.Advance(time.Second / 30)
+	if state.keybindDisplay("skill5") != "Q" || state.keybindDisplay("skill6") != "R" {
+		t.Fatalf("expected compact preset skill5=Q skill6=R, got %s %s", state.keybindDisplay("skill5"), state.keybindDisplay("skill6"))
+	}
+	app.Press("id:kb-reset-all")
+	app.Advance(time.Second / 30)
+	if state.keybindDisplay("skill5") != "5" || state.keybindDisplay("use_hp") != "Q" {
+		t.Fatalf("expected default keybind reset, got skill5=%s use_hp=%s", state.keybindDisplay("skill5"), state.keybindDisplay("use_hp"))
+	}
+	state.rebindAction("skill1", "j")
+	app.Advance(time.Second / 30)
+	if state.keybindDisplay("skill1") != "J" {
+		t.Fatalf("expected custom rebind skill1=J, got %s", state.keybindDisplay("skill1"))
+	}
+	state.applyKeybindPreset(false)
+
+	// Tab 2: Layout config
+	app.Press("id:addon-tab-2")
+	app.Advance(time.Second / 30)
+	if app.Find("id:layout-mm-rot") == nil || app.Find("id:layout-extrabar") == nil {
+		t.Fatal("expected Action Bar & Minimap layout controls in addon-tab-2")
+	}
+	app.Press("id:addon-close")
+	app.Advance(time.Second / 30)
+
+	// Verify live HUD plugin widgets are mounted on the main HUD!
+	if app.Find("id:hud-extra-bar") == nil || app.Find("id:hud-addon-minidps") == nil || app.Find("id:hud-addon-sysmon") == nil {
+		t.Fatal("expected live ExtraBar, MiniDPS, and SysMonitor HUD widgets when enabled")
+	}
+
+	// 4. Character Panel upgraded Combat Score & Gear Loadout Preset save/load (Tab 1 = 属性)!
+	app.Press("id:dock-char")
+	app.Advance(time.Second / 30)
+	app.Press("id:char-tab-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:char-combat-score") == nil || app.Find("id:char-preset-save-0") == nil {
+		t.Fatal("expected upgraded Character Panel combat score and gear loadout preset controls")
+	}
+	app.Press("id:char-preset-save-0")
+	app.Advance(time.Second / 30)
+	if !state.gearPresets[0].Saved {
+		t.Fatal("expected Gear Preset 1 marked saved after pressing char-preset-save-0")
+	}
+	app.Press("id:char-preset-load-0")
+	app.Advance(time.Second / 30)
+}
+
+func TestOpsSystemGMAnnounceReportBanAntiCheatAndMallUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "ops-ui-test",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.liveOpsView() != nil
+	}, "initial Hub + Ops sync")
+
+	// 1. Live HUD Announcement Ticker & hud-ops-btn
+	if app.Find("id:hud-announcement-bar") == nil || app.Find("id:hud-ops-btn") == nil {
+		t.Fatal("expected hud-announcement-bar and hud-ops-btn on live HUD")
+	}
+
+	// 2. Open Ops Center -> Tab 0 (Announcements + Gift Code redeem)
+	app.Press("id:hud-ops-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:ops-modal") == nil {
+		t.Fatal("expected ops-modal to open")
+	}
+	app.Press("id:ops-gift-0")
+	waitFor(func() bool {
+		ops := state.liveOpsView()
+		return ops != nil && ops.GiftRedeemedMask&1 != 0
+	}, "gift code 0 redemption")
+
+	// 3. Tab 1 (Player Reports): select target 2 + reason 1 and submit report
+	app.Press("id:ops-tab-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:ops-rep-target-2")
+	app.Press("id:ops-rep-reason-1")
+	app.Advance(time.Second / 30)
+	prevReps := len(state.liveOpsView().Reports)
+	app.Press("id:ops-rep-submit")
+	waitFor(func() bool {
+		ops := state.liveOpsView()
+		return ops != nil && len(ops.Reports) > prevReps
+	}, "player report submission")
+
+	// 4. Tab 2 (Anti-Cheat & Bans): trigger probe -> clear -> toggle ban on target 1
+	app.Press("id:ops-tab-2")
+	app.Advance(time.Second / 30)
+	app.Press("id:ops-ac-probe")
+	waitFor(func() bool {
+		ops := state.liveOpsView()
+		return ops != nil && ops.AntiCheatScore > 0
+	}, "anti-cheat probe risk score increase")
+	app.Press("id:ops-ac-clear")
+	waitFor(func() bool {
+		ops := state.liveOpsView()
+		return ops != nil && ops.AntiCheatScore == 0
+	}, "anti-cheat risk score reset")
+	app.Press("id:ops-ban-toggle-1")
+	waitFor(func() bool {
+		banned, _, _ := opsFindBanState(state.liveOpsView(), "霜语·暗星")
+		return banned
+	}, "GM ban toggle on target 1")
+
+	// 5. Tab 3 (GM Console): +500 Crystals + broadcast announcement #2
+	app.Press("id:ops-tab-3")
+	app.Advance(time.Second / 30)
+	crystBefore := state.crystals.Get()
+	app.Press("id:ops-gm-crystals")
+	waitFor(func() bool { return state.crystals.Get() >= crystBefore+500 }, "GM +500 crystals")
+	app.Press("id:ops-gm-ann-2")
+	waitFor(func() bool {
+		an, ok := state.latestAnnouncement()
+		return ok && an.Title == "紧急补偿发放公告"
+	}, "GM broadcast announcement #2")
+
+	// 6. Jump to Shop Tab 3 (Featured Mall Packs) and buy Pack 0
+	app.Press("id:ops-tab-0")
+	app.Advance(time.Second / 30)
+	app.Press("id:ops-open-mall")
+	app.Advance(time.Second / 30)
+	if app.Find("id:shop-modal") == nil || app.Find("id:mall-pack-buy-0") == nil {
+		t.Fatal("expected shop-modal Tab 3 Featured Mall Packs")
+	}
+	app.Press("id:mall-pack-buy-0")
+	waitFor(func() bool {
+		ops := state.liveOpsView()
+		return ops != nil && ops.MallBoughtMask&1 != 0
+	}, "Mall Pack 0 purchase")
+}
+
+func TestRealmHallPvPFactionsHomesteadLeaderboardCodexUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "realm-ui-test",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		for range 120 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.liveRealmView() != nil
+	}, "initial Hub + Realm sync")
+
+	// 1. Open Realm Hall (F9 / hud-realm-btn) -> Tab 0 (PvP)
+	if app.Find("id:hud-realm-btn") == nil {
+		t.Fatal("expected hud-realm-btn on HUD")
+	}
+	app.Press("id:hud-realm-btn")
+	app.Advance(time.Second / 30)
+	if app.Find("id:realm-modal") == nil {
+		t.Fatal("expected realm-modal to open")
+	}
+	app.Press("id:realm-pvp-bg")
+	waitFor(func() bool {
+		rm := state.liveRealmView()
+		return rm != nil && rm.BGWins >= 1
+	}, "Battleground win")
+	app.Press("id:realm-honor-buy-0")
+	waitFor(func() bool {
+		rm := state.liveRealmView()
+		return rm != nil && rm.HonorBoughtMask&1 != 0
+	}, "Honor Quartermaster purchase")
+
+	// 2. Tab 1 (Factions): Donate + Claim Friendly reward
+	app.Press("id:realm-tab-1")
+	app.Advance(time.Second / 30)
+	app.Press("id:realm-fac-donate-0")
+	waitFor(func() bool {
+		rm := state.liveRealmView()
+		return rm != nil && rm.FactionRep[0] >= 300
+	}, "Faction 0 Friendly rep")
+	app.Press("id:realm-fac-claim-0-0")
+	waitFor(func() bool {
+		rm := state.liveRealmView()
+		return rm != nil && rm.FactionClaimedMask&1 != 0
+	}, "Faction 0 tier 0 claim")
+
+	// 3. Tab 2 (Starlight Homestead): Build Facility 0 + Harvest + Rested Buff
+	app.Press("id:realm-tab-2")
+	app.Advance(time.Second / 30)
+	app.Press("id:realm-home-build-0")
+	app.Press("id:realm-home-harvest")
+	app.Press("id:realm-home-rest")
+	waitFor(func() bool {
+		rm := state.liveRealmView()
+		return rm != nil && rm.HomeFurniture[0] >= 1 && rm.HomeHarvestCount >= 1
+	}, "Homestead build & harvest")
+
+	// 4. Tab 3 (Leaderboards): Switch board + Claim weekly reward
+	app.Press("id:realm-tab-3")
+	app.Advance(time.Second / 30)
+	app.Press("id:realm-lb-1")
+	app.Press("id:realm-lb-claim")
+	waitFor(func() bool {
+		rm := state.liveRealmView()
+		return rm != nil && rm.WeeklyRankClaimed
+	}, "Weekly leaderboard reward claim")
+
+	// 5. Tab 4 (Bestiary Codex): Study entry 0
+	app.Press("id:realm-tab-4")
+	app.Advance(time.Second / 30)
+	app.Press("id:realm-codex-study-0")
+	waitFor(func() bool {
+		rm := state.liveRealmView()
+		return rm != nil && rm.CodexClaimedMask&1 != 0
+	}, "Codex entry 0 study")
+
+	// 6. Character Panel Tab 2 (Reputation) shows real Faction Reputation + Jump Button
+	app.Press("id:realm-close")
+	app.Press("id:dock-char")
+	app.Advance(time.Second / 30)
+	app.Press("id:char-tab-2")
+	app.Advance(time.Second / 30)
+	if app.Find("id:char-rep-open-realm") == nil {
+		t.Fatal("expected real Faction Reputation panel with char-rep-open-realm in Character Panel Tab 2")
+	}
 }

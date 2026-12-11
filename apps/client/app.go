@@ -36,6 +36,7 @@ const (
 
 type appOptions struct {
 	wsURL         string
+	authToken     string
 	room          string
 	name          string
 	classIdx      uint8
@@ -110,7 +111,7 @@ type hudViewModel struct {
 	npcPrompt         string
 	nearbyLootPrompt  string
 	nearbyLootCount   int
-	interactKind      uint8 // 0=none, 1=NPC Yarn dialogue, 2=Overworld Chest, 3=Portal, 4=Ground Loot
+	interactKind      uint8 // 0=none, 1=NPC Yarn dialogue, 2=Overworld Chest, 3=Portal, 4=Ground Loot, 5=Gather Node
 	interactIdx       int
 	interactNode      string
 	className         string
@@ -145,8 +146,20 @@ type hudViewModel struct {
 	mountedID         uint8
 	moveMode          uint8
 	altitude          float32
-	playerBuffs       []protocol.BuffView
-	bossBuffs         []protocol.BuffView
+	playerBuffs         []protocol.BuffView
+	bossBuffs           []protocol.BuffView
+	activeSummonCount   int
+	activeSummonSummary string
+	weActive            bool
+	weIdx               uint8
+	weProgress          uint16
+	weGoal              uint16
+	weTimeLeft          uint16
+	weCompleted         bool
+	weDist              int
+	selfX               float32
+	selfY               float32
+	selfZ               float32
 }
 
 type chatLineItem struct {
@@ -254,8 +267,40 @@ type clientApp struct {
 	auctionMsg      *core.Signal[string]
 	mailToDraft     *core.Signal[string]
 	mailGoldDraft   *core.Signal[int]
-	profOpen        *core.Signal[bool]
-	profTab         *core.Signal[int] // 0=采集, 1=炼金, 2=锻造, 3=工程, 4=烹饪, 5=附魔制造
+	profOpen         *core.Signal[bool]
+	profTab          *core.Signal[int]  // 0=采集, 1=炼金, 2=锻造, 3=工程, 4=烹饪, 5=魔导制造
+	profGatherFilter *core.Signal[int]  // -1=全部, 0=采矿, 1=采药, 2=垂钓, 3=灵材
+	profCraftOnly    *core.Signal[bool] // true=仅显示当前材料与等级可制造配方
+	petOpen         *core.Signal[bool]
+	petTab          *core.Signal[int] // 0=战斗宠物, 1=猎人战兽, 2=战斗召唤
+	achOpen         *core.Signal[bool]
+	achTab          *core.Signal[int] // 0=成就总览, 1=称号管理, 2=大陆探索, 3=冒险统计
+	achCatFilter    *core.Signal[int] // 0=全部, 1..6=分类
+	eventOpen          *core.Signal[bool]
+	eventTab           *core.Signal[int] // 0=节日活动, 1=世界事件, 2=赛季活动
+	addonOpen          *core.Signal[bool]
+	addonTab           *core.Signal[int] // 0=UI插件, 1=快捷键自定义, 2=动作条与小地图
+	opsOpen            *core.Signal[bool]
+	opsTab             *core.Signal[int] // 0=公告与礼包, 1=玩家举报, 2=反作弊与封禁, 3=GM控制台
+	opsRepTarget       *core.Signal[int]
+	opsRepReason       *core.Signal[int]
+	dismissedAnnID     *core.Signal[uint16]
+	realmOpen          *core.Signal[bool]
+	realmTab           *core.Signal[int] // 0=PvP竞技, 1=阵营声望, 2=星穹庄园, 3=全服排行, 4=博物图鉴
+	realmLBTab         *core.Signal[int] // 0=战力, 1=竞技场, 2=成就, 3=庄园
+	uiAddonVer         *core.Signal[int]
+	uiKeybindVer       *core.Signal[int]
+	capturingKeyAction *core.Signal[string]
+	minimapZoom        *core.Signal[float32]
+	minimapRotate      *core.Signal[bool]
+	minimapFilters     *core.Signal[uint8]
+	minimapFilterOpen  *core.Signal[bool]
+	actionBarPage      *core.Signal[int] // 0=战斗技能, 1=战备消耗
+	actionBarLocked    *core.Signal[bool]
+	uiAddons           map[string]bool
+	uiKeybinds         map[string]string
+	gearPresets        [2]gearLoadoutPreset
+	autoLootLastAt     time.Time
 	lfgOpen          *core.Signal[bool]
 	lfgTab           *core.Signal[int] // 0=地下城查找器, 1=团队查找器, 2=跨服组队, 3=副本进度
 	lfgSelected      *core.Signal[int] // -1 = Random Dungeon, 0..2 = Specific Wing
@@ -319,8 +364,11 @@ type clientApp struct {
 	achPulls      int
 	achDonated    bool
 	achNotified   map[string]bool
-	prevVictory   bool
-	pendingRestart bool
+	prevVictory       bool
+	pendingRestart    bool
+	lastReconnectAt   time.Time
+	reconnectAttempts int
+	connLostBanner    string
 
 	mapZoom      *core.Signal[float32]
 	mapPanX      *core.Signal[float32]
@@ -386,6 +434,7 @@ type clientApp struct {
 	lastFloat         floatingFrame
 	hasLastFloat      bool
 	lastFloatPushAt   time.Time
+	lastFloatPetSig   uint64
 	lastWorldFrameAt  time.Time
 	wingCursor     uint8
 	hasWingCursor bool
@@ -394,6 +443,36 @@ type clientApp struct {
 	vfx           []activeVFX
 	floats        []floatingCombatText
 	combatFeed    []string
+	// Per-frame HUD build caches (eliminating repeated fmt.Sprintf, chat & quest rebuilds at 60Hz).
+	cachedSkillLabels [3][protocol.AbilitySlots]string
+	hasSkillLabels    bool
+	profileVer        uint64
+	cachedQuestVer    uint64
+	cachedMainQuest   string
+	cachedQuestLine   string
+	cachedTrackedQ    [2]trackedQuestRow
+	cachedTrackedCnt  int
+	cachedReadyQCnt   int
+	localChatVer      uint64
+	cachedChatKey     uint64
+	cachedChatLine    string
+	cachedChatItems   []chatLineItem
+	combatFeedVer     uint64
+	cachedFeedVer     uint64
+	cachedFeedLine    string
+	cachedFeedItems   []string
+	cachedSessChatVer   uint64
+	interpSnap          protocol.Snapshot
+	minimapScratch      minimapSnapshot
+	platesScratch       []worldPlate
+	hudPartyScratch     []partyMemberVM
+	hudBuffsScratch     []protocol.BuffView
+	hudBossBuffsScratch []protocol.BuffView
+	cachedCompassKey     [5]int32
+	cachedCompassHeading string
+	cachedCompassPinDir  string
+	cachedCompassValid   bool
+	cachedCompassLine    string
 }
 
 func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
@@ -440,6 +519,10 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.Bind("party", input.Key("x"))
 	actions.Bind("auction", input.Key("y"))
 	actions.Bind("professions", input.Key("k"))
+	actions.Bind("pets", input.Key("f4"))
+	actions.Bind("achievements", input.Key("f5"))
+	actions.Bind("events", input.Key("f6"))
+	actions.Bind("addons", input.Key("f7"))
 	actions.Bind("lfg", input.Key("i"))
 	actions.Bind("shop", input.Key("u"))
 	actions.Bind("mount", input.KeyCode("KeyZ"), input.Key("z"))
@@ -579,8 +662,36 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		auctionMsg:      core.NewSignal(cx, ""),
 		mailToDraft:     core.NewSignal(cx, "铁砧-风鸣群岛"),
 		mailGoldDraft:   core.NewSignal(cx, 50),
-		profOpen:        core.NewSignal(cx, false),
-		profTab:         core.NewSignal(cx, 0),
+		profOpen:         core.NewSignal(cx, false),
+		profTab:          core.NewSignal(cx, 0),
+		profGatherFilter: core.NewSignal(cx, -1),
+		profCraftOnly:    core.NewSignal(cx, false),
+		petOpen:         core.NewSignal(cx, false),
+		petTab:          core.NewSignal(cx, 0),
+		achOpen:         core.NewSignal(cx, false),
+		achTab:          core.NewSignal(cx, 0),
+		achCatFilter:    core.NewSignal(cx, 0),
+		eventOpen:          core.NewSignal(cx, false),
+		eventTab:           core.NewSignal(cx, 0),
+		addonOpen:          core.NewSignal(cx, false),
+		addonTab:           core.NewSignal(cx, 0),
+		opsOpen:            core.NewSignal(cx, false),
+		opsTab:             core.NewSignal(cx, 0),
+		opsRepTarget:       core.NewSignal(cx, 0),
+		opsRepReason:       core.NewSignal(cx, 0),
+		dismissedAnnID:     core.NewSignal(cx, uint16(0)),
+		realmOpen:          core.NewSignal(cx, false),
+		realmTab:           core.NewSignal(cx, 0),
+		realmLBTab:         core.NewSignal(cx, 0),
+		uiAddonVer:         core.NewSignal(cx, 0),
+		uiKeybindVer:       core.NewSignal(cx, 0),
+		capturingKeyAction: core.NewSignal(cx, ""),
+		minimapZoom:        core.NewSignal(cx, float32(1.0)),
+		minimapRotate:      core.NewSignal(cx, false),
+		minimapFilters:     core.NewSignal(cx, mmFilterAll),
+		minimapFilterOpen:  core.NewSignal(cx, false),
+		actionBarPage:      core.NewSignal(cx, 0),
+		actionBarLocked:    core.NewSignal(cx, false),
 		lfgOpen:          core.NewSignal(cx, false),
 		lfgTab:           core.NewSignal(cx, 0),
 		lfgSelected:      core.NewSignal(cx, lfgSelectRandom),
@@ -660,6 +771,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	app.winStack = base.NewWindowStack(cx)
 	app.winStack.SetViewport(core.Size{Width: windowWidth, Height: windowHeight})
 	app.pipelineCache, _ = gpu.NewPipelineCache("")
+	app.initUISystems()
 
 	if opts.startAtLauncher && opts.showLobby {
 		app.entryStage.Set(entryLauncher)
@@ -757,11 +869,21 @@ func (a *clientApp) totalGold() int {
 
 func (a *clientApp) appendLocalSystemChat(text string) {
 	a.localSysChat = append(a.localSysChat, chatLineItem{kind: 0, text: text})
+	a.localChatVer++
 	if len(a.localSysChat) > 8 {
 		a.localSysChat = a.localSysChat[len(a.localSysChat)-8:]
 	}
 	if a.hasSnap {
 		vm := a.buildHUDModel(a.lastSnap)
+		if len(vm.partyMembers) > 0 {
+			vm.partyMembers = append([]partyMemberVM(nil), vm.partyMembers...)
+		}
+		if len(vm.playerBuffs) > 0 {
+			vm.playerBuffs = append([]protocol.BuffView(nil), vm.playerBuffs...)
+		}
+		if len(vm.bossBuffs) > 0 {
+			vm.bossBuffs = append([]protocol.BuffView(nil), vm.bossBuffs...)
+		}
 		a.lastHUD = vm
 		a.hasLastHUD = true
 		a.hud.Set(&vm)
@@ -783,6 +905,14 @@ func (a *clientApp) closeAllModals() {
 	a.partyOpen.Set(false)
 	a.auctionOpen.Set(false)
 	a.profOpen.Set(false)
+	a.petOpen.Set(false)
+	a.achOpen.Set(false)
+	a.eventOpen.Set(false)
+	a.addonOpen.Set(false)
+	a.opsOpen.Set(false)
+	a.realmOpen.Set(false)
+	a.capturingKeyAction.Set("")
+	a.minimapFilterOpen.Set(false)
 	a.lfgOpen.Set(false)
 	a.mountOpen.Set(false)
 	a.teleportOpen.Set(false)
@@ -794,7 +924,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.petOpen.Get() || a.achOpen.Get() || a.eventOpen.Get() || a.addonOpen.Get() || a.opsOpen.Get() || a.realmOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -890,6 +1020,8 @@ func (a *clientApp) interactNearbyNPC() {
 		a.lfgOpen.Set(true)
 	case 5:
 		a.sendProfessionCmd(protocol.ProfActGatherBase + uint8(vm.interactIdx))
+	case 6:
+		a.sendEventCmd(protocol.EventActWEContribute)
 	}
 }
 
@@ -914,15 +1046,26 @@ func (a *clientApp) focusWorldRoot() {
 }
 
 func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
+	if capAct := a.capturingKeyAction.Get(); capAct != "" {
+		k := strings.ToLower(strings.TrimSpace(ev.Key))
+		if k == "escape" {
+			a.capturingKeyAction.Set("")
+			return true
+		}
+		if k != "" {
+			a.rebindAction(capAct, k)
+			return true
+		}
+	}
 	if a.inLobby.Get() || a.chatOpen.Get() || ev.Modifiers.Platform {
 		return false
 	}
 	switch ev.Code {
-	case "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space":
+	case "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "F4", "F5", "F6", "F7", "F8", "F9":
 		return true
 	}
 	switch ev.Key {
-	case "w", "a", "s", "d", "up", "down", "left", "right", "space",
+	case "w", "a", "s", "d", "up", "down", "left", "right", "space", "f4", "f5", "f6", "f7", "f8", "f9",
 		"1", "2", "3", "4", "5", "6", "7",
 		"q", "e", "r", "t", "b", "c", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "u", "v", "y", "tab":
 		return true
@@ -955,7 +1098,7 @@ func (a *clientApp) step() {
 			a.actions.Reset()
 			a.focusWorldRoot()
 		}
-		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
+		a.stepSession(protocol.Input{Yaw: a.camYaw, TargetID: 0, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
 		return
 	}
@@ -977,7 +1120,7 @@ func (a *clientApp) step() {
 		a.closeAllModals()
 		a.actions.Reset()
 		a.chatOpen.Set(true)
-		_ = a.session.Step(protocol.Input{Yaw: a.camYaw, TargetID: sim.BossEntityID, AllyTarget: uint32(a.allyTarget)})
+		a.stepSession(protocol.Input{Yaw: a.camYaw, TargetID: 0, AllyTarget: uint32(a.allyTarget)})
 		a.finishStep()
 		return
 	}
@@ -1123,6 +1266,40 @@ func (a *clientApp) step() {
 		a.closeAllModals()
 		a.profOpen.Set(open)
 	}
+	if a.actions.JustPressed("pets") {
+		open := !a.petOpen.Get()
+		a.closeAllModals()
+		a.petOpen.Set(open)
+	}
+	if a.actions.JustPressed("achievements") {
+		open := !a.achOpen.Get()
+		a.closeAllModals()
+		a.achOpen.Set(open)
+	}
+	if a.actions.JustPressed("events") {
+		open := !a.eventOpen.Get()
+		a.closeAllModals()
+		a.eventOpen.Set(open)
+	}
+	if a.actions.JustPressed("addons") {
+		open := !a.addonOpen.Get()
+		a.closeAllModals()
+		a.addonOpen.Set(open)
+	}
+	if a.actions.JustPressed("ops") {
+		open := !a.opsOpen.Get()
+		a.closeAllModals()
+		a.opsOpen.Set(open)
+	}
+	if a.actions.JustPressed("realm") {
+		open := !a.realmOpen.Get()
+		a.closeAllModals()
+		a.realmOpen.Set(open)
+	}
+	if a.addonEnabled(AddonAutoAssist) && a.session != nil && a.hud.Get().nearbyLootCount > 0 && time.Since(a.autoLootLastAt) >= 1200*time.Millisecond {
+		a.autoLootLastAt = time.Now()
+		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+	}
 	if a.actions.JustPressed("lfg") {
 		open := !a.lfgOpen.Get()
 		a.closeAllModals()
@@ -1157,7 +1334,7 @@ func (a *clientApp) step() {
 		a.teleportOpen.Set(open)
 	}
 	if a.actions.JustPressed("auto_equip") {
-		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip})
+		a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdAutoEquip}))
 	}
 	if a.actions.JustPressed("toggle_zone") {
 		a.toggleHubDungeon()
@@ -1166,20 +1343,72 @@ func (a *clientApp) step() {
 		a.cycleNextWing()
 	}
 	if a.actions.JustPressed("craft") {
-		_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdCraft, Arg: 255})
+		a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdCraft, Arg: 255}))
 	}
 
-	_ = a.session.Step(protocol.Input{
+	a.stepSession(protocol.Input{
 		MoveX:      worldX,
 		MoveZ:      worldZ,
 		Yaw:        a.camYaw,
-		TargetID:   sim.BossEntityID,
+		TargetID:   0,
 		AllyTarget: uint32(a.allyTarget),
 		CastSlot:   castSlot,
 		Flags:      flags,
 	})
 
 	a.finishStep()
+}
+
+func (a *clientApp) handleSendErr(err error) {
+	if err == nil {
+		return
+	}
+	a.connLostBanner = fmt.Sprintf("网络发送失败：%v", err)
+}
+
+func (a *clientApp) stepSession(in protocol.Input) {
+	if a.session == nil {
+		return
+	}
+	err := a.session.Step(in)
+	if err == nil {
+		err = a.session.LastError()
+	}
+	now := time.Now()
+	isRemote := a.mode != "" && a.mode != "local-server" && a.mode != "custom"
+	stale := false
+	if isRemote && a.hasSnap {
+		if last := a.session.LastRecvTime(); !last.IsZero() && now.Sub(last) > 8*time.Second {
+			stale = true
+		}
+	}
+	if err == nil && !stale {
+		a.reconnectAttempts = 0
+		a.connLostBanner = ""
+		return
+	}
+	if !isRemote {
+		if err != nil {
+			a.connLostBanner = fmt.Sprintf("本地会话异常：%v", err)
+		}
+		return
+	}
+	if a.reconnectAttempts >= 5 {
+		a.disconnect()
+		a.lobbyError.Set("与服务器断开连接（重连 5 次失败），请检查网络后重新登录")
+		a.inLobby.Set(true)
+		return
+	}
+	a.connLostBanner = fmt.Sprintf("与服务器断开连接，正在尝试第 %d/5 次重连...", a.reconnectAttempts+1)
+	if a.lastReconnectAt.IsZero() || now.Sub(a.lastReconnectAt) >= 3*time.Second {
+		a.lastReconnectAt = now
+		a.reconnectAttempts++
+		startHub := true
+		if vm := a.hud.Get(); vm != nil {
+			startHub = vm.zone == protocol.ZoneHub
+		}
+		a.connect(startHub)
+	}
 }
 
 func (a *clientApp) localHeroPos() (float32, float32, float32, bool) {
@@ -1263,6 +1492,7 @@ func (a *clientApp) finishStep() {
 			a.cachedGearVis = protocol.GearVisualFromEquipped(a.lastProfile.Equipped, a.activeClassIdx())
 			a.hasCachedGear = true
 			pCopy := a.lastProfile
+			a.profileVer++
 			a.profileSig.Set(&pCopy)
 			if pCopy.Economy != nil {
 				a.crystals.Set(int(pCopy.Economy.Crystals))
@@ -1294,11 +1524,11 @@ func (a *clientApp) finishStep() {
 			a.lastKnownLevel = prof.Level
 		}
 	}
-	if snap, ok := a.session.Snapshot(); ok {
+	if a.session.SnapshotInto(&a.lastSnap) {
+		snap := a.lastSnap
 		if a.hasWingCursor && snap.EncounterIndex == a.wingCursor {
 			a.hasWingCursor = false
 		}
-		a.lastSnap = snap
 		a.hasSnap = true
 		localPeer := a.session.PeerID()
 		for _, pl := range snap.Players {
@@ -1321,18 +1551,40 @@ func (a *clientApp) finishStep() {
 				}
 			}
 		}
-		ms := buildMinimapSnapshot(snap, a.session.PeerID(), a.allyTarget, a.camYaw)
-		minimapUrgent := !a.hasLastMinimap || a.lastMinimap.zone != ms.zone || a.lastMinimap.encounterIdx != ms.encounterIdx
-		minimapInterval := 250 * time.Millisecond
-		if a.hasLastMinimap && (!approxF32(a.lastMinimap.camYaw, ms.camYaw, 0.01) || !minimapPlayersEqual(a.lastMinimap.players, ms.players)) {
-			minimapInterval = 80 * time.Millisecond
-		}
-		if minimapUrgent || (now.Sub(a.lastMinimapPushAt) >= minimapInterval && !minimapSnapshotsEqual(&a.lastMinimap, &ms)) {
-			a.lastMinimap = ms
-			a.hasLastMinimap = true
-			a.lastMinimapPushAt = now
-			msCopy := ms
-			a.minimap.Set(&msCopy)
+		minimapUrgent := !a.hasLastMinimap || a.lastMinimap.zone != snap.Zone || a.lastMinimap.encounterIdx != snap.EncounterIndex
+		if minimapUrgent || now.Sub(a.lastMinimapPushAt) >= 80*time.Millisecond {
+			buildMinimapSnapshotInto(&a.minimapScratch, snap, a.session.PeerID(), a.allyTarget, a.camYaw)
+			minimapInterval := 250 * time.Millisecond
+			if a.hasLastMinimap && (!approxF32(a.lastMinimap.camYaw, a.minimapScratch.camYaw, 0.01) || !minimapPlayersEqual(a.lastMinimap.players, a.minimapScratch.players)) {
+				minimapInterval = 80 * time.Millisecond
+			}
+			if minimapUrgent || (now.Sub(a.lastMinimapPushAt) >= minimapInterval && !minimapSnapshotsEqual(&a.lastMinimap, &a.minimapScratch)) {
+				ms := minimapSnapshot{
+					zone:          a.minimapScratch.zone,
+					encounterIdx:  a.minimapScratch.encounterIdx,
+					camYaw:        a.minimapScratch.camYaw,
+					hasBoss:       a.minimapScratch.hasBoss,
+					bossX:         a.minimapScratch.bossX,
+					bossZ:         a.minimapScratch.bossZ,
+					bossInterrupt: a.minimapScratch.bossInterrupt,
+					teleKind:      a.minimapScratch.teleKind,
+					teleX:         a.minimapScratch.teleX,
+					teleZ:         a.minimapScratch.teleZ,
+					teleRadius:    a.minimapScratch.teleRadius,
+					hasWE:         a.minimapScratch.hasWE,
+					weX:           a.minimapScratch.weX,
+					weZ:           a.minimapScratch.weZ,
+					weRadius:      a.minimapScratch.weRadius,
+					players:       append([]minimapEntity(nil), a.minimapScratch.players...),
+					adds:          append([][2]float32(nil), a.minimapScratch.adds...),
+					pets:          append([]minimapPet(nil), a.minimapScratch.pets...),
+				}
+				a.lastMinimap = ms
+				a.hasLastMinimap = true
+				a.lastMinimapPushAt = now
+				msCopy := ms
+				a.minimap.Set(&msCopy)
+			}
 		}
 		vm := a.buildHUDModel(snap)
 		if vm.gliding {
@@ -1355,6 +1607,15 @@ func (a *clientApp) finishStep() {
 			a.prevVictory = false
 		}
 		if !a.hasLastHUD || !hudModelsEqual(&a.lastHUD, &vm) {
+			if len(vm.partyMembers) > 0 {
+				vm.partyMembers = append([]partyMemberVM(nil), vm.partyMembers...)
+			}
+			if len(vm.playerBuffs) > 0 {
+				vm.playerBuffs = append([]protocol.BuffView(nil), vm.playerBuffs...)
+			}
+			if len(vm.bossBuffs) > 0 {
+				vm.bossBuffs = append([]protocol.BuffView(nil), vm.bossBuffs...)
+			}
 			a.lastHUD = vm
 			a.hasLastHUD = true
 			a.hud.Set(&vm)
@@ -1394,23 +1655,48 @@ func (a *clientApp) finishStep() {
 	if a.hasSnap && a.session != nil && !a.anyModalOpen() && (a.renderer.hasViewProj || len(a.floats) > 0) {
 		hasFloats := len(a.floats) > 0 || (a.hasLastFloat && len(a.lastFloat.items) > 0)
 		floatInterval := 250 * time.Millisecond
-		if hasFloats || (a.hasLastFloat && !viewProjEqual(a.lastFloat.viewProj, a.renderer.lastViewProj)) {
+		var petSig uint64 = uint64(len(a.lastSnap.Pets))
+		for _, pl := range a.lastSnap.Players {
+			petSig = petSig*1315423911 ^ (uint64(pl.PeerID)<<12 | uint64(pl.TitleID))
+		}
+		for _, pe := range a.lastSnap.Pets {
+			petSig = petSig*1315423911 ^ (uint64(pe.EntityID)<<24 | uint64(pe.ModelID)<<16 | uint64(pe.TimeLeftSec)<<8 ^ uint64(uint32(pe.HP)))
+		}
+		if we := a.lastSnap.WorldEvent; we != nil && we.Active {
+			petSig = petSig*1315423911 ^ (uint64(we.EventIdx)<<24 | uint64(we.Progress)<<12 | uint64(we.TimeLeftSec))
+		}
+		petsChanged := petSig != a.lastFloatPetSig
+		if hasFloats || petsChanged || (a.hasLastFloat && !viewProjEqual(a.lastFloat.viewProj, a.renderer.lastViewProj)) {
 			floatInterval = 50 * time.Millisecond
 		}
-		if !a.hasLastFloat || hasFloats || now.Sub(a.lastFloatPushAt) >= floatInterval {
-			items := make([]floatingCombatText, len(a.floats))
-			copy(items, a.floats)
-			ff := floatingFrame{
-				items:    items,
-				plates:   buildWorldPlates(a.lastSnap, a.session.PeerID(), a.terrain),
+		if !a.hasLastFloat || hasFloats || petsChanged || now.Sub(a.lastFloatPushAt) >= floatInterval {
+			a.platesScratch = buildWorldPlatesInto(a.platesScratch, a.lastSnap, a.session.PeerID(), a.terrain)
+			cand := floatingFrame{
+				items:    a.floats,
+				plates:   a.platesScratch,
 				viewProj: a.renderer.lastViewProj,
 				hasVP:    a.renderer.hasViewProj,
 				now:      now,
 			}
-			if !a.hasLastFloat || hasFloats || !floatingFramesEqual(&a.lastFloat, &ff) {
+			if !a.hasLastFloat || hasFloats || petsChanged || !floatingFramesEqual(&a.lastFloat, &cand) {
+				var items []floatingCombatText
+				if len(a.floats) > 0 {
+					items = make([]floatingCombatText, len(a.floats))
+					copy(items, a.floats)
+				}
+				plates := make([]worldPlate, len(a.platesScratch))
+				copy(plates, a.platesScratch)
+				ff := floatingFrame{
+					items:    items,
+					plates:   plates,
+					viewProj: a.renderer.lastViewProj,
+					hasVP:    a.renderer.hasViewProj,
+					now:      now,
+				}
 				a.lastFloat = ff
 				a.hasLastFloat = true
 				a.lastFloatPushAt = now
+				a.lastFloatPetSig = petSig
 				ffCopy := ff
 				a.floatSig.Set(&ffCopy)
 			}
@@ -1458,8 +1744,12 @@ func minimapSnapshotsEqual(a, b *minimapSnapshot) bool {
 		!approxF32(a.teleX, b.teleX, 0.08) ||
 		!approxF32(a.teleZ, b.teleZ, 0.08) ||
 		!approxF32(a.teleRadius, b.teleRadius, 0.08) ||
+		a.hasWE != b.hasWE ||
+		!approxF32(a.weX, b.weX, 0.25) ||
+		!approxF32(a.weZ, b.weZ, 0.25) ||
 		len(a.players) != len(b.players) ||
-		len(a.adds) != len(b.adds) {
+		len(a.adds) != len(b.adds) ||
+		len(a.pets) != len(b.pets) {
 		return false
 	}
 	if !minimapPlayersEqual(a.players, b.players) {
@@ -1467,6 +1757,11 @@ func minimapSnapshotsEqual(a, b *minimapSnapshot) bool {
 	}
 	for i := range a.adds {
 		if !approxF32(a.adds[i][0], b.adds[i][0], 0.45) || !approxF32(a.adds[i][1], b.adds[i][1], 0.45) {
+			return false
+		}
+	}
+	for i := range a.pets {
+		if a.pets[i].kind != b.pets[i].kind || !approxF32(a.pets[i].x, b.pets[i].x, 0.45) || !approxF32(a.pets[i].z, b.pets[i].z, 0.45) {
 			return false
 		}
 	}
@@ -1581,6 +1876,14 @@ func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
 	if p.Professions != nil {
 		pr := *p.Professions
 		p.Professions = &pr
+	}
+	if p.Pets != nil {
+		pt := *p.Pets
+		if pt.Duel != nil {
+			dl := *pt.Duel
+			pt.Duel = &dl
+		}
+		p.Pets = &pt
 	}
 	return p
 }
@@ -1792,6 +2095,29 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 	if a.Professions != nil && *a.Professions != *b.Professions {
 		return false
 	}
+	if (a.Pets == nil) != (b.Pets == nil) {
+		return false
+	}
+	if a.Pets != nil {
+		ap, bp := a.Pets, b.Pets
+		if ap.UnlockedBattleMask != bp.UnlockedBattleMask ||
+			ap.ActiveBattlePet != bp.ActiveBattlePet ||
+			ap.BattleLevels != bp.BattleLevels ||
+			ap.BattleXPs != bp.BattleXPs ||
+			ap.DuelWins != bp.DuelWins ||
+			ap.TamedBeastMask != bp.TamedBeastMask ||
+			ap.ActiveBeast != bp.ActiveBeast ||
+			ap.BeastStance != bp.BeastStance ||
+			ap.BeastHP != bp.BeastHP ||
+			ap.BeastMaxHP != bp.BeastMaxHP ||
+			ap.SummonCDs != bp.SummonCDs ||
+			(ap.Duel == nil) != (bp.Duel == nil) {
+			return false
+		}
+		if ap.Duel != nil && *ap.Duel != *bp.Duel {
+			return false
+		}
+	}
 	return true
 }
 
@@ -1877,7 +2203,19 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		int(a.altitude) != int(b.altitude) ||
 		len(a.partyMembers) != len(b.partyMembers) ||
 		len(a.playerBuffs) != len(b.playerBuffs) ||
-		len(a.bossBuffs) != len(b.bossBuffs) {
+		len(a.bossBuffs) != len(b.bossBuffs) ||
+		a.activeSummonCount != b.activeSummonCount ||
+		a.activeSummonSummary != b.activeSummonSummary ||
+		a.weActive != b.weActive ||
+		a.weIdx != b.weIdx ||
+		a.weProgress != b.weProgress ||
+		a.weGoal != b.weGoal ||
+		a.weTimeLeft != b.weTimeLeft ||
+		a.weCompleted != b.weCompleted ||
+		a.weDist != b.weDist ||
+		int(a.selfX) != int(b.selfX) ||
+		int(a.selfY) != int(b.selfY) ||
+		int(a.selfZ) != int(b.selfZ) {
 		return false
 	}
 	for i := range a.cooldowns {
@@ -1949,6 +2287,18 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 				a.phaseBannerText = ev.Label
 				a.phaseBannerUntil = now.Add(1100 * time.Millisecond)
 			}
+		case protocol.EventAchievement:
+			if ev.SourcePeer == uint32(a.session.PeerID()) {
+				if ev.Label != "" {
+					a.phaseBannerText = ev.Label
+					a.phaseBannerUntil = now.Add(2800 * time.Millisecond)
+				}
+				if a.renderer.particles != nil && !a.renderer.vfxOff {
+					if hx, hy, hz, ok := a.localHeroPos(); ok {
+						a.renderer.particles.SpawnCelebrationBurst(hx, hy, hz)
+					}
+				}
+			}
 		}
 		a.vfx = append(a.vfx, activeVFX{ev: ev, startedAt: now, duration: dur})
 		if a.renderer.particles != nil && !a.renderer.vfxOff {
@@ -1957,6 +2307,7 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 
 		if msg := formatFeedEvent(ev); msg != "" {
 			a.combatFeed = append(a.combatFeed, msg)
+			a.combatFeedVer++
 			if len(a.combatFeed) > 8 {
 				a.combatFeed = a.combatFeed[len(a.combatFeed)-8:]
 			}
@@ -2055,9 +2406,36 @@ func formatFeedEvent(ev protocol.CombatEvent) string {
 func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	localPeer := a.session.PeerID()
 	enc := a.bundle.EncounterByIndex(snap.EncounterIndex)
-	rawChat := a.session.ChatLog()
-	combatCopy := make([]string, len(a.combatFeed))
-	copy(combatCopy, a.combatFeed)
+	if !a.hasSkillLabels {
+		for ci := range 3 {
+			cls := a.bundle.ClassByIndex(uint8(ci))
+			for s := range protocol.AbilitySlots {
+				a.cachedSkillLabels[ci][s] = fmt.Sprintf("%d %s", s+1, zhSkill(cls.Skills[s]))
+			}
+		}
+		a.hasSkillLabels = true
+	}
+	if a.cachedFeedVer != a.combatFeedVer {
+		a.cachedFeedVer = a.combatFeedVer
+		if len(a.combatFeed) > 0 {
+			cp := make([]string, len(a.combatFeed))
+			copy(cp, a.combatFeed)
+			a.cachedFeedItems = cp
+			a.cachedFeedLine = strings.Join(cp, "\n")
+		} else {
+			a.cachedFeedItems = nil
+			a.cachedFeedLine = ""
+		}
+	}
+	sessChatVer := a.session.ChatVersion()
+	chatKey := sessChatVer<<32 ^ a.localChatVer
+	if a.cachedChatKey != chatKey || a.cachedChatItems == nil {
+		rawChat := a.session.ChatLog()
+		a.cachedChatKey = chatKey
+		a.cachedSessChatVer = sessChatVer
+		a.cachedChatLine = formatChatFeed(rawChat)
+		a.cachedChatItems = append(buildChatItems(rawChat), a.localSysChat...)
+	}
 	if snap.Zone != protocol.ZoneDungeon || snap.EncounterState != protocol.EncounterVictory {
 		if a.victoryDismissed.Get() {
 			a.victoryDismissed.Set(false)
@@ -2089,10 +2467,10 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		bossShielded:      snap.Boss.Flags&protocol.BossFlagShielded != 0,
 		bossEnraged:       snap.Boss.Flags&protocol.BossFlagEnraged != 0,
 		bossEnrageSec:     snap.Boss.EnrageSec,
-		feedLine:          strings.Join(combatCopy, "\n"),
-		chatLine:          formatChatFeed(rawChat),
-		chatItems:         append(buildChatItems(rawChat), a.localSysChat...),
-		combatItems:       combatCopy,
+		feedLine:          a.cachedFeedLine,
+		chatLine:          a.cachedChatLine,
+		chatItems:         a.cachedChatItems,
+		combatItems:       a.cachedFeedItems,
 	}
 	if snap.Zone == protocol.ZoneDungeon && len(snap.Adds) > 0 {
 		var addParts []string
@@ -2105,7 +2483,15 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	vm.level = 1
 	vm.nextXP = 150
 	if hasProf {
-		vm.mainQuestTitle, vm.questLine, vm.trackedQuests, vm.trackedQuestCount, vm.readyQuestCount = buildQuestTrackerVM(prof)
+		if a.cachedQuestVer != a.profileVer || a.cachedQuestVer == 0 {
+			a.cachedMainQuest, a.cachedQuestLine, a.cachedTrackedQ, a.cachedTrackedCnt, a.cachedReadyQCnt = buildQuestTrackerVM(prof)
+			a.cachedQuestVer = max(uint64(1), a.profileVer)
+		}
+		vm.mainQuestTitle = a.cachedMainQuest
+		vm.questLine = a.cachedQuestLine
+		vm.trackedQuests = a.cachedTrackedQ
+		vm.trackedQuestCount = a.cachedTrackedCnt
+		vm.readyQuestCount = a.cachedReadyQCnt
 		if prof.Level > 0 {
 			vm.level = prof.Level
 		}
@@ -2116,10 +2502,24 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		vm.talentPoints = int(prof.TalentPoints)
 	}
 
-	vm.partyMembers = make([]partyMemberVM, 0, len(snap.Players))
+	if cap(a.hudPartyScratch) < len(snap.Players) {
+		a.hudPartyScratch = make([]partyMemberVM, 0, len(snap.Players))
+	} else {
+		a.hudPartyScratch = a.hudPartyScratch[:0]
+	}
+	vm.partyMembers = a.hudPartyScratch
 	if len(snap.Boss.Buffs) > 0 {
-		vm.bossBuffs = make([]protocol.BuffView, len(snap.Boss.Buffs))
-		copy(vm.bossBuffs, snap.Boss.Buffs)
+		a.hudBossBuffsScratch = append(a.hudBossBuffsScratch[:0], snap.Boss.Buffs...)
+		vm.bossBuffs = a.hudBossBuffsScratch
+	}
+	for _, pe := range snap.Pets {
+		if pe.Kind == protocol.PetKindSummon && pe.OwnerPeer == uint32(localPeer) {
+			vm.activeSummonCount++
+			if vm.activeSummonSummary != "" {
+				vm.activeSummonSummary += " · "
+			}
+			vm.activeSummonSummary += fmt.Sprintf("%s %ds", pe.Name, pe.TimeLeftSec)
+		}
 	}
 	var totalDmg, totalHeal int32
 	var topThreat int32 = -1
@@ -2137,9 +2537,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			localX, localZ = p.X, p.Z
 			cls := a.bundle.ClassByIndex(p.Class)
 			vm.className = zhClass(cls)
-			for s := range protocol.AbilitySlots {
-				vm.skillLabels[s] = fmt.Sprintf("%d %s", s+1, zhSkill(cls.Skills[s]))
-			}
+			vm.skillLabels = a.cachedSkillLabels[int(p.Class)%3]
 			vm.selfHP = p.HP
 			vm.selfMaxHP = p.MaxHP
 			vm.selfShield = p.Shield
@@ -2162,7 +2560,8 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			nearDrops := 0
 			var firstDropLabel string
 			for _, ld := range snap.Drops {
-				if math.Hypot(float64(p.X-ld.X), float64(p.Z-ld.Z)) <= 8.0 {
+				ddx, ddz := p.X-ld.X, p.Z-ld.Z
+				if ddx*ddx+ddz*ddz <= 64.0 {
 					nearDrops++
 					if firstDropLabel == "" {
 						if ld.ItemID != "" {
@@ -2183,24 +2582,48 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 				vm.nearbyLootPrompt = fmt.Sprintf("按 F 全部拾取 (%d 件 · %s 等)", nearDrops, firstDropLabel)
 			}
 
+			nowHUD := time.Now()
 			if snap.Zone == protocol.ZoneHub {
 				biome := world.BiomeAt(p.X, p.Z)
 				vm.biomeName = biome.Name
 				if a.lastBiomeID >= 0 && int(biome.ID) != a.lastBiomeID {
 					a.phaseBannerText = fmt.Sprintf("踏入区域 · %s（%s）", biome.Name, biome.Subtitle)
-					a.phaseBannerUntil = time.Now().Add(2600 * time.Millisecond)
+					a.phaseBannerUntil = nowHUD.Add(2600 * time.Millisecond)
 				}
 				a.lastBiomeID = int(biome.ID)
 				heading := cardinalLabel(a.camYaw)
-				if a.mapPinActive.Get() {
+				pinActive := a.mapPinActive.Get()
+				rx := int32(math.Round(float64(p.X)))
+				rz := int32(math.Round(float64(p.Z)))
+				var cKey [5]int32
+				cKey[0] = int32(biome.ID)
+				var pinDir string
+				if pinActive {
 					dx := a.mapPinX.Get() - p.X
 					dz := a.mapPinZ.Get() - p.Z
-					dist := math.Hypot(float64(dx), float64(dz))
-					pinDir := cardinalFromVector(dx, dz)
-					vm.compassLine = fmt.Sprintf("%s  ·  罗盘 %s  ·  追踪标点 %s %.0fm  ·  M 地图 · V 技能", biome.Name, heading, pinDir, dist)
+					dist := int32(math.Round(math.Sqrt(float64(dx*dx + dz*dz))))
+					pinDir = cardinalFromVector(dx, dz)
+					cKey[1] = 1
+					cKey[2] = dist
+					if !a.cachedCompassValid || a.cachedCompassKey != cKey || a.cachedCompassHeading != heading || a.cachedCompassPinDir != pinDir {
+						a.cachedCompassKey = cKey
+						a.cachedCompassHeading = heading
+						a.cachedCompassPinDir = pinDir
+						a.cachedCompassValid = true
+						a.cachedCompassLine = fmt.Sprintf("%s  ·  罗盘 %s  ·  追踪标点 %s %dm  ·  M 地图 · V 技能", biome.Name, heading, pinDir, dist)
+					}
 				} else {
-					vm.compassLine = fmt.Sprintf("%s  ·  罗盘 %s  ·  坐标 (%.0f, %.0f)  ·  M 世界地图  ·  V 技能书", biome.Name, heading, p.X, p.Z)
+					cKey[2] = rx
+					cKey[3] = rz
+					if !a.cachedCompassValid || a.cachedCompassKey != cKey || a.cachedCompassHeading != heading {
+						a.cachedCompassKey = cKey
+						a.cachedCompassHeading = heading
+						a.cachedCompassPinDir = ""
+						a.cachedCompassValid = true
+						a.cachedCompassLine = fmt.Sprintf("%s  ·  罗盘 %s  ·  坐标 (%d, %d)  ·  M 世界地图  ·  V 技能书", biome.Name, heading, rx, rz)
+					}
 				}
+				vm.compassLine = a.cachedCompassLine
 			}
 			vm.castSlot = p.CastingSlot
 			vm.castProg = p.CastProgress
@@ -2210,6 +2633,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.gliding = p.Flags&protocol.PlayerFlagGliding != 0
 			vm.mountedID = p.MountID
 			vm.moveMode = p.MoveMode
+			vm.selfX = p.X
+			vm.selfY = p.Y
+			vm.selfZ = p.Z
 			if snap.Zone == protocol.ZoneHub {
 				gY := world.GroundHeight(a.renderer.terrain, p.X, p.Z)
 				if alt := p.Y - gY; alt > 0.2 {
@@ -2217,23 +2643,26 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 				}
 			}
 			// Detect instant teleportation (>15m jump in one frame) and trigger 3D warp arrival particles!
-			if a.hasLastHeroPos && math.Hypot(float64(p.X-a.lastHeroX), float64(p.Z-a.lastHeroZ)) > 15.0 {
-				if a.renderer.particles != nil && !a.renderer.vfxOff {
-					a.renderer.particles.SpawnTeleportWarp(math3d.Vec3{X: p.X, Y: p.Y + 0.5, Z: p.Z})
+			if a.hasLastHeroPos {
+				tdx, tdz := p.X-a.lastHeroX, p.Z-a.lastHeroZ
+				if tdx*tdx+tdz*tdz > 15.0*15.0 {
+					if a.renderer.particles != nil && !a.renderer.vfxOff {
+						a.renderer.particles.SpawnTeleportWarp(math3d.Vec3{X: p.X, Y: p.Y + 0.5, Z: p.Z})
+					}
 				}
 			}
 			a.lastHeroX = p.X
 			a.lastHeroZ = p.Z
 			a.hasLastHeroPos = true
 			if len(p.Buffs) > 0 {
-				vm.playerBuffs = make([]protocol.BuffView, len(p.Buffs))
-				copy(vm.playerBuffs, p.Buffs)
+				a.hudBuffsScratch = append(a.hudBuffsScratch[:0], p.Buffs...)
+				vm.playerBuffs = a.hudBuffsScratch
 			}
 
-			a.advanceDialogueAutoPlay(time.Now())
+			a.advanceDialogueAutoPlay(nowHUD)
 			if snap.Zone == protocol.ZoneHub {
 				// Check proximity to any of the living Sanctuary Town NPCs (using live patrolling positions!).
-				bestNPCDist := 4.0
+				bestNPCDistSq := float32(4.0 * 4.0)
 				for i, npc := range world.TownNPCs {
 					nx, nz := npc.X, npc.Z
 					for _, ln := range snap.NPCs {
@@ -2242,11 +2671,12 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 							break
 						}
 					}
-					if d := math.Hypot(float64(p.X-nx), float64(p.Z-nz)); d <= bestNPCDist {
-						bestNPCDist = d
+					ndx, ndz := p.X-nx, p.Z-nz
+					if d2 := ndx*ndx + ndz*ndz; d2 <= bestNPCDistSq {
+						bestNPCDistSq = d2
 						vm.interactKind = 1
 						vm.interactNode = npc.YarnNode
-						vm.npcPrompt = fmt.Sprintf("按 E 与 %s 对话", npc.Name)
+						vm.npcPrompt = npcInteractPrompts[i]
 					}
 				}
 				// Check proximity to any unopened Overworld Treasure Chest.
@@ -2255,29 +2685,23 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						if hasProf && prof.OpenedChestMask&(1<<uint(i)) != 0 {
 							continue
 						}
-						if math.Hypot(float64(p.X-ch.X), float64(p.Z-ch.Z)) <= 4.2 {
+						cdx, cdz := p.X-ch.X, p.Z-ch.Z
+						if cdx*cdx+cdz*cdz <= 4.2*4.2 {
 							vm.interactKind = 2
 							vm.interactIdx = i
-							vm.npcPrompt = fmt.Sprintf("按 E 开启 %s", ch.Name)
+							vm.npcPrompt = chestInteractPrompts[i]
 							break
 						}
 					}
 				}
 				// Check proximity to the 3 Hub Dungeon Portals so E opens the Dungeon Challenge panel.
 				if vm.interactKind == 0 {
-					portals := [3]struct {
-						x, z float32
-						name string
-					}{
-						{sim.HubPortalX, sim.HubPortalZ, "潮汐神殿 · 以太尖塔"},
-						{sim.FrostPortalX, sim.FrostPortalZ, "寒霜圣殿"},
-						{sim.AstralPortalX, sim.AstralPortalZ, "星陨圣殿"},
-					}
-					for wi, pt := range portals {
-						if math.Hypot(float64(p.X-pt.x), float64(p.Z-pt.z)) <= 4.8 {
+					for wi, pt := range hubPortalPromptDefs {
+						pdx, pdz := p.X-pt.x, p.Z-pt.z
+						if pdx*pdx+pdz*pdz <= 4.8*4.8 {
 							vm.interactKind = 3
 							vm.interactIdx = wi
-							vm.npcPrompt = fmt.Sprintf("按 E 打开「%s」秘境面板", pt.name)
+							vm.npcPrompt = pt.prompt
 							break
 						}
 					}
@@ -2292,12 +2716,30 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						if gMask&(1<<uint(gi)) != 0 {
 							continue
 						}
-						if math.Hypot(float64(p.X-gn.X), float64(p.Z-gn.Z)) <= 4.2 {
+						gdx, gdz := p.X-gn.X, p.Z-gn.Z
+						if gdx*gdx+gdz*gdz <= 4.2*4.2 {
 							vm.interactKind = 5
 							vm.interactIdx = gi
-							vm.npcPrompt = fmt.Sprintf("按 E 采集 %s", gn.Name)
+							vm.npcPrompt = gatherInteractPrompts[gi]
 							break
 						}
+					}
+				}
+				if we := snap.WorldEvent; we != nil && we.Active {
+					weIdx := uint8(min(int(we.EventIdx), len(progression.WorldEventCatalog)-1))
+					weDef := progression.WorldEventCatalog[weIdx]
+					wdx, wdz := p.X-we.X, p.Z-we.Z
+					dist := math.Sqrt(float64(wdx*wdx + wdz*wdz))
+					vm.weActive = true
+					vm.weIdx = weIdx
+					vm.weProgress = we.Progress
+					vm.weGoal = we.Goal
+					vm.weTimeLeft = we.TimeLeftSec
+					vm.weCompleted = we.Completed
+					vm.weDist = int(math.Round(dist))
+					if vm.interactKind == 0 && !we.Completed && dist <= float64(we.Radius+2.0) {
+						vm.interactKind = 6
+						vm.npcPrompt = fmt.Sprintf("按 E 净化/共鸣 · %s (%d/%d)", weDef.Name, we.Progress, we.Goal)
 					}
 				}
 			}
@@ -2327,32 +2769,40 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	if localTargetID != 0 {
 		for _, add := range snap.Adds {
 			if add.EntityID == localTargetID && add.HP > 0 {
+				adx, adz := add.X-localX, add.Z-localZ
 				vm.targetName = zhName(add.Name)
 				vm.targetLevel = add.Level
 				vm.targetHP = add.HP
 				vm.targetMaxHP = add.MaxHP
 				vm.targetElement = add.Element
-				vm.targetDist = float32(math.Hypot(float64(add.X-localX), float64(add.Z-localZ)))
+				vm.targetDist = float32(math.Sqrt(float64(adx*adx + adz*adz)))
 				break
 			}
 		}
 	}
 	if vm.targetName == "" && snap.Zone == protocol.ZoneHub {
-		bestDist := 30.0
-		for _, add := range snap.Adds {
+		bestDistSq := float32(30.0 * 30.0)
+		bestIdx := -1
+		for i := range snap.Adds {
+			add := &snap.Adds[i]
 			if add.HP <= 0 {
 				continue
 			}
-			d := math.Hypot(float64(add.X-localX), float64(add.Z-localZ))
-			if d < bestDist {
-				bestDist = d
-				vm.targetName = zhName(add.Name)
-				vm.targetLevel = add.Level
-				vm.targetHP = add.HP
-				vm.targetMaxHP = add.MaxHP
-				vm.targetElement = add.Element
-				vm.targetDist = float32(d)
+			adx, adz := add.X-localX, add.Z-localZ
+			d2 := adx*adx + adz*adz
+			if d2 < bestDistSq {
+				bestDistSq = d2
+				bestIdx = i
 			}
+		}
+		if bestIdx >= 0 {
+			add := &snap.Adds[bestIdx]
+			vm.targetName = zhName(add.Name)
+			vm.targetLevel = add.Level
+			vm.targetHP = add.HP
+			vm.targetMaxHP = add.MaxHP
+			vm.targetElement = add.Element
+			vm.targetDist = float32(math.Sqrt(float64(bestDistSq)))
 		}
 	}
 
@@ -2363,11 +2813,46 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	case protocol.EncounterWipe:
 		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 R 重新挑战", snap.EncounterSec)
 	}
-	if time.Now().Before(a.phaseBannerUntil) {
+	if a.connLostBanner != "" {
+		vm.bannerLine = a.connLostBanner
+	}
+	if !a.phaseBannerUntil.IsZero() && time.Now().Before(a.phaseBannerUntil) {
 		vm.phaseBanner = a.phaseBannerText
 	}
 	return vm
 }
+
+var (
+	npcInteractPrompts = func() []string {
+		out := make([]string, len(world.TownNPCs))
+		for i, npc := range world.TownNPCs {
+			out[i] = "按 E 与 " + npc.Name + " 对话"
+		}
+		return out
+	}()
+	chestInteractPrompts = func() []string {
+		out := make([]string, len(world.Chests))
+		for i, ch := range world.Chests {
+			out[i] = "按 E 开启 " + ch.Name
+		}
+		return out
+	}()
+	gatherInteractPrompts = func() []string {
+		out := make([]string, len(world.GatherNodes))
+		for i, gn := range world.GatherNodes {
+			out[i] = "按 E 采集 " + gn.Name
+		}
+		return out
+	}()
+	hubPortalPromptDefs = [3]struct {
+		x, z   float32
+		prompt string
+	}{
+		{sim.HubPortalX, sim.HubPortalZ, "按 E 打开「潮汐神殿 · 以太尖塔」秘境面板"},
+		{sim.FrostPortalX, sim.FrostPortalZ, "按 E 打开「寒霜圣殿」秘境面板"},
+		{sim.AstralPortalX, sim.AstralPortalZ, "按 E 打开「星陨圣殿」秘境面板"},
+	}
+)
 
 func buildChatItems(log []protocol.ChatMessage) []chatLineItem {
 	if len(log) == 0 {
@@ -2675,16 +3160,20 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					snap := a.lastSnap
 					if a.session != nil {
 						peerID = a.session.PeerID()
-						if interp, ok := a.session.InterpolatedSnapshot(now); ok {
-							snap = interp
+						if a.session.InterpolatedSnapshotInto(&a.interpSnap, now) {
+							snap = a.interpSnap
 						}
 					}
-					var chestMask, wpMask, oculiMask uint16
+					var chestMask, wpMask, oculiMask, gatherMask uint16
 					if prof := a.profileSig.Get(); prof != nil {
 						chestMask = prof.OpenedChestMask
 						wpMask = prof.WaypointMask
 						oculiMask = prof.OculiMask
+						if prof.Professions != nil {
+							gatherMask = prof.Professions.GatheredMask
+						}
 					}
+					a.renderer.gatherMask = gatherMask
 					shakeAmt := float32(0)
 					if now.Before(a.shakeUntil) {
 						rem := float32(a.shakeUntil.Sub(now).Seconds()) / 0.18
@@ -2814,6 +3303,30 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.profOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.professionsModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.petOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.petModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.achOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.achievementModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.eventOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.eventModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.addonOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.addonModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.opsOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.opsModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.realmOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.realmModal() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.lfgOpen.Get() },

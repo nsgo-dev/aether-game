@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
@@ -25,6 +26,104 @@ func (a *clientApp) sendProfessionCmd(arg uint8) {
 		return
 	}
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdProfessionAction, Arg: arg})
+}
+
+// totalMatCount returns Bag + Warehouse combined stock so the Professions UI
+// matches server-authoritative Reagent Bank crafting.
+func (a *clientApp) totalMatCount(itemID string) int {
+	prof := a.profileSig.Get()
+	if prof == nil {
+		return 0
+	}
+	n := 0
+	for _, bi := range prof.Bag {
+		if bi.ItemID == itemID {
+			n += int(bi.Count)
+		}
+	}
+	for _, bi := range prof.Bank {
+		if bi.ItemID == itemID {
+			n += int(bi.Count)
+		}
+	}
+	return n
+}
+
+func (a *clientApp) effectiveRecipeGold(rec data.ProfessionRecipeDef) int {
+	cost := rec.GoldCost
+	if cost <= 0 {
+		return 0
+	}
+	pv := a.activeProfessions()
+	if pv == nil {
+		return cost
+	}
+	profIdx := rec.Profession % data.ProfessionCount
+	spec := pv.Specs[profIdx]
+	switch {
+	case profIdx == data.ProfAlchemy && spec == 2:
+		return max(1, (cost*70+50)/100)
+	case profIdx == data.ProfBlacksmithing && spec == 2:
+		return max(1, (cost*75+50)/100)
+	case profIdx == data.ProfCooking && spec == 2:
+		return max(1, (cost*70+50)/100)
+	default:
+		return cost
+	}
+}
+
+func (a *clientApp) professionPassiveSummaryText() string {
+	pv := a.activeProfessions()
+	if pv == nil {
+		return "专业属性被动：提升制造熟练度可永久增强生命、法力、攻击、暴击、移速与元素反应"
+	}
+	lvlBonus := func(idx uint8) float64 {
+		if pv.Levels[idx] <= 1 {
+			return 0
+		}
+		return float64(pv.Levels[idx] - 1)
+	}
+	alch := lvlBonus(data.ProfAlchemy)
+	bs := lvlBonus(data.ProfBlacksmithing)
+	eng := lvlBonus(data.ProfEngineering)
+	cook := lvlBonus(data.ProfCooking)
+	art := lvlBonus(data.ProfArtificing)
+
+	alchM := 1.0
+	if pv.Specs[data.ProfAlchemy] == 1 {
+		alchM = 1.25
+	}
+	bsPowM, bsHP := 1.0, 0.0
+	if pv.Specs[data.ProfBlacksmithing] == 1 {
+		bsPowM = 1.25
+	} else if pv.Specs[data.ProfBlacksmithing] == 2 {
+		bsHP = bs * 3.0
+	}
+	engCrit, engCDM := 0.0, 1.0
+	if pv.Specs[data.ProfEngineering] == 1 {
+		engCrit = 1.0
+	} else if pv.Specs[data.ProfEngineering] == 2 {
+		engCDM = 2.0
+	}
+	cookM := 1.0
+	if pv.Specs[data.ProfCooking] == 2 {
+		cookM = 1.25
+	}
+	artReactM, artPowM := 1.0, 1.0
+	if pv.Specs[data.ProfArtificing] == 1 {
+		artReactM = 1.25
+	} else if pv.Specs[data.ProfArtificing] == 2 {
+		artPowM = 1.30
+	}
+
+	hp := int(math.Round(alch*4.0*alchM + cook*5.0*cookM + bsHP))
+	mp := int(math.Round(alch * 2.0 * alchM))
+	pow := bs*1.5*bsPowM + art*1.0*artPowM
+	crit := eng*0.2 + engCrit
+	cdr := eng * 0.1 * engCDM
+	react := art * 1.0 * artReactM
+	return fmt.Sprintf("专业总被动：生命 +%d · 法力 +%d · 攻击 +%.1f · 暴击 +%.1f%% · 冷却 -%.1f%% · 反应 +%.0f%%",
+		hp, mp, pow, crit, cdr, react)
 }
 
 func gatherKindBadge(kind world.GatherKind) (label string, bg, bdr, fg core.Color) {
@@ -60,11 +159,11 @@ func (a *clientApp) professionsModal() core.Node {
 			Children: []core.Node{
 				core.Image{
 					Source: itemIconSource(itemID),
-					Style:  core.Style{Width: core.Pt(20), Height: core.Pt(20), CornerRadius: 4},
+					Style:  core.Style{Width: core.Pt(19), Height: core.Pt(19), CornerRadius: 4},
 				},
 				core.Text{
 					ContentFunc: func() string {
-						return fmt.Sprintf("%s %d", zhItemByID(a.bundle, itemID), a.bagItemCount(itemID))
+						return fmt.Sprintf("%s %d", zhItemByID(a.bundle, itemID), a.totalMatCount(itemID))
 					},
 					Style: core.Style{Color: aeNavy, FontSize: 10, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 				},
@@ -78,222 +177,443 @@ func (a *clientApp) professionsModal() core.Node {
 		Children: matChips,
 	}
 
-	// Mastery Header Bar for the currently selected profession (0..5)
-	masteryHeader := core.View{
-		TestID: "prof-mastery-bar",
-		Style: core.Style{
-			Direction:      core.Row,
-			JustifyContent: core.JustifySpaceBetween,
-			AlignItems:     core.AlignCenter,
-			Background:     aeCreamAlt,
-			BorderWidth:    1.2,
-			BorderColor:    aeGoldBorder,
-			CornerRadius:   11,
-			Padding:        core.Symmetric(7, 12),
-			Gap:            10,
-		},
-		Children: []core.Node{
-			core.View{
-				Style: core.Style{FlexGrow: 1, Gap: 3},
-				Children: []core.Node{
-					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
-						Children: []core.Node{
-							core.Text{
-								TestID: "prof-active-title",
-								ContentFunc: func() string {
-									idx := a.profTab.Get()
-									if idx < 0 || idx >= int(data.ProfessionCount) {
-										idx = 0
-									}
-									meta := data.ProfessionCatalog[idx]
-									lv := uint16(1)
-									xp := uint16(0)
-									if pv := a.activeProfessions(); pv != nil {
-										lv = max(uint16(1), pv.Levels[idx])
-										xp = pv.XPs[idx]
-									}
-									need := progression.ProfessionXPForNext(lv)
-									return fmt.Sprintf("%s · %s Lv.%d / 100（熟练度 %d/%d）",
-										meta.Name, progression.ProfessionRankTitle(lv), lv, xp, need)
-								},
-								Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold},
-							},
-						},
-					},
-					core.Text{
-						ContentFunc: func() string {
-							idx := a.profTab.Get()
-							if idx < 0 || idx >= int(data.ProfessionCount) {
-								idx = 0
-							}
-							meta := data.ProfessionCatalog[idx]
-							return fmt.Sprintf("专业被动「%s」：%s", meta.PassiveName, meta.PassiveDesc)
-						},
-						Style: core.Style{Color: core.RGB(0x15803d), FontSize: 10.5, FontWeight: core.FontWeightSemibold},
-					},
-				},
+	specPill := func(specID uint8) core.Node {
+		return base.Button{
+			TestID: fmt.Sprintf("prof-spec-%d", specID),
+			OnPress: func(core.PressEvent) {
+				idx := a.profTab.Get()
+				if idx < 0 || idx >= int(data.ProfessionCount) {
+					return
+				}
+				next := specID
+				if pv := a.activeProfessions(); pv != nil && pv.Specs[idx] == specID {
+					next = 0 // clicking active spec toggles off
+				}
+				a.sendProfessionCmd(protocol.ProfActSetSpecBase + uint8(idx)*3 + next)
 			},
-			core.View{
-				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
-				Children: []core.Node{
-					core.Show{
-						When: func() bool { return a.profTab.Get() == int(data.ProfGathering) },
-						Then: func(*core.Scope) core.Node {
-							return base.Button{
-								TestID:  "prof-refresh-nodes-btn",
-								OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActResetGather) },
-								Style: core.Style{
-									Background:   aeCreamCard,
-									BorderWidth:  1,
-									BorderColor:  aeGoldBorder,
-									CornerRadius: 999,
-									Padding:      core.Symmetric(5, 11),
-								},
-								Children: []core.Node{
-									core.Text{Content: "巡回刷新资源点", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
-								},
-							}
-						},
-					},
-					base.Button{
-						TestID: "prof-train-btn",
-						OnPress: func(core.PressEvent) {
-							idx := a.profTab.Get()
-							if idx >= 0 && idx < int(data.ProfessionCount) {
-								a.sendProfessionCmd(protocol.ProfActTrainBase + uint8(idx))
-							}
-						},
-						Style: core.Style{
-							Background:   aeGold,
-							BorderWidth:  1.1,
-							BorderColor:  aeGoldBorder,
-							CornerRadius: 999,
-							Padding:      core.Symmetric(5, 12),
-						},
-						Children: []core.Node{
-							core.Text{Content: "导师进修 +100熟练 (40金)", Style: core.Style{Color: aeGoldBtnText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	// Tab 0: 12 Overworld Resource Gathering Nodes
-	gatherRows := make([]core.Node, len(world.GatherNodes))
-	for i, gn := range world.GatherNodes {
-		idx := i
-		node := gn
-		kLbl, kBg, kBdr, kFg := gatherKindBadge(node.Kind)
-		gatherRows[i] = core.View{
-			TestID: fmt.Sprintf("gather-node-%d", idx),
 			StyleFunc: func() core.Style {
-				harvested := false
-				if pv := a.activeProfessions(); pv != nil {
-					harvested = pv.GatheredMask&(1<<uint(idx)) != 0
+				idx := a.profTab.Get()
+				active := false
+				if pv := a.activeProfessions(); pv != nil && idx >= 0 && idx < int(data.ProfessionCount) {
+					active = pv.Specs[idx] == specID
 				}
 				bg := aeCreamCard
 				bdr := aeCreamBorder
-				if harvested {
-					bg = aeCreamBg
+				if active {
+					bg = aeNavy
+					bdr = aeGoldBorder
 				}
 				return core.Style{
-					Direction:      core.Row,
-					JustifyContent: core.JustifySpaceBetween,
-					AlignItems:     core.AlignCenter,
-					Background:     bg,
-					BorderWidth:    1,
-					BorderColor:    bdr,
-					CornerRadius:   11,
-					Padding:        core.Symmetric(7, 11),
-					Gap:            10,
+					Background:   bg,
+					BorderWidth:  1,
+					BorderColor:  bdr,
+					CornerRadius: 999,
+					Padding:      core.Symmetric(2, 9),
 				}
 			},
 			Children: []core.Node{
-				core.View{
-					Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, FlexGrow: 1},
-					Children: []core.Node{
-						core.Image{
-							Source: itemIconSource(node.ItemID),
-							Style:  core.Style{Width: core.Pt(34), Height: core.Pt(34), CornerRadius: 7, BorderWidth: 1.3, BorderColor: kBdr},
-						},
-						core.View{
-							Style: core.Style{FlexGrow: 1, Gap: 2},
-							Children: []core.Node{
-								core.View{
-									Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
-									Children: []core.Node{
-										core.Text{Content: node.Name, Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
-										core.View{
-											Style: core.Style{Background: kBg, BorderWidth: 1, BorderColor: kBdr, CornerRadius: 999, Padding: core.Symmetric(1, 7)},
-											Children: []core.Node{
-												core.Text{Content: kLbl, Style: core.Style{Color: kFg, FontSize: 9.5, FontWeight: core.FontWeightBold}},
-											},
-										},
-										core.Text{
-											Content: fmt.Sprintf("%s · 需采集 Lv.%d", node.ZoneName, node.ReqSkill),
-											Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10},
-										},
-									},
-								},
-								core.Text{
-									Content: fmt.Sprintf("产出：%s ×%d~%d · 暴击双倍附赠 %s · +%d 采集熟练度",
-										zhItemByID(a.bundle, node.ItemID), node.MinQty, node.MaxQty,
-										zhItemByID(a.bundle, node.BonusItem), node.SkillXP),
-									Style: core.Style{Color: aeTextSubOnCr, FontSize: 10},
-								},
-							},
-						},
+				core.Text{
+					ContentFunc: func() string {
+						idx := a.profTab.Get()
+						if idx < 0 || idx >= int(data.ProfessionCount) {
+							idx = 0
+						}
+						sp := data.ProfessionCatalog[idx].Specs[specID-1]
+						if pv := a.activeProfessions(); pv != nil && pv.Specs[idx] == specID {
+							return "✓ " + sp.Name
+						}
+						return sp.Name
 					},
-				},
-				base.Button{
-					TestID:  fmt.Sprintf("gather-btn-%d", idx),
-					OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActGatherBase + uint8(idx)) },
 					StyleFunc: func() core.Style {
-						harvested := false
-						if pv := a.activeProfessions(); pv != nil {
-							harvested = pv.GatheredMask&(1<<uint(idx)) != 0
+						idx := a.profTab.Get()
+						col := aeNavy
+						if pv := a.activeProfessions(); pv != nil && idx >= 0 && idx < int(data.ProfessionCount) && pv.Specs[idx] == specID {
+							col = aeGoldText
 						}
-						bg := aeNavy
-						if harvested {
-							bg = aeCreamPillBg
-						}
-						return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 14)}
-					},
-					Children: []core.Node{
-						core.Text{
-							ContentFunc: func() string {
-								if pv := a.activeProfessions(); pv != nil && pv.GatheredMask&(1<<uint(idx)) != 0 {
-									return "再生中"
-								}
-								return "立即采集"
-							},
-							StyleFunc: func() core.Style {
-								col := aeNavyIvory
-								if pv := a.activeProfessions(); pv != nil && pv.GatheredMask&(1<<uint(idx)) != 0 {
-									col = aeTextSubOnCr
-								}
-								return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
-							},
-						},
+						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
 		}
 	}
 
-	gatheringTabBody := core.Scroll{
-		TestID: "prof-gather-scroll",
-		Style:  core.Style{Height: core.Pt(292)},
+	// Mastery Header Bar for the currently selected profession (0..5)
+	masteryHeader := core.View{
+		TestID: "prof-mastery-bar",
+		Style: core.Style{
+			Background:   aeCreamAlt,
+			BorderWidth:  1.2,
+			BorderColor:  aeGoldBorder,
+			CornerRadius: 11,
+			Padding:      core.Symmetric(7, 12),
+			Gap:          5,
+		},
 		Children: []core.Node{
-			core.View{Style: core.Style{Gap: 6}, Children: gatherRows},
+			core.View{
+				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 10},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{FlexGrow: 1, Gap: 4},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+								Children: []core.Node{
+									core.Text{
+										TestID: "prof-active-title",
+										ContentFunc: func() string {
+											idx := a.profTab.Get()
+											if idx < 0 || idx >= int(data.ProfessionCount) {
+												idx = 0
+											}
+											meta := data.ProfessionCatalog[idx]
+											lv := uint16(1)
+											xp := uint16(0)
+											if pv := a.activeProfessions(); pv != nil {
+												lv = max(uint16(1), pv.Levels[idx])
+												xp = pv.XPs[idx]
+											}
+											need := progression.ProfessionXPForNext(lv)
+											return fmt.Sprintf("%s · %s Lv.%d / 100（熟练度 %d/%d）",
+												meta.Name, progression.ProfessionRankTitle(lv), lv, xp, need)
+										},
+										Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold},
+									},
+									// Compact XP Progress Bar
+									core.View{
+										Style: core.Style{
+											Width:        core.Pt(110),
+											Height:       core.Pt(7),
+											Background:   aeCreamPillBg,
+											BorderWidth:  0.8,
+											BorderColor:  aeCreamBorder,
+											CornerRadius: 4,
+											Overflow:     core.Hidden,
+										},
+										Children: []core.Node{
+											core.View{
+												StyleFunc: func() core.Style {
+													idx := a.profTab.Get()
+													if idx < 0 || idx >= int(data.ProfessionCount) {
+														idx = 0
+													}
+													lv, xp := uint16(1), uint16(0)
+													if pv := a.activeProfessions(); pv != nil {
+														lv = max(uint16(1), pv.Levels[idx])
+														xp = pv.XPs[idx]
+													}
+													need := max(uint16(1), progression.ProfessionXPForNext(lv))
+													pct := min(1.0, float64(xp)/float64(need))
+													if lv >= progression.MaxProfessionLevel {
+														pct = 1.0
+													}
+													return core.Style{
+														Width:      core.Pt(core.Points(110.0 * pct)),
+														Height:     core.Pt(7),
+														Background: core.RGB(data.ProfessionCatalog[idx].AccentRGB),
+													}
+												},
+											},
+										},
+									},
+								},
+							},
+							core.Text{
+								ContentFunc: func() string {
+									idx := a.profTab.Get()
+									if idx < 0 || idx >= int(data.ProfessionCount) {
+										idx = 0
+									}
+									meta := data.ProfessionCatalog[idx]
+									if pv := a.activeProfessions(); pv != nil && pv.Specs[idx] >= 1 && pv.Specs[idx] <= 2 {
+										sp := meta.Specs[pv.Specs[idx]-1]
+										return fmt.Sprintf("被动「%s」：%s ｜ 专精「%s」：%s", meta.PassiveName, meta.PassiveDesc, sp.Name, sp.Desc)
+									}
+									return fmt.Sprintf("专业被动「%s」：%s", meta.PassiveName, meta.PassiveDesc)
+								},
+								Style: core.Style{Color: core.RGB(0x15803d), FontSize: 10, FontWeight: core.FontWeightSemibold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+							},
+						},
+					},
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+						Children: []core.Node{
+							core.Show{
+								When: func() bool { return a.profTab.Get() == int(data.ProfGathering) },
+								Then: func(*core.Scope) core.Node {
+									return base.Button{
+										TestID:  "prof-refresh-nodes-btn",
+										OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActResetGather) },
+										Style: core.Style{
+											Background:   aeCreamCard,
+											BorderWidth:  1,
+											BorderColor:  aeGoldBorder,
+											CornerRadius: 999,
+											Padding:      core.Symmetric(5, 11),
+										},
+										Children: []core.Node{
+											core.Text{Content: "巡回刷新资源点", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+										},
+									}
+								},
+							},
+							base.Button{
+								TestID: "prof-train-btn",
+								OnPress: func(core.PressEvent) {
+									idx := a.profTab.Get()
+									if idx >= 0 && idx < int(data.ProfessionCount) {
+										a.sendProfessionCmd(protocol.ProfActTrainBase + uint8(idx))
+									}
+								},
+								Style: core.Style{
+									Background:   aeGold,
+									BorderWidth:  1.1,
+									BorderColor:  aeGoldBorder,
+									CornerRadius: 999,
+									Padding:      core.Symmetric(5, 12),
+								},
+								Children: []core.Node{
+									core.Text{Content: "导师进修 +100熟练 (40金)", Style: core.Style{Color: aeGoldBtnText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+								},
+							},
+						},
+					},
+				},
+			},
+			// Specialization selector row
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 8},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+						Children: []core.Node{
+							core.Text{Content: "专业专精方向：", Style: core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightBold}},
+							specPill(1),
+							specPill(2),
+						},
+					},
+					core.Text{
+						Content: "已联动背包 + 仓库原料 · 制造自动扣取",
+						Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+					},
+				},
+			},
 		},
 	}
 
-	// Tabs 1..5: 20 Multi-Profession Recipes (4 per discipline)
+	// Sub-toolbar for Tab 0 (Gathering category filters)
+	gatherFilterBtn := func(val int, label string) core.Node {
+		return base.Button{
+			TestID:  fmt.Sprintf("prof-gfilter-%d", val+1),
+			OnPress: func(core.PressEvent) { a.profGatherFilter.Set(val) },
+			StyleFunc: func() core.Style {
+				active := a.profGatherFilter.Get() == val
+				bg := aeCreamCard
+				bdr := aeCreamBorder
+				if active {
+					bg = aeNavy
+					bdr = aeGoldBorder
+				}
+				return core.Style{Background: bg, BorderWidth: 1, BorderColor: bdr, CornerRadius: 999, Padding: core.Symmetric(2, 10)}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: label,
+					StyleFunc: func() core.Style {
+						col := aeNavy
+						if a.profGatherFilter.Get() == val {
+							col = aeGoldText
+						}
+						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+	}
+
+	gatherToolbar := core.View{
+		Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+		Children: []core.Node{
+			core.View{
+				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
+				Children: []core.Node{
+					gatherFilterBtn(-1, "全部资源点"),
+					gatherFilterBtn(int(world.GatherOre), "采矿"),
+					gatherFilterBtn(int(world.GatherHerb), "采药"),
+					gatherFilterBtn(int(world.GatherFish), "垂钓"),
+					gatherFilterBtn(int(world.GatherEssence), "灵材/狩猎"),
+				},
+			},
+			core.Text{
+				ContentFunc: func() string {
+					ready := len(world.GatherNodes)
+					if pv := a.activeProfessions(); pv != nil {
+						ready = len(world.GatherNodes) - popcount16(pv.GatheredMask&((1<<uint(len(world.GatherNodes)))-1))
+					}
+					return fmt.Sprintf("可采集 %d/%d · 野外 45 秒自动再生 · 靠近按 E 也可直接采集", ready, len(world.GatherNodes))
+				},
+				Style: core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
+			},
+		},
+	}
+
+	// Tab 0: 12 Overworld Resource Gathering Nodes (filterable, with distance & map pin tracking!)
+	gatherRows := make([]core.Node, len(world.GatherNodes))
+	for i, gn := range world.GatherNodes {
+		idx := i
+		node := gn
+		kLbl, kBg, kBdr, kFg := gatherKindBadge(node.Kind)
+		gatherRows[i] = core.Show{
+			When: func() bool {
+				f := a.profGatherFilter.Get()
+				return f < 0 || f == int(node.Kind)
+			},
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					TestID: fmt.Sprintf("gather-node-%d", idx),
+					StyleFunc: func() core.Style {
+						harvested := false
+						if pv := a.activeProfessions(); pv != nil {
+							harvested = pv.GatheredMask&(1<<uint(idx)) != 0
+						}
+						bg := aeCreamCard
+						if harvested {
+							bg = aeCreamBg
+						}
+						return core.Style{
+							Direction:      core.Row,
+							JustifyContent: core.JustifySpaceBetween,
+							AlignItems:     core.AlignCenter,
+							Background:     bg,
+							BorderWidth:    1,
+							BorderColor:    aeCreamBorder,
+							CornerRadius:   11,
+							Padding:        core.Symmetric(6, 11),
+							Gap:            10,
+						}
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9, FlexGrow: 1},
+							Children: []core.Node{
+								core.Image{
+									Source: itemIconSource(node.ItemID),
+									Style:  core.Style{Width: core.Pt(34), Height: core.Pt(34), CornerRadius: 7, BorderWidth: 1.3, BorderColor: kBdr},
+								},
+								core.View{
+									Style: core.Style{FlexGrow: 1, Gap: 2},
+									Children: []core.Node{
+										core.View{
+											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+											Children: []core.Node{
+												core.Text{Content: node.Name, Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+												core.View{
+													Style: core.Style{Background: kBg, BorderWidth: 1, BorderColor: kBdr, CornerRadius: 999, Padding: core.Symmetric(1, 7)},
+													Children: []core.Node{
+														core.Text{Content: kLbl, Style: core.Style{Color: kFg, FontSize: 9.5, FontWeight: core.FontWeightBold}},
+													},
+												},
+												core.Text{
+													ContentFunc: func() string {
+														distTxt := ""
+														if hx, _, hz, ok := a.localHeroPos(); ok {
+															d := int(math.Round(math.Hypot(float64(hx-node.X), float64(hz-node.Z))))
+															distTxt = fmt.Sprintf(" · 距 %dm", d)
+														}
+														return fmt.Sprintf("%s · 需采集 Lv.%d%s", node.ZoneName, node.ReqSkill, distTxt)
+													},
+													Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10},
+												},
+											},
+										},
+										core.Text{
+											Content: fmt.Sprintf("产出：%s ×%d~%d · 暴击双倍附赠 %s · +%d 采集熟练度",
+												zhItemByID(a.bundle, node.ItemID), node.MinQty, node.MaxQty,
+												zhItemByID(a.bundle, node.BonusItem), node.SkillXP),
+											Style: core.Style{Color: aeTextSubOnCr, FontSize: 10},
+										},
+									},
+								},
+							},
+						},
+						core.View{
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+							Children: []core.Node{
+								base.Button{
+									TestID: fmt.Sprintf("gather-track-%d", idx),
+									OnPress: func(core.PressEvent) {
+										a.mapPinX.Set(node.X)
+										a.mapPinZ.Set(node.Z)
+										a.mapPinActive.Set(true)
+										a.appendLocalSystemChat(fmt.Sprintf("已在地图标点追踪采集点「%s」(%.0f, %.0f)", node.Name, node.X, node.Z))
+									},
+									Style: core.Style{
+										Background:   aeCreamAlt,
+										BorderWidth:  1,
+										BorderColor:  aeGoldBorder,
+										CornerRadius: 999,
+										Padding:      core.Symmetric(5, 10),
+									},
+									Children: []core.Node{
+										core.Text{Content: "追踪", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									},
+								},
+								base.Button{
+									TestID:  fmt.Sprintf("gather-btn-%d", idx),
+									OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActGatherBase + uint8(idx)) },
+									StyleFunc: func() core.Style {
+										harvested := false
+										if pv := a.activeProfessions(); pv != nil {
+											harvested = pv.GatheredMask&(1<<uint(idx)) != 0
+										}
+										bg := aeNavy
+										if harvested {
+											bg = aeCreamPillBg
+										}
+										return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 13)}
+									},
+									Children: []core.Node{
+										core.Text{
+											ContentFunc: func() string {
+												if pv := a.activeProfessions(); pv != nil && pv.GatheredMask&(1<<uint(idx)) != 0 {
+													return "再生中"
+												}
+												return "立即采集"
+											},
+											StyleFunc: func() core.Style {
+												col := aeNavyIvory
+												if pv := a.activeProfessions(); pv != nil && pv.GatheredMask&(1<<uint(idx)) != 0 {
+													col = aeTextSubOnCr
+												}
+												return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
+											},
+										},
+									},
+								},
+							},
+						},
+					},
+				}
+			},
+		}
+	}
+
+	gatheringTabBody := core.View{
+		Style: core.Style{Gap: 6},
+		Children: []core.Node{
+			gatherToolbar,
+			core.Scroll{
+				TestID: "prof-gather-scroll",
+				Style:  core.Style{Height: core.Pt(288)},
+				Children: []core.Node{
+					core.View{Style: core.Style{Gap: 6}, Children: gatherRows},
+				},
+			},
+		},
+	}
+
+	// Tabs 1..5: 30 Multi-Profession Recipes (6 per discipline, Reagent Bank enabled!)
 	canCraftRecipe := func(rec data.ProfessionRecipeDef, times int) bool {
-		if a.totalGold() < rec.GoldCost*times {
+		if a.totalGold() < a.effectiveRecipeGold(rec)*times {
 			return false
 		}
 		lv := uint16(1)
@@ -304,11 +624,53 @@ func (a *clientApp) professionsModal() core.Node {
 			return false
 		}
 		for _, ing := range rec.Inputs {
-			if a.bagItemCount(ing.ItemID) < ing.Count*times {
+			if a.totalMatCount(ing.ItemID) < ing.Count*times {
 				return false
 			}
 		}
 		return true
+	}
+
+	craftToolbar := core.View{
+		Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 8},
+		Children: []core.Node{
+			core.Text{
+				TestID:      "prof-passive-summary",
+				ContentFunc: func() string { return a.professionPassiveSummaryText() },
+				Style:       core.Style{Color: aeNavy, FontSize: 10, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+			},
+			base.Button{
+				TestID:  "prof-craftable-only",
+				OnPress: func(core.PressEvent) { a.profCraftOnly.Set(!a.profCraftOnly.Get()) },
+				StyleFunc: func() core.Style {
+					on := a.profCraftOnly.Get()
+					bg := aeCreamCard
+					bdr := aeCreamBorder
+					if on {
+						bg = aeNavy
+						bdr = aeGoldBorder
+					}
+					return core.Style{Background: bg, BorderWidth: 1, BorderColor: bdr, CornerRadius: 999, Padding: core.Symmetric(2, 10)}
+				},
+				Children: []core.Node{
+					core.Text{
+						ContentFunc: func() string {
+							if a.profCraftOnly.Get() {
+								return "✓ 仅显示可制造"
+							}
+							return "仅显示可制造"
+						},
+						StyleFunc: func() core.Style {
+							col := aeNavy
+							if a.profCraftOnly.Get() {
+								col = aeGoldText
+							}
+							return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
+						},
+					},
+				},
+			},
+		},
 	}
 
 	recipeCards := make([]core.Node, len(data.ProfessionRecipes))
@@ -318,7 +680,15 @@ func (a *clientApp) professionsModal() core.Node {
 		_, rarBdr, _ := zhItemRarity(a.bundle, rec.OutputItem)
 
 		recipeCards[i] = core.Show{
-			When: func() bool { return a.profTab.Get() == int(rec.Profession) },
+			When: func() bool {
+				if a.profTab.Get() != int(rec.Profession) {
+					return false
+				}
+				if a.profCraftOnly.Get() && !canCraftRecipe(rec, 1) {
+					return false
+				}
+				return true
+			},
 			Then: func(*core.Scope) core.Node {
 				return core.View{
 					TestID: fmt.Sprintf("prof-recipe-%d", idx),
@@ -330,7 +700,7 @@ func (a *clientApp) professionsModal() core.Node {
 						BorderWidth:    1.1,
 						BorderColor:    aeCreamBorder,
 						CornerRadius:   12,
-						Padding:        core.Symmetric(8, 12),
+						Padding:        core.Symmetric(7, 11),
 						Gap:            10,
 					},
 					Children: []core.Node{
@@ -360,7 +730,7 @@ func (a *clientApp) professionsModal() core.Node {
 										core.View{
 											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
 											Children: []core.Node{
-												core.Text{Content: rec.Name, Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold}},
+												core.Text{Content: rec.Name, Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
 												core.View{
 													Style: core.Style{Background: aeCreamSelBg, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(1, 7)},
 													Children: []core.Node{
@@ -371,23 +741,28 @@ func (a *clientApp) professionsModal() core.Node {
 										},
 										core.Text{
 											Content: rec.Desc,
-											Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+											Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 										},
 										core.Text{
 											ContentFunc: func() string {
 												var parts []string
 												for _, ing := range rec.Inputs {
-													have := a.bagItemCount(ing.ItemID)
+													have := a.totalMatCount(ing.ItemID)
 													parts = append(parts, fmt.Sprintf("%s %d/%d", zhItemByID(a.bundle, ing.ItemID), have, ing.Count))
 												}
-												return fmt.Sprintf("材料：%s · 费用 %d 金", strings.Join(parts, " + "), rec.GoldCost)
+												effGold := a.effectiveRecipeGold(rec)
+												goldTxt := fmt.Sprintf("%d 金", effGold)
+												if effGold < rec.GoldCost {
+													goldTxt = fmt.Sprintf("%d 金(专精折)", effGold)
+												}
+												return fmt.Sprintf("材料：%s · 费用 %s", strings.Join(parts, " + "), goldTxt)
 											},
 											StyleFunc: func() core.Style {
 												col := core.RGB(0x15803d)
 												if !canCraftRecipe(rec, 1) {
 													col = core.RGB(0xb45309)
 												}
-												return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightSemibold}
+												return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightSemibold}
 											},
 										},
 									},
@@ -395,7 +770,7 @@ func (a *clientApp) professionsModal() core.Node {
 							},
 						},
 						core.View{
-							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
 							Children: []core.Node{
 								base.Button{
 									TestID:  fmt.Sprintf("prof-craft-%d", idx),
@@ -405,7 +780,7 @@ func (a *clientApp) professionsModal() core.Node {
 										if canCraftRecipe(rec, 1) {
 											bg = aeNavy
 										}
-										return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(6, 13)}
+										return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 11)}
 									},
 									Children: []core.Node{
 										core.Text{
@@ -415,7 +790,7 @@ func (a *clientApp) professionsModal() core.Node {
 												if canCraftRecipe(rec, 1) {
 													col = aeNavyIvory
 												}
-												return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
+												return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 											},
 										},
 									},
@@ -430,7 +805,7 @@ func (a *clientApp) professionsModal() core.Node {
 											bg = aeGold
 											bdr = aeGoldBorder
 										}
-										return core.Style{Background: bg, BorderWidth: 1, BorderColor: bdr, CornerRadius: 999, Padding: core.Symmetric(6, 11)}
+										return core.Style{Background: bg, BorderWidth: 1, BorderColor: bdr, CornerRadius: 999, Padding: core.Symmetric(5, 9)}
 									},
 									Children: []core.Node{
 										core.Text{
@@ -440,7 +815,32 @@ func (a *clientApp) professionsModal() core.Node {
 												if canCraftRecipe(rec, 3) {
 													col = aeGoldBtnText
 												}
-												return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
+												return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
+											},
+										},
+									},
+								},
+								base.Button{
+									TestID:  fmt.Sprintf("prof-craft5-%d", idx),
+									OnPress: func(core.PressEvent) { a.sendProfessionCmd(protocol.ProfActCraft5Base + uint8(idx)) },
+									StyleFunc: func() core.Style {
+										bg := aeCreamPillBg
+										bdr := aeCreamBorder
+										if canCraftRecipe(rec, 5) {
+											bg = core.RGB(0x0f766e)
+											bdr = core.RGB(0x14b8a6)
+										}
+										return core.Style{Background: bg, BorderWidth: 1, BorderColor: bdr, CornerRadius: 999, Padding: core.Symmetric(5, 9)}
+									},
+									Children: []core.Node{
+										core.Text{
+											Content: "×5",
+											StyleFunc: func() core.Style {
+												col := aeTextSubOnCr
+												if canCraftRecipe(rec, 5) {
+													col = core.RGB(0xf0fdfa)
+												}
+												return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 											},
 										},
 									},
@@ -454,13 +854,25 @@ func (a *clientApp) professionsModal() core.Node {
 	}
 
 	craftingTabBody := core.View{
-		TestID:   "prof-craft-list",
-		Style:    core.Style{Gap: 7},
-		Children: recipeCards,
+		Style: core.Style{Gap: 6},
+		Children: []core.Node{
+			craftToolbar,
+			core.Scroll{
+				TestID: "prof-craft-scroll",
+				Style:  core.Style{Height: core.Pt(288)},
+				Children: []core.Node{
+					core.View{
+						TestID:   "prof-craft-list",
+						Style:    core.Style{Gap: 6},
+						Children: recipeCards,
+					},
+				},
+			},
+		},
 	}
 
 	body := core.View{
-		Style: core.Style{Gap: 8},
+		Style: core.Style{Gap: 7},
 		Children: []core.Node{
 			masteryHeader,
 			matStockStrip,
@@ -472,7 +884,7 @@ func (a *clientApp) professionsModal() core.Node {
 		},
 	}
 
-	tabShortNames := [data.ProfessionCount]string{"采集", "炼金", "锻造", "工程", "烹饪", "附魔"}
+	tabShortNames := [data.ProfessionCount]string{"采集", "炼金", "锻造", "工程", "烹饪", "魔导"}
 	tabs := make([]creamTabSpec, data.ProfessionCount)
 	for i := range int(data.ProfessionCount) {
 		idx := i
@@ -493,10 +905,10 @@ func (a *clientApp) professionsModal() core.Node {
 			if pv != nil {
 				gCnt, cCnt = pv.TotalGathered, pv.TotalCrafted
 			}
-			return fmt.Sprintf("累计采集 %d 次 · 累计制造 %d 件 · 享大成功双倍产出与属性被动", gCnt, cCnt)
+			return fmt.Sprintf("累计采集 %d 次 · 累计制造 %d 件 · 含 30 项专业配方、双专精分支与仓库原料联动", gCnt, cCnt)
 		},
 		tabs,
-		860, 565, core.Point{},
+		860, 588, core.Point{},
 		func() { a.profOpen.Set(false) },
 		body,
 	)

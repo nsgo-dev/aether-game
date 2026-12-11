@@ -1,6 +1,8 @@
 package toonchar_test
 
 import (
+	"image"
+	"image/color"
 	"math"
 	"os"
 	"testing"
@@ -512,4 +514,83 @@ func diffPixels(a, b []byte) int {
 		}
 	}
 	return changed
+}
+
+func TestNormalMatrixOfMatchesInverseTranspose(t *testing.T) {
+	m := math3d.Translate(math3d.Vec3{X: 12.5, Y: -3.2, Z: 44.0}).
+		Mul(math3d.RotateY(0.73)).
+		Mul(math3d.RotateX(-0.41)).
+		Mul(math3d.Scale(math3d.Vec3{X: 1.8, Y: 0.65, Z: 2.4}))
+	got := toonchar.NormalMatrixOf(m)
+	inv, ok := m.Inverse()
+	if !ok {
+		t.Fatal("expected invertible TRS matrix")
+	}
+	var want math3d.Mat4
+	want[0], want[1], want[2] = inv[0], inv[4], inv[8]
+	want[4], want[5], want[6] = inv[1], inv[5], inv[9]
+	want[8], want[9], want[10] = inv[2], inv[6], inv[10]
+	want[15] = 1
+	if d := matDiff(got, want); d > 1e-5 {
+		t.Fatalf("NormalMatrixOf mismatch (max diff %g):\ngot = %v\nwant = %v", d, got, want)
+	}
+}
+
+func TestImageToRGBAInPlacePremultipliesNRGBA(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 3, 1))
+	src.SetNRGBA(0, 0, color.NRGBA{R: 200, G: 100, B: 50, A: 255})
+	src.SetNRGBA(1, 0, color.NRGBA{R: 200, G: 100, B: 50, A: 128})
+	src.SetNRGBA(2, 0, color.NRGBA{R: 200, G: 100, B: 50, A: 0})
+
+	got := toonchar.ImageToRGBAInPlace(src)
+	if &got.Pix[0] != &src.Pix[0] {
+		t.Fatalf("expected zero-copy Pix reuse for NRGBA at origin")
+	}
+	if p := got.RGBAAt(0, 0); p != (color.RGBA{R: 200, G: 100, B: 50, A: 255}) {
+		t.Fatalf("opaque pixel = %+v", p)
+	}
+	if p := got.RGBAAt(1, 0); p.A != 128 || p.R != 100 || p.G != 50 || p.B != 25 {
+		t.Fatalf("half-alpha pixel = %+v, want {100 50 25 128}", p)
+	}
+	if p := got.RGBAAt(2, 0); p != (color.RGBA{R: 0, G: 0, B: 0, A: 0}) {
+		t.Fatalf("transparent pixel = %+v, want zero", p)
+	}
+}
+
+func BenchmarkVRMAnimatorUpdate(b *testing.B) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		b.Fatalf("read aeloria_hero.glb: %v", err)
+	}
+	vrm, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		b.Fatalf("LoadVRMAvatarBytes: %v", err)
+	}
+	anim := toonchar.NewVRMAnimator(vrm.Rig)
+	world := math3d.Translate(math3d.Vec3{X: 12, Y: 0.5, Z: -8}).Mul(math3d.RotateY(0.75))
+	dt := time.Second / 60
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := range b.N {
+		st := toonchar.AnimState{
+			Speed:  5.4,
+			Time:   float32(i) / 60.0,
+			Weapon: toonchar.WeaponStanceOneHand,
+		}
+		_ = anim.Update(dt, world, st)
+	}
+}
+
+func BenchmarkLoadVRMAvatarBytes(b *testing.B) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		b.Fatalf("read aeloria_hero.glb: %v", err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if _, err := toonchar.LoadVRMAvatarBytes(raw); err != nil {
+			b.Fatal(err)
+		}
+	}
 }

@@ -45,3 +45,49 @@ func TestFourBiomeContinentTerrainAndLandmarks(t *testing.T) {
 		t.Fatalf("expected >= 20 monster camps across 4 biomes, got %d", len(world.MonsterCamps))
 	}
 }
+
+func TestGroundHeightMatchesHeightAt(t *testing.T) {
+	hm := world.OverworldTerrain()
+	coords := [][2]float32{
+		{0, 0}, {12.5, -8.3}, {-36, -24}, {38, 22}, {-175, -175}, {202, -142},
+		{-320, -320}, {320, 320}, {-320, 320}, {320, -320}, // exact edges
+		{-321, 0}, {0, 321}, {999, -999}, // out of bounds
+	}
+	for _, pt := range coords {
+		got := world.GroundHeight(hm, pt[0], pt[1])
+		want, ok := hm.HeightAt(pt[0], pt[1])
+		if !ok {
+			want = 0
+		}
+		if math.Abs(float64(got-want)) > 1e-5 {
+			t.Fatalf("GroundHeight(%.1f, %.1f) = %g, HeightAt = %g", pt[0], pt[1], got, want)
+		}
+	}
+}
+
+func BenchmarkOverworldTerrain(b *testing.B) {
+	b.ReportAllocs()
+	for range b.N {
+		_ = world.OverworldTerrain()
+	}
+}
+
+func BenchmarkGroundHeight(b *testing.B) {
+	hm := world.OverworldTerrain()
+	b.ReportAllocs()
+	b.ResetTimer()
+	var sink float32
+	for i := range b.N {
+		x := float32((i%120)-60) * 2.3
+		z := float32(((i/120)%120)-60) * 2.3
+		sink += world.GroundHeight(hm, x, z)
+	}
+	_ = sink
+}
+
+func BenchmarkBiomeAtTown(b *testing.B) {
+	b.ReportAllocs()
+	for range b.N {
+		_ = world.BiomeAt(12.5, -8.3)
+	}
+}

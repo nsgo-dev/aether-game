@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"strconv"
 	"time"
+	"unicode/utf8"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -41,8 +44,199 @@ type floatingFrame struct {
 	now      time.Time
 }
 
+var hubPortalMarkers = [3]struct {
+	x, z  float32
+	title string
+	col   core.Color
+}{
+	{sim.HubPortalX, sim.HubPortalZ, "潮汐神殿 [副本]", core.RGB(0x38bdf8)},
+	{sim.FrostPortalX, sim.FrostPortalZ, "寒霜圣殿 [副本]", core.RGB(0x67e8f9)},
+	{sim.AstralPortalX, sim.AstralPortalZ, "星陨圣殿 [副本]", core.RGB(0xfcd34d)},
+}
+
+type mobTitleKey struct {
+	level uint8
+	name  string
+}
+
+var (
+	mobLevelTitleCache = make(map[mobTitleKey]string, 64)
+	fullHPRatioCache   = make(map[int32]string, 64)
+	fullHPFastTable    [2048]string
+	hubPortalYCache    [3]float32
+	hubPortalYReady    bool
+	petPrefixCache     = make(map[string]string, 32)
+	beastPrefixCache   = make(map[string]string, 16)
+	wildMobLevelTitles = func() []string {
+		out := make([]string, len(world.MonsterCamps))
+		for i, c := range world.MonsterCamps {
+			out[i] = fmt.Sprintf("Lv.%d %s", c.Level, zhName(c.Name))
+		}
+		return out
+	}()
+	npcPatrolTitles = func() []string {
+		out := make([]string, len(world.TownNPCs))
+		for i, npc := range world.TownNPCs {
+			out[i] = npc.Name + " · 巡逻"
+		}
+		return out
+	}()
+	worldEventTitles = func() []string {
+		out := make([]string, len(progression.WorldEventCatalog))
+		for i, we := range progression.WorldEventCatalog {
+			out[i] = "[世界事件] " + we.Name
+		}
+		return out
+	}()
+	titleBracketCache = func() []string {
+		out := make([]string, len(progression.TitleCatalog)+1)
+		for _, td := range progression.TitleCatalog {
+			if int(td.ID) < len(out) {
+				out[td.ID] = "「" + td.Name + "」"
+			}
+		}
+		return out
+	}()
+)
+
+func fmtPrefixedCache(cache map[string]string, prefix, name string) string {
+	if s, ok := cache[name]; ok {
+		return s
+	}
+	s := prefix + name
+	if len(cache) < 64 {
+		cache[name] = s
+	}
+	return s
+}
+
+func fmtIntRatio(cur, maxVal int32) string {
+	if cur == maxVal {
+		if cur >= 0 && int(cur) < len(fullHPFastTable) {
+			if s := fullHPFastTable[cur]; s != "" {
+				return s
+			}
+			var b [28]byte
+			buf := strconv.AppendInt(b[:0], int64(cur), 10)
+			buf = append(buf, '/')
+			buf = strconv.AppendInt(buf, int64(maxVal), 10)
+			s := string(buf)
+			fullHPFastTable[cur] = s
+			return s
+		}
+		if s, ok := fullHPRatioCache[cur]; ok {
+			return s
+		}
+		var b [28]byte
+		buf := strconv.AppendInt(b[:0], int64(cur), 10)
+		buf = append(buf, '/')
+		buf = strconv.AppendInt(buf, int64(maxVal), 10)
+		s := string(buf)
+		if len(fullHPRatioCache) < 128 {
+			fullHPRatioCache[cur] = s
+		}
+		return s
+	}
+	var b [28]byte
+	s := strconv.AppendInt(b[:0], int64(cur), 10)
+	s = append(s, '/')
+	s = strconv.AppendInt(s, int64(maxVal), 10)
+	return string(s)
+}
+
+func fmtMobLevelTitle(level uint8, name string) string {
+	k := mobTitleKey{level: level, name: name}
+	if s, ok := mobLevelTitleCache[k]; ok {
+		return s
+	}
+	var b [64]byte
+	buf := append(b[:0], "Lv."...)
+	buf = strconv.AppendUint(buf, uint64(level), 10)
+	buf = append(buf, ' ')
+	buf = append(buf, name...)
+	s := string(buf)
+	if len(mobLevelTitleCache) < 128 {
+		mobLevelTitleCache[k] = s
+	}
+	return s
+}
+
+func fmtCastPctSuffix(title string, pct int) string {
+	var b [80]byte
+	s := append(b[:0], title...)
+	s = append(s, " [蓄力 "...)
+	s = strconv.AppendInt(s, int64(pct), 10)
+	s = append(s, "%]"...)
+	return string(s)
+}
+
+var (
+	lastWEStatusKey uint64
+	lastWEStatusVal string
+)
+
+func fmtWorldEventStatus(prog, goal, sec uint16) string {
+	key := uint64(prog)<<32 | uint64(goal)<<16 | uint64(sec) | (1 << 63)
+	if key == lastWEStatusKey {
+		return lastWEStatusVal
+	}
+	var b [48]byte
+	s := append(b[:0], "进度 "...)
+	s = strconv.AppendUint(s, uint64(prog), 10)
+	s = append(s, '/')
+	s = strconv.AppendUint(s, uint64(goal), 10)
+	s = append(s, " · "...)
+	s = strconv.AppendUint(s, uint64(sec), 10)
+	s = append(s, 's')
+	out := string(s)
+	lastWEStatusKey = key
+	lastWEStatusVal = out
+	return out
+}
+
+func fmtSummonTitle(name string, sec uint8) string {
+	var b [64]byte
+	s := append(b[:0], "[召唤] "...)
+	s = append(s, name...)
+	s = append(s, ' ')
+	s = strconv.AppendUint(s, uint64(sec), 10)
+	s = append(s, 's')
+	return string(s)
+}
+
+func fmtRemainSec(sec uint8) string {
+	var b [24]byte
+	s := append(b[:0], "剩余 "...)
+	s = strconv.AppendUint(s, uint64(sec), 10)
+	s = append(s, 's')
+	return string(s)
+}
+
+func npcRolePlateColor(role world.NPCRole) core.Color {
+	switch role {
+	case world.NPCRoleForge:
+		return core.RGB(0xfbbf24)
+	case world.NPCRoleQuest:
+		return core.RGB(0xfde047)
+	case world.NPCRoleMerchant:
+		return core.RGB(0x34d399)
+	case world.NPCRoleDungeon:
+		return core.RGB(0xc084fc)
+	case world.NPCRoleTrainer:
+		return core.RGB(0x60a5fa)
+	case world.NPCRoleGuard:
+		return core.RGB(0x38bdf8)
+	default:
+		return core.RGB(0xfbbf24)
+	}
+}
+
 func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain *world3d.Heightmap) []worldPlate {
-	plates := make([]worldPlate, 0, 20)
+	return buildWorldPlatesInto(make([]worldPlate, 0, 20), snap, localPeer, terrain)
+}
+
+func buildWorldPlatesInto(dst []worldPlate, snap protocol.Snapshot, localPeer netplay.PeerID, terrain *world3d.Heightmap) []worldPlate {
+	plates := dst[:0]
 	var px, pz float32
 	var localTarget uint32 = sim.BossEntityID
 	for _, p := range snap.Players {
@@ -56,30 +250,15 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 
 	if snap.Zone == protocol.ZoneHub {
 		// Sanctuary Town NPC overhead nameplates & live patrol/talking badges.
-		npcRoleColor := func(role world.NPCRole) core.Color {
-			switch role {
-			case world.NPCRoleForge:
-				return core.RGB(0xfbbf24)
-			case world.NPCRoleQuest:
-				return core.RGB(0xfde047)
-			case world.NPCRoleMerchant:
-				return core.RGB(0x34d399)
-			case world.NPCRoleDungeon:
-				return core.RGB(0xc084fc)
-			case world.NPCRoleTrainer:
-				return core.RGB(0x60a5fa)
-			case world.NPCRoleGuard:
-				return core.RGB(0x38bdf8)
-			default:
-				return core.RGB(0xfbbf24)
-			}
-		}
 		for i, npc := range world.TownNPCs {
-			nx, ny, nz := npc.X, world.GroundHeight(terrain, npc.X, npc.Z), npc.Z
+			nx, nz := npc.X, npc.Z
+			var ny float32
+			hasY := false
 			npcState := protocol.NPCStateIdle
 			for _, ln := range snap.NPCs {
 				if int(ln.NPCIdx) == i {
 					nx, ny, nz, npcState = ln.X, ln.Y, ln.Z, ln.State
+					hasY = true
 					break
 				}
 			}
@@ -87,34 +266,37 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 			if dx*dx+dz*dz > 36*36 {
 				continue
 			}
+			if !hasY {
+				ny = world.GroundHeight(terrain, nx, nz)
+			}
 			title := npc.Name
-			if npcState == protocol.NPCStatePatrol {
-				title += " · 巡逻"
+			if npcState == protocol.NPCStatePatrol && i < len(npcPatrolTitles) {
+				title = npcPatrolTitles[i]
 			}
 			plates = append(plates, worldPlate{
 				x: nx, y: ny + 2.45, z: nz,
 				title:  title,
 				badge:  npc.Badge,
-				color:  npcRoleColor(npc.Role),
+				color:  npcRolePlateColor(npc.Role),
 				hpFrac: -1,
 			})
 		}
 		// Dungeon Portal floating markers above the 3 Gothic archways.
-		portals := []struct {
-			x, z  float32
-			title string
-			col   core.Color
-		}{
-			{sim.HubPortalX, sim.HubPortalZ, "潮汐神殿 [副本]", core.RGB(0x38bdf8)},
-			{sim.FrostPortalX, sim.FrostPortalZ, "寒霜圣殿 [副本]", core.RGB(0x67e8f9)},
-			{sim.AstralPortalX, sim.AstralPortalZ, "星陨圣殿 [副本]", core.RGB(0xfcd34d)},
+		if !hubPortalYReady && terrain != nil {
+			for i, pt := range hubPortalMarkers {
+				hubPortalYCache[i] = world.GroundHeight(terrain, pt.x, pt.z)
+			}
+			hubPortalYReady = true
 		}
-		for _, pt := range portals {
+		for i, pt := range hubPortalMarkers {
 			dx, dz := pt.x-px, pt.z-pz
 			if dx*dx+dz*dz > 40*40 {
 				continue
 			}
-			py := world.GroundHeight(terrain, pt.x, pt.z)
+			py := hubPortalYCache[i]
+			if terrain == nil {
+				py = 0
+			}
 			plates = append(plates, worldPlate{
 				x: pt.x, y: py + 5.7, z: pt.z,
 				title:  pt.title,
@@ -122,20 +304,61 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 				hpFrac: -1,
 			})
 		}
+		// Active Overworld World Event overhead beacon nameplate & progress bar.
+		if snap.WorldEvent != nil && snap.WorldEvent.Active {
+			we := snap.WorldEvent
+			wdx, wdz := we.X-px, we.Z-pz
+			if wdx*wdx+wdz*wdz <= 68*68 {
+				weIdx := min(int(we.EventIdx), len(progression.WorldEventCatalog)-1)
+				weDef := progression.WorldEventCatalog[weIdx]
+				wy := world.GroundHeight(terrain, we.X, we.Z)
+				frac := float32(0)
+				if we.Goal > 0 {
+					frac = min(float32(1), float32(we.Progress)/float32(we.Goal))
+				}
+				statusText := "已完成 · 可领宝箱"
+				if !we.Completed {
+					statusText = fmtWorldEventStatus(we.Progress, we.Goal, we.TimeLeftSec)
+				}
+				plates = append(plates, worldPlate{
+					x: we.X, y: wy + 4.3, z: we.Z,
+					title:  worldEventTitles[weIdx],
+					hpText: statusText,
+					color:  core.RGB(weDef.ColorRGB),
+					hpFrac: frac,
+				})
+			}
+		}
 	}
 
-	// Party member overhead nameplates & HP bars (skip local player to keep center crisp).
+	// Party member overhead nameplates & HP bars (plus local hero equipped prestige Title badge).
 	for _, p := range snap.Players {
 		if p.PeerID == localPeer {
+			if td, ok := progression.TitleByID(p.TitleID); ok {
+				tLabel := "「" + td.Name + "」"
+				if int(p.TitleID) < len(titleBracketCache) && titleBracketCache[p.TitleID] != "" {
+					tLabel = titleBracketCache[p.TitleID]
+				}
+				plates = append(plates, worldPlate{
+					x: p.X, y: p.Y + 2.38, z: p.Z,
+					title:  tLabel,
+					color:  core.RGB(td.ColorRGB),
+					hpFrac: -1,
+				})
+			}
 			continue
 		}
 		frac := float32(0)
 		if p.MaxHP > 0 {
 			frac = float32(p.HP) / float32(p.MaxHP)
 		}
+		nameLabel := zhName(p.Name)
+		if td, ok := progression.TitleByID(p.TitleID); ok {
+			nameLabel = "「" + td.Name + "」 " + nameLabel
+		}
 		plates = append(plates, worldPlate{
 			x: p.X, y: p.Y + 2.35, z: p.Z,
-			title:  zhName(p.Name),
+			title:  nameLabel,
 			color:  core.RGB(0x4ade80),
 			hpFrac: frac,
 		})
@@ -148,20 +371,20 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 		if snap.Boss.Element != protocol.ElementNone {
 			badge = zhElementBadge(snap.Boss.Element)
 		}
-		bossTitle := "副本首领"
+		bossTitle := "BOSS · 副本首领"
 		switch snap.EncounterIndex {
 		case 0:
-			bossTitle = "潮汐女妖 · 艾瑟琳"
+			bossTitle = "BOSS · 潮汐女妖 · 艾瑟琳"
 		case 1:
-			bossTitle = "极寒主宰"
+			bossTitle = "BOSS · 极寒主宰"
 		case 2:
-			bossTitle = "星穹裁决者"
+			bossTitle = "BOSS · 星穹裁决者"
 		}
 		plates = append(plates, worldPlate{
 			x: snap.Boss.X, y: snap.Boss.Y + 6.35, z: snap.Boss.Z,
-			title:    fmt.Sprintf("BOSS · %s", bossTitle),
+			title:    bossTitle,
 			badge:    badge,
-			hpText:   fmt.Sprintf("%d/%d", snap.Boss.HP, snap.Boss.MaxHP),
+			hpText:   fmtIntRatio(snap.Boss.HP, snap.Boss.MaxHP),
 			color:    core.RGB(0xef4444),
 			hpFrac:   frac,
 			targeted: localTarget == sim.BossEntityID,
@@ -191,9 +414,19 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 		} else if add.Kind == 4 {
 			yOff = 3.55
 		}
-		title := zhName(add.Name)
-		if add.Level > 0 {
-			title = fmt.Sprintf("Lv.%d %s", add.Level, title)
+		var title string
+		if snap.Zone == protocol.ZoneHub && add.EntityID >= 100 {
+			if idx := int(add.EntityID - 100); idx < len(wildMobLevelTitles) &&
+				world.MonsterCamps[idx].Level == add.Level &&
+				world.MonsterCamps[idx].Name == add.Name {
+				title = wildMobLevelTitles[idx]
+			}
+		}
+		if title == "" {
+			title = zhName(add.Name)
+			if add.Level > 0 {
+				title = fmtMobLevelTitle(add.Level, title)
+			}
 		}
 		plateColor := core.RGB(0xef4444)
 		switch add.AIState {
@@ -201,7 +434,7 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 			title += " [警戒]"
 			plateColor = core.RGB(0xf59e0b)
 		case protocol.MobAICast:
-			title += fmt.Sprintf(" [蓄力 %d%%]", int(add.CastProgress*100))
+			title = fmtCastPctSuffix(title, int(add.CastProgress*100))
 			plateColor = core.RGB(0xfbbf24)
 		case protocol.MobAIEnrage:
 			title += " [狂暴]"
@@ -214,12 +447,60 @@ func buildWorldPlates(snap protocol.Snapshot, localPeer netplay.PeerID, terrain 
 			x: add.X, y: add.Y + yOff, z: add.Z,
 			title:    title,
 			badge:    badge,
-			hpText:   fmt.Sprintf("%d/%d", add.HP, add.MaxHP),
+			hpText:   fmtIntRatio(add.HP, add.MaxHP),
 			color:    plateColor,
 			hpFrac:   frac,
 			targeted: add.EntityID == localTarget,
 			isBoss:   add.Kind == 4,
 		})
+	}
+
+	// Allied Battle Pets, Hunter Combat Beasts & Timed Combat Summons overhead nameplates.
+	for _, pe := range snap.Pets {
+		if snap.Zone == protocol.ZoneHub {
+			dx, dz := pe.X-px, pe.Z-pz
+			if dx*dx+dz*dz > 58*58 {
+				continue
+			}
+		}
+		switch pe.Kind {
+		case protocol.PetKindBattlePet:
+			yOff := float32(1.25)
+			if pe.ModelID == 2 || pe.ModelID == 5 || pe.ModelID == 6 {
+				yOff = 1.65
+			}
+			plates = append(plates, worldPlate{
+				x: pe.X, y: pe.Y + yOff, z: pe.Z,
+				title:  fmtPrefixedCache(petPrefixCache, "[宠物] ", pe.Name),
+				color:  core.RGB(0xc084fc),
+				hpFrac: -1,
+			})
+		case protocol.PetKindHunterBeast:
+			frac := float32(1)
+			if pe.MaxHP > 0 {
+				frac = float32(pe.HP) / float32(pe.MaxHP)
+			}
+			yOff := float32(1.75)
+			if pe.ModelID == 3 {
+				yOff = 2.15
+			}
+			plates = append(plates, worldPlate{
+				x: pe.X, y: pe.Y + yOff, z: pe.Z,
+				title:  fmtPrefixedCache(beastPrefixCache, "[战兽] ", pe.Name),
+				hpText: fmtIntRatio(pe.HP, pe.MaxHP),
+				color:  core.RGB(0x22c55e),
+				hpFrac: frac,
+			})
+		case protocol.PetKindSummon:
+			frac := min(float32(1), float32(pe.TimeLeftSec)/25.0)
+			plates = append(plates, worldPlate{
+				x: pe.X, y: pe.Y + 2.25, z: pe.Z,
+				title:  fmtSummonTitle(pe.Name, pe.TimeLeftSec),
+				hpText: fmtRemainSec(pe.TimeLeftSec),
+				color:  core.RGB(0x38bdf8),
+				hpFrac: frac,
+			})
+		}
 	}
 	return plates
 }
@@ -361,6 +642,19 @@ func (a *clientApp) spawnFloatingText(ev protocol.CombatEvent, now time.Time) {
 			startedAt: now,
 			duration:  1100 * time.Millisecond,
 		})
+	case protocol.EventAchievement:
+		lbl := ev.Label
+		if lbl == "" {
+			lbl = "成就达成!"
+		}
+		a.floats = append(a.floats, floatingCombatText{
+			x: ev.ToX, y: y + 1.1, z: ev.ToZ,
+			text:      lbl,
+			color:     core.RGB(0xfde047),
+			size:      18,
+			startedAt: now,
+			duration:  1600 * time.Millisecond,
+		})
 	case protocol.EventLootDrop:
 		txt := ev.Label
 		if txt == "" && ev.Value > 0 {
@@ -501,7 +795,7 @@ func (a *clientApp) floatingTextLayer() core.Node {
 						d.SetFillColor(core.RGB(0xfacc15)).FillRect(cx-1.5, cy-1.5, cardW+3, cardH+3)
 					}
 					d.SetFillColor(core.RGBA(0x020617, 0.82)).FillRect(cx, cy, cardW, cardH)
-					estW := float32(len([]rune(label))) * 7.2
+					estW := float32(utf8.RuneCountInString(label)) * 7.2
 					tx := sx - estW*0.5
 					titleCol := core.RGB(0xf8fafc)
 					if pl.targeted {
@@ -528,10 +822,10 @@ func (a *clientApp) floatingTextLayer() core.Node {
 				}
 
 				// Non-combat world nameplate (NPCs, Dungeon Portals).
-				estW := float32(len([]rune(label))) * 9.0
+				estW := float32(utf8.RuneCountInString(label)) * 9.0
 				tx := sx - estW*0.5
 				if pl.badge != "" {
-					bx := sx - float32(len([]rune(pl.badge)))*5.5
+					bx := sx - float32(utf8.RuneCountInString(pl.badge))*5.5
 					d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(pl.badge, bx+1, sy-17, badgeFont)
 					d.SetFillColor(pl.color).FillText(pl.badge, bx, sy-18, badgeFont)
 				}

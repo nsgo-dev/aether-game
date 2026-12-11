@@ -98,6 +98,7 @@ func (w *World) onWildMobDamaged(m *wildMobState, attacker *playerState, dmg flo
 	if m == nil || attacker == nil || m.respawnTicks > 0 || m.aiState == protocol.MobAIEvade {
 		return
 	}
+	m.fullHP = false
 	m.lastAttacker = attacker.peerID
 	if m.threat == nil {
 		m.threat = make(map[netplay.PeerID]float64)
@@ -183,7 +184,8 @@ func (w *World) alertNearbyWildPack(origin *wildMobState, target *playerState) {
 		if ally.aiState != protocol.MobAIPatrol {
 			continue
 		}
-		if math.Hypot(float64(ally.x-origin.x), float64(ally.z-origin.z)) <= mobCallForHelpRadius {
+		adx, adz := ally.x-origin.x, ally.z-origin.z
+		if adx*adx+adz*adz <= mobCallForHelpRadius*mobCallForHelpRadius {
 			if ally.threat == nil {
 				ally.threat = make(map[netplay.PeerID]float64)
 			}
@@ -196,14 +198,17 @@ func (w *World) alertNearbyWildPack(origin *wildMobState, target *playerState) {
 }
 
 func (w *World) pickWildMobTarget(m *wildMobState, peerIDs []netplay.PeerID) *playerState {
+	// Fast path: when no human players are outside town safe radius and mob has no
+	// active combat threat or taunt fixate, skip all scans in O(1).
+	if len(w.aggroableHumans) == 0 && len(m.threat) == 0 && m.fixateTicks == 0 {
+		return nil
+	}
+	safeR2 := float32(world.TownSafeRadius * world.TownSafeRadius)
 	validPlayer := func(p *playerState) bool {
-		if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
+		if p == nil || p.isBot || p.x*p.x+p.z*p.z < safeR2 {
 			return false
 		}
-		if math.Hypot(float64(p.x), float64(p.z)) < float64(world.TownSafeRadius) {
-			return false
-		}
-		return true
+		return p.sheet.Value("health") > 0
 	}
 
 	// 1. Respect active Tank taunt fixate.
@@ -214,39 +219,42 @@ func (w *World) pickWildMobTarget(m *wildMobState, peerIDs []netplay.PeerID) *pl
 	}
 
 	// 2. Highest threat player in combat table (within generous pursuit range).
-	var bestThreat *playerState
-	bestVal := 0.0
-	for peer, th := range m.threat {
-		if th <= 0 {
-			continue
+	if len(m.threat) > 0 {
+		leashPlus := float32(m.leashRange() + 4.0)
+		leashPlusSq := leashPlus * leashPlus
+		var bestThreat *playerState
+		bestVal := 0.0
+		for peer, th := range m.threat {
+			if th <= 0 {
+				continue
+			}
+			p, ok := w.players[peer]
+			if !ok || !validPlayer(p) {
+				continue
+			}
+			dx, dz := p.x-m.camp.X, p.z-m.camp.Z
+			if dx*dx+dz*dz > leashPlusSq {
+				continue
+			}
+			if th > bestVal {
+				bestVal = th
+				bestThreat = p
+			}
 		}
-		p, ok := w.players[peer]
-		if !ok || !validPlayer(p) {
-			continue
+		if bestThreat != nil {
+			return bestThreat
 		}
-		if math.Hypot(float64(p.x-m.camp.X), float64(p.z-m.camp.Z)) > m.leashRange()+4.0 {
-			continue
-		}
-		if th > bestVal {
-			bestVal = th
-			bestThreat = p
-		}
-	}
-	if bestThreat != nil {
-		return bestThreat
 	}
 
-	// 3. Proximity aggro scan when patrolling/idle.
+	// 3. Proximity aggro scan over pre-filtered alive outside-town human players.
 	var nearest *playerState
-	bestDist := m.aggroRange()
-	for _, id := range peerIDs {
-		p := w.players[id]
-		if !validPlayer(p) {
-			continue
-		}
-		d := math.Hypot(float64(p.x-m.x), float64(p.z-m.z))
-		if d < bestDist {
-			bestDist = d
+	ar := float32(m.aggroRange())
+	bestDistSq := ar * ar
+	for _, p := range w.aggroableHumans {
+		dx, dz := p.x-m.x, p.z-m.z
+		dSq := dx*dx + dz*dz
+		if dSq < bestDistSq {
+			bestDistSq = dSq
 			nearest = p
 		}
 	}
@@ -275,22 +283,44 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 		}
 	}
 
-	homeDist := math.Hypot(float64(m.x-m.camp.X), float64(m.z-m.camp.Z))
+	hdx, hdz := m.x-m.camp.X, m.z-m.camp.Z
+	homeDistSq := hdx*hdx + hdz*hdz
+
+	// Distant-mob AI LOD: patrolling mobs > 85m from all human players advance at 5Hz
+	// instead of 30Hz, avoiding unnecessary terrain heightmap samples & trig math.
+	if m.aiState == protocol.MobAIPatrol && len(m.threat) == 0 {
+		nearHuman := false
+		for _, p := range w.humanPlayers {
+			dx, dz := p.x-m.x, p.z-m.z
+			if dx*dx+dz*dz <= 85*85 {
+				nearHuman = true
+				break
+			}
+		}
+		if !nearHuman {
+			if (w.tick+uint64(m.entityID))%6 != 0 {
+				return
+			}
+			dt *= 6
+		}
+	}
 
 	// State: Evade — sprint home invulnerable, heal rapidly, then resume Patrol.
 	if m.aiState == protocol.MobAIEvade {
-		if homeDist <= 0.75 {
+		if homeDistSq <= 0.75*0.75 {
 			m.x = m.camp.X
 			m.z = m.camp.Z
 			m.y = world.GroundHeight(w.terrain, m.x, m.z)
 			_ = m.sheet.SetBase("health", m.camp.MaxHP)
+			m.fullHP = true
 			m.aiState = protocol.MobAIPatrol
 			m.patrolWait = 0
+			m.patrolYawIdx = -1
 			return
 		}
 		dx := m.camp.X - m.x
 		dz := m.camp.Z - m.z
-		d := float32(homeDist)
+		d := float32(math.Sqrt(float64(homeDistSq)))
 		m.x += (dx / d) * 5.8 * dt
 		m.z += (dz / d) * 5.8 * dt
 		m.y = world.GroundHeight(w.terrain, m.x, m.z)
@@ -302,11 +332,13 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 	target := w.pickWildMobTarget(m, peerIDs)
 
 	// Check leash break or lost target.
-	if homeDist > m.leashRange() || (target == nil && m.aiState != protocol.MobAIPatrol) {
-		if homeDist > 1.2 || m.sheet.Value("health") < m.camp.MaxHP {
+	leash := float32(m.leashRange())
+	if homeDistSq > leash*leash || (target == nil && m.aiState != protocol.MobAIPatrol) {
+		if homeDistSq > 1.2*1.2 || m.sheet.Value("health") < m.camp.MaxHP {
 			w.beginWildMobEvade(m)
 		} else {
 			m.aiState = protocol.MobAIPatrol
+			m.patrolYawIdx = -1
 			clear(m.threat)
 		}
 		return
@@ -329,14 +361,15 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 			wp := m.patrolPts[m.patrolIdx%len(m.patrolPts)]
 			dx := wp.X - m.x
 			dz := wp.Z - m.z
-			dist := float32(math.Hypot(float64(dx), float64(dz)))
-			if dist <= 0.35 {
+			distSq := dx*dx + dz*dz
+			if distSq <= 0.35*0.35 {
 				m.patrolWait += dt
 				if m.patrolWait >= wp.WaitSec {
 					m.patrolWait = 0
 					m.patrolIdx = (m.patrolIdx + 1) % len(m.patrolPts)
 				}
 			} else {
+				dist := float32(math.Sqrt(float64(distSq)))
 				spd := m.patrolSpeed()
 				step := spd * dt
 				if step > dist {
@@ -344,13 +377,18 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 				}
 				nx := m.x + (dx/dist)*step
 				nz := m.z + (dz/dist)*step
-				if math.Hypot(float64(nx), float64(nz)) >= float64(world.TownSafeRadius) {
+				safeR2 := float32(world.TownSafeRadius * world.TownSafeRadius)
+				if nx*nx+nz*nz >= safeR2 {
 					m.x, m.z = nx, nz
 					m.y = world.GroundHeight(w.terrain, m.x, m.z)
-					wantYaw := float32(math.Atan2(float64(dx), float64(dz)))
-					m.yaw = smoothAngleLerp(m.yaw, wantYaw, min(float32(1.0), dt*6.0))
+					if m.patrolYawIdx != m.patrolIdx {
+						m.patrolYaw = float32(math.Atan2(float64(dx), float64(dz)))
+						m.patrolYawIdx = m.patrolIdx
+					}
+					m.yaw = smoothAngleLerp(m.yaw, m.patrolYaw, min(float32(1.0), dt*6.0))
 				} else {
 					m.patrolIdx = (m.patrolIdx + 1) % len(m.patrolPts)
+					m.patrolYawIdx = -1
 				}
 			}
 		}
@@ -424,15 +462,18 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 			// Kite away from melee rush while staying outside Sanctuary Town.
 			nx := m.x - (dx/dist)*spd*dt
 			nz := m.z - (dz/dist)*spd*dt
-			if math.Hypot(float64(nx), float64(nz)) >= float64(world.TownSafeRadius) &&
-				math.Hypot(float64(nx-m.camp.X), float64(nz-m.camp.Z)) < m.leashRange()-1.0 {
+			safeR2 := float32(world.TownSafeRadius * world.TownSafeRadius)
+			leashIn := float32(m.leashRange() - 1.0)
+			kdx, kdz := nx-m.camp.X, nz-m.camp.Z
+			if nx*nx+nz*nz >= safeR2 && kdx*kdx+kdz*kdz < leashIn*leashIn {
 				m.x, m.z = nx, nz
 				m.y = world.GroundHeight(w.terrain, m.x, m.z)
 			}
 		} else if dist > castMax {
 			nx := m.x + (dx/dist)*spd*dt
 			nz := m.z + (dz/dist)*spd*dt
-			if math.Hypot(float64(nx), float64(nz)) >= float64(world.TownSafeRadius) {
+			safeR2 := float32(world.TownSafeRadius * world.TownSafeRadius)
+			if nx*nx+nz*nz >= safeR2 {
 				m.x, m.z = nx, nz
 				m.y = world.GroundHeight(w.terrain, m.x, m.z)
 			}
@@ -538,21 +579,24 @@ func (w *World) resolveWildMobSpecial(m *wildMobState, target *playerState, peer
 			if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
 				continue
 			}
-			if math.Hypot(float64(p.x-m.x), float64(p.z-m.z)) <= 3.6 {
+			ddx, ddz := p.x-m.x, p.z-m.z
+			if ddx*ddx+ddz*ddz <= 3.6*3.6 {
 				w.damagePlayerFrom(p, m.camp.Damage*1.45*dmgScale, m.x, m.z, "元素猛扑")
 			}
 		}
 		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: "元素猛扑"})
 
 	case mobCastHeavyCleave:
-		if math.Hypot(float64(target.x-m.x), float64(target.z-m.z)) <= 4.4 {
+		ddx, ddz := target.x-m.x, target.z-m.z
+		if ddx*ddx+ddz*ddz <= 4.4*4.4 {
 			w.damagePlayerFrom(target, m.camp.Damage*1.65*dmgScale, m.x, m.z, "重盾顺劈")
 			w.applyNamedBuff(target, "mob:sunder", "sunder-armor")
 		}
 		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: "重盾顺劈"})
 
 	case mobCastElemBolt:
-		if math.Hypot(float64(target.x-m.x), float64(target.z-m.z)) <= 13.5 {
+		ddx, ddz := target.x-m.x, target.z-m.z
+		if ddx*ddx+ddz*ddz <= 13.5*13.5 {
 			w.damagePlayerFrom(target, m.camp.Damage*1.15*dmgScale, m.x, m.z, "深渊元素箭")
 		}
 
@@ -562,7 +606,8 @@ func (w *World) resolveWildMobSpecial(m *wildMobState, target *playerState, peer
 			if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
 				continue
 			}
-			if math.Hypot(float64(p.x-target.x), float64(p.z-target.z)) <= 4.2 {
+			ddx, ddz := p.x-target.x, p.z-target.z
+			if ddx*ddx+ddz*ddz <= 4.2*4.2 {
 				w.damagePlayerFrom(p, m.camp.Damage*1.55*dmgScale, m.x, m.z, "奥术星环")
 				if m.camp.Element == protocol.ElementCryo {
 					w.applyNamedBuff(p, "mob:frost", "frostbite")
@@ -579,7 +624,8 @@ func (w *World) resolveWildMobSpecial(m *wildMobState, target *playerState, peer
 			if p == nil || p.isBot || p.sheet.Value("health") <= 0 {
 				continue
 			}
-			if math.Hypot(float64(p.x-m.x), float64(p.z-m.z)) <= 5.8 {
+			ddx, ddz := p.x-m.x, p.z-m.z
+			if ddx*ddx+ddz*ddz <= 5.8*5.8 {
 				w.damagePlayerFrom(p, m.camp.Damage*1.85*dmgScale, m.x, m.z, "震地重击")
 				w.applyNamedBuff(p, "mob:sunder", "sunder-armor")
 			}
@@ -587,7 +633,8 @@ func (w *World) resolveWildMobSpecial(m *wildMobState, target *playerState, peer
 		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventSkillBurst, ToX: m.x, ToZ: m.z, Label: "震地重击"})
 
 	case mobCastElemBarrage:
-		if math.Hypot(float64(target.x-m.x), float64(target.z-m.z)) <= 16.0 {
+		ddx, ddz := target.x-m.x, target.z-m.z
+		if ddx*ddx+ddz*ddz <= 16.0*16.0 {
 			w.damagePlayerFrom(target, m.camp.Damage*1.55*dmgScale, m.x, m.z, "首领元素齐射")
 			if m.camp.Element == protocol.ElementCryo {
 				w.applyNamedBuff(target, "mob:frost", "frostbite")
