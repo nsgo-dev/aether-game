@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -67,8 +67,36 @@ dev-web:
 build-web:
 	cd apps/client && go tool nsgo build -target web
 
+# Desktop client packages, built by `nsgo build` from apps/client/nsgo.yaml (name, version and apps/client/assets/Icon.png, the raster of the Aether crest logo). Every target compiles with CGO_ENABLED=0 and cross-builds from any host, except the macOS bundle, which needs macOS's codesign for its ad hoc signature. Installers (DMG, setup.exe, .deb/AppImage) are left out; drop -installers=false to make them.
+PACKAGE_DIR := $(CURDIR)/dist/packages
+MACOS_TARGET ?= macos_arm64
+NSGO_PACKAGE = cd apps/client && go tool nsgo build -installers=false -open=false
+
+# macOS: dist/packages/macos/以太之境-<version>-macos_arm64/以太之境.app (Contents/MacOS binary, Info.plist, AppIcon.icns, ad hoc signed). MACOS_TARGET=macos_x64 builds for Intel Macs.
+package-macos:
+	$(NSGO_PACKAGE) -target $(MACOS_TARGET) -output $(PACKAGE_DIR)/macos
+
+# Windows: dist/packages/windows/以太之境-<version>-windows_x64/以太之境.exe with the app icon and version resources linked in (-H=windowsgui), plus THIRD_PARTY_NOTICES.txt.
+package-windows:
+	$(NSGO_PACKAGE) -target windows_x64 -output $(PACKAGE_DIR)/windows
+
+# Linux: dist/packages/linux/以太之境-<version>-linux_x64/以太之境, a static linux/amd64 binary with its .desktop entry, icon and THIRD_PARTY_NOTICES.txt beside it.
+package-linux:
+	$(NSGO_PACKAGE) -target linux_x64 -output $(PACKAGE_DIR)/linux
+
+package-desktop: package-macos package-windows package-linux
+
+# Mobile type checks. Android (pure Go, CGO_ENABLED=0) vets on any host; ios/arm64 always links through cgo, so go vet needs the iOS SDK, which `nsgo check` finds through Xcode (vet-ios runs on macOS only).
+vet-android:
+	GOOS=android GOARCH=arm64 CGO_ENABLED=0 go vet ./apps/client/...
+
+vet-ios:
+	cd apps/client && go tool nsgo check -target ios
+
+vet-mobile: vet-android vet-ios
+
 test:
-	go test -race ./data/... ./pkg/... ./cmd/...
+	go test -race ./data/... ./pkg/... ./cmd/... ./internal/...
 
 test-headless:
 	go tool nsgo test ./apps/client/...
@@ -78,6 +106,7 @@ vet-all:
 	GOOS=linux CGO_ENABLED=0 go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
 	GOOS=windows CGO_ENABLED=0 go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
 	GOOS=js GOARCH=wasm go vet ./data/... ./pkg/... ./apps/client/...
+	$(MAKE) vet-android
 
 tidy:
 	go mod tidy
