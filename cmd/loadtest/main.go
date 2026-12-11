@@ -367,6 +367,7 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 
 			var (
 				lastTick     uint64
+				lastRoom     uint64
 				lastSnapAt   time.Time
 				localSnaps   int64
 				countedConn  bool
@@ -425,8 +426,10 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 					}
 				}
 				snap, ok := sess.Snapshot()
-				if ok && snap.Tick > lastTick {
+				// Ticks restart in every room, so a snapshot from a room the bot just moved into is new even when its tick is lower.
+				if ok && (snap.RoomID != lastRoom || snap.Tick > lastTick) {
 					lastTick = snap.Tick
+					lastRoom = snap.RoomID
 					localSnaps++
 					totalSnaps.Add(1)
 					if !lastSnapAt.IsZero() && lastSnapAt.After(windowStart) {

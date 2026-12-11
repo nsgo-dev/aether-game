@@ -113,6 +113,10 @@ func TestLoadtestCapacity50BotsMixedRooms(t *testing.T) {
 	if rep.SnapshotGaps.P99 > time.Second {
 		t.Fatalf("snapshot inter-arrival p99 %v, want under 1s", rep.SnapshotGaps.P99)
 	}
+	// Even a move from the hub into a fresh instance (whose ticks restart at zero) must not look like a long silence.
+	if rep.SnapshotGaps.Max > 5*time.Second {
+		t.Fatalf("longest snapshot gap %v, want under 5s", rep.SnapshotGaps.Max)
+	}
 }
 
 // raceTickSlowdown scales the tick p99 limit of the capacity gate when the test binary runs under the race detector.

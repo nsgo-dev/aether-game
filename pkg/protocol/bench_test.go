@@ -13,19 +13,19 @@ func sampleHubSnapshot() protocol.Snapshot {
 	players := make([]protocol.PlayerSnapshot, 5)
 	for i := range players {
 		players[i] = protocol.PlayerSnapshot{
-			PeerID:      netplay.PeerID(i + 1),
-			Name:        "星澜冒险者",
-			Class:       uint8(i % 3),
-			Appearance:  protocol.DefaultAppearance(uint8(i % 3)),
-			X:           float32(i) * 3.5,
-			Z:           float32(i) * -2.1,
-			HP:          720,
-			MaxHP:       780,
-			Mana:        180,
-			MaxMana:     200,
-			Stamina:     95,
-			MaxStamina:  100,
-			Energy:      55,
+			PeerID:     netplay.PeerID(i + 1),
+			Name:       "星澜冒险者",
+			Class:      uint8(i % 3),
+			Appearance: protocol.DefaultAppearance(uint8(i % 3)),
+			X:          float32(i) * 3.5,
+			Z:          float32(i) * -2.1,
+			HP:         720,
+			MaxHP:      780,
+			Mana:       180,
+			MaxMana:    200,
+			Stamina:    95,
+			MaxStamina: 100,
+			Energy:     55,
 			Buffs: []protocol.BuffView{
 				{Kind: protocol.BuffBattlePetAura, Stacks: 5, Flags: protocol.BuffFlagPassive},
 				{Kind: protocol.BuffHomesteadRested, Stacks: 1, RemainingSec: 840},
@@ -52,12 +52,12 @@ func sampleHubSnapshot() protocol.Snapshot {
 		npcs[i] = protocol.NPCSnapshot{NPCIdx: uint8(i), X: float32(i) * 4, Z: float32(i) * -3}
 	}
 	return protocol.Snapshot{
-		RoomID: 1,
-		Tick:   1200,
-		Zone:   protocol.ZoneHub,
+		RoomID:  1,
+		Tick:    1200,
+		Zone:    protocol.ZoneHub,
 		Players: players,
-		Adds:   adds,
-		NPCs:   npcs,
+		Adds:    adds,
+		NPCs:    npcs,
 		WorldEvent: &protocol.WorldEventSnapshot{
 			Active: true, EventIdx: 0, X: 30, Z: 0, Radius: 15, Progress: 2, Goal: 3, TimeLeftSec: 120,
 		},
@@ -123,10 +123,10 @@ func BenchmarkEncodeProfileFull(b *testing.B) {
 			{Slot: 3, ItemID: "elixir-fury", Count: 4},
 		},
 		Ops: &protocol.OpsSystemView{
-			IsGM:           true,
-			Announcements:  []protocol.AnnouncementView{{ID: 1, Kind: 0, Title: "星落之夜庆典", Body: "全服双倍掉率开启"}},
-			Reports:        []protocol.PlayerReportView{{ID: 1, Reporter: "白芷", Target: "影刃", Reason: "加速异常"}},
-			Bans:           []protocol.BanRecordView{{Target: "影刃", Kind: 1, Reason: "刷屏禁言", RemainingMin: 60}},
+			IsGM:          true,
+			Announcements: []protocol.AnnouncementView{{ID: 1, Kind: 0, Title: "星落之夜庆典", Body: "全服双倍掉率开启"}},
+			Reports:       []protocol.PlayerReportView{{ID: 1, Reporter: "白芷", Target: "影刃", Reason: "加速异常"}},
+			Bans:          []protocol.BanRecordView{{Target: "影刃", Kind: 1, Reason: "刷屏禁言", RemainingMin: 60}},
 		},
 		Realm: &protocol.RealmSystemView{
 			ArenaRating:       1350,
