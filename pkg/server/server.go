@@ -376,7 +376,7 @@ func (s *Server) Healthy(now time.Time, maxStall time.Duration) bool {
 
 // KickName disconnects every peer logged in as name (compared canonically) after sending reason as a join reject and system notice. It returns how many peers were kicked; the normal leave path then removes and persists the player.
 func (s *Server) KickName(name, reason string) int {
-	return s.kickNameCode(name, protocol.JoinRejectGeneric, reason)
+	return s.kickNameCode(name, protocol.JoinRejectKicked, reason)
 }
 
 // kickNameCode is KickName with the MsgJoinReject code sent before the disconnect.
@@ -574,6 +574,8 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 	case protocol.MsgJoin:
 		req, err := protocol.DecodeJoin(packet.Payload)
 		if err != nil {
+			// A Join that does not decode comes from a client built against another protocol version.
+			s.sendRejectCode(packet.From, protocol.JoinRejectVersionMismatch, "登录被拒绝：客户端版本与服务器不一致，请更新客户端")
 			return nil
 		}
 		// The version handshake runs before anything else: a client without the version field predates it and counts as protocol.ProtocolVersionLegacy, which decodes every optional trailer and is accepted unless an operator raised MinClientVersion.
@@ -585,11 +587,11 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		name := strings.TrimSpace(req.Name)
 		canon := progression.CanonicalName(name)
 		if canon == "" {
-			s.sendReject(packet.From, "登录被拒绝：角色名不能为空")
+			s.sendRejectCode(packet.From, protocol.JoinRejectInvalidName, "登录被拒绝：角色名不能为空")
 			return nil
 		}
 		if s.cfg.RequireAuth && s.cfg.AuthVerify == nil {
-			s.sendReject(packet.From, "登录被拒绝：服务器未配置账号认证校验")
+			s.sendRejectCode(packet.From, protocol.JoinRejectAuthFailed, "登录被拒绝：服务器未配置账号认证校验")
 			return nil
 		}
 		// This loop routes every packet of every room, so nothing here may wait on the store: the token check of a first Join runs on a goroutine (beginJoinVerify), and the save is loaded by the room's world on a background job after the peer is seated, which only then sends the Welcome (or a reject for an unreadable or corrupt save).
@@ -599,7 +601,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		case had && prev != canon:
 			// A connection keeps the identity it first logged in with: the world, store and lock all track that name, so a mid-session rename would desync them.
 			s.mu.Unlock()
-			s.sendReject(packet.From, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
+			s.sendRejectCode(packet.From, protocol.JoinRejectSessionInUse, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
 			return nil
 		case had:
 			// A repeated Join (a room switch or a re-sent handshake) from the connection that already holds this name was verified when it logged in, so it is not re-verified: no store round-trip, and a join token that expired since login does not lock the player out of switching rooms. Bans are still checked, in memory.
@@ -643,7 +645,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			if err := pre(name, req.AuthToken); err != nil {
 				s.authRetryAt[packet.From] = time.Now().Add(authRetryCooldown)
 				s.mu.Unlock()
-				s.sendReject(packet.From, "登录被拒绝：账号凭证验证失败")
+				s.sendRejectCode(packet.From, protocol.JoinRejectAuthFailed, "登录被拒绝：账号凭证验证失败")
 				return nil
 			}
 		}
@@ -815,7 +817,7 @@ func (s *Server) runJoinVerifications() {
 			s.mu.Unlock()
 			if res.err != nil {
 				// Do not echo verifier internals (expiry vs. signature) back to the client.
-				s.sendReject(res.peer, "登录被拒绝：账号凭证验证失败")
+				s.sendRejectCode(res.peer, protocol.JoinRejectAuthFailed, "登录被拒绝：账号凭证验证失败")
 			} else {
 				s.rejectBanned(res.peer, reason)
 			}
@@ -843,7 +845,7 @@ func (s *Server) admitJoin(peer netplay.PeerID, req protocol.Join, name, canon s
 	s.mu.Lock()
 	if prev, had := s.peerNames[peer]; had && prev != canon {
 		s.mu.Unlock()
-		s.sendReject(peer, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
+		s.sendRejectCode(peer, protocol.JoinRejectSessionInUse, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
 		return
 	}
 	if !s.names.acquire(canon, s.owner(peer)) {
@@ -1358,7 +1360,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			if l == nil {
 				// The job never ran (match busy or stopping): only the mail claim needs undoing.
 				world.AbandonProfileLoad(prof.name)
-				s.sendReject(m, "进入世界失败：服务器繁忙，请稍后重试")
+				s.sendRejectCode(m, protocol.JoinRejectServerFull, "进入世界失败：服务器繁忙，请稍后重试")
 				s.Rooms.Leave(roomID, m)
 				s.leaveWorld(m, roomID)
 				return
@@ -1370,7 +1372,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 				return
 			}
 			if err := world.AddLoadedPlayer(m, l, prof.gender, prof.appearance); err != nil {
-				s.sendReject(m, "进入世界失败：角色存档读取失败或已损坏，已阻止登录以保护存档")
+				s.sendRejectCode(m, protocol.JoinRejectSaveUnreadable, "进入世界失败：角色存档读取失败或已损坏，已阻止登录以保护存档")
 				s.Rooms.Leave(roomID, m)
 				s.leaveWorld(m, roomID)
 				return

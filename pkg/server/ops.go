@@ -167,7 +167,7 @@ func banRejectCode(reason string) uint8 {
 	if sim.IsCheatLockout(reason) {
 		return protocol.JoinRejectCheatKick
 	}
-	return protocol.JoinRejectGeneric
+	return protocol.JoinRejectBanned
 }
 
 // rejectBanned refuses a join because of the ban reason.
