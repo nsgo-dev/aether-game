@@ -113,6 +113,36 @@ func TestInputRateLimitDropsCountsAndEscalates(t *testing.T) {
 	}
 }
 
+// A room run with SimSpeed steps TickRate×SimSpeed times per real second, so a client sending one Input per step must stay under the input limit; only inputs past InputRateFactor times that wall-clock rate are dropped.
+func TestInputRateLimitFollowsSimSpeed(t *testing.T) {
+	// Speed 2 keeps the burst (130 packets) under the transport's own DefaultGuard packet limit, while the unscaled limit (60) would drop 70 of them.
+	const speed = 2
+	clk := &manualClock{now: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+	ops := sim.NewLiveOpsHub()
+	ops.SetClock(clk.Now)
+	srv, lb := startTestServer(t, server.Config{Ops: ops, Now: clk.Now, SimSpeed: speed})
+	_, tr := joinOn(t, lb, client.Options{Room: "fast", Name: "Sprinter"})
+	rate := server.InputRateFactor * sim.DefaultTickRate * speed
+
+	time.Sleep(100 * time.Millisecond)
+	base := srv.InputPacketsDropped()
+	clk.Advance(2 * time.Second)
+	raw := protocol.EncodeInput(protocol.Input{})
+	for range rate + 10 {
+		if err := tr.Send(lb.LocalID(), netplay.ChannelUnreliable, raw); err != nil {
+			t.Fatalf("send input: %v", err)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for srv.InputPacketsDropped()-base < 10 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if got := srv.InputPacketsDropped() - base; got != 10 {
+		t.Fatalf("dropped %d of %d inputs at SimSpeed %d, want only the 10 past %d", got, rate+10, speed, rate)
+	}
+}
+
 // Commands of one kind past its per-second limit are dropped and counted and report a command-flood strike; other kinds keep their own budget.
 func TestCommandKindFloodLimit(t *testing.T) {
 	clk := &manualClock{now: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}

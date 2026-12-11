@@ -65,6 +65,8 @@ func TestRejoinWithinFiveMinutesResumesInstancePartyHPAndCooldowns(t *testing.T)
 
 	// Aegis Ward (Vanguard slot 3, 8 s cooldown) puts a cooldown on the hero that a fresh login would not have.
 	stepUntil(t, "aegis ward on cooldown", func() bool {
+		// The per-connection input limit refills from the server clock, which this test freezes; advancing it one tick per input keeps amber at the one-Input-per-tick pace of a real client, so the cast is not dropped as an input flood.
+		clock.Advance(time.Second / time.Duration(sim.DefaultTickRate))
 		_ = amber.Step(protocol.Input{CastSlot: 3})
 		p, ok := localPlayer(amber)
 		return ok && p.Cooldowns[2] > 1

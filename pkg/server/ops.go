@@ -77,7 +77,8 @@ func (s *Server) strikePeer(peer netplay.PeerID, detector, detail string) {
 // allowInput spends one token of peer's input bucket and reports whether the packet may pass. A dropped packet is counted, and the first drop in each second reports an input-rate strike for the peer's character to the anti-cheat escalation. It runs on the Host goroutine only.
 func (s *Server) allowInput(peer netplay.PeerID) bool {
 	now := s.now()
-	rate := float64(InputRateFactor * max(1, s.cfg.TickRate))
+	// The limit follows the wall-clock tick rate: with SimSpeed a room steps TickRate×SimSpeed times per real second, and a client keeping up sends one Input per step.
+	rate := float64(InputRateFactor * max(1, s.cfg.TickRate) * max(1, s.cfg.SimSpeed))
 	b := &s.limitsOf(peer).input
 	if b.take(now, rate) {
 		return true
