@@ -16,10 +16,26 @@ type combatRulesState struct {
 	dr           map[string]*drState // PvP diminishing returns per crowd control kind
 	lastCastFail uint8               // the latest CastFail* code sent to the player
 	speedFlags   int                 // ticks whose horizontal movement was clamped by enforceSpeedLimit
+	deathLogged  bool                // the current death is already in the combat event stream
+	lastHitLabel string              // the latest hit taken, named as the killing blow in the death event
 }
 
 // deathCostSource is the effect source of the death cost debuff.
 const deathCostSource = "death"
+
+// emitKill puts an enemy death into the combat event stream: the enemy entityID died at (x, z), killed by sourcePeer (0 when unknown).
+func (w *World) emitKill(entityID uint32, sourcePeer netplay.PeerID, x, z float32) {
+	w.emitEvent(protocol.CombatEvent{Kind: protocol.EventKill, SourcePeer: uint32(sourcePeer), TargetID: entityID, ToX: x, ToZ: z})
+}
+
+// notePlayerDeath logs p's death once per death, naming the killing blow.
+func (w *World) notePlayerDeath(p *playerState) {
+	if p.cr.deathLogged {
+		return
+	}
+	p.cr.deathLogged = true
+	w.emitEvent(protocol.CombatEvent{Kind: protocol.EventDeath, TargetID: uint32(p.peerID), ToX: p.x, ToZ: p.z, Label: p.cr.lastHitLabel})
+}
 
 // isDead reports whether p has no health left.
 func (p *playerState) isDead() bool {

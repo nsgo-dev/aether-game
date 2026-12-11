@@ -224,6 +224,61 @@ func TestRespawnProtectionEndsOnAttackOrTimeout(t *testing.T) {
 	}
 }
 
+func countEvents(w *World, kind uint8, target uint32) int {
+	n := 0
+	for _, te := range w.events {
+		if te.ev.Kind == kind && te.ev.TargetID == target {
+			n++
+		}
+	}
+	return n
+}
+
+// Deaths and newly started buffs and debuffs reach the combat event stream once each, for the combat log.
+func TestDeathsAndEffectStartsAreCombatEvents(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)
+	victim := ps[1]
+	for i := 0; i < 20 && !victim.isDead(); i++ {
+		w.damagePlayerFrom(victim, 1e6, w.boss.x, w.boss.z, "Void Bolt") // retried past dodge rolls
+	}
+	for range 3 {
+		w.Step()
+	}
+	if n := countEvents(w, protocol.EventDeath, uint32(victim.peerID)); n != 1 {
+		t.Fatalf("%d death events for one death, want 1", n)
+	}
+	for _, te := range w.events {
+		if te.ev.Kind == protocol.EventDeath && te.ev.Label != "Void Bolt" {
+			t.Fatalf("death event names killing blow %q, want Void Bolt", te.ev.Label)
+		}
+	}
+
+	tank := ps[0]
+	w.applyEnemyEffect(tank.caster.Source, "sunder-armor", w.boss.sheet, nil, true)
+	w.applyEnemyEffect(tank.caster.Source, "sunder-armor", w.boss.sheet, nil, true)
+	if n := countEvents(w, protocol.EventDebuffApplied, BossEntityID); n != 1 {
+		t.Fatalf("%d debuff events for one new debuff and a restack, want 1", n)
+	}
+	for _, te := range w.events {
+		if te.ev.Kind == protocol.EventDebuffApplied && (te.ev.SourcePeer != uint32(tank.peerID) || te.ev.Label != "sunder-armor" || te.ev.Value <= 0) {
+			t.Fatalf("debuff event = %+v", te.ev)
+		}
+	}
+	if countEvents(w, protocol.EventBuffApplied, uint32(tank.peerID)) != 0 {
+		t.Fatal("a debuff on the boss was logged as a buff on the player sharing its ID")
+	}
+	w.applyNamedBuff(tank, "self", "aegis-shield")
+	if countEvents(w, protocol.EventBuffApplied, uint32(tank.peerID)) != 1 {
+		t.Fatal("player buff start missing from the combat event stream")
+	}
+
+	_ = w.boss.sheet.SetBase("health", 0)
+	w.Step()
+	if countEvents(w, protocol.EventKill, BossEntityID) != 1 {
+		t.Fatal("boss kill missing from the combat event stream")
+	}
+}
+
 func dodged(w *World, p *playerState) bool {
 	for _, te := range w.events {
 		if te.ev.Kind == protocol.EventDodge && te.ev.TargetID == uint32(p.peerID) && te.ev.Label == "Dodge" {

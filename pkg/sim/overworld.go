@@ -688,6 +688,7 @@ func (w *World) wildKillRecipients(m *wildMobState) []*playerState {
 
 // awardWildMobKill grants kill credit, XP, gold, and personal loot to every player in wildKillRecipients (worldBossRecipients for World Bosses). Kill XP scales with the level gap (wildXPMultiplier). World Boss loot goes straight into each credited player's own bag (or mail), so nobody can pick up another player's World Boss drop, and the boss's collectibles drop on the first credited kill a player does not own them yet.
 func (w *World) awardWildMobKill(m *wildMobState) {
+	w.emitKill(m.entityID, m.lastAttacker, m.x, m.z)
 	worldBoss := isWorldBossCamp(m.camp)
 	recipients := w.wildKillRecipients(m)
 	if worldBoss {

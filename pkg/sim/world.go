@@ -790,6 +790,7 @@ func (w *World) Step() {
 	// Victory remains open until players click Retry / Next Dungeon / Return Hub
 	// in the Victory Settlement overlay (resetTicks = 0).
 	if w.boss.sheet.Value("health") <= 0 {
+		w.emitKill(BossEntityID, 0, w.boss.x, w.boss.z)
 		w.encounterState = protocol.EncounterVictory
 		w.resetTicks = 0
 		w.boss.castKind = bossCastNone
@@ -971,11 +972,14 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		p.threat = 0
 		p.sheet.RemoveEffectsByTag("status.buff.regen")
 		p.cr.immuneTicks = 0
+		w.notePlayerDeath(p)
 		// Open world: release to the nearest unlocked waypoint on request or after death.autoReleaseSec. Dungeons and raids: release to the entrance outside a boss fight, a healer's resurrection, or the end of the encounter (wipe resets the party at the entrance, victory revives it).
 		w.stepDeadPlayer(p)
 		p.hasInput = false
 		return
 	}
+
+	p.cr.deathLogged = false
 
 	// Passive mana & out-of-combat health regeneration (faster recovery once out of combat).
 	inCombat := p.combatTicks > 0 || w.zone == protocol.ZoneDungeon
@@ -2662,6 +2666,7 @@ func (w *World) damagePlayerFrom(p *playerState, raw float64, fromX, fromZ float
 	}
 	cur := p.sheet.Value("health")
 	_ = p.sheet.SetBase("health", math.Max(0, cur-dmg))
+	p.cr.lastHitLabel = label
 	dmgInt := int32(math.Round(dmg))
 	p.damageTaken += dmgInt
 	w.emitEvent(protocol.CombatEvent{
@@ -3242,6 +3247,7 @@ func addKillEligible(p *playerState) bool {
 
 // awardDungeonAddKill pays an add kill to every eligible party member. Adds with a paidSlot (vanguard pair, phase crystals) pay once per run, so restarting the encounter cannot respawn them for another payout.
 func (w *World) awardDungeonAddKill(a *addState) {
+	w.emitKill(a.entityID, 0, a.x, a.z)
 	if a.paidSlot > 0 {
 		bit := uint64(1) << (a.paidSlot - 1)
 		if w.runPaidAdds&bit != 0 {

@@ -24,6 +24,20 @@ const (
 	CastFailReasonCount uint8 = 13
 )
 
+// Combat log event kinds (CombatEvent.Kind), after EventAchievement. Older clients ignore kinds they do not know. Player peer IDs and enemy entity IDs overlap (the dungeon boss is entity 1), so each kind fixes which one TargetID is.
+const (
+	// EventDeath: the player TargetID (peer) died; Label names the killing blow.
+	EventDeath uint8 = 20
+	// EventKill: the enemy TargetID (entity) died; SourcePeer is the killing player when known.
+	EventKill uint8 = 21
+	// EventBuffApplied: the effect Label (stats.yaml name) started on the player TargetID (peer) from SourcePeer (0 = the world or an enemy); Value is its duration in seconds.
+	EventBuffApplied uint8 = 22
+	// EventDebuffApplied: the effect Label started on the enemy TargetID (entity) from SourcePeer; Value is its duration in seconds.
+	EventDebuffApplied uint8 = 23
+	// CombatEventKindCount is one past the highest combat event kind.
+	CombatEventKindCount uint8 = 24
+)
+
 // Combat rules commands. Command kinds 0xC0..0xC7 are reserved for the combat rules work stream.
 const (
 	// CmdCombatAction carries a CombatAct* sub-action in Arg.

@@ -78,6 +78,36 @@ func TestCastFailReasonTravelsInEventValue(t *testing.T) {
 	}
 }
 
+func TestCombatLogEventKindsRoundTrip(t *testing.T) {
+	kinds := []uint8{protocol.EventDeath, protocol.EventKill, protocol.EventBuffApplied, protocol.EventDebuffApplied}
+	for i, k := range kinds {
+		if k != protocol.EventAchievement+1+uint8(i) {
+			t.Fatalf("combat log kind %d = %d, want %d (after EventAchievement)", i, k, protocol.EventAchievement+1+uint8(i))
+		}
+	}
+	if protocol.CombatEventKindCount != protocol.EventDebuffApplied+1 {
+		t.Fatal("CombatEventKindCount out of date")
+	}
+	snap := protocol.Snapshot{Events: []protocol.CombatEvent{
+		{ID: 1, Kind: protocol.EventDeath, TargetID: 5, Label: "Void Bolt"},
+		{ID: 2, Kind: protocol.EventKill, SourcePeer: 2, TargetID: 101},
+		{ID: 3, Kind: protocol.EventBuffApplied, SourcePeer: 2, TargetID: 9, Value: 5, Label: "aegis-shield"},
+		{ID: 4, Kind: protocol.EventDebuffApplied, SourcePeer: 2, TargetID: 1, Value: 2, Label: "cc-stun"},
+	}}
+	got, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(snap))
+	if err != nil {
+		t.Fatalf("DecodeSnapshot: %v", err)
+	}
+	if len(got.Events) != len(snap.Events) {
+		t.Fatalf("events = %+v", got.Events)
+	}
+	for i := range snap.Events {
+		if got.Events[i] != snap.Events[i] {
+			t.Fatalf("event %d = %+v, want %+v", i, got.Events[i], snap.Events[i])
+		}
+	}
+}
+
 func TestBuybackHoldsTwelveEntries(t *testing.T) {
 	if protocol.MaxBuybackItems != 12 {
 		t.Fatalf("MaxBuybackItems = %d, want 12", protocol.MaxBuybackItems)

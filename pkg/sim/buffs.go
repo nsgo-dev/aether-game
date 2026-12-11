@@ -400,11 +400,72 @@ func (w *World) applyNamedBuff(p *playerState, source, effectName string) bool {
 	if !ok {
 		return false
 	}
+	fresh := !effectActive(p.sheet, effectName)
 	ok = applyStackingEffect(p.sheet, source, eff)
 	if ok {
 		p.buffsDirty = true
+		if fresh {
+			w.noteEffectStarted(source, p.sheet, eff)
+		}
 	}
 	return ok
+}
+
+// effectActive reports whether sheet carries an instance of effect name.
+func effectActive(sheet *stats.Sheet, name string) bool {
+	for _, ae := range sheet.ActiveEffects() {
+		if ae.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// entityOfSheet returns the combat entity a stat sheet belongs to: a player (peer ID, player true), or an enemy entity (the boss, an encounter add or a wild mob). Peer IDs and enemy entity IDs overlap, so callers must keep the two apart.
+func (w *World) entityOfSheet(sheet *stats.Sheet) (id uint32, x, z float32, player, ok bool) {
+	if sheet == nil {
+		return 0, 0, 0, false, false
+	}
+	if w.zone == protocol.ZoneDungeon && sheet == w.boss.sheet {
+		return BossEntityID, w.boss.x, w.boss.z, false, true
+	}
+	for _, p := range w.sortedPlayers {
+		if p.sheet == sheet {
+			return uint32(p.peerID), p.x, p.z, true, true
+		}
+	}
+	for _, a := range w.adds {
+		if a.sheet == sheet {
+			return a.entityID, a.x, a.z, false, true
+		}
+	}
+	for _, m := range w.wildMobs {
+		if m.sheet == sheet {
+			return m.entityID, m.x, m.z, false, true
+		}
+	}
+	return 0, 0, 0, false, false
+}
+
+// noteEffectStarted puts a newly started buff on a player (EventBuffApplied) or debuff on an enemy (EventDebuffApplied) into the combat event stream for the combat log; refreshes are not logged.
+func (w *World) noteEffectStarted(source string, sheet *stats.Sheet, eff stats.Effect) {
+	id, x, z, player, ok := w.entityOfSheet(sheet)
+	if !ok {
+		return
+	}
+	kind := protocol.EventDebuffApplied
+	if player {
+		kind = protocol.EventBuffApplied
+	}
+	var src uint32
+	for _, p := range w.sortedPlayers {
+		if p.caster != nil && p.caster.Source == source {
+			src = uint32(p.peerID)
+			break
+		}
+	}
+	rate := max(1, w.tickRate)
+	w.emitEvent(protocol.CombatEvent{Kind: kind, SourcePeer: src, TargetID: id, ToX: x, ToZ: z, Value: int32((eff.Steps + rate - 1) / rate), Label: eff.Name})
 }
 
 // cancelPlayerBuff removes a timed beneficial buff requested via CmdCancelBuff.

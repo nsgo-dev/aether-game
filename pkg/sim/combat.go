@@ -339,15 +339,21 @@ func (w *World) applyOnHitToPlayer(p, victim *playerState, sk data.SkillSlotDef)
 // applyEnemyEffect applies the stats.yaml effect name from source onto an enemy sheet, routing crowd control through applyCrowdControl.
 func (w *World) applyEnemyEffect(source, name string, sheet *stats.Sheet, victim *playerState, isBoss bool) bool {
 	eff, ok := w.bundle.Effects[name]
-	if !ok {
+	if !ok || sheet == nil {
 		return false
 	}
+	fresh := !effectActive(sheet, name)
+	var applied bool
 	if kind, isCC := w.rules.CCKindOfEffect(name); isCC {
-		return w.applyCrowdControl(source, kind, eff, sheet, victim, isBoss)
+		applied = w.applyCrowdControl(source, kind, eff, sheet, victim, isBoss)
+	} else {
+		applied = applyStackingEffect(sheet, source, eff)
+		if applied && victim != nil {
+			victim.buffsDirty = true
+		}
 	}
-	applied := applyStackingEffect(sheet, source, eff)
-	if applied && victim != nil {
-		victim.buffsDirty = true
+	if applied && fresh {
+		w.noteEffectStarted(source, sheet, eff)
 	}
 	return applied
 }
