@@ -53,7 +53,7 @@ func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	}
 	startHP := snap.Boss.HP
 
-	// Cast slot 2 (Solar Burn, instant) and verify authoritative boss HP drops.
+	// Cast slot 2 (Solar Burn, instant) and verify authoritative damage. The dungeon opens on its wing's first trash pack while the boss waits sealed, so the hit lands on the pack (or, past it, the boss).
 	app.KeyDown("2")
 	app.Advance(step)
 	app.KeyUp("2")
@@ -62,7 +62,7 @@ func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	deadline = time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if cur, ok := state.session.Snapshot(); ok && cur.Boss.HP < startHP {
+		if cur, ok := state.session.Snapshot(); ok && (cur.Boss.HP < startHP || packDamaged(cur)) {
 			damaged = true
 			break
 		}
@@ -70,7 +70,7 @@ func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	}
 	if !damaged {
 		cur, _ := state.session.Snapshot()
-		t.Fatalf("expected boss HP to drop during trinity combat: start=%d cur=%d", startHP, cur.Boss.HP)
+		t.Fatalf("expected authoritative damage on the trash pack or boss during trinity combat: boss start=%d cur=%d adds=%+v", startHP, cur.Boss.HP, cur.Adds)
 	}
 }
 
@@ -2969,10 +2969,12 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 	app.Press("id:raid-diff-0")
 	app.Advance(time.Second / 30)
 	app.Press("id:raid-enter-boss-0")
+	// AI companions sit raids out, so a solo player enters the raid alone instead of with nine stand-ins.
 	waitFor(func() bool {
 		vm := state.hud.Get()
-		return vm.zone == protocol.ZoneDungeon && vm.isRaid && vm.raidBossIdx == 0 && len(vm.partyMembers) == 10
-	}, "entering 10-player Raid Boss 1 with 10 live members")
+		snap, ok := state.session.Snapshot()
+		return vm.zone == protocol.ZoneDungeon && vm.isRaid && vm.raidBossIdx == 0 && ok && len(snap.Players) == 1
+	}, "entering 10-player Raid Boss 1 without AI companions")
 	if app.Find("id:raid-10man-frames") == nil || app.Find("id:boss-frame") == nil {
 		t.Fatal("expected live 10-player raid frames and boss frame in Raid HUD")
 	}
@@ -3079,10 +3081,10 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 		return q != nil && q.State == protocol.QueueStateSearching && q.IsRaid && !q.CrossRealm
 	}, "entering 10-player Raid Finder queue (no other real players online, so no cross-realm tag)")
 
-	// 4. Wait for 10-player Ready Check -> verify 2-column 10-player Raid grid -> Accept -> Enter 10-man Raid!
+	// 4. Wait for 10-player Ready Check -> verify 2-column 10-player Raid grid -> Accept -> Enter 10-man Raid! AI companions sit raids out, so with no other real players online the finder matches no teammates.
 	waitFor(func() bool {
 		q := state.activeQueue()
-		return q != nil && q.State == protocol.QueueStateReady && q.IsRaid && len(q.Matched) == 9
+		return q != nil && q.State == protocol.QueueStateReady && q.IsRaid && len(q.Matched) == 0
 	}, "10-player Cross-Realm Raid Finder Ready Check")
 	app.Advance(time.Second / 30)
 	if app.Find("id:ready-check-modal") == nil || app.Find("id:ready-check-raid-grid") == nil {
@@ -3092,8 +3094,9 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 	app.Press("id:ready-check-accept")
 	waitFor(func() bool {
 		vm := state.hud.Get()
-		return vm.zone == protocol.ZoneDungeon && vm.isRaid && len(vm.partyMembers) == 10
-	}, "entering 10-player Raid via Raid Finder Ready Check")
+		snap, ok := state.session.Snapshot()
+		return vm.zone == protocol.ZoneDungeon && vm.isRaid && ok && len(snap.Players) == 1
+	}, "entering the Raid via Raid Finder Ready Check without AI companions")
 }
 
 func TestEconomyCurrenciesAuctionTradeAndMailUI(t *testing.T) {

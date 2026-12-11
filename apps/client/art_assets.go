@@ -8,6 +8,7 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -211,6 +212,9 @@ func itemIconSource(itemID string) core.ImageSource {
 		return src
 	}
 	if fn, ok := itemIconFiles[itemID]; ok {
+		if id, drawn := strings.CutPrefix(fn, proceduralGearIconPrefix); drawn {
+			return proceduralGearIconSource(id)
+		}
 		return artImageSource(fn)
 	}
 	return artImageSource("icon_weapon.jpg")

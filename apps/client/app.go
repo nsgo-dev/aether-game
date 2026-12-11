@@ -1562,7 +1562,12 @@ func (a *clientApp) finishStep() {
 		if !a.hasLastProfile || !profilesEqual(&a.lastProfile, &prof) {
 			// The server attaches LastNotice only to the update that produced it, so a changed profile carrying a notice is a new result to surface (refusals included).
 			if prof.LastNotice != "" {
-				a.showServerNotice(prof.LastNotice, now)
+				// A party waiting for a free instance room gets the queue reason and position in the player's language from the structured trailer rather than the server's Chinese notice text.
+				if q := instanceQueueNotice(prof.Ext); q != "" {
+					a.showLocalNotice(q, now)
+				} else {
+					a.showServerNotice(prof.LastNotice, now)
+				}
 			}
 			a.lastProfile = cloneProfile(prof)
 			a.hasLastProfile = true
