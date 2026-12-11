@@ -182,18 +182,31 @@ func TestFailedRoomSwitchDoesNotLeakNameLock(t *testing.T) {
 	locks := server.NewNameLocks()
 	lb := startLockServer(t, server.Config{NameLocks: locks, MaxRooms: 1})
 
+	// A second player keeps room "a" live, so a switch to a new room "b" would exceed MaxRooms=1.
+	keeper := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Room: "a", Name: "丁"})
+	defer keeper.Close()
+	waitJoined(t, keeper)
+
 	tr := lb.Dial()
 	sess := client.NewSession(tr, lb.LocalID(), client.Options{Room: "a", Name: "丙"})
-	defer sess.Close()
 	waitJoined(t, sess)
+	// Capture the peer ID now: before its first snapshot the session clears Welcome when a reject arrives.
+	w, _ := sess.Welcome()
 
-	// Switching to a second room exceeds MaxRooms=1: the peer has already left room "a" but its world still holds it until the next tick.
+	// The room cap is checked before leaving "a", so the rejected switch keeps the peer seated and its name lock held.
 	sw := protocol.EncodeJoin(protocol.Join{Room: "b", Name: "丙"})
 	if err := tr.Send(lb.LocalID(), netplay.ChannelReliableOrdered, sw); err != nil {
 		t.Fatalf("send switch join: %v", err)
 	}
 	waitSystemChat(t, sess, "limit")
-	waitUntil(t, "lock release after the old world removed the player", func() bool { return !locks.Held("丙") })
+	if !locks.Held("丙") {
+		t.Fatal("a rejected room switch must keep the still-seated peer's name lock")
+	}
+
+	// Once the peer disconnects and its world removes it, the lock must not leak.
+	_ = sess.Close()
+	lb.Disconnect(w.PeerID)
+	waitUntil(t, "lock release after the world removed the player", func() bool { return !locks.Held("丙") })
 
 	again := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Room: "a", Name: "丙"})
 	defer again.Close()

@@ -83,18 +83,6 @@ func roomByTag(srv *server.Server, tag string) (gameserver.RoomInfo, bool) {
 	return gameserver.RoomInfo{}, false
 }
 
-func waitUntil(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
-		if cond() {
-			return
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
-	t.Fatalf("timed out waiting for %s", what)
-}
-
 func TestServerMaxRoomsCountsOnlyLiveRoomsWithHardTotalCap(t *testing.T) {
 	srv, lb := startTestServer(t, server.Config{MaxRooms: 1, EmptyTimeout: time.Hour})
 
@@ -210,7 +198,8 @@ func (c *corruptBagStore) Load(name string) (progression.ProfileSnapshot, bool, 
 		Version: progression.SnapshotVersion,
 		Name:    name,
 		Level:   5,
-		Bag:     inventory.ContainerState{Slots: []inventory.SlotState{{Slot: 0, Item: "no-such-item-id", Count: 1}}},
+		// Unknown item IDs are dropped by the migration-aware restore, so use structural corruption (a slot listed twice) that Restore still rejects.
+		Bag: inventory.ContainerState{Slots: []inventory.SlotState{{Slot: 0, Item: "health-potion", Count: 1}, {Slot: 0, Item: "health-potion", Count: 1}}},
 	}, true, nil
 }
 func (c *corruptBagStore) Save(progression.ProfileSnapshot) error {
