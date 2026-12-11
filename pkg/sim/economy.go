@@ -166,9 +166,10 @@ func (w *World) recomputeTraderCounterOffer(p *playerState) {
 		return
 	}
 	tr := CrossRealmTraders[p.trade.partnerIdx%len(CrossRealmTraders)]
+	// The trader buys the player's items at the merchant buy-back price and sells its own stock at the market value (twice the buy-back), with no minimum quantity or gold floor, so no gold -> item -> gold (or item -> gold -> item) round trip can ever gain value.
 	totalVal := int(p.trade.myGold)
 	for _, it := range p.trade.myItems {
-		totalVal += p.profile.ItemMarketValue(it.ItemID, int(it.Count))
+		totalVal += progression.ItemSellPrice(w.bundle, it.ItemID) * int(it.Count)
 	}
 	p.trade.partnerItems = nil
 	p.trade.partnerGold = 0
@@ -180,21 +181,25 @@ func (w *World) recomputeTraderCounterOffer(p *playerState) {
 	}
 	if p.trade.myGold > 0 && len(p.trade.myItems) == 0 {
 		// Player offers Gold -> Trader counter-offers specialty items of fair value!
-		unitVal := max(15, p.profile.ItemMarketValue(tr.OfferItem, 1))
-		qty := max(1, min(10, totalVal/unitVal))
+		unitVal := p.profile.ItemMarketValue(tr.OfferItem, 1)
+		qty := min(10, totalVal/unitVal)
+		if qty <= 0 {
+			// Not enough gold for even one unit: no counter-offer, so the trade cannot be locked.
+			return
+		}
 		p.trade.partnerItems = []protocol.TradeItemView{{BagSlot: 0, ItemID: tr.OfferItem, Count: uint16(qty)}}
 		leftover := totalVal - qty*unitVal
-		if leftover >= 12 {
+		if leftover >= p.profile.ItemMarketValue(tr.AltItem, 1) {
 			p.trade.partnerItems = append(p.trade.partnerItems, protocol.TradeItemView{BagSlot: 1, ItemID: tr.AltItem, Count: 1})
 		}
 	} else {
-		// Player offers Bag items (+ optional Gold) -> Trader offers fair Gold + 1 specialty item!
-		itemVal := max(12, p.profile.ItemMarketValue(tr.OfferItem, 1))
+		// Player offers Bag items (+ optional Gold) -> Trader pays the buy-back value, swapping part of it for 1 specialty item when it covers the item's market value.
+		itemVal := p.profile.ItemMarketValue(tr.OfferItem, 1)
 		if totalVal > itemVal+10 {
 			p.trade.partnerItems = []protocol.TradeItemView{{BagSlot: 0, ItemID: tr.OfferItem, Count: 1}}
-			p.trade.partnerGold = uint32(max(10, totalVal-itemVal))
+			p.trade.partnerGold = uint32(totalVal - itemVal)
 		} else {
-			p.trade.partnerGold = uint32(max(15, totalVal))
+			p.trade.partnerGold = uint32(totalVal)
 		}
 	}
 }
@@ -348,6 +353,10 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		}
 		if p.trade.myGold == 0 && len(p.trade.myItems) == 0 && p.trade.partnerGold == 0 && len(p.trade.partnerItems) == 0 {
 			w.markProfileDirty(p.peerID, "请先放入交易物品或金币")
+			return
+		}
+		if p.trade.partnerIdx >= 0 && !p.trade.myLocked && p.trade.partnerGold == 0 && len(p.trade.partnerItems) == 0 {
+			w.markProfileDirty(p.peerID, "出价不足，商人没有可交换的货品")
 			return
 		}
 		p.trade.myLocked = !p.trade.myLocked
