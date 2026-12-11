@@ -98,7 +98,20 @@ func (w *World) pvpOpponents(p *playerState) []*playerState {
 	return out
 }
 
-// pvpTarget picks p's opponent for a single-target attack: the targeted opponent when in range, otherwise the nearest one within rng, unless p is targeting a live monster.
+// isPvPOpponentTarget reports whether p's current target is one of its live PvP opponents.
+func (w *World) isPvPOpponentTarget(p *playerState) bool {
+	if p.soc.fight == nil || p.targetID == 0 {
+		return false
+	}
+	for _, o := range w.pvpOpponents(p) {
+		if uint32(o.peerID) == p.targetID {
+			return true
+		}
+	}
+	return false
+}
+
+// pvpTarget picks p's opponent for a single-target attack: the targeted opponent when in range, otherwise the nearest one within rng, unless p deliberately targeted a live monster (an auto-picked nearby mob does not take priority over the opponent).
 func (w *World) pvpTarget(p *playerState, rng float64) *playerState {
 	opps := w.pvpOpponents(p)
 	if len(opps) == 0 {
@@ -112,7 +125,7 @@ func (w *World) pvpTarget(p *playerState, rng float64) *playerState {
 			return o
 		}
 	}
-	if w.findAliveWildMob(p.targetID) != nil {
+	if !p.targetAuto && w.findAliveWildMob(p.targetID) != nil {
 		return nil
 	}
 	var best *playerState
@@ -125,10 +138,13 @@ func (w *World) pvpTarget(p *playerState, rng float64) *playerState {
 	return best
 }
 
-// pvpLockedTarget returns the opponent p's current cast was aimed at (tryCastSlot sets targetID to the opponent's peer).
+// pvpLockedTarget returns the opponent p's current cast was aimed at (tryCastSlot records it in castPvPTarget), if that opponent is still a live one.
 func (w *World) pvpLockedTarget(p *playerState) *playerState {
+	if p.castPvPTarget == 0 {
+		return nil
+	}
 	for _, o := range w.pvpOpponents(p) {
-		if uint32(o.peerID) == p.targetID {
+		if o.peerID == p.castPvPTarget {
 			return o
 		}
 	}

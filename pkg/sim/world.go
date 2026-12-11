@@ -123,39 +123,41 @@ type playerState struct {
 	potionCDTicks      int
 	gadgetCDTicks      int
 	gatherRespawnTicks [len(world.GatherNodes)]int
-	combatTicks       int
-	castFailCDTicks   int
-	pendingCDRAbility string
-	lastHotSource     netplay.PeerID
-	hpRegenFrac       float64
-	respawnTicks      int
-	pendingInput  protocol.Input
-	hasInput      bool
-	manaFrac      float64
-	castTarget    netplay.PeerID
-	castTargetX   float32
-	castTargetZ   float32
-	castSkillSlot uint8
-	mountedID     uint8 // 0 = on foot, 1..5 = active mount ID
-	lastClear     *protocol.DungeonClearView
-	queue         lfgQueueState
-	soc           playerSocial // shared social sync state, Auction House page, duel invite and PvP fight (social.go, pvp.go)
-	trade         *tradeSessionState
-	wishSeq       uint32                      // bumped on every successful Starlight Wish
-	lastWish      []protocol.WishPullView     // server-rolled results of the latest Starlight Wish
-	pets          petRuntimeState
-	achRT         achRuntimeState
-	ac            peerAntiCheatState
-	cachedGearVis    uint16
-	hasGearVis       bool
-	hasActiveCD      bool
-	cachedBuffs      []protocol.BuffView
-	cachedBuffsValid bool
-	cachedBuffMount  uint8
-	buffsCacheTick   uint64
-	buffsDirty       bool
-	part             encounterParticipation // boss-fight presence for reward eligibility (rewards.go)
-	shard            playerShardState       // pending room move and hub difficulty choice (shards.go)
+	combatTicks        int
+	castFailCDTicks    int
+	pendingCDRAbility  string
+	lastHotSource      netplay.PeerID
+	hpRegenFrac        float64
+	respawnTicks       int
+	pendingInput       protocol.Input
+	hasInput           bool
+	manaFrac           float64
+	castTarget         netplay.PeerID
+	castTargetX        float32
+	castTargetZ        float32
+	castSkillSlot      uint8
+	castPvPTarget      netplay.PeerID // the PvP opponent the current cast was aimed at (tryCastSlot), read when the cast activates; 0 = not a PvP cast
+	targetAuto         bool           // targetID was auto-picked (nearest wild mob) rather than chosen by the player
+	mountedID          uint8          // 0 = on foot, 1..5 = active mount ID
+	lastClear          *protocol.DungeonClearView
+	queue              lfgQueueState
+	soc                playerSocial // shared social sync state, Auction House page, duel invite and PvP fight (social.go, pvp.go)
+	trade              *tradeSessionState
+	wishSeq            uint32                  // bumped on every successful Starlight Wish
+	lastWish           []protocol.WishPullView // server-rolled results of the latest Starlight Wish
+	pets               petRuntimeState
+	achRT              achRuntimeState
+	ac                 peerAntiCheatState
+	cachedGearVis      uint16
+	hasGearVis         bool
+	hasActiveCD        bool
+	cachedBuffs        []protocol.BuffView
+	cachedBuffsValid   bool
+	cachedBuffMount    uint8
+	buffsCacheTick     uint64
+	buffsDirty         bool
+	part               encounterParticipation // boss-fight presence for reward eligibility (rewards.go)
+	shard              playerShardState       // pending room move and hub difficulty choice (shards.go)
 }
 
 type bossState struct {
@@ -547,6 +549,7 @@ func (w *World) addParticipantWith(peer netplay.PeerID, name string, classIdx, g
 	caster.OnEvent = func(ev ability.Event) {
 		if ev.Kind == ability.EventActivated {
 			w.onAbilityActivated(p, ev.Ability)
+			p.castPvPTarget = 0
 		}
 	}
 
@@ -980,18 +983,22 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 
 	if in.Flags&protocol.InputFlagTabTarget != 0 {
 		p.targetID = w.nextEnemyTarget(p.targetID)
+		p.targetAuto = false
 	} else if in.TargetID != 0 {
 		p.targetID = in.TargetID
+		p.targetAuto = false
 	}
 	if w.zone == protocol.ZoneDungeon {
 		if p.targetID != BossEntityID && w.findAliveAdd(p.targetID) == nil {
 			p.targetID = BossEntityID
 		}
-	} else {
+	} else if !w.isPvPOpponentTarget(p) {
+		// A live duel / arena opponent stays targeted; otherwise fall back to the nearest wild mob.
 		curMob := w.findAliveWildMob(p.targetID)
 		if curMob == nil || math.Hypot(float64(curMob.x-p.x), float64(curMob.z-p.z)) > 36 {
 			if near := w.nearestAliveWildMob(p.x, p.z, 28); near != nil {
 				p.targetID = near.entityID
+				p.targetAuto = true
 			} else {
 				p.targetID = 0
 			}
@@ -1340,7 +1347,7 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 	}
 
 	var targetSheet *stats.Sheet
-	var targetPeer netplay.PeerID
+	var targetPeer, pvpVictim netplay.PeerID
 	var tx, tz float32
 
 	switch sk.Kind {
@@ -1421,6 +1428,8 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 			if sk.Kind == data.SkillDamage {
 				if opp := w.pvpTarget(p, sk.Range); opp != nil {
 					p.targetID = uint32(opp.peerID)
+					p.targetAuto = false
+					pvpVictim = opp.peerID
 					targetSheet = w.pvpScratchSheet()
 					targetPeer = 0
 					tx, tz = opp.x, opp.z
@@ -1481,11 +1490,16 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 
 	// Capture boss HP before instant abilities resolve so we can track damage accurately.
 	p.castTarget = targetPeer
+	prevPvPTarget := p.castPvPTarget
+	p.castPvPTarget = pvpVictim
 	p.castTargetX = tx
 	p.castTargetZ = tz
 	p.castSkillSlot = slot
 
-	_ = p.caster.TryActivateOn(sk.ID, targetSheet)
+	if p.caster.TryActivateOn(sk.ID, targetSheet) != ability.ReasonOK {
+		// A refused press (e.g. while another cast is in flight) must not retarget the cast that is still running.
+		p.castPvPTarget = prevPvPTarget
+	}
 	p.hasActiveCD = true
 }
 
