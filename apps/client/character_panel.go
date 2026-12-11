@@ -462,6 +462,16 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
+	// serverStat shows one of the server-computed combat stats (combat_rules.yaml formulas and caps) sent in the profile's ExtTagCombatStats; "—" until the first one arrives.
+	serverStat := func(testID, labelKey string, valFn func(protocol.CombatStatsView) string, valCol core.Color) core.Node {
+		return statLine(testID, tr(labelKey), func() string {
+			if !a.combatUI.hasStats.Get() {
+				return "—"
+			}
+			return valFn(a.combatUI.stats.Get())
+		}, valCol)
+	}
+
 	// Right Column Tab 1: Attributes Drawer (Aeloria v3 Warm Cream parchment card matching 09_character.png)
 	rightAttributesCol := func() core.Node {
 		return core.Scroll{
@@ -496,13 +506,30 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						statLine("char-stat-power", "攻击强度加成", func() string {
 							return fmt.Sprintf("+%d", a.profileSig.Get().BonusPower)
 						}, core.RGB(0xb45309)),
-						statLine("char-stat-crit", "暴击几率", func() string {
-							pct := a.profileSig.Get().BonusCritPct
-							if pct == 0 {
-								pct = 15
-							}
-							return fmt.Sprintf("%d%%", pct)
+						serverStat("char-stat-crit", "charstat.crit", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.1f%%", s.CritChance*100)
 						}, core.RGB(0xdc2626)),
+						serverStat("char-stat-critdmg", "charstat.critdmg", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("×%.2f", s.CritDamage)
+						}, core.RGB(0xdc2626)),
+						serverStat("char-stat-attack", "charstat.attack", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.0f", s.Attack)
+						}, core.RGB(0xb45309)),
+						serverStat("char-stat-healing", "charstat.healing", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.0f", s.Healing)
+						}, core.RGB(0x2e8b57)),
+						serverStat("char-stat-defense", "charstat.defense", func(s protocol.CombatStatsView) string {
+							return a.tr("charstat.defense.value", s.Defense, s.Mitigation*100)
+						}, aeNavy),
+						serverStat("char-stat-dodge", "charstat.dodge", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.1f%%", s.Dodge*100)
+						}, aeNavy),
+						serverStat("char-stat-haste", "charstat.haste", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.1f%%", s.Haste*100)
+						}, core.RGB(0x0284c7)),
+						serverStat("char-stat-mastery", "charstat.mastery", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("×%.2f", s.ElementalMastery)
+						}, core.RGB(0x7c3aed)),
 						statLine("char-stat-cdr", "冷却缩减", func() string {
 							return fmt.Sprintf("%d%%", a.profileSig.Get().BonusCDRPct)
 						}, core.RGB(0x0284c7)),
@@ -2248,4 +2275,29 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			}
 		},
 	}
+}
+
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"charstat.crit":          "暴击几率",
+		"charstat.critdmg":       "暴击伤害",
+		"charstat.attack":        "攻击评分",
+		"charstat.healing":       "治疗评分",
+		"charstat.defense":       "防御 / 减伤",
+		"charstat.defense.value": "%.0f / %.1f%%",
+		"charstat.dodge":         "闪避几率",
+		"charstat.haste":         "冷却缩减（急速）",
+		"charstat.mastery":       "元素精通倍率",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"charstat.crit":          "Critical Chance",
+		"charstat.critdmg":       "Critical Damage",
+		"charstat.attack":        "Attack Rating",
+		"charstat.healing":       "Healing Rating",
+		"charstat.defense":       "Defense / Mitigation",
+		"charstat.defense.value": "%.0f / %.1f%%",
+		"charstat.dodge":         "Dodge Chance",
+		"charstat.haste":         "Haste (Cooldown Reduction)",
+		"charstat.mastery":       "Elemental Mastery",
+	})
 }

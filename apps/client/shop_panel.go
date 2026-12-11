@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -159,6 +160,97 @@ func (a *clientApp) shopItemMatchesCategory(itemID string, cat int) bool {
 	}
 }
 
+// shopVendors are the Sanctuary Town vendors of shop.yaml (general goods, profession supplies, currency gear).
+func shopVendors() []data.VendorDef {
+	vs, err := data.LoadVendors()
+	if err != nil {
+		return nil
+	}
+	return vs
+}
+
+// selectedVendor returns the vendor picked in the shop window.
+func (a *clientApp) selectedVendor() (data.VendorDef, bool) {
+	vs := shopVendors()
+	i := a.combatUI.shopVendor.Get()
+	if i < 0 || i >= len(vs) {
+		return data.VendorDef{}, false
+	}
+	return vs[i], true
+}
+
+// vendorDistance is how far the local hero stands from vendor v's NPC in the latest snapshot; ok is false outside the town or before a snapshot.
+func (a *clientApp) vendorDistance(v data.VendorDef) (float64, bool) {
+	hx, _, hz, ok := a.localHeroPos()
+	if !ok || !a.hasSnap {
+		return 0, false
+	}
+	for _, n := range a.lastSnap.NPCs {
+		if int(n.NPCIdx) < len(world.TownNPCs) && world.TownNPCs[n.NPCIdx].ID == v.NPC {
+			return math.Hypot(float64(n.X-hx), float64(n.Z-hz)), true
+		}
+	}
+	return 0, false
+}
+
+// vendorRangeText tells the player whether the selected vendor is close enough to trade; the server enforces the same range.
+func (a *clientApp) vendorRangeText(v data.VendorDef) string {
+	d, ok := a.vendorDistance(v)
+	switch {
+	case !ok:
+		return a.tr("vendor.away", v.Name)
+	case d > v.Range:
+		return a.tr("vendor.far", v.Name, d, v.Range)
+	default:
+		return a.tr("vendor.near", v.Name, d)
+	}
+}
+
+// currencyBalance is the local player's balance of a vendor currency.
+func currencyBalance(prof *protocol.ProfileUpdate, currency string) int {
+	if prof == nil {
+		return 0
+	}
+	switch currency {
+	case data.VendorCurrencyHonor:
+		if prof.Economy != nil {
+			return int(prof.Economy.Honor)
+		}
+	case data.VendorCurrencyValor:
+		if prof.Economy != nil {
+			return int(prof.Economy.Valor)
+		}
+	default:
+		return int(prof.Gold)
+	}
+	return 0
+}
+
+// selectNearestVendor picks the vendor whose NPC the hero stands closest to, so opening the shop next to a vendor shows that vendor's goods.
+func (a *clientApp) selectNearestVendor() {
+	best, bestD := -1, math.MaxFloat64
+	for i, v := range shopVendors() {
+		if d, ok := a.vendorDistance(v); ok && d < bestD {
+			best, bestD = i, d
+		}
+	}
+	if best >= 0 {
+		a.combatUI.shopVendor.Set(best)
+	}
+}
+
+// trackShopOpening selects the nearest vendor each time the shop window opens, however it was opened (key, NPC dialogue, HUD button).
+func (a *clientApp) trackShopOpening() {
+	open := a.shopOpen.Get()
+	if open == a.combatUI.shopWasOpen {
+		return
+	}
+	a.combatUI.shopWasOpen = open
+	if open {
+		a.selectNearestVendor()
+	}
+}
+
 func (a *clientApp) shopModal() core.Node {
 	items := a.bundle.Shop.Items
 	rows := make([]core.Node, len(items))
@@ -226,7 +318,10 @@ func (a *clientApp) shopModal() core.Node {
 			})
 		}
 		rows[i] = core.Show{
-			When: func() bool { return a.shopItemMatchesCategory(se.Item, a.shopCategory.Get()) },
+			When: func() bool {
+				v, ok := a.selectedVendor()
+				return ok && v.Sells(se.Item) && a.shopItemMatchesCategory(se.Item, a.shopCategory.Get())
+			},
 			Then: func(*core.Scope) core.Node {
 				return core.View{
 					Style: core.Style{
@@ -262,6 +357,122 @@ func (a *clientApp) shopModal() core.Node {
 				}
 			},
 		}
+	}
+
+	// Currency offers (Honor, Valor) are bought by vendor and offer index; gold offers use the shop rows above.
+	vendors := shopVendors()
+	for vi, v := range vendors {
+		for oi, o := range v.Offers {
+			if o.EffectiveCurrency() == data.VendorCurrencyGold || oi >= protocol.MaxVendorOffers {
+				continue
+			}
+			vIdx, oIdx, off := vi, oi, o
+			rar, _, _ := zhItemRarity(a.bundle, off.Item)
+			affordable := func() bool {
+				return currencyBalance(a.profileSig.Get(), off.Currency) >= off.Price
+			}
+			rows = append(rows, core.Show{
+				When: func() bool {
+					return a.combatUI.shopVendor.Get() == vIdx && a.shopItemMatchesCategory(off.Item, a.shopCategory.Get())
+				},
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						Style: core.Style{
+							Direction:      core.Row,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifySpaceBetween,
+							Background:     aeCreamCard,
+							BorderWidth:    1,
+							BorderColor:    aeCreamBorder,
+							CornerRadius:   12,
+							Padding:        core.Symmetric(8, 13),
+							Gap:            10,
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{FlexGrow: 1, Gap: 2},
+								Children: []core.Node{
+									core.Text{
+										Content: fmt.Sprintf("%s  [%s]", zhItemByID(a.bundle, off.Item), rar),
+										Style:   core.Style{Color: creamRarityColor(rar), FontSize: 13, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										Content: zhItemDesc(a.bundle, off.Item),
+										Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+									},
+								},
+							},
+							base.Button{
+								TestID: fmt.Sprintf("shop-vendor-%d-offer-%d", vIdx, oIdx),
+								OnPress: func(core.PressEvent) {
+									if a.session != nil {
+										a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdShopAction, Arg: protocol.ShopActVendorBuyBase + uint8(oIdx), Ref: uint16(vIdx + 1)}))
+									}
+								},
+								StyleFunc: func() core.Style {
+									bg := aeCreamPillBg
+									if affordable() {
+										bg = aeGold
+									}
+									return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(6, 14)}
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string { return a.tr("vendor.price."+off.Currency, off.Price) },
+										Style:       core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+						},
+					}
+				},
+			})
+		}
+	}
+	vendorPills := make([]core.Node, len(vendors))
+	for vi, v := range vendors {
+		vIdx, name := vi, v.Name
+		vendorPills[vi] = base.Button{
+			TestID:  fmt.Sprintf("shop-vendor-%d", vIdx),
+			OnPress: func(core.PressEvent) { a.combatUI.shopVendor.Set(vIdx) },
+			StyleFunc: func() core.Style {
+				bg, border := aeCreamAlt, aeCreamBorder
+				if a.combatUI.shopVendor.Get() == vIdx {
+					bg, border = aeNavy, aeGoldBorder
+				}
+				return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 999, Padding: core.Symmetric(5, 13)}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: name,
+					StyleFunc: func() core.Style {
+						col := aeNavy
+						if a.combatUI.shopVendor.Get() == vIdx {
+							col = aeNavyIvory
+						}
+						return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+	}
+	vendorBar := core.View{
+		Style: core.Style{Gap: 5},
+		Children: []core.Node{
+			core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: vendorPills},
+			core.Text{
+				TestID: "shop-vendor-range",
+				ContentFunc: func() string {
+					_ = a.hud.Get()
+					v, ok := a.selectedVendor()
+					if !ok {
+						return ""
+					}
+					return a.vendorRangeText(v)
+				},
+				Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+			},
+		},
 	}
 
 	subModePill := func(mode int, testID, label string) core.Node {
@@ -611,6 +822,7 @@ func (a *clientApp) shopModal() core.Node {
 									return core.View{
 										Style: core.Style{Gap: 8},
 										Children: []core.Node{
+											vendorBar,
 											core.View{
 												Style: core.Style{Direction: core.Row, Gap: 6},
 												Children: []core.Node{
@@ -673,7 +885,7 @@ func (a *clientApp) shopModal() core.Node {
 												},
 												Children: []core.Node{
 													core.Text{Content: "暂无近期出售记录", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13.5, FontWeight: core.FontWeightSemibold}},
-													core.Text{Content: "在「出售背包」卖出的物品会在此保留最近 8 笔，支持原价回购", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
+													core.Text{ContentFunc: func() string { return a.tr("vendor.buyback.empty", protocol.MaxBuybackItems) }, Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
 												},
 											}
 										},
@@ -1104,4 +1316,23 @@ func (a *clientApp) shopModal() core.Node {
 		func() { a.shopOpen.Set(false) },
 		body,
 	)
+}
+
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"vendor.near":          "%s 就在身边（%.0f 米），可以交易",
+		"vendor.far":           "距离%s %.0f 米，需走到 %.0f 米内才能交易",
+		"vendor.away":          "%s在圣殿城，回城后走到商人身边即可交易",
+		"vendor.price.honor":   "%d 荣誉",
+		"vendor.price.valor":   "%d 勇气",
+		"vendor.buyback.empty": "在「出售背包」卖出的物品会在此保留最近 %d 笔，下线前都可原价回购",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"vendor.near":          "%s is right here (%.0f m): ready to trade",
+		"vendor.far":           "%s is %.0f m away; walk within %.0f m to trade",
+		"vendor.away":          "%s is in Sanctuary Town; walk up to the vendor to trade",
+		"vendor.price.honor":   "%d Honor",
+		"vendor.price.valor":   "%d Valor",
+		"vendor.buyback.empty": "Items sold from your bag stay here (last %d) for buyback at the sale price until you log out",
+	})
 }

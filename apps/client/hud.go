@@ -1846,6 +1846,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
+							a.focusTargetFrame(),
 							core.Show{
 								When: func() bool { return a.hud.Get().phaseBanner != "" },
 								Then: func(*core.Scope) core.Node {

@@ -475,6 +475,7 @@ type clientApp struct {
 	wingCursor        uint8
 	hasWingCursor     bool
 	seenEventID       uint32
+	combatUI          combatUIState
 	lastBGMZone       int
 	vfx               []activeVFX
 	floats            []floatingCombatText
@@ -763,6 +764,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lastBGMZone:       -1,
 	}
 
+	app.combatUI = newCombatUIState(cx)
 	app.acct = newAccountState(cx, opts.authURL)
 	// The lobby remembers the last server address and account; an explicit -ws (or a test transport) wins, and -quick never picks up a stored remote address.
 	if opts.showLobby && opts.wsURL == "" && opts.transport == nil {
@@ -933,6 +935,7 @@ func (a *clientApp) closeAllModals() {
 	a.talentOpen.Set(false)
 	a.shopOpen.Set(false)
 	a.meterOpen.Set(false)
+	a.combatUI.logOpen.Set(false)
 	a.socialOpen.Set(false)
 	a.guildOpen.Set(false)
 	a.partyOpen.Set(false)
@@ -957,7 +960,7 @@ func (a *clientApp) closeAllModals() {
 }
 
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.petOpen.Get() || a.achOpen.Get() || a.eventOpen.Get() || a.addonOpen.Get() || a.opsOpen.Get() || a.realmOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.combatUI.logOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.petOpen.Get() || a.achOpen.Get() || a.eventOpen.Get() || a.addonOpen.Get() || a.opsOpen.Get() || a.realmOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -1277,6 +1280,14 @@ func (a *clientApp) step() {
 		a.closeAllModals()
 		a.meterOpen.Set(open)
 	}
+	if a.actions.JustPressed("combat_log") {
+		open := !a.combatUI.logOpen.Get()
+		a.closeAllModals()
+		a.combatUI.logOpen.Set(open)
+	}
+	if a.actions.JustPressed("focus") {
+		a.toggleFocus(time.Now())
+	}
 	if a.actions.JustPressed("social") {
 		open := !a.socialOpen.Get()
 		a.closeAllModals()
@@ -1503,7 +1514,9 @@ func (a *clientApp) finishStep() {
 		return
 	}
 
+	a.trackShopOpening()
 	if prof, ok := a.session.Profile(); ok {
+		a.ingestCombatRulesExt(prof.Ext, now)
 		a.renderer.localWeaponEnhance = prof.Enhance[0]
 		a.renderer.localWeaponEnchant = prof.Enchants[0]
 		if a.paperdoll != nil {
@@ -2431,15 +2444,18 @@ func combatEventNearLocal(ev protocol.CombatEvent, localPeer uint32, hx, hz floa
 
 func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 	hx, _, hz, hasPos := a.localHeroPos()
+	localPeer := uint32(a.session.PeerID())
+	names := a.combatNamesFor(&a.lastSnap)
 	for _, ev := range events {
 		if ev.ID <= a.seenEventID {
 			continue
 		}
 		a.seenEventID = ev.ID
-		// Open-world rooms broadcast every fight in the hub: only nearby ones (or ones involving this player) make sound and numbers.
-		if a.lastSnap.Zone == protocol.ZoneDungeon || combatEventNearLocal(ev, uint32(a.session.PeerID()), hx, hz, hasPos) {
+		// Open-world rooms broadcast every fight in the hub: only nearby ones (or ones involving this player) make sound and numbers, and reach the combat log.
+		if a.lastSnap.Zone == protocol.ZoneDungeon || combatEventNearLocal(ev, localPeer, hx, hz, hasPos) {
 			a.sfx.PlayEvent(ev)
 			a.spawnFloatingText(ev, now)
+			a.recordCombatLog(ev, names, localPeer, now)
 		}
 
 		dur := 450 * time.Millisecond
@@ -2475,8 +2491,13 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 			a.phaseBannerText = fmt.Sprintf("秘法战技 / 爆发 · %s", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2000 * time.Millisecond)
 		case protocol.EventCastFail:
-			if ev.SourcePeer == uint32(a.session.PeerID()) && ev.Label != "" {
-				a.phaseBannerText = ev.Label
+			// Value carries the server's reason code; the banner shows it in the UI language.
+			if ev.SourcePeer == localPeer {
+				code := uint8(protocol.CastFailGeneric)
+				if ev.Value > 0 && ev.Value < int32(protocol.CastFailReasonCount) {
+					code = uint8(ev.Value)
+				}
+				a.phaseBannerText = castFailText(code, ev.Label)
 				a.phaseBannerUntil = now.Add(1100 * time.Millisecond)
 			}
 		case protocol.EventAchievement:
@@ -3557,6 +3578,14 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.meterOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.meterModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.combatUI.logOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.combatLogModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() },
+				Then: func(*core.Scope) core.Node { return a.deathPrompt() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.socialOpen.Get() },

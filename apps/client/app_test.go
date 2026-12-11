@@ -253,25 +253,25 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	}
 	app.Press("id:talent-close")
 
-	// Open Merchant Shop via dock button, buy a Health Potion, and verify Gold deducts.
+	// Open Merchant Shop via dock button: vendors trade only in person in Sanctuary Town, so a purchase from inside the dungeon is refused and costs nothing (TestNPCSystemDialogueTrainerShopAndPatrolUI buys next to the merchant).
 	app.Press("id:dock-shop")
 	if app.Find("id:shop-modal") == nil {
 		t.Fatal("expected dock-shop to open Merchant Shop modal")
 	}
+	app.Press("id:shop-vendor-0")
 	app.Press("id:shop-buy-0")
-	bought := false
+	refused := false
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if prof, ok := state.session.Profile(); ok && prof.Gold == 75 {
-			bought = true
+		if prof, ok := state.session.Profile(); ok && strings.Contains(prof.LastNotice, "附近没有商人") {
+			refused = true
 			break
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	if !bought {
-		prof, _ := state.session.Profile()
-		t.Fatalf("expected buying 25G potion to leave 75G, got %dG", prof.Gold)
+	if prof, _ := state.session.Profile(); !refused || prof.Gold != 100 {
+		t.Fatalf("expected the dungeon purchase to be refused with 100G kept, got %dG notice %q", prof.Gold, prof.LastNotice)
 	}
 	app.Press("id:shop-close")
 
@@ -2733,6 +2733,9 @@ func TestNPCSystemDialogueTrainerShopAndPatrolUI(t *testing.T) {
 	if app.Find("id:shop-modal") == nil {
 		t.Fatal("expected shop-modal to open")
 	}
+	// The shop opens on the nearest vendor; health potions are the general goods vendor's.
+	app.Press("id:shop-vendor-0")
+	app.Advance(time.Second / 30)
 	app.Press("id:shop-buy-0")
 	waitFor(func() bool {
 		p := state.profileSig.Get()
