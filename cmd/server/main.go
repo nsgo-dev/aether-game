@@ -1,20 +1,16 @@
 //go:build !js
 
-// Command server runs the standalone authoritative dungeon server over
-// WebSocket and/or UDP with optional Prometheus-compatible health endpoints
-// and the account HTTP API (registration, login, character roster).
+// Command server runs the standalone authoritative dungeon server over WebSocket and/or UDP with optional Prometheus-compatible health endpoints, the token-protected admin API, and the account HTTP API (registration, login, password change, character roster). It is pure Go and builds with CGO_ENABLED=0 into one static binary.
 package main
 
 import (
 	"context"
-	"crypto/subtle"
 	"crypto/tls"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -25,6 +21,9 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/crypto/bcrypt"
+
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/server"
@@ -35,17 +34,21 @@ import (
 
 func main() {
 	wsAddr := flag.String("ws", ":8443", "WebSocket listen address (empty disables WebSocket)")
-	udpAddr := flag.String("udp", ":8444", "UDP listen address (empty disables UDP)")
-	authAddr := flag.String("auth-addr", ":"+auth.DefaultHTTPPort, "HTTP listen address for the account API: POST /auth/register, /auth/login, GET/POST /auth/characters (empty disables)")
+	udpAddr := flag.String("udp", ":8444", "UDP listen address (empty disables UDP; UDP sessions are always encrypted)")
+	authAddr := flag.String("auth-addr", ":"+auth.DefaultHTTPPort, "HTTP listen address for the account API: POST /auth/register, /auth/login, /auth/password, GET/POST /auth/characters, POST /auth/characters/delete and /auth/characters/restore (empty disables)")
 	metricsAddr := flag.String("metrics", "127.0.0.1:8081", "HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables)")
-	adminToken := flag.String("admin-token", "", "required bearer/X-Admin-Token for /admin/* live-ops HTTP endpoints (empty denies all /admin/* requests)")
+	adminToken := flag.String("admin-token", "", "required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback)")
 	gmUsers := flag.String("gm-users", "", "comma-separated list of authorized GM character names (default: none)")
 	authSecret := flag.String("auth-secret", "", "HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous")
 	allowAnonymous := flag.Bool("allow-anonymous", false, "development only: allow joining without accounts on non-loopback addresses when -auth-secret is empty")
-	tlsCert := flag.String("tls-cert", "", "PEM certificate for wss:// and https:// on the WebSocket and account listeners (requires -tls-key)")
+	tlsCert := flag.String("tls-cert", "", "PEM certificate for wss:// and https:// on the WebSocket, account and non-loopback metrics listeners (requires -tls-key)")
 	tlsKey := flag.String("tls-key", "", "PEM private key matching -tls-cert")
-	allowedOrigins := flag.String("allowed-origins", "", "comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API; empty allows any")
+	behindProxy := flag.Bool("behind-proxy", false, "the WebSocket, account and metrics listeners sit behind a TLS-terminating reverse proxy: allow plaintext on non-loopback addresses (without it, or -tls-cert/-tls-key, the server refuses to start)")
+	allowedOrigins := flag.String("allowed-origins", "", "comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API cross-origin; required for a public authenticated -ws unless -allow-any-origin")
+	allowAnyOrigin := flag.Bool("allow-any-origin", false, "development only: accept WebSockets from any web page on a public authenticated -ws without -allowed-origins")
 	trustedProxies := flag.String("trusted-proxies", "", "comma-separated CIDRs or IPs of reverse proxies in front of the account API; only their X-Forwarded-For names the client for login throttling")
+	bcryptCost := flag.Int("bcrypt-cost", auth.MinProductionBcryptCost, fmt.Sprintf("bcrypt work factor for new password hashes (%d..%d)", auth.MinProductionBcryptCost, bcrypt.MaxCost))
+	registerLimit := flag.Int("register-limit", auth.DefaultRegisterLimit, "account registrations allowed per client IP per hour")
 	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix")
 	roomSize := flag.Int("room-size", 5, "maximum players per tagged (private lobby) room")
 	hubSize := flag.Int("hub-size", server.DefaultHubCapacity, "maximum players per open-world hub shard (with -hub)")
@@ -56,13 +59,24 @@ func main() {
 	startHub := flag.Bool("hub", true, "quick-join large open-world hub shards and run every dungeon in its own per-party instance room (false: legacy dungeon-only rooms)")
 	saveDir := flag.String("save-dir", "./saves", "directory for default SQLite DB (empty uses in-memory store unless -db is set)")
 	dbDSN := flag.String("db", "", "database DSN or SQLite path (e.g. ./saves/aether.db, sqlite://..., or postgres://...)")
+	backupDir := flag.String("backup-dir", "", "directory for online SQLite backups taken by -backup-interval and POST /admin/backup (empty disables backups)")
+	backupInterval := flag.Duration("backup-interval", 0, "take a scheduled backup into -backup-dir this often (0 disables the schedule)")
+	backupKeep := flag.Int("backup-keep", 14, "number of newest backups to keep in -backup-dir")
+	logLevel := flag.String("log-level", "info", "minimum log level: debug, info, warn or error")
+	logJSON := flag.Bool("log-json", false, "write logs as JSON lines instead of text")
 	idle := flag.Duration("idle", 2*time.Minute, "stop an empty room's encounter after this duration")
 	flag.Parse()
+
+	level, err := parseLogLevel(*logLevel)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "aether-server:", err)
+		os.Exit(2)
+	}
+	logger := newLogger(os.Stderr, level, *logJSON).With("service", "aether-server")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	logger := log.New(os.Stderr, "aether-server: ", log.LstdFlags)
 	var store progression.Store = progression.NewMemoryStore()
 	dsn := strings.TrimSpace(*dbDSN)
 	if dsn == "" && strings.TrimSpace(*saveDir) != "" {
@@ -71,13 +85,14 @@ func main() {
 	if dsn != "" {
 		sqlStore, err := progression.OpenStore(dsn)
 		if err != nil {
-			logger.Fatalf("init sql store (%s): %v", dsn, err)
+			logger.Error("cannot open the character store", "event", "store.open.error", "dsn", safeDSN(dsn), "err", err)
+			os.Exit(1)
 		}
 		defer func() { _ = sqlStore.Close() }()
 		store = sqlStore
-		logger.Printf("persisting character profiles via %s (%s)", sqlStore.Dialect(), dsn)
+		logger.Info("persisting characters", "event", "store.open", "dialect", sqlStore.Dialect(), "dsn", safeDSN(dsn), "schema", progression.LatestSchemaVersion())
 	}
-	err := run(ctx, runConfig{
+	err = run(ctx, runConfig{
 		wsAddr:         *wsAddr,
 		udpAddr:        *udpAddr,
 		authAddr:       *authAddr,
@@ -88,9 +103,16 @@ func main() {
 		allowAnonymous: *allowAnonymous,
 		tlsCert:        *tlsCert,
 		tlsKey:         *tlsKey,
+		behindProxy:    *behindProxy,
 		allowedOrigins: parseCSVNames(*allowedOrigins),
+		allowAnyOrigin: *allowAnyOrigin,
 		trustedProxies: *trustedProxies,
+		bcryptCost:     *bcryptCost,
+		registerLimit:  *registerLimit,
 		tokenPrefix:    *tokenPrefix,
+		backupDir:      *backupDir,
+		backupInterval: *backupInterval,
+		backupKeep:     *backupKeep,
 		serverCfg: server.Config{
 			RoomCapacity:     *roomSize,
 			HubCapacity:      *hubSize,
@@ -104,7 +126,8 @@ func main() {
 		},
 	}, logger)
 	if err != nil {
-		logger.Fatalf("exit: %v", err)
+		logger.Error("exit", "event", "server.exit", "err", err)
+		os.Exit(1)
 	}
 }
 
@@ -119,12 +142,28 @@ type runConfig struct {
 	allowAnonymous bool
 	tlsCert        string
 	tlsKey         string
+	// behindProxy accepts plaintext non-loopback listeners because a TLS-terminating reverse proxy fronts them.
+	behindProxy    bool
 	allowedOrigins []string
+	// allowAnyOrigin accepts WebSockets from any Origin on a public authenticated -ws (development only).
+	allowAnyOrigin bool
 	trustedProxies string
-	tokenPrefix    string
+	// bcryptCost is the account service's bcrypt work factor; zero uses auth.MinProductionBcryptCost.
+	bcryptCost int
+	// registerLimit caps registrations per client IP per hour; zero uses auth.DefaultRegisterLimit.
+	registerLimit int
+	tokenPrefix   string
+	// backupDir enables online backups (scheduled and POST /admin/backup); backupInterval > 0 schedules them; backupKeep is how many to keep.
+	backupDir      string
+	backupInterval time.Duration
+	backupKeep     int
 	serverCfg      server.Config
 	// readyStall is how long a server's Host loop may go without draining its transport before /readyz fails; zero uses defaultReadyStall.
 	readyStall time.Duration
+	// presenceLogEvery is how often the online registry is compared for player online/offline logs; zero uses presenceLogInterval.
+	presenceLogEvery time.Duration
+	// now is the clock of the admin API and the account service; nil uses time.Now.
+	now func() time.Time
 }
 
 // defaultReadyStall bounds a healthy Host loop's gap between transport drains; the loop normally drains every few milliseconds.
@@ -132,6 +171,9 @@ const defaultReadyStall = 5 * time.Second
 
 // storePingTimeout bounds the store reachability check behind /readyz.
 const storePingTimeout = time.Second
+
+// deletedPurgeInterval is how often soft-deleted characters past their retention are purged.
+const deletedPurgeInterval = time.Hour
 
 func parseCSVNames(raw string) []string {
 	var out []string
@@ -170,32 +212,41 @@ func loadTLSConfig(certFile, keyFile string) (*tls.Config, error) {
 	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
 }
 
-// metricsTLSConfig picks the TLS config of the metrics/admin listener: a non-loopback listener carries the admin bearer token, so it uses tlsCfg whenever a certificate is configured (and logs a warning when none is); a loopback listener stays plain HTTP for local scrapers.
-func metricsTLSConfig(addr string, tlsCfg *tls.Config, logger *log.Logger) *tls.Config {
+// metricsTLSConfig picks the TLS config of the metrics/admin listener: a non-loopback listener carries the admin bearer token, so it uses tlsCfg whenever a certificate is configured (validateConfig refuses a public plaintext one unless -behind-proxy); a loopback listener stays plain HTTP for local scrapers.
+func metricsTLSConfig(addr string, tlsCfg *tls.Config) *tls.Config {
 	if isLoopbackAddr(addr) {
 		return nil
-	}
-	if tlsCfg == nil {
-		logger.Printf("WARNING: -metrics %s is not loopback and no -tls-cert/-tls-key is set: the admin token crosses the network in plaintext", addr)
 	}
 	return tlsCfg
 }
 
-// warnOpenOrigins logs a warning when an account-protected server exposes WebSockets beyond loopback without an Origin allow-list: any web page a logged-in player visits could then open a socket to the server from the player's browser. It reports whether it warned.
-func warnOpenOrigins(wsAddr string, allowedOrigins []string, logger *log.Logger) bool {
-	if wsAddr == "" || isLoopbackAddr(wsAddr) || len(allowedOrigins) > 0 {
-		return false
+// openOriginsRefusal reports why a server must not start with an authenticated WebSocket listener beyond loopback and no Origin allow-list: any web page a logged-in player visits could open a socket to the server from the player's browser. It returns nil when the configuration is safe or -allow-any-origin opts out.
+func openOriginsRefusal(wsAddr string, allowedOrigins []string, allowAnyOrigin bool) error {
+	if wsAddr == "" || isLoopbackAddr(wsAddr) || len(allowedOrigins) > 0 || allowAnyOrigin {
+		return nil
 	}
-	logger.Printf("WARNING: -auth-secret is set but -allowed-origins is empty on non-loopback -ws %s: any website can open WebSockets to this server from a player's browser; list your web client's origin (e.g. -allowed-origins https://play.example.com)", wsAddr)
-	return true
+	return fmt.Errorf("refusing to start: -auth-secret is set but -allowed-origins is empty on non-loopback -ws %s: any website could open WebSockets to this server from a player's browser; list your web client's origin (e.g. -allowed-origins https://play.example.com), or pass -allow-any-origin for local development", wsAddr)
 }
 
-func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
+// plaintextRefusal reports a non-loopback listener that would carry passwords, session tokens or the admin token in plaintext: without -tls-cert/-tls-key the WebSocket, account API and metrics/admin listeners must stay on loopback unless -behind-proxy declares a TLS-terminating reverse proxy in front of them. UDP is not checked: netplay encrypts every UDP session.
+func plaintextRefusal(rc runConfig) error {
+	if rc.behindProxy || strings.TrimSpace(rc.tlsCert) != "" || strings.TrimSpace(rc.tlsKey) != "" {
+		return nil
+	}
+	for _, l := range []struct{ flag, addr string }{{"-ws", rc.wsAddr}, {"-auth-addr", rc.authAddr}, {"-metrics", rc.metricsAddr}} {
+		if l.addr != "" && !isLoopbackAddr(l.addr) {
+			return fmt.Errorf("refusing to start: %s %q is not a loopback address and no -tls-cert/-tls-key is set, so traffic would cross the network in plaintext; terminate TLS here with -tls-cert/-tls-key, or pass -behind-proxy when a TLS-terminating reverse proxy forwards to this listener", l.flag, l.addr)
+		}
+	}
+	return nil
+}
+
+// validateConfig refuses every unsafe public configuration before anything listens.
+func validateConfig(rc runConfig) error {
 	if rc.wsAddr == "" && rc.udpAddr == "" {
 		return errors.New("at least one of -ws or -udp must be set")
 	}
-	adminToken := strings.TrimSpace(rc.adminToken)
-	if rc.metricsAddr != "" && adminToken == "" && !isLoopbackAddr(rc.metricsAddr) {
+	if rc.metricsAddr != "" && strings.TrimSpace(rc.adminToken) == "" && !isLoopbackAddr(rc.metricsAddr) {
 		return fmt.Errorf("refusing to expose -metrics on non-loopback address %q without -admin-token", rc.metricsAddr)
 	}
 	secret := strings.TrimSpace(rc.authSecret)
@@ -210,6 +261,41 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			}
 		}
 	}
+	if err := plaintextRefusal(rc); err != nil {
+		return err
+	}
+	if secret != "" {
+		if err := openOriginsRefusal(rc.wsAddr, rc.allowedOrigins, rc.allowAnyOrigin); err != nil {
+			return err
+		}
+	}
+	if rc.bcryptCost != 0 && (rc.bcryptCost < auth.MinProductionBcryptCost || rc.bcryptCost > bcrypt.MaxCost) {
+		return fmt.Errorf("refusing to start: -bcrypt-cost %d is outside %d..%d", rc.bcryptCost, auth.MinProductionBcryptCost, bcrypt.MaxCost)
+	}
+	if rc.registerLimit < 0 {
+		return errors.New("-register-limit must not be negative")
+	}
+	if rc.backupInterval < 0 {
+		return errors.New("-backup-interval must not be negative")
+	}
+	if rc.backupInterval > 0 && strings.TrimSpace(rc.backupDir) == "" {
+		return errors.New("-backup-interval needs -backup-dir")
+	}
+	if strings.TrimSpace(rc.backupDir) != "" && rc.backupKeep < 1 {
+		return errors.New("-backup-keep must be at least 1")
+	}
+	return nil
+}
+
+func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
+	if logger == nil {
+		logger = discardLogger()
+	}
+	if err := validateConfig(rc); err != nil {
+		return err
+	}
+	adminToken := strings.TrimSpace(rc.adminToken)
+	secret := strings.TrimSpace(rc.authSecret)
 	tlsCfg, err := loadTLSConfig(rc.tlsCert, rc.tlsKey)
 	if err != nil {
 		return err
@@ -218,8 +304,16 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if err != nil {
 		return fmt.Errorf("-trusted-proxies: %w", err)
 	}
+	bundle, err := data.Load()
+	if err != nil {
+		return fmt.Errorf("load game data: %w", err)
+	}
 	if len(rc.gmUsers) > 0 {
 		rc.serverCfg.GMNames = append([]string(nil), rc.gmUsers...)
+	}
+	now := rc.now
+	if now == nil {
+		now = time.Now
 	}
 
 	// The account tables live in the same store as the character saves; a store without them (custom tests) gets a private in-memory account registry.
@@ -237,18 +331,29 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if !ok {
 		accounts = progression.NewMemoryStore()
 	}
+	sqlStore, _ := rawStore.(*progression.SQLStore)
+	if strings.TrimSpace(rc.backupDir) != "" && (sqlStore == nil || sqlStore.Dialect() != progression.DialectSQLite) {
+		return errors.New("-backup-dir needs the SQLite store (-save-dir or a SQLite -db); back up PostgreSQL with pg_dump")
+	}
+	audit, ok := rawStore.(progression.AuditStore)
+	if !ok {
+		audit = progression.NewMemoryStore()
+		logger.Warn("the character store keeps no audit table; admin audit rows live in memory only", "event", "audit.memory")
+	}
 
 	if secret != "" {
 		rc.serverCfg.RequireAuth = true
-		rc.serverCfg.AuthVerify = auth.JoinVerifier(secret, accounts, time.Now)
-		rc.serverCfg.AuthPrecheck = auth.JoinTokenPrecheck(secret, time.Now)
+		rc.serverCfg.AuthVerify = loggingJoinVerifier(auth.JoinVerifier(secret, accounts, now), logger)
+		rc.serverCfg.AuthPrecheck = loggingJoinPrecheck(auth.JoinTokenPrecheck(secret, now), logger)
 		rc.serverCfg.AccountCharacters = auth.AccountCharacters(accounts)
-		if tlsCfg == nil && ((rc.wsAddr != "" && !isLoopbackAddr(rc.wsAddr)) || (rc.authAddr != "" && !isLoopbackAddr(rc.authAddr))) {
-			logger.Printf("WARNING: no -tls-cert/-tls-key: passwords and session tokens cross the network in plaintext; terminate TLS here or in a reverse proxy")
+		if rc.behindProxy && tlsCfg == nil {
+			logger.Info("plaintext listeners behind a TLS-terminating reverse proxy (-behind-proxy)", "event", "config.behind_proxy")
 		}
-		warnOpenOrigins(rc.wsAddr, rc.allowedOrigins, logger)
+		if rc.allowAnyOrigin && len(rc.allowedOrigins) == 0 && rc.wsAddr != "" && !isLoopbackAddr(rc.wsAddr) {
+			logger.Warn("-allow-any-origin: any website can open WebSockets to this server from a player's browser; development only", "event", "config.any_origin")
+		}
 	} else {
-		logger.Printf("WARNING: -auth-secret is empty: join authentication is DISABLED and any client can log in as any character name; set -auth-secret on public servers")
+		logger.Warn("-auth-secret is empty: join authentication is DISABLED and any client can log in as any character name; set -auth-secret on public servers", "event", "config.anonymous")
 	}
 	// One registry across the WebSocket and UDP servers so a character cannot be online on both transports.
 	if rc.serverCfg.NameLocks == nil {
@@ -275,11 +380,20 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		opsHub = sim.NewLiveOpsHub()
 		rc.serverCfg.Ops = opsHub
 	}
+	// The hub seeds a sample report for the offline demo; a dedicated server's moderation queue starts empty.
+	opsHub.ResetReports()
 	if sanctions, ok := rawStore.(progression.SanctionStore); ok {
 		if err := opsHub.AttachSanctionStore(sanctions); err != nil {
 			return fmt.Errorf("load persisted bans: %w", err)
 		}
 	}
+	opsHub.OnSanction(func(target string, kind uint8, reason string) {
+		what := "ban"
+		if kind == 1 {
+			what = "mute"
+		}
+		logger.Info("sanction applied", "event", "sanction."+what, "player", target, "reason", reason)
+	})
 	// Load the shared guilds, Auction House and friend registry up front (instead of on the first room's tick) and build the first leaderboards.
 	social := opsHub.Social()
 	if rc.serverCfg.Store != nil {
@@ -321,6 +435,14 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		health.AddCollector(server.SocialQueueCollector(social))
 	}
 
+	matchLog := func(what string) func(uint64) {
+		return func(roomID uint64) {
+			logger.Info("room "+what, "event", "room."+what, "room", fmt.Sprintf("dungeon-%d", roomID))
+		}
+	}
+	rc.serverCfg.OnMatchStart = chainRoomHook(rc.serverCfg.OnMatchStart, matchLog("started"))
+	rc.serverCfg.OnMatchStop = chainRoomHook(rc.serverCfg.OnMatchStop, matchLog("stopped"))
+
 	if rc.wsAddr != "" {
 		ln, err := net.Listen("tcp", rc.wsAddr)
 		if err != nil {
@@ -337,11 +459,13 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		if tlsCfg != nil {
 			scheme = "wss"
 		}
-		logger.Printf("listening on %s://%s", scheme, ws.Addr())
+		logger.Info("listening", "event", "listen", "transport", "ws", "url", fmt.Sprintf("%s://%s", scheme, ws.Addr()))
 		cfg := rc.serverCfg
 		cfg.Health = health
 		cfg.TransportName = "ws"
-		servers = append(servers, server.New(ws, cfg))
+		srv := server.New(ws, cfg)
+		instrumentServer(srv, "ws", logger)
+		servers = append(servers, srv)
 		closers = append(closers, ws.Close)
 	}
 
@@ -351,26 +475,37 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			closeAll()
 			return fmt.Errorf("listen udp %s: %w", rc.udpAddr, err)
 		}
-		logger.Printf("listening on udp://%s (pubkey=%s)", udp.Addr(), hex.EncodeToString(udp.PublicKey().Bytes()))
+		logger.Info("listening", "event", "listen", "transport", "udp", "url", fmt.Sprintf("udp://%s", udp.Addr()), "pubkey", hex.EncodeToString(udp.PublicKey().Bytes()))
 		cfg := rc.serverCfg
 		cfg.Health = health
 		cfg.TransportName = "udp"
-		servers = append(servers, server.New(udp, cfg))
+		srv := server.New(udp, cfg)
+		instrumentServer(srv, "udp", logger)
+		servers = append(servers, srv)
 		closers = append(closers, udp.Close)
 	}
 
-	if rc.authAddr != "" {
-		svc := &auth.Service{
+	var svc *auth.Service
+	if rc.authAddr != "" || secret != "" {
+		svc = &auth.Service{
 			Secret:         secret,
 			Accounts:       accounts,
 			Profiles:       rc.serverCfg.Store,
+			BcryptCost:     rc.bcryptCost,
 			IsOnline:       rc.serverCfg.NameLocks.Held,
 			IsBanned:       opsHub.IsBanned,
 			AllowedOrigins: rc.allowedOrigins,
 			TrustedProxies: proxies,
+			Logger:         logger,
+			Now:            rc.now,
 			// A deleted character leaves its guild (handing leadership over), friend lists, invites and the leaderboards.
 			OnCharacterDeleted: social.ForgetCharacter,
 		}
+		if rc.registerLimit > 0 {
+			svc.RegisterLimiter = auth.NewRateLimiter(rc.registerLimit, auth.DefaultRegisterWindow)
+		}
+	}
+	if rc.authAddr != "" {
 		addr, err := serveHTTP(rc.authAddr, tlsCfg, svc.Handler(), logger, "account API", &closers)
 		if err != nil {
 			closeAll()
@@ -380,14 +515,34 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		if tlsCfg != nil {
 			scheme = "https"
 		}
-		logger.Printf("account API on %s://%s", scheme, addr)
+		logger.Info("account API listening", "event", "listen", "transport", "account-api", "url", fmt.Sprintf("%s://%s", scheme, addr), "bcrypt_cost", svc.Cost())
 	}
 
+	admin := &adminAPI{
+		token:      adminToken,
+		hub:        opsHub,
+		store:      saves,
+		saves:      saves,
+		accounts:   accounts,
+		audit:      audit,
+		sql:        sqlStore,
+		backupDir:  strings.TrimSpace(rc.backupDir),
+		backupKeep: rc.backupKeep,
+		bundle:     bundle,
+		servers:    func() []*server.Server { return servers },
+		names:      rc.serverCfg.NameLocks,
+		logger:     logger,
+		started:    now(),
+		now:        rc.now,
+	}
+	if secret != "" {
+		admin.accountsSvc = svc
+	}
 	if rc.metricsAddr != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/", health)
-		registerAdminRoutes(mux, opsHub, adminToken)
-		metricsTLS := metricsTLSConfig(rc.metricsAddr, tlsCfg, logger)
+		registerAdminRoutes(mux, admin)
+		metricsTLS := metricsTLSConfig(rc.metricsAddr, tlsCfg)
 		addr, err := serveHTTP(rc.metricsAddr, metricsTLS, mux, logger, "metrics", &closers)
 		if err != nil {
 			closeAll()
@@ -397,7 +552,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		if metricsTLS != nil {
 			scheme = "https"
 		}
-		logger.Printf("health, metrics & live-ops admin API on %s://%s", scheme, addr)
+		logger.Info("health, metrics and admin API listening", "event", "listen", "transport", "metrics", "url", fmt.Sprintf("%s://%s", scheme, addr))
 	}
 
 	defer closeAll()
@@ -405,11 +560,15 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
-	monitorDone := make(chan struct{})
-	go func() {
-		defer close(monitorDone)
-		logSaveQueue(runCtx, saves, saveQueueLogInterval, logger)
-	}()
+	var bg sync.WaitGroup
+	bg.Go(func() { logSaveQueue(runCtx, saves, saveQueueLogInterval, logger) })
+	bg.Go(func() { logPresence(runCtx, opsHub, rc.presenceLogEvery, logger) })
+	if admin.accountsSvc != nil {
+		bg.Go(func() { purgeDeletedCharacters(runCtx, admin.accountsSvc, deletedPurgeInterval, logger) })
+	}
+	if rc.backupInterval > 0 {
+		bg.Go(func() { scheduleBackups(runCtx, admin, rc.backupInterval, logger) })
+	}
 
 	errCh := make(chan error, len(servers))
 	var wg sync.WaitGroup
@@ -426,21 +585,21 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	wg.Wait()
 	close(errCh)
 	cancel()
-	<-monitorDone
+	bg.Wait()
 	// Write the last guild, Auction House and friend changes the stopped rooms made.
 	if err := social.Flush(); err != nil {
-		logger.Printf("shutdown: %v (%+v)", err, social.Stats())
+		logger.Error("shutdown: social registry writes failed", "event", "shutdown.social", "err", err, "pending", social.Stats().Pending)
 	}
 	// Bans, mutes and expiry prunes are written by a background writer; wait for it so a sanction issued just before shutdown is not lost.
 	if err := opsHub.FlushSanctions(); err != nil {
-		logger.Printf("shutdown: %v", err)
+		logger.Error("shutdown: sanction writes failed", "event", "shutdown.sanctions", "err", err)
 	}
 
 	// Every server has stopped and each room's OnStop has queued and flushed its players, so this final flush writes whatever is left (retries, offline mail) before the store closes.
 	if err := saves.Close(); err != nil {
-		logger.Printf("shutdown: some character saves could not be written: %v (%s)", err, saves.Stats())
+		logger.Error("shutdown: some character saves could not be written", "event", "save.error", "err", err, "queue", saves.Stats().String())
 	} else {
-		logger.Printf("shutdown: character saves flushed (%s)", saves.Stats())
+		logger.Info("shutdown: character saves flushed", "event", "shutdown.saves", "queue", saves.Stats().String())
 	}
 
 	for err := range errCh {
@@ -451,11 +610,21 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	return nil
 }
 
+func chainRoomHook(prev, next func(uint64)) func(uint64) {
+	if prev == nil {
+		return next
+	}
+	return func(id uint64) {
+		prev(id)
+		next(id)
+	}
+}
+
 // saveQueueLogInterval is how often logSaveQueue checks the save queue for new write failures.
 const saveQueueLogInterval = 30 * time.Second
 
 // logSaveQueue logs the save queue's state whenever new write failures appeared since the last check, and once more when the failures clear, until ctx ends. It complements the /metrics gauges for deployments that run without -metrics.
-func logSaveQueue(ctx context.Context, saves *progression.SaveQueue, every time.Duration, logger *log.Logger) {
+func logSaveQueue(ctx context.Context, saves *progression.SaveQueue, every time.Duration, logger *slog.Logger) {
 	ticker := time.NewTicker(every)
 	defer ticker.Stop()
 	var lastFailures uint64
@@ -469,17 +638,61 @@ func logSaveQueue(ctx context.Context, saves *progression.SaveQueue, every time.
 		st := saves.Stats()
 		switch {
 		case st.Failures > lastFailures:
-			logger.Printf("WARNING: character save writes are failing and will be retried (%s)", st)
+			attrs := []any{"event", "save.error", "failing", st.Failing, "pending", st.Pending, "failures", st.Failures}
+			if st.LastError != nil {
+				attrs = append(attrs, "err", st.LastError.Error())
+			}
+			logger.Error("character save writes are failing and will be retried", attrs...)
 		case wasFailing && st.Failing == 0:
-			logger.Printf("character save writes recovered (%s)", st)
+			logger.Info("character save writes recovered", "event", "save.recovered", "queue", st.String())
 		}
 		lastFailures = st.Failures
 		wasFailing = st.Failing > 0
 	}
 }
 
+// purgeDeletedCharacters drops soft-deleted characters past their retention now and then every interval until ctx ends.
+func purgeDeletedCharacters(ctx context.Context, svc *auth.Service, every time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		if n, err := svc.PurgeDeletedCharacters(); err != nil {
+			logger.Error("purging deleted characters failed", "event", "character.purge.error", "err", err)
+		} else if n > 0 {
+			logger.Info("purged deleted characters past retention", "event", "character.purge", "count", n)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
+
+// scheduleBackups takes a backup every interval, keeping the newest backupKeep, until ctx ends.
+func scheduleBackups(ctx context.Context, admin *adminAPI, every time.Duration, logger *slog.Logger) {
+	ticker := time.NewTicker(every)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+		path, err := admin.takeBackup(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			logger.Error("scheduled backup failed", "event", "backup.error", "dir", admin.backupDir, "err", err)
+			continue
+		}
+		logger.Info("scheduled backup written", "event", "backup", "file", filepath.Base(path), "keep", admin.backupKeep)
+	}
+}
+
 // serveHTTP starts an HTTP server for handler on addr (TLS when tlsCfg is set), registers its shutdown in closers and returns the bound address.
-func serveHTTP(addr string, tlsCfg *tls.Config, handler http.Handler, logger *log.Logger, what string, closers *[]func() error) (net.Addr, error) {
+func serveHTTP(addr string, tlsCfg *tls.Config, handler http.Handler, logger *slog.Logger, what string, closers *[]func() error) (net.Addr, error) {
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listen %s %s: %w", what, addr, err)
@@ -491,12 +704,13 @@ func serveHTTP(addr string, tlsCfg *tls.Config, handler http.Handler, logger *lo
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      30 * time.Second,
+		WriteTimeout:      5 * time.Minute, // POST /admin/backup writes a whole database snapshot before answering
 		IdleTimeout:       60 * time.Second,
+		ErrorLog:          slog.NewLogLogger(logger.With("listener", what).Handler(), slog.LevelWarn),
 	}
 	go func() {
 		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			logger.Printf("%s server error: %v", what, err)
+			logger.Error("HTTP server error", "event", "http.error", "listener", what, "err", err)
 		}
 	}()
 	*closers = append(*closers, func() error {
@@ -508,13 +722,13 @@ func serveHTTP(addr string, tlsCfg *tls.Config, handler http.Handler, logger *lo
 }
 
 // ready backs /readyz: the character store must answer a ping and every server's Host loop must be running and draining its transport.
-func ready(servers []*server.Server, pinger progression.Pinger, maxStall time.Duration, logger *log.Logger) bool {
+func ready(servers []*server.Server, pinger progression.Pinger, maxStall time.Duration, logger *slog.Logger) bool {
 	if pinger != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), storePingTimeout)
 		err := pinger.Ping(ctx)
 		cancel()
 		if err != nil {
-			logger.Printf("readyz: store unreachable: %v", err)
+			logger.Warn("readyz: store unreachable", "event", "readyz.store", "err", err)
 			return false
 		}
 	}
@@ -528,129 +742,4 @@ func ready(servers []*server.Server, pinger progression.Pinger, maxStall time.Du
 		}
 	}
 	return true
-}
-
-func registerAdminRoutes(mux *http.ServeMux, hub *sim.LiveOpsHub, token string) {
-	// Trim exactly like the startup check in run(), so a whitespace-padded flag value is neither "set" for the exposure check nor unmatchable here.
-	token = strings.TrimSpace(token)
-	authorized := func(r *http.Request) bool {
-		if token == "" {
-			return false
-		}
-		if got := r.Header.Get("X-Admin-Token"); subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1 {
-			return true
-		}
-		wantBearer := "Bearer " + token
-		return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(wantBearer)) == 1
-	}
-	writeJSON := func(w http.ResponseWriter, status int, v any) {
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(status)
-		_ = json.NewEncoder(w).Encode(v)
-	}
-	mux.HandleFunc("/admin/ops", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		anns, reps, bans, alerts := hub.Snapshot()
-		writeJSON(w, http.StatusOK, map[string]any{
-			"announcements": anns,
-			"reports":       reps,
-			"bans":          bans,
-			"alerts":        alerts,
-		})
-	})
-	mux.HandleFunc("/admin/announce", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var req struct {
-			Kind  uint8  `json:"kind"`
-			Title string `json:"title"`
-			Body  string `json:"body"`
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "invalid json", http.StatusBadRequest)
-			return
-		}
-		an := hub.PostAnnouncement(req.Kind, req.Title, req.Body)
-		writeJSON(w, http.StatusOK, an)
-	})
-	mux.HandleFunc("/admin/ban", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var req struct {
-			Target    string `json:"target"`
-			Reason    string `json:"reason"`
-			Kind      uint8  `json:"kind"` // 0=ban, 1=mute
-			Minutes   uint16 `json:"minutes"`
-			Permanent bool   `json:"permanent"` // ignores minutes; never expires
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Target) == "" {
-			http.Error(w, "invalid target", http.StatusBadRequest)
-			return
-		}
-		minutes := req.Minutes
-		if minutes == 0 {
-			// Same defaults as the in-game GM tools: a day-long ban, an hour-long mute.
-			minutes = 1440
-			if req.Kind == 1 {
-				minutes = 60
-			}
-		}
-		d := time.Duration(minutes) * time.Minute
-		if req.Permanent {
-			d = 0
-		}
-		var rec any
-		var err error
-		if req.Kind == 1 {
-			rec, err = hub.MutePlayerFor(req.Target, req.Reason, d)
-		} else {
-			rec, err = hub.BanPlayerFor(req.Target, req.Reason, d)
-		}
-		if err != nil {
-			// The sanction is in force until restart, but the operator must know it was not saved.
-			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "sanction applied but not persisted: " + err.Error(), "record": rec})
-			return
-		}
-		writeJSON(w, http.StatusOK, rec)
-	})
-	mux.HandleFunc("/admin/unban", func(w http.ResponseWriter, r *http.Request) {
-		if !authorized(r) {
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
-			return
-		}
-		if r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-			return
-		}
-		var req struct {
-			Target string `json:"target"`
-			Kind   uint8  `json:"kind"` // 0=unban, 1=unmute
-		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Target) == "" {
-			http.Error(w, "invalid target", http.StatusBadRequest)
-			return
-		}
-		removed := false
-		if req.Kind == 1 {
-			removed = hub.UnmutePlayer(req.Target)
-		} else {
-			removed = hub.UnbanPlayer(req.Target)
-		}
-		writeJSON(w, http.StatusOK, map[string]any{"target": req.Target, "removed": removed})
-	})
 }

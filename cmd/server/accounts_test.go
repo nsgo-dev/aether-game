@@ -15,7 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -49,9 +49,15 @@ func freeAddr(t *testing.T) string {
 // startRun runs the dedicated server with rc until the test ends and waits until addr accepts TCP connections.
 func startRun(t *testing.T, rc runConfig, waitAddr string) {
 	t.Helper()
+	startRunLogged(t, rc, waitAddr, discardLogger())
+}
+
+// startRunLogged is startRun with the server writing its logs to logger.
+func startRunLogged(t *testing.T, rc runConfig, waitAddr string, logger *slog.Logger) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
-	go func() { errCh <- run(ctx, rc, log.New(io.Discard, "", 0)) }()
+	go func() { errCh <- run(ctx, rc, logger) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -119,7 +125,7 @@ func TestRunRefusesAnonymousNonLoopbackUnlessAllowed(t *testing.T) {
 		{wsAddr: "127.0.0.1:0", udpAddr: ":0"},
 		{wsAddr: "127.0.0.1:0", authAddr: "0.0.0.0:0"},
 	} {
-		err := run(context.Background(), rc, log.New(io.Discard, "", 0))
+		err := run(context.Background(), rc, discardLogger())
 		if err == nil || !strings.Contains(err.Error(), "-allow-anonymous") {
 			t.Fatalf("%+v: expected refusal without -auth-secret, got %v", rc, err)
 		}
@@ -127,10 +133,11 @@ func TestRunRefusesAnonymousNonLoopbackUnlessAllowed(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := run(ctx, runConfig{wsAddr: ":0", allowAnonymous: true}, log.New(io.Discard, "", 0)); err != nil {
+	// Public plaintext listeners now also need -behind-proxy (or TLS), and a public authenticated WebSocket an Origin allow-list.
+	if err := run(ctx, runConfig{wsAddr: ":0", allowAnonymous: true, behindProxy: true}, discardLogger()); err != nil {
 		t.Fatalf("-allow-anonymous must start the dev server: %v", err)
 	}
-	if err := run(ctx, runConfig{wsAddr: ":0", authSecret: "s3cret"}, log.New(io.Discard, "", 0)); err != nil {
+	if err := run(ctx, runConfig{wsAddr: ":0", authSecret: "s3cret", behindProxy: true, allowedOrigins: []string{"https://play.example.com"}}, discardLogger()); err != nil {
 		t.Fatalf("an authenticated server may listen publicly: %v", err)
 	}
 }
@@ -184,7 +191,7 @@ func TestMakefileRunServerFlagsStart(t *testing.T) {
 	rc.wsAddr, rc.udpAddr, rc.metricsAddr, rc.authAddr = port0(rc.wsAddr), port0(rc.udpAddr), port0(rc.metricsAddr), port0(rc.authAddr)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := run(ctx, rc, log.New(io.Discard, "", 0)); err != nil {
+	if err := run(ctx, rc, discardLogger()); err != nil {
 		t.Fatalf("make run-server flags must start: %v", err)
 	}
 }
@@ -379,7 +386,7 @@ func TestReadyzFailsWhenStoreUnreachable(t *testing.T) {
 }
 
 func TestReadyzFailsBeforeServersRun(t *testing.T) {
-	logger := log.New(io.Discard, "", 0)
+	logger := discardLogger()
 	srv := server.New(server.NewLoopbackTransport(netplay.LoopbackConfig{}), baseServerCfg(nil))
 	if ready([]*server.Server{srv}, nil, time.Second, logger) {
 		t.Fatal("a server whose Host loop is not running must not be ready")
