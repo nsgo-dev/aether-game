@@ -11,7 +11,7 @@ import (
 var logoSVGBytes []byte
 
 var (
-	logoSVGOnce sync.Once
+	logoSVGOnce   sync.Once
 	logoSVGParsed *core.SVG
 )
 

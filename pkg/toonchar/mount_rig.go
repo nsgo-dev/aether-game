@@ -13,31 +13,31 @@ const MountJointCount = 12
 
 // Quadruped mount bone indices (Mount 1: Armored Charger, Mount 2: Frostmane Alpha Wolf).
 const (
-	MountBoneBody   = 0
-	MountBoneNeck   = 1
-	MountBoneHead   = 2
-	MountBoneFLUp   = 3
-	MountBoneFLLow  = 4
-	MountBoneFRUp   = 5
-	MountBoneFRLow  = 6
-	MountBoneBLUp   = 7
-	MountBoneBLLow  = 8
-	MountBoneBRUp   = 9
-	MountBoneBRLow  = 10
-	MountBoneTail   = 11
+	MountBoneBody  = 0
+	MountBoneNeck  = 1
+	MountBoneHead  = 2
+	MountBoneFLUp  = 3
+	MountBoneFLLow = 4
+	MountBoneFRUp  = 5
+	MountBoneFRLow = 6
+	MountBoneBLUp  = 7
+	MountBoneBLLow = 8
+	MountBoneBRUp  = 9
+	MountBoneBRLow = 10
+	MountBoneTail  = 11
 )
 
 // Avian phoenix mount bone indices (Mount 5: Astral Phoenix).
 const (
-	PhoenixBoneBody    = 0
-	PhoenixBoneNeck    = 1
-	PhoenixBoneHead    = 2
-	PhoenixBoneWingLIn = 3
+	PhoenixBoneBody     = 0
+	PhoenixBoneNeck     = 1
+	PhoenixBoneHead     = 2
+	PhoenixBoneWingLIn  = 3
 	PhoenixBoneWingLOut = 4
-	PhoenixBoneWingRIn = 5
+	PhoenixBoneWingRIn  = 5
 	PhoenixBoneWingROut = 6
-	PhoenixBoneTailMid = 7
-	PhoenixBoneTailTip = 8
+	PhoenixBoneTailMid  = 7
+	PhoenixBoneTailTip  = 8
 )
 
 // Broom mount bone indices (Mount 3: Starlight Broom).
@@ -508,7 +508,7 @@ func (a *MountAnimator) Update(
 
 		// Flowing peacock-phoenix tail ribbons wave with travelling phase lag
 		tail1 := 0.16*float32(math.Sin(float64(wp-1.1))) + 0.05
-		tail2 := 0.24*float32(math.Sin(float64(wp-2.1)))
+		tail2 := 0.24 * float32(math.Sin(float64(wp-2.1)))
 		pose.Joints[PhoenixBoneTailMid].Rot = stanceAxisQ(tail1, turnSwing*0.75, 0)
 		pose.Joints[PhoenixBoneTailTip].Rot = stanceAxisQ(tail2, turnSwing*0.95, 0)
 	}

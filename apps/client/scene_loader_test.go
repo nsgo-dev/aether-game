@@ -19,9 +19,9 @@ import (
 func TestWorldScenesYAMLValidAndBuild(t *testing.T) {
 	assets := scenemodel.NewAssets(os.DirFS("."))
 	for _, tc := range []struct {
-		rel           string
-		wantLayers    []string
-		minDrawables  int
+		rel          string
+		wantLayers   []string
+		minDrawables int
 	}{
 		{
 			rel:          "scenes/hub.scene.yaml",
