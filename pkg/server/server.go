@@ -240,7 +240,7 @@ func (s *Server) SaveQueue() *progression.SaveQueue { return s.saves }
 
 // pumpTransport records every Host loop drain. gameserver.Host offers no loop heartbeat or liveness accessor, and NextEvent is the one call it makes on every step whether or not traffic arrives, so readiness checks wrap the transport to observe it.
 //
-// The same hook runs idle once per drain, right after the peer events and before packet routing. gameserver.Host also offers no way to run server code on its goroutine, and room moves must run there to stay serialized with Host.leaveEveryRoom (a move from a match goroutine could re-add a peer that just disconnected to a room the Host already swept).
+// The same hook runs idle once per drain, right after the peer events and before packet routing. gameserver.Host also offers no way to run server code on its goroutine, and room moves must run there to stay serialized with Host.leaveEveryRoom (a move from a match goroutine could re-add a peer that just disconnected to a room the Host already swept). Remove once https://github.com/nsgo-dev/nsgo-game/issues/3907 is fixed.
 type pumpTransport struct {
 	gameserver.Transport
 	beat *atomic.Int64
@@ -751,7 +751,7 @@ func (s *Server) checkRoomCapsLocked(peer netplay.PeerID, leaving *gameserver.Ro
 	return nil
 }
 
-// rateKeyLocked is the room-creation rate-limit key for peer: its canonical character name, which survives reconnects. Keying by remote IP would also cover name hopping on anonymous servers, but netplay's server transports (WebSocketServer, UDPServer) expose no per-peer remote address, and authenticated servers already tie names to accounts. Peers without a name lock fall back to a per-connection key; the caller holds s.mu.
+// rateKeyLocked is the room-creation rate-limit key for peer: its canonical character name, which survives reconnects. Keying by remote IP would also cover name hopping on anonymous servers, but netplay's server transports (WebSocketServer, UDPServer) expose no per-peer remote address (https://github.com/nsgo-dev/nsgo-game/issues/3906), and authenticated servers already tie names to accounts. Peers without a name lock fall back to a per-connection key; the caller holds s.mu.
 func (s *Server) rateKeyLocked(peer netplay.PeerID) string {
 	if canon, ok := s.peerNames[peer]; ok {
 		return "name:" + canon

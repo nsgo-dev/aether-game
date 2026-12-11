@@ -45,7 +45,7 @@ func (k SkillKind) Valid() bool {
 
 // SkillSlotDef binds one of a class's 6 action-bar slots to an ability ID and combat tuning.
 //
-// Cooldowns and cast times live on the ability in abilities.yaml. The numeric coefficients the simulation applies on top of the ability (base power, heal, shield, combo finisher, on-hit and party effects) live here because ability.Parse refuses unknown fields, so abilities.yaml cannot carry game-specific tuning.
+// Cooldowns and cast times live on the ability in abilities.yaml. The numeric coefficients the simulation applies on top of the ability (base power, heal, shield, combo finisher, on-hit and party effects) live here because ability.Parse refuses unknown fields, so abilities.yaml cannot carry game-specific tuning (https://github.com/nsgo-dev/nsgo-game/issues/3908).
 type SkillSlotDef struct {
 	ID          string    `yaml:"id"`
 	Label       string    `yaml:"label"`

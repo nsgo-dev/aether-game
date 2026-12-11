@@ -119,7 +119,7 @@ func (p *Profile) boundRoom(dst *inventory.Container, bound *[BagSize]bool, item
 	return n
 }
 
-// placeInSlot puts n of itemID into dst slot i (empty, or holding the same item with room) through a one-slot scratch container, because inventory.Container.Add cannot target a slot or skip stacks.
+// placeInSlot puts n of itemID into dst slot i (empty, or holding the same item with room) through a one-slot scratch container, because inventory.Container.Add cannot target a slot or skip stacks (https://github.com/nsgo-dev/nsgo-game/issues/3910).
 func (p *Profile) placeInSlot(dst *inventory.Container, i int, itemID string, n int) error {
 	scratch, err := inventory.NewContainer(p.bundle.Items, 1)
 	if err != nil {

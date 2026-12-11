@@ -23,7 +23,7 @@ const (
 //
 // The writer goroutine only runs while work is queued, so an idle SaveQueue holds no goroutine. Call Close (or Flush) during shutdown to persist everything still queued.
 //
-// nsgo-dev/game's gameserver.Autosave was considered first, but it is bound to one Match: it cannot flush a single key from inside Match.Update (needed when a player logs out and its name lock is released in the same tick), and it offers no read-your-writes Load for another room or the offline mail courier, so it cannot guarantee a re-login sees the last save.
+// nsgo-dev/game's gameserver.Autosave was considered first, but it is bound to one Match: it cannot flush a single key from inside Match.Update (needed when a player logs out and its name lock is released in the same tick), and it offers no read-your-writes Load for another room or the offline mail courier, so it cannot guarantee a re-login sees the last save (https://github.com/nsgo-dev/nsgo-game/issues/3909).
 type SaveQueue struct {
 	inner     Store
 	retryBase time.Duration
