@@ -27,6 +27,10 @@ const (
 	BossEntityID uint32 = 1
 	// AddEntityBase is the starting EntityID for spawned encounter adds/crystals.
 	AddEntityBase uint32 = 10
+	// vanguardPaidSlot and crystalPaidSlot are the first World.runPaidAdds bits (1-based) of the two vanguard adds and the phase-2 crystals.
+	vanguardPaidSlot    uint8 = 1
+	crystalPaidSlot     uint8 = 9
+	maxCrystalPaidSlots       = 64 - 9 + 1
 	// BotPeerBase is the PeerID namespace reserved for AI party members.
 	BotPeerBase netplay.PeerID = 100000
 
@@ -65,57 +69,57 @@ const (
 )
 
 type playerState struct {
-	peerID        netplay.PeerID
-	name          string
-	classIdx      uint8
-	gender        uint8
-	appearance    protocol.Appearance
-	classDef      data.ClassDef
-	isBot         bool
-	profile       *progression.Profile
-	saveFailed       bool    // the save queue reports this character's latest write failed; it retries on its own
-	persistDirty     bool    // profile changed since it was last handed to the save queue; flushed by flushDirtyProfiles
-	persistUrgent    bool    // persistDirty with a value-moving change; queued at the start of the next tick
-	joinSeq          uint64  // monotonically increasing seat order, used for leader succession
-	lastActiveTick   uint64  // last tick with real input/command/chat activity
-	lastInputYaw     float32 // previous input yaw, to detect camera-turn activity
-	portalNoticeTick uint64  // last tick a non-leader portal notice was sent
-	maxHealth     float64
-	maxMana       float64
-	x, y, z       float32
-	vy            float32
-	yaw           float32
-	stamina       float32
-	energy        float32
-	comboStep     uint8
-	comboTicks    int
-	dashTicks     int
-	gliding       bool
-	swimming      bool
-	flying        bool
-	doubleJumped  bool
-	sprinting     bool
-	walking       bool
-	moveMode      uint8
-	recallCDTicks int
-	prevJump      bool
-	prevDash      bool
-	prevUseHP     bool
-	prevUseMP     bool
-	targetID      uint32
-	allyTarget    netplay.PeerID
-	sheet         *stats.Sheet
-	caster        *ability.Caster
-	threat            int32
-	damageDone        int32
-	healingDone       int32
-	damageTaken       int32
-	overhealing       int32
-	critHits          uint16
-	totalHits         uint16
-	shield            float64
-	shieldTicks       int
-	gcdTicks          int
+	peerID             netplay.PeerID
+	name               string
+	classIdx           uint8
+	gender             uint8
+	appearance         protocol.Appearance
+	classDef           data.ClassDef
+	isBot              bool
+	profile            *progression.Profile
+	saveFailed         bool    // the save queue reports this character's latest write failed; it retries on its own
+	persistDirty       bool    // profile changed since it was last handed to the save queue; flushed by flushDirtyProfiles
+	persistUrgent      bool    // persistDirty with a value-moving change; queued at the start of the next tick
+	joinSeq            uint64  // monotonically increasing seat order, used for leader succession
+	lastActiveTick     uint64  // last tick with real input/command/chat activity
+	lastInputYaw       float32 // previous input yaw, to detect camera-turn activity
+	portalNoticeTick   uint64  // last tick a non-leader portal notice was sent
+	maxHealth          float64
+	maxMana            float64
+	x, y, z            float32
+	vy                 float32
+	yaw                float32
+	stamina            float32
+	energy             float32
+	comboStep          uint8
+	comboTicks         int
+	dashTicks          int
+	gliding            bool
+	swimming           bool
+	flying             bool
+	doubleJumped       bool
+	sprinting          bool
+	walking            bool
+	moveMode           uint8
+	recallCDTicks      int
+	prevJump           bool
+	prevDash           bool
+	prevUseHP          bool
+	prevUseMP          bool
+	targetID           uint32
+	allyTarget         netplay.PeerID
+	sheet              *stats.Sheet
+	caster             *ability.Caster
+	threat             int32
+	damageDone         int32
+	healingDone        int32
+	damageTaken        int32
+	overhealing        int32
+	critHits           uint16
+	totalHits          uint16
+	shield             float64
+	shieldTicks        int
+	gcdTicks           int
 	potionCDTicks      int
 	gadgetCDTicks      int
 	gatherRespawnTicks [len(world.GatherNodes)]int
@@ -170,13 +174,13 @@ type bossState struct {
 	castTargetPeer  netplay.PeerID
 	telegraphX      float32
 	telegraphZ      float32
-	element        uint8
-	elementTicks   int
-	fixatePeer     netplay.PeerID
-	fixateTicks    int
-	lastBurnSource netplay.PeerID
-	enraged        bool
-	explosiveCD    int
+	element         uint8
+	elementTicks    int
+	fixatePeer      netplay.PeerID
+	fixateTicks     int
+	lastBurnSource  netplay.PeerID
+	enraged         bool
+	explosiveCD     int
 }
 
 type addState struct {
@@ -198,6 +202,7 @@ type addState struct {
 	gold           int
 	shards         int
 	rewardClaimed  bool
+	paidSlot       uint8 // 1-based bit in World.runPaidAdds for adds that pay once per run (vanguard pair, phase crystals); 0 = pays on every kill
 }
 
 type timedEvent struct {
@@ -207,16 +212,16 @@ type timedEvent struct {
 
 // World is one authoritative dungeon encounter instance stepped at a fixed rate.
 type World struct {
-	roomID         uint64
-	tickRate       int
-	arenaRadius    float32
-	tick           uint64
-	zone           uint8
-	encounterIdx   uint8
-	difficulty     uint8
-	encounterTicks uint64
-	encounterState uint8
-	resetTicks     int
+	roomID          uint64
+	tickRate        int
+	arenaRadius     float32
+	tick            uint64
+	zone            uint8
+	encounterIdx    uint8
+	difficulty      uint8
+	encounterTicks  uint64
+	encounterState  uint8
+	resetTicks      int
 	fillBots        bool
 	forceFiveMan    bool
 	activeRandomRun bool
@@ -224,27 +229,31 @@ type World struct {
 	keystoneLevel   uint8
 	affixMask       uint8
 	bundle          *data.Bundle
-	terrain        *world3d.Heightmap
-	store          progression.Store      // the save queue below, typed as a Store for the mail courier and loaders
-	saves          *progression.SaveQueue // write-behind queue in front of the persistent store; nil without a store
-	departed       []string               // characters removed since the last FlushSaves, so a room shutdown can wait for their final writes
-	urgentSaves    bool                   // some player has persistUrgent set
-	dirtyProfiles  map[netplay.PeerID]string
+	terrain         *world3d.Heightmap
+	store           progression.Store      // the save queue below, typed as a Store for the mail courier and loaders
+	saves           *progression.SaveQueue // write-behind queue in front of the persistent store; nil without a store
+	departed        []string               // characters removed since the last FlushSaves, so a room shutdown can wait for their final writes
+	urgentSaves     bool                   // some player has persistUrgent set
+	dirtyProfiles   map[netplay.PeerID]string
 
-	boss        bossState
-	adds        []*addState
-	wildMobs    []*wildMobState
-	townNPCs    []*townNPCState
-	lootDrops   []worldLootDrop
-	nextDropID  uint32
-	players     map[netplay.PeerID]*playerState
-	leaderPeer  netplay.PeerID
-	nextJoinSeq   uint64
-	leaderIdleSec float64 // leader idle window in seconds; <= 0 uses defaultLeaderIdleSec
-	nextEventID uint32
-	events      []timedEvent
-	worldEvent     worldEventRuntimeState
-	opsHub         *LiveOpsHub
+	boss bossState
+	adds []*addState
+	// nextAddID is the next encounter add entity ID handed out by allocAddID; resetEncounter rewinds it so IDs stay unique across every add of one fight.
+	nextAddID uint32
+	// runPaidAdds marks the per-run add slots (vanguard pair, phase crystals) whose kill rewards were already paid this run. configureRun clears it; resetEncounter does not, so a leader restart cannot respawn and re-farm them.
+	runPaidAdds     uint64
+	wildMobs        []*wildMobState
+	townNPCs        []*townNPCState
+	lootDrops       []worldLootDrop
+	nextDropID      uint32
+	players         map[netplay.PeerID]*playerState
+	leaderPeer      netplay.PeerID
+	nextJoinSeq     uint64
+	leaderIdleSec   float64 // leader idle window in seconds; <= 0 uses defaultLeaderIdleSec
+	nextEventID     uint32
+	events          []timedEvent
+	worldEvent      worldEventRuntimeState
+	opsHub          *LiveOpsHub
 	rollState       uint64
 	peerIDsScratch  []netplay.PeerID
 	sortedPlayers   []*playerState
@@ -396,6 +405,7 @@ func (w *World) resetEncounter() error {
 		abilityCooldown: w.secToTicks(t.OpeningAbilitySec),
 	}
 	w.adds = nil
+	w.nextAddID = AddEntityBase
 	w.spawnVanguardAdds()
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
@@ -514,24 +524,24 @@ func (w *World) addParticipantWith(peer netplay.PeerID, name string, classIdx, g
 
 	sx, sz := spawnPosForIndex(len(w.players))
 	p := &playerState{
-		peerID:    peer,
+		peerID:     peer,
 		name:       name,
 		classIdx:   normClass,
 		gender:     gender % 2,
 		appearance: ap.Normalize(),
 		classDef:   classDef,
-		isBot:     isBot,
-		maxHealth: classDef.MaxHealth,
-		maxMana:   classDef.MaxMana,
-		x:         sx,
-		y:         0,
-		z:         sz,
-		yaw:       math.Pi,
-		stamina:   maxPlayerStamina,
-		energy:    40,
-		targetID:  BossEntityID,
-		sheet:     sheet,
-		caster:    caster,
+		isBot:      isBot,
+		maxHealth:  classDef.MaxHealth,
+		maxMana:    classDef.MaxMana,
+		x:          sx,
+		y:          0,
+		z:          sz,
+		yaw:        math.Pi,
+		stamina:    maxPlayerStamina,
+		energy:     40,
+		targetID:   BossEntityID,
+		sheet:      sheet,
+		caster:     caster,
 	}
 
 	caster.OnEvent = func(ev ability.Event) {
@@ -2497,8 +2507,9 @@ func (w *World) spawnMechanicHelpers(m *data.BossMechanic) {
 		ax := w.boss.x + float32(math.Cos(angle))*5.5
 		az := w.boss.z + float32(math.Sin(angle))*5.5
 		ax, az = clampArena(ax, az, w.arenaRadius-2.0)
+		// Summoned helpers respawn every rotation, so they grant XP only: gold or Aether Shards here would be an endless farm.
 		a := &addState{
-			entityID:      AddEntityBase + 20 + uint32(len(w.adds)),
+			entityID:      w.allocAddID(),
 			kind:          2,
 			level:         uint8(6 + w.difficulty*2),
 			name:          m.AddName,
@@ -2509,8 +2520,6 @@ func (w *World) spawnMechanicHelpers(m *data.BossMechanic) {
 			pulseCooldown: w.secToTicks(4.5),
 			mechanicID:    m.ID,
 			xp:            25,
-			gold:          15,
-			shards:        1,
 		}
 		if isOrb {
 			a.kind = 0
@@ -2999,13 +3008,13 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 		KeystoneLevel:  w.keystoneLevel,
 		AffixMask:      w.affixMask,
 		Boss:           bossSnap,
-		Adds:       adds,
-		Players:    players,
-		Events:     evs,
-		Drops:      drops,
-		NPCs:       npcs,
-		Pets:       pets,
-		WorldEvent: wePtr,
+		Adds:           adds,
+		Players:        players,
+		Events:         evs,
+		Drops:          drops,
+		NPCs:           npcs,
+		Pets:           pets,
+		WorldEvent:     wePtr,
 	}
 }
 
@@ -3059,7 +3068,8 @@ func (w *World) spawnVanguardAdds() {
 			continue
 		}
 		w.adds = append(w.adds, &addState{
-			entityID:      AddEntityBase + uint32(i),
+			entityID:      w.allocAddID(),
+			paidSlot:      vanguardPaidSlot + uint8(i),
 			kind:          kind,
 			level:         lvl,
 			name:          name,
@@ -3078,8 +3088,8 @@ func (w *World) spawnVanguardAdds() {
 	}
 }
 
+// spawnEncounterAdds adds the phase-2 crystals to the fight. Adds already alive (summoned cores, thralls, orbs) stay in play.
 func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
-	w.adds = nil
 	count := enc.AddCount
 	if count <= 0 {
 		count = 2
@@ -3099,8 +3109,10 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 			x = 6.5
 		}
 		z := float32(-3.0 + float64(i/2)*4.0)
+		slot := crystalPaidSlot + uint8(min(i, maxCrystalPaidSlots-1))
 		w.adds = append(w.adds, &addState{
-			entityID:      AddEntityBase + uint32(i),
+			entityID:      w.allocAddID(),
+			paidSlot:      slot,
 			kind:          0,
 			level:         lvl,
 			name:          enc.AddName,
@@ -3118,27 +3130,60 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 	}
 }
 
+// allocAddID hands out the next encounter add entity ID. IDs grow monotonically through one fight (resetEncounter rewinds them), so a crystal or summon never reuses the ID of an add the client still tracks; they stay in [AddEntityBase, wildMobEntityBase), and once that range is spent the allocator wraps and skips IDs held by live adds.
+func (w *World) allocAddID() uint32 {
+	id := w.nextAddID
+	for range wildMobEntityBase - AddEntityBase {
+		if id < AddEntityBase || id >= wildMobEntityBase {
+			id = AddEntityBase
+		}
+		if w.findAliveAdd(id) == nil {
+			break
+		}
+		id++
+	}
+	if id < AddEntityBase || id >= wildMobEntityBase {
+		id = AddEntityBase
+	}
+	w.nextAddID = id + 1
+	return id
+}
+
+// addKillEligible reports whether p earns a dungeon add kill: a human who is alive at the kill and has dealt damage or healing since the encounter last reset.
+func addKillEligible(p *playerState) bool {
+	if p.isBot || p.profile == nil || p.sheet.Value("health") <= 0 {
+		return false
+	}
+	return int64(p.damageDone)+int64(p.healingDone) > 0
+}
+
+// awardDungeonAddKill pays an add kill to every eligible party member. Adds with a paidSlot (vanguard pair, phase crystals) pay once per run, so restarting the encounter cannot respawn them for another payout.
 func (w *World) awardDungeonAddKill(a *addState) {
+	if a.paidSlot > 0 {
+		bit := uint64(1) << (a.paidSlot - 1)
+		if w.runPaidAdds&bit != 0 {
+			return
+		}
+		w.runPaidAdds |= bit
+	}
 	xp := a.xp
 	if xp <= 0 {
 		xp = 30
 	}
-	gold := a.gold
-	if gold <= 0 {
-		gold = 18
-	}
-	shards := a.shards
-	if shards <= 0 {
-		shards = 1
-	}
-	for _, p := range w.players {
-		if p.isBot || p.profile == nil {
+	gold := max(0, a.gold)
+	shards := max(0, a.shards)
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if !addKillEligible(p) {
 			continue
 		}
 		res := p.profile.OnOverworldKill(gold, xp, shards)
 		w.applyProfileStats(p, res.LeveledUp)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("+%dXP +%dG", res.XPGained, gold)
+		notice := fmt.Sprintf("+%dXP", res.XPGained)
+		if gold > 0 {
+			notice += fmt.Sprintf(" +%dG", gold)
+		}
 		if res.LeveledUp {
 			notice = fmt.Sprintf("升级 Lv.%d! +%dXP", p.profile.Level, res.XPGained)
 		}

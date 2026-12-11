@@ -218,7 +218,8 @@ func (w *World) spawnExplosiveOrb() {
 	ox := w.boss.x + float32(math.Cos(angle))*5.5
 	oz := w.boss.z + float32(math.Sin(angle))*5.5
 	ox, oz = clampArena(ox, oz, w.arenaRadius-2.0)
-	nextID := AddEntityBase + 20 + uint32(len(w.adds))
+	nextID := w.allocAddID()
+	// Explosive orbs respawn on a timer, so killing one grants XP only (no gold or Aether Shards).
 	w.adds = append(w.adds, &addState{
 		entityID:       nextID,
 		kind:           0,
@@ -234,8 +235,6 @@ func (w *World) spawnExplosiveOrb() {
 		explosiveTicks: w.secToTicks(explosiveOrbFuseSec),
 		shieldsBoss:    false,
 		xp:             25,
-		gold:           15,
-		shards:         1,
 	})
 	w.emitEvent(protocol.CombatEvent{
 		Kind:     protocol.EventPhaseChange,

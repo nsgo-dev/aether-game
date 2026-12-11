@@ -306,7 +306,8 @@ func TestFrostspireAddsShieldBossAndTabTargetShattersThem(t *testing.T) {
 		w.ApplyInput(hero, protocol.Input{CastSlot: 1})
 		w.Step()
 		snap := w.Snapshot()
-		if len(snap.Adds) == 2 && snap.Boss.Flags&protocol.BossFlagShielded != 0 {
+		// Vanguard adds still alive at the threshold stay in the fight next to the 2 crystals (phase 2 no longer wipes them).
+		if len(snap.Adds) >= 2 && snap.Boss.Flags&protocol.BossFlagShielded != 0 {
 			sawAddsAndShield = true
 			break
 		}
@@ -502,7 +503,7 @@ func (f *faultInjectStore) setSaveErr(err error) {
 }
 
 func (f *faultInjectStore) List() ([]progression.ProfileSnapshot, error) { return nil, nil }
-func (f *faultInjectStore) Delete(_ string) error                       { return nil }
+func (f *faultInjectStore) Delete(_ string) error                        { return nil }
 
 func TestPersistenceSafetyNeverOverwritesOnLoadOrRestoreFailure(t *testing.T) {
 	// 1. Store.Load error rejects AddPlayer and NEVER calls Store.Save

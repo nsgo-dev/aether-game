@@ -223,6 +223,7 @@ func (w *World) keystoneElapsedSec() float64 {
 func (w *World) configureRun(leader *playerState, wing uint8) {
 	w.abandonKeystoneRun()
 	w.rewards.run = keystoneRunState{}
+	w.runPaidAdds = 0
 	w.keystoneLevel = 0
 	if w.difficulty == data.DiffMythicPlus {
 		enc := w.bundle.EncounterByIndex(wing)
