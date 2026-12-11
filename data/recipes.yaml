@@ -41,6 +41,37 @@ recipes:
       - item: glacier-blade
         count: 1
 
+  # The shards spent (12 Gold each at the merchant) are worth more than twice the crafted item's sell price, so crafting to sell never beats selling the shards.
+  - id: craft-windstrider-boots
+    name: Stitch Windstrider Boots
+    description: Bind Anemo-charged shards into epic boots favored by Windrise scouts.
+    inputs:
+      - item: aether-shard
+        count: 16
+    outputs:
+      - item: windstrider-boots
+        count: 1
+
+  - id: craft-sunfire-band
+    name: Forge Sunfire Band
+    description: Fuse Amber Canyon sunstone into an epic astral ring.
+    inputs:
+      - item: aether-shard
+        count: 18
+    outputs:
+      - item: sunfire-band
+        count: 1
+
+  - id: craft-runic-vambraces
+    name: Inscribe Runic Vambraces
+    description: Etch Astral Citadel runes into epic bracers.
+    inputs:
+      - item: aether-shard
+        count: 18
+    outputs:
+      - item: runic-vambraces
+        count: 1
+
   - id: craft-seraphim-mantle
     name: Weave Seraphim Halo Mantle
     description: Spin five-star starlight silk into a celestial cloak.

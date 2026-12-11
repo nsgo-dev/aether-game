@@ -39,6 +39,9 @@ var QuestCatalogMeta = map[string]QuestMeta{
 	"side-merchant-supply":    {ID: "side-merchant-supply", Category: QuestCatSide, Region: "晨曦港集市", GiverNPC: "Merchant", RecommendedLv: 1, FastTravelIdx: 0, AutoTrack: false},
 	"side-wind-oculi":         {ID: "side-wind-oculi", Category: QuestCatSide, Region: "风起草原", GiverNPC: "QuestKeeper", RecommendedLv: 2, FastTravelIdx: 1, AutoTrack: false},
 	"side-blacksmith-mastery": {ID: "side-blacksmith-mastery", Category: QuestCatSide, Region: "晨曦港锻炉", GiverNPC: "Forgemaster", RecommendedLv: 2, FastTravelIdx: 0, AutoTrack: false},
+	"side-frost-expedition":   {ID: "side-frost-expedition", Category: QuestCatSide, Region: "龙脊雪原", GiverNPC: "QuestKeeper", RecommendedLv: 7, FastTravelIdx: 2, AutoTrack: false},
+	"side-amber-sentinels":    {ID: "side-amber-sentinels", Category: QuestCatSide, Region: "琥珀峡谷", GiverNPC: "QuestKeeper", RecommendedLv: 8, FastTravelIdx: 3, AutoTrack: false},
+	"side-wetland-temple":     {ID: "side-wetland-temple", Category: QuestCatSide, Region: "翡翠湖泽 · 沉没神庙", GiverNPC: "QuestKeeper", RecommendedLv: 9, FastTravelIdx: 1, AutoTrack: false},
 
 	// --- 日常任务 (Daily Commissions) ---
 	"daily-wild-patrol":   {ID: "daily-wild-patrol", Category: QuestCatDaily, Region: "风起草原", GiverNPC: "SanctuaryGuard", RecommendedLv: 1, FastTravelIdx: 1, AutoTrack: true},
@@ -47,14 +50,15 @@ var QuestCatalogMeta = map[string]QuestMeta{
 	"daily-social-bond":   {ID: "daily-social-bond", Category: QuestCatDaily, Region: "晨曦港", GiverNPC: "Merchant", RecommendedLv: 1, FastTravelIdx: 0, AutoTrack: false},
 
 	// --- 周常任务 (Weekly Challenges) ---
-	"weekly-dungeon-master": {ID: "weekly-dungeon-master", Category: QuestCatWeekly, Region: "团队秘境", GiverNPC: "DungeonGuide", RecommendedLv: 3, FastTravelIdx: 0, AutoTrack: true},
-	"weekly-wild-slayer":    {ID: "weekly-wild-slayer", Category: QuestCatWeekly, Region: "风起大陆", GiverNPC: "SanctuaryGuard", RecommendedLv: 3, FastTravelIdx: 1, AutoTrack: false},
-	"weekly-gear-forger":    {ID: "weekly-gear-forger", Category: QuestCatWeekly, Region: "晨曦港锻炉", GiverNPC: "Forgemaster", RecommendedLv: 2, FastTravelIdx: 0, AutoTrack: false},
+	"weekly-dungeon-master":  {ID: "weekly-dungeon-master", Category: QuestCatWeekly, Region: "团队秘境", GiverNPC: "DungeonGuide", RecommendedLv: 3, FastTravelIdx: 0, AutoTrack: true},
+	"weekly-wild-slayer":     {ID: "weekly-wild-slayer", Category: QuestCatWeekly, Region: "风起大陆", GiverNPC: "SanctuaryGuard", RecommendedLv: 3, FastTravelIdx: 1, AutoTrack: false},
+	"weekly-gear-forger":     {ID: "weekly-gear-forger", Category: QuestCatWeekly, Region: "晨曦港锻炉", GiverNPC: "Forgemaster", RecommendedLv: 2, FastTravelIdx: 0, AutoTrack: false},
+	"weekly-abyssal-sanctum": {ID: "weekly-abyssal-sanctum", Category: QuestCatWeekly, Region: "星穹深渊圣殿", GiverNPC: "DungeonGuide", RecommendedLv: 10, FastTravelIdx: 0, AutoTrack: false},
 
 	// --- 世界任务 (World Quests / Continental Bounties) ---
-	"world-windrise-elites": {ID: "world-windrise-elites", Category: QuestCatWorld, Region: "风起草原 · 遗迹", GiverNPC: "SanctuaryGuard", RecommendedLv: 4, FastTravelIdx: 1, AutoTrack: true},
+	"world-windrise-elites":  {ID: "world-windrise-elites", Category: QuestCatWorld, Region: "风起草原 · 遗迹", GiverNPC: "SanctuaryGuard", RecommendedLv: 4, FastTravelIdx: 1, AutoTrack: true},
 	"world-dragonfrost-boss": {ID: "world-dragonfrost-boss", Category: QuestCatWorld, Region: "龙脊雪原", GiverNPC: "QuestKeeper", RecommendedLv: 8, FastTravelIdx: 2, AutoTrack: false},
-	"world-amber-colossus":  {ID: "world-amber-colossus", Category: QuestCatWorld, Region: "琥珀峡谷", GiverNPC: "QuestKeeper", RecommendedLv: 9, FastTravelIdx: 3, AutoTrack: false},
+	"world-amber-colossus":   {ID: "world-amber-colossus", Category: QuestCatWorld, Region: "琥珀峡谷", GiverNPC: "QuestKeeper", RecommendedLv: 9, FastTravelIdx: 3, AutoTrack: false},
 }
 
 // MetaForQuest returns the QuestMeta for questID (falling back to Main Story defaults).

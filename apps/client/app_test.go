@@ -2796,8 +2796,8 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return state.hasSnap && p != nil && len(p.Quests) == 20
-	}, "initial profile sync with 20 quests")
+		return state.hasSnap && p != nil && len(p.Quests) == 24
+	}, "initial profile sync with 24 quests")
 
 	// 1. Live HUD Quest Tracker displays real active Main Story + live tracked Daily/World rows.
 	vm := state.hud.Get()

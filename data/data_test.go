@@ -31,14 +31,14 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if bundle.Items.Len() < 12 {
 		t.Fatalf("items count = %d, want >= 12", bundle.Items.Len())
 	}
-	if bundle.Recipes == nil || bundle.Recipes.Len() != 8 {
-		t.Fatalf("recipes count = %d, want 8", bundle.Recipes.Len())
+	if bundle.Recipes == nil || bundle.Recipes.Len() != 11 {
+		t.Fatalf("recipes count = %d, want 11", bundle.Recipes.Len())
 	}
 	if bundle.Loot == nil {
 		t.Fatal("expected compiled loot library")
 	}
-	if len(bundle.Quests.Quests) != 20 {
-		t.Fatalf("quests count = %d, want 20 across all 5 categories", len(bundle.Quests.Quests))
+	if len(bundle.Quests.Quests) != 24 {
+		t.Fatalf("quests count = %d, want 24 across all 5 categories", len(bundle.Quests.Quests))
 	}
 	var catCounts [5]int
 	for _, q := range bundle.Quests.Quests {
@@ -71,8 +71,8 @@ func TestLoadEmbeddedData(t *testing.T) {
 	if len(bundle.Talents.Talents) != 18 {
 		t.Fatalf("talents count = %d, want 18 (6 per class)", len(bundle.Talents.Talents))
 	}
-	if len(bundle.Shop.Items) != 19 {
-		t.Fatalf("shop items count = %d, want 19", len(bundle.Shop.Items))
+	if len(bundle.Shop.Items) != 23 {
+		t.Fatalf("shop items count = %d, want 23", len(bundle.Shop.Items))
 	}
 	for _, reqItem := range []string{"gem-ruby", "gem-sapphire", "gem-emerald", "gem-topaz", "gem-amethyst", "gem-diamond", "scroll-haste", "potion-purify", "crystal-hearth"} {
 		if _, ok := bundle.Items.Item(reqItem); !ok {

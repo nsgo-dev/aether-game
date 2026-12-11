@@ -2478,8 +2478,8 @@ func TestCaptureQuestSystemAudit(t *testing.T) {
 
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return state.hasSnap && state.hasLastProfile && state.session != nil && p != nil && len(p.Quests) == 20
-	}, "initial hub + 20 quests sync")
+		return state.hasSnap && state.hasLastProfile && state.session != nil && p != nil && len(p.Quests) == 24
+	}, "initial hub + 24 quests sync")
 
 	// Accept and complete side-trainer-visit (Talk ClassTrainer + Trainer Blessing) so
 	// both the live HUD Tracker and the Side Quest tab showcase live ReadyClaim state!
