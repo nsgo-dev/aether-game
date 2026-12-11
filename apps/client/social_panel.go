@@ -18,16 +18,6 @@ type guildMember struct {
 	online bool
 }
 
-type mailEntry struct {
-	from     string
-	date     string
-	title    string
-	body     string
-	crystals int
-	gold     int
-	claimed  bool
-}
-
 func defaultGuildMembers() []guildMember {
 	return []guildMember{
 		{name: "铁砧", rank: "会长", class: "战士", level: 45, online: true},
@@ -36,37 +26,6 @@ func defaultGuildMembers() []guildMember {
 		{name: "白芷", rank: "成员", class: "祭司", level: 44, online: true},
 		{name: "霜刃", rank: "成员", class: "潜行者", level: 47, online: false},
 		{name: "琥珀糖", rank: "新人", class: "法师", level: 39, online: false},
-	}
-}
-
-func defaultMails() []mailEntry {
-	return []mailEntry{
-		{
-			from:     "系统",
-			date:     "12/09",
-			title:    "3.2 版本更新维护补偿",
-			body:     "旅者您好，3.2 版本维护已完成，感谢您的耐心等待。附件为维护补偿，请及时领取。",
-			crystals: 300,
-		},
-		{
-			from:  "拍卖行",
-			date:  "12/08",
-			title: "出售成功：琥珀铁矿 ×20",
-			body:  "你的拍品已售出，扣除 5% 手续费后所得金币见附件。",
-			gold:  240,
-		},
-		{
-			from:  "公会 · 晨星守望",
-			date:  "12/09",
-			title: "今晚 20:00 开荒潮汐神殿",
-			body:  "集合石在天穹城，记得带水抗药和修理费。坦克请提前 10 分钟到。",
-		},
-		{
-			from:  "岚雀",
-			date:  "12/07",
-			title: "周末一起刷潮汐神殿？",
-			body:  "我缺一个队友，你来的话掉落的护手归你~",
-		},
 	}
 }
 
@@ -83,8 +42,8 @@ func zhClassShort(classIdx uint8) string {
 
 func (a *clientApp) unclaimedMailCount() int {
 	n := 0
-	for _, m := range a.mails {
-		if (m.crystals > 0 || m.gold > 0) && !m.claimed {
+	for _, m := range a.activeMails() {
+		if (m.Crystals > 0 || m.Gold > 0 || m.ItemID != "") && !m.Claimed {
 			n++
 		}
 	}
@@ -674,82 +633,6 @@ func (a *clientApp) socialModal() core.Node {
 		guildNodes[i] = guildMemberSlot(i)
 	}
 
-	mailRow := func(idx int) core.Node {
-		return core.Show{
-			When: func() bool { return idx < len(a.mails) },
-			Then: func(*core.Scope) core.Node {
-				return base.Button{
-					TestID:  fmt.Sprintf("mail-row-%d", idx),
-					OnPress: func(core.PressEvent) { a.selectedMail.Set(idx) },
-					StyleFunc: func() core.Style {
-						_ = a.socialVer.Get()
-						sel := a.selectedMail.Get() == idx
-						bg := aeCreamCard
-						border := aeCreamBorder
-						bw := core.Points(1)
-						if sel {
-							bg = aeCreamSelBg
-							border = aeGoldBorder
-							bw = 1.8
-						}
-						return core.Style{
-							Background:   bg,
-							BorderWidth:  bw,
-							BorderColor:  border,
-							CornerRadius: 12,
-							Padding:      core.Symmetric(10, 12),
-							Gap:          3,
-						}
-					},
-					Children: []core.Node{
-						core.View{
-							Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween},
-							Children: []core.Node{
-								core.Text{
-									ContentFunc: func() string {
-										if idx >= len(a.mails) {
-											return ""
-										}
-										return a.mails[idx].from
-									},
-									Style: core.Style{Color: aeTextSubOnCr, FontSize: 11},
-								},
-								core.Text{
-									ContentFunc: func() string {
-										_ = a.socialVer.Get()
-										if idx >= len(a.mails) {
-											return ""
-										}
-										m := a.mails[idx]
-										if (m.crystals > 0 || m.gold > 0) && !m.claimed {
-											return m.date + " · 附件"
-										}
-										return m.date
-									},
-									Style: core.Style{Color: aeGoldDarkText, FontSize: 11, FontWeight: core.FontWeightBold},
-								},
-							},
-						},
-						core.Text{
-							ContentFunc: func() string {
-								if idx >= len(a.mails) {
-									return ""
-								}
-								return a.mails[idx].title
-							},
-							Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
-						},
-					},
-				}
-			},
-		}
-	}
-
-	mailRows := make([]core.Node, 4)
-	for i := range 4 {
-		mailRows[i] = mailRow(i)
-	}
-
 	body := core.View{
 		Style: core.Style{FlexGrow: 1, Gap: 10},
 		Children: []core.Node{
@@ -1012,144 +895,11 @@ func (a *clientApp) socialModal() core.Node {
 					}
 				},
 			},
-			// Tab 2: Mail
+			// Tab 2: Authoritative Server Mailbox
 			core.Show{
 				When: func() bool { return a.socialTab.Get() == 2 },
 				Then: func(*core.Scope) core.Node {
-					return core.View{
-						Style: core.Style{Direction: core.Row, Gap: 14},
-						Children: []core.Node{
-							core.View{
-								Style:    core.Style{Width: core.Pt(255), Gap: 7},
-								Children: mailRows,
-							},
-							core.View{
-								Style: core.Style{
-									Width:        core.Pt(475),
-									Background:   aeCreamCard,
-									BorderWidth:  1,
-									BorderColor:  aeCreamBorder,
-									CornerRadius: 14,
-									Padding:      core.All(18),
-									Gap:          10,
-								},
-								Children: []core.Node{
-									core.Text{
-										ContentFunc: func() string {
-											i := a.selectedMail.Get()
-											if i < 0 || i >= len(a.mails) {
-												return ""
-											}
-											return fmt.Sprintf("来自 %s · %s", a.mails[i].from, a.mails[i].date)
-										},
-										Style: core.Style{Color: aeTextSubOnCr, FontSize: 12},
-									},
-									core.Text{
-										ContentFunc: func() string {
-											i := a.selectedMail.Get()
-											if i < 0 || i >= len(a.mails) {
-												return ""
-											}
-											return a.mails[i].title
-										},
-										Style: core.Style{Color: aeNavy, FontSize: 19, FontWeight: core.FontWeightBold},
-									},
-									core.Text{
-										ContentFunc: func() string {
-											i := a.selectedMail.Get()
-											if i < 0 || i >= len(a.mails) {
-												return ""
-											}
-											return a.mails[i].body
-										},
-										Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13},
-									},
-									core.Show{
-										When: func() bool {
-											_ = a.socialVer.Get()
-											i := a.selectedMail.Get()
-											return i >= 0 && i < len(a.mails) && (a.mails[i].crystals > 0 || a.mails[i].gold > 0)
-										},
-										Then: func(*core.Scope) core.Node {
-											return core.View{
-												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, Padding: core.Edges{Top: 10}},
-												Children: []core.Node{
-													core.View{
-														Style: core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
-														Children: []core.Node{
-															core.Text{
-																ContentFunc: func() string {
-																	i := a.selectedMail.Get()
-																	if i < 0 || i >= len(a.mails) {
-																		return ""
-																	}
-																	m := a.mails[i]
-																	if m.crystals > 0 {
-																		return fmt.Sprintf("星辉结晶 ×%d", m.crystals)
-																	}
-																	return fmt.Sprintf("%d 金", m.gold)
-																},
-																Style: core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold},
-															},
-														},
-													},
-													base.Button{
-														TestID: "mail-claim-btn",
-														OnPress: func(core.PressEvent) {
-															i := a.selectedMail.Get()
-															if i < 0 || i >= len(a.mails) || a.mails[i].claimed {
-																return
-															}
-															a.mails[i].claimed = true
-															if a.mails[i].crystals > 0 {
-																a.crystals.Set(a.crystals.Get() + a.mails[i].crystals)
-																a.appendLocalSystemChat(fmt.Sprintf("已领取邮件附件：星辉结晶 ×%d", a.mails[i].crystals))
-															}
-															if a.mails[i].gold > 0 {
-																a.bonusGold += a.mails[i].gold
-																a.appendLocalSystemChat(fmt.Sprintf("已领取邮件附件：%d 金", a.mails[i].gold))
-															}
-															a.socialVer.Set(a.socialVer.Get() + 1)
-															a.checkAchievements()
-														},
-														StyleFunc: func() core.Style {
-															_ = a.socialVer.Get()
-															i := a.selectedMail.Get()
-															if i >= 0 && i < len(a.mails) && a.mails[i].claimed {
-																return core.Style{Background: aeCreamPillBg, CornerRadius: 999, Padding: core.Symmetric(7, 16)}
-															}
-															return core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(7, 18)}
-														},
-														Children: []core.Node{
-															core.Text{
-																ContentFunc: func() string {
-																	_ = a.socialVer.Get()
-																	i := a.selectedMail.Get()
-																	if i >= 0 && i < len(a.mails) && a.mails[i].claimed {
-																		return "已领取"
-																	}
-																	return "领取附件"
-																},
-																StyleFunc: func() core.Style {
-																	_ = a.socialVer.Get()
-																	i := a.selectedMail.Get()
-																	col := aeNavyIvory
-																	if i >= 0 && i < len(a.mails) && a.mails[i].claimed {
-																		col = core.RGB(0x2f7d4f)
-																	}
-																	return core.Style{Color: col, FontSize: 12.5, FontWeight: core.FontWeightBold}
-																},
-															},
-														},
-													},
-												},
-											}
-										},
-									},
-								},
-							},
-						},
-					}
+					return a.mailTabView("")
 				},
 			},
 		},

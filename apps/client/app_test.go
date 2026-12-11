@@ -1439,7 +1439,21 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 		t.Fatal("expected Hub session to connect")
 	}
 
-	// 1. Social Modal: Claim Mail crystals (+300) and Guild donation.
+	waitForEcon := func(cond func() bool, desc string) {
+		t.Helper()
+		dl := time.Now().Add(4 * time.Second)
+		for time.Now().Before(dl) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+	waitForEcon(func() bool { return state.activeEconomy() != nil }, "initial server Economy sync")
+
+	// 1. Social Modal: Claim authoritative Mail crystals (+300) and AH payout gold (+240).
 	crystalsBefore := state.crystals.Get()
 	app.Press("id:dock-social")
 	app.Advance(time.Second / 30)
@@ -1449,20 +1463,15 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 	app.Press("id:social-tab-2")
 	app.Advance(time.Second / 30)
 	app.Press("id:mail-claim-btn")
-	app.Advance(time.Second / 30)
-	if state.crystals.Get() != crystalsBefore+300 {
-		t.Fatalf("expected mail claim to grant +300 crystals, before=%d after=%d", crystalsBefore, state.crystals.Get())
-	}
+	waitForEcon(func() bool { return state.crystals.Get() == crystalsBefore+300 }, "server mail +300 crystals claim")
+
 	// Claim mail 1 (+240 gold) so player has plenty of gold for Auction House.
 	app.Press("id:mail-row-1")
 	app.Advance(time.Second / 30)
 	app.Press("id:mail-claim-btn")
-	app.Advance(time.Second / 30)
-	if state.totalGold() < 240 {
-		t.Fatalf("expected mail gold claim to increase totalGold >= 240, got %d", state.totalGold())
-	}
+	waitForEcon(func() bool { return state.totalGold() >= 240 }, "server mail +240 gold claim")
 
-	// 2. Auction House: filter Consumables & buyout item.
+	// 2. Auction House: filter Consumables & buyout item (server-authoritative!).
 	app.Press("id:dock-auction")
 	app.Advance(time.Second / 30)
 	if app.Find("id:auction-modal") == nil {
@@ -1472,10 +1481,7 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 	app.Advance(time.Second / 30)
 	goldBeforeAH := state.totalGold()
 	app.Press("id:auction-buy-0")
-	app.Advance(time.Second / 30)
-	if state.totalGold() >= goldBeforeAH {
-		t.Fatalf("expected Auction House buyout to spend gold: before=%d after=%d", goldBeforeAH, state.totalGold())
-	}
+	waitForEcon(func() bool { return state.totalGold() < goldBeforeAH }, "server Auction House buyout spending gold")
 
 	// 3. Shop & Starlight Wish: 10-pull gacha deducts 1600 crystals & renders 10 result cards.
 	app.Press("id:dock-shop")
@@ -2924,4 +2930,105 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 		vm := state.hud.Get()
 		return vm.zone == protocol.ZoneDungeon && vm.isRaid && len(vm.partyMembers) == 10
 	}, "entering 10-player Raid via Raid Finder Ready Check")
+}
+
+func TestEconomyCurrenciesAuctionTradeAndMailUI(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "economy-hub-ui-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+
+	waitFor(func() bool { return state.activeEconomy() != nil }, "initial Economy sync")
+
+	// 1. Open Economy Center -> verify all 4 tabs (拍卖行 / 货币账本 / 玩家交易 / 邮箱收发).
+	app.Press("id:dock-auction")
+	app.Advance(time.Second / 30)
+	for i := range 4 {
+		if app.Find(fmt.Sprintf("id:auction-tab-%d", i)) == nil {
+			t.Fatalf("missing Economy tab auction-tab-%d", i)
+		}
+	}
+
+	// 2. Tab 1 (货币账本): exchange Valor -> Gold (+120G).
+	app.Press("id:auction-tab-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:econ-currency-view") == nil || app.Find("id:econ-ex-btn-0") == nil {
+		t.Fatal("expected currency ledger and exchange buttons")
+	}
+	goldPre := state.totalGold()
+	valorPre := state.activeEconomy().Valor
+	app.Press("id:econ-ex-btn-0")
+	waitFor(func() bool {
+		return state.totalGold() == goldPre+120 && state.activeEconomy().Valor == valorPre-50
+	}, "Valor -> Gold currency exchange")
+
+	// 3. Tab 0 (拍卖行): Post unbound Bag item -> Cross-Realm Settle -> Mail receives Gold!
+	app.Press("id:auction-tab-0")
+	app.Advance(time.Second / 30)
+	app.Press("id:auction-sub-1")
+	app.Advance(time.Second / 30)
+	if app.Find("id:auction-post-btn-0") == nil {
+		t.Fatal("expected unbound bag items in 寄售背包物品 sub-tab")
+	}
+	app.Press("id:auction-post-btn-0")
+	waitFor(func() bool {
+		ah := state.activeAuctions()
+		return len(ah) > 0 && ah[0].IsMine
+	}, "posting bag item to Auction House")
+	app.Press("id:auction-settle-0")
+	waitFor(func() bool {
+		ms := state.activeMails()
+		return len(ms) > 0 && strings.Contains(ms[0].Subject, "寄售成交") && ms[0].Gold > 0
+	}, "settling Auction House listing into Mail payout")
+
+	// 4. Tab 2 (玩家交易): Open trade with 铁砧-风鸣群岛 -> offer 50G + bag item -> Lock -> Confirm!
+	app.Press("id:auction-tab-2")
+	app.Advance(time.Second / 30)
+	app.Press("id:trade-partner-0")
+	waitFor(func() bool { return state.activeTrade() != nil }, "opening trade with 铁砧-风鸣群岛")
+	app.Press("id:trade-gold-50")
+	waitFor(func() bool {
+		tr := state.activeTrade()
+		return tr != nil && tr.MyGold == 50
+	}, "adding 50G to trade offer")
+	goldBeforeTrade := state.totalGold()
+	app.Press("id:trade-lock-btn")
+	waitFor(func() bool {
+		tr := state.activeTrade()
+		return tr != nil && tr.MyLocked && tr.PartnerLocked
+	}, "locking both sides of trade")
+	app.Press("id:trade-confirm-btn")
+	waitFor(func() bool {
+		return state.activeTrade() == nil && state.totalGold() == goldBeforeTrade-50
+	}, "completing atomic trade")
+
+	// 5. Tab 3 (邮箱收发): Claim All non-COD attachments + pay COD letter!
+	app.Press("id:auction-tab-3")
+	app.Advance(time.Second / 30)
+	goldBeforeMail := state.totalGold()
+	app.Press("id:econ-mail-claim-all-btn")
+	waitFor(func() bool { return state.totalGold() > goldBeforeMail }, "Claim All Mail attachments")
 }

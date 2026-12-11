@@ -49,6 +49,11 @@ func (a *clientApp) doGachaPull(count int) {
 		return
 	}
 	a.crystals.Set(cur - cost)
+	if count >= 10 {
+		a.sendEconomyCmd(protocol.EconActSpendCrystals1600)
+	} else {
+		a.sendEconomyCmd(protocol.EconActSpendCrystals160)
+	}
 	out := make([]gachaPull, 0, count)
 	gotFive := ""
 	for range count {

@@ -58,8 +58,8 @@ func (a *clientApp) achievementList() []achievementItem {
 	}
 	gold := a.totalGold()
 	claimedMail := 0
-	for _, m := range a.mails {
-		if m.claimed {
+	for _, m := range a.activeMails() {
+		if m.Claimed {
 			claimedMail++
 		}
 	}

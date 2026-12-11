@@ -136,6 +136,7 @@ type ProfileSnapshot struct {
 	RandomDungeonClears int                      `json:"randomDungeonClears,omitempty"`
 	DailyRandomClaimed  bool                     `json:"dailyRandomClaimed,omitempty"`
 	Instance            InstanceState            `json:"instance,omitempty"`
+	Economy             EconomyState             `json:"economy,omitempty"`
 	Guild               GuildState               `json:"guild,omitempty"`
 	Friends            []FriendRecord           `json:"friends,omitempty"`
 	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
@@ -204,6 +205,7 @@ type Profile struct {
 	DailyRandomClaimed  bool
 	LastRandomWing      int8 // -1 when none rolled yet; avoids repeating consecutive random wings
 	Instance            InstanceState
+	Economy             EconomyState
 	Guild               GuildState
 	Friends            []FriendRecord
 	FriendRequests     []FriendRequestRecord
@@ -377,6 +379,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	now := time.Now()
 	p.initQuestTracking(now)
 	p.initInstanceState(now)
+	p.initEconomyState()
 	p.Friends = defaultSeedFriends()
 	p.FriendRequests = defaultSeedFriendRequests()
 
@@ -1249,6 +1252,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		RandomDungeonClears: p.RandomDungeonClears,
 		DailyRandomClaimed:  p.DailyRandomClaimed,
 		Instance:            p.Instance,
+		Economy:             cloneEconomyState(p.Economy),
 		Guild:               p.Guild,
 		Friends:           friendsCopy,
 		FriendRequests:    reqsCopy,
@@ -1363,6 +1367,8 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.LastRandomWing = -1
 	p.Instance = snap.Instance
 	p.EnsureInstanceCycle(time.Now())
+	p.Economy = cloneEconomyState(snap.Economy)
+	p.EnsureEconomyInitialized()
 	p.Guild = snap.Guild
 	if len(snap.Friends) > 0 {
 		p.Friends = make([]FriendRecord, len(snap.Friends))

@@ -1,0 +1,704 @@
+package progression
+
+import (
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+)
+
+const (
+	DefaultStartCrystals = 2400
+	DefaultStartValor    = 120
+	DefaultStartHonor    = 80
+	MailPostageGold      = 5
+	AuctionFeePct        = 5
+)
+
+// CurrencyExchangeDef describes one authoritative currency conversion or supply exchange.
+type CurrencyExchangeDef struct {
+	ID          string
+	Title       string
+	Desc        string
+	CostKind    string // "valor" | "honor" | "crystals" | "gold"
+	CostAmount  int
+	RewardKind  string // "gold" | "crystals" | "item" | "bundle"
+	RewardItem  string
+	RewardCount int
+	ExtraItem   string
+	ExtraCount  int
+}
+
+// CurrencyExchangeCatalog holds the 5 authoritative economy currency exchange offers.
+var CurrencyExchangeCatalog = [5]CurrencyExchangeDef{
+	{
+		ID:          "valor-to-gold",
+		Title:       "勇气点数 → 帝国金币袋",
+		Desc:        "消耗 50 勇气点数兑换 120 金币",
+		CostKind:    "valor",
+		CostAmount:  50,
+		RewardKind:  "gold",
+		RewardCount: 120,
+	},
+	{
+		ID:          "valor-to-shards",
+		Title:       "勇气点数 → 以太碎片礼盒",
+		Desc:        "消耗 40 勇气点数兑换 以太碎片 ×6（强化必备）",
+		CostKind:    "valor",
+		CostAmount:  40,
+		RewardKind:  "item",
+		RewardItem:  "aether-shard",
+		RewardCount: 6,
+	},
+	{
+		ID:          "honor-to-consumables",
+		Title:       "荣誉徽章 → 战备药剂包",
+		Desc:        "消耗 35 荣誉徽章兑换 狂怒药剂 ×2 + 强效生命药水 ×3",
+		CostKind:    "honor",
+		CostAmount:  35,
+		RewardKind:  "bundle",
+		RewardItem:  "elixir-fury",
+		RewardCount: 2,
+		ExtraItem:   "health-potion",
+		ExtraCount:  3,
+	},
+	{
+		ID:          "crystals-to-gold",
+		Title:       "星辉结晶 → 金币兑换",
+		Desc:        "消耗 100 星辉结晶兑换 150 金币",
+		CostKind:    "crystals",
+		CostAmount:  100,
+		RewardKind:  "gold",
+		RewardCount: 150,
+	},
+	{
+		ID:          "gold-to-crystals",
+		Title:       "金币 → 星辉结晶兑换",
+		Desc:        "消耗 200 金币兑换 100 星辉结晶",
+		CostKind:    "gold",
+		CostAmount:  200,
+		RewardKind:  "crystals",
+		RewardCount: 100,
+	},
+}
+
+// AuctionRecord is one persisted Auction House listing.
+type AuctionRecord struct {
+	ID            uint16 `json:"id"`
+	ItemID        string `json:"itemId"`
+	Count         uint16 `json:"count"`
+	Seller        string `json:"seller"`
+	Realm         string `json:"realm"`
+	Bid           uint32 `json:"bid"`
+	Buyout        uint32 `json:"buyout"`
+	HighestBidder string `json:"highestBidder,omitempty"`
+	HoursLeft     uint8  `json:"hoursLeft"`
+	IsMine        bool   `json:"isMine,omitempty"`
+}
+
+// MailRecord is one persisted mailbox letter with optional currency/item/COD attachments.
+type MailRecord struct {
+	ID        uint16 `json:"id"`
+	Sender    string `json:"sender"`
+	Date      string `json:"date"`
+	Subject   string `json:"subject"`
+	Body      string `json:"body"`
+	Gold      uint32 `json:"gold,omitempty"`
+	Crystals  uint16 `json:"crystals,omitempty"`
+	ItemID    string `json:"itemId,omitempty"`
+	ItemCount uint16 `json:"itemCount,omitempty"`
+	CODGold   uint32 `json:"codGold,omitempty"`
+	Read      bool   `json:"read,omitempty"`
+	Claimed   bool   `json:"claimed,omitempty"`
+}
+
+// EconomyState persists multi-currency balances, Auction House market state, and Mailbox.
+type EconomyState struct {
+	Initialized   bool            `json:"initialized"`
+	Crystals      int             `json:"crystals"`
+	Valor         int             `json:"valor"`
+	Honor         int             `json:"honor"`
+	NextAuctionID uint16          `json:"nextAuctionId"`
+	NextMailID    uint16          `json:"nextMailId"`
+	Auctions      []AuctionRecord `json:"auctions,omitempty"`
+	Mails         []MailRecord    `json:"mails,omitempty"`
+}
+
+func defaultSeedAuctions() []AuctionRecord {
+	return []AuctionRecord{
+		{ID: 1, ItemID: "dragonscale-gauntlets", Count: 1, Seller: "铁砧", Realm: "风鸣群岛", Bid: 240, Buyout: 320, HoursLeft: 12},
+		{ID: 2, ItemID: "phoenix-ember-charm", Count: 1, Seller: "星语", Realm: "星陨之巅", Bid: 520, Buyout: 680, HoursLeft: 36},
+		{ID: 3, ItemID: "crimson-signet", Count: 1, Seller: "霜刃", Realm: "龙脊雪域", Bid: 195, Buyout: 260, HoursLeft: 24},
+		{ID: 4, ItemID: "windwing-cloak", Count: 1, Seller: "岚雀", Realm: "风鸣群岛", Bid: 105, Buyout: 140, HoursLeft: 18},
+		{ID: 5, ItemID: "aether-shard", Count: 5, Seller: "白芷", Realm: "翡翠圣域", Bid: 55, Buyout: 75, HoursLeft: 6},
+		{ID: 6, ItemID: "health-potion", Count: 5, Seller: "月见草", Realm: "翡翠圣域", Bid: 28, Buyout: 40, HoursLeft: 24},
+		{ID: 7, ItemID: "mana-potion", Count: 5, Seller: "清露", Realm: "龙脊雪域", Bid: 28, Buyout: 40, HoursLeft: 24},
+		{ID: 8, ItemID: "astral-greatsword", Count: 1, Seller: "刻晴", Realm: "星陨之巅", Bid: 330, Buyout: 420, HoursLeft: 8},
+	}
+}
+
+func defaultSeedMails() []MailRecord {
+	return []MailRecord{
+		{
+			ID:       1,
+			Sender:   "系统",
+			Date:     "12/11",
+			Subject:  "3.2 版本更新维护补偿",
+			Body:     "旅者您好，3.2 版本维护已完成，感谢您的耐心等待。附件为维护补偿，请及时领取。",
+			Crystals: 300,
+		},
+		{
+			ID:      2,
+			Sender:  "拍卖行",
+			Date:    "12/10",
+			Subject: "出售成功：以太强化碎片 ×12",
+			Body:    "你的跨服拍品已由风鸣群岛冒险者拍下，扣除 5% 手续费后所得金币见附件。",
+			Gold:    240,
+		},
+		{
+			ID:      3,
+			Sender:  "公会 · 晨星守望",
+			Date:    "12/11",
+			Subject: "今晚 20:00 开荒星穹深渊圣殿",
+			Body:    "集合石在晨曦港，请带好狂怒药剂、星光大餐和修理费，双坦请提前 10 分钟进组。",
+		},
+		{
+			ID:      4,
+			Sender:  "岚雀",
+			Date:    "12/10",
+			Subject: "周末一起刷潮汐神殿 M+？",
+			Body:    "我手里有一把 +7 钥匙，你来当主坦的话掉落装备都优先让你~",
+		},
+		{
+			ID:        5,
+			Sender:    "铁砧-风鸣群岛",
+			Date:      "12/11",
+			Subject:   "【付费取件】以太碎片 ×4",
+			Body:      "刚在星陨之巅挖到的以太碎片，按行会优惠价 50 金寄给你，付清即刻入包！",
+			ItemID:    "aether-shard",
+			ItemCount: 4,
+			CODGold:   50,
+		},
+	}
+}
+
+func (p *Profile) initEconomyState() {
+	p.Economy = EconomyState{
+		Initialized:   true,
+		Crystals:      DefaultStartCrystals,
+		Valor:         DefaultStartValor,
+		Honor:         DefaultStartHonor,
+		NextAuctionID: 100,
+		NextMailID:    100,
+		Auctions:      defaultSeedAuctions(),
+		Mails:         defaultSeedMails(),
+	}
+}
+
+// EnsureEconomyInitialized backfills default economy balances, Auction House
+// listings, and starter Mailbox for legacy profiles saved before economy existed.
+func (p *Profile) EnsureEconomyInitialized() {
+	if p.Economy.Initialized {
+		if p.Economy.NextAuctionID < 100 {
+			p.Economy.NextAuctionID = 100
+		}
+		if p.Economy.NextMailID < 100 {
+			p.Economy.NextMailID = 100
+		}
+		return
+	}
+	p.initEconomyState()
+}
+
+func cloneEconomyState(src EconomyState) EconomyState {
+	dst := src
+	if len(src.Auctions) > 0 {
+		dst.Auctions = make([]AuctionRecord, len(src.Auctions))
+		copy(dst.Auctions, src.Auctions)
+	} else {
+		dst.Auctions = nil
+	}
+	if len(src.Mails) > 0 {
+		dst.Mails = make([]MailRecord, len(src.Mails))
+		copy(dst.Mails, src.Mails)
+	} else {
+		dst.Mails = nil
+	}
+	return dst
+}
+
+// ItemMarketValue computes a fair Auction House / Player Trade baseline value in Gold.
+func (p *Profile) ItemMarketValue(itemID string, count int) int {
+	if count < 1 {
+		count = 1
+	}
+	unit := ItemSellPrice(p.bundle, itemID)
+	if unit < 6 {
+		unit = 6
+	}
+	return unit * count * 2
+}
+
+// GrantDungeonCurrencies awards Valor Points and Honor Marks upon Dungeon/Raid clears.
+func (p *Profile) GrantDungeonCurrencies(diff uint8, isRaid bool) (valor, honor int) {
+	p.EnsureEconomyInitialized()
+	switch diff % data.DifficultyCount {
+	case data.DiffHeroic:
+		valor, honor = 75, 45
+	case data.DiffMythic:
+		valor, honor = 120, 75
+	case data.DiffMythicPlus:
+		valor, honor = 160, 100
+	default:
+		valor, honor = 40, 25
+	}
+	if isRaid {
+		valor = valor * 3 / 2
+		honor = honor * 3 / 2
+	}
+	p.Economy.Valor += valor
+	p.Economy.Honor += honor
+	return valor, honor
+}
+
+// SpendCrystals authoritatively deducts Starlight Crystals (e.g. for Starlight Wish).
+func (p *Profile) SpendCrystals(amount int) error {
+	p.EnsureEconomyInitialized()
+	if amount <= 0 {
+		return fmt.Errorf("progression: invalid crystal spend %d", amount)
+	}
+	if p.Economy.Crystals < amount {
+		return fmt.Errorf("progression: need %d crystals, have %d", amount, p.Economy.Crystals)
+	}
+	p.Economy.Crystals -= amount
+	return nil
+}
+
+// ExchangeCurrency executes one authoritative Currency Exchange offer.
+func (p *Profile) ExchangeCurrency(offerIdx int) (string, error) {
+	p.EnsureEconomyInitialized()
+	if offerIdx < 0 || offerIdx >= len(CurrencyExchangeCatalog) {
+		return "", fmt.Errorf("progression: invalid currency exchange index %d", offerIdx)
+	}
+	ex := CurrencyExchangeCatalog[offerIdx]
+	switch ex.CostKind {
+	case "valor":
+		if p.Economy.Valor < ex.CostAmount {
+			return "", fmt.Errorf("勇气点数不足（需要 %d，当前 %d）", ex.CostAmount, p.Economy.Valor)
+		}
+		p.Economy.Valor -= ex.CostAmount
+	case "honor":
+		if p.Economy.Honor < ex.CostAmount {
+			return "", fmt.Errorf("荣誉徽章不足（需要 %d，当前 %d）", ex.CostAmount, p.Economy.Honor)
+		}
+		p.Economy.Honor -= ex.CostAmount
+	case "crystals":
+		if p.Economy.Crystals < ex.CostAmount {
+			return "", fmt.Errorf("星辉结晶不足（需要 %d，当前 %d）", ex.CostAmount, p.Economy.Crystals)
+		}
+		p.Economy.Crystals -= ex.CostAmount
+	case "gold":
+		if p.Gold < ex.CostAmount {
+			return "", fmt.Errorf("金币不足（需要 %d，当前 %d）", ex.CostAmount, p.Gold)
+		}
+		p.Gold -= ex.CostAmount
+	default:
+		return "", fmt.Errorf("progression: unsupported cost currency %q", ex.CostKind)
+	}
+
+	switch ex.RewardKind {
+	case "gold":
+		p.Gold += ex.RewardCount
+		return fmt.Sprintf("兑换成功：+%d 金币", ex.RewardCount), nil
+	case "crystals":
+		p.Economy.Crystals += ex.RewardCount
+		return fmt.Sprintf("兑换成功：+%d 星辉结晶", ex.RewardCount), nil
+	case "item":
+		if _, err := p.Bag.Add(ex.RewardItem, ex.RewardCount); err != nil {
+			// Deliver via mail if bag is full so currency is never lost.
+			p.PushMail(MailRecord{
+				Sender:    "货币兑换官",
+				Date:      time.Now().Format("01/02"),
+				Subject:   "兑换补发：" + ex.Title,
+				Body:      "由于行囊已满，您兑换的道具已通过系统邮件寄出，请查收。",
+				ItemID:    ex.RewardItem,
+				ItemCount: uint16(ex.RewardCount),
+			})
+			return "兑换成功：背包已满，已发至邮箱", nil
+		}
+		return fmt.Sprintf("兑换成功：%s", ex.Title), nil
+	case "bundle":
+		_, _ = p.Bag.Add(ex.RewardItem, ex.RewardCount)
+		if ex.ExtraItem != "" && ex.ExtraCount > 0 {
+			_, _ = p.Bag.Add(ex.ExtraItem, ex.ExtraCount)
+		}
+		return fmt.Sprintf("兑换成功：%s", ex.Title), nil
+	}
+	return "兑换成功", nil
+}
+
+// PushMail appends a new mail to the front of the character's mailbox, keeping at
+// most protocol.MaxMailItems entries (preferring to evict claimed/read letters).
+func (p *Profile) PushMail(m MailRecord) {
+	p.EnsureEconomyInitialized()
+	if m.ID == 0 {
+		m.ID = p.Economy.NextMailID
+		p.Economy.NextMailID++
+	}
+	if m.Date == "" {
+		m.Date = time.Now().Format("01/02")
+	}
+	p.Economy.Mails = append([]MailRecord{m}, p.Economy.Mails...)
+	for len(p.Economy.Mails) > protocol.MaxMailItems {
+		dropIdx := len(p.Economy.Mails) - 1
+		for i := len(p.Economy.Mails) - 1; i >= 0; i-- {
+			cand := p.Economy.Mails[i]
+			if cand.Claimed || (cand.Gold == 0 && cand.Crystals == 0 && cand.ItemID == "") {
+				dropIdx = i
+				break
+			}
+		}
+		p.Economy.Mails = append(p.Economy.Mails[:dropIdx], p.Economy.Mails[dropIdx+1:]...)
+	}
+}
+
+// BuyoutAuction purchases listing idx at its Buyout price, deducting Gold on the
+// server and delivering the real item directly to the character's Mailbox!
+func (p *Profile) BuyoutAuction(idx int) (AuctionRecord, error) {
+	p.EnsureEconomyInitialized()
+	if idx < 0 || idx >= len(p.Economy.Auctions) {
+		return AuctionRecord{}, fmt.Errorf("无效拍品编号")
+	}
+	rec := p.Economy.Auctions[idx]
+	if rec.IsMine {
+		return AuctionRecord{}, fmt.Errorf("无法拍下自己上架的商品")
+	}
+	cost := int(rec.Buyout)
+	if strings.EqualFold(rec.HighestBidder, p.Name) && rec.Bid < rec.Buyout {
+		cost = int(rec.Buyout - rec.Bid)
+	}
+	if p.Gold < cost {
+		return AuctionRecord{}, fmt.Errorf("金币不足（需 %d 金，当前持有 %d 金）", cost, p.Gold)
+	}
+	p.Gold -= cost
+	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
+
+	itemName := rec.ItemID
+	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
+		itemName = def.Name
+	}
+	p.PushMail(MailRecord{
+		Sender:    "拍卖行",
+		Date:      time.Now().Format("01/02"),
+		Subject:   fmt.Sprintf("一口价成交：%s ×%d", itemName, rec.Count),
+		Body:      fmt.Sprintf("你以 %d 金拍下来自 %s-%s 的【%s】×%d，请领取附件入包。", rec.Buyout, rec.Seller, rec.Realm, itemName, rec.Count),
+		ItemID:    rec.ItemID,
+		ItemCount: rec.Count,
+	})
+	return rec, nil
+}
+
+// BidAuction places a +10% competitive bid on listing idx. If the new bid reaches
+// Buyout, it completes immediately and delivers the item to Mail.
+func (p *Profile) BidAuction(idx int) (AuctionRecord, bool, error) {
+	p.EnsureEconomyInitialized()
+	if idx < 0 || idx >= len(p.Economy.Auctions) {
+		return AuctionRecord{}, false, fmt.Errorf("无效拍品编号")
+	}
+	rec := p.Economy.Auctions[idx]
+	if rec.IsMine {
+		return AuctionRecord{}, false, fmt.Errorf("无法对自己上架的商品竞价")
+	}
+	inc := max(uint32(10), rec.Bid/10)
+	newBid := rec.Bid + inc
+	if newBid >= rec.Buyout {
+		won, err := p.BuyoutAuction(idx)
+		return won, true, err
+	}
+	charge := int(newBid)
+	if strings.EqualFold(rec.HighestBidder, p.Name) {
+		charge = int(newBid - rec.Bid)
+	}
+	if p.Gold < charge {
+		return AuctionRecord{}, false, fmt.Errorf("金币不足（竞价需 %d 金，当前持有 %d 金）", charge, p.Gold)
+	}
+	p.Gold -= charge
+	rec.Bid = newBid
+	rec.HighestBidder = p.Name
+	p.Economy.Auctions[idx] = rec
+	return rec, false, nil
+}
+
+// PostAuctionFromBag lists an unbound Bag item on the cross-realm Auction House,
+// charging a 5% deposit (min 2 Gold) and removing the stack from the Bag.
+func (p *Profile) PostAuctionFromBag(bagSlot int) (AuctionRecord, error) {
+	p.EnsureEconomyInitialized()
+	if len(p.Economy.Auctions) >= protocol.MaxAuctionListings {
+		return AuctionRecord{}, fmt.Errorf("拍卖行当前挂单已满（最多 %d 件）", protocol.MaxAuctionListings)
+	}
+	if bagSlot < 0 || bagSlot >= BagSize {
+		return AuctionRecord{}, fmt.Errorf("无效背包格子")
+	}
+	st := p.Bag.Slot(bagSlot)
+	if st.Empty() {
+		return AuctionRecord{}, fmt.Errorf("该背包格为空")
+	}
+	if p.BagBound[bagSlot] {
+		return AuctionRecord{}, fmt.Errorf("已绑定物品无法上架拍卖行")
+	}
+	buyout := p.ItemMarketValue(st.Item, st.Count)
+	if buyout < 20 {
+		buyout = 20
+	}
+	bid := buyout * 80 / 100
+	deposit := max(2, buyout*AuctionFeePct/100)
+	if p.Gold < deposit {
+		return AuctionRecord{}, fmt.Errorf("押金不足（上架需 %d 金押金）", deposit)
+	}
+	itemID := st.Item
+	qty := st.Count
+	if _, err := p.Bag.RemoveAt(bagSlot, qty); err != nil {
+		return AuctionRecord{}, err
+	}
+	p.Gold -= deposit
+	rec := AuctionRecord{
+		ID:        p.Economy.NextAuctionID,
+		ItemID:    itemID,
+		Count:     uint16(qty),
+		Seller:    p.Name,
+		Realm:     LocalRealmName,
+		Bid:       uint32(bid),
+		Buyout:    uint32(buyout),
+		HoursLeft: 24,
+		IsMine:    true,
+	}
+	p.Economy.NextAuctionID++
+	p.Economy.Auctions = append([]AuctionRecord{rec}, p.Economy.Auctions...)
+	return rec, nil
+}
+
+// CancelAuction cancels a player-owned listing and returns the item via Mail.
+func (p *Profile) CancelAuction(idx int) (AuctionRecord, error) {
+	p.EnsureEconomyInitialized()
+	if idx < 0 || idx >= len(p.Economy.Auctions) {
+		return AuctionRecord{}, fmt.Errorf("无效拍品编号")
+	}
+	rec := p.Economy.Auctions[idx]
+	if !rec.IsMine {
+		return AuctionRecord{}, fmt.Errorf("只能下架自己的寄售商品")
+	}
+	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
+	itemName := rec.ItemID
+	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
+		itemName = def.Name
+	}
+	p.PushMail(MailRecord{
+		Sender:    "拍卖行",
+		Date:      time.Now().Format("01/02"),
+		Subject:   fmt.Sprintf("已下架退回：%s ×%d", itemName, rec.Count),
+		Body:      "你取消了该件拍品的寄售，原物品已通过邮件退回。",
+		ItemID:    rec.ItemID,
+		ItemCount: rec.Count,
+	})
+	return rec, nil
+}
+
+// SettlePlayerAuction simulates a cross-realm adventurer purchasing the player's
+// listing at Buyout, deducting the 5% AH fee and delivering net Gold via Mail.
+func (p *Profile) SettlePlayerAuction(idx int) (AuctionRecord, int, error) {
+	p.EnsureEconomyInitialized()
+	if idx < 0 || idx >= len(p.Economy.Auctions) {
+		return AuctionRecord{}, 0, fmt.Errorf("无效拍品编号")
+	}
+	rec := p.Economy.Auctions[idx]
+	if !rec.IsMine {
+		return AuctionRecord{}, 0, fmt.Errorf("只能结算自己的寄售商品")
+	}
+	p.Economy.Auctions = append(p.Economy.Auctions[:idx], p.Economy.Auctions[idx+1:]...)
+	fee := int(rec.Buyout) * AuctionFeePct / 100
+	netGold := max(1, int(rec.Buyout)-fee)
+	buyerRealm := ConnectedRealms[int(rec.ID)%len(ConnectedRealms)]
+	if buyerRealm == LocalRealmName {
+		buyerRealm = "风鸣群岛"
+	}
+	itemName := rec.ItemID
+	if def, ok := p.bundle.Items.Item(rec.ItemID); ok {
+		itemName = def.Name
+	}
+	p.PushMail(MailRecord{
+		Sender:  "拍卖行",
+		Date:    time.Now().Format("01/02"),
+		Subject: fmt.Sprintf("寄售成交：%s ×%d", itemName, rec.Count),
+		Body:    fmt.Sprintf("来自 %s 的冒险者以 %d 金拍下了你的【%s】×%d，扣除 5%% 手续费（%d 金）后实得 %d 金。", buyerRealm, rec.Buyout, itemName, rec.Count, fee, netGold),
+		Gold:    uint32(netGold),
+	})
+	return rec, netGold, nil
+}
+
+// RefreshAuctionMarket keeps player-owned listings and refills cross-realm catalog listings.
+func (p *Profile) RefreshAuctionMarket() {
+	p.EnsureEconomyInitialized()
+	var mine []AuctionRecord
+	for _, a := range p.Economy.Auctions {
+		if a.IsMine {
+			mine = append(mine, a)
+		}
+	}
+	seeded := defaultSeedAuctions()
+	out := make([]AuctionRecord, 0, len(mine)+len(seeded))
+	out = append(out, mine...)
+	for _, s := range seeded {
+		if len(out) >= protocol.MaxAuctionListings {
+			break
+		}
+		out = append(out, s)
+	}
+	p.Economy.Auctions = out
+}
+
+// ClaimMail collects Gold, Crystals, and Item attachments from mail idx (charging
+// CODGold first if the letter is Cash-on-Delivery).
+func (p *Profile) ClaimMail(idx int) (string, error) {
+	p.EnsureEconomyInitialized()
+	if idx < 0 || idx >= len(p.Economy.Mails) {
+		return "", fmt.Errorf("无效邮件编号")
+	}
+	m := &p.Economy.Mails[idx]
+	m.Read = true
+	if m.Claimed || (m.Gold == 0 && m.Crystals == 0 && m.ItemID == "") {
+		return "", fmt.Errorf("该邮件没有可领取的附件")
+	}
+	if m.CODGold > 0 {
+		if p.Gold < int(m.CODGold) {
+			return "", fmt.Errorf("付费取件金币不足（需支付 %d 金，当前持有 %d 金）", m.CODGold, p.Gold)
+		}
+		p.Gold -= int(m.CODGold)
+	}
+	var parts []string
+	if m.Gold > 0 {
+		p.Gold += int(m.Gold)
+		parts = append(parts, fmt.Sprintf("+%d 金", m.Gold))
+	}
+	if m.Crystals > 0 {
+		p.Economy.Crystals += int(m.Crystals)
+		parts = append(parts, fmt.Sprintf("+%d 星辉结晶", m.Crystals))
+	}
+	if m.ItemID != "" && m.ItemCount > 0 {
+		if _, err := p.Bag.Add(m.ItemID, int(m.ItemCount)); err != nil {
+			// Rollback COD payment if bag is full.
+			if m.CODGold > 0 {
+				p.Gold += int(m.CODGold)
+			}
+			if m.Gold > 0 {
+				p.Gold -= int(m.Gold)
+			}
+			if m.Crystals > 0 {
+				p.Economy.Crystals -= int(m.Crystals)
+			}
+			return "", fmt.Errorf("行囊已满，请先整理背包再领取物品附件")
+		}
+		itemName := m.ItemID
+		if def, ok := p.bundle.Items.Item(m.ItemID); ok {
+			itemName = def.Name
+		}
+		parts = append(parts, fmt.Sprintf("%s ×%d", itemName, m.ItemCount))
+	}
+	m.Claimed = true
+	if m.CODGold > 0 {
+		return fmt.Sprintf("付费取件成功（-%d 金）：%s", m.CODGold, strings.Join(parts, " · ")), nil
+	}
+	return "已领取邮件附件：" + strings.Join(parts, " · "), nil
+}
+
+// ClaimAllMails claims every non-COD mail with unclaimed attachments.
+func (p *Profile) ClaimAllMails() (claimed, totalGold, totalCrystals, totalItems int) {
+	p.EnsureEconomyInitialized()
+	for i := range p.Economy.Mails {
+		m := &p.Economy.Mails[i]
+		if m.Claimed || m.CODGold > 0 {
+			continue
+		}
+		if m.Gold == 0 && m.Crystals == 0 && m.ItemID == "" {
+			continue
+		}
+		g, c, ic := int(m.Gold), int(m.Crystals), int(m.ItemCount)
+		if _, err := p.ClaimMail(i); err == nil {
+			claimed++
+			totalGold += g
+			totalCrystals += c
+			if ic > 0 {
+				totalItems += ic
+			}
+		}
+	}
+	return claimed, totalGold, totalCrystals, totalItems
+}
+
+// DeleteMail removes mail idx cleanly (unpaid COD letters are returned without charge).
+func (p *Profile) DeleteMail(idx int) error {
+	p.EnsureEconomyInitialized()
+	if idx < 0 || idx >= len(p.Economy.Mails) {
+		return fmt.Errorf("无效邮件编号")
+	}
+	p.Economy.Mails = append(p.Economy.Mails[:idx], p.Economy.Mails[idx+1:]...)
+	return nil
+}
+
+// SendMail deducts postage (5G), optional Gold, and optional unbound Bag item,
+// returning the sent MailRecord payload so the server can deliver it to a live
+// peer or generate an NPC cross-realm receipt.
+func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int) (MailRecord, error) {
+	p.EnsureEconomyInitialized()
+	recipient = strings.TrimSpace(recipient)
+	if recipient == "" {
+		return MailRecord{}, fmt.Errorf("收件人不能为空")
+	}
+	if gold < 0 || codGold < 0 {
+		return MailRecord{}, fmt.Errorf("金额无效")
+	}
+	if codGold > 0 && bagSlot < 0 {
+		return MailRecord{}, fmt.Errorf("付费取件必须附带一件背包物品")
+	}
+	totalCost := MailPostageGold + gold
+	if p.Gold < totalCost {
+		return MailRecord{}, fmt.Errorf("金币不足（邮资 %d 金 + 附带 %d 金，当前持有 %d 金）", MailPostageGold, gold, p.Gold)
+	}
+	var itemID string
+	var itemQty uint16
+	if bagSlot >= 0 {
+		if bagSlot >= BagSize {
+			return MailRecord{}, fmt.Errorf("无效背包格子")
+		}
+		st := p.Bag.Slot(bagSlot)
+		if st.Empty() {
+			return MailRecord{}, fmt.Errorf("所选背包格为空")
+		}
+		if p.BagBound[bagSlot] {
+			return MailRecord{}, fmt.Errorf("已绑定物品无法邮寄")
+		}
+		itemID = st.Item
+		itemQty = uint16(st.Count)
+		if _, err := p.Bag.RemoveAt(bagSlot, st.Count); err != nil {
+			return MailRecord{}, err
+		}
+	}
+	p.Gold -= totalCost
+	subject := fmt.Sprintf("来自 %s-%s 的信件", p.Name, LocalRealmName)
+	body := fmt.Sprintf("冒险者 %s 通过跨服驿站寄来一封信件。", p.Name)
+	if codGold > 0 {
+		subject = fmt.Sprintf("【付费取件】来自 %s", p.Name)
+		body = fmt.Sprintf("需支付 %d 金领取附件道具。", codGold)
+	}
+	return MailRecord{
+		Sender:    p.Name + "-" + LocalRealmName,
+		Date:      time.Now().Format("01/02"),
+		Subject:   subject,
+		Body:      body,
+		Gold:      uint32(gold),
+		ItemID:    itemID,
+		ItemCount: itemQty,
+		CODGold:   uint32(codGold),
+	}, nil
+}

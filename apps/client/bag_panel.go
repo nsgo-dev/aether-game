@@ -1098,39 +1098,45 @@ func (a *clientApp) bagModal() core.Node {
 								},
 							},
 							core.View{
-								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9},
 								Children: []core.Node{
 									core.Text{
 										TestID: "bag-shard-count",
 										ContentFunc: func() string {
-											return fmt.Sprintf("◆ %d", shardCountInProfile(a.profileSig.Get()))
+											return fmt.Sprintf("碎片 %d", shardCountInProfile(a.profileSig.Get()))
 										},
-										Style: core.Style{Color: core.RGB(0x6d28d9), FontSize: 12, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: core.RGB(0x0f766e), FontSize: 11, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										TestID: "bag-valor-count",
+										ContentFunc: func() string {
+											if ec := a.activeEconomy(); ec != nil {
+												return fmt.Sprintf("勇气 %d · 荣誉 %d", ec.Valor, ec.Honor)
+											}
+											return ""
+										},
+										Style: core.Style{Color: core.RGB(0x1d4ed8), FontSize: 11, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										TestID: "bag-crystal-count",
+										ContentFunc: func() string {
+											if ec := a.activeEconomy(); ec != nil {
+												return fmt.Sprintf("结晶 %d", ec.Crystals)
+											}
+											return fmt.Sprintf("结晶 %d", a.crystals.Get())
+										},
+										Style: core.Style{Color: core.RGB(0x6d28d9), FontSize: 11, FontWeight: core.FontWeightBold},
 									},
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
 										Children: []core.Node{
 											core.Text{
 												ContentFunc: func() string {
-													return fmt.Sprintf("%d", a.profileSig.Get().Gold)
+													return fmt.Sprintf("%d", a.totalGold())
 												},
-												Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
+												Style: core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
 											},
 											coinDot(0xeab308),
-											core.Text{
-												ContentFunc: func() string {
-													return fmt.Sprintf("%d", (a.profileSig.Get().XP/3)%100)
-												},
-												Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
-											},
-											coinDot(0x94a3b8),
-											core.Text{
-												ContentFunc: func() string {
-													return fmt.Sprintf("%d", (a.profileSig.Get().XP*7)%100)
-												},
-												Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold},
-											},
-											coinDot(0xd97706),
 										},
 									},
 								},

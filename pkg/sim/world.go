@@ -128,6 +128,7 @@ type playerState struct {
 	mountedID     uint8 // 0 = on foot, 1..5 = active mount ID
 	lastClear     *protocol.DungeonClearView
 	queue         lfgQueueState
+	trade         *tradeSessionState
 }
 
 type bossState struct {

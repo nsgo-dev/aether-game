@@ -98,6 +98,47 @@ const (
 	CmdTrainerAction    uint8 = 41 // Arg = TrainerAct* sub-action (upgrade-skill/upgrade-all/talent/bless/switch-class)
 	CmdQuestAction      uint8 = 42 // Arg = QuestAct* sub-action (accept/abandon/claim/track/talk/batch/refresh/daily-bonus)
 	CmdInstanceAction   uint8 = 43 // Arg = InstanceAct* sub-action (enter-5p/enter-raid/resume/next-boss/reset/vault/key-level)
+	CmdEconomyAction    uint8 = 44 // Arg = EconAct* sub-action (auction buyout/bid/post/cancel/settle, mail claim/delete/send, currency exchange)
+	CmdTradeAction      uint8 = 45 // Arg = TradeAct* sub-action (open partner, add/remove bag item, gold, lock, confirm, cancel)
+)
+
+// Sub-action arguments for CmdEconomyAction.
+const (
+	EconActBuyoutBase        uint8 = 0   // 0..15 -> buyout auction listing index 0..15
+	EconActBidBase           uint8 = 16  // 16..31 -> place +10% bid on auction listing index 0..15
+	EconActCancelAHBase      uint8 = 32  // 32..47 -> cancel player-owned auction listing index 0..15
+	EconActSettleAHBase      uint8 = 48  // 48..63 -> settle player-owned auction sale (cross-realm buyer)
+	EconActPostBagBase       uint8 = 64  // 64..111 -> list bag slot 0..47 on Auction House
+	EconActClaimMailBase     uint8 = 128 // 128..143 -> claim attachment (or pay COD) for mail index 0..15
+	EconActDeleteMailBase    uint8 = 144 // 144..159 -> delete mail index 0..15
+	EconActClaimAllMail      uint8 = 160 // claim all non-COD mail attachments in inbox
+	EconActSendQuickMail0    uint8 = 161 // 161..164 -> send 50G quick mail to friend 0..3
+	EconActExchangeBase      uint8 = 180 // 180..189 -> currency exchange offer index 0..9
+	EconActSpendCrystals160  uint8 = 190 // deduct 160 Crystals (single Starlight Wish)
+	EconActSpendCrystals1600 uint8 = 191 // deduct 1600 Crystals (10-pull Starlight Wish)
+	EconActRefreshAH         uint8 = 195 // refresh cross-realm Auction House market listings
+)
+
+// Sub-action arguments for CmdTradeAction.
+const (
+	TradeActOpenPartnerBase uint8 = 0  // 0..7 -> open direct trade with trader/peer index 0..7
+	TradeActAddBagSlotBase  uint8 = 16 // 16..63 -> add bag slot 0..47 to my trade offer
+	TradeActRemoveOfferBase uint8 = 64 // 64..67 -> remove my trade offer slot 0..3
+	TradeActAddGold50       uint8 = 80 // add +50 Gold to my trade offer
+	TradeActAddGold200      uint8 = 81 // add +200 Gold to my trade offer
+	TradeActClearGold       uint8 = 82 // reset my offered Gold to 0
+	TradeActLock            uint8 = 90 // toggle lock on my trade offer
+	TradeActConfirm         uint8 = 91 // execute atomic swap when both sides are locked
+	TradeActCancel          uint8 = 92 // cancel active trade cleanly
+)
+
+// Protocol limits for economy payloads.
+const (
+	MaxAuctionListings = 16
+	MaxMailItems       = 16
+	MaxTradeItems      = 4
+	MaxMailSubjectLen  = 96
+	MaxMailBodyLen     = 220
 )
 
 // Sub-action arguments for CmdInstanceAction.
@@ -986,6 +1027,67 @@ type InstanceProgressView struct {
 	DungeonVaultClaimed bool      // true once weekly 5-player Dungeon Vault chest is claimed
 }
 
+// AuctionListingView describes one active cross-realm Auction House listing.
+type AuctionListingView struct {
+	ID            uint16
+	ItemID        string
+	Count         uint16
+	Seller        string
+	Realm         string
+	Bid           uint32
+	Buyout        uint32
+	HighestBidder string
+	HoursLeft     uint8
+	IsMine        bool
+}
+
+// MailView describes one authoritative mailbox letter with optional currencies,
+// item attachment, and COD (Cash on Delivery) price.
+type MailView struct {
+	ID        uint16
+	Sender    string
+	Date      string
+	Subject   string
+	Body      string
+	Gold      uint32
+	Crystals  uint16
+	ItemID    string
+	ItemCount uint16
+	CODGold   uint32
+	Read      bool
+	Claimed   bool
+}
+
+// TradeItemView describes one item placed on either side of a live Trade table.
+type TradeItemView struct {
+	BagSlot uint8
+	ItemID  string
+	Count   uint16
+}
+
+// TradeView replicates the active two-sided direct player/trader trade session.
+type TradeView struct {
+	PartnerName   string
+	PartnerRealm  string
+	MyGold        uint32
+	PartnerGold   uint32
+	MyLocked      bool
+	PartnerLocked bool
+	MyItems       []TradeItemView
+	PartnerItems  []TradeItemView
+}
+
+// EconomyView bundles authoritative multi-currencies, Auction House listings,
+// Mailbox letters, and any active direct Trade session.
+type EconomyView struct {
+	Crystals uint32
+	Valor    uint32
+	Honor    uint32
+	Auctions []AuctionListingView
+	Mails    []MailView
+	Trade    *TradeView
+}
+
 // ProfileUpdate carries one character's progression summary from server to its owning client.
 type ProfileUpdate struct {
 	Level               uint16
@@ -1031,6 +1133,7 @@ type ProfileUpdate struct {
 	Buyback             []BuybackView
 	DailyBonusClaimed   bool
 	InstanceProgress    *InstanceProgressView
+	Economy             *EconomyView
 }
 
 // EncodeJoin serializes a Join request.
@@ -2191,6 +2294,99 @@ func EncodeProfile(p ProfileUpdate) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, ip.RaidLockoutID)
 		buf = append(buf, ip.SelectedKeyLevel, ip.BestKeyLevel, ip.WeeklyClears)
 	}
+	if p.Economy == nil {
+		buf = append(buf, 0)
+	} else {
+		ec := p.Economy
+		ecFlag := uint8(1)
+		if ec.Trade != nil {
+			ecFlag |= 2
+		}
+		buf = append(buf, ecFlag)
+		buf = binary.LittleEndian.AppendUint32(buf, ec.Crystals)
+		buf = binary.LittleEndian.AppendUint32(buf, ec.Valor)
+		buf = binary.LittleEndian.AppendUint32(buf, ec.Honor)
+		ah := ec.Auctions
+		if len(ah) > MaxAuctionListings {
+			ah = ah[:MaxAuctionListings]
+		}
+		buf = append(buf, uint8(len(ah)))
+		for _, a := range ah {
+			buf = binary.LittleEndian.AppendUint16(buf, a.ID)
+			buf = appendString(buf, clampStr(a.ItemID, MaxItemIDLen))
+			buf = binary.LittleEndian.AppendUint16(buf, a.Count)
+			buf = appendString(buf, clampStr(a.Seller, MaxNameLen))
+			buf = appendString(buf, clampStr(a.Realm, MaxNameLen))
+			buf = binary.LittleEndian.AppendUint32(buf, a.Bid)
+			buf = binary.LittleEndian.AppendUint32(buf, a.Buyout)
+			buf = appendString(buf, clampStr(a.HighestBidder, MaxNameLen))
+			aFlags := a.HoursLeft & 0x7F
+			if a.IsMine {
+				aFlags |= 0x80
+			}
+			buf = append(buf, aFlags)
+		}
+		mails := ec.Mails
+		if len(mails) > MaxMailItems {
+			mails = mails[:MaxMailItems]
+		}
+		buf = append(buf, uint8(len(mails)))
+		for _, m := range mails {
+			buf = binary.LittleEndian.AppendUint16(buf, m.ID)
+			buf = appendString(buf, clampStr(m.Sender, MaxNameLen))
+			buf = appendString(buf, clampStr(m.Date, 16))
+			buf = appendString(buf, clampStr(m.Subject, MaxMailSubjectLen))
+			buf = appendString(buf, clampStr(m.Body, MaxMailBodyLen))
+			buf = binary.LittleEndian.AppendUint32(buf, m.Gold)
+			buf = binary.LittleEndian.AppendUint16(buf, m.Crystals)
+			buf = appendString(buf, clampStr(m.ItemID, MaxItemIDLen))
+			buf = binary.LittleEndian.AppendUint16(buf, m.ItemCount)
+			buf = binary.LittleEndian.AppendUint32(buf, m.CODGold)
+			mFlag := uint8(0)
+			if m.Read {
+				mFlag |= 1
+			}
+			if m.Claimed {
+				mFlag |= 2
+			}
+			buf = append(buf, mFlag)
+		}
+		if ec.Trade != nil {
+			tr := ec.Trade
+			buf = appendString(buf, clampStr(tr.PartnerName, MaxNameLen))
+			buf = appendString(buf, clampStr(tr.PartnerRealm, MaxNameLen))
+			buf = binary.LittleEndian.AppendUint32(buf, tr.MyGold)
+			buf = binary.LittleEndian.AppendUint32(buf, tr.PartnerGold)
+			tFlag := uint8(0)
+			if tr.MyLocked {
+				tFlag |= 1
+			}
+			if tr.PartnerLocked {
+				tFlag |= 2
+			}
+			buf = append(buf, tFlag)
+			myIt := tr.MyItems
+			if len(myIt) > MaxTradeItems {
+				myIt = myIt[:MaxTradeItems]
+			}
+			buf = append(buf, uint8(len(myIt)))
+			for _, it := range myIt {
+				buf = append(buf, it.BagSlot)
+				buf = appendString(buf, clampStr(it.ItemID, MaxItemIDLen))
+				buf = binary.LittleEndian.AppendUint16(buf, it.Count)
+			}
+			pIt := tr.PartnerItems
+			if len(pIt) > MaxTradeItems {
+				pIt = pIt[:MaxTradeItems]
+			}
+			buf = append(buf, uint8(len(pIt)))
+			for _, it := range pIt {
+				buf = append(buf, it.BagSlot)
+				buf = appendString(buf, clampStr(it.ItemID, MaxItemIDLen))
+				buf = binary.LittleEndian.AppendUint16(buf, it.Count)
+			}
+		}
+	}
 	return buf
 }
 
@@ -2771,6 +2967,183 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			return ProfileUpdate{}, err
 		}
 		out.InstanceProgress = ip
+	}
+	if len(r.b) > 0 {
+		ecFlag, err := r.readU8()
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		if ecFlag&1 != 0 {
+			ec := &EconomyView{}
+			if ec.Crystals, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ec.Valor, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			if ec.Honor, err = r.readU32(); err != nil {
+				return ProfileUpdate{}, err
+			}
+			ahCount, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			if int(ahCount) > MaxAuctionListings {
+				return ProfileUpdate{}, ErrLimitExceed
+			}
+			if ahCount > 0 {
+				ec.Auctions = make([]AuctionListingView, ahCount)
+				for i := range int(ahCount) {
+					var a AuctionListingView
+					if a.ID, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if a.ItemID, err = r.readString(MaxItemIDLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if a.Count, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if a.Seller, err = r.readString(MaxNameLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if a.Realm, err = r.readString(MaxNameLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if a.Bid, err = r.readU32(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if a.Buyout, err = r.readU32(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if a.HighestBidder, err = r.readString(MaxNameLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					aFlags, err := r.readU8()
+					if err != nil {
+						return ProfileUpdate{}, err
+					}
+					a.HoursLeft = aFlags & 0x7F
+					a.IsMine = aFlags&0x80 != 0
+					ec.Auctions[i] = a
+				}
+			}
+			mailCount, err := r.readU8()
+			if err != nil {
+				return ProfileUpdate{}, err
+			}
+			if int(mailCount) > MaxMailItems {
+				return ProfileUpdate{}, ErrLimitExceed
+			}
+			if mailCount > 0 {
+				ec.Mails = make([]MailView, mailCount)
+				for i := range int(mailCount) {
+					var m MailView
+					if m.ID, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.Sender, err = r.readString(MaxNameLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.Date, err = r.readString(16); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.Subject, err = r.readString(MaxMailSubjectLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.Body, err = r.readString(MaxMailBodyLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.Gold, err = r.readU32(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.Crystals, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.ItemID, err = r.readString(MaxItemIDLen); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.ItemCount, err = r.readU16(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					if m.CODGold, err = r.readU32(); err != nil {
+						return ProfileUpdate{}, err
+					}
+					mFlag, err := r.readU8()
+					if err != nil {
+						return ProfileUpdate{}, err
+					}
+					m.Read = mFlag&1 != 0
+					m.Claimed = mFlag&2 != 0
+					ec.Mails[i] = m
+				}
+			}
+			if ecFlag&2 != 0 {
+				tr := &TradeView{}
+				if tr.PartnerName, err = r.readString(MaxNameLen); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if tr.PartnerRealm, err = r.readString(MaxNameLen); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if tr.MyGold, err = r.readU32(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if tr.PartnerGold, err = r.readU32(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				tFlag, err := r.readU8()
+				if err != nil {
+					return ProfileUpdate{}, err
+				}
+				tr.MyLocked = tFlag&1 != 0
+				tr.PartnerLocked = tFlag&2 != 0
+				myCnt, err := r.readU8()
+				if err != nil {
+					return ProfileUpdate{}, err
+				}
+				if int(myCnt) > MaxTradeItems {
+					return ProfileUpdate{}, ErrLimitExceed
+				}
+				if myCnt > 0 {
+					tr.MyItems = make([]TradeItemView, myCnt)
+					for i := range int(myCnt) {
+						if tr.MyItems[i].BagSlot, err = r.readU8(); err != nil {
+							return ProfileUpdate{}, err
+						}
+						if tr.MyItems[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
+							return ProfileUpdate{}, err
+						}
+						if tr.MyItems[i].Count, err = r.readU16(); err != nil {
+							return ProfileUpdate{}, err
+						}
+					}
+				}
+				pCnt, err := r.readU8()
+				if err != nil {
+					return ProfileUpdate{}, err
+				}
+				if int(pCnt) > MaxTradeItems {
+					return ProfileUpdate{}, ErrLimitExceed
+				}
+				if pCnt > 0 {
+					tr.PartnerItems = make([]TradeItemView, pCnt)
+					for i := range int(pCnt) {
+						if tr.PartnerItems[i].BagSlot, err = r.readU8(); err != nil {
+							return ProfileUpdate{}, err
+						}
+						if tr.PartnerItems[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
+							return ProfileUpdate{}, err
+						}
+						if tr.PartnerItems[i].Count, err = r.readU16(); err != nil {
+							return ProfileUpdate{}, err
+						}
+					}
+				}
+				ec.Trade = tr
+			}
+			out.Economy = ec
+		}
 	}
 	return out, nil
 }

@@ -2800,3 +2800,127 @@ func TestCaptureMatchmakingAudit(t *testing.T) {
 	stepFrames(8)
 	savePNG("04_cross_realm_party_active_hud")
 }
+
+// TestCaptureEconomyAudit captures 4 real macOS Metal screenshots of the
+// Economy System (Auction House with live Bid/Buyout, Multi-Currency Ledger &
+// Exchange, Two-Sided Player/Cross-Realm Trading, and Authoritative Mailbox
+// with COD & Compose).
+//
+// Run with:
+//   AETHER_ECONOMY_AUDIT_DIR=/tmp/economy_audit nsgo test -target macos -timeout 60s -v -run TestCaptureEconomyAudit ./apps/client
+func TestCaptureEconomyAudit(t *testing.T) {
+	outDir := os.Getenv("AETHER_ECONOMY_AUDIT_DIR")
+	if outDir == "" {
+		t.Skip("set AETHER_ECONOMY_AUDIT_DIR to capture economy visual audit PNGs")
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatalf("mkdir %s: %v", outDir, err)
+	}
+
+	var state *clientApp
+	var uiScope *core.Scope
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		uiScope = cx
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          "economy-audit-room",
+			name:          "星澜",
+			classIdx:      0,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760))
+	postUI := func(fn func()) {
+		done := make(chan struct{})
+		uiScope.Post(func() {
+			defer close(done)
+			fn()
+		})
+		<-done
+	}
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		for range 160 {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(15 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	stepFrames := func(n int) {
+		time.Sleep(time.Duration(n) * 45 * time.Millisecond)
+	}
+	savePNG := func(name string) {
+		t.Helper()
+		raw := app.CapturePNG()
+		if len(raw) == 0 {
+			t.Fatalf("CapturePNG %s returned empty bytes", name)
+		}
+		if err := os.WriteFile(filepath.Join(outDir, name+".png"), raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		t.Logf("captured %s.png", name)
+	}
+
+	waitFor(func() bool {
+		return state.hasSnap && state.hasLastProfile && state.session != nil && state.activeEconomy() != nil
+	}, "initial hub + Economy sync")
+
+	// Claim Mail 1 (+240G) & Deposit 100G to Bank vault before opening modals (no core.Scroll mounted yet).
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimMailBase + 1})
+	waitFor(func() bool { return state.totalGold() >= 300 }, "claiming starter AH payout mail")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdBankAction, Arg: protocol.BankActDepositGold100})
+	// Place a real competitive bid on listing 3 (windwing-cloak) so "领先：星澜" displays in AH!
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActBidBase + 3})
+	waitFor(func() bool {
+		ah := state.activeAuctions()
+		return len(ah) > 3 && ah[3].HighestBidder == "星澜"
+	}, "placing AH bid")
+
+	// 1. Tab 0 (拍卖行): Real item icons, Cross-Realm sellers, live Bid & Buyout!
+	postUI(func() {
+		state.auctionTab.Set(0)
+		state.auctionSubTab.Set(0)
+		state.auctionCat.Set("全部")
+		state.auctionOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("01_auction_house_browse_and_bid")
+
+	// 2. Tab 1 (货币账本): 6 Currency Cards (Gold/BankGold/Crystals/Valor/Honor/Shards) + 5 Exchange offers!
+	postUI(func() { state.auctionTab.Set(1) })
+	stepFrames(8)
+	savePNG("02_currency_ledger_and_exchange")
+
+	// 3. Setup a live Two-Sided Cross-Realm Trade (close modal briefly for fast waitFor), then open Tab 2!
+	postUI(func() { state.auctionOpen.Set(false) })
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTradeAction, Arg: protocol.TradeActOpenPartnerBase + 0})
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTradeAction, Arg: protocol.TradeActAddGold50})
+	if items := state.unboundBagItems(); len(items) > 0 {
+		_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTradeAction, Arg: protocol.TradeActAddBagSlotBase + items[0].Slot})
+	}
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTradeAction, Arg: protocol.TradeActLock})
+	waitFor(func() bool {
+		tr := state.activeTrade()
+		return tr != nil && tr.MyLocked && tr.PartnerLocked
+	}, "two-sided trade locked")
+	postUI(func() {
+		state.auctionTab.Set(2)
+		state.auctionOpen.Set(true)
+	})
+	stepFrames(8)
+	savePNG("03_player_trade_two_sided")
+
+	// 4. Tab 3 (邮箱收发): Select COD letter (index 4: 铁砧-风鸣群岛, 50G COD -> aether-shard x4) & capture!
+	postUI(func() {
+		state.selectedMail.Set(4)
+		state.auctionTab.Set(3)
+	})
+	stepFrames(8)
+	savePNG("04_mail_inbox_cod_and_compose")
+}

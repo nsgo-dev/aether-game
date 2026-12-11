@@ -693,3 +693,41 @@ func TestSnapshotBuffViewRoundTrip(t *testing.T) {
 		t.Fatalf("Cross-Realm Raid Party/Queue round-trip failed: err=%v\ngotParty=%+v\ngotQueue=%+v", err, xrGot.Party, xrGot.Queue)
 	}
 }
+
+func TestEconomyViewProtocolRoundTrip(t *testing.T) {
+	want := protocol.ProfileUpdate{
+		Level:    12,
+		Gold:     1480,
+		BankGold: 600,
+		Economy: &protocol.EconomyView{
+			Crystals: 2700,
+			Valor:    340,
+			Honor:    210,
+			Auctions: []protocol.AuctionListingView{
+				{ID: 1, ItemID: "astral-greatsword", Count: 1, Seller: "铁砧", Realm: "风鸣群岛", Bid: 360, Buyout: 480, HighestBidder: "星澜", HoursLeft: 18, IsMine: false},
+				{ID: 2, ItemID: "aether-shard", Count: 5, Seller: "星澜", Realm: "晨曦之境", Bid: 65, Buyout: 90, HighestBidder: "", HoursLeft: 24, IsMine: true},
+			},
+			Mails: []protocol.MailView{
+				{ID: 10, Sender: "拍卖行", Date: "12/11", Subject: "成交：以太碎片 ×5", Body: "扣除 5% 手续费", Gold: 86, Crystals: 0, Read: true, Claimed: false},
+				{ID: 11, Sender: "岚雀", Date: "12/11", Subject: "付费取件：强效药水", Body: "按约定发你", ItemID: "health-potion", ItemCount: 5, CODGold: 50, Read: false, Claimed: false},
+			},
+			Trade: &protocol.TradeView{
+				PartnerName:   "铁砧",
+				PartnerRealm:  "风鸣群岛",
+				MyGold:        150,
+				PartnerGold:   0,
+				MyLocked:      true,
+				PartnerLocked: true,
+				MyItems:       []protocol.TradeItemView{{BagSlot: 2, ItemID: "aether-shard", Count: 3}},
+				PartnerItems:  []protocol.TradeItemView{{BagSlot: 0, ItemID: "elixir-fury", Count: 2}},
+			},
+		},
+	}
+	got, err := protocol.DecodeProfile(protocol.EncodeProfile(want))
+	if err != nil {
+		t.Fatalf("DecodeProfile(Economy): %v", err)
+	}
+	if !reflect.DeepEqual(got.Economy, want.Economy) {
+		t.Fatalf("EconomyView round-trip mismatch:\ngot  = %+v\nwant = %+v", got.Economy, want.Economy)
+	}
+}

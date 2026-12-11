@@ -1038,6 +1038,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdInstanceAction:
 		w.handleInstanceAction(p, cmd.Arg)
+
+	case protocol.CmdEconomyAction:
+		w.handleEconomyAction(p, cmd.Arg)
+
+	case protocol.CmdTradeAction:
+		w.handleTradeAction(p, cmd.Arg)
 	}
 }
 
@@ -1123,6 +1129,92 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 			w.markProfileDirty(p.peerID, "Added friend "+rec.Name)
 			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已添加好友「%s」（羁绊 Lv.1，对方寄来了一份见面礼！）", rec.Name), System: true}, true
 		}
+	}
+	if strings.HasPrefix(lower, "/trade ") {
+		if p.profile == nil {
+			return protocol.ChatMessage{}, false
+		}
+		target := strings.TrimSpace(text[len("/trade "):])
+		if target == "" {
+			return protocol.ChatMessage{Sender: "System", Text: "用法：/trade <玩家名>", System: true}, true
+		}
+		for i, tr := range CrossRealmTraders {
+			if strings.EqualFold(tr.Name, target) || strings.HasPrefix(target, tr.Name+"-") {
+				w.handleTradeAction(p, protocol.TradeActOpenPartnerBase+uint8(i))
+				return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已向 %s-%s 发起面对面交易，按 Y 切至「玩家交易」查看", tr.Name, tr.Realm), System: true}, true
+			}
+		}
+		// Match live human peer in same room.
+		otherIdx := 0
+		for _, id := range w.sortedPeerIDs() {
+			other := w.players[id]
+			if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
+				continue
+			}
+			if strings.EqualFold(other.name, target) {
+				w.handleTradeAction(p, protocol.TradeActOpenPartnerBase+uint8(len(CrossRealmTraders)+otherIdx))
+				return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已向在线玩家 %s 发起面对面交易", other.name), System: true}, true
+			}
+			otherIdx++
+		}
+		return protocol.ChatMessage{Sender: "System", Text: "未找到交易对象：" + target, System: true}, true
+	}
+	if strings.HasPrefix(lower, "/mail ") {
+		if p.profile == nil {
+			return protocol.ChatMessage{}, false
+		}
+		args := strings.Fields(strings.TrimSpace(text[len("/mail "):]))
+		if len(args) < 2 {
+			return protocol.ChatMessage{Sender: "System", Text: "用法：/mail <收件人> <金币> [背包格] [付费取件金]", System: true}, true
+		}
+		recipient := args[0]
+		gold, err := strconv.Atoi(args[1])
+		if err != nil || gold < 0 {
+			return protocol.ChatMessage{Sender: "System", Text: "邮寄金币数量无效", System: true}, true
+		}
+		bagSlot := -1
+		codGold := 0
+		if len(args) >= 3 {
+			if s, err := strconv.Atoi(args[2]); err == nil {
+				bagSlot = s
+			}
+		}
+		if len(args) >= 4 {
+			if c, err := strconv.Atoi(args[3]); err == nil && c > 0 {
+				codGold = c
+			}
+		}
+		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
+		if err != nil {
+			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：" + err.Error(), System: true}, true
+		}
+		// Deliver live to room peer if matched, otherwise cross-realm NPC receipt/COD payout!
+		deliveredLive := false
+		for _, id := range w.sortedPeerIDs() {
+			other := w.players[id]
+			if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
+				continue
+			}
+			if strings.EqualFold(other.name, recipient) {
+				other.profile.PushMail(sent)
+				w.persistProfile(other)
+				w.markProfileDirty(other.peerID, fmt.Sprintf("收到来自 %s 的新邮件", p.name))
+				deliveredLive = true
+				break
+			}
+		}
+		if !deliveredLive && codGold > 0 {
+			// Cross-realm recipient pays COD immediately and mails back the Gold!
+			p.profile.PushMail(progression.MailRecord{
+				Sender:  recipient,
+				Subject: fmt.Sprintf("付费取件已结清：%d 金", codGold),
+				Body:    fmt.Sprintf("%s 已签收你的付费取件邮件并支付 %d 金。", recipient, codGold),
+				Gold:    uint32(codGold),
+			})
+		}
+		w.persistProfile(p)
+		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
+		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 邮资 %d 金）", recipient, gold, progression.MailPostageGold), System: true}, true
 	}
 	if strings.HasPrefix(lower, "/invite ") {
 		if p.profile == nil {
@@ -1381,6 +1473,7 @@ func (w *World) awardVictoryRewards() {
 			continue
 		}
 		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, w.keystoneLevel, clearSec)
+		_, _ = p.profile.GrantDungeonCurrencies(w.difficulty, enc.IsRaid)
 		clearDrops := make([]protocol.BagItemView, 0, len(res.Drops))
 		for _, d := range res.Drops {
 			clearDrops = append(clearDrops, protocol.BagItemView{
@@ -1657,6 +1750,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		Buyback:             buildBuybackViews(prof),
 		DailyBonusClaimed:   prof.DailyBonusClaimed,
 		InstanceProgress:    prof.BuildInstanceProgressView(w.bundle.Encounters.Encounters),
+		Economy:             w.buildEconomyView(p),
 	}
 }
 

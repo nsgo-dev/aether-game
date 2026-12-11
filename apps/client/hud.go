@@ -3032,7 +3032,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										a.closeAllModals()
 										a.guildOpen.Set(open)
 									}),
-									microIconBtn("dock-auction", "拍卖行 Y", 36, lucide.Gavel, func() bool { return a.auctionOpen.Get() }, false, nil, func() {
+									microIconBtn("dock-auction", "拍卖行 / 经济 Y", 36, lucide.Gavel, func() bool { return a.auctionOpen.Get() }, false, func() bool { return a.unclaimedMailCount() > 0 || a.activeTrade() != nil }, func() {
 										open := !a.auctionOpen.Get()
 										a.closeAllModals()
 										a.auctionOpen.Set(open)

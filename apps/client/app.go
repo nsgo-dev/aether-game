@@ -246,10 +246,14 @@ type clientApp struct {
 	partyOpen        *core.Signal[bool]
 	partyTab         *core.Signal[int]
 	auctionOpen     *core.Signal[bool]
+	auctionTab      *core.Signal[int] // 0=拍卖行, 1=货币账本, 2=玩家交易, 3=邮箱收发
+	auctionSubTab   *core.Signal[int] // 0=浏览拍品, 1=寄售上架
 	auctionCat      *core.Signal[string]
 	auctionQuery    *core.Signal[string]
 	auctionVer      *core.Signal[int]
 	auctionMsg      *core.Signal[string]
+	mailToDraft     *core.Signal[string]
+	mailGoldDraft   *core.Signal[int]
 	lfgOpen          *core.Signal[bool]
 	lfgTab           *core.Signal[int] // 0=地下城查找器, 1=团队查找器, 2=跨服组队, 3=副本进度
 	lfgSelected      *core.Signal[int] // -1 = Random Dungeon, 0..2 = Specific Wing
@@ -303,11 +307,8 @@ type clientApp struct {
 	loadingToHub      bool
 	loadingTick       int
 
-	bonusGold     int
 	guildContrib  int
 	guildMembers  []guildMember
-	mails         []mailEntry
-	auctions      []auctionListing
 	gacha         gachaState
 	localSysChat  []chatLineItem
 	achKills      int
@@ -567,10 +568,14 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		partyOpen:        core.NewSignal(cx, false),
 		partyTab:         core.NewSignal(cx, 0),
 		auctionOpen:     core.NewSignal(cx, false),
+		auctionTab:      core.NewSignal(cx, 0),
+		auctionSubTab:   core.NewSignal(cx, 0),
 		auctionCat:      core.NewSignal(cx, "全部"),
 		auctionQuery:    core.NewSignal(cx, ""),
 		auctionVer:      core.NewSignal(cx, 0),
 		auctionMsg:      core.NewSignal(cx, ""),
+		mailToDraft:     core.NewSignal(cx, "铁砧-风鸣群岛"),
+		mailGoldDraft:   core.NewSignal(cx, 50),
 		lfgOpen:          core.NewSignal(cx, false),
 		lfgTab:           core.NewSignal(cx, 0),
 		lfgSelected:      core.NewSignal(cx, lfgSelectRandom),
@@ -625,8 +630,6 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		mapSelectedRegion: core.NewSignal(cx, 1), // Windrise Archipelago (风鸣群岛) default
 		bagFilterCat:      core.NewSignal(cx, 0),
 		guildMembers:      defaultGuildMembers(),
-		mails:             defaultMails(),
-		auctions:          defaultAuctionListings(),
 		gacha:             gachaState{pity5: 23, pity4: 3, rng: 0x517cc1b727220a95},
 		achNotified:       make(map[string]bool),
 		mapZoom:         core.NewSignal(cx, float32(1.0)),
@@ -741,14 +744,10 @@ func (a *clientApp) dockBottomCenterOffset(winH, bottomMargin core.Points) core.
 }
 
 func (a *clientApp) totalGold() int {
-	g := a.bonusGold
 	if prof := a.profileSig.Get(); prof != nil {
-		g += int(prof.Gold)
+		return int(prof.Gold)
 	}
-	if g < 0 {
-		return 0
-	}
-	return g
+	return 0
 }
 
 func (a *clientApp) appendLocalSystemChat(text string) {
@@ -1252,6 +1251,9 @@ func (a *clientApp) finishStep() {
 			a.hasCachedGear = true
 			pCopy := a.lastProfile
 			a.profileSig.Set(&pCopy)
+			if pCopy.Economy != nil {
+				a.crystals.Set(int(pCopy.Economy.Crystals))
+			}
 		}
 		if prof.Level > 0 {
 			if a.lastKnownLevel > 0 && prof.Level > a.lastKnownLevel {
@@ -1543,6 +1545,26 @@ func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
 		ip := *p.InstanceProgress
 		p.InstanceProgress = &ip
 	}
+	if p.Economy != nil {
+		ec := *p.Economy
+		if len(ec.Auctions) > 0 {
+			ah := make([]protocol.AuctionListingView, len(ec.Auctions))
+			copy(ah, ec.Auctions)
+			ec.Auctions = ah
+		}
+		if len(ec.Mails) > 0 {
+			ms := make([]protocol.MailView, len(ec.Mails))
+			copy(ms, ec.Mails)
+			ec.Mails = ms
+		}
+		if ec.Trade != nil {
+			tr := *ec.Trade
+			tr.MyItems = append([]protocol.TradeItemView(nil), tr.MyItems...)
+			tr.PartnerItems = append([]protocol.TradeItemView(nil), tr.PartnerItems...)
+			ec.Trade = &tr
+		}
+		p.Economy = &ec
+	}
 	return p
 }
 
@@ -1699,6 +1721,53 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 	}
 	if a.InstanceProgress != nil && *a.InstanceProgress != *b.InstanceProgress {
 		return false
+	}
+	if (a.Economy == nil) != (b.Economy == nil) {
+		return false
+	}
+	if a.Economy != nil {
+		ea, eb := a.Economy, b.Economy
+		if ea.Crystals != eb.Crystals ||
+			ea.Valor != eb.Valor ||
+			ea.Honor != eb.Honor ||
+			len(ea.Auctions) != len(eb.Auctions) ||
+			len(ea.Mails) != len(eb.Mails) ||
+			(ea.Trade == nil) != (eb.Trade == nil) {
+			return false
+		}
+		for i := range ea.Auctions {
+			if ea.Auctions[i] != eb.Auctions[i] {
+				return false
+			}
+		}
+		for i := range ea.Mails {
+			if ea.Mails[i] != eb.Mails[i] {
+				return false
+			}
+		}
+		if ea.Trade != nil {
+			ta, tb := ea.Trade, eb.Trade
+			if ta.PartnerName != tb.PartnerName ||
+				ta.PartnerRealm != tb.PartnerRealm ||
+				ta.MyGold != tb.MyGold ||
+				ta.PartnerGold != tb.PartnerGold ||
+				ta.MyLocked != tb.MyLocked ||
+				ta.PartnerLocked != tb.PartnerLocked ||
+				len(ta.MyItems) != len(tb.MyItems) ||
+				len(ta.PartnerItems) != len(tb.PartnerItems) {
+				return false
+			}
+			for i := range ta.MyItems {
+				if ta.MyItems[i] != tb.MyItems[i] {
+					return false
+				}
+			}
+			for i := range ta.PartnerItems {
+				if ta.PartnerItems[i] != tb.PartnerItems[i] {
+					return false
+				}
+			}
+		}
 	}
 	return true
 }
