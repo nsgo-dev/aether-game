@@ -155,6 +155,9 @@ func TestCrossRealmPartyCommandsAndSlashInvite(t *testing.T) {
 	if up.Party == nil || up.Party.CrossRealm || !up.Party.IsRaid || up.Party.Realm != progression.AICompanionRealm {
 		t.Fatalf("expected AI companion Raid premade after joining listing 3, got %+v", up.Party)
 	}
+	if !strings.Contains(up.LastNotice, "AI") || strings.Contains(up.LastNotice, "跨服") || strings.Contains(up.LastNotice, "风鸣群岛") {
+		t.Fatalf("joining an AI practice squad must not claim a cross-realm group: %q", up.LastNotice)
+	}
 
 	// 2. Cross-Realm Auto-Fill tops up the 10-man Raid to 9 companions (10 players total).
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActXRealmFill})
@@ -168,6 +171,9 @@ func TestCrossRealmPartyCommandsAndSlashInvite(t *testing.T) {
 	up = w.DrainProfileUpdates()[peer]
 	if up.Party == nil || !up.Party.ListedCrossRealm {
 		t.Fatalf("expected ListedCrossRealm=true, got %+v", up.Party)
+	}
+	if strings.Contains(up.LastNotice, "跨服") || strings.Contains(up.LastNotice, "全服") {
+		t.Fatalf("the recruiting flag must not claim an all-server board: %q", up.LastNotice)
 	}
 
 	// 4. Launch directly into the Raid boss!

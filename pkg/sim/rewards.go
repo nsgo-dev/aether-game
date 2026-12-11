@@ -18,8 +18,8 @@ const (
 	rewardMinPresentPct = 50
 	// rewardMinAlivePct is the share of a boss fight a player must have spent alive to earn its rewards.
 	rewardMinAlivePct = 35
-	// keystoneTimerMult scales an encounter's base enrage timer into its Mythic+ keystone run timer.
-	keystoneTimerMult = 1.25
+	// keystoneTimerMult scales an encounter's effective (difficulty-scaled) enrage limit into its Mythic+ keystone run timer.
+	keystoneTimerMult = 1.15
 	// runBlockedNoticeSec throttles repeated "cannot enter" notices (e.g. while standing in a portal).
 	runBlockedNoticeSec = 2.0
 )
@@ -110,7 +110,7 @@ func (w *World) trackEncounterParticipation() {
 	}
 }
 
-// rewardEligible reports whether p took enough part in the boss fight that just ended to earn its rewards, with the reason when not: present for at least half of the fight, alive for at least rewardMinAlivePct of it, and some damage, healing, or damage absorbed.
+// rewardEligible reports whether p took enough part in the boss fight that just ended to earn its rewards, with the reason when not: present for at least half of the fight, alive for at least rewardMinAlivePct of it, and some damage dealt or healing done.
 func (w *World) rewardEligible(p *playerState) (bool, string) {
 	total := max(uint64(1), w.encounterTicks)
 	if p.part.presentTicks*100 < total*rewardMinPresentPct {
@@ -119,7 +119,8 @@ func (w *World) rewardEligible(p *playerState) (bool, string) {
 	if p.part.aliveTicks*100 < total*rewardMinAlivePct {
 		return false, "战斗中阵亡时间过长，未获得首领奖励"
 	}
-	if int64(p.damageDone)+int64(p.healingDone)+int64(p.damageTaken) <= 0 {
+	// Damage taken alone does not count: an AFK player standing in boss swings would otherwise qualify.
+	if int64(p.damageDone)+int64(p.healingDone) <= 0 {
 		return false, "未对首领战作出贡献，未获得首领奖励"
 	}
 	return true, ""
@@ -198,13 +199,9 @@ func (w *World) notifyRunBlocked(leader *playerState, notice string) {
 	w.markProfileDirty(leader.peerID, notice)
 }
 
-// keystoneTimerSec is the Mythic+ run timer for encounter wing.
+// keystoneTimerSec is the Mythic+ run timer for encounter wing: a margin over the boss's effective, difficulty-scaled enrage, so the timer can actually expire before the enrage wipes the party.
 func (w *World) keystoneTimerSec(wing uint8) float64 {
-	base := float64(w.bundle.EncounterByIndex(wing).EnrageSec)
-	if base <= 0 {
-		base = 180
-	}
-	return math.Round(base * keystoneTimerMult)
+	return math.Round(w.enrageLimitSecFor(wing) * keystoneTimerMult)
 }
 
 func (w *World) keystoneElapsedSec() float64 {

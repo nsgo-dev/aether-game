@@ -342,7 +342,7 @@ func (p *Profile) RecordPvPResult(kind PvPKind, won bool, oppRating uint16, oppo
 			honorGain = 20
 			if won {
 				honorGain = 60 + int(min(p.Realm.ArenaStreak, 10))*5
-				p.Gold += 60
+				p.creditGold(60)
 			}
 		}
 		summary = fmt.Sprintf("1v1 竞技场对阵【%s】%s，积分 %+d（%d）", opponents, outcome, ratingDelta, p.Realm.ArenaRating)
@@ -355,7 +355,7 @@ func (p *Profile) RecordPvPResult(kind PvPKind, won bool, oppRating uint16, oppo
 			honorGain = 40
 			if won {
 				honorGain = 115 + min(45, int(p.Level)*5)
-				p.Gold += 120
+				p.creditGold(120)
 				p.AddXP(80)
 			}
 		}
@@ -406,7 +406,7 @@ func (p *Profile) BuyHonorReward(idx int) (HonorShopDef, error) {
 	}
 	p.Economy.Honor -= item.HonorCost
 	p.Realm.HonorBoughtMask |= bit
-	p.Gold += item.Gold
+	p.creditGold(item.Gold)
 	p.Economy.Crystals += item.Crystals
 	if item.Shards > 0 {
 		p.AddBagItemOrMail("aether-shard", item.Shards, "荣誉军需官", "军需奖励补发："+item.Name)
@@ -472,7 +472,7 @@ func (p *Profile) ClaimFactionTierReward(factionIdx, tierIdx int) (string, error
 		return "", fmt.Errorf("声望未达 %s（需 %d，当前 %d）", rew.TierLabel, rew.ReqRep, p.Realm.FactionRep[factionIdx])
 	}
 	p.Realm.FactionClaimedMask |= bit
-	p.Gold += rew.Gold
+	p.creditGold(rew.Gold)
 	p.Economy.Crystals += rew.Crystals
 	if rew.Shards > 0 {
 		p.AddBagItemOrMail("aether-shard", rew.Shards, fac.Name, "阵营声望奖励补发")
@@ -538,7 +538,7 @@ func (p *Profile) HarvestHomestead() (gold int, shards int, essence int) {
 	shards = 2 + int(p.Realm.HomeFurniture[2])*2
 	essence = int(p.Realm.HomeFurniture[1])
 	herbs := int(p.Realm.HomeFurniture[4]) * 2
-	p.Gold += gold
+	p.creditGold(gold)
 	if shards > 0 {
 		p.AddBagItemOrMail("aether-shard", shards, "星穹庄园", "庄园收获补发：以太碎片")
 	}
@@ -569,7 +569,7 @@ func (p *Profile) ClaimWeeklyLeaderboardReward(bestRank uint8) (crystals int, go
 		crystals, gold = 160, 260
 	}
 	p.Economy.Crystals += crystals
-	p.Gold += gold
+	p.creditGold(gold)
 	return crystals, gold, nil
 }
 

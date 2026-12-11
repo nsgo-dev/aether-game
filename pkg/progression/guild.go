@@ -259,7 +259,7 @@ func (p *Profile) GuildCheckIn() error {
 	p.GuildCheckInDate = today
 	p.Guild.CheckInCount++
 	p.Guild.Contrib += 60
-	p.Gold += 20
+	p.creditGold(20)
 	p.contributeGuild(60, 50)
 	p.RecordQuestEvent(quest.Collected{Item: "social-act", Amount: 1}.Event())
 	return nil

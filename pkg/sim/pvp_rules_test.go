@@ -108,3 +108,39 @@ func TestArenaLeaverTakesTheLoss(t *testing.T) {
 		t.Fatal("the fight must end for the remaining player")
 	}
 }
+
+// A tick-driven duel next to the starter mobs: the auto-picked nearby mob must not steal the target, and a cast-time spell (Arcane Bolt, 450ms) must land on the opponent when it completes in Step.
+func TestDuelCastTimeSpellLandsNextToStarterMobs(t *testing.T) {
+	w := newSharedWorld(t, 890, progression.NewMemoryStore(), NewLiveOpsHub())
+	w.SetFillBots(false)
+	if err := w.AddPlayer(1, "Mage", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	if err := w.AddPlayer(2, "Rival", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	mage, rival := w.players[1], w.players[2]
+	w.teleportPlayer(rival, mage.x+5, mage.z, "test")
+	w.Step()
+	if w.findAliveWildMob(mage.targetID) == nil || !mage.targetAuto {
+		t.Fatalf("precondition: the mage should auto-target a nearby starter mob, target=%d", mage.targetID)
+	}
+
+	w.HandleChat(1, protocol.ChatMessage{Text: "/duel Rival"})
+	w.ApplyCommand(2, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActDuelAccept})
+	if mage.soc.fight == nil {
+		t.Fatal("the duel should start")
+	}
+	minHP := rival.sheet.Value("health")
+	for range 4 * DefaultTickRate {
+		w.ApplyInput(1, protocol.Input{CastSlot: 1})
+		w.Step()
+		minHP = min(minHP, rival.sheet.Value("health"))
+		if minHP < rival.maxHealth && mage.soc.fight != nil && mage.targetID != uint32(rival.peerID) {
+			t.Fatalf("the opponent target was overwritten during the duel: target=%d", mage.targetID)
+		}
+	}
+	if minHP >= rival.maxHealth {
+		t.Fatalf("Arcane Bolt never hit the duel opponent (target=%d)", mage.targetID)
+	}
+}

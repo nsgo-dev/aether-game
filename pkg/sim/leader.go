@@ -111,11 +111,9 @@ func (w *World) stepLeaderIdle() {
 	}
 }
 
-// handleLeaderChat implements "/leader" (show the current leader) and "/leader <name>" (the leader hands leadership to another human in the room).
+// handleLeaderChat implements "/leader" (show the current leader) and "/leader <name>" (the leader hands leadership to another human in the room). Its replies go to the asker only; transferLeader tells the room about a hand-over.
 func (w *World) handleLeaderChat(p *playerState, text string) protocol.ChatMessage {
-	sys := func(msg string) protocol.ChatMessage {
-		return protocol.ChatMessage{Sender: "System", Text: msg, System: true}
-	}
+	sys := func(msg string) protocol.ChatMessage { return privateSystemReply(p, msg) }
 	fields := strings.Fields(text)
 	if len(fields) < 2 {
 		if leader := w.players[w.leaderPeer]; leader != nil {

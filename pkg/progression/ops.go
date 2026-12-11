@@ -106,7 +106,7 @@ func (p *Profile) BuyMallPack(idx uint8) (MallPackDef, error) {
 		p.Economy.Crystals += def.BonusCryst
 	}
 	if def.Gold > 0 {
-		p.Gold += def.Gold
+		p.creditGold(def.Gold)
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.Shards > 0 {
@@ -139,7 +139,7 @@ func (p *Profile) RedeemGiftCodeByIndex(idx uint8) (GiftCodeDef, error) {
 		p.Economy.Crystals += def.Crystals
 	}
 	if def.Gold > 0 {
-		p.Gold += def.Gold
+		p.creditGold(def.Gold)
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.Shards > 0 {

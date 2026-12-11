@@ -232,7 +232,7 @@ func (p *Profile) ApplyMatchedSquad(wing, diff uint8, isRandom bool, members []P
 func (p *Profile) GrantRandomDungeonBonus(diff uint8, callToArms bool) (gold, xp, shards int, leveled bool) {
 	dailyFirst := !p.DailyRandomClaimed
 	gold, xp, shards = RandomDungeonBonus(diff, dailyFirst, callToArms)
-	p.Gold += gold
+	p.creditGold(gold)
 	leveled = p.AddXP(xp)
 	if shards > 0 {
 		p.AddBagItemOrMail("aether-shard", shards, "随机地下城", "随机地下城奖励补发")

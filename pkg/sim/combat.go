@@ -9,15 +9,21 @@ import (
 )
 
 const (
-	baseGCDSec       = 0.30
-	potionCDSec      = 10.0
-	combatHoldSec    = 6.0
-	tauntFixateSec   = 3.5
-	meleeOTRatio     = 1.10 // 110% threat required to pull aggro in melee range
-	rangedOTRatio    = 1.30 // 130% threat required to pull aggro at range
-	meleeOTRange     = 6.0
-	baseCritDmgMult  = 1.65
-	baseCritHealMult = 1.50
+	baseGCDSec     = 0.30
+	potionCDSec    = 10.0
+	combatHoldSec  = 6.0
+	tauntFixateSec = 3.5
+	// Melee adds (vanguards, summoned thralls): swing damage default when encounters.yaml sets no addDamage, reach, chase speed, swing interval, and the threat lead a taunt grants.
+	defaultAddMeleeDamage         = 10.0
+	addMeleeRange         float32 = 2.4
+	addMoveSpeed          float32 = 4.4
+	addMeleeSec                   = 2.4
+	addTauntThreat                = 120.0
+	meleeOTRatio                  = 1.10 // 110% threat required to pull aggro in melee range
+	rangedOTRatio                 = 1.30 // 130% threat required to pull aggro at range
+	meleeOTRange                  = 6.0
+	baseCritDmgMult               = 1.65
+	baseCritHealMult              = 1.50
 )
 
 func isOffGCDSkill(sk data.SkillSlotDef) bool {
@@ -94,6 +100,17 @@ func (w *World) addCombatThreat(p *playerState, amount float64) {
 	}
 }
 
+// applyTargetDamageModifiers applies the target-side modifiers every hit on a boss or add obeys, without crit or variance: the 0.5x crystal shield on the boss while a shieldsBoss add lives, and the target's damage_taken stat (boss-exposed +30%, sunder-armor +10%/stack, taunt-fixate +5%).
+func (w *World) applyTargetDamageModifiers(targetSheet *stats.Sheet, hittingBoss bool, dmg float64) float64 {
+	if hittingBoss && w.hasAliveAdds() {
+		dmg *= 0.50
+	}
+	if dt := targetSheet.Value("damage_taken"); dt > 0 {
+		dmg *= dt
+	}
+	return dmg
+}
+
 // applyScaledDamage executes the unified authoritative damage formula:
 // base * damageMultiplier * rankMult * comboMult * targetVuln * variance * crit,
 // records CritHits/TotalHits telemetry, applies target HP delta, and adds damage-proportional threat.
@@ -115,14 +132,7 @@ func (w *World) applyScaledDamage(
 	}
 	dmg := baseRaw * mult
 
-	// Target defensive & vulnerability modifiers.
-	if hittingBoss && w.hasAliveAdds() {
-		dmg *= 0.50
-	}
-	// Apply target damage_taken stat (boss-exposed +30%, sunder-armor +10%/stack, taunt-fixate +5%).
-	if dt := targetSheet.Value("damage_taken"); dt > 0 {
-		dmg *= dt
-	}
+	dmg = w.applyTargetDamageModifiers(targetSheet, hittingBoss, dmg)
 
 	// Deterministic ±6% combat variance so hits feel organic rather than static constants.
 	varRoll := 0.94 + float64(w.nextRoll(121))/1000.0
@@ -151,6 +161,9 @@ func (w *World) applyScaledDamage(
 	finalDmg = int32(final)
 	p.damageDone += finalDmg
 	w.addCombatThreat(p, float64(finalDmg)*1.15)
+	if w.zone == protocol.ZoneDungeon {
+		w.addAddThreat(w.addBySheet(targetSheet), p, float64(finalDmg)*1.15)
+	}
 	w.markInCombat(p)
 	return finalDmg, isCrit
 }
@@ -191,6 +204,7 @@ func (w *World) applyDirectHeal(
 	healer.overhealing += overheal
 	if actual > 0 {
 		w.addCombatThreat(healer, float64(actual)*0.45)
+		w.addHealThreat(healer, float64(actual)*0.45)
 	}
 	if target.combatTicks > 0 || w.zone == protocol.ZoneDungeon {
 		w.markInCombat(healer)
@@ -258,7 +272,7 @@ func (w *World) applyCDRToAbility(p *playerState, abilityID string) {
 			}
 			st.Abilities[i].Cooldown = scaled
 			_ = p.caster.Restore(&st)
-	p.hasActiveCD = true
+			p.hasActiveCD = true
 			return
 		}
 	}

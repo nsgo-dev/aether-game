@@ -33,6 +33,8 @@ type playerSocial struct {
 	ahIDs    []uint32
 	duelFrom netplay.PeerID
 	fight    *pvpFight
+	// partyMirror lists the canonical names of the registry party mates last mirrored into the profile, so a mate who left is removed on the next sync.
+	partyMirror []string
 }
 
 // SetRoomTag records the server room tag of w, so other rooms can send players here (party invites, LFG groups) and presence can show it.
@@ -153,10 +155,22 @@ func (w *World) syncSocial(p *playerState, force bool) {
 	}
 	joined := false
 	for _, j := range hub.TakePartyJoins(p.name) {
-		if err := prof.InviteOnlinePlayer(j.name, j.class, j.level); err == nil {
-			joined = true
-			w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "组队", Text: j.name + " 加入了你的队伍", System: true})
+		if err := prof.InviteOnlinePlayer(j.name, j.class, j.level); err != nil {
+			// The joiner already left its room for ours: tell it why it is not in the party and cancel the move.
+			hub.PartyJoinFailed(p.name, j.name, err.Error())
+			continue
 		}
+		joined = true
+		w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "组队", Text: j.name + " 加入了你的队伍", System: true})
+	}
+	// Mirror the authoritative party registry into the profile, so every member's save lists the same party.
+	mates := hub.PartyMates(p.name)
+	if prof.SyncPartyRegistry(mates, p.soc.partyMirror) {
+		joined = true
+	}
+	p.soc.partyMirror = p.soc.partyMirror[:0]
+	for _, m := range mates {
+		p.soc.partyMirror = append(p.soc.partyMirror, progression.CanonicalName(m.Name))
 	}
 	if joined {
 		w.syncBots()
@@ -228,20 +242,40 @@ func (w *World) stepSocial() {
 // pumpAuctionLetters delivers queued Auction House letters through the mail courier (live, other room, or offline save).
 func (w *World) pumpAuctionLetters() {
 	hub := w.social()
+	ops, saves := w.ensureOpsHub(), w.saves
 	for _, l := range hub.TakeLetters(32) {
-		err := w.deliverMail(l.recipient, l.mail, false)
-		switch {
-		case err == nil:
-			hub.letterDelivered(l)
-		case errors.Is(err, errMailRecipientNotFound):
-			// The recipient no longer exists (for example a deleted character): nobody can ever receive the letter.
-			hub.letterDelivered(l)
-			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[拍卖行] 无法投递给 %s 的邮件（%s）：%v", l.recipient, l.mail.Subject, err))
-		default:
-			// A full mailbox or a store error: keep the letter queued and retry, because its value already left the buyer or the listing.
-			if hub.requeueLetter(l) {
-				w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[拍卖行] 给 %s 的邮件（%s）多次投递失败（%v），邮件仍在队列中", l.recipient, l.mail.Subject, err))
+		recipient := progression.StripLocalRealm(l.recipient)
+		live := w.humanByName(recipient) != nil
+		// settle runs on this goroutine for live and cross-room deliveries, and on the courier goroutine for offline ones; it touches only the thread-safe hubs and the save queue.
+		settle := func(err error) {
+			switch {
+			case err == nil:
+				var flush func() error
+				if saves != nil {
+					// The writer's flush (run before the letter row is deleted) makes the delivery durable: the recipient's snapshot is queued by now, live (below) or offline (by the courier job).
+					flush = func() error { return saves.FlushNames(recipient) }
+				}
+				hub.letterDelivered(l, flush)
+			case errors.Is(err, errMailRecipientNotFound):
+				// The recipient no longer exists (for example a deleted character): nobody can ever receive the letter.
+				hub.letterDelivered(l, nil)
+				ops.RecordAntiCheatAlert(fmt.Sprintf("[拍卖行] 无法投递给 %s 的邮件（%s）：%v", l.recipient, l.mail.Subject, err))
+			default:
+				// A full mailbox or a store error: keep the letter queued and retry, because its value already left the buyer or the listing.
+				if hub.requeueLetter(l) {
+					ops.RecordAntiCheatAlert(fmt.Sprintf("[拍卖行] 给 %s 的邮件（%s）多次投递失败（%v），邮件仍在队列中", l.recipient, l.mail.Subject, err))
+				}
 			}
+		}
+		deferred, err := w.routeMail(l.recipient, l.mail, mailDelivery{onOffline: settle})
+		if err == nil && live {
+			// A recipient live in this room got the letter in memory only: queue its snapshot now.
+			if p := w.humanByName(recipient); p != nil {
+				w.persistProfileNow(p)
+			}
+		}
+		if !deferred {
+			settle(err)
 		}
 	}
 }
@@ -703,6 +737,7 @@ func (w *World) buildSocialView(p *playerState) *protocol.SocialView {
 			sv.LFGHumans = append(sv.LFGHumans, m.Name)
 		}
 	}
+	sv.PartyInviteFrom = hub.PartyInviteFrom(p.name)
 	sv.AuctionPage = uint8(min(p.soc.ahPage, 255))
 	sv.AuctionPages = uint8(min(max(1, p.soc.ahPages), 255))
 	if t, ok := hub.Transfer(p.name); ok && t.Tag != w.soc.roomTag {
@@ -795,6 +830,8 @@ func (w *World) handleSocialChat(p *playerState, text, lower string) (reply stri
 			return "已拒绝 " + inviter + " 的组队邀请", true
 		}
 		pres := hub.PresenceOf(inviter)
+		// The inviter is a registry mate now; recording it lets the next sync drop it again if the leader's room cannot apply the join.
+		p.soc.partyMirror = append(p.soc.partyMirror, progression.CanonicalName(pres.Name))
 		if err := p.profile.InviteOnlinePlayer(pres.Name, pres.Class, pres.Level); err == nil {
 			w.syncBots()
 			w.persistProfile(p)

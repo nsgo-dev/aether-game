@@ -37,6 +37,12 @@ tables:
         weight: 1.4
       - item: windsong-signet
         weight: 1.2
+      - item: starlight-helm
+        weight: 1.4
+      - item: silverwing-boots
+        weight: 1.4
+      - item: moonsilk-shirt
+        weight: 1.2
       - table: legendary-gear
         weight: 1.0
     pity:
@@ -91,6 +97,12 @@ tables:
         weight: 1.5
       - item: windsong-signet
         weight: 1.2
+      - item: mithril-bracers
+        weight: 1.4
+      - item: obsidian-belt
+        weight: 1.4
+      - item: crescent-pendant
+        weight: 1.3
       - table: frost-legendary
         weight: 1.1
     pity:
@@ -139,6 +151,14 @@ tables:
         weight: 1.5
       - item: sunfire-band
         weight: 2.0
+      - item: lionheart-pauldrons
+        weight: 1.4
+      - item: sanctum-greaves
+        weight: 1.4
+      - item: astral-aegis-shield
+        weight: 1.3
+      - item: phoenix-ember-charm
+        weight: 1.2
       - table: astral-legendary
         weight: 1.4
     pity:
@@ -257,6 +277,14 @@ tables:
         weight: 1.8
       - item: gem-topaz
         weight: 1.8
+      - item: dragonscale-gauntlets
+        weight: 1.6
+      - item: windwing-cloak
+        weight: 1.6
+      - item: aether-order-tabard
+        weight: 1.4
+      - item: crimson-signet
+        weight: 1.4
       - table: legendary-gear
         weight: 1.8
     pity:
@@ -284,6 +312,12 @@ tables:
       - item: gem-amethyst
         weight: 2.0
       - item: gem-diamond
+        weight: 1.6
+      - item: glacial-cuisses
+        weight: 1.8
+      - item: starlight-wand
+        weight: 1.6
+      - item: amethyst-band
         weight: 1.6
       - table: frost-legendary
         weight: 2.0
@@ -319,6 +353,12 @@ tables:
         weight: 1.8
       - item: seraph-wings
         weight: 1.8
+      - item: runic-vambraces
+        weight: 1.8
+      - item: sunfire-band
+        weight: 1.8
+      - item: phoenix-ember-charm
+        weight: 1.6
       - table: astral-legendary
         weight: 2.5
     pity:

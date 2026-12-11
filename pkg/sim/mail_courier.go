@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 )
 
@@ -18,28 +20,82 @@ var (
 
 // mailCourier routes letters between characters across every room that shares one LiveOpsHub and Store.
 //
-// Each live character is owned by exactly one World, which is the only goroutine allowed to touch its Profile. A letter for a character owned by another World is queued here and handed over by that World on its next Step. A letter for an offline character is written straight into its saved snapshot (Load, PushMail, Save) while holding mu; Worlds claim ownership under the same mutex before loading a profile and release it only after their final save, so an offline write can never race with a login or be overwritten by a live profile.
+// Each live character is owned by exactly one World, which is the only goroutine allowed to touch its Profile. A letter for a character owned by another World is queued here and handed over by that World on its next Step. A letter for an offline character is handed to a background job that loads its save, adds the letter and queues the new snapshot (never on a World goroutine, so a slow store cannot stall a tick). While such a job runs the character is marked in-flight: a login claims ownership under mu and then waits for the job (waitOffline) before loading, so the letter either lands in the snapshot the login reads or, once ownership is claimed, goes to the pending queue instead.
 type mailCourier struct {
 	mu      sync.Mutex
 	owners  map[string]*World
-	pending map[string][]progression.MailRecord
+	pending map[string][]pendingLetter
+	// offline holds the letters a background job is writing into offline characters' saves, per character key.
+	offline map[string]*offlineMailJob
+	// jobs counts running offline delivery jobs (see waitJobs).
+	jobs sync.WaitGroup
+}
+
+// offlineMailJob is the queue of one offline character's background delivery; done closes when the job finished and queued the character's new snapshot.
+type offlineMailJob struct {
+	name    string
+	letters []offlineLetter
+	done    chan struct{}
+	env     offlineMailEnv
+}
+
+// offlineMailEnv is what a background delivery needs from the World that started it; every World sharing the courier shares the same save queue and data bundle.
+type offlineMailEnv struct {
+	saves  *progression.SaveQueue
+	bundle *data.Bundle
+}
+
+type offlineLetter struct {
+	mail        progression.MailRecord
+	requireRoom bool
+	// force delivers a settlement letter (whose value already moved) past the recipient's capped mail queue instead of failing it, like mailDelivery.force on the live path.
+	force bool
+	// sender names the character whose held snapshot (SaveQueue.Hold) the delivery is linked to, so both reach the store in one batch; empty for none.
+	sender string
+	// done receives the outcome on the job goroutine; it must not touch any World.
+	done func(error)
+}
+
+// pendingLetter is a letter waiting in the courier for the World that owns its recipient.
+type pendingLetter struct {
+	mail progression.MailRecord
+	// sender names the character whose snapshot holding the payment is held (SaveQueue.Hold) until the owning World links the recipient's snapshot with the letter to it; empty for none.
+	sender string
+	// holder is the save queue the sender's hold was taken on (every World on one database shares it).
+	holder *progression.SaveQueue
+	// done receives nil once the recipient's snapshot containing the letter is queued (or the outcome of the offline delivery the letter moved to when the owner gave up the character). It runs on whichever goroutine delivers and must not touch any World or Profile.
+	done func(error)
+}
+
+// mailDelivery describes how deliverMailWith routes one letter.
+type mailDelivery struct {
+	// requireRoom refuses a player letter when the recipient's mailbox is full of unclaimed attachments.
+	requireRoom bool
+	// sender is the live character on this World whose change pays for the letter (postage and attachments, COD proceeds). Its snapshot, which must already contain that change, is written atomically with the recipient's when both are known on this goroutine or through SaveQueue.Hold/Release for an offline recipient.
+	sender *playerState
+	// force skips the cross-room pending queue's cap, for settlement letters whose value already moved (COD proceeds, returned COD items).
+	force bool
+	// onOffline receives the result of a deferred delivery: an offline delivery (on the courier goroutine) or a letter queued for the World that owns the recipient (nil once that World queued the recipient's snapshot with it). It must not touch any World or Profile; when nil a failed letter is simply dropped.
+	onOffline func(error)
 }
 
 func newMailCourier() *mailCourier {
 	return &mailCourier{
 		owners:  make(map[string]*World),
-		pending: make(map[string][]progression.MailRecord),
+		pending: make(map[string][]pendingLetter),
+		offline: make(map[string]*offlineMailJob),
 	}
 }
 
-func mailKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+// mailKey is the courier's key of a character: its canonical name, the same key the Store, the SocialHub and the name locks use, so differently normalized spellings (case, width, NFC/NFD) of one name reach the same mailbox.
+func mailKey(name string) string { return progression.CanonicalName(name) }
 
 // courier returns the server-shared mail courier attached to w's LiveOpsHub.
 func (w *World) courier() *mailCourier {
 	return w.ensureOpsHub().mail
 }
 
-// claimMailPresence marks w as the owner of character name. It must run before the profile is loaded from the Store.
+// claimMailPresence marks w as the owner of character name. It must run before the profile is loaded from the Store, and the load must call waitOffline first.
 func (w *World) claimMailPresence(name string) {
 	c := w.courier()
 	c.mu.Lock()
@@ -47,15 +103,39 @@ func (w *World) claimMailPresence(name string) {
 	c.mu.Unlock()
 }
 
-// abandonMailPresence gives up ownership of name without saving, used when the profile failed to load. Queued letters stay pending for the next successful login.
+// waitOffline blocks until no background job is writing letters into name's save. Call it after claimMailPresence and before loading the profile: once ownership is claimed no new offline job can start for name, so this only waits for one that started before.
+func (c *mailCourier) waitOffline(name string) {
+	c.mu.Lock()
+	job := c.offline[mailKey(name)]
+	c.mu.Unlock()
+	if job != nil {
+		<-job.done
+	}
+}
+
+// waitJobs blocks until every offline delivery job has finished.
+func (c *mailCourier) waitJobs() {
+	c.jobs.Wait()
+}
+
+// abandonMailPresence gives up ownership of name without saving, used when the profile failed to load or the join was cancelled. Queued letters move to a background offline delivery (which links any held sender), so neither the letters nor a paying sender's held snapshot wait in memory for a login that may never come; without a store they stay pending for the next successful login.
 func (w *World) abandonMailPresence(name string) {
 	c := w.courier()
 	key := mailKey(name)
 	c.mu.Lock()
-	if c.owners[key] == w {
-		delete(c.owners, key)
+	defer c.mu.Unlock()
+	if c.owners[key] != w {
+		return
 	}
-	c.mu.Unlock()
+	delete(c.owners, key)
+	if w.saves == nil {
+		return
+	}
+	for _, l := range c.pending[key] {
+		// Pending letters were already accepted for delivery, so the offline job must not refuse them on a full mailbox.
+		c.enqueueOfflineLocked(key, strings.TrimSpace(name), offlineLetter{mail: l.mail, sender: l.sender, force: true, done: l.done}, w.mailEnv())
+	}
+	delete(c.pending, key)
 }
 
 // releaseMailPresence hands any queued letters to p, saves p, and gives up ownership, all under the courier lock so no letter is lost between the final save and the next offline delivery. It reports whether it saved p, which it only does when this World owns p's mail.
@@ -66,22 +146,77 @@ func (w *World) releaseMailPresence(p *playerState) bool {
 	c := w.courier()
 	key := mailKey(p.name)
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.owners[key] != w {
+		c.mu.Unlock()
 		return false
 	}
 	// Letters that no longer fit the capped mail queue stay pending for the character's next login instead of being dropped.
-	c.pending[key] = pushMails(p.profile, c.pending[key])
+	delivered, left := pushPending(p.profile, c.pending[key])
+	c.pending[key] = releaseHolds(left)
 	if len(c.pending[key]) == 0 {
 		delete(c.pending, key)
 	}
-	// Queued (not written) under the lock: once ownership is released an offline delivery's store.Load writes this snapshot first, so ordering holds without blocking the tick on the store.
-	w.persistProfileNow(p)
+	// Queued (not written) under the lock: once ownership is released an offline delivery reads the save queue first (SaveQueue.Peek), so ordering holds without blocking the tick on the store.
+	if !w.linkDelivered(p, delivered) {
+		w.persistProfileNow(p)
+	}
 	delete(c.owners, key)
+	c.mu.Unlock()
+	reportDelivered(delivered)
 	return true
 }
 
-// deliverPendingMail moves letters queued by other rooms into the profiles this World owns.
+// linkDelivered queues p's snapshot, which now holds delivered, in one group with the held snapshot of every paying sender among them (SaveQueue.Release), so payment and letter reach the store together. It reports whether it queued p; when no letter had a held sender it does nothing and the caller persists p.
+func (w *World) linkDelivered(p *playerState, delivered []pendingLetter) bool {
+	linked := false
+	var snap progression.ProfileSnapshot
+	for _, l := range delivered {
+		if l.sender == "" || l.holder == nil {
+			continue
+		}
+		if !linked {
+			p.persistDirty = false
+			p.persistUrgent = false
+			snap = p.profile.Snapshot()
+			linked = true
+		}
+		l.holder.Release(l.sender, snap)
+	}
+	return linked
+}
+
+// releaseHolds ends the sender hold of letters that stay queued because the recipient's capped mail queue is full, so a paying sender's saves are not blocked until the recipient makes room. It returns letters with their sender links cleared.
+func releaseHolds(letters []pendingLetter) []pendingLetter {
+	for i := range letters {
+		if letters[i].sender != "" && letters[i].holder != nil {
+			letters[i].holder.Release(letters[i].sender)
+		}
+		letters[i].sender = ""
+		letters[i].holder = nil
+	}
+	return letters
+}
+
+// reportDelivered tells each delivered letter's callback that the recipient's snapshot holding it is queued.
+func reportDelivered(delivered []pendingLetter) {
+	for _, l := range delivered {
+		if l.done != nil {
+			l.done(nil)
+		}
+	}
+}
+
+// hasCallbacks reports whether any letter waits for a delivery callback, which needs the recipient's snapshot queued right away rather than on the next flush.
+func hasCallbacks(letters []pendingLetter) bool {
+	for _, l := range letters {
+		if l.done != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// deliverPendingMail moves letters queued by other rooms (and refunds from offline deliveries) into the profiles this World owns.
 func (w *World) deliverPendingMail() {
 	c := w.courier()
 	c.mu.Lock()
@@ -91,7 +226,7 @@ func (w *World) deliverPendingMail() {
 	}
 	type delivery struct {
 		p     *playerState
-		mails []progression.MailRecord
+		mails []pendingLetter
 	}
 	var ready []delivery
 	for _, id := range w.sortedPeerIDs() {
@@ -107,92 +242,284 @@ func (w *World) deliverPendingMail() {
 	}
 	c.mu.Unlock()
 	for _, d := range ready {
-		left := pushMails(d.p.profile, d.mails)
-		delivered := len(d.mails) - len(left)
+		delivered, left := pushPending(d.p.profile, d.mails)
 		if len(left) > 0 {
 			// Re-queue what did not fit, ahead of anything that arrived meanwhile, so delivery order is kept.
+			left = releaseHolds(left)
 			key := mailKey(d.p.name)
 			c.mu.Lock()
 			c.pending[key] = append(left, c.pending[key]...)
 			c.mu.Unlock()
 		}
-		if delivered == 0 {
+		if len(delivered) == 0 {
 			continue
 		}
-		w.persistProfileSoon(d.p)
-		w.markProfileDirty(d.p.peerID, fmt.Sprintf("收到 %d 封新邮件", delivered))
+		switch {
+		case w.linkDelivered(d.p, delivered):
+		case hasCallbacks(delivered):
+			// A callback (an Auction House letter row) is settled once the snapshot with the letter is queued, so queue it now.
+			w.persistProfileNow(d.p)
+		default:
+			w.persistProfileSoon(d.p)
+		}
+		reportDelivered(delivered)
+		w.markProfileDirty(d.p.peerID, fmt.Sprintf("收到 %d 封新邮件", len(delivered)))
 	}
 }
 
-// pushMails delivers mails in order into prof and returns the ones that did not fit its capped mail queue.
-func pushMails(prof *progression.Profile, mails []progression.MailRecord) []progression.MailRecord {
-	for i, m := range mails {
-		if err := prof.PushMail(m); err != nil {
-			return mails[i:]
+// pushPending delivers letters in order into prof and returns the ones it delivered and the ones that did not fit its capped mail queue.
+func pushPending(prof *progression.Profile, letters []pendingLetter) (delivered, left []pendingLetter) {
+	for i, l := range letters {
+		if err := prof.PushMail(l.mail); err != nil {
+			return letters[:i], letters[i:]
 		}
 	}
-	return nil
+	return letters, nil
 }
 
-// deliverMail delivers letter m to character recipient wherever it is: directly into a live profile in this room, queued for the room that owns it, or written into its saved snapshot when offline. With requireRoom (player-to-player mail) a recipient whose mailbox is full is refused with errMailboxFull where that can be checked synchronously. Any letter, system mail included, is refused with errMailboxFull when the recipient's capped mail queue (progression.MaxMailOverflow) or the cross-room pending queue is full. It returns errMailRecipientNotFound when no such character exists.
+// deliverMail is deliverMailWith without a paying sender or an offline callback.
 func (w *World) deliverMail(recipient string, m progression.MailRecord, requireRoom bool) error {
+	return w.deliverMailWith(recipient, m, mailDelivery{requireRoom: requireRoom})
+}
+
+// deliverMailWith delivers letter m to character recipient wherever it is: directly into a live profile in this room, queued for the room that owns it, or handed to a background job that writes it into the offline character's save. It returns nil once the letter is delivered or accepted for delivery; the outcome of an offline delivery arrives later through d.onOffline. With d.requireRoom (player-to-player mail) a recipient whose mailbox is full is refused with errMailboxFull. Any letter, system mail included, is refused with errMailboxFull when the recipient's capped mail queue (progression.MaxMailOverflow) or the cross-room pending queue is full. It returns errMailRecipientNotFound right away only when the name is empty or there is no store to look the character up in.
+func (w *World) deliverMailWith(recipient string, m progression.MailRecord, d mailDelivery) error {
+	_, err := w.routeMail(recipient, m, d)
+	return err
+}
+
+// routeMail is deliverMailWith that also reports whether the letter went to a background offline delivery, whose result arrives through d.onOffline instead.
+func (w *World) routeMail(recipient string, m progression.MailRecord, d mailDelivery) (deferred bool, err error) {
+	// The mail UI shows local characters as "Name-<LocalRealmName>"; that address means the local character Name.
+	recipient = progression.StripLocalRealm(recipient)
 	key := mailKey(recipient)
 	if key == "" {
-		return errMailRecipientNotFound
+		return false, errMailRecipientNotFound
 	}
 	for _, id := range w.sortedPeerIDs() {
 		other := w.players[id]
 		if other == nil || other.isBot || other.profile == nil || mailKey(other.name) != key {
 			continue
 		}
-		if requireRoom && !other.profile.CanReceivePlayerMail() {
-			return errMailboxFull
+		if d.requireRoom && !other.profile.CanReceivePlayerMail() {
+			return false, errMailboxFull
 		}
 		if err := other.profile.PushMail(m); err != nil {
-			return errMailboxFull
+			if !d.force {
+				return false, errMailboxFull
+			}
+			// A settlement letter is never refused: it waits in the courier queue until the mail queue has room.
+			c := w.courier()
+			c.mu.Lock()
+			c.pending[key] = append(c.pending[key], w.pendingFor(m, d, other))
+			c.mu.Unlock()
+			return d.onOffline != nil, nil
 		}
-		w.persistProfileSoon(other)
+		if d.sender != nil && d.sender != other {
+			// Both sides are on this goroutine: queue them as one atomic group.
+			w.persistProfilesAtomic(d.sender, other)
+		} else {
+			w.persistProfileSoon(other)
+		}
 		w.markProfileDirty(other.peerID, "收到一封新邮件："+m.Subject)
-		return nil
+		return false, nil
 	}
 
 	c := w.courier()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	// owner == w here means this World claimed the character but is still loading it off its goroutine (BeginProfileLoad); the letter waits in the queue like one for another room, because an offline Load/Save now could race that load and be overwritten.
+	// owner == w here means this World claimed the character but is still loading it off its goroutine (BeginProfileLoad); the letter waits in the queue like one for another room, because an offline write now could race that load and be overwritten.
 	if _, online := c.owners[key]; online {
 		// The cross-room queue is bounded like the profile's own MailOverflow, so a flood of letters to a busy recipient is refused (and refunded by the caller) instead of growing without limit.
-		if len(c.pending[key]) >= progression.MaxMailOverflow {
-			return errMailboxFull
+		if !d.force && len(c.pending[key]) >= progression.MaxMailOverflow {
+			return false, errMailboxFull
 		}
-		c.pending[key] = append(c.pending[key], m)
-		return nil
+		c.pending[key] = append(c.pending[key], w.pendingFor(m, d, nil))
+		return d.onOffline != nil, nil
 	}
-	if w.store == nil {
-		return errMailRecipientNotFound
+	if w.saves == nil {
+		return false, errMailRecipientNotFound
 	}
-	snap, ok, err := w.store.Load(strings.TrimSpace(recipient))
-	if err != nil {
-		return fmt.Errorf("读取收件人存档失败：%w", err)
+	letter := offlineLetter{mail: m, requireRoom: d.requireRoom, force: d.force, done: d.onOffline}
+	if d.sender != nil && !d.sender.isBot && d.sender.profile != nil {
+		// Hold the sender's snapshot that already contains the payment until the job links the recipient's new snapshot to it, so neither side reaches the store alone.
+		letter.sender = d.sender.name
+		w.saves.Hold(d.sender.name)
+		w.persistProfileNow(d.sender)
 	}
-	if !ok {
-		return errMailRecipientNotFound
+	c.enqueueOfflineLocked(key, strings.TrimSpace(recipient), letter, w.mailEnv())
+	return true, nil
+}
+
+// pendingFor builds the courier queue entry of letter m routed with d. A paying sender's snapshot, which already holds the payment, is queued now but held (SaveQueue.Hold) until the World that owns the recipient links the recipient's snapshot with the letter to it, so a crash cannot persist the payment without the letter. recipient is the live recipient on this World, if any; a sender mailing itself needs no link.
+func (w *World) pendingFor(m progression.MailRecord, d mailDelivery, recipient *playerState) pendingLetter {
+	l := pendingLetter{mail: m, done: d.onOffline}
+	if s := d.sender; s != nil && s != recipient && !s.isBot && s.profile != nil && w.saves != nil {
+		l.sender, l.holder = s.name, w.saves
+		w.saves.Hold(s.name)
+		w.persistProfileNow(s)
 	}
-	prof, err := progression.NewProfile(w.bundle, snap.Name, snap.Class)
-	if err != nil {
-		return fmt.Errorf("加载收件人存档失败：%w", err)
+	return l
+}
+
+// enqueueOfflineLocked adds letter to key's background delivery, starting the job when none runs. The caller holds c.mu.
+func (c *mailCourier) enqueueOfflineLocked(key, name string, letter offlineLetter, env offlineMailEnv) {
+	job := c.offline[key]
+	if job == nil {
+		job = &offlineMailJob{name: name, done: make(chan struct{}), env: env}
+		c.offline[key] = job
+		c.jobs.Add(1)
+		go c.runOffline(key, job)
 	}
-	if err := prof.Restore(snap); err != nil {
-		return fmt.Errorf("加载收件人存档失败：%w", err)
+	job.letters = append(job.letters, letter)
+}
+
+// runOffline drains key's offline letters in batches until none are left, then marks the character as no longer in flight.
+func (c *mailCourier) runOffline(key string, job *offlineMailJob) {
+	defer c.jobs.Done()
+	for {
+		c.mu.Lock()
+		batch := job.letters
+		job.letters = nil
+		if len(batch) == 0 {
+			delete(c.offline, key)
+			close(job.done)
+			c.mu.Unlock()
+			return
+		}
+		c.mu.Unlock()
+		c.deliverOffline(job, batch)
 	}
-	if requireRoom && !prof.CanReceivePlayerMail() {
-		return errMailboxFull
+}
+
+// deliverOffline writes batch into the offline character's save: it reads the newest snapshot (queued or stored), adds the letters that fit, and queues the new snapshot linked to each paying sender's held snapshot. Results go to each letter's done callback after the snapshot is queued.
+func (c *mailCourier) deliverOffline(job *offlineMailJob, batch []offlineLetter) {
+	results := make([]error, len(batch))
+	fail := func(err error) {
+		for i := range results {
+			results[i] = err
+		}
 	}
-	if err := prof.PushMail(m); err != nil {
-		return errMailboxFull
+	var prof *progression.Profile
+	snap, ok, err := job.env.saves.Peek(job.name)
+	switch {
+	case err != nil:
+		fail(fmt.Errorf("读取收件人存档失败：%w", err))
+	case !ok:
+		fail(errMailRecipientNotFound)
+	default:
+		prof, err = progression.NewProfile(job.env.bundle, snap.Name, snap.Class)
+		if err == nil {
+			err = prof.Restore(snap)
+		}
+		if err != nil {
+			prof = nil
+			fail(fmt.Errorf("加载收件人存档失败：%w", err))
+		}
 	}
-	if err := w.store.Save(prof.Snapshot()); err != nil {
-		return fmt.Errorf("写入收件人存档失败：%w", err)
+	delivered := false
+	if prof != nil {
+		for i, l := range batch {
+			switch {
+			case l.requireRoom && !prof.CanReceivePlayerMail():
+				results[i] = errMailboxFull
+			case l.force:
+				// A settlement letter is never refused for a full mailbox: its value already moved, and refusing it would refund one side while the other keeps the goods.
+				prof.PushSettlementMail(l.mail)
+				delivered = true
+			case prof.PushMail(l.mail) != nil:
+				results[i] = errMailboxFull
+			default:
+				delivered = true
+			}
+		}
 	}
-	return nil
+	linked := false
+	var recipientSnap progression.ProfileSnapshot
+	if delivered {
+		recipientSnap = prof.Snapshot()
+	}
+	for i, l := range batch {
+		if l.sender == "" {
+			continue
+		}
+		if results[i] == nil {
+			job.env.saves.Release(l.sender, recipientSnap)
+			linked = true
+		} else {
+			job.env.saves.Release(l.sender)
+		}
+	}
+	if delivered && !linked {
+		job.env.saves.Enqueue(recipientSnap)
+	}
+	for i, l := range batch {
+		if l.done != nil {
+			l.done(results[i])
+		}
+	}
+}
+
+// returnLetterAttempts bounds how often returnLetter retries a refund whose offline delivery failed (for example a store read error) before it gives up and reports the loss through onFail.
+const returnLetterAttempts = 3
+
+// returnLetterRetryDelay is the wait before the first retry of a failed refund; each later retry doubles it.
+var returnLetterRetryDelay = time.Second
+
+// returnLetter routes a letter produced by a background job (a refund or a returned item) to character name without touching any World: into the pending queue of the World that owns it, or into a new offline delivery. Value already left its owner, so neither the pending queue's cap nor the recipient's mail queue cap applies. A failed offline delivery is retried (returnLetterAttempts in all) unless the character no longer exists; onFail, which must not touch any World, then receives the final error so the loss is never silent.
+func (c *mailCourier) returnLetter(name string, m progression.MailRecord, env offlineMailEnv, onFail func(error)) {
+	c.returnLetterTry(name, m, env, onFail, 1)
+}
+
+func (c *mailCourier) returnLetterTry(name string, m progression.MailRecord, env offlineMailEnv, onFail func(error), attempt int) {
+	key := mailKey(name)
+	if key == "" {
+		if onFail != nil {
+			onFail(errMailRecipientNotFound)
+		}
+		return
+	}
+	done := func(err error) {
+		switch {
+		case err == nil:
+		case attempt < returnLetterAttempts && !errors.Is(err, errMailRecipientNotFound):
+			// Tracked by jobs so shutdown (waitJobs) waits for the retry instead of losing the refund.
+			c.jobs.Add(1)
+			time.AfterFunc(returnLetterRetryDelay<<(attempt-1), func() {
+				defer c.jobs.Done()
+				c.returnLetterTry(name, m, env, onFail, attempt+1)
+			})
+		case onFail != nil:
+			onFail(err)
+		}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if _, online := c.owners[key]; online {
+		c.pending[key] = append(c.pending[key], pendingLetter{mail: m, done: done})
+		return
+	}
+	c.enqueueOfflineLocked(key, name, offlineLetter{mail: m, force: true, done: done}, env)
+}
+
+// mailEnv returns the environment background deliveries started by w use.
+func (w *World) mailEnv() offlineMailEnv {
+	return offlineMailEnv{saves: w.saves, bundle: w.bundle}
+}
+
+// persistProfilesAtomic queues the snapshots of characters whose change moved value between them as one group, so the store writes all of them or none (progression.SaveQueue.EnqueueGroup).
+func (w *World) persistProfilesAtomic(ps ...*playerState) {
+	if w.saves == nil {
+		return
+	}
+	snaps := make([]progression.ProfileSnapshot, 0, len(ps))
+	for _, p := range ps {
+		if p == nil || p.isBot || p.profile == nil {
+			continue
+		}
+		p.persistDirty = false
+		p.persistUrgent = false
+		snaps = append(snaps, p.profile.Snapshot())
+	}
+	w.saves.EnqueueGroup(snaps...)
 }

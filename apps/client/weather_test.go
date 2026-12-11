@@ -12,6 +12,13 @@ import (
 
 func TestWeatherAutoAdjustmentSmoothBlendingAndLightning(t *testing.T) {
 	ws := newWeatherSystem()
+	// The world clock and the auto weather follow wall time; each Step below covers 50 ms of a fake clock that starts at the Unix epoch (14:32 in game).
+	clock := time.Unix(0, 0)
+	ws.now = func() time.Time {
+		clock = clock.Add(50 * time.Millisecond)
+		return clock
+	}
+	ws.gameClockMin = gameClockMinAt(clock)
 	if !ws.auto || ws.target != WeatherClear || ws.ClockString() != "14:32" {
 		t.Fatalf("unexpected initial weather state: auto=%v target=%d clock=%s", ws.auto, ws.target, ws.ClockString())
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -26,8 +27,11 @@ const (
 // roomProbeTimeout bounds the room-browser request against a remote server.
 const roomProbeTimeout = 5 * time.Second
 
-// defaultRoomTag matches the -room flag default.
-const defaultRoomTag = "spire-01"
+// localRoomTag is the room the embedded local server seats the player in when no -room override is given. Remote servers instead default to the open world (an empty join tag).
+const localRoomTag = "spire-01"
+
+// openWorldName is the server-select name of the open world: the hub shards a Join with an empty room tag lands in.
+const openWorldName = "开放世界"
 
 // accountState holds the remote account session and the async plumbing for account and room-browser requests. Network calls run on goroutines and post their results back through post, which step drains on the frame thread, so the UI never blocks on the network (and WebAssembly never blocks its event loop).
 type accountState struct {
@@ -42,6 +46,8 @@ type accountState struct {
 	account   string            // canonical account name after login
 	session   string            // account session token
 	tokens    map[string]string // canonical character name -> join token
+	tokenExp  map[string]int64  // canonical character name -> join token expiry (unix seconds, 0 = unknown)
+	fetchedAt time.Time         // when the join tokens were last refreshed from the account service
 
 	mu      sync.Mutex
 	pending []func()
@@ -62,7 +68,8 @@ type realmEntry struct {
 	tag      string // room tag to join
 	members  int
 	capacity int
-	isNew    bool // the default room does not exist yet and will be created on entry
+	isNew    bool // the room does not exist yet and will be created on entry
+	open     bool // the open world: shards are added as they fill, so it is never full
 }
 
 func newAccountState(cx *core.Scope, authURL string) *accountState {
@@ -73,6 +80,7 @@ func newAccountState(cx *core.Scope, authURL string) *accountState {
 		loginError: core.NewSignal(cx, ""),
 		realms:     core.NewSignal(cx, &realmBrowser{local: true, rttMS: -1}),
 		tokens:     make(map[string]string),
+		tokenExp:   make(map[string]int64),
 	}
 }
 
@@ -140,6 +148,46 @@ func (a *clientApp) joinTokenFor(name string) string {
 	return strings.TrimSpace(a.opts.authToken)
 }
 
+// joinTokenRefreshMargin refreshes a join token this long before it expires, so a token never lapses between the check and the Join.
+const joinTokenRefreshMargin = time.Minute
+
+// joinTokenStale reports whether the account service's join token for name has expired (or is about to) and should be refreshed before the next Join. Tokens refreshed within the last minute are kept even if they look expired, so a client clock running ahead of the server cannot loop on refreshes; the server then decides.
+func (a *clientApp) joinTokenStale(name string, now time.Time) bool {
+	if !a.accountsEnabled() {
+		return false
+	}
+	exp := a.acct.tokenExp[progression.CanonicalName(name)]
+	if exp == 0 || now.Before(time.Unix(exp, 0).Add(-joinTokenRefreshMargin)) {
+		return false
+	}
+	return now.Sub(a.acct.fetchedAt) > time.Minute
+}
+
+// sessionExpired reports whether err is the account service refusing the session token (expired or revoked), which only a fresh login fixes.
+func sessionExpired(err error) bool {
+	var apiErr *auth.APIError
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusUnauthorized
+}
+
+// returnToLogin drops the account session after the account service refused it and shows reason on the login screen.
+func (a *clientApp) returnToLogin(reason string) {
+	a.closeAllModals()
+	a.chatOpen.Set(false)
+	a.disconnect()
+	a.acct.session = ""
+	clear(a.acct.tokens)
+	clear(a.acct.tokenExp)
+	a.acct.busy.Set(false)
+	a.lobbyCustomizeOpen.Set(false)
+	a.lobbyCloseup.Set(false)
+	a.entryStage.Set(entryLogin)
+	a.inLobby.Set(true)
+	a.acct.loginError.Set(reason)
+}
+
+// sessionExpiredText is shown on the login screen when the account session ran out.
+const sessionExpiredText = "登录已失效，请重新登录"
+
 func accountErrorText(err error) string {
 	var apiErr *auth.APIError
 	if errors.As(err, &apiErr) && apiErr.Message != "" {
@@ -179,6 +227,7 @@ func (a *clientApp) submitLogin(register bool) {
 	a.acct.account = ""
 	a.acct.anonymous = false
 	clear(a.acct.tokens)
+	clear(a.acct.tokenExp)
 	if gu == "" || a.opts.transport != nil {
 		a.acct.realms.Set(&realmBrowser{local: true, rttMS: -1})
 		a.refreshSavedCharacters()
@@ -248,13 +297,28 @@ func (a *clientApp) finishRemoteLogin(account string, chars []auth.Character) {
 
 // applyRemoteRoster stores the join tokens and shows the server's characters.
 func (a *clientApp) applyRemoteRoster(chars []auth.Character) {
-	clear(a.acct.tokens)
+	a.storeJoinTokens(chars)
 	list := make([]progression.ProfileSnapshot, 0, len(chars))
 	for _, c := range chars {
-		a.acct.tokens[progression.CanonicalName(c.Profile.Name)] = c.JoinToken
 		list = append(list, c.Profile)
 	}
 	a.applyRoster(list)
+}
+
+// storeJoinTokens replaces the join tokens with the ones the account service just issued for chars.
+func (a *clientApp) storeJoinTokens(chars []auth.Character) {
+	clear(a.acct.tokens)
+	clear(a.acct.tokenExp)
+	for _, c := range chars {
+		a.setJoinToken(c)
+	}
+	a.acct.fetchedAt = time.Now()
+}
+
+func (a *clientApp) setJoinToken(c auth.Character) {
+	canon := progression.CanonicalName(c.Profile.Name)
+	a.acct.tokens[canon] = c.JoinToken
+	a.acct.tokenExp[canon] = c.JoinTokenExpires
 }
 
 // fetchRemoteRoster reloads the roster and fresh join tokens from the account service.
@@ -271,6 +335,10 @@ func (a *clientApp) fetchRemoteRoster(after func()) {
 		chars, err := api.Characters(ctx, session)
 		a.acct.post(func() {
 			if err != nil {
+				if sessionExpired(err) {
+					a.returnToLogin(sessionExpiredText)
+					return
+				}
 				a.lobbyError.Set("读取角色列表失败：" + accountErrorText(err))
 				return
 			}
@@ -316,7 +384,7 @@ func (a *clientApp) createRemoteCharacter(after func()) {
 				a.lobbyError.Set("创建角色失败：" + accountErrorText(err))
 				return
 			}
-			a.acct.tokens[progression.CanonicalName(ch.Profile.Name)] = ch.JoinToken
+			a.setJoinToken(ch)
 			items := append([]progression.ProfileSnapshot(nil), a.savedChars.Get().items...)
 			items = append(items, ch.Profile)
 			a.lobbyCustomizeOpen.Set(false)
@@ -395,31 +463,41 @@ func (a *clientApp) refreshRealms() {
 	}()
 }
 
-// realmEntries lists the selectable rows: the local realm, or the default room followed by the remote server's other live rooms.
+// realmEntries lists the selectable rows: the local realm, or for a remote server the open world (its hub shards, joined with an empty room tag) followed by the server's tagged lobbies. A -room override is listed first so it stays the default selection.
 func (a *clientApp) realmEntries() []realmEntry {
 	if !a.remoteMode() {
 		return []realmEntry{{name: "本地服务器", tag: a.opts.room}}
 	}
 	rb := a.acct.realms.Get()
-	def := strings.TrimSpace(a.opts.room)
-	if def == "" {
-		def = defaultRoomTag
+	world := realmEntry{name: openWorldName, isNew: true, open: true}
+	override := strings.TrimSpace(a.opts.room)
+	var lobbies []realmEntry
+	overrideIdx := -1
+	if override != "" {
+		lobbies = append(lobbies, realmEntry{name: override, tag: override, isNew: true})
+		overrideIdx = 0
 	}
-	out := []realmEntry{{name: def, tag: def, isNew: true}}
-	if rb == nil {
-		return out
-	}
-	for _, r := range rb.rooms {
-		if r.Tag == "" {
-			continue
+	if rb != nil {
+		for _, r := range rb.rooms {
+			switch {
+			case r.Kind == protocol.RoomKindInstance:
+				// Private per-party runs are never joinable from server select.
+			case r.Tag == "" || r.Kind == protocol.RoomKindHub:
+				// Untagged rooms are the quick-join pool: hub shards, or the quick rooms of a server without hubs (or one too old to report room kinds).
+				world.members += int(r.Members)
+				world.capacity += int(r.Capacity)
+				world.isNew = false
+			case r.Tag == override:
+				lobbies[overrideIdx].members, lobbies[overrideIdx].capacity, lobbies[overrideIdx].isNew = int(r.Members), int(r.Capacity), false
+			default:
+				lobbies = append(lobbies, realmEntry{name: r.Tag, tag: r.Tag, members: int(r.Members), capacity: int(r.Capacity)})
+			}
 		}
-		if r.Tag == def {
-			out[0].members, out[0].capacity, out[0].isNew = int(r.Members), int(r.Capacity), false
-			continue
-		}
-		out = append(out, realmEntry{name: r.Tag, tag: r.Tag, members: int(r.Members), capacity: int(r.Capacity)})
 	}
-	return out
+	if override != "" {
+		return append([]realmEntry{lobbies[0], world}, lobbies[1:]...)
+	}
+	return append([]realmEntry{world}, lobbies...)
 }
 
 func (a *clientApp) selectedRealm() realmEntry {
@@ -431,9 +509,9 @@ func (a *clientApp) selectedRealm() realmEntry {
 	return entries[idx]
 }
 
-// full reports whether the room is at capacity.
+// full reports whether the room is at capacity; the open world never is.
 func (e realmEntry) full() bool {
-	return e.capacity > 0 && e.members >= e.capacity
+	return !e.open && e.capacity > 0 && e.members >= e.capacity
 }
 
 // realmEnterBlocked reports whether the selected room cannot be entered right now, with the button caption explaining why.

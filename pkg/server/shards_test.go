@@ -213,6 +213,35 @@ func TestClosedAutoRoomTagFallsBackToTheHub(t *testing.T) {
 	}
 }
 
+// Room IDs restart at 1 with the process, so an automatic tag a client kept across a server restart (another boot nonce, or the old "room-<id>" form) must not name the room that now has that ID: the reconnect lands in the open world.
+func TestAutoRoomTagFromEarlierServerLifetimeFallsBackToTheHub(t *testing.T) {
+	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
+	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
+	defer amber.Close()
+	stepUntil(t, "amber seated", amber.HasSnapshot, amber)
+	hub := amber.RoomID()
+	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "amber in her instance", func() bool {
+		z, _, ok := snapZone(amber)
+		return ok && amber.RoomID() != hub && z == protocol.ZoneDungeon
+	}, amber)
+	id := strconv.FormatUint(amber.RoomID(), 10)
+	for i, stale := range []string{"room-" + id, "room-0old0-" + id} {
+		name := []string{"Diluc", "Kaeya"}[i]
+		s := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: name, Room: stale})
+		defer s.Close()
+		stepUntil(t, name+" seated", s.HasSnapshot, amber, s)
+		if s.RoomID() != hub {
+			t.Fatalf("stale tag %q must quick-join the hub %d, got room %d", stale, hub, s.RoomID())
+		}
+	}
+	if n := len(srv.Rooms.List()); n != 2 {
+		t.Fatalf("stale tags must not create rooms, have %d rooms", n)
+	}
+}
+
 // A per-party instance is private: an outsider naming its automatic "room-<id>" tag in Join is refused and never seated in the party's run.
 func TestOutsiderCannotJoinAPartyInstanceByTag(t *testing.T) {
 	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
@@ -229,7 +258,10 @@ func TestOutsiderCannotJoinAPartyInstanceByTag(t *testing.T) {
 	}, amber)
 	instance := amber.RoomID()
 
-	tag := "room-" + strconv.FormatUint(instance, 10)
+	tag := amber.Room()
+	if !strings.HasPrefix(tag, "room-") || !strings.HasSuffix(tag, "-"+strconv.FormatUint(instance, 10)) {
+		t.Fatalf("instance tag = %q, want an automatic tag of room %d", tag, instance)
+	}
 	diluc := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Diluc", Room: tag})
 	defer diluc.Close()
 	stepUntil(t, "diluc refused", func() bool {
@@ -259,11 +291,134 @@ func TestWhisperToOfflinePlayerGetsPrivateNotice(t *testing.T) {
 		return hasChat(a, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "Nobody") }) &&
 			hasChat(a, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "队伍") })
 	}, a, b)
-	time.Sleep(50 * time.Millisecond)
-	b.Poll()
+	// A say-channel sentinel sent after both lines reaches b on the same ordered channel, so once b has it, any broadcast of the private replies would already have arrived.
+	_ = a.SendChat("sentinel after private replies")
+	stepUntil(t, "sentinel delivered", func() bool {
+		return hasChat(b, func(m protocol.ChatMessage) bool {
+			return m.Sender == "Amber" && m.Text == "sentinel after private replies"
+		})
+	}, a, b)
 	if hasChat(b, func(m protocol.ChatMessage) bool {
 		return strings.Contains(m.Text, "Nobody") || strings.Contains(m.Text, "队伍")
 	}) {
 		t.Fatal("private system replies must not be broadcast to the room")
 	}
+}
+
+// formParty has leader invite member through chat and member accept, stepping every session until the party exists.
+func formParty(t *testing.T, leader, member *client.Session, leaderName, memberName string, all ...*client.Session) {
+	t.Helper()
+	var lastInvite time.Time
+	stepUntil(t, "invite sent", func() bool {
+		if time.Since(lastInvite) > 500*time.Millisecond {
+			lastInvite = time.Now()
+			_ = leader.SendChat("/party invite " + memberName)
+		}
+		return hasChat(member, func(m protocol.ChatMessage) bool {
+			return m.System && strings.Contains(m.Text, leaderName) && strings.Contains(m.Text, "/accept")
+		})
+	}, all...)
+	if err := member.SendChat("/accept"); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "party formed", func() bool {
+		return hasChat(leader, func(m protocol.ChatMessage) bool {
+			return m.System && strings.Contains(m.Text, memberName+" 加入了你的队伍")
+		})
+	}, all...)
+}
+
+// A party member who disconnects while the party is being moved must not hold the instance for the whole assembly timeout: the run starts as soon as the members who did move are seated.
+func TestInstanceStartsPromptlyWhenAPartyMemberDisconnectsDuringTheMove(t *testing.T) {
+	_, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
+	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
+	bennettTr := lb.Dial()
+	bennett := client.NewSession(bennettTr, lb.LocalID(), client.Options{Name: "Bennett", Class: 1})
+	defer amber.Close()
+	defer bennett.Close()
+	stepUntil(t, "both seated", func() bool { return amber.HasSnapshot() && bennett.HasSnapshot() }, amber, bennett)
+	hub := amber.RoomID()
+	formParty(t, amber, bennett, "Amber", "Bennett", amber, bennett)
+
+	// Bennett's connection drops right as Amber opens the instance: the hub world still lists Bennett in the party it asks to move, but the server can no longer move Bennett.
+	lb.Disconnect(bennettTr.LocalID())
+	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "amber seated in her instance", func() bool {
+		z, _, ok := snapZone(amber)
+		return ok && amber.RoomID() != hub && z == protocol.ZoneDungeon
+	}, amber)
+	seatedAt := time.Now()
+	stepUntil(t, "instance run started", func() bool {
+		snap, ok := amber.Snapshot()
+		return ok && snap.EncounterSec > 0
+	}, amber)
+	if waited := time.Since(seatedAt); waited > time.Second {
+		t.Fatalf("instance started %v after Amber was seated, want under 1s (it waited for the disconnected member)", waited)
+	}
+}
+
+// The zone transfer names the instance's join tag, so a party member who loses the connection rejoins the party's instance with the tag its session now reports.
+func TestInstanceMemberReconnectsIntoTheInstance(t *testing.T) {
+	_, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
+	amberTr := lb.Dial()
+	amber := client.NewSession(amberTr, lb.LocalID(), client.Options{Name: "Amber", Class: 2})
+	bennett := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Bennett", Class: 1})
+	defer amber.Close()
+	defer bennett.Close()
+	stepUntil(t, "both seated", func() bool { return amber.HasSnapshot() && bennett.HasSnapshot() }, amber, bennett)
+	hub := amber.RoomID()
+
+	var lastInvite time.Time
+	stepUntil(t, "invite sent", func() bool {
+		if time.Since(lastInvite) > 500*time.Millisecond {
+			lastInvite = time.Now()
+			_ = amber.SendChat("/party invite Bennett")
+		}
+		return hasChat(bennett, func(m protocol.ChatMessage) bool {
+			return m.System && strings.Contains(m.Text, "Amber") && strings.Contains(m.Text, "/accept")
+		})
+	}, amber, bennett)
+	if err := bennett.SendChat("/accept"); err != nil {
+		t.Fatal(err)
+	}
+	stepUntil(t, "party formed", func() bool {
+		return hasChat(amber, func(m protocol.ChatMessage) bool {
+			return m.System && strings.Contains(m.Text, "Bennett 加入了你的队伍")
+		})
+	}, amber, bennett)
+	if err := amber.SendCommand(protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0}); err != nil {
+		t.Fatal(err)
+	}
+	var instance uint64
+	stepUntil(t, "party seated in its instance", func() bool {
+		instance = amber.RoomID()
+		za, _, oka := snapZone(amber)
+		return instance != 0 && instance != hub && bennett.RoomID() == instance && oka && za == protocol.ZoneDungeon
+	}, amber, bennett)
+	tag := amber.Room()
+	if !strings.HasPrefix(tag, "room-") || !strings.HasSuffix(tag, "-"+strconv.FormatUint(instance, 10)) {
+		t.Fatalf("session room after the zone transfer = %q, want the automatic tag of instance %d", tag, instance)
+	}
+
+	// Amber's connection drops; the client redials with the room its session reports.
+	lb.Disconnect(amberTr.LocalID())
+	back := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2, Room: tag})
+	defer back.Close()
+	var lastRetry time.Time
+	stepUntil(t, "amber back in the instance", func() bool {
+		if rej, ok := back.JoinRejected(); ok {
+			if rej.Code != protocol.JoinRejectNameOnline {
+				t.Fatalf("reconnect rejected: %+v", rej)
+			}
+			// The old connection is still being removed and saved; retry after a pause like the client does.
+			if time.Since(lastRetry) > 100*time.Millisecond {
+				lastRetry = time.Now()
+				back.RetryJoin()
+			}
+		}
+		z, _, ok := snapZone(back)
+		return ok && back.RoomID() == instance && z == protocol.ZoneDungeon
+	}, back, bennett)
 }

@@ -437,3 +437,144 @@ quests:
       - kind: xp
         id: xp
         amount: 780
+
+  # ==================== 大陆远征链与团队周常 (Continental Expedition Chain & Raid Weekly) ====================
+  # Appended at the end so existing quest catalog indices stay stable. pkg/protocol caps ProfileUpdate.Quests at MaxQuests (24); data tests enforce the cap.
+  - id: side-frost-expedition
+    title: 龙脊雪原远征
+    description: 星谕使者·琴委托你深入龙脊雪原，击退深渊冰法师与霜晶遗迹重机，并带回 6 份星铁矿石加固圣殿结界。
+    autoStart: false
+    objectives:
+      - id: slay-frost-mage
+        kind: defeat
+        target: mob-frost-mage
+        count: 1
+        text: 击败龙脊深渊冰法师
+      - id: slay-frost-guard
+        kind: defeat
+        target: mob-frost-guard
+        count: 1
+        text: 击败霜晶遗迹重机
+      - id: gather-frost-ore
+        kind: collect
+        target: iron-ore
+        count: 6
+        text: 采集星铁矿石
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 260
+      - kind: item
+        id: gem-sapphire
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 380
+  - id: side-amber-sentinels
+    title: 赤岩哨兵之谜
+    description: 远征第二站：琥珀峡谷的遗迹守卫与雷霆哨兵日夜巡逻，击败它们和琥珀深渊火法师，揭开赤岩古战场的秘密。
+    autoStart: false
+    requires: [side-frost-expedition]
+    objectives:
+      - id: slay-amber-stalker1
+        kind: defeat
+        target: mob-amber-stalker1
+        count: 1
+        text: 击败赤岩遗迹守卫
+      - id: slay-amber-stalker2
+        kind: defeat
+        target: mob-amber-stalker2
+        count: 1
+        text: 击败丹霞雷霆哨兵
+      - id: slay-amber-mage
+        kind: defeat
+        target: mob-amber-mage
+        count: 1
+        text: 击败琥珀深渊火法师
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 300
+      - kind: item
+        id: gem-topaz
+        amount: 1
+      - kind: item
+        id: elixir-fury
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 420
+  - id: side-wetland-temple
+    title: 沉没神庙的潮汐
+    description: 远征终章：翡翠湖泽的沉没神庙涌出潮汐魔物。击败湖畔巡行者、神庙祭司与潮汐精英，并钓起 4 条冰川银鱼献给神庙。
+    autoStart: false
+    requires: [side-amber-sentinels]
+    objectives:
+      - id: slay-wet-stalker
+        kind: defeat
+        target: mob-wet-stalker
+        count: 1
+        text: 击败湖畔遗迹巡行者
+      - id: slay-wet-mage
+        kind: defeat
+        target: mob-wet-mage
+        count: 1
+        text: 击败沉没神庙祭司
+      - id: slay-wet-elite
+        kind: defeat
+        target: mob-wet-elite
+        count: 1
+        text: 击败神庙潮汐精英
+      - id: catch-temple-fish
+        kind: collect
+        target: frost-fish
+        count: 4
+        text: 钓起冰川银鱼
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 360
+      - kind: item
+        id: gem-emerald
+        amount: 1
+      - kind: item
+        id: elixir-aegis
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 480
+  - id: weekly-abyssal-sanctum
+    title: 星穹深渊圣殿周常
+    description: 本周率领十人团队攻入星穹深渊圣殿，依次击败深渊守门者、霜焰双子与蚀星主宰。
+    autoStart: false
+    repeatable: true
+    requires: [conquer-astral]
+    objectives:
+      - id: slay-warden
+        kind: defeat
+        target: abyssal-warden
+        count: 1
+        text: 击败深渊守门者·墨洛克
+      - id: slay-twins
+        kind: defeat
+        target: frostfire-twins
+        count: 1
+        text: 击败霜焰双子
+      - id: slay-emperor
+        kind: defeat
+        target: eclipse-emperor
+        count: 1
+        text: 击败蚀星主宰·阿斯特拉
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 800
+      - kind: item
+        id: aether-shard
+        amount: 20
+      - kind: item
+        id: gem-diamond
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 1200

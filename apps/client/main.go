@@ -12,7 +12,7 @@ import (
 
 func main() {
 	wsURL := flag.String("ws", "", "dedicated server WebSocket URL (empty runs an embedded local authoritative server)")
-	room := flag.String("room", "spire-01", "dungeon room tag to join")
+	room := flag.String("room", "", "optional room tag override: join this tagged room instead of a remote server's open world (the embedded local server defaults to "+localRoomTag+")")
 	name := flag.String("name", "旅行者", "character display name")
 	classIdx := flag.Uint("class", 2, "character class index (0=Vanguard, 1=Cleric, 2=Arcanist)")
 	gender := flag.Uint("gender", 0, "character gender (0=Female, 1=Male)")

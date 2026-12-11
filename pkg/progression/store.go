@@ -1,7 +1,9 @@
 package progression
 
 import (
+	"fmt"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -11,6 +13,11 @@ type Store interface {
 	Save(snap ProfileSnapshot) error
 	List() ([]ProfileSnapshot, error)
 	Delete(name string) error
+}
+
+// BatchStore is implemented by stores that can persist several character snapshots atomically: SaveBatch writes every snapshot or none of them. SaveQueue.EnqueueGroup uses it for writes that move value between characters (trades, mail and COD settlement), so a crash or a failed write can never persist one side without the other.
+type BatchStore interface {
+	SaveBatch(snaps []ProfileSnapshot) error
 }
 
 // MemoryStore is an in-memory Store safe for concurrent use across all targets
@@ -51,6 +58,25 @@ func (m *MemoryStore) Save(snap ProfileSnapshot) error {
 	return nil
 }
 
+// SaveBatch stores every snapshot under one lock, or none of them when any snapshot is invalid (an empty name).
+func (m *MemoryStore) SaveBatch(snaps []ProfileSnapshot) error {
+	for i, snap := range snaps {
+		if strings.TrimSpace(snap.Name) == "" {
+			return fmt.Errorf("progression: batch entry %d has an empty name", i)
+		}
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, snap := range snaps {
+		key := CanonicalName(snap.Name)
+		m.data[key] = snap
+		if snap.Name != key {
+			delete(m.data, snap.Name)
+		}
+	}
+	return nil
+}
+
 // List returns all saved character snapshots sorted by name.
 func (m *MemoryStore) List() ([]ProfileSnapshot, error) {
 	m.mu.RLock()
@@ -80,4 +106,7 @@ func (m *MemoryStore) Delete(name string) error {
 	return nil
 }
 
-var _ Store = (*MemoryStore)(nil)
+var (
+	_ Store      = (*MemoryStore)(nil)
+	_ BatchStore = (*MemoryStore)(nil)
+)

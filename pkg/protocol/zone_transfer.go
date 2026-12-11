@@ -36,14 +36,21 @@ type ZoneTransfer struct {
 	RoomID     uint64 // destination room
 	Wing       uint8  // encounter wing for ZoneTransferToInstance
 	Difficulty uint8  // difficulty for ZoneTransferToInstance
+	// Tag is the destination room's join tag, so a client that reconnects rejoins the room it was moved to. It is an optional trailer (at most MaxRoomLen bytes), sent only when non-empty.
+	Tag string
 }
 
 // EncodeZoneTransfer serializes a MsgZoneTransfer packet.
 func EncodeZoneTransfer(m ZoneTransfer) []byte {
-	buf := make([]byte, 0, 12)
+	tag := clampStr(m.Tag, MaxRoomLen)
+	buf := make([]byte, 0, 13+len(tag))
 	buf = append(buf, MsgZoneTransfer, m.Kind)
 	buf = binary.LittleEndian.AppendUint64(buf, m.RoomID)
-	return append(buf, m.Wing, m.Difficulty)
+	buf = append(buf, m.Wing, m.Difficulty)
+	if tag != "" {
+		buf = appendString(buf, tag)
+	}
+	return buf
 }
 
 // DecodeZoneTransfer parses a MsgZoneTransfer packet.
@@ -71,6 +78,11 @@ func DecodeZoneTransfer(b []byte) (ZoneTransfer, error) {
 	}
 	if m.Difficulty, err = r.readU8(); err != nil {
 		return ZoneTransfer{}, err
+	}
+	if r.remaining() > 0 {
+		if m.Tag, err = r.readString(MaxRoomLen); err != nil {
+			return ZoneTransfer{}, err
+		}
 	}
 	return m, nil
 }

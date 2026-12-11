@@ -10,6 +10,30 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// pendingPartyInviteFrom names the player whose party invite waits for this character's answer (SocialView.PartyInviteFrom), or "".
+func (a *clientApp) pendingPartyInviteFrom() string {
+	if prof := a.profileSig.Get(); prof != nil && prof.Social != nil {
+		return prof.Social.PartyInviteFrom
+	}
+	return ""
+}
+
+func partyInvitePromptText(from string) string {
+	return zhName(from) + " 邀请你加入队伍"
+}
+
+// respondPartyInvite answers the pending party invite through the server's /accept and /decline chat commands.
+func (a *clientApp) respondPartyInvite(accept bool) {
+	if a.session == nil {
+		return
+	}
+	cmd := "/decline"
+	if accept {
+		cmd = "/accept"
+	}
+	_ = a.session.SendChat(cmd)
+}
+
 func zhPartyRole(classIdx uint8) (label string, bg, border, fg core.Color) {
 	switch classIdx % 3 {
 	case 0:
@@ -229,7 +253,7 @@ func (a *clientApp) partyModal() core.Node {
 						a.sendPartyCmd(protocol.PartyActAutoFill)
 						a.partyTab.Set(0)
 					}),
-					navyPillBtn("party-open-xrealm-btn", "跨服组队大厅", func() {
+					navyPillBtn("party-open-xrealm-btn", "AI 练习小队", func() {
 						a.openCrossRealmFinder()
 					}),
 					creamLinePillBtn("party-random-lfg-btn", "随机副本匹配", func() {
@@ -675,8 +699,8 @@ func (a *clientApp) partyModal() core.Node {
 						Style: core.Style{Direction: core.Row, Gap: 6},
 						Children: []core.Node{
 							navyPillBtn("party-autofill-btn", "补齐铁三角", func() { a.sendPartyCmd(protocol.PartyActAutoFill) }),
-							navyPillBtn("party-xrealm-fill-btn", "跨服补员", func() { a.sendPartyCmd(protocol.PartyActXRealmFill) }),
-							creamLinePillBtn("party-roster-xrealm-btn", "跨服大厅", func() { a.openCrossRealmFinder() }),
+							navyPillBtn("party-xrealm-fill-btn", "AI 补员", func() { a.sendPartyCmd(protocol.PartyActXRealmFill) }),
+							creamLinePillBtn("party-roster-xrealm-btn", "练习小队", func() { a.openCrossRealmFinder() }),
 							creamLinePillBtn("party-ready-btn", "就位确认", func() { a.sendPartyCmd(protocol.PartyActReadyCheck) }),
 							creamLinePillBtn("party-goto-recruit-btn", "招募 →", func() { a.partyTab.Set(1) }),
 							creamLinePillBtn("party-leave-btn", "离队", func() { a.sendPartyCmd(protocol.PartyActLeave) }),
@@ -938,17 +962,13 @@ func (a *clientApp) partyModal() core.Node {
 				}
 				xTag := ""
 				if pv.CrossRealm {
-					xTag = "[跨服] "
+					xTag = "[AI 练习] "
 				}
-				listTag := ""
-				if pv.ListedCrossRealm {
-					listTag = " · 跨服招募中"
-				}
-				return fmt.Sprintf("%s%s · %d / %d 人 · 目标：%s（%s）%s",
+				return fmt.Sprintf("%s%s · %d / %d 人 · 目标：%s（%s）",
 					xTag, pv.Name, len(pv.Members)+1, capSize,
-					dungeonWingDisplayName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff), listTag)
+					dungeonWingDisplayName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff))
 			}
-			return "加入公共/跨服招募队伍或创建 5 人小队 / 10 人团队，共享队伍共鸣加成"
+			return "创建 5 人小队 / 10 人团队或加入 AI 练习小队，共享队伍共鸣加成"
 		},
 		[]creamTabSpec{
 			{testID: "party-tab-0", label: "我的队伍", active: func() bool { return a.partyTab.Get() == 0 }, onTap: func() { a.partyTab.Set(0) }},

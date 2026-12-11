@@ -272,6 +272,63 @@ func TestAccountChainRegisterLoginCreateAndJoin(t *testing.T) {
 	}
 }
 
+// TestDeletedCharacterLeavesSocialRegistries wires the account API's deletion hook to the shared SocialHub: a deleted guild leader hands its guild over, and /metrics exports the social writer gauges.
+func TestDeletedCharacterLeavesSocialRegistries(t *testing.T) {
+	store := progression.NewMemoryStore()
+	ops := sim.NewLiveOpsHub()
+	cfg := baseServerCfg(store)
+	cfg.Ops = ops
+	authAddr, metricsAddr := freeAddr(t), freeAddr(t)
+	startRun(t, runConfig{
+		wsAddr:      freeAddr(t),
+		authAddr:    authAddr,
+		metricsAddr: metricsAddr,
+		authSecret:  "hook-secret",
+		serverCfg:   cfg,
+	}, authAddr)
+
+	ctx := context.Background()
+	api := auth.NewClient("http://" + authAddr)
+	acct, err := api.Register(ctx, "chief", "correct horse")
+	if err != nil {
+		t.Fatalf("register: %v", err)
+	}
+	if _, err := api.CreateCharacter(ctx, acct.Session, auth.CreateCharacterRequest{Name: "Chief"}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	social := ops.Social()
+	social.SetOnline(nil, 0, sim.Presence{Name: "Chief", Level: 5}, progression.LeaderboardScores{Level: 5})
+	social.SetOnline(nil, 0, sim.Presence{Name: "Heir", Level: 5}, progression.LeaderboardScores{Level: 5})
+	if _, err := social.RegisterGuild("Chief", "长风", "CF", nil); err != nil {
+		t.Fatalf("RegisterGuild: %v", err)
+	}
+	if _, err := social.JoinGuildByName("Heir", "长风"); err != nil {
+		t.Fatalf("join: %v", err)
+	}
+	social.SetOffline(nil, "Chief")
+	social.SetOffline(nil, "Heir")
+
+	if err := api.DeleteCharacter(ctx, acct.Session, "Chief"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	g, rank, ok := social.GuildOf("Heir")
+	if !ok || rank != progression.GuildRankLeader || len(g.Members) != 1 {
+		t.Fatalf("the deleted leader's guild must pass to the remaining member: ok=%v rank=%d guild=%+v", ok, rank, g)
+	}
+
+	resp, err := http.Get("http://" + metricsAddr + "/metrics")
+	if err != nil {
+		t.Fatalf("metrics: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	_ = resp.Body.Close()
+	for _, metric := range []string{"aether_social_queue_pending", "aether_social_write_failures_total"} {
+		if !strings.Contains(string(body), metric) {
+			t.Fatalf("/metrics lacks %s:\n%s", metric, body)
+		}
+	}
+}
+
 func TestAccountAPILoginRateLimitedPerIP(t *testing.T) {
 	authAddr := freeAddr(t)
 	startRun(t, runConfig{

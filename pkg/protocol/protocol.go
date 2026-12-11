@@ -37,7 +37,7 @@ const (
 const (
 	MaxRoomLen       = 48
 	MaxNameLen       = 32
-	MaxAuthTokenLen  = 128
+	MaxAuthTokenLen  = 192 // fits auth.SignJoinToken for a 64-byte account name (76 + ceil(4*64/3) = 162 bytes)
 	MaxCastNameLen   = 32
 	MaxEventLabelLen = 36
 	MaxItemIDLen     = 32
@@ -66,51 +66,51 @@ const (
 
 // Reliable low-frequency client commands carried in MsgCommand.
 const (
-	CmdAutoEquip        uint8 = 1
-	CmdEquipBagSlot     uint8 = 2
-	CmdEnterDungeon     uint8 = 3
-	CmdReturnHub        uint8 = 4
-	CmdCraft            uint8 = 5  // Arg = recipe index, or 255 for first craftable
-	CmdEnhanceSlot      uint8 = 6  // Arg = equip slot 0..17
-	CmdInvestTalent     uint8 = 7  // Arg = talent index 0..5, or 255 to reset
-	CmdBuyItem          uint8 = 8  // Arg = shop item index
-	CmdOpenChest        uint8 = 9  // Arg = overworld chest index
-	CmdTeleportWaypoint uint8 = 10 // Arg = overworld waypoint index
-	CmdSetDifficulty    uint8 = 11 // Arg = 0 Normal, 1 Heroic, 2 Mythic
-	CmdUpgradeSkill     uint8 = 12 // Arg = class skill slot index 0..5
-	CmdUnequipSlot     uint8 = 13 // Arg = equip slot 0..17
-	CmdUseBagSlot      uint8 = 14 // Arg = bag slot 0..47
-	CmdSetOutfit       uint8 = 15 // Arg = outfit set index 0..7, or OutfitFollowGear (255) to follow equipped armor
-	CmdSetHairColor    uint8 = 16 // Arg = hair color index 0..7
-	CmdSetEyeColor     uint8 = 17 // Arg = eye color index 0..7
-	CmdToggleCosmetic  uint8 = 18 // Arg = bit index 0 (hide helm), 1 (hide cloak), 2 (hide shoulders)
-	CmdSetWeaponSkin   uint8 = 19 // Arg = 0 (follow equipped weapon) or 1..6 transmog weapon
-	CmdUnlockOutfit    uint8 = 20 // Arg = outfit set index 0..7
-	CmdSortBag         uint8 = 21 // sort & compact bag slots by category, rarity, and score
-	CmdSalvageJunk     uint8 = 22 // salvage inferior/duplicate gear in bag into Gold + Aether Shards
-	CmdSalvageBagSlot  uint8 = 23 // Arg = bag slot 0..47, salvage one gear item into Gold + Aether Shards
-	CmdGuildAction     uint8 = 24 // Arg = GuildAct* sub-action (join/check-in/donate/leave/perk/shop)
-	CmdFriendAction    uint8 = 25 // Arg = FriendAct* sub-action (gift/claim/remove/block/accept/decline/gift-all)
-	CmdPartyAction     uint8 = 26 // Arg = PartyAct* sub-action (create/join/leave/autofill/loot/ready/launch/recruit/kick/target)
-	CmdQueueAction     uint8 = 27 // Arg = packed join (0..83) or QueueActCancel/Accept/Decline
-	CmdCancelBuff      uint8 = 28 // Arg = Buff* kind to cancel a timed beneficial player buff
-	CmdMountAction     uint8 = 29 // Arg = MountAct* sub-action (toggle/dismount/select/unlock/summon)
-	CmdEnchantSlot      uint8 = 30 // Arg = PackSlotArg(slotIdx 0..17, enchantID 1..8)
-	CmdSocketGem        uint8 = 31 // Arg = PackSlotArg(slotIdx 0..17, gemID 1..6)
-	CmdUnsocketGem      uint8 = 32 // Arg = equip slot 0..17
-	CmdDepositBagSlot   uint8 = 33 // Arg = bag slot 0..47 -> transfer stack to Warehouse
-	CmdWithdrawBankSlot uint8 = 34 // Arg = bank slot 0..47 -> transfer stack to Bag
-	CmdSplitBagSlot     uint8 = 35 // Arg = bag slot 0..47 -> split stack in half into empty bag slot
-	CmdSplitBankSlot    uint8 = 36 // Arg = bank slot 0..47 -> split stack in half into empty bank slot
-	CmdBankAction       uint8 = 37 // Arg = BankAct* sub-action (sort/deposit-mats/gold/discard)
-	CmdPickupLoot       uint8 = 38 // Arg = 255 pickup all nearby drops, or 0..23 specific drop index
-	CmdMovementAction   uint8 = 39 // Arg = MoveAct* sub-action (toggle-fly/recall/fast-travel)
-	CmdShopAction       uint8 = 40 // Arg = ShopAct* sub-action (buy-x5/sell-slot/buyback/sell-junk)
-	CmdTrainerAction    uint8 = 41 // Arg = TrainerAct* sub-action (upgrade-skill/upgrade-all/talent/bless/switch-class)
-	CmdQuestAction      uint8 = 42 // Arg = QuestAct* sub-action (accept/abandon/claim/track/talk/batch/refresh/daily-bonus)
-	CmdInstanceAction   uint8 = 43 // Arg = InstanceAct* sub-action (enter-5p/enter-raid/resume/next-boss/reset/vault/key-level)
-	CmdEconomyAction    uint8 = 44 // Arg = EconAct* sub-action (auction buyout/bid/post/cancel/settle, mail claim/delete/send, currency exchange)
-	CmdTradeAction      uint8 = 45 // Arg = TradeAct* sub-action (open partner, add/remove bag item, gold, lock, confirm, cancel)
+	CmdAutoEquip         uint8 = 1
+	CmdEquipBagSlot      uint8 = 2
+	CmdEnterDungeon      uint8 = 3
+	CmdReturnHub         uint8 = 4
+	CmdCraft             uint8 = 5  // Arg = recipe index, or 255 for first craftable
+	CmdEnhanceSlot       uint8 = 6  // Arg = equip slot 0..17
+	CmdInvestTalent      uint8 = 7  // Arg = talent index 0..5, or 255 to reset
+	CmdBuyItem           uint8 = 8  // Arg = shop item index
+	CmdOpenChest         uint8 = 9  // Arg = overworld chest index
+	CmdTeleportWaypoint  uint8 = 10 // Arg = overworld waypoint index
+	CmdSetDifficulty     uint8 = 11 // Arg = 0 Normal, 1 Heroic, 2 Mythic
+	CmdUpgradeSkill      uint8 = 12 // Arg = class skill slot index 0..5
+	CmdUnequipSlot       uint8 = 13 // Arg = equip slot 0..17
+	CmdUseBagSlot        uint8 = 14 // Arg = bag slot 0..47
+	CmdSetOutfit         uint8 = 15 // Arg = outfit set index 0..11, or OutfitFollowGear (255) to follow equipped armor
+	CmdSetHairColor      uint8 = 16 // Arg = hair color index 0..7
+	CmdSetEyeColor       uint8 = 17 // Arg = eye color index 0..7
+	CmdToggleCosmetic    uint8 = 18 // Arg = bit index 0 (hide helm), 1 (hide cloak), 2 (hide shoulders)
+	CmdSetWeaponSkin     uint8 = 19 // Arg = 0 (follow equipped weapon) or 1..6 transmog weapon
+	CmdUnlockOutfit      uint8 = 20 // Arg = outfit set index 0..11
+	CmdSortBag           uint8 = 21 // sort & compact bag slots by category, rarity, and score
+	CmdSalvageJunk       uint8 = 22 // salvage inferior/duplicate gear in bag into Gold + Aether Shards
+	CmdSalvageBagSlot    uint8 = 23 // Arg = bag slot 0..47, salvage one gear item into Gold + Aether Shards
+	CmdGuildAction       uint8 = 24 // Arg = GuildAct* sub-action (join/check-in/donate/leave/perk/shop)
+	CmdFriendAction      uint8 = 25 // Arg = FriendAct* sub-action (gift/claim/remove/block/accept/decline/gift-all)
+	CmdPartyAction       uint8 = 26 // Arg = PartyAct* sub-action (create/join/leave/autofill/loot/ready/launch/recruit/kick/target)
+	CmdQueueAction       uint8 = 27 // Arg = packed join (0..83) or QueueActCancel/Accept/Decline
+	CmdCancelBuff        uint8 = 28 // Arg = Buff* kind to cancel a timed beneficial player buff
+	CmdMountAction       uint8 = 29 // Arg = MountAct* sub-action (toggle/dismount/select/unlock/summon)
+	CmdEnchantSlot       uint8 = 30 // Arg = PackSlotArg(slotIdx 0..17, enchantID 1..8)
+	CmdSocketGem         uint8 = 31 // Arg = PackSlotArg(slotIdx 0..17, gemID 1..6)
+	CmdUnsocketGem       uint8 = 32 // Arg = equip slot 0..17
+	CmdDepositBagSlot    uint8 = 33 // Arg = bag slot 0..47 -> transfer stack to Warehouse
+	CmdWithdrawBankSlot  uint8 = 34 // Arg = bank slot 0..47 -> transfer stack to Bag
+	CmdSplitBagSlot      uint8 = 35 // Arg = bag slot 0..47 -> split stack in half into empty bag slot
+	CmdSplitBankSlot     uint8 = 36 // Arg = bank slot 0..47 -> split stack in half into empty bank slot
+	CmdBankAction        uint8 = 37 // Arg = BankAct* sub-action (sort/deposit-mats/gold/discard)
+	CmdPickupLoot        uint8 = 38 // Arg = 255 pickup all nearby drops, or 0..23 specific drop index
+	CmdMovementAction    uint8 = 39 // Arg = MoveAct* sub-action (toggle-fly/recall/fast-travel)
+	CmdShopAction        uint8 = 40 // Arg = ShopAct* sub-action (buy-x5/sell-slot/buyback/sell-junk)
+	CmdTrainerAction     uint8 = 41 // Arg = TrainerAct* sub-action (upgrade-skill/upgrade-all/talent/bless/switch-class)
+	CmdQuestAction       uint8 = 42 // Arg = QuestAct* sub-action (accept/abandon/claim/track/talk/batch/refresh/daily-bonus)
+	CmdInstanceAction    uint8 = 43 // Arg = InstanceAct* sub-action (enter-5p/enter-raid/resume/next-boss/reset/vault/key-level)
+	CmdEconomyAction     uint8 = 44 // Arg = EconAct* sub-action (auction buyout/bid/post/cancel/settle, mail claim/delete/send, currency exchange)
+	CmdTradeAction       uint8 = 45 // Arg = TradeAct* sub-action (open partner, add/remove bag item, gold, lock, confirm, cancel)
 	CmdProfessionAction  uint8 = 46 // Arg = ProfAct* sub-action (gather node, craft x1/x3, refresh nodes, master training)
 	CmdPetAction         uint8 = 47 // Arg = PetAct* sub-action (battle pets, pet duel, hunter beasts, combat summons)
 	CmdAchievementAction uint8 = 48 // Arg = AchAct* sub-action (claim achievement, claim all, equip title, claim biome exploration)
@@ -142,20 +142,20 @@ const (
 
 // Sub-action arguments for CmdOpsAction.
 const (
-	OpsActMallBuyPackBase    uint8 = 0  // 0..5 -> purchase Crystal Mall bundle pack 0..5
-	OpsActRedeemGiftBase     uint8 = 10 // 10..13 -> redeem official gift code 0..3
-	OpsActReportBase         uint8 = 20 // 20..35 -> report (targetIdx 0..3)*4 + (reasonIdx 0..3)
-	OpsActGMGold500          uint8 = 40 // GM grant +500 Gold
-	OpsActGMCrystals500      uint8 = 41 // GM grant +500 Crystals
-	OpsActGMLevelUp          uint8 = 42 // GM +1 character level
-	OpsActGMFullHeal         uint8 = 43 // GM full HP/MP/Energy restore + reset cooldowns
-	OpsActGMAnnounceBase     uint8 = 50 // 50..53 -> broadcast preset server announcement 0..3
-	OpsActGMReportDismiss0   uint8 = 60 // 60..63 -> dismiss player report index 0..3
-	OpsActGMReportBan0       uint8 = 64 // 64..67 -> uphold player report index 0..3 and ban target
-	OpsActGMBanToggleBase    uint8 = 70 // 70..73 -> toggle ban on moderation target 0..3
-	OpsActGMMuteToggleBase   uint8 = 80 // 80..83 -> toggle mute on moderation target 0..3
-	OpsActGMSimulateCheat    uint8 = 90 // GM diagnostic: run live anti-cheat anomaly probe
-	OpsActGMClearAntiCheat   uint8 = 91 // GM clear anti-cheat alerts & risk score
+	OpsActMallBuyPackBase  uint8 = 0  // 0..5 -> purchase Crystal Mall bundle pack 0..5
+	OpsActRedeemGiftBase   uint8 = 10 // 10..13 -> redeem official gift code 0..3
+	OpsActReportBase       uint8 = 20 // 20..35 -> report (targetIdx 0..3)*4 + (reasonIdx 0..3)
+	OpsActGMGold500        uint8 = 40 // GM grant +500 Gold
+	OpsActGMCrystals500    uint8 = 41 // GM grant +500 Crystals
+	OpsActGMLevelUp        uint8 = 42 // GM +1 character level
+	OpsActGMFullHeal       uint8 = 43 // GM full HP/MP/Energy restore + reset cooldowns
+	OpsActGMAnnounceBase   uint8 = 50 // 50..53 -> broadcast preset server announcement 0..3
+	OpsActGMReportDismiss0 uint8 = 60 // 60..63 -> dismiss player report index 0..3
+	OpsActGMReportBan0     uint8 = 64 // 64..67 -> uphold player report index 0..3 and ban target
+	OpsActGMBanToggleBase  uint8 = 70 // 70..73 -> toggle ban on moderation target 0..3
+	OpsActGMMuteToggleBase uint8 = 80 // 80..83 -> toggle mute on moderation target 0..3
+	OpsActGMSimulateCheat  uint8 = 90 // GM diagnostic: run live anti-cheat anomaly probe
+	OpsActGMClearAntiCheat uint8 = 91 // GM clear anti-cheat alerts & risk score
 )
 
 // Anti-cheat flag bits carried in OpsSystemView.AntiCheatFlags.
@@ -248,6 +248,7 @@ const (
 	EconActCancelAHBase      uint8 = 32  // 32..47 -> cancel player-owned auction listing index 0..15
 	EconActSettleAHBase      uint8 = 48  // 48..63 -> show the sale status of a player-owned listing (sales settle when a real player buys or the listing expires)
 	EconActPostBagBase       uint8 = 64  // 64..111 -> list bag slot 0..47 on Auction House
+	EconActPayCODMailBase    uint8 = 112 // 112..127 -> explicitly pay the COD and take the attachment of mail index 0..15; with Command.Ref != 0 the mail is addressed by that stable reference instead of its index
 	EconActClaimMailBase     uint8 = 128 // 128..143 -> claim attachment (or pay COD) for mail index 0..15
 	EconActDeleteMailBase    uint8 = 144 // 144..159 -> delete mail index 0..15
 	EconActClaimAllMail      uint8 = 160 // claim all non-COD mail attachments in inbox
@@ -434,9 +435,9 @@ const (
 	BuffWhetstoneStar     uint8 = 17 // 星铁磨刀石 (+12% 武器伤害, +6% 暴击)
 	BuffRocketBoots       uint8 = 18 // 疾风喷射推进器 (+55% 移速)
 	BuffCookedSkewers     uint8 = 19 // 星焰风味烤串 (+6% 暴击, +10% 移速)
-	BuffBattlePetAura    uint8 = 20 // 战斗宠物光环 (Stacks = BattlePetID 1..6, 常驻)
-	BuffFestivalBlessing uint8 = 21 // 节日星辉赐福 (+10% 伤害/治疗/移速, +4% 暴击)
-	BuffHomesteadRested  uint8 = 22 // 庄园休憩赐福 (+12% 伤害/治疗, +10% 移速, +5% 暴击)
+	BuffBattlePetAura     uint8 = 20 // 战斗宠物光环 (Stacks = BattlePetID 1..6, 常驻)
+	BuffFestivalBlessing  uint8 = 21 // 节日星辉赐福 (+10% 伤害/治疗/移速, +4% 暴击)
+	BuffHomesteadRested   uint8 = 22 // 庄园休憩赐福 (+12% 伤害/治疗, +10% 移速, +5% 暴击)
 
 	BuffAbyssalCurse uint8 = 128 // 深渊诅咒 (持续伤害, -12% 输出, 最高 2 层)
 	BuffSolarBurn    uint8 = 129 // 烈焰灼烧 (持续灼烧, 最高 3 层)
@@ -542,22 +543,22 @@ func UnpackRaidQueueJoin(arg uint8) (bossOrRandom, diff, roleMask uint8, ok bool
 
 // Sub-action arguments for CmdPartyAction.
 const (
-	PartyActCreate       uint8 = 0  // create new party as leader
-	PartyActJoinPublic0  uint8 = 1  // 1..3 -> join public party preset 0..2
-	PartyActLeave        uint8 = 10 // leave / disband party
-	PartyActAutoFill     uint8 = 11 // auto-fill missing Tank/Healer/DPS trinity roles
-	PartyActCycleLoot    uint8 = 12 // cycle loot distribution rule
-	PartyActReadyCheck   uint8 = 13 // trigger party ready check
-	PartyActLaunch       uint8 = 14 // launch entire party into TargetWing at TargetDiff
-	PartyActRecruitBase  uint8 = 20 // 20..25 -> recruit companion 0..5 from PartyRecruitPool
-	PartyActKickBase     uint8 = 30 // 30..33 -> kick party member index 0..3
-	PartyActSetWingBase  uint8 = 40 // 40..42 -> set target dungeon wing 0..2
-	PartyActSetDiffBase  uint8 = 50 // 50..53 -> set target difficulty 0..3
-	PartyActJoinXRealm0  uint8 = 60 // 60..67 -> join Cross-Realm premade listing 0..7
-	PartyActToggleXList  uint8 = 70 // toggle publishing current squad on Cross-Realm Recruitment Board
-	PartyActXRealmFill   uint8 = 71 // auto-fill missing 5-man or 10-man Raid slots with cross-realm adventurers
-	PartyActToggleRaid   uint8 = 72 // convert active party between 5-player Dungeon squad and 10-player Raid group
-	PartyActSetTarget0   uint8 = 80 // 80..85 -> set target wing 0..5 (including Raid bosses 3..5)
+	PartyActCreate      uint8 = 0  // create new party as leader
+	PartyActJoinPublic0 uint8 = 1  // 1..3 -> join public party preset 0..2
+	PartyActLeave       uint8 = 10 // leave / disband party
+	PartyActAutoFill    uint8 = 11 // auto-fill missing Tank/Healer/DPS trinity roles
+	PartyActCycleLoot   uint8 = 12 // cycle loot distribution rule
+	PartyActReadyCheck  uint8 = 13 // trigger party ready check
+	PartyActLaunch      uint8 = 14 // launch entire party into TargetWing at TargetDiff
+	PartyActRecruitBase uint8 = 20 // 20..25 -> recruit companion 0..5 from PartyRecruitPool
+	PartyActKickBase    uint8 = 30 // 30..33 -> kick party member index 0..3
+	PartyActSetWingBase uint8 = 40 // 40..42 -> set target dungeon wing 0..2
+	PartyActSetDiffBase uint8 = 50 // 50..53 -> set target difficulty 0..3
+	PartyActJoinXRealm0 uint8 = 60 // 60..67 -> join Cross-Realm premade listing 0..7
+	PartyActToggleXList uint8 = 70 // toggle publishing current squad on Cross-Realm Recruitment Board
+	PartyActXRealmFill  uint8 = 71 // auto-fill missing 5-man or 10-man Raid slots with cross-realm adventurers
+	PartyActToggleRaid  uint8 = 72 // convert active party between 5-player Dungeon squad and 10-player Raid group
+	PartyActSetTarget0  uint8 = 80 // 80..85 -> set target wing 0..5 (including Raid bosses 3..5)
 )
 
 // Sub-action arguments for CmdFriendAction.
@@ -620,25 +621,25 @@ const (
 	GearArmorAetherAegis uint16 = 5 // aether-aegis-plate -> Tide astral armor
 	GearArmorAstralPlate uint16 = 6 // astral-plate -> Gilded Astral royal plate
 
-	GearVisWeaponMask    uint16 = 0x7
-	GearVisHasHelm       uint16 = 1 << 3
-	GearVisHasShoulders  uint16 = 1 << 4
-	GearVisHasCloak      uint16 = 1 << 5
-	GearVisHasChest      uint16 = 1 << 6
-	GearVisHasTabard     uint16 = 1 << 7
-	GearVisArmorTierShift       = 8
-	GearVisArmorTierMask uint16 = 0x7 << GearVisArmorTierShift
+	GearVisWeaponMask     uint16 = 0x7
+	GearVisHasHelm        uint16 = 1 << 3
+	GearVisHasShoulders   uint16 = 1 << 4
+	GearVisHasCloak       uint16 = 1 << 5
+	GearVisHasChest       uint16 = 1 << 6
+	GearVisHasTabard      uint16 = 1 << 7
+	GearVisArmorTierShift        = 8
+	GearVisArmorTierMask  uint16 = 0x7 << GearVisArmorTierShift
 
 	GearOffhandNone         uint16 = 0
 	GearOffhandRoundShield  uint16 = 1 // astral-aegis-shield -> offhand_round.glb
 	GearOffhandRadiantAegis uint16 = 2 // radiant-aegis -> offhand_badge.glb
 	GearOffhandGrimoire     uint16 = 3 // aether-grimoire -> offhand_grimoire.glb
 
-	GearVisOffhandShift       = 11
-	GearVisOffhandMask uint16 = 0x3 << GearVisOffhandShift
-	GearVisHasBelt     uint16 = 1 << 13 // waist (slot 11)
-	GearVisHasArms     uint16 = 1 << 14 // wrist (slot 9) or hands (slot 10)
-	GearVisHasLower    uint16 = 1 << 15 // neck (4), legs (12), or feet (13)
+	GearVisOffhandShift        = 11
+	GearVisOffhandMask  uint16 = 0x3 << GearVisOffhandShift
+	GearVisHasBelt      uint16 = 1 << 13 // waist (slot 11)
+	GearVisHasArms      uint16 = 1 << 14 // wrist (slot 9) or hands (slot 10)
+	GearVisHasLower     uint16 = 1 << 15 // neck (4), legs (12), or feet (13)
 )
 
 // GearVisualFromEquipped computes the compact 16-bit 3D equipment appearance bitfield
@@ -835,7 +836,7 @@ type Appearance struct {
 	EyeStyle      uint8 `json:"eyeStyle"`                // 0..3 (0=Almond, 1=Gentle, 2=Sharp, 3=Starlight)
 	EyeSize       uint8 `json:"eyeSize"`                 // 0..4 (2 = 1.00x default)
 	SkinTone      uint8 `json:"skinTone"`                // 0..3 (0=Porcelain, 1=Ivory, 2=Peach, 3=Sunlit)
-	OutfitColor   uint8 `json:"outfitColor"`             // 0..7 (8 full 3D wardrobe outfits)
+	OutfitColor   uint8 `json:"outfitColor"`             // 0..11 (12 full 3D wardrobe outfits)
 	BodyScale     uint8 `json:"bodyScale"`               // 0..4 (2 = 1.00x default height)
 	CosmeticFlags uint8 `json:"cosmeticFlags,omitempty"` // CosmeticHide* visibility flags
 	WeaponSkin    uint8 `json:"weaponSkin,omitempty"`    // 0=Follow Equipped, 1..6=Transmog Weapon
@@ -904,23 +905,25 @@ type Input struct {
 
 // BossSnapshot describes the authoritative boss state and active floor telegraph for one tick.
 type BossSnapshot struct {
-	EntityID          uint32
-	X, Y, Z           float32
-	Yaw               float32
-	HP, MaxHP         int32
-	TargetPeer        uint32
-	Phase             uint8
-	Flags             uint8
-	Element           uint8
-	CastName          string
-	CastProgress      float32
-	TelegraphKind     uint8
-	TelegraphX        float32
-	TelegraphZ        float32
-	TelegraphRadius   float32
-	TelegraphProgress float32
-	EnrageSec         uint16 // remaining seconds until hard boss Enrage (0 = enraged/none)
-	Buffs             []BuffView
+	EntityID        uint32
+	X, Y, Z         float32
+	Yaw             float32
+	HP, MaxHP       int32
+	TargetPeer      uint32
+	Phase           uint8
+	Flags           uint8
+	Element         uint8
+	CastName        string
+	CastProgress    float32
+	TelegraphKind   uint8
+	TelegraphX      float32
+	TelegraphZ      float32
+	TelegraphRadius float32
+	// TelegraphInnerRadius is the safe inner radius of a donut telegraph (0 = filled circle). It travels in an optional snapshot trailer, sent only when non-zero.
+	TelegraphInnerRadius float32
+	TelegraphProgress    float32
+	EnrageSec            uint16 // remaining seconds until hard boss Enrage (0 = enraged/none)
+	Buffs                []BuffView
 }
 
 // PlayerSnapshot describes one player's (or AI ally's) authoritative state in a room snapshot.
@@ -1056,10 +1059,10 @@ type Snapshot struct {
 	Difficulty     uint8
 	EncounterState uint8
 	EncounterSec   float32
-	IsRaid         bool  // true when inside 10-player Raid instance
-	RaidBossIdx    uint8 // 0..2 sequential boss index inside Raid
-	KeystoneLevel  uint8 // 0 for Normal/Heroic/Mythic, 2..15 for Mythic+
-	AffixMask      uint8 // active Mythic+ affix bitmask
+	IsRaid         bool   // true when inside 10-player Raid instance
+	RaidBossIdx    uint8  // 0..2 sequential boss index inside Raid
+	KeystoneLevel  uint8  // 0 for Normal/Heroic/Mythic, 2..15 for Mythic+
+	AffixMask      uint8  // active Mythic+ affix bitmask
 	KeystoneRun    bool   // true while a timed Mythic+ keystone run is in progress or just finished
 	KeystoneLimit  uint16 // keystone run timer in seconds
 	KeystoneElapse uint16 // seconds elapsed since the keystone run started (frozen once the boss dies)
@@ -1077,6 +1080,8 @@ type Snapshot struct {
 type Command struct {
 	Kind uint8
 	Arg  uint8
+	// Ref addresses the command's target by a stable server-issued reference (for example a mail ID) instead of the list index in Arg, so a list that changed under the player cannot redirect the action. 0 keeps the legacy index addressing; a zero Ref is not sent, keeping the 3-byte legacy layout.
+	Ref uint16
 }
 
 // BagItemView is a wire summary of one non-empty inventory bag or warehouse slot.
@@ -1522,6 +1527,8 @@ type SocialView struct {
 	AuctionPage    uint8
 	AuctionPages   uint8
 	Transfer       *RoomTransferView
+	// PartyInviteFrom names the player whose party invite is pending (empty when none), bounded like other names. It is sent only when set (flag bit 8).
+	PartyInviteFrom string
 }
 
 // ProfileUpdate carries one character's progression summary from server to its owning client.
@@ -1997,6 +2004,10 @@ func EncodeSnapshotAppend(dst []byte, m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint16(buf, we.Progress)
 		buf = binary.LittleEndian.AppendUint16(buf, we.Goal)
 		buf = binary.LittleEndian.AppendUint16(buf, we.TimeLeftSec)
+	}
+	// Optional trailer after the always-present world event flag: the boss donut telegraph's inner radius, only when set, so ordinary snapshots keep their size and older decoders stop before it.
+	if m.Boss.TelegraphInnerRadius != 0 {
+		buf = appendF32(buf, m.Boss.TelegraphInnerRadius)
 	}
 	return buf
 }
@@ -2748,15 +2759,30 @@ func decodeSnapshot(data []byte, out *Snapshot, reuse bool) error {
 		out.WorldEvent = nil
 	}
 
+	out.Boss.TelegraphInnerRadius = 0
+	if r.remaining() > 0 {
+		inner, err := r.readF32()
+		if err != nil {
+			return err
+		}
+		if inner < 0 {
+			return fmt.Errorf("%w: negative telegraph inner radius", ErrBadMessage)
+		}
+		out.Boss.TelegraphInnerRadius = inner
+	}
+
 	return nil
 }
 
 // EncodeCommand serializes a reliable client Command.
 func EncodeCommand(c Command) []byte {
-	return []byte{MsgCommand, c.Kind, c.Arg}
+	if c.Ref == 0 {
+		return []byte{MsgCommand, c.Kind, c.Arg}
+	}
+	return binary.LittleEndian.AppendUint16([]byte{MsgCommand, c.Kind, c.Arg}, c.Ref)
 }
 
-// DecodeCommand parses a client Command packet.
+// DecodeCommand parses a client Command packet: the legacy 3-byte layout, or a trailing little-endian Ref after it.
 func DecodeCommand(data []byte) (Command, error) {
 	if len(data) < 3 {
 		return Command{}, ErrTruncated
@@ -2764,7 +2790,14 @@ func DecodeCommand(data []byte) (Command, error) {
 	if data[0] != MsgCommand {
 		return Command{}, fmt.Errorf("%w: got %d", ErrBadMessage, data[0])
 	}
-	return Command{Kind: data[1], Arg: data[2]}, nil
+	cmd := Command{Kind: data[1], Arg: data[2]}
+	switch {
+	case len(data) == 4:
+		return Command{}, ErrTruncated
+	case len(data) >= 5:
+		cmd.Ref = binary.LittleEndian.Uint16(data[3:5])
+	}
+	return cmd, nil
 }
 
 // EncodeProfile serializes a character ProfileUpdate packet into a newly allocated buffer.
@@ -3434,6 +3467,10 @@ func appendSocialView(buf []byte, sv *SocialView) []byte {
 	if sv.Transfer != nil {
 		flag |= 4
 	}
+	inviteFrom := clampStr(sv.PartyInviteFrom, MaxNameLen)
+	if inviteFrom != "" {
+		flag |= 8
+	}
 	buf = append(buf, flag)
 	roster := sv.GuildMembers
 	if len(roster) > MaxGuildRoster {
@@ -3491,6 +3528,9 @@ func appendSocialView(buf []byte, sv *SocialView) []byte {
 		buf = binary.LittleEndian.AppendUint32(buf, sv.Transfer.Seq)
 		buf = appendString(buf, clampStr(sv.Transfer.Tag, MaxRoomTagLen))
 		buf = appendString(buf, clampStr(sv.Transfer.Reason, MaxNoticeLen))
+	}
+	if inviteFrom != "" {
+		buf = appendString(buf, inviteFrom)
 	}
 	return buf
 }
@@ -3654,6 +3694,11 @@ func (r *reader) readSocialView() (*SocialView, error) {
 			return nil, err
 		}
 		sv.Transfer = t
+	}
+	if flag&8 != 0 {
+		if sv.PartyInviteFrom, err = r.readString(MaxNameLen); err != nil {
+			return nil, err
+		}
 	}
 	return sv, nil
 }
@@ -5012,25 +5057,41 @@ func DecodeChat(b []byte) (ChatMessage, error) {
 	return msg, nil
 }
 
+// Room kinds carried in RoomSummary.Kind.
+const (
+	// RoomKindStandalone is a tagged (or quick-join without hubs) room that switches its whole group between the open world and a dungeon together.
+	RoomKindStandalone uint8 = 0
+	// RoomKindHub is one shard of the shared open world; joining with an empty room tag lands in one.
+	RoomKindHub uint8 = 1
+	// RoomKindInstance is a private per-party dungeon or raid instance.
+	RoomKindInstance uint8 = 2
+	// RoomKindCount is the number of defined room kinds; decoders reject anything at or above it.
+	RoomKindCount uint8 = 3
+)
+
 // RoomSummary describes one active server room returned in a MsgRoomList reply.
 type RoomSummary struct {
 	RoomID   uint64
 	Tag      string
 	Members  uint8
 	Capacity uint8
+	Kind     uint8 // RoomKind*
 }
 
-// EncodeRoomList serializes a room list request (empty slice) or response.
+// EncodeRoomList serializes a room list request (empty slice) or response. The room kinds follow the entries as one byte per room, a trailer older decoders stop before.
 func EncodeRoomList(rooms []RoomSummary) []byte {
 	if len(rooms) > MaxRoomsList {
 		rooms = rooms[:MaxRoomsList]
 	}
-	buf := make([]byte, 0, 2+len(rooms)*24)
+	buf := make([]byte, 0, 2+len(rooms)*25)
 	buf = append(buf, MsgRoomList, uint8(len(rooms)))
 	for _, rm := range rooms {
 		buf = binary.LittleEndian.AppendUint64(buf, rm.RoomID)
 		buf = appendString(buf, clampStr(rm.Tag, MaxRoomLen))
 		buf = append(buf, rm.Members, rm.Capacity)
+	}
+	for _, rm := range rooms {
+		buf = append(buf, rm.Kind)
 	}
 	return buf
 }
@@ -5067,6 +5128,17 @@ func DecodeRoomList(b []byte) ([]RoomSummary, error) {
 		}
 		if out[i].Capacity, err = r.readU8(); err != nil {
 			return nil, err
+		}
+	}
+	// A list without the kind trailer comes from an older server: every room reads as standalone.
+	if r.remaining() > 0 {
+		for i := range out {
+			if out[i].Kind, err = r.readU8(); err != nil {
+				return nil, err
+			}
+			if out[i].Kind >= RoomKindCount {
+				return nil, fmt.Errorf("%w: room kind %d", ErrBadMessage, out[i].Kind)
+			}
 		}
 	}
 	return out, nil

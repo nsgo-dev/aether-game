@@ -84,7 +84,7 @@ func TestPushMailNeverDropsUnclaimedAttachments(t *testing.T) {
 		t.Fatalf("overflow queue not persisted: %d", len(restored.Economy.MailOverflow))
 	}
 
-	// Claiming a letter makes it evictable, so one queued letter moves in; deleting frees another slot.
+	// Claiming a letter makes it evictable, so one queued letter moves in. Deleting a letter that still carries attachments is refused (it used to destroy them) and frees nothing.
 	goldBefore := p.Gold
 	if _, err := p.ClaimMail(0); err != nil {
 		t.Fatalf("ClaimMail: %v", err)
@@ -92,11 +92,11 @@ func TestPushMailNeverDropsUnclaimedAttachments(t *testing.T) {
 	if p.Gold <= goldBefore || len(p.Economy.MailOverflow) != 3 || len(p.Economy.Mails) != protocol.MaxMailItems {
 		t.Fatalf("claim should refill one slot: gold %d->%d visible=%d queued=%d", goldBefore, p.Gold, len(p.Economy.Mails), len(p.Economy.MailOverflow))
 	}
-	if err := p.DeleteMail(len(p.Economy.Mails) - 1); err != nil {
-		t.Fatalf("DeleteMail: %v", err)
+	if err := p.DeleteMail(len(p.Economy.Mails) - 1); err == nil {
+		t.Fatal("DeleteMail must refuse a letter with unclaimed attachments")
 	}
-	if len(p.Economy.MailOverflow) != 2 {
-		t.Fatalf("delete should refill one slot, queued=%d", len(p.Economy.MailOverflow))
+	if len(p.Economy.MailOverflow) != 3 || len(p.Economy.Mails) != protocol.MaxMailItems {
+		t.Fatalf("a refused delete must not change the mailbox, visible=%d queued=%d", len(p.Economy.Mails), len(p.Economy.MailOverflow))
 	}
 	claimed, _, _, _ := p.ClaimAllMails()
 	if claimed == 0 || len(p.Economy.MailOverflow) != 0 {

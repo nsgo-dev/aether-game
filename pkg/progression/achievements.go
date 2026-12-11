@@ -533,7 +533,7 @@ func (p *Profile) ClaimAchievement(idx uint8) (AchievementDef, error) {
 	}
 	p.Achievements.ClaimedMask |= bit
 	if def.RewardGold > 0 {
-		p.Gold += def.RewardGold
+		p.creditGold(def.RewardGold)
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
 	}
 	if def.RewardShards > 0 {
@@ -614,7 +614,7 @@ func (p *Profile) ClaimBiomeExplorationMilestone(biomeIdx int, tier uint8) (biom
 		return biomeName, 0, 0, fmt.Errorf("%s %d%% 探索奖励已领取", biomeName, reqPct)
 	}
 	p.Achievements.ExploreClaimedMask |= bit
-	p.Gold += gold
+	p.creditGold(gold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(gold)
 	p.grantItem("aether-shard", shards, "探索奖励", "探索奖励补发")
 	p.EvaluateAchievements()

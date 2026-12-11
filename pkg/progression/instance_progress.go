@@ -326,7 +326,7 @@ func (p *Profile) ClaimRaidWeeklyChest() (gold, xp, shards int, leveled bool, er
 		return 0, 0, 0, false, fmt.Errorf("progression: weekly raid vault already claimed")
 	}
 	p.Instance.RaidChestClaimed = true
-	p.Gold += RaidVaultGold
+	p.creditGold(RaidVaultGold)
 	p.grantItem("aether-shard", RaidVaultShards, "团队宝库", "团队周宝库奖励补发")
 	p.grantItem(RaidVaultGem, 1, "团队宝库", "团队周宝库奖励补发")
 	leveled = p.AddXP(RaidVaultXP)
@@ -342,7 +342,7 @@ func (p *Profile) ClaimDungeonWeeklyVault() (gold, xp, shards int, leveled bool,
 		return 0, 0, 0, false, fmt.Errorf("progression: weekly dungeon vault already claimed")
 	}
 	p.Instance.DungeonVaultClaimed = true
-	p.Gold += DungeonVaultGold
+	p.creditGold(DungeonVaultGold)
 	p.grantItem("aether-shard", DungeonVaultShards, "地下城宝库", "地下城周宝库奖励补发")
 	p.grantItem(DungeonVaultGem, 1, "地下城宝库", "地下城周宝库奖励补发")
 	leveled = p.AddXP(DungeonVaultXP)

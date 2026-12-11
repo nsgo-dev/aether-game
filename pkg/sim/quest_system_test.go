@@ -35,8 +35,8 @@ func TestSimQuestSystemCommandsAndGameplayTriggers(t *testing.T) {
 	if !ok {
 		t.Fatal("expected initial ProfileUpdate")
 	}
-	if len(prof.Quests) != 20 {
-		t.Fatalf("ProfileUpdate.Quests = %d, want 20", len(prof.Quests))
+	if len(prof.Quests) != 24 {
+		t.Fatalf("ProfileUpdate.Quests = %d, want 24", len(prof.Quests))
 	}
 
 	// Verify Side Quest end-to-end via CmdQuestAction + NPC talk + Trainer Blessing -> Claim!

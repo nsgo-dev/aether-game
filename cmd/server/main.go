@@ -181,6 +181,15 @@ func metricsTLSConfig(addr string, tlsCfg *tls.Config, logger *log.Logger) *tls.
 	return tlsCfg
 }
 
+// warnOpenOrigins logs a warning when an account-protected server exposes WebSockets beyond loopback without an Origin allow-list: any web page a logged-in player visits could then open a socket to the server from the player's browser. It reports whether it warned.
+func warnOpenOrigins(wsAddr string, allowedOrigins []string, logger *log.Logger) bool {
+	if wsAddr == "" || isLoopbackAddr(wsAddr) || len(allowedOrigins) > 0 {
+		return false
+	}
+	logger.Printf("WARNING: -auth-secret is set but -allowed-origins is empty on non-loopback -ws %s: any website can open WebSockets to this server from a player's browser; list your web client's origin (e.g. -allowed-origins https://play.example.com)", wsAddr)
+	return true
+}
+
 func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if rc.wsAddr == "" && rc.udpAddr == "" {
 		return errors.New("at least one of -ws or -udp must be set")
@@ -232,10 +241,12 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if secret != "" {
 		rc.serverCfg.RequireAuth = true
 		rc.serverCfg.AuthVerify = auth.JoinVerifier(secret, accounts, time.Now)
+		rc.serverCfg.AuthPrecheck = auth.JoinTokenPrecheck(secret, time.Now)
 		rc.serverCfg.AccountCharacters = auth.AccountCharacters(accounts)
 		if tlsCfg == nil && ((rc.wsAddr != "" && !isLoopbackAddr(rc.wsAddr)) || (rc.authAddr != "" && !isLoopbackAddr(rc.authAddr))) {
 			logger.Printf("WARNING: no -tls-cert/-tls-key: passwords and session tokens cross the network in plaintext; terminate TLS here or in a reverse proxy")
 		}
+		warnOpenOrigins(rc.wsAddr, rc.allowedOrigins, logger)
 	} else {
 		logger.Printf("WARNING: -auth-secret is empty: join authentication is DISABLED and any client can log in as any character name; set -auth-secret on public servers")
 	}
@@ -277,7 +288,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		}
 		social.RefreshLeaderboardsNow()
 	}
-	closers := []func() error{func() error { social.Flush(); return nil }}
+	closers := []func() error{social.Flush}
 	closeAll := func() {
 		for _, fn := range closers {
 			_ = fn()
@@ -307,6 +318,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			},
 		)
 		health.AddCollector(server.SaveQueueCollector(saves))
+		health.AddCollector(server.SocialQueueCollector(social))
 	}
 
 	if rc.wsAddr != "" {
@@ -356,6 +368,8 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 			IsBanned:       opsHub.IsBanned,
 			AllowedOrigins: rc.allowedOrigins,
 			TrustedProxies: proxies,
+			// A deleted character leaves its guild (handing leadership over), friend lists, invites and the leaderboards.
+			OnCharacterDeleted: social.ForgetCharacter,
 		}
 		addr, err := serveHTTP(rc.authAddr, tlsCfg, svc.Handler(), logger, "account API", &closers)
 		if err != nil {
@@ -414,7 +428,13 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	cancel()
 	<-monitorDone
 	// Write the last guild, Auction House and friend changes the stopped rooms made.
-	social.Flush()
+	if err := social.Flush(); err != nil {
+		logger.Printf("shutdown: %v (%+v)", err, social.Stats())
+	}
+	// Bans, mutes and expiry prunes are written by a background writer; wait for it so a sanction issued just before shutdown is not lost.
+	if err := opsHub.FlushSanctions(); err != nil {
+		logger.Printf("shutdown: %v", err)
+	}
 
 	// Every server has stopped and each room's OnStop has queued and flushed its players, so this final flush writes whatever is left (retries, offline mail) before the store closes.
 	if err := saves.Close(); err != nil {

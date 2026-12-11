@@ -93,6 +93,11 @@ func (a *clientApp) connect(startInHub bool) {
 				return
 			}
 		}
+		if a.joinTokenStale(name, time.Now()) {
+			// The join token lapsed while the player sat in the lobby: fetch a fresh one first (an expired session goes back to the login screen).
+			a.fetchRemoteRoster(func() { a.connect(startInHub) })
+			return
+		}
 		// A server with accounts rejects a missing or foreign token with its own reason, shown back on character select.
 		authToken = a.joinTokenFor(name)
 		tr, err = netplay.DialWebSocket(wsURL, nil)
@@ -102,6 +107,10 @@ func (a *clientApp) connect(startInHub bool) {
 			if err := a.createLobbyCharacter(false); err != nil {
 				return
 			}
+		}
+		if room == "" {
+			// Remote servers default to their open world; the embedded server keeps its single standalone room.
+			room = localRoomTag
 		}
 		var tokBuf [16]byte
 		if _, rerr := crand.Read(tokBuf[:]); rerr == nil {
@@ -307,6 +316,51 @@ func (a *clientApp) selectSavedCharacter(snap progression.ProfileSnapshot) {
 	a.hasLobbyEquipped = true
 	a.lobbyError.Set("")
 	a.lobbyNotice.Set("")
+}
+
+// confirmWindow is how long the first press of a two-step destructive confirm stays armed.
+const confirmWindow = 5 * time.Second
+
+// confirmArm is a two-step confirm for destructive buttons: the first press arms key for confirmWindow, and a second press on the same key inside the window confirms.
+type confirmArm struct {
+	key   string
+	until time.Time
+}
+
+// press records a press on key and reports whether it confirms an armed first press.
+func (c *confirmArm) press(key string, now time.Time) bool {
+	if c.armed(key, now) {
+		*c = confirmArm{}
+		return true
+	}
+	c.key, c.until = key, now.Add(confirmWindow)
+	return false
+}
+
+func (c *confirmArm) armed(key string, now time.Time) bool {
+	return c.key != "" && c.key == key && now.Before(c.until)
+}
+
+// pressDeleteCharacter is the 删除角色 button: the first press arms, a second press on the same character within confirmWindow deletes it.
+func (a *clientApp) pressDeleteCharacter() {
+	name := strings.TrimSpace(a.lobbyName.Get())
+	if name == "" {
+		return
+	}
+	if a.charDeleteArm.press(name, time.Now()) {
+		a.deleteCurrentSavedCharacter()
+	}
+	a.charDeleteArmVer.Set(a.charDeleteArmVer.Get() + 1)
+}
+
+// deleteCharacterLabel is the 删除角色 button label; once armed it names the character a second press deletes.
+func (a *clientApp) deleteCharacterLabel() string {
+	_ = a.charDeleteArmVer.Get()
+	name := strings.TrimSpace(a.lobbyName.Get())
+	if name != "" && a.charDeleteArm.armed(name, time.Now()) {
+		return "再次点击确认删除「" + name + "」"
+	}
+	return "删除角色"
 }
 
 func (a *clientApp) deleteCurrentSavedCharacter() {
@@ -605,7 +659,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 			},
 			base.Button{
 				TestID:  "lobby-delete-char",
-				OnPress: func(core.PressEvent) { a.deleteCurrentSavedCharacter() },
+				OnPress: func(core.PressEvent) { a.pressDeleteCharacter() },
 				Style: core.Style{
 					Height:         core.Pt(40),
 					Background:     core.RGBA(0x000000, 0),
@@ -616,7 +670,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					AlignItems:     core.AlignCenter,
 				},
 				Children: []core.Node{
-					core.Text{Content: "删除角色", Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 13, FontWeight: core.FontWeightSemibold}},
+					core.Text{TestID: "lobby-delete-char-label", ContentFunc: a.deleteCharacterLabel, Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 13, FontWeight: core.FontWeightSemibold}},
 				},
 			},
 		)
@@ -805,7 +859,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				col = aeNavyIvory
 			}
 			return core.View{
-				Style: core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+				Style:    core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 				Children: []core.Node{core.Text{Content: txt, Style: core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightSemibold}}},
 			}
 		}

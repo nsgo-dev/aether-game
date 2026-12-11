@@ -18,6 +18,8 @@ bossDefaults:
   phase2Pct: 0.50
   phase2PctHard: 0.65
   phase3Pct: 0.30
+  # addDamage is the melee swing of vanguard adds and summoned adds that chase their top-threat player (before difficulty scaling).
+  addDamage: 10
   mechanics:
     - id: solar-nova
       kind: nova
@@ -117,9 +119,28 @@ encounters:
           damage: 48
           knockback: 2.0
           signature: true
+        # Heroic+ only: frozen shards must be broken before they shatter on the party.
+        - id: frozen-shards
+          kind: orbs
+          castName: Frozen Shards
+          castSec: 1.8
+          count: 2
+          addName: 碎冰晶核
+          addHP: 110
+          fuseSec: 9
+          damage: 34
+          hardOnly: true
+        # Phase 2: an avalanche lands on the farthest player, so ranged must close in before the surge.
+        - id: avalanche
+          kind: nova
+          castName: Avalanche
+          castSec: 2.2
+          radius: 5.0
+          damage: 50
+          target: farthest
       rotation:
-        phase1: [tank-buster, void-bolt, solar-nova, permafrost-surge]
-        phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave, permafrost-surge]
+        phase1: [tank-buster, void-bolt, solar-nova, permafrost-surge, frozen-shards]
+        phase2: [convergence, avalanche, void-bolt, solar-nova, tank-buster, shockwave, permafrost-surge, frozen-shards]
   - id: astral-citadel
     name: Astral Citadel
     bossID: astral-arbiter
@@ -154,9 +175,28 @@ encounters:
           fuseSec: 8
           damage: 40
           signature: true
+        # Phase 2: a wide starfall ring forces the party to hug the Arbiter between core spawns.
+        - id: starfall-ring
+          kind: donut
+          castName: Starfall Ring
+          castSec: 2.6
+          innerRadius: 4.2
+          radius: 13
+          damage: 52
+          knockback: 2.5
+        # Heroic+ phase 2: astral sentries join the fight and must be picked up by the tank.
+        - id: astral-sentries
+          kind: adds
+          castName: Astral Sentries
+          castSec: 2.0
+          count: 2
+          addName: 星界哨卫
+          addHP: 160
+          addDamage: 12
+          hardOnly: true
       rotation:
         phase1: [tank-buster, void-bolt, solar-nova, arbiter-cores]
-        phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave, arbiter-cores]
+        phase2: [convergence, void-bolt, starfall-ring, solar-nova, tank-buster, astral-sentries, shockwave, arbiter-cores]
 
   # ==================== 十人团队副本：星穹深渊圣殿 (10-Player Raid, Wings 3..5) ====================
   - id: raid-abyssal-warden
@@ -187,10 +227,28 @@ encounters:
           count: 2
           addName: 深渊爪牙
           addHP: 180
+          addDamage: 16
           signature: true
+        # A chain lash on the farthest raider keeps the ranged group stacked on the Warden.
+        - id: chain-lash
+          kind: nova
+          castName: Abyssal Chain Lash
+          castSec: 2.2
+          radius: 5.0
+          damage: 58
+          target: farthest
+        # Phase 2: an abyssal rupture needs three soakers or it erupts on the whole raid.
+        - id: abyssal-rupture
+          kind: stack
+          castName: Abyssal Rupture
+          castSec: 3.0
+          radius: 4.4
+          damage: 240
+          minSoakers: 3
+          failDamage: 70
       rotation:
-        phase1: [tank-buster, void-bolt, solar-nova, abyssal-thralls]
-        phase2: [convergence, void-bolt, solar-nova, tank-buster, abyssal-thralls]
+        phase1: [tank-buster, void-bolt, solar-nova, abyssal-thralls, chain-lash]
+        phase2: [abyssal-rupture, void-bolt, solar-nova, tank-buster, abyssal-thralls, chain-lash, convergence]
   - id: raid-frostfire-twins
     name: Abyssal Sanctum - Frostfire Twins
     bossID: frostfire-twins
@@ -226,9 +284,28 @@ encounters:
           minSoakers: 4
           failDamage: 90
           signature: true
+        # Phase 2: frostfire embers detonate on the raid unless DPS switch to them.
+        - id: frostfire-embers
+          kind: orbs
+          castName: Frostfire Embers
+          castSec: 1.8
+          count: 3
+          addName: 霜焰余烬
+          addHP: 150
+          fuseSec: 9
+          damage: 36
+        # Phase 2: the twins' flame ring sweeps the outer arena.
+        - id: twin-ring
+          kind: donut
+          castName: Twin Flame Ring
+          castSec: 2.5
+          innerRadius: 4.2
+          radius: 14
+          damage: 60
+          knockback: 3.0
       rotation:
         phase1: [tank-buster, void-bolt, solar-nova, twin-flame-meteor]
-        phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave, twin-flame-meteor]
+        phase2: [convergence, frostfire-embers, void-bolt, solar-nova, tank-buster, twin-ring, twin-flame-meteor]
   - id: raid-eclipse-emperor
     name: Abyssal Sanctum - Eclipse Emperor
     bossID: eclipse-emperor
@@ -264,6 +341,23 @@ encounters:
           partyWide: true
           curse: true
           signature: true
+        # Phase 2: eclipse heralds join the fight and must be tanked and cleaved down.
+        - id: eclipse-heralds
+          kind: adds
+          castName: Eclipse Heralds
+          castSec: 2.0
+          count: 3
+          addName: 蚀星使徒
+          addHP: 200
+          addDamage: 18
+        # Phase 2: a void lance on the farthest raider punishes spreading out during the heralds.
+        - id: void-lance
+          kind: nova
+          castName: Void Lance
+          castSec: 2.3
+          radius: 5.5
+          damage: 64
+          target: farthest
       rotation:
         phase1: [tank-buster, void-bolt, solar-nova, eclipse-judgment]
-        phase2: [convergence, void-bolt, solar-nova, tank-buster, shockwave, eclipse-judgment]
+        phase2: [convergence, eclipse-heralds, void-bolt, void-lance, solar-nova, tank-buster, shockwave, eclipse-judgment]

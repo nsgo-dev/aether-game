@@ -271,7 +271,7 @@ func (p *Profile) GatherNode(nodeIdx int, entropy uint64) (GatherResult, error) 
 	if gSpec == 2 { // 秘宝寻踪: +50% Gold
 		goldGain = goldGain * 3 / 2
 	}
-	p.Gold += goldGain
+	p.creditGold(goldGain)
 	p.AddXP(15)
 	p.Professions.GatheredMask |= bit
 	p.Professions.TotalGathered++

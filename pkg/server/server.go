@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,25 +28,32 @@ type Config struct {
 	// InstanceCapacity is the player cap of one per-party instance room (default sim.MaxInstanceHumans, a full raid).
 	InstanceCapacity int
 	// Chat routes world chat, party chat and whispers across rooms; share one across Servers of a process (nil creates a private one).
-	Chat          *ChatHub
-	MaxRooms      int
-	TickRate      int
-	FillBots      bool
-	StartInHub    bool
-	Store         progression.Store // character saves; pass one *progression.SaveQueue shared by every Server on the same database (a plain Store gets a private queue that Run flushes on exit)
-	Ops           *sim.LiveOpsHub
-	GMNames       []string
-	RequireAuth   bool
-	AuthVerify    func(name, token string) error
-	NameLocks     *NameLocks // online-name registry; share one across Servers backed by the same store (nil creates a private one)
-	IdleTimeout   time.Duration
-	EmptyTimeout  time.Duration
-	HostStep      time.Duration
-	Guard         *gameserver.Guard
-	Health        *gameserver.Health
-	TransportName string
-	OnMatchStart  func(roomID uint64)
-	OnMatchStop   func(roomID uint64)
+	Chat        *ChatHub
+	MaxRooms    int
+	TickRate    int
+	FillBots    bool
+	StartInHub  bool
+	Store       progression.Store // character saves; pass one *progression.SaveQueue shared by every Server on the same database (a plain Store gets a private queue that Run flushes on exit)
+	Ops         *sim.LiveOpsHub
+	GMNames     []string
+	RequireAuth bool
+	// AuthVerify checks the join token of a connection's first Join. It may block on the store: the server runs it (and AccountCharacters) off the routing loop and seats the peer once it returns. A later Join on the same connection for the name it already holds is not re-verified.
+	AuthVerify func(name, token string) error
+	// AuthPrecheck, when set, runs on the routing loop before a first Join reserves its name lock: a cheap check without store I/O (the join token's signature and expiry, see auth.JoinTokenPrecheck), so a forged token never holds another character's name while AuthVerify runs.
+	AuthPrecheck func(name, token string) error
+	// AuthVerifyTimeout bounds one first-Join verification (default DefaultAuthVerifyTimeout); a verification that takes longer is rejected, though its store call keeps its slot until it returns.
+	AuthVerifyTimeout time.Duration
+	// MaxAuthPending caps the first-Join verifications in flight across all connections (default DefaultMaxAuthPending); a Join past the cap is rejected as rate limited instead of starting another store query.
+	MaxAuthPending int
+	NameLocks      *NameLocks // online-name registry; share one across Servers backed by the same store (nil creates a private one)
+	IdleTimeout    time.Duration
+	EmptyTimeout   time.Duration
+	HostStep       time.Duration
+	Guard          *gameserver.Guard
+	Health         *gameserver.Health
+	TransportName  string
+	OnMatchStart   func(roomID uint64)
+	OnMatchStop    func(roomID uint64)
 
 	// AccountCharacters returns every character name on the account that owns name (see auth.AccountCharacters). When set, a ban on any of them refuses the join, so a banned player cannot keep playing on another character. Nil checks only the joining name.
 	AccountCharacters func(name string) []string
@@ -84,11 +92,13 @@ type Server struct {
 	profiles     map[netplay.PeerID]peerProfile
 	names        *NameLocks
 	id           uint64
-	peerNames    map[netplay.PeerID]string // canonical name per peer; present exactly while the peer holds its name lock
-	inWorld      map[netplay.PeerID]uint64 // room whose sim.World holds the peer (loading or seated), until that world removes it and queues its final save
-	seatedIn     map[netplay.PeerID]uint64 // room whose world has seated the peer and sent its Welcome
-	saves        *progression.SaveQueue    // write-behind queue in front of cfg.Store; nil without a store
-	ownsSaves    bool                      // saves was created for this Server (cfg.Store was a plain Store), so Run flushes it on exit
+	// bootTag is this Server's lifetime nonce in automatic room tags: room IDs restart at 1 with the process, so a tag a client kept across a restart must not name a new room that reused the ID.
+	bootTag   string
+	peerNames map[netplay.PeerID]string // canonical name per peer; present exactly while the peer holds its name lock
+	inWorld   map[netplay.PeerID]uint64 // room whose sim.World holds the peer (loading or seated), until that world removes it and queues its final save
+	seatedIn  map[netplay.PeerID]uint64 // room whose world has seated the peer and sent its Welcome
+	saves     *progression.SaveQueue    // write-behind queue in front of cfg.Store; nil without a store
+	ownsSaves bool                      // saves was created for this Server (cfg.Store was a plain Store), so Run flushes it on exit
 	// roomCreates holds room-creation timestamps per canonical character name rather than per PeerID, so reconnecting does not reset the limit. The transports expose no remote address to key by IP (see the framework gap noted on rateKeyLocked).
 	roomCreates map[string][]time.Time
 	// Hub/instance split (shards.go): room kinds, instance run specs and the hub shard each instance came from, room moves queued by matches for the Host goroutine, cancellations for the source worlds, and where moved players appear.
@@ -99,14 +109,26 @@ type Server struct {
 	hasTransfers  atomic.Bool
 	cancels       map[uint64][]transferCancel
 	arrivals      map[netplay.PeerID]arrivalSpot
-	chat          *ChatHub
-	running       atomic.Bool
-	lastPump      atomic.Int64 // unix nanos of the Host loop's last transport drain
-	started       atomic.Int64
-	stopped       atomic.Int64
-	roomSent      atomic.Int64
-	bytesIn       atomic.Uint64
-	bytesOut      atomic.Uint64
+	// Off-loop join verification (see beginJoinVerify): first Joins whose AuthVerify/AccountCharacters run on a goroutine, by request sequence; the other characters of each logged-in peer's account for in-memory ban checks on later Joins; and finished verifications waiting for the Host goroutine.
+	authPending map[netplay.PeerID]uint64
+	// authReserved is the canonical name whose lock a pending first-Join verification holds, per connection: the lock is taken before the verification starts, so a character deletion (which refuses while the name is held) can never interleave between the ownership check and the admit.
+	authReserved map[netplay.PeerID]string
+	// authSlots bounds verifications in flight (Config.MaxAuthPending); authRetryAt is when a connection whose last first Join failed may try again.
+	authSlots   chan struct{}
+	authRetryAt map[netplay.PeerID]time.Time
+	authSeq     uint64
+	peerAlts    map[netplay.PeerID][]string
+	authMu      sync.Mutex
+	authDone    []authResult
+	hasAuth     atomic.Bool
+	chat        *ChatHub
+	running     atomic.Bool
+	lastPump    atomic.Int64 // unix nanos of the Host loop's last transport drain
+	started     atomic.Int64
+	stopped     atomic.Int64
+	roomSent    atomic.Int64
+	bytesIn     atomic.Uint64
+	bytesOut    atomic.Uint64
 }
 
 // New constructs a Server driving transport with cfg.
@@ -131,6 +153,12 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	}
 	if cfg.EmptyTimeout <= 0 {
 		cfg.EmptyTimeout = 2 * time.Minute
+	}
+	if cfg.AuthVerifyTimeout <= 0 {
+		cfg.AuthVerifyTimeout = DefaultAuthVerifyTimeout
+	}
+	if cfg.MaxAuthPending <= 0 {
+		cfg.MaxAuthPending = DefaultMaxAuthPending
 	}
 	guard := cfg.Guard
 	if guard == nil {
@@ -158,6 +186,7 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		profiles:      make(map[netplay.PeerID]peerProfile),
 		names:         cfg.NameLocks,
 		id:            serverSeq.Add(1),
+		bootTag:       newBootTag(),
 		peerNames:     make(map[netplay.PeerID]string),
 		inWorld:       make(map[netplay.PeerID]uint64),
 		seatedIn:      make(map[netplay.PeerID]uint64),
@@ -167,6 +196,11 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		instanceHome:  make(map[uint64]uint64),
 		cancels:       make(map[uint64][]transferCancel),
 		arrivals:      make(map[netplay.PeerID]arrivalSpot),
+		authPending:   make(map[netplay.PeerID]uint64),
+		authReserved:  make(map[netplay.PeerID]string),
+		authSlots:     make(chan struct{}, cfg.MaxAuthPending),
+		authRetryAt:   make(map[netplay.PeerID]time.Time),
+		peerAlts:      make(map[netplay.PeerID][]string),
 		chat:          cfg.Chat,
 	}
 	if s.chat == nil {
@@ -207,7 +241,7 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	}
 
 	s.Host = &gameserver.Host{
-		Transport:   &pumpTransport{Transport: transport, beat: &s.lastPump, idle: s.runTransfers},
+		Transport:   &pumpTransport{Transport: transport, beat: &s.lastPump, idle: s.onHostIdle},
 		Guard:       guard,
 		Rooms:       rooms,
 		Runner:      runner,
@@ -240,7 +274,7 @@ func (s *Server) SaveQueue() *progression.SaveQueue { return s.saves }
 
 // pumpTransport records every Host loop drain. gameserver.Host offers no loop heartbeat or liveness accessor, and NextEvent is the one call it makes on every step whether or not traffic arrives, so readiness checks wrap the transport to observe it.
 //
-// The same hook runs idle once per drain, right after the peer events and before packet routing. gameserver.Host also offers no way to run server code on its goroutine, and room moves must run there to stay serialized with Host.leaveEveryRoom (a move from a match goroutine could re-add a peer that just disconnected to a room the Host already swept). Remove once https://github.com/nsgo-dev/nsgo-game/issues/3907 is fixed.
+// The same hook runs idle once per drain, right after the peer events and before packet routing. gameserver.Host also offers no way to run server code on its goroutine, and room moves and verified joins must run there to stay serialized with Host.leaveEveryRoom (a move from a match goroutine could re-add a peer that just disconnected to a room the Host already swept). Remove once https://github.com/nsgo-dev/nsgo-game/issues/3907 is fixed.
 type pumpTransport struct {
 	gameserver.Transport
 	beat *atomic.Int64
@@ -306,6 +340,10 @@ func (s *Server) onEvent(ev netplay.PeerEvent) {
 		s.mu.Lock()
 		// Room-creation history is keyed by character, not connection, and must outlive the disconnect; only stale entries are dropped here.
 		s.pruneRoomCreatesLocked(time.Now())
+		// A join verification still running for this connection is dropped when it finishes, and the name it reserved is free again.
+		delete(s.authPending, ev.Peer)
+		delete(s.authRetryAt, ev.Peer)
+		s.dropAuthReservationLocked(ev.Peer)
 		s.releaseIfIdleLocked(ev.Peer)
 		s.mu.Unlock()
 		s.pruneClosedTags()
@@ -320,6 +358,7 @@ func (s *Server) owner(peer netplay.PeerID) nameOwner {
 func (s *Server) releaseLocked(peer netplay.PeerID) {
 	delete(s.profiles, peer)
 	delete(s.arrivals, peer)
+	delete(s.peerAlts, peer)
 	if canon, ok := s.peerNames[peer]; ok {
 		delete(s.peerNames, peer)
 		s.chat.unregister(canon, s.owner(peer))
@@ -417,16 +456,12 @@ func (s *Server) sendRejectCode(peer netplay.PeerID, code uint8, text string) {
 	}
 }
 
-// joinRejectCode maps a seatPeer failure to the MsgJoinReject reason code.
-// accountBanned reports an active ban on name or, with Config.AccountCharacters, on any other character of the same account.
-func (s *Server) accountBanned(name string) (string, bool) {
+// bannedAmong reports an active ban on name or on alts, the other characters of the same account (from Config.AccountCharacters).
+func (s *Server) bannedAmong(name string, alts []string) (string, bool) {
 	if reason, banned := s.Ops.IsBanned(name); banned {
 		return reason, true
 	}
-	if s.cfg.AccountCharacters == nil {
-		return "", false
-	}
-	for _, c := range s.cfg.AccountCharacters(name) {
+	for _, c := range alts {
 		if reason, banned := s.Ops.IsBanned(c); banned {
 			return reason, true
 		}
@@ -434,9 +469,10 @@ func (s *Server) accountBanned(name string) (string, bool) {
 	return "", false
 }
 
+// joinRejectCode maps a seatPeer failure to the MsgJoinReject reason code.
 func joinRejectCode(err error) uint8 {
 	switch {
-	case errors.Is(err, ErrServerFull):
+	case errors.Is(err, ErrServerFull), errors.Is(err, ErrRoomFull):
 		return protocol.JoinRejectServerFull
 	case errors.Is(err, ErrRoomCreateRateLimited):
 		return protocol.JoinRejectRateLimited
@@ -467,64 +503,75 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			s.sendReject(packet.From, "登录被拒绝：服务器未配置账号认证校验")
 			return nil
 		}
-		if s.cfg.AuthVerify != nil {
-			if err := s.cfg.AuthVerify(name, req.AuthToken); err != nil {
-				// Do not echo verifier internals (expiry vs. signature) back to the client.
+		// This loop routes every packet of every room, so nothing here may wait on the store: the token check of a first Join runs on a goroutine (beginJoinVerify), and the save is loaded by the room's world on a background job after the peer is seated, which only then sends the Welcome (or a reject for an unreadable or corrupt save).
+		s.mu.Lock()
+		prev, had := s.peerNames[packet.From]
+		switch {
+		case had && prev != canon:
+			// A connection keeps the identity it first logged in with: the world, store and lock all track that name, so a mid-session rename would desync them.
+			s.mu.Unlock()
+			s.sendReject(packet.From, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
+			return nil
+		case had:
+			// A repeated Join (a room switch or a re-sent handshake) from the connection that already holds this name was verified when it logged in, so it is not re-verified: no store round-trip, and a join token that expired since login does not lock the player out of switching rooms. Bans are still checked, in memory.
+			alts := s.peerAlts[packet.From]
+			s.mu.Unlock()
+			if reason, banned := s.bannedAmong(name, alts); banned {
+				s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
+				return nil
+			}
+			s.admitJoin(packet.From, req, name, canon, room, nil)
+			return nil
+		}
+		if _, pending := s.authPending[packet.From]; pending {
+			// One verification per connection at a time; a Join re-sent while it runs is dropped.
+			s.mu.Unlock()
+			return nil
+		}
+		if until, cooling := s.authRetryAt[packet.From]; cooling && time.Now().Before(until) {
+			// A connection whose last first Join failed waits authRetryCooldown before the next one starts another store query.
+			s.mu.Unlock()
+			s.sendRejectCode(packet.From, protocol.JoinRejectRateLimited, "登录过于频繁，请稍后再试")
+			return nil
+		}
+		if s.cfg.AuthVerify == nil && s.cfg.AccountCharacters == nil {
+			// Nothing to look up: admit right away.
+			s.mu.Unlock()
+			if reason, banned := s.bannedAmong(name, nil); banned {
+				s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
+				return nil
+			}
+			s.admitJoin(packet.From, req, name, canon, room, nil)
+			return nil
+		}
+		if pre := s.cfg.AuthPrecheck; pre != nil {
+			if err := pre(name, req.AuthToken); err != nil {
+				s.authRetryAt[packet.From] = time.Now().Add(authRetryCooldown)
+				s.mu.Unlock()
 				s.sendReject(packet.From, "登录被拒绝：账号凭证验证失败")
 				return nil
 			}
 		}
-		if reason, banned := s.accountBanned(name); banned {
-			s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
-			return nil
-		}
-		// The save is not read here: this loop routes every packet of every room, so a store round-trip would stall all of them. The room's world loads it once on a background job after the peer is seated in the room, and only then sends the Welcome (or a reject for an unreadable or corrupt save).
-		s.mu.Lock()
-		// A connection keeps the identity it first logged in with: the world, store and lock all track that name, so a mid-session rename would desync them.
-		if prev, had := s.peerNames[packet.From]; had && prev != canon {
+		select {
+		case s.authSlots <- struct{}{}:
+		default:
 			s.mu.Unlock()
-			s.sendReject(packet.From, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
+			s.sendRejectCode(packet.From, protocol.JoinRejectRateLimited, "服务器登录繁忙，请稍后再试")
 			return nil
 		}
+		// Reserve the name before verifying: the account service refuses to delete a character whose name is held, so ownership verified on the goroutine still holds when the result is admitted. A name already online is refused here without any store query (a reconnecting client retries this code after its own backoff).
 		if !s.names.acquire(canon, s.owner(packet.From)) {
+			<-s.authSlots
 			s.mu.Unlock()
-			// Coded as name-online so a reconnecting client retries after backoff while the previous connection is still being removed and saved.
 			s.sendRejectCode(packet.From, protocol.JoinRejectNameOnline, "登录被拒绝：角色名已在线（或正在下线保存），请勿重复登录")
 			return nil
 		}
-		s.peerNames[packet.From] = canon
-		peer := packet.From
-		s.chat.register(canon, s.owner(peer), func(raw []byte) bool {
-			if err := sendControl(s.Host.Transport, peer, raw); err != nil {
-				return false
-			}
-			s.bytesOut.Add(uint64(len(raw)))
-			return true
-		})
-		s.profiles[packet.From] = peerProfile{
-			name:       name,
-			class:      req.Class,
-			gender:     req.Gender % 2,
-			appearance: req.Appearance.Normalize(),
-		}
+		s.authReserved[packet.From] = canon
+		s.authSeq++
+		s.authPending[packet.From] = s.authSeq
+		seq := s.authSeq
 		s.mu.Unlock()
-
-		joined, err := s.seatPeer(packet.From, req.Room, room)
-		if err != nil {
-			// Room caps are checked before leaving the current room, so a rejected room switch keeps the peer seated. Keep the lock while the peer is still in a room or a world still holds the player (its match releases it after RemovePlayer); otherwise the name is free again.
-			s.mu.Lock()
-			s.releaseIfIdleLocked(packet.From)
-			s.mu.Unlock()
-			s.sendRejectCode(packet.From, joinRejectCode(err), "登录被拒绝：加入房间失败（"+err.Error()+"）")
-			return nil
-		}
-		// A peer already seated in this room's world (a repeated Join) is welcomed again now; otherwise the room sends the Welcome once its world has loaded and seated the character.
-		s.mu.Lock()
-		seated := s.seatedIn[packet.From] == joined.ID()
-		s.mu.Unlock()
-		if seated {
-			s.sendWelcome(packet.From, joined.ID())
-		}
+		s.beginJoinVerify(authResult{peer: packet.From, seq: seq, req: req, name: name, canon: canon})
 		return nil
 
 	case protocol.MsgInput:
@@ -558,6 +605,180 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 	}
 }
 
+// authResult is one first-Join verification: the request, then the verifier's verdict and the other characters of the account, filled in off the routing loop.
+type authResult struct {
+	peer  netplay.PeerID
+	seq   uint64
+	req   protocol.Join
+	name  string
+	canon string
+	err   error
+	alts  []string
+}
+
+const (
+	// DefaultAuthVerifyTimeout is Config.AuthVerifyTimeout when unset.
+	DefaultAuthVerifyTimeout = 10 * time.Second
+	// DefaultMaxAuthPending is Config.MaxAuthPending when unset.
+	DefaultMaxAuthPending = 64
+	// authRetryCooldown is how long a connection whose first Join failed verification waits before its next first Join is verified.
+	authRetryCooldown = time.Second
+)
+
+// errAuthVerifyTimeout reports a join verification that did not finish within Config.AuthVerifyTimeout.
+var errAuthVerifyTimeout = errors.New("join verification timed out")
+
+// beginJoinVerify runs Config.AuthVerify and Config.AccountCharacters for a first Join on a goroutine, since both may query the store, and queues the result for the Host goroutine (runJoinVerifications). The caller took one authSlots slot; it is freed when the store calls return, even when the verdict already timed out, so a hung store cannot pile up goroutines beyond the cap.
+func (s *Server) beginJoinVerify(res authResult) {
+	verify, accountChars, timeout := s.cfg.AuthVerify, s.cfg.AccountCharacters, s.cfg.AuthVerifyTimeout
+	done := make(chan authResult, 1)
+	go func() {
+		defer func() { <-s.authSlots }()
+		r := res
+		if verify != nil {
+			r.err = verify(r.name, r.req.AuthToken)
+		}
+		if r.err == nil && accountChars != nil {
+			r.alts = accountChars(r.name)
+		}
+		done <- r
+	}()
+	go func() {
+		timer := time.NewTimer(timeout)
+		defer timer.Stop()
+		select {
+		case r := <-done:
+			res = r
+		case <-timer.C:
+			res.err = errAuthVerifyTimeout
+		}
+		s.authMu.Lock()
+		s.authDone = append(s.authDone, res)
+		s.hasAuth.Store(true)
+		s.authMu.Unlock()
+	}()
+}
+
+// dropAuthReservationLocked frees the name lock a pending first-Join verification of peer reserved, unless the peer was admitted under it meanwhile; the caller holds s.mu.
+func (s *Server) dropAuthReservationLocked(peer netplay.PeerID) {
+	canon, ok := s.authReserved[peer]
+	if !ok {
+		return
+	}
+	delete(s.authReserved, peer)
+	if s.peerNames[peer] != canon {
+		s.names.release(canon, s.owner(peer))
+	}
+}
+
+// onHostIdle is the pumpTransport hook on the Host goroutine: it seats peers whose join verification finished, then carries out queued room moves.
+func (s *Server) onHostIdle() {
+	s.runJoinVerifications()
+	s.runTransfers()
+}
+
+// runJoinVerifications admits or rejects peers whose first-Join verification finished. It runs on the Host goroutine after the peer events were drained, so a peer that disconnected meanwhile has already lost its pending entry and its result is dropped.
+func (s *Server) runJoinVerifications() {
+	if !s.hasAuth.Load() {
+		return
+	}
+	s.authMu.Lock()
+	done := s.authDone
+	s.authDone = nil
+	s.hasAuth.Store(false)
+	s.authMu.Unlock()
+	for _, res := range done {
+		s.mu.Lock()
+		seq, ok := s.authPending[res.peer]
+		if !ok || seq != res.seq {
+			s.mu.Unlock()
+			continue
+		}
+		delete(s.authPending, res.peer)
+		// The ban check runs here, on the Host goroutine right before admitting, so a ban issued while the verification ran (whose kick found no seated peer) still refuses the join.
+		reason, banned := s.bannedAmong(res.name, res.alts)
+		if res.err != nil || banned {
+			s.dropAuthReservationLocked(res.peer)
+			if res.err != nil {
+				s.authRetryAt[res.peer] = time.Now().Add(authRetryCooldown)
+			}
+			s.mu.Unlock()
+			if res.err != nil {
+				// Do not echo verifier internals (expiry vs. signature) back to the client.
+				s.sendReject(res.peer, "登录被拒绝：账号凭证验证失败")
+			} else {
+				s.sendReject(res.peer, "登录被拒绝：账号已封禁（"+reason+"）")
+			}
+			continue
+		}
+		// admitJoin takes over the reserved lock (acquire succeeds for the same owner) and keeps it in peerNames, or releases it when seating fails.
+		delete(s.authReserved, res.peer)
+		s.mu.Unlock()
+		s.admitJoin(res.peer, res.req, res.name, res.canon, s.roomOfPeer(res.peer), res.alts)
+	}
+}
+
+// roomOfPeer returns the room peer is a member of, or nil; the same lookup gameserver.Host does before routing a packet.
+func (s *Server) roomOfPeer(peer netplay.PeerID) *gameserver.Room {
+	for _, info := range s.Rooms.List() {
+		if room, ok := s.Rooms.Get(info.ID); ok && room != nil && slices.Contains(room.Members(), peer) {
+			return room
+		}
+	}
+	return nil
+}
+
+// admitJoin takes the name lock for a verified Join and seats the peer in the requested room; current is the room the peer is in now (nil if none). alts, when non-nil, records the account's other characters for the ban checks of later Joins. It runs on the Host goroutine.
+func (s *Server) admitJoin(peer netplay.PeerID, req protocol.Join, name, canon string, current *gameserver.Room, alts []string) {
+	s.mu.Lock()
+	if prev, had := s.peerNames[peer]; had && prev != canon {
+		s.mu.Unlock()
+		s.sendReject(peer, "登录被拒绝：当前连接已登录其他角色，切换角色请重新连接")
+		return
+	}
+	if !s.names.acquire(canon, s.owner(peer)) {
+		s.mu.Unlock()
+		// Coded as name-online so a reconnecting client retries after backoff while the previous connection is still being removed and saved.
+		s.sendRejectCode(peer, protocol.JoinRejectNameOnline, "登录被拒绝：角色名已在线（或正在下线保存），请勿重复登录")
+		return
+	}
+	s.peerNames[peer] = canon
+	if alts != nil {
+		s.peerAlts[peer] = alts
+	}
+	s.chat.register(canon, s.owner(peer), func(raw []byte) bool {
+		if err := sendControl(s.Host.Transport, peer, raw); err != nil {
+			return false
+		}
+		s.bytesOut.Add(uint64(len(raw)))
+		return true
+	})
+	s.profiles[peer] = peerProfile{
+		name:       name,
+		class:      req.Class,
+		gender:     req.Gender % 2,
+		appearance: req.Appearance.Normalize(),
+	}
+	s.mu.Unlock()
+
+	joined, err := s.seatPeer(peer, req.Room, current)
+	if err != nil {
+		// Room caps are checked before leaving the current room, so a rejected room switch keeps the peer seated. Keep the lock while the peer is still in a room or a world still holds the player (its match releases it after RemovePlayer); otherwise the name is free again.
+		s.mu.Lock()
+		s.releaseIfIdleLocked(peer)
+		s.mu.Unlock()
+		s.sendRejectCode(peer, joinRejectCode(err), "登录被拒绝：加入房间失败（"+err.Error()+"）")
+		return
+	}
+	// A peer already seated in this room's world (a repeated Join) is welcomed again now; otherwise the room sends the Welcome once its world has loaded and seated the character.
+	s.mu.Lock()
+	seated := s.seatedIn[peer] == joined.ID()
+	s.mu.Unlock()
+	if seated {
+		s.sendWelcome(peer, joined.ID())
+	}
+}
+
 func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.Room) (*gameserver.Room, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -568,13 +789,22 @@ func (s *Server) seatPeer(peer netplay.PeerID, tag string, current *gameserver.R
 			return current, nil
 		}
 	}
-	if tag = s.resolveAutoTagLocked(tag); tag == "" && current != nil && s.roomKind[current.ID()] == roomHub {
-		// The destination closed and the peer already stands in the open world.
-		_ = s.ensureRunningLocked(current)
-		return current, nil
-	}
+	tag = s.resolveAutoTagLocked(tag)
 	if tag != "" && s.instanceRefusesLocked(tag, peer) {
 		return nil, ErrInstancePrivate
+	}
+	if id, full := s.fullTaggedRoomLocked(tag); full {
+		if s.roomKind[id] != roomHub {
+			// Refuse rather than re-point the tag at a fresh room: the full room keeps its tag, so its players' invites and reconnects still lead to it.
+			return nil, ErrRoomFull
+		}
+		// Hub shards are interchangeable parts of one open world: a full one sends the player to another shard.
+		tag = ""
+	}
+	if tag == "" && current != nil && s.roomKind[current.ID()] == roomHub {
+		// The destination closed (or is a full shard) and the peer already stands in the open world.
+		_ = s.ensureRunningLocked(current)
+		return current, nil
 	}
 	// Check room caps before leaving the current room so a rejected switch does not strand the peer outside every room.
 	if s.needsNewRoomLocked(tag) {
@@ -617,17 +847,21 @@ func (s *Server) ensureRunningLocked(room *gameserver.Room) error {
 	return nil
 }
 
+// joinTaggedLocked seats peer in the live room registered for tag, or creates one when the tag names no live room. A live room that refuses the peer (full) keeps its tag: re-pointing the tag at a new room would leave the old room's reverse mapping behind and send its players' invites and reconnects to a stranger's room.
 func (s *Server) joinTaggedLocked(tag string, peer netplay.PeerID) (*gameserver.Room, error) {
 	if id, ok := s.tagged[tag]; ok {
 		existing, exists := s.Rooms.Get(id)
 		if exists && existing.State() != gameserver.RoomEnded {
 			join, err := s.Rooms.Join(id, peer)
-			if err == nil {
-				return join.Room, nil
+			if errors.Is(err, gameserver.ErrRoomFull) {
+				return nil, ErrRoomFull
 			}
-		} else {
-			delete(s.roomTag, id)
+			if err != nil {
+				return nil, err
+			}
+			return join.Room, nil
 		}
+		delete(s.roomTag, id)
 		delete(s.tagged, tag)
 	}
 	room, err := s.createRoomLocked(peer)
@@ -680,7 +914,24 @@ var (
 	ErrServerFull            = errors.New("server room limit reached")
 	ErrRoomCreateRateLimited = errors.New("room creation rate limit exceeded")
 	ErrInstancePrivate       = errors.New("该副本属于其他队伍")
+	ErrRoomFull              = errors.New("房间已满")
 )
+
+// fullTaggedRoomLocked reports whether tag names a live room that is at capacity, with its ID.
+func (s *Server) fullTaggedRoomLocked(tag string) (uint64, bool) {
+	if tag == "" {
+		return 0, false
+	}
+	id, ok := s.tagged[tag]
+	if !ok {
+		return 0, false
+	}
+	room, exists := s.Rooms.Get(id)
+	if !exists || room.State() == gameserver.RoomEnded {
+		return 0, false
+	}
+	return id, len(room.Members()) >= room.Capacity()
+}
 
 // instanceRefusesLocked reports whether tag names a running per-party instance room that peer is not listed in. Instances are private to the party that entered them; only a member moved in with the party may rejoin one by its tag.
 func (s *Server) instanceRefusesLocked(tag string, peer netplay.PeerID) bool {
@@ -839,28 +1090,56 @@ func (s *Server) pruneClosedTags() {
 func (s *Server) roomSummaries() []protocol.RoomSummary {
 	infos := s.Rooms.List()
 	out := make([]protocol.RoomSummary, 0, len(infos))
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	for _, info := range infos {
 		if info.Private || info.State == gameserver.RoomEnded {
 			continue
+		}
+		kind := protocol.RoomKindStandalone
+		switch s.roomKind[info.ID] {
+		case roomHub:
+			kind = protocol.RoomKindHub
+		case roomInstance:
+			kind = protocol.RoomKindInstance
 		}
 		out = append(out, protocol.RoomSummary{
 			RoomID:   info.ID,
 			Tag:      info.Label["tag"],
 			Members:  uint8(info.Members),
 			Capacity: uint8(info.Capacity),
+			Kind:     kind,
 		})
 	}
 	return out
 }
 
-// autoRoomTagPrefix starts the join tag ensureRoomTag registers for rooms created without one; the "room-<id>" namespace is reserved for those tags.
+// autoRoomTagPrefix starts the join tag ensureRoomTag registers for rooms created without one, "room-<boot>-<id>" with the Server's boot nonce; the "room-" namespace is reserved for those tags.
 const autoRoomTagPrefix = "room-"
 
-// resolveAutoTagLocked returns tag, or "" (quick join) when tag is an automatic "room-<id>" tag whose room no longer runs. Social transfers (a party invite, an LFG group, the trip back after a PvP match) name the destination by such a tag, and hub instances end as soon as they empty; recreating the tag would seat the player alone in a fresh standalone room instead of the open world.
+// newBootTag returns a short nonce for this server lifetime: the start time in milliseconds, base 36 (8 characters), mixed with the process-wide server sequence so two Servers started in the same millisecond differ. It keeps "room-<boot>-<id>" within protocol.MaxRoomTagLen for any realistic room ID.
+func newBootTag() string {
+	return strconv.FormatUint(uint64(time.Now().UnixMilli())+serverSeq.Load(), 36)
+}
+
+// resolveAutoTagLocked returns tag, or "" (quick join) when tag is an automatic "room-<boot>-<id>" tag whose room no longer runs. Social transfers (a party invite, an LFG group, the trip back after a PvP match) name the destination by such a tag, and hub instances end as soon as they empty; recreating the tag would seat the player alone in a fresh standalone room instead of the open world. A tag from an earlier server lifetime (another boot nonce, or the old "room-<id>" form) never names a room of this one, even when the restarted server reused the room ID, so a client reconnecting after a redeploy lands in the open world instead of a stranger's room.
 func (s *Server) resolveAutoTagLocked(tag string) string {
 	rest, ok := strings.CutPrefix(tag, autoRoomTagPrefix)
-	if !ok || rest == "" || strings.Trim(rest, "0123456789") != "" {
+	if !ok || rest == "" {
 		return tag
+	}
+	boot, id, hasBoot := strings.Cut(rest, "-")
+	if !hasBoot {
+		if strings.Trim(rest, "0123456789") == "" {
+			return ""
+		}
+		return tag
+	}
+	if boot == "" || id == "" || strings.Trim(id, "0123456789") != "" {
+		return tag
+	}
+	if boot != s.bootTag {
+		return ""
 	}
 	if id, tagged := s.tagged[tag]; tagged {
 		if room, exists := s.Rooms.Get(id); exists && room.State() != gameserver.RoomEnded {
@@ -876,10 +1155,15 @@ func (s *Server) resolveAutoTagLocked(tag string) string {
 func (s *Server) ensureRoomTag(roomID uint64) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.ensureRoomTagLocked(roomID)
+}
+
+// ensureRoomTagLocked is ensureRoomTag for callers holding s.mu.
+func (s *Server) ensureRoomTagLocked(roomID uint64) string {
 	if tag := s.roomTag[roomID]; tag != "" {
 		return tag
 	}
-	tag := fmt.Sprintf("%s%d", autoRoomTagPrefix, roomID)
+	tag := fmt.Sprintf("%s%s-%d", autoRoomTagPrefix, s.bootTag, roomID)
 	if _, taken := s.tagged[tag]; taken {
 		return ""
 	}
@@ -1025,6 +1309,12 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			}
 			for _, c := range s.takeCancels(roomID) {
 				world.CancelTransfer(c.peers, c.reason)
+			}
+			if kind == roomInstance && world.InstancePending() {
+				// A party member who disconnected or left after the move but before its save loaded here is no longer a room member; stop waiting for it instead of holding the run for the whole assembly timeout.
+				if absent := s.absentInstanceMembers(spec.Members, members); len(absent) > 0 {
+					world.DropExpected(absent...)
+				}
 			}
 
 			world.Step()

@@ -27,6 +27,10 @@ const (
 	BossEntityID uint32 = 1
 	// AddEntityBase is the starting EntityID for spawned encounter adds/crystals.
 	AddEntityBase uint32 = 10
+	// vanguardPaidSlot and crystalPaidSlot are the first World.runPaidAdds bits (1-based) of the two vanguard adds and the phase-2 crystals.
+	vanguardPaidSlot    uint8 = 1
+	crystalPaidSlot     uint8 = 9
+	maxCrystalPaidSlots       = 64 - 9 + 1
 	// BotPeerBase is the PeerID namespace reserved for AI party members.
 	BotPeerBase netplay.PeerID = 100000
 
@@ -50,6 +54,8 @@ const (
 	gravityAccel       = 24.0
 	jumpImpulse        = 9.6
 	eventTTL           = 12 // ticks (~400ms) so UDP/unreliable clients never miss combat events
+	// maxEventCandidates bounds the live combat events a snapshot carries before the server picks at most protocol.MaxEvents per observer (its own events first, and in the open world only nearby ones), so a busy hub cannot push one player's events out of its own view.
+	maxEventCandidates = 8 * protocol.MaxEvents
 )
 
 type bossCastKind uint8
@@ -65,93 +71,95 @@ const (
 )
 
 type playerState struct {
-	peerID        netplay.PeerID
-	name          string
-	classIdx      uint8
-	gender        uint8
-	appearance    protocol.Appearance
-	classDef      data.ClassDef
-	isBot         bool
-	profile       *progression.Profile
-	saveFailed       bool    // the save queue reports this character's latest write failed; it retries on its own
-	persistDirty     bool    // profile changed since it was last handed to the save queue; flushed by flushDirtyProfiles
-	persistUrgent    bool    // persistDirty with a value-moving change; queued at the start of the next tick
-	joinSeq          uint64  // monotonically increasing seat order, used for leader succession
-	lastActiveTick   uint64  // last tick with real input/command/chat activity
-	lastInputYaw     float32 // previous input yaw, to detect camera-turn activity
-	portalNoticeTick uint64  // last tick a non-leader portal notice was sent
-	maxHealth     float64
-	maxMana       float64
-	x, y, z       float32
-	vy            float32
-	yaw           float32
-	stamina       float32
-	energy        float32
-	comboStep     uint8
-	comboTicks    int
-	dashTicks     int
-	gliding       bool
-	swimming      bool
-	flying        bool
-	doubleJumped  bool
-	sprinting     bool
-	walking       bool
-	moveMode      uint8
-	recallCDTicks int
-	prevJump      bool
-	prevDash      bool
-	prevUseHP     bool
-	prevUseMP     bool
-	targetID      uint32
-	allyTarget    netplay.PeerID
-	sheet         *stats.Sheet
-	caster        *ability.Caster
-	threat            int32
-	damageDone        int32
-	healingDone       int32
-	damageTaken       int32
-	overhealing       int32
-	critHits          uint16
-	totalHits         uint16
-	shield            float64
-	shieldTicks       int
-	gcdTicks          int
+	peerID             netplay.PeerID
+	name               string
+	classIdx           uint8
+	gender             uint8
+	appearance         protocol.Appearance
+	classDef           data.ClassDef
+	isBot              bool
+	profile            *progression.Profile
+	saveFailed         bool    // the save queue reports this character's latest write failed; it retries on its own
+	persistDirty       bool    // profile changed since it was last handed to the save queue; flushed by flushDirtyProfiles
+	persistUrgent      bool    // persistDirty with a value-moving change; queued at the start of the next tick
+	joinSeq            uint64  // monotonically increasing seat order, used for leader succession
+	lastActiveTick     uint64  // last tick with real input/command/chat activity
+	lastInputYaw       float32 // previous input yaw, to detect camera-turn activity
+	portalNoticeTick   uint64  // last tick a non-leader portal notice was sent
+	maxHealth          float64
+	maxMana            float64
+	x, y, z            float32
+	vy                 float32
+	yaw                float32
+	stamina            float32
+	energy             float32
+	comboStep          uint8
+	comboTicks         int
+	dashTicks          int
+	gliding            bool
+	swimming           bool
+	flying             bool
+	doubleJumped       bool
+	sprinting          bool
+	walking            bool
+	moveMode           uint8
+	recallCDTicks      int
+	prevJump           bool
+	prevDash           bool
+	prevUseHP          bool
+	prevUseMP          bool
+	targetID           uint32
+	allyTarget         netplay.PeerID
+	sheet              *stats.Sheet
+	caster             *ability.Caster
+	threat             int32
+	damageDone         int32
+	healingDone        int32
+	damageTaken        int32
+	overhealing        int32
+	critHits           uint16
+	totalHits          uint16
+	shield             float64
+	shieldTicks        int
+	gcdTicks           int
 	potionCDTicks      int
 	gadgetCDTicks      int
 	gatherRespawnTicks [len(world.GatherNodes)]int
-	combatTicks       int
-	castFailCDTicks   int
-	pendingCDRAbility string
-	lastHotSource     netplay.PeerID
-	hpRegenFrac       float64
-	respawnTicks      int
-	pendingInput  protocol.Input
-	hasInput      bool
-	manaFrac      float64
-	castTarget    netplay.PeerID
-	castTargetX   float32
-	castTargetZ   float32
-	castSkillSlot uint8
-	mountedID     uint8 // 0 = on foot, 1..5 = active mount ID
-	lastClear     *protocol.DungeonClearView
-	queue         lfgQueueState
-	soc           playerSocial // shared social sync state, Auction House page, duel invite and PvP fight (social.go, pvp.go)
-	trade         *tradeSessionState
-	wishSeq       uint32                      // bumped on every successful Starlight Wish
-	lastWish      []protocol.WishPullView     // server-rolled results of the latest Starlight Wish
-	pets          petRuntimeState
-	achRT         achRuntimeState
-	ac            peerAntiCheatState
-	cachedGearVis    uint16
-	hasGearVis       bool
-	hasActiveCD      bool
-	cachedBuffs      []protocol.BuffView
-	cachedBuffsValid bool
-	cachedBuffMount  uint8
-	buffsCacheTick   uint64
-	buffsDirty       bool
-	part             encounterParticipation // boss-fight presence for reward eligibility (rewards.go)
-	shard            playerShardState       // pending room move and hub difficulty choice (shards.go)
+	combatTicks        int
+	castFailCDTicks    int
+	pendingCDRAbility  string
+	lastHotSource      netplay.PeerID
+	hpRegenFrac        float64
+	respawnTicks       int
+	pendingInput       protocol.Input
+	hasInput           bool
+	manaFrac           float64
+	castTarget         netplay.PeerID
+	castTargetX        float32
+	castTargetZ        float32
+	castSkillSlot      uint8
+	castPvPTarget      netplay.PeerID // the PvP opponent the current cast was aimed at (tryCastSlot), read when the cast activates; 0 = not a PvP cast
+	targetAuto         bool           // targetID was auto-picked (nearest wild mob) rather than chosen by the player
+	mountedID          uint8          // 0 = on foot, 1..5 = active mount ID
+	lastClear          *protocol.DungeonClearView
+	queue              lfgQueueState
+	soc                playerSocial // shared social sync state, Auction House page, duel invite and PvP fight (social.go, pvp.go)
+	trade              *tradeSessionState
+	wishSeq            uint32                  // bumped on every successful Starlight Wish
+	lastWish           []protocol.WishPullView // server-rolled results of the latest Starlight Wish
+	pets               petRuntimeState
+	achRT              achRuntimeState
+	ac                 peerAntiCheatState
+	cachedGearVis      uint16
+	hasGearVis         bool
+	hasActiveCD        bool
+	cachedBuffs        []protocol.BuffView
+	cachedBuffsValid   bool
+	cachedBuffMount    uint8
+	buffsCacheTick     uint64
+	buffsDirty         bool
+	part               encounterParticipation // boss-fight presence for reward eligibility (rewards.go)
+	shard              playerShardState       // pending room move and hub difficulty choice (shards.go)
 }
 
 type bossState struct {
@@ -170,13 +178,13 @@ type bossState struct {
 	castTargetPeer  netplay.PeerID
 	telegraphX      float32
 	telegraphZ      float32
-	element        uint8
-	elementTicks   int
-	fixatePeer     netplay.PeerID
-	fixateTicks    int
-	lastBurnSource netplay.PeerID
-	enraged        bool
-	explosiveCD    int
+	element         uint8
+	elementTicks    int
+	fixatePeer      netplay.PeerID
+	fixateTicks     int
+	lastBurnSource  netplay.PeerID
+	enraged         bool
+	explosiveCD     int
 }
 
 type addState struct {
@@ -198,6 +206,13 @@ type addState struct {
 	gold           int
 	shards         int
 	rewardClaimed  bool
+	paidSlot       uint8 // 1-based bit in World.runPaidAdds for adds that pay once per run (vanguard pair, phase crystals); 0 = pays on every kill
+	// Melee adds (vanguards, summoned thralls) chase and swing at their top-threat player; crystals and orbs stay put.
+	meleeDamage float64
+	meleeCD     int
+	threat      map[netplay.PeerID]float64
+	fixatePeer  netplay.PeerID
+	fixateTicks int
 }
 
 type timedEvent struct {
@@ -207,16 +222,16 @@ type timedEvent struct {
 
 // World is one authoritative dungeon encounter instance stepped at a fixed rate.
 type World struct {
-	roomID         uint64
-	tickRate       int
-	arenaRadius    float32
-	tick           uint64
-	zone           uint8
-	encounterIdx   uint8
-	difficulty     uint8
-	encounterTicks uint64
-	encounterState uint8
-	resetTicks     int
+	roomID          uint64
+	tickRate        int
+	arenaRadius     float32
+	tick            uint64
+	zone            uint8
+	encounterIdx    uint8
+	difficulty      uint8
+	encounterTicks  uint64
+	encounterState  uint8
+	resetTicks      int
 	fillBots        bool
 	forceFiveMan    bool
 	activeRandomRun bool
@@ -224,27 +239,31 @@ type World struct {
 	keystoneLevel   uint8
 	affixMask       uint8
 	bundle          *data.Bundle
-	terrain        *world3d.Heightmap
-	store          progression.Store      // the save queue below, typed as a Store for the mail courier and loaders
-	saves          *progression.SaveQueue // write-behind queue in front of the persistent store; nil without a store
-	departed       []string               // characters removed since the last FlushSaves, so a room shutdown can wait for their final writes
-	urgentSaves    bool                   // some player has persistUrgent set
-	dirtyProfiles  map[netplay.PeerID]string
+	terrain         *world3d.Heightmap
+	store           progression.Store      // the save queue below, typed as a Store for the mail courier and loaders
+	saves           *progression.SaveQueue // write-behind queue in front of the persistent store; nil without a store
+	departed        []string               // characters removed since the last FlushSaves, so a room shutdown can wait for their final writes
+	urgentSaves     bool                   // some player has persistUrgent set
+	dirtyProfiles   map[netplay.PeerID]string
 
-	boss        bossState
-	adds        []*addState
-	wildMobs    []*wildMobState
-	townNPCs    []*townNPCState
-	lootDrops   []worldLootDrop
-	nextDropID  uint32
-	players     map[netplay.PeerID]*playerState
-	leaderPeer  netplay.PeerID
-	nextJoinSeq   uint64
-	leaderIdleSec float64 // leader idle window in seconds; <= 0 uses defaultLeaderIdleSec
-	nextEventID uint32
-	events      []timedEvent
-	worldEvent     worldEventRuntimeState
-	opsHub         *LiveOpsHub
+	boss bossState
+	adds []*addState
+	// nextAddID is the next encounter add entity ID handed out by allocAddID; resetEncounter rewinds it so IDs stay unique across every add of one fight.
+	nextAddID uint32
+	// runPaidAdds marks the per-run add slots (vanguard pair, phase crystals) whose kill rewards were already paid in this instance. enterDungeon clears it only when the room enters the wing from outside it; a leader restart, wipe reset, re-entry or in-instance difficulty change keeps it, so none of them can respawn and re-farm the paid adds.
+	runPaidAdds     uint64
+	wildMobs        []*wildMobState
+	townNPCs        []*townNPCState
+	lootDrops       []worldLootDrop
+	nextDropID      uint32
+	players         map[netplay.PeerID]*playerState
+	leaderPeer      netplay.PeerID
+	nextJoinSeq     uint64
+	leaderIdleSec   float64 // leader idle window in seconds; <= 0 uses defaultLeaderIdleSec
+	nextEventID     uint32
+	events          []timedEvent
+	worldEvent      worldEventRuntimeState
+	opsHub          *LiveOpsHub
 	rollState       uint64
 	peerIDsScratch  []netplay.PeerID
 	sortedPlayers   []*playerState
@@ -396,6 +415,7 @@ func (w *World) resetEncounter() error {
 		abilityCooldown: w.secToTicks(t.OpeningAbilitySec),
 	}
 	w.adds = nil
+	w.nextAddID = AddEntityBase
 	w.spawnVanguardAdds()
 	w.encounterState = protocol.EncounterActive
 	w.encounterTicks = 0
@@ -514,29 +534,30 @@ func (w *World) addParticipantWith(peer netplay.PeerID, name string, classIdx, g
 
 	sx, sz := spawnPosForIndex(len(w.players))
 	p := &playerState{
-		peerID:    peer,
+		peerID:     peer,
 		name:       name,
 		classIdx:   normClass,
 		gender:     gender % 2,
 		appearance: ap.Normalize(),
 		classDef:   classDef,
-		isBot:     isBot,
-		maxHealth: classDef.MaxHealth,
-		maxMana:   classDef.MaxMana,
-		x:         sx,
-		y:         0,
-		z:         sz,
-		yaw:       math.Pi,
-		stamina:   maxPlayerStamina,
-		energy:    40,
-		targetID:  BossEntityID,
-		sheet:     sheet,
-		caster:    caster,
+		isBot:      isBot,
+		maxHealth:  classDef.MaxHealth,
+		maxMana:    classDef.MaxMana,
+		x:          sx,
+		y:          0,
+		z:          sz,
+		yaw:        math.Pi,
+		stamina:    maxPlayerStamina,
+		energy:     40,
+		targetID:   BossEntityID,
+		sheet:      sheet,
+		caster:     caster,
 	}
 
 	caster.OnEvent = func(ev ability.Event) {
 		if ev.Kind == ability.EventActivated {
 			w.onAbilityActivated(p, ev.Ability)
+			p.castPvPTarget = 0
 		}
 	}
 
@@ -858,6 +879,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 			healer.overhealing += over
 			if actual > 0 {
 				w.addCombatThreat(healer, float64(actual)*0.35)
+				w.addHealThreat(healer, float64(actual)*0.35)
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHoTTick,
 					SourcePeer: uint32(healer.peerID),
@@ -970,18 +992,22 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 
 	if in.Flags&protocol.InputFlagTabTarget != 0 {
 		p.targetID = w.nextEnemyTarget(p.targetID)
+		p.targetAuto = false
 	} else if in.TargetID != 0 {
 		p.targetID = in.TargetID
+		p.targetAuto = false
 	}
 	if w.zone == protocol.ZoneDungeon {
 		if p.targetID != BossEntityID && w.findAliveAdd(p.targetID) == nil {
 			p.targetID = BossEntityID
 		}
-	} else {
+	} else if !w.isPvPOpponentTarget(p) {
+		// A live duel / arena opponent stays targeted; otherwise fall back to the nearest wild mob.
 		curMob := w.findAliveWildMob(p.targetID)
 		if curMob == nil || math.Hypot(float64(curMob.x-p.x), float64(curMob.z-p.z)) > 36 {
 			if near := w.nearestAliveWildMob(p.x, p.z, 28); near != nil {
 				p.targetID = near.entityID
+				p.targetAuto = true
 			} else {
 				p.targetID = 0
 			}
@@ -1330,7 +1356,7 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 	}
 
 	var targetSheet *stats.Sheet
-	var targetPeer netplay.PeerID
+	var targetPeer, pvpVictim netplay.PeerID
 	var tx, tz float32
 
 	switch sk.Kind {
@@ -1411,6 +1437,8 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 			if sk.Kind == data.SkillDamage {
 				if opp := w.pvpTarget(p, sk.Range); opp != nil {
 					p.targetID = uint32(opp.peerID)
+					p.targetAuto = false
+					pvpVictim = opp.peerID
 					targetSheet = w.pvpScratchSheet()
 					targetPeer = 0
 					tx, tz = opp.x, opp.z
@@ -1441,8 +1469,8 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 			p.yaw = float32(math.Atan2(float64(mob.x-p.x), float64(mob.z-p.z)))
 			break
 		}
-		if sk.Kind == data.SkillDamage {
-			if add := w.findAliveAdd(p.targetID); add != nil {
+		if sk.Kind == data.SkillDamage || sk.Kind == data.SkillTaunt {
+			if add := w.findAliveAdd(p.targetID); add != nil && (sk.Kind == data.SkillDamage || add.meleeDamage > 0) {
 				dist := math.Hypot(float64(add.x-p.x), float64(add.z-p.z))
 				if sk.Range > 0 && dist > sk.Range {
 					w.emitCastFail(p, "超出射程")
@@ -1471,11 +1499,16 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 
 	// Capture boss HP before instant abilities resolve so we can track damage accurately.
 	p.castTarget = targetPeer
+	prevPvPTarget := p.castPvPTarget
+	p.castPvPTarget = pvpVictim
 	p.castTargetX = tx
 	p.castTargetZ = tz
 	p.castSkillSlot = slot
 
-	_ = p.caster.TryActivateOn(sk.ID, targetSheet)
+	if p.caster.TryActivateOn(sk.ID, targetSheet) != ability.ReasonOK {
+		// A refused press (e.g. while another cast is in flight) must not retarget the cast that is still running.
+		p.castPvPTarget = prevPvPTarget
+	}
 	p.hasActiveCD = true
 }
 
@@ -1685,7 +1718,12 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 			}
 		}
 		p.threat = maxThreat + 220
-		if w.zone == protocol.ZoneDungeon && w.boss.sheet.Value("health") > 0 {
+		tauntID, tauntX, tauntZ := BossEntityID, w.boss.x, w.boss.z
+		if add := w.findAliveAdd(p.targetID); w.zone == protocol.ZoneDungeon && add != nil && add.meleeDamage > 0 {
+			// Taunting a targeted melee add peels it onto the tank instead of the boss.
+			w.onAddTaunt(add, p)
+			tauntID, tauntX, tauntZ = add.entityID, add.x, add.z
+		} else if w.zone == protocol.ZoneDungeon && w.boss.sheet.Value("health") > 0 {
 			w.boss.targetPeer = p.peerID
 			w.boss.fixatePeer = p.peerID
 			w.boss.fixateTicks = w.secToTicks(tauntFixateSec)
@@ -1703,11 +1741,11 @@ func (w *World) onAbilityActivated(p *playerState, abilityID string) {
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventTaunt,
 			SourcePeer: uint32(p.peerID),
-			TargetID:   BossEntityID,
+			TargetID:   tauntID,
 			FromX:      p.x,
 			FromZ:      p.z,
-			ToX:        w.boss.x,
-			ToZ:        w.boss.z,
+			ToX:        tauntX,
+			ToZ:        tauntZ,
 			Label:      sk.Label,
 		})
 
@@ -2174,7 +2212,7 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 	} else if w.boss.meleeCooldown == 0 {
 		w.damagePlayerFrom(target, t.MeleeDamage, w.boss.x, w.boss.z, "Boss Melee")
 		meleeSec := t.MeleeP1Sec
-		if w.boss.phase == 2 {
+		if w.boss.phase >= 2 {
 			meleeSec = t.MeleeP2Sec
 		}
 		if w.boss.sheet.HasTag("status.debuff.frostbite") {
@@ -2497,8 +2535,9 @@ func (w *World) spawnMechanicHelpers(m *data.BossMechanic) {
 		ax := w.boss.x + float32(math.Cos(angle))*5.5
 		az := w.boss.z + float32(math.Sin(angle))*5.5
 		ax, az = clampArena(ax, az, w.arenaRadius-2.0)
+		// Summoned helpers respawn every rotation, so they grant XP only: gold or Aether Shards here would be an endless farm.
 		a := &addState{
-			entityID:      AddEntityBase + 20 + uint32(len(w.adds)),
+			entityID:      w.allocAddID(),
 			kind:          2,
 			level:         uint8(6 + w.difficulty*2),
 			name:          m.AddName,
@@ -2509,10 +2548,13 @@ func (w *World) spawnMechanicHelpers(m *data.BossMechanic) {
 			pulseCooldown: w.secToTicks(4.5),
 			mechanicID:    m.ID,
 			xp:            25,
-			gold:          15,
-			shards:        1,
+			meleeDamage:   m.AddDamage,
+		}
+		if a.meleeDamage <= 0 {
+			a.meleeDamage = w.addMeleeDamage()
 		}
 		if isOrb {
+			a.meleeDamage = 0
 			a.kind = 0
 			a.element = protocol.ElementPyro
 			a.pulseCooldown = w.secToTicks(99)
@@ -2666,8 +2708,9 @@ func (w *World) emitEvent(ev protocol.CombatEvent) {
 		ev:         ev,
 		expireTick: w.tick + eventTTL,
 	})
-	if len(w.events) > protocol.MaxEvents {
-		w.events = w.events[len(w.events)-protocol.MaxEvents:]
+	if len(w.events) > maxEventCandidates {
+		n := copy(w.events, w.events[len(w.events)-maxEventCandidates:])
+		w.events = w.events[:n]
 	}
 }
 
@@ -2828,6 +2871,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 	var bossFlags uint8
 	var telegraphKind uint8
 	var telegraphRadius float32
+	var telegraphInner float32
 
 	enc := w.currentEncounter()
 	if w.zone == protocol.ZoneDungeon {
@@ -2862,6 +2906,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 			case bossCastShockwave:
 				telegraphKind = protocol.TelegraphShockwave
 				telegraphRadius = float32(m.Radius)
+				telegraphInner = float32(m.InnerRadius)
 			}
 		}
 	}
@@ -2949,26 +2994,27 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 	var bossSnap protocol.BossSnapshot
 	if w.zone == protocol.ZoneDungeon {
 		bossSnap = protocol.BossSnapshot{
-			EntityID:          BossEntityID,
-			X:                 w.boss.x,
-			Y:                 w.boss.y,
-			Z:                 w.boss.z,
-			Yaw:               w.boss.yaw,
-			HP:                int32(math.Round(w.boss.sheet.Value("health"))),
-			MaxHP:             int32(math.Round(w.bossScaledMaxHP())),
-			TargetPeer:        uint32(w.boss.targetPeer),
-			Phase:             w.boss.phase,
-			Flags:             bossFlags,
-			Element:           w.boss.element,
-			CastName:          bossCastName,
-			CastProgress:      bossCastProg,
-			TelegraphKind:     telegraphKind,
-			TelegraphX:        w.boss.telegraphX,
-			TelegraphZ:        w.boss.telegraphZ,
-			TelegraphRadius:   telegraphRadius,
-			TelegraphProgress: bossCastProg,
-			EnrageSec:         w.bossEnrageRemainingSec(),
-			Buffs:             w.collectBossBuffs(),
+			EntityID:             BossEntityID,
+			X:                    w.boss.x,
+			Y:                    w.boss.y,
+			Z:                    w.boss.z,
+			Yaw:                  w.boss.yaw,
+			HP:                   int32(math.Round(w.boss.sheet.Value("health"))),
+			MaxHP:                int32(math.Round(w.bossScaledMaxHP())),
+			TargetPeer:           uint32(w.boss.targetPeer),
+			Phase:                w.boss.phase,
+			Flags:                bossFlags,
+			Element:              w.boss.element,
+			CastName:             bossCastName,
+			CastProgress:         bossCastProg,
+			TelegraphKind:        telegraphKind,
+			TelegraphX:           w.boss.telegraphX,
+			TelegraphZ:           w.boss.telegraphZ,
+			TelegraphRadius:      telegraphRadius,
+			TelegraphInnerRadius: telegraphInner,
+			TelegraphProgress:    bossCastProg,
+			EnrageSec:            w.bossEnrageRemainingSec(),
+			Buffs:                w.collectBossBuffs(),
 		}
 	} else {
 		bossSnap = protocol.BossSnapshot{
@@ -2999,13 +3045,13 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 		KeystoneLevel:  w.keystoneLevel,
 		AffixMask:      w.affixMask,
 		Boss:           bossSnap,
-		Adds:       adds,
-		Players:    players,
-		Events:     evs,
-		Drops:      drops,
-		NPCs:       npcs,
-		Pets:       pets,
-		WorldEvent: wePtr,
+		Adds:           adds,
+		Players:        players,
+		Events:         evs,
+		Drops:          drops,
+		NPCs:           npcs,
+		Pets:           pets,
+		WorldEvent:     wePtr,
 	}
 }
 
@@ -3059,7 +3105,9 @@ func (w *World) spawnVanguardAdds() {
 			continue
 		}
 		w.adds = append(w.adds, &addState{
-			entityID:      AddEntityBase + uint32(i),
+			entityID:      w.allocAddID(),
+			paidSlot:      vanguardPaidSlot + uint8(i),
+			meleeDamage:   w.addMeleeDamage(),
 			kind:          kind,
 			level:         lvl,
 			name:          name,
@@ -3078,8 +3126,8 @@ func (w *World) spawnVanguardAdds() {
 	}
 }
 
+// spawnEncounterAdds adds the phase-2 crystals to the fight. Adds already alive (summoned cores, thralls, orbs) stay in play.
 func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
-	w.adds = nil
 	count := enc.AddCount
 	if count <= 0 {
 		count = 2
@@ -3099,8 +3147,10 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 			x = 6.5
 		}
 		z := float32(-3.0 + float64(i/2)*4.0)
+		slot := crystalPaidSlot + uint8(min(i, maxCrystalPaidSlots-1))
 		w.adds = append(w.adds, &addState{
-			entityID:      AddEntityBase + uint32(i),
+			entityID:      w.allocAddID(),
+			paidSlot:      slot,
 			kind:          0,
 			level:         lvl,
 			name:          enc.AddName,
@@ -3118,27 +3168,60 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 	}
 }
 
+// allocAddID hands out the next encounter add entity ID. IDs grow monotonically through one fight (resetEncounter rewinds them), so a crystal or summon never reuses the ID of an add the client still tracks; they stay in [AddEntityBase, wildMobEntityBase), and once that range is spent the allocator wraps and skips IDs held by live adds.
+func (w *World) allocAddID() uint32 {
+	id := w.nextAddID
+	for range wildMobEntityBase - AddEntityBase {
+		if id < AddEntityBase || id >= wildMobEntityBase {
+			id = AddEntityBase
+		}
+		if w.findAliveAdd(id) == nil {
+			break
+		}
+		id++
+	}
+	if id < AddEntityBase || id >= wildMobEntityBase {
+		id = AddEntityBase
+	}
+	w.nextAddID = id + 1
+	return id
+}
+
+// addKillEligible reports whether p earns a dungeon add kill: a human who is alive at the kill and has dealt damage or healing since the encounter last reset.
+func addKillEligible(p *playerState) bool {
+	if p.isBot || p.profile == nil || p.sheet.Value("health") <= 0 {
+		return false
+	}
+	return int64(p.damageDone)+int64(p.healingDone) > 0
+}
+
+// awardDungeonAddKill pays an add kill to every eligible party member. Adds with a paidSlot (vanguard pair, phase crystals) pay once per run, so restarting the encounter cannot respawn them for another payout.
 func (w *World) awardDungeonAddKill(a *addState) {
+	if a.paidSlot > 0 {
+		bit := uint64(1) << (a.paidSlot - 1)
+		if w.runPaidAdds&bit != 0 {
+			return
+		}
+		w.runPaidAdds |= bit
+	}
 	xp := a.xp
 	if xp <= 0 {
 		xp = 30
 	}
-	gold := a.gold
-	if gold <= 0 {
-		gold = 18
-	}
-	shards := a.shards
-	if shards <= 0 {
-		shards = 1
-	}
-	for _, p := range w.players {
-		if p.isBot || p.profile == nil {
+	gold := max(0, a.gold)
+	shards := max(0, a.shards)
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if !addKillEligible(p) {
 			continue
 		}
 		res := p.profile.OnOverworldKill(gold, xp, shards)
 		w.applyProfileStats(p, res.LeveledUp)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("+%dXP +%dG", res.XPGained, gold)
+		notice := fmt.Sprintf("+%dXP", res.XPGained)
+		if gold > 0 {
+			notice += fmt.Sprintf(" +%dG", gold)
+		}
 		if res.LeveledUp {
 			notice = fmt.Sprintf("升级 Lv.%d! +%dXP", p.profile.Level, res.XPGained)
 		}
@@ -3171,6 +3254,10 @@ func (w *World) stepAdds(peerIDs []netplay.PeerID) {
 			}
 			continue
 		}
+		if a.meleeDamage > 0 {
+			w.stepMeleeAdd(a, peerIDs)
+			continue
+		}
 		if a.pulseCooldown > 0 {
 			a.pulseCooldown--
 			continue
@@ -3194,6 +3281,129 @@ func (w *World) stepAdds(peerIDs []netplay.PeerID) {
 			w.damagePlayer(nearest, 10)
 		}
 	}
+}
+
+// addMeleeDamage is the melee swing of the active encounter's vanguard and summoned adds (encounters.yaml addDamage).
+func (w *World) addMeleeDamage() float64 {
+	if d := w.bossTuning().AddDamage; d > 0 {
+		return d
+	}
+	return defaultAddMeleeDamage
+}
+
+// stepMeleeAdd runs one tick of a melee add: it chases its threat target into melee range and swings at it.
+func (w *World) stepMeleeAdd(a *addState, peerIDs []netplay.PeerID) {
+	if a.meleeCD > 0 {
+		a.meleeCD--
+	}
+	target := w.addThreatTarget(a, peerIDs)
+	if target == nil {
+		return
+	}
+	dx, dz := target.x-a.x, target.z-a.z
+	dist := float32(math.Hypot(float64(dx), float64(dz)))
+	if dist > addMeleeRange {
+		step := addMoveSpeed / float32(max(1, w.tickRate))
+		if step > dist-addMeleeRange {
+			step = dist - addMeleeRange
+		}
+		a.x += dx / dist * step
+		a.z += dz / dist * step
+		a.x, a.z = clampArena(a.x, a.z, w.arenaRadius-1.0)
+		return
+	}
+	if a.meleeCD == 0 {
+		w.damagePlayerFrom(target, a.meleeDamage, a.x, a.z, a.name)
+		a.meleeCD = w.secToTicks(addMeleeSec)
+	}
+}
+
+// addThreatTarget returns the alive player melee add a attacks: the tank that taunted it while the fixate lasts, else its top-threat player, else (not engaged yet) the nearest alive player, who goes onto its threat table.
+func (w *World) addThreatTarget(a *addState, peerIDs []netplay.PeerID) *playerState {
+	if a.fixateTicks > 0 {
+		a.fixateTicks--
+		if p := w.players[a.fixatePeer]; p != nil && p.sheet.Value("health") > 0 {
+			return p
+		}
+	}
+	var best *playerState
+	bestThreat := 0.0
+	for _, id := range peerIDs {
+		p := w.players[id]
+		if p == nil || p.sheet.Value("health") <= 0 {
+			continue
+		}
+		if t := a.threat[id]; t > bestThreat {
+			best, bestThreat = p, t
+		}
+	}
+	if best != nil {
+		return best
+	}
+	bestD := math.MaxFloat64
+	for _, id := range peerIDs {
+		p := w.players[id]
+		if p == nil || p.sheet.Value("health") <= 0 {
+			continue
+		}
+		if d := math.Hypot(float64(p.x-a.x), float64(p.z-a.z)); d < bestD {
+			best, bestD = p, d
+		}
+	}
+	if best != nil {
+		w.addAddThreat(a, best, 1)
+	}
+	return best
+}
+
+// addAddThreat credits p with threat on melee add a, scaled by p's class threat multiplier like boss threat.
+func (w *World) addAddThreat(a *addState, p *playerState, amount float64) {
+	if a == nil || p == nil || a.meleeDamage <= 0 || amount <= 0 {
+		return
+	}
+	if a.threat == nil {
+		a.threat = make(map[netplay.PeerID]float64)
+	}
+	a.threat[p.peerID] += amount * p.classDef.ThreatMultiplier
+}
+
+// addHealThreat spreads a heal's threat to every melee add already engaged in the fight, so healers draw adds the tank lets loose.
+func (w *World) addHealThreat(healer *playerState, amount float64) {
+	if w.zone != protocol.ZoneDungeon {
+		return
+	}
+	for _, a := range w.adds {
+		if len(a.threat) > 0 && a.sheet.Value("health") > 0 {
+			w.addAddThreat(a, healer, amount)
+		}
+	}
+}
+
+// addBySheet returns the live add whose stat sheet is sheet, or nil.
+func (w *World) addBySheet(sheet *stats.Sheet) *addState {
+	if sheet == nil {
+		return nil
+	}
+	for _, a := range w.adds {
+		if a.sheet == sheet && a.sheet.Value("health") > 0 {
+			return a
+		}
+	}
+	return nil
+}
+
+// onAddTaunt fixates melee add a on tank and puts the tank on top of its threat table, mirroring onWildMobTaunt.
+func (w *World) onAddTaunt(a *addState, tank *playerState) {
+	if a.threat == nil {
+		a.threat = make(map[netplay.PeerID]float64)
+	}
+	top := 0.0
+	for _, v := range a.threat {
+		top = max(top, v)
+	}
+	a.threat[tank.peerID] = top + addTauntThreat
+	a.fixatePeer = tank.peerID
+	a.fixateTicks = w.secToTicks(tauntFixateSec)
 }
 
 func (w *World) hasAliveAdds() bool {

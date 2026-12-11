@@ -202,6 +202,73 @@ func TestSaveQueueDeleteDropsQueuedSnapshot(t *testing.T) {
 	}
 }
 
+// Lookup answers from the queue or the store without writing or waiting for a write in flight, so a simulation tick can check that a character exists while its save is stuck.
+func TestSaveQueueLookupNeverWaitsOnWrites(t *testing.T) {
+	st := newRecordingStore()
+	st.gate = make(chan struct{})
+	defer close(st.gate)
+	q := NewSaveQueue(st)
+	q.Enqueue(ProfileSnapshot{Name: "Fen", Gold: 1})
+	waitUntil(t, "write in flight", func() bool { return q.Stats().InFlight == 1 })
+	type result struct {
+		snap ProfileSnapshot
+		ok   bool
+	}
+	done := make(chan result, 2)
+	go func() {
+		snap, ok, _ := q.Lookup("Fen") // only the in-flight write: falls through to the store
+		done <- result{snap, ok}
+		q.Enqueue(ProfileSnapshot{Name: "Fen", Gold: 2})
+		snap, ok, _ = q.Lookup("Fen")
+		done <- result{snap, ok}
+	}()
+	for i := range 2 {
+		select {
+		case r := <-done:
+			if i == 1 && (!r.ok || r.snap.Gold != 2) {
+				t.Fatalf("Lookup must return the queued snapshot: %+v", r)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatal("Lookup blocked on a write in flight")
+		}
+	}
+}
+
+// A background job that read a character before it was deleted (an offline mail delivery) must not write the save back afterwards; creating the character again with Save lifts the block.
+func TestSaveQueueDropsBackgroundSnapshotsAfterDelete(t *testing.T) {
+	st := newRecordingStore()
+	q := NewSaveQueue(st)
+	if err := q.Save(ProfileSnapshot{Name: "Fen", Gold: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := q.Delete("Fen"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	q.Enqueue(ProfileSnapshot{Name: "Fen", Gold: 2})
+	q.Hold("Writer")
+	q.Enqueue(ProfileSnapshot{Name: "Writer", Gold: 9})
+	q.Release("Writer", ProfileSnapshot{Name: "Fen", Gold: 3})
+	if err := q.Flush(); err != nil {
+		t.Fatalf("Flush: %v", err)
+	}
+	if _, ok, _ := q.Load("Fen"); ok {
+		t.Fatal("a snapshot queued after the delete resurrected the character")
+	}
+	if snap, ok, _ := q.Load("Writer"); !ok || snap.Gold != 9 {
+		t.Fatalf("the linked sender must still be written: ok=%v gold=%d", ok, snap.Gold)
+	}
+	if err := q.Save(ProfileSnapshot{Name: "Fen", Gold: 4}); err != nil {
+		t.Fatal(err)
+	}
+	q.Enqueue(ProfileSnapshot{Name: "Fen", Gold: 5})
+	if err := q.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if snap, ok, _ := q.Load("Fen"); !ok || snap.Gold != 5 {
+		t.Fatalf("a re-created character must save normally: ok=%v gold=%d", ok, snap.Gold)
+	}
+}
+
 func TestSaveQueueCloseFlushesAndThenWritesSynchronously(t *testing.T) {
 	st := newRecordingStore()
 	st.delay = time.Millisecond

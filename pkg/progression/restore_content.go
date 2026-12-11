@@ -2,6 +2,9 @@ package progression
 
 import (
 	"fmt"
+	"maps"
+	"slices"
+	"strconv"
 
 	"github.com/nsgo-dev/game/pkg/inventory"
 )
@@ -93,4 +96,81 @@ func clearEmptyBound(c *inventory.Container, bound []bool) {
 			bound[i] = false
 		}
 	}
+}
+
+// MaxProfileLevel bounds a restored character level. Normal play never gets near it; it only stops a corrupted or hand-edited save from carrying a level that overflows the uint16 protocol fields or grants an absurd talent budget.
+const MaxProfileLevel = 999
+
+// RestoreFieldGoldToVault is the ItemRestoreChange.Slot of a numeric change that moved carried gold above MaxGold into the Warehouse Vault (From and To are the vault balance before and after).
+const RestoreFieldGoldToVault = "goldToVault"
+
+// RestoreChangeNumeric is the ItemRestoreChange.Container of a numeric field Restore clamped into its valid range (Slot names the field, From and To the saved and restored values).
+const RestoreChangeNumeric = "numeric"
+
+func numericRestoreChange(field string, from, to int) ItemRestoreChange {
+	return ItemRestoreChange{Container: RestoreChangeNumeric, Slot: field, From: strconv.Itoa(from), To: strconv.Itoa(to), Count: 1}
+}
+
+// clampRestoredNumbers bounds the numeric fields Restore copied from a save (Gold, BankGold, Level, XP, skill ranks, slot enhancement, talents) to the ranges normal play can produce and reports every correction. savedLevel is the level as stored in the save, before Restore clamped p.Level.
+func (p *Profile) clampRestoredNumbers(savedLevel int) []ItemRestoreChange {
+	var out []ItemRestoreChange
+	if g := clampGold(p.BankGold); g != p.BankGold {
+		out = append(out, numericRestoreChange("bankGold", p.BankGold, g))
+		p.BankGold = g
+	}
+	if p.Gold > MaxGold {
+		// Carried gold above the cap (a save written before every credit was capped) moves into the Warehouse Vault as far as it has room, instead of being deleted; only what fits nowhere is cut.
+		if moved := min(p.Gold-MaxGold, MaxGold-p.BankGold); moved > 0 {
+			out = append(out, numericRestoreChange(RestoreFieldGoldToVault, p.BankGold, p.BankGold+moved))
+			p.BankGold += moved
+		}
+	}
+	if g := clampGold(p.Gold); g != p.Gold {
+		out = append(out, numericRestoreChange("gold", p.Gold, g))
+		p.Gold = g
+	}
+	if savedLevel != p.Level {
+		out = append(out, numericRestoreChange("level", savedLevel, p.Level))
+	}
+	if p.XP < 0 {
+		out = append(out, numericRestoreChange("xp", p.XP, 0))
+		p.XP = 0
+	}
+	for _, id := range slices.Sorted(maps.Keys(p.SkillRanks)) {
+		if r := p.SkillRanks[id]; r < 1 || r > MaxSkillRank {
+			c := min(max(r, 1), MaxSkillRank)
+			out = append(out, numericRestoreChange("skillRank:"+id, r, c))
+			p.SkillRanks[id] = c
+		}
+	}
+	for i, e := range p.Enhance {
+		if e < 0 || e > MaxEnhanceLevel {
+			c := min(max(e, 0), MaxEnhanceLevel)
+			out = append(out, numericRestoreChange("enhance:"+EquipmentSlotNames[i], e, c))
+			p.Enhance[i] = c
+		}
+	}
+	for _, id := range slices.Sorted(maps.Keys(p.Talents)) {
+		if r := p.Talents[id]; r < 0 {
+			out = append(out, numericRestoreChange("talent:"+id, r, 0))
+			delete(p.Talents, id)
+		}
+	}
+	if p.bundle != nil {
+		cls := p.bundle.ClassByIndex(p.Class)
+		spent := 0
+		for _, td := range p.bundle.TalentsForClass(cls.ID) {
+			if r := p.Talents[td.ID]; r > td.MaxRank {
+				out = append(out, numericRestoreChange("talent:"+td.ID, r, td.MaxRank))
+				p.Talents[td.ID] = td.MaxRank
+			}
+			spent += p.Talents[td.ID]
+		}
+		// More points spent than the level grants cannot be repaired rank by rank without guessing the player's build, so the class talents are refunded (the player re-spends them).
+		if spent > p.Level {
+			out = append(out, numericRestoreChange("talentPoints", spent, 0))
+			p.ResetTalents()
+		}
+	}
+	return out
 }

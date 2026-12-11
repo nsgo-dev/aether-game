@@ -87,10 +87,18 @@ func TestDirectTradeCrossRealmAndTwoHumanPeersSim(t *testing.T) {
 
 	// 2. Live 2-Human Peer-to-Peer Trade via /trade 岚羽!
 	reply, ok := w.HandleChat(p1, protocol.ChatMessage{Text: "/trade 岚羽"})
-	if !ok || !strings.Contains(reply.Text, "岚羽") {
-		t.Fatalf("expected /trade confirmation, got ok=%v msg=%+v", ok, reply)
+	if !ok || !strings.Contains(reply.Text, "岚羽") || !strings.Contains(reply.Text, "交易请求") || strings.Contains(reply.Text, "发起面对面交易") {
+		t.Fatalf("expected /trade request confirmation, got ok=%v msg=%+v", ok, reply)
 	}
+	// Opening a trade with a player is a request: nothing starts until the other player accepts with /trade in turn.
 	ups := w.DrainProfileUpdates()
+	if ups[p1].Economy.Trade != nil || ups[p2].Economy.Trade != nil {
+		t.Fatalf("a trade request must not open a session before the partner accepts")
+	}
+	if acc, ok := w.HandleChat(p2, protocol.ChatMessage{Text: "/trade 星澜"}); !ok || !strings.Contains(acc.Text, "交易开始") {
+		t.Fatalf("expected /trade accept to start the trade, got ok=%v msg=%+v", ok, acc)
+	}
+	ups = w.DrainProfileUpdates()
 	if ups[p1].Economy.Trade == nil || ups[p2].Economy.Trade == nil {
 		t.Fatalf("expected both peers to see active trade session")
 	}
@@ -115,14 +123,20 @@ func TestDirectTradeCrossRealmAndTwoHumanPeersSim(t *testing.T) {
 		t.Fatalf("expected peer2 to receive 25G mail from 星澜, got %+v", ups[p2].Economy.Mails[0])
 	}
 
-	// 4. COD mail to offline/non-existent NPC must be rejected (no fake NPC gold minting!).
-	mailsBefore := len(ups[p1].Economy.Mails)
-	codReply, ok := w.HandleChat(p1, protocol.ChatMessage{Text: "/mail OfflineFakeNPC 0 0 99999"})
-	if !ok || !strings.Contains(codReply.Text, "失败") {
-		t.Fatalf("expected offline COD mail rejected, got ok=%v msg=%+v", ok, codReply)
+	// 4. COD mail to a non-existent character must be refused (no fake NPC gold minting!). The store lookup runs off the tick, so the refusal arrives as a refund letter carrying only the postage and the item.
+	if _, ok := w.HandleChat(p1, protocol.ChatMessage{Text: "/mail OfflineFakeNPC 0 0 99999"}); !ok {
+		t.Fatal("expected /mail to be handled")
 	}
-	if upCheck := w.DrainProfileUpdates()[p1]; upCheck.Economy != nil && len(upCheck.Economy.Mails) > mailsBefore {
-		t.Fatal("offline COD mail must not create fake NPC payout mail")
+	if err := w.FlushSaves(); err != nil {
+		t.Fatalf("FlushSaves: %v", err)
+	}
+	w.Step()
+	upCheck := w.DrainProfileUpdates()[p1]
+	if upCheck.Economy == nil || len(upCheck.Economy.Mails) == 0 {
+		t.Fatal("expected the refused COD letter to come back")
+	}
+	if back := upCheck.Economy.Mails[0]; back.Subject != "邮件投递失败退回" || back.Gold != progression.MailPostageGold || back.CODGold != 0 || back.ItemID == "" {
+		t.Fatalf("offline COD mail must be refunded without any NPC payout, got %+v", back)
 	}
 
 	// 5. Loot drop ownership check + no double-gold when bag/bank are full.

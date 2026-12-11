@@ -1,9 +1,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -36,6 +38,13 @@ type reconnectState struct {
 	retryAt    time.Time // pending same-connection RetryJoin after a "name already online" reject
 	attachedAt time.Time // when the current reconnect session was attached or last re-sent its Join
 	dial       chan dialResult
+	refresh    chan tokenRefresh // in-flight join-token refresh from the account service
+}
+
+// tokenRefresh is the account service's answer to a roster request made before a redial.
+type tokenRefresh struct {
+	chars []auth.Character
+	err   error
 }
 
 // reset abandons any in-flight dial and forgets the remote target.
@@ -47,6 +56,7 @@ func (r *reconnectState) reset() {
 // finish marks recovery complete after the first snapshot arrived on the new session.
 func (r *reconnectState) finish() {
 	r.abandonDial()
+	r.refresh = nil
 	r.active = false
 	r.attempts = 0
 	r.nextAt = time.Time{}
@@ -89,6 +99,8 @@ func dialWebSocket(url string) (netplay.Transport, error) {
 // beginReconnect drops the broken session and schedules the first redial.
 func (a *clientApp) beginReconnect(now time.Time) {
 	if a.session != nil {
+		// Rejoin the room the session was in last (a zone transfer or a followed party invite moves it), not the room it first logged in to.
+		a.reconnect.opts.Room = a.session.Room()
 		_ = a.session.Close()
 		a.session = nil
 	}
@@ -128,8 +140,28 @@ func (a *clientApp) stepReconnect(now time.Time) {
 		}
 		return
 	}
+	if r.refresh != nil {
+		select {
+		case res := <-r.refresh:
+			r.refresh = nil
+			if !a.applyTokenRefresh(res, now) {
+				return
+			}
+			// Fresh token in hand: dial right away.
+		default:
+			return
+		}
+	}
 	if now.Before(r.nextAt) {
 		return
+	}
+	if a.joinTokenStale(r.opts.Name, now) {
+		// The join token expired while playing; a redial with it would be refused, so get a fresh one first.
+		a.beginTokenRefresh()
+		return
+	}
+	if a.accountsEnabled() {
+		r.opts.AuthToken = a.joinTokenFor(r.opts.Name)
 	}
 	r.attempts++
 	a.setConnLostBanner(fmt.Sprintf("正在进行第 %d/%d 次重连...", r.attempts, reconnectMaxAttempts))
@@ -140,6 +172,40 @@ func (a *clientApp) stepReconnect(now time.Time) {
 		tr, err := dialWebSocket(url)
 		ch <- dialResult{tr: tr, err: err}
 	}()
+}
+
+// beginTokenRefresh asks the account service for fresh join tokens on a goroutine; stepReconnect picks up the answer.
+func (a *clientApp) beginTokenRefresh() {
+	api, err := a.accountClient()
+	if err != nil {
+		a.returnToCharSelect("重新连接失败：" + err.Error())
+		return
+	}
+	a.setConnLostBanner("登录凭证已过期，正在刷新...")
+	ch := make(chan tokenRefresh, 1)
+	a.reconnect.refresh = ch
+	session := a.acct.session
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		chars, err := api.Characters(ctx, session)
+		ch <- tokenRefresh{chars: chars, err: err}
+	}()
+}
+
+// applyTokenRefresh stores refreshed join tokens and reports whether the redial may go ahead. An account session the service no longer accepts sends the player to the login screen; any other failure counts as a failed reconnect attempt.
+func (a *clientApp) applyTokenRefresh(res tokenRefresh, now time.Time) bool {
+	if res.err != nil {
+		if sessionExpired(res.err) {
+			a.returnToLogin("与服务器断开连接，且登录已失效，请重新登录")
+			return false
+		}
+		a.reconnect.attempts++
+		a.scheduleReconnect(now)
+		return false
+	}
+	a.storeJoinTokens(res.chars)
+	return true
 }
 
 // handleJoinReject reacts to a MsgJoinReject: while reconnecting, "name already online" means the server has not yet dropped the old connection, so the Join is retried on the same transport after backoff; anything else returns to character select with the server's reason.

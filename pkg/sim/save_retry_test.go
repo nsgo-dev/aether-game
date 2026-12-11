@@ -3,6 +3,7 @@ package sim_test
 import (
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -36,6 +37,8 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 	w.SetLiveOpsHub(hub)
 	w.SetStartInHub(true)
 	queue := progression.NewSaveQueueWithBackoff(st, 20*time.Millisecond, 80*time.Millisecond)
+	clock := newFakeSaveClock()
+	queue.SetClock(clock)
 	w.SetStore(queue)
 	peer := netplay.PeerID(30)
 	if err := w.AddPlayer(peer, "重试玩家", 0); err != nil {
@@ -55,12 +58,17 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 		t.Fatalf("store outage must not be pushed into the anti-cheat alert ring, got %v", alerts)
 	}
 
-	// The queue retries on its own with exponential backoff (20, 40, 80, 80 ms ...), not on every tick or command.
+	// The queue retries on its own with exponential backoff (20, 40, 80, 80 ms ... of queue clock time), not on every tick or command.
+	// Checked before the World ticks: a tick may start a leaderboard refresh, whose store List flushes the queue regardless of backoff.
 	callsBefore := st.calls()
-	time.Sleep(300 * time.Millisecond)
-	retried := st.calls() - callsBefore
-	if retried < 1 || retried > 8 {
-		t.Fatalf("expected a few backed-off retries in 300ms, got %d Save calls", retried)
+	for i, wait := range []time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond, 80 * time.Millisecond} {
+		waitFor(t, "retry timer armed", func() bool { return clock.waiters() >= 1 })
+		clock.advance(wait - time.Millisecond)
+		if got := st.calls() - callsBefore; got != i {
+			t.Fatalf("retry %d ran before its %v backoff: %d Save calls", i+1, wait, got)
+		}
+		clock.advance(time.Millisecond)
+		waitFor(t, "backed-off retry", func() bool { return st.calls()-callsBefore == i+1 })
 	}
 	for range flushIntervalTicks {
 		w.Step()
@@ -71,6 +79,8 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 
 	// Once the store recovers the queue's next retry persists the profile, and the next flush interval clears the flag.
 	st.setSaveErr(nil)
+	waitFor(t, "retry timer armed", func() bool { return clock.waiters() >= 1 })
+	clock.advance(80 * time.Millisecond)
 	waitFor(t, "retry after recovery", func() bool { failing, _ := queue.Failing("重试玩家"); return !failing })
 	for range flushIntervalTicks {
 		w.Step()
@@ -139,7 +149,8 @@ func TestValueMovingCommandIsWrittenOnNextTick(t *testing.T) {
 		t.Fatalf("NewWorld: %v", err)
 	}
 	w.SetStartInHub(true)
-	w.SetStore(st)
+	queue := progression.NewSaveQueue(st)
+	w.SetStore(queue)
 	peer := netplay.PeerID(33)
 	if err := w.AddPlayer(peer, "拍卖玩家", 0); err != nil {
 		t.Fatalf("AddPlayer: %v", err)
@@ -156,8 +167,11 @@ func TestValueMovingCommandIsWrittenOnNextTick(t *testing.T) {
 		t.Fatalf("commands must not write synchronously, got %d writes", got)
 	}
 	w.Step()
-	waitFor(t, "economy save written after one tick", func() bool { return st.calls()-before >= 1 })
-	time.Sleep(20 * time.Millisecond)
+	// Everything this tick queued is enqueued by the time Step returns, so once the queue is idle the write count is final.
+	waitFor(t, "economy save written after one tick", func() bool {
+		s := queue.Stats()
+		return s.Pending == 0 && s.InFlight == 0 && st.calls()-before >= 1
+	})
 	if got := st.calls() - before; got != 1 {
 		t.Fatalf("a burst of economy commands in one tick must coalesce into 1 write, got %d", got)
 	}
@@ -261,4 +275,57 @@ func TestAsyncProfileLoadSeatsLoadedSaveAndRejectsCorruptOne(t *testing.T) {
 	if w2.PlayerCount() != 0 || bad.calls() != 0 {
 		t.Fatalf("failed load must not seat or save: players=%d saves=%d", w2.PlayerCount(), bad.calls())
 	}
+}
+
+// fakeSaveClock is a manually advanced progression.SaveClock, so backoff assertions do not depend on wall-clock sleeps.
+type fakeSaveClock struct {
+	mu   sync.Mutex
+	now  time.Time
+	subs []fakeSaveTimer
+}
+
+type fakeSaveTimer struct {
+	at time.Time
+	ch chan time.Time
+}
+
+func newFakeSaveClock() *fakeSaveClock { return &fakeSaveClock{now: time.Unix(1_700_000_000, 0)} }
+
+func (c *fakeSaveClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeSaveClock) After(d time.Duration) <-chan time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	ch := make(chan time.Time, 1)
+	if d <= 0 {
+		ch <- c.now
+		return ch
+	}
+	c.subs = append(c.subs, fakeSaveTimer{at: c.now.Add(d), ch: ch})
+	return ch
+}
+
+func (c *fakeSaveClock) waiters() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.subs)
+}
+
+func (c *fakeSaveClock) advance(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.now = c.now.Add(d)
+	kept := c.subs[:0]
+	for _, s := range c.subs {
+		if !s.at.After(c.now) {
+			s.ch <- c.now
+			continue
+		}
+		kept = append(kept, s)
+	}
+	c.subs = kept
 }

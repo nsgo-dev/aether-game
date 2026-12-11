@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -689,6 +690,75 @@ func (a *clientApp) tradeTabView() core.Node {
 	}
 }
 
+// mailByID finds the inbox letter with stable ID id and its current list index. There is no fallback to another letter.
+func mailByID(ms []protocol.MailView, id int) (int, protocol.MailView, bool) {
+	if id <= 0 {
+		return -1, protocol.MailView{}, false
+	}
+	for i, m := range ms {
+		if int(m.ID) == id {
+			return i, m, true
+		}
+	}
+	return -1, protocol.MailView{}, false
+}
+
+// mailNeedsCODPayment reports whether taking m's attachment means paying its Cash-on-Delivery price first.
+func mailNeedsCODPayment(m protocol.MailView) bool {
+	return m.CODGold > 0 && !m.Claimed
+}
+
+func mailHasUnclaimedAttachment(m protocol.MailView) bool {
+	return !m.Claimed && (m.Gold > 0 || m.Crystals > 0 || (m.ItemID != "" && m.ItemCount > 0))
+}
+
+// mailComposeError is the inline compose error for recipient to, or "" when the letter can be sent.
+func mailComposeError(to string) string {
+	if strings.TrimSpace(to) == "" {
+		return "请填写收件人角色名"
+	}
+	return ""
+}
+
+// mailDeletable mirrors the server rule in progression.Profile.DeleteMail: a letter with unclaimed attachments cannot be deleted, except an unpaid COD letter, whose deletion refuses the delivery.
+func mailDeletable(m protocol.MailView) bool {
+	return mailNeedsCODPayment(m) || !mailHasUnclaimedAttachment(m)
+}
+
+// mailDeleteLabel is the delete button label for letter m (ok when one is selected); armed means the first press of the two-step confirm happened.
+func mailDeleteLabel(m protocol.MailView, armed bool) string {
+	if !mailDeletable(m) {
+		return "请先领取附件"
+	}
+	if !armed {
+		if mailNeedsCODPayment(m) {
+			return "拒收 / 退回信件"
+		}
+		return "删除信件"
+	}
+	if mailNeedsCODPayment(m) {
+		return "再次点击确认拒收（物品退回寄件人）"
+	}
+	return "再次点击确认删除"
+}
+
+// sendComposedMail sends the compose bar's gold letter to the typed recipient; an empty recipient sends nothing.
+func (a *clientApp) sendComposedMail() {
+	to := strings.TrimSpace(a.mailToDraft.Get())
+	if mailComposeError(to) != "" || a.session == nil {
+		return
+	}
+	_ = a.session.SendChat(fmt.Sprintf("/mail %s %d", to, a.mailGoldDraft.Get()))
+}
+
+// sendEconomyRefCmd sends an economy action that addresses its target by the stable server reference ref (Command.Ref) as well as the list index in arg.
+func (a *clientApp) sendEconomyRefCmd(arg uint8, ref uint16) {
+	if a.session == nil {
+		return
+	}
+	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEconomyAction, Arg: arg, Ref: ref})
+}
+
 // mailTabView renders the authoritative Mailbox (Inbox + COD + Claim All + Compose/Send),
 // reused in both Economy Center Tab 3 (idPrefix="econ-") and Social Modal Tab 2 (idPrefix="").
 func (a *clientApp) mailTabView(idPrefix string) core.Node {
@@ -697,10 +767,15 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 			When: func() bool { return idx < len(a.activeMails()) },
 			Then: func(*core.Scope) core.Node {
 				return base.Button{
-					TestID:  fmt.Sprintf("%smail-row-%d", idPrefix, idx),
-					OnPress: func(core.PressEvent) { a.selectedMail.Set(idx) },
+					TestID: fmt.Sprintf("%smail-row-%d", idPrefix, idx),
+					OnPress: func(core.PressEvent) {
+						if ms := a.activeMails(); idx < len(ms) {
+							a.selectedMail.Set(int(ms[idx].ID))
+						}
+					},
 					StyleFunc: func() core.Style {
-						sel := a.selectedMail.Get() == idx
+						ms := a.activeMails()
+						sel := idx < len(ms) && int(ms[idx].ID) == a.selectedMail.Get()
 						bg := aeCreamCard
 						border := aeCreamBorder
 						bw := core.Points(1)
@@ -787,16 +862,9 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 		mailRows[i] = mailRow(i)
 	}
 
-	selectedMailOrFirst := func() (int, protocol.MailView, bool) {
-		ms := a.activeMails()
-		if len(ms) == 0 {
-			return -1, protocol.MailView{}, false
-		}
-		i := a.selectedMail.Get()
-		if i < 0 || i >= len(ms) {
-			i = 0
-		}
-		return i, ms[i], true
+	// The detail pane, claim, and delete act only on the letter the player selected, found by its stable ID, so a letter arriving or leaving above it cannot redirect them.
+	selectedMailView := func() (int, protocol.MailView, bool) {
+		return mailByID(a.activeMails(), a.selectedMail.Get())
 	}
 
 	goldChip := func(amt int) core.Node {
@@ -843,10 +911,10 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 					core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
-							core.Text{Content: "跨服寄信", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "寄信", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 							base.Input{
 								TestID:      idPrefix + "mail-to-input",
-								Placeholder: "收件人（玩家名-服务器）",
+								Placeholder: "收件人角色名",
 								Value:       func() string { return a.mailToDraft.Get() },
 								OnChange:    func(v string) { a.mailToDraft.Set(v) },
 								Style: core.Style{
@@ -865,20 +933,30 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 							goldChip(50),
 							goldChip(100),
 							base.Button{
-								TestID: idPrefix + "mail-send-btn",
+								TestID:   idPrefix + "mail-send-btn",
+								Disabled: func() bool { return mailComposeError(a.mailToDraft.Get()) != "" },
 								OnPress: func(core.PressEvent) {
-									to := strings.TrimSpace(a.mailToDraft.Get())
-									if to == "" {
-										to = "铁砧-风鸣群岛"
-									}
-									g := a.mailGoldDraft.Get()
-									if a.session != nil {
-										_ = a.session.SendChat(fmt.Sprintf("/mail %s %d", to, g))
-									}
+									a.sendComposedMail()
 								},
-								Style: core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(4, 11)},
+								StyleFunc: func() core.Style {
+									bg := aeNavy
+									if mailComposeError(a.mailToDraft.Get()) != "" {
+										bg = aeCreamPillBg
+									}
+									return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(4, 11)}
+								},
 								Children: []core.Node{
 									core.Text{Content: "寄出(5金邮资)", Style: core.Style{Color: aeNavyIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+								},
+							},
+							core.Show{
+								When: func() bool { return mailComposeError(a.mailToDraft.Get()) != "" },
+								Then: func(*core.Scope) core.Node {
+									return core.Text{
+										TestID:      idPrefix + "mail-to-error",
+										ContentFunc: func() string { return mailComposeError(a.mailToDraft.Get()) },
+										Style:       core.Style{Color: core.RGB(0xb91c1c), FontSize: 10, FontWeight: core.FontWeightSemibold},
+									}
 								},
 							},
 						},
@@ -919,8 +997,11 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 								Children: []core.Node{
 									core.Text{
 										ContentFunc: func() string {
-											if _, m, ok := selectedMailOrFirst(); ok {
+											if _, m, ok := selectedMailView(); ok {
 												return fmt.Sprintf("来自 %s · %s", m.Sender, m.Date)
+											}
+											if len(a.activeMails()) > 0 {
+												return "选择左侧信件查看"
 											}
 											return "邮箱为空"
 										},
@@ -928,7 +1009,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 									},
 									core.Show{
 										When: func() bool {
-											_, m, ok := selectedMailOrFirst()
+											_, m, ok := selectedMailView()
 											return ok && m.CODGold > 0 && !m.Claimed
 										},
 										Then: func(*core.Scope) core.Node {
@@ -937,7 +1018,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 												Children: []core.Node{
 													core.Text{
 														ContentFunc: func() string {
-															if _, m, ok := selectedMailOrFirst(); ok {
+															if _, m, ok := selectedMailView(); ok {
 																return fmt.Sprintf("货到付款 · 需付 %d 金", m.CODGold)
 															}
 															return ""
@@ -952,7 +1033,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 							},
 							core.Text{
 								ContentFunc: func() string {
-									if _, m, ok := selectedMailOrFirst(); ok {
+									if _, m, ok := selectedMailView(); ok {
 										return m.Subject
 									}
 									return "暂无选中的信件"
@@ -961,17 +1042,17 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 							},
 							core.Text{
 								ContentFunc: func() string {
-									if _, m, ok := selectedMailOrFirst(); ok {
+									if _, m, ok := selectedMailView(); ok {
 										return m.Body
 									}
-									return "拍卖行成交收益、一口价拍品与跨服信件将自动送达此处。"
+									return "拍卖行成交收益、一口价拍品与玩家信件将自动送达此处。"
 								},
 								Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12.5},
 							},
 							// Attachment preview & Claim / Delete buttons
 							core.Show{
 								When: func() bool {
-									_, m, ok := selectedMailOrFirst()
+									_, m, ok := selectedMailView()
 									return ok && (m.Gold > 0 || m.Crystals > 0 || m.ItemID != "")
 								},
 								Then: func(*core.Scope) core.Node {
@@ -993,13 +1074,13 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 												Children: []core.Node{
 													core.Show{
 														When: func() bool {
-															_, m, ok := selectedMailOrFirst()
+															_, m, ok := selectedMailView()
 															return ok && m.ItemID != ""
 														},
 														Then: func(*core.Scope) core.Node {
 															return core.Image{
 																SourceFunc: func() core.ImageSource {
-																	if _, m, ok := selectedMailOrFirst(); ok {
+																	if _, m, ok := selectedMailView(); ok {
 																		return itemIconSource(m.ItemID)
 																	}
 																	return core.ImageSource{}
@@ -1010,7 +1091,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 													},
 													core.Text{
 														ContentFunc: func() string {
-															_, m, ok := selectedMailOrFirst()
+															_, m, ok := selectedMailView()
 															if !ok {
 																return ""
 															}
@@ -1030,47 +1111,67 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 													},
 												},
 											},
-											base.Button{
-												TestID: idPrefix + "mail-claim-btn",
-												OnPress: func(core.PressEvent) {
-													if idx, m, ok := selectedMailOrFirst(); ok && !m.Claimed {
-														a.sendEconomyCmd(protocol.EconActClaimMailBase + uint8(idx))
+											core.Show{
+												When: func() bool {
+													_, m, ok := selectedMailView()
+													return ok && mailNeedsCODPayment(m)
+												},
+												// A COD letter is never taken by the plain claim button: paying is its own explicit action.
+												Then: func(*core.Scope) core.Node {
+													return base.Button{
+														TestID: idPrefix + "mail-pay-cod-btn",
+														OnPress: func(core.PressEvent) {
+															if idx, m, ok := selectedMailView(); ok && mailNeedsCODPayment(m) {
+																a.sendEconomyRefCmd(protocol.EconActPayCODMailBase+uint8(idx), m.ID)
+															}
+														},
+														Style: core.Style{Background: core.RGB(0xb45309), CornerRadius: 999, Padding: core.Symmetric(6, 15)},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string {
+																	if _, m, ok := selectedMailView(); ok {
+																		return fmt.Sprintf("支付 %d 金取件", m.CODGold)
+																	}
+																	return ""
+																},
+																Style: core.Style{Color: aeNavyIvory, FontSize: 11.5, FontWeight: core.FontWeightBold},
+															},
+														},
 													}
 												},
-												StyleFunc: func() core.Style {
-													bg := aeNavy
-													if _, m, ok := selectedMailOrFirst(); ok {
-														if m.Claimed {
-															bg = aeCreamPillBg
-														} else if m.CODGold > 0 {
-															bg = core.RGB(0xb45309)
-														}
-													}
-													return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(6, 15)}
-												},
-												Children: []core.Node{
-													core.Text{
-														ContentFunc: func() string {
-															_, m, ok := selectedMailOrFirst()
-															if !ok {
-																return "领取附件"
+												Else: func(*core.Scope) core.Node {
+													return base.Button{
+														TestID: idPrefix + "mail-claim-btn",
+														OnPress: func(core.PressEvent) {
+															if idx, m, ok := selectedMailView(); ok && !m.Claimed && !mailNeedsCODPayment(m) {
+																a.sendEconomyRefCmd(protocol.EconActClaimMailBase+uint8(idx), m.ID)
 															}
-															if m.Claimed {
-																return "已领取 ✓"
-															}
-															if m.CODGold > 0 {
-																return fmt.Sprintf("支付 %d 金取件", m.CODGold)
-															}
-															return "领取附件"
 														},
 														StyleFunc: func() core.Style {
-															col := aeNavyIvory
-															if _, m, ok := selectedMailOrFirst(); ok && m.Claimed {
-																col = core.RGB(0x2f7d4f)
+															bg := aeNavy
+															if _, m, ok := selectedMailView(); ok && m.Claimed {
+																bg = aeCreamPillBg
 															}
-															return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+															return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(6, 15)}
 														},
-													},
+														Children: []core.Node{
+															core.Text{
+																ContentFunc: func() string {
+																	if _, m, ok := selectedMailView(); ok && m.Claimed {
+																		return "已领取 ✓"
+																	}
+																	return "领取附件"
+																},
+																StyleFunc: func() core.Style {
+																	col := aeNavyIvory
+																	if _, m, ok := selectedMailView(); ok && m.Claimed {
+																		col = core.RGB(0x2f7d4f)
+																	}
+																	return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+																},
+															},
+														},
+													}
 												},
 											},
 										},
@@ -1081,15 +1182,29 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifyEnd, Padding: core.Edges{Top: 4}},
 								Children: []core.Node{
 									base.Button{
-										TestID: idPrefix + "mail-delete-btn",
+										TestID:   idPrefix + "mail-delete-btn",
+										Disabled: func() bool { _, m, ok := selectedMailView(); return !ok || !mailDeletable(m) },
 										OnPress: func(core.PressEvent) {
-											if idx, _, ok := selectedMailOrFirst(); ok {
-												a.sendEconomyCmd(protocol.EconActDeleteMailBase + uint8(idx))
+											idx, m, ok := selectedMailView()
+											if !ok || !mailDeletable(m) {
+												return
 											}
+											// Two presses within the confirm window: a stray click must not delete a letter or refuse a COD delivery.
+											if a.mailDeleteArm.press(fmt.Sprint(m.ID), time.Now()) {
+												a.sendEconomyRefCmd(protocol.EconActDeleteMailBase+uint8(idx), m.ID)
+											}
+											a.mailDeleteArmVer.Set(a.mailDeleteArmVer.Get() + 1)
 										},
 										Style: core.Style{Background: aeCreamPillBg, BorderWidth: 1, BorderColor: core.RGB(0xfca5a5), CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 										Children: []core.Node{
-											core.Text{Content: "删除 / 退回信件", Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+											core.Text{
+												ContentFunc: func() string {
+													_ = a.mailDeleteArmVer.Get()
+													_, m, ok := selectedMailView()
+													return mailDeleteLabel(m, ok && a.mailDeleteArm.armed(fmt.Sprint(m.ID), time.Now()))
+												},
+												Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 10.5, FontWeight: core.FontWeightBold},
+											},
 										},
 									},
 								},

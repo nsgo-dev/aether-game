@@ -2,6 +2,7 @@ package progression
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
@@ -289,6 +290,46 @@ func (p *Profile) InviteOnlinePlayer(name string, classIdx uint8, level uint16) 
 }
 
 // KickPartyMember removes the companion at memberIdx from the party.
+// SyncPartyRegistry mirrors the server's party registry into p's party: real players in mates (p's registered party mates) that p's party does not list are added, creating the party when needed, and real players named in prev (the previous mirror, canonical names) that are no longer mates are removed. AI companions and real players the registry never listed are kept. It reports whether the party changed.
+func (p *Profile) SyncPartyRegistry(mates []PartyMemberRecord, prev []string) bool {
+	changed := false
+	want := make(map[string]bool, len(mates))
+	for _, m := range mates {
+		want[CanonicalName(m.Name)] = true
+	}
+	if p.Party.Active {
+		kept := p.Party.Members[:0]
+		for _, m := range p.Party.Members {
+			key := CanonicalName(m.Name)
+			if m.Human && !want[key] && slices.Contains(prev, key) {
+				changed = true
+				continue
+			}
+			kept = append(kept, m)
+		}
+		p.Party.Members = kept
+	}
+	for _, m := range mates {
+		key := CanonicalName(m.Name)
+		if key == "" || key == CanonicalName(p.Name) || p.hasPartyMember(key) {
+			continue
+		}
+		if err := p.InviteOnlinePlayer(m.Name, m.Class, m.Level); err == nil {
+			changed = true
+		}
+	}
+	return changed
+}
+
+func (p *Profile) hasPartyMember(key string) bool {
+	for _, m := range p.Party.Members {
+		if CanonicalName(m.Name) == key {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *Profile) KickPartyMember(memberIdx int) (string, error) {
 	if !p.Party.Active || memberIdx < 0 || memberIdx >= len(p.Party.Members) {
 		return "", fmt.Errorf("progression: invalid party member index %d", memberIdx)

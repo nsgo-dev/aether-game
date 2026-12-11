@@ -10,6 +10,17 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
+// creationOutfitChoices lists the wardrobe catalog outfits a new character owns (protocol.DefaultUnlockedOutfits), in catalog order.
+func creationOutfitChoices() []aeloriaOutfitDef {
+	var out []aeloriaOutfitDef
+	for _, def := range aeloriaOutfits {
+		if def.id < 16 && protocol.DefaultUnlockedOutfits&(1<<def.id) != 0 {
+			out = append(out, def)
+		}
+	}
+	return out
+}
+
 func (a *clientApp) customizePanel() core.Node {
 	updateAp := func(fn func(*protocol.Appearance)) {
 		ap := a.lobbyAppearance.Get()
@@ -149,9 +160,38 @@ func (a *clientApp) customizePanel() core.Node {
 	for i, p := range toonchar.SkinPalettes {
 		skinColors[i] = p.Hex
 	}
-	outfitColors := make([]uint32, len(toonchar.OutfitPalettes))
-	for i, p := range toonchar.OutfitPalettes {
-		outfitColors[i] = p.Hex
+	// Appearance.OutfitColor indexes the wardrobe catalog, so creation offers exactly the catalog outfits every new character owns, colored and named like the wardrobe.
+	outfitChoices := creationOutfitChoices()
+	outfitBtns := make([]core.Node, len(outfitChoices))
+	for i, def := range outfitChoices {
+		id := def.id
+		top, trim := core.RGB(def.topHex), core.RGB(def.trimHex)
+		outfitBtns[i] = base.Button{
+			TestID: fmt.Sprintf("cust-outfit-%d", id),
+			OnPress: func(core.PressEvent) {
+				updateAp(func(ap *protocol.Appearance) { ap.OutfitColor = id })
+			},
+			StyleFunc: func() core.Style {
+				border := core.RGBA(0xffffff, 0.14)
+				if a.lobbyAppearance.Get().OutfitColor == id {
+					border = core.RGB(0xfef08a)
+				}
+				return core.Style{
+					Direction:    core.Row,
+					AlignItems:   core.AlignCenter,
+					Gap:          5,
+					Background:   core.RGBA(0x0a1024, 0.62),
+					BorderWidth:  1.2,
+					BorderColor:  border,
+					CornerRadius: 999,
+					Padding:      core.Symmetric(3, 8),
+				}
+			},
+			Children: []core.Node{
+				core.View{Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Background: top, BorderWidth: 2, BorderColor: trim, CornerRadius: 7}},
+				core.Text{Content: def.name, Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightSemibold}},
+			},
+		}
 	}
 
 	hairBtns := make([]core.Node, 4)
@@ -241,7 +281,7 @@ func (a *clientApp) customizePanel() core.Node {
 								EyeStyle:    uint8(rand.IntN(4)),
 								EyeSize:     uint8(rand.IntN(5)),
 								SkinTone:    uint8(rand.IntN(4)),
-								OutfitColor: uint8(rand.IntN(6)),
+								OutfitColor: outfitChoices[rand.IntN(len(outfitChoices))].id,
 								BodyScale:   uint8(1 + rand.IntN(3)),
 							})
 						},
@@ -273,9 +313,7 @@ func (a *clientApp) customizePanel() core.Node {
 				updateAp(func(ap *protocol.Appearance) { ap.SkinTone = v })
 			}),
 			sectionTitle("时装配色"),
-			swatchRow("cust-outfit", outfitColors, func() uint8 { return a.lobbyAppearance.Get().OutfitColor }, func(v uint8) {
-				updateAp(func(ap *protocol.Appearance) { ap.OutfitColor = v })
-			}),
+			core.View{Style: core.Style{Direction: core.Row, Gap: 5, Wrap: core.Wrap}, Children: outfitBtns},
 			// Fine-tuning sliders: Eye Size & Body Height
 			core.View{
 				Style: core.Style{

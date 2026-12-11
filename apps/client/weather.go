@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"math"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
@@ -209,41 +210,64 @@ type weatherBlend struct {
 	stormFlash       float32
 }
 
-// weatherSystem manages automatic biome/zone/time-driven weather cycling,
-// manual override selection, smooth parameter interpolation, lightning timing,
-// and the advancing in-game world clock.
+// weatherSystem manages automatic biome/zone/time-driven weather cycling, manual override selection, smooth parameter interpolation, lightning timing, and the in-game world clock. The clock and the automatic weather are derived from UTC wall time, so every client in the same place shows the same hour and the same weather; a manual override stays local to this client.
 type weatherSystem struct {
 	auto           bool
 	target         WeatherKind
 	current        weatherBlend
-	nextAutoSec    float32 // seconds until next scheduled automatic weather shift
-	cycleStep      uint32
-	lastZone       uint8
-	lastWing       uint8
-	lastBiome      world.BiomeID
 	hasContext     bool
-	flashTimer     float32 // seconds until next storm lightning bolt
-	flashPhase     float32 // active bolt animation phase (0 = inactive)
-	gameClockMin   float32 // in-game minutes since 00:00 (starts at 14:32 = 872m)
-	transitionText string  // brief notice set when auto weather changes
+	flashTimer     float32          // seconds until next storm lightning bolt
+	flashPhase     float32          // active bolt animation phase (0 = inactive)
+	gameClockMin   float32          // in-game minutes since 00:00, derived from now
+	transitionText string           // brief notice set when auto weather changes
+	now            func() time.Time // wall clock the world clock and the auto weather follow (time.Now outside tests)
 }
 
 const (
-	weatherCycleMinSec = 55.0
-	weatherCycleSpan   = 35.0
-	weatherStartMin    = 14*60 + 32 // 14:32 afternoon start
+	// weatherCyclePeriodSec is how long one automatic weather cycle lasts in real seconds.
+	weatherCyclePeriodSec = 72
+	// weatherStartMin is the in-game time at the Unix epoch (14:32 afternoon).
+	weatherStartMin = 14*60 + 32
+	// weatherRealSecPerGameMin is how many real seconds one in-game minute lasts.
+	weatherRealSecPerGameMin = 4.0
+	// weatherBiomeOffset staggers the cycle of each biome (and dungeon wing), so neighboring regions do not all change weather in the same instant.
+	weatherBiomeOffset = 5
 )
 
 func newWeatherSystem() *weatherSystem {
 	ws := &weatherSystem{
-		auto:         true,
-		target:       WeatherClear,
-		nextAutoSec:  65.0,
-		flashTimer:   4.5,
-		gameClockMin: weatherStartMin,
+		auto:       true,
+		target:     WeatherClear,
+		flashTimer: 4.5,
+		now:        time.Now,
 	}
+	ws.gameClockMin = gameClockMinAt(ws.now())
 	ws.snapTo(WeatherClear)
 	return ws
+}
+
+// gameClockMinAt returns the in-game minute of the day at wall time t: one in-game minute per weatherRealSecPerGameMin real seconds, counted from weatherStartMin at the Unix epoch.
+func gameClockMinAt(t time.Time) float32 {
+	sec := float64(t.UTC().UnixMilli()) / 1000
+	m := math.Mod(sec/weatherRealSecPerGameMin+weatherStartMin, 24*60)
+	if m < 0 {
+		m += 24 * 60
+	}
+	return float32(m)
+}
+
+// autoWeatherStep returns the automatic weather cycle index at wall time t for a region: the number of whole weatherCyclePeriodSec periods since the Unix epoch, offset by the biome (in the open world) or the dungeon wing.
+func autoWeatherStep(t time.Time, zone, wing uint8, biome world.BiomeID) uint32 {
+	region := uint32(biome)
+	if zone == protocol.ZoneDungeon {
+		region = uint32(wing)
+	}
+	sec := t.UTC().Unix()
+	period := sec / weatherCyclePeriodSec
+	if sec < 0 && sec%weatherCyclePeriodSec != 0 {
+		period--
+	}
+	return uint32(period) + region*weatherBiomeOffset
 }
 
 func (ws *weatherSystem) snapTo(k WeatherKind) {
@@ -287,11 +311,7 @@ func (ws *weatherSystem) SetAuto(enabled bool, zone, wing uint8, biome world.Bio
 	ws.auto = enabled
 	if enabled {
 		ws.hasContext = true
-		ws.lastZone = zone
-		ws.lastWing = wing
-		ws.lastBiome = biome
-		ws.target = ws.pickAutoWeather(zone, wing, biome, ws.cycleStep)
-		ws.nextAutoSec = ws.nextInterval(ws.cycleStep)
+		ws.target = ws.pickAutoWeather(zone, wing, biome, autoWeatherStep(ws.now(), zone, wing, biome))
 	}
 }
 
@@ -311,22 +331,15 @@ func (ws *weatherSystem) DrainNotice() string {
 	return n
 }
 
-func (ws *weatherSystem) nextInterval(step uint32) float32 {
-	h := (step*2654435761 ^ 0x517cc1b7) & 0xff
-	return weatherCycleMinSec + (float32(h)/255.0)*weatherCycleSpan
-}
-
-// pickAutoWeather chooses a biome- and zone-appropriate weather kind, advancing
-// smoothly across cycles without picking the same kind twice unless a biome
-// strongly defines one signature climate (such as Dragonfrost snow).
+// pickAutoWeather chooses a biome- and zone-appropriate weather kind for cycle step. Consecutive steps walk a per-biome table without repeating a kind back to back, unless a biome strongly defines one signature climate (such as Dragonfrost snow).
 func (ws *weatherSystem) pickAutoWeather(zone, wing uint8, biome world.BiomeID, step uint32) WeatherKind {
 	if zone == protocol.ZoneDungeon {
 		switch wing % 3 {
-		case 1: // Frostspire Sanctum
+		case 1: // Frostspire Sanctum (and the Abyssal Sanctum - Frostfire Twins raid wing)
 			return WeatherSnow
-		case 2: // Astral Sanctum
+		case 2: // Astral Citadel (and the Abyssal Sanctum - Eclipse Emperor raid wing)
 			return WeatherClear
-		default: // Tidal Spire
+		default: // Aether Spire (and the Abyssal Sanctum - Warden raid wing)
 			if step%2 == 0 {
 				return WeatherRain
 			}
@@ -357,43 +370,18 @@ func (ws *weatherSystem) Step(dt float32, zone, wing uint8, biome world.BiomeID)
 	if dt > 0.25 {
 		dt = 0.25
 	}
-	// Gentle world clock progression (~1 in-game minute per 4 real seconds).
-	ws.gameClockMin += dt * 0.25
-	if ws.gameClockMin >= 24*60 {
-		ws.gameClockMin -= 24 * 60
-	}
+	// The world clock (~1 in-game minute per 4 real seconds) and the automatic weather both follow UTC wall time, so they agree across clients.
+	t := ws.now()
+	ws.gameClockMin = gameClockMinAt(t)
 
 	if ws.auto {
+		next := ws.pickAutoWeather(zone, wing, biome, autoWeatherStep(t, zone, wing, biome))
 		if !ws.hasContext {
 			ws.hasContext = true
-			ws.lastZone = zone
-			ws.lastWing = wing
-			ws.lastBiome = biome
-		} else if zone != ws.lastZone || (zone == protocol.ZoneDungeon && wing != ws.lastWing) || (zone == protocol.ZoneHub && biome != ws.lastBiome) {
-			ws.lastZone = zone
-			ws.lastWing = wing
-			ws.lastBiome = biome
-			next := ws.pickAutoWeather(zone, wing, biome, ws.cycleStep)
-			if next != ws.target {
-				ws.target = next
-				ws.transitionText = fmt.Sprintf("天气自动切换：%s", weatherPresetFor(next).name)
-			}
-			ws.nextAutoSec = ws.nextInterval(ws.cycleStep)
-		} else {
-			ws.nextAutoSec -= dt
-			if ws.nextAutoSec <= 0 {
-				ws.cycleStep++
-				next := ws.pickAutoWeather(zone, wing, biome, ws.cycleStep)
-				if next == ws.target && zone == protocol.ZoneHub && biome == world.BiomeWindrise {
-					ws.cycleStep++
-					next = ws.pickAutoWeather(zone, wing, biome, ws.cycleStep)
-				}
-				if next != ws.target {
-					ws.target = next
-					ws.transitionText = fmt.Sprintf("天气自动切换：%s", weatherPresetFor(next).name)
-				}
-				ws.nextAutoSec = ws.nextInterval(ws.cycleStep)
-			}
+			ws.target = next
+		} else if next != ws.target {
+			ws.target = next
+			ws.transitionText = fmt.Sprintf("天气自动切换：%s", weatherPresetFor(next).name)
 		}
 	}
 
@@ -460,7 +448,7 @@ func (ws *weatherSystem) Step(dt float32, zone, wing uint8, biome world.BiomeID)
 			ws.flashTimer -= dt
 			if ws.flashTimer <= 0 {
 				ws.flashPhase = 0.36
-				ws.flashTimer = 6.5 + float32((ws.cycleStep*37+uint32(ws.gameClockMin))%7)
+				ws.flashTimer = 6.5 + float32((autoWeatherStep(t, zone, wing, biome)*37+uint32(ws.gameClockMin))%7)
 			}
 		}
 	} else {

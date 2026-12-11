@@ -8,19 +8,20 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/stats"
 )
 
 const (
-	wildMobEntityBase uint32 = 100
-	wildMobRespawnSec        = 18.0
-	wildEliteRespawnSec      = 90.0  // Kind-4 field elites
-	worldBossRespawnSec      = 600.0 // World Bosses (camp IDs prefixed "worldboss-")
-	wildKillCreditRange      = 60.0  // tagged players and their party members must be this close to the kill to share credit
-	wildMobAggroRange        = 10.5
-	wildMobLeashRange        = 18.0
-	wildMobMeleeRange        = 2.6
+	wildMobEntityBase   uint32 = 100
+	wildMobRespawnSec          = 18.0
+	wildEliteRespawnSec        = 90.0  // Kind-4 field elites
+	worldBossRespawnSec        = 600.0 // World Bosses (camp IDs prefixed "worldboss-")
+	wildKillCreditRange        = 60.0  // tagged players and their party members must be this close to the kill to share credit
+	wildMobAggroRange          = 10.5
+	wildMobLeashRange          = 18.0
+	wildMobMeleeRange          = 2.6
 )
 
 type wildMobState struct {
@@ -38,6 +39,8 @@ type wildMobState struct {
 	rewardClaimed bool
 	fullHP        bool
 	maxHPInt      int32
+	// packFollower marks a camp pack member other than its leader: it pays only its share of the camp's gold and XP (campPackRewards), while shards, loot, season XP and quest kill credit come once per camp, from the leader.
+	packFollower bool
 
 	aiState      uint8
 	patrolPts    []world.PatrolWaypoint
@@ -46,39 +49,99 @@ type wildMobState struct {
 	patrolYaw    float32
 	patrolYawIdx int
 	alertTicks   int
-	castKind    uint8
-	castTicks   int
-	castTotal   int
-	enraged     bool
-	threat      map[netplay.PeerID]float64
-	fixatePeer  netplay.PeerID
-	fixateTicks int
+	castKind     uint8
+	castTicks    int
+	castTotal    int
+	enraged      bool
+	threat       map[netplay.PeerID]float64
+	fixatePeer   netplay.PeerID
+	fixateTicks  int
 }
 
 func (w *World) initOverworldMobs() {
-	w.wildMobs = make([]*wildMobState, 0, len(world.MonsterCamps))
+	w.wildMobs = make([]*wildMobState, 0, len(world.MonsterCamps)*maxCampPack)
 	for i, camp := range world.MonsterCamps {
-		sh, err := newCombatSheet(camp.MaxHP, 0, 3.2)
-		if err != nil {
-			continue
+		for j := range campPackSize(camp, i) {
+			// Each pack member keeps the camp's identity but has its own home spot, so leashing, patrols and respawns stay around that spot; the camp's rewards are split across the pack.
+			home := campPackRewards(campPackHome(camp, i, j), campPackSize(camp, i), j)
+			sh, err := newCombatSheet(home.MaxHP, 0, 3.2)
+			if err != nil {
+				continue
+			}
+			idx := len(w.wildMobs)
+			w.wildMobs = append(w.wildMobs, &wildMobState{
+				// findAliveWildMob relies on entityID - wildMobEntityBase being the mob's index in w.wildMobs.
+				entityID:     wildMobEntityBase + uint32(idx),
+				camp:         home,
+				x:            home.X,
+				y:            world.GroundHeight(w.terrain, home.X, home.Z),
+				z:            home.Z,
+				sheet:        sh,
+				element:      home.Element,
+				fullHP:       true,
+				maxHPInt:     int32(math.Round(home.MaxHP)),
+				packFollower: j > 0,
+				aiState:      protocol.MobAIPatrol,
+				patrolPts:    world.MonsterPatrolRoute(home, idx),
+				patrolYawIdx: -1,
+				threat:       make(map[netplay.PeerID]float64),
+			})
 		}
-		y := world.GroundHeight(w.terrain, camp.X, camp.Z)
-		w.wildMobs = append(w.wildMobs, &wildMobState{
-			entityID:  wildMobEntityBase + uint32(i),
-			camp:      camp,
-			x:         camp.X,
-			y:         y,
-			z:         camp.Z,
-			sheet:    sh,
-			element:  camp.Element,
-			fullHP:   true,
-			maxHPInt: int32(math.Round(camp.MaxHP)),
-			aiState:      protocol.MobAIPatrol,
-			patrolPts:    world.MonsterPatrolRoute(camp, i),
-			patrolYawIdx: -1,
-			threat:       make(map[netplay.PeerID]float64),
-		})
 	}
+}
+
+const (
+	// minCampPack and maxCampPack bound how many monsters a regular camp spawns; world elites and world bosses (Kind >= 4) stay alone.
+	minCampPack = 2
+	maxCampPack = 4
+	// campPackSpacing is how far (in meters) pack members stand from the camp center.
+	campPackSpacing = 3.2
+)
+
+// campPackSize is the deterministic number of monsters camp i spawns.
+func campPackSize(camp world.MonsterCampDef, i int) int {
+	if camp.Kind >= 4 {
+		return 1
+	}
+	return minCampPack + i%(maxCampPack-minCampPack+1)
+}
+
+// campPackRewards returns camp with pack member j's share of the camp rewards, so clearing a pack of n pays what one camp kill paid before packs: gold and XP are split evenly (the leader, j = 0, takes the remainder), and the leader keeps every shard (its kill also rolls the loot and gives the quest credit).
+func campPackRewards(camp world.MonsterCampDef, n, j int) world.MonsterCampDef {
+	if n <= 1 {
+		return camp
+	}
+	gold, xp := camp.Gold/n, camp.XP/n
+	if j == 0 {
+		camp.Gold -= gold * (n - 1)
+		camp.XP -= xp * (n - 1)
+		return camp
+	}
+	camp.Gold, camp.XP, camp.Shards = gold, xp, 0
+	return camp
+}
+
+// campPackHome returns camp with X and Z moved to pack member j's home spot: the leader (j = 0) stands at the camp center and the others on a ring around it, kept out of the town safe zone and deep water and inside the continent like patrol points.
+func campPackHome(camp world.MonsterCampDef, i, j int) world.MonsterCampDef {
+	if j == 0 {
+		return camp
+	}
+	n := campPackSize(camp, i) - 1
+	ang := float64(i)*1.37 + float64(j-1)*2*math.Pi/float64(n)
+	x := camp.X + float32(math.Cos(ang))*campPackSpacing
+	z := camp.Z + float32(math.Sin(ang))*campPackSpacing
+	if d := float32(math.Hypot(float64(x), float64(z))); d < world.TownSafeRadius+1.4 {
+		return camp
+	}
+	for _, wb := range world.WaterBodies {
+		if float32(math.Hypot(float64(x-wb.X), float64(z-wb.Z))) < wb.Radius-0.8 {
+			return camp
+		}
+	}
+	limit := float32(world.OverworldHalfExtent - 6.0)
+	camp.X = clampF32(x, -limit, limit)
+	camp.Z = clampF32(z, -limit, limit)
+	return camp
 }
 
 func (w *World) findAliveWildMob(entityID uint32) *wildMobState {
@@ -392,11 +455,18 @@ func (w *World) wildKillRecipients(m *wildMobState) []*playerState {
 // awardWildMobKill grants kill credit, XP, gold, and personal loot to every player in wildKillRecipients.
 func (w *World) awardWildMobKill(m *wildMobState) {
 	for _, p := range w.wildKillRecipients(m) {
-		res := p.profile.OnOverworldKillCamp(m.camp.ID, m.camp.Kind, m.camp.Gold, m.camp.XP, m.camp.Shards)
+		var res progression.RewardSummary
+		var drops []loot.Drop
+		if m.packFollower {
+			// A follower pays only its share of the camp's gold and XP; the pack leader's kill gives the shards, loot and quest credit once per camp.
+			res = p.profile.OnOverworldKillPackFollower(m.camp.Gold, m.camp.XP)
+		} else {
+			res = p.profile.OnOverworldKillCamp(m.camp.ID, m.camp.Kind, m.camp.Gold, m.camp.XP, m.camp.Shards)
+			// Roll real overworld monster item drops and spawn glowing 3D ground loot drops.
+			drops = p.profile.RollOverworldDrops(m.camp.Kind)
+		}
 		w.onOverworldKillNearWorldEvent(p, m.x, m.z)
 		w.onRealmWildMobKill(p, m.camp.Kind, m.x, m.z)
-		// Roll real overworld monster item drops and spawn glowing 3D ground loot drops.
-		drops := p.profile.RollOverworldDrops(m.camp.Kind)
 		for i, d := range drops {
 			angle := float64(i)*2.1 + float64(w.tick%13)*0.4
 			dist := float32(0.55 + float64(i%3)*0.30)

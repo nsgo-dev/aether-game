@@ -30,7 +30,9 @@ var CrossRealmTraders = [4]CrossRealmTraderDef{
 }
 
 type tradeSessionState struct {
-	active        bool
+	active bool
+	// requested marks a trade request to partnerPeer that the partner has not accepted yet; the session is not active until then.
+	requested     bool
 	partnerIdx    int            // 0..3 = CrossRealmTraders, -1 = live room human peer
 	partnerPeer   netplay.PeerID // non-zero when trading with another live human peer
 	partnerName   string
@@ -43,7 +45,7 @@ type tradeSessionState struct {
 	partnerItems  []protocol.TradeItemView
 }
 
-func (w *World) handleEconomyAction(p *playerState, arg uint8) {
+func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16) {
 	if p == nil || p.profile == nil || p.isBot {
 		return
 	}
@@ -55,47 +57,70 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 		w.handleAuctionAction(p, arg)
 		return
 
-	case arg >= protocol.EconActClaimMailBase && arg < protocol.EconActClaimMailBase+16:
-		idx := int(arg - protocol.EconActClaimMailBase)
+	case arg >= protocol.EconActPayCODMailBase && arg < protocol.EconActPayCODMailBase+16,
+		arg >= protocol.EconActClaimMailBase && arg < protocol.EconActClaimMailBase+16:
+		payCOD := arg < protocol.EconActClaimMailBase
+		base := protocol.EconActClaimMailBase
+		if payCOD {
+			base = protocol.EconActPayCODMailBase
+		}
+		idx, ok := resolveMailRef(p.profile, int(arg-base), ref)
+		if !ok {
+			w.markProfileDirty(p.peerID, "该邮件已不存在")
+			return
+		}
 		m, err := p.profile.PrepareClaimMail(idx)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		// Forward COD proceeds to the sending player first; the claim below cannot fail after PrepareClaimMail succeeded.
-		if m.CODGold > 0 && m.SenderName != "" {
-			if err := w.deliverMail(m.SenderName, progression.CODPaymentMail(m.CODGold, p.name), false); err != nil {
-				w.markProfileDirty(p.peerID, "付费取件失败：货款无法送达寄件人（"+err.Error()+"）")
-				return
-			}
+		if m.CODGold > 0 && !payCOD {
+			// A plain claim never spends gold: paying Cash-on-Delivery needs the explicit pay action.
+			w.markProfileDirty(p.peerID, fmt.Sprintf("这是付费取件邮件，需支付 %d 金，请点击「支付并领取」", m.CODGold))
+			return
+		}
+		if m.CODGold > 0 && m.SenderName != "" && !w.mailRoutable(m.SenderName) {
+			w.markProfileDirty(p.peerID, "付费取件失败：货款无法送达寄件人（"+errMailRecipientNotFound.Error()+"）")
+			return
 		}
 		claim, err := p.profile.ClaimMail(idx)
 		if err != nil {
-			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[邮件系统] %s 付费取件结算后领取失败: %v", p.name, err))
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
 		notice = claim.Notice
+		if claim.CODPaid > 0 && claim.CODSender != "" {
+			notice = w.forwardCODPayment(p, claim, notice)
+		}
 
 	case arg >= protocol.EconActDeleteMailBase && arg < protocol.EconActDeleteMailBase+16:
-		idx := int(arg - protocol.EconActDeleteMailBase)
-		returned := false
-		if m, ok := p.profile.MailAt(idx); ok && m.IsUnpaidPlayerCOD() {
-			// Refused COD: the item goes back to the sender. A sender whose character no longer exists forfeits it.
-			err := w.deliverMail(m.SenderName, progression.CODReturnMail(m, p.name), false)
-			if err != nil && !errors.Is(err, errMailRecipientNotFound) {
-				w.markProfileDirty(p.peerID, "退回付费取件失败："+err.Error())
-				return
-			}
-			returned = err == nil
+		idx, ok := resolveMailRef(p.profile, int(arg-protocol.EconActDeleteMailBase), ref)
+		if !ok {
+			w.markProfileDirty(p.peerID, "该邮件已不存在")
+			return
 		}
+		m, _ := p.profile.MailAt(idx)
 		if err := p.profile.DeleteMail(idx); err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
 		notice = "已删除该封邮件"
-		if returned {
-			notice = "已拒收付费取件，物品已退回寄件人"
+		if m.IsUnpaidPlayerCOD() {
+			// Refused COD: the item goes back to the sender. A sender whose character no longer exists forfeits it; any other failure mails it back to the refuser.
+			ret := progression.CODReturnMail(m, p.name)
+			back := w.returnToSelfOnFailure(p.name, ret, "付费取件退回失败")
+			err := w.deliverMailWith(m.SenderName, ret, mailDelivery{sender: p, force: true, onOffline: back})
+			switch {
+			case err == nil:
+				notice = "已拒收付费取件，物品已退回寄件人"
+			case errors.Is(err, errMailRecipientNotFound):
+				notice = "已拒收付费取件（寄件人已不存在）"
+			default:
+				if p.profile.PushMail(progression.MailRecord{Sender: "跨服驿站", Subject: "付费取件退回失败", Body: "寄件人暂时无法接收退回的物品（" + err.Error() + "），物品已返还给你。", ItemID: ret.ItemID, ItemCount: ret.ItemCount, ItemBound: ret.ItemBound}) != nil {
+					p.profile.AddBagItemOrMail(ret.ItemID, int(ret.ItemCount), "跨服驿站", "付费取件退回失败")
+				}
+				notice = "寄件人暂时无法接收退回的物品，物品已返还到你的邮箱"
+			}
 		}
 
 	case arg == protocol.EconActClaimAllMail:
@@ -152,6 +177,84 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 	// Auction, mail/COD settlement and crystal spending move value between characters or burn premium currency, so they are written at once rather than on the next flush interval.
 	w.persistProfileSoon(p)
 	w.markProfileDirty(p.peerID, notice)
+}
+
+// resolveMailRef finds the mailbox letter a mail action targets: by its stable ID when the command carries one (refusing when that letter is gone), otherwise by the legacy list index.
+func resolveMailRef(prof *progression.Profile, idx int, ref uint16) (int, bool) {
+	if ref != 0 {
+		i := prof.MailIndexByID(ref)
+		return i, i >= 0
+	}
+	_, ok := prof.MailAt(idx)
+	return idx, ok
+}
+
+// mailRoutable reports, without store I/O, whether a letter to name can be accepted for delivery: the character is live somewhere on this hub, or there is a store to find it offline.
+func (w *World) mailRoutable(name string) bool {
+	key := mailKey(progression.StripLocalRealm(name))
+	if key == "" {
+		return false
+	}
+	if w.saves != nil {
+		return true
+	}
+	if w.humanByName(progression.StripLocalRealm(name)) != nil {
+		return true
+	}
+	c := w.courier()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	_, online := c.owners[key]
+	return online
+}
+
+// forwardCODPayment sends the COD proceeds of claim (already taken from p) to the seller, written atomically with p's snapshot. When the proceeds cannot be delivered the gold comes back to p: right away for an immediate failure, by letter when an offline delivery fails later.
+func (w *World) forwardCODPayment(p *playerState, claim progression.MailClaim, notice string) string {
+	pay := progression.CODPaymentMail(claim.CODPaid, p.name)
+	seller, gold, claimant := claim.CODSender, claim.CODPaid, p.name
+	c, env := w.courier(), w.mailEnv()
+	onOffline := func(err error) {
+		if err != nil {
+			refund := progression.CODRefundMail(gold, seller, err.Error())
+			c.returnLetter(claimant, refund, env, w.lostReturnAlert(claimant, refund))
+		}
+	}
+	if err := w.deliverMailWith(seller, pay, mailDelivery{sender: p, force: true, onOffline: onOffline}); err != nil {
+		p.profile.RefundCOD(gold)
+		return notice + "（货款无法送达寄件人，已退回：" + err.Error() + "）"
+	}
+	return notice
+}
+
+// mailRefundOnFailure returns the callback that mails the postage, gold and item of sent back to sender when its offline delivery to recipient fails.
+func (w *World) mailRefundOnFailure(sender, recipient string, sent progression.MailRecord) func(error) {
+	c, env := w.courier(), w.mailEnv()
+	return func(err error) {
+		if err != nil {
+			refund := progression.SentMailRefund(sent, recipient, err.Error())
+			c.returnLetter(sender, refund, env, w.lostReturnAlert(sender, refund))
+		}
+	}
+}
+
+// returnToSelfOnFailure returns the callback that mails letter's item back to owner when its offline delivery fails for any reason but a recipient that no longer exists (which forfeits it).
+func (w *World) returnToSelfOnFailure(owner string, letter progression.MailRecord, subject string) func(error) {
+	c, env := w.courier(), w.mailEnv()
+	return func(err error) {
+		if err == nil || errors.Is(err, errMailRecipientNotFound) {
+			return
+		}
+		back := progression.MailRecord{Sender: "跨服驿站", Subject: subject, Body: "收件人暂时无法接收（" + err.Error() + "），物品已返还给你。", ItemID: letter.ItemID, ItemCount: letter.ItemCount, ItemBound: letter.ItemBound}
+		c.returnLetter(owner, back, env, w.lostReturnAlert(owner, back))
+	}
+}
+
+// lostReturnAlert returns the callback that records an operator alert when a returned letter (a refund or a returned item) to owner could not be delivered after every retry, so the lost value can be restored by hand instead of vanishing silently. It runs on the courier goroutine and touches only the thread-safe LiveOpsHub.
+func (w *World) lostReturnAlert(owner string, m progression.MailRecord) func(error) {
+	ops := w.ensureOpsHub()
+	return func(err error) {
+		ops.RecordAntiCheatAlert(fmt.Sprintf("[邮件] 无法退回给 %s 的邮件（%s：%d 金 · %d 结晶 · %s ×%d）：%v", owner, m.Subject, m.Gold, m.Crystals, m.ItemID, m.ItemCount, err))
+	}
 }
 
 func (w *World) itemDisplayName(itemID string) string {
@@ -216,6 +319,7 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		idx := int(arg - protocol.TradeActOpenPartnerBase)
 		if idx < len(CrossRealmTraders) {
 			tr := CrossRealmTraders[idx]
+			w.cancelPeerTrade(p)
 			p.trade = &tradeSessionState{
 				active:       true,
 				partnerIdx:   idx,
@@ -244,22 +348,11 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 				w.markProfileDirty(p.peerID, "当前房间没有其他在线玩家可交易")
 				return
 			}
-			p.trade = &tradeSessionState{
-				active:       true,
-				partnerIdx:   -1,
-				partnerPeer:  target.peerID,
-				partnerName:  target.name,
-				partnerRealm: progression.LocalRealmName,
+			var ok bool
+			if notice, ok = w.openPeerTrade(p, target); !ok {
+				w.markProfileDirty(p.peerID, notice)
+				return
 			}
-			target.trade = &tradeSessionState{
-				active:       true,
-				partnerIdx:   -1,
-				partnerPeer:  p.peerID,
-				partnerName:  p.name,
-				partnerRealm: progression.LocalRealmName,
-			}
-			w.markProfileDirty(target.peerID, fmt.Sprintf("%s 向你发起了玩家交易", p.name))
-			notice = fmt.Sprintf("已向玩家 %s 发起面对面交易", target.name)
 		}
 
 	case arg >= protocol.TradeActAddBagSlotBase && arg < protocol.TradeActAddBagSlotBase+progression.BagSize:
@@ -392,6 +485,14 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		return
 
 	case arg == protocol.TradeActCancel:
+		if p.trade != nil && p.trade.requested {
+			if other := w.players[p.trade.partnerPeer]; other != nil {
+				w.markProfileDirty(other.peerID, fmt.Sprintf("%s 撤回了交易请求", p.name))
+			}
+			p.trade = nil
+			w.markProfileDirty(p.peerID, "已撤回交易请求")
+			return
+		}
 		if p.trade == nil || !p.trade.active {
 			return
 		}
@@ -408,6 +509,40 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		return
 	}
 	w.markProfileDirty(p.peerID, notice)
+}
+
+// openPeerTrade handles p opening a trade with another live player. Opening is a request: the target accepts by opening a trade with p in turn (the trade panel or /trade <name>), and only then do both sessions start. A target already trading with someone else is refused and keeps its session. It returns the notice for p and whether the request or the trade went through.
+func (w *World) openPeerTrade(p, target *playerState) (string, bool) {
+	if t := target.trade; t != nil && t.active {
+		if t.partnerPeer == p.peerID && p.trade != nil && p.trade.active && p.trade.partnerPeer == target.peerID {
+			return fmt.Sprintf("已在与玩家 %s 交易中", target.name), false
+		}
+		return fmt.Sprintf("玩家 %s 正在与其他人交易，请稍后再试", target.name), false
+	}
+	if t := target.trade; t != nil && t.requested && t.partnerPeer == p.peerID {
+		// target asked p first: p's open accepts that request and starts both sessions.
+		w.cancelPeerTrade(p)
+		p.trade = &tradeSessionState{active: true, partnerIdx: -1, partnerPeer: target.peerID, partnerName: target.name, partnerRealm: progression.LocalRealmName}
+		target.trade = &tradeSessionState{active: true, partnerIdx: -1, partnerPeer: p.peerID, partnerName: p.name, partnerRealm: progression.LocalRealmName}
+		w.markProfileDirty(target.peerID, fmt.Sprintf("%s 接受了你的交易请求，交易开始", p.name))
+		return fmt.Sprintf("已接受玩家 %s 的交易请求，交易开始", target.name), true
+	}
+	w.cancelPeerTrade(p)
+	p.trade = &tradeSessionState{requested: true, partnerIdx: -1, partnerPeer: target.peerID, partnerName: target.name, partnerRealm: progression.LocalRealmName}
+	w.markProfileDirty(target.peerID, fmt.Sprintf("%s 请求与你交易：输入 /trade %s 或在交易面板选择对方即可接受", p.name, p.name))
+	return fmt.Sprintf("已向玩家 %s 发送交易请求，等待对方接受", target.name), true
+}
+
+// cancelPeerTrade ends p's current live trade (telling the partner) before p starts another one.
+func (w *World) cancelPeerTrade(p *playerState) {
+	if p.trade == nil || !p.trade.active || p.trade.partnerPeer == 0 {
+		return
+	}
+	if other := w.players[p.trade.partnerPeer]; other != nil && other.trade != nil && other.trade.partnerPeer == p.peerID {
+		other.trade = nil
+		w.markProfileDirty(other.peerID, fmt.Sprintf("%s 取消了交易", p.name))
+	}
+	p.trade = nil
 }
 
 func (w *World) syncLivePeerTrade(p *playerState) {
@@ -457,6 +592,13 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 				return fmt.Errorf("对方交易物品状态已变化，交易已中止")
 			}
 		}
+		// A trade whose result would carry either side past MaxGold is refused, never capped: capping would destroy gold one side handed over.
+		if !p.profile.GoldFits(int(tr.myGold), int(other.trade.myGold)) {
+			return fmt.Errorf("交易后你的金币将超过上限 %d，请先存入仓库，交易已中止", progression.MaxGold)
+		}
+		if !other.profile.GoldFits(int(other.trade.myGold), int(tr.myGold)) {
+			return fmt.Errorf("交易后对方的金币将超过上限 %d，交易已中止", progression.MaxGold)
+		}
 		// Remove both sides' items & transfer Gold.
 		for _, it := range tr.myItems {
 			_, _ = p.profile.Bag.RemoveAt(int(it.BagSlot), int(it.Count))
@@ -475,14 +617,17 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 		pName, oName := p.name, other.name
 		p.trade = nil
 		other.trade = nil
-		w.persistProfileSoon(p)
-		w.persistProfileSoon(other)
+		// Both sides move value to each other: queue them as one group so the store writes both or neither.
+		w.persistProfilesAtomic(p, other)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("与玩家 %s 的交易已完成！", oName))
 		w.markProfileDirty(other.peerID, fmt.Sprintf("与玩家 %s 的交易已完成！", pName))
 		return nil
 	}
 
 	// Case 2: Cross-Realm Sanctuary Trader atomic trade!
+	if !p.profile.GoldFits(int(tr.myGold), int(tr.partnerGold)) {
+		return fmt.Errorf("交易后你的金币将超过上限 %d，请先存入仓库，交易已中止", progression.MaxGold)
+	}
 	for _, it := range tr.myItems {
 		_, _ = p.profile.Bag.RemoveAt(int(it.BagSlot), int(it.Count))
 	}

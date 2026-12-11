@@ -5,6 +5,7 @@ import (
 	"image"
 	"log"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -81,6 +82,33 @@ func (f *viewFrustum) intersectsSphere(x, y, z, radius float32) bool {
 	return true
 }
 
+const (
+	// waterDrawRangePad is how far beyond its shore a lake stays drawn from the camera focus.
+	waterDrawRangePad = 168.0
+	// waterCullPad widens a lake's culling sphere past its radius so the shoreline never pops at the screen edge.
+	waterCullPad = 2.0
+)
+
+// appendWaterDraws adds one translucent water disc per lake in bodies (world.WaterBodies, the same lakes the server swims in) that is within range of the camera focus and passes visible.
+func appendWaterDraws(draws []toonchar.EnvDraw, bodies []world.WaterBodyDef, focusX, focusZ float32, visible func(x, y, z, radius float32) bool, mesh *render3d.GPUMesh, mat *toonchar.EnvMaterial) []toonchar.EnvDraw {
+	for _, wb := range bodies {
+		dx, dz := focusX-wb.X, focusZ-wb.Z
+		reach := wb.Radius + waterDrawRangePad
+		if dx*dx+dz*dz >= reach*reach || !visible(wb.X, wb.Surface, wb.Z, wb.Radius+waterCullPad) {
+			continue
+		}
+		draws = append(draws, toonchar.EnvDraw{
+			Mesh:      mesh,
+			Material:  mat,
+			Transform: math3d.Translate(math3d.Vec3{X: wb.X, Y: wb.Surface, Z: wb.Z}).Mul(math3d.Scale(math3d.Vec3{X: wb.Radius, Y: 1, Z: wb.Radius})),
+			Normal:    math3d.Mat4Identity(),
+			HasNormal: true,
+			Blend:     toonchar.EnvAlpha,
+		})
+	}
+	return draws
+}
+
 type staticProp struct {
 	x, y, z   float32
 	radius    float32
@@ -142,31 +170,31 @@ type toonRenderer struct {
 	camera     *render3d.CameraBuffer
 	defaults   *render3d.MaterialDefaults
 
-	rigBundle        *toonchar.RigBundle // allocated only when -avatar is set
-	vrmRig           *toonchar.RigBundle
-	vrmParts         []vrmGPUPart
-	vrmLooks         map[vrmLookKey]*vrmLookMats
-	vrmWardrobe      *vrmWardrobeGPUMeshes
-	vrmWardrobeMats  map[uint64]*vrmWardrobeMatSet
-	sceneMode        sceneViewMode
-	activePresetIdx  int
+	rigBundle          *toonchar.RigBundle // allocated only when -avatar is set
+	vrmRig             *toonchar.RigBundle
+	vrmParts           []vrmGPUPart
+	vrmLooks           map[vrmLookKey]*vrmLookMats
+	vrmWardrobe        *vrmWardrobeGPUMeshes
+	vrmWardrobeMats    map[uint64]*vrmWardrobeMatSet
+	sceneMode          sceneViewMode
+	activePresetIdx    int
 	localEquipped      [protocol.EquipSlots]string
 	hasLocalEquipped   bool
 	localWeaponEnhance uint8
 	localWeaponEnchant uint8
 	gatherMask         uint16
-	animeRampTex     *render3d.GPUTexture
-	customAvatarMesh *render3d.GPUSkinnedMesh
-	customAvatarMat  *render3d.GPUToonMaterial
-	peerAnims        map[netplay.PeerID]*peerAnimState
-	lastDrawAt       time.Time
-	startTime        time.Time
-	shadowsOff       bool
-	vfxOff           bool
-	skipDraw         bool
-	prevShadOff      bool
-	weather          weatherBlend
-	hasWeather       bool
+	animeRampTex       *render3d.GPUTexture
+	customAvatarMesh   *render3d.GPUSkinnedMesh
+	customAvatarMat    *render3d.GPUToonMaterial
+	peerAnims          map[netplay.PeerID]*peerAnimState
+	lastDrawAt         time.Time
+	startTime          time.Time
+	shadowsOff         bool
+	vfxOff             bool
+	skipDraw           bool
+	prevShadOff        bool
+	weather            weatherBlend
+	hasWeather         bool
 
 	matCastleWhite *toonchar.EnvMaterial
 	matCastleBlue  *toonchar.EnvMaterial
@@ -263,35 +291,35 @@ type toonRenderer struct {
 	matArcaneFX    *toonchar.EnvMaterial
 	matGoldFX      *toonchar.EnvMaterial
 
-	envDraws           []toonchar.EnvDraw
-	charDraws          []toonchar.Draw
-	shadowCasters      []shadowCaster
+	envDraws               []toonchar.EnvDraw
+	charDraws              []toonchar.Draw
+	shadowCasters          []shadowCaster
 	hubStaticProps         []staticProp
 	hubFountainProps       []staticProp
 	hubTorchAnchors        []math3d.Vec3
 	hubSakuraAnchors       []math3d.Vec3
 	hubLanternAnchors      []math3d.Vec3
 	hubFrostCrystalAnchors []math3d.Vec3
-	dungeonStaticProps [3][]staticProp
-	dungeonCanopyProps []staticProp
-	hubBackdrop        []sceneBackdropNode
-	dungeonBackdrop    [3][]sceneBackdropNode
-	dungeonSkyColors   [3]core.Color
-	waypointY          []float32
-	chestY             []float32
-	oculiY             []float32
-	gatherNodeY        []float32
-	windCurrentY       []float32
-	townNPCY           []float32
-	portalY            [3]float32
-	ruinsY             float32
-	shadowValid        bool
-	lastShadowZone     uint8
-	lastShadowWing     uint8
-	lastShadowFocusX   float32
-	lastShadowFocusZ   float32
-	shadowTick         int
-	frames             int
+	dungeonStaticProps     [3][]staticProp
+	dungeonCanopyProps     []staticProp
+	hubBackdrop            []sceneBackdropNode
+	dungeonBackdrop        [3][]sceneBackdropNode
+	dungeonSkyColors       [3]core.Color
+	waypointY              []float32
+	chestY                 []float32
+	oculiY                 []float32
+	gatherNodeY            []float32
+	windCurrentY           []float32
+	townNPCY               []float32
+	portalY                [3]float32
+	ruinsY                 float32
+	shadowValid            bool
+	lastShadowZone         uint8
+	lastShadowWing         uint8
+	lastShadowFocusX       float32
+	lastShadowFocusZ       float32
+	shadowTick             int
+	frames                 int
 }
 
 func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string) error {
@@ -496,6 +524,11 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return err
 	}
 	for i, kb := range kilnBossModels {
+		if j := slices.IndexFunc(kilnBossModels[:i], func(o kilnBossModel) bool { return o.file == kb.file }); j >= 0 {
+			// A recolored variant shares the mesh of the model it reuses.
+			r.kilnBosses[i].mesh = r.kilnBosses[j].mesh
+			continue
+		}
 		gm, gerr := uploadGLB("aether.boss.kiln."+kb.file, kb.file)
 		if gerr != nil {
 			log.Printf("aether: boss model %s: %v (using the fallback model)", kb.file, gerr)
@@ -810,7 +843,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		if r.kilnBosses[i].mesh == nil {
 			continue
 		}
-		if r.kilnBosses[i].mat, err = makeEnv("env.boss.kiln."+kb.file, toonchar.EnvMaterialDesc{
+		if r.kilnBosses[i].mat, err = makeEnv(fmt.Sprintf("env.boss.kiln.%d.%s", i, kb.file), toonchar.EnvMaterialDesc{
 			BaseColor: kb.base, ShadowColor: kb.shadow, SpecStrength: 0.5, RimColor: kb.rim, RimPower: 2.2, FogStrength: 0.6,
 		}); err != nil {
 			return err
@@ -1209,6 +1242,14 @@ func trsYMat4(x, y, z, yaw, sx, sy, sz float32) math3d.Mat4 {
 	}
 }
 
+// donutSafeRingMat4 returns the ground-ring transform of a shockwave donut's safe inner circle around the telegraph center. ok is false when the boss is not casting a donut or the snapshot carries no inner radius.
+func donutSafeRingMat4(b protocol.BossSnapshot) (math3d.Mat4, bool) {
+	if b.TelegraphKind != protocol.TelegraphShockwave || b.TelegraphInnerRadius <= 0 {
+		return math3d.Mat4{}, false
+	}
+	return groundRingMat4(b.TelegraphX, 0.11, b.TelegraphZ, b.TelegraphInnerRadius, 0), true
+}
+
 func groundRingMat4(x, y, z, radius, spin float32) math3d.Mat4 {
 	if spin == 0 {
 		return math3d.Mat4{
@@ -1442,27 +1483,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAlpha,
 				})
 			}
-			if frustum.intersectsSphere(-16, -0.32, 40, 14.0) {
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-					Mesh:      r.discMesh,
-					Material:  r.matWater,
-					Transform: math3d.Translate(math3d.Vec3{X: -16, Y: -0.32, Z: 40}).Mul(math3d.Scale(math3d.Vec3{X: 12.6, Y: 1, Z: 12.6})),
-					Normal:    math3d.Mat4Identity(),
-					HasNormal: true,
-					Blend:     toonchar.EnvAlpha,
-				})
-			}
 		}
-		if ldx, ldz := focus.X+65, focus.Z-170; ldx*ldx+ldz*ldz < 220.0*220.0 && frustum.intersectsSphere(-65, -0.42, 170, 54.0) {
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.discMesh,
-				Material:  r.matWater,
-				Transform: math3d.Translate(math3d.Vec3{X: -65, Y: -0.42, Z: 170}).Mul(math3d.Scale(math3d.Vec3{X: 52.0, Y: 1, Z: 52.0})),
-				Normal:    math3d.Mat4Identity(),
-				HasNormal: true,
-				Blend:     toonchar.EnvAlpha,
-			})
-		}
+		r.envDraws = appendWaterDraws(r.envDraws, world.WaterBodies, focus.X, focus.Z, frustum.intersectsSphere, r.discMesh, r.matWater)
 
 		// Precomputed static Hub architecture (skipped during clean Aeloria vista/showcase modes).
 		if !isCleanVista {
@@ -1969,12 +1991,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			Transform: groundRingMat4(snap.Boss.TelegraphX, 0.10, snap.Boss.TelegraphZ, innerR, 0),
 			Blend:     toonchar.EnvAdditive,
 		})
-		// Shockwave donut inner safe-zone marker (4.2m safe circle around Boss).
-		if snap.Boss.TelegraphKind == protocol.TelegraphShockwave {
+		// Shockwave donut inner safe-zone marker, sized by the encounter's own safe radius from the snapshot.
+		if safe, ok := donutSafeRingMat4(snap.Boss); ok {
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matHealFX,
-				Transform: groundRingMat4(snap.Boss.TelegraphX, 0.11, snap.Boss.TelegraphZ, 4.2, 0),
+				Transform: safe,
 				Blend:     toonchar.EnvAdditive,
 			})
 		}

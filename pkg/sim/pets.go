@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"slices"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -47,23 +48,23 @@ type petDuelState struct {
 }
 
 type petRuntimeState struct {
-	bpX, bpY, bpZ       float32
-	bpYaw               float32
-	bpInit              bool
+	bpX, bpY, bpZ          float32
+	bpYaw                  float32
+	bpInit                 bool
 	beastX, beastY, beastZ float32
-	beastYaw            float32
-	beastInit           bool
-	beastHP             int32
-	beastMaxHP          int32
-	beastAtkTicks       int
-	beastSpecCDTicks    int
-	beastOrder          uint8 // 0=auto, 1=force attack, 2=force follow
-	beastTargetID       uint32
-	beastAttackingTicks int
-	summonCDTicks       [4]int
-	summons             []activeSummonState
-	nextSummonSeq       uint32
-	duel                *petDuelState
+	beastYaw               float32
+	beastInit              bool
+	beastHP                int32
+	beastMaxHP             int32
+	beastAtkTicks          int
+	beastSpecCDTicks       int
+	beastOrder             uint8 // 0=auto, 1=force attack, 2=force follow
+	beastTargetID          uint32
+	beastAttackingTicks    int
+	summonCDTicks          [4]int
+	summons                []activeSummonState
+	nextSummonSeq          uint32
+	duel                   *petDuelState
 }
 
 func (w *World) scaledBeastStats(p *playerState, def progression.HunterBeastDef) (maxHP, dmg int32) {
@@ -419,7 +420,7 @@ func (w *World) stepPetDuelTurn(p *playerState, move uint8) {
 	if dl.wildHP <= 0 {
 		dl.outcome = 1
 		wDef := progression.WildPetDuelCatalog[dl.wildIdx]
-		p.profile.Gold += wDef.RewardGold
+		p.profile.CreditGold(wDef.RewardGold)
 		p.profile.Pets.DuelWins++
 		lv, leveled := p.profile.AddBattlePetXP(petID, wDef.RewardPetXP)
 		extra := ""
@@ -608,11 +609,14 @@ func (w *World) applyPetDamageToTarget(owner *playerState, prefTarget uint32, dm
 
 	if w.zone == protocol.ZoneDungeon && w.encounterState == protocol.EncounterActive {
 		// Prefer targeted live add, otherwise hit Boss.
+		// Pet, beast and summon hits obey the same target modifiers as the owner's own (crystal shield, damage_taken); the elemental reaction below scales from the modified hit.
 		for _, a := range w.adds {
 			if a.entityID == prefTarget && a.sheet.Value("health") > 0 {
+				dmg = int32(math.Round(w.applyTargetDamageModifiers(a.sheet, false, float64(dmg))))
 				hp := math.Max(0, a.sheet.Value("health")-float64(dmg))
 				_ = a.sheet.SetBase("health", hp)
 				owner.damageDone += dmg
+				w.addAddThreat(a, owner, float64(dmg)/2)
 				w.emitEvent(protocol.CombatEvent{
 					Kind: evKind, SourcePeer: uint32(owner.peerID), TargetID: a.entityID,
 					FromX: fromX, FromZ: fromZ, ToX: a.x, ToZ: a.z, Value: dmg, Label: label,
@@ -624,6 +628,7 @@ func (w *World) applyPetDamageToTarget(owner *playerState, prefTarget uint32, dm
 			}
 		}
 		if w.boss.sheet.Value("health") > 0 {
+			dmg = int32(math.Round(w.applyTargetDamageModifiers(w.boss.sheet, true, float64(dmg))))
 			hp := math.Max(0, w.boss.sheet.Value("health")-float64(dmg))
 			_ = w.boss.sheet.SetBase("health", hp)
 			owner.damageDone += dmg
@@ -827,11 +832,11 @@ func (w *World) stepPetsAndSummons(peerIDs []netplay.PeerID, dt float32) {
 					s.actionTicks = w.secToTicks(float64(def.IntervalSec))
 					val := w.scaledSummonPower(p, def)
 					if def.IsHealer {
-						// Healing Totem: pulse AoE heal to owner, nearby party allies, AND active Hunter Beast!
+						// Healing Totem: pulse AoE heal to owner, nearby party allies, AND active Hunter Beast! Only the owner's group is healed (groupSupportTargets), never strangers or a PvP opponent standing in range.
 						s.attackingTicks = w.secToTicks(0.45)
-						for _, aid := range peerIDs {
-							ally := w.players[aid]
-							if ally == nil || ally.sheet.Value("health") <= 0 {
+						opps := w.pvpOpponents(p)
+						for _, ally := range w.groupSupportTargets(p, math.MaxFloat32) {
+							if slices.Contains(opps, ally) {
 								continue
 							}
 							adx, adz := ally.x-s.x, ally.z-s.z

@@ -413,7 +413,7 @@ func (a *clientApp) settingsModal() core.Node {
 								a.entryStage.Set(entryLauncher)
 								a.inLobby.Set(true)
 							}),
-							core.Text{Content: "艾洛利亚：浮空纪元 v3.2.0 · NSGo 3D 客户端", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5, Padding: core.Edges{Top: 6}}},
+							core.Text{TestID: "settings-version", Content: "艾洛利亚：浮空纪元 " + clientVersionLabel() + " · NSGo 3D 客户端", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5, Padding: core.Edges{Top: 6}}},
 						},
 					}
 				},

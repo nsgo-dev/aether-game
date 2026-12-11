@@ -15,6 +15,8 @@ const (
 	kilnBossFrost = iota
 	kilnBossColossus
 	kilnBossAstral
+	// kilnBossAbyssal is the colossus sculpt in a violet abyssal material for the Abyssal Warden raid boss.
+	kilnBossAbyssal
 	kilnBossCount
 )
 
@@ -30,6 +32,17 @@ var kilnBossModels = [kilnBossCount]kilnBossModel{
 	kilnBossFrost:    {file: "boss_frost.glb", base: [4]float32{0.23, 0.71, 0.90, 1}, shadow: [3]float32{0.14, 0.40, 0.66}, rim: [3]float32{0.70, 0.95, 1.0}},
 	kilnBossColossus: {file: "boss_colossus.glb", base: [4]float32{0.62, 0.16, 0.23, 1}, shadow: [3]float32{0.34, 0.10, 0.18}, rim: [3]float32{1.0, 0.62, 0.42}},
 	kilnBossAstral:   {file: "boss_astral.glb", base: [4]float32{0.90, 0.72, 0.30, 1}, shadow: [3]float32{0.52, 0.36, 0.22}, rim: [3]float32{1.0, 0.92, 0.62}},
+	kilnBossAbyssal:  {file: "boss_colossus.glb", base: [4]float32{0.40, 0.20, 0.62, 1}, shadow: [3]float32{0.20, 0.09, 0.36}, rim: [3]float32{0.78, 0.52, 1.0}},
+}
+
+// encounterKilnBosses maps each encounter index of data/encounters.yaml to its boss model; -1 keeps the VRM character. Raid encounters reuse the dungeon sculpts in their own materials.
+var encounterKilnBosses = [...]int{
+	0: -1,              // Aether Spire: the humanoid Tide Siren
+	1: kilnBossFrost,   // Frostspire Sanctum: Glacial Monarch
+	2: kilnBossAstral,  // Astral Citadel: Astral Arbiter
+	3: kilnBossAbyssal, // Abyssal Sanctum - Warden
+	4: kilnBossFrost,   // Abyssal Sanctum - Frostfire Twins
+	5: kilnBossAstral,  // Abyssal Sanctum - Eclipse Emperor
 }
 
 // kilnBossGPU is one uploaded Kiln boss model and its material.
@@ -38,16 +51,12 @@ type kilnBossGPU struct {
 	mat  *toonchar.EnvMaterial
 }
 
-// dungeonKilnBoss returns the Kiln model a dungeon wing's boss uses, or -1 for a boss without a sculpted model (the humanoid Tide Siren of wing 0 keeps the VRM character).
+// dungeonKilnBoss returns the Kiln model an encounter's boss uses, or -1 for a boss without a sculpted model (the humanoid Tide Siren of encounter 0, and any encounter missing from encounterKilnBosses, keeps the VRM character).
 func dungeonKilnBoss(encounterIndex uint8) int {
-	switch encounterIndex % 3 {
-	case 1:
-		return kilnBossFrost // Glacial Monarch
-	case 2:
-		return kilnBossAstral // Astral Arbiter
-	default:
+	if int(encounterIndex) >= len(encounterKilnBosses) {
 		return -1
 	}
+	return encounterKilnBosses[encounterIndex]
 }
 
 // worldBossKilnModel returns the Kiln model of an open-world World Boss (a Kind 4 add named 【世界首领】…), or -1 for ordinary Kind 4 elites: the cryo dragon guardian of the Dragonfrost Peaks uses the frost model, the Amber Canyon colossus the colossus model.

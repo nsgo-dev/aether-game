@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
@@ -205,6 +206,41 @@ func TestInstanceStartsWithoutMembersWhoNeverArrive(t *testing.T) {
 	}
 }
 
+func TestDropExpectedStartsTheInstanceWithoutWaiting(t *testing.T) {
+	w, err := NewWorld(904, DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetFillBots(false)
+	w.SetInstance(InstanceSpec{Wing: 0, Leader: "Amber", Members: []string{"Amber", "Bennett", "Chongyun"}})
+	if err := w.AddPlayer(1, "Amber", 2); err != nil {
+		t.Fatal(err)
+	}
+	w.Step()
+	if !w.InstancePending() {
+		t.Fatal("instance must wait while expected members are missing")
+	}
+	// Bennett disconnected during the move; Chongyun is still expected, so the run keeps waiting.
+	w.DropExpected(" bennett ")
+	w.Step()
+	if !w.InstancePending() {
+		t.Fatal("dropping one member must keep waiting for the others")
+	}
+	w.DropExpected("CHONGYUN", "Nobody")
+	w.Step()
+	if w.InstancePending() {
+		t.Fatal("instance should start on the next step once nobody else is expected")
+	}
+	if w.tick >= uint64(w.secToTicks(instanceAssembleSec)) {
+		t.Fatalf("instance started at tick %d, which is the assembly timeout, not the drop", w.tick)
+	}
+	// Outside a pending instance it is a no-op.
+	w.DropExpected("Amber")
+	if w.InstancePending() {
+		t.Fatal("DropExpected must not revive the assembly")
+	}
+}
+
 func TestInstanceExitsArePersonalAndPartyReturnIsLeaderGated(t *testing.T) {
 	const a, b netplay.PeerID = 1, 2
 	w, err := NewWorld(903, DefaultTickRate)
@@ -346,5 +382,108 @@ func TestStandaloneRoomKeepsRoomWideBehavior(t *testing.T) {
 	}
 	if got := w.DrainTransfers(); len(got) != 0 {
 		t.Fatalf("standalone room queued transfers %+v", got)
+	}
+}
+
+// A real party formed by /invite and /accept mirrors every mate into every member's profile, so the member's own profile looks like a party it leads: the SocialHub registry decides who leads, and only the leader takes the party into an instance.
+func TestHubAcceptedPartyMemberCannotOpenAnInstance(t *testing.T) {
+	const a, b netplay.PeerID = 1, 2
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{a: "Amber", b: "Bennett"})
+	for range 3 {
+		w.Step()
+	}
+	if reply, _ := w.handleSocialChat(w.players[a], "/invite Bennett", "/invite bennett"); !strings.Contains(reply, "发出组队邀请") {
+		t.Fatalf("invite reply = %q", reply)
+	}
+	if reply, _ := w.handleSocialChat(w.players[b], "/accept", "/accept"); !strings.Contains(reply, "已加入") {
+		t.Fatalf("accept reply = %q", reply)
+	}
+	for range 3 {
+		w.Step()
+	}
+	pb := w.players[b]
+	if !pb.profile.Party.Active || len(pb.profile.Party.Members) == 0 {
+		t.Fatalf("the member's profile must mirror the party: %+v", pb.profile.Party)
+	}
+	_ = w.DrainTransfers()
+
+	w.ApplyCommand(b, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if got := w.DrainTransfers(); len(got) != 0 {
+		t.Fatalf("an accepted party member opened an instance: %+v", got)
+	}
+	if !strings.Contains(w.dirtyProfiles[b], "只有队长") {
+		t.Fatalf("member notice = %q, want the leader-only notice", w.dirtyProfiles[b])
+	}
+	pb.x, pb.z = HubPortalX, HubPortalZ
+	w.Step()
+	if got := w.DrainTransfers(); len(got) != 0 {
+		t.Fatalf("an accepted party member walking into a portal opened an instance: %+v", got)
+	}
+	pb.x, pb.z = 0, 8
+
+	w.ApplyCommand(a, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	ts := w.DrainTransfers()
+	if len(ts) != 1 || ts[0].Spec.Leader != "Amber" || !slices.Contains(ts[0].Peers, b) {
+		t.Fatalf("leader entry = %+v, want Amber leading Bennett", ts)
+	}
+}
+
+// A party member is not the party leader: entering a dungeon (by command or by walking into a portal) must not split it off into a solo instance, while the leader still takes the whole party in.
+func TestHubPartyMemberCannotOpenAnInstance(t *testing.T) {
+	const a, b netplay.PeerID = 1, 2
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{a: "Amber", b: "Bennett"})
+	if _, err := w.players[a].profile.InvitePartyMember("Bennett", 0, 10); err != nil {
+		t.Fatal(err)
+	}
+
+	w.ApplyCommand(b, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if got := w.DrainTransfers(); len(got) != 0 {
+		t.Fatalf("party member opened an instance: %+v", got)
+	}
+	if !strings.Contains(w.dirtyProfiles[b], "只有队长") {
+		t.Fatalf("member notice = %q, want the leader-only notice", w.dirtyProfiles[b])
+	}
+	if w.TransferPending(b) || w.TransferPending(a) {
+		t.Fatal("a refused entry must not mark anyone as moving")
+	}
+
+	pb := w.players[b]
+	pb.x, pb.z = HubPortalX, HubPortalZ
+	w.Step()
+	if got := w.DrainTransfers(); len(got) != 0 {
+		t.Fatalf("party member walking into a portal opened an instance: %+v", got)
+	}
+	pb.x, pb.z = 0, 8
+
+	w.ApplyCommand(a, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	ts := w.DrainTransfers()
+	if len(ts) != 1 || !slices.Equal(ts[0].Peers, []netplay.PeerID{a, b}) || ts[0].Spec.Leader != "Amber" {
+		t.Fatalf("leader entry = %+v, want Amber leading Bennett", ts)
+	}
+}
+
+// A member of a group-finder group whose leader plays on another shard must wait for the leader instead of entering alone.
+func TestHubGroupMemberWithRemoteLeaderCannotOpenAnInstance(t *testing.T) {
+	const b netplay.PeerID = 2
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{b: "Bennett"})
+	s := w.social()
+	s.mu.Lock()
+	s.lfg = append(s.lfg, &lfgEntry{key: progression.CanonicalName("Noelle"), name: "Noelle"})
+	s.lfgLeaderOf[progression.CanonicalName("Bennett")] = progression.CanonicalName("Noelle")
+	s.mu.Unlock()
+
+	w.ApplyCommand(b, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if got := w.DrainTransfers(); len(got) != 0 {
+		t.Fatalf("group member opened a solo instance: %+v", got)
+	}
+	if !strings.Contains(w.dirtyProfiles[b], "队长不在当前分线") {
+		t.Fatalf("member notice = %q, want the leader-elsewhere notice", w.dirtyProfiles[b])
+	}
+
+	// Once the group is gone the player may enter alone again.
+	s.LFGLeave("Noelle")
+	w.ApplyCommand(b, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
+	if got := w.DrainTransfers(); len(got) != 1 || len(got[0].Peers) != 1 {
+		t.Fatalf("solo entry after the group ended = %+v", got)
 	}
 }

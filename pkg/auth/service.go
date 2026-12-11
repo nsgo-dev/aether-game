@@ -106,6 +106,8 @@ type Service struct {
 	IsOnline func(name string) bool
 	// IsBanned reports an active ban on a character name; an account with a banned character (live or deleted) cannot create characters. Nil skips the check.
 	IsBanned func(name string) (string, bool)
+	// OnCharacterDeleted runs after a character's save was deleted, so the game server can drop it from the shared registries (guild roster, friends, invites, leaderboards). Nil skips it.
+	OnCharacterDeleted func(name string)
 	// AllowedOrigins lists browser Origins allowed to call the API (CORS); empty allows any Origin, which is safe because the API uses bearer tokens rather than cookies.
 	AllowedOrigins []string
 	// Now is the clock; nil uses time.Now.
@@ -626,6 +628,17 @@ func JoinVerifier(secret string, accounts progression.AccountStore, now func() t
 	}
 }
 
+// JoinTokenPrecheck returns the store-free part of JoinVerifier, the join token's signature and expiry check, for server.Config.AuthPrecheck: the game server runs it on its routing loop before reserving the character's name, so a forged token cannot hold another player's name while the full check queries the store.
+func JoinTokenPrecheck(secret string, now func() time.Time) func(name, token string) error {
+	if now == nil {
+		now = time.Now
+	}
+	return func(name, token string) error {
+		_, err := VerifyJoinToken(secret, name, token, now())
+		return err
+	}
+}
+
 func (s *Service) handleDeleteCharacter(w http.ResponseWriter, r *http.Request) {
 	account, ok := s.session(w, r)
 	if !ok {
@@ -680,6 +693,9 @@ func (s *Service) handleDeleteCharacter(w http.ResponseWriter, r *http.Request) 
 		_ = s.Accounts.BindCharacter(account, name, s.now())
 		writeError(w, http.StatusInternalServerError, "internal", "删除角色失败，请稍后再试")
 		return
+	}
+	if s.OnCharacterDeleted != nil {
+		s.OnCharacterDeleted(name)
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": name})
 }

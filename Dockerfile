@@ -1,0 +1,23 @@
+# Minimal multi-stage image for the Aether dedicated server (cmd/server).
+# Build: docker build -t aether-server .
+# Run:   docker run -p 8443:8443 -p 8444:8444/udp -p 8445:8445 -v aether-data:/data aether-server -auth-secret "$AETHER_AUTH_SECRET" -allowed-origins https://play.example.com
+
+FROM golang:1.27.5 AS build
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+# The server only needs the embedded data tables and the server-side packages; the client and its art assets stay out of the build context.
+COPY data/ data/
+COPY pkg/ pkg/
+COPY cmd/ cmd/
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/aether-server ./cmd/server && mkdir -p /out/data
+
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /out/aether-server /aether-server
+# Owned by the distroless nonroot user so a fresh named volume mounted here is writable.
+COPY --from=build --chown=65532:65532 /out/data /data
+# Saves (SQLite in WAL mode) live on the /data volume; mount it to keep characters across container restarts.
+VOLUME ["/data"]
+# WebSocket, UDP, account API. The metrics/admin listener stays on loopback unless -metrics and -admin-token are passed.
+EXPOSE 8443 8444/udp 8445
+ENTRYPOINT ["/aether-server", "-save-dir=/data", "-ws=:8443", "-udp=:8444", "-auth-addr=:8445"]

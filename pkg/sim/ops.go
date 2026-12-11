@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -75,6 +76,8 @@ type LiveOpsHub struct {
 	now func() time.Time
 	// store persists bans and mutes when set (see AttachSanctionStore).
 	store progression.SanctionStore
+	// sanctionWriter writes sanction changes to store off the World goroutines, strictly in order and retried on failure (the same writer the SocialHub uses); created on first use.
+	sanctionWriter *socialWriter
 	// listeners are told about every new ban or mute, outside mu, so servers can kick online targets.
 	listeners []func(target string, kind uint8, reason string)
 }
@@ -190,8 +193,41 @@ func (h *LiveOpsHub) OnSanction(fn func(target string, kind uint8, reason string
 	h.listeners = append(h.listeners, fn)
 }
 
-// sanction records a ban or mute lasting d (d <= 0 is permanent), persists it, and notifies listeners.
-func (h *LiveOpsHub) sanction(kind uint8, target, reason string, d time.Duration) (protocol.BanRecordView, error) {
+// sanctionPersistWait bounds how long an operator call that reports persistence errors (BanPlayerFor, MutePlayerFor) waits for its queued write.
+const sanctionPersistWait = 5 * time.Second
+
+// persistSanctionLocked queues a sanction store write on the sanction writer. The caller holds h.mu; enqueueing never blocks.
+func (h *LiveOpsHub) persistSanctionLocked(desc string, op func(progression.SanctionStore) error) {
+	store := h.store
+	if store == nil {
+		return
+	}
+	if h.sanctionWriter == nil {
+		h.sanctionWriter = newSocialWriter(nil, h.RecordAntiCheatAlert, socialWriteRetryBase, socialWriteRetryMax)
+	}
+	h.sanctionWriter.enqueue(socialOp{desc: desc, run: func(progression.SocialStore) error { return op(store) }})
+}
+
+// FlushSanctions waits until every queued sanction write reached the store, giving up after socialFlushTimeout.
+func (h *LiveOpsHub) FlushSanctions() error {
+	h.mu.Lock()
+	w := h.sanctionWriter
+	h.mu.Unlock()
+	if w == nil {
+		return nil
+	}
+	done := make(chan struct{})
+	w.enqueue(socialOp{desc: "flush sanctions", run: func(progression.SocialStore) error { close(done); return nil }})
+	select {
+	case <-done:
+		return nil
+	case <-time.After(socialFlushTimeout):
+		return fmt.Errorf("sanction writes still pending after %s", socialFlushTimeout)
+	}
+}
+
+// sanction records a ban or mute lasting d (d <= 0 is permanent), persists it, and notifies listeners. The write goes through the sanction writer; with wait the call blocks (up to sanctionPersistWait) for the first attempt and reports its error, otherwise it returns at once. A failed write keeps being retried either way.
+func (h *LiveOpsHub) sanction(kind uint8, target, reason string, d time.Duration, wait bool) (protocol.BanRecordView, error) {
 	target = strings.TrimSpace(target)
 	reason = strings.TrimSpace(reason)
 	h.mu.Lock()
@@ -204,17 +240,32 @@ func (h *LiveOpsHub) sanction(kind uint8, target, reason string, d time.Duration
 		entry.expiresAt = now.Add(d)
 	}
 	h.bans[banKey(target, kind)] = entry
-	store := h.store
+	persisted := h.store != nil
+	first := make(chan error, 1)
+	sn := progression.Sanction{Target: target, Kind: kind, Reason: reason, CreatedAt: entry.createdAt, ExpiresAt: entry.expiresAt}
+	attempted := false // only touched by the writer goroutine
+	h.persistSanctionLocked("save sanction "+target, func(st progression.SanctionStore) error {
+		err := st.SaveSanction(sn)
+		if !attempted {
+			attempted = true
+			first <- err
+		}
+		return err
+	})
 	listeners := slices.Clone(h.listeners)
 	h.mu.Unlock()
 
 	rec := entry.view
 	rec.RemainingMin = entry.remainingMinutes(now)
 	var err error
-	if store != nil {
-		err = store.SaveSanction(progression.Sanction{Target: target, Kind: kind, Reason: reason, CreatedAt: entry.createdAt, ExpiresAt: entry.expiresAt})
+	if persisted && wait {
+		select {
+		case err = <-first:
+		case <-time.After(sanctionPersistWait):
+			err = errors.New("写入仍在排队")
+		}
 		if err != nil {
-			h.RecordAntiCheatAlert(fmt.Sprintf("封禁/禁言记录持久化失败（%s）：%v", target, err))
+			h.RecordAntiCheatAlert(fmt.Sprintf("封禁/禁言记录持久化失败（%s）：%v，写入将自动重试", target, err))
 		}
 	}
 	for _, fn := range listeners {
@@ -232,13 +283,10 @@ func (h *LiveOpsHub) lift(kind uint8, target string) bool {
 		delete(h.bans, k)
 	}
 	active := ok && entry.active(h.clock())
-	store := h.store
-	h.mu.Unlock()
-	if ok && store != nil {
-		if err := store.DeleteSanction(target, kind); err != nil {
-			h.RecordAntiCheatAlert(fmt.Sprintf("解除封禁/禁言记录失败（%s）：%v", target, err))
-		}
+	if ok {
+		h.persistSanctionLocked("delete sanction "+target, func(st progression.SanctionStore) error { return st.DeleteSanction(target, kind) })
 	}
+	h.mu.Unlock()
 	return active
 }
 
@@ -261,12 +309,11 @@ func (h *LiveOpsHub) activeSanction(target string, kind uint8) (string, bool) {
 	pruned := still && cur.createdAt.Equal(entry.createdAt) && !cur.active(now)
 	if pruned {
 		delete(h.bans, k)
+		// Pruned on the caller's goroutine (often a World tick): the store delete goes through the writer instead of blocking here.
+		t := entry.view.Target
+		h.persistSanctionLocked("prune sanction "+t, func(st progression.SanctionStore) error { return st.DeleteSanction(t, kind) })
 	}
-	store := h.store
 	h.mu.Unlock()
-	if pruned && store != nil {
-		_ = store.DeleteSanction(entry.view.Target, kind)
-	}
 	if still && !pruned && cur.active(now) {
 		return cur.view.Reason, true
 	}
@@ -374,7 +421,7 @@ func (h *LiveOpsHub) ReviewReport(idx int, ban bool) (protocol.PlayerReportView,
 	out := *rp
 	h.mu.Unlock()
 	if ban {
-		_, _ = h.sanction(0, out.Target, "举报核实："+out.Reason, 1440*time.Minute)
+		_, _ = h.sanction(0, out.Target, "举报核实："+out.Reason, 1440*time.Minute, false)
 	}
 	return out, true
 }
@@ -384,16 +431,28 @@ func (h *LiveOpsHub) BanPlayer(target, reason string, minutes uint16) protocol.B
 	if minutes == 0 {
 		minutes = 1440
 	}
-	rec, _ := h.BanPlayerFor(target, reason, time.Duration(minutes)*time.Minute)
+	// In-game GM commands run on a World goroutine: the write is queued, never waited for.
+	rec, _ := h.sanction(0, target, banReason(reason), time.Duration(minutes)*time.Minute, false)
 	return rec
 }
 
-// BanPlayerFor bans target for d (d <= 0 is permanent). The ban is applied even when persisting it fails; the error reports that it will not survive a restart.
-func (h *LiveOpsHub) BanPlayerFor(target, reason string, d time.Duration) (protocol.BanRecordView, error) {
+func banReason(reason string) string {
 	if strings.TrimSpace(reason) == "" {
-		reason = "违反游戏安全条例"
+		return "违反游戏安全条例"
 	}
-	return h.sanction(0, target, reason, d)
+	return reason
+}
+
+func muteReason(reason string) string {
+	if strings.TrimSpace(reason) == "" {
+		return "违规言论禁言"
+	}
+	return reason
+}
+
+// BanPlayerFor bans target for d (d <= 0 is permanent). The ban is applied even when persisting it fails; the error reports that the first write attempt failed (it keeps being retried). It waits for the write, so call it from operator tooling, not from a World tick.
+func (h *LiveOpsHub) BanPlayerFor(target, reason string, d time.Duration) (protocol.BanRecordView, error) {
+	return h.sanction(0, target, banReason(reason), d, true)
 }
 
 // UnbanPlayer removes an active ban for target.
@@ -406,16 +465,13 @@ func (h *LiveOpsHub) MutePlayer(target, reason string, minutes uint16) protocol.
 	if minutes == 0 {
 		minutes = 60
 	}
-	rec, _ := h.MutePlayerFor(target, reason, time.Duration(minutes)*time.Minute)
+	rec, _ := h.sanction(1, target, muteReason(reason), time.Duration(minutes)*time.Minute, false)
 	return rec
 }
 
 // MutePlayerFor mutes target for d (d <= 0 is permanent), with the same persistence contract as BanPlayerFor.
 func (h *LiveOpsHub) MutePlayerFor(target, reason string, d time.Duration) (protocol.BanRecordView, error) {
-	if strings.TrimSpace(reason) == "" {
-		reason = "违规言论禁言"
-	}
-	return h.sanction(1, target, reason, d)
+	return h.sanction(1, target, muteReason(reason), d, true)
 }
 
 // UnmutePlayer lifts an active chat mute for target.
@@ -618,9 +674,9 @@ func (w *World) handleOpsAction(p *playerState, arg uint8) {
 		notice = fmt.Sprintf("举报已受理 #%d：已举报【%s】（%s）", rp.ID, rp.Target, rp.Reason)
 
 	case arg == protocol.OpsActGMGold500:
-		p.profile.Gold += 500
-		p.profile.Achievements.Stats.TotalGoldEarned += 500
-		notice = "[GM] 已发放 +500 金币"
+		got := p.profile.CreditGold(500)
+		p.profile.Achievements.Stats.TotalGoldEarned += uint64(got)
+		notice = fmt.Sprintf("[GM] 已发放 +%d 金币", got)
 
 	case arg == protocol.OpsActGMCrystals500:
 		p.profile.EnsureEconomyInitialized()
@@ -713,23 +769,24 @@ func (w *World) markAllHumanProfilesDirty(notice string) {
 	}
 }
 
-// handleOpsChatCommand handles /gm, /report, and /redeem slash commands in HandleChat.
+// handleOpsChatCommand handles /gm, /report, and /redeem slash commands in HandleChat. Every reply goes to the asker only, except a GM's /gm announce, which is a public broadcast by design.
 func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protocol.ChatMessage, bool) {
 	hub := w.ensureOpsHub()
+	gmReply := func(text string) protocol.ChatMessage { return privateReplyFrom(p, "GM", text) }
 	if strings.HasPrefix(lower, "/redeem ") {
 		code := strings.TrimSpace(text[len("/redeem "):])
 		def, err := p.profile.RedeemGiftCode(code)
 		if err != nil {
-			return protocol.ChatMessage{Sender: "System", Text: err.Error(), System: true}, true
+			return privateSystemReply(p, err.Error()), true
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("兑换礼包码 %s 成功", def.Code))
-		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("兑换礼包码 %s 成功：%s", def.Code, def.Desc), System: true}, true
+		return privateSystemReply(p, fmt.Sprintf("兑换礼包码 %s 成功：%s", def.Code, def.Desc)), true
 	}
 	if strings.HasPrefix(lower, "/report ") {
 		parts := strings.Fields(strings.TrimSpace(text[len("/report "):]))
 		if len(parts) < 1 {
-			return protocol.ChatMessage{Sender: "System", Text: "用法：/report <玩家名> [原因]", System: true}, true
+			return privateSystemReply(p, "用法：/report <玩家名> [原因]"), true
 		}
 		reason := "疑似违规行为"
 		if len(parts) > 1 {
@@ -737,11 +794,11 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 		}
 		rp := hub.SubmitReport(p.name, parts[0], reason)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已提交举报 #%d", rp.ID))
-		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已受理举报 #%d：目标【%s】原因「%s」", rp.ID, rp.Target, rp.Reason), System: true}, true
+		return privateSystemReply(p, fmt.Sprintf("已受理举报 #%d：目标【%s】原因「%s」", rp.ID, rp.Target, rp.Reason)), true
 	}
 	if strings.HasPrefix(lower, "/gm ") || lower == "/gm" {
 		if !hub.IsGMName(p.name) {
-			return protocol.ChatMessage{Sender: "System", Text: "权限不足：仅授权 GM 可使用 /gm 指令", System: true}, true
+			return privateSystemReply(p, "权限不足：仅授权 GM 可使用 /gm 指令"), true
 		}
 		rest := ""
 		if len(text) > len("/gm") {
@@ -749,7 +806,7 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 		}
 		parts := strings.Fields(rest)
 		if len(parts) == 0 {
-			return protocol.ChatMessage{Sender: "System", Text: "GM指令：/gm gold <数> | crystals <数> | level | heal | announce <内容> | ban <名> <因> | unban <名> | mute <名> | unmute <名>", System: true}, true
+			return privateSystemReply(p, "GM指令：/gm gold <数> | crystals <数> | level | heal | announce <内容> | ban <名> <因> | unban <名> | mute <名> | unmute <名>"), true
 		}
 		sub := strings.ToLower(parts[0])
 		switch sub {
@@ -760,11 +817,11 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 					amt = v
 				}
 			}
-			p.profile.Gold += amt
+			amt = p.profile.CreditGold(amt)
 			p.profile.Achievements.Stats.TotalGoldEarned += uint64(amt)
 			w.persistProfile(p)
 			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%dG", amt))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已为 %s 发放 %d 金币", p.name, amt), System: true}, true
+			return gmReply(fmt.Sprintf("已为 %s 发放 %d 金币", p.name, amt)), true
 		case "crystals":
 			amt := 500
 			if len(parts) >= 2 {
@@ -776,24 +833,24 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 			p.profile.Economy.Crystals += amt
 			w.persistProfile(p)
 			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%d 结晶", amt))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已为 %s 发放 %d 星辉结晶", p.name, amt), System: true}, true
+			return gmReply(fmt.Sprintf("已为 %s 发放 %d 星辉结晶", p.name, amt)), true
 		case "level":
 			w.handleOpsAction(p, protocol.OpsActGMLevelUp)
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("角色已升至 Lv.%d", p.profile.Level), System: true}, true
+			return gmReply(fmt.Sprintf("角色已升至 Lv.%d", p.profile.Level)), true
 		case "heal":
 			w.handleOpsAction(p, protocol.OpsActGMFullHeal)
-			return protocol.ChatMessage{Sender: "GM", Text: "状态已全满恢复", System: true}, true
+			return gmReply("状态已全满恢复"), true
 		case "announce":
 			body := strings.TrimSpace(rest[len(parts[0]):])
 			if body == "" {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm announce <公告内容>", System: true}, true
+				return gmReply("用法：/gm announce <公告内容>"), true
 			}
 			an := hub.PostAnnouncement(2, "GM 全服广播", body)
 			w.markAllHumanProfilesDirty("[全服公告] " + an.Body)
 			return protocol.ChatMessage{Sender: "全服公告", Text: an.Body, System: true}, true
 		case "ban":
 			if len(parts) < 2 {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm ban <玩家名> [原因]", System: true}, true
+				return gmReply("用法：/gm ban <玩家名> [原因]"), true
 			}
 			reason := "GM 封禁处理"
 			if len(parts) > 2 {
@@ -801,29 +858,30 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 			}
 			rec := hub.BanPlayer(parts[1], reason, 1440)
 			w.markAllHumanProfilesDirty(fmt.Sprintf("已封禁 %s", rec.Target))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已封禁【%s】（%s）", rec.Target, rec.Reason), System: true}, true
+			return gmReply(fmt.Sprintf("已封禁【%s】（%s）", rec.Target, rec.Reason)), true
 		case "unban":
 			if len(parts) < 2 {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm unban <玩家名>", System: true}, true
+				return gmReply("用法：/gm unban <玩家名>"), true
 			}
 			hub.UnbanPlayer(parts[1])
 			w.markAllHumanProfilesDirty(fmt.Sprintf("已解封 %s", parts[1]))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已解除【%s】封禁", parts[1]), System: true}, true
+			return gmReply(fmt.Sprintf("已解除【%s】封禁", parts[1])), true
 		case "mute":
 			if len(parts) < 2 {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm mute <玩家名>", System: true}, true
+				return gmReply("用法：/gm mute <玩家名>"), true
 			}
 			rec := hub.MutePlayer(parts[1], "GM 禁言", 60)
 			w.markAllHumanProfilesDirty(fmt.Sprintf("已禁言 %s", rec.Target))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已禁言【%s】60 分钟", rec.Target), System: true}, true
+			return gmReply(fmt.Sprintf("已禁言【%s】60 分钟", rec.Target)), true
 		case "unmute":
 			if len(parts) < 2 {
-				return protocol.ChatMessage{Sender: "GM", Text: "用法：/gm unmute <玩家名>", System: true}, true
+				return gmReply("用法：/gm unmute <玩家名>"), true
 			}
 			hub.UnmutePlayer(parts[1])
 			w.markAllHumanProfilesDirty(fmt.Sprintf("已解除禁言 %s", parts[1]))
-			return protocol.ChatMessage{Sender: "GM", Text: fmt.Sprintf("已解除【%s】禁言", parts[1]), System: true}, true
+			return gmReply(fmt.Sprintf("已解除【%s】禁言", parts[1])), true
 		}
+		return gmReply("未知 GM 指令：" + sub), true
 	}
 	return protocol.ChatMessage{}, false
 }

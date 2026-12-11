@@ -20,6 +20,13 @@ const (
 	CueTaunt
 	CuePhase
 	CueLoot
+	CuePlayerHurt
+	CueDodge
+	CueCastFail
+	CueAchievement
+	CueHoTTick
+	CueDoTTick
+	CueAbsorb
 	cueCount
 )
 
@@ -33,28 +40,66 @@ func AllCues() []CueKind {
 		CueTaunt,
 		CuePhase,
 		CueLoot,
+		CuePlayerHurt,
+		CueDodge,
+		CueCastFail,
+		CueAchievement,
+		CueHoTTick,
+		CueDoTTick,
+		CueAbsorb,
 	}
 }
 
 // ClipBytes synthesizes a self-contained 16-bit mono PCM WAV file for cue.
 func ClipBytes(cue CueKind) []byte {
+	return encodeWAV(cueSamples(cue))
+}
+
+// cueSamples renders cue and applies a short edge fade so every clip starts and ends on silence (no click when a voice starts, stops, or retriggers).
+func cueSamples(cue CueKind) []float64 {
+	var s []float64
 	switch cue {
-	case CueHit:
-		return encodeWAV(synthHit())
 	case CueHeal:
-		return encodeWAV(synthHeal())
+		s = synthHeal()
 	case CueInterrupt:
-		return encodeWAV(synthInterrupt())
+		s = synthInterrupt()
 	case CueDispel:
-		return encodeWAV(synthDispel())
+		s = synthDispel()
 	case CueTaunt:
-		return encodeWAV(synthTaunt())
+		s = synthTaunt()
 	case CuePhase:
-		return encodeWAV(synthPhase())
+		s = synthPhase()
 	case CueLoot:
-		return encodeWAV(synthLoot())
+		s = synthLoot()
+	case CuePlayerHurt:
+		s = synthPlayerHurt()
+	case CueDodge:
+		s = synthDodge()
+	case CueCastFail:
+		s = synthCastFail()
+	case CueAchievement:
+		s = synthAchievement()
+	case CueHoTTick:
+		s = synthHoTTick()
+	case CueDoTTick:
+		s = synthDoTTick()
+	case CueAbsorb:
+		s = synthAbsorb()
 	default:
-		return encodeWAV(synthHit())
+		s = synthHit()
+	}
+	fadeEdges(s, sampleRate/1000, sampleRate*6/1000)
+	return s
+}
+
+// fadeEdges applies linear fades of in and out samples to the start and end of s, forcing the first and last sample to exactly zero.
+func fadeEdges(s []float64, in, out int) {
+	n := len(s)
+	for i := 0; i < in && i < n; i++ {
+		s[i] *= float64(i) / float64(in)
+	}
+	for i := 0; i < out && i < n; i++ {
+		s[n-1-i] *= float64(i) / float64(out)
 	}
 }
 
@@ -169,6 +214,144 @@ func synthLoot() []float64 {
 			v += atk * math.Exp(-lt*8.5) * (math.Sin(2*math.Pi*f*lt) + 0.25*math.Sin(4*math.Pi*f*lt))
 		}
 		out[i] = 0.32 * v
+	}
+	return out
+}
+
+// synthPlayerHurt is a dull low thud with a short muffled noise grunt, deliberately darker than the outgoing CueHit so taking damage reads differently from dealing it.
+func synthPlayerHurt() []float64 {
+	n := sampleRate * 180 / 1000
+	out := make([]float64, n)
+	var noise uint32 = 0x2468ace1
+	lp := 0.0
+	for i := range n {
+		t := float64(i) / sampleRate
+		env := math.Min(1.0, t/0.004) * math.Exp(-t*17.0)
+		freq := 150.0*math.Exp(-t*10.0) + 48.0
+		body := math.Sin(2 * math.Pi * freq * t)
+		noise = noise*1664525 + 1013904223
+		nz := float64(int32(noise)) / float64(1<<31)
+		lp += 0.08 * (nz - lp) // one-pole low-pass keeps the noise muffled
+		out[i] = 0.6 * env * (body + 1.4*lp)
+	}
+	return out
+}
+
+// synthDodge is an airy band-limited noise whoosh that swells and fades with a rising filter sweep.
+func synthDodge() []float64 {
+	n := sampleRate * 200 / 1000
+	out := make([]float64, n)
+	var noise uint32 = 0x13579bdf
+	lp, prev := 0.0, 0.0
+	for i := range n {
+		t := float64(i) / sampleRate
+		x := t / 0.2
+		env := math.Sin(math.Pi * x) // smooth swell, zero at both ends
+		cut := 0.04 + 0.30*x         // filter opens as the dash travels
+		noise = noise*1664525 + 1013904223
+		nz := float64(int32(noise)) / float64(1<<31)
+		lp += cut * (nz - lp)
+		hp := lp - prev
+		prev = lp
+		out[i] = 0.45 * env * (0.6*lp + 1.6*hp)
+	}
+	return out
+}
+
+// synthCastFail is a short descending square-ish buzz (two pulses) signalling an ability could not be used.
+func synthCastFail() []float64 {
+	n := sampleRate * 170 / 1000
+	out := make([]float64, n)
+	for i := range n {
+		t := float64(i) / sampleRate
+		gate := 1.0
+		if t > 0.07 && t < 0.09 {
+			gate = 0
+		}
+		env := math.Min(1.0, t/0.005) * math.Exp(-t*9.0) * gate
+		freq := 220.0 - 60.0*(t/0.17)
+		v := math.Tanh(3.0 * math.Sin(2*math.Pi*freq*t))
+		out[i] = 0.22 * env * v
+	}
+	return out
+}
+
+// synthAchievement is a bright rising major fanfare (G4 C5 E5 then a sustained C6 chord) for achievements and milestones.
+func synthAchievement() []float64 {
+	n := sampleRate * 720 / 1000
+	out := make([]float64, n)
+	steps := [3]float64{392.00, 523.25, 659.25}
+	final := [3]float64{523.25, 659.25, 1046.50}
+	for i := range n {
+		t := float64(i) / sampleRate
+		var v float64
+		for idx, f := range steps {
+			start := float64(idx) * 0.09
+			if t < start {
+				continue
+			}
+			lt := t - start
+			atk := math.Min(1.0, lt/0.006)
+			v += atk * math.Exp(-lt*10.0) * (math.Sin(2*math.Pi*f*lt) + 0.3*math.Sin(4*math.Pi*f*lt))
+		}
+		if t >= 0.27 {
+			lt := t - 0.27
+			atk := math.Min(1.0, lt/0.012)
+			tail := math.Min(1.0, float64(n-i)/(0.05*sampleRate))
+			for _, f := range final {
+				v += 0.7 * atk * tail * math.Exp(-lt*3.2) * (math.Sin(2*math.Pi*f*lt) + 0.2*math.Sin(6*math.Pi*f*lt))
+			}
+		}
+		out[i] = 0.15 * v
+	}
+	return out
+}
+
+// synthHoTTick is a tiny soft high chime for periodic heal-over-time ticks; it is played at low volume.
+func synthHoTTick() []float64 {
+	n := sampleRate * 120 / 1000
+	out := make([]float64, n)
+	for i := range n {
+		t := float64(i) / sampleRate
+		env := math.Min(1.0, t/0.01) * math.Exp(-t*26.0)
+		v := math.Sin(2*math.Pi*1318.5*t) + 0.4*math.Sin(2*math.Pi*1975.5*t)
+		out[i] = 0.3 * env * v
+	}
+	return out
+}
+
+// synthDoTTick is a short soft low sizzle for periodic damage-over-time ticks; it is played at low volume.
+func synthDoTTick() []float64 {
+	n := sampleRate * 110 / 1000
+	out := make([]float64, n)
+	var noise uint32 = 0x0badf00d
+	prev := 0.0
+	for i := range n {
+		t := float64(i) / sampleRate
+		env := math.Min(1.0, t/0.006) * math.Exp(-t*30.0)
+		noise = noise*1664525 + 1013904223
+		nz := float64(int32(noise)) / float64(1<<31)
+		hp := nz - prev
+		prev = nz
+		body := math.Sin(2 * math.Pi * (180.0 - 300.0*t) * t)
+		out[i] = 0.32 * env * (body + 0.35*hp)
+	}
+	return out
+}
+
+// synthAbsorb is a glassy shield "ting" (inharmonic bell partials) for damage soaked by an absorb shield.
+func synthAbsorb() []float64 {
+	n := sampleRate * 240 / 1000
+	out := make([]float64, n)
+	partials := [3]float64{880.0, 2376.0, 3520.0}
+	for i := range n {
+		t := float64(i) / sampleRate
+		atk := math.Min(1.0, t/0.003)
+		var v float64
+		for idx, f := range partials {
+			v += math.Sin(2*math.Pi*f*t) * math.Exp(-t*(12.0+float64(idx)*10.0)) / float64(idx+1)
+		}
+		out[i] = 0.34 * atk * v
 	}
 	return out
 }

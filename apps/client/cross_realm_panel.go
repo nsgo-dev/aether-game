@@ -39,8 +39,7 @@ func listingRoleCounts(l progression.CrossRealmListingDef) (tanks, healers, dps 
 	return tanks, healers, dps
 }
 
-// crossRealmTabView renders Tab 2 of the Matchmaking Hub: Cross-Realm Premade Group
-// Finder & Recruitment Board across all 5 connected realms.
+// crossRealmTabView renders Tab 2 of the Matchmaking Hub: the AI practice squads. The listings are fixed AI-companion groups (progression.CrossRealmListings) and there is no real cross-realm directory, so the tab shows no realm, ping, or recruitment claims.
 func (a *clientApp) crossRealmTabView() core.Node {
 	catLabels := [4]string{"全部队伍", "五人地下城", "史诗 M+", "十人团本"}
 	catPills := make([]core.Node, len(catLabels))
@@ -85,7 +84,6 @@ func (a *clientApp) crossRealmTabView() core.Node {
 	for i, l := range progression.CrossRealmListings {
 		idx := i
 		item := l
-		rBg, rBdr, rFg := realmAccentColor(item.Realm)
 		tanks, healers, dps := listingRoleCounts(item)
 		capSize := 5
 		if item.IsRaid {
@@ -96,10 +94,6 @@ func (a *clientApp) crossRealmTabView() core.Node {
 			diffTag = fmt.Sprintf("史诗 M+%d", item.KeyLevel)
 		}
 		diffAccent := core.RGB(data.DifficultyByID(item.TargetDiff).AccentRGB)
-		pingCol := core.RGB(0x15803d)
-		if item.PingMs >= 32 {
-			pingCol = core.RGB(0xb45309)
-		}
 
 		listingCards[i] = core.Show{
 			When: func() bool {
@@ -150,18 +144,6 @@ func (a *clientApp) crossRealmTabView() core.Node {
 										},
 										core.View{
 											Style: core.Style{
-												Background:   rBg,
-												BorderWidth:  1,
-												BorderColor:  rBdr,
-												CornerRadius: 999,
-												Padding:      core.Symmetric(1, 7),
-											},
-											Children: []core.Node{
-												core.Text{Content: item.Realm, Style: core.Style{Color: rFg, FontSize: 9.5, FontWeight: core.FontWeightBold}},
-											},
-										},
-										core.View{
-											Style: core.Style{
 												Background:   aeCreamSelBg,
 												BorderWidth:  1,
 												BorderColor:  diffAccent,
@@ -172,10 +154,6 @@ func (a *clientApp) crossRealmTabView() core.Node {
 												core.Text{Content: diffTag, Style: core.Style{Color: diffAccent, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 											},
 										},
-										core.Text{
-											Content: fmt.Sprintf("%dms", item.PingMs),
-											Style:   core.Style{Color: pingCol, FontSize: 10, FontWeight: core.FontWeightBold},
-										},
 									},
 								},
 								core.Text{
@@ -183,8 +161,8 @@ func (a *clientApp) crossRealmTabView() core.Node {
 									Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 								},
 								core.Text{
-									Content: fmt.Sprintf("队长：%s-%s · 目标：%s · 人数 %d/%d（%d坦 %d奶 %d攻）· 分配：%s",
-										item.Leader, item.Realm, dungeonWingShortName(item.TargetWing),
+									Content: fmt.Sprintf("AI 队长：%s · 目标：%s · 人数 %d/%d（%d坦 %d奶 %d攻）· 分配：%s",
+										item.Leader, dungeonWingShortName(item.TargetWing),
 										len(item.Members), capSize, tanks, healers, dps, zhPartyLootMode(item.LootMode)),
 									Style: core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
 								},
@@ -220,7 +198,7 @@ func (a *clientApp) crossRealmTabView() core.Node {
 										if pv := a.activeParty(); pv != nil && pv.Name == item.Title {
 											return "已在队 ✓"
 										}
-										return "跨服入队"
+										return "加入练习"
 									},
 									Style: core.Style{Color: aeNavyIvory, FontSize: 11, FontWeight: core.FontWeightBold},
 								},
@@ -236,7 +214,7 @@ func (a *clientApp) crossRealmTabView() core.Node {
 		TestID: "lfg-xrealm-view",
 		Style:  core.Style{Gap: 8},
 		Children: []core.Node{
-			// Top Cross-Realm Squad Control Bar
+			// Top practice squad control bar
 			core.View{
 				Style: core.Style{
 					Direction:      core.Row,
@@ -258,7 +236,7 @@ func (a *clientApp) crossRealmTabView() core.Node {
 								ContentFunc: func() string {
 									pv := a.activeParty()
 									if pv == nil {
-										return fmt.Sprintf("本服：%s · 未组队（选择下方跨服队伍入队，或发布跨服招募）", progression.LocalRealmName)
+										return "未组队（可加入下方 AI 练习小队）"
 									}
 									capSize := 5
 									kind := "5人队"
@@ -266,22 +244,19 @@ func (a *clientApp) crossRealmTabView() core.Node {
 										capSize = 10
 										kind = "10人团"
 									}
-									xTag := "[本服]"
+									xTag := "[队伍]"
 									if pv.CrossRealm {
-										xTag = "[跨服]"
+										xTag = "[AI 练习]"
 									}
-									listTag := ""
-									if pv.ListedCrossRealm {
-										listTag = " · 跨服招募中"
-									}
-									return fmt.Sprintf("%s %s · %s %d/%d · %s[%s]%s",
+									return fmt.Sprintf("%s %s · %s %d/%d · %s[%s]",
 										xTag, pv.Name, kind, len(pv.Members)+1, capSize,
-										dungeonWingShortName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff), listTag)
+										dungeonWingShortName(pv.TargetWing), dungeonDifficultyLabel(pv.TargetDiff))
 								},
 								Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightBold},
 							},
 							core.Text{
-								Content: "支持聊天框输入 /invite 玩家名-服务器 直接跨服邀请 · 5 大战区实时互通",
+								TestID:  "xr-invite-hint",
+								Content: "聊天框输入 /invite 角色名 邀请玩家入队",
 								Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 9.5},
 							},
 						},
@@ -289,46 +264,7 @@ func (a *clientApp) crossRealmTabView() core.Node {
 					core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
-							base.Button{
-								TestID:  "xr-toggle-list-btn",
-								OnPress: func(core.PressEvent) { a.sendPartyCmd(protocol.PartyActToggleXList) },
-								StyleFunc: func() core.Style {
-									listed := false
-									if pv := a.activeParty(); pv != nil && pv.ListedCrossRealm {
-										listed = true
-									}
-									bg := aeCreamCard
-									bdr := aeGoldBorder
-									if listed {
-										bg = core.RGB(0x15803d)
-										bdr = core.RGB(0x166534)
-									}
-									return core.Style{
-										Background:   bg,
-										BorderWidth:  1,
-										BorderColor:  bdr,
-										CornerRadius: 999,
-										Padding:      core.Symmetric(6, 11),
-									}
-								},
-								Children: []core.Node{
-									core.Text{
-										ContentFunc: func() string {
-											if pv := a.activeParty(); pv != nil && pv.ListedCrossRealm {
-												return "取消招募"
-											}
-											return "发布跨服招募"
-										},
-										StyleFunc: func() core.Style {
-											col := aeNavy
-											if pv := a.activeParty(); pv != nil && pv.ListedCrossRealm {
-												col = core.RGB(0xffffff)
-											}
-											return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
-										},
-									},
-								},
-							},
+							// No "publish recruitment" button: no player directory reads the listing (PartyActToggleXList only flips a flag nobody browses).
 							base.Button{
 								TestID:  "xr-autofill-btn",
 								OnPress: func(core.PressEvent) { a.sendPartyCmd(protocol.PartyActXRealmFill) },
@@ -340,7 +276,7 @@ func (a *clientApp) crossRealmTabView() core.Node {
 									Padding:      core.Symmetric(6, 11),
 								},
 								Children: []core.Node{
-									core.Text{Content: "跨服补员", Style: core.Style{Color: aeNavyIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "AI 补员", Style: core.Style{Color: aeNavyIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{
@@ -387,7 +323,7 @@ func (a *clientApp) crossRealmTabView() core.Node {
 					},
 				},
 			},
-			// Category Filter Bar + Connected Realms Tag
+			// Category filter bar
 			core.View{
 				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 				Children: []core.Node{
@@ -396,12 +332,12 @@ func (a *clientApp) crossRealmTabView() core.Node {
 						Children: catPills,
 					},
 					core.Text{
-						Content: "互联战区：晨曦之境 · 风鸣群岛 · 龙脊雪域 · 星陨之巅 · 翡翠圣域",
+						Content: "队员均为 AI 同伴",
 						Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
 					},
 				},
 			},
-			// Scrollable Cross-Realm Premade Group Directory
+			// Scrollable AI practice squad list
 			core.Scroll{
 				TestID: "xr-listing-scroll",
 				Style:  core.Style{Height: core.Pt(315)},

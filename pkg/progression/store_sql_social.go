@@ -194,4 +194,51 @@ func (s *SQLStore) ListFriendLinks() ([]FriendLink, error) {
 	return out, nil
 }
 
+// SaveSocialPending implements SocialStore.
+func (s *SQLStore) SaveSocialPending(p SocialPending) error {
+	if p.Kind == "" || p.Target == "" {
+		return errors.New("progression: social pending row needs a kind and a target")
+	}
+	payload := p.Payload
+	if len(payload) == 0 {
+		payload = json.RawMessage("null")
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO social_pending (kind, target, created_at, payload) VALUES (?, ?, ?, ?)
+ON CONFLICT(kind, target) DO UPDATE SET created_at = excluded.created_at, payload = excluded.payload`), p.Kind, p.Target, p.CreatedAt, string(payload)); err != nil {
+		return fmt.Errorf("progression: save social pending %s/%q: %w", p.Kind, p.Target, err)
+	}
+	return nil
+}
+
+// DeleteSocialPending implements SocialStore.
+func (s *SQLStore) DeleteSocialPending(kind, target string) error {
+	if _, err := s.db.Exec(s.dialect.rebind(`DELETE FROM social_pending WHERE kind = ? AND target = ?`), kind, target); err != nil {
+		return fmt.Errorf("progression: delete social pending %s/%q: %w", kind, target, err)
+	}
+	return nil
+}
+
+// ListSocialPending implements SocialStore.
+func (s *SQLStore) ListSocialPending() ([]SocialPending, error) {
+	rows, err := s.db.Query(`SELECT kind, target, created_at, payload FROM social_pending ORDER BY kind ASC, target ASC`)
+	if err != nil {
+		return nil, fmt.Errorf("progression: list social pending: %w", err)
+	}
+	defer rows.Close()
+	var out []SocialPending
+	for rows.Next() {
+		var p SocialPending
+		var raw []byte
+		if err := rows.Scan(&p.Kind, &p.Target, &p.CreatedAt, &raw); err != nil {
+			return nil, fmt.Errorf("progression: list social pending: %w", err)
+		}
+		p.Payload = json.RawMessage(raw)
+		out = append(out, p)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("progression: list social pending: %w", err)
+	}
+	return out, nil
+}
+
 var _ SocialStore = (*SQLStore)(nil)

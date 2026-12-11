@@ -38,3 +38,12 @@ items:
     price: 90
   - item: gem-diamond
     price: 160
+  # Appended so existing CmdBuyItem indices stay stable. Gear is priced at twice its rarity sell price, so listing it does not change what the merchant pays back.
+  - item: moonsilk-shirt
+    price: 48
+  - item: crescent-pendant
+    price: 170
+  - item: silverwing-boots
+    price: 170
+  - item: mithril-bracers
+    price: 170

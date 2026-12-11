@@ -23,7 +23,7 @@ const (
 const (
 	// MaxInstanceHumans caps how many humans one instance request moves (a full 10-player raid).
 	MaxInstanceHumans = 10
-	// instanceAssembleSec is how long a new instance waits for expected party members whose saves are still loading before it starts without them.
+	// instanceAssembleSec is how long a new instance waits for expected party members whose saves are still loading before it starts without them. Members the server knows will not arrive are dropped earlier through DropExpected.
 	instanceAssembleSec = 15.0
 	// transferTimeoutSec clears a player's pending room move when the server never carried it out, so the player can act (and retry) again.
 	transferTimeoutSec = 10.0
@@ -31,6 +31,14 @@ const (
 	hubPortalRetrySec = 3.0
 	// worldChatCooldownSec is the minimum gap between one player's world-channel lines.
 	worldChatCooldownSec = 2.0
+	// chatBurstLines is how many chat lines (say, channels and slash commands) one player may send back to back before the per-player flood limit applies.
+	chatBurstLines = 5
+	// chatRefillSec is how long one spent chat line takes to come back once the burst is used up.
+	chatRefillSec = 1.0
+	// whisperTargetCooldownSec is the minimum gap between two whispers from one player to the same target.
+	whisperTargetCooldownSec = 1.0
+	// maxWhisperCooldownTargets bounds the per-player map of recent whisper targets.
+	maxWhisperCooldownTargets = 32
 )
 
 // InstanceSpec describes the run a new instance room starts once its party has arrived.
@@ -73,6 +81,55 @@ type playerShardState struct {
 	hubDifficulty uint8 // difficulty this player selected in a hub shard for their next instance
 	portalTryTick uint64
 	worldChatTick uint64 // 1 + the tick of this player's last world-channel line (0 = never)
+	// chatTokens is the per-player chat flood bucket: up to chatBurstLines lines, refilled one line per chatRefillSec since chatRefillTick. chatBucketInit marks it as filled once.
+	chatTokens     float64
+	chatRefillTick uint64
+	chatBucketInit bool
+	// whisperTicks maps a whisper target's canonical name to 1 + the tick of this player's last whisper to it.
+	whisperTicks map[string]uint64
+}
+
+// takeChatToken spends one line of p's chat flood bucket and reports whether p may send another chat line now.
+func (w *World) takeChatToken(p *playerState) bool {
+	st := &p.shard
+	if !st.chatBucketInit {
+		st.chatBucketInit = true
+		st.chatTokens = chatBurstLines
+		st.chatRefillTick = w.tick
+	}
+	if w.tick > st.chatRefillTick {
+		st.chatTokens = min(chatBurstLines, st.chatTokens+float64(w.tick-st.chatRefillTick)/float64(w.secToTicks(chatRefillSec)))
+		st.chatRefillTick = w.tick
+	}
+	if st.chatTokens < 1 {
+		return false
+	}
+	st.chatTokens--
+	return true
+}
+
+// allowWhisperTo reports whether p may whisper target now, recording the whisper when it may: one player can reach the same target at most once per whisperTargetCooldownSec.
+func (w *World) allowWhisperTo(p *playerState, target string) bool {
+	canon := progression.CanonicalName(target)
+	cooldown := uint64(w.secToTicks(whisperTargetCooldownSec))
+	st := &p.shard
+	if last, ok := st.whisperTicks[canon]; ok && w.tick-(last-1) < cooldown {
+		return false
+	}
+	if st.whisperTicks == nil {
+		st.whisperTicks = make(map[string]uint64, 4)
+	}
+	if len(st.whisperTicks) >= maxWhisperCooldownTargets {
+		for k, last := range st.whisperTicks {
+			if w.tick-(last-1) >= cooldown {
+				delete(st.whisperTicks, k)
+			}
+		}
+	}
+	if len(st.whisperTicks) < maxWhisperCooldownTargets {
+		st.whisperTicks[canon] = w.tick + 1
+	}
+	return true
 }
 
 // SetRole makes w a hub shard or keeps the standalone single-room behavior. Use SetInstance for instance rooms.
@@ -108,6 +165,16 @@ func (w *World) SetInstance(spec InstanceSpec) {
 	w.difficulty = spec.Difficulty % data.DifficultyCount
 	w.forceFiveMan = spec.ForceFiveMan
 	w.syncBots()
+}
+
+// DropExpected stops a pending instance from waiting for the named party members (compared canonically), for example because they disconnected or their room move was cancelled; the run starts on the next Step once every remaining expected member is seated.
+func (w *World) DropExpected(names ...string) {
+	if w.shard.role != RoleInstance || !w.shard.pending {
+		return
+	}
+	for _, name := range names {
+		delete(w.shard.expected, progression.CanonicalName(name))
+	}
 }
 
 // InstancePending reports whether an instance is still waiting for its party.
@@ -202,6 +269,10 @@ func (w *World) requestInstance(wing uint8) bool {
 	if leader.shard.transferTicks > 0 {
 		return false
 	}
+	if notice := w.partyEntryRefusal(leader); notice != "" {
+		w.markProfileDirty(leader.peerID, notice)
+		return false
+	}
 	if block := w.runEntryBlock(leader, wing, w.difficulty); block != "" {
 		w.notifyRunBlocked(leader, block)
 		return false
@@ -227,6 +298,31 @@ func (w *World) requestInstance(wing uint8) bool {
 	t.Spec = spec
 	w.shard.transfers = append(w.shard.transfers, t)
 	return true
+}
+
+// partyEntryRefusal returns why actor may not open an instance for its group, or "" when actor may: a solo player or the party leader leads the run, while a party member (of a leader seated in this World, or of a group-finder group led from elsewhere) must wait for the leader, so a member never splits off into a solo instance.
+func (w *World) partyEntryRefusal(actor *playerState) string {
+	// Real parties (formed by /invite + /accept) are led by whoever the SocialHub registry names: every member's profile mirrors the whole party, so the profile alone would make each member look like its own leader.
+	if leader := w.social().PartyLeaderName(actor.name); leader != "" && progression.CanonicalName(leader) != progression.CanonicalName(actor.name) {
+		if w.humanSeated(leader) {
+			return "只有队长可以带队进入副本"
+		}
+		return "队长不在当前分线"
+	}
+	if leader := w.partyLeaderOf(actor); leader != nil {
+		if leader != actor {
+			return "只有队长可以带队进入副本"
+		}
+		return ""
+	}
+	_, lfgLeader := w.social().LFGGroup(actor.name)
+	if lfgLeader == "" || progression.CanonicalName(lfgLeader) == progression.CanonicalName(actor.name) {
+		return ""
+	}
+	if w.humanSeated(lfgLeader) {
+		return "只有队长可以带队进入副本"
+	}
+	return "队长不在当前分线"
 }
 
 // partyPeersInRoom returns leader followed by the humans of leader's party who are in this World and not already moving, capped at MaxInstanceHumans.
@@ -382,6 +478,12 @@ func (w *World) PartyRoster(peer netplay.PeerID) []string {
 }
 
 func (w *World) partyLeaderOf(p *playerState) *playerState {
+	// The registry knows who leads a real party; a member's own profile mirror lists every mate and would make it its own leader.
+	if leader := w.social().PartyLeaderName(p.name); leader != "" && progression.CanonicalName(leader) != progression.CanonicalName(p.name) {
+		if q := w.humanByName(leader); q != nil && q.profile != nil {
+			return q
+		}
+	}
 	if p.profile != nil && p.profile.Party.Active && len(p.profile.Party.Members) > 0 {
 		return p
 	}
@@ -416,7 +518,12 @@ func (w *World) humanSeated(name string) bool {
 
 // privateSystemReply is a system line the server delivers only to p (a whisper-channel system message addressed to p).
 func privateSystemReply(p *playerState, text string) protocol.ChatMessage {
-	return protocol.ChatMessage{Sender: "System", Text: text, System: true, Channel: protocol.ChatChannelWhisper, Target: p.name}
+	return privateReplyFrom(p, "System", text)
+}
+
+// privateReplyFrom is privateSystemReply with a custom system sender label (for example "GM" or "荣耀殿堂").
+func privateReplyFrom(p *playerState, sender, text string) protocol.ChatMessage {
+	return protocol.ChatMessage{Sender: sender, Text: text, System: true, Channel: protocol.ChatChannelWhisper, Target: p.name}
 }
 
 // routeChannelChat turns a party, world or whisper line into a channel-tagged message the server routes beyond the room. A line selects its channel either through ChatMessage.Channel or through a slash prefix: "/p <text>" (party), "/world <text>" or "/1 <text>" (world), "/w <name> <text>", "/whisper ..." or "/tell ..." (whisper). It reports false for ordinary say-channel lines.
@@ -467,6 +574,9 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 		}
 		if progression.CanonicalName(target) == progression.CanonicalName(p.name) {
 			return privateSystemReply(p, "不能密语自己"), true
+		}
+		if !w.allowWhisperTo(p, target) {
+			return privateSystemReply(p, "对同一玩家的密语过于频繁，请稍后再试"), true
 		}
 		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWhisper, Target: target}, true
 	}

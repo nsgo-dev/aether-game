@@ -787,16 +787,19 @@ func TestLobbyFaceCustomizationSyncsToServer(t *testing.T) {
 		t.Fatal("expected customize-panel to open and switch Lobby camera to Face Close-Up")
 	}
 
-	// Pick High Ponytail (3), Sakura Pink hair (6), Amber Gold eyes (1), Starlight eye style (3), Crimson outfit (4), larger eyes (3).
+	// Pick High Ponytail (3), Sakura Pink hair (6), Amber Gold eyes (1), Starlight eye style (3), the 翡翠林语 outfit (catalog 3, unlocked by default), larger eyes (3). Creation offers only default-unlocked outfits, so the locked 星落礼服 (4) is not a swatch.
+	if app.Exists("id:cust-outfit-4") {
+		t.Fatal("character creation must not offer the locked 星落礼服 outfit")
+	}
 	app.Press("id:cust-hair-3")
 	app.Press("id:cust-haircol-6")
 	app.Press("id:cust-eyecol-1")
 	app.Press("id:cust-eyestyle-3")
-	app.Press("id:cust-outfit-4")
+	app.Press("id:cust-outfit-3")
 	app.Press("id:cust-eyesize-inc")
 	app.Advance(time.Second / 30)
 
-	want := protocol.Appearance{HairStyle: 3, HairColor: 6, EyeColor: 1, EyeStyle: 3, EyeSize: 3, SkinTone: 0, OutfitColor: 4, BodyScale: 2}
+	want := protocol.Appearance{HairStyle: 3, HairColor: 6, EyeColor: 1, EyeStyle: 3, EyeSize: 3, SkinTone: 0, OutfitColor: 3, BodyScale: 2}
 	if got := state.lobbyAppearance.Get(); got != want {
 		t.Fatalf("lobbyAppearance = %+v, want %+v", got, want)
 	}
@@ -907,7 +910,15 @@ func TestLobbyCreateSaveAndAutoRestoreAcrossRestart(t *testing.T) {
 		t.Fatal("expected 返回列表 to return to Character Select with saved hero selected")
 	}
 
-	// Delete the last saved character -> DB is empty and Lobby transitions back to Character Creation.
+	// Delete the last saved character -> DB is empty and Lobby transitions back to Character Creation. A single press only arms the delete.
+	app2.Press("id:lobby-delete-char")
+	app2.Advance(time.Second / 30)
+	if len(s2.savedChars.Get().items) != 1 {
+		t.Fatalf("a single 删除角色 press must not delete, got %d saved chars", len(s2.savedChars.Get().items))
+	}
+	if got := app2.Find("id:lobby-delete-char-label").Text; got != "再次点击确认删除「星落剑士」" {
+		t.Fatalf("armed delete label = %q", got)
+	}
 	app2.Press("id:lobby-delete-char")
 	app2.Advance(time.Second / 30)
 	if len(s2.savedChars.Get().items) != 0 {
@@ -1416,10 +1427,24 @@ func TestEntryFlowLauncherLoginServersAndLoading(t *testing.T) {
 	if app.Find("id:screen-launcher") == nil {
 		t.Fatal("expected Launcher screen on startAtLauncher startup")
 	}
+	// The launcher shows the real build version and no invented patch notes, news, or install size.
+	if got := app.Find("id:launcher-version").Text; got != "v"+clientBuildVersion {
+		t.Fatalf("launcher version = %q, want v%s", got, clientBuildVersion)
+	}
+	for _, txt := range app.Texts() {
+		for _, fake := range []string{"v3.2", "3.2「", "42.8 GB", "潮汐回响", "星落之夜", "资源校验", "国际服", "新版本"} {
+			if strings.Contains(txt, fake) {
+				t.Fatalf("launcher still shows fabricated content %q in %q", fake, txt)
+			}
+		}
+	}
 	app.Press("id:launcher-start-btn")
 	app.Advance(time.Second / 30)
 	if app.Find("id:screen-login") == nil {
 		t.Fatal("expected Login screen after clicking Start Game")
+	}
+	if got := app.Find("id:login-version").Text; got != "v"+clientBuildVersion {
+		t.Fatalf("login version = %q, want v%s", got, clientBuildVersion)
 	}
 	app.Press("id:login-submit-btn")
 	app.Advance(time.Second / 30)
@@ -1506,6 +1531,9 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 		t.Fatal("expected Social modal to open")
 	}
 	app.Press("id:social-tab-2")
+	app.Advance(time.Second / 30)
+	// No letter is preselected (there is no index-0 fallback): pick the welcome letter first.
+	app.Press("id:mail-row-0")
 	app.Advance(time.Second / 30)
 	app.Press("id:mail-claim-btn")
 	waitForEcon(func() bool { return state.crystals.Get() == crystalsBefore+300 }, "server mail +300 crystals claim")
@@ -1746,8 +1774,8 @@ func TestWardrobeDressUpGearVisualsAndShopUnlock(t *testing.T) {
 	waitFor(func() bool {
 		prof := state.profileSig.Get()
 		ap := state.activeAppearance()
-		return prof.UnlockedOutfits&(1<<4) != 0 && ap.OutfitColor == 4 && ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
-	}, "shop unlock and equip of 星落礼服")
+		return prof.UnlockedOutfits&(1<<4) != 0 && ap.OutfitColor == 4 && ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0 && state.crystals.Get() != crystalsBefore
+	}, "shop unlock and equip of 星落礼服 with the server's crystal balance")
 	if got := state.crystals.Get(); got != crystalsBefore-600 {
 		t.Fatalf("expected 600 crystals deducted for 星落礼服: before=%d after=%d", crystalsBefore, got)
 	}
@@ -2768,8 +2796,8 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return state.hasSnap && p != nil && len(p.Quests) == 20
-	}, "initial profile sync with 20 quests")
+		return state.hasSnap && p != nil && len(p.Quests) == 24
+	}, "initial profile sync with 24 quests")
 
 	// 1. Live HUD Quest Tracker displays real active Main Story + live tracked Daily/World rows.
 	vm := state.hud.Get()
@@ -2996,6 +3024,25 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 	if app.Find("id:lfg-xrealm-view") == nil || app.Find("id:xr-listing-0") == nil || app.Find("id:xr-listing-3") == nil {
 		t.Fatal("expected Cross-Realm premade group board with listings")
 	}
+	// The listings are AI practice squads: no realm chips, pings, or cross-realm directory claims.
+	for _, txt := range app.Texts() {
+		for _, banned := range []string{"战区", "实时互通", "-服务器", "跨服招募", "跨服入队"} {
+			if strings.Contains(txt, banned) {
+				t.Fatalf("practice squad tab still claims a cross-realm feature: %q contains %q", txt, banned)
+			}
+		}
+		if strings.HasSuffix(txt, "ms") && strings.TrimRight(strings.TrimSuffix(txt, "ms"), "0123456789") == "" {
+			t.Fatalf("practice squad tab still shows a fabricated ping %q", txt)
+		}
+		for _, l := range progression.CrossRealmListings {
+			if txt == l.Realm {
+				t.Fatalf("practice squad tab still shows the fabricated realm chip %q", txt)
+			}
+		}
+	}
+	if !strings.Contains(app.Find("id:xr-invite-hint").Text, "/invite 角色名") {
+		t.Fatalf("invite hint = %q, want the plain character-name form", app.Find("id:xr-invite-hint").Text)
+	}
 	app.Press("id:xr-cat-3")
 	app.Advance(time.Second / 30)
 	if app.Exists("id:xr-listing-0") || !app.Exists("id:xr-listing-3") {
@@ -3013,11 +3060,10 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 		return pv != nil && len(pv.Members) == 9
 	}, "Cross-Realm Auto-Fill completing 10-player Raid roster")
 
-	app.Press("id:xr-toggle-list-btn")
-	waitFor(func() bool {
-		pv := state.activeParty()
-		return pv != nil && pv.ListedCrossRealm
-	}, "publishing squad on Cross-Realm Recruitment Board")
+	// There is no real cross-realm directory, so the practice tab offers no "publish recruitment" button.
+	if app.Exists("id:xr-toggle-list-btn") {
+		t.Fatal("the AI practice squad tab must not offer a cross-realm recruitment listing")
+	}
 
 	// 3. Switch to 团队查找器 tab (lfg-tab-1) -> start Random 10-Player Raid Finder queue!
 	app.Press("id:lfg-tab-1")
@@ -3997,5 +4043,301 @@ func TestRealmHallPvPFactionsHomesteadLeaderboardCodexUI(t *testing.T) {
 	app.Advance(time.Second / 30)
 	if app.Find("id:char-rep-open-realm") == nil {
 		t.Fatal("expected real Faction Reputation panel with char-rep-open-realm in Character Panel Tab 2")
+	}
+}
+
+func startHubNoticeApp(t *testing.T, room string) (*nsgotest.App, *clientApp, func(func() bool, string)) {
+	t.Helper()
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{
+			room:          room,
+			name:          "星澜",
+			classIdx:      2,
+			fillBots:      true,
+			startInHub:    true,
+			showLobby:     false,
+			ephemeralSave: true,
+		})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+	waitFor(func() bool { return state.hasSnap && state.activeEconomy() != nil }, "initial hub sync with the server Economy view")
+	return app, state, waitFor
+}
+
+func localSysChatContains(state *clientApp, sub string) bool {
+	for _, it := range state.localSysChat {
+		if strings.Contains(it.text, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+func TestServerNoticeShowsInSystemChatAndToast(t *testing.T) {
+	app, state, waitFor := startHubNoticeApp(t, "server-notice-room")
+
+	// A buyout of a listing index past the shown page is refused by the server; the refusal must reach the player.
+	bad := uint8(len(state.activeEconomy().Auctions))
+	if bad >= protocol.MaxAuctionListings {
+		t.Fatalf("auction page unexpectedly full (%d rows)", bad)
+	}
+	state.sendEconomyCmd(protocol.EconActBuyoutBase + bad)
+	waitFor(func() bool { return localSysChatContains(state, "无效拍品编号") }, "the refused buyout in system chat")
+	waitFor(func() bool {
+		v := app.Find("id:notice-toast-text")
+		return v != nil && strings.Contains(v.Text, "无效拍品编号")
+	}, "the refused buyout as a HUD toast")
+	state.noticeToastUntil = time.Now().Add(-time.Second)
+	waitFor(func() bool { return !app.Exists("id:notice-toast") }, "the notice toast timing out")
+
+	// Joining a queue adds no optimistic local success line: only the server's notice reports it.
+	chatBefore := len(state.localSysChat)
+	state.startDungeonQueue(0, 0)
+	if len(state.localSysChat) != chatBefore {
+		t.Fatalf("starting a queue must not add a local success line, got %+v", state.localSysChat[chatBefore:])
+	}
+	waitFor(func() bool { return localSysChatContains(state, "已加入匹配队列") }, "the server's translated queue notice in system chat")
+}
+
+func TestZhNoticeTranslatesRemainingServerNotices(t *testing.T) {
+	cases := map[string]string{
+		"Unlocked mount: 风语狼":                                  "已解锁坐骑：风语狼",
+		"Unlocked 风起地":                                         "已解锁传送锚点：风起地",
+		"Unlocked and equipped new outfit":                     "已解锁并穿戴新时装",
+		"Selected mount: 风语狼":                                  "已选择坐骑：风语狼",
+		"Summoned mount: 风语狼 (+60% speed)":                     "已召唤坐骑：风语狼（移速 +60%）",
+		"Collected 风神瞳 (+10 Max Stamina)":                       "已收集 风神瞳（最大体力 +10）",
+		"Queued for Random 10-Player Raid (Cross-Realm) (Heroic)": "已加入匹配队列：随机 10 人团队副本（英雄）",
+		"Queued for Dungeon (Mythic+)":                           "已加入匹配队列：地下城（史诗 M+）",
+		"Cancelled buff: 狂战合剂":                                  "已取消增益：狂战合剂",
+		"Salvaged 3 gear (+30g, +6 shards)":                      "已分解 3 件装备（+30 金币，+6 以太碎片）",
+		"Chest: +50G +3 Shards":                                  "开启宝箱：+50 金币，+3 以太碎片",
+		"Recruited 2 Trinity companion(s)":                       "已招募 2 名铁三角同伴",
+		"Loot mode: Need Before Greed":                           "拾取模式：需求优先",
+		"Left dungeon matchmaking queue":                         "已退出地下城匹配队列",
+		"Mounts cannot be summoned inside dungeons":              "副本内无法召唤坐骑",
+	}
+	for raw, want := range cases {
+		if got := zhNotice(raw); got != want {
+			t.Errorf("zhNotice(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	for _, raw := range []string{"Upgraded 圣盾猛击 to Lv.3", "Enhanced slot +4", "Equipped 2 upgrade(s)", "Need more Gold or Aether Shards to upgrade skill", "Ready check complete: all members ready!"} {
+		got := zhNotice(raw)
+		for _, r := range got {
+			if r < 0x80 && (r >= 'A' && r <= 'Z' || r >= 'a' && r <= 'z') && !strings.Contains(got, "Lv.") {
+				t.Errorf("zhNotice(%q) = %q still shows English", raw, got)
+				break
+			}
+		}
+	}
+}
+
+func TestChatTabsFilterByChannelAndRouteParty(t *testing.T) {
+	items := buildChatItems([]protocol.ChatMessage{
+		{Sender: "白芷", Text: "附近有人吗", Channel: protocol.ChatChannelSay},
+		{Sender: "铁砧", Text: "开怪了", Channel: protocol.ChatChannelParty},
+		{Sender: "月见草", Text: "收材料", Channel: protocol.ChatChannelWorld},
+		{Text: "白芷 rolls 42 (1-100)", System: true},
+	})
+	party := chatRowsForTab(chatTabParty, items, []string{"暴击 120"}, 6)
+	if len(party) != 1 || party[0].text != "开怪了" {
+		t.Fatalf("小队 tab must show only party-channel lines, got %+v", party)
+	}
+	if got := chatRowText(party[0]); got != "[队伍] 铁砧：开怪了" {
+		t.Fatalf("party line = %q, want the channel-tagged sender label alone", got)
+	}
+	if got := chatRowText(items[0]); got != "白芷：附近有人吗" {
+		t.Fatalf("say line = %q, want no channel tag", got)
+	}
+	if got := chatRowText(items[2]); got != "[世界] 月见草：收材料" {
+		t.Fatalf("world line = %q", got)
+	}
+	if all := chatRowsForTab(chatTabAll, items, []string{"暴击 120"}, 6); len(all) != 5 {
+		t.Fatalf("综合 tab = %d rows, want every line plus combat", len(all))
+	}
+	for _, tab := range []int{chatTabAll, chatTabParty, chatTabCombat} {
+		empty := chatRowsForTab(tab, nil, nil, 6)
+		if len(empty) != 1 || chatRowText(empty[0]) != chatEmptyHint {
+			t.Fatalf("empty tab %d = %+v, want only the input hint", tab, empty)
+		}
+	}
+	if !chatTabSendsParty(chatTabParty, "集合") || chatTabSendsParty(chatTabParty, "/roll") || chatTabSendsParty(chatTabAll, "集合") {
+		t.Fatal("only plain text typed in the 小队 tab goes to the party channel")
+	}
+}
+
+func TestClientBuildVersionMatchesNsgoYAML(t *testing.T) {
+	raw, err := os.ReadFile("nsgo.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "version:"); ok {
+			if got := strings.Trim(strings.TrimSpace(v), `"'`); got != clientBuildVersion {
+				t.Fatalf("nsgo.yaml version %q != clientBuildVersion %q", got, clientBuildVersion)
+			}
+			return
+		}
+	}
+	t.Fatal("nsgo.yaml has no version")
+}
+
+func TestHUDPartyInvitePromptAnswersThroughChatCommands(t *testing.T) {
+	app, state, waitFor := startHubNoticeApp(t, "party-invite-prompt-room")
+	if app.Exists("id:hud-party-invite") {
+		t.Fatal("no invite prompt without a pending invite")
+	}
+	showInvite := func() {
+		p := *state.profileSig.Get()
+		sv := protocol.SocialView{}
+		if p.Social != nil {
+			sv = *p.Social
+		}
+		sv.PartyInviteFrom = "苍羽"
+		p.Social = &sv
+		state.profileSig.Set(&p)
+		app.Advance(time.Second / 30)
+	}
+	showInvite()
+	if v := app.Find("id:hud-party-invite-text"); v == nil || v.Text != "苍羽 邀请你加入队伍" {
+		t.Fatalf("expected the party invite prompt, got %+v", v)
+	}
+	if !app.Exists("id:hud-party-invite-accept") || !app.Exists("id:hud-party-invite-decline") {
+		t.Fatal("expected 接受 / 拒绝 buttons on the invite prompt")
+	}
+	// The synthetic invite is unknown to the server, so its reply to /accept proves the command was sent.
+	chatHas := func(sub string) bool {
+		for _, m := range state.session.ChatLog() {
+			if strings.Contains(m.Text, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	app.Press("id:hud-party-invite-accept")
+	waitFor(func() bool { return chatHas("没有待处理的组队邀请") }, "the server answering /accept")
+	if !socialViewsEqual(&protocol.SocialView{}, &protocol.SocialView{}) || socialViewsEqual(&protocol.SocialView{}, &protocol.SocialView{PartyInviteFrom: "苍羽"}) {
+		t.Fatal("a pending invite alone must change the profile signal")
+	}
+}
+
+func TestMailSelectionByIDAndComposeRules(t *testing.T) {
+	inbox := []protocol.MailView{{ID: 101, Subject: "欢迎"}, {ID: 102, Subject: "拍卖成交", ItemID: "aether-shard", ItemCount: 4}}
+	idx, m, ok := mailByID(inbox, 102)
+	if !ok || idx != 1 || m.Subject != "拍卖成交" {
+		t.Fatalf("mailByID = %d %+v %v", idx, m, ok)
+	}
+	// A new letter arriving at the top keeps the selection on the same letter, now at a new index.
+	inbox = append([]protocol.MailView{{ID: 103, Subject: "新信件"}}, inbox...)
+	if idx, m, ok = mailByID(inbox, 102); !ok || idx != 2 || m.ID != 102 {
+		t.Fatalf("selection after a new letter = %d %+v %v", idx, m, ok)
+	}
+	// No fallback to another letter when the selected one is gone or nothing is selected.
+	if _, _, ok := mailByID(inbox[:2], 102); ok {
+		t.Fatal("a removed letter must not fall back to another one")
+	}
+	if _, _, ok := mailByID(inbox, 0); ok {
+		t.Fatal("no selection must not pick the first letter")
+	}
+	if mailComposeError("") == "" || mailComposeError("   ") == "" || mailComposeError("星澜") != "" {
+		t.Fatal("an empty recipient must block sending")
+	}
+	// The server refuses deleting a letter whose attachment was not claimed, so the button says so instead of offering a delete.
+	if got := mailDeleteLabel(inbox[2], true); mailDeletable(inbox[2]) || got != "请先领取附件" {
+		t.Fatalf("delete of a letter with an unclaimed attachment = %q (deletable=%v), want it refused", got, mailDeletable(inbox[2]))
+	}
+	claimed := inbox[2]
+	claimed.Claimed = true
+	if !mailDeletable(claimed) || !mailDeletable(inbox[0]) || mailDeleteLabel(claimed, true) != "再次点击确认删除" {
+		t.Fatal("claimed letters and letters without attachments can be deleted after the confirm")
+	}
+	cod := protocol.MailView{ID: 104, CODGold: 50, ItemID: "aether-shard", ItemCount: 4}
+	if !mailNeedsCODPayment(cod) || !strings.Contains(mailDeleteLabel(cod, true), "拒收") {
+		t.Fatal("a COD letter needs an explicit payment and a refusal confirm")
+	}
+
+	var arm confirmArm
+	now := time.Now()
+	if arm.press("102", now) {
+		t.Fatal("the first press only arms")
+	}
+	if arm.press("101", now.Add(time.Second)) {
+		t.Fatal("a press on another letter re-arms instead of confirming")
+	}
+	if arm.press("101", now.Add(confirmWindow+2*time.Second)) {
+		t.Fatal("an expired arm must not confirm")
+	}
+	if !arm.press("101", now.Add(confirmWindow+3*time.Second)) {
+		t.Fatal("a second press within the window confirms")
+	}
+
+	app, _, _ := startHubNoticeApp(t, "mail-compose-room")
+	app.Press("id:dock-social")
+	app.Advance(time.Second / 30)
+	app.Press("id:social-tab-2")
+	app.Advance(time.Second / 30)
+	if v := app.Find("id:mail-to-error"); v == nil || v.Text == "" {
+		t.Fatal("an empty recipient shows the inline compose error")
+	}
+	if app.Exists("id:mail-claim-btn") {
+		t.Fatal("no letter is preselected, so no claim button acts on a letter the player did not pick")
+	}
+}
+
+func TestCreationOutfitSwatchesAreUnlockedCatalogEntries(t *testing.T) {
+	choices := creationOutfitChoices()
+	want := 0
+	for _, def := range aeloriaOutfits {
+		if protocol.DefaultUnlockedOutfits&(1<<def.id) != 0 {
+			want++
+		}
+	}
+	if len(choices) == 0 || len(choices) != want {
+		t.Fatalf("creation offers %d outfits, want the %d default-unlocked ones", len(choices), want)
+	}
+	for _, def := range choices {
+		if protocol.DefaultUnlockedOutfits&(1<<def.id) == 0 {
+			t.Fatalf("creation offers locked outfit %d %s", def.id, def.name)
+		}
+		if int(def.id) >= len(aeloriaOutfits) || aeloriaOutfits[def.id].name != def.name || aeloriaOutfits[def.id].topHex != def.topHex {
+			t.Fatalf("swatch %d %s does not map to the same wardrobe catalog entry", def.id, def.name)
+		}
+	}
+}
+
+func TestCombatEventNearLocalFiltersDistantHubFights(t *testing.T) {
+	const me = 7
+	far := protocol.CombatEvent{SourcePeer: 9, TargetID: 900, FromX: 200, FromZ: 0, ToX: 205, ToZ: 0}
+	if combatEventNearLocal(far, me, 0, 0, true) {
+		t.Fatal("a fight 200 m away must not play sound or numbers")
+	}
+	near := protocol.CombatEvent{SourcePeer: 9, TargetID: 900, FromX: 30, FromZ: 20, ToX: 200, ToZ: 0}
+	if !combatEventNearLocal(near, me, 0, 0, true) {
+		t.Fatal("a fight starting within 45 m plays")
+	}
+	mine := far
+	mine.SourcePeer = me
+	hitMe := far
+	hitMe.TargetID = me
+	if !combatEventNearLocal(mine, me, 0, 0, true) || !combatEventNearLocal(hitMe, me, 0, 0, true) {
+		t.Fatal("events the local player casts or receives always play")
+	}
+	if !combatEventNearLocal(far, me, 0, 0, false) {
+		t.Fatal("without a known hero position every event plays")
 	}
 }

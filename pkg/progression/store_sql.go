@@ -348,6 +348,18 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 				)`,
 			},
 		},
+		{
+			version: 32,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS social_pending (
+					kind TEXT NOT NULL,
+					target TEXT NOT NULL,
+					created_at BIGINT NOT NULL,
+					payload TEXT NOT NULL,
+					PRIMARY KEY (kind, target)
+				)`,
+			},
+		},
 	}
 
 	checkSQL := s.dialect.rebind(`SELECT version FROM schema_migrations WHERE version = ?`)
@@ -429,6 +441,49 @@ func (s *SQLStore) Save(snap ProfileSnapshot) error {
 	return nil
 }
 
+// SaveBatch upserts every snapshot in one transaction (moving legacy exact-name rows like Save), so either all of them are stored or, when any statement fails, none.
+func (s *SQLStore) SaveBatch(snaps []ProfileSnapshot) error {
+	type row struct {
+		display, key       string
+		class, gender, lvl int
+		payload            string
+	}
+	rows := make([]row, 0, len(snaps))
+	for i := range snaps {
+		snap := &snaps[i]
+		if strings.TrimSpace(snap.Name) == "" {
+			return errors.New("progression: cannot save profile with empty name")
+		}
+		raw, err := json.Marshal(snap)
+		if err != nil {
+			return fmt.Errorf("progression: encode %q: %w", snap.Name, err)
+		}
+		rows = append(rows, row{display: snap.Name, key: CanonicalName(snap.Name), class: int(snap.Class), gender: int(snap.Gender % 2), lvl: max(1, snap.Level), payload: string(raw)})
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return fmt.Errorf("progression: save batch: %w", err)
+	}
+	now := time.Now().UTC().UnixNano()
+	save, del := tx.Stmt(s.stmtSave), tx.Stmt(s.stmtDelete)
+	for _, r := range rows {
+		if _, err := save.Exec(r.key, r.class, r.gender, r.lvl, now, r.payload); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("progression: save %q: %w", r.display, err)
+		}
+		if r.display != r.key {
+			if _, err := del.Exec(r.display); err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("progression: save %q: %w", r.display, err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("progression: save batch: %w", err)
+	}
+	return nil
+}
+
 func (s *SQLStore) saveRow(display, key string, class, gender, level int, payload string) error {
 	now := time.Now().UTC().UnixNano()
 	if display == key {
@@ -489,4 +544,7 @@ func (s *SQLStore) Delete(name string) error {
 	return nil
 }
 
-var _ Store = (*SQLStore)(nil)
+var (
+	_ Store      = (*SQLStore)(nil)
+	_ BatchStore = (*SQLStore)(nil)
+)

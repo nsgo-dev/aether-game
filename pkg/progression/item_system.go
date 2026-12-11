@@ -309,8 +309,9 @@ func (p *Profile) DepositGoldToBank(amount int) (int, error) {
 	if p.Gold <= 0 {
 		return 0, fmt.Errorf("progression: no gold to deposit")
 	}
-	if amount > p.Gold {
-		amount = p.Gold
+	amount = min(amount, p.Gold, MaxGold-p.BankGold)
+	if amount <= 0 {
+		return 0, fmt.Errorf("progression: warehouse vault is full")
 	}
 	p.Gold -= amount
 	p.BankGold += amount
@@ -325,8 +326,9 @@ func (p *Profile) WithdrawGoldFromBank(amount int) (int, error) {
 	if p.BankGold <= 0 {
 		return 0, fmt.Errorf("progression: warehouse vault is empty")
 	}
-	if amount > p.BankGold {
-		amount = p.BankGold
+	amount = min(amount, p.BankGold, MaxGold-p.Gold)
+	if amount <= 0 {
+		return 0, fmt.Errorf("progression: carried gold is at the %d cap", MaxGold)
 	}
 	p.BankGold -= amount
 	p.Gold += amount

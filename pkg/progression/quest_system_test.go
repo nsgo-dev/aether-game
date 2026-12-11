@@ -166,8 +166,8 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 		t.Fatalf("ClaimQuest(weekly-dungeon-master): %v", err)
 	}
 	wDone, wTotal := p.WeeklyCompletedCount()
-	if wDone != 1 || wTotal != 3 {
-		t.Fatalf("WeeklyCompletedCount = %d/%d, want 1/3", wDone, wTotal)
+	if wDone != 1 || wTotal != 4 {
+		t.Fatalf("WeeklyCompletedCount = %d/%d, want 1/4", wDone, wTotal)
 	}
 
 	// 5. World Quests: Accept all -> Defeat 2 Windrise Elites + Dragonfrost World Boss -> Claim!
@@ -216,8 +216,8 @@ func TestQuestSystemAllFiveCategoriesAndLifecycle(t *testing.T) {
 	if restored.QuestStateOf("daily-wild-patrol") != protocol.QuestStateAvailable {
 		t.Fatalf("expected refreshed daily to be Available, got %d", restored.QuestStateOf("daily-wild-patrol"))
 	}
-	if reset := restored.RefreshWeeklyQuests(); reset != 3 {
-		t.Fatalf("RefreshWeeklyQuests = %d, want 3", reset)
+	if reset := restored.RefreshWeeklyQuests(); reset != 4 {
+		t.Fatalf("RefreshWeeklyQuests = %d, want 4", reset)
 	}
 	if restored.QuestStateOf("weekly-dungeon-master") != protocol.QuestStateAvailable {
 		t.Fatalf("expected refreshed weekly to be Available, got %d", restored.QuestStateOf("weekly-dungeon-master"))
