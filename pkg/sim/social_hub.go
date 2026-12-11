@@ -204,6 +204,9 @@ type SocialHub struct {
 	// partyInviteAt is when each pending party invite was sent (unix seconds), kept with the persisted row.
 	partyInviteAt map[string]int64
 	partyJoins    map[string][]partyJoin
+	// parties is the authoritative registry of player parties keyed by the leader's canonical name, persisted like guilds (one SocialPendingParty row per party); partyOf maps every member's key, leader included, to its leader's key. Each member's profile mirrors it on sync (World.syncSocial).
+	parties map[string]*progression.PartyRegistryRecord
+	partyOf map[string]string
 	// inboxStored marks characters whose undelivered chat lines were persisted at logout, so draining them deletes the row.
 	inboxStored map[string]bool
 }
@@ -235,6 +238,8 @@ func newSocialHub() *SocialHub {
 		partyInvites:  make(map[string]string),
 		partyInviteAt: make(map[string]int64),
 		partyJoins:    make(map[string][]partyJoin),
+		parties:       make(map[string]*progression.PartyRegistryRecord),
+		partyOf:       make(map[string]string),
 		inboxStored:   make(map[string]bool),
 	}
 }
@@ -650,6 +655,25 @@ func (s *SocialHub) applyPendingLocked(p progression.SocialPending) {
 			}
 			s.inbox[p.Target] = q
 			s.inboxStored[p.Target] = true
+		}
+	case progression.SocialPendingParty:
+		var rec progression.PartyRegistryRecord
+		if json.Unmarshal(p.Payload, &rec) != nil || rec.Leader == "" || p.Target == "" {
+			return
+		}
+		if _, taken := s.partyOf[p.Target]; taken {
+			return
+		}
+		party := &progression.PartyRegistryRecord{Leader: rec.Leader}
+		s.parties[p.Target] = party
+		s.partyOf[p.Target] = p.Target
+		for _, m := range rec.Members {
+			mk := progression.CanonicalName(m.Name)
+			if _, taken := s.partyOf[mk]; mk == "" || taken {
+				continue
+			}
+			party.Members = append(party.Members, m)
+			s.partyOf[mk] = p.Target
 		}
 	case progression.SocialPendingHubState:
 		if p.Target != hubStateVendor {
@@ -1219,6 +1243,7 @@ func (s *SocialHub) ForgetCharacter(name string) {
 	}
 	delete(s.memberOf, key)
 	s.clearGuildInvitesLocked(key)
+	s.removeFromPartyLocked(key, "队长角色已删除，队伍已解散")
 	var peers []string
 	for _, k := range slices.SortedFunc(maps.Keys(s.links), compareLinkKeys) {
 		switch key {
@@ -2486,6 +2511,8 @@ func (s *SocialHub) InviteToParty(from, to string) (string, error) {
 	now := s.clock().Unix()
 	s.partyInviteAt[tk] = now
 	s.savePendingLocked(progression.SocialPendingPartyInvite, tk, fk, now)
+	// The invitee's social view shows the pending invite (SocialView.PartyInviteFrom).
+	s.bumpLocked(tk)
 	s.pushChatLocked(tk, protocol.ChatMessage{Sender: "组队", Text: fmt.Sprintf("%s 邀请你加入队伍，输入 /accept 接受或 /decline 拒绝", from), System: true})
 	return e.Name, nil
 }
@@ -2512,6 +2539,22 @@ func (s *SocialHub) RespondPartyInvite(name string, class uint8, level uint16, a
 		s.pushChatLocked(ik, protocol.ChatMessage{Sender: "组队", Text: name + " 拒绝了你的组队邀请", System: true})
 		return inviter.Name, nil
 	}
+	if _, in := s.partyOf[key]; in {
+		return "", fmt.Errorf("你已在队伍中，请先退出当前队伍再接受邀请")
+	}
+	if lk, in := s.partyOf[ik]; in && lk != ik {
+		return "", fmt.Errorf("%s 已加入其他队伍，邀请已失效", inviter.Name)
+	}
+	party := s.parties[ik]
+	if party == nil {
+		party = &progression.PartyRegistryRecord{Leader: inviter.Name}
+		s.parties[ik] = party
+		s.partyOf[ik] = ik
+	}
+	party.Members = append(party.Members, progression.PartyRegistryMember{Name: name, Class: class, Level: level})
+	s.partyOf[key] = ik
+	s.savePartyLocked(ik)
+	s.bumpPartyLocked(ik)
 	s.partyJoins[ik] = append(s.partyJoins[ik], partyJoin{name: name, class: class, level: level})
 	s.bumpLocked(ik)
 	if me, ok := s.online[key]; ok && me.world != inviter.world && inviter.RoomTag != "" {
@@ -2527,6 +2570,7 @@ func (s *SocialHub) dropPartyInviteLocked(target string) {
 	}
 	delete(s.partyInvites, target)
 	delete(s.partyInviteAt, target)
+	s.bumpLocked(target)
 	s.savePendingLocked(progression.SocialPendingPartyInvite, target, nil, 0)
 }
 
@@ -2538,4 +2582,151 @@ func (s *SocialHub) TakePartyJoins(name string) []partyJoin {
 	out := s.partyJoins[key]
 	delete(s.partyJoins, key)
 	return out
+}
+
+// PartyInviteFrom returns the display name of the character whose party invite to name is pending and not expired, or "".
+func (s *SocialHub) PartyInviteFrom(name string) string {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ik, ok := s.partyInvites[key]
+	if !ok {
+		return ""
+	}
+	if ttl := socialPendingTTL[progression.SocialPendingPartyInvite]; s.partyInviteAt[key] > 0 && s.clock().Sub(time.Unix(s.partyInviteAt[key], 0)) > ttl {
+		return ""
+	}
+	if e, online := s.online[ik]; online && e.Name != "" {
+		return e.Name
+	}
+	if k, ok := s.known[ik]; ok && k.Name != "" {
+		return k.Name
+	}
+	return ik
+}
+
+// savePartyLocked persists the registry row of the party led by leaderKey, or deletes it when the party is gone.
+func (s *SocialHub) savePartyLocked(leaderKey string) {
+	party := s.parties[leaderKey]
+	if party == nil {
+		s.savePendingLocked(progression.SocialPendingParty, leaderKey, nil, 0)
+		return
+	}
+	rec := progression.PartyRegistryRecord{Leader: party.Leader, Members: slices.Clone(party.Members)}
+	s.savePendingLocked(progression.SocialPendingParty, leaderKey, rec, s.clock().Unix())
+}
+
+// bumpPartyLocked marks every member of the party led by leaderKey (leader included) for a social resync.
+func (s *SocialHub) bumpPartyLocked(leaderKey string) {
+	party := s.parties[leaderKey]
+	if party == nil {
+		return
+	}
+	keys := []string{leaderKey}
+	for _, m := range party.Members {
+		keys = append(keys, progression.CanonicalName(m.Name))
+	}
+	s.bumpLocked(keys...)
+}
+
+// PartyMates returns the real players in name's registered party other than name itself (leader first), as profile party members.
+func (s *SocialHub) PartyMates(name string) []progression.PartyMemberRecord {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	lk, ok := s.partyOf[key]
+	if !ok {
+		return nil
+	}
+	party := s.parties[lk]
+	if party == nil {
+		return nil
+	}
+	var out []progression.PartyMemberRecord
+	if lk != key {
+		pres := s.presenceLocked(lk, party.Leader)
+		out = append(out, progression.PartyMemberRecord{Name: party.Leader, Class: pres.Class, Level: max(1, pres.Level), Human: true})
+	}
+	for _, m := range party.Members {
+		if progression.CanonicalName(m.Name) == key {
+			continue
+		}
+		out = append(out, progression.PartyMemberRecord{Name: m.Name, Class: m.Class, Level: max(1, m.Level), Human: true})
+	}
+	return out
+}
+
+// removeFromPartyLocked takes key out of its registered party; a leaving leader disbands the party. It returns the leader key of the party key was in ("" when none).
+func (s *SocialHub) removeFromPartyLocked(key, reason string) string {
+	lk, ok := s.partyOf[key]
+	if !ok {
+		return ""
+	}
+	party := s.parties[lk]
+	s.bumpPartyLocked(lk)
+	s.bumpLocked(key)
+	if party == nil {
+		delete(s.partyOf, key)
+		return lk
+	}
+	if lk == key {
+		for _, m := range party.Members {
+			mk := progression.CanonicalName(m.Name)
+			delete(s.partyOf, mk)
+			if reason != "" {
+				s.pushChatLocked(mk, protocol.ChatMessage{Sender: "组队", Text: reason, System: true})
+			}
+		}
+		delete(s.partyOf, lk)
+		delete(s.parties, lk)
+		s.savePartyLocked(lk)
+		return lk
+	}
+	delete(s.partyOf, key)
+	party.Members = slices.DeleteFunc(party.Members, func(m progression.PartyRegistryMember) bool { return progression.CanonicalName(m.Name) == key })
+	if len(party.Members) == 0 {
+		delete(s.partyOf, lk)
+		delete(s.parties, lk)
+	}
+	s.savePartyLocked(lk)
+	return lk
+}
+
+// LeavePlayerParty takes name out of its registered party (a leader disbands it).
+func (s *SocialHub) LeavePlayerParty(name string) {
+	key := progression.CanonicalName(name)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if lk, ok := s.partyOf[key]; ok && lk == key {
+		s.removeFromPartyLocked(key, name+" 解散了队伍")
+		return
+	}
+	if lk := s.removeFromPartyLocked(key, ""); lk != "" {
+		s.pushChatLocked(lk, protocol.ChatMessage{Sender: "组队", Text: name + " 离开了队伍", System: true})
+	}
+}
+
+// KickFromParty removes member from the party leader leads; it does nothing when member is not a registered member of it.
+func (s *SocialHub) KickFromParty(leader, member string) {
+	lk, mk := progression.CanonicalName(leader), progression.CanonicalName(member)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if mk == lk || s.partyOf[mk] != lk {
+		return
+	}
+	s.removeFromPartyLocked(mk, "")
+	s.pushChatLocked(mk, protocol.ChatMessage{Sender: "组队", Text: "你已被移出 " + leader + " 的队伍", System: true})
+}
+
+// PartyJoinFailed undoes an accepted invite the leader's World could not apply (for example a full party): the joiner leaves the registry, is told why, and its pending move to the leader's room is cancelled.
+func (s *SocialHub) PartyJoinFailed(leader, joiner, reason string) {
+	lk, jk := progression.CanonicalName(leader), progression.CanonicalName(joiner)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.partyOf[jk] == lk && jk != lk {
+		s.removeFromPartyLocked(jk, "")
+	}
+	delete(s.transfers, jk)
+	s.pushChatLocked(jk, protocol.ChatMessage{Sender: "组队", Text: fmt.Sprintf("加入 %s 的队伍失败：%s", leader, reason), System: true})
+	s.bumpLocked(jk)
 }

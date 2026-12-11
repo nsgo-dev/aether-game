@@ -104,7 +104,22 @@ const (
 	SocialPendingInbox = "inbox"
 	// SocialPendingHubState holds server-wide hub counters such as the NPC vendor stock sold today (Target names the counter set). These rows never expire.
 	SocialPendingHubState = "hub_state"
+	// SocialPendingParty holds one player party of the hub's party registry (Target is the leader's canonical name, the payload a PartyRegistryRecord). These rows never expire; they are deleted when the party disbands.
+	SocialPendingParty = "party"
 )
+
+// PartyRegistryRecord is one player party in the server's authoritative party registry: the leader and the real players who joined it.
+type PartyRegistryRecord struct {
+	Leader  string                `json:"leader"`
+	Members []PartyRegistryMember `json:"members,omitempty"`
+}
+
+// PartyRegistryMember is one real player in a PartyRegistryRecord (the leader is not listed).
+type PartyRegistryMember struct {
+	Name  string `json:"name"`
+	Class uint8  `json:"class"`
+	Level uint16 `json:"level"`
+}
 
 // SocialPending is one persisted piece of short-lived social state, keyed by Kind and Target (a canonical character name, or a counter name for SocialPendingHubState). Payload is kind-specific JSON. Rows other than SocialPendingHubState expire: the hub drops them on load once they are older than their kind's TTL.
 type SocialPending struct {

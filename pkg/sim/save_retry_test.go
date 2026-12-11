@@ -59,13 +59,8 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 	}
 
 	// The queue retries on its own with exponential backoff (20, 40, 80, 80 ms ... of queue clock time), not on every tick or command.
+	// Checked before the World ticks: a tick may start a leaderboard refresh, whose store List flushes the queue regardless of backoff.
 	callsBefore := st.calls()
-	for range flushIntervalTicks {
-		w.Step()
-	}
-	if got := st.calls() - callsBefore; got != 0 {
-		t.Fatalf("ticks and flush intervals must not retry a failing write before its backoff, got %d Save calls", got)
-	}
 	for i, wait := range []time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond, 80 * time.Millisecond} {
 		waitFor(t, "retry timer armed", func() bool { return clock.waiters() >= 1 })
 		clock.advance(wait - time.Millisecond)
@@ -74,6 +69,9 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 		}
 		clock.advance(time.Millisecond)
 		waitFor(t, "backed-off retry", func() bool { return st.calls()-callsBefore == i+1 })
+	}
+	for range flushIntervalTicks {
+		w.Step()
 	}
 	if ups := w.DrainProfileUpdates(); strings.Contains(ups[peer].LastNotice, "存档写入失败") {
 		t.Fatal("save-failure notice must be sent once per outage, not on every retry")

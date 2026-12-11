@@ -226,6 +226,7 @@ func (p *Profile) EnsureEconomyInitialized() {
 		if p.Economy.NextMailID < 100 {
 			p.Economy.NextMailID = 100
 		}
+		p.ensureMailIDs()
 		return
 	}
 	p.initEconomyState()
@@ -562,9 +563,8 @@ func (p *Profile) PushMail(m MailRecord) error {
 		}
 		p.Economy.DeliveredRefs = refs
 	}
-	if m.ID == 0 {
-		m.ID = p.Economy.NextMailID
-		p.Economy.NextMailID++
+	if m.ID == 0 || p.mailIDInUse(m.ID) {
+		m.ID = p.nextFreeMailID()
 	}
 	if m.Date == "" {
 		m.Date = time.Now().Format("01/02")
@@ -572,6 +572,46 @@ func (p *Profile) PushMail(m MailRecord) error {
 	p.Economy.MailOverflow = append(p.Economy.MailOverflow, m)
 	p.refillMailbox()
 	return nil
+}
+
+// mailIDInUse reports whether a visible or queued letter already has id.
+func (p *Profile) mailIDInUse(id uint16) bool {
+	for _, m := range p.Economy.Mails {
+		if m.ID == id {
+			return true
+		}
+	}
+	for _, m := range p.Economy.MailOverflow {
+		if m.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
+// nextFreeMailID hands out the next non-zero mail ID not used by any letter, wrapping from 65535 back to 100.
+func (p *Profile) nextFreeMailID() uint16 {
+	for {
+		if p.Economy.NextMailID < 100 {
+			p.Economy.NextMailID = 100
+		}
+		id := p.Economy.NextMailID
+		p.Economy.NextMailID++
+		if !p.mailIDInUse(id) {
+			return id
+		}
+	}
+}
+
+// ensureMailIDs gives letters saved without an ID (by older builds) a fresh non-zero ID, so every letter can be addressed by ID.
+func (p *Profile) ensureMailIDs() {
+	for _, list := range [][]MailRecord{p.Economy.Mails, p.Economy.MailOverflow} {
+		for i := range list {
+			if list[i].ID == 0 {
+				list[i].ID = p.nextFreeMailID()
+			}
+		}
+	}
 }
 
 // refillMailbox moves queued overflow letters (oldest first) into the visible mailbox, evicting the oldest claimed or attachment-free letter when the mailbox is full. It never evicts a letter with unclaimed attachments.
@@ -701,6 +741,20 @@ func (p *Profile) MailAt(idx int) (MailRecord, bool) {
 	return p.Economy.Mails[idx], true
 }
 
+// MailIndexByID returns the current mailbox index of the visible letter with the given ID, or -1. IDs are stable while letters move, so a client action addressed by ID cannot hit a different letter after new mail arrived.
+func (p *Profile) MailIndexByID(id uint16) int {
+	p.EnsureEconomyInitialized()
+	if id == 0 {
+		return -1
+	}
+	for i, m := range p.Economy.Mails {
+		if m.ID == id {
+			return i
+		}
+	}
+	return -1
+}
+
 // PrepareClaimMail validates, without mutating anything, that mail idx can be claimed right now (attachments present, enough Gold for COD, Bag room for the item). The server calls it before forwarding COD proceeds so the claim cannot fail afterwards.
 func (p *Profile) PrepareClaimMail(idx int) (MailRecord, error) {
 	m, ok := p.MailAt(idx)
@@ -802,11 +856,17 @@ func (p *Profile) ClaimAllMails() (claimed, totalGold, totalCrystals, totalItems
 	return claimed, totalGold, totalCrystals, totalItems
 }
 
-// DeleteMail removes mail idx and lets a queued overflow letter move in. An unpaid player COD letter is returned: the caller forwards the returned record's item back to SenderName (see CODReturnMail). Unpaid COD from NPC/system senders is simply discarded with no charge.
+// ErrMailHasAttachment refuses deleting a letter whose gold, crystals or items were not claimed yet.
+var ErrMailHasAttachment = errors.New("请先领取附件")
+
+// DeleteMail removes mail idx and lets a queued overflow letter move in. A letter that still carries unclaimed attachments is refused with ErrMailHasAttachment, except an unpaid Cash-on-Delivery letter: deleting it refuses the delivery. An unpaid player COD letter is returned: the caller forwards the record's item back to SenderName (see CODReturnMail). Unpaid COD from NPC/system senders is simply discarded with no charge.
 func (p *Profile) DeleteMail(idx int) error {
 	p.EnsureEconomyInitialized()
 	if idx < 0 || idx >= len(p.Economy.Mails) {
 		return fmt.Errorf("无效邮件编号")
+	}
+	if m := p.Economy.Mails[idx]; m.hasAttachment() && m.CODGold == 0 {
+		return ErrMailHasAttachment
 	}
 	p.Economy.Mails = append(p.Economy.Mails[:idx], p.Economy.Mails[idx+1:]...)
 	p.refillMailbox()
@@ -829,6 +889,36 @@ func CODReturnMail(m MailRecord, refusedBy string) MailRecord {
 		ItemCount: m.ItemCount,
 		ItemBound: m.ItemBound,
 	}
+}
+
+// SentMailRefund builds the system letter returning the postage, gold and item of sent letter m (as returned by SendMail) to its sender after delivering it to recipient failed for reason.
+func SentMailRefund(m MailRecord, recipient, reason string) MailRecord {
+	return MailRecord{
+		Sender:    "跨服驿站",
+		Date:      time.Now().Format("01/02"),
+		Subject:   "邮件投递失败退回",
+		Body:      fmt.Sprintf("寄给 %s 的邮件未能送达（%s），邮资与附件已退回。", recipient, reason),
+		Gold:      min(m.Gold, uint32(MaxGold)) + MailPostageGold,
+		ItemID:    m.ItemID,
+		ItemCount: m.ItemCount,
+		ItemBound: m.ItemBound,
+	}
+}
+
+// CODRefundMail builds the system letter returning COD gold paidBy paid when the proceeds could not reach seller (for example a deleted character).
+func CODRefundMail(gold uint32, seller, reason string) MailRecord {
+	return MailRecord{
+		Sender:  "跨服驿站",
+		Date:    time.Now().Format("01/02"),
+		Subject: fmt.Sprintf("付费取件货款退回：%d 金", gold),
+		Body:    fmt.Sprintf("付费取件货款无法送达寄件人 %s（%s），已原路退回。", seller, reason),
+		Gold:    gold,
+	}
+}
+
+// RefundCOD credits COD gold back to the claimant (capped at MaxGold) when the proceeds could not be forwarded right away.
+func (p *Profile) RefundCOD(gold uint32) {
+	p.creditGold(int(min(gold, uint32(MaxGold))))
 }
 
 // CODPaymentMail builds the system letter paying COD proceeds gold to the sender after paidBy claimed the item.

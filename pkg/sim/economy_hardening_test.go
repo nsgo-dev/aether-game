@@ -56,6 +56,7 @@ func TestMailDeliversToOfflineRecipientAndRefundsUnknown(t *testing.T) {
 	if sender.profile.Gold != 500-25-progression.MailPostageGold {
 		t.Fatalf("sender gold = %d", sender.profile.Gold)
 	}
+	drainMail(t, w)
 	snap, ok, err := store.Load("岚羽")
 	if err != nil || !ok {
 		t.Fatalf("load recipient: ok=%v err=%v", ok, err)
@@ -64,12 +65,31 @@ func TestMailDeliversToOfflineRecipientAndRefundsUnknown(t *testing.T) {
 		t.Fatalf("offline recipient did not receive the letter: %+v", snap.Economy.Mails)
 	}
 
+	// An unknown recipient is only known once the background delivery read the store: the postage, gold and item come back by letter.
 	goldBefore := sender.profile.Gold
 	potionSlot := bagSlotOf(t, sender, "health-potion")
 	potions := sender.profile.Bag.Count("health-potion")
 	w.HandleChat(1, protocol.ChatMessage{Text: fmt.Sprintf("/mail NoSuchHero 40 %d", potionSlot)})
+	drainMail(t, w)
+	w.Step()
+	refund, ok := sender.profile.MailAt(0)
+	if !ok || refund.Gold != 40+progression.MailPostageGold || refund.ItemID != "health-potion" {
+		t.Fatalf("mail to unknown recipient must be refunded by letter, got %+v", refund)
+	}
+	w.ApplyCommand(1, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimMailBase, Ref: refund.ID})
 	if sender.profile.Gold != goldBefore || sender.profile.Bag.Count("health-potion") != potions {
 		t.Fatalf("mail to unknown recipient must refund: gold %d->%d potions %d->%d", goldBefore, sender.profile.Gold, potions, sender.profile.Bag.Count("health-potion"))
+	}
+}
+
+// drainMail waits for the offline mail deliveries started so far and writes every queued snapshot.
+func drainMail(t *testing.T, w *World) {
+	t.Helper()
+	w.courier().waitJobs()
+	if w.saves != nil {
+		if err := w.saves.Flush(); err != nil {
+			t.Fatalf("flush saves: %v", err)
+		}
 	}
 }
 
@@ -101,7 +121,7 @@ func TestCODAcrossRoomsPaysSellerAndRefusalReturnsItem(t *testing.T) {
 		t.Fatalf("buyer did not receive the COD letter: %+v", m)
 	}
 	potions := buyer.profile.Bag.Count("health-potion")
-	w2.ApplyCommand(2, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimMailBase})
+	w2.ApplyCommand(2, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActPayCODMailBase})
 	if buyer.profile.Gold != 180 || buyer.profile.Bag.Count("health-potion") != potions+2 {
 		t.Fatalf("COD claim: gold=%d potions=%d", buyer.profile.Gold, buyer.profile.Bag.Count("health-potion"))
 	}
@@ -137,7 +157,8 @@ func TestCODAcrossRoomsPaysSellerAndRefusalReturnsItem(t *testing.T) {
 	w1.HandleChat(1, protocol.ChatMessage{Text: fmt.Sprintf("/mail Buyer 0 %d 30", bagSlotOf(t, seller, "elixir-fury"))})
 	w1.RemovePlayer(1)
 	w2.Step()
-	w2.ApplyCommand(2, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimMailBase})
+	w2.ApplyCommand(2, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActPayCODMailBase})
+	drainMail(t, w2)
 	snap, ok, err := store.Load("Seller")
 	if err != nil || !ok || len(snap.Economy.Mails) == 0 || snap.Economy.Mails[0].Gold != 30 {
 		t.Fatalf("offline seller was not paid: ok=%v err=%v mails=%+v", ok, err, snap.Economy.Mails)

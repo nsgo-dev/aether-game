@@ -379,10 +379,17 @@ func TestPendingInvitesInboxAndVendorStockSurviveRestart(t *testing.T) {
 	if err := r.Flush(); err != nil {
 		t.Fatalf("Flush: %v", err)
 	}
-	if rows, _ := store.ListSocialPending(); slices.ContainsFunc(rows, func(p progression.SocialPending) bool {
-		return p.Kind != progression.SocialPendingHubState
+	// The accepted party invite becomes a party registry row, which lives until the party disbands.
+	rows, _ := store.ListSocialPending()
+	if slices.ContainsFunc(rows, func(p progression.SocialPending) bool {
+		return p.Kind != progression.SocialPendingHubState && p.Kind != progression.SocialPendingParty
 	}) {
 		t.Fatalf("consumed invites and drained chats must be deleted, rows = %+v", rows)
+	}
+	if !slices.ContainsFunc(rows, func(p progression.SocialPending) bool {
+		return p.Kind == progression.SocialPendingParty && p.Target == "host"
+	}) {
+		t.Fatalf("the accepted invite must persist Host's party, rows = %+v", rows)
 	}
 
 	// A party invite older than its TTL is dropped on load.

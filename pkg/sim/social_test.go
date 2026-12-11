@@ -332,6 +332,8 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	if _, still := social.auctions[elixirID]; still {
 		t.Fatal("expired listing without bids must be removed")
 	}
+	// The offline seller's letter is written by a background courier job.
+	drainMail(t, w2)
 	snap, ok, err := store.Load("Seller")
 	if err != nil || !ok {
 		t.Fatalf("load seller: ok=%v err=%v", ok, err)
@@ -505,6 +507,135 @@ func TestPartyInviteOnlyRealOnlineCharacters(t *testing.T) {
 		t.Fatalf("guest in another room must be sent to the host's room, got %+v ok=%v", tr, ok)
 	}
 	_ = guest
+}
+
+func partyLists(p *playerState, name string) bool {
+	for _, m := range p.profile.Party.Members {
+		if m.Human && progression.CanonicalName(m.Name) == progression.CanonicalName(name) {
+			return true
+		}
+	}
+	return false
+}
+
+// TestPartyRegistryIsTwoWayAndShowsPendingInvite covers the hub's authoritative party registry: both profiles list the party after an accept, a player already in a party cannot accept another invite, the invitee's social view names the pending inviter until it answers, and a join the leader's room cannot apply is reported to the joiner.
+func TestPartyRegistryIsTwoWayAndShowsPendingInvite(t *testing.T) {
+	store := progression.NewMemoryStore()
+	hub := NewLiveOpsHub()
+	w1 := newSharedWorld(t, 843, store, hub)
+	w2 := newSharedWorld(t, 844, store, hub)
+	w1.SetRoomTag("room-1")
+	w2.SetRoomTag("room-2")
+	for _, add := range []struct {
+		w    *World
+		peer netplay.PeerID
+		name string
+	}{{w1, 1, "Host"}, {w2, 2, "Guest"}, {w1, 3, "Rival"}, {w2, 4, "Shy"}} {
+		if err := add.w.AddPlayer(add.peer, add.name, 0); err != nil {
+			t.Fatalf("AddPlayer %s: %v", add.name, err)
+		}
+	}
+	stepSecond(w1)
+	stepSecond(w2)
+	host, guest, shy := w1.players[1], w2.players[2], w2.players[4]
+
+	w1.HandleChat(1, protocol.ChatMessage{Text: "/invite Guest"})
+	if got := w2.buildSocialView(guest).PartyInviteFrom; got != "Host" {
+		t.Fatalf("invitee's social view must name the pending inviter, got %q", got)
+	}
+	w2.HandleChat(2, protocol.ChatMessage{Text: "/accept"})
+	if got := w2.buildSocialView(guest).PartyInviteFrom; got != "" {
+		t.Fatalf("pending invite must clear after /accept, got %q", got)
+	}
+	w1.Step()
+	w2.Step()
+	if !partyLists(host, "Guest") || !partyLists(guest, "Host") {
+		t.Fatalf("both profiles must list the party: host=%+v guest=%+v", host.profile.Party.Members, guest.profile.Party.Members)
+	}
+
+	// Guest is in Host's party: Rival's invite cannot be accepted.
+	w1.HandleChat(3, protocol.ChatMessage{Text: "/invite Guest"})
+	w2.DrainDirectChats()
+	w2.HandleChat(2, protocol.ChatMessage{Text: "/accept"})
+	if lines := chatsTo(w2, 2); !containsText(lines, "已在队伍中") {
+		t.Fatalf("a second accept must be refused, got %v", lines)
+	}
+	if partyLists(guest, "Rival") {
+		t.Fatal("a refused accept must not add the inviter")
+	}
+
+	// /decline clears the pending invite too.
+	w1.HandleChat(1, protocol.ChatMessage{Text: "/invite Shy"})
+	if got := w2.buildSocialView(shy).PartyInviteFrom; got != "Host" {
+		t.Fatalf("Shy's view must name Host, got %q", got)
+	}
+	w2.HandleChat(4, protocol.ChatMessage{Text: "/decline"})
+	if got := w2.buildSocialView(shy).PartyInviteFrom; got != "" {
+		t.Fatalf("pending invite must clear after /decline, got %q", got)
+	}
+
+	// Leaving updates both sides.
+	w2.ApplyCommand(2, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActLeave})
+	w1.Step()
+	if partyLists(host, "Guest") {
+		t.Fatalf("the leader's profile must drop a member who left: %+v", host.profile.Party.Members)
+	}
+
+	// A join the leader's room cannot apply (a full party) is undone and reported to the joiner.
+	rival := w1.players[3]
+	rival.profile.CreateParty(0, 0)
+	for i := range progression.MaxPartyCompanions {
+		rival.profile.Party.Members = append(rival.profile.Party.Members, progression.PartyMemberRecord{Name: "AI-" + string(rune('A'+i)), Class: uint8(i % 3), Level: 1})
+	}
+	w1.HandleChat(3, protocol.ChatMessage{Text: "/invite Shy"})
+	w2.HandleChat(4, protocol.ChatMessage{Text: "/accept"})
+	w1.Step()
+	w2.Step()
+	if lines := chatsTo(w2, 4); !containsText(lines, "加入 Rival 的队伍失败") {
+		t.Fatalf("the joiner must be told the join failed, got %v", lines)
+	}
+	if _, ok := hub.Social().Transfer("Shy"); ok {
+		t.Fatal("a failed join must cancel the joiner's room transfer")
+	}
+	if mates := hub.Social().PartyMates("Shy"); len(mates) != 0 {
+		t.Fatalf("a failed join must leave the registry, mates=%+v", mates)
+	}
+	w2.Step()
+	if partyLists(shy, "Rival") {
+		t.Fatalf("the joiner's profile must drop the party it could not join: %+v", shy.profile.Party.Members)
+	}
+}
+
+func TestPartyRegistrySurvivesRestartAndDisbands(t *testing.T) {
+	store := progression.NewMemoryStore()
+	s := newTestSocialHub(t, store)
+	online(s, "Lead", "Mate")
+	if _, err := s.InviteToParty("Lead", "Mate"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RespondPartyInvite("Mate", 1, 3, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	r := newTestSocialHub(t, store)
+	if mates := r.PartyMates("Mate"); len(mates) != 1 || mates[0].Name != "Lead" {
+		t.Fatalf("the party must survive a restart, mates=%+v", mates)
+	}
+	if mates := r.PartyMates("Lead"); len(mates) != 1 || mates[0].Name != "Mate" || mates[0].Level != 3 {
+		t.Fatalf("the leader must see the member after a restart, mates=%+v", mates)
+	}
+	r.LeavePlayerParty("Lead")
+	if err := r.Flush(); err != nil {
+		t.Fatal(err)
+	}
+	if mates := r.PartyMates("Mate"); len(mates) != 0 {
+		t.Fatalf("a leader leaving disbands the party, mates=%+v", mates)
+	}
+	if rows, _ := store.ListSocialPending(); len(rows) != 0 {
+		t.Fatalf("a disbanded party's row must be deleted, rows=%+v", rows)
+	}
 }
 
 func TestDuelIsConsentedNonLethalAndFoughtWithRealHits(t *testing.T) {

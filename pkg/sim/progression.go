@@ -928,6 +928,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		switch {
 		case cmd.Arg == protocol.PartyActCreate:
 			p.profile.CreateParty(w.encounterIdx, w.difficulty)
+			w.social().LeavePlayerParty(p.name)
 			w.applyProfileStats(p, false)
 			notice = "Created party " + p.profile.Party.Name
 		case cmd.Arg >= protocol.PartyActJoinPublic0 && cmd.Arg < protocol.PartyActJoinPublic0+3:
@@ -936,6 +937,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if err != nil {
 				return
 			}
+			w.social().LeavePlayerParty(p.name)
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			notice = "Joined party " + title
@@ -943,6 +945,8 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if err := p.profile.LeaveParty(); err != nil {
 				return
 			}
+			w.social().LeavePlayerParty(p.name)
+			p.soc.partyMirror = nil
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			notice = "Left party"
@@ -998,6 +1002,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if err != nil {
 				return
 			}
+			w.social().KickFromParty(p.name, name)
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			notice = "Removed " + name + " from party"
@@ -1071,7 +1076,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		w.handleInstanceAction(p, cmd.Arg)
 
 	case protocol.CmdEconomyAction:
-		w.handleEconomyAction(p, cmd.Arg)
+		w.handleEconomyAction(p, cmd.Arg, cmd.Ref)
 
 	case protocol.CmdTradeAction:
 		w.handleTradeAction(p, cmd.Arg)
@@ -1222,8 +1227,8 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		if err != nil {
 			return privateSystemReply(p, "寄信失败："+err.Error()), true
 		}
-		// Deliver to the live, queued, or offline recipient; on any failure (unknown character, full mailbox, storage error) undo the postage, gold, and item deduction.
-		if err := w.deliverMail(recipient, sent, true); err != nil {
+		// Deliver to the live, queued, or offline recipient; on an immediate failure undo the postage, gold, and item deduction. An offline delivery that fails later (unknown character, full mailbox, storage error) mails the refund back (see mailRefundOnFailure).
+		if err := w.deliverMailWith(recipient, sent, mailDelivery{requireRoom: true, sender: p, onOffline: w.mailRefundOnFailure(p.name, recipient, sent)}); err != nil {
 			p.profile.RefundSentMail(sent)
 			w.persistProfileSoon(p)
 			w.markProfileDirty(p.peerID, "寄信失败："+err.Error())
@@ -1444,8 +1449,9 @@ func (w *World) BeginProfileLoad(name string, classIdx uint8) func() *ProfileLoa
 		classIdx %= n
 	}
 	w.claimMailPresence(name)
-	bundle, store := w.bundle, w.store
+	bundle, store, mail := w.bundle, w.store, w.courier()
 	return func() *ProfileLoad {
+		mail.waitOffline(name)
 		prof, err := loadProfile(bundle, store, name, classIdx)
 		return &ProfileLoad{name: name, classIdx: classIdx, prof: prof, err: err}
 	}
@@ -1493,6 +1499,7 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 	if prof == nil {
 		// Claim mail ownership before loading so offline deliveries either land in the snapshot we load or queue for this room.
 		w.claimMailPresence(p.name)
+		w.courier().waitOffline(p.name)
 		var err error
 		prof, err = loadProfile(w.bundle, w.store, p.name, p.classIdx)
 		if err != nil {
@@ -1694,6 +1701,8 @@ func (w *World) FlushSaves() error {
 	if w.saves == nil {
 		return nil
 	}
+	// Offline mail deliveries queue the recipients' snapshots (and release held senders) when they finish.
+	w.courier().waitJobs()
 	w.queueDirtyProfiles()
 	names := append([]string(nil), w.departed...)
 	for _, id := range w.sortedPeerIDs() {
