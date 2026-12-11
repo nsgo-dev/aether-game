@@ -170,6 +170,9 @@ func GuildPerkUpgradeCost(curLv uint8) uint32 {
 
 // InGuild reports whether the character currently belongs to a guild.
 func (p *Profile) InGuild() bool {
+	if p.Guild.Name == "" {
+		return false
+	}
 	return strings.TrimSpace(p.Guild.Name) != ""
 }
 
@@ -289,6 +292,7 @@ func (p *Profile) GuildDonateGold() (leveled bool, err error) {
 	p.Gold -= GuildDonateGoldCost
 	p.Guild.Contrib += 100
 	p.Guild.Funds += 90
+	p.Achievements.Stats.GuildDonates++
 	return p.addGuildXP(90), nil
 }
 

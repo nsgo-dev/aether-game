@@ -49,13 +49,31 @@ layers:
       - id: main_camera
         "y": 7.5
         posZ: 18.5
-        rotX: -0.34
+        rotX: -0.31270933
         camera:
           projection: perspective
           fov: 49.2
           near: 0.15
           far: 380
           current: true
+      - id: aeloria_hero_1
+        name: aeloria_hero
+        x: 5.582042
+        "y": -2.6999936
+        posZ: 59.095463
+        model: assets/models/aeloria_hero.glb
+      - id: aeloria_hero_2
+        name: aeloria_hero
+        x: -51.056004
+        "y": -2.699957
+        posZ: 25.918043
+        model: assets/models/aeloria_hero.glb
+      - id: aeloria_hero_3
+        name: aeloria_hero
+        x: 73.75328
+        "y": -2.699986
+        posZ: 200.98203
+        model: assets/models/aeloria_hero.glb
   - name: architecture
     objects:
       - id: plaza_pillar_0

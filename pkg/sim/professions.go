@@ -2,11 +2,48 @@ package sim
 
 import (
 	"fmt"
+	"math"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 )
+
+const (
+	gatherRespawnSec = 45.0
+	gadgetCDSec      = 8.0
+	arcaneBombRange  = 14.5
+	royalFeastRange  = 15.0
+)
+
+func (w *World) stepGatherRespawn(p *playerState) {
+	if p == nil || p.profile == nil || p.isBot {
+		return
+	}
+	mask := p.profile.Professions.GatheredMask
+	if mask == 0 {
+		return
+	}
+	var respawnedNames []string
+	for i := range world.GatherNodes {
+		if p.gatherRespawnTicks[i] > 0 {
+			p.gatherRespawnTicks[i]--
+			if p.gatherRespawnTicks[i] == 0 {
+				if p.profile.RespawnGatherNode(i) {
+					respawnedNames = append(respawnedNames, world.GatherNodes[i].Name)
+				}
+			}
+		}
+	}
+	if len(respawnedNames) > 0 {
+		w.persistProfile(p)
+		notice := fmt.Sprintf("野外资源点「%s」已自然再生", respawnedNames[0])
+		if len(respawnedNames) > 1 {
+			notice = fmt.Sprintf("野外 %d 处资源点已自然再生", len(respawnedNames))
+		}
+		w.markProfileDirty(p.peerID, notice)
+	}
+}
 
 func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 	if p == nil || p.profile == nil || p.isBot {
@@ -23,6 +60,7 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
+		p.gatherRespawnTicks[nodeIdx] = w.secToTicks(gatherRespawnSec)
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
 		itemName := w.itemDisplayName(res.ItemID)
@@ -56,8 +94,12 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 	case arg >= protocol.ProfActCraft3Base && arg < protocol.ProfActCraft3Base+32:
 		w.handleProfessionCraft(p, int(arg-protocol.ProfActCraft3Base), 3, entropy)
 
+	case arg >= protocol.ProfActCraft5Base && arg < protocol.ProfActCraft5Base+32:
+		w.handleProfessionCraft(p, int(arg-protocol.ProfActCraft5Base), 5, entropy)
+
 	case arg == protocol.ProfActResetGather:
 		p.profile.RefreshGatherNodes()
+		p.gatherRespawnTicks = [len(world.GatherNodes)]int{}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, "已巡回刷新全部 12 处野外采集资源点！")
 
@@ -76,6 +118,21 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 			notice = fmt.Sprintf("专业突破！%s 升至 Lv.%d（永久属性被动已增强）", meta.Name, newLv)
 		}
 		w.markProfileDirty(p.peerID, notice)
+
+	case arg >= protocol.ProfActSetSpecBase && arg < protocol.ProfActSetSpecBase+data.ProfessionCount*3:
+		rel := arg - protocol.ProfActSetSpecBase
+		profIdx := rel / 3
+		spec := rel % 3
+		specName, err := p.profile.SelectProfessionSpec(profIdx, spec)
+		if err != nil {
+			w.markProfileDirty(p.peerID, err.Error())
+			return
+		}
+		w.applyProfileStats(p, false)
+		w.persistProfile(p)
+		meta := data.ProfessionCatalog[profIdx]
+		notice := fmt.Sprintf("%s专精已切换为「%s」（专业被动与制造加成已生效）", meta.Name, specName)
+		w.markProfileDirty(p.peerID, notice)
 	}
 }
 
@@ -93,12 +150,20 @@ func (w *World) handleProfessionCraft(p *playerState, recipeIdx, times int, entr
 	if res.Critical {
 		critTag = "【大成功！】"
 	}
+	shardTag := ""
+	if res.MasterworkShards > 0 {
+		shardTag = fmt.Sprintf(" + 以太碎片×%d", res.MasterworkShards)
+	}
+	bankTag := ""
+	if res.UsedBankMats {
+		bankTag = "（已联动仓库原料）"
+	}
 	lvlTag := ""
 	if res.LeveledUp {
 		lvlTag = fmt.Sprintf(" · %s升至 Lv.%d!", meta.Name, res.NewLevel)
 	}
-	notice := fmt.Sprintf("%s%s制造：%s×%d (+%d熟练)%s",
-		critTag, meta.Name, outName, res.OutputQty, res.SkillXP, lvlTag)
+	notice := fmt.Sprintf("%s%s制造：%s×%d%s (+%d熟练)%s%s",
+		critTag, meta.Name, outName, res.OutputQty, shardTag, res.SkillXP, bankTag, lvlTag)
 	w.markProfileDirty(p.peerID, notice)
 	w.emitEvent(protocol.CombatEvent{
 		Kind:       protocol.EventLootDrop,
@@ -108,4 +173,206 @@ func (w *World) handleProfessionCraft(p *playerState, recipeIdx, times int, entr
 		Value:      int32(res.SkillXP),
 		Label:      fmt.Sprintf("%s ×%d", outName, res.OutputQty),
 	})
+}
+
+func (w *World) useArcaneBomb(p *playerState, slot int) {
+	if p == nil || p.profile == nil {
+		return
+	}
+	if p.gadgetCDTicks > 0 {
+		w.markProfileDirty(p.peerID, fmt.Sprintf("工程装置冷却中 (%.1fs)", float64(p.gadgetCDTicks)/float64(w.tickRate)))
+		return
+	}
+	if _, used := p.profile.UseConsumableAt(slot); !used {
+		return
+	}
+	p.gadgetCDTicks = w.secToTicks(gadgetCDSec)
+	w.markInCombat(p)
+
+	engLv := int(p.profile.Professions.Levels[data.ProfEngineering])
+	baseDmg := 55.0 + p.profile.StatBonuses().PowerBonus*1.1 + float64(engLv)*3.0
+	if p.profile.Professions.Specs[data.ProfEngineering] == 1 { // 爆破奇匠: +35% bomb damage
+		baseDmg *= 1.35
+	}
+
+	hits := 0
+	interrupted := 0
+	totalDmg := int32(0)
+
+	if w.zone == protocol.ZoneDungeon {
+		if w.boss.sheet != nil && w.boss.sheet.Value("health") > 0 {
+			if math.Hypot(float64(w.boss.x-p.x), float64(w.boss.z-p.z)) <= arcaneBombRange {
+				dmg, isCrit := w.applyScaledDamage(p, w.boss.sheet, baseDmg, 1.0, 1.0, true, false, 0)
+				hits++
+				totalDmg += dmg
+				if w.boss.castKind == bossCastVoidBolt && w.boss.castTotal > 0 {
+					w.boss.castKind = bossCastNone
+					w.boss.castTicks = 0
+					w.boss.castTotal = 0
+					w.boss.abilityCooldown = w.secToTicks(3.2)
+					if eff, ok := w.bundle.Effects["boss-exposed"]; ok {
+						_, _ = w.boss.sheet.Apply(p.caster.Source, eff)
+					}
+					interrupted++
+					w.emitEvent(protocol.CombatEvent{
+						Kind:       protocol.EventInterrupt,
+						SourcePeer: uint32(p.peerID),
+						TargetID:   BossEntityID,
+						FromX:      p.x,
+						FromZ:      p.z,
+						ToX:        w.boss.x,
+						ToZ:        w.boss.z,
+						Value:      dmg,
+						Label:      "奥术震荡打断!",
+					})
+				} else {
+					evKind := protocol.EventCastHit
+					if isCrit {
+						evKind = protocol.EventCritHit
+					}
+					w.emitEvent(protocol.CombatEvent{
+						Kind:       evKind,
+						SourcePeer: uint32(p.peerID),
+						TargetID:   BossEntityID,
+						FromX:      p.x,
+						FromZ:      p.z,
+						ToX:        w.boss.x,
+						ToZ:        w.boss.z,
+						Value:      dmg,
+						Label:      "奥术炸弹",
+					})
+				}
+			}
+		}
+		for _, add := range w.adds {
+			if add.sheet == nil || add.sheet.Value("health") <= 0 {
+				continue
+			}
+			if math.Hypot(float64(add.x-p.x), float64(add.z-p.z)) > arcaneBombRange {
+				continue
+			}
+			dmg, isCrit := w.applyScaledDamage(p, add.sheet, baseDmg, 1.0, 1.0, false, false, 0)
+			hits++
+			totalDmg += dmg
+			evKind := protocol.EventCastHit
+			if isCrit {
+				evKind = protocol.EventCritHit
+			}
+			w.emitEvent(protocol.CombatEvent{
+				Kind:       evKind,
+				SourcePeer: uint32(p.peerID),
+				TargetID:   add.entityID,
+				FromX:      p.x,
+				FromZ:      p.z,
+				ToX:        add.x,
+				ToZ:        add.z,
+				Value:      dmg,
+				Label:      "奥术炸弹",
+			})
+		}
+	} else {
+		for _, wm := range w.wildMobs {
+			if wm.respawnTicks > 0 || wm.sheet == nil || wm.sheet.Value("health") <= 0 {
+				continue
+			}
+			if math.Hypot(float64(wm.x-p.x), float64(wm.z-p.z)) > arcaneBombRange {
+				continue
+			}
+			dmg, isCrit := w.applyScaledDamage(p, wm.sheet, baseDmg, 1.0, 1.0, false, false, 0)
+			w.onWildMobDamaged(wm, p, float64(dmg))
+			hits++
+			totalDmg += dmg
+			if w.tryInterruptWildMob(wm, p, dmg) {
+				interrupted++
+			} else {
+				evKind := protocol.EventCastHit
+				if isCrit {
+					evKind = protocol.EventCritHit
+				}
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       evKind,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   wm.entityID,
+					FromX:      p.x,
+					FromZ:      p.z,
+					ToX:        wm.x,
+					ToZ:        wm.z,
+					Value:      dmg,
+					Label:      "奥术炸弹",
+				})
+			}
+		}
+	}
+
+	w.persistProfile(p)
+	if hits == 0 {
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventCastHit,
+			SourcePeer: uint32(p.peerID),
+			FromX:      p.x,
+			FromZ:      p.z,
+			ToX:        p.x,
+			ToZ:        p.z,
+			Label:      "奥术炸弹",
+		})
+		w.markProfileDirty(p.peerID, "投掷奥术震荡炸弹（周围 14m 内无敌对目标）")
+		return
+	}
+	intTag := ""
+	if interrupted > 0 {
+		intTag = fmt.Sprintf(" · 成功打断 %d 个施法!", interrupted)
+	}
+	w.markProfileDirty(p.peerID, fmt.Sprintf("奥术震荡炸弹命中 %d 个目标（共 %d 伤害）%s", hits, totalDmg, intTag))
+}
+
+func (w *World) useRoyalBanquet(p *playerState, slot int) {
+	if p == nil || p.profile == nil {
+		return
+	}
+	if _, used := p.profile.UseConsumableAt(slot); !used {
+		return
+	}
+	selfHeal := math.Round(p.maxHealth * 0.60)
+	selfMana := math.Round(p.maxMana * 0.50)
+	_ = p.sheet.SetBase("health", math.Min(p.maxHealth, p.sheet.Value("health")+selfHeal))
+	_ = p.sheet.SetBase("mana", math.Min(p.maxMana, p.sheet.Value("mana")+selfMana))
+	w.applyNamedBuff(p, "item:feast-royal", "feast-starlight-buff")
+	w.emitEvent(protocol.CombatEvent{
+		Kind:       protocol.EventHeal,
+		SourcePeer: uint32(p.peerID),
+		TargetID:   uint32(p.peerID),
+		ToX:        p.x,
+		ToZ:        p.z,
+		Value:      int32(selfHeal),
+		Label:      "皇家海陆大餐",
+	})
+
+	alliesBuffed := 0
+	for _, other := range w.players {
+		if other.peerID == p.peerID || other.sheet == nil || other.sheet.Value("health") <= 0 {
+			continue
+		}
+		if math.Hypot(float64(other.x-p.x), float64(other.z-p.z)) > royalFeastRange {
+			continue
+		}
+		allyHeal := math.Round(other.maxHealth * 0.35)
+		_ = other.sheet.SetBase("health", math.Min(other.maxHealth, other.sheet.Value("health")+allyHeal))
+		w.applyNamedBuff(other, "item:feast-royal", "feast-starlight-buff")
+		alliesBuffed++
+		w.emitEvent(protocol.CombatEvent{
+			Kind:       protocol.EventHeal,
+			SourcePeer: uint32(p.peerID),
+			TargetID:   uint32(other.peerID),
+			ToX:        other.x,
+			ToZ:        other.z,
+			Value:      int32(allyHeal),
+			Label:      "盛宴共享",
+		})
+	}
+	w.persistProfile(p)
+	notice := fmt.Sprintf("摆设晨曦港皇家大餐：恢复 %.0f 生命与 %.0f 法力并激活盛宴增益", selfHeal, selfMana)
+	if alliesBuffed > 0 {
+		notice = fmt.Sprintf("摆设晨曦港皇家大餐：全队 %d 名友军共享回血与星辉盛宴增益！", alliesBuffed+1)
+	}
+	w.markProfileDirty(p.peerID, notice)
 }

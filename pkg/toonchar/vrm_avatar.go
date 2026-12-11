@@ -4,10 +4,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"image"
-	"image/color"
 	"image/draw"
 	"math"
+	"runtime"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nsgo-dev/game/pkg/anim3d"
@@ -292,38 +293,121 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 		invBind[i] = inv
 	}
 
-	// Decode images lazily (cached per image index, downscaled to max 512px for fast GPU upload).
-	imgCache := make(map[int]*image.RGBA)
-	getImage := func(matIdx int) *image.RGBA {
+	// Pre-collect unique referenced image indices and tint requirements across all
+	// drawable primitives, then decode + downscale + luminance-lift in parallel.
+	drawNodes := doc.DrawableNodes()
+	resolveImgSrc := func(matIdx int) int {
 		if matIdx < 0 || matIdx >= len(doc.Materials) {
-			return nil
+			return -1
 		}
 		mat := doc.Materials[matIdx]
 		if mat.BaseColorTexture == nil {
-			return nil
+			return -1
 		}
 		ti := mat.BaseColorTexture.TextureIndex
 		if ti < 0 || ti >= len(doc.Textures) {
-			return nil
+			return -1
 		}
 		src := doc.Textures[ti].Source
 		if src < 0 || src >= len(doc.Images) {
-			return nil
+			return -1
 		}
-		if cached, ok := imgCache[src]; ok {
-			return cached
+		return src
+	}
+
+	type imgJob struct {
+		src      int
+		needHair bool
+		needIris bool
+	}
+	imgJobIdx := make([]int, len(doc.Images))
+	for i := range imgJobIdx {
+		imgJobIdx[i] = -1
+	}
+	jobs := make([]imgJob, 0, len(doc.Images))
+	for _, ni := range drawNodes {
+		n := doc.Nodes[ni]
+		if n.Mesh < 0 || n.Mesh >= len(doc.Meshes) {
+			continue
 		}
-		dec, err := doc.DecodeImage(src)
+		for _, prim := range doc.Meshes[n.Mesh].Primitives {
+			if len(prim.Positions) == 0 {
+				continue
+			}
+			src := resolveImgSrc(prim.Material)
+			if src < 0 {
+				continue
+			}
+			ji := imgJobIdx[src]
+			if ji < 0 {
+				ji = len(jobs)
+				imgJobIdx[src] = ji
+				jobs = append(jobs, imgJob{src: src})
+			}
+			matName := ""
+			if prim.Material >= 0 && prim.Material < len(doc.Materials) {
+				matName = doc.Materials[prim.Material].Name
+			}
+			role, _, _ := classifyVRMMaterial(matName)
+			if role == VRMPartHair {
+				jobs[ji].needHair = true
+			} else if role == VRMPartIris {
+				jobs[ji].needIris = true
+			}
+		}
+	}
+
+	type decodedImg struct {
+		albedo   *image.RGBA
+		tintHair *image.RGBA
+		tintIris *image.RGBA
+	}
+	decoded := make([]decodedImg, len(jobs))
+	runImgJob := func(ji int) {
+		j := jobs[ji]
+		dec, err := doc.DecodeImage(j.src)
 		if err != nil || dec == nil {
-			return nil
+			return
 		}
 		rgba := downscaleRGBA(dec, 1024)
-		imgCache[src] = rgba
-		return rgba
+		res := decodedImg{albedo: rgba}
+		if rgba != nil {
+			if j.needHair {
+				res.tintHair = luminanceLiftRGBA(rgba, 1.35)
+			}
+			if j.needIris {
+				res.tintIris = luminanceLiftRGBA(rgba, 1.55)
+			}
+		}
+		decoded[ji] = res
+	}
+	if len(jobs) == 1 {
+		runImgJob(0)
+	} else if len(jobs) > 1 {
+		workers := min(len(jobs), max(1, runtime.GOMAXPROCS(0)))
+		var next int
+		var mu sync.Mutex
+		var wg sync.WaitGroup
+		wg.Add(workers)
+		for range workers {
+			go func() {
+				defer wg.Done()
+				for {
+					mu.Lock()
+					ji := next
+					next++
+					mu.Unlock()
+					if ji >= len(jobs) {
+						return
+					}
+					runImgJob(ji)
+				}
+			}()
+		}
+		wg.Wait()
 	}
 
 	var parts []VRMPart
-	drawNodes := doc.DrawableNodes()
 	for _, ni := range drawNodes {
 		n := doc.Nodes[ni]
 		if n.Mesh < 0 || n.Mesh >= len(doc.Meshes) {
@@ -402,14 +486,16 @@ func LoadVRMAvatarBytes(raw []byte) (*VRMAvatar, error) {
 				}
 			}
 
-			albedo := getImage(prim.Material)
-			var tintAlbedo *image.RGBA
-			if albedo != nil {
-				switch role {
-				case VRMPartHair:
-					tintAlbedo = luminanceLiftRGBA(albedo, 1.35)
-				case VRMPartIris:
-					tintAlbedo = luminanceLiftRGBA(albedo, 1.55)
+			var albedo, tintAlbedo *image.RGBA
+			if src := resolveImgSrc(prim.Material); src >= 0 {
+				if ji := imgJobIdx[src]; ji >= 0 {
+					albedo = decoded[ji].albedo
+					switch role {
+					case VRMPartHair:
+						tintAlbedo = decoded[ji].tintHair
+					case VRMPartIris:
+						tintAlbedo = decoded[ji].tintIris
+					}
 				}
 			}
 
@@ -474,6 +560,51 @@ func classifyVRMMaterial(name string) (role VRMPartRole, noOutline, flatFace boo
 	}
 }
 
+// ImageToRGBAInPlace converts a freshly decoded image into a premultiplied
+// *image.RGBA with Rect starting at (0, 0), reusing the underlying Pix slice
+// for *image.RGBA and *image.NRGBA inputs with zero extra allocations.
+// Callers must exclusively own src (e.g. direct output of gltf.Document.DecodeImage).
+func ImageToRGBAInPlace(src image.Image) *image.RGBA {
+	if src == nil {
+		return nil
+	}
+	b := src.Bounds()
+	w, h := b.Dx(), b.Dy()
+	switch img := src.(type) {
+	case *image.RGBA:
+		if img.Rect.Min.X == 0 && img.Rect.Min.Y == 0 {
+			return img
+		}
+	case *image.NRGBA:
+		if img.Rect.Min.X == 0 && img.Rect.Min.Y == 0 {
+			pix := img.Pix
+			for y := range h {
+				row := pix[y*img.Stride : y*img.Stride+w*4]
+				for o := 0; o < len(row); o += 4 {
+					a := row[o+3]
+					if a == 255 {
+						continue
+					}
+					if a == 0 {
+						row[o+0] = 0
+						row[o+1] = 0
+						row[o+2] = 0
+						continue
+					}
+					aa := uint32(a)
+					row[o+0] = uint8((uint32(row[o+0])*aa + 127) / 255)
+					row[o+1] = uint8((uint32(row[o+1])*aa + 127) / 255)
+					row[o+2] = uint8((uint32(row[o+2])*aa + 127) / 255)
+				}
+			}
+			return &image.RGBA{Pix: img.Pix, Stride: img.Stride, Rect: img.Rect}
+		}
+	}
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
+	return dst
+}
+
 // downscaleRGBA resizes src to fit within maxDim using premultiplied box-filtered
 // area averaging so anime eyelashes, irises, lace hems, and hair strands stay sharp
 // with zero nearest-neighbor pixelation or dark alpha fringes.
@@ -481,9 +612,7 @@ func downscaleRGBA(src image.Image, maxDim int) *image.RGBA {
 	b := src.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= maxDim && h <= maxDim {
-		dst := image.NewRGBA(image.Rect(0, 0, w, h))
-		draw.Draw(dst, dst.Bounds(), src, b.Min, draw.Src)
-		return dst
+		return ImageToRGBAInPlace(src)
 	}
 	nw, nh := w, h
 	if w >= h {
@@ -494,12 +623,182 @@ func downscaleRGBA(src image.Image, maxDim int) *image.RGBA {
 		nw = max(1, w*maxDim/h)
 	}
 	dst := image.NewRGBA(image.Rect(0, 0, nw, nh))
+	switch img := src.(type) {
+	case *image.NRGBA:
+		if w == nw*2 && h == nh*2 && b.Min.X == img.Rect.Min.X && b.Min.Y == img.Rect.Min.Y {
+			srcPix := img.Pix
+			dstPix := dst.Pix
+			sStride := img.Stride
+			dStride := dst.Stride
+			for y := range nh {
+				r0 := srcPix[(y*2)*sStride : (y*2)*sStride+w*4]
+				r1 := srcPix[(y*2+1)*sStride : (y*2+1)*sStride+w*4]
+				dRow := dstPix[y*dStride : y*dStride+nw*4]
+				for x := range nw {
+					so := x * 8
+					do := x * 4
+					a0, a1, a2, a3 := r0[so+3], r0[so+7], r1[so+3], r1[so+7]
+					if a0&a1&a2&a3 == 255 {
+						dRow[do+0] = uint8((uint32(r0[so+0]) + uint32(r0[so+4]) + uint32(r1[so+0]) + uint32(r1[so+4])) >> 2)
+						dRow[do+1] = uint8((uint32(r0[so+1]) + uint32(r0[so+5]) + uint32(r1[so+1]) + uint32(r1[so+5])) >> 2)
+						dRow[do+2] = uint8((uint32(r0[so+2]) + uint32(r0[so+6]) + uint32(r1[so+2]) + uint32(r1[so+6])) >> 2)
+						dRow[do+3] = 255
+						continue
+					}
+					w0, w1, w2, w3 := uint32(a0), uint32(a1), uint32(a2), uint32(a3)
+					wSum := w0 + w1 + w2 + w3
+					dRow[do+3] = uint8(wSum >> 2)
+					if wSum > 0 {
+						dRow[do+0] = uint8((uint32(r0[so+0])*w0 + uint32(r0[so+4])*w1 + uint32(r1[so+0])*w2 + uint32(r1[so+4])*w3) / wSum)
+						dRow[do+1] = uint8((uint32(r0[so+1])*w0 + uint32(r0[so+5])*w1 + uint32(r1[so+1])*w2 + uint32(r1[so+5])*w3) / wSum)
+						dRow[do+2] = uint8((uint32(r0[so+2])*w0 + uint32(r0[so+6])*w1 + uint32(r1[so+2])*w2 + uint32(r1[so+6])*w3) / wSum)
+					}
+				}
+			}
+			return dst
+		}
+		for y := range nh {
+			y0 := b.Min.Y + y*h/nh
+			y1 := b.Min.Y + (y+1)*h/nh
+			if y1 <= y0 {
+				y1 = y0 + 1
+			}
+			dstRow := y * dst.Stride
+			for x := range nw {
+				x0 := b.Min.X + x*w/nw
+				x1 := b.Min.X + (x+1)*w/nw
+				if x1 <= x0 {
+					x1 = x0 + 1
+				}
+				var rSum, gSum, bSum, aSum, wSum uint64
+				var cnt uint64
+				for sy := y0; sy < y1; sy++ {
+					sOff := (sy-img.Rect.Min.Y)*img.Stride + (x0-img.Rect.Min.X)*4
+					for sx := x0; sx < x1; sx++ {
+						a8 := uint64(img.Pix[sOff+3])
+						aSum += a8
+						cnt++
+						if a8 > 0 {
+							rSum += uint64(img.Pix[sOff+0]) * a8
+							gSum += uint64(img.Pix[sOff+1]) * a8
+							bSum += uint64(img.Pix[sOff+2]) * a8
+							wSum += a8
+						}
+						sOff += 4
+					}
+				}
+				dOff := dstRow + x*4
+				dst.Pix[dOff+3] = uint8(aSum / cnt)
+				if wSum > 0 {
+					dst.Pix[dOff+0] = uint8(rSum / wSum)
+					dst.Pix[dOff+1] = uint8(gSum / wSum)
+					dst.Pix[dOff+2] = uint8(bSum / wSum)
+				}
+			}
+		}
+		return dst
+	case *image.RGBA:
+		if w == nw*2 && h == nh*2 && b.Min.X == img.Rect.Min.X && b.Min.Y == img.Rect.Min.Y {
+			srcPix := img.Pix
+			dstPix := dst.Pix
+			sStride := img.Stride
+			dStride := dst.Stride
+			for y := range nh {
+				r0 := srcPix[(y*2)*sStride : (y*2)*sStride+w*4]
+				r1 := srcPix[(y*2+1)*sStride : (y*2+1)*sStride+w*4]
+				dRow := dstPix[y*dStride : y*dStride+nw*4]
+				for x := range nw {
+					so := x * 8
+					do := x * 4
+					a0, a1, a2, a3 := r0[so+3], r0[so+7], r1[so+3], r1[so+7]
+					if a0&a1&a2&a3 == 255 {
+						dRow[do+0] = uint8((uint32(r0[so+0]) + uint32(r0[so+4]) + uint32(r1[so+0]) + uint32(r1[so+4])) >> 2)
+						dRow[do+1] = uint8((uint32(r0[so+1]) + uint32(r0[so+5]) + uint32(r1[so+1]) + uint32(r1[so+5])) >> 2)
+						dRow[do+2] = uint8((uint32(r0[so+2]) + uint32(r0[so+6]) + uint32(r1[so+2]) + uint32(r1[so+6])) >> 2)
+						dRow[do+3] = 255
+						continue
+					}
+					wSum := uint32(a0) + uint32(a1) + uint32(a2) + uint32(a3)
+					dRow[do+3] = uint8(wSum >> 2)
+					if wSum > 0 {
+						var rSum, gSum, bSum uint32
+						if a0 > 0 {
+							rSum += uint32(r0[so+0]) * 255
+							gSum += uint32(r0[so+1]) * 255
+							bSum += uint32(r0[so+2]) * 255
+						}
+						if a1 > 0 {
+							rSum += uint32(r0[so+4]) * 255
+							gSum += uint32(r0[so+5]) * 255
+							bSum += uint32(r0[so+6]) * 255
+						}
+						if a2 > 0 {
+							rSum += uint32(r1[so+0]) * 255
+							gSum += uint32(r1[so+1]) * 255
+							bSum += uint32(r1[so+2]) * 255
+						}
+						if a3 > 0 {
+							rSum += uint32(r1[so+4]) * 255
+							gSum += uint32(r1[so+5]) * 255
+							bSum += uint32(r1[so+6]) * 255
+						}
+						dRow[do+0] = uint8(min(uint32(255), rSum/wSum))
+						dRow[do+1] = uint8(min(uint32(255), gSum/wSum))
+						dRow[do+2] = uint8(min(uint32(255), bSum/wSum))
+					}
+				}
+			}
+			return dst
+		}
+		for y := range nh {
+			y0 := b.Min.Y + y*h/nh
+			y1 := b.Min.Y + (y+1)*h/nh
+			if y1 <= y0 {
+				y1 = y0 + 1
+			}
+			dstRow := y * dst.Stride
+			for x := range nw {
+				x0 := b.Min.X + x*w/nw
+				x1 := b.Min.X + (x+1)*w/nw
+				if x1 <= x0 {
+					x1 = x0 + 1
+				}
+				var rSum, gSum, bSum, aSum, wSum uint64
+				var cnt uint64
+				for sy := y0; sy < y1; sy++ {
+					sOff := (sy-img.Rect.Min.Y)*img.Stride + (x0-img.Rect.Min.X)*4
+					for sx := x0; sx < x1; sx++ {
+						a8 := uint64(img.Pix[sOff+3])
+						aSum += a8
+						cnt++
+						if a8 > 0 {
+							// RGBA stores alpha-premultiplied channels; sum directly then divide by alpha weight.
+							rSum += uint64(img.Pix[sOff+0]) * 255
+							gSum += uint64(img.Pix[sOff+1]) * 255
+							bSum += uint64(img.Pix[sOff+2]) * 255
+							wSum += a8
+						}
+						sOff += 4
+					}
+				}
+				dOff := dstRow + x*4
+				dst.Pix[dOff+3] = uint8(aSum / cnt)
+				if wSum > 0 {
+					dst.Pix[dOff+0] = uint8(min(uint64(255), rSum/wSum))
+					dst.Pix[dOff+1] = uint8(min(uint64(255), gSum/wSum))
+					dst.Pix[dOff+2] = uint8(min(uint64(255), bSum/wSum))
+				}
+			}
+		}
+		return dst
+	}
 	for y := range nh {
 		y0 := b.Min.Y + y*h/nh
 		y1 := b.Min.Y + (y+1)*h/nh
 		if y1 <= y0 {
 			y1 = y0 + 1
 		}
+		dstRow := y * dst.Stride
 		for x := range nw {
 			x0 := b.Min.X + x*w/nw
 			x1 := b.Min.X + (x+1)*w/nw
@@ -522,14 +821,13 @@ func downscaleRGBA(src image.Image, maxDim int) *image.RGBA {
 					}
 				}
 			}
-			aOut := uint8(aSum / cnt)
-			var rOut, gOut, bOut uint8
+			dOff := dstRow + x*4
+			dst.Pix[dOff+3] = uint8(aSum / cnt)
 			if wSum > 0 {
-				rOut = uint8(rSum / wSum)
-				gOut = uint8(gSum / wSum)
-				bOut = uint8(bSum / wSum)
+				dst.Pix[dOff+0] = uint8(rSum / wSum)
+				dst.Pix[dOff+1] = uint8(gSum / wSum)
+				dst.Pix[dOff+2] = uint8(bSum / wSum)
 			}
-			dst.SetRGBA(x, y, color.RGBA{R: rOut, G: gOut, B: bOut, A: aOut})
 		}
 	}
 	return dst
@@ -540,21 +838,34 @@ func downscaleRGBA(src image.Image, maxDim int) *image.RGBA {
 // tint hair and irises richly without washing them out to flat gray.
 func luminanceLiftRGBA(src *image.RGBA, gain float32) *image.RGBA {
 	b := src.Bounds()
-	dst := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-	for y := range b.Dy() {
-		for x := range b.Dx() {
-			c := src.RGBAAt(b.Min.X+x, b.Min.Y+y)
-			if c.A == 0 {
-				continue
+	w, h := b.Dx(), b.Dy()
+	dst := image.NewRGBA(image.Rect(0, 0, w, h))
+	// Precompute 256-entry gamma/S-curve LUT instead of calling math.Pow per pixel.
+	var lut [256]uint8
+	for i := range 256 {
+		lum01 := float32(i) / 255.0
+		lifted := float32(math.Pow(float64(clamp01(lum01*gain)), 0.72))
+		lifted = clamp01(0.18 + 0.82*lifted)
+		lut[i] = uint8(lifted * 255.0)
+	}
+	srcPix := src.Pix
+	dstPix := dst.Pix
+	rowBytes := w * 4
+	for y := range h {
+		sStart := (b.Min.Y+y-src.Rect.Min.Y)*src.Stride + (b.Min.X-src.Rect.Min.X)*4
+		dStart := y * dst.Stride
+		sRow := srcPix[sStart : sStart+rowBytes]
+		dRow := dstPix[dStart : dStart+rowBytes]
+		for o := 0; o < rowBytes; o += 4 {
+			a := sRow[o+3]
+			if a != 0 {
+				lum := (77*uint32(sRow[o+0]) + 150*uint32(sRow[o+1]) + 29*uint32(sRow[o+2])) >> 8
+				v := lut[lum]
+				dRow[o+0] = v
+				dRow[o+1] = v
+				dRow[o+2] = v
+				dRow[o+3] = a
 			}
-			lum01 := (0.299*float32(c.R) + 0.587*float32(c.G) + 0.114*float32(c.B)) / 255.0
-			// Preserve rich dark root shading while lifting midtones smoothly via gamma curve
-			// so colored hair keeps deep strand contrast instead of a flat gray floor.
-			lifted := float32(math.Pow(float64(clamp01(lum01*gain)), 0.72))
-			// Subtle S-curve boost for anime hair strand sheen contrast
-			lifted = clamp01(0.18 + 0.82*lifted)
-			v := uint8(lifted * 255.0)
-			dst.SetRGBA(x, y, color.RGBA{R: v, G: v, B: v, A: c.A})
 		}
 	}
 	return dst
@@ -576,17 +887,28 @@ type VRMAnimator struct {
 	downTime  float32
 
 	// Smoothly blended upper-body weapon & offhand stance offsets (bones VRMSpine..VRMRightHand).
-	stanceInit  bool
-	stancePre   [12]math3d.Quat
-	stancePost  [12]math3d.Quat
-	mountBlend  float32
-	lastMount   MountPose
-	swimBlend   float32
-	flyBlend    float32
+	stanceInit        bool
+	stancePre         [12]math3d.Quat
+	stancePost        [12]math3d.Quat
+	stanceTargetValid bool
+	stanceLastWeapon  WeaponStance
+	stanceLastOffhand OffhandStance
+	stanceLastMove    float32
+	stanceLastAim     float32
+	stanceTargetPre   [12]math3d.Quat
+	stanceTargetPost  [12]math3d.Quat
+	mountBlend        float32
+	lastMount         MountPose
+	swimBlend         float32
+	flyBlend          float32
 
 	// Secondary damped spring chains for 3-segment hair and 4-flap skirt.
 	hairSpring  [3]spring2D
 	skirtSpring [4]spring2D
+
+	invBindPureTrans bool
+	invBindPos       [VRMJointCount]math3d.Vec3
+	jointParents     [VRMJointCount]int8
 
 	restPose anim3d.Pose
 	poseBuf  anim3d.Pose
@@ -597,13 +919,35 @@ type VRMAnimator struct {
 // NewVRMAnimator allocates a VRM animator bound to rig using the registered default mocap library.
 func NewVRMAnimator(rig *RigBundle) *VRMAnimator {
 	rest := rig.Rig.RestPose()
+	pure := len(rig.InverseBind) >= VRMJointCount
+	var invPos [VRMJointCount]math3d.Vec3
+	if pure {
+		for i := range VRMJointCount {
+			if !isPureTranslationMat4(&rig.InverseBind[i]) {
+				pure = false
+				break
+			}
+			invPos[i] = math3d.Vec3{
+				X: rig.InverseBind[i][12],
+				Y: rig.InverseBind[i][13],
+				Z: rig.InverseBind[i][14],
+			}
+		}
+	}
+	var parents [VRMJointCount]int8
+	for i := range VRMJointCount {
+		parents[i] = int8(rig.Rig.Parent(i))
+	}
 	return &VRMAnimator{
-		bundle:   rig,
-		mocap:    DefaultVRMMocap(),
-		restPose: rest,
-		poseBuf:  anim3d.Pose{Joints: make([]math3d.Transform, len(rest.Joints))},
-		worldBuf: make([]math3d.Mat4, VRMJointCount),
-		skinBuf:  make([]math3d.Mat4, VRMJointCount),
+		bundle:           rig,
+		mocap:            DefaultVRMMocap(),
+		invBindPureTrans: pure,
+		invBindPos:       invPos,
+		jointParents:     parents,
+		restPose:         rest,
+		poseBuf:          anim3d.Pose{Joints: make([]math3d.Transform, len(rest.Joints))},
+		worldBuf:         make([]math3d.Mat4, VRMJointCount),
+		skinBuf:          make([]math3d.Mat4, VRMJointCount),
 	}
 }
 
@@ -705,13 +1049,24 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	copy(a.poseBuf.Joints, a.restPose.Joints)
 
 	var lThighPitch, rThighPitch float32
-	if a.mocap != nil && a.mocap.Clips["idle"] != nil {
-		idleClip := a.mocap.Clips["idle"]
-		walkClip := a.mocap.Clips["walk"]
-		jogClip := a.mocap.Clips["jog"]
-		sprintClip := a.mocap.Clips["sprint"]
+	if a.mocap != nil {
+		a.mocap.ensureIndex()
+	}
+	var strideSin, strideCos float32
+	var hasStrideSC bool
+	if a.mocap != nil && a.mocap.clipIdle != nil {
+		idleClip := a.mocap.clipIdle
+		walkClip := a.mocap.clipWalk
+		jogClip := a.mocap.clipJog
+		sprintClip := a.mocap.clipSprint
 
-		pose := idleClip.SampleTime(a.idleTime)
+		needIdle := a.moveBlend < 0.995 || walkClip == nil || (a.mountBlend > 0.005 && a.lastMount != MountPoseNone)
+		var idleBase VRMMocapFrame
+		var pose VRMMocapFrame
+		if needIdle {
+			idleBase = idleClip.SampleTime(a.idleTime)
+			pose = idleBase
+		}
 		if a.moveBlend > 0.005 && walkClip != nil {
 			// Continuous 3-tier mocap blendspace: Walk (0..2.4 m/s) -> Jog (2.4..5.0 m/s) -> Sprint (5.0+ m/s)
 			var locoPose VRMMocapFrame
@@ -725,10 +1080,14 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 				wSpr := clamp01((a.speedFilt - 5.0) / 2.2)
 				locoPose = blendMocapFrames(jogClip.SampleNorm(a.locoPhase), sprintClip.SampleNorm(a.locoPhase), wSpr)
 			}
-			pose = blendMocapFrames(pose, locoPose, a.moveBlend)
+			if a.moveBlend >= 0.995 {
+				pose = locoPose
+			} else {
+				pose = blendMocapFrames(pose, locoPose, a.moveBlend)
+			}
 		}
-		if a.airBlend > 0.005 && a.mocap.Clips["jump"] != nil {
-			jumpPose := a.mocap.Clips["jump"].SampleTime(a.idleTime)
+		if a.airBlend > 0.005 && a.mocap.clipJump != nil {
+			jumpPose := a.mocap.clipJump.SampleTime(a.idleTime)
 			pose = blendMocapFrames(pose, jumpPose, a.airBlend)
 		}
 		// Layer weapon & offhand upper-body stance before combat overrides so idle and
@@ -744,7 +1103,6 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 			a.applyWeaponStance(&pose, st.Weapon, st.Offhand, a.moveBlend, 0, stanceMask*(1-a.castBlend*0.85), dtSec)
 		}
 		if a.mountBlend > 0.005 && a.lastMount != MountPoseNone {
-			idleBase := idleClip.SampleTime(a.idleTime)
 			mountFrame := buildMountMocapFrame(idleBase, pose, a.lastMount, st.Weapon, st.Offhand, a.moveBlend, st.YawVel, st.Time)
 			pose = blendMocapFrames(pose, mountFrame, a.mountBlend)
 		}
@@ -757,9 +1115,9 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 			pose = blendMocapFrames(pose, flyFrame, a.flyBlend)
 		}
 		if a.castBlend > 0.005 {
-			combatClip := a.mocap.Clips["cast"]
-			if (st.Weapon == WeaponStanceOneHand || st.Weapon == WeaponStanceTwoHand || st.Weapon == WeaponStanceDagger) && a.mocap.Clips["attack"] != nil {
-				combatClip = a.mocap.Clips["attack"]
+			combatClip := a.mocap.clipCast
+			if (st.Weapon == WeaponStanceOneHand || st.Weapon == WeaponStanceTwoHand || st.Weapon == WeaponStanceDagger) && a.mocap.clipAttack != nil {
+				combatClip = a.mocap.clipAttack
 			}
 			if combatClip != nil && st.Weapon != WeaponStanceBow && st.Weapon != WeaponStanceCrossbow {
 				combatPose := combatClip.SampleTime(a.castTime)
@@ -768,8 +1126,8 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 				}
 			}
 		}
-		if a.downBlend > 0.005 && a.mocap.Clips["death"] != nil {
-			deathPose := a.mocap.Clips["death"].SampleTime(a.downTime)
+		if a.downBlend > 0.005 && a.mocap.clipDeath != nil {
+			deathPose := a.mocap.clipDeath.SampleTime(a.downTime)
 			pose = blendMocapFrames(pose, deathPose, a.downBlend)
 		}
 
@@ -786,14 +1144,24 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 		// Minimal procedural fallback only if no mocap bundle is loaded (isolated unit tests).
 		t := st.Time
 		breath := float32(math.Sin(float64(t * 2.1)))
-		stride := float32(math.Sin(float64(a.locoPhase * 2 * math.Pi)))
-		a.poseBuf.Joints[VRMHips].Pos.Y += 0.012*breath*(1-a.moveBlend) + float32(math.Abs(float64(stride)))*0.035*a.moveBlend
-		a.poseBuf.Joints[VRMLeftUpperArm].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Forward(), 1.16)
-		a.poseBuf.Joints[VRMRightUpperArm].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Forward(), -1.16)
-		lThighPitch = -0.45 * stride * a.moveBlend
-		rThighPitch = 0.45 * stride * a.moveBlend
-		a.poseBuf.Joints[VRMLeftUpperLeg].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), -lThighPitch)
-		a.poseBuf.Joints[VRMRightUpperLeg].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), -rThighPitch)
+		ss, sc := math.Sincos(float64(a.locoPhase * 2 * math.Pi))
+		strideSin, strideCos = float32(ss), float32(sc)
+		hasStrideSC = true
+		absStride := strideSin
+		if absStride < 0 {
+			absStride = -absStride
+		}
+		a.poseBuf.Joints[VRMHips].Pos.Y += 0.012*breath*(1-a.moveBlend) + absStride*0.035*a.moveBlend
+		// Precomputed QuatFromAxisAngle(Vec3Forward(), +/-1.16)
+		const armSin = 0.5480239391326904 // sin(0.58)
+		const armCos = 0.8364626765251160 // cos(0.58)
+		a.poseBuf.Joints[VRMLeftUpperArm].Rot = math3d.Quat{Z: armSin, W: armCos}
+		a.poseBuf.Joints[VRMRightUpperArm].Rot = math3d.Quat{Z: -armSin, W: armCos}
+		lThighPitch = -0.45 * strideSin * a.moveBlend
+		rThighPitch = 0.45 * strideSin * a.moveBlend
+		lsx, lcx := sincosHalf(-lThighPitch)
+		a.poseBuf.Joints[VRMLeftUpperLeg].Rot = math3d.Quat{X: lsx, W: lcx}
+		a.poseBuf.Joints[VRMRightUpperLeg].Rot = math3d.Quat{X: -lsx, W: lcx}
 	}
 
 	// Secondary SpringBone physics for 3-segment long back hair (18..20).
@@ -802,16 +1170,29 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	breeze := float32(math.Sin(float64(st.Time*1.7)))*0.035 + float32(math.Sin(float64(st.Time*3.1)))*0.015
 	speedDrag := clampRange(a.speedFilt*0.075, 0, 0.42)
 	turnWhip := clampRange(st.YawVel*0.09, -0.35, 0.35)
-	stepBounce := float32(math.Sin(float64(a.locoPhase*4*math.Pi))) * 0.045 * a.moveBlend
+	var stepBounce float32
+	if a.moveBlend > 0.001 {
+		if hasStrideSC {
+			stepBounce = (2 * strideSin * strideCos) * 0.045 * a.moveBlend
+		} else {
+			stepBounce = float32(math.Sin(float64(a.locoPhase*4*math.Pi))) * 0.045 * a.moveBlend
+		}
+	}
 	hairWeights := [3]float32{0.35, 0.72, 1.10}
 	hairStiff := [3]float32{52, 38, 28}
 	hairDamp := [3]float32{9.5, 7.8, 6.2}
+	// Evaluate cos(st.Time*1.3 + i*0.7) for i=0,1,2 via angle-addition recurrence (1 Sincos vs 3 Cos).
+	hs, hc := math.Sincos(float64(st.Time * 1.3))
+	const (
+		stepS = 0.6442176872376911 // sin(0.7)
+		stepC = 0.7648421872844885 // cos(0.7)
+	)
 	for i := range 3 {
-		tgtX := -(speedDrag + stepBounce + 0.025*float32(math.Cos(float64(st.Time*1.3+float32(i)*0.7)))) * hairWeights[i]
+		tgtX := -(speedDrag + stepBounce + 0.025*float32(hc)) * hairWeights[i]
 		tgtZ := (turnWhip + breeze) * hairWeights[i]
 		a.hairSpring[i].step(tgtX, tgtZ, hairStiff[i], hairDamp[i], dtSec)
-		a.poseBuf.Joints[VRMHairUpper+i].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.hairSpring[i].x).Mul(
-			math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.hairSpring[i].z))
+		a.poseBuf.Joints[VRMHairUpper+i].Rot = quatXZ(a.hairSpring[i].x, a.hairSpring[i].z)
+		hs, hc = hs*stepC+hc*stepS, hc*stepC-hs*stepS
 	}
 
 	// Secondary SpringBone physics for 4-flap skirt (21..24):
@@ -833,21 +1214,101 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	// Right (-X): negative Z rotation swings -Y hem outward toward -X
 	a.skirtSpring[3].step(-speedDrag*0.25, -(skirtFlare*0.65+mountStraddle*0.42)+turnWhip*0.40+breeze*0.5, 60, 10.5, dtSec)
 
-	a.poseBuf.Joints[VRMSkirtFront].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[0].x).Mul(
-		math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[0].z))
-	a.poseBuf.Joints[VRMSkirtBack].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[1].x).Mul(
-		math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[1].z))
-	a.poseBuf.Joints[VRMSkirtLeft].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[2].z).Mul(
-		math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[2].x))
-	a.poseBuf.Joints[VRMSkirtRight].Rot = math3d.QuatFromAxisAngle(math3d.Vec3Forward(), a.skirtSpring[3].z).Mul(
-		math3d.QuatFromAxisAngle(math3d.Vec3Right(), a.skirtSpring[3].x))
+	a.poseBuf.Joints[VRMSkirtFront].Rot = quatXZ(a.skirtSpring[0].x, a.skirtSpring[0].z)
+	a.poseBuf.Joints[VRMSkirtBack].Rot = quatXZ(a.skirtSpring[1].x, a.skirtSpring[1].z)
+	a.poseBuf.Joints[VRMSkirtLeft].Rot = quatZX(a.skirtSpring[2].z, a.skirtSpring[2].x)
+	a.poseBuf.Joints[VRMSkirtRight].Rot = quatZX(a.skirtSpring[3].z, a.skirtSpring[3].x)
 
-	computeWorldMatrices(a.bundle.Rig, a.poseBuf, a.worldBuf)
-	for i := range VRMJointCount {
-		a.worldBuf[i] = rootWorld.Mul(a.worldBuf[i])
-		a.skinBuf[i] = a.worldBuf[i].Mul(a.bundle.InverseBind[i])
+	// Fuse world-matrix propagation and skinning-matrix evaluation in a single L1-warm pass
+	// using cached integer parent indices (zero cross-package rig.Parent calls).
+	var local math3d.Mat4
+	joints := a.poseBuf.Joints
+	worldBuf := a.worldBuf
+	skinBuf := a.skinBuf
+	_ = joints[VRMJointCount-1]
+	_ = worldBuf[VRMJointCount-1]
+	_ = skinBuf[VRMJointCount-1]
+	if a.invBindPureTrans {
+		for i := range VRMJointCount {
+			jt := &joints[i]
+			p := a.jointParents[i]
+			var pMat *math3d.Mat4
+			if p >= 0 {
+				pMat = &worldBuf[p]
+			} else {
+				pMat = &rootWorld
+			}
+			if jt.Rot.X == 0 && jt.Rot.Y == 0 && jt.Rot.Z == 0 && jt.Rot.W == 1 &&
+				jt.Scale.X == 1 && jt.Scale.Y == 1 && jt.Scale.Z == 1 {
+				mulAffineTranslateInto(&worldBuf[i], pMat, jt.Pos.X, jt.Pos.Y, jt.Pos.Z)
+			} else {
+				transformToMat4Into(&local, jt)
+				mulAffineInto(&worldBuf[i], pMat, &local)
+			}
+			ip := a.invBindPos[i]
+			mulAffineTranslateInto(&skinBuf[i], &worldBuf[i], ip.X, ip.Y, ip.Z)
+		}
+	} else {
+		invBind := a.bundle.InverseBind
+		for i := range VRMJointCount {
+			jt := &joints[i]
+			p := a.jointParents[i]
+			var pMat *math3d.Mat4
+			if p >= 0 {
+				pMat = &worldBuf[p]
+			} else {
+				pMat = &rootWorld
+			}
+			if jt.Rot.X == 0 && jt.Rot.Y == 0 && jt.Rot.Z == 0 && jt.Rot.W == 1 &&
+				jt.Scale.X == 1 && jt.Scale.Y == 1 && jt.Scale.Z == 1 {
+				mulAffineTranslateInto(&worldBuf[i], pMat, jt.Pos.X, jt.Pos.Y, jt.Pos.Z)
+			} else {
+				transformToMat4Into(&local, jt)
+				mulAffineInto(&worldBuf[i], pMat, &local)
+			}
+			mulAffineInto(&skinBuf[i], &worldBuf[i], &invBind[i])
+		}
 	}
-	return a.skinBuf
+	return skinBuf
+}
+
+// sincosHalf returns (sin(a/2), cos(a/2)) with full float32 accuracy (< 2e-7)
+// via a 5th-order polynomial on [-0.8, 0.8] and exact math.Sincos outside.
+func sincosHalf(a float32) (float32, float32) {
+	if a == 0 {
+		return 0, 1
+	}
+	if a > -0.8 && a < 0.8 {
+		h := a * 0.5
+		h2 := h * h
+		s := h * (1.0 - h2*(1.0/6.0-h2*(1.0/120.0)))
+		c := 1.0 - h2*(0.5-h2*(1.0/24.0-h2*(1.0/720.0)))
+		return s, c
+	}
+	s, c := math.Sincos(float64(a) * 0.5)
+	return float32(s), float32(c)
+}
+
+func quatXZ(rx, rz float32) math3d.Quat {
+	sx, cx := sincosHalf(rx)
+	sz, cz := sincosHalf(rz)
+	return math3d.Quat{
+		X: sx * cz,
+		Y: -sx * sz,
+		Z: cx * sz,
+		W: cx * cz,
+	}
+}
+
+func quatZX(rz, rx float32) math3d.Quat {
+	sx, cx := sincosHalf(rx)
+	sz, cz := sincosHalf(rz)
+	return math3d.Quat{
+		X: cz * sx,
+		Y: sz * sx,
+		Z: sz * cx,
+		W: cz * cx,
+	}
 }
 
 // JointWorld returns the last evaluated world matrix for joint idx (e.g. VRMRightHand).
@@ -885,136 +1346,157 @@ func (a *VRMAnimator) applyWeaponStance(
 	weight float32,
 	dtSec float32,
 ) {
-	var targetPre [12]math3d.Quat
-	var targetPost [12]math3d.Quat
-	for i := range 12 {
-		targetPre[i] = math3d.QuatIdentity()
-		targetPost[i] = math3d.QuatIdentity()
-	}
-	setPre := func(bone int, rx, ry, rz float32) {
-		targetPre[bone-VRMSpine] = stanceAxisQ(rx, ry, rz)
-	}
-	setPost := func(bone int, rx, ry, rz float32) {
-		targetPost[bone-VRMSpine] = stanceAxisQ(rx, ry, rz)
-	}
+	var targetPre, targetPost *[12]math3d.Quat
+	if a.stanceTargetValid &&
+		weapon == a.stanceLastWeapon &&
+		offhand == a.stanceLastOffhand &&
+		moveBlend == a.stanceLastMove &&
+		aimBlend == a.stanceLastAim {
+		targetPre = &a.stanceTargetPre
+		targetPost = &a.stanceTargetPost
+	} else {
+		ident := math3d.QuatIdentity()
+		for i := range 12 {
+			a.stanceTargetPre[i] = ident
+			a.stanceTargetPost[i] = ident
+		}
+		setPre := func(bone int, rx, ry, rz float32) {
+			a.stanceTargetPre[bone-VRMSpine] = stanceAxisQ(rx, ry, rz)
+		}
+		setPost := func(bone int, rx, ry, rz float32) {
+			a.stanceTargetPost[bone-VRMSpine] = stanceAxisQ(rx, ry, rz)
+		}
 
-	// Dampen torso twist slightly when running so the hero looks forward down the path.
-	idleW := 1 - moveBlend*0.65
-	runW := moveBlend
+		// Dampen torso twist slightly when running so the hero looks forward down the path.
+		idleW := 1 - moveBlend*0.65
+		runW := moveBlend
 
-	switch weapon {
-	case WeaponStanceUnarmed:
-		// Keep pure unarmed mocap idle & run.
+		switch weapon {
+		case WeaponStanceUnarmed:
+			// Keep pure unarmed mocap idle & run.
 
-	case WeaponStanceOneHand:
-		// Crisp knight sword / battleaxe guard: angled torso, right arm bent forward-outward
-		// presenting the blade clearly ahead of the skirt; sweeps back-outward while running.
-		setPre(VRMChest, 0.03*idleW, 0.14*idleW, 0)
-		setPre(VRMHead, -0.02*idleW, -0.12*idleW, 0)
-		setPre(VRMRightUpperArm, -0.18*idleW+0.26*runW, 0.10*idleW, -0.18-0.10*runW)
-		setPost(VRMRightLowerArm, 0.08*idleW, 0.56*idleW+0.20*runW, 0)
-		setPost(VRMRightHand, -0.06, -0.14*idleW, 0.08)
-		setPre(VRMLeftUpperArm, -0.10*idleW, 0, 0.10*idleW)
-		setPost(VRMLeftLowerArm, 0, -0.26*idleW, 0)
+		case WeaponStanceOneHand:
+			// Crisp knight sword / battleaxe guard: angled torso, right arm bent forward-outward
+			// presenting the blade clearly ahead of the skirt; sweeps back-outward while running.
+			setPre(VRMChest, 0.03*idleW, 0.14*idleW, 0)
+			setPre(VRMHead, -0.02*idleW, -0.12*idleW, 0)
+			setPre(VRMRightUpperArm, -0.18*idleW+0.26*runW, 0.10*idleW, -0.18-0.10*runW)
+			setPost(VRMRightLowerArm, 0.08*idleW, 0.56*idleW+0.20*runW, 0)
+			setPost(VRMRightHand, -0.06, -0.14*idleW, 0.08)
+			setPre(VRMLeftUpperArm, -0.10*idleW, 0, 0.10*idleW)
+			setPost(VRMLeftLowerArm, 0, -0.26*idleW, 0)
 
-	case WeaponStanceTwoHand:
-		// Heroic anime heavy greatsword / warhammer stance: strong angled torso, right arm
-		// held wide and outward-low with commanding grip so the massive blade/hammer sweeps
-		// clearly outside the skirt & fully visible; trails further back while running.
-		setPre(VRMSpine, 0.04*idleW, 0.10*idleW, 0)
-		setPre(VRMChest, 0.03*idleW, 0.22*idleW, -0.04*idleW)
-		setPre(VRMHead, -0.04*idleW, -0.26*idleW, 0.03*idleW)
-		setPre(VRMRightUpperArm, 0.16*idleW+0.36*runW, -0.10*idleW, -0.34-0.12*runW)
-		setPost(VRMRightLowerArm, -0.10*idleW, 0.28*idleW+0.14*runW, 0)
-		setPost(VRMRightHand, 0.06*idleW, -0.18*idleW, -0.20*idleW)
-		setPre(VRMLeftUpperArm, -0.34*idleW, 0, 0.26*idleW)
-		setPost(VRMLeftLowerArm, 0, -0.58*idleW, 0)
+		case WeaponStanceTwoHand:
+			// Heroic anime heavy greatsword / warhammer stance: strong angled torso, right arm
+			// held wide and outward-low with commanding grip so the massive blade/hammer sweeps
+			// clearly outside the skirt & fully visible; trails further back while running.
+			setPre(VRMSpine, 0.04*idleW, 0.10*idleW, 0)
+			setPre(VRMChest, 0.03*idleW, 0.22*idleW, -0.04*idleW)
+			setPre(VRMHead, -0.04*idleW, -0.26*idleW, 0.03*idleW)
+			setPre(VRMRightUpperArm, 0.16*idleW+0.36*runW, -0.10*idleW, -0.34-0.12*runW)
+			setPost(VRMRightLowerArm, -0.10*idleW, 0.28*idleW+0.14*runW, 0)
+			setPost(VRMRightHand, 0.06*idleW, -0.18*idleW, -0.20*idleW)
+			setPre(VRMLeftUpperArm, -0.34*idleW, 0, 0.26*idleW)
+			setPost(VRMLeftLowerArm, 0, -0.58*idleW, 0)
 
-	case WeaponStanceStaff:
-		// Poised spellcaster / cleric upright staff stance: right arm extended forward-outward
-		// with counter-rolled wrist so the tall staff stands straight vertical (slightly outward)
-		// cleanly clear of hair, shoulder, and dress.
-		setPre(VRMChest, -0.02*idleW, -0.10*idleW, 0)
-		setPre(VRMHead, 0.02*idleW, 0.08*idleW, 0)
-		setPre(VRMRightUpperArm, -0.32*idleW-0.16*runW, 0.04*idleW, -0.32-0.06*runW)
-		setPost(VRMRightLowerArm, 0, 0.72*idleW+0.44*runW, 0)
-		setPost(VRMRightHand, 0, -0.44*idleW-0.22*runW, 0.52)
-		setPre(VRMLeftUpperArm, -0.14*idleW, 0, 0.10*idleW)
-		setPost(VRMLeftLowerArm, 0, -0.44*idleW, 0)
+		case WeaponStanceStaff:
+			// Poised spellcaster / cleric upright staff stance: right arm extended forward-outward
+			// with counter-rolled wrist so the tall staff stands straight vertical (slightly outward)
+			// cleanly clear of hair, shoulder, and dress.
+			setPre(VRMChest, -0.02*idleW, -0.10*idleW, 0)
+			setPre(VRMHead, 0.02*idleW, 0.08*idleW, 0)
+			setPre(VRMRightUpperArm, -0.32*idleW-0.16*runW, 0.04*idleW, -0.32-0.06*runW)
+			setPost(VRMRightLowerArm, 0, 0.72*idleW+0.44*runW, 0)
+			setPost(VRMRightHand, 0, -0.44*idleW-0.22*runW, 0.52)
+			setPre(VRMLeftUpperArm, -0.14*idleW, 0, 0.10*idleW)
+			setPost(VRMLeftLowerArm, 0, -0.44*idleW, 0)
 
-	case WeaponStanceWand:
-		// Nimble arcane wand poise: right forearm elevated gracefully at chest height with
-		// outward clearance and a flicked wrist presenting the glowing crystal wand forward.
-		setPre(VRMChest, 0, -0.08*idleW, 0)
-		setPre(VRMHead, 0, 0.07*idleW, 0)
-		setPre(VRMRightUpperArm, -0.36*idleW-0.18*runW, 0.06*idleW, -0.28-0.06*runW)
-		setPost(VRMRightLowerArm, -0.08*idleW, 0.92*idleW+0.42*runW, 0)
-		setPost(VRMRightHand, 0.08*idleW, -0.24*idleW, -0.10*idleW)
-		setPre(VRMLeftUpperArm, -0.18*idleW, 0, 0.14*idleW)
-		setPost(VRMLeftLowerArm, 0, -0.52*idleW, 0)
+		case WeaponStanceWand:
+			// Nimble arcane wand poise: right forearm elevated gracefully at chest height with
+			// outward clearance and a flicked wrist presenting the glowing crystal wand forward.
+			setPre(VRMChest, 0, -0.08*idleW, 0)
+			setPre(VRMHead, 0, 0.07*idleW, 0)
+			setPre(VRMRightUpperArm, -0.36*idleW-0.18*runW, 0.06*idleW, -0.28-0.06*runW)
+			setPost(VRMRightLowerArm, -0.08*idleW, 0.92*idleW+0.42*runW, 0)
+			setPost(VRMRightHand, 0.08*idleW, -0.24*idleW, -0.10*idleW)
+			setPre(VRMLeftUpperArm, -0.18*idleW, 0, 0.14*idleW)
+			setPost(VRMLeftLowerArm, 0, -0.52*idleW, 0)
 
-	case WeaponStanceDagger:
-		// Agile low-center rogue/assassin guard: sharply twisted torso, right arm held back
-		// and outward clear of the skirt hem, left arm raised forward in a defensive counter-guard.
-		setPre(VRMSpine, 0.07*idleW, 0.12*idleW, 0)
-		setPre(VRMChest, 0.05*idleW, 0.22*idleW, 0)
-		setPre(VRMHead, -0.09*idleW, -0.28*idleW, 0)
-		setPre(VRMRightUpperArm, 0.14*idleW+0.28*runW, 0, -0.34-0.10*runW)
-		setPost(VRMRightLowerArm, 0.06*idleW, 0.52*idleW+0.30*runW, 0)
-		setPost(VRMRightHand, -0.08, -0.16*idleW, -0.16)
-		setPre(VRMLeftUpperArm, -0.46*idleW, 0, 0.26*idleW)
-		setPost(VRMLeftLowerArm, 0, -0.92*idleW, 0)
+		case WeaponStanceDagger:
+			// Agile low-center rogue/assassin guard: sharply twisted torso, right arm held back
+			// and outward clear of the skirt hem, left arm raised forward in a defensive counter-guard.
+			setPre(VRMSpine, 0.07*idleW, 0.12*idleW, 0)
+			setPre(VRMChest, 0.05*idleW, 0.22*idleW, 0)
+			setPre(VRMHead, -0.09*idleW, -0.28*idleW, 0)
+			setPre(VRMRightUpperArm, 0.14*idleW+0.28*runW, 0, -0.34-0.10*runW)
+			setPost(VRMRightLowerArm, 0.06*idleW, 0.52*idleW+0.30*runW, 0)
+			setPost(VRMRightHand, -0.08, -0.16*idleW, -0.16)
+			setPre(VRMLeftUpperArm, -0.46*idleW, 0, 0.26*idleW)
+			setPost(VRMLeftLowerArm, 0, -0.92*idleW, 0)
 
-	case WeaponStanceBow:
-		// Side-angled recurve bow archer stance: torso turned sideways with head forward,
-		// right arm extending the tall bow cleanly outside the shoulder/hair, left hand poised at chest.
-		draw := aimBlend
-		setPre(VRMSpine, 0.02*idleW, 0.12*idleW+0.14*draw, 0)
-		setPre(VRMChest, 0.02*idleW, 0.22*idleW+0.18*draw, 0)
-		setPre(VRMHead, -0.02*idleW, -0.30*idleW-0.28*draw, 0)
-		setPre(VRMRightUpperArm, -0.52*idleW-0.24*runW-0.52*draw, 0.12*idleW, -0.38-0.18*draw)
-		setPost(VRMRightLowerArm, 0, 0.22*idleW+0.24*runW-0.18*draw, 0)
-		setPost(VRMRightHand, 0, -0.24*idleW-0.14*draw, -0.10)
-		setPre(VRMLeftUpperArm, -0.44*idleW-0.36*draw, 0, 0.24*idleW+0.24*draw)
-		setPost(VRMLeftLowerArm, 0, -1.10*idleW-0.42*draw, 0)
+		case WeaponStanceBow:
+			// Side-angled recurve bow archer stance: torso turned sideways with head forward,
+			// right arm extending the tall bow cleanly outside the shoulder/hair, left hand poised at chest.
+			draw := aimBlend
+			setPre(VRMSpine, 0.02*idleW, 0.12*idleW+0.14*draw, 0)
+			setPre(VRMChest, 0.02*idleW, 0.22*idleW+0.18*draw, 0)
+			setPre(VRMHead, -0.02*idleW, -0.30*idleW-0.28*draw, 0)
+			setPre(VRMRightUpperArm, -0.52*idleW-0.24*runW-0.52*draw, 0.12*idleW, -0.38-0.18*draw)
+			setPost(VRMRightLowerArm, 0, 0.22*idleW+0.24*runW-0.18*draw, 0)
+			setPost(VRMRightHand, 0, -0.24*idleW-0.14*draw, -0.10)
+			setPre(VRMLeftUpperArm, -0.44*idleW-0.36*draw, 0, 0.24*idleW+0.24*draw)
+			setPost(VRMLeftLowerArm, 0, -1.10*idleW-0.42*draw, 0)
 
-	case WeaponStanceCrossbow:
-		// Leveled ranger hand-crossbow aim stance: right arm raised at mid-chest/hip level
-		// pointing the gilded crossbow straight ahead clear of the face and shoulder.
-		aim := aimBlend
-		setPre(VRMChest, 0.02*idleW, 0.18*idleW+0.10*aim, 0)
-		setPre(VRMHead, -0.02*idleW, -0.15*idleW-0.08*aim, 0)
-		setPre(VRMRightUpperArm, -0.32*idleW-0.20*runW-0.42*aim, 0.06*idleW, -0.26-0.08*aim)
-		setPost(VRMRightLowerArm, 0, 0.48*idleW+0.28*runW-0.14*aim, 0)
-		setPost(VRMRightHand, 0, -0.10*idleW-0.10*aim, -0.08)
-		setPre(VRMLeftUpperArm, -0.22*idleW-0.18*aim, 0, 0.16*idleW)
-		setPost(VRMLeftLowerArm, 0, -0.52*idleW-0.22*aim, 0)
-	}
+		case WeaponStanceCrossbow:
+			// Leveled ranger hand-crossbow aim stance: right arm raised at mid-chest/hip level
+			// pointing the gilded crossbow straight ahead clear of the face and shoulder.
+			aim := aimBlend
+			setPre(VRMChest, 0.02*idleW, 0.18*idleW+0.10*aim, 0)
+			setPre(VRMHead, -0.02*idleW, -0.15*idleW-0.08*aim, 0)
+			setPre(VRMRightUpperArm, -0.32*idleW-0.20*runW-0.42*aim, 0.06*idleW, -0.26-0.08*aim)
+			setPost(VRMRightLowerArm, 0, 0.48*idleW+0.28*runW-0.14*aim, 0)
+			setPost(VRMRightHand, 0, -0.10*idleW-0.10*aim, -0.08)
+			setPre(VRMLeftUpperArm, -0.22*idleW-0.18*aim, 0, 0.16*idleW)
+			setPost(VRMLeftLowerArm, 0, -0.52*idleW-0.22*aim, 0)
+		}
 
-	// Offhand stance overrides only the left arm so shields and grimoires compose cleanly
-	// with any main-hand weapon (sword+shield, axe+tower shield, staff+grimoire, etc.).
-	switch offhand {
-	case OffhandStanceShield:
-		setPre(VRMLeftUpperArm, -0.34*idleW-0.16*runW, -0.08*idleW, 0.22+0.06*runW)
-		setPost(VRMLeftLowerArm, 0.10*idleW, -0.78*idleW-0.36*runW, 0)
-		setPost(VRMLeftHand, -0.10*idleW, 0.16*idleW, -0.08*idleW)
-	case OffhandStanceGrimoire:
-		setPre(VRMLeftUpperArm, -0.32*idleW-0.14*runW, -0.06*idleW, 0.24+0.04*runW)
-		setPost(VRMLeftLowerArm, -0.16*idleW, -0.94*idleW-0.36*runW, 0)
-		setPost(VRMLeftHand, 0.14*idleW, 0.24*idleW, -0.10*idleW)
+		// Offhand stance overrides only the left arm so shields and grimoires compose cleanly
+		// with any main-hand weapon (sword+shield, axe+tower shield, staff+grimoire, etc.).
+		switch offhand {
+		case OffhandStanceShield:
+			setPre(VRMLeftUpperArm, -0.34*idleW-0.16*runW, -0.08*idleW, 0.22+0.06*runW)
+			setPost(VRMLeftLowerArm, 0.10*idleW, -0.78*idleW-0.36*runW, 0)
+			setPost(VRMLeftHand, -0.10*idleW, 0.16*idleW, -0.08*idleW)
+		case OffhandStanceGrimoire:
+			setPre(VRMLeftUpperArm, -0.32*idleW-0.14*runW, -0.06*idleW, 0.24+0.04*runW)
+			setPost(VRMLeftLowerArm, -0.16*idleW, -0.94*idleW-0.36*runW, 0)
+			setPost(VRMLeftHand, 0.14*idleW, 0.24*idleW, -0.10*idleW)
+		}
+
+		a.stanceLastWeapon = weapon
+		a.stanceLastOffhand = offhand
+		a.stanceLastMove = moveBlend
+		a.stanceLastAim = aimBlend
+		a.stanceTargetValid = true
+		targetPre = &a.stanceTargetPre
+		targetPost = &a.stanceTargetPost
 	}
 
 	// Smoothly slerp cached stance offsets so live weapon swaps glide naturally, while
 	// snapping immediately on first frame (or dt == 0 in unit tests / initial paperdoll open).
 	if !a.stanceInit || dtSec <= 0 {
-		a.stancePre = targetPre
-		a.stancePost = targetPost
+		a.stancePre = *targetPre
+		a.stancePost = *targetPost
 		a.stanceInit = true
 	} else {
 		rate := clamp01(dtSec * 12)
 		for i := range 12 {
-			a.stancePre[i] = quatSlerpShortest(a.stancePre[i], targetPre[i], rate)
-			a.stancePost[i] = quatSlerpShortest(a.stancePost[i], targetPost[i], rate)
+			if a.stancePre[i] != targetPre[i] {
+				a.stancePre[i] = quatSlerpShortest(a.stancePre[i], targetPre[i], rate)
+			}
+			if a.stancePost[i] != targetPost[i] {
+				a.stancePost[i] = quatSlerpShortest(a.stancePost[i], targetPost[i], rate)
+			}
 		}
 	}
 
@@ -1023,14 +1505,30 @@ func (a *VRMAnimator) applyWeaponStance(
 	}
 	ident := math3d.QuatIdentity()
 	for i := range 12 {
-		bone := VRMSpine + i
 		pre := a.stancePre[i]
 		post := a.stancePost[i]
-		if weight < 0.999 {
-			pre = quatSlerpShortest(ident, pre, weight)
-			post = quatSlerpShortest(ident, post, weight)
+		hasPre := pre != ident
+		hasPost := post != ident
+		if !hasPre && !hasPost {
+			continue
 		}
-		pose.Rots[bone] = pre.Mul(pose.Rots[bone]).Mul(post).Norm()
+		bone := VRMSpine + i
+		if weight < 0.999 {
+			if hasPre {
+				pre = quatSlerpShortest(ident, pre, weight)
+			}
+			if hasPost {
+				post = quatSlerpShortest(ident, post, weight)
+			}
+		}
+		rot := pose.Rots[bone]
+		if hasPre {
+			rot = pre.Mul(rot)
+		}
+		if hasPost {
+			rot = rot.Mul(post)
+		}
+		pose.Rots[bone] = rot.Norm()
 	}
 }
 

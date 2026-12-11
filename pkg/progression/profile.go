@@ -123,9 +123,9 @@ type ProfileSnapshot struct {
 	XP                 int                      `json:"xp"`
 	Clears             int                      `json:"clears"`
 	Gold               int                        `json:"gold"`
-	Enhance            [protocol.EquipSlots]int   `json:"enhance"`
-	Enchants           [protocol.EquipSlots]uint8 `json:"enchants,omitempty"`
-	Gems               [protocol.EquipSlots]uint8 `json:"gems,omitempty"`
+	Enhance            [protocol.EquipSlots]int   `json:"enhance,omitzero"`
+	Enchants           [protocol.EquipSlots]uint8 `json:"enchants,omitzero"`
+	Gems               [protocol.EquipSlots]uint8 `json:"gems,omitzero"`
 	Talents            map[string]int             `json:"talents,omitempty"`
 	SkillRanks         map[string]int           `json:"skillRanks,omitempty"`
 	OpenedChests       map[string]bool          `json:"openedChests,omitempty"`
@@ -135,17 +135,22 @@ type ProfileSnapshot struct {
 	DungeonBestSec      map[string]float32       `json:"dungeonBestSec,omitempty"`
 	RandomDungeonClears int                      `json:"randomDungeonClears,omitempty"`
 	DailyRandomClaimed  bool                     `json:"dailyRandomClaimed,omitempty"`
-	Instance            InstanceState            `json:"instance,omitempty"`
-	Economy             EconomyState             `json:"economy,omitempty"`
-	Professions         ProfessionState          `json:"professions,omitempty"`
-	Guild               GuildState               `json:"guild,omitempty"`
+	Instance            InstanceState            `json:"instance,omitzero"`
+	Economy             EconomyState             `json:"economy,omitzero"`
+	Professions         ProfessionState          `json:"professions,omitzero"`
+	Pets                PetState                 `json:"pets,omitzero"`
+	Achievements        AchievementState         `json:"achievements,omitzero"`
+	Events              EventState               `json:"events,omitzero"`
+	Ops                 OpsState                 `json:"ops,omitzero"`
+	Realm               RealmState               `json:"realm,omitzero"`
+	Guild               GuildState               `json:"guild,omitzero"`
 	Friends            []FriendRecord           `json:"friends,omitempty"`
 	FriendRequests     []FriendRequestRecord    `json:"friendRequests,omitempty"`
-	Party              PartyState               `json:"party,omitempty"`
+	Party              PartyState               `json:"party,omitzero"`
 	Bag                inventory.ContainerState `json:"bag"`
-	BagBound           [BagSize]bool            `json:"bagBound,omitempty"`
-	Bank               inventory.ContainerState `json:"bank,omitempty"`
-	BankBound          [BankSize]bool           `json:"bankBound,omitempty"`
+	BagBound           [BagSize]bool            `json:"bagBound,omitzero"`
+	Bank               inventory.ContainerState `json:"bank,omitzero"`
+	BankBound          [BankSize]bool           `json:"bankBound,omitzero"`
 	BankGold           int                      `json:"bankGold,omitempty"`
 	Equipment         inventory.EquipmentState `json:"equipment"`
 	Quests            quest.Snapshot           `json:"quests"`
@@ -208,6 +213,11 @@ type Profile struct {
 	Instance            InstanceState
 	Economy             EconomyState
 	Professions         ProfessionState
+	Pets                PetState
+	Achievements        AchievementState
+	Events              EventState
+	Ops                 OpsState
+	Realm               RealmState
 	Guild               GuildState
 	Friends            []FriendRecord
 	FriendRequests     []FriendRequestRecord
@@ -235,6 +245,39 @@ type Profile struct {
 
 	pendingCompleted []string
 	pendingXP        int
+
+	equipCache      [protocol.EquipSlots]equipSlotCache
+	equipCacheValid bool
+}
+
+type equipSlotCache struct {
+	itemID   string
+	stats    data.ItemStatRow
+	hasStats bool
+	hasSet   bool
+	setIdx   uint8
+	setBit   uint8
+}
+
+func (p *Profile) syncEquipCache() {
+	for i, slot := range EquipmentSlotNames {
+		itemID, ok := p.Equip.Equipped(slot)
+		if !ok || itemID == "" {
+			p.equipCache[i] = equipSlotCache{}
+			continue
+		}
+		st, hasStats := p.bundle.ItemStats(itemID)
+		ref, hasSet := itemSetIndex[itemID]
+		p.equipCache[i] = equipSlotCache{
+			itemID:   itemID,
+			stats:    st,
+			hasStats: hasStats,
+			hasSet:   hasSet,
+			setIdx:   ref.setIdx,
+			setBit:   ref.pieceBit,
+		}
+	}
+	p.equipCacheValid = true
 }
 
 // NewProfile constructs a fresh level-1 character profile using bundle.
@@ -391,6 +434,11 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	p.initInstanceState(now)
 	p.initEconomyState()
 	p.initProfessionState()
+	p.initPetState()
+	p.EnsureAchievementsInitialized()
+	p.EnsureEventsInitialized()
+	p.EnsureRealmInitialized()
+	p.EvaluateAchievements()
 	p.Friends = defaultSeedFriends()
 	p.FriendRequests = defaultSeedFriendRequests()
 
@@ -559,6 +607,7 @@ func (p *Profile) OpenChest(idx int) (world.ChestDef, error) {
 	}
 	p.OpenedChests[c.ID] = true
 	p.Gold += c.Gold
+	p.Achievements.Stats.TotalGoldEarned += uint64(max(0, c.Gold))
 	if c.Shards > 0 {
 		_, _ = p.Bag.Add("aether-shard", c.Shards)
 		p.Quests.Handle(quest.Collected{Item: "aether-shard", Amount: c.Shards}.Event())
@@ -583,6 +632,8 @@ func (p *Profile) UnlockWaypoint(idx int) bool {
 	}
 	p.UnlockedWaypoints[wp.ID] = true
 	p.Gold += 25
+	p.Achievements.Stats.TotalGoldEarned += 25
+	p.MarkBiomeVisited(wp.Region)
 	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
 	p.AddXP(30)
 	return true
@@ -590,6 +641,9 @@ func (p *Profile) UnlockWaypoint(idx int) bool {
 
 // OpenedChestMask packs opened chest flags into a wire bitmask.
 func (p *Profile) OpenedChestMask() uint16 {
+	if len(p.OpenedChests) == 0 {
+		return 0
+	}
 	var mask uint16
 	for i, c := range world.Chests {
 		if i < 16 && p.OpenedChests[c.ID] {
@@ -601,6 +655,9 @@ func (p *Profile) OpenedChestMask() uint16 {
 
 // WaypointMask packs unlocked waypoint flags into a wire bitmask.
 func (p *Profile) WaypointMask() uint16 {
+	if len(p.UnlockedWaypoints) == 0 {
+		return 0
+	}
 	var mask uint16
 	for i, wp := range world.Waypoints {
 		if i < 16 && p.UnlockedWaypoints[wp.ID] {
@@ -622,6 +679,7 @@ func (p *Profile) CollectOculus(idx int) (world.OculusDef, bool) {
 	}
 	p.CollectedOculi[oc.ID] = true
 	p.Gold += 60
+	p.Achievements.Stats.TotalGoldEarned += 60
 	p.RecordQuestEvent(quest.Collected{Item: "anemoculus", Amount: 1}.Event())
 	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
 	p.AddXP(50)
@@ -630,6 +688,9 @@ func (p *Profile) CollectOculus(idx int) (world.OculusDef, bool) {
 
 // OculiMask packs collected Anemoculi into a wire bitmask.
 func (p *Profile) OculiMask() uint16 {
+	if len(p.CollectedOculi) == 0 {
+		return 0
+	}
 	var mask uint16
 	for i, oc := range world.Oculi {
 		if i < 16 && p.CollectedOculi[oc.ID] {
@@ -641,6 +702,9 @@ func (p *Profile) OculiMask() uint16 {
 
 // OculiCount returns how many Anemoculi have been collected by this character.
 func (p *Profile) OculiCount() int {
+	if len(p.CollectedOculi) == 0 {
+		return 0
+	}
 	n := 0
 	for _, oc := range world.Oculi {
 		if p.CollectedOculi[oc.ID] {
@@ -722,52 +786,69 @@ func (p *Profile) StatBonuses() StatBonuses {
 		MaxMana:    float64(p.Level-1) * 6,
 		PowerBonus: float64(p.Level-1) * 5,
 	}
-	var equipped [protocol.EquipSlots]string
-	for i, slot := range EquipmentSlotNames {
+	if !p.equipCacheValid {
+		p.syncEquipCache()
+	}
+	var setMasks [8]uint8
+	anySet := false
+	for i := range protocol.EquipSlots {
 		enh := p.Enhance[i]
-		b.MaxHealth += float64(enh) * 12
-		b.PowerBonus += float64(enh) * 6
-		if enh >= 3 {
-			b.Add(EnhanceMilestoneBonus(enh))
+		if enh > 0 {
+			b.MaxHealth += float64(enh) * 12
+			b.PowerBonus += float64(enh) * 6
+			if enh >= 3 {
+				b.Add(EnhanceMilestoneBonus(enh))
+			}
 		}
-		itemID, ok := p.Equip.Equipped(slot)
-		if !ok {
+		ec := &p.equipCache[i]
+		if ec.itemID == "" {
 			continue
 		}
-		equipped[i] = itemID
-		def, ok := p.bundle.Items.Item(itemID)
-		if !ok {
+		if ec.hasSet && int(ec.setIdx) < len(setMasks) {
+			setMasks[ec.setIdx] |= ec.setBit
+			anySet = true
+		}
+		if !ec.hasStats {
 			continue
 		}
+		st := &ec.stats
 		scale := 1.0 + float64(enh)*0.08
-		b.MaxHealth += def.Stats["health"] * scale
-		b.MaxMana += def.Stats["mana"] * scale
-		b.PowerBonus += def.Stats["power"] * scale
-		b.MoveSpeed += def.Stats["move_speed"]
-		b.CritChance += def.Stats["crit"]
-		b.CooldownPct += def.Stats["cdr"]
-		b.ReactionPct += def.Stats["reaction"]
-		if e, ok := EnchantByID(p.Enchants[i]); ok {
-			b.Add(e.Bonus)
+		b.MaxHealth += st.Health * scale
+		b.MaxMana += st.Mana * scale
+		b.PowerBonus += st.Power * scale
+		b.MoveSpeed += st.MoveSpeed
+		b.CritChance += st.Crit
+		b.CooldownPct += st.CDR
+		b.ReactionPct += st.Reaction
+		if eid := p.Enchants[i]; eid != 0 {
+			if e, ok := EnchantByID(eid); ok {
+				b.Add(e.Bonus)
+			}
 		}
-		if g, ok := GemByID(p.Gems[i]); ok {
-			b.Add(g.Bonus)
+		if gid := p.Gems[i]; gid != 0 {
+			if g, ok := GemByID(gid); ok {
+				b.Add(g.Bonus)
+			}
 		}
 	}
-	b.Add(SumSetBonuses(equipped))
-	cls := p.bundle.ClassByIndex(p.Class)
-	for _, td := range p.bundle.TalentsForClass(cls.ID) {
-		rk := float64(p.Talents[td.ID])
-		if rk <= 0 {
-			continue
+	if anySet {
+		b.Add(sumSetBonusesFromMasks(setMasks))
+	}
+	if len(p.Talents) > 0 {
+		cls := p.bundle.ClassByIndex(p.Class)
+		for _, td := range p.bundle.TalentsForClass(cls.ID) {
+			rk := float64(p.Talents[td.ID])
+			if rk <= 0 {
+				continue
+			}
+			b.MaxHealth += td.HealthBonus * rk
+			b.MaxMana += td.ManaBonus * rk
+			b.DamagePct += td.DamagePct * rk
+			b.HealPct += td.HealPct * rk
+			b.CritChance += td.CritChance * rk
+			b.CooldownPct += td.CooldownPct * rk
+			b.ReactionPct += td.ReactionPct * rk
 		}
-		b.MaxHealth += td.HealthBonus * rk
-		b.MaxMana += td.ManaBonus * rk
-		b.DamagePct += td.DamagePct * rk
-		b.HealPct += td.HealPct * rk
-		b.CritChance += td.CritChance * rk
-		b.CooldownPct += td.CooldownPct * rk
-		b.ReactionPct += td.ReactionPct * rk
 	}
 	if p.InGuild() {
 		for i, perk := range GuildPerks {
@@ -789,6 +870,8 @@ func (p *Profile) StatBonuses() StatBonuses {
 	b.PowerBonus += pPow
 	b.CritChance += pCrit
 	b.Add(p.ProfessionStatBonuses())
+	b.Add(p.PetStatBonuses())
+	b.Add(p.TitleStatBonuses())
 	return b
 }
 
@@ -883,6 +966,10 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 
 	gold := 90 + int(difficulty)*75
 	p.Gold += gold
+	p.Achievements.Stats.TotalKills++
+	p.Achievements.Stats.BossKills++
+	p.Achievements.Stats.TotalGoldEarned += uint64(max(0, gold))
+	p.AddSeasonXP(120)
 	xp := 90 + int(difficulty)*45 + p.pendingXP
 	leveled := p.AddXP(xp)
 	return RewardSummary{
@@ -911,6 +998,7 @@ func (p *Profile) EquipBagSlot(bagSlot int) (string, error) {
 	if err := p.Equip.Equip(def.Equip, p.Bag, bagSlot); err != nil {
 		return "", err
 	}
+	p.equipCacheValid = false
 	// If an equipped item was swapped back into bagSlot, it is now Soulbound; otherwise bagSlot is empty.
 	p.BagBound[bagSlot] = hadEquipped && !p.Bag.Slot(bagSlot).Empty()
 	return def.Name, nil
@@ -938,6 +1026,7 @@ func (p *Profile) UnequipSlot(slotIdx int) (string, error) {
 	if err := p.Equip.Unequip(slot, p.Bag); err != nil {
 		return "", err
 	}
+	p.equipCacheValid = false
 	// Equipped items are Soulbound upon returning to Bag (BoP & BoE).
 	for i := range p.Bag.Len() {
 		if !occupied[i] && !p.Bag.Slot(i).Empty() {
@@ -971,6 +1060,7 @@ func (p *Profile) AutoEquipUpgrades() int {
 		if newScore > curScore {
 			_, hadEq := p.Equip.Equipped(def.Equip)
 			if err := p.Equip.Equip(def.Equip, p.Bag, i); err == nil {
+				p.equipCacheValid = false
 				p.BagBound[i] = hadEq && !p.Bag.Slot(i).Empty()
 				upgraded++
 			}
@@ -1266,6 +1356,11 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Instance:            p.Instance,
 		Economy:             cloneEconomyState(p.Economy),
 		Professions:         p.Professions,
+		Pets:                p.Pets,
+		Achievements:        p.Achievements,
+		Events:              p.Events,
+		Ops:                 p.Ops,
+		Realm:               p.Realm,
 		Guild:               p.Guild,
 		Friends:           friendsCopy,
 		FriendRequests:    reqsCopy,
@@ -1317,6 +1412,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	if err := p.Equip.Restore(snap.Equipment); err != nil {
 		return fmt.Errorf("progression: restore equipment: %w", err)
 	}
+	p.equipCacheValid = false
 	if err := p.Quests.Restore(snap.Quests); err != nil {
 		return fmt.Errorf("progression: restore quests: %w", err)
 	}
@@ -1384,6 +1480,16 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.EnsureEconomyInitialized()
 	p.Professions = snap.Professions
 	p.EnsureProfessionsInitialized()
+	p.Pets = snap.Pets
+	p.EnsurePetsInitialized()
+	p.Achievements = snap.Achievements
+	p.EnsureAchievementsInitialized()
+	p.Events = snap.Events
+	p.EnsureEventsInitialized()
+	p.Ops = snap.Ops
+	p.Realm = snap.Realm
+	p.EnsureRealmInitialized()
+	p.EvaluateAchievements()
 	p.Guild = snap.Guild
 	if len(snap.Friends) > 0 {
 		p.Friends = make([]FriendRecord, len(snap.Friends))

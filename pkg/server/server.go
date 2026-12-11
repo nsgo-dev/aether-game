@@ -23,6 +23,7 @@ type Config struct {
 	FillBots      bool
 	StartInHub    bool
 	Store         progression.Store
+	Ops           *sim.LiveOpsHub
 	IdleTimeout   time.Duration
 	EmptyTimeout  time.Duration
 	HostStep      time.Duration
@@ -56,6 +57,7 @@ type peerProfile struct {
 type Server struct {
 	Host  *gameserver.Host
 	Rooms *gameserver.Rooms
+	Ops   *sim.LiveOpsHub
 
 	cfg          Config
 	mu           sync.Mutex
@@ -89,8 +91,14 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	rooms := gameserver.NewRooms()
 	rooms.EmptyTimeout = cfg.EmptyTimeout
 
+	opsHub := cfg.Ops
+	if opsHub == nil {
+		opsHub = sim.NewLiveOpsHub()
+	}
+
 	s := &Server{
 		Rooms:        rooms,
+		Ops:          opsHub,
 		cfg:          cfg,
 		tagged:       make(map[string]uint64),
 		roomTag:      make(map[uint64]string),
@@ -161,6 +169,17 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 	case protocol.MsgJoin:
 		req, err := protocol.DecodeJoin(packet.Payload)
 		if err != nil {
+			return nil
+		}
+		if reason, banned := s.Ops.IsBanned(req.Name); banned {
+			raw := protocol.EncodeChat(protocol.ChatMessage{
+				Sender: "反作弊与运营系统",
+				Text:   "登录被拒绝：账号已封禁（" + reason + "）",
+				System: true,
+			})
+			if err := sendControl(s.Host.Transport, packet.From, raw); err == nil {
+				s.bytesOut.Add(uint64(len(raw)))
+			}
 			return nil
 		}
 		s.mu.Lock()
@@ -363,6 +382,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	if s.cfg.Store != nil {
 		world.SetStore(s.cfg.Store)
 	}
+	world.SetLiveOpsHub(s.Ops)
 	world.SetStartInHub(s.cfg.StartInHub)
 	world.SetFillBots(s.cfg.FillBots)
 
@@ -372,14 +392,19 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	}
 
 	seated := make(map[netplay.PeerID]struct{})
+	active := make(map[netplay.PeerID]struct{}, s.cfg.RoomCapacity)
 	hubAOI := sim.NewHubAOI(32.0, 2) // 160m world partitioned in 32m cells for large hubs
+	var snapBuf []byte
+	var profBuf []byte
+	var aoiPlayers []protocol.PlayerSnapshot
+	var fullSnap protocol.Snapshot
 
 	return &gameserver.Match{
 		Name: fmt.Sprintf("dungeon-%d", roomID),
 		Rate: s.cfg.TickRate,
 		Update: func(time.Duration) {
 			members := room.Members()
-			active := make(map[netplay.PeerID]struct{}, len(members))
+			clear(active)
 			for _, m := range members {
 				active[m] = struct{}{}
 				if _, exists := seated[m]; !exists {
@@ -430,9 +455,9 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 
 			if updates := world.DrainProfileUpdates(); len(updates) > 0 {
 				for peer, prof := range updates {
-					raw := protocol.EncodeProfile(prof)
-					if err := sendControl(s.Host.Transport, peer, raw); err == nil {
-						s.bytesOut.Add(uint64(len(raw)))
+					profBuf = protocol.EncodeProfileAppend(profBuf[:0], prof)
+					if err := sendControl(s.Host.Transport, peer, profBuf); err == nil {
+						s.bytesOut.Add(uint64(len(profBuf)))
 					}
 				}
 			}
@@ -440,27 +465,31 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			if len(members) == 0 {
 				return
 			}
-			fullSnap := world.Snapshot()
+			world.FillSnapshot(&fullSnap)
 			// In large Sanctuary Hub / Overworld populations (>12 players), apply
-			// netplay.GridInterest spatial AOI filtering per observer.
+			// netplay.GridInterest spatial AOI filtering per observer unless all peers
+			// are mutually visible (in which case one shared broadcast encoding suffices).
 			if fullSnap.Zone == protocol.ZoneHub && len(fullSnap.Players) > 12 {
 				hubAOI.PreparePlayers(fullSnap.Players)
-				for _, m := range members {
-					peerSnap := fullSnap
-					peerSnap.Players = hubAOI.FilterPlayers(m, fullSnap.Players)
-					payload := protocol.EncodeSnapshot(peerSnap)
-					if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, payload); err == nil {
-						s.roomSent.Add(1)
-						s.bytesOut.Add(uint64(len(payload)))
+				if !hubAOI.AllMutuallyVisible() {
+					for _, m := range members {
+						peerSnap := fullSnap
+						aoiPlayers = hubAOI.FilterPlayersInto(aoiPlayers[:0], m, fullSnap.Players)
+						peerSnap.Players = aoiPlayers
+						snapBuf = protocol.EncodeSnapshotAppend(snapBuf[:0], peerSnap)
+						if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, snapBuf); err == nil {
+							s.roomSent.Add(1)
+							s.bytesOut.Add(uint64(len(snapBuf)))
+						}
 					}
+					return
 				}
-				return
 			}
-			payload := protocol.EncodeSnapshot(fullSnap)
+			snapBuf = protocol.EncodeSnapshotAppend(snapBuf[:0], fullSnap)
 			for _, m := range members {
-				if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, payload); err == nil {
+				if err := s.Host.Transport.Send(m, netplay.ChannelUnreliable, snapBuf); err == nil {
 					s.roomSent.Add(1)
-					s.bytesOut.Add(uint64(len(payload)))
+					s.bytesOut.Add(uint64(len(snapBuf)))
 				}
 			}
 		},

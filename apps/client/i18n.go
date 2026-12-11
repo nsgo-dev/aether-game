@@ -169,6 +169,12 @@ var (
 		"starlight-essence":      "星光精粹",
 		"cooked-frostfish":       "秘制冰川银鱼",
 		"cooked-roast":           "蜂蜜霜原烤肉",
+		"cooked-skewers":         "星焰风味烤串",
+		"feast-royal":            "晨曦港皇家大餐",
+		"flask-arcane":           "星穹奥能合剂",
+		"whetstone-star":         "星铁磨刀石",
+		"arcane-bomb":            "奥术震荡炸弹",
+		"rocket-boots":           "疾风喷射推进器",
 	}
 	zhItemDisplayNames = map[string]string{
 		"Aether Shard":       "以太碎片",
@@ -182,7 +188,21 @@ var (
 		"Aether Aegis Plate": "以太圣盾甲",
 		"Windsong Signet":    "风歌指环",
 		"Emblem of Dawn":     "晨曦徽记",
-		"Glacier Blade":      "冰川之刃",
+		"Glacier Blade":               "冰川之刃",
+		"Stariron Ore":                "星铁矿石",
+		"Sunleaf Herb":                "晨曦草",
+		"Glacial Silverfish":          "冰川银鱼",
+		"Frostmane Prime Cut":         "霜原兽肉",
+		"Arcane Clockwork Gear":       "奥术齿轮",
+		"Starlight Essence":           "星光精粹",
+		"Seared Glacial Silverfish":   "秘制冰川银鱼",
+		"Honey-Glazed Sanctuary Roast": "蜂蜜霜原烤肉",
+		"Starflame Spiced Skewers":    "星焰风味烤串",
+		"Dawnport Royal Banquet":      "晨曦港皇家大餐",
+		"Astral Arcane Flask":         "星穹奥能合剂",
+		"Stariron Sharpening Stone":   "星铁磨刀石",
+		"Arcane Concussion Bomb":      "奥术震荡炸弹",
+		"Zephyr Rocket Boosters":      "疾风喷射推进器",
 		"Frostweave Mantle":  "霜织披风",
 		"Sovereign Sigil":    "君主冰印",
 		"Astral Greatsword":           "苍穹圣剑",
@@ -311,6 +331,12 @@ var (
 		"starlight-essence":      "星脉凝聚精粹 · 高阶炼金、锻造、工程与宝石附魔制造的稀有灵材。",
 		"cooked-frostfish":       "烹饪料理 · 食用立即恢复 35% 最大生命与 30 点体力。",
 		"cooked-roast":           "烹饪料理 · 食用立即恢复 45% 最大生命并激活星辉盛宴战斗增益。",
+		"cooked-skewers":         "烹饪料理 · 恢复 30% 生命，5 分钟内暴击 +6% · 移速 +10%。",
+		"feast-royal":            "传说团本盛宴 · 恢复 60% 生命与 50% 法力，并为 15m 内所有友军施加星辉盛宴增益。",
+		"flask-arcane":           "高阶炼金合剂 · 5 分钟每秒回蓝 +5，技能冷却 -10%，元素反应增伤 +15%。",
+		"whetstone-star":         "锻造武器磨石 · 5 分钟内武器伤害 +12%，暴击率 +6%。",
+		"arcane-bomb":            "工程战斗装置 · 对 10m 范围内敌方造成奥术爆炸伤害，并打断首领/魔物施法！",
+		"rocket-boots":           "工程火箭推进 · 12 秒内移速 +55% 并瞬间恢复 50 点体力。",
 	}
 	zhQuestTitles = map[string]string{
 		"Into the Aether Spire":          "踏入以太尖塔",
@@ -378,6 +404,11 @@ func zhSkill(sk data.SkillSlotDef) string {
 }
 
 func zhName(raw string) string {
+	// All translation keys in the four maps below are ASCII English; skip 4 map
+	// hash lookups immediately for already-localized Chinese UTF-8 names.
+	if len(raw) == 0 || raw[0] >= 0x80 {
+		return raw
+	}
 	if s, ok := zhEncounterNames[raw]; ok {
 		return s
 	}

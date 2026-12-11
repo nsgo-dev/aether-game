@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -59,6 +60,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	p, ok := w.players[peer]
 	if !ok || p.isBot {
 		return
+	}
+	if !(cmd.Kind == protocol.CmdOpsAction && cmd.Arg == protocol.OpsActGMClearAntiCheat) {
+		if !w.checkCommandAntiCheat(p, cmd) {
+			return
+		}
 	}
 	switch cmd.Kind {
 	case protocol.CmdAutoEquip:
@@ -268,7 +274,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				heal := math.Round(p.maxHealth * 0.35)
 				cur := p.sheet.Value("health")
 				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
-				p.stamina = min(100, p.stamina+30)
+				p.stamina = min(p.maxStamina(), p.stamina+30)
 				w.persistProfile(p)
 				w.markProfileDirty(p.peerID, fmt.Sprintf("享用秘制冰川银鱼：恢复 %.0f 生命与 30 体力", heal))
 				w.emitEvent(protocol.CombatEvent{
@@ -299,6 +305,71 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 					Label:      "蜂蜜烤肉",
 				})
 			}
+		case "cooked-skewers":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				heal := math.Round(p.maxHealth * 0.30)
+				cur := p.sheet.Value("health")
+				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
+				w.applyNamedBuff(p, "item:cooked-skewers", "cooked-skewers-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, fmt.Sprintf("享用星焰风味烤串：恢复 %.0f 生命，暴击 +6%% · 移速 +10%%", heal))
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Value:      int32(heal),
+					Label:      "星焰烤串",
+				})
+			}
+		case "feast-royal":
+			w.useRoyalBanquet(p, slot)
+		case "flask-arcane":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				w.applyNamedBuff(p, "item:flask-arcane", "flask-arcane-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "饮用星穹奥能合剂（回蓝 +5/s · 冷却 -10% · 元素反应 +15%）")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "星穹奥能合剂",
+				})
+			}
+		case "whetstone-star":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				w.applyNamedBuff(p, "item:whetstone-star", "whetstone-star-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "涂抹星铁磨刀石（武器伤害 +12% · 暴击 +6%）")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "星铁磨刀石",
+				})
+			}
+		case "rocket-boots":
+			if _, used := p.profile.UseConsumableAt(slot); used {
+				p.stamina = min(p.maxStamina(), p.stamina+50)
+				w.applyNamedBuff(p, "item:rocket-boots", "rocket-boots-buff")
+				w.persistProfile(p)
+				w.markProfileDirty(p.peerID, "启动疾风喷射推进器（12秒移速 +55% · 恢复 50 体力）")
+				w.emitEvent(protocol.CombatEvent{
+					Kind:       protocol.EventHeal,
+					SourcePeer: uint32(p.peerID),
+					TargetID:   uint32(p.peerID),
+					ToX:        p.x,
+					ToZ:        p.z,
+					Label:      "喷射推进!",
+				})
+			}
+		case "arcane-bomb":
+			w.useArcaneBomb(p, slot)
 		case "feast-starlight":
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:feast-starlight", "feast-starlight-buff")
@@ -1083,6 +1154,21 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdProfessionAction:
 		w.handleProfessionAction(p, cmd.Arg)
+
+	case protocol.CmdPetAction:
+		w.handlePetAction(p, cmd.Arg)
+
+	case protocol.CmdAchievementAction:
+		w.handleAchievementAction(p, cmd.Arg)
+
+	case protocol.CmdEventAction:
+		w.handleEventAction(p, cmd.Arg)
+
+	case protocol.CmdOpsAction:
+		w.handleOpsAction(p, cmd.Arg)
+
+	case protocol.CmdRealmAction:
+		w.handleRealmAction(p, cmd.Arg)
 	}
 }
 
@@ -1112,7 +1198,20 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if lower == "/help" {
 		return protocol.ChatMessage{
 			Sender: "System",
-			Text:   "Commands: /roll [max], /ready, /help",
+			Text:   "Commands: /roll [max], /ready, /report <name> <reason>, /redeem <code>, /gm <subcmd>, /help",
+			System: true,
+		}, true
+	}
+	if outMsg, handled := w.handleOpsChatCommand(p, text, lower); handled {
+		return outMsg, true
+	}
+	if outMsg, handled := w.handleRealmChatCommand(p, text, lower); handled {
+		return outMsg, true
+	}
+	if reason, muted := w.ensureOpsHub().IsMuted(p.name); muted {
+		return protocol.ChatMessage{
+			Sender: "System",
+			Text:   fmt.Sprintf("您当前处于禁言状态（%s），无法发送消息", reason),
 			System: true,
 		}, true
 	}
@@ -1415,6 +1514,7 @@ func (w *World) returnToHub() {
 	for idx, id := range ids {
 		p := w.players[id]
 		p.caster.Reset()
+		p.hasActiveCD = false
 		p.threat = 0
 		p.lastClear = nil
 		p.x, p.z = spawnPosForIndex(idx)
@@ -1487,6 +1587,8 @@ func (w *World) applyProfileStats(p *playerState, refill bool) {
 	if p.caster != nil {
 		p.caster.Sheet = sheet
 	}
+	p.buffsDirty = true
+	refreshPlayerGearVis(p)
 }
 
 func (w *World) persistProfile(p *playerState) {
@@ -1513,6 +1615,7 @@ func (w *World) awardVictoryRewards() {
 		}
 		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, w.keystoneLevel, clearSec)
 		_, _ = p.profile.GrantDungeonCurrencies(w.difficulty, enc.IsRaid)
+		w.onRealmBossClear(p, w.encounterIdx)
 		clearDrops := make([]protocol.BagItemView, 0, len(res.Drops))
 		for _, d := range res.Drops {
 			clearDrops = append(clearDrops, protocol.BagItemView{
@@ -1791,6 +1894,11 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 		InstanceProgress:    prof.BuildInstanceProgressView(w.bundle.Encounters.Encounters),
 		Economy:             w.buildEconomyView(p),
 		Professions:         prof.BuildProfessionView(),
+		Pets:                w.buildPetSystemView(p),
+		Achievements:        prof.AchievementSystemView(),
+		Events:              prof.EventSystemView(time.Now()),
+		Ops:                 w.buildOpsSystemView(p),
+		Realm:               w.buildRealmSystemView(p),
 	}
 }
 

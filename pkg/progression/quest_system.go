@@ -470,6 +470,14 @@ func (p *Profile) OnOverworldKillCamp(campID string, campKind uint8, gold, xp, s
 	p.pendingCompleted = nil
 	p.pendingXP = 0
 	p.Gold += gold
+	p.Achievements.Stats.TotalKills++
+	if campKind >= 4 {
+		p.Achievements.Stats.WorldBossKills++
+	}
+	if gold > 0 {
+		p.Achievements.Stats.TotalGoldEarned += uint64(gold)
+	}
+	p.AddSeasonXP(25)
 	if shards > 0 {
 		_, _ = p.Bag.Add("aether-shard", shards)
 		p.Quests.Handle(quest.Collected{Item: "aether-shard", Amount: shards}.Event())

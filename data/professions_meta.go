@@ -11,6 +11,13 @@ const (
 	ProfessionCount   uint8 = 6
 )
 
+// ProfessionSpecDef describes one selectable specialization branch for a profession.
+type ProfessionSpecDef struct {
+	ID   uint8 // 1 = Branch A, 2 = Branch B
+	Name string
+	Desc string
+}
+
 // ProfessionMeta describes one of the 6 playable professions.
 type ProfessionMeta struct {
 	ID          uint8
@@ -20,6 +27,7 @@ type ProfessionMeta struct {
 	PassiveName string
 	PassiveDesc string
 	AccentRGB   uint32
+	Specs       [2]ProfessionSpecDef
 }
 
 // ProfessionCatalog defines all 6 professions in canonical index order.
@@ -32,51 +40,75 @@ var ProfessionCatalog = [ProfessionCount]ProfessionMeta{
 		PassiveName: "丰饶直觉",
 		PassiveDesc: "每级 +1% 采集双倍暴击（最高 +50%）并额外获得金币",
 		AccentRGB:   0x15803d,
+		Specs: [2]ProfessionSpecDef{
+			{ID: 1, Name: "丰饶勘探", Desc: "采集双倍暴击 +12%，每次采集额外产出 +1 原料"},
+			{ID: 2, Name: "秘宝寻踪", Desc: "采集金币 +50%，必定额外触发稀有副产物掉落"},
+		},
 	},
 	{
 		ID:          ProfAlchemy,
 		Key:         "alchemy",
 		Name:        "炼金",
-		Tagline:     "生命药剂 / 法力药剂 / 战斗合剂",
+		Tagline:     "药剂 / 战斗合剂 / 奥能转化",
 		PassiveName: "炼金精研",
 		PassiveDesc: "每级 +4 最大生命、+2 最大法力",
 		AccentRGB:   0x0f766e,
+		Specs: [2]ProfessionSpecDef{
+			{ID: 1, Name: "药剂大师", Desc: "炼金大成功 +15%，炼金生命与法力被动额外 +25%"},
+			{ID: 2, Name: "转化宗师", Desc: "炼金制造金币消耗 -30%，炼金熟练度获取 +25%"},
+		},
 	},
 	{
 		ID:          ProfBlacksmithing,
 		Key:         "blacksmithing",
 		Name:        "锻造",
-		Tagline:     "精炼碎片 / 利刃 / 胸甲 / 护手",
+		Tagline:     "精炼碎片 / 利刃 / 护甲 / 磨刀石",
 		PassiveName: "千锤百炼",
-		PassiveDesc: "每级 +1.5 攻击强度，锻造高星装备有几率大成功",
+		PassiveDesc: "每级 +1.5 攻击强度，锻造装备大成功附赠强化碎片",
 		AccentRGB:   0xb45309,
+		Specs: [2]ProfessionSpecDef{
+			{ID: 1, Name: "武器铸魂", Desc: "锻造攻击强度被动 +25%，锻造大成功额外返还 +2 以太碎片"},
+			{ID: 2, Name: "精钢防具", Desc: "每级锻造额外 +3 最大生命，锻造金币消耗 -25%"},
+		},
 	},
 	{
 		ID:          ProfEngineering,
 		Key:         "engineering",
 		Name:        "工程",
-		Tagline:     "疾风卷轴 / 圣殿炉石 / 精密饰品",
+		Tagline:     "卷轴 / 炉石 / 震荡炸弹 / 火箭推进",
 		PassiveName: "奥术机巧",
 		PassiveDesc: "每 5 级 +1% 暴击率、每 10 级 -1% 技能冷却",
 		AccentRGB:   0x1d4ed8,
+		Specs: [2]ProfessionSpecDef{
+			{ID: 1, Name: "爆破奇匠", Desc: "奥术震荡炸弹伤害 +35%，工程暴击被动额外 +1%"},
+			{ID: 2, Name: "精密机巧", Desc: "工程冷却缩减被动翻倍，工程熟练度获取 +25%"},
+		},
 	},
 	{
 		ID:          ProfCooking,
 		Key:         "cooking",
 		Name:        "烹饪",
-		Tagline:     "秘制烤鱼 / 蜂蜜烤肉 / 星辉盛宴",
+		Tagline:     "烤鱼 / 烤串 / 烤肉 / 皇家团本大餐",
 		PassiveName: "食神滋养",
 		PassiveDesc: "每级 +5 最大生命，每 10 级 +0.1 移动速度",
 		AccentRGB:   0xc2410c,
+		Specs: [2]ProfessionSpecDef{
+			{ID: 1, Name: "御膳名厨", Desc: "烹饪大成功 +18%，大成功额外多产出 +1 份料理"},
+			{ID: 2, Name: "行军炊事", Desc: "烹饪生命与移速被动 +25%，烹饪金币消耗 -30%"},
+		},
 	},
 	{
 		ID:          ProfArtificing,
 		Key:         "artificing",
-		Name:        "附魔制造",
-		Tagline:     "元素宝石精炼 / 魔导工艺",
+		Name:        "魔导制造",
+		Tagline:     "元素宝石精炼 / 星钻工艺",
 		PassiveName: "魔导工艺",
 		PassiveDesc: "每级 +1% 元素反应增伤、+1 攻击强度",
 		AccentRGB:   0x7c3aed,
+		Specs: [2]ProfessionSpecDef{
+			{ID: 1, Name: "宝石切割", Desc: "宝石制造大成功 +15%，元素反应增伤被动 +25%"},
+			{ID: 2, Name: "魔导铭文", Desc: "魔导制造攻击强度被动 +30%，制造熟练度获取 +25%"},
+		},
 	},
 }
 
@@ -100,9 +132,10 @@ type ProfessionRecipeDef struct {
 	OutputCount int
 }
 
-// ProfessionRecipes holds all 20 recipes across Alchemy, Blacksmithing,
-// Engineering, Cooking, and Artificing (4 recipes per crafting discipline).
-var ProfessionRecipes = [20]ProfessionRecipeDef{
+// ProfessionRecipes holds all 30 recipes across Alchemy, Blacksmithing,
+// Engineering, Cooking, and Artificing (6 recipes per crafting discipline;
+// indices 0..19 preserve core recipes and 20..29 add signature high-tier crafts).
+var ProfessionRecipes = [30]ProfessionRecipeDef{
 	// --- 炼金 (Alchemy, 0..3) ---
 	{
 		ID: "alch-health-potion", Profession: ProfAlchemy,
@@ -251,5 +284,86 @@ var ProfessionRecipes = [20]ProfessionRecipeDef{
 		ReqLevel: 6, SkillXP: 66, GoldCost: 38,
 		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 3}, {ItemID: "starlight-essence", Count: 3}},
 		OutputItem: "gem-amethyst", OutputCount: 1,
+	},
+
+	// --- 扩展进阶与宗师配方 (20..29, 2 per crafting discipline) ---
+	// 炼金进阶 (20..21)
+	{
+		ID: "alch-flask-arcane", Profession: ProfAlchemy,
+		Name: "秘酿 · 星穹奥能合剂 ×2", Desc: "5 分钟每秒回蓝 +5，技能冷却 -10%、元素反应增伤 +15%",
+		ReqLevel: 8, SkillXP: 68, GoldCost: 28,
+		Inputs:     []ProfIngredient{{ItemID: "sunleaf-herb", Count: 3}, {ItemID: "starlight-essence", Count: 2}, {ItemID: "frost-fish", Count: 1}},
+		OutputItem: "flask-arcane", OutputCount: 2,
+	},
+	{
+		ID: "alch-transmute-starlight", Profession: ProfAlchemy,
+		Name: "炼金转化 · 星光精粹 ×3", Desc: "炼金术士专属点金转化，将矿石与草药凝练为星光精粹",
+		ReqLevel: 10, SkillXP: 82, GoldCost: 35,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 4}, {ItemID: "sunleaf-herb", Count: 4}},
+		OutputItem: "starlight-essence", OutputCount: 3,
+	},
+
+	// 锻造进阶 (22..23)
+	{
+		ID: "bs-whetstone-star", Profession: ProfBlacksmithing,
+		Name: "锻打 · 星铁磨刀石 ×2", Desc: "锻造专属武器淬刃磨石，5 分钟内武器伤害 +12%、暴击 +6%",
+		ReqLevel: 5, SkillXP: 56, GoldCost: 22,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 4}, {ItemID: "starlight-essence", Count: 1}},
+		OutputItem: "whetstone-star", OutputCount: 2,
+	},
+	{
+		ID: "bs-glacier-blade", Profession: ProfBlacksmithing,
+		Name: "宗师锻造 · 霜锋冰晶剑", Desc: "极寒龙脊套装史诗冰晶长剑，可自用激活套装或上架拍卖行",
+		ReqLevel: 10, SkillXP: 92, GoldCost: 65,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 8}, {ItemID: "starlight-essence", Count: 4}, {ItemID: "frost-fish", Count: 2}},
+		OutputItem: "glacier-blade", OutputCount: 1,
+	},
+
+	// 工程进阶 (24..25)
+	{
+		ID: "eng-arcane-bomb", Profession: ProfEngineering,
+		Name: "装配 · 奥术震荡炸弹 ×3", Desc: "战斗投掷装置：10m 范围奥术爆炸并打断首领/魔物施法！",
+		ReqLevel: 3, SkillXP: 44, GoldCost: 14,
+		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 2}, {ItemID: "iron-ore", Count: 2}},
+		OutputItem: "arcane-bomb", OutputCount: 3,
+	},
+	{
+		ID: "eng-rocket-boots", Profession: ProfEngineering,
+		Name: "精装 · 疾风喷射推进器 ×2", Desc: "工程火箭推进装置：12 秒移速 +55% 并瞬间恢复 50 点体力",
+		ReqLevel: 6, SkillXP: 64, GoldCost: 26,
+		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 3}, {ItemID: "starlight-essence", Count: 2}},
+		OutputItem: "rocket-boots", OutputCount: 2,
+	},
+
+	// 烹饪进阶 (26..27)
+	{
+		ID: "cook-crit-skewers", Profession: ProfCooking,
+		Name: "炭烤 · 星焰风味烤串 ×3", Desc: "恢复 30% 生命，5 分钟内暴击率 +6%、移动速度 +10%",
+		ReqLevel: 3, SkillXP: 42, GoldCost: 12,
+		Inputs:     []ProfIngredient{{ItemID: "wild-meat", Count: 2}, {ItemID: "sunleaf-herb", Count: 2}},
+		OutputItem: "cooked-skewers", OutputCount: 3,
+	},
+	{
+		ID: "cook-royal-banquet", Profession: ProfCooking,
+		Name: "御宴 · 晨曦港皇家大餐 ×2", Desc: "全队共享团本盛宴：恢复 60% 生命与 50% 法力，并为 15m 内队友施加盛宴增益",
+		ReqLevel: 9, SkillXP: 88, GoldCost: 42,
+		Inputs:     []ProfIngredient{{ItemID: "frost-fish", Count: 3}, {ItemID: "wild-meat", Count: 3}, {ItemID: "sunleaf-herb", Count: 2}, {ItemID: "starlight-essence", Count: 2}},
+		OutputItem: "feast-royal", OutputCount: 2,
+	},
+
+	// 魔导制造进阶 (28..29)
+	{
+		ID: "art-gem-topaz", Profession: ProfArtificing,
+		Name: "精雕 · 破晓黄玉", Desc: "史诗级魔导宝石，镶嵌于装备槽显著提升暴击率与攻击强度",
+		ReqLevel: 5, SkillXP: 58, GoldCost: 28,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 3}, {ItemID: "arcane-gear", Count: 2}, {ItemID: "starlight-essence", Count: 2}},
+		OutputItem: "gem-topaz", OutputCount: 1,
+	},
+	{
+		ID: "art-gem-diamond", Profession: ProfArtificing,
+		Name: "宗师精炼 · 圣殿星辰钻", Desc: "5★ 传说级棱彩星钻，全属性强化生命、攻击、暴击与冷却缩减",
+		ReqLevel: 12, SkillXP: 110, GoldCost: 85,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 4}, {ItemID: "arcane-gear", Count: 4}, {ItemID: "starlight-essence", Count: 5}},
+		OutputItem: "gem-diamond", OutputCount: 1,
 	},
 }

@@ -149,6 +149,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, "星辉结晶不足（需 160）")
 			return
 		}
+		p.profile.Achievements.Stats.TotalWishes++
 		notice = "星光祈愿消耗 160 星辉结晶"
 
 	case arg == protocol.EconActSpendCrystals1600:
@@ -156,6 +157,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, "星辉结晶不足（需 1600）")
 			return
 		}
+		p.profile.Achievements.Stats.TotalWishes += 10
 		notice = "星光十连祈愿消耗 1600 星辉结晶"
 
 	case arg == protocol.EconActRefreshAH:

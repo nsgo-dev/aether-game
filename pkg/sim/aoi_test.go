@@ -31,6 +31,9 @@ func TestHubAOISpatialCulling(t *testing.T) {
 	}
 
 	aoi.PreparePlayers(players)
+	if aoi.AllMutuallyVisible() {
+		t.Fatalf("expected AllMutuallyVisible()=false for 200m spread")
+	}
 	filtered := aoi.FilterPlayers(netplay.PeerID(1), players)
 
 	if len(filtered) != 5 {
@@ -40,6 +43,16 @@ func TestHubAOISpatialCulling(t *testing.T) {
 		if p.PeerID > 5 {
 			t.Fatalf("distant peer %d leaked into observer AOI", p.PeerID)
 		}
+	}
+
+	// Tight cluster inside radius must report AllMutuallyVisible()=true and return all peers.
+	aoi.PreparePlayers(players[:5])
+	if !aoi.AllMutuallyVisible() {
+		t.Fatalf("expected AllMutuallyVisible()=true for tight 8m cluster")
+	}
+	allVis := aoi.FilterPlayersInto(nil, netplay.PeerID(1), players[:5])
+	if len(allVis) != 5 {
+		t.Fatalf("tight cluster visible = %d, want 5", len(allVis))
 	}
 }
 

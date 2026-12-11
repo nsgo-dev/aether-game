@@ -117,3 +117,33 @@ func TestSQLDialectPostgresRebindAndDSN(t *testing.T) {
 		t.Fatalf("expected clear postgres driver hint error, got %v", err)
 	}
 }
+
+func BenchmarkSQLStoreSaveLoad(b *testing.B) {
+	bundle, err := data.Load()
+	if err != nil {
+		b.Fatalf("data.Load: %v", err)
+	}
+	store, err := OpenSQLiteStore(":memory:")
+	if err != nil {
+		b.Fatalf("OpenSQLiteStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+	prof, err := NewProfile(bundle, "基准测试角色", 0)
+	if err != nil {
+		b.Fatalf("NewProfile: %v", err)
+	}
+	snap := prof.Snapshot()
+	if err := store.Save(snap); err != nil {
+		b.Fatalf("Save: %v", err)
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if err := store.Save(snap); err != nil {
+			b.Fatal(err)
+		}
+		if _, ok, err := store.Load("基准测试角色"); err != nil || !ok {
+			b.Fatalf("Load: ok=%v err=%v", ok, err)
+		}
+	}
+}

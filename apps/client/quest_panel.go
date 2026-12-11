@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/nsgo/base"
@@ -42,6 +43,31 @@ func questCategoryColors(cat data.QuestCategory) (bg, fg core.Color) {
 
 func (a *clientApp) achievementList() []achievementItem {
 	prof := a.profileSig.Get()
+	if prof != nil && prof.Achievements != nil {
+		ac := prof.Achievements
+		out := make([]achievementItem, 9)
+		for i := range 9 {
+			def := progression.AchievementCatalog[i]
+			cur := int(ac.Progress[i])
+			// Merge in-session wish counter until Economy command round-trips.
+			if i == 5 && a.achPulls > cur {
+				cur = a.achPulls
+			}
+			if cur > int(def.Target) {
+				cur = int(def.Target)
+			}
+			out[i] = achievementItem{
+				id:       def.ID,
+				category: def.Category,
+				title:    def.Title,
+				desc:     def.Desc,
+				cur:      cur,
+				target:   int(def.Target),
+				points:   int(def.Points),
+			}
+		}
+		return out
+	}
 	lvl := 1
 	waypoints := 1
 	equipped := 0
@@ -869,12 +895,51 @@ func (a *clientApp) questModal() core.Node {
 			}
 		},
 		Else: func(*core.Scope) core.Node {
-			return core.Scroll{
-				Style: core.Style{Height: core.Pt(415)},
+			return core.View{
+				Style: core.Style{Gap: 8},
 				Children: []core.Node{
 					core.View{
-						Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 9},
-						Children: achNodes,
+						Style: core.Style{
+							Direction:      core.Row,
+							JustifyContent: core.JustifySpaceBetween,
+							AlignItems:     core.AlignCenter,
+							Background:     aeCreamAlt,
+							BorderWidth:    1,
+							BorderColor:    aeCreamBorder,
+							CornerRadius:   10,
+							Padding:        core.Symmetric(6, 12),
+						},
+						Children: []core.Node{
+							core.Text{
+								ContentFunc: func() string {
+									if ac := a.activeAchView(); ac != nil {
+										return fmt.Sprintf("成就总分 %d 点 · 已解锁 %d/24 项成就 · 称号 / 探索 / 统计", ac.TotalPoints, bits.OnesCount32(ac.CompletedMask))
+									}
+									return "点击右侧按钮进入完整成就与称号殿堂"
+								},
+								Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold},
+							},
+							base.Button{
+								TestID: "quest-open-ach-hall",
+								OnPress: func(core.PressEvent) {
+									a.questOpen.Set(false)
+									a.achOpen.Set(true)
+								},
+								Style: core.Style{Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+								Children: []core.Node{
+									core.Text{Content: "打开成就殿堂 (F5)", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+								},
+							},
+						},
+					},
+					core.Scroll{
+						Style: core.Style{Height: core.Pt(372)},
+						Children: []core.Node{
+							core.View{
+								Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 9},
+								Children: achNodes,
+							},
+						},
 					},
 				},
 			}

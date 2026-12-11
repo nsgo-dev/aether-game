@@ -148,21 +148,35 @@ type ShopCatalog struct {
 	Items   []ShopEntry `yaml:"items"`
 }
 
+// ItemStatRow caches immutable scalar stat bonuses for one item ID so
+// Profile.StatBonuses never clones inventory.ItemDef maps or tag slices.
+type ItemStatRow struct {
+	Health    float64
+	Mana      float64
+	Power     float64
+	MoveSpeed float64
+	Crit      float64
+	CDR       float64
+	Reaction  float64
+}
+
 // Bundle holds all validated static game data tables loaded from embedded YAML & Yarn.
 type Bundle struct {
-	Stats       *stats.File
-	Abilities   *ability.Set
-	Classes     ClassCatalog
-	Encounters  EncounterCatalog
-	Talents     TalentCatalog
-	Shop        ShopCatalog
-	NPCDialogue *dialogue.Script
-	Effects     map[string]stats.Effect
-	Items       *inventory.Catalog
-	Recipes     *inventory.Book
-	Loot        *loot.Library
-	LootDoc     *loot.Document
-	Quests      *quest.Book
+	Stats          *stats.File
+	Abilities      *ability.Set
+	Classes        ClassCatalog
+	Encounters     EncounterCatalog
+	Talents        TalentCatalog
+	Shop           ShopCatalog
+	NPCDialogue    *dialogue.Script
+	Effects        map[string]stats.Effect
+	Items          *inventory.Catalog
+	Recipes        *inventory.Book
+	Loot           *loot.Library
+	LootDoc        *loot.Document
+	Quests         *quest.Book
+	itemStats      map[string]ItemStatRow
+	talentsByClass map[string][]TalentDef
 }
 
 // Load parses and cross-validates all embedded YAML game data files.
@@ -344,25 +358,57 @@ func Load() (*Bundle, error) {
 		return nil, fmt.Errorf("data: parse npc.yarn: %w", err)
 	}
 
+	allItems := itemsCat.Items()
+	itemStats := make(map[string]ItemStatRow, len(allItems))
+	for _, it := range allItems {
+		itemStats[it.ID] = ItemStatRow{
+			Health:    it.Stats["health"],
+			Mana:      it.Stats["mana"],
+			Power:     it.Stats["power"],
+			MoveSpeed: it.Stats["move_speed"],
+			Crit:      it.Stats["crit"],
+			CDR:       it.Stats["cdr"],
+			Reaction:  it.Stats["reaction"],
+		}
+	}
+	talentsByClass := make(map[string][]TalentDef, len(classes.Classes))
+	for _, td := range talents.Talents {
+		talentsByClass[td.Class] = append(talentsByClass[td.Class], td)
+	}
+
 	return &Bundle{
-		Stats:       statsFile,
-		Abilities:   abilitySet,
-		Classes:     classes,
-		Encounters:  encounters,
-		Talents:     talents,
-		Shop:        shop,
-		NPCDialogue: npcScript,
-		Effects:     effectsByName,
-		Items:       itemsCat,
-		Recipes:     recipeBook,
-		Loot:        lootLib,
-		LootDoc:     lootDoc,
-		Quests:      questBook,
+		Stats:          statsFile,
+		Abilities:      abilitySet,
+		Classes:        classes,
+		Encounters:     encounters,
+		Talents:        talents,
+		Shop:           shop,
+		NPCDialogue:    npcScript,
+		Effects:        effectsByName,
+		Items:          itemsCat,
+		Recipes:        recipeBook,
+		Loot:           lootLib,
+		LootDoc:        lootDoc,
+		Quests:         questBook,
+		itemStats:      itemStats,
+		talentsByClass: talentsByClass,
 	}, nil
+}
+
+// ItemStats returns the pre-indexed zero-allocation scalar stat row for itemID.
+func (b *Bundle) ItemStats(itemID string) (ItemStatRow, bool) {
+	if b == nil || b.itemStats == nil {
+		return ItemStatRow{}, false
+	}
+	row, ok := b.itemStats[itemID]
+	return row, ok
 }
 
 // TalentsForClass returns the ordered talent definitions belonging to classID.
 func (b *Bundle) TalentsForClass(classID string) []TalentDef {
+	if b != nil && b.talentsByClass != nil {
+		return b.talentsByClass[classID]
+	}
 	var out []TalentDef
 	for _, td := range b.Talents.Talents {
 		if td.Class == classID {

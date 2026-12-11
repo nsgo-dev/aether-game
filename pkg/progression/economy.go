@@ -606,6 +606,10 @@ func (p *Profile) ClaimMail(idx int) (string, error) {
 		parts = append(parts, fmt.Sprintf("%s ×%d", itemName, m.ItemCount))
 	}
 	m.Claimed = true
+	p.Achievements.Stats.MailsClaimed++
+	if m.Gold > 0 {
+		p.Achievements.Stats.TotalGoldEarned += uint64(m.Gold)
+	}
 	if m.CODGold > 0 {
 		return fmt.Sprintf("付费取件成功（-%d 金）：%s", m.CODGold, strings.Join(parts, " · ")), nil
 	}

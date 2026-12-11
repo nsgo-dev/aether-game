@@ -103,10 +103,13 @@ type particleSystem3D struct {
 	hubWaypoints     []landmarkEmitter
 	hubOculi         []landmarkEmitter
 	hubChests        []landmarkEmitter
+	hubGatherNodes   []landmarkEmitter
 	waypointMask     uint16
 	oculiMask        uint16
 	chestMask        uint16
+	gatherMask       uint16
 	masksInit        bool
+	gatherMaskInit   bool
 
 	// Dungeon ambient, Boss state & Floor Telegraph emitters.
 	dungeonAmbAdd   *particles.Emitter3D
@@ -136,9 +139,10 @@ type particleSystem3D struct {
 	prevStormFlash float32
 	pedestalAdd    *particles.Emitter3D
 
-	lastZone uint8
-	hasZone  bool
-	nextSeed uint64
+	lastZone    uint8
+	hasZone     bool
+	nextSeed    uint64
+	cullFrustum *viewFrustum
 }
 
 func newParticleSystem3D(
@@ -1494,10 +1498,17 @@ func (ps *particleSystem3D) StepAndUpload(
 		pack(ps.atmoAlpha, false)
 	}
 
+	inView := func(pos math3d.Vec3, distSq, radius float32) bool {
+		if ps.cullFrustum == nil || distSq <= 20*20 {
+			return true
+		}
+		return ps.cullFrustum.intersectsSphere(pos.X, pos.Y+1.5, pos.Z, radius)
+	}
+
 	// 5. Zone-specific world ambient, landmarks, Boss & Telegraph emitters
 	if ps.ambientReady {
 		if zone == protocol.ZoneHub {
-			if focus.X*focus.X+focus.Z*focus.Z < 75*75 {
+			if fDistSq := focus.X*focus.X + focus.Z*focus.Z; fDistSq < 75*75 && inView(math3d.Vec3{Y: 2.0}, fDistSq, 8.0) {
 				pack(ps.hubFountainMist, false)
 				pack(ps.hubFountainSpark, true)
 			}
@@ -1506,46 +1517,46 @@ func (ps *particleSystem3D) StepAndUpload(
 					continue
 				}
 				dx, dz := pe.Position.X-focus.X, pe.Position.Z-focus.Z
-				if dx*dx+dz*dz < 85*85 {
+				if d2 := dx*dx + dz*dz; d2 < 85*85 && inView(pe.Position, d2, 6.0) {
 					pack(pe, true)
 				}
 			}
 			for _, te := range ps.hubTorches {
 				dx, dz := te.Position.X-focus.X, te.Position.Z-focus.Z
-				if dx*dx+dz*dz < 65*65 {
+				if d2 := dx*dx + dz*dz; d2 < 65*65 && inView(te.Position, d2, 3.5) {
 					pack(te, true)
 				}
 			}
 			for _, se := range ps.hubSakura {
 				dx, dz := se.Position.X-focus.X, se.Position.Z-focus.Z
-				if dx*dx+dz*dz < 65*65 {
+				if d2 := dx*dx + dz*dz; d2 < 65*65 && inView(se.Position, d2, 6.5) {
 					pack(se, false)
 				}
 			}
 			for _, le := range ps.hubLanterns {
 				dx, dz := le.Position.X-focus.X, le.Position.Z-focus.Z
-				if dx*dx+dz*dz < 55*55 {
+				if d2 := dx*dx + dz*dz; d2 < 55*55 && inView(le.Position, d2, 3.0) {
 					pack(le, true)
 				}
 			}
 			for _, ce := range ps.hubFrostCrystals {
 				dx, dz := ce.Position.X-focus.X, ce.Position.Z-focus.Z
-				if dx*dx+dz*dz < 85*85 {
+				if d2 := dx*dx + dz*dz; d2 < 85*85 && inView(ce.Position, d2, 5.0) {
 					pack(ce, true)
 				}
 			}
-			for _, fixed := range []*particles.Emitter3D{ps.hubForgeEmbers, ps.hubQuestCrystal, ps.hubRuinsRelic} {
+			for _, fixed := range [3]*particles.Emitter3D{ps.hubForgeEmbers, ps.hubQuestCrystal, ps.hubRuinsRelic} {
 				if fixed == nil {
 					continue
 				}
 				dx, dz := fixed.Position.X-focus.X, fixed.Position.Z-focus.Z
-				if dx*dx+dz*dz < 65*65 {
+				if d2 := dx*dx + dz*dz; d2 < 65*65 && inView(fixed.Position, d2, 4.0) {
 					pack(fixed, true)
 				}
 			}
 			for _, wc := range ps.hubWindCurrents {
 				dx, dz := wc.pos.X-focus.X, wc.pos.Z-focus.Z
-				if dx*dx+dz*dz < wc.maxDist2 {
+				if d2 := dx*dx + dz*dz; d2 < wc.maxDist2 && inView(wc.pos, d2, 12.0) {
 					pack(wc.em, wc.additive)
 				}
 			}
@@ -1554,7 +1565,7 @@ func (ps *particleSystem3D) StepAndUpload(
 					continue
 				}
 				dx, dz := wp.pos.X-focus.X, wp.pos.Z-focus.Z
-				if dx*dx+dz*dz < wp.maxDist2 {
+				if d2 := dx*dx + dz*dz; d2 < wp.maxDist2 && inView(wp.pos, d2, 5.0) {
 					pack(wp.em, wp.additive)
 				}
 			}
@@ -1563,7 +1574,7 @@ func (ps *particleSystem3D) StepAndUpload(
 					continue
 				}
 				dx, dz := oc.pos.X-focus.X, oc.pos.Z-focus.Z
-				if dx*dx+dz*dz < oc.maxDist2 {
+				if d2 := dx*dx + dz*dz; d2 < oc.maxDist2 && inView(oc.pos, d2, 4.0) {
 					pack(oc.em, oc.additive)
 				}
 			}
@@ -1572,8 +1583,17 @@ func (ps *particleSystem3D) StepAndUpload(
 					continue
 				}
 				dx, dz := ch.pos.X-focus.X, ch.pos.Z-focus.Z
-				if dx*dx+dz*dz < ch.maxDist2 {
+				if d2 := dx*dx + dz*dz; d2 < ch.maxDist2 && inView(ch.pos, d2, 4.0) {
 					pack(ch.em, ch.additive)
+				}
+			}
+			for i, gn := range ps.hubGatherNodes {
+				if ps.gatherMask&(1<<uint(i)) != 0 {
+					continue
+				}
+				dx, dz := gn.pos.X-focus.X, gn.pos.Z-focus.Z
+				if d2 := dx*dx + dz*dz; d2 < gn.maxDist2 && inView(gn.pos, d2, 4.0) {
+					pack(gn.em, gn.additive)
 				}
 			}
 		} else {

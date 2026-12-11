@@ -84,3 +84,33 @@ func TestSessionHandshakeAndInputSequence(t *testing.T) {
 		t.Fatalf("unexpected interpolated boss X: %v", interp.Boss.X)
 	}
 }
+
+func BenchmarkSessionInterpolatedSnapshotInto(b *testing.B) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	srv := hub.AddPeer(1)
+	cli := hub.AddPeer(2)
+	sess := client.NewSession(cli, 1, client.Options{Room: "bench", Name: "Hero", Class: 0})
+	defer sess.Close()
+
+	players1 := make([]protocol.PlayerSnapshot, 8)
+	players2 := make([]protocol.PlayerSnapshot, 8)
+	for i := range 8 {
+		players1[i] = protocol.PlayerSnapshot{PeerID: netplay.PeerID(i + 1), Name: "Hero", X: float32(i), Z: 2}
+		players2[i] = protocol.PlayerSnapshot{PeerID: netplay.PeerID(i + 1), Name: "Hero", X: float32(i) + 1.5, Z: 3}
+	}
+	_ = srv.Send(2, netplay.ChannelUnreliable, protocol.EncodeSnapshot(protocol.Snapshot{RoomID: 1, Tick: 1, Players: players1}))
+	sess.Poll()
+	_ = srv.Send(2, netplay.ChannelUnreliable, protocol.EncodeSnapshot(protocol.Snapshot{RoomID: 1, Tick: 2, Players: players2}))
+	sess.Poll()
+
+	var dst protocol.Snapshot
+	now := time.Now().Add(10 * time.Millisecond)
+	sess.InterpolatedSnapshotInto(&dst, now)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		if !sess.InterpolatedSnapshotInto(&dst, now) {
+			b.Fatal("expected snapshot")
+		}
+	}
+}

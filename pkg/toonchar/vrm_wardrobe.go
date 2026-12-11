@@ -129,9 +129,7 @@ func loadKilnSkinnedParts(raw []byte, base *VRMAvatar, sanitizeAccessories bool)
 		if err != nil || dec == nil {
 			return nil
 		}
-		b := dec.Bounds()
-		rgba := image.NewRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
-		draw.Draw(rgba, rgba.Bounds(), dec, b.Min, draw.Src)
+		rgba := ImageToRGBAInPlace(dec)
 		imgCache[imgIdx] = rgba
 		return rgba
 	}

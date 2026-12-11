@@ -5,7 +5,6 @@ import (
 	"embed"
 	"fmt"
 	"image"
-	"image/color"
 	"image/draw"
 	_ "image/jpeg"
 	"math"
@@ -271,12 +270,11 @@ func gemIconSource(g progression.GemDef) core.ImageSource {
 				gr = math.Min(255, bg*shade+215*spec+95*rim)
 				b = math.Min(255, bb*shade+235*spec+110*rim)
 			}
-			img.SetRGBA(x, y, color.RGBA{
-				R: uint8(max(0, min(255, int(r)))),
-				G: uint8(max(0, min(255, int(gr)))),
-				B: uint8(max(0, min(255, int(b)))),
-				A: 255,
-			})
+			off := y*img.Stride + x*4
+			img.Pix[off+0] = uint8(max(0, min(255, int(r))))
+			img.Pix[off+1] = uint8(max(0, min(255, int(gr))))
+			img.Pix[off+2] = uint8(max(0, min(255, int(b))))
+			img.Pix[off+3] = 255
 		}
 	}
 	src := core.ImageSource{Pixels: img}
@@ -307,6 +305,15 @@ func professionItemIconSource(itemID string) (core.ImageSource, bool) {
 		"starlight-essence": {shape: "essence", priRGB: 0xa855f7, secRGB: 0x38bdf8},
 		"cooked-frostfish":  {shape: "dish-fish", priRGB: 0xf97316, secRGB: 0xfef3c7},
 		"cooked-roast":      {shape: "dish-roast", priRGB: 0xb45309, secRGB: 0xfde68a},
+		"cooked-skewers":    {shape: "skewers", priRGB: 0xdc2626, secRGB: 0xfde047},
+		"feast-starlight":   {shape: "banquet", priRGB: 0xeab308, secRGB: 0xfffbeb},
+		"feast-royal":       {shape: "banquet", priRGB: 0xf59e0b, secRGB: 0xfef08a},
+		"flask-arcane":      {shape: "flask", priRGB: 0x7c3aed, secRGB: 0x38bdf8},
+		"whetstone-star":    {shape: "whetstone", priRGB: 0x64748b, secRGB: 0xfbbf24},
+		"arcane-bomb":       {shape: "bomb", priRGB: 0x2563eb, secRGB: 0xf97316},
+		"rocket-boots":      {shape: "rocket", priRGB: 0xd97706, secRGB: 0x38bdf8},
+		"scroll-haste":      {shape: "scroll", priRGB: 0xfef3c7, secRGB: 0x14b8a6},
+		"crystal-hearth":    {shape: "hearth", priRGB: 0x38bdf8, secRGB: 0xfef08a},
 	}
 	sp, ok := specs[itemID]
 	if !ok {
@@ -400,6 +407,92 @@ func professionItemIconSource(itemID string) (core.ImageSource, bool) {
 						useSec = true
 					}
 				}
+			case "flask":
+				bulb := math.Hypot(dx, dy-0.22) < 0.56
+				neck := math.Abs(dx) < 0.17 && dy > -0.78 && dy < -0.18
+				rim := math.Abs(dx) < 0.28 && dy > -0.86 && dy < -0.70
+				if bulb || neck || rim {
+					hit = true
+					if (bulb && dy > 0.10) || rim {
+						useSec = true
+					}
+				}
+			case "whetstone":
+				// Diagonal honed sharpening block with golden star groove
+				u := dx*0.75 + dy*0.66
+				v := -dx*0.66 + dy*0.75
+				if math.Abs(u) < 0.72 && math.Abs(v) < 0.34 {
+					hit = true
+					if math.Abs(v) < 0.08 || math.Abs(u) > 0.58 {
+						useSec = true
+					}
+				}
+			case "bomb":
+				body := math.Hypot(dx, dy-0.12) < 0.58
+				cap := math.Abs(dx) < 0.18 && dy > -0.62 && dy < -0.38
+				spark := math.Hypot(dx-0.24, dy+0.68) < 0.20
+				if body || cap || spark {
+					hit = true
+					if spark || (body && math.Hypot(dx, dy-0.12) < 0.22) {
+						useSec = true
+					}
+				}
+			case "rocket":
+				// Twin booster cylinder + exhaust flame plume
+				tube := math.Abs(dx) < 0.36 && dy > -0.68 && dy < 0.22
+				nose := math.Hypot(dx*1.1, dy+0.64) < 0.34 && dy < -0.50
+				flame := dy >= 0.22 && dy < 0.88 && math.Abs(dx) < (0.88-dy)*0.55
+				if tube || nose || flame {
+					hit = true
+					if flame || math.Abs(dy+0.15) < 0.08 {
+						useSec = true
+					}
+				}
+			case "skewers":
+				// Diagonal stick + 3 flame-roasted meat medallions
+				u := dx*0.707 - dy*0.707
+				v := dx*0.707 + dy*0.707
+				stick := math.Abs(u) < 0.06 && math.Abs(v) < 0.88
+				c1 := math.Hypot(u, v+0.40) < 0.24
+				c2 := math.Hypot(u, v) < 0.26
+				c3 := math.Hypot(u, v-0.40) < 0.24
+				if stick || c1 || c2 || c3 {
+					hit = true
+					if stick && !(c1 || c2 || c3) || math.Hypot(u, v) < 0.10 {
+						useSec = true
+					}
+				}
+			case "banquet":
+				// Golden royal feast platter with dome garnish & star crown
+				platter := (dx*dx)/(0.88*0.88)+(dy-0.30)*(dy-0.30)/(0.26*0.26) < 1.0
+				dome := (dx*dx)/(0.62*0.62)+(dy+0.02)*(dy+0.02)/(0.48*0.48) < 1.0 && dy < 0.28
+				crown := math.Hypot(dx, dy+0.54) < 0.16
+				if platter || dome || crown {
+					hit = true
+					if crown || (platter && !dome) {
+						useSec = true
+					}
+				}
+			case "scroll":
+				// Unrolled parchment scroll with teal arcane wind band
+				paper := math.Abs(dx) < 0.56 && math.Abs(dy) < 0.72
+				topRoll := math.Abs(dx) < 0.72 && math.Abs(dy+0.68) < 0.16
+				botRoll := math.Abs(dx) < 0.72 && math.Abs(dy-0.68) < 0.16
+				if paper || topRoll || botRoll {
+					hit = true
+					if math.Abs(dy) < 0.14 || math.Abs(dx-dy*0.4) < 0.08 {
+						useSec = true
+					}
+				}
+			case "hearth":
+				// Faceted diamond sanctuary hearthstone with golden swirl core
+				dia := math.Abs(dx)*1.15 + math.Abs(dy)*0.92
+				if dia < 0.84 {
+					hit = true
+					if math.Hypot(dx, dy) < 0.28 || math.Abs(math.Sin(ang*2.0+d*6.0)) > 0.86 && d < 0.52 {
+						useSec = true
+					}
+				}
 			}
 
 			if hit {
@@ -412,12 +505,11 @@ func professionItemIconSource(itemID string) (core.ImageSource, bool) {
 				gr = math.Min(255, cg*shade+spec)
 				b = math.Min(255, cb*shade+spec)
 			}
-			img.SetRGBA(x, y, color.RGBA{
-				R: uint8(max(0, min(255, int(r)))),
-				G: uint8(max(0, min(255, int(gr)))),
-				B: uint8(max(0, min(255, int(b)))),
-				A: 255,
-			})
+			off := y*img.Stride + x*4
+			img.Pix[off+0] = uint8(max(0, min(255, int(r))))
+			img.Pix[off+1] = uint8(max(0, min(255, int(gr))))
+			img.Pix[off+2] = uint8(max(0, min(255, int(b))))
+			img.Pix[off+3] = 255
 		}
 	}
 	src := core.ImageSource{Pixels: img}

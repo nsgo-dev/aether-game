@@ -31,15 +31,18 @@ type Session struct {
 	joinSent    bool
 	welcome     protocol.Welcome
 	hasWelcome  bool
-	prevSnap    protocol.Snapshot
+	ring        [3]protocol.Snapshot
+	curIdx      int
+	prevIdx     int
+	freeIdx     int
 	hasPrev     bool
-	snapshot    protocol.Snapshot
 	hasSnapshot bool
 	prevTime    time.Time
 	currTime    time.Time
 	profile     protocol.ProfileUpdate
 	hasProfile  bool
 	chatLog     []protocol.ChatMessage
+	chatVer     uint64
 	rooms       []protocol.RoomSummary
 	seq         uint32
 }
@@ -50,6 +53,9 @@ func NewSession(tr netplay.Transport, serverPeer netplay.PeerID, opts Options) *
 		tr:         tr,
 		serverPeer: serverPeer,
 		opts:       opts,
+		curIdx:     0,
+		prevIdx:    1,
+		freeIdx:    2,
 	}
 }
 
@@ -73,20 +79,27 @@ func (s *Session) Poll() {
 				s.mu.Unlock()
 			}
 		case protocol.MsgSnapshot:
-			if snap, err := protocol.DecodeSnapshot(pkt.Payload); err == nil {
-				s.mu.Lock()
-				if !s.hasSnapshot || snap.Tick >= s.snapshot.Tick {
-					if s.hasSnapshot && snap.Tick > s.snapshot.Tick {
-						s.prevSnap = s.snapshot
-						s.prevTime = s.currTime
-						s.hasPrev = true
-					}
-					s.snapshot = snap
+			s.mu.Lock()
+			dst := &s.ring[s.freeIdx]
+			if err := protocol.DecodeSnapshotInto(pkt.Payload, dst); err == nil {
+				if !s.hasSnapshot {
+					s.curIdx, s.freeIdx = s.freeIdx, s.curIdx
 					s.currTime = now
 					s.hasSnapshot = true
+				} else if dst.Tick > s.ring[s.curIdx].Tick {
+					oldPrev := s.prevIdx
+					s.prevIdx = s.curIdx
+					s.curIdx = s.freeIdx
+					s.freeIdx = oldPrev
+					s.prevTime = s.currTime
+					s.currTime = now
+					s.hasPrev = true
+				} else if dst.Tick == s.ring[s.curIdx].Tick {
+					s.curIdx, s.freeIdx = s.freeIdx, s.curIdx
+					s.currTime = now
 				}
-				s.mu.Unlock()
 			}
+			s.mu.Unlock()
 		case protocol.MsgProfile:
 			if prof, err := protocol.DecodeProfile(pkt.Payload); err == nil {
 				s.mu.Lock()
@@ -101,6 +114,7 @@ func (s *Session) Poll() {
 				if len(s.chatLog) > 32 {
 					s.chatLog = s.chatLog[len(s.chatLog)-32:]
 				}
+				s.chatVer++
 				s.mu.Unlock()
 			}
 		case protocol.MsgRoomList:
@@ -154,11 +168,33 @@ func (s *Session) Welcome() (protocol.Welcome, bool) {
 	return s.welcome, s.hasWelcome
 }
 
-// Snapshot returns the most recent authoritative room Snapshot.
+// Snapshot returns a safe copy of the most recent authoritative room Snapshot.
 func (s *Session) Snapshot() (protocol.Snapshot, bool) {
+	var out protocol.Snapshot
+	ok := s.SnapshotInto(&out)
+	return out, ok
+}
+
+// SnapshotInto copies the most recent authoritative room Snapshot into dst,
+// reusing dst's slice backing arrays with zero steady-state heap allocations.
+func (s *Session) SnapshotInto(dst *protocol.Snapshot) bool {
+	if dst == nil {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.snapshot, s.hasSnapshot
+	if !s.hasSnapshot {
+		return false
+	}
+	protocol.CloneSnapshotInto(dst, &s.ring[s.curIdx])
+	return true
+}
+
+// ChatVersion returns a monotonic counter incremented on each received chat message.
+func (s *Session) ChatVersion() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.chatVer
 }
 
 // Profile returns the most recent authoritative character ProfileUpdate.
@@ -223,15 +259,29 @@ func (s *Session) ChatLog() []protocol.ChatMessage {
 // Player positions/rotations smoothly blended between the previous and current
 // authoritative snapshots for jitter-free high-refresh rendering.
 func (s *Session) InterpolatedSnapshot(now time.Time) (protocol.Snapshot, bool) {
+	var out protocol.Snapshot
+	ok := s.InterpolatedSnapshotInto(&out, now)
+	return out, ok
+}
+
+// InterpolatedSnapshotInto fills dst with an interpolated copy of the latest
+// snapshot, reusing dst's slice backing arrays for zero steady-state allocations
+// on 60Hz render frames.
+func (s *Session) InterpolatedSnapshotInto(dst *protocol.Snapshot, now time.Time) bool {
+	if dst == nil {
+		return false
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if !s.hasSnapshot {
-		return protocol.Snapshot{}, false
+		return false
 	}
-	out := s.snapshot
+	cur := &s.ring[s.curIdx]
+	protocol.CloneSnapshotInto(dst, cur)
 	if !s.hasPrev {
-		return out, true
+		return true
 	}
+	prev := &s.ring[s.prevIdx]
 
 	tickDur := time.Second / 30
 	if s.welcome.TickRate > 0 {
@@ -249,28 +299,42 @@ func (s *Session) InterpolatedSnapshot(now time.Time) (protocol.Snapshot, bool) 
 		alpha = 1
 	}
 
-	out.Boss.X = lerpF32(s.prevSnap.Boss.X, s.snapshot.Boss.X, alpha)
-	out.Boss.Y = lerpF32(s.prevSnap.Boss.Y, s.snapshot.Boss.Y, alpha)
-	out.Boss.Z = lerpF32(s.prevSnap.Boss.Z, s.snapshot.Boss.Z, alpha)
-	out.Boss.Yaw = lerpAngle(s.prevSnap.Boss.Yaw, s.snapshot.Boss.Yaw, alpha)
+	dst.Boss.X = lerpF32(prev.Boss.X, cur.Boss.X, alpha)
+	dst.Boss.Y = lerpF32(prev.Boss.Y, cur.Boss.Y, alpha)
+	dst.Boss.Z = lerpF32(prev.Boss.Z, cur.Boss.Z, alpha)
+	dst.Boss.Yaw = lerpAngle(prev.Boss.Yaw, cur.Boss.Yaw, alpha)
 
-	players := make([]protocol.PlayerSnapshot, len(s.snapshot.Players))
-	copy(players, s.snapshot.Players)
+	// Players are sorted by ascending PeerID; use an O(N) two-pointer scan with
+	// linear fallback if an unsorted snapshot ever arrives.
+	players := dst.Players
+	prevPlayers := prev.Players
+	pj := 0
 	for i := range players {
 		pid := players[i].PeerID
-		for j := range s.prevSnap.Players {
-			if s.prevSnap.Players[j].PeerID == pid {
-				prev := s.prevSnap.Players[j]
-				players[i].X = lerpF32(prev.X, players[i].X, alpha)
-				players[i].Y = lerpF32(prev.Y, players[i].Y, alpha)
-				players[i].Z = lerpF32(prev.Z, players[i].Z, alpha)
-				players[i].Yaw = lerpAngle(prev.Yaw, players[i].Yaw, alpha)
+		for pj < len(prevPlayers) && prevPlayers[pj].PeerID < pid {
+			pj++
+		}
+		if pj < len(prevPlayers) && prevPlayers[pj].PeerID == pid {
+			pp := &prevPlayers[pj]
+			players[i].X = lerpF32(pp.X, players[i].X, alpha)
+			players[i].Y = lerpF32(pp.Y, players[i].Y, alpha)
+			players[i].Z = lerpF32(pp.Z, players[i].Z, alpha)
+			players[i].Yaw = lerpAngle(pp.Yaw, players[i].Yaw, alpha)
+			pj++
+			continue
+		}
+		for j := range prevPlayers {
+			if prevPlayers[j].PeerID == pid {
+				pp := &prevPlayers[j]
+				players[i].X = lerpF32(pp.X, players[i].X, alpha)
+				players[i].Y = lerpF32(pp.Y, players[i].Y, alpha)
+				players[i].Z = lerpF32(pp.Z, players[i].Z, alpha)
+				players[i].Yaw = lerpAngle(pp.Yaw, players[i].Yaw, alpha)
 				break
 			}
 		}
 	}
-	out.Players = players
-	return out, true
+	return true
 }
 
 // PeerID returns the server-assigned PeerID (or 0 before Welcome).

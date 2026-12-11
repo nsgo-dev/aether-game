@@ -97,12 +97,88 @@ type weaponAnchor struct {
 }
 
 type vrmWardrobeCPUData struct {
+	mu             sync.Mutex
+	base           *toonchar.VRMAvatar
+	rWrist         math3d.Vec3
+	lWrist         math3d.Vec3
 	outfits        map[string][]toonchar.KilnWardrobePart
 	accessories    []toonchar.KilnWardrobePart
 	weapons        map[string][]toonchar.KilnWeaponPart
 	offhands       map[string][]toonchar.KilnWeaponPart
 	weaponAnchors  map[string]weaponAnchor
 	offhandAnchors map[string]weaponAnchor
+}
+
+func isKnownOutfitKey(key string) bool {
+	switch key {
+	case "royal", "tide", "starfall", "verdant", "sakura", "shino":
+		return true
+	}
+	return false
+}
+
+func (d *vrmWardrobeCPUData) outfitParts(key string) (string, []toonchar.KilnWardrobePart) {
+	if !isKnownOutfitKey(key) {
+		key = "royal"
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if parts, ok := d.outfits[key]; ok {
+		return key, parts
+	}
+	raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + key + ".glb")
+	if err == nil {
+		if parts, err := toonchar.LoadKilnOutfitGLB(raw, d.base); err == nil && len(parts) > 0 {
+			d.outfits[key] = parts
+			return key, parts
+		}
+	}
+	d.outfits[key] = nil
+	return key, nil
+}
+
+func (d *vrmWardrobeCPUData) weaponParts(kind string) ([]toonchar.KilnWeaponPart, weaponAnchor) {
+	if kind == "" {
+		return nil, weaponAnchor{}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if parts, ok := d.weapons[kind]; ok {
+		return parts, d.weaponAnchors[kind]
+	}
+	wRaw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/weapon_" + kind + ".glb")
+	if err == nil {
+		if parts, err := toonchar.LoadKilnWeaponGLB(wRaw, d.base, kind); err == nil && len(parts) > 0 {
+			anc := computeWeaponAnchor(parts, d.rWrist)
+			d.weapons[kind] = parts
+			d.weaponAnchors[kind] = anc
+			return parts, anc
+		}
+	}
+	d.weapons[kind] = nil
+	return nil, weaponAnchor{}
+}
+
+func (d *vrmWardrobeCPUData) offhandParts(kind string) ([]toonchar.KilnWeaponPart, weaponAnchor) {
+	if kind == "" {
+		return nil, weaponAnchor{}
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if parts, ok := d.offhands[kind]; ok {
+		return parts, d.offhandAnchors[kind]
+	}
+	oRaw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/offhand_" + kind + ".glb")
+	if err == nil {
+		if parts, err := toonchar.LoadKilnOffhandGLB(oRaw, d.base, kind); err == nil && len(parts) > 0 {
+			anc := computeWeaponAnchor(parts, d.lWrist)
+			d.offhands[kind] = parts
+			d.offhandAnchors[kind] = anc
+			return parts, anc
+		}
+	}
+	d.offhands[kind] = nil
+	return nil, weaponAnchor{}
 }
 
 func computeWeaponAnchor(parts []toonchar.KilnWeaponPart, wristPos math3d.Vec3) weaponAnchor {
@@ -140,55 +216,29 @@ var (
 
 func cachedVRMWardrobeCPU(base *toonchar.VRMAvatar) *vrmWardrobeCPUData {
 	sharedWardrobeCPUOnce.Do(func() {
+		var rWrist, lWrist math3d.Vec3
+		if base != nil && base.Rig != nil {
+			rWrist = base.Rig.RestWorld[toonchar.VRMRightHand].TransformPoint(math3d.Vec3{})
+			lWrist = base.Rig.RestWorld[toonchar.VRMLeftHand].TransformPoint(math3d.Vec3{})
+		}
 		d := &vrmWardrobeCPUData{
+			base:           base,
+			rWrist:         rWrist,
+			lWrist:         lWrist,
 			outfits:        make(map[string][]toonchar.KilnWardrobePart, 6),
 			weapons:        make(map[string][]toonchar.KilnWeaponPart, 10),
 			offhands:       make(map[string][]toonchar.KilnWeaponPart, 7),
 			weaponAnchors:  make(map[string]weaponAnchor, 10),
 			offhandAnchors: make(map[string]weaponAnchor, 7),
 		}
-		var rWrist, lWrist math3d.Vec3
-		if base != nil && base.Rig != nil {
-			rWrist = base.Rig.RestWorld[toonchar.VRMRightHand].TransformPoint(math3d.Vec3{})
-			lWrist = base.Rig.RestWorld[toonchar.VRMLeftHand].TransformPoint(math3d.Vec3{})
-		}
-		for _, key := range []string{"royal", "tide", "starfall", "verdant", "sakura", "shino"} {
-			raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + key + ".glb")
-			if err != nil {
-				continue
-			}
-			if parts, err := toonchar.LoadKilnOutfitGLB(raw, base); err == nil && len(parts) > 0 {
-				d.outfits[key] = parts
-			}
-		}
+		// Only accessories are uploaded upfront; outfits, weapons, and offhands are
+		// parsed lazily on demand to avoid decoding ~23 unused GLB/PNG files at startup.
 		if rawAcc, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/hero_accessories.glb"); err == nil {
 			if parts, err := toonchar.LoadKilnWardrobeGLB(rawAcc, base); err == nil {
 				d.accessories = parts
 			}
 		}
-		for _, kind := range []string{"sword", "astral", "frost", "staff", "hammer", "bow", "dagger", "wand", "axe1h", "handbow"} {
-			wRaw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/weapon_" + kind + ".glb")
-			if err != nil {
-				continue
-			}
-			if parts, err := toonchar.LoadKilnWeaponGLB(wRaw, base, kind); err == nil && len(parts) > 0 {
-				d.weapons[kind] = parts
-				d.weaponAnchors[kind] = computeWeaponAnchor(parts, rWrist)
-			}
-		}
-		for _, kind := range []string{"round", "badge", "grimoire", "spikes", "square", "codex", "barbarian"} {
-			oRaw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/offhand_" + kind + ".glb")
-			if err != nil {
-				continue
-			}
-			if parts, err := toonchar.LoadKilnOffhandGLB(oRaw, base, kind); err == nil && len(parts) > 0 {
-				d.offhands[kind] = parts
-				d.offhandAnchors[kind] = computeWeaponAnchor(parts, lWrist)
-			}
-		}
-		if len(d.outfits) > 0 || len(d.accessories) > 0 || len(d.weapons) > 0 || len(d.offhands) > 0 {
-			sharedWardrobeCPU = d
-		}
+		sharedWardrobeCPU = d
 	})
 	return sharedWardrobeCPU
 }
@@ -416,10 +466,10 @@ func newVRMWardrobeGPUMeshes(
 		mipmaps:     mipmaps,
 		maxTexDim:   maxTexDim,
 		prefix:      prefix,
-		outfits:     make(map[string][]vrmWardrobeGPUPart, len(cpu.outfits)),
+		outfits:     make(map[string][]vrmWardrobeGPUPart, 6),
 		accessories: make([]vrmWardrobeGPUPart, 0, len(cpu.accessories)),
-		weapons:     make(map[string][]vrmWeaponGPUPart, len(cpu.weapons)),
-		offhands:    make(map[string][]vrmWeaponGPUPart, len(cpu.offhands)),
+		weapons:     make(map[string][]vrmWeaponGPUPart, 10),
+		offhands:    make(map[string][]vrmWeaponGPUPart, 7),
 		texCache:    make(map[*image.RGBA]*render3d.GPUTexture, 32),
 	}
 	// Accessories share ~7 cached painterly textures (deduped via texCache) — upload immediately.
@@ -477,13 +527,13 @@ func (wm *vrmWardrobeGPUMeshes) outfitPartsFor(modelKey string) []vrmWardrobeGPU
 	if wm == nil || wm.cpu == nil {
 		return nil
 	}
-	if _, ok := wm.cpu.outfits[modelKey]; !ok {
+	if !isKnownOutfitKey(modelKey) {
 		modelKey = "royal"
 	}
 	if p, ok := wm.outfits[modelKey]; ok {
 		return p
 	}
-	src := wm.cpu.outfits[modelKey]
+	modelKey, src := wm.cpu.outfitParts(modelKey)
 	if len(src) == 0 {
 		return nil
 	}
@@ -499,7 +549,7 @@ func (wm *vrmWardrobeGPUMeshes) weaponPartsFor(kind string) []vrmWeaponGPUPart {
 	if p, ok := wm.weapons[kind]; ok {
 		return p
 	}
-	src := wm.cpu.weapons[kind]
+	src, _ := wm.cpu.weaponParts(kind)
 	if len(src) == 0 {
 		return nil
 	}
@@ -545,7 +595,7 @@ func (wm *vrmWardrobeGPUMeshes) offhandPartsFor(kind string) []vrmWeaponGPUPart 
 	if p, ok := wm.offhands[kind]; ok {
 		return p
 	}
-	src := wm.cpu.offhands[kind]
+	src, _ := wm.cpu.offhandParts(kind)
 	if len(src) == 0 {
 		return nil
 	}
@@ -1237,8 +1287,8 @@ func (wm *vrmWardrobeGPUMeshes) weaponWorldPoints(kind string, joints []math3d.M
 	if wm == nil || wm.cpu == nil || kind == "" || len(joints) <= toonchar.VRMRightHand {
 		return math3d.Vec3{}, math3d.Vec3{}, 0, false
 	}
-	a, exists := wm.cpu.weaponAnchors[kind]
-	if !exists || !a.valid {
+	_, a := wm.cpu.weaponParts(kind)
+	if !a.valid {
 		return math3d.Vec3{}, math3d.Vec3{}, 0, false
 	}
 	m := joints[toonchar.VRMRightHand]
@@ -1254,8 +1304,8 @@ func (wm *vrmWardrobeGPUMeshes) offhandWorldPoint(kind string, joints []math3d.M
 	if wm == nil || wm.cpu == nil || kind == "" || len(joints) <= toonchar.VRMLeftHand {
 		return math3d.Vec3{}, false
 	}
-	a, exists := wm.cpu.offhandAnchors[kind]
-	if !exists || !a.valid {
+	_, a := wm.cpu.offhandParts(kind)
+	if !a.valid {
 		return math3d.Vec3{}, false
 	}
 	return joints[toonchar.VRMLeftHand].TransformPoint(a.mid), true
@@ -1269,6 +1319,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	dt time.Duration,
 	wear vrmWearSpec,
 	shielded bool,
+	distantLOD bool,
 ) []math3d.Mat4 {
 	if r.vrmRig == nil || len(r.vrmParts) == 0 {
 		return nil
@@ -1278,9 +1329,20 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	}
 	st.Weapon = toonchar.WeaponStanceForKind(wear.weaponKind)
 	st.Offhand = toonchar.OffhandStanceForKind(wear.offhandKind)
-	joints := anim.vrmAnim.Update(dt, worldMat, st)
-	if err := anim.palette.Update(dev, joints); err != nil {
-		return nil
+	var joints []math3d.Mat4
+	if distantLOD && anim.paletteReady && (uint64(r.shadowTick)+anim.lodSeed)%2 == 1 {
+		// 30Hz skinning LOD for distant NPCs/peers (>22-24m): skip CPU bone solve & Metal WriteBuffer on alternate frames.
+		anim.lodAccumDT += dt
+		joints = anim.lastJoints
+	} else {
+		stepDT := dt + anim.lodAccumDT
+		anim.lodAccumDT = 0
+		joints = anim.vrmAnim.Update(stepDT, worldMat, st)
+		if err := anim.palette.Update(dev, joints); err != nil {
+			return nil
+		}
+		anim.paletteReady = true
+		anim.lastJoints = joints
 	}
 	look := r.resolveVRMLook(dev, wear.hairHex, wear.eyeHex)
 	replaceModernClothes := r.vrmWardrobe != nil && len(r.vrmWardrobe.outfitPartsFor(wear.outfitModel)) > 0
@@ -1346,19 +1408,19 @@ func (r *toonRenderer) drawAeloriaSkyWorld(elapsedSec float32, zone uint8, encou
 			toonchar.EnvDraw{
 				Mesh:      r.discMesh,
 				Material:  r.matPedestal,
-				Transform: math3d.Translate(math3d.Vec3{Y: 0.035}).Mul(math3d.Scale(math3d.Vec3{X: 1.55, Y: 1, Z: 1.55})),
+				Transform: translateScaleMat4(0, 0.035, 0, 1.55, 1, 1.55),
 				Blend:     toonchar.EnvOpaque,
 			},
 			toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matGoldFX,
-				Transform: math3d.Translate(math3d.Vec3{Y: 0.06}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 1.56, Y: 1.56, Z: 1})),
+				Transform: groundRingMat4(0, 0.06, 0, 1.56, 0),
 				Blend:     toonchar.EnvOpaque,
 			},
 			toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  r.matArcaneFX,
-				Transform: math3d.Translate(math3d.Vec3{Y: 0.075}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 0.35)).Mul(math3d.Scale(math3d.Vec3{X: 1.18, Y: 1.18, Z: 1})),
+				Transform: groundRingMat4(0, 0.075, 0, 1.18, elapsedSec*0.35),
 				Blend:     toonchar.EnvAdditive,
 			},
 		)
@@ -1429,6 +1491,7 @@ func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protoc
 				dt,
 				bossWear,
 				bossFlash || snap.Boss.Flags&protocol.BossFlagShielded != 0,
+				false,
 			)
 			if r.particles != nil && r.vrmWardrobe != nil && len(bossJoints) > 0 {
 				wMid, wTip, wRad, hasW := r.vrmWardrobe.weaponWorldPoints(bossWear.weaponKind, bossJoints)
@@ -1439,14 +1502,14 @@ func (r *toonRenderer) drawAeloriaSunkenTempleArena(dev *gpu.Device, snap protoc
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 				Mesh:      r.thinRingMesh,
 				Material:  ringMat,
-				Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: 0.09, Z: snap.Boss.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(-elapsedSec * 0.5)).Mul(math3d.Scale(math3d.Vec3{X: 3.2, Y: 3.2, Z: 1})),
+				Transform: groundRingMat4(snap.Boss.X, 0.09, snap.Boss.Z, 3.2, -elapsedSec*0.5),
 				Blend:     toonchar.EnvAdditive,
 			})
 			if outerRingMat != nil {
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
 					Material:  outerRingMat,
-					Transform: math3d.Translate(math3d.Vec3{X: snap.Boss.X, Y: 0.10, Z: snap.Boss.Z}).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.RotateZ(elapsedSec * 0.35)).Mul(math3d.Scale(math3d.Vec3{X: 4.1, Y: 4.1, Z: 1})),
+					Transform: groundRingMat4(snap.Boss.X, 0.10, snap.Boss.Z, 4.1, elapsedSec*0.35),
 					Blend:     toonchar.EnvAdditive,
 				})
 			}

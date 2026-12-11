@@ -32,6 +32,9 @@ func (p *playerState) cooldownScale() float64 {
 	if p.sheet != nil && p.sheet.HasTag("status.buff.haste") {
 		scale *= 0.90
 	}
+	if p.sheet != nil && p.sheet.HasTag("status.buff.flask.arcane") {
+		scale *= 0.90
+	}
 	if scale < 0.55 {
 		scale = 0.55
 	}
@@ -266,6 +269,7 @@ func (w *World) applyCDRToAbility(p *playerState, abilityID string) {
 			}
 			st.Abilities[i].Cooldown = scaled
 			_ = p.caster.Restore(&st)
+	p.hasActiveCD = true
 			return
 		}
 	}

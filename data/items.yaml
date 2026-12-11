@@ -692,7 +692,7 @@ items:
     maxStack: 999
     tags: [material, epic]
 
-  # Crafted Cooking Dishes
+  # Crafted Cooking Dishes & Signature Profession Consumables
   - id: cooked-frostfish
     name: Seared Glacial Silverfish
     description: Restores 35% health and grants crisp agility during dungeon delves.
@@ -703,3 +703,33 @@ items:
     description: Restores 45% health and fortifies combat vigor for 5 minutes.
     maxStack: 20
     tags: [consumable, food, epic]
+  - id: cooked-skewers
+    name: Starflame Spiced Skewers
+    description: Restores 30% health and grants +6% crit chance and +10% move speed for 5 minutes.
+    maxStack: 20
+    tags: [consumable, food, rare]
+  - id: feast-royal
+    name: Dawnport Royal Banquet
+    description: Restores 60% health & 50% mana and serves Starlight Feast buffs to all nearby allies within 15m.
+    maxStack: 20
+    tags: [consumable, food, legendary]
+  - id: flask-arcane
+    name: Astral Arcane Flask
+    description: Regenerates 5 mana/sec and grants -10% skill cooldowns and +15% elemental reaction damage for 5 minutes.
+    maxStack: 20
+    tags: [consumable, potion, epic]
+  - id: whetstone-star
+    name: Stariron Sharpening Stone
+    description: Honed blacksmithing oil granting +12% weapon damage and +6% critical chance for 5 minutes.
+    maxStack: 20
+    tags: [consumable, potion, epic]
+  - id: arcane-bomb
+    name: Arcane Concussion Bomb
+    description: Engineering blast dealing AoE arcane damage within 10m and interrupting casting bosses or wild monsters.
+    maxStack: 20
+    tags: [consumable, gadget, rare]
+  - id: rocket-boots
+    name: Zephyr Rocket Boosters
+    description: Engineering propulsion burst granting +55% movement speed for 12s and restoring 50 stamina immediately.
+    maxStack: 20
+    tags: [consumable, gadget, epic]

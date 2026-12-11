@@ -362,3 +362,118 @@ effects:
       - stat: move_speed
         op: mul
         value: 1.25
+  - name: flask-arcane-buff
+    kind: timed
+    steps: 9000
+    period: 30
+    tags:
+      - status.buff.flask.arcane
+    grantTags:
+      - status.buff.flask.arcane
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: mana
+        op: add
+        value: 5
+  - name: whetstone-star-buff
+    kind: timed
+    steps: 9000
+    tags:
+      - status.buff.whetstone
+    grantTags:
+      - status.buff.whetstone
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: damage_mult
+        op: mul
+        value: 1.12
+      - stat: crit_bonus
+        op: add
+        value: 0.06
+  - name: rocket-boots-buff
+    kind: timed
+    steps: 360
+    tags:
+      - status.buff.rocket
+    grantTags:
+      - status.buff.rocket
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: move_speed
+        op: mul
+        value: 1.55
+  - name: cooked-skewers-buff
+    kind: timed
+    steps: 9000
+    tags:
+      - status.buff.skewers
+    grantTags:
+      - status.buff.skewers
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: crit_bonus
+        op: add
+        value: 0.06
+      - stat: move_speed
+        op: mul
+        value: 1.10
+  - name: festival-blessing
+    kind: timed
+    steps: 12000
+    tags:
+      - status.buff.festival
+    grantTags:
+      - status.buff.festival
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: damage_mult
+        op: mul
+        value: 1.10
+      - stat: heal_mult
+        op: mul
+        value: 1.10
+      - stat: move_speed
+        op: mul
+        value: 1.10
+      - stat: crit_bonus
+        op: add
+        value: 0.04
+  - name: homestead-rested
+    kind: timed
+    steps: 27000
+    tags:
+      - status.buff.homestead
+    grantTags:
+      - status.buff.homestead
+    stacking:
+      limit: 1
+      by: target
+      onReapply: refresh
+    modifiers:
+      - stat: damage_mult
+        op: mul
+        value: 1.12
+      - stat: heal_mult
+        op: mul
+        value: 1.12
+      - stat: move_speed
+        op: mul
+        value: 1.10
+      - stat: crit_bonus
+        op: add
+        value: 0.05

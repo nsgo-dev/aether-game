@@ -2,6 +2,7 @@ package progression
 
 import (
 	"fmt"
+	"math/bits"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/quest"
@@ -222,17 +223,28 @@ var EquipmentSetCatalog = []EquipmentSetDef{
 	},
 }
 
+type setPieceRef struct {
+	setIdx   uint8
+	pieceBit uint8
+}
+
+var itemSetIndex = func() map[string]setPieceRef {
+	m := make(map[string]setPieceRef, 32)
+	for si, s := range EquipmentSetCatalog {
+		for pi, pid := range s.Pieces {
+			m[pid] = setPieceRef{setIdx: uint8(si), pieceBit: uint8(1 << uint(pi))}
+		}
+	}
+	return m
+}()
+
 // SetForItem returns the EquipmentSetDef containing itemID, if any.
 func SetForItem(itemID string) (EquipmentSetDef, bool) {
 	if itemID == "" {
 		return EquipmentSetDef{}, false
 	}
-	for _, s := range EquipmentSetCatalog {
-		for _, pid := range s.Pieces {
-			if pid == itemID {
-				return s, true
-			}
-		}
+	if ref, ok := itemSetIndex[itemID]; ok {
+		return EquipmentSetCatalog[ref.setIdx], true
 	}
 	return EquipmentSetDef{}, false
 }
@@ -263,12 +275,39 @@ func ActiveEquipmentSets(equipped [protocol.EquipSlots]string) []ActiveSetState 
 	return out
 }
 
-// SumSetBonuses sums all currently active 2pc/4pc set bonuses for equipped items.
+// SumSetBonuses sums all currently active 2pc/4pc set bonuses for equipped items
+// in a single pass with zero heap allocations.
 func SumSetBonuses(equipped [protocol.EquipSlots]string) StatBonuses {
+	var masks [8]uint8
+	anySet := false
+	for _, eq := range equipped {
+		if eq == "" {
+			continue
+		}
+		if ref, ok := itemSetIndex[eq]; ok && int(ref.setIdx) < len(masks) {
+			masks[ref.setIdx] |= ref.pieceBit
+			anySet = true
+		}
+	}
+	if !anySet {
+		return StatBonuses{}
+	}
+	return sumSetBonusesFromMasks(masks)
+}
+
+func sumSetBonusesFromMasks(masks [8]uint8) StatBonuses {
 	var total StatBonuses
-	for _, st := range ActiveEquipmentSets(equipped) {
-		for _, tier := range st.Set.Bonuses {
-			if st.Equipped >= tier.Pieces {
+	for si := range EquipmentSetCatalog {
+		if si >= len(masks) || masks[si] == 0 {
+			continue
+		}
+		count := bits.OnesCount8(masks[si])
+		if count < 2 {
+			continue
+		}
+		s := &EquipmentSetCatalog[si]
+		for _, tier := range s.Bonuses {
+			if count >= tier.Pieces {
 				total.Add(tier.Bonus)
 			}
 		}

@@ -81,11 +81,11 @@ func (w *World) pruneLootDrops() {
 	w.lootDrops = kept
 }
 
-func (w *World) snapshotLootDrops() []protocol.LootDropSnapshot {
+func (w *World) snapshotLootDropsInto(dst []protocol.LootDropSnapshot) []protocol.LootDropSnapshot {
 	if len(w.lootDrops) == 0 {
-		return nil
+		return dst[:0]
 	}
-	var out []protocol.LootDropSnapshot
+	out := dst[:0]
 	for _, d := range w.lootDrops {
 		if d.zone != w.zone {
 			continue
