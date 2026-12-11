@@ -310,6 +310,28 @@ func fuzzSeeds() map[string][][]byte {
 			protocol.AppendAddTargets(nil, []protocol.AddTarget{{EntityID: 7, TargetPeer: 2}, {EntityID: 9, TargetPeer: 3}}),
 			protocol.AppendAddTargets(nil, nil),
 		},
+		"FuzzDecodeCoreLoop": {
+			protocol.AppendCoreLoop(nil, protocol.CoreLoopView{
+				LevelCap: 30, TalentPointsEarned: 7, TalentPointsSpent: 5, RespecCost: 70,
+				Durability:         protocol.DurabilityView{Cur: [protocol.EquipSlots]uint8{80, 100}, Max: [protocol.EquipSlots]uint8{100, 100}, RepairCost: 12},
+				EndgameDungeonLeft: 3,
+				Cooldowns:          []protocol.ItemCooldownView{{Category: "potion", RemainingDsc: 150}, {Category: "food", RemainingDsc: 9}},
+			}),
+			protocol.AppendCoreLoop(nil, protocol.CoreLoopView{}),
+		},
+		"FuzzDecodeInputAcks": {
+			protocol.AppendInputAcks(nil, []protocol.InputAck{{PeerID: 1, Seq: 42, Speed: 6.5}, {PeerID: 9, Seq: 7, Speed: inf}}),
+			protocol.AppendInputAcks(nil, nil),
+		},
+		"FuzzDecodeAuctionQuery": {
+			protocol.AppendAuctionQuery(nil, protocol.AuctionQuery{Name: "风之剑", IDs: []string{"iron-sword", "aether-shard"}, Slot: "weapon", Rarity: 3, MinLevel: 10, MaxLevel: 40, Sort: protocol.AuctionSortPriceAsc, Page: 2}),
+			protocol.AppendAuctionQuery(nil, protocol.DefaultAuctionQuery()),
+			protocol.AppendAuctionQuery(nil, protocol.AuctionQuery{Name: longName, MinLevel: 50, MaxLevel: 5, Sort: 200, Rarity: 9}),
+		},
+		"FuzzDecodeAuctionResult": {
+			protocol.AppendAuctionResult(nil, protocol.AuctionResult{Query: protocol.AuctionQuery{Slot: protocol.AuctionSlotGear, Rarity: protocol.AuctionRarityAny, Sort: protocol.AuctionSortLevelDesc}, Pages: 4, Total: 61}),
+			protocol.AppendAuctionResult(nil, protocol.AuctionResult{Query: protocol.DefaultAuctionQuery()}),
+		},
 	}
 }
 
@@ -796,5 +818,54 @@ func FuzzAddTargetOf(f *testing.F) {
 				t.Fatalf("AddTargetOf(entity %d) ok=%v, payload valid=%v", id, ok, valid)
 			}
 		}
+	})
+}
+
+func FuzzDecodeCoreLoop(f *testing.F) {
+	addSeeds(f, "FuzzDecodeCoreLoop")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, ok := protocol.DecodeCoreLoop(data)
+		if !ok {
+			return
+		}
+		assertMaxLen(t, "item cooldowns", len(v.Cooldowns), protocol.MaxItemCooldowns)
+		roundTrip(t, v, appendOnly(protocol.AppendCoreLoop), okDecoder(protocol.DecodeCoreLoop))
+	})
+}
+
+func FuzzDecodeInputAcks(f *testing.F) {
+	addSeeds(f, "FuzzDecodeInputAcks")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, err := protocol.DecodeInputAcks(data)
+		if err != nil {
+			return
+		}
+		assertFinite(t, v)
+		assertMaxLen(t, "input acks", len(v), protocol.MaxInputAcks)
+		roundTrip(t, v, appendOnly(protocol.AppendInputAcks), protocol.DecodeInputAcks)
+	})
+}
+
+func FuzzDecodeAuctionQuery(f *testing.F) {
+	addSeeds(f, "FuzzDecodeAuctionQuery")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, err := protocol.DecodeAuctionQuery(data)
+		if err != nil {
+			return
+		}
+		assertMaxLen(t, "auction query ids", len(v.IDs), protocol.MaxAuctionQueryIDs)
+		roundTrip(t, v, appendOnly(protocol.AppendAuctionQuery), protocol.DecodeAuctionQuery)
+	})
+}
+
+func FuzzDecodeAuctionResult(f *testing.F) {
+	addSeeds(f, "FuzzDecodeAuctionResult")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, err := protocol.DecodeAuctionResult(data)
+		if err != nil {
+			return
+		}
+		assertMaxLen(t, "auction query ids", len(v.Query.IDs), protocol.MaxAuctionQueryIDs)
+		roundTrip(t, v, appendOnly(protocol.AppendAuctionResult), protocol.DecodeAuctionResult)
 	})
 }
