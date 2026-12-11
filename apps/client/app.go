@@ -1609,10 +1609,11 @@ func (a *clientApp) finishStep() {
 			}
 		}
 		a.ingestEvents(snap.Events, now)
+		// SetZoneKey only restarts the music when the key changes, so it is safe every snapshot and switches to the boss theme while a boss is engaged.
+		a.sfx.SetZoneKey(bgmZoneKey(&snap))
 		if int(snap.Zone) != a.lastBGMZone {
 			prevZone := a.lastBGMZone
 			a.lastBGMZone = int(snap.Zone)
-			a.sfx.SetZoneBGM(snap.Zone == protocol.ZoneDungeon)
 			if prevZone >= 0 && a.renderer.particles != nil && !a.renderer.vfxOff {
 				if hx, hy, hz, ok := a.localHeroPos(); ok {
 					a.renderer.particles.SpawnTeleportWarpPos(hx, hy, hz)
@@ -2349,6 +2350,18 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		}
 	}
 	return true
+}
+
+// bgmZoneKey picks the music for snap: the boss theme while a dungeon boss is alive and engaged (it has a target or has taken damage), the dungeon theme elsewhere in a dungeon, and the hub theme outside.
+func bgmZoneKey(snap *protocol.Snapshot) sfx.ZoneKey {
+	if snap.Zone != protocol.ZoneDungeon {
+		return sfx.ZoneKeyHub
+	}
+	b := snap.Boss
+	if b.MaxHP > 0 && b.HP > 0 && (b.TargetPeer != 0 || b.HP < b.MaxHP) {
+		return sfx.ZoneKeyBoss
+	}
+	return sfx.ZoneKeyDungeon
 }
 
 // combatEventRange is how far (metres, on the ground plane) from the local hero an open-world combat event still plays its sound and floating numbers.
