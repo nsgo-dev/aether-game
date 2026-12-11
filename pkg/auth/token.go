@@ -187,6 +187,8 @@ const (
 type ValidationError struct {
 	Code    string
 	Message string
+	// Detail is the Detail* rule the input broke, empty when the error comes from elsewhere.
+	Detail string
 }
 
 func (e *ValidationError) Error() string { return e.Message }
@@ -195,14 +197,14 @@ func (e *ValidationError) Error() string { return e.Message }
 func NormalizeAccountName(raw string) (string, error) {
 	name := progression.CanonicalAccountName(raw)
 	if len(name) < MinAccountLen || len(name) > MaxAccountLen {
-		return "", &ValidationError{Code: "invalid_account", Message: fmt.Sprintf("账号长度需为 %d-%d 个字符", MinAccountLen, MaxAccountLen)}
+		return "", &ValidationError{Code: "invalid_account", Message: fmt.Sprintf("账号长度需为 %d-%d 个字符", MinAccountLen, MaxAccountLen), Detail: DetailAccountLength}
 	}
 	for _, r := range name {
 		switch {
 		case r >= 'a' && r <= 'z', r >= '0' && r <= '9':
 		case r == '.', r == '_', r == '-', r == '@', r == '+':
 		default:
-			return "", &ValidationError{Code: "invalid_account", Message: "账号只能包含字母、数字和 . _ - @ +"}
+			return "", &ValidationError{Code: "invalid_account", Message: "账号只能包含字母、数字和 . _ - @ +", Detail: DetailAccountCharset}
 		}
 	}
 	return name, nil
@@ -211,7 +213,7 @@ func NormalizeAccountName(raw string) (string, error) {
 // ValidatePassword enforces the password length limits.
 func ValidatePassword(pw string) error {
 	if len(pw) < MinPasswordLen || len(pw) > MaxPasswordLen {
-		return &ValidationError{Code: "invalid_password", Message: fmt.Sprintf("密码长度需为 %d-%d 个字节", MinPasswordLen, MaxPasswordLen)}
+		return &ValidationError{Code: "invalid_password", Message: fmt.Sprintf("密码长度需为 %d-%d 个字节", MinPasswordLen, MaxPasswordLen), Detail: DetailPasswordLength}
 	}
 	return nil
 }
@@ -220,14 +222,14 @@ func ValidatePassword(pw string) error {
 func ValidateCharacterName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
 	if name == "" {
-		return "", &ValidationError{Code: "invalid_name", Message: "角色名不能为空"}
+		return "", &ValidationError{Code: "invalid_name", Message: "角色名不能为空", Detail: DetailNameEmpty}
 	}
 	if len(name) > protocol.MaxNameLen || !utf8.ValidString(name) {
-		return "", &ValidationError{Code: "invalid_name", Message: fmt.Sprintf("角色名过长（最多 %d 字节）", protocol.MaxNameLen)}
+		return "", &ValidationError{Code: "invalid_name", Message: fmt.Sprintf("角色名过长（最多 %d 字节）", protocol.MaxNameLen), Detail: DetailNameTooLong}
 	}
 	for _, r := range name {
 		if unicode.IsControl(r) || (unicode.IsSpace(r) && r != ' ') {
-			return "", &ValidationError{Code: "invalid_name", Message: "角色名包含非法字符"}
+			return "", &ValidationError{Code: "invalid_name", Message: "角色名包含非法字符", Detail: DetailNameCharset}
 		}
 	}
 	return name, nil
