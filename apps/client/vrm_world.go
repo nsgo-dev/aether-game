@@ -1373,7 +1373,7 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 }
 
 func vrmWeaponForClass(classIdx uint8, presetIdx int) string {
-	// Map 8 mockup classes when chosen, otherwise 3 core protocol classes.
+	// The character-creation preset (one per protocol class) when set, otherwise the protocol class.
 	if presetIdx >= 0 && presetIdx < len(aeloriaClasses) {
 		return aeloriaClasses[presetIdx].weapon
 	}

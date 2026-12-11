@@ -1081,7 +1081,7 @@ func TestCaptureWeaponStancesAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "星澜", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
@@ -1499,7 +1499,7 @@ func TestCaptureMountVisualAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "星澜", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
@@ -1630,7 +1630,7 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "星澜", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
@@ -2550,7 +2550,7 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "星澜", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)

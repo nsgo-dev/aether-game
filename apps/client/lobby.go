@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -173,6 +174,9 @@ func (a *clientApp) startSession(tr netplay.Transport, serverPeer netplay.PeerID
 	a.lastKnownLevel = 0
 	a.combatFeed = nil
 	a.vfx = nil
+	// A new session's wish sequence starts over; adopt it on the first profile instead of replaying it as a fresh pull.
+	a.gacha.synced = false
+	a.gacha.pending = false
 	a.session = client.NewSession(tr, serverPeer, opts)
 	a.inLobby.Set(false)
 	a.actions.Reset()
@@ -790,7 +794,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 	}
 
 	// =========================================================================
-	// 05 创角 (s-create): 3-Column Studio (Left Faction/Race/8-Class | Center Hero + Spin | Right Details/Swatches/Name)
+	// 05 创角 (s-create): 3-Column Studio (Left Class | Center Hero + Spin | Right Details/Swatches/Name)
 	// =========================================================================
 	characterCreateScreen := func() core.Node {
 		stepPill := func(txt string, active bool) core.Node {
@@ -806,138 +810,17 @@ func (a *clientApp) lobbyOverlay() core.Node {
 			}
 		}
 
-		factionBtns := make([]core.Node, len(aeloriaFactions))
-		for fi, f := range aeloriaFactions {
-			idx := fi
-			fac := f
-			factionBtns[fi] = base.Button{
-				TestID: fmt.Sprintf("create-faction-%d", idx),
-				OnPress: func(core.PressEvent) {
-					a.createFactionIdx.Set(idx)
-					a.createRaceIdx.Set(0)
-				},
-				StyleFunc: func() core.Style {
-					sel := a.createFactionIdx.Get() == idx
-					bg := core.RGBA(0x0e152c, 0.72)
-					border := core.RGBA(0xffffff, 0.14)
-					if sel {
-						bg = fac.bg
-						border = aeGoldText
-					}
-					return core.Style{
-						FlexGrow:       1,
-						Height:         core.Pt(42),
-						Background:     bg,
-						BorderWidth:    1,
-						BorderColor:    border,
-						CornerRadius:   12,
-						JustifyContent: core.JustifyCenter,
-						AlignItems:     core.AlignCenter,
-					}
-				},
-				Children: []core.Node{
-					core.Text{Content: fac.name, Style: core.Style{Color: aeIvory, FontSize: 14.5, FontWeight: core.FontWeightBold}},
-				},
-			}
-		}
-
-		raceRow := func(rIdx int) core.Node {
-			return base.Button{
-				TestID:  fmt.Sprintf("create-race-%d", rIdx),
-				OnPress: func(core.PressEvent) { a.createRaceIdx.Set(rIdx) },
-				StyleFunc: func() core.Style {
-					sel := a.createRaceIdx.Get() == rIdx
-					bg := core.RGBA(0x0e152c, 0.72)
-					border := core.RGBA(0xffffff, 0.14)
-					if sel {
-						bg = core.RGBA(0xf3d48a, 0.16)
-						border = aeGoldText
-					}
-					return core.Style{
-						Direction:    core.Row,
-						AlignItems:   core.AlignCenter,
-						Background:   bg,
-						BorderWidth:  1,
-						BorderColor:  border,
-						CornerRadius: 12,
-						Padding:      core.Symmetric(8, 10),
-						Gap:          10,
-					}
-				},
-				Children: []core.Node{
-					core.View{
-						StyleFunc: func() core.Style {
-							fi := a.createFactionIdx.Get() % len(aeloriaFactions)
-							r := aeloriaFactions[fi].races[rIdx]
-							return core.Style{
-								Width:          core.Pt(36),
-								Height:         core.Pt(36),
-								CornerRadius:   18,
-								Background:     core.RGB(r.color),
-								JustifyContent: core.JustifyCenter,
-								AlignItems:     core.AlignCenter,
-							}
-						},
-						Children: []core.Node{
-							core.Text{
-								ContentFunc: func() string {
-									fi := a.createFactionIdx.Get() % len(aeloriaFactions)
-									return aeloriaFactions[fi].races[rIdx].initial
-								},
-								Style: core.Style{Color: core.RGB(0x1b2440), FontSize: 15, FontWeight: core.FontWeightBold},
-							},
-						},
-					},
-					core.View{
-						Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 2},
-						Children: []core.Node{
-							core.Text{
-								ContentFunc: func() string {
-									fi := a.createFactionIdx.Get() % len(aeloriaFactions)
-									return aeloriaFactions[fi].races[rIdx].name
-								},
-								Style: core.Style{Color: aeIvory, FontSize: 13.5, FontWeight: core.FontWeightBold},
-							},
-							core.Text{
-								ContentFunc: func() string {
-									fi := a.createFactionIdx.Get() % len(aeloriaFactions)
-									return aeloriaFactions[fi].races[rIdx].desc
-								},
-								Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 10.5, NumberOfLines: 2, TextOverflow: core.EllipsizeTail},
-							},
-						},
-					},
-				},
-			}
-		}
-
-		// 4x2 grid of all 8 Aeloria classes. Preserve lobby-class-0 (Vanguard/战士), lobby-class-1 (Cleric/祭司), lobby-class-2 (Arcanist/法师)!
-		classOrder := []struct {
-			presetIdx int
-			testID    string
-		}{
-			{0, "lobby-class-0"}, // 战士 (protoCls 0)
-			{1, "lobby-class-3"}, // 圣骑士 (protoCls 0)
-			{2, "lobby-class-4"}, // 游侠 (protoCls 2)
-			{3, "lobby-class-2"}, // 法师 (protoCls 2)
-			{4, "lobby-class-1"}, // 祭司 (protoCls 1)
-			{5, "lobby-class-5"}, // 潜行者 (protoCls 2)
-			{6, "lobby-class-6"}, // 德鲁伊 (protoCls 1)
-			{7, "lobby-class-7"}, // 织风者 (protoCls 1)
-		}
-		classTiles := make([]core.Node, len(classOrder))
-		for ci, co := range classOrder {
-			pIdx := co.presetIdx
-			cls := aeloriaClasses[pIdx]
+		// One tile per playable class in data/classes.yaml; lobby-class-N selects protocol class N.
+		classTiles := make([]core.Node, len(aeloriaClasses))
+		for ci, cls := range aeloriaClasses {
+			protoCls := uint8(ci)
+			def := a.bundle.ClassByIndex(protoCls)
 			classTiles[ci] = base.Button{
-				TestID:   co.testID,
-				Selected: func() bool { return a.createClassIdx.Get() == pIdx },
-				OnPress: func(core.PressEvent) {
-					a.createClassIdx.Set(pIdx)
-					a.lobbyClass.Set(cls.protoCls)
-				},
+				TestID:   fmt.Sprintf("lobby-class-%d", ci),
+				Selected: func() bool { return a.lobbyClass.Get() == protoCls },
+				OnPress:  func(core.PressEvent) { a.lobbyClass.Set(protoCls) },
 				StyleFunc: func() core.Style {
-					sel := a.createClassIdx.Get() == pIdx
+					sel := a.lobbyClass.Get() == protoCls
 					bg := core.RGBA(0x0e152c, 0.72)
 					border := core.RGBA(0xffffff, 0.14)
 					if sel {
@@ -945,8 +828,9 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						border = aeGoldText
 					}
 					return core.Style{
-						Width:          core.Pt(67),
-						Height:         core.Pt(62),
+						FlexGrow:       1,
+						FlexBasis:      core.Pt(0),
+						Height:         core.Pt(84),
 						Background:     bg,
 						BorderWidth:    1,
 						BorderColor:    border,
@@ -957,10 +841,15 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					}
 				},
 				Children: []core.Node{
-					core.Icon{SVG: aeloriaClassSVG(cls.iconKind), Style: core.Style{Width: core.Pt(20), Height: core.Pt(20), Color: core.RGB(cls.elemHex)}},
-					core.Text{Content: cls.name, Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightSemibold}},
+					core.Icon{SVG: aeloriaClassSVG(cls.iconKind), Style: core.Style{Width: core.Pt(22), Height: core.Pt(22), Color: core.RGB(cls.elemHex)}},
+					core.Text{Content: zhClass(def), Style: core.Style{Color: aeIvory, FontSize: 12, FontWeight: core.FontWeightSemibold}},
+					core.Text{Content: zhRole(def.Role), Style: core.Style{Color: aeMuted, FontSize: 10.5}},
 				},
 			}
+		}
+		createClass := func() (aeloriaClass, data.ClassDef) {
+			idx := a.lobbyClass.Get() % uint8(len(aeloriaClasses))
+			return aeloriaClasses[idx], a.bundle.ClassByIndex(idx)
 		}
 
 		hairSwatches := make([]core.Node, len(aeloriaHairSwatches))
@@ -1027,12 +916,13 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 				Children: []core.Node{
 					core.Text{
-						ContentFunc: func() string { return aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)].name },
+						TestID:      "lobby-class-name",
+						ContentFunc: func() string { _, def := createClass(); return zhClass(def) },
 						Style:       core.Style{Color: aeIvory, FontSize: 26, FontWeight: core.FontWeightBold},
 					},
 					core.View{
 						StyleFunc: func() core.Style {
-							c := aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)]
+							c, _ := createClass()
 							return core.Style{
 								Direction:    core.Row,
 								AlignItems:   core.AlignCenter,
@@ -1046,14 +936,14 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						Children: []core.Node{
 							core.View{
 								StyleFunc: func() core.Style {
-									c := aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)]
+									c, _ := createClass()
 									return core.Style{Width: core.Pt(7), Height: core.Pt(7), CornerRadius: 3.5, Background: core.RGB(c.elemHex)}
 								},
 							},
 							core.Text{
-								ContentFunc: func() string { return aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)].elem + "元素" },
+								ContentFunc: func() string { c, _ := createClass(); return c.elem + "元素" },
 								StyleFunc: func() core.Style {
-									c := aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)]
+									c, _ := createClass()
 									return core.Style{Color: core.RGB(c.elemHex), FontSize: 11.5, FontWeight: core.FontWeightBold}
 								},
 							},
@@ -1061,33 +951,36 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					},
 				},
 			},
-			// Roles + Difficulty Stars
+			// Role + Difficulty Stars
 			core.View{
 				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 				Children: []core.Node{
 					core.Text{
-						ContentFunc: func() string {
-							return strings.Join(aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)].roles, "  ·  ")
-						},
-						Style: core.Style{Color: aeIvory, FontSize: 12, FontWeight: core.FontWeightSemibold},
+						ContentFunc: func() string { _, def := createClass(); return zhRole(def.Role) },
+						Style:       core.Style{Color: aeIvory, FontSize: 12, FontWeight: core.FontWeightSemibold},
 					},
 					core.Text{
 						ContentFunc: func() string {
-							d := aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)].diff
-							return "上手难度 " + strings.Repeat("★", d) + strings.Repeat("☆", 3-d)
+							c, _ := createClass()
+							return "上手难度 " + strings.Repeat("★", c.diff) + strings.Repeat("☆", 3-c.diff)
 						},
 						Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold},
 					},
 				},
 			},
 			core.Text{
-				ContentFunc: func() string { return aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)].desc },
+				ContentFunc: func() string { c, _ := createClass(); return c.desc },
 				Style:       core.Style{Color: aeSoft, FontSize: 12, NumberOfLines: 3},
 			},
 			core.Text{
 				TestID: "lobby-skills-preview",
 				ContentFunc: func() string {
-					return strings.Join(aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)].skills, "  ·  ")
+					_, def := createClass()
+					names := make([]string, len(def.Skills))
+					for i, sk := range def.Skills {
+						names[i] = zhSkill(sk)
+					}
+					return strings.Join(names, "  ·  ")
 				},
 				Style: core.Style{Color: aeNavyIvory, FontSize: 11.5, FontWeight: core.FontWeightSemibold},
 			},
@@ -1293,9 +1186,8 @@ func (a *clientApp) lobbyOverlay() core.Node {
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 							Children: []core.Node{
-								stepPill("1 阵营与种族", true),
-								stepPill("2 职业", true),
-								stepPill("3 外观与命名", false),
+								stepPill("1 职业", true),
+								stepPill("2 外观与命名", false),
 								logoMark(34, "lobby-logo"),
 							},
 						},
@@ -1306,7 +1198,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 					PointerEvents: core.PointerEventsBoxNone,
 					Style:         core.Style{FlexGrow: 1, Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignStretch, Gap: 16},
 					Children: []core.Node{
-						// Left .dark Panel: Faction + Race + 8-Class Grid
+						// Left .dark Panel: the playable classes
 						core.View{
 							Style: core.Style{
 								Width:        core.Pt(330),
@@ -1318,12 +1210,8 @@ func (a *clientApp) lobbyOverlay() core.Node {
 								Gap:          9,
 							},
 							Children: []core.Node{
-								core.Text{Content: "阵营", Style: core.Style{Color: aeMuted, FontSize: 12}},
-								core.View{Style: core.Style{Direction: core.Row, Gap: 8}, Children: factionBtns},
-								core.Text{Content: "种族", Style: core.Style{Color: aeMuted, FontSize: 12}},
-								core.View{Style: core.Style{Gap: 7}, Children: []core.Node{raceRow(0), raceRow(1), raceRow(2)}},
 								core.Text{Content: "职业", Style: core.Style{Color: aeMuted, FontSize: 12}},
-								core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6}, Children: classTiles},
+								core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: classTiles},
 							},
 						},
 						// Center: Open 3D Stage + Bottom Rotate Controls
@@ -1355,10 +1243,8 @@ func (a *clientApp) lobbyOverlay() core.Node {
 											Children: []core.Node{
 												core.Text{
 													ContentFunc: func() string {
-														fi := a.createFactionIdx.Get() % len(aeloriaFactions)
-														r := aeloriaFactions[fi].races[a.createRaceIdx.Get()%3]
-														c := aeloriaClasses[a.createClassIdx.Get()%len(aeloriaClasses)]
-														return r.name + "  ·  " + c.name
+														_, def := createClass()
+														return zhClass(def) + "  ·  " + zhRole(def.Role)
 													},
 													Style: core.Style{Color: aeIvory, FontSize: 18, FontWeight: core.FontWeightBold},
 												},
@@ -1421,6 +1307,49 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				Then: func(*core.Scope) core.Node { return characterCreateScreen() },
 				Else: func(*core.Scope) core.Node { return characterSelectScreen() },
 			},
+			a.saveWarningBanner(),
+		},
+	}
+}
+
+// saveWarningBanner stays on the lobby while saves cannot be kept on disk or in browser storage.
+func (a *clientApp) saveWarningBanner() core.Node {
+	return core.Show{
+		When: func() bool { return a.saveWarning.Get() != "" },
+		Then: func(*core.Scope) core.Node {
+			return core.View{
+				PointerEvents: core.PointerEventsBoxNone,
+				Style: core.Style{
+					Position:   core.Absolute,
+					Top:        core.Pt(6),
+					Left:       core.Pt(0),
+					Right:      core.Pt(0),
+					AlignItems: core.AlignCenter,
+				},
+				Children: []core.Node{
+					core.View{
+						TestID: "lobby-save-warning",
+						Style: core.Style{
+							Direction:    core.Row,
+							AlignItems:   core.AlignCenter,
+							Gap:          8,
+							MaxWidth:     core.Pt(720),
+							Background:   core.RGBA(0x7f1d1d, 0.88),
+							BorderWidth:  1,
+							BorderColor:  core.RGB(0xfca5a5),
+							CornerRadius: 10,
+							Padding:      core.Symmetric(6, 14),
+						},
+						Children: []core.Node{
+							core.Icon{SVG: lucide.TriangleAlert(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: core.RGB(0xfde68a)}},
+							core.Text{
+								ContentFunc: func() string { return a.saveWarning.Get() },
+								Style:       core.Style{Color: core.RGB(0xfff1f2), FontSize: 12, FontWeight: core.FontWeightSemibold, FlexShrink: core.Shrink(1)},
+							},
+						},
+					},
+				},
+			}
 		},
 	}
 }

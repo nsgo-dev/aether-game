@@ -41,6 +41,7 @@ func main() {
 		saveDir:         *saveDir,
 		dbDSN:           *dbDSN,
 		avatarPath:      *avatarGLB,
+		touchControls:   true,
 	}
 
 	nsgo.Run(

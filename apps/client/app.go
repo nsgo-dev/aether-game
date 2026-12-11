@@ -49,6 +49,8 @@ type appOptions struct {
 	showLobby       bool
 	startAtLauncher bool
 	ephemeralSave   bool
+	// touchControls builds the on-screen joystick and action buttons, shown when the player touches the screen (and from the start on coarse-pointer devices).
+	touchControls bool
 	saveDir       string
 	dbDSN         string
 	avatarPath    string
@@ -205,9 +207,18 @@ type clientApp struct {
 	lobbyNotice        *core.Signal[string]
 	savedChars         *core.Signal[*savedCharRoster]
 	localStore         progression.Store
+	saveWarning        *core.Signal[string]
 	lobbyOrbitYaw      float32
 
 	acct *accountState // remote account session, server address persistence and room browser
+
+	// On-screen touch controls (nil when appOptions.touchControls is off) and the one-finger camera drag on the open world.
+	touch          *input.TouchControls
+	touchFrame     *core.Signal[uint64]
+	touchShields   *core.Signal[[]core.Bounds]
+	touchWasActive bool
+	touchLookID    int
+	touchLookLast  core.Point
 
 	bagOpen         *core.Signal[bool]
 	charOpen        *core.Signal[bool]
@@ -349,9 +360,6 @@ type clientApp struct {
 	selectedRegionIdx *core.Signal[int]
 	selectedServerIdx *core.Signal[int]
 	loadingProgress   *core.Signal[int]
-	createFactionIdx  *core.Signal[int]
-	createRaceIdx     *core.Signal[int]
-	createClassIdx    *core.Signal[int]
 	mapSelectedRegion *core.Signal[int]
 	bagFilterCat      *core.Signal[int]
 	loadingToHub      bool
@@ -489,64 +497,16 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	}
 
 	actions := input.NewActions()
-	// Bind both physical KeyCode (immune to IME/layout shifts) and logical Key (for headless tests & arrows).
-	actions.Bind("left", input.KeyCode("KeyA"), input.Key("a"), input.Key("left"))
-	actions.Bind("right", input.KeyCode("KeyD"), input.Key("d"), input.Key("right"))
-	actions.Bind("forward", input.KeyCode("KeyW"), input.Key("w"), input.Key("up"))
-	actions.Bind("backward", input.KeyCode("KeyS"), input.Key("s"), input.Key("down"))
-	actions.Bind("skill1", input.Key("1"))
-	actions.Bind("skill2", input.Key("2"))
-	actions.Bind("skill3", input.Key("3"))
-	actions.Bind("skill4", input.Key("4"))
-	actions.Bind("skill5", input.Key("5"))
-	actions.Bind("skill6", input.Key("6"), input.Key("t"))
-	actions.Bind("skills", input.Key("v"))
-	actions.Bind("target", input.Key("tab"))
-	actions.Bind("ally1", input.Key("f1"))
-	actions.Bind("ally2", input.Key("f2"))
-	actions.Bind("ally3", input.Key("f3"))
-	actions.Bind("restart", input.Key("r"))
-	actions.Bind("bag", input.Key("b"))
-	actions.Bind("character", input.Key("c"))
-	actions.Bind("auto_equip", input.Key("g"))
-	actions.Bind("toggle_zone", input.Key("h"))
-	actions.Bind("next_wing", input.Key("j"))
-	actions.Bind("craft", input.Key("k"))
-	actions.Bind("quest_log", input.Key("l"))
-	actions.Bind("minimap", input.Key("m"))
-	actions.Bind("talents", input.Key("n"))
-	actions.Bind("meter", input.Key("p"))
-	actions.Bind("social", input.Key("o"))
-	actions.Bind("guild", input.Key("f"))
-	actions.Bind("party", input.Key("x"))
-	actions.Bind("auction", input.Key("y"))
-	actions.Bind("professions", input.Key("k"))
-	actions.Bind("pets", input.Key("f4"))
-	actions.Bind("achievements", input.Key("f5"))
-	actions.Bind("events", input.Key("f6"))
-	actions.Bind("addons", input.Key("f7"))
-	actions.Bind("lfg", input.Key("i"))
-	actions.Bind("shop", input.Key("u"))
-	actions.Bind("mount", input.KeyCode("KeyZ"), input.Key("z"))
-	actions.Bind("interact", input.Key("e"))
-	actions.Bind("pickup_loot", input.Key("f"))
-	actions.Bind("toggle_fly", input.Key("g"))
-	actions.Bind("toggle_autorun", input.Key("r"))
-	actions.Bind("toggle_walk", input.Key("/"))
-	actions.Bind("descend", input.Key("x"))
-	actions.Bind("open_teleport", input.Key("t"))
-	actions.Bind("jump", input.Key("space"))
-	actions.Bind("dash", input.Key("shift"))
-	actions.Bind("use_hp", input.Key("q"))
-	actions.Bind("use_mp", input.Key("7"))
-	actions.Bind("chat", input.Key("enter"))
-	actions.Bind("cancel", input.Key("escape"))
+	// Movement binds both physical KeyCode (immune to IME/layout shifts) and logical Key (for headless tests & arrows). Every default key maps to exactly one action (see fixedKeybinds / rebindableKeybinds).
+	bindDefaultKeys(actions)
 	actions.BindAxis("move_x", "left", "right")
 	actions.BindAxis("move_z", "forward", "backward")
+	bindGamepadControls(actions)
 	stopKeys := actions.WatchKeys(cx)
 	actions.WatchLifecycle(cx)
+	actions.WatchGamepads(cx)
 
-	localStore := localProgressionStore(opts)
+	localStore, saveWarning := localProgressionStore(cx, opts)
 	savedList, listErr := localStore.List()
 	startLobbyError := ""
 	if listErr != nil {
@@ -611,6 +571,10 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lobbyNotice:        core.NewSignal(cx, ""),
 		savedChars:         core.NewSignal(cx, &savedCharRoster{items: savedList}),
 		localStore:         localStore,
+		saveWarning:        core.NewSignal(cx, saveWarning),
+		touchFrame:         core.NewSignal(cx, uint64(0)),
+		touchShields:       core.NewSignalFunc[[]core.Bounds](cx, nil, equalBounds),
+		touchLookID:        -1,
 		lobbyOrbitYaw:      0.16,
 		bagOpen:         core.NewSignal(cx, false),
 		charOpen:        core.NewSignal(cx, false),
@@ -746,13 +710,10 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		selectedRegionIdx: core.NewSignal(cx, 0),
 		selectedServerIdx: core.NewSignal(cx, 0),
 		loadingProgress:   core.NewSignal(cx, 18),
-		createFactionIdx:  core.NewSignal(cx, 0),
-		createRaceIdx:     core.NewSignal(cx, 0),
-		createClassIdx:    core.NewSignal(cx, 1), // Paladin (圣骑士) default per mockup
 		mapSelectedRegion: core.NewSignal(cx, 1), // Windrise Archipelago (风鸣群岛) default
 		bagFilterCat:      core.NewSignal(cx, 0),
 		guildMembers:      defaultGuildMembers(),
-		gacha:             gachaState{pity5: 23, pity4: 3, rng: 0x517cc1b727220a95},
+		gacha:             gachaState{},
 		achNotified:       make(map[string]bool),
 		mapZoom:         core.NewSignal(cx, float32(1.0)),
 		mapPanX:         core.NewSignal(cx, float32(0)),
@@ -789,6 +750,19 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	app.winStack.SetViewport(core.Size{Width: windowWidth, Height: windowHeight})
 	app.pipelineCache, _ = gpu.NewPipelineCache("")
 	app.initUISystems()
+	if ks, ok := localStore.(*kvProfileStore); ok {
+		ks.onWriteErr = func(err error) {
+			app.saveWarning.Set(fmt.Sprintf("存档写入失败（%v），本次进度可能无法保留", err))
+		}
+	}
+	if opts.touchControls {
+		tc, err := input.NewTouchControls(cx, aetherTouchLayout())
+		if err != nil {
+			panic(fmt.Errorf("build touch controls: %w", err))
+		}
+		tc.BindActions(actions)
+		app.touch = tc
+	}
 
 	if opts.startAtLauncher && opts.showLobby {
 		app.entryStage.Set(entryLauncher)
@@ -1081,18 +1055,13 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 	case "KeyW", "KeyA", "KeyS", "KeyD", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Space", "F4", "F5", "F6", "F7", "F8", "F9":
 		return true
 	}
-	switch ev.Key {
-	case "w", "a", "s", "d", "up", "down", "left", "right", "space", "f4", "f5", "f6", "f7", "f8", "f9",
-		"1", "2", "3", "4", "5", "6", "7",
-		"q", "e", "r", "t", "b", "c", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p", "u", "v", "y", "tab":
-		return true
-	}
-	return false
+	return a.keyIsBound(strings.ToLower(ev.Key))
 }
 
 func (a *clientApp) step() {
 	a.drainAccountResults()
 	a.actions.Step()
+	a.stepInputDevices(time.Second / sim.DefaultTickRate)
 	if !a.inLobby.Get() && a.session == nil && a.reconnect.active {
 		a.stepReconnect(time.Now())
 		return
@@ -1158,8 +1127,7 @@ func (a *clientApp) step() {
 		}
 	}
 
-	rawX := float32(a.actions.Axis("move_x"))
-	rawZ := float32(a.actions.Axis("move_z"))
+	rawX, rawZ := a.analogMove(float32(a.actions.Axis("move_x")), float32(a.actions.Axis("move_z")))
 	if rawZ != 0 {
 		if a.autoRun.Get() {
 			a.autoRun.Set(false)
@@ -1522,6 +1490,7 @@ func (a *clientApp) finishStep() {
 			a.profileSig.Set(&pCopy)
 			if pCopy.Economy != nil {
 				a.crystals.Set(int(pCopy.Economy.Crystals))
+				a.applyWishView(pCopy.Economy.Wish, pCopy.LastNotice)
 			}
 		}
 		if prof.Level > 0 {
@@ -1897,6 +1866,11 @@ func cloneProfile(p protocol.ProfileUpdate) protocol.ProfileUpdate {
 			tr.PartnerItems = append([]protocol.TradeItemView(nil), tr.PartnerItems...)
 			ec.Trade = &tr
 		}
+		if ec.Wish != nil {
+			wv := *ec.Wish
+			wv.Pulls = append([]protocol.WishPullView(nil), wv.Pulls...)
+			ec.Wish = &wv
+		}
 		p.Economy = &ec
 	}
 	if p.Professions != nil {
@@ -2078,7 +2052,12 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 			ea.Honor != eb.Honor ||
 			len(ea.Auctions) != len(eb.Auctions) ||
 			len(ea.Mails) != len(eb.Mails) ||
-			(ea.Trade == nil) != (eb.Trade == nil) {
+			(ea.Trade == nil) != (eb.Trade == nil) ||
+			(ea.Wish == nil) != (eb.Wish == nil) {
+			return false
+		}
+		// A wish's pulls are fixed by its Seq, so Seq and the pity counters identify the view.
+		if ea.Wish != nil && (ea.Wish.Seq != eb.Wish.Seq || ea.Wish.Pity5 != eb.Wish.Pity5 || ea.Wish.Pity4 != eb.Wish.Pity4) {
 			return false
 		}
 		for i := range ea.Auctions {
@@ -2603,9 +2582,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			}
 			vm.nearbyLootCount = nearDrops
 			if nearDrops == 1 {
-				vm.nearbyLootPrompt = fmt.Sprintf("按 F 拾取 · %s", firstDropLabel)
+				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 拾取 · %s", a.keybindDisplay("pickup_loot"), firstDropLabel)
 			} else if nearDrops > 1 {
-				vm.nearbyLootPrompt = fmt.Sprintf("按 F 全部拾取 (%d 件 · %s 等)", nearDrops, firstDropLabel)
+				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 全部拾取 (%d 件 · %s 等)", a.keybindDisplay("pickup_loot"), nearDrops, firstDropLabel)
 			}
 
 			nowHUD := time.Now()
@@ -2834,10 +2813,10 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 
 	switch snap.EncounterState {
 	case protocol.EncounterVictory:
-		vm.bannerLine = fmt.Sprintf("副本通关 [%s]  %.1f秒  ·  伤害 %d  ·  治疗 %d  ·  按 R 重新挑战",
-			zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal)
+		vm.bannerLine = fmt.Sprintf("副本通关 [%s]  %.1f秒  ·  伤害 %d  ·  治疗 %d  ·  按 %s 重新挑战",
+			zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal, a.keybindDisplay("restart"))
 	case protocol.EncounterWipe:
-		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 R 重新挑战", snap.EncounterSec)
+		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 %s 重新挑战", snap.EncounterSec, a.keybindDisplay("restart"))
 	}
 	if a.connLostBanner != "" {
 		vm.bannerLine = a.connLostBanner
@@ -3099,8 +3078,12 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			if b.Size.Width > 0 && b.Size.Height > 0 {
 				a.viewportSize = b.Size
 				a.winStack.SetViewport(b.Size)
+				if a.touch != nil {
+					a.touch.Resize(b.Size, core.Untracked(cx, cx.Env().SafeArea))
+				}
 			}
 		},
+		OnTouch:     a.onRootTouch,
 		OnMouseMove: a.onMouseMove,
 		OnMouseUp: func(ev core.MouseButtonEvent) {
 			if ev.Button == core.MouseButtonLeft {
@@ -3113,6 +3096,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				OnMouseDown: a.onMouseDown,
 				OnMouseUp:   a.onMouseUp,
 				OnWheel:     a.onWheel,
+				OnTouch:     a.onWorldTouch,
 				Children: []core.Node{
 					gpu.View(cx, gpu.ViewProps{
 						TestID:          "aether-gpu",
@@ -3141,7 +3125,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						}
 					}
 					a.lastWorldFrameAt = now
-					a.renderer.activePresetIdx = a.createClassIdx.Get()
+					a.renderer.activePresetIdx = int(a.lobbyClass.Get() % uint8(len(aeloriaClasses)))
 					if a.inLobby.Get() {
 						switch a.entryStage.Get() {
 						case entryLauncher:
@@ -3252,6 +3236,27 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 							return true
 						},
 						Then: func(sc2 *core.Scope) core.Node { return a.hudOverlay(sc2) },
+					}
+				},
+			},
+			// Press shields under the visible touch controls, so a tap on a control does not also press the HUD element beneath it (e.g. the raid meter under the attack button).
+			a.touchShieldLayer(),
+			// On-screen touch controls: drawn above the HUD but transparent to hit tests; the root view routes touches to them.
+			core.Show{
+				When: func() bool { return a.touch != nil },
+				Then: func(*core.Scope) core.Node {
+					return core.Canvas{
+						TestID: "touch-controls",
+						Label:  "触控操作",
+						Style: core.Style{
+							Position:      core.Absolute,
+							Top:           core.Pt(0),
+							Right:         core.Pt(0),
+							Bottom:        core.Pt(0),
+							Left:          core.Pt(0),
+							PointerEvents: core.PointerEventsNone,
+						},
+						Draw: func(d *core.Drawing, _ core.Size) { a.drawTouchControls(d) },
 					}
 				},
 			},
@@ -3386,6 +3391,9 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			a.itemTooltipOverlay(),
 			a.buffTooltipOverlay(),
 		},
+	}
+	if a.touch != nil {
+		a.touch.Attach(&root)
 	}
 	return root
 }

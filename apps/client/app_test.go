@@ -394,10 +394,10 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 		t.Fatalf("expected /roll system broadcast in chat HUD, got %q (log=%+v)", state.hud.Get().chatLine, state.session.ChatLog())
 	}
 
-	// Press K to trigger shard craft command and verify server responds with profile notice.
-	app.KeyDown("k")
+	// Press the quick-forge key (9; K now only opens the professions panel) to trigger the shard craft command and verify the server responds with a profile notice.
+	app.KeyDown("9")
 	app.Advance(step)
-	app.KeyUp("k")
+	app.KeyUp("9")
 
 	gotNotice := false
 	deadline = time.Now().Add(3 * time.Second)
@@ -411,7 +411,7 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	}
 	if !gotNotice {
 		prof, _ := state.session.Profile()
-		t.Fatalf("expected craft feedback notice after K key, got %q", prof.LastNotice)
+		t.Fatalf("expected craft feedback notice after the quick-forge key, got %q", prof.LastNotice)
 	}
 }
 
@@ -1527,7 +1527,7 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 	app.Press("id:auction-buy-0")
 	waitForEcon(func() bool { return state.totalGold() < goldBeforeAH }, "server Auction House buyout spending gold")
 
-	// 3. Shop & Starlight Wish: 10-pull gacha deducts 1600 crystals & renders 10 result cards.
+	// 3. Shop & Starlight Wish: the server rolls the 10-pull, deducts 1600 crystals, and the client renders exactly the 10 server results.
 	app.Press("id:dock-shop")
 	app.Advance(time.Second / 30)
 	app.Press("id:shop-tab-1")
@@ -1535,8 +1535,15 @@ func TestMMOSystemsSocialAuctionLFGWishAchievementsSettingsAndRaidHUD(t *testing
 	crystalsPreWish := state.crystals.Get()
 	app.Press("id:gacha-pull-10")
 	app.Advance(time.Second / 30)
-	if state.crystals.Get() != crystalsPreWish-1600 || app.Find("id:gacha-card-9") == nil {
-		t.Fatalf("expected 10-pull gacha to deduct 1600 crystals and show 10 cards, crystals=%d", state.crystals.Get())
+	waitForEcon(func() bool { return state.crystals.Get() == crystalsPreWish-1600 && app.Find("id:gacha-card-9") != nil }, "server 10-pull wish result")
+	wish := state.activeEconomy().Wish
+	if wish == nil || len(wish.Pulls) != 10 || len(state.gacha.last) != 10 || state.gacha.pity5 != int(wish.Pity5) {
+		t.Fatalf("expected client gacha display to mirror the server wish view, got view=%+v shown=%+v pity=%d", wish, state.gacha.last, state.gacha.pity5)
+	}
+	for i, pl := range wish.Pulls {
+		if state.gacha.last[i].stars != int(pl.Stars) || !strings.HasPrefix(state.gacha.last[i].name, zhItemByID(state.bundle, pl.ItemID)) {
+			t.Fatalf("card %d shows %+v but the server rolled %+v", i, state.gacha.last[i], pl)
+		}
 	}
 
 	// 4. Quest Log & Achievements tab: verifies achievement progress updates (10 pulls done!).
@@ -1857,7 +1864,7 @@ func TestCharSelectMatchesEquippedWeaponAndShield(t *testing.T) {
 		t.Fatalf("load data: %v", err)
 	}
 	saveDir := t.TempDir()
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	if store == nil {
 		t.Fatal("localProgressionStore returned nil")
 	}
@@ -2463,7 +2470,7 @@ func TestMountSystemUnlockSummonSwitchAndHUD(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	store := localProgressionStore(appOptions{saveDir: saveDir})
+	store, _ := localProgressionStore(nil, appOptions{saveDir: saveDir})
 	prof, err := progression.NewProfile(bundle, "MountTester", 0)
 	if err != nil {
 		t.Fatalf("NewProfile: %v", err)
