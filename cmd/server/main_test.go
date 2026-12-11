@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 )
@@ -102,6 +103,65 @@ func TestRunWarnsAboutOpenOriginsWithAuthSecret(t *testing.T) {
 	}
 	if !strings.Contains(buf.String(), "-allowed-origins is empty") {
 		t.Fatalf("expected open-origins warning, log:\n%s", buf.String())
+	}
+}
+
+// slowSanctionStore delays every sanction write, standing in for a slow database, and reports when run has loaded the persisted sanctions.
+type slowSanctionStore struct {
+	*progression.MemoryStore
+	loaded chan struct{}
+	once   sync.Once
+}
+
+func (s *slowSanctionStore) ListSanctions() ([]progression.Sanction, error) {
+	defer s.once.Do(func() { close(s.loaded) })
+	return s.MemoryStore.ListSanctions()
+}
+
+func (s *slowSanctionStore) SaveSanction(sn progression.Sanction) error {
+	time.Sleep(300 * time.Millisecond)
+	return s.MemoryStore.SaveSanction(sn)
+}
+
+// A ban issued right before shutdown must reach the store before run returns, even though sanction writes happen on a background writer.
+func TestRunFlushesPendingSanctionsOnShutdown(t *testing.T) {
+	store := &slowSanctionStore{MemoryStore: progression.NewMemoryStore(), loaded: make(chan struct{})}
+	ops := sim.NewLiveOpsHub()
+	ctx, cancel := context.WithCancel(context.Background())
+	errCh := make(chan error, 1)
+	go func() {
+		errCh <- run(ctx, runConfig{
+			wsAddr: "127.0.0.1:0",
+			serverCfg: server.Config{
+				RoomCapacity: 5,
+				TickRate:     sim.DefaultTickRate,
+				HostStep:     2 * time.Millisecond,
+				Store:        store,
+				Ops:          ops,
+			},
+		}, log.New(io.Discard, "", 0))
+	}()
+	select {
+	case <-store.loaded:
+	case <-time.After(3 * time.Second):
+		t.Fatal("run never loaded the persisted sanctions")
+	}
+	ops.BanPlayer("Griefer", "spam", 60)
+	cancel()
+	select {
+	case err := <-errCh:
+		if err != nil {
+			t.Fatalf("run: %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for server shutdown")
+	}
+	list, err := store.MemoryStore.ListSanctions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 1 || list[0].Target != "Griefer" {
+		t.Fatalf("expected the ban to be persisted before run returned, got %+v", list)
 	}
 }
 

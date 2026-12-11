@@ -430,6 +430,10 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if err := social.Flush(); err != nil {
 		logger.Printf("shutdown: %v (%+v)", err, social.Stats())
 	}
+	// Bans, mutes and expiry prunes are written by a background writer; wait for it so a sanction issued just before shutdown is not lost.
+	if err := opsHub.FlushSanctions(); err != nil {
+		logger.Printf("shutdown: %v", err)
+	}
 
 	// Every server has stopped and each room's OnStop has queued and flushed its players, so this final flush writes whatever is left (retries, offline mail) before the store closes.
 	if err := saves.Close(); err != nil {
