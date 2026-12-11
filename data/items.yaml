@@ -46,6 +46,11 @@ items:
     description: Returns immediately to Dawnport Sanctuary Fountain and restores full health and mana.
     maxStack: 5
     tags: [consumable, scroll, epic]
+  - id: ember-of-rekindling
+    name: Ember of Rekindling
+    description: Usable only while dead. Rekindles your spirit where you fell with 35% of maximum health. Shares a 10 minute cooldown with every revive item.
+    maxStack: 5
+    tags: [consumable, revive, epic]
 
   # Weapons
   - id: zenith-blade

@@ -128,7 +128,22 @@ func ItemStatPoints(stats map[string]float64) (float64, error) {
 type ItemMeta struct {
 	ItemLevel int      `yaml:"itemLevel"`
 	Roles     []string `yaml:"roles,flow"`
+	// Bind is the item's binding rule (BindPickup, BindEquip, BindAccount, BindNone); empty means BindEquip.
+	Bind string `yaml:"bind,omitempty"`
+	// RequiredLevel is the character level needed to equip the item; 0 means the tier default (TierRequiredLevel).
+	RequiredLevel int `yaml:"requiredLevel,omitempty"`
 }
+
+// Item binding rules item_meta.yaml may name.
+const (
+	BindNone    = "none"
+	BindPickup  = "pickup"
+	BindEquip   = "equip"
+	BindAccount = "account"
+)
+
+// TierRequiredLevel is the character level an item of each item-level tier needs when item_meta.yaml sets no requiredLevel: leveling gear is free, Normal dungeon gear needs level 10, Heroic and Mythic gear level 20 and raid and Mythic Ascent keystone gear the level cap.
+var TierRequiredLevel = [ItemTierCount]int{1, 10, 20, 30}
 
 // Tier is the item-level tier of the item.
 func (m ItemMeta) Tier() ItemTier { return ItemTierFor(m.ItemLevel) }
@@ -136,59 +151,104 @@ func (m ItemMeta) Tier() ItemTier { return ItemTierFor(m.ItemLevel) }
 // UsableBy reports whether the item is built for role.
 func (m ItemMeta) UsableBy(role string) bool { return slices.Contains(m.Roles, role) }
 
+// EquipLevel is the character level needed to equip the item.
+func (m ItemMeta) EquipLevel() int {
+	if m.RequiredLevel > 0 {
+		return m.RequiredLevel
+	}
+	return TierRequiredLevel[m.Tier()]
+}
+
+// BindRule is the item's binding rule, BindEquip when item_meta.yaml sets none.
+func (m ItemMeta) BindRule() string {
+	if m.Bind == "" {
+		return BindEquip
+	}
+	return m.Bind
+}
+
 type itemMetaFile struct {
 	Version int                 `yaml:"version"`
 	Items   map[string]ItemMeta `yaml:"items"`
+	// Bindings names the binding rule of unequippable items; an unequippable item missing here is not bound.
+	Bindings map[string]string `yaml:"bindings"`
 }
 
-// parseItemMeta parses item_meta.yaml and checks it against the item catalog: every equippable item has an entry and no other item does, every entry has an item level in [1, MaxItemLevel] and known, distinct roles, and every item's stat points stay within ItemBudgetTolerance of ItemStatBudget.
-func parseItemMeta(raw []byte, cat *inventory.Catalog) (map[string]ItemMeta, error) {
+func validBindRule(r string) bool {
+	return r == BindNone || r == BindPickup || r == BindEquip || r == BindAccount
+}
+
+// parseItemMeta parses item_meta.yaml and checks it against the item catalog: every equippable item has an entry and no other item does, every entry has an item level in [1, MaxItemLevel] and known, distinct roles, and every item's stat points stay within ItemBudgetTolerance of ItemStatBudget. It also returns the binding rules of unequippable items.
+func parseItemMeta(raw []byte, cat *inventory.Catalog) (map[string]ItemMeta, map[string]string, error) {
 	var f itemMetaFile
 	dec := yaml.NewDecoder(strings.NewReader(string(raw)))
 	dec.KnownFields(true)
 	if err := dec.Decode(&f); err != nil {
-		return nil, fmt.Errorf("data: parse item_meta.yaml: %w", err)
+		return nil, nil, fmt.Errorf("data: parse item_meta.yaml: %w", err)
 	}
 	if f.Version != 1 {
-		return nil, fmt.Errorf("data: item_meta.yaml version %d, want 1", f.Version)
+		return nil, nil, fmt.Errorf("data: item_meta.yaml version %d, want 1", f.Version)
+	}
+	for id, r := range f.Bindings {
+		def, ok := cat.Item(id)
+		if !ok || def.Equip != "" || !validBindRule(r) || r == BindEquip {
+			return nil, nil, fmt.Errorf("data: item_meta.yaml binding %q for %q needs a known unequippable item and a rule none, pickup or account", r, id)
+		}
 	}
 	for id, m := range f.Items {
 		def, ok := cat.Item(id)
 		if !ok {
-			return nil, fmt.Errorf("data: item_meta.yaml names unknown item %q", id)
+			return nil, nil, fmt.Errorf("data: item_meta.yaml names unknown item %q", id)
 		}
 		if def.Equip == "" {
-			return nil, fmt.Errorf("data: item_meta.yaml names item %q, which is not equippable", id)
+			return nil, nil, fmt.Errorf("data: item_meta.yaml names item %q, which is not equippable", id)
 		}
 		if m.ItemLevel < 1 || m.ItemLevel > MaxItemLevel {
-			return nil, fmt.Errorf("data: item %q item level %d outside [1, %d]", id, m.ItemLevel, MaxItemLevel)
+			return nil, nil, fmt.Errorf("data: item %q item level %d outside [1, %d]", id, m.ItemLevel, MaxItemLevel)
+		}
+		if m.Bind != "" && !validBindRule(m.Bind) {
+			return nil, nil, fmt.Errorf("data: item %q has unknown bind rule %q", id, m.Bind)
+		}
+		if m.RequiredLevel < 0 {
+			return nil, nil, fmt.Errorf("data: item %q has negative requiredLevel", id)
 		}
 		if len(m.Roles) == 0 {
-			return nil, fmt.Errorf("data: item %q lists no roles", id)
+			return nil, nil, fmt.Errorf("data: item %q lists no roles", id)
 		}
 		for i, r := range m.Roles {
 			if !slices.Contains(ItemRoles, r) || slices.Contains(m.Roles[:i], r) {
-				return nil, fmt.Errorf("data: item %q has unknown or repeated role %q", id, r)
+				return nil, nil, fmt.Errorf("data: item %q has unknown or repeated role %q", id, r)
 			}
 		}
 		if _, ok := slotBudgetMult[def.Equip]; !ok {
-			return nil, fmt.Errorf("data: item %q fits unknown slot %q", id, def.Equip)
+			return nil, nil, fmt.Errorf("data: item %q fits unknown slot %q", id, def.Equip)
 		}
 		points, err := ItemStatPoints(def.Stats)
 		if err != nil {
-			return nil, fmt.Errorf("data: item %q: %w", id, err)
+			return nil, nil, fmt.Errorf("data: item %q: %w", id, err)
 		}
 		budget := ItemStatBudget(m.ItemLevel, ItemRarity(def), def.Equip)
 		if math.Abs(points-budget) > budget*ItemBudgetTolerance {
-			return nil, fmt.Errorf("data: item %q has %.1f stat points, budget at item level %d is %.1f (±%.0f%%)", id, points, m.ItemLevel, budget, ItemBudgetTolerance*100)
+			return nil, nil, fmt.Errorf("data: item %q has %.1f stat points, budget at item level %d is %.1f (±%.0f%%)", id, points, m.ItemLevel, budget, ItemBudgetTolerance*100)
 		}
 	}
 	for _, def := range cat.Items() {
 		if _, ok := f.Items[def.ID]; def.Equip != "" && !ok {
-			return nil, fmt.Errorf("data: equippable item %q missing from item_meta.yaml", def.ID)
+			return nil, nil, fmt.Errorf("data: equippable item %q missing from item_meta.yaml", def.ID)
 		}
 	}
-	return f.Items, nil
+	return f.Items, f.Bindings, nil
+}
+
+// ItemBindRule returns the binding rule of itemID: its item_meta.yaml bind for equippable items (BindEquip when unset), its item_meta.yaml bindings entry for other items (BindNone when absent).
+func (b *Bundle) ItemBindRule(itemID string) string {
+	if m, ok := b.itemMeta[itemID]; ok {
+		return m.BindRule()
+	}
+	if r, ok := b.itemBindings[itemID]; ok {
+		return r
+	}
+	return BindNone
 }
 
 // ItemMeta returns the itemization metadata of an equippable item.

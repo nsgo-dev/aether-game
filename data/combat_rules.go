@@ -241,7 +241,11 @@ func parseCombatRules(raw []byte) (*CombatRules, error) {
 	if err != nil {
 		return nil, fmt.Errorf("data: read stats.yaml: %w", err)
 	}
-	statsFile, err := stats.Parse(statsRaw)
+	sheetRaw, err := StatsSheetYAML(statsRaw)
+	if err != nil {
+		return nil, err
+	}
+	statsFile, err := stats.Parse(sheetRaw)
 	if err != nil {
 		return nil, fmt.Errorf("data: parse stats.yaml: %w", err)
 	}

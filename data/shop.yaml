@@ -73,6 +73,7 @@ vendors:
       - {item: crescent-pendant, price: 170}
       - {item: silverwing-boots, price: 170}
       - {item: mithril-bracers, price: 170}
+      - {item: ember-of-rekindling, price: 90}
   - id: supplies
     npc: forgemaster
     name: 工匠材料铺

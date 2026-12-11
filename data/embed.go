@@ -426,6 +426,7 @@ type Bundle struct {
 	itemStats      map[string]ItemStatRow
 	talentsByClass map[string][]TalentDef
 	itemMeta       map[string]ItemMeta
+	itemBindings   map[string]string
 }
 
 // Load parses and cross-validates all embedded YAML game data files.
@@ -434,7 +435,11 @@ func Load() (*Bundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("data: read stats.yaml: %w", err)
 	}
-	statsFile, err := stats.Parse(statsRaw)
+	sheetRaw, err := StatsSheetYAML(statsRaw)
+	if err != nil {
+		return nil, err
+	}
+	statsFile, err := stats.Parse(sheetRaw)
 	if err != nil {
 		return nil, fmt.Errorf("data: parse stats.yaml: %w", err)
 	}
@@ -472,7 +477,7 @@ func Load() (*Bundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("data: read item_meta.yaml: %w", err)
 	}
-	itemMeta, err := parseItemMeta(itemMetaRaw, itemsCat)
+	itemMeta, itemBindings, err := parseItemMeta(itemMetaRaw, itemsCat)
 	if err != nil {
 		return nil, err
 	}
@@ -657,7 +662,7 @@ func Load() (*Bundle, error) {
 		talentsByClass[td.Class] = append(talentsByClass[td.Class], td)
 	}
 
-	return &Bundle{
+	bundle := &Bundle{
 		Stats:          statsFile,
 		Abilities:      abilitySet,
 		Classes:        classes,
@@ -674,7 +679,16 @@ func Load() (*Bundle, error) {
 		itemStats:      itemStats,
 		talentsByClass: talentsByClass,
 		itemMeta:       itemMeta,
-	}, nil
+		itemBindings:   itemBindings,
+	}
+	coreLoop, err := parseCoreLoop()
+	if err != nil {
+		return nil, err
+	}
+	if err := validateConsumableItems(coreLoop.Consumables, bundle); err != nil {
+		return nil, err
+	}
+	return bundle, nil
 }
 
 // ItemStats returns the pre-indexed zero-allocation scalar stat row for itemID.

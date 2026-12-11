@@ -560,3 +560,52 @@ effects:
       - stat: heal_mult
         op: mul
         value: 0.75
+
+# ---- Aether core-loop rules ----
+# The sections below are not stat definitions: data.StatsSheetYAML removes them before pkg/stats parses this file (pkg/stats refuses unknown fields), and data.CoreLoop parses and validates them.
+
+# leveling: the character level cap and the XP needed to advance from each level to the next (xpToNext[i] takes level i+1 to i+2; it rises at every level). XP earned at the cap is discarded: the character keeps level 30 with 0 XP, so it never accumulates. pkg/progression/leveling_test.go proves the cap is reachable from quest XP plus a bounded amount of monster XP in 8..40 hours under its documented XP/hour model.
+leveling:
+  cap: 30
+  xpToNext: [250, 380, 530, 690, 870, 1080, 1290, 1530, 1790, 2060, 2350, 2660, 2990, 3330, 3690, 4080, 4470, 4890, 5330, 5780, 6250, 6740, 7250, 7770, 8310, 8880, 9450, 10050, 10670]
+
+# consumables: every usable item's shared cooldown category and the timed buff it grants. Using an item starts its category's cooldown for every item of that category. A category's buffs replace each other (one food buff and one elixir buff at a time). Food cannot be eaten in combat. The revive item is the only consumable a dead character can use.
+consumables:
+  categories:
+    - {id: potion, cooldownSec: 10}
+    - {id: elixir, cooldownSec: 3}
+    - {id: food, cooldownSec: 5, blockedInCombat: true}
+    - {id: scroll, cooldownSec: 15}
+    - {id: oil, cooldownSec: 3}
+    - {id: gadget, cooldownSec: 8}
+    - {id: hearth, cooldownSec: 30}
+    - {id: revive, cooldownSec: 600}
+  items:
+    health-potion: {category: potion}
+    mana-potion: {category: potion}
+    potion-purify: {category: potion}
+    elixir-fury: {category: elixir, buff: elixir-fury-buff}
+    elixir-aegis: {category: elixir, buff: elixir-aegis-buff}
+    flask-arcane: {category: elixir, buff: flask-arcane-buff}
+    feast-starlight: {category: food, buff: feast-starlight-buff}
+    cooked-roast: {category: food, buff: feast-starlight-buff}
+    cooked-skewers: {category: food, buff: cooked-skewers-buff}
+    cooked-frostfish: {category: food}
+    feast-royal: {category: food, buff: feast-starlight-buff}
+    scroll-haste: {category: scroll, buff: scroll-haste-buff}
+    whetstone-star: {category: oil, buff: whetstone-star-buff}
+    arcane-bomb: {category: gadget}
+    rocket-boots: {category: gadget, buff: rocket-boots-buff}
+    crystal-hearth: {category: hearth}
+    ember-of-rekindling: {category: revive, revive: true, reviveHealthPct: 0.35}
+
+# durability: equipment slots wear down. Every durable slot loses deathLossPct of max when its owner dies and one point per wearEveryHits combat hits dealt or taken. A slot at 0 is broken and the item in it grants no stats (nor does the slot's enhancement) until it is repaired. Repairing at a repair NPC (within repairRange metres) costs ceil(missing points x item level x repairGoldPerPointIlvl) gold per slot, at least 1.
+durability:
+  max: 100
+  deathLossPct: 0.10
+  wearEveryHits: 40
+  lowPct: 0.25
+  repairGoldPerPointIlvl: 0.05
+  repairNPCs: [forgemaster, merchant]
+  repairRange: 15
+  slots: [weapon, armor, head, shoulder, cloak, wrist, hands, waist, legs, feet, offhand]
