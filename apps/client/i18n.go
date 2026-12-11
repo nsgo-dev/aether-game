@@ -446,23 +446,29 @@ func zhItemDesc(bundle *data.Bundle, id string) string {
 
 func zhItemRarity(bundle *data.Bundle, id string) (label string, border core.Color, bg core.Color) {
 	if bundle == nil || bundle.Items == nil || id == "" {
-		return "空", core.RGBA(0x475569, 0.55), core.RGBA(0x0f172a, 0.65)
+		return tr("rarity.empty"), core.RGBA(0x475569, 0.55), core.RGBA(0x0f172a, 0.65)
 	}
 	def, ok := bundle.Items.Item(id)
 	if !ok {
-		return "普通", core.RGBA(0x64748b, 0.7), core.RGBA(0x1e293b, 0.8)
+		return tr("rarity.common"), core.RGBA(0x64748b, 0.7), core.RGBA(0x1e293b, 0.8)
 	}
+	// The border follows the accessibility palette (accessibility.go); the label always carries the star count as the non-color cue.
+	p := a11yParams{Palette: activeRenderSettings().Palette}
 	switch {
 	case def.HasTag("legendary"):
-		return "5★ 传说", core.RGB(0xf59e0b), core.RGBA(0x78350f, 0.45)
+		return tr("rarity.legendary"), p.rarityColor(rarityLegendary), core.RGBA(0x78350f, 0.45)
 	case def.HasTag("epic"):
-		return "4★ 史诗", core.RGB(0xa855f7), core.RGBA(0x581c87, 0.42)
+		return tr("rarity.epic"), p.rarityColor(rarityEpic), core.RGBA(0x581c87, 0.42)
 	case def.HasTag("rare"):
-		return "3★ 精良", core.RGB(0x38bdf8), core.RGBA(0x0c4a6e, 0.42)
+		return tr("rarity.rare"), p.rarityColor(rarityRare), core.RGBA(0x0c4a6e, 0.42)
 	case def.HasTag("uncommon"):
-		return "2★ 优秀", core.RGB(0x22c55e), core.RGBA(0x064e3b, 0.40)
+		return tr("rarity.uncommon"), p.rarityColor(rarityUncommon), core.RGBA(0x064e3b, 0.40)
 	default:
-		return "材料", core.RGB(0x34d399), core.RGBA(0x064e3b, 0.40)
+		border := core.RGB(0x34d399)
+		if p.Palette != paletteDefault {
+			border = p.rarityColor(rarityCommon)
+		}
+		return tr("rarity.material"), border, core.RGBA(0x064e3b, 0.40)
 	}
 }
 
@@ -536,18 +542,18 @@ func zhQuestTitle(title string) string {
 	return title
 }
 
+// zhQuestSummary localizes a server quest summary (data.QuestSummary): " · "-joined objective labels, each optionally followed by " (got/need)" and " ✓". Labels resolve through the objective namespace in the active locale.
 func zhQuestSummary(summary string) string {
 	parts := strings.Split(summary, " · ")
 	for i, part := range parts {
-		for en := range zhObjectiveText {
-			if strings.HasPrefix(part, en) {
-				if s, ok := lookupLocale("objective", en); ok {
-					part = s + strings.TrimPrefix(part, en)
-				}
-				break
-			}
+		label, suffix := part, ""
+		if j := strings.LastIndex(part, " ("); j > 0 && (strings.HasSuffix(part, ")") || strings.HasSuffix(part, ") ✓")) {
+			label, suffix = part[:j], part[j:]
 		}
-		parts[i] = part
+		if s, ok := lookupLocale("objective", label); ok {
+			label = s
+		}
+		parts[i] = label + suffix
 	}
 	return strings.Join(parts, " · ")
 }
@@ -694,6 +700,14 @@ func zhNoticePattern(raw string) (string, bool) {
 		return "拾取模式：" + rest, true
 	}
 	return "", false
+}
+
+// noticeText is a server notice in the UI language. The server still sends free text, mostly Chinese plus some English: zh-CN translates the English ones (zhNotice); en shows English notices as sent, and Chinese ones as sent because there is no code to translate them from.
+func noticeText(raw string) string {
+	if currentLocale() == localeEn && !hasHan(raw) {
+		return raw
+	}
+	return zhNotice(raw)
 }
 
 func zhNotice(raw string) string {
