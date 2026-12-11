@@ -142,14 +142,14 @@ func mix(a, b, t float64) float64 { return a + (b-a)*t }
 // sdfCoverage turns a signed distance (negative inside, in pixels) into anti-aliased pixel coverage.
 func sdfCoverage(d float64) float64 { return math.Max(0, math.Min(1, 0.5-d)) }
 
-func sdCircle(px, py, cx, cy, r float64) float64 { return math.Hypot(px-cx, py-cy) - r }
+func gearSDCircle(px, py, cx, cy, r float64) float64 { return math.Hypot(px-cx, py-cy) - r }
 
-func sdRing(px, py, cx, cy, r, half float64) float64 {
+func gearSDRing(px, py, cx, cy, r, half float64) float64 {
 	return math.Abs(math.Hypot(px-cx, py-cy)-r) - half
 }
 
-// sdBox is a box centered at (cx, cy) with half extents hw, hh and corner radius rad.
-func sdBox(px, py, cx, cy, hw, hh, rad float64) float64 {
+// gearSDBox is a box centered at (cx, cy) with half extents hw, hh and corner radius rad.
+func gearSDBox(px, py, cx, cy, hw, hh, rad float64) float64 {
 	qx := math.Abs(px-cx) - hw + rad
 	qy := math.Abs(py-cy) - hh + rad
 	out := math.Hypot(math.Max(qx, 0), math.Max(qy, 0))
@@ -179,100 +179,100 @@ func sdTrapezoid(px, py, cx, y0, y1, w0, w1 float64) float64 {
 func gearShapeSDF(shape string, px, py float64) (body, accent float64) {
 	switch shape {
 	case "talisman":
-		body = math.Min(sdCircle(px, py, 32, 40, 13), sdCapsule(px, py, 32, 20, 32, 34, 7))
-		body = math.Min(body, sdRing(px, py, 32, 13, 4, 1.4))
-		accent = math.Min(sdCircle(px, py, 32, 40, 5), sdCapsule(px, py, 26, 50, 38, 50, 1.2))
+		body = math.Min(gearSDCircle(px, py, 32, 40, 13), sdCapsule(px, py, 32, 20, 32, 34, 7))
+		body = math.Min(body, gearSDRing(px, py, 32, 13, 4, 1.4))
+		accent = math.Min(gearSDCircle(px, py, 32, 40, 5), sdCapsule(px, py, 26, 50, 38, 50, 1.2))
 	case "reliquary":
-		body = math.Min(sdBox(px, py, 32, 38, 13, 14, 4), sdCircle(px, py, 32, 24, 9))
-		accent = math.Min(sdBox(px, py, 32, 38, 1.8, 8, 0.8), sdBox(px, py, 32, 35, 6, 1.8, 0.8))
+		body = math.Min(gearSDBox(px, py, 32, 38, 13, 14, 4), gearSDCircle(px, py, 32, 24, 9))
+		accent = math.Min(gearSDBox(px, py, 32, 38, 1.8, 8, 0.8), gearSDBox(px, py, 32, 35, 6, 1.8, 0.8))
 	case "locket":
-		body = math.Min(sdCircle(px, py, 32, 38, 14), sdRing(px, py, 32, 18, 5, 1.5))
-		accent = math.Min(sdRing(px, py, 32, 38, 8, 1.6), sdCircle(px, py, 32, 38, 3))
+		body = math.Min(gearSDCircle(px, py, 32, 38, 14), gearSDRing(px, py, 32, 18, 5, 1.5))
+		accent = math.Min(gearSDRing(px, py, 32, 38, 8, 1.6), gearSDCircle(px, py, 32, 38, 3))
 	case "idol":
-		body = math.Min(sdCapsule(px, py, 32, 30, 32, 46, 10), sdCircle(px, py, 32, 18, 8))
-		body = math.Min(body, sdBox(px, py, 32, 52, 13, 3, 1))
-		accent = math.Min(sdCircle(px, py, 29, 18, 1.8), sdCircle(px, py, 35, 18, 1.8))
+		body = math.Min(sdCapsule(px, py, 32, 30, 32, 46, 10), gearSDCircle(px, py, 32, 18, 8))
+		body = math.Min(body, gearSDBox(px, py, 32, 52, 13, 3, 1))
+		accent = math.Min(gearSDCircle(px, py, 29, 18, 1.8), gearSDCircle(px, py, 35, 18, 1.8))
 		accent = math.Min(accent, sdDiamond(px, py, 32, 36, 5, 7))
 	case "hood":
-		dome := math.Max(sdCircle(px, py, 32, 32, 19), py-46)
-		body = math.Max(dome, -sdCircle(px, py, 32, 38, 9))
-		accent = math.Max(sdRing(px, py, 32, 38, 10.5, 1.4), py-46)
+		dome := math.Max(gearSDCircle(px, py, 32, 32, 19), py-46)
+		body = math.Max(dome, -gearSDCircle(px, py, 32, 38, 9))
+		accent = math.Max(gearSDRing(px, py, 32, 38, 10.5, 1.4), py-46)
 	case "leggings":
-		body = math.Min(sdBox(px, py, 25, 38, 6.5, 16, 3), sdBox(px, py, 39, 38, 6.5, 16, 3))
-		body = math.Min(body, sdBox(px, py, 32, 22, 14, 4, 2))
-		accent = math.Min(sdBox(px, py, 32, 22, 14, 1.4, 0.6), math.Min(sdCircle(px, py, 25, 40, 3), sdCircle(px, py, 39, 40, 3)))
+		body = math.Min(gearSDBox(px, py, 25, 38, 6.5, 16, 3), gearSDBox(px, py, 39, 38, 6.5, 16, 3))
+		body = math.Min(body, gearSDBox(px, py, 32, 22, 14, 4, 2))
+		accent = math.Min(gearSDBox(px, py, 32, 22, 14, 1.4, 0.6), math.Min(gearSDCircle(px, py, 25, 40, 3), gearSDCircle(px, py, 39, 40, 3)))
 	case "cloak":
-		body = math.Min(sdTrapezoid(px, py, 32, 15, 54, 9, 21), sdBox(px, py, 32, 15, 13, 3, 2))
-		accent = math.Min(sdCircle(px, py, 32, 16, 3.5), sdCapsule(px, py, 22, 52, 42, 52, 1.2))
+		body = math.Min(sdTrapezoid(px, py, 32, 15, 54, 9, 21), gearSDBox(px, py, 32, 15, 13, 3, 2))
+		accent = math.Min(gearSDCircle(px, py, 32, 16, 3.5), sdCapsule(px, py, 22, 52, 42, 52, 1.2))
 	case "spaulders":
-		left := math.Max(sdCircle(px, py, 20, 32, 12), py-36)
-		right := math.Max(sdCircle(px, py, 44, 32, 12), py-36)
+		left := math.Max(gearSDCircle(px, py, 20, 32, 12), py-36)
+		right := math.Max(gearSDCircle(px, py, 44, 32, 12), py-36)
 		body = math.Min(left, right)
 		accent = math.Min(sdCapsule(px, py, 12, 30, 26, 24, 1.4), sdCapsule(px, py, 52, 30, 38, 24, 1.4))
-		accent = math.Min(accent, math.Min(sdCircle(px, py, 20, 33, 2), sdCircle(px, py, 44, 33, 2)))
+		accent = math.Min(accent, math.Min(gearSDCircle(px, py, 20, 33, 2), gearSDCircle(px, py, 44, 33, 2)))
 	case "gloves":
-		body = sdBox(px, py, 32, 36, 10, 10, 4)
+		body = gearSDBox(px, py, 32, 36, 10, 10, 4)
 		for i := range 4 {
 			fx := 24.5 + float64(i)*5
 			body = math.Min(body, sdCapsule(px, py, fx, 28, fx, 16+math.Abs(float64(i)-1.5)*2.5, 2.4))
 		}
 		body = math.Min(body, sdCapsule(px, py, 22, 38, 15, 30, 2.8))
-		body = math.Min(body, sdBox(px, py, 32, 50, 11, 4, 1.5))
-		accent = sdBox(px, py, 32, 50, 11, 1.4, 0.6)
+		body = math.Min(body, gearSDBox(px, py, 32, 50, 11, 4, 1.5))
+		accent = gearSDBox(px, py, 32, 50, 11, 1.4, 0.6)
 	case "sash":
-		body = math.Min(sdBox(px, py, 32, 30, 23, 6, 3), sdCapsule(px, py, 38, 34, 44, 52, 3))
-		accent = math.Max(sdBox(px, py, 32, 30, 6, 7.5, 1.5), -sdBox(px, py, 32, 30, 3, 4.5, 0.8))
+		body = math.Min(gearSDBox(px, py, 32, 30, 23, 6, 3), sdCapsule(px, py, 38, 34, 44, 52, 3))
+		accent = math.Max(gearSDBox(px, py, 32, 30, 6, 7.5, 1.5), -gearSDBox(px, py, 32, 30, 3, 4.5, 0.8))
 	case "cinch":
-		body = sdBox(px, py, 32, 32, 24, 7, 2)
-		accent = math.Max(sdBox(px, py, 32, 32, 7, 9, 1.5), -sdBox(px, py, 32, 32, 3.5, 5.5, 0.8))
-		accent = math.Min(accent, math.Min(sdCircle(px, py, 14, 32, 1.8), sdCircle(px, py, 50, 32, 1.8)))
+		body = gearSDBox(px, py, 32, 32, 24, 7, 2)
+		accent = math.Max(gearSDBox(px, py, 32, 32, 7, 9, 1.5), -gearSDBox(px, py, 32, 32, 3.5, 5.5, 0.8))
+		accent = math.Min(accent, math.Min(gearSDCircle(px, py, 14, 32, 1.8), gearSDCircle(px, py, 50, 32, 1.8)))
 	case "boots":
-		body = math.Min(sdBox(px, py, 27, 30, 8, 16, 3), sdBox(px, py, 35, 44, 14, 6, 3))
-		accent = math.Min(sdBox(px, py, 35, 49, 14, 1.4, 0.6), sdBox(px, py, 27, 17, 8, 2, 1))
+		body = math.Min(gearSDBox(px, py, 27, 30, 8, 16, 3), gearSDBox(px, py, 35, 44, 14, 6, 3))
+		accent = math.Min(gearSDBox(px, py, 35, 49, 14, 1.4, 0.6), gearSDBox(px, py, 27, 17, 8, 2, 1))
 	case "bracer":
-		body = sdBox(px, py, 32, 32, 15, 11, 5)
+		body = gearSDBox(px, py, 32, 32, 15, 11, 5)
 		accent = math.Min(sdCapsule(px, py, 21, 26, 21, 38, 1.2), sdCapsule(px, py, 43, 26, 43, 38, 1.2))
 		accent = math.Min(accent, sdDiamond(px, py, 32, 32, 5, 6))
 	case "choker":
-		body = math.Max(sdRing(px, py, 32, 20, 17, 2.2), 20-py)
+		body = math.Max(gearSDRing(px, py, 32, 20, 17, 2.2), 20-py)
 		body = math.Min(body, sdDiamond(px, py, 32, 42, 6, 8))
-		accent = math.Min(sdCircle(px, py, 32, 42, 2.8), math.Min(sdCircle(px, py, 20, 31, 2), sdCircle(px, py, 44, 31, 2)))
+		accent = math.Min(gearSDCircle(px, py, 32, 42, 2.8), math.Min(gearSDCircle(px, py, 20, 31, 2), gearSDCircle(px, py, 44, 31, 2)))
 	case "pendant":
-		body = math.Max(sdRing(px, py, 32, 16, 16, 1.4), 16-py)
-		body = math.Min(body, sdRing(px, py, 32, 42, 9, 2.4))
-		accent = math.Min(sdCircle(px, py, 32, 42, 4.5), sdCapsule(px, py, 32, 30, 32, 33, 1.5))
+		body = math.Max(gearSDRing(px, py, 32, 16, 16, 1.4), 16-py)
+		body = math.Min(body, gearSDRing(px, py, 32, 42, 9, 2.4))
+		accent = math.Min(gearSDCircle(px, py, 32, 42, 4.5), sdCapsule(px, py, 32, 30, 32, 33, 1.5))
 	case "ring":
-		body = sdRing(px, py, 32, 36, 13, 3.2)
-		accent = math.Min(sdCircle(px, py, 32, 22, 5), sdCapsule(px, py, 22, 46, 42, 46, 0.9))
+		body = gearSDRing(px, py, 32, 36, 13, 3.2)
+		accent = math.Min(gearSDCircle(px, py, 32, 22, 5), sdCapsule(px, py, 22, 46, 42, 46, 0.9))
 	case "seal":
-		body = math.Min(sdRing(px, py, 32, 38, 12, 3.2), sdBox(px, py, 32, 22, 9, 6, 2))
-		accent = math.Min(sdDiamond(px, py, 32, 22, 6, 4.5), sdCircle(px, py, 32, 38, 2))
+		body = math.Min(gearSDRing(px, py, 32, 38, 12, 3.2), gearSDBox(px, py, 32, 22, 9, 6, 2))
+		accent = math.Min(sdDiamond(px, py, 32, 22, 6, 4.5), gearSDCircle(px, py, 32, 38, 2))
 	case "shirt":
-		body = math.Min(sdBox(px, py, 32, 38, 12, 15, 2), sdBox(px, py, 32, 26, 21, 5, 2))
-		body = math.Max(body, -sdCircle(px, py, 32, 20, 5))
-		accent = math.Min(sdBox(px, py, 32, 52, 12, 1.3, 0.5), sdRing(px, py, 32, 20, 6, 1.1))
+		body = math.Min(gearSDBox(px, py, 32, 38, 12, 15, 2), gearSDBox(px, py, 32, 26, 21, 5, 2))
+		body = math.Max(body, -gearSDCircle(px, py, 32, 20, 5))
+		accent = math.Min(gearSDBox(px, py, 32, 52, 12, 1.3, 0.5), gearSDRing(px, py, 32, 20, 6, 1.1))
 	case "tabard":
-		body = math.Min(sdBox(px, py, 32, 30, 12, 18, 2), sdDiamond(px, py, 32, 48, 12, 8))
-		body = math.Max(body, -sdCircle(px, py, 32, 12, 4))
-		accent = math.Min(sdDiamond(px, py, 32, 32, 7, 9), sdBox(px, py, 32, 16, 12, 1.3, 0.5))
+		body = math.Min(gearSDBox(px, py, 32, 30, 12, 18, 2), sdDiamond(px, py, 32, 48, 12, 8))
+		body = math.Max(body, -gearSDCircle(px, py, 32, 12, 4))
+		accent = math.Min(sdDiamond(px, py, 32, 32, 7, 9), gearSDBox(px, py, 32, 16, 12, 1.3, 0.5))
 	case "rod":
 		body = sdCapsule(px, py, 16, 52, 42, 20, 2.6)
-		body = math.Min(body, sdRing(px, py, 45, 16, 7, 1.6))
-		accent = math.Min(sdCircle(px, py, 45, 16, 4.5), sdCapsule(px, py, 22, 45, 26, 40, 3.4))
+		body = math.Min(body, gearSDRing(px, py, 45, 16, 7, 1.6))
+		accent = math.Min(gearSDCircle(px, py, 45, 16, 4.5), sdCapsule(px, py, 22, 45, 26, 40, 3.4))
 	case "focus":
-		body = math.Min(sdDiamond(px, py, 32, 28, 10, 18), sdBox(px, py, 32, 50, 11, 3.5, 1.5))
+		body = math.Min(sdDiamond(px, py, 32, 28, 10, 18), gearSDBox(px, py, 32, 50, 11, 3.5, 1.5))
 		accent = math.Min(sdDiamond(px, py, 32, 28, 4, 8), sdCapsule(px, py, 22, 50, 42, 50, 1))
 	case "orb":
-		body = math.Min(sdCircle(px, py, 32, 29, 14), sdBox(px, py, 32, 49, 10, 3.5, 1.5))
+		body = math.Min(gearSDCircle(px, py, 32, 29, 14), gearSDBox(px, py, 32, 49, 10, 3.5, 1.5))
 		body = math.Min(body, sdTrapezoid(px, py, 32, 41, 46, 4, 7))
-		accent = math.Min(math.Max(sdRing(px, py, 32, 29, 8, 1.6), px-32), sdCircle(px, py, 36, 26, 3))
+		accent = math.Min(math.Max(gearSDRing(px, py, 32, 29, 8, 1.6), px-32), gearSDCircle(px, py, 36, 26, 3))
 	case "tome":
-		body = sdBox(px, py, 33, 33, 14, 18, 2)
-		accent = math.Min(sdBox(px, py, 20.5, 33, 2.6, 18, 1), sdCircle(px, py, 34, 30, 5.5))
-		accent = math.Min(accent, sdBox(px, py, 47, 33, 2.5, 4, 0.8))
+		body = gearSDBox(px, py, 33, 33, 14, 18, 2)
+		accent = math.Min(gearSDBox(px, py, 20.5, 33, 2.6, 18, 1), gearSDCircle(px, py, 34, 30, 5.5))
+		accent = math.Min(accent, gearSDBox(px, py, 47, 33, 2.5, 4, 0.8))
 	default:
-		body = sdCircle(px, py, 32, 32, 16)
-		accent = sdCircle(px, py, 32, 32, 5)
+		body = gearSDCircle(px, py, 32, 32, 16)
+		accent = gearSDCircle(px, py, 32, 32, 5)
 	}
 	return body, accent
 }
