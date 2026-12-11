@@ -136,6 +136,8 @@ type playerState struct {
 	lastClear     *protocol.DungeonClearView
 	queue         lfgQueueState
 	trade         *tradeSessionState
+	wishSeq       uint32                      // bumped on every successful Starlight Wish
+	lastWish      []protocol.WishPullView     // server-rolled results of the latest Starlight Wish
 	pets          petRuntimeState
 	achRT         achRuntimeState
 	ac            peerAntiCheatState

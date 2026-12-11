@@ -376,6 +376,26 @@ var (
 	}
 )
 
+// WishPoolItemIDs returns the item IDs a Starlight Wish can award at stars (3, 4 or 5), in pool order, so clients display the real pool.
+func WishPoolItemIDs(stars int) []string {
+	var out []string
+	switch stars {
+	case 5:
+		for _, it := range wishPool5Items {
+			out = append(out, it.id)
+		}
+	case 4:
+		for _, it := range wishPool4Items {
+			out = append(out, it.id)
+		}
+	case 3:
+		for _, it := range wishPool3Items {
+			out = append(out, it.id)
+		}
+	}
+	return out
+}
+
 // wishSeedSource seeds each profile's Starlight Wish RNG stream. It draws from crypto/rand so gacha outcomes cannot be predicted from the public character name (unlike the loot stream); tests in this package may swap it for a fixed seed.
 var wishSeedSource = func() uint64 {
 	var b [8]byte

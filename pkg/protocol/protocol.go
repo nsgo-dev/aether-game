@@ -273,6 +273,7 @@ const (
 	MaxTradeItems      = 4
 	MaxMailSubjectLen  = 96
 	MaxMailBodyLen     = 220
+	MaxWishPulls       = 10 // one 10-pull Starlight Wish
 )
 
 // Sub-action arguments for CmdInstanceAction.
@@ -1260,6 +1261,23 @@ type EconomyView struct {
 	Auctions []AuctionListingView
 	Mails    []MailView
 	Trade    *TradeView
+	// Wish carries the authoritative Starlight Wish pity counters and the server-rolled result of the latest pull, so the client shows exactly what landed in the bag.
+	Wish *WishView
+}
+
+// WishPullView is one server-rolled Starlight Wish reward.
+type WishPullView struct {
+	Stars  uint8
+	ItemID string
+	Qty    uint16
+}
+
+// WishView replicates the Starlight Wish state. Seq increases by one on every successful pull (1 or 10), so a client tells a new result from a resend of the previous one; Pulls is that latest pull's results (at most MaxWishPulls).
+type WishView struct {
+	Seq   uint32
+	Pity5 uint8
+	Pity4 uint8
+	Pulls []WishPullView
 }
 
 // ProfessionView replicates authoritative skill levels, XP progress, specializations,
@@ -2977,6 +2995,9 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 		if ec.Trade != nil {
 			ecFlag |= 2
 		}
+		if ec.Wish != nil {
+			ecFlag |= 4
+		}
 		buf = append(buf, ecFlag)
 		buf = binary.LittleEndian.AppendUint32(buf, ec.Crystals)
 		buf = binary.LittleEndian.AppendUint32(buf, ec.Valor)
@@ -3059,6 +3080,21 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 				buf = append(buf, it.BagSlot)
 				buf = appendString(buf, clampStr(it.ItemID, MaxItemIDLen))
 				buf = binary.LittleEndian.AppendUint16(buf, it.Count)
+			}
+		}
+		if ec.Wish != nil {
+			wv := ec.Wish
+			buf = binary.LittleEndian.AppendUint32(buf, wv.Seq)
+			buf = append(buf, wv.Pity5, wv.Pity4)
+			pulls := wv.Pulls
+			if len(pulls) > MaxWishPulls {
+				pulls = pulls[:MaxWishPulls]
+			}
+			buf = append(buf, uint8(len(pulls)))
+			for _, pl := range pulls {
+				buf = append(buf, pl.Stars)
+				buf = appendString(buf, clampStr(pl.ItemID, MaxItemIDLen))
+				buf = binary.LittleEndian.AppendUint16(buf, pl.Qty)
 			}
 		}
 	}
@@ -4033,6 +4069,46 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 					}
 				}
 				ec.Trade = tr
+			}
+			if ecFlag&4 != 0 {
+				wv := &WishView{}
+				if wv.Seq, err = r.readU32(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if wv.Pity5, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if wv.Pity4, err = r.readU8(); err != nil {
+					return ProfileUpdate{}, err
+				}
+				if wv.Pity5 > 90 || wv.Pity4 > 10 {
+					return ProfileUpdate{}, ErrLimitExceed
+				}
+				wCnt, err := r.readU8()
+				if err != nil {
+					return ProfileUpdate{}, err
+				}
+				if int(wCnt) > MaxWishPulls {
+					return ProfileUpdate{}, ErrLimitExceed
+				}
+				if wCnt > 0 {
+					wv.Pulls = make([]WishPullView, wCnt)
+					for i := range int(wCnt) {
+						if wv.Pulls[i].Stars, err = r.readU8(); err != nil {
+							return ProfileUpdate{}, err
+						}
+						if wv.Pulls[i].Stars < 3 || wv.Pulls[i].Stars > 5 {
+							return ProfileUpdate{}, ErrLimitExceed
+						}
+						if wv.Pulls[i].ItemID, err = r.readString(MaxItemIDLen); err != nil {
+							return ProfileUpdate{}, err
+						}
+						if wv.Pulls[i].Qty, err = r.readU16(); err != nil {
+							return ProfileUpdate{}, err
+						}
+					}
+				}
+				ec.Wish = wv
 			}
 			out.Economy = ec
 		}

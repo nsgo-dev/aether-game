@@ -179,6 +179,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
+		recordWishResult(p, res)
 		notice = fmt.Sprintf("星光单抽获得 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
 
 	case arg == protocol.EconActSpendCrystals1600:
@@ -187,6 +188,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
+		recordWishResult(p, res)
 		notice = fmt.Sprintf("星光十连获得最高 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
 
 	case arg == protocol.EconActRefreshAH:
@@ -599,5 +601,22 @@ func (w *World) buildEconomyView(p *playerState) *protocol.EconomyView {
 		Auctions: auctions,
 		Mails:    mails,
 		Trade:    tv,
+		Wish: &protocol.WishView{
+			Seq:   p.wishSeq,
+			Pity5: min(ec.WishPity5, 90),
+			Pity4: min(ec.WishPity4, 10),
+			Pulls: append([]protocol.WishPullView(nil), p.lastWish...),
+		},
 	}
+}
+
+// recordWishResult keeps the authoritative pull results for the profile view, so the client displays exactly what the server rolled.
+func recordWishResult(p *playerState, res progression.WishResult) {
+	pulls := make([]protocol.WishPullView, 0, min(len(res.Pulls), protocol.MaxWishPulls))
+	for i := range min(len(res.Pulls), protocol.MaxWishPulls) {
+		pl := res.Pulls[i]
+		pulls = append(pulls, protocol.WishPullView{Stars: pl.Stars, ItemID: pl.ItemID, Qty: uint16(min(max(pl.Qty, 0), 0xffff))})
+	}
+	p.lastWish = pulls
+	p.wishSeq++
 }

@@ -732,6 +732,57 @@ func TestEconomyViewProtocolRoundTrip(t *testing.T) {
 	}
 }
 
+func TestWishViewProtocolRoundTripAndBounds(t *testing.T) {
+	want := protocol.ProfileUpdate{
+		Level: 5,
+		Economy: &protocol.EconomyView{
+			Crystals: 1460,
+			Wish: &protocol.WishView{
+				Seq:   3,
+				Pity5: 41,
+				Pity4: 2,
+				Pulls: []protocol.WishPullView{{Stars: 5, ItemID: "astral-greatsword", Qty: 1}, {Stars: 3, ItemID: "health-potion", Qty: 2}},
+			},
+		},
+	}
+	got, err := protocol.DecodeProfile(protocol.EncodeProfile(want))
+	if err != nil {
+		t.Fatalf("DecodeProfile(Wish): %v", err)
+	}
+	if !reflect.DeepEqual(got.Economy, want.Economy) {
+		t.Fatalf("WishView round-trip mismatch:\ngot  = %+v\nwant = %+v", got.Economy.Wish, want.Economy.Wish)
+	}
+
+	noWish := protocol.ProfileUpdate{Level: 5, Economy: &protocol.EconomyView{Crystals: 10}}
+	got, err = protocol.DecodeProfile(protocol.EncodeProfile(noWish))
+	if err != nil || got.Economy == nil || got.Economy.Wish != nil {
+		t.Fatalf("expected nil Wish to stay nil, got err=%v econ=%+v", err, got.Economy)
+	}
+
+	// The encoder caps pulls at MaxWishPulls.
+	many := make([]protocol.WishPullView, protocol.MaxWishPulls+5)
+	for i := range many {
+		many[i] = protocol.WishPullView{Stars: 3, ItemID: "aether-shard", Qty: 2}
+	}
+	capped := protocol.ProfileUpdate{Economy: &protocol.EconomyView{Wish: &protocol.WishView{Seq: 1, Pulls: many}}}
+	got, err = protocol.DecodeProfile(protocol.EncodeProfile(capped))
+	if err != nil || len(got.Economy.Wish.Pulls) != protocol.MaxWishPulls {
+		t.Fatalf("expected %d pulls after capping, got err=%v econ=%+v", protocol.MaxWishPulls, err, got.Economy)
+	}
+
+	// The decoder refuses star ratings and pity counters a server never sends.
+	for name, bad := range map[string]*protocol.WishView{
+		"stars":  {Seq: 1, Pulls: []protocol.WishPullView{{Stars: 9, ItemID: "x", Qty: 1}}},
+		"pity5":  {Seq: 1, Pity5: 200},
+		"pity4":  {Seq: 1, Pity4: 11},
+		"stars0": {Seq: 1, Pulls: []protocol.WishPullView{{Stars: 0, ItemID: "x", Qty: 1}}},
+	} {
+		if _, err := protocol.DecodeProfile(protocol.EncodeProfile(protocol.ProfileUpdate{Economy: &protocol.EconomyView{Wish: bad}})); !errors.Is(err, protocol.ErrLimitExceed) {
+			t.Fatalf("%s: expected ErrLimitExceed, got %v", name, err)
+		}
+	}
+}
+
 func TestProfessionViewProtocolRoundTrip(t *testing.T) {
 	want := protocol.ProfileUpdate{
 		Level: 10,
