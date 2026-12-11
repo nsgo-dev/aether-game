@@ -59,6 +59,9 @@ type appOptions struct {
 	serverPeer    netplay.PeerID
 }
 
+// maxTrackedQuests is how many non-main quests the HUD quest tracker lists beneath the Main Story line.
+const maxTrackedQuests = 5
+
 type trackedQuestRow struct {
 	cat      uint8
 	title    string
@@ -67,41 +70,46 @@ type trackedQuestRow struct {
 }
 
 type hudViewModel struct {
-	connected           bool
-	mode                string
-	zone                uint8
-	encounterIdx        uint8
-	difficulty          uint8
-	isRaid              bool
-	raidBossIdx         uint8
-	keystoneLevel       uint8
-	affixMask           uint8
-	keystoneRun         bool
-	keystoneLimit       uint16
-	keystoneElapse      uint16
-	roomID              uint64
-	encounterState      uint8
-	encounterSec        float32
-	bossHP              int32
-	bossMaxHP           int32
-	bossName            string
-	bossPhase           uint8
-	bossElement         uint8
-	bossCast            string
-	bossProg            float32
-	bossTeleKind        uint8
-	bossInterruptible   bool
-	bossExposed         bool
-	bossShielded        bool
-	bossEnraged         bool
-	bossEnrageSec       uint16
-	bossTargetName      string
-	targetName          string
-	targetLevel         uint8
-	targetHP            int32
-	targetMaxHP         int32
-	targetElement       uint8
-	targetDist          float32
+	connected         bool
+	mode              string
+	zone              uint8
+	encounterIdx      uint8
+	difficulty        uint8
+	isRaid            bool
+	raidBossIdx       uint8
+	keystoneLevel     uint8
+	affixMask         uint8
+	keystoneRun       bool
+	keystoneLimit     uint16
+	keystoneElapse    uint16
+	roomID            uint64
+	encounterState    uint8
+	encounterSec      float32
+	bossHP            int32
+	bossMaxHP         int32
+	bossName          string
+	bossPhase         uint8
+	bossElement       uint8
+	bossCast          string
+	bossProg          float32
+	bossTeleKind      uint8
+	bossInterruptible bool
+	bossExposed       bool
+	bossShielded      bool
+	bossEnraged       bool
+	bossEnrageSec     uint16
+	bossTargetName    string
+	targetName        string
+	targetLevel       uint8
+	targetHP          int32
+	targetMaxHP       int32
+	targetElement     uint8
+	targetDist        float32
+	// Target-of-target: the player the current add/monster target is attacking (from the snapshot's ExtTagAddTargets), empty when it attacks nobody.
+	totName             string
+	totHP               int32
+	totMaxHP            int32
+	totSelf             bool
 	addsLine            string
 	partyMembers        []partyMemberVM
 	feedLine            string
@@ -114,7 +122,7 @@ type hudViewModel struct {
 	noticeToast         string
 	questLine           string
 	mainQuestTitle      string
-	trackedQuests       [2]trackedQuestRow
+	trackedQuests       [maxTrackedQuests]trackedQuestRow
 	trackedQuestCount   int
 	readyQuestCount     int
 	npcPrompt           string
@@ -477,7 +485,7 @@ type clientApp struct {
 	cachedQuestVer       uint64
 	cachedMainQuest      string
 	cachedQuestLine      string
-	cachedTrackedQ       [2]trackedQuestRow
+	cachedTrackedQ       [maxTrackedQuests]trackedQuestRow
 	cachedTrackedCnt     int
 	cachedReadyQCnt      int
 	localChatVer         uint64
@@ -1625,6 +1633,11 @@ func (a *clientApp) finishStep() {
 		minimapUrgent := !a.hasLastMinimap || a.lastMinimap.zone != snap.Zone || a.lastMinimap.encounterIdx != snap.EncounterIndex
 		if minimapUrgent || now.Sub(a.lastMinimapPushAt) >= 80*time.Millisecond {
 			buildMinimapSnapshotInto(&a.minimapScratch, snap, a.session.PeerID(), a.allyTarget, a.camYaw)
+			var quests []protocol.QuestView
+			if prof := a.profileSig.GetUntracked(); prof != nil {
+				quests = prof.Quests
+			}
+			a.minimapScratch.questMarks = buildMinimapQuestMarks(a.minimapScratch.questMarks, quests, snap.NPCs)
 			minimapInterval := 250 * time.Millisecond
 			if a.hasLastMinimap && (!approxF32(a.lastMinimap.camYaw, a.minimapScratch.camYaw, 0.01) || !minimapPlayersEqual(a.lastMinimap.players, a.minimapScratch.players)) {
 				minimapInterval = 80 * time.Millisecond
@@ -1649,6 +1662,7 @@ func (a *clientApp) finishStep() {
 					players:       append([]minimapEntity(nil), a.minimapScratch.players...),
 					adds:          append([][2]float32(nil), a.minimapScratch.adds...),
 					pets:          append([]minimapPet(nil), a.minimapScratch.pets...),
+					questMarks:    append([]minimapQuestMark(nil), a.minimapScratch.questMarks...),
 				}
 				a.lastMinimap = ms
 				a.hasLastMinimap = true
@@ -1814,7 +1828,8 @@ func minimapSnapshotsEqual(a, b *minimapSnapshot) bool {
 		!approxF32(a.weZ, b.weZ, 0.25) ||
 		len(a.players) != len(b.players) ||
 		len(a.adds) != len(b.adds) ||
-		len(a.pets) != len(b.pets) {
+		len(a.pets) != len(b.pets) ||
+		!slices.Equal(a.questMarks, b.questMarks) {
 		return false
 	}
 	if !minimapPlayersEqual(a.players, b.players) {
@@ -2265,6 +2280,10 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.targetMaxHP != b.targetMaxHP ||
 		a.targetElement != b.targetElement ||
 		int(a.targetDist) != int(b.targetDist) ||
+		a.totName != b.totName ||
+		a.totHP != b.totHP ||
+		a.totMaxHP != b.totMaxHP ||
+		a.totSelf != b.totSelf ||
 		a.addsLine != b.addsLine ||
 		a.feedLine != b.feedLine ||
 		a.chatLine != b.chatLine ||
@@ -2913,9 +2932,11 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			down:        p.Flags&protocol.PlayerFlagDown != 0,
 		})
 	}
+	var targetEntity uint32
 	if localTargetID != 0 {
 		for _, add := range snap.Adds {
 			if add.EntityID == localTargetID && add.HP > 0 {
+				targetEntity = add.EntityID
 				adx, adz := add.X-localX, add.Z-localZ
 				vm.targetName = zhName(add.Name)
 				vm.targetLevel = add.Level
@@ -2944,6 +2965,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		}
 		if bestIdx >= 0 {
 			add := &snap.Adds[bestIdx]
+			targetEntity = add.EntityID
 			vm.targetName = zhName(add.Name)
 			vm.targetLevel = add.Level
 			vm.targetHP = add.HP
@@ -2952,6 +2974,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.targetDist = float32(math.Sqrt(float64(bestDistSq)))
 		}
 	}
+	fillTargetOfTarget(&vm, snap, targetEntity, localPeer)
 
 	switch snap.EncounterState {
 	case protocol.EncounterVictory:
@@ -3066,7 +3089,30 @@ func formatChatFeed(log []protocol.ChatMessage) string {
 	return strings.Join(lines, "\n")
 }
 
-func buildQuestTrackerVM(prof protocol.ProfileUpdate) (mainTitle, mainLine string, tracked [2]trackedQuestRow, trackedCount int, readyCount int) {
+// fillTargetOfTarget resolves the player the targeted add or monster is attacking from the server's ExtTagAddTargets snapshot field. It leaves the frame empty when the target attacks nobody or that player is not in the snapshot.
+func fillTargetOfTarget(vm *hudViewModel, snap protocol.Snapshot, targetEntity uint32, localPeer netplay.PeerID) {
+	if targetEntity == 0 {
+		return
+	}
+	payload, ok := protocol.ExtGet(snap.Ext, protocol.ExtTagAddTargets)
+	if !ok {
+		return
+	}
+	peer, ok := protocol.AddTargetOf(payload, targetEntity)
+	if !ok {
+		return
+	}
+	for _, p := range snap.Players {
+		if uint32(p.PeerID) == peer {
+			vm.totName = zhName(p.Name)
+			vm.totHP, vm.totMaxHP = p.HP, p.MaxHP
+			vm.totSelf = p.PeerID == localPeer
+			return
+		}
+	}
+}
+
+func buildQuestTrackerVM(prof protocol.ProfileUpdate) (mainTitle, mainLine string, tracked [maxTrackedQuests]trackedQuestRow, trackedCount int, readyCount int) {
 	mainTitle = "以太主线"
 	for _, q := range prof.Quests {
 		if q.State == protocol.QuestStateReadyClaim {
@@ -3096,11 +3142,10 @@ func buildQuestTrackerVM(prof protocol.ProfileUpdate) (mainTitle, mainLine strin
 		}
 	}
 
-	// Pick up to 2 live non-main quests to show beneath Main Story:
-	// Priority: 1) ReadyClaim, 2) Tracked Active, 3) Any Active Daily/Weekly/World/Side.
+	// Pick up to maxTrackedQuests live non-main quests to show beneath Main Story. Priority: 1) ReadyClaim, 2) Tracked Active, 3) Any Active Daily/Weekly/World/Side.
 	used := make(map[string]bool)
 	addRow := func(q protocol.QuestView) {
-		if trackedCount >= 2 || used[q.ID] {
+		if trackedCount >= maxTrackedQuests || used[q.ID] {
 			return
 		}
 		used[q.ID] = true

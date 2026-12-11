@@ -56,6 +56,8 @@ type wildMobState struct {
 	threat       map[netplay.PeerID]float64
 	fixatePeer   netplay.PeerID
 	fixateTicks  int
+	// targetPeer is the player the AI picked to attack on its last full tick (0 = none); snapshots publish it for the target-of-target frame.
+	targetPeer netplay.PeerID
 }
 
 func (w *World) initOverworldMobs() {

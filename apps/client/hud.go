@@ -61,6 +61,50 @@ func fillPercent(cur, maxVal int32) float32 {
 	return p
 }
 
+// targetOfTargetFrame shows, inside the target frame, which player the target is attacking and that player's health; it turns red when the target is attacking the local player.
+func (a *clientApp) targetOfTargetFrame() core.Node {
+	return core.Show{
+		When: func() bool { return a.hud.Get().totName != "" },
+		Then: func(*core.Scope) core.Node {
+			return core.View{
+				TestID: "target-of-target-frame",
+				Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Padding: core.Edges{Top: 1}},
+				Children: []core.Node{
+					core.Text{
+						TestID: "target-of-target-name",
+						ContentFunc: func() string {
+							vm := a.hud.Get()
+							if vm.totSelf {
+								return "目标的目标：你"
+							}
+							return "目标的目标：" + vm.totName
+						},
+						StyleFunc: func() core.Style {
+							col := core.RGB(0xcbd5e1)
+							if a.hud.Get().totSelf {
+								col = core.RGB(0xfca5a5)
+							}
+							return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightSemibold, FlexGrow: 1}
+						},
+					},
+					core.View{
+						TestID: "target-of-target-hp-bar",
+						Style:  core.Style{Width: core.Pt(96), Height: core.Pt(6), Background: core.RGBA(0x1e293b, 0.96), CornerRadius: 3, Overflow: core.Hidden},
+						Children: []core.Node{
+							core.View{
+								StyleFunc: func() core.Style {
+									vm := a.hud.Get()
+									return core.Style{Width: core.Pt(core.Points(96 * fillPercent(vm.totHP, vm.totMaxHP) / 100)), Height: core.Pt(6), Background: core.RGB(0x22c55e)}
+								},
+							},
+						},
+					},
+				},
+			}
+		},
+	}
+}
+
 func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 	panel := core.Style{
 		Background:   core.RGBA(0x0f172a, 0.80),
@@ -1795,6 +1839,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													},
 												},
 											},
+											a.targetOfTargetFrame(),
 										},
 									}
 								},
@@ -2262,13 +2307,13 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 															},
 														}
 													}
+													rows := []core.Node{core.View{Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xf3d48a, 0.14)}}}
+													for i := range maxTrackedQuests {
+														rows = append(rows, trackedRowNode(i))
+													}
 													return core.View{
-														Style: core.Style{Gap: 3, Padding: core.Edges{Top: 2}},
-														Children: []core.Node{
-															core.View{Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xf3d48a, 0.14)}},
-															trackedRowNode(0),
-															trackedRowNode(1),
-														},
+														Style:    core.Style{Gap: 3, Padding: core.Edges{Top: 2}},
+														Children: rows,
 													}
 												},
 											},

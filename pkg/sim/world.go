@@ -213,6 +213,8 @@ type addState struct {
 	threat      map[netplay.PeerID]float64
 	fixatePeer  netplay.PeerID
 	fixateTicks int
+	// targetPeer is the player a melee add swung at or chased on its last tick (0 = none); snapshots publish it for the target-of-target frame.
+	targetPeer netplay.PeerID
 }
 
 type timedEvent struct {
@@ -248,6 +250,8 @@ type World struct {
 
 	boss bossState
 	adds []*addState
+	// addTargetScratch is reused by SnapshotInto to collect the add targets it publishes.
+	addTargetScratch []protocol.AddTarget
 	// nextAddID is the next encounter add entity ID handed out by allocAddID; resetEncounter rewinds it so IDs stay unique across every add of one fight.
 	nextAddID uint32
 	// runPaidAdds marks the per-run add slots (vanguard pair, phase crystals) whose kill rewards were already paid in this instance. enterDungeon clears it only when the room enters the wing from outside it; a leader restart, wipe reset, re-entry or in-instance difficulty change keeps it, so none of them can respawn and re-farm the paid adds.
@@ -2912,6 +2916,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 	}
 
 	adds := dst.Adds[:0]
+	addTargets := w.addTargetScratch[:0]
 	if w.zone == protocol.ZoneHub {
 		if cap(adds) < len(w.wildMobs) {
 			adds = make([]protocol.AddSnapshot, 0, len(w.wildMobs))
@@ -2948,6 +2953,9 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 				AIState:      m.aiState,
 				CastProgress: cp,
 			})
+			if m.targetPeer != 0 && m.aiState != protocol.MobAIPatrol && m.aiState != protocol.MobAIEvade {
+				addTargets = append(addTargets, protocol.AddTarget{EntityID: m.entityID, TargetPeer: uint32(m.targetPeer)})
+			}
 		}
 	} else if len(w.adds) > 0 {
 		if cap(adds) < len(w.adds) {
@@ -2970,6 +2978,9 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 				HP:       hp,
 				MaxHP:    int32(math.Round(a.maxHP)),
 			})
+			if a.targetPeer != 0 {
+				addTargets = append(addTargets, protocol.AddTarget{EntityID: a.entityID, TargetPeer: uint32(a.targetPeer)})
+			}
 		}
 	}
 
@@ -3052,6 +3063,10 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 		NPCs:           npcs,
 		Pets:           pets,
 		WorldEvent:     wePtr,
+	}
+	w.addTargetScratch = addTargets
+	if len(addTargets) > 0 {
+		dst.Ext = protocol.ExtSet(dst.Ext, protocol.ExtTagAddTargets, protocol.AppendAddTargets(nil, addTargets))
 	}
 }
 
@@ -3297,9 +3312,11 @@ func (w *World) stepMeleeAdd(a *addState, peerIDs []netplay.PeerID) {
 		a.meleeCD--
 	}
 	target := w.addThreatTarget(a, peerIDs)
+	a.targetPeer = 0
 	if target == nil {
 		return
 	}
+	a.targetPeer = target.peerID
 	dx, dz := target.x-a.x, target.z-a.z
 	dist := float32(math.Hypot(float64(dx), float64(dz)))
 	if dist > addMeleeRange {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -43,6 +44,76 @@ type minimapSnapshot struct {
 	weX, weZ      float32
 	weRadius      float32
 	adds          [][2]float32
+	questMarks    []minimapQuestMark
+}
+
+// minimapQuestMark is a quest marker on the minimap: a gold "?" at the giver of a quest ready to hand in, or a blue "!" at the region of a tracked active quest.
+type minimapQuestMark struct {
+	x, z  float32
+	ready bool
+}
+
+// buildMinimapQuestMarks appends one marker per quest giver with a quest ready to hand in (at the giver's live position when the snapshot carries it) and one per region of a tracked active quest (its fast-travel spot), without duplicates.
+func buildMinimapQuestMarks(dst []minimapQuestMark, quests []protocol.QuestView, npcs []protocol.NPCSnapshot) []minimapQuestMark {
+	dst = dst[:0]
+	add := func(m minimapQuestMark) {
+		for _, o := range dst {
+			if o == m {
+				return
+			}
+		}
+		dst = append(dst, m)
+	}
+	for _, q := range quests {
+		meta := data.MetaForQuest(q.ID)
+		switch {
+		case q.State == protocol.QuestStateReadyClaim && !meta.AutoClaim:
+			for i, n := range world.TownNPCs {
+				if n.YarnNode != meta.GiverNPC {
+					continue
+				}
+				x, z := n.X, n.Z
+				for _, live := range npcs {
+					if int(live.NPCIdx) == i {
+						x, z = live.X, live.Z
+					}
+				}
+				add(minimapQuestMark{x: x, z: z, ready: true})
+				break
+			}
+		case q.State == protocol.QuestStateActive && (q.Tracked || meta.Category == data.QuestCatMain) && meta.FastTravelIdx > 0 && meta.FastTravelIdx < len(world.FastTravelSpots):
+			spot := world.FastTravelSpots[meta.FastTravelIdx]
+			add(minimapQuestMark{x: spot.X, z: spot.Z})
+		}
+	}
+	return dst
+}
+
+// drawQuestMark draws one quest marker; markers outside the minimap are pinned to its rim so the player can follow the direction.
+func drawQuestMark(d *core.Drawing, x, y, cx, cy, rim float32, ready bool) {
+	dx, dy := x-cx, y-cy
+	if dist := float32(math.Hypot(float64(dx), float64(dy))); dist > rim {
+		x, y = cx+dx/dist*rim, cy+dy/dist*rim
+	}
+	col := core.RGB(0x38bdf8)
+	if ready {
+		col = core.RGB(0xfacc15)
+	}
+	d.BeginPath().Arc(x, y, 5.4, 0, float32(2*math.Pi), false).ClosePath()
+	d.SetFillColor(core.RGBA(0x0f172a, 0.85)).Fill()
+	d.SetStrokeColor(col).SetLineWidth(1.6).Stroke()
+	if ready {
+		// "?" glyph: an open hook plus a dot.
+		d.BeginPath().Arc(x, y-1.4, 2.0, float32(math.Pi), float32(2.4*math.Pi), false)
+		d.LineTo(x, y+1.0)
+		d.SetStrokeColor(col).SetLineWidth(1.3).Stroke()
+	} else {
+		// "!" glyph: a bar plus a dot.
+		d.BeginPath().MoveTo(x, y-3.0).LineTo(x, y+0.8)
+		d.SetStrokeColor(col).SetLineWidth(1.5).Stroke()
+	}
+	d.BeginPath().Arc(x, y+2.6, 0.8, 0, float32(2*math.Pi), false).ClosePath()
+	d.SetFillColor(col).Fill()
 }
 
 func buildMinimapSnapshot(snap protocol.Snapshot, localPeer, allyTarget netplay.PeerID, camYaw float32) minimapSnapshot {
@@ -220,7 +291,7 @@ func (a *clientApp) minimapWidget() core.Node {
 									}
 									a.saveUIConfig()
 								},
-								Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+								Style:    core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 								Children: []core.Node{core.Text{Content: "-", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}}},
 							},
 							base.Button{
@@ -234,7 +305,7 @@ func (a *clientApp) minimapWidget() core.Node {
 									}
 									a.saveUIConfig()
 								},
-								Style: core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
+								Style:    core.Style{Width: core.Pt(18), Height: core.Pt(18), Background: aeHudDark, BorderWidth: 1, BorderColor: aeHudGoldBorder, CornerRadius: 9, AlignItems: core.AlignCenter, JustifyContent: core.JustifyCenter},
 								Children: []core.Node{core.Text{Content: "+", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}}},
 							},
 							base.Button{
@@ -649,6 +720,12 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 			}
 		}
 
+		// Quest markers: hand-in givers and tracked quest regions.
+		for _, qm := range ms.questMarks {
+			qx, qy := toMap(qm.x, qm.z)
+			drawQuestMark(d, qx, qy, cx, cy, rClip-6, qm.ready)
+		}
+
 		// Nearby wild monsters & world bosses (crimson dots on overworld radar).
 		if filters&mmFilterMobs != 0 {
 			for _, add := range ms.adds {
@@ -748,7 +825,7 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		d.BeginPath().MoveTo(px, py).Arc(px, py, 20, fwdAngle-0.48, fwdAngle+0.48, false).ClosePath()
 		d.SetFillColor(core.RGBA(0xfef08a, 0.20)).Fill()
 
-	// Crisp white directional player arrow (matching 07_world.png).
+		// Crisp white directional player arrow (matching 07_world.png).
 		d.Save()
 		d.Translate(px, py).Rotate(fwdAngle + float32(math.Pi/2))
 		d.BeginPath().MoveTo(0, -7.5).LineTo(5.0, 5.0).LineTo(0, 2.2).LineTo(-5.0, 5.0).ClosePath()

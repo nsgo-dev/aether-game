@@ -31,6 +31,50 @@ const (
 	ExtRangePresentation uint8 = 0xA0 // 0xA0..0xAF wave 3 presentation quality
 )
 
+// Allocated tags.
+const (
+	// ExtTagAddTargets (Snapshot) lists which player each engaged add or wild monster is attacking, for the target-of-target frame. Payload: AppendAddTargets.
+	ExtTagAddTargets uint8 = ExtRangeWave1 + 0
+)
+
+// AddTarget pairs an AddSnapshot.EntityID with the PeerID of the player it is attacking.
+type AddTarget struct {
+	EntityID   uint32
+	TargetPeer uint32
+}
+
+// maxAddTargets keeps an ExtTagAddTargets payload inside MaxExtBytes with room for other fields.
+const maxAddTargets = 256
+
+// AppendAddTargets appends the ExtTagAddTargets payload for targets to buf: count uint16, then per entry EntityID uint32 + TargetPeer uint32 (little-endian). Entries past maxAddTargets are dropped.
+func AppendAddTargets(buf []byte, targets []AddTarget) []byte {
+	n := min(len(targets), maxAddTargets)
+	buf = binary.LittleEndian.AppendUint16(buf, uint16(n))
+	for _, t := range targets[:n] {
+		buf = binary.LittleEndian.AppendUint32(buf, t.EntityID)
+		buf = binary.LittleEndian.AppendUint32(buf, t.TargetPeer)
+	}
+	return buf
+}
+
+// AddTargetOf returns the TargetPeer recorded for entityID in an ExtTagAddTargets payload. A malformed payload (wrong length or count) reports no target.
+func AddTargetOf(payload []byte, entityID uint32) (uint32, bool) {
+	if len(payload) < 2 {
+		return 0, false
+	}
+	n := int(binary.LittleEndian.Uint16(payload))
+	if n > maxAddTargets || len(payload) != 2+8*n {
+		return 0, false
+	}
+	for i := range n {
+		off := 2 + 8*i
+		if binary.LittleEndian.Uint32(payload[off:]) == entityID {
+			return binary.LittleEndian.Uint32(payload[off+4:]), true
+		}
+	}
+	return 0, false
+}
+
 // ExtGet returns the data of the first field with tag. It does not allocate; the returned slice aliases the field.
 func ExtGet(ext []ExtField, tag uint8) ([]byte, bool) {
 	for i := range ext {

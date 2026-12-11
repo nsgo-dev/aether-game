@@ -330,6 +330,10 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 	}
 
 	target := w.pickWildMobTarget(m, peerIDs)
+	m.targetPeer = 0
+	if target != nil {
+		m.targetPeer = target.peerID
+	}
 
 	// Check leash break or lost target.
 	leash := float32(m.leashRange())
