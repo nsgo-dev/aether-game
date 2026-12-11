@@ -28,6 +28,7 @@ const (
 const (
 	MaxRoomLen       = 48
 	MaxNameLen       = 32
+	MaxAuthTokenLen  = 128
 	MaxCastNameLen   = 32
 	MaxEventLabelLen = 36
 	MaxItemIDLen     = 32
@@ -860,6 +861,7 @@ type Join struct {
 	Class      uint8
 	Gender     uint8
 	Appearance Appearance
+	AuthToken  string
 }
 
 // Welcome acknowledges a Join and reports the assigned room, peer ID, and match parameters.
@@ -1472,14 +1474,18 @@ type ProfileUpdate struct {
 func EncodeJoin(m Join) []byte {
 	room := clampStr(m.Room, MaxRoomLen)
 	name := clampStr(m.Name, MaxNameLen)
+	token := clampStr(m.AuthToken, MaxAuthTokenLen)
 	ap := m.Appearance.Normalize()
-	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+12)
+	buf := make([]byte, 0, 1+1+len(room)+1+len(name)+12+1+len(token))
 	buf = append(buf, MsgJoin)
 	buf = appendString(buf, room)
 	buf = appendString(buf, name)
 	buf = append(buf, m.Class)
 	buf = append(buf, m.Gender%2)
 	buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale, ap.CosmeticFlags, ap.WeaponSkin)
+	if token != "" {
+		buf = appendString(buf, token)
+	}
 	return buf
 }
 
@@ -1539,7 +1545,13 @@ func DecodeJoin(data []byte) (Join, error) {
 	if ap.WeaponSkin, err = r.readU8(); err != nil {
 		return Join{}, err
 	}
-	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize()}, nil
+	var token string
+	if r.remaining() > 0 {
+		if token, err = r.readString(MaxAuthTokenLen); err != nil {
+			return Join{}, err
+		}
+	}
+	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize(), AuthToken: token}, nil
 }
 
 // EncodeWelcome serializes a Welcome reply.

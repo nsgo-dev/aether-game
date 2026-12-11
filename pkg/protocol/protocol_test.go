@@ -960,6 +960,34 @@ func TestOpsSystemViewRoundTrip(t *testing.T) {
 	}
 }
 
+func TestJoinAuthTokenRoundTrip(t *testing.T) {
+	want := protocol.Join{
+		Room:       "spire-01",
+		Name:       "星澜",
+		Class:      2,
+		Gender:     0,
+		Appearance: protocol.DefaultAppearance(2),
+		AuthToken:  "1799999999.abcdef0123456789",
+	}
+	got, err := protocol.DecodeJoin(protocol.EncodeJoin(want))
+	if err != nil {
+		t.Fatalf("DecodeJoin: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Join mismatch:\ngot  = %+v\nwant = %+v", got, want)
+	}
+	// Legacy Join packet without trailing AuthToken must still decode cleanly.
+	wantNoTok := want
+	wantNoTok.AuthToken = ""
+	gotNoTok, err := protocol.DecodeJoin(protocol.EncodeJoin(wantNoTok))
+	if err != nil {
+		t.Fatalf("DecodeJoin(no token): %v", err)
+	}
+	if !reflect.DeepEqual(gotNoTok, wantNoTok) {
+		t.Fatalf("Join(no token) mismatch:\ngot  = %+v\nwant = %+v", gotNoTok, wantNoTok)
+	}
+}
+
 func TestRealmSystemViewRoundTrip(t *testing.T) {
 	profWant := protocol.ProfileUpdate{
 		Level: 8,

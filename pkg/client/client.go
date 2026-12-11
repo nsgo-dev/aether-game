@@ -18,6 +18,7 @@ type Options struct {
 	Class      uint8
 	Gender     uint8
 	Appearance *protocol.Appearance
+	AuthToken  string
 }
 
 // Session drives Join handshake, per-tick Input transmission, Snapshot reception,
@@ -145,6 +146,7 @@ func (s *Session) Step(in protocol.Input) error {
 			Class:      s.opts.Class,
 			Gender:     s.opts.Gender % 2,
 			Appearance: ap,
+			AuthToken:  s.opts.AuthToken,
 		})
 		s.mu.Unlock()
 		return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, joinPayload)

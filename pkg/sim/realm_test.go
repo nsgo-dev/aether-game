@@ -15,6 +15,9 @@ func TestRealmSystemPvPFactionsHomesteadLeaderboardCodexSim(t *testing.T) {
 		t.Fatalf("NewWorld: %v", err)
 	}
 	w.SetStartInHub(true)
+	hub := sim.NewLiveOpsHub()
+	hub.SetGMNames("星澜")
+	w.SetLiveOpsHub(hub)
 
 	peer := netplay.PeerID(202)
 	if err := w.AddPlayer(peer, "星澜", 0); err != nil {

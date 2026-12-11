@@ -59,6 +59,7 @@ type LiveOpsHub struct {
 	mu            sync.RWMutex
 	nextAnnID     uint16
 	nextReportID  uint16
+	gmNames       map[string]bool
 	announcements []protocol.AnnouncementView
 	reports       []protocol.PlayerReportView
 	bans          map[string]protocol.BanRecordView // keyed by lower(target)+":"+kind
@@ -70,6 +71,7 @@ func NewLiveOpsHub() *LiveOpsHub {
 	h := &LiveOpsHub{
 		nextAnnID:    3,
 		nextReportID: 1,
+		gmNames:      make(map[string]bool),
 		bans:         make(map[string]protocol.BanRecordView),
 		announcements: []protocol.AnnouncementView{
 			{ID: 1, Kind: 0, Title: "3.2「星落之夜」庆典开启", Body: "登录签到即领 300 星辉结晶，按 F6 参与星陨世界事件与 S1 星穹纪元通行证！"},
@@ -88,6 +90,47 @@ func NewLiveOpsHub() *LiveOpsHub {
 
 func banKey(target string, kind uint8) string {
 	return strings.ToLower(strings.TrimSpace(target)) + ":" + strconv.Itoa(int(kind))
+}
+
+func normPlayerName(name string) string {
+	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// SetGMNames replaces the authorized GM character whitelist.
+func (h *LiveOpsHub) SetGMNames(names ...string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	clear(h.gmNames)
+	for _, n := range names {
+		if k := normPlayerName(n); k != "" {
+			h.gmNames[k] = true
+		}
+	}
+}
+
+// AddGMName grants GM permissions to one character name.
+func (h *LiveOpsHub) AddGMName(name string) {
+	k := normPlayerName(name)
+	if k == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.gmNames == nil {
+		h.gmNames = make(map[string]bool)
+	}
+	h.gmNames[k] = true
+}
+
+// IsGMName reports whether name is authorized on the server GM whitelist.
+func (h *LiveOpsHub) IsGMName(name string) bool {
+	k := normPlayerName(name)
+	if k == "" {
+		return false
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.gmNames[k]
 }
 
 // PostAnnouncement prepends a new live server announcement (capped at 6 recent items).
@@ -360,7 +403,7 @@ func (w *World) buildOpsSystemView(p *playerState) *protocol.OpsSystemView {
 		alerts = hubAlerts
 	}
 	return &protocol.OpsSystemView{
-		IsGM:             true, // local/authoritative GM toolkit enabled for ops testing & admins
+		IsGM:             hub.IsGMName(p.name),
 		Muted:            muted || p.profile.Ops.Muted,
 		Banned:           banned || p.profile.Ops.Banned,
 		BanReason:        banReason,
@@ -383,6 +426,11 @@ func (w *World) handleOpsAction(p *playerState, arg uint8) {
 	}
 	hub := w.ensureOpsHub()
 	var notice string
+
+	if arg >= protocol.OpsActGMGold500 && !hub.IsGMName(p.name) {
+		w.markProfileDirty(p.peerID, "权限不足：需要 GM 权限才能执行此操作")
+		return
+	}
 
 	switch {
 	case arg < 6: // OpsActMallBuyPackBase..+5
@@ -531,8 +579,14 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已提交举报 #%d", rp.ID))
 		return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("已受理举报 #%d：目标【%s】原因「%s」", rp.ID, rp.Target, rp.Reason), System: true}, true
 	}
-	if strings.HasPrefix(lower, "/gm ") {
-		rest := strings.TrimSpace(text[len("/gm "):])
+	if strings.HasPrefix(lower, "/gm ") || lower == "/gm" {
+		if !hub.IsGMName(p.name) {
+			return protocol.ChatMessage{Sender: "System", Text: "权限不足：仅授权 GM 可使用 /gm 指令", System: true}, true
+		}
+		rest := ""
+		if len(text) > len("/gm") {
+			rest = strings.TrimSpace(text[len("/gm"):])
+		}
 		parts := strings.Fields(rest)
 		if len(parts) == 0 {
 			return protocol.ChatMessage{Sender: "System", Text: "GM指令：/gm gold <数> | crystals <数> | level | heal | announce <内容> | ban <名> <因> | unban <名> | mute <名> | unmute <名>", System: true}, true

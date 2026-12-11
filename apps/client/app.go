@@ -36,6 +36,7 @@ const (
 
 type appOptions struct {
 	wsURL         string
+	authToken     string
 	room          string
 	name          string
 	classIdx      uint8

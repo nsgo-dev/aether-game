@@ -2,6 +2,7 @@ package server_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -56,4 +57,126 @@ func TestServerRejectsBannedPlayerOnJoin(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 	t.Fatal("timed out waiting for system ban rejection notice")
+}
+
+func TestServerAuthVerifyAndDuplicateLoginProtection(t *testing.T) {
+	lb := server.NewLoopbackTransport(netplay.LoopbackConfig{})
+	srv := server.New(lb, server.Config{
+		RoomCapacity: 5,
+		TickRate:     sim.DefaultTickRate,
+		HostStep:     2 * time.Millisecond,
+		StartInHub:   true,
+		RequireAuth:  true,
+		AuthVerify: func(name, token string) error {
+			if token != "valid-"+name {
+				return errors.New("bad token")
+			}
+			return nil
+		},
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- srv.Run(ctx) }()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	// 1. Invalid token rejected
+	badSess := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{
+		Room:      "auth-room",
+		Name:      "星澜",
+		AuthToken: "wrong-token",
+	})
+	defer badSess.Close()
+	rejected := false
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = badSess.Step(protocol.Input{})
+		if badSess.RoomID() != 0 {
+			t.Fatal("unauthenticated client must not join room")
+		}
+		for _, msg := range badSess.ChatLog() {
+			if msg.System && strings.Contains(msg.Text, "凭证") {
+				rejected = true
+				break
+			}
+		}
+		if rejected {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !rejected {
+		t.Fatal("expected auth failure system notice")
+	}
+
+	// 2. Valid token admitted
+	s1 := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{
+		Room:      "auth-room",
+		Name:      "星澜",
+		AuthToken: "valid-星澜",
+	})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = s1.Step(protocol.Input{})
+		if s1.RoomID() != 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if s1.RoomID() == 0 {
+		t.Fatal("valid authenticated session failed to join")
+	}
+
+	// 3. Same-name concurrent login rejected while s1 is online
+	s2 := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{
+		Room:      "auth-room",
+		Name:      "星澜",
+		AuthToken: "valid-星澜",
+	})
+	defer s2.Close()
+	dupRejected := false
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = s1.Step(protocol.Input{})
+		_ = s2.Step(protocol.Input{})
+		if s2.RoomID() != 0 {
+			t.Fatal("duplicate concurrent login must be rejected")
+		}
+		for _, msg := range s2.ChatLog() {
+			if msg.System && strings.Contains(msg.Text, "重复登录") {
+				dupRejected = true
+				break
+			}
+		}
+		if dupRejected {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if !dupRejected {
+		t.Fatal("expected duplicate-login rejection notice")
+	}
+
+	// 4. After s1 disconnects, a new session with the same name can log in again
+	w1, _ := s1.Welcome()
+	_ = s1.Close()
+	lb.Disconnect(w1.PeerID)
+	time.Sleep(40 * time.Millisecond)
+	s3 := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{
+		Room:      "auth-room",
+		Name:      "星澜",
+		AuthToken: "valid-星澜",
+	})
+	defer s3.Close()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		_ = s3.Step(protocol.Input{})
+		if s3.RoomID() != 0 {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("expected re-login after original peer disconnected")
 }

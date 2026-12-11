@@ -667,6 +667,22 @@ func (a *clientApp) opsModal() core.Node {
 
 	buildGMConsoleTab := func() core.Node {
 		ops := a.liveOpsView()
+		if ops == nil || !ops.IsGM {
+			return core.View{
+				Style: core.Style{
+					Background:   aeCreamCard,
+					BorderColor:  aeCreamBorder,
+					BorderWidth:  1,
+					CornerRadius: 12,
+					Padding:      core.All(16),
+					Gap:          6,
+				},
+				Children: []core.Node{
+					core.Text{Content: "GM 权限受限", Style: core.Style{Color: aeNavy, FontSize: 14, FontWeight: core.FontWeightBold}},
+					core.Text{Content: "当前账号不在服务端 GM 白名单内，无法调用 GM 发放、广播或封禁指令。", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12}},
+				},
+			}
+		}
 
 		gmBtn := func(testID, title, sub string, bg core.Color, textCol core.Color, arg uint8) core.Node {
 			return base.Button{

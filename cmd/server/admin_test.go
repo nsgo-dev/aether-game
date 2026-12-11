@@ -4,10 +4,14 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 )
@@ -72,5 +76,53 @@ func TestAdminOpsHTTPAPI(t *testing.T) {
 	}
 	if _, ok := payload["announcements"]; !ok {
 		t.Fatalf("expected announcements key in /admin/ops response: %v", payload)
+	}
+}
+
+func TestAdminOpsRejectsEmptyTokenAndNonLoopbackStartup(t *testing.T) {
+	hub := sim.NewLiveOpsHub()
+	mux := http.NewServeMux()
+	registerAdminRoutes(mux, hub, "")
+
+	for _, ep := range []struct {
+		method string
+		path   string
+	}{
+		{http.MethodGet, "/admin/ops"},
+		{http.MethodPost, "/admin/ban"},
+		{http.MethodPost, "/admin/announce"},
+	} {
+		req := httptest.NewRequest(ep.method, ep.path, nil)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized {
+			t.Fatalf("empty admin token must fail closed on %s %s: got %d", ep.method, ep.path, rec.Code)
+		}
+	}
+
+	err := run(context.Background(), runConfig{
+		wsAddr:      "127.0.0.1:0",
+		metricsAddr: ":8081",
+		adminToken:  "",
+	}, log.New(io.Discard, "", 0))
+	if err == nil {
+		t.Fatal("expected run() to refuse non-loopback -metrics without -admin-token")
+	}
+}
+
+func TestSignAndVerifyJoinToken(t *testing.T) {
+	now := time.Unix(1750000000, 0)
+	tok := signJoinToken("super-secret", "星澜", now.Add(time.Hour).Unix())
+	if err := verifyJoinToken("super-secret", "星澜", tok, now); err != nil {
+		t.Fatalf("expected valid token, got %v", err)
+	}
+	if err := verifyJoinToken("super-secret", "其他玩家", tok, now); err == nil {
+		t.Fatal("expected token bound to different player name to fail")
+	}
+	if err := verifyJoinToken("super-secret", "星澜", tok+"0", now); err == nil {
+		t.Fatal("expected tampered token to fail")
+	}
+	if err := verifyJoinToken("super-secret", "星澜", tok, now.Add(2*time.Hour)); err == nil {
+		t.Fatal("expected expired token to fail")
 	}
 }

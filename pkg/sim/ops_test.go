@@ -17,6 +17,7 @@ func TestOpsSystemGMAnnounceReportBanMuteAntiCheatAndMallSim(t *testing.T) {
 	}
 	w.SetStartInHub(true)
 	hub := sim.NewLiveOpsHub()
+	hub.SetGMNames("星澜")
 	w.SetLiveOpsHub(hub)
 
 	peer := netplay.PeerID(101)
@@ -97,5 +98,47 @@ func TestOpsSystemGMAnnounceReportBanMuteAntiCheatAndMallSim(t *testing.T) {
 	up = w.DrainProfileUpdates()[peer]
 	if up.Ops == nil || up.Ops.AntiCheatScore != 0 || up.Ops.AntiCheatFlags != 0 {
 		t.Fatalf("expected anti-cheat cleared to 0, got %+v", up.Ops)
+	}
+}
+
+func TestNonGMBlockedFromOpsAndChatCommands(t *testing.T) {
+	w, err := sim.NewWorld(78, sim.DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetStartInHub(true)
+	hub := sim.NewLiveOpsHub()
+	w.SetLiveOpsHub(hub)
+
+	peer := netplay.PeerID(102)
+	if err := w.AddPlayer(peer, "普通玩家", 0); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	initUp := w.DrainProfileUpdates()[peer]
+	if initUp.Ops == nil || initUp.Ops.IsGM {
+		t.Fatalf("expected non-GM IsGM=false, got %+v", initUp.Ops)
+	}
+	startGold := initUp.Gold
+
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdOpsAction, Arg: protocol.OpsActGMGold500})
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdOpsAction, Arg: protocol.OpsActGMBanToggleBase + 1})
+	up := w.DrainProfileUpdates()[peer]
+	if up.Gold != startGold {
+		t.Fatalf("non-GM must not grant gold via CmdOpsAction: got %d want %d", up.Gold, startGold)
+	}
+	if _, banned := hub.IsBanned(sim.PresetOpsTargets[1]); banned {
+		t.Fatalf("non-GM must not ban players via CmdOpsAction")
+	}
+
+	resp, ok := w.HandleChat(peer, protocol.ChatMessage{Text: "/gm gold 9999"})
+	if !ok || !resp.System || !strings.Contains(resp.Text, "权限不足") {
+		t.Fatalf("expected /gm gold rejected for non-GM, got %+v ok=%v", resp, ok)
+	}
+	resp, ok = w.HandleChat(peer, protocol.ChatMessage{Text: "/gm ban 路人甲"})
+	if !ok || !resp.System || !strings.Contains(resp.Text, "权限不足") {
+		t.Fatalf("expected /gm ban rejected for non-GM, got %+v ok=%v", resp, ok)
+	}
+	if _, banned := hub.IsBanned("路人甲"); banned {
+		t.Fatal("non-GM must not ban players via /gm chat")
 	}
 }

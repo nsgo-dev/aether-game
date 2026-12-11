@@ -22,10 +22,12 @@ func main() {
 	saveDir := flag.String("save-dir", "", "optional character save directory for local mode (defaults to OS user config dir)")
 	dbDSN := flag.String("db", "", "optional database DSN (SQLite file path, sqlite://..., or postgres://...; defaults to <save-dir>/aether.db)")
 	avatarGLB := flag.String("avatar", "", "optional path to a custom glTF/VRM .glb character model")
+	authToken := flag.String("auth-token", "", "optional signed session auth token for dedicated server login")
 	flag.Parse()
 
 	opts := appOptions{
 		wsURL:           *wsURL,
+		authToken:       *authToken,
 		room:            *room,
 		name:            *name,
 		classIdx:        uint8(*classIdx),

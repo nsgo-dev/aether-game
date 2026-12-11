@@ -5,6 +5,7 @@ package server
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -24,6 +25,9 @@ type Config struct {
 	StartInHub    bool
 	Store         progression.Store
 	Ops           *sim.LiveOpsHub
+	GMNames       []string
+	RequireAuth   bool
+	AuthVerify    func(name, token string) error
 	IdleTimeout   time.Duration
 	EmptyTimeout  time.Duration
 	HostStep      time.Duration
@@ -65,6 +69,8 @@ type Server struct {
 	roomTag      map[uint64]string
 	stoppedEpoch map[uint64]uint64
 	profiles     map[netplay.PeerID]peerProfile
+	activeNames  map[string]netplay.PeerID
+	peerNames    map[netplay.PeerID]string
 	started      atomic.Int64
 	stopped      atomic.Int64
 	roomSent     atomic.Int64
@@ -95,6 +101,9 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	if opsHub == nil {
 		opsHub = sim.NewLiveOpsHub()
 	}
+	if len(cfg.GMNames) > 0 {
+		opsHub.SetGMNames(cfg.GMNames...)
+	}
 
 	s := &Server{
 		Rooms:        rooms,
@@ -104,6 +113,8 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		roomTag:      make(map[uint64]string),
 		stoppedEpoch: make(map[uint64]uint64),
 		profiles:     make(map[netplay.PeerID]peerProfile),
+		activeNames:  make(map[string]netplay.PeerID),
+		peerNames:    make(map[netplay.PeerID]string),
 	}
 
 	runner := &gameserver.Runner{}
@@ -154,8 +165,25 @@ func (s *Server) onEvent(ev netplay.PeerEvent) {
 	if ev.Kind == netplay.PeerLeft || ev.Kind == netplay.PeerDropped {
 		s.mu.Lock()
 		delete(s.profiles, ev.Peer)
+		if norm, ok := s.peerNames[ev.Peer]; ok {
+			delete(s.peerNames, ev.Peer)
+			if s.activeNames[norm] == ev.Peer {
+				delete(s.activeNames, norm)
+			}
+		}
 		s.mu.Unlock()
 		s.pruneClosedTags()
+	}
+}
+
+func (s *Server) sendReject(peer netplay.PeerID, text string) {
+	raw := protocol.EncodeChat(protocol.ChatMessage{
+		Sender: "反作弊与运营系统",
+		Text:   text,
+		System: true,
+	})
+	if err := sendControl(s.Host.Transport, peer, raw); err == nil {
+		s.bytesOut.Add(uint64(len(raw)))
 	}
 }
 
@@ -171,20 +199,41 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		if err != nil {
 			return nil
 		}
-		if reason, banned := s.Ops.IsBanned(req.Name); banned {
-			raw := protocol.EncodeChat(protocol.ChatMessage{
-				Sender: "反作弊与运营系统",
-				Text:   "登录被拒绝：账号已封禁（" + reason + "）",
-				System: true,
-			})
-			if err := sendControl(s.Host.Transport, packet.From, raw); err == nil {
-				s.bytesOut.Add(uint64(len(raw)))
-			}
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			s.sendReject(packet.From, "登录被拒绝：角色名不能为空")
 			return nil
 		}
+		if s.cfg.RequireAuth && s.cfg.AuthVerify == nil {
+			s.sendReject(packet.From, "登录被拒绝：服务器未配置账号认证校验")
+			return nil
+		}
+		if s.cfg.AuthVerify != nil {
+			if err := s.cfg.AuthVerify(name, req.AuthToken); err != nil {
+				s.sendReject(packet.From, "登录被拒绝：账号凭证验证失败（"+err.Error()+"）")
+				return nil
+			}
+		}
+		if reason, banned := s.Ops.IsBanned(name); banned {
+			s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
+			return nil
+		}
+		norm := strings.ToLower(name)
 		s.mu.Lock()
+		if owner, exists := s.activeNames[norm]; exists && owner != packet.From {
+			s.mu.Unlock()
+			s.sendReject(packet.From, "登录被拒绝：角色名已在线，请勿重复登录")
+			return nil
+		}
+		if prev, had := s.peerNames[packet.From]; had && prev != norm {
+			if s.activeNames[prev] == packet.From {
+				delete(s.activeNames, prev)
+			}
+		}
+		s.activeNames[norm] = packet.From
+		s.peerNames[packet.From] = norm
 		s.profiles[packet.From] = peerProfile{
-			name:       req.Name,
+			name:       name,
 			class:      req.Class,
 			gender:     req.Gender % 2,
 			appearance: req.Appearance.Normalize(),
@@ -193,6 +242,16 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 
 		joined, err := s.seatPeer(packet.From, req.Room, room)
 		if err != nil {
+			s.mu.Lock()
+			delete(s.profiles, packet.From)
+			if s.peerNames[packet.From] == norm {
+				delete(s.peerNames, packet.From)
+			}
+			if s.activeNames[norm] == packet.From {
+				delete(s.activeNames, norm)
+			}
+			s.mu.Unlock()
+			s.sendReject(packet.From, "登录被拒绝：加入房间失败（"+err.Error()+"）")
 			return nil
 		}
 		welcome := protocol.EncodeWelcome(protocol.Welcome{

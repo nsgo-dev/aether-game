@@ -6,6 +6,9 @@ package main
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -17,6 +20,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -32,8 +36,10 @@ import (
 func main() {
 	wsAddr := flag.String("ws", ":8443", "WebSocket listen address (empty disables WebSocket)")
 	udpAddr := flag.String("udp", ":8444", "UDP listen address (empty disables UDP)")
-	metricsAddr := flag.String("metrics", ":8081", "HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables)")
-	adminToken := flag.String("admin-token", "", "optional bearer/X-Admin-Token required for /admin/* live-ops HTTP endpoints")
+	metricsAddr := flag.String("metrics", "127.0.0.1:8081", "HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables)")
+	adminToken := flag.String("admin-token", "", "required bearer/X-Admin-Token for /admin/* live-ops HTTP endpoints (empty denies all /admin/* requests)")
+	gmUsers := flag.String("gm-users", "", "comma-separated list of authorized GM character names (default: none)")
+	authSecret := flag.String("auth-secret", "", "HMAC-SHA256 secret requiring signed MsgJoin session tokens (recommended for public servers)")
 	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix")
 	roomSize := flag.Int("room-size", 5, "maximum players per dungeon room")
 	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
@@ -67,6 +73,8 @@ func main() {
 		udpAddr:     *udpAddr,
 		metricsAddr: *metricsAddr,
 		adminToken:  *adminToken,
+		gmUsers:     parseCSVNames(*gmUsers),
+		authSecret:  *authSecret,
 		tokenPrefix: *tokenPrefix,
 		serverCfg: server.Config{
 			RoomCapacity: *roomSize,
@@ -87,13 +95,80 @@ type runConfig struct {
 	udpAddr     string
 	metricsAddr string
 	adminToken  string
+	gmUsers     []string
+	authSecret  string
 	tokenPrefix string
 	serverCfg   server.Config
+}
+
+func parseCSVNames(raw string) []string {
+	var out []string
+	for _, part := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(part); s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+func isLoopbackAddr(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
+}
+
+// signJoinToken issues an HMAC-SHA256 MsgJoin token bound to name and expiry unix timestamp.
+func signJoinToken(secret, name string, expUnix int64) string {
+	norm := strings.ToLower(strings.TrimSpace(name))
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = fmt.Fprintf(mac, "%s:%d", norm, expUnix)
+	return fmt.Sprintf("%d.%s", expUnix, hex.EncodeToString(mac.Sum(nil)))
+}
+
+// verifyJoinToken validates an HMAC-SHA256 MsgJoin token against name and current time.
+func verifyJoinToken(secret, name, token string, now time.Time) error {
+	if secret == "" {
+		return errors.New("auth secret not configured")
+	}
+	parts := strings.Split(strings.TrimSpace(token), ".")
+	if len(parts) != 2 {
+		return errors.New("malformed auth token")
+	}
+	expUnix, err := strconv.ParseInt(parts[0], 10, 64)
+	if err != nil {
+		return errors.New("invalid token expiry")
+	}
+	if now.Unix() > expUnix {
+		return errors.New("auth token expired")
+	}
+	expected := signJoinToken(secret, name, expUnix)
+	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
+		return errors.New("invalid auth signature")
+	}
+	return nil
 }
 
 func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	if rc.wsAddr == "" && rc.udpAddr == "" {
 		return errors.New("at least one of -ws or -udp must be set")
+	}
+	if rc.metricsAddr != "" && strings.TrimSpace(rc.adminToken) == "" && !isLoopbackAddr(rc.metricsAddr) {
+		return fmt.Errorf("refusing to expose -metrics on non-loopback address %q without -admin-token", rc.metricsAddr)
+	}
+	if len(rc.gmUsers) > 0 {
+		rc.serverCfg.GMNames = append([]string(nil), rc.gmUsers...)
+	}
+	if secret := strings.TrimSpace(rc.authSecret); secret != "" {
+		rc.serverCfg.RequireAuth = true
+		rc.serverCfg.AuthVerify = func(name, token string) error {
+			return verifyJoinToken(secret, name, token, time.Now())
+		}
 	}
 
 	auth := netplay.Auth{}
@@ -219,12 +294,13 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 func registerAdminRoutes(mux *http.ServeMux, hub *sim.LiveOpsHub, token string) {
 	authorized := func(r *http.Request) bool {
 		if token == "" {
+			return false
+		}
+		if got := r.Header.Get("X-Admin-Token"); subtle.ConstantTimeCompare([]byte(got), []byte(token)) == 1 {
 			return true
 		}
-		if r.Header.Get("X-Admin-Token") == token {
-			return true
-		}
-		return r.Header.Get("Authorization") == "Bearer "+token
+		wantBearer := "Bearer " + token
+		return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte(wantBearer)) == 1
 	}
 	writeJSON := func(w http.ResponseWriter, status int, v any) {
 		w.Header().Set("Content-Type", "application/json")

@@ -61,7 +61,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	if !ok || p.isBot {
 		return
 	}
-	if !(cmd.Kind == protocol.CmdOpsAction && cmd.Arg == protocol.OpsActGMClearAntiCheat) {
+	if !(cmd.Kind == protocol.CmdOpsAction && cmd.Arg == protocol.OpsActGMClearAntiCheat && w.ensureOpsHub().IsGMName(p.name)) {
 		if !w.checkCommandAntiCheat(p, cmd) {
 			return
 		}
