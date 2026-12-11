@@ -1,7 +1,9 @@
 package sim_test
 
 import (
+	"math/bits"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -16,6 +18,9 @@ func TestSimFivePlayerMythicPlusAndTenPlayerRaidProgression(t *testing.T) {
 		t.Fatalf("NewWorld: %v", err)
 	}
 	w.SetStartInHub(true)
+	// Affixes rotate weekly by server date; pin the server clock to an hour after a weekly reset (in the future, so weekly cycles only roll forward from the profile's creation).
+	serverNow := data.NextLockoutReset(time.Date(2099, time.March, 1, 0, 0, 0, 0, time.UTC)).Add(time.Hour)
+	w.SetClock(func() time.Time { return serverNow })
 
 	peer := netplay.PeerID(1)
 	if err := w.AddPlayer(peer, "团长星澜", 0); err != nil {
@@ -34,8 +39,9 @@ func TestSimFivePlayerMythicPlusAndTenPlayerRaidProgression(t *testing.T) {
 	if len(snap.Players) != 5 {
 		t.Fatalf("5-player dungeon player count = %d, want 5", len(snap.Players))
 	}
-	if snap.KeystoneLevel != 9 || snap.AffixMask != (data.AffixEnrage|data.AffixExplosive|data.AffixFortified) {
-		t.Fatalf("expected M+ key=9 with all 3 affixes, got key=%d affix=0x%x", snap.KeystoneLevel, snap.AffixMask)
+	row := data.AffixRotation[data.AffixWeekIndex(serverNow)%data.AffixCount]
+	if want := row[0] | row[1] | row[2]; snap.KeystoneLevel != 9 || snap.AffixMask != want || bits.OnesCount8(want) != 3 {
+		t.Fatalf("expected M+ key=9 with this week's 3 affixes 0x%x, got key=%d affix=0x%x", want, snap.KeystoneLevel, snap.AffixMask)
 	}
 	if snap.Boss.EnrageSec == 0 {
 		t.Fatal("expected positive boss EnrageSec countdown")

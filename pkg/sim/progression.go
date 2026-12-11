@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/loot"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
@@ -825,10 +826,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		chest := world.Chests[idx]
 		if math.Hypot(float64(p.x-chest.X), float64(p.z-chest.Z)) > 5.0 {
+			w.markProfileDirty(p.peerID, "距离宝箱太远，请走到 5 米以内再开启")
 			return
 		}
 		opened, err := p.profile.OpenChest(idx)
 		if err != nil {
+			w.markProfileDirty(p.peerID, "这个宝箱已经开启过了")
 			return
 		}
 		w.applyProfileStats(p, false)
@@ -889,7 +892,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if w.difficulty == data.DiffMythicPlus && p.profile != nil {
 				w.keystoneLevel = p.profile.ActiveKeystoneLevel()
 			}
-			w.affixMask = data.ActiveAffixesForRun(w.difficulty, w.keystoneLevel)
+			w.affixMask = w.runAffixes(w.difficulty, w.keystoneLevel)
 		}
 		diffLabel := data.DifficultyByID(w.difficulty).Label
 		w.markProfileDirty(p.peerID, "Difficulty: "+diffLabel)
@@ -900,7 +903,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		label, rank, err := p.profile.UpgradeSkill(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "Need more Gold or Aether Shards to upgrade skill")
+			w.markProfileDirty(p.peerID, skillUpgradeFailNotice(p.profile, int(cmd.Arg), label, rank))
 			return
 		}
 		w.persistProfile(p)
@@ -1797,6 +1800,13 @@ func (w *World) awardVictoryRewards() {
 		res, err := p.profile.OnBossDefeatedWithDifficulty(enc.BossID, enc.LootTable, w.difficulty)
 		if err != nil {
 			continue
+		}
+		if mplusDungeon && keyOut.valid {
+			keyGold, keyShards := p.profile.GrantKeystoneRewardBonus(keyOut.level, keyOut.timed)
+			res.GoldGained += keyGold
+			if keyShards > 0 {
+				res.Drops = append(res.Drops, loot.Drop{Item: "aether-shard", Count: keyShards})
+			}
 		}
 		var timedKey uint8
 		if mplusDungeon && keyOut.timed {

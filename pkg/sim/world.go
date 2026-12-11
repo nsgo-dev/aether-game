@@ -213,6 +213,7 @@ type addState struct {
 	threat      map[netplay.PeerID]float64
 	fixatePeer  netplay.PeerID
 	fixateTicks int
+	aggroPeer   netplay.PeerID // player the add is attacking; keeps aggro until out-threatened past the OT ratio (pickThreatTarget)
 	// targetPeer is the player a melee add swung at or chased on its last tick (0 = none); snapshots publish it for the target-of-target frame.
 	targetPeer netplay.PeerID
 }
@@ -429,6 +430,7 @@ func (w *World) resetEncounter() error {
 	ids := w.sortedPeerIDs()
 	for idx, id := range ids {
 		p := w.players[id]
+		w.clearEncounterDebuffs(p)
 		w.applyProfileStats(p, true)
 		// A reset is the one place a fallen player gets back up inside an instance, so restore full resources explicitly.
 		_ = p.sheet.SetBase("health", p.maxHealth)
@@ -884,6 +886,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 			if actual > 0 {
 				w.addCombatThreat(healer, float64(actual)*0.35)
 				w.addHealThreat(healer, float64(actual)*0.35)
+				w.addWildHealThreat(healer, p, float64(actual)*0.35)
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHoTTick,
 					SourcePeer: uint32(healer.peerID),
@@ -2086,6 +2089,7 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 			})
 		}
 	}
+	w.stepEncounterPressure(peerIDs)
 
 	// Phase 1 -> Phase 2 transition (phase2PctHard on Raid/Heroic+, phase2Pct on Normal 5-man).
 	p2Ratio := t.Phase2Pct
@@ -2418,6 +2422,8 @@ func (w *World) resolveBossCast(peerIDs []netplay.PeerID, fallback *playerState)
 				_, _ = p.sheet.Apply("boss-"+m.ID, curse)
 			}
 		}
+		// Reaching resolution means nobody interrupted the cast.
+		w.onCoordinationFailure(m.CastName)
 
 	case bossCastStack:
 		var soaked []*playerState
@@ -2447,6 +2453,7 @@ func (w *World) resolveBossCast(peerIDs []netplay.PeerID, fallback *playerState)
 				Value:    int32(len(soaked)),
 				Label:    fmt.Sprintf("%s failed x%d/%d", m.CastName, len(soaked), need),
 			})
+			w.onCoordinationFailure(m.CastName)
 			return
 		}
 		if len(soaked) > 0 {
@@ -2676,8 +2683,8 @@ func (w *World) pickBossTarget(peerIDs []netplay.PeerID) *playerState {
 			if d <= meleeOTRange {
 				ratio = meleeOTRatio
 			}
-			// Must beat current target by the OT threshold (when current target has threat > 0).
-			if cur.threat > 0 && float64(p.threat) < float64(cur.threat)*ratio {
+			// Must beat current target by more than the OT threshold (when current target has threat > 0).
+			if cur.threat > 0 && float64(p.threat) <= float64(cur.threat)*ratio {
 				continue
 			}
 		}
@@ -3340,21 +3347,13 @@ func (w *World) addThreatTarget(a *addState, peerIDs []netplay.PeerID) *playerSt
 	if a.fixateTicks > 0 {
 		a.fixateTicks--
 		if p := w.players[a.fixatePeer]; p != nil && p.sheet.Value("health") > 0 {
+			a.aggroPeer = p.peerID
 			return p
 		}
 	}
-	var best *playerState
-	bestThreat := 0.0
-	for _, id := range peerIDs {
-		p := w.players[id]
-		if p == nil || p.sheet.Value("health") <= 0 {
-			continue
-		}
-		if t := a.threat[id]; t > bestThreat {
-			best, bestThreat = p, t
-		}
-	}
+	best := w.pickThreatTarget(a.threat, a.aggroPeer, a.x, a.z, func(p *playerState) bool { return p.sheet.Value("health") > 0 })
 	if best != nil {
+		a.aggroPeer = best.peerID
 		return best
 	}
 	bestD := math.MaxFloat64
@@ -3369,6 +3368,7 @@ func (w *World) addThreatTarget(a *addState, peerIDs []netplay.PeerID) *playerSt
 	}
 	if best != nil {
 		w.addAddThreat(a, best, 1)
+		a.aggroPeer = best.peerID
 	}
 	return best
 }

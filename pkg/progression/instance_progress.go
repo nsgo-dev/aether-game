@@ -63,7 +63,7 @@ func computeLockoutID(name, weekKey string) uint32 {
 }
 
 func (p *Profile) initInstanceState(now time.Time) {
-	wk := WeeklyCycleKey(now)
+	wk := data.LockoutCycleKey(now)
 	if p.Instance.LockoutCycle == "" {
 		p.Instance.LockoutCycle = wk
 	}
@@ -88,14 +88,14 @@ func (p *Profile) normalizeKeystone() {
 	}
 }
 
-// EnsureInstanceCycle resets weekly Raid lockouts and Weekly Vault claims when the UTC ISO week advances.
+// EnsureInstanceCycle resets weekly Raid lockouts and Weekly Vault claims when now has passed the configured weekly reset (data.LockoutResetWeekday at data.LockoutResetHourUTC UTC) after the cycle the lockouts were recorded in. Cycles only move forward: a clock that reads an earlier cycle than the saved one (a restart with a skewed clock, a profile loaded with the wall clock while the simulation runs on an injected one) keeps the saved lockouts instead of handing out a fresh week.
 func (p *Profile) EnsureInstanceCycle(now time.Time) bool {
-	wk := WeeklyCycleKey(now)
+	wk := data.LockoutCycleKey(now)
 	if p.Instance.LockoutCycle == "" {
 		p.initInstanceState(now)
 		return false
 	}
-	if p.Instance.LockoutCycle == wk {
+	if wk <= p.Instance.LockoutCycle {
 		p.initInstanceState(now)
 		return false
 	}
@@ -163,6 +163,34 @@ func KeystoneUpgradeLevels(elapsedSec, limitSec float64) uint8 {
 	default:
 		return 1
 	}
+}
+
+// Keystone reward scaling: every level above the +2 minimum adds KeystoneGoldPerLevel gold and one aether shard per KeystoneLevelsPerShard levels on top of the Mythic+ boss reward; an over-time run pays half of that bonus.
+const (
+	KeystoneGoldPerLevel   = 30
+	KeystoneLevelsPerShard = 2
+)
+
+// KeystoneRewardBonus returns the extra gold and aether shards a finished keystone run at level pays each participant.
+func KeystoneRewardBonus(level uint8, timed bool) (gold, shards int) {
+	above := int(min(max(level, MinKeystoneLevel), MaxKeystoneLevel) - MinKeystoneLevel)
+	gold = above * KeystoneGoldPerLevel
+	shards = above / KeystoneLevelsPerShard
+	if !timed {
+		gold /= 2
+		shards /= 2
+	}
+	return gold, shards
+}
+
+// GrantKeystoneRewardBonus credits KeystoneRewardBonus for a run at level to the profile and returns what was granted.
+func (p *Profile) GrantKeystoneRewardBonus(level uint8, timed bool) (gold, shards int) {
+	gold, shards = KeystoneRewardBonus(level, timed)
+	gold = p.CreditGold(gold)
+	if shards > 0 {
+		p.AddBagItemOrMail("aether-shard", shards, "史诗钥石", "钥石层数奖励补发")
+	}
+	return gold, shards
 }
 
 // CompleteKeystone settles the owner's keystone after its run at runLevel finished: upgrade > 0 raises the key by that many levels from runLevel (capped at +15) and records the timed level, upgrade == 0 (over time) depletes it one level from runLevel (floored at +2). Either way the key moves to nextWing. Returns the new keystone level.

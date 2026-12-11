@@ -1,10 +1,13 @@
 package sim
 
 import (
+	"fmt"
 	"math"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/stats"
 )
 
@@ -97,6 +100,59 @@ func (w *World) addCombatThreat(p *playerState, amount float64) {
 	scaled := int32(math.Round(amount * p.classDef.ThreatMultiplier))
 	if scaled > 0 {
 		p.threat += scaled
+	}
+}
+
+// pickThreatTarget applies the aggro rule every threat-table enemy (wild monsters, melee adds) shares with the boss (pickBossTarget): the enemy attacks its highest-threat valid player, but the player it is already attacking (cur) keeps aggro until someone's threat is over meleeOTRatio (110%) of cur's while within meleeOTRange of the enemy at (ex, ez), or over rangedOTRatio (130%) from farther away. Equal threats go to the lower peer ID so the choice never depends on map order. Returns nil when no valid player has threat.
+func (w *World) pickThreatTarget(threat map[netplay.PeerID]float64, cur netplay.PeerID, ex, ez float32, valid func(*playerState) bool) *playerState {
+	var best *playerState
+	bestVal := 0.0
+	for peer, th := range threat {
+		if th <= 0 {
+			continue
+		}
+		p := w.players[peer]
+		if p == nil || !valid(p) {
+			continue
+		}
+		if best == nil || th > bestVal || (th == bestVal && p.peerID < best.peerID) {
+			best, bestVal = p, th
+		}
+	}
+	if best == nil || best.peerID == cur {
+		return best
+	}
+	holder := w.players[cur]
+	if holder == nil || !valid(holder) || threat[cur] <= 0 {
+		return best
+	}
+	ratio := rangedOTRatio
+	if math.Hypot(float64(best.x-ex), float64(best.z-ez)) <= meleeOTRange {
+		ratio = meleeOTRatio
+	}
+	if bestVal <= threat[cur]*ratio {
+		return holder
+	}
+	return best
+}
+
+// addWildHealThreat gives healer threat on every open-world monster already fighting target (target is on its threat table and it is not evading home), the way a heal draws the attention of the enemies engaged with the healed ally. Monsters that are not engaged with target gain nothing.
+func (w *World) addWildHealThreat(healer, target *playerState, amount float64) {
+	if w.zone != protocol.ZoneHub || healer == nil || target == nil || amount <= 0 {
+		return
+	}
+	mult := healer.classDef.ThreatMultiplier
+	if mult <= 0 {
+		mult = 1.0
+	}
+	for _, m := range w.wildMobs {
+		if m.respawnTicks > 0 || m.aiState == protocol.MobAIEvade || m.sheet.Value("health") <= 0 {
+			continue
+		}
+		if m.threat[target.peerID] <= 0 {
+			continue
+		}
+		m.threat[healer.peerID] += amount * mult
 	}
 }
 
@@ -205,6 +261,7 @@ func (w *World) applyDirectHeal(
 	if actual > 0 {
 		w.addCombatThreat(healer, float64(actual)*0.45)
 		w.addHealThreat(healer, float64(actual)*0.45)
+		w.addWildHealThreat(healer, target, float64(actual)*0.45)
 	}
 	if target.combatTicks > 0 || w.zone == protocol.ZoneDungeon {
 		w.markInCombat(healer)
@@ -302,4 +359,16 @@ func (w *World) computePlayerThreatPct(p *playerState) (pct uint8, hasAggro, hig
 	pct = uint8(math.Round(ratio))
 	highWarn = pct >= 85 && p.classIdx != 0
 	return pct, false, highWarn
+}
+
+// skillUpgradeFailNotice explains why upgrading skill slot (0-based) was refused: an unknown slot, a skill already at MaxSkillRank, or the exact Gold and Aether Shards still missing for the next rank.
+func skillUpgradeFailNotice(prof *progression.Profile, slot int, label string, rank int) string {
+	if label == "" {
+		return fmt.Sprintf("技能槽位 %d 不存在", slot+1)
+	}
+	if rank >= progression.MaxSkillRank {
+		return fmt.Sprintf("%s 已达最高等级 Lv.%d", label, progression.MaxSkillRank)
+	}
+	gold, shards := prof.SkillUpgradeCost(slot)
+	return fmt.Sprintf("升级 %s 至 Lv.%d 需要 %d 金币与 %d 以太碎片（当前 %d 金币 / %d 碎片）", label, rank+1, gold, shards, prof.Gold, prof.Bag.Count("aether-shard"))
 }

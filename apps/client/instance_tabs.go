@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/bits"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -23,6 +24,20 @@ func wingClearStats(prof *protocol.ProfileUpdate, wingIdx, diff int) (clears, be
 		return prof.InstanceProgress.WingClearsMPlus[wingIdx], prof.InstanceProgress.WingBestMPlus[wingIdx]
 	}
 	return 0, 0
+}
+
+// lockoutResetCountdown formats the time left until the next weekly lockout reset (data.NextLockoutReset) as days, hours and minutes.
+func lockoutResetCountdown(now time.Time) string {
+	left := data.NextLockoutReset(now).Sub(now)
+	mins := int(left.Minutes())
+	if left > time.Duration(mins)*time.Minute {
+		mins++
+	}
+	d, h, m := mins/(24*60), mins/60%24, mins%60
+	if d > 0 {
+		return fmt.Sprintf("%d 天 %d 小时 %d 分后重置", d, h, m)
+	}
+	return fmt.Sprintf("%d 小时 %d 分后重置", h, m)
 }
 
 func raidBossMaskForDiff(prof *protocol.ProfileUpdate, diff uint8) uint8 {
@@ -167,8 +182,8 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 							if kl < progression.MinKeystoneLevel {
 								kl = selectedKeystoneFromProfile(a.profileSig.Get())
 							}
-							labels := data.AffixLabels(data.ActiveAffixesForRun(data.DiffMythicPlus, kl))
-							return "激活词缀：" + strings.Join(labels, " · ")
+							labels := data.AffixLabels(data.ActiveAffixesForRun(data.DiffMythicPlus, kl, data.AffixWeekIndex(time.Now())))
+							return "本周词缀：" + strings.Join(labels, " · ")
 						},
 						Style: core.Style{Color: core.RGB(0x92400e), FontSize: 10.5, FontWeight: core.FontWeightBold},
 					},
@@ -729,11 +744,15 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 								Children: []core.Node{
 									core.Text{Content: "团队副本 · 本周进度锁", Style: core.Style{Color: core.RGB(0x5b21b6), FontSize: 13, FontWeight: core.FontWeightBold}},
 									core.Text{
+										TestID: "raid-lockout-reset",
 										ContentFunc: func() string {
+											// Subscribing to the HUD model re-evaluates the countdown whenever a new snapshot changes the HUD, so it stays current while the panel is open.
+											_ = a.hud.Get()
+											reset := lockoutResetCountdown(time.Now())
 											if prof := a.profileSig.Get(); prof != nil && prof.InstanceProgress != nil {
-												return fmt.Sprintf("进度 ID #%d", prof.InstanceProgress.RaidLockoutID)
+												return fmt.Sprintf("进度 ID #%d · %s", prof.InstanceProgress.RaidLockoutID, reset)
 											}
-											return "进度 ID #--"
+											return "进度 ID #-- · " + reset
 										},
 										Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
 									},

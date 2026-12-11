@@ -1,5 +1,10 @@
 package data
 
+import (
+	"fmt"
+	"time"
+)
+
 // Instance catalog layout constants shared by simulation, progression, and client UI.
 const (
 	FivePlayerWingCount = 3 // Wings 0..2: 5-Player Dungeons
@@ -19,9 +24,99 @@ const (
 
 // Mythic+ weekly affix bitmask flags.
 const (
-	AffixEnrage    uint8 = 1 << 0 // 狂暴: 首领血量低于 30% 时伤害 +30%
-	AffixExplosive uint8 = 1 << 1 // 易爆: 周期性刷出易爆虚空珠，未转火击破将引爆全团
-	AffixFortified uint8 = 1 << 2 // 坚韧: 小怪与晶柱生命 +35%，首领施法更快
+	AffixEnrage    uint8 = 1 << 0 // Frenzied (怒潮): boss phase 3 deals +30% damage
+	AffixExplosive uint8 = 1 << 1 // Volatile (动荡): unstable orbs spawn from phase 2 and detonate on the party unless killed
+	AffixFortified uint8 = 1 << 2 // Hardened (硬化): adds and crystals +35% health, the boss casts faster
+	AffixTempest   uint8 = 1 << 3 // Tempest (风暴): every TempestPulseSec a storm gust hits every player for TempestPulsePct of max health
+	// AffixCount is the number of distinct Mythic+ affixes in the weekly rotation.
+	AffixCount = 4
+)
+
+// Tempest affix tuning: the gust period in seconds and the share of each player's max health it deals (before difficulty scaling and damage taken).
+const (
+	TempestPulseSec = 15.0
+	TempestPulsePct = 0.05
+)
+
+// AffixRotation is the weekly Mythic+ affix schedule. Week w (AffixWeekIndex) uses row w % len(AffixRotation): a keystone at +2 or higher gets the first affix, +5 adds the second and +9 the third. Every affix leads one week of the four-week cycle.
+var AffixRotation = [AffixCount][3]uint8{
+	{AffixEnrage, AffixExplosive, AffixFortified},
+	{AffixFortified, AffixTempest, AffixEnrage},
+	{AffixExplosive, AffixEnrage, AffixTempest},
+	{AffixTempest, AffixFortified, AffixExplosive},
+}
+
+// Keystone levels at which the second and third weekly affixes join the run.
+const (
+	AffixSecondKeyLevel uint8 = 5
+	AffixThirdKeyLevel  uint8 = 9
+)
+
+// Weekly reset schedule shared by raid lockouts, the Mythic+ affix rotation and the weekly vaults: every week resets at LockoutResetWeekday LockoutResetHourUTC:00 UTC.
+const (
+	LockoutResetWeekday = time.Wednesday
+	LockoutResetHourUTC = 4
+)
+
+// lockoutEpoch is a Monday 00:00 UTC; week indexes count whole reset weeks since the first reset after it.
+var lockoutEpoch = time.Date(2024, time.January, 1, 0, 0, 0, 0, time.UTC)
+
+// lockoutResetOffset is how far after Monday 00:00 UTC the weekly reset happens.
+func lockoutResetOffset() time.Duration {
+	days := (int(LockoutResetWeekday) + 6) % 7 // Monday = 0
+	return time.Duration(days)*24*time.Hour + time.Duration(LockoutResetHourUTC)*time.Hour
+}
+
+// LockoutCycleKey names the weekly reset cycle containing now ("2026-W50"): the ISO week of now shifted back by the reset offset, so the key changes exactly at LockoutResetWeekday LockoutResetHourUTC:00 UTC. Keys of later cycles sort after earlier ones.
+func LockoutCycleKey(now time.Time) string {
+	year, week := now.UTC().Add(-lockoutResetOffset()).ISOWeek()
+	return fmt.Sprintf("%04d-W%02d", year, week)
+}
+
+// AffixWeekIndex is the number of whole weekly reset cycles between the epoch and now; it drives the Mythic+ affix rotation.
+func AffixWeekIndex(now time.Time) int {
+	d := now.UTC().Add(-lockoutResetOffset()).Sub(lockoutEpoch)
+	if d < 0 {
+		return 0
+	}
+	return int(d / (7 * 24 * time.Hour))
+}
+
+// NextLockoutReset returns the first weekly reset strictly after now.
+func NextLockoutReset(now time.Time) time.Time {
+	week := AffixWeekIndex(now)
+	next := lockoutEpoch.Add(lockoutResetOffset()).Add(time.Duration(week+1) * 7 * 24 * time.Hour)
+	for !next.After(now) {
+		next = next.Add(7 * 24 * time.Hour)
+	}
+	return next
+}
+
+// PvP rating seasons: season n runs from PvPSeasonEpoch + n*PvPSeasonLengthDays days, and a new season resets every character's arena rating and season record.
+const PvPSeasonLengthDays = 28
+
+// PvPSeasonEpoch is the start of PvP season 1.
+var PvPSeasonEpoch = time.Date(2026, time.January, 7, 4, 0, 0, 0, time.UTC)
+
+// PvPSeasonID returns the 1-based PvP season number containing now (season 1 for any time before the epoch).
+func PvPSeasonID(now time.Time) uint16 {
+	d := now.UTC().Sub(PvPSeasonEpoch)
+	if d < 0 {
+		return 1
+	}
+	return uint16(d/(PvPSeasonLengthDays*24*time.Hour)) + 1
+}
+
+// PvPSeasonEnd returns when season id ends (the start of the next season).
+func PvPSeasonEnd(id uint16) time.Time {
+	return PvPSeasonEpoch.Add(time.Duration(max(1, int(id))) * PvPSeasonLengthDays * 24 * time.Hour)
+}
+
+// Raid encounter rules. Every raid boss carries coordination mechanics (soaks, interrupt chains, orbs to kill); each one the raid fails adds a Rift Fracture stack, and at RaidFractureLimit stacks the boss casts Rift Collapse, killing every raider, so ignoring a coordination mechanic wipes the pull. A wipe resets the stacks with the encounter. After the hard enrage timer a raid boss also pulses Annihilation every HardEnragePulseSec whose n-th pulse deals n times HardEnragePulsePct of every raider's max health (the fourth pulse is lethal), so a raid that cannot kill the boss in time always wipes.
+const (
+	RaidFractureLimit  = 3
+	HardEnragePulseSec = 2.0
+	HardEnragePulsePct = 0.25
 )
 
 // DifficultyDef describes tuning and presentation for one instance difficulty tier.
@@ -80,7 +175,7 @@ var DifficultyCatalog = [DifficultyCount]DifficultyDef{
 		DamageMult: 1.85,
 		RewardMult: 3.10,
 		EnrageMult: 0.68,
-		Summary:    "钥石层数 (+2~+15) · 激活周词缀（狂暴/易爆/坚韧）",
+		Summary:    "钥石层数 (+2~+15) · 每周轮换词缀（怒潮/动荡/硬化/风暴）",
 		AccentRGB:  0xb45309,
 	},
 }
@@ -93,35 +188,39 @@ func DifficultyByID(diff uint8) DifficultyDef {
 	return DifficultyCatalog[0]
 }
 
-// ActiveAffixesForRun computes the active affix bitmask for a difficulty and M+ keystone level.
-func ActiveAffixesForRun(diff, keyLevel uint8) uint8 {
+// ActiveAffixesForRun computes the active affix bitmask for a difficulty and M+ keystone level in rotation week (AffixWeekIndex of the server date).
+func ActiveAffixesForRun(diff, keyLevel uint8, week int) uint8 {
 	if diff != DiffMythicPlus {
 		return 0
 	}
 	if keyLevel < 2 {
 		keyLevel = 2
 	}
-	mask := AffixEnrage
-	if keyLevel >= 5 {
-		mask |= AffixExplosive
+	row := AffixRotation[((week%AffixCount)+AffixCount)%AffixCount]
+	mask := row[0]
+	if keyLevel >= AffixSecondKeyLevel {
+		mask |= row[1]
 	}
-	if keyLevel >= 9 {
-		mask |= AffixFortified
+	if keyLevel >= AffixThirdKeyLevel {
+		mask |= row[2]
 	}
 	return mask
 }
 
-// AffixSummary formats active affix bits into concise Chinese pill labels.
+// AffixLabels formats active affix bits into concise Chinese pill labels.
 func AffixLabels(mask uint8) []string {
 	var out []string
 	if mask&AffixEnrage != 0 {
-		out = append(out, "狂暴")
+		out = append(out, "怒潮")
 	}
 	if mask&AffixExplosive != 0 {
-		out = append(out, "易爆")
+		out = append(out, "动荡")
 	}
 	if mask&AffixFortified != 0 {
-		out = append(out, "坚韧")
+		out = append(out, "硬化")
+	}
+	if mask&AffixTempest != 0 {
+		out = append(out, "风暴")
 	}
 	return out
 }

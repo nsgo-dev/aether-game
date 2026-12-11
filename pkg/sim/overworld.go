@@ -56,6 +56,7 @@ type wildMobState struct {
 	threat       map[netplay.PeerID]float64
 	fixatePeer   netplay.PeerID
 	fixateTicks  int
+	aggroPeer    netplay.PeerID // player the monster is attacking; keeps aggro until out-threatened past the OT ratio (pickThreatTarget)
 	// targetPeer is the player the AI picked to attack on its last full tick (0 = none); snapshots publish it for the target-of-target frame.
 	targetPeer netplay.PeerID
 }

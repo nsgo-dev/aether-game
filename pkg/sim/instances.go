@@ -8,6 +8,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/stats"
 )
 
 const (
@@ -273,4 +274,126 @@ func (w *World) detonateExplosiveOrb(a *addState, peerIDs []netplay.PeerID) {
 		Value:    int32(dmg),
 		Label:    "易爆虚空珠引爆!",
 	})
+	w.onCoordinationFailure(a.name)
+}
+
+// riftFractureStat is the boss-sheet counter of coordination failures in the current raid pull. It lives on the boss sheet, which resetEncounter rebuilds, so a wipe or re-pull always starts from zero.
+const riftFractureStat = "rift_fracture"
+
+// riftFractures returns the Rift Fracture stacks of the current raid pull.
+func (w *World) riftFractures() int {
+	if w.boss.sheet == nil || !w.boss.sheet.Has(riftFractureStat) {
+		return 0
+	}
+	return int(w.boss.sheet.Value(riftFractureStat))
+}
+
+// onCoordinationFailure records a failed raid coordination mechanic (an unsoaked stack, an uninterrupted interrupt cast, an orb left to detonate): it adds one Rift Fracture stack, and the data.RaidFractureLimit-th stack makes the boss cast Rift Collapse, killing every raider. 5-player dungeons keep their per-mechanic penalties only.
+func (w *World) onCoordinationFailure(mechanic string) {
+	if w.zone != protocol.ZoneDungeon || w.encounterState != protocol.EncounterActive || !w.currentEncounter().IsRaid || w.boss.sheet == nil || w.boss.sheet.Value("health") <= 0 {
+		return
+	}
+	if !w.boss.sheet.Has(riftFractureStat) {
+		if err := w.boss.sheet.Define(stats.Def{Name: riftFractureStat}); err != nil {
+			return
+		}
+	}
+	n := w.riftFractures() + 1
+	_ = w.boss.sheet.SetBase(riftFractureStat, float64(n))
+	if n < data.RaidFractureLimit {
+		w.emitEvent(protocol.CombatEvent{
+			Kind:     protocol.EventPhaseChange,
+			TargetID: BossEntityID,
+			ToX:      w.boss.x,
+			ToZ:      w.boss.z,
+			Value:    int32(n),
+			Label:    fmt.Sprintf("裂隙震荡 %d/%d：%s 处理失败", n, data.RaidFractureLimit, mechanic),
+		})
+		return
+	}
+	w.emitEvent(protocol.CombatEvent{
+		Kind:     protocol.EventPhaseChange,
+		TargetID: BossEntityID,
+		ToX:      w.boss.x,
+		ToZ:      w.boss.z,
+		Value:    int32(n),
+		Label:    "裂隙崩塌！团队机制失败过多，全团覆灭",
+	})
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if hp := p.sheet.Value("health"); hp > 0 {
+			w.killPlayerUnavoidably(p, hp, "裂隙崩塌")
+		}
+	}
+}
+
+// killPlayerUnavoidably removes amount health from p, ignoring dodge, shields and damage taken (raid-wide wipe mechanics), and reports the hit.
+func (w *World) killPlayerUnavoidably(p *playerState, amount float64, label string) {
+	if amount <= 0 {
+		return
+	}
+	hp := p.sheet.Value("health")
+	dealt := math.Min(hp, math.Round(amount))
+	_ = p.sheet.SetBase("health", hp-dealt)
+	p.damageTaken += int32(dealt)
+	w.markInCombat(p)
+	w.emitEvent(protocol.CombatEvent{
+		Kind:     protocol.EventPlayerHit,
+		TargetID: uint32(p.peerID),
+		FromX:    w.boss.x,
+		FromZ:    w.boss.z,
+		ToX:      p.x,
+		ToZ:      p.z,
+		Value:    int32(dealt),
+		Label:    label,
+	})
+}
+
+// stepEncounterPressure runs the timed encounter rules that do not belong to the boss rotation: the raid hard-enrage Annihilation pulse and the Mythic+ Tempest affix gust.
+func (w *World) stepEncounterPressure(peerIDs []netplay.PeerID) {
+	if w.zone != protocol.ZoneDungeon || w.encounterState != protocol.EncounterActive {
+		return
+	}
+	if w.boss.enraged && w.currentEncounter().IsRaid {
+		since := int(w.encounterTicks) - w.secToTicks(w.bossEnrageLimitSec())
+		if pulse := w.secToTicks(data.HardEnragePulseSec); since >= 0 && since%pulse == 0 {
+			// Pulse n hits for n times the base share, so the fourth pulse is lethal no matter how much healing the raid brings.
+			pct := data.HardEnragePulsePct * float64(since/pulse+1)
+			for _, id := range peerIDs {
+				p := w.players[id]
+				if p.sheet.Value("health") > 0 {
+					w.killPlayerUnavoidably(p, p.maxHealth*pct, "湮灭脉冲")
+				}
+			}
+		}
+	}
+	if w.affixMask&data.AffixTempest != 0 {
+		if gust := w.secToTicks(data.TempestPulseSec); w.encounterTicks > 0 && int(w.encounterTicks)%gust == 0 {
+			for _, id := range peerIDs {
+				p := w.players[id]
+				if p.sheet.Value("health") > 0 {
+					w.damagePlayerFrom(p, p.maxHealth*data.TempestPulsePct, w.boss.x, w.boss.z, "风暴词缀")
+				}
+			}
+			w.emitEvent(protocol.CombatEvent{
+				Kind:     protocol.EventPhaseChange,
+				TargetID: BossEntityID,
+				ToX:      w.boss.x,
+				ToZ:      w.boss.z,
+				Label:    "风暴词缀：狂风席卷全队",
+			})
+		}
+	}
+}
+
+// clearEncounterDebuffs removes every harmful effect from p, so a wipe reset or re-pull starts without the last pull's curses, burns or sunder stacks.
+func (w *World) clearEncounterDebuffs(p *playerState) {
+	if p != nil && p.sheet != nil {
+		p.sheet.RemoveEffectsByTag("status.debuff")
+	}
+}
+
+// runAffixes is the Mythic+ affix mask of a run at diff and keystone level key in this week of the server clock's affix rotation.
+func (w *World) runAffixes(diff, key uint8) uint8 {
+	return data.ActiveAffixesForRun(diff, key, data.AffixWeekIndex(w.now()))
 }

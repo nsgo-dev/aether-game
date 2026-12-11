@@ -214,34 +214,24 @@ func (w *World) pickWildMobTarget(m *wildMobState, peerIDs []netplay.PeerID) *pl
 	// 1. Respect active Tank taunt fixate.
 	if m.fixateTicks > 0 && m.fixatePeer != 0 {
 		if p, ok := w.players[m.fixatePeer]; ok && validPlayer(p) {
+			m.aggroPeer = p.peerID
 			return p
 		}
 	}
 
-	// 2. Highest threat player in combat table (within generous pursuit range).
+	// 2. Highest threat player in combat table (within generous pursuit range), with the 110% melee / 130% ranged pull threshold against the current target.
 	if len(m.threat) > 0 {
 		leashPlus := float32(m.leashRange() + 4.0)
 		leashPlusSq := leashPlus * leashPlus
-		var bestThreat *playerState
-		bestVal := 0.0
-		for peer, th := range m.threat {
-			if th <= 0 {
-				continue
-			}
-			p, ok := w.players[peer]
-			if !ok || !validPlayer(p) {
-				continue
+		inReach := func(p *playerState) bool {
+			if !validPlayer(p) {
+				return false
 			}
 			dx, dz := p.x-m.camp.X, p.z-m.camp.Z
-			if dx*dx+dz*dz > leashPlusSq {
-				continue
-			}
-			if th > bestVal {
-				bestVal = th
-				bestThreat = p
-			}
+			return dx*dx+dz*dz <= leashPlusSq
 		}
-		if bestThreat != nil {
+		if bestThreat := w.pickThreatTarget(m.threat, m.aggroPeer, m.x, m.z, inReach); bestThreat != nil {
+			m.aggroPeer = bestThreat.peerID
 			return bestThreat
 		}
 	}
@@ -268,6 +258,7 @@ func (w *World) beginWildMobEvade(m *wildMobState) {
 	m.castTotal = 0
 	m.fixatePeer = 0
 	m.fixateTicks = 0
+	m.aggroPeer = 0
 	m.enraged = false
 	clear(m.threat)
 }

@@ -266,3 +266,106 @@ func TestLegacyFreelyChosenKeystoneIsNotOwned(t *testing.T) {
 		t.Fatalf("a save with only a freely chosen SelectedKeyLevel must not grant a keystone, got %d", restored.ActiveKeystoneLevel())
 	}
 }
+
+func lockEverything(p *progression.Profile) {
+	p.Instance.RaidBossMask[0] = 0b111
+	p.Instance.DungeonLockMask = 0b11
+	p.Instance.RaidChestClaimed = true
+	p.Instance.DungeonVaultClaimed = true
+	p.Instance.WeeklyClears = 3
+	p.Instance.RaidResetsUsed = 1
+}
+
+// Lockouts roll over exactly at the configured weekly reset (Wednesday 04:00 UTC), never earlier, never backwards when the clock goes back, and survive a SQLite store reopen.
+func TestLockoutsResetAtTheConfiguredHourAndPersistAcrossRestart(t *testing.T) {
+	bundle, p := newInstanceTestProfile(t)
+	reset := data.NextLockoutReset(time.Date(2099, time.March, 1, 0, 0, 0, 0, time.UTC))
+	if reset.Weekday() != data.LockoutResetWeekday || reset.Hour() != data.LockoutResetHourUTC || reset.Minute() != 0 {
+		t.Fatalf("reset at %v, want %v %02d:00 UTC", reset, data.LockoutResetWeekday, data.LockoutResetHourUTC)
+	}
+	if data.LockoutCycleKey(reset.Add(-time.Second)) == data.LockoutCycleKey(reset) {
+		t.Fatal("the cycle key must change exactly at the reset")
+	}
+	if data.LockoutCycleKey(reset) != data.LockoutCycleKey(reset.Add(7*24*time.Hour-time.Second)) {
+		t.Fatal("the cycle key must hold for the whole week after a reset")
+	}
+
+	p.EnsureInstanceCycle(reset.Add(-48 * time.Hour))
+	lockEverything(p)
+	firstID := p.Instance.LockoutID
+	if p.EnsureInstanceCycle(reset.Add(-time.Minute)) || p.Instance.RaidBossMask[0] == 0 {
+		t.Fatal("lockouts reset before the weekly reset hour")
+	}
+	if !p.EnsureInstanceCycle(reset) {
+		t.Fatal("lockouts did not reset at the weekly reset")
+	}
+	in := p.Instance
+	if in.RaidBossMask != [4]uint8{} || in.DungeonLockMask != 0 || in.RaidChestClaimed || in.DungeonVaultClaimed || in.WeeklyClears != 0 || in.RaidResetsUsed != 0 || in.LockoutID == firstID {
+		t.Fatalf("weekly reset left state behind: %+v", in)
+	}
+
+	// A clock that steps back across the reset must not hand out a second reset when it comes forward again.
+	lockEverything(p)
+	if p.EnsureInstanceCycle(reset.Add(-time.Hour)) || p.Instance.RaidBossMask[0] == 0 {
+		t.Fatal("a backwards clock reset or reopened the lockout")
+	}
+	if p.EnsureInstanceCycle(reset.Add(time.Hour)) || p.Instance.RaidBossMask[0] == 0 {
+		t.Fatal("returning to the current week must not reset the lockout again")
+	}
+
+	path := t.TempDir() + "/lockouts.db"
+	store, err := progression.OpenSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("OpenSQLiteStore: %v", err)
+	}
+	if err := store.Save(p.Snapshot()); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	reopened, err := progression.OpenSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer reopened.Close()
+	snap, ok, err := reopened.Load(p.Name)
+	if err != nil || !ok {
+		t.Fatalf("Load after reopen: ok=%v err=%v", ok, err)
+	}
+	back, err := progression.NewProfile(bundle, p.Name, 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	if err := back.Restore(snap); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if back.Instance != p.Instance {
+		t.Fatalf("lockouts changed across a store restart:\n got %+v\nwant %+v", back.Instance, p.Instance)
+	}
+	if back.EnsureInstanceCycle(reset.Add(24*time.Hour)) || !back.EnsureInstanceCycle(reset.Add(7*24*time.Hour)) {
+		t.Fatal("the restored lockout must hold for the rest of its week and reset at the next one")
+	}
+}
+
+func TestKeystoneRewardBonusRisesWithLevelAndHalvesWhenDepleted(t *testing.T) {
+	_, p := newInstanceTestProfile(t)
+	if g, s := progression.KeystoneRewardBonus(progression.MinKeystoneLevel, true); g != 0 || s != 0 {
+		t.Fatalf("+2 bonus %d/%d, want none above the base Mythic+ reward", g, s)
+	}
+	g, s := progression.KeystoneRewardBonus(12, true)
+	if g != 10*progression.KeystoneGoldPerLevel || s != 5 {
+		t.Fatalf("+12 timed bonus %d gold/%d shards", g, s)
+	}
+	if lg, ls := progression.KeystoneRewardBonus(12, false); lg != g/2 || ls != s/2 {
+		t.Fatalf("+12 over-time bonus %d/%d, want half of %d/%d", lg, ls, g, s)
+	}
+	if g15, _ := progression.KeystoneRewardBonus(99, true); g15 != 13*progression.KeystoneGoldPerLevel {
+		t.Fatalf("levels past +15 must clamp, got %d gold", g15)
+	}
+	gold0, shards0 := p.Gold, p.Bag.Count("aether-shard")
+	gotG, gotS := p.GrantKeystoneRewardBonus(12, true)
+	if gotG != g || gotS != s || p.Gold != gold0+g || p.Bag.Count("aether-shard") != shards0+s {
+		t.Fatalf("granted %d/%d, profile %d->%d gold %d->%d shards", gotG, gotS, gold0, p.Gold, shards0, p.Bag.Count("aether-shard"))
+	}
+}

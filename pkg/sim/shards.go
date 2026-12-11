@@ -264,7 +264,7 @@ func (w *World) HubPreview(peer netplay.PeerID) (difficulty, keystone, affixes u
 	if difficulty == data.DiffMythicPlus && p.profile != nil {
 		keystone = p.profile.ActiveKeystoneLevel()
 	}
-	return difficulty, keystone, data.ActiveAffixesForRun(difficulty, keystone), true
+	return difficulty, keystone, w.runAffixes(difficulty, keystone), true
 }
 
 // beginActor records p as the player whose action is being handled. In a hub shard it also loads p's own difficulty choice into the room-wide run fields that the dungeon entry paths read; the returned function restores the neutral hub values, so one player's choice never leaks into another player's run.

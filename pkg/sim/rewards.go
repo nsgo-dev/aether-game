@@ -238,7 +238,7 @@ func (w *World) configureRun(leader *playerState, wing uint8) {
 			}
 		}
 	}
-	w.affixMask = data.ActiveAffixesForRun(w.difficulty, w.keystoneLevel)
+	w.affixMask = w.runAffixes(w.difficulty, w.keystoneLevel)
 }
 
 // abandonKeystoneRun depletes the owner's keystone when an unfinished keystone run is left (recall, new instance, difficulty change, or the owner disconnecting).
