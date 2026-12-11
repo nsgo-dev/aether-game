@@ -223,7 +223,9 @@ func TestLootOwnerLockAllowsPartyAndReleasesAfterTimeout(t *testing.T) {
 	if len(w.lootDrops) != 1 {
 		t.Fatal("a non-party player must not loot the killer's drop during the owner lock")
 	}
-	killer.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: "Ally"}}}
+	// A real party lists each other as human members on both rosters.
+	killer.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: "Ally", Human: true}}}
+	ally.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: "Killer", Human: true}}}
 	rubies := ally.profile.Bag.Count("gem-ruby") + ally.profile.Bank.Count("gem-ruby")
 	w.ApplyCommand(ally.peerID, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
 	if len(w.lootDrops) != 0 || ally.profile.Bag.Count("gem-ruby")+ally.profile.Bank.Count("gem-ruby") != rubies+1 {

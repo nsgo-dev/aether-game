@@ -233,6 +233,32 @@ func TestKeystoneTimedClearUpgradesAndRetryPaysNothing(t *testing.T) {
 	}
 }
 
+// Retry (InputFlagRestart) after a won fight must not re-open a boss the kill just locked, or a keystone run that already settled: each re-kill would pay locked-kill shards and boss-kill quest credit again.
+func TestRetryRefusedOnLockedBossAndSettledKeystone(t *testing.T) {
+	const leader netplay.PeerID = 1
+	restart := func(w *World) {
+		w.ApplyInput(leader, protocol.Input{Flags: protocol.InputFlagRestart})
+		w.Step()
+	}
+
+	w := newLeaderTestWorld(t, leader)
+	enterInstance(w, leader, protocol.InstanceActEnterRaidBase+0*4+data.DiffNormal)
+	forceBossKill(w, nil)
+	restart(w)
+	if w.encounterState != protocol.EncounterVictory {
+		t.Fatal("a raid boss locked by the kill must not be reset for another kill")
+	}
+
+	w = newLeaderTestWorld(t, leader)
+	w.players[leader].profile.GrantKeystone(5, 0)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffMythicPlus)
+	forceBossKill(w, nil)
+	restart(w)
+	if w.encounterState != protocol.EncounterVictory {
+		t.Fatal("a settled keystone run must not be reset for another kill")
+	}
+}
+
 func TestKeystoneOvertimeAndAbandonDeplete(t *testing.T) {
 	const leader netplay.PeerID = 1
 	w := newLeaderTestWorld(t, leader)
@@ -354,8 +380,11 @@ func TestWildKillCreditSharedWithTaggersAndParty(t *testing.T) {
 		p.x, p.z = m.x+3, m.z+3
 	}
 	w.players[farTagger].x = m.x + wildKillCreditRange + 20
+	// A real party lists each other as human members on both rosters.
 	w.players[tagger].profile.CreateParty(0, 0)
-	w.players[tagger].profile.Party.Members = append(w.players[tagger].profile.Party.Members, progression.PartyMemberRecord{Name: w.players[partyMate].name})
+	w.players[tagger].profile.Party.Members = append(w.players[tagger].profile.Party.Members, progression.PartyMemberRecord{Name: w.players[partyMate].name, Human: true})
+	w.players[partyMate].profile.CreateParty(0, 0)
+	w.players[partyMate].profile.Party.Members = append(w.players[partyMate].profile.Party.Members, progression.PartyMemberRecord{Name: w.players[tagger].name, Human: true})
 	m.threat = map[netplay.PeerID]float64{tagger: 40, finisher: 15, farTagger: 30}
 	m.lastAttacker = finisher
 
@@ -372,6 +401,43 @@ func TestWildKillCreditSharedWithTaggersAndParty(t *testing.T) {
 	for _, id := range []netplay.PeerID{bystander, farTagger} {
 		if w.players[id].profile.Gold != gold[id] {
 			t.Fatalf("peer %d must not get credit: gold %d->%d", id, gold[id], w.players[id].profile.Gold)
+		}
+	}
+}
+
+// TestWildKillCreditIgnoresOneSidedAndCompanionLinks covers the leech paths: a stranger named like the tagger's AI companion, and a kicked member whose own roster still lists the tagger, get no share of the kill.
+func TestWildKillCreditIgnoresOneSidedAndCompanionLinks(t *testing.T) {
+	const tagger, namesake, kicked netplay.PeerID = 1, 2, 3
+	w := newLeaderTestWorld(t, tagger, namesake, kicked)
+	m := w.wildMobs[0]
+	for _, p := range w.players {
+		p.x, p.z = m.x+3, m.z+3
+	}
+	tp := w.players[tagger].profile
+	tp.CreateParty(0, 0)
+	// The tagger recruited an AI companion whose display name matches the namesake's character.
+	tp.Party.Members = append(tp.Party.Members, progression.PartyMemberRecord{Name: w.players[namesake].name, Realm: progression.AICompanionRealm})
+	np := w.players[namesake].profile
+	np.CreateParty(0, 0)
+	np.Party.Members = append(np.Party.Members, progression.PartyMemberRecord{Name: w.players[tagger].name, Human: true})
+	// The kicked player's roster still names the tagger, but the tagger's roster no longer names them.
+	kp := w.players[kicked].profile
+	kp.CreateParty(0, 0)
+	kp.Party.Members = append(kp.Party.Members, progression.PartyMemberRecord{Name: w.players[tagger].name, Human: true})
+	m.threat = map[netplay.PeerID]float64{tagger: 40}
+	m.lastAttacker = tagger
+
+	gold := map[netplay.PeerID]int{}
+	for id, p := range w.players {
+		gold[id] = p.profile.Gold
+	}
+	w.awardWildMobKill(m)
+	if w.players[tagger].profile.Gold < gold[tagger]+m.camp.Gold {
+		t.Fatalf("tagger should be credited: gold %d->%d", gold[tagger], w.players[tagger].profile.Gold)
+	}
+	for _, id := range []netplay.PeerID{namesake, kicked} {
+		if w.players[id].profile.Gold != gold[id] {
+			t.Fatalf("peer %d must not leech the kill: gold %d->%d", id, gold[id], w.players[id].profile.Gold)
 		}
 	}
 }

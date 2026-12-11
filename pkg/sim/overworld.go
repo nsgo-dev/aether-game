@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -288,7 +289,10 @@ func (w *World) stepWildMobs(peerIDs []netplay.PeerID, dt float32) {
 					w.awardWildMobKill(m)
 				}
 			}
-			m.respawnTicks = w.secToTicks(wildMobRespawnSecFor(m.camp))
+			// A dead practice bot stays dead until removePracticeBots despawns it with its fight; respawning at full health would make a slow practice match unwinnable.
+			if !isPracticeBot(m) {
+				m.respawnTicks = w.secToTicks(wildMobRespawnSecFor(m.camp))
+			}
 			continue
 		}
 
@@ -323,7 +327,7 @@ func wildMobRespawnSecFor(camp world.MonsterCampDef) float64 {
 	}
 }
 
-// partyLinked reports whether humans a and b are in the same party (either one's active party roster names the other).
+// partyLinked reports whether humans a and b are in the same party: both active rosters must list the other as a human member. A one-sided entry (a stale roster after a kick) or an AI companion record that happens to share a character's name never links two players.
 func partyLinked(a, b *playerState) bool {
 	if a == nil || b == nil || a.profile == nil || b.profile == nil {
 		return false
@@ -332,14 +336,15 @@ func partyLinked(a, b *playerState) bool {
 		if !owner.profile.Party.Active {
 			return false
 		}
+		key := progression.CanonicalName(name)
 		for _, m := range owner.profile.Party.Members {
-			if strings.EqualFold(strings.TrimSpace(m.Name), strings.TrimSpace(name)) {
+			if m.Human && progression.CanonicalName(m.Name) == key {
 				return true
 			}
 		}
 		return false
 	}
-	return has(a, b.name) || has(b, a.name)
+	return has(a, b.name) && has(b, a.name)
 }
 
 // wildKillRecipients returns every human who earns credit for killing m: each player who tagged it (damaged or taunted it, tracked in its threat table, plus the final hitter) and their party members, as long as they are in the room and within wildKillCreditRange of the kill. Sorted by PeerID for deterministic rewards.

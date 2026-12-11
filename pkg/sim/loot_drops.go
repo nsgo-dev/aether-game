@@ -3,7 +3,6 @@ package sim
 import (
 	"fmt"
 	"math"
-	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -46,23 +45,9 @@ func (w *World) canLootDrop(p *playerState, d worldLootDrop) bool {
 	return inSameParty(owner, p)
 }
 
-// inSameParty reports whether a and b list each other (either direction) in their active party rosters.
+// inSameParty reports whether humans a and b are in the same party. It uses the same mutual, human-only roster check as shared kill credit (partyLinked), so a stale one-sided roster or an AI companion record named like a character never grants loot rights or group support.
 func inSameParty(a, b *playerState) bool {
-	if a.profile == nil || b.profile == nil {
-		return false
-	}
-	listed := func(host, guest *playerState) bool {
-		if !host.profile.Party.Active {
-			return false
-		}
-		for _, m := range host.profile.Party.Members {
-			if strings.EqualFold(m.Name, guest.name) {
-				return true
-			}
-		}
-		return false
-	}
-	return listed(a, b) || listed(b, a)
+	return partyLinked(a, b)
 }
 
 // SpawnLootDrop places a glowing ground loot drop at (x, z) in the current zone.

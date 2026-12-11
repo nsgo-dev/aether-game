@@ -167,6 +167,24 @@ func (w *World) runEntryBlock(leader *playerState, wing, diff uint8) string {
 	return fmt.Sprintf("本周已通关 %s（%s），副本已锁定", enc.Name, label)
 }
 
+// restartBlock reports why leader may not reset an encounter that was already won, or "" when it may. Re-fighting a boss whose lockout the kill just set (or a keystone run that already settled) would farm the locked-kill shards and boss-kill quest credit without new content.
+func (w *World) restartBlock(leader *playerState) string {
+	if w.encounterState != protocol.EncounterVictory || leader == nil || leader.profile == nil {
+		return ""
+	}
+	enc := w.bundle.EncounterByIndex(w.encounterIdx)
+	if w.difficulty == data.DiffMythicPlus && !enc.IsRaid {
+		if r := &w.rewards.run; !r.active || r.done {
+			return "钥石挑战已结算，无法重置首领战，请返回主城开启新的挑战"
+		}
+		return ""
+	}
+	if leader.profile.BossLootLocked(enc, w.difficulty) {
+		return "首领已击败并锁定，无法重置战斗再次挑战"
+	}
+	return ""
+}
+
 // notifyRunBlocked tells leader why the run could not start, throttled so a leader standing in a portal is not spammed every tick.
 func (w *World) notifyRunBlocked(leader *playerState, notice string) {
 	if leader == nil || leader.isBot {

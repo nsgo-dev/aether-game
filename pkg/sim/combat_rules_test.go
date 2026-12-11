@@ -287,7 +287,13 @@ func TestOpenWorldGroupSupportOnlyReachesTheParty(t *testing.T) {
 		t.Fatal("Sanctuary shielded a nearby player outside the caster's party in the open world")
 	}
 
-	cleric.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: stranger.name, Class: 0}}}
+	// A one-sided roster entry (a stale party after a kick) is not a party.
+	cleric.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: stranger.name, Class: 0, Human: true}}}
+	w.onAbilityActivated(cleric, "sanctuary-barrier")
+	if stranger.shield != 0 {
+		t.Fatal("Sanctuary shielded a player who does not list the caster in their own party")
+	}
+	stranger.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{{Name: cleric.name, Class: 1, Human: true}}}
 	w.onAbilityActivated(cleric, "sanctuary-barrier")
 	if stranger.shield <= 0 {
 		t.Fatal("Sanctuary did not shield a party member in range")

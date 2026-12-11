@@ -687,6 +687,10 @@ func (w *World) Step() {
 				w.markProfileDirty(p.peerID, "仅队长可重置副本战斗")
 				continue
 			}
+			if notice := w.restartBlock(p); notice != "" {
+				w.markProfileDirty(p.peerID, notice)
+				continue
+			}
 			_ = w.resetEncounter()
 			return
 		}
@@ -1373,7 +1377,7 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 		}
 
 	case data.SkillHealAlly:
-		ally := w.resolveFriendlyTarget(p, peerIDs, false)
+		ally := w.resolveFriendlyTarget(p, peerIDs, false, sk.Range)
 		if ally == nil {
 			return
 		}
@@ -1389,7 +1393,7 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 		}
 
 	case data.SkillDispel:
-		ally := w.resolveFriendlyTarget(p, peerIDs, true)
+		ally := w.resolveFriendlyTarget(p, peerIDs, true, sk.Range)
 		if ally == nil {
 			return
 		}
@@ -1475,7 +1479,20 @@ func (w *World) tryCastSlot(p *playerState, slot uint8, peerIDs []netplay.PeerID
 	p.hasActiveCD = true
 }
 
-func (w *World) resolveFriendlyTarget(p *playerState, peerIDs []netplay.PeerID, preferCursed bool) *playerState {
+func (w *World) resolveFriendlyTarget(p *playerState, peerIDs []netplay.PeerID, preferCursed bool, rng float64) *playerState {
+	// Automatic picks only consider the caster's group within the skill's range: in a hub shard every player on the map is in peerIDs, and a stranger hundreds of meters away must not be chosen (which would make the cast fail out of range). The caster is always a candidate.
+	candidate := func(ally *playerState) bool {
+		if ally == nil || ally.sheet.Value("health") <= 0 {
+			return false
+		}
+		if ally == p {
+			return true
+		}
+		if w.zone == protocol.ZoneHub && !inSameParty(p, ally) {
+			return false
+		}
+		return rng <= 0 || math.Hypot(float64(ally.x-p.x), float64(ally.z-p.z)) <= rng
+	}
 	if preferCursed {
 		if p.allyTarget != 0 {
 			if ally, ok := w.players[p.allyTarget]; ok && ally.sheet.Value("health") > 0 && ally.sheet.HasTag("status.debuff.curse") {
@@ -1484,7 +1501,7 @@ func (w *World) resolveFriendlyTarget(p *playerState, peerIDs []netplay.PeerID, 
 		}
 		for _, id := range peerIDs {
 			ally := w.players[id]
-			if ally.sheet.Value("health") > 0 && ally.sheet.HasTag("status.debuff.curse") {
+			if candidate(ally) && ally.sheet.HasTag("status.debuff.curse") {
 				return ally
 			}
 		}
@@ -1494,16 +1511,15 @@ func (w *World) resolveFriendlyTarget(p *playerState, peerIDs []netplay.PeerID, 
 			return ally
 		}
 	}
-	// Smart-heal fallback: lowest health ratio among alive party members.
+	// Smart-heal fallback: lowest health ratio among alive group members in range.
 	var lowest *playerState
 	lowestRatio := 2.0
 	for _, id := range peerIDs {
 		ally := w.players[id]
-		hp := ally.sheet.Value("health")
-		if hp <= 0 {
+		if !candidate(ally) {
 			continue
 		}
-		ratio := hp / ally.classDef.MaxHealth
+		ratio := ally.sheet.Value("health") / math.Max(1, ally.maxHealth)
 		if lowest == nil || ratio < lowestRatio {
 			lowest = ally
 			lowestRatio = ratio

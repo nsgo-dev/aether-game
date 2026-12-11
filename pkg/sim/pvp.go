@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"fmt"
 	"math"
 	"strings"
@@ -182,7 +183,18 @@ func (w *World) checkPvPDefeat(victim *playerState) {
 	w.finishPvPFight(f, 1-t)
 }
 
-// startPvPFight seats the players of teams into a new fight.
+// pvpEntryBlock reports why p cannot enter a PvP fight right now, or "" when it can. A fight starts every fighter at full health and mana, so a dead player or one still in combat must not be able to start one as a free revive or heal.
+func pvpEntryBlock(p *playerState) string {
+	if p.sheet.Value("health") <= 0 || p.respawnTicks > 0 {
+		return "阵亡状态无法开始 PvP 对局"
+	}
+	if p.combatTicks > 0 {
+		return "战斗中无法开始 PvP 对局，请先脱离战斗"
+	}
+	return ""
+}
+
+// startPvPFight seats the players of teams into a new fight. Callers check pvpEntryBlock for every fighter first.
 func (w *World) startPvPFight(kind progression.PvPKind, matchID uint32, teams [2][]*playerState) *pvpFight {
 	f := &pvpFight{
 		matchID:  matchID,
@@ -200,7 +212,7 @@ func (w *World) startPvPFight(kind progression.PvPKind, matchID uint32, teams [2
 			f.ratings[p.peerID] = p.profile.Realm.ArenaRating
 			p.soc.fight = f
 			p.soc.duelFrom = 0
-			// Both sides start the fight at full health and mana.
+			// Both sides start the fight at full health and mana; every fighter is alive and out of combat (pvpEntryBlock).
 			_ = p.sheet.SetBase("health", p.maxHealth)
 			_ = p.sheet.SetBase("mana", p.maxMana)
 			w.markProfileDirty(p.peerID, fmt.Sprintf("%s开始！击败对手即可获胜（非致命）", pvpKindLabel(kind)))
@@ -260,7 +272,8 @@ func (w *World) finishPvPFight(f *pvpFight, winner int) {
 				p.profile.AddFactionRep(0, 60)
 				p.profile.AddFactionRep(2, 40)
 			}
-			if p.sheet.Value("health") < p.maxHealth*0.3 {
+			// Lift a fighter knocked to the non-lethal floor back to 30%, but never raise a player who actually died (a practice player killed by a bot or a monster): the dead go through the normal graveyard respawn.
+			if hp := p.sheet.Value("health"); hp > 0 && hp < p.maxHealth*0.3 {
 				_ = p.sheet.SetBase("health", p.maxHealth*0.3)
 			}
 			p.profile.EvaluateAchievements()
@@ -284,13 +297,16 @@ func (w *World) abandonPvPFight(p *playerState) {
 	}
 	f.defeated[p.peerID] = true
 	t := f.teamOf(p.peerID)
+	// The leaver takes the loss now (rating, losses, streak): finishPvPFight only pays players still in the fight, so leaving a losing match must not protect the leaver's record. The caller (RemovePlayer) saves the profile right after.
+	p.soc.fight = nil
+	if p.profile != nil {
+		_, _, _ = p.profile.RecordPvPResult(f.kind, false, f.avgRating(1-t), w.pvpTeamLabel(f, 1-t))
+	}
 	for _, id := range f.teams[t] {
 		if !f.defeated[id] && w.players[id] != nil && id != p.peerID {
-			p.soc.fight = nil
 			return
 		}
 	}
-	p.soc.fight = nil
 	w.finishPvPFight(f, 1-t)
 }
 
@@ -370,6 +386,9 @@ func (w *World) startPracticeMatch(p *playerState, kind progression.PvPKind, cou
 	}
 	if w.inTownSafeZone(p) {
 		return fmt.Errorf("请先离开主城安全区再开始陪练赛")
+	}
+	if why := pvpEntryBlock(p); why != "" {
+		return errors.New(why)
 	}
 	f := w.startPvPFight(kind, 0, [2][]*playerState{{p}, nil})
 	lvl := float64(max(1, p.profile.Level))
@@ -460,6 +479,12 @@ func (w *World) challengeDuel(p, target *playerState) string {
 	if p.soc.fight != nil || target.soc.fight != nil {
 		return "你或对方正在进行 PvP 对局"
 	}
+	if why := pvpEntryBlock(p); why != "" {
+		return why
+	}
+	if pvpEntryBlock(target) != "" {
+		return "对方阵亡或正在战斗中，暂时无法切磋"
+	}
 	if math.Hypot(float64(target.x-p.x), float64(target.z-p.z)) > 40 {
 		return "对方距离太远（需在 40 米内）"
 	}
@@ -499,6 +524,14 @@ func (w *World) acceptDuel(p *playerState) {
 	p.soc.duelFrom = 0
 	if from == nil || from.isBot || from.profile == nil || from.soc.fight != nil || p.soc.fight != nil {
 		w.markProfileDirty(p.peerID, "切磋邀请已失效")
+		return
+	}
+	if why := pvpEntryBlock(p); why != "" {
+		w.markProfileDirty(p.peerID, why)
+		return
+	}
+	if pvpEntryBlock(from) != "" {
+		w.markProfileDirty(p.peerID, "对方阵亡或正在战斗中，暂时无法切磋")
 		return
 	}
 	w.startPvPFight(progression.PvPDuel, 0, [2][]*playerState{{from}, {p}})
@@ -598,6 +631,18 @@ func (w *World) startReadyPvPMatches() {
 		}
 		if len(teams[0]) == 0 || len(teams[1]) == 0 {
 			hub.FinishPvPMatch(id)
+			continue
+		}
+		// Wait (up to the match gather timeout) while any fighter is dead or still in combat, so the match start is never a free revive or heal.
+		blocked := false
+		for _, team := range teams {
+			for _, o := range team {
+				if pvpEntryBlock(o) != "" {
+					blocked = true
+				}
+			}
+		}
+		if blocked {
 			continue
 		}
 		w.startPvPFight(kind, id, teams)
