@@ -124,7 +124,7 @@ func (p *Profile) SellBagSlot(bagSlot int) (name string, count int, gold int, er
 		p.BagBound[bagSlot] = false
 	}
 	totalGold := unitPrice * st.Count
-	p.Gold += totalGold
+	p.creditGold(totalGold)
 	p.pushBuyback(BuybackRecord{
 		ItemID: st.Item,
 		Count:  st.Count,

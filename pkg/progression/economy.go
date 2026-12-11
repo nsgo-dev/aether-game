@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -129,6 +130,8 @@ type MailRecord struct {
 	SenderName string `json:"senderName,omitempty"`
 	Read       bool   `json:"read,omitempty"`
 	Claimed    bool   `json:"claimed,omitempty"`
+	// Ref identifies a letter that may be delivered more than once (an Auction House letter is "ah:<letterID>"). PushMail accepts each non-empty Ref once per character, remembered in EconomyState.DeliveredRefs, so a redelivery after a crash cannot duplicate the attachment.
+	Ref string `json:"ref,omitempty"`
 }
 
 // hasAttachment reports whether m still carries unclaimed currency or items.
@@ -155,7 +158,12 @@ type EconomyState struct {
 	// QuickMailDay / QuickMailsToday count quick trader letters sent on that UTC day (capped at MaxDailyQuickMails).
 	QuickMailDay    string `json:"quickMailDay,omitempty"`
 	QuickMailsToday uint8  `json:"quickMailsToday,omitempty"`
+	// DeliveredRefs remembers the MailRecord.Ref of the last MaxDeliveredMailRefs idempotent letters delivered (oldest first), so PushMail skips a redelivered copy.
+	DeliveredRefs []string `json:"deliveredRefs,omitempty"`
 }
+
+// MaxDeliveredMailRefs bounds EconomyState.DeliveredRefs. A letter is only redelivered when the server stopped between delivering it and deleting it from its persisted queue, so the window only has to cover the letters delivered in one such gap.
+const MaxDeliveredMailRefs = 128
 
 func defaultSeedAuctions() []AuctionRecord {
 	return []AuctionRecord{
@@ -243,6 +251,7 @@ func cloneEconomyState(src EconomyState) EconomyState {
 	} else {
 		dst.MailOverflow = nil
 	}
+	dst.DeliveredRefs = slices.Clone(src.DeliveredRefs)
 	return dst
 }
 
@@ -500,7 +509,7 @@ func (p *Profile) ExchangeCurrency(offerIdx int) (string, error) {
 
 	switch ex.RewardKind {
 	case "gold":
-		p.Gold += ex.RewardCount
+		p.creditGold(ex.RewardCount)
 		return fmt.Sprintf("兑换成功：+%d 金币", ex.RewardCount), nil
 	case "crystals":
 		p.Economy.Crystals += ex.RewardCount
@@ -531,11 +540,27 @@ func (p *Profile) CanQueueMail(n int) bool {
 	return len(p.Economy.MailOverflow)+n <= MaxMailOverflow
 }
 
+// HasDeliveredMail reports whether an idempotent letter with MailRecord.Ref ref was already delivered to p.
+func (p *Profile) HasDeliveredMail(ref string) bool {
+	return ref != "" && slices.Contains(p.Economy.DeliveredRefs, ref)
+}
+
 // PushMail delivers a new mail to the front of the character's mailbox, keeping at most protocol.MaxMailItems visible letters. Only claimed or attachment-free letters are ever evicted; when every slot still holds unclaimed attachments the new letter waits in the persisted MailOverflow queue and moves in as soon as a slot frees up. When that queue already holds MaxMailOverflow letters the letter is refused with ErrMailQueueFull and nothing changes.
 func (p *Profile) PushMail(m MailRecord) error {
 	p.EnsureEconomyInitialized()
+	if m.Ref != "" && p.HasDeliveredMail(m.Ref) {
+		// Already delivered (a redelivery after a restart): report success so the sender drops its copy.
+		return nil
+	}
 	if !p.CanQueueMail(1) {
 		return ErrMailQueueFull
+	}
+	if m.Ref != "" {
+		refs := append(p.Economy.DeliveredRefs, m.Ref)
+		if len(refs) > MaxDeliveredMailRefs {
+			refs = slices.Clone(refs[len(refs)-MaxDeliveredMailRefs:])
+		}
+		p.Economy.DeliveredRefs = refs
 	}
 	if m.ID == 0 {
 		m.ID = p.Economy.NextMailID
@@ -630,7 +655,7 @@ func (p *Profile) EscrowBagItemForAuction(bagSlot int, buyout uint32) (itemID st
 
 // ReturnAuctionEscrow undoes EscrowBagItemForAuction when the listing could not be registered: the deposit is refunded and the item goes back to the Bag (or Mailbox).
 func (p *Profile) ReturnAuctionEscrow(itemID string, qty uint16, deposit uint32) {
-	p.Gold += int(deposit)
+	p.creditGold(int(deposit))
 	p.AddBagItemOrMail(itemID, int(qty), "拍卖行", "上架失败退回")
 }
 
@@ -688,6 +713,9 @@ func (p *Profile) PrepareClaimMail(idx int) (MailRecord, error) {
 	if m.CODGold > 0 && p.Gold < int(m.CODGold) {
 		return m, fmt.Errorf("付费取件金币不足（需支付 %d 金，当前持有 %d 金）", m.CODGold, p.Gold)
 	}
+	if m.Gold > 0 && p.Gold-int(m.CODGold) > MaxGold-int(m.Gold) {
+		return m, fmt.Errorf("持有金币将超过上限 %d，请先存入仓库再领取", MaxGold)
+	}
 	if m.ItemID != "" && m.ItemCount > 0 {
 		if _, known := p.bundle.Items.Item(m.ItemID); !known {
 			return m, fmt.Errorf("progression: unknown mail item %q", m.ItemID)
@@ -735,7 +763,7 @@ func (p *Profile) claimMail(idx int) (MailClaim, error) {
 		claim.CODSender = m.SenderName
 	}
 	if m.Gold > 0 {
-		p.Gold += int(m.Gold)
+		p.creditGold(int(m.Gold))
 		parts = append([]string{fmt.Sprintf("+%d 金", m.Gold)}, parts...)
 	}
 	if m.Crystals > 0 {
@@ -814,28 +842,37 @@ func CODPaymentMail(gold uint32, paidBy string) MailRecord {
 	}
 }
 
-// SendMail deducts postage (5G), optional Gold, and optional unbound Bag item,
-// returning the sent MailRecord payload so the server can deliver it to a live
-// peer or generate an NPC cross-realm receipt.
+// StripLocalRealm trims recipient and removes a trailing "-"+LocalRealmName, the suffix the mail UI shows after local characters, so "Name-晨曦之境" addresses the local character Name.
+func StripLocalRealm(recipient string) string {
+	recipient = strings.TrimSpace(recipient)
+	if base, ok := strings.CutSuffix(recipient, "-"+LocalRealmName); ok {
+		return strings.TrimSpace(base)
+	}
+	return recipient
+}
+
+// SendMail deducts postage (5G), optional Gold, and optional unbound Bag item, returning the sent MailRecord payload so the server can deliver it to a live peer or generate an NPC cross-realm receipt. Gold and codGold must lie in [0, MaxGold].
 func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int) (MailRecord, error) {
 	p.EnsureEconomyInitialized()
-	recipient = strings.TrimSpace(recipient)
+	recipient = StripLocalRealm(recipient)
 	if recipient == "" {
 		return MailRecord{}, fmt.Errorf("收件人不能为空")
 	}
-	if strings.EqualFold(recipient, p.Name) || strings.EqualFold(recipient, p.Name+"-"+LocalRealmName) {
+	if CanonicalName(recipient) == CanonicalName(p.Name) {
 		return MailRecord{}, fmt.Errorf("不能给自己寄信")
 	}
-	if gold < 0 || codGold < 0 {
+	// Both amounts end up in uint32 mail fields and gold is added to the postage, so anything outside [0, MaxGold] is refused before any arithmetic can overflow.
+	if gold < 0 || codGold < 0 || gold > MaxGold || codGold > MaxGold {
 		return MailRecord{}, fmt.Errorf("金额无效")
 	}
 	if codGold > 0 && bagSlot < 0 {
 		return MailRecord{}, fmt.Errorf("付费取件必须附带一件背包物品")
 	}
-	totalCost := MailPostageGold + gold
-	if p.Gold < totalCost {
+	// Compared as gold > Gold-postage so the check itself cannot overflow.
+	if p.Gold < MailPostageGold || gold > p.Gold-MailPostageGold {
 		return MailRecord{}, fmt.Errorf("金币不足（邮资 %d 金 + 附带 %d 金，当前持有 %d 金）", MailPostageGold, gold, p.Gold)
 	}
+	totalCost := MailPostageGold + gold
 	var itemID string
 	var itemQty uint16
 	if bagSlot >= 0 {
@@ -919,7 +956,9 @@ func (p *Profile) SendTraderQuickMail(recipient, giftItem string, now time.Time)
 
 // RefundSentMail reverses a SendMail whose delivery failed: postage and attached Gold go back to the sender and the item returns to the Bag (or Mailbox if the Bag filled up meanwhile).
 func (p *Profile) RefundSentMail(m MailRecord) {
-	p.Gold += MailPostageGold + int(m.Gold)
+	// Gold is a uint32 bounded by SendMail; it is converted before the add (never MailPostageGold+uint32 wrapping) and credited with the MaxGold cap.
+	p.creditGold(MailPostageGold)
+	p.creditGold(int(min(m.Gold, uint32(MaxGold))))
 	if m.ItemID != "" && m.ItemCount > 0 {
 		p.AddBagItemOrMail(m.ItemID, int(m.ItemCount), "跨服驿站", "邮件投递失败退回")
 	}

@@ -348,6 +348,18 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 				)`,
 			},
 		},
+		{
+			version: 32,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS social_pending (
+					kind TEXT NOT NULL,
+					target TEXT NOT NULL,
+					created_at BIGINT NOT NULL,
+					payload TEXT NOT NULL,
+					PRIMARY KEY (kind, target)
+				)`,
+			},
+		},
 	}
 
 	checkSQL := s.dialect.rebind(`SELECT version FROM schema_migrations WHERE version = ?`)

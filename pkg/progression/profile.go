@@ -436,7 +436,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 					case "xp":
 						p.pendingXP += rew.Quantity()
 					case "gold":
-						p.Gold += rew.Quantity()
+						p.creditGold(rew.Quantity())
 					case "item":
 						p.AddBagItemOrMail(rew.ID, rew.Quantity(), "任务奖励", "任务奖励补发")
 					}
@@ -724,7 +724,7 @@ func (p *Profile) OpenChest(idx int) (world.ChestDef, error) {
 		return c, fmt.Errorf("progression: chest already opened")
 	}
 	p.OpenedChests[c.ID] = true
-	p.Gold += c.Gold
+	p.creditGold(c.Gold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(max(0, c.Gold))
 	if c.Shards > 0 {
 		p.AddBagItemOrMail("aether-shard", c.Shards, "大世界宝箱", "宝箱奖励补发：以太碎片")
@@ -749,7 +749,7 @@ func (p *Profile) UnlockWaypoint(idx int) bool {
 		return false
 	}
 	p.UnlockedWaypoints[wp.ID] = true
-	p.Gold += 25
+	p.creditGold(25)
 	p.Achievements.Stats.TotalGoldEarned += 25
 	p.MarkBiomeVisited(wp.Region)
 	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
@@ -796,7 +796,7 @@ func (p *Profile) CollectOculus(idx int) (world.OculusDef, bool) {
 		return oc, false
 	}
 	p.CollectedOculi[oc.ID] = true
-	p.Gold += 60
+	p.creditGold(60)
 	p.Achievements.Stats.TotalGoldEarned += 60
 	p.RecordQuestEvent(quest.Collected{Item: "anemoculus", Amount: 1}.Event())
 	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
@@ -1083,7 +1083,7 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 	p.Quests.Handle(quest.Defeated{Enemy: "any-dungeon-boss", Amount: 1}.Event())
 
 	gold := 90 + int(difficulty)*75
-	p.Gold += gold
+	p.creditGold(gold)
 	p.Achievements.Stats.TotalKills++
 	p.Achievements.Stats.BossKills++
 	p.Achievements.Stats.TotalGoldEarned += uint64(max(0, gold))
@@ -1257,7 +1257,7 @@ func (p *Profile) SalvageBagSlot(bagSlot int) (itemName string, gold int, shards
 		return "", 0, 0, err
 	}
 	p.BagBound[bagSlot] = false
-	p.Gold += gold
+	p.creditGold(gold)
 	if shards > 0 {
 		p.AddBagItemOrMail("aether-shard", shards, "装备分解", "分解碎片补发")
 	}
@@ -1318,7 +1318,7 @@ func (p *Profile) SalvageJunk() (count int, totalGold int, totalShards int) {
 		totalShards += shards
 	}
 	if count > 0 {
-		p.Gold += totalGold
+		p.creditGold(totalGold)
 		if totalShards > 0 {
 			p.AddBagItemOrMail("aether-shard", totalShards, "装备分解", "批量分解碎片补发")
 		}
@@ -1544,9 +1544,6 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 		return err
 	}
 	snap = migrated
-	if snap.Level < 1 {
-		snap.Level = 1
-	}
 	var changes []ItemRestoreChange
 	bagReport, err := restoreContainerContent(p.Bag, snap.Bag)
 	if err != nil {
@@ -1596,7 +1593,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	} else {
 		p.SelectedMount = 1
 	}
-	p.Level = snap.Level
+	p.Level = min(max(snap.Level, 1), MaxProfileLevel)
 	p.XP = snap.XP
 	p.Clears = snap.Clears
 	p.Gold = snap.Gold
@@ -1611,6 +1608,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	for k, v := range snap.SkillRanks {
 		p.SkillRanks[k] = v
 	}
+	p.RestoreChanges = append(p.RestoreChanges, p.clampRestoredNumbers(snap.Level)...)
 	p.OpenedChests = make(map[string]bool, len(snap.OpenedChests))
 	for k, v := range snap.OpenedChests {
 		p.OpenedChests[k] = v

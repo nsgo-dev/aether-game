@@ -190,7 +190,7 @@ func (p *Profile) SendFriendGift(idx int) (string, error) {
 	f.GiftedToday = true
 	p.FriendGiftsSentToday++
 	f.Affinity = addAffinityCapped(f.Affinity, 25)
-	p.Gold += 15
+	p.creditGold(15)
 	p.AddBagItemOrMail("aether-shard", 1, "好友互赠", "好友回礼补发：以太碎片")
 	p.RecordQuestEvent(quest.Collected{Item: "social-act", Amount: 1}.Event())
 	return f.Name, nil
@@ -213,7 +213,7 @@ func (p *Profile) ClaimFriendGift(idx int) (name string, gold int, itemID string
 	p.FriendGiftsClaimedToday++
 	f.Affinity = addAffinityCapped(f.Affinity, 20)
 	gold = 25
-	p.Gold += gold
+	p.creditGold(gold)
 	if idx%2 == 0 {
 		itemID = "aether-shard"
 		qty = 2

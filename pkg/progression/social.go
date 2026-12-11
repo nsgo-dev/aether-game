@@ -1,6 +1,7 @@
 package progression
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 )
@@ -86,6 +87,31 @@ type FriendLink struct {
 	Accepted  bool   `json:"accepted,omitempty"`
 	Message   string `json:"message,omitempty"`
 	CreatedAt int64  `json:"createdAt,omitempty"`
+	// GiftDay is the UTC day key (DailyCycleKey) of the last friendship gift From sent To, and GiftClaimedDay the day To claimed it. ReturnGiftDay and ReturnGiftClaimedDay track the gifts To sent From the same way.
+	GiftDay              string `json:"giftDay,omitempty"`
+	GiftClaimedDay       string `json:"giftClaimedDay,omitempty"`
+	ReturnGiftDay        string `json:"returnGiftDay,omitempty"`
+	ReturnGiftClaimedDay string `json:"returnGiftClaimedDay,omitempty"`
+}
+
+// Social pending row kinds (SocialPending.Kind).
+const (
+	// SocialPendingGuildInvites holds the guild keys that invited Target (a JSON string array).
+	SocialPendingGuildInvites = "guild_invites"
+	// SocialPendingPartyInvite holds the canonical name of the character that invited Target to its party (a JSON string).
+	SocialPendingPartyInvite = "party_invite"
+	// SocialPendingInbox holds the direct chat lines (whispers, guild and system notices) Target had not received when it went offline (a JSON array of chat messages).
+	SocialPendingInbox = "inbox"
+	// SocialPendingHubState holds server-wide hub counters such as the NPC vendor stock sold today (Target names the counter set). These rows never expire.
+	SocialPendingHubState = "hub_state"
+)
+
+// SocialPending is one persisted piece of short-lived social state, keyed by Kind and Target (a canonical character name, or a counter name for SocialPendingHubState). Payload is kind-specific JSON. Rows other than SocialPendingHubState expire: the hub drops them on load once they are older than their kind's TTL.
+type SocialPending struct {
+	Kind      string          `json:"kind"`
+	Target    string          `json:"target"`
+	Payload   json.RawMessage `json:"payload"`
+	CreatedAt int64           `json:"createdAt"` // unix seconds
 }
 
 // FromKey and ToKey return the canonical names of the two characters.
@@ -99,8 +125,11 @@ type AuctionLetter struct {
 	Mail      MailRecord `json:"mail"`
 }
 
-// SocialStore persists the server-shared social registries: guilds, Auction House listings and their undelivered letters, and friend links.
+// SocialStore persists the server-shared social registries: guilds, Auction House listings and their undelivered letters, friend links (with their daily gifts), and short-lived pending state (invites, undelivered chat lines, hub counters).
 type SocialStore interface {
+	SaveSocialPending(p SocialPending) error
+	DeleteSocialPending(kind, target string) error
+	ListSocialPending() ([]SocialPending, error)
 	SaveGuild(g GuildRecord) error
 	DeleteGuild(name string) error
 	ListGuilds() ([]GuildRecord, error)
@@ -183,6 +212,7 @@ type memorySocial struct {
 	auctions map[uint32]AuctionListing
 	letters  map[uint64]AuctionLetter
 	links    map[[2]string]FriendLink
+	pending  map[[2]string]SocialPending
 }
 
 func (m *MemoryStore) socialLocked() *memorySocial {
@@ -192,9 +222,45 @@ func (m *MemoryStore) socialLocked() *memorySocial {
 			auctions: make(map[uint32]AuctionListing),
 			letters:  make(map[uint64]AuctionLetter),
 			links:    make(map[[2]string]FriendLink),
+			pending:  make(map[[2]string]SocialPending),
 		}
 	}
 	return m.social
+}
+
+// SaveSocialPending implements SocialStore.
+func (m *MemoryStore) SaveSocialPending(p SocialPending) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	p.Payload = slices.Clone(p.Payload)
+	m.socialLocked().pending[[2]string{p.Kind, p.Target}] = p
+	return nil
+}
+
+// DeleteSocialPending implements SocialStore.
+func (m *MemoryStore) DeleteSocialPending(kind, target string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.socialLocked().pending, [2]string{kind, target})
+	return nil
+}
+
+// ListSocialPending implements SocialStore.
+func (m *MemoryStore) ListSocialPending() ([]SocialPending, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]SocialPending, 0, len(m.socialLocked().pending))
+	for _, p := range m.social.pending {
+		p.Payload = slices.Clone(p.Payload)
+		out = append(out, p)
+	}
+	slices.SortFunc(out, func(a, b SocialPending) int {
+		if c := strings.Compare(a.Kind, b.Kind); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Target, b.Target)
+	})
+	return out, nil
 }
 
 // SaveAuctionLetter implements SocialStore.

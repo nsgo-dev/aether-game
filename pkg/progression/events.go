@@ -272,7 +272,7 @@ func (p *Profile) ClaimFestivalCheckIn(now time.Time) (FestivalCheckInDay, error
 	p.Events.CheckInDays++
 	p.Events.CheckInDate = today
 	if dayDef.Gold > 0 {
-		p.Gold += dayDef.Gold
+		p.creditGold(dayDef.Gold)
 		p.Achievements.Stats.TotalGoldEarned += uint64(dayDef.Gold)
 	}
 	if dayDef.Crystals > 0 {
@@ -349,7 +349,7 @@ func (p *Profile) ClaimFestivalQuest(idx uint8) (FestivalQuestDef, error) {
 	}
 	p.Events.FestQuestClaimedMask |= bit
 	p.Events.FestivalTokens += def.Tokens
-	p.Gold += def.RewardGold
+	p.creditGold(def.RewardGold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
 	p.AddSeasonXP(def.SeasonXP)
 	p.EvaluateAchievements()
@@ -375,7 +375,7 @@ func (p *Profile) BuyFestivalShopItem(idx uint8) (FestivalShopItemDef, error) {
 		p.grantItem("aether-shard", def.Shards, "节日商店", "节日商店兑换补发")
 	}
 	if def.Gold > 0 {
-		p.Gold += def.Gold
+		p.creditGold(def.Gold)
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.ItemID != "" && def.ItemCnt > 0 {
@@ -410,7 +410,7 @@ func (p *Profile) ClaimWorldEventReward() (WorldEventDef, error) {
 	}
 	def := WorldEventCatalog[idx]
 	p.Events.WorldEventRewardReady = false
-	p.Gold += def.RewardGold
+	p.creditGold(def.RewardGold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
 	p.grantItem("aether-shard", def.RewardShards, "世界事件", "世界事件奖励补发")
 	p.Events.FestivalTokens += def.RewardTokens
@@ -437,7 +437,7 @@ func (p *Profile) ClaimSeasonPassTier(tierIdx uint8) (SeasonPassTierDef, error) 
 	}
 	p.Events.SeasonPassClaimedMask |= bit
 	if def.Gold > 0 {
-		p.Gold += def.Gold
+		p.creditGold(def.Gold)
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.Crystals > 0 {
@@ -510,7 +510,7 @@ func (p *Profile) ClaimSeasonChallenge(idx uint8) (SeasonChallengeDef, error) {
 	}
 	p.Events.SeasonChallengeClaimedMask |= bit
 	p.Events.SeasonRating += def.SeasonRating
-	p.Gold += def.RewardGold
+	p.creditGold(def.RewardGold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
 	p.AddSeasonXP(def.SeasonXP)
 	p.EvaluateAchievements()

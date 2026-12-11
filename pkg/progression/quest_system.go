@@ -295,7 +295,7 @@ func (p *Profile) ClaimQuest(idx int) (title string, gold int, xp int, items []s
 		switch rew.Kind {
 		case "gold":
 			gold += qty
-			p.Gold += qty
+			p.creditGold(qty)
 		case "xp":
 			xp += qty
 		case "item":
@@ -438,7 +438,7 @@ func (p *Profile) ClaimDailyCommissionBonus() (gold, xp, shards int, leveledUp b
 		return 0, 0, 0, false, fmt.Errorf("progression: daily commission bonus already claimed")
 	}
 	p.DailyBonusClaimed = true
-	p.Gold += DailyBonusGold
+	p.creditGold(DailyBonusGold)
 	p.grantItem("aether-shard", DailyBonusShards, "每日委托", "每日委托奖励补发")
 	p.grantItem(DailyBonusGemItem, 1, "每日委托", "每日委托奖励补发")
 	leveledUp = p.AddXP(DailyBonusXP)
@@ -479,7 +479,7 @@ func (p *Profile) OnTrainerService() []string {
 func (p *Profile) OnOverworldKillCamp(campID string, campKind uint8, gold, xp, shards int) RewardSummary {
 	p.pendingCompleted = nil
 	p.pendingXP = 0
-	p.Gold += gold
+	p.creditGold(gold)
 	p.Achievements.Stats.TotalKills++
 	if campKind >= 4 {
 		p.Achievements.Stats.WorldBossKills++

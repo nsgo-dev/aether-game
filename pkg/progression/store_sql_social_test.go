@@ -69,3 +69,52 @@ func TestSQLiteSocialStoreRoundTripAndReopen(t *testing.T) {
 		t.Fatalf("deleted guild still listed: %+v", guilds)
 	}
 }
+
+// TestSQLiteSocialPendingAndGiftsSurviveReopen round-trips pending social rows (upserted by kind and target) and friend-link gift days through a reopen.
+func TestSQLiteSocialPendingAndGiftsSurviveReopen(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "aether.db")
+	store, err := OpenSQLiteStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLiteStore: %v", err)
+	}
+	rows := []SocialPending{
+		{Kind: SocialPendingGuildInvites, Target: "recruit", Payload: []byte(`["old"]`), CreatedAt: 1},
+		{Kind: SocialPendingGuildInvites, Target: "recruit", Payload: []byte(`["night","dawn"]`), CreatedAt: 2},
+		{Kind: SocialPendingPartyInvite, Target: "guest", Payload: []byte(`"host"`), CreatedAt: 3},
+		{Kind: SocialPendingInbox, Target: "gone", Payload: []byte(`[]`), CreatedAt: 4},
+	}
+	for _, r := range rows {
+		if err := store.SaveSocialPending(r); err != nil {
+			t.Fatalf("SaveSocialPending: %v", err)
+		}
+	}
+	if err := store.DeleteSocialPending(SocialPendingInbox, "gone"); err != nil {
+		t.Fatalf("DeleteSocialPending: %v", err)
+	}
+	if err := store.SaveSocialPending(SocialPending{Kind: "", Target: "x"}); err == nil {
+		t.Fatal("a row without a kind must be refused")
+	}
+	link := FriendLink{From: "Ann", To: "Ben", Accepted: true, GiftDay: "2026-12-11", ReturnGiftDay: "2026-12-11", ReturnGiftClaimedDay: "2026-12-11"}
+	if err := store.SaveFriendLink(link); err != nil {
+		t.Fatalf("SaveFriendLink: %v", err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	reopened, err := OpenSQLiteStore(dbPath)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	defer reopened.Close()
+	got, err := reopened.ListSocialPending()
+	if err != nil {
+		t.Fatalf("ListSocialPending: %v", err)
+	}
+	if len(got) != 2 || got[0].Kind != SocialPendingGuildInvites || string(got[0].Payload) != `["night","dawn"]` || got[0].CreatedAt != 2 || got[1].Kind != SocialPendingPartyInvite || string(got[1].Payload) != `"host"` {
+		t.Fatalf("pending rows = %+v", got)
+	}
+	links, _ := reopened.ListFriendLinks()
+	if len(links) != 1 || links[0] != link {
+		t.Fatalf("gift days must survive a reopen, links = %+v", links)
+	}
+}
