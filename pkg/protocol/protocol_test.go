@@ -1090,3 +1090,131 @@ func TestRealmSystemViewRoundTrip(t *testing.T) {
 		t.Fatalf("ProfileUpdate.Realm mismatch:\ngot  = %+v\nwant = %+v", profGot.Realm, profWant.Realm)
 	}
 }
+
+// A direct trade carries up to MaxTradeItems (6) items per side; the encoder caps longer lists and the decoder refuses a count above the limit.
+func TestTradeViewCarriesSixItemsPerSide(t *testing.T) {
+	if protocol.MaxTradeItems != 6 {
+		t.Fatalf("MaxTradeItems = %d, want 6", protocol.MaxTradeItems)
+	}
+	if last := protocol.TradeActRemoveOfferBase + protocol.MaxTradeItems - 1; last >= protocol.TradeActAddGold50 {
+		t.Fatalf("remove-offer sub-actions 64..%d overlap TradeActAddGold50 (%d)", last, protocol.TradeActAddGold50)
+	}
+	items := func(n int) []protocol.TradeItemView {
+		out := make([]protocol.TradeItemView, n)
+		for i := range out {
+			out[i] = protocol.TradeItemView{BagSlot: uint8(i), ItemID: "aether-shard", Count: uint16(i + 1)}
+		}
+		return out
+	}
+	want := protocol.ProfileUpdate{Level: 30, Economy: &protocol.EconomyView{Trade: &protocol.TradeView{
+		PartnerName: "岚羽", MyGold: 10, PartnerGold: 20, MyItems: items(6), PartnerItems: items(6),
+	}}}
+	got, err := protocol.DecodeProfile(protocol.EncodeProfile(want))
+	if err != nil {
+		t.Fatalf("DecodeProfile: %v", err)
+	}
+	if !reflect.DeepEqual(got.Economy.Trade, want.Economy.Trade) {
+		t.Fatalf("trade round trip:\ngot  %+v\nwant %+v", got.Economy.Trade, want.Economy.Trade)
+	}
+	over := protocol.ProfileUpdate{Economy: &protocol.EconomyView{Trade: &protocol.TradeView{MyItems: items(9), PartnerItems: items(8)}}}
+	got, err = protocol.DecodeProfile(protocol.EncodeProfile(over))
+	if err != nil || len(got.Economy.Trade.MyItems) != 6 || len(got.Economy.Trade.PartnerItems) != 6 {
+		t.Fatalf("encoder must cap each side at 6 items, got err=%v trade=%+v", err, got.Economy.Trade)
+	}
+}
+
+func TestInputAcksRoundTripAndBounds(t *testing.T) {
+	acks := []protocol.InputAck{{PeerID: 3, Seq: 41, Speed: 6.25}, {PeerID: 9, Seq: 7, Speed: 0}}
+	payload := protocol.AppendInputAcks(nil, acks)
+	got, err := protocol.DecodeInputAcks(payload)
+	if err != nil || !reflect.DeepEqual(got, acks) {
+		t.Fatalf("DecodeInputAcks = %+v, %v; want %+v", got, err, acks)
+	}
+	if a, ok := protocol.InputAckFor(payload, 9); !ok || a.Seq != 7 {
+		t.Fatalf("InputAckFor(9) = %+v, %v", a, ok)
+	}
+	if _, ok := protocol.InputAckFor(payload, 4); ok {
+		t.Fatal("InputAckFor must not find an absent peer")
+	}
+	if _, err := protocol.DecodeInputAcks(payload[:len(payload)-1]); err == nil {
+		t.Fatal("truncated payload must be refused")
+	}
+	if _, ok := protocol.InputAckFor(payload[:len(payload)-1], 3); ok {
+		t.Fatal("truncated payload must report no entry")
+	}
+	many := make([]protocol.InputAck, protocol.MaxInputAcks+10)
+	for i := range many {
+		many[i] = protocol.InputAck{PeerID: uint32(i + 1), Seq: 1, Speed: float32(math.Inf(1))}
+	}
+	got, err = protocol.DecodeInputAcks(protocol.AppendInputAcks(nil, many))
+	if err != nil || len(got) != protocol.MaxInputAcks || got[0].Speed != 0 {
+		t.Fatalf("expected %d capped entries with a non-finite speed sent as 0, got %d (%v) speed=%v", protocol.MaxInputAcks, len(got), err, got[0].Speed)
+	}
+
+	// The acks ride the snapshot extension block.
+	snap := protocol.Snapshot{Tick: 5, Ext: []protocol.ExtField{{Tag: protocol.ExtTagInputAck, Data: payload}}}
+	dec, err := protocol.DecodeSnapshot(protocol.EncodeSnapshot(snap))
+	if err != nil {
+		t.Fatalf("DecodeSnapshot: %v", err)
+	}
+	raw, ok := protocol.ExtGet(dec.Ext, protocol.ExtTagInputAck)
+	if !ok {
+		t.Fatal("snapshot lost the input ack field")
+	}
+	if a, ok := protocol.InputAckFor(raw, 3); !ok || a.Seq != 41 || a.Speed != 6.25 {
+		t.Fatalf("snapshot ack for peer 3 = %+v, %v", a, ok)
+	}
+}
+
+func TestAuctionQueryAndResultRoundTrip(t *testing.T) {
+	q := protocol.AuctionQuery{Name: "星辉", IDs: []string{"starweave-robe", "astral-plate"}, Slot: "weapon", Rarity: 3, MinLevel: 20, MaxLevel: 60, Sort: protocol.AuctionSortPriceAsc, Page: 2}
+	got, err := protocol.DecodeAuctionQuery(protocol.AppendAuctionQuery(nil, q))
+	if err != nil || !got.Equal(q) {
+		t.Fatalf("DecodeAuctionQuery = %+v, %v; want %+v", got, err, q)
+	}
+	tooMany := make([]string, protocol.MaxAuctionQueryIDs+4)
+	for i := range tooMany {
+		tooMany[i] = "aether-shard"
+	}
+	if got, err := protocol.DecodeAuctionQuery(protocol.AppendAuctionQuery(nil, protocol.AuctionQuery{IDs: tooMany})); err != nil || len(got.IDs) != protocol.MaxAuctionQueryIDs {
+		t.Fatalf("the encoder must cap IDs at %d, got %d (%v)", protocol.MaxAuctionQueryIDs, len(got.IDs), err)
+	}
+	// Out-of-range fields are normalized, never trusted.
+	bad := protocol.AuctionQuery{Rarity: 9, MinLevel: 70, MaxLevel: 10, Sort: 99}
+	got, err = protocol.DecodeAuctionQuery(protocol.AppendAuctionQuery(nil, bad))
+	if err != nil || got.Rarity != protocol.AuctionRarityAny || got.Sort != protocol.AuctionSortNewest || got.MinLevel != 10 || got.MaxLevel != 70 {
+		t.Fatalf("normalized query = %+v, %v", got, err)
+	}
+	if _, err := protocol.DecodeAuctionQuery([]byte{3, 'a'}); err == nil {
+		t.Fatal("truncated query must be refused")
+	}
+	if _, err := protocol.DecodeAuctionQuery(append(protocol.AppendAuctionQuery(nil, q), 0)); err == nil {
+		t.Fatal("query with trailing bytes must be refused")
+	}
+	if _, err := protocol.DecodeAuctionQuery([]byte{2, 0xff, 0xfe, 0, 0, 0, 0, 0, 0, 0}); err == nil {
+		t.Fatal("non-UTF-8 query name must be refused")
+	}
+
+	// The query travels in the command extension block of EconActSearchAH.
+	cmd := protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActSearchAH, Ext: &[]protocol.ExtField{{Tag: protocol.ExtTagAuctionQuery, Data: protocol.AppendAuctionQuery(nil, q)}}}
+	dc, err := protocol.DecodeCommand(protocol.EncodeCommand(cmd))
+	if err != nil || dc.Ext == nil {
+		t.Fatalf("DecodeCommand: %v ext=%v", err, dc.Ext)
+	}
+	raw, ok := protocol.ExtGet(*dc.Ext, protocol.ExtTagAuctionQuery)
+	if !ok {
+		t.Fatal("command lost the auction query")
+	}
+	if got, err := protocol.DecodeAuctionQuery(raw); err != nil || !got.Equal(q) {
+		t.Fatalf("command query = %+v, %v", got, err)
+	}
+
+	res := protocol.AuctionResult{Query: q, Pages: 4, Total: 57}
+	gotRes, err := protocol.DecodeAuctionResult(protocol.AppendAuctionResult(nil, res))
+	if err != nil || !reflect.DeepEqual(gotRes, res) {
+		t.Fatalf("DecodeAuctionResult = %+v, %v; want %+v", gotRes, err, res)
+	}
+	if _, err := protocol.DecodeAuctionResult([]byte{1, 2}); err == nil {
+		t.Fatal("truncated result must be refused")
+	}
+}

@@ -257,13 +257,15 @@ const (
 	EconActSpendCrystals160  uint8 = 190 // deduct 160 Crystals (single Starlight Wish)
 	EconActSpendCrystals1600 uint8 = 191 // deduct 1600 Crystals (10-pull Starlight Wish)
 	EconActRefreshAH         uint8 = 195 // show the next page of the shared Auction House
+	EconActPrevAH            uint8 = 196 // show the previous page of the shared Auction House
+	EconActSearchAH          uint8 = 197 // apply the AuctionQuery carried in the command's ExtTagAuctionQuery field (economy_ext.go): name, slot, rarity and item level filters, sort order and page; without the field the search resets to every listing, newest first
 )
 
 // Sub-action arguments for CmdTradeAction.
 const (
 	TradeActOpenPartnerBase uint8 = 0  // 0..7 -> open direct trade with trader/peer index 0..7
 	TradeActAddBagSlotBase  uint8 = 16 // 16..63 -> add bag slot 0..47 to my trade offer
-	TradeActRemoveOfferBase uint8 = 64 // 64..67 -> remove my trade offer slot 0..3
+	TradeActRemoveOfferBase uint8 = 64 // 64..69 -> remove my trade offer slot 0..5 (MaxTradeItems)
 	TradeActAddGold50       uint8 = 80 // add +50 Gold to my trade offer
 	TradeActAddGold200      uint8 = 81 // add +200 Gold to my trade offer
 	TradeActClearGold       uint8 = 82 // reset my offered Gold to 0
@@ -276,7 +278,7 @@ const (
 const (
 	MaxAuctionListings = 16
 	MaxMailItems       = 16
-	MaxTradeItems      = 4
+	MaxTradeItems      = 6 // items per side of a direct trade; the remove-offer sub-actions 64..69 and the trade view's item lists follow it
 	MaxMailSubjectLen  = 96
 	MaxMailBodyLen     = 220
 	MaxWishPulls       = 10 // one 10-pull Starlight Wish
