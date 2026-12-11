@@ -271,6 +271,8 @@ type Profile struct {
 
 	// lostGrants records system rewards that could not be delivered because Bag, Warehouse and the capped mail queue were all full; the server drains it with TakeLostGrants and reports each loss to the player and the ops alert ring.
 	lostGrants []string
+	// capNotices explain currency credits a wallet cap mailed away or refused (gold.go); the server drains them with TakeCapNotices.
+	capNotices []string
 }
 
 type equipSlotCache struct {
@@ -1650,6 +1652,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.EnsureAchievementsInitialized()
 	p.Events = snap.Events
 	p.EnsureEventsInitialized()
+	p.RestoreChanges = append(p.RestoreChanges, p.clampRestoredWallet()...)
 	p.Ops = snap.Ops
 	p.Realm = snap.Realm
 	p.EnsureRealmInitialized()

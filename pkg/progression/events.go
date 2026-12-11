@@ -121,19 +121,19 @@ var WorldEventCatalog = [3]WorldEventDef{
 	{
 		Idx: 0, Name: "星陨碎片降临", Location: "风起草原东侧",
 		Desc: "璀璨星陨降落风起草原，靠近光柱按 E 净化或击退周边魔物收集 3 枚星陨核心",
-		X: 26, Z: -6, Radius: 14.0, Goal: 3, DurationSec: 180, ColorRGB: 0xf59e0b,
+		X:    26, Z: -6, Radius: 14.0, Goal: 3, DurationSec: 180, ColorRGB: 0xf59e0b,
 		RewardGold: 160, RewardShards: 4, RewardTokens: 35, SeasonXP: 180, SeasonRating: 45,
 	},
 	{
 		Idx: 1, Name: "深渊裂隙入侵", Location: "古代遗迹广场",
 		Desc: "深渊空间裂隙在古代遗迹撕开，携手封印裂隙或击破入侵魔物达成 5 点稳定度",
-		X: 36, Z: 18, Radius: 15.0, Goal: 5, DurationSec: 210, ColorRGB: 0xa855f7,
+		X:    36, Z: 18, Radius: 15.0, Goal: 5, DurationSec: 210, ColorRGB: 0xa855f7,
 		RewardGold: 200, RewardShards: 5, RewardTokens: 45, SeasonXP: 220, SeasonRating: 55,
 	},
 	{
 		Idx: 2, Name: "风龙古卫唤醒", Location: "风起高崖祭坛",
 		Desc: "沉睡的古代风卫在高崖苏醒，前往祭坛共鸣并迎击强敌达成 5 点压制进度",
-		X: -32, Z: -20, Radius: 15.0, Goal: 5, DurationSec: 240, ColorRGB: 0x06b6d4,
+		X:    -32, Z: -20, Radius: 15.0, Goal: 5, DurationSec: 240, ColorRGB: 0x06b6d4,
 		RewardGold: 240, RewardShards: 6, RewardTokens: 55, SeasonXP: 260, SeasonRating: 65,
 	},
 }
@@ -276,13 +276,13 @@ func (p *Profile) ClaimFestivalCheckIn(now time.Time) (FestivalCheckInDay, error
 		p.Achievements.Stats.TotalGoldEarned += uint64(dayDef.Gold)
 	}
 	if dayDef.Crystals > 0 {
-		p.Economy.Crystals += dayDef.Crystals
+		p.creditCurrency(CurrencyCrystals, dayDef.Crystals)
 	}
 	if dayDef.Shards > 0 {
 		p.grantItem("aether-shard", dayDef.Shards, "节日签到", "节日签到奖励补发")
 	}
 	if dayDef.Tokens > 0 {
-		p.Events.FestivalTokens += dayDef.Tokens
+		p.creditCurrency(CurrencyFestivalTokens, dayDef.Tokens)
 	}
 	if dayDef.ItemID != "" && dayDef.ItemCnt > 0 {
 		p.grantItem(dayDef.ItemID, dayDef.ItemCnt, "节日签到", "节日签到奖励补发")
@@ -348,7 +348,7 @@ func (p *Profile) ClaimFestivalQuest(idx uint8) (FestivalQuestDef, error) {
 		return def, fmt.Errorf("节日任务【%s】尚未达成目标", def.Title)
 	}
 	p.Events.FestQuestClaimedMask |= bit
-	p.Events.FestivalTokens += def.Tokens
+	p.creditCurrency(CurrencyFestivalTokens, def.Tokens)
 	p.creditGold(def.RewardGold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
 	p.AddSeasonXP(def.SeasonXP)
@@ -369,7 +369,7 @@ func (p *Profile) BuyFestivalShopItem(idx uint8) (FestivalShopItemDef, error) {
 	}
 	p.Events.FestivalTokens -= def.CostToken
 	if def.Crystals > 0 {
-		p.Economy.Crystals += def.Crystals
+		p.creditCurrency(CurrencyCrystals, def.Crystals)
 	}
 	if def.Shards > 0 {
 		p.grantItem("aether-shard", def.Shards, "节日商店", "节日商店兑换补发")
@@ -413,7 +413,7 @@ func (p *Profile) ClaimWorldEventReward() (WorldEventDef, error) {
 	p.creditGold(def.RewardGold)
 	p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
 	p.grantItem("aether-shard", def.RewardShards, "世界事件", "世界事件奖励补发")
-	p.Events.FestivalTokens += def.RewardTokens
+	p.creditCurrency(CurrencyFestivalTokens, def.RewardTokens)
 	p.Events.SeasonRating += def.SeasonRating
 	p.AddSeasonXP(def.SeasonXP)
 	p.EvaluateAchievements()
@@ -441,13 +441,13 @@ func (p *Profile) ClaimSeasonPassTier(tierIdx uint8) (SeasonPassTierDef, error) 
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.Crystals > 0 {
-		p.Economy.Crystals += def.Crystals
+		p.creditCurrency(CurrencyCrystals, def.Crystals)
 	}
 	if def.Shards > 0 {
 		p.grantItem("aether-shard", def.Shards, "星穹纪元通行证", "通行证奖励补发")
 	}
 	if def.Tokens > 0 {
-		p.Events.FestivalTokens += def.Tokens
+		p.creditCurrency(CurrencyFestivalTokens, def.Tokens)
 	}
 	if def.ItemID != "" && def.ItemCnt > 0 {
 		p.grantItem(def.ItemID, def.ItemCnt, "星穹纪元通行证", "通行证奖励补发")

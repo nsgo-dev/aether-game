@@ -111,6 +111,22 @@ func numericRestoreChange(field string, from, to int) ItemRestoreChange {
 	return ItemRestoreChange{Container: RestoreChangeNumeric, Slot: field, From: strconv.Itoa(from), To: strconv.Itoa(to), Count: 1}
 }
 
+// clampRestoredWallet bounds the restored Crystals, Valor, Honor and Festival Tokens balances to [0, CurrencyCap] and reports every correction. It runs after Restore copied the Economy and Events states.
+func (p *Profile) clampRestoredWallet() []ItemRestoreChange {
+	var out []ItemRestoreChange
+	for _, c := range []struct {
+		cur   Currency
+		field string
+	}{{CurrencyCrystals, "crystals"}, {CurrencyValor, "valor"}, {CurrencyHonor, "honor"}, {CurrencyFestivalTokens, "festivalTokens"}} {
+		b := p.balance(c.cur)
+		if v := clampCurrency(c.cur, *b); v != *b {
+			out = append(out, numericRestoreChange(c.field, *b, v))
+			*b = v
+		}
+	}
+	return out
+}
+
 // clampRestoredNumbers bounds the numeric fields Restore copied from a save (Gold, BankGold, Level, XP, skill ranks, slot enhancement, talents) to the ranges normal play can produce and reports every correction. savedLevel is the level as stored in the save, before Restore clamped p.Level.
 func (p *Profile) clampRestoredNumbers(savedLevel int) []ItemRestoreChange {
 	var out []ItemRestoreChange

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -160,7 +161,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16) {
 			return
 		}
 		recordWishResult(p, res)
-		notice = fmt.Sprintf("星光单抽获得 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
+		notice = fmt.Sprintf("星光单抽获得 %d★【%s】（保底 %d/%d）", res.BestStars, res.BestName, res.Pity5, data.Gacha().HardPity5)
 
 	case arg == protocol.EconActSpendCrystals1600:
 		res, err := p.profile.PullWish(10)
@@ -169,7 +170,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16) {
 			return
 		}
 		recordWishResult(p, res)
-		notice = fmt.Sprintf("星光十连获得最高 %d★【%s】（保底 %d/90）", res.BestStars, res.BestName, res.Pity5)
+		notice = fmt.Sprintf("星光十连获得最高 %d★【%s】（保底 %d/%d）", res.BestStars, res.BestName, res.Pity5, data.Gacha().HardPity5)
 
 	default:
 		return
@@ -694,8 +695,8 @@ func (w *World) buildEconomyView(p *playerState) *protocol.EconomyView {
 		Trade:    tv,
 		Wish: &protocol.WishView{
 			Seq:   p.wishSeq,
-			Pity5: min(ec.WishPity5, 90),
-			Pity4: min(ec.WishPity4, 10),
+			Pity5: min(ec.WishPity5, protocol.MaxWishPity5),
+			Pity4: min(ec.WishPity4, protocol.MaxWishPity4),
 			Pulls: append([]protocol.WishPullView(nil), p.lastWish...),
 		},
 	}

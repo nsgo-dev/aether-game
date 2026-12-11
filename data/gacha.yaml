@@ -1,0 +1,14 @@
+# Starlight Wish rules. The server rolls with these numbers (pkg/progression PullWish) and the client shop renders them, so the published rates are the rates players actually get.
+# Starlight Crystals are earned only through play (festival check-ins, season pass, world events, achievements, gift codes); there is no paid currency.
+costPerPull: 160
+# Chance of a 5-star reward on a pull before soft pity.
+base5: 0.006
+# Chance of a 4-star reward on a pull that is not a 5-star.
+base4: 0.051
+# From this pity count on (the Nth pull since the last 5-star), each further pull adds softPity5Step to the 5-star chance.
+softPity5Start: 74
+softPity5Step: 0.06
+# The Nth pull since the last 5-star is always a 5-star.
+hardPity5: 90
+# The Nth pull since the last 4-star or 5-star is always at least a 4-star.
+hardPity4: 10

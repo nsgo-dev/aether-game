@@ -2,8 +2,11 @@ package main
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
@@ -25,9 +28,30 @@ type gachaState struct {
 	pending bool
 }
 
+// gachaPercent formats a probability as a percentage with no trailing zeros (0.006 -> "0.6%").
+func gachaPercent(p float64) string {
+	return strconv.FormatFloat(math.Round(p*100_000)/1000, 'f', -1, 64) + "%"
+}
+
+// gachaRateText renders the exact Starlight Wish rates from data/gacha.yaml, the rules the server rolls with, including the long-run rates once pity is counted.
+func gachaRateText(r data.GachaRules) string {
+	eff5, eff4 := r.EffectiveRates()
+	return fmt.Sprintf("5★ 基础概率 %s，4★ %s；第 %d 次起 5★ 概率每次 +%s，第 %d 次必出 5★。综合概率 5★ %.2f%% · 4★ %.2f%%。奖励由服务器抽取并直接放入背包（满时转入邮箱）。", gachaPercent(r.Base5), gachaPercent(r.Base4), r.SoftPity5Start, gachaPercent(r.SoftPity5Step), r.HardPity5, eff5*100, eff4*100)
+}
+
+// gachaPityRuleText summarizes the pity thresholds from data/gacha.yaml.
+func gachaPityRuleText(r data.GachaRules) string {
+	return fmt.Sprintf("每 %d 次必出 4 星及以上 · 第 %d 次起 5 星概率逐次提升", r.HardPity4, r.SoftPity5Start)
+}
+
+// gachaPityRemainingText counts the pulls left until the guaranteed 5-star.
+func gachaPityRemainingText(r data.GachaRules, pity5 int) string {
+	return fmt.Sprintf("距离 5 星保底还有 %d 次", max(r.HardPity5-pity5, 0))
+}
+
 // doGachaPull asks the server to roll a 1- or 10-pull wish. The results, pity and crystal balance are shown when the server's profile update arrives (applyWishView).
 func (a *clientApp) doGachaPull(count int) {
-	cost := 160 * count
+	cost := data.Gacha().CostPerPull * count
 	if a.crystals.Get() < cost {
 		a.gachaMsg.Set(fmt.Sprintf("星辉结晶不足，需要 %d 枚", cost))
 		return
@@ -98,7 +122,7 @@ func (a *clientApp) applyWishView(wv *protocol.WishView, notice string) {
 		a.gachaMsg.Set("金光降临！获得 5★【" + best.name + "】")
 		a.appendLocalSystemChat("星辉祈愿出金！获得 5★【" + best.name + "】")
 	} else {
-		a.gachaMsg.Set(fmt.Sprintf("距离 5 星保底还有 %d 次", 90-a.gacha.pity5))
+		a.gachaMsg.Set(gachaPityRemainingText(data.Gacha(), a.gacha.pity5))
 	}
 	a.checkAchievements()
 }
@@ -690,7 +714,7 @@ func (a *clientApp) shopModal() core.Node {
 												Children: []core.Node{
 													core.Text{Content: "常驻祈愿", Style: core.Style{Color: core.RGB(0xbff2f8), FontSize: 11.5, FontWeight: core.FontWeightBold}},
 													core.Text{Content: "星辉祈愿", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
-													core.Text{Content: "5★ 基础概率 0.6%，4★ 5.1%；奖励由服务器抽取并直接放入背包（满时转入邮箱）。", Style: core.Style{Color: aeIvory, FontSize: 12}},
+													core.Text{TestID: "gacha-rates", Content: gachaRateText(data.Gacha()), Style: core.Style{Color: aeIvory, FontSize: 12}},
 													core.View{
 														TestID:   "gacha-pool",
 														Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, Padding: core.Edges{Top: 4}},
@@ -723,7 +747,7 @@ func (a *clientApp) shopModal() core.Node {
 														TestID: "gacha-pity-text",
 														ContentFunc: func() string {
 															_ = a.gachaVer.Get()
-															return fmt.Sprintf("距离 5 星保底还有 %d 次", 90-a.gacha.pity5)
+															return gachaPityRemainingText(data.Gacha(), a.gacha.pity5)
 														},
 														Style: core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
 													},
@@ -733,12 +757,12 @@ func (a *clientApp) shopModal() core.Node {
 															core.View{
 																StyleFunc: func() core.Style {
 																	_ = a.gachaVer.Get()
-																	return core.Style{Width: core.Pct(float32(a.gacha.pity5) / 90.0 * 100), Height: core.Pt(7), Background: aeGold}
+																	return core.Style{Width: core.Pct(min(float32(a.gacha.pity5)/float32(data.Gacha().HardPity5), 1) * 100), Height: core.Pt(7), Background: aeGold}
 																},
 															},
 														},
 													},
-													core.Text{Content: "每 10 次必出 4 星及以上 · 74 次后 5 星概率逐次提升", Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5}},
+													core.Text{TestID: "gacha-pity-rules", Content: gachaPityRuleText(data.Gacha()), Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5}},
 												},
 											},
 											core.View{
@@ -757,7 +781,7 @@ func (a *clientApp) shopModal() core.Node {
 															AlignItems:   core.AlignCenter,
 														},
 														Children: []core.Node{
-															core.Text{Content: "×1 · 160", Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+															core.Text{Content: fmt.Sprintf("×1 · %d", data.Gacha().CostPerPull), Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
 														},
 													},
 													base.Button{
@@ -811,7 +835,7 @@ func (a *clientApp) shopModal() core.Node {
 										},
 										Children: []core.Node{
 											core.Text{Content: "祈愿结果会显示在这里", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13.5, FontWeight: core.FontWeightSemibold}},
-											core.Text{Content: "点击上方「×1 · 160」或「祈愿 ×10」体验星辉祈愿", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
+											core.Text{Content: fmt.Sprintf("点击上方「×1 · %d」或「祈愿 ×10」体验星辉祈愿", data.Gacha().CostPerPull), Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
 										},
 									}
 								},

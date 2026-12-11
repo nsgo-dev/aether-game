@@ -285,8 +285,9 @@ func (p *Profile) GrantDungeonCurrencies(diff uint8, isRaid bool) (valor, honor 
 		valor = valor * 3 / 2
 		honor = honor * 3 / 2
 	}
-	p.Economy.Valor += valor
-	p.Economy.Honor += honor
+	// The returned amounts are what was actually credited under MaxValor / MaxHonor; a refused remainder queues a cap notice.
+	valor = p.creditCurrency(CurrencyValor, valor)
+	honor = p.creditCurrency(CurrencyHonor, honor)
 	return valor, honor
 }
 
@@ -416,7 +417,8 @@ func (p *Profile) PullWish(count int) (WishResult, error) {
 	if count != 1 && count != 10 {
 		return WishResult{}, fmt.Errorf("progression: invalid wish pull count %d", count)
 	}
-	cost := 160 * count
+	rules := data.Gacha()
+	cost := rules.CostPerPull * count
 	if err := p.SpendCrystals(cost); err != nil {
 		return WishResult{}, fmt.Errorf("星辉结晶不足（需要 %d 枚，当前 %d 枚）", cost, p.Economy.Crystals)
 	}
@@ -431,14 +433,10 @@ func (p *Profile) PullWish(count int) (WishResult, error) {
 	for range count {
 		p.Economy.WishPity5++
 		p.Economy.WishPity4++
-		p5 := 0.006
-		if p.Economy.WishPity5 >= 74 {
-			p5 += float64(p.Economy.WishPity5-73) * 0.06
-		}
-		r := nextRand()
+		stars := rules.Roll(nextRand(), int(p.Economy.WishPity5), int(p.Economy.WishPity4))
 		var item WishPullItem
-		switch {
-		case r < p5 || p.Economy.WishPity5 >= 90:
+		switch stars {
+		case 5:
 			pick := wishPool5Items[int(nextRand()*float64(len(wishPool5Items)))%len(wishPool5Items)]
 			item = WishPullItem{Stars: 5, ItemID: pick.id, Name: pick.name, Qty: 1}
 			p.Economy.WishPity5 = 0
@@ -449,7 +447,7 @@ func (p *Profile) PullWish(count int) (WishResult, error) {
 			if p.AddBagItemOrMail("aether-shard", 10, "星光祈愿", "5★ 祈愿附赠碎片") {
 				res.MailedCount++
 			}
-		case r < p5+0.051 || p.Economy.WishPity4 >= 10:
+		case 4:
 			pick := wishPool4Items[int(nextRand()*float64(len(wishPool4Items)))%len(wishPool4Items)]
 			item = WishPullItem{Stars: 4, ItemID: pick.id, Name: pick.name, Qty: 1}
 			p.Economy.WishPity4 = 0
@@ -483,6 +481,16 @@ func (p *Profile) ExchangeCurrency(offerIdx int) (string, error) {
 		return "", fmt.Errorf("progression: invalid currency exchange index %d", offerIdx)
 	}
 	ex := CurrencyExchangeCatalog[offerIdx]
+	// A currency reward that would pass its cap refuses the whole exchange before anything is paid.
+	if c, ok := currencyByKind(ex.RewardKind); ok {
+		after := p.Balance(c) + ex.RewardCount
+		if ex.CostKind == ex.RewardKind {
+			after -= ex.CostAmount
+		}
+		if after > CurrencyCap(c) {
+			return "", fmt.Errorf("%s将超过上限 %d，无法兑换", CurrencyName(c), CurrencyCap(c))
+		}
+	}
 	switch ex.CostKind {
 	case "valor":
 		if p.Economy.Valor < ex.CostAmount {
@@ -513,7 +521,7 @@ func (p *Profile) ExchangeCurrency(offerIdx int) (string, error) {
 		p.creditGold(ex.RewardCount)
 		return fmt.Sprintf("兑换成功：+%d 金币", ex.RewardCount), nil
 	case "crystals":
-		p.Economy.Crystals += ex.RewardCount
+		p.Credit(CurrencyCrystals, ex.RewardCount)
 		return fmt.Sprintf("兑换成功：+%d 星辉结晶", ex.RewardCount), nil
 	case "item":
 		if p.AddBagItemOrMail(ex.RewardItem, ex.RewardCount, "货币兑换官", "兑换补发："+ex.Title) {
@@ -779,6 +787,9 @@ func (p *Profile) PrepareClaimMail(idx int) (MailRecord, error) {
 	if m.Gold > 0 && p.Gold-int(m.CODGold) > MaxGold-int(m.Gold) {
 		return m, fmt.Errorf("持有金币将超过上限 %d，请先存入仓库再领取", MaxGold)
 	}
+	if !p.CreditFits(CurrencyCrystals, int(m.Crystals)) {
+		return m, fmt.Errorf("星辉结晶将超过上限 %d，暂时无法领取", MaxCrystals)
+	}
 	if m.ItemID != "" && m.ItemCount > 0 {
 		if _, known := p.bundle.Items.Item(m.ItemID); !known {
 			return m, fmt.Errorf("progression: unknown mail item %q", m.ItemID)
@@ -830,7 +841,7 @@ func (p *Profile) claimMail(idx int) (MailClaim, error) {
 		parts = append([]string{fmt.Sprintf("+%d 金", m.Gold)}, parts...)
 	}
 	if m.Crystals > 0 {
-		p.Economy.Crystals += int(m.Crystals)
+		p.Credit(CurrencyCrystals, int(m.Crystals))
 		parts = append(parts, fmt.Sprintf("+%d 星辉结晶", m.Crystals))
 	}
 	p.Economy.Mails[idx].Claimed = true

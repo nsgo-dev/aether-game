@@ -1916,6 +1916,7 @@ func (w *World) markProfileNotice(peer netplay.PeerID, notice string) {
 // human players whose progression changed since the last drain.
 func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate {
 	w.reportLostGrants()
+	w.reportCapNotices()
 	if len(w.dirtyProfiles) == 0 {
 		return nil
 	}
@@ -1946,6 +1947,25 @@ func (w *World) reportLostGrants() {
 			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[邮件系统] %s 邮箱队列已满，奖励无法投递：%s", p.name, l))
 		}
 		w.markProfileDirty(p.peerID, fmt.Sprintf("警告：行囊、仓库与邮箱均已满，%d 份奖励无法投递（%s）；请立即清理邮箱", len(lost), lost[0]))
+	}
+}
+
+// reportCapNotices tells each player about credits a wallet cap mailed away or refused (progression.Profile.TakeCapNotices). The cap notice is appended to any notice already pending for this drain so the reward message that caused it is not lost.
+func (w *World) reportCapNotices() {
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p == nil || p.isBot || p.profile == nil {
+			continue
+		}
+		notices := p.profile.TakeCapNotices()
+		if len(notices) == 0 {
+			continue
+		}
+		msg := strings.Join(notices, "；")
+		if pending := w.dirtyProfiles[p.peerID]; pending != "" {
+			msg = pending + "；" + msg
+		}
+		w.markProfileDirty(p.peerID, msg)
 	}
 }
 

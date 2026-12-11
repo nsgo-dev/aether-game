@@ -280,6 +280,8 @@ const (
 	MaxMailSubjectLen  = 96
 	MaxMailBodyLen     = 220
 	MaxWishPulls       = 10 // one 10-pull Starlight Wish
+	MaxWishPity5       = 90 // highest WishView.Pity5; data/gacha.yaml hardPity5 must not exceed it (checked by the data tests)
+	MaxWishPity4       = 10 // highest WishView.Pity4; data/gacha.yaml hardPity4 must not exceed it
 )
 
 // Sub-action arguments for CmdInstanceAction.
@@ -4529,7 +4531,7 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 				if wv.Pity4, err = r.readU8(); err != nil {
 					return ProfileUpdate{}, err
 				}
-				if wv.Pity5 > 90 || wv.Pity4 > 10 {
+				if wv.Pity5 > MaxWishPity5 || wv.Pity4 > MaxWishPity4 {
 					return ProfileUpdate{}, ErrLimitExceed
 				}
 				wCnt, err := r.readU8()
