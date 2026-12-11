@@ -93,6 +93,11 @@ func (a *clientApp) connect(startInHub bool) {
 				return
 			}
 		}
+		if a.joinTokenStale(name, time.Now()) {
+			// The join token lapsed while the player sat in the lobby: fetch a fresh one first (an expired session goes back to the login screen).
+			a.fetchRemoteRoster(func() { a.connect(startInHub) })
+			return
+		}
 		// A server with accounts rejects a missing or foreign token with its own reason, shown back on character select.
 		authToken = a.joinTokenFor(name)
 		tr, err = netplay.DialWebSocket(wsURL, nil)
@@ -102,6 +107,10 @@ func (a *clientApp) connect(startInHub bool) {
 			if err := a.createLobbyCharacter(false); err != nil {
 				return
 			}
+		}
+		if room == "" {
+			// Remote servers default to their open world; the embedded server keeps its single standalone room.
+			room = localRoomTag
 		}
 		var tokBuf [16]byte
 		if _, rerr := crand.Read(tokBuf[:]); rerr == nil {
@@ -805,7 +814,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				col = aeNavyIvory
 			}
 			return core.View{
-				Style: core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+				Style:    core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 				Children: []core.Node{core.Text{Content: txt, Style: core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightSemibold}}},
 			}
 		}

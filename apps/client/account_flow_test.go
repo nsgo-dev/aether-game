@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -21,6 +22,12 @@ import (
 
 // startAccountServer runs an authenticated dedicated server (WebSocket game listener plus account API) sharing one store, like cmd/server does.
 func startAccountServer(t *testing.T) (wsURL, authURL string, store *progression.MemoryStore) {
+	t.Helper()
+	return startAccountServerWith(t, nil)
+}
+
+// startAccountServerWith is startAccountServer with the account API handler wrapped by wrap (nil = unwrapped), so tests can observe account requests.
+func startAccountServerWith(t *testing.T, wrap func(http.Handler) http.Handler) (wsURL, authURL string, store *progression.MemoryStore) {
 	t.Helper()
 	const secret = "client-flow-secret"
 	store = progression.NewMemoryStore()
@@ -41,7 +48,11 @@ func startAccountServer(t *testing.T) (wsURL, authURL string, store *progression
 	done := make(chan error, 1)
 	go func() { done <- srv.Run(ctx) }()
 	svc := &auth.Service{Secret: secret, Accounts: store, Profiles: store, BcryptCost: bcrypt.MinCost}
-	httpSrv := httptest.NewServer(svc.Handler())
+	handler := svc.Handler()
+	if wrap != nil {
+		handler = wrap(handler)
+	}
+	httpSrv := httptest.NewServer(handler)
 	t.Cleanup(func() {
 		httpSrv.Close()
 		cancel()
@@ -53,13 +64,19 @@ func startAccountServer(t *testing.T) (wsURL, authURL string, store *progression
 
 func startRemoteClient(t *testing.T, wsURL, authURL string) (*clientApp, *nsgotest.App) {
 	t.Helper()
+	return startRemoteClientRoom(t, wsURL, authURL, "remote-room")
+}
+
+// startRemoteClientRoom starts the client against a remote server with room as the -room override ("" = no override).
+func startRemoteClientRoom(t *testing.T, wsURL, authURL, room string) (*clientApp, *nsgotest.App) {
+	t.Helper()
 	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
 		var node core.Node
 		state, node = newApp(cx, appOptions{
 			wsURL:           wsURL,
 			authURL:         authURL,
-			room:            "remote-room",
+			room:            room,
 			name:            "旅行者",
 			classIdx:        1,
 			showLobby:       true,
