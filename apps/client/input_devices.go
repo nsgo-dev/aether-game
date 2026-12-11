@@ -62,19 +62,27 @@ func bindGamepadControls(actions *input.Actions) {
 	actions.BindGamepadAxis(axisLookY, gamepad.AxisRightY, input.GamepadAxisOptions{})
 }
 
-// aetherTouchLayout is the on-screen control layer for phones and tablets: a floating move stick on the left, and attack, jump, dash, interact, skills 2-6, potion and target buttons on the right. Both clusters sit at mid-height so they stay clear of the HUD's top row (party, quests, minimap) and bottom row (chat, action bar).
+// touchButtonSpec is one square on-screen button of the touch layouts.
+func touchButtonSpec(id, action, text, label, anchor string, x, y, size float64) input.TouchControlSpec {
+	return input.TouchControlSpec{
+		ID:     id,
+		Kind:   input.TouchKindButton,
+		Anchor: anchor,
+		Offset: input.TouchOffset{X: x, Y: y},
+		Size:   input.TouchSize{Width: size, Height: size},
+		Action: action,
+		Text:   text,
+		Label:  label,
+	}
+}
+
+// aetherTouchLayout is the landscape on-screen control layer for phones and tablets: a floating move stick on the left with chat and the game menu above it, and attack, jump, dash, interact, skills 2-6, both potions and target buttons on the right. Both clusters sit at mid-height so they stay clear of the HUD's top row (party, quests, minimap) and bottom row (chat, action bar). The camera turns by dragging anywhere on the open world (onWorldTouch).
 func aetherTouchLayout() input.TouchLayout {
 	btn := func(id, action, text, label string, x, y, size float64) input.TouchControlSpec {
-		return input.TouchControlSpec{
-			ID:     id,
-			Kind:   input.TouchKindButton,
-			Anchor: input.AnchorRight,
-			Offset: input.TouchOffset{X: x, Y: y},
-			Size:   input.TouchSize{Width: size, Height: size},
-			Action: action,
-			Text:   text,
-			Label:  label,
-		}
+		return touchButtonSpec(id, action, text, label, input.AnchorRight, x, y, size)
+	}
+	left := func(id, action, text, label string, x, y, size float64) input.TouchControlSpec {
+		return touchButtonSpec(id, action, text, label, input.AnchorLeft, x, y, size)
 	}
 	return input.TouchLayout{
 		Version:   input.TouchLayoutVersion,
@@ -105,7 +113,81 @@ func aetherTouchLayout() input.TouchLayout {
 			btn("skill6", "skill6", "6", "技能槽 6（元素爆发）", 188, -48, 52),
 			btn("potion", "use_hp", "药", "生命药水", 188, 20, 48),
 			btn("target", "target", "选", "切换目标", 188, 84, 48),
+			btn("mana", "use_mp", "蓝", "法力药水", 244, 20, 48),
+			left("chat", "chat", "聊", "聊天", 20, -100, 48),
+			left("menu", "cancel", "菜", "游戏菜单", 76, -100, 48),
 		},
+	}
+}
+
+// aetherTouchLayoutPortrait holds the same controls for a portrait phone (360 x 640 reference): the stick bottom-left under chat and menu, and the buttons in a 4 x 3 grid bottom-right, all in a band above the HUD's bottom row.
+func aetherTouchLayoutPortrait() input.TouchLayout {
+	const size = 48
+	// Grid columns are offsets from the right edge, rows offsets from the bottom edge.
+	col := [4]float64{176, 120, 64, 8}
+	row := [3]float64{150, 206, 262}
+	btn := func(id, action, text, label string, c, r int) input.TouchControlSpec {
+		return touchButtonSpec(id, action, text, label, input.AnchorBottomRight, col[c], row[r], size)
+	}
+	left := func(id, action, text, label string, x float64) input.TouchControlSpec {
+		return touchButtonSpec(id, action, text, label, input.AnchorBottomLeft, x, 280, size)
+	}
+	return input.TouchLayout{
+		Version:   input.TouchLayoutVersion,
+		Reference: input.TouchSize{Width: 360, Height: 640},
+		MaxScale:  1.4,
+		IdleAfter: 4 * time.Second,
+		IdleAlpha: 0.45,
+		Controls: []input.TouchControlSpec{
+			{
+				ID:       "move",
+				Kind:     input.TouchKindStick,
+				Anchor:   input.AnchorBottomLeft,
+				Offset:   input.TouchOffset{X: 8, Y: 150},
+				Size:     input.TouchSize{Width: 120, Height: 120},
+				AxisX:    axisTouchMoveX,
+				AxisY:    axisTouchMoveY,
+				Floating: true,
+				Label:    "移动摇杆",
+			},
+			btn("attack", "skill1", "攻", "普攻连招", 3, 0),
+			btn("jump", "jump", "跳", "跳跃 / 滑翔", 2, 0),
+			btn("dash", "dash", "闪", "冲刺闪避", 2, 1),
+			btn("interact", "interact", "互", "互动 / 对话 / 采集", 1, 0),
+			btn("skill2", "skill2", "2", "技能槽 2", 0, 2),
+			btn("skill3", "skill3", "3", "技能槽 3", 1, 2),
+			btn("skill4", "skill4", "4", "技能槽 4", 2, 2),
+			btn("skill5", "skill5", "5", "技能槽 5", 3, 2),
+			btn("skill6", "skill6", "6", "技能槽 6（元素爆发）", 3, 1),
+			btn("potion", "use_hp", "药", "生命药水", 0, 1),
+			btn("target", "target", "选", "切换目标", 0, 0),
+			btn("mana", "use_mp", "蓝", "法力药水", 1, 1),
+			left("chat", "chat", "聊", "聊天", 8),
+			left("menu", "cancel", "菜", "游戏菜单", 72),
+		},
+	}
+}
+
+// touchLayoutFor picks the portrait layout on a screen taller than it is wide and the landscape one otherwise.
+func touchLayoutFor(vp core.Size) input.TouchLayout {
+	if vp.Height > vp.Width {
+		return aetherTouchLayoutPortrait()
+	}
+	return aetherTouchLayout()
+}
+
+// syncTouchOrientation swaps the touch layout when the screen turns between portrait and landscape. Both layouts are fixed and validated by tests, so a SetLayout error is a programming error.
+func (a *clientApp) syncTouchOrientation() {
+	vp := a.viewportSize
+	if a.touch == nil || vp.Width <= 0 || vp.Height <= 0 {
+		return
+	}
+	want := touchLayoutFor(vp)
+	if a.touch.Layout().Reference == want.Reference {
+		return
+	}
+	if err := a.touch.SetLayout(want); err != nil {
+		panic(fmt.Errorf("switch touch layout: %w", err))
 	}
 }
 
@@ -203,6 +285,7 @@ func clampCamPitch(p float32) float32 {
 // stepInputDevices advances the touch layer and applies the right-stick camera for one fixed step of dt.
 func (a *clientApp) stepInputDevices(dt time.Duration) {
 	if a.touch != nil {
+		a.syncTouchOrientation()
 		active := a.touchControlsActive()
 		if a.touchWasActive && !active {
 			a.touch.Reset()

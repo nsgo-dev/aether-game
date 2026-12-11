@@ -181,3 +181,147 @@ func TestTouchControlsMoveAttackAndOrbit(t *testing.T) {
 	}
 	blocked.Lift()
 }
+
+// touchRequiredActions are what a phone player must reach without a keyboard: attack, the six skills, jump, dash, interact, both potions, target, the game menu and chat. Moving is the stick and the camera is a drag on the open world.
+var touchRequiredActions = []string{"skill1", "skill2", "skill3", "skill4", "skill5", "skill6", "jump", "dash", "interact", "use_hp", "use_mp", "target", "cancel", "chat"}
+
+func TestTouchLayoutsCoverEveryActionInBothOrientations(t *testing.T) {
+	land, port := aetherTouchLayout(), aetherTouchLayoutPortrait()
+	for name, l := range map[string]input.TouchLayout{"landscape": land, "portrait": port} {
+		if err := input.ValidateTouchLayout(l); err != nil {
+			t.Fatalf("%s layout invalid: %v", name, err)
+		}
+		have := map[string]bool{}
+		sticks := 0
+		for _, c := range l.Controls {
+			if c.Kind == input.TouchKindStick {
+				sticks++
+				continue
+			}
+			have[c.Action] = true
+		}
+		if sticks != 1 {
+			t.Fatalf("%s layout has %d move sticks, want 1", name, sticks)
+		}
+		for _, act := range touchRequiredActions {
+			if !have[act] {
+				t.Fatalf("%s layout has no button for %s", name, act)
+			}
+		}
+	}
+	// The shield layer allocates one slot per control of the landscape layout, so both layouts must list the same controls in the same order.
+	if len(land.Controls) != len(port.Controls) {
+		t.Fatalf("landscape has %d controls, portrait %d", len(land.Controls), len(port.Controls))
+	}
+	for i := range land.Controls {
+		if land.Controls[i].ID != port.Controls[i].ID || land.Controls[i].Action != port.Controls[i].Action {
+			t.Fatalf("control %d differs: landscape %s/%s, portrait %s/%s", i, land.Controls[i].ID, land.Controls[i].Action, port.Controls[i].ID, port.Controls[i].Action)
+		}
+	}
+}
+
+// startTouchApp seats a touch-controls character in a world of the given size and waits for its first snapshot.
+func startTouchApp(t *testing.T, w, h core.Points, room string) (*nsgotest.App, *clientApp) {
+	t.Helper()
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: room, name: "Thumb", classIdx: 0, ephemeralSave: true, touchControls: true})
+		return node
+	}, nsgotest.Size(w, h), nsgotest.NoGPU())
+	deadline := time.Now().Add(4 * time.Second)
+	for time.Now().Before(deadline) {
+		app.Advance(time.Second / 30)
+		if _, ok := state.session.Snapshot(); ok {
+			break
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	app.Advance(time.Second / 30)
+	if state.touch == nil {
+		t.Fatal("expected touch controls")
+	}
+	return app, state
+}
+
+func TestTouchControlsFitPhoneScreensAt44pt(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		w, h      core.Points
+		reference input.TouchSize
+	}{
+		{"portrait 360x640", 360, 640, input.TouchSize{Width: 360, Height: 640}},
+		{"landscape 844x390", 844, 390, input.TouchSize{Width: 844, Height: 390}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, state := startTouchApp(t, tc.w, tc.h, "touch-fit-room")
+			if got := state.touch.Layout().Reference; got != tc.reference {
+				t.Fatalf("layout reference = %+v, want %+v for this orientation", got, tc.reference)
+			}
+			screen := core.Bounds{Size: core.Size{Width: tc.w, Height: tc.h}}
+			controls := state.touch.Controls()
+			for i, c := range controls {
+				f := c.Frame
+				if f.Size.Width < input.MinTouchTarget || f.Size.Height < input.MinTouchTarget {
+					t.Errorf("%s is %vx%v pt, below the %v pt touch target", c.ID, f.Size.Width, f.Size.Height, input.MinTouchTarget)
+				}
+				if f.Origin.X < screen.Origin.X || f.Origin.Y < screen.Origin.Y || f.Origin.X+f.Size.Width > screen.Size.Width || f.Origin.Y+f.Size.Height > screen.Size.Height {
+					t.Errorf("%s frame %+v leaves the %vx%v screen", c.ID, f, tc.w, tc.h)
+				}
+				for _, o := range controls[i+1:] {
+					g := o.Frame
+					if f.Origin.X < g.Origin.X+g.Size.Width && g.Origin.X < f.Origin.X+f.Size.Width && f.Origin.Y < g.Origin.Y+g.Size.Height && g.Origin.Y < f.Origin.Y+f.Size.Height {
+						t.Errorf("%s %+v overlaps %s %+v", c.ID, f, o.ID, g)
+					}
+				}
+			}
+		})
+	}
+}
+
+func TestTouchMenuAndChatButtonsOpenThem(t *testing.T) {
+	app, state := startTouchApp(t, 844, 390, "touch-menu-room")
+	frames := map[string]core.Bounds{}
+	for _, c := range state.touch.Controls() {
+		frames[c.ID] = c.Frame
+	}
+	tap := func(id string) {
+		t.Helper()
+		b, ok := frames[id]
+		if !ok {
+			t.Fatalf("no %s control", id)
+		}
+		f := app.Touch("id:aether-root", core.Point{X: b.Origin.X + b.Size.Width/2, Y: b.Origin.Y + b.Size.Height/2})
+		app.Advance(time.Second / 30)
+		f.Lift()
+		app.Advance(time.Second / 30)
+	}
+	tap("menu")
+	if !state.settingsOpen.Get() {
+		t.Fatal("the menu button should open the game menu")
+	}
+	state.settingsOpen.Set(false)
+	app.Advance(time.Second / 30)
+	tap("chat")
+	if !state.chatOpen.Get() {
+		t.Fatal("the chat button should open chat")
+	}
+}
+
+func TestTouchLayoutFollowsOrientation(t *testing.T) {
+	app, state := startTouchApp(t, 844, 390, "touch-rotate-room")
+	if got := state.touch.Layout().Reference.Width; got != 844 {
+		t.Fatalf("landscape screen uses reference width %v", got)
+	}
+	app.Resize(360, 640)
+	app.Advance(time.Second / 30)
+	app.Advance(time.Second / 30)
+	if got := state.touch.Layout().Reference.Width; got != 360 {
+		t.Fatalf("after turning to portrait the layout reference width is %v, want 360", got)
+	}
+	for _, c := range state.touch.Controls() {
+		if c.Frame.Origin.X+c.Frame.Size.Width > 360 || c.Frame.Origin.Y+c.Frame.Size.Height > 640 {
+			t.Fatalf("%s frame %+v is off the rotated 360x640 screen", c.ID, c.Frame)
+		}
+	}
+}
