@@ -3,6 +3,7 @@
 package client
 
 import (
+	"errors"
 	"math"
 	"sync"
 	"time"
@@ -309,6 +310,36 @@ func (s *Session) SendChat(text string) error {
 // RequestRoomList asks the server for a fresh list of open rooms.
 func (s *Session) RequestRoomList() error {
 	return s.tr.Send(s.serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeRoomList(nil))
+}
+
+// ErrRoomListTimeout is returned by ProbeRoomList when the server does not answer in time.
+var ErrRoomListTimeout = errors.New("client: room list request timed out")
+
+// ProbeRoomList asks the server behind tr for its open rooms without joining and returns them with the measured request round-trip time. It consumes every packet tr receives meanwhile, so use a transport dedicated to the probe.
+func ProbeRoomList(tr netplay.Transport, serverPeer netplay.PeerID, timeout time.Duration) ([]protocol.RoomSummary, time.Duration, error) {
+	start := time.Now()
+	if err := tr.Send(serverPeer, netplay.ChannelReliableOrdered, protocol.EncodeRoomList(nil)); err != nil {
+		return nil, 0, err
+	}
+	deadline := start.Add(timeout)
+	for time.Now().Before(deadline) {
+		for {
+			pkt, ok := tr.Recv()
+			if !ok {
+				break
+			}
+			if len(pkt.Payload) == 0 || pkt.Payload[0] != protocol.MsgRoomList {
+				continue
+			}
+			list, err := protocol.DecodeRoomList(pkt.Payload)
+			if err != nil {
+				return nil, 0, err
+			}
+			return list, time.Since(start), nil
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+	return nil, 0, ErrRoomListTimeout
 }
 
 // Rooms returns the most recently received room browser list.

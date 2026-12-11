@@ -18,7 +18,7 @@ build-loadtest:
 	CGO_ENABLED=0 go build -o bin/aether-loadtest ./cmd/loadtest
 
 run-server:
-	go run ./cmd/server -ws :8443 -udp :8444 -metrics :8081
+	go run ./cmd/server -ws :8443 -udp :8444 -metrics 127.0.0.1:8081 -allow-anonymous
 
 dev-client:
 	cd apps/client && go tool nsgo dev

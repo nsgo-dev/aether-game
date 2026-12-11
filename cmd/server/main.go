@@ -1,14 +1,14 @@
 //go:build !js
 
 // Command server runs the standalone authoritative dungeon server over
-// WebSocket and/or UDP with optional Prometheus-compatible health endpoints.
+// WebSocket and/or UDP with optional Prometheus-compatible health endpoints
+// and the account HTTP API (registration, login, character roster).
 package main
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"crypto/subtle"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -20,12 +20,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
 
+	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
@@ -36,10 +36,15 @@ import (
 func main() {
 	wsAddr := flag.String("ws", ":8443", "WebSocket listen address (empty disables WebSocket)")
 	udpAddr := flag.String("udp", ":8444", "UDP listen address (empty disables UDP)")
+	authAddr := flag.String("auth-addr", ":"+auth.DefaultHTTPPort, "HTTP listen address for the account API: POST /auth/register, /auth/login, GET/POST /auth/characters (empty disables)")
 	metricsAddr := flag.String("metrics", "127.0.0.1:8081", "HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables)")
 	adminToken := flag.String("admin-token", "", "required bearer/X-Admin-Token for /admin/* live-ops HTTP endpoints (empty denies all /admin/* requests)")
 	gmUsers := flag.String("gm-users", "", "comma-separated list of authorized GM character names (default: none)")
-	authSecret := flag.String("auth-secret", "", "HMAC-SHA256 secret requiring signed MsgJoin session tokens (recommended for public servers)")
+	authSecret := flag.String("auth-secret", "", "HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous")
+	allowAnonymous := flag.Bool("allow-anonymous", false, "development only: allow joining without accounts on non-loopback addresses when -auth-secret is empty")
+	tlsCert := flag.String("tls-cert", "", "PEM certificate for wss:// and https:// on the WebSocket and account listeners (requires -tls-key)")
+	tlsKey := flag.String("tls-key", "", "PEM private key matching -tls-cert")
+	allowedOrigins := flag.String("allowed-origins", "", "comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API; empty allows any")
 	tokenPrefix := flag.String("token-prefix", "", "optional required handshake token prefix")
 	roomSize := flag.Int("room-size", 5, "maximum players per dungeon room")
 	maxRooms := flag.Int("max-rooms", 64, "maximum concurrent active rooms (DoS protection)")
@@ -70,13 +75,18 @@ func main() {
 		logger.Printf("persisting character profiles via %s (%s)", sqlStore.Dialect(), dsn)
 	}
 	err := run(ctx, runConfig{
-		wsAddr:      *wsAddr,
-		udpAddr:     *udpAddr,
-		metricsAddr: *metricsAddr,
-		adminToken:  *adminToken,
-		gmUsers:     parseCSVNames(*gmUsers),
-		authSecret:  *authSecret,
-		tokenPrefix: *tokenPrefix,
+		wsAddr:         *wsAddr,
+		udpAddr:        *udpAddr,
+		authAddr:       *authAddr,
+		metricsAddr:    *metricsAddr,
+		adminToken:     *adminToken,
+		gmUsers:        parseCSVNames(*gmUsers),
+		authSecret:     *authSecret,
+		allowAnonymous: *allowAnonymous,
+		tlsCert:        *tlsCert,
+		tlsKey:         *tlsKey,
+		allowedOrigins: parseCSVNames(*allowedOrigins),
+		tokenPrefix:    *tokenPrefix,
 		serverCfg: server.Config{
 			RoomCapacity: *roomSize,
 			MaxRooms:     *maxRooms,
@@ -93,15 +103,28 @@ func main() {
 }
 
 type runConfig struct {
-	wsAddr      string
-	udpAddr     string
-	metricsAddr string
-	adminToken  string
-	gmUsers     []string
-	authSecret  string
-	tokenPrefix string
-	serverCfg   server.Config
+	wsAddr         string
+	udpAddr        string
+	authAddr       string
+	metricsAddr    string
+	adminToken     string
+	gmUsers        []string
+	authSecret     string
+	allowAnonymous bool
+	tlsCert        string
+	tlsKey         string
+	allowedOrigins []string
+	tokenPrefix    string
+	serverCfg      server.Config
+	// readyStall is how long a server's Host loop may go without draining its transport before /readyz fails; zero uses defaultReadyStall.
+	readyStall time.Duration
 }
+
+// defaultReadyStall bounds a healthy Host loop's gap between transport drains; the loop normally drains every few milliseconds.
+const defaultReadyStall = 5 * time.Second
+
+// storePingTimeout bounds the store reachability check behind /readyz.
+const storePingTimeout = time.Second
 
 func parseCSVNames(raw string) []string {
 	var out []string
@@ -125,35 +148,19 @@ func isLoopbackAddr(addr string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
-// signJoinToken issues an HMAC-SHA256 MsgJoin token bound to name and expiry unix timestamp.
-func signJoinToken(secret, name string, expUnix int64) string {
-	norm := progression.CanonicalName(name)
-	mac := hmac.New(sha256.New, []byte(secret))
-	_, _ = fmt.Fprintf(mac, "%s:%d", norm, expUnix)
-	return fmt.Sprintf("%d.%s", expUnix, hex.EncodeToString(mac.Sum(nil)))
-}
-
-// verifyJoinToken validates an HMAC-SHA256 MsgJoin token against name and current time.
-func verifyJoinToken(secret, name, token string, now time.Time) error {
-	if secret == "" {
-		return errors.New("auth secret not configured")
+func loadTLSConfig(certFile, keyFile string) (*tls.Config, error) {
+	certFile, keyFile = strings.TrimSpace(certFile), strings.TrimSpace(keyFile)
+	if certFile == "" && keyFile == "" {
+		return nil, nil
 	}
-	parts := strings.Split(strings.TrimSpace(token), ".")
-	if len(parts) != 2 {
-		return errors.New("malformed auth token")
+	if certFile == "" || keyFile == "" {
+		return nil, errors.New("-tls-cert and -tls-key must be set together")
 	}
-	expUnix, err := strconv.ParseInt(parts[0], 10, 64)
+	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
-		return errors.New("invalid token expiry")
+		return nil, fmt.Errorf("load TLS key pair: %w", err)
 	}
-	if now.Unix() > expUnix {
-		return errors.New("auth token expired")
-	}
-	expected := signJoinToken(secret, name, expUnix)
-	if subtle.ConstantTimeCompare([]byte(token), []byte(expected)) != 1 {
-		return errors.New("invalid auth signature")
-	}
-	return nil
+	return &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12}, nil
 }
 
 func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
@@ -169,13 +176,35 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		// Without signed join tokens any client can claim any name, which would make the GM whitelist spoofable.
 		return errors.New("refusing to start: -gm-users requires -auth-secret (unauthenticated join names can impersonate GMs)")
 	}
+	if secret == "" && !rc.allowAnonymous {
+		for _, addr := range []string{rc.wsAddr, rc.udpAddr, rc.authAddr} {
+			if addr != "" && !isLoopbackAddr(addr) {
+				return fmt.Errorf("refusing to start: %q is not a loopback address and -auth-secret is empty, so anyone could log in as any character; set -auth-secret, or pass -allow-anonymous for local development", addr)
+			}
+		}
+	}
+	tlsCfg, err := loadTLSConfig(rc.tlsCert, rc.tlsKey)
+	if err != nil {
+		return err
+	}
 	if len(rc.gmUsers) > 0 {
 		rc.serverCfg.GMNames = append([]string(nil), rc.gmUsers...)
 	}
+
+	// The account tables live in the same store as the character saves; a store without them (custom tests) gets a private in-memory account registry.
+	if rc.serverCfg.Store == nil {
+		rc.serverCfg.Store = progression.NewMemoryStore()
+	}
+	accounts, ok := rc.serverCfg.Store.(progression.AccountStore)
+	if !ok {
+		accounts = progression.NewMemoryStore()
+	}
+
 	if secret != "" {
 		rc.serverCfg.RequireAuth = true
-		rc.serverCfg.AuthVerify = func(name, token string) error {
-			return verifyJoinToken(secret, name, token, time.Now())
+		rc.serverCfg.AuthVerify = auth.JoinVerifier(secret, accounts, time.Now)
+		if tlsCfg == nil && ((rc.wsAddr != "" && !isLoopbackAddr(rc.wsAddr)) || (rc.authAddr != "" && !isLoopbackAddr(rc.authAddr))) {
+			logger.Printf("WARNING: no -tls-cert/-tls-key: passwords and session tokens cross the network in plaintext; terminate TLS here or in a reverse proxy")
 		}
 	} else {
 		logger.Printf("WARNING: -auth-secret is empty: join authentication is DISABLED and any client can log in as any character name; set -auth-secret on public servers")
@@ -185,9 +214,9 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		rc.serverCfg.NameLocks = server.NewNameLocks()
 	}
 
-	auth := netplay.Auth{}
+	netAuth := netplay.Auth{}
 	if rc.tokenPrefix != "" {
-		auth.Verify = func(_ netplay.PeerID, token []byte) error {
+		netAuth.Verify = func(_ netplay.PeerID, token []byte) error {
 			if !strings.HasPrefix(string(token), rc.tokenPrefix) {
 				return errors.New("invalid token prefix")
 			}
@@ -201,6 +230,11 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		opsHub = sim.NewLiveOpsHub()
 		rc.serverCfg.Ops = opsHub
 	}
+	if sanctions, ok := rc.serverCfg.Store.(progression.SanctionStore); ok {
+		if err := opsHub.AttachSanctionStore(sanctions); err != nil {
+			return fmt.Errorf("load persisted bans: %w", err)
+		}
+	}
 	var closers []func() error
 	closeAll := func() {
 		for _, fn := range closers {
@@ -208,10 +242,16 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		}
 	}
 
+	readyStall := rc.readyStall
+	if readyStall <= 0 {
+		readyStall = defaultReadyStall
+	}
+	pinger, _ := rc.serverCfg.Store.(progression.Pinger)
+
 	var health *gameserver.Health
 	if rc.metricsAddr != "" {
 		health = gameserver.NewHealth(
-			func() bool { return true },
+			func() bool { return ready(servers, pinger, readyStall, logger) },
 			func() gameserver.Metrics {
 				var total gameserver.Metrics
 				for _, srv := range servers {
@@ -227,12 +267,22 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	}
 
 	if rc.wsAddr != "" {
-		ws, err := netplay.ListenWebSocket(rc.wsAddr, 1, auth)
+		ln, err := net.Listen("tcp", rc.wsAddr)
 		if err != nil {
 			closeAll()
 			return fmt.Errorf("listen websocket %s: %w", rc.wsAddr, err)
 		}
-		logger.Printf("listening on ws://%s", ws.Addr())
+		ws, err := netplay.ServeWebSocketWith(ln, 1, netAuth, netplay.WebSocketOptions{TLS: tlsCfg, AllowedOrigins: rc.allowedOrigins})
+		if err != nil {
+			_ = ln.Close()
+			closeAll()
+			return fmt.Errorf("serve websocket %s: %w", rc.wsAddr, err)
+		}
+		scheme := "ws"
+		if tlsCfg != nil {
+			scheme = "wss"
+		}
+		logger.Printf("listening on %s://%s", scheme, ws.Addr())
 		cfg := rc.serverCfg
 		cfg.Health = health
 		cfg.TransportName = "ws"
@@ -241,7 +291,7 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 	}
 
 	if rc.udpAddr != "" {
-		udp, err := netplay.ListenUDPServer(rc.udpAddr, 1, auth)
+		udp, err := netplay.ListenUDPServer(rc.udpAddr, 1, netAuth)
 		if err != nil {
 			closeAll()
 			return fmt.Errorf("listen udp %s: %w", rc.udpAddr, err)
@@ -254,27 +304,36 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		closers = append(closers, udp.Close)
 	}
 
-	if rc.metricsAddr != "" {
-		ln, err := net.Listen("tcp", rc.metricsAddr)
+	if rc.authAddr != "" {
+		svc := &auth.Service{
+			Secret:         secret,
+			Accounts:       accounts,
+			Profiles:       rc.serverCfg.Store,
+			IsOnline:       rc.serverCfg.NameLocks.Held,
+			AllowedOrigins: rc.allowedOrigins,
+		}
+		addr, err := serveHTTP(rc.authAddr, tlsCfg, svc.Handler(), logger, "account API", &closers)
 		if err != nil {
 			closeAll()
-			return fmt.Errorf("listen metrics %s: %w", rc.metricsAddr, err)
+			return err
 		}
+		scheme := "http"
+		if tlsCfg != nil {
+			scheme = "https"
+		}
+		logger.Printf("account API on %s://%s", scheme, addr)
+	}
+
+	if rc.metricsAddr != "" {
 		mux := http.NewServeMux()
 		mux.Handle("/", health)
 		registerAdminRoutes(mux, opsHub, adminToken)
-		httpSrv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
-		logger.Printf("health, metrics & live-ops admin API on http://%s", ln.Addr())
-		go func() {
-			if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				logger.Printf("metrics server error: %v", err)
-			}
-		}()
-		closers = append(closers, func() error {
-			shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			return httpSrv.Shutdown(shutCtx)
-		})
+		addr, err := serveHTTP(rc.metricsAddr, nil, mux, logger, "metrics", &closers)
+		if err != nil {
+			closeAll()
+			return err
+		}
+		logger.Printf("health, metrics & live-ops admin API on http://%s", addr)
 	}
 
 	defer closeAll()
@@ -303,6 +362,58 @@ func run(ctx context.Context, rc runConfig, logger *log.Logger) error {
 		}
 	}
 	return nil
+}
+
+// serveHTTP starts an HTTP server for handler on addr (TLS when tlsCfg is set), registers its shutdown in closers and returns the bound address.
+func serveHTTP(addr string, tlsCfg *tls.Config, handler http.Handler, logger *log.Logger, what string, closers *[]func() error) (net.Addr, error) {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s %s: %w", what, addr, err)
+	}
+	if tlsCfg != nil {
+		ln = tls.NewListener(ln, tlsCfg)
+	}
+	httpSrv := &http.Server{
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       15 * time.Second,
+		WriteTimeout:      30 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+	go func() {
+		if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			logger.Printf("%s server error: %v", what, err)
+		}
+	}()
+	*closers = append(*closers, func() error {
+		shutCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		return httpSrv.Shutdown(shutCtx)
+	})
+	return ln.Addr(), nil
+}
+
+// ready backs /readyz: the character store must answer a ping and every server's Host loop must be running and draining its transport.
+func ready(servers []*server.Server, pinger progression.Pinger, maxStall time.Duration, logger *log.Logger) bool {
+	if pinger != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), storePingTimeout)
+		err := pinger.Ping(ctx)
+		cancel()
+		if err != nil {
+			logger.Printf("readyz: store unreachable: %v", err)
+			return false
+		}
+	}
+	if len(servers) == 0 {
+		return false
+	}
+	now := time.Now()
+	for _, srv := range servers {
+		if !srv.Healthy(now, maxStall) {
+			return false
+		}
+	}
+	return true
 }
 
 func registerAdminRoutes(mux *http.ServeMux, hub *sim.LiveOpsHub, token string) {
@@ -367,20 +478,41 @@ func registerAdminRoutes(mux *http.ServeMux, hub *sim.LiveOpsHub, token string) 
 			return
 		}
 		var req struct {
-			Target  string `json:"target"`
-			Reason  string `json:"reason"`
-			Kind    uint8  `json:"kind"` // 0=ban, 1=mute
-			Minutes uint16 `json:"minutes"`
+			Target    string `json:"target"`
+			Reason    string `json:"reason"`
+			Kind      uint8  `json:"kind"` // 0=ban, 1=mute
+			Minutes   uint16 `json:"minutes"`
+			Permanent bool   `json:"permanent"` // ignores minutes; never expires
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || strings.TrimSpace(req.Target) == "" {
 			http.Error(w, "invalid target", http.StatusBadRequest)
 			return
 		}
+		minutes := req.Minutes
+		if minutes == 0 {
+			// Same defaults as the in-game GM tools: a day-long ban, an hour-long mute.
+			minutes = 1440
+			if req.Kind == 1 {
+				minutes = 60
+			}
+		}
+		d := time.Duration(minutes) * time.Minute
+		if req.Permanent {
+			d = 0
+		}
+		var rec any
+		var err error
 		if req.Kind == 1 {
-			writeJSON(w, http.StatusOK, hub.MutePlayer(req.Target, req.Reason, req.Minutes))
+			rec, err = hub.MutePlayerFor(req.Target, req.Reason, d)
+		} else {
+			rec, err = hub.BanPlayerFor(req.Target, req.Reason, d)
+		}
+		if err != nil {
+			// The sanction is in force until restart, but the operator must know it was not saved.
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": "sanction applied but not persisted: " + err.Error(), "record": rec})
 			return
 		}
-		writeJSON(w, http.StatusOK, hub.BanPlayer(req.Target, req.Reason, req.Minutes))
+		writeJSON(w, http.StatusOK, rec)
 	})
 	mux.HandleFunc("/admin/unban", func(w http.ResponseWriter, r *http.Request) {
 		if !authorized(r) {

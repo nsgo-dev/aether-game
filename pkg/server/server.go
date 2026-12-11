@@ -78,15 +78,18 @@ type Server struct {
 	id           uint64
 	peerNames    map[netplay.PeerID]string // canonical name per peer; present exactly while the peer holds its name lock
 	inWorld      map[netplay.PeerID]uint64 // room whose sim.World holds the peer, until that world removes and persists it
-	roomCreates  map[netplay.PeerID][]time.Time
-	bundleOnce   sync.Once
-	bundle       *data.Bundle
-	bundleErr    error
-	started      atomic.Int64
-	stopped      atomic.Int64
-	roomSent     atomic.Int64
-	bytesIn      atomic.Uint64
-	bytesOut     atomic.Uint64
+	// roomCreates holds room-creation timestamps per canonical character name rather than per PeerID, so reconnecting does not reset the limit. The transports expose no remote address to key by IP (see the framework gap noted on rateKeyLocked).
+	roomCreates map[string][]time.Time
+	running     atomic.Bool
+	lastPump    atomic.Int64 // unix nanos of the Host loop's last transport drain
+	bundleOnce  sync.Once
+	bundle      *data.Bundle
+	bundleErr   error
+	started     atomic.Int64
+	stopped     atomic.Int64
+	roomSent    atomic.Int64
+	bytesIn     atomic.Uint64
+	bytesOut    atomic.Uint64
 }
 
 // New constructs a Server driving transport with cfg.
@@ -131,11 +134,17 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		id:           serverSeq.Add(1),
 		peerNames:    make(map[netplay.PeerID]string),
 		inWorld:      make(map[netplay.PeerID]uint64),
-		roomCreates:  make(map[netplay.PeerID][]time.Time),
+		roomCreates:  make(map[string][]time.Time),
 	}
 	if s.names == nil {
 		s.names = NewNameLocks()
 	}
+	// Kick a character the moment it is banned instead of leaving it online until it next reconnects.
+	opsHub.OnSanction(func(target string, kind uint8, reason string) {
+		if kind == 0 {
+			s.KickName(target, "账号已封禁（"+reason+"）")
+		}
+	})
 
 	runner := &gameserver.Runner{}
 	if cfg.Health != nil {
@@ -152,7 +161,7 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	}
 
 	s.Host = &gameserver.Host{
-		Transport:   transport,
+		Transport:   &pumpTransport{Transport: transport, beat: &s.lastPump},
 		Guard:       guard,
 		Rooms:       rooms,
 		Runner:      runner,
@@ -166,7 +175,55 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 }
 
 // Run starts the underlying gameserver.Host loop until ctx is canceled.
-func (s *Server) Run(ctx context.Context) error { return s.Host.Run(ctx) }
+func (s *Server) Run(ctx context.Context) error {
+	s.lastPump.Store(time.Now().UnixNano())
+	s.running.Store(true)
+	defer s.running.Store(false)
+	return s.Host.Run(ctx)
+}
+
+// pumpTransport records every Host loop drain. gameserver.Host offers no loop heartbeat or liveness accessor, and NextEvent is the one call it makes on every step whether or not traffic arrives, so readiness checks wrap the transport to observe it.
+type pumpTransport struct {
+	gameserver.Transport
+	beat *atomic.Int64
+}
+
+func (p *pumpTransport) NextEvent() (netplay.PeerEvent, bool) {
+	ev, ok := p.Transport.NextEvent()
+	if !ok {
+		p.beat.Store(time.Now().UnixNano())
+	}
+	return ev, ok
+}
+
+// Healthy reports whether Run is active and its Host loop drained the transport within maxStall of now.
+func (s *Server) Healthy(now time.Time, maxStall time.Duration) bool {
+	if !s.running.Load() {
+		return false
+	}
+	return now.Sub(time.Unix(0, s.lastPump.Load())) <= maxStall
+}
+
+// KickName disconnects every peer logged in as name (compared canonically) after sending reason as a join reject and system notice. It returns how many peers were kicked; the normal leave path then removes and persists the player.
+func (s *Server) KickName(name, reason string) int {
+	canon := progression.CanonicalName(name)
+	if canon == "" {
+		return 0
+	}
+	s.mu.Lock()
+	var peers []netplay.PeerID
+	for peer, n := range s.peerNames {
+		if n == canon {
+			peers = append(peers, peer)
+		}
+	}
+	s.mu.Unlock()
+	for _, peer := range peers {
+		s.sendRejectCode(peer, protocol.JoinRejectGeneric, reason)
+		_ = s.Host.Transport.Kick(peer, reason)
+	}
+	return len(peers)
+}
 
 // Metrics returns live peer, room, and byte counters.
 func (s *Server) Metrics() gameserver.Metrics {
@@ -185,7 +242,8 @@ func (s *Server) onEvent(ev netplay.PeerEvent) {
 	if ev.Kind == netplay.PeerLeft || ev.Kind == netplay.PeerDropped {
 		// Host has already removed the peer from every room. If a world still holds the player, its match releases the name lock after RemovePlayer has persisted the profile, so a fast reconnect cannot load a stale save.
 		s.mu.Lock()
-		delete(s.roomCreates, ev.Peer)
+		// Room-creation history is keyed by character, not connection, and must outlive the disconnect; only stale entries are dropped here.
+		s.pruneRoomCreatesLocked(time.Now())
 		s.releaseIfIdleLocked(ev.Peer)
 		s.mu.Unlock()
 		s.pruneClosedTags()
@@ -583,15 +641,23 @@ func (s *Server) checkRoomCreateLocked(peer netplay.PeerID, leaving *gameserver.
 			return fmt.Errorf("%w (%d)", ErrServerFull, limit)
 		}
 	}
-	if len(s.recentRoomCreatesLocked(peer, now)) >= roomCreateBurst {
+	if len(s.recentRoomCreatesLocked(s.rateKeyLocked(peer), now)) >= roomCreateBurst {
 		return fmt.Errorf("%w (%d per %s)", ErrRoomCreateRateLimited, roomCreateBurst, roomCreateWindow)
 	}
 	return nil
 }
 
-// recentRoomCreatesLocked prunes and returns peer's room-creation timestamps inside roomCreateWindow.
-func (s *Server) recentRoomCreatesLocked(peer netplay.PeerID, now time.Time) []time.Time {
-	stamps := s.roomCreates[peer]
+// rateKeyLocked is the room-creation rate-limit key for peer: its canonical character name, which survives reconnects. Keying by remote IP would also cover name hopping on anonymous servers, but netplay's server transports (WebSocketServer, UDPServer) expose no per-peer remote address, and authenticated servers already tie names to accounts. Peers without a name lock fall back to a per-connection key; the caller holds s.mu.
+func (s *Server) rateKeyLocked(peer netplay.PeerID) string {
+	if canon, ok := s.peerNames[peer]; ok {
+		return "name:" + canon
+	}
+	return fmt.Sprintf("peer:%d", peer)
+}
+
+// recentRoomCreatesLocked prunes and returns key's room-creation timestamps inside roomCreateWindow.
+func (s *Server) recentRoomCreatesLocked(key string, now time.Time) []time.Time {
+	stamps := s.roomCreates[key]
 	kept := stamps[:0]
 	for _, at := range stamps {
 		if now.Sub(at) < roomCreateWindow {
@@ -599,11 +665,18 @@ func (s *Server) recentRoomCreatesLocked(peer netplay.PeerID, now time.Time) []t
 		}
 	}
 	if len(kept) == 0 {
-		delete(s.roomCreates, peer)
+		delete(s.roomCreates, key)
 		return nil
 	}
-	s.roomCreates[peer] = kept
+	s.roomCreates[key] = kept
 	return kept
+}
+
+// pruneRoomCreatesLocked drops every key whose creations all fell out of roomCreateWindow, bounding the map.
+func (s *Server) pruneRoomCreatesLocked(now time.Time) {
+	for key := range s.roomCreates {
+		s.recentRoomCreatesLocked(key, now)
+	}
 }
 
 // createRoomLocked creates a room for peer after re-checking the creation limits and records the creation for rate limiting.
@@ -616,7 +689,8 @@ func (s *Server) createRoomLocked(peer netplay.PeerID) (*gameserver.Room, error)
 	if err != nil {
 		return nil, err
 	}
-	s.roomCreates[peer] = append(s.roomCreates[peer], now)
+	key := s.rateKeyLocked(peer)
+	s.roomCreates[key] = append(s.roomCreates[key], now)
 	return room, nil
 }
 
