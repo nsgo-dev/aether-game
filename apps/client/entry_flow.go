@@ -50,6 +50,20 @@ func (a *clientApp) finishWorldLoading() {
 }
 
 func (a *clientApp) entryFlowOverlay() core.Node {
+	return core.View{
+		PointerEvents: core.PointerEventsBoxNone,
+		Style: core.Style{
+			Position: core.Absolute,
+			Top:      core.Pt(0),
+			Right:    core.Pt(0),
+			Bottom:   core.Pt(0),
+			Left:     core.Pt(0),
+		},
+		Children: []core.Node{a.entryStageScreens(), a.crashNoticeBanner()},
+	}
+}
+
+func (a *clientApp) entryStageScreens() core.Node {
 	return core.Show{
 		When: func() bool { return a.entryStage.Get() == entryChars },
 		Then: func(*core.Scope) core.Node { return a.lobbyOverlay() },
@@ -478,7 +492,7 @@ func (a *clientApp) loginScreen() core.Node {
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 										Children: []core.Node{
 											core.View{
-												Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), CornerRadius: 3, Background: aeNavy, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter},
+												Style:    core.Style{Width: core.Pt(15), Height: core.Pt(15), CornerRadius: 3, Background: aeNavy, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter},
 												Children: []core.Node{core.Text{Content: "✓", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold}}},
 											},
 											core.Text{Content: "我已阅读并同意《服务条款》与《隐私政策》", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11.5}},
