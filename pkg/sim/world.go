@@ -4,6 +4,7 @@
 package sim
 
 import (
+	"cmp"
 	"fmt"
 	"math"
 	"slices"
@@ -1019,7 +1020,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	}
 
 	if in.Flags&protocol.InputFlagTabTarget != 0 {
-		p.targetID = w.nextEnemyTarget(p.targetID)
+		p.targetID = w.nextEnemyTarget(p, in.Yaw)
 		p.targetAuto = false
 	} else if in.TargetID != 0 {
 		p.targetID = in.TargetID
@@ -2614,7 +2615,7 @@ func (w *World) damagePlayerFrom(p *playerState, raw float64, fromX, fromZ float
 			FromZ:    fromZ,
 			ToX:      p.x,
 			ToZ:      p.z,
-			Label:    "Immune",
+			Label:    protocol.CCImmuneLabelPlayer,
 		})
 		return
 	}
@@ -2627,7 +2628,7 @@ func (w *World) damagePlayerFrom(p *playerState, raw float64, fromX, fromZ float
 			FromZ:    fromZ,
 			ToX:      p.x,
 			ToZ:      p.z,
-			Label:    "Dodge",
+			Label:    protocol.DodgeLabel,
 		})
 		return
 	}
@@ -3477,36 +3478,80 @@ func (w *World) findAliveAdd(entityID uint32) *addState {
 	return nil
 }
 
-func (w *World) nextEnemyTarget(cur uint32) uint32 {
+// Tab targeting picks hostiles inside a cone in front of the camera: tabTargetHalfAngle on each side of the camera's forward vector, up to tabTargetRange metres away in the open world.
+const (
+	tabTargetHalfAngle = 60 * math.Pi / 180
+	tabTargetRange     = 40
+)
+
+// tabCandidate is one living hostile Tab can select.
+type tabCandidate struct {
+	id   uint32
+	x, z float32
+	dist float64 // filled by tabTargetOrder
+}
+
+// tabTargetOrder lists the hostiles Tab cycles through for a player at (px, pz) whose camera has yaw camYaw (forward is (-sin camYaw, -cos camYaw), matching the client's camera): the ones inside the front cone nearest first, or every candidate nearest first when none is in front. Ties break on the entity ID so the order is deterministic.
+func tabTargetOrder(px, pz, camYaw float32, cands []tabCandidate) []uint32 {
+	fx, fz := -math.Sin(float64(camYaw)), -math.Cos(float64(camYaw))
+	cosHalf := math.Cos(tabTargetHalfAngle)
+	var front, all []tabCandidate
+	for _, c := range cands {
+		dx, dz := float64(c.x-px), float64(c.z-pz)
+		c.dist = math.Hypot(dx, dz)
+		all = append(all, c)
+		// A hostile on top of the player counts as in front.
+		if c.dist < 0.5 || (dx*fx+dz*fz)/c.dist >= cosHalf {
+			front = append(front, c)
+		}
+	}
+	pick := front
+	if len(pick) == 0 {
+		pick = all
+	}
+	slices.SortFunc(pick, func(a, b tabCandidate) int {
+		if c := cmp.Compare(a.dist, b.dist); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	out := make([]uint32, len(pick))
+	for i, c := range pick {
+		out[i] = c.id
+	}
+	return out
+}
+
+// nextEnemyTarget is Tab: it moves p's target to the next hostile in tabTargetOrder after the current one, or to the first when the current one is not in that list. Open-world candidates are living wild mobs within tabTargetRange (the nearest living mob anywhere when none is that close); in a dungeon they are the boss and its living adds.
+func (w *World) nextEnemyTarget(p *playerState, camYaw float32) uint32 {
+	var cands []tabCandidate
 	if w.zone == protocol.ZoneHub {
-		var targets []uint32
 		for _, m := range w.wildMobs {
-			if m.respawnTicks == 0 && m.sheet.Value("health") > 0 {
-				targets = append(targets, m.entityID)
+			if m.respawnTicks == 0 && m.sheet.Value("health") > 0 && math.Hypot(float64(m.x-p.x), float64(m.z-p.z)) <= tabTargetRange {
+				cands = append(cands, tabCandidate{id: m.entityID, x: m.x, z: m.z})
 			}
 		}
-		if len(targets) == 0 {
+		if len(cands) == 0 {
+			if near := w.nearestAliveWildMob(p.x, p.z, 4*float64(world.OverworldHalfExtent)); near != nil {
+				return near.entityID
+			}
 			return 0
 		}
-		for i, id := range targets {
-			if id == cur {
-				return targets[(i+1)%len(targets)]
+	} else {
+		cands = append(cands, tabCandidate{id: BossEntityID, x: w.boss.x, z: w.boss.z})
+		for _, a := range w.adds {
+			if a.sheet.Value("health") > 0 {
+				cands = append(cands, tabCandidate{id: a.entityID, x: a.x, z: a.z})
 			}
 		}
-		return targets[0]
 	}
-	targets := []uint32{BossEntityID}
-	for _, a := range w.adds {
-		if a.sheet.Value("health") > 0 {
-			targets = append(targets, a.entityID)
+	order := tabTargetOrder(p.x, p.z, camYaw, cands)
+	for i, id := range order {
+		if id == p.targetID {
+			return order[(i+1)%len(order)]
 		}
 	}
-	for i, id := range targets {
-		if id == cur {
-			return targets[(i+1)%len(targets)]
-		}
-	}
-	return BossEntityID
+	return order[0]
 }
 
 func clampF32(v, lo, hi float32) float32 {

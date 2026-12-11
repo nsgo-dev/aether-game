@@ -2,6 +2,7 @@ package sim_test
 
 import (
 	"errors"
+	"math"
 	"sync"
 	"testing"
 
@@ -318,8 +319,23 @@ func TestFrostspireAddsShieldBossAndTabTargetShattersThem(t *testing.T) {
 			snap.Boss.Phase, len(snap.Adds), snap.Boss.Flags)
 	}
 
-	// Press Tab to target the first Frost Crystal, then verify damaging and shattering adds strips the shield.
-	w.ApplyInput(hero, protocol.Input{Flags: protocol.InputFlagTabTarget})
+	// Tab picks hostiles in front of the camera, so turn the camera toward a Frost Crystal before pressing it (camera forward is (-sin yaw, -cos yaw)).
+	crystal := func(snap protocol.Snapshot) (protocol.AddSnapshot, bool) {
+		for _, a := range snap.Adds {
+			if a.Kind == 0 {
+				return a, true
+			}
+		}
+		return protocol.AddSnapshot{}, false
+	}
+	yawToward := func(snap protocol.Snapshot, a protocol.AddSnapshot) float32 {
+		me := snap.Players[0]
+		return float32(math.Atan2(float64(me.X-a.X), float64(me.Z-a.Z)))
+	}
+	// Press Tab to target the first Frost Crystal, then verify shattering the crystals strips the shield (the vanguard slimes do not hold it up).
+	snap0 := w.Snapshot()
+	c0, _ := crystal(snap0)
+	w.ApplyInput(hero, protocol.Input{Yaw: yawToward(snap0, c0), Flags: protocol.InputFlagTabTarget})
 	w.Step()
 	if w.Snapshot().Players[0].TargetID == sim.BossEntityID {
 		t.Fatalf("expected Tab to cycle target to Frost Crystal, still targeting Boss")
@@ -327,15 +343,17 @@ func TestFrostspireAddsShieldBossAndTabTargetShattersThem(t *testing.T) {
 
 	shieldCleared := false
 	for range 1000 {
-		// Re-tab onto any alive add if current target shattered.
-		if w.Snapshot().Players[0].TargetID == sim.BossEntityID && len(w.Snapshot().Adds) > 0 {
-			w.ApplyInput(hero, protocol.Input{Flags: protocol.InputFlagTabTarget})
+		// Re-tab onto a living crystal when the current target is no crystal.
+		snap := w.Snapshot()
+		c, ok := crystal(snap)
+		if ok && snap.Players[0].TargetID != c.EntityID {
+			w.ApplyInput(hero, protocol.Input{Yaw: yawToward(snap, c), Flags: protocol.InputFlagTabTarget})
 		} else {
 			w.ApplyInput(hero, protocol.Input{CastSlot: 1})
 		}
 		w.Step()
-		snap := w.Snapshot()
-		if len(snap.Adds) == 0 && snap.Boss.Flags&protocol.BossFlagShielded == 0 {
+		snap = w.Snapshot()
+		if _, left := crystal(snap); !left && snap.Boss.Flags&protocol.BossFlagShielded == 0 {
 			shieldCleared = true
 			break
 		}

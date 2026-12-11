@@ -113,18 +113,19 @@ func (w *World) diminish(victim *playerState, kind string) (factor float64, immu
 
 // applyCrowdControl applies a crowd control effect: bosses ignore every kind outside the documented exception list, PvP victims (victim != nil) get diminishing returns, and everyone else takes the full duration. It reports whether the effect landed.
 func (w *World) applyCrowdControl(source string, kind data.CCKindDef, eff stats.Effect, sheet *stats.Sheet, victim *playerState, isBoss bool) bool {
-	immune := func(targetID uint32, x, z float32) bool {
-		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventDodge, TargetID: targetID, ToX: x, ToZ: z, Label: "Immune"})
+	// The label tells the combat log whose ID TargetID is: CCImmuneLabelPlayer for a player peer, CCImmuneLabelBoss for the boss entity.
+	immune := func(targetID uint32, x, z float32, label string) bool {
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventDodge, TargetID: targetID, ToX: x, ToZ: z, Label: label})
 		return false
 	}
 	if isBoss && !w.rules.BossCCAllowed(kind.ID) {
-		return immune(BossEntityID, w.boss.x, w.boss.z)
+		return immune(BossEntityID, w.boss.x, w.boss.z, protocol.CCImmuneLabelBoss)
 	}
 	factor := 1.0
 	if victim != nil {
 		f, imm := w.diminish(victim, kind.ID)
 		if imm {
-			return immune(uint32(victim.peerID), victim.x, victim.z)
+			return immune(uint32(victim.peerID), victim.x, victim.z, protocol.CCImmuneLabelPlayer)
 		}
 		factor = f
 	}

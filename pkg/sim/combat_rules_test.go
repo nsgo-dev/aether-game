@@ -2,6 +2,7 @@ package sim
 
 import (
 	"math"
+	"slices"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
@@ -884,6 +885,18 @@ func TestBossesAreImmuneToCrowdControlWithExceptions(t *testing.T) {
 	if !w.rules.BossCCAllowed("slow") || w.rules.BossCCAllowed("stun") {
 		t.Fatal("documented boss exception list changed: slows must land, stuns must not")
 	}
+	sawBossImmune := false
+	for _, te := range w.events {
+		if te.ev.Kind == protocol.EventDodge && te.ev.TargetID == BossEntityID {
+			if te.ev.Label != protocol.CCImmuneLabelBoss {
+				t.Fatalf("boss crowd control immunity labelled %q, want %q", te.ev.Label, protocol.CCImmuneLabelBoss)
+			}
+			sawBossImmune = true
+		}
+	}
+	if !sawBossImmune {
+		t.Fatal("boss crowd control immunity missing from the combat event stream")
+	}
 
 	hw, p := hubTestWorld(t, 0, 150, 150)
 	m := hw.wildMobs[0]
@@ -1012,5 +1025,60 @@ func TestElementalReactionAppearsInTheCombatEventStream(t *testing.T) {
 	}
 	if !w.boss.sheet.HasTag("status.debuff.sunder") || w.boss.element != protocol.ElementNone {
 		t.Fatalf("Flashfire did not apply Sunder Armor / consume the aura (aura %d)", w.boss.element)
+	}
+}
+
+// Tab orders the hostiles inside the camera's front cone nearest first, and falls back to every hostile nearest first when none is in front.
+func TestTabTargetOrderPrefersNearestHostileInFrontOfCamera(t *testing.T) {
+	// Camera yaw 0 looks down -Z.
+	cands := []tabCandidate{
+		{id: 4, x: 8, z: -1},  // off to the side (83 degrees from forward)
+		{id: 3, x: 0, z: 3},   // behind, though nearest
+		{id: 2, x: 0, z: -10}, // in front, far
+		{id: 1, x: 0, z: -5},  // in front, near
+		{id: 5, x: 3, z: -4},  // in front, same distance as 1: the lower ID first
+	}
+	cases := []struct {
+		name string
+		yaw  float32
+		want []uint32
+	}{
+		{"looking down -Z", 0, []uint32{1, 5, 2}},
+		{"looking down +Z", math.Pi, []uint32{3}},
+		{"nothing in front falls back to nearest first", math.Pi / 2, []uint32{3, 1, 5, 4, 2}},
+	}
+	for _, tc := range cases {
+		got := tabTargetOrder(0, 0, tc.yaw, cands)
+		if !slices.Equal(got, tc.want) {
+			t.Errorf("%s: order %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Pressing Tab in the open world steps through the wild mobs in front of the camera, nearest first, and wraps around.
+func TestTabTargetCyclesOpenWorldMobsInFrontOfCamera(t *testing.T) {
+	w, p := hubTestWorld(t, 0, 150, 150)
+	if len(w.wildMobs) < 3 {
+		t.Fatalf("need 3 wild mobs, have %d", len(w.wildMobs))
+	}
+	for _, m := range w.wildMobs {
+		m.x, m.z = 500, 500 // out of Tab range
+	}
+	near, far, behind := w.wildMobs[0], w.wildMobs[1], w.wildMobs[2]
+	near.x, near.z = 150, 144
+	far.x, far.z = 151, 130
+	behind.x, behind.z = 150, 152
+	for _, m := range w.wildMobs {
+		m.camp.X, m.camp.Z = m.x, m.z // home where placed, so nothing walks back to camp mid-test
+	}
+	p.targetID = 0
+	var seen []uint32
+	for i := range 3 {
+		w.ApplyInput(p.peerID, protocol.Input{Seq: uint32(i + 1), Yaw: 0, Flags: protocol.InputFlagTabTarget})
+		w.Step()
+		seen = append(seen, p.targetID)
+	}
+	if want := []uint32{near.entityID, far.entityID, near.entityID}; !slices.Equal(seen, want) {
+		t.Fatalf("Tab targets %v, want %v (near, far, wrap to near; never the mob behind %d)", seen, want, behind.entityID)
 	}
 }

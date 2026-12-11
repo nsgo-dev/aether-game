@@ -38,6 +38,13 @@ const (
 	CombatEventKindCount uint8 = 24
 )
 
+// EventDodge labels. A dodge or an immunity normally lands on a player (TargetID is a peer); CCImmuneLabelBoss marks the boss (TargetID is BossEntityID) shrugging off crowd control.
+const (
+	DodgeLabel          = "Dodge"    // the player evaded the hit (dash i-frames or a dodge roll)
+	CCImmuneLabelPlayer = "Immune"   // the player is immune (respawn protection or PvP diminishing returns immunity)
+	CCImmuneLabelBoss   = "CCImmune" // the boss ignored crowd control outside its exception list
+)
+
 // Combat rules commands. Command kinds 0xC0..0xC7 are reserved for the combat rules work stream.
 const (
 	// CmdCombatAction carries a CombatAct* sub-action in Arg.
