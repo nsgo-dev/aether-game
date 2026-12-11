@@ -16,7 +16,7 @@ func TestJoinRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeJoin error: %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("DecodeJoin = %+v, want %+v", got, want)
 	}
 }
@@ -27,7 +27,7 @@ func TestWelcomeRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeWelcome error: %v", err)
 	}
-	if got != want {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("DecodeWelcome = %+v, want %+v", got, want)
 	}
 }

@@ -881,6 +881,7 @@ type Join struct {
 	Gender     uint8
 	Appearance Appearance
 	AuthToken  string
+	Ext        []ExtField // extension block (ext.go)
 }
 
 // Welcome acknowledges a Join and reports the assigned room, peer ID, and match parameters.
@@ -889,6 +890,7 @@ type Welcome struct {
 	PeerID      netplay.PeerID
 	TickRate    uint16
 	ArenaRadius float32
+	Ext         []ExtField // extension block (ext.go)
 }
 
 // Input carries one client tick's movement intent, facing yaw, target selection, and ability trigger.
@@ -1074,6 +1076,7 @@ type Snapshot struct {
 	NPCs           []NPCSnapshot
 	Pets           []PetSnapshot
 	WorldEvent     *WorldEventSnapshot
+	Ext            []ExtField // extension block (ext.go)
 }
 
 // Command carries a low-frequency reliable player action (equip, enter dungeon, return to hub).
@@ -1082,6 +1085,8 @@ type Command struct {
 	Arg  uint8
 	// Ref addresses the command's target by a stable server-issued reference (for example a mail ID) instead of the list index in Arg, so a list that changed under the player cannot redirect the action. 0 keeps the legacy index addressing; a zero Ref is not sent, keeping the 3-byte legacy layout.
 	Ref uint16
+	// Ext is the extension block (ext.go); when present, Ref is always sent before it. It is a pointer so Command stays comparable with ==: nil means no block, and two commands carrying blocks compare by pointer, not content.
+	Ext *[]ExtField
 }
 
 // BagItemView is a wire summary of one non-empty inventory bag or warehouse slot.
@@ -1584,6 +1589,7 @@ type ProfileUpdate struct {
 	Ops                 *OpsSystemView
 	Realm               *RealmSystemView
 	Social              *SocialView
+	Ext                 []ExtField // extension block (ext.go)
 }
 
 // EncodeJoin serializes a Join request.
@@ -1599,10 +1605,10 @@ func EncodeJoin(m Join) []byte {
 	buf = append(buf, m.Class)
 	buf = append(buf, m.Gender%2)
 	buf = append(buf, ap.HairStyle, ap.HairColor, ap.EyeColor, ap.EyeStyle, ap.EyeSize, ap.SkinTone, ap.OutfitColor, ap.BodyScale, ap.CosmeticFlags, ap.WeaponSkin)
-	if token != "" {
+	if token != "" || len(m.Ext) > 0 {
 		buf = appendString(buf, token)
 	}
-	return buf
+	return appendExt(buf, m.Ext)
 }
 
 // DecodeJoin parses a Join request packet.
@@ -1667,7 +1673,13 @@ func DecodeJoin(data []byte) (Join, error) {
 			return Join{}, err
 		}
 	}
-	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize(), AuthToken: token}, nil
+	var ext []ExtField
+	if r.remaining() > 0 {
+		if ext, err = r.readExt(nil); err != nil {
+			return Join{}, err
+		}
+	}
+	return Join{Room: room, Name: name, Class: cls, Gender: gender % 2, Appearance: ap.Normalize(), AuthToken: token, Ext: ext}, nil
 }
 
 // EncodeWelcome serializes a Welcome reply.
@@ -1678,7 +1690,7 @@ func EncodeWelcome(m Welcome) []byte {
 	binary.LittleEndian.PutUint32(buf[9:13], uint32(m.PeerID))
 	binary.LittleEndian.PutUint16(buf[13:15], m.TickRate)
 	binary.LittleEndian.PutUint32(buf[15:19], math.Float32bits(m.ArenaRadius))
-	return buf
+	return appendExt(buf, m.Ext)
 }
 
 // DecodeWelcome parses a Welcome packet.
@@ -1693,11 +1705,20 @@ func DecodeWelcome(data []byte) (Welcome, error) {
 	if !isFinite(radius) {
 		return Welcome{}, ErrInvalidFloat
 	}
+	var ext []ExtField
+	if len(data) > 19 {
+		r := reader{b: data[19:]}
+		var err error
+		if ext, err = r.readExt(nil); err != nil {
+			return Welcome{}, err
+		}
+	}
 	return Welcome{
 		RoomID:      binary.LittleEndian.Uint64(data[1:9]),
 		PeerID:      netplay.PeerID(binary.LittleEndian.Uint32(data[9:13])),
 		TickRate:    binary.LittleEndian.Uint16(data[13:15]),
 		ArenaRadius: radius,
+		Ext:         ext,
 	}, nil
 }
 
@@ -2006,10 +2027,11 @@ func EncodeSnapshotAppend(dst []byte, m Snapshot) []byte {
 		buf = binary.LittleEndian.AppendUint16(buf, we.TimeLeftSec)
 	}
 	// Optional trailer after the always-present world event flag: the boss donut telegraph's inner radius, only when set, so ordinary snapshots keep their size and older decoders stop before it.
-	if m.Boss.TelegraphInnerRadius != 0 {
+	if m.Boss.TelegraphInnerRadius != 0 || len(m.Ext) > 0 {
 		buf = appendF32(buf, m.Boss.TelegraphInnerRadius)
 	}
-	return buf
+	// The extension block (ext.go) is the final trailer; it forces the inner radius above (0 when unset) so its position is unambiguous.
+	return appendExt(buf, m.Ext)
 }
 
 // DecodeSnapshot parses an authoritative Snapshot packet.
@@ -2045,8 +2067,10 @@ func CloneSnapshotInto(dst, src *Snapshot) {
 	prevNPCs := dst.NPCs
 	prevPets := dst.Pets
 	prevWE := dst.WorldEvent
+	prevExt := dst.Ext
 
 	*dst = *src
+	dst.Ext = cloneExtInto(prevExt, src.Ext)
 
 	if len(src.Boss.Buffs) > 0 {
 		if cap(prevBossBuffs) < len(src.Boss.Buffs) {
@@ -2771,15 +2795,31 @@ func decodeSnapshot(data []byte, out *Snapshot, reuse bool) error {
 		out.Boss.TelegraphInnerRadius = inner
 	}
 
+	switch {
+	case r.remaining() > 0:
+		ext, err := r.readExt(out.Ext)
+		if err != nil {
+			return err
+		}
+		out.Ext = ext
+	case reuse:
+		out.Ext = out.Ext[:0]
+	default:
+		out.Ext = nil
+	}
 	return nil
 }
 
 // EncodeCommand serializes a reliable client Command.
 func EncodeCommand(c Command) []byte {
-	if c.Ref == 0 {
+	var ext []ExtField
+	if c.Ext != nil {
+		ext = *c.Ext
+	}
+	if c.Ref == 0 && len(ext) == 0 {
 		return []byte{MsgCommand, c.Kind, c.Arg}
 	}
-	return binary.LittleEndian.AppendUint16([]byte{MsgCommand, c.Kind, c.Arg}, c.Ref)
+	return appendExt(binary.LittleEndian.AppendUint16([]byte{MsgCommand, c.Kind, c.Arg}, c.Ref), ext)
 }
 
 // DecodeCommand parses a client Command packet: the legacy 3-byte layout, or a trailing little-endian Ref after it.
@@ -2796,6 +2836,16 @@ func DecodeCommand(data []byte) (Command, error) {
 		return Command{}, ErrTruncated
 	case len(data) >= 5:
 		cmd.Ref = binary.LittleEndian.Uint16(data[3:5])
+	}
+	if len(data) > 5 {
+		r := reader{b: data[5:]}
+		ext, err := r.readExt(nil)
+		if err != nil {
+			return Command{}, err
+		}
+		if len(ext) > 0 {
+			cmd.Ext = &ext
+		}
 	}
 	return cmd, nil
 }
@@ -3452,7 +3502,8 @@ func EncodeProfileAppend(dst []byte, p ProfileUpdate) []byte {
 			buf = binary.LittleEndian.AppendUint16(buf, rm.CodexKills[i])
 		}
 	}
-	return appendSocialView(buf, p.Social)
+	// The extension block (ext.go) follows the always-present SocialView flag as the final trailer.
+	return appendExt(appendSocialView(buf, p.Social), p.Ext)
 }
 
 // appendSocialView appends the optional SocialView tail section (a 0 flag byte when absent).
@@ -4983,6 +5034,13 @@ func DecodeProfile(data []byte) (ProfileUpdate, error) {
 			return ProfileUpdate{}, err
 		}
 		out.Social = sv
+	}
+	if r.remaining() > 0 {
+		ext, err := r.readExt(nil)
+		if err != nil {
+			return ProfileUpdate{}, err
+		}
+		out.Ext = ext
 	}
 	return out, nil
 }
