@@ -92,7 +92,14 @@ type FriendLink struct {
 func (l FriendLink) FromKey() string { return CanonicalName(l.From) }
 func (l FriendLink) ToKey() string   { return CanonicalName(l.To) }
 
-// SocialStore persists the server-shared social registries: guilds, Auction House listings and friend links.
+// AuctionLetter is an Auction House letter (a bought item, sale proceeds, a bid refund or a returned listing) that has been settled but not yet delivered to its recipient's mailbox. It is persisted until delivery so a full mailbox or a restart never loses value that already left the buyer or the listing.
+type AuctionLetter struct {
+	ID        uint64     `json:"id"`
+	Recipient string     `json:"recipient"`
+	Mail      MailRecord `json:"mail"`
+}
+
+// SocialStore persists the server-shared social registries: guilds, Auction House listings and their undelivered letters, and friend links.
 type SocialStore interface {
 	SaveGuild(g GuildRecord) error
 	DeleteGuild(name string) error
@@ -100,6 +107,9 @@ type SocialStore interface {
 	SaveAuction(a AuctionListing) error
 	DeleteAuction(id uint32) error
 	ListAuctions() ([]AuctionListing, error)
+	SaveAuctionLetter(l AuctionLetter) error
+	DeleteAuctionLetter(id uint64) error
+	ListAuctionLetters() ([]AuctionLetter, error)
 	SaveFriendLink(l FriendLink) error
 	DeleteFriendLink(from, to string) error
 	ListFriendLinks() ([]FriendLink, error)
@@ -171,6 +181,7 @@ func (p *Profile) LeaderboardScores() LeaderboardScores {
 type memorySocial struct {
 	guilds   map[string]GuildRecord
 	auctions map[uint32]AuctionListing
+	letters  map[uint64]AuctionLetter
 	links    map[[2]string]FriendLink
 }
 
@@ -179,10 +190,47 @@ func (m *MemoryStore) socialLocked() *memorySocial {
 		m.social = &memorySocial{
 			guilds:   make(map[string]GuildRecord),
 			auctions: make(map[uint32]AuctionListing),
+			letters:  make(map[uint64]AuctionLetter),
 			links:    make(map[[2]string]FriendLink),
 		}
 	}
 	return m.social
+}
+
+// SaveAuctionLetter implements SocialStore.
+func (m *MemoryStore) SaveAuctionLetter(l AuctionLetter) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.socialLocked().letters[l.ID] = l
+	return nil
+}
+
+// DeleteAuctionLetter implements SocialStore.
+func (m *MemoryStore) DeleteAuctionLetter(id uint64) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.socialLocked().letters, id)
+	return nil
+}
+
+// ListAuctionLetters implements SocialStore.
+func (m *MemoryStore) ListAuctionLetters() ([]AuctionLetter, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	out := make([]AuctionLetter, 0, len(m.socialLocked().letters))
+	for _, l := range m.social.letters {
+		out = append(out, l)
+	}
+	slices.SortFunc(out, func(a, b AuctionLetter) int {
+		switch {
+		case a.ID < b.ID:
+			return -1
+		case a.ID > b.ID:
+			return 1
+		}
+		return 0
+	})
+	return out, nil
 }
 
 // SaveGuild implements SocialStore.

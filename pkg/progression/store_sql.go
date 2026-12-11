@@ -338,6 +338,16 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 				`CREATE INDEX IF NOT EXISTS idx_friend_links_to ON friend_links (to_name)`,
 			},
 		},
+		{
+			version: 31,
+			stmts: []string{
+				`CREATE TABLE IF NOT EXISTS auction_letters (
+					id BIGINT PRIMARY KEY,
+					recipient TEXT NOT NULL,
+					payload TEXT NOT NULL
+				)`,
+			},
+		},
 	}
 
 	checkSQL := s.dialect.rebind(`SELECT version FROM schema_migrations WHERE version = ?`)

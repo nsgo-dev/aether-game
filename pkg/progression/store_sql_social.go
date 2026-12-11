@@ -110,6 +110,44 @@ func (s *SQLStore) ListAuctions() ([]AuctionListing, error) {
 	return out, nil
 }
 
+// SaveAuctionLetter implements SocialStore.
+func (s *SQLStore) SaveAuctionLetter(l AuctionLetter) error {
+	raw, err := json.Marshal(l)
+	if err != nil {
+		return fmt.Errorf("progression: encode auction letter %d: %w", l.ID, err)
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO auction_letters (id, recipient, payload) VALUES (?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET recipient = excluded.recipient, payload = excluded.payload`), int64(l.ID), CanonicalName(l.Recipient), string(raw)); err != nil {
+		return fmt.Errorf("progression: save auction letter %d: %w", l.ID, err)
+	}
+	return nil
+}
+
+// DeleteAuctionLetter implements SocialStore.
+func (s *SQLStore) DeleteAuctionLetter(id uint64) error {
+	if _, err := s.db.Exec(s.dialect.rebind(`DELETE FROM auction_letters WHERE id = ?`), int64(id)); err != nil {
+		return fmt.Errorf("progression: delete auction letter %d: %w", id, err)
+	}
+	return nil
+}
+
+// ListAuctionLetters implements SocialStore.
+func (s *SQLStore) ListAuctionLetters() ([]AuctionLetter, error) {
+	var out []AuctionLetter
+	err := s.listPayloads(`SELECT payload FROM auction_letters ORDER BY id ASC`, func(raw []byte) error {
+		var l AuctionLetter
+		if err := json.Unmarshal(raw, &l); err != nil {
+			return err
+		}
+		out = append(out, l)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("progression: list auction letters: %w", err)
+	}
+	return out, nil
+}
+
 // SaveFriendLink implements SocialStore.
 func (s *SQLStore) SaveFriendLink(l FriendLink) error {
 	from, to := l.FromKey(), l.ToKey()

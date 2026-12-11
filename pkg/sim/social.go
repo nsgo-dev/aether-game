@@ -96,7 +96,10 @@ func (w *World) onSocialLogin(p *playerState) {
 	p.profile.EnsureEconomyInitialized()
 	mine, refunds := p.profile.TakeLegacyAuctions()
 	for _, m := range refunds {
-		_ = p.profile.PushMail(m)
+		if err := p.profile.PushMail(m); err != nil {
+			// A full mail queue must not swallow the refund: it waits in the persisted Auction House letter queue instead.
+			hub.QueueLetter(p.name, m)
+		}
 	}
 	for _, a := range mine {
 		if !hub.adoptLegacyAuction(p.name, a) {
@@ -229,12 +232,16 @@ func (w *World) pumpAuctionLetters() {
 		err := w.deliverMail(l.recipient, l.mail, false)
 		switch {
 		case err == nil:
-		case errors.Is(err, errMailboxFull):
-			if !hub.requeueLetter(l) {
-				w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[拍卖行] 无法投递给 %s 的邮件（%s）：邮箱持续已满", l.recipient, l.mail.Subject))
-			}
-		default:
+			hub.letterDelivered(l)
+		case errors.Is(err, errMailRecipientNotFound):
+			// The recipient no longer exists (for example a deleted character): nobody can ever receive the letter.
+			hub.letterDelivered(l)
 			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[拍卖行] 无法投递给 %s 的邮件（%s）：%v", l.recipient, l.mail.Subject, err))
+		default:
+			// A full mailbox or a store error: keep the letter queued and retry, because its value already left the buyer or the listing.
+			if hub.requeueLetter(l) {
+				w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[拍卖行] 给 %s 的邮件（%s）多次投递失败（%v），邮件仍在队列中", l.recipient, l.mail.Subject, err))
+			}
 		}
 	}
 }
@@ -514,6 +521,10 @@ func (w *World) claimFriendGift(p *playerState, idx int) (string, error) {
 
 func (w *World) auctionCharge(p *playerState) func(uint32) error {
 	return func(cost uint32) error {
+		// The bought item (or a later bid refund) arrives by mail, so refuse before any gold moves when the buyer's mail queue is already full.
+		if !p.profile.CanQueueMail(1) {
+			return fmt.Errorf("邮箱已满，请先领取邮件后再购买")
+		}
 		if p.profile.Gold < int(cost) {
 			return fmt.Errorf("金币不足（需要 %d 金，当前持有 %d 金）", cost, p.profile.Gold)
 		}

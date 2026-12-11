@@ -41,8 +41,10 @@ const (
 	pvpMatchGatherTimeout = 60 * time.Second
 	// lfgMaxGroupWait closes an open cross-room LFG group to new humans after this long.
 	lfgMaxGroupWait = 45 * time.Second
-	// settlementRetries is how many delivery attempts an Auction House letter gets before it is reported and dropped.
-	settlementRetries = 50
+	// settlementAlertAfter is how many failed delivery attempts an Auction House letter makes before it is reported to the operators. The letter itself is never dropped: it stays queued (and persisted) until the recipient's mailbox has room.
+	settlementAlertAfter = 50
+	// settlementRetryMax caps the backoff between delivery attempts of a letter whose recipient's mailbox is full.
+	settlementRetryMax = 5 * time.Minute
 )
 
 var (
@@ -85,9 +87,11 @@ type LeaderRow struct {
 }
 
 type auctionLetter struct {
+	id        uint64
 	recipient string
 	mail      progression.MailRecord
 	attempts  int
+	retryAt   time.Time
 }
 
 // RoomTransfer asks a client to move to another room (a found PvP match or LFG group). Seq increases per character, so the client follows each request once.
@@ -164,6 +168,7 @@ type SocialHub struct {
 	vendorDay     string
 	vendorSold    map[int]int
 	letters       []auctionLetter
+	nextLetterID  uint64
 
 	boards        [progression.BoardCount][]LeaderRow
 	ranks         map[string][progression.BoardCount]uint16
@@ -334,8 +339,27 @@ func (s *SocialHub) Attach(store progression.Store) error {
 	if err != nil {
 		return fmt.Errorf("load friend links: %w", err)
 	}
+	letters, err := ss.ListAuctionLetters()
+	if err != nil {
+		return fmt.Errorf("load auction letters: %w", err)
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// Letters settled before the last shutdown are delivered first, ahead of any queued since this hub started.
+	restored := make([]auctionLetter, 0, len(letters)+len(s.letters))
+	for _, l := range letters {
+		restored = append(restored, auctionLetter{id: l.ID, recipient: l.Recipient, mail: l.Mail})
+		s.nextLetterID = max(s.nextLetterID, l.ID)
+	}
+	for _, l := range s.letters {
+		// Letters queued before Attach were never persisted: give them fresh ids past the restored rows and persist them now.
+		s.nextLetterID++
+		l.id = s.nextLetterID
+		rec := progression.AuctionLetter{ID: l.id, Recipient: l.recipient, Mail: l.mail}
+		s.persist(func(st progression.SocialStore) { _ = st.SaveAuctionLetter(rec) })
+		restored = append(restored, l)
+	}
+	s.letters = restored
 	for i := range guilds {
 		g := guilds[i].Clone()
 		s.guilds[g.Key()] = &g
@@ -1186,29 +1210,54 @@ func (s *SocialHub) queueLetterLocked(recipient string, m progression.MailRecord
 	if m.Date == "" {
 		m.Date = s.clock().Format("01/02")
 	}
-	s.letters = append(s.letters, auctionLetter{recipient: recipient, mail: m})
+	s.nextLetterID++
+	l := auctionLetter{id: s.nextLetterID, recipient: recipient, mail: m}
+	s.letters = append(s.letters, l)
+	rec := progression.AuctionLetter{ID: l.id, Recipient: recipient, Mail: m}
+	s.persist(func(st progression.SocialStore) { _ = st.SaveAuctionLetter(rec) })
 }
 
-// TakeLetters returns up to n queued Auction House letters for a World to deliver through the mail courier.
-func (s *SocialHub) TakeLetters(n int) []auctionLetter {
+// QueueLetter queues (and persists) an Auction House letter for recipient, delivered by the next letter pump.
+func (s *SocialHub) QueueLetter(recipient string, m progression.MailRecord) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	n = min(n, len(s.letters))
-	out := slices.Clone(s.letters[:n])
-	s.letters = slices.Delete(s.letters, 0, n)
+	s.queueLetterLocked(recipient, m)
+}
+
+// TakeLetters returns up to n queued Auction House letters that are due for delivery, for a World to deliver through the mail courier. Letters waiting out a retry backoff stay queued.
+func (s *SocialHub) TakeLetters(n int) []auctionLetter {
+	now := s.clock()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []auctionLetter
+	kept := s.letters[:0]
+	for _, l := range s.letters {
+		if len(out) < n && !l.retryAt.After(now) {
+			out = append(out, l)
+			continue
+		}
+		kept = append(kept, l)
+	}
+	clear(s.letters[len(kept):])
+	s.letters = kept
 	return out
 }
 
-// requeueLetter puts back a letter whose recipient's mailbox was full.
+// letterDelivered removes a delivered letter from the persisted queue.
+func (s *SocialHub) letterDelivered(l auctionLetter) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.persist(func(st progression.SocialStore) { _ = st.DeleteAuctionLetter(l.id) })
+}
+
+// requeueLetter puts back a letter whose recipient's mailbox was full, retrying after a growing backoff. It never drops the letter; it reports true once, when the letter reaches settlementAlertAfter failed attempts, so the caller can alert the operators.
 func (s *SocialHub) requeueLetter(l auctionLetter) bool {
 	l.attempts++
-	if l.attempts >= settlementRetries {
-		return false
-	}
+	l.retryAt = s.clock().Add(min(settlementRetryMax, time.Duration(l.attempts)*time.Second))
 	s.mu.Lock()
 	s.letters = append(s.letters, l)
 	s.mu.Unlock()
-	return true
+	return l.attempts == settlementAlertAfter
 }
 
 // PostAuction registers a listing for an item the seller already moved into escrow (progression.EscrowBagItemForAuction).
