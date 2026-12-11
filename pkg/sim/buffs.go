@@ -450,6 +450,9 @@ func (w *World) entityOfSheet(sheet *stats.Sheet) (id uint32, x, z float32, play
 
 // noteEffectStarted puts a newly started buff on a player (EventBuffApplied) or debuff on an enemy (EventDebuffApplied) into the combat event stream for the combat log; refreshes are not logged.
 func (w *World) noteEffectStarted(source string, sheet *stats.Sheet, eff stats.Effect) {
+	if eff.Steps <= 0 {
+		return // instant effects (direct damage and heals) are logged by their hit and heal events
+	}
 	id, x, z, player, ok := w.entityOfSheet(sheet)
 	if !ok {
 		return

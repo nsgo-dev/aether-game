@@ -34,6 +34,9 @@ func (w *World) notePlayerDeath(p *playerState) {
 		return
 	}
 	p.cr.deathLogged = true
+	if !p.isBot {
+		w.markProfileNotice(p.peerID, "") // ships the death state (release prompt and auto-release countdown) to the client
+	}
 	w.emitEvent(protocol.CombatEvent{Kind: protocol.EventDeath, TargetID: uint32(p.peerID), ToX: p.x, ToZ: p.z, Label: p.cr.lastHitLabel})
 }
 
@@ -237,6 +240,9 @@ func (w *World) resurrectAlly(p *playerState) bool {
 	})
 	if !target.isBot {
 		w.markProfileDirty(target.peerID, p.name+" 将你复活")
+	}
+	if !p.isBot {
+		w.markProfileNotice(p.peerID, "") // ships the resurrection cooldown in the death state
 	}
 	return true
 }

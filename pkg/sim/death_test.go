@@ -252,6 +252,15 @@ func TestDeathsAndEffectStartsAreCombatEvents(t *testing.T) {
 			t.Fatalf("death event names killing blow %q, want Void Bolt", te.ev.Label)
 		}
 	}
+	// The death pushes a profile update so the client can show the release prompt.
+	u, ok := w.DrainProfileUpdates()[victim.peerID]
+	if !ok {
+		t.Fatal("death sent no profile update")
+	}
+	payload, ok := protocol.ExtGet(u.Ext, protocol.ExtTagDeathState)
+	if ds, dok := protocol.DecodeDeathState(payload); !ok || !dok || !ds.Dead {
+		t.Fatalf("death state in the profile update = %+v (present %v)", ds, ok)
+	}
 
 	tank := ps[0]
 	w.applyEnemyEffect(tank.caster.Source, "sunder-armor", w.boss.sheet, nil, true)
