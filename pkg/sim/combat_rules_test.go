@@ -325,6 +325,39 @@ func TestSavedClassIsAuthoritativeOnLogin(t *testing.T) {
 	}
 }
 
+// The server's join path loads the save off the room goroutine (BeginProfileLoad + AddLoadedPlayer); the saved class must win there too.
+func TestSavedClassIsAuthoritativeOnAsyncLoad(t *testing.T) {
+	w, err := NewWorld(912, DefaultTickRate)
+	if err != nil {
+		t.Fatalf("NewWorld: %v", err)
+	}
+	w.SetFillBots(false)
+	if err := w.AddPlayer(1, "Hero", 2); err != nil {
+		t.Fatalf("AddPlayer: %v", err)
+	}
+	w.RemovePlayer(1)
+
+	load := w.BeginProfileLoad("Hero", 0)()
+	if err := load.Err(); err != nil {
+		t.Fatalf("load: %v", err)
+	}
+	if err := w.AddLoadedPlayer(1, load, protocol.GenderFemale, protocol.DefaultAppearance(0)); err != nil {
+		t.Fatalf("AddLoadedPlayer: %v", err)
+	}
+	p := w.players[1]
+	if p.classIdx != 2 || p.profile.Class != 2 || p.classDef.ID != "arcanist" {
+		t.Fatalf("async relogin class = %d/%d/%s, want the saved arcanist", p.classIdx, p.profile.Class, p.classDef.ID)
+	}
+
+	fresh := w.BeginProfileLoad("Fresh", 1)()
+	if err := w.AddLoadedPlayer(2, fresh, protocol.GenderMale, protocol.DefaultAppearance(1)); err != nil {
+		t.Fatalf("AddLoadedPlayer fresh: %v", err)
+	}
+	if got := w.players[2].classIdx; got != 1 {
+		t.Fatalf("new character class = %d, want 1", got)
+	}
+}
+
 func TestBossRotationComesFromEncounterData(t *testing.T) {
 	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 0, 2)
 	if got, want := rotationIDs(w), []string{"void-bolt", "solar-nova", "gale-lance"}; !equalIDs(got, want) {
