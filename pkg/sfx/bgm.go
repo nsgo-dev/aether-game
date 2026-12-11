@@ -10,12 +10,14 @@ var (
 	hubBGMData     []byte
 	dungeonBGMOnce sync.Once
 	dungeonBGMData []byte
+	bossBGMOnce    sync.Once
+	bossBGMData    []byte
 )
 
 // HubBGMBytes returns the Sanctuary Hub theme: a seamless ~91 s, 32-bar, 84 BPM procedural C-major/Lydian piece in four 8-bar sections (harp intro, flute theme, bridge, octave-up reprise).
 func HubBGMBytes() []byte {
 	hubBGMOnce.Do(func() {
-		hubBGMData = encodeWAV(synthHubBGM())
+		hubBGMData = encodeWAV(renderHubBGM(bgmYield))
 	})
 	return hubBGMData
 }
@@ -23,9 +25,24 @@ func HubBGMBytes() []byte {
 // DungeonBGMBytes returns the dungeon combat theme: a seamless ~76 s, 40-bar, 126 BPM procedural D-minor piece in five 8-bar sections (ostinato intro, drive, theme, half-time breakdown, climax).
 func DungeonBGMBytes() []byte {
 	dungeonBGMOnce.Do(func() {
-		dungeonBGMData = encodeWAV(synthDungeonBGM())
+		dungeonBGMData = encodeWAV(renderDungeonBGM(bgmYield))
 	})
 	return dungeonBGMData
+}
+
+// BossBGMBytes returns the boss-encounter theme: a seamless ~55 s, 32-bar, 140 BPM procedural E-minor/Phrygian piece in four 8-bar sections (war-drum intro, riff, theme, double-time climax).
+func BossBGMBytes() []byte {
+	bossBGMOnce.Do(func() {
+		bossBGMData = encodeWAV(renderBossBGM(bgmYield))
+	})
+	return bossBGMData
+}
+
+// yieldTo calls yield when it is non-nil; renderers call it after every bar and phrase so js/wasm builds can hand the single thread back to the browser between bounded chunks.
+func yieldTo(yield func()) {
+	if yield != nil {
+		yield()
+	}
 }
 
 const (
@@ -34,11 +51,13 @@ const (
 	hubBars     = 32
 	dungeonBPM  = 126
 	dungeonBars = 40
+	bossBPM     = 140
+	bossBars    = 32
 	// bgmPeak is the normalized peak level; music sits under the combat SFX and the mixer's music bus scales it further.
 	bgmPeak = 0.6
 )
 
-// samplesPerBeat returns the beat length in samples. Both tempos divide sampleRate*60 exactly (84 BPM = 15750, 126 BPM = 10500), so every bar starts on a whole sample and the loop period is exactly bars*4 beats.
+// samplesPerBeat returns the beat length in samples. Every tempo divides sampleRate*60 exactly (84 BPM = 15750, 126 BPM = 10500, 140 BPM = 9450), so every bar starts on a whole sample and the loop period is exactly bars*4 beats.
 func samplesPerBeat(bpm int) int {
 	return sampleRate * 60 / bpm
 }
@@ -308,7 +327,9 @@ var (
 	}
 )
 
-func synthHubBGM() []float32 {
+func synthHubBGM() []float32 { return renderHubBGM(nil) }
+
+func renderHubBGM(yield func()) []float32 {
 	t := newLoopTrack(hubBPM, hubBars)
 	arpA := [8]int{0, 1, 2, 3, 4, 3, 2, 1}
 	arpB := [8]int{0, 2, 4, 5, 6, 5, 4, 2}
@@ -351,11 +372,15 @@ func synthHubBGM() []float32 {
 					t.hat(t.at(bar, float64(k)+0.5), 0.018, 0.02)
 				}
 			}
+			yieldTo(yield)
 		}
 	}
 	t.phrase(8, hubThemeB, 0, 0.13, 0.004)
+	yieldTo(yield)
 	t.phrase(16, hubThemeC, 0, 0.12, 0.004)
+	yieldTo(yield)
 	t.phrase(24, hubThemeB, 12, 0.08, 0.005)
+	yieldTo(yield)
 	return t.normalize()
 }
 
@@ -390,7 +415,9 @@ var (
 	}
 )
 
-func synthDungeonBGM() []float32 {
+func synthDungeonBGM() []float32 { return renderDungeonBGM(nil) }
+
+func renderDungeonBGM(yield func()) []float32 {
 	t := newLoopTrack(dungeonBPM, dungeonBars)
 	ostinato := [8]int{0, 0, 12, 0, 0, 12, 0, 7}
 	arp16 := [16]int{0, 1, 2, 4, 3, 2, 1, 2, 0, 2, 4, 5, 4, 2, 1, 2}
@@ -422,13 +449,126 @@ func synthDungeonBGM() []float32 {
 				}
 			}
 			t.dungeonDrums(sec, b, bar)
+			yieldTo(yield)
 		}
 	}
 	t.phrase(16, dunTheme, 0, 0.12, 0.005)
+	yieldTo(yield)
 	t.phrase(24, dunBreak, 0, 0.09, 0.006)
+	yieldTo(yield)
 	t.phrase(32, dunTheme, 0, 0.07, 0.005)
+	yieldTo(yield)
 	t.phrase(32, dunTheme, 12, 0.08, 0.005)
+	yieldTo(yield)
 	return t.normalize()
+}
+
+var (
+	bossEm = chord{40, [4]int{64, 67, 71, 76}}
+	bossF  = chord{41, [4]int{65, 69, 72, 77}} // Phrygian bII
+	bossC  = chord{36, [4]int{64, 67, 72, 76}}
+	bossD  = chord{38, [4]int{62, 66, 69, 74}}
+	bossB  = chord{35, [4]int{63, 66, 71, 75}} // harmonic-minor dominant
+	bossAm = chord{45, [4]int{64, 69, 72, 76}}
+
+	bossSections = [4][8]chord{
+		{bossEm, bossEm, bossF, bossF, bossEm, bossEm, bossB, bossB}, // 1: war-drum intro
+		{bossEm, bossF, bossEm, bossD, bossC, bossD, bossB, bossB},   // 2: riff
+		{bossEm, bossC, bossAm, bossB, bossEm, bossC, bossF, bossB},  // 3: theme
+		{bossEm, bossF, bossC, bossB, bossEm, bossF, bossAm, bossB},  // 4: double-time climax, resolves into the intro
+	}
+
+	bossTheme = []melodyNote{
+		{0, 1, 76}, {1, 1, 77}, {2, 2, 79},
+		{4, 1, 77}, {5, 1, 76}, {6, 2, 72},
+		{8, 1.5, 69}, {9.5, 0.5, 71}, {10, 1, 72}, {11, 1, 76},
+		{12, 3, 75}, {15, 1, 71},
+		{16, 1, 76}, {17, 1, 79}, {18, 1.5, 83}, {19.5, 0.5, 81},
+		{20, 1, 79}, {21, 1, 76}, {22, 2, 72},
+		{24, 1, 77}, {25, 1, 76}, {26, 1, 74}, {27, 1, 72},
+		{28, 2, 71}, {30, 2, 75},
+	}
+)
+
+func synthBossBGM() []float32 { return renderBossBGM(nil) }
+
+func renderBossBGM(yield func()) []float32 {
+	t := newLoopTrack(bossBPM, bossBars)
+	gallop := [8]int{0, 0, 0, 12, 0, 0, 1, 0}
+	padAmp := [4]float64{0.04, 0.03, 0.03, 0.03}
+	stabAmp := [4]float64{0, 0.06, 0.05, 0.07}
+	for sec, chords := range bossSections {
+		for b, ch := range chords {
+			bar := sec*8 + b
+			for _, m := range ch.tones {
+				t.pad(t.at(bar, 0), t.beats(5), mtof(m-12), padAmp[sec])
+			}
+			// Bass: sustained drones in the intro, galloping eighths with a Phrygian half-step afterwards.
+			if sec == 0 {
+				t.bass(t.at(bar, 0), t.beats(4), mtof(ch.bass), 0.16, 1.4, 1.5)
+			} else {
+				for k, off := range gallop {
+					t.bass(t.at(bar, float64(k)*0.5), t.beats(0.5), mtof(ch.bass+off), 0.18, 0.16, 1.8)
+				}
+			}
+			// Brass-like chord stabs on beats 1 and the "and" of 2.
+			if stabAmp[sec] > 0 {
+				for _, beat := range []float64{0, 1.5} {
+					for _, m := range ch.tones[:3] {
+						t.bass(t.at(bar, beat), t.beats(0.6), mtof(m), stabAmp[sec], 0.2, 1.2)
+					}
+				}
+			}
+			t.bossDrums(sec, b, bar)
+			yieldTo(yield)
+		}
+	}
+	t.phrase(16, bossTheme, 0, 0.12, 0.005)
+	yieldTo(yield)
+	t.phrase(24, bossTheme, 12, 0.08, 0.005)
+	yieldTo(yield)
+	t.phrase(24, bossTheme, 0, 0.06, 0.005)
+	yieldTo(yield)
+	return t.normalize()
+}
+
+// bossDrums lays out the kit for bar b of boss section sec.
+func (t *loopTrack) bossDrums(sec, b, bar int) {
+	switch sec {
+	case 0:
+		// Taiko-style war drums: low kicks on every beat with a snare pickup.
+		for k := range 4 {
+			t.kick(t.at(bar, float64(k)), 0.24+0.02*float64(b))
+		}
+		if b == 7 {
+			for k := range 8 {
+				t.snare(t.at(bar, 2+float64(k)*0.25), 0.04+0.06*float64(k)/7)
+			}
+		}
+	case 3:
+		if b == 0 {
+			t.hat(t.at(bar, 0), 0.05, 0.4) // crash
+		}
+		// Double-time: kicks on every eighth, snare on 2 and 4.
+		for k := range 8 {
+			t.kick(t.at(bar, float64(k)*0.5), 0.26)
+			t.hat(t.at(bar, float64(k)*0.5+0.25), 0.03, 0.01)
+		}
+		t.snare(t.at(bar, 1), 0.11)
+		t.snare(t.at(bar, 3), 0.11)
+	default:
+		if b == 0 {
+			t.hat(t.at(bar, 0), 0.05, 0.4) // crash
+		}
+		for _, beat := range []float64{0, 0.75, 2, 2.5} {
+			t.kick(t.at(bar, beat), 0.3)
+		}
+		t.snare(t.at(bar, 1), 0.1)
+		t.snare(t.at(bar, 3), 0.1)
+		for k := range 8 {
+			t.hat(t.at(bar, float64(k)*0.5), 0.035, 0.012)
+		}
+	}
 }
 
 // dungeonDrums lays out the kit for bar b of section sec.

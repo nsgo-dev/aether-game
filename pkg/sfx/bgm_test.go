@@ -1,12 +1,13 @@
 package sfx
 
 import (
+	"bytes"
 	"math"
 	"testing"
 )
 
 func TestBGMTemposLandOnWholeSamples(t *testing.T) {
-	for _, bpm := range []int{hubBPM, dungeonBPM} {
+	for _, bpm := range []int{hubBPM, dungeonBPM, bossBPM} {
 		if rem := sampleRate * 60 % bpm; rem != 0 {
 			t.Errorf("%d BPM: beat is not a whole number of samples (remainder %d)", bpm, rem)
 		}
@@ -22,6 +23,7 @@ func TestBGMLengthsAreWholeBars(t *testing.T) {
 	}{
 		{"hub", synthHubBGM(), hubBPM, hubBars, 85, 100},
 		{"dungeon", synthDungeonBGM(), dungeonBPM, dungeonBars, 70, 85},
+		{"boss", synthBossBGM(), bossBPM, bossBars, 50, 60},
 	}
 	for _, tc := range cases {
 		if want := samplesPerBeat(tc.bpm) * beatsPerBar * tc.bars; len(tc.out) != want {
@@ -34,7 +36,7 @@ func TestBGMLengthsAreWholeBars(t *testing.T) {
 }
 
 func TestBGMLoopSeamIsContinuous(t *testing.T) {
-	for name, out := range map[string][]float32{"hub": synthHubBGM(), "dungeon": synthDungeonBGM()} {
+	for name, out := range map[string][]float32{"hub": synthHubBGM(), "dungeon": synthDungeonBGM(), "boss": synthBossBGM()} {
 		n := len(out)
 		var sumSq float64
 		peak := float32(0)
@@ -91,5 +93,61 @@ func TestLoopTrackWrapsNoteTails(t *testing.T) {
 		if v != 0 {
 			t.Fatal("note wrote outside its wrapped span")
 		}
+	}
+}
+
+func TestChunkedBGMRenderIsByteIdenticalToOneShot(t *testing.T) {
+	cases := []struct {
+		name   string
+		render func(func()) []float32
+		bars   int
+	}{
+		{"hub", renderHubBGM, hubBars},
+		{"dungeon", renderDungeonBGM, dungeonBars},
+		{"boss", renderBossBGM, bossBars},
+	}
+	for _, tc := range cases {
+		oneShot := encodeWAV(tc.render(nil))
+		yields := 0
+		chunked := encodeWAV(tc.render(func() { yields++ }))
+		if !bytes.Equal(oneShot, chunked) {
+			t.Errorf("%s: chunked render differs from one-shot render", tc.name)
+		}
+		// One yield per bar plus one per melody phrase keeps every chunk bounded to roughly a bar of synthesis work.
+		if yields < tc.bars {
+			t.Errorf("%s: %d yields, want at least one per bar (%d)", tc.name, yields, tc.bars)
+		}
+	}
+}
+
+func TestCueClipsAreFiniteAndStartAndEndOnSilence(t *testing.T) {
+	for _, cue := range AllCues() {
+		s := cueSamples(cue)
+		if len(s) == 0 {
+			t.Fatalf("cue %d rendered no samples", cue)
+		}
+		for i, v := range s {
+			if math.IsNaN(v) || math.IsInf(v, 0) {
+				t.Fatalf("cue %d: non-finite sample at %d", cue, i)
+			}
+		}
+		if s[0] != 0 || s[len(s)-1] != 0 {
+			t.Errorf("cue %d: first/last sample %.4f/%.4f, want 0 so voices start and stop without a click", cue, s[0], s[len(s)-1])
+		}
+	}
+}
+
+func TestEveryCueKindIsListedAndDistinct(t *testing.T) {
+	cues := AllCues()
+	if len(cues) != int(cueCount) {
+		t.Fatalf("AllCues lists %d cues, want %d", len(cues), cueCount)
+	}
+	seen := map[string]CueKind{}
+	for _, cue := range cues {
+		key := string(ClipBytes(cue))
+		if prev, dup := seen[key]; dup {
+			t.Errorf("cue %d renders the same clip as cue %d", cue, prev)
+		}
+		seen[key] = cue
 	}
 }
