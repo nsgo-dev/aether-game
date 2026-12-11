@@ -110,13 +110,13 @@ func (p *Profile) BuyMallPack(idx uint8) (MallPackDef, error) {
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.Shards > 0 {
-		_, _, _ = p.AddItemWithBind("aether-shard", def.Shards, false)
+		p.grantItem("aether-shard", def.Shards, "星辉商城", "商城礼包补发")
 	}
 	if def.ItemID != "" && def.ItemCnt > 0 {
-		_, _, _ = p.AddItemWithBind(def.ItemID, def.ItemCnt, false)
+		p.grantItem(def.ItemID, def.ItemCnt, "星辉商城", "商城礼包补发")
 	}
 	if def.Item2ID != "" && def.Item2Cnt > 0 {
-		_, _, _ = p.AddItemWithBind(def.Item2ID, def.Item2Cnt, false)
+		p.grantItem(def.Item2ID, def.Item2Cnt, "星辉商城", "商城礼包补发")
 	}
 	p.AddSeasonXP(120)
 	p.EvaluateAchievements()
@@ -143,10 +143,10 @@ func (p *Profile) RedeemGiftCodeByIndex(idx uint8) (GiftCodeDef, error) {
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.Shards > 0 {
-		_, _, _ = p.AddItemWithBind("aether-shard", def.Shards, false)
+		p.grantItem("aether-shard", def.Shards, "礼包码兑换", "礼包码奖励补发")
 	}
 	if def.ItemID != "" && def.ItemCnt > 0 {
-		_, _, _ = p.AddItemWithBind(def.ItemID, def.ItemCnt, false)
+		p.grantItem(def.ItemID, def.ItemCnt, "礼包码兑换", "礼包码奖励补发")
 	}
 	p.EvaluateAchievements()
 	return def, nil

@@ -1,12 +1,15 @@
 package progression
 
 import (
+	crand "crypto/rand"
+	"encoding/binary"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/random"
 )
 
 const (
@@ -110,8 +113,17 @@ type MailRecord struct {
 	ItemID    string `json:"itemId,omitempty"`
 	ItemCount uint16 `json:"itemCount,omitempty"`
 	CODGold   uint32 `json:"codGold,omitempty"`
-	Read      bool   `json:"read,omitempty"`
-	Claimed   bool   `json:"claimed,omitempty"`
+	// ItemBound marks a soulbound item attachment (e.g. an overflowed BoP reward); claiming re-applies the bind.
+	ItemBound bool `json:"itemBound,omitempty"`
+	// SenderName is the sending character's name for player mail, used to pay COD proceeds and return unpaid COD items. Empty for system/NPC mail.
+	SenderName string `json:"senderName,omitempty"`
+	Read       bool   `json:"read,omitempty"`
+	Claimed    bool   `json:"claimed,omitempty"`
+}
+
+// hasAttachment reports whether m still carries unclaimed currency or items.
+func (m MailRecord) hasAttachment() bool {
+	return !m.Claimed && (m.Gold > 0 || m.Crystals > 0 || (m.ItemID != "" && m.ItemCount > 0))
 }
 
 // EconomyState persists multi-currency balances, Auction House market state, and Mailbox.
@@ -126,6 +138,8 @@ type EconomyState struct {
 	NextMailID    uint16          `json:"nextMailId"`
 	Auctions      []AuctionRecord `json:"auctions,omitempty"`
 	Mails         []MailRecord    `json:"mails,omitempty"`
+	// MailOverflow queues letters (oldest first) that arrived while every mailbox slot held unclaimed attachments; they move into Mails as slots free up.
+	MailOverflow []MailRecord `json:"mailOverflow,omitempty"`
 }
 
 func defaultSeedAuctions() []AuctionRecord {
@@ -227,6 +241,12 @@ func cloneEconomyState(src EconomyState) EconomyState {
 		copy(dst.Mails, src.Mails)
 	} else {
 		dst.Mails = nil
+	}
+	if len(src.MailOverflow) > 0 {
+		dst.MailOverflow = make([]MailRecord, len(src.MailOverflow))
+		copy(dst.MailOverflow, src.MailOverflow)
+	} else {
+		dst.MailOverflow = nil
 	}
 	return dst
 }
@@ -356,9 +376,16 @@ var (
 	}
 )
 
+// wishSeedSource seeds each profile's Starlight Wish RNG stream. It draws from crypto/rand so gacha outcomes cannot be predicted from the public character name (unlike the loot stream); tests in this package may swap it for a fixed seed.
+var wishSeedSource = func() uint64 {
+	var b [8]byte
+	_, _ = crand.Read(b[:]) // crypto/rand.Read never fails since Go 1.24
+	return binary.LittleEndian.Uint64(b[:])
+}
+
 // PullWish executes an authoritative server-side Starlight Wish (count=1 or 10):
 // atomically deducts Crystals, advances persisted pity counters, rolls rewards via
-// deterministic server RNG, and delivers all real items to Bag (or Mailbox if full).
+// an unpredictable per-session server RNG stream, and delivers all real items to Bag (or Mailbox if full).
 func (p *Profile) PullWish(count int) (WishResult, error) {
 	p.EnsureEconomyInitialized()
 	if count != 1 && count != 10 {
@@ -372,12 +399,10 @@ func (p *Profile) PullWish(count int) (WishResult, error) {
 	res := WishResult{
 		Pulls: make([]WishPullItem, 0, count),
 	}
-	nextRand := func() float64 {
-		if p.stream != nil {
-			return p.stream.Float64()
-		}
-		return 0.5
+	if p.wishStream == nil {
+		p.wishStream = random.New(wishSeedSource())
 	}
+	nextRand := p.wishStream.Float64
 	for range count {
 		p.Economy.WishPity5++
 		p.Economy.WishPity4++
@@ -485,8 +510,7 @@ func (p *Profile) ExchangeCurrency(offerIdx int) (string, error) {
 	return "兑换成功", nil
 }
 
-// PushMail appends a new mail to the front of the character's mailbox, keeping at
-// most protocol.MaxMailItems entries (preferring to evict claimed/read letters).
+// PushMail delivers a new mail to the front of the character's mailbox, keeping at most protocol.MaxMailItems visible letters. Only claimed or attachment-free letters are ever evicted; when every slot still holds unclaimed attachments the new letter waits in the persisted MailOverflow queue and moves in as soon as a slot frees up.
 func (p *Profile) PushMail(m MailRecord) {
 	p.EnsureEconomyInitialized()
 	if m.ID == 0 {
@@ -496,18 +520,45 @@ func (p *Profile) PushMail(m MailRecord) {
 	if m.Date == "" {
 		m.Date = time.Now().Format("01/02")
 	}
-	p.Economy.Mails = append([]MailRecord{m}, p.Economy.Mails...)
-	for len(p.Economy.Mails) > protocol.MaxMailItems {
-		dropIdx := len(p.Economy.Mails) - 1
-		for i := len(p.Economy.Mails) - 1; i >= 0; i-- {
-			cand := p.Economy.Mails[i]
-			if cand.Claimed || (cand.Gold == 0 && cand.Crystals == 0 && cand.ItemID == "") {
-				dropIdx = i
-				break
+	p.Economy.MailOverflow = append(p.Economy.MailOverflow, m)
+	p.refillMailbox()
+}
+
+// refillMailbox moves queued overflow letters (oldest first) into the visible mailbox, evicting the oldest claimed or attachment-free letter when the mailbox is full. It never evicts a letter with unclaimed attachments.
+func (p *Profile) refillMailbox() {
+	for len(p.Economy.MailOverflow) > 0 {
+		if len(p.Economy.Mails) >= protocol.MaxMailItems {
+			dropIdx := p.evictableMailIndex()
+			if dropIdx < 0 {
+				return
 			}
+			p.Economy.Mails = append(p.Economy.Mails[:dropIdx], p.Economy.Mails[dropIdx+1:]...)
+			continue
 		}
-		p.Economy.Mails = append(p.Economy.Mails[:dropIdx], p.Economy.Mails[dropIdx+1:]...)
+		next := p.Economy.MailOverflow[0]
+		p.Economy.MailOverflow = p.Economy.MailOverflow[1:]
+		p.Economy.Mails = append([]MailRecord{next}, p.Economy.Mails...)
 	}
+	p.Economy.MailOverflow = nil
+}
+
+// evictableMailIndex returns the index of the oldest letter without unclaimed attachments or COD, or -1.
+func (p *Profile) evictableMailIndex() int {
+	for i := len(p.Economy.Mails) - 1; i >= 0; i-- {
+		if !p.Economy.Mails[i].hasAttachment() {
+			return i
+		}
+	}
+	return -1
+}
+
+// CanReceivePlayerMail reports whether a player-to-player letter would land in the visible mailbox right now (no overflow backlog and a free or evictable slot). Player mail to a full mailbox is rejected before charging the sender.
+func (p *Profile) CanReceivePlayerMail() bool {
+	p.EnsureEconomyInitialized()
+	if len(p.Economy.MailOverflow) > 0 {
+		return false
+	}
+	return len(p.Economy.Mails) < protocol.MaxMailItems || p.evictableMailIndex() >= 0
 }
 
 // BuyoutAuction purchases listing idx at its Buyout price, deducting Gold on the
@@ -715,46 +766,68 @@ func (p *Profile) RefreshAuctionMarket() {
 	p.Economy.Auctions = out
 }
 
-// ClaimMail collects Gold, Crystals, and Item attachments from mail idx (charging
-// CODGold first if the letter is Cash-on-Delivery).
-func (p *Profile) ClaimMail(idx int) (string, error) {
+// MailClaim reports the outcome of claiming one letter.
+type MailClaim struct {
+	Notice string
+	// CODPaid is the Cash-on-Delivery gold the claimant paid. When CODSender is non-empty the server must forward it to that character.
+	CODPaid   uint32
+	CODSender string
+}
+
+// MailAt returns a copy of mailbox letter idx.
+func (p *Profile) MailAt(idx int) (MailRecord, bool) {
 	p.EnsureEconomyInitialized()
 	if idx < 0 || idx >= len(p.Economy.Mails) {
-		return "", fmt.Errorf("无效邮件编号")
+		return MailRecord{}, false
 	}
-	m := &p.Economy.Mails[idx]
-	m.Read = true
-	if m.Claimed || (m.Gold == 0 && m.Crystals == 0 && m.ItemID == "") {
-		return "", fmt.Errorf("该邮件没有可领取的附件")
+	return p.Economy.Mails[idx], true
+}
+
+// PrepareClaimMail validates, without mutating anything, that mail idx can be claimed right now (attachments present, enough Gold for COD, Bag room for the item). The server calls it before forwarding COD proceeds so the claim cannot fail afterwards.
+func (p *Profile) PrepareClaimMail(idx int) (MailRecord, error) {
+	m, ok := p.MailAt(idx)
+	if !ok {
+		return MailRecord{}, fmt.Errorf("无效邮件编号")
 	}
-	if m.CODGold > 0 {
-		if p.Gold < int(m.CODGold) {
-			return "", fmt.Errorf("付费取件金币不足（需支付 %d 金，当前持有 %d 金）", m.CODGold, p.Gold)
-		}
-		p.Gold -= int(m.CODGold)
+	if !m.hasAttachment() {
+		return m, fmt.Errorf("该邮件没有可领取的附件")
 	}
-	var parts []string
-	if m.Gold > 0 {
-		p.Gold += int(m.Gold)
-		parts = append(parts, fmt.Sprintf("+%d 金", m.Gold))
-	}
-	if m.Crystals > 0 {
-		p.Economy.Crystals += int(m.Crystals)
-		parts = append(parts, fmt.Sprintf("+%d 星辉结晶", m.Crystals))
+	if m.CODGold > 0 && p.Gold < int(m.CODGold) {
+		return m, fmt.Errorf("付费取件金币不足（需支付 %d 金，当前持有 %d 金）", m.CODGold, p.Gold)
 	}
 	if m.ItemID != "" && m.ItemCount > 0 {
-		if err := p.AddBagItemStrict(m.ItemID, int(m.ItemCount)); err != nil {
-			// Rollback COD payment if bag is full.
-			if m.CODGold > 0 {
-				p.Gold += int(m.CODGold)
-			}
-			if m.Gold > 0 {
-				p.Gold -= int(m.Gold)
-			}
-			if m.Crystals > 0 {
-				p.Economy.Crystals -= int(m.Crystals)
-			}
-			return "", fmt.Errorf("行囊已满，请先整理背包再领取物品附件")
+		if _, known := p.bundle.Items.Item(m.ItemID); !known {
+			return m, fmt.Errorf("progression: unknown mail item %q", m.ItemID)
+		}
+		if p.Bag.Room(m.ItemID) < int(m.ItemCount) {
+			return m, fmt.Errorf("行囊已满，请先整理背包再领取物品附件")
+		}
+	}
+	return m, nil
+}
+
+// ClaimMail collects Gold, Crystals, and Item attachments from mail idx (charging CODGold if the letter is Cash-on-Delivery). Bound item attachments stay soulbound. The returned MailClaim tells the server how much COD gold to forward to the sender.
+func (p *Profile) ClaimMail(idx int) (MailClaim, error) {
+	claim, err := p.claimMail(idx)
+	if err != nil {
+		return MailClaim{}, err
+	}
+	p.refillMailbox()
+	return claim, nil
+}
+
+func (p *Profile) claimMail(idx int) (MailClaim, error) {
+	m, err := p.PrepareClaimMail(idx)
+	if idx >= 0 && idx < len(p.Economy.Mails) {
+		p.Economy.Mails[idx].Read = true
+	}
+	if err != nil {
+		return MailClaim{}, err
+	}
+	var parts []string
+	if m.ItemID != "" && m.ItemCount > 0 {
+		if err := p.addBagStrict(m.ItemID, int(m.ItemCount), m.ItemBound); err != nil {
+			return MailClaim{}, fmt.Errorf("行囊已满，请先整理背包再领取物品附件")
 		}
 		itemName := m.ItemID
 		if def, ok := p.bundle.Items.Item(m.ItemID); ok {
@@ -762,49 +835,90 @@ func (p *Profile) ClaimMail(idx int) (string, error) {
 		}
 		parts = append(parts, fmt.Sprintf("%s ×%d", itemName, m.ItemCount))
 	}
-	m.Claimed = true
+	claim := MailClaim{}
+	if m.CODGold > 0 {
+		p.Gold -= int(m.CODGold)
+		claim.CODPaid = m.CODGold
+		claim.CODSender = m.SenderName
+	}
+	if m.Gold > 0 {
+		p.Gold += int(m.Gold)
+		parts = append([]string{fmt.Sprintf("+%d 金", m.Gold)}, parts...)
+	}
+	if m.Crystals > 0 {
+		p.Economy.Crystals += int(m.Crystals)
+		parts = append(parts, fmt.Sprintf("+%d 星辉结晶", m.Crystals))
+	}
+	p.Economy.Mails[idx].Claimed = true
 	p.Achievements.Stats.MailsClaimed++
 	if m.Gold > 0 {
 		p.Achievements.Stats.TotalGoldEarned += uint64(m.Gold)
 	}
 	if m.CODGold > 0 {
-		return fmt.Sprintf("付费取件成功（-%d 金）：%s", m.CODGold, strings.Join(parts, " · ")), nil
+		claim.Notice = fmt.Sprintf("付费取件成功（-%d 金）：%s", m.CODGold, strings.Join(parts, " · "))
+	} else {
+		claim.Notice = "已领取邮件附件：" + strings.Join(parts, " · ")
 	}
-	return "已领取邮件附件：" + strings.Join(parts, " · "), nil
+	return claim, nil
 }
 
 // ClaimAllMails claims every non-COD mail with unclaimed attachments.
 func (p *Profile) ClaimAllMails() (claimed, totalGold, totalCrystals, totalItems int) {
 	p.EnsureEconomyInitialized()
 	for i := range p.Economy.Mails {
-		m := &p.Economy.Mails[i]
-		if m.Claimed || m.CODGold > 0 {
+		m := p.Economy.Mails[i]
+		if m.CODGold > 0 || !m.hasAttachment() {
 			continue
 		}
-		if m.Gold == 0 && m.Crystals == 0 && m.ItemID == "" {
-			continue
-		}
-		g, c, ic := int(m.Gold), int(m.Crystals), int(m.ItemCount)
-		if _, err := p.ClaimMail(i); err == nil {
+		if _, err := p.claimMail(i); err == nil {
 			claimed++
-			totalGold += g
-			totalCrystals += c
-			if ic > 0 {
-				totalItems += ic
-			}
+			totalGold += int(m.Gold)
+			totalCrystals += int(m.Crystals)
+			totalItems += int(m.ItemCount)
 		}
 	}
+	p.refillMailbox()
 	return claimed, totalGold, totalCrystals, totalItems
 }
 
-// DeleteMail removes mail idx cleanly (unpaid COD letters are returned without charge).
+// DeleteMail removes mail idx and lets a queued overflow letter move in. An unpaid player COD letter is returned: the caller forwards the returned record's item back to SenderName (see CODReturnMail). Unpaid COD from NPC/system senders is simply discarded with no charge.
 func (p *Profile) DeleteMail(idx int) error {
 	p.EnsureEconomyInitialized()
 	if idx < 0 || idx >= len(p.Economy.Mails) {
 		return fmt.Errorf("无效邮件编号")
 	}
 	p.Economy.Mails = append(p.Economy.Mails[:idx], p.Economy.Mails[idx+1:]...)
+	p.refillMailbox()
 	return nil
+}
+
+// IsUnpaidPlayerCOD reports whether m is an unclaimed Cash-on-Delivery letter from a real player whose item must go back to the sender if refused.
+func (m MailRecord) IsUnpaidPlayerCOD() bool {
+	return m.CODGold > 0 && !m.Claimed && m.SenderName != "" && m.ItemID != "" && m.ItemCount > 0
+}
+
+// CODReturnMail builds the system letter that returns refused COD letter m's item to its sender.
+func CODReturnMail(m MailRecord, refusedBy string) MailRecord {
+	return MailRecord{
+		Sender:    "跨服驿站",
+		Date:      time.Now().Format("01/02"),
+		Subject:   "付费取件被拒收退回",
+		Body:      fmt.Sprintf("%s 拒收了你的付费取件邮件，附件物品已原样退回。", refusedBy),
+		ItemID:    m.ItemID,
+		ItemCount: m.ItemCount,
+		ItemBound: m.ItemBound,
+	}
+}
+
+// CODPaymentMail builds the system letter paying COD proceeds gold to the sender after paidBy claimed the item.
+func CODPaymentMail(gold uint32, paidBy string) MailRecord {
+	return MailRecord{
+		Sender:  "跨服驿站",
+		Date:    time.Now().Format("01/02"),
+		Subject: fmt.Sprintf("付费取件货款：%d 金", gold),
+		Body:    fmt.Sprintf("%s 已支付你的付费取件货款，金币见附件。", paidBy),
+		Gold:    gold,
+	}
 }
 
 // SendMail deducts postage (5G), optional Gold, and optional unbound Bag item,
@@ -815,6 +929,9 @@ func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int)
 	recipient = strings.TrimSpace(recipient)
 	if recipient == "" {
 		return MailRecord{}, fmt.Errorf("收件人不能为空")
+	}
+	if strings.EqualFold(recipient, p.Name) || strings.EqualFold(recipient, p.Name+"-"+LocalRealmName) {
+		return MailRecord{}, fmt.Errorf("不能给自己寄信")
 	}
 	if gold < 0 || codGold < 0 {
 		return MailRecord{}, fmt.Errorf("金额无效")
@@ -853,13 +970,22 @@ func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int)
 		body = fmt.Sprintf("需支付 %d 金领取附件道具。", codGold)
 	}
 	return MailRecord{
-		Sender:    p.Name + "-" + LocalRealmName,
-		Date:      time.Now().Format("01/02"),
-		Subject:   subject,
-		Body:      body,
-		Gold:      uint32(gold),
-		ItemID:    itemID,
-		ItemCount: itemQty,
-		CODGold:   uint32(codGold),
+		Sender:     p.Name + "-" + LocalRealmName,
+		SenderName: p.Name,
+		Date:       time.Now().Format("01/02"),
+		Subject:    subject,
+		Body:       body,
+		Gold:       uint32(gold),
+		ItemID:     itemID,
+		ItemCount:  itemQty,
+		CODGold:    uint32(codGold),
 	}, nil
+}
+
+// RefundSentMail reverses a SendMail whose delivery failed: postage and attached Gold go back to the sender and the item returns to the Bag (or Mailbox if the Bag filled up meanwhile).
+func (p *Profile) RefundSentMail(m MailRecord) {
+	p.Gold += MailPostageGold + int(m.Gold)
+	if m.ItemID != "" && m.ItemCount > 0 {
+		p.AddBagItemOrMail(m.ItemID, int(m.ItemCount), "跨服驿站", "邮件投递失败退回")
+	}
 }

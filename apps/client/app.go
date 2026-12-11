@@ -366,8 +366,7 @@ type clientApp struct {
 	achNotified   map[string]bool
 	prevVictory       bool
 	pendingRestart    bool
-	lastReconnectAt   time.Time
-	reconnectAttempts int
+	reconnect         reconnectState
 	connLostBanner    string
 
 	mapZoom      *core.Signal[float32]
@@ -545,7 +544,11 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	actions.WatchLifecycle(cx)
 
 	localStore := localProgressionStore(opts)
-	savedList, _ := localStore.List()
+	savedList, listErr := localStore.List()
+	startLobbyError := ""
+	if listErr != nil {
+		startLobbyError = fmt.Sprintf("读取角色列表失败：%v", listErr)
+	}
 
 	startName := opts.name
 	startClass := opts.classIdx % 3
@@ -601,7 +604,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		lobbyCustomizeOpen: core.NewSignal(cx, false),
 		lobbyCloseup:       core.NewSignal(cx, opts.lobbyCloseup),
 		lobbyCreating:      core.NewSignal(cx, len(savedList) == 0),
-		lobbyError:         core.NewSignal(cx, ""),
+		lobbyError:         core.NewSignal(cx, startLobbyError),
 		lobbyNotice:        core.NewSignal(cx, ""),
 		savedChars:         core.NewSignal(cx, &savedCharRoster{items: savedList}),
 		localStore:         localStore,
@@ -1075,6 +1078,10 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 
 func (a *clientApp) step() {
 	a.actions.Step()
+	if !a.inLobby.Get() && a.session == nil && a.reconnect.active {
+		a.stepReconnect(time.Now())
+		return
+	}
 	if a.inLobby.Get() || a.session == nil {
 		if a.inLobby.Get() && a.entryStage.Get() == entryLoading {
 			a.loadingTick++
@@ -1375,16 +1382,31 @@ func (a *clientApp) stepSession(in protocol.Input) {
 		err = a.session.LastError()
 	}
 	now := time.Now()
-	isRemote := a.mode != "" && a.mode != "local-server" && a.mode != "custom"
+	if rej, rejected := a.session.JoinRejected(); rejected {
+		a.handleJoinReject(rej, now)
+		return
+	}
+	hasSnapshot := a.session.HasSnapshot()
+	if hasSnapshot && a.reconnect.active {
+		// Only the first snapshot proves the rejoin fully succeeded; until then failed attempts keep counting.
+		a.reconnect.finish()
+		a.connLostBanner = ""
+	}
+	isRemote := a.reconnect.url != ""
 	stale := false
-	if isRemote && a.hasSnap {
-		if last := a.session.LastRecvTime(); !last.IsZero() && now.Sub(last) > 8*time.Second {
+	if isRemote {
+		if hasSnapshot {
+			if last := a.session.LastRecvTime(); !last.IsZero() && now.Sub(last) > reconnectStaleAfter {
+				stale = true
+			}
+		} else if a.reconnect.active && now.Sub(a.reconnect.attachedAt) > reconnectJoinTimeout {
 			stale = true
 		}
 	}
 	if err == nil && !stale {
-		a.reconnectAttempts = 0
-		a.connLostBanner = ""
+		if !a.reconnect.active {
+			a.connLostBanner = ""
+		}
 		return
 	}
 	if !isRemote {
@@ -1393,22 +1415,7 @@ func (a *clientApp) stepSession(in protocol.Input) {
 		}
 		return
 	}
-	if a.reconnectAttempts >= 5 {
-		a.disconnect()
-		a.lobbyError.Set("与服务器断开连接（重连 5 次失败），请检查网络后重新登录")
-		a.inLobby.Set(true)
-		return
-	}
-	a.connLostBanner = fmt.Sprintf("与服务器断开连接，正在尝试第 %d/5 次重连...", a.reconnectAttempts+1)
-	if a.lastReconnectAt.IsZero() || now.Sub(a.lastReconnectAt) >= 3*time.Second {
-		a.lastReconnectAt = now
-		a.reconnectAttempts++
-		startHub := true
-		if vm := a.hud.Get(); vm != nil {
-			startHub = vm.zone == protocol.ZoneHub
-		}
-		a.connect(startHub)
-	}
+	a.beginReconnect(now)
 }
 
 func (a *clientApp) localHeroPos() (float32, float32, float32, bool) {
@@ -1428,6 +1435,10 @@ func (a *clientApp) finishStep() {
 	now := time.Now()
 	a.pruneVFX(now)
 	a.pruneFloatingTexts(now)
+	// stepSession may have dropped the session this frame (reconnect started or join rejected).
+	if a.session == nil {
+		return
+	}
 
 	if prof, ok := a.session.Profile(); ok {
 		a.renderer.localWeaponEnhance = prof.Enhance[0]

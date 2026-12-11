@@ -3,6 +3,7 @@
 package progression
 
 import (
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -98,6 +99,108 @@ func TestSQLiteStoreCRUDOrderingAndReopen(t *testing.T) {
 	}
 	if _, ok, err := reopened.Load("星落剑士"); err != nil || ok {
 		t.Fatalf("expected deleted character absent: ok=%v err=%v", ok, err)
+	}
+}
+
+func TestSQLiteStoreCanonicalKeyAndLegacyMixedCaseFallback(t *testing.T) {
+	bundle, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatalf("OpenSQLiteStore: %v", err)
+	}
+	defer func() { _ = store.Close() }()
+
+	// Simulate a pre-canonical row keyed by the exact mixed-case display name.
+	legacy, err := NewProfile(bundle, "Alice", 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	legacy.Level = 7
+	payload, err := json.Marshal(legacy.Snapshot())
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if _, err := store.stmtSave.Exec("Alice", 0, 0, 7, time.Now().UnixNano(), string(payload)); err != nil {
+		t.Fatalf("insert legacy row: %v", err)
+	}
+
+	snap, ok, err := store.Load("Alice")
+	if err != nil || !ok || snap.Level != 7 {
+		t.Fatalf("legacy exact-name save must still load: ok=%v err=%v snap=%+v", ok, err, snap)
+	}
+	if _, ok, _ := store.Load("alice"); ok {
+		t.Fatal("legacy fallback is exact-name only; a different-case name must not reach it before migration")
+	}
+
+	// Saving migrates the row under the canonical key and removes the legacy key.
+	if err := store.Save(legacy.Snapshot()); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	var keys []string
+	rows, err := store.db.Query(`SELECT name FROM characters ORDER BY name`)
+	if err != nil {
+		t.Fatalf("query keys: %v", err)
+	}
+	for rows.Next() {
+		var k string
+		if err := rows.Scan(&k); err != nil {
+			t.Fatalf("scan: %v", err)
+		}
+		keys = append(keys, k)
+	}
+	_ = rows.Close()
+	if len(keys) != 1 || keys[0] != "alice" {
+		t.Fatalf("expected single canonical key [alice], got %v", keys)
+	}
+	for _, variant := range []string{"Alice", "ALICE", "  alice  "} {
+		got, ok, err := store.Load(variant)
+		if err != nil || !ok || got.Name != "Alice" || got.Level != 7 {
+			t.Fatalf("Load(%q) after migration: ok=%v err=%v snap=%+v", variant, ok, err, got)
+		}
+	}
+	if err := store.Delete("ALICE"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if _, ok, _ := store.Load("Alice"); ok {
+		t.Fatal("Delete must remove the canonical row")
+	}
+}
+
+func TestMemoryStoreCanonicalKey(t *testing.T) {
+	st := NewMemoryStore()
+	if err := st.Save(ProfileSnapshot{Name: "Bob", Level: 3}); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	for _, variant := range []string{"Bob", "bob", " BOB "} {
+		if snap, ok, _ := st.Load(variant); !ok || snap.Name != "Bob" {
+			t.Fatalf("Load(%q): ok=%v snap=%+v", variant, ok, snap)
+		}
+	}
+	if list, _ := st.List(); len(list) != 1 {
+		t.Fatalf("expected one entry, got %+v", list)
+	}
+	_ = st.Delete("BOB")
+	if _, ok, _ := st.Load("Bob"); ok {
+		t.Fatal("Delete must remove the canonical entry")
+	}
+}
+
+func TestCanonicalName(t *testing.T) {
+	cases := []struct{ in, want string }{
+		{"  Alice ", "alice"},
+		{"ALICE", "alice"},
+		{"星澜", "星澜"},
+		{"Café", "café"}, // NFD input composes to NFC
+		{"café", "café"},
+		{"\tÉlodie\n", "élodie"},
+	}
+	for _, c := range cases {
+		if got := CanonicalName(c.in); got != c.want {
+			t.Fatalf("CanonicalName(%q) = %q, want %q", c.in, got, c.want)
+		}
 	}
 }
 

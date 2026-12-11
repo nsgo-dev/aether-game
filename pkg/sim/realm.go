@@ -78,6 +78,11 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 
 	case arg == protocol.RealmActBattleground:
 		honorGain, _, summary := prof.ResolveBattleground()
+		if honorGain == 0 {
+			// Daily battleground reward cap reached: no honor, reputation, or banner.
+			w.markProfileDirty(p.peerID, summary)
+			return
+		}
 		prof.AddFactionRep(0, 60)
 		prof.AddFactionRep(2, 40)
 		w.applyProfileStats(p, false)
@@ -94,6 +99,10 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 	case arg >= protocol.RealmActDuelBase && arg < protocol.RealmActDuelBase+4:
 		idx := int(arg - protocol.RealmActDuelBase)
 		honorGain, summary := prof.ResolveDuel(idx)
+		if honorGain == 0 {
+			w.markProfileDirty(p.peerID, summary)
+			return
+		}
 		notice = summary
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventHeal,
@@ -245,6 +254,9 @@ func (w *World) handleRealmChatCommand(p *playerState, text, lower string) (prot
 		w.applyNamedBuff(p, "realm:homestead-rested", "homestead-rested")
 		w.persistProfile(p)
 		msg := fmt.Sprintf("返回星穹庄园 Lv.%d 休憩并收获 +%dG / +%d 碎片 / +%d 精华，已激活休憩赐福！", p.profile.Realm.HomeLevel, gold, shards, essence)
+		if gold == 0 && shards == 0 && essence == 0 {
+			msg = fmt.Sprintf("返回星穹庄园 Lv.%d 休憩，已激活休憩赐福（今日庄园收获次数已达上限 %d/%d）", p.profile.Realm.HomeLevel, progression.MaxDailyHomesteadHarvests, progression.MaxDailyHomesteadHarvests)
+		}
 		w.markProfileDirty(p.peerID, msg)
 		return protocol.ChatMessage{Sender: "星穹庄园", Text: msg, System: true}, true
 	}

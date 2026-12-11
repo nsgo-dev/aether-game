@@ -249,7 +249,7 @@ func (p *Profile) GrantRandomDungeonBonus(diff uint8, callToArms bool) (gold, xp
 	p.Gold += gold
 	leveled = p.AddXP(xp)
 	if shards > 0 {
-		_, _ = p.Bag.Add("aether-shard", shards)
+		p.AddBagItemOrMail("aether-shard", shards, "随机地下城", "随机地下城奖励补发")
 	}
 	p.RandomDungeonClears++
 	p.DailyRandomClaimed = true

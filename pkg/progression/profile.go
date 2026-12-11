@@ -27,8 +27,8 @@ const (
 	MaxEnhanceLevel = 10
 	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
 	MaxSkillRank = 5
-	// SnapshotVersion is the persisted profile schema version.
-	SnapshotVersion = 3
+	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write.
+	SnapshotVersion = 4
 )
 
 // EquipmentSlotNames lists all 18 typed WoW paperdoll equipment slots in protocol order.
@@ -252,6 +252,11 @@ type Profile struct {
 	WorldDoneIDs      map[string]bool
 	Loot      *loot.Roller
 	stream    *random.Stream
+	// wishStream is the Starlight Wish gacha RNG, seeded from crypto/rand on first use and deliberately not persisted.
+	wishStream *random.Stream
+
+	// RestoreChanges lists the saved items the last Restore renamed or dropped because data/items.yaml no longer defines them; nil when the save matched the catalog.
+	RestoreChanges []ItemRestoreChange
 
 	pendingCompleted []string
 	pendingXP        int
@@ -426,7 +431,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 					case "gold":
 						p.Gold += rew.Quantity()
 					case "item":
-						_, _ = p.Bag.Add(rew.ID, rew.Quantity())
+						p.AddBagItemOrMail(rew.ID, rew.Quantity(), "任务奖励", "任务奖励补发")
 					}
 				}
 				p.Quests.StartReady()
@@ -559,30 +564,36 @@ func (p *Profile) EnhanceSlot(slotIdx int) (int, error) {
 	return p.Enhance[slotIdx], nil
 }
 
-// AddBagItemStrict adds qty of itemID into Bag atomically; if the bag lacks
-// space for the entire stack (Container.Add returns rem > 0) or errors, it rolls
-// back the bag and returns an error so callers never deduct currency for lost items.
+// AddBagItemStrict adds qty of itemID into Bag atomically (all or nothing) while applying BoP soulbinding; if the bag lacks space for the entire quantity it changes nothing and returns an error so callers never deduct currency for lost items.
 func (p *Profile) AddBagItemStrict(itemID string, qty int) error {
+	return p.addBagStrict(itemID, qty, false)
+}
+
+// addBagStrict is AddBagItemStrict with an explicit soulbound flag (BoP items are always bound).
+func (p *Profile) addBagStrict(itemID string, qty int, forceBound bool) error {
 	if qty <= 0 || itemID == "" {
 		return nil
 	}
 	if p.Bag == nil {
 		return fmt.Errorf("progression: bag unavailable")
 	}
-	prev := p.Bag.Snapshot()
-	rem, err := p.Bag.Add(itemID, qty)
-	if err != nil || rem > 0 {
-		_ = p.Bag.Restore(prev)
-		if err != nil {
-			return err
-		}
+	if _, ok := p.bundle.Items.Item(itemID); !ok {
+		return fmt.Errorf("progression: unknown item %q", itemID)
+	}
+	if p.Bag.Room(itemID) < qty {
 		return fmt.Errorf("行囊已满，空间不足（需要容纳 %s ×%d）", itemID, qty)
+	}
+	added, err := p.addIntoContainer(p.Bag, &p.BagBound, itemID, qty, forceBound)
+	if err != nil {
+		return err
+	}
+	if added != qty {
+		return fmt.Errorf("progression: bag accepted %d of %d %s", added, qty, itemID)
 	}
 	return nil
 }
 
-// AddBagItemOrMail adds qty of itemID to Bag if space permits, or delivers it
-// cleanly to the character's Mailbox so earned/paid items are never silently lost.
+// AddBagItemOrMail adds qty of itemID to Bag if space permits, or delivers it cleanly to the character's Mailbox so earned/paid items are never silently lost. BoP items keep their soulbound state through the mail.
 func (p *Profile) AddBagItemOrMail(itemID string, qty int, sender, subject string) (mailed bool) {
 	if qty <= 0 || itemID == "" {
 		return false
@@ -590,21 +601,55 @@ func (p *Profile) AddBagItemOrMail(itemID string, qty int, sender, subject strin
 	if err := p.AddBagItemStrict(itemID, qty); err == nil {
 		return false
 	}
+	if _, ok := p.bundle.Items.Item(itemID); !ok {
+		return false
+	}
+	p.mailItems(itemID, qty, ItemBindKind(p.bundle, itemID) == BindOnPickup, sender, subject)
+	return true
+}
+
+// grantItem delivers an earned reward into the Bag, overflowing into the Warehouse and finally the Mailbox, so rewards are never silently dropped. It reports whether any part was mailed.
+func (p *Profile) grantItem(itemID string, qty int, sender, subject string) (mailed bool) {
+	if qty <= 0 || itemID == "" {
+		return false
+	}
+	bound := ItemBindKind(p.bundle, itemID) == BindOnPickup
+	addedBag, addedBank, err := p.AddItemWithBind(itemID, qty, bound)
+	if err != nil {
+		return false
+	}
+	rem := qty - addedBag - addedBank
+	if rem <= 0 {
+		return false
+	}
+	p.mailItems(itemID, rem, bound, sender, subject)
+	return true
+}
+
+// maxMailItemCount is the largest item quantity one letter can carry (MailRecord.ItemCount is uint16).
+const maxMailItemCount = math.MaxUint16
+
+// mailItems sends qty of itemID to the Mailbox, split across as many letters as needed.
+func (p *Profile) mailItems(itemID string, qty int, bound bool, sender, subject string) {
 	if sender == "" {
 		sender = "圣殿驿站"
 	}
 	if subject == "" {
 		subject = "行囊满额物品补发"
 	}
-	p.PushMail(MailRecord{
-		Sender:    sender,
-		Date:      time.Now().Format("01/02"),
-		Subject:   subject,
-		Body:      "行囊空间不足，物品已通过系统邮件寄出，请整理背包后查收。",
-		ItemID:    itemID,
-		ItemCount: uint16(min(qty, 65535)),
-	})
-	return true
+	for qty > 0 {
+		n := min(qty, maxMailItemCount)
+		p.PushMail(MailRecord{
+			Sender:    sender,
+			Date:      time.Now().Format("01/02"),
+			Subject:   subject,
+			Body:      "行囊空间不足，物品已通过系统邮件寄出，请整理背包后查收。",
+			ItemID:    itemID,
+			ItemCount: uint16(n),
+			ItemBound: bound,
+		})
+		qty -= n
+	}
 }
 
 // BuyShopIndex purchases the merchant item at idx using Gold.
@@ -1016,7 +1061,7 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 		drops = append(drops, loot.Drop{Item: "aether-shard", Count: bonusShards})
 	}
 	for _, d := range drops {
-		_, _, _ = p.AddItemWithBind(d.Item, d.Count, ItemBindKind(p.bundle, d.Item) == BindOnPickup)
+		p.grantItem(d.Item, d.Count, "副本战利品", "首领战利品补发")
 		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
 	}
 	p.Quests.Handle(quest.Defeated{Enemy: bossID, Amount: 1}.Event())
@@ -1470,6 +1515,10 @@ func MigrateSnapshot(snap ProfileSnapshot) (ProfileSnapshot, error) {
 		}
 		snap.Version = 3
 	}
+	if snap.Version < 4 {
+		// v4 only adds fields whose zero values are valid defaults (the Ensure*Initialized helpers fill them on Restore), so no transform is needed.
+		snap.Version = 4
+	}
 	return snap, nil
 }
 
@@ -1483,24 +1532,36 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	if snap.Level < 1 {
 		snap.Level = 1
 	}
-	if err := p.Bag.Restore(snap.Bag); err != nil {
+	var changes []ItemRestoreChange
+	bagReport, err := restoreContainerContent(p.Bag, snap.Bag)
+	if err != nil {
 		return fmt.Errorf("progression: restore bag: %w", err)
 	}
+	changes = appendRestoreChanges(changes, "bag", bagReport)
 	p.BagBound = snap.BagBound
+	clearEmptyBound(p.Bag, p.BagBound[:])
 	if p.Bank != nil {
 		if len(snap.Bank.Slots) > 0 {
-			if err := p.Bank.Restore(snap.Bank); err != nil {
+			bankReport, err := restoreContainerContent(p.Bank, snap.Bank)
+			if err != nil {
 				return fmt.Errorf("progression: restore bank: %w", err)
 			}
+			changes = appendRestoreChanges(changes, "bank", bankReport)
 		} else {
 			p.Bank.Clear()
 		}
 	}
 	p.BankBound = snap.BankBound
+	if p.Bank != nil {
+		clearEmptyBound(p.Bank, p.BankBound[:])
+	}
 	p.BankGold = snap.BankGold
-	if err := p.Equip.Restore(snap.Equipment); err != nil {
+	equipReport, err := restoreEquipmentContent(p.Equip, snap.Equipment)
+	if err != nil {
 		return fmt.Errorf("progression: restore equipment: %w", err)
 	}
+	changes = appendRestoreChanges(changes, "equipment", equipReport)
+	p.RestoreChanges = changes
 	p.equipCacheValid = false
 	if err := p.Quests.Restore(snap.Quests); err != nil {
 		return fmt.Errorf("progression: restore quests: %w", err)

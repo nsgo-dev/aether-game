@@ -32,6 +32,8 @@ type Session struct {
 	joinSent    bool
 	welcome     protocol.Welcome
 	hasWelcome  bool
+	reject      protocol.JoinReject
+	hasReject   bool
 	ring        [3]protocol.Snapshot
 	curIdx      int
 	prevIdx     int
@@ -84,6 +86,19 @@ func (s *Session) Poll() {
 				s.mu.Lock()
 				s.welcome = w
 				s.hasWelcome = true
+				s.hasReject = false
+				s.mu.Unlock()
+			}
+		case protocol.MsgJoinReject:
+			if rej, err := protocol.DecodeJoinReject(pkt.Payload); err == nil {
+				s.mu.Lock()
+				// A reject counts until the first snapshot: the server may still refuse the seat right after Welcome if the world cannot load the character. Stray rejects once playing are ignored.
+				if !s.hasSnapshot {
+					s.reject = rej
+					s.hasReject = true
+					s.hasWelcome = false
+					s.welcome = protocol.Welcome{}
+				}
 				s.mu.Unlock()
 			}
 		case protocol.MsgSnapshot:
@@ -203,6 +218,32 @@ func (s *Session) Welcome() (protocol.Welcome, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.welcome, s.hasWelcome
+}
+
+// JoinRejected reports the server's MsgJoinReject for the pending Join, if one arrived before any Welcome.
+func (s *Session) JoinRejected() (protocol.JoinReject, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reject, s.hasReject
+}
+
+// HasSnapshot reports whether at least one authoritative Snapshot has been received on this Session.
+func (s *Session) HasSnapshot() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hasSnapshot
+}
+
+// RetryJoin clears a received rejection so the next Step re-sends the Join handshake on the same transport. It is a no-op once seated (Welcome received and not rejected).
+func (s *Session) RetryJoin() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.hasWelcome || s.hasSnapshot {
+		return
+	}
+	s.joinSent = false
+	s.hasReject = false
+	s.reject = protocol.JoinReject{}
 }
 
 // Snapshot returns a safe copy of the most recent authoritative room Snapshot.

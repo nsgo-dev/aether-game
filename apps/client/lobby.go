@@ -24,6 +24,7 @@ import (
 )
 
 func (a *clientApp) disconnect() {
+	a.reconnect.reset()
 	if a.session != nil {
 		_ = a.session.Close()
 		a.session = nil
@@ -129,25 +130,22 @@ func (a *clientApp) connect(startInHub bool) {
 		return
 	}
 
-	a.lobbyError.Set("")
-	a.connLostBanner = ""
-	a.hasSnap = false
-	a.seenEventID = 0
-	a.lastKnownLevel = 0
-	a.combatFeed = nil
-	a.vfx = nil
 	ap := a.lobbyAppearance.Get().Normalize()
-	a.session = client.NewSession(tr, serverPeer, client.Options{
+	opts := client.Options{
 		Room:       room,
 		Name:       name,
 		Class:      classIdx,
 		Gender:     gender,
 		Appearance: &ap,
 		AuthToken:  authToken,
-	})
-	a.inLobby.Set(false)
-	a.actions.Reset()
-	a.focusWorldRoot()
+	}
+	if a.opts.transport == nil && wsURL != "" {
+		// Remember how to redial so a dropped remote session can rejoin with the same identity.
+		a.reconnect.url = wsURL
+		a.reconnect.serverPeer = serverPeer
+		a.reconnect.opts = opts
+	}
+	a.startSession(tr, serverPeer, opts)
 	a.hud.Set(&hudViewModel{
 		mode:        zhMode(a.mode),
 		className:   zhClass(clsDef),
@@ -155,27 +153,47 @@ func (a *clientApp) connect(startInHub bool) {
 	})
 }
 
-func (a *clientApp) refreshSavedCharacters() {
+// startSession attaches a fresh client session on tr and resets per-session view state; shared by the initial connect and reconnect attempts.
+func (a *clientApp) startSession(tr netplay.Transport, serverPeer netplay.PeerID, opts client.Options) {
+	a.lobbyError.Set("")
+	a.connLostBanner = ""
+	a.hasSnap = false
+	a.seenEventID = 0
+	a.lastKnownLevel = 0
+	a.combatFeed = nil
+	a.vfx = nil
+	a.session = client.NewSession(tr, serverPeer, opts)
+	a.inLobby.Set(false)
+	a.actions.Reset()
+	a.focusWorldRoot()
+}
+
+// refreshSavedCharacters reloads the roster from the local store. A List failure is surfaced in the lobby and returned, and the previous roster is kept rather than replaced by an empty one.
+func (a *clientApp) refreshSavedCharacters() error {
 	if a.localStore == nil {
-		return
+		return nil
 	}
-	if list, err := a.localStore.List(); err == nil {
-		a.savedChars.Set(&savedCharRoster{items: list})
-		if !a.lobbyCreating.Get() && len(list) > 0 {
-			curName := strings.TrimSpace(a.lobbyName.Get())
-			matched := false
-			for _, snap := range list {
-				if snap.Name == curName {
-					a.selectSavedCharacter(snap)
-					matched = true
-					break
-				}
-			}
-			if !matched {
-				a.selectSavedCharacter(list[0])
+	list, err := a.localStore.List()
+	if err != nil {
+		a.lobbyError.Set(fmt.Sprintf("读取角色列表失败：%v", err))
+		return err
+	}
+	a.savedChars.Set(&savedCharRoster{items: list})
+	if !a.lobbyCreating.Get() && len(list) > 0 {
+		curName := strings.TrimSpace(a.lobbyName.Get())
+		matched := false
+		for _, snap := range list {
+			if snap.Name == curName {
+				a.selectSavedCharacter(snap)
+				matched = true
+				break
 			}
 		}
+		if !matched {
+			a.selectSavedCharacter(list[0])
+		}
 	}
+	return nil
 }
 
 func (a *clientApp) createLobbyCharacter(returnToSelect bool) error {
@@ -187,7 +205,13 @@ func (a *clientApp) createLobbyCharacter(returnToSelect bool) error {
 		name = "旅行者"
 		a.lobbyName.Set(name)
 	}
-	if _, exists, err := a.localStore.Load(name); err == nil && exists {
+	// A failed Load must block creation: the store's Save upserts, so treating the error as "not found" would overwrite an existing character with a fresh Lv.1 profile.
+	_, exists, err := a.localStore.Load(name)
+	if err != nil {
+		a.lobbyError.Set(fmt.Sprintf("读取存档失败，无法确认角色「%s」是否已存在：%v", name, err))
+		return fmt.Errorf("check character %q: %w", name, err)
+	}
+	if exists {
 		a.lobbyError.Set(fmt.Sprintf("角色「%s」已存在，请更换名称", name))
 		return fmt.Errorf("character %q already exists", name)
 	}
@@ -264,8 +288,13 @@ func (a *clientApp) deleteCurrentSavedCharacter() {
 	if name == "" {
 		return
 	}
-	_ = a.localStore.Delete(name)
-	a.refreshSavedCharacters()
+	if err := a.localStore.Delete(name); err != nil {
+		a.lobbyError.Set(fmt.Sprintf("删除角色「%s」失败：%v", name, err))
+		return
+	}
+	if err := a.refreshSavedCharacters(); err != nil {
+		return
+	}
 	list := a.savedChars.Get().items
 	if len(list) > 0 {
 		a.selectSavedCharacter(list[0])

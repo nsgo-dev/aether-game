@@ -187,8 +187,8 @@ func (p *Profile) ClaimRaidWeeklyChest() (gold, xp, shards int, leveled bool, er
 	}
 	p.Instance.RaidChestClaimed = true
 	p.Gold += RaidVaultGold
-	_, _, _ = p.AddItemWithBind("aether-shard", RaidVaultShards, false)
-	_, _, _ = p.AddItemWithBind(RaidVaultGem, 1, false)
+	p.grantItem("aether-shard", RaidVaultShards, "团队宝库", "团队周宝库奖励补发")
+	p.grantItem(RaidVaultGem, 1, "团队宝库", "团队周宝库奖励补发")
 	leveled = p.AddXP(RaidVaultXP)
 	return RaidVaultGold, RaidVaultXP, RaidVaultShards, leveled, nil
 }
@@ -203,8 +203,8 @@ func (p *Profile) ClaimDungeonWeeklyVault() (gold, xp, shards int, leveled bool,
 	}
 	p.Instance.DungeonVaultClaimed = true
 	p.Gold += DungeonVaultGold
-	_, _, _ = p.AddItemWithBind("aether-shard", DungeonVaultShards, false)
-	_, _, _ = p.AddItemWithBind(DungeonVaultGem, 1, false)
+	p.grantItem("aether-shard", DungeonVaultShards, "地下城宝库", "地下城周宝库奖励补发")
+	p.grantItem(DungeonVaultGem, 1, "地下城宝库", "地下城周宝库奖励补发")
 	leveled = p.AddXP(DungeonVaultXP)
 	return DungeonVaultGold, DungeonVaultXP, DungeonVaultShards, leveled, nil
 }

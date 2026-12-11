@@ -345,7 +345,14 @@ func TestEconomyExploitsClosedBagOverflowGuildFriendsArenaCosmeticsGachaAndAHRef
 		t.Fatalf("BidAuction(0): rec=%+v won=%v err=%v", rec, won, err)
 	}
 	p.RefreshAuctionMarket()
-	if len(p.Economy.Mails) == 0 || p.Economy.Mails[0].Gold != rec.Bid {
-		t.Fatalf("expected escrowed AH bid %dG refunded via mail on refresh, got top mail %+v", rec.Bid, p.Economy.Mails[0])
+	// The mailbox is full of unclaimed gacha attachments, so the refund waits in the overflow queue instead of evicting any of them.
+	refunded := false
+	for _, m := range append(append([]progression.MailRecord(nil), p.Economy.Mails...), p.Economy.MailOverflow...) {
+		if m.Gold == rec.Bid && m.Sender == "拍卖行" {
+			refunded = true
+		}
+	}
+	if !refunded {
+		t.Fatalf("expected escrowed AH bid %dG refunded via mail on refresh, mails=%+v overflow=%+v", rec.Bid, p.Economy.Mails, p.Economy.MailOverflow)
 	}
 }

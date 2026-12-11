@@ -61,6 +61,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	if !ok || p.isBot {
 		return
 	}
+	p.lastActiveTick = w.tick
 	if !(cmd.Kind == protocol.CmdOpsAction && cmd.Arg == protocol.OpsActGMClearAntiCheat && w.ensureOpsHub().IsGMName(p.name)) {
 		if !w.checkCommandAntiCheat(p, cmd) {
 			return
@@ -218,6 +219,10 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				})
 			}
 		case "crystal-hearth":
+			// Checked before consuming the stone: using it inside an instance pulls the whole room back to the hub.
+			if !w.allowRoomWideHubReturn(p, "副本中仅队长可使用归途石带全队回城") {
+				return
+			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				if w.zone != protocol.ZoneHub {
 					w.returnToHub()
@@ -839,8 +844,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.markProfileDirty(p.peerID, "Waypoint not yet unlocked")
 			return
 		}
-		if w.zone != protocol.ZoneHub && !w.isRoomLeader(p) {
-			w.markProfileDirty(p.peerID, "副本中仅队长可全队传送回主城")
+		if !w.allowRoomWideHubReturn(p, "副本中仅队长可全队传送回主城") {
 			return
 		}
 		w.teleportPlayer(p, wp.X, wp.Z, wp.Name)
@@ -1067,6 +1071,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			}
 			notice = "Ready check complete: all members ready!"
 		case cmd.Arg == protocol.PartyActLaunch:
+			if !w.requireRoomLeader(p, "仅队长可带队出发进入副本") {
+				return
+			}
 			if !p.profile.InParty() {
 				p.profile.AutoFillPartyTrinity()
 			}
@@ -1210,8 +1217,12 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if len(text) > protocol.MaxChatLen {
 		text = text[:protocol.MaxChatLen]
 	}
+	p.lastActiveTick = w.tick
 
 	lower := strings.ToLower(text)
+	if lower == "/leader" || strings.HasPrefix(lower, "/leader ") {
+		return w.handleLeaderChat(p, text), true
+	}
 	if lower == "/ready" {
 		return protocol.ChatMessage{
 			Sender: "System",
@@ -1222,7 +1233,7 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	if lower == "/help" {
 		return protocol.ChatMessage{
 			Sender: "System",
-			Text:   "Commands: /roll [max], /ready, /report <name> <reason>, /redeem <code>, /gm <subcmd>, /help",
+			Text:   "Commands: /roll [max], /ready, /leader [name], /report <name> <reason>, /redeem <code>, /gm <subcmd>, /help",
 			System: true,
 		}, true
 	}
@@ -1346,28 +1357,16 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 				codGold = c
 			}
 		}
-		var liveRecipient *playerState
-		for _, id := range w.sortedPeerIDs() {
-			other := w.players[id]
-			if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
-				continue
-			}
-			if strings.EqualFold(other.name, recipient) {
-				liveRecipient = other
-				break
-			}
-		}
-		if codGold > 0 && liveRecipient == nil {
-			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：付费取件（COD）仅支持寄送给当前在线的真实玩家", System: true}, true
-		}
 		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
 		if err != nil {
 			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：" + err.Error(), System: true}, true
 		}
-		if liveRecipient != nil {
-			liveRecipient.profile.PushMail(sent)
-			w.persistProfile(liveRecipient)
-			w.markProfileDirty(liveRecipient.peerID, fmt.Sprintf("收到来自 %s 的新邮件", p.name))
+		// Deliver to the live, queued, or offline recipient; on any failure (unknown character, full mailbox, storage error) undo the postage, gold, and item deduction.
+		if err := w.deliverMail(recipient, sent, true); err != nil {
+			p.profile.RefundSentMail(sent)
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, "寄信失败："+err.Error())
+			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("寄信失败：%v（邮资与附件已退回）", err), System: true}, true
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
@@ -1553,13 +1552,17 @@ func (w *World) initPlayerProfile(p *playerState) error {
 	if err != nil {
 		return fmt.Errorf("sim: new profile %q: %w", p.name, err)
 	}
+	// Claim mail ownership before loading so offline deliveries either land in the snapshot we load or queue for this room.
+	w.claimMailPresence(p.name)
 	if w.store != nil {
 		snap, ok, err := w.store.Load(p.name)
 		if err != nil {
+			w.abandonMailPresence(p.name)
 			return fmt.Errorf("sim: load profile %q: %w", p.name, err)
 		}
 		if ok {
 			if err := prof.Restore(snap); err != nil {
+				w.abandonMailPresence(p.name)
 				return fmt.Errorf("sim: restore profile %q: %w", p.name, err)
 			}
 			prof.Class = p.classIdx
@@ -1571,6 +1574,9 @@ func (w *World) initPlayerProfile(p *playerState) error {
 	prof.Appearance = p.appearance
 	p.profile = prof
 	notice := ""
+	if n := len(prof.RestoreChanges); n > 0 {
+		notice = fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移", n)
+	}
 	if w.zone == protocol.ZoneDungeon {
 		res := prof.OnEnterDungeon()
 		if len(res.CompletedQuests) > 0 {
@@ -1622,11 +1628,46 @@ func (w *World) persistProfile(p *playerState) {
 		return
 	}
 	if err := w.store.Save(p.profile.Snapshot()); err != nil {
+		// Store outages are counted separately (SaveErrorCount / LastSaveError) instead of flooding the 6-entry anti-cheat alert ring.
 		w.lastSaveErr = err
 		w.saveErrCount++
-		w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[存档系统] 保存 %s 失败: %v", p.name, err))
-		w.markProfileDirty(p.peerID, "警告：存档写入失败，请联系管理员检查存储服务")
+		if !p.saveFailed {
+			p.saveFailed = true
+			w.markProfileNotice(p.peerID, "警告：存档写入失败，将自动重试；请联系管理员检查存储服务")
+		}
+		return
 	}
+	p.saveFailed = false
+}
+
+// saveRetryIntervalSeconds bounds how often profiles whose last Store.Save failed are retried, so an outage costs at most one write attempt per affected player per interval.
+const saveRetryIntervalSeconds = 5
+
+// retryFailedSaves re-persists every human profile whose last save failed, at most once per saveRetryIntervalSeconds.
+func (w *World) retryFailedSaves() {
+	if w.store == nil {
+		return
+	}
+	interval := uint64(max(1, w.tickRate*saveRetryIntervalSeconds))
+	if w.tick%interval != 0 {
+		return
+	}
+	for _, id := range w.sortedPeerIDs() {
+		if p := w.players[id]; p != nil && p.saveFailed {
+			w.persistProfile(p)
+		}
+	}
+}
+
+// PendingSaveRetries returns how many connected players have unsaved progress waiting for a Store.Save retry.
+func (w *World) PendingSaveRetries() int {
+	n := 0
+	for _, p := range w.players {
+		if p.saveFailed {
+			n++
+		}
+	}
+	return n
 }
 
 func (w *World) awardVictoryRewards() {
@@ -1674,7 +1715,7 @@ func (w *World) awardVictoryRewards() {
 					rx = extraX
 				}
 				if extraS > rs {
-					_, _ = p.profile.Bag.Add("aether-shard", extraS-rs)
+					p.profile.AddBagItemOrMail("aether-shard", extraS-rs, "团队副本查找器", "团本奖励补发")
 					rs = extraS
 				}
 			}
@@ -1734,6 +1775,14 @@ func (w *World) markProfileDirty(peer netplay.PeerID, notice string) {
 		w.dirtyProfiles = make(map[netplay.PeerID]string)
 	}
 	w.dirtyProfiles[peer] = notice
+}
+
+// markProfileNotice marks peer dirty with notice unless a non-empty notice is already pending for this drain, so system warnings never overwrite a gameplay notice the player has not seen yet.
+func (w *World) markProfileNotice(peer netplay.PeerID, notice string) {
+	if pending, ok := w.dirtyProfiles[peer]; ok && pending != "" {
+		return
+	}
+	w.markProfileDirty(peer, notice)
 }
 
 // DrainProfileUpdates returns and clears all pending ProfileUpdate payloads for

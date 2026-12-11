@@ -424,7 +424,7 @@ func (w *World) stepPetDuelTurn(p *playerState, move uint8) {
 		lv, leveled := p.profile.AddBattlePetXP(petID, wDef.RewardPetXP)
 		extra := ""
 		if wDef.BonusItemID != "" {
-			_, _ = p.profile.Bag.Add(wDef.BonusItemID, 1)
+			p.profile.AddBagItemOrMail(wDef.BonusItemID, 1, "宠物对战", "宠物对战奖励补发")
 			extra += fmt.Sprintf(" + %s×1", w.itemDisplayName(wDef.BonusItemID))
 		}
 		if wDef.CapturePetID > 0 && p.profile.GrantCapturedBattlePet(wDef.CapturePetID) {
@@ -571,6 +571,10 @@ func (w *World) castCombatSummon(p *playerState, idx uint8) {
 }
 
 func (w *World) applyPetDamageToTarget(owner *playerState, prefTarget uint32, dmg int32, label string, fromX, fromZ float32, elem uint8) (tx, tz float32, hit bool) {
+	// Pets, beasts and summons obey the town safe zone like their owner: no damage while either the owner or the attacker stands inside it.
+	if owner == nil || w.inTownSafeZone(owner) || w.inTownSafePoint(fromX, fromZ) {
+		return 0, 0, false
+	}
 	// Roll owner's critical strike chance for authentic pet/summon combat crits.
 	isCrit := owner != nil && w.rollCrit(owner.critChance())
 	if isCrit {
@@ -744,7 +748,8 @@ func (w *World) stepPetsAndSummons(peerIDs []netplay.PeerID, dt float32) {
 				if w.zone == protocol.ZoneDungeon && w.encounterState == protocol.EncounterActive && w.boss.sheet.Value("health") > 0 {
 					engaged = true
 					targetX, targetZ = w.boss.x, w.boss.z
-				} else if w.zone == protocol.ZoneHub && (p.targetID != 0 || ps.beastOrder == 1) {
+				} else if w.zone == protocol.ZoneHub && (p.targetID != 0 || ps.beastOrder == 1) &&
+					!w.inTownSafeZone(p) && !w.inTownSafePoint(ps.beastX, ps.beastZ) {
 					tid := ps.beastTargetID
 					if tid == 0 {
 						tid = p.targetID

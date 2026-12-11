@@ -3,6 +3,7 @@ package sim
 import (
 	"fmt"
 	"math"
+	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -14,6 +15,8 @@ import (
 const (
 	lootDropTTLSec  = 90
 	lootPickupRange = 8.0
+	// lootOwnerLockSec is how long only the killer and their party may loot a drop before it is released to everyone.
+	lootOwnerLockSec = 30
 )
 
 type worldLootDrop struct {
@@ -27,6 +30,39 @@ type worldLootDrop struct {
 	bindKind   uint8
 	ownerPeer  netplay.PeerID
 	expireTick uint64
+	// releaseTick is when the owner lock lapses and anyone may loot the drop.
+	releaseTick uint64
+}
+
+// canLootDrop reports whether p may pick up d: unowned drops, the killer, the killer's party members, anyone once the owner lock lapses, or anyone if the owner has left the room.
+func (w *World) canLootDrop(p *playerState, d worldLootDrop) bool {
+	if d.ownerPeer == 0 || d.ownerPeer == p.peerID || w.tick >= d.releaseTick {
+		return true
+	}
+	owner, ok := w.players[d.ownerPeer]
+	if !ok || owner == nil || owner.profile == nil {
+		return true
+	}
+	return inSameParty(owner, p)
+}
+
+// inSameParty reports whether a and b list each other (either direction) in their active party rosters.
+func inSameParty(a, b *playerState) bool {
+	if a.profile == nil || b.profile == nil {
+		return false
+	}
+	listed := func(host, guest *playerState) bool {
+		if !host.profile.Party.Active {
+			return false
+		}
+		for _, m := range host.profile.Party.Members {
+			if strings.EqualFold(m.Name, guest.name) {
+				return true
+			}
+		}
+		return false
+	}
+	return listed(a, b) || listed(b, a)
 }
 
 // SpawnLootDrop places a glowing ground loot drop at (x, z) in the current zone.
@@ -48,18 +84,19 @@ func (w *World) SpawnLootDrop(x, z float32, itemID string, count, gold uint16, o
 		rarity = 2
 	}
 	d := worldLootDrop{
-		dropID:     w.nextDropID,
-		zone:       w.zone,
-		x:          x,
-		y:          y,
-		z:          z,
-		itemID:     itemID,
-		count:      count,
-		gold:       gold,
-		rarity:     rarity,
-		bindKind:   bindKind,
-		ownerPeer:  owner,
-		expireTick: w.tick + uint64(lootDropTTLSec*max(1, w.tickRate)),
+		dropID:      w.nextDropID,
+		zone:        w.zone,
+		x:           x,
+		y:           y,
+		z:           z,
+		itemID:      itemID,
+		count:       count,
+		gold:        gold,
+		rarity:      rarity,
+		bindKind:    bindKind,
+		ownerPeer:   owner,
+		expireTick:  w.tick + uint64(lootDropTTLSec*max(1, w.tickRate)),
+		releaseTick: w.tick + uint64(lootOwnerLockSec*max(1, w.tickRate)),
 	}
 	w.lootDrops = append(w.lootDrops, d)
 	if len(w.lootDrops) > protocol.MaxLootDrops {
@@ -116,6 +153,7 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 		pickedCount   int
 		totalGold     int
 		overflowCount int
+		leftOnGround  bool
 		lastLabel     string
 		remaining     = make([]worldLootDrop, 0, len(w.lootDrops))
 	)
@@ -133,14 +171,16 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 			remaining = append(remaining, d)
 			continue
 		}
-		if d.ownerPeer != 0 && d.ownerPeer != p.peerID {
+		if !w.canLootDrop(p, d) {
 			remaining = append(remaining, d)
 			continue
 		}
 		claimedGold := int(d.gold)
+		partial := false
 		if d.itemID != "" && d.count > 0 {
 			addedBag, addedBank, err := p.profile.AddItemWithBind(d.itemID, int(d.count), d.bindKind == progression.BindOnPickup)
-			if err != nil || (addedBag == 0 && addedBank == 0) {
+			added := addedBag + addedBank
+			if err != nil || added == 0 {
 				// If bag & bank are both full, claim gold at most once and zero it on the remaining drop.
 				if d.gold > 0 {
 					p.profile.Gold += int(d.gold)
@@ -152,17 +192,26 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 				continue
 			}
 			overflowCount += addedBank
-			p.profile.Quests.Handle(quest.Collected{Item: d.itemID, Amount: addedBag + addedBank}.Event())
+			p.profile.Quests.Handle(quest.Collected{Item: d.itemID, Amount: added}.Event())
 			if def, ok := w.bundle.Items.Item(d.itemID); ok && def.Name != "" {
 				lastLabel = def.Name
 			} else {
 				lastLabel = d.itemID
+			}
+			if added < int(d.count) {
+				// Bag and bank filled up mid-stack: leave the rest on the ground (gold is claimed below).
+				d.count -= uint16(added)
+				partial = true
 			}
 		}
 		if d.gold > 0 {
 			p.profile.Gold += int(d.gold)
 			totalGold += int(d.gold)
 			d.gold = 0
+		}
+		if partial {
+			remaining = append(remaining, d)
+			leftOnGround = true
 		}
 		pickedCount++
 		w.emitEvent(protocol.CombatEvent{
@@ -190,6 +239,9 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 	}
 	if overflowCount > 0 {
 		notice += " · 背包满已自动存仓"
+	}
+	if leftOnGround {
+		notice += " · 背包与仓库已满，剩余战利品留在地上"
 	}
 	w.markProfileDirty(p.peerID, notice)
 }

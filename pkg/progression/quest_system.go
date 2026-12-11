@@ -299,7 +299,7 @@ func (p *Profile) ClaimQuest(idx int) (title string, gold int, xp int, items []s
 			xp += qty
 		case "item":
 			if rew.ID != "" && qty > 0 {
-				_, _, _ = p.AddItemWithBind(rew.ID, qty, ItemBindKind(p.bundle, rew.ID) == BindOnPickup)
+				p.grantItem(rew.ID, qty, "任务奖励", "任务奖励补发")
 				itemName := rew.ID
 				if itemDef, ok := p.bundle.Items.Item(rew.ID); ok && itemDef.Name != "" {
 					itemName = itemDef.Name
@@ -438,8 +438,8 @@ func (p *Profile) ClaimDailyCommissionBonus() (gold, xp, shards int, leveledUp b
 	}
 	p.DailyBonusClaimed = true
 	p.Gold += DailyBonusGold
-	_, _, _ = p.AddItemWithBind("aether-shard", DailyBonusShards, false)
-	_, _, _ = p.AddItemWithBind(DailyBonusGemItem, 1, false)
+	p.grantItem("aether-shard", DailyBonusShards, "每日委托", "每日委托奖励补发")
+	p.grantItem(DailyBonusGemItem, 1, "每日委托", "每日委托奖励补发")
 	leveledUp = p.AddXP(DailyBonusXP)
 	return DailyBonusGold, DailyBonusXP, DailyBonusShards, leveledUp, nil
 }
@@ -488,7 +488,7 @@ func (p *Profile) OnOverworldKillCamp(campID string, campKind uint8, gold, xp, s
 	}
 	p.AddSeasonXP(25)
 	if shards > 0 {
-		_, _ = p.Bag.Add("aether-shard", shards)
+		p.AddBagItemOrMail("aether-shard", shards, "野外狩猎", "野怪战利品补发")
 		p.Quests.Handle(quest.Collected{Item: "aether-shard", Amount: shards}.Event())
 	}
 	p.Quests.Handle(quest.Defeated{Enemy: "any-wild-mob", Amount: 1}.Event())

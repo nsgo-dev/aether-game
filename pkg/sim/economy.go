@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -95,19 +96,47 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8) {
 		notice = fmt.Sprintf("上架拍卖行：%s ×%d（一口价 %d 金）", w.itemDisplayName(rec.ItemID), rec.Count, rec.Buyout)
 
 	case arg >= protocol.EconActClaimMailBase && arg < protocol.EconActClaimMailBase+16:
-		msg, err := p.profile.ClaimMail(int(arg - protocol.EconActClaimMailBase))
+		idx := int(arg - protocol.EconActClaimMailBase)
+		m, err := p.profile.PrepareClaimMail(idx)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		notice = msg
+		// Forward COD proceeds to the sending player first; the claim below cannot fail after PrepareClaimMail succeeded.
+		if m.CODGold > 0 && m.SenderName != "" {
+			if err := w.deliverMail(m.SenderName, progression.CODPaymentMail(m.CODGold, p.name), false); err != nil {
+				w.markProfileDirty(p.peerID, "付费取件失败：货款无法送达寄件人（"+err.Error()+"）")
+				return
+			}
+		}
+		claim, err := p.profile.ClaimMail(idx)
+		if err != nil {
+			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[邮件系统] %s 付费取件结算后领取失败: %v", p.name, err))
+			w.markProfileDirty(p.peerID, err.Error())
+			return
+		}
+		notice = claim.Notice
 
 	case arg >= protocol.EconActDeleteMailBase && arg < protocol.EconActDeleteMailBase+16:
-		if err := p.profile.DeleteMail(int(arg - protocol.EconActDeleteMailBase)); err != nil {
+		idx := int(arg - protocol.EconActDeleteMailBase)
+		returned := false
+		if m, ok := p.profile.MailAt(idx); ok && m.IsUnpaidPlayerCOD() {
+			// Refused COD: the item goes back to the sender. A sender whose character no longer exists forfeits it.
+			err := w.deliverMail(m.SenderName, progression.CODReturnMail(m, p.name), false)
+			if err != nil && !errors.Is(err, errMailRecipientNotFound) {
+				w.markProfileDirty(p.peerID, "退回付费取件失败："+err.Error())
+				return
+			}
+			returned = err == nil
+		}
+		if err := p.profile.DeleteMail(idx); err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
 		notice = "已删除该封邮件"
+		if returned {
+			notice = "已拒收付费取件，物品已退回寄件人"
+		}
 
 	case arg == protocol.EconActClaimAllMail:
 		n, g, c, ic := p.profile.ClaimAllMails()
