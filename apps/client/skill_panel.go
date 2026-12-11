@@ -207,11 +207,11 @@ func (a *clientApp) skillModal() core.Node {
 						TestID:        "skill-titlebar",
 						PanActivation: h.PanActivation,
 						OnPan:         h.OnPan,
-			Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-			Children: []core.Node{
-				core.View{
-					PointerEvents: core.PointerEventsNone,
-					Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+						Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							core.View{
+								PointerEvents: core.PointerEventsNone,
+								Style:         core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
 								Children: []core.Node{
 									core.Image{
 										SourceFunc: func() core.ImageSource {
@@ -263,15 +263,15 @@ func (a *clientApp) skillModal() core.Node {
 					},
 					// 3x2 Grid of all 6 Active Class Skills.
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 10},
+						Style:    core.Style{Direction: core.Row, Gap: 10},
 						Children: []core.Node{makeCard(0), makeCard(1)},
 					},
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 10},
+						Style:    core.Style{Direction: core.Row, Gap: 10},
 						Children: []core.Node{makeCard(2), makeCard(3)},
 					},
 					core.View{
-						Style: core.Style{Direction: core.Row, Gap: 10},
+						Style:    core.Style{Direction: core.Row, Gap: 10},
 						Children: []core.Node{makeCard(4), makeCard(5)},
 					},
 					// Elemental Reaction Quick Reference Strip.

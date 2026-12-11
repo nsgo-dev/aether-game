@@ -765,72 +765,72 @@ func (a *clientApp) floatingTextLayer() core.Node {
 			badgeFont := core.Font{Size: 12, Weight: core.FontWeightBold}
 			if a.setShowPlates == nil || a.setShowPlates.Get() {
 				for _, pl := range ff.plates {
-				sx, sy, ok := projectToScreen(ff.viewProj, pl.x, pl.y, pl.z, w, h)
-				if !ok || sy < 44 || sy > h-84 {
-					continue
-				}
-				label := pl.title
-				if pl.badge != "" && pl.hpFrac >= 0 {
-					label = label + " " + pl.badge
-				}
-				if pl.targeted {
-					label = "◆ " + label + " ◆"
-				}
-				if pl.hpFrac >= 0 {
-					barW := float32(94)
-					barH := float32(8)
-					if pl.isBoss {
-						barW = 128
-						barH = 10
+					sx, sy, ok := projectToScreen(ff.viewProj, pl.x, pl.y, pl.z, w, h)
+					if !ok || sy < 44 || sy > h-84 {
+						continue
 					}
-					padX := float32(8)
-					cardW := barW + padX*2
-					cardH := float32(31)
-					if pl.isBoss {
-						cardH = 35
+					label := pl.title
+					if pl.badge != "" && pl.hpFrac >= 0 {
+						label = label + " " + pl.badge
 					}
-					cx := sx - cardW*0.5
-					cy := sy - 10
 					if pl.targeted {
-						d.SetFillColor(core.RGB(0xfacc15)).FillRect(cx-1.5, cy-1.5, cardW+3, cardH+3)
+						label = "◆ " + label + " ◆"
 					}
-					d.SetFillColor(core.RGBA(0x020617, 0.82)).FillRect(cx, cy, cardW, cardH)
-					estW := float32(utf8.RuneCountInString(label)) * 7.2
+					if pl.hpFrac >= 0 {
+						barW := float32(94)
+						barH := float32(8)
+						if pl.isBoss {
+							barW = 128
+							barH = 10
+						}
+						padX := float32(8)
+						cardW := barW + padX*2
+						cardH := float32(31)
+						if pl.isBoss {
+							cardH = 35
+						}
+						cx := sx - cardW*0.5
+						cy := sy - 10
+						if pl.targeted {
+							d.SetFillColor(core.RGB(0xfacc15)).FillRect(cx-1.5, cy-1.5, cardW+3, cardH+3)
+						}
+						d.SetFillColor(core.RGBA(0x020617, 0.82)).FillRect(cx, cy, cardW, cardH)
+						estW := float32(utf8.RuneCountInString(label)) * 7.2
+						tx := sx - estW*0.5
+						titleCol := core.RGB(0xf8fafc)
+						if pl.targeted {
+							titleCol = core.RGB(0xfef08a)
+						}
+						d.SetFillColor(titleCol).FillText(label, tx, cy+2, nameFont)
+
+						bx := sx - barW*0.5
+						by := cy + 17
+						if pl.isBoss {
+							by = cy + 19
+						}
+						d.SetFillColor(core.RGBA(0x1e293b, 0.96)).FillRect(bx, by, barW, barH)
+						fillW := barW * clamp01F(pl.hpFrac)
+						if fillW > 0 {
+							d.SetFillColor(pl.color).FillRect(bx, by, fillW, barH)
+						}
+						if pl.hpText != "" {
+							hpEst := float32(len(pl.hpText)) * 5.2
+							d.SetFillColor(core.RGBA(0x020617, 0.9)).FillText(pl.hpText, sx-hpEst*0.5+0.8, by-0.2, hpFont)
+							d.SetFillColor(core.RGB(0xffffff)).FillText(pl.hpText, sx-hpEst*0.5, by-1.0, hpFont)
+						}
+						continue
+					}
+
+					// Non-combat world nameplate (NPCs, Dungeon Portals).
+					estW := float32(utf8.RuneCountInString(label)) * 9.0
 					tx := sx - estW*0.5
-					titleCol := core.RGB(0xf8fafc)
-					if pl.targeted {
-						titleCol = core.RGB(0xfef08a)
+					if pl.badge != "" {
+						bx := sx - float32(utf8.RuneCountInString(pl.badge))*5.5
+						d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(pl.badge, bx+1, sy-17, badgeFont)
+						d.SetFillColor(pl.color).FillText(pl.badge, bx, sy-18, badgeFont)
 					}
-					d.SetFillColor(titleCol).FillText(label, tx, cy+2, nameFont)
-
-					bx := sx - barW*0.5
-					by := cy + 17
-					if pl.isBoss {
-						by = cy + 19
-					}
-					d.SetFillColor(core.RGBA(0x1e293b, 0.96)).FillRect(bx, by, barW, barH)
-					fillW := barW * clamp01F(pl.hpFrac)
-					if fillW > 0 {
-						d.SetFillColor(pl.color).FillRect(bx, by, fillW, barH)
-					}
-					if pl.hpText != "" {
-						hpEst := float32(len(pl.hpText)) * 5.2
-						d.SetFillColor(core.RGBA(0x020617, 0.9)).FillText(pl.hpText, sx-hpEst*0.5+0.8, by-0.2, hpFont)
-						d.SetFillColor(core.RGB(0xffffff)).FillText(pl.hpText, sx-hpEst*0.5, by-1.0, hpFont)
-					}
-					continue
-				}
-
-				// Non-combat world nameplate (NPCs, Dungeon Portals).
-				estW := float32(utf8.RuneCountInString(label)) * 9.0
-				tx := sx - estW*0.5
-				if pl.badge != "" {
-					bx := sx - float32(utf8.RuneCountInString(pl.badge))*5.5
-					d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(pl.badge, bx+1, sy-17, badgeFont)
-					d.SetFillColor(pl.color).FillText(pl.badge, bx, sy-18, badgeFont)
-				}
-				d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, tx+1, sy+1, nameFont)
-				d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, tx, sy, nameFont)
+					d.SetFillColor(core.RGBA(0x020617, 0.85)).FillText(label, tx+1, sy+1, nameFont)
+					d.SetFillColor(core.RGB(0xf8fafc)).FillText(label, tx, sy, nameFont)
 				}
 			}
 

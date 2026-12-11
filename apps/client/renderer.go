@@ -233,26 +233,26 @@ type toonRenderer struct {
 	kilnBosses [kilnBossCount]kilnBossGPU
 
 	// CC0 textured world architecture, nature & cel-shaded anime slimes.
-	propCastle       *worldPropGPU
-	propCottage      *worldPropGPU
-	propTavern       *worldPropGPU
-	propWindmill     *worldPropGPU
-	propWell         *worldPropGPU
-	propPillar       *worldPropGPU
-	propArch         *worldPropGPU
-	propTorch        *worldPropGPU
-	propChest        *worldPropGPU
-	propTreeGreen    *worldPropGPU
-	propTreeSakura   *worldPropGPU
-	propBush         *worldPropGPU
-	mountModels      [6]*mountSkinnedGPU
-	petModels        *petModelsGPU
-	toonSlimeMesh *render3d.GPUMesh
-	matSlimeTide     *toonchar.EnvMaterial
-	matSlimeGale     *toonchar.EnvMaterial
-	matSlimeStorm    *toonchar.EnvMaterial
-	matSlimeEmber    *toonchar.EnvMaterial
-	matSlimeFrost    *toonchar.EnvMaterial
+	propCastle     *worldPropGPU
+	propCottage    *worldPropGPU
+	propTavern     *worldPropGPU
+	propWindmill   *worldPropGPU
+	propWell       *worldPropGPU
+	propPillar     *worldPropGPU
+	propArch       *worldPropGPU
+	propTorch      *worldPropGPU
+	propChest      *worldPropGPU
+	propTreeGreen  *worldPropGPU
+	propTreeSakura *worldPropGPU
+	propBush       *worldPropGPU
+	mountModels    [6]*mountSkinnedGPU
+	petModels      *petModelsGPU
+	toonSlimeMesh  *render3d.GPUMesh
+	matSlimeTide   *toonchar.EnvMaterial
+	matSlimeGale   *toonchar.EnvMaterial
+	matSlimeStorm  *toonchar.EnvMaterial
+	matSlimeEmber  *toonchar.EnvMaterial
+	matSlimeFrost  *toonchar.EnvMaterial
 
 	lastViewProj math3d.Mat4
 	hasViewProj  bool
@@ -307,7 +307,7 @@ type toonRenderer struct {
 	dungeonSkyColors       [3]core.Color
 	waypointY              []float32
 	chestY                 []float32
-	skyseedY                 []float32
+	skyseedY               []float32
 	gatherNodeY            []float32
 	windCurrentY           []float32
 	townNPCY               []float32
@@ -920,7 +920,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		frostCrystals: r.hubFrostCrystalAnchors,
 		windCurrentY:  r.windCurrentY,
 		waypointY:     r.waypointY,
-		skyseedY:        r.skyseedY,
+		skyseedY:      r.skyseedY,
 		chestY:        r.chestY,
 		gatherNodeY:   r.gatherNodeY,
 	})

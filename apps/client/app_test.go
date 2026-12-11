@@ -4115,21 +4115,21 @@ func TestServerNoticeShowsInSystemChatAndToast(t *testing.T) {
 
 func TestZhNoticeTranslatesRemainingServerNotices(t *testing.T) {
 	cases := map[string]string{
-		"Unlocked mount: 风语狼":                                  "已解锁坐骑：风语狼",
-		"Unlocked 风起地":                                         "已解锁传送锚点：风起地",
-		"Unlocked and equipped new outfit":                     "已解锁并穿戴新时装",
-		"Selected mount: 风语狼":                                  "已选择坐骑：风语狼",
-		"Summoned mount: 风语狼 (+60% speed)":                     "已召唤坐骑：风语狼（移速 +60%）",
-		"Collected 灵种 (+10 Max Stamina)":                        "已收集 灵种（最大体力 +10）",
+		"Unlocked mount: 风语狼":                                     "已解锁坐骑：风语狼",
+		"Unlocked 风起地":                                            "已解锁传送锚点：风起地",
+		"Unlocked and equipped new outfit":                        "已解锁并穿戴新时装",
+		"Selected mount: 风语狼":                                     "已选择坐骑：风语狼",
+		"Summoned mount: 风语狼 (+60% speed)":                        "已召唤坐骑：风语狼（移速 +60%）",
+		"Collected 灵种 (+10 Max Stamina)":                          "已收集 灵种（最大体力 +10）",
 		"Queued for Random 10-Player Raid (Cross-Realm) (Heroic)": "已加入匹配队列：随机 10 人团队副本（英雄）",
-		"Queued for Dungeon (Mythic Ascent)":                           "已加入匹配队列：地下城（史诗秘境）",
-		"Cancelled buff: 狂战合剂":                                  "已取消增益：狂战合剂",
-		"Salvaged 3 gear (+30g, +6 shards)":                      "已分解 3 件装备（+30 金币，+6 以太碎片）",
-		"Chest: +50G +3 Shards":                                  "开启宝箱：+50 金币，+3 以太碎片",
-		"Recruited 2 Trinity companion(s)":                       "已招募 2 名铁三角同伴",
-		"Loot mode: Need Before Greed":                           "拾取模式：需求优先",
-		"Left dungeon matchmaking queue":                         "已退出地下城匹配队列",
-		"Mounts cannot be summoned inside dungeons":              "副本内无法召唤坐骑",
+		"Queued for Dungeon (Mythic Ascent)":                      "已加入匹配队列：地下城（史诗秘境）",
+		"Cancelled buff: 狂战合剂":                                    "已取消增益：狂战合剂",
+		"Salvaged 3 gear (+30g, +6 shards)":                       "已分解 3 件装备（+30 金币，+6 以太碎片）",
+		"Chest: +50G +3 Shards":                                   "开启宝箱：+50 金币，+3 以太碎片",
+		"Recruited 2 Trinity companion(s)":                        "已招募 2 名铁三角同伴",
+		"Loot mode: Need Before Greed":                            "拾取模式：需求优先",
+		"Left dungeon matchmaking queue":                          "已退出地下城匹配队列",
+		"Mounts cannot be summoned inside dungeons":               "副本内无法召唤坐骑",
 	}
 	for raw, want := range cases {
 		if got := zhNotice(raw); got != want {

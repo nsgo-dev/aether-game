@@ -14,12 +14,12 @@ import (
 
 // AddonID identifies one modular built-in UI plugin.
 const (
-	AddonMiniDPS      = "mini_dps"
-	AddonExtraBar     = "extra_bar"
-	AddonSysMonitor   = "sys_monitor"
-	AddonBossMods     = "boss_mods"
-	AddonAutoAssist   = "auto_assist"
-	AddonCleanUI      = "clean_ui"
+	AddonMiniDPS    = "mini_dps"
+	AddonExtraBar   = "extra_bar"
+	AddonSysMonitor = "sys_monitor"
+	AddonBossMods   = "boss_mods"
+	AddonAutoAssist = "auto_assist"
+	AddonCleanUI    = "clean_ui"
 )
 
 type uiAddonDef struct {
@@ -157,10 +157,10 @@ func normalizeKeybinds(m map[string]string) {
 }
 
 type gearLoadoutPreset struct {
-	Name    string                       `json:"name"`
-	Saved   bool                         `json:"saved"`
-	Items   [protocol.EquipSlots]string  `json:"items"`
-	TitleID uint8                        `json:"titleId,omitempty"`
+	Name    string                      `json:"name"`
+	Saved   bool                        `json:"saved"`
+	Items   [protocol.EquipSlots]string `json:"items"`
+	TitleID uint8                       `json:"titleId,omitempty"`
 }
 
 type persistedUIConfig struct {

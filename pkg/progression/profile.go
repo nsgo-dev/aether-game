@@ -56,15 +56,15 @@ var EquipmentSlotNames = [protocol.EquipSlots]string{
 // StatBonuses aggregates all passive stat bonuses granted by level, gear,
 // slot enhancement (+0..+10), and invested class talents.
 type StatBonuses struct {
-	MaxHealth    float64
-	MaxMana      float64
-	PowerBonus   float64 // raw power points; each 100 power adds +100% scaling
-	MoveSpeed    float64
-	DamagePct    float64 // additive talent damage multiplier
-	HealPct      float64 // additive talent heal multiplier
-	CritChance   float64 // additive crit probability (base 0.15 + CritChance)
-	CooldownPct  float64 // additive cooldown reduction fraction (capped at 0.35)
-	ReactionPct  float64 // additive elemental reaction bonus multiplier
+	MaxHealth   float64
+	MaxMana     float64
+	PowerBonus  float64 // raw power points; each 100 power adds +100% scaling
+	MoveSpeed   float64
+	DamagePct   float64 // additive talent damage multiplier
+	HealPct     float64 // additive talent heal multiplier
+	CritChance  float64 // additive crit probability (base 0.15 + CritChance)
+	CooldownPct float64 // additive cooldown reduction fraction (capped at 0.35)
+	ReactionPct float64 // additive elemental reaction bonus multiplier
 }
 
 // DamageMultiplier returns the total combat damage multiplier from Power and Talents.
@@ -111,39 +111,39 @@ type RewardSummary struct {
 
 // ProfileSnapshot is the JSON-serializable save payload for one character.
 type ProfileSnapshot struct {
-	Version           int                      `json:"version"`
-	Name              string                   `json:"name"`
-	Class             uint8                    `json:"class"`
-	Gender             uint8                    `json:"gender,omitempty"`
-	Appearance         protocol.Appearance      `json:"appearance"`
-	UnlockedOutfits     uint16                   `json:"unlockedOutfits"`
-	UnlockedMounts      uint16                   `json:"unlockedMounts,omitempty"`
-	SelectedMount       uint8                    `json:"selectedMount,omitempty"`
-	Level              int                      `json:"level"`
-	XP                 int                      `json:"xp"`
-	Clears             int                      `json:"clears"`
-	Gold               int                        `json:"gold"`
-	Enhance            [protocol.EquipSlots]int   `json:"enhance,omitzero"`
-	Enchants           [protocol.EquipSlots]uint8 `json:"enchants,omitzero"`
-	Gems               [protocol.EquipSlots]uint8 `json:"gems,omitzero"`
-	Talents            map[string]int             `json:"talents,omitempty"`
-	SkillRanks         map[string]int           `json:"skillRanks,omitempty"`
-	OpenedChests       map[string]bool          `json:"openedChests,omitempty"`
-	UnlockedWaypoints  map[string]bool          `json:"unlockedWaypoints,omitempty"`
-	CollectedSkyseeds  map[string]bool          `json:"collectedSkyseeds,omitempty"`
+	Version           int                        `json:"version"`
+	Name              string                     `json:"name"`
+	Class             uint8                      `json:"class"`
+	Gender            uint8                      `json:"gender,omitempty"`
+	Appearance        protocol.Appearance        `json:"appearance"`
+	UnlockedOutfits   uint16                     `json:"unlockedOutfits"`
+	UnlockedMounts    uint16                     `json:"unlockedMounts,omitempty"`
+	SelectedMount     uint8                      `json:"selectedMount,omitempty"`
+	Level             int                        `json:"level"`
+	XP                int                        `json:"xp"`
+	Clears            int                        `json:"clears"`
+	Gold              int                        `json:"gold"`
+	Enhance           [protocol.EquipSlots]int   `json:"enhance,omitzero"`
+	Enchants          [protocol.EquipSlots]uint8 `json:"enchants,omitzero"`
+	Gems              [protocol.EquipSlots]uint8 `json:"gems,omitzero"`
+	Talents           map[string]int             `json:"talents,omitempty"`
+	SkillRanks        map[string]int             `json:"skillRanks,omitempty"`
+	OpenedChests      map[string]bool            `json:"openedChests,omitempty"`
+	UnlockedWaypoints map[string]bool            `json:"unlockedWaypoints,omitempty"`
+	CollectedSkyseeds map[string]bool            `json:"collectedSkyseeds,omitempty"`
 	legacySnapshotFields
-	DungeonClears       map[string]int           `json:"dungeonClears,omitempty"`
-	DungeonBestSec      map[string]float32       `json:"dungeonBestSec,omitempty"`
-	RandomDungeonClears int                      `json:"randomDungeonClears,omitempty"`
-	DailyRandomClaimed  bool                     `json:"dailyRandomClaimed,omitempty"`
-	Instance            InstanceState            `json:"instance,omitzero"`
-	Economy             EconomyState             `json:"economy,omitzero"`
-	Professions         ProfessionState          `json:"professions,omitzero"`
-	Pets                PetState                 `json:"pets,omitzero"`
-	Achievements        AchievementState         `json:"achievements,omitzero"`
-	Events              EventState               `json:"events,omitzero"`
-	Ops                 OpsState                 `json:"ops,omitzero"`
-	Realm               RealmState               `json:"realm,omitzero"`
+	DungeonClears           map[string]int           `json:"dungeonClears,omitempty"`
+	DungeonBestSec          map[string]float32       `json:"dungeonBestSec,omitempty"`
+	RandomDungeonClears     int                      `json:"randomDungeonClears,omitempty"`
+	DailyRandomClaimed      bool                     `json:"dailyRandomClaimed,omitempty"`
+	Instance                InstanceState            `json:"instance,omitzero"`
+	Economy                 EconomyState             `json:"economy,omitzero"`
+	Professions             ProfessionState          `json:"professions,omitzero"`
+	Pets                    PetState                 `json:"pets,omitzero"`
+	Achievements            AchievementState         `json:"achievements,omitzero"`
+	Events                  EventState               `json:"events,omitzero"`
+	Ops                     OpsState                 `json:"ops,omitzero"`
+	Realm                   RealmState               `json:"realm,omitzero"`
 	Guild                   GuildState               `json:"guild,omitzero"`
 	GuildCheckInDate        string                   `json:"guildCheckInDate,omitempty"`
 	GuildStarterGranted     bool                     `json:"guildStarterGranted,omitempty"`
@@ -152,25 +152,25 @@ type ProfileSnapshot struct {
 	FriendGiftDate          string                   `json:"friendGiftDate,omitempty"`
 	FriendGiftsSentToday    uint8                    `json:"friendGiftsSentToday,omitempty"`
 	FriendGiftsClaimedToday uint8                    `json:"friendGiftsClaimedToday,omitempty"`
-	Party              PartyState               `json:"party,omitzero"`
-	Bag                inventory.ContainerState `json:"bag"`
-	BagBound           [BagSize]bool            `json:"bagBound,omitzero"`
-	Bank               inventory.ContainerState `json:"bank,omitzero"`
-	BankBound          [BankSize]bool           `json:"bankBound,omitzero"`
-	BankGold           int                      `json:"bankGold,omitempty"`
-	Equipment         inventory.EquipmentState `json:"equipment"`
-	Quests            quest.Snapshot           `json:"quests"`
-	DailyCycle        string                   `json:"dailyCycle,omitempty"`
-	WeeklyCycle       string                   `json:"weeklyCycle,omitempty"`
-	DailyBonusClaimed bool                     `json:"dailyBonusClaimed,omitempty"`
-	TrackedQuests     map[string]bool          `json:"trackedQuests,omitempty"`
-	ClaimedQuests     map[string]bool          `json:"claimedQuests,omitempty"`
-	ReadyQuests       map[string]bool          `json:"readyQuests,omitempty"`
-	DailyDoneIDs      map[string]bool          `json:"dailyDoneIDs,omitempty"`
-	WeeklyDoneIDs     map[string]bool          `json:"weeklyDoneIDs,omitempty"`
-	WorldDoneIDs      map[string]bool          `json:"worldDoneIDs,omitempty"`
-	LootPity          loot.State               `json:"lootPity"`
-	LootStream        random.State             `json:"lootStream"`
+	Party                   PartyState               `json:"party,omitzero"`
+	Bag                     inventory.ContainerState `json:"bag"`
+	BagBound                [BagSize]bool            `json:"bagBound,omitzero"`
+	Bank                    inventory.ContainerState `json:"bank,omitzero"`
+	BankBound               [BankSize]bool           `json:"bankBound,omitzero"`
+	BankGold                int                      `json:"bankGold,omitempty"`
+	Equipment               inventory.EquipmentState `json:"equipment"`
+	Quests                  quest.Snapshot           `json:"quests"`
+	DailyCycle              string                   `json:"dailyCycle,omitempty"`
+	WeeklyCycle             string                   `json:"weeklyCycle,omitempty"`
+	DailyBonusClaimed       bool                     `json:"dailyBonusClaimed,omitempty"`
+	TrackedQuests           map[string]bool          `json:"trackedQuests,omitempty"`
+	ClaimedQuests           map[string]bool          `json:"claimedQuests,omitempty"`
+	ReadyQuests             map[string]bool          `json:"readyQuests,omitempty"`
+	DailyDoneIDs            map[string]bool          `json:"dailyDoneIDs,omitempty"`
+	WeeklyDoneIDs           map[string]bool          `json:"weeklyDoneIDs,omitempty"`
+	WorldDoneIDs            map[string]bool          `json:"worldDoneIDs,omitempty"`
+	LootPity                loot.State               `json:"lootPity"`
+	LootStream              random.State             `json:"lootStream"`
 }
 
 // EquippedIDs maps the snapshot's occupied equipment slots into the fixed
@@ -196,38 +196,38 @@ type Profile struct {
 	guildXPDelta    uint32
 	guildFundsDelta uint32
 
-	Name              string
-	Class             uint8
-	Gender            uint8
-	Appearance        protocol.Appearance
-	UnlockedOutfits   uint16
-	UnlockedMounts    uint16
-	SelectedMount     uint8
-	Level             int
-	XP                int
-	Clears            int
-	Gold              int
-	Enhance           [protocol.EquipSlots]int
-	Enchants          [protocol.EquipSlots]uint8
-	Gems              [protocol.EquipSlots]uint8
-	Talents           map[string]int
-	SkillRanks        map[string]int
-	OpenedChests      map[string]bool
-	UnlockedWaypoints map[string]bool
-	CollectedSkyseeds map[string]bool
-	DungeonClears       map[string]int
-	DungeonBestSec      map[string]float32
-	RandomDungeonClears int
-	DailyRandomClaimed  bool
-	LastRandomWing      int8 // -1 when none rolled yet; avoids repeating consecutive random wings
-	Instance            InstanceState
-	Economy             EconomyState
-	Professions         ProfessionState
-	Pets                PetState
-	Achievements        AchievementState
-	Events              EventState
-	Ops                 OpsState
-	Realm               RealmState
+	Name                    string
+	Class                   uint8
+	Gender                  uint8
+	Appearance              protocol.Appearance
+	UnlockedOutfits         uint16
+	UnlockedMounts          uint16
+	SelectedMount           uint8
+	Level                   int
+	XP                      int
+	Clears                  int
+	Gold                    int
+	Enhance                 [protocol.EquipSlots]int
+	Enchants                [protocol.EquipSlots]uint8
+	Gems                    [protocol.EquipSlots]uint8
+	Talents                 map[string]int
+	SkillRanks              map[string]int
+	OpenedChests            map[string]bool
+	UnlockedWaypoints       map[string]bool
+	CollectedSkyseeds       map[string]bool
+	DungeonClears           map[string]int
+	DungeonBestSec          map[string]float32
+	RandomDungeonClears     int
+	DailyRandomClaimed      bool
+	LastRandomWing          int8 // -1 when none rolled yet; avoids repeating consecutive random wings
+	Instance                InstanceState
+	Economy                 EconomyState
+	Professions             ProfessionState
+	Pets                    PetState
+	Achievements            AchievementState
+	Events                  EventState
+	Ops                     OpsState
+	Realm                   RealmState
 	Guild                   GuildState
 	GuildCheckInDate        string
 	GuildStarterGranted     bool
@@ -236,16 +236,16 @@ type Profile struct {
 	FriendGiftDate          string
 	FriendGiftsSentToday    uint8
 	FriendGiftsClaimedToday uint8
-	Party              PartyState
+	Party                   PartyState
 
-	Bag       *inventory.Container
-	BagBound  [BagSize]bool
-	Bank      *inventory.Container
-	BankBound [BankSize]bool
-	BankGold  int
-	Buyback   []BuybackRecord
-	Equip     *inventory.Equipment
-	Quests    *quest.Log
+	Bag               *inventory.Container
+	BagBound          [BagSize]bool
+	Bank              *inventory.Container
+	BankBound         [BankSize]bool
+	BankGold          int
+	Buyback           []BuybackRecord
+	Equip             *inventory.Equipment
+	Quests            *quest.Log
 	DailyCycle        string
 	WeeklyCycle       string
 	DailyBonusClaimed bool
@@ -255,8 +255,8 @@ type Profile struct {
 	DailyDoneIDs      map[string]bool
 	WeeklyDoneIDs     map[string]bool
 	WorldDoneIDs      map[string]bool
-	Loot      *loot.Roller
-	stream    *random.Stream
+	Loot              *loot.Roller
+	stream            *random.Stream
 	// wishStream is the Starlight Wish gacha RNG, seeded from crypto/rand on first use and deliberately not persisted.
 	wishStream *random.Stream
 
@@ -1447,38 +1447,38 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		return dst
 	}
 	return ProfileSnapshot{
-		Version:           SnapshotVersion,
-		Name:              p.Name,
-		Class:             p.Class,
-		Gender:            p.Gender % 2,
-		Appearance:          p.Appearance.Normalize(),
-		UnlockedOutfits:     p.UnlockedOutfits,
-		UnlockedMounts:      p.UnlockedMounts | DefaultUnlockedMounts,
-		SelectedMount:       p.ActiveMountDef().ID,
-		Level:             p.Level,
-		XP:                p.XP,
-		Clears:            p.Clears,
-		Gold:              p.Gold,
-		Enhance:           p.Enhance,
-		Enchants:          p.Enchants,
-		Gems:              p.Gems,
-		Talents:           talents,
-		SkillRanks:        ranks,
-		OpenedChests:      chests,
-		UnlockedWaypoints: wps,
-		CollectedSkyseeds: skyseeds,
-		DungeonClears:       dClears,
-		DungeonBestSec:      dBest,
-		RandomDungeonClears: p.RandomDungeonClears,
-		DailyRandomClaimed:  p.DailyRandomClaimed,
-		Instance:            p.Instance,
-		Economy:             cloneEconomyState(p.Economy),
-		Professions:         p.Professions,
-		Pets:                p.Pets,
-		Achievements:        p.Achievements,
-		Events:              p.Events,
-		Ops:                 p.Ops,
-		Realm:               p.Realm,
+		Version:                 SnapshotVersion,
+		Name:                    p.Name,
+		Class:                   p.Class,
+		Gender:                  p.Gender % 2,
+		Appearance:              p.Appearance.Normalize(),
+		UnlockedOutfits:         p.UnlockedOutfits,
+		UnlockedMounts:          p.UnlockedMounts | DefaultUnlockedMounts,
+		SelectedMount:           p.ActiveMountDef().ID,
+		Level:                   p.Level,
+		XP:                      p.XP,
+		Clears:                  p.Clears,
+		Gold:                    p.Gold,
+		Enhance:                 p.Enhance,
+		Enchants:                p.Enchants,
+		Gems:                    p.Gems,
+		Talents:                 talents,
+		SkillRanks:              ranks,
+		OpenedChests:            chests,
+		UnlockedWaypoints:       wps,
+		CollectedSkyseeds:       skyseeds,
+		DungeonClears:           dClears,
+		DungeonBestSec:          dBest,
+		RandomDungeonClears:     p.RandomDungeonClears,
+		DailyRandomClaimed:      p.DailyRandomClaimed,
+		Instance:                p.Instance,
+		Economy:                 cloneEconomyState(p.Economy),
+		Professions:             p.Professions,
+		Pets:                    p.Pets,
+		Achievements:            p.Achievements,
+		Events:                  p.Events,
+		Ops:                     p.Ops,
+		Realm:                   p.Realm,
 		Guild:                   p.Guild,
 		GuildCheckInDate:        p.GuildCheckInDate,
 		GuildStarterGranted:     p.GuildStarterGranted,
@@ -1487,25 +1487,25 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		FriendGiftDate:          p.FriendGiftDate,
 		FriendGiftsSentToday:    p.FriendGiftsSentToday,
 		FriendGiftsClaimedToday: p.FriendGiftsClaimedToday,
-		Party:             partyCopy,
-		Bag:               p.Bag.Snapshot(),
-		BagBound:          p.BagBound,
-		Bank:              p.Bank.Snapshot(),
-		BankBound:         p.BankBound,
-		BankGold:          p.BankGold,
-		Equipment:         p.Equip.Snapshot(),
-		Quests:            p.Quests.Snapshot(),
-		DailyCycle:        p.DailyCycle,
-		WeeklyCycle:       p.WeeklyCycle,
-		DailyBonusClaimed: p.DailyBonusClaimed,
-		TrackedQuests:     cloneBoolMap(p.TrackedQuests),
-		ClaimedQuests:     cloneBoolMap(p.ClaimedQuests),
-		ReadyQuests:       cloneBoolMap(p.ReadyQuests),
-		DailyDoneIDs:      cloneBoolMap(p.DailyDoneIDs),
-		WeeklyDoneIDs:     cloneBoolMap(p.WeeklyDoneIDs),
-		WorldDoneIDs:      cloneBoolMap(p.WorldDoneIDs),
-		LootPity:          p.Loot.State(),
-		LootStream:        p.stream.State(),
+		Party:                   partyCopy,
+		Bag:                     p.Bag.Snapshot(),
+		BagBound:                p.BagBound,
+		Bank:                    p.Bank.Snapshot(),
+		BankBound:               p.BankBound,
+		BankGold:                p.BankGold,
+		Equipment:               p.Equip.Snapshot(),
+		Quests:                  p.Quests.Snapshot(),
+		DailyCycle:              p.DailyCycle,
+		WeeklyCycle:             p.WeeklyCycle,
+		DailyBonusClaimed:       p.DailyBonusClaimed,
+		TrackedQuests:           cloneBoolMap(p.TrackedQuests),
+		ClaimedQuests:           cloneBoolMap(p.ClaimedQuests),
+		ReadyQuests:             cloneBoolMap(p.ReadyQuests),
+		DailyDoneIDs:            cloneBoolMap(p.DailyDoneIDs),
+		WeeklyDoneIDs:           cloneBoolMap(p.WeeklyDoneIDs),
+		WorldDoneIDs:            cloneBoolMap(p.WorldDoneIDs),
+		LootPity:                p.Loot.State(),
+		LootStream:              p.stream.State(),
 	}
 }
 

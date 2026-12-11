@@ -20,7 +20,7 @@ const (
 	charWinTabsW  = 24
 	charWinTotalW = charWinMainW + charWinTabsW // 740
 	charWinTotalH = 526
-	charWinTopH   = 48  // top pad 5 + header 38 + bottom gap 5
+	charWinTopH   = 48 // top pad 5 + header 38 + bottom gap 5
 	charWinSideW  = 212
 	charWinMidW   = 264 // 716 - 16(outer pads) - 12(two 6pt gaps) - 424(two side cols)
 	charWinMidH   = 413 // 8 cards * 49pt + 7 * 3pt gaps = 413pt
@@ -575,15 +575,15 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												Style: core.Style{Direction: core.Row, Gap: 4},
 												Children: []core.Node{
 													base.Button{
-														TestID:  fmt.Sprintf("char-preset-save-%d", idx),
-														OnPress: func(core.PressEvent) { a.saveGearPreset(idx) },
-														Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														TestID:   fmt.Sprintf("char-preset-save-%d", idx),
+														OnPress:  func(core.PressEvent) { a.saveGearPreset(idx) },
+														Style:    core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 														Children: []core.Node{core.Text{Content: "保存", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 													},
 													base.Button{
-														TestID:  fmt.Sprintf("char-preset-load-%d", idx),
-														OnPress: func(core.PressEvent) { a.applyGearPreset(idx) },
-														Style:   core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														TestID:   fmt.Sprintf("char-preset-load-%d", idx),
+														OnPress:  func(core.PressEvent) { a.applyGearPreset(idx) },
+														Style:    core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 														Children: []core.Node{core.Text{Content: "切换", Style: core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 													},
 												},
@@ -609,15 +609,15 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												Style: core.Style{Direction: core.Row, Gap: 4},
 												Children: []core.Node{
 													base.Button{
-														TestID:  fmt.Sprintf("char-preset-save-%d", idx),
-														OnPress: func(core.PressEvent) { a.saveGearPreset(idx) },
-														Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														TestID:   fmt.Sprintf("char-preset-save-%d", idx),
+														OnPress:  func(core.PressEvent) { a.saveGearPreset(idx) },
+														Style:    core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 														Children: []core.Node{core.Text{Content: "保存", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 													},
 													base.Button{
-														TestID:  fmt.Sprintf("char-preset-load-%d", idx),
-														OnPress: func(core.PressEvent) { a.applyGearPreset(idx) },
-														Style:   core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														TestID:   fmt.Sprintf("char-preset-load-%d", idx),
+														OnPress:  func(core.PressEvent) { a.applyGearPreset(idx) },
+														Style:    core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 														Children: []core.Node{core.Text{Content: "切换", Style: core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 													},
 												},
@@ -1461,15 +1461,15 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											Style: core.Style{Direction: core.Row, Gap: 4},
 											Children: []core.Node{
 												base.Button{
-													TestID:  "forge-slot-prev",
-													OnPress: func(core.PressEvent) { cycleSlot(-1) },
-													Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
+													TestID:   "forge-slot-prev",
+													OnPress:  func(core.PressEvent) { cycleSlot(-1) },
+													Style:    core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
 													Children: []core.Node{core.Text{Content: "<", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 												},
 												base.Button{
-													TestID:  "forge-slot-next",
-													OnPress: func(core.PressEvent) { cycleSlot(1) },
-													Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
+													TestID:   "forge-slot-next",
+													OnPress:  func(core.PressEvent) { cycleSlot(1) },
+													Style:    core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
 													Children: []core.Node{core.Text{Content: ">", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 												},
 											},

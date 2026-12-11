@@ -973,376 +973,376 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 													Gap:          10,
 												},
 												Children: []core.Node{
-									base.Button{
-										TestID: "hud-portrait-btn",
-										OnPress: func(core.PressEvent) {
-											open := !a.charOpen.Get()
-											a.closeAllModals()
-											a.charOpen.Set(open)
-										},
-										Style: core.Style{AlignItems: core.AlignCenter, Gap: 2},
-										Children: []core.Node{
-											core.Image{
-												TestID: "hud-hero-portrait",
-												SourceFunc: func() core.ImageSource {
-													return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
-												},
-												Style: core.Style{
-													Width:        core.Pt(46),
-													Height:       core.Pt(46),
-													CornerRadius: 23,
-													BorderWidth:  1.5,
-													BorderColor:  core.RGB(0xfcd34d),
-													Overflow:     core.Hidden,
-												},
-											},
-											core.View{
-												Style: core.Style{
-													Background:   core.RGBA(0x78350f, 0.96),
-													BorderWidth:  1,
-													BorderColor:  core.RGB(0xfde047),
-													CornerRadius: 6,
-													Padding:      core.Symmetric(1, 5),
-												},
-												Children: []core.Node{
-													core.Text{
-														TestID: "hud-level-badge",
-														ContentFunc: func() string {
-															vm := a.hud.Get()
-															lvl := vm.level
-															if lvl < 1 {
-																lvl = 1
-															}
-															return fmt.Sprintf("Lv.%d", lvl)
+													base.Button{
+														TestID: "hud-portrait-btn",
+														OnPress: func(core.PressEvent) {
+															open := !a.charOpen.Get()
+															a.closeAllModals()
+															a.charOpen.Set(open)
 														},
-														Style: textStyle(9.5, core.RGB(0xfef08a)),
-													},
-												},
-											},
-										},
-									},
-									core.View{
-										Style: core.Style{Width: core.Pt(196), Gap: 4},
-										Children: []core.Node{
-											core.Text{
-												TestID: "player-vitals",
-												ContentFunc: func() string {
-													vm := a.hud.Get()
-													heroName := a.activeHeroName()
-													if td, ok := a.activeTitleDef(); ok {
-														heroName = fmt.Sprintf("「%s」%s", td.Name, heroName)
-													} else if g := a.activeGuild(); g != nil && g.Tag != "" {
-														heroName = fmt.Sprintf("<%s> %s", g.Tag, heroName)
-													}
-													status := fmt.Sprintf("%s · %s", heroName, vm.className)
-													if vm.gliding {
-														status += " [滑翔翼]"
-													}
-													if vm.shielded {
-														status += " [护盾]"
-													}
-													if vm.cursed {
-														status += " [诅咒]"
-													}
-													return status
-												},
-												Style: core.Style{
-													Color:         core.RGB(0xf8fafc),
-													FontSize:      11.5,
-													FontWeight:    core.FontWeightBold,
-													NumberOfLines: 1,
-													TextOverflow:  core.EllipsizeTail,
-												},
-											},
-											// Prominent Player HP bar with overlaid HP/MaxHP readout
-											core.View{
-												TestID: "hud-hp-bar",
-												Style: core.Style{
-													Width:          core.Pt(196),
-													Height:         core.Pt(16),
-													Background:     core.RGBA(0x111827, 0.96),
-													BorderWidth:    1,
-													BorderColor:    core.RGBA(0x4ade80, 0.45),
-													CornerRadius:   4,
-													Overflow:       core.Hidden,
-													JustifyContent: core.JustifyCenter,
-													AlignItems:     core.AlignCenter,
-												},
-												Children: []core.Node{
-													core.View{
-														TestID: "hud-hp-fill",
-														StyleFunc: func() core.Style {
-															vm := a.hud.Get()
-															pct := fillPercent(vm.selfHP, vm.selfMaxHP)
-															col := aeGreen
-															if pct < 35 {
-																col = aeRed
-															} else if pct < 65 {
-																col = aeGold
-															}
-															return core.Style{
-																Position:   core.Absolute,
-																Top:        core.Pt(0),
-																Left:       core.Pt(0),
-																Width:      core.Pt(core.Points(196 * pct / 100)),
-																Height:     core.Pt(16),
-																Background: col,
-															}
-														},
-													},
-													core.View{
-														TestID: "hud-shield-fill",
-														StyleFunc: func() core.Style {
-															vm := a.hud.Get()
-															if vm.selfShield <= 0 || vm.selfMaxHP <= 0 {
-																return core.Style{Width: core.Pt(0), Height: core.Pt(0)}
-															}
-															shPct := fillPercent(vm.selfShield, vm.selfMaxHP)
-															w := 196 * shPct / 100
-															if w > 196 {
-																w = 196
-															}
-															return core.Style{
-																Position:   core.Absolute,
-																Top:        core.Pt(0),
-																Right:      core.Pt(0),
-																Width:      core.Pt(core.Points(w)),
-																Height:     core.Pt(16),
-																Background: core.RGBA(0x38bdf8, 0.72),
-															}
-														},
-													},
-													core.Text{
-														ContentFunc: func() string {
-															vm := a.hud.Get()
-															if vm.selfShield > 0 {
-																return fmt.Sprintf("%d / %d (+%d)", vm.selfHP, vm.selfMaxHP, vm.selfShield)
-															}
-															return fmt.Sprintf("%d / %d", vm.selfHP, vm.selfMaxHP)
-														},
-														Style: textStyle(10, core.RGB(0xffffff)),
-													},
-												},
-											},
-											// Mana bar with overlaid MP/MaxMP readout
-											core.View{
-												TestID: "hud-mp-bar",
-												Style: core.Style{
-													Width:          core.Pt(196),
-													Height:         core.Pt(12),
-													Background:     core.RGBA(0x111827, 0.95),
-													BorderWidth:    1,
-													BorderColor:    core.RGBA(0x38bdf8, 0.35),
-													CornerRadius:   4,
-													Overflow:       core.Hidden,
-													JustifyContent: core.JustifyCenter,
-													AlignItems:     core.AlignCenter,
-												},
-												Children: []core.Node{
-													core.View{
-														StyleFunc: func() core.Style {
-															vm := a.hud.Get()
-															return core.Style{
-																Position:   core.Absolute,
-																Top:        core.Pt(0),
-																Left:       core.Pt(0),
-																Width:      core.Pt(core.Points(196 * fillPercent(vm.selfMana, vm.selfMaxMP) / 100)),
-																Height:     core.Pt(12),
-																Background: aeBlue,
-															}
-														},
-													},
-													core.Text{
-														ContentFunc: func() string {
-															vm := a.hud.Get()
-															return fmt.Sprintf("%d / %d", vm.selfMana, vm.selfMaxMP)
-														},
-														Style: textStyle(8.5, core.RGB(0xe0f2fe)),
-													},
-												},
-											},
-											// Element Energy bar ("元素能量" purple bar matching 07_world.png)
-											core.View{
-												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Width: core.Pt(196)},
-												Children: []core.Node{
-													core.Text{Content: "元素能量", Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 9.5}},
-													core.View{
-														Style: core.Style{
-															FlexGrow:     1,
-															Height:       core.Pt(6),
-															Background:   core.RGBA(0x000000, 0.45),
-															CornerRadius: 3,
-															Overflow:     core.Hidden,
-														},
+														Style: core.Style{AlignItems: core.AlignCenter, Gap: 2},
 														Children: []core.Node{
+															core.Image{
+																TestID: "hud-hero-portrait",
+																SourceFunc: func() core.ImageSource {
+																	return classPortraitSourceForGender(a.activeClassIdx(), a.activeGender())
+																},
+																Style: core.Style{
+																	Width:        core.Pt(46),
+																	Height:       core.Pt(46),
+																	CornerRadius: 23,
+																	BorderWidth:  1.5,
+																	BorderColor:  core.RGB(0xfcd34d),
+																	Overflow:     core.Hidden,
+																},
+															},
 															core.View{
-																StyleFunc: func() core.Style {
-																	pct := a.hud.Get().selfEnergy
-																	if pct < 0 {
-																		pct = 0
+																Style: core.Style{
+																	Background:   core.RGBA(0x78350f, 0.96),
+																	BorderWidth:  1,
+																	BorderColor:  core.RGB(0xfde047),
+																	CornerRadius: 6,
+																	Padding:      core.Symmetric(1, 5),
+																},
+																Children: []core.Node{
+																	core.Text{
+																		TestID: "hud-level-badge",
+																		ContentFunc: func() string {
+																			vm := a.hud.Get()
+																			lvl := vm.level
+																			if lvl < 1 {
+																				lvl = 1
+																			}
+																			return fmt.Sprintf("Lv.%d", lvl)
+																		},
+																		Style: textStyle(9.5, core.RGB(0xfef08a)),
+																	},
+																},
+															},
+														},
+													},
+													core.View{
+														Style: core.Style{Width: core.Pt(196), Gap: 4},
+														Children: []core.Node{
+															core.Text{
+																TestID: "player-vitals",
+																ContentFunc: func() string {
+																	vm := a.hud.Get()
+																	heroName := a.activeHeroName()
+																	if td, ok := a.activeTitleDef(); ok {
+																		heroName = fmt.Sprintf("「%s」%s", td.Name, heroName)
+																	} else if g := a.activeGuild(); g != nil && g.Tag != "" {
+																		heroName = fmt.Sprintf("<%s> %s", g.Tag, heroName)
 																	}
-																	if pct > 100 {
-																		pct = 100
+																	status := fmt.Sprintf("%s · %s", heroName, vm.className)
+																	if vm.gliding {
+																		status += " [滑翔翼]"
 																	}
-																	return core.Style{
-																		Width:      core.Pct(pct),
-																		Height:     core.Pt(6),
-																		Background: aeViolet,
+																	if vm.shielded {
+																		status += " [护盾]"
+																	}
+																	if vm.cursed {
+																		status += " [诅咒]"
+																	}
+																	return status
+																},
+																Style: core.Style{
+																	Color:         core.RGB(0xf8fafc),
+																	FontSize:      11.5,
+																	FontWeight:    core.FontWeightBold,
+																	NumberOfLines: 1,
+																	TextOverflow:  core.EllipsizeTail,
+																},
+															},
+															// Prominent Player HP bar with overlaid HP/MaxHP readout
+															core.View{
+																TestID: "hud-hp-bar",
+																Style: core.Style{
+																	Width:          core.Pt(196),
+																	Height:         core.Pt(16),
+																	Background:     core.RGBA(0x111827, 0.96),
+																	BorderWidth:    1,
+																	BorderColor:    core.RGBA(0x4ade80, 0.45),
+																	CornerRadius:   4,
+																	Overflow:       core.Hidden,
+																	JustifyContent: core.JustifyCenter,
+																	AlignItems:     core.AlignCenter,
+																},
+																Children: []core.Node{
+																	core.View{
+																		TestID: "hud-hp-fill",
+																		StyleFunc: func() core.Style {
+																			vm := a.hud.Get()
+																			pct := fillPercent(vm.selfHP, vm.selfMaxHP)
+																			col := aeGreen
+																			if pct < 35 {
+																				col = aeRed
+																			} else if pct < 65 {
+																				col = aeGold
+																			}
+																			return core.Style{
+																				Position:   core.Absolute,
+																				Top:        core.Pt(0),
+																				Left:       core.Pt(0),
+																				Width:      core.Pt(core.Points(196 * pct / 100)),
+																				Height:     core.Pt(16),
+																				Background: col,
+																			}
+																		},
+																	},
+																	core.View{
+																		TestID: "hud-shield-fill",
+																		StyleFunc: func() core.Style {
+																			vm := a.hud.Get()
+																			if vm.selfShield <= 0 || vm.selfMaxHP <= 0 {
+																				return core.Style{Width: core.Pt(0), Height: core.Pt(0)}
+																			}
+																			shPct := fillPercent(vm.selfShield, vm.selfMaxHP)
+																			w := 196 * shPct / 100
+																			if w > 196 {
+																				w = 196
+																			}
+																			return core.Style{
+																				Position:   core.Absolute,
+																				Top:        core.Pt(0),
+																				Right:      core.Pt(0),
+																				Width:      core.Pt(core.Points(w)),
+																				Height:     core.Pt(16),
+																				Background: core.RGBA(0x38bdf8, 0.72),
+																			}
+																		},
+																	},
+																	core.Text{
+																		ContentFunc: func() string {
+																			vm := a.hud.Get()
+																			if vm.selfShield > 0 {
+																				return fmt.Sprintf("%d / %d (+%d)", vm.selfHP, vm.selfMaxHP, vm.selfShield)
+																			}
+																			return fmt.Sprintf("%d / %d", vm.selfHP, vm.selfMaxHP)
+																		},
+																		Style: textStyle(10, core.RGB(0xffffff)),
+																	},
+																},
+															},
+															// Mana bar with overlaid MP/MaxMP readout
+															core.View{
+																TestID: "hud-mp-bar",
+																Style: core.Style{
+																	Width:          core.Pt(196),
+																	Height:         core.Pt(12),
+																	Background:     core.RGBA(0x111827, 0.95),
+																	BorderWidth:    1,
+																	BorderColor:    core.RGBA(0x38bdf8, 0.35),
+																	CornerRadius:   4,
+																	Overflow:       core.Hidden,
+																	JustifyContent: core.JustifyCenter,
+																	AlignItems:     core.AlignCenter,
+																},
+																Children: []core.Node{
+																	core.View{
+																		StyleFunc: func() core.Style {
+																			vm := a.hud.Get()
+																			return core.Style{
+																				Position:   core.Absolute,
+																				Top:        core.Pt(0),
+																				Left:       core.Pt(0),
+																				Width:      core.Pt(core.Points(196 * fillPercent(vm.selfMana, vm.selfMaxMP) / 100)),
+																				Height:     core.Pt(12),
+																				Background: aeBlue,
+																			}
+																		},
+																	},
+																	core.Text{
+																		ContentFunc: func() string {
+																			vm := a.hud.Get()
+																			return fmt.Sprintf("%d / %d", vm.selfMana, vm.selfMaxMP)
+																		},
+																		Style: textStyle(8.5, core.RGB(0xe0f2fe)),
+																	},
+																},
+															},
+															// Element Energy bar ("元素能量" purple bar matching 07_world.png)
+															core.View{
+																Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Width: core.Pt(196)},
+																Children: []core.Node{
+																	core.Text{Content: "元素能量", Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 9.5}},
+																	core.View{
+																		Style: core.Style{
+																			FlexGrow:     1,
+																			Height:       core.Pt(6),
+																			Background:   core.RGBA(0x000000, 0.45),
+																			CornerRadius: 3,
+																			Overflow:     core.Hidden,
+																		},
+																		Children: []core.Node{
+																			core.View{
+																				StyleFunc: func() core.Style {
+																					pct := a.hud.Get().selfEnergy
+																					if pct < 0 {
+																						pct = 0
+																					}
+																					if pct > 100 {
+																						pct = 100
+																					}
+																					return core.Style{
+																						Width:      core.Pct(pct),
+																						Height:     core.Pt(6),
+																						Background: aeViolet,
+																					}
+																				},
+																			},
+																		},
+																	},
+																	core.Text{
+																		ContentFunc: func() string { return fmt.Sprintf("%.0f", a.hud.Get().selfEnergy) },
+																		Style:       core.Style{Color: core.RGB(0xc9d2e6), FontSize: 9.5, FontWeight: core.FontWeightBold},
+																	},
+																},
+															},
+															// Combat state / Aggro / OT warning status row (only shown when in combat or dungeon)
+															core.Show{
+																When: func() bool {
+																	vm := a.hud.Get()
+																	return vm.inCombat || vm.hasAggro || vm.highThreatWarn
+																},
+																Then: func(*core.Scope) core.Node {
+																	return core.View{
+																		TestID: "hud-combat-status",
+																		Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+																		Children: []core.Node{
+																			core.Text{
+																				ContentFunc: func() string {
+																					vm := a.hud.Get()
+																					if vm.hasAggro {
+																						return "战斗中 · 仇恨目标 100%"
+																					}
+																					if vm.highThreatWarn {
+																						return fmt.Sprintf("战斗中 · OT警告 %d%%!", vm.selfThreatPct)
+																					}
+																					if vm.zone == protocol.ZoneDungeon && vm.selfThreatPct > 0 {
+																						return fmt.Sprintf("战斗中 · 仇恨 %d%%", vm.selfThreatPct)
+																					}
+																					return "战斗中"
+																				},
+																				StyleFunc: func() core.Style {
+																					vm := a.hud.Get()
+																					col := core.RGB(0xfbbf24)
+																					if vm.hasAggro {
+																						col = core.RGB(0xf87171)
+																					} else if vm.highThreatWarn {
+																						col = core.RGB(0xfb923c)
+																					}
+																					return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
+																				},
+																			},
+																		},
 																	}
 																},
 															},
 														},
 													},
-													core.Text{
-														ContentFunc: func() string { return fmt.Sprintf("%.0f", a.hud.Get().selfEnergy) },
-														Style:       core.Style{Color: core.RGB(0xc9d2e6), FontSize: 9.5, FontWeight: core.FontWeightBold},
-													},
 												},
 											},
-											// Combat state / Aggro / OT warning status row (only shown when in combat or dungeon)
+											a.playerBuffBar(),
+											partyRow(0),
+											partyRow(1),
+											partyRow(2),
+											partyRow(3),
+											partyRow(4),
+											a.hubPartyCompanionRow(0),
+											a.hubPartyCompanionRow(1),
+											a.hubPartyCompanionRow(2),
+											a.hubPartyCompanionRow(3),
+											// Built-in UI Plugin: MiniDPS compact live combat telemetry strip
 											core.Show{
-												When: func() bool {
-													vm := a.hud.Get()
-													return vm.inCombat || vm.hasAggro || vm.highThreatWarn
-												},
+												When: func() bool { return a.addonEnabled(AddonMiniDPS) },
 												Then: func(*core.Scope) core.Node {
 													return core.View{
-														TestID: "hud-combat-status",
-														Style:  core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
+														TestID: "hud-addon-minidps",
+														Style: core.Style{
+															Width:        core.Pt(210),
+															Background:   aeHudDark,
+															BorderWidth:  1,
+															BorderColor:  core.RGBA(0xf87171, 0.55),
+															CornerRadius: 9,
+															Padding:      core.Symmetric(5, 9),
+															Gap:          3,
+														},
+														Children: []core.Node{
+															core.View{
+																Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
+																Children: []core.Node{
+																	core.Text{Content: "MiniDPS · 实时统计", Style: core.Style{Color: core.RGB(0xfca5a5), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+																	core.Text{
+																		ContentFunc: func() string {
+																			vm := a.hud.Get()
+																			return fmt.Sprintf("仇恨 %d%%", vm.selfThreatPct)
+																		},
+																		Style: core.Style{Color: core.RGB(0xfde047), FontSize: 9, FontWeight: core.FontWeightBold},
+																	},
+																},
+															},
+															core.Text{
+																ContentFunc: func() string {
+																	vm := a.hud.Get()
+																	var dmg, heal int32
+																	var crit, tot uint16
+																	if a.session != nil {
+																		lp := a.session.PeerID()
+																		for _, pm := range vm.partyMembers {
+																			if pm.peer == lp {
+																				dmg, heal, crit, tot = pm.damage, pm.healing, pm.critHits, pm.totalHits
+																				break
+																			}
+																		}
+																	}
+																	critPct := 0
+																	if tot > 0 {
+																		critPct = int(crit) * 100 / int(tot)
+																	}
+																	sec := max(float32(1.0), vm.encounterSec)
+																	return fmt.Sprintf("DPS %.0f · HPS %.0f · 暴击 %d%%", float32(dmg)/sec, float32(heal)/sec, critPct)
+																},
+																Style: core.Style{Color: aeIvory, FontSize: 10, FontWeight: core.FontWeightSemibold},
+															},
+														},
+													}
+												},
+											},
+											// Built-in UI Plugin: SysMonitor live FPS, mode & 3D coordinates bar
+											core.Show{
+												When: func() bool { return a.addonEnabled(AddonSysMonitor) },
+												Then: func(*core.Scope) core.Node {
+													return core.View{
+														TestID: "hud-addon-sysmon",
+														Style: core.Style{
+															Width:        core.Pt(210),
+															Background:   aeHudDarkLite,
+															BorderWidth:  1,
+															BorderColor:  core.RGBA(0x38bdf8, 0.50),
+															CornerRadius: 9,
+															Padding:      core.Symmetric(4, 9),
+															Gap:          2,
+														},
 														Children: []core.Node{
 															core.Text{
 																ContentFunc: func() string {
 																	vm := a.hud.Get()
-																	if vm.hasAggro {
-																		return "战斗中 · 仇恨目标 100%"
-																	}
-																	if vm.highThreatWarn {
-																		return fmt.Sprintf("战斗中 · OT警告 %d%%!", vm.selfThreatPct)
-																	}
-																	if vm.zone == protocol.ZoneDungeon && vm.selfThreatPct > 0 {
-																		return fmt.Sprintf("战斗中 · 仇恨 %d%%", vm.selfThreatPct)
-																	}
-																	return "战斗中"
+																	return fmt.Sprintf("SysMon · %dFPS · %s", a.setFPSCap.Get(), vm.mode)
 																},
-																StyleFunc: func() core.Style {
+																Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 9.5, FontWeight: core.FontWeightBold},
+															},
+															core.Text{
+																ContentFunc: func() string {
 																	vm := a.hud.Get()
-																	col := core.RGB(0xfbbf24)
-																	if vm.hasAggro {
-																		col = core.RGB(0xf87171)
-																	} else if vm.highThreatWarn {
-																		col = core.RGB(0xfb923c)
-																	}
-																	return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
+																	return fmt.Sprintf("坐标 X:%.0f  Y:%.1f  Z:%.0f", vm.selfX, vm.selfY, vm.selfZ)
 																},
+																Style: core.Style{Color: aeSoft, FontSize: 9.5, FontWeight: core.FontWeightSemibold},
 															},
 														},
 													}
 												},
 											},
-										},
-									},
-								},
-							},
-							a.playerBuffBar(),
-							partyRow(0),
-							partyRow(1),
-							partyRow(2),
-							partyRow(3),
-							partyRow(4),
-							a.hubPartyCompanionRow(0),
-							a.hubPartyCompanionRow(1),
-							a.hubPartyCompanionRow(2),
-							a.hubPartyCompanionRow(3),
-							// Built-in UI Plugin: MiniDPS compact live combat telemetry strip
-							core.Show{
-								When: func() bool { return a.addonEnabled(AddonMiniDPS) },
-								Then: func(*core.Scope) core.Node {
-									return core.View{
-										TestID: "hud-addon-minidps",
-										Style: core.Style{
-											Width:        core.Pt(210),
-											Background:   aeHudDark,
-											BorderWidth:  1,
-											BorderColor:  core.RGBA(0xf87171, 0.55),
-											CornerRadius: 9,
-											Padding:      core.Symmetric(5, 9),
-											Gap:          3,
-										},
-										Children: []core.Node{
-											core.View{
-												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-												Children: []core.Node{
-													core.Text{Content: "MiniDPS · 实时统计", Style: core.Style{Color: core.RGB(0xfca5a5), FontSize: 9.5, FontWeight: core.FontWeightBold}},
-													core.Text{
-														ContentFunc: func() string {
-															vm := a.hud.Get()
-															return fmt.Sprintf("仇恨 %d%%", vm.selfThreatPct)
-														},
-														Style: core.Style{Color: core.RGB(0xfde047), FontSize: 9, FontWeight: core.FontWeightBold},
-													},
-												},
-											},
-											core.Text{
-												ContentFunc: func() string {
-													vm := a.hud.Get()
-													var dmg, heal int32
-													var crit, tot uint16
-													if a.session != nil {
-														lp := a.session.PeerID()
-														for _, pm := range vm.partyMembers {
-															if pm.peer == lp {
-																dmg, heal, crit, tot = pm.damage, pm.healing, pm.critHits, pm.totalHits
-																break
-															}
-														}
-													}
-													critPct := 0
-													if tot > 0 {
-														critPct = int(crit) * 100 / int(tot)
-													}
-													sec := max(float32(1.0), vm.encounterSec)
-													return fmt.Sprintf("DPS %.0f · HPS %.0f · 暴击 %d%%", float32(dmg)/sec, float32(heal)/sec, critPct)
-												},
-												Style: core.Style{Color: aeIvory, FontSize: 10, FontWeight: core.FontWeightSemibold},
-											},
-										},
-									}
-								},
-							},
-							// Built-in UI Plugin: SysMonitor live FPS, mode & 3D coordinates bar
-							core.Show{
-								When: func() bool { return a.addonEnabled(AddonSysMonitor) },
-								Then: func(*core.Scope) core.Node {
-									return core.View{
-										TestID: "hud-addon-sysmon",
-										Style: core.Style{
-											Width:        core.Pt(210),
-											Background:   aeHudDarkLite,
-											BorderWidth:  1,
-											BorderColor:  core.RGBA(0x38bdf8, 0.50),
-											CornerRadius: 9,
-											Padding:      core.Symmetric(4, 9),
-											Gap:          2,
-										},
-										Children: []core.Node{
-											core.Text{
-												ContentFunc: func() string {
-													vm := a.hud.Get()
-													return fmt.Sprintf("SysMon · %dFPS · %s", a.setFPSCap.Get(), vm.mode)
-												},
-												Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 9.5, FontWeight: core.FontWeightBold},
-											},
-											core.Text{
-												ContentFunc: func() string {
-													vm := a.hud.Get()
-													return fmt.Sprintf("坐标 X:%.0f  Y:%.1f  Z:%.0f", vm.selfX, vm.selfY, vm.selfZ)
-												},
-												Style: core.Style{Color: aeSoft, FontSize: 9.5, FontWeight: core.FontWeightSemibold},
-											},
-										},
-									}
-								},
-							},
 										},
 									}
 								},
