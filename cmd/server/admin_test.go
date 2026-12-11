@@ -127,6 +127,7 @@ func adminRoutes() []struct{ method, path string } {
 		{http.MethodPost, "/admin/ban"}, {http.MethodPost, "/admin/unban"}, {http.MethodPost, "/admin/mute"},
 		{http.MethodPost, "/admin/unmute"}, {http.MethodPost, "/admin/mail"}, {http.MethodPost, "/admin/character/undelete"},
 		{http.MethodPost, "/admin/character/restore"}, {http.MethodPost, "/admin/backup"},
+		{http.MethodPost, "/admin/reports/resolve"}, {http.MethodGet, "/admin/alerts"}, {http.MethodGet, "/admin/motd"}, {http.MethodPost, "/admin/motd"},
 	}
 }
 
