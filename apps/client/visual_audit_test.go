@@ -930,63 +930,94 @@ func TestCaptureFriendSystemAudit(t *testing.T) {
 		}
 	}
 
+	// Friends are real characters: a second local session (岚雀) joins the same shared server and sends the request and gift the audit captures, so the rows exist without seeded data.
+	lb := startSharedTestServer(t)
+	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		_, node := newApp(cx, appOptions{
+		var node core.Node
+		state, node = newApp(cx, appOptions{
 			room:          "friend-audit-room",
 			name:          "星澜",
 			classIdx:      0,
-			fillBots:      true,
 			startInHub:    true,
 			ephemeralSave: true,
+			transport:     lb.Dial(),
+			serverPeer:    lb.LocalID(),
 		})
 		return node
 	}, nsgotest.Size(1280, 760))
+	peer := dialTestPeer(t, lb, "friend-audit-room", "岚雀", 1)
 
-	waitFrames := func(n int) {
-		for range n {
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
 			app.Advance(time.Second / 30)
+			_ = peer.Step(protocol.Input{})
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	// settle renders a few frames after a state change so the capture shows the updated layout.
+	settle := func() {
+		for range 3 {
+			app.Advance(time.Second / 30)
+			_ = peer.Step(protocol.Input{})
 			time.Sleep(15 * time.Millisecond)
 		}
 	}
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		app.Advance(time.Second / 30)
-		if app.Exists("id:hud-player-frame") {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	waitFrames(4)
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get() != nil && peer.HasSnapshot() && app.Exists("id:hud-player-frame")
+	}, "both characters seated")
 
-	// 1. Open Social -> Friends list (showing online status, bond badges, gifts, and bond stat pill).
+	// 1. 岚雀 sends a real friend request; open Social -> Incoming Requests once it has arrived.
+	_ = peer.SendChat("/friend add 星澜")
+	waitFor(func() bool {
+		p := state.profileSig.Get()
+		return len(p.FriendRequests) == 1 && p.FriendRequests[0].Name == "岚雀"
+	}, "incoming friend request from 岚雀")
 	app.Press("id:dock-social")
-	waitFrames(3)
-	savePNG(app, "01_friends_list")
-	t.Log("captured 01_friends_list.png")
-
-	// 2. Switch to Incoming Friend Requests tab.
+	settle()
 	app.Press("id:friend-sub-1")
-	waitFrames(3)
-	savePNG(app, "02_friends_requests")
-	t.Log("captured 02_friends_requests.png")
+	waitFor(func() bool { return app.Exists("id:friend-req-accept-0") }, "request row rendered")
+	settle()
+	savePNG(app, "01_friends_requests")
+	t.Log("captured 01_friends_requests.png")
 
-	// 3. Accept request 0 + One-click Gift All -> switch back to Friends list showing updated bond & HUD HP!
+	// 2. Accept the request, wait for 岚雀's gift to arrive, then One-click Gift All and show the Friends list with the raised bond.
 	app.Press("id:friend-req-accept-0")
-	waitFrames(3)
+	waitFor(func() bool {
+		fs := state.profileSig.Get().Friends
+		return len(fs) == 1 && fs[0].Name == "岚雀" && fs[0].Online
+	}, "岚雀 listed as an online friend")
+	_ = peer.SendCommand(protocol.Command{Kind: protocol.CmdFriendAction, Arg: protocol.FriendActSendGiftBase})
+	waitFor(func() bool {
+		fs := state.profileSig.Get().Friends
+		return len(fs) == 1 && fs[0].GiftPending
+	}, "pending gift from 岚雀")
+	affBefore := state.profileSig.Get().FriendAffinityTotal
 	app.Press("id:friend-gift-all-btn")
-	waitFrames(3)
+	waitFor(func() bool { return state.profileSig.Get().FriendAffinityTotal > affBefore }, "gift all raising affinity")
 	app.Press("id:friend-sub-0")
-	waitFrames(3)
-	savePNG(app, "03_friends_after_gift")
-	t.Log("captured 03_friends_after_gift.png")
+	waitFor(func() bool { return app.Exists("id:friend-block-0") }, "friend row rendered")
+	settle()
+	savePNG(app, "02_friends_after_gift")
+	t.Log("captured 02_friends_after_gift.png")
 
-	// 4. Block friend 0 -> switch to Blacklist tab showing unblock control.
+	// 3. Block friend 0 -> Blacklist tab showing the unblock control.
 	app.Press("id:friend-block-0")
-	waitFrames(3)
+	waitFor(func() bool {
+		fs := state.profileSig.Get().Friends
+		return len(fs) == 1 && fs[0].Blocked
+	}, "blocking 岚雀")
 	app.Press("id:friend-sub-2")
-	waitFrames(3)
-	savePNG(app, "04_friends_blacklist")
-	t.Log("captured 04_friends_blacklist.png")
+	waitFor(func() bool { return app.Exists("id:friend-unblock-0") }, "blacklist row rendered")
+	settle()
+	savePNG(app, "03_friends_blacklist")
+	t.Log("captured 03_friends_blacklist.png")
 }
 
 func TestCapturePartySystemAudit(t *testing.T) {
@@ -1008,63 +1039,117 @@ func TestCapturePartySystemAudit(t *testing.T) {
 		}
 	}
 
+	// The recruit tab lists real online friends: a second local session (岚雀) joins the same shared server, befriends 星澜, and accepts the party invite before the rows are pressed.
+	lb := startSharedTestServer(t)
+	var state *clientApp
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
-		_, node := newApp(cx, appOptions{
+		var node core.Node
+		state, node = newApp(cx, appOptions{
 			room:          "party-audit-room",
 			name:          "星澜",
 			classIdx:      0,
-			fillBots:      true,
 			startInHub:    true,
 			ephemeralSave: true,
+			transport:     lb.Dial(),
+			serverPeer:    lb.LocalID(),
 		})
 		return node
 	}, nsgotest.Size(1280, 760))
+	peer := dialTestPeer(t, lb, "party-audit-room", "岚雀", 1)
 
-	waitFrames := func(n int) {
+	waitFor := func(cond func() bool, msg string) {
+		t.Helper()
+		deadline := time.Now().Add(8 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			_ = peer.Step(protocol.Input{})
+			if cond() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", msg)
+	}
+	settle := func(n int) {
 		for range n {
 			app.Advance(time.Second / 30)
+			_ = peer.Step(protocol.Input{})
 			time.Sleep(15 * time.Millisecond)
 		}
 	}
-	deadline := time.Now().Add(8 * time.Second)
-	for time.Now().Before(deadline) {
-		app.Advance(time.Second / 30)
-		if app.Exists("id:hud-player-frame") {
-			break
-		}
-		time.Sleep(15 * time.Millisecond)
-	}
-	waitFrames(4)
+	waitFor(func() bool {
+		return state.hasSnap && state.profileSig.Get() != nil && peer.HasSnapshot() && app.Exists("id:hud-player-frame")
+	}, "both characters seated")
+	_ = peer.SendChat("/friend add 星澜")
+	waitFor(func() bool { return len(state.profileSig.Get().FriendRequests) == 1 }, "friend request from 岚雀")
+	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdFriendAction, Arg: protocol.FriendActAcceptReqBase})
+	waitFor(func() bool {
+		fs := state.profileSig.Get().Friends
+		return len(fs) == 1 && fs[0].Online
+	}, "岚雀 listed as an online friend")
 
 	// 1. Open Party Lobby (Public Recruitment Board + Create Party card).
 	app.Press("id:hud-party-btn")
-	waitFrames(3)
+	waitFor(func() bool { return app.Exists("id:party-quick-trinity-btn") }, "party lobby rendered")
+	settle(3)
 	savePNG(app, "01_party_lobby")
 	t.Log("captured 01_party_lobby.png")
 
-	// 2. Click One-Click Trinity Party + select Frostspire Heroic + Ready Check -> capture Roster + HUD!
+	// 2. One-Click Trinity Party, then invite the online friend from the Recruit tab once its row exists; 岚雀 accepts the invite.
 	app.Press("id:party-quick-trinity-btn")
-	waitFrames(3)
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && pv.HasTrinity
+	}, "forming the trinity party")
+	app.Press("id:party-tab-1")
+	waitFor(func() bool { return app.Exists("id:party-inv-friend-0") }, "online friend row in the Recruit tab")
+	app.Press("id:party-inv-friend-0")
+	accepted := false
+	waitFor(func() bool {
+		if !accepted {
+			for _, c := range peer.ChatLog() {
+				if strings.Contains(c.Text, "星澜 邀请你加入队伍") {
+					accepted = true
+					_ = peer.SendChat("/accept")
+				}
+			}
+		}
+		pv := state.activeParty()
+		if pv == nil {
+			return false
+		}
+		for _, m := range pv.Members {
+			if m.Name == "岚雀" {
+				return true
+			}
+		}
+		return false
+	}, "岚雀 joining the party through a real invite")
+	settle(3)
+	savePNG(app, "02_party_recruit")
+	t.Log("captured 02_party_recruit.png")
+
+	// 3. Roster tab: select Frostspire Heroic + Ready Check -> capture Roster + HUD.
+	app.Press("id:party-tab-0")
+	settle(2)
 	app.Press("id:party-wing-1")
 	app.Press("id:party-diff-1")
 	app.Press("id:party-ready-btn")
-	waitFrames(3)
-	savePNG(app, "02_party_roster")
-	t.Log("captured 02_party_roster.png")
+	waitFor(func() bool {
+		pv := state.activeParty()
+		return pv != nil && pv.TargetWing == 1 && pv.TargetDiff == 1 && pv.ReadyCheck
+	}, "Frostspire Heroic target and ready check")
+	settle(3)
+	savePNG(app, "03_party_roster")
+	t.Log("captured 03_party_roster.png")
 
-	// 3. Switch to Recruit Teammates tab + invite online friend 岚雀 -> capture Recruit tab!
-	app.Press("id:party-tab-1")
-	waitFrames(3)
-	app.Press("id:party-inv-friend-0")
-	waitFrames(3)
-	savePNG(app, "03_party_recruit")
-	t.Log("captured 03_party_recruit.png")
-
-	// 4. Switch back to Roster & Launch Party into Frostspire Heroic -> capture live Dungeon Combat with real party!
-	app.Press("id:party-tab-0")
-	waitFrames(2)
+	// 4. Launch the party into Frostspire Heroic -> capture live dungeon combat with the real party.
 	app.Press("id:party-launch-btn")
-	waitFrames(8)
+	waitFor(func() bool {
+		vm := state.hud.Get()
+		return vm != nil && vm.zone == protocol.ZoneDungeon && vm.encounterIdx == 1 && vm.difficulty == 1
+	}, "party entering Frostspire Heroic")
+	settle(8)
 	savePNG(app, "04_party_dungeon_launch")
 	t.Log("captured 04_party_dungeon_launch.png")
 }
@@ -1799,8 +1884,8 @@ func TestCaptureParticleVisualAudit(t *testing.T) {
 	hx, hy, hz, _ := state.localHeroPos()
 	state.renderer.particles.UpdateBossAndTelegraph(protocol.ZoneDungeon, 0, protocol.BossSnapshot{
 		HP: 500, MaxHP: 1000, X: bossX, Z: bossZ,
-		CastName: "Abyssal Maelstrom",
-		Flags: protocol.BossFlagInterruptible | protocol.BossFlagShielded,
+		CastName:      "Abyssal Maelstrom",
+		Flags:         protocol.BossFlagInterruptible | protocol.BossFlagShielded,
 		TelegraphKind: protocol.TelegraphAvoid, TelegraphX: hx, TelegraphZ: hz - 1.5, TelegraphRadius: 3.4, TelegraphProgress: 0.8,
 	})
 	state.renderer.particles.SpawnCombatEvent(protocol.CombatEvent{
@@ -2680,7 +2765,8 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 // 10-Player Ready Check, and Cross-Realm Premade Group Board + Party Roster).
 //
 // Run with:
-//   AETHER_MATCHMAKING_AUDIT_DIR=/tmp/matchmaking_audit nsgo test -target macos -timeout 60s -v -run TestCaptureMatchmakingAudit ./apps/client
+//
+//	AETHER_MATCHMAKING_AUDIT_DIR=/tmp/matchmaking_audit nsgo test -target macos -timeout 60s -v -run TestCaptureMatchmakingAudit ./apps/client
 func TestCaptureMatchmakingAudit(t *testing.T) {
 	outDir := os.Getenv("AETHER_MATCHMAKING_AUDIT_DIR")
 	if outDir == "" {
@@ -2811,7 +2897,8 @@ func TestCaptureMatchmakingAudit(t *testing.T) {
 // with COD & Compose).
 //
 // Run with:
-//   AETHER_ECONOMY_AUDIT_DIR=/tmp/economy_audit nsgo test -target macos -timeout 60s -v -run TestCaptureEconomyAudit ./apps/client
+//
+//	AETHER_ECONOMY_AUDIT_DIR=/tmp/economy_audit nsgo test -target macos -timeout 60s -v -run TestCaptureEconomyAudit ./apps/client
 func TestCaptureEconomyAudit(t *testing.T) {
 	outDir := os.Getenv("AETHER_ECONOMY_AUDIT_DIR")
 	if outDir == "" {
@@ -2933,7 +3020,8 @@ func TestCaptureEconomyAudit(t *testing.T) {
 // 6-Profession Workshop (Gathering 12 nodes, Blacksmithing, Engineering, Cooking).
 //
 // Run with:
-//   AETHER_PROFESSIONS_AUDIT_DIR=/tmp/professions_audit nsgo test -target macos -timeout 60s -v -run TestCaptureProfessionsAudit ./apps/client
+//
+//	AETHER_PROFESSIONS_AUDIT_DIR=/tmp/professions_audit nsgo test -target macos -timeout 60s -v -run TestCaptureProfessionsAudit ./apps/client
 func TestCaptureProfessionsAudit(t *testing.T) {
 	outDir := os.Getenv("AETHER_PROFESSIONS_AUDIT_DIR")
 	if outDir == "" {
@@ -3036,7 +3124,8 @@ func TestCaptureProfessionsAudit(t *testing.T) {
 // plus all 3 tabs of the Pet & Summon Center including a live Turn-Based Pet Duel).
 //
 // Run with:
-//   AETHER_PET_AUDIT_DIR=/tmp/pets_audit nsgo test -target macos -timeout 60s -v -run TestCapturePetsAudit ./apps/client
+//
+//	AETHER_PET_AUDIT_DIR=/tmp/pets_audit nsgo test -target macos -timeout 60s -v -run TestCapturePetsAudit ./apps/client
 func TestCapturePetsAudit(t *testing.T) {
 	outDir := os.Getenv("AETHER_PET_AUDIT_DIR")
 	if outDir == "" {
