@@ -426,6 +426,7 @@ type snapshotSender struct {
 	adds     addPicker
 	tele     protocol.TelegraphFilter
 	addTgts  protocol.AddTargetFilter
+	acks     protocol.InputAckFilter
 	buf      []byte
 	shared   []sharedSnapshot // encodings reused by observers with the same run settings, valid while gen matches
 	gen      uint64
@@ -496,6 +497,8 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 				peerSnap.Ext = ss.tele.ForObserver(full.Ext, uint32(m), peerSnap.Adds)
 				peerSnap.Ext = ss.addTgts.ForObserver(peerSnap.Ext, peerSnap.Adds)
 			}
+			// Each client reconciles only its own inputs, so a per-observer snapshot carries only that observer's input acknowledgement.
+			peerSnap.Ext = ss.acks.ForObserver(peerSnap.Ext, uint32(m))
 			players := full.Players
 			if filter {
 				ss.filtered = ss.aoi.FilterPlayersInto(ss.filtered[:0], m, players)

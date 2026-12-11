@@ -1166,6 +1166,33 @@ func TestInputAcksRoundTripAndBounds(t *testing.T) {
 	}
 }
 
+func TestInputAckFilterKeepsOnlyTheObserversEntry(t *testing.T) {
+	acks := []protocol.InputAck{{PeerID: 3, Seq: 41, Speed: 6.25}, {PeerID: 9, Seq: 7, Speed: 3}}
+	other := protocol.ExtField{Tag: protocol.ExtTagAddTargets, Data: []byte{0, 0}}
+	ext := []protocol.ExtField{other, {Tag: protocol.ExtTagInputAck, Data: protocol.AppendInputAcks(nil, acks)}}
+	orig := append([]protocol.ExtField(nil), ext...)
+	var f protocol.InputAckFilter
+	got := f.ForObserver(ext, 9)
+	if len(got) != 2 || got[0].Tag != other.Tag {
+		t.Fatalf("filtered ext = %+v, want the other field kept and one ack field", got)
+	}
+	raw, _ := protocol.ExtGet(got, protocol.ExtTagInputAck)
+	dec, err := protocol.DecodeInputAcks(raw)
+	if err != nil || len(dec) != 1 || dec[0] != acks[1] {
+		t.Fatalf("observer 9 ack = %+v, %v; want only %+v", dec, err, acks[1])
+	}
+	if !reflect.DeepEqual(ext, orig) {
+		t.Fatal("ForObserver modified its input")
+	}
+	if got := f.ForObserver(ext, 4); len(got) != 1 || got[0].Tag != other.Tag {
+		t.Fatalf("an observer without an ack must get no ack field, got %+v", got)
+	}
+	bad := []protocol.ExtField{{Tag: protocol.ExtTagInputAck, Data: []byte{2, 1}}}
+	if got := f.ForObserver(bad, 3); !reflect.DeepEqual(got, bad) {
+		t.Fatal("a malformed ack field must be passed through unchanged")
+	}
+}
+
 func TestAuctionQueryAndResultRoundTrip(t *testing.T) {
 	q := protocol.AuctionQuery{Name: "星辉", IDs: []string{"starweave-robe", "astral-plate"}, Slot: "weapon", Rarity: 3, MinLevel: 20, MaxLevel: 60, Sort: protocol.AuctionSortPriceAsc, Page: 2}
 	got, err := protocol.DecodeAuctionQuery(protocol.AppendAuctionQuery(nil, q))

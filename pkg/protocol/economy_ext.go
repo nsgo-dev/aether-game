@@ -88,6 +88,37 @@ func InputAckFor(p []byte, peer uint32) (InputAck, bool) {
 	return InputAck{}, false
 }
 
+// InputAckFilter trims the ExtTagInputAck field of a room snapshot to one observer's entry, since a client only reconciles its own inputs. The zero value is ready to use and reuses its buffers between calls.
+type InputAckFilter struct {
+	ext []ExtField
+	buf []byte
+}
+
+// ForObserver returns ext with its ExtTagInputAck field reduced to peer's entry; the field is dropped when peer has none. ext is not modified; the result is valid until the next call. Without the field, or with a malformed one, ext is returned as is.
+func (f *InputAckFilter) ForObserver(ext []ExtField, peer uint32) []ExtField {
+	payload, ok := ExtGet(ext, ExtTagInputAck)
+	if !ok {
+		return ext
+	}
+	if n := len(payload); n < 1 || n != 1+10*int(payload[0]) || int(payload[0]) > MaxInputAcks {
+		return ext
+	}
+	f.ext = f.ext[:0]
+	for _, fld := range ext {
+		if fld.Tag != ExtTagInputAck {
+			f.ext = append(f.ext, fld)
+		}
+	}
+	if a, ok := InputAckFor(payload, peer); ok {
+		f.buf = append(f.buf[:0], 1)
+		f.buf = binary.LittleEndian.AppendUint32(f.buf, a.PeerID)
+		f.buf = binary.LittleEndian.AppendUint32(f.buf, a.Seq)
+		f.buf = binary.LittleEndian.AppendUint16(f.buf, speedCentis(a.Speed))
+		f.ext = append(f.ext, ExtField{Tag: ExtTagInputAck, Data: f.buf})
+	}
+	return f.ext
+}
+
 // ---- auction house search ----
 
 // Auction House sort orders (AuctionQuery.Sort).

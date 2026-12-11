@@ -76,7 +76,8 @@ func TestSessionHandshakeAndInputSequence(t *testing.T) {
 	_ = srv.Send(2, netplay.ChannelUnreliable, snap2)
 	sess.Poll()
 
-	interp, ok := sess.InterpolatedSnapshot(time.Now().Add(5 * time.Millisecond))
+	// Entities are drawn client.InterpolationDelay behind the estimated server time: about 85 ms from now the render time is between the two ticks.
+	interp, ok := sess.InterpolatedSnapshot(time.Now().Add(85 * time.Millisecond))
 	if !ok {
 		t.Fatal("expected interpolated snapshot")
 	}

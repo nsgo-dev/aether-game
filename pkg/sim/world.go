@@ -263,6 +263,8 @@ type World struct {
 	adds []*addState
 	// addTargetScratch is reused by SnapshotInto to collect the add targets it publishes.
 	addTargetScratch []protocol.AddTarget
+	// ackScratch is reused by FillSnapshot to collect the input acknowledgements it publishes.
+	ackScratch []protocol.InputAck
 	// nextAddID is the next encounter add entity ID handed out by allocAddID; resetEncounter rewinds it so IDs stay unique across every add of one fight.
 	nextAddID uint32
 	// runPaidAdds marks the per-run add slots (vanguard pair, phase crystals) whose kill rewards were already paid in this instance. enterDungeon clears it only when the room enters the wing from outside it; a leader restart, wipe reset, re-entry or in-instance difficulty change keeps it, so none of them can respawn and re-farm the paid adds.
@@ -699,6 +701,14 @@ func (w *World) ApplyInput(peer netplay.PeerID, in protocol.Input) {
 	}
 	w.checkInputAntiCheat(p, &in)
 	w.noteInputActivity(p, in)
+	if in.Seq != 0 && p.hasInput && int32(in.Seq-p.pendingInput.Seq) < 0 {
+		// Inputs travel unreliably and may arrive out of order: an older input than the one already queued keeps its one-shot presses but must not replace the newer movement, or the acknowledged sequence (ExtTagInputAck) would go backwards.
+		if p.pendingInput.CastSlot == 0 {
+			p.pendingInput.CastSlot = in.CastSlot
+		}
+		p.pendingInput.Flags |= in.Flags
+		return
+	}
 	if p.hasInput {
 		if in.CastSlot == 0 && p.pendingInput.CastSlot != 0 {
 			in.CastSlot = p.pendingInput.CastSlot
@@ -871,6 +881,43 @@ func (w *World) aliveCount(peerIDs []netplay.PeerID) int {
 	return n
 }
 
+// horizontalSpeed is the speed (m/s) a full-magnitude move input carries the player at in its current locomotion state (flight, swimming, mount, dash, glide, sprint or walk).
+func (p *playerState) horizontalSpeed() float32 {
+	speed := float32(p.sheet.Value("move_speed"))
+	switch {
+	case p.flying:
+		if p.mountedID > 0 {
+			speed = speed * p.mountSpeedMultiplier() * 1.15
+		} else if speed < flyBaseSpeed {
+			speed = flyBaseSpeed
+		}
+		if p.sprinting {
+			speed *= flyBoostScale
+		}
+	case p.swimming:
+		speed = swimBaseSpeed
+		if p.sprinting {
+			speed = swimSprintSpeed
+		}
+	default:
+		if p.mountedID > 0 {
+			speed *= p.mountSpeedMultiplier()
+		}
+		if p.dashTicks > 0 {
+			speed *= dashSpeedScale
+		} else if p.gliding {
+			if speed < 9.4 {
+				speed = 9.4
+			}
+		} else if p.sprinting {
+			speed *= sprintSpeedScale
+		} else if p.walking {
+			speed *= walkSpeedScale
+		}
+	}
+	return speed
+}
+
 func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32) {
 	hpBefore := p.sheet.Value("health")
 	p.sheet.Step()
@@ -990,7 +1037,12 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		w.notePlayerDeath(p)
 		// Open world: release to the nearest unlocked waypoint on request or after death.autoReleaseSec. Dungeons and raids: release to the entrance outside a boss fight, a healer's resurrection, or the end of the encounter (wipe resets the party at the entrance, victory revives it).
 		w.stepDeadPlayer(p)
+		if p.hasInput {
+			// The input is consumed (and ignored) while dead; acknowledging it lets the client drop it from its prediction.
+			p.ackSeq = p.pendingInput.Seq
+		}
 		p.hasInput = false
+		p.ackSpeed = 0
 		return
 	}
 
@@ -1026,6 +1078,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	if p.hasInput {
 		in = p.pendingInput
 		p.hasInput = false
+		p.ackSeq = in.Seq
 	}
 	if w.ccBlocksMove(p) {
 		// Stunned or rooted: no movement, jump, glide or dash.
@@ -1221,38 +1274,7 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 			mx = float32(math.Sin(float64(p.yaw)))
 			mz = float32(math.Cos(float64(p.yaw)))
 		}
-		speed := float32(p.sheet.Value("move_speed"))
-		switch {
-		case p.flying:
-			if p.mountedID > 0 {
-				speed = speed * p.mountSpeedMultiplier() * 1.15
-			} else if speed < flyBaseSpeed {
-				speed = flyBaseSpeed
-			}
-			if p.sprinting {
-				speed *= flyBoostScale
-			}
-		case p.swimming:
-			speed = swimBaseSpeed
-			if p.sprinting {
-				speed = swimSprintSpeed
-			}
-		default:
-			if p.mountedID > 0 {
-				speed *= p.mountSpeedMultiplier()
-			}
-			if p.dashTicks > 0 {
-				speed *= dashSpeedScale
-			} else if p.gliding {
-				if speed < 9.4 {
-					speed = 9.4
-				}
-			} else if p.sprinting {
-				speed *= sprintSpeedScale
-			} else if p.walking {
-				speed *= walkSpeedScale
-			}
-		}
+		speed := p.horizontalSpeed()
 		fromX, fromZ := p.x, p.z
 		p.x += mx * speed * dt
 		p.z += mz * speed * dt
@@ -1269,6 +1291,11 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		}
 	} else if in.Yaw != 0 {
 		p.yaw = in.Yaw
+	}
+	// The acknowledged speed is what the player's next move input will travel at in its current state (zero while crowd-controlled), which the client multiplies its unacknowledged inputs by to predict its position.
+	p.ackSpeed = 0
+	if !w.ccBlocksMove(p) {
+		p.ackSpeed = p.horizontalSpeed()
 	}
 
 	// Vertical physics: Free 3D Flight | Swimming Buoyancy | Gravity & Wind-Glider + Stamina Regen.
@@ -3127,6 +3154,25 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 	}
 	w.appendTelegraphExt(dst)
 	w.appendWingStageExt(dst)
+	w.appendInputAckExt(dst)
+}
+
+// appendInputAckExt acknowledges, for every human player that has sent input, the newest input sequence this tick applied and the speed it moves at (protocol.ExtTagInputAck), so its client can reconcile its predicted position.
+func (w *World) appendInputAckExt(dst *protocol.Snapshot) {
+	acks := w.ackScratch[:0]
+	for _, p := range w.sortedPlayers {
+		if p.isBot || p.ackSeq == 0 {
+			continue
+		}
+		if len(acks) == protocol.MaxInputAcks {
+			break
+		}
+		acks = append(acks, protocol.InputAck{PeerID: uint32(p.peerID), Seq: p.ackSeq, Speed: p.ackSpeed})
+	}
+	w.ackScratch = acks
+	if len(acks) > 0 {
+		dst.Ext = protocol.ExtSet(dst.Ext, protocol.ExtTagInputAck, protocol.AppendInputAcks(nil, acks))
+	}
 }
 
 func (w *World) spawnVanguardAdds() {
