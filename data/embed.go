@@ -5,6 +5,7 @@ package data
 import (
 	"embed"
 	"fmt"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/ability"
 	"github.com/nsgo-dev/game/pkg/dialogue"
@@ -15,8 +16,78 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml talents.yaml shop.yaml npc.yarn
+//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml talents.yaml shop.yaml npc.yarn enhance.yaml
 var embeddedFS embed.FS
+
+// EnhanceCost is the price of one enhancement from level From to From+1.
+type EnhanceCost struct {
+	From   int `yaml:"from"`
+	Gold   int `yaml:"gold"`
+	Shards int `yaml:"shards"`
+}
+
+// EnhanceGain is the stat gain one enhancement level adds to its slot.
+type EnhanceGain struct {
+	Health      float64 `yaml:"health"`
+	Power       float64 `yaml:"power"`
+	ItemStatPct float64 `yaml:"itemStatPct"`
+}
+
+// EnhanceCurveDef is enhance.yaml: the per-level cost table, the per-level stat gain and the failure rule of equipment slot enhancement.
+type EnhanceCurveDef struct {
+	Version     int           `yaml:"version"`
+	FailureRule string        `yaml:"failureRule"`
+	MaxLevel    int           `yaml:"maxLevel"`
+	Costs       []EnhanceCost `yaml:"costs"`
+	PerLevel    EnhanceGain   `yaml:"perLevel"`
+}
+
+// Cost returns the gold and shard price of raising a slot from lvl to lvl+1 (lvl clamped into the table).
+func (c EnhanceCurveDef) Cost(lvl int) (gold, shards int) {
+	lvl = min(max(lvl, 0), len(c.Costs)-1)
+	return c.Costs[lvl].Gold, c.Costs[lvl].Shards
+}
+
+func parseEnhanceCurve() (EnhanceCurveDef, error) {
+	raw, err := embeddedFS.ReadFile("enhance.yaml")
+	if err != nil {
+		return EnhanceCurveDef{}, fmt.Errorf("data: read enhance.yaml: %w", err)
+	}
+	var c EnhanceCurveDef
+	if err := yaml.Unmarshal(raw, &c); err != nil {
+		return EnhanceCurveDef{}, fmt.Errorf("data: parse enhance.yaml: %w", err)
+	}
+	if c.Version != 1 || c.FailureRule != "none" || c.MaxLevel <= 0 || len(c.Costs) != c.MaxLevel {
+		return EnhanceCurveDef{}, fmt.Errorf("data: invalid enhance.yaml (version %d, failureRule %q, maxLevel %d, %d cost rows)", c.Version, c.FailureRule, c.MaxLevel, len(c.Costs))
+	}
+	for i, row := range c.Costs {
+		if row.From != i || row.Gold <= 0 || row.Shards <= 0 {
+			return EnhanceCurveDef{}, fmt.Errorf("data: enhance.yaml cost row %d is %+v", i, row)
+		}
+		if i > 0 && (row.Gold <= c.Costs[i-1].Gold || row.Shards < c.Costs[i-1].Shards) {
+			return EnhanceCurveDef{}, fmt.Errorf("data: enhance.yaml costs must rise with level (row %d)", i)
+		}
+	}
+	if c.PerLevel.Health <= 0 || c.PerLevel.Power <= 0 || c.PerLevel.ItemStatPct <= 0 {
+		return EnhanceCurveDef{}, fmt.Errorf("data: enhance.yaml perLevel gains must be positive")
+	}
+	return c, nil
+}
+
+var (
+	enhanceOnce  sync.Once
+	enhanceCurve EnhanceCurveDef
+	enhanceErr   error
+)
+
+// EnhanceCurve returns the validated enhance.yaml table. The file is embedded and checked by Load and the data tests, so an invalid table is a build defect and panics here.
+func EnhanceCurve() EnhanceCurveDef {
+	enhanceOnce.Do(func() { enhanceCurve, enhanceErr = parseEnhanceCurve() })
+	if enhanceErr != nil {
+		panic(enhanceErr)
+	}
+	return enhanceCurve
+}
 
 // SkillKind classifies how a skill chooses its target and triggers extra encounter rules.
 type SkillKind string
@@ -510,6 +581,10 @@ func Load() (*Bundle, error) {
 		if !itemsCat.Has(se.Item) || se.Price <= 0 {
 			return nil, fmt.Errorf("data: invalid shop item %q price %d", se.Item, se.Price)
 		}
+	}
+
+	if _, err := parseEnhanceCurve(); err != nil {
+		return nil, err
 	}
 
 	yarnRaw, err := embeddedFS.ReadFile("npc.yarn")

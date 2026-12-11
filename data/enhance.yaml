@@ -1,0 +1,22 @@
+version: 1
+# Equipment slot enhancement +0..+10 (one track per paperdoll slot).
+# Failure rule: none. An attempt that the character can pay for always raises the slot by exactly one level and never downgrades it, so outcomes need no random seed and replay identically. The server deducts gold and Aether Shards together only after both checks pass, so a failed attempt costs nothing.
+failureRule: none
+maxLevel: 10
+# Cost to go from level `from` to `from + 1`: gold and Aether Shards both rise with every level.
+costs:
+  - {from: 0, gold: 40, shards: 2}
+  - {from: 1, gold: 70, shards: 3}
+  - {from: 2, gold: 100, shards: 4}
+  - {from: 3, gold: 130, shards: 5}
+  - {from: 4, gold: 160, shards: 6}
+  - {from: 5, gold: 190, shards: 7}
+  - {from: 6, gold: 220, shards: 8}
+  - {from: 7, gold: 250, shards: 9}
+  - {from: 8, gold: 280, shards: 10}
+  - {from: 9, gold: 310, shards: 11}
+# Stat gain per enhancement level on a slot: flat max health and power, plus a percentage boost to the stats of the item equipped in that slot.
+perLevel:
+  health: 12
+  power: 6
+  itemStatPct: 0.08

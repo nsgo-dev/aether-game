@@ -914,8 +914,9 @@ func (p *Profile) StatBonuses() StatBonuses {
 	for i := range protocol.EquipSlots {
 		enh := p.Enhance[i]
 		if enh > 0 {
-			b.MaxHealth += float64(enh) * 12
-			b.PowerBonus += float64(enh) * 6
+			hp, pow := EnhanceFlatBonus(enh)
+			b.MaxHealth += hp
+			b.PowerBonus += pow
 			if enh >= 3 {
 				b.Add(EnhanceMilestoneBonus(enh))
 			}
@@ -932,7 +933,7 @@ func (p *Profile) StatBonuses() StatBonuses {
 			continue
 		}
 		st := &ec.stats
-		scale := 1.0 + float64(enh)*0.08
+		scale := EnhanceItemScale(enh)
 		b.MaxHealth += st.Health * scale
 		b.MaxMana += st.Mana * scale
 		b.PowerBonus += st.Power * scale
