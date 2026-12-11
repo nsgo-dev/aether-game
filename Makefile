@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models run-server dev-client dev-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models run-server dev-client dev-web build-web test test-headless vet-all tidy clean
 
 build-models:
 	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_colossus.glb assets_src/boss_colossus.sculpt.yaml
@@ -25,6 +25,10 @@ dev-client:
 
 dev-web:
 	cd apps/client && go tool nsgo dev -target web
+
+# Release web bundle in apps/client/dist: nsgo release builds link with -s -w, -trimpath and the nsgo_release tag (no dev client), and ship .br/.gz siblings; the wasm is about 3.8 MB smaller than a plain go build.
+build-web:
+	cd apps/client && go tool nsgo build -target web
 
 test:
 	go test -race ./data/... ./pkg/... ./cmd/...
