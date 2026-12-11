@@ -1,0 +1,168 @@
+package sim
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+
+	"github.com/nsgo-dev/aether-game/pkg/progression"
+)
+
+var (
+	// errMailRecipientNotFound reports a recipient with no live profile and no saved character.
+	errMailRecipientNotFound = errors.New("收件人不存在")
+	// errMailboxFull reports a player letter refused because the recipient's mailbox is full of unclaimed attachments.
+	errMailboxFull = errors.New("对方邮箱已满")
+)
+
+// mailCourier routes letters between characters across every room that shares one LiveOpsHub and Store.
+//
+// Each live character is owned by exactly one World, which is the only goroutine allowed to touch its Profile. A letter for a character owned by another World is queued here and handed over by that World on its next Step. A letter for an offline character is written straight into its saved snapshot (Load, PushMail, Save) while holding mu; Worlds claim ownership under the same mutex before loading a profile and release it only after their final save, so an offline write can never race with a login or be overwritten by a live profile.
+type mailCourier struct {
+	mu      sync.Mutex
+	owners  map[string]*World
+	pending map[string][]progression.MailRecord
+}
+
+func newMailCourier() *mailCourier {
+	return &mailCourier{
+		owners:  make(map[string]*World),
+		pending: make(map[string][]progression.MailRecord),
+	}
+}
+
+func mailKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
+
+// courier returns the server-shared mail courier attached to w's LiveOpsHub.
+func (w *World) courier() *mailCourier {
+	return w.ensureOpsHub().mail
+}
+
+// claimMailPresence marks w as the owner of character name. It must run before the profile is loaded from the Store.
+func (w *World) claimMailPresence(name string) {
+	c := w.courier()
+	c.mu.Lock()
+	c.owners[mailKey(name)] = w
+	c.mu.Unlock()
+}
+
+// abandonMailPresence gives up ownership of name without saving, used when the profile failed to load. Queued letters stay pending for the next successful login.
+func (w *World) abandonMailPresence(name string) {
+	c := w.courier()
+	key := mailKey(name)
+	c.mu.Lock()
+	if c.owners[key] == w {
+		delete(c.owners, key)
+	}
+	c.mu.Unlock()
+}
+
+// releaseMailPresence hands any queued letters to p, saves p, and gives up ownership, all under the courier lock so no letter is lost between the final save and the next offline delivery. It reports whether it saved p, which it only does when this World owns p's mail.
+func (w *World) releaseMailPresence(p *playerState) bool {
+	if p == nil || p.isBot || p.profile == nil {
+		return false
+	}
+	c := w.courier()
+	key := mailKey(p.name)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.owners[key] != w {
+		return false
+	}
+	for _, m := range c.pending[key] {
+		p.profile.PushMail(m)
+	}
+	delete(c.pending, key)
+	w.persistProfile(p)
+	delete(c.owners, key)
+	return true
+}
+
+// deliverPendingMail moves letters queued by other rooms into the profiles this World owns.
+func (w *World) deliverPendingMail() {
+	c := w.courier()
+	c.mu.Lock()
+	if len(c.pending) == 0 {
+		c.mu.Unlock()
+		return
+	}
+	type delivery struct {
+		p     *playerState
+		mails []progression.MailRecord
+	}
+	var ready []delivery
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p == nil || p.isBot || p.profile == nil {
+			continue
+		}
+		key := mailKey(p.name)
+		if mails := c.pending[key]; len(mails) > 0 && c.owners[key] == w {
+			ready = append(ready, delivery{p: p, mails: mails})
+			delete(c.pending, key)
+		}
+	}
+	c.mu.Unlock()
+	for _, d := range ready {
+		for _, m := range d.mails {
+			d.p.profile.PushMail(m)
+		}
+		w.persistProfile(d.p)
+		w.markProfileDirty(d.p.peerID, fmt.Sprintf("收到 %d 封新邮件", len(d.mails)))
+	}
+}
+
+// deliverMail delivers letter m to character recipient wherever it is: directly into a live profile in this room, queued for the room that owns it, or written into its saved snapshot when offline. With requireRoom (player-to-player mail) a recipient whose mailbox is full is refused with errMailboxFull where that can be checked synchronously. It returns errMailRecipientNotFound when no such character exists.
+func (w *World) deliverMail(recipient string, m progression.MailRecord, requireRoom bool) error {
+	key := mailKey(recipient)
+	if key == "" {
+		return errMailRecipientNotFound
+	}
+	for _, id := range w.sortedPeerIDs() {
+		other := w.players[id]
+		if other == nil || other.isBot || other.profile == nil || mailKey(other.name) != key {
+			continue
+		}
+		if requireRoom && !other.profile.CanReceivePlayerMail() {
+			return errMailboxFull
+		}
+		other.profile.PushMail(m)
+		w.persistProfile(other)
+		w.markProfileDirty(other.peerID, "收到一封新邮件："+m.Subject)
+		return nil
+	}
+
+	c := w.courier()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if owner, online := c.owners[key]; online && owner != w {
+		c.pending[key] = append(c.pending[key], m)
+		return nil
+	}
+	if w.store == nil {
+		return errMailRecipientNotFound
+	}
+	snap, ok, err := w.store.Load(strings.TrimSpace(recipient))
+	if err != nil {
+		return fmt.Errorf("读取收件人存档失败：%w", err)
+	}
+	if !ok {
+		return errMailRecipientNotFound
+	}
+	prof, err := progression.NewProfile(w.bundle, snap.Name, snap.Class)
+	if err != nil {
+		return fmt.Errorf("加载收件人存档失败：%w", err)
+	}
+	if err := prof.Restore(snap); err != nil {
+		return fmt.Errorf("加载收件人存档失败：%w", err)
+	}
+	if requireRoom && !prof.CanReceivePlayerMail() {
+		return errMailboxFull
+	}
+	prof.PushMail(m)
+	if err := w.store.Save(prof.Snapshot()); err != nil {
+		return fmt.Errorf("写入收件人存档失败：%w", err)
+	}
+	return nil
+}

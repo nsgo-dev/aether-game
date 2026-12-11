@@ -65,6 +65,8 @@ type LiveOpsHub struct {
 	reports       []protocol.PlayerReportView
 	bans          map[string]protocol.BanRecordView // keyed by lower(target)+":"+kind
 	alerts        []string
+	// mail routes player and system letters between rooms sharing this hub (see mailCourier).
+	mail *mailCourier
 }
 
 // NewLiveOpsHub constructs an initialized LiveOpsHub with default operational announcements.
@@ -74,6 +76,7 @@ func NewLiveOpsHub() *LiveOpsHub {
 		nextReportID: 1,
 		gmNames:      make(map[string]bool),
 		bans:         make(map[string]protocol.BanRecordView),
+		mail:         newMailCourier(),
 		announcements: []protocol.AnnouncementView{
 			{ID: 1, Kind: 0, Title: "3.2「星落之夜」庆典开启", Body: "登录签到即领 300 星辉结晶，按 F6 参与星陨世界事件与 S1 星穹纪元通行证！"},
 			{ID: 2, Kind: 3, Title: "反作弊安全盾实时护航", Body: "服务端权威位移校验与指令限流已开启，按 F8 可查看安全状态或提交违规举报。"},

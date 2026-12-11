@@ -424,7 +424,7 @@ func (w *World) stepPetDuelTurn(p *playerState, move uint8) {
 		lv, leveled := p.profile.AddBattlePetXP(petID, wDef.RewardPetXP)
 		extra := ""
 		if wDef.BonusItemID != "" {
-			_, _ = p.profile.Bag.Add(wDef.BonusItemID, 1)
+			p.profile.AddBagItemOrMail(wDef.BonusItemID, 1, "宠物对战", "宠物对战奖励补发")
 			extra += fmt.Sprintf(" + %s×1", w.itemDisplayName(wDef.BonusItemID))
 		}
 		if wDef.CapturePetID > 0 && p.profile.GrantCapturedBattlePet(wDef.CapturePetID) {

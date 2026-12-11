@@ -279,13 +279,13 @@ func (p *Profile) ClaimFestivalCheckIn(now time.Time) (FestivalCheckInDay, error
 		p.Economy.Crystals += dayDef.Crystals
 	}
 	if dayDef.Shards > 0 {
-		_, _, _ = p.AddItemWithBind("aether-shard", dayDef.Shards, false)
+		p.grantItem("aether-shard", dayDef.Shards, "节日签到", "节日签到奖励补发")
 	}
 	if dayDef.Tokens > 0 {
 		p.Events.FestivalTokens += dayDef.Tokens
 	}
 	if dayDef.ItemID != "" && dayDef.ItemCnt > 0 {
-		_, _, _ = p.AddItemWithBind(dayDef.ItemID, dayDef.ItemCnt, false)
+		p.grantItem(dayDef.ItemID, dayDef.ItemCnt, "节日签到", "节日签到奖励补发")
 	}
 	p.AddSeasonXP(100)
 	p.EvaluateAchievements()
@@ -372,14 +372,14 @@ func (p *Profile) BuyFestivalShopItem(idx uint8) (FestivalShopItemDef, error) {
 		p.Economy.Crystals += def.Crystals
 	}
 	if def.Shards > 0 {
-		_, _, _ = p.AddItemWithBind("aether-shard", def.Shards, false)
+		p.grantItem("aether-shard", def.Shards, "节日商店", "节日商店兑换补发")
 	}
 	if def.Gold > 0 {
 		p.Gold += def.Gold
 		p.Achievements.Stats.TotalGoldEarned += uint64(def.Gold)
 	}
 	if def.ItemID != "" && def.ItemCnt > 0 {
-		_, _, _ = p.AddItemWithBind(def.ItemID, def.ItemCnt, false)
+		p.grantItem(def.ItemID, def.ItemCnt, "节日商店", "节日商店兑换补发")
 	}
 	p.EvaluateAchievements()
 	return def, nil
@@ -412,7 +412,7 @@ func (p *Profile) ClaimWorldEventReward() (WorldEventDef, error) {
 	p.Events.WorldEventRewardReady = false
 	p.Gold += def.RewardGold
 	p.Achievements.Stats.TotalGoldEarned += uint64(def.RewardGold)
-	_, _, _ = p.AddItemWithBind("aether-shard", def.RewardShards, false)
+	p.grantItem("aether-shard", def.RewardShards, "世界事件", "世界事件奖励补发")
 	p.Events.FestivalTokens += def.RewardTokens
 	p.Events.SeasonRating += def.SeasonRating
 	p.AddSeasonXP(def.SeasonXP)
@@ -444,13 +444,13 @@ func (p *Profile) ClaimSeasonPassTier(tierIdx uint8) (SeasonPassTierDef, error) 
 		p.Economy.Crystals += def.Crystals
 	}
 	if def.Shards > 0 {
-		_, _, _ = p.AddItemWithBind("aether-shard", def.Shards, false)
+		p.grantItem("aether-shard", def.Shards, "星穹纪元通行证", "通行证奖励补发")
 	}
 	if def.Tokens > 0 {
 		p.Events.FestivalTokens += def.Tokens
 	}
 	if def.ItemID != "" && def.ItemCnt > 0 {
-		_, _, _ = p.AddItemWithBind(def.ItemID, def.ItemCnt, false)
+		p.grantItem(def.ItemID, def.ItemCnt, "星穹纪元通行证", "通行证奖励补发")
 	}
 	p.EvaluateAchievements()
 	return def, nil

@@ -535,9 +535,11 @@ func (w *World) SaveErrorCount() int { return w.saveErrCount }
 
 // RemovePlayer removes a disconnected human peer from the encounter.
 func (w *World) RemovePlayer(peer netplay.PeerID) {
-	// Flush the final profile before the player leaves: progress since the last save (or a failed save waiting for retry) is not lost, and the server can release the character's name lock knowing the store is current.
+	// Flush the final profile before the player leaves: progress since the last save (or a failed save waiting for retry) is not lost, and the server can release the character's name lock knowing the store is current. When this World owns the player's mail, releaseMailPresence saves under the courier lock together with any queued letters.
 	if p, ok := w.players[peer]; ok && !p.isBot {
-		w.persistProfile(p)
+		if !w.releaseMailPresence(p) {
+			w.persistProfile(p)
+		}
 	}
 	delete(w.players, peer)
 	w.peersDirty = true
@@ -579,6 +581,7 @@ func (w *World) Step() {
 	w.retryFailedSaves()
 	w.pruneEvents()
 	w.pruneLootDrops()
+	w.deliverPendingMail()
 	w.stepDungeonQueue()
 
 	dt := float32(1.0 / float64(w.tickRate))

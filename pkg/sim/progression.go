@@ -1346,28 +1346,16 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 				codGold = c
 			}
 		}
-		var liveRecipient *playerState
-		for _, id := range w.sortedPeerIDs() {
-			other := w.players[id]
-			if other == nil || other.isBot || other.peerID == p.peerID || other.profile == nil {
-				continue
-			}
-			if strings.EqualFold(other.name, recipient) {
-				liveRecipient = other
-				break
-			}
-		}
-		if codGold > 0 && liveRecipient == nil {
-			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：付费取件（COD）仅支持寄送给当前在线的真实玩家", System: true}, true
-		}
 		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
 		if err != nil {
 			return protocol.ChatMessage{Sender: "System", Text: "寄信失败：" + err.Error(), System: true}, true
 		}
-		if liveRecipient != nil {
-			liveRecipient.profile.PushMail(sent)
-			w.persistProfile(liveRecipient)
-			w.markProfileDirty(liveRecipient.peerID, fmt.Sprintf("收到来自 %s 的新邮件", p.name))
+		// Deliver to the live, queued, or offline recipient; on any failure (unknown character, full mailbox, storage error) undo the postage, gold, and item deduction.
+		if err := w.deliverMail(recipient, sent, true); err != nil {
+			p.profile.RefundSentMail(sent)
+			w.persistProfile(p)
+			w.markProfileDirty(p.peerID, "寄信失败："+err.Error())
+			return protocol.ChatMessage{Sender: "System", Text: fmt.Sprintf("寄信失败：%v（邮资与附件已退回）", err), System: true}, true
 		}
 		w.persistProfile(p)
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已向 %s 寄出邮件（邮资 %d 金）", recipient, progression.MailPostageGold))
@@ -1553,13 +1541,17 @@ func (w *World) initPlayerProfile(p *playerState) error {
 	if err != nil {
 		return fmt.Errorf("sim: new profile %q: %w", p.name, err)
 	}
+	// Claim mail ownership before loading so offline deliveries either land in the snapshot we load or queue for this room.
+	w.claimMailPresence(p.name)
 	if w.store != nil {
 		snap, ok, err := w.store.Load(p.name)
 		if err != nil {
+			w.abandonMailPresence(p.name)
 			return fmt.Errorf("sim: load profile %q: %w", p.name, err)
 		}
 		if ok {
 			if err := prof.Restore(snap); err != nil {
+				w.abandonMailPresence(p.name)
 				return fmt.Errorf("sim: restore profile %q: %w", p.name, err)
 			}
 			prof.Class = p.classIdx
@@ -1712,7 +1704,7 @@ func (w *World) awardVictoryRewards() {
 					rx = extraX
 				}
 				if extraS > rs {
-					_, _ = p.profile.Bag.Add("aether-shard", extraS-rs)
+					p.profile.AddBagItemOrMail("aether-shard", extraS-rs, "团队副本查找器", "团本奖励补发")
 					rs = extraS
 				}
 			}
