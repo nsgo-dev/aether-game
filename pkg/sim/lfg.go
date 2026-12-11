@@ -788,7 +788,8 @@ func (s *SocialHub) resolveProposalLocked(pr *roleProposal, now time.Time, expir
 		k := sl.entry.key
 		delete(s.proposalOf, k)
 		s.bumpLocked(k)
-		if pr.answers[k] == 1 {
+		// Accepters, and members who had not answered yet when someone else declined, go back to the queue; decliners, and non-answerers once the time ran out, are locked out.
+		if a := pr.answers[k]; a == 1 || a == 0 && !expired {
 			if _, online := s.online[k]; online {
 				s.roleQueue = append(s.roleQueue, sl.entry)
 				s.pushChatLocked(k, protocol.ChatMessage{Sender: "地下城查找器", Text: "有队员未确认，你已自动回到队列（保留原排队时间）", System: true})

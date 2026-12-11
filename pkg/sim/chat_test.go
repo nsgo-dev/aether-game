@@ -213,3 +213,125 @@ func TestWhisperPerTargetCooldown(t *testing.T) {
 		t.Fatalf("whisper after the cooldown = %+v", out)
 	}
 }
+
+// Say reaches only players within sayRange in the open world; when everyone is in range it is one room broadcast.
+func TestSayIsRangeLimitedInTheHub(t *testing.T) {
+	w, _ := newChatTestWorld(t)
+	a, b := w.players[chatAmber], w.players[chatBennett]
+	a.x, a.z = 0, 0
+	b.x, b.z = sayRange+5, 0
+	out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "anyone near?"})
+	if ok || out.Text != "" {
+		t.Fatalf("an out-of-range say must not be broadcast, got %+v ok=%v", out, ok)
+	}
+	got := w.DrainDirectChats()
+	heardByA, heardByB := false, false
+	for _, c := range got {
+		if c.Msg.Text == "anyone near?" {
+			heardByA = heardByA || c.Peer == chatAmber
+			heardByB = heardByB || c.Peer == chatBennett
+		}
+	}
+	if !heardByA || heardByB {
+		t.Fatalf("say delivery: speaker %v, far player %v (want true, false)", heardByA, heardByB)
+	}
+	b.x = sayRange - 5
+	stepSecond(w)
+	out, ok = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "hello there"})
+	if !ok || out.Text != "hello there" || out.Channel != protocol.ChatChannelSay {
+		t.Fatalf("an in-range say = %+v ok=%v, want the room broadcast", out, ok)
+	}
+	// A yell ignores range.
+	b.x = sayRange * 4
+	stepSecond(w)
+	out, ok = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/y over here"})
+	if !ok || out.Target != ChatTagYell || out.Text != "over here" || out.Channel != protocol.ChatChannelSay {
+		t.Fatalf("yell = %+v ok=%v", out, ok)
+	}
+}
+
+func TestChatChannelRoutingTagsTradeRaidAndGuild(t *testing.T) {
+	w, hub := newChatTestWorld(t)
+	social := hub.Social()
+	out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/2 WTS iron ore"})
+	if out.Channel != protocol.ChatChannelWorld || out.Target != ChatTagTrade || out.Text != "WTS iron ore" {
+		t.Fatalf("trade = %+v", out)
+	}
+	for range 3 {
+		stepSecond(w)
+	}
+	if out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/world hi all"}); out.Channel != protocol.ChatChannelWorld || out.Target != "" {
+		t.Fatalf("world = %+v", out)
+	}
+	stepSecond(w)
+	// Party and raid need a group; raid needs a raid group.
+	if out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/p hi"}); !isPrivateTo(out, "Amber") {
+		t.Fatalf("party chat without a party = %+v", out)
+	}
+	if _, err := social.InviteToParty("Amber", "Bennett"); err != nil {
+		t.Fatal(err)
+	}
+	w.HandleChat(chatBennett, protocol.ChatMessage{Text: "/accept"})
+	stepSecond(w)
+	if out, _ = w.HandleChat(chatBennett, protocol.ChatMessage{Text: "/p pull?"}); out.Channel != protocol.ChatChannelParty || out.Target != "" {
+		t.Fatalf("party chat = %+v", out)
+	}
+	stepSecond(w)
+	if out, _ = w.HandleChat(chatBennett, protocol.ChatMessage{Text: "/ra pull?"}); !isPrivateTo(out, "Bennett") {
+		t.Fatalf("raid chat in a 5-player party = %+v, want a private refusal", out)
+	}
+	if err := social.SetPartyRaid("Amber", true); err != nil {
+		t.Fatal(err)
+	}
+	stepSecond(w)
+	if out, _ = w.HandleChat(chatBennett, protocol.ChatMessage{Text: "/raid pull!"}); out.Channel != protocol.ChatChannelParty || out.Target != ChatTagRaid || out.Text != "pull!" {
+		t.Fatalf("raid chat = %+v", out)
+	}
+	stepSecond(w)
+	// Guild chat reaches online guild members through the shared hub.
+	if _, err := social.RegisterGuild("Amber", "晨曦议会", "DAWN", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := social.JoinGuildByName("Bennett", "晨曦议会"); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.DrainDirectChats()
+	if out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/g raid at eight"}); ok && out.Text != "" && !out.System {
+		t.Fatalf("guild chat must not be broadcast to the room, got %+v", out)
+	}
+	stepSecond(w)
+	var guildLine *protocol.ChatMessage
+	for _, c := range w.DrainDirectChats() {
+		if c.Peer == chatBennett && c.Msg.Text == "raid at eight" {
+			guildLine = &c.Msg
+		}
+	}
+	if guildLine == nil || guildLine.Target != ChatTagGuild || guildLine.Sender != "Amber" {
+		t.Fatalf("guild line to Bennett = %+v", guildLine)
+	}
+}
+
+func TestWhisperReplyAndOfflineError(t *testing.T) {
+	w, _ := newChatTestWorld(t)
+	if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/r hi"}); !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "无法回复") {
+		t.Fatalf("/r with nobody to answer = %+v", out)
+	}
+	if out, _ := w.HandleChat(chatBennett, protocol.ChatMessage{Text: "/w Amber need a healer?"}); out.Channel != protocol.ChatChannelWhisper || out.Target != "Amber" || out.Sender != "Bennett" {
+		t.Fatalf("whisper = %+v", out)
+	}
+	out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/r yes, inviting"})
+	if out.Channel != protocol.ChatChannelWhisper || out.Target != "Bennett" || out.Text != "yes, inviting" || out.System {
+		t.Fatalf("/r = %+v, want a whisper back to the last whisperer", out)
+	}
+	stepSecond(w)
+	out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/w Nobody hello"})
+	if !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "密语失败") {
+		t.Fatalf("whisper to an offline player = %+v, want a private error", out)
+	}
+	stepSecond(w)
+	w.RemovePlayer(chatBennett)
+	stepSecond(w)
+	if out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/r still there?"}); !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "密语失败") {
+		t.Fatalf("/r to a player who logged off = %+v, want a private error", out)
+	}
+}

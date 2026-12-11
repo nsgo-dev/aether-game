@@ -62,3 +62,53 @@ func TestServiceDeleteRunsOnCharacterDeletedHook(t *testing.T) {
 		t.Fatalf("hook calls = %v, want [Leader]", deleted)
 	}
 }
+
+// Character creation applies the server name filter: length and script, reserved and profane names, and names that only differ from an existing one by case or look-alike characters.
+func TestCreateCharacterEnforcesTheNameFilter(t *testing.T) {
+	store := progression.NewMemoryStore()
+	svc := &auth.Service{Secret: "names-secret", Accounts: store, Profiles: store, BcryptCost: bcrypt.MinCost}
+	srv := httptest.NewServer(svc.Handler())
+	defer srv.Close()
+	api := auth.NewClient(srv.URL)
+	ctx := context.Background()
+	first, err := api.Register(ctx, "namer-one", "password1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := api.Register(ctx, "namer-two", "password1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.CreateCharacter(ctx, first.Session, auth.CreateCharacterRequest{Name: "Rowan"}); err != nil {
+		t.Fatalf("a valid name: %v", err)
+	}
+	for _, c := range []struct{ name, code string }{
+		{"Ro", progression.NameErrLength},
+		{"Seventeen_Letters", progression.NameErrLength},
+		{"Ro wan", progression.NameErrScript},
+		{"Ro" + string(rune(0x200B)) + "wan", progression.NameErrScript},
+		{"GM", progression.NameErrLength},
+		{"Admin", progression.NameErrReserved},
+		{"G_M_Tom", progression.NameErrScript},
+		{"GMTom", progression.NameErrReserved},
+		{"官方客服", progression.NameErrReserved},
+		{"ShitLord", progression.NameErrProfanity},
+		{"大傻逼", progression.NameErrProfanity},
+	} {
+		_, err := api.CreateCharacter(ctx, second.Session, auth.CreateCharacterRequest{Name: c.name})
+		apiErr, ok := err.(*auth.APIError)
+		if !ok || apiErr.Status != http.StatusBadRequest || apiErr.Code != c.code {
+			t.Errorf("CreateCharacter(%q) = %v, want %s", c.name, err, c.code)
+		}
+	}
+	for _, dup := range []string{"ROWAN", "rowan", "R0wan", "Ｒｏｗａｎ", "Rovvan"} {
+		_, err := api.CreateCharacter(ctx, second.Session, auth.CreateCharacterRequest{Name: dup})
+		apiErr, ok := err.(*auth.APIError)
+		if !ok || apiErr.Status != http.StatusConflict || apiErr.Code != "name_taken" {
+			t.Errorf("CreateCharacter(%q) = %v, want name_taken", dup, err)
+		}
+	}
+	if _, err := api.CreateCharacter(ctx, second.Session, auth.CreateCharacterRequest{Name: "Rowen"}); err != nil {
+		t.Fatalf("a genuinely different name must be allowed: %v", err)
+	}
+}
