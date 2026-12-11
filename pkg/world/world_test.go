@@ -2,6 +2,7 @@ package world_test
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -89,5 +90,154 @@ func BenchmarkBiomeAtTown(b *testing.B) {
 	b.ReportAllocs()
 	for range b.N {
 		_ = world.BiomeAt(12.5, -8.3)
+	}
+}
+
+// campMidLevel is the middle of a camp's level range.
+func campMidLevel(c world.MonsterCampDef) float64 {
+	return (float64(c.Level) + float64(max(c.Level, c.MaxLevel))) / 2
+}
+
+func TestMonsterCampsCoverEveryBiomeWithDistanceBandedLevels(t *testing.T) {
+	if len(world.MonsterCamps) < 24 {
+		t.Fatalf("want at least 24 camps, got %d", len(world.MonsterCamps))
+	}
+	perBiome := map[world.BiomeID]int{}
+	levelSum := map[world.BiomeID]float64{}
+	ids := map[string]bool{}
+	for _, c := range world.MonsterCamps {
+		if ids[c.ID] {
+			t.Fatalf("duplicate camp id %q", c.ID)
+		}
+		ids[c.ID] = true
+		if c.Level < 1 || c.MaxLevel < c.Level {
+			t.Fatalf("camp %s has level range %d..%d", c.ID, c.Level, c.MaxLevel)
+		}
+		if c.MaxLevel-c.Level > 3 {
+			t.Fatalf("camp %s level range %d..%d is wider than 3 levels", c.ID, c.Level, c.MaxLevel)
+		}
+		if strings.HasPrefix(c.ID, "worldboss-") {
+			continue
+		}
+		b := world.BiomeAt(c.X, c.Z).ID
+		perBiome[b]++
+		levelSum[b] += campMidLevel(c)
+	}
+	for _, b := range world.Biomes {
+		if perBiome[b.ID] < 5 {
+			t.Fatalf("biome %s has %d camps, want at least 5", b.Key, perBiome[b.ID])
+		}
+	}
+	town := levelSum[world.BiomeWindrise] / float64(perBiome[world.BiomeWindrise])
+	for _, b := range world.Biomes[1:] {
+		if avg := levelSum[b.ID] / float64(perBiome[b.ID]); avg <= town {
+			t.Fatalf("biome %s averages Lv.%.1f, not above the town biome's Lv.%.1f", b.Key, avg, town)
+		}
+	}
+
+	// Distance bands from Sanctuary Town: each band's average camp level is strictly higher than the band inside it.
+	bands := []float32{0, 60, 170, 215}
+	var sum [4]float64
+	var n [4]int
+	for _, c := range world.MonsterCamps {
+		if strings.HasPrefix(c.ID, "worldboss-") {
+			continue
+		}
+		d := world.CampDistance(c)
+		i := len(bands) - 1
+		for i > 0 && d < bands[i] {
+			i--
+		}
+		sum[i] += campMidLevel(c)
+		n[i]++
+	}
+	prev := 0.0
+	for i := range bands {
+		if n[i] == 0 {
+			t.Fatalf("distance band %d (from %.0f m) has no camps", i, bands[i])
+		}
+		avg := sum[i] / float64(n[i])
+		if avg <= prev {
+			t.Fatalf("distance band %d (from %.0f m) averages Lv.%.1f, not above the inner band's Lv.%.1f", i, bands[i], avg, prev)
+		}
+		prev = avg
+	}
+
+	bosses := 0
+	for _, c := range world.MonsterCamps {
+		if strings.HasPrefix(c.ID, "worldboss-") {
+			bosses++
+			if c.Kind != 4 || c.Level < 25 {
+				t.Fatalf("world boss %s must be a Kind-4 Lv.25+ camp, got kind %d Lv.%d", c.ID, c.Kind, c.Level)
+			}
+		}
+	}
+	if bosses < 2 {
+		t.Fatalf("want at least 2 world bosses, got %d", bosses)
+	}
+}
+
+func TestCampLevelScaleGrowsWithLevel(t *testing.T) {
+	c := world.MonsterCamps[0]
+	if hp, dmg := world.CampLevelScale(c, c.Level); hp != 1 || dmg != 1 {
+		t.Fatalf("base level must not scale, got hp x%.2f dmg x%.2f", hp, dmg)
+	}
+	hp1, dmg1 := world.CampLevelScale(c, c.Level+1)
+	hp2, dmg2 := world.CampLevelScale(c, c.Level+2)
+	if !(hp2 > hp1 && hp1 > 1 && dmg2 > dmg1 && dmg1 > 1) {
+		t.Fatalf("scaling must grow with level: +1 hp %.2f dmg %.2f, +2 hp %.2f dmg %.2f", hp1, dmg1, hp2, dmg2)
+	}
+}
+
+func TestBiomeKeysAreStableAndUnique(t *testing.T) {
+	seen := map[string]bool{}
+	for _, b := range world.Biomes {
+		if b.Key == "" || seen[b.Key] {
+			t.Fatalf("biome %d has empty or duplicate key %q", b.ID, b.Key)
+		}
+		seen[b.Key] = true
+		got, ok := world.BiomeByKey(b.Key)
+		if !ok || got.ID != b.ID {
+			t.Fatalf("BiomeByKey(%q) = %+v, %v", b.Key, got, ok)
+		}
+	}
+	if _, ok := world.BiomeByKey("atlantis"); ok {
+		t.Fatal("unknown biome key must not resolve")
+	}
+}
+
+func TestGatherNodesSpanBiomesKindsAndRespawnBand(t *testing.T) {
+	if len(world.GatherNodes) < 16 {
+		t.Fatalf("want at least 16 gather nodes, got %d", len(world.GatherNodes))
+	}
+	perBiome := map[world.BiomeID]int{}
+	kinds := map[world.GatherKind]bool{}
+	skills := map[world.GatherSkill]bool{}
+	ids := map[string]bool{}
+	for _, n := range world.GatherNodes {
+		if ids[n.ID] {
+			t.Fatalf("duplicate node id %q", n.ID)
+		}
+		ids[n.ID] = true
+		perBiome[world.BiomeAt(n.X, n.Z).ID]++
+		kinds[n.Kind] = true
+		skills[n.Skill] = true
+		if n.RespawnSec < world.GatherRespawnMinSec || n.RespawnSec > world.GatherRespawnMaxSec {
+			t.Fatalf("node %s respawns after %d s, want %d..%d", n.ID, n.RespawnSec, world.GatherRespawnMinSec, world.GatherRespawnMaxSec)
+		}
+		if n.ReqSkill < 1 || n.SkillXP <= 0 || n.MinQty < 1 || n.MaxQty < n.MinQty || n.ItemID == "" {
+			t.Fatalf("node %s has invalid skill or yield: %+v", n.ID, n)
+		}
+	}
+	for _, b := range world.Biomes {
+		if perBiome[b.ID] < 3 {
+			t.Fatalf("biome %s has %d gather nodes, want at least 3", b.Key, perBiome[b.ID])
+		}
+	}
+	if len(kinds) < 3 {
+		t.Fatalf("want at least 3 resource kinds, got %d", len(kinds))
+	}
+	if len(skills) != 3 {
+		t.Fatalf("want nodes for all 3 gathering skills, got %d", len(skills))
 	}
 }
