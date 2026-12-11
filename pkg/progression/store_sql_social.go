@@ -282,3 +282,81 @@ func (s *SQLStore) ReleaseNameKey(key, character string) error {
 }
 
 var _ NameKeyStore = (*SQLStore)(nil)
+
+// maxReportPage caps one ListReports page.
+const maxReportPage = 10_000
+
+// SaveReport implements ReportStore.
+func (s *SQLStore) SaveReport(r ReportRecord) error {
+	if r.ID == 0 {
+		return errors.New("progression: report without an ID")
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("progression: encode report %d: %w", r.ID, err)
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO player_reports (id, created_at, reporter, target, status, payload) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET status = excluded.status, payload = excluded.payload`), int64(r.ID), r.CreatedAt.UTC().UnixNano(), CanonicalName(r.Reporter), CanonicalName(r.Target), r.Status, string(raw)); err != nil {
+		return fmt.Errorf("progression: save report %d: %w", r.ID, err)
+	}
+	return nil
+}
+
+// ListReports implements ReportStore.
+func (s *SQLStore) ListReports(offset, limit int) ([]ReportRecord, int, error) {
+	offset, limit = max(0, offset), min(max(1, limit), maxReportPage)
+	var total int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM player_reports`).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("progression: count reports: %w", err)
+	}
+	rows, err := s.db.Query(s.dialect.rebind(`SELECT payload FROM player_reports ORDER BY id DESC LIMIT ? OFFSET ?`), limit, offset)
+	if err != nil {
+		return nil, 0, fmt.Errorf("progression: list reports: %w", err)
+	}
+	defer rows.Close()
+	var out []ReportRecord
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, 0, fmt.Errorf("progression: list reports: %w", err)
+		}
+		var r ReportRecord
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return nil, 0, fmt.Errorf("progression: decode report: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("progression: list reports: %w", err)
+	}
+	return out, total, nil
+}
+
+var _ ReportStore = (*SQLStore)(nil)
+
+// LoadSetting implements SettingsStore.
+func (s *SQLStore) LoadSetting(name string) ([]byte, bool, error) {
+	var v string
+	err := s.db.QueryRow(s.dialect.rebind(`SELECT value FROM server_settings WHERE name = ?`), name).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("progression: load setting %q: %w", name, err)
+	}
+	return []byte(v), true, nil
+}
+
+// SaveSetting implements SettingsStore.
+func (s *SQLStore) SaveSetting(name string, value []byte) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("progression: empty setting name")
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO server_settings (name, updated_at, value) VALUES (?, ?, ?)
+ON CONFLICT(name) DO UPDATE SET updated_at = excluded.updated_at, value = excluded.value`), name, time.Now().UTC().UnixNano(), string(value)); err != nil {
+		return fmt.Errorf("progression: save setting %q: %w", name, err)
+	}
+	return nil
+}
+
+var _ SettingsStore = (*SQLStore)(nil)

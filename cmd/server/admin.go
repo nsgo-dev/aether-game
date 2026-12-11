@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,17 +109,18 @@ func (a *adminAPI) authorized(r *http.Request) bool {
 	return subtle.ConstantTimeCompare([]byte(r.Header.Get("Authorization")), []byte("Bearer "+token)) == 1
 }
 
-// route registers an admin handler that requires the admin token and one HTTP method; anything else gets a JSON 401 or 405.
-func (a *adminAPI) route(mux *http.ServeMux, path, method string, h http.HandlerFunc) {
+// route registers an admin handler that requires the admin token and one of the given HTTP methods (space-separated, e.g. "GET POST"); anything else gets a JSON 401 or 405.
+func (a *adminAPI) route(mux *http.ServeMux, path, methods string, h http.HandlerFunc) {
+	allowed := strings.Fields(methods)
 	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
 		if !a.authorized(r) {
 			a.log().Warn("admin request refused: bad or missing token", "event", "admin.unauthorized", "path", path, "remote", remoteHost(r))
 			adminFail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid admin token")
 			return
 		}
-		if r.Method != method {
-			w.Header().Set("Allow", method)
-			adminFail(w, http.StatusMethodNotAllowed, "method_not_allowed", path+" only accepts "+method)
+		if !slices.Contains(allowed, r.Method) {
+			w.Header().Set("Allow", strings.Join(allowed, ", "))
+			adminFail(w, http.StatusMethodNotAllowed, "method_not_allowed", path+" only accepts "+strings.Join(allowed, " or "))
 			return
 		}
 		h(w, r)
@@ -203,6 +205,9 @@ func registerAdminRoutes(mux *http.ServeMux, a *adminAPI) {
 	a.route(mux, "/admin/players", http.MethodGet, a.handlePlayers)
 	a.route(mux, "/admin/character", http.MethodGet, a.handleCharacter)
 	a.route(mux, "/admin/reports", http.MethodGet, a.handleReports)
+	a.route(mux, "/admin/reports/resolve", http.MethodPost, a.handleResolveReport)
+	a.route(mux, "/admin/alerts", http.MethodGet, a.handleAlerts)
+	a.route(mux, "/admin/motd", http.MethodGet+" "+http.MethodPost, a.handleMOTD)
 	a.route(mux, "/admin/stats", http.MethodGet, a.handleStats)
 	a.route(mux, "/admin/audit", http.MethodGet, a.handleAudit)
 	a.route(mux, "/admin/backups", http.MethodGet, a.handleListBackups)
@@ -220,11 +225,19 @@ func registerAdminRoutes(mux *http.ServeMux, a *adminAPI) {
 
 func (a *adminAPI) handleOps(w http.ResponseWriter, _ *http.Request) {
 	anns, reps, bans, alerts := a.hub.Snapshot()
+	cheat := a.hub.CheatAlerts()
+	if len(cheat) > adminDefaultPage {
+		cheat = cheat[:adminDefaultPage]
+	}
 	adminJSON(w, http.StatusOK, map[string]any{
 		"announcements": anns,
 		"reports":       reps,
 		"bans":          bans,
 		"alerts":        alerts,
+		// The newest anti-cheat strikes and temporary kicks; GET /admin/alerts lists them all.
+		"cheatAlerts": cheat,
+		"cheatKicks":  a.hub.CheatKicks(),
+		"openReports": a.hub.OpenReports(),
 	})
 }
 
@@ -314,14 +327,6 @@ func (a *adminAPI) handleCharacter(w http.ResponseWriter, r *http.Request) {
 	adminJSON(w, http.StatusOK, view)
 }
 
-func (a *adminAPI) handleReports(w http.ResponseWriter, _ *http.Request) {
-	reports := a.hub.Reports()
-	if reports == nil {
-		reports = []protocol.PlayerReportView{}
-	}
-	adminJSON(w, http.StatusOK, map[string]any{"count": len(reports), "reports": reports})
-}
-
 func (a *adminAPI) handleStats(w http.ResponseWriter, r *http.Request) {
 	var peers, rooms int
 	var bytesIn, bytesOut uint64
@@ -354,7 +359,8 @@ func (a *adminAPI) handleStats(w http.ResponseWriter, r *http.Request) {
 		"snapshotsSent": snapshots,
 		"activeBans":    bans,
 		"activeMutes":   mutes,
-		"reports":       len(a.hub.Reports()),
+		"reports":       a.hub.OpenReports(),
+		"cheatKicks":    a.hub.CheatKicks(),
 		"social":        a.hub.Social().Stats(),
 	}
 	if a.saves != nil {

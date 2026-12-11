@@ -187,7 +187,9 @@ func TestLiveOpsHubOnlinePlayersHoldsAndReports(t *testing.T) {
 	if len(hub.Reports()) != 0 {
 		t.Fatal("ResetReports must empty the moderation queue")
 	}
-	hub.SubmitReport("Ann", "Zed", "spam")
+	if _, err := hub.SubmitReport("Ann", "Zed", protocol.ReportCategoryChat, "spam"); err != nil {
+		t.Fatal(err)
+	}
 	if r := hub.Reports(); len(r) != 1 || r[0].Target != "Zed" {
 		t.Fatalf("Reports = %+v", r)
 	}

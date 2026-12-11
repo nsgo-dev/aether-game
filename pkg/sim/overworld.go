@@ -519,13 +519,13 @@ func worldBossCreditThreshold(m *wildMobState) float64 {
 	return m.camp.MaxHP * worldBossContributionPct
 }
 
-// worldBossRecipients returns the players credited with killing World Boss m: everyone still in the room whose damage plus healing reached worldBossCreditThreshold. Party members who did not contribute get nothing. Sorted by PeerID.
+// worldBossRecipients returns the players credited with killing World Boss m: everyone still in the room whose damage plus healing reached worldBossCreditThreshold and who is not flagged away from keyboard (StepAFK). Party members who did not contribute get nothing. Sorted by PeerID.
 func (w *World) worldBossRecipients(m *wildMobState) []*playerState {
 	need := worldBossCreditThreshold(m)
 	var out []*playerState
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
-		if p == nil || p.isBot || p.profile == nil || m.contrib[id] < need {
+		if p == nil || p.isBot || p.profile == nil || m.contrib[id] < need || p.ac.afk {
 			continue
 		}
 		out = append(out, p)

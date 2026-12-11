@@ -3,7 +3,52 @@ package progression
 import (
 	"fmt"
 	"strings"
+	"time"
 )
+
+// Report statuses (ReportRecord.Status).
+const (
+	ReportOpen      = "open"
+	ReportUpheld    = "upheld"
+	ReportDismissed = "dismissed"
+)
+
+// ReportChatLine is one chat line the server logged for a player, as captured into a report.
+type ReportChatLine struct {
+	At      time.Time `json:"at"`
+	Channel string    `json:"channel"`
+	To      string    `json:"to,omitempty"`
+	Text    string    `json:"text"`
+}
+
+// ReportRecord is one player report: who reported whom, for what category (protocol.ReportCategoryKey), the reporter's note, and the last chat lines the server logged for the reported player when the report was filed.
+type ReportRecord struct {
+	ID         uint32           `json:"id"`
+	CreatedAt  time.Time        `json:"createdAt"`
+	Reporter   string           `json:"reporter"`
+	Target     string           `json:"target"`
+	Category   string           `json:"category"`
+	Note       string           `json:"note,omitempty"`
+	ChatLog    []ReportChatLine `json:"chatLog"`
+	Status     string           `json:"status"`
+	ResolvedBy string           `json:"resolvedBy,omitempty"`
+	ResolvedAt time.Time        `json:"resolvedAt,omitzero"`
+	Resolution string           `json:"resolution,omitempty"`
+}
+
+// ReportStore persists player reports.
+type ReportStore interface {
+	// SaveReport inserts r, or replaces the stored report with the same ID.
+	SaveReport(r ReportRecord) error
+	// ListReports returns up to limit reports, newest (highest ID) first, skipping offset, and the total count.
+	ListReports(offset, limit int) ([]ReportRecord, int, error)
+}
+
+// SettingsStore persists small named server settings (JSON values) such as the message of the day.
+type SettingsStore interface {
+	LoadSetting(name string) (value []byte, found bool, err error)
+	SaveSetting(name string, value []byte) error
+}
 
 // MallPackDef defines one Crystal Mall featured bundle pack with purchase limit.
 type MallPackDef struct {

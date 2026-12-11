@@ -71,7 +71,8 @@ func (w *World) enforceSpeedLimit(p *playerState, fromX, fromZ, dt float32) bool
 	p.z = fromZ + dz*scale
 	p.cr.speedFlags++
 	if !p.isBot {
-		w.recordAntiCheatViolation(p, protocol.AntiCheatFlagSpeed, 10, fmt.Sprintf("移动速度 %.1f 超出上限 %.1f，已校正位置", dist/dt, limit/dt))
+		// Classified as overspeed or teleport (a jump far past the legal step) in ops.go.
+		w.recordMovementViolation(p, dist, limit, dt)
 	}
 	return true
 }

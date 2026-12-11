@@ -74,6 +74,8 @@ type Config struct {
 	BeforeStep func(roomID uint64, world *sim.World)
 	// Logf receives room panic reports (room ID, recovered value and stack); nil uses log.Printf.
 	Logf func(format string, args ...any)
+	// MinClientVersion is the oldest client protocol version (protocol.ExtTagClientVersion) a Join may announce; 0 uses protocol.MinProtocolVersion. Older clients, and clients newer than protocol.ProtocolVersion, are refused with protocol.JoinRejectClientTooOld / JoinRejectClientTooNew.
+	MinClientVersion uint16
 }
 
 // DefaultGuard enforces per-peer packet and payload limits against abuse.
@@ -93,6 +95,8 @@ type peerProfile struct {
 	class      uint8
 	gender     uint8
 	appearance protocol.Appearance
+	// locale is the display locale the Join announced (protocol.JoinLocale), for the login message.
+	locale string
 }
 
 // Server manages dungeon rooms and runs one authoritative sim.World per active room.
@@ -161,6 +165,12 @@ type Server struct {
 	queueNotes    map[uint64][]queueNote
 	hasQueue      atomic.Bool
 	queueCheckAt  time.Time
+	// Ops (ops.go): per-connection input and per-command-kind token buckets (Host goroutine only), the connections that already got the login message, and the drop and AFK-kick counters.
+	inputBuckets   map[netplay.PeerID]*peerLimits
+	motdSent       map[netplay.PeerID]bool
+	inputDropped   atomic.Uint64
+	commandDropped atomic.Uint64
+	afkKicks       atomic.Uint64
 }
 
 // New constructs a Server driving transport with cfg.
@@ -260,6 +270,8 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 		movedOut:      make(map[netplay.PeerID]uint64),
 		roomBeats:     make(map[uint64]*atomic.Int64),
 		queueNotes:    make(map[uint64][]queueNote),
+		inputBuckets:  make(map[netplay.PeerID]*peerLimits),
+		motdSent:      make(map[netplay.PeerID]bool),
 	}
 	if s.chat == nil {
 		s.chat = NewChatHub()
@@ -277,10 +289,10 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	if s.names == nil {
 		s.names = NewNameLocks()
 	}
-	// Kick a character the moment it is banned instead of leaving it online until it next reconnects.
+	// Kick a character the moment it is banned instead of leaving it online until it next reconnects; an anti-cheat escalation lockout carries its own reject code.
 	opsHub.OnSanction(func(target string, kind uint8, reason string) {
 		if kind == 0 {
-			s.KickName(target, "账号已封禁（"+reason+"）")
+			s.kickNameCode(target, banRejectCode(reason), "账号已封禁（"+reason+"）")
 		}
 	})
 
@@ -364,6 +376,11 @@ func (s *Server) Healthy(now time.Time, maxStall time.Duration) bool {
 
 // KickName disconnects every peer logged in as name (compared canonically) after sending reason as a join reject and system notice. It returns how many peers were kicked; the normal leave path then removes and persists the player.
 func (s *Server) KickName(name, reason string) int {
+	return s.kickNameCode(name, protocol.JoinRejectGeneric, reason)
+}
+
+// kickNameCode is KickName with the MsgJoinReject code sent before the disconnect.
+func (s *Server) kickNameCode(name string, code uint8, reason string) int {
 	canon := progression.CanonicalName(name)
 	if canon == "" {
 		return 0
@@ -377,7 +394,7 @@ func (s *Server) KickName(name, reason string) int {
 	}
 	s.mu.Unlock()
 	for _, peer := range peers {
-		s.sendRejectCode(peer, protocol.JoinRejectGeneric, reason)
+		s.sendRejectCode(peer, code, reason)
 		_ = s.Host.Transport.Kick(peer, reason)
 	}
 	return len(peers)
@@ -405,6 +422,8 @@ func (s *Server) onEvent(ev netplay.PeerEvent) {
 		// A join verification still running for this connection is dropped when it finishes, and the name it reserved is free again.
 		delete(s.authPending, ev.Peer)
 		delete(s.authRetryAt, ev.Peer)
+		// onEvent runs on the Host goroutine, the only one touching inputBuckets.
+		delete(s.inputBuckets, ev.Peer)
 		s.dropAuthReservationLocked(ev.Peer)
 		s.releaseIfIdleLocked(ev.Peer)
 		s.mu.Unlock()
@@ -422,6 +441,7 @@ func (s *Server) releaseLocked(peer netplay.PeerID) {
 	delete(s.arrivals, peer)
 	delete(s.peerAlts, peer)
 	delete(s.movedOut, peer)
+	delete(s.motdSent, peer)
 	if canon, ok := s.peerNames[peer]; ok {
 		delete(s.peerNames, peer)
 		s.chat.unregister(canon, s.owner(peer))
@@ -556,6 +576,12 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		if err != nil {
 			return nil
 		}
+		// The version handshake runs before anything else: a client without the version field predates it and counts as protocol.ProtocolVersionLegacy, which decodes every optional trailer and is accepted unless an operator raised MinClientVersion.
+		ver := protocol.JoinClientVersion(req)
+		if code, ok := protocol.VersionCheck(ver, s.cfg.MinClientVersion); !ok {
+			s.sendRejectCode(packet.From, code, versionRejectText(code, ver, s.cfg.MinClientVersion))
+			return nil
+		}
 		name := strings.TrimSpace(req.Name)
 		canon := progression.CanonicalName(name)
 		if canon == "" {
@@ -580,7 +606,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			alts := s.peerAlts[packet.From]
 			s.mu.Unlock()
 			if reason, banned := s.bannedAmong(name, alts); banned {
-				s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
+				s.rejectBanned(packet.From, reason)
 				return nil
 			}
 			s.admitJoin(packet.From, req, name, canon, room, nil)
@@ -607,7 +633,7 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 			// Nothing to look up: admit right away.
 			s.mu.Unlock()
 			if reason, banned := s.bannedAmong(name, nil); banned {
-				s.sendReject(packet.From, "登录被拒绝：账号已封禁（"+reason+"）")
+				s.rejectBanned(packet.From, reason)
 				return nil
 			}
 			s.admitJoin(packet.From, req, name, canon, room, nil)
@@ -647,10 +673,19 @@ func (s *Server) route(room *gameserver.Room, packet netplay.Packet) *gameserver
 		if _, err := protocol.DecodeInput(packet.Payload); err != nil {
 			return nil
 		}
+		if !s.allowInput(packet.From) {
+			// Past InputRateFactor × tick rate the packet is dropped (and counted) before it reaches the room.
+			return nil
+		}
 		return room
 
 	case protocol.MsgCommand:
-		if _, err := protocol.DecodeCommand(packet.Payload); err != nil {
+		cmd, err := protocol.DecodeCommand(packet.Payload)
+		if err != nil {
+			return nil
+		}
+		if !s.allowCommand(packet.From, cmd.Kind) {
+			// Past the kind's CommandRateLimits the command is dropped (and counted) before it reaches the room.
 			return nil
 		}
 		return room
@@ -782,7 +817,7 @@ func (s *Server) runJoinVerifications() {
 				// Do not echo verifier internals (expiry vs. signature) back to the client.
 				s.sendReject(res.peer, "登录被拒绝：账号凭证验证失败")
 			} else {
-				s.sendReject(res.peer, "登录被拒绝：账号已封禁（"+reason+"）")
+				s.rejectBanned(res.peer, reason)
 			}
 			continue
 		}
@@ -833,6 +868,7 @@ func (s *Server) admitJoin(peer netplay.PeerID, req protocol.Join, name, canon s
 		class:      req.Class,
 		gender:     req.Gender % 2,
 		appearance: req.Appearance.Normalize(),
+		locale:     protocol.JoinLocale(req),
 	}
 	s.mu.Unlock()
 
@@ -1351,6 +1387,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			seated[m] = struct{}{}
 			s.markSeated(m, roomID)
 			s.sendWelcome(m, roomID)
+			s.sendMOTDOnce(m)
 		})
 	}
 
@@ -1442,6 +1479,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 					case protocol.MsgChat:
 						if chat, err := protocol.DecodeChat(pkt.Payload); err == nil {
 							if out, ok := world.HandleChat(m, chat); ok {
+								s.logPlayerChat(out)
 								s.routeChat(world, m, members, out)
 							}
 						}
@@ -1476,6 +1514,20 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 			world.Step()
 			stepDone := time.Now()
 			room.Advance()
+			// Idle players past the AFK policy's KickAfter: take them out of the room and the world, write their saves, then disconnect them with the AFK reason.
+			for _, m := range world.StepAFK() {
+				if _, ok := seated[m]; !ok {
+					continue
+				}
+				s.Rooms.Leave(roomID, m)
+				removeSeated(m)
+				if err := world.FlushSaves(); err != nil {
+					s.cfg.Logf("server: room %d: saving AFK player %d before disconnecting it: %v", roomID, m, err)
+				}
+				s.afkKicks.Add(1)
+				s.sendRejectCode(m, protocol.JoinRejectAFK, sim.AFKKickReason)
+				_ = s.Host.Transport.Kick(m, sim.AFKKickReason)
+			}
 			if world.Tick()%metricsEvery == 0 {
 				world.PublishMetrics()
 			}

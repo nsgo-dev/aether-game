@@ -26,6 +26,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/gameserver"
@@ -67,6 +68,14 @@ func main() {
 	logLevel := flag.String("log-level", "info", "minimum log level: debug, info, warn or error")
 	logJSON := flag.Bool("log-json", false, "write logs as JSON lines instead of text")
 	idle := flag.Duration("idle", 2*time.Minute, "stop an empty room's encounter after this duration")
+	heartbeat := flag.Duration("heartbeat-timeout", defaultHeartbeatTimeout, "drop a WebSocket or UDP connection that answers no heartbeat ping for this long (3s..30s; the server pings every third of it)")
+	afkTimeout := flag.Duration("afk-timeout", sim.DefaultAFKFlagAfter, "flag a player idle this long as AFK: out of the group finders, no World Boss or PvP credit")
+	afkKick := flag.Duration("afk-kick-after", 0, "save and disconnect a player idle this long (0: 5 minutes after -afk-timeout)")
+	cheatStrikes := flag.Int("cheat-strikes", sim.DefaultEscalationPolicy().Strikes, "anti-cheat strikes within -cheat-window that kick a player")
+	cheatWindow := flag.Duration("cheat-window", sim.DefaultEscalationPolicy().Window, "window in which -cheat-strikes anti-cheat strikes escalate to a temporary kick")
+	cheatLockout := flag.Duration("cheat-lockout", sim.DefaultEscalationPolicy().Lockout, "how long a character kicked by the anti-cheat escalation may not log in")
+	minClient := flag.Int("min-client-version", int(protocol.MinProtocolVersion), fmt.Sprintf("oldest client protocol version accepted (this server speaks v%d; clients without a version field count as v%d)", protocol.ProtocolVersion, protocol.ProtocolVersionLegacy))
+	motdFile := flag.String("motd-file", "", "JSON file with the login message and version notes ({\"text\":{\"zh-CN\":…,\"en\":…},\"notes\":{…},\"version\":…}), applied at startup; POST /admin/motd edits it live")
 	flag.Parse()
 
 	level, err := parseLogLevel(*logLevel)
@@ -128,6 +137,14 @@ func main() {
 			IdleTimeout:      *idle,
 		},
 		shutdownCountdown: *shutdownCountdown,
+		heartbeatTimeout:  *heartbeat,
+		afkTimeout:        *afkTimeout,
+		afkKickAfter:      *afkKick,
+		cheatStrikes:      *cheatStrikes,
+		cheatWindow:       *cheatWindow,
+		cheatLockout:      *cheatLockout,
+		minClientVersion:  *minClient,
+		motdFile:          *motdFile,
 	}, logger)
 	if err != nil {
 		logger.Error("exit", "event", "server.exit", "err", err)
@@ -172,6 +189,19 @@ type runConfig struct {
 	shutdownCountdown time.Duration
 	// shutdownFlushTimeout bounds stopping the rooms and flushing every profile, social and sanction write after the countdown; zero uses defaultShutdownFlushTimeout.
 	shutdownFlushTimeout time.Duration
+	// heartbeatTimeout is the transports' idle timeout: a connection answering no heartbeat ping for this long is dropped (zero uses defaultHeartbeatTimeout).
+	heartbeatTimeout time.Duration
+	// afkTimeout and afkKickAfter are the AFK policy (zero uses the sim defaults, see configureOps).
+	afkTimeout   time.Duration
+	afkKickAfter time.Duration
+	// cheatStrikes, cheatWindow and cheatLockout are the anti-cheat escalation policy (zero uses the sim defaults).
+	cheatStrikes int
+	cheatWindow  time.Duration
+	cheatLockout time.Duration
+	// minClientVersion is the oldest client protocol version accepted (zero uses protocol.MinProtocolVersion).
+	minClientVersion int
+	// motdFile is a JSON message of the day applied at startup.
+	motdFile string
 }
 
 // defaultReadyStall bounds a healthy Host loop's gap between transport drains and every room loop's gap between ticks; both normally run every few milliseconds (a 30 Hz room every 33 ms).
@@ -298,7 +328,7 @@ func validateConfig(rc runConfig) error {
 	if strings.TrimSpace(rc.backupDir) != "" && rc.backupKeep < 1 {
 		return errors.New("-backup-keep must be at least 1")
 	}
-	return nil
+	return validateOps(rc)
 }
 
 func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
@@ -380,7 +410,13 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 		rc.serverCfg.Chat = server.NewChatHub()
 	}
 
-	netAuth := netplay.Auth{}
+	// The transports ping every connection (WebSocket ping frames, UDP keepalives) every third of the heartbeat timeout and drop one that stays silent for the whole timeout, so a half-open connection is noticed within it.
+	heartbeat := rc.heartbeatTimeout
+	if heartbeat <= 0 {
+		heartbeat = defaultHeartbeatTimeout
+	}
+	netAuth := netplay.Auth{IdleTimeout: heartbeat}
+	rc.serverCfg.MinClientVersion = uint16(rc.minClientVersion)
 	if rc.tokenPrefix != "" {
 		netAuth.Verify = func(_ netplay.PeerID, token []byte) error {
 			if !strings.HasPrefix(string(token), rc.tokenPrefix) {
@@ -408,8 +444,14 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 		if kind == 1 {
 			what = "mute"
 		}
+		if kind == 0 && sim.IsCheatLockout(reason) {
+			what = "cheat_kick"
+		}
 		logger.Info("sanction applied", "event", "sanction."+what, "player", target, "reason", reason)
 	})
+	if err := configureOps(rc, opsHub, rawStore); err != nil {
+		return err
+	}
 	// Load the shared guilds, Auction House and friend registry up front (instead of on the first room's tick) and build the first leaderboards.
 	social := opsHub.Social()
 	if rc.serverCfg.Store != nil {
@@ -529,7 +571,8 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 		}
 	}
 	if rc.authAddr != "" {
-		addr, err := serveHTTP(rc.authAddr, tlsCfg, svc.Handler(), logger, "account API", &closers)
+		handler := accountMux(svc.Handler(), motdHandler(opsHub, rc.allowedOrigins, rc.serverCfg.MinClientVersion))
+		addr, err := serveHTTP(rc.authAddr, tlsCfg, handler, logger, "account API", &closers)
 		if err != nil {
 			closeAll()
 			return err

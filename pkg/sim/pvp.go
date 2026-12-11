@@ -304,6 +304,13 @@ func (w *World) finishPvPFight(f *pvpFight, winner int) {
 			if p.profile == nil {
 				continue
 			}
+			if p.ac.afk {
+				// A player flagged away from keyboard (StepAFK) earns no rating, honor, gold or reputation from the fight.
+				notice := "你处于暂离状态，本场 PvP 不计奖励"
+				w.markProfileDirty(p.peerID, notice)
+				w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "荣耀殿堂", Text: notice, System: true})
+				continue
+			}
 			won := t == winner
 			_, honor, summary := p.profile.RecordPvPResultAt(w.now(), f.kind, won, f.avgRating(1-t), w.pvpTeamLabel(f, 1-t))
 			// Faction reputation follows the same daily reward cap as honor, so capped fights cannot farm it.

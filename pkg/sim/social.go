@@ -904,6 +904,15 @@ func (w *World) runSocialCmd(p *playerState, c protocol.SocialCmd) (string, erro
 	hub := w.social()
 	prof := p.profile
 	switch c.Op {
+	case protocol.SocialOpReport:
+		if c.A > 0xFF {
+			return "", fmt.Errorf("举报失败：%w", ErrReportCategory)
+		}
+		rp, err := w.ensureOpsHub().SubmitReport(p.name, c.Name, uint8(c.A), c.Text)
+		if err != nil {
+			return "", fmt.Errorf("举报失败：%w", err)
+		}
+		return fmt.Sprintf("已受理举报 #%d：%s（%s），运营团队将核查其最近的聊天记录", rp.ID, rp.Target, reportCategoryLabel(rp.Category)), nil
 	case protocol.SocialOpFriendRequest:
 		name, accepted, err := hub.RequestFriend(p.name, c.Name, c.Text)
 		if err != nil {
@@ -1225,6 +1234,7 @@ func (w *World) handleSocialChat(p *playerState, text, lower string) (reply stri
 		if _, err := hub.GuildChat(p.name, body); err != nil {
 			return "公会频道：" + err.Error(), true
 		}
+		w.ensureOpsHub().LogChat(p.name, "guild", "", body)
 		return "", true
 	case strings.HasPrefix(lower, "/guild create "):
 		args := strings.Fields(argAfter("/guild create "))

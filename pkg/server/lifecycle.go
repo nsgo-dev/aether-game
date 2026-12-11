@@ -277,7 +277,7 @@ func (h *latencyHistogram) cumulative(bounds []time.Duration) ([]uint64, uint64)
 func OpsCollector(hub *sim.LiveOpsHub, servers ...*Server) func(io.Writer) {
 	return func(w io.Writer) {
 		players, queued := 0, 0
-		var snapBytes, tickSum uint64
+		var snapBytes, tickSum, inputDrops, cmdDrops, afkKicks uint64
 		var tickTotal uint64
 		buckets := make([]uint64, len(tickHistogramBounds))
 		for _, s := range servers {
@@ -287,6 +287,9 @@ func OpsCollector(hub *sim.LiveOpsHub, servers ...*Server) func(io.Writer) {
 			players += s.PlayersOnline()
 			queued += s.InstanceQueueLen()
 			snapBytes += s.SnapshotBytesSent()
+			inputDrops += s.InputPacketsDropped()
+			cmdDrops += s.CommandPacketsDropped()
+			afkKicks += s.AFKKicks()
 			counts, total := s.tickHist.cumulative(tickHistogramBounds)
 			for i, c := range counts {
 				buckets[i] += c
@@ -307,12 +310,22 @@ func OpsCollector(hub *sim.LiveOpsHub, servers ...*Server) func(io.Writer) {
 		fmt.Fprintf(w, "aether_room_tick_duration_seconds_sum %g\naether_room_tick_duration_seconds_count %d\n", time.Duration(tickSum).Seconds(), tickTotal)
 		fmt.Fprintf(w, "# HELP aether_instance_queue_waiting Parties waiting for a free dungeon/raid instance room (-max-instance-rooms).\n")
 		fmt.Fprintf(w, "# TYPE aether_instance_queue_waiting gauge\naether_instance_queue_waiting %d\n", queued)
+		fmt.Fprintf(w, "# HELP aether_input_packets_dropped_total Input packets dropped by the per-connection rate limit (more than %d x the tick rate).\n", InputRateFactor)
+		fmt.Fprintf(w, "# TYPE aether_input_packets_dropped_total counter\naether_input_packets_dropped_total %d\n", inputDrops)
+		fmt.Fprintf(w, "# HELP aether_command_packets_dropped_total Command packets dropped by the per-command-kind flood limits.\n")
+		fmt.Fprintf(w, "# TYPE aether_command_packets_dropped_total counter\naether_command_packets_dropped_total %d\n", cmdDrops)
+		fmt.Fprintf(w, "# HELP aether_afk_kicks_total Characters saved and disconnected for idling past the AFK policy.\n")
+		fmt.Fprintf(w, "# TYPE aether_afk_kicks_total counter\naether_afk_kicks_total %d\n", afkKicks)
 		if hub == nil {
 			return
 		}
 		gold, holders := hub.GoldInCirculation()
 		fmt.Fprintf(w, "# HELP aether_anticheat_flags_total Anti-cheat violations flagged on players.\n")
 		fmt.Fprintf(w, "# TYPE aether_anticheat_flags_total counter\naether_anticheat_flags_total %d\n", hub.AntiCheatFlags())
+		fmt.Fprintf(w, "# HELP aether_anticheat_kicks_total Repeated anti-cheat violations escalated to a temporary kick and lockout.\n")
+		fmt.Fprintf(w, "# TYPE aether_anticheat_kicks_total counter\naether_anticheat_kicks_total %d\n", hub.CheatKicks())
+		fmt.Fprintf(w, "# HELP aether_reports_open Player reports waiting for a moderator (newest %d kept in memory).\n", sim.MaxReportsInMemory)
+		fmt.Fprintf(w, "# TYPE aether_reports_open gauge\naether_reports_open %d\n", hub.OpenReports())
 		fmt.Fprintf(w, "# HELP aether_gold_in_circulation Gold (bag and bank) held by the characters currently online, sampled once per second per room.\n")
 		fmt.Fprintf(w, "# TYPE aether_gold_in_circulation gauge\naether_gold_in_circulation %d\n", gold)
 		fmt.Fprintf(w, "# HELP aether_gold_holders Online characters covered by aether_gold_in_circulation.\n")

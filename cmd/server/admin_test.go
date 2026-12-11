@@ -18,6 +18,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 )
@@ -300,7 +301,9 @@ func TestAdminLookupMailReportsStatsAndAnnounce(t *testing.T) {
 		}
 	}
 
-	f.hub.SubmitReport("Hero", "Griefer", "spam")
+	if _, err := f.hub.SubmitReport("Hero", "Griefer", protocol.ReportCategoryChat, "spam"); err != nil {
+		t.Fatal(err)
+	}
 	if code, out := f.call(http.MethodGet, "/admin/reports", ""); code != http.StatusOK || out["count"] != float64(1) {
 		t.Fatalf("reports = %d %v", code, out)
 	}
