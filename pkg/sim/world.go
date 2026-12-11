@@ -2198,7 +2198,7 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 	} else if w.boss.meleeCooldown == 0 {
 		w.damagePlayerFrom(target, t.MeleeDamage, w.boss.x, w.boss.z, "Boss Melee")
 		meleeSec := t.MeleeP1Sec
-		if w.boss.phase == 2 {
+		if w.boss.phase >= 2 {
 			meleeSec = t.MeleeP2Sec
 		}
 		if w.boss.sheet.HasTag("status.debuff.frostbite") {

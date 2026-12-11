@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
@@ -180,4 +181,78 @@ func TestPhaseTwoCrystalsKeepLiveCoresAndUniqueIDs(t *testing.T) {
 	if !detonated || core.sheet.Value("health") > 0 {
 		t.Fatal("a core alive at the phase-2 threshold must still detonate")
 	}
+}
+
+// Phase 3 keeps the faster phase-2 melee swing.
+func TestPhaseThreeBossMeleeKeepsPhaseTwoSpeed(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 0, data.DiffHeroic, 0)
+	tank := ps[0]
+	clearAdds(w, isVanguard)
+	w.boss.phase = 3
+	w.boss.abilityCooldown = 1 << 20
+	w.boss.meleeCooldown = 0
+	tank.x, tank.z = w.boss.x, w.boss.z+1.5
+	tank.threat = 100
+	w.stepBoss(w.sortedPeerIDs(), addTestDT)
+	if want := w.secToTicks(w.bossTuning().MeleeP2Sec); w.boss.meleeCooldown != want {
+		t.Fatalf("phase-3 melee cooldown %d ticks, want the phase-2 %d", w.boss.meleeCooldown, want)
+	}
+}
+
+// Pet, beast and summon hits obey the crystal shield like the owner's own attacks.
+func TestPetDamageToBossHalvedByCrystalShield(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 1, data.DiffNormal, 2)
+	owner := ps[0]
+	lose := func() float64 {
+		before := w.boss.sheet.Value("health")
+		if _, _, hit := w.applyPetDamageToTarget(owner, BossEntityID, 100, "测试宠物", owner.x, owner.z, protocol.ElementNone); !hit {
+			t.Fatal("pet hit should land on the boss")
+		}
+		return before - w.boss.sheet.Value("health")
+	}
+	if got := lose(); got != 100 && got != 150 {
+		t.Fatalf("unshielded pet hit took %.0f, want 100 (150 on crit)", got)
+	}
+	w.spawnEncounterAdds(w.currentEncounter())
+	if !w.hasAliveAdds() {
+		t.Fatal("expected shielding crystals")
+	}
+	if got := lose(); got != 50 && got != 75 {
+		t.Fatalf("shielded pet hit took %.0f, want 50 (75 on crit)", got)
+	}
+}
+
+// The Healing Totem pulses only the owner's group: a party member in range is healed, a stranger and a duel opponent standing in range are not, even when the opponent is in the owner's party.
+func TestHealingTotemHealsOnlyTheOwnersGroup(t *testing.T) {
+	w, ps := newEncounterTestWorld(t, 0, data.DiffNormal, 1, 0, 0, 2)
+	owner, friend, stranger, rival := ps[0], ps[1], ps[2], ps[3]
+	w.returnToHub()
+	for i, p := range ps {
+		w.teleportPlayer(p, 60+float32(i), 60, "test")
+	}
+	member := func(p *playerState) progression.PartyMemberRecord {
+		return progression.PartyMemberRecord{Name: p.name, Class: p.classIdx, Human: true}
+	}
+	owner.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{member(friend), member(rival)}}
+	friend.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{member(owner)}}
+	rival.profile.Party = progression.PartyState{Active: true, Members: []progression.PartyMemberRecord{member(owner)}}
+	w.HandleChat(owner.peerID, protocol.ChatMessage{Text: "/duel " + rival.name})
+	w.ApplyCommand(rival.peerID, protocol.Command{Kind: protocol.CmdRealmAction, Arg: protocol.RealmActDuelAccept})
+	if owner.soc.fight == nil || rival.soc.fight != owner.soc.fight {
+		t.Fatal("the duel should start")
+	}
+	for _, p := range ps {
+		_ = p.sheet.SetBase("health", p.maxHealth/2)
+	}
+	before := []float64{hp(owner), hp(friend), hp(stranger), hp(rival)}
+	w.castCombatSummon(owner, 2)
+	owner.pets.summons[0].x, owner.pets.summons[0].z = owner.x, owner.z
+	for range w.secToTicks(1) {
+		w.stepPetsAndSummons(w.sortedPeerIDs(), addTestDT)
+	}
+	if hp(owner) <= before[0] || hp(friend) <= before[1] {
+		t.Fatalf("the totem should heal its owner and party member: owner %.0f->%.0f friend %.0f->%.0f", before[0], hp(owner), before[1], hp(friend))
+	}
+	expectUntouched(t, stranger, before[2])
+	expectUntouched(t, rival, before[3])
 }

@@ -94,6 +94,17 @@ func (w *World) addCombatThreat(p *playerState, amount float64) {
 	}
 }
 
+// applyTargetDamageModifiers applies the target-side modifiers every hit on a boss or add obeys, without crit or variance: the 0.5x crystal shield on the boss while a shieldsBoss add lives, and the target's damage_taken stat (boss-exposed +30%, sunder-armor +10%/stack, taunt-fixate +5%).
+func (w *World) applyTargetDamageModifiers(targetSheet *stats.Sheet, hittingBoss bool, dmg float64) float64 {
+	if hittingBoss && w.hasAliveAdds() {
+		dmg *= 0.50
+	}
+	if dt := targetSheet.Value("damage_taken"); dt > 0 {
+		dmg *= dt
+	}
+	return dmg
+}
+
 // applyScaledDamage executes the unified authoritative damage formula:
 // base * damageMultiplier * rankMult * comboMult * targetVuln * variance * crit,
 // records CritHits/TotalHits telemetry, applies target HP delta, and adds damage-proportional threat.
@@ -115,14 +126,7 @@ func (w *World) applyScaledDamage(
 	}
 	dmg := baseRaw * mult
 
-	// Target defensive & vulnerability modifiers.
-	if hittingBoss && w.hasAliveAdds() {
-		dmg *= 0.50
-	}
-	// Apply target damage_taken stat (boss-exposed +30%, sunder-armor +10%/stack, taunt-fixate +5%).
-	if dt := targetSheet.Value("damage_taken"); dt > 0 {
-		dmg *= dt
-	}
+	dmg = w.applyTargetDamageModifiers(targetSheet, hittingBoss, dmg)
 
 	// Deterministic ±6% combat variance so hits feel organic rather than static constants.
 	varRoll := 0.94 + float64(w.nextRoll(121))/1000.0
@@ -258,7 +262,7 @@ func (w *World) applyCDRToAbility(p *playerState, abilityID string) {
 			}
 			st.Abilities[i].Cooldown = scaled
 			_ = p.caster.Restore(&st)
-	p.hasActiveCD = true
+			p.hasActiveCD = true
 			return
 		}
 	}
