@@ -178,7 +178,14 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	if (mat.uv_scroll.z == 2.0 && in.uv.x > 1.0) {
 		let tile = floor(in.uv.x / 64.0);
 		let coord = vec2<f32>(in.uv.x - (tile + 0.5)*64.0, in.uv.y);
-		let painted = surface(coord, vec2<f32>(tile % 4.0, floor(tile / 4.0)), 4.0, du, dv);
+		let cell = vec2<f32>(tile % 4.0, floor(tile / 4.0));
+		var painted = surface(coord, cell, 4.0, du, dv);
+		let detail = 1.0 - smoothstep(0.004, 0.021, max(length(du),length(dv)));
+		if (detail > 0.0 && tile!=8.0) {
+			let relief = surface(coord + vec2<f32>(0.002,0.004),cell,4.0,du,dv);
+			let bevel = clamp(dot(painted-relief,vec3<f32>(0.27,0.56,0.17)),-0.24,0.24);
+			painted *= 1.0 + detail*bevel*1.21;
+		}
 		var finish = painted * 0.88 + vec3<f32>(0.035,0.037,0.051);
 		if (tile==1.0) {finish=painted*0.85+vec3<f32>(0.092,0.041,0.028);}
 		if (tile==2.0) {finish=mix(painted,vec3<f32>(0.97,0.92,0.84),0.64);}
@@ -186,7 +193,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		if (tile==9.0) {finish=painted*0.77+vec3<f32>(0.139,0.15,0.168);}
 		texel = vec4<f32>(finish, 1.0);
 	}
-	let terrain_uv = (in.world_pos.xz + 0.41*sin(in.world_pos.zx*.63)) / 8.0;
+	let terrain_uv = (in.world_pos.xz + 0.27*sin(in.world_pos.zx*.63)) / 6.7;
 	let dx = dpdx(terrain_uv);
 	let dz = dpdy(terrain_uv);
 	if (mat.uv_scroll.z == 3.0) {
@@ -262,7 +269,21 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 			bio_rgb=mix(bio_rgb,paving,road*.72);
 		}
 		if (path>0.0) {bio_rgb=mix(bio_rgb,surface(terrain_uv*2.0,vec2<f32>(1,1),3.0,dx*2.0,dz*2.0)+0.16,path*.75);}
-		albedo = vec4<f32>(bio_rgb*.83 + vec3<f32>(.055,.061,.068), albedo.a);
+		// Break up large mirrored repeats with a rotated, finer pass of the local surface.
+		let close = 1.0-smoothstep(8.0,36.0,distance(camera.eye.xyz,in.world_pos));
+		if (close>0.0) {
+			let small = mat2x2<f32>(vec2<f32>(2.80,-1.49),vec2<f32>(1.49,2.80));
+			var tile = vec2<f32>(0,0);
+			var coverage = wg;
+			if (ww>.5) { tile = vec2<f32>(2,2); coverage = ww; }
+			if (snow>.5) { tile = vec2<f32>(1,0); coverage = snow; }
+			if (wa>.5) { tile = vec2<f32>(2,0); coverage = wa; }
+			if (garden>.5) { tile = vec2<f32>(0,1); coverage = garden; } else { coverage *= 1.0-garden; }
+			if (road>.5) { tile = vec2<f32>(2,1); coverage = road; } else { coverage *= 1.0-road; }
+			let fine = surface(small*terrain_uv + vec2<f32>(.31,.19),tile,3.0,small*dx,small*dz);
+			bio_rgb = mix(bio_rgb, fine, close*.25*(1.0-slope)*smoothstep(.5,.88,coverage));
+		}
+		albedo = vec4<f32>(bio_rgb*.86 + vec3<f32>(.046,.051,.059), albedo.a);
 		shadow_tint = mat.shadow_color.rgb * wg + vec3<f32>(0.54, 0.66, 0.88) * snow + vec3<f32>(0.56, 0.36, 0.32) * wa + vec3<f32>(0.34, 0.58, 0.64) * ww;
 	}
 

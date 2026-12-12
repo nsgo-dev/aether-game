@@ -25,6 +25,9 @@ from field import (
     oval,
     profile,
     shaft,
+    sweep,
+    hoop,
+    radial,
 )
 
 RED, TILE, WHITE, LAPIS, COBALT = "d63423 223a4b fffcee 193977 2364d1".split()
@@ -107,6 +110,22 @@ def water_town():
                 box(x + side * 0.14, 1.74 + 0.46 * k, z, 0.06, 0.057, 1.19, BARK)
         for j in range(5):
             box(side * 2.02, 0.94, 2.84 + j * 0.04, 1.84, 0.11, 0.07, BARK)
+    for sign in SIDES:
+        x = sign * 1.82
+        for j in range(-2, 3):
+            box(x + j * 0.205, 2.17, 2.688, 0.037, 1.34, 0.052, BARK)
+        for j in range(-1, 2):
+            box(x, 2.17 + j * 0.43, 2.692, 1.13, 0.037, 0.046, BARK)
+        for j in range(4):
+            xx = x + (j - 1.5) * 0.246
+            shaft((xx - 0.123, 2.61, 2.71), (xx, 2.8, 2.71), 0.021, 0.021, GOLD, 4)
+            shaft((xx, 2.8, 2.71), (xx + 0.123, 2.61, 2.71), 0.021, 0.021, GOLD, 4)
+        box(sign * 0.41, 0.57, 2.727, 0.695, 0.82, 0.08, OAK)
+        jewel((sign * 0.12, 0.85, 2.838), (sign * 0.12, 1.12, 2.838), 0.099, GOLD, 6)
+        for k in range(7):
+            post(sign * 1.22, 3.1, 2.648 + k * 0.087, 0.018, 0.354 - 0.011 * (k - 3) ** 2, "ffb43b", 12)
+    for j in range(3):
+        box(0, 0.15 - j * 0.065, 2.93 + j * 0.205, 2.14 + j * 0.17, 0.12, 0.28, STONE)
     export("canal_house")
 
     box(0, 0.12, 0, 6, 0.38, 5.1, STONE)
@@ -139,6 +158,11 @@ def water_town():
             shaft((0.69 * cos(a), 0.38 + 0.94 * sin(a), z), (0.69 * cos(b), 0.38 + 0.94 * sin(b), z), 0.047, 0.047, BARK, 5)
         shaft((0.69 * cos(a), 0.38 + 0.94 * sin(a), -1.31), (0.69 * cos(a), 0.38 + 0.94 * sin(a), 0.29), 0.18, 0.18, HONEY, 6)
     shaft((-0.9, 1.2, 1.25), (0.84, -0.12, 2.23), 0.046, 0.066, BRONZE, 6)
+    post(-0.47, 1.27, 0.22, 1.68, 0.055, BARK)
+    box(-0.25, 1.88, 1.27, 0.61, 0.073, 0.074, BRONZE)
+    lantern(0.01, 1.19, 1.27)
+    for k in range(5):
+        box(0, 0.36, 0.58 + 0.22 * k, 1.28, 0.053, 0.184, OAK)
     export("river_punt")
 
 
@@ -266,6 +290,19 @@ def fjord():
         box(0, 0.1, d + 0.87, 2.98, 0.24, 1.85, OAK)
         box(0, 3.01, d + 0.87, 3.32, 0.24, 1.93, BARK)
         box(0, 3.18, d + 0.87, 3.36, 0.16, 1.98, FROST)
+        for side in SIDES:
+            for k in range(6):
+                y = 0.82 + 0.49 * k
+                shaft((side * w, y, d - 0.27), (side * w, y, d + 0.28), 0.19, 0.19, BRONZE, 9)
+                shaft((side * w, y, d + 0.28), (side * w, y, d + 0.31), 0.15, 0.15, SHADE, 9)
+            for j in SIDES:
+                shaft((side * 1.28, 2.13, d + 1.4), (side * 1.28 + j * 0.51, 2.91, d + 1.4), 0.078, 0.078, OAK, 6)
+            for k in range(4):
+                z = d + 1.64 - k * 0.44
+                box(side * 0.66, 3.33, z, 1.31, 0.143, 0.401, FROST)
+            for k in range(7):
+                y = 0.45 + 0.37 * k
+                box(side * 0.417, y, d + 0.258, 0.087, 0.098, 0.057, GOLD)
         export("timber_hall" if large else "red_cabin")
 
     shaft((0, -0.6, 0), (0, 8.81, 0), 0.34, 0.052, BARK, 10)
@@ -319,6 +356,11 @@ def desert():
     for y, r, c in [(0.31, 0.9, SHADE), (1, 0.62, LAPIS), (1.26, 0.61, JADE), (4.38, 0.56, CLAY), (5.54, 1, LAPIS), (5.88, 1.05, GOLD)]:
         post(0, 0, y, 0.22, r, c, 12)
     box(0, 6.28, 0, 2.12, 0.25, 2.12, SHADE)
+    for i in range(16):
+        a = tau * i / 16
+        shaft(radial(a, 0.584, 1.54), radial(a, 0.523, 4.31), 0.041, 0.034, SHADE, 6)
+        blade(radial(a, 0.58, 4.59), radial(a, 1.05, 5.62), 0.136, JADE if i % 2 else LAPIS, radial(a, 1, 0), 0.061)
+        jewel(radial(a, 0.612, 1.51), radial(a, 0.635, 1.99), 0.071, GOLD, 5)
     export("lotus_column")
 
     for i in range(13):
@@ -365,6 +407,26 @@ def coast():
             box(-2.67, 4.46, 0, 0.14, 0.12, 4.8, COBALT)
         for i in range(3):
             box(0, 0.12 * i, 3.14 - 0.22 * i, 2.25 - 0.21 * i, 0.2, 0.44, MARBLE)
+        for sign in SIDES:
+            box(sign * 0.785, 1.18, 2.61, 0.16, 2.23, 0.29, MARBLE)
+            box(sign * 0.785, 2.21, 2.63, 0.27, 0.17, 0.34, WHITE)
+            box(sign * 0.29, 1.37, 2.729, 0.41, 0.81, 0.066, LAPIS)
+            box(sign * 0.29, 0.612, 2.729, 0.41, 0.48, 0.066, LAPIS)
+            jewel((sign * 0.109, 1.02, 2.81), (sign * 0.109, 1.26, 2.81), 0.085, GOLD, 6)
+            for j in SIDES:
+                x = sign * 1.77 + j * 0.64
+                box(x, 1.89, 2.676, 0.26, 1.46, 0.084, COBALT)
+                for k in range(7):
+                    box(x, 1.36 + 0.18 * k, 2.737, 0.225, 0.053, 0.073, LAPIS)
+        for j in range(15):
+            a, b = j * tau / 30, (j + 1) * tau / 30
+            loft(
+                [
+                    [(r * cos(t), 2.21 + r * sin(t), z) for r, z in [(0.691, 2.49), (0.89, 2.49), (0.89, 2.76), (0.691, 2.76)]]
+                    for t in (a + 0.006, b - 0.006)
+                ],
+                WHITE if j % 2 else MARBLE,
+            )
         export("azure_dome" if dome else "white_villa")
 
     band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
@@ -495,6 +557,165 @@ def streets():
     export("souk")
 
 
+def street_life():
+    # Bamboo ribs, pleated silk and a tea service under a paper parasol.
+    post(0, 0, -0.42, 3.45, 0.061, BARK, 10)
+    for i in range(24):
+        a, b = tau * i / 24, tau * (i + 1) / 24
+        loft(
+            [
+                [radial(t, r, h + offset) for t, offset in [(a, 0), (b, 0), (b, -0.026), (a, -0.026)]]
+                for r, h in [(0.09, 3.17), (0.93, 2.91), (1.78, 2.47)]
+            ],
+            "df4731" if i % 4 else "ffab59",
+        )
+        shaft(radial(a, 0.061, 3.171), radial(a, 0.93, 2.923), 0.018, 0.015, GOLD, 5)
+        shaft(radial(a, 0.93, 2.923), radial(a, 1.81, 2.46), 0.014, 0.022, BRONZE, 5)
+        if i % 3 == 0:
+            shaft((0, 1.92, 0), radial(a, 1.13, 2.76), 0.031, 0.023, OAK, 5)
+            jewel(radial(a, 1.76, 2.11), radial(a, 1.76, 2.49), 0.069, GOLD, 5)
+    band(3.13, 0.28, 0.143, 0.036, GOLD, 9)
+    for side in SIDES:
+        for j in SIDES:
+            box(side * 0.82, 0.43, 0.47 + j * 0.29, 0.088, 1.02, 0.088, BARK)
+        box(side * 0.82, 0.347, 0.47, 0.074, 0.1, 0.79, OAK)
+    box(0, 0.94, 0.47, 2.02, 0.12, 0.89, BARK)
+    for i in range(5):
+        x = -0.65 + 0.29 * i
+        profile((x, 0.99, 0.68), (x, 1.18, 0.68), [(0, 0.054), (0.9, 0.11), (1, 0.109)], WHITE, 9)
+        post(x, 0.68, 1.175, 0.009, 0.091, "653c20", 9)
+    oval((0.59, 1.19, 0.24), (0.255, 0.212, 0.233), SEA, 9)
+    hoop((0.853, 1.21, 0.24), (0, 0, 1), 0.145, 0.024, GOLD, 12, 5)
+    shaft((0.48, 1.18, 0.24), (0.19, 1.39, 0.24), 0.092, 0.046, SEA, 7)
+    post(0.59, 0.24, 1.36, 0.05, 0.15, GOLD, 9)
+    export("tea_stand")
+
+    # Votive plaques hung from two crossbeams with red cord.
+    for side in SIDES:
+        post(1.36 * side, 0, -0.49, 2.92, 0.112, RED)
+        post(1.36 * side, 0, -0.28, 0.65, 0.189, STONE)
+        box(0, 2.42, 0.39 * side, 3.51, 0.123, 0.15, RED)
+    tiers(0, 0, [(2.41, 1.82, 0.62), (2.51, 1.82, 0.62), (2.91, 1.46, 0.039)], TILE)
+    box(0, 2.92, 0, 3.35, 0.13, 0.148, BRONZE)
+    for j in range(3):
+        y = 2.18 - 0.559 * j
+        box(0, y, 0, 2.82, 0.068, 0.127, OAK)
+        for i in range(7):
+            x = (i - 3) * 0.343
+            h = y - 0.16 - 0.047 * cos(j + i * 4)
+            for side in SIDES:
+                shaft((x, y, 0.056), (x + 0.103 * side, h, 0.123), 0.014, 0.014, RED, 4)
+            tiers(x, 0.122, [(h - 0.277, 0.151, 0.036), (h - 0.062, 0.151, 0.036), (h, 0.032, 0.036)], HONEY if (j + i) % 2 else SHADE)
+            jewel((x, h - 0.244, 0.17), (x, h - 0.061, 0.17), 0.066, RED if i % 3 else WHITE, 4)
+    export("ema_rack")
+
+    # Bent runners, braces, bark, pale end grain and a rope cinch.
+    for side in SIDES:
+        z = 0.44 * side
+        sweep(
+            BARK,
+            [(-1.54, 0.09, z), (0.89, 0.09, z), (1.36, 0.22, z), (1.58, 0.47, z), (1.58, 0.71, z), (1.41, 0.79, z)],
+            radius=0.084,
+            segments=7,
+        )
+        for x in [-0.99, -0.22, 0.59]:
+            box(x, 0.32, z, 0.116, 0.5, 0.14, OAK)
+    for i in range(9):
+        box(-1.22 + i * 0.26, 0.563, 0, 0.234, 0.11, 1.24, OAK)
+    for i in range(3):
+        for j in range(4 - i):
+            y, z = 0.748 + i * 0.258, (j - (3 - i) / 2) * 0.303
+            r = 0.145 + 0.013 * sin(i + j)
+            shaft((-1.32, y, z), (0.94, y, z), r, r, BRONZE, 9)
+            shaft((0.939, y, z), (0.96, y, z), r * 0.9, r * 0.9, SHADE, 9)
+            shaft((-1.35, y, z), (-1.31, y, z), r * 0.9, r * 0.9, SHADE, 9)
+    for x in (-0.82, 0.41):
+        sweep(
+            HONEY,
+            [(x, 0.46, -0.63), (x, 0.76, -0.63), (x, 1.44, -0.19), (x, 1.44, 0.19), (x, 0.76, 0.63), (x, 0.46, 0.63)],
+            radius=0.033,
+            segments=6,
+        )
+    export("firewood_sled")
+
+    # Glazed amphorae of different heights and turned handles.
+    for x, z, h, c in [(-0.397, -0.11, 1.24, CLAY), (0.29, 0, 0.91, SEA), (-0.11, 0.47, 0.55, HONEY)]:
+        profile(
+            (x, -0.04, z),
+            (x, h, z),
+            [
+                (0, 0.151 * h),
+                (0.08, 0.14 * h),
+                (0.49, 0.282 * h),
+                (0.65, 0.279 * h),
+                (0.81, 0.119 * h),
+                (0.96, 0.117 * h),
+                (1, 0.156 * h),
+            ],
+            c,
+            14,
+        )
+        for y, r, col in [(0.47, 0.292, GOLD), (0.59, 0.291, LAPIS), (0.979, 0.166, GOLD)]:
+            post(x, z, y * h, 0.046 * h, r * h, col, 14)
+        post(x, z, h * 1.027, 0.005, 0.104 * h, INK, 12)
+        for j in SIDES:
+            sweep(
+                c,
+                [(x + j * u * h, y * h, z) for u, y in [(0.111, 0.91), (0.23, 0.95), (0.32, 0.89), (0.33, 0.77), (0.27, 0.62)]],
+                radius=h * 0.029,
+                segments=6,
+            )
+    export("amphorae")
+
+    for sign in SIDES:
+        for z in SIDES:
+            post(sign * 1.81, z, -0.59, 3.66, 0.096, WHITE)
+            post(sign * 1.81, z, 2.78, 0.129, 0.17, COBALT)
+        box(0, 3.05, sign, 4.27, 0.164, 0.18, COBALT)
+        box(sign * 1.81, 3.08, 0, 0.21, 0.19, 2.39, WHITE)
+    for i in range(13):
+        x = (i - 6) * 0.317
+        box(x, 3.19, 0, 0.143, 0.172, 2.71, WHITE)
+        if i % 2 == 0:
+            box(x, 3.15, 1.31, 0.153, 0.107, 0.124, COBALT)
+        loft(
+            [
+                [(x + u, 3.21 - 0.37 * cos(z * 1.24) + v, z) for u, v in [(-0.16, 0), (0.16, 0), (0.16, 0.034), (-0.16, 0.034)]]
+                for z in (-1.28, -0.68, 0, 0.68, 1.28)
+            ],
+            COBALT if i % 3 == 0 else SNOW,
+        )
+    for sign in SIDES:
+        for j in range(5):
+            box(1.28 * sign, 0.56, -0.68 + j * 0.31, 0.713, 0.097, 0.29, OAK)
+        for x in SIDES:
+            box(sign * 1.28, 0.27, x * 0.58, 0.61, 0.59, 0.128, WHITE)
+    export("pergola")
+
+    # Bowed garland of paper lanterns suspended along a full six-metre span.
+    for side in SIDES:
+        post(3 * side, 0, -0.53, 4.66, 0.081, BARK)
+        for y in (0.1, 3.92, 4.12):
+            post(3 * side, 0, y, 0.107, 0.121, GOLD)
+    height, sag = 4.047, 0.567
+    sweep(BRONZE, [(-3, height, 0), (3, height, 0)], sag=sag, radius=0.029, segments=5)
+    for j in range(-3, 4):
+        x = j * 0.79
+        y = height - sag * (1 - (x / 3) ** 2)
+        post(x, 0, y - 0.25, 0.25, 0.019, INK)
+        profile(
+            (x, y - 0.81, 0),
+            (x, y - 0.22, 0),
+            [(0, 0.129), (0.21, 0.218), (0.5, 0.239), (0.8, 0.208), (1, 0.128)],
+            "ff6232" if j % 2 else LIGHT,
+            10,
+        )
+        for dy, r in [(-0.83, 0.133), (-0.51, 0.244), (-0.25, 0.154)]:
+            post(x, 0, y + dy, 0.037, r, GOLD, 10)
+        post(x, 0, y - 1.05, 0.23, 0.033, RED)
+    export("lantern_rope")
+
+
 def paving():
     for name, dark, light, edge in [
         ("slate_walk", SLATE, PEARL, INK),
@@ -519,4 +740,5 @@ if __name__ == "__main__":
     coast()
     quayside()
     streets()
+    street_life()
     paving()
