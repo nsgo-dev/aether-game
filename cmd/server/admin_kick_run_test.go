@@ -176,13 +176,13 @@ func TestRunAdminKickDropsAConnectedPlayerAndAuditsIt(t *testing.T) {
 		t.Fatalf("POST /admin/kick = %d %v", code, out)
 	}
 
-	// The connection drops with the kick close code; the server also told the client why.
+	// The connection drops with the kick close code; the server also told the client why. The client only reads while it waits: the server closes the socket right after its close frame, and input it had not read yet makes Windows reset the connection and drop that frame (https://github.com/nsgo-dev/nsgo-game/issues/3939).
 	deadline := time.Now().Add(10 * time.Second)
 	for tr.State() == netplay.ConnOpen {
 		if time.Now().After(deadline) {
 			t.Fatal("the kicked player's WebSocket stayed open")
 		}
-		_ = sess.Step(protocol.Input{})
+		sess.Poll()
 		time.Sleep(5 * time.Millisecond)
 	}
 	if err := sess.Step(protocol.Input{}); err == nil {

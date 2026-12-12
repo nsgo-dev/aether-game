@@ -159,6 +159,12 @@ func TestTouchControlsMoveAttackAndOrbit(t *testing.T) {
 	// A one-finger drag on open world (not on a control) orbits the camera.
 	yaw := state.camYaw
 	worldPt := core.Point{X: 450, Y: 300}
+	// The new character's tutorial card ends the top-center HUD stack, whose height depends on the zone; drag from open world under it.
+	if app.Exists("id:tutorial-card") {
+		if b := app.Find("id:tutorial-card").Bounds(); worldPt.Y < b.Origin.Y+b.Size.Height+24 {
+			worldPt.Y = b.Origin.Y + b.Size.Height + 24
+		}
+	}
 	for _, b := range frames {
 		if b.Contains(worldPt) {
 			t.Fatalf("test point %v lies on a control", worldPt)

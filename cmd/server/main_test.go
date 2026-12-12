@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"log/slog"
+	"net"
 	"strings"
 	"sync"
 	"testing"
@@ -211,11 +212,12 @@ func (s *slowSanctionStore) SaveSanction(sn progression.Sanction) error {
 func TestRunFlushesPendingSanctionsOnShutdown(t *testing.T) {
 	store := &slowSanctionStore{MemoryStore: progression.NewMemoryStore(), loaded: make(chan struct{})}
 	ops := sim.NewLiveOpsHub()
+	wsAddr := freeAddr(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
 	go func() {
 		errCh <- run(ctx, runConfig{
-			wsAddr: "127.0.0.1:0",
+			wsAddr: wsAddr,
 			serverCfg: server.Config{
 				RoomCapacity: 5,
 				TickRate:     sim.DefaultTickRate,
@@ -229,6 +231,18 @@ func TestRunFlushesPendingSanctionsOnShutdown(t *testing.T) {
 	case <-store.loaded:
 	case <-time.After(3 * time.Second):
 		t.Fatal("run never loaded the persisted sanctions")
+	}
+	// ListSanctions returns before the hub attaches the store; a ban issued in between would be neither persisted nor kept. The listener opens after the attach, so wait for it.
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		if c, err := net.DialTimeout("tcp", wsAddr, 100*time.Millisecond); err == nil {
+			_ = c.Close()
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("run never opened its WebSocket listener")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	ops.BanPlayer("Griefer", "spam", 60)
 	cancel()
