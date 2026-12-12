@@ -35,6 +35,7 @@ type EnvMaterialDesc struct {
 	SpecStrength float32 // specular highlight intensity (0 for matte stone/grass)
 	UVScroll     [2]float32
 	Lake         bool    // World-space lake ripples with stable shoreline coverage.
+	LeafAtlas    bool    // Root-to-tip shading and flex for the nine botanical panels.
 	CraftAtlas   bool    // Project tiled local-space materials from the landscape atlas.
 	BiomeSplat   bool    // enable 4-biome world-space terrain splatting (Windrise/Dragonfrost/Amber/Wetlands)
 	AlphaCutoff  float32 // optional alpha cutout threshold for double-sided foliage leaf cards (e.g. 0.42)
@@ -135,6 +136,7 @@ struct VertexOut {
 	@location(0) world_pos: vec3<f32>,
 	@location(1) world_normal: vec3<f32>,
 	@location(2) uv: vec2<f32>,
+	@location(3) visibility: f32,
 }
 
 fn soft_filmic(x: vec3<f32>) -> vec3<f32> {
@@ -151,13 +153,20 @@ fn vs_main(in: VertexIn) -> VertexOut {
 	let sway = mat.params.z;
 	if (sway > 0.0001) {
 		let t = scene.to_light.w;
-		let weight = clamp(in.pos.y * 0.45, 0.0, 1.2);
+		var weight = clamp(in.pos.y * 0.45, 0.0, 1.2);
+		if (mat.uv_scroll.z == 4.0) {
+			// The root sits at the bottom of each panel even on a hanging branch.
+			let tip = 1.0 - fract(in.uv.y * 3.0);
+			let gust = sin(t * 1.13 + world.x*.71 + world.z*.29);
+			weight = tip * (.64 + .35*gust + .23*sin(t*4.3 + world.y*1.6));
+		}
 		let phase = t * 2.1 + world.x * 0.35 + world.z * 0.28;
 		world.x = world.x + sin(phase) * sway * weight;
 		world.z = world.z + cos(phase * 0.85) * sway * 0.6 * weight;
 	}
 	out.clip = camera.view_proj * vec4<f32>(world, 1.0);
 	out.world_pos = world;
+	out.visibility = clamp(length(in.normal),0.0,1.0);
 	out.world_normal = normalize((scene.normal_mat * vec4<f32>(in.normal, 0.0)).xyz);
 	out.uv = in.uv + mat.uv_scroll.xy * scene.to_light.w;
 	return out;
@@ -190,6 +199,10 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		if (tile==1.0) {finish=painted*0.85+vec3<f32>(0.092,0.041,0.028);}
 		if (tile==2.0) {finish=mix(painted,vec3<f32>(0.97,0.92,0.84),0.64);}
 		if (tile==3.0) {finish=painted*0.79+vec3<f32>(0.27,0.027,0.019);}
+		if (tile==14.0) {
+			let grain = dot(painted, vec3<f32>(.5,.36,.14));
+			finish = vec3<f32>(.024,.115,.52) + grain*vec3<f32>(.17,.64,1.36);
+		}
 		if (tile==9.0) {finish=painted*0.77+vec3<f32>(0.139,0.15,0.168);}
 		texel = vec4<f32>(finish, 1.0);
 	}
@@ -205,6 +218,15 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		texel = vec4<f32>(lake + vec3<f32>(.46,.58,.59)*glint + .049*wave,texel.a);
 	}
 	var albedo = texel * mat.base_color;
+	if (mat.uv_scroll.z == 2.0) {
+		let cove = 1.0 - in.visibility;
+		albedo = vec4<f32>(albedo.rgb*(vec3<f32>(1.0) - vec3<f32>(.87,.81,.69)*cove),albedo.a);
+	}
+	if (mat.uv_scroll.z == 4.0) {
+		let tip = 1.0 - fract(in.uv.y*3.0);
+		let foliage = mix(vec3<f32>(.56,.63,.76),vec3<f32>(1.17,1.11,.99),smoothstep(.06,.92,tip));
+		albedo = vec4<f32>(albedo.rgb*foliage,albedo.a);
+	}
 	let alpha_cut = max(0.015, mat.uv_scroll.w);
 	if (mat.uv_scroll.w > 0.0) {
 		// Open a tapered sightline between the orbit camera and the player. The alpha test progressively thins leaves at the edge.
@@ -542,6 +564,8 @@ func (r *EnvRenderer) NewMaterial(cx *core.Scope, dev *gpu.Device, defaults *ren
 		biomeFlag = 1
 	} else if desc.CraftAtlas {
 		biomeFlag = 2
+	} else if desc.LeafAtlas {
+		biomeFlag = 4
 	} else if desc.Lake {
 		biomeFlag = 3
 	}

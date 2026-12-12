@@ -27,9 +27,9 @@ func newLandscapeAtlas(ground *image.RGBA) (*landscapeAtlas, error) {
 		return nil, err
 	}
 	a := &landscapeAtlas{image.NewRGBA(image.Rect(0, 0, 4*panel, 4*panel)), make(map[uint32]math3d.Vec2)}
-	for i, tile := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 5, 6, 7, 1, 3} {
+	for i, tile := range []int{0, 1, 2, 3, 4, 5, 6, 7, 8, 4, 5, 6, 7, 1, 1} {
 		src := craft
-		if i >= 9 {
+		if i >= 9 && i < 14 {
 			src = ground
 		}
 		pitch := src.Bounds().Dx() / 3
@@ -80,6 +80,7 @@ func finish(name string, col uint32) (tile int, meters float32) {
 		if name == "azure_dome" {
 			return 6, 3
 		}
+		return 14, 1.68
 	case 0xb75432:
 		if name == "sail_mill" {
 			return 7, 2.8
@@ -152,10 +153,18 @@ func (a *landscapeAtlas) project(name string, src render3d.Mesh, palette image.I
 			out.Indices = append(out.Indices, seen[key])
 			out.Positions = append(out.Positions, pos)
 			out.Normals = append(out.Normals, src.Normals[idx])
+			if len(src.LinearColors) != 0 {
+				out.LinearColors = append(out.LinearColors, src.LinearColors[idx])
+			}
 			out.UVs = append(out.UVs, uv)
 		}
 	}
 	return out, nil
+}
+
+// The environment layout has position, normal and UV. Carry the palette's scalar visibility in normal length, leaving direction unchanged for lighting.
+func craftNormal(n math3d.Vec3, visibility float32) math3d.Vec3 {
+	return n.Scale(max(.04, min(1, visibility)))
 }
 
 // Each spray bends along its midrib. Rotating around the branch keeps the crown full when seen from above or from street level.
@@ -167,16 +176,24 @@ func botanicalMesh(name string) render3d.Mesh {
 		along := vec(math.Sin(angle), 0, math.Cos(angle))
 		root := uint32(len(m.Positions))
 		rows, cols := 4, 3
-		if tile >= 6 || name == "scrub" || name == "petals" {
+		if name == "willow" && tile == 5 {
+			rows, cols = 5, 2
+		} else if tile >= 6 || name == "scrub" || name == "petals" || width < 1.05 {
 			rows, cols = 2, 2
 		}
 		for row := range rows {
 			t := float64(row) / float64(rows-1)
 			center := base.Add(along.Scale(float32(reach * t))).Add(vec(0, t*height+4*arch*t*(1-t), 0))
+			spread := 1.0
+			if rows > 2 {
+				// Curl the tips and taper the extremities without squeezing the middle of the leaf cluster.
+				spread = .73 + .35*math.Sin(t*math.Pi)
+				center = center.Add(side.Scale(float32(.14 * width * t * t * math.Sin(angle*3.3))))
+			}
 			for j := range cols {
 				k := 2*float64(j)/float64(cols-1) - 1
 				normal := along.Scale(.48).Add(side.Scale(float32(k * .4))).Add(vec(0, .85-t*.3, 0)).Norm()
-				pos := center.Add(side.Scale(float32(width * k * .5))).Add(normal.Scale(float32(-.08 * k * k * width)))
+				pos := center.Add(side.Scale(float32(width * spread * k * .5))).Add(normal.Scale(float32(-.08 * k * k * width)))
 				m.Positions = append(m.Positions, pos)
 				m.Normals = append(m.Normals, normal)
 				m.UVs = append(m.UVs, math3d.Vec2{X: (float32(tile%3) + .01 + .49*float32(k+1)) / 3, Y: (float32(tile/3) + .99 - .98*float32(t)) / 3})
@@ -202,9 +219,20 @@ func botanicalMesh(name string) render3d.Mesh {
 				if name != "flower_cherry" {
 					tile = 2
 				}
-				spray(tile, center.Add(vec(.53*math.Sin(b), -.93, .53*math.Cos(b))), b, 3.35, 2.29+.52*math.Sin(5*b), 1.19, .47)
+				size := .91 + .16*math.Sin(3.3*b+a)
+				offset := vec(math.Sin(b), 0, math.Cos(b))
+				spray(tile, center.Add(offset.Scale(.53)).Add(vec(0, -.83, 0)), b, 3.26*size, 2.13+.61*math.Sin(5*b), 1.19, .47)
+				if name == "flower_cherry" && j%2 == 0 {
+					tip := center.Add(offset.Scale(1.66))
+					spray(0, tip, b+.46, .97, .51+.41*math.Sin(7*b), .84, .28)
+					spray(0, tip, b-.37, .81, -.63+.35*math.Sin(4*b), .73, .12)
+				}
 				if name == "willow" && j%2 == 0 {
-					spray(5, center.Add(vec(math.Sin(b), .6, math.Cos(b))), b, 2.15, -3.13, 1.08, .21)
+					for strand := range 3 {
+						theta := b + float64(strand-1)*.43
+						root := center.Add(vec(1.4*math.Sin(theta), .61, 1.4*math.Cos(theta)))
+						spray(5, root, theta, .88+.19*math.Sin(8*theta), -2.85-.87*math.Cos(theta*4+a), .61+.31*math.Sin(theta*5), .31)
+					}
 				}
 			}
 		}
@@ -230,7 +258,9 @@ func botanicalMesh(name string) render3d.Mesh {
 			a := golden * float64(i)
 			x := float64(i) / 7
 			if name == "white_villa" {
-				spray(1, vec(2.43-.98*x, 3.83, 2.58), a*.13, 1.63, -.67-2*math.Pow(1-x/3, 3), .44, .5)
+				trail := .56 + 1.97*math.Pow(1-x/3, 3) + .21*math.Sin(a*4)
+				spray(1, vec(2.43-.98*x, 3.83, 2.58), .33*math.Sin(a), 1.16, -trail, .38, .36)
+				spray(1, vec(2.43-.98*x, 4.18-trail, 2.94), .52*math.Cos(a), .54, -.77-.24*math.Cos(a*2), .11, .06)
 			} else {
 				spray(1, vec(x-1.5, .28, 0), a, 1.24, 1.11+.27*math.Sin(x*4), .65, .16)
 			}
@@ -239,7 +269,14 @@ func botanicalMesh(name string) render3d.Mesh {
 		tile := map[string]int{"grassland": 6, "lupine": 7, "oats": 8, "petals": 0, "scrub": 2}[name]
 		for i := range 6 {
 			a := golden * float64(i)
-			spray(tile, vec(.38*math.Cos(a), -.09, .38*math.Sin(a)), a, 1.44, .73+.22*math.Sin(2*a), .49, .06)
+			if name == "petals" {
+				spray(0, vec(.34*math.Cos(a), .034, .34*math.Sin(a)), a, .38+.12*math.Cos(3*a), .012, .48, .025)
+			} else {
+				spray(tile, vec(.38*math.Cos(a), -.09, .38*math.Sin(a)), a, 1.23, .71+.23*math.Sin(2*a), .47, .08)
+				if i%2 == 0 {
+					spray(tile, vec(.17*math.Sin(a), -.045, .14*math.Cos(a)), a+.45, .53, .54+.19*math.Sin(4*a), .31, .045)
+				}
+			}
 		}
 	}
 	return m

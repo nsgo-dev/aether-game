@@ -89,6 +89,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	var curWing uint8 = 0
 	var view string
 	gaitFrame := -1
+	bridgeWalk := os.Getenv("AETHER_AUDIT_GAIT") == "bridge"
 	step := 0
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -215,6 +216,12 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					flight := min(max((t-2.45)/.75, 0), 1)
 					hero.Y = 5.6 * flight * (1 - flight)
 					distance, pitch, yaw = 3.45, .08, -.43
+					if bridgeWalk {
+						hero.X, hero.Z = -69.65+2.3*min(max(t-.54, 0), 3.05), 190
+						hero.Yaw = math.Pi / 2
+						hero.Y = renderer.supportHeight(hero.X, hero.Z)
+						distance, pitch, yaw = 3.72, .52, -.28
+					}
 				}
 				renderErr = renderer.draw(
 					frame, snap, netplay.PeerID(1), 0,

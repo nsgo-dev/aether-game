@@ -1384,7 +1384,11 @@ func (r *toonRenderer) appendVRMCharacterDraws(
 	} else {
 		stepDT := dt + anim.lodAccumDT
 		anim.lodAccumDT = 0
-		joints = anim.vrmAnim.Update(stepDT, worldMat, st)
+		var height func(float32, float32) float32
+		if !distantLOD && st.OnTerrain {
+			height = r.supportHeight
+		}
+		joints = anim.vrmAnim.UpdateOnGround(stepDT, worldMat, st, height)
 		if err := anim.palette.Update(dev, joints); err != nil {
 			return nil
 		}

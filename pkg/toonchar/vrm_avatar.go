@@ -874,6 +874,8 @@ func luminanceLiftRGBA(src *image.RGBA, gain float32) *image.RGBA {
 // VRMAnimator evaluates studio CC0 motion-capture locomotion & combat animations
 // layered with 2nd-order SpringBone secondary physics for long hair and skirt flaps.
 type VRMAnimator struct {
+	contacts      [2]footContact
+	pelvisDrop    float32
 	bundle        *RigBundle
 	mocap         *VRMMocapLibrary
 	idleTime      float32
@@ -964,6 +966,11 @@ func (a *VRMAnimator) SetMocap(lib *VRMMocapLibrary) {
 
 // Update advances locomotion, combat, and hair/skirt spring physics and returns world-space skinning matrices.
 func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimState) []math3d.Mat4 {
+	return a.UpdateOnGround(dt, rootWorld, st, nil)
+}
+
+// UpdateOnGround fits the near player's legs to a world-space height sampler. The renderer supplies a translation, yaw and uniform scale in rootWorld.
+func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st AnimState, height func(x, z float32) float32) []math3d.Mat4 {
 	dtSec := float32(dt.Seconds())
 	if dtSec < 0 {
 		dtSec = 0
@@ -1144,7 +1151,7 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 		for b := range 18 {
 			a.poseBuf.Joints[b].Rot = pose.Rots[b]
 		}
-		a.balance(st)
+		a.balance(st, height != nil)
 		// Estimate signed thigh forward swing (positive when leg swings forward +Z) for skirt collision!
 		lDir := pose.Rots[VRMLeftUpperLeg].RotateVec3(math3d.Vec3{Y: -1})
 		rDir := pose.Rots[VRMRightUpperLeg].RotateVec3(math3d.Vec3{Y: -1})
@@ -1228,6 +1235,13 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	a.poseBuf.Joints[VRMSkirtBack].Rot = quatXZ(a.skirtSpring[1].x, a.skirtSpring[1].z)
 	a.poseBuf.Joints[VRMSkirtLeft].Rot = quatZX(a.skirtSpring[2].z, a.skirtSpring[2].x)
 	a.poseBuf.Joints[VRMSkirtRight].Rot = quatZX(a.skirtSpring[3].z, a.skirtSpring[3].x)
+
+	if height != nil && !st.Airborne && !st.Flying && !st.Swimming && !st.Down && st.MountPose == MountPoseNone && a.mountBlend+a.swimBlend+a.flyBlend+a.downBlend < .01 {
+		a.fitFeet(rootWorld, height, dtSec, st.YawVel)
+	} else {
+		a.contacts = [2]footContact{}
+		a.pelvisDrop = 0
+	}
 
 	// Fuse world-matrix propagation and skinning-matrix evaluation in a single L1-warm pass
 	// using cached integer parent indices (zero cross-package rig.Parent calls).
@@ -1330,7 +1344,7 @@ func (a *VRMAnimator) JointWorld(idx int) math3d.Mat4 {
 }
 
 // Distribute turns along the spine, lower the centre of mass on impact and counter-rotate the ankles as the knees flex.
-func (a *VRMAnimator) balance(st AnimState) {
+func (a *VRMAnimator) balance(st AnimState, fitFeet bool) {
 	weight := (1 - a.mountBlend) * (1 - a.swimBlend) * (1 - a.flyBlend) * (1 - a.downBlend) * (1 - a.castBlend)
 	if weight < .001 {
 		return
@@ -1359,13 +1373,17 @@ func (a *VRMAnimator) balance(st AnimState) {
 	rotate(VRMChest, lean*.41-.018*breath, .11*turn+.046*sway, -.09*bank)
 	rotate(VRMNeck, -.56*lean, .18*turn-.025*sway, .12*bank)
 	rotate(VRMHead, -.22*lean+.009*breath, .10*turn, .044*bank)
+	slope := a.slope
+	if fitFeet {
+		slope = 0
+	}
 	for i, leg := range []int{VRMLeftUpperLeg, VRMRightUpperLeg} {
 		side := float32(1 - 2*i)
-		rise := max(0, -side*float32(math.Sin(phase))*a.slope) * a.moveBlend * ground
+		rise := max(0, -side*float32(math.Sin(phase))*slope) * a.moveBlend * ground
 		bend := .39*impact + .36*rise
 		rotate(leg, -bend, 0, 0)
 		rotate(leg+1, 2*bend, 0, 0)
-		rotate(leg+2, -bend-.55*a.slope*ground, 0, 0)
+		rotate(leg+2, -bend-.55*slope*ground, 0, 0)
 	}
 	// The source jump is a looped hold. Extend the legs toward the ground after the initial tuck.
 	if a.airBlend > .001 {

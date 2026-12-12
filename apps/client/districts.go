@@ -69,7 +69,8 @@ var streetDetails = map[string][]world.DistrictProp{
 		{Model: "tea_stand", X: 8.69, Z: -9.44, Yaw: -1.04, Scale: .82},
 		{Model: "lantern_rope", X: -5.53, Z: -5.27, Yaw: math.Pi / 2, Scale: .89},
 		{Model: "lantern_rope", X: 5.53, Z: -6.34, Yaw: math.Pi / 2, Scale: .93},
-		{Model: "lantern_rope", Z: -18.33, Scale: 1.79},
+		// Keep the cross-canal span clear of the camera orbit on the bridge deck.
+		{Model: "lantern_rope", Z: -13.22, Scale: 1.79},
 	},
 	"shrine": {
 		{Model: "ema_rack", X: -4.11, Z: .14, Yaw: .63, Scale: 1.03},

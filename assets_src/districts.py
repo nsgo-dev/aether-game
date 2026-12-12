@@ -126,7 +126,7 @@ def water_town():
             post(sign * 1.22, 3.1, 2.648 + k * 0.087, 0.018, 0.354 - 0.011 * (k - 3) ** 2, "ffb43b", 12)
     for j in range(3):
         box(0, 0.15 - j * 0.065, 2.93 + j * 0.205, 2.14 + j * 0.17, 0.12, 0.28, STONE)
-    export("canal_house")
+    export("canal_house", vertex_ao=0.78)
 
     box(0, 0.12, 0, 6, 0.38, 5.1, STONE)
     for x in (-2.39, 0, 2.39):
@@ -141,7 +141,7 @@ def water_town():
     roof(0, 3.86, 0, 3.6, 3.28, 1.57, SEA, TILE)
     roof(0, 5.02, 0, 2.56, 2.28, 1.61, SEA, GOLD)
     jewel((0, 6.55, 0), (0, 7.59, 0), 0.27, GOLD)
-    export("tea_pavilion")
+    export("tea_pavilion", vertex_ao=0.78)
 
     # A punt with a woven barrel canopy and a timber sculling oar.
     loft(
@@ -191,7 +191,7 @@ def shrine():
             for j in range(3):
                 u = x + 0.13 * (j % 2)
                 shaft((u, y - j * 0.19, 0.21), (x + 0.13 * (1 - j % 2), y - (j + 1) * 0.19, 0.21), 0.097, 0.082, SNOW, 4, 0.34)
-    export("vermilion_gate")
+    export("vermilion_gate", vertex_ao=0.78)
 
     for i in range(4):
         y, w = i * 2.66, 3.1 - i * 0.38
@@ -210,7 +210,7 @@ def shrine():
     for i in range(7):
         band(12.03 + i * 0.36, 0.16, 0.58 - 0.053 * i, 0.44 - 0.053 * i, GOLD)
     jewel((0, 14.97, 0), (0, 16, 0), 0.3, GOLD)
-    export("hill_pagoda")
+    export("hill_pagoda", vertex_ao=0.78)
 
     for i in range(9):
         a = i * 2.4
@@ -303,7 +303,7 @@ def fjord():
             for k in range(7):
                 y = 0.45 + 0.37 * k
                 box(side * 0.417, y, d + 0.258, 0.087, 0.098, 0.057, GOLD)
-        export("timber_hall" if large else "red_cabin")
+        export("timber_hall" if large else "red_cabin", vertex_ao=0.78)
 
     shaft((0, -0.6, 0), (0, 8.81, 0), 0.34, 0.052, BARK, 10)
     for i in range(63):
@@ -350,7 +350,7 @@ def desert():
     for s in SIDES:
         for i in range(5):
             box(s * (1.04 + 0.36 * i), 5.98, 1.7, 0.3, 1.06 - 0.14 * i, 0.16, SEA if i % 2 else LAPIS)
-    export("sun_gate")
+    export("sun_gate", vertex_ao=0.78)
 
     profile((0, -0.27, 0), (0, 6.22, 0), [(0, 0.89), (0.09, 0.89), (0.12, 0.59), (0.76, 0.51), (0.91, 1), (1, 1.04)], HONEY, 12)
     for y, r, c in [(0.31, 0.9, SHADE), (1, 0.62, LAPIS), (1.26, 0.61, JADE), (4.38, 0.56, CLAY), (5.54, 1, LAPIS), (5.88, 1.05, GOLD)]:
@@ -361,7 +361,7 @@ def desert():
         shaft(radial(a, 0.584, 1.54), radial(a, 0.523, 4.31), 0.041, 0.034, SHADE, 6)
         blade(radial(a, 0.58, 4.59), radial(a, 1.05, 5.62), 0.136, JADE if i % 2 else LAPIS, radial(a, 1, 0), 0.061)
         jewel(radial(a, 0.612, 1.51), radial(a, 0.635, 1.99), 0.071, GOLD, 5)
-    export("lotus_column")
+    export("lotus_column", vertex_ao=0.78)
 
     for i in range(13):
         band(i * 0.39 - 0.24, 0.48, 0.31, 0.393, SHADE if i % 2 else BRONZE, 8, x=i * 0.044)
@@ -418,6 +418,18 @@ def coast():
                 box(x, 1.89, 2.676, 0.26, 1.46, 0.084, COBALT)
                 for k in range(7):
                     box(x, 1.36 + 0.18 * k, 2.737, 0.225, 0.053, 0.073, LAPIS)
+            # Iron strap hinges, a projecting stone sill and a pair of ring pulls.
+            box(sign * 1.77, 1.096, 2.674, 1.54, 0.106, 0.42, MARBLE)
+            for y in (0.54, 1.7):
+                box(sign * 0.551, y, 2.757, 0.188, 0.052, 0.041, INK)
+                post(sign * 0.643, 2.776, y - 0.068, 0.136, 0.032, BRONZE)
+            hoop((sign * 0.11, 1.039, 2.856), (0, 0, 1), 0.068, 0.014, GOLD, n=14, sides=5)
+        # A fanlight under the stone arch with a recessed, radial grille.
+        shaft((0, 2.14, 2.63), (0, 2.14, 2.674), 0.555, 0.555, LAPIS, 24)
+        box(0, 1.885, 2.707, 1.322, 0.113, 0.108, COBALT)
+        for j in range(7):
+            a = j * tau / 12
+            shaft((0, 2.14, 2.688), (0.542 * cos(a), 2.14 + 0.542 * sin(a), 2.688), 0.016, 0.019, MARBLE, 6)
         for j in range(15):
             a, b = j * tau / 30, (j + 1) * tau / 30
             loft(
@@ -427,7 +439,7 @@ def coast():
                 ],
                 WHITE if j % 2 else MARBLE,
             )
-        export("azure_dome" if dome else "white_villa")
+        export("azure_dome" if dome else "white_villa", vertex_ao=0.78)
 
     band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
     band(5.8, 2.57, 2.16, 0.1, CLAY, 16)
@@ -438,7 +450,7 @@ def coast():
         shaft((0, 5.75, 2.51), (x, 5.75 + y, 2.51), 0.088, 0.047, BRONZE, 6)
         blade((0.28 * x, 5.75 + 0.28 * y, 2.47), (x, 5.75 + y, 2.47), 0.49, SNOW, (0, 0, 1), 0.45, 0.12)
     shaft((0, 5.75, 2.01), (0, 5.75, 2.83), 0.34, 0.19, OAK)
-    export("sail_mill")
+    export("sail_mill", vertex_ao=0.78)
 
     post(0, 0, -0.6, 3, 0.16, BARK)
     shaft((0, 1, 0), (0, 7.6, 0), 0.22, 0.04, BARK, 7)
@@ -482,7 +494,7 @@ def streets():
     for sign in SIDES:
         box(sign * 5.23, -0.39, 0, 1.62, 1.77, 2.88, STONE)
         lantern(4.07 * sign, 1.76, 1.61)
-    export("moon_bridge")
+    export("moon_bridge", vertex_ao=0.78)
     for i in range(10):
         x = -2.25 + i * 0.5
         box(x, -0.39, 0, 0.492, 1.33, 0.71, STONE)
@@ -554,7 +566,7 @@ def streets():
         h = 0.54 + 0.21 * sin(j * 2.2)
         profile((x, 1.1, 0.88), (x, 1.1 + h, 0.88), [(0, 0.12), (0.61, 0.18), (0.89, 0.075), (1, 0.096)], CLAY if j % 2 else SEA, 9)
         post(x, 0.88, 1.1 + h, 0.061, 0.112, GOLD)
-    export("souk")
+    export("souk", vertex_ao=0.78)
 
 
 def street_life():
@@ -588,7 +600,7 @@ def street_life():
     hoop((0.853, 1.21, 0.24), (0, 0, 1), 0.145, 0.024, GOLD, 12, 5)
     shaft((0.48, 1.18, 0.24), (0.19, 1.39, 0.24), 0.092, 0.046, SEA, 7)
     post(0.59, 0.24, 1.36, 0.05, 0.15, GOLD, 9)
-    export("tea_stand")
+    export("tea_stand", vertex_ao=0.78)
 
     # Votive plaques hung from two crossbeams with red cord.
     for side in SIDES:
@@ -607,7 +619,7 @@ def street_life():
                 shaft((x, y, 0.056), (x + 0.103 * side, h, 0.123), 0.014, 0.014, RED, 4)
             tiers(x, 0.122, [(h - 0.277, 0.151, 0.036), (h - 0.062, 0.151, 0.036), (h, 0.032, 0.036)], HONEY if (j + i) % 2 else SHADE)
             jewel((x, h - 0.244, 0.17), (x, h - 0.061, 0.17), 0.066, RED if i % 3 else WHITE, 4)
-    export("ema_rack")
+    export("ema_rack", vertex_ao=0.78)
 
     # Bent runners, braces, bark, pale end grain and a rope cinch.
     for side in SIDES:
@@ -665,7 +677,7 @@ def street_life():
                 radius=h * 0.029,
                 segments=6,
             )
-    export("amphorae")
+    export("amphorae", vertex_ao=0.78)
 
     for sign in SIDES:
         for z in SIDES:
@@ -690,7 +702,7 @@ def street_life():
             box(1.28 * sign, 0.56, -0.68 + j * 0.31, 0.713, 0.097, 0.29, OAK)
         for x in SIDES:
             box(sign * 1.28, 0.27, x * 0.58, 0.61, 0.59, 0.128, WHITE)
-    export("pergola")
+    export("pergola", vertex_ao=0.78)
 
     # Bowed garland of paper lanterns suspended along a full six-metre span.
     for side in SIDES:
