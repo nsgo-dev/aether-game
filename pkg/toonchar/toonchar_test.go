@@ -650,3 +650,50 @@ func BenchmarkLoadVRMAvatarBytes(b *testing.B) {
 		}
 	}
 }
+
+func TestJumpStartsFromTakeoffAndRecovers(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jump := func(delay int) (math3d.Mat4, float32, float32) {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		step := func(air bool) { a.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Airborne: air}) }
+		for range delay {
+			step(false)
+		}
+		for range 35 {
+			step(true)
+		}
+		knee := a.JointWorld(toonchar.VRMLeftLowerLeg)
+		for range 7 {
+			step(false)
+		}
+		landing := a.JointWorld(toonchar.VRMHips)[13]
+		for range 29 {
+			step(false)
+		}
+		return knee, landing, a.JointWorld(toonchar.VRMHips)[13]
+	}
+	first, low, rest := jump(30)
+	other, _, _ := jump(100)
+	if diff := matDiff(first, other); diff > .005 {
+		t.Fatalf("airborne pose depends on idle duration: %v", diff)
+	}
+	if rest-low < .035 {
+		t.Fatalf("missing landing compression and recovery: %f, %f", low, rest)
+	}
+}
