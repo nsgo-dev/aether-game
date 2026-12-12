@@ -259,11 +259,21 @@ func (a *clientApp) creamPanelWindowFunc(
 	onClose func(),
 	body core.Node,
 ) core.Node {
+	// The controller's focus starts on the first tab, or on the close button of a panel without tabs.
 	var tabNodes []core.Node
-	for _, tb := range tabs {
+	var closeEntry *core.Ref
+	if len(tabs) == 0 {
+		closeEntry = a.pad.entry(id)
+	}
+	for i, tb := range tabs {
 		spec := tb
+		var ref *core.Ref
+		if i == 0 {
+			ref = a.pad.entry(id)
+		}
 		tabNodes = append(tabNodes, base.Button{
 			TestID:  spec.testID,
+			Ref:     ref,
 			OnPress: func(core.PressEvent) { spec.onTap() },
 			StyleFunc: func() core.Style {
 				bg := aeBlack.Faded(0)
@@ -299,6 +309,10 @@ func (a *clientApp) creamPanelWindowFunc(
 		})
 	}
 
+	// The window's controller focus scope, and its tabs for LB / RB (gamepad_focus.go).
+	scope := a.pad.scope(id)
+	a.pad.tabs[id] = tabs
+
 	return base.FloatingWindow{
 		ID:            id,
 		TestID:        testID,
@@ -332,6 +346,7 @@ func (a *clientApp) creamPanelWindowFunc(
 			}
 			headerRight = append(headerRight, base.Button{
 				TestID:  closeID,
+				Ref:     closeEntry,
 				OnPress: func(core.PressEvent) { onClose() },
 				Style: core.Style{
 					Width:          core.Pt(34),
@@ -347,6 +362,7 @@ func (a *clientApp) creamPanelWindowFunc(
 			})
 
 			return core.View{
+				Ref: scope,
 				// Inner .frame gold line (inset 8px from cream outer shell)
 				Style: core.Style{
 					BorderWidth:  1,
@@ -366,7 +382,7 @@ func (a *clientApp) creamPanelWindowFunc(
 								PointerEvents: core.PointerEventsNone,
 								Style:         core.Style{Gap: 2, FlexShrink: core.Shrink(1)},
 								Children: []core.Node{
-									core.Text{ContentFunc: titleFunc, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
+									core.Text{TestID: titlebarID + "-title", ContentFunc: titleFunc, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
 									core.Text{
 										ContentFunc: subFunc,
 										Style:       core.Style{Color: aeTextSubOnCr, FontSize: 11.5},
@@ -396,11 +412,15 @@ func panelFitStyle(s core.Style) core.Style {
 	return s
 }
 
-// fitPanelWindow makes a floating panel window phone-safe: its frame is capped at the viewport (panelFitStyle) and its content, contentW points wide by design, scrolls inside it (panelScrollBody).
-func fitPanelWindow(contentW core.Points, w base.FloatingWindow) base.FloatingWindow {
+// fitPanelWindow makes a floating panel window phone-safe: its frame is capped at the viewport (panelFitStyle) and its content, contentW points wide by design, scrolls inside it (panelScrollBody). The content carries the window's controller focus scope (padUI.scope under w.ID).
+func (a *clientApp) fitPanelWindow(contentW core.Points, w base.FloatingWindow) base.FloatingWindow {
 	w.Style = panelFitStyle(w.Style)
 	if content := w.Content; content != nil {
-		w.Content = func(h base.FloatingWindowHandle) core.Node { return panelScrollBody(contentW, content(h)) }
+		scope := a.pad.scope(w.ID)
+		w.Content = func(h base.FloatingWindowHandle) core.Node {
+			// An auto-sized wrapper shrinks with the scroll view inside it, so the scope keeps the body's phone-safe layout.
+			return core.View{Ref: scope, Children: []core.Node{panelScrollBody(contentW, content(h))}}
+		}
 	}
 	return w
 }

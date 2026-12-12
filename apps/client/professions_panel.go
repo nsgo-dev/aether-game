@@ -65,7 +65,7 @@ func init() {
 		"prof.node-req":   "%s · 需%s Lv.%d（当前 Lv.%d）%s",
 		"prof.node-dist":  " · 距 %dm",
 		"prof.node-yield": "产出：%s ×%d~%d · 暴击附赠 %s · 熟练度 +%d（提升几率 %d%%）· %d 秒再生",
-		"prof.gather-sum": "可采集 %d/%d · 靠近按 E 也可直接采集",
+		"prof.gather-sum": "可采集 %d/%d · 靠近按 %s 也可直接采集",
 		"prof.subtitle":   "累计采集 %d 次 · 累计制造 %d 件 · %d 项专业配方",
 	})
 	RegisterLocaleStrings(localeEn, map[string]string{
@@ -80,7 +80,7 @@ func init() {
 		"prof.node-req":   "%s · needs %s %d (yours %d)%s",
 		"prof.node-dist":  " · %dm away",
 		"prof.node-yield": "Yields %s ×%d-%d · crit bonus %s · +%d skill XP (%d%% skill-up chance) · respawns in %d s",
-		"prof.gather-sum": "%d/%d nodes ready · press E next to a node to gather",
+		"prof.gather-sum": "%d/%d nodes ready · press %s next to a node to gather",
 		"prof.subtitle":   "%d gathered · %d crafted · %d profession recipes",
 	})
 }
@@ -539,7 +539,7 @@ func (a *clientApp) professionsModal() core.Node {
 					if pv := a.activeProfessions(); pv != nil {
 						ready = len(world.GatherNodes) - popcount16(pv.GatheredMask&((1<<uint(len(world.GatherNodes)))-1))
 					}
-					return a.tr("prof.gather-sum", ready, len(world.GatherNodes))
+					return a.tr("prof.gather-sum", ready, len(world.GatherNodes), a.inputHint("interact"))
 				},
 				Style: core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
 			},

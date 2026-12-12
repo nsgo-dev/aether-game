@@ -297,6 +297,10 @@ func (a *clientApp) settingsModal() core.Node {
 					Style: core.Style{Gap: 10, MaxWidth: core.Pt(340)},
 					Children: []core.Node{
 						navyPillBtn("settings-resume", a.tr("settings.resume"), func() { a.settingsOpen.Set(false) }),
+						creamLinePillBtn("settings-open-help", a.tr("help.title"), func() {
+							a.closeAllModals()
+							a.help.open.Set(true)
+						}),
 						creamLinePillBtn("settings-return-lobby", a.tr("settings.returnlobby"), func() {
 							a.closeAllModals()
 							a.chatOpen.Set(false)

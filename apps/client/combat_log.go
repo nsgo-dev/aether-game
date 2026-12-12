@@ -221,7 +221,7 @@ func (a *clientApp) combatLogModal() core.Node {
 	const w, h = 560, 420
 	closeLog := func() { a.combatUI.logOpen.Set(false) }
 	// The frame has a 1.5 border and 14 padding on each side.
-	return fitPanelWindow(w-2*(1.5+14), base.FloatingWindow{
+	return a.fitPanelWindow(w-2*(1.5+14), base.FloatingWindow{
 		ID:            "combatlog",
 		TestID:        "combat-log-modal",
 		Stack:         a.winStack,
@@ -267,6 +267,7 @@ func (a *clientApp) combatLogModal() core.Node {
 							},
 							base.Button{
 								TestID:  "combat-log-close",
+								Ref:     a.pad.entry("combatlog"),
 								OnPress: func(core.PressEvent) { closeLog() },
 								Style:   core.Style{Background: core.RGBA(0x334155, 0.85), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
 								Children: []core.Node{

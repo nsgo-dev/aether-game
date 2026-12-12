@@ -191,7 +191,7 @@ func (a *clientApp) skillModal() core.Node {
 	}
 
 	// The frame is 860 wide with a 1.5 border and 16 padding on each side.
-	return fitPanelWindow(860-2*(1.5+16), base.FloatingWindow{
+	return a.fitPanelWindow(860-2*(1.5+16), base.FloatingWindow{
 		ID:          "skill",
 		TestID:      "skill-modal",
 		Stack:       a.winStack,
@@ -257,12 +257,13 @@ func (a *clientApp) skillModal() core.Node {
 							},
 							base.Button{
 								TestID: "skill-close",
+								Ref:    a.pad.entry("skill"),
 								OnPress: func(core.PressEvent) {
 									a.skillOpen.Set(false)
 								},
 								Style: core.Style{Background: aeSlate700.Faded(0.90), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
 								Children: []core.Node{
-									core.Text{Content: "关闭 (V)", Style: core.Style{Color: aeSlate50, FontSize: 12, FontWeight: core.FontWeightSemibold}},
+									core.Text{ContentFunc: func() string { return "关闭 (" + a.inputHint("skills") + ")" }, Style: core.Style{Color: aeSlate50, FontSize: 12, FontWeight: core.FontWeightSemibold}},
 								},
 							},
 						},

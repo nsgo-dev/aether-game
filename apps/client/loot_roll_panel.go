@@ -18,11 +18,66 @@ type lootRollState struct {
 	deadlines map[uint16]time.Time
 	results   []protocol.LootRollResult
 	resultAt  map[uint16]time.Time
+	// hidden are the rolls (and their results) the player closed the window on; an undecided one still passes on its own when its timer runs out, as the server does for every roll nobody answers.
+	hidden map[uint16]bool
+}
+
+// shownOpen are the open rolls the player has not closed the window on.
+func (s *lootRollState) shownOpen() []protocol.LootRollView {
+	if s == nil {
+		return nil
+	}
+	out := make([]protocol.LootRollView, 0, len(s.open))
+	for _, o := range s.open {
+		if !s.hidden[o.ID] {
+			out = append(out, o)
+		}
+	}
+	return out
+}
+
+// withHidden is a copy of s with every open roll and result it lists hidden.
+func (s *lootRollState) withHidden() *lootRollState {
+	next := *s
+	next.hidden = make(map[uint16]bool, len(s.open)+len(s.results))
+	for id := range s.hidden {
+		next.hidden[id] = true
+	}
+	for _, o := range s.open {
+		next.hidden[o.ID] = true
+	}
+	for _, r := range s.results {
+		next.hidden[r.ID] = true
+	}
+	return &next
+}
+
+// dismissLootRolls closes the loot roll window (its × button, Esc or the controller's B) until a new roll opens.
+func (a *clientApp) dismissLootRolls() {
+	if st := a.lootRollSig.Get(); st != nil {
+		a.lootRollSig.Set(st.withHidden())
+	}
 }
 
 // nextLootRollState folds a profile update's ExtTagLootRolls field (absent = no open rolls and no results) into prev at server time now. Each open roll's deadline is refreshed from the server's SecondsLeft; a result keeps the time it first arrived so it fades after lootResultShowFor.
 func nextLootRollState(prev *lootRollState, ext []protocol.ExtField, now time.Time) *lootRollState {
-	next := &lootRollState{deadlines: map[uint16]time.Time{}, resultAt: map[uint16]time.Time{}}
+	next := &lootRollState{deadlines: map[uint16]time.Time{}, resultAt: map[uint16]time.Time{}, hidden: map[uint16]bool{}}
+	defer func() {
+		// A closed roll stays closed while the server still lists it or its result.
+		if prev == nil {
+			return
+		}
+		for _, o := range next.open {
+			if prev.hidden[o.ID] {
+				next.hidden[o.ID] = true
+			}
+		}
+		for _, r := range next.results {
+			if prev.hidden[r.ID] {
+				next.hidden[r.ID] = true
+			}
+		}
+	}()
 	raw, ok := protocol.ExtGet(ext, protocol.ExtTagLootRolls)
 	if !ok {
 		return next
@@ -59,7 +114,7 @@ func (s *lootRollState) visibleResults(now time.Time) []protocol.LootRollResult 
 	var out []protocol.LootRollResult
 	for i := len(s.results) - 1; i >= 0; i-- {
 		r := s.results[i]
-		if now.Sub(s.resultAt[r.ID]) < lootResultShowFor {
+		if !s.hidden[r.ID] && now.Sub(s.resultAt[r.ID]) < lootResultShowFor {
 			out = append(out, r)
 		}
 	}
@@ -115,18 +170,18 @@ func (a *clientApp) lootRollPanelVisible() bool {
 	if st == nil {
 		return false
 	}
-	return len(st.open) > 0 || len(st.visibleResults(time.Unix(a.serverSec.Get(), 0))) > 0
+	return len(st.shownOpen()) > 0 || len(st.visibleResults(time.Unix(a.serverSec.Get(), 0))) > 0
 }
 
 // lootRollPanel is the party need/greed window: each open roll with its item, a countdown to the 60 s timeout and need / greed / pass buttons (need disabled for items the player's class cannot use), then the latest results.
 func (a *clientApp) lootRollPanel() core.Node {
 	now := func() time.Time { return time.Unix(a.serverSec.Get(), 0) }
 	openAt := func(i int) (protocol.LootRollView, bool) {
-		st := a.lootRollSig.Get()
-		if st == nil || i >= len(st.open) {
+		open := a.lootRollSig.Get().shownOpen()
+		if i >= len(open) {
 			return protocol.LootRollView{}, false
 		}
-		return st.open[i], true
+		return open[i], true
 	}
 	choiceBtn := func(i int, choice uint8, label string, bg core.Color) core.Node {
 		disabled := func() bool {
@@ -226,6 +281,7 @@ func (a *clientApp) lootRollPanel() core.Node {
 	}
 	return core.View{
 		TestID: "loot-roll-panel",
+		Ref:    a.pad.scope("loot-roll"),
 		Style: core.Style{
 			Position:     core.Absolute,
 			Right:        core.Pt(18),
@@ -239,7 +295,21 @@ func (a *clientApp) lootRollPanel() core.Node {
 			Gap:          7,
 		},
 		Children: []core.Node{
-			core.Text{Content: "队伍拾取 · 需求 / 贪婪", Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold}},
+			core.View{
+				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 8},
+				Children: []core.Node{
+					core.Text{TestID: "loot-roll-title", Content: "队伍拾取 · 需求 / 贪婪", Style: core.Style{Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold}},
+					base.Button{
+						TestID:  "loot-roll-close",
+						Ref:     a.pad.entry("loot-roll"),
+						OnPress: func(core.PressEvent) { a.dismissLootRolls() },
+						Style:   core.Style{Width: core.Pt(24), Height: core.Pt(24), CornerRadius: 12, Background: aeNavy, JustifyContent: core.JustifyCenter, AlignItems: core.AlignCenter},
+						Children: []core.Node{
+							core.Text{Content: "×", Style: core.Style{Color: aeNavyIvory, FontSize: 13, FontWeight: core.FontWeightBold}},
+						},
+					},
+				},
+			},
 			core.View{Style: core.Style{Gap: 6}, Children: rows},
 			core.Text{
 				TestID: "loot-roll-results",

@@ -430,7 +430,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						},
 					},
 					core.Text{
-						ContentFunc: func() string { return a.keybindDisplay(fmt.Sprintf("skill%d", idx+1)) },
+						ContentFunc: func() string { return a.inputHint(fmt.Sprintf("skill%d", idx+1)) },
 						Style:       core.Style{Color: aeSoft, FontSize: 10, FontWeight: core.FontWeightBold},
 					},
 				},
@@ -493,7 +493,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 					},
 					Children: []core.Node{
 						core.Text{
-							ContentFunc: func() string { return a.keybindDisplay(fmt.Sprintf("skill%d", idx+1)) },
+							ContentFunc: func() string { return a.inputHint(fmt.Sprintf("skill%d", idx+1)) },
 							Style:       core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightBold},
 						},
 					},
@@ -655,9 +655,9 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						core.Text{
 							ContentFunc: func() string {
 								if hoverIdx == 6 {
-									return a.keybindDisplay("use_hp")
+									return a.inputHint("use_hp")
 								}
-								return a.keybindDisplay("use_mp")
+								return a.inputHint("use_mp")
 							},
 							Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 9.5, FontWeight: core.FontWeightBold},
 						},
@@ -2701,8 +2701,8 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										},
 										Children: []core.Node{
 											core.Text{
-												Content: "[小队] 按 Enter 发言...",
-												Style:   core.Style{Color: aeMuted, FontSize: 10},
+												ContentFunc: func() string { return "[小队] " + a.pressPrompt("chat", "发言...") },
+												Style:       core.Style{Color: aeMuted, FontSize: 10},
 											},
 											core.Text{
 												Content: "Enter",
@@ -3261,7 +3261,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
 										},
 										Children: []core.Node{
-											core.Text{Content: "飞行 G", Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+											core.Text{ContentFunc: func() string { return "飞行 " + a.inputHint("toggle_fly") }, Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 9.5, FontWeight: core.FontWeightBold}},
 										},
 									},
 									base.Button{
@@ -3275,7 +3275,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
 										},
 										Children: []core.Node{
-											core.Text{Content: "自动 R", Style: core.Style{Color: aeIvory, FontSize: 9.5, FontWeight: core.FontWeightSemibold}},
+											core.Text{ContentFunc: func() string { return "自动 " + a.inputHint("toggle_autorun") }, Style: core.Style{Color: aeIvory, FontSize: 9.5, FontWeight: core.FontWeightSemibold}},
 										},
 									},
 									base.Button{
@@ -3293,7 +3293,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
 										},
 										Children: []core.Node{
-											core.Text{Content: "传送 T", Style: core.Style{Color: core.RGB(0xd8b4fe), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+											core.Text{ContentFunc: func() string { return "传送 " + a.inputHint("open_teleport") }, Style: core.Style{Color: core.RGB(0xd8b4fe), FontSize: 9.5, FontWeight: core.FontWeightBold}},
 										},
 									},
 									base.Button{
@@ -3311,7 +3311,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
 										},
 										Children: []core.Node{
-											core.Text{Content: "专业 K", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+											core.Text{ContentFunc: func() string { return "专业 " + a.inputHint("professions") }, Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 9.5, FontWeight: core.FontWeightBold}},
 										},
 									},
 									base.Button{
@@ -3329,7 +3329,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
 										},
 										Children: []core.Node{
-											core.Text{Content: "宠物 F4", Style: core.Style{Color: core.RGB(0xe9d5ff), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+											core.Text{ContentFunc: func() string { return "宠物 " + a.inputHint("pets") }, Style: core.Style{Color: core.RGB(0xe9d5ff), FontSize: 9.5, FontWeight: core.FontWeightBold}},
 										},
 									},
 									base.Button{
@@ -3400,7 +3400,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										},
 										Children: []core.Node{
 											core.Text{
-												ContentFunc: func() string { return "插件 " + a.keybindDisplay("addons") },
+												ContentFunc: func() string { return "插件 " + a.inputHint("addons") },
 												Style:       core.Style{Color: core.RGB(0xbae6fd), FontSize: 9.5, FontWeight: core.FontWeightBold},
 											},
 										},
@@ -3421,7 +3421,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										},
 										Children: []core.Node{
 											core.Text{
-												ContentFunc: func() string { return "运营 " + a.keybindDisplay("ops") },
+												ContentFunc: func() string { return "运营 " + a.inputHint("ops") },
 												Style:       core.Style{Color: core.RGB(0x99f6e4), FontSize: 9.5, FontWeight: core.FontWeightBold},
 											},
 										},
@@ -3442,7 +3442,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										},
 										Children: []core.Node{
 											core.Text{
-												ContentFunc: func() string { return "殿堂 " + a.keybindDisplay("realm") },
+												ContentFunc: func() string { return "殿堂 " + a.inputHint("realm") },
 												Style:       core.Style{Color: core.RGB(0xfecaca), FontSize: 9.5, FontWeight: core.FontWeightBold},
 											},
 										},
@@ -3586,7 +3586,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																},
 															},
 															core.Text{
-																ContentFunc: func() string { return a.keybindDisplay("mount") },
+																ContentFunc: func() string { return a.inputHint("mount") },
 																Style: core.Style{
 																	Position:   core.Absolute,
 																	Top:        core.Pt(2),

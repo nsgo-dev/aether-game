@@ -553,7 +553,7 @@ func (a *clientApp) eventModal() core.Node {
 							if ev != nil {
 								done = ev.WorldEventsCompleted
 							}
-							return fmt.Sprintf("累计完成世界事件：%d 次 · 进入光柱范围按 E 或击退魔物即可推进进度", done)
+							return fmt.Sprintf("累计完成世界事件：%d 次 · 进入光柱范围按 %s 或击退魔物即可推进进度", done, a.inputHint("interact"))
 						},
 						Style: core.Style{Color: aeSlate400, FontSize: 10},
 					},
@@ -1025,10 +1025,10 @@ func (a *clientApp) eventModal() core.Node {
 		func() string {
 			ev := a.activeEventView()
 			if ev == nil {
-				return "节日庆典 · 世界事件 · 赛季通行证 · 按 F6 打开或关闭"
+				return "节日庆典 · 世界事件 · 赛季通行证 · 按 " + a.inputHint("events") + " 打开或关闭"
 			}
 			fDef := progression.FestivalCatalog[min(int(ev.FestivalID), len(progression.FestivalCatalog)-1)]
-			return fmt.Sprintf("%s · %s Lv.%d · 徽章 %d · 按 F6 打开或关闭", fDef.Name, progression.SeasonName, max(uint8(1), ev.SeasonLevel), ev.FestivalTokens)
+			return fmt.Sprintf("%s · %s Lv.%d · 徽章 %d · 按 %s 打开或关闭", fDef.Name, progression.SeasonName, max(uint8(1), ev.SeasonLevel), ev.FestivalTokens, a.inputHint("events"))
 		},
 		tabs,
 		core.Points(860),

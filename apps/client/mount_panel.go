@@ -470,8 +470,10 @@ func (a *clientApp) mountModal() core.Node {
 								Style:       core.Style{Color: aeGoldDarkText, FontSize: 11, FontWeight: core.FontWeightSemibold},
 							},
 							core.Text{
-								Content: "野外与主城可按 Z 一键召唤/收起；施放技能、滑翔或进入秘境时自动收起坐骑。",
-								Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+								ContentFunc: func() string {
+									return "野外与主城可按 " + a.inputHint("mount") + " 一键召唤/收起；施放技能、滑翔或进入秘境时自动收起坐骑。"
+								},
+								Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11},
 							},
 						},
 					},
@@ -708,9 +710,9 @@ func (a *clientApp) mountModal() core.Node {
 											core.Text{
 												ContentFunc: func() string {
 													if a.mountSelectedDefaultID() == currentDef().ID {
-														return "已为默认 (Z)"
+														return "已为默认 (" + a.inputHint("mount") + ")"
 													}
-													return "设为默认 (Z)"
+													return "设为默认 (" + a.inputHint("mount") + ")"
 												},
 												StyleFunc: func() core.Style {
 													col := aeNavyIvory
@@ -744,9 +746,9 @@ func (a *clientApp) mountModal() core.Node {
 		"坐骑图鉴 · 驯兽厩",
 		func() string {
 			if m, ok := progression.MountByID(a.hud.Get().mountedID); ok {
-				return fmt.Sprintf("正在骑乘「%s」（移速 +%d%%）· 按 Z 快速上/下坐骑", m.Name, m.SpeedPct)
+				return fmt.Sprintf("正在骑乘「%s」（移速 +%d%%）· 按 %s 快速上/下坐骑", m.Name, m.SpeedPct, a.inputHint("mount"))
 			}
-			return "收集艾洛利亚珍稀坐骑，按 Z 瞬召疾驰或御剑凌空"
+			return "收集艾洛利亚珍稀坐骑，按 " + a.inputHint("mount") + " 瞬召疾驰或御剑凌空"
 		},
 		nil,
 		784, 492, core.Point{},

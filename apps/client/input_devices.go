@@ -44,8 +44,10 @@ var gamepadButtonBindings = map[string][]gamepad.Button{
 	"use_mp":         {gamepad.ButtonDPadDown},
 	"toggle_autorun": {gamepad.ButtonLeftStick},
 	"minimap":        {gamepad.ButtonBack},
-	"cancel":         {gamepad.ButtonStart},
 }
+
+// padMenuAction is the action Start triggers: it opens the controller command menu (gamepad_focus.go), from which every action without its own button runs, cancel / settings included.
+const padMenuAction = "pad_menu"
 
 func appendGamepadInputs(inputs []input.Input, action string) []input.Input {
 	for _, b := range gamepadButtonBindings[action] {
@@ -56,6 +58,12 @@ func appendGamepadInputs(inputs []input.Input, action string) []input.Input {
 
 // bindGamepadControls binds the controller sticks; buttons are bound with each action's keys in bindDefaultKeys / bindRebindableKey so a rebind never drops them.
 func bindGamepadControls(actions *input.Actions) {
+	bindGamepadSticks(actions)
+	actions.Bind(padMenuAction, input.GamepadButton(gamepad.ButtonStart))
+}
+
+// bindGamepadSticks binds the left stick to walking and the right stick to the camera; panel navigation (gamepad_focus.go) takes them while a panel has the controller and binds them back here.
+func bindGamepadSticks(actions *input.Actions) {
 	actions.BindGamepadAxis("move_x", gamepad.AxisLeftX, input.GamepadAxisOptions{})
 	actions.BindGamepadAxis("move_z", gamepad.AxisLeftY, input.GamepadAxisOptions{})
 	actions.BindGamepadAxis(axisLookX, gamepad.AxisRightX, input.GamepadAxisOptions{})

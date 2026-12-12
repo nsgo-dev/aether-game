@@ -22,6 +22,7 @@ type buffVisualMeta struct {
 	category   string
 	desc       string
 	hint       string
+	hintAction string // when set, hint's %s is this action's live control (inputHint)
 	icon       func() *core.SVG
 	accent     core.Color
 	bg         core.Color
@@ -126,7 +127,7 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 		return buffVisualMeta{
 			name: "坐骑疾驰", category: "坐骑状态",
 			desc: "移动速度大幅提升 · 跳跃增强 +18%",
-			hint: "按 Z 或点击图标可收起坐骑",
+			hint: "按 %s 或点击图标可收起坐骑", hintAction: "mount",
 			icon: lucide.Wind, accent: core.RGB(0x38bdf8), bg: core.RGBA(0x0c2d48, 0.92), border: core.RGB(0x38bdf8), cancelable: true,
 		}
 	case protocol.BuffScrollHaste:
@@ -168,7 +169,7 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 		return buffVisualMeta{
 			name: "宠物光环", category: "伙伴光环",
 			desc: "出战战斗宠物提供的常驻属性光环（随宠物等级成长）",
-			hint: "按 F4 打开伙伴与召唤中心管理",
+			hint: "按 %s 打开伙伴与召唤中心管理", hintAction: "pets",
 			icon: lucide.Sparkles, accent: core.RGB(0xc084fc), bg: core.RGBA(0x2e1065, 0.92), border: core.RGB(0xa855f7), cancelable: false,
 		}
 	case protocol.BuffFestivalBlessing:
@@ -182,7 +183,7 @@ func buffMetaFor(kind uint8) buffVisualMeta {
 		return buffVisualMeta{
 			name: "庄园休憩赐福", category: "庄园增益",
 			desc: "在星穹庄园充分休憩：伤害 +12% · 治疗 +12% · 移速 +10% · 暴击 +5%",
-			hint: "点击图标可取消此庄园赐福，按 F9 管理星穹庄园",
+			hint: "点击图标可取消此庄园赐福，按 %s 管理星穹庄园", hintAction: "realm",
 			icon: lucide.Castle, accent: core.RGB(0x5eead4), bg: core.RGBA(0x134e4a, 0.94), border: core.RGB(0x14b8a6), cancelable: true,
 		}
 	case protocol.BuffAbyssalCurse:
@@ -685,7 +686,11 @@ func (a *clientApp) buffTooltipOverlay() core.Node {
 							core.Text{
 								ContentFunc: func() string {
 									bf, _ := a.resolveHoveredBuff()
-									return buffMetaForView(bf).hint
+									m := buffMetaForView(bf)
+									if m.hintAction != "" {
+										return fmt.Sprintf(m.hint, a.inputHint(m.hintAction))
+									}
+									return m.hint
 								},
 								Style: core.Style{Color: aeMuted, FontSize: 10},
 							},

@@ -23,6 +23,7 @@ func init() {
 		"tutorial.step.6":       "接取任务",
 		"tutorial.hint.0":       "用 %s %s %s %s 走动几步",
 		"tutorial.hint.1":       "按住鼠标左键左右拖动，转动视角",
+		"tutorial.hint.1.pad":   "推动右摇杆，转动视角",
 		"tutorial.hint.2":       "靠近野怪，按 %s 发动普通攻击",
 		"tutorial.hint.3":       "按 %s 至 %s 释放一个职业技能",
 		"tutorial.hint.4":       "走到发光的战利品旁，按 %s 拾取",
@@ -42,6 +43,7 @@ func init() {
 		"tutorial.step.6":       "Accept a quest",
 		"tutorial.hint.0":       "Walk a few steps with %s %s %s %s",
 		"tutorial.hint.1":       "Hold the left mouse button and drag sideways to turn the camera",
+		"tutorial.hint.1.pad":   "Push the right stick to turn the camera",
 		"tutorial.hint.2":       "Walk up to a monster and press %s to attack",
 		"tutorial.hint.3":       "Press %s to %s to cast a class skill",
 		"tutorial.hint.4":       "Walk to the glowing loot and press %s to pick it up",
@@ -68,17 +70,22 @@ func (a *clientApp) tutorialHint(step uint8) string {
 	key := fmt.Sprintf("tutorial.hint.%d", step)
 	switch step {
 	case protocol.TutorialStepMove:
-		return a.tr(key, a.keybindDisplay("forward"), a.keybindDisplay("left"), a.keybindDisplay("backward"), a.keybindDisplay("right"))
+		return a.tr(key, a.inputHint("forward"), a.inputHint("left"), a.inputHint("backward"), a.inputHint("right"))
+	case protocol.TutorialStepCamera:
+		if a.gamepadActive() {
+			return a.tr("tutorial.hint.1.pad")
+		}
+		return a.tr(key)
 	case protocol.TutorialStepBasicAttack:
-		return a.tr(key, a.keybindDisplay("skill1"))
+		return a.tr(key, a.inputHint("skill1"))
 	case protocol.TutorialStepSkill:
-		return a.tr(key, a.keybindDisplay("skill2"), a.keybindDisplay("skill6"))
+		return a.tr(key, a.inputHint("skill2"), a.inputHint("skill6"))
 	case protocol.TutorialStepLoot:
-		return a.tr(key, a.keybindDisplay("pickup_loot"))
+		return a.tr(key, a.inputHint("pickup_loot"))
 	case protocol.TutorialStepEquip:
-		return a.tr(key, a.keybindDisplay("bag"))
+		return a.tr(key, a.inputHint("bag"))
 	case protocol.TutorialStepQuestFromNPC:
-		return a.tr(key, a.keybindDisplay("interact"))
+		return a.tr(key, a.inputHint("interact"))
 	default:
 		return a.tr(key)
 	}

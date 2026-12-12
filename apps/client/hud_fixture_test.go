@@ -68,7 +68,7 @@ func TestHUDCoreRendersFromFixtureSnapshot(t *testing.T) {
 		t.Fatalf("target-of-target not resolved from the snapshot: target=%q tot=%q self=%v hp=%d/%d", vm.targetName, vm.totName, vm.totSelf, vm.totHP, vm.totMaxHP)
 	}
 	prof := protocol.ProfileUpdate{Level: 3, NextXP: 300, Quests: hudFixtureQuests()}
-	vm.mainQuestTitle, vm.questLine, vm.trackedQuests, vm.trackedQuestCount, vm.readyQuestCount = buildQuestTrackerVM(prof)
+	vm.mainQuestTitle, vm.questLine, vm.trackedQuests, vm.trackedQuestCount, vm.readyQuestCount = buildQuestTrackerVM(prof, "L")
 	if vm.trackedQuestCount != maxTrackedQuests || maxTrackedQuests < 5 {
 		t.Fatalf("quest tracker must list %d quests, got %d", maxTrackedQuests, vm.trackedQuestCount)
 	}

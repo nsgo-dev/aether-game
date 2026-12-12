@@ -1341,7 +1341,7 @@ func (a *clientApp) socialModal() core.Node {
 										a.closeAllModals()
 										a.guildOpen.Set(true)
 									}),
-									goldPillBtn("social-open-guild-btn", "打开公会大厅 (F)", func() {
+									goldPillBtn("social-open-guild-btn", "打开公会大厅 ("+a.inputHint("guild")+")", func() {
 										a.closeAllModals()
 										a.guildOpen.Set(true)
 									}),

@@ -928,14 +928,14 @@ func (a *clientApp) realmModal() core.Node {
 		func() string {
 			rm := a.liveRealmView()
 			if rm == nil {
-				return "PvP 竞技 · 阵营声望 · 星穹庄园 · 全服排行 · 博物图鉴 · 按 F9 开关"
+				return "PvP 竞技 · 阵营声望 · 星穹庄园 · 全服排行 · 博物图鉴 · 按 " + a.inputHint("realm") + " 开关"
 			}
 			rk := progression.PvPRankNames[min(int(rm.PvPRank), len(progression.PvPRankNames)-1)]
 			lvRank := "未上榜"
 			if rm.SelfRanks[0] > 0 {
 				lvRank = fmt.Sprintf("#%d", rm.SelfRanks[0])
 			}
-			return fmt.Sprintf("PvP %s (%d分) · 庄园 Lv.%d (繁荣 %d) · 等级榜 %s · 图鉴 %d/8 · 按 F9 开关", rk, rm.ArenaRating, max(uint8(1), rm.HomeLevel), rm.HomeProsperity, lvRank, bits.OnesCount16(rm.CodexUnlockedMask&0xff))
+			return fmt.Sprintf("PvP %s (%d分) · 庄园 Lv.%d (繁荣 %d) · 等级榜 %s · 图鉴 %d/8 · 按 %s 开关", rk, rm.ArenaRating, max(uint8(1), rm.HomeLevel), rm.HomeProsperity, lvRank, bits.OnesCount16(rm.CodexUnlockedMask&0xff), a.inputHint("realm"))
 		},
 		[]creamTabSpec{
 			{testID: "realm-tab-0", label: "PvP 竞技", active: func() bool { return a.realmTab.Get() == 0 }, onTap: func() { a.realmTab.Set(0) }},

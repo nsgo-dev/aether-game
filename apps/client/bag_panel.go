@@ -977,7 +977,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 		}
 	}
 
-	return fitPanelWindow(bagContentW, base.FloatingWindow{
+	return a.fitPanelWindow(bagContentW, base.FloatingWindow{
 		ID:            "bag",
 		TestID:        "bag-modal",
 		Stack:         a.winStack,
@@ -1127,11 +1127,12 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 											Padding:      core.Symmetric(3, 9),
 										},
 										Children: []core.Node{
-											core.Text{Content: "专业 K", Style: core.Style{Color: aeGoldBtnText, FontSize: 10, FontWeight: core.FontWeightBold}},
+											core.Text{ContentFunc: func() string { return "专业 " + a.inputHint("professions") }, Style: core.Style{Color: aeGoldBtnText, FontSize: 10, FontWeight: core.FontWeightBold}},
 										},
 									},
 									base.Button{
 										TestID: "bag-close",
+										Ref:    a.pad.entry("bag"),
 										OnPress: func(core.PressEvent) {
 											a.bagOpen.Set(false)
 										},

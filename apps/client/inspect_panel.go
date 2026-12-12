@@ -166,6 +166,7 @@ func (a *clientApp) inspectPanel() core.Node {
 		Children: []core.Node{
 			core.View{
 				TestID: "inspect-panel",
+				Ref:    a.pad.scope("inspect"),
 				Style:  core.Style{Width: core.Pt(560), Background: aeCreamBg, BorderWidth: 1.4, BorderColor: aeCreamFrame, CornerRadius: 16, Padding: core.All(16), Gap: 10},
 				Children: []core.Node{
 					core.View{
@@ -191,6 +192,7 @@ func (a *clientApp) inspectPanel() core.Node {
 							},
 							base.Button{
 								TestID:  "inspect-close",
+								Ref:     a.pad.entry("inspect"),
 								OnPress: func(core.PressEvent) { a.inspectSig.Set(nil) },
 								Style:   core.Style{Background: aeCreamPillBg, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 								Children: []core.Node{

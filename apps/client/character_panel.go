@@ -462,6 +462,24 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
+	// hintStatLine is statLine whose label ends with action's live control (inputHint), e.g. "生命药水 (Q)".
+	hintStatLine := func(testID, label, action string, valFn func() string, valCol core.Color) core.Node {
+		return core.View{
+			TestID: testID,
+			Style:  core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Background: aeCreamAlt, CornerRadius: 7, Padding: core.Symmetric(6, 9)},
+			Children: []core.Node{
+				core.Text{
+					ContentFunc: func() string { return label + " (" + a.inputHint(action) + ")" },
+					Style:       core.Style{Color: aeTextMutedOnCr, FontSize: 11, FontWeight: core.FontWeightMedium},
+				},
+				core.Text{
+					ContentFunc: valFn,
+					Style:       core.Style{Color: valCol, FontSize: 12, FontWeight: core.FontWeightBold},
+				},
+			},
+		}
+	}
+
 	// serverStat shows one of the server-computed combat stats (combat_rules.yaml formulas and caps) sent in the profile's ExtTagCombatStats; "—" until the first one arrives.
 	serverStat := func(testID, labelKey string, valFn func(protocol.CombatStatsView) string, valCol core.Color) core.Node {
 		return statLine(testID, tr(labelKey), func() string {
@@ -666,7 +684,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 									},
 									Style: core.Style{FlexGrow: 1, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(6, 6), AlignItems: core.AlignCenter},
 									Children: []core.Node{
-										core.Text{Content: "背包 B", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+										core.Text{ContentFunc: func() string { return "背包 " + a.inputHint("bag") }, Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 									},
 								},
 								base.Button{
@@ -758,7 +776,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							},
 							Style: core.Style{Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(6, 10), AlignItems: core.AlignCenter},
 							Children: []core.Node{
-								core.Text{Content: "前往阵营声望殿堂 (F9)", Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
+								core.Text{ContentFunc: func() string { return "前往阵营声望殿堂 (" + a.inputHint("realm") + ")" }, Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
 							},
 						},
 						repCard("大陆生态区踏足", "风起 / 龙脊 / 琥珀 / 翡翠四区探索", func() int {
@@ -776,7 +794,14 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 
 	// Right Column Tab 3: Currency & Progression Shortcuts
 	rightCurrencyCol := func() core.Node {
-		navBtn := func(testID, label string, onPress func()) core.Node {
+		// navBtn is a jump button; with action set, its label ends with that action's live control.
+		navBtn := func(testID, label, action string, onPress func()) core.Node {
+			text := func() string {
+				if action == "" {
+					return label
+				}
+				return label + " (" + a.inputHint(action) + ")"
+			}
 			return base.Button{
 				TestID:  testID,
 				OnPress: func(core.PressEvent) { onPress() },
@@ -789,7 +814,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					AlignItems:   core.AlignCenter,
 				},
 				Children: []core.Node{
-					core.Text{Content: label, Style: core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+					core.Text{ContentFunc: text, Style: core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
 				},
 			}
 		}
@@ -809,20 +834,20 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						core.Text{Content: "角色货币与消耗品", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
 						statLine("char-cur-gold", "金币", func() string { return fmt.Sprintf("%d G", a.profileSig.Get().Gold) }, aeGoldDarkText),
 						statLine("char-cur-shards", "星辉结晶", func() string { return fmt.Sprintf("%d 枚", shardCountInProfile(a.profileSig.Get())) }, aeViolet700),
-						statLine("char-cur-hppot", "生命药水 (Q)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "health-potion")) }, aeOrange700),
-						statLine("char-cur-mppot", "法力药水 (7)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "mana-potion")) }, aeBlue600),
+						hintStatLine("char-cur-hppot", "生命药水", "use_hp", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "health-potion")) }, aeOrange700),
+						hintStatLine("char-cur-mppot", "法力药水", "use_mp", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "mana-potion")) }, aeBlue600),
 					},
 				},
-				navBtn("char-jump-talent", "打开天赋树 (N)", func() { a.closeAllModals(); a.talentOpen.Set(true) }),
-				navBtn("char-jump-skills", "打开技能书 (V)", func() { a.closeAllModals(); a.skillOpen.Set(true) }),
-				navBtn("char-jump-forge", "前往碎片锻造台", func() { a.closeAllModals(); a.bagTab.Set(1); a.bagOpen.Set(true) }),
-				navBtn("char-jump-prof", "打开专业工坊 (K)", func() { a.closeAllModals(); a.profOpen.Set(true) }),
-				navBtn("char-jump-pet", "伙伴与召唤 (F4)", func() { a.closeAllModals(); a.petOpen.Set(true) }),
-				navBtn("char-jump-ach", "成就与称号 (F5)", func() { a.closeAllModals(); a.achOpen.Set(true) }),
-				navBtn("char-jump-event", "活动与赛季 (F6)", func() { a.closeAllModals(); a.eventOpen.Set(true) }),
-				navBtn("char-jump-addon", "插件与快捷键 (F7)", func() { a.closeAllModals(); a.addonOpen.Set(true) }),
-				navBtn("char-jump-ops", "运营与安全 (F8)", func() { a.closeAllModals(); a.opsOpen.Set(true) }),
-				navBtn("char-jump-realm", "荣耀殿堂 (F9)", func() { a.closeAllModals(); a.realmOpen.Set(true) }),
+				navBtn("char-jump-talent", "打开天赋树", "talents", func() { a.closeAllModals(); a.talentOpen.Set(true) }),
+				navBtn("char-jump-skills", "打开技能书", "skills", func() { a.closeAllModals(); a.skillOpen.Set(true) }),
+				navBtn("char-jump-forge", "前往碎片锻造台", "", func() { a.closeAllModals(); a.bagTab.Set(1); a.bagOpen.Set(true) }),
+				navBtn("char-jump-prof", "打开专业工坊", "professions", func() { a.closeAllModals(); a.profOpen.Set(true) }),
+				navBtn("char-jump-pet", "伙伴与召唤", "pets", func() { a.closeAllModals(); a.petOpen.Set(true) }),
+				navBtn("char-jump-ach", "成就与称号", "achievements", func() { a.closeAllModals(); a.achOpen.Set(true) }),
+				navBtn("char-jump-event", "活动与赛季", "events", func() { a.closeAllModals(); a.eventOpen.Set(true) }),
+				navBtn("char-jump-addon", "插件与快捷键", "addons", func() { a.closeAllModals(); a.addonOpen.Set(true) }),
+				navBtn("char-jump-ops", "运营与安全", "ops", func() { a.closeAllModals(); a.opsOpen.Set(true) }),
+				navBtn("char-jump-realm", "荣耀殿堂", "realm", func() { a.closeAllModals(); a.realmOpen.Set(true) }),
 			},
 		}
 	}
@@ -1954,7 +1979,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	return fitPanelWindow(charWinTotalW, base.FloatingWindow{
+	return a.fitPanelWindow(charWinTotalW, base.FloatingWindow{
 		ID:            "character",
 		TestID:        "character-modal",
 		Stack:         a.winStack,
@@ -2253,6 +2278,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					// Warm Cream Circular Close Button overlapping top-right edge of Main Frame
 					base.Button{
 						TestID:  "character-close",
+						Ref:     a.pad.entry("character"),
 						OnPress: func(core.PressEvent) { a.charOpen.Set(false) },
 						Style: core.Style{
 							Position:       core.Absolute,

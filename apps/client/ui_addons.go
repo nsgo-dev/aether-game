@@ -117,6 +117,7 @@ var rebindableKeybinds = []keybindSlotDef{
 	{action: "addons", label: "UI 插件与快捷键", category: "界面", defaultKey: "f7", compactKey: "f7"},
 	{action: "ops", label: "运营与安全中心", category: "界面", defaultKey: "f8", compactKey: "f8"},
 	{action: "realm", label: "荣耀殿堂（PvP/声望/庄园/排行/图鉴）", category: "界面", defaultKey: "f9", compactKey: "f9"},
+	{action: "help", label: "帮助与指南", category: "界面", defaultKey: "f10", compactKey: "f10"},
 }
 
 // reservedKeys maps each key held by fixedKeybinds, which no rebindable action may take, to the label of its action.
@@ -1010,7 +1011,7 @@ func (a *clientApp) addonModal() core.Node {
 		"addon-close",
 		"UI 插件与快捷键中心",
 		func() string {
-			return "模块化插件 · 自定义快捷键 · 动作条与小地图配置 · 按 F7 打开或关闭"
+			return "模块化插件 · 自定义快捷键 · 动作条与小地图配置 · 按 " + a.inputHint("addons") + " 打开或关闭"
 		},
 		tabs,
 		core.Points(860),

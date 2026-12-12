@@ -878,7 +878,7 @@ func (a *clientApp) opsModal() core.Node {
 		func() string {
 			ops := a.liveOpsView()
 			if ops == nil {
-				return "GM 控制台 · 反作弊安全盾 · 玩家举报 · 封禁管控 · 全服公告 · 按 F8 打开或关闭"
+				return "GM 控制台 · 反作弊安全盾 · 玩家举报 · 封禁管控 · 全服公告 · 按 " + a.inputHint("ops") + " 打开或关闭"
 			}
 			openReps := 0
 			for _, r := range ops.Reports {
@@ -886,7 +886,7 @@ func (a *clientApp) opsModal() core.Node {
 					openReps++
 				}
 			}
-			return fmt.Sprintf("全服公告 %d · 待审举报 %d · 生效处罚 %d · 安全盾风险 %d/100 · 按 F8 开关", len(ops.Announcements), openReps, len(ops.Bans), ops.AntiCheatScore)
+			return fmt.Sprintf("全服公告 %d · 待审举报 %d · 生效处罚 %d · 安全盾风险 %d/100 · 按 %s 开关", len(ops.Announcements), openReps, len(ops.Bans), ops.AntiCheatScore, a.inputHint("ops"))
 		},
 		[]creamTabSpec{
 			{testID: "ops-tab-0", label: "公告与礼包", active: func() bool { return a.opsTab.Get() == 0 }, onTap: func() { a.opsTab.Set(0) }},

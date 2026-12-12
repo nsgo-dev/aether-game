@@ -1337,6 +1337,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 
 	return core.View{
 		TestID: "ready-check-modal",
+		Ref:    a.pad.scope("ready-check"),
 		Style: core.Style{
 			Position:       core.Absolute,
 			ZIndex:         50000,
@@ -1551,6 +1552,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 							},
 							base.Button{
 								TestID: "ready-check-accept",
+								Ref:    a.pad.entry("ready-check"),
 								OnPress: func(core.PressEvent) {
 									a.victoryDismissed.Set(false)
 									a.closeAllModals()

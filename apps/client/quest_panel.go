@@ -953,7 +953,7 @@ func (a *clientApp) questModal() core.Node {
 								},
 								Style: core.Style{Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 								Children: []core.Node{
-									core.Text{Content: "打开成就殿堂 (F5)", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									core.Text{ContentFunc: func() string { return "打开成就殿堂 (" + a.inputHint("achievements") + ")" }, Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 						},
@@ -990,9 +990,9 @@ func (a *clientApp) questModal() core.Node {
 				}
 			}
 			if ready > 0 {
-				return fmt.Sprintf("已完成 %d/%d · %d 项奖励待领取 · 按 L 打开或关闭", done, total, ready)
+				return fmt.Sprintf("已完成 %d/%d · %d 项奖励待领取 · 按 %s 打开或关闭", done, total, ready, a.inputHint("quest_log"))
 			}
-			return fmt.Sprintf("主线/支线/日常/周常/世界 · 已完成 %d/%d · 按 L 打开或关闭", done, total)
+			return fmt.Sprintf("主线/支线/日常/周常/世界 · 已完成 %d/%d · 按 %s 打开或关闭", done, total, a.inputHint("quest_log"))
 		},
 		[]creamTabSpec{
 			{testID: "quest-tab-0", label: "任务", active: func() bool { return a.questTab.Get() == 0 }, onTap: func() { a.questTab.Set(0) }},

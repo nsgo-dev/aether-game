@@ -1265,7 +1265,7 @@ func (a *clientApp) shopModal() core.Node {
 							},
 							Style: core.Style{Background: aeTeal700, CornerRadius: 999, Padding: core.Symmetric(4, 10)},
 							Children: []core.Node{
-								core.Text{Content: "运营公告 (F8)", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+								core.Text{ContentFunc: func() string { return "运营公告 (" + a.inputHint("ops") + ")" }, Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 							},
 						})
 

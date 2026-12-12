@@ -173,7 +173,7 @@ func (a *clientApp) meterModal() core.Node {
 	}
 
 	// The frame is 580 wide with a 1.5 border and 16 padding on each side.
-	return fitPanelWindow(580-2*(1.5+16), base.FloatingWindow{
+	return a.fitPanelWindow(580-2*(1.5+16), base.FloatingWindow{
 		ID:            "meter",
 		TestID:        "meter-modal",
 		Stack:         a.winStack,
@@ -205,12 +205,13 @@ func (a *clientApp) meterModal() core.Node {
 							},
 							base.Button{
 								TestID: "meter-close",
+								Ref:    a.pad.entry("meter"),
 								OnPress: func(core.PressEvent) {
 									a.meterOpen.Set(false)
 								},
 								Style: core.Style{Background: aeSlate700.Faded(0.85), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
 								Children: []core.Node{
-									core.Text{Content: "关闭 (P)", Style: core.Style{Color: aeSlate200, FontSize: 12, FontWeight: core.FontWeightSemibold}},
+									core.Text{ContentFunc: func() string { return "关闭 (" + a.inputHint("meter") + ")" }, Style: core.Style{Color: aeSlate200, FontSize: 12, FontWeight: core.FontWeightSemibold}},
 								},
 							},
 						},

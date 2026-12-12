@@ -306,6 +306,8 @@ type clientApp struct {
 	mailAttachSlots    *core.Signal[[]int] // bag slots attached to the letter being composed (economy_tabs.go)
 	serverSec          *core.Signal[int64] // server clock in Unix seconds, ticking once a second for countdowns (servertime.go)
 	inspectSig         *core.Signal[*protocol.InspectResult]
+	help               *helpUI // in-game help panel (help_panel.go)
+	pad                *padUI  // controller device tracking, glyphs and panel focus navigation (gamepad_focus.go, glyphs.go)
 	lootRollSig        *core.Signal[*lootRollState]
 	profOpen           *core.Signal[bool]
 	profTab            *core.Signal[int]  // 0=采集, 1=炼金, 2=锻造, 3=工程, 4=烹饪, 5=魔导制造
@@ -497,6 +499,7 @@ type clientApp struct {
 	hasSkillLabels       bool
 	profileVer           uint64
 	cachedQuestVer       uint64
+	cachedQuestKey       string // the quest log control the cached quest line names (inputHint)
 	cachedMainQuest      string
 	cachedQuestLine      string
 	cachedTrackedQ       [maxTrackedQuests]trackedQuestRow
@@ -787,6 +790,8 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	}
 
 	app.combatUI = newCombatUIState(cx)
+	app.help = newHelpUI(cx)
+	app.pad = newPadUI(cx)
 	app.acct = newAccountState(cx, opts.authURL)
 	// The lobby remembers the last server address and account; an explicit -ws (or a test transport) wins, and -quick never picks up a stored remote address.
 	if opts.showLobby && opts.wsURL == "" && opts.transport == nil {
@@ -975,14 +980,51 @@ func (a *clientApp) closeAllModals() {
 	a.mountOpen.Set(false)
 	a.teleportOpen.Set(false)
 	a.settingsOpen.Set(false)
+	a.help.open.Set(false)
+	a.pad.menuOpen.Set(false)
+	a.inspectSig.Set(nil)
 	a.weatherMenuOpen.Set(false)
 	a.hoveredItem.Set(itemHoverTarget{})
 	a.hoveredBuff.Set(buffHoverTarget{})
 	a.dlgState.Set(&dialogueViewState{open: false})
 }
 
+// handleCancel is Esc (and the controller's B in a panel): it declines a pending ready check, else closes the topmost panel or prompt (dismissTopPanel), else opens settings when openSettings is set.
+func (a *clientApp) handleCancel(openSettings bool) {
+	if q := a.activeQueue(); q != nil && q.State == protocol.QueueStateReady {
+		a.sendQueueAction(protocol.QueueActDecline)
+	} else if !a.dismissTopPanel() && openSettings {
+		a.settingsOpen.Set(true)
+	}
+	a.focusWorldRoot()
+}
+
+// dismissTopPanel closes the topmost panel or prompt: the inspect sheet, an NPC dialogue, the highest floating window, any other open modal (the world map), then the party loot roll window; it reports whether something closed.
+func (a *clientApp) dismissTopPanel() bool {
+	if a.inspectSig.Get() != nil {
+		a.inspectSig.Set(nil)
+		return true
+	}
+	if st := a.dlgState.Get(); st != nil && st.open {
+		a.dlgState.Set(&dialogueViewState{open: false})
+		return true
+	}
+	if a.winStack.CloseTop() {
+		return true
+	}
+	if a.anyModalOpen() {
+		a.closeAllModals()
+		return true
+	}
+	if a.lootRollPanelVisible() {
+		a.dismissLootRolls()
+		return true
+	}
+	return false
+}
+
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.combatUI.logOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.petOpen.Get() || a.achOpen.Get() || a.eventOpen.Get() || a.addonOpen.Get() || a.opsOpen.Get() || a.realmOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.combatUI.logOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.petOpen.Get() || a.achOpen.Get() || a.eventOpen.Get() || a.addonOpen.Get() || a.opsOpen.Get() || a.realmOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() || a.help.open.Get() || a.pad.menuOpen.Get() || a.inspectSig.Get() != nil {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -1134,6 +1176,7 @@ func (a *clientApp) step() {
 	a.actions.Step()
 	a.stepUISounds()
 	a.stepInputDevices(time.Second / sim.DefaultTickRate)
+	a.stepGamepadNav()
 	if !a.inLobby.Get() && a.session == nil && a.reconnect.active {
 		a.stepReconnect(time.Now())
 		return
@@ -1167,16 +1210,7 @@ func (a *clientApp) step() {
 	}
 
 	if a.actions.JustPressed("cancel") {
-		if q := a.activeQueue(); q != nil && q.State == protocol.QueueStateReady {
-			a.sendQueueAction(protocol.QueueActDecline)
-		} else if !a.winStack.CloseTop() {
-			if a.anyModalOpen() {
-				a.closeAllModals()
-			} else {
-				a.settingsOpen.Set(true)
-			}
-		}
-		a.focusWorldRoot()
+		a.handleCancel(true)
 	}
 
 	if a.actions.JustPressed("chat") {
@@ -1366,6 +1400,11 @@ func (a *clientApp) step() {
 		open := !a.realmOpen.Get()
 		a.closeAllModals()
 		a.realmOpen.Set(open)
+	}
+	if a.actions.JustPressed("help") {
+		open := !a.help.open.Get()
+		a.closeAllModals()
+		a.help.open.Set(open)
 	}
 	if a.addonEnabled(AddonAutoAssist) && a.session != nil && a.hud.Get().nearbyLootCount > 0 && time.Since(a.autoLootLastAt) >= 1200*time.Millisecond {
 		a.autoLootLastAt = time.Now()
@@ -2761,15 +2800,16 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		for _, add := range snap.Adds {
 			addParts = append(addParts, fmt.Sprintf("%s %d/%d", zhName(add.Name), add.HP, add.MaxHP))
 		}
-		vm.addsLine = "目标 (Tab 切换)：" + strings.Join(addParts, "  ·  ")
+		vm.addsLine = "目标 (" + a.inputHint("target") + " 切换)：" + strings.Join(addParts, "  ·  ")
 	}
 	prof, hasProf := a.session.Profile()
 	vm.level = 1
 	vm.nextXP = 150
 	if hasProf {
-		if a.cachedQuestVer != a.profileVer || a.cachedQuestVer == 0 {
-			a.cachedMainQuest, a.cachedQuestLine, a.cachedTrackedQ, a.cachedTrackedCnt, a.cachedReadyQCnt = buildQuestTrackerVM(prof)
+		if questKey := a.inputHint("quest_log"); a.cachedQuestVer != a.profileVer || a.cachedQuestVer == 0 || a.cachedQuestKey != questKey {
+			a.cachedMainQuest, a.cachedQuestLine, a.cachedTrackedQ, a.cachedTrackedCnt, a.cachedReadyQCnt = buildQuestTrackerVM(prof, questKey)
 			a.cachedQuestVer = max(uint64(1), a.profileVer)
+			a.cachedQuestKey = questKey
 		}
 		vm.mainQuestTitle = a.cachedMainQuest
 		vm.questLine = a.cachedQuestLine
@@ -2861,9 +2901,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			}
 			vm.nearbyLootCount = nearDrops
 			if nearDrops == 1 {
-				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 拾取 · %s", a.keybindDisplay("pickup_loot"), firstDropLabel)
+				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 拾取 · %s", a.inputHint("pickup_loot"), firstDropLabel)
 			} else if nearDrops > 1 {
-				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 全部拾取 (%d 件 · %s 等)", a.keybindDisplay("pickup_loot"), nearDrops, firstDropLabel)
+				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 全部拾取 (%d 件 · %s 等)", a.inputHint("pickup_loot"), nearDrops, firstDropLabel)
 			}
 
 			nowHUD := time.Now()
@@ -2960,7 +3000,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						bestNPCDistSq = d2
 						vm.interactKind = 1
 						vm.interactNode = npc.YarnNode
-						vm.npcPrompt = npcInteractPrompts[i]
+						vm.npcPrompt = a.pressPrompt("interact", npcInteractPrompts[i])
 					}
 				}
 				// Check proximity to any unopened Overworld Treasure Chest.
@@ -2973,7 +3013,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						if cdx*cdx+cdz*cdz <= 4.2*4.2 {
 							vm.interactKind = 2
 							vm.interactIdx = i
-							vm.npcPrompt = chestInteractPrompts[i]
+							vm.npcPrompt = a.pressPrompt("interact", chestInteractPrompts[i])
 							break
 						}
 					}
@@ -2985,7 +3025,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						if pdx*pdx+pdz*pdz <= 4.8*4.8 {
 							vm.interactKind = 3
 							vm.interactIdx = wi
-							vm.npcPrompt = pt.prompt
+							vm.npcPrompt = a.pressPrompt("interact", pt.prompt)
 							break
 						}
 					}
@@ -3004,7 +3044,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						if gdx*gdx+gdz*gdz <= 4.2*4.2 {
 							vm.interactKind = 5
 							vm.interactIdx = gi
-							vm.npcPrompt = gatherInteractPrompts[gi]
+							vm.npcPrompt = a.pressPrompt("interact", gatherInteractPrompts[gi])
 							break
 						}
 					}
@@ -3023,7 +3063,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 					vm.weDist = int(math.Round(dist))
 					if vm.interactKind == 0 && !we.Completed && dist <= float64(we.Radius+2.0) {
 						vm.interactKind = 6
-						vm.npcPrompt = fmt.Sprintf("按 E 净化/共鸣 · %s (%d/%d)", weDef.Name, we.Progress, we.Goal)
+						vm.npcPrompt = a.pressPrompt("interact", fmt.Sprintf("净化/共鸣 · %s (%d/%d)", weDef.Name, we.Progress, we.Goal))
 					}
 				}
 			}
@@ -3097,9 +3137,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 	switch snap.EncounterState {
 	case protocol.EncounterVictory:
 		vm.bannerLine = fmt.Sprintf("副本通关 [%s]  %.1f秒  ·  伤害 %d  ·  治疗 %d  ·  按 %s 重新挑战",
-			zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal, a.keybindDisplay("restart"))
+			zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal, a.inputHint("restart"))
 	case protocol.EncounterWipe:
-		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 %s 重新挑战", snap.EncounterSec, a.keybindDisplay("restart"))
+		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 %s 重新挑战", snap.EncounterSec, a.inputHint("restart"))
 	}
 	if a.connLostBanner != "" {
 		vm.bannerLine = a.connLostBanner
@@ -3120,21 +3160,21 @@ var (
 	npcInteractPrompts = func() []string {
 		out := make([]string, len(world.TownNPCs))
 		for i, npc := range world.TownNPCs {
-			out[i] = "按 E 与 " + npc.Name + " 对话"
+			out[i] = "与 " + npc.Name + " 对话"
 		}
 		return out
 	}()
 	chestInteractPrompts = func() []string {
 		out := make([]string, len(world.Chests))
 		for i, ch := range world.Chests {
-			out[i] = "按 E 开启 " + ch.Name
+			out[i] = "开启 " + ch.Name
 		}
 		return out
 	}()
 	gatherInteractPrompts = func() []string {
 		out := make([]string, len(world.GatherNodes))
 		for i, gn := range world.GatherNodes {
-			out[i] = "按 E 采集 " + gn.Name
+			out[i] = "采集 " + gn.Name
 		}
 		return out
 	}()
@@ -3142,9 +3182,9 @@ var (
 		x, z   float32
 		prompt string
 	}{
-		{sim.HubPortalX, sim.HubPortalZ, "按 E 打开「潮汐神殿 · 以太尖塔」秘境面板"},
-		{sim.FrostPortalX, sim.FrostPortalZ, "按 E 打开「寒霜圣殿」秘境面板"},
-		{sim.AstralPortalX, sim.AstralPortalZ, "按 E 打开「星陨圣殿」秘境面板"},
+		{sim.HubPortalX, sim.HubPortalZ, "打开「潮汐神殿 · 以太尖塔」秘境面板"},
+		{sim.FrostPortalX, sim.FrostPortalZ, "打开「寒霜圣殿」秘境面板"},
+		{sim.AstralPortalX, sim.AstralPortalZ, "打开「星陨圣殿」秘境面板"},
 	}
 )
 
@@ -3230,7 +3270,7 @@ func fillTargetOfTarget(vm *hudViewModel, snap protocol.Snapshot, targetEntity u
 	}
 }
 
-func buildQuestTrackerVM(prof protocol.ProfileUpdate) (mainTitle, mainLine string, tracked [maxTrackedQuests]trackedQuestRow, trackedCount int, readyCount int) {
+func buildQuestTrackerVM(prof protocol.ProfileUpdate, questKey string) (mainTitle, mainLine string, tracked [maxTrackedQuests]trackedQuestRow, trackedCount int, readyCount int) {
 	mainTitle = "以太主线"
 	for _, q := range prof.Quests {
 		if q.State == protocol.QuestStateReadyClaim {
@@ -3254,9 +3294,9 @@ func buildQuestTrackerVM(prof protocol.ProfileUpdate) (mainTitle, mainLine strin
 		}
 		if mainTotal > 0 && mainClaimed == mainTotal {
 			mainTitle = "主线全章达成"
-			mainLine = fmt.Sprintf("已完成全部 %d 章主线 · 按 L 查看委托", mainTotal)
+			mainLine = fmt.Sprintf("已完成全部 %d 章主线 · 按 %s 查看委托", mainTotal, questKey)
 		} else {
-			mainLine = "前往晨曦港推进主线 · 按 L 查看"
+			mainLine = "前往晨曦港推进主线 · 按 " + questKey + " 查看"
 		}
 	}
 
@@ -3638,7 +3678,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.worldMapOpen.Get() },
-				Then: func(*core.Scope) core.Node { return a.worldMapModal() },
+				Then: func(*core.Scope) core.Node { return a.pad.scopeView("worldmap", a.worldMapModal()) },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.skillOpen.Get() },
@@ -3725,6 +3765,14 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				Then: func(*core.Scope) core.Node { return a.settingsModal() },
 			},
 			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.help.open.Get() },
+				Then: func(*core.Scope) core.Node { return a.helpModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.pad.menuOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.padMenuModal() },
+			},
+			core.Show{
 				When: func() bool {
 					if a.inLobby.Get() {
 						return false
@@ -3747,10 +3795,12 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			},
 			a.itemTooltipOverlay(),
 			a.buffTooltipOverlay(),
+			a.padFocusRingOverlay(),
 			// Topmost: the reconnect overlay blocks the world while the client redials.
 			a.reconnectOverlay(),
 		},
 	}
+	a.pad.devices.Attach(&root)
 	if a.touch != nil {
 		a.touch.Attach(&root)
 	}

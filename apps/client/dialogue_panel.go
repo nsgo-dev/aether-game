@@ -292,7 +292,7 @@ func (a *clientApp) dialogueNPCCardInfo(node string) (pill, status, title, desc,
 	prof := a.profileSig.Get()
 	npc, ok := world.FindNPCByYarnNode(node)
 	if !ok {
-		return "NPC 对话", "晨曦港", "圣殿旅者", "与风起大陆的守护者们交流，获取补给、任务与训练指导。", "· 按 E 可与附近 NPC 交互"
+		return "NPC 对话", "晨曦港", "圣殿旅者", "与风起大陆的守护者们交流，获取补给、任务与训练指导。", "· " + a.pressPrompt("interact", "可与附近 NPC 交互")
 	}
 	switch npc.Role {
 	case world.NPCRoleTrainer:
@@ -376,8 +376,13 @@ func (a *clientApp) dialogueOverlay() core.Node {
 					dotBg = aeDotIdle
 					dotText = "→"
 				}
+				var entry *core.Ref
+				if idx == 0 {
+					entry = a.pad.entry("dialogue")
+				}
 				return base.Button{
 					TestID: fmt.Sprintf("dialogue-choice-%d", idx),
+					Ref:    entry,
 					OnPress: func(core.PressEvent) {
 						if a.dlgRunner == nil {
 							return
@@ -441,6 +446,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 	// Full-screen cinematic anime-style NPC dialogue with dynamic NPC service card.
 	return core.View{
 		TestID: "dialogue-modal",
+		Ref:    a.pad.scope("dialogue"),
 		Style: core.Style{
 			Position:       core.Absolute,
 			Top:            core.Pt(0),
@@ -464,6 +470,7 @@ func (a *clientApp) dialogueOverlay() core.Node {
 						Children: []core.Node{
 							base.Button{
 								TestID:  "dialogue-close",
+								Ref:     a.pad.entry("dialogue" + padFallbackEntry),
 								OnPress: func(core.PressEvent) { a.dlgState.Set(&dialogueViewState{open: false}) },
 								Style: core.Style{
 									Direction:    core.Row,

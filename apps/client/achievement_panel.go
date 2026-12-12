@@ -684,7 +684,7 @@ func (a *clientApp) achievementModal() core.Node {
 				},
 				Style: core.Style{Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 				Children: []core.Node{
-					core.Text{Content: "打开大地图 (M)", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+					core.Text{ContentFunc: func() string { return "打开大地图 (" + a.inputHint("minimap") + ")" }, Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 				},
 			},
 		},
@@ -1057,11 +1057,11 @@ func (a *clientApp) achievementModal() core.Node {
 		func() string {
 			ac := a.activeAchView()
 			if ac == nil {
-				return "成就 · 称号 · 探索 · 统计 · 按 F5 打开或关闭"
+				return "成就 · 称号 · 探索 · 统计 · 按 " + a.inputHint("achievements") + " 打开或关闭"
 			}
 			rank, _ := progression.AchievementRank(int(ac.TotalPoints))
 			done := bits.OnesCount64(a.achStatus().completed)
-			return fmt.Sprintf("%s · 成就点 %d · 已达成 %d/%d · 按 F5 打开或关闭", rank, ac.TotalPoints, done, progression.AchievementCount)
+			return fmt.Sprintf("%s · 成就点 %d · 已达成 %d/%d · 按 %s 打开或关闭", rank, ac.TotalPoints, done, progression.AchievementCount, a.inputHint("achievements"))
 		},
 		tabs,
 		core.Points(860),

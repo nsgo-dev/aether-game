@@ -83,9 +83,10 @@ func (a *clientApp) sendCombatAction(act uint8) {
 
 // deathPrompt is the release dialog of a dead player, and the resurrection button of a healer with a dead ally.
 func (a *clientApp) deathPrompt() core.Node {
-	btn := func(testID, key string, onPress func()) core.Node {
+	btn := func(testID, key string, ref *core.Ref, onPress func()) core.Node {
 		return base.Button{
 			TestID:  testID,
+			Ref:     ref,
 			OnPress: func(core.PressEvent) { onPress() },
 			Style:   core.Style{Background: aeGold, CornerRadius: 999, Padding: core.Symmetric(7, 18), AlignItems: core.AlignCenter},
 			Children: []core.Node{
@@ -113,6 +114,7 @@ func (a *clientApp) deathPrompt() core.Node {
 				Then: func(*core.Scope) core.Node {
 					st := panel
 					return core.View{
+						Ref:    a.pad.scope("death"),
 						TestID: "death-prompt",
 						Style:  st,
 						Children: []core.Node{
@@ -135,7 +137,7 @@ func (a *clientApp) deathPrompt() core.Node {
 								},
 								Style: core.Style{Color: aeSlate200, FontSize: 12},
 							},
-							btn("death-release", "death.release", func() { a.sendCombatAction(protocol.CombatActRelease) }),
+							btn("death-release", "death.release", a.pad.entry("death"), func() { a.sendCombatAction(protocol.CombatActRelease) }),
 						},
 					}
 				},
@@ -160,7 +162,7 @@ func (a *clientApp) deathPrompt() core.Node {
 								},
 								Style: core.Style{Color: aeAmber200, FontSize: 13, FontWeight: core.FontWeightBold},
 							},
-							btn("death-resurrect", "death.resurrect", func() { a.sendCombatAction(protocol.CombatActResurrect) }),
+							btn("death-resurrect", "death.resurrect", nil, func() { a.sendCombatAction(protocol.CombatActResurrect) }),
 						},
 					}
 				},
