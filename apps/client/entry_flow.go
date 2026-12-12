@@ -39,10 +39,12 @@ func (a *clientApp) beginWorldLoading(startInHub bool) {
 	a.loadingToHub = startInHub
 	a.loadingProgress.Set(18)
 	a.entryStage.Set(entryLoading)
+	zoneLoader.request(zoneWorld)
 }
 
+// finishWorldLoading enters the world once the world zone's models have downloaded (or failed, leaving fallback looks); until then the loading screen keeps its bar and retries on the next step.
 func (a *clientApp) finishWorldLoading() {
-	if a.entryStage.Get() != entryLoading {
+	if a.entryStage.Get() != entryLoading || !worldZoneReadyToEnter() {
 		return
 	}
 	a.entryStage.Set(entryChars)
@@ -59,7 +61,7 @@ func (a *clientApp) entryFlowOverlay() core.Node {
 			Bottom:   core.Pt(0),
 			Left:     core.Pt(0),
 		},
-		Children: []core.Node{a.entryStageScreens(), a.crashNoticeBanner()},
+		Children: []core.Node{a.entryStageScreens(), a.zoneDownloadBanner(), a.crashNoticeBanner()},
 	}
 }
 
@@ -1137,36 +1139,7 @@ func (a *clientApp) loadingScreen() core.Node {
 							},
 						},
 					},
-					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14},
-						Children: []core.Node{
-							core.View{
-								Style: core.Style{FlexGrow: 1, Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.18), CornerRadius: 4, Overflow: core.Hidden},
-								Children: []core.Node{
-									core.View{
-										StyleFunc: func() core.Style {
-											return core.Style{Width: core.Pct(float32(a.loadingProgress.Get())), Height: core.Pt(6), Background: aeGold}
-										},
-									},
-								},
-							},
-							core.Text{
-								ContentFunc: func() string {
-									p := a.loadingProgress.Get()
-									stage := "载入地形"
-									if p >= 75 {
-										stage = "准备就绪"
-									} else if p >= 50 {
-										stage = "同步任务"
-									} else if p >= 30 {
-										stage = "载入角色"
-									}
-									return fmt.Sprintf("%s %d%%", stage, p)
-								},
-								Style: core.Style{Width: core.Pt(110), Color: aeNavyIvory, FontSize: 13, FontWeight: core.FontWeightSemibold},
-							},
-						},
-					},
+					a.worldLoadingProgressRow(),
 				},
 			},
 		},

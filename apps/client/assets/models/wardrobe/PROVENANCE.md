@@ -5,7 +5,7 @@ All 3D wardrobe outfits, celestial accessories, and fantasy weapons in this dire
 ## Heroine Character Model (`../aeloria_hero.glb`)
 - **`aeloria_hero.glb`** — High-craft studio anime head, sparkling jewel eyes, sculpted eyelashes, blush, and layered blonde-to-rose hair with emerald bow converted from **Victoria Rubin** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed) via `assets_src/wardrobe/pack_hero.go` (25-bone rig with SpringBone hair/skirt chains, 16 merged draw calls).
 
-## Fantasy Outfits (`outfit_*.glb`)
+## Fantasy Outfits (`outfit_*.glb`, in `apps/client/resources/zones/lobby/wardrobe/`, downloaded with the lobby zone after login)
 Assembled and fitted to `aeloria_hero.glb`'s 25-bone VRoid humanoid rig using `kiln assemble` (`hideMaterials`, `-exclude`) and `assets_src/wardrobe/pack_outfit.go`:
 
 - **`outfit_royal.glb`** — Clothing & body-stocking mesh extracted from **Victoria Rubin** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).

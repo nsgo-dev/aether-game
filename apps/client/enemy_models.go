@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -53,7 +54,7 @@ var enemyModelStyles = map[string]enemyModelStyle{
 	"tide-warden":    {base: [4]float32{0.18, 0.49, 0.53, 1}, shadow: [3]float32{0.08, 0.26, 0.32}, rim: [3]float32{0.62, 0.96, 0.96}, scale: 1.1},
 }
 
-// enemyModelFile is the embedded model of enemy type id, relative to assets/models.
+// enemyModelFile is the model of enemy type id, relative to assets/models; it downloads with the world zone (resources/zones/world/enemies/).
 func enemyModelFile(id string) string { return "enemies/" + id + ".glb" }
 
 // enemyModelGPU is one uploaded enemy model with its material.
@@ -66,16 +67,27 @@ type enemyModelGPU struct {
 // enemyDrawnKind replaces an add's Kind in the renderer's add switch once its enemy model was drawn, so the Kind fallbacks are skipped.
 const enemyDrawnKind uint8 = 0xFF
 
-// initEnemyModels uploads every enemy type's Kiln model and material. A model that fails to load is logged and left out: monsters of that type keep the procedural look of their Kind.
+// initEnemyModels uploads every enemy type's Kiln model and material. A model that fails to load is logged and left out: monsters of that type keep the procedural look of their Kind. Enemy models download with the world zone, so at renderer setup they are usually still pending; syncZoneModels uploads them once the zone arrives.
 func (r *toonRenderer) initEnemyModels(uploadMesh func(string, render3d.Mesh) (*render3d.GPUMesh, error), makeEnv func(string, toonchar.EnvMaterialDesc) (*toonchar.EnvMaterial, error)) error {
 	r.enemyModels = make(map[string]*enemyModelGPU, len(world.EnemyTypes))
+	return r.loadEnemyModels(uploadMesh, makeEnv)
+}
+
+// loadEnemyModels uploads the enemy models not uploaded yet. Pending zone downloads are skipped silently and picked up by a later call.
+func (r *toonRenderer) loadEnemyModels(uploadMesh func(string, render3d.Mesh) (*render3d.GPUMesh, error), makeEnv func(string, toonchar.EnvMaterialDesc) (*toonchar.EnvMaterial, error)) error {
 	for _, et := range world.EnemyTypes {
+		if r.enemyModels[et.ID] != nil {
+			continue
+		}
 		style, ok := enemyModelStyles[et.ID]
 		if !ok {
 			log.Printf("aether: enemy type %s has no model style (using the fallback model)", et.ID)
 			continue
 		}
 		m, err := loadEmbeddedGLBMesh(enemyModelFile(et.ID))
+		if errors.Is(err, errZoneAssetPending) {
+			continue
+		}
 		if err != nil {
 			log.Printf("aether: enemy model %s: %v (using the fallback model)", et.ID, err)
 			continue

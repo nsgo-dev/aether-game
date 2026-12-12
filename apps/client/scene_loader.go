@@ -2,17 +2,24 @@ package main
 
 import (
 	"embed"
+	"errors"
 	"fmt"
+	"io/fs"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
+	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
 
@@ -573,4 +580,467 @@ func (r *toonRenderer) emitBackdropNodeDraw(n *sceneBackdropNode, xf math3d.Mat4
 			Blend:     n.blend,
 		})
 	}
+}
+
+// ---- Zone asset streaming ----
+//
+// The login screen only needs the models embedded under assets/models (hero, world props, bosses, mounts, wardrobe weapons and accessories). The rest ship as NSGo resources under resources/zones/<zone>/ and are fetched with cx.ReadAsset once the player gets near the zone that needs them, which keeps the web download that reaches the login screen small (scripts/web-size-check.sh). Background music needs no download: pkg/sfx synthesizes every zone's BGM and combat sound in Go at run time.
+
+const (
+	// zoneLobby holds the character-select lobby's outfits (resources/zones/lobby/).
+	zoneLobby = "lobby"
+	// zoneWorld holds the open world's enemies, pets, hunter beasts and summons (resources/zones/world/).
+	zoneWorld = "world"
+)
+
+// assetZone is one downloadable group of models. files are model paths relative to assets/models ("pets/pet_fox.glb"), the same names readModelAsset takes; the file itself lives at resources/zones/<id>/<file>.
+type assetZone struct {
+	id    string
+	label string
+	files []string
+}
+
+// outfitModelKeys are the wardrobe outfits, wardrobe/outfit_<key>.glb (isKnownOutfitKey accepts exactly these).
+var outfitModelKeys = []string{"royal", "tide", "starfall", "verdant", "sakura", "shino"}
+
+// petModelFiles are the battle pet, hunter beast and summon models under pets/ (pets_3d.go's load specs name them).
+var petModelFiles = []string{
+	"pet_fox.glb", "pet_owl.glb", "pet_cub.glb", "pet_dragon.glb", "pet_lotus.glb", "pet_wisp.glb",
+	"beast_panther.glb", "summon_elemental.glb", "summon_turret.glb", "summon_totem.glb",
+}
+
+func outfitModelFile(key string) string { return "wardrobe/outfit_" + key + ".glb" }
+
+// outfitModelPending reports whether the outfit drawn for key (unknown keys draw "royal", as outfitParts does) is still downloading.
+func outfitModelPending(key string) bool {
+	if !isKnownOutfitKey(key) {
+		key = "royal"
+	}
+	return modelAssetPending(outfitModelFile(key))
+}
+
+// lazyAssetZones is the zone manifest: every model the client downloads after login, grouped by the zone that first needs it.
+func lazyAssetZones() []assetZone {
+	lobby := assetZone{id: zoneLobby, label: "角色外观"}
+	for _, key := range outfitModelKeys {
+		lobby.files = append(lobby.files, outfitModelFile(key))
+	}
+	wild := assetZone{id: zoneWorld, label: "野外怪物与伙伴"}
+	for _, et := range world.EnemyTypes {
+		wild.files = append(wild.files, enemyModelFile(et.ID))
+	}
+	for _, f := range petModelFiles {
+		wild.files = append(wild.files, "pets/"+f)
+	}
+	return []assetZone{lobby, wild}
+}
+
+// zoneOfModelFile maps each lazy model file to its zone.
+var zoneOfModelFile = sync.OnceValue(func() map[string]string {
+	m := make(map[string]string)
+	for _, z := range lazyAssetZones() {
+		for _, f := range z.files {
+			m[f] = z.id
+		}
+	}
+	return m
+})
+
+// zoneAssetURL is the asset: URL cx.ReadAsset fetches a zone file from.
+func zoneAssetURL(zone, file string) string { return "asset:zones/" + zone + "/" + file }
+
+// errZoneAssetPending means a model belongs to a zone whose download has not delivered it yet; callers draw their fallback and try again later instead of caching the miss.
+var errZoneAssetPending = errors.New("zone asset not downloaded yet")
+
+// zoneAssetStore caches downloaded zone files for the life of the process, so a zone is fetched once. It is safe for concurrent use: the wardrobe's CPU caches read it under their own locks.
+type zoneAssetStore struct {
+	mu    sync.Mutex
+	files map[string][]byte
+}
+
+func newZoneAssetStore() *zoneAssetStore {
+	return &zoneAssetStore{files: make(map[string][]byte)}
+}
+
+func (s *zoneAssetStore) put(file string, data []byte) {
+	s.mu.Lock()
+	s.files[file] = data
+	s.mu.Unlock()
+}
+
+func (s *zoneAssetStore) get(file string) ([]byte, bool) {
+	s.mu.Lock()
+	data, ok := s.files[file]
+	s.mu.Unlock()
+	return data, ok
+}
+
+var zoneAssets = newZoneAssetStore()
+
+// readEmbeddedModel reads a model compiled into the binary (assets/models/<file>).
+func readEmbeddedModel(file string) ([]byte, error) {
+	name := "assets/models/" + file
+	for _, fsys := range [...]embed.FS{embeddedModelsFS, embeddedWorldFS, embeddedMountsFS} {
+		if data, err := fsys.ReadFile(name); err == nil {
+			return data, nil
+		}
+	}
+	return nil, fs.ErrNotExist
+}
+
+// readModelAsset returns a model's bytes by its path relative to assets/models: embedded models at once, zone models once their zone has downloaded them (errZoneAssetPending before), and fs.ErrNotExist for a model the client does not ship.
+func readModelAsset(file string) ([]byte, error) {
+	if data, err := readEmbeddedModel(file); err == nil {
+		return data, nil
+	}
+	zone, ok := zoneOfModelFile()[file]
+	if !ok {
+		return nil, fmt.Errorf("model %s: %w", file, fs.ErrNotExist)
+	}
+	if data, ok := zoneAssets.get(file); ok {
+		return data, nil
+	}
+	return nil, fmt.Errorf("model %s (zone %s): %w", file, zone, errZoneAssetPending)
+}
+
+// modelAssetPending reports whether file is a zone model that has not been downloaded yet.
+func modelAssetPending(file string) bool {
+	_, err := readModelAsset(file)
+	return errors.Is(err, errZoneAssetPending)
+}
+
+// zoneLoadState is one zone's download progress.
+type zoneLoadState struct {
+	label      string
+	started    bool
+	filesDone  int
+	filesTotal int
+	bytes      int64 // bytes of the files downloaded so far
+	err        error // the first failed file; the zone stays incomplete until retried
+}
+
+func (s zoneLoadState) complete() bool {
+	return s.started && s.err == nil && s.filesDone == s.filesTotal
+}
+
+// percent is the share of the zone's files downloaded, 0..100.
+func (s zoneLoadState) percent() int {
+	if s.filesTotal == 0 {
+		return 100
+	}
+	return s.filesDone * 100 / s.filesTotal
+}
+
+// zoneProgressLabel is the status line for a zone download, or "" when the zone is idle or finished.
+func zoneProgressLabel(s zoneLoadState) string {
+	switch {
+	case !s.started || s.complete():
+		return ""
+	case s.err != nil:
+		return fmt.Sprintf("%s下载失败：%v", s.label, s.err)
+	}
+	return fmt.Sprintf("正在下载%s %d/%d · %.1f MB", s.label, s.filesDone, s.filesTotal, float64(s.bytes)/(1<<20))
+}
+
+// zoneAssetLoader downloads zones into a zoneAssetStore. All methods run on the engine goroutine: UI effects, renderer frames and cx.ReadAsset callbacks.
+type zoneAssetLoader struct {
+	store     *zoneAssetStore
+	zones     map[string]assetZone
+	states    map[string]*zoneLoadState
+	read      func(uri string, done func(data []byte, err error))
+	wanted    []string
+	inflight  map[string]bool
+	listeners map[int]func()
+	nextID    int
+	gen       int // bumped whenever a zone completes, so renderers know to pick up new models
+}
+
+func newZoneAssetLoader(store *zoneAssetStore, zones []assetZone) *zoneAssetLoader {
+	l := &zoneAssetLoader{
+		store:     store,
+		zones:     make(map[string]assetZone, len(zones)),
+		states:    make(map[string]*zoneLoadState, len(zones)),
+		inflight:  make(map[string]bool),
+		listeners: make(map[int]func()),
+	}
+	for _, z := range zones {
+		l.zones[z.id] = z
+		l.states[z.id] = &zoneLoadState{label: z.label, filesTotal: len(z.files)}
+		l.recount(z.id)
+	}
+	return l
+}
+
+// zoneLoader is the client's loader. The renderer attaches its scope's ReadAsset during setup (setupPetModels); zones requested before then start at that moment.
+var zoneLoader = newZoneAssetLoader(zoneAssets, lazyAssetZones())
+
+// attach sets how zone files are read, normally the long-lived renderer scope's cx.ReadAsset (a read's callback is dropped if the scope that asked is disposed), and starts every zone requested so far.
+func (l *zoneAssetLoader) attach(read func(uri string, done func(data []byte, err error))) {
+	if l.read != nil || read == nil {
+		return
+	}
+	l.read = read
+	wanted := l.wanted
+	l.wanted = nil
+	for _, id := range wanted {
+		l.start(id)
+	}
+}
+
+func (l *zoneAssetLoader) attached() bool { return l.read != nil }
+
+// request starts downloading zone id unless it already started. A failed zone stays failed until retry.
+func (l *zoneAssetLoader) request(id string) {
+	st, ok := l.states[id]
+	if !ok || st.started {
+		return
+	}
+	if l.read == nil {
+		if !slices.Contains(l.wanted, id) {
+			l.wanted = append(l.wanted, id)
+		}
+		return
+	}
+	l.start(id)
+}
+
+// retry clears a failed zone's error and fetches the files it is still missing.
+func (l *zoneAssetLoader) retry(id string) {
+	st, ok := l.states[id]
+	if !ok || st.err == nil {
+		return
+	}
+	st.err = nil
+	st.started = false
+	l.request(id)
+}
+
+func (l *zoneAssetLoader) start(id string) {
+	st := l.states[id]
+	st.started = true
+	for _, file := range l.zones[id].files {
+		if _, ok := l.store.get(file); ok || l.inflight[file] {
+			continue
+		}
+		l.inflight[file] = true
+		l.read(zoneAssetURL(id, file), func(data []byte, err error) { l.finish(id, file, data, err) })
+	}
+	l.recount(id)
+	if st.complete() {
+		// Every file was already cached (or the reads answered synchronously).
+		l.gen++
+	}
+	l.notify()
+}
+
+func (l *zoneAssetLoader) finish(id, file string, data []byte, err error) {
+	delete(l.inflight, file)
+	st := l.states[id]
+	if err != nil {
+		if st.err == nil {
+			st.err = fmt.Errorf("%s: %w", file, err)
+		}
+	} else {
+		l.store.put(file, data)
+	}
+	wasComplete := st.complete()
+	l.recount(id)
+	if st.complete() && !wasComplete {
+		l.gen++
+	}
+	l.notify()
+}
+
+// recount derives a zone's progress from the store, so files cached by an earlier download count as done.
+func (l *zoneAssetLoader) recount(id string) {
+	st := l.states[id]
+	st.filesDone, st.bytes = 0, 0
+	for _, file := range l.zones[id].files {
+		if data, ok := l.store.get(file); ok {
+			st.filesDone++
+			st.bytes += int64(len(data))
+		}
+	}
+}
+
+func (l *zoneAssetLoader) state(id string) zoneLoadState {
+	if st, ok := l.states[id]; ok {
+		return *st
+	}
+	return zoneLoadState{}
+}
+
+// generation changes whenever a zone finishes downloading.
+func (l *zoneAssetLoader) generation() int { return l.gen }
+
+// listen registers fn to run after every progress change and returns the id unlisten takes.
+func (l *zoneAssetLoader) listen(fn func()) int {
+	l.nextID++
+	l.listeners[l.nextID] = fn
+	return l.nextID
+}
+
+func (l *zoneAssetLoader) unlisten(id int) { delete(l.listeners, id) }
+
+func (l *zoneAssetLoader) notify() {
+	for _, id := range slices.Sorted(maps.Keys(l.listeners)) {
+		l.listeners[id]()
+	}
+}
+
+// worldZoneReadyToEnter reports whether the loading screen may enter the world: the world zone downloaded, or failed (its monsters and pets then use their fallback looks), or there is no renderer to load it into.
+func worldZoneReadyToEnter() bool {
+	if !zoneLoader.attached() {
+		return true
+	}
+	st := zoneLoader.state(zoneWorld)
+	return st.complete() || st.err != nil
+}
+
+// zoneLoaderTick returns a signal, owned by cx, that changes whenever the zone loader reports progress, so UI reading loader state re-renders.
+func zoneLoaderTick(cx *core.Scope) *core.Signal[int] {
+	tick := core.NewSignal(cx, 0)
+	id := zoneLoader.listen(func() { tick.Update(func(v int) int { return v + 1 }) })
+	cx.Cleanup(func() { zoneLoader.unlisten(id) })
+	return tick
+}
+
+// zoneDownloadBanner requests the lobby zone as soon as the player is past the launcher (the outfits download while they log in and pick a realm) and prefetches the world zone in character select, and shows a progress pill with a retry button while a zone downloads or after one fails. The world loading screen shows its own bar (worldLoadingProgressRow).
+func (a *clientApp) zoneDownloadBanner() core.Node {
+	return core.Func(func(cx *core.Scope) core.Node {
+		tick := zoneLoaderTick(cx)
+		cx.Effect(func() {
+			stage := a.entryStage.Get()
+			tick.Get()
+			if !a.inLobby.Get() || stage == entryLauncher {
+				return
+			}
+			zoneLoader.request(zoneLobby)
+			if stage == entryLoading || (stage == entryChars && zoneLoader.state(zoneLobby).complete()) {
+				zoneLoader.request(zoneWorld)
+			}
+		})
+		bannerZone := func() (string, zoneLoadState) {
+			tick.Get()
+			for _, id := range []string{zoneLobby, zoneWorld} {
+				if st := zoneLoader.state(id); zoneProgressLabel(st) != "" {
+					return id, st
+				}
+			}
+			return "", zoneLoadState{}
+		}
+		return core.Show{
+			When: func() bool {
+				id, _ := bannerZone()
+				return id != "" && a.entryStage.Get() != entryLoading
+			},
+			Then: func(*core.Scope) core.Node {
+				return core.View{
+					TestID:        "zone-download-banner",
+					PointerEvents: core.PointerEventsBoxNone,
+					Style: core.Style{
+						Position: core.Absolute, Left: core.Pt(0), Right: core.Pt(0), Bottom: core.Pt(18),
+						AlignItems: core.AlignCenter,
+					},
+					Children: []core.Node{
+						core.View{
+							Style: core.Style{
+								Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12, Padding: core.Symmetric(8, 16),
+								Background: core.RGBA(0x0e1626, 0.82), CornerRadius: 14, MinWidth: core.Pt(320),
+							},
+							Children: []core.Node{
+								core.View{
+									Style: core.Style{Gap: 6, FlexGrow: 1},
+									Children: []core.Node{
+										core.Text{
+											TestID:      "zone-download-label",
+											ContentFunc: func() string { _, st := bannerZone(); return zoneProgressLabel(st) },
+											Style:       core.Style{Color: aeIvory, FontSize: 13, FontWeight: core.FontWeightSemibold},
+										},
+										core.View{
+											Style: core.Style{Height: core.Pt(4), Background: core.RGBA(0xffffff, 0.18), CornerRadius: 2, Overflow: core.Hidden},
+											Children: []core.Node{
+												core.View{StyleFunc: func() core.Style {
+													_, st := bannerZone()
+													return core.Style{Width: core.Pct(float32(st.percent())), Height: core.Pt(4), Background: aeGold}
+												}},
+											},
+										},
+									},
+								},
+								core.Show{
+									When: func() bool { _, st := bannerZone(); return st.err != nil },
+									Then: func(*core.Scope) core.Node {
+										return base.Button{
+											TestID:  "zone-download-retry",
+											OnPress: func(core.PressEvent) { id, _ := bannerZone(); zoneLoader.retry(id) },
+											Style:   core.Style{Padding: core.Symmetric(4, 10)},
+											Children: []core.Node{
+												core.Text{Content: "重试", Style: core.Style{Color: aeGoldText, FontSize: 13, FontWeight: core.FontWeightBold}},
+											},
+										}
+									},
+								},
+							},
+						},
+					},
+				}
+			},
+		}
+	})
+}
+
+// worldLoadingBarPercent is the world loading screen's bar: the screen's own staged progress, held back by the world zone's download until it finishes or fails. attached is false when no renderer can download the zone, which then does not hold the bar.
+func worldLoadingBarPercent(staged int, world zoneLoadState, attached bool) int {
+	if !attached || world.complete() || world.err != nil {
+		return staged
+	}
+	return min(staged, world.percent())
+}
+
+// worldLoadingStageLabel is the loading screen's status text: the world zone's download line while it runs or after it fails, otherwise the staged label.
+func worldLoadingStageLabel(staged int, world zoneLoadState) string {
+	if line := zoneProgressLabel(world); line != "" {
+		if world.err != nil {
+			return line + "，将使用简化模型"
+		}
+		return line
+	}
+	stage := "载入地形"
+	if staged >= 75 {
+		stage = "准备就绪"
+	} else if staged >= 50 {
+		stage = "同步任务"
+	} else if staged >= 30 {
+		stage = "载入角色"
+	}
+	return fmt.Sprintf("%s %d%%", stage, staged)
+}
+
+// worldLoadingProgressRow is the world loading screen's progress bar and status text, driven by the staged progress and the world zone's download.
+func (a *clientApp) worldLoadingProgressRow() core.Node {
+	return core.Func(func(cx *core.Scope) core.Node {
+		tick := zoneLoaderTick(cx)
+		world := func() zoneLoadState { tick.Get(); return zoneLoader.state(zoneWorld) }
+		return core.View{
+			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14},
+			Children: []core.Node{
+				core.View{
+					Style: core.Style{FlexGrow: 1, Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.18), CornerRadius: 4, Overflow: core.Hidden},
+					Children: []core.Node{
+						core.View{
+							StyleFunc: func() core.Style {
+								return core.Style{Width: core.Pct(float32(worldLoadingBarPercent(a.loadingProgress.Get(), world(), zoneLoader.attached()))), Height: core.Pt(6), Background: aeGold}
+							},
+						},
+					},
+				},
+				core.Text{
+					TestID:      "loading-stage-label",
+					ContentFunc: func() string { return worldLoadingStageLabel(a.loadingProgress.Get(), world()) },
+					Style:       core.Style{MinWidth: core.Pt(110), Color: aeNavyIvory, FontSize: 13, FontWeight: core.FontWeightSemibold},
+				},
+			},
+		}
+	})
 }

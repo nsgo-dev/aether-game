@@ -21,7 +21,13 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func TestMain(m *testing.M) { nsgotest.Main(m) }
+// TestMain preloads every zone download from resources/zones, so tests that draw the world or inspect lazy models see them as a player would after the downloads finish; the loader's own behavior is tested on fresh stores in scene_loader_test.go.
+func TestMain(m *testing.M) {
+	if err := preloadZoneAssetsFromDisk(zoneAssets); err != nil {
+		panic(err)
+	}
+	nsgotest.Main(m)
+}
 
 func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	var state *clientApp
@@ -502,7 +508,7 @@ func TestEmbeddedPetGLBModelsLoadCleanly(t *testing.T) {
 		"summon_totem.glb",
 	}
 	for _, f := range petFiles {
-		raw, err := embeddedPetsFS.ReadFile("assets/models/pets/" + f)
+		raw, err := readModelAsset("pets/" + f)
 		if err != nil {
 			t.Fatalf("ReadFile(%s): %v", f, err)
 		}

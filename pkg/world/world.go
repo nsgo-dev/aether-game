@@ -243,7 +243,7 @@ const (
 	AbilityTidalPulse   = "tidal-pulse"   // ring of water around the caster that knocks targets back
 )
 
-// EnemyType is one kind of non-boss open-world enemy: its name, home biome, signature ability, and the Kiln model it is drawn with (apps/client/assets/models/enemies/<ID>.glb, sculpted from assets_src/enemies/<ID>.sculpt.yaml).
+// EnemyType is one kind of non-boss open-world enemy: its name, home biome, signature ability, and the Kiln model it is drawn with (apps/client/resources/zones/world/enemies/<ID>.glb, sculpted from assets_src/enemies/<ID>.sculpt.yaml).
 type EnemyType struct {
 	ID      string
 	Name    string

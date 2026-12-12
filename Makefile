@@ -8,13 +8,15 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 # The gear_* parts are not shipped on their own: hero_accessories.assembly.yaml assembles them, skinned to the hero rig, into hero_accessories.glb.
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
-# Every assets_src/<dir>/<name>.sculpt.yaml compiles to apps/client/assets/models/<dir>/<name>.glb with the flags on its first line ("# kiln-flags: ..."), so a new sculpt needs no Makefile edit. kiln sculpt is deterministic: rerunning this target leaves every .glb byte-identical (apps/client/model_provenance_test.go checks the source/model pairing).
+# Every assets_src/<dir>/<name>.sculpt.yaml compiles with the flags on its first line ("# kiln-flags: ..."), so a new sculpt needs no Makefile edit. Models the login screen needs go to apps/client/assets/models/<dir>/<name>.glb, embedded into the binary; enemies and pets go to apps/client/resources/zones/world/<dir>/<name>.glb, which the client downloads after login (apps/client/scene_loader.go lists each zone's files). kiln sculpt is deterministic: rerunning this target leaves every .glb byte-identical (apps/client/model_provenance_test.go checks the source/model pairing).
 SCULPT_SRC := $(sort $(shell find assets_src -name '*.sculpt.yaml'))
 MODEL_OUT := apps/client/assets/models
+WORLD_ZONE_OUT := apps/client/resources/zones/world
 
 build-models: build-wardrobe
 	@for f in $(SCULPT_SRC); do \
 		rel=$${f#assets_src/}; out=$(MODEL_OUT)/$${rel%.sculpt.yaml}.glb; \
+		case $$rel in enemies/* | pets/*) out=$(WORLD_ZONE_OUT)/$${rel%.sculpt.yaml}.glb ;; esac; \
 		flags=$$(sed -n 's/^# kiln-flags: //p' $$f); \
 		test -n "$$flags" || { echo "$$f: missing '# kiln-flags:' header"; exit 1; }; \
 		mkdir -p $$(dirname $$out); \
@@ -39,7 +41,7 @@ pack-hero:
 	go run ./assets_src/wardrobe/pack_hero.go -in $(IN) -out apps/client/assets/models/aeloria_hero.glb $(PACK_FLAGS)
 
 pack-outfit:
-	@test -n "$(IN)" -a -n "$(OUT)" || { echo "usage: make pack-outfit IN=<kiln assemble -exclude hero output .glb> OUT=$(WARDROBE_OUT)/outfit_<name>.glb"; exit 2; }
+	@test -n "$(IN)" -a -n "$(OUT)" || { echo "usage: make pack-outfit IN=<kiln assemble -exclude hero output .glb> OUT=apps/client/resources/zones/lobby/wardrobe/outfit_<name>.glb"; exit 2; }
 	go run ./assets_src/wardrobe/pack_outfit.go -in $(IN) -out $(OUT) $(PACK_FLAGS)
 
 pack-mount:

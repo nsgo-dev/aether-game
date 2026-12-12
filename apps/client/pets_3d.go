@@ -1,10 +1,10 @@
 package main
 
 import (
-	"embed"
 	"fmt"
 	"image"
 	"image/color"
+	"log"
 	"math"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -16,11 +16,7 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
-//go:embed assets/models/pets/*.glb
-var embeddedPetsFS embed.FS
-
-// petModelsGPU lazily caches artist-modeled, textured & cel-shaded GLB assets for
-// Battle Pets (1..6), Hunter Combat Beasts (1..4), and Combat Summons (1..4).
+// petModelsGPU lazily caches the Kiln-sculpted, cel-shaded GLB models for Battle Pets (1..6), Hunter Combat Beasts (1..4), and Combat Summons (1..4). The pet models download with the world zone (resources/zones/world/pets/); a model still pending is retried on the next draw instead of being cached as missing.
 type petModelsGPU struct {
 	cx         *core.Scope
 	envPipe    *toonchar.EnvRenderer
@@ -32,16 +28,18 @@ type petModelsGPU struct {
 	beastDone  [5]bool
 	summon     [5]*worldPropGPU
 	summonDone [5]bool
+	// zoneGen is the zone loader generation syncZoneModels last caught up with.
+	zoneGen int
 }
 
 type petLoadSpec struct {
-	fsys   embed.FS
-	path   string
+	file   string     // model path relative to assets/models (readModelAsset)
 	tint   [3]float32 // multiplicative RGB tint on BaseColorFactor
 	rim    [3]float32
 	shadow [3]float32
 }
 
+// setupPetModels also attaches the renderer's scope to the zone loader: this scope lives as long as the app's 3D view, so zone downloads it starts survive screen changes.
 func (r *toonRenderer) setupPetModels(
 	cx *core.Scope,
 	envPipe *toonchar.EnvRenderer,
@@ -53,6 +51,37 @@ func (r *toonRenderer) setupPetModels(
 		envPipe:    envPipe,
 		defaults:   defaults,
 		envRampTex: envRampTex,
+		zoneGen:    zoneLoader.generation(),
+	}
+	zoneLoader.attach(cx.ReadAsset)
+}
+
+// syncZoneModels runs every world frame: it makes sure the world zone is downloading (a resumed session can enter the world without the loading screen that requests it) and, after a zone finishes, uploads the enemy models that were still pending at renderer setup.
+func (r *toonRenderer) syncZoneModels(dev *gpu.Device) {
+	pm := r.petModels
+	if pm == nil {
+		return
+	}
+	zoneLoader.request(zoneWorld)
+	gen := zoneLoader.generation()
+	if gen == pm.zoneGen {
+		return
+	}
+	pm.zoneGen = gen
+	uploadMesh := func(label string, m render3d.Mesh) (*render3d.GPUMesh, error) {
+		return render3d.UploadMesh(pm.cx, dev, m, render3d.MeshUpload{Label: label, Retained: true})
+	}
+	makeEnv := func(label string, d toonchar.EnvMaterialDesc) (*toonchar.EnvMaterial, error) {
+		if d.RampTexture == nil {
+			d.RampTexture = pm.envRampTex
+		}
+		if d.BaseColor[3] == 0 {
+			d.BaseColor[3] = 1
+		}
+		return pm.envPipe.NewMaterial(pm.cx, dev, pm.defaults, d, label)
+	}
+	if err := r.loadEnemyModels(uploadMesh, makeEnv); err != nil {
+		log.Printf("aether: enemy models after zone download: %v", err)
 	}
 }
 
@@ -64,20 +93,20 @@ func (r *toonRenderer) getBattlePetModel(dev *gpu.Device, id uint8) *worldPropGP
 	if pm.battleDone[id] {
 		return pm.battle[id]
 	}
-	pm.battleDone[id] = true
 	specs := [7]struct {
 		tag string
 		sp  petLoadSpec
 	}{
 		{},
-		{"bp_fox", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/pet_fox.glb", tint: [3]float32{1.06, 1.02, 1.05}, rim: [3]float32{0.96, 0.78, 1.00}, shadow: [3]float32{0.68, 0.56, 0.72}}},
-		{"bp_owl", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/pet_owl.glb", tint: [3]float32{0.84, 1.06, 1.02}, rim: [3]float32{0.58, 0.96, 0.88}, shadow: [3]float32{0.56, 0.68, 0.74}}},
-		{"bp_cub", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/pet_cub.glb", tint: [3]float32{0.82, 0.96, 1.18}, rim: [3]float32{0.62, 0.92, 1.00}, shadow: [3]float32{0.55, 0.72, 0.92}}},
-		{"bp_dragon", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/pet_dragon.glb", tint: [3]float32{1.10, 1.00, 0.96}, rim: [3]float32{1.00, 0.72, 0.35}, shadow: [3]float32{0.64, 0.52, 0.68}}},
-		{"bp_lotus", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/pet_lotus.glb", tint: [3]float32{1.06, 1.12, 1.04}, rim: [3]float32{0.58, 0.98, 0.68}, shadow: [3]float32{0.52, 0.70, 0.64}}},
-		{"bp_wisp", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/pet_wisp.glb", tint: [3]float32{0.84, 0.66, 1.24}, rim: [3]float32{0.96, 0.82, 0.42}, shadow: [3]float32{0.42, 0.30, 0.72}}},
+		{"bp_fox", petLoadSpec{file: "pets/pet_fox.glb", tint: [3]float32{1.06, 1.02, 1.05}, rim: [3]float32{0.96, 0.78, 1.00}, shadow: [3]float32{0.68, 0.56, 0.72}}},
+		{"bp_owl", petLoadSpec{file: "pets/pet_owl.glb", tint: [3]float32{0.84, 1.06, 1.02}, rim: [3]float32{0.58, 0.96, 0.88}, shadow: [3]float32{0.56, 0.68, 0.74}}},
+		{"bp_cub", petLoadSpec{file: "pets/pet_cub.glb", tint: [3]float32{0.82, 0.96, 1.18}, rim: [3]float32{0.62, 0.92, 1.00}, shadow: [3]float32{0.55, 0.72, 0.92}}},
+		{"bp_dragon", petLoadSpec{file: "pets/pet_dragon.glb", tint: [3]float32{1.10, 1.00, 0.96}, rim: [3]float32{1.00, 0.72, 0.35}, shadow: [3]float32{0.64, 0.52, 0.68}}},
+		{"bp_lotus", petLoadSpec{file: "pets/pet_lotus.glb", tint: [3]float32{1.06, 1.12, 1.04}, rim: [3]float32{0.58, 0.98, 0.68}, shadow: [3]float32{0.52, 0.70, 0.64}}},
+		{"bp_wisp", petLoadSpec{file: "pets/pet_wisp.glb", tint: [3]float32{0.84, 0.66, 1.24}, rim: [3]float32{0.96, 0.82, 0.42}, shadow: [3]float32{0.42, 0.30, 0.72}}},
 	}
 	pm.battle[id] = loadPetGLBGPU(pm.cx, dev, pm.envPipe, pm.defaults, pm.envRampTex, specs[id].tag, specs[id].sp)
+	pm.battleDone[id] = pm.battle[id] != nil || !modelAssetPending(specs[id].sp.file)
 	return pm.battle[id]
 }
 
@@ -89,18 +118,18 @@ func (r *toonRenderer) getHunterBeastModel(dev *gpu.Device, id uint8) *worldProp
 	if pm.beastDone[id] {
 		return pm.beast[id]
 	}
-	pm.beastDone[id] = true
 	specs := [5]struct {
 		tag string
 		sp  petLoadSpec
 	}{
 		{},
-		{"beast_wolf", petLoadSpec{fsys: embeddedMountsFS, path: "assets/models/mounts/mount_wolf.glb", tint: [3]float32{1.85, 2.00, 2.20}, rim: [3]float32{0.56, 0.88, 1.00}, shadow: [3]float32{0.50, 0.62, 0.80}}},
-		{"beast_bear", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/pet_cub.glb", tint: [3]float32{0.56, 0.38, 0.25}, rim: [3]float32{0.96, 0.76, 0.34}, shadow: [3]float32{0.44, 0.34, 0.26}}},
-		{"beast_falcon", petLoadSpec{fsys: embeddedMountsFS, path: "assets/models/mounts/mount_phoenix.glb", tint: [3]float32{0.72, 1.18, 0.96}, rim: [3]float32{0.52, 0.98, 0.82}, shadow: [3]float32{0.44, 0.68, 0.66}}},
-		{"beast_panther", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/beast_panther.glb", tint: [3]float32{0.88, 0.72, 1.18}, rim: [3]float32{0.78, 0.56, 1.00}, shadow: [3]float32{0.38, 0.30, 0.62}}},
+		{"beast_wolf", petLoadSpec{file: "mounts/mount_wolf.glb", tint: [3]float32{1.85, 2.00, 2.20}, rim: [3]float32{0.56, 0.88, 1.00}, shadow: [3]float32{0.50, 0.62, 0.80}}},
+		{"beast_bear", petLoadSpec{file: "pets/pet_cub.glb", tint: [3]float32{0.56, 0.38, 0.25}, rim: [3]float32{0.96, 0.76, 0.34}, shadow: [3]float32{0.44, 0.34, 0.26}}},
+		{"beast_falcon", petLoadSpec{file: "mounts/mount_phoenix.glb", tint: [3]float32{0.72, 1.18, 0.96}, rim: [3]float32{0.52, 0.98, 0.82}, shadow: [3]float32{0.44, 0.68, 0.66}}},
+		{"beast_panther", petLoadSpec{file: "pets/beast_panther.glb", tint: [3]float32{0.88, 0.72, 1.18}, rim: [3]float32{0.78, 0.56, 1.00}, shadow: [3]float32{0.38, 0.30, 0.62}}},
 	}
 	pm.beast[id] = loadPetGLBGPU(pm.cx, dev, pm.envPipe, pm.defaults, pm.envRampTex, specs[id].tag, specs[id].sp)
+	pm.beastDone[id] = pm.beast[id] != nil || !modelAssetPending(specs[id].sp.file)
 	return pm.beast[id]
 }
 
@@ -112,17 +141,17 @@ func (r *toonRenderer) getCombatSummonModel(dev *gpu.Device, id uint8) *worldPro
 	if pm.summonDone[id] {
 		return pm.summon[id]
 	}
-	pm.summonDone[id] = true
 	specs := [4]struct {
 		tag string
 		sp  petLoadSpec
 	}{
 		{},
-		{"sum_elem", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/summon_elemental.glb", tint: [3]float32{0.46, 0.88, 1.32}, rim: [3]float32{0.55, 0.94, 1.00}, shadow: [3]float32{0.34, 0.62, 0.92}}},
-		{"sum_turret", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/summon_turret.glb", tint: [3]float32{1.15, 1.12, 1.08}, rim: [3]float32{0.96, 0.78, 0.36}, shadow: [3]float32{0.52, 0.50, 0.64}}},
-		{"sum_totem", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/summon_totem.glb", tint: [3]float32{1.05, 1.18, 1.02}, rim: [3]float32{0.45, 0.98, 0.62}, shadow: [3]float32{0.48, 0.68, 0.52}}},
+		{"sum_elem", petLoadSpec{file: "pets/summon_elemental.glb", tint: [3]float32{0.46, 0.88, 1.32}, rim: [3]float32{0.55, 0.94, 1.00}, shadow: [3]float32{0.34, 0.62, 0.92}}},
+		{"sum_turret", petLoadSpec{file: "pets/summon_turret.glb", tint: [3]float32{1.15, 1.12, 1.08}, rim: [3]float32{0.96, 0.78, 0.36}, shadow: [3]float32{0.52, 0.50, 0.64}}},
+		{"sum_totem", petLoadSpec{file: "pets/summon_totem.glb", tint: [3]float32{1.05, 1.18, 1.02}, rim: [3]float32{0.45, 0.98, 0.62}, shadow: [3]float32{0.48, 0.68, 0.52}}},
 	}
 	pm.summon[id] = loadPetGLBGPU(pm.cx, dev, pm.envPipe, pm.defaults, pm.envRampTex, specs[id].tag, specs[id].sp)
+	pm.summonDone[id] = pm.summon[id] != nil || !modelAssetPending(specs[id].sp.file)
 	return pm.summon[id]
 }
 
@@ -135,7 +164,7 @@ func loadPetGLBGPU(
 	tag string,
 	sp petLoadSpec,
 ) *worldPropGPU {
-	raw, err := sp.fsys.ReadFile(sp.path)
+	raw, err := readModelAsset(sp.file)
 	if err != nil {
 		return nil
 	}
@@ -252,6 +281,7 @@ func loadPetGLBGPU(
 // renderPets3D appends artist-modeled textured GLB draws, soft ground shadows,
 // subtle elemental aura rings, and lively animations for all live snap.Pets.
 func (r *toonRenderer) renderPets3D(dev *gpu.Device, snap protocol.Snapshot, focus math3d.Vec3, frustum viewFrustum, elapsedSec float32) {
+	r.syncZoneModels(dev)
 	for _, pe := range snap.Pets {
 		if snap.Zone == protocol.ZoneHub {
 			dx, dz := pe.X-focus.X, pe.Z-focus.Z

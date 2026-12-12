@@ -176,7 +176,7 @@ func TestGenerate3DItemIcons(t *testing.T) {
 	loadOutfitGarment := func(def aeloriaOutfitDef) []iconDrawItem {
 		parts, ok := outfitCache[def.modelKey]
 		if !ok {
-			raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + def.modelKey + ".glb")
+			raw, err := readModelAsset(outfitModelFile(def.modelKey))
 			if err != nil {
 				t.Fatalf("read outfit_%s.glb: %v", def.modelKey, err)
 			}

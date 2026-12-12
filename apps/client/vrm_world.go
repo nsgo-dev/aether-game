@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"math"
@@ -87,6 +88,7 @@ type vrmWardrobeGPUMeshes struct {
 type vrmWardrobeMatSet struct {
 	outfitMats    []*render3d.GPUToonMaterial
 	accessoryMats []*render3d.GPUToonMaterial
+	outfitPending bool // built before the lobby zone delivered the outfit
 }
 
 type weaponAnchor struct {
@@ -126,7 +128,11 @@ func (d *vrmWardrobeCPUData) outfitParts(key string) (string, []toonchar.KilnWar
 	if parts, ok := d.outfits[key]; ok {
 		return key, parts
 	}
-	raw, err := embeddedModelsFS.ReadFile("assets/models/wardrobe/outfit_" + key + ".glb")
+	// Outfits download with the lobby zone (readModelAsset); a pending outfit is not cached, so the next frame picks it up once it arrives.
+	raw, err := readModelAsset(outfitModelFile(key))
+	if errors.Is(err, errZoneAssetPending) {
+		return key, nil
+	}
 	if err == nil {
 		if parts, err := toonchar.LoadKilnOutfitGLB(raw, d.base); err == nil && len(parts) > 0 {
 			d.outfits[key] = parts
@@ -694,7 +700,7 @@ func resolveVRMWardrobeMats(
 	prefix string,
 ) *vrmWardrobeMatSet {
 	key := wear.paletteKey()
-	if set, ok := cache[key]; ok {
+	if set, ok := cache[key]; ok && (!set.outfitPending || outfitModelPending(wear.outfitModel)) {
 		return set
 	}
 	buildMat := func(label string, part vrmWardrobeGPUPart) *render3d.GPUToonMaterial {
@@ -740,6 +746,8 @@ func resolveVRMWardrobeMats(
 		accMats[i] = buildMat(fmt.Sprintf("%s.acc.%x.%d", prefix, key&0xffff, i), part)
 	}
 	set := &vrmWardrobeMatSet{outfitMats: outfitMats, accessoryMats: accMats}
+	// A set built while the outfit is still downloading has no outfit materials; it is marked so the lookup above rebuilds it once the outfit arrives.
+	set.outfitPending = len(outfitParts) == 0 && outfitModelPending(wear.outfitModel)
 	cache[key] = set
 	return set
 }

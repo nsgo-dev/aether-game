@@ -288,7 +288,7 @@ func TestVRMWardrobeMeshesAndTexturesValidate(t *testing.T) {
 		t.Fatalf("LoadVRMAvatarBytes: %v", err)
 	}
 	for _, okKey := range []string{"royal", "tide", "starfall", "verdant"} {
-		oRaw, err := os.ReadFile("../../apps/client/assets/models/wardrobe/outfit_" + okKey + ".glb")
+		oRaw, err := os.ReadFile("../../apps/client/resources/zones/lobby/wardrobe/outfit_" + okKey + ".glb")
 		if err != nil {
 			t.Fatalf("read CC0 outfit_%s.glb: %v", okKey, err)
 		}

@@ -16,7 +16,7 @@ var shippedModelRoots = []string{"assets/models", "resources/zones"}
 // assetSrcRoot is the repository's Kiln source tree, relative to this package's directory (where go test runs).
 const assetSrcRoot = "../../assets_src"
 
-// modelsWithoutKilnSource is the only exception to "every shipped model compiles from a Kiln source": a CC-BY model fetched with `kiln assets` (credited in assets/models/pets/PROVENANCE.md).
+// modelsWithoutKilnSource is the only exception to "every shipped model compiles from a Kiln source": a CC-BY model fetched with `kiln assets` (credited in resources/zones/world/pets/PROVENANCE.md).
 var modelsWithoutKilnSource = map[string]bool{
 	"pets/summon_totem.glb": true,
 }
@@ -49,6 +49,10 @@ func shippedModels(t *testing.T) []string {
 				return err
 			}
 			rel = filepath.ToSlash(rel)
+			if root == "resources/zones" {
+				// resources/zones/<zone>/<dir>/<name>.glb ships the same model path as assets/models/<dir>/<name>.glb.
+				_, rel, _ = strings.Cut(rel, "/")
+			}
 			if slices.Contains(models, rel) {
 				t.Errorf("%s ships from two roots", rel)
 			}
