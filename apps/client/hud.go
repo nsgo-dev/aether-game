@@ -2768,7 +2768,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
-							// Quick-Teleport Popover (4 Continent Scenic Anchors + Unlocked Waypoints)
+							// Quick travel to the original hubs and the five scenic districts.
 							core.Show{
 								When: func() bool { return a.teleportOpen.Get() },
 								Then: func(*core.Scope) core.Node {

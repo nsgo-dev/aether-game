@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
@@ -125,9 +126,24 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 						MaxHP: 10000,
 					},
 				}
-				distance := float32(12.5)
+				distance, pitch, yaw := float32(12.5), float32(.28), float32(0)
 				renderer.sceneMode = sceneWorld
 				switch view {
+				default:
+					for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+						if view == spot.ID || view == spot.ID+"_vista" {
+							snap.Players[0].X, snap.Players[0].Z = spot.X, spot.Z
+							snap.Players[0].Y = world.GroundHeight(renderer.terrain, spot.X, spot.Z)
+							distance, pitch = 16, .21
+							if view != spot.ID {
+								distance, pitch, yaw = 34, .55, -.37
+								snap.Players[0].Z -= 10
+								snap.Players[0].Y += 3
+								snap.Players[0].Flags |= protocol.PlayerFlagGliding
+							}
+							break
+						}
+					}
 				case "actors":
 					snap.Players = nil
 					distance = 8.5
@@ -164,7 +180,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 				}
 				renderErr = renderer.draw(
 					frame, snap, netplay.PeerID(1), 0,
-					0, 0.28, distance,
+					yaw, pitch, distance,
 					0, 0, 0, nil,
 					renderer.startTime.Add(time.Duration(step)*100*time.Millisecond),
 					false, 0, false,
@@ -173,11 +189,12 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		})
 	})
 
-	shots := []struct {
+	type shot struct {
 		name string
 		zone uint8
 		wing uint8
-	}{
+	}
+	shots := []shot{
 		{name: "ore", zone: protocol.ZoneHub},
 		{name: "actors", zone: protocol.ZoneHub},
 		{name: "hub", zone: protocol.ZoneHub, wing: 0},
@@ -191,6 +208,9 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		{name: "glider", zone: protocol.ZoneHub},
 		{name: "vista", zone: protocol.ZoneHub},
 		{name: "bosses", zone: protocol.ZoneHub},
+	}
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		shots = append(shots, shot{name: spot.ID, zone: protocol.ZoneHub}, shot{name: spot.ID + "_vista", zone: protocol.ZoneHub})
 	}
 	for _, sh := range shots {
 		view = sh.name

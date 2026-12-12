@@ -23,6 +23,9 @@ var fieldProps = []string{
 	"island", "glider", "stalker", "oracle", "sentinel", "frostheart", "starcore", "seraph", "pinions",
 	"windseed", "purse", "ore", "quarry", "sunleaf", "sprout", "silverfish", "lilies",
 	"gear", "essence", "provisions", "waypoint", "keeper", "fountain", "lantern", "pier", "bollard", "dais",
+	"timber_quay", "bougainvillea", "canal_house", "tea_pavilion", "river_punt", "vermilion_gate", "hill_pagoda", "flower_cherry", "stone_light",
+	"timber_hall", "red_cabin", "snow_spruce", "sun_pyramid", "sun_gate", "lotus_column", "date_palm",
+	"azure_dome", "white_villa", "sail_mill", "cypress", "slate_walk", "tile_walk", "wood_walk", "gold_walk",
 }
 
 var fieldScenery = []string{"cloud", "cascade", "spire", "grass", "glass"}

@@ -578,7 +578,25 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 
 	// Bright lush meadow island / rune arena circle.
 	arenaR := sim.DefaultArenaRadius * scale
-	if ms.zone == protocol.ZoneHub {
+	if idx := world.DistrictAt(originX, originZ); ms.zone == protocol.ZoneHub && idx >= 0 {
+		spot := world.FastTravelSpots[idx]
+		land := uint32(0x85bc91)
+		switch spot.ID {
+		case "fjord", "shrine":
+			land = 0xcbdcec
+		case "sun":
+			land = 0xe4bc75
+		case "azure":
+			land = 0xe9daae
+		}
+		d.BeginPath().Arc(cx, cy, radius, 0, twoPiF, false).ClosePath().SetFillColor(core.RGB(land)).Fill()
+		for _, row := range districtShorelines[spot.ID] {
+			x0, y0 := toMap(row.left, row.z)
+			x1, y1 := toMap(row.right, row.z)
+			d.BeginPath().MoveTo(x0, y0).LineTo(x1, y1).SetStrokeColor(seaBg).SetLineWidth(2*scale + .5).Stroke()
+		}
+		drawDistrictPlan(d, spot, scale, toMap)
+	} else if ms.zone == protocol.ZoneHub {
 		// Sunlit meadow island landmass + sandy coastal rim (matching 07_world.png).
 		d.BeginPath().Arc(cx, cy-radius*0.14, radius*0.92, 0, twoPiF, false).ClosePath()
 		d.SetFillColor(core.RGB(0xe3d2a4)).Fill()

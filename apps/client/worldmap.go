@@ -88,19 +88,26 @@ func bakeContinentMapPNG() []byte {
 				b = b*(1-rockT) + rb*rockT
 			}
 
-			// Sanctuary Lake (-16, 40) and Giant Emerald Wetlands Lake (-65, 170).
-			slx, slz := wx+16, wz-40
-			inSmallLake := slx*slx+slz*slz < 12.6*12.6
-			blx, blz := wx+65, wz-170
-			bigLakeD2 := blx*blx + blz*blz
-			inBigLake := bigLakeD2 < 50.0*50.0 && h < -0.15
-			if inSmallLake || inBigLake {
+			// Follow the swimmable contour, including the channels between the quays.
+			var water, shore bool
+			for _, body := range world.WaterBodies {
+				dx, dz := wx-body.X, wz-body.Z
+				if dx*dx+dz*dz > body.Radius*body.Radius {
+					continue
+				}
+				water = h < body.Surface-.05
+				shore = !water && h < body.Surface+1.1
+				if water {
+					break
+				}
+			}
+			if water {
 				depth := clampF32Local((-h)*0.45+0.25, 0.1, 1.0)
 				r = 46*(1-depth) + 20*depth
 				g = 176*(1-depth) + 122*depth
 				b = 208*(1-depth) + 178*depth
 				shade = 0.96
-			} else if bigLakeD2 < 56.0*56.0 && h < 0.75 {
+			} else if shore {
 				// Warm sandy shoreline ring.
 				r, g, b = 216, 204, 152
 			}
@@ -115,7 +122,7 @@ func bakeContinentMapPNG() []byte {
 			}
 
 			// Main continent limestone roads connecting Sanctuary Town to all 3 outer Statues.
-			if !inBigLake && !inSmallLake && dTownSq >= 15.5*15.5 {
+			if !water && dTownSq >= 15.5*15.5 {
 				if distToSegmentSq(wx, wz, 0, 0, -158, -145) < 2.6*2.6 ||
 					distToSegmentSq(wx, wz, 0, 0, 175, -115) < 2.6*2.6 ||
 					distToSegmentSq(wx, wz, 0, 0, 95, 188) < 2.6*2.6 ||
@@ -127,7 +134,7 @@ func bakeContinentMapPNG() []byte {
 			}
 
 			// Crisp topographic elevation contour lines every 3.5m.
-			if !inBigLake && !inSmallLake && dTownSq >= 16.0*16.0 {
+			if !water && dTownSq >= 16.0*16.0 {
 				modH := math.Mod(math.Abs(float64(h)), 3.5)
 				if modH < 0.18 || modH > 3.32 {
 					shade *= 0.87
@@ -379,7 +386,13 @@ func (a *clientApp) worldMapModal() core.Node {
 		}
 	}
 
-	// Full-viewport Aeloria v3 World Map matching 10_map.png
+	section := func(title string) core.Node {
+		return core.Text{Content: title, Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 8, Bottom: 2}}}
+	}
+	travelList := append(a.districtButtons(), section("七天神像与传送锚点"))
+	travelList = append(travelList, wpButtons...)
+	travelList = append(travelList, section("艾洛利亚 · 七大浮空领"))
+	travelList = append(travelList, regionChips...)
 	return core.View{
 		TestID: "worldmap-modal",
 		Style: core.Style{
@@ -419,7 +432,7 @@ func (a *clientApp) worldMapModal() core.Node {
 								Children: []core.Node{
 									core.Icon{SVG: lucide.Map(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: aeGoldText}},
 									core.Text{Content: "艾洛利亚 · 世界地图", Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold}},
-									core.Text{Content: "风鸣群岛七大浮空领", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+									core.Text{Content: "五境游历", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
 								},
 							},
 							core.View{
@@ -437,7 +450,7 @@ func (a *clientApp) worldMapModal() core.Node {
 									core.Icon{SVG: lucide.Compass(), Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: aeGoldText}},
 									core.Text{
 										ContentFunc: func() string {
-											return fmt.Sprintf("拖拽平移 · 滚轮缩放 (%.1f×) · 点击已解锁神像直传", a.mapZoom.Get())
+											return fmt.Sprintf("拖拽平移 · 滚轮缩放 (%.1f×) · 点击地标直传", a.mapZoom.Get())
 										},
 										Style: core.Style{Color: aeMuted, FontSize: 11},
 									},
@@ -639,7 +652,7 @@ func (a *clientApp) worldMapModal() core.Node {
 									Gap:          4,
 								},
 								Children: []core.Node{
-									core.Text{Content: "浮空群岛探索总览", Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "大陆探索总览", Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
 									core.Text{
 										TestID: "worldmap-progress",
 										ContentFunc: func() string {
@@ -659,15 +672,13 @@ func (a *clientApp) worldMapModal() core.Node {
 									},
 								},
 							},
-							core.Text{Content: "七天神像与传送锚点（点击直传）", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "异域风景 · 快速传送", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
 							core.Scroll{
 								Style: core.Style{FlexGrow: 1},
 								Children: []core.Node{
 									core.View{
-										Style: core.Style{Gap: 5},
-										Children: append(wpButtons, append([]core.Node{
-											core.Text{Content: "艾洛利亚 · 七大浮空领", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 8, Bottom: 2}}},
-										}, regionChips...)...),
+										Style:    core.Style{Gap: 5},
+										Children: travelList,
 									},
 								},
 							},
@@ -684,6 +695,14 @@ func (a *clientApp) handleWorldMapClick(sx, sy float32) {
 	var wpMask uint16
 	if prof != nil {
 		wpMask = prof.WaypointMask
+	}
+	for i := world.FirstDistrict; i < len(world.FastTravelSpots); i++ {
+		spot := world.FastTravelSpots[i]
+		px, py := a.worldToMapScreen(spot.X, spot.Z, worldMapViewportW, worldMapViewportH)
+		if math.Hypot(float64(sx-px), float64(sy-py)) <= 14 {
+			a.travelToDistrict(i)
+			return
+		}
 	}
 	// Check if click landed near any unlocked Statue/Waypoint -> instant teleport!
 	for i, wp := range world.Waypoints {
@@ -843,6 +862,14 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 			}
 			drawDiamond(d, px, py, 6.8, col)
 		}
+	}
+
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		x, y := toPt(spot.X, spot.Z)
+		if zoom >= 1.35 {
+			drawDistrictPlan(d, spot, sc, toPt)
+		}
+		drawDistrictBadge(d, x, y, spot.ID)
 	}
 
 	// Live Overworld World Event pulsing beacon & zone ring.

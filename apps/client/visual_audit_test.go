@@ -2271,7 +2271,7 @@ func TestCaptureMovementSystemAudit(t *testing.T) {
 		return state.hasSnap && state.hasLastProfile && state.session != nil
 	}, "initial hub sync")
 
-	// 1. Toggle Walk mode & open Quick-Teleport Popover showing all 4 continent destinations!
+	// 1. Show the quick travel menu with both the original hubs and the scenic districts.
 	app.Press("id:move-toggle-walk")
 	stepFrames(4)
 	app.Press("id:move-open-teleport")
