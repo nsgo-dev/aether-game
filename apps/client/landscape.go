@@ -282,6 +282,33 @@ func botanicalMesh(name string) render3d.Mesh {
 	return m
 }
 
+// The roof test covers a prop's origin. Reserve the full approach as well so the sides of a rock cluster cannot intrude on a porch.
+func blocksEntrance(layout []world.DistrictProp, x, z, radius float32) bool {
+	for _, b := range layout {
+		var front float32
+		switch b.Model {
+		case "red_cabin":
+			front = 2.87
+		case "timber_hall":
+			front = 4.15
+		case "white_villa", "azure_dome", "canal_house":
+			front = 2.45
+		default:
+			continue
+		}
+		dx, dz := x-b.X, z-b.Z
+		sn, cs := math.Sincos(float64(b.Yaw))
+		u := dx*float32(cs) - dz*float32(sn)
+		v := dx*float32(sn) + dz*float32(cs)
+		du := max(0, max(u, -u)-1.58*b.Scale)
+		dv := max(0, front*b.Scale-v, v-(front+3.1)*b.Scale)
+		if du*du+dv*dv <= radius*radius {
+			return true
+		}
+	}
+	return false
+}
+
 // Populate slopes and street edges in local metres, keeping the walkable approaches clear. Only decorative, pass-through geometry belongs here.
 func (r *toonRenderer) plantLandscape(dst *[]staticProp) {
 	add := func(p staticProp) { *dst = append(*dst, p) }
@@ -301,7 +328,16 @@ func (r *toonRenderer) plantLandscape(dst *[]staticProp) {
 				return
 			}
 			xf := composeNodeMat(x, y, z, 0, unit()*6.28, 0, math3d.Vec3{X: size, Y: size, Z: size})
-			addStaticWorldProp(add, r.field[name], x, y, z, 6*size, 91, xf, size > .72)
+			prop := r.field[name]
+			if prop.valid() && (name == "drift" || name == "granite" || name == "sandstone" || name == "oats") {
+				bounds := prop.parts[0].mesh.Bounds()
+				center := xf.TransformPoint(bounds.Center())
+				ext := bounds.HalfExtents()
+				if blocksEntrance(world.DistrictLayouts[s.ID], center.X-s.X, center.Z-s.Z, size*float32(math.Hypot(float64(ext.X), float64(ext.Z)))) {
+					return
+				}
+			}
+			addStaticWorldProp(add, prop, x, y, z, 6*size, 91, xf, size > .72)
 		}
 		bed := func(name string, u, v, width, depth, size float32, count int) {
 			for range count {
