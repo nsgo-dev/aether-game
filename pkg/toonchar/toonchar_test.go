@@ -841,6 +841,33 @@ func TestVRMFeetOnTerrain(t *testing.T) {
 		a := makeAnimator()
 		a.UpdateOnGround(time.Second/60, root, st, func(float32, float32) float32 { t.Fatal("sampled terrain for excluded pose"); return 0 })
 	}
+	// A low step under the toe must support the sole even when both sides of the ankle are over the lower tread.
+	for _, fps := range []int{30, 60, 120} {
+		a := makeAnimator()
+		curb := func(x, z float32) float32 {
+			if z > -.13 {
+				return .09
+			}
+			return 0
+		}
+		for range fps {
+			a.UpdateOnGround(time.Second/time.Duration(fps), math3d.Mat4Identity(), toonchar.AnimState{}, curb)
+		}
+		for _, joint := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+			foot := a.JointWorld(joint)
+			toe := foot.TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[joint][13], Z: .155})
+			if joint == toonchar.VRMRightFoot {
+				ball := foot.TransformPoint(math3d.Vec3{Y: -avatar.Rig.RestWorld[joint][13], Z: .065})
+				t.Logf("%d Hz step toe %.5f m ball %.5f m", fps, toe.Y, ball.Y)
+				if ball.Z <= -.13 || math.Abs(float64(ball.Y-.09)) > .003 {
+					t.Errorf("unsupported ball: %+v", ball)
+				}
+			}
+			if toe.Z <= -.13 || toe.Y < .087 {
+				t.Errorf("%d Hz foot %d misses step: toe=%+v ankle=%g,%g", fps, joint, toe, foot[13], foot[14])
+			}
+		}
+	}
 	// A discontinuity under one foot must not pull the character onto a neighbouring roof.
 	a, b := makeAnimator(), makeAnimator()
 	for range 30 {

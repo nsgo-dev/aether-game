@@ -10,6 +10,8 @@ import (
 type footContact struct {
 	anchor, release math3d.Vec3
 	planted         bool
+	supportY        float32
+	onEdge          bool
 }
 
 type footSolver struct {
@@ -36,9 +38,10 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 	}
 
 	type legPose struct {
-		thigh, knee, ankle  math3d.Transform
-		target              math3d.Vec3
-		weight, pitch, roll float32
+		thigh, knee, ankle math3d.Transform
+		target             math3d.Vec3
+		weight             float32
+		rotation           math3d.Quat
 	}
 	var legs [2]legPose
 	var drop float32
@@ -93,13 +96,37 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 			l.weight = 0
 			continue
 		}
-		l.pitch = -float32(math.Atan(float64((toe - heel) / .22)))
-		l.roll = float32(math.Atan(float64((left - right) / .134)))
+		pitch := -float32(math.Atan(float64((toe - heel) / .22)))
+		roll := float32(math.Atan(float64((left - right) / .134)))
 		// Keep the recorded heel strike and toe roll. The lower end of the rotated sole determines ankle clearance.
 		forward := l.ankle.Rot.RotateVec3(math3d.Vec3{Z: 1})
 		up := l.ankle.Rot.RotateVec3(math3d.Vec3{Y: 1})
 		clearance := sole*up.Y + max(.065*forward.Y, -.155*forward.Y)
-		l.target.Y = max(sole, clearance) + (left+right)*.5
+		center := (left + right) * .5
+		l.target.Y = max(sole, clearance) + center
+		l.rotation = stanceAxisQ(clampRange(pitch, -.54, .54), 0, clampRange(roll, -.39, .39)).Mul(l.ankle.Rot)
+		// A step edge breaks the planar slope assumption. Check the actual tilted heel, ball and toe rather than raising both legs on every incline.
+		edge := math.Abs(float64(heel+(toe-heel)*(.065/.22)-center)) > .002
+		if edge {
+			for _, probe := range [...]math3d.Vec3{{Z: -.065}, {}, {Z: .065}, {Z: .155}, {X: .067}, {X: -.067}} {
+				probe.Y = -sole
+				offset := l.rotation.RotateVec3(probe)
+				h := sample(offset.X, offset.Z)
+				if h >= -.32 && h <= .32 {
+					l.target.Y = max(l.target.Y, h-offset.Y)
+				}
+			}
+		}
+		// Keep hard support on ascent but ease off the last tread in world space as the ankle clears its edge.
+		if contact.onEdge {
+			previous := (contact.supportY - root[13]) / scale
+			if excess := previous - l.target.Y; excess > .001 && excess < .32 {
+				l.target.Y += excess * float32(math.Exp(-28*float64(dt)))
+				edge = true
+			}
+		}
+		contact.onEdge = edge
+		contact.supportY = root[13] + l.target.Y*scale
 		reach := l.thigh.Pos.Sub(l.knee.Pos).Len() + l.knee.Pos.Sub(l.ankle.Pos).Len() - .003
 		d := l.target.Sub(l.thigh.Pos)
 		vertical := float32(math.Sqrt(float64(max(0, reach*reach-d.X*d.X-d.Z*d.Z))))
@@ -121,7 +148,7 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		_, _, swing, flex := anim3d.SolveTwoBoneIK(upper, knee, ankle, l.target, pole)
 		thighRot := swing.Mul(l.thigh.Rot)
 		shinRot := flex.Mul(swing).Mul(l.knee.Rot)
-		footRot := stanceAxisQ(clampRange(l.pitch, -.54, .54), 0, clampRange(l.roll, -.39, .39)).Mul(l.ankle.Rot)
+		footRot := l.rotation
 		for j, rotation := range [3]math3d.Quat{hips.Rot.Inverse().Mul(thighRot), thighRot.Inverse().Mul(shinRot), shinRot.Inverse().Mul(footRot)} {
 			joint := &joints[j]
 			joint.Rot = joint.Rot.Slerp(rotation.Norm(), l.weight)
