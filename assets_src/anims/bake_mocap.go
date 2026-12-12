@@ -167,6 +167,10 @@ var wantClips = []clipSpec{
 	{"cast", "Spell_Simple_Shoot", false},
 	{"attack", "Sword_Attack", false},
 	{"death", "Death01", false},
+	{"takeoff", "Jump_Start", false},
+	{"land", "Jump_Land", false},
+	{"tread", "Swim_Idle_Loop", true},
+	{"swim", "Swim_Fwd_Loop", true},
 }
 
 // Layer the character's poses over the retargeted take without moving the root or changing foot contacts. Angles are local radians. Periodic curves join at the loop seam, while one-shot envelopes have zero slope at both ends.

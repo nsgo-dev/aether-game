@@ -886,6 +886,8 @@ type VRMAnimator struct {
 	castTime      float32
 	airBlend      float32
 	airTime       float32
+	swimPhase     float32
+	strokeBlend   float32
 	wasAirborne   bool
 	landingTime   float32
 	landingWeight float32
@@ -1008,7 +1010,7 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 		a.airTime += dtSec
 		a.landingWeight = 0
 	} else {
-		if a.wasAirborne {
+		if a.wasAirborne && !st.Swimming && !st.Flying && !st.Down && st.MountPose == MountPoseNone {
 			a.landingWeight = clamp01(a.airTime / .34)
 			a.landingTime = 0
 		}
@@ -1021,7 +1023,7 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 	if st.Swimming && !st.Down {
 		targetSwim = 1
 	}
-	a.swimBlend += (targetSwim - a.swimBlend) * clamp01(dtSec*10)
+	a.swimBlend += (targetSwim - a.swimBlend) * float32(1-math.Exp(-9*float64(dtSec)))
 
 	targetFly := float32(0)
 	if st.Flying && !st.Down {
@@ -1104,7 +1106,30 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 		}
 		if a.airBlend > 0.005 && a.mocap.clipJump != nil {
 			jumpPose := a.mocap.clipJump.SampleNorm(min(.82, a.airTime*.96))
+			// Counterbalance the lifted knee, then bring both arms down as the legs extend.
+			if a.mocap.clipTakeoff != nil {
+				reach := smoothstep01(.10, .32, a.airTime)
+				fall := smoothstep01(.32, .76, a.airTime)
+				swing := reach * (1 - .65*fall)
+				rotate := func(bone int, y, z float32) {
+					jumpPose.Rots[bone] = stanceAxisQ(0, y, z).Mul(jumpPose.Rots[bone]).Norm()
+				}
+				rotate(VRMLeftUpperArm, -.35*swing, -.55*reach-.19*fall)
+				rotate(VRMRightUpperArm, -.25*swing, .18*reach+.44*fall)
+				rotate(VRMLeftLowerArm, -.36*swing, 0)
+				rotate(VRMRightLowerArm, .19*swing, 0)
+			}
+			if start := a.mocap.clipTakeoff; start != nil && a.airTime < .36 {
+				// Avoid replaying the full anticipatory squat once the server has lifted the root.
+				rise := start.SampleNorm(.05 + .95*a.airTime/.36)
+				jumpPose = blendMocapFrames(rise, jumpPose, smoothstep01(.21, .36, a.airTime))
+			}
 			pose = blendMocapFrames(pose, jumpPose, a.airBlend)
+		}
+		if land := a.mocap.clipLand; land != nil && a.landingWeight > 0 && a.landingTime < .46 {
+			u := a.landingTime / .46
+			weight := a.landingWeight * smoothstep01(0, .25, u) * (1 - smoothstep01(.35, 1, u))
+			pose = blendMocapFrames(pose, land.SampleNorm(u), weight*(.54-.18*a.moveBlend))
 		}
 		// Layer weapon & offhand upper-body stance before combat overrides so idle and
 		// running carry distinct silhouettes per weapon without disturbing footwork.
@@ -1123,8 +1148,30 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 			pose = blendMocapFrames(pose, mountFrame, a.mountBlend)
 		}
 		if a.swimBlend > 0.005 {
-			swimFrame := buildSwimMocapFrame(pose, a.moveBlend, st.Time)
+			var swimFrame VRMMocapFrame
+			tread, swim := a.mocap.clipTread, a.mocap.clipSwim
+			if tread != nil && swim != nil && tread.Duration > 0 && swim.Duration > 0 {
+				// Keep a shared, continuous phase when accelerating from a tread into a stroke.
+				prev := a.strokeBlend
+				a.strokeBlend += (smoothstep01(.2, 3.8, st.Speed) - prev) * float32(1-math.Exp(-6*float64(dtSec)))
+				stroke := smoothstep01(0, 1, a.strokeBlend)
+				avg := (stroke + smoothstep01(0, 1, prev)) * .5
+				hz := (1-avg)/tread.Duration + avg*clampRange(a.speedFilt/5.2, .78, 1.38)/swim.Duration
+				a.swimPhase += dtSec * hz
+				a.swimPhase -= float32(math.Floor(float64(a.swimPhase)))
+				swimFrame = blendMocapFrames(tread.SampleNorm(a.swimPhase), swim.SampleNorm(a.swimPhase), stroke)
+				// The server's swimming root is 0.55 m below the surface. Preserve the recorded bob around that waterline.
+				waterline := float32(.55)
+				if rootWorld[5] > 0 {
+					waterline /= rootWorld[5]
+				}
+				swimFrame.HipsDelta.Y += waterline - .15 + .10*stroke - a.restPose.Joints[VRMHips].Pos.Y
+			} else {
+				swimFrame = buildSwimMocapFrame(pose, a.moveBlend, st.Time)
+			}
 			pose = blendMocapFrames(pose, swimFrame, a.swimBlend)
+		} else {
+			a.swimPhase, a.strokeBlend = 0, 0
 		}
 		if a.flyBlend > 0.005 && a.mountBlend < 0.5 {
 			flyFrame := buildFlyMocapFrame(pose, a.moveBlend, st.YawVel, st.Time)
@@ -1354,7 +1401,7 @@ func (a *VRMAnimator) balance(st AnimState, fitFeet bool) {
 	turn := clampRange(st.YawVel/7, -1, 1) * ground
 	bank := turn * speed
 	impact := float32(0)
-	if a.landingTime < .32 {
+	if a.landingTime < .32 && (a.mocap == nil || a.mocap.clipLand == nil) {
 		u := a.landingTime / .32
 		impact = ground * a.landingWeight * 6.75 * u * (1 - u) * (1 - u)
 	}
