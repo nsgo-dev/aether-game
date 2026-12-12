@@ -899,6 +899,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		if err != nil {
 			return err
 		}
+		for i, c := range painted.LinearColors {
+			painted.Normals[i] = craftNormal(painted.Normals[i], c.X)
+		}
 		gm, err := uploadMesh(name, painted)
 		if err != nil {
 			return err
@@ -921,7 +924,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return err
 	}
-	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{.82, .87, .8, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .15, AlphaCutoff: .36, WindSway: .035})
+	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{.82, .87, .8, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .12, AlphaCutoff: .36, WindSway: .067, LeafAtlas: true})
 	if err != nil {
 		return err
 	}
@@ -1187,6 +1190,9 @@ func bakeStaticProps(cx *core.Scope, dev *gpu.Device, props []staticProp, cpuMes
 				n := math3d.Vec3Up()
 				if vi < len(cm.Normals) {
 					n = nrmMat.TransformDir(cm.Normals[vi]).Norm()
+					if len(cm.LinearColors) != 0 {
+						n = craftNormal(n, cm.LinearColors[vi].X)
+					}
 				}
 				merged.Normals = append(merged.Normals, n)
 				if vi < len(cm.UVs) {
@@ -2255,6 +2261,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if snap.Zone == protocol.ZoneHub && !airborne && !swimming && !flying && mountPose == toonchar.MountPoseNone {
 			sn, cs := math.Sincos(float64(p.Yaw))
 			dx, dz := .36*float32(sn), .36*float32(cs)
+			animInput.OnTerrain = true
 			animInput.Slope = clampF32Local((r.supportHeight(p.X+dx, p.Z+dz)-r.supportHeight(p.X-dx, p.Z-dz))/.72, -.65, .65)
 		}
 		animState.trail.Update(dt)

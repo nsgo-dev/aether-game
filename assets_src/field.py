@@ -116,7 +116,7 @@ def block(c, size, color):
     )
 
 
-def export(name, folder=None):
+def export(name, folder=None, *, vertex_ao=0):
     materials = {}
     for part in parts:
         key = part["material"]
@@ -129,7 +129,8 @@ def export(name, folder=None):
     if name.startswith("boss_") or name == "glider":
         destination = OUT.parent
     destination.mkdir(exist_ok=True, parents=True)
-    subprocess.run([KILN, "cad", "-palette-atlas", "-o", destination / (name + ".glb"), path], check=True)
+    shading = ["-vertex-ao", str(vertex_ao)] if vertex_ao else []
+    subprocess.run([KILN, "cad", "-palette-atlas", *shading, "-o", destination / (name + ".glb"), path], check=True)
     parts.clear()
 
 
