@@ -23,7 +23,8 @@ const (
 	consPlayersPerWorld = 2
 	consPlayers         = consWorlds * consPlayersPerWorld
 	consRounds          = 10
-	consOpsPerRound     = 200 // per world; logins after a disconnect take a turn without counting as an operation
+	consOpsPerRound     = 200 // operations per world and round; turns that wait for a login after a disconnect do not count
+	consMaxTurnsPerOp   = 50  // a room that needs more turns than this per operation has a login that never completes
 	consRestartAfter    = 5   // rounds before the server restart
 	consRefundSubject   = "邮件投递失败退回"
 )
@@ -340,7 +341,13 @@ func (r *consRig) worker(k int, rng *rand.Rand, finished *atomic.Int32) {
 		}
 	}()
 	first := k * consPlayersPerWorld
-	for range consOpsPerRound {
+	// Count operations, not loop turns: a turn spent on a character whose save is still loading in the background does no operation, and how many such turns happen depends on how fast the machine runs the loads. A fixed turn count let a slow CI runner fall below the 5000-operation floor.
+	done := 0
+	for turn := 0; done < consOpsPerRound; turn++ {
+		if turn >= consOpsPerRound*consMaxTurnsPerOp {
+			r.t.Errorf("room %d did only %d of %d operations in %d turns: logins are not completing", k, done, consOpsPerRound, turn)
+			return
+		}
 		r.seatLoaded(k)
 		i := first + rng.IntN(consPlayersPerWorld)
 		mate := first + (i-first+1)%consPlayersPerWorld
@@ -352,6 +359,7 @@ func (r *consRig) worker(k int, rng *rand.Rand, finished *atomic.Int32) {
 			continue
 		}
 		p := w.players[consPeer(i)]
+		done++
 		r.ops64.Add(1)
 		switch op := rng.IntN(100); {
 		case op < 14:
