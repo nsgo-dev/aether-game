@@ -228,6 +228,7 @@ type toonRenderer struct {
 	vrmWardrobe        *vrmWardrobeGPUMeshes
 	vrmWardrobeMats    map[uint64]*vrmWardrobeMatSet
 	sceneMode          sceneViewMode
+	landscape          *landscapeTextures // the downloaded terrain, building and foliage sheets on the GPU (landscape.go)
 	activePresetIdx    int
 	localEquipped      [protocol.EquipSlots]string
 	hasLocalEquipped   bool
@@ -792,14 +793,15 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
-	ground, err := decodeArt("assets/landscape/ground.jpg")
-	if err != nil {
-		return err
-	}
+	// The landscape sheets download after the login screen appears; until then these textures hold placeholders that syncLandscape repaints.
+	r.landscape = newLandscapeTextures()
+	zoneLoader.request(zoneLandscape)
+	ground := r.landscape.sheets.ground
 	terrainAtlas, err := uploadSRGB("terrain.atlas", ground)
 	if err != nil {
 		return err
 	}
+	r.landscape.terrain = terrainAtlas
 	if r.matBiomeGround, err = makeEnv("env.biome.ground", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: terrainAtlas, ShadowColor: [3]float32{0.44, 0.62, 0.64}, FogStrength: 1, BiomeSplat: true,
 	}); err != nil {
@@ -936,10 +938,11 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return gm, tex, err
 	}
 	r.field = make(map[string]*worldPropGPU, len(fieldProps))
-	atlas, err := newLandscapeAtlas(ground)
+	atlas, err := newLandscapeAtlas(ground, r.landscape.sheets.craft)
 	if err != nil {
 		return err
 	}
+	r.landscape.atlas = atlas
 	for _, name := range districtProps {
 		m, pal, err := paletteModel(fieldFile(name))
 		if err != nil {
@@ -962,18 +965,16 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return err
 	}
+	r.landscape.craft = craftTex
 	craftMat, err := makeEnv("architecture", toonchar.EnvMaterialDesc{BaseTexture: craftTex, BaseColor: [4]float32{1.03, 1.03, 1.03, 1}, ShadowColor: [3]float32{.56, .63, .76}, FogStrength: 1, CraftAtlas: true})
 	if err != nil {
 		return err
 	}
-	leaves, err := decodeArt("assets/landscape/leaf.png")
+	leafTex, err := uploadSRGB("leaves", r.landscape.sheets.leaf)
 	if err != nil {
 		return err
 	}
-	leafTex, err := uploadSRGB("leaves", leaves)
-	if err != nil {
-		return err
-	}
+	r.landscape.leaves = leafTex
 	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{.82, .87, .8, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .12, AlphaCutoff: .36, WindSway: .067, LeafAtlas: true})
 	if err != nil {
 		return err
@@ -1514,6 +1515,7 @@ type sceneFrame struct {
 func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, skyseedMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) (sceneFrame, error) {
 	buildStart := time.Now()
 	rs := activeRenderSettings()
+	r.syncLandscape(dev)
 
 	dt := time.Second / 60
 	if !r.lastDrawAt.IsZero() {

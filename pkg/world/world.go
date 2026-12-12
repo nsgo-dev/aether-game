@@ -6,6 +6,7 @@ package world
 
 import (
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -107,6 +108,11 @@ type MonsterCampDef struct {
 	Gold     int
 	XP       int
 	Shards   int
+}
+
+// IsWorldBossCamp reports whether camp is one of the open-world World Bosses. The ID decides, not the stats: field elites can have as much health as a boss.
+func IsWorldBossCamp(camp MonsterCampDef) bool {
+	return strings.HasPrefix(camp.ID, "worldboss-")
 }
 
 // WindCurrentDef describes a Gale updraft wind field that lifts gliding players upward.

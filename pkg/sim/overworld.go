@@ -610,7 +610,7 @@ func (w *World) collectTelegraphs(dst []protocol.Telegraph) []protocol.Telegraph
 
 // isWorldBossCamp reports whether camp is one of the open-world World Bosses.
 func isWorldBossCamp(camp world.MonsterCampDef) bool {
-	return strings.HasPrefix(camp.ID, "worldboss-")
+	return world.IsWorldBossCamp(camp)
 }
 
 // wildMobRespawnSecFor returns the respawn delay for camp: minutes for World Bosses, longer for field elites, short for regular mobs.

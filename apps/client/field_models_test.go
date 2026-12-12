@@ -173,7 +173,7 @@ func TestHouseAtlasCoverage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = houseAtlas(doc, name == "world_tavern.glb"); err != nil {
+		if _, err = houseAtlas(doc, name == "world_tavern.glb", placeholderLandscape().craft); err != nil {
 			t.Fatal(err)
 		}
 		m := doc.Meshes[0].Primitives[0]
@@ -195,11 +195,8 @@ func TestHouseAtlasCoverage(t *testing.T) {
 }
 
 func TestPaintedDistrictMeshes(t *testing.T) {
-	ground, err := decodeArt("assets/landscape/ground.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := newLandscapeAtlas(ground)
+	sheets := shippedLandscapeSheets(t)
+	a, err := newLandscapeAtlas(sheets.ground, sheets.craft)
 	if err != nil {
 		t.Fatal(err)
 	}

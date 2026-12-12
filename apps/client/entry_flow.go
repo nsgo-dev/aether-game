@@ -39,6 +39,7 @@ func (a *clientApp) beginWorldLoading(startInHub bool) {
 	a.loadingToHub = startInHub
 	a.loadingProgress.Set(18)
 	a.entryStage.Set(entryLoading)
+	zoneLoader.request(zoneLandscape)
 	zoneLoader.request(zoneWorld)
 }
 

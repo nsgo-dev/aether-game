@@ -988,7 +988,7 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 			continue
 		}
 		px, py := toPt(camp.X, camp.Z)
-		if camp.MaxHP >= 1000 {
+		if world.IsWorldBossCamp(camp) {
 			// World Boss crimson-gold emblem.
 			drawDiamond(d, px, py, 7.5, core.RGB(0xef4444))
 			d.BeginPath().Arc(px, py, 10.5, 0, float32(2*math.Pi), false).ClosePath()

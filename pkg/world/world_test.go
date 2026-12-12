@@ -177,6 +177,28 @@ func TestMonsterCampsCoverEveryBiomeWithDistanceBandedLevels(t *testing.T) {
 	}
 }
 
+// The World Bosses are the two worldboss- camps, whatever their health: re-banded field elites reach boss-sized health pools, so an HP threshold would mark them as bosses on the world map.
+func TestWorldBossCampsAreKnownByID(t *testing.T) {
+	var bosses []string
+	bigElites := 0
+	for _, c := range world.MonsterCamps {
+		if world.IsWorldBossCamp(c) {
+			bosses = append(bosses, c.ID)
+			if c.Kind != 4 {
+				t.Errorf("world boss %s is not kind 4", c.ID)
+			}
+		} else if c.MaxHP >= 1000 {
+			bigElites++
+		}
+	}
+	if len(bosses) != 2 || bosses[0] != "worldboss-frost" || bosses[1] != "worldboss-amber" {
+		t.Errorf("world bosses %v, want worldboss-frost and worldboss-amber", bosses)
+	}
+	if bigElites == 0 {
+		t.Log("no non-boss camp has 1000+ health; the ID rule still decides")
+	}
+}
+
 func TestCampLevelScaleGrowsWithLevel(t *testing.T) {
 	c := world.MonsterCamps[0]
 	if hp, dmg := world.CampLevelScale(c, c.Level); hp != 1 || dmg != 1 {

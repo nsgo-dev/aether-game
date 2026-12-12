@@ -2,11 +2,14 @@ package main
 
 import (
 	"bytes"
-	"fmt"
 	"image"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/nsgo/core"
 )
 
 func genIconPixels(t *testing.T, kind, id string, src func(string) (img *image.RGBA)) *image.RGBA {
@@ -42,36 +45,93 @@ func checkIconDrawn(t *testing.T, kind, id string, img *image.RGBA) *image.RGBA 
 // uiItemIconPixels is the icon every UI surface (bag, paperdoll, tooltips, shop, trade, auction, loot, HUD potions) shows for an item.
 func uiItemIconPixels(id string) *image.RGBA { return itemIconSource(id).Pixels }
 func itemIconPixels(id string) *image.RGBA   { return itemIcon(id).Pixels }
+func skillIconPixels(id string) *image.RGBA  { return skillIcon(id).Pixels }
 
-// TestPaintedIconArtShips checks every painted item illustration and class skill emblem the lookups name is embedded under assets/art.
-func TestPaintedIconArtShips(t *testing.T) {
+// useIconZone gives the rest of the test a fresh art cache and a zone store in which the world zone's painted icons have downloaded or not.
+func useIconZone(t *testing.T, downloaded bool) {
+	t.Helper()
+	savedStore := zoneAssets
+	artSourceMu.Lock()
+	savedCache := artSourceCache
+	artSourceCache = make(map[string]core.ImageSource)
+	artSourceMu.Unlock()
+	t.Cleanup(func() {
+		zoneAssets = savedStore
+		artSourceMu.Lock()
+		artSourceCache = savedCache
+		artSourceMu.Unlock()
+	})
+	zoneAssets = newZoneAssetStore()
+	if !downloaded {
+		return
+	}
+	for _, f := range iconArtFiles() {
+		raw, err := os.ReadFile(filepath.Join("resources", "zones", zoneWorld, filepath.FromSlash(iconArtDir+f)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		zoneAssets.put(iconArtDir+f, raw)
+	}
+}
+
+// TestPaintedIconArtShipsInTheWorldZone checks every painted item illustration, skill emblem and empty-slot picture the lookups name ships in the world zone and is not embedded, and that the login download keeps only the non-icon art.
+func TestPaintedIconArtShipsInTheWorldZone(t *testing.T) {
 	b, err := data.Load()
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	for id, file := range itemIconFiles {
+	for id := range itemIconFiles {
 		if !b.Items.Has(id) {
 			t.Errorf("itemIconFiles maps %s, which is not in items.yaml", id)
-		}
-		if _, err := embeddedArtFS.ReadFile("assets/art/" + file); err != nil {
-			t.Errorf("item %s: painted icon %s is not embedded: %v", id, file, err)
 		}
 		if _, ladder := proceduralGearIcons[id]; ladder {
 			t.Errorf("%s has both painted art and a procedural ladder icon", id)
 		}
 	}
-	for cls := range len(b.Classes.Classes) {
-		for slot := range 6 {
-			name := fmt.Sprintf("skill_c%d_%d.jpg", cls%3, slot)
-			if _, err := embeddedArtFS.ReadFile("assets/art/" + name); err != nil {
-				t.Errorf("class %d slot %d: skill emblem %s is not embedded: %v", cls, slot, name, err)
-			}
+	if len(b.Classes.Classes) > 3 {
+		t.Errorf("%d classes, but skill emblems exist for 3", len(b.Classes.Classes))
+	}
+	inWorld := map[string]bool{}
+	for _, z := range lazyAssetZones() {
+		for _, f := range z.files {
+			inWorld[f] = z.id == zoneWorld
 		}
+	}
+	for _, f := range iconArtFiles() {
+		if !inWorld[iconArtDir+f] {
+			t.Errorf("%s is not in the world zone manifest", f)
+		}
+		if _, err := os.Stat(filepath.Join("resources", "zones", zoneWorld, "icons", f)); err != nil {
+			t.Errorf("painted icon %s does not ship: %v", f, err)
+		}
+		if _, err := embeddedArtFS.ReadFile("assets/art/" + f); err == nil {
+			t.Errorf("painted icon %s is still embedded in the login download", f)
+		}
+	}
+	entries, err := embeddedArtFS.ReadDir("assets/art")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) == 0 {
+		t.Fatal("no embedded art")
 	}
 }
 
-// TestEveryItemAndSkillHasADistinctIcon covers every item in items.yaml and every class skill through the lookups the UI uses (itemIconSource, skillIconSource): each resolves to a drawn icon, items that share an equipment slot (or, for unequippable items, a first tag) never render identical pixels, no two skills do, and the same id always renders the same cached icon.
+// TestEveryItemAndSkillHasADistinctIcon covers every item in items.yaml and every class skill through the lookups the UI uses (itemIconSource, skillIconSource), both before the world zone's painted icons download (the icons drawn in Go) and after (the painted art): each resolves to a drawn icon, items that share an equipment slot (or, for unequippable items, a first tag) never render identical pixels, no two skills do, and the same id always returns the same cached image.
 func TestEveryItemAndSkillHasADistinctIcon(t *testing.T) {
+	for _, painted := range []bool{false, true} {
+		name := "drawn"
+		if painted {
+			name = "painted"
+		}
+		t.Run(name, func(t *testing.T) {
+			useIconZone(t, painted)
+			checkEveryItemAndSkillIcon(t, painted)
+		})
+	}
+}
+
+func checkEveryItemAndSkillIcon(t *testing.T, painted bool) {
 	b, err := data.Load()
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
@@ -104,21 +164,37 @@ func TestEveryItemAndSkillHasADistinctIcon(t *testing.T) {
 			}
 		}
 	}
-	// Items without painted art or a ladder painter come straight from the icons_gen.go generator.
 	for _, def := range b.Items.Items() {
-		if _, painted := itemIconFiles[def.ID]; painted {
-			continue
-		}
-		if _, ladder := proceduralGearIcons[def.ID]; ladder {
-			continue
-		}
-		genIconPixels(t, "item", def.ID, uiItemIconPixels)
-		if !bytes.Equal(uiItemIconPixels(def.ID).Pix, renderItemIcon(def.ID).Pix) {
-			t.Errorf("itemIconSource(%s) is not the icons_gen.go icon", def.ID)
+		fn, hasArt := itemIconFiles[def.ID]
+		got := uiItemIconPixels(def.ID)
+		switch {
+		case hasArt && painted:
+			// A downloaded illustration replaces the drawn icon.
+			want, err := decodeArtBytes(fn, mustZoneFile(t, iconArtDir+fn))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(got.Pix, want.Pix) {
+				t.Errorf("itemIconSource(%s) is not its painted %s", def.ID, fn)
+			}
+		default:
+			// Otherwise the item shows the icon drawn in Go: gems, profession goods and ladder gear by their painters, the rest by the icons_gen.go generator.
+			if got != drawnItemIconSource(def.ID).Pixels {
+				t.Errorf("itemIconSource(%s) is not the drawn icon", def.ID)
+			}
+			_, ladder := proceduralGearIcons[def.ID]
+			_, gem := progression.GemByItemID(def.ID)
+			_, prof := professionItemIconSource(def.ID)
+			if !ladder && !gem && !prof {
+				genIconPixels(t, "item", def.ID, uiItemIconPixels)
+				if !bytes.Equal(got.Pix, renderItemIcon(def.ID).Pix) {
+					t.Errorf("itemIconSource(%s) is not the icons_gen.go icon", def.ID)
+				}
+			}
 		}
 	}
 
-	// Every ability in abilities.yaml is some class's skill, and the action bar shows a distinct emblem for it.
+	// Every ability in abilities.yaml is some class's skill, and the action bar shows a distinct emblem for it: the painted one once downloaded, the generated one before.
 	slotOf := map[string][2]int{}
 	for ci, cls := range b.Classes.Classes {
 		for si, sk := range cls.Skills {
@@ -137,6 +213,23 @@ func TestEveryItemAndSkillHasADistinctIcon(t *testing.T) {
 		if again := skillIconSource(uint8(pos[0]), pos[1]).Pixels; again != img {
 			t.Errorf("skill icon of %s is not cached", ab.ID)
 		}
+		if painted {
+			fn := skillEmblemFile(uint8(pos[0]), pos[1])
+			want, err := decodeArtBytes(fn, mustZoneFile(t, iconArtDir+fn))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !bytes.Equal(img.Pix, want.Pix) {
+				t.Errorf("action bar slot %d of class %d does not show the painted %s", pos[1], pos[0], fn)
+			}
+		} else {
+			if img != genIconPixels(t, "skill", ab.ID, skillIconPixels) {
+				t.Errorf("action bar slot %d of class %d does not show the generated icon of %s", pos[1], pos[0], ab.ID)
+			}
+			if !bytes.Equal(img.Pix, renderSkillIcon(ab.ID).Pix) {
+				t.Errorf("skill icon of %s is not deterministic", ab.ID)
+			}
+		}
 		for j, other := range skillImgs {
 			if bytes.Equal(img.Pix, other.Pix) {
 				t.Errorf("skills %s and %s render identical icons", ab.ID, skills[j])
@@ -153,7 +246,50 @@ func TestEveryItemAndSkillHasADistinctIcon(t *testing.T) {
 	}
 }
 
-// TestItemIconSilhouettesFollowTheItemKind spot-checks the shape choice that makes a generated icon read as its item.
+func mustZoneFile(t *testing.T, file string) []byte {
+	t.Helper()
+	raw, err := readZoneFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// TestEmptySlotArt checks the empty paperdoll and forge slots: a glyph drawn in code, one per slot silhouette, until the painted slot art downloads, then that art.
+func TestEmptySlotArt(t *testing.T) {
+	t.Run("drawn", func(t *testing.T) {
+		useIconZone(t, false)
+		for name, shape := range emptySlotGlyphs {
+			if _, ok := iconShapes[shape]; !ok {
+				t.Errorf("slot glyph %s uses unknown silhouette %q", name, shape)
+			}
+			img := artImageSource(name).Pixels
+			if img == nil || img.Bounds().Dx() != genIconSize {
+				t.Fatalf("slot glyph %s is not drawn", name)
+			}
+			if artImageSource(name).Pixels != img {
+				t.Errorf("slot glyph %s is not cached", name)
+			}
+		}
+		if bytes.Equal(artImageSource("gear_helm.jpg").Pixels.Pix, artImageSource("gear_feet.jpg").Pixels.Pix) {
+			t.Error("helm and feet slot glyphs are identical")
+		}
+	})
+	t.Run("painted", func(t *testing.T) {
+		useIconZone(t, true)
+		for name := range emptySlotGlyphs {
+			want, err := decodeArtBytes(name, mustZoneFile(t, iconArtDir+name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := artImageSource(name).Pixels; got == nil || !bytes.Equal(got.Pix, want.Pix) {
+				t.Errorf("empty slot %s does not show its painted art after the download", name)
+			}
+		}
+	})
+}
+
+// TestItemIconSilhouettesFollowTheItemKind spot-checks the shape choice that makes a generated icon read as its item or skill.
 func TestItemIconSilhouettesFollowTheItemKind(t *testing.T) {
 	for id, want := range map[string]string{
 		"zenith-blade": "sword", "celestial-staff": "staff", "gleam-handbow": "bow", "silverwing-crossbow": "crossbow",
@@ -164,6 +300,11 @@ func TestItemIconSilhouettesFollowTheItemKind(t *testing.T) {
 	} {
 		if got := itemIconShapeName(lookupItemIconDef(id)); got != want {
 			t.Errorf("%s silhouette %q, want %q", id, got, want)
+		}
+	}
+	for kind, want := range map[data.SkillKind]string{data.SkillDamage: "slash", data.SkillHealAlly: "cross", data.SkillBurst: "nova", data.SkillTaunt: "roar"} {
+		if got := skillIconShapeName(kind); got != want {
+			t.Errorf("skill kind %s silhouette %q, want %q", kind, got, want)
 		}
 	}
 }

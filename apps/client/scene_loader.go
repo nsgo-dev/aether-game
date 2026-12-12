@@ -586,16 +586,21 @@ func (r *toonRenderer) emitBackdropNodeDraw(n *sceneBackdropNode, xf math3d.Mat4
 
 // ---- Zone asset streaming ----
 //
-// The login screen only needs the models embedded under assets/models (hero, world props, bosses, mounts, wardrobe weapons and accessories). The rest ship as NSGo resources under resources/zones/<zone>/ and are fetched with cx.ReadAsset once the player gets near the zone that needs them, which keeps the web download that reaches the login screen small (scripts/web-size-check.sh). Background music needs no download: pkg/sfx synthesizes every zone's BGM and combat sound in Go at run time.
+// The login screen only needs the models embedded under assets/models (hero, world props, bosses, mounts, wardrobe weapons and accessories) and the art embedded under assets/art. The rest ship as NSGo resources under resources/zones/<zone>/ and are fetched with cx.ReadAsset once the player gets near the zone that needs them, which keeps the web download that reaches the login screen small (scripts/web-size-check.sh). Background music needs no download: pkg/sfx synthesizes every zone's BGM and combat sound in Go at run time.
 
 const (
+	// zoneLandscape holds the painted terrain, building and foliage sheets (resources/zones/landscape/). The renderer requests it at setup and draws flat placeholder colours until it arrives (landscape.go).
+	zoneLandscape = "landscape"
 	// zoneLobby holds the character-select lobby's outfits (resources/zones/lobby/).
 	zoneLobby = "lobby"
-	// zoneWorld holds the open world's enemies, pets, hunter beasts and summons (resources/zones/world/).
+	// zoneWorld holds the open world's enemies, pets, hunter beasts and summons, and the painted item, gear and skill icons (resources/zones/world/).
 	zoneWorld = "world"
 )
 
-// assetZone is one downloadable group of models. files are model paths relative to assets/models ("pets/pet_fox.glb"), the same names readModelAsset takes; the file itself lives at resources/zones/<id>/<file>.
+// landscapeSheetFiles are the landscape zone's files: the 3x3 ground and building material sheets and the foliage cutout sheet.
+var landscapeSheetFiles = []string{"ground.jpg", "craft.jpg", "leaf.png"}
+
+// assetZone is one downloadable group of files. Model files are paths relative to assets/models ("pets/pet_fox.glb"), the same names readModelAsset takes; icons are icons/<art name> and landscape sheets their bare file names. The file itself lives at resources/zones/<id>/<file>.
 type assetZone struct {
 	id    string
 	label string
@@ -621,23 +626,27 @@ func outfitModelPending(key string) bool {
 	return modelAssetPending(outfitModelFile(key))
 }
 
-// lazyAssetZones is the zone manifest: every model the client downloads after login, grouped by the zone that first needs it.
+// lazyAssetZones is the zone manifest: every file the client downloads after the login screen appears, grouped by the zone that first needs it.
 func lazyAssetZones() []assetZone {
+	landscape := assetZone{id: zoneLandscape, label: "地形与建筑材质", files: slices.Clone(landscapeSheetFiles)}
 	lobby := assetZone{id: zoneLobby, label: "角色外观"}
 	for _, key := range outfitModelKeys {
 		lobby.files = append(lobby.files, outfitModelFile(key))
 	}
-	wild := assetZone{id: zoneWorld, label: "野外怪物与伙伴"}
+	wild := assetZone{id: zoneWorld, label: "野外怪物、伙伴与图标"}
 	for _, et := range world.EnemyTypes {
 		wild.files = append(wild.files, enemyModelFile(et.ID))
 	}
 	for _, f := range petModelFiles {
 		wild.files = append(wild.files, "pets/"+f)
 	}
-	return []assetZone{lobby, wild}
+	for _, f := range iconArtFiles() {
+		wild.files = append(wild.files, iconArtDir+f)
+	}
+	return []assetZone{landscape, lobby, wild}
 }
 
-// zoneOfModelFile maps each lazy model file to its zone.
+// zoneOfModelFile maps each lazy file to its zone.
 var zoneOfModelFile = sync.OnceValue(func() map[string]string {
 	m := make(map[string]string)
 	for _, z := range lazyAssetZones() {
@@ -695,14 +704,19 @@ func readModelAsset(file string) ([]byte, error) {
 	if data, err := readEmbeddedModel(file); err == nil {
 		return data, nil
 	}
+	return readZoneFile(file)
+}
+
+// readZoneFile returns a zone file's bytes once its zone has downloaded it: errZoneAssetPending before, and fs.ErrNotExist for a file no zone lists.
+func readZoneFile(file string) ([]byte, error) {
 	zone, ok := zoneOfModelFile()[file]
 	if !ok {
-		return nil, fmt.Errorf("model %s: %w", file, fs.ErrNotExist)
+		return nil, fmt.Errorf("zone file %s: %w", file, fs.ErrNotExist)
 	}
 	if data, ok := zoneAssets.get(file); ok {
 		return data, nil
 	}
-	return nil, fmt.Errorf("model %s (zone %s): %w", file, zone, errZoneAssetPending)
+	return nil, fmt.Errorf("zone file %s (zone %s): %w", file, zone, errZoneAssetPending)
 }
 
 // modelAssetPending reports whether file is a zone model that has not been downloaded yet.
@@ -890,13 +904,30 @@ func (l *zoneAssetLoader) notify() {
 	}
 }
 
-// worldZoneReadyToEnter reports whether the loading screen may enter the world: the world zone downloaded, or failed (its monsters and pets then use their fallback looks), or there is no renderer to load it into.
+// worldZoneReadyToEnter reports whether the loading screen may enter the world: the landscape and world zones each downloaded, or failed (the placeholder landscape colours, fallback monster and pet looks and drawn icons then stay), or there is no renderer to load them into.
 func worldZoneReadyToEnter() bool {
 	if !zoneLoader.attached() {
 		return true
 	}
-	st := zoneLoader.state(zoneWorld)
-	return st.complete() || st.err != nil
+	for _, id := range worldEntryZones {
+		if st := zoneLoader.state(id); !st.complete() && st.err == nil {
+			return false
+		}
+	}
+	return true
+}
+
+// worldEntryZones are the zones the world loading screen waits for, in the order it shows their downloads: the landscape sheets, then the world's monsters, pets and icons.
+var worldEntryZones = []string{zoneLandscape, zoneWorld}
+
+// worldEntryZoneState is the download the world loading screen shows: the first entry zone still downloading, otherwise the world zone (finished or failed).
+func worldEntryZoneState() zoneLoadState {
+	for _, id := range worldEntryZones {
+		if st := zoneLoader.state(id); !st.complete() && st.err == nil {
+			return st
+		}
+	}
+	return zoneLoader.state(zoneWorld)
 }
 
 // zoneLoaderTick returns a signal, owned by cx, that changes whenever the zone loader reports progress, so UI reading loader state re-renders.
@@ -924,7 +955,7 @@ func (a *clientApp) zoneDownloadBanner() core.Node {
 		})
 		bannerZone := func() (string, zoneLoadState) {
 			tick.Get()
-			for _, id := range []string{zoneLobby, zoneWorld} {
+			for _, id := range []string{zoneLandscape, zoneLobby, zoneWorld} {
 				if st := zoneLoader.state(id); zoneProgressLabel(st) != "" {
 					return id, st
 				}
@@ -1019,11 +1050,11 @@ func worldLoadingStageLabel(staged int, world zoneLoadState) string {
 	return fmt.Sprintf("%s %d%%", stage, staged)
 }
 
-// worldLoadingProgressRow is the world loading screen's progress bar and status text, driven by the staged progress and the world zone's download.
+// worldLoadingProgressRow is the world loading screen's progress bar and status text, driven by the staged progress and the entry zones' downloads (worldEntryZoneState).
 func (a *clientApp) worldLoadingProgressRow() core.Node {
 	return core.Func(func(cx *core.Scope) core.Node {
 		tick := zoneLoaderTick(cx)
-		world := func() zoneLoadState { tick.Get(); return zoneLoader.state(zoneWorld) }
+		world := func() zoneLoadState { tick.Get(); return worldEntryZoneState() }
 		return core.View{
 			Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 14},
 			Children: []core.Node{

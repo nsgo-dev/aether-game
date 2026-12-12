@@ -64,8 +64,14 @@ func (p *worldPropGPU) valid() bool {
 	return p != nil && len(p.parts) > 0
 }
 
-// Project the shingles and timber over the cottage and inn while keeping Kiln's other swatches in the same draw. The lowest strip holds the original colour atlas.
-func houseAtlas(doc *gltf.Document, inn bool) (image.Image, error) {
+// paintHouseCraft copies the two building-sheet finishes the cottage and inn use (plaster and stone, from the landscape craft sheet) into their atlas. It touches no other region, so the renderer repaints a house atlas with it once the real sheet downloads.
+func paintHouseCraft(atlas *image.RGBA, craft image.Image) {
+	draw.Draw(atlas, image.Rect(512, 0, 912, 400), craft, image.Pt(845, 9), draw.Src)
+	draw.Draw(atlas, image.Rect(512, 512, 912, 912), craft, image.Pt(427, 427), draw.Src)
+}
+
+// Project the shingles and timber over the cottage and inn while keeping Kiln's other swatches in the same draw. The lowest strip holds the original colour atlas. craft is the landscape craft sheet (or its placeholder until it downloads).
+func houseAtlas(doc *gltf.Document, inn bool, craft image.Image) (*image.RGBA, error) {
 	if len(doc.Meshes) != 1 || len(doc.Meshes[0].Primitives) != 1 || len(doc.Materials) != 1 || doc.Materials[0].BaseColorTexture == nil {
 		return nil, fmt.Errorf("expected a single building palette")
 	}
@@ -89,13 +95,8 @@ func houseAtlas(doc *gltf.Document, inn bool) (image.Image, error) {
 	if palette.Bounds().Dy() > 128 || palette.Bounds().Dx() > 512 || len(p.TexCoords0) != len(p.Positions) {
 		return nil, fmt.Errorf("incompatible building palette")
 	}
-	craft, err := decodeArt("assets/landscape/craft.jpg")
-	if err != nil {
-		return nil, err
-	}
 	atlas := image.NewRGBA(image.Rect(0, 0, 1024, 1024))
-	draw.Draw(atlas, image.Rect(512, 0, 912, 400), craft, image.Pt(845, 9), draw.Src)
-	draw.Draw(atlas, image.Rect(512, 512, 912, 912), craft, image.Pt(427, 427), draw.Src)
+	paintHouseCraft(atlas, craft)
 	draw.Draw(atlas, image.Rect(0, 0, 512, 512), roof, image.Point{}, draw.Src)
 	draw.Draw(atlas, image.Rect(0, 512, 512, 896), timber, image.Point{}, draw.Src)
 	draw.Draw(atlas, image.Rect(0, 896, 512, 1024), palette, image.Point{}, draw.Src)
@@ -149,6 +150,7 @@ func loadWorldPropGPU(
 	fileName string,
 	windSway float32,
 	cpuMeshes map[*render3d.GPUMesh]render3d.Mesh,
+	landscape *landscapeTextures,
 ) *worldPropGPU {
 	raw, err := embeddedWorldFS.ReadFile("assets/models/world/" + fileName)
 	if err != nil {
@@ -159,9 +161,9 @@ func loadWorldPropGPU(
 		return nil
 	}
 
-	var building image.Image
+	var building *image.RGBA
 	if fileName == "world_cottage.glb" || fileName == "world_tavern.glb" {
-		building, err = houseAtlas(doc, fileName == "world_tavern.glb")
+		building, err = houseAtlas(doc, fileName == "world_tavern.glb", landscape.sheets.craft)
 		if err != nil {
 			return nil
 		}
@@ -186,15 +188,14 @@ func loadWorldPropGPU(
 		if cached, ok := imgCache[src]; ok {
 			return cached
 		}
-		dec := building
-		if dec == nil {
+		rgba := building
+		if rgba == nil {
 			decoded, err := doc.DecodeImage(src)
 			if err != nil || decoded == nil {
 				return nil
 			}
-			dec = decoded
+			rgba = toonchar.ImageToRGBAInPlace(decoded)
 		}
-		rgba := toonchar.ImageToRGBAInPlace(dec)
 		gtex, err := render3d.UploadTexture(cx, dev, rgba, render3d.TextureUpload{
 			Label:    fmt.Sprintf("world.%s.tex.%d", fileName, src),
 			SRGB:     true,
@@ -203,6 +204,9 @@ func loadWorldPropGPU(
 		})
 		if err != nil {
 			return nil
+		}
+		if building != nil {
+			landscape.houses = append(landscape.houses, houseTexture{image: building, tex: gtex})
 		}
 		imgCache[src] = gtex
 		return gtex
@@ -419,22 +423,22 @@ func (r *toonRenderer) setupWorldProps(
 	envRampTex *render3d.GPUTexture,
 	cpuMeshes map[*render3d.GPUMesh]render3d.Mesh,
 ) error {
-	r.propCastle = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_castle.glb", 0, cpuMeshes)
-	r.propCottage = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_cottage.glb", 0, cpuMeshes)
-	r.propTavern = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tavern.glb", 0, cpuMeshes)
-	r.propWindmill = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_windmill.glb", 0, cpuMeshes)
-	r.propWell = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_well.glb", 0, cpuMeshes)
-	r.propPillar = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_pillar.glb", 0, cpuMeshes)
-	r.propArch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_arch.glb", 0, cpuMeshes)
-	r.propTorch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_torch.glb", 0, cpuMeshes)
-	r.propChest = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_chest.glb", 0, cpuMeshes)
+	r.propCastle = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_castle.glb", 0, cpuMeshes, r.landscape)
+	r.propCottage = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_cottage.glb", 0, cpuMeshes, r.landscape)
+	r.propTavern = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tavern.glb", 0, cpuMeshes, r.landscape)
+	r.propWindmill = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_windmill.glb", 0, cpuMeshes, r.landscape)
+	r.propWell = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_well.glb", 0, cpuMeshes, r.landscape)
+	r.propPillar = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_pillar.glb", 0, cpuMeshes, r.landscape)
+	r.propArch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_arch.glb", 0, cpuMeshes, r.landscape)
+	r.propTorch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_torch.glb", 0, cpuMeshes, r.landscape)
+	r.propChest = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_chest.glb", 0, cpuMeshes, r.landscape)
 	r.propTreeGreen = r.field["copse"]
 	r.propTreeSakura = r.field["flower_cherry"]
 	r.propBush = r.field["scrub"]
 	r.biomeProps = make(map[string]*worldPropGPU, len(biomePropSpecs))
 	for _, s := range biomePropSpecs {
 		if _, ok := r.biomeProps[s.model]; !ok {
-			r.biomeProps[s.model] = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, s.model+".glb", s.sway, cpuMeshes)
+			r.biomeProps[s.model] = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, s.model+".glb", s.sway, cpuMeshes, r.landscape)
 		}
 	}
 

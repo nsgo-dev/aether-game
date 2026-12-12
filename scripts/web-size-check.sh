@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the release web client (go tool nsgo build -target web, the same build as `make build-web`) and fails when the bytes a browser must download before the login screen exceed the budget once gzip-compressed (gzip -9, what a static host serves with Content-Encoding: gzip).
 #
-# Everything the web page loads counts toward the login budget, except the zone downloads: apps/client/resources/zones/<zone>/ ships as <bundle>/zones/<zone>/, and the client fetches those files with cx.ReadAsset only after login (the lobby zone's outfits, the world zone's enemies and pets; see apps/client/scene_loader.go). They are reported separately. Background music has nothing to download: pkg/sfx synthesizes it at run time. The releases/ archive and the precompressed .gz/.br/.gzip siblings are not downloaded by the page and are skipped.
+# Everything the web page loads counts toward the login budget, except the zone downloads: apps/client/resources/zones/<zone>/ ships as <bundle>/zones/<zone>/, and the client fetches those files with cx.ReadAsset only after login (the landscape zone's terrain, building and foliage sheets, the lobby zone's outfits, the world zone's enemies, pets and painted icons; see apps/client/scene_loader.go). They are reported separately. Background music has nothing to download: pkg/sfx synthesizes it at run time. The releases/ archive and the precompressed .gz/.br/.gzip siblings are not downloaded by the page and are skipped.
 #
 #   scripts/web-size-check.sh                  # 25 MiB budget
 #   WEB_BUDGET_MIB=20 scripts/web-size-check.sh

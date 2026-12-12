@@ -229,29 +229,44 @@ func TestCameraScriptedPathHubAndDungeon(t *testing.T) {
 		t.Fatalf("only %d tall props near the plaza", len(props))
 	}
 	// The player walks only where a person can stand: every leg keeps a metre of air around the body (feet to above the camera focus) from every prop box, so the strict invariant (eye outside every box) applies to every frame.
+	// A stop that the last waypoint cannot see in a straight line is reached from the latest earlier waypoint that can: the walk retraces its own clear legs back to that waypoint first, so every leg stays clear while the dense plaza foliage no longer cuts the tour short.
 	var town []math3d.Vec3
-	for i := 0; i < len(props) && len(town) < 16; i++ {
+	stops := 0
+	reach := func(p math3d.Vec3) bool {
+		if len(town) == 0 {
+			if !segmentClear(hub, p, p) {
+				return false
+			}
+			town = append(town, p)
+			return true
+		}
+		for j := len(town) - 1; j >= 0; j-- {
+			if !segmentClear(hub, town[j], p) {
+				continue
+			}
+			for k := len(town) - 2; k >= j; k-- {
+				town = append(town, town[k])
+			}
+			town = append(town, p)
+			return true
+		}
+		return false
+	}
+	for i := 0; i < len(props) && stops < 16; i++ {
 		b := props[i].b
 		c, half := b.Center(), b.Size().Scale(0.5)
 		for _, p := range []math3d.Vec3{
 			{X: c.X + half.X + 2, Z: c.Z}, {X: c.X - half.X - 2, Z: c.Z},
 			{X: c.X, Z: c.Z + half.Z + 2}, {X: c.X, Z: c.Z - half.Z - 2},
 		} {
-			if len(town) == 0 {
-				if segmentClear(hub, p, p) {
-					town = append(town, p)
-					break
-				}
-				continue
-			}
-			if segmentClear(hub, town[len(town)-1], p) {
-				town = append(town, p)
+			if reach(p) {
+				stops++
 				break
 			}
 		}
 	}
-	if len(town) < 6 {
-		t.Fatalf("only %d clear town waypoints beside the plaza props", len(town))
+	if stops < 6 {
+		t.Fatalf("only %d clear town stops beside the plaza props", stops)
 	}
 	// Hill leg: up to the highest point within 220 m whose climb and far slope are walkable (no prop on the way) and down that slope.
 	hillLeg := func(peak math3d.Vec3) []math3d.Vec3 {

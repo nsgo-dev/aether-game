@@ -381,7 +381,7 @@ func TestZoneManifestMatchesResources(t *testing.T) {
 		}
 	}
 	err := filepath.WalkDir(filepath.Join("resources", "zones"), func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() || !strings.HasSuffix(p, ".glb") {
+		if err != nil || d.IsDir() || d.Name() == "PROVENANCE.md" {
 			return err
 		}
 		if !listed[filepath.ToSlash(p)] {
@@ -489,9 +489,11 @@ func TestZoneLoaderReachesFullProgressForEachZone(t *testing.T) {
 	notified := 0
 	l.listen(func() { notified++ })
 
-	l.request(zoneLobby)
-	if st := l.state(zoneLobby); st.started || len(reader.urls) != 0 {
-		t.Fatalf("lobby zone started before a reader was attached: %+v", st)
+	// The first zone is requested before a reader exists (as the renderer requests the landscape zone before it attaches) and starts on attach; the loop below then finds it started but not yet delivered.
+	first := lazyAssetZones()[0].id
+	l.request(first)
+	if st := l.state(first); st.started || len(reader.urls) != 0 {
+		t.Fatalf("zone %s started before a reader was attached: %+v", first, st)
 	}
 	l.attach(reader.read)
 
