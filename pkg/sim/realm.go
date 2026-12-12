@@ -17,7 +17,7 @@ func (w *World) buildRealmSystemView(p *playerState) *protocol.RealmSystemView {
 	prof.EnsurePvPSeason(w.now())
 	power := prof.CombatPowerScore()
 	prosp := prof.HomesteadProsperity()
-	// SelfRanks are the character's real places on the server leaderboards (level, PvP rating, achievements, Mythic+), computed from stored profiles; 0 = not ranked yet.
+	// SelfRanks are the character's real places on the server leaderboards (level, PvP rating, achievements, best Mythic Ascent keystone), computed from stored profiles; 0 = not ranked yet.
 	_, ranks := w.social().Leaderboards(prof.Name)
 	var selfRanks [4]uint8
 	for i, r := range ranks {

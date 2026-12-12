@@ -12,7 +12,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
-func TestSimFivePlayerMythicPlusAndTenPlayerRaidProgression(t *testing.T) {
+func TestSimFivePlayerAscentAndTenPlayerRaidProgression(t *testing.T) {
 	w, err := sim.NewWorld(501, sim.DefaultTickRate)
 	if err != nil {
 		t.Fatalf("NewWorld: %v", err)
@@ -28,12 +28,12 @@ func TestSimFivePlayerMythicPlusAndTenPlayerRaidProgression(t *testing.T) {
 	}
 	_ = w.DrainProfileUpdates()
 
-	// 1. Holding a +10 Frostspire keystone, run it at +9 and enter 5-player Wing 1 (Frostspire Sanctum) at Mythic+!
+	// 1. Holding a +10 Frostspire keystone, run it at +9 and enter 5-player Wing 1 (Frostspire Sanctum) at Mythic Ascent!
 	w.GrantKeystoneForTest(peer, 10, 1)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActSelectKeyBase + 9})
-	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActEnterDungeonBase + 1*4 + data.DiffMythicPlus})
+	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActEnterDungeonBase + 1*4 + data.DiffAscent})
 	snap := w.Snapshot()
-	if snap.Zone != protocol.ZoneDungeon || snap.IsRaid || snap.Difficulty != data.DiffMythicPlus {
+	if snap.Zone != protocol.ZoneDungeon || snap.IsRaid || snap.Difficulty != data.DiffAscent {
 		t.Fatalf("unexpected 5-man M+ snapshot header: zone=%d raid=%v diff=%d", snap.Zone, snap.IsRaid, snap.Difficulty)
 	}
 	// AI companions sit Mythic Ascent out: the keystone holder enters alone (real players would join as themselves).

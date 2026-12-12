@@ -296,7 +296,7 @@ func TestRoleFinderRulesAndChatCommands(t *testing.T) {
 	if err := r.social.RoleQueueJoin("Tove", 0, 20, 0, 0, 0); err == nil {
 		t.Fatal("no roles must be refused")
 	}
-	if err := r.social.RoleQueueJoin("Tove", 0, 20, qT, 0, data.DiffMythicPlus); err == nil {
+	if err := r.social.RoleQueueJoin("Tove", 0, 20, qT, 0, data.DiffAscent); err == nil {
 		t.Fatal("keystone runs group with their own key, not through the role finder")
 	}
 	if err := r.social.RoleQueueJoin("Nobody", 0, 20, qT, 0, 0); err == nil {

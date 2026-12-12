@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	// MinKeystoneLevel and MaxKeystoneLevel bound Mythic+ Keystone difficulty tiers.
+	// MinKeystoneLevel and MaxKeystoneLevel bound Mythic Ascent keystone levels.
 	MinKeystoneLevel uint8 = 2
 	MaxKeystoneLevel uint8 = 15
 
@@ -39,7 +39,7 @@ const (
 	LockedBossTokenShards = 1
 )
 
-// InstanceState holds one character's persisted 5-player M+ Keystone, 10-player Raid weekly boss defeat lockouts, Mythic dungeon loot lockouts, and Weekly Instance Vault claims.
+// InstanceState holds one character's persisted 5-player Mythic Ascent keystone, 10-player Raid weekly boss defeat lockouts, Mythic dungeon loot lockouts, and Weekly Instance Vault claims.
 type InstanceState struct {
 	LockoutCycle        string    `json:"lockoutCycle,omitempty"`
 	LockoutID           uint32    `json:"lockoutID,omitempty"`
@@ -50,7 +50,7 @@ type InstanceState struct {
 	WeeklyClears        uint8     `json:"weeklyClears,omitempty"`
 	RaidChestClaimed    bool      `json:"raidChestClaimed,omitempty"`
 	DungeonVaultClaimed bool      `json:"dungeonVaultClaimed,omitempty"`
-	KeystoneLevel       uint8     `json:"keystoneLevel,omitempty"`   // owned Mythic+ keystone level; 0 = no keystone
+	KeystoneLevel       uint8     `json:"keystoneLevel,omitempty"`   // owned Mythic Ascent keystone level; 0 = no keystone
 	KeystoneWing        uint8     `json:"keystoneWing,omitempty"`    // 5-player wing (0..FivePlayerWingCount-1) the owned keystone opens
 	DungeonLockMask     uint8     `json:"dungeonLockMask,omitempty"` // weekly Mythic 5-player loot lockout, one bit per wing
 	RaidResetsUsed      uint8     `json:"raidResetsUsed,omitempty"`  // paid raid lockout resets used in this weekly cycle
@@ -111,7 +111,7 @@ func (p *Profile) EnsureInstanceCycle(now time.Time) bool {
 	return true
 }
 
-// HasKeystone reports whether the character owns a Mythic+ keystone.
+// HasKeystone reports whether the character owns a Mythic Ascent keystone.
 func (p *Profile) HasKeystone() bool { return p.Instance.KeystoneLevel >= MinKeystoneLevel }
 
 // Keystone returns the owned keystone level and the 5-player wing it opens; ok is false without a keystone.
@@ -165,7 +165,7 @@ func KeystoneUpgradeLevels(elapsedSec, limitSec float64) uint8 {
 	}
 }
 
-// Keystone reward scaling: every level above the +2 minimum adds KeystoneGoldPerLevel gold and one aether shard per KeystoneLevelsPerShard levels on top of the Mythic+ boss reward; an over-time run pays half of that bonus.
+// Keystone reward scaling: every level above the +2 minimum adds KeystoneGoldPerLevel gold and one aether shard per KeystoneLevelsPerShard levels on top of the Mythic Ascent boss reward; an over-time run pays half of that bonus.
 const (
 	KeystoneGoldPerLevel   = 30
 	KeystoneLevelsPerShard = 2
@@ -235,7 +235,7 @@ func (p *Profile) encounterWing(enc data.EncounterDef) (uint8, bool) {
 	return 0, false
 }
 
-// BossLootLocked reports whether this character already looted enc on difficulty in the current weekly lockout. Raid bosses lock on every difficulty; 5-player wings lock on Mythic only (Normal and Heroic dungeons are unlimited, Mythic+ is gated by owned keystones instead).
+// BossLootLocked reports whether this character already looted enc on difficulty in the current weekly lockout. Raid bosses lock on every difficulty; 5-player wings lock on Mythic only (Normal and Heroic dungeons are unlimited, Mythic Ascent is gated by owned keystones instead).
 func (p *Profile) BossLootLocked(enc data.EncounterDef, difficulty uint8) bool {
 	d := difficulty % data.DifficultyCount
 	if enc.IsRaid {
@@ -270,7 +270,7 @@ func (p *Profile) OnLockedBossDefeated(bossID string) RewardSummary {
 	}
 }
 
-// RecordInstanceClear records a looted 5-player Dungeon or 10-player Raid boss victory, updating personal speedrun records, weekly Raid boss and Mythic dungeon lockouts, the Mythic+ best timed level, and weekly Dungeon Vault progress. timedKeyLevel is the keystone level of a Mythic+ run finished in time, 0 otherwise. Callers must skip this for kills that BossLootLocked reports, so repeat kills never advance weekly progress.
+// RecordInstanceClear records a looted 5-player Dungeon or 10-player Raid boss victory, updating personal speedrun records, weekly Raid boss and Mythic dungeon lockouts, the Mythic Ascent best timed level, and weekly Dungeon Vault progress. timedKeyLevel is the keystone level of a Mythic Ascent run finished in time, 0 otherwise. Callers must skip this for kills that BossLootLocked reports, so repeat kills never advance weekly progress.
 func (p *Profile) RecordInstanceClear(enc data.EncounterDef, difficulty uint8, timedKeyLevel uint8, clearSec float32) (newBest bool, raidBossNew bool) {
 	d := difficulty % data.DifficultyCount
 	newBest = p.RecordDungeonClear(enc.ID, d, clearSec)
@@ -291,7 +291,7 @@ func (p *Profile) RecordInstanceClear(enc data.EncounterDef, difficulty uint8, t
 			p.Instance.DungeonLockMask |= 1 << wing
 		}
 	}
-	if d == data.DiffMythicPlus && timedKeyLevel >= MinKeystoneLevel && timedKeyLevel > p.Instance.BestKeyLevel {
+	if d == data.DiffAscent && timedKeyLevel >= MinKeystoneLevel && timedKeyLevel > p.Instance.BestKeyLevel {
 		p.Instance.BestKeyLevel = min(timedKeyLevel, MaxKeystoneLevel)
 	}
 	return newBest, raidBossNew
@@ -399,7 +399,7 @@ func (p *Profile) BuildInstanceProgressView(encounters []data.EncounterDef) *pro
 		out.KeystoneWing = 0
 	}
 	for w := range min(3, len(encounters)) {
-		key := fmt.Sprintf("%s:%d", encounters[w].ID, data.DiffMythicPlus)
+		key := fmt.Sprintf("%s:%d", encounters[w].ID, data.DiffAscent)
 		if c := p.DungeonClears[key]; c > 0 {
 			out.WingClearsMPlus[w] = uint16(min(c, 65535))
 		}

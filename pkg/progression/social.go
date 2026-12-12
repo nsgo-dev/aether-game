@@ -191,7 +191,7 @@ type LeaderboardScores struct {
 	Level        uint32 // character level
 	PvPRating    uint32 // arena rating
 	Achievements uint32 // achievement points
-	MythicPlus   uint32 // best keystone level completed in time
+	AscentBest   uint32 // best keystone level completed in time
 	// MythicBestSec is the fastest Mythic Ascent clear per dungeon (by encounter ID, zero entries unused). It is an array, not a map, so the scores stay comparable.
 	MythicBestSec [data.FivePlayerWingCount]MythicTime
 }
@@ -212,12 +212,12 @@ func (s LeaderboardScores) MythicSec(id string) (uint32, bool) {
 	return 0, false
 }
 
-// Leaderboard board indices. Boards BoardLevel..BoardMythicPlus are the character boards of the legacy SocialView; BoardGuildLevel ranks guilds, and BoardMythicTime0+i ranks the fastest Mythic Ascent clear of five-player dungeon i (lower is better).
+// Leaderboard board indices. Boards BoardLevel..BoardAscentBest are the character boards of the legacy SocialView; BoardGuildLevel ranks guilds, and BoardMythicTime0+i ranks the fastest Mythic Ascent clear of five-player dungeon i (lower is better).
 const (
 	BoardLevel = iota
 	BoardPvPRating
 	BoardAchievements
-	BoardMythicPlus
+	BoardAscentBest
 	BoardCount
 )
 
@@ -230,7 +230,7 @@ const (
 
 // MythicBestTimes returns the fastest Mythic Ascent clears from a DungeonBestSec map ("<encounterID>:<difficulty>" keys), ordered by encounter ID; at most data.FivePlayerWingCount dungeons are kept.
 func MythicBestTimes(best map[string]float32) [data.FivePlayerWingCount]MythicTime {
-	suffix := fmt.Sprintf(":%d", data.DiffMythicPlus)
+	suffix := fmt.Sprintf(":%d", data.DiffAscent)
 	var all []MythicTime
 	for k, sec := range best {
 		id, ok := strings.CutSuffix(k, suffix)
@@ -252,8 +252,8 @@ func (s LeaderboardScores) Score(board int) uint32 {
 		return s.PvPRating
 	case BoardAchievements:
 		return s.Achievements
-	case BoardMythicPlus:
-		return s.MythicPlus
+	case BoardAscentBest:
+		return s.AscentBest
 	default:
 		return s.Level
 	}
@@ -275,7 +275,7 @@ func ScoresFromSnapshot(s ProfileSnapshot) LeaderboardScores {
 		Level:         uint32(max(1, s.Level)),
 		PvPRating:     rating,
 		Achievements:  ach,
-		MythicPlus:    uint32(s.Instance.BestKeyLevel),
+		AscentBest:    uint32(s.Instance.BestKeyLevel),
 		MythicBestSec: MythicBestTimes(s.DungeonBestSec),
 	}
 }
@@ -287,7 +287,7 @@ func (p *Profile) LeaderboardScores() LeaderboardScores {
 		Level:         uint32(max(1, p.Level)),
 		PvPRating:     uint32(p.Realm.ArenaRating),
 		Achievements:  uint32(p.AchievementPoints()),
-		MythicPlus:    uint32(p.Instance.BestKeyLevel),
+		AscentBest:    uint32(p.Instance.BestKeyLevel),
 		MythicBestSec: MythicBestTimes(p.DungeonBestSec),
 	}
 }

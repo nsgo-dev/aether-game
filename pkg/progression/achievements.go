@@ -529,10 +529,10 @@ func (p *Profile) achievementProgressValueReady(idx uint8, precomputedPoints int
 			}
 		}
 		return uint32(len(seen))
-	case 27: // clears at DiffMythic or DiffMythicPlus
+	case 27: // clears at DiffMythic or DiffAscent
 		var n int
 		for key, c := range p.DungeonClears {
-			if strings.HasSuffix(key, fmt.Sprintf(":%d", data.DiffMythic)) || strings.HasSuffix(key, fmt.Sprintf(":%d", data.DiffMythicPlus)) {
+			if strings.HasSuffix(key, fmt.Sprintf(":%d", data.DiffMythic)) || strings.HasSuffix(key, fmt.Sprintf(":%d", data.DiffAscent)) {
 				n += c
 			}
 		}

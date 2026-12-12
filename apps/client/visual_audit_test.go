@@ -2646,7 +2646,7 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 	prof.GrantKeystone(10, 1)
 	prof.SetKeystoneLevel(9)
 	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffNormal, 0, 46)
-	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffMythicPlus, 9, 98)
+	prof.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffAscent, 9, 98)
 	prof.RecordInstanceClear(bundle.EncounterByIndex(1), data.DiffHeroic, 0, 62)
 	prof.RecordInstanceClear(bundle.EncounterByIndex(3), data.DiffNormal, 0, 84) // Raid Boss 1/3 defeated!
 	if err := store.Save(prof.Snapshot()); err != nil {
@@ -2716,7 +2716,7 @@ func TestCaptureInstanceSystemAudit(t *testing.T) {
 	postUI(func() {
 		state.lfgTab.Set(0)
 		state.lfgSelected.Set(1)
-		state.lfgDifficulty.Set(data.DiffMythicPlus)
+		state.lfgDifficulty.Set(data.DiffAscent)
 		state.lfgKeyLevel.Set(9)
 		state.lfgOpen.Set(true)
 	})

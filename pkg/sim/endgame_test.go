@@ -54,7 +54,7 @@ func TestEndgameTracksPayLadderGearAtTheCap(t *testing.T) {
 
 	// Keystone +10: the top rung.
 	p.profile.GrantKeystone(progression.HighKeystoneLevel, 0)
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffAscent)
 	if !w.rewards.run.active {
 		t.Fatal("expected an active keystone run")
 	}

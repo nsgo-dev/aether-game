@@ -50,18 +50,18 @@ func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour, NameLocks: locks, Now: clock.Now})
 	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber", Class: 2})
 	bennett := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Bennett", Class: 1})
-	chongyun := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Chongyun", Class: 0})
-	all := []*client.Session{amber, bennett, chongyun}
+	calder := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Calder", Class: 0})
+	all := []*client.Session{amber, bennett, calder}
 	for _, s := range all {
 		defer s.Close()
 	}
 
 	stepUntil(t, "everyone seated", func() bool {
-		return amber.HasSnapshot() && bennett.HasSnapshot() && chongyun.HasSnapshot()
+		return amber.HasSnapshot() && bennett.HasSnapshot() && calder.HasSnapshot()
 	}, all...)
 	hub := amber.RoomID()
-	if bennett.RoomID() != hub || chongyun.RoomID() != hub {
-		t.Fatalf("quick-join should fill one hub shard: rooms %d %d %d", hub, bennett.RoomID(), chongyun.RoomID())
+	if bennett.RoomID() != hub || calder.RoomID() != hub {
+		t.Fatalf("quick-join should fill one hub shard: rooms %d %d %d", hub, bennett.RoomID(), calder.RoomID())
 	}
 	for _, info := range srv.Rooms.List() {
 		if info.ID == hub && (info.Capacity != server.DefaultHubCapacity || info.Label["kind"] != "hub") {
@@ -99,7 +99,7 @@ func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 		if zt, moving := amber.Transferring(); moving && zt.Kind == protocol.ZoneTransferToInstance {
 			sawLoading = true
 		}
-		if _, moving := chongyun.Transferring(); moving {
+		if _, moving := calder.Transferring(); moving {
 			t.Fatal("a player outside the party must not be moved")
 		}
 		instance = amber.RoomID()
@@ -111,8 +111,8 @@ func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 		t.Fatal("the leader should have been told about the room switch")
 	}
 	stepUntil(t, "hub shard shows only the bystander", func() bool {
-		z, n, ok := snapZone(chongyun)
-		return ok && z == protocol.ZoneHub && n == 1 && chongyun.RoomID() == hub
+		z, n, ok := snapZone(calder)
+		return ok && z == protocol.ZoneHub && n == 1 && calder.RoomID() == hub
 	}, all...)
 	if !locks.Held("Amber") || !locks.Held("Bennett") {
 		t.Fatal("moving between rooms must keep the characters' name locks")
@@ -124,14 +124,14 @@ func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 	}
 
 	// Chat crosses rooms: a whisper from the hub into the instance, world chat from the instance into the hub, and party chat stays with the party.
-	_ = chongyun.SendChat("/w Amber need a hand?")
+	_ = calder.SendChat("/w Amber need a hand?")
 	_ = bennett.SendChat("/world LFG healer here")
 	_ = amber.SendChat("/p pull on three")
 	stepUntil(t, "cross-room chat", func() bool {
 		whisper := hasChat(amber, func(m protocol.ChatMessage) bool {
-			return m.Channel == protocol.ChatChannelWhisper && m.Sender == "Chongyun" && m.Text == "need a hand?"
+			return m.Channel == protocol.ChatChannelWhisper && m.Sender == "Calder" && m.Text == "need a hand?"
 		})
-		worldLine := hasChat(chongyun, func(m protocol.ChatMessage) bool {
+		worldLine := hasChat(calder, func(m protocol.ChatMessage) bool {
 			return m.Channel == protocol.ChatChannelWorld && m.Sender == "Bennett"
 		})
 		party := hasChat(bennett, func(m protocol.ChatMessage) bool {
@@ -139,7 +139,7 @@ func TestHubShardMovesOnlyThePartyIntoItsOwnInstanceAndBack(t *testing.T) {
 		})
 		return whisper && worldLine && party
 	}, all...)
-	if hasChat(chongyun, func(m protocol.ChatMessage) bool { return m.Channel == protocol.ChatChannelParty }) {
+	if hasChat(calder, func(m protocol.ChatMessage) bool { return m.Channel == protocol.ChatChannelParty }) {
 		t.Fatal("party chat leaked to a player outside the party")
 	}
 
@@ -228,15 +228,15 @@ func awaitInstanceEndAfterGrace(t *testing.T, srv *server.Server, clock *testClo
 func TestClosedAutoRoomTagFallsBackToTheHub(t *testing.T) {
 	srv, lb := startTestServer(t, server.Config{EmptyTimeout: time.Hour})
 	amber := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Amber"})
-	diluc := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Diluc", Room: "room-99999"})
+	dorian := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Dorian", Room: "room-99999"})
 	defer amber.Close()
-	defer diluc.Close()
+	defer dorian.Close()
 
 	stepUntil(t, "amber seated", amber.HasSnapshot, amber)
 	hub := amber.RoomID()
-	stepUntil(t, "diluc seated", diluc.HasSnapshot, amber, diluc)
-	if diluc.RoomID() != hub {
-		t.Fatalf("a closed automatic tag must quick-join the hub %d, got room %d", hub, diluc.RoomID())
+	stepUntil(t, "dorian seated", dorian.HasSnapshot, amber, dorian)
+	if dorian.RoomID() != hub {
+		t.Fatalf("a closed automatic tag must quick-join the hub %d, got room %d", hub, dorian.RoomID())
 	}
 	if n := len(srv.Rooms.List()); n != 1 {
 		t.Fatalf("no extra room may be created for a closed automatic tag, have %d rooms", n)
@@ -247,7 +247,7 @@ func TestClosedAutoRoomTagFallsBackToTheHub(t *testing.T) {
 	stepUntil(t, "amber welcomed back", func() bool {
 		_, moving := amber.Transferring()
 		return !moving && amber.HasSnapshot()
-	}, amber, diluc)
+	}, amber, dorian)
 	if amber.RoomID() != hub {
 		t.Fatalf("a stale transfer must keep the player in hub %d, got room %d", hub, amber.RoomID())
 	}
@@ -272,7 +272,7 @@ func TestAutoRoomTagFromEarlierServerLifetimeFallsBackToTheHub(t *testing.T) {
 	}, amber)
 	id := strconv.FormatUint(amber.RoomID(), 10)
 	for i, stale := range []string{"room-" + id, "room-0old0-" + id} {
-		name := []string{"Diluc", "Kaeya"}[i]
+		name := []string{"Dorian", "Kestrel"}[i]
 		s := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: name, Room: stale})
 		defer s.Close()
 		stepUntil(t, name+" seated", s.HasSnapshot, amber, s)
@@ -305,18 +305,18 @@ func TestOutsiderCannotJoinAPartyInstanceByTag(t *testing.T) {
 	if !strings.HasPrefix(tag, "room-") || !strings.HasSuffix(tag, "-"+strconv.FormatUint(instance, 10)) {
 		t.Fatalf("instance tag = %q, want an automatic tag of room %d", tag, instance)
 	}
-	diluc := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Diluc", Room: tag})
-	defer diluc.Close()
-	stepUntil(t, "diluc refused", func() bool {
-		_, rejected := diluc.JoinRejected()
+	dorian := client.NewSession(lb.Dial(), lb.LocalID(), client.Options{Name: "Dorian", Room: tag})
+	defer dorian.Close()
+	stepUntil(t, "dorian refused", func() bool {
+		_, rejected := dorian.JoinRejected()
 		return rejected
-	}, amber, diluc)
+	}, amber, dorian)
 	for _, info := range srv.Rooms.List() {
 		if info.ID == instance && info.Members != 1 {
 			t.Fatalf("the outsider must not be seated in the instance: %+v", info)
 		}
 	}
-	if diluc.HasSnapshot() {
+	if dorian.HasSnapshot() {
 		t.Fatal("the outsider must not receive a snapshot of the instance")
 	}
 }

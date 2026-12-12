@@ -47,14 +47,14 @@ var telegraphDifficulties = []telegraphDifficulty{
 	{"Normal", data.DiffNormal, 0},
 	{"Heroic", data.DiffHeroic, 0},
 	{"Mythic", data.DiffMythic, 0},
-	{"M+2", data.DiffMythicPlus, 2},
-	{"M+10", data.DiffMythicPlus, 10},
-	{"M+15", data.DiffMythicPlus, 15},
+	{"M+2", data.DiffAscent, 2},
+	{"M+10", data.DiffAscent, 10},
+	{"M+15", data.DiffAscent, 15},
 }
 
 // minTelegraphLead is the shortest warning allowed before a telegraphed hit: 1.0 s, or 0.6 s at keystone level 10 and higher.
 func minTelegraphLead(d telegraphDifficulty) float32 {
-	if d.diff == data.DiffMythicPlus && d.keystone >= 10 {
+	if d.diff == data.DiffAscent && d.keystone >= 10 {
 		return 0.6
 	}
 	return 1.0

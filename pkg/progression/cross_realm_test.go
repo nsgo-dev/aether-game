@@ -62,7 +62,7 @@ func TestRaidFinderAndCrossRealmPartyGrouping(t *testing.T) {
 			t.Fatalf("listing member must be labeled AI companion: %+v", m)
 		}
 	}
-	if restored.Party.CrossRealm || restored.Party.Realm != progression.AICompanionRealm || restored.Party.TargetDiff != data.DiffMythicPlus || restored.ActiveKeystoneLevel() != 0 {
+	if restored.Party.CrossRealm || restored.Party.Realm != progression.AICompanionRealm || restored.Party.TargetDiff != data.DiffAscent || restored.ActiveKeystoneLevel() != 0 {
 		t.Fatalf("unexpected cross-realm M+ join state: party=%+v key=%d", restored.Party, restored.ActiveKeystoneLevel())
 	}
 

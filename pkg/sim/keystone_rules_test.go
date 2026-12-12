@@ -50,8 +50,8 @@ func TestDifficultyTiersScaleBossHealthDamageAndRewards(t *testing.T) {
 }
 
 func TestKeystoneLevelScalesEnemyHealthAndDamageEveryLevel(t *testing.T) {
-	w, _ := newEncounterTestWorld(t, 0, data.DiffMythicPlus, 0)
-	base := data.DifficultyByID(data.DiffMythicPlus)
+	w, _ := newEncounterTestWorld(t, 0, data.DiffAscent, 0)
+	base := data.DifficultyByID(data.DiffAscent)
 	var prevHP float64
 	for key := progression.MinKeystoneLevel; key <= progression.MaxKeystoneLevel; key++ {
 		w.keystoneLevel = key
@@ -84,20 +84,20 @@ func TestKeystoneLevelScalesTheRunReward(t *testing.T) {
 	}
 }
 
-func TestMythicPlusAffixesRotateWeeklyAndStackWithKeystoneLevel(t *testing.T) {
-	w, _ := newEncounterTestWorld(t, 0, data.DiffMythicPlus, 0)
+func TestAscentAffixesRotateWeeklyAndStackWithKeystoneLevel(t *testing.T) {
+	w, _ := newEncounterTestWorld(t, 0, data.DiffAscent, 0)
 	seen := map[uint8]bool{}
 	for week := range data.AffixCount + 1 {
 		at := mplusTestReset.Add(time.Duration(week)*7*24*time.Hour + time.Hour)
 		w.SetClock(func() time.Time { return at })
 		row := data.AffixRotation[data.AffixWeekIndex(at)%data.AffixCount]
-		if got := w.runAffixes(data.DiffMythicPlus, 2); got != row[0] {
+		if got := w.runAffixes(data.DiffAscent, 2); got != row[0] {
 			t.Fatalf("week %d +2 affixes %04b, want the week's first affix %04b", week, got, row[0])
 		}
-		if got := w.runAffixes(data.DiffMythicPlus, data.AffixSecondKeyLevel); got != row[0]|row[1] || bits.OnesCount8(got) != 2 {
+		if got := w.runAffixes(data.DiffAscent, data.AffixSecondKeyLevel); got != row[0]|row[1] || bits.OnesCount8(got) != 2 {
 			t.Fatalf("week %d +%d affixes %04b, want %04b", week, data.AffixSecondKeyLevel, got, row[0]|row[1])
 		}
-		all := w.runAffixes(data.DiffMythicPlus, data.AffixThirdKeyLevel)
+		all := w.runAffixes(data.DiffAscent, data.AffixThirdKeyLevel)
 		if all != row[0]|row[1]|row[2] || bits.OnesCount8(all) != 3 {
 			t.Fatalf("week %d +%d affixes %04b, want three", week, data.AffixThirdKeyLevel, all)
 		}
@@ -109,7 +109,7 @@ func TestMythicPlusAffixesRotateWeeklyAndStackWithKeystoneLevel(t *testing.T) {
 				t.Fatalf("week %d repeats lead affix %04b inside one rotation", week, row[0])
 			}
 			seen[row[0]] = true
-		} else if first := mplusTestReset.Add(time.Hour); w.runAffixes(data.DiffMythicPlus, 2) != data.ActiveAffixesForRun(data.DiffMythicPlus, 2, data.AffixWeekIndex(first)) {
+		} else if first := mplusTestReset.Add(time.Hour); w.runAffixes(data.DiffAscent, 2) != data.ActiveAffixesForRun(data.DiffAscent, 2, data.AffixWeekIndex(first)) {
 			t.Fatal("the rotation must repeat after AffixCount weeks")
 		}
 	}
@@ -125,7 +125,7 @@ func TestMythicPlusAffixesRotateWeeklyAndStackWithKeystoneLevel(t *testing.T) {
 }
 
 func TestTempestAffixGustsTheGroupEveryFifteenSeconds(t *testing.T) {
-	w, ps := newEncounterTestWorld(t, 0, data.DiffMythicPlus, 0, 1, 2)
+	w, ps := newEncounterTestWorld(t, 0, data.DiffAscent, 0, 1, 2)
 	w.keystoneLevel = data.AffixSecondKeyLevel
 	w.affixMask = data.AffixTempest
 	gust := uint64(w.secToTicks(data.TempestPulseSec))

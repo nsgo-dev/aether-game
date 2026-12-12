@@ -76,7 +76,7 @@ func TestRaidFinderTenPlayerCrossRealmMatchmaking(t *testing.T) {
 	}
 }
 
-func TestDungeonFinderMythicPlusPreservesDifficultyAndAffixes(t *testing.T) {
+func TestDungeonFinderAscentPreservesDifficultyAndAffixes(t *testing.T) {
 	w, err := sim.NewWorld(203, sim.DefaultTickRate)
 	if err != nil {
 		t.Fatalf("NewWorld: %v", err)
@@ -91,10 +91,10 @@ func TestDungeonFinderMythicPlusPreservesDifficultyAndAffixes(t *testing.T) {
 
 	// Queue for Wing 1 at Mythic Ascent (diff=3) via Dungeon Finder, running the player's own Wing 1 keystone.
 	w.GrantKeystoneForTest(peer, 4, 1)
-	joinArg := protocol.PackQueueJoin(1, data.DiffMythicPlus, protocol.QueueRoleDPS)
+	joinArg := protocol.PackQueueJoin(1, data.DiffAscent, protocol.QueueRoleDPS)
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdQueueAction, Arg: joinArg})
 	up := w.DrainProfileUpdates()[peer]
-	if up.Queue == nil || up.Queue.Difficulty != data.DiffMythicPlus {
+	if up.Queue == nil || up.Queue.Difficulty != data.DiffAscent {
 		t.Fatalf("expected Mythic Ascent (3) in Dungeon Finder queue, got %+v", up.Queue)
 	}
 
@@ -106,13 +106,13 @@ func TestDungeonFinderMythicPlusPreservesDifficultyAndAffixes(t *testing.T) {
 			break
 		}
 	}
-	if ready == nil || ready.Difficulty != data.DiffMythicPlus || ready.Wing != 1 {
+	if ready == nil || ready.Difficulty != data.DiffAscent || ready.Wing != 1 {
 		t.Fatalf("expected Mythic Ascent Wing 1 ready check, got %+v", ready)
 	}
 
 	w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdQueueAction, Arg: protocol.QueueActAccept})
 	snap := w.Snapshot()
-	if snap.Zone != protocol.ZoneDungeon || snap.EncounterIndex != 1 || snap.Difficulty != data.DiffMythicPlus {
+	if snap.Zone != protocol.ZoneDungeon || snap.EncounterIndex != 1 || snap.Difficulty != data.DiffAscent {
 		t.Fatalf("expected Mythic Ascent Wing 1 dungeon, got zone=%d enc=%d diff=%d", snap.Zone, snap.EncounterIndex, snap.Difficulty)
 	}
 	if snap.KeystoneLevel < 2 || snap.AffixMask == 0 {

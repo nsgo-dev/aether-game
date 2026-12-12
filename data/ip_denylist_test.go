@@ -20,13 +20,6 @@ func TestRepositoryUsesOriginalNames(t *testing.T) {
 	for _, h := range hits {
 		t.Errorf("%s:%d: denied name %q (Aether is an original setting, see Naming in README.md): %s", h.File, h.Line, h.Term, h.Text)
 	}
-	stale, err := repocheck.StaleAllowlist(root)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, s := range stale {
-		t.Errorf("repocheck.TemporaryAllowlist entry no longer matches, remove it: %s", s)
-	}
 }
 
 func TestRepositoryHasNoStubMarkers(t *testing.T) {

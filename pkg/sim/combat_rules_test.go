@@ -212,7 +212,7 @@ func TestOpenWorldDeathAutoReleasesToTheNearestWaypoint(t *testing.T) {
 }
 
 func TestHubReturnClearsDifficultyAndEnrage(t *testing.T) {
-	w, ps := newEncounterTestWorld(t, 0, data.DiffMythicPlus, 2)
+	w, ps := newEncounterTestWorld(t, 0, data.DiffAscent, 2)
 	p := ps[0]
 	w.keystoneLevel = 10
 	w.boss.enraged = true

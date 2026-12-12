@@ -82,23 +82,6 @@ var legacyFiles = map[string]bool{
 	"pkg/progression/legacy_ids.go": true,
 }
 
-// TemporaryAllowlist lists files owned by other work streams that still contain denied terms. Each entry names the exact terms allowed in that file; remove the entry once the owner renames them. The test fails on any term not listed here, and on entries that no longer match anything, so the list can only shrink.
-var TemporaryAllowlist = map[string][]string{
-	// Combat and instances stream: Mythic+ wording, the 史诗钥石 notices and the matching client assertion.
-	"data/instance_meta.go":                     {"mythic+"},
-	"pkg/progression/instance_progress.go":      {"mythic+"},
-	"pkg/progression/instance_progress_test.go": {"mythic+"},
-	"pkg/progression/realm.go":                  {"wow"},
-	"pkg/sim/instance_system_test.go":           {"mythic+"},
-	"pkg/sim/instances.go":                      {"史诗钥石"},
-	"pkg/sim/realm.go":                          {"mythic+"},
-	"apps/client/app_test.go":                   {"史诗钥石"},
-	// Server runtime stream: test player names and a hearthstone comment.
-	"pkg/server/shards_test.go": {"diluc", "kaeya", "chongyun"},
-	"pkg/sim/shards_test.go":    {"chongyun"},
-	"pkg/sim/shards.go":         {"hearthstone"},
-}
-
 var binaryExt = map[string]bool{
 	".jpg": true, ".jpeg": true, ".png": true, ".webp": true, ".gif": true, ".ico": true, ".icns": true, ".glb": true, ".gltf": true, ".bin": true, ".wav": true, ".ogg": true, ".mp3": true, ".ttf": true, ".otf": true, ".woff": true, ".woff2": true, ".db": true, ".gz": true, ".zip": true, ".wasm": true, ".syso": true, ".exe": true,
 }
@@ -161,14 +144,13 @@ func walkFiles(root string, roots []string, fn func(rel string, data []byte) err
 	return nil
 }
 
-// ScanDenylist returns every denied name in the covered paths, excluding legacy-ID files, the `renamed:` section of data/items.yaml and TemporaryAllowlist entries.
+// ScanDenylist returns every denied name in the covered paths, excluding only legacy-ID files and the `renamed:` section of data/items.yaml (old save IDs mapped onto the current names). There is no per-file allowlist: any other hit fails the check.
 func ScanDenylist(root string) ([]Hit, error) {
 	var hits []Hit
 	err := walkFiles(root, denylistRoots, func(rel string, data []byte) error {
 		if legacyFiles[rel] {
 			return nil
 		}
-		allowed := TemporaryAllowlist[rel]
 		inRenamed := false
 		sc := bufio.NewScanner(bytes.NewReader(data))
 		sc.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
@@ -187,43 +169,12 @@ func ScanDenylist(root string) ([]Hit, error) {
 				}
 			}
 			for _, term := range DeniedTerms(line) {
-				if slices.Contains(allowed, term) {
-					continue
-				}
 				hits = append(hits, Hit{File: rel, Line: n, Term: term, Text: strings.TrimSpace(line)})
 			}
 		}
 		return sc.Err()
 	})
 	return hits, err
-}
-
-// StaleAllowlist returns TemporaryAllowlist entries (file: term) that no longer match anything, so fixed files are dropped from the list.
-func StaleAllowlist(root string) ([]string, error) {
-	var stale []string
-	for file, terms := range TemporaryAllowlist {
-		data, err := os.ReadFile(filepath.Join(root, filepath.FromSlash(file)))
-		if errors.Is(err, fs.ErrNotExist) {
-			stale = append(stale, file+": (file removed)")
-			continue
-		}
-		if err != nil {
-			return nil, err
-		}
-		found := map[string]bool{}
-		for line := range strings.SplitSeq(string(data), "\n") {
-			for _, t := range DeniedTerms(line) {
-				found[t] = true
-			}
-		}
-		for _, t := range terms {
-			if !found[t] {
-				stale = append(stale, file+": "+t)
-			}
-		}
-	}
-	slices.Sort(stale)
-	return stale, nil
 }
 
 // stubMarkers flag unfinished work: TODO, FIXME and XXX are matched case-sensitively as words, the phrases case-insensitively.

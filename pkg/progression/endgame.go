@@ -87,7 +87,7 @@ func DungeonEndgameTier(difficulty, keyLevel uint8) EndgameTier {
 	switch difficulty % data.DifficultyCount {
 	case data.DiffHeroic, data.DiffMythic:
 		return EndgameTierHeroic
-	case data.DiffMythicPlus:
+	case data.DiffAscent:
 		switch {
 		case keyLevel >= HighKeystoneLevel:
 			return EndgameTierMythic
@@ -102,7 +102,7 @@ func DungeonEndgameTier(difficulty, keyLevel uint8) EndgameTier {
 // RaidEndgameTier returns the ladder rung a raid boss pays on difficulty.
 func RaidEndgameTier(difficulty uint8) EndgameTier {
 	switch difficulty % data.DifficultyCount {
-	case data.DiffMythic, data.DiffMythicPlus:
+	case data.DiffMythic, data.DiffAscent:
 		return EndgameTierMythic
 	}
 	return EndgameTierRaid

@@ -40,7 +40,7 @@ func sortedTestPeers(names map[netplay.PeerID]string) []netplay.PeerID {
 
 func TestHubDungeonEntryMovesOnlyTheActingPlayersParty(t *testing.T) {
 	const a, b, c netplay.PeerID = 1, 2, 3
-	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{a: "Amber", b: "Bennett", c: "Chongyun"})
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{a: "Amber", b: "Bennett", c: "Calder"})
 	if _, err := w.players[a].profile.InvitePartyMember("bennett", 0, 10); err != nil {
 		t.Fatalf("invite: %v", err)
 	}
@@ -58,8 +58,8 @@ func TestHubDungeonEntryMovesOnlyTheActingPlayersParty(t *testing.T) {
 		t.Fatalf("got %d transfers, want one per acting player: %+v", len(ts), ts)
 	}
 	solo, party := ts[0], ts[1]
-	if solo.Kind != protocol.ZoneTransferToInstance || len(solo.Peers) != 1 || solo.Peers[0] != c || solo.Spec.Wing != 1 || solo.Spec.Leader != "Chongyun" {
-		t.Fatalf("solo transfer = %+v, want only Chongyun into wing 1", solo)
+	if solo.Kind != protocol.ZoneTransferToInstance || len(solo.Peers) != 1 || solo.Peers[0] != c || solo.Spec.Wing != 1 || solo.Spec.Leader != "Calder" {
+		t.Fatalf("solo transfer = %+v, want only Calder into wing 1", solo)
 	}
 	if len(party.Peers) != 2 || party.Peers[0] != a || party.Peers[1] != b || party.Spec.Leader != "Amber" || strings.Join(party.Spec.Members, ",") != "Amber,Bennett" {
 		t.Fatalf("party transfer = %+v, want Amber leading Bennett", party)
@@ -212,7 +212,7 @@ func TestDropExpectedStartsTheInstanceWithoutWaiting(t *testing.T) {
 		t.Fatalf("NewWorld: %v", err)
 	}
 	w.SetFillBots(false)
-	w.SetInstance(InstanceSpec{Wing: 0, Leader: "Amber", Members: []string{"Amber", "Bennett", "Chongyun"}})
+	w.SetInstance(InstanceSpec{Wing: 0, Leader: "Amber", Members: []string{"Amber", "Bennett", "Calder"}})
 	if err := w.AddPlayer(1, "Amber", 2); err != nil {
 		t.Fatal(err)
 	}
@@ -220,13 +220,13 @@ func TestDropExpectedStartsTheInstanceWithoutWaiting(t *testing.T) {
 	if !w.InstancePending() {
 		t.Fatal("instance must wait while expected members are missing")
 	}
-	// Bennett disconnected during the move; Chongyun is still expected, so the run keeps waiting.
+	// Bennett disconnected during the move; Calder is still expected, so the run keeps waiting.
 	w.DropExpected(" bennett ")
 	w.Step()
 	if !w.InstancePending() {
 		t.Fatal("dropping one member must keep waiting for the others")
 	}
-	w.DropExpected("CHONGYUN", "Nobody")
+	w.DropExpected("CALDER", "Nobody")
 	w.Step()
 	if w.InstancePending() {
 		t.Fatal("instance should start on the next step once nobody else is expected")

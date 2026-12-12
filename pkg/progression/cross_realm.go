@@ -99,7 +99,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		Category:   XRealmCatMPlus,
 		IsRaid:     false,
 		TargetWing: 2,
-		TargetDiff: data.DiffMythicPlus,
+		TargetDiff: data.DiffAscent,
 		KeyLevel:   7,
 		LootMode:   PartyLootNeed,
 		MinLv:      5,
@@ -219,7 +219,7 @@ func RaidFinderBonus(diff uint8, dailyFirst bool, callToArms bool) (gold, xp, sh
 		gold, xp, shards = 240, 250, 6
 	case data.DiffMythic:
 		gold, xp, shards = 340, 320, 9
-	case data.DiffMythicPlus:
+	case data.DiffAscent:
 		gold, xp, shards = 440, 400, 12
 	default:
 		gold, xp, shards = 160, 180, 4
@@ -400,7 +400,7 @@ func (p *Profile) JoinCrossRealmListing(idx int) (CrossRealmListingDef, error) {
 		IsRaid:     l.IsRaid,
 		Members:    members,
 	}
-	if l.TargetDiff == data.DiffMythicPlus && l.KeyLevel >= MinKeystoneLevel {
+	if l.TargetDiff == data.DiffAscent && l.KeyLevel >= MinKeystoneLevel {
 		p.SetKeystoneLevel(l.KeyLevel)
 	}
 	return l, nil

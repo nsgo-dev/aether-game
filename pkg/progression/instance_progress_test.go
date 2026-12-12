@@ -8,7 +8,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 )
 
-func TestInstanceProgressRaidLockoutMythicPlusAndWeeklyVaults(t *testing.T) {
+func TestInstanceProgressRaidLockoutAscentAndWeeklyVaults(t *testing.T) {
 	bundle, err := data.Load()
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
@@ -25,9 +25,9 @@ func TestInstanceProgressRaidLockoutMythicPlusAndWeeklyVaults(t *testing.T) {
 		t.Fatalf("expected valid LockoutID >= 10000, got %d", p.Instance.LockoutID)
 	}
 
-	// 1. A timed 5-Player Mythic+ clear records the best timed level & populates the M+ progress matrix; the keystone itself is settled by CompleteKeystone.
+	// 1. A timed 5-Player Mythic Ascent clear records the best timed level & populates the keystone progress matrix; the keystone itself is settled by CompleteKeystone.
 	p.GrantKeystone(5, 0)
-	newBest, _ := p.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffMythicPlus, 5, 88.4)
+	newBest, _ := p.RecordInstanceClear(bundle.EncounterByIndex(0), data.DiffAscent, 5, 88.4)
 	if !newBest {
 		t.Fatal("expected first M+ clear to set new personal best")
 	}
@@ -148,7 +148,7 @@ func TestBossLootLockedPerDifficultyAndKind(t *testing.T) {
 		t.Fatal("a raid boss lockout is per difficulty")
 	}
 
-	for _, d := range []uint8{data.DiffNormal, data.DiffHeroic, data.DiffMythicPlus} {
+	for _, d := range []uint8{data.DiffNormal, data.DiffHeroic, data.DiffAscent} {
 		p.RecordInstanceClear(dungeon1, d, 0, 60)
 		if p.BossLootLocked(dungeon1, d) {
 			t.Fatalf("5-player difficulty %d must not use a weekly lockout", d)
@@ -332,7 +332,7 @@ func TestLockoutsResetAtTheConfiguredHourAndPersistAcrossRestart(t *testing.T) {
 func TestKeystoneRewardBonusRisesWithLevelAndHalvesWhenDepleted(t *testing.T) {
 	_, p := newInstanceTestProfile(t)
 	if g, s := progression.KeystoneRewardBonus(progression.MinKeystoneLevel, true); g != 0 || s != 0 {
-		t.Fatalf("+2 bonus %d/%d, want none above the base Mythic+ reward", g, s)
+		t.Fatalf("+2 bonus %d/%d, want none above the base Mythic Ascent reward", g, s)
 	}
 	g, s := progression.KeystoneRewardBonus(12, true)
 	if g != 10*progression.KeystoneGoldPerLevel || s != 5 {

@@ -349,7 +349,7 @@ func (w *World) HubPreview(peer netplay.PeerID) (difficulty, keystone, affixes u
 		return 0, 0, 0, false
 	}
 	difficulty = p.shard.hubDifficulty % data.DifficultyCount
-	if difficulty == data.DiffMythicPlus && p.profile != nil {
+	if difficulty == data.DiffAscent && p.profile != nil {
 		keystone = p.profile.ActiveKeystoneLevel()
 	}
 	return difficulty, keystone, w.runAffixes(difficulty, keystone), true
@@ -501,7 +501,7 @@ func (w *World) returnPartyToHub() {
 	w.requestHubReturn(w.humanPlayers, "正在返回主城", false, 0, 0)
 }
 
-// exitInstance moves only p out of this instance to (x, z) of the open world: recall, fast travel, waypoints and the hearthstone are personal, so they never pull the rest of the party along.
+// exitInstance moves only p out of this instance to (x, z) of the open world: recall, fast travel, waypoints and the Sanctuary Homestone are personal, so they never pull the rest of the party along.
 func (w *World) exitInstance(p *playerState, x, z float32, label string) {
 	w.requestHubReturn([]*playerState{p}, "正在传送："+label, true, x, z)
 }

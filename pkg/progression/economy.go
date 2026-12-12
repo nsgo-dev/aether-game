@@ -434,7 +434,7 @@ func (p *Profile) GrantDungeonCurrencies(diff uint8, isRaid bool) (valor, honor 
 		valor, honor = 75, 45
 	case data.DiffMythic:
 		valor, honor = 120, 75
-	case data.DiffMythicPlus:
+	case data.DiffAscent:
 		valor, honor = 160, 100
 	default:
 		valor, honor = 40, 25

@@ -167,7 +167,7 @@ var FactionCatalog = [4]FactionDef{
 	},
 }
 
-// FactionStandingLabel returns the WoW-style reputation standing label for rep points.
+// FactionStandingLabel returns the reputation standing label (hostile through exalted tiers) for rep points.
 func FactionStandingLabel(rep uint16) string {
 	switch {
 	case rep >= 3000:

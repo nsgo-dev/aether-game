@@ -16,25 +16,38 @@ const (
 	RaidWingStart       = 3 // Wings 3..5: 10-Player Raid ("星穹深渊圣殿")
 	RaidBossCount       = 3
 	TotalEncounterCount = FivePlayerWingCount + RaidBossCount
-	DifficultyCount     = 4 // 0=Normal, 1=Heroic, 2=Mythic, 3=Mythic+
+	DifficultyCount     = 4 // 0=Normal, 1=Heroic, 2=Mythic, 3=Mythic Ascent
 )
 
-// Difficulty tier identifiers.
+// Difficulty tier identifiers. The wire and save value of each tier never changes; only the Go names do.
 const (
-	DiffNormal     uint8 = 0
-	DiffHeroic     uint8 = 1
-	DiffMythic     uint8 = 2
-	DiffMythicPlus uint8 = 3
+	DiffNormal uint8 = 0
+	DiffHeroic uint8 = 1
+	DiffMythic uint8 = 2
+	// DiffAscent is the Mythic Ascent tier: keystone runs with a timer and weekly affixes.
+	DiffAscent uint8 = 3
 )
 
-// Mythic+ weekly affix bitmask flags.
+// Mythic Ascent weekly affix bitmask flags.
 const (
-	AffixEnrage    uint8 = 1 << 0 // Frenzied (怒潮): boss phase 3 deals +30% damage
-	AffixExplosive uint8 = 1 << 1 // Volatile (动荡): unstable orbs spawn from phase 2 and detonate on the party unless killed
-	AffixFortified uint8 = 1 << 2 // Hardened (硬化): adds and crystals +35% health, the boss casts faster
-	AffixTempest   uint8 = 1 << 3 // Tempest (风暴): every TempestPulseSec a storm gust hits every player for TempestPulsePct of max health
-	// AffixCount is the number of distinct Mythic+ affixes in the weekly rotation.
+	AffixFrenzied uint8 = 1 << 0 // Frenzied (怒潮): boss phase 3 deals +30% damage
+	AffixVolatile uint8 = 1 << 1 // Volatile (动荡): unstable orbs spawn from phase 2 and detonate on the party unless killed
+	AffixHardened uint8 = 1 << 2 // Hardened (硬化): adds and crystals +35% health, the boss casts faster
+	AffixTempest  uint8 = 1 << 3 // Tempest (风暴): every TempestPulseSec a storm gust hits every player for TempestPulsePct of max health
+	// AffixCount is the number of distinct Mythic Ascent affixes in the weekly rotation.
 	AffixCount = 4
+)
+
+// Former Go names of the tier and affix constants, kept only while files owned by other work streams (pkg/sim/world.go, apps/client/hud.go and the UI panels) still spell them; they are the same values. New code uses DiffAscent and the Affix* names above.
+const (
+	// Deprecated: use DiffAscent.
+	DiffMythicPlus = DiffAscent
+	// Deprecated: use AffixFrenzied.
+	AffixEnrage = AffixFrenzied
+	// Deprecated: use AffixVolatile.
+	AffixExplosive = AffixVolatile
+	// Deprecated: use AffixHardened.
+	AffixFortified = AffixHardened
 )
 
 // Tempest affix tuning: the gust period in seconds and the share of each player's max health it deals (before difficulty scaling and damage taken).
@@ -43,12 +56,12 @@ const (
 	TempestPulsePct = 0.05
 )
 
-// AffixRotation is the weekly Mythic+ affix schedule. Week w (AffixWeekIndex) uses row w % len(AffixRotation): a keystone at +2 or higher gets the first affix, +5 adds the second and +9 the third. Every affix leads one week of the four-week cycle.
+// AffixRotation is the weekly Mythic Ascent affix schedule. Week w (AffixWeekIndex) uses row w % len(AffixRotation): a keystone at +2 or higher gets the first affix, +5 adds the second and +9 the third. Every affix leads one week of the four-week cycle.
 var AffixRotation = [AffixCount][3]uint8{
-	{AffixEnrage, AffixExplosive, AffixFortified},
-	{AffixFortified, AffixTempest, AffixEnrage},
-	{AffixExplosive, AffixEnrage, AffixTempest},
-	{AffixTempest, AffixFortified, AffixExplosive},
+	{AffixFrenzied, AffixVolatile, AffixHardened},
+	{AffixHardened, AffixTempest, AffixFrenzied},
+	{AffixVolatile, AffixFrenzied, AffixTempest},
+	{AffixTempest, AffixHardened, AffixVolatile},
 }
 
 // Keystone levels at which the second and third weekly affixes join the run.
@@ -57,7 +70,7 @@ const (
 	AffixThirdKeyLevel  uint8 = 9
 )
 
-// Weekly reset schedule shared by raid lockouts, the Mythic+ affix rotation and the weekly vaults: every week resets at LockoutResetWeekday LockoutResetHourUTC:00 UTC.
+// Weekly reset schedule shared by raid lockouts, the Mythic Ascent affix rotation and the weekly vaults: every week resets at LockoutResetWeekday LockoutResetHourUTC:00 UTC.
 const (
 	LockoutResetWeekday = time.Wednesday
 	LockoutResetHourUTC = 4
@@ -78,7 +91,7 @@ func LockoutCycleKey(now time.Time) string {
 	return fmt.Sprintf("%04d-W%02d", year, week)
 }
 
-// AffixWeekIndex is the number of whole weekly reset cycles between the epoch and now; it drives the Mythic+ affix rotation.
+// AffixWeekIndex is the number of whole weekly reset cycles between the epoch and now; it drives the Mythic Ascent affix rotation.
 func AffixWeekIndex(now time.Time) int {
 	d := now.UTC().Add(-lockoutResetOffset()).Sub(lockoutEpoch)
 	if d < 0 {
@@ -173,8 +186,8 @@ var DifficultyCatalog = [DifficultyCount]DifficultyDef{
 		AccentRGB:  0x7e22ce,
 	},
 	{
-		ID:         DiffMythicPlus,
-		Label:      "史诗秘境 M+",
+		ID:         DiffAscent,
+		Label:      "史诗秘境",
 		ShortTag:   "2.8×+",
 		HPMult:     2.8,
 		DamageMult: 1.85,
@@ -193,9 +206,9 @@ func DifficultyByID(diff uint8) DifficultyDef {
 	return DifficultyCatalog[0]
 }
 
-// ActiveAffixesForRun computes the active affix bitmask for a difficulty and M+ keystone level in rotation week (AffixWeekIndex of the server date).
+// ActiveAffixesForRun computes the active affix bitmask for a difficulty and Mythic Ascent keystone level in rotation week (AffixWeekIndex of the server date).
 func ActiveAffixesForRun(diff, keyLevel uint8, week int) uint8 {
-	if diff != DiffMythicPlus {
+	if diff != DiffAscent {
 		return 0
 	}
 	if keyLevel < 2 {
@@ -215,13 +228,13 @@ func ActiveAffixesForRun(diff, keyLevel uint8, week int) uint8 {
 // AffixLabels formats active affix bits into concise Chinese pill labels.
 func AffixLabels(mask uint8) []string {
 	var out []string
-	if mask&AffixEnrage != 0 {
+	if mask&AffixFrenzied != 0 {
 		out = append(out, "怒潮")
 	}
-	if mask&AffixExplosive != 0 {
+	if mask&AffixVolatile != 0 {
 		out = append(out, "动荡")
 	}
-	if mask&AffixFortified != 0 {
+	if mask&AffixHardened != 0 {
 		out = append(out, "硬化")
 	}
 	if mask&AffixTempest != 0 {

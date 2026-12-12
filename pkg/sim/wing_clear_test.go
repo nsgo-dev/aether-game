@@ -206,7 +206,7 @@ func TestCompanionsTakeNoLoot(t *testing.T) {
 }
 
 // AI companions are disabled for raids and Mythic Ascent: a solo player enters alone.
-func TestCompanionsDisabledForRaidsAndMythicPlus(t *testing.T) {
+func TestCompanionsDisabledForRaidsAndAscent(t *testing.T) {
 	b, err := data.Load()
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
@@ -217,7 +217,7 @@ func TestCompanionsDisabledForRaidsAndMythicPlus(t *testing.T) {
 		diff uint8
 	}{
 		{"normal-wing", 0, data.DiffNormal},
-		{"mythic-plus-wing", 0, data.DiffMythicPlus},
+		{"mythic-plus-wing", 0, data.DiffAscent},
 		{"raid", data.FivePlayerWingCount, data.DiffNormal},
 	}
 	for _, c := range cases {
@@ -245,7 +245,7 @@ func TestCompanionsDisabledForRaidsAndMythicPlus(t *testing.T) {
 					bots++
 				}
 			}
-			disabled := b.EncounterByIndex(c.wing).IsRaid || c.diff == data.DiffMythicPlus
+			disabled := b.EncounterByIndex(c.wing).IsRaid || c.diff == data.DiffAscent
 			if disabled && bots != 0 {
 				t.Fatalf("%d companions seated where they are disabled", bots)
 			}

@@ -294,7 +294,7 @@ const (
 	BoardExtLevel        uint8 = 0
 	BoardExtPvPRating    uint8 = 1
 	BoardExtAchievements uint8 = 2
-	BoardExtMythicPlus   uint8 = 3
+	BoardExtAscentBest   uint8 = 3
 	BoardExtGuildLevel   uint8 = 4
 	BoardExtMythicTime0  uint8 = 5
 	// BoardExtCount is the number of boards (three Mythic Ascent dungeons).

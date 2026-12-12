@@ -62,7 +62,7 @@ func (d *questDriver) killBoss(bossID string) {
 		}
 	}
 	// A weekly lockout on one difficulty sends the player to the next one, as a player would.
-	for diff := data.DiffNormal; diff < data.DiffMythicPlus && d.w.zone != protocol.ZoneDungeon; diff++ {
+	for diff := data.DiffNormal; diff < data.DiffAscent && d.w.zone != protocol.ZoneDungeon; diff++ {
 		if encIdx >= data.RaidWingStart {
 			d.command(protocol.CmdInstanceAction, protocol.InstanceActEnterRaidBase+uint8(encIdx-data.RaidWingStart)*4+diff)
 		} else {

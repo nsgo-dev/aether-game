@@ -1,6 +1,8 @@
 package repocheck
 
 import (
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -59,11 +61,38 @@ func TestRepositoryHasNoDeniedNames(t *testing.T) {
 	for _, h := range hits {
 		t.Errorf("%s:%d: denied name %q (Aether is an original setting, see Naming in README.md): %s", h.File, h.Line, h.Term, h.Text)
 	}
-	stale, err := StaleAllowlist(root)
+}
+
+// The scan has no allowlist beyond the save-migration exceptions: a denied word anywhere else in a covered file is reported.
+func TestScanDenylistReportsEveryCoveredFile(t *testing.T) {
+	root := t.TempDir()
+	write := func(rel, body string) {
+		path := filepath.Join(root, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("pkg/sim/instances.go", "// enter at Mythic+ difficulty\n")
+	write("pkg/sim/shards_test.go", "name := \"Chongyun\"\n")
+	write("pkg/progression/legacy_ids.go", "\"skyward-blade\": \"zenith-blade\",\n")
+	write("data/items.yaml", "renamed:\n  skyward-blade: zenith-blade\nitems:\n  - name: Skyward Pride\n")
+	hits, err := ScanDenylist(root)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, s := range stale {
-		t.Errorf("TemporaryAllowlist entry no longer matches, remove it: %s", s)
+	got := map[string]bool{}
+	for _, h := range hits {
+		got[h.File+":"+h.Term] = true
+	}
+	for _, want := range []string{"pkg/sim/instances.go:mythic+", "pkg/sim/shards_test.go:chongyun", "data/items.yaml:skyward"} {
+		if !got[want] {
+			t.Errorf("ScanDenylist missed %s; hits %v", want, hits)
+		}
+	}
+	if len(hits) != 3 {
+		t.Errorf("ScanDenylist = %v, want exactly the 3 hits outside the save-migration exceptions", hits)
 	}
 }

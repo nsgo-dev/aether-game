@@ -275,7 +275,7 @@ func (w *World) syncBots() {
 
 // companionsDisabled reports whether AI companions sit this encounter out: raids and Mythic Ascent (M+) keystone runs are for real players only, so syncBots seats no bots there.
 func (w *World) companionsDisabled() bool {
-	return w.currentEncounter().IsRaid || w.difficulty == data.DiffMythicPlus
+	return w.currentEncounter().IsRaid || w.difficulty == data.DiffAscent
 }
 
 // botTrashFocus picks the trash add the companions fight while the boss is sealed behind a pack: the first living add in spawn order, so the whole party focuses one target. loose is a living melee add hitting someone other than tank (nil when tank is nil or none is loose), for the tank to taunt back.

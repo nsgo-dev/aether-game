@@ -384,8 +384,8 @@ func TestEndgameLadderRungsAscend(t *testing.T) {
 	}
 	if progression.DungeonEndgameTier(data.DiffNormal, 0) != progression.EndgameTierNormal ||
 		progression.DungeonEndgameTier(data.DiffHeroic, 0) != progression.EndgameTierHeroic ||
-		progression.DungeonEndgameTier(data.DiffMythicPlus, progression.MidKeystoneLevel) != progression.EndgameTierRaid ||
-		progression.DungeonEndgameTier(data.DiffMythicPlus, progression.HighKeystoneLevel) != progression.EndgameTierMythic ||
+		progression.DungeonEndgameTier(data.DiffAscent, progression.MidKeystoneLevel) != progression.EndgameTierRaid ||
+		progression.DungeonEndgameTier(data.DiffAscent, progression.HighKeystoneLevel) != progression.EndgameTierMythic ||
 		progression.RaidEndgameTier(data.DiffNormal) != progression.EndgameTierRaid ||
 		progression.RaidEndgameTier(data.DiffMythic) != progression.EndgameTierMythic {
 		t.Fatal("difficulty to ladder rung mapping is wrong")
@@ -419,7 +419,7 @@ func TestEndgameDungeonTrackWeeklyCap(t *testing.T) {
 	for i := range progression.EndgameDungeonWeeklyCap {
 		diff, key := data.DiffNormal, uint8(0)
 		if i%2 == 1 {
-			diff, key = data.DiffMythicPlus, progression.HighKeystoneLevel
+			diff, key = data.DiffAscent, progression.HighKeystoneLevel
 		}
 		id, err := p.GrantDungeonEndgamePiece(diff, key)
 		if err != nil {
