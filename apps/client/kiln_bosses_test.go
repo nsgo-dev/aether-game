@@ -1,11 +1,19 @@
 package main
 
 import (
+	"crypto/sha256"
 	"math"
+	"os"
+	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/math3d"
 )
 
 // Every dungeon boss's offhand key must name an embedded offhand model, or the offhand silently disappears.
@@ -18,27 +26,148 @@ func TestBossOffhandKindsHaveModels(t *testing.T) {
 	}
 }
 
-// The Kiln boss models are wired to the bosses they were sculpted for, and every one of them loads.
-func TestKilnBossModelSelection(t *testing.T) {
-	for _, kb := range kilnBossModels {
-		if _, err := loadEmbeddedGLBMesh(kb.file); err != nil {
-			t.Fatalf("%s: %v", kb.file, err)
+// Every dungeon, raid and World Boss maps to its own Kiln model: one model per boss, no model shared between two bosses, each a distinct sculpt (its own assets_src source and different geometry, not a tint or rescale of another).
+func TestEveryBossHasItsOwnKilnModel(t *testing.T) {
+	b, err := data.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := map[int]string{}
+	claim := func(boss string, idx int) {
+		t.Helper()
+		if idx < 0 || idx >= kilnBossCount {
+			t.Fatalf("%s has no boss model (got %d)", boss, idx)
+		}
+		if prev, ok := owner[idx]; ok {
+			t.Fatalf("%s and %s share the model %s", prev, boss, kilnBossModels[idx].file)
+		}
+		owner[idx] = boss
+	}
+	for i, enc := range b.Encounters.Encounters {
+		claim("encounter "+enc.ID, dungeonKilnBoss(uint8(i)))
+		if encounterBossModels[enc.ID] != dungeonKilnBoss(uint8(i)) {
+			t.Fatalf("encounter %s resolves through its id", enc.ID)
 		}
 	}
-	if dungeonKilnBoss(1) != kilnBossFrost || dungeonKilnBoss(2) != kilnBossAstral || dungeonKilnBoss(0) != -1 {
-		t.Fatalf("dungeon boss models = %d %d %d", dungeonKilnBoss(0), dungeonKilnBoss(1), dungeonKilnBoss(2))
+	worldBosses := 0
+	for _, c := range world.MonsterCamps {
+		if !strings.HasPrefix(c.Name, worldBossPrefix) {
+			continue
+		}
+		worldBosses++
+		claim("world boss "+c.ID, worldBossKilnModel(protocol.AddSnapshot{Kind: c.Kind, Element: c.Element, Name: c.Name}))
 	}
-	frost := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementFrost, Name: "【世界首领】龙脊霜龙守卫"}
-	amber := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementEmber, Name: "【世界首领】琥珀古岩巨像"}
+	if worldBosses != len(worldBossModels) || len(owner) != kilnBossCount {
+		t.Fatalf("%d world bosses, %d bosses with models, %d models", worldBosses, len(owner), kilnBossCount)
+	}
+	if dungeonKilnBoss(uint8(len(b.Encounters.Encounters))) != -1 {
+		t.Fatal("an encounter index past the table has no model")
+	}
 	elite := protocol.AddSnapshot{Kind: 4, Element: protocol.ElementFrost, Name: "神庙潮汐精英"}
-	if worldBossKilnModel(frost) != kilnBossFrost || worldBossKilnModel(amber) != kilnBossColossus || worldBossKilnModel(elite) != -1 {
-		t.Fatalf("world boss models: frost=%d amber=%d elite=%d", worldBossKilnModel(frost), worldBossKilnModel(amber), worldBossKilnModel(elite))
+	if worldBossKilnModel(elite) != -1 {
+		t.Fatal("field elites are not World Bosses")
 	}
+
+	files := map[string]bool{}
+	digests := map[[32]byte]string{}
+	for idx, m := range kilnBossModels {
+		if files[m.file] {
+			t.Fatalf("model file %s is used twice", m.file)
+		}
+		files[m.file] = true
+		src := filepath.Join("..", "..", "assets_src", strings.TrimSuffix(m.file, ".glb")+".sculpt.yaml")
+		if _, err := os.Stat(src); err != nil {
+			t.Fatalf("%s has no Kiln sculpt source: %v", m.file, err)
+		}
+		raw, err := readModelAsset(m.file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := sha256.Sum256(raw)
+		if prev, ok := digests[d]; ok {
+			t.Fatalf("%s and %s are the same model", prev, m.file)
+		}
+		digests[d] = m.file
+		if m.height <= 0 {
+			t.Fatalf("model %d has no drawn height", idx)
+		}
+	}
+
 	// Without uploaded models every boss falls back.
 	var r toonRenderer
 	if r.kilnBoss(kilnBossFrost) != nil || r.kilnBoss(-1) != nil {
 		t.Fatal("a missing model must fall back to the default boss rendering")
 	}
+}
+
+// Every boss model loads, skins each of its rig parts to real geometry, and plays a clip for every boss animation state (idle, attack, cast, phase transition, death) that actually moves the model.
+func TestBossModelsSkinAndPlayEveryState(t *testing.T) {
+	for idx, spec := range kilnBossModels {
+		m, err := loadKilnBossCPU(idx)
+		if err != nil {
+			t.Fatalf("%s: %v", spec.file, err)
+		}
+		if got, want := m.rig.JointCount(), len(spec.rig.Parts)+1; got != want || want < 5 {
+			t.Fatalf("%s: rig has %d joints, want %d (at least 4 moving parts)", spec.file, got, want)
+		}
+		// Each part bone fully owns some vertices; the body bone owns the rest.
+		owned := make([]float32, m.rig.JointCount())
+		for _, p := range m.prims {
+			if len(p.mesh.Joints) != len(p.mesh.Positions) || len(p.mesh.Weights) != len(p.mesh.Positions) {
+				t.Fatalf("%s: skin streams out of step", spec.file)
+			}
+			for vi, j := range p.mesh.Joints {
+				w := p.mesh.Weights[vi]
+				ws := [4]float32{w.X, w.Y, w.Z, w.W}
+				if s := ws[0] + ws[1] + ws[2] + ws[3]; math.Abs(float64(s-1)) > 1e-4 {
+					t.Fatalf("%s: vertex %d weights sum to %v", spec.file, vi, s)
+				}
+				for k := range 4 {
+					owned[j[k]] = max(owned[j[k]], ws[k])
+				}
+			}
+		}
+		for bone, w := range owned {
+			if w < 0.99 {
+				t.Fatalf("%s: bone %d owns no vertex fully (max weight %.2f)", spec.file, bone, w)
+			}
+		}
+		rest := m.rig.SkinMatrices(m.rig.ClipFor(toonchar.BossAnimIdle), 0)
+		var names []string
+		for st := range toonchar.BossAnimStateCount {
+			clip := m.rig.ClipFor(st)
+			if clip == nil || clip.Duration <= 0 || len(clip.Keys) < 2 {
+				t.Fatalf("%s: state %s has no clip", spec.file, st)
+			}
+			if slices.Contains(names, clip.Name) {
+				t.Fatalf("%s: state %s reuses clip %s", spec.file, st, clip.Name)
+			}
+			names = append(names, clip.Name)
+			moved := false
+			for _, frac := range []float32{0.25, 0.5, 0.75, 1} {
+				pose := m.rig.SkinMatrices(clip, clip.Duration*frac)
+				for j := range pose {
+					if matMaxDiff(pose[j], rest[j]) > 1e-3 {
+						moved = true
+					}
+				}
+			}
+			if !moved {
+				t.Fatalf("%s: clip %s never moves the model", spec.file, clip.Name)
+			}
+		}
+		if spec.rig.FallSideways != (m.rig.ClipFor(toonchar.BossAnimDeath).Name == "boss_death_side") {
+			t.Fatalf("%s: death clip %s does not match its rig", spec.file, m.rig.ClipFor(toonchar.BossAnimDeath).Name)
+		}
+	}
+}
+
+func matMaxDiff(a, b math3d.Mat4) float32 {
+	var d float32
+	for i := range a {
+		d = max(d, float32(math.Abs(float64(a[i]-b[i]))))
+	}
+	return d
 }
 
 // slime.glb is fitted to the procedural slime's footprint, with UVs in the slime texture layout and no triangle smeared across the U seam.

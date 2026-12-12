@@ -5,7 +5,6 @@ import (
 	"image"
 	"log"
 	"math"
-	"slices"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -134,6 +133,7 @@ type peerAnimState struct {
 	mountAnim      *toonchar.MountAnimator
 	mountPalette   *render3d.GPUSkinPalette
 	trail          *render3d.Trail
+	act            playerAnimTracker
 	prevX          float32
 	prevY          float32
 	prevZ          float32
@@ -229,8 +229,12 @@ type toonRenderer struct {
 	bossArmorMesh *render3d.GPUMesh
 	slashMesh     *render3d.GPUMesh
 
-	// Kiln-sculpted boss models (assets_src/boss_*.sculpt.yaml); nil when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the procedural colossus (world boss).
-	kilnBosses [kilnBossCount]kilnBossGPU
+	// Kiln-sculpted boss models (assets_src/boss_*.sculpt.yaml), skinned to their boss rigs; nil when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the procedural colossus (world boss).
+	kilnBosses [kilnBossCount]*kilnBossGPU
+	// bossInstances animates the one live boss of each model.
+	bossInstances [kilnBossCount]*kilnBossInstance
+	// anims turns snapshots into the animation states of players, bosses and monsters.
+	anims *animWorld
 	// Kiln-sculpted open-world enemy models by world.EnemyTypes id (enemy_models.go); a missing entry falls back to the procedural look of the monster's Kind.
 	enemyModels map[string]*enemyModelGPU
 
@@ -566,19 +570,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.bossArmorMesh, err = uploadMesh("aether.boss.armor", bossColossusMesh()); err != nil {
 		return err
 	}
-	for i, kb := range kilnBossModels {
-		if j := slices.IndexFunc(kilnBossModels[:i], func(o kilnBossModel) bool { return o.file == kb.file }); j >= 0 {
-			// A recolored variant shares the mesh of the model it reuses.
-			r.kilnBosses[i].mesh = r.kilnBosses[j].mesh
-			continue
-		}
-		gm, gerr := uploadGLB("aether.boss.kiln."+kb.file, kb.file)
-		if gerr != nil {
-			log.Printf("aether: boss model %s: %v (using the fallback model)", kb.file, gerr)
-			continue
-		}
-		r.kilnBosses[i].mesh = gm
-	}
 	if r.slashMesh, err = uploadMesh("aether.slash", slashCrescentMesh()); err != nil {
 		return err
 	}
@@ -885,16 +876,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err := r.initEnemyModels(uploadMesh, makeEnv); err != nil {
 		return err
 	}
-	for i, kb := range kilnBossModels {
-		if r.kilnBosses[i].mesh == nil {
-			continue
-		}
-		if r.kilnBosses[i].mat, err = makeEnv(fmt.Sprintf("env.boss.kiln.%d.%s", i, kb.file), toonchar.EnvMaterialDesc{
-			BaseColor: kb.base, ShadowColor: kb.shadow, SpecStrength: 0.5, RimColor: kb.rim, RimPower: 2.2, FogStrength: 0.6,
-		}); err != nil {
-			return err
-		}
-	}
 	if r.matAvoid, err = makeEnv("env.tele.avoid", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texAvoid, Emissive: 0.92, FogStrength: 0.4,
 	}); err != nil {
@@ -951,6 +932,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex, cpuMeshes)
 	r.setupMountModels(cx, dev, charPipe, defaults, animeRampTex)
+	r.setupKilnBosses(cx, dev, charPipe, defaults, animeRampTex)
 	r.setupPetModels(cx, envPipe, defaults, envRampTex)
 	if err := r.buildStaticProps(); err != nil {
 		return err
@@ -1500,6 +1482,10 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 	r.trailPipe.Reset()
 	hasTrails := false
 	animT := float32(snap.Tick) / float32(sim.DefaultTickRate)
+	if r.anims == nil {
+		r.anims = newAnimWorld()
+	}
+	r.anims.observe(&snap, elapsedSec, focus.X, focus.Z)
 
 	isFrost := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 1
 	isAstral := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 2
@@ -2182,24 +2168,28 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		}
 	}
 
-	for _, add := range snap.Adds {
+	// Monsters and the corpses still playing their death clip, each posed by the clip of its animation state.
+	for _, add := range r.anims.drawAdds {
 		if snap.Zone == protocol.ZoneHub {
 			dx, dz := add.X-focus.X, add.Z-focus.Z
 			if dx*dx+dz*dz > 135.0*135.0 || !frustum.intersectsSphere(add.X, add.Y+1.5, add.Z, 3.0) {
 				continue
 			}
 		}
+		mob := r.anims.mob(add.EntityID)
+		pose := math3d.Mat4Identity()
+		if mob != nil {
+			pose = mob.pose(elapsedSec).Matrix()
+		}
 		elemMat := r.elementMaterial(add.Element)
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
 		kind := add.Kind
-		if r.drawEnemyModel(snap.Zone, add, elapsedSec, elemMat) {
+		if r.drawEnemyModel(snap.Zone, add, elapsedSec, elemMat, pose) {
 			kind = enemyDrawnKind
 		}
 		switch kind {
 		case enemyDrawnKind:
-		case 1: // Glossy expressive anime Elemental Slime facing patrol/target yaw!
-			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2+float32(add.EntityID))))) * 0.44
-			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))
+		case 1: // Glossy expressive anime Elemental Slime facing patrol/target yaw; its slime clip hops and squashes it.
 			s := float32(1.42)
 			slimeMesh := r.toonSlimeMesh
 			slimeMat := r.toonSlimeMaterial(add.Element)
@@ -2211,7 +2201,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 				toonchar.EnvDraw{
 					Mesh:      slimeMesh,
 					Material:  slimeMat,
-					Transform: trsYMat4(add.X, add.Y+bounce, add.Z, slimeYaw, s*squash, s/squash, s*squash),
+					Transform: trsYMat4(add.X, add.Y, add.Z, slimeYaw, s, s, s).Mul(pose),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -2226,49 +2216,62 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 				toonchar.EnvDraw{
 					Mesh:      r.bossArmorMesh,
 					Material:  r.matStone,
-					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 0.56, 0.56, 0.56),
+					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 0.56, 0.56, 0.56).Mul(pose),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.sphereMesh,
 					Material:  elemMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 1.48, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Translate(math3d.Vec3{Z: 0.25})).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
+					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(pose).Mul(math3d.Translate(math3d.Vec3{Y: 1.48, Z: 0.25})).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-		case 3: // Void Caster
-			hover := add.Y + 0.95 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
+		case 3: // Void Caster; the caster clip lifts it 0.35 m and bobs it.
+			body := trsYMat4(add.X, add.Y+0.6, add.Z, add.Yaw, 1, 1, 1).Mul(pose)
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
 					Mesh:      r.coneMesh,
 					Material:  r.matBossP2,
-					Transform: trsYMat4(add.X, hover-0.55, add.Z, add.Yaw, 1.25, 1.35, 1.25),
+					Transform: body.Mul(math3d.Translate(math3d.Vec3{Y: -0.55})).Mul(math3d.Scale(math3d.Vec3{X: 1.25, Y: 1.35, Z: 1.25})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.coneMesh,
 					Material:  elemMat,
-					Transform: trsYMat4(add.X, hover+0.95, add.Z, add.Yaw, 0.95, 0.72, 0.95),
+					Transform: body.Mul(math3d.Translate(math3d.Vec3{Y: 0.95})).Mul(math3d.Scale(math3d.Vec3{X: 0.95, Y: 0.72, Z: 0.95})),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
 					Material:  elemMat,
-					Transform: groundRingMat4(add.X, hover+0.2, add.Z, 0.95, elapsedSec*2.2),
+					Transform: groundRingMat4(add.X, add.Y+1.15, add.Z, 0.95, elapsedSec*2.2),
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-		case 4: // World Boss Elite Sentinel
-			// World Bosses use their own Kiln-sculpted model; field elites (and a model that failed to load) keep the colossus mesh.
-			bodyMesh, bodyMat, bodyScale := r.bossArmorMesh, r.matBossP2, float32(0.85)
-			if kb := r.kilnBoss(worldBossKilnModel(add)); kb != nil {
-				bodyMesh, bodyMat, bodyScale = kb.mesh, kb.mat, 1.0
+		case 4: // World Boss or field elite
+			// World Bosses use their own skinned Kiln model driven by the boss clips; field elites (and a World Boss whose model failed to load) keep the colossus mesh posed by the brute clips.
+			bossIdx := worldBossKilnModel(add)
+			bossState, bossSec := toonchar.BossAnimIdle, elapsedSec
+			if mob != nil {
+				bossState, bossSec = mob.bossState, mob.bossSince
+			}
+			if r.drawKilnBoss(dev, bossIdx, add.X, add.Y, add.Z, add.Yaw, bossState, bossSec, dt, add.AIState == protocol.MobAIEnrage) {
+				if add.HP > 0 {
+					ringY := add.Y + kilnBossModels[bossIdx].height + 0.35
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  r.matBossGold,
+						Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: ringY, Z: add.Z}).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
+					})
+				}
+				break
 			}
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
-					Mesh:      bodyMesh,
-					Material:  bodyMat,
-					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, bodyScale, bodyScale, bodyScale),
+					Mesh:      r.bossArmorMesh,
+					Material:  r.matBossP2,
+					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 0.85, 0.85, 0.85).Mul(pose),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -2278,14 +2281,18 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-		default: // Frost Crystal dungeon add
-			hover := add.Y + 1.45 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
+		default: // Frost Crystal dungeon add; the caster clip floats it, and it spins in place.
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.crystalMesh,
-				Material:  r.matCrystal,
-				Transform: trsYMat4(add.X, hover, add.Z, elapsedSec*1.5, 1.0, 1.32, 1.0),
-				Blend:     toonchar.EnvOpaque,
+				Mesh:     r.crystalMesh,
+				Material: r.matCrystal,
+				Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 1.1, Z: add.Z}).Mul(pose).
+					Mul(math3d.RotateY(elapsedSec * 1.5)).Mul(math3d.Scale(math3d.Vec3{X: 1.0, Y: 1.32, Z: 1.0})),
+				Blend: toonchar.EnvOpaque,
 			})
+		}
+		if add.HP <= 0 {
+			// A corpse has no telegraph or target ring.
+			continue
 		}
 		// Monster AI Telegraph / Enrage Visual Feedback Rings! A monster whose cast is in the telegraph list already has its exact ground decal; the growing ring only stands in for servers that do not send the list.
 		if add.AIState == protocol.MobAICast && !hasDecalFor(r.decalScratch, add.EntityID) {
@@ -2446,6 +2453,10 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			Time:      elapsedSec,
 			MountPose: mountPose,
 		}
+		// The animation state (combo strike, cast or channel, flinch, emote, glide, dash, mount) comes from this player's snapshot, its emote trailer entry and the combat events that hit it.
+		emote, hasEmote := protocol.EmoteOf(snap.Ext, uint32(p.PeerID))
+		charState, charStateSec := animState.act.observe(&p, emote, hasEmote, r.anims.peerHit(p.PeerID), speed, airborne, elapsedSec)
+		animInput = playerAnimState(animInput, charState, charStateSec, emote.Emote)
 		animState.trail.Update(dt)
 		if p.Flags&(protocol.PlayerFlagDashing|protocol.PlayerFlagGliding) != 0 || flying || speed > 5.5 || (p.MountID > 0 && speed > 2.2) {
 			trailY := p.Y + 1.05

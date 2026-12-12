@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"math"
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -115,8 +114,8 @@ func enemyTypeForAdd(zone uint8, add protocol.AddSnapshot) (world.EnemyType, boo
 	return world.EnemyTypeOfName(add.Name)
 }
 
-// drawEnemyModel queues add's enemy model and returns true, or returns false when add has no loaded enemy model.
-func (r *toonRenderer) drawEnemyModel(zone uint8, add protocol.AddSnapshot, elapsedSec float32, elemMat *toonchar.EnvMaterial) bool {
+// drawEnemyModel queues add's enemy model posed by its monster clip (pose, from monsterFamilyForAdd's family: slimes hop, casters float, brutes stomp, beasts pounce) and returns true, or returns false when add has no loaded enemy model.
+func (r *toonRenderer) drawEnemyModel(zone uint8, add protocol.AddSnapshot, elapsedSec float32, elemMat *toonchar.EnvMaterial, pose math3d.Mat4) bool {
 	et, ok := enemyTypeForAdd(zone, add)
 	if !ok {
 		return false
@@ -126,21 +125,15 @@ func (r *toonRenderer) drawEnemyModel(zone uint8, add protocol.AddSnapshot, elap
 		return false
 	}
 	s := em.style.scale
-	sx, sy, y := s, s, add.Y
-	phase := float64(elapsedSec) + float64(add.EntityID)*0.37
-	switch em.style.motion {
-	case enemyBounce:
-		y += float32(math.Abs(math.Sin(phase*4.2))) * 0.36
-		squash := 1.0 + 0.12*float32(math.Cos(phase*8.4))
-		sx, sy = s*squash, s/squash
-	case enemyHover:
-		y += 0.35 + 0.15*float32(math.Sin(phase*3.4))
+	y := add.Y
+	if em.style.motion == enemyHover {
+		y += 0.4
 	}
 	r.envDraws = append(r.envDraws,
 		toonchar.EnvDraw{
 			Mesh:      em.mesh,
 			Material:  em.mat,
-			Transform: trsYMat4(add.X, y, add.Z, add.Yaw, sx, sy, sx),
+			Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, s, s, s).Mul(pose),
 			Blend:     toonchar.EnvOpaque,
 		},
 		toonchar.EnvDraw{

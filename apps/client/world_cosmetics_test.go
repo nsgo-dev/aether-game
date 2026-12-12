@@ -35,27 +35,21 @@ func TestEveryWaterBodyIsDrawn(t *testing.T) {
 	}
 }
 
-// Each encounter's boss uses the model meant for it; in particular the raid's Abyssal Warden is no longer drawn as the wing 0 VRM siren.
+// Each encounter's boss uses the model sculpted for it; the raid bosses no longer reuse the dungeon sculpts in other tints.
 func TestEncounterBossModels(t *testing.T) {
 	want := map[uint8]int{
-		0: -1,
+		0: kilnBossSentinel,
 		1: kilnBossFrost,
 		2: kilnBossAstral,
-		3: kilnBossAbyssal,
-		4: kilnBossFrost,
-		5: kilnBossAstral,
+		3: kilnBossWarden,
+		4: kilnBossTwins,
+		5: kilnBossEmperor,
 		6: -1,
 	}
 	for idx, model := range want {
 		if got := dungeonKilnBoss(idx); got != model {
 			t.Fatalf("encounter %d boss model = %d, want %d", idx, got, model)
 		}
-	}
-	if kilnBossModels[kilnBossAbyssal].file != kilnBossModels[kilnBossColossus].file {
-		t.Fatal("the abyssal boss must reuse the existing colossus sculpt")
-	}
-	if kilnBossModels[kilnBossAbyssal].base == kilnBossModels[kilnBossColossus].base {
-		t.Fatal("the abyssal boss needs its own tint")
 	}
 }
 
