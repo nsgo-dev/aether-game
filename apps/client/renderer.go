@@ -521,12 +521,12 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 
 	terrain := world.OverworldTerrain()
-	// Slice the 640m x 640m four-biome continent (128x128 cells) into 8x8 chunks of 16x16 cells (80m x 80m)
+	// Slice the 640m x 640m four-biome continent into 8x8 chunks (80m x 80m)
 	// for fast distance-culled open-world rendering with uniform world-space UV tiling.
 	r.terrainChunks = make([]terrainChunk, 0, 64)
 	r.terrainChunkSet = make(map[*render3d.GPUMesh]struct{}, 64)
 	const chunkGrid = 8
-	const chunkCells = 16
+	chunkCells := (terrain.Cols - 1) / chunkGrid
 	for cz := range chunkGrid {
 		for cxIdx := range chunkGrid {
 			tm := terrain.BuildMesh(cxIdx*chunkCells, cz*chunkCells, chunkCells, chunkCells)
@@ -694,8 +694,16 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
+	ground, err := decodeArt("assets/landscape/ground.jpg")
+	if err != nil {
+		return err
+	}
+	terrainAtlas, err := uploadSRGB("terrain.atlas", ground)
+	if err != nil {
+		return err
+	}
 	if r.matBiomeGround, err = makeEnv("env.biome.ground", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texGrass, ShadowColor: [3]float32{0.44, 0.62, 0.64}, FogStrength: 0.92, BiomeSplat: true,
+		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: terrainAtlas, ShadowColor: [3]float32{0.44, 0.62, 0.64}, FogStrength: 1, BiomeSplat: true,
 	}); err != nil {
 		return err
 	}
@@ -827,7 +835,68 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return gm, tex, err
 	}
 	r.field = make(map[string]*worldPropGPU, len(fieldProps))
+	atlas, err := newLandscapeAtlas(ground)
+	if err != nil {
+		return err
+	}
+	for _, name := range districtProps {
+		m, pal, err := paletteModel(fieldFile(name))
+		if err != nil {
+			return err
+		}
+		painted, err := atlas.project(name, m, pal)
+		if err != nil {
+			return err
+		}
+		gm, err := uploadMesh(name, painted)
+		if err != nil {
+			return err
+		}
+		r.field[name] = &worldPropGPU{parts: []worldPropPart{{mesh: gm}}}
+	}
+	craftTex, err := uploadSRGB("landscape", atlas.image)
+	if err != nil {
+		return err
+	}
+	craftMat, err := makeEnv("architecture", toonchar.EnvMaterialDesc{BaseTexture: craftTex, BaseColor: [4]float32{1.03, 1.03, 1.03, 1}, ShadowColor: [3]float32{.56, .63, .76}, FogStrength: 1, CraftAtlas: true})
+	if err != nil {
+		return err
+	}
+	leaves, err := decodeArt("assets/landscape/leaf.png")
+	if err != nil {
+		return err
+	}
+	leafTex, err := uploadSRGB("leaves", leaves)
+	if err != nil {
+		return err
+	}
+	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{1.12, 1.12, 1.12, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .15, AlphaCutoff: .36, WindSway: .035})
+	if err != nil {
+		return err
+	}
+	for _, name := range districtProps {
+		obj := r.field[name]
+		obj.parts[0].mat = craftMat
+		mesh := botanicalMesh(name)
+		if len(mesh.Indices) > 0 {
+			gm, err := uploadMesh(name+".leaves", mesh)
+			if err != nil {
+				return err
+			}
+			obj.parts = append(obj.parts, worldPropPart{mesh: gm, mat: leafMat, isFoliage: true})
+		}
+	}
+	for _, name := range []string{"grassland", "lupine", "oats", "willow", "copse", "petals", "scrub"} {
+		gm, err := uploadMesh(name, botanicalMesh(name))
+		if err != nil {
+			return err
+		}
+		r.field[name] = &worldPropGPU{parts: []worldPropPart{{mesh: gm, mat: leafMat, isFoliage: true}}}
+	}
 	for _, name := range fieldProps {
+		if r.field[name] != nil {
+			continue
+		}
 		file := fieldFile(name)
 		gm, tex, err := uploadPalette(file)
 		if err != nil {
@@ -966,6 +1035,9 @@ func bakeStaticProps(cx *core.Scope, dev *gpu.Device, props []staticProp, cpuMes
 	regionOf := func(x, z float32) uint8 {
 		if x*x+z*z < 90.0*90.0 {
 			return 0
+		}
+		if idx := world.DistrictAt(x, z); idx >= 0 {
+			return uint8(8 + idx)
 		}
 		var q uint8 = 1
 		if x < 0 {

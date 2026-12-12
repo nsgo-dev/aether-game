@@ -34,6 +34,7 @@ type EnvMaterialDesc struct {
 	WindSway     float32 // world-space horizontal sway amplitude for foliage/grass
 	SpecStrength float32 // specular highlight intensity (0 for matte stone/grass)
 	UVScroll     [2]float32
+	CraftAtlas   bool    // Project tiled local-space materials from the landscape atlas.
 	BiomeSplat   bool    // enable 4-biome world-space terrain splatting (Windrise/Dragonfrost/Amber/Wetlands)
 	AlphaCutoff  float32 // optional alpha cutout threshold for double-sided foliage leaf cards (e.g. 0.42)
 }
@@ -88,7 +89,7 @@ type EnvRendererOptions struct {
 }
 
 const (
-	envMatUniformSize   = 5 * 16 // 5 vec4 = 80 bytes
+	envMatUniformSize   = 5 * 16  // 5 vec4 = 80 bytes
 	envSceneUniformSize = 14 * 16 // 2 mat4 (8 vec4) + 6 vec4 = 224 bytes
 )
 
@@ -159,9 +160,26 @@ fn vs_main(in: VertexIn) -> VertexOut {
 	return out;
 }
 
+// Mirror the painted surfaces within each inset cell. Use unwrapped gradients so the tile boundaries never select a coarse mip.
+fn surface(uv: vec2<f32>, cell: vec2<f32>, grid: f32, du: vec2<f32>, dv: vec2<f32>) -> vec3<f32> {
+    let tiled = 1.0 - abs(fract(uv * 0.5) * 2.0 - 1.0);
+    let coord = (cell + 0.04 + tiled * 0.92) / grid;
+    return textureSampleGrad(base_tex, base_samp, coord, du/grid, dv/grid).rgb;
+}
+
 @fragment
 fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
-	let texel = textureSample(base_tex, base_samp, in.uv);
+	var texel = textureSample(base_tex, base_samp, in.uv);
+    let du = dpdx(in.uv);
+    let dv = dpdy(in.uv);
+    if (mat.uv_scroll.z > 1.5 && in.uv.x > 1.0) {
+        let tile = floor(in.uv.x / 64.0);
+        let coord = vec2<f32>(in.uv.x - (tile + 0.5)*64.0, in.uv.y);
+        texel = vec4<f32>(surface(coord, vec2<f32>(tile % 4.0, floor(tile / 4.0)), 4.0, du, dv), 1.0);
+    }
+    let terrain_uv = in.world_pos.xz / 8.0;
+    let dx = dpdx(terrain_uv);
+    let dz = dpdy(terrain_uv);
 	var albedo = texel * mat.base_color;
 	let alpha_cut = max(0.015, mat.uv_scroll.w);
 	if (albedo.a < alpha_cut) {
@@ -170,7 +188,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 
 	var n = vec3<f32>(0.0, 1.0, 0.0);
 	let need_lighting = mat.params.x < 0.995;
-	let need_biome = mat.uv_scroll.z > 0.5;
+	let need_biome = mat.uv_scroll.z == 1.0;
 	if (need_lighting || need_biome) {
 		n = normalize(in.world_normal);
 	}
@@ -181,32 +199,35 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		let wy = in.world_pos.y;
 		let d_center = length(vec2<f32>(wx, wz));
 		let outer = smoothstep(55.0, 115.0, d_center);
-		let w_frost = outer * clamp(smoothstep(-25.0, -110.0, wx) * 0.65 + smoothstep(-55.0, -145.0, wz) * 0.85, 0.0, 1.0);
-		let w_amber = outer * smoothstep(55.0, 130.0, wx) * (1.0 - smoothstep(65.0, 145.0, wz));
-		let w_wet = outer * smoothstep(65.0, 135.0, wz);
-		let sum_o = w_frost + w_amber + w_wet;
-		var wf = w_frost;
-		var wa = w_amber;
-		var ww = w_wet;
-		var wg = 1.0 - sum_o;
-		if (sum_o >= 1.0) {
-			wg = 0.0;
-			wf = wf / sum_o;
-			wa = wa / sum_o;
-			ww = ww / sum_o;
-		}
-		let detail = mix(0.84, 1.12, clamp((texel.r + texel.g + texel.b) * 0.333, 0.0, 1.0));
-		let c_grass = albedo.rgb;
-		let c_snow = vec3<f32>(0.90, 0.95, 1.00) * detail;
-		let c_amber = vec3<f32>(0.85, 0.56, 0.34) * detail;
-		let c_wet = mix(vec3<f32>(0.82, 0.78, 0.58), vec3<f32>(0.42, 0.76, 0.62), smoothstep(-0.3, 1.2, wy)) * detail;
-		var bio_rgb = c_grass * wg + c_snow * wf + c_amber * wa + c_wet * ww;
-		// Steep mountain/canyon cliff slopes blend cleanly into sculpted rock.
-		let slope = smoothstep(0.84, 0.62, abs(n.y));
-		let cliff_col = mix(vec3<f32>(0.68, 0.67, 0.65), vec3<f32>(0.74, 0.45, 0.28), wa) * detail;
-		bio_rgb = mix(bio_rgb, cliff_col, slope * 0.82);
+        let ww = outer * smoothstep(65.0, 135.0, wz);
+        let wa = outer * smoothstep(55.0, 130.0, wx) * (1.0 - ww);
+        let garden = 1.0 - smoothstep(20.0, 49.0, distance(in.world_pos.xz, vec2<f32>(0.0,-231.0)));
+        let wf = outer * (1.0 - min(smoothstep(-128.0,-30.0,wx),smoothstep(-145.0,-55.0,wz)));
+        let snow = min(wf,1.0) * (1.0 - wa - ww) * (1.0 - garden);
+        let wg = max(0.0,1.0 - snow - wa - ww);
+        let turf = surface(terrain_uv, vec2<f32>(0,0),3.0,dx,dz);
+        var bio_rgb = turf * wg;
+        if (garden > 0.0) {
+            let blossoms = surface(terrain_uv, vec2<f32>(0,1),3.0,dx,dz);
+            bio_rgb = mix(bio_rgb,blossoms, garden * (0.75 + 0.23*sin(wx*0.77+wz*0.52)));
+        }
+        if (snow > 0.0) { bio_rgb += snow * surface(terrain_uv, vec2<f32>(1,0),3.0,dx,dz); }
+        if (wa > 0.0) { bio_rgb += wa * surface(terrain_uv, vec2<f32>(2,0),3.0,dx,dz); }
+        if (ww > 0.0) {
+            let wet = surface(terrain_uv, vec2<f32>(2,2),3.0,dx,dz);
+            let shore = surface(terrain_uv, vec2<f32>(2,1),3.0,dx,dz);
+            let plaza = 1.0 - smoothstep(9.0, 27.0, distance(in.world_pos.xz, vec2<f32>(-197,220)));
+            bio_rgb += ww * mix(wet,shore,max(plaza,1.0-smoothstep(0.1,0.48,wy)));
+        }
+        let slope = 1.0-smoothstep(0.59,0.92,abs(n.y));
+        if (slope > 0.0) {
+            let rockUV = vec2<f32>(wx + wz, -wy)/10.0;
+            let rock = surface(rockUV,vec2<f32>(step(0.5,wa),2.0),3.0,dx,dz);
+            bio_rgb = mix(bio_rgb,rock,slope);
+        }
+        bio_rgb *= 0.94 + 0.09*sin(wx*0.52 + wy)*sin(wz*0.33) + 0.07*sin(wx*0.24-wz*0.28);
 		albedo = vec4<f32>(bio_rgb, albedo.a);
-		shadow_tint = mat.shadow_color.rgb * wg + vec3<f32>(0.54, 0.66, 0.88) * wf + vec3<f32>(0.56, 0.36, 0.32) * wa + vec3<f32>(0.34, 0.58, 0.64) * ww;
+		shadow_tint = mat.shadow_color.rgb * wg + vec3<f32>(0.54, 0.66, 0.88) * snow + vec3<f32>(0.56, 0.36, 0.32) * wa + vec3<f32>(0.34, 0.58, 0.64) * ww;
 	}
 
 	// Fast-path pure emissive unlit VFX (soft shadows, glow motes, wind rings, telegraphs):
@@ -462,6 +483,8 @@ func (r *EnvRenderer) NewMaterial(cx *core.Scope, dev *gpu.Device, defaults *ren
 	biomeFlag := float32(0)
 	if desc.BiomeSplat {
 		biomeFlag = 1
+	} else if desc.CraftAtlas {
+		biomeFlag = 2
 	}
 	putVec4(buf[64:], desc.UVScroll[0], desc.UVScroll[1], biomeFlag, desc.AlphaCutoff)
 

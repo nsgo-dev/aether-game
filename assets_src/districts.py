@@ -8,9 +8,7 @@ from field import (
     GOLD,
     INK,
     JADE,
-    LEAF,
     LIGHT,
-    LIME,
     MARBLE,
     OAK,
     PEARL,
@@ -96,6 +94,20 @@ def water_town():
     box(0, 3.22, 2.99, 1.8, 0.5, 0.31, SEA)
     for i in (-1, 0, 1):
         jewel((i * 0.42, 3.04, 3.19), (i * 0.42, 3.42, 3.19), 0.13, GOLD, 4)
+    for i in range(-9, 10):
+        box(i * 0.34, 3.63, 3.15, 0.13, 0.19, 0.77, BARK)
+    for side in SIDES:
+        for j in range(3):
+            x = side * 3.14
+            z = -1.62 + j * 1.62
+            box(x, 2.2, z, 0.18, 1.68, 1.32, BARK)
+            box(x + side * 0.1, 2.2, z, 0.04, 1.38, 1.08, LIGHT)
+            for k in range(5):
+                box(x + side * 0.14, 2.2, z - 0.4 + 0.2 * k, 0.058, 1.56, 0.045, BARK)
+            for k in range(3):
+                box(x + side * 0.14, 1.74 + 0.46 * k, z, 0.06, 0.057, 1.19, BARK)
+        for j in range(5):
+            box(side * 2.02, 0.94, 2.84 + j * 0.04, 1.84, 0.11, 0.07, BARK)
     export("canal_house")
 
     box(0, 0.12, 0, 6, 0.38, 5.1, STONE)
@@ -148,6 +160,14 @@ def shrine():
     jewel((0, 4.38, 0.46), (0, 5.34, 0.46), 0.25, LIGHT, 4)
     for x in [-1.6, -0.8, 0, 0.8, 1.6]:
         jewel((x, 3.76 + 0.12 * abs(x), 0), (x, 4.21, 0), 0.1, WHITE, 4)
+    for i in range(24):
+        x = -2.4 + i * 0.2
+        y = 3.39 + 0.11 * x * x
+        shaft((x, y, 0.21), (x + 0.2, 3.39 + 0.11 * (x + 0.2) ** 2, 0.21), 0.072, 0.086, HONEY, 7)
+        if i % 3 == 0:
+            for j in range(3):
+                u = x + 0.13 * (j % 2)
+                shaft((u, y - j * 0.19, 0.21), (x + 0.13 * (1 - j % 2), y - (j + 1) * 0.19, 0.21), 0.097, 0.082, SNOW, 4, 0.34)
     export("vermilion_gate")
 
     for i in range(4):
@@ -169,15 +189,25 @@ def shrine():
     jewel((0, 14.97, 0), (0, 16, 0), 0.3, GOLD)
     export("hill_pagoda")
 
-    shaft((0, -0.5, 0), (0.32, 3.25, 0), 0.46, 0.24, BARK, 8)
-    for i in range(7):
+    for i in range(9):
         a = i * 2.4
-        x, z = 2.35 * cos(a), 2.35 * sin(a)
+        x, z = cos(a), sin(a)
+        shaft((0, 0.58, 0), (1.48 * x, -0.14, 1.48 * z), 0.23, 0.048, BARK, 7)
+    shaft((0, -0.44, 0), (0.32, 2.3, 0), 0.53, 0.31, BARK, 11)
+    shaft((0.32, 2.3, 0), (-0.25, 4.6, -0.18), 0.32, 0.139, BARK, 9)
+    for i in range(9):
+        a = i * 2.4
+        r = 2.35 - 0.46 * max(i - 5, 0)
+        x, z = r * cos(a), r * sin(a)
         y = 3.75 + i * 0.33
-        shaft((0.22, 2.28, 0), (x, y, z), 0.19, 0.055, BARK, 6)
-        for j, c in enumerate(["dd6086", "ff98b1", "ffced6"]):
-            oval((x * 0.88 + j * 0.18, y + j * 0.54, z * 0.88), (2.08 - j * 0.18, 1.17 - j * 0.15, 1.76 - j * 0.12), c, 8)
-    oval((0, 6.77, 0), (2.4, 1.12, 2.12), "ffe2df", 8)
+        start = (0.32, 2.15, 0) if i < 5 else (-0.25, 4.42, -0.18)
+        bend = (x * 0.72, y - 1.13, z * 0.79)
+        shaft(start, bend, 0.23, 0.136, BARK, 8)
+        shaft(bend, (x, y, z), 0.149, 0.071, BARK, 7)
+        for j in range(4):
+            t = a + j * 2.4
+            end = (x + 0.96 * cos(t), y + 0.19 + 0.29 * j, z + 1.15 * sin(t))
+            shaft(bend if j == 0 else (x, y, z), end, 0.077, 0.021, BARK, 6)
     export("flower_cherry")
 
     profile((0, -0.2, 0), (0, 1.48, 0), [(0, 0.39), (0.25, 0.44), (0.31, 0.19), (0.78, 0.15), (0.87, 0.38), (1, 0.38)], STONE, 6)
@@ -225,16 +255,27 @@ def fjord():
         else:
             box(1.57, 5.38, -1.35, 0.77, 2.27, 0.83, BRONZE)
             box(1.57, 6.5, -1.35, 1.01, 0.21, 0.98, FROST)
+        for s in SIDES:
+            post(s * 1.28, d + 1.41, -0.32, 3.32, 0.128, OAK)
+            for j in range(6):
+                post(s * 1.28, d + 0.39 + j * 0.28, 0.16, 0.81, 0.046, BARK, 6)
+            box(s * 1.28, 0.94, d + 1.04, 0.16, 0.11, 1.68, OAK)
+            for j in range(9):
+                x = s * (0.49 + j * 0.29)
+                y = 3.58 + (w - abs(x)) * 0.92
+                shaft((x, y, d + 0.72), (x, y - 0.42 - 0.33 * sin(j), d + 0.72), 0.084, 0.005, FROST, 5)
+        box(0, 0.1, d + 0.87, 2.98, 0.24, 1.85, OAK)
+        box(0, 3.01, d + 0.87, 3.32, 0.24, 1.93, BARK)
+        box(0, 3.18, d + 0.87, 3.36, 0.16, 1.98, FROST)
         export("timber_hall" if large else "red_cabin")
 
-    post(0, 0, -0.6, 6, 0.32, BARK)
-    for i in range(4):
-        y, r = 1.25 + i * 1.6, 2.59 - i * 0.43
-        band(y, 3.22, r, 0.045, FIR, 9)
-        band(y + 0.47, 2.94, r * 0.91, 0.034, FROST, 9)
-        for j in range(5):
-            a = (i + j * 2) * tau / 10
-            blade((0.19 * cos(a), y + 1.6, 0.19 * sin(a)), (r * cos(a), y - 0.16, r * sin(a)), 0.61, PEARL, (0, 1, 0))
+    shaft((0, -0.6, 0), (0, 8.81, 0), 0.34, 0.052, BARK, 10)
+    for i in range(63):
+        a = i * 2.39996
+        t = i / 63
+        r = 0.43 + (1 - t) * (2.21 + 0.27 * sin(a * 4))
+        y = 1.52 + 7.21 * t
+        shaft((0, y, 0), (0.78 * r * sin(a), y + 0.78 * (t * 1.91 - 0.86) + 0.31, 0.78 * r * cos(a)), 0.085, 0.023, BARK, 5)
     export("snow_spruce")
 
 
@@ -256,12 +297,17 @@ def desert():
         box(x, 9.03, 0, 7.04, 0.26, 4.3, CLAY)
         for j in SIDES:
             shaft((x + j * 2.44, 0.24, 2.2), (x + j * 2.23, 8.34, 1.61), 0.183, 0.134, SEA, 8)
-        for i in range(4):
-            y = 1.65 + i * 1.64
-            z = 2.22 - y * 0.073
-            jewel((x, y - 0.6, z), (x, y + 0.6, z), 0.55, LAPIS, 4, 0.33)
-            for j in SIDES:
-                box(x + j * 0.97, y, z, 0.85, 0.16, 0.18, CLAY)
+        for j in SIDES:
+            post(x + j * 2, 2.34, -0.3, 8.17, 0.083, GOLD)
+            for k in range(9):
+                box(x + j * 1.76, 7.47 - k * 0.38, 2.36, 0.43, 0.38, 0.088, LAPIS if k % 3 else CLAY)
+            for k in range(6):
+                box(x + j * 1.48, 1.14 + k * 0.32, 2.2, 0.57, 0.13, 0.11, LAPIS)
+        box(x, 4.8, 2.16, 4.28, 4.33, 0.23, "987632")
+        for y in (2.66, 6.99):
+            box(x, y, 2.28, 4.48, 0.156, 0.16, GOLD)
+        for j in range(13):
+            box(x - 2.79 + 0.46 * j, 8.72, 1.99, 0.24, 0.47, 0.18, SEA if j % 2 else LAPIS)
     box(0, 5.76, 0, 5.67, 1.28, 3.18, SHADE)
     box(0, 6.4, 0, 6, 0.25, 3.51, LAPIS)
     shaft((0, 6.06, 1.62), (0, 6.06, 1.9), 0.89, 0.89, GOLD, 20)
@@ -278,19 +324,9 @@ def desert():
 
     for i in range(13):
         band(i * 0.39 - 0.24, 0.48, 0.31, 0.393, SHADE if i % 2 else BRONZE, 8, x=i * 0.044)
-    for i in range(14):
+    for i in range(16):
         a = i * 2.4
-        b = (0.55, 4.78, 0)
-        r = 3.29 - i * 0.078
-        profile(
-            b,
-            (0.55 + r * cos(a), 3.61 + i * 0.195, r * sin(a)),
-            [(0, 0.065), (0.4, 0.46), (0.84, 0.27), (1, 0.012)],
-            PINE if i % 2 else LEAF,
-            5,
-            0.29,
-        )
-        blade(b, (0.55 + r * cos(a), 3.8 + i * 0.195, r * sin(a)), 0.37, LIME if i % 3 == 0 else LEAF, (0, 1, 0), 0.18)
+        oval((0.55 + 0.32 * cos(a), 4.75 + 0.26 * sin(7 * a), 0.32 * sin(a)), (0.17, 0.23, 0.17), BRONZE, 6)
     export("date_palm")
 
 
@@ -322,8 +358,14 @@ def coast():
             box(-0.71, 4.64, -0.59, 3.77, 2.26, 3.39, WHITE)
             box(-0.71, 5.85, -0.59, 3.95, 0.24, 3.56, MARBLE)
             frame(-0.61, 4.71, 1.16, 1.01, 1.24, COBALT, LAPIS)
-            for i in range(7):
-                oval((1.11 + 0.22 * i, 3.89 - i * 0.25, 2.7), (0.51, 0.59, 0.33), ["a32a70", "db5183", "fc8bac"][i % 3], 7)
+            for i in range(11):
+                box(-2.31 + 0.46 * i, 4.04, 2.47, 0.078, 0.69, 0.092, COBALT)
+            box(0, 4.41, 2.47, 5.12, 0.13, 0.18, WHITE)
+            for i in range(5):
+                box(-2.67, 4.09, -1.8 + i * 0.78, 0.14, 0.71, 0.14, WHITE)
+            box(-2.67, 4.46, 0, 0.14, 0.12, 4.8, COBALT)
+        for i in range(3):
+            box(0, 0.12 * i, 3.14 - 0.22 * i, 2.25 - 0.21 * i, 0.2, 0.44, MARBLE)
         export("azure_dome" if dome else "white_villa")
 
     band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
@@ -357,8 +399,7 @@ def quayside():
     for i in range(9):
         x = -1.5 + i * 0.375
         box(x, 0.21, 0, 0.34, 0.48, 0.72, WHITE)
-        for j in range(3):
-            oval((x, 0.58 + 0.12 * sin(i * 1.4), j * 0.25 - 0.28), (0.35, 0.31, 0.29), [LEAF, "bb2d73", "ff87ad"][(i + j) % 3], 6)
+        box(x, 0.49, 0, 0.36, 0.12, 0.82, MARBLE)
     export("bougainvillea")
 
 

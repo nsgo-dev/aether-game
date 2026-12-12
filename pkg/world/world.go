@@ -21,9 +21,9 @@ const (
 	// TownSafeRadius is the Sanctuary Town safe plaza radius around (0, 0).
 	TownSafeRadius float32 = 16.5
 
-	gridCols = 129
-	gridRows = 129
-	cellSize = float32(5.0) // 128 * 5.0 = 640m
+	gridCols = 257
+	gridRows = 257
+	cellSize = float32(2.5) // 256 * 2.5 = 640m
 )
 
 // BiomeID identifies one of the four seamless continent biomes.
@@ -369,7 +369,7 @@ func DistrictAt(x, z float32) int {
 	return -1
 }
 
-// Shape the same five-metre grid for physics, the atlas and building foundations. Blend each terrace back into its surrounding biome.
+// Shape the same height field for physics, the atlas and building foundations. Blend each terrace back into its surrounding biome.
 func districtTerrain(x, z, h float32) float32 {
 	for i := FirstDistrict; i < len(FastTravelSpots); i++ {
 		s := FastTravelSpots[i]
@@ -386,9 +386,8 @@ func districtTerrain(x, z, h float32) float32 {
 			if dz <= -30 {
 				continue
 			}
-			if dx == 0 {
-				pad -= 2.74 * smoothstep(0, -10, dz)
-			}
+			bank := float32(math.Abs(float64(dx)))
+			pad -= 2.74 * smoothstep(-2.5, -7.5, dz) * smoothstep(5, 2.4, bank)
 			edge = max(edge, -2*(dz+20))
 		case "shrine":
 			pad = 16 + 3*smoothstep(-5, -15, dz)
