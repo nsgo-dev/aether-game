@@ -89,7 +89,7 @@ func TestCrossRoomAuctionLetterRowKeptUntilOwnerDelivers(t *testing.T) {
 	}
 	found := false
 	for _, m := range append(snap.Economy.Mails, snap.Economy.MailOverflow...) {
-		found = found || m.ItemID == "gem-topaz"
+		found = found || mailItemCount(m, "gem-topaz") > 0
 	}
 	if !found {
 		t.Fatal("the buyer's stored profile must hold the letter before its row is deleted")

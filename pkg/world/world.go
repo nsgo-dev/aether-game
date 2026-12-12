@@ -1,14 +1,12 @@
 // Package world defines the shared 640m x 640m deterministic four-biome
 // open-world heightfield (Aethelgard / Windrise Continent, backed by NSGo
 // Game's pkg/world3d.Heightmap), Sanctuary Town safe zone, 4 distinct biomes,
-// 8 teleport waypoints / Statues of The Seven, 16 treasure chests, 12
-// collectible Anemoculi, 6 Anemo wind currents, 4 town NPCs, and 24 wild
-// monster camps + 2 roaming World Bosses. It has zero UI/GPU dependencies so
-// server simulation and 3D rendering sample identical terrain heights.
+// 8 teleport waypoints / Aether Obelisks, 16 treasure chests, 12 collectible Skyseeds, 6 Gale updrafts, 4 town NPCs, and 24 wild monster camps + 2 roaming World Bosses. It has zero UI/GPU dependencies so server simulation and 3D rendering sample identical terrain heights.
 package world
 
 import (
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -30,7 +28,7 @@ const (
 type BiomeID uint8
 
 const (
-	BiomeWindrise    BiomeID = 0 // Central lush Mondstadt meadow & Sanctuary Town
+	BiomeWindrise    BiomeID = 0 // Central lush Windrise meadow & Sanctuary Town
 	BiomeDragonfrost BiomeID = 1 // NW/North high-altitude snowy peaks & frozen shrine
 	BiomeAmberCanyon BiomeID = 2 // NE/East warm terracotta sandstone mesas & ancient ruins
 	BiomeWetlands    BiomeID = 3 // South/SW shimmering Emerald Lake basin & sunken temple
@@ -38,7 +36,9 @@ const (
 
 // BiomeDef describes a named geographic region on the continent.
 type BiomeDef struct {
-	ID         BiomeID
+	ID BiomeID
+	// Key is the stable, persisted identifier of the biome (Profile.LastZone stores it); it never changes when the display name does.
+	Key        string
 	Name       string
 	Subtitle   string
 	CenterX    float32
@@ -48,13 +48,23 @@ type BiomeDef struct {
 
 // Biomes lists the four seamless open-world biomes.
 var Biomes = [4]BiomeDef{
-	{ID: BiomeWindrise, Name: "风起草原", Subtitle: "蒙德风格圣殿主城与绿野丘陵", CenterX: 0, CenterZ: 0, RevealWPID: 0},
-	{ID: BiomeDragonfrost, Name: "龙脊雪原", Subtitle: "极寒高海拔冰晶雪峰与冻土祭坛", CenterX: -145, CenterZ: -145, RevealWPID: 3},
-	{ID: BiomeAmberCanyon, Name: "琥珀峡谷", Subtitle: "赤岩丹霞高地与古岩巨像战场", CenterX: 165, CenterZ: -45, RevealWPID: 5},
-	{ID: BiomeWetlands, Name: "翡翠湖泽", Subtitle: "碧波大湖、栈桥群岛与沉没神庙", CenterX: 15, CenterZ: 175, RevealWPID: 7},
+	{ID: BiomeWindrise, Key: "windrise", Name: "风起草原", Subtitle: "风车圣殿主城与绿野丘陵", CenterX: 0, CenterZ: 0, RevealWPID: 0},
+	{ID: BiomeDragonfrost, Key: "dragonfrost", Name: "龙脊雪原", Subtitle: "极寒高海拔冰晶雪峰与冻土祭坛", CenterX: -145, CenterZ: -145, RevealWPID: 3},
+	{ID: BiomeAmberCanyon, Key: "amber-canyon", Name: "琥珀峡谷", Subtitle: "赤岩丹霞高地与古岩巨像战场", CenterX: 165, CenterZ: -45, RevealWPID: 5},
+	{ID: BiomeWetlands, Key: "emerald-wetlands", Name: "翡翠湖泽", Subtitle: "碧波大湖、栈桥群岛与沉没神庙", CenterX: 15, CenterZ: 175, RevealWPID: 7},
 }
 
-// WaypointDef describes an unlockable fast-travel anchor or Statue of The Seven.
+// BiomeByKey returns the biome whose Key is key.
+func BiomeByKey(key string) (BiomeDef, bool) {
+	for _, b := range Biomes {
+		if b.Key == key {
+			return b, true
+		}
+	}
+	return BiomeDef{}, false
+}
+
+// WaypointDef describes an unlockable fast-travel anchor or Aether Obelisk.
 type WaypointDef struct {
 	ID              string
 	Name            string
@@ -74,8 +84,8 @@ type ChestDef struct {
 	ItemID string
 }
 
-// OculusDef describes a floating Anemoculus collectible orb (+10 permanent Max Stamina).
-type OculusDef struct {
+// SkyseedDef describes a floating Skyseed collectible orb (+10 permanent Max Stamina).
+type SkyseedDef struct {
 	ID      string
 	Name    string
 	X, Y, Z float32 // Y is height offset above ground
@@ -87,18 +97,25 @@ type OculusDef struct {
 type MonsterCampDef struct {
 	ID      string
 	Name    string
-	Kind    uint8 // 1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite/WorldBoss
-	Element uint8 // 1=Pyro, 2=Cryo, 3=Electro, 4=Anemo
-	Level   uint8
-	X, Z    float32
-	MaxHP   float64
-	Damage  float64
-	Gold    int
-	XP      int
-	Shards  int
+	Kind    uint8 // 1=Slime, 2=RuinStalker, 3=VoidCaster, 4=WorldElite/WorldBoss
+	Element uint8 // 1=Ember, 2=Frost, 3=Storm, 4=Gale
+	// Level and MaxLevel are the camp's level range: each monster rolls its level in [Level, MaxLevel] when it spawns or respawns (CampLevelScale scales its health and damage for levels above Level). MaxHP, Damage, Gold and XP are the values at Level.
+	Level    uint8
+	MaxLevel uint8
+	X, Z     float32
+	MaxHP    float64
+	Damage   float64
+	Gold     int
+	XP       int
+	Shards   int
 }
 
-// WindCurrentDef describes an Anemo updraft wind field that lifts gliding players skyward.
+// IsWorldBossCamp reports whether camp is one of the open-world World Bosses. The ID decides, not the stats: field elites can have as much health as a boss.
+func IsWorldBossCamp(camp MonsterCampDef) bool {
+	return strings.HasPrefix(camp.ID, "worldboss-")
+}
+
+// WindCurrentDef describes a Gale updraft wind field that lifts gliding players upward.
 type WindCurrentDef struct {
 	ID         string
 	Name       string
@@ -107,7 +124,7 @@ type WindCurrentDef struct {
 	LiftHeight float32
 }
 
-// WindCurrents lists the 6 overworld Anemo updraft columns across the continent.
+// WindCurrents lists the 6 overworld Gale updraft columns across the continent.
 var WindCurrents = []WindCurrentDef{
 	{ID: "wind-cliff", Name: "风起高崖风场", X: -18, Z: -8, Radius: 4.5, LiftHeight: 15.0},
 	{ID: "wind-lake", Name: "翡翠湖风场", X: -10, Z: 25, Radius: 4.2, LiftHeight: 13.0},
@@ -117,17 +134,17 @@ var WindCurrents = []WindCurrentDef{
 	{ID: "wind-temple", Name: "沉没神庙风场", X: 65, Z: 155, Radius: 5.2, LiftHeight: 19.0},
 }
 
-// Waypoints lists the 8 overworld teleport anchors & Statues of The Seven.
+// Waypoints lists the 8 overworld teleport anchors & Aether Obelisks.
 // Indices 0..2 keep their original Windrise Plains coordinates for compatibility.
 var Waypoints = []WaypointDef{
-	{ID: "wp-sanctuary", Name: "圣殿广场七天神像", Region: BiomeWindrise, IsStatue: true, X: -9.8, Z: 5.2, DefaultUnlocked: true},
+	{ID: "wp-sanctuary", Name: "圣殿广场以太方尖碑", Region: BiomeWindrise, IsStatue: true, X: -9.8, Z: 5.2, DefaultUnlocked: true},
 	{ID: "wp-windcliff", Name: "风起高崖锚点", Region: BiomeWindrise, X: -36, Z: -24, DefaultUnlocked: false},
 	{ID: "wp-ruins", Name: "古代遗迹锚点", Region: BiomeWindrise, X: 38, Z: 22, DefaultUnlocked: false},
-	{ID: "wp-dragonfrost-statue", Name: "龙脊雪原七天神像", Region: BiomeDragonfrost, IsStatue: true, X: -158, Z: -145, DefaultUnlocked: false},
+	{ID: "wp-dragonfrost-statue", Name: "龙脊雪原以太方尖碑", Region: BiomeDragonfrost, IsStatue: true, X: -158, Z: -145, DefaultUnlocked: false},
 	{ID: "wp-frost-ridge", Name: "寒霜峰顶锚点", Region: BiomeDragonfrost, X: -45, Z: -225, DefaultUnlocked: false},
-	{ID: "wp-amber-statue", Name: "琥珀峡谷七天神像", Region: BiomeAmberCanyon, IsStatue: true, X: 175, Z: -115, DefaultUnlocked: false},
+	{ID: "wp-amber-statue", Name: "琥珀峡谷以太方尖碑", Region: BiomeAmberCanyon, IsStatue: true, X: 175, Z: -115, DefaultUnlocked: false},
 	{ID: "wp-amber-mesa", Name: "赤岩古道锚点", Region: BiomeAmberCanyon, X: 215, Z: 55, DefaultUnlocked: false},
-	{ID: "wp-wetlands-statue", Name: "翡翠神庙七天神像", Region: BiomeWetlands, IsStatue: true, X: 95, Z: 188, DefaultUnlocked: false},
+	{ID: "wp-wetlands-statue", Name: "翡翠神庙以太方尖碑", Region: BiomeWetlands, IsStatue: true, X: 95, Z: 188, DefaultUnlocked: false},
 }
 
 // Chests lists the 16 discoverable overworld treasure chests across all 4 biomes.
@@ -150,64 +167,186 @@ var Chests = []ChestDef{
 	{ID: "chest-south-cliff", Name: "南岸灯塔秘藏", X: -175, Z: 150, Gold: 210, Shards: 9, ItemID: "frostweave-mantle"},
 }
 
-// Oculi lists the 12 floating Anemoculus collectibles scattered across the continent.
-var Oculi = []OculusDef{
-	{ID: "oculus-windmill", Name: "风车之巅风神瞳", X: -26, Y: 4.5, Z: -30},
-	{ID: "oculus-plaza-east", Name: "圣殿东崖风神瞳", X: 32, Y: 3.2, Z: -18},
-	{ID: "oculus-lake-pier", Name: "翡翠栈桥风神瞳", X: -16, Y: 3.5, Z: 36},
-	{ID: "oculus-ruins-altar", Name: "古遗迹祭坛风神瞳", X: 38, Y: 4.2, Z: 22},
-	{ID: "oculus-frost-pass", Name: "霜风隘口风神瞳", X: -115, Y: 4.0, Z: -102},
-	{ID: "oculus-frost-statue", Name: "龙脊冰峰风神瞳", X: -168, Y: 5.5, Z: -172},
-	{ID: "oculus-north-peak", Name: "极北雪冠风神瞳", X: -38, Y: 4.8, Z: -215},
-	{ID: "oculus-amber-gate", Name: "琥珀峡口风神瞳", X: 140, Y: 4.5, Z: -80},
-	{ID: "oculus-amber-pillar", Name: "赤岩天柱风神瞳", X: 195, Y: 5.2, Z: -120},
-	{ID: "oculus-east-mesa", Name: "丹霞绝顶风神瞳", X: 208, Y: 4.2, Z: 48},
-	{ID: "oculus-emerald-isle", Name: "翡翠湖心风神瞳", X: -60, Y: 3.8, Z: 168},
-	{ID: "oculus-sunken-temple", Name: "沉没神庙风神瞳", X: 98, Y: 5.0, Z: 195},
+// Skyseeds lists the 12 floating Skyseed collectibles scattered across the continent. Saves written before the rename keyed them by a legacy ID; pkg/progression maps those on restore.
+var Skyseeds = []SkyseedDef{
+	{ID: "skyseed-windmill", Name: "风车之巅灵种", X: -26, Y: 4.5, Z: -30},
+	{ID: "skyseed-plaza-east", Name: "圣殿东崖灵种", X: 32, Y: 3.2, Z: -18},
+	{ID: "skyseed-lake-pier", Name: "翡翠栈桥灵种", X: -16, Y: 3.5, Z: 36},
+	{ID: "skyseed-ruins-altar", Name: "古遗迹祭坛灵种", X: 38, Y: 4.2, Z: 22},
+	{ID: "skyseed-frost-pass", Name: "霜风隘口灵种", X: -115, Y: 4.0, Z: -102},
+	{ID: "skyseed-frost-statue", Name: "龙脊冰峰灵种", X: -168, Y: 5.5, Z: -172},
+	{ID: "skyseed-north-peak", Name: "极北雪冠灵种", X: -38, Y: 4.8, Z: -215},
+	{ID: "skyseed-amber-gate", Name: "琥珀峡口灵种", X: 140, Y: 4.5, Z: -80},
+	{ID: "skyseed-amber-pillar", Name: "赤岩天柱灵种", X: 195, Y: 5.2, Z: -120},
+	{ID: "skyseed-east-mesa", Name: "丹霞绝顶灵种", X: 208, Y: 4.2, Z: 48},
+	{ID: "skyseed-emerald-isle", Name: "翡翠湖心灵种", X: -60, Y: 3.8, Z: 168},
+	{ID: "skyseed-sunken-temple", Name: "沉没神庙灵种", X: 98, Y: 5.0, Z: 195},
 }
 
 // TownNPCs are declared in npc.go with patrol routes and service metadata.
 
-// MonsterCamps lists the 29 open-world roaming monsters + 2 World Bosses across all 4 biomes.
+// MonsterCamps lists the 35 open-world camps (33 regular camps and field elites plus 2 World Bosses) across all 4 biomes.
+//
+// Levels are banded by distance from Sanctuary Town: the Windrise Plains around town hold Lv.1-7, the inner rings of the three outer biomes (about 130-170 m out) Lv.14-17, their middle rings (170-215 m) Lv.19-25 and their far rims (215 m and beyond) Lv.24-29, and both World Bosses sit at the Lv.30 cap. The outer camps' health, damage and rewards follow their level (roughly 60 + 38 x Lv health, 8 + 1.6 x Lv damage).
 var MonsterCamps = []MonsterCampDef{
 	// Windrise Plains (indices 0..9 preserved for compatibility)
-	{ID: "mob-slime-e1", Name: "风史莱姆", Kind: 1, Element: 4, Level: 1, X: 22, Z: 6, MaxHP: 140, Damage: 12, Gold: 22, XP: 30, Shards: 1},
-	{ID: "mob-slime-e2", Name: "火史莱姆", Kind: 1, Element: 1, Level: 2, X: 26, Z: 10, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
-	{ID: "mob-slime-w1", Name: "冰史莱姆", Kind: 1, Element: 2, Level: 2, X: -24, Z: 8, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
-	{ID: "mob-stalker-s1", Name: "遗迹巡逻兵", Kind: 2, Element: 0, Level: 3, X: 8, Z: 28, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
-	{ID: "mob-stalker-s2", Name: "遗迹突袭者", Kind: 2, Element: 3, Level: 3, X: -10, Z: 30, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
-	{ID: "mob-mage-w1", Name: "深渊冰法师", Kind: 3, Element: 2, Level: 4, X: -34, Z: -16, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
-	{ID: "mob-mage-e1", Name: "深渊火法师", Kind: 3, Element: 1, Level: 4, X: 34, Z: -18, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
-	{ID: "mob-stalker-n1", Name: "星岭守卫", Kind: 2, Element: 3, Level: 4, X: 18, Z: -38, MaxHP: 280, Damage: 21, Gold: 45, XP: 58, Shards: 2},
-	{ID: "mob-elite-ruins", Name: "翡翠遗迹精英", Kind: 4, Element: 2, Level: 6, X: 40, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
-	{ID: "mob-elite-cliff", Name: "风崖风暴巨像", Kind: 4, Element: 4, Level: 6, X: -38, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
+	{ID: "mob-slime-e1", Name: "风史莱姆", Kind: 1, Element: 4, Level: 1, MaxLevel: 2, X: 22, Z: 6, MaxHP: 140, Damage: 12, Gold: 22, XP: 30, Shards: 1},
+	{ID: "mob-slime-e2", Name: "火史莱姆", Kind: 1, Element: 1, Level: 2, MaxLevel: 3, X: 26, Z: 10, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
+	{ID: "mob-slime-w1", Name: "冰史莱姆", Kind: 1, Element: 2, Level: 2, MaxLevel: 3, X: -24, Z: 8, MaxHP: 150, Damage: 14, Gold: 24, XP: 32, Shards: 1},
+	{ID: "mob-stalker-s1", Name: "遗迹巡逻兵", Kind: 2, Element: 0, Level: 3, MaxLevel: 4, X: 8, Z: 28, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
+	{ID: "mob-stalker-s2", Name: "遗迹突袭者", Kind: 2, Element: 3, Level: 3, MaxLevel: 4, X: -10, Z: 30, MaxHP: 240, Damage: 18, Gold: 38, XP: 48, Shards: 2},
+	{ID: "mob-mage-w1", Name: "虚渊霜术士", Kind: 3, Element: 2, Level: 4, MaxLevel: 5, X: -34, Z: -16, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
+	{ID: "mob-mage-e1", Name: "虚渊炎术士", Kind: 3, Element: 1, Level: 4, MaxLevel: 5, X: 34, Z: -18, MaxHP: 310, Damage: 24, Gold: 52, XP: 65, Shards: 3},
+	{ID: "mob-stalker-n1", Name: "星岭守卫", Kind: 2, Element: 3, Level: 4, MaxLevel: 5, X: 18, Z: -38, MaxHP: 280, Damage: 21, Gold: 45, XP: 58, Shards: 2},
+	{ID: "mob-elite-ruins", Name: "翡翠遗迹精英", Kind: 4, Element: 2, Level: 6, MaxLevel: 7, X: 40, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
+	{ID: "mob-elite-cliff", Name: "风崖风暴巨像", Kind: 4, Element: 4, Level: 6, MaxLevel: 7, X: -38, Z: 20, MaxHP: 520, Damage: 30, Gold: 95, XP: 120, Shards: 5},
 
 	// Dragonfrost Peaks (NW / North snowfield)
-	{ID: "mob-frost-slime1", Name: "极寒冰史莱姆", Kind: 1, Element: 2, Level: 5, X: -98, Z: -96, MaxHP: 220, Damage: 18, Gold: 36, XP: 46, Shards: 2},
-	{ID: "mob-frost-slime2", Name: "雪原冰史莱姆", Kind: 1, Element: 2, Level: 5, X: -125, Z: -132, MaxHP: 230, Damage: 19, Gold: 38, XP: 48, Shards: 2},
-	{ID: "mob-frost-mage", Name: "龙脊深渊冰法师", Kind: 3, Element: 2, Level: 7, X: -145, Z: -150, MaxHP: 420, Damage: 28, Gold: 72, XP: 90, Shards: 4},
-	{ID: "mob-frost-guard", Name: "霜晶遗迹重机", Kind: 2, Element: 2, Level: 8, X: -60, Z: -195, MaxHP: 460, Damage: 29, Gold: 78, XP: 96, Shards: 4},
-	{ID: "worldboss-frost", Name: "【世界首领】龙脊霜龙守卫", Kind: 4, Element: 2, Level: 10, X: -178, Z: -182, MaxHP: 1450, Damage: 42, Gold: 260, XP: 320, Shards: 12},
+	{ID: "mob-frost-slime1", Name: "极寒冰史莱姆", Kind: 1, Element: 2, Level: 14, MaxLevel: 16, X: -98, Z: -96, MaxHP: 590, Damage: 30, Gold: 66, XP: 188, Shards: 2},
+	{ID: "mob-frost-slime2", Name: "雪原冰史莱姆", Kind: 1, Element: 2, Level: 19, MaxLevel: 21, X: -125, Z: -132, MaxHP: 780, Damage: 38, Gold: 86, XP: 248, Shards: 3},
+	{ID: "mob-frost-mage", Name: "龙脊虚渊霜术士", Kind: 3, Element: 2, Level: 22, MaxLevel: 24, X: -145, Z: -150, MaxHP: 900, Damage: 44, Gold: 98, XP: 284, Shards: 4},
+	{ID: "mob-frost-guard", Name: "霜晶遗迹重机", Kind: 2, Element: 2, Level: 22, MaxLevel: 24, X: -60, Z: -195, MaxHP: 940, Damage: 43, Gold: 98, XP: 284, Shards: 4},
+	{ID: "mob-frost-wyrmling", Name: "霜鳞幼龙", Kind: 2, Element: 2, Level: 23, MaxLevel: 25, X: -110, Z: -182, MaxHP: 970, Damage: 45, Gold: 102, XP: 296, Shards: 4},
+	{ID: "mob-frost-oracle", Name: "冰穹先知", Kind: 3, Element: 2, Level: 26, MaxLevel: 28, X: -195, Z: -95, MaxHP: 1060, Damage: 50, Gold: 114, XP: 332, Shards: 5},
+	{ID: "worldboss-frost", Name: "【世界首领】龙脊霜龙守卫", Kind: 4, Element: 2, Level: 30, MaxLevel: 30, X: -178, Z: -182, MaxHP: 6200, Damage: 62, Gold: 420, XP: 900, Shards: 16},
 
 	// Amber Canyon (NE / East terracotta mesas)
-	{ID: "mob-amber-slime1", Name: "炽岩火史莱姆", Kind: 1, Element: 1, Level: 5, X: 118, Z: -55, MaxHP: 220, Damage: 19, Gold: 36, XP: 46, Shards: 2},
-	{ID: "mob-amber-mage", Name: "琥珀深渊火法师", Kind: 3, Element: 1, Level: 7, X: 158, Z: -98, MaxHP: 430, Damage: 29, Gold: 74, XP: 92, Shards: 4},
-	{ID: "mob-amber-stalker1", Name: "赤岩遗迹守卫", Kind: 2, Element: 3, Level: 8, X: 198, Z: 38, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
-	{ID: "mob-amber-stalker2", Name: "丹霞雷霆哨兵", Kind: 2, Element: 3, Level: 8, X: 225, Z: 62, MaxHP: 450, Damage: 28, Gold: 76, XP: 95, Shards: 4},
-	{ID: "worldboss-amber", Name: "【世界首领】琥珀古岩巨像", Kind: 4, Element: 1, Level: 10, X: 202, Z: -142, MaxHP: 1500, Damage: 44, Gold: 280, XP: 340, Shards: 12},
+	{ID: "mob-amber-slime1", Name: "炽岩火史莱姆", Kind: 1, Element: 1, Level: 14, MaxLevel: 16, X: 118, Z: -55, MaxHP: 590, Damage: 31, Gold: 66, XP: 188, Shards: 2},
+	{ID: "mob-amber-mage", Name: "琥珀虚渊炎术士", Kind: 3, Element: 1, Level: 20, MaxLevel: 22, X: 158, Z: -98, MaxHP: 830, Damage: 41, Gold: 90, XP: 260, Shards: 4},
+	{ID: "mob-amber-stalker1", Name: "赤岩古迹哨卫", Kind: 2, Element: 3, Level: 21, MaxLevel: 23, X: 198, Z: 38, MaxHP: 860, Damage: 42, Gold: 94, XP: 272, Shards: 4},
+	{ID: "mob-amber-stalker2", Name: "丹霞雷霆哨兵", Kind: 2, Element: 3, Level: 26, MaxLevel: 28, X: 225, Z: 62, MaxHP: 1050, Damage: 50, Gold: 114, XP: 332, Shards: 5},
+	{ID: "mob-amber-scorpion", Name: "赤砂巨蝎", Kind: 2, Element: 1, Level: 23, MaxLevel: 25, X: 150, Z: -150, MaxHP: 970, Damage: 45, Gold: 102, XP: 296, Shards: 4},
+	{ID: "mob-amber-sentinel", Name: "丹崖石卫", Kind: 4, Element: 3, Level: 27, MaxLevel: 29, X: 250, Z: 0, MaxHP: 1700, Damage: 54, Gold: 150, XP: 420, Shards: 7},
+	{ID: "worldboss-amber", Name: "【世界首领】琥珀古岩巨像", Kind: 4, Element: 1, Level: 30, MaxLevel: 30, X: 202, Z: -142, MaxHP: 6400, Damage: 64, Gold: 440, XP: 920, Shards: 16},
 
 	// Emerald Wetlands & Sunken Temple (South / SW)
-	{ID: "mob-wet-slime1", Name: "泽地雷史莱姆", Kind: 1, Element: 3, Level: 5, X: -45, Z: 128, MaxHP: 210, Damage: 18, Gold: 35, XP: 44, Shards: 2},
-	{ID: "mob-wet-stalker", Name: "湖畔遗迹巡行者", Kind: 2, Element: 4, Level: 7, X: -72, Z: 168, MaxHP: 410, Damage: 27, Gold: 68, XP: 84, Shards: 3},
-	{ID: "mob-wet-mage", Name: "沉没神庙祭司", Kind: 3, Element: 3, Level: 8, X: 82, Z: 178, MaxHP: 440, Damage: 30, Gold: 78, XP: 96, Shards: 4},
-	{ID: "mob-wet-elite", Name: "神庙潮汐精英", Kind: 4, Element: 2, Level: 9, X: 112, Z: 208, MaxHP: 760, Damage: 36, Gold: 145, XP: 175, Shards: 7},
+	{ID: "mob-wet-slime1", Name: "泽地雷史莱姆", Kind: 1, Element: 3, Level: 14, MaxLevel: 16, X: -45, Z: 128, MaxHP: 580, Damage: 30, Gold: 65, XP: 186, Shards: 2},
+	{ID: "mob-wet-stalker", Name: "湖畔遗迹巡行者", Kind: 2, Element: 4, Level: 19, MaxLevel: 21, X: -72, Z: 160, MaxHP: 790, Damage: 39, Gold: 86, XP: 248, Shards: 3},
+	{ID: "mob-wet-mage", Name: "沉没神庙祭司", Kind: 3, Element: 3, Level: 21, MaxLevel: 23, X: 82, Z: 178, MaxHP: 860, Damage: 42, Gold: 94, XP: 272, Shards: 4},
+	{ID: "mob-wet-elite", Name: "神庙潮汐精英", Kind: 4, Element: 2, Level: 26, MaxLevel: 28, X: 112, Z: 208, MaxHP: 1650, Damage: 52, Gold: 145, XP: 400, Shards: 7},
+	{ID: "mob-wet-reedstalker", Name: "苇荡伏猎者", Kind: 2, Element: 4, Level: 15, MaxLevel: 17, X: 20, Z: 135, MaxHP: 630, Damage: 32, Gold: 70, XP: 200, Shards: 2},
+	{ID: "mob-wet-tidecaller", Name: "潮音唤灵师", Kind: 3, Element: 3, Level: 24, MaxLevel: 26, X: 40, Z: 215, MaxHP: 980, Damage: 47, Gold: 106, XP: 308, Shards: 4},
 
 	// Sanctuary Rim Starter Mobs (just outside TownSafeRadius=16.5 in immediate player sightlines)
-	{ID: "mob-starter-ne", Name: "风史莱姆", Kind: 1, Element: 4, Level: 1, X: 14.5, Z: -10.0, MaxHP: 110, Damage: 10, Gold: 20, XP: 35, Shards: 1},
-	{ID: "mob-starter-nw", Name: "冰史莱姆", Kind: 1, Element: 2, Level: 1, X: -14.5, Z: -10.0, MaxHP: 110, Damage: 10, Gold: 20, XP: 35, Shards: 1},
-	{ID: "mob-starter-e", Name: "火史莱姆", Kind: 1, Element: 1, Level: 1, X: 17.5, Z: 2.0, MaxHP: 115, Damage: 11, Gold: 22, XP: 38, Shards: 1},
-	{ID: "mob-starter-w", Name: "雷史莱姆", Kind: 1, Element: 3, Level: 2, X: -17.5, Z: 2.0, MaxHP: 125, Damage: 12, Gold: 24, XP: 42, Shards: 1},
-	{ID: "mob-starter-s", Name: "遗迹斥候", Kind: 2, Element: 0, Level: 2, X: 4.0, Z: 18.0, MaxHP: 175, Damage: 15, Gold: 32, XP: 55, Shards: 2},
+	{ID: "mob-starter-ne", Name: "风史莱姆", Kind: 1, Element: 4, Level: 1, MaxLevel: 1, X: 14.5, Z: -10.0, MaxHP: 110, Damage: 10, Gold: 20, XP: 35, Shards: 1},
+	{ID: "mob-starter-nw", Name: "冰史莱姆", Kind: 1, Element: 2, Level: 1, MaxLevel: 1, X: -14.5, Z: -10.0, MaxHP: 110, Damage: 10, Gold: 20, XP: 35, Shards: 1},
+	{ID: "mob-starter-e", Name: "火史莱姆", Kind: 1, Element: 1, Level: 1, MaxLevel: 2, X: 17.5, Z: 2.0, MaxHP: 115, Damage: 11, Gold: 22, XP: 38, Shards: 1},
+	{ID: "mob-starter-w", Name: "雷史莱姆", Kind: 1, Element: 3, Level: 2, MaxLevel: 2, X: -17.5, Z: 2.0, MaxHP: 125, Damage: 12, Gold: 24, XP: 42, Shards: 1},
+	{ID: "mob-starter-s", Name: "遗迹斥候", Kind: 2, Element: 0, Level: 2, MaxLevel: 3, X: 4.0, Z: 18.0, MaxHP: 175, Damage: 15, Gold: 32, XP: 55, Shards: 2},
+}
+
+// Enemy signature abilities (EnemyType.Ability): the special attack pkg/sim's monster AI winds up, telegraphs and resolves for every monster of the type.
+const (
+	AbilitySlimeLeap    = "slime-leap"    // leap onto a locked circle near the target
+	AbilityShieldCleave = "shield-cleave" // single-target tank buster that sunders armor
+	AbilityArcaneNova   = "arcane-nova"   // ground circle under the target that burns or chills
+	AbilitySeismicSlam  = "seismic-slam"  // wide ring around the elite that sunders armor
+	AbilityFrostBreath  = "frost-breath"  // cone of frost in front of the monster that chills
+	AbilityBlizzard     = "blizzard"      // wide slow-landing ice storm under the target
+	AbilityMagmaBurst   = "magma-burst"   // leap that leaves the landing circle burning
+	AbilityVenomSting   = "venom-sting"   // locked single-target sting that poisons
+	AbilityPounce       = "pounce"        // dash onto the target from range and strike
+	AbilityTidalPulse   = "tidal-pulse"   // ring of water around the caster that knocks targets back
+)
+
+// EnemyType is one kind of non-boss open-world enemy: its name, home biome, signature ability, and the Kiln model it is drawn with (apps/client/resources/zones/world/enemies/<ID>.glb, sculpted from assets_src/enemies/<ID>.sculpt.yaml).
+type EnemyType struct {
+	ID      string
+	Name    string
+	Biome   BiomeID
+	Ability string
+}
+
+// EnemyTypes lists every non-boss open-world enemy type; each biome has its own.
+var EnemyTypes = []EnemyType{
+	// Windrise Plains
+	{ID: "gale-slime", Name: "风野史莱姆", Biome: BiomeWindrise, Ability: AbilitySlimeLeap},
+	{ID: "ruin-scout", Name: "遗迹哨兵", Biome: BiomeWindrise, Ability: AbilityShieldCleave},
+	{ID: "void-adept", Name: "虚渊术士", Biome: BiomeWindrise, Ability: AbilityArcaneNova},
+	{ID: "storm-colossus", Name: "风暴巨像", Biome: BiomeWindrise, Ability: AbilitySeismicSlam},
+	// Dragonfrost Peaks
+	{ID: "rime-slime", Name: "霜晶史莱姆", Biome: BiomeDragonfrost, Ability: AbilitySlimeLeap},
+	{ID: "rime-oracle", Name: "冰穹术士", Biome: BiomeDragonfrost, Ability: AbilityBlizzard},
+	{ID: "frost-sentinel", Name: "霜晶重机", Biome: BiomeDragonfrost, Ability: AbilityShieldCleave},
+	{ID: "frost-wyrmling", Name: "霜鳞幼龙", Biome: BiomeDragonfrost, Ability: AbilityFrostBreath},
+	// Amber Canyon
+	{ID: "magma-slime", Name: "炽岩史莱姆", Biome: BiomeAmberCanyon, Ability: AbilityMagmaBurst},
+	{ID: "ember-adept", Name: "琥珀炎术士", Biome: BiomeAmberCanyon, Ability: AbilityArcaneNova},
+	{ID: "canyon-sentry", Name: "赤岩哨卫", Biome: BiomeAmberCanyon, Ability: AbilityShieldCleave},
+	{ID: "sand-scorpion", Name: "赤砂巨蝎", Biome: BiomeAmberCanyon, Ability: AbilityVenomSting},
+	{ID: "mesa-golem", Name: "丹崖石卫", Biome: BiomeAmberCanyon, Ability: AbilitySeismicSlam},
+	// Emerald Wetlands
+	{ID: "marsh-slime", Name: "泽地史莱姆", Biome: BiomeWetlands, Ability: AbilitySlimeLeap},
+	{ID: "reed-stalker", Name: "苇荡伏猎者", Biome: BiomeWetlands, Ability: AbilityPounce},
+	{ID: "temple-priest", Name: "神庙祭司", Biome: BiomeWetlands, Ability: AbilityArcaneNova},
+	{ID: "tide-caller", Name: "潮音唤灵师", Biome: BiomeWetlands, Ability: AbilityTidalPulse},
+	{ID: "tide-warden", Name: "神庙潮汐精英", Biome: BiomeWetlands, Ability: AbilitySeismicSlam},
+}
+
+// campEnemyTypes assigns every non-boss camp of MonsterCamps (by camp ID) its EnemyTypes ID.
+var campEnemyTypes = map[string]string{
+	"mob-slime-e1": "gale-slime", "mob-slime-e2": "gale-slime", "mob-slime-w1": "gale-slime",
+	"mob-starter-ne": "gale-slime", "mob-starter-nw": "gale-slime", "mob-starter-e": "gale-slime", "mob-starter-w": "gale-slime",
+	"mob-stalker-s1": "ruin-scout", "mob-stalker-s2": "ruin-scout", "mob-stalker-n1": "ruin-scout", "mob-starter-s": "ruin-scout",
+	"mob-mage-w1": "void-adept", "mob-mage-e1": "void-adept",
+	"mob-elite-ruins": "storm-colossus", "mob-elite-cliff": "storm-colossus",
+	"mob-frost-slime1": "rime-slime", "mob-frost-slime2": "rime-slime",
+	"mob-frost-mage": "rime-oracle", "mob-frost-oracle": "rime-oracle",
+	"mob-frost-guard":    "frost-sentinel",
+	"mob-frost-wyrmling": "frost-wyrmling",
+	"mob-amber-slime1":   "magma-slime",
+	"mob-amber-mage":     "ember-adept",
+	"mob-amber-stalker1": "canyon-sentry", "mob-amber-stalker2": "canyon-sentry",
+	"mob-amber-scorpion":  "sand-scorpion",
+	"mob-amber-sentinel":  "mesa-golem",
+	"mob-wet-slime1":      "marsh-slime",
+	"mob-wet-reedstalker": "reed-stalker", "mob-wet-stalker": "reed-stalker",
+	"mob-wet-mage":       "temple-priest",
+	"mob-wet-tidecaller": "tide-caller",
+	"mob-wet-elite":      "tide-warden",
+}
+
+// EnemyTypeByID returns the EnemyTypes entry id.
+func EnemyTypeByID(id string) (EnemyType, bool) {
+	for _, t := range EnemyTypes {
+		if t.ID == id {
+			return t, true
+		}
+	}
+	return EnemyType{}, false
+}
+
+// EnemyTypeOfCamp returns the enemy type of camp c; World Bosses have none.
+func EnemyTypeOfCamp(c MonsterCampDef) (EnemyType, bool) {
+	id, ok := campEnemyTypes[c.ID]
+	if !ok {
+		return EnemyType{}, false
+	}
+	return EnemyTypeByID(id)
+}
+
+// EnemyTypeOfName returns the enemy type of the camp named name, as a snapshot names a monster. Camps that share a name always share a type (TestEveryCampHasAnEnemyType).
+func EnemyTypeOfName(name string) (EnemyType, bool) {
+	for _, c := range MonsterCamps {
+		if c.Name == name {
+			return EnemyTypeOfCamp(c)
+		}
+	}
+	return EnemyType{}, false
+}
+
+// CampLevelScale returns the health and damage multipliers a monster of camp c gets when it rolls level lvl: +6% health and +4% damage per level above c.Level. Levels at or below c.Level scale by 1.
+func CampLevelScale(c MonsterCampDef, lvl uint8) (hpMult, dmgMult float64) {
+	if lvl <= c.Level {
+		return 1, 1
+	}
+	d := float64(lvl - c.Level)
+	return 1 + 0.06*d, 1 + 0.04*d
+}
+
+// CampDistance returns the camp's horizontal distance from Sanctuary Town at (0, 0), the axis its level band follows.
+func CampDistance(c MonsterCampDef) float32 {
+	return float32(math.Hypot(float64(c.X), float64(c.Z)))
 }
 
 // BiomeWeights returns normalized smooth blend weights [Windrise, Dragonfrost, AmberCanyon, Wetlands] at (x, z).
@@ -300,7 +439,7 @@ func evalOverworldHeight(x, z float32) float32 {
 	xf := float64(x)
 	zf := float64(z)
 
-	// Rolling base Mondstadt meadows.
+	// Rolling base Windrise meadows.
 	hills := 2.4*math.Sin(xf*0.045)*math.Cos(zf*0.042) +
 		1.6*math.Sin((xf+zf)*0.072) +
 		0.8*math.Cos((xf-zf)*0.11)

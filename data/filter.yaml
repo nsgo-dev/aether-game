@@ -1,0 +1,128 @@
+# Server-side chat and name filter. Chat lines have every listed word masked with '*'; character and guild names that contain one are rejected.
+# zh entries match anywhere in the text. en entries match case-insensitively at the start of a word (so "fucking" is caught while "Scunthorpe" is not); in names, every entry matches anywhere inside one word, zh entries also match across spaces, and en entries match across spaces only from a word start ("f u c k" is caught, "Night Watch" is not).
+version: 1
+words:
+  zh:
+    - 操你妈
+    - 操你
+    - 草泥马
+    - 傻逼
+    - 傻b
+    - 煞笔
+    - 沙比
+    - 他妈的
+    - 你妈的
+    - 尼玛
+    - 妈的
+    - 狗日的
+    - 王八蛋
+    - 婊子
+    - 贱人
+    - 鸡巴
+    - 屌丝
+    - 去死吧
+    - 滚你妈
+    - 脑残
+    - 智障
+    - 杂种
+    - 畜生
+    - 日你
+  en:
+    - fuck
+    - motherfucker
+    - shit
+    - bitch
+    - cunt
+    - asshole
+    - bastard
+    - dickhead
+    - pussy
+    - whore
+    - slut
+    - nigger
+    - nigga
+    - faggot
+    - retard
+    - wanker
+    - twat
+    - bollocks
+# Reserved names: staff titles, system labels and the in-world NPCs. Names whose confusable skeleton equals one of these, or starts with one of the prefixes, are refused for characters and guilds. Speaker names from npc.yarn are added automatically.
+reserved:
+  names:
+    - GM
+    - GameMaster
+    - Admin
+    - Administrator
+    - Moderator
+    - System
+    - Server
+    - Support
+    - Official
+    - NPC
+    - Aether
+    - 系统
+    - 系统消息
+    - 管理员
+    - 游戏管理员
+    - 客服
+    - 官方
+    - 运营
+    - 版主
+    - 公告
+    - 铸星工匠·铎恩
+    - 星谕使者·艾琳娜
+    - 行商·莉奥拉
+    - 副本向导·伊斯特
+    - 职业导师·艾尔莎
+    - 圣殿巡逻队长·莱茵
+    - 艾琳娜
+    - 莉奥拉
+    - 伊斯特
+    - 艾尔莎
+    - 拍卖行商会
+  prefixes:
+    - gm
+    - admin
+    - moderator
+    - 管理员
+    - 官方
+    - 客服
+    - 系统
+# Visually confusable characters folded together when deciding whether two names are the same. Applied after Unicode NFKC normalization (which already folds full-width forms) and lower-casing. Multi-character keys fold sequences.
+confusables:
+  "0": o
+  "1": l
+  "i": l
+  "|": l
+  "rn": m
+  "vv": w
+  # Cyrillic and Greek letters that look like Latin ones.
+  "а": a
+  "в": b
+  "е": e
+  "ё": e
+  "к": k
+  "м": m
+  "н": h
+  "о": o
+  "р": p
+  "с": c
+  "т": t
+  "у": y
+  "х": x
+  "і": l
+  "ј": j
+  "ѕ": s
+  "ԁ": d
+  "ɡ": g
+  "α": a
+  "β": b
+  "ε": e
+  "ι": l
+  "κ": k
+  "ν": v
+  "ο": o
+  "ρ": p
+  "τ": t
+  "υ": u
+  "χ": x

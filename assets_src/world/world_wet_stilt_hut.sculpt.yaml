@@ -1,0 +1,36 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 1800 -color-texture 512
+# Marsh stilt hut: a round reed-walled hut with a steep conical thatch roof and a smoke hole, standing on six timber stilts above the marsh, with a plank deck, a woven door mat and a ladder down to the water, about 4.6 x 6 x 4.6 m with the door on +Z.
+version: 1
+name: world_wet_stilt_hut
+resolution: 104
+smoothness: 0.03
+color: '#b59b63'
+roughness: 0.85
+materials:
+  - {name: reed_wall, color: '#b59b63'}
+  - {name: thatch, color: '#8c7442', roughness: 0.95}
+  - {name: timber, color: '#5b4128'}
+  - {name: deck, color: '#7a5a38'}
+  - {name: door, color: '#3e2d1e'}
+primitives:
+  - {name: stilt_a, shape: capsule, a: [1.4, 0, 0], b: [1.4, 1.75, 0], radius: 0.12, material: timber, k: 0.01}
+  - {name: stilt_b, shape: capsule, a: [-1.4, 0, 0], b: [-1.4, 1.75, 0], radius: 0.12, material: timber, k: 0.01}
+  - {name: stilt_c, shape: capsule, a: [0.7, 0, 1.2], b: [0.7, 1.75, 1.2], radius: 0.12, material: timber, k: 0.01}
+  - {name: stilt_d, shape: capsule, a: [-0.7, 0, 1.2], b: [-0.7, 1.75, 1.2], radius: 0.12, material: timber, k: 0.01}
+  - {name: stilt_e, shape: capsule, a: [0.7, 0, -1.2], b: [0.7, 1.75, -1.2], radius: 0.12, material: timber, k: 0.01}
+  - {name: stilt_f, shape: capsule, a: [-0.7, 0, -1.2], b: [-0.7, 1.75, -1.2], radius: 0.12, material: timber, k: 0.01}
+  - {name: deck, shape: tube, from: [0, 1.75, 0], to: [0, 1.95, 0], radius: 2.1, section: ellipse, material: deck, k: 0}
+  - {name: deck_front, shape: box, pos: [0, 1.85, 2.2], size: [1.3, 0.2, 0.9], material: deck, k: 0}
+  - {name: wall, shape: tube, from: [0, 1.95, 0], to: [0, 3.6, 0], radius: [[0, 1.6], [1, 1.5]], section: ellipse, material: reed_wall, k: 0}
+  - {name: wall_lash_low, shape: box, pos: [0, 2.35, 0], size: [3.4, 0.1, 3.4], op: paint, material: timber}
+  - {name: doorway, shape: box, pos: [0, 2.65, 1.5], size: [0.8, 1.35, 0.6], round: 0.1, op: subtract, material: door, k: 0}
+  - {name: door_mat, shape: box, pos: [0, 2.6, 1.33], size: [0.75, 1.25, 0.16], material: door, k: 0}
+  - {name: roof, shape: tube, section: ellipse, from: [0, 3.35, 0], to: [0, 6.0, 0], radius: [[0, 2.35], [1, 0.18]], material: thatch, k: 0.02}
+  - {name: roof_band, shape: torus, pos: [0, 3.75, 0], radius: 2.05, tubeRadius: 0.12, op: paint, material: timber}
+  - {name: rail_post_l, shape: capsule, a: [-0.6, 1.95, 2.55], b: [-0.6, 2.7, 2.55], radius: 0.09, material: timber, k: 0.01}
+  - {name: rail_post_r, shape: capsule, a: [0.6, 1.95, 2.55], b: [0.6, 2.7, 2.55], radius: 0.09, material: timber, k: 0.01}
+  - {name: ladder_l, shape: capsule, a: [-0.3, 0.0, 3.2], b: [-0.3, 1.85, 2.6], radius: 0.09, material: timber, k: 0.01}
+  - {name: ladder_r, shape: capsule, a: [0.3, 0.0, 3.2], b: [0.3, 1.85, 2.6], radius: 0.09, material: timber, k: 0.01}
+  - {name: rung_a, shape: capsule, a: [-0.3, 0.5, 3.04], b: [0.3, 0.5, 3.04], radius: 0.08, material: timber, k: 0.01}
+  - {name: rung_b, shape: capsule, a: [-0.3, 1.0, 2.88], b: [0.3, 1.0, 2.88], radius: 0.08, material: timber, k: 0.01}
+  - {name: rung_c, shape: capsule, a: [-0.3, 1.5, 2.72], b: [0.3, 1.5, 2.72], radius: 0.08, material: timber, k: 0.01}

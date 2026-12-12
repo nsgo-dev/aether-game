@@ -5,6 +5,7 @@ package data
 import (
 	"embed"
 	"fmt"
+	"sync"
 
 	"github.com/nsgo-dev/game/pkg/ability"
 	"github.com/nsgo-dev/game/pkg/dialogue"
@@ -15,8 +16,78 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-//go:embed stats.yaml abilities.yaml classes.yaml items.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml talents.yaml shop.yaml npc.yarn
+//go:embed stats.yaml abilities.yaml classes.yaml items.yaml item_meta.yaml loot.yaml quests.yaml encounters.yaml recipes.yaml talents.yaml shop.yaml npc.yarn enhance.yaml
 var embeddedFS embed.FS
+
+// EnhanceCost is the price of one enhancement from level From to From+1.
+type EnhanceCost struct {
+	From   int `yaml:"from"`
+	Gold   int `yaml:"gold"`
+	Shards int `yaml:"shards"`
+}
+
+// EnhanceGain is the stat gain one enhancement level adds to its slot.
+type EnhanceGain struct {
+	Health      float64 `yaml:"health"`
+	Power       float64 `yaml:"power"`
+	ItemStatPct float64 `yaml:"itemStatPct"`
+}
+
+// EnhanceCurveDef is enhance.yaml: the per-level cost table, the per-level stat gain and the failure rule of equipment slot enhancement.
+type EnhanceCurveDef struct {
+	Version     int           `yaml:"version"`
+	FailureRule string        `yaml:"failureRule"`
+	MaxLevel    int           `yaml:"maxLevel"`
+	Costs       []EnhanceCost `yaml:"costs"`
+	PerLevel    EnhanceGain   `yaml:"perLevel"`
+}
+
+// Cost returns the gold and shard price of raising a slot from lvl to lvl+1 (lvl clamped into the table).
+func (c EnhanceCurveDef) Cost(lvl int) (gold, shards int) {
+	lvl = min(max(lvl, 0), len(c.Costs)-1)
+	return c.Costs[lvl].Gold, c.Costs[lvl].Shards
+}
+
+func parseEnhanceCurve() (EnhanceCurveDef, error) {
+	raw, err := embeddedFS.ReadFile("enhance.yaml")
+	if err != nil {
+		return EnhanceCurveDef{}, fmt.Errorf("data: read enhance.yaml: %w", err)
+	}
+	var c EnhanceCurveDef
+	if err := yaml.Unmarshal(raw, &c); err != nil {
+		return EnhanceCurveDef{}, fmt.Errorf("data: parse enhance.yaml: %w", err)
+	}
+	if c.Version != 1 || c.FailureRule != "none" || c.MaxLevel <= 0 || len(c.Costs) != c.MaxLevel {
+		return EnhanceCurveDef{}, fmt.Errorf("data: invalid enhance.yaml (version %d, failureRule %q, maxLevel %d, %d cost rows)", c.Version, c.FailureRule, c.MaxLevel, len(c.Costs))
+	}
+	for i, row := range c.Costs {
+		if row.From != i || row.Gold <= 0 || row.Shards <= 0 {
+			return EnhanceCurveDef{}, fmt.Errorf("data: enhance.yaml cost row %d is %+v", i, row)
+		}
+		if i > 0 && (row.Gold <= c.Costs[i-1].Gold || row.Shards < c.Costs[i-1].Shards) {
+			return EnhanceCurveDef{}, fmt.Errorf("data: enhance.yaml costs must rise with level (row %d)", i)
+		}
+	}
+	if c.PerLevel.Health <= 0 || c.PerLevel.Power <= 0 || c.PerLevel.ItemStatPct <= 0 {
+		return EnhanceCurveDef{}, fmt.Errorf("data: enhance.yaml perLevel gains must be positive")
+	}
+	return c, nil
+}
+
+var (
+	enhanceOnce  sync.Once
+	enhanceCurve EnhanceCurveDef
+	enhanceErr   error
+)
+
+// EnhanceCurve returns the validated enhance.yaml table. The file is embedded and checked by Load and the data tests, so an invalid table is a build defect and panics here.
+func EnhanceCurve() EnhanceCurveDef {
+	enhanceOnce.Do(func() { enhanceCurve, enhanceErr = parseEnhanceCurve() })
+	if enhanceErr != nil {
+		panic(enhanceErr)
+	}
+	return enhanceCurve
+}
 
 // SkillKind classifies how a skill chooses its target and triggers extra encounter rules.
 type SkillKind string
@@ -136,8 +207,12 @@ type EncounterDef struct {
 	PartySize   int     `yaml:"partySize,omitempty"`
 	RaidBossIdx int     `yaml:"raidBossIdx,omitempty"`
 	EnrageSec   int     `yaml:"enrageSec,omitempty"`
+	// TrashLootTable is rolled by every eligible killer of the encounter's once-per-run adds outside a wing's own packs: the vanguard pair and the phase crystals.
+	TrashLootTable string `yaml:"trashLootTable"`
 	// Boss is the resolved boss tuning: bossDefaults with this encounter's `boss:` overrides applied. Load fills it.
 	Boss BossTuning `yaml:"-"`
+	// Wing is the ordered trash-pack and boss route of a 5-player wing (the encounter's `wing:` block); nil for raid bosses. Load fills it.
+	Wing *WingRoute `yaml:"-"`
 }
 
 // BossMechanicKind names the reusable boss mechanic primitive a mechanic is built from.
@@ -212,7 +287,20 @@ type BossMechanic struct {
 	HardOnly bool `yaml:"hardOnly,omitempty"`
 	// Signature marks the boss-specific mechanic that sets this encounter apart.
 	Signature bool `yaml:"signature,omitempty"`
+	// Role marks a must-handle role check (MechRoleInterrupt or MechRoleSoak). From Heroic up, failing it costs every alive player FailPct of their max health on top of the mechanic's own damage.
+	Role    string  `yaml:"role,omitempty"`
+	FailPct float64 `yaml:"failPct,omitempty"`
 }
+
+// Role mechanic kinds (BossMechanic.Role).
+const (
+	// MechRoleInterrupt is an interruptible cast that must be interrupted.
+	MechRoleInterrupt = "interrupt"
+	// MechRoleSoak is a stack that needs at least MinSoakers players inside it.
+	MechRoleSoak = "soak"
+	// MinRoleFailPct is the smallest group penalty (share of max health) a role mechanic may carry.
+	MinRoleFailPct = 0.25
+)
 
 // BossRotation lists mechanic IDs cast in order; Phase2 is used from phase 2 on.
 type BossRotation struct {
@@ -337,6 +425,20 @@ type Bundle struct {
 	Quests         *quest.Book
 	itemStats      map[string]ItemStatRow
 	talentsByClass map[string][]TalentDef
+	itemMeta       map[string]ItemMeta
+	itemBindings   map[string]string
+}
+
+var (
+	sharedOnce   sync.Once
+	sharedBundle *Bundle
+	sharedErr    error
+)
+
+// Shared returns one Bundle parsed by Load on first use and shared by every caller after that. Parsing every table costs about 30 ms and 9 MB per call, and gameserver.Host builds each room's match on its packet-routing goroutine, so a burst of dungeon instances re-parsing the data stalled every player on the server (https://github.com/nsgo-dev/nsgo-game/issues/3937). The Bundle and everything reachable from it must be treated as read-only; callers that need to change it must use Load.
+func Shared() (*Bundle, error) {
+	sharedOnce.Do(func() { sharedBundle, sharedErr = Load() })
+	return sharedBundle, sharedErr
 }
 
 // Load parses and cross-validates all embedded YAML game data files.
@@ -345,7 +447,11 @@ func Load() (*Bundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("data: read stats.yaml: %w", err)
 	}
-	statsFile, err := stats.Parse(statsRaw)
+	sheetRaw, err := StatsSheetYAML(statsRaw)
+	if err != nil {
+		return nil, err
+	}
+	statsFile, err := stats.Parse(sheetRaw)
 	if err != nil {
 		return nil, fmt.Errorf("data: parse stats.yaml: %w", err)
 	}
@@ -379,6 +485,14 @@ func Load() (*Bundle, error) {
 	if err != nil {
 		return nil, fmt.Errorf("data: parse items.yaml: %w", err)
 	}
+	itemMetaRaw, err := embeddedFS.ReadFile("item_meta.yaml")
+	if err != nil {
+		return nil, fmt.Errorf("data: read item_meta.yaml: %w", err)
+	}
+	itemMeta, itemBindings, err := parseItemMeta(itemMetaRaw, itemsCat)
+	if err != nil {
+		return nil, err
+	}
 
 	recipesRaw, err := embeddedFS.ReadFile("recipes.yaml")
 	if err != nil {
@@ -411,10 +525,6 @@ func Load() (*Bundle, error) {
 				return nil, fmt.Errorf("data: loot table %q entry item %q missing from items.yaml", tbl.Name, e.Item)
 			}
 		}
-	}
-	lootLib, err := loot.New(lootDoc)
-	if err != nil {
-		return nil, fmt.Errorf("data: compile loot.yaml: %w", err)
 	}
 
 	questsRaw, err := embeddedFS.ReadFile("quests.yaml")
@@ -452,6 +562,27 @@ func Load() (*Bundle, error) {
 		if _, ok := lootTables[enc.LootTable]; !ok {
 			return nil, fmt.Errorf("data: encounter %q references unknown loot table %q", enc.ID, enc.LootTable)
 		}
+		if _, ok := lootTables[enc.TrashLootTable]; !ok {
+			return nil, fmt.Errorf("data: encounter %q references unknown trash loot table %q", enc.ID, enc.TrashLootTable)
+		}
+	}
+	if err := attachWingRoutes(encRaw, &encounters, lootTables); err != nil {
+		return nil, err
+	}
+	if err := validateRoleMechanics(&encounters); err != nil {
+		return nil, err
+	}
+	for kind, table := range WildMobLootTables {
+		if _, ok := lootTables[table]; !ok {
+			return nil, fmt.Errorf("data: wild monster kind %d references unknown loot table %q", kind, table)
+		}
+	}
+	if err := addPersonalLootTables(lootDoc, encounters.BossLootTables(), itemsCat, itemMeta); err != nil {
+		return nil, err
+	}
+	lootLib, err := loot.New(lootDoc)
+	if err != nil {
+		return nil, fmt.Errorf("data: compile loot.yaml: %w", err)
 	}
 
 	knownAbilities := make(map[string]ability.Def, len(abilitySet.Abilities))
@@ -512,6 +643,10 @@ func Load() (*Bundle, error) {
 		}
 	}
 
+	if _, err := parseEnhanceCurve(); err != nil {
+		return nil, err
+	}
+
 	yarnRaw, err := embeddedFS.ReadFile("npc.yarn")
 	if err != nil {
 		return nil, fmt.Errorf("data: read npc.yarn: %w", err)
@@ -539,7 +674,7 @@ func Load() (*Bundle, error) {
 		talentsByClass[td.Class] = append(talentsByClass[td.Class], td)
 	}
 
-	return &Bundle{
+	bundle := &Bundle{
 		Stats:          statsFile,
 		Abilities:      abilitySet,
 		Classes:        classes,
@@ -555,7 +690,17 @@ func Load() (*Bundle, error) {
 		Quests:         questBook,
 		itemStats:      itemStats,
 		talentsByClass: talentsByClass,
-	}, nil
+		itemMeta:       itemMeta,
+		itemBindings:   itemBindings,
+	}
+	coreLoop, err := parseCoreLoop()
+	if err != nil {
+		return nil, err
+	}
+	if err := validateConsumableItems(coreLoop.Consumables, bundle); err != nil {
+		return nil, err
+	}
+	return bundle, nil
 }
 
 // ItemStats returns the pre-indexed zero-allocation scalar stat row for itemID.

@@ -24,7 +24,7 @@ type VRMMocapClip struct {
 	Frames   []VRMMocapFrame
 }
 
-// VRMMocapLibrary stores named retargeted VRM humanoid clips. Transition and swimming clips are optional.
+// VRMMocapLibrary stores named retargeted VRM humanoid clips (idle, walk, jog, sprint, jump, cast, attack, death); transition and swimming clips are optional, and ClipFor adds the procedural clips of char_clips.go for the other animation states.
 type VRMMocapLibrary struct {
 	Clips       map[string]*VRMMocapClip
 	clipIdle    *VRMMocapClip
@@ -39,6 +39,13 @@ type VRMMocapLibrary struct {
 	clipCast    *VRMMocapClip
 	clipAttack  *VRMMocapClip
 	clipDeath   *VRMMocapClip
+	// The procedural clips of char_clips.go (unless the bundle carries clips of the same names).
+	clipGlide   *VRMMocapClip
+	clipDash    *VRMMocapClip
+	clipCombo   [3]*VRMMocapClip
+	clipChannel *VRMMocapClip
+	clipHit     *VRMMocapClip
+	clipMount   *VRMMocapClip
 	indexed     bool
 }
 
@@ -58,6 +65,14 @@ func (l *VRMMocapLibrary) ensureIndex() {
 	l.clipCast = l.Clips["cast"]
 	l.clipAttack = l.Clips["attack"]
 	l.clipDeath = l.Clips["death"]
+	l.clipGlide = l.ClipFor(CharGlide, "")
+	l.clipDash = l.ClipFor(CharDash, "")
+	for i := range l.clipCombo {
+		l.clipCombo[i] = l.ClipFor(CharAttack1+CharAnimState(i), "")
+	}
+	l.clipChannel = l.ClipFor(CharChannel, "")
+	l.clipHit = l.ClipFor(CharHit, "")
+	l.clipMount = l.ClipFor(CharMount, "")
 	l.indexed = true
 }
 

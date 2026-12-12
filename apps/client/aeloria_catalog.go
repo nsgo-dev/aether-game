@@ -34,15 +34,15 @@ type aeloriaRegion struct {
 var aeloriaClasses = []aeloriaClass{
 	{
 		weapon: "hammer", elem: "冰", elemHex: 0x9be6f2, accentHex: 0x38bdf8, diff: 1, iconKind: "shield",
-		desc: "顶在最前方的坦克。圣盾猛击与嘲讽怒吼牢牢吸住首领仇恨，圣佑护盾减伤自保，元素爆发为全队展开减伤壁垒。",
+		desc: "顶在最前方的坦克。圣盾猛击与嘲讽怒吼牢牢吸住首领仇恨，圣佑护盾减伤自保，奥义爆发为全队展开减伤壁垒。",
 	},
 	{
 		weapon: "staff", elem: "风", elemHex: 0x7fe3c6, accentHex: 0x4ade80, diff: 2, iconKind: "sun",
-		desc: "维系队伍的治疗者。用 F1–F3 选中队友施放圣疗与净化，全队庇护与冰辉圣泉照顾整个队伍，元素爆发巨额群疗并驱散诅咒。",
+		desc: "维系队伍的治疗者。用 F1–F3 选中队友施放圣疗与净化，全队庇护与冰辉圣泉照顾整个队伍，奥义爆发巨额群疗并驱散诅咒。",
 	},
 	{
 		weapon: "staff", elem: "雷", elemHex: 0xc3a2f7, accentHex: 0xf472b6, diff: 2, iconKind: "star",
-		desc: "远程元素输出。以雷弹、炽炎灼烧与寒霜反制衔接融化、超载等元素反应，寒霜反制可打断首领读条，元素爆发召唤天星陨落。",
+		desc: "远程元素输出。以雷弹、炽炎灼烧与寒霜反制衔接蒸爆、闪燃等元素反应，寒霜反制可打断首领读条，奥义爆发召唤天星陨落。",
 	},
 }
 

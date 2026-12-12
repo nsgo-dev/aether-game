@@ -72,7 +72,7 @@ func TestRaidBossLootGatedByWeeklyLockout(t *testing.T) {
 	// Entry follows the same lockout: the killed boss cannot be re-entered, the next one can.
 	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdReturnHub})
 	enterInstance(w, leader, protocol.InstanceActEnterRaidBase+0*4+data.DiffNormal)
-	if w.Zone() != protocol.ZoneHub || !strings.Contains(w.dirtyProfiles[leader], "已锁定") {
+	if w.Zone() != protocol.ZoneHub || !strings.Contains(rendered(w.dirtyProfiles[leader]), "已锁定") {
 		t.Fatalf("locked boss entry must be refused, zone=%d notice=%q", w.Zone(), w.dirtyProfiles[leader])
 	}
 	enterInstance(w, leader, protocol.InstanceActEnterRaidBase+0*4+data.DiffHeroic)
@@ -137,7 +137,7 @@ func TestBossRewardsRequireParticipation(t *testing.T) {
 		if p.profile.Gold != gold[id] || p.profile.DungeonClears["aether-spire:0"] != 0 {
 			t.Fatalf("peer %d leeched rewards: gold %d->%d clears=%d", id, gold[id], p.profile.Gold, p.profile.DungeonClears["aether-spire:0"])
 		}
-		if p.lastClear == nil || p.lastClear.GoldGained != 0 || !strings.Contains(w.dirtyProfiles[id], "未获得首领奖励") {
+		if p.lastClear == nil || p.lastClear.GoldGained != 0 || !strings.Contains(rendered(w.dirtyProfiles[id]), "未获得首领奖励") {
 			t.Fatalf("peer %d should see an empty settlement and the reason, clear=%+v notice=%q", id, p.lastClear, w.dirtyProfiles[id])
 		}
 	}
@@ -166,13 +166,13 @@ func TestParticipationTrackedDuringFight(t *testing.T) {
 	}
 }
 
-func TestMythicPlusRequiresOwnedKeystoneForThatDungeon(t *testing.T) {
+func TestAscentRequiresOwnedKeystoneForThatDungeon(t *testing.T) {
 	const leader netplay.PeerID = 1
 	w := newLeaderTestWorld(t, leader)
 	p := w.players[leader]
 
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+1*4+data.DiffMythicPlus)
-	if w.Zone() != protocol.ZoneHub || !strings.Contains(w.dirtyProfiles[leader], "钥石") {
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+1*4+data.DiffAscent)
+	if w.Zone() != protocol.ZoneHub || !strings.Contains(rendered(w.dirtyProfiles[leader]), "钥石") {
 		t.Fatalf("M+ without a keystone must be refused, zone=%d notice=%q", w.Zone(), w.dirtyProfiles[leader])
 	}
 	enterInstance(w, leader, protocol.InstanceActSelectKeyBase+15)
@@ -181,7 +181,7 @@ func TestMythicPlusRequiresOwnedKeystoneForThatDungeon(t *testing.T) {
 	}
 
 	p.profile.GrantKeystone(6, 2)
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+1*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+1*4+data.DiffAscent)
 	if w.Zone() != protocol.ZoneHub {
 		t.Fatal("a keystone only opens its own dungeon")
 	}
@@ -189,7 +189,7 @@ func TestMythicPlusRequiresOwnedKeystoneForThatDungeon(t *testing.T) {
 	if p.profile.ActiveKeystoneLevel() != 6 {
 		t.Fatalf("selection must cap at the owned +6, got %d", p.profile.ActiveKeystoneLevel())
 	}
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+2*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+2*4+data.DiffAscent)
 	if w.Zone() != protocol.ZoneDungeon || w.keystoneLevel != 6 || !w.rewards.run.active {
 		t.Fatalf("owned keystone should start a +6 run, zone=%d key=%d run=%+v", w.Zone(), w.keystoneLevel, w.rewards.run)
 	}
@@ -199,7 +199,7 @@ func TestMythicPlusRequiresOwnedKeystoneForThatDungeon(t *testing.T) {
 
 	// Portal / difficulty switching cannot bypass the rules either.
 	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdReturnHub})
-	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: data.DiffMythicPlus})
+	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdSetDifficulty, Arg: data.DiffAscent})
 	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
 	if w.Zone() != protocol.ZoneHub {
 		t.Fatal("entering another dungeon on M+ difficulty must be refused")
@@ -211,7 +211,7 @@ func TestKeystoneTimedClearUpgradesAndRetryPaysNothing(t *testing.T) {
 	w := newLeaderTestWorld(t, leader)
 	p := w.players[leader]
 	p.profile.GrantKeystone(5, 0)
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffAscent)
 	if !w.rewards.run.active {
 		t.Fatal("expected an active keystone run")
 	}
@@ -235,23 +235,28 @@ func TestKeystoneTimedClearUpgradesAndRetryPaysNothing(t *testing.T) {
 	}
 }
 
-// The keystone timer is a margin over the boss's effective (Mythic+-scaled) enrage, not over the unscaled base enrage, so running over the timer is reachable before the enrage settles the fight.
+// The keystone timer is a margin over the boss's effective (Mythic Ascent-scaled) enrage, not over the unscaled base enrage, so running over the timer is reachable before the enrage settles the fight.
 func TestKeystoneTimerTracksTheScaledEnrage(t *testing.T) {
 	const leader netplay.PeerID = 1
 	w := newLeaderTestWorld(t, leader)
 	w.players[leader].profile.GrantKeystone(5, 0)
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffAscent)
 	r := w.rewards.run
 	if !r.active {
 		t.Fatal("expected an active keystone run")
 	}
 	enrage := w.bossEnrageLimitSec()
 	base := float64(w.currentEncounter().EnrageSec)
-	if want := math.Round(enrage * keystoneTimerMult); r.limitSec != want {
-		t.Fatalf("keystone limit %.0fs, want %.0fs (1.15x the %.0fs scaled enrage)", r.limitSec, want, enrage)
+	// The wing's trash packs and mini-boss add a fixed allowance per stage on top of the final boss's margin.
+	route := wingRouteTimerSec(w.currentEncounter())
+	if route <= 0 {
+		t.Fatal("a 5-player wing should add a route allowance to the keystone timer")
 	}
-	if r.limitSec <= enrage || r.limitSec >= base {
-		t.Fatalf("keystone limit %.0fs should sit just above the %.0fs scaled enrage, below the %.0fs base", r.limitSec, enrage, base)
+	if want := math.Round(enrage*keystoneTimerMult + route); r.limitSec != want {
+		t.Fatalf("keystone limit %.0fs, want %.0fs (1.15x the %.0fs scaled enrage + %.0fs route)", r.limitSec, want, enrage, route)
+	}
+	if boss := r.limitSec - route; boss <= enrage || boss >= base {
+		t.Fatalf("keystone boss share %.0fs should sit just above the %.0fs scaled enrage, below the %.0fs base", boss, enrage, base)
 	}
 }
 
@@ -273,7 +278,7 @@ func TestRetryRefusedOnLockedBossAndSettledKeystone(t *testing.T) {
 
 	w = newLeaderTestWorld(t, leader)
 	w.players[leader].profile.GrantKeystone(5, 0)
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffAscent)
 	forceBossKill(w, nil)
 	restart(w)
 	if w.encounterState != protocol.EncounterVictory {
@@ -287,7 +292,7 @@ func TestKeystoneOvertimeAndAbandonDeplete(t *testing.T) {
 	p := w.players[leader]
 
 	p.profile.GrantKeystone(5, 0)
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+0*4+data.DiffAscent)
 	w.tick += uint64(w.rewards.run.limitSec+5) * uint64(w.tickRate)
 	forceBossKill(w, nil)
 	if lvl, _, _ := p.profile.Keystone(); lvl != 4 || p.profile.Instance.BestKeyLevel != 0 {
@@ -296,13 +301,13 @@ func TestKeystoneOvertimeAndAbandonDeplete(t *testing.T) {
 
 	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdReturnHub})
 	p.profile.GrantKeystone(7, 1)
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+1*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+1*4+data.DiffAscent)
 	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdReturnHub})
 	if lvl, wing, _ := p.profile.Keystone(); lvl != 6 || wing != 1 {
 		t.Fatalf("recalling out of a run should deplete +7 to +6 and keep the dungeon, got +%d wing %d", lvl, wing)
 	}
 
-	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+1*4+data.DiffMythicPlus)
+	enterInstance(w, leader, protocol.InstanceActEnterDungeonBase+1*4+data.DiffAscent)
 	w.RemovePlayer(leader)
 	snap, ok, err := w.store.Load(p.name)
 	if err != nil || !ok || snap.Instance.KeystoneLevel != 5 {

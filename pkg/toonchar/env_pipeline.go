@@ -20,7 +20,7 @@ const (
 	EnvAdditive
 )
 
-// EnvMaterialDesc defines a Genshin-style painterly environment or VFX surface.
+// EnvMaterialDesc defines a stylized painterly environment or VFX surface.
 type EnvMaterialDesc struct {
 	BaseColor    [4]float32
 	BaseTexture  *render3d.GPUTexture
@@ -54,7 +54,7 @@ func (m *EnvMaterial) Valid() bool {
 	return m != nil && m.uniform != nil && m.uniform.Valid() && m.group != nil && m.group.Valid()
 }
 
-// EnvSceneAtmosphere configures sunlit Mondstadt hemisphere lighting and aerial perspective.
+// EnvSceneAtmosphere configures sunlit Windrise hemisphere lighting and aerial perspective.
 type EnvSceneAtmosphere struct {
 	SunDirection  math3d.Vec3 // direction light travels (from sun toward scene)
 	SunColor      [3]float32
@@ -327,7 +327,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 	}
 	if (need_lighting) {
 		// Half-Lambert soft wrap modulated by real-time 3x3 PCF directional shadows
-		// so cast shadows shift surfaces smoothly into Genshin's cool periwinkle shadow tint.
+		// so cast shadows shift surfaces smoothly into a cool periwinkle shadow tint.
 		let ndl_raw = dot(n, l);
 		let shadow_vis = sample_directional_shadow(in.world_pos, n);
 		let half_lambert = clamp(ndl_raw * 0.5 + 0.5, 0.0, 1.0);
@@ -360,7 +360,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 		shaded = mix(lit_diff + lit_spec + lit_rim, shaded, clamp(mat.params.x, 0.0, 1.0));
 	}
 
-	// Genshin aerial perspective distance mist with warm sun-direction scattering.
+	// Aerial perspective distance mist with warm sun-direction scattering.
 	var final_rgb = shaded;
 	if (need_fog) {
 		let fog_dist = max(0.0, dist - scene.fog_sun.w);
@@ -374,7 +374,7 @@ fn fs_main(in: VertexOut) -> @location(0) vec4<f32> {
 }
 `
 
-// EnvRenderer renders opaque, alpha-blended, and additive stylized Genshin world
+// EnvRenderer renders opaque, alpha-blended, and additive stylized anime world
 // geometry with aerial perspective fog, hemisphere lighting, and vertex wind sway.
 type EnvRenderer struct {
 	cx       *core.Scope
@@ -400,7 +400,7 @@ type EnvRenderer struct {
 	nextMatID   uint32
 }
 
-// NewEnvRenderer creates the three-pass Genshin environment & VFX renderer.
+// NewEnvRenderer creates the three-pass stylized environment & VFX renderer.
 func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*EnvRenderer, error) {
 	if dev == nil {
 		return nil, gpu.Error{Code: gpu.ErrDeviceLost, Message: "toonchar.env: nil device"}

@@ -1,0 +1,45 @@
+# Production layout: Caddy terminates TLS (automatic certificates) and proxies the WebSocket and the account API to the Aether server, which only listens on the compose network. UDP netplay is end-to-end encrypted by the server itself and is published directly.
+# Usage: set AETHER_DOMAIN, AETHER_AUTH_SECRET and AETHER_ADMIN_TOKEN (each secret at least 32 random bytes, for example `openssl rand -base64 48`) in .env next to this file, then `docker compose up -d`.
+# Clients connect with `-ws wss://<AETHER_DOMAIN> -auth-url https://<AETHER_DOMAIN>`: Caddy routes the WebSocket upgrade on any path (and /ws) to the game server and /auth/* to the account API on 443.
+services:
+  aether:
+    build: ..
+    restart: unless-stopped
+    # docker stop / compose down / restart send SIGTERM and SIGKILL after this grace period. The server needs the -shutdown-countdown (10 s by default) plus up to 10 s to stop the rooms and flush every save, guild, mail and sanction write; 40 s leaves a margin.
+    stop_grace_period: 40s
+    # The secrets come from the environment instead of the command line, where every local user could read them (ps, /proc/<pid>/cmdline).
+    environment:
+      AETHER_AUTH_SECRET: ${AETHER_AUTH_SECRET}
+      AETHER_ADMIN_TOKEN: ${AETHER_ADMIN_TOKEN}
+    command:
+      - -behind-proxy
+      - -trusted-proxies=172.16.0.0/12
+      - -allowed-origins=https://${AETHER_DOMAIN}
+      - -metrics=:8081
+    volumes:
+      - aether-data:/data
+    ports:
+      - "8444:8444/udp"
+      # Metrics and the admin API are published on the host's loopback only: reach them from the host (or through `ssh -L 8081:127.0.0.1:8081 host`), never through Caddy.
+      - "127.0.0.1:8081:8081"
+    expose:
+      - "8443"
+      - "8445"
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on:
+      - aether
+    environment:
+      AETHER_DOMAIN: ${AETHER_DOMAIN}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+
+volumes:
+  aether-data:
+  caddy-data:

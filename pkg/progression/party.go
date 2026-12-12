@@ -13,12 +13,45 @@ const (
 	MaxPartyCompanions = 4
 )
 
-// Party loot distribution rules.
+// Party loot rules for open-world and dungeon trash drops, chosen by the party leader. With PartyLootPersonal every credited member gets their own drops; with PartyLootNeedGreed uncommon-or-better trash drops go to a need/greed roll among the party members near the kill (pkg/sim loot_rolls.go). Boss loot is always personal.
 const (
-	PartyLootFree   uint8 = 0 // 自由拾取
-	PartyLootNeed   uint8 = 1 // 需求优先
-	PartyLootMaster uint8 = 2 // 队长分配
+	PartyLootPersonal  uint8 = 0 // 个人拾取
+	PartyLootNeedGreed uint8 = 1 // 需求/贪婪
+	// PartyLootModes is the number of loot rules.
+	PartyLootModes uint8 = 2
 )
+
+// Loot rule values older saves and listings used: free-for-all (0) and master looter (2) read as personal loot, need-before-greed (1) as need/greed. They keep the byte compatible with the old three-mode field.
+const (
+	PartyLootFree         = PartyLootPersonal
+	PartyLootNeed         = PartyLootNeedGreed
+	PartyLootMaster uint8 = 2
+)
+
+// NormalizePartyLootMode maps a stored or received loot rule byte onto PartyLootPersonal or PartyLootNeedGreed: only the old need-before-greed value means need/greed, every other value (free-for-all, master looter, unknown) means personal loot.
+func NormalizePartyLootMode(mode uint8) uint8 {
+	if mode == PartyLootNeedGreed {
+		return PartyLootNeedGreed
+	}
+	return PartyLootPersonal
+}
+
+// PartyLootModeLabel is the English label the server sends for a loot rule (the client translates it).
+func PartyLootModeLabel(mode uint8) string {
+	if NormalizePartyLootMode(mode) == PartyLootNeedGreed {
+		return "Need Before Greed"
+	}
+	return "Personal Loot"
+}
+
+// CanNeedItem reports whether the character may roll need on itemID: the item is equipment the character can wear (CanEquip: its class role and level), so need goes only to players who can use the item.
+func (p *Profile) CanNeedItem(itemID string) bool {
+	def, ok := p.bundle.Items.Item(itemID)
+	if !ok || def.Equip == "" {
+		return false
+	}
+	return p.CanEquip(itemID) == nil
+}
 
 // PartyMemberRecord is one persisted party or raid companion alongside the local hero.
 type PartyMemberRecord struct {
@@ -59,11 +92,11 @@ type PartyRecruitDef struct {
 
 // PartyRecruitPool lists the 6 recruitable Sanctuary companions (2 per role).
 var PartyRecruitPool = [6]PartyRecruitDef{
-	{Name: "诺艾尔", Class: 0, Level: 12, Specialty: "铁壁嘲讽 · 精准打断"},
+	{Name: "薇洛", Class: 0, Level: 12, Specialty: "铁壁嘲讽 · 精准打断"},
 	{Name: "铁砧", Class: 0, Level: 11, Specialty: "重盾格挡 · 高额护盾"},
-	{Name: "芭芭拉", Class: 1, Level: 12, Specialty: "群体圣疗 · 秒解诅咒"},
+	{Name: "塞拉菲", Class: 1, Level: 12, Specialty: "群体圣疗 · 秒解诅咒"},
 	{Name: "白芷", Class: 1, Level: 10, Specialty: "持续回春 · 稳血护航"},
-	{Name: "莫娜", Class: 2, Level: 12, Specialty: "星陨爆发 · 快速转火"},
+	{Name: "星璃", Class: 2, Level: 12, Specialty: "星陨爆发 · 快速转火"},
 	{Name: "岚雀", Class: 2, Level: 12, Specialty: "高暴击输出 · 机动走位"},
 }
 
@@ -98,9 +131,9 @@ var PublicParties = [3]PublicPartyDef{
 		LootMode:   PartyLootNeed,
 		Desc:       "稳定转火冰霜晶柱，高配双奶坦护航。",
 		Members: []PartyMemberRecord{
-			{Name: "诺艾尔", Class: 0, Level: 12, Ready: true},
-			{Name: "芭芭拉", Class: 1, Level: 12, Ready: true},
-			{Name: "莫娜", Class: 2, Level: 12, Ready: true},
+			{Name: "薇洛", Class: 0, Level: 12, Ready: true},
+			{Name: "塞拉菲", Class: 1, Level: 12, Ready: true},
+			{Name: "星璃", Class: 2, Level: 12, Ready: true},
 		},
 	},
 	{
@@ -108,11 +141,11 @@ var PublicParties = [3]PublicPartyDef{
 		TargetWing: 2,
 		TargetDiff: 2,
 		LootMode:   PartyLootMaster,
-		Desc:       "冲击星陨圣殿史诗 M+ S 评级，来强力队友！",
+		Desc:       "冲击星陨圣殿史诗难度 S 评级，来强力队友！",
 		Members: []PartyMemberRecord{
-			{Name: "诺艾尔", Class: 0, Level: 14, Ready: true},
+			{Name: "薇洛", Class: 0, Level: 14, Ready: true},
 			{Name: "白芷", Class: 1, Level: 13, Ready: true},
-			{Name: "莫娜", Class: 2, Level: 14, Ready: true},
+			{Name: "星璃", Class: 2, Level: 14, Ready: true},
 			{Name: "岚雀", Class: 2, Level: 13, Ready: true},
 		},
 	},
@@ -292,10 +325,44 @@ func (p *Profile) InviteOnlinePlayer(name string, classIdx uint8, level uint16) 
 // KickPartyMember removes the companion at memberIdx from the party.
 // SyncPartyRegistry mirrors the server's party registry into p's party: real players in mates (p's registered party mates) that p's party does not list are added, creating the party when needed, and real players named in prev (the previous mirror, canonical names) that are no longer mates are removed. AI companions and real players the registry never listed are kept. It reports whether the party changed.
 func (p *Profile) SyncPartyRegistry(mates []PartyMemberRecord, prev []string) bool {
+	return p.SyncPartyRegistryMode(mates, prev, false)
+}
+
+// SyncPartyRegistryMode is SyncPartyRegistry for a registry party that is a 10-player raid group when raid is set: the mirrored party switches to raid mode before members are added (so up to MaxRaidCompanions fit), and each mirrored real player's Ready flag follows its registry ready check answer.
+func (p *Profile) SyncPartyRegistryMode(mates []PartyMemberRecord, prev []string, raid bool) bool {
 	changed := false
 	want := make(map[string]bool, len(mates))
+	ready := make(map[string]bool, len(mates))
 	for _, m := range mates {
 		want[CanonicalName(m.Name)] = true
+		ready[CanonicalName(m.Name)] = m.Ready
+	}
+	if len(mates) > 0 {
+		if !p.Party.Active {
+			p.CreateParty(0, 0)
+			changed = true
+		}
+		if p.Party.IsRaid != raid {
+			if raid {
+				p.Party.IsRaid = true
+				if p.Party.TargetWing < data.RaidWingStart {
+					p.Party.TargetWing = data.RaidWingStart
+				}
+			} else if len(p.Party.Members) <= MaxPartyCompanions {
+				p.Party.IsRaid = false
+				if p.Party.TargetWing >= data.RaidWingStart {
+					p.Party.TargetWing = 0
+				}
+			}
+			changed = true
+		}
+		for i := range p.Party.Members {
+			m := &p.Party.Members[i]
+			if key := CanonicalName(m.Name); m.Human && want[key] && m.Ready != ready[key] {
+				m.Ready = ready[key]
+				changed = true
+			}
+		}
 	}
 	if p.Party.Active {
 		kept := p.Party.Members[:0]
@@ -315,6 +382,7 @@ func (p *Profile) SyncPartyRegistry(mates []PartyMemberRecord, prev []string) bo
 			continue
 		}
 		if err := p.InviteOnlinePlayer(m.Name, m.Class, m.Level); err == nil {
+			p.Party.Members[len(p.Party.Members)-1].Ready = m.Ready
 			changed = true
 		}
 	}
@@ -347,7 +415,7 @@ func (p *Profile) AutoFillPartyTrinity() int {
 	added := 0
 	t, h, d := p.PartyRoleCoverage()
 	need := [3]bool{!t, !h, !d}
-	defaults := [3]int{0, 2, 4} // 诺艾尔 (Tank), 芭芭拉 (Healer), 莫娜 (DPS)
+	defaults := [3]int{0, 2, 4} // 薇洛 (Tank), 塞拉菲 (Healer), 星璃 (DPS)
 	for role := range 3 {
 		if !need[role] || len(p.Party.Members) >= MaxPartyCompanions {
 			continue
@@ -361,25 +429,30 @@ func (p *Profile) AutoFillPartyTrinity() int {
 	return added
 }
 
-// CyclePartyLootMode advances the party loot distribution mode.
+// CyclePartyLootMode switches the character's party loot rule between personal loot and need/greed. The server only lets the party leader change it (pkg/sim cyclePartyLootMode).
 func (p *Profile) CyclePartyLootMode() uint8 {
 	if !p.Party.Active {
 		p.CreateParty(0, 0)
 	}
-	p.Party.LootMode = (p.Party.LootMode + 1) % 3
+	p.Party.LootMode = (NormalizePartyLootMode(p.Party.LootMode) + 1) % PartyLootModes
 	return p.Party.LootMode
 }
 
-// TriggerPartyReadyCheck marks all party members ready for launch.
-func (p *Profile) TriggerPartyReadyCheck() error {
+// TriggerPartyReadyCheck starts a ready check in the profile's own view of the party: AI companions answer at once (they are always ready), while real players are reset to not ready until their own answer arrives through the server's party registry (SyncPartyRegistry). It returns how many real players still have to answer.
+func (p *Profile) TriggerPartyReadyCheck() (int, error) {
 	if !p.Party.Active {
-		return fmt.Errorf("progression: not in a party")
+		return 0, fmt.Errorf("progression: not in a party")
 	}
 	p.Party.ReadyCheck = true
+	waiting := 0
 	for i := range p.Party.Members {
-		p.Party.Members[i].Ready = true
+		human := p.Party.Members[i].Human
+		p.Party.Members[i].Ready = !human
+		if human {
+			waiting++
+		}
 	}
-	return nil
+	return waiting, nil
 }
 
 // SetPartyTarget updates the party's target dungeon/raid wing and/or difficulty.

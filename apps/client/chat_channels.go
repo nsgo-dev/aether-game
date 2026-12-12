@@ -9,6 +9,12 @@ import (
 // chatSenderLabel is the sender shown for a player chat line, tagged with its channel: party and world lines carry a channel tag, and whispers show both ends.
 func chatSenderLabel(m protocol.ChatMessage) string {
 	sender := zhName(m.Sender)
+	// Non-whisper lines name their sub-channel in Target (the server's chat tags).
+	if m.Channel != protocol.ChatChannelWhisper {
+		if key, ok := chatTagLabelKeys[m.Target]; ok {
+			return "[" + tr(key) + "] " + sender
+		}
+	}
 	switch m.Channel {
 	case protocol.ChatChannelParty:
 		return "[队伍] " + sender
@@ -21,6 +27,14 @@ func chatSenderLabel(m protocol.ChatMessage) string {
 		return "[密语] " + sender
 	}
 	return sender
+}
+
+// chatTagLabelKeys maps the server's sub-channel chat tags (sim.ChatTagYell, ChatTagTrade, ChatTagRaid, ChatTagGuild; the client does not import pkg/sim) to their locale label keys.
+var chatTagLabelKeys = map[string]string{
+	"#yell":  "social.chat.yell",
+	"#trade": "social.chat.trade",
+	"#raid":  "social.chat.raid",
+	"#guild": "social.chat.guild",
 }
 
 // Chat tabs of the HUD chat box.

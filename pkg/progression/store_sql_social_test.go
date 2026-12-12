@@ -118,3 +118,45 @@ func TestSQLiteSocialPendingAndGiftsSurviveReopen(t *testing.T) {
 		t.Fatalf("gift days must survive a reopen, links = %+v", links)
 	}
 }
+
+func TestSQLiteNameKeysClaimReleaseAndReopen(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "aether.db")
+	store, err := OpenSQLiteStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenSQLiteStore: %v", err)
+	}
+	var ks NameKeyStore = store
+	key := NameKey("Rowan")
+	if _, ok, err := ks.NameKeyOwner(key); err != nil || ok {
+		t.Fatalf("empty index: ok=%v err=%v", ok, err)
+	}
+	if err := ks.ClaimNameKey(key, "Rowan"); err != nil {
+		t.Fatal(err)
+	}
+	if owner, ok, err := ks.NameKeyOwner(NameKey("R0WAN")); err != nil || !ok || owner != "Rowan" {
+		t.Fatalf("look-alike lookup = %q %v %v", owner, ok, err)
+	}
+	if err := ks.ReleaseNameKey(key, "Someone"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := ks.NameKeyOwner(key); !ok {
+		t.Fatal("only the holder may release a name key")
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := OpenSQLiteStore(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if owner, ok, err := reopened.NameKeyOwner(key); err != nil || !ok || owner != "Rowan" {
+		t.Fatalf("after reopen = %q %v %v", owner, ok, err)
+	}
+	if err := reopened.ReleaseNameKey(key, "rowan"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := reopened.NameKeyOwner(key); ok {
+		t.Fatal("the holder's release must drop the key")
+	}
+}

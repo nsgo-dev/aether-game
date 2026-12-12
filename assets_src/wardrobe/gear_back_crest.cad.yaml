@@ -11,7 +11,7 @@ materials:
     roughness: 0.10
     metallic: 0.10
 parts:
-  # Refined upright Genshin-style celestial gold halo closer behind the shoulders
+  # Refined upright anime-style celestial gold halo closer behind the shoulders
   # (Z=-0.165 bottom -> -0.145 top counters Idle_Loop upper-chest lean so the halo stays upright & close!)
   - name: halo_ring_top
     material: trim_gold

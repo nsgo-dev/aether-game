@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
@@ -36,11 +37,11 @@ func (w *World) initTownNPCs() {
 			st = protocol.NPCStatePatrol
 		}
 		w.townNPCs = append(w.townNPCs, &townNPCState{
-			idx:       uint8(i),
-			def:       def,
-			x:         sx,
-			y:         sy,
-			z:         sz,
+			idx:          uint8(i),
+			def:          def,
+			x:            sx,
+			y:            sy,
+			z:            sz,
 			yaw:          def.Yaw,
 			state:        st,
 			patrolIdx:    0,
@@ -157,9 +158,107 @@ func (w *World) npcSnapshotsInto(dst []protocol.NPCSnapshot) []protocol.NPCSnaps
 	return dst
 }
 
-func (w *World) handleShopAction(p *playerState, arg uint8) {
+// vendorNPC returns the live town NPC that runs vendor v, or nil outside the hub.
+func (w *World) vendorNPC(v data.VendorDef) *townNPCState {
+	if w.zone != protocol.ZoneHub {
+		return nil
+	}
+	for _, npc := range w.townNPCs {
+		if npc.def.ID == v.NPC {
+			return npc
+		}
+	}
+	return nil
+}
+
+// vendorInRange reports whether p stands within v.Range of v's NPC.
+func (w *World) vendorInRange(p *playerState, v data.VendorDef) bool {
+	npc := w.vendorNPC(v)
+	return npc != nil && math.Hypot(float64(npc.x-p.x), float64(npc.z-p.z)) <= v.Range
+}
+
+// requireVendor validates that p stands next to a vendor that serves the request: one selling itemID for a purchase, any vendor for selling and buyback (itemID ""). A refusal tells the player why. It reports whether the trade may go ahead.
+func (w *World) requireVendor(p *playerState, itemID string) bool {
+	var nearest *data.VendorDef
+	for i := range w.vendors {
+		v := &w.vendors[i]
+		if itemID != "" && !v.Sells(itemID) {
+			continue
+		}
+		if w.vendorInRange(p, *v) {
+			return true
+		}
+		if nearest == nil {
+			nearest = v
+		}
+	}
+	if nearest == nil || w.zone != protocol.ZoneHub {
+		w.markProfileDirty(p.peerID, "附近没有商人")
+		return false
+	}
+	w.markProfileDirty(p.peerID, fmt.Sprintf("距离%s太远（需在 %.0f 米内）", nearest.Name, nearest.Range))
+	return false
+}
+
+// shopItemID returns the shop.yaml item at index idx, or "".
+func (w *World) shopItemID(idx int) string {
+	if idx < 0 || idx >= len(w.bundle.Shop.Items) {
+		return ""
+	}
+	return w.bundle.Shop.Items[idx].Item
+}
+
+// buyVendorOffer buys one unit of offer offerIdx from the vendor whose index+1 is ref, paying the offer's currency (gold, Honor or Valor).
+func (w *World) buyVendorOffer(p *playerState, ref uint16, offerIdx int) {
+	vi := int(ref) - 1
+	if vi < 0 || vi >= len(w.vendors) || offerIdx < 0 || offerIdx >= len(w.vendors[vi].Offers) {
+		w.markProfileDirty(p.peerID, "该商品不存在")
+		return
+	}
+	v := w.vendors[vi]
+	if !w.vendorInRange(p, v) {
+		w.markProfileDirty(p.peerID, fmt.Sprintf("距离%s太远（需在 %.0f 米内）", v.Name, v.Range))
+		return
+	}
+	name, added, err := p.profile.BuyVendorOffer(v.Offers[offerIdx], 1)
+	if err != nil {
+		w.markProfileDirty(p.peerID, "货币不足或背包空间不够")
+		return
+	}
+	w.persistProfile(p)
+	notice := fmt.Sprintf("从%s购入 %s ×%d", v.Name, name, added)
+	w.markProfileDirty(p.peerID, notice)
+	w.emitEvent(protocol.CombatEvent{
+		Kind:       protocol.EventLootDrop,
+		SourcePeer: uint32(p.peerID),
+		ToX:        p.x,
+		ToZ:        p.z,
+		Label:      notice,
+	})
+}
+
+func (w *World) handleShopAction(p *playerState, arg uint8, ref uint16) {
 	if p == nil || p.profile == nil {
 		return
+	}
+	switch {
+	case arg >= protocol.ShopActVendorBuyBase && arg < protocol.ShopActVendorBuyBase+protocol.MaxVendorOffers:
+		w.buyVendorOffer(p, ref, int(arg-protocol.ShopActVendorBuyBase))
+		return
+	case arg == protocol.ShopActRepairAll:
+		w.repairGear(p, -1)
+		return
+	case arg >= protocol.ShopActRepairSlotBase && arg < protocol.ShopActRepairSlotBase+protocol.EquipSlots:
+		w.repairGear(p, int(arg-protocol.ShopActRepairSlotBase))
+		return
+	case arg < 32:
+		if !w.requireVendor(p, w.shopItemID(int(arg-protocol.ShopActBuy5Base))) {
+			return
+		}
+	default:
+		if !w.requireVendor(p, "") {
+			return
+		}
 	}
 	switch {
 	case arg < 32: // ShopActBuy5Base..+31: buy 5x stackable shop item
@@ -283,10 +382,7 @@ func (w *World) handleTrainerAction(p *playerState, arg uint8) {
 		w.markProfileDirty(p.peerID, "导师指点：习得天赋「"+name+"」")
 
 	case arg == protocol.TrainerActResetTalents:
-		p.profile.ResetTalents()
-		w.applyProfileStats(p, false)
-		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "职业导师已为你重置全部天赋点")
+		w.respecTalents(p)
 
 	case arg == protocol.TrainerActGrantBlessing:
 		w.applyNamedBuff(p, "npc:trainer-blessing", "sanctuary-blessing")

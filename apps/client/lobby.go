@@ -24,8 +24,81 @@ import (
 	"github.com/nsgo-dev/nsgo/icons/lucide"
 )
 
+// maxRosterRows is how many characters the select screen lists (the account roster cap).
+const maxRosterRows = 8
+
+// rosterClassLine is a roster row's class line: role, class and the class element, from the class table.
+func rosterClassLine(bundle *data.Bundle, classIdx uint8) string {
+	cls := bundle.ClassByIndex(classIdx)
+	elem := ""
+	if int(classIdx) < len(aeloriaClasses) {
+		elem = tr("elem." + aeloriaClasses[classIdx].elem)
+	}
+	return tr("lobby.classline", zhRole(cls.Role), zhClass(cls), elem)
+}
+
+// rosterZoneText is where a saved character was last seen: its biome, the dungeon of an instance key ("instance:<encounterID>"), or a placeholder for a character that never entered the world.
+func rosterZoneText(lastZone string) string {
+	switch {
+	case lastZone == "":
+		return tr("lobby.zone.none")
+	case strings.HasPrefix(lastZone, "instance:"):
+		id := strings.TrimPrefix(lastZone, "instance:")
+		if s, ok := lookupLocale("encounter", id); ok {
+			return tr("lobby.zone.instance", s)
+		}
+		return tr("lobby.zone.instance", id)
+	default:
+		return biomeName(lastZone)
+	}
+}
+
+// rosterEntry returns the saved character at idx of the roster, subscribing the caller.
+func (a *clientApp) rosterEntry(idx int) (progression.ProfileSnapshot, bool) {
+	list := a.savedChars.Get().items
+	if idx < 0 || idx >= len(list) {
+		return progression.ProfileSnapshot{}, false
+	}
+	return list[idx], true
+}
+
+// selectedRosterEntry is the roster entry of the name in the lobby name field, if it is a saved character.
+func (a *clientApp) selectedRosterEntry() (progression.ProfileSnapshot, bool) {
+	name := strings.TrimSpace(a.lobbyName.Get())
+	for _, it := range a.savedChars.Get().items {
+		if it.Name == name {
+			return it, true
+		}
+	}
+	return progression.ProfileSnapshot{}, false
+}
+
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"lobby.classline":     "%s · %s · %s",
+		"lobby.zone.none":     "尚未进入大陆",
+		"lobby.zone.instance": "副本 · %s",
+		"lobby.location":      "所在位置",
+		"lobby.newchar":       "新角色",
+		"elem.冰":              "冰元素",
+		"elem.风":              "风元素",
+		"elem.雷":              "雷元素",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"lobby.classline":     "%s · %s · %s",
+		"lobby.zone.none":     "Not in the world yet",
+		"lobby.zone.instance": "Dungeon · %s",
+		"lobby.location":      "Location",
+		"lobby.newchar":       "New character",
+		"elem.冰":              "Frost",
+		"elem.风":              "Gale",
+		"elem.雷":              "Storm",
+	})
+}
+
 func (a *clientApp) disconnect() {
 	a.reconnect.reset()
+	a.hideReconnectOverlay()
 	if a.session != nil {
 		_ = a.session.Close()
 		a.session = nil
@@ -598,17 +671,29 @@ func (a *clientApp) lobbyOverlay() core.Node {
 										},
 									},
 									core.Text{
+										TestID: fmt.Sprintf("lobby-saved-%d-class", idx),
 										ContentFunc: func() string {
-											list := a.savedChars.Get().items
-											if idx >= len(list) {
+											e, ok := a.rosterEntry(idx)
+											if !ok {
 												return ""
 											}
-											cls := a.bundle.ClassByIndex(list[idx].Class)
-											return fmt.Sprintf("天穹人 · %s · 雷元素", zhClass(cls))
+											_ = a.locale.Get()
+											return rosterClassLine(a.bundle, e.Class)
 										},
 										Style: core.Style{Color: aeViolet, FontSize: 11.5, FontWeight: core.FontWeightSemibold},
 									},
-									core.Text{Content: "风鸣群岛 · 晨曦港 · 刚刚", Style: core.Style{Color: aeMuted, FontSize: 11}},
+									core.Text{
+										TestID: fmt.Sprintf("lobby-saved-%d-zone", idx),
+										ContentFunc: func() string {
+											e, ok := a.rosterEntry(idx)
+											if !ok {
+												return ""
+											}
+											_ = a.locale.Get()
+											return rosterZoneText(e.LastZone)
+										},
+										Style: core.Style{Color: aeMuted, FontSize: 11},
+									},
 								},
 							},
 						},
@@ -623,7 +708,7 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				Children: []core.Node{
 					core.Text{Content: "我的角色", Style: core.Style{Color: aeIvory, FontSize: 15, FontWeight: core.FontWeightBold}},
 					core.Text{
-						ContentFunc: func() string { return fmt.Sprintf("%d / 8", len(a.savedChars.Get().items)) },
+						ContentFunc: func() string { return fmt.Sprintf("%d / %d", len(a.savedChars.Get().items), maxRosterRows) },
 						Style:       core.Style{Color: aeMuted, FontSize: 12.5},
 					},
 				},
@@ -632,9 +717,15 @@ func (a *clientApp) lobbyOverlay() core.Node {
 				Style: core.Style{FlexGrow: 1},
 				Children: []core.Node{
 					core.View{
-						TestID:   "lobby-saved-roster",
-						Style:    core.Style{Gap: 9},
-						Children: []core.Node{slotRow(0), slotRow(1), slotRow(2), slotRow(3), slotRow(4), slotRow(5)},
+						TestID: "lobby-saved-roster",
+						Style:  core.Style{Gap: 9},
+						Children: func() []core.Node {
+							rows := make([]core.Node, maxRosterRows)
+							for i := range rows {
+								rows[i] = slotRow(i)
+							}
+							return rows
+						}(),
 					},
 				},
 			},
@@ -751,23 +842,38 @@ func (a *clientApp) lobbyOverlay() core.Node {
 											Style: core.Style{Color: aeNavyIvory, FontSize: 32, FontWeight: core.FontWeightBold},
 										},
 										core.Text{
+											TestID: "lobby-hero-level",
 											ContentFunc: func() string {
-												cls := a.bundle.ClassByIndex(a.lobbyClass.Get())
-												return fmt.Sprintf("Lv.42 · 天穹人 · %s", zhClass(cls))
+												_ = a.locale.Get()
+												level := 1
+												if e, ok := a.selectedRosterEntry(); ok {
+													level = max(1, e.Level)
+												}
+												return fmt.Sprintf("Lv.%d", level)
 											},
-											Style: core.Style{Color: aeIvory, FontSize: 13.5},
+											Style: core.Style{Color: aeIvory, FontSize: 13.5, FontWeight: core.FontWeightBold},
 										},
-										core.View{
-											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
-											Children: []core.Node{
-												core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: aeViolet}},
-												core.Text{Content: "雷元素", Style: core.Style{Color: aeViolet, FontSize: 12.5, FontWeight: core.FontWeightSemibold}},
+										core.Text{
+											TestID: "lobby-hero-class",
+											ContentFunc: func() string {
+												_ = a.locale.Get()
+												return rosterClassLine(a.bundle, uint8(a.lobbyClass.Get()))
 											},
+											Style: core.Style{Color: aeViolet, FontSize: 12.5, FontWeight: core.FontWeightSemibold},
 										},
 										core.View{Style: core.Style{Height: core.Pt(1), Background: core.RGBA(0xf3d48a, 0.25), Margin: core.Symmetric(4, 0)}},
-										core.Text{Content: "所在位置", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
-										core.Text{Content: "风鸣群岛 · 晨曦港", Style: core.Style{Color: aeIvory, FontSize: 13}},
-										core.Text{Content: "上次登录 · 2 小时前", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+										core.Text{ContentFunc: func() string { return a.tr("lobby.location") }, Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+										core.Text{
+											TestID: "lobby-hero-zone",
+											ContentFunc: func() string {
+												_ = a.locale.Get()
+												if e, ok := a.selectedRosterEntry(); ok {
+													return rosterZoneText(e.LastZone)
+												}
+												return rosterZoneText("")
+											},
+											Style: core.Style{Color: aeIvory, FontSize: 13},
+										},
 									},
 								},
 							},
@@ -1151,7 +1257,6 @@ func (a *clientApp) lobbyOverlay() core.Node {
 		}
 		rightColChildren = append(rightColChildren, noticeAndError()...)
 		rightColChildren = append(rightColChildren,
-			core.Text{Content: "体验服：新角色直升 42 级，可直接体验天穹城与沉没神殿团本", Style: core.Style{Color: core.RGB(0xc9d2e6), FontSize: 11}},
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{

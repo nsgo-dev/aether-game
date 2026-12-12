@@ -38,7 +38,7 @@ var (
 
 func cachedProceduralTextures() (*proceduralTextureSet, error) {
 	texCacheOnce.Do(func() {
-		skyImg, err := decodeEmbeddedArtImage("sky_mondstadt.jpg")
+		skyImg, err := decodeEmbeddedArtImage("sky_windrise.jpg")
 		if err != nil {
 			texCacheErr = err
 			return
@@ -243,7 +243,7 @@ func texWater() *image.NRGBA {
 	return img
 }
 
-// texTelegraphRing paints a crisp translucent WoW/Genshin boss floor rune circle
+// texTelegraphRing paints a crisp translucent MMO boss floor rune circle
 // so players see the plaza stone right through the interior hazard zone.
 func texTelegraphRing(outerCol, innerCol [3]float64, stack bool) *image.NRGBA {
 	const size = 256
@@ -300,7 +300,7 @@ func texSoftShadow() *image.NRGBA {
 	return img
 }
 
-// texPortalVeil paints an ethereal translucent Genshin Domain Gateway aurora curtain
+// texPortalVeil paints an ethereal translucent dungeon Gateway aurora curtain
 // with swirling stardust filaments fading smoothly to transparent edges.
 func texPortalVeil(tint, bright [3]float64) *image.NRGBA {
 	const size = 256

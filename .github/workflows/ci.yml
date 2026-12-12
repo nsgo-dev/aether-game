@@ -10,6 +10,25 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # gofmt -l must print nothing: any listed file fails the job.
+  gofmt:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: gofmt -l
+        shell: bash
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:"
+            echo "$unformatted"
+            exit 1
+          fi
+
   test-and-vet:
     strategy:
       fail-fast: false
@@ -43,14 +62,197 @@ jobs:
           go-version-file: go.mod
           cache: true
       - name: Vet native packages
-        run: go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
+        run: go vet ./data/... ./pkg/... ./cmd/... ./internal/... ./apps/client/...
       - name: Vet WebAssembly client & shared packages
         shell: bash
         run: GOOS=js GOARCH=wasm go vet ./data/... ./pkg/... ./apps/client/...
-      - name: Test data, simulation, protocol, server, and CLI
-        run: go test -race ./data/... ./pkg/... ./cmd/...
+      - name: Test data, simulation, protocol, server, CLI and architecture checks
+        run: go test -race ./data/... ./pkg/... ./cmd/... ./internal/...
       - name: Test headless NSGo client
         run: go tool nsgo test ./apps/client/...
       - name: Build dedicated server binary
         shell: bash
         run: CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server
+
+  # Statement coverage floors (scripts/coverage-check.sh): 75% for pkg/sim, pkg/protocol, pkg/server, pkg/progression and pkg/auth, 50% for the apps/client logic files. The numbers are printed in the log and in the job summary; any package below its floor fails the job.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Coverage floors
+        shell: bash
+        run: |
+          set -o pipefail
+          COVERAGE_DIR=coverage COVERAGE_VERBOSE=1 scripts/coverage-check.sh | tee coverage-summary.txt
+      - name: Coverage summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f coverage-summary.txt ]; then
+            { echo '### Coverage'; echo '```'; cat coverage-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-profiles
+          path: coverage
+          if-no-files-found: ignore
+
+  # The release web client (GOOS=js GOARCH=wasm, go tool nsgo build -target web) must stay within 25 MiB gzip for everything the browser downloads before the login screen (scripts/web-size-check.sh).
+  web-size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Web client download budget
+        run: scripts/web-size-check.sh
+
+  # Cross-target vet from one host: every desktop GOOS plus WebAssembly, all with cgo off (the repository is pure Go).
+  vet-cross:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: windows
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: js
+            goarch: wasm
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ${{ matrix.goos }}/${{ matrix.goarch }}
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CGO_ENABLED: "0"
+        run: |
+          if [ "$GOOS" = js ]; then
+            go vet ./data/... ./pkg/... ./internal/... ./apps/client/...
+          else
+            go vet ./data/... ./pkg/... ./cmd/... ./internal/... ./apps/client/...
+          fi
+
+  # Every pkg/protocol decoder has a native fuzz target (scripts/fuzz-protocol.sh runs them one by one): 30 s each on main, a short smoke on pull requests.
+  protocol-fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Fuzz every decoder
+        shell: bash
+        env:
+          FUZZTIME: ${{ github.event_name == 'push' && '30s' || '3s' }}
+        run: scripts/fuzz-protocol.sh
+      - name: Keep the crashing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: protocol-fuzz-crashers
+          path: pkg/protocol/testdata/fuzz
+          if-no-files-found: ignore
+
+  # A real dedicated server binary (CGO_ENABLED=0) on loopback, driven by cmd/loadtest bots over WebSocket; any BREACH fails the job.
+  loadtest-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Server plus 24 bots for 20 s
+        run: scripts/loadtest-smoke.sh
+
+  # The distroless server image: builds, stays under 40 MB, runs as non-root, and exits 0 on SIGTERM (docker stop).
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and check the image
+        run: scripts/container-check.sh
+
+  # Each desktop OS builds its own client package with the Makefile target and uploads it.
+  package-desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: package-macos
+            artifact: aether-client-macos
+            path: dist/packages/macos
+          - os: windows-latest
+            target: package-windows
+            artifact: aether-client-windows
+            path: dist/packages/windows
+          - os: ubuntu-latest
+            target: package-linux
+            artifact: aether-client-linux
+            path: dist/packages/linux
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Install GNU make (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: command -v make || choco install make --no-progress -y
+      - name: Build ${{ matrix.target }}
+        shell: bash
+        run: make ${{ matrix.target }}
+      - name: Check the package
+        shell: bash
+        run: |
+          set -euo pipefail
+          case "${{ matrix.target }}" in
+            package-macos) test -x "$(ls -d dist/packages/macos/*/*.app | head -1)/Contents/MacOS/以太之境"; test -f "$(ls -d dist/packages/macos/*/*.app | head -1)/Contents/Resources/AppIcon.icns" ;;
+            package-windows) test -f "$(ls dist/packages/windows/*/以太之境.exe | head -1)" ;;
+            package-linux) test -x "$(ls dist/packages/linux/*/以太之境 | head -1)" ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: ${{ matrix.path }}
+          if-no-files-found: error
+
+  # Android vets on Linux with cgo off; ios/arm64 links through cgo, so its vet needs Xcode's iOS SDK on macOS.
+  mobile-vet:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: vet-android
+          - os: macos-latest
+            target: vet-ios
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Vet ${{ matrix.target }}
+        run: make ${{ matrix.target }}

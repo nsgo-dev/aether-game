@@ -1,11 +1,17 @@
 package main
 
 import (
+	"embed"
+	"errors"
 	"fmt"
 	"image/png"
+	"io/fs"
 	"math"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -189,8 +195,8 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					snap.Players = nil
 					distance = 8.5
 					snap.Adds = []protocol.AddSnapshot{
-						{EntityID: 1, Kind: 2, X: -5.15, Element: protocol.ElementPyro},
-						{EntityID: 2, Kind: 3, X: -3.43, Element: protocol.ElementCryo},
+						{EntityID: 1, Kind: 2, X: -5.15, Element: protocol.ElementEmber},
+						{EntityID: 2, Kind: 3, X: -3.43, Element: protocol.ElementFrost},
 						{EntityID: 3, Kind: 4, X: -0.35},
 						{EntityID: 4, Kind: 0, X: 1.85},
 					}
@@ -222,8 +228,8 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 				case "bosses":
 					snap.Players = nil
 					snap.Adds = []protocol.AddSnapshot{
-						{EntityID: 6, Name: "【世界首领】龙脊霜龙守卫", Kind: 4, X: -4.5, Element: protocol.ElementCryo},
-						{EntityID: 7, Name: "【世界首领】琥珀古岩巨像", Kind: 4, X: .8, Element: protocol.ElementPyro},
+						{EntityID: 6, Name: "【世界首领】龙脊霜龙守卫", Kind: 4, X: -4.5, Element: protocol.ElementFrost},
+						{EntityID: 7, Name: "【世界首领】琥珀古岩巨像", Kind: 4, X: .8, Element: protocol.ElementEmber},
 					}
 					distance = 10.8
 				}
@@ -374,5 +380,343 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		f.Close()
 		t.Logf("rendered %s scene audit: %s (wing=%d dungStatic=%d dungBackdrop=%d)",
 			sh.name, outPath, sh.wing, len(renderer.dungeonStaticProps[sh.wing%3]), len(renderer.dungeonBackdrop[sh.wing%3]))
+	}
+}
+
+// testResourceRoot is where the app's resources/ tree lives for this test process. Headless go test runs in the package directory, so it is resources/ there. Under 'nsgo test -target', the tests run inside a packaged app whose resources sit where NSGo's ReadAsset looks for them: Contents/Resources of the macOS bundle, the executable's directory elsewhere.
+func testResourceRoot() string {
+	if st, err := os.Stat("resources"); err == nil && st.IsDir() {
+		return "resources"
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "resources"
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(filepath.Dir(exe), "..", "Resources")
+	}
+	return filepath.Dir(exe)
+}
+
+// preloadZoneAssetsFromDisk fills store with every zone file from resources/zones, as if each zone had finished downloading. TestMain runs it on the client's store.
+func preloadZoneAssetsFromDisk(store *zoneAssetStore) error {
+	root := testResourceRoot()
+	for _, z := range lazyAssetZones() {
+		for _, f := range z.files {
+			data, err := os.ReadFile(filepath.Join(root, "zones", z.id, filepath.FromSlash(f)))
+			if err != nil {
+				return err
+			}
+			store.put(f, data)
+		}
+	}
+	return nil
+}
+
+// diskZoneReader stands in for cx.ReadAsset: it answers from resources/ on disk, but only on flush, so callbacks arrive after the request returns as they do in the engine. missing lists asset paths ("zones/world/pets/pet_fox.glb") to fail as not found.
+type diskZoneReader struct {
+	queue   []func()
+	urls    []string
+	missing map[string]bool
+}
+
+func (d *diskZoneReader) read(uri string, done func([]byte, error)) {
+	d.urls = append(d.urls, uri)
+	d.queue = append(d.queue, func() {
+		rel := strings.TrimPrefix(uri, "asset:")
+		if d.missing[rel] {
+			done(nil, fmt.Errorf("%w: %s", core.ErrAssetNotFound, uri))
+			return
+		}
+		done(os.ReadFile(filepath.Join("resources", filepath.FromSlash(rel))))
+	})
+}
+
+func (d *diskZoneReader) flush() {
+	for len(d.queue) > 0 {
+		q := d.queue
+		d.queue = nil
+		for _, f := range q {
+			f()
+		}
+	}
+}
+
+// The zone manifest and resources/zones must agree file for file, and no zone file may also be embedded (it would count against the login download twice).
+func TestZoneManifestMatchesResources(t *testing.T) {
+	listed := map[string]bool{}
+	for _, z := range lazyAssetZones() {
+		if len(z.files) == 0 {
+			t.Errorf("zone %s lists no files", z.id)
+		}
+		for _, f := range z.files {
+			p := filepath.Join("resources", "zones", z.id, filepath.FromSlash(f))
+			listed[filepath.ToSlash(p)] = true
+			if _, err := os.Stat(p); err != nil {
+				t.Errorf("zone %s lists %s, which is not shipped: %v", z.id, f, err)
+			}
+			if _, err := readEmbeddedModel(f); err == nil {
+				t.Errorf("zone %s file %s is also embedded in the binary", z.id, f)
+			}
+		}
+	}
+	err := filepath.WalkDir(filepath.Join("resources", "zones"), func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || d.Name() == "PROVENANCE.md" {
+			return err
+		}
+		if !listed[filepath.ToSlash(p)] {
+			t.Errorf("%s ships under resources/zones but no zone manifest lists it, so nothing downloads it", p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Every model the client code names, by string literal or through its model tables, must either be embedded or be in a zone manifest, or it can never load.
+func TestEveryCodeReferencedModelIsEmbeddedOrInAZone(t *testing.T) {
+	known := map[string]bool{}
+	for _, fsys := range []embed.FS{embeddedModelsFS, embeddedWorldFS, embeddedMountsFS} {
+		err := fs.WalkDir(fsys, "assets/models", func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() && strings.HasSuffix(p, ".glb") {
+				known[strings.TrimPrefix(p, "assets/models/")] = true
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for f := range zoneOfModelFile() {
+		known[f] = true
+	}
+	knownBase := map[string]bool{}
+	for f := range known {
+		knownBase[path.Base(f)] = true
+	}
+
+	var dynamic []string
+	for _, et := range world.EnemyTypes {
+		dynamic = append(dynamic, enemyModelFile(et.ID))
+	}
+	for _, key := range outfitModelKeys {
+		if !isKnownOutfitKey(key) {
+			t.Errorf("outfit key %q is not drawable (isKnownOutfitKey)", key)
+		}
+		dynamic = append(dynamic, outfitModelFile(key))
+	}
+	for _, spec := range mountVisualSpecs {
+		if spec.fileName != "" {
+			dynamic = append(dynamic, "mounts/"+spec.fileName)
+		}
+	}
+	for _, kb := range kilnBossModels {
+		dynamic = append(dynamic, kb.file)
+	}
+	for _, f := range dynamic {
+		if !known[f] {
+			t.Errorf("model %s is used by the client but neither embedded nor in a zone manifest", f)
+		}
+	}
+
+	lit := regexp.MustCompile(`"([A-Za-z0-9_./-]+\.glb)"`)
+	sources, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	scenes, err := filepath.Glob("scenes/*.scene.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, src := range append(sources, scenes...) {
+		if strings.HasSuffix(src, "_test.go") {
+			continue
+		}
+		body, err := os.ReadFile(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range lit.FindAllStringSubmatch(string(body), -1) {
+			name := strings.TrimPrefix(m[1], "assets/models/")
+			if name == ".glb" {
+				continue // a suffix concatenated onto a computed name, covered by the tables above
+			}
+			if strings.HasPrefix(name, "aether.") {
+				continue // a GPU resource label ("aether.canopy.glb" in renderer.go's uploadGLB), not a model file name
+			}
+			checked++
+			if strings.Contains(name, "/") {
+				if !known[name] {
+					t.Errorf("%s names model %s, which is neither embedded nor in a zone manifest", src, m[1])
+				}
+			} else if !knownBase[name] {
+				t.Errorf("%s names model %s, which is neither embedded nor in a zone manifest", src, m[1])
+			}
+		}
+	}
+	if checked < 20 {
+		t.Fatalf("found only %d model literals; the scan pattern no longer matches how the client names models", checked)
+	}
+}
+
+// Each zone downloads asynchronously through ReadAsset, reports file and byte progress, reaches 100%, and serves its models afterwards.
+func TestZoneLoaderReachesFullProgressForEachZone(t *testing.T) {
+	store := newZoneAssetStore()
+	l := newZoneAssetLoader(store, lazyAssetZones())
+	reader := &diskZoneReader{}
+	notified := 0
+	l.listen(func() { notified++ })
+
+	// The first zone is requested before a reader exists (as the renderer requests the landscape zone before it attaches) and starts on attach; the loop below then finds it started but not yet delivered.
+	first := lazyAssetZones()[0].id
+	l.request(first)
+	if st := l.state(first); st.started || len(reader.urls) != 0 {
+		t.Fatalf("zone %s started before a reader was attached: %+v", first, st)
+	}
+	l.attach(reader.read)
+
+	for _, z := range lazyAssetZones() {
+		l.request(z.id)
+		st := l.state(z.id)
+		if !st.started || st.complete() || st.percent() != 0 || zoneProgressLabel(st) == "" {
+			t.Fatalf("zone %s right after request: %+v (label %q)", z.id, st, zoneProgressLabel(st))
+		}
+		gen := l.generation()
+		reader.flush()
+		st = l.state(z.id)
+		if !st.complete() || st.percent() != 100 || st.filesDone != len(z.files) || st.err != nil {
+			t.Fatalf("zone %s after its reads: %+v", z.id, st)
+		}
+		var want int64
+		for _, f := range z.files {
+			data, ok := store.get(f)
+			if !ok {
+				t.Fatalf("zone %s did not store %s", z.id, f)
+			}
+			want += int64(len(data))
+		}
+		if st.bytes != want || want == 0 {
+			t.Errorf("zone %s reports %d bytes, downloaded %d", z.id, st.bytes, want)
+		}
+		if l.generation() == gen {
+			t.Errorf("zone %s finished without bumping the loader generation", z.id)
+		}
+		if zoneProgressLabel(st) != "" {
+			t.Errorf("finished zone %s still shows %q", z.id, zoneProgressLabel(st))
+		}
+	}
+	if notified == 0 {
+		t.Error("the loader never notified its listeners")
+	}
+	urls := len(reader.urls)
+	l.request(zoneWorld)
+	l.request(zoneLobby)
+	if len(reader.urls) != urls {
+		t.Errorf("re-requesting finished zones fetched again: %v", reader.urls[urls:])
+	}
+	for _, u := range reader.urls {
+		if !strings.HasPrefix(u, "asset:zones/") {
+			t.Errorf("zone file fetched from %s, outside resources/zones", u)
+		}
+	}
+}
+
+// A zone file that cannot be fetched leaves the zone failed with an error naming the file, keeps the progress short of 100%, shows the error on screen, lets the loading screen through to the fallback looks, and recovers on retry.
+func TestZoneLoaderSurfacesMissingAsset(t *testing.T) {
+	store := newZoneAssetStore()
+	l := newZoneAssetLoader(store, lazyAssetZones())
+	missing := "zones/world/pets/pet_fox.glb"
+	reader := &diskZoneReader{missing: map[string]bool{missing: true}}
+	l.attach(reader.read)
+	l.request(zoneWorld)
+	reader.flush()
+
+	st := l.state(zoneWorld)
+	if st.err == nil || !errors.Is(st.err, core.ErrAssetNotFound) || !strings.Contains(st.err.Error(), "pets/pet_fox.glb") {
+		t.Fatalf("missing file not reported: %+v", st)
+	}
+	if st.complete() || st.percent() >= 100 || st.filesDone != st.filesTotal-1 {
+		t.Fatalf("failed zone reports %d/%d (%d%%), complete=%v", st.filesDone, st.filesTotal, st.percent(), st.complete())
+	}
+	label := zoneProgressLabel(st)
+	if !strings.Contains(label, "下载失败") || !strings.Contains(label, "pet_fox.glb") {
+		t.Errorf("banner line for the failure is %q", label)
+	}
+	if got := worldLoadingStageLabel(100, st); !strings.Contains(got, "下载失败") || !strings.Contains(got, "简化模型") {
+		t.Errorf("loading screen line for the failure is %q", got)
+	}
+
+	delete(reader.missing, missing)
+	before := len(reader.urls)
+	l.retry(zoneWorld)
+	if fetched := reader.urls[before:]; len(fetched) != 1 || fetched[0] != "asset:"+missing {
+		t.Fatalf("retry fetched %v, want only the missing file", fetched)
+	}
+	reader.flush()
+	if st := l.state(zoneWorld); !st.complete() || st.err != nil {
+		t.Fatalf("zone after retry: %+v", st)
+	}
+}
+
+// Until its zone arrives a lazy model reads as pending (so caches retry instead of remembering a miss); embedded models read at once and unknown models are not found.
+func TestReadModelAssetPendingUntilDownloaded(t *testing.T) {
+	saved := zoneAssets
+	t.Cleanup(func() { zoneAssets = saved })
+	zoneAssets = newZoneAssetStore()
+
+	outfit := outfitModelFile("royal")
+	if _, err := readModelAsset(outfit); !errors.Is(err, errZoneAssetPending) {
+		t.Fatalf("undownloaded outfit: err = %v, want errZoneAssetPending", err)
+	}
+	if !outfitModelPending("not-an-outfit") {
+		t.Error("an unknown outfit key draws royal, which is still downloading")
+	}
+	if _, err := loadEmbeddedGLBMesh(enemyModelFile(world.EnemyTypes[0].ID)); !errors.Is(err, errZoneAssetPending) {
+		t.Errorf("undownloaded enemy mesh: err = %v, want errZoneAssetPending", err)
+	}
+	if _, err := loadKilnBossCPU(0); !errors.Is(err, errZoneAssetPending) {
+		t.Errorf("undownloaded boss model: err = %v, want errZoneAssetPending", err)
+	}
+	if data, err := readModelAsset("glider.glb"); err != nil || len(data) == 0 {
+		t.Errorf("embedded model: %d bytes, err %v", len(data), err)
+	}
+	if _, err := readModelAsset("pets/no_such_pet.glb"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("unknown model: err = %v, want fs.ErrNotExist", err)
+	}
+
+	l := newZoneAssetLoader(zoneAssets, lazyAssetZones())
+	reader := &diskZoneReader{}
+	l.attach(reader.read)
+	l.request(zoneLobby)
+	reader.flush()
+	if data, err := readModelAsset(outfit); err != nil || len(data) == 0 {
+		t.Fatalf("downloaded outfit: %d bytes, err %v", len(data), err)
+	}
+	if outfitModelPending("royal") {
+		t.Error("royal still pending after the lobby zone downloaded")
+	}
+}
+
+// The world loading screen's bar waits for the world zone and its label shows the download, then falls back to the staged progress.
+func TestWorldLoadingBarFollowsTheWorldZone(t *testing.T) {
+	downloading := zoneLoadState{label: "野外怪物与伙伴", started: true, filesDone: 7, filesTotal: 29, bytes: 3 << 20}
+	if got := worldLoadingBarPercent(100, downloading, true); got != downloading.percent() {
+		t.Errorf("bar at staged 100%% while the zone is at %d%%: %d", downloading.percent(), got)
+	}
+	if got := worldLoadingBarPercent(100, downloading, false); got != 100 {
+		t.Errorf("bar without a renderer to download into: %d, want the staged 100", got)
+	}
+	if got := worldLoadingStageLabel(100, downloading); got != "正在下载野外怪物与伙伴 7/29 · 3.0 MB" {
+		t.Errorf("label while downloading: %q", got)
+	}
+	done := downloading
+	done.filesDone = done.filesTotal
+	if got := worldLoadingBarPercent(64, done, true); got != 64 {
+		t.Errorf("bar after the download: %d, want the staged 64", got)
+	}
+	if got := worldLoadingStageLabel(64, done); got != "同步任务 64%" {
+		t.Errorf("label after the download: %q", got)
 	}
 }

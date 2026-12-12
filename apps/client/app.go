@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -16,8 +17,8 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/sfx"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
-	"github.com/nsgo-dev/game/pkg/gameloop"
 	"github.com/nsgo-dev/game/pkg/dialogue"
+	"github.com/nsgo-dev/game/pkg/gameloop"
 	"github.com/nsgo-dev/game/pkg/input"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -36,16 +37,16 @@ const (
 )
 
 type appOptions struct {
-	wsURL         string
-	authURL       string // account API base URL override; empty derives it from the server address
-	authToken     string
-	room          string
-	name          string
-	classIdx      uint8
-	gender        uint8
-	appearance    *protocol.Appearance
-	lobbyCloseup  bool
-	fillBots      bool
+	wsURL           string
+	authURL         string // account API base URL override; empty derives it from the server address
+	authToken       string
+	room            string
+	name            string
+	classIdx        uint8
+	gender          uint8
+	appearance      *protocol.Appearance
+	lobbyCloseup    bool
+	fillBots        bool
 	startInHub      bool
 	showLobby       bool
 	startAtLauncher bool
@@ -58,6 +59,9 @@ type appOptions struct {
 	transport     netplay.Transport
 	serverPeer    netplay.PeerID
 }
+
+// maxTrackedQuests is how many non-main quests the HUD quest tracker lists beneath the Main Story line.
+const maxTrackedQuests = 5
 
 type trackedQuestRow struct {
 	cat      uint8
@@ -102,59 +106,64 @@ type hudViewModel struct {
 	targetMaxHP       int32
 	targetElement     uint8
 	targetDist        float32
-	addsLine          string
-	partyMembers      []partyMemberVM
-	feedLine          string
-	chatLine          string
-	chatItems         []chatLineItem
-	combatItems       []string
-	bannerLine        string
-	transferLine      string // non-empty while the server moves this player to another room
-	phaseBanner       string
-	noticeToast       string
-	questLine         string
-	mainQuestTitle    string
-	trackedQuests     [2]trackedQuestRow
-	trackedQuestCount int
-	readyQuestCount   int
-	npcPrompt         string
-	nearbyLootPrompt  string
-	nearbyLootCount   int
-	interactKind      uint8 // 0=none, 1=NPC Yarn dialogue, 2=Overworld Chest, 3=Portal, 4=Ground Loot, 5=Gather Node
-	interactIdx       int
-	interactNode      string
-	className         string
-	level             uint16
-	xp                uint32
-	nextXP            uint32
-	talentPoints      int
-	skillLabels       [protocol.AbilitySlots]string
-	selfHP            int32
-	selfMaxHP         int32
-	selfShield        int32
-	selfMana          int32
-	selfMaxMP         int32
-	selfStamina       float32
-	selfMaxStam       float32
-	selfEnergy        float32
-	selfGCD           float32
-	selfPotionCD      float32
-	selfThreatPct     uint8
-	inCombat          bool
-	hasAggro          bool
-	highThreatWarn    bool
-	comboStep         uint8
-	biomeName         string
-	compassLine       string
-	castSlot          uint8
-	castProg          float32
-	cooldowns         [protocol.AbilitySlots]float32
-	shielded          bool
-	cursed            bool
-	gliding           bool
-	mountedID         uint8
-	moveMode          uint8
-	altitude          float32
+	// Target-of-target: the player the current add/monster target is attacking (from the snapshot's ExtTagAddTargets), empty when it attacks nobody.
+	totName             string
+	totHP               int32
+	totMaxHP            int32
+	totSelf             bool
+	addsLine            string
+	partyMembers        []partyMemberVM
+	feedLine            string
+	chatLine            string
+	chatItems           []chatLineItem
+	combatItems         []string
+	bannerLine          string
+	transferLine        string // non-empty while the server moves this player to another room
+	phaseBanner         string
+	noticeToast         string
+	questLine           string
+	mainQuestTitle      string
+	trackedQuests       [maxTrackedQuests]trackedQuestRow
+	trackedQuestCount   int
+	readyQuestCount     int
+	npcPrompt           string
+	nearbyLootPrompt    string
+	nearbyLootCount     int
+	interactKind        uint8 // 0=none, 1=NPC Yarn dialogue, 2=Overworld Chest, 3=Portal, 4=Ground Loot, 5=Gather Node
+	interactIdx         int
+	interactNode        string
+	className           string
+	level               uint16
+	xp                  uint32
+	nextXP              uint32
+	talentPoints        int
+	skillLabels         [protocol.AbilitySlots]string
+	selfHP              int32
+	selfMaxHP           int32
+	selfShield          int32
+	selfMana            int32
+	selfMaxMP           int32
+	selfStamina         float32
+	selfMaxStam         float32
+	selfEnergy          float32
+	selfGCD             float32
+	selfPotionCD        float32
+	selfThreatPct       uint8
+	inCombat            bool
+	hasAggro            bool
+	highThreatWarn      bool
+	comboStep           uint8
+	biomeName           string
+	compassLine         string
+	castSlot            uint8
+	castProg            float32
+	cooldowns           [protocol.AbilitySlots]float32
+	shielded            bool
+	cursed              bool
+	gliding             bool
+	mountedID           uint8
+	moveMode            uint8
+	altitude            float32
 	playerBuffs         []protocol.BuffView
 	bossBuffs           []protocol.BuffView
 	activeSummonCount   int
@@ -198,9 +207,9 @@ type clientApp struct {
 	floatSig   *core.Signal[*floatingFrame]
 	gpuStatus  *core.Signal[string]
 
-	inLobby    *core.Signal[bool]
-	lobbyName  *core.Signal[string]
-	lobbyRoom  *core.Signal[string]
+	inLobby            *core.Signal[bool]
+	lobbyName          *core.Signal[string]
+	lobbyRoom          *core.Signal[string]
 	lobbyWS            *core.Signal[string]
 	lobbyClass         *core.Signal[uint8]
 	lobbyGender        *core.Signal[uint8]
@@ -227,80 +236,89 @@ type clientApp struct {
 	touchLookID    int
 	touchLookLast  core.Point
 
-	bagOpen         *core.Signal[bool]
-	charOpen        *core.Signal[bool]
-	charTab         *core.Signal[int]
-	forgeSlot       *core.Signal[int]
-	forgeSubTab     *core.Signal[int]
-	winStack        *base.WindowStack
-	charPanStartYaw float32
-	charOrbitYaw    float32
-	charZoom        float32
-	paperdoll       *paperdollRenderer
-	pipelineCache   *gpu.PipelineCache
-	bagTab           *core.Signal[int]
-	bagFilter        *core.Signal[int]
-	bagShowPouches   *core.Signal[bool]
-	selectedBagSlot  *core.Signal[int]
-	selectedBankSlot *core.Signal[int]
-	hoveredItem     *core.Signal[itemHoverTarget]
-	hoveredBuff     *core.Signal[buffHoverTarget]
-	tooltipHeight   *core.Signal[core.Points]
-	viewportSize    core.Size
-	questOpen       *core.Signal[bool]
-	questTab        *core.Signal[int]
-	questCatFilter  *core.Signal[int] // 0=全部, 1=主线, 2=支线, 3=日常, 4=周常, 5=世界
-	achVer          *core.Signal[int]
-	worldMapOpen    *core.Signal[bool]
-	skillOpen       *core.Signal[bool]
-	trainerOpen     *core.Signal[bool]
-	trainerTab      *core.Signal[int]
-	talentOpen      *core.Signal[bool]
-	shopOpen        *core.Signal[bool]
-	shopTab         *core.Signal[int]
-	shopSubMode     *core.Signal[int] // 0=Buy, 1=Sell Bag, 2=Buyback
-	shopCategory    *core.Signal[int] // 0=All, 1=Consumable, 2=Gear, 3=Gem
-	crystals        *core.Signal[int]
-	gachaVer        *core.Signal[int]
-	gachaMsg        *core.Signal[string]
-	meterOpen       *core.Signal[bool]
-	meterTab        *core.Signal[int]
-	socialOpen       *core.Signal[bool]
-	socialTab        *core.Signal[int]
-	socialVer        *core.Signal[int]
-	friendDraft      *core.Signal[string]
-	friendSubTab     *core.Signal[int]
-	friendOnlineOnly *core.Signal[bool]
-	selectedMail     *core.Signal[int] // MailView.ID of the selected letter, 0 = none
-	mailDeleteArm    confirmArm
-	mailDeleteArmVer *core.Signal[int]
-	charDeleteArm    confirmArm
-	charDeleteArmVer *core.Signal[int]
-	guildOpen        *core.Signal[bool]
-	guildTab         *core.Signal[int]
-	guildNameDraft   *core.Signal[string]
-	guildTagDraft    *core.Signal[string]
-	guildNoticeDraft *core.Signal[string]
-	partyOpen        *core.Signal[bool]
-	partyTab         *core.Signal[int]
-	auctionOpen     *core.Signal[bool]
-	auctionTab      *core.Signal[int] // 0=拍卖行, 1=货币账本, 2=玩家交易, 3=邮箱收发
-	auctionSubTab   *core.Signal[int] // 0=浏览拍品, 1=寄售上架
-	auctionCat      *core.Signal[string]
-	auctionQuery    *core.Signal[string]
-	auctionVer      *core.Signal[int]
-	auctionMsg      *core.Signal[string]
-	mailToDraft     *core.Signal[string]
-	mailGoldDraft   *core.Signal[int]
-	profOpen         *core.Signal[bool]
-	profTab          *core.Signal[int]  // 0=采集, 1=炼金, 2=锻造, 3=工程, 4=烹饪, 5=魔导制造
-	profGatherFilter *core.Signal[int]  // -1=全部, 0=采矿, 1=采药, 2=垂钓, 3=灵材
-	profCraftOnly    *core.Signal[bool] // true=仅显示当前材料与等级可制造配方
-	petOpen         *core.Signal[bool]
-	petTab          *core.Signal[int] // 0=战斗宠物, 1=猎人战兽, 2=战斗召唤
-	achOpen         *core.Signal[bool]
-	achTab          *core.Signal[int] // 0=成就总览, 1=称号管理, 2=大陆探索, 3=冒险统计
-	achCatFilter    *core.Signal[int] // 0=全部, 1..6=分类
+	bagOpen            *core.Signal[bool]
+	charOpen           *core.Signal[bool]
+	charTab            *core.Signal[int]
+	forgeSlot          *core.Signal[int]
+	forgeSubTab        *core.Signal[int]
+	winStack           *base.WindowStack
+	charPanStartYaw    float32
+	charOrbitYaw       float32
+	charZoom           float32
+	paperdoll          *paperdollRenderer
+	pipelineCache      *gpu.PipelineCache
+	bagTab             *core.Signal[int]
+	bagFilter          *core.Signal[int]
+	bagShowPouches     *core.Signal[bool]
+	selectedBagSlot    *core.Signal[int]
+	selectedBankSlot   *core.Signal[int]
+	hoveredItem        *core.Signal[itemHoverTarget]
+	hoveredBuff        *core.Signal[buffHoverTarget]
+	tooltipHeight      *core.Signal[core.Points]
+	viewportSize       core.Size
+	questOpen          *core.Signal[bool]
+	questTab           *core.Signal[int]
+	questCatFilter     *core.Signal[int] // 0=全部, 1=主线, 2=支线, 3=日常, 4=周常, 5=世界
+	achVer             *core.Signal[int]
+	worldMapOpen       *core.Signal[bool]
+	skillOpen          *core.Signal[bool]
+	trainerOpen        *core.Signal[bool]
+	trainerTab         *core.Signal[int]
+	talentOpen         *core.Signal[bool]
+	shopOpen           *core.Signal[bool]
+	shopTab            *core.Signal[int]
+	shopSubMode        *core.Signal[int] // 0=Buy, 1=Sell Bag, 2=Buyback
+	shopCategory       *core.Signal[int] // 0=All, 1=Consumable, 2=Gear, 3=Gem
+	crystals           *core.Signal[int]
+	gachaVer           *core.Signal[int]
+	gachaMsg           *core.Signal[string]
+	meterOpen          *core.Signal[bool]
+	meterTab           *core.Signal[int]
+	socialOpen         *core.Signal[bool]
+	socialTab          *core.Signal[int]
+	socialVer          *core.Signal[int]
+	friendDraft        *core.Signal[string]
+	friendSubTab       *core.Signal[int]
+	friendOnlineOnly   *core.Signal[bool]
+	reportTarget       *core.Signal[string]
+	selectedMail       *core.Signal[int] // MailView.ID of the selected letter, 0 = none
+	mailDeleteArm      confirmArm
+	mailDeleteArmVer   *core.Signal[int]
+	charDeleteArm      confirmArm
+	charDeleteArmVer   *core.Signal[int]
+	guildOpen          *core.Signal[bool]
+	guildTab           *core.Signal[int]
+	guildNameDraft     *core.Signal[string]
+	guildTagDraft      *core.Signal[string]
+	guildNoticeDraft   *core.Signal[string]
+	partyOpen          *core.Signal[bool]
+	partyTab           *core.Signal[int]
+	auctionOpen        *core.Signal[bool]
+	auctionTab         *core.Signal[int] // 0=拍卖行, 1=货币账本, 2=玩家交易, 3=邮箱收发
+	auctionSubTab      *core.Signal[int] // 0=浏览拍品, 1=寄售上架
+	auctionCat         *core.Signal[string]
+	auctionQuery       *core.Signal[string]
+	auctionFilter      *core.Signal[auctionFilter]
+	auctionVer         *core.Signal[int]
+	auctionMsg         *core.Signal[string]
+	mailToDraft        *core.Signal[string]
+	mailGoldDraft      *core.Signal[int]
+	mailAttachSlots    *core.Signal[[]int] // bag slots attached to the letter being composed (economy_tabs.go)
+	serverSec          *core.Signal[int64] // server clock in Unix seconds, ticking once a second for countdowns (servertime.go)
+	chatMuteUntil      time.Time           // server time the flood mute of the last ExtTagChatState ends (zero when not muted); chatInputHint counts it down
+	inspectSig         *core.Signal[*protocol.InspectResult]
+	help               *helpUI // in-game help panel (help_panel.go)
+	pad                *padUI  // controller device tracking, glyphs and panel focus navigation (gamepad_focus.go, glyphs.go)
+	lootRollSig        *core.Signal[*lootRollState]
+	profOpen           *core.Signal[bool]
+	profTab            *core.Signal[int]  // 0=采集, 1=炼金, 2=锻造, 3=工程, 4=烹饪, 5=魔导制造
+	profGatherFilter   *core.Signal[int]  // -1=全部, 0=采矿, 1=采药, 2=垂钓, 3=灵材
+	profCraftOnly      *core.Signal[bool] // true=仅显示当前材料与等级可制造配方
+	petOpen            *core.Signal[bool]
+	petTab             *core.Signal[int] // 0=战斗宠物, 1=猎人战兽, 2=战斗召唤
+	achOpen            *core.Signal[bool]
+	achTab             *core.Signal[int] // 0=成就总览, 1=称号管理, 2=大陆探索, 3=冒险统计
+	achCatFilter       *core.Signal[int] // 0=全部, 1..6=分类
 	eventOpen          *core.Signal[bool]
 	eventTab           *core.Signal[int] // 0=节日活动, 1=世界事件, 2=赛季活动
 	addonOpen          *core.Signal[bool]
@@ -326,37 +344,37 @@ type clientApp struct {
 	uiKeybinds         map[string]string
 	gearPresets        [2]gearLoadoutPreset
 	autoLootLastAt     time.Time
-	lfgOpen          *core.Signal[bool]
-	lfgTab           *core.Signal[int] // 0=地下城查找器, 1=团队查找器, 2=跨服组队, 3=副本进度
-	lfgSelected      *core.Signal[int] // -1 = Random Dungeon, 0..2 = Specific Wing
-	raidFinderTarget *core.Signal[int] // -1 = Random Raid Boss, 0..2 = Specific Raid Boss
-	xrealmCatFilter  *core.Signal[int] // 0=全部, 1=五人地下城, 2=史诗M+, 3=十人团本
-	lfgDifficulty    *core.Signal[uint8]
-	lfgKeyLevel      *core.Signal[uint8]
-	lfgRoleTank      *core.Signal[bool]
-	lfgRoleHeal      *core.Signal[bool]
-	lfgRoleDPS       *core.Signal[bool]
-	mountOpen        *core.Signal[bool]
-	walkMode         *core.Signal[bool]
-	autoRun          *core.Signal[bool]
-	teleportOpen     *core.Signal[bool]
-	mountSelected    *core.Signal[uint8]
-	victoryDismissed *core.Signal[bool]
-	settingsOpen    *core.Signal[bool]
-	settingsTab     *core.Signal[int]
-	setQuality      *core.Signal[string]
-	setShadows      *core.Signal[bool]
-	setShowVFX      *core.Signal[bool]
-	setShowPlates   *core.Signal[bool]
-	setShowDmg      *core.Signal[bool]
-	setFoliage      *core.Signal[bool]
-	setVSync        *core.Signal[bool]
-	setFPSCap       *core.Signal[int]
-	setVolMaster    *core.Signal[int]
-	setVolMusic     *core.Signal[int]
-	setVolSFX       *core.Signal[int]
-	setFPSFn        func(int)
-	mutedSig        *core.Signal[bool]
+	lfgOpen            *core.Signal[bool]
+	lfgTab             *core.Signal[int] // 0=地下城查找器, 1=团队查找器, 2=跨服组队, 3=副本进度
+	lfgSelected        *core.Signal[int] // -1 = Random Dungeon, 0..2 = Specific Wing
+	raidFinderTarget   *core.Signal[int] // -1 = Random Raid Boss, 0..2 = Specific Raid Boss
+	xrealmCatFilter    *core.Signal[int] // 0=全部, 1=五人地下城, 2=史诗M+, 3=十人团本
+	lfgDifficulty      *core.Signal[uint8]
+	lfgKeyLevel        *core.Signal[uint8]
+	lfgRoleTank        *core.Signal[bool]
+	lfgRoleHeal        *core.Signal[bool]
+	lfgRoleDPS         *core.Signal[bool]
+	mountOpen          *core.Signal[bool]
+	walkMode           *core.Signal[bool]
+	autoRun            *core.Signal[bool]
+	teleportOpen       *core.Signal[bool]
+	mountSelected      *core.Signal[uint8]
+	victoryDismissed   *core.Signal[bool]
+	settingsOpen       *core.Signal[bool]
+	settingsTab        *core.Signal[int]
+	setQuality         *core.Signal[string]
+	setShadows         *core.Signal[bool]
+	setShowVFX         *core.Signal[bool]
+	setShowPlates      *core.Signal[bool]
+	setShowDmg         *core.Signal[bool]
+	setFoliage         *core.Signal[bool]
+	setVSync           *core.Signal[bool]
+	setFPSCap          *core.Signal[int]
+	setVolMaster       *core.Signal[int]
+	setVolMusic        *core.Signal[int]
+	setVolSFX          *core.Signal[int]
+	setFPSFn           func(int)
+	mutedSig           *core.Signal[bool]
 
 	weather         *weatherSystem
 	weatherAutoSig  *core.Signal[bool]
@@ -376,19 +394,19 @@ type clientApp struct {
 	loadingToHub      bool
 	loadingTick       int
 
-	guildContrib  int
-	gacha         gachaState
-	localSysChat  []chatLineItem
-	achKills      int
-	achBossKills  int
-	achGlideSec   float32
-	achPulls      int
-	achDonated    bool
-	achNotified   map[string]bool
-	prevVictory       bool
-	pendingRestart    bool
-	reconnect         reconnectState
-	connLostBanner    string
+	guildContrib   int
+	gacha          gachaState
+	localSysChat   []chatLineItem
+	achKills       int
+	achBossKills   int
+	achGlideSec    float32
+	achPulls       int
+	achDonated     bool
+	achNotified    map[string]bool
+	prevVictory    bool
+	pendingRestart bool
+	reconnect      reconnectState
+	connLostBanner string
 	// Server-directed room transfers (PvP match, LFG group, party invite): last followed transfer Seq, and the room to fall back to if the move is refused.
 	lastTransferSeq uint32
 	transferFrom    string
@@ -404,7 +422,7 @@ type clientApp struct {
 	mapDragMoved bool
 	mapDragStart core.Point
 	mapLastMouse core.Point
-	lastRegionID  int
+	lastRegionID int
 
 	dlgRunner   *dialogue.Runner
 	dlgState    *core.Signal[*dialogueViewState]
@@ -415,19 +433,26 @@ type clientApp struct {
 	chatDraft    *core.Signal[string]
 	chatTab      *core.Signal[int]    // 0=综合, 1=小队, 2=战斗
 	hoveredSkill *core.Signal[int]    // -1=none, 0..5=skill, 6=HP potion, 7=MP potion
-	hoveredDock  *core.Signal[string] // hover tooltip text for WoW bottom-right micro-menu / bag bar
+	hoveredDock  *core.Signal[string] // hover tooltip text for the bottom-right micro-menu / bag bar
+	locale       *core.Signal[string] // current UI locale (locale.go), zh-CN by default
+
+	prefs         *prefsState                        // persisted player settings (ui_config_settings.go)
+	heldLatches   map[string]*bool                   // toggle-mode state of held-key actions (accessibility.go)
+	rebindNotice  *core.Signal[string]               // result of the last key rebind, shown in the settings panel
+	reconnectView *core.Signal[reconnectOverlayView] // full-screen reconnect overlay (reconnect.go)
+	uiSounds      uiSoundState                       // UI cue edge tracking (ui_sounds.go)
 
 	cancelLocal context.CancelFunc
 	localDone   chan error
 	startedAt   time.Time
 
-	camYaw          float32
-	camPitch        float32
-	camDist         float32
-	dragging        bool
-	dragMoved       bool
-	dragStart       core.Point
-	lastMouse       core.Point
+	camYaw            float32
+	camPitch          float32
+	camDist           float32
+	dragging          bool
+	dragMoved         bool
+	dragStart         core.Point
+	lastMouse         core.Point
 	shakeUntil        time.Time
 	shakeMag          float32
 	bossHitFlashUntil time.Time
@@ -437,23 +462,23 @@ type clientApp struct {
 	noticeToastUntil  time.Time // when the notice toast hides
 	lastKnownLevel    uint16
 	allyTarget        netplay.PeerID
-	pendingCastSlot uint8
-	pendingUseHP    bool
-	pendingUseMP    bool
+	pendingCastSlot   uint8
+	pendingUseHP      bool
+	pendingUseMP      bool
 
-	lastHeroX      float32
-	lastHeroZ      float32
-	hasLastHeroPos bool
-	lastSnap       protocol.Snapshot
-	hasSnap        bool
-	lastProfile    protocol.ProfileUpdate
-	hasLastProfile bool
-	bagBySlot      [48]protocol.BagItemView
-	bankBySlot     [48]protocol.BagItemView
-	cachedGearVis  uint16
-	hasCachedGear  bool
-	lastHUD        hudViewModel
-	hasLastHUD     bool
+	lastHeroX         float32
+	lastHeroZ         float32
+	hasLastHeroPos    bool
+	lastSnap          protocol.Snapshot
+	hasSnap           bool
+	lastProfile       protocol.ProfileUpdate
+	hasLastProfile    bool
+	bagBySlot         [48]protocol.BagItemView
+	bankBySlot        [48]protocol.BagItemView
+	cachedGearVis     uint16
+	hasCachedGear     bool
+	lastHUD           hudViewModel
+	hasLastHUD        bool
 	lastMinimap       minimapSnapshot
 	hasLastMinimap    bool
 	lastMinimapPushAt time.Time
@@ -462,38 +487,40 @@ type clientApp struct {
 	lastFloatPushAt   time.Time
 	lastFloatPetSig   uint64
 	lastWorldFrameAt  time.Time
-	wingCursor     uint8
-	hasWingCursor bool
-	seenEventID   uint32
-	lastBGMZone   int
-	vfx           []activeVFX
-	floats        []floatingCombatText
-	combatFeed    []string
+	wingCursor        uint8
+	hasWingCursor     bool
+	seenEventID       uint32
+	combatUI          combatUIState
+	lastBGMZone       int
+	vfx               []activeVFX
+	floats            []floatingCombatText
+	combatFeed        []string
 	// Per-frame HUD build caches (eliminating repeated fmt.Sprintf, chat & quest rebuilds at 60Hz).
-	cachedSkillLabels [3][protocol.AbilitySlots]string
-	hasSkillLabels    bool
-	profileVer        uint64
-	cachedQuestVer    uint64
-	cachedMainQuest   string
-	cachedQuestLine   string
-	cachedTrackedQ    [2]trackedQuestRow
-	cachedTrackedCnt  int
-	cachedReadyQCnt   int
-	localChatVer      uint64
-	cachedChatKey     uint64
-	cachedChatLine    string
-	cachedChatItems   []chatLineItem
-	combatFeedVer     uint64
-	cachedFeedVer     uint64
-	cachedFeedLine    string
-	cachedFeedItems   []string
-	cachedSessChatVer   uint64
-	interpSnap          protocol.Snapshot
-	minimapScratch      minimapSnapshot
-	platesScratch       []worldPlate
-	hudPartyScratch     []partyMemberVM
-	hudBuffsScratch     []protocol.BuffView
-	hudBossBuffsScratch []protocol.BuffView
+	cachedSkillLabels    [3][protocol.AbilitySlots]string
+	hasSkillLabels       bool
+	profileVer           uint64
+	cachedQuestVer       uint64
+	cachedQuestKey       string // the quest log control the cached quest line names (inputHint)
+	cachedMainQuest      string
+	cachedQuestLine      string
+	cachedTrackedQ       [maxTrackedQuests]trackedQuestRow
+	cachedTrackedCnt     int
+	cachedReadyQCnt      int
+	localChatVer         uint64
+	cachedChatKey        uint64
+	cachedChatLine       string
+	cachedChatItems      []chatLineItem
+	combatFeedVer        uint64
+	cachedFeedVer        uint64
+	cachedFeedLine       string
+	cachedFeedItems      []string
+	cachedSessChatVer    uint64
+	interpSnap           protocol.Snapshot
+	minimapScratch       minimapSnapshot
+	platesScratch        []worldPlate
+	hudPartyScratch      []partyMemberVM
+	hudBuffsScratch      []protocol.BuffView
+	hudBossBuffsScratch  []protocol.BuffView
 	cachedCompassKey     [5]int32
 	cachedCompassHeading string
 	cachedCompassPinDir  string
@@ -511,6 +538,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 	if err != nil {
 		panic(fmt.Errorf("load embedded game data: %w", err))
 	}
+	registerDataLocale(bundle)
 
 	actions := input.NewActions()
 	// Movement binds both physical KeyCode (immune to IME/layout shifts) and logical Key (for headless tests & arrows). Every default key maps to exactly one action (see fixedKeybinds / rebindableKeybinds).
@@ -567,13 +595,13 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 			selfStamina: 100,
 			selfMaxStam: 100,
 		}),
-		minimap:         core.NewSignal(cx, &minimapSnapshot{}),
-		profileSig:      core.NewSignal(cx, &protocol.ProfileUpdate{Level: 1, NextXP: 150, WaypointMask: 1}),
-		floatSig:        core.NewSignal(cx, &floatingFrame{}),
-		gpuStatus:       core.NewSignal(cx, ""),
-		inLobby:         core.NewSignal(cx, opts.showLobby),
-		lobbyName:       core.NewSignal(cx, startName),
-		lobbyRoom:       core.NewSignal(cx, opts.room),
+		minimap:            core.NewSignal(cx, &minimapSnapshot{}),
+		profileSig:         core.NewSignal(cx, &protocol.ProfileUpdate{Level: 1, NextXP: 150, WaypointMask: 1}),
+		floatSig:           core.NewSignal(cx, &floatingFrame{}),
+		gpuStatus:          core.NewSignal(cx, ""),
+		inLobby:            core.NewSignal(cx, opts.showLobby),
+		lobbyName:          core.NewSignal(cx, startName),
+		lobbyRoom:          core.NewSignal(cx, opts.room),
 		lobbyWS:            core.NewSignal(cx, opts.wsURL),
 		lobbyClass:         core.NewSignal(cx, startClass),
 		lobbyGender:        core.NewSignal(cx, startGender),
@@ -592,73 +620,79 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		touchShields:       core.NewSignalFunc[[]core.Bounds](cx, nil, equalBounds),
 		touchLookID:        -1,
 		lobbyOrbitYaw:      0.16,
-		bagOpen:         core.NewSignal(cx, false),
-		charOpen:        core.NewSignal(cx, false),
-		charTab:         core.NewSignal(cx, 0),
-		forgeSlot:       core.NewSignal(cx, 0),
-		forgeSubTab:     core.NewSignal(cx, 0),
-		charZoom:        charDefaultZm,
-		bagTab:           core.NewSignal(cx, 0),
-		bagFilter:        core.NewSignal(cx, 0),
-		bagShowPouches:   core.NewSignal(cx, false),
-		selectedBagSlot:  core.NewSignal(cx, 0),
-		selectedBankSlot: core.NewSignal(cx, 0),
-		hoveredItem:     core.NewSignal(cx, itemHoverTarget{}),
-		hoveredBuff:     core.NewSignal(cx, buffHoverTarget{}),
-		tooltipHeight:   core.NewSignal(cx, core.Points(160)),
-		viewportSize:    core.Size{Width: windowWidth, Height: windowHeight},
-		questOpen:       core.NewSignal(cx, false),
-		questTab:        core.NewSignal(cx, 0),
-		questCatFilter:  core.NewSignal(cx, 0),
-		achVer:          core.NewSignal(cx, 0),
-		worldMapOpen:    core.NewSignal(cx, false),
-		skillOpen:       core.NewSignal(cx, false),
-		trainerOpen:     core.NewSignal(cx, false),
-		trainerTab:      core.NewSignal(cx, 0),
-		talentOpen:      core.NewSignal(cx, false),
-		shopOpen:        core.NewSignal(cx, false),
-		shopTab:         core.NewSignal(cx, 0),
-		shopSubMode:     core.NewSignal(cx, 0),
-		shopCategory:    core.NewSignal(cx, 0),
-		crystals:        core.NewSignal(cx, 0), // the server's Economy view sets the real balance
-		gachaVer:       core.NewSignal(cx, 0),
-		gachaMsg:        core.NewSignal(cx, ""),
-		meterOpen:       core.NewSignal(cx, false),
-		meterTab:        core.NewSignal(cx, 0),
-		socialOpen:       core.NewSignal(cx, false),
-		socialTab:        core.NewSignal(cx, 0),
-		socialVer:        core.NewSignal(cx, 0),
-		friendDraft:      core.NewSignal(cx, ""),
-		friendSubTab:     core.NewSignal(cx, 0),
-		friendOnlineOnly: core.NewSignal(cx, false),
-		selectedMail:     core.NewSignal(cx, 0),
-		mailDeleteArmVer: core.NewSignal(cx, 0),
-		charDeleteArmVer: core.NewSignal(cx, 0),
-		guildOpen:       core.NewSignal(cx, false),
-		guildTab:         core.NewSignal(cx, 0),
-		guildNameDraft:   core.NewSignal(cx, ""),
-		guildTagDraft:    core.NewSignal(cx, ""),
-		guildNoticeDraft: core.NewSignal(cx, ""),
-		partyOpen:        core.NewSignal(cx, false),
-		partyTab:         core.NewSignal(cx, 0),
-		auctionOpen:     core.NewSignal(cx, false),
-		auctionTab:      core.NewSignal(cx, 0),
-		auctionSubTab:   core.NewSignal(cx, 0),
-		auctionCat:      core.NewSignal(cx, "全部"),
-		auctionQuery:    core.NewSignal(cx, ""),
-		auctionVer:      core.NewSignal(cx, 0),
-		auctionMsg:      core.NewSignal(cx, ""),
-		mailToDraft:     core.NewSignal(cx, ""),
-		mailGoldDraft:   core.NewSignal(cx, 50),
-		profOpen:         core.NewSignal(cx, false),
-		profTab:          core.NewSignal(cx, 0),
-		profGatherFilter: core.NewSignal(cx, -1),
-		profCraftOnly:    core.NewSignal(cx, false),
-		petOpen:         core.NewSignal(cx, false),
-		petTab:          core.NewSignal(cx, 0),
-		achOpen:         core.NewSignal(cx, false),
-		achTab:          core.NewSignal(cx, 0),
-		achCatFilter:    core.NewSignal(cx, 0),
+		bagOpen:            core.NewSignal(cx, false),
+		charOpen:           core.NewSignal(cx, false),
+		charTab:            core.NewSignal(cx, 0),
+		forgeSlot:          core.NewSignal(cx, 0),
+		forgeSubTab:        core.NewSignal(cx, 0),
+		charZoom:           charDefaultZm,
+		bagTab:             core.NewSignal(cx, 0),
+		bagFilter:          core.NewSignal(cx, 0),
+		bagShowPouches:     core.NewSignal(cx, false),
+		selectedBagSlot:    core.NewSignal(cx, 0),
+		selectedBankSlot:   core.NewSignal(cx, 0),
+		hoveredItem:        core.NewSignal(cx, itemHoverTarget{}),
+		hoveredBuff:        core.NewSignal(cx, buffHoverTarget{}),
+		tooltipHeight:      core.NewSignal(cx, core.Points(160)),
+		viewportSize:       core.Size{Width: windowWidth, Height: windowHeight},
+		questOpen:          core.NewSignal(cx, false),
+		questTab:           core.NewSignal(cx, 0),
+		questCatFilter:     core.NewSignal(cx, 0),
+		achVer:             core.NewSignal(cx, 0),
+		worldMapOpen:       core.NewSignal(cx, false),
+		skillOpen:          core.NewSignal(cx, false),
+		trainerOpen:        core.NewSignal(cx, false),
+		trainerTab:         core.NewSignal(cx, 0),
+		talentOpen:         core.NewSignal(cx, false),
+		shopOpen:           core.NewSignal(cx, false),
+		shopTab:            core.NewSignal(cx, 0),
+		shopSubMode:        core.NewSignal(cx, 0),
+		shopCategory:       core.NewSignal(cx, 0),
+		crystals:           core.NewSignal(cx, 0), // the server's Economy view sets the real balance
+		gachaVer:           core.NewSignal(cx, 0),
+		gachaMsg:           core.NewSignal(cx, ""),
+		meterOpen:          core.NewSignal(cx, false),
+		meterTab:           core.NewSignal(cx, 0),
+		socialOpen:         core.NewSignal(cx, false),
+		socialTab:          core.NewSignal(cx, 0),
+		socialVer:          core.NewSignal(cx, 0),
+		friendDraft:        core.NewSignal(cx, ""),
+		friendSubTab:       core.NewSignal(cx, 0),
+		friendOnlineOnly:   core.NewSignal(cx, false),
+		reportTarget:       core.NewSignal(cx, ""),
+		selectedMail:       core.NewSignal(cx, 0),
+		mailDeleteArmVer:   core.NewSignal(cx, 0),
+		charDeleteArmVer:   core.NewSignal(cx, 0),
+		guildOpen:          core.NewSignal(cx, false),
+		guildTab:           core.NewSignal(cx, 0),
+		guildNameDraft:     core.NewSignal(cx, ""),
+		guildTagDraft:      core.NewSignal(cx, ""),
+		guildNoticeDraft:   core.NewSignal(cx, ""),
+		partyOpen:          core.NewSignal(cx, false),
+		partyTab:           core.NewSignal(cx, 0),
+		auctionOpen:        core.NewSignal(cx, false),
+		auctionTab:         core.NewSignal(cx, 0),
+		auctionSubTab:      core.NewSignal(cx, 0),
+		auctionCat:         core.NewSignal(cx, "全部"),
+		auctionQuery:       core.NewSignal(cx, ""),
+		auctionFilter:      core.NewSignal(cx, auctionFilter{Rarity: protocol.AuctionRarityAny}),
+		auctionVer:         core.NewSignal(cx, 0),
+		auctionMsg:         core.NewSignal(cx, ""),
+		mailToDraft:        core.NewSignal(cx, ""),
+		mailGoldDraft:      core.NewSignal(cx, 50),
+		mailAttachSlots:    core.NewSignalFunc[[]int](cx, nil, slices.Equal[[]int]),
+		serverSec:          core.NewSignal(cx, time.Now().Unix()),
+		inspectSig:         core.NewSignal[*protocol.InspectResult](cx, nil),
+		lootRollSig:        core.NewSignal[*lootRollState](cx, nil),
+		profOpen:           core.NewSignal(cx, false),
+		profTab:            core.NewSignal(cx, 0),
+		profGatherFilter:   core.NewSignal(cx, -1),
+		profCraftOnly:      core.NewSignal(cx, false),
+		petOpen:            core.NewSignal(cx, false),
+		petTab:             core.NewSignal(cx, 0),
+		achOpen:            core.NewSignal(cx, false),
+		achTab:             core.NewSignal(cx, 0),
+		achCatFilter:       core.NewSignal(cx, 0),
 		eventOpen:          core.NewSignal(cx, false),
 		eventTab:           core.NewSignal(cx, 0),
 		addonOpen:          core.NewSignal(cx, false),
@@ -680,35 +714,35 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		minimapFilterOpen:  core.NewSignal(cx, false),
 		actionBarPage:      core.NewSignal(cx, 0),
 		actionBarLocked:    core.NewSignal(cx, false),
-		lfgOpen:          core.NewSignal(cx, false),
-		lfgTab:           core.NewSignal(cx, 0),
-		lfgSelected:      core.NewSignal(cx, lfgSelectRandom),
-		raidFinderTarget: core.NewSignal(cx, lfgSelectRandom),
-		xrealmCatFilter:  core.NewSignal(cx, 0),
-		lfgDifficulty:    core.NewSignal(cx, uint8(0)),
-		lfgKeyLevel:      core.NewSignal(cx, progression.MinKeystoneLevel),
-		lfgRoleTank:      core.NewSignal(cx, true),
-		lfgRoleHeal:      core.NewSignal(cx, false),
-		lfgRoleDPS:       core.NewSignal(cx, true),
-		mountOpen:        core.NewSignal(cx, false),
-		walkMode:         core.NewSignal(cx, false),
-		autoRun:          core.NewSignal(cx, false),
-		teleportOpen:     core.NewSignal(cx, false),
-		mountSelected:    core.NewSignal(cx, uint8(1)),
-		victoryDismissed: core.NewSignal(cx, false),
-		settingsOpen:    core.NewSignal(cx, false),
-		settingsTab:     core.NewSignal(cx, 0),
-		setQuality:      core.NewSignal(cx, "high"),
-		setShadows:      core.NewSignal(cx, true),
-		setShowVFX:      core.NewSignal(cx, true),
-		setShowPlates:   core.NewSignal(cx, true),
-		setShowDmg:      core.NewSignal(cx, true),
-		setFoliage:      core.NewSignal(cx, true),
-		setVSync:        core.NewSignal(cx, true),
-		setFPSCap:       core.NewSignal(cx, 60),
-		setVolMaster:    core.NewSignal(cx, 80),
-		setVolMusic:     core.NewSignal(cx, 60),
-		setVolSFX:       core.NewSignal(cx, 70),
+		lfgOpen:            core.NewSignal(cx, false),
+		lfgTab:             core.NewSignal(cx, 0),
+		lfgSelected:        core.NewSignal(cx, lfgSelectRandom),
+		raidFinderTarget:   core.NewSignal(cx, lfgSelectRandom),
+		xrealmCatFilter:    core.NewSignal(cx, 0),
+		lfgDifficulty:      core.NewSignal(cx, uint8(0)),
+		lfgKeyLevel:        core.NewSignal(cx, progression.MinKeystoneLevel),
+		lfgRoleTank:        core.NewSignal(cx, true),
+		lfgRoleHeal:        core.NewSignal(cx, false),
+		lfgRoleDPS:         core.NewSignal(cx, true),
+		mountOpen:          core.NewSignal(cx, false),
+		walkMode:           core.NewSignal(cx, false),
+		autoRun:            core.NewSignal(cx, false),
+		teleportOpen:       core.NewSignal(cx, false),
+		mountSelected:      core.NewSignal(cx, uint8(1)),
+		victoryDismissed:   core.NewSignal(cx, false),
+		settingsOpen:       core.NewSignal(cx, false),
+		settingsTab:        core.NewSignal(cx, 0),
+		setQuality:         core.NewSignal(cx, "high"),
+		setShadows:         core.NewSignal(cx, true),
+		setShowVFX:         core.NewSignal(cx, true),
+		setShowPlates:      core.NewSignal(cx, true),
+		setShowDmg:         core.NewSignal(cx, true),
+		setFoliage:         core.NewSignal(cx, true),
+		setVSync:           core.NewSignal(cx, true),
+		setFPSCap:          core.NewSignal(cx, 60),
+		setVolMaster:       core.NewSignal(cx, 80),
+		setVolMusic:        core.NewSignal(cx, 60),
+		setVolSFX:          core.NewSignal(cx, 70),
 		setFPSFn: func(fps int) {
 			if fps < 30 {
 				fps = 30
@@ -732,26 +766,33 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		bagFilterCat:      core.NewSignal(cx, 0),
 		gacha:             gachaState{},
 		achNotified:       make(map[string]bool),
-		mapZoom:         core.NewSignal(cx, float32(1.0)),
-		mapPanX:         core.NewSignal(cx, float32(0)),
-		mapPanY:         core.NewSignal(cx, float32(0)),
-		mapPinActive:    core.NewSignal(cx, false),
-		mapPinX:         core.NewSignal(cx, float32(0)),
-		mapPinZ:         core.NewSignal(cx, float32(0)),
-		lastRegionID:     -1,
-		dlgState:        core.NewSignal(cx, &dialogueViewState{}),
-		dlgAutoPlay:     core.NewSignal(cx, false),
-		chatOpen:        core.NewSignal(cx, false),
-		chatDraft:       core.NewSignal(cx, ""),
-		chatTab:         core.NewSignal(cx, 0),
-		hoveredSkill:    core.NewSignal(cx, -1),
-		hoveredDock:     core.NewSignal(cx, ""),
-		startedAt:       time.Now(),
-		camPitch:        cameraPitch,
-		camDist:         cameraDistance,
-		lastBGMZone:     -1,
+		mapZoom:           core.NewSignal(cx, float32(1.0)),
+		mapPanX:           core.NewSignal(cx, float32(0)),
+		mapPanY:           core.NewSignal(cx, float32(0)),
+		mapPinActive:      core.NewSignal(cx, false),
+		mapPinX:           core.NewSignal(cx, float32(0)),
+		mapPinZ:           core.NewSignal(cx, float32(0)),
+		lastRegionID:      -1,
+		dlgState:          core.NewSignal(cx, &dialogueViewState{}),
+		dlgAutoPlay:       core.NewSignal(cx, false),
+		chatOpen:          core.NewSignal(cx, false),
+		chatDraft:         core.NewSignal(cx, ""),
+		chatTab:           core.NewSignal(cx, 0),
+		hoveredSkill:      core.NewSignal(cx, -1),
+		hoveredDock:       core.NewSignal(cx, ""),
+		locale:            newLocaleSignal(cx),
+		prefs:             newPrefsState(cx),
+		rebindNotice:      core.NewSignal(cx, ""),
+		reconnectView:     core.NewSignal(cx, reconnectOverlayView{}),
+		startedAt:         time.Now(),
+		camPitch:          cameraPitch,
+		camDist:           cameraDistance,
+		lastBGMZone:       -1,
 	}
 
+	app.combatUI = newCombatUIState(cx)
+	app.help = newHelpUI(cx)
+	app.pad = newPadUI(cx)
 	app.acct = newAccountState(cx, opts.authURL)
 	// The lobby remembers the last server address and account; an explicit -ws (or a test transport) wins, and -quick never picks up a stored remote address.
 	if opts.showLobby && opts.wsURL == "" && opts.transport == nil {
@@ -880,7 +921,7 @@ const noticeToastDuration = 4 * time.Second
 
 // showServerNotice surfaces a server ProfileUpdate notice: translated into system chat and a short HUD toast.
 func (a *clientApp) showServerNotice(raw string, now time.Time) {
-	text := zhNotice(raw)
+	text := noticeText(raw)
 	if text == "" {
 		return
 	}
@@ -922,6 +963,7 @@ func (a *clientApp) closeAllModals() {
 	a.talentOpen.Set(false)
 	a.shopOpen.Set(false)
 	a.meterOpen.Set(false)
+	a.combatUI.logOpen.Set(false)
 	a.socialOpen.Set(false)
 	a.guildOpen.Set(false)
 	a.partyOpen.Set(false)
@@ -939,14 +981,51 @@ func (a *clientApp) closeAllModals() {
 	a.mountOpen.Set(false)
 	a.teleportOpen.Set(false)
 	a.settingsOpen.Set(false)
+	a.help.open.Set(false)
+	a.pad.menuOpen.Set(false)
+	a.inspectSig.Set(nil)
 	a.weatherMenuOpen.Set(false)
 	a.hoveredItem.Set(itemHoverTarget{})
 	a.hoveredBuff.Set(buffHoverTarget{})
 	a.dlgState.Set(&dialogueViewState{open: false})
 }
 
+// handleCancel is Esc (and the controller's B in a panel): it declines a pending ready check, else closes the topmost panel or prompt (dismissTopPanel), else opens settings when openSettings is set.
+func (a *clientApp) handleCancel(openSettings bool) {
+	if q := a.activeQueue(); q != nil && q.State == protocol.QueueStateReady {
+		a.sendQueueAction(protocol.QueueActDecline)
+	} else if !a.dismissTopPanel() && openSettings {
+		a.settingsOpen.Set(true)
+	}
+	a.focusWorldRoot()
+}
+
+// dismissTopPanel closes the topmost panel or prompt: the inspect sheet, an NPC dialogue, the highest floating window, any other open modal (the world map), then the party loot roll window; it reports whether something closed.
+func (a *clientApp) dismissTopPanel() bool {
+	if a.inspectSig.Get() != nil {
+		a.inspectSig.Set(nil)
+		return true
+	}
+	if st := a.dlgState.Get(); st != nil && st.open {
+		a.dlgState.Set(&dialogueViewState{open: false})
+		return true
+	}
+	if a.winStack.CloseTop() {
+		return true
+	}
+	if a.anyModalOpen() {
+		a.closeAllModals()
+		return true
+	}
+	if a.lootRollPanelVisible() {
+		a.dismissLootRolls()
+		return true
+	}
+	return false
+}
+
 func (a *clientApp) anyModalOpen() bool {
-	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.petOpen.Get() || a.achOpen.Get() || a.eventOpen.Get() || a.addonOpen.Get() || a.opsOpen.Get() || a.realmOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() {
+	if a.bagOpen.Get() || a.charOpen.Get() || a.questOpen.Get() || a.worldMapOpen.Get() || a.skillOpen.Get() || a.trainerOpen.Get() || a.talentOpen.Get() || a.shopOpen.Get() || a.meterOpen.Get() || a.combatUI.logOpen.Get() || a.socialOpen.Get() || a.guildOpen.Get() || a.partyOpen.Get() || a.auctionOpen.Get() || a.profOpen.Get() || a.petOpen.Get() || a.achOpen.Get() || a.eventOpen.Get() || a.addonOpen.Get() || a.opsOpen.Get() || a.realmOpen.Get() || a.lfgOpen.Get() || a.mountOpen.Get() || a.settingsOpen.Get() || a.help.open.Get() || a.pad.menuOpen.Get() || a.inspectSig.Get() != nil {
 		return true
 	}
 	if st := a.dlgState.Get(); st != nil && st.open {
@@ -1096,7 +1175,9 @@ func (a *clientApp) onRootKeyDown(ev core.KeyEvent) bool {
 func (a *clientApp) step() {
 	a.drainAccountResults()
 	a.actions.Step()
+	a.stepUISounds()
 	a.stepInputDevices(time.Second / sim.DefaultTickRate)
+	a.stepGamepadNav()
 	if !a.inLobby.Get() && a.session == nil && a.reconnect.active {
 		a.stepReconnect(time.Now())
 		return
@@ -1130,16 +1211,7 @@ func (a *clientApp) step() {
 	}
 
 	if a.actions.JustPressed("cancel") {
-		if q := a.activeQueue(); q != nil && q.State == protocol.QueueStateReady {
-			a.sendQueueAction(protocol.QueueActDecline)
-		} else if !a.winStack.CloseTop() {
-			if a.anyModalOpen() {
-				a.closeAllModals()
-			} else {
-				a.settingsOpen.Set(true)
-			}
-		}
-		a.focusWorldRoot()
+		a.handleCancel(true)
 	}
 
 	if a.actions.JustPressed("chat") {
@@ -1208,13 +1280,14 @@ func (a *clientApp) step() {
 	if a.actions.Pressed("jump") || a.actions.JustPressed("jump") {
 		flags |= protocol.InputFlagJump
 	}
-	if a.actions.Pressed("dash") || a.actions.JustPressed("dash") {
+	// Shift (dash, then sprint while held) and descend are the held keys; the toggle-held-keys accessibility option latches them per press.
+	if a.heldAction("dash") {
 		flags |= protocol.InputFlagDash
 	}
 	if a.walkMode.Get() {
 		flags |= protocol.InputFlagWalk
 	}
-	if a.actions.Pressed("descend") {
+	if a.heldAction("descend") {
 		flags |= protocol.InputFlagDescend
 	}
 	if a.actions.JustPressed("use_hp") || a.pendingUseHP {
@@ -1265,6 +1338,14 @@ func (a *clientApp) step() {
 		open := !a.meterOpen.Get()
 		a.closeAllModals()
 		a.meterOpen.Set(open)
+	}
+	if a.actions.JustPressed("combat_log") {
+		open := !a.combatUI.logOpen.Get()
+		a.closeAllModals()
+		a.combatUI.logOpen.Set(open)
+	}
+	if a.actions.JustPressed("focus") {
+		a.toggleFocus(time.Now())
 	}
 	if a.actions.JustPressed("social") {
 		open := !a.socialOpen.Get()
@@ -1320,6 +1401,11 @@ func (a *clientApp) step() {
 		open := !a.realmOpen.Get()
 		a.closeAllModals()
 		a.realmOpen.Set(open)
+	}
+	if a.actions.JustPressed("help") {
+		open := !a.help.open.Get()
+		a.closeAllModals()
+		a.help.open.Set(open)
 	}
 	if a.addonEnabled(AddonAutoAssist) && a.session != nil && a.hud.Get().nearbyLootCount > 0 && time.Since(a.autoLootLastAt) >= 1200*time.Millisecond {
 		a.autoLootLastAt = time.Now()
@@ -1424,6 +1510,7 @@ func (a *clientApp) stepSession(in protocol.Input) {
 	if hasSnapshot && a.reconnect.active {
 		// Only the first snapshot proves the rejoin fully succeeded; until then failed attempts keep counting.
 		a.reconnect.finish()
+		a.hideReconnectOverlay()
 		a.connLostBanner = ""
 	}
 	isRemote := a.reconnect.url != ""
@@ -1492,10 +1579,24 @@ func (a *clientApp) finishStep() {
 		return
 	}
 
-	for _, notice := range a.session.DrainNotices() {
+	a.trackShopOpening()
+	a.tickServerClock()
+	notices := a.session.DrainNotices()
+	queued := ""
+	if prof, ok := a.session.Profile(); ok && len(notices) > 0 && notices[len(notices)-1] == prof.LastNotice {
+		// A party waiting for a free instance room gets the queue reason and position in the player's language from the structured trailer rather than the server's Chinese notice text, which is the newest profile's notice.
+		if q := instanceQueueNotice(prof.Ext); q != "" {
+			notices, queued = notices[:len(notices)-1], q
+		}
+	}
+	for _, notice := range notices {
 		a.showServerNotice(notice, now)
 	}
+	if queued != "" {
+		a.showLocalNotice(queued, now)
+	}
 	if prof, ok := a.session.Profile(); ok {
+		a.ingestCombatRulesExt(prof.Ext, a.serverNow())
 		a.renderer.localWeaponEnhance = prof.Enhance[0]
 		a.renderer.localWeaponEnchant = prof.Enchants[0]
 		if a.paperdoll != nil {
@@ -1559,7 +1660,10 @@ func (a *clientApp) finishStep() {
 			a.hasCachedGear = true
 			pCopy := a.lastProfile
 			a.profileVer++
+			a.chatMuteUntil = chatMuteDeadline(pCopy.Ext, a.serverNow())
 			a.profileSig.Set(&pCopy)
+			a.lootRollSig.Set(nextLootRollState(a.lootRollSig.Get(), pCopy.Ext, a.serverNow()))
+			a.absorbInspectResult(pCopy.Ext)
 			if pCopy.Economy != nil {
 				a.crystals.Set(int(pCopy.Economy.Crystals))
 				a.applyWishView(pCopy.Economy.Wish, pCopy.LastNotice)
@@ -1567,8 +1671,9 @@ func (a *clientApp) finishStep() {
 		}
 		if prof.Level > 0 {
 			if a.lastKnownLevel > 0 && prof.Level > a.lastKnownLevel {
-				a.phaseBannerText = fmt.Sprintf("等级提升！Lv.%d  ·  生命+18  法力+6  攻击+5  天赋点+1", prof.Level)
+				a.phaseBannerText = tr("banner.levelup", prof.Level)
 				a.phaseBannerUntil = now.Add(3600 * time.Millisecond)
+				a.sfx.PlayUI(sfx.UILevelUp)
 				if a.hasSnap {
 					for _, pl := range a.lastSnap.Players {
 						if pl.PeerID == a.session.PeerID() {
@@ -1590,6 +1695,7 @@ func (a *clientApp) finishStep() {
 			}
 			a.lastKnownLevel = prof.Level
 		}
+		a.noteQuestLog(prof.Quests)
 	}
 	if a.session.SnapshotInto(&a.lastSnap) {
 		snap := a.lastSnap
@@ -1598,18 +1704,23 @@ func (a *clientApp) finishStep() {
 		}
 		a.hasSnap = true
 		localPeer := a.session.PeerID()
+		var place bgmPlace
 		for _, pl := range snap.Players {
 			if pl.PeerID == localPeer {
 				ap := pl.Appearance.Normalize()
 				if a.lobbyAppearance.Get() != ap {
 					a.lobbyAppearance.Set(ap)
 				}
+				place.x, place.z, place.hasPos = pl.X, pl.Z, true
 				break
 			}
 		}
+		if prof := a.profileSig.GetUntracked(); prof != nil && prof.Social != nil && prof.Social.PvPMatch != "" {
+			place.inPvP = true
+		}
 		a.ingestEvents(snap.Events, now)
-		// SetZoneKey only restarts the music when the key changes, so it is safe every snapshot and switches to the boss theme while a boss is engaged.
-		a.sfx.SetZoneKey(bgmZoneKey(&snap))
+		// SetZoneKey only restarts the music (crossfading) when the key changes, so it is safe every snapshot: it follows the biome, the town, a PvP match and an engaged boss.
+		a.sfx.SetZoneKey(bgmZoneKey(&snap, place))
 		if int(snap.Zone) != a.lastBGMZone {
 			prevZone := a.lastBGMZone
 			a.lastBGMZone = int(snap.Zone)
@@ -1622,6 +1733,11 @@ func (a *clientApp) finishStep() {
 		minimapUrgent := !a.hasLastMinimap || a.lastMinimap.zone != snap.Zone || a.lastMinimap.encounterIdx != snap.EncounterIndex
 		if minimapUrgent || now.Sub(a.lastMinimapPushAt) >= 80*time.Millisecond {
 			buildMinimapSnapshotInto(&a.minimapScratch, snap, a.session.PeerID(), a.allyTarget, a.camYaw)
+			var quests []protocol.QuestView
+			if prof := a.profileSig.GetUntracked(); prof != nil {
+				quests = prof.Quests
+			}
+			a.minimapScratch.questMarks = buildMinimapQuestMarks(a.minimapScratch.questMarks, quests, snap.NPCs)
 			minimapInterval := 250 * time.Millisecond
 			if a.hasLastMinimap && (!approxF32(a.lastMinimap.camYaw, a.minimapScratch.camYaw, 0.01) || !minimapPlayersEqual(a.lastMinimap.players, a.minimapScratch.players)) {
 				minimapInterval = 80 * time.Millisecond
@@ -1646,6 +1762,7 @@ func (a *clientApp) finishStep() {
 					players:       append([]minimapEntity(nil), a.minimapScratch.players...),
 					adds:          append([][2]float32(nil), a.minimapScratch.adds...),
 					pets:          append([]minimapPet(nil), a.minimapScratch.pets...),
+					questMarks:    append([]minimapQuestMark(nil), a.minimapScratch.questMarks...),
 				}
 				a.lastMinimap = ms
 				a.hasLastMinimap = true
@@ -1727,12 +1844,14 @@ func (a *clientApp) finishStep() {
 		if we := a.lastSnap.WorldEvent; we != nil && we.Active {
 			petSig = petSig*1315423911 ^ (uint64(we.EventIdx)<<24 | uint64(we.Progress)<<12 | uint64(we.TimeLeftSec))
 		}
+		petSig = petSig*1315423911 ^ emoteSignature(&a.lastSnap)
 		petsChanged := petSig != a.lastFloatPetSig
 		if hasFloats || petsChanged || (a.hasLastFloat && !viewProjEqual(a.lastFloat.viewProj, a.renderer.lastViewProj)) {
 			floatInterval = 50 * time.Millisecond
 		}
 		if !a.hasLastFloat || hasFloats || petsChanged || now.Sub(a.lastFloatPushAt) >= floatInterval {
 			a.platesScratch = buildWorldPlatesInto(a.platesScratch, a.lastSnap, a.session.PeerID(), a.terrain)
+			a.platesScratch = appendEmotePlates(a.platesScratch, &a.lastSnap)
 			cand := floatingFrame{
 				items:    a.floats,
 				plates:   a.platesScratch,
@@ -1811,7 +1930,8 @@ func minimapSnapshotsEqual(a, b *minimapSnapshot) bool {
 		!approxF32(a.weZ, b.weZ, 0.25) ||
 		len(a.players) != len(b.players) ||
 		len(a.adds) != len(b.adds) ||
-		len(a.pets) != len(b.pets) {
+		len(a.pets) != len(b.pets) ||
+		!slices.Equal(a.questMarks, b.questMarks) {
 		return false
 	}
 	if !minimapPlayersEqual(a.players, b.players) {
@@ -1975,7 +2095,7 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 		a.TalentRanks != b.TalentRanks ||
 		a.OpenedChestMask != b.OpenedChestMask ||
 		a.WaypointMask != b.WaypointMask ||
-		a.OculiMask != b.OculiMask ||
+		a.SkyseedMask != b.SkyseedMask ||
 		a.SkillRanks != b.SkillRanks ||
 		a.LastNotice != b.LastNotice ||
 		a.UnlockedOutfits != b.UnlockedOutfits ||
@@ -2190,7 +2310,35 @@ func profilesEqual(a, b *protocol.ProfileUpdate) bool {
 			return false
 		}
 	}
+	// Achievement and event progress and the extension fields (quests past the fixed list, the full achievement catalog, the festival window) change without touching anything compared above.
+	if !viewPtrEqual(a.Achievements, b.Achievements) || !viewPtrEqual(a.Events, b.Events) || !extFieldsEqual(a.Ext, b.Ext) {
+		return false
+	}
 	return socialViewsEqual(a.Social, b.Social)
+}
+
+func viewPtrEqual[T comparable](a, b *T) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func extFieldsEqual(a, b []protocol.ExtField) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		da, db := a[i].Data, b[i].Data
+		// The festival window leads with the server time the update was built at; two updates that differ only there show the same thing.
+		if a[i].Tag == protocol.ExtTagEventWindow && len(da) > 8 && len(db) > 8 {
+			da, db = da[8:], db[8:]
+		}
+		if a[i].Tag != b[i].Tag || !bytes.Equal(da, db) {
+			return false
+		}
+	}
+	return true
 }
 
 // socialViewsEqual reports whether two SocialViews show the same prompts and lists, so a pending party invite or duel challenge alone still refreshes the profile signal.
@@ -2262,6 +2410,10 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 		a.targetMaxHP != b.targetMaxHP ||
 		a.targetElement != b.targetElement ||
 		int(a.targetDist) != int(b.targetDist) ||
+		a.totName != b.totName ||
+		a.totHP != b.totHP ||
+		a.totMaxHP != b.totMaxHP ||
+		a.totSelf != b.totSelf ||
 		a.addsLine != b.addsLine ||
 		a.feedLine != b.feedLine ||
 		a.chatLine != b.chatLine ||
@@ -2352,9 +2504,35 @@ func hudModelsEqual(a, b *hudViewModel) bool {
 }
 
 // bgmZoneKey picks the music for snap: the boss theme while a dungeon boss is alive and engaged (it has a target or has taken damage), the dungeon theme elsewhere in a dungeon, and the hub theme outside.
-func bgmZoneKey(snap *protocol.Snapshot) sfx.ZoneKey {
+// bgmPlace is where the local hero is, for picking the music: its ground position (when known) and whether a PvP match is running.
+type bgmPlace struct {
+	x, z   float32
+	hasPos bool
+	inPvP  bool
+}
+
+// bgmTownRadius is how far from the Sanctuary Town center the town theme keeps playing before the biome's wilderness theme takes over.
+const bgmTownRadius = world.TownSafeRadius * 2.5
+
+// bgmZoneKey picks the music for a snapshot: the PvP theme during a match, the boss theme while a dungeon boss is engaged, the dungeon theme otherwise inside instances, the town theme in and around Sanctuary Town, and the biome's own theme in the open world.
+func bgmZoneKey(snap *protocol.Snapshot, at bgmPlace) sfx.ZoneKey {
+	if at.inPvP {
+		return sfx.ZoneKeyPvP
+	}
 	if snap.Zone != protocol.ZoneDungeon {
-		return sfx.ZoneKeyHub
+		if !at.hasPos || at.x*at.x+at.z*at.z <= bgmTownRadius*bgmTownRadius {
+			return sfx.ZoneKeyHub
+		}
+		switch world.BiomeAt(at.x, at.z).ID {
+		case world.BiomeDragonfrost:
+			return sfx.ZoneKeyPeaks
+		case world.BiomeAmberCanyon:
+			return sfx.ZoneKeyCanyon
+		case world.BiomeWetlands:
+			return sfx.ZoneKeyWetlands
+		default:
+			return sfx.ZoneKeyPlains
+		}
 	}
 	b := snap.Boss
 	if b.MaxHP > 0 && b.HP > 0 && (b.TargetPeer != 0 || b.HP < b.MaxHP) {
@@ -2380,15 +2558,18 @@ func combatEventNearLocal(ev protocol.CombatEvent, localPeer uint32, hx, hz floa
 
 func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 	hx, _, hz, hasPos := a.localHeroPos()
+	localPeer := uint32(a.session.PeerID())
+	names := a.combatNamesFor(&a.lastSnap)
 	for _, ev := range events {
 		if ev.ID <= a.seenEventID {
 			continue
 		}
 		a.seenEventID = ev.ID
-		// Open-world rooms broadcast every fight in the hub: only nearby ones (or ones involving this player) make sound and numbers.
-		if a.lastSnap.Zone == protocol.ZoneDungeon || combatEventNearLocal(ev, uint32(a.session.PeerID()), hx, hz, hasPos) {
+		// Open-world rooms broadcast every fight in the hub: only nearby ones (or ones involving this player) make sound and numbers, and reach the combat log.
+		if a.lastSnap.Zone == protocol.ZoneDungeon || combatEventNearLocal(ev, localPeer, hx, hz, hasPos) {
 			a.sfx.PlayEvent(ev)
 			a.spawnFloatingText(ev, now)
+			a.recordCombatLog(ev, names, localPeer, now)
 		}
 
 		dur := 450 * time.Millisecond
@@ -2412,20 +2593,25 @@ func (a *clientApp) ingestEvents(events []protocol.CombatEvent, now time.Time) {
 		}
 		switch ev.Kind {
 		case protocol.EventPhaseChange:
-			a.phaseBannerText = fmt.Sprintf("阶段 %d · %s", ev.Value, zhName(ev.Label))
+			a.phaseBannerText = tr("banner.phase", ev.Value, zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(3200 * time.Millisecond)
 		case protocol.EventReaction:
-			a.phaseBannerText = fmt.Sprintf("元素反应 · %s (+%d)", zhReactionName(ev.Label), ev.Value)
+			a.phaseBannerText = tr("banner.reaction", zhReactionName(ev.Label), ev.Value)
 			a.phaseBannerUntil = now.Add(1800 * time.Millisecond)
 		case protocol.EventInterrupt:
-			a.phaseBannerText = fmt.Sprintf("成功打断 · %s", zhName(ev.Label))
+			a.phaseBannerText = tr("banner.interrupt", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2200 * time.Millisecond)
 		case protocol.EventSkillBurst:
-			a.phaseBannerText = fmt.Sprintf("元素战技 / 爆发 · %s", zhName(ev.Label))
+			a.phaseBannerText = tr("banner.burst", zhName(ev.Label))
 			a.phaseBannerUntil = now.Add(2000 * time.Millisecond)
 		case protocol.EventCastFail:
-			if ev.SourcePeer == uint32(a.session.PeerID()) && ev.Label != "" {
-				a.phaseBannerText = ev.Label
+			// Value carries the server's reason code; the banner shows it in the UI language.
+			if ev.SourcePeer == localPeer {
+				code := uint8(protocol.CastFailGeneric)
+				if ev.Value > 0 && ev.Value < int32(protocol.CastFailReasonCount) {
+					code = uint8(ev.Value)
+				}
+				a.phaseBannerText = castFailText(code, ev.Label)
 				a.phaseBannerUntil = now.Add(1100 * time.Millisecond)
 			}
 		case protocol.EventAchievement:
@@ -2621,15 +2807,16 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		for _, add := range snap.Adds {
 			addParts = append(addParts, fmt.Sprintf("%s %d/%d", zhName(add.Name), add.HP, add.MaxHP))
 		}
-		vm.addsLine = "目标 (Tab 切换)：" + strings.Join(addParts, "  ·  ")
+		vm.addsLine = "目标 (" + a.inputHint("target") + " 切换)：" + strings.Join(addParts, "  ·  ")
 	}
 	prof, hasProf := a.session.Profile()
 	vm.level = 1
 	vm.nextXP = 150
 	if hasProf {
-		if a.cachedQuestVer != a.profileVer || a.cachedQuestVer == 0 {
-			a.cachedMainQuest, a.cachedQuestLine, a.cachedTrackedQ, a.cachedTrackedCnt, a.cachedReadyQCnt = buildQuestTrackerVM(prof)
+		if questKey := a.inputHint("quest_log"); a.cachedQuestVer != a.profileVer || a.cachedQuestVer == 0 || a.cachedQuestKey != questKey {
+			a.cachedMainQuest, a.cachedQuestLine, a.cachedTrackedQ, a.cachedTrackedCnt, a.cachedReadyQCnt = buildQuestTrackerVM(prof, questKey)
 			a.cachedQuestVer = max(uint64(1), a.profileVer)
+			a.cachedQuestKey = questKey
 		}
 		vm.mainQuestTitle = a.cachedMainQuest
 		vm.questLine = a.cachedQuestLine
@@ -2721,9 +2908,9 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			}
 			vm.nearbyLootCount = nearDrops
 			if nearDrops == 1 {
-				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 拾取 · %s", a.keybindDisplay("pickup_loot"), firstDropLabel)
+				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 拾取 · %s", a.inputHint("pickup_loot"), firstDropLabel)
 			} else if nearDrops > 1 {
-				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 全部拾取 (%d 件 · %s 等)", a.keybindDisplay("pickup_loot"), nearDrops, firstDropLabel)
+				vm.nearbyLootPrompt = fmt.Sprintf("按 %s 全部拾取 (%d 件 · %s 等)", a.inputHint("pickup_loot"), nearDrops, firstDropLabel)
 			}
 
 			nowHUD := time.Now()
@@ -2826,7 +3013,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						bestNPCDistSq = d2
 						vm.interactKind = 1
 						vm.interactNode = npc.YarnNode
-						vm.npcPrompt = npcInteractPrompts[i]
+						vm.npcPrompt = a.pressPrompt("interact", npcInteractPrompts[i])
 					}
 				}
 				// Check proximity to any unopened Overworld Treasure Chest.
@@ -2839,7 +3026,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						if cdx*cdx+cdz*cdz <= 4.2*4.2 {
 							vm.interactKind = 2
 							vm.interactIdx = i
-							vm.npcPrompt = chestInteractPrompts[i]
+							vm.npcPrompt = a.pressPrompt("interact", chestInteractPrompts[i])
 							break
 						}
 					}
@@ -2851,7 +3038,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						if pdx*pdx+pdz*pdz <= 4.8*4.8 {
 							vm.interactKind = 3
 							vm.interactIdx = wi
-							vm.npcPrompt = pt.prompt
+							vm.npcPrompt = a.pressPrompt("interact", pt.prompt)
 							break
 						}
 					}
@@ -2870,7 +3057,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 						if gdx*gdx+gdz*gdz <= 4.2*4.2 {
 							vm.interactKind = 5
 							vm.interactIdx = gi
-							vm.npcPrompt = gatherInteractPrompts[gi]
+							vm.npcPrompt = a.pressPrompt("interact", gatherInteractPrompts[gi])
 							break
 						}
 					}
@@ -2889,7 +3076,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 					vm.weDist = int(math.Round(dist))
 					if vm.interactKind == 0 && !we.Completed && dist <= float64(we.Radius+2.0) {
 						vm.interactKind = 6
-						vm.npcPrompt = fmt.Sprintf("按 E 净化/共鸣 · %s (%d/%d)", weDef.Name, we.Progress, we.Goal)
+						vm.npcPrompt = a.pressPrompt("interact", fmt.Sprintf("净化/共鸣 · %s (%d/%d)", weDef.Name, we.Progress, we.Goal))
 					}
 				}
 			}
@@ -2916,9 +3103,11 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			down:        p.Flags&protocol.PlayerFlagDown != 0,
 		})
 	}
+	var targetEntity uint32
 	if localTargetID != 0 {
 		for _, add := range snap.Adds {
 			if add.EntityID == localTargetID && add.HP > 0 {
+				targetEntity = add.EntityID
 				adx, adz := add.X-localX, add.Z-localZ
 				vm.targetName = zhName(add.Name)
 				vm.targetLevel = add.Level
@@ -2947,6 +3136,7 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 		}
 		if bestIdx >= 0 {
 			add := &snap.Adds[bestIdx]
+			targetEntity = add.EntityID
 			vm.targetName = zhName(add.Name)
 			vm.targetLevel = add.Level
 			vm.targetHP = add.HP
@@ -2955,13 +3145,14 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			vm.targetDist = float32(math.Sqrt(float64(bestDistSq)))
 		}
 	}
+	fillTargetOfTarget(&vm, snap, targetEntity, localPeer)
 
 	switch snap.EncounterState {
 	case protocol.EncounterVictory:
 		vm.bannerLine = fmt.Sprintf("副本通关 [%s]  %.1f秒  ·  伤害 %d  ·  治疗 %d  ·  按 %s 重新挑战",
-			zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal, a.keybindDisplay("restart"))
+			zhDifficultyByID(snap.Difficulty), snap.EncounterSec, totalDmg, totalHeal, a.inputHint("restart"))
 	case protocol.EncounterWipe:
-		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 %s 重新挑战", snap.EncounterSec, a.keybindDisplay("restart"))
+		vm.bannerLine = fmt.Sprintf("全队阵亡  %.1f秒  ·  按 %s 重新挑战", snap.EncounterSec, a.inputHint("restart"))
 	}
 	if a.connLostBanner != "" {
 		vm.bannerLine = a.connLostBanner
@@ -2982,21 +3173,21 @@ var (
 	npcInteractPrompts = func() []string {
 		out := make([]string, len(world.TownNPCs))
 		for i, npc := range world.TownNPCs {
-			out[i] = "按 E 与 " + npc.Name + " 对话"
+			out[i] = "与 " + npc.Name + " 对话"
 		}
 		return out
 	}()
 	chestInteractPrompts = func() []string {
 		out := make([]string, len(world.Chests))
 		for i, ch := range world.Chests {
-			out[i] = "按 E 开启 " + ch.Name
+			out[i] = "开启 " + ch.Name
 		}
 		return out
 	}()
 	gatherInteractPrompts = func() []string {
 		out := make([]string, len(world.GatherNodes))
 		for i, gn := range world.GatherNodes {
-			out[i] = "按 E 采集 " + gn.Name
+			out[i] = "采集 " + gn.Name
 		}
 		return out
 	}()
@@ -3004,9 +3195,9 @@ var (
 		x, z   float32
 		prompt string
 	}{
-		{sim.HubPortalX, sim.HubPortalZ, "按 E 打开「潮汐神殿 · 以太尖塔」秘境面板"},
-		{sim.FrostPortalX, sim.FrostPortalZ, "按 E 打开「寒霜圣殿」秘境面板"},
-		{sim.AstralPortalX, sim.AstralPortalZ, "按 E 打开「星陨圣殿」秘境面板"},
+		{sim.HubPortalX, sim.HubPortalZ, "打开「潮汐神殿 · 以太尖塔」秘境面板"},
+		{sim.FrostPortalX, sim.FrostPortalZ, "打开「寒霜圣殿」秘境面板"},
+		{sim.AstralPortalX, sim.AstralPortalZ, "打开「星陨圣殿」秘境面板"},
 	}
 )
 
@@ -3069,7 +3260,30 @@ func formatChatFeed(log []protocol.ChatMessage) string {
 	return strings.Join(lines, "\n")
 }
 
-func buildQuestTrackerVM(prof protocol.ProfileUpdate) (mainTitle, mainLine string, tracked [2]trackedQuestRow, trackedCount int, readyCount int) {
+// fillTargetOfTarget resolves the player the targeted add or monster is attacking from the server's ExtTagAddTargets snapshot field. It leaves the frame empty when the target attacks nobody or that player is not in the snapshot.
+func fillTargetOfTarget(vm *hudViewModel, snap protocol.Snapshot, targetEntity uint32, localPeer netplay.PeerID) {
+	if targetEntity == 0 {
+		return
+	}
+	payload, ok := protocol.ExtGet(snap.Ext, protocol.ExtTagAddTargets)
+	if !ok {
+		return
+	}
+	peer, ok := protocol.AddTargetOf(payload, targetEntity)
+	if !ok {
+		return
+	}
+	for _, p := range snap.Players {
+		if uint32(p.PeerID) == peer {
+			vm.totName = zhName(p.Name)
+			vm.totHP, vm.totMaxHP = p.HP, p.MaxHP
+			vm.totSelf = p.PeerID == localPeer
+			return
+		}
+	}
+}
+
+func buildQuestTrackerVM(prof protocol.ProfileUpdate, questKey string) (mainTitle, mainLine string, tracked [maxTrackedQuests]trackedQuestRow, trackedCount int, readyCount int) {
 	mainTitle = "以太主线"
 	for _, q := range prof.Quests {
 		if q.State == protocol.QuestStateReadyClaim {
@@ -3093,17 +3307,16 @@ func buildQuestTrackerVM(prof protocol.ProfileUpdate) (mainTitle, mainLine strin
 		}
 		if mainTotal > 0 && mainClaimed == mainTotal {
 			mainTitle = "主线全章达成"
-			mainLine = fmt.Sprintf("已完成全部 %d 章主线 · 按 L 查看委托", mainTotal)
+			mainLine = fmt.Sprintf("已完成全部 %d 章主线 · 按 %s 查看委托", mainTotal, questKey)
 		} else {
-			mainLine = "前往晨曦港推进主线 · 按 L 查看"
+			mainLine = "前往晨曦港推进主线 · 按 " + questKey + " 查看"
 		}
 	}
 
-	// Pick up to 2 live non-main quests to show beneath Main Story:
-	// Priority: 1) ReadyClaim, 2) Tracked Active, 3) Any Active Daily/Weekly/World/Side.
+	// Pick up to maxTrackedQuests live non-main quests to show beneath Main Story. Priority: 1) ReadyClaim, 2) Tracked Active, 3) Any Active Daily/Weekly/World/Side.
 	used := make(map[string]bool)
 	addRow := func(q protocol.QuestView) {
-		if trackedCount >= 2 || used[q.ID] {
+		if trackedCount >= maxTrackedQuests || used[q.ID] {
 			return
 		}
 		used[q.ID] = true
@@ -3184,8 +3397,9 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 		if a.inLobby.Get() {
 			a.lobbyOrbitYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate * 1.4
 		} else {
-			a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * dragTurnRate
-			a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * dragPitchRate
+			yawRate, pitchRate := mouseLookRates(a.settingsSnapshot())
+			a.camYaw -= float32(ev.Position.X-a.lastMouse.X) * yawRate
+			a.camPitch += float32(ev.Position.Y-a.lastMouse.Y) * pitchRate
 			if a.camPitch < 0.18 {
 				a.camPitch = 0.18
 			}
@@ -3199,7 +3413,7 @@ func (a *clientApp) onMouseMove(ev core.MouseEvent) {
 
 func (a *clientApp) onMouseUp(ev core.MouseButtonEvent) {
 	if ev.Button == core.MouseButtonLeft {
-		// Quick left-click on the 3D world fires basic attack (Genshin LMB combat feel).
+		// Quick left-click on the 3D world fires basic attack (action-RPG LMB combat feel).
 		if a.dragging && !a.dragMoved && !a.inLobby.Get() && !a.anyModalOpen() && !a.chatOpen.Get() {
 			a.pendingCastSlot = 1
 		}
@@ -3276,106 +3490,109 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						RetainResources: true,
 						PipelineCache:   a.pipelineCache,
 						Style:           fill,
-				OnReady: func(dev *gpu.Device) {
-					if err := a.renderer.setup(cx, dev, a.opts.avatarPath); err != nil {
-						a.gpuStatus.Set(fmt.Sprintf("GPU setup failed: %v", err))
-						return
-					}
-					a.gpuStatus.Set("")
-				},
-				OnFrame: func(frame *gpu.Frame) {
-					now := time.Now()
-					if a.renderer.frames > 0 {
-						minGap := 14 * time.Millisecond
-						if !a.inLobby.Get() && a.charOpen.Get() {
-							// Character Window runs its own 4x MSAA 3D Metal view; pace background world
-							// smoothly to ~35fps so dragging/hovering never feels choppy or stalls Metal.
-							minGap = 28 * time.Millisecond
-						}
-						if now.Sub(a.lastWorldFrameAt) < minGap {
-							return
-						}
-					}
-					a.lastWorldFrameAt = now
-					a.renderer.activePresetIdx = int(a.lobbyClass.Get() % uint8(len(aeloriaClasses)))
-					if a.inLobby.Get() {
-						switch a.entryStage.Get() {
-						case entryLauncher:
-							a.renderer.sceneMode = sceneVistaLauncher
-						case entryLogin:
-							a.renderer.sceneMode = sceneVistaLogin
-						case entryServers:
-							a.renderer.sceneMode = sceneVistaServers
-						case entryLoading:
-							a.renderer.sceneMode = sceneVistaLoading
-						default:
-							if a.lobbyCreating.Get() {
-								a.renderer.sceneMode = sceneCharCreate
-							} else {
-								a.renderer.sceneMode = sceneCharSelect
+						OnReady: func(dev *gpu.Device) {
+							if err := a.renderer.setup(cx, dev, a.opts.avatarPath); err != nil {
+								a.gpuStatus.Set(fmt.Sprintf("GPU setup failed: %v", err))
+								return
 							}
-						}
-						if !a.lobbyCreating.Get() && a.hasLobbyEquipped {
-							a.renderer.localEquipped = a.lobbyEquipped
-							a.renderer.hasLocalEquipped = true
-						} else {
-							a.renderer.hasLocalEquipped = false
-						}
-						preview := a.previewSnapshot(now)
-						dist := float32(3.55)
-						if a.lobbyCloseup.Get() {
-							dist = 1.55
-						}
-						if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.08, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
-							a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
-						}
-						return
-					}
-					if a.worldMapOpen.Get() {
-						a.renderer.sceneMode = sceneMap
-					} else if a.dlgState.Get().open {
-						a.renderer.sceneMode = sceneDialogue
-					} else {
-						a.renderer.sceneMode = sceneWorld
-					}
-					peerID := netplay.PeerID(0)
-					snap := a.lastSnap
-					if a.session != nil {
-						peerID = a.session.PeerID()
-						if a.session.InterpolatedSnapshotInto(&a.interpSnap, now) {
-							snap = a.interpSnap
-						}
-					}
-					var chestMask, wpMask, oculiMask, gatherMask uint16
-					if prof := a.profileSig.Get(); prof != nil {
-						chestMask = prof.OpenedChestMask
-						wpMask = prof.WaypointMask
-						oculiMask = prof.OculiMask
-						if prof.Professions != nil {
-							gatherMask = prof.Professions.GatheredMask
-						}
-					}
-					a.renderer.gatherMask = gatherMask
-					shakeAmt := float32(0)
-					if now.Before(a.shakeUntil) {
-						rem := float32(a.shakeUntil.Sub(now).Seconds()) / 0.18
-						shakeAmt = a.shakeMag * min(1.0, rem)
-					}
-					if eq := a.activeEquipped(); eq != nil {
-						a.renderer.localEquipped = *eq
-						a.renderer.hasLocalEquipped = true
-					} else {
-						a.renderer.hasLocalEquipped = false
-					}
-					bossFlash := now.Before(a.bossHitFlashUntil)
-					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, oculiMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
-						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
-					}
-				},
-				OnError: func(err gpu.Error) {
-					a.gpuStatus.Set(fmt.Sprintf("GPU error: %v", err))
-				},
-			}),
+							a.gpuStatus.Set("")
+						},
+						OnFrame: func(frame *gpu.Frame) {
+							now := time.Now()
+							if a.renderer.frames > 0 {
+								minGap := 14 * time.Millisecond
+								if !a.inLobby.Get() && a.charOpen.Get() {
+									// Character Window runs its own 4x MSAA 3D Metal view; pace background world
+									// smoothly to ~35fps so dragging/hovering never feels choppy or stalls Metal.
+									minGap = 28 * time.Millisecond
+								}
+								if now.Sub(a.lastWorldFrameAt) < minGap {
+									return
+								}
+							}
+							a.lastWorldFrameAt = now
+							a.renderer.activePresetIdx = int(a.lobbyClass.Get() % uint8(len(aeloriaClasses)))
+							if a.inLobby.Get() {
+								switch a.entryStage.Get() {
+								case entryLauncher:
+									a.renderer.sceneMode = sceneVistaLauncher
+								case entryLogin:
+									a.renderer.sceneMode = sceneVistaLogin
+								case entryServers:
+									a.renderer.sceneMode = sceneVistaServers
+								case entryLoading:
+									a.renderer.sceneMode = sceneVistaLoading
+								default:
+									if a.lobbyCreating.Get() {
+										a.renderer.sceneMode = sceneCharCreate
+									} else {
+										a.renderer.sceneMode = sceneCharSelect
+									}
+								}
+								if !a.lobbyCreating.Get() && a.hasLobbyEquipped {
+									a.renderer.localEquipped = a.lobbyEquipped
+									a.renderer.hasLocalEquipped = true
+								} else {
+									a.renderer.hasLocalEquipped = false
+								}
+								preview := a.previewSnapshot(now)
+								dist := float32(3.55)
+								if a.lobbyCloseup.Get() {
+									dist = 1.55
+								}
+								if err := a.renderer.draw(frame, preview, 1, 0, a.lobbyOrbitYaw, 0.08, dist, 0, 1, 0, nil, now, true, 0, false); err != nil {
+									a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
+								}
+								return
+							}
+							if a.worldMapOpen.Get() {
+								a.renderer.sceneMode = sceneMap
+							} else if a.dlgState.Get().open {
+								a.renderer.sceneMode = sceneDialogue
+							} else {
+								a.renderer.sceneMode = sceneWorld
+							}
+							peerID := netplay.PeerID(0)
+							snap := a.lastSnap
+							if a.session != nil {
+								peerID = a.session.PeerID()
+								if a.session.InterpolatedSnapshotInto(&a.interpSnap, now) {
+									snap = a.interpSnap
+								}
+							}
+							var chestMask, wpMask, skyseedMask, gatherMask uint16
+							if prof := a.profileSig.Get(); prof != nil {
+								chestMask = prof.OpenedChestMask
+								wpMask = prof.WaypointMask
+								skyseedMask = prof.SkyseedMask
+								if prof.Professions != nil {
+									gatherMask = prof.Professions.GatheredMask
+								}
+							}
+							a.renderer.gatherMask = gatherMask
+							shakeAmt := float32(0)
+							if now.Before(a.shakeUntil) {
+								rem := float32(a.shakeUntil.Sub(now).Seconds()) / 0.18
+								shakeAmt = a.shakeMag * min(1.0, rem)
+							}
+							ap := a.a11yParams()
+							shakeAmt *= ap.ShakeScale
+							if eq := a.activeEquipped(); eq != nil {
+								a.renderer.localEquipped = *eq
+								a.renderer.hasLocalEquipped = true
+							} else {
+								a.renderer.hasLocalEquipped = false
+							}
+							// Reduced flashing suppresses the full-arena boss hit flash.
+							bossFlash := now.Before(a.bossHitFlashUntil) && ap.FlashIntensity >= 1
+							if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, skyseedMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
+								a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
+							}
+						},
+						OnError: func(err gpu.Error) {
+							a.gpuStatus.Set(fmt.Sprintf("GPU error: %v", err))
+						},
+					}),
 				},
 			},
 			core.Show{
@@ -3410,6 +3627,15 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 						Then: func(sc2 *core.Scope) core.Node { return a.hudOverlay(sc2) },
 					}
 				},
+			},
+			// HUD-level party loot rolls and the inspect shortcut for the selected player sit under every modal window.
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.lootRollPanelVisible() },
+				Then: func(*core.Scope) core.Node { return a.lootRollPanel() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() },
+				Then: func(*core.Scope) core.Node { return a.inspectTargetButton() },
 			},
 			// Press shields under the visible touch controls, so a tap on a control does not also press the HUD element beneath it (e.g. the raid meter under the attack button).
 			a.touchShieldLayer(),
@@ -3465,7 +3691,7 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.worldMapOpen.Get() },
-				Then: func(*core.Scope) core.Node { return a.worldMapModal() },
+				Then: func(*core.Scope) core.Node { return a.pad.scopeView("worldmap", a.worldMapModal()) },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.skillOpen.Get() },
@@ -3486,6 +3712,14 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.meterOpen.Get() },
 				Then: func(*core.Scope) core.Node { return a.meterModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.combatUI.logOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.combatLogModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() },
+				Then: func(*core.Scope) core.Node { return a.deathPrompt() },
 			},
 			core.Show{
 				When: func() bool { return !a.inLobby.Get() && a.socialOpen.Get() },
@@ -3544,6 +3778,14 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				Then: func(*core.Scope) core.Node { return a.settingsModal() },
 			},
 			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.help.open.Get() },
+				Then: func(*core.Scope) core.Node { return a.helpModal() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.pad.menuOpen.Get() },
+				Then: func(*core.Scope) core.Node { return a.padMenuModal() },
+			},
+			core.Show{
 				When: func() bool {
 					if a.inLobby.Get() {
 						return false
@@ -3554,6 +3796,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 				Then: func(*core.Scope) core.Node { return a.readyCheckOverlay() },
 			},
 			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.inspectSig.Get() != nil },
+				Then: func(*core.Scope) core.Node { return a.inspectPanel() },
+			},
+			core.Show{
 				When: func() bool {
 					st := a.dlgState.Get()
 					return !a.inLobby.Get() && st != nil && st.open
@@ -3562,8 +3808,12 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 			},
 			a.itemTooltipOverlay(),
 			a.buffTooltipOverlay(),
+			a.padFocusRingOverlay(),
+			// Topmost: the reconnect overlay blocks the world while the client redials.
+			a.reconnectOverlay(),
 		},
 	}
+	a.pad.devices.Attach(&root)
 	if a.touch != nil {
 		a.touch.Attach(&root)
 	}

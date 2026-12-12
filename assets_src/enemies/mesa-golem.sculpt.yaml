@@ -1,0 +1,56 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 1300 -unwrap-uv
+version: 1
+name: mesa-golem
+resolution: 54
+smoothness: 0.08
+mirror: x
+color: '#d58a52'
+roughness: 0.8
+primitives:
+  # Stacked sandstone slabs
+  - shape: box
+    pos: [0, 1.60, 0]
+    size: [1.30, 0.90, 0.86]
+    round: 0.14
+    mirror: false
+  - shape: box
+    pos: [0, 2.30, 0.06]
+    size: [0.90, 0.46, 0.70]
+    round: 0.12
+    k: 0.06
+    mirror: false
+  - shape: box
+    pos: [0, 0.98, 0]
+    size: [0.90, 0.40, 0.66]
+    round: 0.10
+    k: 0.06
+    mirror: false
+  # Block legs
+  - shape: box
+    pos: [0.36, 0.42, 0.02]
+    size: [0.40, 0.80, 0.46]
+    round: 0.10
+    k: 0.05
+  # Boulder arms
+  - shape: box
+    pos: [0.92, 1.56, 0.06]
+    size: [0.42, 0.90, 0.46]
+    round: 0.12
+    k: 0.06
+  - shape: box
+    pos: [0.96, 0.92, 0.14]
+    size: [0.52, 0.46, 0.54]
+    round: 0.12
+    k: 0.05
+  # Carved mouth and eye grooves on the top slab
+  - shape: box
+    pos: [0, 2.32, 0.42]
+    size: [0.50, 0.12, 0.30]
+    op: subtract
+    k: 0.01
+    mirror: false
+  - shape: sphere
+    pos: [0.20, 2.46, 0.42]
+    radius: 0.06
+    op: subtract
+    k: 0.01

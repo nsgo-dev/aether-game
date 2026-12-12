@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -128,13 +129,13 @@ func (a *clientApp) currencyTabView() core.Node {
 					currencyCard("cur-gold-val", "随身金币", "交易 / 拍卖行 / 商店通用", aeGoldDarkText, func() string {
 						return fmt.Sprintf("%d 金", a.totalGold())
 					}, vaultQuickBtns),
-					currencyCard("cur-bankgold-val", "仓库金库", "跨城安全金库存储", core.RGB(0x92400e), func() string {
+					currencyCard("cur-bankgold-val", "仓库金库", "跨城安全金库存储", aeAmber800, func() string {
 						if prof := a.profileSig.Get(); prof != nil {
 							return fmt.Sprintf("%d 金", prof.BankGold)
 						}
 						return "0 金"
 					}, nil),
-					currencyCard("cur-crystals-val", "星辉结晶", "祈愿 / 外观 / 货币兑换", core.RGB(0x7c3aed), func() string {
+					currencyCard("cur-crystals-val", "星辉结晶", "祈愿 / 外观 / 货币兑换", aeViolet600, func() string {
 						if ec := a.activeEconomy(); ec != nil {
 							return fmt.Sprintf("%d 枚", ec.Crystals)
 						}
@@ -145,19 +146,19 @@ func (a *clientApp) currencyTabView() core.Node {
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{
-					currencyCard("cur-valor-val", "勇气点数", "五人地下城 / M+ / 团本通关获取", core.RGB(0x1d4ed8), func() string {
+					currencyCard("cur-valor-val", "勇气点数", "五人地下城 / M+ / 团本通关获取", aeBlue700, func() string {
 						if ec := a.activeEconomy(); ec != nil {
 							return fmt.Sprintf("%d 点", ec.Valor)
 						}
 						return "0 点"
 					}, nil),
-					currencyCard("cur-honor-val", "荣誉徽章", "世界精英 / 团本首领击败获取", core.RGB(0xb91c1c), func() string {
+					currencyCard("cur-honor-val", "荣誉徽章", "世界精英 / 团本首领击败获取", aeRed700, func() string {
 						if ec := a.activeEconomy(); ec != nil {
 							return fmt.Sprintf("%d 枚", ec.Honor)
 						}
 						return "0 枚"
 					}, nil),
-					currencyCard("cur-shards-val", "以太碎片", "装备强化 / 锻造升级核心材料", core.RGB(0x0f766e), func() string {
+					currencyCard("cur-shards-val", "以太碎片", "装备强化 / 锻造升级核心材料", aeTeal700, func() string {
 						return fmt.Sprintf("%d 个", a.bagItemCount("aether-shard"))
 					}, nil),
 				},
@@ -264,9 +265,9 @@ func (a *clientApp) tradeTabView() core.Node {
 						base.Button{
 							TestID:  fmt.Sprintf("trade-remove-item-%d", slot),
 							OnPress: func(core.PressEvent) { a.sendTradeCmd(protocol.TradeActRemoveOfferBase + uint8(slot)) },
-							Style:   core.Style{Background: aeCreamCard, BorderWidth: 1, BorderColor: core.RGB(0xfca5a5), CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+							Style:   core.Style{Background: aeCreamCard, BorderWidth: 1, BorderColor: aeRed300, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 							Children: []core.Node{
-								core.Text{Content: "移出", Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "移出", Style: core.Style{Color: aeRed700, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 							},
 						},
 					},
@@ -420,8 +421,8 @@ func (a *clientApp) tradeTabView() core.Node {
 											bdr := aeCreamBorder
 											bg := aeCreamCard
 											if tr := a.activeTrade(); tr != nil && tr.MyLocked {
-												bdr = core.RGB(0x16a34a)
-												bg = core.RGB(0xf0fdf4)
+												bdr = aeGreen600
+												bg = aeGreen50
 											}
 											return core.Style{
 												FlexGrow:     1,
@@ -452,7 +453,7 @@ func (a *clientApp) tradeTabView() core.Node {
 														StyleFunc: func() core.Style {
 															col := aeTextMutedOnCr
 															if tr := a.activeTrade(); tr != nil && tr.MyLocked {
-																col = core.RGB(0x15803d)
+																col = aeGreen700
 															}
 															return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 														},
@@ -515,8 +516,8 @@ func (a *clientApp) tradeTabView() core.Node {
 											bdr := aeCreamBorder
 											bg := aeCreamCard
 											if tr := a.activeTrade(); tr != nil && tr.PartnerLocked {
-												bdr = core.RGB(0x16a34a)
-												bg = core.RGB(0xf0fdf4)
+												bdr = aeGreen600
+												bg = aeGreen50
 											}
 											return core.Style{
 												FlexGrow:     1,
@@ -552,7 +553,7 @@ func (a *clientApp) tradeTabView() core.Node {
 														StyleFunc: func() core.Style {
 															col := aeTextMutedOnCr
 															if tr := a.activeTrade(); tr != nil && tr.PartnerLocked {
-																col = core.RGB(0x15803d)
+																col = aeGreen700
 															}
 															return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 														},
@@ -742,13 +743,183 @@ func mailDeleteLabel(m protocol.MailView, armed bool) string {
 	return "再次点击确认删除"
 }
 
-// sendComposedMail sends the compose bar's gold letter to the typed recipient; an empty recipient sends nothing.
+// mailCommand is the /mail chat command sending gold and the whole stacks in bag slots (0-based, at most protocol.MaxMailAttachments) to recipient to.
+func mailCommand(to string, gold int, slots []int) string {
+	if len(slots) == 0 {
+		return fmt.Sprintf("/mail %s %d", to, gold)
+	}
+	parts := make([]string, 0, len(slots))
+	for _, s := range slots[:min(len(slots), protocol.MaxMailAttachments)] {
+		parts = append(parts, fmt.Sprint(s))
+	}
+	return fmt.Sprintf("/mail %s %d %s", to, gold, strings.Join(parts, ","))
+}
+
+// sendComposedMail sends the compose bar's letter (gold plus the chosen bag stacks) to the typed recipient; an empty recipient sends nothing.
 func (a *clientApp) sendComposedMail() {
 	to := strings.TrimSpace(a.mailToDraft.Get())
 	if mailComposeError(to) != "" || a.session == nil {
 		return
 	}
-	_ = a.session.SendChat(fmt.Sprintf("/mail %s %d", to, a.mailGoldDraft.Get()))
+	_ = a.session.SendChat(mailCommand(to, a.mailGoldDraft.Get(), a.validMailAttachSlots()))
+	a.mailAttachSlots.Set(nil)
+}
+
+// mailAttachable lists the bag stacks that can be mailed: every non-empty slot that is not soulbound, in slot order.
+func (a *clientApp) mailAttachable() []protocol.BagItemView {
+	var out []protocol.BagItemView
+	for _, bi := range a.bagBySlot {
+		if bi.ItemID != "" && bi.Count > 0 && bi.Flags&1 == 0 {
+			out = append(out, bi)
+		}
+	}
+	return out
+}
+
+// validMailAttachSlots is the chosen attachment slots that still hold a mailable stack.
+func (a *clientApp) validMailAttachSlots() []int {
+	var out []int
+	for _, s := range a.mailAttachSlots.Get() {
+		if s >= 0 && s < len(a.bagBySlot) {
+			if bi := a.bagBySlot[s]; bi.ItemID != "" && bi.Count > 0 && bi.Flags&1 == 0 {
+				out = append(out, s)
+			}
+		}
+	}
+	return out
+}
+
+// toggleMailAttachment adds bag slot s to the letter's attachments or removes it; at most protocol.MaxMailAttachments stacks can be chosen.
+func (a *clientApp) toggleMailAttachment(s int) {
+	cur := a.validMailAttachSlots()
+	if i := slices.Index(cur, s); i >= 0 {
+		a.mailAttachSlots.Set(slices.Delete(cur, i, i+1))
+		return
+	}
+	if len(cur) >= protocol.MaxMailAttachments {
+		return
+	}
+	a.mailAttachSlots.Set(append(cur, s))
+}
+
+// mailDetailFor returns the ExtTagMailDetail entry of letter id from the latest profile update (the zero detail when the server sent none).
+func (a *clientApp) mailDetailFor(id uint16) protocol.MailDetail {
+	prof := a.profileSig.Get()
+	if prof == nil {
+		return protocol.MailDetail{}
+	}
+	raw, ok := protocol.ExtGet(prof.Ext, protocol.ExtTagMailDetail)
+	if !ok {
+		return protocol.MailDetail{}
+	}
+	details, err := protocol.DecodeMailDetails(raw)
+	if err != nil {
+		return protocol.MailDetail{}
+	}
+	for _, d := range details {
+		if d.ID == id {
+			return d
+		}
+	}
+	return protocol.MailDetail{}
+}
+
+// mailExpiryLine words when letter d expires on the server clock now and what happens then: player mail goes back to its sender, system and returned mail is deleted.
+func mailExpiryLine(d protocol.MailDetail, now time.Time) string {
+	if d.ExpiresAt == 0 {
+		return ""
+	}
+	deadline := time.Unix(int64(d.ExpiresAt), 0)
+	if !deadline.After(now) {
+		return "已过期"
+	}
+	left := formatTimeLeft(deadline, now)
+	if d.Flags&protocol.MailFlagPlayer != 0 {
+		return "未领取将在 " + left + " 后退回寄件人"
+	}
+	return "将在 " + left + " 后过期删除"
+}
+
+// mailAttachmentIcons renders up to protocol.MaxMailAttachments item icons for the stacks items returns.
+func mailAttachmentIcons(items func() []protocol.MailItemView) []core.Node {
+	out := make([]core.Node, protocol.MaxMailAttachments)
+	for i := range out {
+		out[i] = core.Show{
+			When: func() bool { return i < len(items()) },
+			Then: func(*core.Scope) core.Node {
+				return core.Image{
+					SourceFunc: func() core.ImageSource {
+						if its := items(); i < len(its) {
+							return itemIconSource(its[i].ItemID)
+						}
+						return core.ImageSource{}
+					},
+					Style: core.Style{Width: core.Pt(28), Height: core.Pt(28), CornerRadius: 6, BorderWidth: 1, BorderColor: aeGoldBorder},
+				}
+			},
+		}
+	}
+	return out
+}
+
+// mailAttachPicker lets the sender choose up to protocol.MaxMailAttachments whole bag stacks for the letter: every mailable (not soulbound) stack is a toggle chip.
+func (a *clientApp) mailAttachPicker(idPrefix string) core.Node {
+	chip := func(slot int) core.Node {
+		mailable := func() bool {
+			bi := a.bagBySlot[slot]
+			_ = a.profileSig.Get()
+			return bi.ItemID != "" && bi.Count > 0 && bi.Flags&1 == 0
+		}
+		chosen := func() bool { return slices.Contains(a.validMailAttachSlots(), slot) }
+		return core.Show{
+			When: mailable,
+			Then: func(*core.Scope) core.Node {
+				return base.Button{
+					TestID:  fmt.Sprintf("%smail-attach-%d", idPrefix, slot),
+					OnPress: func(core.PressEvent) { a.toggleMailAttachment(slot) },
+					StyleFunc: func() core.Style {
+						bg, bdr := aeCreamCard, aeCreamBorder
+						if chosen() {
+							bg, bdr = aeCreamSelBg, aeGoldBorder
+						}
+						return core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3, Background: bg, BorderWidth: 1, BorderColor: bdr, CornerRadius: 8, Padding: core.Symmetric(2, 5)}
+					},
+					Children: []core.Node{
+						core.Image{
+							SourceFunc: func() core.ImageSource { _ = a.profileSig.Get(); return itemIconSource(a.bagBySlot[slot].ItemID) },
+							Style:      core.Style{Width: core.Pt(20), Height: core.Pt(20), CornerRadius: 4},
+						},
+						core.Text{
+							ContentFunc: func() string { _ = a.profileSig.Get(); return fmt.Sprintf("×%d", a.bagBySlot[slot].Count) },
+							Style:       core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold},
+						},
+					},
+				}
+			},
+		}
+	}
+	chips := make([]core.Node, len(a.bagBySlot))
+	for i := range chips {
+		chips[i] = chip(i)
+	}
+	return core.View{
+		Style: core.Style{Direction: core.Row, AlignItems: core.AlignStart, Gap: 8, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 11, Padding: core.Symmetric(6, 10)},
+		Children: []core.Node{
+			core.Text{
+				TestID: idPrefix + "mail-attach-count",
+				ContentFunc: func() string {
+					return fmt.Sprintf("附件 %d/%d", len(a.validMailAttachSlots()), protocol.MaxMailAttachments)
+				},
+				Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 4}},
+			},
+			core.Scroll{
+				Style: core.Style{FlexGrow: 1, MaxHeight: core.Pt(64)},
+				Children: []core.Node{
+					core.View{Style: core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 4}, Children: chips},
+				},
+			},
+		},
+	}
 }
 
 // sendEconomyRefCmd sends an economy action that addresses its target by the stable server reference ref (Command.Ref) as well as the list index in arg.
@@ -831,7 +1002,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 										if idx < len(ms) {
 											m := ms[idx]
 											if !m.Claimed && m.CODGold > 0 {
-												col = core.RGB(0xb45309)
+												col = aeAmber700
 											} else if !m.Claimed && (m.Gold > 0 || m.Crystals > 0 || m.ItemID != "") {
 												col = aeGoldDarkText
 											}
@@ -865,6 +1036,14 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 	// The detail pane, claim, and delete act only on the letter the player selected, found by its stable ID, so a letter arriving or leaving above it cannot redirect them.
 	selectedMailView := func() (int, protocol.MailView, bool) {
 		return mailByID(a.activeMails(), a.selectedMail.Get())
+	}
+	// Every item stack of the selected letter: the first from MailView, the rest from its ExtTagMailDetail entry.
+	selectedAttachments := func() []protocol.MailItemView {
+		_, m, ok := selectedMailView()
+		if !ok {
+			return nil
+		}
+		return protocol.MailAttachments(m, a.mailDetailFor(m.ID))
 	}
 
 	goldChip := func(amt int) core.Node {
@@ -955,7 +1134,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 									return core.Text{
 										TestID:      idPrefix + "mail-to-error",
 										ContentFunc: func() string { return mailComposeError(a.mailToDraft.Get()) },
-										Style:       core.Style{Color: core.RGB(0xb91c1c), FontSize: 10, FontWeight: core.FontWeightSemibold},
+										Style:       core.Style{Color: aeRed700, FontSize: 10, FontWeight: core.FontWeightSemibold},
 									}
 								},
 							},
@@ -971,6 +1150,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 					},
 				},
 			},
+			a.mailAttachPicker(idPrefix),
 			// Split Inbox List + Letter Detail
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 12},
@@ -1014,7 +1194,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 										},
 										Then: func(*core.Scope) core.Node {
 											return core.View{
-												Style: core.Style{Background: core.RGB(0xfef3c7), BorderWidth: 1, BorderColor: core.RGB(0xd97706), CornerRadius: 999, Padding: core.Symmetric(2, 9)},
+												Style: core.Style{Background: aeAmber100, BorderWidth: 1, BorderColor: aeAmber600, CornerRadius: 999, Padding: core.Symmetric(2, 9)},
 												Children: []core.Node{
 													core.Text{
 														ContentFunc: func() string {
@@ -1023,7 +1203,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 															}
 															return ""
 														},
-														Style: core.Style{Color: core.RGB(0x92400e), FontSize: 10.5, FontWeight: core.FontWeightBold},
+														Style: core.Style{Color: aeAmber800, FontSize: 10.5, FontWeight: core.FontWeightBold},
 													},
 												},
 											}
@@ -1049,6 +1229,17 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 								},
 								Style: core.Style{Color: aeTextMutedOnCr, FontSize: 12.5},
 							},
+							core.Text{
+								TestID: idPrefix + "mail-expiry",
+								ContentFunc: func() string {
+									_, m, ok := selectedMailView()
+									if !ok {
+										return ""
+									}
+									return mailExpiryLine(a.mailDetailFor(m.ID), time.Unix(a.serverSec.Get(), 0))
+								},
+								Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5},
+							},
 							// Attachment preview & Claim / Delete buttons
 							core.Show{
 								When: func() bool {
@@ -1072,24 +1263,12 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 											core.View{
 												Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 												Children: []core.Node{
-													core.Show{
-														When: func() bool {
-															_, m, ok := selectedMailView()
-															return ok && m.ItemID != ""
-														},
-														Then: func(*core.Scope) core.Node {
-															return core.Image{
-																SourceFunc: func() core.ImageSource {
-																	if _, m, ok := selectedMailView(); ok {
-																		return itemIconSource(m.ItemID)
-																	}
-																	return core.ImageSource{}
-																},
-																Style: core.Style{Width: core.Pt(30), Height: core.Pt(30), CornerRadius: 6, BorderWidth: 1, BorderColor: aeGoldBorder},
-															}
-														},
+													core.View{
+														Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 4},
+														Children: mailAttachmentIcons(selectedAttachments),
 													},
 													core.Text{
+														TestID: idPrefix + "mail-attachments",
 														ContentFunc: func() string {
 															_, m, ok := selectedMailView()
 															if !ok {
@@ -1102,8 +1281,8 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 															if m.Crystals > 0 {
 																parts = append(parts, fmt.Sprintf("星辉结晶 ×%d", m.Crystals))
 															}
-															if m.ItemID != "" && m.ItemCount > 0 {
-																parts = append(parts, fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, m.ItemID), m.ItemCount))
+															for _, it := range selectedAttachments() {
+																parts = append(parts, fmt.Sprintf("%s ×%d", zhItemByID(a.bundle, it.ItemID), it.Count))
 															}
 															return strings.Join(parts, " · ")
 														},
@@ -1125,7 +1304,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 																a.sendEconomyRefCmd(protocol.EconActPayCODMailBase+uint8(idx), m.ID)
 															}
 														},
-														Style: core.Style{Background: core.RGB(0xb45309), CornerRadius: 999, Padding: core.Symmetric(6, 15)},
+														Style: core.Style{Background: aeAmber700, CornerRadius: 999, Padding: core.Symmetric(6, 15)},
 														Children: []core.Node{
 															core.Text{
 																ContentFunc: func() string {
@@ -1165,7 +1344,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 																StyleFunc: func() core.Style {
 																	col := aeNavyIvory
 																	if _, m, ok := selectedMailView(); ok && m.Claimed {
-																		col = core.RGB(0x2f7d4f)
+																		col = aeFernGreen
 																	}
 																	return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
 																},
@@ -1195,7 +1374,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 											}
 											a.mailDeleteArmVer.Set(a.mailDeleteArmVer.Get() + 1)
 										},
-										Style: core.Style{Background: aeCreamPillBg, BorderWidth: 1, BorderColor: core.RGB(0xfca5a5), CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+										Style: core.Style{Background: aeCreamPillBg, BorderWidth: 1, BorderColor: aeRed300, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 										Children: []core.Node{
 											core.Text{
 												ContentFunc: func() string {
@@ -1203,7 +1382,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 													_, m, ok := selectedMailView()
 													return mailDeleteLabel(m, ok && a.mailDeleteArm.armed(fmt.Sprint(m.ID), time.Now()))
 												},
-												Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 10.5, FontWeight: core.FontWeightBold},
+												Style: core.Style{Color: aeRed700, FontSize: 10.5, FontWeight: core.FontWeightBold},
 											},
 										},
 									},

@@ -1,0 +1,64 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 1300 -unwrap-uv
+version: 1
+name: sand-scorpion
+resolution: 56
+smoothness: 0.09
+mirror: x
+color: '#c4562f'
+roughness: 0.55
+primitives:
+  # Low armored body
+  - shape: ellipsoid
+    pos: [0, 0.50, 0]
+    radii: [0.56, 0.28, 0.82]
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 0.52, 0.70]
+    radii: [0.38, 0.22, 0.26]
+    k: 0.08
+    mirror: false
+  # Walking legs (three pairs)
+  - shape: capsule
+    a: [0.40, 0.52, 0.30]
+    b: [0.96, 0.06, 0.52]
+    radius: 0.06
+    radiusB: 0.04
+    k: 0.04
+  - shape: capsule
+    a: [0.44, 0.52, 0]
+    b: [1.04, 0.06, 0.02]
+    radius: 0.06
+    radiusB: 0.04
+    k: 0.04
+  - shape: capsule
+    a: [0.40, 0.52, -0.30]
+    b: [0.94, 0.06, -0.54]
+    radius: 0.06
+    radiusB: 0.04
+    k: 0.04
+  # Pincers
+  - shape: capsule
+    a: [0.30, 0.56, 0.86]
+    b: [0.56, 0.58, 1.30]
+    radius: 0.09
+    k: 0.05
+  - shape: ellipsoid
+    pos: [0.60, 0.60, 1.50]
+    radii: [0.16, 0.10, 0.24]
+    k: 0.04
+  # Segmented tail arching over the back to the stinger
+  - shape: tube
+    k: 0.05
+    mirror: false
+    points:
+      - {pos: [0, 0.60, -0.74], radius: 0.16}
+      - {pos: [0, 1.02, -1.04], radius: 0.13}
+      - {pos: [0, 1.50, -0.90], radius: 0.11}
+      - {pos: [0, 1.72, -0.50], radius: 0.09}
+  - shape: capsule
+    a: [0, 1.70, -0.44]
+    b: [0, 1.44, -0.16]
+    radius: 0.10
+    radiusB: 0.01
+    k: 0.03
+    mirror: false

@@ -27,6 +27,24 @@ const (
 	CueHoTTick
 	CueDoTTick
 	CueAbsorb
+	// CueDeath is the low falling toll played when a player dies.
+	CueDeath
+	// CueKill is the short bright confirmation when an enemy dies.
+	CueKill
+	// CueBuff is the soft rising shimmer of a buff landing on a player.
+	CueBuff
+	// CueDebuff is the dull falling buzz of a debuff landing on an enemy.
+	CueDebuff
+	// CuePanelOpen is the paper-flip tick of opening a UI panel.
+	CuePanelOpen
+	// CuePanelClose is the lower tick of closing a UI panel.
+	CuePanelClose
+	// CueError is the two-tone buzz of a refused request or error notice.
+	CueError
+	// CueLevelUp is the ascending fanfare of a level gain.
+	CueLevelUp
+	// CueQuestComplete is the warm chord of a finished quest.
+	CueQuestComplete
 	cueCount
 )
 
@@ -47,6 +65,15 @@ func AllCues() []CueKind {
 		CueHoTTick,
 		CueDoTTick,
 		CueAbsorb,
+		CueDeath,
+		CueKill,
+		CueBuff,
+		CueDebuff,
+		CuePanelOpen,
+		CuePanelClose,
+		CueError,
+		CueLevelUp,
+		CueQuestComplete,
 	}
 }
 
@@ -85,6 +112,24 @@ func cueSamples(cue CueKind) []float64 {
 		s = synthDoTTick()
 	case CueAbsorb:
 		s = synthAbsorb()
+	case CueDeath:
+		s = synthDeath()
+	case CueKill:
+		s = synthKill()
+	case CueBuff:
+		s = synthBuff()
+	case CueDebuff:
+		s = synthDebuff()
+	case CuePanelOpen:
+		s = synthPanelTick(1320, 0.7)
+	case CuePanelClose:
+		s = synthPanelTick(880, 0.6)
+	case CueError:
+		s = synthError()
+	case CueLevelUp:
+		s = synthLevelUp()
+	case CueQuestComplete:
+		s = synthQuestComplete()
 	default:
 		s = synthHit()
 	}

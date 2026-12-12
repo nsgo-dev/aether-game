@@ -1,4 +1,10 @@
 version: 1
+# points: talent points are earned by level. The first point comes at firstPointLevel and one more every levelsPerPoint levels after it, so a level 30 character holds 14 points against the 18 ranks (6 talents x 3) of its class tree: every build leaves ranks unbought. Refunding every point at the class trainer (respec) costs respecBaseGold + respecGoldPerPoint x points spent.
+points:
+  firstPointLevel: 3
+  levelsPerPoint: 2
+  respecBaseGold: 20
+  respecGoldPerPoint: 10
 talents:
   # Vanguard (class 0): Protection & Vengeance branches
   - id: van-bulwark

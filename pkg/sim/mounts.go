@@ -1,22 +1,24 @@
 package sim
 
 import (
-	"fmt"
-
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
+
+// mountCatalogSize bounds the MountAct select/unlock/summon sub-action ranges (IDs 1..len(MountCatalog)); the ranges are 10 apart so up to 9 mounts fit.
+const mountCatalogSize = uint8(len(progression.MountCatalog))
 
 func (p *playerState) mountSpeedMultiplier() float32 {
 	if p == nil || p.mountedID == 0 {
 		return 1.0
 	}
 	if m, ok := progression.MountByID(p.mountedID); ok {
-		return 1.0 + float32(m.SpeedPct)/100.0
+		return 1.0 + float32(max(m.SpeedPct, progression.MinMountSpeedPct))/100.0
 	}
-	return 1.45
+	return 1.0 + float32(progression.MinMountSpeedPct)/100.0
 }
 
+// dismountPlayer takes p off its mount, telling a human player why with notice (empty for silence).
 func (w *World) dismountPlayer(p *playerState, notice string) {
 	if p == nil || p.mountedID == 0 {
 		return
@@ -31,15 +33,19 @@ func (w *World) mountPlayer(p *playerState, mountID uint8) {
 	if p == nil || p.profile == nil || p.isBot {
 		return
 	}
-	if w.zone != protocol.ZoneHub {
-		w.markProfileDirty(p.peerID, "Mounts cannot be summoned inside dungeons")
+	if w.zone != protocol.ZoneHub || w.shard.role == RoleInstance {
+		w.markProfileDirty(p.peerID, protocol.Noticef("副本内无法召唤坐骑"))
 		return
 	}
 	if p.sheet.Value("health") <= 0 {
 		return
 	}
+	if p.combatTicks > 0 {
+		w.markProfileDirty(p.peerID, protocol.Noticef("战斗中无法召唤坐骑"))
+		return
+	}
 	if !p.profile.IsMountUnlocked(mountID) {
-		w.markProfileDirty(p.peerID, "Mount is not unlocked yet")
+		w.markProfileDirty(p.peerID, protocol.Noticef("该坐骑尚未解锁"))
 		return
 	}
 	m, ok := progression.MountByID(mountID)
@@ -53,14 +59,14 @@ func (w *World) mountPlayer(p *playerState, mountID uint8) {
 		p.y += 0.75
 	} else if !m.IsHover && p.swimming {
 		p.mountedID = 0
-		w.markProfileDirty(p.peerID, "深水中无法召唤地面坐骑，请游回岸边或使用飞行坐骑")
+		w.markProfileDirty(p.peerID, protocol.Noticef("深水中无法召唤地面坐骑，请游回岸边或使用飞行坐骑"))
 		return
 	}
 	if !m.IsHover {
 		p.flying = false
 	}
 	p.caster.Cancel()
-	w.markProfileDirty(p.peerID, fmt.Sprintf("Summoned mount: %s (+%d%% speed)", m.Name, m.SpeedPct))
+	w.markProfileDirty(p.peerID, protocol.Noticef("已召唤坐骑：%s（移速 +%d%%）", m.Name, m.SpeedPct))
 	w.emitEvent(protocol.CombatEvent{
 		Kind:       protocol.EventHeal,
 		SourcePeer: uint32(p.peerID),
@@ -86,7 +92,7 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 	case arg == protocol.MountActDismount:
 		w.dismountPlayer(p, "Dismounted")
 
-	case arg > protocol.MountActSelectBase && arg <= protocol.MountActSelectBase+5:
+	case arg > protocol.MountActSelectBase && arg <= protocol.MountActSelectBase+mountCatalogSize:
 		mountID := arg - protocol.MountActSelectBase
 		m, err := p.profile.SelectMount(mountID)
 		if err != nil {
@@ -97,9 +103,9 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 			p.mountedID = m.ID
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("Selected mount: %s", m.Name))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已选择坐骑：%s", m.Name))
 
-	case arg > protocol.MountActUnlockBase && arg <= protocol.MountActUnlockBase+5:
+	case arg > protocol.MountActUnlockBase && arg <= protocol.MountActUnlockBase+mountCatalogSize:
 		mountID := arg - protocol.MountActUnlockBase
 		m, err := p.profile.UnlockMount(mountID)
 		if err != nil {
@@ -107,7 +113,7 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("Unlocked mount: %s", m.Name))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已解锁坐骑：%s", m.Name))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
@@ -116,7 +122,7 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 			Label:      "解锁坐骑 · " + m.Name,
 		})
 
-	case arg > protocol.MountActSummonBase && arg <= protocol.MountActSummonBase+5:
+	case arg > protocol.MountActSummonBase && arg <= protocol.MountActSummonBase+mountCatalogSize:
 		mountID := arg - protocol.MountActSummonBase
 		if _, err := p.profile.SelectMount(mountID); err != nil {
 			w.markProfileDirty(p.peerID, err.Error())

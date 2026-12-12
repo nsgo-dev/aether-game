@@ -2,7 +2,9 @@ package main
 
 import (
 	"fmt"
+	"time"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/nsgo/base"
@@ -22,6 +24,38 @@ func (a *clientApp) sendEventCmd(arg uint8) {
 		return
 	}
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEventAction, Arg: arg})
+}
+
+// festivalCountdownText renders the server's festival window (ExtTagEventWindow) as the time left at now, on the server clock (clientApp.serverTick), in the open festival or until the next one; it is empty when the server sent no window. Counting from now rather than the window's ServerNow stamp keeps the countdown ticking between profile updates.
+func festivalCountdownText(prof *protocol.ProfileUpdate, now time.Time) string {
+	if prof == nil {
+		return ""
+	}
+	raw, ok := protocol.ExtGet(prof.Ext, protocol.ExtTagEventWindow)
+	if !ok {
+		return ""
+	}
+	win, err := protocol.DecodeEventWindow(raw)
+	if err != nil {
+		return ""
+	}
+	span := func(sec int64) string {
+		sec = max(sec, 0)
+		if sec >= 86400 {
+			return tr("festival.days", sec/86400, sec%86400/3600)
+		}
+		return tr("festival.hours", sec/3600, sec%3600/60)
+	}
+	date := func(unix int64) string { return time.Unix(unix, 0).UTC().Format("01-02") }
+	at := now.Unix()
+	if win.Active {
+		return tr("festival.ends", date(win.End), span(win.End-at))
+	}
+	name := ""
+	if int(win.Festival) < len(progression.FestivalCatalog) {
+		name = progression.FestivalCatalog[win.Festival].Name
+	}
+	return tr("festival.next", name, date(win.Start), span(win.Start-at))
 }
 
 func (a *clientApp) readyEventRewardCount() int {
@@ -94,7 +128,7 @@ func (a *clientApp) eventModal() core.Node {
 								Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold},
 							},
 							core.View{
-								Style: core.Style{Background: core.RGBA(0xffffff, 0.14), CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+								Style: core.Style{Background: aeWhite.Faded(0.14), CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 								Children: []core.Node{
 									core.Text{
 										TestID: "event-fest-tokens",
@@ -110,7 +144,7 @@ func (a *clientApp) eventModal() core.Node {
 											}
 											return fmt.Sprintf("%s %d", progression.FestivalCatalog[fID].Token, tok)
 										},
-										Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 10.5, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeYellow200, FontSize: 10.5, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -124,7 +158,7 @@ func (a *clientApp) eventModal() core.Node {
 							}
 							return progression.FestivalCatalog[fID].Subtitle
 						},
-						Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 10.5},
+						Style: core.Style{Color: aeSlate300, FontSize: 10.5},
 					},
 				},
 			},
@@ -138,7 +172,7 @@ func (a *clientApp) eventModal() core.Node {
 							ev := a.activeEventView()
 							bg := aeGold
 							if ev != nil && (ev.CheckInClaimedToday || ev.CheckInDays >= 7) {
-								bg = core.RGBA(0x22c55e, 0.28)
+								bg = aeGreen500.Faded(0.28)
 							}
 							return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(5, 11)}
 						},
@@ -161,7 +195,7 @@ func (a *clientApp) eventModal() core.Node {
 									ev := a.activeEventView()
 									col := aeGoldBtnText
 									if ev != nil && (ev.CheckInClaimedToday || ev.CheckInDays >= 7) {
-										col = core.RGB(0x86efac)
+										col = aeGreen300
 									}
 									return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 								},
@@ -171,9 +205,9 @@ func (a *clientApp) eventModal() core.Node {
 					base.Button{
 						TestID:  "event-fest-bless",
 						OnPress: func(core.PressEvent) { a.sendEventCmd(protocol.EventActFestBless) },
-						Style:   core.Style{Background: core.RGB(0x7c3aed), CornerRadius: 999, Padding: core.Symmetric(5, 11)},
+						Style:   core.Style{Background: aeViolet600, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 						Children: []core.Node{
-							core.Text{Content: "领取节日赐福", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "领取节日赐福", Style: core.Style{Color: aeWhite, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 						},
 					},
 				},
@@ -181,13 +215,18 @@ func (a *clientApp) eventModal() core.Node {
 		},
 	}
 
-	// Festival theme switcher + 7-day check-in strip
-	themeBtns := make([]core.Node, len(progression.FestivalCatalog))
-	for i := range progression.FestivalCatalog {
-		fDef := progression.FestivalCatalog[i]
-		themeBtns[i] = base.Button{
-			TestID:  fmt.Sprintf("event-theme-%d", fDef.ID),
-			OnPress: func(core.PressEvent) { a.sendEventCmd(protocol.EventActSwitchFestivalBase + fDef.ID) },
+	// Festival schedule (from data/events.yaml, highlighted by the server's window) + 7-day check-in strip
+	schedule := data.Festivals().Windows
+	themeBtns := make([]core.Node, 0, len(schedule)+1)
+	themeBtns = append(themeBtns, core.Text{
+		TestID:      "event-fest-window",
+		ContentFunc: func() string { return festivalCountdownText(a.profileSig.Get(), a.serverTick()) },
+		Style:       core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
+	})
+	for _, win := range schedule {
+		fDef := progression.FestivalCatalog[win.Festival]
+		themeBtns = append(themeBtns, core.View{
+			TestID: "event-theme-" + win.ID,
 			StyleFunc: func() core.Style {
 				active := false
 				if ev := a.activeEventView(); ev != nil && ev.FestivalID == fDef.ID {
@@ -203,17 +242,17 @@ func (a *clientApp) eventModal() core.Node {
 			},
 			Children: []core.Node{
 				core.Text{
-					Content: fDef.Name,
+					Content: fDef.Name + " " + tr("festival.range", win.Start, win.End),
 					StyleFunc: func() core.Style {
 						col := aeNavy
 						if ev := a.activeEventView(); ev != nil && ev.FestivalID == fDef.ID {
-							col = core.RGB(0xffffff)
+							col = aeWhite
 						}
 						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
-		}
+		})
 	}
 
 	checkInRow := make([]core.Node, 7)
@@ -228,10 +267,10 @@ func (a *clientApp) eventModal() core.Node {
 				bg := aeCreamCard
 				bdr := aeCreamBorder
 				if claimed {
-					bg = core.RGB(0xdcfce7)
-					bdr = core.RGB(0x4ade80)
+					bg = aeGreen100
+					bdr = aeGreen400
 				} else if next {
-					bg = core.RGB(0xfef9c7)
+					bg = aeLemonCream
 					bdr = aeGoldBorder
 				}
 				return core.Style{
@@ -277,10 +316,10 @@ func (a *clientApp) eventModal() core.Node {
 				bg := aeCreamCard
 				bdr := aeCreamBorder
 				if ready {
-					bg = core.RGB(0xfef9e7)
+					bg = aeIvoryCream
 					bdr = aeGoldBorder
 				} else if claimed {
-					bdr = core.RGB(0x86efac)
+					bdr = aeGreen300
 				}
 				return core.Style{
 					FlexGrow:       1,
@@ -325,7 +364,7 @@ func (a *clientApp) eventModal() core.Node {
 						if ready {
 							bg = aeGold
 						} else if claimed {
-							bg = core.RGB(0xdcfce7)
+							bg = aeGreen100
 						}
 						return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
 					},
@@ -345,7 +384,7 @@ func (a *clientApp) eventModal() core.Node {
 								ev := a.activeEventView()
 								col := aeTextSubOnCr
 								if ev != nil && ev.FestQuestClaimedMask&(1<<q.Idx) != 0 {
-									col = core.RGB(0x166534)
+									col = aeGreen800
 								} else if ev != nil && ev.FestQuestProg[q.Idx] >= q.Target {
 									col = aeGoldBtnText
 								}
@@ -418,12 +457,10 @@ func (a *clientApp) eventModal() core.Node {
 		Children: []core.Node{
 			festivalBanner,
 			core.View{
-				Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
-				Children: []core.Node{
-					core.Text{Content: "7 日庆典签到（Day 1 即领 300 星辉结晶）", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
-					core.View{Style: core.Style{Direction: core.Row, Gap: 5}, Children: themeBtns},
-				},
+				Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, AlignItems: core.AlignCenter, Gap: 5},
+				Children: themeBtns,
 			},
+			core.Text{Content: "7 日庆典签到（Day 1 即领 300 星辉结晶）", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 			core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: checkInRow},
 			core.Text{Content: "节日限定任务", Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightBold}},
 			core.View{Style: core.Style{Direction: core.Row, Gap: 8}, Children: []core.Node{festQuestCards[0], festQuestCards[1]}},
@@ -475,7 +512,7 @@ func (a *clientApp) eventModal() core.Node {
 									}
 									return progression.WorldEventCatalog[vm.weIdx].Desc
 								},
-								Style: core.Style{Color: core.RGB(0xcbd5e1), FontSize: 10.5},
+								Style: core.Style{Color: aeSlate300, FontSize: 10.5},
 							},
 						},
 					},
@@ -487,12 +524,12 @@ func (a *clientApp) eventModal() core.Node {
 							}
 							return fmt.Sprintf("%d / %d", vm.weProgress, vm.weGoal)
 						},
-						Style: core.Style{Color: core.RGB(0xfef08a), FontSize: 16, FontWeight: core.FontWeightBold},
+						Style: core.Style{Color: aeYellow200, FontSize: 16, FontWeight: core.FontWeightBold},
 					},
 				},
 			},
 			core.View{
-				Style: core.Style{Width: core.Pct(100), Height: core.Pt(7), Background: core.RGBA(0xffffff, 0.14), CornerRadius: 4, Overflow: core.Hidden},
+				Style: core.Style{Width: core.Pct(100), Height: core.Pt(7), Background: aeWhite.Faded(0.14), CornerRadius: 4, Overflow: core.Hidden},
 				Children: []core.Node{
 					core.View{
 						StyleFunc: func() core.Style {
@@ -516,9 +553,9 @@ func (a *clientApp) eventModal() core.Node {
 							if ev != nil {
 								done = ev.WorldEventsCompleted
 							}
-							return fmt.Sprintf("累计完成世界事件：%d 次 · 进入光柱范围按 E 或击退魔物即可推进进度", done)
+							return fmt.Sprintf("累计完成世界事件：%d 次 · 进入光柱范围按 %s 或击退魔物即可推进进度", done, a.inputHint("interact"))
 						},
-						Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10},
+						Style: core.Style{Color: aeSlate400, FontSize: 10},
 					},
 					core.View{
 						Style: core.Style{Direction: core.Row, Gap: 7},
@@ -529,17 +566,17 @@ func (a *clientApp) eventModal() core.Node {
 									a.sendEventCmd(protocol.EventActWETeleport)
 									a.eventOpen.Set(false)
 								},
-								Style: core.Style{Background: core.RGB(0x2563eb), CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+								Style: core.Style{Background: aeBlue600, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 								Children: []core.Node{
-									core.Text{Content: "传送前往现场", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "传送前往现场", Style: core.Style{Color: aeWhite, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{
 								TestID:  "event-we-contribute",
 								OnPress: func(core.PressEvent) { a.sendEventCmd(protocol.EventActWEContribute) },
-								Style:   core.Style{Background: core.RGB(0x16a34a), CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+								Style:   core.Style{Background: aeGreen600, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 								Children: []core.Node{
-									core.Text{Content: "共鸣净化 (+1)", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "共鸣净化 (+1)", Style: core.Style{Color: aeWhite, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{
@@ -547,7 +584,7 @@ func (a *clientApp) eventModal() core.Node {
 								OnPress: func(core.PressEvent) { a.sendEventCmd(protocol.EventActWEClaimReward) },
 								StyleFunc: func() core.Style {
 									ev := a.activeEventView()
-									bg := core.RGBA(0xffffff, 0.14)
+									bg := aeWhite.Faded(0.14)
 									if ev != nil && ev.WorldEventRewardReady {
 										bg = aeGold
 									}
@@ -562,7 +599,7 @@ func (a *clientApp) eventModal() core.Node {
 											return "待完成领奖"
 										},
 										StyleFunc: func() core.Style {
-											col := core.RGB(0xcbd5e1)
+											col := aeSlate300
 											if ev := a.activeEventView(); ev != nil && ev.WorldEventRewardReady {
 												col = aeGoldBtnText
 											}
@@ -591,7 +628,7 @@ func (a *clientApp) eventModal() core.Node {
 				bdr := aeCreamBorder
 				bw := core.Points(1)
 				if isLive {
-					bg = core.RGB(0xfef9e7)
+					bg = aeIvoryCream
 					bdr = col
 					bw = 1.6
 				}
@@ -622,7 +659,7 @@ func (a *clientApp) eventModal() core.Node {
 										}
 										return def.Location
 									},
-									Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9.5, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeWhite, FontSize: 9.5, FontWeight: core.FontWeightBold},
 								},
 							},
 						},
@@ -683,7 +720,7 @@ func (a *clientApp) eventModal() core.Node {
 						Children: []core.Node{
 							core.Text{Content: progression.SeasonName, Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
 							core.View{
-								Style: core.Style{Background: core.RGB(0x7c3aed), CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+								Style: core.Style{Background: aeViolet600, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 								Children: []core.Node{
 									core.Text{
 										ContentFunc: func() string {
@@ -694,7 +731,7 @@ func (a *clientApp) eventModal() core.Node {
 											rank, _ := progression.SeasonRank(rat)
 											return fmt.Sprintf("%s · %d 分", rank, rat)
 										},
-										Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeWhite, FontSize: 10, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -707,12 +744,12 @@ func (a *clientApp) eventModal() core.Node {
 									}
 									return fmt.Sprintf("通行证 Lv.%d/%d (%d/%d XP)", lv, progression.SeasonMaxLevel, xp, progression.SeasonXPPerLevel)
 								},
-								Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeSlate200, FontSize: 11, FontWeight: core.FontWeightBold},
 							},
 						},
 					},
 					core.View{
-						Style: core.Style{Width: core.Pct(100), Height: core.Pt(6), Background: core.RGBA(0xffffff, 0.16), CornerRadius: 3, Overflow: core.Hidden},
+						Style: core.Style{Width: core.Pct(100), Height: core.Pt(6), Background: aeWhite.Faded(0.16), CornerRadius: 3, Overflow: core.Hidden},
 						Children: []core.Node{
 							core.View{
 								StyleFunc: func() core.Style {
@@ -745,7 +782,7 @@ func (a *clientApp) eventModal() core.Node {
 							}
 						}
 					}
-					bg := core.RGBA(0xffffff, 0.14)
+					bg := aeWhite.Faded(0.14)
 					if ready {
 						bg = aeGold
 					}
@@ -756,7 +793,7 @@ func (a *clientApp) eventModal() core.Node {
 						Content: "一键领取通行证",
 						StyleFunc: func() core.Style {
 							ev := a.activeEventView()
-							col := core.RGB(0xcbd5e1)
+							col := aeSlate300
 							if ev != nil {
 								for i, t := range progression.SeasonPassCatalog {
 									if ev.SeasonLevel >= t.Level && ev.SeasonPassClaimedMask&(1<<uint(i)) == 0 {
@@ -788,11 +825,11 @@ func (a *clientApp) eventModal() core.Node {
 					bg := aeCreamCard
 					bdr := aeCreamBorder
 					if unlocked && !claimed {
-						bg = core.RGB(0xfef9e7)
+						bg = aeIvoryCream
 						bdr = aeGoldBorder
 					} else if claimed {
-						bg = core.RGB(0xdcfce7)
-						bdr = core.RGB(0x4ade80)
+						bg = aeGreen100
+						bdr = aeGreen400
 					}
 					return core.Style{
 						FlexGrow:     1,
@@ -821,7 +858,7 @@ func (a *clientApp) eventModal() core.Node {
 									if unlocked && !claimed {
 										bg = aeGold
 									} else if claimed {
-										bg = core.RGB(0x16a34a)
+										bg = aeGreen600
 									}
 									return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(2, 7)}
 								},
@@ -841,7 +878,7 @@ func (a *clientApp) eventModal() core.Node {
 											ev := a.activeEventView()
 											col := aeTextSubOnCr
 											if ev != nil && ev.SeasonPassClaimedMask&(1<<tIdx) != 0 {
-												col = core.RGB(0xffffff)
+												col = aeWhite
 											} else if ev != nil && ev.SeasonLevel >= tier.Level {
 												col = aeGoldBtnText
 											}
@@ -871,10 +908,10 @@ func (a *clientApp) eventModal() core.Node {
 				bg := aeCreamCard
 				bdr := aeCreamBorder
 				if ready {
-					bg = core.RGB(0xfef9e7)
+					bg = aeIvoryCream
 					bdr = aeGoldBorder
 				} else if claimed {
-					bdr = core.RGB(0x86efac)
+					bdr = aeGreen300
 				}
 				return core.Style{
 					FlexGrow:       1,
@@ -919,7 +956,7 @@ func (a *clientApp) eventModal() core.Node {
 						if ready {
 							bg = aeGold
 						} else if claimed {
-							bg = core.RGB(0xdcfce7)
+							bg = aeGreen100
 						}
 						return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
 					},
@@ -939,7 +976,7 @@ func (a *clientApp) eventModal() core.Node {
 								ev := a.activeEventView()
 								col := aeTextSubOnCr
 								if ev != nil && ev.SeasonChallengeClaimedMask&(1<<ch.Idx) != 0 {
-									col = core.RGB(0x166534)
+									col = aeGreen800
 								} else if ev != nil && ev.SeasonChallengeProg[ch.Idx] >= ch.Target {
 									col = aeGoldBtnText
 								}
@@ -988,10 +1025,10 @@ func (a *clientApp) eventModal() core.Node {
 		func() string {
 			ev := a.activeEventView()
 			if ev == nil {
-				return "节日庆典 · 世界事件 · 赛季通行证 · 按 F6 打开或关闭"
+				return "节日庆典 · 世界事件 · 赛季通行证 · 按 " + a.inputHint("events") + " 打开或关闭"
 			}
 			fDef := progression.FestivalCatalog[min(int(ev.FestivalID), len(progression.FestivalCatalog)-1)]
-			return fmt.Sprintf("%s · %s Lv.%d · 徽章 %d · 按 F6 打开或关闭", fDef.Name, progression.SeasonName, max(uint8(1), ev.SeasonLevel), ev.FestivalTokens)
+			return fmt.Sprintf("%s · %s Lv.%d · 徽章 %d · 按 %s 打开或关闭", fDef.Name, progression.SeasonName, max(uint8(1), ev.SeasonLevel), ev.FestivalTokens, a.inputHint("events"))
 		},
 		tabs,
 		core.Points(860),

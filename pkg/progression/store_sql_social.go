@@ -3,6 +3,7 @@
 package progression
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -242,3 +243,141 @@ func (s *SQLStore) ListSocialPending() ([]SocialPending, error) {
 }
 
 var _ SocialStore = (*SQLStore)(nil)
+
+// NameKeyOwner implements NameKeyStore.
+func (s *SQLStore) NameKeyOwner(key string) (string, bool, error) {
+	var owner string
+	err := s.db.QueryRow(s.dialect.rebind(`SELECT char_name FROM character_name_keys WHERE name_key = ?`), key).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, fmt.Errorf("progression: name key %q: %w", key, err)
+	}
+	return owner, true, nil
+}
+
+// ClaimNameKey implements NameKeyStore.
+func (s *SQLStore) ClaimNameKey(key, character string) error {
+	if key == "" {
+		return errors.New("progression: empty name key")
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO character_name_keys (name_key, char_name, created_at) VALUES (?, ?, ?)
+ON CONFLICT(name_key) DO UPDATE SET char_name = excluded.char_name, created_at = excluded.created_at`), key, character, time.Now().UTC().UnixNano()); err != nil {
+		return fmt.Errorf("progression: claim name key %q: %w", key, err)
+	}
+	return nil
+}
+
+// ReleaseNameKey implements NameKeyStore.
+func (s *SQLStore) ReleaseNameKey(key, character string) error {
+	owner, ok, err := s.NameKeyOwner(key)
+	if err != nil || !ok || CanonicalName(owner) != CanonicalName(character) {
+		return err
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`DELETE FROM character_name_keys WHERE name_key = ?`), key); err != nil {
+		return fmt.Errorf("progression: release name key %q: %w", key, err)
+	}
+	return nil
+}
+
+var _ NameKeyStore = (*SQLStore)(nil)
+
+// maxReportPage caps one ListReports page.
+const maxReportPage = 10_000
+
+// SaveReport implements ReportStore.
+func (s *SQLStore) SaveReport(r ReportRecord) error {
+	if r.ID == 0 {
+		return errors.New("progression: report without an ID")
+	}
+	raw, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("progression: encode report %d: %w", r.ID, err)
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO player_reports (id, created_at, reporter, target, status, payload) VALUES (?, ?, ?, ?, ?, ?)
+ON CONFLICT(id) DO UPDATE SET status = excluded.status, payload = excluded.payload`), int64(r.ID), r.CreatedAt.UTC().UnixNano(), CanonicalName(r.Reporter), CanonicalName(r.Target), r.Status, string(raw)); err != nil {
+		return fmt.Errorf("progression: save report %d: %w", r.ID, err)
+	}
+	return nil
+}
+
+// ListReports implements ReportStore. The status filter runs in the query, before paging, so a filtered page is never emptied by reports of another status.
+func (s *SQLStore) ListReports(status string, offset, limit int) ([]ReportRecord, int, error) {
+	offset, limit = max(0, offset), min(max(1, limit), maxReportPage)
+	where, args := "", []any{}
+	if status != "" {
+		where, args = ` WHERE status = ?`, append(args, status)
+	}
+	var total int
+	if err := s.db.QueryRow(s.dialect.rebind(`SELECT COUNT(*) FROM player_reports`+where), args...).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("progression: count reports: %w", err)
+	}
+	rows, err := s.db.Query(s.dialect.rebind(`SELECT payload FROM player_reports`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`), append(args, limit, offset)...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("progression: list reports: %w", err)
+	}
+	defer rows.Close()
+	var out []ReportRecord
+	for rows.Next() {
+		var raw []byte
+		if err := rows.Scan(&raw); err != nil {
+			return nil, 0, fmt.Errorf("progression: list reports: %w", err)
+		}
+		var r ReportRecord
+		if err := json.Unmarshal(raw, &r); err != nil {
+			return nil, 0, fmt.Errorf("progression: decode report: %w", err)
+		}
+		out = append(out, r)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, fmt.Errorf("progression: list reports: %w", err)
+	}
+	return out, total, nil
+}
+
+// LoadReport implements ReportStore.
+func (s *SQLStore) LoadReport(id uint32) (ReportRecord, bool, error) {
+	var raw []byte
+	err := s.db.QueryRow(s.dialect.rebind(`SELECT payload FROM player_reports WHERE id = ?`), int64(id)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ReportRecord{}, false, nil
+	}
+	if err != nil {
+		return ReportRecord{}, false, fmt.Errorf("progression: load report %d: %w", id, err)
+	}
+	var r ReportRecord
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return ReportRecord{}, false, fmt.Errorf("progression: decode report %d: %w", id, err)
+	}
+	return r, true, nil
+}
+
+var _ ReportStore = (*SQLStore)(nil)
+
+// LoadSetting implements SettingsStore.
+func (s *SQLStore) LoadSetting(name string) ([]byte, bool, error) {
+	var v string
+	err := s.db.QueryRow(s.dialect.rebind(`SELECT value FROM server_settings WHERE name = ?`), name).Scan(&v)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, false, fmt.Errorf("progression: load setting %q: %w", name, err)
+	}
+	return []byte(v), true, nil
+}
+
+// SaveSetting implements SettingsStore.
+func (s *SQLStore) SaveSetting(name string, value []byte) error {
+	if strings.TrimSpace(name) == "" {
+		return errors.New("progression: empty setting name")
+	}
+	if _, err := s.db.Exec(s.dialect.rebind(`INSERT INTO server_settings (name, updated_at, value) VALUES (?, ?, ?)
+ON CONFLICT(name) DO UPDATE SET updated_at = excluded.updated_at, value = excluded.value`), name, time.Now().UTC().UnixNano(), string(value)); err != nil {
+		return fmt.Errorf("progression: save setting %q: %w", name, err)
+	}
+	return nil
+}
+
+var _ SettingsStore = (*SQLStore)(nil)

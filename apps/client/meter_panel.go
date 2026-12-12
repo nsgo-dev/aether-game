@@ -16,10 +16,10 @@ func (a *clientApp) meterModal() core.Node {
 			},
 			StyleFunc: func() core.Style {
 				active := a.meterTab.Get() == idx
-				bg := core.RGBA(0x1e293b, 0.72)
-				border := core.RGBA(0xffffff, 0.14)
+				bg := aeSlate800.Faded(0.72)
+				border := aeWhite.Faded(0.14)
 				if active {
-					bg = core.RGBA(0x6d28d9, 0.85)
+					bg = aeViolet700.Faded(0.85)
 					border = aeGold
 				}
 				return core.Style{
@@ -34,9 +34,9 @@ func (a *clientApp) meterModal() core.Node {
 				core.Text{
 					Content: label,
 					StyleFunc: func() core.Style {
-						col := core.RGB(0xcbd5e1)
+						col := aeSlate300
 						if a.meterTab.Get() == idx {
-							col = core.RGB(0xfef3c7)
+							col = aeAmber100
 						}
 						return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
 					},
@@ -61,19 +61,19 @@ func (a *clientApp) meterModal() core.Node {
 	barColor := func(m partyMemberVM, tab int) core.Color {
 		switch tab {
 		case 1:
-			return core.RGB(0x22c55e)
+			return aeGreen500
 		case 2:
 			if m.hasAggro {
-				return core.RGB(0xef4444)
+				return aeRed500
 			}
 			if m.threatPct >= 85 {
-				return core.RGB(0xf97316)
+				return aeOrange500
 			}
-			return core.RGB(0xeab308)
+			return aeYellow500
 		case 3:
-			return core.RGB(0x38bdf8)
+			return aeSky400
 		default:
-			return core.RGB(0xf59e0b)
+			return aeAmber500
 		}
 	}
 
@@ -83,7 +83,7 @@ func (a *clientApp) meterModal() core.Node {
 			Then: func(*core.Scope) core.Node {
 				return core.View{
 					Style: core.Style{
-						Background:   core.RGBA(0x1e293b, 0.82),
+						Background:   aeSlate800.Faded(0.82),
 						CornerRadius: 9,
 						Padding:      core.Symmetric(8, 12),
 						Gap:          4,
@@ -104,7 +104,7 @@ func (a *clientApp) meterModal() core.Node {
 										}
 										return m.name
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeSlate50, FontSize: 12, FontWeight: core.FontWeightBold},
 								},
 								core.Text{
 									ContentFunc: func() string {
@@ -139,12 +139,12 @@ func (a *clientApp) meterModal() core.Node {
 												m.damage, float32(m.damage)/sec, critPct, m.critHits, m.totalHits)
 										}
 									},
-									Style: core.Style{Color: core.RGB(0x93c5fd), FontSize: 11, FontWeight: core.FontWeightSemibold},
+									Style: core.Style{Color: aeBlue300, FontSize: 11, FontWeight: core.FontWeightSemibold},
 								},
 							},
 						},
 						core.View{
-							Style: core.Style{Height: core.Pt(6), Background: core.RGBA(0x0f172a, 0.9), CornerRadius: 3, Overflow: core.Hidden},
+							Style: core.Style{Height: core.Pt(6), Background: aeSlate900.Faded(0.9), CornerRadius: 3, Overflow: core.Hidden},
 							Children: []core.Node{
 								core.View{
 									StyleFunc: func() core.Style {
@@ -172,7 +172,8 @@ func (a *clientApp) meterModal() core.Node {
 		}
 	}
 
-	return base.FloatingWindow{
+	// The frame is 580 wide with a 1.5 border and 16 padding on each side.
+	return a.fitPanelWindow(580-2*(1.5+16), base.FloatingWindow{
 		ID:            "meter",
 		TestID:        "meter-modal",
 		Stack:         a.winStack,
@@ -181,9 +182,9 @@ func (a *clientApp) meterModal() core.Node {
 		DefaultSize:   core.Size{Width: 580, Height: 390},
 		Style: core.Style{
 			Width:        core.Pt(580),
-			Background:   core.RGB(0x0a0812),
+			Background:   aeVoidPlum,
 			BorderWidth:  1.5,
-			BorderColor:  core.RGB(0x6e54b5),
+			BorderColor:  aeAmethyst,
 			CornerRadius: 5,
 			Padding:      core.All(16),
 		},
@@ -200,16 +201,17 @@ func (a *clientApp) meterModal() core.Node {
 							core.Text{
 								PointerEvents: core.PointerEventsNone,
 								Content:       "战斗统计面板（伤害 · 治疗 · 仇恨 · 承伤）",
-								Style:         core.Style{Color: core.RGB(0xf8fafc), FontSize: 15, FontWeight: core.FontWeightBold},
+								Style:         core.Style{Color: aeSlate50, FontSize: 15, FontWeight: core.FontWeightBold},
 							},
 							base.Button{
 								TestID: "meter-close",
+								Ref:    a.pad.entry("meter"),
 								OnPress: func(core.PressEvent) {
 									a.meterOpen.Set(false)
 								},
-								Style: core.Style{Background: core.RGBA(0x334155, 0.85), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
+								Style: core.Style{Background: aeSlate700.Faded(0.85), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
 								Children: []core.Node{
-									core.Text{Content: "关闭 (P)", Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+									core.Text{ContentFunc: func() string { return "关闭 (" + a.inputHint("meter") + ")" }, Style: core.Style{Color: aeSlate200, FontSize: 12, FontWeight: core.FontWeightSemibold}},
 								},
 							},
 						},
@@ -231,5 +233,5 @@ func (a *clientApp) meterModal() core.Node {
 				},
 			}
 		},
-	}
+	})
 }

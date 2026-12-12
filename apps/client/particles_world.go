@@ -22,15 +22,15 @@ type worldLandmarkAnchors struct {
 	frostCrystals []math3d.Vec3
 	windCurrentY  []float32
 	waypointY     []float32
-	oculiY        []float32
+	skyseedY      []float32
 	chestY        []float32
 	gatherNodeY   []float32
 }
 
 // setupWorldLandmarks populates all open-world interactive & landmark emitters
 // (Blacksmith Forge, Quest Sanctuary Crystal, Eastern Ruins Relic, Plaza
-// Lanterns, Frostpeak Crystals, Anemo Wind Currents, Waypoints/Statues,
-// Collectible Anemoculi, Treasure Chests, and the Character Select pedestal).
+// Lanterns, Frostpeak Crystals, Gale Updrafts, Waypoints/Obelisks,
+// Collectible Skyseeds, Treasure Chests, and the Character Select pedestal).
 func (ps *particleSystem3D) setupWorldLandmarks(a worldLandmarkAnchors) {
 	// Blacksmith Forge anvil furnace sparks.
 	ps.hubForgeEmbers = particles.NewEmitter3D(particles.Emitter3DConfig{
@@ -169,7 +169,7 @@ func (ps *particleSystem3D) setupWorldLandmarks(a worldLandmarkAnchors) {
 		}))
 	}
 
-	// Anemo Wind Current Updrafts: soaring emerald-mint stretched airflow ribbons!
+	// Gale Updrafts: soaring emerald-mint stretched airflow ribbons!
 	ps.hubWindCurrents = make([]landmarkEmitter, 0, len(world.WindCurrents))
 	for i, wc := range world.WindCurrents {
 		wy := float32(0)
@@ -208,7 +208,7 @@ func (ps *particleSystem3D) setupWorldLandmarks(a worldLandmarkAnchors) {
 		})
 	}
 
-	// Teleport Waypoints & Statues of The Seven.
+	// Teleport Waypoints & Aether Obelisks.
 	ps.hubWaypoints = make([]landmarkEmitter, 0, len(world.Waypoints))
 	for i, wp := range world.Waypoints {
 		wy := float32(0)
@@ -252,12 +252,12 @@ func (ps *particleSystem3D) setupWorldLandmarks(a worldLandmarkAnchors) {
 		})
 	}
 
-	// 12 Collectible Floating Anemoculi.
-	ps.hubOculi = make([]landmarkEmitter, 0, len(world.Oculi))
-	for i, oc := range world.Oculi {
+	// 12 Collectible Floating Skyseeds.
+	ps.hubSkyseeds = make([]landmarkEmitter, 0, len(world.Skyseeds))
+	for i, oc := range world.Skyseeds {
 		oy := oc.Y
-		if i < len(a.oculiY) {
-			oy += a.oculiY[i]
+		if i < len(a.skyseedY) {
+			oy += a.skyseedY[i]
 		}
 		em := particles.NewEmitter3D(particles.Emitter3DConfig{
 			Position:      math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z},
@@ -282,7 +282,7 @@ func (ps *particleSystem3D) setupWorldLandmarks(a worldLandmarkAnchors) {
 			},
 			Seed: ps.allocSeed(),
 		})
-		ps.hubOculi = append(ps.hubOculi, landmarkEmitter{
+		ps.hubSkyseeds = append(ps.hubSkyseeds, landmarkEmitter{
 			pos: math3d.Vec3{X: oc.X, Y: oy, Z: oc.Z}, maxDist2: 65 * 65, em: em, additive: true,
 		})
 	}
@@ -398,9 +398,9 @@ func (ps *particleSystem3D) setupWorldLandmarks(a worldLandmarkAnchors) {
 }
 
 // UpdateWorldMasks syncs live discovery masks and automatically spawns
-// celebratory bursts whenever a Waypoint is unlocked, an Anemoculus is
+// celebratory bursts whenever a Waypoint is unlocked, a Skyseed is
 // collected, or a Treasure Chest is opened.
-func (ps *particleSystem3D) UpdateWorldMasks(waypointMask, oculiMask, chestMask uint16) {
+func (ps *particleSystem3D) UpdateWorldMasks(waypointMask, skyseedMask, chestMask uint16) {
 	if ps.masksInit {
 		if diff := waypointMask &^ ps.waypointMask; diff != 0 {
 			for i, wp := range ps.hubWaypoints {
@@ -409,10 +409,10 @@ func (ps *particleSystem3D) UpdateWorldMasks(waypointMask, oculiMask, chestMask 
 				}
 			}
 		}
-		if diff := oculiMask &^ ps.oculiMask; diff != 0 {
-			for i, oc := range ps.hubOculi {
+		if diff := skyseedMask &^ ps.skyseedMask; diff != 0 {
+			for i, oc := range ps.hubSkyseeds {
 				if diff&(1<<uint(i)) != 0 {
-					ps.SpawnOculusCollectBurst(oc.pos)
+					ps.SpawnSkyseedCollectBurst(oc.pos)
 				}
 			}
 		}
@@ -425,7 +425,7 @@ func (ps *particleSystem3D) UpdateWorldMasks(waypointMask, oculiMask, chestMask 
 		}
 	}
 	ps.waypointMask = waypointMask
-	ps.oculiMask = oculiMask
+	ps.skyseedMask = skyseedMask
 	ps.chestMask = chestMask
 	ps.masksInit = true
 }
@@ -484,7 +484,7 @@ func (ps *particleSystem3D) UpdatePeerWeaponPose(
 			sizeMin, sizeMax := float32(0.055), float32(0.115)
 
 			switch weaponKind {
-			case "sword": // Skyward / Dawn Blade: sky-gold & azure sword-aura sparks
+			case "sword": // Zenith / Dawn Blade: sky-gold & azure sword-aura sparks
 				c0, c1 = 0xfef08a, 0x38bdf8
 				rate = 16
 			case "dagger": // Gale / Starter Dagger: crisp emerald-mint wind sparks & silver glint
@@ -892,21 +892,21 @@ func (ps *particleSystem3D) UpdateBossAndTelegraph(zone, wing uint8, boss protoc
 
 func elementHexPair(elem uint8) (uint32, uint32) {
 	switch elem {
-	case protocol.ElementPyro:
+	case protocol.ElementEmber:
 		return 0xfef08a, 0xef4444
-	case protocol.ElementCryo:
+	case protocol.ElementFrost:
 		return 0xffffff, 0x38bdf8
-	case protocol.ElementElectro:
+	case protocol.ElementStorm:
 		return 0xf5d0fe, 0xa855f7
-	case protocol.ElementAnemo:
+	case protocol.ElementGale:
 		return 0xd1fae5, 0x34d399
-	default: // Hydro / Neutral
+	default: // Tide / Neutral
 		return 0xe0f2fe, 0x06b6d4
 	}
 }
 
 // UpdateAdds syncs elemental ambient auras on nearby open-world monsters &
-// dungeon adds (Slimes, Ruin Stalkers, Abyss Mages, World Elites, Crystals)
+// dungeon adds (Slimes, Ruin Stalkers, Void Casters, World Elites, Crystals)
 // and spawns an elemental shatter burst whenever a tracked monster is slain.
 func (ps *particleSystem3D) UpdateAdds(adds []protocol.AddSnapshot, focus math3d.Vec3) {
 	ps.monsterTick++
@@ -930,7 +930,7 @@ func (ps *particleSystem3D) UpdateAdds(adds []protocol.AddSnapshot, focus math3d
 			shape := particles.Sphere(0.45)
 			rate := float32(7)
 			orbit := float32(0.6)
-			if add.Kind == 3 { // Abyss Mage orbiting barrier runes
+			if add.Kind == 3 { // Void Caster orbiting barrier runes
 				shape = particles.Ring3D(0.95)
 				rate = 12
 				orbit = 2.6
@@ -1062,39 +1062,10 @@ func (ps *particleSystem3D) UpdateAtmosphere(zone uint8, biome world.BiomeID, wb
 				},
 				Seed: ps.allocSeed(),
 			})
-		default: // Clear / Cloudy: biome-specific sunlit dandelion motes / ice dust / sandstone gold / lake fireflies
-			c0, c1 := uint32(0xfef9c3), uint32(0x6ee7b7) // BiomeWindrise emerald-gold dandelion pollen
-			switch biome {
-			case world.BiomeDragonfrost:
-				c0, c1 = 0xffffff, 0x7dd3fc
-			case world.BiomeAmberCanyon:
-				c0, c1 = 0xfef08a, 0xf59e0b
-			case world.BiomeWetlands:
-				c0, c1 = 0xe0f2fe, 0x38bdf8
-			}
-			ps.atmoAdd = particles.NewEmitter3D(particles.Emitter3DConfig{
-				Direction:    math3d.Vec3{X: 0.25, Y: 0.35, Z: 0.15},
-				Shape:        particles.Box(22, 6, 22),
-				Blend:        particles.BlendAdditive,
-				Rate:         14,
-				MaxParticles: 56,
-				LifetimeMin:  2400 * time.Millisecond,
-				LifetimeMax:  4200 * time.Millisecond,
-				SpeedMin:     0.18,
-				SpeedMax:     0.55,
-				Spread:       0.95,
-				Turbulence:   particles.Turbulence3D{Strength: 0.75, Scale: 0.35, Speed: 0.5, Seed: ps.allocSeed()},
-				SizeMin:      0.06,
-				SizeMax:      0.14,
-				SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.2}, {T: 0.3, Value: 1.0}, {T: 0.8, Value: 0.8}, {T: 1, Value: 0.0}},
-				ColorCurve: particles.ColorCurve{
-					{T: 0.0, Color: core.RGBA(c0, 0.0)},
-					{T: 0.25, Color: core.RGBA(c0, 0.78)},
-					{T: 0.78, Color: core.RGBA(c1, 0.55)},
-					{T: 1.0, Color: core.RGBA(c1, 0.0)},
-				},
-				Seed: ps.allocSeed(),
-			})
+			// The biome's own ambient particles keep drifting through the rain, thinned out.
+			ps.atmoAdd = ps.newBiomeAmbientEmitter(biomeIdentityFor(biome).ambient, 0.5)
+		default: // Clear / Cloudy: the biome's own ambient particles (biomeIdentities): dandelion fluff, ice dust, blowing sand, lake fireflies
+			ps.atmoAdd = ps.newBiomeAmbientEmitter(biomeIdentityFor(biome).ambient, 1)
 		}
 	}
 
@@ -1126,6 +1097,39 @@ func (ps *particleSystem3D) UpdateAtmosphere(zone uint8, biome world.BiomeID, wb
 		ps.addOneShot(em, true, 32)
 	}
 	ps.prevStormFlash = wb.stormFlash
+}
+
+// biomeAmbientConfig is the emitter of a biome's camera-following ambient particles; density scales the spawn rate (rain thins them out).
+func biomeAmbientConfig(am biomeAmbient, density float32, turbSeed, seed uint64) particles.Emitter3DConfig {
+	rate := max(am.rate*density, 1)
+	return particles.Emitter3DConfig{
+		Direction:    am.dir,
+		Shape:        particles.Box(22, 6, 22),
+		Blend:        particles.BlendAdditive,
+		Rate:         rate,
+		MaxParticles: int(rate*4) + 8,
+		LifetimeMin:  2400 * time.Millisecond,
+		LifetimeMax:  4200 * time.Millisecond,
+		SpeedMin:     am.speedMin,
+		SpeedMax:     am.speedMax,
+		Spread:       0.95,
+		Turbulence:   particles.Turbulence3D{Strength: am.turbulence, Scale: 0.35, Speed: 0.5, Seed: turbSeed},
+		SizeMin:      am.sizeMin,
+		SizeMax:      am.sizeMax,
+		SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.2}, {T: 0.3, Value: 1.0}, {T: 0.8, Value: 0.8}, {T: 1, Value: 0.0}},
+		ColorCurve: particles.ColorCurve{
+			{T: 0.0, Color: core.RGBA(am.c0, 0.0)},
+			{T: 0.25, Color: core.RGBA(am.c0, 0.78)},
+			{T: 0.78, Color: core.RGBA(am.c1, 0.55)},
+			{T: 1.0, Color: core.RGBA(am.c1, 0.0)},
+		},
+		Seed: seed,
+	}
+}
+
+func (ps *particleSystem3D) newBiomeAmbientEmitter(am biomeAmbient, density float32) *particles.Emitter3D {
+	turb := ps.allocSeed()
+	return particles.NewEmitter3D(biomeAmbientConfig(am, density, turb, ps.allocSeed()))
 }
 
 // StepAndUploadPedestalOnly steps and uploads ONLY the Character Select / Create
@@ -1503,8 +1507,8 @@ func (ps *particleSystem3D) SpawnChestOpenBurst(pos math3d.Vec3) {
 	ps.addOneShot(em, true, 54)
 }
 
-// SpawnOculusCollectBurst fires a luminous emerald-cyan resonance burst on Anemoculus pickup.
-func (ps *particleSystem3D) SpawnOculusCollectBurst(pos math3d.Vec3) {
+// SpawnSkyseedCollectBurst fires a luminous emerald-cyan resonance burst on Skyseed pickup.
+func (ps *particleSystem3D) SpawnSkyseedCollectBurst(pos math3d.Vec3) {
 	em := particles.NewEmitter3D(particles.Emitter3DConfig{
 		Position:      pos,
 		Direction:     math3d.Vec3{Y: 1},

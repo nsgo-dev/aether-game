@@ -17,7 +17,7 @@ type SkinPreset struct {
 	Hex    uint32
 }
 
-// HairPalettes lists the 8 Genshin-inspired anime hair color swatches.
+// HairPalettes lists the 8 anime hair color swatches.
 var HairPalettes = [8]ColorPreset{
 	{Name: "霜银", RGB: [3]uint8{230, 236, 248}, Hex: 0xe6ecf8},
 	{Name: "晨金", RGB: [3]uint8{246, 214, 142}, Hex: 0xf6d68e},

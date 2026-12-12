@@ -2,10 +2,14 @@ package main
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
@@ -25,9 +29,30 @@ type gachaState struct {
 	pending bool
 }
 
+// gachaPercent formats a probability as a percentage with no trailing zeros (0.006 -> "0.6%").
+func gachaPercent(p float64) string {
+	return strconv.FormatFloat(math.Round(p*100_000)/1000, 'f', -1, 64) + "%"
+}
+
+// gachaRateText renders the exact Starlight Wish rates from data/gacha.yaml, the rules the server rolls with, including the long-run rates once pity is counted.
+func gachaRateText(r data.GachaRules) string {
+	eff5, eff4 := r.EffectiveRates()
+	return fmt.Sprintf("5★ 基础概率 %s，4★ %s；第 %d 次起 5★ 概率每次 +%s，第 %d 次必出 5★。综合概率 5★ %.2f%% · 4★ %.2f%%。奖励由服务器抽取并直接放入背包（满时转入邮箱）。", gachaPercent(r.Base5), gachaPercent(r.Base4), r.SoftPity5Start, gachaPercent(r.SoftPity5Step), r.HardPity5, eff5*100, eff4*100)
+}
+
+// gachaPityRuleText summarizes the pity thresholds from data/gacha.yaml.
+func gachaPityRuleText(r data.GachaRules) string {
+	return fmt.Sprintf("每 %d 次必出 4 星及以上 · 第 %d 次起 5 星概率逐次提升", r.HardPity4, r.SoftPity5Start)
+}
+
+// gachaPityRemainingText counts the pulls left until the guaranteed 5-star.
+func gachaPityRemainingText(r data.GachaRules, pity5 int) string {
+	return fmt.Sprintf("距离 5 星保底还有 %d 次", max(r.HardPity5-pity5, 0))
+}
+
 // doGachaPull asks the server to roll a 1- or 10-pull wish. The results, pity and crystal balance are shown when the server's profile update arrives (applyWishView).
 func (a *clientApp) doGachaPull(count int) {
-	cost := 160 * count
+	cost := data.Gacha().CostPerPull * count
 	if a.crystals.Get() < cost {
 		a.gachaMsg.Set(fmt.Sprintf("星辉结晶不足，需要 %d 枚", cost))
 		return
@@ -98,7 +123,7 @@ func (a *clientApp) applyWishView(wv *protocol.WishView, notice string) {
 		a.gachaMsg.Set("金光降临！获得 5★【" + best.name + "】")
 		a.appendLocalSystemChat("星辉祈愿出金！获得 5★【" + best.name + "】")
 	} else {
-		a.gachaMsg.Set(fmt.Sprintf("距离 5 星保底还有 %d 次", 90-a.gacha.pity5))
+		a.gachaMsg.Set(gachaPityRemainingText(data.Gacha(), a.gacha.pity5))
 	}
 	a.checkAchievements()
 }
@@ -110,7 +135,7 @@ func (a *clientApp) wishPoolBadges() []core.Node {
 		out = append(out, creamPillBadge("5★ "+zhItemByID(a.bundle, id), aeGold, aeGoldBtnText))
 	}
 	for _, id := range progression.WishPoolItemIDs(4) {
-		out = append(out, creamPillBadge("4★ "+zhItemByID(a.bundle, id), core.RGB(0x8e74c8), core.RGB(0xffffff)))
+		out = append(out, creamPillBadge("4★ "+zhItemByID(a.bundle, id), aeLavender, aeWhite))
 	}
 	return out
 }
@@ -132,6 +157,97 @@ func (a *clientApp) shopItemMatchesCategory(itemID string, cat int) bool {
 		return def.HasTag("gem")
 	default:
 		return true
+	}
+}
+
+// shopVendors are the Sanctuary Town vendors of shop.yaml (general goods, profession supplies, currency gear).
+func shopVendors() []data.VendorDef {
+	vs, err := data.LoadVendors()
+	if err != nil {
+		return nil
+	}
+	return vs
+}
+
+// selectedVendor returns the vendor picked in the shop window.
+func (a *clientApp) selectedVendor() (data.VendorDef, bool) {
+	vs := shopVendors()
+	i := a.combatUI.shopVendor.Get()
+	if i < 0 || i >= len(vs) {
+		return data.VendorDef{}, false
+	}
+	return vs[i], true
+}
+
+// vendorDistance is how far the local hero stands from vendor v's NPC in the latest snapshot; ok is false outside the town or before a snapshot.
+func (a *clientApp) vendorDistance(v data.VendorDef) (float64, bool) {
+	hx, _, hz, ok := a.localHeroPos()
+	if !ok || !a.hasSnap {
+		return 0, false
+	}
+	for _, n := range a.lastSnap.NPCs {
+		if int(n.NPCIdx) < len(world.TownNPCs) && world.TownNPCs[n.NPCIdx].ID == v.NPC {
+			return math.Hypot(float64(n.X-hx), float64(n.Z-hz)), true
+		}
+	}
+	return 0, false
+}
+
+// vendorRangeText tells the player whether the selected vendor is close enough to trade; the server enforces the same range.
+func (a *clientApp) vendorRangeText(v data.VendorDef) string {
+	d, ok := a.vendorDistance(v)
+	switch {
+	case !ok:
+		return a.tr("vendor.away", v.Name)
+	case d > v.Range:
+		return a.tr("vendor.far", v.Name, d, v.Range)
+	default:
+		return a.tr("vendor.near", v.Name, d)
+	}
+}
+
+// currencyBalance is the local player's balance of a vendor currency.
+func currencyBalance(prof *protocol.ProfileUpdate, currency string) int {
+	if prof == nil {
+		return 0
+	}
+	switch currency {
+	case data.VendorCurrencyHonor:
+		if prof.Economy != nil {
+			return int(prof.Economy.Honor)
+		}
+	case data.VendorCurrencyValor:
+		if prof.Economy != nil {
+			return int(prof.Economy.Valor)
+		}
+	default:
+		return int(prof.Gold)
+	}
+	return 0
+}
+
+// selectNearestVendor picks the vendor whose NPC the hero stands closest to, so opening the shop next to a vendor shows that vendor's goods.
+func (a *clientApp) selectNearestVendor() {
+	best, bestD := -1, math.MaxFloat64
+	for i, v := range shopVendors() {
+		if d, ok := a.vendorDistance(v); ok && d < bestD {
+			best, bestD = i, d
+		}
+	}
+	if best >= 0 {
+		a.combatUI.shopVendor.Set(best)
+	}
+}
+
+// trackShopOpening selects the nearest vendor each time the shop window opens, however it was opened (key, NPC dialogue, HUD button).
+func (a *clientApp) trackShopOpening() {
+	open := a.shopOpen.Get()
+	if open == a.combatUI.shopWasOpen {
+		return
+	}
+	a.combatUI.shopWasOpen = open
+	if open {
+		a.selectNearestVendor()
 	}
 }
 
@@ -202,7 +318,10 @@ func (a *clientApp) shopModal() core.Node {
 			})
 		}
 		rows[i] = core.Show{
-			When: func() bool { return a.shopItemMatchesCategory(se.Item, a.shopCategory.Get()) },
+			When: func() bool {
+				v, ok := a.selectedVendor()
+				return ok && v.Sells(se.Item) && a.shopItemMatchesCategory(se.Item, a.shopCategory.Get())
+			},
 			Then: func(*core.Scope) core.Node {
 				return core.View{
 					Style: core.Style{
@@ -238,6 +357,122 @@ func (a *clientApp) shopModal() core.Node {
 				}
 			},
 		}
+	}
+
+	// Currency offers (Honor, Valor) are bought by vendor and offer index; gold offers use the shop rows above.
+	vendors := shopVendors()
+	for vi, v := range vendors {
+		for oi, o := range v.Offers {
+			if o.EffectiveCurrency() == data.VendorCurrencyGold || oi >= protocol.MaxVendorOffers {
+				continue
+			}
+			vIdx, oIdx, off := vi, oi, o
+			rar, _, _ := zhItemRarity(a.bundle, off.Item)
+			affordable := func() bool {
+				return currencyBalance(a.profileSig.Get(), off.Currency) >= off.Price
+			}
+			rows = append(rows, core.Show{
+				When: func() bool {
+					return a.combatUI.shopVendor.Get() == vIdx && a.shopItemMatchesCategory(off.Item, a.shopCategory.Get())
+				},
+				Then: func(*core.Scope) core.Node {
+					return core.View{
+						Style: core.Style{
+							Direction:      core.Row,
+							AlignItems:     core.AlignCenter,
+							JustifyContent: core.JustifySpaceBetween,
+							Background:     aeCreamCard,
+							BorderWidth:    1,
+							BorderColor:    aeCreamBorder,
+							CornerRadius:   12,
+							Padding:        core.Symmetric(8, 13),
+							Gap:            10,
+						},
+						Children: []core.Node{
+							core.View{
+								Style: core.Style{FlexGrow: 1, Gap: 2},
+								Children: []core.Node{
+									core.Text{
+										Content: fmt.Sprintf("%s  [%s]", zhItemByID(a.bundle, off.Item), rar),
+										Style:   core.Style{Color: creamRarityColor(rar), FontSize: 13, FontWeight: core.FontWeightBold},
+									},
+									core.Text{
+										Content: zhItemDesc(a.bundle, off.Item),
+										Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+									},
+								},
+							},
+							base.Button{
+								TestID: fmt.Sprintf("shop-vendor-%d-offer-%d", vIdx, oIdx),
+								OnPress: func(core.PressEvent) {
+									if a.session != nil {
+										a.handleSendErr(a.session.SendCommand(protocol.Command{Kind: protocol.CmdShopAction, Arg: protocol.ShopActVendorBuyBase + uint8(oIdx), Ref: uint16(vIdx + 1)}))
+									}
+								},
+								StyleFunc: func() core.Style {
+									bg := aeCreamPillBg
+									if affordable() {
+										bg = aeGold
+									}
+									return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(6, 14)}
+								},
+								Children: []core.Node{
+									core.Text{
+										ContentFunc: func() string { return a.tr("vendor.price."+off.Currency, off.Price) },
+										Style:       core.Style{Color: aeGoldBtnText, FontSize: 12, FontWeight: core.FontWeightBold},
+									},
+								},
+							},
+						},
+					}
+				},
+			})
+		}
+	}
+	vendorPills := make([]core.Node, len(vendors))
+	for vi, v := range vendors {
+		vIdx, name := vi, v.Name
+		vendorPills[vi] = base.Button{
+			TestID:  fmt.Sprintf("shop-vendor-%d", vIdx),
+			OnPress: func(core.PressEvent) { a.combatUI.shopVendor.Set(vIdx) },
+			StyleFunc: func() core.Style {
+				bg, border := aeCreamAlt, aeCreamBorder
+				if a.combatUI.shopVendor.Get() == vIdx {
+					bg, border = aeNavy, aeGoldBorder
+				}
+				return core.Style{Background: bg, BorderWidth: 1, BorderColor: border, CornerRadius: 999, Padding: core.Symmetric(5, 13)}
+			},
+			Children: []core.Node{
+				core.Text{
+					Content: name,
+					StyleFunc: func() core.Style {
+						col := aeNavy
+						if a.combatUI.shopVendor.Get() == vIdx {
+							col = aeNavyIvory
+						}
+						return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+	}
+	vendorBar := core.View{
+		Style: core.Style{Gap: 5},
+		Children: []core.Node{
+			core.View{Style: core.Style{Direction: core.Row, Gap: 6}, Children: vendorPills},
+			core.Text{
+				TestID: "shop-vendor-range",
+				ContentFunc: func() string {
+					_ = a.hud.Get()
+					v, ok := a.selectedVendor()
+					if !ok {
+						return ""
+					}
+					return a.vendorRangeText(v)
+				},
+				Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11},
+			},
+		},
 	}
 
 	subModePill := func(mode int, testID, label string) core.Node {
@@ -473,16 +708,16 @@ func (a *clientApp) shopModal() core.Node {
 					TestID: fmt.Sprintf("gacha-card-%d", idx),
 					StyleFunc: func() core.Style {
 						_ = a.gachaVer.Get()
-						bg := core.RGB(0x2a3150)
-						border := core.RGB(0x7fb8e8)
+						bg := aeNavyDark
+						border := aeFrostBlue
 						if idx < len(a.gacha.last) {
 							switch a.gacha.last[idx].stars {
 							case 5:
-								bg = core.RGB(0x523914)
+								bg = aeBronzeDark
 								border = aeGold
 							case 4:
-								bg = core.RGB(0x3a2a5c)
-								border = core.RGB(0xb48cf2)
+								bg = aeTwilightDeep
+								border = aeLilac
 							}
 						}
 						return core.Style{
@@ -507,7 +742,7 @@ func (a *clientApp) shopModal() core.Node {
 							},
 							StyleFunc: func() core.Style {
 								_ = a.gachaVer.Get()
-								col := core.RGB(0x9be6f2)
+								col := aeIceGlow
 								if idx < len(a.gacha.last) {
 									switch a.gacha.last[idx].stars {
 									case 5:
@@ -587,6 +822,7 @@ func (a *clientApp) shopModal() core.Node {
 									return core.View{
 										Style: core.Style{Gap: 8},
 										Children: []core.Node{
+											vendorBar,
 											core.View{
 												Style: core.Style{Direction: core.Row, Gap: 6},
 												Children: []core.Node{
@@ -649,7 +885,7 @@ func (a *clientApp) shopModal() core.Node {
 												},
 												Children: []core.Node{
 													core.Text{Content: "暂无近期出售记录", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13.5, FontWeight: core.FontWeightSemibold}},
-													core.Text{Content: "在「出售背包」卖出的物品会在此保留最近 8 笔，支持原价回购", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
+													core.Text{ContentFunc: func() string { return a.tr("vendor.buyback.empty", protocol.MaxBuybackItems) }, Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
 												},
 											}
 										},
@@ -676,7 +912,7 @@ func (a *clientApp) shopModal() core.Node {
 											Direction:      core.Row,
 											JustifyContent: core.JustifySpaceBetween,
 											AlignItems:     core.AlignCenter,
-											Background:     core.RGB(0x1f5a86),
+											Background:     aeTideBlue,
 											BorderWidth:    1,
 											BorderColor:    aeGoldBorder,
 											CornerRadius:   14,
@@ -688,9 +924,9 @@ func (a *clientApp) shopModal() core.Node {
 											core.View{
 												Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 6},
 												Children: []core.Node{
-													core.Text{Content: "常驻祈愿", Style: core.Style{Color: core.RGB(0xbff2f8), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "常驻祈愿", Style: core.Style{Color: aeIceMist, FontSize: 11.5, FontWeight: core.FontWeightBold}},
 													core.Text{Content: "星辉祈愿", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
-													core.Text{Content: "5★ 基础概率 0.6%，4★ 5.1%；奖励由服务器抽取并直接放入背包（满时转入邮箱）。", Style: core.Style{Color: aeIvory, FontSize: 12}},
+													core.Text{TestID: "gacha-rates", Content: gachaRateText(data.Gacha()), Style: core.Style{Color: aeIvory, FontSize: 12}},
 													core.View{
 														TestID:   "gacha-pool",
 														Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6, Padding: core.Edges{Top: 4}},
@@ -723,7 +959,7 @@ func (a *clientApp) shopModal() core.Node {
 														TestID: "gacha-pity-text",
 														ContentFunc: func() string {
 															_ = a.gachaVer.Get()
-															return fmt.Sprintf("距离 5 星保底还有 %d 次", 90-a.gacha.pity5)
+															return gachaPityRemainingText(data.Gacha(), a.gacha.pity5)
 														},
 														Style: core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
 													},
@@ -733,12 +969,12 @@ func (a *clientApp) shopModal() core.Node {
 															core.View{
 																StyleFunc: func() core.Style {
 																	_ = a.gachaVer.Get()
-																	return core.Style{Width: core.Pct(float32(a.gacha.pity5) / 90.0 * 100), Height: core.Pt(7), Background: aeGold}
+																	return core.Style{Width: core.Pct(min(float32(a.gacha.pity5)/float32(data.Gacha().HardPity5), 1) * 100), Height: core.Pt(7), Background: aeGold}
 																},
 															},
 														},
 													},
-													core.Text{Content: "每 10 次必出 4 星及以上 · 74 次后 5 星概率逐次提升", Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5}},
+													core.Text{TestID: "gacha-pity-rules", Content: gachaPityRuleText(data.Gacha()), Style: core.Style{Color: aeTextSubOnCr, FontSize: 10.5}},
 												},
 											},
 											core.View{
@@ -751,13 +987,13 @@ func (a *clientApp) shopModal() core.Node {
 															FlexGrow:     1,
 															Background:   aeCreamCard,
 															BorderWidth:  1,
-															BorderColor:  core.RGB(0xcdbf9f),
+															BorderColor:  aeCreamLine,
 															CornerRadius: 999,
 															Padding:      core.Symmetric(8, 10),
 															AlignItems:   core.AlignCenter,
 														},
 														Children: []core.Node{
-															core.Text{Content: "×1 · 160", Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
+															core.Text{Content: fmt.Sprintf("×1 · %d", data.Gacha().CostPerPull), Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
 														},
 													},
 													base.Button{
@@ -767,7 +1003,7 @@ func (a *clientApp) shopModal() core.Node {
 															FlexGrow:     1,
 															Background:   aeNavy,
 															BorderWidth:  1,
-															BorderColor:  core.RGBA(0xf2c14e, 0.45),
+															BorderColor:  aeGold.Faded(0.45),
 															CornerRadius: 999,
 															Padding:      core.Symmetric(8, 10),
 															AlignItems:   core.AlignCenter,
@@ -811,7 +1047,7 @@ func (a *clientApp) shopModal() core.Node {
 										},
 										Children: []core.Node{
 											core.Text{Content: "祈愿结果会显示在这里", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 13.5, FontWeight: core.FontWeightSemibold}},
-											core.Text{Content: "点击上方「×1 · 160」或「祈愿 ×10」体验星辉祈愿", Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
+											core.Text{Content: fmt.Sprintf("点击上方「×1 · %d」或「祈愿 ×10」体验星辉祈愿", data.Gacha().CostPerPull), Style: core.Style{Color: aeTextSubOnCr, FontSize: 11.5}},
 										},
 									}
 								},
@@ -983,7 +1219,7 @@ func (a *clientApp) shopModal() core.Node {
 										core.View{
 											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
 											Children: []core.Node{
-												core.Text{Content: "每角色限购 1 次", Style: core.Style{Color: core.RGB(0x0f766e), FontSize: 10, FontWeight: core.FontWeightBold}},
+												core.Text{Content: "每角色限购 1 次", Style: core.Style{Color: aeTeal700, FontSize: 10, FontWeight: core.FontWeightBold}},
 												base.Button{
 													TestID:  fmt.Sprintf("mall-pack-buy-%d", idx),
 													OnPress: func(core.PressEvent) { a.sendOpsCmd(protocol.OpsActMallBuyPackBase + uint8(idx)) },
@@ -1027,9 +1263,9 @@ func (a *clientApp) shopModal() core.Node {
 								a.closeAllModals()
 								a.opsOpen.Set(true)
 							},
-							Style: core.Style{Background: core.RGB(0x0f766e), CornerRadius: 999, Padding: core.Symmetric(4, 10)},
+							Style: core.Style{Background: aeTeal700, CornerRadius: 999, Padding: core.Symmetric(4, 10)},
 							Children: []core.Node{
-								core.Text{Content: "运营公告 (F8)", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+								core.Text{ContentFunc: func() string { return "运营公告 (" + a.inputHint("ops") + ")" }, Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 							},
 						})
 
@@ -1080,4 +1316,23 @@ func (a *clientApp) shopModal() core.Node {
 		func() { a.shopOpen.Set(false) },
 		body,
 	)
+}
+
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"vendor.near":          "%s 就在身边（%.0f 米），可以交易",
+		"vendor.far":           "距离%s %.0f 米，需走到 %.0f 米内才能交易",
+		"vendor.away":          "%s在圣殿城，回城后走到商人身边即可交易",
+		"vendor.price.honor":   "%d 荣誉",
+		"vendor.price.valor":   "%d 勇气",
+		"vendor.buyback.empty": "在「出售背包」卖出的物品会在此保留最近 %d 笔，下线前都可原价回购",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"vendor.near":          "%s is right here (%.0f m): ready to trade",
+		"vendor.far":           "%s is %.0f m away; walk within %.0f m to trade",
+		"vendor.away":          "%s is in Sanctuary Town; walk up to the vendor to trade",
+		"vendor.price.honor":   "%d Honor",
+		"vendor.price.valor":   "%d Valor",
+		"vendor.buyback.empty": "Items sold from your bag stay here (last %d) for buyback at the sale price until you log out",
+	})
 }

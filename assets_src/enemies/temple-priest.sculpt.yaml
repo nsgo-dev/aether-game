@@ -1,0 +1,56 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
+version: 1
+name: temple-priest
+resolution: 50
+smoothness: 0.11
+mirror: x
+color: '#3f9c8f'
+roughness: 0.45
+primitives:
+  # Long ceremonial robe
+  - shape: capsule
+    a: [0, 0.22, 0]
+    b: [0, 1.46, 0]
+    radius: 0.44
+    radiusB: 0.26
+    mirror: false
+  # Finned hood rising into a crest
+  - shape: ellipsoid
+    pos: [0, 1.78, -0.02]
+    radii: [0.26, 0.30, 0.28]
+    k: 0.10
+    mirror: false
+  - shape: ellipsoid
+    pos: [0, 2.06, -0.20]
+    radii: [0.05, 0.30, 0.26]
+    k: 0.06
+    mirror: false
+  - shape: ellipsoid
+    pos: [0.28, 1.80, -0.10]
+    radii: [0.04, 0.18, 0.16]
+    k: 0.05
+  # Arms
+  - shape: capsule
+    a: [0.26, 1.46, 0]
+    b: [0.50, 1.04, 0.16]
+    radius: 0.08
+    radiusB: 0.10
+    k: 0.06
+  # Staff topped with a ring
+  - shape: capsule
+    a: [-0.54, 0.10, 0.20]
+    b: [-0.54, 2.20, 0.20]
+    radius: 0.07
+    k: 0.02
+    mirror: false
+  - shape: torus
+    pos: [-0.54, 2.36, 0.20]
+    radius: 0.16
+    tubeRadius: 0.07
+    k: 0.02
+    mirror: false
+  # Pearl in the ring
+  - shape: sphere
+    pos: [-0.54, 2.36, 0.20]
+    radius: 0.07
+    mirror: false

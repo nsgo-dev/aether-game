@@ -47,8 +47,8 @@ type mountVisualSpec struct {
 	brightBoost  float32
 }
 
-// mountVisualSpecs indexes per-mount 3D calibration by progression.MountID (1..5).
-var mountVisualSpecs = [6]mountVisualSpec{
+// mountVisualSpecs indexes per-mount 3D calibration by progression.MountID (1..6).
+var mountVisualSpecs = [len(progression.MountCatalog) + 1]mountVisualSpec{
 	{},
 	{ // 1: Royal Armored Charger (圣殿战驹)
 		fileName:     "mount_steed.glb",
@@ -110,6 +110,19 @@ var mountVisualSpecs = [6]mountVisualSpec{
 		shadowRadius: 1.38,
 		auraKind:     3,
 		brightBoost:  1.12,
+	},
+	{ // 6: Frostwing Skyray (霜翼天鳐), Kiln sculpt assets_src/mounts/mount_skyray.sculpt.yaml; the saddle hump tops out at 0.43 m
+		fileName:     "mount_skyray.glb",
+		scale:        1.0,
+		hoverBaseY:   0.70,
+		hoverAmp:     0.08,
+		hoverFreq:    1.7,
+		seatY:        -0.08,
+		seatZ:        0.0,
+		pose:         toonchar.MountPoseStraddle,
+		shadowRadius: 1.42,
+		auraKind:     1,
+		brightBoost:  1.15,
 	},
 }
 

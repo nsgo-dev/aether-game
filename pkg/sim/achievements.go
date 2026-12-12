@@ -21,6 +21,8 @@ type achRuntimeState struct {
 	syncedHeal  int32
 	syncedTaken int32
 	syncedCrits uint16
+	// questReachAccum throttles quest reach-objective checks to every questReachInterval seconds.
+	questReachAccum float32
 }
 
 // handleAchievementAction executes authoritative Achievement, Title, and Biome Exploration
@@ -33,19 +35,16 @@ func (w *World) handleAchievementAction(p *playerState, arg uint8) {
 	var notice string
 
 	switch {
-	case arg < protocol.MaxAchievements: // AchActClaimBase..+23
+	case int(arg) < progression.AchievementCount: // AchActClaimBase+idx for every catalog index
 		def, err := p.profile.ClaimAchievement(arg)
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}
-		extra := ""
-		if def.UnlockTitleID > 0 {
-			if td, ok := progression.TitleByID(def.UnlockTitleID); ok {
-				extra = fmt.Sprintf(" · 解锁称号【%s】", td.Name)
-			}
+		if def.RewardMount > 0 || def.RewardPet > 0 {
+			w.applyProfileStats(p, false)
 		}
-		notice = fmt.Sprintf("领取成就【%s】：+%d 金 · +%d 星辉%s", def.Title, def.RewardGold, def.RewardShards, extra)
+		notice = fmt.Sprintf("领取成就【%s】：%s", def.Title, progression.AchievementRewardText(def))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventAchievement,
 			SourcePeer: uint32(p.peerID),
@@ -58,7 +57,7 @@ func (w *World) handleAchievementAction(p *playerState, arg uint8) {
 	case arg == protocol.AchActClaimAll:
 		cnt, gold, shards := p.profile.ClaimAllAchievements()
 		if cnt == 0 {
-			w.markProfileDirty(p.peerID, "当前没有待领取的成就奖励")
+			w.markProfileDirty(p.peerID, protocol.Noticef("当前没有待领取的成就奖励"))
 			return
 		}
 		notice = fmt.Sprintf("一键领取 %d 项成就奖励：+%d 金 · +%d 星辉", cnt, gold, shards)
@@ -71,7 +70,7 @@ func (w *World) handleAchievementAction(p *playerState, arg uint8) {
 			Label:      "成就领奖",
 		})
 
-	case arg >= protocol.AchActEquipTitleBase && arg <= protocol.AchActEquipTitleBase+10:
+	case arg >= protocol.AchActEquipTitleBase && int(arg) <= int(protocol.AchActEquipTitleBase)+len(progression.TitleCatalog):
 		titleID := arg - protocol.AchActEquipTitleBase
 		msg, err := p.profile.EquipTitle(titleID)
 		if err != nil {
@@ -153,6 +152,11 @@ func (w *World) stepAchievementsAndStats(peerIDs []netplay.PeerID, dt float32) {
 			}
 		}
 		if w.zone == protocol.ZoneHub {
+			rt.questReachAccum += dt
+			if rt.questReachAccum >= questReachInterval {
+				rt.questReachAccum = 0
+				w.stepQuestLocations(p)
+			}
 			biome := world.BiomeAt(p.x, p.z)
 			if p.profile.MarkBiomeVisited(biome.ID) {
 				dirty = true

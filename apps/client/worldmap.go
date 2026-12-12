@@ -12,6 +12,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/icons/lucide"
@@ -420,13 +421,18 @@ func (a *clientApp) worldMapModal() core.Node {
 		}
 	}
 
+	// A viewport narrower than the map plus its side panel (a phone) stacks them in a scroll view; the layout is chosen when the map opens.
+	narrow := a.viewportSize.Width > 0 && a.viewportSize.Width < worldMapWideMinW
+
 	section := func(title string) core.Node {
 		return core.Text{Content: title, Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 8, Bottom: 2}}}
 	}
-	travelList := append(a.districtButtons(), section("七天神像与传送锚点"))
+	travelList := append(a.districtButtons(), section("以太方尖碑与传送锚点"))
 	travelList = append(travelList, wpButtons...)
 	travelList = append(travelList, section("艾洛利亚 · 七大浮空领"))
 	travelList = append(travelList, regionChips...)
+
+	// Full-viewport Aeloria v3 World Map matching 10_map.png
 	return core.View{
 		TestID: "worldmap-modal",
 		Style: core.Style{
@@ -445,12 +451,14 @@ func (a *clientApp) worldMapModal() core.Node {
 				TestID: "worldmap-titlebar",
 				Style: core.Style{
 					Direction:      core.Row,
+					Wrap:           core.Wrap,
 					JustifyContent: core.JustifySpaceBetween,
 					AlignItems:     core.AlignCenter,
+					Gap:            8,
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+						Style: core.Style{Direction: core.Row, Wrap: core.Wrap, FlexShrink: core.Shrink(1), AlignItems: core.AlignCenter, Gap: 12},
 						Children: []core.Node{
 							core.View{
 								Style: core.Style{
@@ -493,7 +501,7 @@ func (a *clientApp) worldMapModal() core.Node {
 						},
 					},
 					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+						Style: core.Style{Direction: core.Row, Wrap: core.Wrap, FlexShrink: core.Shrink(1), AlignItems: core.AlignCenter, Gap: 8},
 						Children: []core.Node{
 							ctrlBtn("worldmap-zoom-in", "放大 +", func() {
 								a.mapZoom.Set(clampF32Local(a.mapZoom.Get()*1.25, 0.8, 3.0))
@@ -507,7 +515,7 @@ func (a *clientApp) worldMapModal() core.Node {
 								a.mapPanY.Set(0)
 							}),
 							ctrlBtn("worldmap-clear-pin", "清除标点", func() {
-								a.mapPinActive.Set(false)
+								a.clearWorldMapPins()
 							}),
 							iconCircleBtn("worldmap-close", lucide.X(), func() {
 								a.worldMapOpen.Set(false)
@@ -518,7 +526,7 @@ func (a *clientApp) worldMapModal() core.Node {
 			},
 
 			// Main Split: Left Large Interactive Topographic & Island Map | Right Floating Dark Detail Panel
-			core.View{
+			worldMapSplit(narrow, core.View{
 				Style: core.Style{
 					FlexGrow:   1,
 					Direction:  core.Row,
@@ -537,8 +545,10 @@ func (a *clientApp) worldMapModal() core.Node {
 							core.View{
 								TestID: "worldmap-viewport",
 								Style: core.Style{
-									Width:        core.Pt(core.Points(worldMapViewportW)),
-									Height:       core.Pt(core.Points(worldMapViewportH)),
+									Width:  core.Pt(core.Points(worldMapViewportW)),
+									Height: core.Pt(core.Points(worldMapViewportH)),
+									// A window narrower than the map shows less of it; the map pans and zooms.
+									MaxWidth:     core.Pct(100),
 									Background:   core.RGB(0x4b93c8),
 									BorderWidth:  2,
 									BorderColor:  aeGoldBorder,
@@ -611,31 +621,44 @@ func (a *clientApp) worldMapModal() core.Node {
 											}
 										},
 									},
-									core.Canvas{
-										TestID: "worldmap-canvas",
-										Label:  "风起大陆世界地图叠加层",
-										Style: core.Style{
-											Position: core.Absolute,
-											Top:      core.Pt(0),
-											Left:     core.Pt(0),
-											Width:    core.Pt(core.Points(worldMapViewportW)),
-											Height:   core.Pt(core.Points(worldMapViewportH)),
-										},
-										Draw: func(d *core.Drawing, size core.Size) {
-											ms := a.minimap.Get()
-											prof := a.profileSig.Get()
-											var chestMask, wpMask, oculiMask, gatherMask uint16
-											if prof != nil {
-												chestMask = prof.OpenedChestMask
-												wpMask = prof.WaypointMask
-												oculiMask = prof.OculiMask
-												if prof.Professions != nil {
-													gatherMask = prof.Professions.GatheredMask
-												}
+									core.Func(func(cx *core.Scope) core.Node {
+										// The pin version redraws the overlay when a pin other than the newest is removed (the newest lives in signals already).
+										pins := a.worldMapPinSet()
+										ver := core.NewSignal(cx, 0)
+										pins.version = ver
+										cx.Cleanup(func() {
+											if pins.version == ver {
+												pins.version = nil
 											}
-											a.drawWorldMapOverlay(d, float32(size.Width), float32(size.Height), ms, chestMask, wpMask, oculiMask, gatherMask)
-										},
-									},
+										})
+										return core.Canvas{
+											TestID: "worldmap-canvas",
+											Label:  "风起大陆世界地图叠加层",
+											Style: core.Style{
+												Position: core.Absolute,
+												Top:      core.Pt(0),
+												Left:     core.Pt(0),
+												Width:    core.Pt(core.Points(worldMapViewportW)),
+												Height:   core.Pt(core.Points(worldMapViewportH)),
+											},
+											Draw: func(d *core.Drawing, size core.Size) {
+												_ = ver.Get()
+												ms := a.minimap.Get()
+												prof := a.profileSig.Get()
+												var chestMask, wpMask, skyseedMask, gatherMask uint16
+												if prof != nil {
+													chestMask = prof.OpenedChestMask
+													wpMask = prof.WaypointMask
+													skyseedMask = prof.SkyseedMask
+													if prof.Professions != nil {
+														gatherMask = prof.Professions.GatheredMask
+													}
+												}
+												mk := a.currentWorldMapMarkers()
+												a.drawWorldMapOverlay(d, float32(size.Width), float32(size.Height), ms, &mk, chestMask, wpMask, skyseedMask, gatherMask)
+											},
+										}
+									}),
 									// Bottom-left floating legend pill inside viewport
 									core.View{
 										Style: core.Style{
@@ -652,9 +675,9 @@ func (a *clientApp) worldMapModal() core.Node {
 											Padding:      core.Symmetric(5, 14),
 										},
 										Children: []core.Node{
-											legendDot(0xf0cd74, "七天神像"),
+											legendDot(0xf0cd74, "以太方尖碑"),
 											legendDot(0x63d6c4, "传送锚点"),
-											legendDot(0x7be07b, "风神瞳"),
+											legendDot(0x7be07b, "灵种"),
 											legendDot(0x22c55e, "采集点"),
 											legendDot(0xe85a5a, "世界首领"),
 										},
@@ -666,15 +689,15 @@ func (a *clientApp) worldMapModal() core.Node {
 
 					// Right Floating .dark Exploration & Fast-Travel Panel (matches 10_map.png right drawer)
 					core.View{
-						Style: core.Style{
-							Width:        core.Pt(320),
+						Style: worldMapNarrow(narrow, core.Style{
+							Width:        core.Pt(worldMapPanelW),
 							Background:   aeHudDark,
 							BorderWidth:  1,
 							BorderColor:  core.RGBA(0xffffff, 0.16),
 							CornerRadius: 18,
 							Padding:      core.All(16),
 							Gap:          10,
-						},
+						}, func(s *core.Style) { s.Width = core.Length{} }),
 						Children: []core.Node{
 							core.View{
 								Style: core.Style{
@@ -691,16 +714,23 @@ func (a *clientApp) worldMapModal() core.Node {
 										TestID: "worldmap-progress",
 										ContentFunc: func() string {
 											prof := a.profileSig.Get()
-											wps, chests, oculi := 1, 0, 0
+											wps, chests, skyseeds := 1, 0, 0
 											if prof != nil {
 												wps = popcount16(prof.WaypointMask)
 												chests = popcount16(prof.OpenedChestMask)
-												oculi = popcount16(prof.OculiMask)
+												skyseeds = popcount16(prof.SkyseedMask)
 											}
-											total := len(world.Waypoints) + len(world.Chests) + len(world.Oculi)
-											pct := (wps + chests + oculi) * 100 / max(1, total)
-											return fmt.Sprintf("总探索度 %d%% · 锚点 %d/%d · 宝箱 %d/%d\n风神瞳 %d/%d（已获 +%d 体力上限）",
-												pct, wps, len(world.Waypoints), chests, len(world.Chests), oculi, len(world.Oculi), oculi*10)
+											total := len(world.Waypoints) + len(world.Chests) + len(world.Skyseeds)
+											pct := (wps + chests + skyseeds) * 100 / max(1, total)
+											text := fmt.Sprintf("总探索度 %d%% · 锚点 %d/%d · 宝箱 %d/%d\n灵种 %d/%d（已获 +%d 体力上限）",
+												pct, wps, len(world.Waypoints), chests, len(world.Chests), skyseeds, len(world.Skyseeds), skyseeds*10)
+											if prof != nil {
+												if mask, ok := protocol.ProfileExplored(*prof); ok {
+													m := world.ExploreMask(mask)
+													text = fmt.Sprintf("地图已揭示 %d%%\n", m.Count()*100/world.ExploreCellCount) + text
+												}
+											}
+											return text
 										},
 										Style: core.Style{Color: aeIvory, FontSize: 11.5},
 									},
@@ -708,7 +738,10 @@ func (a *clientApp) worldMapModal() core.Node {
 							},
 							core.Text{Content: "异域风景 · 快速传送", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
 							core.Scroll{
-								Style: core.Style{FlexGrow: 1},
+								Style: worldMapNarrow(narrow, core.Style{FlexGrow: 1}, func(s *core.Style) {
+									s.FlexGrow = 0
+									s.Height = core.Pt(worldMapNarrowListH)
+								}),
 								Children: []core.Node{
 									core.View{
 										Style:    core.Style{Gap: 5},
@@ -719,9 +752,36 @@ func (a *clientApp) worldMapModal() core.Node {
 						},
 					},
 				},
-			},
+			}),
 		},
 	}
+}
+
+// worldMapWideMinW is the narrowest viewport that holds the map viewport and the side panel next to each other (map, gap, panel and the modal's side padding).
+const worldMapWideMinW = core.Points(worldMapViewportW) + 16 + worldMapPanelW + 44
+
+// worldMapPanelW is the width of the world map's side panel; on a narrow viewport it takes the full width instead.
+const worldMapPanelW core.Points = 320
+
+// worldMapNarrowListH is the height of the side panel's waypoint list when the panel is stacked under the map and cannot stretch to the map's height.
+const worldMapNarrowListH core.Points = 260
+
+// worldMapSplit lays out the map and its side panel: side by side as designed, or on a narrow viewport stacked in a vertical scroll view (the map is then capped at the viewport width, worldMapNarrow, and the panel takes the full width).
+func worldMapSplit(narrow bool, split core.View) core.Node {
+	if !narrow {
+		return split
+	}
+	split.Style.Direction = core.Column
+	split.Style.FlexGrow = 0
+	return core.Scroll{TestID: "worldmap-scroll", Style: core.Style{FlexGrow: 1}, Children: []core.Node{split}}
+}
+
+// worldMapNarrow returns the designed style s, or on a narrow viewport s after adjust changed its sizing for the stacked layout.
+func worldMapNarrow(narrow bool, s core.Style, adjust func(*core.Style)) core.Style {
+	if narrow {
+		adjust(&s)
+	}
+	return s
 }
 
 func (a *clientApp) handleWorldMapClick(sx, sy float32) {
@@ -755,26 +815,26 @@ func (a *clientApp) handleWorldMapClick(sx, sy float32) {
 			return
 		}
 	}
+	// A click on a custom pin removes it.
+	if a.removeWorldMapPinNear(sx, sy, worldMapViewportW, worldMapViewportH) {
+		return
+	}
 	// Check if click landed near any Profession Gathering Node -> snap exploration pin to it!
 	for _, gn := range world.GatherNodes {
 		gx, gy := a.worldToMapScreen(gn.X, gn.Z, worldMapViewportW, worldMapViewportH)
 		if math.Hypot(float64(sx-gx), float64(sy-gy)) <= 12.0 {
-			a.mapPinX.Set(gn.X)
-			a.mapPinZ.Set(gn.Z)
-			a.mapPinActive.Set(true)
+			a.addWorldMapPin(gn.X, gn.Z)
 			return
 		}
 	}
-	// Otherwise drop/move the golden custom exploration pin at clicked world coordinates!
+	// Otherwise drop a new golden custom pin at the clicked world coordinates (up to worldMapMaxPins; the oldest goes first).
 	wx, wz := a.mapScreenToWorld(sx, sy, worldMapViewportW, worldMapViewportH)
 	wx = clampF32Local(wx, -world.OverworldHalfExtent, world.OverworldHalfExtent)
 	wz = clampF32Local(wz, -world.OverworldHalfExtent, world.OverworldHalfExtent)
-	a.mapPinX.Set(wx)
-	a.mapPinZ.Set(wz)
-	a.mapPinActive.Set(true)
+	a.addWorldMapPin(wx, wz)
 }
 
-func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minimapSnapshot, chestMask, wpMask, oculiMask, gatherMask uint16) {
+func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minimapSnapshot, mk *worldMapMarkers, chestMask, wpMask, skyseedMask, gatherMask uint16) {
 	if w <= 10 || h <= 10 {
 		return
 	}
@@ -783,32 +843,45 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 	toPt := func(wx, wz float32) (float32, float32) {
 		return a.worldToMapScreen(wx, wz, w, h)
 	}
+	// hidden reports whether a world position lies under the fog of a cell the character has not explored.
+	hidden := func(wx, wz float32) bool {
+		if !mk.hasFog {
+			return false
+		}
+		cx, cz, ok := world.ExploreCellAt(wx, wz)
+		return ok && !mk.explored.Has(world.ExploreCellIndex(cx, cz))
+	}
 
-	// Region Fog-of-War shroud over outer biomes whose Statue of The Seven hasn't been unlocked yet.
-	for _, b := range world.Biomes {
-		if b.ID == world.BiomeWindrise {
-			continue
-		}
-		if wpMask&(1<<uint(b.RevealWPID)) != 0 {
-			continue
-		}
-		bx, by := toPt(b.CenterX, b.CenterZ)
-		for layer := range 6 {
-			d.BeginPath()
-			for i := range 80 {
-				angle := 2 * math.Pi * float64(i) / 80
-				sn, cs := math.Sincos(angle)
-				wx, wz := b.CenterX+float32(cs)*106, b.CenterZ+float32(sn)*106
-				ridge := world.GroundHeight(mapTerrain, wx, wz)
-				r := (142 - float32(layer*13) + ridge*.62 + float32(12*math.Sin(5*angle)+7*math.Cos(9*angle))) * sc
-				x, y := bx+r*float32(cs), by+r*float32(sn)
-				if i == 0 {
-					d.MoveTo(x, y)
-				} else {
-					d.LineTo(x, y)
-				}
+	if mk.hasFog {
+		// Fog of war over every cell the character has not explored yet (kept per character on the server).
+		drawWorldMapFog(d, &mk.explored, toPt)
+	} else {
+		// A server without explored cells: shroud the outer biomes whose Aether Obelisk is still locked.
+		for _, b := range world.Biomes {
+			if b.ID == world.BiomeWindrise {
+				continue
 			}
-			d.ClosePath().SetFillColor(core.RGBA(0x253858, .081)).Fill()
+			if wpMask&(1<<uint(b.RevealWPID)) != 0 {
+				continue
+			}
+			bx, by := toPt(b.CenterX, b.CenterZ)
+			for layer := range 6 {
+				d.BeginPath()
+				for i := range 80 {
+					angle := 2 * math.Pi * float64(i) / 80
+					sn, cs := math.Sincos(angle)
+					wx, wz := b.CenterX+float32(cs)*106, b.CenterZ+float32(sn)*106
+					ridge := world.GroundHeight(mapTerrain, wx, wz)
+					r := (142 - float32(layer*13) + ridge*.62 + float32(12*math.Sin(5*angle)+7*math.Cos(9*angle))) * sc
+					x, y := bx+r*float32(cs), by+r*float32(sn)
+					if i == 0 {
+						d.MoveTo(x, y)
+					} else {
+						d.LineTo(x, y)
+					}
+				}
+				d.ClosePath().SetFillColor(core.RGBA(0x253858, .081)).Fill()
+			}
 		}
 	}
 
@@ -824,7 +897,7 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		d.SetStrokeColor(core.RGBA(0xf8fafc, 0.08)).SetLineWidth(1).Stroke()
 	}
 
-	// 6 Anemo Wind Current updraft rings.
+	// 6 Gale updraft rings.
 	for _, wc := range world.WindCurrents {
 		px, py := toPt(wc.X, wc.Z)
 		d.BeginPath().Arc(px, py, max(5.0, wc.Radius*sc*1.1), 0, float32(2*math.Pi), false).ClosePath()
@@ -843,8 +916,38 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		d.SetStrokeColor(core.RGB(0x38bdf8)).SetLineWidth(1.8).Stroke()
 	}
 
+	// Quest objective areas: tracked quests in gold, the rest in sky blue, turn-in givers with a "?"; the active objective (the one the minimap points to) is drawn bolder.
+	for i, o := range mk.objectives {
+		px, py := toPt(o.area.X, o.area.Z)
+		r := max(6, o.area.Radius*sc)
+		fill, stroke := core.RGBA(0x38bdf8, 0.16), core.RGBA(0x7dd3fc, 0.85)
+		if o.area.Tracked {
+			fill, stroke = core.RGBA(0xfbbf24, 0.20), core.RGBA(0xfde68a, 0.95)
+		}
+		width := float32(1.4)
+		if i == mk.active {
+			width = 2.6
+		}
+		d.BeginPath().Arc(px, py, r, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(fill).Fill()
+		d.SetStrokeColor(stroke).SetLineWidth(width).Stroke()
+		mark := "!"
+		if o.area.Objective == protocol.QuestObjectiveTurnIn {
+			mark = "?"
+		}
+		d.SetTextAlign(core.TextAlignCenter)
+		d.SetFillColor(stroke).FillText(mark, px, py+4, core.Font{Size: 12, Weight: core.FontWeightBold})
+		if i == mk.active && o.label != "" {
+			d.SetFillColor(core.RGBA(0x0f172a, 0.85)).FillText(o.label, px+0.8, py-r-3.2, core.Font{Size: 10.5, Weight: core.FontWeightSemibold})
+			d.SetFillColor(core.RGB(0xfef3c7)).FillText(o.label, px, py-r-4, core.Font{Size: 10.5, Weight: core.FontWeightSemibold})
+		}
+	}
+
 	// 16 Overworld Treasure Chests.
 	for i, ch := range world.Chests {
+		if hidden(ch.X, ch.Z) {
+			continue
+		}
 		px, py := toPt(ch.X, ch.Z)
 		col := core.RGB(0xfbbf24)
 		if chestMask&(1<<uint(i)) != 0 {
@@ -855,9 +958,9 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		d.SetStrokeColor(core.RGBA(0x0f172a, 0.8)).SetLineWidth(1).Stroke()
 	}
 
-	// 12 Collectible Anemoculi (emerald-cyan glowing star diamonds).
-	for i, oc := range world.Oculi {
-		if oculiMask&(1<<uint(i)) != 0 {
+	// 12 Collectible Skyseeds (emerald-cyan glowing star diamonds).
+	for i, oc := range world.Skyseeds {
+		if skyseedMask&(1<<uint(i)) != 0 || hidden(oc.X, oc.Z) {
 			continue
 		}
 		px, py := toPt(oc.X, oc.Z)
@@ -868,6 +971,9 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 
 	// 12 Overworld Profession Gathering Nodes (color-coded diamonds; dimmed when harvested).
 	for i, gn := range world.GatherNodes {
+		if hidden(gn.X, gn.Z) {
+			continue
+		}
 		px, py := toPt(gn.X, gn.Z)
 		col := gatherNodeMapColor(gn.Kind)
 		if gatherMask&(1<<uint(i)) != 0 {
@@ -878,8 +984,11 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 
 	// Wild monsters & World Bosses.
 	for _, camp := range world.MonsterCamps {
+		if hidden(camp.X, camp.Z) {
+			continue
+		}
 		px, py := toPt(camp.X, camp.Z)
-		if camp.MaxHP >= 1000 {
+		if world.IsWorldBossCamp(camp) {
 			// World Boss crimson-gold emblem.
 			drawDiamond(d, px, py, 7.5, core.RGB(0xef4444))
 			d.BeginPath().Arc(px, py, 10.5, 0, float32(2*math.Pi), false).ClosePath()
@@ -890,8 +999,9 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		}
 	}
 
-	// 8 Statues of The Seven & Teleport Waypoints.
-	for i, wp := range world.Waypoints {
+	// Discovered Aether Obelisks & Teleport Waypoints (undiscovered ones stay under the fog).
+	for _, i := range mk.waypoints {
+		wp := world.Waypoints[i]
 		px, py := toPt(wp.X, wp.Z)
 		unlocked := wpMask&(1<<uint(i)) != 0
 		if wp.IsStatue {
@@ -940,9 +1050,11 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 			}
 		}
 	}
-	if a.mapPinActive.Get() {
-		pinX, pinY := toPt(a.mapPinX.Get(), a.mapPinZ.Get())
-		if hasPlayer {
+	// Custom pins: the newest one gets a path line from the player; click a pin to remove it.
+	for i, pin := range mk.pins {
+		pinX, pinY := toPt(pin.x, pin.z)
+		newest := i == len(mk.pins)-1
+		if newest && hasPlayer {
 			d.BeginPath().MoveTo(playerSX, playerSY).LineTo(pinX, pinY)
 			d.SetStrokeColor(core.RGBA(0xfde047, 0.65)).SetLineWidth(1.8).Stroke()
 		}
@@ -950,6 +1062,31 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 		d.SetFillColor(core.RGBA(0xf59e0b, 0.35)).Fill()
 		d.SetStrokeColor(core.RGB(0xfef08a)).SetLineWidth(2.0).Stroke()
 		drawDiamond(d, pinX, pinY, 5.2, core.RGB(0xfef08a))
+		d.SetTextAlign(core.TextAlignCenter)
+		d.SetFillColor(core.RGB(0x0f172a)).FillText(fmt.Sprint(i+1), pinX, pinY-11, core.Font{Size: 9.5, Weight: core.FontWeightBold})
+	}
+
+	// Party members in the open world (violet, named).
+	for _, m := range mk.party {
+		px, py := toPt(m.x, m.z)
+		d.BeginPath().Arc(px, py, 5.4, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGB(0xc084fc)).Fill()
+		d.SetStrokeColor(core.RGB(0xfaf5ff)).SetLineWidth(1.4).Stroke()
+		d.SetTextAlign(core.TextAlignCenter)
+		d.SetFillColor(core.RGB(0xf3e8ff)).FillText(m.name, px, py-8, core.Font{Size: 10, Weight: core.FontWeightSemibold})
+	}
+
+	// Biome names with how much of each the character has explored.
+	for _, b := range mk.biomes {
+		bx, by := toPt(b.x, b.z)
+		label := b.name
+		if mk.hasFog && b.total > 0 {
+			label = fmt.Sprintf("%s %d%%", b.name, b.explored*100/b.total)
+		}
+		d.SetTextAlign(core.TextAlignCenter)
+		font := core.Font{Size: 14, Weight: core.FontWeightBold}
+		d.SetFillColor(core.RGBA(0x0f172a, 0.75)).FillText(label, bx+1, by-23, font)
+		d.SetFillColor(core.RGB(0xfff7e0)).FillText(label, bx, by-24, font)
 	}
 
 	// Players + Local player facing cone.
@@ -974,6 +1111,251 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 				d.BeginPath().Arc(px, py, 4.5, 0, float32(2*math.Pi), false).ClosePath()
 				d.SetFillColor(core.RGB(0x38bdf8)).Fill()
 			}
+		}
+	}
+}
+
+// worldMapMaxPins is how many custom pins the world map keeps at once.
+const worldMapMaxPins = 6
+
+// worldMapPinHitRadius is how close (in map points) a click must land to an existing pin to remove it.
+const worldMapPinHitRadius = 10
+
+// worldMapPin is a custom marker the player dropped on the world map.
+type worldMapPin struct{ x, z float32 }
+
+// worldMapPinSet holds a client's custom pins other than the newest one, which stays in a.mapPinX/Z/Active (the professions panel sets it and the minimap follows it).
+type worldMapPinSet struct {
+	older []worldMapPin
+	// version is the open world map's redraw signal (nil while the map is closed).
+	version *core.Signal[int]
+}
+
+// changed redraws the open world map after a change the pin signals do not carry.
+func (s *worldMapPinSet) changed() {
+	if s.version != nil {
+		s.version.Set(s.version.Get() + 1)
+	}
+}
+
+// worldMapPinSets keeps each client app's older pins: clientApp (app.go) has no field for them. It is only touched on the UI goroutine, like the rest of the app state.
+var worldMapPinSets = map[*clientApp]*worldMapPinSet{}
+
+func (a *clientApp) worldMapPinSet() *worldMapPinSet {
+	s := worldMapPinSets[a]
+	if s == nil {
+		s = &worldMapPinSet{}
+		worldMapPinSets[a] = s
+	}
+	return s
+}
+
+// worldMapPins lists every custom pin, oldest first, the newest (a.mapPinX/Z) last.
+func (a *clientApp) worldMapPins() []worldMapPin {
+	s := a.worldMapPinSet()
+	out := append([]worldMapPin(nil), s.older...)
+	if a.mapPinActive.Get() {
+		out = append(out, worldMapPin{a.mapPinX.Get(), a.mapPinZ.Get()})
+	}
+	return out
+}
+
+// addWorldMapPin drops a new pin at (x, z); past worldMapMaxPins the oldest pin is removed.
+func (a *clientApp) addWorldMapPin(x, z float32) {
+	s := a.worldMapPinSet()
+	if a.mapPinActive.Get() {
+		s.older = append(s.older, worldMapPin{a.mapPinX.Get(), a.mapPinZ.Get()})
+	}
+	if over := len(s.older) - (worldMapMaxPins - 1); over > 0 {
+		s.older = append(s.older[:0], s.older[over:]...)
+	}
+	s.changed()
+	a.mapPinX.Set(x)
+	a.mapPinZ.Set(z)
+	a.mapPinActive.Set(true)
+}
+
+// removeWorldMapPinNear removes the pin drawn within worldMapPinHitRadius of map point (sx, sy) and reports whether one was there.
+func (a *clientApp) removeWorldMapPinNear(sx, sy, vw, vh float32) bool {
+	near := func(p worldMapPin) bool {
+		px, py := a.worldToMapScreen(p.x, p.z, vw, vh)
+		return math.Hypot(float64(sx-px), float64(sy-py)) <= worldMapPinHitRadius
+	}
+	s := a.worldMapPinSet()
+	if a.mapPinActive.Get() && near(worldMapPin{a.mapPinX.Get(), a.mapPinZ.Get()}) {
+		if n := len(s.older); n > 0 {
+			last := s.older[n-1]
+			s.older = s.older[:n-1]
+			a.mapPinX.Set(last.x)
+			a.mapPinZ.Set(last.z)
+		} else {
+			a.mapPinActive.Set(false)
+		}
+		s.changed()
+		return true
+	}
+	for i, p := range s.older {
+		if near(p) {
+			s.older = append(s.older[:i], s.older[i+1:]...)
+			s.changed()
+			return true
+		}
+	}
+	return false
+}
+
+// clearWorldMapPins removes every custom pin.
+func (a *clientApp) clearWorldMapPins() {
+	s := a.worldMapPinSet()
+	s.older = nil
+	s.changed()
+	a.mapPinActive.Set(false)
+}
+
+// worldMapBiomeLabel names a biome on the world map with how much of it the character has explored.
+type worldMapBiomeLabel struct {
+	name            string
+	x, z            float32
+	explored, total int
+}
+
+// worldMapObjective is a quest objective area on the world map (protocol.QuestObjectiveArea with its quest's title).
+type worldMapObjective struct {
+	area  protocol.QuestObjectiveArea
+	label string
+}
+
+// worldMapMember is a party member the latest snapshot places in the open world.
+type worldMapMember struct {
+	name string
+	x, z float32
+}
+
+// worldMapMarkers is everything the world map draws over the relief for one character: biome names, the fog over cells not explored yet, discovered waypoints, quest objective areas (the active one marked), party members and custom pins.
+type worldMapMarkers struct {
+	biomes []worldMapBiomeLabel
+	// hasFog is false for a server that does not send the explored cells (protocol.ExtTagExplored); the map then falls back to fogging biomes by their unlocked obelisk.
+	hasFog   bool
+	explored world.ExploreMask
+	// waypoints lists the indices into world.Waypoints the character has discovered: unlocked, or standing in an explored cell.
+	waypoints  []int
+	objectives []worldMapObjective
+	// active indexes objectives: the objective the minimap points to, or -1.
+	active int
+	party  []worldMapMember
+	pins   []worldMapPin
+}
+
+// buildWorldMapMarkers derives the world map markers from the character's profile, the players of the latest open-world snapshot (players is nil elsewhere), the local player's position, the custom pins and the quest titles (questTitle may be nil).
+func buildWorldMapMarkers(prof *protocol.ProfileUpdate, players []protocol.PlayerSnapshot, localPeer netplay.PeerID, localX, localZ float32, pins []worldMapPin, questTitle func(idx int) string) worldMapMarkers {
+	m := worldMapMarkers{active: -1, pins: pins}
+	var wpMask uint16
+	if prof != nil {
+		wpMask = prof.WaypointMask
+		if mask, ok := protocol.ProfileExplored(*prof); ok {
+			m.hasFog = true
+			m.explored = world.ExploreMask(mask)
+		}
+	}
+	explored, total := m.explored.BiomeExplored()
+	for _, b := range world.Biomes {
+		m.biomes = append(m.biomes, worldMapBiomeLabel{name: b.Name, x: b.CenterX, z: b.CenterZ, explored: explored[b.ID], total: total[b.ID]})
+	}
+	for i, wp := range world.Waypoints {
+		cx, cz, _ := world.ExploreCellAt(wp.X, wp.Z)
+		if !m.hasFog || wpMask&(1<<uint(i)) != 0 || wp.DefaultUnlocked || m.explored.Has(world.ExploreCellIndex(cx, cz)) {
+			m.waypoints = append(m.waypoints, i)
+		}
+	}
+	if prof == nil {
+		return m
+	}
+	if areas, ok := protocol.ProfileQuestObjectives(*prof); ok {
+		for _, area := range areas {
+			label := ""
+			if questTitle != nil {
+				label = questTitle(int(area.QuestIndex))
+			}
+			m.objectives = append(m.objectives, worldMapObjective{area: area, label: label})
+		}
+		if i, ok := activeQuestObjective(areas, localX, localZ); ok {
+			m.active = i
+		}
+	}
+	if prof.Party != nil && len(players) > 0 {
+		for _, member := range prof.Party.Members {
+			for _, pl := range players {
+				if pl.PeerID != localPeer && pl.Name == member.Name {
+					m.party = append(m.party, worldMapMember{name: pl.Name, x: pl.X, z: pl.Z})
+					break
+				}
+			}
+		}
+	}
+	return m
+}
+
+// activeQuestObjective picks the objective the minimap and the map point to: the nearest area of a tracked quest, or the nearest area when no tracked quest has one.
+func activeQuestObjective(areas []protocol.QuestObjectiveArea, x, z float32) (int, bool) {
+	best, bestTracked, bestD := -1, false, float32(math.MaxFloat32)
+	for i, a := range areas {
+		d := (a.X-x)*(a.X-x) + (a.Z-z)*(a.Z-z)
+		if best < 0 || (a.Tracked && !bestTracked) || (a.Tracked == bestTracked && d < bestD) {
+			best, bestTracked, bestD = i, a.Tracked, d
+		}
+	}
+	return best, best >= 0
+}
+
+// worldMapQuestTitle returns the display title of catalog quest idx, or "" for an unknown index.
+func (a *clientApp) worldMapQuestTitle(idx int) string {
+	if a.bundle == nil || a.bundle.Quests == nil || idx < 0 || idx >= len(a.bundle.Quests.Quests) {
+		return ""
+	}
+	return zhQuestTitle(a.bundle.Quests.Quests[idx].Title)
+}
+
+// localOverworldPlayers returns the latest snapshot's players and the local player's position when it is an open-world snapshot.
+func (a *clientApp) localOverworldPlayers() (players []protocol.PlayerSnapshot, peer netplay.PeerID, x, z float32) {
+	if !a.hasSnap || a.session == nil || a.lastSnap.Zone != protocol.ZoneHub {
+		return nil, 0, 0, 0
+	}
+	peer = a.session.PeerID()
+	for _, pl := range a.lastSnap.Players {
+		if pl.PeerID == peer {
+			x, z = pl.X, pl.Z
+			break
+		}
+	}
+	return a.lastSnap.Players, peer, x, z
+}
+
+// currentWorldMapMarkers builds the world map markers from the live profile and snapshot.
+func (a *clientApp) currentWorldMapMarkers() worldMapMarkers {
+	players, peer, x, z := a.localOverworldPlayers()
+	return buildWorldMapMarkers(a.profileSig.Get(), players, peer, x, z, a.worldMapPins(), a.worldMapQuestTitle)
+}
+
+// drawWorldMapFog shades every unexplored cell, merging runs of fogged cells along each row into one rectangle.
+func drawWorldMapFog(d *core.Drawing, mask *world.ExploreMask, toPt func(wx, wz float32) (float32, float32)) {
+	fog := core.RGBA(0x0f172a, 0.62)
+	for cz := range world.ExploreGridSize {
+		for cx := 0; cx < world.ExploreGridSize; {
+			if mask.Has(cz*world.ExploreGridSize + cx) {
+				cx++
+				continue
+			}
+			start := cx
+			for cx < world.ExploreGridSize && !mask.Has(cz*world.ExploreGridSize+cx) {
+				cx++
+			}
+			minX, minZ := world.ExploreCellBounds(cz*world.ExploreGridSize + start)
+			maxX := minX + float32(cx-start)*world.ExploreCellMeters
+			x0, y0 := toPt(minX, minZ)
+			x1, y1 := toPt(maxX, minZ+world.ExploreCellMeters)
+			// Overlap neighbours by a fraction of a point so no seam shows between rows.
+			d.BeginPath().Rect(x0-0.3, y0-0.3, x1-x0+0.6, y1-y0+0.6).ClosePath()
+			d.SetFillColor(fog).Fill()
 		}
 	}
 }

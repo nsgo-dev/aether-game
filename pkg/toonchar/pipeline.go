@@ -226,7 +226,7 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 				lit_spec = material.spec_color_pow.xyz * scene.light_color.xyz * spec_factor;
 			}
 			if (want_hair) {
-				// Genshin-style crisp narrow anime hair Angel-Ring silk highlight band across strands.
+				// Crisp narrow anime hair Angel-Ring silk highlight band across strands.
 				let ring = toon_smoothstep(0.32, 0.72, 1.0 - abs(h.y - 0.19) * 7.8) * toon_smoothstep(0.42, 0.78, ndh);
 				let tint_hi = albedo.rgb * 0.72 + vec3<f32>(0.28, 0.27, 0.25);
 				lit_spec = lit_spec + tint_hi * scene.light_color.xyz * ring * 0.28;

@@ -21,7 +21,13 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-func TestMain(m *testing.M) { nsgotest.Main(m) }
+// TestMain preloads every zone download from resources/zones, so tests that draw the world or inspect lazy models see them as a player would after the downloads finish; the loader's own behavior is tested on fresh stores in scene_loader_test.go.
+func TestMain(m *testing.M) {
+	if err := preloadZoneAssetsFromDisk(zoneAssets); err != nil {
+		panic(err)
+	}
+	nsgotest.Main(m)
+}
 
 func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	var state *clientApp
@@ -53,7 +59,7 @@ func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	}
 	startHP := snap.Boss.HP
 
-	// Cast slot 2 (Solar Burn, instant) and verify authoritative boss HP drops.
+	// Cast slot 2 (Solar Burn, instant) and verify authoritative damage. The dungeon opens on its wing's first trash pack while the boss waits sealed, so the hit lands on the pack (or, past it, the boss).
 	app.KeyDown("2")
 	app.Advance(step)
 	app.KeyUp("2")
@@ -62,7 +68,7 @@ func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	deadline = time.Now().Add(4 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if cur, ok := state.session.Snapshot(); ok && cur.Boss.HP < startHP {
+		if cur, ok := state.session.Snapshot(); ok && (cur.Boss.HP < startHP || packDamaged(cur)) {
 			damaged = true
 			break
 		}
@@ -70,7 +76,7 @@ func TestClientRunsEmbeddedAuthoritativeDungeonWithAITrinity(t *testing.T) {
 	}
 	if !damaged {
 		cur, _ := state.session.Snapshot()
-		t.Fatalf("expected boss HP to drop during trinity combat: start=%d cur=%d", startHP, cur.Boss.HP)
+		t.Fatalf("expected authoritative damage on the trash pack or boss during trinity combat: boss start=%d cur=%d adds=%+v", startHP, cur.Boss.HP, cur.Adds)
 	}
 }
 
@@ -187,9 +193,9 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 			cur.Zone, len(cur.Players), len(prof.Bag))
 	}
 
-	// Verify WoW Bagnon-style All-in-One Bag modal, 48-slot grid, Forge tab, and native OnPan dragging!
+	// Verify combined All-in-One Bag modal, 48-slot grid, Forge tab, and native OnPan dragging!
 	if app.Find("id:bag-modal") == nil || app.Find("id:bag-slot-0") == nil || app.Find("id:bag-slot-15") == nil {
-		t.Fatal("expected WoW Bagnon-style bag modal with dense square slots")
+		t.Fatal("expected combined bag modal with dense square slots")
 	}
 	bagStart := state.winStack.Offset("bag")
 	if bagStart.X <= 50 {
@@ -230,48 +236,45 @@ func TestClientHubToDungeonAndProfileSync(t *testing.T) {
 	}
 	app.Press("id:worldmap-close")
 
-	// Open Talent Tree via N key, invest Lv.1 point into Talent 0, and verify server sync.
+	// Open Talent Tree via N key. A level-1 hero has earned no talent point yet (the first comes at talents.yaml points.firstPointLevel), so the server refuses the investment and the synced ranks stay at 0.
 	app.KeyDown("n")
 	app.Advance(step)
 	app.KeyUp("n")
 	if !state.talentOpen.Get() || app.Find("id:talent-modal") == nil {
 		t.Fatal("expected N key to open class Talent Tree modal")
 	}
+	if prof, ok := state.session.Profile(); !ok || int(prof.Level) >= data.CoreLoop().Talents.FirstPointLevel || prof.TalentPoints != 0 {
+		t.Fatalf("a new hero must start below the first talent point level with no points, got ok=%v level=%d points=%d", ok, prof.Level, prof.TalentPoints)
+	}
 	app.Press("id:talent-invest-0")
-	learnedTalent := false
-	deadline = time.Now().Add(3 * time.Second)
-	for time.Now().Before(deadline) {
+	for range 20 {
 		app.Advance(step)
-		if prof, ok := state.session.Profile(); ok && prof.TalentRanks[0] == 1 {
-			learnedTalent = true
-			break
-		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	if !learnedTalent {
-		t.Fatal("expected talent investment to sync TalentRanks[0]==1 from server")
+	if prof, _ := state.session.Profile(); prof.TalentRanks[0] != 0 || prof.TalentPoints != 0 {
+		t.Fatalf("a talent was learned without an earned point: ranks=%v points=%d", prof.TalentRanks, prof.TalentPoints)
 	}
 	app.Press("id:talent-close")
 
-	// Open Merchant Shop via dock button, buy a Health Potion, and verify Gold deducts.
+	// Open Merchant Shop via dock button: vendors trade only in person in Sanctuary Town, so a purchase from inside the dungeon is refused and costs nothing (TestNPCSystemDialogueTrainerShopAndPatrolUI buys next to the merchant).
 	app.Press("id:dock-shop")
 	if app.Find("id:shop-modal") == nil {
 		t.Fatal("expected dock-shop to open Merchant Shop modal")
 	}
+	app.Press("id:shop-vendor-0")
 	app.Press("id:shop-buy-0")
-	bought := false
+	refused := false
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if prof, ok := state.session.Profile(); ok && prof.Gold == 75 {
-			bought = true
+		if prof, ok := state.session.Profile(); ok && strings.Contains(prof.LastNotice, "附近没有商人") {
+			refused = true
 			break
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
-	if !bought {
-		prof, _ := state.session.Profile()
-		t.Fatalf("expected buying 25G potion to leave 75G, got %dG", prof.Gold)
+	if prof, _ := state.session.Profile(); !refused || prof.Gold != 100 {
+		t.Fatalf("expected the dungeon purchase to be refused with 100G kept, got %dG notice %q", prof.Gold, prof.LastNotice)
 	}
 	app.Press("id:shop-close")
 
@@ -385,7 +388,7 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if strings.Contains(state.hud.Get().chatLine, "掷出了 ") && strings.Contains(state.hud.Get().chatLine, "(1-100)") {
+		if strings.Contains(state.hud.Get().chatLine, "掷出 ") && strings.Contains(state.hud.Get().chatLine, "（1-100）") {
 			gotRoll = true
 			break
 		}
@@ -404,7 +407,7 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if prof, ok := state.session.Profile(); ok && strings.Contains(prof.LastNotice, "Aether Shards") {
+		if prof, ok := state.session.Profile(); ok && strings.Contains(protocol.RenderNotice(prof.LastNotice), "以太碎片") {
 			gotNotice = true
 			break
 		}
@@ -505,7 +508,7 @@ func TestEmbeddedPetGLBModelsLoadCleanly(t *testing.T) {
 		"summon_totem.glb",
 	}
 	for _, f := range petFiles {
-		raw, err := embeddedPetsFS.ReadFile("assets/models/pets/" + f)
+		raw, err := readModelAsset("pets/" + f)
 		if err != nil {
 			t.Fatalf("ReadFile(%s): %v", f, err)
 		}
@@ -552,7 +555,7 @@ func TestContactShadowFadesToTransparentEdges(t *testing.T) {
 
 func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	artFiles := []string{
-		"sky_mondstadt.jpg",
+		"sky_windrise.jpg",
 		"tex_grass.jpg",
 		"tex_stone.jpg",
 		"tex_timber.jpg",
@@ -564,27 +567,6 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"portrait_vanguard_m.jpg",
 		"portrait_cleric_m.jpg",
 		"portrait_arcanist_m.jpg",
-		"icon_weapon.jpg",
-		"icon_shard.jpg",
-		"icon_potion_hp.jpg",
-		"icon_potion_mp.jpg",
-		"gear_helm.jpg",
-		"gear_neck.jpg",
-		"gear_shoulder.jpg",
-		"gear_cloak.jpg",
-		"gear_chest.jpg",
-		"gear_shirt.jpg",
-		"gear_tabard.jpg",
-		"gear_wrist.jpg",
-		"gear_hands.jpg",
-		"gear_waist.jpg",
-		"gear_legs.jpg",
-		"gear_feet.jpg",
-		"gear_ring1.jpg",
-		"gear_ring2.jpg",
-		"gear_trinket1.jpg",
-		"gear_trinket2.jpg",
-		"gear_offhand.jpg",
 		"dungeon_0.jpg",
 		"dungeon_1.jpg",
 		"dungeon_2.jpg",
@@ -618,20 +600,19 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	}
 	seenIcons := make(map[string]string, len(bundle.Items.Items()))
 	for _, it := range bundle.Items.Items() {
-		fn, ok := itemIconFiles[it.ID]
-		if !ok {
-			t.Fatalf("item %q missing explicit artwork", it.ID)
+		// Items without painted artwork get a procedural icon (icons_gen_test.go covers those).
+		if fn, ok := itemIconFiles[it.ID]; ok {
+			if prev, dup := seenIcons[fn]; dup {
+				t.Fatalf("duplicate icon %q shared by %q and %q", fn, prev, it.ID)
+			}
+			seenIcons[fn] = it.ID
 		}
-		if prev, dup := seenIcons[fn]; dup {
-			t.Fatalf("duplicate icon %q shared by %q and %q", fn, prev, it.ID)
-		}
-		seenIcons[fn] = it.ID
 		src := itemIconSource(it.ID)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 || src.Pixels.Bounds().Dy() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)
 		}
 	}
-	for _, id := range []string{"skyward-blade", "health-potion", "mana-potion", "astral-shard"} {
+	for _, id := range []string{"zenith-blade", "health-potion", "mana-potion", "astral-shard"} {
 		src := itemIconSource(id)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", id)
@@ -796,7 +777,7 @@ func TestLobbyGenderSelectionSyncsToServer(t *testing.T) {
 		var node core.Node
 		state, node = newApp(cx, appOptions{
 			room:          "gender-room",
-			name:          "迪卢克",
+			name:          "伊斯特",
 			classIdx:      0,
 			gender:        0,
 			fillBots:      false,
@@ -1038,7 +1019,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	targetHP := app.Find("id:target-hp-bar")
 
 	if pfB := playerFrame.Bounds(); pfB.Origin.X > 60 || pfB.Origin.Y > 60 {
-		t.Fatalf("expected WoW Player Unit Frame docked at top-left, got %+v", pfB)
+		t.Fatalf("expected Player Unit Frame docked at top-left, got %+v", pfB)
 	}
 	if hpBar.Bounds().Size.Width <= 0 || hpFill.Bounds().Size.Width <= 0 {
 		t.Fatalf("expected non-zero player HP bar geometry: bar=%+v fill=%+v", hpBar.Bounds(), hpFill.Bounds())
@@ -1050,20 +1031,20 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected auto-targeted mob HP bar in Hub: frame=%+v hp=%+v", targetFrame.Bounds(), targetHP.Bounds())
 	}
 
-	// Verify WoW Square Icon Action Bar + Potion Slots + Tabbed Chat Frame fit cleanly at 1120pt width.
-	actionBar := app.Find("id:wow-action-bar")
+	// Verify Square Icon Action Bar + Potion Slots + Tabbed Chat Frame fit cleanly at 1120pt width.
+	actionBar := app.Find("id:hud-action-bar")
 	chatFrame := app.Find("id:chat-frame")
 	if actionBar == nil || chatFrame == nil {
-		t.Fatal("expected WoW action bar and tabbed chat frame on HUD")
+		t.Fatal("expected action bar and tabbed chat frame on HUD")
 	}
 	if ab := actionBar.Bounds(); ab.Size.Width <= 350 || ab.Origin.X+ab.Size.Width > 1120 {
-		t.Fatalf("unexpected WoW action bar bounds: %+v", ab)
+		t.Fatalf("unexpected action bar bounds: %+v", ab)
 	}
 	if s1 := app.Find("id:skill-btn-1").Bounds(); s1.Size.Width != 46 || s1.Size.Height != 46 {
-		t.Fatalf("expected 46x46 square WoW skill slot, got %+v", s1)
+		t.Fatalf("expected 46x46 square skill slot, got %+v", s1)
 	}
 	if cf := chatFrame.Bounds(); cf.Size.Width != 276 || cf.Origin.X > 30 {
-		t.Fatalf("expected 276pt bottom-left WoW chat frame, got %+v", cf)
+		t.Fatalf("expected 276pt bottom-left chat frame, got %+v", cf)
 	}
 	app.Press("id:chat-tab-2")
 	app.Advance(time.Second / 30)
@@ -1076,19 +1057,19 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	state.hoveredSkill.Set(0)
 	app.Advance(time.Second / 30)
 	if app.Find("id:skill-tooltip") == nil {
-		t.Fatal("expected WoW spell hover tooltip above action bar when hovering skill slot 1")
+		t.Fatal("expected spell hover tooltip above action bar when hovering skill slot 1")
 	}
 	state.hoveredSkill.Set(-1)
 	app.Advance(time.Second / 30)
 
-	// Verify Bottom-Right WoW Bag Bar & Icon Micro-Menu replace text buttons cleanly.
-	microMenu := app.Find("id:wow-micro-menu")
-	bagBar := app.Find("id:wow-bag-bar")
+	// Verify Bottom-Right Bag Bar & Icon Micro-Menu replace text buttons cleanly.
+	microMenu := app.Find("id:hud-micro-menu")
+	bagBar := app.Find("id:hud-bag-bar")
 	if microMenu == nil || bagBar == nil {
-		t.Fatal("expected WoW bottom-right icon micro-menu and painted bag bar")
+		t.Fatal("expected bottom-right icon micro-menu and painted bag bar")
 	}
 	if mm := microMenu.Bounds(); mm.Origin.X+mm.Size.Width > 1120 || mm.Size.Width < 190 {
-		t.Fatalf("unexpected WoW micro-menu bounds: %+v", mm)
+		t.Fatalf("unexpected micro-menu bounds: %+v", mm)
 	}
 	if db := app.Find("id:dock-bag").Bounds(); db.Size.Width != 36 || db.Size.Height != 36 {
 		t.Fatalf("expected 36x36 square painted backpack button, got %+v", db)
@@ -1099,7 +1080,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	state.hoveredDock.Set("角色信息 · 快捷键 C")
 	app.Advance(time.Second / 30)
 	if app.Find("id:dock-tooltip") == nil {
-		t.Fatal("expected hover tooltip above WoW micro-menu")
+		t.Fatal("expected hover tooltip above micro-menu")
 	}
 	state.hoveredDock.Set("")
 	app.Advance(time.Second / 30)
@@ -1115,13 +1096,13 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected >= 5 nearby overworld monster overhead HP plates, got %d", mobPlates)
 	}
 
-	// Open WoW 3-Column Paperdoll Character Window via C key (live 3D hero viewport + gear + stats + exterior tabs).
+	// Open 3-Column Paperdoll Character Window via C key (live 3D hero viewport + gear + stats + exterior tabs).
 	app.KeyDown("c")
 	app.Advance(time.Second / 30)
 	app.KeyUp("c")
 	app.Advance(time.Second / 30)
 	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-viewport") == nil || app.Find("id:char-3d-gpu") == nil {
-		t.Fatal("expected WoW 3-column Paperdoll Character Window with embedded 3D gpu.View")
+		t.Fatal("expected 3-column Paperdoll Character Window with embedded 3D gpu.View")
 	}
 	if nameNode := app.Find("id:char-modal-name"); !strings.Contains(nameNode.Text, "冒险家") {
 		t.Fatalf("unexpected character window title: %q", nameNode.Text)
@@ -1130,7 +1111,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("unexpected character window level: %q", lvlNode.Text)
 	}
 	if app.Find("id:char-equip-0") == nil || app.Find("id:char-equip-1") == nil || app.Find("id:char-equip-2") == nil {
-		t.Fatal("expected full 18-slot WoW paperdoll with mainhand, chest, and trinket visible by default")
+		t.Fatal("expected full 18-slot paperdoll with mainhand, chest, and trinket visible by default")
 	}
 	// Verify artImageSource caches pre-decoded *image.RGBA pointers so NSGo
 	// mounts icons synchronously with zero async JPEG decode or fade-in.
@@ -1153,7 +1134,7 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatal("expected minimap signal to remain unchanged across idle ticks when world state did not change")
 	}
 
-	// Character Window should open left-docked (classic WoW placement), then track 1:1 on drag.
+	// Character Window should open left-docked (classic placement), then track 1:1 on drag.
 	startOff := state.winStack.Offset("character")
 	if startOff.X >= -50 {
 		t.Fatalf("expected Character Window to default to left-docked offset, got startOff=%v", startOff)
@@ -1166,12 +1147,12 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 		t.Fatalf("expected 1:1 titlebar OnPan drag delta of (+75,+15) without jump, got start=%v end=%v delta=(%.1f,%.1f)", startOff, got, dx, dy)
 	}
 
-	// Verify clicking any equipped WoW paperdoll slot (e.g. Helm = slot 3) unequips it into Bag,
+	// Verify clicking any equipped paperdoll slot (e.g. Helm = slot 3) unequips it into Bag,
 	// and equipping it from Bag puts it right back onto the Character Window!
 	if state.profileSig.Get().Equipped[3] != "starlight-helm" {
 		t.Fatalf("expected starter starlight-helm equipped in slot 3, got %q", state.profileSig.Get().Equipped[3])
 	}
-	// Hovering an equipped card displays the WoW item tooltip right beside the cursor inside the window.
+	// Hovering an equipped card displays the item tooltip right beside the cursor inside the window.
 	app.Hover("id:char-equip-3")
 	app.Advance(time.Second / 30)
 	if !app.Exists("id:item-tooltip") {
@@ -1298,8 +1279,8 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	sawUseNotice := false
 	for range 60 {
 		app.Advance(time.Second / 30)
-		n := state.profileSig.Get().LastNotice
-		if n == "Health is already full" || n == "Used Health Potion" {
+		n := protocol.RenderNotice(state.profileSig.Get().LastNotice)
+		if n == "生命值已满，无需使用" || n == "饮用了生命药剂" {
 			sawUseNotice = true
 			break
 		}
@@ -1340,14 +1321,14 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	app.Press("id:character-close")
 	app.Advance(time.Second / 30)
 	if len(app.Query("id:character-modal")) != 0 {
-		t.Fatal("expected character-close button to close WoW Character Window")
+		t.Fatal("expected character-close button to close Character Window")
 	}
 
-	// Clicking the bottom-HUD hero portrait also opens WoW Character Window and remounts char-3d-gpu.
+	// Clicking the bottom-HUD hero portrait also opens Character Window and remounts char-3d-gpu.
 	app.Press("id:hud-portrait-btn")
 	app.Advance(time.Second / 30)
 	if app.Find("id:character-modal") == nil || app.Find("id:char-3d-gpu") == nil {
-		t.Fatal("expected clicking hero portrait to reopen WoW Character Window with char-3d-gpu")
+		t.Fatal("expected clicking hero portrait to reopen Character Window with char-3d-gpu")
 	}
 }
 
@@ -1968,6 +1949,8 @@ func TestCharSelectMatchesEquippedWeaponAndShield(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new profile: %v", err)
 	}
+	// The showcase gear has required levels up to the cap.
+	prof.Level = progression.LevelCap()
 	for _, itemID := range []string{"windcleaver-axe", "royal-tower-shield", "sakura-kimono", "cat-ear-band", "seraph-wings"} {
 		if _, err := prof.Bag.Add(itemID, 1); err != nil {
 			t.Fatalf("add %s: %v", itemID, err)
@@ -2062,7 +2045,7 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		return state.hasSnap && state.profileSig.Get().Level >= 1
 	}, "initial snapshot & profile")
 
-	// 1. Open Dungeon Panel, select Wing 1 (Frostspire Sanctum) + Mythic+ (diff=2), verify real loot preview tiles.
+	// 1. Open Dungeon Panel, select Wing 1 (Frostspire Sanctum) + Mythic Ascent (diff=2), verify real loot preview tiles.
 	app.Press("id:dock-lfg")
 	app.Advance(time.Second / 30)
 	if app.Find("id:lfg-modal") == nil {
@@ -2075,12 +2058,12 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		t.Fatal("expected real loot preview icon tiles (lfg-loot-0..5) inside Dungeon Challenge panel")
 	}
 
-	// 2. Click Instant Enter (AI 助战) -> enters Frostspire Sanctum at Mythic+ difficulty.
+	// 2. Click Instant Enter (AI 助战) -> enters Frostspire Sanctum at Mythic Ascent difficulty.
 	app.Press("id:lfg-enter-btn")
 	waitFor(func() bool {
 		vm := state.hud.Get()
 		return vm.zone == protocol.ZoneDungeon && vm.encounterIdx == 1 && vm.difficulty == 2
-	}, "entering Frostspire Sanctum (Wing 1) at Mythic+ (diff 2)")
+	}, "entering Frostspire Sanctum (Wing 1) at Mythic Ascent (diff 2)")
 
 	// 3. Simulate a dungeon victory with LastClear payload and verify the Victory Settlement Overlay.
 	prof := *state.profileSig.Get()
@@ -2118,7 +2101,7 @@ func TestDungeonSystemPanelAndVictorySettlement(t *testing.T) {
 		t.Fatalf("expected S grade for 38s clear, got %q", g)
 	}
 
-	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) without an owned keystone skips Mythic+ (which only opens the owned keystone's dungeon) and advances to Wing 2 Normal.
+	// 4. Clicking "下一挑战" from Wing 1 Mythic (diff 2) without an owned keystone skips Mythic Ascent (which only opens the owned keystone's dungeon) and advances to Wing 2 Normal.
 	app.Press("id:victory-next-btn")
 	waitFor(func() bool {
 		cur := state.hud.Get()
@@ -2432,9 +2415,24 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 		return pv != nil && pv.TargetWing == 1 && pv.TargetDiff == 1 && pv.ReadyCheck
 	}, "setting Frostspire Heroic target and ready check")
 
+	// The room leader is whichever character joined the room first, which races between the two connections; launching is a room-wide action, so make sure the party's creator leads the room (a no-op when it already does).
+	_ = peer.SendChat("/leader PartyHero")
+	for range 15 {
+		app.Advance(time.Second / 30)
+		_ = peer.Step(protocol.Input{})
+		time.Sleep(2 * time.Millisecond)
+	}
+
 	app.Press("id:party-launch-btn")
+	var last string
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("last launch state: %s", last)
+		}
+	})
 	waitFor(func() bool {
 		vm := state.hud.Get()
+		last = fmt.Sprintf("zone %d encounter %d difficulty %d members %d notice %q", vm.zone, vm.encounterIdx, vm.difficulty, len(vm.partyMembers), state.profileSig.Get().LastNotice)
 		return vm.zone == protocol.ZoneDungeon && vm.encounterIdx == 1 && vm.difficulty == 1 && len(vm.partyMembers) == 4
 	}, "launching 4-member custom party into Frostspire Heroic dungeon")
 }
@@ -2585,7 +2583,7 @@ func TestBuffSystemElixirsSkillsCancelAndHUD(t *testing.T) {
 		t.Fatal("a new character must not start with a Friend Bond buff from seeded NPC friends")
 	}
 
-	// 1. Drink starter elixirs & feast via CmdUseBagSlot -> all 3 timed buffs appear on HUD!
+	// 1. Drink a starter elixir & eat the feast via CmdUseBagSlot -> both timed buffs appear on HUD. Elixirs share one buff category, so only one elixir buff is up at a time (the sim tests cover the replacement and the shared cooldown).
 	useBagItem := func(id string) {
 		t.Helper()
 		for _, bi := range state.profileSig.Get().Bag {
@@ -2597,28 +2595,27 @@ func TestBuffSystemElixirsSkillsCancelAndHUD(t *testing.T) {
 		t.Fatalf("starter item %q not found in bag", id)
 	}
 	useBagItem("elixir-fury")
-	useBagItem("elixir-aegis")
 	useBagItem("feast-starlight")
 	waitFor(func() bool {
-		return hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffElixirAegis) && hasBuff(protocol.BuffFeastStarlight)
+		return hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffFeastStarlight)
 	}, "elixir and feast buffs synced to HUD")
 	app.Advance(time.Second / 30)
-	if app.Find("id:hud-player-buffs") == nil || app.Find("id:hud-buff-0") == nil || app.Find("id:hud-buff-2") == nil {
+	if app.Find("id:hud-player-buffs") == nil || app.Find("id:hud-buff-0") == nil || app.Find("id:hud-buff-1") == nil {
 		t.Fatal("expected player buff bar tiles on HUD")
 	}
 
 	// 2. Clicking the first timed buff tile (hud-buff-0 = BuffElixirFury) cancels it via CmdCancelBuff!
 	app.Press("id:hud-buff-0")
 	waitFor(func() bool {
-		return !hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffElixirAegis)
+		return !hasBuff(protocol.BuffElixirFury) && hasBuff(protocol.BuffFeastStarlight)
 	}, "cancelling BuffElixirFury by clicking HUD buff tile")
 
 	// 3. Join Guild + form Trinity Party -> passive Guild Blessing & Party Trinity auras appear!
 	_ = state.session.SendChat("/guild create 星辰旅团 星辰")
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActAutoFill})
 	waitFor(func() bool {
-		return hasBuff(protocol.BuffGuildBlessing) && hasBuff(protocol.BuffPartyTrinity) && hasBuff(protocol.BuffElixirAegis)
-	}, "passive Guild + Trinity buffs appearing while timed elixir preserved")
+		return hasBuff(protocol.BuffGuildBlessing) && hasBuff(protocol.BuffPartyTrinity) && hasBuff(protocol.BuffFeastStarlight)
+	}, "passive Guild + Trinity buffs appearing while the timed feast is preserved")
 
 	// 4. Enter Dungeon & cast Aegis Ward (skill-btn-3) -> BuffAegisShield appears on Dungeon HUD!
 	state.enterSelectedDungeon(0, 0)
@@ -2810,6 +2807,9 @@ func TestNPCSystemDialogueTrainerShopAndPatrolUI(t *testing.T) {
 	if app.Find("id:shop-modal") == nil {
 		t.Fatal("expected shop-modal to open")
 	}
+	// The shop opens on the nearest vendor; health potions are the general goods vendor's.
+	app.Press("id:shop-vendor-0")
+	app.Advance(time.Second / 30)
 	app.Press("id:shop-buy-0")
 	waitFor(func() bool {
 		p := state.profileSig.Get()
@@ -2871,18 +2871,16 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 		t.Fatalf("timed out waiting for %s", msg)
 	}
 
+	// The fixed ProfileUpdate list carries the first protocol.MaxQuests quests; the session merges the rest from ExtTagQuestProgress.
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return state.hasSnap && p != nil && len(p.Quests) == 24
-	}, "initial profile sync with 24 quests")
+		return state.hasSnap && p != nil && len(p.Quests) == len(data.QuestBook().Quests)
+	}, "initial profile sync with the whole quest catalog")
 
-	// 1. Live HUD Quest Tracker displays real active Main Story + live tracked Daily/World rows.
+	// 1. Live HUD Quest Tracker shows the story intro, the only quest a new character starts with.
 	vm := state.hud.Get()
-	if vm.mainQuestTitle == "" || vm.trackedQuestCount < 2 {
-		t.Fatalf("expected live HUD tracker with main quest + 2 tracked quests, got title=%q count=%d", vm.mainQuestTitle, vm.trackedQuestCount)
-	}
-	if app.Find("id:quest-tracker-sub-0") == nil || app.Find("id:quest-tracker-sub-1") == nil {
-		t.Fatal("expected live tracked commission sub-rows in HUD tracker")
+	if vm.mainQuestTitle == "" || vm.mainQuestTitle == "以太主线" {
+		t.Fatalf("expected the live HUD tracker to show the active story intro, got title=%q", vm.mainQuestTitle)
 	}
 
 	// 2. Open Quest Log modal -> verify all 6 category filter pills + 20-quest catalog.
@@ -2927,39 +2925,40 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 		return ok && qv.State == protocol.QuestStateClaimed && p.Gold > goldBefore
 	}, "claiming side-trainer-visit rewards")
 
-	// 4. Switch to Daily Commissions (cat 3) -> Accept All Daily -> Abandon one -> Refresh Daily!
+	// 4. Daily Commissions (cat 3): the Quest Keeper hands them out, so a batch accept from the spawn point, out of her range, takes nothing and says why; a manual refresh follows the server day and resets nothing mid-day.
 	app.Press("id:quest-cat-3")
 	app.Advance(time.Second / 30)
 	app.Press("id:quest-daily-accept-all")
 	waitFor(func() bool {
-		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily)
-		return active == 4
-	}, "accepting all 4 daily commissions")
+		p := state.profileSig.Get()
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "附近的任务发布人")
+	}, "batch daily accept refused away from the Quest Keeper")
+	if _, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily); active != 0 {
+		t.Fatalf("%d dailies accepted out of the giver's range", active)
+	}
 	app.Press("id:quest-daily-refresh")
 	waitFor(func() bool {
-		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily)
-		return active == 0
-	}, "refreshing daily commissions back to Available")
+		p := state.profileSig.Get()
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "服务器时间")
+	}, "daily refresh reporting the server-clock reset")
 
-	// 5. Switch to Weekly Challenges (cat 4) -> Accept All Weekly.
+	// 5. Weekly Challenges (cat 4) and 6. World Quests (cat 5): batch accepts are refused out of range the same way.
 	app.Press("id:quest-cat-4")
 	app.Advance(time.Second / 30)
 	app.Press("id:quest-weekly-accept-all")
 	waitFor(func() bool {
-		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWeekly)
-		return active == 3
-	}, "accepting all 3 weekly challenges")
-
-	// 6. Switch to World Quests (cat 5) -> Accept All World -> Verify Fast-Travel button exists!
+		p := state.profileSig.Get()
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "周常挑战")
+	}, "batch weekly accept answered")
 	app.Press("id:quest-cat-5")
 	app.Advance(time.Second / 30)
 	app.Press("id:quest-world-accept-all")
 	waitFor(func() bool {
-		_, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWorld)
-		return active == 3
-	}, "accepting all 3 world quests")
-	if app.Find("id:quest-go-world-dragonfrost-boss") == nil {
-		t.Fatal("expected Fast-Travel button quest-go-world-dragonfrost-boss on active World Quest")
+		p := state.profileSig.Get()
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "世界悬赏")
+	}, "batch world accept answered")
+	if _, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWorld); active != 0 {
+		t.Fatalf("%d world quests accepted out of the giver's range", active)
 	}
 	app.Press("id:quest-close")
 }
@@ -3010,11 +3009,11 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 		}
 	}
 
-	// 2. Select Mythic+ (diff 3) -> verify M+ Keystone bar & affix bar. A fresh character owns no keystone, so the server refuses to raise the level instead of letting the client pick any key.
+	// 2. Select Mythic Ascent (diff 3) -> verify M+ Keystone bar & affix bar. A fresh character owns no keystone, so the server refuses to raise the level instead of letting the client pick any key.
 	app.Press("id:lfg-diff-3")
 	app.Advance(time.Second / 30)
 	if app.Find("id:lfg-mplus-bar") == nil || app.Find("id:lfg-key-plus") == nil {
-		t.Fatal("expected M+ Keystone bar when Mythic+ difficulty is selected")
+		t.Fatal("expected M+ Keystone bar when Mythic Ascent difficulty is selected")
 	}
 	for range 3 {
 		app.Press("id:lfg-key-plus")
@@ -3022,7 +3021,7 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 	}
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p != nil && strings.Contains(p.LastNotice, "尚未持有史诗钥石")
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "尚未持有秘境钥石")
 	}, "server refusing keystone selection without an owned keystone")
 	if p := state.profileSig.Get(); p.InstanceProgress == nil || p.InstanceProgress.SelectedKeyLevel != 0 || p.InstanceProgress.OwnedKeyLevel != 0 {
 		t.Fatalf("keystone selection without a keystone must not change the key, got %+v", p.InstanceProgress)
@@ -3044,10 +3043,12 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 	app.Press("id:raid-diff-0")
 	app.Advance(time.Second / 30)
 	app.Press("id:raid-enter-boss-0")
+	// AI companions sit raids out, so a solo player enters the raid alone instead of with nine stand-ins.
 	waitFor(func() bool {
 		vm := state.hud.Get()
-		return vm.zone == protocol.ZoneDungeon && vm.isRaid && vm.raidBossIdx == 0 && len(vm.partyMembers) == 10
-	}, "entering 10-player Raid Boss 1 with 10 live members")
+		snap, ok := state.session.Snapshot()
+		return vm.zone == protocol.ZoneDungeon && vm.isRaid && vm.raidBossIdx == 0 && ok && len(snap.Players) == 1
+	}, "entering 10-player Raid Boss 1 without AI companions")
 	if app.Find("id:raid-10man-frames") == nil || app.Find("id:boss-frame") == nil {
 		t.Fatal("expected live 10-player raid frames and boss frame in Raid HUD")
 	}
@@ -3154,10 +3155,10 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 		return q != nil && q.State == protocol.QueueStateSearching && q.IsRaid && !q.CrossRealm
 	}, "entering 10-player Raid Finder queue (no other real players online, so no cross-realm tag)")
 
-	// 4. Wait for 10-player Ready Check -> verify 2-column 10-player Raid grid -> Accept -> Enter 10-man Raid!
+	// 4. Wait for 10-player Ready Check -> verify 2-column 10-player Raid grid -> Accept -> Enter 10-man Raid! AI companions sit raids out, so with no other real players online the finder matches no teammates.
 	waitFor(func() bool {
 		q := state.activeQueue()
-		return q != nil && q.State == protocol.QueueStateReady && q.IsRaid && len(q.Matched) == 9
+		return q != nil && q.State == protocol.QueueStateReady && q.IsRaid && len(q.Matched) == 0
 	}, "10-player Cross-Realm Raid Finder Ready Check")
 	app.Advance(time.Second / 30)
 	if app.Find("id:ready-check-modal") == nil || app.Find("id:ready-check-raid-grid") == nil {
@@ -3167,8 +3168,9 @@ func TestMatchmakingDungeonRaidFinderAndCrossRealmUI(t *testing.T) {
 	app.Press("id:ready-check-accept")
 	waitFor(func() bool {
 		vm := state.hud.Get()
-		return vm.zone == protocol.ZoneDungeon && vm.isRaid && len(vm.partyMembers) == 10
-	}, "entering 10-player Raid via Raid Finder Ready Check")
+		snap, ok := state.session.Snapshot()
+		return vm.zone == protocol.ZoneDungeon && vm.isRaid && ok && len(snap.Players) == 1
+	}, "entering the Raid via Raid Finder Ready Check without AI companions")
 }
 
 func TestEconomyCurrenciesAuctionTradeAndMailUI(t *testing.T) {
@@ -3313,13 +3315,15 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 
 	waitFor(func() bool { return state.activeProfessions() != nil }, "initial Professions sync")
 
-	// 1. Open Professions Workshop via hud-prof-btn -> verify all 6 tabs exist.
+	// 1. Open Professions Workshop via hud-prof-btn -> verify every profession tab exists. The workshop lists 16 gather nodes and 48 recipes, so give its first layout a few frames before pressing inside it.
 	app.Press("id:hud-prof-btn")
-	app.Advance(time.Second / 30)
+	for range 6 {
+		app.Advance(time.Second / 30)
+	}
 	if app.Find("id:prof-modal") == nil {
 		t.Fatal("expected prof-modal to open")
 	}
-	for i := range 6 {
+	for i := range int(data.ProfessionCount) {
 		if app.Find(fmt.Sprintf("id:prof-tab-%d", i)) == nil {
 			t.Fatalf("missing profession tab prof-tab-%d", i)
 		}
@@ -3328,7 +3332,8 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 	// 2. Tab 0 (野外采集): the server only harvests nodes within reach, so a remote press on Ore Vein (0) is refused; teleport to the Sanctuary statue next to Herb Patch (1), harvest it, then spend today's single node refresh.
 	app.Press("id:gather-btn-0")
 	waitFor(func() bool {
-		return localSysChatContains(state, "太远")
+		up := state.profileSig.Get()
+		return up != nil && strings.Contains(protocol.RenderNotice(up.LastNotice), "太远")
 	}, "remote gather on Ore Vein node 0 refused")
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
 	waitFor(func() bool {
@@ -4172,10 +4177,10 @@ func TestServerNoticeShowsInSystemChatAndToast(t *testing.T) {
 		t.Fatalf("auction page unexpectedly full (%d rows)", bad)
 	}
 	state.sendEconomyCmd(protocol.EconActBuyoutBase + bad)
-	waitFor(func() bool { return localSysChatContains(state, "无效拍品编号") }, "the refused buyout in system chat")
+	waitFor(func() bool { return localSysChatContains(state, "无效的拍卖条目") }, "the refused buyout in system chat")
 	waitFor(func() bool {
 		v := app.Find("id:notice-toast-text")
-		return v != nil && strings.Contains(v.Text, "无效拍品编号")
+		return v != nil && strings.Contains(v.Text, "无效的拍卖条目")
 	}, "the refused buyout as a HUD toast")
 	state.noticeToastUntil = time.Now().Add(-time.Second)
 	waitFor(func() bool { return !app.Exists("id:notice-toast") }, "the notice toast timing out")
@@ -4191,21 +4196,21 @@ func TestServerNoticeShowsInSystemChatAndToast(t *testing.T) {
 
 func TestZhNoticeTranslatesRemainingServerNotices(t *testing.T) {
 	cases := map[string]string{
-		"Unlocked mount: 风语狼":                                  "已解锁坐骑：风语狼",
-		"Unlocked 风起地":                                         "已解锁传送锚点：风起地",
-		"Unlocked and equipped new outfit":                     "已解锁并穿戴新时装",
-		"Selected mount: 风语狼":                                  "已选择坐骑：风语狼",
-		"Summoned mount: 风语狼 (+60% speed)":                     "已召唤坐骑：风语狼（移速 +60%）",
-		"Collected 风神瞳 (+10 Max Stamina)":                       "已收集 风神瞳（最大体力 +10）",
+		"Unlocked mount: 风语狼":                                     "已解锁坐骑：风语狼",
+		"Unlocked 风起地":                                            "已解锁传送锚点：风起地",
+		"Unlocked and equipped new outfit":                        "已解锁并穿戴新时装",
+		"Selected mount: 风语狼":                                     "已选择坐骑：风语狼",
+		"Summoned mount: 风语狼 (+60% speed)":                        "已召唤坐骑：风语狼（移速 +60%）",
+		"Collected 灵种 (+10 Max Stamina)":                          "已收集 灵种（最大体力 +10）",
 		"Queued for Random 10-Player Raid (Cross-Realm) (Heroic)": "已加入匹配队列：随机 10 人团队副本（英雄）",
-		"Queued for Dungeon (Mythic+)":                           "已加入匹配队列：地下城（史诗 M+）",
-		"Cancelled buff: 狂战合剂":                                  "已取消增益：狂战合剂",
-		"Salvaged 3 gear (+30g, +6 shards)":                      "已分解 3 件装备（+30 金币，+6 以太碎片）",
-		"Chest: +50G +3 Shards":                                  "开启宝箱：+50 金币，+3 以太碎片",
-		"Recruited 2 Trinity companion(s)":                       "已招募 2 名铁三角同伴",
-		"Loot mode: Need Before Greed":                           "拾取模式：需求优先",
-		"Left dungeon matchmaking queue":                         "已退出地下城匹配队列",
-		"Mounts cannot be summoned inside dungeons":              "副本内无法召唤坐骑",
+		"Queued for Dungeon (Mythic Ascent)":                      "已加入匹配队列：地下城（史诗秘境）",
+		"Cancelled buff: 狂战合剂":                                    "已取消增益：狂战合剂",
+		"Salvaged 3 gear (+30g, +6 shards)":                       "已分解 3 件装备（+30 金币，+6 以太碎片）",
+		"Chest: +50G +3 Shards":                                   "开启宝箱：+50 金币，+3 以太碎片",
+		"Recruited 2 Trinity companion(s)":                        "已招募 2 名铁三角同伴",
+		"Loot mode: Need Before Greed":                            "拾取模式：需求优先",
+		"Left dungeon matchmaking queue":                          "已退出地下城匹配队列",
+		"Mounts cannot be summoned inside dungeons":               "副本内无法召唤坐骑",
 	}
 	for raw, want := range cases {
 		if got := zhNotice(raw); got != want {

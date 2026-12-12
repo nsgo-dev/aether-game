@@ -11,6 +11,8 @@ import (
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
 
+// embeddedModelsFS holds the login-screen models, the Kiln field scenery and district relief details, and animations. Enemy models, bosses, pets and wardrobe outfits are zone downloads (resources/zones/, see readModelAsset in scene_loader.go).
+//
 //go:embed assets/models/*.glb assets/models/field/*.glb assets/models/relief/*.glb assets/models/wardrobe/*.glb assets/anims/*.bin
 var embeddedModelsFS embed.FS
 
@@ -22,9 +24,7 @@ func init() {
 	}
 }
 
-// loadEmbeddedGLBMesh parses a Kiln-exported binary glTF (.glb) asset using
-// NSGo Game's pure-Go pkg/gltf loader and merges its primitives into a single
-// render3d.Mesh ready for toon shading and smooth inverted-hull outlines.
+// loadEmbeddedGLBMesh parses a Kiln-exported binary glTF (.glb) asset, embedded or downloaded with its zone (readModelAsset; a zone model not downloaded yet fails with errZoneAssetPending), using NSGo Game's pure-Go pkg/gltf loader and merges its primitives into a single render3d.Mesh ready for toon shading and smooth inverted-hull outlines.
 func loadEmbeddedGLBMesh(name string) (render3d.Mesh, error) {
 	doc, err := embeddedGLB(name)
 	if err != nil {
@@ -33,10 +33,11 @@ func loadEmbeddedGLBMesh(name string) (render3d.Mesh, error) {
 	return modelMesh(name, doc)
 }
 
+// embeddedGLB parses the model at name (relative to assets/models), embedded or downloaded with its zone (readModelAsset).
 func embeddedGLB(name string) (*gltf.Document, error) {
-	data, err := embeddedModelsFS.ReadFile("assets/models/" + name)
+	data, err := readModelAsset(name)
 	if err != nil {
-		return nil, fmt.Errorf("read embedded glb %s: %w", name, err)
+		return nil, fmt.Errorf("read glb %s: %w", name, err)
 	}
 	doc, err := gltf.Load(data, nil)
 	if err != nil {

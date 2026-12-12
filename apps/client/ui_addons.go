@@ -14,12 +14,12 @@ import (
 
 // AddonID identifies one modular built-in UI plugin.
 const (
-	AddonMiniDPS      = "mini_dps"
-	AddonExtraBar     = "extra_bar"
-	AddonSysMonitor   = "sys_monitor"
-	AddonBossMods     = "boss_mods"
-	AddonAutoAssist   = "auto_assist"
-	AddonCleanUI      = "clean_ui"
+	AddonMiniDPS    = "mini_dps"
+	AddonExtraBar   = "extra_bar"
+	AddonSysMonitor = "sys_monitor"
+	AddonBossMods   = "boss_mods"
+	AddonAutoAssist = "auto_assist"
+	AddonCleanUI    = "clean_ui"
 )
 
 type uiAddonDef struct {
@@ -29,16 +29,16 @@ type uiAddonDef struct {
 	version string
 	desc    string
 	defOn   bool
-	color   uint32
+	color   core.Color
 }
 
 var uiAddonCatalog = []uiAddonDef{
-	{id: AddonExtraBar, name: "ExtraBar · 扩展副动作条", tag: "动作条", version: "v1.4", desc: "在主动作条上方增加 6 格快捷消耗品与工程道具栏，一键使用合剂/料理/磨刀石/推进器", defOn: false, color: 0xd97706},
-	{id: AddonMiniDPS, name: "MiniDPS · 迷你战斗统计", tag: "战斗", version: "v1.2", desc: "在左侧小队框架下方常驻显示精简实时 DPS、HPS、暴击率与仇恨监控条", defOn: false, color: 0xdc2626},
-	{id: AddonSysMonitor, name: "SysMonitor · 性能与坐标条", tag: "信息", version: "v1.1", desc: "显示实时帧率、帧耗时、网络模式与角色三维坐标 (X, Y, Z)", defOn: false, color: 0x0284c7},
-	{id: AddonBossMods, name: "BossMods · 首领机制预警", tag: "副本", version: "v2.0", desc: "强化副本首领读条打断提醒、阶段预警与大世界事件倒计时提示条", defOn: true, color: 0x7c3aed},
-	{id: AddonAutoAssist, name: "AutoAssist · 智能自动拾取", tag: "效率", version: "v1.3", desc: "靠近地面战利品 3.5 米内自动触发一键拾取，减少刷怪操作负担", defOn: true, color: 0x16a34a},
-	{id: AddonCleanUI, name: "CleanUI · 沉浸极简界面", tag: "布局", version: "v1.0", desc: "隐藏右侧任务追踪与网络状态等非核心外框，保留血条、小地图与动作条便于看景", defOn: false, color: 0x0d9488},
+	{id: AddonExtraBar, name: "ExtraBar · 扩展副动作条", tag: "动作条", version: "v1.4", desc: "在主动作条上方增加 6 格快捷消耗品与工程道具栏，一键使用合剂/料理/磨刀石/推进器", defOn: false, color: aeAmber600},
+	{id: AddonMiniDPS, name: "MiniDPS · 迷你战斗统计", tag: "战斗", version: "v1.2", desc: "在左侧小队框架下方常驻显示精简实时 DPS、HPS、暴击率与仇恨监控条", defOn: false, color: aeRed600},
+	{id: AddonSysMonitor, name: "SysMonitor · 性能与坐标条", tag: "信息", version: "v1.1", desc: "显示实时帧率、帧耗时、网络模式与角色三维坐标 (X, Y, Z)", defOn: false, color: aeSky600},
+	{id: AddonBossMods, name: "BossMods · 首领机制预警", tag: "副本", version: "v2.0", desc: "强化副本首领读条打断提醒、阶段预警与大世界事件倒计时提示条", defOn: true, color: aeViolet600},
+	{id: AddonAutoAssist, name: "AutoAssist · 智能自动拾取", tag: "效率", version: "v1.3", desc: "靠近地面战利品 3.5 米内自动触发一键拾取，减少刷怪操作负担", defOn: true, color: aeGreen600},
+	{id: AddonCleanUI, name: "CleanUI · 沉浸极简界面", tag: "布局", version: "v1.0", desc: "隐藏右侧任务追踪与网络状态等非核心外框，保留血条、小地图与动作条便于看景", defOn: false, color: aeTeal600},
 }
 
 type keybindSlotDef struct {
@@ -78,8 +78,8 @@ var rebindableKeybinds = []keybindSlotDef{
 	{action: "skill2", label: "技能槽 2（核心战技）", category: "动作条", defaultKey: "2", compactKey: "2"},
 	{action: "skill3", label: "技能槽 3（护盾/减伤）", category: "动作条", defaultKey: "3", compactKey: "3"},
 	{action: "skill4", label: "技能槽 4（打断/控制）", category: "动作条", defaultKey: "4", compactKey: "4"},
-	{action: "skill5", label: "技能槽 5（元素战技）", category: "动作条", defaultKey: "5", compactKey: "q"},
-	{action: "skill6", label: "技能槽 6（元素爆发）", category: "动作条", defaultKey: "6", compactKey: "r"},
+	{action: "skill5", label: "技能槽 5（秘法战技）", category: "动作条", defaultKey: "5", compactKey: "q"},
+	{action: "skill6", label: "技能槽 6（奥义爆发）", category: "动作条", defaultKey: "6", compactKey: "r"},
 	{action: "use_hp", label: "生命药水", category: "动作条", defaultKey: "q", compactKey: "5"},
 	{action: "use_mp", label: "法力药水", category: "动作条", defaultKey: "7", compactKey: "6"},
 	{action: "restart", label: "重新挑战副本", category: "行动", defaultKey: "r", compactKey: "7"},
@@ -95,6 +95,7 @@ var rebindableKeybinds = []keybindSlotDef{
 	{action: "craft", label: "快速锻造", category: "行动", defaultKey: "9", compactKey: "9"},
 	{action: "toggle_zone", label: "主城 / 副本切换", category: "行动", defaultKey: "h", compactKey: "h"},
 	{action: "next_wing", label: "切换副本区域", category: "行动", defaultKey: "j", compactKey: "j"},
+	{action: "focus", label: "设为 / 清除焦点目标", category: "行动", defaultKey: ".", compactKey: "."},
 	{action: "character", label: "角色面板", category: "界面", defaultKey: "c", compactKey: "c"},
 	{action: "bag", label: "背包与强化", category: "界面", defaultKey: "b", compactKey: "b"},
 	{action: "skills", label: "技能书", category: "界面", defaultKey: "v", compactKey: "v"},
@@ -102,6 +103,7 @@ var rebindableKeybinds = []keybindSlotDef{
 	{action: "quest_log", label: "任务日志", category: "界面", defaultKey: "l", compactKey: "l"},
 	{action: "minimap", label: "世界大地图", category: "界面", defaultKey: "m", compactKey: "m"},
 	{action: "meter", label: "伤害统计", category: "界面", defaultKey: "p", compactKey: "p"},
+	{action: "combat_log", label: "战斗记录", category: "界面", defaultKey: ",", compactKey: ","},
 	{action: "social", label: "好友", category: "界面", defaultKey: "o", compactKey: "o"},
 	{action: "party", label: "队伍", category: "界面", defaultKey: "[", compactKey: "["},
 	{action: "guild", label: "公会", category: "界面", defaultKey: "]", compactKey: "]"},
@@ -115,6 +117,7 @@ var rebindableKeybinds = []keybindSlotDef{
 	{action: "addons", label: "UI 插件与快捷键", category: "界面", defaultKey: "f7", compactKey: "f7"},
 	{action: "ops", label: "运营与安全中心", category: "界面", defaultKey: "f8", compactKey: "f8"},
 	{action: "realm", label: "荣耀殿堂（PvP/声望/庄园/排行/图鉴）", category: "界面", defaultKey: "f9", compactKey: "f9"},
+	{action: "help", label: "帮助与指南", category: "界面", defaultKey: "f10", compactKey: "f10"},
 }
 
 // reservedKeys maps each key held by fixedKeybinds, which no rebindable action may take, to the label of its action.
@@ -157,10 +160,10 @@ func normalizeKeybinds(m map[string]string) {
 }
 
 type gearLoadoutPreset struct {
-	Name    string                       `json:"name"`
-	Saved   bool                         `json:"saved"`
-	Items   [protocol.EquipSlots]string  `json:"items"`
-	TitleID uint8                        `json:"titleId,omitempty"`
+	Name    string                      `json:"name"`
+	Saved   bool                        `json:"saved"`
+	Items   [protocol.EquipSlots]string `json:"items"`
+	TitleID uint8                       `json:"titleId,omitempty"`
 }
 
 type persistedUIConfig struct {
@@ -171,6 +174,7 @@ type persistedUIConfig struct {
 	MinimapFilters  uint8                `json:"minimapFilters,omitempty"` // bit0=gather, bit1=mobs, bit2=npc, bit3=pets
 	ActionBarLocked bool                 `json:"actionBarLocked,omitempty"`
 	GearPresets     [2]gearLoadoutPreset `json:"gearPresets,omitempty"`
+	Settings        *gameSettings        `json:"settings,omitempty"` // nil in configs saved before the settings panel persisted
 }
 
 const (
@@ -219,6 +223,8 @@ func (a *clientApp) initUISystems() {
 		{Name: "配装方案 1"},
 		{Name: "配装方案 2"},
 	}
+	settings := defaultGameSettings()
+	defer func() { a.applySettings(settings, false) }()
 	if !a.opts.ephemeralSave {
 		if raw, ok := a.loadUIConfigRaw(); ok {
 			var cfg persistedUIConfig
@@ -240,6 +246,9 @@ func (a *clientApp) initUISystems() {
 					a.minimapFilters.Set(cfg.MinimapFilters)
 				}
 				a.actionBarLocked.Set(cfg.ActionBarLocked)
+				if cfg.Settings != nil {
+					settings = cfg.Settings.normalized()
+				}
 				for i := range 2 {
 					if cfg.GearPresets[i].Name != "" {
 						a.gearPresets[i] = cfg.GearPresets[i]
@@ -263,6 +272,10 @@ func (a *clientApp) saveUIConfig() {
 		MinimapFilters:  a.minimapFilters.Get(),
 		ActionBarLocked: a.actionBarLocked.Get(),
 		GearPresets:     a.gearPresets,
+	}
+	if a.prefs != nil {
+		s := a.prefs.settings.GetUntracked()
+		cfg.Settings = &s
 	}
 	if data, err := json.MarshalIndent(cfg, "", "  "); err == nil {
 		a.storeUIConfigRaw(data)
@@ -388,27 +401,47 @@ func (a *clientApp) applyAllKeybinds() {
 	}
 }
 
-// rebindAction assigns newKey to action, swapping away any conflicting rebindable action. Keys reserved by fixedKeybinds (movement, Tab, F1-F3, Space, Shift, Enter, Escape) are refused.
-func (a *clientApp) rebindAction(action, newKey string) {
+// rebindResult reports what a rebind did: Refused names the fixed action holding a reserved key; Swapped names the rebindable action that held the key and now has the rebound action's old key.
+type rebindResult struct {
+	OK      bool
+	Refused string
+	Swapped string
+}
+
+// keybindConflict reports which action already holds key k for a rebind of action: a fixed action (reserved, refused) or another rebindable action (swapped).
+func (a *clientApp) keybindConflict(action, k string) (fixedOwner, rebindOwner string) {
+	for _, fk := range fixedKeybinds {
+		if slices.Contains(fk.keys, k) {
+			return fk.action, ""
+		}
+	}
+	for _, kb := range rebindableKeybinds {
+		if kb.action != action && a.uiKeybinds[kb.action] == k {
+			return "", kb.action
+		}
+	}
+	return "", ""
+}
+
+// rebindAction assigns newKey to action, detecting conflicts: a key reserved by fixedKeybinds (movement, Tab, F1-F3, Space, Shift, Enter, Escape) is refused, and a key held by another rebindable action is swapped with it. The localized outcome goes to rebindNotice (shown in the settings panel) and to the system chat.
+func (a *clientApp) rebindAction(action, newKey string) rebindResult {
 	newKey = strings.TrimSpace(strings.ToLower(newKey))
 	if newKey == "" {
-		return
-	}
-	if owner, reserved := reservedKeys()[newKey]; reserved {
-		if newKey != "escape" && newKey != "enter" {
-			a.appendLocalSystemChat(fmt.Sprintf("[%s] 已被固定操作（%s）占用，请换一个按键", formatKeyLabel(newKey), owner))
-		}
-		return
+		return rebindResult{}
 	}
 	if a.uiKeybinds == nil {
 		a.uiKeybinds = defaultUIKeybinds()
 	}
-	oldKey := a.uiKeybinds[action]
-	for otherAct, k := range a.uiKeybinds {
-		if otherAct != action && k == newKey {
-			a.uiKeybinds[otherAct] = oldKey
-			break
+	fixedOwner, rebindOwner := a.keybindConflict(action, newKey)
+	if fixedOwner != "" {
+		if newKey != "escape" && newKey != "enter" {
+			a.setRebindNotice(tr("settings.kb.reserved", formatKeyLabel(newKey), tr("keybind."+fixedOwner)))
 		}
+		return rebindResult{Refused: fixedOwner}
+	}
+	oldKey := a.uiKeybinds[action]
+	if rebindOwner != "" {
+		a.uiKeybinds[rebindOwner] = oldKey
 	}
 	a.uiKeybinds[action] = newKey
 	a.applyAllKeybinds()
@@ -417,16 +450,23 @@ func (a *clientApp) rebindAction(action, newKey string) {
 	}
 	a.capturingKeyAction.Set("")
 	a.saveUIConfig()
-	a.appendLocalSystemChat(fmt.Sprintf("已将【%s】快捷键更新为 [%s]", a.keybindLabelZh(action), formatKeyLabel(newKey)))
+	if rebindOwner != "" {
+		a.setRebindNotice(tr("settings.kb.swapped", tr("keybind."+action), formatKeyLabel(newKey), tr("keybind."+rebindOwner), formatKeyLabel(oldKey)))
+	} else {
+		a.setRebindNotice(tr("settings.kb.bound", tr("keybind."+action), formatKeyLabel(newKey)))
+	}
+	return rebindResult{OK: true, Swapped: rebindOwner}
+}
+
+func (a *clientApp) setRebindNotice(msg string) {
+	if a.rebindNotice != nil {
+		a.rebindNotice.Set(msg)
+	}
+	a.appendLocalSystemChat(msg)
 }
 
 func (a *clientApp) keybindLabelZh(action string) string {
-	for _, kb := range rebindableKeybinds {
-		if kb.action == action {
-			return kb.label
-		}
-	}
-	return action
+	return tr("keybind." + action)
 }
 
 func (a *clientApp) applyKeybindPreset(compact bool) {
@@ -523,7 +563,7 @@ func (a *clientApp) addonModal() core.Node {
 	addonCards := make([]core.Node, len(uiAddonCatalog))
 	for i := range uiAddonCatalog {
 		ad := uiAddonCatalog[i]
-		col := core.RGB(ad.color)
+		col := ad.color
 		addonCards[i] = core.View{
 			TestID: fmt.Sprintf("addon-card-%s", ad.id),
 			StyleFunc: func() core.Style {
@@ -532,7 +572,7 @@ func (a *clientApp) addonModal() core.Node {
 				bdr := aeCreamBorder
 				bw := core.Points(1)
 				if on {
-					bg = core.RGB(0xfef9e7)
+					bg = aeIvoryCream
 					bdr = col
 					bw = 1.5
 				}
@@ -558,7 +598,7 @@ func (a *clientApp) addonModal() core.Node {
 								core.View{
 									Style: core.Style{Background: col, CornerRadius: 999, Padding: core.Symmetric(1, 6)},
 									Children: []core.Node{
-										core.Text{Content: ad.tag, Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9, FontWeight: core.FontWeightBold}},
+										core.Text{Content: ad.tag, Style: core.Style{Color: aeWhite, FontSize: 9, FontWeight: core.FontWeightBold}},
 									},
 								},
 							},
@@ -569,7 +609,7 @@ func (a *clientApp) addonModal() core.Node {
 							StyleFunc: func() core.Style {
 								bg := aeCreamAlt
 								if a.addonEnabled(ad.id) {
-									bg = core.RGB(0x16a34a)
+									bg = aeGreen600
 								}
 								return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(4, 12)}
 							},
@@ -584,7 +624,7 @@ func (a *clientApp) addonModal() core.Node {
 									StyleFunc: func() core.Style {
 										c := aeTextSubOnCr
 										if a.addonEnabled(ad.id) {
-											c = core.RGB(0xffffff)
+											c = aeWhite
 										}
 										return core.Style{Color: c, FontSize: 10, FontWeight: core.FontWeightBold}
 									},
@@ -645,7 +685,7 @@ func (a *clientApp) addonModal() core.Node {
 							a.uiAddonVer.Set(a.uiAddonVer.Get() + 1)
 							a.saveUIConfig()
 						},
-						Style: core.Style{Background: core.RGBA(0xffffff, 0.14), CornerRadius: 999, Padding: core.Symmetric(4, 11)},
+						Style: core.Style{Background: aeWhite.Faded(0.14), CornerRadius: 999, Padding: core.Symmetric(4, 11)},
 						Children: []core.Node{
 							core.Text{Content: "恢复默认", Style: core.Style{Color: aeIvory, FontSize: 10, FontWeight: core.FontWeightBold}},
 						},
@@ -681,14 +721,17 @@ func (a *clientApp) addonModal() core.Node {
 			core.Text{
 				ContentFunc: func() string {
 					if act := a.capturingKeyAction.Get(); act != "" {
-						return fmt.Sprintf("正在为【%s】录按键：请按任意键绑定（按 Esc 取消）", a.keybindLabelZh(act))
+						return a.tr("settings.kb.prompt", a.tr("keybind."+act))
 					}
-					return "点击任意按键胶囊即可录键改绑，冲突按键自动互换并同步刷新动作条角标"
+					if n := a.rebindNotice.Get(); n != "" {
+						return n
+					}
+					return a.tr("settings.kb.hint")
 				},
 				StyleFunc: func() core.Style {
 					col := aeNavy
 					if a.capturingKeyAction.Get() != "" {
-						col = core.RGB(0xdc2626)
+						col = aeRed600
 					}
 					return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
 				},
@@ -742,7 +785,7 @@ func (a *clientApp) addonModal() core.Node {
 								core.Text{Content: kb.category, Style: core.Style{Color: aeTextSubOnCr, FontSize: 9, FontWeight: core.FontWeightBold}},
 							},
 						},
-						core.Text{Content: kb.label, Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightSemibold}},
+						core.Text{ContentFunc: func() string { return a.tr("keybind." + kb.action) }, Style: core.Style{Color: aeNavy, FontSize: 11, FontWeight: core.FontWeightSemibold}},
 					},
 				},
 				base.Button{
@@ -760,8 +803,8 @@ func (a *clientApp) addonModal() core.Node {
 						bg := aeNavy
 						bdr := aeGoldBorder
 						if capAct {
-							bg = core.RGB(0xdc2626)
-							bdr = core.RGB(0xfef08a)
+							bg = aeRed600
+							bdr = aeYellow200
 						}
 						return core.Style{
 							MinWidth:       core.Pt(56),
@@ -778,7 +821,7 @@ func (a *clientApp) addonModal() core.Node {
 						core.Text{
 							ContentFunc: func() string {
 								if a.capturingKeyAction.Get() == kb.action {
-									return "按键..."
+									return a.tr("settings.kb.capturing")
 								}
 								return a.keybindDisplay(kb.action)
 							},
@@ -968,7 +1011,7 @@ func (a *clientApp) addonModal() core.Node {
 		"addon-close",
 		"UI 插件与快捷键中心",
 		func() string {
-			return "模块化插件 · 自定义快捷键 · 动作条与小地图配置 · 按 F7 打开或关闭"
+			return "模块化插件 · 自定义快捷键 · 动作条与小地图配置 · 按 " + a.inputHint("addons") + " 打开或关闭"
 		},
 		tabs,
 		core.Points(860),

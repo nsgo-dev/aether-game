@@ -1,11 +1,12 @@
 // Package progression manages persistent character growth: level & XP,
-// Gold (Mora), inventory bag & equipment slots (pkg/inventory), equipment
+// Gold, inventory bag & equipment slots (pkg/inventory), equipment
 // enhancement (+0..+10), class talent trees, merchant purchases, overworld
 // chests & teleport waypoints, pity-protected boss drops (pkg/loot),
 // quest tracking & rewards (pkg/quest), and derived combat bonuses.
 package progression
 
 import (
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"math"
@@ -21,17 +22,17 @@ import (
 )
 
 const (
-	// BagSize is the number of item slots in a character's inventory bag (8x6 WoW grid).
+	// BagSize is the number of item slots in a character's inventory bag (8x6 grid).
 	BagSize = 48
 	// MaxEnhanceLevel is the cap for equipment slot enhancement (+10).
 	MaxEnhanceLevel = 10
 	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
 	MaxSkillRank = 5
-	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write.
-	SnapshotVersion = 4
+	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write. Version 5 adds the onboarding tutorial, LastZone and the Herbalism and Fishing gathering professions. Version 6 adds equipment slot durability and the weekly endgame reward ledger. Version 7 adds multi-item mail attachments (MailRecord.Items) and mail expiry (MailRecord.SentAt, Returned). Version 8 adds the explored-cell bitmask of the world map (Explored).
+	SnapshotVersion = 8
 )
 
-// EquipmentSlotNames lists all 18 typed WoW paperdoll equipment slots in protocol order.
+// EquipmentSlotNames lists all 18 typed paperdoll equipment slots in protocol order.
 var EquipmentSlotNames = [protocol.EquipSlots]string{
 	"weapon",   // 0: Main Hand
 	"armor",    // 1: Chest
@@ -56,15 +57,15 @@ var EquipmentSlotNames = [protocol.EquipSlots]string{
 // StatBonuses aggregates all passive stat bonuses granted by level, gear,
 // slot enhancement (+0..+10), and invested class talents.
 type StatBonuses struct {
-	MaxHealth    float64
-	MaxMana      float64
-	PowerBonus   float64 // raw power points; each 100 power adds +100% scaling
-	MoveSpeed    float64
-	DamagePct    float64 // additive talent damage multiplier
-	HealPct      float64 // additive talent heal multiplier
-	CritChance   float64 // additive crit probability (base 0.15 + CritChance)
-	CooldownPct  float64 // additive cooldown reduction fraction (capped at 0.35)
-	ReactionPct  float64 // additive elemental reaction bonus multiplier
+	MaxHealth   float64
+	MaxMana     float64
+	PowerBonus  float64 // raw power points; each 100 power adds +100% scaling
+	MoveSpeed   float64
+	DamagePct   float64 // additive talent damage multiplier
+	HealPct     float64 // additive talent heal multiplier
+	CritChance  float64 // additive crit probability (base 0.15 + CritChance)
+	CooldownPct float64 // additive cooldown reduction fraction (capped at 0.35)
+	ReactionPct float64 // additive elemental reaction bonus multiplier
 }
 
 // DamageMultiplier returns the total combat damage multiplier from Power and Talents.
@@ -111,38 +112,39 @@ type RewardSummary struct {
 
 // ProfileSnapshot is the JSON-serializable save payload for one character.
 type ProfileSnapshot struct {
-	Version           int                      `json:"version"`
-	Name              string                   `json:"name"`
-	Class             uint8                    `json:"class"`
-	Gender             uint8                    `json:"gender,omitempty"`
-	Appearance         protocol.Appearance      `json:"appearance"`
-	UnlockedOutfits     uint16                   `json:"unlockedOutfits"`
-	UnlockedMounts      uint16                   `json:"unlockedMounts,omitempty"`
-	SelectedMount       uint8                    `json:"selectedMount,omitempty"`
-	Level              int                      `json:"level"`
-	XP                 int                      `json:"xp"`
-	Clears             int                      `json:"clears"`
-	Gold               int                        `json:"gold"`
-	Enhance            [protocol.EquipSlots]int   `json:"enhance,omitzero"`
-	Enchants           [protocol.EquipSlots]uint8 `json:"enchants,omitzero"`
-	Gems               [protocol.EquipSlots]uint8 `json:"gems,omitzero"`
-	Talents            map[string]int             `json:"talents,omitempty"`
-	SkillRanks         map[string]int           `json:"skillRanks,omitempty"`
-	OpenedChests       map[string]bool          `json:"openedChests,omitempty"`
-	UnlockedWaypoints  map[string]bool          `json:"unlockedWaypoints,omitempty"`
-	CollectedOculi     map[string]bool          `json:"collectedOculi,omitempty"`
-	DungeonClears       map[string]int           `json:"dungeonClears,omitempty"`
-	DungeonBestSec      map[string]float32       `json:"dungeonBestSec,omitempty"`
-	RandomDungeonClears int                      `json:"randomDungeonClears,omitempty"`
-	DailyRandomClaimed  bool                     `json:"dailyRandomClaimed,omitempty"`
-	Instance            InstanceState            `json:"instance,omitzero"`
-	Economy             EconomyState             `json:"economy,omitzero"`
-	Professions         ProfessionState          `json:"professions,omitzero"`
-	Pets                PetState                 `json:"pets,omitzero"`
-	Achievements        AchievementState         `json:"achievements,omitzero"`
-	Events              EventState               `json:"events,omitzero"`
-	Ops                 OpsState                 `json:"ops,omitzero"`
-	Realm               RealmState               `json:"realm,omitzero"`
+	Version           int                        `json:"version"`
+	Name              string                     `json:"name"`
+	Class             uint8                      `json:"class"`
+	Gender            uint8                      `json:"gender,omitempty"`
+	Appearance        protocol.Appearance        `json:"appearance"`
+	UnlockedOutfits   uint16                     `json:"unlockedOutfits"`
+	UnlockedMounts    uint16                     `json:"unlockedMounts,omitempty"`
+	SelectedMount     uint8                      `json:"selectedMount,omitempty"`
+	Level             int                        `json:"level"`
+	XP                int                        `json:"xp"`
+	Clears            int                        `json:"clears"`
+	Gold              int                        `json:"gold"`
+	Enhance           [protocol.EquipSlots]int   `json:"enhance,omitzero"`
+	Enchants          [protocol.EquipSlots]uint8 `json:"enchants,omitzero"`
+	Gems              [protocol.EquipSlots]uint8 `json:"gems,omitzero"`
+	Talents           map[string]int             `json:"talents,omitempty"`
+	SkillRanks        map[string]int             `json:"skillRanks,omitempty"`
+	OpenedChests      map[string]bool            `json:"openedChests,omitempty"`
+	UnlockedWaypoints map[string]bool            `json:"unlockedWaypoints,omitempty"`
+	CollectedSkyseeds map[string]bool            `json:"collectedSkyseeds,omitempty"`
+	legacySnapshotFields
+	DungeonClears           map[string]int           `json:"dungeonClears,omitempty"`
+	DungeonBestSec          map[string]float32       `json:"dungeonBestSec,omitempty"`
+	RandomDungeonClears     int                      `json:"randomDungeonClears,omitempty"`
+	DailyRandomClaimed      bool                     `json:"dailyRandomClaimed,omitempty"`
+	Instance                InstanceState            `json:"instance,omitzero"`
+	Economy                 EconomyState             `json:"economy,omitzero"`
+	Professions             ProfessionState          `json:"professions,omitzero"`
+	Pets                    PetState                 `json:"pets,omitzero"`
+	Achievements            AchievementState         `json:"achievements,omitzero"`
+	Events                  EventState               `json:"events,omitzero"`
+	Ops                     OpsState                 `json:"ops,omitzero"`
+	Realm                   RealmState               `json:"realm,omitzero"`
 	Guild                   GuildState               `json:"guild,omitzero"`
 	GuildCheckInDate        string                   `json:"guildCheckInDate,omitempty"`
 	GuildStarterGranted     bool                     `json:"guildStarterGranted,omitempty"`
@@ -151,25 +153,91 @@ type ProfileSnapshot struct {
 	FriendGiftDate          string                   `json:"friendGiftDate,omitempty"`
 	FriendGiftsSentToday    uint8                    `json:"friendGiftsSentToday,omitempty"`
 	FriendGiftsClaimedToday uint8                    `json:"friendGiftsClaimedToday,omitempty"`
-	Party              PartyState               `json:"party,omitzero"`
-	Bag                inventory.ContainerState `json:"bag"`
-	BagBound           [BagSize]bool            `json:"bagBound,omitzero"`
-	Bank               inventory.ContainerState `json:"bank,omitzero"`
-	BankBound          [BankSize]bool           `json:"bankBound,omitzero"`
-	BankGold           int                      `json:"bankGold,omitempty"`
-	Equipment         inventory.EquipmentState `json:"equipment"`
-	Quests            quest.Snapshot           `json:"quests"`
-	DailyCycle        string                   `json:"dailyCycle,omitempty"`
-	WeeklyCycle       string                   `json:"weeklyCycle,omitempty"`
-	DailyBonusClaimed bool                     `json:"dailyBonusClaimed,omitempty"`
-	TrackedQuests     map[string]bool          `json:"trackedQuests,omitempty"`
-	ClaimedQuests     map[string]bool          `json:"claimedQuests,omitempty"`
-	ReadyQuests       map[string]bool          `json:"readyQuests,omitempty"`
-	DailyDoneIDs      map[string]bool          `json:"dailyDoneIDs,omitempty"`
-	WeeklyDoneIDs     map[string]bool          `json:"weeklyDoneIDs,omitempty"`
-	WorldDoneIDs      map[string]bool          `json:"worldDoneIDs,omitempty"`
-	LootPity          loot.State               `json:"lootPity"`
-	LootStream        random.State             `json:"lootStream"`
+	Party                   PartyState               `json:"party,omitzero"`
+	Bag                     inventory.ContainerState `json:"bag"`
+	BagBound                [BagSize]bool            `json:"bagBound,omitzero"`
+	Bank                    inventory.ContainerState `json:"bank,omitzero"`
+	BankBound               [BankSize]bool           `json:"bankBound,omitzero"`
+	BankGold                int                      `json:"bankGold,omitempty"`
+	Equipment               inventory.EquipmentState `json:"equipment"`
+	Quests                  quest.Snapshot           `json:"quests"`
+	DailyCycle              string                   `json:"dailyCycle,omitempty"`
+	WeeklyCycle             string                   `json:"weeklyCycle,omitempty"`
+	DailyBonusClaimed       bool                     `json:"dailyBonusClaimed,omitempty"`
+	TrackedQuests           map[string]bool          `json:"trackedQuests,omitempty"`
+	ClaimedQuests           map[string]bool          `json:"claimedQuests,omitempty"`
+	ReadyQuests             map[string]bool          `json:"readyQuests,omitempty"`
+	DailyDoneIDs            map[string]bool          `json:"dailyDoneIDs,omitempty"`
+	WeeklyDoneIDs           map[string]bool          `json:"weeklyDoneIDs,omitempty"`
+	WorldDoneIDs            map[string]bool          `json:"worldDoneIDs,omitempty"`
+	LootPity                loot.State               `json:"lootPity"`
+	LootStream              random.State             `json:"lootStream"`
+	Tutorial                TutorialState            `json:"tutorial,omitzero"`
+	LastZone                string                   `json:"lastZone,omitempty"`
+	// DurabilityLoss is the durability each equipment slot has lost (0 = fully repaired); Endgame is the weekly endgame reward ledger.
+	DurabilityLoss [protocol.EquipSlots]uint8 `json:"durabilityLoss,omitzero"`
+	// DurabilityIlvl is the highest item level each slot wore while losing durability since its last repair (durability.go repair pricing); zero in older saves.
+	DurabilityIlvl [protocol.EquipSlots]uint16 `json:"durabilityIlvl,omitzero"`
+	Endgame        EndgameState                `json:"endgame,omitzero"`
+	// Explored is the world map's explored-cell bitmask (world.ExploreMask, world.ExploreMaskBytes bytes); empty when nothing is explored.
+	Explored []byte `json:"explored,omitempty"`
+}
+
+// TutorialState is the persisted onboarding tutorial progress. Step is the index of the current step (protocol.TutorialStep*); the server advances it only when it observes the step's action, so a relog resumes at the same step.
+type TutorialState struct {
+	Step    uint8 `json:"step,omitempty"`
+	Done    bool  `json:"done,omitempty"`
+	Skipped bool  `json:"skipped,omitempty"`
+}
+
+// Active reports whether the tutorial still has a step to show: it was neither finished nor skipped.
+func (t TutorialState) Active() bool {
+	return !t.Done && !t.Skipped && t.Step < protocol.TutorialStepCount
+}
+
+// View returns the tutorial state for ProfileUpdate's ExtTagTutorial.
+func (t TutorialState) View() protocol.TutorialView {
+	v := protocol.TutorialView{Step: min(t.Step, protocol.TutorialStepCount)}
+	if t.Done {
+		v.Flags |= protocol.TutorialFlagDone
+		v.Step = protocol.TutorialStepCount
+	}
+	if t.Skipped {
+		v.Flags |= protocol.TutorialFlagSkipped
+		v.Step = protocol.TutorialStepCount
+	}
+	return v
+}
+
+// CompleteTutorialStep advances the tutorial past step when step is the current one; steps are strictly ordered, so completing any other step changes nothing. It reports whether the tutorial advanced. Finishing the last step marks the tutorial done.
+func (p *Profile) CompleteTutorialStep(step uint8) bool {
+	if !p.Tutorial.Active() || p.Tutorial.Step != step {
+		return false
+	}
+	p.Tutorial.Step++
+	if p.Tutorial.Step >= protocol.TutorialStepCount {
+		p.Tutorial.Step = protocol.TutorialStepCount
+		p.Tutorial.Done = true
+	}
+	return true
+}
+
+// SkipTutorial ends the tutorial for good. It fails when the tutorial is already finished or skipped.
+func (p *Profile) SkipTutorial() error {
+	if !p.Tutorial.Active() {
+		return fmt.Errorf("progression: tutorial already finished")
+	}
+	p.Tutorial.Skipped = true
+	return nil
+}
+
+// SetLastZone records the biome key (world.BiomeDef.Key) or instance key the character was last seen in. It reports whether the value changed.
+func (p *Profile) SetLastZone(key string) bool {
+	if key == "" || p.LastZone == key {
+		return false
+	}
+	p.LastZone = key
+	return true
 }
 
 // EquippedIDs maps the snapshot's occupied equipment slots into the fixed
@@ -195,38 +263,38 @@ type Profile struct {
 	guildXPDelta    uint32
 	guildFundsDelta uint32
 
-	Name              string
-	Class             uint8
-	Gender            uint8
-	Appearance        protocol.Appearance
-	UnlockedOutfits   uint16
-	UnlockedMounts    uint16
-	SelectedMount     uint8
-	Level             int
-	XP                int
-	Clears            int
-	Gold              int
-	Enhance           [protocol.EquipSlots]int
-	Enchants          [protocol.EquipSlots]uint8
-	Gems              [protocol.EquipSlots]uint8
-	Talents           map[string]int
-	SkillRanks        map[string]int
-	OpenedChests      map[string]bool
-	UnlockedWaypoints map[string]bool
-	CollectedOculi    map[string]bool
-	DungeonClears       map[string]int
-	DungeonBestSec      map[string]float32
-	RandomDungeonClears int
-	DailyRandomClaimed  bool
-	LastRandomWing      int8 // -1 when none rolled yet; avoids repeating consecutive random wings
-	Instance            InstanceState
-	Economy             EconomyState
-	Professions         ProfessionState
-	Pets                PetState
-	Achievements        AchievementState
-	Events              EventState
-	Ops                 OpsState
-	Realm               RealmState
+	Name                    string
+	Class                   uint8
+	Gender                  uint8
+	Appearance              protocol.Appearance
+	UnlockedOutfits         uint16
+	UnlockedMounts          uint16
+	SelectedMount           uint8
+	Level                   int
+	XP                      int
+	Clears                  int
+	Gold                    int
+	Enhance                 [protocol.EquipSlots]int
+	Enchants                [protocol.EquipSlots]uint8
+	Gems                    [protocol.EquipSlots]uint8
+	Talents                 map[string]int
+	SkillRanks              map[string]int
+	OpenedChests            map[string]bool
+	UnlockedWaypoints       map[string]bool
+	CollectedSkyseeds       map[string]bool
+	DungeonClears           map[string]int
+	DungeonBestSec          map[string]float32
+	RandomDungeonClears     int
+	DailyRandomClaimed      bool
+	LastRandomWing          int8 // -1 when none rolled yet; avoids repeating consecutive random wings
+	Instance                InstanceState
+	Economy                 EconomyState
+	Professions             ProfessionState
+	Pets                    PetState
+	Achievements            AchievementState
+	Events                  EventState
+	Ops                     OpsState
+	Realm                   RealmState
 	Guild                   GuildState
 	GuildCheckInDate        string
 	GuildStarterGranted     bool
@@ -235,16 +303,16 @@ type Profile struct {
 	FriendGiftDate          string
 	FriendGiftsSentToday    uint8
 	FriendGiftsClaimedToday uint8
-	Party              PartyState
+	Party                   PartyState
 
-	Bag       *inventory.Container
-	BagBound  [BagSize]bool
-	Bank      *inventory.Container
-	BankBound [BankSize]bool
-	BankGold  int
-	Buyback   []BuybackRecord
-	Equip     *inventory.Equipment
-	Quests    *quest.Log
+	Bag               *inventory.Container
+	BagBound          [BagSize]bool
+	Bank              *inventory.Container
+	BankBound         [BankSize]bool
+	BankGold          int
+	Buyback           []BuybackRecord
+	Equip             *inventory.Equipment
+	Quests            *quest.Log
 	DailyCycle        string
 	WeeklyCycle       string
 	DailyBonusClaimed bool
@@ -254,8 +322,18 @@ type Profile struct {
 	DailyDoneIDs      map[string]bool
 	WeeklyDoneIDs     map[string]bool
 	WorldDoneIDs      map[string]bool
-	Loot      *loot.Roller
-	stream    *random.Stream
+	// Tutorial is the onboarding tutorial progress; LastZone is the biome or instance key the server last saw the character in (SetLastZone).
+	Tutorial TutorialState
+	LastZone string
+	// DurabilityLoss is how many durability points each equipment slot has lost (durability.go); Endgame tracks the weekly endgame rewards (endgame.go).
+	DurabilityLoss [protocol.EquipSlots]uint8
+	// DurabilityIlvl is the highest item level each slot wore while it lost durability since its last repair: repairs are priced on it, so taking the gear off before repairing does not make the repair cheap.
+	DurabilityIlvl [protocol.EquipSlots]uint16
+	Endgame        EndgameState
+	// Explored is the world map's explored cells (exploration.go): the server reveals the cells around the character as it moves, and the client fogs every other cell.
+	Explored world.ExploreMask
+	Loot     *loot.Roller
+	stream   *random.Stream
 	// wishStream is the Starlight Wish gacha RNG, seeded from crypto/rand on first use and deliberately not persisted.
 	wishStream *random.Stream
 
@@ -270,6 +348,22 @@ type Profile struct {
 
 	// lostGrants records system rewards that could not be delivered because Bag, Warehouse and the capped mail queue were all full; the server drains it with TakeLostGrants and reports each loss to the player and the ops alert ring.
 	lostGrants []string
+	// capNotices explain currency credits a wallet cap mailed away or refused (gold.go); the server drains them with TakeCapNotices.
+	capNotices []string
+
+	// clock is the server clock every daily, weekly, lockout, festival and season reset of this character reads (see Now). The simulation injects its World clock; nil falls back to the wall clock.
+	clock func() time.Time
+}
+
+// SetClock injects the server clock this profile's resets and timestamps read. nil restores the wall clock.
+func (p *Profile) SetClock(now func() time.Time) { p.clock = now }
+
+// Now is the profile's server clock in UTC: the injected clock (SetClock), or the wall clock when none was injected. Every reset in this package reads it instead of time.Now, so one injected clock drives all of them.
+func (p *Profile) Now() time.Time {
+	if p.clock != nil {
+		return p.clock().UTC()
+	}
+	return time.Now().UTC()
 }
 
 type equipSlotCache struct {
@@ -302,8 +396,13 @@ func (p *Profile) syncEquipCache() {
 	p.equipCacheValid = true
 }
 
-// NewProfile constructs a fresh level-1 character profile using bundle.
+// NewProfile constructs a fresh level-1 character profile using bundle, on the wall clock.
 func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, error) {
+	return NewProfileWithClock(bundle, name, classIdx, nil)
+}
+
+// NewProfileWithClock is NewProfile on the injected server clock now (nil = wall clock): the fresh profile's daily, weekly and lockout cycles start on that clock, and every later reset reads it.
+func NewProfileWithClock(bundle *data.Bundle, name string, classIdx uint8, now func() time.Time) (*Profile, error) {
 	if bundle == nil {
 		return nil, fmt.Errorf("progression: nil data bundle")
 	}
@@ -347,6 +446,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 
 	p := &Profile{
 		bundle:            bundle,
+		clock:             now,
 		Name:              name,
 		Class:             classIdx,
 		Appearance:        protocol.DefaultAppearance(classIdx),
@@ -359,7 +459,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		SkillRanks:        make(map[string]int),
 		OpenedChests:      make(map[string]bool),
 		UnlockedWaypoints: wps,
-		CollectedOculi:    make(map[string]bool),
+		CollectedSkyseeds: make(map[string]bool),
 		DungeonClears:     make(map[string]int),
 		DungeonBestSec:    make(map[string]float32),
 		LastRandomWing:    -1,
@@ -372,7 +472,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	}
 
 	// Starter adventurer supply kit: potions, combat buff elixirs/feast, and real
-	// starter WoW paperdoll gear (all unequippable into the 48-slot bag!).
+	// starter paperdoll gear (all unequippable into the 48-slot bag!).
 	_, _ = p.Bag.Add("health-potion", 2)
 	_, _ = p.Bag.Add("mana-potion", 2)
 	_, _ = p.Bag.Add("elixir-fury", 2)
@@ -420,6 +520,12 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 			}
 		}
 	}
+	// The starter kit went in with Bag.Add, which knows nothing of binding: flag the kit items that bind on receipt (pickup and account bound) the way every later grant does.
+	for slot := range p.Bag.Len() {
+		if st := p.Bag.Slot(slot); !st.Empty() {
+			p.BagBound[slot] = p.effectiveSoulbound(st.Item, false)
+		}
+	}
 
 	qlog.OnUpdate = func(u quest.Update) {
 		if u.Kind == quest.QuestCompleted {
@@ -451,9 +557,9 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		}
 	}
 	qlog.StartReady()
-	now := time.Now()
-	p.initQuestTracking(now)
-	p.initInstanceState(now)
+	start := p.Now()
+	p.initQuestTracking(start)
+	p.initInstanceState(start)
 	p.initEconomyState()
 	p.initProfessionState()
 	p.initPetState()
@@ -463,40 +569,6 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 	p.EvaluateAchievements()
 
 	return p, nil
-}
-
-// NextLevelXP returns the XP threshold required to advance past the current level.
-func (p *Profile) NextLevelXP() int {
-	return 150 + (p.Level-1)*120
-}
-
-// AddXP grants experience points and advances Level as needed.
-func (p *Profile) AddXP(amount int) bool {
-	if amount <= 0 {
-		return false
-	}
-	p.XP += amount
-	leveled := false
-	for p.XP >= p.NextLevelXP() {
-		p.XP -= p.NextLevelXP()
-		p.Level++
-		leveled = true
-	}
-	return leveled
-}
-
-// AvailableTalentPoints returns unspent talent points for the character's active class.
-func (p *Profile) AvailableTalentPoints() int {
-	cls := p.bundle.ClassByIndex(p.Class)
-	spent := 0
-	for _, td := range p.bundle.TalentsForClass(cls.ID) {
-		spent += p.Talents[td.ID]
-	}
-	avail := p.Level - spent
-	if avail < 0 {
-		return 0
-	}
-	return avail
 }
 
 // TalentRanksForActiveClass returns the 6 invested talent ranks for p.Class.
@@ -645,7 +717,7 @@ func (p *Profile) mailItems(itemID string, qty int, bound bool, sender, subject 
 		n := min(qty, maxMailItemCount)
 		if err := p.PushMail(MailRecord{
 			Sender:    sender,
-			Date:      time.Now().Format("01/02"),
+			Date:      p.Now().Format("01/02"),
 			Subject:   subject,
 			Body:      "行囊空间不足，物品已通过系统邮件寄出，请整理背包后查收。",
 			ItemID:    itemID,
@@ -785,56 +857,55 @@ func (p *Profile) WaypointMask() uint16 {
 	return mask
 }
 
-// CollectOculus claims an overworld Anemoculus once per character, awarding Gold,
-// XP, and permanent +10 Max Stamina scaling.
-func (p *Profile) CollectOculus(idx int) (world.OculusDef, bool) {
-	if idx < 0 || idx >= len(world.Oculi) {
-		return world.OculusDef{}, false
+// CollectSkyseed claims an overworld Skyseed once per character, awarding Gold, XP, and permanent +10 Max Stamina scaling.
+func (p *Profile) CollectSkyseed(idx int) (world.SkyseedDef, bool) {
+	if idx < 0 || idx >= len(world.Skyseeds) {
+		return world.SkyseedDef{}, false
 	}
-	oc := world.Oculi[idx]
-	if p.CollectedOculi[oc.ID] {
+	oc := world.Skyseeds[idx]
+	if p.CollectedSkyseeds[oc.ID] {
 		return oc, false
 	}
-	p.CollectedOculi[oc.ID] = true
+	p.CollectedSkyseeds[oc.ID] = true
 	p.creditGold(60)
 	p.Achievements.Stats.TotalGoldEarned += 60
-	p.RecordQuestEvent(quest.Collected{Item: "anemoculus", Amount: 1}.Event())
+	p.RecordQuestEvent(quest.Collected{Item: "skyseed", Amount: 1}.Event())
 	p.RecordQuestEvent(quest.Collected{Item: "overworld-explore", Amount: 1}.Event())
 	p.AddXP(50)
 	return oc, true
 }
 
-// OculiMask packs collected Anemoculi into a wire bitmask.
-func (p *Profile) OculiMask() uint16 {
-	if len(p.CollectedOculi) == 0 {
+// SkyseedMask packs collected Skyseeds into a wire bitmask.
+func (p *Profile) SkyseedMask() uint16 {
+	if len(p.CollectedSkyseeds) == 0 {
 		return 0
 	}
 	var mask uint16
-	for i, oc := range world.Oculi {
-		if i < 16 && p.CollectedOculi[oc.ID] {
+	for i, oc := range world.Skyseeds {
+		if i < 16 && p.CollectedSkyseeds[oc.ID] {
 			mask |= 1 << uint(i)
 		}
 	}
 	return mask
 }
 
-// OculiCount returns how many Anemoculi have been collected by this character.
-func (p *Profile) OculiCount() int {
-	if len(p.CollectedOculi) == 0 {
+// SkyseedCount returns how many Skyseeds have been collected by this character.
+func (p *Profile) SkyseedCount() int {
+	if len(p.CollectedSkyseeds) == 0 {
 		return 0
 	}
 	n := 0
-	for _, oc := range world.Oculi {
-		if p.CollectedOculi[oc.ID] {
+	for _, oc := range world.Skyseeds {
+		if p.CollectedSkyseeds[oc.ID] {
 			n++
 		}
 	}
 	return n
 }
 
-// MaxStaminaBonus returns the permanent stamina increase granted by collected Anemoculi (+10 each).
+// MaxStaminaBonus returns the permanent stamina increase granted by collected Skyseeds (+10 each).
 func (p *Profile) MaxStaminaBonus() float32 {
-	return float32(p.OculiCount()) * 10.0
+	return float32(p.SkyseedCount()) * 10.0
 }
 
 // SkillRank returns the learned rank (1..MaxSkillRank) of skillID.
@@ -910,10 +981,15 @@ func (p *Profile) StatBonuses() StatBonuses {
 	var setMasks [8]uint8
 	anySet := false
 	for i := range protocol.EquipSlots {
+		if p.DurabilityLoss[i] > 0 && p.SlotBroken(i) {
+			// A broken item grants nothing until repaired: no item stats, enchant, gem, set piece or slot enhancement.
+			continue
+		}
 		enh := p.Enhance[i]
 		if enh > 0 {
-			b.MaxHealth += float64(enh) * 12
-			b.PowerBonus += float64(enh) * 6
+			hp, pow := EnhanceFlatBonus(enh)
+			b.MaxHealth += hp
+			b.PowerBonus += pow
 			if enh >= 3 {
 				b.Add(EnhanceMilestoneBonus(enh))
 			}
@@ -930,7 +1006,7 @@ func (p *Profile) StatBonuses() StatBonuses {
 			continue
 		}
 		st := &ec.stats
-		scale := 1.0 + float64(enh)*0.08
+		scale := EnhanceItemScale(enh)
 		b.MaxHealth += st.Health * scale
 		b.MaxMana += st.Mana * scale
 		b.PowerBonus += st.Power * scale
@@ -1067,7 +1143,7 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 	p.pendingXP = 0
 	p.Clears++
 
-	drops, err := p.Loot.Roll(lootTable)
+	drops, err := p.Loot.Roll(p.PersonalLootTable(lootTable))
 	if err != nil {
 		return RewardSummary{}, fmt.Errorf("progression: roll loot %q: %w", lootTable, err)
 	}
@@ -1099,7 +1175,28 @@ func (p *Profile) OnBossDefeatedWithDifficulty(bossID, lootTable string, difficu
 	}, nil
 }
 
-// EquipBagSlot equips the item at bagSlot into its matching equipment slot.
+// ErrEquipLevel and ErrEquipRole are the equip restrictions of item_meta.yaml: the character's level is under the item's required level, or its class role is not one the item is built for.
+var (
+	ErrEquipLevel = errors.New("progression: character level too low for this item")
+	ErrEquipRole  = errors.New("progression: this item cannot be worn by your class")
+)
+
+// CanEquip checks the item_meta.yaml restrictions of equipping itemID: the required level (data.ItemMeta.EquipLevel) and the class roles (data.ItemMeta.Roles). It returns ErrEquipLevel or ErrEquipRole, wrapped with the requirement, or nil.
+func (p *Profile) CanEquip(itemID string) error {
+	m, ok := p.bundle.ItemMeta(itemID)
+	if !ok {
+		return nil
+	}
+	if need := m.EquipLevel(); p.Level < need {
+		return fmt.Errorf("%w (requires level %d)", ErrEquipLevel, need)
+	}
+	if role := p.bundle.RoleForClass(p.Class); !m.UsableBy(role) {
+		return fmt.Errorf("%w (%s)", ErrEquipRole, role)
+	}
+	return nil
+}
+
+// EquipBagSlot equips the item at bagSlot into its matching equipment slot, enforcing CanEquip.
 func (p *Profile) EquipBagSlot(bagSlot int) (string, error) {
 	if bagSlot < 0 || bagSlot >= p.Bag.Len() {
 		return "", fmt.Errorf("progression: invalid bag slot %d", bagSlot)
@@ -1111,6 +1208,9 @@ func (p *Profile) EquipBagSlot(bagSlot int) (string, error) {
 	def, ok := p.bundle.Items.Item(st.Item)
 	if !ok || def.Equip == "" {
 		return "", fmt.Errorf("progression: item %q is not equippable", st.Item)
+	}
+	if err := p.CanEquip(st.Item); err != nil {
+		return "", err
 	}
 	_, hadEquipped := p.Equip.Equipped(def.Equip)
 	if err := p.Equip.Equip(def.Equip, p.Bag, bagSlot); err != nil {
@@ -1165,7 +1265,7 @@ func (p *Profile) AutoEquipUpgrades() int {
 			continue
 		}
 		def, ok := p.bundle.Items.Item(st.Item)
-		if !ok || def.Equip == "" {
+		if !ok || def.Equip == "" || p.CanEquip(st.Item) != nil {
 			continue
 		}
 		newScore := p.itemScore(def)
@@ -1409,9 +1509,9 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 	for k, v := range p.UnlockedWaypoints {
 		wps[k] = v
 	}
-	oculi := make(map[string]bool, len(p.CollectedOculi))
-	for k, v := range p.CollectedOculi {
-		oculi[k] = v
+	skyseeds := make(map[string]bool, len(p.CollectedSkyseeds))
+	for k, v := range p.CollectedSkyseeds {
+		skyseeds[k] = v
 	}
 	ranks := make(map[string]int, len(p.SkillRanks))
 	for k, v := range p.SkillRanks {
@@ -1447,38 +1547,38 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		return dst
 	}
 	return ProfileSnapshot{
-		Version:           SnapshotVersion,
-		Name:              p.Name,
-		Class:             p.Class,
-		Gender:            p.Gender % 2,
-		Appearance:          p.Appearance.Normalize(),
-		UnlockedOutfits:     p.UnlockedOutfits,
-		UnlockedMounts:      p.UnlockedMounts | DefaultUnlockedMounts,
-		SelectedMount:       p.ActiveMountDef().ID,
-		Level:             p.Level,
-		XP:                p.XP,
-		Clears:            p.Clears,
-		Gold:              p.Gold,
-		Enhance:           p.Enhance,
-		Enchants:          p.Enchants,
-		Gems:              p.Gems,
-		Talents:           talents,
-		SkillRanks:        ranks,
-		OpenedChests:      chests,
-		UnlockedWaypoints: wps,
-		CollectedOculi:    oculi,
-		DungeonClears:       dClears,
-		DungeonBestSec:      dBest,
-		RandomDungeonClears: p.RandomDungeonClears,
-		DailyRandomClaimed:  p.DailyRandomClaimed,
-		Instance:            p.Instance,
-		Economy:             cloneEconomyState(p.Economy),
-		Professions:         p.Professions,
-		Pets:                p.Pets,
-		Achievements:        p.Achievements,
-		Events:              p.Events,
-		Ops:                 p.Ops,
-		Realm:               p.Realm,
+		Version:                 SnapshotVersion,
+		Name:                    p.Name,
+		Class:                   p.Class,
+		Gender:                  p.Gender % 2,
+		Appearance:              p.Appearance.Normalize(),
+		UnlockedOutfits:         p.UnlockedOutfits,
+		UnlockedMounts:          p.UnlockedMounts | DefaultUnlockedMounts,
+		SelectedMount:           p.ActiveMountDef().ID,
+		Level:                   p.Level,
+		XP:                      p.XP,
+		Clears:                  p.Clears,
+		Gold:                    p.Gold,
+		Enhance:                 p.Enhance,
+		Enchants:                p.Enchants,
+		Gems:                    p.Gems,
+		Talents:                 talents,
+		SkillRanks:              ranks,
+		OpenedChests:            chests,
+		UnlockedWaypoints:       wps,
+		CollectedSkyseeds:       skyseeds,
+		DungeonClears:           dClears,
+		DungeonBestSec:          dBest,
+		RandomDungeonClears:     p.RandomDungeonClears,
+		DailyRandomClaimed:      p.DailyRandomClaimed,
+		Instance:                p.Instance,
+		Economy:                 cloneEconomyState(p.Economy),
+		Professions:             p.Professions,
+		Pets:                    p.Pets,
+		Achievements:            p.Achievements,
+		Events:                  p.Events,
+		Ops:                     p.Ops,
+		Realm:                   p.Realm,
 		Guild:                   p.Guild,
 		GuildCheckInDate:        p.GuildCheckInDate,
 		GuildStarterGranted:     p.GuildStarterGranted,
@@ -1487,25 +1587,31 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		FriendGiftDate:          p.FriendGiftDate,
 		FriendGiftsSentToday:    p.FriendGiftsSentToday,
 		FriendGiftsClaimedToday: p.FriendGiftsClaimedToday,
-		Party:             partyCopy,
-		Bag:               p.Bag.Snapshot(),
-		BagBound:          p.BagBound,
-		Bank:              p.Bank.Snapshot(),
-		BankBound:         p.BankBound,
-		BankGold:          p.BankGold,
-		Equipment:         p.Equip.Snapshot(),
-		Quests:            p.Quests.Snapshot(),
-		DailyCycle:        p.DailyCycle,
-		WeeklyCycle:       p.WeeklyCycle,
-		DailyBonusClaimed: p.DailyBonusClaimed,
-		TrackedQuests:     cloneBoolMap(p.TrackedQuests),
-		ClaimedQuests:     cloneBoolMap(p.ClaimedQuests),
-		ReadyQuests:       cloneBoolMap(p.ReadyQuests),
-		DailyDoneIDs:      cloneBoolMap(p.DailyDoneIDs),
-		WeeklyDoneIDs:     cloneBoolMap(p.WeeklyDoneIDs),
-		WorldDoneIDs:      cloneBoolMap(p.WorldDoneIDs),
-		LootPity:          p.Loot.State(),
-		LootStream:        p.stream.State(),
+		Party:                   partyCopy,
+		Bag:                     p.Bag.Snapshot(),
+		BagBound:                p.BagBound,
+		Bank:                    p.Bank.Snapshot(),
+		BankBound:               p.BankBound,
+		BankGold:                p.BankGold,
+		Equipment:               p.Equip.Snapshot(),
+		Quests:                  p.Quests.Snapshot(),
+		DailyCycle:              p.DailyCycle,
+		WeeklyCycle:             p.WeeklyCycle,
+		DailyBonusClaimed:       p.DailyBonusClaimed,
+		TrackedQuests:           cloneBoolMap(p.TrackedQuests),
+		ClaimedQuests:           cloneBoolMap(p.ClaimedQuests),
+		ReadyQuests:             cloneBoolMap(p.ReadyQuests),
+		DailyDoneIDs:            cloneBoolMap(p.DailyDoneIDs),
+		WeeklyDoneIDs:           cloneBoolMap(p.WeeklyDoneIDs),
+		WorldDoneIDs:            cloneBoolMap(p.WorldDoneIDs),
+		LootPity:                p.Loot.State(),
+		LootStream:              p.stream.State(),
+		Tutorial:                p.Tutorial,
+		LastZone:                p.LastZone,
+		DurabilityLoss:          p.DurabilityLoss,
+		DurabilityIlvl:          p.DurabilityIlvl,
+		Endgame:                 p.Endgame,
+		Explored:                p.ExploredSnapshot(),
 	}
 }
 
@@ -1534,6 +1640,34 @@ func MigrateSnapshot(snap ProfileSnapshot) (ProfileSnapshot, error) {
 		// v4 only adds fields whose zero values are valid defaults (the Ensure*Initialized helpers fill them on Restore), so no transform is needed.
 		snap.Version = 4
 	}
+	if snap.Version < 5 {
+		// v5 adds the onboarding tutorial: a character that already left level 1 before it existed has played past everything it teaches, so it is recorded as finished instead of starting over.
+		if snap.Level > 1 {
+			snap.Tutorial = TutorialState{Step: protocol.TutorialStepCount, Done: true}
+		}
+		// v5 splits the single gathering skill into Mining (index 0), Herbalism and Fishing: both new skills start at the old gathering level so no node the character could harvest becomes locked.
+		if snap.Professions.Initialized {
+			for _, idx := range []uint8{data.ProfHerbalism, data.ProfFishing} {
+				snap.Professions.Levels[idx] = snap.Professions.Levels[data.ProfMining]
+				snap.Professions.XPs[idx] = snap.Professions.XPs[data.ProfMining]
+			}
+		}
+		snap.Version = 5
+	}
+	if snap.Version < 6 {
+		// v6 adds slot durability and the endgame ledger; their zero values are a fully repaired character with no endgame rewards this week.
+		snap.Version = 6
+	}
+	if snap.Version < 7 {
+		// v7 lets a letter carry up to MaxMailAttachments item stacks and expire: the single legacy attachment moves into Items, and Restore stamps unstamped letters with the server clock so their MailExpiry starts now.
+		migrateMailV7(&snap.Economy)
+		snap.Version = 7
+	}
+	if snap.Version < 8 {
+		// v8 adds the world map's explored cells: a character saved before it is credited with the surroundings of Sanctuary Town and of every waypoint it unlocked, since it has stood at each of them.
+		snap.Explored = seedExploredV8(snap)
+		snap.Version = 8
+	}
 	return snap, nil
 }
 
@@ -1544,6 +1678,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 		return err
 	}
 	snap = migrated
+	migrateLegacyIDs(&snap)
 	var changes []ItemRestoreChange
 	bagReport, err := restoreContainerContent(p.Bag, snap.Bag)
 	if err != nil {
@@ -1593,8 +1728,12 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	} else {
 		p.SelectedMount = 1
 	}
-	p.Level = min(max(snap.Level, 1), MaxProfileLevel)
+	p.Level = min(max(snap.Level, 1), MaxProfileLevel, LevelCap())
 	p.XP = snap.XP
+	if p.Level >= LevelCap() {
+		// XP never accumulates at the level cap (AddXP); a save from before the cap existed may still carry some.
+		p.XP = 0
+	}
 	p.Clears = snap.Clears
 	p.Gold = snap.Gold
 	p.Enhance = snap.Enhance
@@ -1622,9 +1761,9 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	for k, v := range snap.UnlockedWaypoints {
 		p.UnlockedWaypoints[k] = v
 	}
-	p.CollectedOculi = make(map[string]bool, len(snap.CollectedOculi))
-	for k, v := range snap.CollectedOculi {
-		p.CollectedOculi[k] = v
+	p.CollectedSkyseeds = make(map[string]bool, len(snap.CollectedSkyseeds))
+	for k, v := range snap.CollectedSkyseeds {
+		p.CollectedSkyseeds[k] = v
 	}
 	p.DungeonClears = make(map[string]int, len(snap.DungeonClears))
 	for k, v := range snap.DungeonClears {
@@ -1638,9 +1777,10 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.DailyRandomClaimed = snap.DailyRandomClaimed
 	p.LastRandomWing = -1
 	p.Instance = snap.Instance
-	p.EnsureInstanceCycle(time.Now())
+	p.EnsureInstanceCycle(p.Now())
 	p.Economy = cloneEconomyState(snap.Economy)
 	p.EnsureEconomyInitialized()
+	p.stampMailSentAt(p.Now())
 	p.Professions = snap.Professions
 	p.EnsureProfessionsInitialized()
 	p.Pets = snap.Pets
@@ -1649,6 +1789,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.EnsureAchievementsInitialized()
 	p.Events = snap.Events
 	p.EnsureEventsInitialized()
+	p.RestoreChanges = append(p.RestoreChanges, p.clampRestoredWallet()...)
 	p.Ops = snap.Ops
 	p.Realm = snap.Realm
 	p.EnsureRealmInitialized()
@@ -1696,7 +1837,16 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.DailyDoneIDs = restoreBoolMap(snap.DailyDoneIDs)
 	p.WeeklyDoneIDs = restoreBoolMap(snap.WeeklyDoneIDs)
 	p.WorldDoneIDs = restoreBoolMap(snap.WorldDoneIDs)
-	p.EnsureQuestCycles(time.Now())
+	p.Tutorial = snap.Tutorial
+	if p.Tutorial.Step > protocol.TutorialStepCount {
+		p.Tutorial.Step = protocol.TutorialStepCount
+	}
+	p.LastZone = snap.LastZone
+	p.DurabilityLoss = clampDurabilityLoss(snap.DurabilityLoss)
+	p.DurabilityIlvl = clampDurabilityIlvl(snap.DurabilityIlvl, p.DurabilityLoss)
+	p.Endgame = snap.Endgame
+	p.restoreExplored(snap.Explored)
+	p.EnsureQuestCycles(p.Now())
 	p.Quests.StartReady()
 	return nil
 }

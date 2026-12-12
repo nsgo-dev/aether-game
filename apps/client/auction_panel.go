@@ -53,18 +53,100 @@ func (a *clientApp) sendTradeCmd(arg uint8) {
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdTradeAction, Arg: arg})
 }
 
+// itemCategoryLabel names the Auction House category of an item exactly as the server's search classifies it (pkg/sim describeAuctionItem): equippable items are gear, consumable-tagged items are consumables, everything else is a material.
 func (a *clientApp) itemCategoryLabel(itemID string) string {
 	def, ok := a.bundle.Items.Item(itemID)
-	if !ok {
+	switch {
+	case !ok:
 		return "材料"
-	}
-	if def.HasTag("consumable") {
+	case def.Equip != "":
+		return "装备"
+	case def.HasTag("consumable"):
 		return "消耗品"
 	}
-	if def.HasTag("material") || def.HasTag("gem") {
-		return "材料"
+	return "材料"
+}
+
+// auctionFilter holds the Auction House search options beyond the name text (auctionQuery) and the category (auctionCat).
+type auctionFilter struct {
+	Rarity   uint8 // protocol.AuctionRarityAny or a rarity tier 0..4
+	Sort     uint8 // protocol.AuctionSort*
+	MinLevel string
+	MaxLevel string
+}
+
+// auctionCategorySlots maps the category buttons to the server's slot filter.
+var auctionCategorySlots = map[string]string{
+	"全部":  "",
+	"装备":  protocol.AuctionSlotGear,
+	"材料":  protocol.AuctionSlotMaterial,
+	"消耗品": protocol.AuctionSlotConsumable,
+}
+
+// auctionRarityLabels names the rarity tiers progression.ItemRarityTier reports.
+var auctionRarityLabels = []string{"普通", "优秀", "精良", "史诗", "传说"}
+
+// auctionSortLabels names every protocol.AuctionSort* order, indexed by its value.
+var auctionSortLabels = []string{"最新上架", "价格从低到高", "价格从高到低", "名称", "装等从高到低", "即将结束", "数量从多到少"}
+
+// parseItemLevel reads a level box: empty or invalid text means no bound, larger values clamp to 255.
+func parseItemLevel(s string) uint8 {
+	n := 0
+	for _, r := range strings.TrimSpace(s) {
+		if r < '0' || r > '9' {
+			return 0
+		}
+		n = min(255, n*10+int(r-'0'))
 	}
-	return "装备"
+	return uint8(n)
+}
+
+// auctionSearchQuery builds the server-side Auction House query from the panel's search state. The name text goes to the server as typed (it matches catalog names, item ids and sellers there); items whose localized name contains it are added by id, since the server only knows catalog names.
+func (a *clientApp) auctionSearchQuery() protocol.AuctionQuery {
+	f := a.auctionFilter.Get()
+	q := protocol.AuctionQuery{
+		Name:     strings.TrimSpace(a.auctionQuery.Get()),
+		Slot:     auctionCategorySlots[a.auctionCat.Get()],
+		Rarity:   f.Rarity,
+		MinLevel: parseItemLevel(f.MinLevel),
+		MaxLevel: parseItemLevel(f.MaxLevel),
+		Sort:     f.Sort,
+	}
+	if needle := strings.ToLower(q.Name); needle != "" && a.bundle != nil && a.bundle.Items != nil {
+		for _, def := range a.bundle.Items.Items() {
+			if len(q.IDs) == protocol.MaxAuctionQueryIDs {
+				break
+			}
+			if strings.Contains(strings.ToLower(zhItemByID(a.bundle, def.ID)), needle) {
+				q.IDs = append(q.IDs, def.ID)
+			}
+		}
+	}
+	return q.Normalize()
+}
+
+// sendAuctionSearch asks the server for the first page of Auction House listings matching the panel's search state.
+func (a *clientApp) sendAuctionSearch() {
+	a.auctionMsg.Set("")
+	if a.session == nil {
+		return
+	}
+	ext := protocol.ExtSet(nil, protocol.ExtTagAuctionQuery, protocol.AppendAuctionQuery(nil, a.auctionSearchQuery()))
+	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActSearchAH, Ext: &ext})
+}
+
+// auctionResult is the search the server applied to the Auction House page currently shown, with its page and match counts.
+func (a *clientApp) auctionResult() (protocol.AuctionResult, bool) {
+	prof := a.profileSig.Get()
+	if prof == nil {
+		return protocol.AuctionResult{}, false
+	}
+	raw, ok := protocol.ExtGet(prof.Ext, protocol.ExtTagAuctionResult)
+	if !ok {
+		return protocol.AuctionResult{}, false
+	}
+	res, err := protocol.DecodeAuctionResult(raw)
+	return res, err == nil
 }
 
 func (a *clientApp) bagItemCount(itemID string) int {
@@ -79,27 +161,6 @@ func (a *clientApp) bagItemCount(itemID string) int {
 		}
 	}
 	return total
-}
-
-func (a *clientApp) filteredAuctionIndices() []int {
-	list := a.activeAuctions()
-	cat := a.auctionCat.Get()
-	q := strings.ToLower(strings.TrimSpace(a.auctionQuery.Get()))
-	out := make([]int, 0, len(list))
-	for i, it := range list {
-		itCat := a.itemCategoryLabel(it.ItemID)
-		if cat != "全部" && itCat != cat {
-			continue
-		}
-		if q != "" {
-			name := strings.ToLower(zhItemByID(a.bundle, it.ItemID))
-			if !strings.Contains(name, q) && !strings.Contains(strings.ToLower(it.Seller), q) {
-				continue
-			}
-		}
-		out = append(out, i)
-	}
-	return out
 }
 
 func (a *clientApp) unboundBagItems() []protocol.BagItemView {
@@ -123,12 +184,12 @@ func (a *clientApp) auctionModal() core.Node {
 			TestID: "auction-cat-" + cat,
 			OnPress: func(core.PressEvent) {
 				a.auctionCat.Set(cat)
-				a.auctionMsg.Set("")
+				a.sendAuctionSearch()
 			},
 			StyleFunc: func() core.Style {
 				active := a.auctionCat.Get() == cat
 				bg := aeCreamCard
-				border := core.RGB(0xcdbf9f)
+				border := aeCreamLine
 				bw := core.Points(1)
 				if active {
 					bg = aeNavy
@@ -193,17 +254,13 @@ func (a *clientApp) auctionModal() core.Node {
 	}
 
 	auctionRow := func(visIdx int) core.Node {
+		// The server already filtered, sorted and paged the listings; row i is the server's listing index i.
 		getItem := func() (int, protocol.AuctionListingView, bool) {
-			ids := a.filteredAuctionIndices()
 			list := a.activeAuctions()
-			if visIdx >= len(ids) {
+			if visIdx >= len(list) {
 				return -1, protocol.AuctionListingView{}, false
 			}
-			realIdx := ids[visIdx]
-			if realIdx >= len(list) {
-				return -1, protocol.AuctionListingView{}, false
-			}
-			return realIdx, list[realIdx], true
+			return visIdx, list[visIdx], true
 		}
 
 		return core.Show{
@@ -218,7 +275,7 @@ func (a *clientApp) auctionModal() core.Node {
 						bg := aeCreamCard
 						bdr := aeCreamBorder
 						if _, it, ok := getItem(); ok && it.IsMine {
-							bg = core.RGB(0xfefce8)
+							bg = aeYellow50
 							bdr = aeGoldBorder
 						}
 						return core.Style{
@@ -544,6 +601,88 @@ func (a *clientApp) auctionModal() core.Node {
 		postRows[i] = postRow(i)
 	}
 
+	pill := func(testID string, label func() string, active func() bool, onPress func()) core.Node {
+		return base.Button{
+			TestID:  testID,
+			OnPress: func(core.PressEvent) { onPress() },
+			StyleFunc: func() core.Style {
+				bg, bdr := aeCreamPillBg, aeCreamBorder
+				if active() {
+					bg, bdr = aeCreamSelBg, aeGoldBorder
+				}
+				return core.Style{Background: bg, BorderWidth: 1, BorderColor: bdr, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
+			},
+			Children: []core.Node{
+				core.Text{
+					ContentFunc: label,
+					StyleFunc: func() core.Style {
+						col := aeNavy
+						if active() {
+							col = aeGoldDarkText
+						}
+						return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
+					},
+				},
+			},
+		}
+	}
+	setFilter := func(edit func(*auctionFilter)) {
+		f := a.auctionFilter.Get()
+		edit(&f)
+		a.auctionFilter.Set(f)
+	}
+	rarityPill := func(tier uint8, label string) core.Node {
+		return pill(fmt.Sprintf("auction-rarity-%d", tier), func() string { return label }, func() bool { return a.auctionFilter.Get().Rarity == tier }, func() {
+			setFilter(func(f *auctionFilter) { f.Rarity = tier })
+			a.sendAuctionSearch()
+		})
+	}
+	rarityPills := []core.Node{rarityPill(protocol.AuctionRarityAny, "全部品质")}
+	for tier, label := range auctionRarityLabels {
+		rarityPills = append(rarityPills, rarityPill(uint8(tier), label))
+	}
+	levelBox := func(testID, placeholder string, get func(auctionFilter) string, set func(*auctionFilter, string)) core.Node {
+		return base.Input{
+			TestID:       testID,
+			Placeholder:  placeholder,
+			KeyboardType: core.KeyboardNumber,
+			MaxLength:    3,
+			Value:        func() string { return get(a.auctionFilter.Get()) },
+			OnChange:     func(v string) { setFilter(func(f *auctionFilter) { set(f, v) }) },
+			OnSubmit:     func(string) { a.sendAuctionSearch() },
+			Style: core.Style{
+				Width:        core.Pt(62),
+				Height:       core.Pt(28),
+				Background:   aeCreamCard,
+				BorderWidth:  1,
+				BorderColor:  aeCreamInputBdr,
+				CornerRadius: 999,
+				Color:        aeNavy,
+				FontSize:     11,
+				Padding:      core.Symmetric(0, 10),
+			},
+		}
+	}
+	filterRow := core.View{
+		Style: core.Style{Direction: core.Row, Gap: 6, AlignItems: core.AlignCenter},
+		Children: append(rarityPills,
+			core.View{Style: core.Style{FlexGrow: 1}},
+			levelBox("auction-min-level", "最低装等", func(f auctionFilter) string { return f.MinLevel }, func(f *auctionFilter, v string) { f.MinLevel = v }),
+			core.Text{Content: "–", Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}},
+			levelBox("auction-max-level", "最高装等", func(f auctionFilter) string { return f.MaxLevel }, func(f *auctionFilter, v string) { f.MaxLevel = v }),
+			pill("auction-sort-btn", func() string {
+				s := int(a.auctionFilter.Get().Sort)
+				if s >= len(auctionSortLabels) {
+					s = 0
+				}
+				return "排序：" + auctionSortLabels[s]
+			}, func() bool { return a.auctionFilter.Get().Sort != protocol.AuctionSortNewest }, func() {
+				setFilter(func(f *auctionFilter) { f.Sort = uint8((int(f.Sort) + 1) % len(auctionSortLabels)) })
+				a.sendAuctionSearch()
+			}),
+		),
+	}
+
 	ahTabBody := core.View{
 		TestID: "auction-tab-body",
 		Style:  core.Style{Gap: 8},
@@ -565,28 +704,19 @@ func (a *clientApp) auctionModal() core.Node {
 							core.Text{
 								TestID: "auction-page",
 								ContentFunc: func() string {
+									if res, ok := a.auctionResult(); ok {
+										return fmt.Sprintf("共 %d 件 · 第 %d/%d 页", res.Total, int(res.Query.Page)+1, max(1, int(res.Pages)))
+									}
 									page, pages := 1, 1
 									if prof := a.profileSig.Get(); prof != nil && prof.Social != nil {
 										page, pages = int(prof.Social.AuctionPage)+1, max(1, int(prof.Social.AuctionPages))
 									}
-									return fmt.Sprintf("拍得物品寄至邮箱 · 第 %d/%d 页", page, pages)
+									return fmt.Sprintf("第 %d/%d 页", page, pages)
 								},
 								Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5},
 							},
-							base.Button{
-								TestID:  "auction-refresh-btn",
-								OnPress: func(core.PressEvent) { a.sendEconomyCmd(protocol.EconActRefreshAH) },
-								Style: core.Style{
-									Background:   aeCreamPillBg,
-									BorderWidth:  1,
-									BorderColor:  aeCreamBorder,
-									CornerRadius: 999,
-									Padding:      core.Symmetric(4, 11),
-								},
-								Children: []core.Node{
-									core.Text{Content: "下一页", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
-								},
-							},
+							pill("auction-prev-btn", func() string { return "上一页" }, func() bool { return false }, func() { a.sendEconomyCmd(protocol.EconActPrevAH) }),
+							pill("auction-refresh-btn", func() string { return "下一页" }, func() bool { return false }, func() { a.sendEconomyCmd(protocol.EconActRefreshAH) }),
 						},
 					},
 				},
@@ -605,6 +735,7 @@ func (a *clientApp) auctionModal() core.Node {
 										Placeholder: "搜索拍品或卖家",
 										Value:       func() string { return a.auctionQuery.Get() },
 										OnChange:    func(v string) { a.auctionQuery.Set(v) },
+										OnSubmit:    func(string) { a.sendAuctionSearch() },
 										Style: core.Style{
 											FlexGrow:     1,
 											Height:       core.Pt(34),
@@ -617,15 +748,17 @@ func (a *clientApp) auctionModal() core.Node {
 											Padding:      core.Symmetric(0, 14),
 										},
 									},
+									pill("auction-search-btn", func() string { return "搜索" }, func() bool { return false }, a.sendAuctionSearch),
 									catBtn("全部"),
 									catBtn("装备"),
 									catBtn("材料"),
 									catBtn("消耗品"),
 								},
 							},
+							filterRow,
 							core.Scroll{
 								TestID: "auction-browse-scroll",
-								Style:  core.Style{Height: core.Pt(310)},
+								Style:  core.Style{Height: core.Pt(272)},
 								Children: []core.Node{
 									core.View{Style: core.Style{Gap: 6}, Children: auctionRows},
 								},

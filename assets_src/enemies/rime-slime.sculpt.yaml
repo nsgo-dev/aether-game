@@ -1,0 +1,47 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 900 -unwrap-uv
+version: 1
+name: rime-slime
+resolution: 46
+smoothness: 0.10
+mirror: x
+color: '#9fdcf5'
+roughness: 0.2
+primitives:
+  # Squat frozen dome
+  - shape: ellipsoid
+    pos: [0, 0.42, 0]
+    radii: [0.80, 0.46, 0.78]
+    mirror: false
+  # Ice crystal spikes erupting from the crown
+  - shape: capsule
+    a: [0, 0.70, 0]
+    b: [0, 1.42, -0.04]
+    radius: 0.17
+    radiusB: 0.02
+    k: 0.05
+    mirror: false
+  - shape: capsule
+    a: [0.22, 0.68, -0.06]
+    b: [0.52, 1.18, -0.18]
+    radius: 0.13
+    radiusB: 0.02
+    k: 0.05
+  - shape: capsule
+    a: [0.18, 0.66, 0.22]
+    b: [0.38, 1.04, 0.42]
+    radius: 0.10
+    radiusB: 0.02
+    k: 0.05
+  # Frost rime ridge around the base
+  - shape: torus
+    pos: [0, 0.18, 0]
+    radius: 0.70
+    tubeRadius: 0.10
+    k: 0.10
+    mirror: false
+  # Eye hollows facing +Z
+  - shape: sphere
+    pos: [0.24, 0.46, 0.74]
+    radius: 0.09
+    op: subtract
+    k: 0.03

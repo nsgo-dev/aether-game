@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/bits"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -19,10 +20,24 @@ func wingClearStats(prof *protocol.ProfileUpdate, wingIdx, diff int) (clears, be
 	if diff >= 0 && diff < 3 {
 		return prof.WingClears[wingIdx][diff], prof.WingBestSec[wingIdx][diff]
 	}
-	if diff == int(data.DiffMythicPlus) && prof.InstanceProgress != nil {
+	if diff == int(data.DiffAscent) && prof.InstanceProgress != nil {
 		return prof.InstanceProgress.WingClearsMPlus[wingIdx], prof.InstanceProgress.WingBestMPlus[wingIdx]
 	}
 	return 0, 0
+}
+
+// lockoutResetCountdown formats the time left until the next weekly lockout reset (data.NextLockoutReset) as days, hours and minutes.
+func lockoutResetCountdown(now time.Time) string {
+	left := data.NextLockoutReset(now).Sub(now)
+	mins := int(left.Minutes())
+	if left > time.Duration(mins)*time.Minute {
+		mins++
+	}
+	d, h, m := mins/(24*60), mins/60%24, mins%60
+	if d > 0 {
+		return fmt.Sprintf("%d 天 %d 小时 %d 分后重置", d, h, m)
+	}
+	return fmt.Sprintf("%d 小时 %d 分后重置", h, m)
 }
 
 func raidBossMaskForDiff(prof *protocol.ProfileUpdate, diff uint8) uint8 {
@@ -76,7 +91,7 @@ func keystoneTimerLabel(limitSec, elapsedSec uint16) string {
 }
 
 // mythicPlusKeyBar renders the compact M+ Keystone level selector (+2..+15) and
-// live weekly affix badges when Difficulty == DiffMythicPlus.
+// live weekly affix badges when Difficulty == DiffAscent.
 func (a *clientApp) mythicPlusKeyBar() core.Node {
 	stepBtn := func(testID, label string, delta int) core.Node {
 		return base.Button{
@@ -119,7 +134,7 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 	}
 
 	return core.Show{
-		When: func() bool { return a.lfgDifficulty.Get() == data.DiffMythicPlus },
+		When: func() bool { return a.lfgDifficulty.Get() == data.DiffAscent },
 		Then: func(*core.Scope) core.Node {
 			return core.View{
 				TestID: "lfg-mplus-bar",
@@ -127,9 +142,9 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 					Direction:      core.Row,
 					JustifyContent: core.JustifySpaceBetween,
 					AlignItems:     core.AlignCenter,
-					Background:     core.RGB(0xfef3c7),
+					Background:     aeAmber100,
 					BorderWidth:    1.1,
-					BorderColor:    core.RGB(0xd97706),
+					BorderColor:    aeAmber600,
 					CornerRadius:   10,
 					Padding:        core.Symmetric(5, 10),
 					Gap:            8,
@@ -138,7 +153,7 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 					core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
-							core.Text{Content: "秘境钥石", Style: core.Style{Color: core.RGB(0x92400e), FontSize: 11, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "秘境钥石", Style: core.Style{Color: aeAmber800, FontSize: 11, FontWeight: core.FontWeightBold}},
 							stepBtn("lfg-key-minus", "-", -1),
 							core.Text{
 								TestID: "lfg-key-level",
@@ -155,7 +170,7 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 									wing := prof.InstanceProgress.KeystoneWing
 									return fmt.Sprintf("+%d 层 · %s", kl, zhName(a.dungeonEncounterForWing(int(wing)).Name))
 								},
-								Style: core.Style{Color: core.RGB(0xb45309), FontSize: 12, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeAmber700, FontSize: 12, FontWeight: core.FontWeightBold},
 							},
 							stepBtn("lfg-key-plus", "+", 1),
 						},
@@ -167,10 +182,10 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 							if kl < progression.MinKeystoneLevel {
 								kl = selectedKeystoneFromProfile(a.profileSig.Get())
 							}
-							labels := data.AffixLabels(data.ActiveAffixesForRun(data.DiffMythicPlus, kl))
-							return "激活词缀：" + strings.Join(labels, " · ")
+							labels := data.AffixLabels(data.ActiveAffixesForRun(data.DiffAscent, kl, data.AffixWeekIndex(a.serverTick())))
+							return "本周词缀：" + strings.Join(labels, " · ")
 						},
-						Style: core.Style{Color: core.RGB(0x92400e), FontSize: 10.5, FontWeight: core.FontWeightBold},
+						Style: core.Style{Color: aeAmber800, FontSize: 10.5, FontWeight: core.FontWeightBold},
 					},
 				},
 			}
@@ -212,8 +227,8 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 				bg := aeCreamCard
 				bd := aeCreamBorder
 				if defeated {
-					bg = core.RGB(0xf0fdf4)
-					bd = core.RGB(0x86efac)
+					bg = aeGreen50
+					bd = aeGreen300
 				}
 				return core.Style{
 					Direction:      core.Row,
@@ -235,9 +250,9 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
 							Children: []core.Node{
 								core.View{
-									Style: core.Style{Background: core.RGB(0x5b21b6), CornerRadius: 999, Padding: core.Symmetric(1, 7)},
+									Style: core.Style{Background: aeViolet800, CornerRadius: 999, Padding: core.Symmetric(1, 7)},
 									Children: []core.Node{
-										core.Text{Content: fmt.Sprintf("%d/3", idx+1), Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+										core.Text{Content: fmt.Sprintf("%d/3", idx+1), Style: core.Style{Color: aeAmber100, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 									},
 								},
 								core.Text{Content: meta.Name, Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
@@ -259,9 +274,9 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 									},
 									StyleFunc: func() core.Style {
 										mask := raidBossMaskForDiff(a.profileSig.Get(), a.lfgDifficulty.Get())
-										col := core.RGB(0xb45309)
+										col := aeAmber700
 										if mask&(1<<uint(idx)) != 0 {
-											col = core.RGB(0x15803d)
+											col = aeGreen700
 										}
 										return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
 									},
@@ -349,7 +364,7 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 				bdr := aeCreamBorder
 				if on {
 					bg = aeCreamSelBg
-					bdr = core.RGB(0x7c3aed)
+					bdr = aeViolet600
 				}
 				return core.Style{
 					Background:   bg,
@@ -365,7 +380,7 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 					StyleFunc: func() core.Style {
 						col := aeNavy
 						if sig.Get() {
-							col = core.RGB(0x5b21b6)
+							col = aeViolet800
 						}
 						return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 					},
@@ -388,9 +403,9 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 			core.View{
 				TestID: "raid-finder-bar",
 				Style: core.Style{
-					Background:   core.RGB(0xf5f3ff),
+					Background:   aeViolet50,
 					BorderWidth:  1.2,
-					BorderColor:  core.RGB(0x7c3aed),
+					BorderColor:  aeViolet600,
 					CornerRadius: 11,
 					Padding:      core.Symmetric(7, 11),
 					Gap:          5,
@@ -403,9 +418,9 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
 								Children: []core.Node{
 									core.View{
-										Style: core.Style{Background: core.RGB(0x5b21b6), CornerRadius: 999, Padding: core.Symmetric(1, 7)},
+										Style: core.Style{Background: aeViolet800, CornerRadius: 999, Padding: core.Symmetric(1, 7)},
 										Children: []core.Node{
-											core.Text{Content: "跨服团队查找器", Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+											core.Text{Content: "跨服团队查找器", Style: core.Style{Color: aeAmber100, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 										},
 									},
 									core.Text{
@@ -420,7 +435,7 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 											return fmt.Sprintf("「%s」2坦/2奶/6攻 · %s进度 %d/3 · ID #%d",
 												data.RaidName, dungeonDifficultyLabel(diff), done, lockID)
 										},
-										Style: core.Style{Color: core.RGB(0x4c1d95), FontSize: 11, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeViolet900, FontSize: 11, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -450,7 +465,7 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 									g, xp, sh := progression.RaidFinderBonus(a.lfgDifficulty.Get(), dailyFirst, true)
 									return fmt.Sprintf("随机 10 人团本跨服匹配奖励：金币 +%d · 经验 +%d · 星辉结晶 ×%d（含紧缺补给）", g, xp, sh)
 								},
-								Style: core.Style{Color: core.RGB(0x6d28d9), FontSize: 10.5, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeViolet700, FontSize: 10.5, FontWeight: core.FontWeightBold},
 							},
 							core.Show{
 								When: func() bool {
@@ -483,14 +498,14 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 											a.startRaidQueue(lfgSelectRandom, a.lfgDifficulty.Get())
 										},
 										Style: core.Style{
-											Background:   core.RGB(0x6d28d9),
+											Background:   aeViolet700,
 											BorderWidth:  1.2,
-											BorderColor:  core.RGB(0x4c1d95),
+											BorderColor:  aeViolet900,
 											CornerRadius: 999,
 											Padding:      core.Symmetric(5, 14),
 										},
 										Children: []core.Node{
-											core.Text{Content: "随机 10 人团本匹配（跨服）", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11, FontWeight: core.FontWeightBold}},
+											core.Text{Content: "随机 10 人团本匹配（跨服）", Style: core.Style{Color: aeWhite, FontSize: 11, FontWeight: core.FontWeightBold}},
 										},
 									}
 								},
@@ -555,11 +570,11 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 							bg := aeCreamCard
 							bd := aeCreamBorder
 							if claimed {
-								bg = core.RGB(0xdcfce7)
-								bd = core.RGB(0x86efac)
+								bg = aeGreen100
+								bd = aeGreen300
 							} else if ready {
-								bg = core.RGB(0x7c3aed)
-								bd = core.RGB(0x5b21b6)
+								bg = aeViolet600
+								bd = aeViolet800
 							}
 							return core.Style{
 								Background:   bg,
@@ -582,10 +597,10 @@ func (a *clientApp) raidTabView(diffBtns []core.Node) core.Node {
 									prof := a.profileSig.Get()
 									claimed := prof != nil && prof.InstanceProgress != nil && prof.InstanceProgress.RaidChestClaimed
 									if claimed {
-										return core.Style{Color: core.RGB(0x166534), FontSize: 11, FontWeight: core.FontWeightBold}
+										return core.Style{Color: aeGreen800, FontSize: 11, FontWeight: core.FontWeightBold}
 									}
 									if raidAnyFullCleared(prof) {
-										return core.Style{Color: core.RGB(0xffffff), FontSize: 11, FontWeight: core.FontWeightBold}
+										return core.Style{Color: aeWhite, FontSize: 11, FontWeight: core.FontWeightBold}
 									}
 									return core.Style{Color: aeTextSubOnCr, FontSize: 11, FontWeight: core.FontWeightBold}
 								},
@@ -679,9 +694,9 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 		raidMatrixCells[d] = core.View{
 			Style: core.Style{
 				FlexGrow:     1,
-				Background:   core.RGB(0xf5f3ff),
+				Background:   aeViolet50,
 				BorderWidth:  1,
-				BorderColor:  core.RGB(0xc4b5fd),
+				BorderColor:  aeViolet300,
 				CornerRadius: 8,
 				Padding:      core.Symmetric(5, 6),
 				AlignItems:   core.AlignCenter,
@@ -697,7 +712,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 						}
 						return fmt.Sprintf("本周 %d/3 (累计%d)", done, total)
 					},
-					Style: core.Style{Color: core.RGB(0x5b21b6), FontSize: 10.5, FontWeight: core.FontWeightBold},
+					Style: core.Style{Color: aeViolet800, FontSize: 10.5, FontWeight: core.FontWeightBold},
 				},
 			},
 		}
@@ -718,7 +733,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 							FlexGrow:     1,
 							Background:   aeCreamCard,
 							BorderWidth:  1.2,
-							BorderColor:  core.RGB(0x7c3aed),
+							BorderColor:  aeViolet600,
 							CornerRadius: 12,
 							Padding:      core.All(11),
 							Gap:          7,
@@ -727,13 +742,16 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 							core.View{
 								Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 								Children: []core.Node{
-									core.Text{Content: "团队副本 · 本周进度锁", Style: core.Style{Color: core.RGB(0x5b21b6), FontSize: 13, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "团队副本 · 本周进度锁", Style: core.Style{Color: aeViolet800, FontSize: 13, FontWeight: core.FontWeightBold}},
 									core.Text{
+										TestID: "raid-lockout-reset",
 										ContentFunc: func() string {
+											// serverTick subscribes to the once-a-second server clock, so the countdown follows the server's reset even while no snapshot changes the HUD.
+											reset := lockoutResetCountdown(a.serverTick())
 											if prof := a.profileSig.Get(); prof != nil && prof.InstanceProgress != nil {
-												return fmt.Sprintf("进度 ID #%d", prof.InstanceProgress.RaidLockoutID)
+												return fmt.Sprintf("进度 ID #%d · %s", prof.InstanceProgress.RaidLockoutID, reset)
 											}
-											return "进度 ID #--"
+											return "进度 ID #-- · " + reset
 										},
 										Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
 									},
@@ -753,7 +771,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 							},
 							core.Text{
 								Content: "全通奖励：+600 金币 · +500 经验 · 以太碎片 x12 · 星辰钻 x1",
-								Style:   core.Style{Color: core.RGB(0x2f7d4f), FontSize: 10.5, FontWeight: core.FontWeightBold},
+								Style:   core.Style{Color: aeFernGreen, FontSize: 10.5, FontWeight: core.FontWeightBold},
 							},
 							core.View{
 								Style: core.Style{Direction: core.Row, Gap: 7},
@@ -833,7 +851,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 											}
 											return fmt.Sprintf("最高钥石：+%d 层", best)
 										},
-										Style: core.Style{Color: core.RGB(0xb45309), FontSize: 10.5, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeAmber700, FontSize: 10.5, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -849,7 +867,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 							},
 							core.Text{
 								Content: "宝箱奖励：+360 金币 · +320 经验 · 以太碎片 x8 · 虚空紫晶 x1",
-								Style:   core.Style{Color: core.RGB(0x2f7d4f), FontSize: 10.5, FontWeight: core.FontWeightBold},
+								Style:   core.Style{Color: aeFernGreen, FontSize: 10.5, FontWeight: core.FontWeightBold},
 							},
 							base.Button{
 								TestID: "progress-claim-dungeon-vault",
@@ -886,10 +904,10 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Padding: core.Symmetric(2, 10), Gap: 8},
 				Children: []core.Node{
 					core.Text{Content: "副本 / 难度", Style: core.Style{Width: core.Pt(92), Color: aeTextSubOnCr, FontSize: 10.5, FontWeight: core.FontWeightBold}},
-					core.Text{Content: "普通", Style: core.Style{FlexGrow: 1, Color: core.RGB(0x15803d), FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
-					core.Text{Content: "英雄", Style: core.Style{FlexGrow: 1, Color: core.RGB(0x1d4ed8), FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
-					core.Text{Content: "史诗", Style: core.Style{FlexGrow: 1, Color: core.RGB(0x7e22ce), FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
-					core.Text{Content: "史诗 M+", Style: core.Style{FlexGrow: 1, Color: core.RGB(0xb45309), FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
+					core.Text{Content: "普通", Style: core.Style{FlexGrow: 1, Color: aeGreen700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
+					core.Text{Content: "英雄", Style: core.Style{FlexGrow: 1, Color: aeBlue700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
+					core.Text{Content: "史诗", Style: core.Style{FlexGrow: 1, Color: aePurple700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
+					core.Text{Content: "史诗秘境", Style: core.Style{FlexGrow: 1, Color: aeAmber700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
 				},
 			},
 			wingMatrixRow(0),
@@ -901,7 +919,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 					AlignItems:   core.AlignCenter,
 					Background:   aeCreamCard,
 					BorderWidth:  1.2,
-					BorderColor:  core.RGB(0x7c3aed),
+					BorderColor:  aeViolet600,
 					CornerRadius: 10,
 					Padding:      core.Symmetric(7, 10),
 					Gap:          8,
@@ -909,7 +927,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 				Children: append([]core.Node{
 					core.Text{
 						Content: "星穹深渊团本",
-						Style:   core.Style{Width: core.Pt(92), Color: core.RGB(0x5b21b6), FontSize: 12, FontWeight: core.FontWeightBold},
+						Style:   core.Style{Width: core.Pt(92), Color: aeViolet800, FontSize: 12, FontWeight: core.FontWeightBold},
 					},
 				}, raidMatrixCells...),
 			},

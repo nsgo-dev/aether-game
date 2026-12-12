@@ -15,7 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"math/big"
 	"net"
 	"net/http"
@@ -49,9 +49,15 @@ func freeAddr(t *testing.T) string {
 // startRun runs the dedicated server with rc until the test ends and waits until addr accepts TCP connections.
 func startRun(t *testing.T, rc runConfig, waitAddr string) {
 	t.Helper()
+	startRunLogged(t, rc, waitAddr, discardLogger())
+}
+
+// startRunLogged is startRun with the server writing its logs to logger.
+func startRunLogged(t *testing.T, rc runConfig, waitAddr string, logger *slog.Logger) {
+	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	errCh := make(chan error, 1)
-	go func() { errCh <- run(ctx, rc, log.New(io.Discard, "", 0)) }()
+	go func() { errCh <- run(ctx, rc, logger) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -119,7 +125,7 @@ func TestRunRefusesAnonymousNonLoopbackUnlessAllowed(t *testing.T) {
 		{wsAddr: "127.0.0.1:0", udpAddr: ":0"},
 		{wsAddr: "127.0.0.1:0", authAddr: "0.0.0.0:0"},
 	} {
-		err := run(context.Background(), rc, log.New(io.Discard, "", 0))
+		err := run(context.Background(), rc, discardLogger())
 		if err == nil || !strings.Contains(err.Error(), "-allow-anonymous") {
 			t.Fatalf("%+v: expected refusal without -auth-secret, got %v", rc, err)
 		}
@@ -127,10 +133,11 @@ func TestRunRefusesAnonymousNonLoopbackUnlessAllowed(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := run(ctx, runConfig{wsAddr: ":0", allowAnonymous: true}, log.New(io.Discard, "", 0)); err != nil {
+	// Public plaintext listeners now also need -behind-proxy (or TLS), and a public authenticated WebSocket an Origin allow-list.
+	if err := run(ctx, runConfig{wsAddr: ":0", allowAnonymous: true, behindProxy: true}, discardLogger()); err != nil {
 		t.Fatalf("-allow-anonymous must start the dev server: %v", err)
 	}
-	if err := run(ctx, runConfig{wsAddr: ":0", authSecret: "s3cret"}, log.New(io.Discard, "", 0)); err != nil {
+	if err := run(ctx, runConfig{wsAddr: ":0", authSecret: "s3cret-at-least-thirty-two-bytes-long", behindProxy: true, allowedOrigins: []string{"https://play.example.com"}}, discardLogger()); err != nil {
 		t.Fatalf("an authenticated server may listen publicly: %v", err)
 	}
 }
@@ -184,7 +191,7 @@ func TestMakefileRunServerFlagsStart(t *testing.T) {
 	rc.wsAddr, rc.udpAddr, rc.metricsAddr, rc.authAddr = port0(rc.wsAddr), port0(rc.udpAddr), port0(rc.metricsAddr), port0(rc.authAddr)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if err := run(ctx, rc, log.New(io.Discard, "", 0)); err != nil {
+	if err := run(ctx, rc, discardLogger()); err != nil {
 		t.Fatalf("make run-server flags must start: %v", err)
 	}
 }
@@ -220,18 +227,18 @@ func TestAccountChainRegisterLoginCreateAndJoin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
-	ch, err := api.CreateCharacter(ctx, alice.Session, auth.CreateCharacterRequest{Name: "星澜", Class: 1, Gender: 1})
+	ch, err := api.CreateCharacter(ctx, alice.Session, auth.CreateCharacterRequest{Name: "星澜客", Class: 1, Gender: 1})
 	if err != nil {
 		t.Fatalf("create character: %v", err)
 	}
-	if ch.JoinToken == "" || ch.Profile.Name != "星澜" || ch.Profile.Class != 1 {
+	if ch.JoinToken == "" || ch.Profile.Name != "星澜客" || ch.Profile.Class != 1 {
 		t.Fatalf("created character = %+v", ch)
 	}
-	if owner, ok, _ := store.CharacterOwner("星澜"); !ok || owner != "alice@example.com" {
+	if owner, ok, _ := store.CharacterOwner("星澜客"); !ok || owner != "alice@example.com" {
 		t.Fatalf("character must be bound to alice, owner=%q ok=%v", owner, ok)
 	}
 	roster, err := api.Characters(ctx, alice.Session)
-	if err != nil || len(roster) != 1 || roster[0].Profile.Name != "星澜" {
+	if err != nil || len(roster) != 1 || roster[0].Profile.Name != "星澜客" {
 		t.Fatalf("roster = %+v, %v", roster, err)
 	}
 
@@ -239,7 +246,7 @@ func TestAccountChainRegisterLoginCreateAndJoin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("register bob: %v", err)
 	}
-	if _, err := api.CreateCharacter(ctx, bob.Session, auth.CreateCharacterRequest{Name: "星澜"}); err == nil {
+	if _, err := api.CreateCharacter(ctx, bob.Session, auth.CreateCharacterRequest{Name: "星澜客"}); err == nil {
 		t.Fatal("a character name owned by another account must not be claimable")
 	}
 	bobChar, err := api.CreateCharacter(ctx, bob.Session, auth.CreateCharacterRequest{Name: "Bobby"})
@@ -247,18 +254,18 @@ func TestAccountChainRegisterLoginCreateAndJoin(t *testing.T) {
 		t.Fatalf("create bob character: %v", err)
 	}
 
-	if err := joinOutcome(t, wsAddr, "星澜", roster[0].JoinToken); err != nil {
+	if err := joinOutcome(t, wsAddr, "星澜客", roster[0].JoinToken); err != nil {
 		t.Fatalf("owner's join token must be welcomed: %v", err)
 	}
-	if err := joinOutcome(t, wsAddr, "星澜", bobChar.JoinToken); err == nil {
+	if err := joinOutcome(t, wsAddr, "星澜客", bobChar.JoinToken); err == nil {
 		t.Fatal("bob's token must not open alice's character")
 	}
-	if err := joinOutcome(t, wsAddr, "星澜", ""); err == nil {
+	if err := joinOutcome(t, wsAddr, "星澜客", ""); err == nil {
 		t.Fatal("a join without a token must be rejected on an authenticated server")
 	}
 	// A token whose account no longer owns the character (deleted and re-registered by someone else) must stop working.
-	forged := auth.SignJoinToken("chain-secret", "bob", "星澜", time.Now().Add(time.Hour).Unix())
-	if err := joinOutcome(t, wsAddr, "星澜", forged); err == nil {
+	forged := auth.SignJoinToken("chain-secret", "bob", "星澜客", time.Now().Add(time.Hour).Unix())
+	if err := joinOutcome(t, wsAddr, "星澜客", forged); err == nil {
 		t.Fatal("a validly signed token for a non-owner account must be rejected")
 	}
 
@@ -299,10 +306,10 @@ func TestDeletedCharacterLeavesSocialRegistries(t *testing.T) {
 	social := ops.Social()
 	social.SetOnline(nil, 0, sim.Presence{Name: "Chief", Level: 5}, progression.LeaderboardScores{Level: 5})
 	social.SetOnline(nil, 0, sim.Presence{Name: "Heir", Level: 5}, progression.LeaderboardScores{Level: 5})
-	if _, err := social.RegisterGuild("Chief", "长风", "CF", nil); err != nil {
+	if _, err := social.RegisterGuild("Chief", "长风会", "CF", nil); err != nil {
 		t.Fatalf("RegisterGuild: %v", err)
 	}
-	if _, err := social.JoinGuildByName("Heir", "长风"); err != nil {
+	if _, err := social.JoinGuildByName("Heir", "长风会"); err != nil {
 		t.Fatalf("join: %v", err)
 	}
 	social.SetOffline(nil, "Chief")
@@ -379,7 +386,7 @@ func TestReadyzFailsWhenStoreUnreachable(t *testing.T) {
 }
 
 func TestReadyzFailsBeforeServersRun(t *testing.T) {
-	logger := log.New(io.Discard, "", 0)
+	logger := discardLogger()
 	srv := server.New(server.NewLoopbackTransport(netplay.LoopbackConfig{}), baseServerCfg(nil))
 	if ready([]*server.Server{srv}, nil, time.Second, logger) {
 		t.Fatal("a server whose Host loop is not running must not be ready")

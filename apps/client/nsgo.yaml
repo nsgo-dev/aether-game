@@ -11,6 +11,10 @@ launch_screen:
 dev:
   target: native
   hot_reload: true
+# nsgo build bundles every linked module's license files. These two carry extra files its classifier cannot name, reviewed by hand (see THIRD_PARTY_NOTICES.md): modernc.org/sqlite's LICENSE-SQLITE is SQLite's public-domain dedication and its LICENSE-3RD-PARTY.md lists MPL-2.0 only for a module that is not compiled in; modernc.org/memory's LICENSE-LOGO is a link to its logo's source. Tracked upstream: https://github.com/nsgo-dev/nsgo/issues/4244
+# The bundled THIRD_PARTY_NOTICES.txt covers Go modules only; nsgo.yaml has no field for the notices of the non-Go assets (models, textures, animation), which stay hand-maintained in the repository's THIRD_PARTY_NOTICES.md until https://github.com/nsgo-dev/nsgo/issues/4159 is fixed.
+licenses:
+  allow: [modernc.org/sqlite, modernc.org/memory]
 build:
   output: dist
   open: false

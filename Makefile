@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -10,10 +10,24 @@ GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
 KILN ?= kiln
 FIELD_OUT := apps/client/assets/models/field
+# The cloud and mountain ridge sculpts compile into the field scenery set (build-field), not by the generic loop below.
+FIELD_SCULPT := assets_src/cloud.sculpt.yaml assets_src/ridge.sculpt.yaml
+
+# Every other assets_src/<dir>/<name>.sculpt.yaml compiles with the flags on its first line ("# kiln-flags: ..."), so a new sculpt needs no Makefile edit. Models the login screen needs go to apps/client/assets/models/<dir>/<name>.glb, embedded into the binary; enemies and bosses go to apps/client/resources/zones/world/<dir>/<name>.glb, which the client downloads after login (apps/client/scene_loader.go lists each zone's files). The Python generators (field.py, districts.py, sanctuary.py) build the bosses, glider, field scenery, Sanctuary buildings, mounts and pets with kiln cad; sanctuary.py writes the pets into the world zone too. kiln is deterministic: rerunning this target leaves every .glb byte-identical (apps/client/model_provenance_test.go checks the source/model pairing).
+SCULPT_SRC := $(filter-out $(FIELD_SCULPT),$(sort $(shell find assets_src -name '*.sculpt.yaml')))
+MODEL_OUT := apps/client/assets/models
+WORLD_ZONE_OUT := apps/client/resources/zones/world
 
 build-models: build-wardrobe build-field build-sanctuary
-	$(KILN) sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
-	$(KILN) sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
+	@for f in $(SCULPT_SRC); do \
+		rel=$${f#assets_src/}; out=$(MODEL_OUT)/$${rel%.sculpt.yaml}.glb; \
+		case $$rel in enemies/* | boss_*) out=$(WORLD_ZONE_OUT)/$${rel%.sculpt.yaml}.glb ;; esac; \
+		flags=$$(sed -n 's/^# kiln-flags: //p' $$f); \
+		test -n "$$flags" || { echo "$$f: missing '# kiln-flags:' header"; exit 1; }; \
+		mkdir -p $$(dirname $$out); \
+		echo "$(KILN) sculpt $$flags -o $$out $$f"; \
+		$(KILN) sculpt $$flags -o $$out $$f >/dev/null || exit 1; \
+	done
 
 build-sanctuary:
 	KILN="$(KILN)" python3 -B assets_src/sanctuary.py
@@ -42,7 +56,7 @@ pack-hero:
 	go run ./assets_src/wardrobe/pack_hero.go -in $(IN) -out apps/client/assets/models/aeloria_hero.glb $(PACK_FLAGS)
 
 pack-outfit:
-	@test -n "$(IN)" -a -n "$(OUT)" || { echo "usage: make pack-outfit IN=<kiln assemble -exclude hero output .glb> OUT=$(WARDROBE_OUT)/outfit_<name>.glb"; exit 2; }
+	@test -n "$(IN)" -a -n "$(OUT)" || { echo "usage: make pack-outfit IN=<kiln assemble -exclude hero output .glb> OUT=apps/client/resources/zones/lobby/wardrobe/outfit_<name>.glb"; exit 2; }
 	go run ./assets_src/wardrobe/pack_outfit.go -in $(IN) -out $(OUT) $(PACK_FLAGS)
 
 pack-mount:
@@ -64,7 +78,7 @@ build-loadtest:
 	CGO_ENABLED=0 go build -o bin/aether-loadtest ./cmd/loadtest
 
 run-server:
-	go run ./cmd/server -ws :8443 -udp :8444 -metrics 127.0.0.1:8081 -allow-anonymous
+	go run ./cmd/server -ws 127.0.0.1:8443 -udp :8444 -auth-addr 127.0.0.1:8445 -metrics 127.0.0.1:8081 -allow-anonymous
 
 dev-client:
 	cd apps/client && go tool nsgo dev
@@ -76,8 +90,36 @@ dev-web:
 build-web:
 	cd apps/client && go tool nsgo build -target web
 
+# Desktop client packages, built by `nsgo build` from apps/client/nsgo.yaml (name, version and apps/client/assets/Icon.png, the raster of the Aether crest logo). Every target compiles with CGO_ENABLED=0 and cross-builds from any host, except the macOS bundle, which needs macOS's codesign for its ad hoc signature. Installers (DMG, setup.exe, .deb/AppImage) are left out; drop -installers=false to make them.
+PACKAGE_DIR := $(CURDIR)/dist/packages
+MACOS_TARGET ?= macos_arm64
+NSGO_PACKAGE = cd apps/client && go tool nsgo build -installers=false -open=false
+
+# macOS: dist/packages/macos/以太之境-<version>-macos_arm64/以太之境.app (Contents/MacOS binary, Info.plist, AppIcon.icns, ad hoc signed). MACOS_TARGET=macos_x64 builds for Intel Macs.
+package-macos:
+	$(NSGO_PACKAGE) -target $(MACOS_TARGET) -output $(PACKAGE_DIR)/macos
+
+# Windows: dist/packages/windows/以太之境-<version>-windows_x64/以太之境.exe with the app icon and version resources linked in (-H=windowsgui), plus THIRD_PARTY_NOTICES.txt.
+package-windows:
+	$(NSGO_PACKAGE) -target windows_x64 -output $(PACKAGE_DIR)/windows
+
+# Linux: dist/packages/linux/以太之境-<version>-linux_x64/以太之境, a static linux/amd64 binary with its .desktop entry, icon and THIRD_PARTY_NOTICES.txt beside it.
+package-linux:
+	$(NSGO_PACKAGE) -target linux_x64 -output $(PACKAGE_DIR)/linux
+
+package-desktop: package-macos package-windows package-linux
+
+# Mobile type checks. Android (pure Go, CGO_ENABLED=0) vets on any host; ios/arm64 always links through cgo, so go vet needs the iOS SDK, which `nsgo check` finds through Xcode (vet-ios runs on macOS only).
+vet-android:
+	GOOS=android GOARCH=arm64 CGO_ENABLED=0 go vet ./apps/client/...
+
+vet-ios:
+	cd apps/client && go tool nsgo check -target ios
+
+vet-mobile: vet-android vet-ios
+
 test:
-	go test -race ./data/... ./pkg/... ./cmd/...
+	go test -race ./data/... ./pkg/... ./cmd/... ./internal/...
 
 test-headless:
 	go tool nsgo test ./apps/client/...
@@ -87,6 +129,27 @@ vet-all:
 	GOOS=linux CGO_ENABLED=0 go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
 	GOOS=windows CGO_ENABLED=0 go vet ./data/... ./pkg/... ./cmd/... ./apps/client/...
 	GOOS=js GOARCH=wasm go vet ./data/... ./pkg/... ./apps/client/...
+	$(MAKE) vet-android
+
+gofmt-check:
+	@out=$$(gofmt -l .); if [ -n "$$out" ]; then echo "gofmt -l lists unformatted files:"; echo "$$out"; exit 1; fi
+
+# Doc counts, the server flag table and the key tables against the code. AETHER_WRITE_DOCS=1 regenerates docs/facts.yaml and the generated blocks.
+docs-check:
+	go test ./internal/docscheck
+
+# Every pkg/protocol decoder fuzz target for FUZZTIME each (default 30s); CI runs it on every push to main.
+fuzz-protocol:
+	scripts/fuzz-protocol.sh
+
+loadtest-smoke:
+	scripts/loadtest-smoke.sh
+
+web-size:
+	scripts/web-size-check.sh
+
+container-check:
+	scripts/container-check.sh
 
 tidy:
 	go mod tidy

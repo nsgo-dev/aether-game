@@ -101,11 +101,11 @@ type particleSystem3D struct {
 	hubRuinsRelic    *particles.Emitter3D
 	hubWindCurrents  []landmarkEmitter
 	hubWaypoints     []landmarkEmitter
-	hubOculi         []landmarkEmitter
+	hubSkyseeds      []landmarkEmitter
 	hubChests        []landmarkEmitter
 	hubGatherNodes   []landmarkEmitter
 	waypointMask     uint16
-	oculiMask        uint16
+	skyseedMask      uint16
 	chestMask        uint16
 	gatherMask       uint16
 	masksInit        bool
@@ -323,28 +323,28 @@ func (ps *particleSystem3D) setupAmbient(portalY [3]float32, torches, sakuras []
 	}
 	portalColors := [3][2]uint32{
 		{0x7dd3fc, 0x0284c7}, // Tide Azure
-		{0xe0f2fe, 0x38bdf8}, // Frostspire Cryo
+		{0xe0f2fe, 0x38bdf8}, // Frostspire Ice
 		{0xfef08a, 0xc084fc}, // Astral Gold-Violet
 	}
 	for i := range 3 {
 		c0, c1 := portalColors[i][0], portalColors[i][1]
 		ps.hubPortals[i] = particles.NewEmitter3D(particles.Emitter3DConfig{
-			Position:    portalPos[i],
-			Direction:   math3d.Vec3{Y: 1},
-			Shape:       particles.Ring3D(1.25),
-			Blend:       particles.BlendAdditive,
-			Rate:        15,
-			MaxParticles: 48,
-			LifetimeMin: 1200 * time.Millisecond,
-			LifetimeMax: 2100 * time.Millisecond,
-			SpeedMin:    0.35,
-			SpeedMax:    0.85,
-			Spread:      0.45,
+			Position:      portalPos[i],
+			Direction:     math3d.Vec3{Y: 1},
+			Shape:         particles.Ring3D(1.25),
+			Blend:         particles.BlendAdditive,
+			Rate:          15,
+			MaxParticles:  48,
+			LifetimeMin:   1200 * time.Millisecond,
+			LifetimeMax:   2100 * time.Millisecond,
+			SpeedMin:      0.35,
+			SpeedMax:      0.85,
+			Spread:        0.45,
 			OrbitVelocity: particles.FloatCurve{{T: 0, Value: 1.4}, {T: 1, Value: 0.6}},
-			Turbulence:  particles.Turbulence3D{Strength: 0.55, Scale: 0.7, Speed: 0.8, Seed: ps.allocSeed()},
-			SizeMin:     0.08,
-			SizeMax:     0.17,
-			SizeCurve:   particles.FloatCurve{{T: 0, Value: 0.3}, {T: 0.35, Value: 1.0}, {T: 1, Value: 0.05}},
+			Turbulence:    particles.Turbulence3D{Strength: 0.55, Scale: 0.7, Speed: 0.8, Seed: ps.allocSeed()},
+			SizeMin:       0.08,
+			SizeMax:       0.17,
+			SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.3}, {T: 0.35, Value: 1.0}, {T: 1, Value: 0.05}},
 			ColorCurve: particles.ColorCurve{
 				{T: 0.0, Color: core.RGBA(c0, 0.0)},
 				{T: 0.25, Color: core.RGBA(c0, 0.85)},
@@ -393,23 +393,23 @@ func (ps *particleSystem3D) setupAmbient(portalY [3]float32, torches, sakuras []
 			break
 		}
 		ps.hubSakura = append(ps.hubSakura, particles.NewEmitter3D(particles.Emitter3DConfig{
-			Position:    pos,
-			Direction:   math3d.Vec3{X: 0.35, Y: -0.75, Z: 0.2},
-			Shape:       particles.Box(3.8, 1.4, 3.8),
-			Blend:       particles.BlendAlpha,
-			Rate:        6,
+			Position:     pos,
+			Direction:    math3d.Vec3{X: 0.35, Y: -0.75, Z: 0.2},
+			Shape:        particles.Box(3.8, 1.4, 3.8),
+			Blend:        particles.BlendAlpha,
+			Rate:         6,
 			MaxParticles: 30,
-			LifetimeMin: 2600 * time.Millisecond,
-			LifetimeMax: 4200 * time.Millisecond,
-			SpeedMin:    0.45,
-			SpeedMax:    0.95,
-			Spread:      0.55,
-			Drag:        0.5,
-			Gravity:     math3d.Vec3{Y: -0.25},
-			Turbulence:  particles.Turbulence3D{Strength: 0.95, Scale: 0.45, Speed: 0.65, Seed: ps.allocSeed()},
-			SizeMin:     0.08,
-			SizeMax:     0.15,
-			SizeCurve:   particles.FloatCurve{{T: 0, Value: 0.4}, {T: 0.2, Value: 1.0}, {T: 0.85, Value: 0.9}, {T: 1, Value: 0.0}},
+			LifetimeMin:  2600 * time.Millisecond,
+			LifetimeMax:  4200 * time.Millisecond,
+			SpeedMin:     0.45,
+			SpeedMax:     0.95,
+			Spread:       0.55,
+			Drag:         0.5,
+			Gravity:      math3d.Vec3{Y: -0.25},
+			Turbulence:   particles.Turbulence3D{Strength: 0.95, Scale: 0.45, Speed: 0.65, Seed: ps.allocSeed()},
+			SizeMin:      0.08,
+			SizeMax:      0.15,
+			SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.4}, {T: 0.2, Value: 1.0}, {T: 0.85, Value: 0.9}, {T: 1, Value: 0.0}},
 			ColorCurve: particles.ColorCurve{
 				{T: 0.0, Color: core.RGBA(0xfbcfe8, 0.0)},
 				{T: 0.15, Color: core.RGBA(0xf9a8d4, 0.82)},
@@ -435,20 +435,20 @@ func (ps *particleSystem3D) configureDungeonAmbient(wing uint8) {
 		c0, c1, mistCol = 0x7dd3fc, 0x38bdf8, 0x67e8f9
 	}
 	ps.dungeonAmbAdd = particles.NewEmitter3D(particles.Emitter3DConfig{
-		Direction:   math3d.Vec3{Y: 1},
-		Shape:       particles.Box(22, 6, 22),
-		Blend:       particles.BlendAdditive,
-		Rate:        24,
+		Direction:    math3d.Vec3{Y: 1},
+		Shape:        particles.Box(22, 6, 22),
+		Blend:        particles.BlendAdditive,
+		Rate:         24,
 		MaxParticles: 96,
-		LifetimeMin: 2400 * time.Millisecond,
-		LifetimeMax: 4200 * time.Millisecond,
-		SpeedMin:    0.18,
-		SpeedMax:    0.55,
-		Spread:      1.0,
-		Turbulence:  particles.Turbulence3D{Strength: 0.55, Scale: 0.35, Speed: 0.5, Seed: ps.allocSeed()},
-		SizeMin:     0.07,
-		SizeMax:     0.16,
-		SizeCurve:   particles.FloatCurve{{T: 0, Value: 0.2}, {T: 0.4, Value: 1.0}, {T: 1, Value: 0.0}},
+		LifetimeMin:  2400 * time.Millisecond,
+		LifetimeMax:  4200 * time.Millisecond,
+		SpeedMin:     0.18,
+		SpeedMax:     0.55,
+		Spread:       1.0,
+		Turbulence:   particles.Turbulence3D{Strength: 0.55, Scale: 0.35, Speed: 0.5, Seed: ps.allocSeed()},
+		SizeMin:      0.07,
+		SizeMax:      0.16,
+		SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.2}, {T: 0.4, Value: 1.0}, {T: 1, Value: 0.0}},
 		ColorCurve: particles.ColorCurve{
 			{T: 0.0, Color: core.RGBA(c0, 0.0)},
 			{T: 0.35, Color: core.RGBA(c0, 0.72)},
@@ -458,19 +458,19 @@ func (ps *particleSystem3D) configureDungeonAmbient(wing uint8) {
 		Seed: ps.allocSeed(),
 	})
 	ps.dungeonAmbAlpha = particles.NewEmitter3D(particles.Emitter3DConfig{
-		Direction:   math3d.Vec3{Y: 0.3},
-		Shape:       particles.Box(20, 2.5, 20),
-		Blend:       particles.BlendAlpha,
-		Rate:        10,
+		Direction:    math3d.Vec3{Y: 0.3},
+		Shape:        particles.Box(20, 2.5, 20),
+		Blend:        particles.BlendAlpha,
+		Rate:         10,
 		MaxParticles: 40,
-		LifetimeMin: 2600 * time.Millisecond,
-		LifetimeMax: 4000 * time.Millisecond,
-		SpeedMin:    0.15,
-		SpeedMax:    0.4,
-		Spread:      1.2,
-		SizeMin:     0.45,
-		SizeMax:     0.85,
-		SizeCurve:   particles.FloatCurve{{T: 0, Value: 0.5}, {T: 0.5, Value: 1.0}, {T: 1, Value: 1.2}},
+		LifetimeMin:  2600 * time.Millisecond,
+		LifetimeMax:  4000 * time.Millisecond,
+		SpeedMin:     0.15,
+		SpeedMax:     0.4,
+		Spread:       1.2,
+		SizeMin:      0.45,
+		SizeMax:      0.85,
+		SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.5}, {T: 0.5, Value: 1.0}, {T: 1, Value: 1.2}},
 		ColorCurve: particles.ColorCurve{
 			{T: 0.0, Color: core.RGBA(mistCol, 0.0)},
 			{T: 0.4, Color: core.RGBA(mistCol, 0.14)},
@@ -778,20 +778,20 @@ func (ps *particleSystem3D) configureBuffAura(rig *peerParticleRig, kind uint8) 
 	}
 	if kind == protocol.BuffAbyssalCurse {
 		rig.buffAlpha = particles.NewEmitter3D(particles.Emitter3DConfig{
-			Direction:    math3d.Vec3{Y: 1},
-			Shape:        particles.Ring3D(0.55),
-			Blend:        particles.BlendAlpha,
-			Rate:         18,
-			MaxParticles: 48,
-			LifetimeMin:  750 * time.Millisecond,
-			LifetimeMax:  1250 * time.Millisecond,
-			SpeedMin:     0.65,
-			SpeedMax:     1.35,
-			Spread:       0.4,
+			Direction:     math3d.Vec3{Y: 1},
+			Shape:         particles.Ring3D(0.55),
+			Blend:         particles.BlendAlpha,
+			Rate:          18,
+			MaxParticles:  48,
+			LifetimeMin:   750 * time.Millisecond,
+			LifetimeMax:   1250 * time.Millisecond,
+			SpeedMin:      0.65,
+			SpeedMax:      1.35,
+			Spread:        0.4,
 			OrbitVelocity: particles.FloatCurve{{T: 0, Value: 2.2}, {T: 1, Value: 1.0}},
-			SizeMin:      0.16,
-			SizeMax:      0.30,
-			SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.5}, {T: 0.4, Value: 1.0}, {T: 1, Value: 0.1}},
+			SizeMin:       0.16,
+			SizeMax:       0.30,
+			SizeCurve:     particles.FloatCurve{{T: 0, Value: 0.5}, {T: 0.4, Value: 1.0}, {T: 1, Value: 0.1}},
 			ColorCurve: particles.ColorCurve{
 				{T: 0.0, Color: core.RGBA(0x9333ea, 0.0)},
 				{T: 0.3, Color: core.RGBA(0x7e22ce, 0.62)},
@@ -845,6 +845,12 @@ func (ps *particleSystem3D) addOneShot(em *particles.Emitter3D, additive bool, b
 	if em == nil {
 		return
 	}
+	// Accessibility particle intensity (accessibility.go) scales every one-shot burst; 0 drops them.
+	k := activeRenderSettings().ParticleIntensity
+	if k <= 0 {
+		return
+	}
+	burstCount = scaledBurstCount(burstCount, k)
 	if burstCount > 0 {
 		em.Burst(burstCount)
 	}
@@ -932,13 +938,13 @@ func (ps *particleSystem3D) SpawnLevelUp(pos math3d.Vec3) {
 func combatLabelParticleColors(label string) (uint32, uint32) {
 	s := strings.ToLower(label)
 	switch {
-	case strings.Contains(s, "pyro"), strings.Contains(s, "fire"), strings.Contains(s, "solar"), strings.Contains(s, "flame"), strings.Contains(s, "burn"), strings.Contains(s, "vaporize"), strings.Contains(s, "melt"):
+	case strings.Contains(s, "ember"), strings.Contains(s, "fire"), strings.Contains(s, "solar"), strings.Contains(s, "flame"), strings.Contains(s, "burn"), strings.Contains(s, "steamburst"), strings.Contains(s, "flashfire"):
 		return 0xfef08a, 0xef4444
-	case strings.Contains(s, "cryo"), strings.Contains(s, "frost"), strings.Contains(s, "ice"), strings.Contains(s, "glacial"), strings.Contains(s, "tide"), strings.Contains(s, "hydro"):
+	case strings.Contains(s, "frost"), strings.Contains(s, "ice"), strings.Contains(s, "glacial"), strings.Contains(s, "tide"):
 		return 0xffffff, 0x38bdf8
-	case strings.Contains(s, "electro"), strings.Contains(s, "arcane"), strings.Contains(s, "void"), strings.Contains(s, "abyss"), strings.Contains(s, "star"), strings.Contains(s, "astral"):
+	case strings.Contains(s, "storm"), strings.Contains(s, "brittlecharge"), strings.Contains(s, "arcane"), strings.Contains(s, "void"), strings.Contains(s, "abyss"), strings.Contains(s, "star"), strings.Contains(s, "astral"):
 		return 0xf5d0fe, 0xa855f7
-	case strings.Contains(s, "anemo"), strings.Contains(s, "wind"), strings.Contains(s, "gale"), strings.Contains(s, "swirl"):
+	case strings.Contains(s, "wind"), strings.Contains(s, "gale"), strings.Contains(s, "galespread"):
 		return 0xd1fae5, 0x34d399
 	default:
 		return 0xfef3c7, 0xf59e0b
@@ -950,6 +956,11 @@ func combatLabelParticleColors(label string) (uint32, uint32) {
 func (ps *particleSystem3D) SpawnCombatEvent(ev protocol.CombatEvent) {
 	target := math3d.Vec3{X: ev.ToX, Y: 1.25, Z: ev.ToZ}
 	c0, c1 := combatLabelParticleColors(ev.Label)
+	// Player skills and elemental reactions play their own effect from vfx_table.go; the muzzle flash takes the skill's colors.
+	def, _, hasDef := vfxForEvent(ev)
+	if hasDef {
+		c0, c1 = def.Core, def.Edge
+	}
 
 	// Caster muzzle flash for ranged / burst attacks so spells visually launch from the caster too.
 	if ev.Kind == protocol.EventCastHit || ev.Kind == protocol.EventCritHit || ev.Kind == protocol.EventSkillBurst {
@@ -982,6 +993,13 @@ func (ps *particleSystem3D) SpawnCombatEvent(ev protocol.CombatEvent) {
 			})
 			ps.addOneShot(muzzle, true, 14)
 		}
+	}
+
+	if hasDef {
+		crit := ev.Kind == protocol.EventCritHit || ev.Kind == protocol.EventCritHeal
+		cfg := vfxEmitterConfig(def, ev, crit, ps.allocSeed())
+		ps.addOneShot(particles.NewEmitter3D(cfg), true, cfg.MaxParticles-8)
+		return
 	}
 
 	switch ev.Kind {
@@ -1569,8 +1587,8 @@ func (ps *particleSystem3D) StepAndUpload(
 					pack(wp.em, wp.additive)
 				}
 			}
-			for i, oc := range ps.hubOculi {
-				if ps.oculiMask&(1<<uint(i)) != 0 {
+			for i, oc := range ps.hubSkyseeds {
+				if ps.skyseedMask&(1<<uint(i)) != 0 {
 					continue
 				}
 				dx, dz := oc.pos.X-focus.X, oc.pos.Z-focus.Z

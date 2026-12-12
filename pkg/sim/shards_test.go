@@ -40,7 +40,7 @@ func sortedTestPeers(names map[netplay.PeerID]string) []netplay.PeerID {
 
 func TestHubDungeonEntryMovesOnlyTheActingPlayersParty(t *testing.T) {
 	const a, b, c netplay.PeerID = 1, 2, 3
-	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{a: "Amber", b: "Bennett", c: "Chongyun"})
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{a: "Amber", b: "Bennett", c: "Calder"})
 	if _, err := w.players[a].profile.InvitePartyMember("bennett", 0, 10); err != nil {
 		t.Fatalf("invite: %v", err)
 	}
@@ -58,8 +58,8 @@ func TestHubDungeonEntryMovesOnlyTheActingPlayersParty(t *testing.T) {
 		t.Fatalf("got %d transfers, want one per acting player: %+v", len(ts), ts)
 	}
 	solo, party := ts[0], ts[1]
-	if solo.Kind != protocol.ZoneTransferToInstance || len(solo.Peers) != 1 || solo.Peers[0] != c || solo.Spec.Wing != 1 || solo.Spec.Leader != "Chongyun" {
-		t.Fatalf("solo transfer = %+v, want only Chongyun into wing 1", solo)
+	if solo.Kind != protocol.ZoneTransferToInstance || len(solo.Peers) != 1 || solo.Peers[0] != c || solo.Spec.Wing != 1 || solo.Spec.Leader != "Calder" {
+		t.Fatalf("solo transfer = %+v, want only Calder into wing 1", solo)
 	}
 	if len(party.Peers) != 2 || party.Peers[0] != a || party.Peers[1] != b || party.Spec.Leader != "Amber" || strings.Join(party.Spec.Members, ",") != "Amber,Bennett" {
 		t.Fatalf("party transfer = %+v, want Amber leading Bennett", party)
@@ -212,7 +212,7 @@ func TestDropExpectedStartsTheInstanceWithoutWaiting(t *testing.T) {
 		t.Fatalf("NewWorld: %v", err)
 	}
 	w.SetFillBots(false)
-	w.SetInstance(InstanceSpec{Wing: 0, Leader: "Amber", Members: []string{"Amber", "Bennett", "Chongyun"}})
+	w.SetInstance(InstanceSpec{Wing: 0, Leader: "Amber", Members: []string{"Amber", "Bennett", "Calder"}})
 	if err := w.AddPlayer(1, "Amber", 2); err != nil {
 		t.Fatal(err)
 	}
@@ -220,13 +220,13 @@ func TestDropExpectedStartsTheInstanceWithoutWaiting(t *testing.T) {
 	if !w.InstancePending() {
 		t.Fatal("instance must wait while expected members are missing")
 	}
-	// Bennett disconnected during the move; Chongyun is still expected, so the run keeps waiting.
+	// Bennett disconnected during the move; Calder is still expected, so the run keeps waiting.
 	w.DropExpected(" bennett ")
 	w.Step()
 	if !w.InstancePending() {
 		t.Fatal("dropping one member must keep waiting for the others")
 	}
-	w.DropExpected("CHONGYUN", "Nobody")
+	w.DropExpected("CALDER", "Nobody")
 	w.Step()
 	if w.InstancePending() {
 		t.Fatal("instance should start on the next step once nobody else is expected")
@@ -485,5 +485,228 @@ func TestHubGroupMemberWithRemoteLeaderCannotOpenAnInstance(t *testing.T) {
 	w.ApplyCommand(b, protocol.Command{Kind: protocol.CmdEnterDungeon, Arg: 0})
 	if got := w.DrainTransfers(); len(got) != 1 || len(got[0].Peers) != 1 {
 		t.Fatalf("solo entry after the group ended = %+v", got)
+	}
+}
+
+// carriedView is the part of a seated character the carry-over test compares across room moves.
+type carriedView struct {
+	hp, mana        float64
+	stamina, energy float32
+	cooldown        int // remaining steps of the ability the test put on cooldown
+	potionCD        int
+	buffLeft        int // remaining steps of the aegis-shield buff
+	partyMembers    int
+	questState      uint8
+}
+
+func viewCarried(t *testing.T, w *World, peer netplay.PeerID, abilityID, questID string) carriedView {
+	t.Helper()
+	p := w.players[peer]
+	if p == nil {
+		t.Fatalf("peer %d is not seated", peer)
+	}
+	v := carriedView{
+		hp:           p.sheet.Value("health"),
+		mana:         p.sheet.Value("mana"),
+		stamina:      p.stamina,
+		energy:       p.energy,
+		potionCD:     p.potionCDTicks,
+		partyMembers: len(p.profile.Party.Members),
+		questState:   p.profile.QuestStateOf(questID),
+	}
+	if st, ok := p.caster.Status(abilityID); ok {
+		v.cooldown = st.Cooldown
+	}
+	for _, ae := range p.sheet.ActiveEffects() {
+		if ae.Name == "aegis-shield" {
+			v.buffLeft = ae.Remaining
+		}
+	}
+	return v
+}
+
+// Moving between a hub shard and an instance (both ways) keeps HP, mana, stamina, energy, cooldowns, buffs, the party and quest progress: the server captures CaptureCarry when the source world removes the character and applies it after the destination world loaded the save. Starting the instance run must not refill the party either.
+func TestCarryStateSurvivesHubToInstanceAndBack(t *testing.T) {
+	const peer netplay.PeerID = 7
+	queue := progression.NewSaveQueue(progression.NewMemoryStore())
+	ops := NewLiveOpsHub()
+	newWorld := func(id uint64) *World {
+		w, err := NewWorld(id, DefaultTickRate)
+		if err != nil {
+			t.Fatalf("NewWorld: %v", err)
+		}
+		w.SetFillBots(false)
+		w.SetStore(queue)
+		w.SetLiveOpsHub(ops)
+		return w
+	}
+
+	hub := newWorld(950)
+	hub.SetRole(RoleHub)
+	if err := hub.AddPlayer(peer, "Amber", 0); err != nil {
+		t.Fatal(err)
+	}
+	p := hub.players[peer]
+	if _, err := p.profile.InvitePartyMember("Bennett", 1, 10); err != nil {
+		t.Fatalf("invite: %v", err)
+	}
+	questIdx, questID := -1, ""
+	for i, q := range hub.bundle.Quests.Quests {
+		// enter-spire completes the moment the instance starts, so it would not stay Active across the hop.
+		if q.ID == "enter-spire" {
+			continue
+		}
+		if _, err := p.profile.AcceptQuest(i); err == nil {
+			questIdx, questID = i, q.ID
+			break
+		}
+	}
+	if questIdx < 0 {
+		t.Fatal("no quest could be accepted on a fresh character")
+	}
+	// Wounded, drained, with a skill on cooldown, a potion cooldown and a timed shield.
+	_ = p.sheet.SetBase("health", p.maxHealth*0.4)
+	_ = p.sheet.SetBase("mana", p.maxMana*0.3)
+	p.stamina, p.energy, p.potionCDTicks = 33, 77, 240
+	st := p.caster.Snapshot()
+	abilityID := ""
+	for i := range st.Abilities {
+		if s, ok := p.caster.Status(st.Abilities[i].ID); ok && s.CooldownTotal > 60 && s.Charges == s.MaxCharges {
+			st.Abilities[i].Cooldown = s.CooldownTotal - 10
+			abilityID = st.Abilities[i].ID
+			break
+		}
+	}
+	if abilityID == "" {
+		t.Fatal("no ability with a cooldown in the class kit")
+	}
+	if err := p.caster.Restore(&st); err != nil {
+		t.Fatal(err)
+	}
+	shield := hub.bundle.Effects["aegis-shield"]
+	shield.Steps = 120
+	if _, err := p.sheet.Apply("peer-7", shield); err != nil {
+		t.Fatal(err)
+	}
+	before := viewCarried(t, hub, peer, abilityID, questID)
+	if before.cooldown <= 0 || before.buffLeft != 120 || before.partyMembers == 0 || before.questState != protocol.QuestStateActive {
+		t.Fatalf("test setup did not take: %+v", before)
+	}
+
+	// Hub -> instance: the hub world removes Amber (final save queued), the instance loads the save and applies the carry.
+	carry, ok := hub.CaptureCarry(peer)
+	if !ok {
+		t.Fatal("CaptureCarry refused a seated human")
+	}
+	hub.RemovePlayer(peer)
+	inst := newWorld(951)
+	inst.SetInstance(InstanceSpec{Wing: 0, Leader: "Amber", Members: []string{"Amber"}})
+	if err := inst.AddPlayer(peer, "Amber", 0); err != nil {
+		t.Fatal(err)
+	}
+	if !inst.ApplyCarry(peer, carry) {
+		t.Fatal("ApplyCarry refused the same character")
+	}
+	inst.Step() // the whole party is seated: the run starts this step
+	if inst.InstancePending() || inst.Zone() != protocol.ZoneDungeon {
+		t.Fatal("instance run should have started")
+	}
+	in := viewCarried(t, inst, peer, abilityID, questID)
+	assertCarried(t, "hub -> instance", before, in, 2)
+
+	// Instance -> hub.
+	carry, _ = inst.CaptureCarry(peer)
+	inst.RemovePlayer(peer)
+	back := newWorld(952)
+	back.SetRole(RoleHub)
+	if err := back.AddPlayer(peer, "Amber", 0); err != nil {
+		t.Fatal(err)
+	}
+	if !back.ApplyCarry(peer, carry) {
+		t.Fatal("ApplyCarry refused the same character")
+	}
+	assertCarried(t, "instance -> hub", in, viewCarried(t, back, peer, abilityID, questID), 0)
+
+	// A carry never lands on another character.
+	if err := back.AddPlayer(8, "Bennett", 1); err != nil {
+		t.Fatal(err)
+	}
+	if back.ApplyCarry(8, carry) {
+		t.Fatal("ApplyCarry applied Amber's state to Bennett")
+	}
+}
+
+func assertCarried(t *testing.T, leg string, want, got carriedView, stepSlack int) {
+	t.Helper()
+	near := func(a, b float64) bool { return a-b < 1 && b-a < 1 }
+	if !near(got.hp, want.hp) || !near(got.mana, want.mana) {
+		t.Fatalf("%s: hp/mana = %.1f/%.1f, want %.1f/%.1f", leg, got.hp, got.mana, want.hp, want.mana)
+	}
+	if got.stamina != want.stamina || got.energy != want.energy {
+		t.Fatalf("%s: stamina/energy = %.1f/%.1f, want %.1f/%.1f", leg, got.stamina, got.energy, want.stamina, want.energy)
+	}
+	if got.cooldown < want.cooldown-stepSlack || got.cooldown > want.cooldown || got.potionCD < want.potionCD-stepSlack || got.potionCD > want.potionCD {
+		t.Fatalf("%s: cooldown/potion = %d/%d, want %d/%d", leg, got.cooldown, got.potionCD, want.cooldown, want.potionCD)
+	}
+	if got.buffLeft < want.buffLeft-stepSlack || got.buffLeft > want.buffLeft {
+		t.Fatalf("%s: shield buff left = %d, want %d", leg, got.buffLeft, want.buffLeft)
+	}
+	if got.partyMembers != want.partyMembers || got.questState != want.questState {
+		t.Fatalf("%s: party members %d quest state %d, want %d and %d", leg, got.partyMembers, got.questState, want.partyMembers, want.questState)
+	}
+}
+
+// A session leaving the world (disconnect, duplicate login, room move) cancels its live trade on both sides without moving anything.
+func TestEndSessionActionsCancelsTheLiveTrade(t *testing.T) {
+	w := newShardTestWorld(t, RoleHub, map[netplay.PeerID]string{1: "Amber", 2: "Bennett"})
+	a, b := w.players[1], w.players[2]
+	a.profile.Gold, b.profile.Gold = 500, 100
+	open := protocol.TradeActOpenPartnerBase + uint8(len(CrossRealmTraders))
+	w.handleTradeAction(a, open)
+	w.handleTradeAction(b, open)
+	w.handleTradeAction(a, protocol.TradeActAddGold200)
+	w.handleTradeAction(a, protocol.TradeActLock)
+	if a.trade == nil || !a.trade.active || b.trade == nil || !b.trade.active || b.trade.partnerGold != 200 {
+		t.Fatalf("trade did not start: %+v / %+v", a.trade, b.trade)
+	}
+	w.EndSessionActions(1)
+	if a.trade != nil || b.trade != nil {
+		t.Fatal("the leaving session's trade must end on both sides")
+	}
+	if a.profile.Gold != 500 || b.profile.Gold != 100 {
+		t.Fatalf("cancelling moved gold: %d / %d", a.profile.Gold, b.profile.Gold)
+	}
+	if !hasReason(w.dirtyProfiles[2], protocol.ReasonDomainTrade, protocol.TradeFailPartnerLeft) {
+		t.Fatalf("partner notice = %q", w.dirtyProfiles[2])
+	}
+}
+
+// The spawn fan places some newcomers of a busy hub shard inside a dungeon portal; once seated they must stand outside every portal, so nobody is pulled into an instance on their first tick (or bounced straight back into one when they return from it).
+func TestSettleHubArrivalKeepsNewcomersOutOfPortals(t *testing.T) {
+	names := map[netplay.PeerID]string{}
+	for i := range 16 {
+		names[netplay.PeerID(i+1)] = "Hub" + string(rune('A'+i))
+	}
+	w := newShardTestWorld(t, RoleHub, names)
+	inside := 0
+	for id := range names {
+		if p := w.players[id]; insideHubPortal(p.x, p.z, 0) {
+			inside++
+		}
+	}
+	if inside == 0 {
+		t.Fatal("no spawn slot of a 16-player hub lies inside a portal; this test no longer covers the case it guards")
+	}
+	for id := range names {
+		w.SettleHubArrival(id)
+		if p := w.players[id]; insideHubPortal(p.x, p.z, 0) {
+			t.Fatalf("%s still inside a portal at (%.1f, %.1f)", p.name, p.x, p.z)
+		}
+	}
+	for range 3 * DefaultTickRate {
+		w.Step()
+	}
+	if moves := w.DrainTransfers(); len(moves) != 0 {
+		t.Fatalf("settled newcomers were sent into instances: %+v", moves)
 	}
 }

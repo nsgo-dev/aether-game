@@ -1,3 +1,4 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 900 -unwrap-uv
 version: 1
 name: slime
 resolution: 64
@@ -6,7 +7,7 @@ mirror: x
 color: '#f58442'
 roughness: 0.25
 primitives:
-  # Plump bouncy Genshin-style elemental slime droplet body
+  # Plump bouncy cel-shaded elemental slime droplet body
   - shape: ellipsoid
     pos: [0, 0.48, 0]
     radii: [0.78, 0.56, 0.76]

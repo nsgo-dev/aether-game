@@ -3,55 +3,102 @@ package progression
 import (
 	"fmt"
 	"strings"
+	"time"
 )
+
+// Report statuses (ReportRecord.Status).
+const (
+	ReportOpen      = "open"
+	ReportUpheld    = "upheld"
+	ReportDismissed = "dismissed"
+)
+
+// ReportChatLine is one chat line the server logged for a player, as captured into a report.
+type ReportChatLine struct {
+	At      time.Time `json:"at"`
+	Channel string    `json:"channel"`
+	To      string    `json:"to,omitempty"`
+	Text    string    `json:"text"`
+}
+
+// ReportRecord is one player report: who reported whom, for what category (protocol.ReportCategoryKey), the reporter's note, and the last chat lines the server logged for the reported player when the report was filed.
+type ReportRecord struct {
+	ID         uint32           `json:"id"`
+	CreatedAt  time.Time        `json:"createdAt"`
+	Reporter   string           `json:"reporter"`
+	Target     string           `json:"target"`
+	Category   string           `json:"category"`
+	Note       string           `json:"note,omitempty"`
+	ChatLog    []ReportChatLine `json:"chatLog"`
+	Status     string           `json:"status"`
+	ResolvedBy string           `json:"resolvedBy,omitempty"`
+	ResolvedAt time.Time        `json:"resolvedAt,omitzero"`
+	Resolution string           `json:"resolution,omitempty"`
+}
+
+// ReportStore persists player reports.
+type ReportStore interface {
+	// SaveReport inserts r, or replaces the stored report with the same ID.
+	SaveReport(r ReportRecord) error
+	// ListReports returns up to limit reports with the given status (every report when status is ""), newest (highest ID) first, skipping offset, and how many reports have that status.
+	ListReports(status string, offset, limit int) ([]ReportRecord, int, error)
+	// LoadReport returns the stored report id, and whether it exists.
+	LoadReport(id uint32) (ReportRecord, bool, error)
+}
+
+// SettingsStore persists small named server settings (JSON values) such as the message of the day.
+type SettingsStore interface {
+	LoadSetting(name string) (value []byte, found bool, err error)
+	SaveSetting(name string, value []byte) error
+}
 
 // MallPackDef defines one Crystal Mall featured bundle pack with purchase limit.
 type MallPackDef struct {
-	Idx          uint8
-	Name         string
-	Tag          string
-	Desc         string
-	CrystalCost  int
-	Gold         int
-	Shards       int
-	BonusCryst   int
-	ItemID       string
-	ItemCnt      int
-	Item2ID      string
-	Item2Cnt     int
-	ColorRGB     uint32
+	Idx         uint8
+	Name        string
+	Tag         string
+	Desc        string
+	CrystalCost int
+	Gold        int
+	Shards      int
+	BonusCryst  int
+	ItemID      string
+	ItemCnt     int
+	Item2ID     string
+	Item2Cnt    int
+	ColorRGB    uint32
 }
 
 // MallPackCatalog lists all 6 official Crystal Mall bundle packs (each limited 1x per character).
 var MallPackCatalog = [6]MallPackDef{
 	{
 		Idx: 0, Name: "新手星辉特惠包", Tag: "3折限购",
-		Desc: "立得 300 金币 + 6 以太碎片 + 狂战合剂 ×2",
+		Desc:        "立得 300 金币 + 6 以太碎片 + 狂战合剂 ×2",
 		CrystalCost: 120, Gold: 300, Shards: 6, ItemID: "elixir-fury", ItemCnt: 2, ColorRGB: 0x0ea5e9,
 	},
 	{
 		Idx: 1, Name: "秘境开荒战备箱", Tag: "团本热销",
-		Desc: "立得 400 金币 + 星辉盛宴 ×3 + 生命药水 ×5",
+		Desc:        "立得 400 金币 + 星辉盛宴 ×3 + 生命药水 ×5",
 		CrystalCost: 240, Gold: 400, ItemID: "feast-starlight", ItemCnt: 3, Item2ID: "health-potion", Item2Cnt: 5, ColorRGB: 0x16a34a,
 	},
 	{
 		Idx: 2, Name: "宗师匠心材料包", Tag: "专业精选",
-		Desc: "立得 8 以太碎片 + 星光精华 ×4 + 星铁磨刀石 ×3",
+		Desc:        "立得 8 以太碎片 + 星光精华 ×4 + 星铁磨刀石 ×3",
 		CrystalCost: 280, Shards: 8, ItemID: "starlight-essence", ItemCnt: 4, Item2ID: "whetstone-star", Item2Cnt: 3, ColorRGB: 0xd97706,
 	},
 	{
 		Idx: 3, Name: "月卡·星辉祝福凭证", Tag: "超值返利",
-		Desc: "消耗 300 结晶立返 360 星辉结晶 + 500 金币",
+		Desc:        "消耗 300 结晶立返 360 星辉结晶 + 500 金币",
 		CrystalCost: 300, Gold: 500, BonusCryst: 360, ColorRGB: 0x7c3aed,
 	},
 	{
 		Idx: 4, Name: "星辉强化特惠箱", Tag: "强化必备",
-		Desc: "立得 15 以太碎片 + 600 金币 + 星光精华 ×3",
+		Desc:        "立得 15 以太碎片 + 600 金币 + 星光精华 ×3",
 		CrystalCost: 360, Gold: 600, Shards: 15, ItemID: "starlight-essence", ItemCnt: 3, ColorRGB: 0xeab308,
 	},
 	{
 		Idx: 5, Name: "传说幻光典藏箱", Tag: "赛季限定",
-		Desc: "立得 24 以太碎片 + 1200 金币 + 星光精华 ×6 + 狂战合剂 ×4",
+		Desc:        "立得 24 以太碎片 + 1200 金币 + 星光精华 ×6 + 狂战合剂 ×4",
 		CrystalCost: 680, Gold: 1200, Shards: 24, ItemID: "starlight-essence", ItemCnt: 6, Item2ID: "elixir-fury", Item2Cnt: 4, ColorRGB: 0xdb2777,
 	},
 }
@@ -103,7 +150,7 @@ func (p *Profile) BuyMallPack(idx uint8) (MallPackDef, error) {
 	}
 	p.Ops.MallBoughtMask |= bit
 	if def.BonusCryst > 0 {
-		p.Economy.Crystals += def.BonusCryst
+		p.creditCurrency(CurrencyCrystals, def.BonusCryst)
 	}
 	if def.Gold > 0 {
 		p.creditGold(def.Gold)
@@ -136,7 +183,7 @@ func (p *Profile) RedeemGiftCodeByIndex(idx uint8) (GiftCodeDef, error) {
 	}
 	p.Ops.GiftRedeemedMask |= bit
 	if def.Crystals > 0 {
-		p.Economy.Crystals += def.Crystals
+		p.creditCurrency(CurrencyCrystals, def.Crystals)
 	}
 	if def.Gold > 0 {
 		p.creditGold(def.Gold)

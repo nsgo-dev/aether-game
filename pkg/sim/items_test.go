@@ -109,7 +109,7 @@ func TestWorldLootDropsWarehouseStackingAndConsumables(t *testing.T) {
 		t.Fatal("expected health-potion blocked while shared potion cooldown is active")
 	}
 
-	// Sanctuary Hearthstone returns hero from Dungeon to Hub at full HP!
+	// Sanctuary Homestone returns hero from Dungeon to Hub at full HP!
 	w.enterDungeon(0)
 	_ = p.sheet.SetBase("health", 50)
 	hearthSlot := findBagSlot("crystal-hearth")

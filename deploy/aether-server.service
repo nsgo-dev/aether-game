@@ -1,0 +1,67 @@
+# systemd unit for the Aether dedicated server on a plain Linux host, behind a TLS-terminating reverse proxy on the same machine (see deploy/Caddyfile and the README's "TLS and reverse-proxy layout").
+#
+# Install:
+#   sudo useradd --system --home /var/lib/aether --shell /usr/sbin/nologin aether
+#   sudo install -m 0755 bin/aether-server /usr/local/bin/aether-server      # make build-server
+#   sudo install -m 0644 deploy/aether-server.service /etc/systemd/system/
+#   sudo install -d -m 0750 -o root -g aether /etc/aether
+#   sudoedit /etc/aether/aether.env   # AETHER_AUTH_SECRET=..., AETHER_ADMIN_TOKEN=... (each at least 32 random bytes), AETHER_ORIGIN=https://play.example.com
+#
+# The server reads AETHER_AUTH_SECRET and AETHER_ADMIN_TOKEN from its environment, so they are not passed as arguments: command lines are readable by every local user (ps, /proc/<pid>/cmdline), the process environment only by the aether user and root.
+#   sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
+#
+# systemctl stop sends SIGTERM: the server refuses new logins, counts down to online players (-shutdown-countdown), flushes every save and exits 0. TimeoutStopSec leaves room for the countdown plus the flush.
+
+[Unit]
+Description=Aether dedicated server
+Documentation=https://github.com/nsgo-dev/aether-game#running-a-server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=aether
+Group=aether
+EnvironmentFile=/etc/aether/aether.env
+StateDirectory=aether
+StateDirectoryMode=0750
+WorkingDirectory=/var/lib/aether
+# The reverse proxy reaches the WebSocket and account API on loopback; UDP netplay is encrypted end to end and listens publicly. Metrics and the admin API stay on loopback.
+ExecStart=/usr/local/bin/aether-server \
+	-ws 127.0.0.1:8443 \
+	-udp :8444 \
+	-auth-addr 127.0.0.1:8445 \
+	-metrics 127.0.0.1:8081 \
+	-allowed-origins ${AETHER_ORIGIN} \
+	-trusted-proxies 127.0.0.1 \
+	-save-dir /var/lib/aether \
+	-backup-dir /var/lib/aether/backups \
+	-backup-interval 6h \
+	-backup-keep 28 \
+	-shutdown-countdown 30s \
+	-log-json
+KillSignal=SIGTERM
+TimeoutStopSec=60
+Restart=on-failure
+RestartSec=5s
+LimitNOFILE=65536
+
+# Hardening: the server only needs its state directory and the network.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+
+[Install]
+WantedBy=multi-user.target

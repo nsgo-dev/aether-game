@@ -2,7 +2,9 @@ package sim
 
 import (
 	"fmt"
+	"math"
 
+	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/game/pkg/stats"
@@ -40,6 +42,162 @@ var buffEffectSpecs = []buffEffectSpec{
 	{effectName: "sunder-armor", kind: protocol.BuffSunderArmor, debuff: true, cancelable: false, zhLabel: "破甲裂防"},
 	{effectName: "frostbite", kind: protocol.BuffFrostbite, debuff: true, cancelable: false, zhLabel: "冻伤迟缓"},
 	{effectName: "taunt-fixate", kind: protocol.BuffTauntFixate, debuff: true, cancelable: false, zhLabel: "强制嘲讽"},
+	{effectName: "weakened", kind: protocol.BuffWeakened, debuff: true, cancelable: false, zhLabel: "虚弱"},
+	{effectName: "cc-stun", kind: protocol.BuffStunned, debuff: true, cancelable: false, zhLabel: "昏迷"},
+	{effectName: "cc-root", kind: protocol.BuffRooted, debuff: true, cancelable: false, zhLabel: "定身"},
+	{effectName: "cc-silence", kind: protocol.BuffSilenced, debuff: true, cancelable: false, zhLabel: "沉默"},
+}
+
+// applyStackingEffect applies eff from source onto sheet under the effect's stats.yaml stacking rule: up to Stacking.Limit stacks (grouped by target or by source), and a reapply at the limit with onReapply: refresh refreshes the duration instead of adding a stack. It reports whether the effect is now active from this application.
+func applyStackingEffect(sheet *stats.Sheet, source string, eff stats.Effect) bool {
+	if sheet == nil {
+		return false
+	}
+	if st := eff.Stacking; st != nil && eff.EffectiveKind() == stats.EffectTimed && st.EffectiveOnReapply() == stats.ReapplyRefresh {
+		bySource := st.EffectiveBy() == stats.StackBySource
+		for _, ae := range sheet.ActiveEffects() {
+			if ae.Name != eff.Name || (bySource && ae.Source != source) || ae.Stacks < st.Limit {
+				continue
+			}
+			// stats.Sheet.Apply refuses a reapply once the stack limit is reached (RefuseStackLimit, nsgo-dev/game pkg/stats/effect.go:544) instead of refreshing the duration as onReapply: refresh asks; rebuild the instance at the limit with a full duration. https://github.com/nsgo-dev/nsgo-game/issues/3935
+			src := ae.Source
+			if bySource {
+				src = source
+			}
+			sheet.RemoveEffect(ae.Handle)
+			ok := false
+			for range ae.Stacks {
+				h, err := sheet.Apply(src, eff)
+				ok = ok || (err == nil && h != 0)
+			}
+			return ok
+		}
+	}
+	h, err := sheet.Apply(source, eff)
+	return err == nil && h != 0
+}
+
+// drState is one victim's PvP diminishing returns for one crowd control kind.
+type drState struct {
+	count       int    // applications in the current DR window
+	lastTick    uint64 // tick of the last application
+	immuneUntil uint64 // the victim ignores this kind until this tick
+}
+
+// diminish returns the duration factor of the next crowd control of kind on victim under the PvP diminishing returns (100%, 50%, 25%, then immunity), or immune.
+func (w *World) diminish(victim *playerState, kind string) (factor float64, immune bool) {
+	dr := w.rules.CrowdControl.DiminishingReturns
+	if victim.cr.dr == nil {
+		victim.cr.dr = make(map[string]*drState, 4)
+	}
+	st := victim.cr.dr[kind]
+	if st == nil {
+		st = &drState{}
+		victim.cr.dr[kind] = st
+	}
+	if w.tick < st.immuneUntil {
+		return 0, true
+	}
+	if st.count > 0 && w.tick-st.lastTick > uint64(w.secToTicks(dr.ResetSec)) {
+		st.count = 0
+	}
+	factor = dr.Factors[min(st.count, len(dr.Factors)-1)]
+	st.count++
+	st.lastTick = w.tick
+	if st.count >= len(dr.Factors) {
+		st.count = 0
+		st.immuneUntil = w.tick + uint64(w.secToTicks(dr.ImmunitySec))
+	}
+	return factor, false
+}
+
+// applyCrowdControl applies a crowd control effect: bosses ignore every kind outside the documented exception list, PvP victims (victim != nil) get diminishing returns, and everyone else takes the full duration. It reports whether the effect landed.
+func (w *World) applyCrowdControl(source string, kind data.CCKindDef, eff stats.Effect, sheet *stats.Sheet, victim *playerState, isBoss bool) bool {
+	// The label tells the combat log whose ID TargetID is: CCImmuneLabelPlayer for a player peer, CCImmuneLabelBoss for the boss entity.
+	immune := func(targetID uint32, x, z float32, label string) bool {
+		w.emitEvent(protocol.CombatEvent{Kind: protocol.EventDodge, TargetID: targetID, ToX: x, ToZ: z, Label: label})
+		return false
+	}
+	if isBoss && !w.rules.BossCCAllowed(kind.ID) {
+		return immune(BossEntityID, w.boss.x, w.boss.z, protocol.CCImmuneLabelBoss)
+	}
+	factor := 1.0
+	if victim != nil {
+		f, imm := w.diminish(victim, kind.ID)
+		if imm {
+			return immune(uint32(victim.peerID), victim.x, victim.z, protocol.CCImmuneLabelPlayer)
+		}
+		factor = f
+	}
+	e := eff.Clone()
+	if e.Steps > 0 {
+		e.Steps = max(1, int(math.Round(float64(e.Steps)*factor)))
+	}
+	ok := applyStackingEffect(sheet, source, e)
+	if ok && victim != nil {
+		victim.buffsDirty = true
+		if kind.BlocksCast {
+			victim.caster.Cancel()
+		}
+	}
+	return ok
+}
+
+// ccTagActive reports whether sheet carries the status tag of crowd control kind id.
+func (w *World) ccTagActive(sheet *stats.Sheet, id string) bool {
+	k, ok := w.rules.CCKind(id)
+	return ok && sheet != nil && sheet.HasTag(k.Tag)
+}
+
+// ccBlocksMove reports whether a crowd control effect (stun, root) pins p in place.
+func (w *World) ccBlocksMove(p *playerState) bool {
+	for _, k := range w.rules.CrowdControl.Kinds {
+		if k.BlocksMove && p.sheet.HasTag(k.Tag) {
+			return true
+		}
+	}
+	return false
+}
+
+// enemyCC applies crowd control to one enemy AI step: a stunned enemy loses its turn (stop), a rooted one acts but restore puts it back where it stood.
+func (w *World) enemyCC(sheet *stats.Sheet, x, z *float32) (stop bool, restore func()) {
+	if sheet == nil {
+		return false, nil
+	}
+	if w.ccTagActive(sheet, "stun") {
+		return true, nil
+	}
+	if w.ccTagActive(sheet, "root") {
+		ox, oz := *x, *z
+		return false, func() { *x, *z = ox, oz }
+	}
+	return false, nil
+}
+
+// enemyCastBlocked reports whether a cast-blocking crowd control effect (silence, stun: combat_rules.yaml blocksCast) is on an enemy's sheet, so its AI may neither start nor finish a special cast.
+func (w *World) enemyCastBlocked(sheet *stats.Sheet) bool {
+	if sheet == nil {
+		return false
+	}
+	for _, k := range w.rules.CrowdControl.Kinds {
+		if k.BlocksCast && sheet.HasTag(k.Tag) {
+			return true
+		}
+	}
+	return false
+}
+
+// ccCastBlock returns the cast failure reason a crowd control effect imposes on p (stunned before silenced), or 0 when p may cast.
+func (w *World) ccCastBlock(p *playerState) uint8 {
+	if w.ccTagActive(p.sheet, "stun") {
+		return protocol.CastFailStunned
+	}
+	for _, k := range w.rules.CrowdControl.Kinds {
+		if k.BlocksCast && p.sheet.HasTag(k.Tag) {
+			return protocol.CastFailSilenced
+		}
+	}
+	return 0
 }
 
 var (
@@ -181,6 +339,14 @@ func (w *World) collectPlayerBuffs(p *playerState) []protocol.BuffView {
 			RemainingSec: 0,
 		}
 	}
+	if p.cr.immuneTicks > 0 && len(out) < protocol.MaxPlayerBuffs {
+		rate := max(1, w.tickRate)
+		out = append([]protocol.BuffView{{
+			Kind:         protocol.BuffRespawnShield,
+			Stacks:       1,
+			RemainingSec: uint16((p.cr.immuneTicks + rate - 1) / rate),
+		}}, out...)
+	}
 	// Append permanent passive synergy auras derived from active Party, Guild, and Friend Bond.
 	if p.profile != nil && !p.isBot {
 		addPassive := func(kind uint8, stacks uint8) {
@@ -248,11 +414,75 @@ func (w *World) applyNamedBuff(p *playerState, source, effectName string) bool {
 	if !ok {
 		return false
 	}
-	_, err := p.sheet.Apply(source, eff)
-	if err == nil {
+	fresh := !effectActive(p.sheet, effectName)
+	ok = applyStackingEffect(p.sheet, source, eff)
+	if ok {
 		p.buffsDirty = true
+		if fresh {
+			w.noteEffectStarted(source, p.sheet, eff)
+		}
 	}
-	return err == nil
+	return ok
+}
+
+// effectActive reports whether sheet carries an instance of effect name.
+func effectActive(sheet *stats.Sheet, name string) bool {
+	for _, ae := range sheet.ActiveEffects() {
+		if ae.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+// entityOfSheet returns the combat entity a stat sheet belongs to: a player (peer ID, player true), or an enemy entity (the boss, an encounter add or a wild mob). Peer IDs and enemy entity IDs overlap, so callers must keep the two apart.
+func (w *World) entityOfSheet(sheet *stats.Sheet) (id uint32, x, z float32, player, ok bool) {
+	if sheet == nil {
+		return 0, 0, 0, false, false
+	}
+	if w.zone == protocol.ZoneDungeon && sheet == w.boss.sheet {
+		return BossEntityID, w.boss.x, w.boss.z, false, true
+	}
+	for _, p := range w.sortedPlayers {
+		if p.sheet == sheet {
+			return uint32(p.peerID), p.x, p.z, true, true
+		}
+	}
+	for _, a := range w.adds {
+		if a.sheet == sheet {
+			return a.entityID, a.x, a.z, false, true
+		}
+	}
+	for _, m := range w.wildMobs {
+		if m.sheet == sheet {
+			return m.entityID, m.x, m.z, false, true
+		}
+	}
+	return 0, 0, 0, false, false
+}
+
+// noteEffectStarted puts a newly started buff on a player (EventBuffApplied) or debuff on an enemy (EventDebuffApplied) into the combat event stream for the combat log; refreshes are not logged.
+func (w *World) noteEffectStarted(source string, sheet *stats.Sheet, eff stats.Effect) {
+	if eff.Steps <= 0 {
+		return // instant effects (direct damage and heals) are logged by their hit and heal events
+	}
+	id, x, z, player, ok := w.entityOfSheet(sheet)
+	if !ok {
+		return
+	}
+	kind := protocol.EventDebuffApplied
+	if player {
+		kind = protocol.EventBuffApplied
+	}
+	var src uint32
+	for _, p := range w.sortedPlayers {
+		if p.caster != nil && p.caster.Source == source {
+			src = uint32(p.peerID)
+			break
+		}
+	}
+	rate := max(1, w.tickRate)
+	w.emitEvent(protocol.CombatEvent{Kind: kind, SourcePeer: src, TargetID: id, ToX: x, ToZ: z, Value: int32((eff.Steps + rate - 1) / rate), Label: eff.Name})
 }
 
 // cancelPlayerBuff removes a timed beneficial buff requested via CmdCancelBuff.

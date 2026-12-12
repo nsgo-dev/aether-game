@@ -53,7 +53,7 @@ func TestRaidFinderAndCrossRealmPartyGrouping(t *testing.T) {
 		t.Fatalf("restored raid party mismatch: %+v", restored.Party)
 	}
 
-	// 3. Join a board M+ listing -> an AI companion premade (labeled, not cross-realm), TargetDiff=M+. The listing's +7 does not hand the player a keystone: Mythic+ only runs keys the player owns.
+	// 3. Join a board M+ listing -> an AI companion premade (labeled, not cross-realm), TargetDiff=M+. The listing's +7 does not hand the player a keystone: Mythic Ascent only runs keys the player owns.
 	if _, err := restored.JoinCrossRealmListing(2); err != nil {
 		t.Fatalf("JoinCrossRealmListing(2): %v", err)
 	}
@@ -62,7 +62,7 @@ func TestRaidFinderAndCrossRealmPartyGrouping(t *testing.T) {
 			t.Fatalf("listing member must be labeled AI companion: %+v", m)
 		}
 	}
-	if restored.Party.CrossRealm || restored.Party.Realm != progression.AICompanionRealm || restored.Party.TargetDiff != data.DiffMythicPlus || restored.ActiveKeystoneLevel() != 0 {
+	if restored.Party.CrossRealm || restored.Party.Realm != progression.AICompanionRealm || restored.Party.TargetDiff != data.DiffAscent || restored.ActiveKeystoneLevel() != 0 {
 		t.Fatalf("unexpected cross-realm M+ join state: party=%+v key=%d", restored.Party, restored.ActiveKeystoneLevel())
 	}
 

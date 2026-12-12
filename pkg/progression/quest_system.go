@@ -11,15 +11,20 @@ import (
 )
 
 const (
-	// DailyBonusGold is the Gold reward for completing all 4 Daily Commissions.
+	// DailyBonusRequired is how many Daily Commissions must be turned in during one server day before the daily milestone chest opens.
+	DailyBonusRequired = 4
+	// DailyBonusGold is the Gold reward of the daily milestone chest.
 	DailyBonusGold = 300
-	// DailyBonusXP is the XP reward for completing all 4 Daily Commissions.
+	// DailyBonusXP is the XP reward of the daily milestone chest.
 	DailyBonusXP = 250
-	// DailyBonusShards is the Aether Shard reward for completing all 4 Daily Commissions.
+	// DailyBonusShards is the Aether Shard reward of the daily milestone chest.
 	DailyBonusShards = 6
-	// DailyBonusGemItem is the bonus gem item granted by the 4/4 Daily Commission chest.
+	// DailyBonusGemItem is the bonus gem item granted by the daily milestone chest.
 	DailyBonusGemItem = "gem-diamond"
 )
+
+// ErrQuestLogFull is returned by AcceptQuest when the quest log already holds data.MaxActiveQuests quests in progress or waiting to be turned in.
+var ErrQuestLogFull = fmt.Errorf("progression: quest log is full (%d quests)", data.MaxActiveQuests)
 
 // DailyCycleKey returns the UTC calendar day key (YYYY-MM-DD) for daily quest resets.
 func DailyCycleKey(t time.Time) string {
@@ -58,21 +63,54 @@ func (p *Profile) initQuestTracking(now time.Time) {
 		p.WeeklyCycle = WeeklyCycleKey(now)
 	}
 
-	// Auto-accept starter Daily, Weekly, and World quests on fresh characters so
-	// the live HUD tracker immediately showcases multi-tier objectives.
-	starters := []string{
-		"daily-wild-patrol",
-		"weekly-dungeon-master",
-		"world-windrise-elites",
-	}
-	for _, id := range starters {
-		if p.Quests.State(id) == quest.Inactive && p.Quests.CanStart(id) {
-			_ = p.Quests.Start(id)
+	// Every quest except the autoStart story intro is accepted from its giver NPC, so a fresh character only tracks the intro.
+	for _, q := range p.questDefs() {
+		if q.AutoStart && p.Quests.State(q.ID) == quest.Active {
+			p.TrackedQuests[q.ID] = true
 		}
 	}
-	p.TrackedQuests["enter-spire"] = true
-	p.TrackedQuests["daily-wild-patrol"] = true
-	p.TrackedQuests["world-windrise-elites"] = true
+}
+
+func (p *Profile) questDefs() []quest.Quest {
+	if p.bundle == nil || p.bundle.Quests == nil {
+		return nil
+	}
+	return p.bundle.Quests.Quests
+}
+
+// ActiveQuestCount returns how many quests occupy the quest log: quests in progress plus completed quests waiting to be turned in. AcceptQuest refuses a new quest once it reaches data.MaxActiveQuests.
+func (p *Profile) ActiveQuestCount() int {
+	n := 0
+	for _, q := range p.questDefs() {
+		st := p.QuestStateOf(q.ID)
+		if st == protocol.QuestStateActive || st == protocol.QuestStateReadyClaim {
+			n++
+		}
+	}
+	return n
+}
+
+// QuestProgress returns the progress of each objective of questID in definition order while the quest is in progress, or nil otherwise.
+func (p *Profile) QuestProgress(questID string) []int {
+	if p.Quests == nil || p.Quests.State(questID) != quest.Active {
+		return nil
+	}
+	objs := p.Quests.Objectives(questID)
+	out := make([]int, len(objs))
+	for i, o := range objs {
+		out[i] = o.Progress
+	}
+	return out
+}
+
+// QuestPrereqsTurnedIn reports whether every prerequisite of def has been turned in (claimed), not merely completed: a story step opens only after the previous step was handed in to its NPC.
+func (p *Profile) QuestPrereqsTurnedIn(def quest.Quest) bool {
+	for _, req := range def.Requires {
+		if p.QuestStateOf(req) != protocol.QuestStateClaimed {
+			return false
+		}
+	}
+	return true
 }
 
 // EnsureQuestCycles checks whether the UTC day or ISO week rolled over since the
@@ -209,8 +247,11 @@ func (p *Profile) AcceptQuest(idx int) (string, error) {
 	if st == protocol.QuestStateClaimed {
 		return def.Title, fmt.Errorf("progression: quest %q already completed in this cycle", def.ID)
 	}
-	if !p.Quests.CanStart(def.ID) {
+	if !p.QuestPrereqsTurnedIn(def) || !p.Quests.CanStart(def.ID) {
 		return def.Title, fmt.Errorf("progression: prerequisites not met for %q", def.ID)
+	}
+	if p.ActiveQuestCount() >= data.MaxActiveQuests {
+		return def.Title, ErrQuestLogFull
 	}
 	if err := p.Quests.Start(def.ID); err != nil {
 		return def.Title, err
@@ -240,7 +281,7 @@ func (p *Profile) countActiveTrackedNonMain() int {
 	return n
 }
 
-// AbandonQuest abandons an active non-main quest by catalog index.
+// AbandonQuest drops an in-progress quest by catalog index and its progress; the quest returns to its giver, who offers it again. Story quests can be abandoned too, since every story step has a giver to re-accept it from.
 func (p *Profile) AbandonQuest(idx int) (string, error) {
 	if p.bundle == nil || p.bundle.Quests == nil {
 		return "", fmt.Errorf("progression: quest book unavailable")
@@ -250,9 +291,6 @@ func (p *Profile) AbandonQuest(idx int) (string, error) {
 		return "", fmt.Errorf("progression: invalid quest index %d", idx)
 	}
 	def := quests[idx]
-	if data.MetaForQuest(def.ID).Category == data.QuestCatMain {
-		return def.Title, fmt.Errorf("progression: main story quest cannot be abandoned")
-	}
 	if p.Quests.State(def.ID) != quest.Active {
 		return def.Title, fmt.Errorf("progression: quest %q is not active", def.ID)
 	}
@@ -276,6 +314,16 @@ func (p *Profile) ClaimQuest(idx int) (title string, gold int, xp int, items []s
 	def := quests[idx]
 	if p.QuestStateOf(def.ID) != protocol.QuestStateReadyClaim {
 		return def.Title, 0, 0, nil, false, fmt.Errorf("progression: quest %q is not ready to claim", def.ID)
+	}
+	// Item rewards go to the bag, then the warehouse, then the mail queue; when none of them can take every item the claim is refused and the quest stays ready to claim.
+	var rewardItems []ItemQty
+	for _, rew := range def.Rewards {
+		if rew.Kind == "item" && rew.ID != "" && rew.Quantity() > 0 {
+			rewardItems = append(rewardItems, ItemQty{ItemID: rew.ID, Qty: rew.Quantity()})
+		}
+	}
+	if !p.CanDeliverItems(rewardItems, 0) {
+		return def.Title, 0, 0, nil, false, ErrNoRoomForDelivery
 	}
 	delete(p.ReadyQuests, def.ID)
 	p.ClaimedQuests[def.ID] = true
@@ -309,6 +357,11 @@ func (p *Profile) ClaimQuest(idx int) (title string, gold int, xp int, items []s
 			}
 		}
 	}
+	if meta.Category == data.QuestCatWeekly {
+		if id, ok := p.grantWeeklyQuestEndgamePiece(); ok {
+			items = append(items, p.itemDisplayName(id)+" x1")
+		}
+	}
 	leveledUp = p.AddXP(xp)
 	delete(p.TrackedQuests, def.ID)
 	p.Quests.StartReady()
@@ -334,17 +387,16 @@ func (p *Profile) ToggleTrackQuest(idx int) (string, bool, error) {
 	return def.Title, next, nil
 }
 
-// AcceptAllByCategory accepts every available quest in cat. For World Quests,
-// if all World Quests were already claimed today, it resets the world bounty
-// rotation so players can replay continental bosses on demand.
-func (p *Profile) AcceptAllByCategory(cat data.QuestCategory) int {
+// AcceptAllByCategory accepts every available quest in cat whose metadata passes allow (the server passes a giver-in-range check; nil allows every quest). For World Quests, if all World Quests were already claimed today, it resets the world bounty rotation so players can replay continental bosses on demand.
+func (p *Profile) AcceptAllByCategory(cat data.QuestCategory, allow func(data.QuestMeta) bool) int {
 	if p.bundle == nil || p.bundle.Quests == nil {
 		return 0
 	}
 	accepted := 0
 	quests := p.bundle.Quests.Quests
 	for i, q := range quests {
-		if data.MetaForQuest(q.ID).Category != cat {
+		meta := data.MetaForQuest(q.ID)
+		if meta.Category != cat || (allow != nil && !allow(meta)) {
 			continue
 		}
 		if p.QuestStateOf(q.ID) == protocol.QuestStateAvailable {
@@ -369,7 +421,8 @@ func (p *Profile) AcceptAllByCategory(cat data.QuestCategory) int {
 		if !anyActiveOrReady {
 			p.resetCategoryCycle(data.QuestCatWorld)
 			for i, q := range quests {
-				if data.MetaForQuest(q.ID).Category != data.QuestCatWorld {
+				meta := data.MetaForQuest(q.ID)
+				if meta.Category != data.QuestCatWorld || (allow != nil && !allow(meta)) {
 					continue
 				}
 				if _, err := p.AcceptQuest(i); err == nil {
@@ -381,17 +434,34 @@ func (p *Profile) AcceptAllByCategory(cat data.QuestCategory) int {
 	return accepted
 }
 
-// RefreshDailyQuests manually resets the Daily Commissions cycle and 4/4 milestone chest.
-func (p *Profile) RefreshDailyQuests() int {
-	p.DailyBonusClaimed = false
-	p.DailyCycle = DailyCycleKey(time.Now())
-	return p.resetCategoryCycle(data.QuestCatDaily)
+// RefreshDailyQuests synchronizes the Daily Commissions with the server clock now: when the UTC day rolled over since the last reset it resets the dailies and the milestone chest and returns how many dailies were reset; within the same day it returns 0, so the reset cannot be repeated on demand.
+func (p *Profile) RefreshDailyQuests(now time.Time) int {
+	if p.DailyCycle == DailyCycleKey(now) {
+		return 0
+	}
+	before := p.categoryCount(data.QuestCatDaily)
+	p.EnsureQuestCycles(now)
+	return before
 }
 
-// RefreshWeeklyQuests manually resets the Weekly Challenges cycle.
-func (p *Profile) RefreshWeeklyQuests() int {
-	p.WeeklyCycle = WeeklyCycleKey(time.Now())
-	return p.resetCategoryCycle(data.QuestCatWeekly)
+// RefreshWeeklyQuests synchronizes the Weekly Challenges with the server clock now: it resets them only when the UTC ISO week rolled over since the last reset and returns how many were reset, otherwise 0.
+func (p *Profile) RefreshWeeklyQuests(now time.Time) int {
+	if p.WeeklyCycle == WeeklyCycleKey(now) {
+		return 0
+	}
+	before := p.categoryCount(data.QuestCatWeekly)
+	p.EnsureQuestCycles(now)
+	return before
+}
+
+func (p *Profile) categoryCount(cat data.QuestCategory) int {
+	n := 0
+	for _, q := range p.questDefs() {
+		if data.MetaForQuest(q.ID).Category == cat {
+			n++
+		}
+	}
+	return n
 }
 
 // DailyCompletedCount returns (claimedDailyCount, totalDailyQuests).
@@ -428,11 +498,11 @@ func (p *Profile) WeeklyCompletedCount() (done, total int) {
 	return done, total
 }
 
-// ClaimDailyCommissionBonus awards the 4/4 Daily Commission milestone chest once per daily cycle.
+// ClaimDailyCommissionBonus awards the daily milestone chest once per server day, after DailyBonusRequired Daily Commissions were turned in that day.
 func (p *Profile) ClaimDailyCommissionBonus() (gold, xp, shards int, leveledUp bool, err error) {
 	done, total := p.DailyCompletedCount()
-	if total == 0 || done < total {
-		return 0, 0, 0, false, fmt.Errorf("progression: complete all %d/%d daily commissions first", done, total)
+	if total == 0 || done < min(DailyBonusRequired, total) {
+		return 0, 0, 0, false, fmt.Errorf("progression: turn in %d daily commissions first (%d done)", DailyBonusRequired, done)
 	}
 	if p.DailyBonusClaimed {
 		return 0, 0, 0, false, fmt.Errorf("progression: daily commission bonus already claimed")
@@ -523,47 +593,9 @@ func (p *Profile) OnOverworldKillPackFollower(gold, xp int) RewardSummary {
 }
 
 // QuestSummaryText builds a concise human-readable objective progress string for def.
+// The client rebuilds the same text with data.QuestSummary for quests carried in the compact extension field.
 func (p *Profile) QuestSummaryText(def quest.Quest) string {
-	st := p.QuestStateOf(def.ID)
-	if st == protocol.QuestStateClaimed {
-		return "已完成"
-	}
-	if st == protocol.QuestStateReadyClaim {
-		return "目标已达成 · 点击领取奖励"
-	}
-	if st == protocol.QuestStateActive {
-		objs := p.Quests.Objectives(def.ID)
-		if len(objs) > 0 {
-			parts := make([]string, 0, len(objs))
-			for _, obj := range objs {
-				label := obj.Text
-				if label == "" {
-					label = obj.Target
-				}
-				if obj.State == quest.ObjectiveDone {
-					parts = append(parts, fmt.Sprintf("%s (%d/%d) ✓", label, obj.Progress, obj.Required))
-				} else {
-					parts = append(parts, fmt.Sprintf("%s (%d/%d)", label, obj.Progress, obj.Required))
-				}
-			}
-			return strings.Join(parts, " · ")
-		}
-	}
-	// Available (not yet accepted): preview required objectives cleanly.
-	parts := make([]string, 0, len(def.Objectives))
-	for _, obj := range def.Objectives {
-		label := obj.Text
-		if label == "" {
-			label = obj.Target
-		}
-		need := obj.Required()
-		if need > 1 {
-			parts = append(parts, fmt.Sprintf("%s (0/%d)", label, need))
-		} else {
-			parts = append(parts, label)
-		}
-	}
-	return strings.Join(parts, " · ")
+	return data.QuestSummary(def, p.QuestStateOf(def.ID), p.QuestProgress(def.ID))
 }
 
 // QuestRewardPreview formats Gold, XP, and Item rewards for quest card display.

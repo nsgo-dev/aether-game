@@ -1,11 +1,11 @@
 # yaml-language-server: $schema=https://nsgo.games/schemas/quest.v1.json
 version: 1
 quests:
-  # ==================== 主线任务 (Main Story) ====================
+  # Catalog order is the wire index of every quest command; append new quests at the end. Givers, turn-in NPCs, categories and levels live in data/quest_meta.go (pkg/quest refuses unknown YAML fields). Only main-01-awakening starts automatically.
+  # ==================== 以太尖塔编年 (Spire Chronicles, side chain given by the Dungeon Guide) ====================
   - id: enter-spire
     title: Into the Aether Spire
     description: Cross the sanctuary portal and enter the dungeon encounter.
-    autoStart: true
     objectives:
       - id: reach-spire
         kind: reach
@@ -21,7 +21,6 @@ quests:
   - id: slay-sentinel
     title: Silence the Sentinel
     description: Defeat the Aether Sentinel and gather resonance shards.
-    autoStart: true
     requires: [enter-spire]
     objectives:
       - id: defeat-sentinel
@@ -36,7 +35,7 @@ quests:
         text: Collect Aether Shards
     rewards:
       - kind: item
-        id: skyward-blade
+        id: zenith-blade
         amount: 1
       - kind: xp
         id: xp
@@ -44,7 +43,6 @@ quests:
   - id: master-spire
     title: Master of the Spire
     description: Clear the Aether Spire three times to earn the Emblem of Dawn.
-    autoStart: true
     requires: [slay-sentinel]
     objectives:
       - id: defeat-three
@@ -62,7 +60,6 @@ quests:
   - id: conquer-frostspire
     title: Shatter the Frostspire
     description: Enter the Frostspire Sanctum and defeat the Glacial Sovereign.
-    autoStart: true
     requires: [slay-sentinel]
     objectives:
       - id: defeat-sovereign
@@ -80,7 +77,6 @@ quests:
   - id: forge-first-gear
     title: The Sanctuary Forge
     description: Gather ten Aether Shards to forge epic gear at the Sanctuary Forge.
-    autoStart: true
     objectives:
       - id: gather-ten-shards
         kind: collect
@@ -97,7 +93,6 @@ quests:
   - id: conquer-astral
     title: Judgment of the Astral Citadel
     description: Enter the Astral Citadel and overcome the Astral Arbiter.
-    autoStart: true
     requires: [conquer-frostspire]
     objectives:
       - id: defeat-arbiter
@@ -140,7 +135,7 @@ quests:
         amount: 180
   - id: side-merchant-supply
     title: 行商的远行补给
-    description: 向行商·凯瑟琳采购 2 份旅途补给，并在风起原野开启 1 座野外宝箱。
+    description: 向行商·莉奥拉采购 2 份旅途补给，并在风起原野开启 1 座野外宝箱。
     autoStart: false
     objectives:
       - id: buy-supplies
@@ -163,16 +158,16 @@ quests:
       - kind: xp
         id: xp
         amount: 200
-  - id: side-wind-oculi
-    title: 风神瞳的共鸣
-    description: 探索风起草原的高崖与湖畔，收集 2 枚散落的风神瞳以永久提升体力上限。
+  - id: side-wind-skyseeds
+    title: 灵种的共鸣
+    description: 探索风起草原的高崖与湖畔，收集 2 枚散落的灵种以永久提升体力上限。
     autoStart: false
     objectives:
-      - id: collect-oculi
+      - id: collect-skyseeds
         kind: collect
-        target: anemoculus
+        target: skyseed
         count: 2
-        text: 收集野外风神瞳
+        text: 收集野外灵种
     rewards:
       - kind: gold
         id: gold
@@ -367,7 +362,7 @@ quests:
   # ==================== 世界任务 (World Quests) ====================
   - id: world-windrise-elites
     title: 翡翠遗迹肃清
-    description: 风起草原古代遗迹与高崖聚集了大批遗迹巡逻兵与深渊法师，前往清剿 2 名强敌。
+    description: 风起草原古代遗迹与高崖聚集了大批遗迹巡逻兵与虚渊术士，前往清剿 2 名强敌。
     autoStart: false
     repeatable: true
     objectives:
@@ -375,7 +370,7 @@ quests:
         kind: defeat
         target: windrise-elite
         count: 2
-        text: 击败遗迹守卫/深渊法师/精英
+        text: 击败古迹哨卫/虚渊术士/精英
     rewards:
       - kind: gold
         id: gold
@@ -439,17 +434,17 @@ quests:
         amount: 780
 
   # ==================== 大陆远征链与团队周常 (Continental Expedition Chain & Raid Weekly) ====================
-  # Appended at the end so existing quest catalog indices stay stable. pkg/protocol caps ProfileUpdate.Quests at MaxQuests (24); data tests enforce the cap.
+  # Appended at the end so existing quest catalog indices stay stable. ProfileUpdate.Quests carries the first protocol.MaxQuests (24) quests; the rest ride the ExtTagQuestProgress extension field (pkg/protocol/quests_ext.go).
   - id: side-frost-expedition
     title: 龙脊雪原远征
-    description: 星谕使者·琴委托你深入龙脊雪原，击退深渊冰法师与霜晶遗迹重机，并带回 6 份星铁矿石加固圣殿结界。
+    description: 星谕使者·艾琳娜委托你深入龙脊雪原，击退虚渊霜术士与霜晶遗迹重机，并带回 6 份星铁矿石加固圣殿结界。
     autoStart: false
     objectives:
       - id: slay-frost-mage
         kind: defeat
         target: mob-frost-mage
         count: 1
-        text: 击败龙脊深渊冰法师
+        text: 击败龙脊虚渊霜术士
       - id: slay-frost-guard
         kind: defeat
         target: mob-frost-guard
@@ -472,7 +467,7 @@ quests:
         amount: 380
   - id: side-amber-sentinels
     title: 赤岩哨兵之谜
-    description: 远征第二站：琥珀峡谷的遗迹守卫与雷霆哨兵日夜巡逻，击败它们和琥珀深渊火法师，揭开赤岩古战场的秘密。
+    description: 远征第二站：琥珀峡谷的古迹哨卫与雷霆哨兵日夜巡逻，击败它们和琥珀虚渊炎术士，揭开赤岩古战场的秘密。
     autoStart: false
     requires: [side-frost-expedition]
     objectives:
@@ -480,7 +475,7 @@ quests:
         kind: defeat
         target: mob-amber-stalker1
         count: 1
-        text: 击败赤岩遗迹守卫
+        text: 击败赤岩古迹哨卫
       - id: slay-amber-stalker2
         kind: defeat
         target: mob-amber-stalker2
@@ -490,7 +485,7 @@ quests:
         kind: defeat
         target: mob-amber-mage
         count: 1
-        text: 击败琥珀深渊火法师
+        text: 击败琥珀虚渊炎术士
     rewards:
       - kind: gold
         id: gold
@@ -578,3 +573,799 @@ quests:
       - kind: xp
         id: xp
         amount: 1200
+
+  # ==================== 主线：以太裂变 (Main Story: The Sundered Aether, one prerequisite chain) ====================
+  - id: main-01-awakening
+    title: 晨曦的召唤
+    description: 圣殿结界在夜里震颤了三次。星谕使者·艾琳娜在任务大厅等你，她说以太正在从大陆深处裂开。
+    autoStart: true
+    objectives:
+      - id: talk-keeper
+        kind: talk
+        target: QuestKeeper
+        text: 与星谕使者·艾琳娜交谈
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 60
+      - kind: xp
+        id: xp
+        amount: 80
+  - id: main-02-rim-patrol
+    title: 结界外的骚动
+    description: 结界外缘的史莱姆被裂隙气息激怒，正撞击圣殿的边界。清理北侧与东侧的三处骚动，再向巡逻队长·莱茵复命。
+    requires: [main-01-awakening]
+    objectives:
+      - id: slay-rim-ne
+        kind: defeat
+        target: mob-starter-ne
+        count: 1
+        text: 平息北东侧的风史莱姆
+      - id: slay-rim-nw
+        kind: defeat
+        target: mob-starter-nw
+        count: 1
+        text: 平息北西侧的冰史莱姆
+      - id: slay-rim-e
+        kind: defeat
+        target: mob-starter-e
+        count: 1
+        text: 平息东侧的火史莱姆
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 90
+      - kind: item
+        id: health-potion
+        amount: 3
+      - kind: xp
+        id: xp
+        amount: 140
+  - id: main-03-windcliff
+    title: 高崖的风信
+    description: 莱茵在高崖方向看到了不该出现的光柱。登上风起高崖锚点，找到驻守前哨的巡林人·薇拉。
+    requires: [main-02-rim-patrol]
+    objectives:
+      - id: reach-windcliff
+        kind: reach
+        target: wp-windcliff
+        text: 抵达风起高崖锚点
+      - id: talk-ranger
+        kind: talk
+        target: PlainsRanger
+        text: 与草原巡林人·薇拉交谈
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 120
+      - kind: xp
+        id: xp
+        amount: 200
+  - id: main-04-ruin-echo
+    title: 遗迹的回声
+    description: 薇拉追踪到古代遗迹里的一名精英守卫，它的核心正吸取裂隙的以太。击败它，带回散落的以太碎片。
+    requires: [main-03-windcliff]
+    objectives:
+      - id: reach-ruins
+        kind: reach
+        target: wp-ruins
+        text: 抵达古代遗迹锚点
+      - id: slay-ruin-elite
+        kind: defeat
+        target: mob-elite-ruins
+        count: 1
+        text: 击败翡翠遗迹精英
+      - id: collect-ruin-shards
+        kind: collect
+        target: aether-shard
+        count: 5
+        text: 收集遗迹精英掉落的以太碎片
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 160
+      - kind: item
+        id: gem-emerald
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 300
+  - id: main-05-spire-whisper
+    title: 尖塔的低语
+    description: 碎片指向以太尖塔。尖塔的守卫已被裂隙侵蚀，进入副本将其平息，再向副本向导·伊斯特报告。
+    requires: [main-04-ruin-echo]
+    objectives:
+      - id: enter-spire-wing
+        kind: reach
+        target: spire-dungeon
+        text: 进入以太尖塔
+      - id: slay-spire-sentinel
+        kind: defeat
+        target: aether-sentinel
+        count: 1
+        text: 击败以太守卫
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 220
+      - kind: item
+        id: aether-shard
+        amount: 6
+      - kind: xp
+        id: xp
+        amount: 420
+  - id: main-06-frost-road
+    title: 霜之古道
+    description: 伊斯特从守卫的残骸里读出一个方向：西北的龙脊雪原。前往雪原方尖碑，找到霜境守望者·伯格。
+    requires: [main-05-spire-whisper]
+    objectives:
+      - id: reach-frost-statue
+        kind: reach
+        target: wp-dragonfrost-statue
+        text: 抵达龙脊雪原以太方尖碑
+      - id: talk-warden
+        kind: talk
+        target: FrostWarden
+        text: 与霜境守望者·伯格交谈
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 260
+      - kind: xp
+        id: xp
+        amount: 520
+  - id: main-07-frost-heart
+    title: 冰晶之心
+    description: 伯格的哨所被虚渊霜术士与遗迹重机包围。击退它们，并收集它们体内结晶的以太碎片。
+    requires: [main-06-frost-road]
+    objectives:
+      - id: slay-frost-mage
+        kind: defeat
+        target: mob-frost-mage
+        count: 1
+        text: 击败龙脊虚渊霜术士
+      - id: slay-frost-guard
+        kind: defeat
+        target: mob-frost-guard
+        count: 1
+        text: 击败霜晶遗迹重机
+      - id: collect-frost-shards
+        kind: collect
+        target: aether-shard
+        count: 8
+        text: 收集雪原魔物掉落的以太碎片
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 300
+      - kind: item
+        id: gem-sapphire
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 600
+  - id: main-08-frostspire
+    title: 霜塔的君主
+    description: 冰晶核心的共鸣来自霜塔圣殿。进入霜塔，击败冰霜君主，把它的寒印交给副本向导。
+    requires: [main-07-frost-heart]
+    objectives:
+      - id: slay-sovereign
+        kind: defeat
+        target: glacial-sovereign
+        count: 1
+        text: 击败冰霜君主
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 360
+      - kind: item
+        id: aether-shard
+        amount: 8
+      - kind: xp
+        id: xp
+        amount: 720
+  - id: main-09-amber-trail
+    title: 赤岩的足迹
+    description: 寒印上刻着琥珀峡谷的古文字。前往峡谷方尖碑，请考古学者·赛琳解读。
+    requires: [main-08-frostspire]
+    objectives:
+      - id: reach-amber-statue
+        kind: reach
+        target: wp-amber-statue
+        text: 抵达琥珀峡谷以太方尖碑
+      - id: talk-scholar
+        kind: talk
+        target: CanyonScholar
+        text: 与峡谷考古学者·赛琳交谈
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 380
+      - kind: xp
+        id: xp
+        amount: 780
+  - id: main-10-colossus-runes
+    title: 巨像符文
+    description: 赛琳需要古迹哨卫与炎术士身上的符文碎片来拼出铭文。击败峡谷里的三名守卫者。
+    requires: [main-09-amber-trail]
+    objectives:
+      - id: slay-amber-stalker1
+        kind: defeat
+        target: mob-amber-stalker1
+        count: 1
+        text: 击败赤岩古迹哨卫
+      - id: slay-amber-stalker2
+        kind: defeat
+        target: mob-amber-stalker2
+        count: 1
+        text: 击败丹霞雷霆哨兵
+      - id: slay-amber-mage
+        kind: defeat
+        target: mob-amber-mage
+        count: 1
+        text: 击败琥珀虚渊炎术士
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 420
+      - kind: item
+        id: gem-topaz
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 860
+  - id: main-11-tide-temple
+    title: 潮汐神庙
+    description: 铭文指向南方湖泽里沉没的神庙。前往翡翠神庙方尖碑，见神庙守护者·奈欧。
+    requires: [main-10-colossus-runes]
+    objectives:
+      - id: reach-wet-statue
+        kind: reach
+        target: wp-wetlands-statue
+        text: 抵达翡翠神庙以太方尖碑
+      - id: talk-templekeeper
+        kind: talk
+        target: TempleKeeper
+        text: 与湖泽神庙守护者·奈欧交谈
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 440
+      - kind: xp
+        id: xp
+        amount: 920
+  - id: main-12-sunken-seal
+    title: 沉没的封印
+    description: 神庙的封印被祭司与潮汐精英撕开。击败巡行者、祭司与精英，让奈欧重新落下封印。
+    requires: [main-11-tide-temple]
+    objectives:
+      - id: slay-wet-stalker
+        kind: defeat
+        target: mob-wet-stalker
+        count: 1
+        text: 击败湖畔遗迹巡行者
+      - id: slay-wet-mage
+        kind: defeat
+        target: mob-wet-mage
+        count: 1
+        text: 击败沉没神庙祭司
+      - id: slay-wet-elite
+        kind: defeat
+        target: mob-wet-elite
+        count: 1
+        text: 击败神庙潮汐精英
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 480
+      - kind: item
+        id: elixir-aegis
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 1000
+  - id: main-13-astral-judgment
+    title: 星陨的审判
+    description: 封印落下时，四处裂隙的以太同时涌向星陨圣殿。进入圣殿，战胜天穹裁决者。
+    requires: [main-12-sunken-seal]
+    objectives:
+      - id: slay-arbiter
+        kind: defeat
+        target: astral-arbiter
+        count: 1
+        text: 击败天穹裁决者
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 560
+      - kind: item
+        id: aether-shard
+        amount: 12
+      - kind: xp
+        id: xp
+        amount: 1200
+  - id: main-14-eclipse-end
+    title: 蚀星终焉
+    description: 裁决者倒下后露出了裂变的源头：深渊圣殿里的蚀星主宰。集结十人团队将其击败，回到星谕使者身边。
+    requires: [main-13-astral-judgment]
+    objectives:
+      - id: slay-eclipse
+        kind: defeat
+        target: eclipse-emperor
+        count: 1
+        text: 击败蚀星主宰·阿斯特拉
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 900
+      - kind: item
+        id: gem-diamond
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 1600
+
+  # ==================== 风起草原区域任务 (Windrise Plains regional quests) ====================
+  - id: side-ranger-supplies
+    title: 巡林人的补给
+    description: 薇拉的前哨缺少过冬的肉粮，高崖下的霜术士又在骚扰猎场。猎取兽肉，再赶走那名术士。
+    objectives:
+      - id: gather-plains-meat
+        kind: collect
+        target: wild-meat
+        count: 4
+        text: 在苍风猎场采集霜原兽肉
+      - id: slay-cliff-mage
+        kind: defeat
+        target: mob-mage-w1
+        count: 1
+        text: 击败虚渊霜术士
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 110
+      - kind: item
+        id: cooked-skewers
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 220
+  - id: side-windmill-updraft
+    title: 乘风而上
+    description: 巡逻队长想确认两处风场是否还稳定。依次飞入高崖风场与翡翠湖风场。
+    objectives:
+      - id: reach-wind-cliff
+        kind: reach
+        target: wind-cliff
+        text: 进入风起高崖风场
+      - id: reach-wind-lake
+        kind: reach
+        target: wind-lake
+        text: 进入翡翠湖风场
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 90
+      - kind: item
+        id: scroll-haste
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 180
+  - id: daily-herb-gather
+    title: 圣泉草药委托
+    description: 圣殿医疗所每天都需要新鲜的晨曦草。采集草药，并顺路查看古代遗迹风场。
+    repeatable: true
+    objectives:
+      - id: gather-herbs
+        kind: collect
+        target: sunleaf-herb
+        count: 6
+        text: 采集晨曦草
+      - id: reach-wind-ruins
+        kind: reach
+        target: wind-ruins
+        text: 查看古代遗迹风场
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 120
+      - kind: item
+        id: health-potion
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 170
+  - id: side-starlit-ridge
+    title: 星辉岭的秘宝
+    description: 星岭守卫看守着一只古老的宝箱。击败守卫，找到星辉岭秘宝的位置。
+    objectives:
+      - id: slay-ridge-guard
+        kind: defeat
+        target: mob-stalker-n1
+        count: 1
+        text: 击败星岭守卫
+      - id: reach-ridge-chest
+        kind: reach
+        target: chest-north-ridge
+        text: 找到星辉岭秘宝
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 150
+      - kind: item
+        id: gem-ruby
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 260
+
+  # ==================== 龙脊雪原区域任务 (Dragonfrost Peaks regional quests) ====================
+  - id: side-frost-scout
+    title: 送往雪原的信
+    description: 艾琳娜要把一封密信交给雪原的伯格。沿途查看雪原入口的宝箱是否被魔物翻动过。
+    objectives:
+      - id: reach-frost-gate
+        kind: reach
+        target: chest-frost-gate
+        text: 查看雪原入口宝箱
+      - id: deliver-letter
+        kind: talk
+        target: FrostWarden
+        text: 把密信交给霜境守望者·伯格
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 170
+      - kind: xp
+        id: xp
+        amount: 320
+  - id: daily-frost-hunt
+    title: 雪原狩猎令
+    description: 冰史莱姆在雪原上繁殖得太快，伯格每天都要人手去控制数量。
+    repeatable: true
+    objectives:
+      - id: slay-frost-slime1
+        kind: defeat
+        target: mob-frost-slime1
+        count: 1
+        text: 击败极寒冰史莱姆
+      - id: slay-frost-slime2
+        kind: defeat
+        target: mob-frost-slime2
+        count: 1
+        text: 击败雪原冰史莱姆
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 180
+      - kind: item
+        id: aether-shard
+        amount: 4
+      - kind: xp
+        id: xp
+        amount: 300
+  - id: side-frost-summit
+    title: 峰顶的回响
+    description: 寒霜峰顶传来钟声般的回响。登上峰顶锚点，再找到极寒峰顶的秘藏。
+    objectives:
+      - id: reach-frost-ridge
+        kind: reach
+        target: wp-frost-ridge
+        text: 抵达寒霜峰顶锚点
+      - id: reach-frost-summit-chest
+        kind: reach
+        target: chest-frost-summit
+        text: 找到极寒峰顶秘藏
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 240
+      - kind: item
+        id: elixir-fury
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 420
+  - id: side-frost-lantern
+    title: 冰谷灯油
+    description: 哨所的冰灯靠银鱼油点燃。钓起冰川银鱼，再去冰谷风场确认灯塔的方位。
+    objectives:
+      - id: gather-lantern-fish
+        kind: collect
+        target: frost-fish
+        count: 4
+        text: 钓起冰川银鱼
+      - id: reach-wind-dragonfrost
+        kind: reach
+        target: wind-dragonfrost
+        text: 进入龙脊冰谷风场
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 260
+      - kind: item
+        id: cooked-frostfish
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 480
+  - id: weekly-peak-vigil
+    title: 雪峰守夜
+    description: 每周霜龙守卫苏醒的时刻，伯格都会召集冒险者。讨伐霜龙，并压制雪原的遗迹重机。
+    repeatable: true
+    objectives:
+      - id: slay-frost-dragon
+        kind: defeat
+        target: worldboss-frost
+        count: 1
+        text: 讨伐龙脊霜龙守卫
+      - id: slay-frost-guards
+        kind: defeat
+        target: mob-frost-guard
+        count: 2
+        text: 击败霜晶遗迹重机
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 520
+      - kind: item
+        id: gem-sapphire
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 760
+
+  # ==================== 琥珀峡谷区域任务 (Amber Canyon regional quests) ====================
+  - id: side-amber-notes
+    title: 学者的笔记
+    description: 赛琳把一本野外笔记落在了晨曦港。把笔记带给她，并查看峡口石门的宝箱。
+    objectives:
+      - id: reach-amber-arch
+        kind: reach
+        target: chest-amber-arch
+        text: 查看琥珀石门宝箱
+      - id: deliver-notes
+        kind: talk
+        target: CanyonScholar
+        text: 把笔记交给峡谷考古学者·赛琳
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 260
+      - kind: xp
+        id: xp
+        amount: 460
+  - id: daily-amber-watch
+    title: 峡谷瞭望
+    description: 炽岩火史莱姆会在午后涌向古道。清理两只，再到绝壁风场瞭望峡谷。
+    repeatable: true
+    objectives:
+      - id: slay-amber-slimes
+        kind: defeat
+        target: mob-amber-slime1
+        count: 2
+        text: 击败炽岩火史莱姆
+      - id: reach-wind-amber
+        kind: reach
+        target: wind-amber
+        text: 登上琥珀绝壁风场
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 220
+      - kind: item
+        id: aether-shard
+        amount: 5
+      - kind: xp
+        id: xp
+        amount: 420
+  - id: side-amber-relics
+    title: 丹霞高台的遗物
+    description: 赛琳在古道尽头的高台上标出了一处遗物坑。沿赤岩古道前往丹霞高台。
+    objectives:
+      - id: reach-amber-mesa
+        kind: reach
+        target: wp-amber-mesa
+        text: 抵达赤岩古道锚点
+      - id: reach-mesa-chest
+        kind: reach
+        target: chest-amber-mesa
+        text: 找到丹霞高台宝箱
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 300
+      - kind: item
+        id: gem-topaz
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 560
+  - id: weekly-canyon-purge
+    title: 峡谷肃清
+    description: 古岩巨像每周都会重新凝聚。击败巨像与两名炎术士，让赛琳的考古队安全工作一周。
+    repeatable: true
+    objectives:
+      - id: slay-amber-colossus
+        kind: defeat
+        target: worldboss-amber
+        count: 1
+        text: 讨伐琥珀古岩巨像
+      - id: slay-amber-mages
+        kind: defeat
+        target: mob-amber-mage
+        count: 2
+        text: 击败琥珀虚渊炎术士
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 560
+      - kind: item
+        id: gem-amethyst
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 820
+  - id: side-amber-gate
+    title: 古战场的碎片
+    description: 赤岩古战场的宝箱旁散落着巨像的碎片。找到宝箱，并从峡谷魔物身上收集以太碎片。
+    objectives:
+      - id: reach-canyon-chest
+        kind: reach
+        target: chest-amber-canyon
+        text: 找到赤岩古战场宝箱
+      - id: collect-canyon-shards
+        kind: collect
+        target: aether-shard
+        count: 6
+        text: 收集峡谷魔物掉落的以太碎片
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 340
+      - kind: item
+        id: elixir-fury
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 640
+
+  # ==================== 翡翠湖泽区域任务 (Emerald Wetlands regional quests) ====================
+  - id: side-wet-herbalist
+    title: 神庙的药草
+    description: 奈欧需要晨曦草来调制驱潮药。采集草药，亲手交给神庙守护者。
+    objectives:
+      - id: gather-temple-herbs
+        kind: collect
+        target: sunleaf-herb
+        count: 4
+        text: 采集晨曦草
+      - id: deliver-herbs
+        kind: talk
+        target: TempleKeeper
+        text: 把草药交给湖泽神庙守护者·奈欧
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 300
+      - kind: item
+        id: potion-purify
+        amount: 2
+      - kind: xp
+        id: xp
+        amount: 580
+  - id: side-wet-isle
+    title: 湖心岛的灯
+    description: 湖心岛上的宝箱曾是渔民的信标。游到碧波湖心岛，确认信标还在。
+    objectives:
+      - id: reach-lake-isle
+        kind: reach
+        target: chest-lake-isle
+        text: 抵达碧波湖心岛宝箱
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 320
+      - kind: item
+        id: gem-emerald
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 600
+  - id: daily-wetland-patrol
+    title: 湖泽巡游
+    description: 雷史莱姆与遗迹巡行者每天都在栈桥附近游荡。巡游湖泽，把它们赶回水边。
+    repeatable: true
+    objectives:
+      - id: slay-wet-slimes
+        kind: defeat
+        target: mob-wet-slime1
+        count: 2
+        text: 击败泽地雷史莱姆
+      - id: slay-wet-stalker
+        kind: defeat
+        target: mob-wet-stalker
+        count: 1
+        text: 击败湖畔遗迹巡行者
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 260
+      - kind: item
+        id: aether-shard
+        amount: 6
+      - kind: xp
+        id: xp
+        amount: 520
+  - id: side-wet-lighthouse
+    title: 南岸灯塔
+    description: 南岸灯塔与翡翠木桥是湖泽的两处航标。沿湖岸走一遍，检查两处宝箱。
+    objectives:
+      - id: reach-south-cliff
+        kind: reach
+        target: chest-south-cliff
+        text: 抵达南岸灯塔
+      - id: reach-wetland-bridge
+        kind: reach
+        target: chest-wetland-bridge
+        text: 抵达翡翠木桥
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 360
+      - kind: item
+        id: elixir-aegis
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 700
+  - id: world-wetland-tide
+    title: 潮汐精英悬赏
+    description: 神庙潮汐精英每天都会在神庙台阶上重新聚形。奈欧为它的讨伐发出了悬赏。
+    repeatable: true
+    objectives:
+      - id: slay-tide-elite
+        kind: defeat
+        target: mob-wet-elite
+        count: 1
+        text: 讨伐神庙潮汐精英
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 420
+      - kind: item
+        id: aether-shard
+        amount: 8
+      - kind: xp
+        id: xp
+        amount: 780
+  - id: weekly-tide-warden
+    title: 潮汐守望
+    description: 每周的大潮会把神庙的封印推到极限。击败精英与祭司，并在神庙风场为奈欧点燃信号。
+    repeatable: true
+    objectives:
+      - id: slay-tide-elites
+        kind: defeat
+        target: mob-wet-elite
+        count: 2
+        text: 击败神庙潮汐精英
+      - id: slay-tide-priests
+        kind: defeat
+        target: mob-wet-mage
+        count: 2
+        text: 击败沉没神庙祭司
+      - id: reach-wind-temple
+        kind: reach
+        target: wind-temple
+        text: 进入沉没神庙风场
+    rewards:
+      - kind: gold
+        id: gold
+        amount: 640
+      - kind: item
+        id: gem-diamond
+        amount: 1
+      - kind: xp
+        id: xp
+        amount: 980

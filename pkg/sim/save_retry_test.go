@@ -51,7 +51,7 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 		t.Fatalf("PendingSaveRetries = %d after failed save, want 1", w.PendingSaveRetries())
 	}
 	ups := w.DrainProfileUpdates()
-	if up, ok := ups[peer]; !ok || !strings.Contains(up.LastNotice, "存档写入失败") {
+	if up, ok := ups[peer]; !ok || !strings.Contains(protocol.RenderNotice(up.LastNotice), "存档写入失败") {
 		t.Fatalf("expected save-failure notice, got %+v", ups[peer].LastNotice)
 	}
 	if _, _, _, alerts := hub.Snapshot(); len(alerts) != 0 {
@@ -60,9 +60,23 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 
 	// The queue retries on its own with exponential backoff (20, 40, 80, 80 ms ... of queue clock time), not on every tick or command.
 	// Checked before the World ticks: a tick may start a leaderboard refresh, whose store List flushes the queue regardless of backoff.
+	// FlushSaves wakes the background writer as it queues the join save, so one or two attempts may already have failed, depending on whether the writer or the flush got to the save first; the schedule continues from however many there were.
+	waitFor(t, "writer idle", func() bool { return queue.Stats().InFlight == 0 })
+	failed := int(queue.Stats().Failures)
+	if failed < 1 || failed > 2 {
+		t.Fatalf("%d failed attempts after FlushSaves, want 1 or 2", failed)
+	}
+	backoff := func(attempts int) time.Duration {
+		d := 20 * time.Millisecond
+		for i := 1; i < attempts && d < 80*time.Millisecond; i++ {
+			d *= 2
+		}
+		return min(d, 80*time.Millisecond)
+	}
 	callsBefore := st.calls()
-	for i, wait := range []time.Duration{20 * time.Millisecond, 40 * time.Millisecond, 80 * time.Millisecond, 80 * time.Millisecond} {
-		waitFor(t, "retry timer armed", func() bool { return clock.waiters() >= 1 })
+	for i := range 4 {
+		wait := backoff(failed + i)
+		waitFor(t, "retry timer armed", func() bool { return clock.armedFor(wait) })
 		clock.advance(wait - time.Millisecond)
 		if got := st.calls() - callsBefore; got != i {
 			t.Fatalf("retry %d ran before its %v backoff: %d Save calls", i+1, wait, got)
@@ -73,13 +87,13 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 	for range flushIntervalTicks {
 		w.Step()
 	}
-	if ups := w.DrainProfileUpdates(); strings.Contains(ups[peer].LastNotice, "存档写入失败") {
+	if ups := w.DrainProfileUpdates(); strings.Contains(protocol.RenderNotice(ups[peer].LastNotice), "存档写入失败") {
 		t.Fatal("save-failure notice must be sent once per outage, not on every retry")
 	}
 
 	// Once the store recovers the queue's next retry persists the profile, and the next flush interval clears the flag.
 	st.setSaveErr(nil)
-	waitFor(t, "retry timer armed", func() bool { return clock.waiters() >= 1 })
+	waitFor(t, "retry timer armed", func() bool { return clock.armedFor(80 * time.Millisecond) })
 	clock.advance(80 * time.Millisecond)
 	waitFor(t, "retry after recovery", func() bool { failing, _ := queue.Failing("重试玩家"); return !failing })
 	for range flushIntervalTicks {
@@ -309,10 +323,17 @@ func (c *fakeSaveClock) After(d time.Duration) <-chan time.Time {
 	return ch
 }
 
-func (c *fakeSaveClock) waiters() int {
+// armedFor reports whether a timer is due exactly d after the current fake time. Counting timers is not enough: a timer the queue's select abandoned when a wake arrived first stays registered, so a count could pass before the retry timer is armed and the test would then advance the clock past a timer that does not exist yet.
+func (c *fakeSaveClock) armedFor(d time.Duration) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.subs)
+	due := c.now.Add(d)
+	for _, s := range c.subs {
+		if s.at.Equal(due) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *fakeSaveClock) advance(d time.Duration) {

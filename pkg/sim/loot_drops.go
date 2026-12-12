@@ -224,7 +224,7 @@ func (w *World) pickupLootDrops(p *playerState, arg uint8) {
 	}
 	w.lootDrops = remaining
 	if pickedCount == 0 {
-		w.markProfileDirty(p.peerID, "附近没有可拾取的战利品")
+		w.markProfileDirty(p.peerID, protocol.Noticef("附近没有可拾取的战利品"))
 		return
 	}
 	w.applyProfileStats(p, false)

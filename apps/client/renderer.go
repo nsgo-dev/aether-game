@@ -134,6 +134,7 @@ type peerAnimState struct {
 	mountAnim      *toonchar.MountAnimator
 	mountPalette   *render3d.GPUSkinPalette
 	trail          *render3d.Trail
+	act            playerAnimTracker
 	prevX          float32
 	prevY          float32
 	prevZ          float32
@@ -246,6 +247,7 @@ type toonRenderer struct {
 	vrmWardrobe        *vrmWardrobeGPUMeshes
 	vrmWardrobeMats    map[uint64]*vrmWardrobeMatSet
 	sceneMode          sceneViewMode
+	landscape          *landscapeTextures // the downloaded terrain, building and foliage sheets on the GPU (landscape.go)
 	activePresetIdx    int
 	localEquipped      [protocol.EquipSlots]string
 	hasLocalEquipped   bool
@@ -295,35 +297,46 @@ type toonRenderer struct {
 	canopyMesh   *render3d.GPUMesh
 	slashMesh    *render3d.GPUMesh
 
-	// Kiln boss palettes share geometry between encounters.
-	kilnBosses [kilnBossCount]kilnBossGPU
+	// Kiln boss models (kilnBossModels), skinned to their boss rigs; nil while the world zone is downloading or when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the field sentinel model (world boss).
+	kilnBosses [kilnBossCount]*kilnBossGPU
+	// loadKilnBosses uploads the boss models not uploaded yet; setupKilnBosses sets it and syncZoneModels calls it again after a zone download.
+	loadKilnBosses func()
+	// bossInstances animates the one live boss of each model.
+	bossInstances [kilnBossCount]*kilnBossInstance
+	// anims turns snapshots into the animation states of players, bosses and monsters.
+	anims *animWorld
+	// Kiln-sculpted open-world enemy models by world.EnemyTypes id (enemy_models.go); a missing entry falls back to the procedural look of the monster's Kind.
+	enemyModels map[string]*enemyModelGPU
 
-	// CC0 textured world architecture, nature & Genshin-style anime slimes.
-	propCastle       *worldPropGPU
-	propCottage      *worldPropGPU
-	propTavern       *worldPropGPU
-	propWindmill     *worldPropGPU
-	propWell         *worldPropGPU
-	propPillar       *worldPropGPU
-	propArch         *worldPropGPU
-	propTorch        *worldPropGPU
-	propChest        *worldPropGPU
-	propTreeGreen    *worldPropGPU
-	propTreeSakura   *worldPropGPU
-	propBush         *worldPropGPU
-	mountModels      [6]*mountSkinnedGPU
-	petModels        *petModelsGPU
-	genshinSlimeMesh *render3d.GPUMesh
-	matSlimeHydro    *toonchar.EnvMaterial
-	matSlimeAnemo    *toonchar.EnvMaterial
-	matSlimeElectro  *toonchar.EnvMaterial
-	matSlimePyro     *toonchar.EnvMaterial
-	matSlimeCryo     *toonchar.EnvMaterial
+	// CC0 textured world architecture, nature & cel-shaded anime slimes.
+	propCastle     *worldPropGPU
+	propCottage    *worldPropGPU
+	propTavern     *worldPropGPU
+	propWindmill   *worldPropGPU
+	propWell       *worldPropGPU
+	propPillar     *worldPropGPU
+	propArch       *worldPropGPU
+	propTorch      *worldPropGPU
+	propChest      *worldPropGPU
+	propTreeGreen  *worldPropGPU
+	propTreeSakura *worldPropGPU
+	propBush       *worldPropGPU
+	mountModels    [len(mountVisualSpecs)]*mountSkinnedGPU
+	petModels      *petModelsGPU
+	toonSlimeMesh  *render3d.GPUMesh
+	matSlimeTide   *toonchar.EnvMaterial
+	matSlimeGale   *toonchar.EnvMaterial
+	matSlimeStorm  *toonchar.EnvMaterial
+	matSlimeEmber  *toonchar.EnvMaterial
+	matSlimeFrost  *toonchar.EnvMaterial
+
+	// biomeProps holds each biome's signature props by model name (biomePropSpecs in world_props.go).
+	biomeProps map[string]*worldPropGPU
 
 	lastViewProj math3d.Mat4
 	hasViewProj  bool
 
-	// Stylized Genshin environment & VFX materials (opaque, translucent alpha, additive glow).
+	// Stylized environment & VFX materials (opaque, translucent alpha, additive glow).
 	matMeadow      *toonchar.EnvMaterial
 	matBiomeGround *toonchar.EnvMaterial
 	matSandstone   *toonchar.EnvMaterial
@@ -357,6 +370,10 @@ type toonRenderer struct {
 	matArcaneFX    *toonchar.EnvMaterial
 	matGoldFX      *toonchar.EnvMaterial
 
+	// Per-frame scratch for the snapshot's ExtTagTelegraphs ground decals.
+	teleScratch  []protocol.Telegraph
+	decalScratch []groundDecal
+
 	envDraws               []toonchar.EnvDraw
 	charDraws              []toonchar.Draw
 	shadowCasters          []shadowCaster
@@ -373,7 +390,7 @@ type toonRenderer struct {
 	dungeonSkyColors       [3]core.Color
 	waypointY              []float32
 	chestY                 []float32
-	oculiY                 []float32
+	skyseedY               []float32
 	gatherNodeY            []float32
 	windCurrentY           []float32
 	townNPCY               []float32
@@ -386,11 +403,45 @@ type toonRenderer struct {
 	lastShadowFocusZ       float32
 	shadowTick             int
 	frames                 int
+
+	// dev is the device the renderer was set up on.
+	dev *gpu.Device
+	// camRig smooths and collides the third-person world camera (camera.go); camHub and camDungeon are the collision spaces it keeps clear of.
+	camRig     cameraRig
+	camHub     cameraWorld
+	camDungeon [3]cameraWorld
+	// stats describes the most recent drawn frame (frame_budget_test.go and the settings overlay read it).
+	stats frameStats
+}
+
+// frameStats records the CPU cost and the GPU draw calls of one frame.
+type frameStats struct {
+	// build is the CPU time from the start of draw until the draw lists are complete, before any render pass is encoded.
+	build time.Duration
+	draws drawCallCounts
+}
+
+// drawCallCounts is the number of draw calls a frame submits, by pass.
+type drawCallCounts struct {
+	shadow    int // shadow-map casters (only on frames that re-render the shadow map)
+	opaque    int
+	character int
+	sky       int
+	alpha     int
+	additive  int
+	particles int // instanced particle batches
+	trails    int
+	post      int // post stack and present passes
+}
+
+func (d drawCallCounts) total() int {
+	return d.shadow + d.opaque + d.character + d.sky + d.alpha + d.additive + d.particles + d.trails + d.post
 }
 
 func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string) error {
 	*r = toonRenderer{
 		cx:        cx,
+		dev:       dev,
 		peerAnims: make(map[netplay.PeerID]*peerAnimState),
 		startTime: time.Now(),
 	}
@@ -411,7 +462,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	depthFmt := gpu.FormatDepth32Float
 	// Soft contact shadows + 3x3 PCF directional shadows already ground cel-shaded
 	// objects; disabling full-screen depth SSAO and using 1-pass half-res Bloom
-	// cuts post-processing passes by >50% while preserving Genshin glow.
+	// cuts post-processing passes by >50% while preserving the stylized glow.
 	bloomCfg := render3d.BloomConfig{
 		Threshold:  0.84,
 		SoftKnee:   0.38,
@@ -459,8 +510,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	shadowOpts.Label = "aether.shadow"
 	shadowOpts.Resolution = 512
 	shadowOpts.PCFKernel = render3d.ShadowFilterPCF3x3
-	// Keep shadow casters bounded to nearby major structures/trees/bosses to avoid
-	// per-caster WriteBuffer MTLBuffer churn on macOS Metal (nsgo-dev/nsgo#3572).
+	// Keep shadow casters bounded to nearby major structures/trees/bosses to avoid per-caster WriteBuffer MTLBuffer churn on macOS Metal (https://github.com/nsgo-dev/nsgo/issues/3572).
 	shadowOpts.MaxCasters = 64
 	shadowOpts.Retained = true
 	shadowMap, err := render3d.NewDirectionalShadowMap(cx, dev, shadowOpts)
@@ -688,7 +738,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return err
 	}
 
-	// Luminous cool-periwinkle shadow + warm peach terminator ramp (signature Genshin look).
+	// Luminous cool-periwinkle shadow + warm peach terminator ramp (signature Aether look).
 	animeRampTex, err := render3d.UploadTexture(cx, dev,
 		toonchar.AnimeRampImage([3]float32{0.58, 0.60, 0.78}, [3]float32{0.96, 0.84, 0.80}),
 		render3d.TextureUpload{Label: "aether.anime.ramp", SRGB: true, Retained: true},
@@ -764,14 +814,15 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
-	ground, err := decodeArt("assets/landscape/ground.jpg")
-	if err != nil {
-		return err
-	}
+	// The landscape sheets download after the login screen appears; until then these textures hold placeholders that syncLandscape repaints.
+	r.landscape = newLandscapeTextures()
+	zoneLoader.request(zoneLandscape)
+	ground := r.landscape.sheets.ground
 	terrainAtlas, err := uploadSRGB("terrain.atlas", ground)
 	if err != nil {
 		return err
 	}
+	r.landscape.terrain = terrainAtlas
 	if r.matBiomeGround, err = makeEnv("env.biome.ground", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: terrainAtlas, ShadowColor: [3]float32{0.44, 0.62, 0.64}, FogStrength: 1, BiomeSplat: true,
 	}); err != nil {
@@ -891,7 +942,10 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
-	// Upload one mesh and one palette per asset, sharing both across boss variants.
+	if err := r.initEnemyModels(uploadMesh, makeEnv); err != nil {
+		return err
+	}
+	// Upload one mesh and one palette per field asset.
 	uploadPalette := func(file string) (*render3d.GPUMesh, *render3d.GPUTexture, error) {
 		mesh, img, err := paletteModel(file)
 		if err != nil {
@@ -905,10 +959,11 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return gm, tex, err
 	}
 	r.field = make(map[string]*worldPropGPU, len(fieldProps))
-	atlas, err := newLandscapeAtlas(ground)
+	atlas, err := newLandscapeAtlas(ground, r.landscape.sheets.craft)
 	if err != nil {
 		return err
 	}
+	r.landscape.atlas = atlas
 	for _, name := range districtProps {
 		m, pal, err := paletteModel(fieldFile(name))
 		if err != nil {
@@ -946,18 +1001,16 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return err
 	}
+	r.landscape.craft = craftTex
 	craftMat, err := makeEnv("architecture", toonchar.EnvMaterialDesc{BaseTexture: craftTex, BaseColor: [4]float32{1.03, 1.03, 1.03, 1}, ShadowColor: [3]float32{.56, .63, .76}, FogStrength: 1, CraftAtlas: true})
 	if err != nil {
 		return err
 	}
-	leaves, err := decodeArt("assets/landscape/leaf.png")
+	leafTex, err := uploadSRGB("leaves", r.landscape.sheets.leaf)
 	if err != nil {
 		return err
 	}
-	leafTex, err := uploadSRGB("leaves", leaves)
-	if err != nil {
-		return err
-	}
+	r.landscape.leaves = leafTex
 	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{.82, .87, .8, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .12, AlphaCutoff: .36, WindSway: .067, LeafAtlas: true})
 	if err != nil {
 		return err
@@ -1004,27 +1057,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	for _, name := range []string{"willow", "copse"} {
 		r.field[name].parts = append(r.field[name].parts, r.field["flower_cherry"].parts[0])
-	}
-	type bossAsset struct {
-		mesh *render3d.GPUMesh
-		tex  *render3d.GPUTexture
-	}
-	loaded := make(map[string]bossAsset)
-	for i, kb := range kilnBossModels {
-		asset, ok := loaded[kb.file]
-		if !ok {
-			asset.mesh, asset.tex, err = uploadPalette(kb.file)
-			if err != nil {
-				return err
-			}
-			loaded[kb.file] = asset
-		}
-		r.kilnBosses[i].mesh = asset.mesh
-		if r.kilnBosses[i].mat, err = makeEnv(fmt.Sprintf("env.boss.kiln.%d.%s", i, kb.file), toonchar.EnvMaterialDesc{
-			BaseTexture: asset.tex, BaseColor: kb.base, ShadowColor: kb.shadow, SpecStrength: .27, RimColor: kb.rim, RimPower: 2.2, FogStrength: .6,
-		}); err != nil {
-			return err
-		}
 	}
 	if r.matAvoid, err = makeEnv("env.tele.avoid", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 1}, BaseTexture: texAvoid, Emissive: 0.92, FogStrength: 0.4,
@@ -1084,6 +1116,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return err
 	}
 	r.setupMountModels(cx, dev, charPipe, defaults, animeRampTex)
+	r.setupKilnBosses(cx, dev, charPipe, defaults, animeRampTex)
 	r.setupPetModels(cx, envPipe, defaults, envRampTex)
 	if err := r.buildStaticProps(); err != nil {
 		return err
@@ -1099,11 +1132,13 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		frostCrystals: r.hubFrostCrystalAnchors,
 		windCurrentY:  r.windCurrentY,
 		waypointY:     r.waypointY,
-		oculiY:        r.oculiY,
+		skyseedY:      r.skyseedY,
 		chestY:        r.chestY,
 		gatherNodeY:   r.gatherNodeY,
 	})
 	r.particles = particleSys
+	// Camera collision bounds come from the unbaked props: baking merges props into region-sized meshes whose bounds would be far too loose.
+	r.buildCameraWorlds(cpuMeshes)
 	r.hubStaticProps = bakeStaticProps(cx, dev, r.hubStaticProps, cpuMeshes, "aether.hub.batch")
 	r.hubFountainProps = bakeStaticProps(cx, dev, r.hubFountainProps, cpuMeshes, "aether.fountain.batch")
 	for wing := range r.dungeonStaticProps {
@@ -1305,9 +1340,9 @@ func (r *toonRenderer) buildStaticProps() error {
 	for i, ch := range world.Chests {
 		r.chestY[i] = world.GroundHeight(r.terrain, ch.X, ch.Z)
 	}
-	r.oculiY = make([]float32, len(world.Oculi))
-	for i, oc := range world.Oculi {
-		r.oculiY[i] = world.GroundHeight(r.terrain, oc.X, oc.Z)
+	r.skyseedY = make([]float32, len(world.Skyseeds))
+	for i, oc := range world.Skyseeds {
+		r.skyseedY[i] = world.GroundHeight(r.terrain, oc.X, oc.Z)
 	}
 	r.gatherNodeY = make([]float32, len(world.GatherNodes))
 	for i, gn := range world.GatherNodes {
@@ -1387,13 +1422,13 @@ func (r *toonRenderer) getPeerAnim(dev *gpu.Device, peer netplay.PeerID) (*peerA
 
 func (r *toonRenderer) elementMaterial(elem uint8) *toonchar.EnvMaterial {
 	switch elem {
-	case protocol.ElementPyro:
+	case protocol.ElementEmber:
 		return r.matBossCast
-	case protocol.ElementCryo:
+	case protocol.ElementFrost:
 		return r.matCrystal
-	case protocol.ElementElectro:
+	case protocol.ElementStorm:
 		return r.matCurse
-	case protocol.ElementAnemo:
+	case protocol.ElementGale:
 		return r.matHealFX
 	default:
 		return r.matShield
@@ -1420,6 +1455,32 @@ func trsYMat4(x, y, z, yaw, sx, sy, sz float32) math3d.Mat4 {
 		0, sy, 0, 0,
 		sf * sz, 0, cf * sz, 0,
 		x, y, z, 1,
+	}
+}
+
+// appendTelegraphDecal queues the ground decal of one telegraph at ground height y: a translucent disc of the telegraph's radius in its shape's color, a ring that closes in on the edge as the impact nears, and for a donut the safe inner circle.
+func (r *toonRenderer) appendTelegraphDecal(d groundDecal, y float32) {
+	g := decalGeometryFor(d, y)
+	fill, rim := r.matAvoid, r.matBossGold
+	switch d.Shape {
+	case protocol.TelegraphStack:
+		fill = r.matStack
+	case protocol.TelegraphTankBuster:
+		rim = r.matAvoid
+	case protocol.TelegraphShockwave:
+		fill, rim = r.matBossP2, r.matBossP2
+	case protocol.TelegraphTargeted:
+		rim = r.matAvoid
+	}
+	if g.HasDisc {
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.discMesh, Material: fill, Transform: g.Disc, Blend: toonchar.EnvAlpha})
+	}
+	r.envDraws = append(r.envDraws,
+		toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: rim, Transform: g.Edge, Blend: toonchar.EnvAdditive},
+		toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: rim, Transform: g.Progress, Blend: toonchar.EnvAdditive},
+	)
+	if g.HasSafe {
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: r.matHealFX, Transform: g.Safe, Blend: toonchar.EnvAdditive})
 	}
 }
 
@@ -1461,15 +1522,39 @@ func (r *toonRenderer) addSoftShadow(x, y, z, radius float32) {
 	})
 }
 
-func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, oculiMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
+func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, skyseedMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) error {
 	if !r.ready() || r.skipDraw {
 		return nil
 	}
-	dev := frame.Device()
 	w, h := frame.Size()
 	if w <= 0 || h <= 0 {
 		return nil
 	}
+	sf, err := r.buildScene(frame.Device(), w, h, snap, localPeer, allyTarget, camYaw, camPitch, camDist, chestMask, waypointMask, skyseedMask, vfx, now, lobbyPreview, shakeAmt, bossFlash)
+	if err != nil {
+		return err
+	}
+	return r.encodeScene(frame, sf)
+}
+
+// sceneFrame is what buildScene hands to encodeScene: the camera, the lighting and the flags of the finished draw lists (r.envDraws, r.charDraws, r.shadowCasters, the trails and the particles).
+type sceneFrame struct {
+	rs            renderSettings
+	cam           *scene3d.Camera
+	focus         math3d.Vec3
+	zone, wing    uint8
+	wb            weatherBlend
+	atmo          toonchar.EnvSceneAtmosphere
+	charLight     render3d.ToonLight
+	hasTrails     bool
+	showParticles bool
+}
+
+// buildScene does all the CPU work of a frame: it places the camera, culls and fills the draw lists, animates the characters and steps the particles, uploading per-frame buffers to dev without recording any render pass. Its duration is r.stats.build.
+func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, skyseedMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) (sceneFrame, error) {
+	buildStart := time.Now()
+	rs := activeRenderSettings()
+	r.syncLandscape(dev)
 
 	dt := time.Second / 60
 	if !r.lastDrawAt.IsZero() {
@@ -1548,21 +1633,35 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if camPitch <= 0 {
 			camPitch = cameraPitch
 		}
-		if shakeAmt > 0.001 {
-			focus.X += float32(math.Sin(float64(elapsedSec*65))) * shakeAmt
-			focus.Y += float32(math.Cos(float64(elapsedSec*78))) * shakeAmt * 0.7
-		}
 	}
 
-	orbit := scene3d.NewOrbitController(focus, camDist)
-	orbit.SetAngles(camYaw, camPitch)
-	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(w)/float32(h), cameraNear, cameraFar)
-	orbit.Apply(cam)
+	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(w)/float32(h), cameraNear, min(float32(cameraFar), rs.ViewDistance))
+	if mode == sceneWorld && !lobbyPreview {
+		// Gameplay camera: zoom limits, terrain and prop collision, tighter in dungeons, critically damped follow (camera.go). The shake only moves the look-at point, so it can never push the eye into geometry.
+		cw, space := r.cameraWorldFor(snap.Zone, snap.EncounterIndex)
+		eye, look := r.camRig.step(focus, camYaw, camPitch, camDist, cw, space, float32(dt.Seconds()))
+		if shakeAmt > 0.001 {
+			look.X += float32(math.Sin(float64(elapsedSec*65))) * shakeAmt
+			look.Y += float32(math.Cos(float64(elapsedSec*78))) * shakeAmt * 0.7
+		}
+		cam.Pos = eye
+		cam.Rot = math3d.LookRotation(look.Sub(eye), math3d.Vec3Up())
+	} else {
+		r.camRig.reset()
+		orbit := scene3d.NewOrbitController(focus, camDist)
+		orbit.SetAngles(camYaw, camPitch)
+		orbit.Apply(cam)
+	}
 	r.lastViewProj = cam.ViewProj()
 	r.hasViewProj = true
 	frustum := extractFrustum(r.lastViewProj)
 	r.camera.WriteCamera(cam)
-	r.skyPipe.WriteCamera(cam)
+	// The sky panorama darkens with the time of day (weatherBlend.skyExposure, dayLighting).
+	skyU := render3d.NewSkyboxUniform(cam)
+	if r.hasWeather && r.weather.skyExposure > 0 {
+		skyU.Exposure = r.weather.skyExposure
+	}
+	r.skyPipe.Write(skyU)
 
 	r.envDraws = r.envDraws[:0]
 	r.charDraws = r.charDraws[:0]
@@ -1570,6 +1669,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	r.trailPipe.Reset()
 	hasTrails := false
 	animT := float32(snap.Tick) / float32(sim.DefaultTickRate)
+	if r.anims == nil {
+		r.anims = newAnimWorld()
+	}
+	r.anims.observe(&snap, elapsedSec)
 
 	isFrost := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 1
 	isAstral := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 2
@@ -1685,7 +1788,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 		}
 
-		// Floating luminous Anemo dandelion wind motes + overworld landmarks (skipped in clean vista/showcase modes).
+		// Floating luminous Gale dandelion wind motes + overworld landmarks (skipped in clean vista/showcase modes).
 		if !isCleanVista {
 			if focus.X*focus.X+focus.Z*focus.Z < 55.0*55.0 {
 				for i := range 12 {
@@ -1718,7 +1821,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				})
 			}
 
-			// Authoritative Anemo Wind Current Updrafts (culled beyond 75m or outside frustum).
+			// Authoritative Gale Updrafts (culled beyond 75m or outside frustum).
 			for wi, wc := range world.WindCurrents {
 				dx, dz := wc.X-focus.X, wc.Z-focus.Z
 				if dx*dx+dz*dz > 75.0*75.0 {
@@ -1821,7 +1924,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				})
 			}
 
-			// Sculpted Teleport Waypoints & Statues of The Seven across all 4 biomes.
+			// Sculpted Teleport Waypoints & Aether Obelisks across all 4 biomes.
 			for i, wp := range world.Waypoints {
 				dx, dz := wp.X-focus.X, wp.Z-focus.Z
 				if dx*dx+dz*dz > 175.0*175.0 {
@@ -1836,12 +1939,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				if unlocked {
 					orbMat = r.matCrystal
 				}
-				base, orbH := "waypoint", float32(3.15)
+				orbH := float32(3.15)
 				if wp.IsStatue {
-					base, orbH = "keeper", 4.95
+					orbH = 4.95
 				}
+				base, baseXf := waypointModel(wp, wy)
 				r.addSoftShadow(wp.X, wy, wp.Z, 1.25)
-				r.drawField(base, trsYMat4(wp.X, wy, wp.Z, 0, 1, 1, 1))
+				r.drawField(base, baseXf)
 				r.envDraws = append(r.envDraws,
 					toonchar.EnvDraw{
 						Mesh:      r.crystalMesh,
@@ -1866,16 +1970,16 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 			}
 
-			// 12 Collectible Floating Anemoculi (culled by squared distance & frustum).
-			for i, oc := range world.Oculi {
-				if oculiMask&(1<<uint(i)) != 0 {
+			// 12 Collectible Floating Skyseeds (culled by squared distance & frustum).
+			for i, oc := range world.Skyseeds {
+				if skyseedMask&(1<<uint(i)) != 0 {
 					continue
 				}
 				dx, dz := oc.X-focus.X, oc.Z-focus.Z
 				if dx*dx+dz*dz > 135.0*135.0 {
 					continue
 				}
-				oy := r.oculiY[i] + oc.Y + 0.25*float32(math.Sin(float64(elapsedSec*3.0+float32(i))))
+				oy := r.skyseedY[i] + oc.Y + 0.25*float32(math.Sin(float64(elapsedSec*3.0+float32(i))))
 				if !frustum.intersectsSphere(oc.X, oy, oc.Z, 1.5) {
 					continue
 				}
@@ -1901,7 +2005,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 				opened := chestMask&(1<<uint(i)) != 0
 				r.addSoftShadow(ch.X, cy, ch.Z, 0.95)
-				chestXf := trsYMat4(ch.X, cy, ch.Z, float32(i)*0.7, 1, 1, 1)
+				chestXf := chestPropXf(i, ch.X, cy, ch.Z)
 				r.envDraws = appendWorldPropDraws(r.envDraws, r.propChest, chestXf, true)
 				if !opened {
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -2039,8 +2143,23 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		r.drawAeloriaSunkenTempleArena(dev, snap, elapsedSec, dt, bossFlash)
 	}
 
-	// Translucent Boss floor mechanic rune telegraph (see stone flagstones right through it!).
-	if snap.Boss.TelegraphRadius > 0 && snap.Boss.TelegraphKind != protocol.TelegraphNone {
+	// Ground telegraph decals from the snapshot's ExtTagTelegraphs list (boss casts, explosive orbs, wild monster specials), drawn with the server's shape and radii. Servers that do not send the list fall back to the boss snapshot's single telegraph below.
+	r.decalScratch = r.decalScratch[:0]
+	if payload, ok := protocol.ExtGet(snap.Ext, protocol.ExtTagTelegraphs); ok {
+		if tgs, err := protocol.DecodeTelegraphs(r.teleScratch[:0], payload); err == nil {
+			r.teleScratch = tgs
+			r.decalScratch = telegraphDecals(r.decalScratch, tgs, snap.Players, snap.Tick, sim.DefaultTickRate)
+		}
+	}
+	if len(r.decalScratch) > 0 {
+		for _, d := range r.decalScratch {
+			y := float32(0)
+			if snap.Zone == protocol.ZoneHub {
+				y = world.GroundHeight(r.terrain, d.X, d.Z)
+			}
+			r.appendTelegraphDecal(d, y)
+		}
+	} else if snap.Boss.TelegraphRadius > 0 && snap.Boss.TelegraphKind != protocol.TelegraphNone {
 		teleMat := r.matAvoid
 		ringMat := r.matBossGold
 		switch snap.Boss.TelegraphKind {
@@ -2077,7 +2196,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	// Encounter Adds & Open-World Monsters (Kiln-sculpted Slimes, Ruin Stalkers, Abyss Mages, World Elites).
+	// Encounter Adds & Open-World Monsters (Kiln-sculpted Slimes, Ruin Stalkers, Void Casters, World Elites).
 	var localTargetID uint32 = sim.BossEntityID
 	for _, p := range snap.Players {
 		if p.PeerID == localPeer && p.TargetID != 0 {
@@ -2128,22 +2247,31 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 	}
 
-	for _, add := range snap.Adds {
+	// Monsters and the corpses still playing their death clip, each posed by the clip of its animation state.
+	for _, add := range r.anims.drawAdds {
 		if snap.Zone == protocol.ZoneHub {
 			dx, dz := add.X-focus.X, add.Z-focus.Z
 			if dx*dx+dz*dz > 135.0*135.0 || !frustum.intersectsSphere(add.X, add.Y+1.5, add.Z, 3.0) {
 				continue
 			}
 		}
+		mob := r.anims.mob(add.EntityID)
+		pose := math3d.Mat4Identity()
+		if mob != nil {
+			pose = mob.pose(elapsedSec).Matrix()
+		}
 		elemMat := r.elementMaterial(add.Element)
 		r.addSoftShadow(add.X, add.Y, add.Z, 0.90)
-		switch add.Kind {
-		case 1: // Glossy Genshin-style expressive anime Elemental Slime facing patrol/target yaw!
-			bounce := float32(math.Abs(math.Sin(float64(elapsedSec*4.2+float32(add.EntityID))))) * 0.44
-			squash := 1.0 + 0.14*float32(math.Cos(float64(elapsedSec*8.4+float32(add.EntityID))))
+		kind := add.Kind
+		if r.drawEnemyModel(snap.Zone, add, elapsedSec, elemMat, pose) {
+			kind = enemyDrawnKind
+		}
+		switch kind {
+		case enemyDrawnKind:
+		case 1: // Glossy expressive anime Elemental Slime facing patrol/target yaw; its slime clip hops and squashes it.
 			s := float32(1.42)
-			slimeMesh := r.genshinSlimeMesh
-			slimeMat := r.genshinSlimeMaterial(add.Element)
+			slimeMesh := r.toonSlimeMesh
+			slimeMat := r.toonSlimeMaterial(add.Element)
 			slimeYaw := add.Yaw
 			if slimeYaw == 0 {
 				slimeYaw = float32(math.Atan2(float64(focus.X-add.X), float64(focus.Z-add.Z)))
@@ -2152,7 +2280,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				toonchar.EnvDraw{
 					Mesh:      slimeMesh,
 					Material:  slimeMat,
-					Transform: trsYMat4(add.X, add.Y+bounce, add.Z, slimeYaw, s*squash, s/squash, s*squash),
+					Transform: trsYMat4(add.X, add.Y, add.Z, slimeYaw, s, s, s).Mul(pose),
 					Blend:     toonchar.EnvOpaque,
 				},
 				toonchar.EnvDraw{
@@ -2162,31 +2290,48 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-		case 2:
-			root := trsYMat4(add.X, add.Y, add.Z, add.Yaw, 1, 1, 1)
+		case 2: // Ruin Stalker golem rotated along authoritative AI yaw and posed by its brute clips.
+			root := trsYMat4(add.X, add.Y, add.Z, add.Yaw, 1, 1, 1).Mul(pose)
 			r.drawField("stalker", root)
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: elemMat, Transform: root.Mul(translateScaleMat4(0, 1.31, .51, .16, .16, 1)), Blend: toonchar.EnvAdditive})
-		case 3:
-			hover := add.Y + .4 + .18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
-			r.drawField("oracle", trsYMat4(add.X, hover, add.Z, add.Yaw, 1, 1, 1))
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: elemMat, Transform: groundRingMat4(add.X, hover+.75, add.Z, .95, elapsedSec*2.2), Blend: toonchar.EnvAdditive})
-		case 4:
-			if kb := r.kilnBoss(worldBossKilnModel(add)); kb != nil {
-				r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: kb.mesh, Material: kb.mat, Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 1, 1, 1), Blend: toonchar.EnvOpaque})
-			} else {
-				r.drawField("sentinel", trsYMat4(add.X, add.Y, add.Z, add.Yaw, 1.46, 1.46, 1.46))
+		case 3: // Void Caster; the caster clip lifts it 0.35 m and bobs it.
+			body := trsYMat4(add.X, add.Y+0.05, add.Z, add.Yaw, 1, 1, 1).Mul(pose)
+			r.drawField("oracle", body)
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: elemMat, Transform: groundRingMat4(add.X, add.Y+1.15, add.Z, .95, elapsedSec*2.2), Blend: toonchar.EnvAdditive})
+		case 4: // World Boss or field elite
+			// World Bosses use their own skinned Kiln model driven by the boss clips; field elites (and a World Boss whose model failed to load) draw the field sentinel posed by the brute clips.
+			bossIdx := worldBossKilnModel(add)
+			bossState, bossSec := toonchar.BossAnimIdle, elapsedSec
+			if mob != nil {
+				bossState, bossSec = mob.bossState, mob.bossSince
 			}
+			if r.drawKilnBoss(dev, bossIdx, add.X, add.Y, add.Z, add.Yaw, bossState, bossSec, dt, add.AIState == protocol.MobAIEnrage) {
+				if add.HP > 0 {
+					ringY := add.Y + kilnBossModels[bossIdx].height + 0.35
+					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+						Mesh:      r.thinRingMesh,
+						Material:  r.matBossGold,
+						Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: ringY, Z: add.Z}).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1})),
+						Blend:     toonchar.EnvAdditive,
+					})
+				}
+				break
+			}
+			r.drawField("sentinel", trsYMat4(add.X, add.Y, add.Z, add.Yaw, 1.46, 1.46, 1.46).Mul(pose))
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: r.matBossGold, Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 3.25, Z: add.Z}).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1})), Blend: toonchar.EnvAdditive})
-		default:
-			hover := add.Y + 1.45 + .18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
+		default: // Frost Crystal dungeon add (a star core in the astral wings); the caster clip floats it, and it spins in place.
 			model := "frostheart"
 			if snap.EncounterIndex == 2 || snap.EncounterIndex == 5 {
 				model = "starcore"
 			}
-			r.drawField(model, trsYMat4(add.X, hover, add.Z, elapsedSec*1.5, 1, 1, 1))
+			r.drawField(model, math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 1.1, Z: add.Z}).Mul(pose).Mul(math3d.RotateY(elapsedSec*1.5)))
 		}
-		// Monster AI Telegraph / Enrage Visual Feedback Rings!
-		if add.AIState == protocol.MobAICast {
+		if add.HP <= 0 {
+			// A corpse has no telegraph or target ring.
+			continue
+		}
+		// Monster AI Telegraph / Enrage Visual Feedback Rings! A monster whose cast is in the telegraph list already has its exact ground decal; the growing ring only stands in for servers that do not send the list.
+		if add.AIState == protocol.MobAICast && !hasDecalFor(r.decalScratch, add.EntityID) {
 			castR := float32(1.4 + 2.4*add.CastProgress)
 			r.envDraws = append(r.envDraws,
 				toonchar.EnvDraw{
@@ -2246,7 +2391,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 		animState, err := r.getPeerAnim(dev, p.PeerID)
 		if err != nil {
-			return err
+			return sceneFrame{}, err
 		}
 
 		// p is a snapshot copy. Keep authoritative movement and targeting unchanged.
@@ -2296,6 +2441,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			Time:      elapsedSec,
 			MountPose: mountPose,
 		}
+		// The animation state (combo strike, cast or channel, flinch, emote, glide, dash, mount) comes from this player's snapshot, its emote trailer entry and the combat events that hit it.
+		emote, hasEmote := protocol.EmoteOf(snap.Ext, uint32(p.PeerID))
+		charState, charStateSec := animState.act.observe(&p, emote, hasEmote, r.anims.peerHit(p.PeerID), speed, airborne, elapsedSec)
+		animInput = playerAnimState(animInput, charState, charStateSec, emote.Emote)
 		if snap.Zone == protocol.ZoneHub && !airborne && !swimming && !flying && mountPose == toonchar.MountPoseNone {
 			sn, cs := math.Sincos(float64(p.Yaw))
 			dx, dz := .36*float32(sn), .36*float32(cs)
@@ -2322,7 +2471,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 			joints, _, _ := animState.animator.Evaluate(animInput, worldMat, dt)
 			if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-				return err
+				return sceneFrame{}, err
 			}
 			avMat := r.customAvatarMat
 			if p.Flags&protocol.PlayerFlagShielded != 0 {
@@ -2529,7 +2678,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-			// 12-particle radial elemental burst for crisp Genshin impact feedback.
+			// 12-particle radial elemental burst for crisp hit-impact feedback.
 			for k := range 12 {
 				ang := float64(k)*(2*math.Pi/12.0) + float64(fx.ev.ID)*0.37
 				rad := 0.45 + u*2.85*(0.75+0.25*float32(k%3))
@@ -2642,7 +2791,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.particles.StepAndUploadPedestalOnly(dev, dt, heroPos, localPeer, camBasis.Right, camBasis.Up, r.vfxOff)
 		} else {
 			if !hideWorldParticles {
-				r.particles.UpdateWorldMasks(waypointMask, oculiMask, chestMask)
+				r.particles.UpdateWorldMasks(waypointMask, skyseedMask, chestMask)
 				r.particles.UpdateGatherMask(r.gatherMask)
 				r.particles.UpdateBossAndTelegraph(snap.Zone, snap.EncounterIndex, snap.Boss)
 				r.particles.UpdateAdds(snap.Adds, focus)
@@ -2653,7 +2802,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			r.particles.cullFrustum = nil
 		}
 	}
-	flash := wb.stormFlash
+	flash := wb.stormFlash * rs.FlashIntensity
 	addFlash3 := func(c [3]float32, amt float32) [3]float32 {
 		return [3]float32{
 			min(float32(1.4), c[0]+amt*0.72),
@@ -2705,11 +2854,41 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		},
 	}
 
-	if err := r.postStack.Resize(dev, uint32(w), uint32(h)); err != nil {
+	// The draw lists are complete: everything after this only encodes them into render passes.
+	r.stats = frameStats{build: time.Since(buildStart)}
+	return sceneFrame{
+		rs:            rs,
+		cam:           cam,
+		focus:         focus,
+		zone:          snap.Zone,
+		wing:          snap.EncounterIndex,
+		wb:            wb,
+		atmo:          atmo,
+		charLight:     charLight,
+		hasTrails:     hasTrails,
+		showParticles: showParticles,
+	}, nil
+}
+
+// encodeScene records the shadow, scene, post and present passes of the draw lists buildScene filled, submits the frame and fills r.stats.draws.
+func (r *toonRenderer) encodeScene(frame *gpu.Frame, sf sceneFrame) error {
+	dev := frame.Device()
+	w, h := frame.Size()
+	rs, cam, focus, wb, atmo, charLight, hasTrails, showParticles := sf.rs, sf.cam, sf.focus, sf.wb, sf.atmo, sf.charLight, sf.hasTrails, sf.showParticles
+	sunDir := wb.sunDir
+
+	// Player graphics settings (ui_config_settings.go): bloom/SSAO stages and the render scale. A scaled scene only renders when the FXAA present pass upsamples it to the window; the direct swapchain path keeps full size.
+	_ = r.postStack.SetBloom(rs.Bloom, render3d.BloomConfig{})
+	_ = r.postStack.SetSSAO(rs.SSAO, render3d.SSAOConfig{})
+	sw, sh := w, h
+	if r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid() {
+		sw, sh = scaledRenderSize(w, h, rs.RenderScale)
+	}
+	if err := r.postStack.Resize(dev, uint32(sw), uint32(sh)); err != nil {
 		return err
 	}
 	if r.fxaaTarget != nil {
-		if _, err := r.fxaaTarget.Resize(dev, uint32(w), uint32(h)); err != nil {
+		if _, err := r.fxaaTarget.Resize(dev, uint32(sw), uint32(sh)); err != nil {
 			return err
 		}
 	}
@@ -2728,9 +2907,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	// on macOS Metal (https://github.com/nsgo-dev/nsgo/issues/3572).
 	r.shadowTick++
 	movedDistSq := (focus.X-r.lastShadowFocusX)*(focus.X-r.lastShadowFocusX) + (focus.Z-r.lastShadowFocusZ)*(focus.Z-r.lastShadowFocusZ)
-	needShadowPass := !r.shadowValid || r.lastShadowZone != snap.Zone || (snap.Zone == protocol.ZoneDungeon && r.lastShadowWing != snap.EncounterIndex) || r.prevShadOff != r.shadowsOff || (!r.shadowsOff && movedDistSq > 4.0)
+	needShadowPass := !r.shadowValid || r.lastShadowZone != sf.zone || (sf.zone == protocol.ZoneDungeon && r.lastShadowWing != sf.wing) || r.prevShadOff != r.shadowsOff || (!r.shadowsOff && movedDistSq > 4.0)
 	if !needShadowPass && !r.shadowsOff {
-		if snap.Zone == protocol.ZoneDungeon {
+		if sf.zone == protocol.ZoneDungeon {
 			needShadowPass = r.shadowTick%2 == 0
 		} else if movedDistSq > 0.12 && r.shadowTick%2 == 0 {
 			needShadowPass = true
@@ -2759,12 +2938,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			for _, sc := range r.shadowCasters {
 				r.shadowMap.DrawCaster(shadowPass, sc.mesh, sc.transform)
 			}
+			r.stats.draws.shadow = len(r.shadowCasters)
 		}
 		shadowPass.End()
 		r.shadowValid = true
 		r.prevShadOff = r.shadowsOff
-		r.lastShadowZone = snap.Zone
-		r.lastShadowWing = snap.EncounterIndex
+		r.lastShadowZone = sf.zone
+		r.lastShadowWing = sf.wing
 		r.lastShadowFocusX = focus.X
 		r.lastShadowFocusZ = focus.Z
 	}
@@ -2777,8 +2957,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	if activeSky == 0 {
 		activeSky = skyColor
 	}
-	if snap.Zone == protocol.ZoneDungeon {
-		wing := int(snap.EncounterIndex) % len(r.dungeonSkyColors)
+	if sf.zone == protocol.ZoneDungeon {
+		wing := int(sf.wing) % len(r.dungeonSkyColors)
 		if r.dungeonSkyColors[wing] != 0 {
 			activeSky = r.dungeonSkyColors[wing]
 		}
@@ -2795,7 +2975,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		pass.End()
 		return err
 	}
-	// 3. Weather-graded Makoto Shinkai / Mondstadt cloud skybox at far depth 1.0.
+	// 3. Weather-graded painterly Windrise cloud skybox at far depth 1.0.
 	activeSkyGroup := r.skyGroup
 	if int(wb.activeSkyKind) < len(r.skyGroups) && r.skyGroups[wb.activeSkyKind] != nil {
 		activeSkyGroup = r.skyGroups[wb.activeSkyKind]
@@ -2824,7 +3004,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 	pass.End()
 
-	if r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid() {
+	useFXAA := r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid()
+	r.stats.draws = sceneDrawCalls(r.envDraws, len(r.charDraws), r.stats.draws.shadow, !r.vfxOff, hasTrails, showParticles, r.particles, rs, useFXAA)
+
+	if useFXAA {
 		if err := r.postStack.ApplyScene(dev, frame, r.fxaaTarget.Texture()); err != nil {
 			return err
 		}
@@ -2849,6 +3032,54 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	frame.Submit()
 	r.frames++
 	return nil
+}
+
+// countEnvDraws is the number of draws toonchar.EnvRenderer.Draw issues for blend mode: one per entry of that mode with a valid mesh and material.
+func countEnvDraws(draws []toonchar.EnvDraw, mode toonchar.EnvBlendMode) int {
+	n := 0
+	for i := range draws {
+		d := &draws[i]
+		if d.Blend == mode && d.Mesh != nil && d.Mesh.Valid() && d.Material != nil && d.Material.Valid() {
+			n++
+		}
+	}
+	return n
+}
+
+// sceneDrawCalls counts the draw calls of one frame from its finished draw lists: the shadow casters drawn this frame, the environment draws per blend pass (the additive pass only with VFX on), the character draws, the skybox, the instanced particle batches, the ribbon trails, and one full-screen draw per post stage (composite, bloom, SSAO, FXAA present). A post stage that issues several internal passes is still counted once, so the figure is a lower bound.
+func sceneDrawCalls(env []toonchar.EnvDraw, chars, shadow int, vfx, trails, showParticles bool, ps *particleSystem3D, rs renderSettings, fxaa bool) drawCallCounts {
+	d := drawCallCounts{
+		shadow:    shadow,
+		opaque:    countEnvDraws(env, toonchar.EnvOpaque),
+		character: chars,
+		sky:       1,
+		alpha:     countEnvDraws(env, toonchar.EnvAlpha),
+		post:      1,
+	}
+	if vfx {
+		d.additive = countEnvDraws(env, toonchar.EnvAdditive)
+		if trails {
+			d.trails = 1
+		}
+	}
+	if showParticles && ps != nil {
+		if ps.alphaCount > 0 {
+			d.particles++
+		}
+		if vfx && ps.addCount > 0 {
+			d.particles++
+		}
+	}
+	if rs.Bloom {
+		d.post++
+	}
+	if rs.SSAO {
+		d.post++
+	}
+	if fxaa {
+		d.post++
+	}
+	return d
 }
 
 func unitSphereMesh(stacks, slices int) render3d.Mesh {

@@ -3,9 +3,15 @@
 package progression
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -218,6 +224,336 @@ func TestSQLDialectPostgresRebindAndDSN(t *testing.T) {
 	_, err := OpenStore("postgres://user:pass@localhost:5432/aether?sslmode=disable")
 	if err == nil || !strings.Contains(err.Error(), "postgres driver not registered") {
 		t.Fatalf("expected clear postgres driver hint error, got %v", err)
+	}
+}
+
+// openAtSchemaVersion creates a SQLite database at path holding exactly the registered migrations up to version v, as a binary of that schema version would have left it.
+func openAtSchemaVersion(t *testing.T, path string, v int) *SQLStore {
+	t.Helper()
+	db, err := sql.Open("sqlite", sqliteFileDSN(path))
+	if err != nil {
+		t.Fatalf("open %s: %v", path, err)
+	}
+	s := &SQLStore{db: db, dialect: DialectSQLite, ownsDB: true}
+	ctx := context.Background()
+	if err := s.ensureMigrationsTable(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.migrateTo(ctx, v); err != nil {
+		t.Fatalf("migrate to %d: %v", v, err)
+	}
+	if got, err := s.SchemaVersion(ctx); err != nil || got != v {
+		t.Fatalf("schema version = %d, %v; want %d", got, err, v)
+	}
+	return s
+}
+
+// A database created by every past schema version, holding representative rows for the tables that version had, opens with the current binary, migrates to the latest version and keeps its data.
+func TestSQLiteStoreMigratesEveryPastSchemaVersion(t *testing.T) {
+	migs := Migrations()
+	if len(migs) == 0 || migs[len(migs)-1].Version != LatestSchemaVersion() {
+		t.Fatalf("registry out of order: %+v", migs)
+	}
+	for i := 1; i < len(migs); i++ {
+		if migs[i].Version <= migs[i-1].Version {
+			t.Fatalf("migrations not strictly ordered at %d", migs[i].Version)
+		}
+	}
+	created := time.Unix(1_750_000_000, 0).UTC()
+	for _, m := range migs {
+		v := m.Version
+		t.Run(fmt.Sprintf("v%d", v), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "aether.db")
+			old := openAtSchemaVersion(t, path, v)
+			payload, _ := json.Marshal(ProfileSnapshot{Name: "Hero", Level: 7, Gold: 1234})
+			if _, err := old.db.Exec(`INSERT INTO characters (name, class_idx, gender, level, updated_at, payload) VALUES (?, ?, ?, ?, ?, ?)`, "hero", 1, 0, 7, created.UnixNano(), string(payload)); err != nil {
+				t.Fatalf("insert character: %v", err)
+			}
+			if v >= 20 {
+				if err := old.CreateAccount(Account{Name: "alice", PasswordHash: "$2a$10$hash", CreatedAt: created}); err != nil {
+					t.Fatal(err)
+				}
+				if err := old.BindCharacter("alice", "Hero", created); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if v >= 21 {
+				if err := old.SaveSanction(Sanction{Target: "Spammer", Kind: 1, Reason: "spam", CreatedAt: created}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if v >= 30 {
+				if err := old.SaveGuild(GuildRecord{Name: "长风", Tag: "CF", Level: 2}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if v >= 31 {
+				if err := old.SaveAuctionLetter(AuctionLetter{ID: 9, Recipient: "Hero", Mail: MailRecord{Subject: "sold", Gold: 50}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if v >= 32 {
+				if err := old.SaveSocialPending(SocialPending{Kind: SocialPendingInbox, Target: "hero", Payload: json.RawMessage(`[]`), CreatedAt: 4}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if v >= 34 {
+				if err := old.TrashCharacter(DeletedCharacter{Name: "Old", Account: "alice", DeletedAt: created, HasSave: true, Snapshot: ProfileSnapshot{Name: "Old", Level: 3}}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if v >= 35 {
+				if _, err := old.AppendAudit(AuditEntry{Action: "ban", Target: "Spammer", CreatedAt: created}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := old.Close(); err != nil {
+				t.Fatal(err)
+			}
+
+			cur, err := OpenSQLiteStore(path)
+			if err != nil {
+				t.Fatalf("current binary cannot open a v%d database: %v", v, err)
+			}
+			defer cur.Close()
+			if got, err := cur.SchemaVersion(context.Background()); err != nil || got != LatestSchemaVersion() {
+				t.Fatalf("migrated schema version = %d, %v; want %d", got, err, LatestSchemaVersion())
+			}
+			snap, ok, err := cur.Load("Hero")
+			if err != nil || !ok || snap.Level != 7 || snap.Gold != 1234 {
+				t.Fatalf("character after migration = %+v ok=%v err=%v", snap, ok, err)
+			}
+			if v < 20 {
+				return
+			}
+			acct, ok, err := cur.LoadAccount("alice")
+			if err != nil || !ok || acct.TokenGen != 0 || len(acct.Characters) != 1 || acct.Characters[0] != "hero" {
+				t.Fatalf("account after migration = %+v ok=%v err=%v", acct, ok, err)
+			}
+			if gen, err := cur.ChangePasswordHash("alice", "$2a$10$new"); err != nil || gen != 1 {
+				t.Fatalf("password change on a migrated account = %d, %v", gen, err)
+			}
+			if v >= 21 {
+				if list, err := cur.ListSanctions(); err != nil || len(list) != 1 || list[0].Target != "Spammer" {
+					t.Fatalf("sanctions after migration = %+v, %v", list, err)
+				}
+			}
+			if v >= 30 {
+				if gs, err := cur.ListGuilds(); err != nil || len(gs) != 1 || gs[0].Tag != "CF" {
+					t.Fatalf("guilds after migration = %+v, %v", gs, err)
+				}
+			}
+			if v >= 31 {
+				if ls, err := cur.ListAuctionLetters(); err != nil || len(ls) != 1 || ls[0].Mail.Gold != 50 {
+					t.Fatalf("letters after migration = %+v, %v", ls, err)
+				}
+			}
+			if v >= 32 {
+				if ps, err := cur.ListSocialPending(); err != nil || len(ps) != 1 {
+					t.Fatalf("pending after migration = %+v, %v", ps, err)
+				}
+			}
+			if v >= 34 {
+				if d, ok, err := cur.TrashedCharacter("old"); err != nil || !ok || d.Snapshot.Level != 3 {
+					t.Fatalf("deleted character after migration = %+v ok=%v err=%v", d, ok, err)
+				}
+			}
+			if v >= 35 {
+				if es, total, err := cur.ListAudit(0, 10); err != nil || total != 1 || es[0].Action != "ban" {
+					t.Fatalf("audit after migration = %+v total=%d err=%v", es, total, err)
+				}
+			}
+		})
+	}
+}
+
+// A database written by a newer binary (a schema version this one does not know) is refused at startup instead of being used with a schema the code does not understand.
+func TestSQLiteStoreRefusesNewerSchema(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "aether.db")
+	s, err := OpenSQLiteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)`, LatestSchemaVersion()+1, time.Now().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	_ = s.Close()
+	if _, err := OpenSQLiteStore(path); !errors.Is(err, ErrSchemaTooNew) {
+		t.Fatalf("a newer database must be refused with ErrSchemaTooNew, got %v", err)
+	}
+}
+
+func TestRegisterMigrationRejectsDuplicatesAndBadInput(t *testing.T) {
+	before := len(Migrations())
+	for name, fn := range map[string]func(){
+		"duplicate":     func() { RegisterMigration(1, "again", "SELECT 1") },
+		"zero":          func() { RegisterMigration(0, "zero", "SELECT 1") },
+		"no name":       func() { RegisterMigration(10_000, " ", "SELECT 1") },
+		"no statements": func() { RegisterMigration(10_001, "empty") },
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: RegisterMigration must panic", name)
+				}
+			}()
+			fn()
+		}()
+	}
+	if after := len(Migrations()); after != before {
+		t.Fatalf("a refused registration changed the registry: %d -> %d", before, after)
+	}
+}
+
+// A backup taken while other goroutines keep saving characters is a consistent database: it opens as a fresh store, every character decodes, characters nobody touched match exactly, and the busy ones hold one of the values that was written.
+func TestSQLiteBackupUnderWriteLoad(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenSQLiteStore(filepath.Join(dir, "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	for i := range 20 {
+		if err := store.Save(ProfileSnapshot{Name: fmt.Sprintf("Stable%02d", i), Level: 10 + i, Gold: 100 * i}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for w := range 4 {
+		wg.Go(func() {
+			for n := 1; ; n++ {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := store.Save(ProfileSnapshot{Name: fmt.Sprintf("Busy%d", w), Level: n, Gold: n * 7}); err != nil {
+					t.Errorf("save under load: %v", err)
+					return
+				}
+			}
+		})
+	}
+	time.Sleep(20 * time.Millisecond)
+	path, err := store.BackupToDir(context.Background(), filepath.Join(dir, "backups"), 2, time.Now())
+	close(stop)
+	wg.Wait()
+	if err != nil {
+		t.Fatalf("backup under load: %v", err)
+	}
+
+	restored, err := OpenSQLiteStore(path)
+	if err != nil {
+		t.Fatalf("open backup: %v", err)
+	}
+	defer restored.Close()
+	all, err := restored.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) < 20 {
+		t.Fatalf("backup lost characters: %d", len(all))
+	}
+	for i := range 20 {
+		want, _, _ := store.Load(fmt.Sprintf("Stable%02d", i))
+		got, ok, err := restored.Load(fmt.Sprintf("Stable%02d", i))
+		if err != nil || !ok || got.Level != want.Level || got.Gold != want.Gold {
+			t.Fatalf("Stable%02d in backup = %+v ok=%v err=%v, want %+v", i, got, ok, err, want)
+		}
+	}
+	for w := range 4 {
+		got, ok, err := restored.Load(fmt.Sprintf("Busy%d", w))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ok && got.Gold != got.Level*7 {
+			t.Fatalf("Busy%d in backup is torn: %+v", w, got)
+		}
+	}
+	// ReadBackupCharacter reads one character without migrating or writing the file.
+	got, ok, err := ReadBackupCharacter(context.Background(), path, "stable03")
+	if err != nil || !ok || got.Level != 13 {
+		t.Fatalf("ReadBackupCharacter = %+v ok=%v err=%v", got, ok, err)
+	}
+}
+
+func TestBackupToDirKeepsTheNewestN(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenSQLiteStore(filepath.Join(dir, "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	backups := filepath.Join(dir, "backups")
+	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	var paths []string
+	for i := range 5 {
+		p, err := store.BackupToDir(context.Background(), backups, 3, base.Add(time.Duration(i)*time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		paths = append(paths, filepath.Base(p))
+	}
+	list, err := ListBackups(backups)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 3 || list[0].Name != paths[2] || list[2].Name != paths[4] {
+		t.Fatalf("kept backups = %+v, want the newest three of %v", list, paths)
+	}
+	if err := store.BackupTo(context.Background(), filepath.Join(backups, paths[4])); err == nil {
+		t.Fatal("BackupTo must not overwrite an existing backup")
+	}
+	if IsBackupFileName("../aether.db") || !IsBackupFileName(paths[0]) {
+		t.Fatal("IsBackupFileName must accept only plain backup file names")
+	}
+	pg := &SQLStore{dialect: DialectPostgres}
+	if err := pg.BackupTo(context.Background(), filepath.Join(dir, "pg.db")); !errors.Is(err, ErrBackupUnsupported) {
+		t.Fatalf("a PostgreSQL store must report ErrBackupUnsupported, got %v", err)
+	}
+}
+
+// TestBackupToDirRemovesStaleTempFiles cleans up the temp file a backup killed mid-write leaves behind, while a temp file that is still being written (recently modified) and unrelated files stay.
+func TestBackupToDirRemovesStaleTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenSQLiteStore(filepath.Join(dir, "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	backups := filepath.Join(dir, "backups")
+	if err := os.MkdirAll(backups, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	stale := filepath.Join(backups, BackupFileName(now.Add(-2*time.Hour))+".tmp-123")
+	live := filepath.Join(backups, BackupFileName(now.Add(-time.Minute))+".tmp-456")
+	other := filepath.Join(backups, "notes.tmp-1")
+	for _, p := range []string{stale, live, other} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(stale, now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(live, now.Add(-time.Minute), now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(other, now.Add(-48*time.Hour), now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.BackupToDir(context.Background(), backups, 3, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a stale backup temp file must be removed: %v", err)
+	}
+	for _, p := range []string{live, other} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s must stay: %v", filepath.Base(p), err)
+		}
 	}
 }
 

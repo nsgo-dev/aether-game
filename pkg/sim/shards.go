@@ -1,13 +1,21 @@
 package sim
 
 import (
+	"errors"
+	"fmt"
+	"math"
+	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/ability"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
+	"github.com/nsgo-dev/game/pkg/stats"
 )
 
 // World roles. A server splits its population into large open-world hub shards and small per-party instances; a World created without a role keeps the original single-room behavior, where the whole room flips between the open world and an instance together.
@@ -31,10 +39,16 @@ const (
 	hubPortalRetrySec = 3.0
 	// worldChatCooldownSec is the minimum gap between one player's world-channel lines.
 	worldChatCooldownSec = 2.0
-	// chatBurstLines is how many chat lines (say, channels and slash commands) one player may send back to back before the per-player flood limit applies.
-	chatBurstLines = 5
-	// chatRefillSec is how long one spent chat line takes to come back once the burst is used up.
-	chatRefillSec = 1.0
+	// chatFloodLines is how many chat lines (say, channels and slash commands) one player may send within chatFloodWindowSec; the next line inside the window mutes the player for chatFloodMuteSec.
+	chatFloodLines = 5
+	// chatFloodWindowSec is the sliding window of the per-player flood limit.
+	chatFloodWindowSec = 5.0
+	// chatFloodMuteSec is how long a player who broke the flood limit stays muted.
+	chatFloodMuteSec = 30.0
+	// chatMaxRunes caps one chat line in characters.
+	chatMaxRunes = 255
+	// sayRange is how far (metres) an open-world say line carries; yell reaches the whole room.
+	sayRange = 30.0
 	// whisperTargetCooldownSec is the minimum gap between two whispers from one player to the same target.
 	whisperTargetCooldownSec = 1.0
 	// maxWhisperCooldownTargets bounds the per-player map of recent whisper targets.
@@ -81,31 +95,108 @@ type playerShardState struct {
 	hubDifficulty uint8 // difficulty this player selected in a hub shard for their next instance
 	portalTryTick uint64
 	worldChatTick uint64 // 1 + the tick of this player's last world-channel line (0 = never)
-	// chatTokens is the per-player chat flood bucket: up to chatBurstLines lines, refilled one line per chatRefillSec since chatRefillTick. chatBucketInit marks it as filled once.
-	chatTokens     float64
-	chatRefillTick uint64
-	chatBucketInit bool
+	// chatTicks are the ticks of this player's chat lines inside the current flood window (at most chatFloodLines); chatMuteUntil is the first tick after a flood mute (0 = none).
+	chatTicks     []uint64
+	chatMuteUntil uint64
 	// whisperTicks maps a whisper target's canonical name to 1 + the tick of this player's last whisper to it.
 	whisperTicks map[string]uint64
 }
 
-// takeChatToken spends one line of p's chat flood bucket and reports whether p may send another chat line now.
+// takeChatToken records one chat line of p against the flood limit and reports whether p may send it: at most chatFloodLines lines per chatFloodWindowSec, and the line after that mutes p for chatFloodMuteSec.
 func (w *World) takeChatToken(p *playerState) bool {
 	st := &p.shard
-	if !st.chatBucketInit {
-		st.chatBucketInit = true
-		st.chatTokens = chatBurstLines
-		st.chatRefillTick = w.tick
-	}
-	if w.tick > st.chatRefillTick {
-		st.chatTokens = min(chatBurstLines, st.chatTokens+float64(w.tick-st.chatRefillTick)/float64(w.secToTicks(chatRefillSec)))
-		st.chatRefillTick = w.tick
-	}
-	if st.chatTokens < 1 {
+	if w.chatMuteLeft(p) > 0 {
 		return false
 	}
-	st.chatTokens--
+	window := uint64(w.secToTicks(chatFloodWindowSec))
+	st.chatTicks = slices.DeleteFunc(st.chatTicks, func(t uint64) bool { return w.tick-t >= window })
+	if len(st.chatTicks) >= chatFloodLines {
+		st.chatTicks = st.chatTicks[:0]
+		st.chatMuteUntil = w.tick + uint64(w.secToTicks(chatFloodMuteSec))
+		w.markProfileNotice(p.peerID, "")
+		return false
+	}
+	st.chatTicks = append(st.chatTicks, w.tick)
 	return true
+}
+
+// refundChatToken gives back p's latest flood-limit line.
+func (w *World) refundChatToken(p *playerState) {
+	if n := len(p.shard.chatTicks); n > 0 {
+		p.shard.chatTicks = p.shard.chatTicks[:n-1]
+	}
+}
+
+// chatMuteLeft returns the whole seconds left on p's flood mute (0 when p may chat).
+func (w *World) chatMuteLeft(p *playerState) int {
+	until := p.shard.chatMuteUntil
+	if until <= w.tick {
+		return 0
+	}
+	rate := uint64(max(1, w.tickRate))
+	return int((until - w.tick + rate - 1) / rate)
+}
+
+// chatTextProblem returns why a chat line may not be sent (too long, invalid UTF-8 or control characters), or "".
+func chatTextProblem(text string) string {
+	if !utf8.ValidString(text) {
+		return "消息包含无效字符"
+	}
+	if utf8.RuneCountInString(text) > chatMaxRunes {
+		return fmt.Sprintf("消息过长（最多 %d 字）", chatMaxRunes)
+	}
+	for _, r := range text {
+		// Bidi overrides and isolates can make a line read differently from what it says.
+		if unicode.IsControl(r) || (r >= 0x202A && r <= 0x202E) || (r >= 0x2066 && r <= 0x2069) {
+			return "消息包含不允许的控制字符"
+		}
+	}
+	return ""
+}
+
+// clampChatBytes cuts text to the protocol.MaxChatLen bytes a chat packet carries, at a character boundary.
+func clampChatBytes(text string) string {
+	if len(text) <= protocol.MaxChatLen {
+		return text
+	}
+	cut := protocol.MaxChatLen
+	for cut > 0 && !utf8.RuneStart(text[cut]) {
+		cut--
+	}
+	return text[:cut]
+}
+
+// Chat line tags carried in ChatMessage.Target of non-whisper lines: they label the yell, trade, raid and guild channels inside the wire's say, world and party channels, so older clients still show the line.
+const (
+	ChatTagYell  = "#yell"
+	ChatTagTrade = "#trade"
+	ChatTagRaid  = "#raid"
+	ChatTagGuild = "#guild"
+)
+
+// sayLine delivers an open-world say line from p to the humans within sayRange. When every human in the room is in range it returns the line for the server's room broadcast (handled=true); otherwise it pushes the line to each listener directly and returns handled=false so nothing is broadcast.
+func (w *World) sayLine(p *playerState, text string) (protocol.ChatMessage, bool) {
+	msg := protocol.ChatMessage{Sender: p.name, Text: text}
+	if w.zone != protocol.ZoneHub {
+		return msg, true
+	}
+	var listeners []*playerState
+	all := true
+	for _, q := range w.humans() {
+		dx, dz := float64(q.x-p.x), float64(q.z-p.z)
+		if dx*dx+dz*dz <= sayRange*sayRange {
+			listeners = append(listeners, q)
+		} else {
+			all = false
+		}
+	}
+	if all {
+		return msg, true
+	}
+	for _, q := range listeners {
+		w.pushDirectChat(q.peerID, msg)
+	}
+	return protocol.ChatMessage{}, false
 }
 
 // allowWhisperTo reports whether p may whisper target now, recording the whisper when it may: one player can reach the same target at most once per whisperTargetCooldownSec.
@@ -220,6 +311,37 @@ func (w *World) PlaceArrival(peer netplay.PeerID, x, z float32) {
 	p.flying = false
 }
 
+// hubPortalArrivalMargin is how far outside a dungeon portal's trigger radius SettleHubArrival leaves a player.
+const hubPortalArrivalMargin float32 = 0.5
+
+// insideHubPortal reports whether (x, z) is within HubPortalRadius plus margin of any of the plaza's dungeon portals.
+func insideHubPortal(x, z, margin float32) bool {
+	r := HubPortalRadius + margin
+	for _, c := range [...][2]float32{{HubPortalX, HubPortalZ}, {FrostPortalX, FrostPortalZ}, {AstralPortalX, AstralPortalZ}} {
+		if dx, dz := x-c[0], z-c[1]; dx*dx+dz*dz <= r*r {
+			return true
+		}
+	}
+	return false
+}
+
+// SettleHubArrival moves a player who was just seated in an open-world room out of any dungeon portal's trigger circle, stepping it south (towards the town square, away from the portals on the plaza's north side). Without it a player whose spawn slot or arrival spot falls inside a portal (the spawn fan of spawnPosForIndex puts, for example, the 12th and 13th player of a room inside the Aether Spire portal) is pulled into a dungeon instance on its first tick, and a player returning from that instance is bounced straight back in. The server calls it after seating every player.
+func (w *World) SettleHubArrival(peer netplay.PeerID) {
+	p := w.players[peer]
+	if p == nil || p.isBot || w.zone != protocol.ZoneHub || !insideHubPortal(p.x, p.z, 0) {
+		return
+	}
+	for range 64 {
+		p.z += hubPortalArrivalMargin
+		if !insideHubPortal(p.x, p.z, hubPortalArrivalMargin) {
+			break
+		}
+	}
+	p.z = clampF32(p.z, -world.OverworldHalfExtent, world.OverworldHalfExtent)
+	p.y = world.GroundHeight(w.terrain, p.x, p.z)
+	p.vy = 0
+}
+
 // HubPreview returns the run settings peer selected for its next instance in a hub shard (difficulty, keystone level and affixes), which replace the room-wide values in that peer's snapshot. ok is false outside a hub shard.
 func (w *World) HubPreview(peer netplay.PeerID) (difficulty, keystone, affixes uint8, ok bool) {
 	p := w.players[peer]
@@ -227,10 +349,10 @@ func (w *World) HubPreview(peer netplay.PeerID) (difficulty, keystone, affixes u
 		return 0, 0, 0, false
 	}
 	difficulty = p.shard.hubDifficulty % data.DifficultyCount
-	if difficulty == data.DiffMythicPlus && p.profile != nil {
+	if difficulty == data.DiffAscent && p.profile != nil {
 		keystone = p.profile.ActiveKeystoneLevel()
 	}
-	return difficulty, keystone, data.ActiveAffixesForRun(difficulty, keystone), true
+	return difficulty, keystone, w.runAffixes(difficulty, keystone), true
 }
 
 // beginActor records p as the player whose action is being handled. In a hub shard it also loads p's own difficulty choice into the room-wide run fields that the dungeon entry paths read; the returned function restores the neutral hub values, so one player's choice never leaks into another player's run.
@@ -256,7 +378,7 @@ func (w *World) resetHubRunState() {
 // setHubDifficulty stores p's difficulty choice for its next instance without touching anyone else in the hub shard.
 func (w *World) setHubDifficulty(p *playerState, diff uint8) {
 	p.shard.hubDifficulty = diff % data.DifficultyCount
-	w.markProfileDirty(p.peerID, "Difficulty: "+data.DifficultyByID(p.shard.hubDifficulty).Label)
+	w.markProfileDirty(p.peerID, protocol.Noticef("副本难度：%s", data.DifficultyByID(p.shard.hubDifficulty).Label))
 }
 
 // requestInstance is enterDungeon in a hub shard: instead of switching the whole room, it asks the server to move the acting player's party into a new instance room for wing on w.difficulty.
@@ -379,7 +501,7 @@ func (w *World) returnPartyToHub() {
 	w.requestHubReturn(w.humanPlayers, "正在返回主城", false, 0, 0)
 }
 
-// exitInstance moves only p out of this instance to (x, z) of the open world: recall, fast travel, waypoints and the hearthstone are personal, so they never pull the rest of the party along.
+// exitInstance moves only p out of this instance to (x, z) of the open world: recall, fast travel, waypoints and the Sanctuary Homestone are personal, so they never pull the rest of the party along.
 func (w *World) exitInstance(p *playerState, x, z float32, label string) {
 	w.requestHubReturn([]*playerState{p}, "正在传送："+label, true, x, z)
 }
@@ -404,7 +526,7 @@ func (w *World) stepShardTimers() {
 		}
 		p.shard.transferTicks--
 		if p.shard.transferTicks == 0 {
-			w.markProfileDirty(p.peerID, "传送超时，请重试")
+			w.markProfileDirty(p.peerID, protocol.Noticef("传送超时，请重试"))
 		}
 	}
 }
@@ -425,13 +547,171 @@ func (w *World) holdForInstanceAssembly() bool {
 	spec := w.shard.spec
 	w.difficulty = spec.Difficulty % data.DifficultyCount
 	w.forceFiveMan = spec.ForceFiveMan
+	// Starting the run resets the encounter, which refills every seated player; the party walked in with the HP, resources, cooldowns and buffs it had in the open world (carried by the server's room move), so keep those instead of handing out a free refill at the portal.
+	w.sortedPeerIDs() // refreshes w.humanPlayers
+	carried := make(map[netplay.PeerID]CarryState, len(w.humanPlayers))
+	for _, p := range w.humanPlayers {
+		if c, ok := w.CaptureCarry(p.peerID); ok {
+			carried[p.peerID] = c
+		}
+	}
 	if !w.enterDungeon(spec.Wing) {
 		w.sortedPeerIDs() // refreshes w.humanPlayers
 		w.requestHubReturn(w.humanPlayers, "副本无法开启，正在返回主城", false, 0, 0)
 		return true
 	}
+	for peer, c := range carried {
+		w.ApplyCarry(peer, c)
+	}
 	w.activeRandomRun = spec.Random
 	w.activeRandomCTA = spec.CTA
+	return true
+}
+
+// CarryState is the transient part of a character that its save does not hold: current HP and mana, stamina and Elemental Energy, ability and item cooldowns, and timed buffs and debuffs. The server captures it when a world removes a character and applies it when the next world seats the same character, so moving between hub shards and instance rooms (or reconnecting) neither refills nor resets anything. Quest, party, bag and every other saved state travel through the profile save instead. Tick counts are in TickRate ticks per second.
+type CarryState struct {
+	Name     string
+	TickRate int
+	Health   float64
+	Mana     float64
+	// Dead is set when the character was dead or waiting to respawn; a dead character's HP is not carried, the destination's own revive rules apply.
+	Dead          bool
+	Stamina       float32
+	Energy        float32
+	Caster        ability.State
+	GCDTicks      int
+	PotionCDTicks int
+	GadgetCDTicks int
+	RecallCDTicks int
+	Effects       []CarriedEffect
+}
+
+// CarriedEffect is one timed buff or debuff in a CarryState.
+type CarriedEffect struct {
+	Name      string
+	Source    string
+	Remaining int // ticks left
+	Stacks    int
+}
+
+// CaptureCarry returns the carry state of the human seated as peer; ok is false for unknown peers and bots.
+func (w *World) CaptureCarry(peer netplay.PeerID) (CarryState, bool) {
+	p := w.players[peer]
+	if p == nil || p.isBot || p.sheet == nil || p.caster == nil {
+		return CarryState{}, false
+	}
+	c := CarryState{
+		Name:          p.name,
+		TickRate:      w.tickRate,
+		Health:        p.sheet.Value("health"),
+		Mana:          p.sheet.Value("mana"),
+		Stamina:       p.stamina,
+		Energy:        p.energy,
+		Caster:        p.caster.Snapshot(),
+		GCDTicks:      p.gcdTicks,
+		PotionCDTicks: p.potionCDTicks,
+		GadgetCDTicks: p.gadgetCDTicks,
+		RecallCDTicks: p.recallCDTicks,
+	}
+	c.Dead = c.Health <= 0 || p.respawnTicks > 0
+	// A cast in progress is interrupted by the move.
+	c.Caster.Active = nil
+	for _, ae := range p.sheet.ActiveEffects() {
+		if ae.Remaining <= 0 {
+			continue
+		}
+		c.Effects = append(c.Effects, CarriedEffect{Name: ae.Name, Source: ae.Source, Remaining: ae.Remaining, Stacks: max(1, ae.Stacks)})
+	}
+	return c, true
+}
+
+// ApplyCarry restores c on the human seated as peer (the same character, compared canonically) and reports whether it applied. HP and mana are clamped to the character's maxima here and never raised from zero to life; cooldowns and effect durations are rescaled when the worlds tick at different rates.
+func (w *World) ApplyCarry(peer netplay.PeerID, c CarryState) bool {
+	p := w.players[peer]
+	if p == nil || p.isBot || p.sheet == nil || p.caster == nil {
+		return false
+	}
+	if canon := progression.CanonicalName(c.Name); canon == "" || canon != progression.CanonicalName(p.name) {
+		return false
+	}
+	scale := func(ticks int) int {
+		if ticks <= 0 {
+			return 0
+		}
+		if c.TickRate <= 0 || c.TickRate == w.tickRate {
+			return ticks
+		}
+		return max(1, int(math.Round(float64(ticks)*float64(w.tickRate)/float64(c.TickRate))))
+	}
+	if !c.Dead && p.sheet.Value("health") > 0 {
+		_ = p.sheet.SetBase("health", min(max(c.Health, 1), p.maxHealth))
+	}
+	_ = p.sheet.SetBase("mana", min(max(c.Mana, 0), p.maxMana))
+	p.stamina = min(max(c.Stamina, 0), p.maxStamina())
+	p.energy = min(max(c.Energy, 0), 100)
+	if c.TickRate == w.tickRate {
+		st := c.Caster
+		st.Active = nil
+		if err := p.caster.Restore(&st); err == nil {
+			p.hasActiveCD = false
+			for _, a := range st.Abilities {
+				if a.Cooldown > 0 || a.Recharge > 0 {
+					p.hasActiveCD = true
+					break
+				}
+			}
+		}
+	}
+	p.gcdTicks = scale(c.GCDTicks)
+	p.potionCDTicks = scale(c.PotionCDTicks)
+	p.gadgetCDTicks = scale(c.GadgetCDTicks)
+	p.recallCDTicks = scale(c.RecallCDTicks)
+	active := make(map[string]bool)
+	for _, ae := range p.sheet.ActiveEffects() {
+		active[ae.Name] = true
+	}
+	for _, ce := range c.Effects {
+		if active[ce.Name] {
+			// Already applied on arrival (for example a passive aura the profile grants); applying again would stack it.
+			continue
+		}
+		eff, ok := w.bundle.Effects[ce.Name]
+		if !ok || eff.Kind == stats.EffectInstant {
+			continue
+		}
+		patched := eff
+		patched.Steps = scale(ce.Remaining)
+		for range max(1, ce.Stacks) {
+			_, _ = p.sheet.Apply(ce.Source, patched)
+		}
+	}
+	p.buffsDirty = true
+	p.cachedBuffsValid = false
+	return true
+}
+
+// EndSessionActions cancels what the human seated as peer has in flight with other players, before the server removes it from this world (a disconnect, a kicked duplicate session, a room move or a failed room): a live or requested direct trade ends and its partner is told. Nothing changes hands before both sides confirm a trade, so cancelling never moves gold or items; Auction House buys, bids and listings are single atomic commands with nothing in flight.
+func (w *World) EndSessionActions(peer netplay.PeerID) {
+	p := w.players[peer]
+	if p == nil || p.isBot || p.trade == nil {
+		return
+	}
+	if p.trade.partnerPeer != 0 {
+		if other := w.players[p.trade.partnerPeer]; other != nil && other.trade != nil && other.trade.partnerPeer == p.peerID {
+			other.trade = nil
+			w.markProfileDirty(other.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailPartnerLeft))
+		}
+	}
+	p.trade = nil
+}
+
+// QueueProfileSave hands the current profile of the human seated as peer to the save queue right away and reports whether there was one to save. The server uses it to secure a character's progress before tearing down a room whose tick failed.
+func (w *World) QueueProfileSave(peer netplay.PeerID) bool {
+	p := w.players[peer]
+	if p == nil || p.isBot || p.profile == nil || w.saves == nil {
+		return false
+	}
+	w.persistProfileNow(p)
 	return true
 }
 
@@ -530,55 +810,107 @@ func privateReplyFrom(p *playerState, sender, text string) protocol.ChatMessage 
 func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text, lower string) (protocol.ChatMessage, bool) {
 	channel := msg.Channel
 	target := strings.TrimSpace(msg.Target)
+	tag := ""
+	if channel != protocol.ChatChannelWhisper {
+		// A non-whisper line may name its sub-channel in Target (ChatTagYell, ChatTagTrade, ChatTagRaid).
+		tag, target = target, ""
+	}
 	body := text
 	if channel == protocol.ChatChannelSay {
 		switch {
+		case strings.HasPrefix(lower, "/s "), strings.HasPrefix(lower, "/say "):
+			body, tag = text[strings.IndexByte(text, ' ')+1:], ""
+		case strings.HasPrefix(lower, "/y "), strings.HasPrefix(lower, "/yell "):
+			body, tag = text[strings.IndexByte(text, ' ')+1:], ChatTagYell
 		case strings.HasPrefix(lower, "/p "):
-			channel, body = protocol.ChatChannelParty, text[len("/p "):]
+			channel, body, tag = protocol.ChatChannelParty, text[len("/p "):], ""
+		case strings.HasPrefix(lower, "/ra "), strings.HasPrefix(lower, "/raid "):
+			channel, body, tag = protocol.ChatChannelParty, text[strings.IndexByte(text, ' ')+1:], ChatTagRaid
 		case strings.HasPrefix(lower, "/world "):
-			channel, body = protocol.ChatChannelWorld, text[len("/world "):]
+			channel, body, tag = protocol.ChatChannelWorld, text[len("/world "):], ""
 		case strings.HasPrefix(lower, "/1 "):
-			channel, body = protocol.ChatChannelWorld, text[len("/1 "):]
+			channel, body, tag = protocol.ChatChannelWorld, text[len("/1 "):], ""
+		case strings.HasPrefix(lower, "/2 "), strings.HasPrefix(lower, "/tc "):
+			channel, body, tag = protocol.ChatChannelWorld, text[strings.IndexByte(text, ' ')+1:], ChatTagTrade
 		case strings.HasPrefix(lower, "/w "), strings.HasPrefix(lower, "/whisper "), strings.HasPrefix(lower, "/tell "):
 			rest := strings.TrimSpace(text[strings.IndexByte(text, ' ')+1:])
 			sp := strings.IndexByte(rest, ' ')
 			if sp <= 0 {
-				return privateSystemReply(p, "用法：/w <角色名> <内容>"), true
+				return privateSystemReply(p, protocol.Noticef("用法：/w <角色名> <内容>")), true
 			}
 			channel, target, body = protocol.ChatChannelWhisper, rest[:sp], rest[sp+1:]
+		case lower == "/r" || strings.HasPrefix(lower, "/r "):
+			to := w.social().ReplyTarget(p.name)
+			if to == "" {
+				return privateSystemReply(p, protocol.Noticef("还没有人密语过你，无法回复")), true
+			}
+			channel, target, body = protocol.ChatChannelWhisper, to, strings.TrimPrefix(text[min(len(text), 2):], " ")
+			if strings.TrimSpace(body) == "" {
+				return privateSystemReply(p, protocol.Noticef("用法：/r <内容>（回复 %s）", to)), true
+			}
+		case tag == ChatTagYell:
 		default:
 			return protocol.ChatMessage{}, false
 		}
 	}
-	body = strings.TrimSpace(body)
+	body = progression.MaskChat(strings.TrimSpace(body))
 	if body == "" {
 		return protocol.ChatMessage{}, false
 	}
 	switch channel {
+	case protocol.ChatChannelSay:
+		if tag == ChatTagYell {
+			// A yell reaches every player in this room.
+			return protocol.ChatMessage{Sender: p.name, Text: body, Target: ChatTagYell}, true
+		}
+		if out, ok := w.sayLine(p, body); ok {
+			return out, true
+		}
+		return protocol.ChatMessage{}, true
 	case protocol.ChatChannelParty:
 		if len(w.PartyRoster(p.peerID)) <= 1 {
-			return privateSystemReply(p, "你不在队伍中"), true
+			return privateSystemReply(p, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotInParty)), true
 		}
-		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelParty}, true
+		out := protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelParty}
+		if tag == ChatTagRaid {
+			if !w.social().PartyIsRaid(p.name) && (p.profile == nil || !p.profile.Party.IsRaid) {
+				return privateSystemReply(p, protocol.Noticef("你不在团队中")), true
+			}
+			out.Target = ChatTagRaid
+		}
+		return out, true
 	case protocol.ChatChannelWorld:
-		// World chat reaches every player on the server, so each player may post at most once per worldChatCooldownSec.
+		// World and trade chat reach every player on the server, so each player may post there at most once per worldChatCooldownSec.
 		cooldown := uint64(w.secToTicks(worldChatCooldownSec))
 		if p.shard.worldChatTick != 0 && w.tick-(p.shard.worldChatTick-1) < cooldown {
-			return privateSystemReply(p, "世界频道发言过于频繁，请稍后再试"), true
+			return privateSystemReply(p, protocol.Noticef("世界频道发言过于频繁，请稍后再试")), true
 		}
 		p.shard.worldChatTick = w.tick + 1
-		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWorld}, true
+		out := protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWorld}
+		if tag == ChatTagTrade {
+			out.Target = ChatTagTrade
+		}
+		return out, true
 	case protocol.ChatChannelWhisper:
 		if target == "" {
-			return privateSystemReply(p, "用法：/w <角色名> <内容>"), true
+			return privateSystemReply(p, protocol.Noticef("用法：/w <角色名> <内容>")), true
 		}
 		if progression.CanonicalName(target) == progression.CanonicalName(p.name) {
-			return privateSystemReply(p, "不能密语自己"), true
+			return privateSystemReply(p, protocol.Noticef("不能密语自己")), true
 		}
 		if !w.allowWhisperTo(p, target) {
-			return privateSystemReply(p, "对同一玩家的密语过于频繁，请稍后再试"), true
+			return privateSystemReply(p, protocol.Noticef("对同一玩家的密语过于频繁，请稍后再试")), true
 		}
-		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWhisper, Target: target}, true
+		// The hub knows every online character on the server: an offline or blocked target is refused here, and the target's /r answers p.
+		name, err := w.social().CheckWhisper(p.name, target)
+		if errors.Is(err, errNotOnline) && w.humanSeated(target) {
+			// A guest without a profile never registers with the hub, but it is seated right here.
+			name, err = target, nil
+		}
+		if err != nil {
+			return privateSystemReply(p, protocol.Noticef("密语失败：「%s」%s", target, err.Error())), true
+		}
+		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWhisper, Target: name}, true
 	}
 	return protocol.ChatMessage{}, false
 }

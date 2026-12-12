@@ -1,7 +1,6 @@
 package main
 
 import (
-	"embed"
 	"math"
 	"slices"
 	"strings"
@@ -17,7 +16,10 @@ func TestFieldModelCatalog(t *testing.T) {
 	// The full catalog includes lazy pet draws, scenery with animated material overrides and the original root-level boss slots.
 	files := make(map[string]bool)
 	for _, kb := range kilnBossModels {
-		files[kb.file] = true
+		// The dungeon, raid and world bosses sculpted with kiln sculpt are not palette models; model_provenance_test.go covers them.
+		if fieldPyModels[kb.file] {
+			files[kb.file] = true
+		}
 	}
 	for _, name := range fieldProps {
 		files[fieldFile(name)] = true
@@ -106,24 +108,29 @@ func checkFieldObjects(t *testing.T, objects []sceneformat.ObjectDoc) {
 	}
 }
 
+// TestSanctuaryModels checks the models assets_src/sanctuary.py builds: the pets download with the world zone, the mounts and world props are embedded next to the Kiln sculpts that share their directories.
 func TestSanctuaryModels(t *testing.T) {
 	for _, group := range []struct {
 		dir   string
-		fs    embed.FS
 		count int
 	}{
-		{"pets", embeddedPetsFS, 10},
-		{"mounts", embeddedMountsFS, 5},
-		{"world", embeddedWorldFS, 12},
+		{"pets", 10},
+		{"mounts", 5},
+		{"world", 12},
 	} {
-		dir := "assets/models/" + group.dir
-		entries, err := group.fs.ReadDir(dir)
-		if err != nil || len(entries) != group.count {
-			t.Fatalf("%s: %d embedded assets, expected %d: %v", dir, len(entries), group.count, err)
+		var names []string
+		for _, m := range shippedModels(t) {
+			dir, name, _ := strings.Cut(m, "/")
+			if dir == group.dir && sanctuaryModels[m] {
+				names = append(names, name)
+			}
 		}
-		for _, entry := range entries {
-			t.Run(entry.Name(), func(t *testing.T) {
-				raw, err := group.fs.ReadFile(dir + "/" + entry.Name())
+		if len(names) != group.count {
+			t.Fatalf("%s: %d sanctuary.py models shipped, expected %d", group.dir, len(names), group.count)
+		}
+		for _, name := range names {
+			t.Run(name, func(t *testing.T) {
+				raw, err := readModelFile(group.dir + "/" + name)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -167,7 +174,7 @@ func TestHouseAtlasCoverage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = houseAtlas(doc, name == "world_tavern.glb"); err != nil {
+		if _, err = houseAtlas(doc, name == "world_tavern.glb", placeholderLandscape().craft); err != nil {
 			t.Fatal(err)
 		}
 		m := doc.Meshes[0].Primitives[0]
@@ -189,11 +196,8 @@ func TestHouseAtlasCoverage(t *testing.T) {
 }
 
 func TestPaintedDistrictMeshes(t *testing.T) {
-	ground, err := decodeArt("assets/landscape/ground.jpg")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, err := newLandscapeAtlas(ground)
+	sheets := shippedLandscapeSheets(t)
+	a, err := newLandscapeAtlas(sheets.ground, sheets.craft)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,11 +269,12 @@ func TestDistrictDetailDistance(t *testing.T) {
 }
 
 func TestDistrictRelief(t *testing.T) {
-	ground, err := decodeArt("assets/landscape/ground.jpg")
+	// The landscape sheets are a zone download; TestMain preloads the zone from disk.
+	sheets, err := downloadedLandscape()
 	if err != nil {
 		t.Fatal(err)
 	}
-	atlas, err := newLandscapeAtlas(ground)
+	atlas, err := newLandscapeAtlas(sheets.ground, sheets.craft)
 	if err != nil {
 		t.Fatal(err)
 	}

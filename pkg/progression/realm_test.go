@@ -1,7 +1,9 @@
 package progression_test
 
 import (
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -108,4 +110,74 @@ func TestRealmPvPFactionsHomesteadLeaderboardsCodexAndPersistence(t *testing.T) 
 	if restored.Realm != p.Realm {
 		t.Fatalf("RealmState restore mismatch:\ngot  = %+v\nwant = %+v", restored.Realm, p.Realm)
 	}
+}
+
+// Rated arena rating lives in 28-day seasons: 1v1 and 2v2 move one personal Elo rating, a new season archives it and resets everyone to the start rating, and seasons only move forward.
+func TestArenaSeasonsShareRatingAcrossBracketsAndResetForward(t *testing.T) {
+	_, p := newInstanceTestProfile(t)
+	s3 := data.PvPSeasonEnd(2)
+	if data.PvPSeasonID(s3) != 3 || data.PvPSeasonID(s3.Add(-time.Second)) != 2 {
+		t.Fatalf("season boundary: %d before, %d at %v", data.PvPSeasonID(s3.Add(-time.Second)), data.PvPSeasonID(s3), s3)
+	}
+	if got := data.PvPSeasonEnd(3).Sub(s3); got != data.PvPSeasonLengthDays*24*time.Hour {
+		t.Fatalf("season length %v", got)
+	}
+
+	at := s3.Add(time.Hour)
+	d1, _, summary := p.RecordPvPResultAt(at, progression.PvPArena, true, progression.ArenaStartRating, "对手")
+	if d1 != progression.EloDelta(progression.ArenaStartRating, progression.ArenaStartRating, true) || p.Realm.ArenaSeason != 3 {
+		t.Fatalf("1v1 win delta %d season %d", d1, p.Realm.ArenaSeason)
+	}
+	if !strings.Contains(summary, "S3") {
+		t.Fatalf("summary %q must name the season", summary)
+	}
+	r1 := p.Realm.ArenaRating
+	d2, _, _ := p.RecordPvPResultAt(at, progression.PvPArena2v2, false, 1400, "双人队")
+	if d2 != progression.EloDelta(r1, 1400, false) || int(p.Realm.ArenaRating) != int(r1)+d2 {
+		t.Fatalf("2v2 loss must move the same rating: delta %d rating %d->%d", d2, r1, p.Realm.ArenaRating)
+	}
+	if p.Realm.SeasonWins != 1 || p.Realm.SeasonLosses != 1 || p.Realm.Arena2v2Losses != 1 || p.Realm.Arena2v2Wins != 0 || p.Realm.SeasonBestRating != r1 {
+		t.Fatalf("season record %+v", p.Realm)
+	}
+	if !progression.PvPArena2v2.Rated() || !progression.PvPArena.Rated() || progression.PvPDuel.Rated() || progression.PvPPracticeArena.Rated() {
+		t.Fatal("only 1v1 and 2v2 arena are rated")
+	}
+	before := p.Realm.ArenaRating
+	p.RecordPvPResultAt(at, progression.PvPDuel, true, 2000, "路人")
+	if p.Realm.ArenaRating != before {
+		t.Fatal("a duel must not move the arena rating")
+	}
+
+	// A step back in time never reopens an older season.
+	if p.EnsurePvPSeason(s3.Add(-time.Hour)) || p.Realm.ArenaSeason != 3 {
+		t.Fatal("season moved backwards")
+	}
+	ended := p.Realm.ArenaRating
+	if !p.EnsurePvPSeason(data.PvPSeasonEnd(3).Add(time.Minute)) {
+		t.Fatal("season 4 did not start after season 3 ended")
+	}
+	if p.Realm.ArenaSeason != 4 || p.Realm.ArenaRating != progression.ArenaStartRating || p.Realm.PrevSeasonRating != ended || p.Realm.SeasonWins != 0 || p.Realm.SeasonLosses != 0 || p.Realm.ArenaWins != 1 {
+		t.Fatalf("season rollover: %+v", p.Realm)
+	}
+
+	snap := p.Snapshot()
+	back, err := progression.NewProfile(bundleOf(t), p.Name, 0)
+	if err != nil {
+		t.Fatalf("NewProfile: %v", err)
+	}
+	if err := back.Restore(snap); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	if back.Realm.ArenaSeason != 4 || back.Realm.PrevSeasonRating != ended {
+		t.Fatalf("season state lost on restore: %+v", back.Realm)
+	}
+}
+
+func bundleOf(t *testing.T) *data.Bundle {
+	t.Helper()
+	b, err := data.Load()
+	if err != nil {
+		t.Fatalf("data.Load: %v", err)
+	}
+	return b
 }

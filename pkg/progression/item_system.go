@@ -3,11 +3,11 @@ package progression
 import (
 	"fmt"
 	"sort"
-	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/game/pkg/inventory"
 	"github.com/nsgo-dev/game/pkg/loot"
+	"github.com/nsgo-dev/game/pkg/quest"
 )
 
 const (
@@ -21,26 +21,21 @@ const (
 	BindAccount  uint8 = 3 // 账号绑定 (BoA)
 )
 
-// ItemBindKind returns the canonical binding rule for itemID.
+// ItemBindKind returns the binding rule item_meta.yaml gives itemID (data.Bundle.ItemBindRule).
 func ItemBindKind(bundle *data.Bundle, itemID string) uint8 {
 	if bundle == nil || itemID == "" {
 		return BindNone
 	}
-	def, ok := bundle.Items.Item(itemID)
-	if !ok {
+	if _, ok := bundle.Items.Item(itemID); !ok {
 		return BindNone
 	}
-	if def.HasTag("consumable") {
-		return BindNone
-	}
-	if def.HasTag("gem") || itemID == "aether-shard" {
-		return BindAccount
-	}
-	if def.Equip != "" {
-		if strings.HasPrefix(itemID, "starter-") || def.HasTag("legendary") {
-			return BindOnPickup
-		}
+	switch bundle.ItemBindRule(itemID) {
+	case data.BindPickup:
+		return BindOnPickup
+	case data.BindEquip:
 		return BindOnEquip
+	case data.BindAccount:
+		return BindAccount
 	}
 	return BindNone
 }
@@ -78,7 +73,7 @@ func ItemRarityTier(bundle *data.Bundle, itemID string) uint8 {
 func (p *Profile) ItemFlagsForSlot(itemID string, soulbound bool) uint8 {
 	kind := ItemBindKind(p.bundle, itemID)
 	var flags uint8
-	if soulbound || kind == BindOnPickup {
+	if soulbound || kind == BindOnPickup || kind == BindAccount {
 		flags |= 1 << 0
 	}
 	flags |= (kind & 0x03) << 1
@@ -90,9 +85,10 @@ func UnpackItemFlags(flags uint8) (soulbound bool, kind uint8) {
 	return flags&1 != 0, (flags >> 1) & 0x03
 }
 
-// effectiveSoulbound reports the bind state a new copy of itemID takes: BoP items are always soulbound.
+// effectiveSoulbound reports the bind state a new copy of itemID takes: BoP items are always soulbound, and account-bound items too, since this game has no transfer between an account's characters (they can never be traded, mailed or auctioned).
 func (p *Profile) effectiveSoulbound(itemID string, soulbound bool) bool {
-	return soulbound || ItemBindKind(p.bundle, itemID) == BindOnPickup
+	kind := ItemBindKind(p.bundle, itemID)
+	return soulbound || kind == BindOnPickup || kind == BindAccount
 }
 
 // boundRoom returns how many more of itemID with the given soulbound state dst can hold. Only stacks that share that exact bind state count, so a bound copy never merges into a tradable stack and vice versa.
@@ -471,21 +467,87 @@ func (p *Profile) SortBank() {
 }
 
 // RollOverworldDrops rolls real item drops for a defeated overworld monster kind
-// (1=Slime, 2=RuinStalker, 3=AbyssMage, 4=WorldElite).
+// (1=Slime, 2=RuinStalker, 3=VoidCaster, 4=WorldElite).
 func (p *Profile) RollOverworldDrops(mobKind uint8) []loot.Drop {
 	if p.Loot == nil {
 		return nil
 	}
-	table := "wild-mob-common"
-	switch mobKind {
-	case 3:
-		table = "wild-mob-caster"
-	case 4:
-		table = "wild-mob-elite"
+	table, ok := data.WildMobLootTables[mobKind]
+	if !ok {
+		table = data.WildMobLootTables[1]
 	}
 	drops, err := p.Loot.Roll(table)
 	if err != nil {
 		return nil
 	}
 	return drops
+}
+
+// PersonalLootTable is the copy of boss loot table the character rolls: the one filtered to their class role (personal loot), or table itself when it is not a boss table.
+func (p *Profile) PersonalLootTable(table string) string {
+	return p.bundle.PersonalLootTable(table, p.bundle.RoleForClass(p.Class))
+}
+
+// RollTrashLoot rolls a dungeon trash table once for this character and delivers the drops (Bag, then Warehouse, then Mailbox), advancing collect quests. It returns the drops.
+func (p *Profile) RollTrashLoot(table string) ([]loot.Drop, error) {
+	return p.RollTrashLootWith(table, nil)
+}
+
+// RollTrashLootWith is RollTrashLoot where offer may take a drop away from this character (a party need/greed roll): a drop offer accepts (returns true for) is not delivered here. nil offers nothing. It returns every drop rolled.
+func (p *Profile) RollTrashLootWith(table string, offer func(itemID string, count int) bool) ([]loot.Drop, error) {
+	if p.Loot == nil {
+		return nil, fmt.Errorf("progression: no loot roller")
+	}
+	drops, err := p.Loot.Roll(table)
+	if err != nil {
+		return nil, fmt.Errorf("progression: roll loot %q: %w", table, err)
+	}
+	for _, d := range drops {
+		if offer != nil && offer(d.Item, d.Count) {
+			continue
+		}
+		p.grantItem(d.Item, d.Count, "副本战利品", "小怪战利品补发")
+		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
+	}
+	p.Achievements.Stats.TotalKills++
+	return drops, nil
+}
+
+// GrantRolledLoot delivers count of itemID this character won in a party loot roll (Bag, then Warehouse, then Mailbox, so it is never lost), advancing collect quests.
+func (p *Profile) GrantRolledLoot(itemID string, count int) {
+	p.grantItem(itemID, count, "队伍拾取", "需求/贪婪战利品补发")
+	p.Quests.Handle(quest.Collected{Item: itemID, Amount: count}.Event())
+}
+
+// OnMiniBossDefeated pays a wing mini-boss kill: one roll of its personal loot table, bonus shards by difficulty, Gold, XP and quest progress. Unlike a final boss it does not count as a dungeon clear.
+func (p *Profile) OnMiniBossDefeated(bossID, lootTable string, difficulty uint8) (RewardSummary, error) {
+	p.pendingCompleted = nil
+	p.pendingXP = 0
+	drops, err := p.Loot.Roll(p.PersonalLootTable(lootTable))
+	if err != nil {
+		return RewardSummary{}, fmt.Errorf("progression: roll loot %q: %w", lootTable, err)
+	}
+	if bonus := int(difficulty) * 2; bonus > 0 {
+		drops = append(drops, loot.Drop{Item: "aether-shard", Count: bonus})
+	}
+	for _, d := range drops {
+		p.grantItem(d.Item, d.Count, "副本战利品", "首领战利品补发")
+		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
+	}
+	p.Quests.Handle(quest.Defeated{Enemy: bossID, Amount: 1}.Event())
+	gold := 45 + int(difficulty)*35
+	p.creditGold(gold)
+	p.Achievements.Stats.TotalKills++
+	p.Achievements.Stats.BossKills++
+	p.Achievements.Stats.TotalGoldEarned += uint64(max(0, gold))
+	p.AddSeasonXP(60)
+	xp := 50 + int(difficulty)*25 + p.pendingXP
+	leveled := p.AddXP(xp)
+	return RewardSummary{
+		Drops:           drops,
+		CompletedQuests: append([]string(nil), p.pendingCompleted...),
+		GoldGained:      gold,
+		XPGained:        xp,
+		LeveledUp:       leveled,
+	}, nil
 }

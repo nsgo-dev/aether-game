@@ -2,8 +2,12 @@ package progression
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"slices"
 	"strings"
+
+	"github.com/nsgo-dev/aether-game/data"
 )
 
 // GuildMember is one real character's membership in a shared server guild.
@@ -25,6 +29,14 @@ type GuildRecord struct {
 	Open      bool          `json:"open,omitempty"` // anyone may join without an invite
 	CreatedAt int64         `json:"createdAt,omitempty"`
 	Members   []GuildMember `json:"members,omitempty"`
+	// RankPerms configures each rank (index = rank); nil means DefaultGuildRankPerms.
+	RankPerms []GuildRankPerm `json:"rankPerms,omitempty"`
+	// BankGold and Bank are the shared guild bank; BankLog its newest GuildBankLogCap transactions (oldest first).
+	BankGold uint32          `json:"bankGold,omitempty"`
+	Bank     []GuildBankSlot `json:"bank,omitempty"`
+	BankLog  []GuildBankTx   `json:"bankLog,omitempty"`
+	// Withdrawn is each member's (canonical name) bank withdrawals today, for the per-rank daily limits.
+	Withdrawn map[string]GuildWithdrawDay `json:"withdrawn,omitempty"`
 }
 
 // Key returns the canonical registry key of the guild name.
@@ -33,6 +45,16 @@ func (g GuildRecord) Key() string { return CanonicalName(g.Name) }
 // Clone returns a deep copy of g.
 func (g GuildRecord) Clone() GuildRecord {
 	g.Members = slices.Clone(g.Members)
+	g.RankPerms = slices.Clone(g.RankPerms)
+	g.Bank = slices.Clone(g.Bank)
+	g.BankLog = slices.Clone(g.BankLog)
+	if g.Withdrawn != nil {
+		w := make(map[string]GuildWithdrawDay, len(g.Withdrawn))
+		for k, v := range g.Withdrawn {
+			w[k] = v
+		}
+		g.Withdrawn = w
+	}
 	return g
 }
 
@@ -106,12 +128,17 @@ const (
 	SocialPendingHubState = "hub_state"
 	// SocialPendingParty holds one player party of the hub's party registry (Target is the leader's canonical name, the payload a PartyRegistryRecord). These rows never expire; they are deleted when the party disbands.
 	SocialPendingParty = "party"
+	// SocialPendingBlocks holds one character's server-side block list (Target is the blocker's canonical name, the payload a JSON array of blocked display names). These rows never expire; they are deleted when the list empties.
+	SocialPendingBlocks = "blocks"
 )
 
-// PartyRegistryRecord is one player party in the server's authoritative party registry: the leader and the real players who joined it.
+// PartyRegistryRecord is one player party in the server's authoritative party registry: the leader and the real players who joined it. Raid marks a 10-player raid group (up to MaxRaidCompanions members besides the leader) instead of a 5-player party.
 type PartyRegistryRecord struct {
 	Leader  string                `json:"leader"`
+	Raid    bool                  `json:"raid,omitempty"`
 	Members []PartyRegistryMember `json:"members,omitempty"`
+	// LootMode is the party's loot rule for trash drops (PartyLootPersonal or PartyLootNeedGreed), set by the leader.
+	LootMode uint8 `json:"lootMode,omitempty"`
 }
 
 // PartyRegistryMember is one real player in a PartyRegistryRecord (the leader is not listed).
@@ -159,22 +186,64 @@ type SocialStore interface {
 	ListFriendLinks() ([]FriendLink, error)
 }
 
-// LeaderboardScores are the four server leaderboard scores of one character.
+// LeaderboardScores are the server leaderboard scores of one character.
 type LeaderboardScores struct {
 	Level        uint32 // character level
 	PvPRating    uint32 // arena rating
 	Achievements uint32 // achievement points
-	MythicPlus   uint32 // best keystone level completed in time
+	AscentBest   uint32 // best keystone level completed in time
+	// MythicBestSec is the fastest Mythic Ascent clear per dungeon (by encounter ID, zero entries unused). It is an array, not a map, so the scores stay comparable.
+	MythicBestSec [data.FivePlayerWingCount]MythicTime
 }
 
-// Leaderboard board indices.
+// MythicTime is the fastest Mythic Ascent clear of one dungeon in whole seconds.
+type MythicTime struct {
+	ID  string
+	Sec uint32
+}
+
+// MythicSec returns the fastest Mythic Ascent clear of dungeon encounter id in whole seconds (ok is false when never cleared).
+func (s LeaderboardScores) MythicSec(id string) (uint32, bool) {
+	for _, t := range s.MythicBestSec {
+		if t.ID == id && t.Sec > 0 {
+			return t.Sec, true
+		}
+	}
+	return 0, false
+}
+
+// Leaderboard board indices. Boards BoardLevel..BoardAscentBest are the character boards of the legacy SocialView; BoardGuildLevel ranks guilds, and BoardMythicTime0+i ranks the fastest Mythic Ascent clear of five-player dungeon i (lower is better).
 const (
 	BoardLevel = iota
 	BoardPvPRating
 	BoardAchievements
-	BoardMythicPlus
+	BoardAscentBest
 	BoardCount
 )
+
+const (
+	BoardGuildLevel  = BoardCount
+	BoardMythicTime0 = BoardCount + 1
+	// AllBoardCount is the number of leaderboards: four character boards, the guild board and one best-time board per five-player dungeon.
+	AllBoardCount = BoardMythicTime0 + data.FivePlayerWingCount
+)
+
+// MythicBestTimes returns the fastest Mythic Ascent clears from a DungeonBestSec map ("<encounterID>:<difficulty>" keys), ordered by encounter ID; at most data.FivePlayerWingCount dungeons are kept.
+func MythicBestTimes(best map[string]float32) [data.FivePlayerWingCount]MythicTime {
+	suffix := fmt.Sprintf(":%d", data.DiffAscent)
+	var all []MythicTime
+	for k, sec := range best {
+		id, ok := strings.CutSuffix(k, suffix)
+		if !ok || id == "" || sec <= 0 {
+			continue
+		}
+		all = append(all, MythicTime{ID: id, Sec: uint32(max(1, min(math.Round(float64(sec)), math.MaxUint32)))})
+	}
+	slices.SortFunc(all, func(a, b MythicTime) int { return strings.Compare(a.ID, b.ID) })
+	var out [data.FivePlayerWingCount]MythicTime
+	copy(out[:], all)
+	return out
+}
 
 // Score returns the board value of s for board idx.
 func (s LeaderboardScores) Score(board int) uint32 {
@@ -183,8 +252,8 @@ func (s LeaderboardScores) Score(board int) uint32 {
 		return s.PvPRating
 	case BoardAchievements:
 		return s.Achievements
-	case BoardMythicPlus:
-		return s.MythicPlus
+	case BoardAscentBest:
+		return s.AscentBest
 	default:
 		return s.Level
 	}
@@ -203,10 +272,11 @@ func ScoresFromSnapshot(s ProfileSnapshot) LeaderboardScores {
 		rating = 1200
 	}
 	return LeaderboardScores{
-		Level:        uint32(max(1, s.Level)),
-		PvPRating:    rating,
-		Achievements: ach,
-		MythicPlus:   uint32(s.Instance.BestKeyLevel),
+		Level:         uint32(max(1, s.Level)),
+		PvPRating:     rating,
+		Achievements:  ach,
+		AscentBest:    uint32(s.Instance.BestKeyLevel),
+		MythicBestSec: MythicBestTimes(s.DungeonBestSec),
 	}
 }
 
@@ -214,10 +284,11 @@ func ScoresFromSnapshot(s ProfileSnapshot) LeaderboardScores {
 func (p *Profile) LeaderboardScores() LeaderboardScores {
 	p.EnsureRealmInitialized()
 	return LeaderboardScores{
-		Level:        uint32(max(1, p.Level)),
-		PvPRating:    uint32(p.Realm.ArenaRating),
-		Achievements: uint32(p.AchievementPoints()),
-		MythicPlus:   uint32(p.Instance.BestKeyLevel),
+		Level:         uint32(max(1, p.Level)),
+		PvPRating:     uint32(p.Realm.ArenaRating),
+		Achievements:  uint32(p.AchievementPoints()),
+		AscentBest:    uint32(p.Instance.BestKeyLevel),
+		MythicBestSec: MythicBestTimes(p.DungeonBestSec),
 	}
 }
 
@@ -228,6 +299,8 @@ type memorySocial struct {
 	letters  map[uint64]AuctionLetter
 	links    map[[2]string]FriendLink
 	pending  map[[2]string]SocialPending
+	// nameKeys is the NameKeyStore index: name skeleton -> character display name.
+	nameKeys map[string]string
 }
 
 func (m *MemoryStore) socialLocked() *memorySocial {
@@ -238,6 +311,7 @@ func (m *MemoryStore) socialLocked() *memorySocial {
 			letters:  make(map[uint64]AuctionLetter),
 			links:    make(map[[2]string]FriendLink),
 			pending:  make(map[[2]string]SocialPending),
+			nameKeys: make(map[string]string),
 		}
 	}
 	return m.social

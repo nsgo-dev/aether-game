@@ -10,9 +10,11 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
 // PresetOpsTargets lists known cross-realm / room targets selectable in Report & Moderation UI.
@@ -51,10 +53,11 @@ type peerAntiCheatState struct {
 	lastCmdKind uint8
 	lastCmdArg  uint8
 	sameCmdCnt  int
-	lastX       float32
-	lastZ       float32
-	hasPos      bool
-	alerts      []string
+	// strikeTick is the tick each detector last reported a strike to the hub's escalation (LiveOpsHub.ReportViolation), so one burst counts once per second per detector.
+	strikeTick map[string]uint64
+	// afk is set once the player stayed idle for the hub's AFK policy FlagAfter (see World.StepAFK).
+	afk    bool
+	alerts []string
 }
 
 // LiveOpsHub holds thread-safe authoritative operational state shared across rooms
@@ -62,12 +65,26 @@ type peerAntiCheatState struct {
 type LiveOpsHub struct {
 	mu            sync.RWMutex
 	nextAnnID     uint16
-	nextReportID  uint16
+	nextReportID  uint32
 	gmNames       map[string]bool
 	announcements []protocol.AnnouncementView
-	reports       []protocol.PlayerReportView
-	bans          map[string]sanctionEntry // keyed by banKey(target, kind)
-	alerts        []string
+	// reports is the moderation queue in memory, newest first (at most MaxReportsInMemory); reportStore keeps every report when attached.
+	reports     []progression.ReportRecord
+	reportStore progression.ReportStore
+	// reportTimes holds each reporter's report times within the last reportWindow, for the per-reporter rate limit.
+	reportTimes map[string][]time.Time
+	// chatLogs keeps the last chatLogLines chat lines the server logged for each character (canonical name), captured into reports.
+	chatLogs  map[string][]progression.ReportChatLine
+	chatSweep int
+	// cheat is the anti-cheat escalation state (see ReportViolation).
+	cheat cheatState
+	// afk is the idle policy the rooms apply (see World.StepAFK).
+	afk AFKPolicy
+	// motd is the message of the day and version notes sent at login (motd.go); settings persists it when attached.
+	motd     MOTD
+	settings progression.SettingsStore
+	bans     map[string]sanctionEntry // keyed by banKey(target, kind)
+	alerts   []string
 	// mail routes player and system letters between rooms sharing this hub (see mailCourier).
 	mail *mailCourier
 	// social is the server-wide guild / friend / Auction House / leaderboard / PvP / LFG registry (see SocialHub), created on first use.
@@ -80,6 +97,168 @@ type LiveOpsHub struct {
 	sanctionWriter *socialWriter
 	// listeners are told about every new ban or mute, outside mu, so servers can kick online targets.
 	listeners []func(target string, kind uint8, reason string)
+	// holds are short in-memory join blocks keyed by canonical name (see HoldCharacter): IsBanned reports them, so the join path every server already runs refuses the character while an operator rewrites its save.
+	holds map[string]holdEntry
+	// metrics are the anti-cheat and economy gauges exported on /metrics (see metrics.go).
+	metrics opsMetrics
+}
+
+type holdEntry struct {
+	reason string
+	count  int
+}
+
+// OnlinePlayer is one character currently in a room, as tracked by the shared SocialHub presence registry the rooms keep up to date.
+type OnlinePlayer struct {
+	Name    string `json:"name"`
+	Class   uint8  `json:"class"`
+	Level   uint16 `json:"level"`
+	Zone    string `json:"zone"`
+	RoomTag string `json:"room"`
+}
+
+// OnlinePlayers lists every character the rooms sharing this hub registered as online, sorted by name.
+func (h *LiveOpsHub) OnlinePlayers() []OnlinePlayer {
+	s := h.Social()
+	s.mu.Lock()
+	out := make([]OnlinePlayer, 0, len(s.online))
+	for _, e := range s.online {
+		out = append(out, OnlinePlayer{Name: e.Name, Class: e.Class, Level: e.Level, Zone: e.Zone, RoomTag: e.RoomTag})
+	}
+	s.mu.Unlock()
+	slices.SortFunc(out, func(a, b OnlinePlayer) int {
+		return strings.Compare(progression.CanonicalName(a.Name), progression.CanonicalName(b.Name))
+	})
+	return out
+}
+
+// OnlinePlayer returns the presence of one online character.
+func (h *LiveOpsHub) OnlinePlayer(name string) (OnlinePlayer, bool) {
+	e, ok := h.Social().onlineEntry(name)
+	if !ok {
+		return OnlinePlayer{}, false
+	}
+	return OnlinePlayer{Name: e.Name, Class: e.Class, Level: e.Level, Zone: e.Zone, RoomTag: e.RoomTag}, true
+}
+
+// HoldCharacter blocks name from joining (IsBanned reports reason while held) until the returned release runs, without recording a ban: operator tools that rewrite an offline character's save use it so the character cannot log in midway and overwrite the rewrite. Holds nest; release is idempotent.
+func (h *LiveOpsHub) HoldCharacter(name, reason string) (release func()) {
+	key := normPlayerName(name)
+	if key == "" {
+		return func() {}
+	}
+	h.mu.Lock()
+	if h.holds == nil {
+		h.holds = make(map[string]holdEntry)
+	}
+	e := h.holds[key]
+	e.count++
+	if e.reason == "" {
+		e.reason = reason
+	}
+	h.holds[key] = e
+	h.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			h.mu.Lock()
+			defer h.mu.Unlock()
+			e := h.holds[key]
+			if e.count <= 1 {
+				delete(h.holds, key)
+				return
+			}
+			e.count--
+			h.holds[key] = e
+		})
+	}
+}
+
+func (h *LiveOpsHub) held(target string) (string, bool) {
+	key := normPlayerName(target)
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	e, ok := h.holds[key]
+	return e.reason, ok
+}
+
+// ResetReports drops every queued player report, including the sample report NewLiveOpsHub seeds for the offline demo, so a dedicated server's moderation queue only holds reports its players filed.
+func (h *LiveOpsHub) ResetReports() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.reports = nil
+	clear(h.reportTimes)
+}
+
+// reportPanelSize is how many of the newest reports the in-game GM panel (OpsSystemView.Reports) and ReviewReport address by index.
+const reportPanelSize = 8
+
+// Reports returns the newest reports of the moderation queue as the in-game GM panel shows them (at most reportPanelSize), newest first.
+func (h *LiveOpsHub) Reports() []protocol.PlayerReportView {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.reportViewsLocked()
+}
+
+func (h *LiveOpsHub) reportViewsLocked() []protocol.PlayerReportView {
+	n := min(len(h.reports), reportPanelSize)
+	if n == 0 {
+		return nil
+	}
+	out := make([]protocol.PlayerReportView, n)
+	for i, r := range h.reports[:n] {
+		out[i] = reportView(r)
+	}
+	return out
+}
+
+func reportView(r progression.ReportRecord) protocol.PlayerReportView {
+	status := uint8(0)
+	switch r.Status {
+	case progression.ReportUpheld:
+		status = 1
+	case progression.ReportDismissed:
+		status = 2
+	}
+	reason := reportCategoryLabel(r.Category)
+	if r.Note != "" {
+		reason += "：" + r.Note
+	}
+	return protocol.PlayerReportView{ID: uint16(r.ID), Reporter: r.Reporter, Target: r.Target, Reason: reason, Status: status}
+}
+
+// reportCategoryLabel is the Chinese label of a report category key, shown in the in-game GM panel and in-game notices.
+func reportCategoryLabel(key string) string {
+	switch key {
+	case "chat":
+		return "违规聊天"
+	case "cheating":
+		return "疑似作弊"
+	case "name":
+		return "不当角色名"
+	}
+	return key
+}
+
+// Sanctions returns every active ban (kind 0) and mute (kind 1) with its expiry (zero for permanent), sorted by kind then target.
+func (h *LiveOpsHub) Sanctions() []progression.Sanction {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	now := h.clock()
+	var out []progression.Sanction
+	for _, b := range h.bans {
+		if !b.active(now) {
+			continue
+		}
+		out = append(out, progression.Sanction{Target: b.view.Target, Kind: b.view.Kind, Reason: b.view.Reason, CreatedAt: b.createdAt, ExpiresAt: b.expiresAt})
+	}
+	slices.SortFunc(out, func(a, b progression.Sanction) int {
+		if a.Kind != b.Kind {
+			return int(a.Kind) - int(b.Kind)
+		}
+		return strings.Compare(progression.CanonicalName(a.Target), progression.CanonicalName(b.Target))
+	})
+	return out
 }
 
 // sanctionEntry is a ban or mute with its absolute expiry; the wire view's RemainingMin is derived from expiresAt when read.
@@ -122,10 +301,15 @@ func NewLiveOpsHub() *LiveOpsHub {
 			{ID: 2, Kind: 3, Title: "反作弊安全盾实时护航", Body: "服务端权威位移校验与指令限流已开启，按 F8 可查看安全状态或提交违规举报。"},
 			{ID: 3, Kind: 1, Title: "官方公测福利码派送中", Body: "输入礼包码 AETHER2026 / STARFALL888 / WELCOME666 即可免费兑换结晶与强化碎片。"},
 		},
-		reports: []protocol.PlayerReportView{
-			{ID: 1, Reporter: "白芷-晨曦港", Target: "影刃·零", Reason: "疑似使用外挂 / 加速作弊", Status: 0},
+		reports: []progression.ReportRecord{
+			{ID: 1, CreatedAt: time.Now(), Reporter: "白芷-晨曦港", Target: "影刃·零", Category: "cheating", Note: "疑似使用外挂 / 加速作弊", Status: progression.ReportOpen, ChatLog: []progression.ReportChatLine{}},
 		},
+		reportTimes: make(map[string][]time.Time),
+		chatLogs:    make(map[string][]progression.ReportChatLine),
+		afk:         DefaultAFKPolicy(),
+		motd:        DefaultMOTD(),
 	}
+	h.cheat.policy = DefaultEscalationPolicy()
 	created := time.Now()
 	h.bans[banKey("影刃·零", 1)] = sanctionEntry{
 		view:      protocol.BanRecordView{Target: "影刃·零", Kind: 1, Reason: "世界频道刷屏禁言"},
@@ -385,44 +569,303 @@ func (h *LiveOpsHub) PostAnnouncement(kind uint8, title, body string) protocol.A
 	return an
 }
 
-// SubmitReport appends a structured player report to the moderation queue.
-func (h *LiveOpsHub) SubmitReport(reporter, target, reason string) protocol.PlayerReportView {
+// Player report limits.
+const (
+	// ReportLimitPerHour is how many reports one character may file per reportWindow.
+	ReportLimitPerHour = 5
+	reportWindow       = time.Hour
+	// ChatLogLines is how many of the reported player's last server-logged chat lines a report captures.
+	ChatLogLines = 20
+	// MaxReportsInMemory bounds the in-memory moderation queue; the report store keeps every report.
+	MaxReportsInMemory = 2000
+	// chatLogRetention drops a character's captured chat lines once its newest line is this old.
+	chatLogRetention = 24 * time.Hour
+)
+
+// Report refusals.
+var (
+	ErrReportRateLimited = fmt.Errorf("举报过于频繁：每小时最多提交 %d 次举报", ReportLimitPerHour)
+	ErrReportSelf        = errors.New("不能举报自己")
+	ErrReportNoTarget    = errors.New("请指定要举报的玩家")
+	ErrReportCategory    = errors.New("无效的举报类型")
+	ErrReportNotFound    = errors.New("未找到该举报记录")
+	ErrReportResolved    = errors.New("该举报已处理")
+)
+
+// LogChat records one chat line character name sent (after the server accepted it), keeping the last ChatLogLines per character for player reports.
+func (h *LiveOpsHub) LogChat(name, channel, to, text string) {
+	key := normPlayerName(name)
+	if key == "" || strings.TrimSpace(text) == "" {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.nextReportID++
-	rp := protocol.PlayerReportView{
-		ID:       h.nextReportID,
-		Reporter: strings.TrimSpace(reporter),
-		Target:   strings.TrimSpace(target),
-		Reason:   strings.TrimSpace(reason),
-		Status:   0,
+	now := h.clock()
+	if h.chatLogs == nil {
+		h.chatLogs = make(map[string][]progression.ReportChatLine)
 	}
-	h.reports = append([]protocol.PlayerReportView{rp}, h.reports...)
-	if len(h.reports) > 8 {
-		h.reports = h.reports[:8]
+	lines := append(h.chatLogs[key], progression.ReportChatLine{At: now, Channel: channel, To: to, Text: text})
+	if len(lines) > ChatLogLines {
+		lines = slices.Clone(lines[len(lines)-ChatLogLines:])
 	}
-	return rp
+	h.chatLogs[key] = lines
+	h.chatSweep++
+	if h.chatSweep >= 4096 {
+		h.chatSweep = 0
+		for k, l := range h.chatLogs {
+			if len(l) == 0 || now.Sub(l[len(l)-1].At) > chatLogRetention {
+				delete(h.chatLogs, k)
+			}
+		}
+	}
 }
 
-// ReviewReport resolves report at idx (ban=true upholds and bans target; ban=false dismisses).
-func (h *LiveOpsHub) ReviewReport(idx int, ban bool) (protocol.PlayerReportView, bool) {
+// ChatLog returns the last chat lines the server logged for character name, oldest first.
+func (h *LiveOpsHub) ChatLog(name string) []progression.ReportChatLine {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return slices.Clone(h.chatLogs[normPlayerName(name)])
+}
+
+// enqueueOpsWriteLocked queues fn on the hub's background writer (the one sanction writes use), strictly in order and retried on failure. The caller holds h.mu.
+func (h *LiveOpsHub) enqueueOpsWriteLocked(desc string, fn func() error) {
+	if h.sanctionWriter == nil {
+		h.sanctionWriter = newSocialWriter(nil, h.RecordAntiCheatAlert, socialWriteRetryBase, socialWriteRetryMax)
+	}
+	h.sanctionWriter.enqueue(socialOp{desc: desc, run: func(progression.SocialStore) error { return fn() }})
+}
+
+// AttachReportStore loads the newest persisted reports into the moderation queue (replacing the in-memory sample) and rebuilds the per-reporter rate limit from them; every later report and resolution is written to store.
+func (h *LiveOpsHub) AttachReportStore(store progression.ReportStore) error {
+	if store == nil {
+		return nil
+	}
+	list, _, err := store.ListReports("", 0, MaxReportsInMemory)
+	if err != nil {
+		return fmt.Errorf("load reports: %w", err)
+	}
 	h.mu.Lock()
-	if idx < 0 || idx >= len(h.reports) {
+	defer h.mu.Unlock()
+	h.reportStore = store
+	h.reports = list
+	h.nextReportID = 0
+	if h.reportTimes == nil {
+		h.reportTimes = make(map[string][]time.Time)
+	}
+	clear(h.reportTimes)
+	now := h.clock()
+	for _, r := range list {
+		h.nextReportID = max(h.nextReportID, r.ID)
+		if now.Sub(r.CreatedAt) < reportWindow {
+			key := normPlayerName(r.Reporter)
+			h.reportTimes[key] = append(h.reportTimes[key], r.CreatedAt)
+		}
+	}
+	return nil
+}
+
+// recentReportsLocked prunes and returns key's report times inside reportWindow.
+func (h *LiveOpsHub) recentReportsLocked(key string, now time.Time) []time.Time {
+	kept := h.reportTimes[key][:0]
+	for _, at := range h.reportTimes[key] {
+		if now.Sub(at) < reportWindow {
+			kept = append(kept, at)
+		}
+	}
+	if len(kept) == 0 {
+		delete(h.reportTimes, key)
+		return nil
+	}
+	h.reportTimes[key] = kept
+	return kept
+}
+
+// SubmitReport files reporter's report of target for category (protocol.ReportCategory*) with an optional note. It captures target's last ChatLogLines server-logged chat lines, persists the report through the attached ReportStore, and refuses more than ReportLimitPerHour reports per reporter per hour.
+func (h *LiveOpsHub) SubmitReport(reporter, target string, category uint8, note string) (progression.ReportRecord, error) {
+	reporter, target = strings.TrimSpace(reporter), strings.TrimSpace(target)
+	rk, tk := normPlayerName(reporter), normPlayerName(target)
+	if tk == "" {
+		return progression.ReportRecord{}, ErrReportNoTarget
+	}
+	if rk == tk {
+		return progression.ReportRecord{}, ErrReportSelf
+	}
+	catKey := protocol.ReportCategoryKey(category)
+	if catKey == "" {
+		return progression.ReportRecord{}, ErrReportCategory
+	}
+	note = clampUTF8(strings.TrimSpace(note), protocol.MaxReportNote)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := h.clock()
+	if h.reportTimes == nil {
+		h.reportTimes = make(map[string][]time.Time)
+	}
+	if rk != "" && len(h.recentReportsLocked(rk, now)) >= ReportLimitPerHour {
+		return progression.ReportRecord{}, ErrReportRateLimited
+	}
+	h.nextReportID++
+	rec := progression.ReportRecord{
+		ID:        h.nextReportID,
+		CreatedAt: now,
+		Reporter:  reporter,
+		Target:    target,
+		Category:  catKey,
+		Note:      note,
+		ChatLog:   slices.Clone(h.chatLogs[tk]),
+		Status:    progression.ReportOpen,
+	}
+	if rec.ChatLog == nil {
+		rec.ChatLog = []progression.ReportChatLine{}
+	}
+	if rk != "" {
+		h.reportTimes[rk] = append(h.reportTimes[rk], now)
+	}
+	h.reports = append([]progression.ReportRecord{rec}, h.reports...)
+	if len(h.reports) > MaxReportsInMemory {
+		h.reports = h.reports[:MaxReportsInMemory]
+	}
+	h.persistReportLocked(rec)
+	return rec, nil
+}
+
+func (h *LiveOpsHub) persistReportLocked(rec progression.ReportRecord) {
+	if store := h.reportStore; store != nil {
+		h.enqueueOpsWriteLocked(fmt.Sprintf("save report %d", rec.ID), func() error { return store.SaveReport(rec) })
+	}
+}
+
+// OpenReports counts the open reports among the newest MaxReportsInMemory.
+func (h *LiveOpsHub) OpenReports() int {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	n := 0
+	for _, r := range h.reports {
+		if r.Status == progression.ReportOpen {
+			n++
+		}
+	}
+	return n
+}
+
+// ListReports returns up to limit reports with the given status (every report when status is ""), newest first, after skipping offset, and how many reports have that status: from the report store when one is attached (after the queued writes reached it), otherwise from memory. The status filter applies before paging.
+func (h *LiveOpsHub) ListReports(status string, offset, limit int) ([]progression.ReportRecord, int, error) {
+	offset, limit = max(0, offset), max(1, limit)
+	h.mu.RLock()
+	store := h.reportStore
+	h.mu.RUnlock()
+	if store != nil {
+		if err := h.FlushSanctions(); err != nil {
+			return nil, 0, err
+		}
+		return store.ListReports(status, offset, limit)
+	}
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	matching := h.reports
+	if status != "" {
+		matching = nil
+		for _, r := range h.reports {
+			if r.Status == status {
+				matching = append(matching, r)
+			}
+		}
+	}
+	total := len(matching)
+	if offset >= total {
+		return nil, total, nil
+	}
+	return slices.Clone(matching[offset:min(total, offset+limit)]), total, nil
+}
+
+// ErrReportBanNotSaved reports that an upheld report's ban applies in memory but its first write to the sanction store failed (the write keeps being retried).
+var ErrReportBanNotSaved = errors.New("report upheld and its ban applied, but the ban could not be saved yet")
+
+// ResolveReport closes the open report id: upheld bans its target for banFor (0 means a day), otherwise it is dismissed. actor names the moderator; note is the resolution comment. A report older than the in-memory queue is loaded from the report store. It waits for the ban's first write and returns ErrReportBanNotSaved (with the resolved report) when that write failed.
+func (h *LiveOpsHub) ResolveReport(id uint32, upheld bool, actor, note string, banFor time.Duration) (progression.ReportRecord, error) {
+	return h.resolveReport(id, upheld, actor, note, banFor, true)
+}
+
+func (h *LiveOpsHub) resolveReport(id uint32, upheld bool, actor, note string, banFor time.Duration, waitBan bool) (progression.ReportRecord, error) {
+	h.mu.RLock()
+	inMemory := slices.ContainsFunc(h.reports, func(r progression.ReportRecord) bool { return r.ID == id })
+	store := h.reportStore
+	h.mu.RUnlock()
+	var stored progression.ReportRecord
+	if !inMemory && store != nil {
+		// Older than the newest MaxReportsInMemory: the store has it (after the queued report writes reached it).
+		if err := h.FlushSanctions(); err != nil {
+			return progression.ReportRecord{}, err
+		}
+		rec, ok, err := store.LoadReport(id)
+		if err != nil {
+			return progression.ReportRecord{}, err
+		}
+		if !ok {
+			return progression.ReportRecord{}, ErrReportNotFound
+		}
+		stored = rec
+	} else if !inMemory {
+		return progression.ReportRecord{}, ErrReportNotFound
+	}
+	h.mu.Lock()
+	rec := &stored
+	if idx := slices.IndexFunc(h.reports, func(r progression.ReportRecord) bool { return r.ID == id }); idx >= 0 {
+		rec = &h.reports[idx]
+	}
+	if rec.Status != progression.ReportOpen {
 		h.mu.Unlock()
+		return *rec, ErrReportResolved
+	}
+	rec.Status = progression.ReportDismissed
+	if upheld {
+		rec.Status = progression.ReportUpheld
+	}
+	rec.ResolvedBy = actor
+	rec.ResolvedAt = h.clock()
+	rec.Resolution = strings.TrimSpace(note)
+	out := *rec
+	h.persistReportLocked(out)
+	h.mu.Unlock()
+	if upheld {
+		if banFor <= 0 {
+			banFor = 24 * time.Hour
+		}
+		if _, err := h.sanction(0, out.Target, "举报核实："+reportCategoryLabel(out.Category), banFor, waitBan); err != nil {
+			return out, fmt.Errorf("%w: %v", ErrReportBanNotSaved, err)
+		}
+	}
+	return out, nil
+}
+
+// ReviewReport resolves the report at idx of Reports (the in-game GM panel): ban upholds it and bans the target for a day, otherwise it is dismissed.
+func (h *LiveOpsHub) ReviewReport(idx int, ban bool) (protocol.PlayerReportView, bool) {
+	h.mu.RLock()
+	if idx < 0 || idx >= min(len(h.reports), reportPanelSize) {
+		h.mu.RUnlock()
 		return protocol.PlayerReportView{}, false
 	}
-	rp := &h.reports[idx]
-	if ban {
-		rp.Status = 1
-	} else {
-		rp.Status = 2
+	id := h.reports[idx].ID
+	h.mu.RUnlock()
+	// Re-reviewing a closed report (ErrReportResolved) changes nothing and only reports its state again.
+	// The in-game panel runs on a room goroutine, so it does not wait for the ban's store write (which keeps being retried).
+	rec, err := h.resolveReport(id, ban, "GM", "", 24*time.Hour, false)
+	if err != nil && !errors.Is(err, ErrReportResolved) {
+		return protocol.PlayerReportView{}, false
 	}
-	out := *rp
-	h.mu.Unlock()
-	if ban {
-		_, _ = h.sanction(0, out.Target, "举报核实："+out.Reason, 1440*time.Minute, false)
+	return reportView(rec), true
+}
+
+// clampUTF8 cuts s to at most n bytes without splitting a character.
+func clampUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
 	}
-	return out, true
+	cut := n
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut]
 }
 
 // BanPlayer bans target for minutes (0 defaults to 1440 minutes).
@@ -478,8 +921,11 @@ func (h *LiveOpsHub) UnmutePlayer(target string) bool {
 	return h.lift(1, target)
 }
 
-// IsBanned checks if target has an unexpired account ban and returns its reason.
+// IsBanned checks if target has an unexpired account ban, or an operator hold (see HoldCharacter), and returns its reason.
 func (h *LiveOpsHub) IsBanned(target string) (string, bool) {
+	if reason, ok := h.held(target); ok {
+		return reason, true
+	}
 	return h.activeSanction(target, 0)
 }
 
@@ -503,7 +949,7 @@ func (h *LiveOpsHub) Snapshot() (anns []protocol.AnnouncementView, reps []protoc
 	h.mu.RLock()
 	defer h.mu.RUnlock()
 	anns = append([]protocol.AnnouncementView(nil), h.announcements...)
-	reps = append([]protocol.PlayerReportView(nil), h.reports...)
+	reps = h.reportViewsLocked()
 	alerts = append([]string(nil), h.alerts...)
 	now := h.clock()
 	for _, b := range h.bans {
@@ -521,6 +967,242 @@ func (h *LiveOpsHub) Snapshot() (anns []protocol.AnnouncementView, reps []protoc
 		return bans[i].Target < bans[j].Target
 	})
 	return anns, reps, bans, alerts
+}
+
+// ---- anti-cheat escalation ----
+
+// EscalationPolicy turns repeated anti-cheat violations into a temporary kick: Strikes violations (each detector counts at most once per second) within Window remove the character and lock it out for Lockout.
+type EscalationPolicy struct {
+	Strikes int
+	Window  time.Duration
+	Lockout time.Duration
+}
+
+// DefaultEscalationPolicy is five strikes within a minute, then a ten-minute lockout.
+func DefaultEscalationPolicy() EscalationPolicy {
+	return EscalationPolicy{Strikes: 5, Window: time.Minute, Lockout: 10 * time.Minute}
+}
+
+// CheatAlert is one anti-cheat event listed by the admin API: a strike a detector reported, or the escalation that kicked the character.
+type CheatAlert struct {
+	At       time.Time `json:"at"`
+	Player   string    `json:"player"`
+	Detector string    `json:"detector"`
+	Detail   string    `json:"detail"`
+	// Strikes is the number of strikes within the policy window when the alert was recorded.
+	Strikes int `json:"strikes"`
+	// Action is "strike" for a recorded violation, or "temporary_kick" when the strikes escalated.
+	Action string `json:"action"`
+	// LockoutUntil is when a temporary kick's lockout ends.
+	LockoutUntil time.Time `json:"lockoutUntil,omitzero"`
+}
+
+// Cheat alert actions.
+const (
+	CheatActionStrike = "strike"
+	CheatActionKick   = "temporary_kick"
+)
+
+// CheatLockoutReasonPrefix starts the ban reason of an escalation lockout, so the server can tell the player why it was removed (protocol.JoinRejectCheatKick).
+const CheatLockoutReasonPrefix = "反作弊临时封禁"
+
+// maxCheatAlerts bounds the alert list kept for the admin API.
+const maxCheatAlerts = 500
+
+type cheatState struct {
+	policy  EscalationPolicy
+	strikes map[string][]time.Time
+	alerts  []CheatAlert // newest first
+	kicks   uint64
+}
+
+// SetEscalationPolicy replaces the strike policy (operators tune it at startup; tests shorten it). A zero field keeps the default.
+func (h *LiveOpsHub) SetEscalationPolicy(p EscalationPolicy) {
+	def := DefaultEscalationPolicy()
+	if p.Strikes <= 0 {
+		p.Strikes = def.Strikes
+	}
+	if p.Window <= 0 {
+		p.Window = def.Window
+	}
+	if p.Lockout <= 0 {
+		p.Lockout = def.Lockout
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.cheat.policy = p
+}
+
+// IsCheatLockout reports whether a ban reason is an escalation lockout.
+func IsCheatLockout(reason string) bool { return strings.HasPrefix(reason, CheatLockoutReasonPrefix) }
+
+// ReportViolation records one strike of detector against character player. When the strikes within the policy window reach the limit, the character is banned for the policy's lockout (which kicks it from every server sharing the hub), the strikes reset, and escalated reports true. Every strike and escalation is listed in CheatAlerts.
+func (h *LiveOpsHub) ReportViolation(player, detector, detail string) (escalated bool) {
+	key := normPlayerName(player)
+	if key == "" {
+		return false
+	}
+	h.mu.Lock()
+	now := h.clock()
+	pol := h.cheat.policy
+	if pol.Strikes <= 0 {
+		pol = DefaultEscalationPolicy()
+	}
+	if h.cheat.strikes == nil {
+		h.cheat.strikes = make(map[string][]time.Time)
+	}
+	kept := h.cheat.strikes[key][:0]
+	for _, at := range h.cheat.strikes[key] {
+		if now.Sub(at) < pol.Window {
+			kept = append(kept, at)
+		}
+	}
+	kept = append(kept, now)
+	alert := CheatAlert{At: now, Player: strings.TrimSpace(player), Detector: detector, Detail: detail, Strikes: len(kept), Action: CheatActionStrike}
+	h.cheatAlertLocked(alert)
+	if len(kept) < pol.Strikes {
+		h.cheat.strikes[key] = kept
+		h.mu.Unlock()
+		return false
+	}
+	delete(h.cheat.strikes, key)
+	h.cheat.kicks++
+	kick := alert
+	kick.Action = CheatActionKick
+	kick.LockoutUntil = now.Add(pol.Lockout)
+	kick.Detail = fmt.Sprintf("%d 次违规（%s）在 %s 内，临时封禁 %s", len(kept), detector, pol.Window, pol.Lockout)
+	h.cheatAlertLocked(kick)
+	h.mu.Unlock()
+	h.RecordAntiCheatAlert(fmt.Sprintf("[%s] %s", kick.Player, kick.Detail))
+	_, _ = h.sanction(0, player, fmt.Sprintf("%s：多次触发反作弊检测（%s）", CheatLockoutReasonPrefix, detector), pol.Lockout, false)
+	return true
+}
+
+func (h *LiveOpsHub) cheatAlertLocked(a CheatAlert) {
+	h.cheat.alerts = append([]CheatAlert{a}, h.cheat.alerts...)
+	if len(h.cheat.alerts) > maxCheatAlerts {
+		h.cheat.alerts = h.cheat.alerts[:maxCheatAlerts]
+	}
+}
+
+// CheatAlerts returns the anti-cheat strikes and escalations, newest first.
+func (h *LiveOpsHub) CheatAlerts() []CheatAlert {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return slices.Clone(h.cheat.alerts)
+}
+
+// CheatKicks returns how many times repeated violations escalated to a temporary kick.
+func (h *LiveOpsHub) CheatKicks() uint64 {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	return h.cheat.kicks
+}
+
+// ClearStrikes forgets player's pending strikes (a GM reset).
+func (h *LiveOpsHub) ClearStrikes(player string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.cheat.strikes, normPlayerName(player))
+}
+
+// ---- idle (AFK) handling ----
+
+// AFKPolicy flags a player idle for FlagAfter as away from keyboard (out of the group finders, no World Boss or PvP credit) and disconnects it, after saving, once idle for KickAfter.
+type AFKPolicy struct {
+	FlagAfter time.Duration
+	KickAfter time.Duration
+}
+
+// Default AFK policy: flagged after 15 minutes without input, disconnected after 20.
+const (
+	DefaultAFKFlagAfter = 15 * time.Minute
+	DefaultAFKKickAfter = 20 * time.Minute
+)
+
+// DefaultAFKPolicy returns the default AFK policy.
+func DefaultAFKPolicy() AFKPolicy {
+	return AFKPolicy{FlagAfter: DefaultAFKFlagAfter, KickAfter: DefaultAFKKickAfter}
+}
+
+// SetAFKPolicy replaces the idle policy of every room sharing the hub. A zero FlagAfter keeps the default; KickAfter is raised to at least FlagAfter.
+func (h *LiveOpsHub) SetAFKPolicy(p AFKPolicy) {
+	if p.FlagAfter <= 0 {
+		p.FlagAfter = DefaultAFKFlagAfter
+	}
+	if p.KickAfter < p.FlagAfter {
+		p.KickAfter = p.FlagAfter
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.afk = p
+}
+
+// AFKPolicy returns the idle policy in force.
+func (h *LiveOpsHub) AFKPolicy() AFKPolicy {
+	h.mu.RLock()
+	defer h.mu.RUnlock()
+	if h.afk.FlagAfter <= 0 {
+		return DefaultAFKPolicy()
+	}
+	return h.afk
+}
+
+// AFKKickReason is the notice a player disconnected for idling receives.
+const AFKKickReason = "长时间未操作，已保存进度并断开连接"
+
+// IsAFK reports whether the human at peer is flagged away from keyboard.
+func (w *World) IsAFK(peer netplay.PeerID) bool {
+	p := w.players[peer]
+	return p != nil && !p.isBot && p.ac.afk
+}
+
+// StepAFK applies the hub's idle policy to this room's humans and returns the peers idle past KickAfter, whose profiles it has queued for saving; the server disconnects them. A player idle past FlagAfter is flagged AFK: it leaves the dungeon, role and PvP queues and earns no World Boss or PvP credit until it acts again. The server calls it once per tick; it does its work once per second.
+func (w *World) StepAFK() []netplay.PeerID {
+	rate := uint64(max(1, w.tickRate))
+	if w.tick%rate != 0 {
+		return nil
+	}
+	pol := w.ensureOpsHub().AFKPolicy()
+	flagTicks := uint64(math.Ceil(pol.FlagAfter.Seconds() * float64(rate)))
+	kickTicks := uint64(math.Ceil(pol.KickAfter.Seconds() * float64(rate)))
+	var kick []netplay.PeerID
+	for _, id := range w.sortedPeerIDs() {
+		p := w.players[id]
+		if p == nil || p.isBot {
+			continue
+		}
+		idle := w.tick - min(p.lastActiveTick, w.tick)
+		switch {
+		case idle >= kickTicks:
+			w.persistProfileNow(p)
+			kick = append(kick, id)
+		case idle >= flagTicks:
+			if !p.ac.afk {
+				w.flagAFK(p)
+			}
+		case p.ac.afk:
+			p.ac.afk = false
+			w.markProfileDirty(p.peerID, "欢迎回来，已解除暂离状态")
+		}
+	}
+	return kick
+}
+
+// flagAFK marks p away from keyboard and takes it out of every group finder queue.
+func (w *World) flagAFK(p *playerState) {
+	p.ac.afk = true
+	hub := w.social()
+	hub.LFGLeave(p.name)
+	hub.RoleQueueLeave(p.name)
+	hub.LeavePvPQueue(p.name)
+	if p.queue.state != protocol.QueueStateIdle {
+		p.queue = lfgQueueState{}
+	}
+	pol := w.ensureOpsHub().AFKPolicy()
+	text := fmt.Sprintf("你已暂离（%s 未操作）：已退出组队与 PvP 排队，暂离期间不获得世界首领与 PvP 奖励；继续闲置 %s 将保存并断开连接", pol.FlagAfter, pol.KickAfter-pol.FlagAfter)
+	w.markProfileDirty(p.peerID, text)
+	w.pushDirectChat(p.peerID, protocol.ChatMessage{Sender: "System", Text: text, System: true, Channel: protocol.ChatChannelWhisper, Target: p.name})
 }
 
 // SetLiveOpsHub attaches a server-shared LiveOpsHub to w.
@@ -577,6 +1259,7 @@ func (w *World) checkCommandAntiCheat(p *playerState, cmd protocol.Command) bool
 		p.ac.lastCmdArg = cmd.Arg
 		p.ac.sameCmdCnt = 1
 	}
+	// Per-kind flood limits on real connections are enforced per packet by pkg/server (CommandRateLimits); this is the last line for in-process callers.
 	if p.ac.sameCmdCnt > 60 || p.ac.cmdCount > 400 {
 		w.recordAntiCheatViolation(p, protocol.AntiCheatFlagFlood, 25, "检测到异常高频指令洪泛，已触发限流")
 		return false
@@ -584,7 +1267,64 @@ func (w *World) checkCommandAntiCheat(p *playerState, cmd protocol.Command) bool
 	return true
 }
 
+// Anti-cheat detector names reported to LiveOpsHub.ReportViolation and listed in CheatAlert.Detector.
+const (
+	DetectorInputRate    = "input_rate"
+	DetectorSpeed        = "speed"
+	DetectorTeleport     = "teleport"
+	DetectorCommandFlood = "command_flood"
+	DetectorInvalidInput = "invalid_input"
+)
+
+// detectorOf names the detector behind an anti-cheat flag bit.
+func detectorOf(flag uint8) string {
+	switch {
+	case flag&protocol.AntiCheatFlagTeleport != 0:
+		return DetectorTeleport
+	case flag&protocol.AntiCheatFlagSpeed != 0:
+		return DetectorSpeed
+	case flag&protocol.AntiCheatFlagFlood != 0:
+		return DetectorCommandFlood
+	case flag&protocol.AntiCheatFlagInvalid != 0:
+		return DetectorInvalidInput
+	}
+	return "other"
+}
+
+// teleportFactor: a single-tick move more than this many times the farthest legal step is classified as a teleport rather than a speed hack.
+const teleportFactor = 4
+
+// recordMovementViolation reports a horizontal step of dist over a tick of dt whose legal maximum was limit (all in metres), after enforceSpeedLimit clamped it: a jump past teleportFactor times the legal step is flagged as a teleport, anything else as overspeed.
+func (w *World) recordMovementViolation(p *playerState, dist, limit, dt float32) {
+	if p == nil || p.isBot || dt <= 0 {
+		return
+	}
+	if dist > limit*teleportFactor {
+		w.recordAntiCheatViolation(p, protocol.AntiCheatFlagTeleport|protocol.AntiCheatFlagSpeed, 25, fmt.Sprintf("单帧位移 %.1f 米远超上限 %.1f 米（疑似瞬移），已回滚位置", dist, limit))
+		return
+	}
+	w.recordAntiCheatViolation(p, protocol.AntiCheatFlagSpeed, 10, fmt.Sprintf("移动速度 %.1f 超出上限 %.1f，已校正位置", dist/dt, limit/dt))
+}
+
+// recordAntiCheatViolation flags p, logs the alert, and reports one strike per detector per second to the hub's escalation, which turns repeated violations into a temporary kick.
 func (w *World) recordAntiCheatViolation(p *playerState, flag uint8, scoreDelta uint16, detail string) {
+	if p == nil || p.isBot {
+		return
+	}
+	w.flagAntiCheat(p, flag, scoreDelta, detail)
+	det := detectorOf(flag)
+	if p.ac.strikeTick == nil {
+		p.ac.strikeTick = make(map[string]uint64)
+	}
+	if last, ok := p.ac.strikeTick[det]; ok && w.tick-last < uint64(max(1, w.tickRate)) {
+		return
+	}
+	p.ac.strikeTick[det] = w.tick
+	w.ensureOpsHub().ReportViolation(p.name, det, detail)
+}
+
+// flagAntiCheat raises p's risk score and records the alert without reporting a strike (the GM probe uses it directly).
+func (w *World) flagAntiCheat(p *playerState, flag uint8, scoreDelta uint16, detail string) {
 	if p == nil || p.isBot {
 		return
 	}
@@ -601,6 +1341,7 @@ func (w *World) recordAntiCheatViolation(p *playerState, flag uint8, scoreDelta 
 	if len(p.ac.alerts) > 6 {
 		p.ac.alerts = p.ac.alerts[:6]
 	}
+	w.ensureOpsHub().metrics.antiCheatFlags.Add(1)
 	w.ensureOpsHub().RecordAntiCheatAlert(msg)
 	w.markProfileDirty(p.peerID, "反作弊安全盾告警："+detail)
 }
@@ -669,8 +1410,16 @@ func (w *World) handleOpsAction(p *playerState, arg uint8) {
 		rel := arg - protocol.OpsActReportBase
 		tIdx := int(rel / 4)
 		rIdx := int(rel % 4)
-		rp := hub.SubmitReport(p.name, PresetOpsTargets[tIdx], PresetReportReasons[rIdx])
-		notice = fmt.Sprintf("举报已受理 #%d：已举报【%s】（%s）", rp.ID, rp.Target, rp.Reason)
+		cat := protocol.ReportCategoryCheating
+		if rIdx == 1 {
+			cat = protocol.ReportCategoryChat
+		}
+		rp, err := hub.SubmitReport(p.name, PresetOpsTargets[tIdx], cat, PresetReportReasons[rIdx])
+		if err != nil {
+			w.markProfileDirty(p.peerID, "举报失败："+err.Error())
+			return
+		}
+		notice = fmt.Sprintf("举报已受理 #%d：已举报【%s】（%s）", rp.ID, rp.Target, PresetReportReasons[rIdx])
 
 	case arg == protocol.OpsActGMGold500:
 		got := p.profile.CreditGold(500)
@@ -679,8 +1428,8 @@ func (w *World) handleOpsAction(p *playerState, arg uint8) {
 
 	case arg == protocol.OpsActGMCrystals500:
 		p.profile.EnsureEconomyInitialized()
-		p.profile.Economy.Crystals += 500
-		notice = "[GM] 已发放 +500 星辉结晶"
+		got := p.profile.CreditCurrency(progression.CurrencyCrystals, 500)
+		notice = fmt.Sprintf("[GM] 已发放 +%d 星辉结晶", got)
 
 	case arg == protocol.OpsActGMLevelUp:
 		p.profile.AddXP(p.profile.NextLevelXP())
@@ -742,13 +1491,16 @@ func (w *World) handleOpsAction(p *playerState, arg uint8) {
 		}
 
 	case arg == protocol.OpsActGMSimulateCheat:
-		w.recordAntiCheatViolation(p, protocol.AntiCheatFlagSpeed, 30, "安全盾探针：拦截超速瞬移异常并回滚坐标")
+		// A diagnostic probe: it shows the alert path without counting as a strike, so a GM testing it is never kicked.
+		w.flagAntiCheat(p, protocol.AntiCheatFlagSpeed, 30, "安全盾探针：拦截超速瞬移异常并回滚坐标")
 		return
 
 	case arg == protocol.OpsActGMClearAntiCheat:
 		p.ac.score = 0
 		p.ac.flags = 0
 		p.ac.alerts = nil
+		clear(p.ac.strikeTick)
+		hub.ClearStrikes(p.name)
 		notice = "[GM] 已重置反作弊风险分并清空告警日志"
 
 	default:
@@ -782,18 +1534,22 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 		w.markProfileDirty(p.peerID, fmt.Sprintf("兑换礼包码 %s 成功", def.Code))
 		return privateSystemReply(p, fmt.Sprintf("兑换礼包码 %s 成功：%s", def.Code, def.Desc)), true
 	}
-	if strings.HasPrefix(lower, "/report ") {
-		parts := strings.Fields(strings.TrimSpace(text[len("/report "):]))
-		if len(parts) < 1 {
-			return privateSystemReply(p, "用法：/report <玩家名> [原因]"), true
+	if strings.HasPrefix(lower, "/report ") || lower == "/report" {
+		const usage = "用法：/report <玩家名> <chat|cheating|name> [说明]"
+		parts := strings.Fields(strings.TrimSpace(text[len("/report"):]))
+		if len(parts) < 2 {
+			return privateSystemReply(p, usage), true
 		}
-		reason := "疑似违规行为"
-		if len(parts) > 1 {
-			reason = strings.Join(parts[1:], " ")
+		cat, ok := protocol.ParseReportCategory(parts[1])
+		if !ok {
+			return privateSystemReply(p, usage), true
 		}
-		rp := hub.SubmitReport(p.name, parts[0], reason)
+		rp, err := hub.SubmitReport(p.name, parts[0], cat, strings.Join(parts[2:], " "))
+		if err != nil {
+			return privateSystemReply(p, "举报失败："+err.Error()), true
+		}
 		w.markProfileDirty(p.peerID, fmt.Sprintf("已提交举报 #%d", rp.ID))
-		return privateSystemReply(p, fmt.Sprintf("已受理举报 #%d：目标【%s】原因「%s」", rp.ID, rp.Target, rp.Reason)), true
+		return privateSystemReply(p, fmt.Sprintf("已受理举报 #%d：目标【%s】类型「%s」", rp.ID, rp.Target, reportCategoryLabel(rp.Category))), true
 	}
 	if strings.HasPrefix(lower, "/gm ") || lower == "/gm" {
 		if !hub.IsGMName(p.name) {
@@ -829,10 +1585,10 @@ func (w *World) handleOpsChatCommand(p *playerState, text, lower string) (protoc
 				}
 			}
 			p.profile.EnsureEconomyInitialized()
-			p.profile.Economy.Crystals += amt
+			got := p.profile.CreditCurrency(progression.CurrencyCrystals, amt)
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%d 结晶", amt))
-			return gmReply(fmt.Sprintf("已为 %s 发放 %d 星辉结晶", p.name, amt)), true
+			w.markProfileDirty(p.peerID, fmt.Sprintf("[GM] +%d 结晶", got))
+			return gmReply(fmt.Sprintf("已为 %s 发放 %d 星辉结晶", p.name, got)), true
 		case "level":
 			w.handleOpsAction(p, protocol.OpsActGMLevelUp)
 			return gmReply(fmt.Sprintf("角色已升至 Lv.%d", p.profile.Level)), true

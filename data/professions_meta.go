@@ -1,15 +1,55 @@
 package data
 
-// Profession indices shared across protocol, progression, sim, and client UI.
+// Profession indices shared across protocol, progression, sim, and client UI. Three gathering professions (Mining, Herbalism, Fishing) feed five crafting professions. Index 0 was the single "Gathering" skill before v5 saves; it is Mining now, and ProfGathering stays as its alias.
 const (
-	ProfGathering     uint8 = 0 // 采集（采矿 / 采药 / 垂钓 / 灵材）
+	ProfMining        uint8 = 0 // 采矿（矿脉、星光晶簇与遗迹零件）
+	ProfGathering     uint8 = ProfMining
 	ProfAlchemy       uint8 = 1 // 炼金（药剂与战斗合剂）
 	ProfBlacksmithing uint8 = 2 // 锻造（武器、防具与以太碎片）
-	ProfEngineering   uint8 = 3 // 工程（卷轴、炉石与精密装置）
+	ProfEngineering   uint8 = 3 // 工程（卷轴、归乡石与精密装置）
 	ProfCooking       uint8 = 4 // 烹饪（烤鱼、烤肉与星辉盛宴）
 	ProfArtificing    uint8 = 5 // 附魔制造（宝石精炼与魔导工艺）
-	ProfessionCount   uint8 = 6
+	ProfHerbalism     uint8 = 6 // 采药（草丛与花圃）
+	ProfFishing       uint8 = 7 // 渔猎（鱼群与猎场）
+	ProfessionCount   uint8 = 8
+	// ProfessionViewSlots is how many professions protocol.ProfessionView carries in its fixed arrays; the rest travel in protocol.ExtTagProfessions.
+	ProfessionViewSlots = 6
 )
+
+// GatheringProfessions lists the gathering professions; every other profession crafts.
+var GatheringProfessions = [3]uint8{ProfMining, ProfHerbalism, ProfFishing}
+
+// IsGatheringProfession reports whether idx is a gathering profession.
+func IsGatheringProfession(idx uint8) bool {
+	return idx == ProfMining || idx == ProfHerbalism || idx == ProfFishing
+}
+
+// Skill-up chance by how far a profession's skill is above the recipe's or node's required skill (the "gap"): the action always teaches below SkillUpOrangeGap, usually below SkillUpYellowGap, rarely below SkillUpGreenGap, and never from there on (gray). A failed roll grants no profession XP; the craft or harvest itself still succeeds.
+const (
+	SkillUpOrangeGap = 10
+	SkillUpYellowGap = 25
+	SkillUpGreenGap  = 40
+
+	SkillUpYellowPct = 60
+	SkillUpGreenPct  = 25
+)
+
+// SkillUpChancePct returns the percent chance that an action requiring reqSkill teaches a character at skill level skill.
+func SkillUpChancePct(skill, reqSkill uint16) int {
+	if skill < reqSkill {
+		return 0
+	}
+	switch gap := int(skill - reqSkill); {
+	case gap < SkillUpOrangeGap:
+		return 100
+	case gap < SkillUpYellowGap:
+		return SkillUpYellowPct
+	case gap < SkillUpGreenGap:
+		return SkillUpGreenPct
+	default:
+		return 0
+	}
+}
 
 // ProfessionSpecDef describes one selectable specialization branch for a profession.
 type ProfessionSpecDef struct {
@@ -30,13 +70,13 @@ type ProfessionMeta struct {
 	Specs       [2]ProfessionSpecDef
 }
 
-// ProfessionCatalog defines all 6 professions in canonical index order.
+// ProfessionCatalog defines all 8 professions in canonical index order.
 var ProfessionCatalog = [ProfessionCount]ProfessionMeta{
 	{
-		ID:          ProfGathering,
+		ID:          ProfMining,
 		Key:         "gathering",
-		Name:        "野外采集",
-		Tagline:     "采矿 / 采药 / 垂钓 / 灵材",
+		Name:        "采矿",
+		Tagline:     "星铁矿脉 / 星光晶簇 / 遗迹零件",
 		PassiveName: "丰饶直觉",
 		PassiveDesc: "每级 +1% 采集双倍暴击（最高 +50%）并额外获得金币",
 		AccentRGB:   0x15803d,
@@ -75,7 +115,7 @@ var ProfessionCatalog = [ProfessionCount]ProfessionMeta{
 		ID:          ProfEngineering,
 		Key:         "engineering",
 		Name:        "工程",
-		Tagline:     "卷轴 / 炉石 / 震荡炸弹 / 火箭推进",
+		Tagline:     "卷轴 / 归乡石 / 震荡炸弹 / 火箭推进",
 		PassiveName: "奥术机巧",
 		PassiveDesc: "每 5 级 +1% 暴击率、每 10 级 -1% 技能冷却",
 		AccentRGB:   0x1d4ed8,
@@ -110,6 +150,32 @@ var ProfessionCatalog = [ProfessionCount]ProfessionMeta{
 			{ID: 2, Name: "魔导铭文", Desc: "魔导制造攻击强度被动 +30%，制造熟练度获取 +25%"},
 		},
 	},
+	{
+		ID:          ProfHerbalism,
+		Key:         "herbalism",
+		Name:        "采药",
+		Tagline:     "晨曦草 / 湿地草药 / 雪莲与砂生灵草",
+		PassiveName: "丰饶直觉",
+		PassiveDesc: "每级 +1% 采集双倍暴击（最高 +50%）并额外获得金币",
+		AccentRGB:   0x65a30d,
+		Specs: [2]ProfessionSpecDef{
+			{ID: 1, Name: "丰饶勘探", Desc: "采集双倍暴击 +12%，每次采集额外产出 +1 原料"},
+			{ID: 2, Name: "秘宝寻踪", Desc: "采集金币 +50%，必定额外触发稀有副产物掉落"},
+		},
+	},
+	{
+		ID:          ProfFishing,
+		Key:         "fishing",
+		Name:        "渔猎",
+		Tagline:     "码头与湖岸鱼群 / 原野与沼泽猎场",
+		PassiveName: "丰饶直觉",
+		PassiveDesc: "每级 +1% 采集双倍暴击（最高 +50%）并额外获得金币",
+		AccentRGB:   0x0369a1,
+		Specs: [2]ProfessionSpecDef{
+			{ID: 1, Name: "丰饶勘探", Desc: "采集双倍暴击 +12%，每次采集额外产出 +1 原料"},
+			{ID: 2, Name: "秘宝寻踪", Desc: "采集金币 +50%，必定额外触发稀有副产物掉落"},
+		},
+	},
 }
 
 // ProfIngredient specifies one input material required by a profession recipe.
@@ -130,12 +196,12 @@ type ProfessionRecipeDef struct {
 	Inputs      []ProfIngredient
 	OutputItem  string
 	OutputCount int
+	// DungeonTable names the dungeon loot table (loot.yaml) whose gear is this recipe's item-level tier; set on every recipe that makes gear, so crafted gear stays within one tier of the gear that drops in the dungeon of the same level.
+	DungeonTable string
 }
 
-// ProfessionRecipes holds all 30 recipes across Alchemy, Blacksmithing,
-// Engineering, Cooking, and Artificing (6 recipes per crafting discipline;
-// indices 0..19 preserve core recipes and 20..29 add signature high-tier crafts).
-var ProfessionRecipes = [30]ProfessionRecipeDef{
+// ProfessionRecipes holds all 48 recipes across Alchemy, Blacksmithing, Engineering, Cooking, and Artificing. Indices 0..19 are the core recipes, 20..29 signature crafts, and 30..47 the journeyman to grandmaster recipes unlocked at skill 20..95; every recipe consumes materials from the gathering nodes (ore, herbs, fish, game, essence and the nodes' bonus gems). The array index is the protocol craft index (protocol.ProfessionCraftArg).
+var ProfessionRecipes = [48]ProfessionRecipeDef{
 	// --- 炼金 (Alchemy, 0..3) ---
 	{
 		ID: "alch-health-potion", Profession: ProfAlchemy,
@@ -175,25 +241,25 @@ var ProfessionRecipes = [30]ProfessionRecipeDef{
 		OutputItem: "aether-shard", OutputCount: 4,
 	},
 	{
-		ID: "bs-skyward-blade", Profession: ProfBlacksmithing,
+		ID: "bs-zenith-blade", Profession: ProfBlacksmithing,
 		Name: "锻造 · 风穹利刃", Desc: "轻盈迅捷的稀有星铁长剑，可自用或上架拍卖行",
 		ReqLevel: 2, SkillXP: 42, GoldCost: 20,
 		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 4}, {ItemID: "starlight-essence", Count: 1}},
-		OutputItem: "skyward-blade", OutputCount: 1,
+		OutputItem: "zenith-blade", OutputCount: 1, DungeonTable: "boss-sentinel",
 	},
 	{
 		ID: "bs-knight-cuirass", Profession: ProfBlacksmithing,
 		Name: "锻造 · 骑士胸甲", Desc: "厚重圣殿精钢护胸，大幅提升前排最大生命",
 		ReqLevel: 4, SkillXP: 50, GoldCost: 28,
 		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 5}, {ItemID: "starlight-essence", Count: 2}},
-		OutputItem: "knight-cuirass", OutputCount: 1,
+		OutputItem: "knight-cuirass", OutputCount: 1, DungeonTable: "boss-sentinel",
 	},
 	{
 		ID: "bs-dragonscale-gauntlets", Profession: ProfBlacksmithing,
 		Name: "精工 · 龙鳞战意护手", Desc: "史诗级精工护手，蕴含双倍暴击与重击工艺",
 		ReqLevel: 6, SkillXP: 68, GoldCost: 45,
 		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 6}, {ItemID: "starlight-essence", Count: 3}},
-		OutputItem: "dragonscale-gauntlets", OutputCount: 1,
+		OutputItem: "dragonscale-gauntlets", OutputCount: 1, DungeonTable: "raid-twins-gear",
 	},
 
 	// --- 工程 (Engineering, 8..11) ---
@@ -206,7 +272,7 @@ var ProfessionRecipes = [30]ProfessionRecipeDef{
 	},
 	{
 		ID: "eng-crystal-hearth", Profession: ProfEngineering,
-		Name: "制造 · 圣殿回城炉石", Desc: "随时瞬间传送回晨曦港圣泉并回满生命与法力",
+		Name: "制造 · 圣殿归乡石", Desc: "随时瞬间传送回晨曦港圣泉并回满生命与法力",
 		ReqLevel: 2, SkillXP: 38, GoldCost: 15,
 		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 2}, {ItemID: "starlight-essence", Count: 1}},
 		OutputItem: "crystal-hearth", OutputCount: 1,
@@ -223,7 +289,7 @@ var ProfessionRecipes = [30]ProfessionRecipeDef{
 		Name: "精造 · 余烬凤羽护符", Desc: "融合精密齿轮与星光核心的高阶工程饰品",
 		ReqLevel: 7, SkillXP: 75, GoldCost: 55,
 		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 4}, {ItemID: "starlight-essence", Count: 3}},
-		OutputItem: "phoenix-ember-charm", OutputCount: 1,
+		OutputItem: "phoenix-ember-charm", OutputCount: 1, DungeonTable: "boss-astral",
 	},
 
 	// --- 烹饪 (Cooking, 12..15) ---
@@ -316,7 +382,7 @@ var ProfessionRecipes = [30]ProfessionRecipeDef{
 		Name: "宗师锻造 · 霜锋冰晶剑", Desc: "极寒龙脊套装史诗冰晶长剑，可自用激活套装或上架拍卖行",
 		ReqLevel: 10, SkillXP: 92, GoldCost: 65,
 		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 8}, {ItemID: "starlight-essence", Count: 4}, {ItemID: "frost-fish", Count: 2}},
-		OutputItem: "glacier-blade", OutputCount: 1,
+		OutputItem: "glacier-blade", OutputCount: 1, DungeonTable: "boss-glacial",
 	},
 
 	// 工程进阶 (24..25)
@@ -365,5 +431,142 @@ var ProfessionRecipes = [30]ProfessionRecipeDef{
 		ReqLevel: 12, SkillXP: 110, GoldCost: 85,
 		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 4}, {ItemID: "arcane-gear", Count: 4}, {ItemID: "starlight-essence", Count: 5}},
 		OutputItem: "gem-diamond", OutputCount: 1,
+	},
+
+	// --- 熟练至宗师配方 (30..47, skill 20..95) ---
+	// 炼金 (30..33)
+	{
+		ID: "alch-greater-healing", Profession: ProfAlchemy,
+		Name: "批量调配 · 生命药剂 ×6", Desc: "熟练药剂师以湿地草药与银鱼胶质批量调配治疗药剂",
+		ReqLevel: 20, SkillXP: 120, GoldCost: 18,
+		Inputs:     []ProfIngredient{{ItemID: "sunleaf-herb", Count: 4}, {ItemID: "frost-fish", Count: 1}},
+		OutputItem: "health-potion", OutputCount: 6,
+	},
+	{
+		ID: "alch-fury-cask", Profession: ProfAlchemy,
+		Name: "窖藏 · 狂战合剂 ×4", Desc: "以兽血与星光精粹窖藏的大桶狂战合剂",
+		ReqLevel: 45, SkillXP: 190, GoldCost: 40,
+		Inputs:     []ProfIngredient{{ItemID: "sunleaf-herb", Count: 5}, {ItemID: "starlight-essence", Count: 3}, {ItemID: "wild-meat", Count: 1}},
+		OutputItem: "elixir-fury", OutputCount: 4,
+	},
+	{
+		ID: "alch-aegis-tonic", Profession: ProfAlchemy,
+		Name: "淬炼 · 磐石护盾合剂 ×4", Desc: "掺入星铁粉的护盾合剂，专家药剂师的招牌配方",
+		ReqLevel: 70, SkillXP: 260, GoldCost: 60,
+		Inputs:     []ProfIngredient{{ItemID: "sunleaf-herb", Count: 6}, {ItemID: "starlight-essence", Count: 4}, {ItemID: "iron-ore", Count: 2}},
+		OutputItem: "elixir-aegis", OutputCount: 4,
+	},
+	{
+		ID: "alch-arcane-reserve", Profession: ProfAlchemy,
+		Name: "宗师秘酿 · 星穹奥能合剂 ×4", Desc: "以雪莲草与远古齿轮催化的宗师级奥能合剂",
+		ReqLevel: 90, SkillXP: 330, GoldCost: 85,
+		Inputs:     []ProfIngredient{{ItemID: "sunleaf-herb", Count: 8}, {ItemID: "starlight-essence", Count: 6}, {ItemID: "arcane-gear", Count: 2}},
+		OutputItem: "flask-arcane", OutputCount: 4,
+	},
+
+	// 锻造 (34..38)
+	{
+		ID: "bs-valkyrie-diadem", Profession: ProfBlacksmithing,
+		Name: "锻造 · 女武神头冠", Desc: "与以太尖塔首领掉落同阶的史诗星铁头冠",
+		ReqLevel: 25, SkillXP: 140, GoldCost: 45,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 8}, {ItemID: "starlight-essence", Count: 2}},
+		OutputItem: "valkyrie-diadem", OutputCount: 1, DungeonTable: "boss-sentinel",
+	},
+	{
+		ID: "bs-frostfang-pauldrons", Profession: ProfBlacksmithing,
+		Name: "锻造 · 霜牙肩铠", Desc: "以龙脊冰崖富矿与蓝宝石锻造，与霜尖圣所掉落同阶",
+		ReqLevel: 40, SkillXP: 175, GoldCost: 60,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 10}, {ItemID: "starlight-essence", Count: 3}, {ItemID: "gem-sapphire", Count: 1}},
+		OutputItem: "frostfang-pauldrons", OutputCount: 1, DungeonTable: "boss-glacial",
+	},
+	{
+		ID: "bs-glacial-cuisses", Profession: ProfBlacksmithing,
+		Name: "锻造 · 冰川腿甲", Desc: "厚重的冰川星铁腿甲，与霜尖圣所掉落同阶",
+		ReqLevel: 55, SkillXP: 210, GoldCost: 70,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 12}, {ItemID: "starlight-essence", Count: 4}},
+		OutputItem: "glacial-cuisses", OutputCount: 1, DungeonTable: "boss-glacial",
+	},
+	{
+		ID: "bs-lionheart-pauldrons", Profession: ProfBlacksmithing,
+		Name: "精工 · 狮心肩甲", Desc: "镶嵌遗迹齿轮的狮心肩甲，与星界要塞掉落同阶",
+		ReqLevel: 75, SkillXP: 270, GoldCost: 90,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 14}, {ItemID: "starlight-essence", Count: 6}, {ItemID: "arcane-gear", Count: 2}},
+		OutputItem: "lionheart-pauldrons", OutputCount: 1, DungeonTable: "boss-astral",
+	},
+	{
+		ID: "bs-sanctum-greaves", Profession: ProfBlacksmithing,
+		Name: "宗师锻造 · 圣所胫甲", Desc: "宗师铁匠的收山之作，与星界要塞掉落同阶",
+		ReqLevel: 95, SkillXP: 340, GoldCost: 120,
+		Inputs:     []ProfIngredient{{ItemID: "iron-ore", Count: 18}, {ItemID: "starlight-essence", Count: 8}, {ItemID: "gem-sapphire", Count: 2}},
+		OutputItem: "sanctum-greaves", OutputCount: 1, DungeonTable: "boss-astral",
+	},
+
+	// 工程 (39..41)
+	{
+		ID: "eng-mithril-bracers", Profession: ProfEngineering,
+		Name: "装配 · 秘银护腕", Desc: "内置齿轮卡榫的秘银护腕，与霜尖圣所掉落同阶",
+		ReqLevel: 35, SkillXP: 165, GoldCost: 55,
+		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 6}, {ItemID: "iron-ore", Count: 6}},
+		OutputItem: "mithril-bracers", OutputCount: 1, DungeonTable: "boss-glacial",
+	},
+	{
+		ID: "eng-rocket-boots-mk2", Profession: ProfEngineering,
+		Name: "改良 · 疾风喷射推进器 ×4", Desc: "加装琥珀齿轮的二型推进器，一次装配四台",
+		ReqLevel: 60, SkillXP: 225, GoldCost: 65,
+		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 6}, {ItemID: "starlight-essence", Count: 3}, {ItemID: "iron-ore", Count: 2}},
+		OutputItem: "rocket-boots", OutputCount: 4,
+	},
+	{
+		ID: "eng-runic-vambraces", Profession: ProfEngineering,
+		Name: "精造 · 符文臂铠", Desc: "以远古齿轮驱动的符文臂铠，与星界要塞掉落同阶",
+		ReqLevel: 80, SkillXP: 290, GoldCost: 100,
+		Inputs:     []ProfIngredient{{ItemID: "arcane-gear", Count: 10}, {ItemID: "starlight-essence", Count: 5}, {ItemID: "iron-ore", Count: 6}},
+		OutputItem: "runic-vambraces", OutputCount: 1, DungeonTable: "boss-astral",
+	},
+
+	// 烹饪 (42..45)
+	{
+		ID: "cook-angler-platter", Profession: ProfCooking,
+		Name: "炙烤 · 渔夫拼盘 ×8", Desc: "湖岸碧鳞鱼整条炙烤，一锅出八份冰川烤鱼",
+		ReqLevel: 20, SkillXP: 115, GoldCost: 14,
+		Inputs:     []ProfIngredient{{ItemID: "frost-fish", Count: 5}, {ItemID: "sunleaf-herb", Count: 2}},
+		OutputItem: "cooked-frostfish", OutputCount: 8,
+	},
+	{
+		ID: "cook-hunters-roast", Profession: ProfCooking,
+		Name: "慢炖 · 猎人烤肉 ×8", Desc: "泽地兽肉配香草慢炖，一锅出八份蜂蜜烤肉",
+		ReqLevel: 40, SkillXP: 170, GoldCost: 24,
+		Inputs:     []ProfIngredient{{ItemID: "wild-meat", Count: 5}, {ItemID: "sunleaf-herb", Count: 3}},
+		OutputItem: "cooked-roast", OutputCount: 8,
+	},
+	{
+		ID: "cook-campfire-skewers", Profession: ProfCooking,
+		Name: "炭烤 · 营火鱼肉串 ×8", Desc: "兽肉与银鱼交替穿串的营火烤串",
+		ReqLevel: 65, SkillXP: 240, GoldCost: 32,
+		Inputs:     []ProfIngredient{{ItemID: "wild-meat", Count: 4}, {ItemID: "frost-fish", Count: 2}, {ItemID: "sunleaf-herb", Count: 3}},
+		OutputItem: "cooked-skewers", OutputCount: 8,
+	},
+	{
+		ID: "cook-grand-feast", Profession: ProfCooking,
+		Name: "宗师御膳 · 星辉盛宴 ×6", Desc: "宗师厨师的六人份星辉盛宴",
+		ReqLevel: 85, SkillXP: 310, GoldCost: 55,
+		Inputs:     []ProfIngredient{{ItemID: "frost-fish", Count: 6}, {ItemID: "wild-meat", Count: 6}, {ItemID: "starlight-essence", Count: 3}},
+		OutputItem: "feast-starlight", OutputCount: 6,
+	},
+
+	// 魔导制造 (46..47)
+	{
+		ID: "art-zephyr-amulet", Profession: ProfArtificing,
+		Name: "雕琢 · 和风护符", Desc: "以蓝宝石为心的和风护符，与以太尖塔掉落同阶",
+		ReqLevel: 30, SkillXP: 155, GoldCost: 50,
+		Inputs:     []ProfIngredient{{ItemID: "starlight-essence", Count: 4}, {ItemID: "gem-sapphire", Count: 1}, {ItemID: "iron-ore", Count: 3}},
+		OutputItem: "zephyr-amulet", OutputCount: 1, DungeonTable: "boss-sentinel",
+	},
+	{
+		ID: "art-sunfire-band", Profession: ProfArtificing,
+		Name: "宗师雕琢 · 日炎指环", Desc: "镶嵌双蓝宝石的日炎指环，与星界要塞掉落同阶",
+		ReqLevel: 85, SkillXP: 300, GoldCost: 110,
+		Inputs:     []ProfIngredient{{ItemID: "starlight-essence", Count: 8}, {ItemID: "arcane-gear", Count: 4}, {ItemID: "iron-ore", Count: 4}, {ItemID: "gem-sapphire", Count: 2}},
+		OutputItem: "sunfire-band", OutputCount: 1, DungeonTable: "boss-astral",
 	},
 }

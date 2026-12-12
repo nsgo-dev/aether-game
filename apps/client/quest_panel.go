@@ -9,6 +9,7 @@ import (
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/quest"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -29,13 +30,13 @@ func questCategoryColors(cat data.QuestCategory) (bg, fg core.Color) {
 	case data.QuestCatMain:
 		return aeGold, aeGoldBtnText
 	case data.QuestCatSide:
-		return core.RGB(0x2f855a), core.RGB(0xf0fdf4)
+		return aeMossGreen, aeGreen50
 	case data.QuestCatDaily:
-		return core.RGB(0x0ea5e9), core.RGB(0xf0f9ff)
+		return aeSky500, aeSky50
 	case data.QuestCatWeekly:
-		return core.RGB(0x7c3aed), core.RGB(0xf5f3ff)
+		return aeViolet600, aeViolet50
 	case data.QuestCatWorld:
-		return core.RGB(0xd97706), core.RGB(0xfffbeb)
+		return aeAmber600, aeAmber50
 	default:
 		return aeCreamPillBg, aeNavy
 	}
@@ -93,7 +94,7 @@ func (a *clientApp) achievementList() []achievementItem {
 		{id: "lv2", category: "成长", title: "初出茅庐", desc: "角色等级达到 2 级", cur: min(lvl, 2), target: 2, points: 10},
 		{id: "kills", category: "战斗", title: "荒野猎手", desc: "累计击败 5 名敌人", cur: min(a.achKills, 5), target: 5, points: 15},
 		{id: "boss", category: "副本", title: "深渊终结者", desc: "击败任意一位副本首领", cur: min(a.achBossKills, 1), target: 1, points: 25},
-		{id: "glide", category: "探索", title: "风之旅者", desc: "使用风之翼累计滑翔 15 秒", cur: min(int(a.achGlideSec), 15), target: 15, points: 10},
+		{id: "glide", category: "探索", title: "风之旅者", desc: "使用滑翔翼累计滑翔 15 秒", cur: min(int(a.achGlideSec), 15), target: 15, points: 10},
 		{id: "wp", category: "探索", title: "群岛巡礼", desc: "激活 3 座传送锚点", cur: min(waypoints, 3), target: 3, points: 15},
 		{id: "pulls", category: "收藏", title: "祈愿者", desc: "完成 10 次星辉祈愿", cur: min(a.achPulls, 10), target: 10, points: 10},
 		{id: "gear", category: "装备", title: "整装待发", desc: "同时穿戴 3 件及以上装备", cur: min(equipped, 3), target: 3, points: 10},
@@ -193,6 +194,36 @@ func (a *clientApp) sendQuestAction(arg uint8) {
 	})
 }
 
+// questActionCommand addresses catalog quest idx with a per-quest sub-action (QuestActAcceptBase, QuestActAbandonBase, QuestActClaimBase or QuestActTrackBase) through Command.Ref, which reaches every quest of the catalog, not only the first protocol.MaxQuests.
+func questActionCommand(base uint8, idx int) protocol.Command {
+	return protocol.Command{Kind: protocol.CmdQuestAction, Arg: base, Ref: protocol.QuestRef(idx)}
+}
+
+// sendQuestRef sends questActionCommand(base, idx). The server validates the action, including the distance to the quest's giver or turn-in NPC.
+func (a *clientApp) sendQuestRef(base uint8, idx int) {
+	if a.session == nil {
+		return
+	}
+	_ = a.session.SendCommand(questActionCommand(base, idx))
+}
+
+// questGiverLine is the quest card's region, level and turn-in NPC line.
+func questGiverLine(meta data.QuestMeta) string {
+	line := tr("questlog.region", meta.Region, meta.RecommendedLv)
+	if name := questNPCName(meta.TurnInNPC); name != "" {
+		line += tr("questlog.turnin", name)
+	}
+	return line
+}
+
+// questNPCName returns the display name of the NPC behind a Yarn node, or "" when there is none.
+func questNPCName(node string) string {
+	if npc, ok := world.FindNPCByYarnNode(node); ok {
+		return npc.Name
+	}
+	return ""
+}
+
 func (a *clientApp) questModal() core.Node {
 	allQuests := a.bundle.Quests.Quests
 	rows := make([]core.Node, len(allQuests))
@@ -203,8 +234,8 @@ func (a *clientApp) questModal() core.Node {
 		catBg, catFg := questCategoryColors(meta.Category)
 		catLabel := data.QuestCategoryName(meta.Category)
 		rewardsText := a.formatQuestRewards(q)
-		desc := zhQuestDescs[q.ID]
-		if desc == "" {
+		desc, ok := lookupLocale("questdesc", q.ID)
+		if !ok || desc == "" {
 			desc = q.Description
 		}
 		isMain := meta.Category == data.QuestCatMain
@@ -248,7 +279,7 @@ func (a *clientApp) questModal() core.Node {
 						if found {
 							switch qv.State {
 							case protocol.QuestStateReadyClaim:
-								bg = core.RGB(0xfef9e7)
+								bg = aeIvoryCream
 								border = aeGold
 								bw = 1.8
 							case protocol.QuestStateActive:
@@ -286,7 +317,7 @@ func (a *clientApp) questModal() core.Node {
 												qv, found := findQuestViewByID(a.profileSig.Get(), q.ID, q.Title)
 												col := aeNavy
 												if found && qv.State == protocol.QuestStateClaimed {
-													col = core.RGB(0x2f7d4f)
+													col = aeFernGreen
 												} else if found && (qv.State == protocol.QuestStateActive || qv.State == protocol.QuestStateReadyClaim) {
 													col = aeGoldDarkText
 												}
@@ -294,7 +325,7 @@ func (a *clientApp) questModal() core.Node {
 											},
 										},
 										core.Text{
-											Content: fmt.Sprintf("%s · Lv.%d", meta.Region, meta.RecommendedLv),
+											Content: questGiverLine(meta),
 											Style:   core.Style{Color: aeTextMutedOnCr, FontSize: 10.5, NumberOfLines: 1},
 										},
 									},
@@ -328,13 +359,13 @@ func (a *clientApp) questModal() core.Node {
 										if found {
 											switch qv.State {
 											case protocol.QuestStateReadyClaim:
-												col = core.RGB(0xb45309)
+												col = aeAmber700
 											case protocol.QuestStateClaimed:
-												col = core.RGB(0x2f7d4f)
+												col = aeFernGreen
 											case protocol.QuestStateActive:
 												col = aeGoldDarkText
 											case protocol.QuestStateAvailable:
-												col = core.RGB(0x0369a1)
+												col = aeSky700
 											}
 										}
 										return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
@@ -366,7 +397,7 @@ func (a *clientApp) questModal() core.Node {
 										},
 										core.Text{
 											Content: "奖励：" + rewardsText,
-											Style:   core.Style{Color: core.RGB(0x2f7d4f), FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+											Style:   core.Style{Color: aeFernGreen, FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 										},
 									},
 								},
@@ -384,24 +415,21 @@ func (a *clientApp) questModal() core.Node {
 												return actionBtn(
 													"quest-claim-"+q.ID, "领取奖励",
 													aeGold, aeGoldBtnText, aeGoldBorder,
-													func() { a.sendQuestAction(protocol.QuestActClaimBase + uint8(idx)) },
+													func() { a.sendQuestRef(protocol.QuestActClaimBase, idx) },
 												)
 											},
 										},
 										// Available (non-main or startable) -> Accept
 										core.Show{
 											When: func() bool {
-												if isMain {
-													return false
-												}
 												qv, found := findQuestViewByID(a.profileSig.Get(), q.ID, q.Title)
 												return found && qv.State == protocol.QuestStateAvailable
 											},
 											Then: func(*core.Scope) core.Node {
 												return actionBtn(
 													"quest-accept-"+q.ID, "接取",
-													core.RGB(0x0284c7), core.RGB(0xffffff), core.RGB(0x0369a1),
-													func() { a.sendQuestAction(protocol.QuestActAcceptBase + uint8(idx)) },
+													aeSky600, aeWhite, aeSky700,
+													func() { a.sendQuestRef(protocol.QuestActAcceptBase, idx) },
 												)
 											},
 										},
@@ -416,7 +444,7 @@ func (a *clientApp) questModal() core.Node {
 												btns = append(btns, base.Button{
 													TestID: "quest-track-" + q.ID,
 													OnPress: func(core.PressEvent) {
-														a.sendQuestAction(protocol.QuestActTrackBase + uint8(idx))
+														a.sendQuestRef(protocol.QuestActTrackBase, idx)
 													},
 													StyleFunc: func() core.Style {
 														qv, _ := findQuestViewByID(a.profileSig.Get(), q.ID, q.Title)
@@ -451,7 +479,7 @@ func (a *clientApp) questModal() core.Node {
 													spot := meta.FastTravelIdx
 													btns = append(btns, actionBtn(
 														"quest-go-"+q.ID, "前往区域",
-														core.RGB(0xd97706), core.RGB(0xffffff), core.RGB(0xb45309),
+														aeAmber600, aeWhite, aeAmber700,
 														func() {
 															if a.session != nil {
 																_ = a.session.SendCommand(protocol.Command{
@@ -463,13 +491,11 @@ func (a *clientApp) questModal() core.Node {
 														},
 													))
 												}
-												if !isMain {
-													btns = append(btns, actionBtn(
-														"quest-abandon-"+q.ID, "放弃",
-														core.RGB(0xfee2e2), core.RGB(0x991b1b), core.RGB(0xfca5a5),
-														func() { a.sendQuestAction(protocol.QuestActAbandonBase + uint8(idx)) },
-													))
-												}
+												btns = append(btns, actionBtn(
+													"quest-abandon-"+q.ID, "放弃",
+													aeRed100, aeRed800, aeRed300,
+													func() { a.sendQuestRef(protocol.QuestActAbandonBase, idx) },
+												))
 												return core.View{
 													Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 5},
 													Children: btns,
@@ -636,7 +662,7 @@ func (a *clientApp) questModal() core.Node {
 					return core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
-							barBtn("quest-daily-accept-all", "一键接取日常", core.RGB(0x0284c7), core.RGB(0xffffff), core.RGB(0x0369a1), func() {
+							barBtn("quest-daily-accept-all", "一键接取日常", aeSky600, aeWhite, aeSky700, func() {
 								a.sendQuestAction(protocol.QuestActAcceptAllDaily)
 							}),
 							base.Button{
@@ -651,8 +677,8 @@ func (a *clientApp) questModal() core.Node {
 									bg := aeCreamCard
 									bd := aeCreamBorder
 									if claimed {
-										bg = core.RGB(0xdcfce7)
-										bd = core.RGB(0x86efac)
+										bg = aeGreen100
+										bd = aeGreen300
 									} else if tot > 0 && d >= tot {
 										bg = aeGold
 										bd = aeGoldBorder
@@ -678,7 +704,7 @@ func (a *clientApp) questModal() core.Node {
 											prof := a.profileSig.Get()
 											col := aeTextSubOnCr
 											if prof != nil && prof.DailyBonusClaimed {
-												col = core.RGB(0x166534)
+												col = aeGreen800
 											} else {
 												d, _, _, tot := questCategoryStats(prof, data.QuestCatDaily)
 												if tot > 0 && d >= tot {
@@ -704,7 +730,7 @@ func (a *clientApp) questModal() core.Node {
 					return core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
-							barBtn("quest-weekly-accept-all", "一键接取周常", core.RGB(0x7c3aed), core.RGB(0xffffff), core.RGB(0x6d28d9), func() {
+							barBtn("quest-weekly-accept-all", "一键接取周常", aeViolet600, aeWhite, aeViolet700, func() {
 								a.sendQuestAction(protocol.QuestActAcceptAllWeekly)
 							}),
 							barBtn("quest-weekly-refresh", "刷新周常", aeCreamPillBg, aeNavy, aeCreamBorder, func() {
@@ -718,7 +744,7 @@ func (a *clientApp) questModal() core.Node {
 			core.Show{
 				When: func() bool { return a.questCatFilter.Get() == 5 },
 				Then: func(*core.Scope) core.Node {
-					return barBtn("quest-world-accept-all", "一键接取世界", core.RGB(0xd97706), core.RGB(0xffffff), core.RGB(0xb45309), func() {
+					return barBtn("quest-world-accept-all", "一键接取世界", aeAmber600, aeWhite, aeAmber700, func() {
 						a.sendQuestAction(protocol.QuestActAcceptAllWorld)
 					})
 				},
@@ -727,7 +753,7 @@ func (a *clientApp) questModal() core.Node {
 			core.Show{
 				When: func() bool { return a.questCatFilter.Get() == 0 },
 				Then: func(*core.Scope) core.Node {
-					return barBtn("quest-all-accept-daily", "一键接取日常", core.RGB(0x0284c7), core.RGB(0xffffff), core.RGB(0x0369a1), func() {
+					return barBtn("quest-all-accept-daily", "一键接取日常", aeSky600, aeWhite, aeSky700, func() {
 						a.sendQuestAction(protocol.QuestActAcceptAllDaily)
 					})
 				},
@@ -813,7 +839,7 @@ func (a *clientApp) questModal() core.Node {
 										_ = a.achVer.Get()
 										list := a.achievementList()
 										pct := float32(0)
-										col := core.RGB(0x7fb8e8)
+										col := aeFrostBlue
 										if idx < len(list) && list[idx].target > 0 {
 											pct = float32(list[idx].cur) / float32(list[idx].target) * 100
 											if pct > 100 {
@@ -857,7 +883,7 @@ func (a *clientApp) questModal() core.Node {
 					StyleFunc: func() core.Style {
 						_ = a.achVer.Get()
 						list := a.achievementList()
-						col := core.RGB(0x9aa0b2)
+						col := aeOffline
 						if idx < len(list) && list[idx].cur >= list[idx].target {
 							col = aeGoldDarkText
 						}
@@ -913,7 +939,7 @@ func (a *clientApp) questModal() core.Node {
 							core.Text{
 								ContentFunc: func() string {
 									if ac := a.activeAchView(); ac != nil {
-										return fmt.Sprintf("成就总分 %d 点 · 已解锁 %d/24 项成就 · 称号 / 探索 / 统计", ac.TotalPoints, bits.OnesCount32(ac.CompletedMask))
+										return fmt.Sprintf("成就总分 %d 点 · 已解锁 %d/%d 项成就 · 称号 / 探索 / 统计", ac.TotalPoints, bits.OnesCount64(a.achStatus().completed), progression.AchievementCount)
 									}
 									return "点击右侧按钮进入完整成就与称号殿堂"
 								},
@@ -927,7 +953,7 @@ func (a *clientApp) questModal() core.Node {
 								},
 								Style: core.Style{Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 								Children: []core.Node{
-									core.Text{Content: "打开成就殿堂 (F5)", Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									core.Text{ContentFunc: func() string { return "打开成就殿堂 (" + a.inputHint("achievements") + ")" }, Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 						},
@@ -964,9 +990,9 @@ func (a *clientApp) questModal() core.Node {
 				}
 			}
 			if ready > 0 {
-				return fmt.Sprintf("已完成 %d/%d · %d 项奖励待领取 · 按 L 打开或关闭", done, total, ready)
+				return fmt.Sprintf("已完成 %d/%d · %d 项奖励待领取 · 按 %s 打开或关闭", done, total, ready, a.inputHint("quest_log"))
 			}
-			return fmt.Sprintf("主线/支线/日常/周常/世界 · 已完成 %d/%d · 按 L 打开或关闭", done, total)
+			return fmt.Sprintf("主线/支线/日常/周常/世界 · 已完成 %d/%d · 按 %s 打开或关闭", done, total, a.inputHint("quest_log"))
 		},
 		[]creamTabSpec{
 			{testID: "quest-tab-0", label: "任务", active: func() bool { return a.questTab.Get() == 0 }, onTap: func() { a.questTab.Set(0) }},

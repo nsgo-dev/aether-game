@@ -28,6 +28,8 @@ type MemoryStore struct {
 	ext  *memoryAccounts // accounts, character ownership and sanctions (see accounts.go); created on first use
 	// social holds guilds, auction listings and friend links (see social.go); created on first use
 	social *memorySocial
+	// auditLog is the append-only admin audit log (see audit.go), guarded by mu.
+	auditLog []AuditEntry
 }
 
 // NewMemoryStore creates an empty MemoryStore.

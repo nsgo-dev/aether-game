@@ -20,7 +20,7 @@ const (
 	charWinTabsW  = 24
 	charWinTotalW = charWinMainW + charWinTabsW // 740
 	charWinTotalH = 526
-	charWinTopH   = 48  // top pad 5 + header 38 + bottom gap 5
+	charWinTopH   = 48 // top pad 5 + header 38 + bottom gap 5
 	charWinSideW  = 212
 	charWinMidW   = 264 // 716 - 16(outer pads) - 12(two 6pt gaps) - 424(two side cols)
 	charWinMidH   = 413 // 8 cards * 49pt + 7 * 3pt gaps = 413pt
@@ -134,7 +134,7 @@ func (a *clientApp) mythicRatingScore(prof *protocol.ProfileUpdate) int {
 	rating := int(prof.Clears)*220 + int(max(uint16(1), prof.Level)-1)*65
 	rating += bits.OnesCount16(prof.WaypointMask) * 35
 	rating += bits.OnesCount16(prof.OpenedChestMask) * 20
-	rating += bits.OnesCount16(prof.OculiMask) * 30
+	rating += bits.OnesCount16(prof.SkyseedMask) * 30
 	return rating
 }
 
@@ -160,7 +160,7 @@ func (a *clientApp) itemSlotLevel(prof *protocol.ProfileUpdate, slotIdx int) int
 	return baseLvl + int(prof.Enhance[slotIdx])*6
 }
 
-// characterModal renders a WoW Dragonflight/TWW-style 18-slot obsidian Paperdoll
+// characterModal renders an MMO-style 18-slot obsidian Paperdoll
 // Character Window: Left 8 Gear Cards | Tall Live 3D Studio Viewport | Right 8 Gear Cards
 // (or Attributes/Reputation/Currency via exterior vertical tabs), Bottom Row
 // (Main Hand | 8 Keystone Dungeon Medallions | Off Hand), and top-right Red/Gold Close button.
@@ -173,9 +173,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	})
 
-	const colEnchant = 0x2e8b57
+	colEnchant := aeSeaGreen
 
-	// realEquipCard binds every one of the 18 WoW paperdoll slots directly to prof.Equipped[slotIdx].
+	// realEquipCard binds every one of the 18 paperdoll slots directly to prof.Equipped[slotIdx].
 	// Clicking an equipped card unequips the item into the 48-slot Bag (CmdUnequipSlot); clicking
 	// the compact "+" corner pill enhances that slot (CmdEnhanceSlot).
 	realEquipCard := func(testID string, slotIdx int, slotLabel, emptyIconArt string, chevronLeft, chevronRight bool, cardH core.Points) core.Node {
@@ -302,11 +302,11 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							col := aeTextSubOnCr
 							if prof.Equipped[slotIdx] != "" {
 								if prof.Enchants[slotIdx] != 0 {
-									col = core.RGB(colEnchant)
+									col = colEnchant
 								} else if g, ok := progression.GemByID(prof.Gems[slotIdx]); ok {
 									col = core.RGB(g.ColorRGB)
 								} else {
-									col = core.RGB(colEnchant)
+									col = colEnchant
 								}
 							}
 							return core.Style{
@@ -404,7 +404,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	// Left Paperdoll Column: 8 real WoW slots (Head, Neck, Shoulder, Back, Chest, Shirt, Tabard, Wrist)
+	// Left Paperdoll Column: 8 real slots (Head, Neck, Shoulder, Back, Chest, Shirt, Tabard, Wrist)
 	leftGearColumn := func() core.Node {
 		return core.View{
 			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 3},
@@ -421,7 +421,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	// Right Paperdoll Column (Default Tab 0): 8 real WoW slots (Hands, Waist, Legs, Feet, Ring 1, Ring 2, Trinket 1, Trinket 2)
+	// Right Paperdoll Column (Default Tab 0): 8 real slots (Hands, Waist, Legs, Feet, Ring 1, Ring 2, Trinket 1, Trinket 2)
 	rightGearColumn := func() core.Node {
 		return core.View{
 			Style: core.Style{Width: core.Pt(charWinSideW), Height: core.Pt(charWinMidH), Gap: 3},
@@ -462,6 +462,34 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
+	// hintStatLine is statLine whose label ends with action's live control (inputHint), e.g. "生命药水 (Q)".
+	hintStatLine := func(testID, label, action string, valFn func() string, valCol core.Color) core.Node {
+		return core.View{
+			TestID: testID,
+			Style:  core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Background: aeCreamAlt, CornerRadius: 7, Padding: core.Symmetric(6, 9)},
+			Children: []core.Node{
+				core.Text{
+					ContentFunc: func() string { return label + " (" + a.inputHint(action) + ")" },
+					Style:       core.Style{Color: aeTextMutedOnCr, FontSize: 11, FontWeight: core.FontWeightMedium},
+				},
+				core.Text{
+					ContentFunc: valFn,
+					Style:       core.Style{Color: valCol, FontSize: 12, FontWeight: core.FontWeightBold},
+				},
+			},
+		}
+	}
+
+	// serverStat shows one of the server-computed combat stats (combat_rules.yaml formulas and caps) sent in the profile's ExtTagCombatStats; "—" until the first one arrives.
+	serverStat := func(testID, labelKey string, valFn func(protocol.CombatStatsView) string, valCol core.Color) core.Node {
+		return statLine(testID, tr(labelKey), func() string {
+			if !a.combatUI.hasStats.Get() {
+				return "—"
+			}
+			return valFn(a.combatUI.stats.Get())
+		}, valCol)
+	}
+
 	// Right Column Tab 1: Attributes Drawer (Aeloria v3 Warm Cream parchment card matching 09_character.png)
 	rightAttributesCol := func() core.Node {
 		return core.Scroll{
@@ -489,26 +517,43 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						}, aeGoldDarkText),
 						statLine("char-stat-hp", "生命值上限", func() string {
 							return fmt.Sprintf("%d (+%d)", a.hud.Get().selfMaxHP, a.profileSig.Get().BonusHP)
-						}, core.RGB(0x2e8b57)),
+						}, aeSeaGreen),
 						statLine("char-stat-mp", "法力值上限", func() string {
 							return fmt.Sprintf("%d", a.hud.Get().selfMaxMP)
-						}, core.RGB(0x2563eb)),
+						}, aeBlue600),
 						statLine("char-stat-power", "攻击强度加成", func() string {
 							return fmt.Sprintf("+%d", a.profileSig.Get().BonusPower)
-						}, core.RGB(0xb45309)),
-						statLine("char-stat-crit", "暴击几率", func() string {
-							pct := a.profileSig.Get().BonusCritPct
-							if pct == 0 {
-								pct = 15
-							}
-							return fmt.Sprintf("%d%%", pct)
-						}, core.RGB(0xdc2626)),
+						}, aeAmber700),
+						serverStat("char-stat-crit", "charstat.crit", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.1f%%", s.CritChance*100)
+						}, aeRed600),
+						serverStat("char-stat-critdmg", "charstat.critdmg", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("×%.2f", s.CritDamage)
+						}, aeRed600),
+						serverStat("char-stat-attack", "charstat.attack", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.0f", s.Attack)
+						}, aeAmber700),
+						serverStat("char-stat-healing", "charstat.healing", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.0f", s.Healing)
+						}, aeSeaGreen),
+						serverStat("char-stat-defense", "charstat.defense", func(s protocol.CombatStatsView) string {
+							return a.tr("charstat.defense.value", s.Defense, s.Mitigation*100)
+						}, aeNavy),
+						serverStat("char-stat-dodge", "charstat.dodge", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.1f%%", s.Dodge*100)
+						}, aeNavy),
+						serverStat("char-stat-haste", "charstat.haste", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("%.1f%%", s.Haste*100)
+						}, aeSky600),
+						serverStat("char-stat-mastery", "charstat.mastery", func(s protocol.CombatStatsView) string {
+							return fmt.Sprintf("×%.2f", s.ElementalMastery)
+						}, aeViolet600),
 						statLine("char-stat-cdr", "冷却缩减", func() string {
 							return fmt.Sprintf("%d%%", a.profileSig.Get().BonusCDRPct)
-						}, core.RGB(0x0284c7)),
+						}, aeSky600),
 						statLine("char-stat-react", "元素反应增幅", func() string {
 							return fmt.Sprintf("+%d%%", a.profileSig.Get().BonusReactionPct)
-						}, core.RGB(0x7c3aed)),
+						}, aeViolet600),
 						statLine("char-stat-speed", "移动速度加成", func() string {
 							return fmt.Sprintf("+%.1f", a.profileSig.Get().BonusSpeed)
 						}, aeNavy),
@@ -523,7 +568,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								}
 							}
 							return fmt.Sprintf("%d 项效果", activeTiers)
-						}, core.RGB(0x2e8b57)),
+						}, aeSeaGreen),
 						core.View{
 							Style: core.Style{Direction: core.Row, Gap: 6, Padding: core.Edges{Top: 4}},
 							Children: []core.Node{
@@ -575,15 +620,15 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												Style: core.Style{Direction: core.Row, Gap: 4},
 												Children: []core.Node{
 													base.Button{
-														TestID:  fmt.Sprintf("char-preset-save-%d", idx),
-														OnPress: func(core.PressEvent) { a.saveGearPreset(idx) },
-														Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														TestID:   fmt.Sprintf("char-preset-save-%d", idx),
+														OnPress:  func(core.PressEvent) { a.saveGearPreset(idx) },
+														Style:    core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 														Children: []core.Node{core.Text{Content: "保存", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 													},
 													base.Button{
-														TestID:  fmt.Sprintf("char-preset-load-%d", idx),
-														OnPress: func(core.PressEvent) { a.applyGearPreset(idx) },
-														Style:   core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														TestID:   fmt.Sprintf("char-preset-load-%d", idx),
+														OnPress:  func(core.PressEvent) { a.applyGearPreset(idx) },
+														Style:    core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 														Children: []core.Node{core.Text{Content: "切换", Style: core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 													},
 												},
@@ -609,15 +654,15 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												Style: core.Style{Direction: core.Row, Gap: 4},
 												Children: []core.Node{
 													base.Button{
-														TestID:  fmt.Sprintf("char-preset-save-%d", idx),
-														OnPress: func(core.PressEvent) { a.saveGearPreset(idx) },
-														Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														TestID:   fmt.Sprintf("char-preset-save-%d", idx),
+														OnPress:  func(core.PressEvent) { a.saveGearPreset(idx) },
+														Style:    core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 														Children: []core.Node{core.Text{Content: "保存", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 													},
 													base.Button{
-														TestID:  fmt.Sprintf("char-preset-load-%d", idx),
-														OnPress: func(core.PressEvent) { a.applyGearPreset(idx) },
-														Style:   core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+														TestID:   fmt.Sprintf("char-preset-load-%d", idx),
+														OnPress:  func(core.PressEvent) { a.applyGearPreset(idx) },
+														Style:    core.Style{Background: aeNavy, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 														Children: []core.Node{core.Text{Content: "切换", Style: core.Style{Color: aeGoldText, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 													},
 												},
@@ -639,7 +684,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 									},
 									Style: core.Style{FlexGrow: 1, Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(6, 6), AlignItems: core.AlignCenter},
 									Children: []core.Node{
-										core.Text{Content: "背包 B", Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
+										core.Text{ContentFunc: func() string { return "背包 " + a.inputHint("bag") }, Style: core.Style{Color: aeNavy, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 									},
 								},
 								base.Button{
@@ -731,7 +776,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							},
 							Style: core.Style{Background: aeNavy, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(6, 10), AlignItems: core.AlignCenter},
 							Children: []core.Node{
-								core.Text{Content: "前往阵营声望殿堂 (F9)", Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
+								core.Text{ContentFunc: func() string { return "前往阵营声望殿堂 (" + a.inputHint("realm") + ")" }, Style: core.Style{Color: aeGoldText, FontSize: 11, FontWeight: core.FontWeightBold}},
 							},
 						},
 						repCard("大陆生态区踏足", "风起 / 龙脊 / 琥珀 / 翡翠四区探索", func() int {
@@ -739,8 +784,8 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								return bits.OnesCount8(ac.VisitedBiomeMask & 0x0f)
 							}
 							return 1
-						}, len(world.Biomes), core.RGB(0x0d9488)),
-						repCard("大世界秘境宝箱", "浮空群岛野外宝箱收集", func() int { return bits.OnesCount16(a.profileSig.Get().OpenedChestMask) }, len(world.Chests), core.RGB(0xb45309)),
+						}, len(world.Biomes), aeTeal600),
+						repCard("大世界秘境宝箱", "浮空群岛野外宝箱收集", func() int { return bits.OnesCount16(a.profileSig.Get().OpenedChestMask) }, len(world.Chests), aeAmber700),
 					},
 				},
 			},
@@ -749,7 +794,14 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 
 	// Right Column Tab 3: Currency & Progression Shortcuts
 	rightCurrencyCol := func() core.Node {
-		navBtn := func(testID, label string, onPress func()) core.Node {
+		// navBtn is a jump button; with action set, its label ends with that action's live control.
+		navBtn := func(testID, label, action string, onPress func()) core.Node {
+			text := func() string {
+				if action == "" {
+					return label
+				}
+				return label + " (" + a.inputHint(action) + ")"
+			}
 			return base.Button{
 				TestID:  testID,
 				OnPress: func(core.PressEvent) { onPress() },
@@ -762,7 +814,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					AlignItems:   core.AlignCenter,
 				},
 				Children: []core.Node{
-					core.Text{Content: label, Style: core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
+					core.Text{ContentFunc: text, Style: core.Style{Color: aeGoldText, FontSize: 11.5, FontWeight: core.FontWeightBold}},
 				},
 			}
 		}
@@ -781,21 +833,21 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					Children: []core.Node{
 						core.Text{Content: "角色货币与消耗品", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
 						statLine("char-cur-gold", "金币", func() string { return fmt.Sprintf("%d G", a.profileSig.Get().Gold) }, aeGoldDarkText),
-						statLine("char-cur-shards", "星辉结晶", func() string { return fmt.Sprintf("%d 枚", shardCountInProfile(a.profileSig.Get())) }, core.RGB(0x6d28d9)),
-						statLine("char-cur-hppot", "生命药水 (Q)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "health-potion")) }, core.RGB(0xc2410c)),
-						statLine("char-cur-mppot", "法力药水 (7)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "mana-potion")) }, core.RGB(0x2563eb)),
+						statLine("char-cur-shards", "星辉结晶", func() string { return fmt.Sprintf("%d 枚", shardCountInProfile(a.profileSig.Get())) }, aeViolet700),
+						hintStatLine("char-cur-hppot", "生命药水", "use_hp", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "health-potion")) }, aeOrange700),
+						hintStatLine("char-cur-mppot", "法力药水", "use_mp", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "mana-potion")) }, aeBlue600),
 					},
 				},
-				navBtn("char-jump-talent", "打开天赋树 (N)", func() { a.closeAllModals(); a.talentOpen.Set(true) }),
-				navBtn("char-jump-skills", "打开技能书 (V)", func() { a.closeAllModals(); a.skillOpen.Set(true) }),
-				navBtn("char-jump-forge", "前往碎片锻造台", func() { a.closeAllModals(); a.bagTab.Set(1); a.bagOpen.Set(true) }),
-				navBtn("char-jump-prof", "打开专业工坊 (K)", func() { a.closeAllModals(); a.profOpen.Set(true) }),
-				navBtn("char-jump-pet", "伙伴与召唤 (F4)", func() { a.closeAllModals(); a.petOpen.Set(true) }),
-				navBtn("char-jump-ach", "成就与称号 (F5)", func() { a.closeAllModals(); a.achOpen.Set(true) }),
-				navBtn("char-jump-event", "活动与赛季 (F6)", func() { a.closeAllModals(); a.eventOpen.Set(true) }),
-				navBtn("char-jump-addon", "插件与快捷键 (F7)", func() { a.closeAllModals(); a.addonOpen.Set(true) }),
-				navBtn("char-jump-ops", "运营与安全 (F8)", func() { a.closeAllModals(); a.opsOpen.Set(true) }),
-				navBtn("char-jump-realm", "荣耀殿堂 (F9)", func() { a.closeAllModals(); a.realmOpen.Set(true) }),
+				navBtn("char-jump-talent", "打开天赋树", "talents", func() { a.closeAllModals(); a.talentOpen.Set(true) }),
+				navBtn("char-jump-skills", "打开技能书", "skills", func() { a.closeAllModals(); a.skillOpen.Set(true) }),
+				navBtn("char-jump-forge", "前往碎片锻造台", "", func() { a.closeAllModals(); a.bagTab.Set(1); a.bagOpen.Set(true) }),
+				navBtn("char-jump-prof", "打开专业工坊", "professions", func() { a.closeAllModals(); a.profOpen.Set(true) }),
+				navBtn("char-jump-pet", "伙伴与召唤", "pets", func() { a.closeAllModals(); a.petOpen.Set(true) }),
+				navBtn("char-jump-ach", "成就与称号", "achievements", func() { a.closeAllModals(); a.achOpen.Set(true) }),
+				navBtn("char-jump-event", "活动与赛季", "events", func() { a.closeAllModals(); a.eventOpen.Set(true) }),
+				navBtn("char-jump-addon", "插件与快捷键", "addons", func() { a.closeAllModals(); a.addonOpen.Set(true) }),
+				navBtn("char-jump-ops", "运营与安全", "ops", func() { a.closeAllModals(); a.opsOpen.Set(true) }),
+				navBtn("char-jump-realm", "荣耀殿堂", "realm", func() { a.closeAllModals(); a.realmOpen.Set(true) }),
 			},
 		}
 	}
@@ -946,7 +998,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							transmog := ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
 							col := aeGoldDarkText
 							if transmog && ap.OutfitColor == idx {
-								col = core.RGB(0x2e8b57)
+								col = aeSeaGreen
 							} else if !transmog && gearOutfitIndex(a.activeGearVisual()) == idx {
 								col = aeNavy
 							}
@@ -1195,7 +1247,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											prof := a.profileSig.Get()
 											col := aeGoldDarkText
 											if prof != nil && prof.Enchants[a.forgeSlot.Get()] == ed.ID {
-												col = core.RGB(0x4ade80)
+												col = aeGreen400
 											}
 											return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightSemibold}
 										},
@@ -1307,10 +1359,10 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						StyleFunc: func() core.Style {
 							prof := a.profileSig.Get()
 							if prof != nil && prof.Gems[a.forgeSlot.Get()] == gd.ID {
-								return core.Style{Color: core.RGB(0x4ade80), FontSize: 8, FontWeight: core.FontWeightSemibold}
+								return core.Style{Color: aeGreen400, FontSize: 8, FontWeight: core.FontWeightSemibold}
 							}
 							if bagItemCount(prof, gd.ItemID) > 0 {
-								return core.Style{Color: core.RGB(colEnchant), FontSize: 8, FontWeight: core.FontWeightSemibold}
+								return core.Style{Color: colEnchant, FontSize: 8, FontWeight: core.FontWeightSemibold}
 							}
 							return core.Style{Color: aeGoldDarkText, FontSize: 8}
 						},
@@ -1347,7 +1399,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					StyleFunc: func() core.Style {
 						col := aeTextSubOnCr
 						if countWorn() >= tb.Pieces {
-							col = core.RGB(colEnchant)
+							col = colEnchant
 						}
 						return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightMedium}
 					},
@@ -1379,7 +1431,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 									w := countWorn()
 									col := aeTextSubOnCr
 									if w >= 4 {
-										col = core.RGB(colEnchant)
+										col = colEnchant
 									} else if w >= 2 {
 										col = aeGoldDarkText
 									}
@@ -1461,15 +1513,15 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											Style: core.Style{Direction: core.Row, Gap: 4},
 											Children: []core.Node{
 												base.Button{
-													TestID:  "forge-slot-prev",
-													OnPress: func(core.PressEvent) { cycleSlot(-1) },
-													Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
+													TestID:   "forge-slot-prev",
+													OnPress:  func(core.PressEvent) { cycleSlot(-1) },
+													Style:    core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
 													Children: []core.Node{core.Text{Content: "<", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 												},
 												base.Button{
-													TestID:  "forge-slot-next",
-													OnPress: func(core.PressEvent) { cycleSlot(1) },
-													Style:   core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
+													TestID:   "forge-slot-next",
+													OnPress:  func(core.PressEvent) { cycleSlot(1) },
+													Style:    core.Style{Background: aeCreamAlt, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 5, Padding: core.Symmetric(1, 6)},
 													Children: []core.Node{core.Text{Content: ">", Style: core.Style{Color: aeNavy, FontSize: 9.5, FontWeight: core.FontWeightBold}}},
 												},
 											},
@@ -1629,7 +1681,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 																}
 																return "未附魔"
 															},
-															Style: core.Style{Color: core.RGB(colEnchant), FontSize: 8.5, FontWeight: core.FontWeightBold},
+															Style: core.Style{Color: colEnchant, FontSize: 8.5, FontWeight: core.FontWeightBold},
 														},
 													},
 												},
@@ -1741,7 +1793,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			Style: core.Style{
 				Background:   aeHudDarkLite,
 				BorderWidth:  1,
-				BorderColor:  core.RGBA(0xffffff, 0.18),
+				BorderColor:  aeWhite.Faded(0.18),
 				CornerRadius: 999,
 				Padding:      core.Symmetric(2, 8),
 			},
@@ -1783,7 +1835,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		Style: core.Style{
 			Width:          core.Pt(charWinMidW),
 			Height:         core.Pt(charWinMidH),
-			Background:     core.RGB(0x5da0de),
+			Background:     aeSkyMist,
 			BorderWidth:    1.4,
 			BorderColor:    aeGoldBorder,
 			CornerRadius:   12,
@@ -1840,7 +1892,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		},
 	}
 
-	// Bottom-Center 8 WoW Mythic+ Keystone Medallions (painted emblem + glowing level number + code + score)
+	// Bottom-Center 8 Mythic Ascent Keystone Medallions (painted emblem + glowing level number + code + score)
 	dungeonMedallion := func(artName, code string, tierFn func() string, scoreFn func() string, tierCol core.Color) core.Node {
 		return core.View{
 			Style: core.Style{FlexGrow: 1, AlignItems: core.AlignCenter, Gap: 1},
@@ -1850,7 +1902,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						Width:          core.Pt(28),
 						Height:         core.Pt(28),
 						BorderWidth:    1,
-						BorderColor:    core.RGB(0x352b52),
+						BorderColor:    aeTwilight,
 						CornerRadius:   2,
 						Overflow:       core.Hidden,
 						JustifyContent: core.JustifyCenter,
@@ -1868,7 +1920,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								Right:          core.Pt(0),
 								Bottom:         core.Pt(0),
 								Left:           core.Pt(0),
-								Background:     core.RGBA(0x06040c, 0.36),
+								Background:     aeVoidInkDeep.Faded(0.36),
 								JustifyContent: core.JustifyCenter,
 								AlignItems:     core.AlignCenter,
 							},
@@ -1927,7 +1979,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	return base.FloatingWindow{
+	return a.fitPanelWindow(charWinTotalW, base.FloatingWindow{
 		ID:            "character",
 		TestID:        "character-modal",
 		Stack:         a.winStack,
@@ -2043,7 +2095,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 															core.Text{
 																TestID:      "char-mythic-rating",
 																ContentFunc: func() string { return fmt.Sprintf("%d", a.mythicRatingScore(a.profileSig.Get())) },
-																Style:       core.Style{Color: core.RGB(0xb45309), FontSize: 14.5, FontWeight: core.FontWeightBold},
+																Style:       core.Style{Color: aeAmber700, FontSize: 14.5, FontWeight: core.FontWeightBold},
 															},
 														},
 													},
@@ -2135,7 +2187,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												}
 												best := minNonZeroU16(p.WingBestSec[0][0], p.WingBestSec[0][1], p.WingBestSec[0][2])
 												return formatClearTime(best)
-											}, core.RGB(0xfacc15)),
+											}, aeYellow400),
 											dungeonMedallion("dungeon_1.jpg", "寒霜", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
@@ -2149,14 +2201,14 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												}
 												best := minNonZeroU16(p.WingBestSec[1][0], p.WingBestSec[1][1], p.WingBestSec[1][2])
 												return formatClearTime(best)
-											}, core.RGB(0x38bdf8)),
+											}, aeSky400),
 											dungeonMedallion("dungeon_2.jpg", "传送", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", bits.OnesCount16(p.WaypointMask))
-											}, func() string { return "锚点" }, core.RGB(0x4ade80)),
+											}, func() string { return "锚点" }, aeGreen400),
 											dungeonMedallion("dungeon_3.jpg", "星陨", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
@@ -2170,35 +2222,35 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												}
 												best := minNonZeroU16(p.WingBestSec[2][0], p.WingBestSec[2][1], p.WingBestSec[2][2])
 												return formatClearTime(best)
-											}, core.RGB(0xc084fc)),
+											}, aePurple400),
 											dungeonMedallion("dungeon_4.jpg", "宝箱", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", bits.OnesCount16(p.OpenedChestMask))
-											}, func() string { return "探索" }, core.RGB(0xfb923c)),
+											}, func() string { return "探索" }, aeOrange400),
 											dungeonMedallion("dungeon_5.jpg", "神瞳", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
-												return fmt.Sprintf("%d", bits.OnesCount16(p.OculiMask))
-											}, func() string { return "收集" }, core.RGB(0x67e8f9)),
+												return fmt.Sprintf("%d", bits.OnesCount16(p.SkyseedMask))
+											}, func() string { return "收集" }, aeCyan300),
 											dungeonMedallion("dungeon_6.jpg", "英雄", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", int(p.WingClears[0][1])+int(p.WingClears[1][1])+int(p.WingClears[2][1]))
-											}, func() string { return "通关" }, core.RGB(0xfde047)),
+											}, func() string { return "通关" }, aeYellow300),
 											dungeonMedallion("dungeon_7.jpg", "史诗", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", int(p.WingClears[0][2])+int(p.WingClears[1][2])+int(p.WingClears[2][2]))
-											}, func() string { return "M+" }, core.RGB(0x34d399)),
+											}, func() string { return "M+" }, aeEmerald400),
 										},
 									},
 									core.View{
@@ -2226,6 +2278,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					// Warm Cream Circular Close Button overlapping top-right edge of Main Frame
 					base.Button{
 						TestID:  "character-close",
+						Ref:     a.pad.entry("character"),
 						OnPress: func(core.PressEvent) { a.charOpen.Set(false) },
 						Style: core.Style{
 							Position:       core.Absolute,
@@ -2247,5 +2300,30 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				},
 			}
 		},
-	}
+	})
+}
+
+func init() {
+	RegisterLocaleStrings(localeZhCN, map[string]string{
+		"charstat.crit":          "暴击几率",
+		"charstat.critdmg":       "暴击伤害",
+		"charstat.attack":        "攻击评分",
+		"charstat.healing":       "治疗评分",
+		"charstat.defense":       "防御 / 减伤",
+		"charstat.defense.value": "%.0f / %.1f%%",
+		"charstat.dodge":         "闪避几率",
+		"charstat.haste":         "冷却缩减（急速）",
+		"charstat.mastery":       "元素精通倍率",
+	})
+	RegisterLocaleStrings(localeEn, map[string]string{
+		"charstat.crit":          "Critical Chance",
+		"charstat.critdmg":       "Critical Damage",
+		"charstat.attack":        "Attack Rating",
+		"charstat.healing":       "Healing Rating",
+		"charstat.defense":       "Defense / Mitigation",
+		"charstat.defense.value": "%.0f / %.1f%%",
+		"charstat.dodge":         "Dodge Chance",
+		"charstat.haste":         "Haste (Cooldown Reduction)",
+		"charstat.mastery":       "Elemental Mastery",
+	})
 }

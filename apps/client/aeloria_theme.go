@@ -39,18 +39,202 @@ var (
 	aeBlue          = core.RGB(0x5fb8f0)
 	aeRed           = core.RGB(0xd9534f)
 	aeCoral         = core.RGB(0xff9b96)
+	aeWhite         = core.RGB(0xffffff)
+	aeToggleOff     = core.RGB(0xcfc6b2)
+	aeScrim         = core.RGBA(0x0e152c, 0.72)
+	aeErrorText     = core.RGB(0xb4232a)
+	aeSuccessText   = core.RGB(0x15803d)
+	aeOnline        = core.RGB(0x2f9e5b)
+	aeOffline       = core.RGB(0x9aa0b2)
+	aeDotIdle       = core.RGB(0xd8cbb0)
+	aeCreamGlass    = core.RGBA(0xefe8da, 0.96)
+	aeChoiceSel     = core.RGBA(0x1e40af, 0.90)
+	aeDialogBg      = core.RGBA(0x0b1230, 0.84)
+	aeHudGoldFaint  = core.RGBA(0xf3d48a, 0.22)
+	aeGoldWash      = core.RGBA(0xf2c14e, 0.16)
+)
+
+// The shared color scale every panel, tab and HUD file draws from: panels name a token (optionally faded with Color.Faded for a translucent wash) and never write a hex literal, which TestPanelFilesTakeColorsFromTheTheme enforces. Hue scales run from 50 (palest wash) to 950 (deepest ink).
+var (
+	aeBlack = core.RGB(0x000000)
+
+	// Slate: neutral text, dividers and dark glass.
+	aeSlate50  = core.RGB(0xf8fafc)
+	aeSlate100 = core.RGB(0xf1f5f9)
+	aeSlate200 = core.RGB(0xe2e8f0)
+	aeSlate300 = core.RGB(0xcbd5e1)
+	aeSlate400 = core.RGB(0x94a3b8)
+	aeSlate500 = core.RGB(0x64748b)
+	aeSlate600 = core.RGB(0x475569)
+	aeSlate700 = core.RGB(0x334155)
+	aeSlate800 = core.RGB(0x1e293b)
+	aeSlate900 = core.RGB(0x0f172a)
+
+	// Red: danger, health, hostile.
+	aeRed50  = core.RGB(0xfef2f2)
+	aeRed100 = core.RGB(0xfee2e2)
+	aeRed300 = core.RGB(0xfca5a5)
+	aeRed400 = core.RGB(0xf87171)
+	aeRed500 = core.RGB(0xef4444)
+	aeRed600 = core.RGB(0xdc2626)
+	aeRed700 = core.RGB(0xb91c1c)
+	aeRed800 = core.RGB(0x991b1b)
+
+	// Rose and pink: festival and social accents.
+	aeRose100 = core.RGB(0xffe4e6)
+	aeRose800 = core.RGB(0x9f1239)
+	aePink100 = core.RGB(0xfce7f3)
+	aePink800 = core.RGB(0x9d174d)
+
+	// Orange.
+	aeOrange400 = core.RGB(0xfb923c)
+	aeOrange500 = core.RGB(0xf97316)
+	aeOrange700 = core.RGB(0xc2410c)
+
+	// Amber: warnings, gold rewards, legendary.
+	aeAmber50  = core.RGB(0xfffbeb)
+	aeAmber100 = core.RGB(0xfef3c7)
+	aeAmber200 = core.RGB(0xfde68a)
+	aeAmber300 = core.RGB(0xfcd34d)
+	aeAmber400 = core.RGB(0xfbbf24)
+	aeAmber500 = core.RGB(0xf59e0b)
+	aeAmber600 = core.RGB(0xd97706)
+	aeAmber700 = core.RGB(0xb45309)
+	aeAmber800 = core.RGB(0x92400e)
+
+	// Yellow.
+	aeYellow50  = core.RGB(0xfefce8)
+	aeYellow200 = core.RGB(0xfef08a)
+	aeYellow300 = core.RGB(0xfde047)
+	aeYellow400 = core.RGB(0xfacc15)
+	aeYellow500 = core.RGB(0xeab308)
+
+	// Green: success, healing, completed.
+	aeGreen50  = core.RGB(0xf0fdf4)
+	aeGreen100 = core.RGB(0xdcfce7)
+	aeGreen300 = core.RGB(0x86efac)
+	aeGreen400 = core.RGB(0x4ade80)
+	aeGreen500 = core.RGB(0x22c55e)
+	aeGreen600 = core.RGB(0x16a34a)
+	aeGreen700 = core.RGB(0x15803d)
+	aeGreen800 = core.RGB(0x166534)
+	aeGreen900 = core.RGB(0x14532d)
+
+	// Emerald and teal: nature, gathering, uncommon.
+	aeEmerald100 = core.RGB(0xd1fae5)
+	aeEmerald400 = core.RGB(0x34d399)
+	aeEmerald600 = core.RGB(0x059669)
+	aeEmerald700 = core.RGB(0x047857)
+	aeEmerald800 = core.RGB(0x065f46)
+	aeTeal50     = core.RGB(0xf0fdfa)
+	aeTeal500    = core.RGB(0x14b8a6)
+	aeTeal600    = core.RGB(0x0d9488)
+	aeTeal700    = core.RGB(0x0f766e)
+
+	// Cyan and sky: information, mana, frost.
+	aeCyan50  = core.RGB(0xecfeff)
+	aeCyan300 = core.RGB(0x67e8f9)
+	aeCyan600 = core.RGB(0x0891b2)
+	aeCyan800 = core.RGB(0x155e75)
+	aeSky50   = core.RGB(0xf0f9ff)
+	aeSky100  = core.RGB(0xe0f2fe)
+	aeSky300  = core.RGB(0x7dd3fc)
+	aeSky400  = core.RGB(0x38bdf8)
+	aeSky500  = core.RGB(0x0ea5e9)
+	aeSky600  = core.RGB(0x0284c7)
+	aeSky700  = core.RGB(0x0369a1)
+	aeSky800  = core.RGB(0x075985)
+
+	// Blue: rare, links, selection.
+	aeBlue300 = core.RGB(0x93c5fd)
+	aeBlue500 = core.RGB(0x3b82f6)
+	aeBlue600 = core.RGB(0x2563eb)
+	aeBlue700 = core.RGB(0x1d4ed8)
+
+	// Violet and purple: epic, arcane, seasons.
+	aeViolet50  = core.RGB(0xf5f3ff)
+	aeViolet100 = core.RGB(0xede9fe)
+	aeViolet300 = core.RGB(0xc4b5fd)
+	aeViolet500 = core.RGB(0x8b5cf6)
+	aeViolet600 = core.RGB(0x7c3aed)
+	aeViolet700 = core.RGB(0x6d28d9)
+	aeViolet800 = core.RGB(0x5b21b6)
+	aeViolet900 = core.RGB(0x4c1d95)
+	aeViolet950 = core.RGB(0x2e1065)
+	aePurple100 = core.RGB(0xf3e8ff)
+	aePurple400 = core.RGB(0xc084fc)
+	aePurple500 = core.RGB(0xa855f7)
+	aePurple600 = core.RGB(0x9333ea)
+	aePurple700 = core.RGB(0x7e22ce)
+	aePurple800 = core.RGB(0x6b21a8)
+
+	// Aeloria signature tones: night inks for dark glass, parchment creams, and the gold, frost and twilight accents of the art direction.
+	aeVoidInk       = core.RGB(0x05040a)
+	aeVoidInkDeep   = core.RGB(0x06040c)
+	aeVoidPlum      = core.RGB(0x0a0812)
+	aeNightInk      = core.RGB(0x080c1e)
+	aeNightNavy     = core.RGB(0x0a1024)
+	aeNightSlate    = core.RGB(0x0b0e1a)
+	aeHudInk        = core.RGB(0x0e152c)
+	aeMidnight      = core.RGB(0x162040)
+	aeDuskPlum      = core.RGB(0x1e1b2e)
+	aeDeepSea       = core.RGB(0x1e3a5f)
+	aeTideBlue      = core.RGB(0x1f5a86)
+	aeTwilight      = core.RGB(0x352b52)
+	aeTwilightDeep  = core.RGB(0x3a2a5c)
+	aeAmethyst      = core.RGB(0x6e54b5)
+	aeLavender      = core.RGB(0x8e74c8)
+	aeLilac         = core.RGB(0xb48cf2)
+	aeSkyMist       = core.RGB(0x5da0de)
+	aeFrostBlue     = core.RGB(0x7fb8e8)
+	aeIceGlow       = core.RGB(0x9be6f2)
+	aeIceMist       = core.RGB(0xbff2f8)
+	aeSeaGreen      = core.RGB(0x2e8b57)
+	aeFernGreen     = core.RGB(0x2f7d4f)
+	aeMossGreen     = core.RGB(0x2f855a)
+	aeBronzeDark    = core.RGB(0x523914)
+	aeLeather       = core.RGB(0xb8a070)
+	aeOchre         = core.RGB(0x9a5b00)
+	aeGoldLeaf      = core.RGB(0xd4a94d)
+	aeGoldBright    = core.RGB(0xf4c45d)
+	aeCreamLine     = core.RGB(0xcdbf9f)
+	aeParchment     = core.RGB(0xfdf7e7)
+	aeParchmentWarm = core.RGB(0xfef7e4)
+	aeLemonCream    = core.RGB(0xfef9c7)
+	aeIvoryCream    = core.RGB(0xfef9e7)
+	aeCreamSun      = core.RGB(0xfff7e2)
+)
+
+// Semantic roles over the scale, for new UI: status messages, resource bars, item rarity on cream cards and the controller focus highlight.
+var (
+	aeStatusSuccess = aeGreen700
+	aeStatusWarning = aeAmber700
+	aeStatusDanger  = aeRed700
+	aeStatusInfo    = aeSky700
+
+	aeResourceHealth = aeRed600
+	aeResourceMana   = aeBlue600
+	aeResourceXP     = aeViolet600
+
+	aeRarityLegendary = core.RGB(0xa85f1c)
+	aeRarityEpic      = core.RGB(0x6a46a6)
+	aeRarityRare      = core.RGB(0x2f66a0)
+	aeRarityUncommon  = core.RGB(0x3f7d54)
+	aeRarityCommon    = core.RGB(0x5f6577)
+
+	aeFocusRing = aeGold
+	aeFocusGlow = aeGold.Faded(0.18)
 )
 
 type creamTabSpec struct {
-	testID string
-	label  string
-	active func() bool
-	onTap  func()
+	testID    string
+	label     string
+	labelFunc func() string // reactive label (localized tabs); overrides label when set
+	active    func() bool
+	onTap     func()
 }
 
-// creamPanelWindow renders the signature Aeloria .cream (#EFE8DA) floating panel
-// with inner gold .frame (#D6C192), serif title/subtitle, #E2D8C4 pill tabs,
-// and circular #3B4255 close button.
+// creamPanelWindow renders the signature Aeloria .cream (#EFE8DA) floating panel with inner gold .frame (#D6C192), serif title/subtitle, #E2D8C4 pill tabs, and circular #3B4255 close button.
 func (a *clientApp) creamPanelWindow(
 	id, testID, titlebarID, closeID string,
 	title string,
@@ -61,14 +245,38 @@ func (a *clientApp) creamPanelWindow(
 	onClose func(),
 	body core.Node,
 ) core.Node {
+	return a.creamPanelWindowFunc(id, testID, titlebarID, closeID, func() string { return title }, subFunc, tabs, w, h, initialOffset, onClose, body)
+}
+
+// creamPanelWindowFunc is creamPanelWindow with a reactive title, so a localized title follows a runtime language switch.
+func (a *clientApp) creamPanelWindowFunc(
+	id, testID, titlebarID, closeID string,
+	titleFunc func() string,
+	subFunc func() string,
+	tabs []creamTabSpec,
+	w, h core.Points,
+	initialOffset core.Point,
+	onClose func(),
+	body core.Node,
+) core.Node {
+	// The controller's focus starts on the first tab, or on the close button of a panel without tabs.
 	var tabNodes []core.Node
-	for _, tb := range tabs {
+	var closeEntry *core.Ref
+	if len(tabs) == 0 {
+		closeEntry = a.pad.entry(id)
+	}
+	for i, tb := range tabs {
 		spec := tb
+		var ref *core.Ref
+		if i == 0 {
+			ref = a.pad.entry(id)
+		}
 		tabNodes = append(tabNodes, base.Button{
 			TestID:  spec.testID,
+			Ref:     ref,
 			OnPress: func(core.PressEvent) { spec.onTap() },
 			StyleFunc: func() core.Style {
-				bg := core.RGBA(0x000000, 0)
+				bg := aeBlack.Faded(0)
 				if spec.active() {
 					bg = aeNavy
 				}
@@ -80,7 +288,13 @@ func (a *clientApp) creamPanelWindow(
 			},
 			Children: []core.Node{
 				core.Text{
-					Content: spec.label,
+					TestID: spec.testID + "-label",
+					ContentFunc: func() string {
+						if spec.labelFunc != nil {
+							return spec.labelFunc()
+						}
+						return spec.label
+					},
 					StyleFunc: func() core.Style {
 						col := aeTextMutedOnCr
 						wt := core.FontWeightMedium
@@ -95,6 +309,10 @@ func (a *clientApp) creamPanelWindow(
 		})
 	}
 
+	// The window's controller focus scope, and its tabs for LB / RB (gamepad_focus.go).
+	scope := a.pad.scope(id)
+	a.pad.tabs[id] = tabs
+
 	return base.FloatingWindow{
 		ID:            id,
 		TestID:        testID,
@@ -102,20 +320,22 @@ func (a *clientApp) creamPanelWindow(
 		OnClose:       onClose,
 		InitialOffset: initialOffset,
 		DefaultSize:   core.Size{Width: w, Height: h},
-		Style: core.Style{
+		Style: panelFitStyle(core.Style{
 			Width:        core.Pt(w),
 			Background:   aeCreamBg,
 			BorderWidth:  1.2,
-			BorderColor:  core.RGBA(0xc9a24b, 0.65),
+			BorderColor:  aeGoldBorder.Faded(0.65),
 			CornerRadius: 18,
 			Padding:      core.All(8),
-		},
+		}),
 		Content: func(handle base.FloatingWindowHandle) core.Node {
 			headerRight := make([]core.Node, 0, 2)
 			if len(tabNodes) > 0 {
 				headerRight = append(headerRight, core.View{
 					Style: core.Style{
 						Direction:    core.Row,
+						Wrap:         core.Wrap,
+						FlexShrink:   core.Shrink(1),
 						Background:   aeCreamPillBg,
 						CornerRadius: 999,
 						Padding:      core.All(3),
@@ -126,6 +346,7 @@ func (a *clientApp) creamPanelWindow(
 			}
 			headerRight = append(headerRight, base.Button{
 				TestID:  closeID,
+				Ref:     closeEntry,
 				OnPress: func(core.PressEvent) { onClose() },
 				Style: core.Style{
 					Width:          core.Pt(34),
@@ -141,6 +362,7 @@ func (a *clientApp) creamPanelWindow(
 			})
 
 			return core.View{
+				Ref: scope,
 				// Inner .frame gold line (inset 8px from cream outer shell)
 				Style: core.Style{
 					BorderWidth:  1,
@@ -154,13 +376,13 @@ func (a *clientApp) creamPanelWindow(
 						TestID:        titlebarID,
 						PanActivation: handle.PanActivation,
 						OnPan:         handle.OnPan,
-						Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 12},
+						Style:         core.Style{Direction: core.Row, Wrap: core.Wrap, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 12},
 						Children: []core.Node{
 							core.View{
 								PointerEvents: core.PointerEventsNone,
-								Style:         core.Style{Gap: 2},
+								Style:         core.Style{Gap: 2, FlexShrink: core.Shrink(1)},
 								Children: []core.Node{
-									core.Text{Content: title, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
+									core.Text{TestID: titlebarID + "-title", ContentFunc: titleFunc, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
 									core.Text{
 										ContentFunc: subFunc,
 										Style:       core.Style{Color: aeTextSubOnCr, FontSize: 11.5},
@@ -168,14 +390,52 @@ func (a *clientApp) creamPanelWindow(
 								},
 							},
 							core.View{
-								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
+								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, FlexShrink: core.Shrink(1), Gap: 10},
 								Children: headerRight,
 							},
 						},
 					},
-					body,
+					panelScrollBody(w-creamPanelChrome, body),
 				},
 			}
+		},
+	}
+}
+
+// creamPanelChrome is the horizontal space the cream panel's borders and paddings take from its width: the outer shell (1.2 border, 8 padding) and the gold inner frame (1 border, 20 padding) on both sides.
+const creamPanelChrome core.Points = 2 * (1.2 + 8 + 1 + 20)
+
+// panelFitStyle caps a floating panel's frame at its viewport, so a panel designed for a desktop window never runs off a phone screen (360x640 dp); content that no longer fits scrolls inside panelScrollBody instead of being clipped.
+func panelFitStyle(s core.Style) core.Style {
+	s.MaxWidth = core.Pct(100)
+	s.MaxHeight = core.Pct(100)
+	return s
+}
+
+// fitPanelWindow makes a floating panel window phone-safe: its frame is capped at the viewport (panelFitStyle) and its content, contentW points wide by design, scrolls inside it (panelScrollBody). The content carries the window's controller focus scope (padUI.scope under w.ID).
+func (a *clientApp) fitPanelWindow(contentW core.Points, w base.FloatingWindow) base.FloatingWindow {
+	w.Style = panelFitStyle(w.Style)
+	if content := w.Content; content != nil {
+		scope := a.pad.scope(w.ID)
+		w.Content = func(h base.FloatingWindowHandle) core.Node {
+			// An auto-sized wrapper shrinks with the scroll view inside it, so the scope keeps the body's phone-safe layout.
+			return core.View{Ref: scope, Children: []core.Node{panelScrollBody(contentW, content(h))}}
+		}
+	}
+	return w
+}
+
+// panelScrollBody holds a panel's body at its designed width contentW inside a vertical scroll view and a horizontal one. Where the panel has room (desktop) both are exactly the content's size and never move; on a narrow or short viewport (panelFitStyle) the body scrolls on either axis rather than being clipped.
+func panelScrollBody(contentW core.Points, body core.Node) core.Node {
+	return core.Scroll{
+		TestID: "panel-scroll",
+		Children: []core.Node{
+			core.Scroll{
+				Horizontal: true,
+				Children: []core.Node{
+					core.View{Style: core.Style{Width: core.Pt(contentW)}, Children: []core.Node{body}},
+				},
+			},
 		},
 	}
 }
@@ -198,7 +458,7 @@ func navyPillBtn(testID, label string, onPress func()) core.Node {
 		Style: core.Style{
 			Background:   aeNavy,
 			BorderWidth:  1,
-			BorderColor:  core.RGBA(0xf2c14e, 0.45),
+			BorderColor:  aeGold.Faded(0.45),
 			CornerRadius: 999,
 			Padding:      core.Symmetric(8, 18),
 			AlignItems:   core.AlignCenter,
@@ -232,7 +492,7 @@ func creamLinePillBtn(testID, label string, onPress func()) core.Node {
 		Style: core.Style{
 			Background:   aeCreamCard,
 			BorderWidth:  1,
-			BorderColor:  core.RGB(0xcdbf9f),
+			BorderColor:  aeCreamLine,
 			CornerRadius: 999,
 			Padding:      core.Symmetric(8, 16),
 			AlignItems:   core.AlignCenter,
@@ -244,17 +504,32 @@ func creamLinePillBtn(testID, label string, onPress func()) core.Node {
 }
 
 func creamRarityColor(rar string) core.Color {
+	// Colorblind palettes replace the cream-tuned defaults with the palette's tier colors.
+	if pal := activeRenderSettings().Palette; pal != paletteDefault {
+		tier := rarityCommon
+		switch rar {
+		case "传说":
+			tier = rarityLegendary
+		case "史诗":
+			tier = rarityEpic
+		case "稀有":
+			tier = rarityRare
+		case "优秀":
+			tier = rarityUncommon
+		}
+		return (a11yParams{Palette: pal}).rarityColor(tier)
+	}
 	switch rar {
 	case "传说":
-		return core.RGB(0xa85f1c)
+		return aeRarityLegendary
 	case "史诗":
-		return core.RGB(0x6a46a6)
+		return aeRarityEpic
 	case "稀有":
-		return core.RGB(0x2f66a0)
+		return aeRarityRare
 	case "优秀":
-		return core.RGB(0x3f7d54)
+		return aeRarityUncommon
 	default:
-		return core.RGB(0x5f6577)
+		return aeRarityCommon
 	}
 }
 

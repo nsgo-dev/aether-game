@@ -200,9 +200,9 @@ func main() {
 
 	// 25 canonical bones matching pkg/toonchar/vrm_avatar.go
 	type boneDef struct {
-		vrmKey  string
-		jName   string
-		parent  int
+		vrmKey   string
+		jName    string
+		parent   int
 		fallback [3]float64
 	}
 	canon := []boneDef{
@@ -680,16 +680,16 @@ func main() {
 	})
 
 	outDoc := gltfDoc{
-		Asset:    map[string]any{"version": "2.0", "generator": "aether pack_hero (Victoria_Rubin CC0)"},
-		Scene:    0,
-		Scenes:   []map[string]any{{"nodes": []int{0, 1}}},
-		Nodes:    outNodes,
-		Meshes:   []gltfMesh{{Name: "AeloriaHero", Primitives: outPrims}},
-		Skins:    []gltfSkin{{Name: "vroid_25", Joints: jointIndices, InverseBindMatrices: &ibmAcc}},
-		Materials: outMats,
-		Textures: outTexs,
-		Images:   outImgs,
-		Samplers: []map[string]any{{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}},
+		Asset:       map[string]any{"version": "2.0", "generator": "aether pack_hero (Victoria_Rubin CC0)"},
+		Scene:       0,
+		Scenes:      []map[string]any{{"nodes": []int{0, 1}}},
+		Nodes:       outNodes,
+		Meshes:      []gltfMesh{{Name: "AeloriaHero", Primitives: outPrims}},
+		Skins:       []gltfSkin{{Name: "vroid_25", Joints: jointIndices, InverseBindMatrices: &ibmAcc}},
+		Materials:   outMats,
+		Textures:    outTexs,
+		Images:      outImgs,
+		Samplers:    []map[string]any{{"magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 10497}},
 		Accessors:   outAccs,
 		BufferViews: outBVs,
 		Buffers:     []map[string]any{{"byteLength": outBin.Len()}},

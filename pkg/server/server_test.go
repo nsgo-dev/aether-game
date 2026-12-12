@@ -307,7 +307,8 @@ func TestLoopbackTwoPlayerDungeonSync(t *testing.T) {
 		}
 		if s, ok := c1.Snapshot(); ok {
 			snap = s
-			if len(s.Players) == 2 && s.Boss.HP < s.Boss.MaxHP {
+			// A dungeon-only room opens on its wing's first trash pack (the boss waits sealed), so the first damage lands on the pack or, past it, on the boss.
+			if len(s.Players) == 2 && enemyDamaged(s) {
 				bossDamaged = true
 				break
 			}
@@ -343,7 +344,7 @@ func TestLoopbackTwoPlayerDungeonSync(t *testing.T) {
 				if m.Sender == "Tank" && m.Text == "Pulling boss now!" && !m.System {
 					hasSay = true
 				}
-				if m.System && strings.Contains(m.Text, "Mage rolls ") && strings.Contains(m.Text, "(1-100)") {
+				if text := protocol.RenderNotice(m.Text); m.System && strings.Contains(text, "Mage 掷出 ") && strings.Contains(text, "（1-100）") {
 					hasRoll = true
 				}
 			}

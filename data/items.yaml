@@ -1,5 +1,5 @@
 # yaml-language-server: $schema=https://nsgo.games/schemas/inventory.v1.json
-version: 1
+version: 2
 items:
   - id: aether-shard
     name: Aether Shard
@@ -42,14 +42,19 @@ items:
     maxStack: 20
     tags: [consumable, potion, rare]
   - id: crystal-hearth
-    name: Sanctuary Hearthstone
+    name: Sanctuary Homestone
     description: Returns immediately to Dawnport Sanctuary Fountain and restores full health and mana.
     maxStack: 5
     tags: [consumable, scroll, epic]
+  - id: ember-of-rekindling
+    name: Ember of Rekindling
+    description: Usable only while dead. Rekindles your spirit where you fell with 35% of maximum health. Shares a 10 minute cooldown with every revive item.
+    maxStack: 5
+    tags: [consumable, revive, epic]
 
   # Weapons
-  - id: skyward-blade
-    name: Skyward Blade
+  - id: zenith-blade
+    name: Zenith Blade
     description: Light wind-forged weapon suited for spire expeditions.
     equip: weapon
     tags: [rare, gear]
@@ -79,7 +84,7 @@ items:
   # Armor
   - id: knight-cuirass
     name: Knight Cuirass
-    description: Favonius-styled plate reinforcing front-line vitality.
+    description: Sanctuary-guard plate reinforcing front-line vitality.
     equip: armor
     tags: [rare, gear]
     stats:
@@ -138,7 +143,7 @@ items:
       move_speed: 0.3
   - id: frostweave-mantle
     name: Frostweave Mantle
-    description: Shimmering cryo-spun cloak shielding bearers against glacial blasts.
+    description: Shimmering frost-spun cloak shielding bearers against glacial blasts.
     equip: armor
     tags: [epic, gear, frost]
     stats:
@@ -187,10 +192,10 @@ items:
       mana: 45
       move_speed: 0.8
 
-  # Starter & Paperdoll Equipment across all 18 WoW slots
+  # Starter & Paperdoll Equipment across all 18 paperdoll slots
   - id: starter-blade
     name: Windrunner Shortsword
-    description: Light Mondstadt steel blade issued to new adventurers.
+    description: Light Windrise steel blade issued to new adventurers.
     equip: weapon
     tags: [uncommon, gear]
     stats:
@@ -206,7 +211,7 @@ items:
       power: 2
   - id: starter-charm
     name: Breeze Compass
-    description: Small anemo-attuned charm worn by wandering knights.
+    description: Small gale-attuned charm worn by wandering knights.
     equip: trinket
     tags: [uncommon, gear]
     stats:
@@ -239,7 +244,7 @@ items:
       health: 25
   - id: windwing-cloak
     name: Crimson Windwing Cloak
-    description: Royal velvet mantle stitched with gliding anemo sigils.
+    description: Royal velvet mantle stitched with gliding gale sigils.
     equip: cloak
     tags: [epic, gear]
     stats:
@@ -248,7 +253,7 @@ items:
       move_speed: 0.2
   - id: moonsilk-shirt
     name: Moonsilk Formal Shirt
-    description: Tailored ivory-and-gold adventurer shirt from the Mondstadt loom.
+    description: Tailored ivory-and-gold adventurer shirt from the Windrise loom.
     equip: shirt
     tags: [uncommon, gear]
     stats:
@@ -429,7 +434,7 @@ items:
       move_speed: 0.3
   - id: windstrider-boots
     name: Windstrider Plume Boots
-    description: Winged expedition boots blessed by Mondstadt tailwinds.
+    description: Winged expedition boots blessed by Windrise tailwinds.
     equip: feet
     tags: [epic, gear]
     stats:
@@ -500,7 +505,7 @@ items:
       health: 45
   - id: silverwing-crossbow
     name: Silverwing Heavy Crossbow
-    description: Precision wind-forged repeater crossbow crafted for skyward hunters.
+    description: Precision wind-forged repeater crossbow crafted for cliffside hunters.
     equip: weapon
     tags: [epic, gear]
     stats:
@@ -564,7 +569,7 @@ items:
       move_speed: 0.3
   - id: academy-sailor-dress
     name: Sanctuary Academy Dress
-    description: Crisp ribboned sailor collar tunic and pleated skirt from the Skyward Academy.
+    description: Crisp ribboned sailor collar tunic and pleated skirt from the Zenith Academy.
     equip: armor
     tags: [epic, gear]
     stats:
@@ -628,6 +633,206 @@ items:
       health: 70
       move_speed: 0.3
 
+  # Itemization ladder fillers: every equipment slot has gear for every role in each item-level tier (see item_meta.yaml).
+  - id: gale-chime-talisman
+    name: Gale Chime Talisman
+    description: Hollow brass chime that hums whenever a spire wind turns.
+    equip: trinket
+    tags: [rare, gear]
+    stats: {power: 15, health: 48, mana: 12}
+  - id: frostbloom-reliquary
+    name: Frostbloom Reliquary
+    description: Tiny crystal case holding a flower that never thaws.
+    equip: trinket
+    tags: [epic, gear, frost]
+    stats: {power: 26, health: 83, mana: 21}
+  - id: riverstone-locket
+    name: Riverstone Locket
+    description: Warm river pebble set in tin, a keepsake from Sanctuary Town.
+    equip: trinket2
+    tags: [uncommon, gear]
+    stats: {power: 6, health: 19, mana: 5}
+  - id: rimefire-idol
+    name: Rimefire Idol
+    description: Carved ice figure with a cold blue flame burning in its chest.
+    equip: trinket2
+    tags: [epic, gear, frost]
+    stats: {power: 22, health: 72, mana: 18}
+  - id: wayfarer-hood
+    name: Wayfarer Hood
+    description: Weathered travel hood stitched for long dungeon marches.
+    equip: head
+    tags: [rare, gear]
+    stats: {power: 12, health: 38, mana: 10}
+  - id: wayfarer-leggings
+    name: Wayfarer Leggings
+    description: Reinforced trail leggings with padded knees.
+    equip: legs
+    tags: [rare, gear]
+    stats: {power: 12, health: 38, mana: 10}
+  - id: spire-scout-spaulders
+    name: Spire Scout Spaulders
+    description: Light shoulder guards worn by the Aether Spire scouts.
+    equip: shoulder
+    tags: [rare, gear]
+    stats: {power: 9, health: 29, mana: 7}
+  - id: glacierguard-spaulders
+    name: Glacierguard Spaulders
+    description: Frost-rimmed pauldrons of the Frostspire wardens.
+    equip: shoulder
+    tags: [epic, gear, frost]
+    stats: {power: 16, health: 50, mana: 12}
+  - id: spire-scout-gloves
+    name: Spire Scout Gloves
+    description: Grippy leather gloves for climbing wind-slick stone.
+    equip: hands
+    tags: [rare, gear]
+    stats: {power: 9, health: 29, mana: 7}
+  - id: glacierguard-grips
+    name: Glacierguard Grips
+    description: Gauntlets lined with snow-fox fur and steel knuckles.
+    equip: hands
+    tags: [epic, gear, frost]
+    stats: {power: 16, health: 50, mana: 12}
+  - id: spire-scout-sash
+    name: Spire Scout Sash
+    description: Woven sash with pouches for rope and chalk.
+    equip: waist
+    tags: [rare, gear]
+    stats: {power: 9, health: 29, mana: 7}
+  - id: glacierguard-cinch
+    name: Glacierguard Cinch
+    description: Broad belt clasped with a buckle of blue ice-steel.
+    equip: waist
+    tags: [epic, gear, frost]
+    stats: {power: 16, health: 50, mana: 12}
+  - id: spire-scout-treads
+    name: Spire Scout Treads
+    description: Soft-soled boots that keep footing on narrow ledges.
+    equip: feet
+    tags: [rare, gear]
+    stats: {power: 9, health: 29, mana: 7}
+  - id: glacierguard-sabatons
+    name: Glacierguard Sabatons
+    description: Spiked boots that bite into glacier ice.
+    equip: feet
+    tags: [epic, gear, frost]
+    stats: {power: 16, health: 50, mana: 12}
+  - id: spire-scout-cuffs
+    name: Spire Scout Cuffs
+    description: Laced bracers that keep sleeves clear of a drawn string.
+    equip: wrist
+    tags: [rare, gear]
+    stats: {power: 9, health: 29, mana: 7}
+  - id: glacierguard-bindings
+    name: Glacierguard Bindings
+    description: Wrist wraps of frozen silk that stiffen against blows.
+    equip: wrist
+    tags: [epic, gear, frost]
+    stats: {power: 16, health: 50, mana: 12}
+  - id: gale-knot-choker
+    name: Gale Knot Choker
+    description: Cord tied in a sailor's wind knot around a pale stone.
+    equip: neck
+    tags: [rare, gear]
+    stats: {power: 10, health: 32, mana: 8}
+  - id: orbit-heart-pendant
+    name: Orbit Heart Pendant
+    description: Pendant whose three tiny moons circle a glowing core.
+    equip: neck
+    tags: [legendary, gear, astral]
+    stats: {power: 27, health: 86, mana: 22}
+  - id: wayfarer-cloak
+    name: Wayfarer Cloak
+    description: Oiled wool cloak that sheds rain and spire spray.
+    equip: cloak
+    tags: [rare, gear]
+    stats: {power: 11, health: 35, mana: 9}
+  - id: tidewatch-band
+    name: Tidewatch Band
+    description: Silver ring etched with the wetland tide marks.
+    equip: ring1
+    tags: [rare, gear]
+    stats: {power: 10, health: 32, mana: 8}
+  - id: starcore-seal
+    name: Starcore Seal
+    description: Signet holding a splinter of a fallen star.
+    equip: ring1
+    tags: [legendary, gear, astral]
+    stats: {power: 27, health: 86, mana: 22}
+  - id: copper-loop
+    name: Copper Loop
+    description: Plain copper ring hammered by a town smith.
+    equip: ring2
+    tags: [uncommon, gear]
+    stats: {power: 4, health: 14, mana: 4}
+  - id: frostlace-ring
+    name: Frostlace Ring
+    description: Ring of braided frost wire that never tarnishes.
+    equip: ring2
+    tags: [epic, gear, frost]
+    stats: {power: 17, health: 55, mana: 14}
+  - id: linen-undershirt
+    name: Linen Undershirt
+    description: Clean linen shirt worn under travel gear.
+    equip: shirt
+    tags: [gear]
+    stats: {health: 10}
+  - id: spidersilk-undershirt
+    name: Spidersilk Undershirt
+    description: Light shirt of canyon spider silk that turns a stray blade.
+    equip: shirt
+    tags: [rare, gear]
+    stats: {health: 18}
+  - id: astral-silk-undershirt
+    name: Astral Silk Undershirt
+    description: Shirt woven from threads spun in the Astral Citadel looms.
+    equip: shirt
+    tags: [epic, gear, astral]
+    stats: {health: 28}
+  - id: militia-tabard
+    name: Militia Tabard
+    description: Plain tabard of the Sanctuary Town militia.
+    equip: tabard
+    tags: [gear]
+    stats: {health: 5}
+  - id: spire-warden-tabard
+    name: Spire Warden Tabard
+    description: Tabard of the wardens who guard the Aether Spire gate.
+    equip: tabard
+    tags: [rare, gear]
+    stats: {health: 18}
+  - id: arbiter-tabard
+    name: Tabard of the Arbiter
+    description: Starlit tabard granted to those who stood before the Astral Arbiter.
+    equip: tabard
+    tags: [legendary, gear, astral]
+    stats: {health: 32}
+  - id: willow-focus-rod
+    name: Willow Focus Rod
+    description: Living willow rod that steadies a healer's channel.
+    equip: weapon
+    tags: [rare, gear]
+    stats: {mana: 42, health: 30, power: 12}
+  - id: apprentice-focus
+    name: Apprentice Focus
+    description: Smooth glass sphere used by spellcasting apprentices.
+    equip: offhand
+    tags: [gear]
+    stats: {mana: 13, health: 10, power: 4}
+  - id: tideglass-orb
+    name: Tideglass Orb
+    description: Orb of wetland glass with a slow tide swirling inside.
+    equip: offhand
+    tags: [rare, gear]
+    stats: {mana: 34, health: 24, power: 10}
+  - id: frostlight-tome
+    name: Frostlight Tome
+    description: Spellbook bound in frost-silver with pages of pale light.
+    equip: offhand
+    tags: [epic, gear, frost]
+    stats: {mana: 58, health: 41, power: 17}
+
   # Socketable Gems (6 Elemental & Astral Jewels)
   - id: gem-ruby
     name: Crimson Ruby
@@ -641,7 +846,7 @@ items:
     tags: [gem, material, rare]
   - id: gem-emerald
     name: Windwing Emerald
-    description: Verdant anemo emerald that fortifies vitality and movement speed.
+    description: Verdant gale emerald that fortifies vitality and movement speed.
     maxStack: 20
     tags: [gem, material, rare]
   - id: gem-topaz
@@ -733,3 +938,7 @@ items:
     description: Engineering propulsion burst granting +55% movement speed for 12s and restoring 50 stamina immediately.
     maxStack: 20
     tags: [consumable, gadget, epic]
+
+# Legacy save IDs: saves written before the original-naming pass hold these item IDs; Profile.Restore maps them onto the current items (internal/repocheck allows the legacy spellings only in this section).
+renamed:
+  skyward-blade: zenith-blade

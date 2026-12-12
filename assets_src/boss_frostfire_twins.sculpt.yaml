@@ -1,0 +1,44 @@
+# kiln-flags: -center -ground -smooth 2 -target-tris 2800 -color-texture 256
+# Frostfire Twins, the second raid boss, facing +Z: two slender robed sisters fused back to back above one shared rune pedestal, the ice sister on -X with a crystal crown and a raised shard staff, the flame sister on +X with a flared ember crown and an open burning hand, about 3.6 x 4.4 x 1.8 m.
+# apps/client/kiln_bosses.go (kilnBossRigs) animates each sister's head above 74% of the height, each sister's outer arm beyond 30% of the width, and the pedestal below 18% of the height.
+version: 1
+name: boss_frostfire_twins
+resolution: 104
+smoothness: 0.07
+color: '#d9d4ea'
+roughness: 0.45
+materials:
+  - {name: rune, color: '#5b4f7a'}
+  - {name: gold, color: '#d6b25e', roughness: 0.3, metallic: 0.5}
+  - {name: ice_robe, color: '#7fc8ef'}
+  - {name: ice_skin, color: '#e2f4ff'}
+  - {name: ice_glow, color: '#b9f2ff', roughness: 0.15}
+  - {name: fire_robe, color: '#e0663a'}
+  - {name: fire_skin, color: '#ffe2c8'}
+  - {name: fire_glow, color: '#ffc24a', roughness: 0.15}
+primitives:
+  # Shared rune pedestal
+  - {name: pedestal, shape: ellipsoid, pos: [0, 0.36, 0], radii: [0.95, 0.36, 0.95], material: rune, k: 0.08}
+  - {name: pedestal_ring, shape: torus, pos: [0, 0.66, 0], radius: 0.72, tubeRadius: 0.07, material: gold, k: 0.03}
+  # Ice sister (-X)
+  - {name: ice_skirt, shape: capsule, a: [-0.42, 0.7, 0], b: [-0.42, 2.1, 0], radius: 0.62, radiusB: 0.3, material: ice_robe, k: 0.14}
+  - {name: ice_torso, shape: ellipsoid, pos: [-0.44, 2.55, 0], radii: [0.36, 0.5, 0.28], material: ice_robe, k: 0.12}
+  - {name: ice_head, shape: sphere, pos: [-0.48, 3.3, 0.02], radius: 0.28, material: ice_skin, k: 0.08}
+  - {name: ice_hair, shape: ellipsoid, pos: [-0.52, 3.2, -0.14], radii: [0.3, 0.42, 0.22], material: ice_glow, k: 0.08}
+  - {name: ice_crown, shape: capsule, a: [-0.48, 3.5, 0], b: [-0.5, 4.1, -0.05], radius: 0.09, radiusB: 0.03, material: ice_glow, k: 0.04}
+  - {name: ice_crown_side, shape: capsule, a: [-0.62, 3.46, 0], b: [-0.86, 3.9, -0.04], radius: 0.08, radiusB: 0.045, material: ice_glow, k: 0.04}
+  - {name: ice_arm, shape: capsule, a: [-0.74, 2.78, 0], b: [-1.18, 3.3, 0.12], radius: 0.12, radiusB: 0.09, material: ice_skin, k: 0.06}
+  - {name: ice_staff, shape: capsule, a: [-1.28, 2.2, 0.16], b: [-1.18, 4.3, 0.12], radius: 0.06, material: gold, k: 0.03}
+  - {name: ice_shard, shape: ellipsoid, pos: [-1.18, 4.25, 0.12], radii: [0.14, 0.32, 0.14], material: ice_glow, k: 0.04}
+  # Flame sister (+X)
+  - {name: fire_skirt, shape: capsule, a: [0.42, 0.7, 0], b: [0.42, 2.1, 0], radius: 0.62, radiusB: 0.3, material: fire_robe, k: 0.14}
+  - {name: fire_torso, shape: ellipsoid, pos: [0.44, 2.55, 0], radii: [0.36, 0.5, 0.28], material: fire_robe, k: 0.12}
+  - {name: fire_head, shape: sphere, pos: [0.48, 3.3, 0.02], radius: 0.28, material: fire_skin, k: 0.08}
+  - {name: fire_hair, shape: ellipsoid, pos: [0.52, 3.24, -0.16], radii: [0.32, 0.46, 0.24], material: fire_glow, k: 0.08}
+  - {name: fire_crown, shape: capsule, a: [0.5, 3.48, -0.04], b: [0.68, 3.95, -0.3], radius: 0.12, radiusB: 0.04, material: fire_glow, k: 0.05}
+  - {name: fire_crown_back, shape: capsule, a: [0.36, 3.46, -0.08], b: [0.3, 3.86, -0.42], radius: 0.1, radiusB: 0.03, material: fire_glow, k: 0.05}
+  - {name: fire_arm, shape: capsule, a: [0.74, 2.78, 0], b: [1.2, 2.3, 0.3], radius: 0.12, radiusB: 0.09, material: fire_skin, k: 0.06}
+  - {name: fire_hand, shape: sphere, pos: [1.28, 2.22, 0.36], radius: 0.13, material: fire_skin, k: 0.04}
+  - {name: fire_orb, shape: sphere, pos: [1.38, 2.48, 0.48], radius: 0.24, material: fire_glow, k: 0.08}
+  # Shared golden waist band where the sisters meet
+  - {name: band, shape: torus, pos: [0, 2.15, 0], radius: 0.62, tubeRadius: 0.06, material: gold, k: 0.03}
