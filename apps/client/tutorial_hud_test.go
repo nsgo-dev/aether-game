@@ -183,3 +183,45 @@ func TestDropOnlyMountShowsItsSourceInsteadOfAPrice(t *testing.T) {
 		t.Fatal("a vendor mount should still offer the purchase")
 	}
 }
+
+// TestTutorialCardStacksBelowTheCenterHUD checks that the tutorial card sits under the top-center HUD stack (boss bar, target frame, notice toast, announcement) rather than overlapping it, which happened while the card was pinned at a fixed screen height and the dungeon stack grew past it.
+func TestTutorialCardStacksBelowTheCenterHUD(t *testing.T) {
+	// A short window keeps the stack tall relative to the screen, as the dungeon boss bar and target frame do on a full-size one.
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: "tutorial-stack-room", name: "星澜", startInHub: true, ephemeralSave: true})
+		return node
+	}, nsgotest.Size(1024, 600), nsgotest.NoGPU())
+	waitFor := func(cond func() bool, desc string) {
+		t.Helper()
+		deadline := time.Now().Add(6 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if cond() {
+				return
+			}
+			time.Sleep(12 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+	waitFor(func() bool { return app.Exists("id:tutorial-card") }, "the tutorial card for a new character")
+	state.showServerNotice("进入 5 人地下城 · 普通", time.Now())
+	waitFor(func() bool { return app.Exists("id:notice-toast") }, "the notice toast")
+
+	card := app.Find("id:tutorial-card").Bounds()
+	checked := 0
+	for _, id := range []string{"notice-toast", "hud-announcement-bar", "target-unit-frame", "hud-enter-dungeon-pill"} {
+		if !app.Exists("id:" + id) {
+			continue
+		}
+		checked++
+		b := app.Find("id:" + id).Bounds()
+		if bottom := b.Origin.Y + b.Size.Height; card.Origin.Y < bottom {
+			t.Errorf("tutorial card top %.1f overlaps %s ending at %.1f (card=%+v other=%+v)", float64(card.Origin.Y), id, float64(bottom), card, b)
+		}
+	}
+	if checked < 2 {
+		t.Fatalf("only %d center HUD elements were on screen; the test no longer exercises the stack", checked)
+	}
+}

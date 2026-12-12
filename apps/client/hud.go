@@ -903,8 +903,6 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			}
 		},
 		Children: []core.Node{
-			// Onboarding tutorial card: out of the row flow so it never pushes the HUD rows apart.
-			a.tutorialHUD(),
 			// Top row: Party frames + Quest tracker (left) | Boss HP/Cast bar (center) | Radar Minimap + Feed (right)
 			core.View{
 				PointerEvents: core.PointerEventsBoxNone,
@@ -2141,6 +2139,8 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
+							// Onboarding tutorial card: last in the center column so the boss bar, target frame, toasts and announcement stack above it instead of under it.
+							a.tutorialHUD(),
 						},
 					},
 					// Top-Right: Circular Radar Minimap + Right-Side Objective Tracker + Combat Feed

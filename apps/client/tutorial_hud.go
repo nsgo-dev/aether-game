@@ -91,7 +91,7 @@ func (a *clientApp) tutorialHint(step uint8) string {
 	}
 }
 
-// tutorialHUD is the onboarding card over the upper middle of the world view. It shows the step the server says is current and disappears for good once the server reports the tutorial finished or skipped. Skipping asks for a second press because the server never brings the tutorial back.
+// tutorialHUD is the onboarding card at the foot of the top-center HUD column. It shows the step the server says is current and disappears for good once the server reports the tutorial finished or skipped. Skipping asks for a second press because the server never brings the tutorial back.
 func (a *clientApp) tutorialHUD() core.Node {
 	return core.Show{
 		// The card steps aside while a window is open so it never sits on top of the window's controls.
@@ -187,12 +187,7 @@ func (a *clientApp) tutorialHUD() core.Node {
 					},
 				},
 			}
-			// Centered over the upper part of the world view, clear of the unit frames and the action bar; only the card itself takes input.
-			return core.View{
-				PointerEvents: core.PointerEventsBoxNone,
-				Style:         core.Style{Position: core.Absolute, Top: core.Pct(24), Left: core.Pt(0), Right: core.Pt(0), AlignItems: core.AlignCenter},
-				Children:      []core.Node{card},
-			}
+			return card
 		},
 	}
 }
