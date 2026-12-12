@@ -28,8 +28,8 @@ const (
 	MaxEnhanceLevel = 10
 	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
 	MaxSkillRank = 5
-	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write. Version 5 adds the onboarding tutorial, LastZone and the Herbalism and Fishing gathering professions. Version 6 adds equipment slot durability and the weekly endgame reward ledger.
-	SnapshotVersion = 6
+	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write. Version 5 adds the onboarding tutorial, LastZone and the Herbalism and Fishing gathering professions. Version 6 adds equipment slot durability and the weekly endgame reward ledger. Version 7 adds multi-item mail attachments (MailRecord.Items) and mail expiry (MailRecord.SentAt, Returned).
+	SnapshotVersion = 7
 )
 
 // EquipmentSlotNames lists all 18 typed paperdoll equipment slots in protocol order.
@@ -342,6 +342,20 @@ type Profile struct {
 	lostGrants []string
 	// capNotices explain currency credits a wallet cap mailed away or refused (gold.go); the server drains them with TakeCapNotices.
 	capNotices []string
+
+	// clock is the server clock every daily, weekly, lockout, festival and season reset of this character reads (see Now). The simulation injects its World clock; nil falls back to the wall clock.
+	clock func() time.Time
+}
+
+// SetClock injects the server clock this profile's resets and timestamps read. nil restores the wall clock.
+func (p *Profile) SetClock(now func() time.Time) { p.clock = now }
+
+// Now is the profile's server clock in UTC: the injected clock (SetClock), or the wall clock when none was injected. Every reset in this package reads it instead of time.Now, so one injected clock drives all of them.
+func (p *Profile) Now() time.Time {
+	if p.clock != nil {
+		return p.clock().UTC()
+	}
+	return time.Now().UTC()
 }
 
 type equipSlotCache struct {
@@ -374,8 +388,13 @@ func (p *Profile) syncEquipCache() {
 	p.equipCacheValid = true
 }
 
-// NewProfile constructs a fresh level-1 character profile using bundle.
+// NewProfile constructs a fresh level-1 character profile using bundle, on the wall clock.
 func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, error) {
+	return NewProfileWithClock(bundle, name, classIdx, nil)
+}
+
+// NewProfileWithClock is NewProfile on the injected server clock now (nil = wall clock): the fresh profile's daily, weekly and lockout cycles start on that clock, and every later reset reads it.
+func NewProfileWithClock(bundle *data.Bundle, name string, classIdx uint8, now func() time.Time) (*Profile, error) {
 	if bundle == nil {
 		return nil, fmt.Errorf("progression: nil data bundle")
 	}
@@ -419,6 +438,7 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 
 	p := &Profile{
 		bundle:            bundle,
+		clock:             now,
 		Name:              name,
 		Class:             classIdx,
 		Appearance:        protocol.DefaultAppearance(classIdx),
@@ -529,9 +549,9 @@ func NewProfile(bundle *data.Bundle, name string, classIdx uint8) (*Profile, err
 		}
 	}
 	qlog.StartReady()
-	now := time.Now()
-	p.initQuestTracking(now)
-	p.initInstanceState(now)
+	start := p.Now()
+	p.initQuestTracking(start)
+	p.initInstanceState(start)
 	p.initEconomyState()
 	p.initProfessionState()
 	p.initPetState()
@@ -689,7 +709,7 @@ func (p *Profile) mailItems(itemID string, qty int, bound bool, sender, subject 
 		n := min(qty, maxMailItemCount)
 		if err := p.PushMail(MailRecord{
 			Sender:    sender,
-			Date:      time.Now().Format("01/02"),
+			Date:      p.Now().Format("01/02"),
 			Subject:   subject,
 			Body:      "行囊空间不足，物品已通过系统邮件寄出，请整理背包后查收。",
 			ItemID:    itemID,
@@ -1628,6 +1648,11 @@ func MigrateSnapshot(snap ProfileSnapshot) (ProfileSnapshot, error) {
 		// v6 adds slot durability and the endgame ledger; their zero values are a fully repaired character with no endgame rewards this week.
 		snap.Version = 6
 	}
+	if snap.Version < 7 {
+		// v7 lets a letter carry up to MaxMailAttachments item stacks and expire: the single legacy attachment moves into Items, and Restore stamps unstamped letters with the server clock so their MailExpiry starts now.
+		migrateMailV7(&snap.Economy)
+		snap.Version = 7
+	}
 	return snap, nil
 }
 
@@ -1737,9 +1762,10 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.DailyRandomClaimed = snap.DailyRandomClaimed
 	p.LastRandomWing = -1
 	p.Instance = snap.Instance
-	p.EnsureInstanceCycle(time.Now())
+	p.EnsureInstanceCycle(p.Now())
 	p.Economy = cloneEconomyState(snap.Economy)
 	p.EnsureEconomyInitialized()
+	p.stampMailSentAt(p.Now())
 	p.Professions = snap.Professions
 	p.EnsureProfessionsInitialized()
 	p.Pets = snap.Pets
@@ -1803,7 +1829,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.LastZone = snap.LastZone
 	p.DurabilityLoss = clampDurabilityLoss(snap.DurabilityLoss)
 	p.Endgame = snap.Endgame
-	p.EnsureQuestCycles(time.Now())
+	p.EnsureQuestCycles(p.Now())
 	p.Quests.StartReady()
 	return nil
 }

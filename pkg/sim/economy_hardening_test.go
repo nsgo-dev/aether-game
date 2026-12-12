@@ -75,7 +75,7 @@ func TestMailDeliversToOfflineRecipientAndRefundsUnknown(t *testing.T) {
 	drainMail(t, w)
 	w.Step()
 	refund, ok := sender.profile.MailAt(0)
-	if !ok || refund.Gold != 40+progression.MailPostageGold || refund.ItemID != "health-potion" {
+	if !ok || refund.Gold != 40+progression.MailPostageGold || mailItemCount(refund, "health-potion") == 0 {
 		t.Fatalf("mail to unknown recipient must be refunded by letter, got %+v", refund)
 	}
 	w.ApplyCommand(1, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActClaimMailBase, Ref: refund.ID})
@@ -141,7 +141,7 @@ func TestCODAcrossRoomsPaysSellerAndRefusalReturnsItem(t *testing.T) {
 	// A refused (deleted) COD letter returns the item to the seller.
 	w1.HandleChat(1, protocol.ChatMessage{Text: fmt.Sprintf("/mail Buyer 0 %d 60", bagSlotOf(t, seller, "mana-potion"))})
 	w2.Step()
-	if m, _ := buyer.profile.MailAt(0); m.ItemID != "mana-potion" || m.CODGold != 60 {
+	if m, _ := buyer.profile.MailAt(0); mailItemCount(m, "mana-potion") == 0 || m.CODGold != 60 {
 		t.Fatalf("buyer did not receive the second COD letter: %+v", m)
 	}
 	buyerGold := buyer.profile.Gold
@@ -151,7 +151,7 @@ func TestCODAcrossRoomsPaysSellerAndRefusalReturnsItem(t *testing.T) {
 	}
 	w1.Step()
 	ret, ok := seller.profile.MailAt(0)
-	if !ok || ret.ItemID != "mana-potion" || ret.ItemCount != 2 || ret.CODGold != 0 {
+	if !ok || mailItemCount(ret, "mana-potion") != 2 || ret.CODGold != 0 {
 		t.Fatalf("refused COD item was not returned to the seller: %+v", ret)
 	}
 
@@ -641,7 +641,7 @@ func TestAuctionListingAndEscrowSurviveRestart(t *testing.T) {
 	if n := fresh.ExpireAuctions(func(id string) string { return id }); n != 1 {
 		t.Fatalf("expired %d listings, want 1", n)
 	}
-	if len(fresh.letters) != 1 || fresh.letters[0].recipient != "寄售者" || fresh.letters[0].mail.ItemID != "gem-topaz" || int(fresh.letters[0].mail.ItemCount) != count {
+	if len(fresh.letters) != 1 || fresh.letters[0].recipient != "寄售者" || mailItemCount(fresh.letters[0].mail, "gem-topaz") != count {
 		t.Fatalf("an expired listing must return its item by mail, letters = %+v", fresh.letters)
 	}
 }

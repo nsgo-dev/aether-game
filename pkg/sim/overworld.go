@@ -724,7 +724,7 @@ func (w *World) awardWildMobKill(m *wildMobState) {
 			if i == 0 {
 				goldDrop = uint16(max(5, m.camp.Gold/2))
 			}
-			w.SpawnLootDrop(dx, dz, d.Item, uint16(max(1, d.Count)), goldDrop, p.peerID)
+			w.spawnKillDrop(p, dx, dz, d.Item, uint16(max(1, d.Count)), goldDrop)
 		}
 		w.ensureTutorialLoot(p, m.x, m.z, m.camp.Gold, len(drops))
 		w.applyProfileStats(p, res.LeveledUp)

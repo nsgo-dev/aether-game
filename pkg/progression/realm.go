@@ -359,7 +359,7 @@ func (p *Profile) ensurePvPDailyCycle(now time.Time) {
 
 // RecordPvPResult applies the outcome of a PvP fight the simulation actually played out (no dice): opponents is a display label for the summary and oppRating the opponents' average arena rating. Arena fights move the persisted Elo rating (EloDelta) and win/loss counters; battlegrounds and duels count wins; practice fights against AI bots only pay honor. Honor and gold are paid for at most the daily reward cap of each mode (MaxDailyArenaRewards, MaxDailyBGRewards, MaxDailyDuelRewards), so repeated fights cannot be farmed.
 func (p *Profile) RecordPvPResult(kind PvPKind, won bool, oppRating uint16, opponents string) (ratingDelta, honorGain int, summary string) {
-	return p.RecordPvPResultAt(time.Now(), kind, won, oppRating, opponents)
+	return p.RecordPvPResultAt(p.Now(), kind, won, oppRating, opponents)
 }
 
 // RecordPvPResultAt is RecordPvPResult on the server clock now: the result first rolls the character into the PvP season containing now (EnsurePvPSeason), so a rated fight always moves the current season's rating. Rated 1v1 and 2v2 Arena fights share the personal season rating; oppRating is the opposing team's mean rating.
@@ -592,7 +592,7 @@ func (p *Profile) UpgradeHomesteadLevel() (uint8, error) {
 // HarvestHomestead collects passive resources scaled by Homestead level and built facilities.
 func (p *Profile) HarvestHomestead() (gold int, shards int, essence int) {
 	p.EnsureRealmInitialized()
-	today := DailyCycleKey(time.Now())
+	today := DailyCycleKey(p.Now())
 	if p.Realm.HomeHarvestDate != today {
 		p.Realm.HomeHarvestDate = today
 		p.Realm.HomeHarvestsToday = 0
@@ -622,7 +622,7 @@ func (p *Profile) HarvestHomestead() (gold int, shards int, essence int) {
 // ClaimWeeklyLeaderboardReward claims the weekly Leaderboard Crystals & Gold bonus based on best rank.
 func (p *Profile) ClaimWeeklyLeaderboardReward(bestRank uint8) (crystals int, gold int, err error) {
 	p.EnsureRealmInitialized()
-	p.EnsureRealmWeeklyCycle(time.Now())
+	p.EnsureRealmWeeklyCycle(p.Now())
 	if p.Realm.WeeklyRankClaimed {
 		return 0, 0, fmt.Errorf("本周全服排行榜结算奖励已领取")
 	}

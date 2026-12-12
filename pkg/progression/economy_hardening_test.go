@@ -39,7 +39,7 @@ func attachmentCount(mails []MailRecord) (gold uint32, items int) {
 			continue
 		}
 		gold += m.Gold
-		items += int(m.ItemCount)
+		items += m.AttachedItemCount()
 	}
 	return gold, items
 }
@@ -114,7 +114,7 @@ func TestClaimMailReportsCODPayoutAndDeleteReturnsItem(t *testing.T) {
 		t.Fatalf("expected unpaid player COD letter, got %+v", m)
 	}
 	ret := CODReturnMail(m, p.Name)
-	if ret.ItemID != "health-potion" || ret.ItemCount != 3 || ret.CODGold != 0 || ret.SenderName != "" {
+	if a := ret.Attachments(); len(a) != 1 || a[0].ItemID != "health-potion" || a[0].Count != 3 || ret.CODGold != 0 || ret.SenderName != "" {
 		t.Fatalf("unexpected COD return letter %+v", ret)
 	}
 	potions := p.Bag.Count("health-potion")
@@ -187,7 +187,7 @@ func TestBoPRewardsStaySoulboundThroughBagAndMail(t *testing.T) {
 	if !p.AddBagItemOrMail("aether-relic-blade", 1, "星光祈愿", "补发") {
 		t.Fatal("expected legendary to be mailed when the bag is full")
 	}
-	if len(p.Economy.Mails) != 1 || !p.Economy.Mails[0].ItemBound {
+	if len(p.Economy.Mails) != 1 || len(p.Economy.Mails[0].Attachments()) != 1 || !p.Economy.Mails[0].Attachments()[0].Bound {
 		t.Fatalf("mailed BoP item must carry the bound flag, got %+v", p.Economy.Mails)
 	}
 	if _, err := p.Bag.RemoveAt(0, 1); err != nil {

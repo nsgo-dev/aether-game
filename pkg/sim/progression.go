@@ -928,6 +928,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		diffLabel := data.DifficultyByID(w.difficulty).Label
 		w.markProfileDirty(p.peerID, "Difficulty: "+diffLabel)
 
+	case protocol.CmdLootRoll:
+		w.handleLootRollCommand(p, cmd)
+
+	case protocol.CmdInspect:
+		w.handleInspectCommand(p, cmd)
+
 	case protocol.CmdUpgradeSkill:
 		if p.profile == nil {
 			return
@@ -994,9 +1000,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				notice = "Party Trinity already complete"
 			}
 		case cmd.Arg == protocol.PartyActCycleLoot:
-			mode := p.profile.CyclePartyLootMode()
-			labels := [3]string{"Free-for-All", "Need Before Greed", "Master Looter"}
-			notice = "Loot mode: " + labels[mode%3]
+			notice = w.cyclePartyLootMode(p)
 		case cmd.Arg == protocol.PartyActReadyCheck:
 			if w.social().PartyLeaderName(p.name) != "" {
 				waiting, err := w.social().StartPartyReadyCheck(p.name)
@@ -1226,6 +1230,12 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 	if lower == "/leader" || strings.HasPrefix(lower, "/leader ") {
 		return w.handleLeaderChat(p, text), true
 	}
+	if outMsg, handled := w.handleEmoteChat(p, text); handled {
+		return outMsg, true
+	}
+	if lower == "/inspect" || strings.HasPrefix(lower, "/inspect ") {
+		return w.handleInspectChat(p, strings.TrimSpace(text[len("/inspect"):])), true
+	}
 	if lower == "/ready" || lower == "/notready" {
 		ready := lower == "/ready"
 		if err := w.social().AnswerPartyReadyCheck(p.name, ready); err == nil {
@@ -1318,7 +1328,7 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 		}
 		args := strings.Fields(strings.TrimSpace(text[len("/mail "):]))
 		if len(args) < 2 {
-			return privateSystemReply(p, "用法：/mail <收件人> <金币> [背包格] [付费取件金]"), true
+			return privateSystemReply(p, fmt.Sprintf("用法：/mail <收件人> <金币> [背包格,背包格,…（最多 %d 个）] [付费取件金]", progression.MaxMailAttachments)), true
 		}
 		recipient := args[0]
 		if w.social().Blocked(p.name, progression.StripLocalRealm(recipient)) {
@@ -1328,12 +1338,14 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 		if !ok {
 			return privateSystemReply(p, "邮寄金币数量无效"), true
 		}
-		bagSlot := -1
+		var bagSlots []int
 		codGold := 0
 		if len(args) >= 3 {
-			if s, err := strconv.Atoi(args[2]); err == nil {
-				bagSlot = s
+			slots, ok := parseMailSlots(args[2])
+			if !ok {
+				return privateSystemReply(p, fmt.Sprintf("背包格无效：最多 %d 个以逗号分隔的格子编号（-1 表示不附物品）", progression.MaxMailAttachments)), true
 			}
+			bagSlots = slots
 		}
 		if len(args) >= 4 {
 			c, ok := parseMailGold(args[3])
@@ -1342,7 +1354,7 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 			}
 			codGold = c
 		}
-		sent, err := p.profile.SendMail(recipient, gold, bagSlot, codGold)
+		sent, err := p.profile.SendMailItems(recipient, gold, bagSlots, codGold)
 		if err != nil {
 			return privateSystemReply(p, "寄信失败："+err.Error()), true
 		}
@@ -1356,7 +1368,7 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 		w.persistProfileSoon(p)
 		// The private chat reply below already confirms the letter; a notice too would show the same news twice in system chat.
 		w.markProfileDirty(p.peerID, "")
-		return privateSystemReply(p, fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 邮资 %d 金）", recipient, gold, progression.MailPostageGold)), true
+		return privateSystemReply(p, fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 附件 %d 组 · 邮资 %d 金）", recipient, gold, len(sent.Attachments()), progression.MailPostageGold)), true
 	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
 		maxVal := 100
@@ -1417,6 +1429,29 @@ func (w *World) liveTradeTarget(p *playerState, idx int) *playerState {
 		seen++
 	}
 	return nil
+}
+
+// parseMailSlots parses the /mail Bag slot argument: one slot or up to progression.MaxMailAttachments comma-separated slots (0-based). A lone negative number attaches nothing, as the single-slot form always allowed.
+func parseMailSlots(s string) ([]int, bool) {
+	parts := strings.Split(s, ",")
+	if len(parts) > progression.MaxMailAttachments {
+		return nil, false
+	}
+	slots := make([]int, 0, len(parts))
+	for _, part := range parts {
+		v, err := strconv.Atoi(strings.TrimSpace(part))
+		if err != nil {
+			return nil, false
+		}
+		if v < 0 {
+			if len(parts) == 1 {
+				return nil, true
+			}
+			return nil, false
+		}
+		slots = append(slots, v)
+	}
+	return slots, true
 }
 
 // parseMailGold parses a /mail gold or cash-on-delivery amount. Only base-10 values that fit a mail's uint32 gold field (and the platform int) are accepted, so an oversized number is refused instead of wrapping.
@@ -1535,8 +1570,9 @@ func (w *World) returnToHub() {
 }
 
 // loadProfile builds name's profile from its saved snapshot in store (a fresh profile when there is none). It touches no World state, so it may run on any goroutine.
-func loadProfile(bundle *data.Bundle, store progression.Store, name string, classIdx uint8) (*progression.Profile, error) {
-	prof, err := progression.NewProfile(bundle, name, classIdx)
+func loadProfile(bundle *data.Bundle, store progression.Store, name string, classIdx uint8, clock func() time.Time) (*progression.Profile, error) {
+	// The profile reads the World's server clock from the start, so its restored cycles and mail stamps use the same clock as every later reset.
+	prof, err := progression.NewProfileWithClock(bundle, name, classIdx, clock)
 	if err != nil {
 		return nil, fmt.Errorf("sim: new profile %q: %w", name, err)
 	}
@@ -1590,10 +1626,10 @@ func (w *World) BeginProfileLoad(name string, classIdx uint8) func() *ProfileLoa
 		classIdx %= n
 	}
 	w.claimMailPresence(name)
-	bundle, store, mail := w.bundle, w.store, w.courier()
+	bundle, store, mail, clock := w.bundle, w.store, w.courier(), w.clockFunc()
 	return func() *ProfileLoad {
 		mail.waitOffline(name)
-		prof, err := loadProfile(bundle, store, name, classIdx)
+		prof, err := loadProfile(bundle, store, name, classIdx, clock)
 		return &ProfileLoad{name: name, classIdx: classIdx, prof: prof, err: err}
 	}
 }
@@ -1642,12 +1678,13 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 		w.claimMailPresence(p.name)
 		w.courier().waitOffline(p.name)
 		var err error
-		prof, err = loadProfile(w.bundle, w.store, p.name, p.classIdx)
+		prof, err = loadProfile(w.bundle, w.store, p.name, p.classIdx, w.clockFunc())
 		if err != nil {
 			w.abandonMailPresence(p.name)
 			return err
 		}
 	}
+	prof.SetClock(w.clockFunc())
 	// The saved class is authoritative for an existing character: the Join request's class only applies to a brand-new save (loadProfile keeps the restored class). Class changes go through the class trainer (SwitchClass).
 	if n := uint8(len(w.bundle.Classes.Classes)); n > 0 {
 		prof.Class %= n
@@ -1668,6 +1705,10 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 	}
 	w.applyProfileStats(p, true)
 	w.onSocialLogin(p)
+	// Letters that expired while the character was offline go back to their senders at login.
+	if n := w.expireMail(p); n > 0 && notice == "" {
+		notice = fmt.Sprintf("%d 封邮件已过期：玩家来信已退回寄件人", n)
+	}
 	w.markProfileDirty(p.peerID, notice)
 	w.persistProfile(p)
 	return nil
@@ -2076,6 +2117,8 @@ func (w *World) DrainProfileUpdates() map[netplay.PeerID]protocol.ProfileUpdate 
 		u.Ext = w.appendCombatRulesExt(p, u.Ext)
 		u.Ext = w.appendCoreLoopExt(p, u.Ext)
 		u.Ext = w.appendEconomyExt(p, u.Ext)
+		u.Ext = w.appendInspectExt(p, u.Ext)
+		u.Ext = w.appendLootRollExt(p, u.Ext)
 		// The social fields go last: their paged lists are the largest fields, and the encoder drops whatever no longer fits protocol.MaxExtBytes, so the small state fields above always arrive.
 		u.Ext = append(u.Ext, w.buildSocialExt(p)...)
 		out[peer] = u
@@ -2239,7 +2282,7 @@ func (w *World) buildProfileUpdate(p *playerState, notice string) protocol.Profi
 			Realm:            prof.Party.Realm,
 			TargetWing:       prof.Party.TargetWing,
 			TargetDiff:       prof.Party.TargetDiff,
-			LootMode:         prof.Party.LootMode,
+			LootMode:         w.partyLootModeOf(p),
 			ReadyCheck:       prof.Party.ReadyCheck,
 			HasTrinity:       prof.HasPartyTrinity(),
 			CrossRealm:       prof.Party.CrossRealm,

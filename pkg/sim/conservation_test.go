@@ -217,8 +217,8 @@ func (c *consTotals) mail(m progression.MailRecord) {
 		return
 	}
 	c.gold += int64(m.Gold)
-	if m.ItemID != "" && m.ItemCount > 0 {
-		c.items[m.ItemID] += int(m.ItemCount)
+	for _, it := range m.Attachments() {
+		c.items[it.ItemID] += int(it.Count)
 	}
 	if m.Subject == consRefundSubject && m.Gold >= progression.MailPostageGold {
 		c.refunds++

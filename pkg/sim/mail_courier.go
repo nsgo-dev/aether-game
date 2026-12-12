@@ -43,6 +43,8 @@ type offlineMailJob struct {
 type offlineMailEnv struct {
 	saves  *progression.SaveQueue
 	bundle *data.Bundle
+	// clock is the server clock of the World that started the delivery (nil = wall clock); the offline profile stamps the letter's delivery and expiry on it.
+	clock func() time.Time
 }
 
 type offlineLetter struct {
@@ -408,7 +410,7 @@ func (c *mailCourier) deliverOffline(job *offlineMailJob, batch []offlineLetter)
 	case !ok:
 		fail(errMailRecipientNotFound)
 	default:
-		prof, err = progression.NewProfile(job.env.bundle, snap.Name, snap.Class)
+		prof, err = progression.NewProfileWithClock(job.env.bundle, snap.Name, snap.Class, job.env.clock)
 		if err == nil {
 			err = prof.Restore(snap)
 		}
@@ -504,7 +506,7 @@ func (c *mailCourier) returnLetterTry(name string, m progression.MailRecord, env
 
 // mailEnv returns the environment background deliveries started by w use.
 func (w *World) mailEnv() offlineMailEnv {
-	return offlineMailEnv{saves: w.saves, bundle: w.bundle}
+	return offlineMailEnv{saves: w.saves, bundle: w.bundle, clock: w.clockFunc()}
 }
 
 // persistProfilesAtomic queues the snapshots of characters whose change moved value between them as one group, so the store writes all of them or none (progression.SaveQueue.EnqueueGroup).

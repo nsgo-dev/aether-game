@@ -677,13 +677,9 @@ func (w *World) rollAddLoot(p *playerState, a *addState) string {
 	if a.paidSlot == 0 || a.lootTable == "" || p.profile == nil {
 		return ""
 	}
-	drops, err := p.profile.RollTrashLoot(a.lootTable)
-	if err != nil || len(drops) == 0 {
+	names, err := w.rollTrashLoot(p, a.lootTable)
+	if err != nil || len(names) == 0 {
 		return ""
-	}
-	names := make([]string, 0, len(drops))
-	for _, d := range drops {
-		names = append(names, fmt.Sprintf("%s×%d", w.itemName(d.Item), d.Count))
 	}
 	w.persistProfile(p)
 	return " · 战利品：" + strings.Join(names, "、")

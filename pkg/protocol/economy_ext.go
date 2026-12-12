@@ -14,7 +14,117 @@ const (
 	ExtTagAuctionQuery uint8 = ExtRangeEconomy + 1
 	// ExtTagAuctionResult (ProfileUpdate) describes the Auction House page in EconomyView.Auctions: the search it answers, the page shown, the page count and how many listings matched. Payload: AppendAuctionResult.
 	ExtTagAuctionResult uint8 = ExtRangeEconomy + 2
+	// ExtTagMailDetail (ProfileUpdate) carries, per letter of EconomyView.Mails, its expiry, whether it returns to a player sender, and the item attachments past the first (the first stays in MailView.ItemID/ItemCount for older clients). Payload: AppendMailDetails.
+	ExtTagMailDetail uint8 = ExtRangeEconomy + 3
 )
+
+// ---- mail attachments and expiry ----
+
+// MaxMailAttachments is the most item stacks one letter carries.
+const MaxMailAttachments = 6
+
+// MailDetail flags.
+const (
+	// MailFlagPlayer marks a letter from a player: it goes back to the sender if it expires unclaimed.
+	MailFlagPlayer uint8 = 1 << 0
+	// MailFlagReturned marks a letter that already came back to its sender; it is deleted when it expires.
+	MailFlagReturned uint8 = 1 << 1
+)
+
+// MailItemView is one item stack attached to a letter.
+type MailItemView struct {
+	ItemID string
+	Count  uint16
+	Bound  bool
+}
+
+// MailDetail is the ExtTagMailDetail entry of the letter with MailView.ID == ID. ExpiresAt is the expiry in Unix seconds on the server clock (0 = none); Extra lists the item attachments after the first one.
+type MailDetail struct {
+	ID        uint16
+	ExpiresAt uint32
+	Flags     uint8
+	Extra     []MailItemView
+}
+
+var errMailDetailPayload = errors.New("protocol: malformed mail detail payload")
+
+// AppendMailDetails appends the ExtTagMailDetail payload to buf: count uint8 (at most MaxMailItems), then per letter ID uint16, ExpiresAt uint32, Flags uint8, an extra-attachment count uint8 (at most MaxMailAttachments-1) and per attachment the item id (uint8 length + bytes), Count uint16 and a bound byte (little-endian). Entries and attachments past the limits are dropped.
+func AppendMailDetails(buf []byte, details []MailDetail) []byte {
+	n := min(len(details), MaxMailItems)
+	buf = append(buf, uint8(n))
+	for _, d := range details[:n] {
+		buf = binary.LittleEndian.AppendUint16(buf, d.ID)
+		buf = binary.LittleEndian.AppendUint32(buf, d.ExpiresAt)
+		buf = append(buf, d.Flags)
+		extra := d.Extra[:min(len(d.Extra), MaxMailAttachments-1)]
+		buf = append(buf, uint8(len(extra)))
+		for _, it := range extra {
+			buf = appendString(buf, clampStr(it.ItemID, MaxItemIDLen))
+			buf = binary.LittleEndian.AppendUint16(buf, it.Count)
+			bound := uint8(0)
+			if it.Bound {
+				bound = 1
+			}
+			buf = append(buf, bound)
+		}
+	}
+	return buf
+}
+
+// DecodeMailDetails parses an ExtTagMailDetail payload, refusing a truncated, oversized or trailing-garbage one.
+func DecodeMailDetails(p []byte) ([]MailDetail, error) {
+	r := reader{b: p}
+	n, err := r.readU8()
+	if err != nil || int(n) > MaxMailItems {
+		return nil, errMailDetailPayload
+	}
+	out := make([]MailDetail, 0, n)
+	for range n {
+		var d MailDetail
+		if d.ID, err = r.readU16(); err != nil {
+			return nil, errMailDetailPayload
+		}
+		if d.ExpiresAt, err = r.readU32(); err != nil {
+			return nil, errMailDetailPayload
+		}
+		if d.Flags, err = r.readU8(); err != nil {
+			return nil, errMailDetailPayload
+		}
+		extra, err := r.readU8()
+		if err != nil || int(extra) > MaxMailAttachments-1 {
+			return nil, errMailDetailPayload
+		}
+		for range extra {
+			var it MailItemView
+			if it.ItemID, err = r.readBoundedString(MaxItemIDLen); err != nil {
+				return nil, errMailDetailPayload
+			}
+			if it.Count, err = r.readU16(); err != nil {
+				return nil, errMailDetailPayload
+			}
+			b, err := r.readU8()
+			if err != nil || b > 1 {
+				return nil, errMailDetailPayload
+			}
+			it.Bound = b == 1
+			d.Extra = append(d.Extra, it)
+		}
+		out = append(out, d)
+	}
+	if r.remaining() != 0 {
+		return nil, errMailDetailPayload
+	}
+	return out, nil
+}
+
+// MailAttachments returns every item attachment of m: the legacy first one (MailView.ItemID/ItemCount) followed by d.Extra. d may be the zero MailDetail when the server sent none.
+func MailAttachments(m MailView, d MailDetail) []MailItemView {
+	var out []MailItemView
+	if m.ItemID != "" && m.ItemCount > 0 {
+		out = append(out, MailItemView{ItemID: m.ItemID, Count: m.ItemCount})
+	}
+	return append(out, d.Extra...)
+}
 
 // ---- input acknowledgements ----
 

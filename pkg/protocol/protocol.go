@@ -117,6 +117,8 @@ const (
 	CmdEventAction       uint8 = 49 // Arg = EventAct* sub-action (festival check-in/bless/quests/shop, world events, season pass)
 	CmdOpsAction         uint8 = 50 // Arg = OpsAct* sub-action (mall packs, gift codes, reports, GM tools, bans, anti-cheat)
 	CmdRealmAction       uint8 = 51 // Arg = RealmAct* sub-action (PvP arena/BG/duel/honor, faction rep, homestead, leaderboards, bestiary codex)
+	CmdLootRoll          uint8 = 52 // Arg = LootChoice* (need/greed/pass), Ref = LootRollView.ID of the open need/greed roll
+	CmdInspect           uint8 = 53 // Ext ExtTagInspectRequest = target PeerID; the answer arrives as ExtTagInspectResult on a ProfileUpdate
 )
 
 // Sub-action arguments for CmdRealmAction.

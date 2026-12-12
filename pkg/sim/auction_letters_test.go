@@ -68,7 +68,7 @@ func TestAuctionLettersSurviveFullMailboxAndRestart(t *testing.T) {
 	}
 	found := false
 	for _, m := range p.profile.Economy.Mails {
-		if m.ItemID == "gem-topaz" {
+		if mailItemCount(m, "gem-topaz") > 0 {
 			found = true
 		}
 	}

@@ -490,6 +490,11 @@ func (p *Profile) PersonalLootTable(table string) string {
 
 // RollTrashLoot rolls a dungeon trash table once for this character and delivers the drops (Bag, then Warehouse, then Mailbox), advancing collect quests. It returns the drops.
 func (p *Profile) RollTrashLoot(table string) ([]loot.Drop, error) {
+	return p.RollTrashLootWith(table, nil)
+}
+
+// RollTrashLootWith is RollTrashLoot where offer may take a drop away from this character (a party need/greed roll): a drop offer accepts (returns true for) is not delivered here. nil offers nothing. It returns every drop rolled.
+func (p *Profile) RollTrashLootWith(table string, offer func(itemID string, count int) bool) ([]loot.Drop, error) {
 	if p.Loot == nil {
 		return nil, fmt.Errorf("progression: no loot roller")
 	}
@@ -498,11 +503,20 @@ func (p *Profile) RollTrashLoot(table string) ([]loot.Drop, error) {
 		return nil, fmt.Errorf("progression: roll loot %q: %w", table, err)
 	}
 	for _, d := range drops {
+		if offer != nil && offer(d.Item, d.Count) {
+			continue
+		}
 		p.grantItem(d.Item, d.Count, "副本战利品", "小怪战利品补发")
 		p.Quests.Handle(quest.Collected{Item: d.Item, Amount: d.Count}.Event())
 	}
 	p.Achievements.Stats.TotalKills++
 	return drops, nil
+}
+
+// GrantRolledLoot delivers count of itemID this character won in a party loot roll (Bag, then Warehouse, then Mailbox, so it is never lost), advancing collect quests.
+func (p *Profile) GrantRolledLoot(itemID string, count int) {
+	p.grantItem(itemID, count, "队伍拾取", "需求/贪婪战利品补发")
+	p.Quests.Handle(quest.Collected{Item: itemID, Amount: count}.Event())
 }
 
 // OnMiniBossDefeated pays a wing mini-boss kill: one roll of its personal loot table, bonus shards by difficulty, Gold, XP and quest progress. Unlike a final boss it does not count as a dungeon clear.

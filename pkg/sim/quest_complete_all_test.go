@@ -183,9 +183,7 @@ func ownedItemCount(p *playerState, item string) int {
 		n += p.profile.Bank.Count(item)
 	}
 	for _, m := range append(append([]progression.MailRecord(nil), p.profile.Economy.Mails...), p.profile.Economy.MailOverflow...) {
-		if m.ItemID == item {
-			n += int(m.ItemCount)
-		}
+		n += mailItemCount(m, item)
 	}
 	return n
 }

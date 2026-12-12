@@ -68,7 +68,7 @@ type Config struct {
 	InstanceGrace time.Duration
 	// SeatHold is how long a character that disconnected from an instance keeps its seat there and its carried combat state (default DefaultSeatHold).
 	SeatHold time.Duration
-	// Now is the clock of the instance grace period, seat holds and carried state; nil uses time.Now.
+	// Now is the server clock: every room's resets (daily, weekly, lockouts, festival events, PvP seasons, affix rotation, mail expiry), the shared ops and social hubs, the time announced to clients in the Welcome (protocol.ExtTagServerTime), and the instance grace period, seat holds and carried state. nil uses time.Now; it is always read in UTC.
 	Now func() time.Time
 	// BeforeStep, when set, runs on a room's match goroutine right before every world step with the room's ID and world. It is an instrumentation hook (and the fault-injection point of the room panic tests); a panic in it is handled like a panic in the step.
 	BeforeStep func(roomID uint64, world *sim.World)
@@ -513,6 +513,8 @@ func (s *Server) sendWelcome(peer netplay.PeerID, roomID uint64) {
 		PeerID:      peer,
 		TickRate:    uint16(s.cfg.TickRate),
 		ArenaRadius: sim.DefaultArenaRadius,
+		// The server clock every reset runs on (Config.Now), so the client shows reset and expiry timers on it rather than on its own clock.
+		Ext: []protocol.ExtField{{Tag: protocol.ExtTagServerTime, Data: protocol.AppendServerTime(nil, s.now().UTC().UnixMilli())}},
 	})
 	if err := sendControl(s.Host.Transport, peer, welcome); err == nil {
 		s.bytesOut.Add(uint64(len(welcome)))
@@ -1309,6 +1311,10 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		world.SetStore(s.cfg.Store)
 	}
 	world.SetLiveOpsHub(s.Ops)
+	if s.cfg.Now != nil {
+		// One server clock drives every reset (daily, weekly, lockouts, events, seasons, affixes, mail expiry) as well as instance grace and seat holds.
+		world.SetClock(s.cfg.Now)
+	}
 	s.mu.Lock()
 	kind := s.roomKind[roomID]
 	spec := s.instanceSpecs[roomID]

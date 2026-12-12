@@ -60,39 +60,6 @@ type keystoneOutcome struct {
 	owner    netplay.PeerID
 }
 
-// SetClock replaces the wall clock used for daily/weekly cycle rollovers (tests). nil restores time.Now.
-func (w *World) SetClock(now func() time.Time) { w.rewards.clock = now }
-
-func (w *World) now() time.Time {
-	if w.rewards.clock != nil {
-		return w.rewards.clock()
-	}
-	return time.Now()
-}
-
-// stepCycleRollover advances online players' daily/weekly quest cycles, weekly raid/dungeon lockouts and vaults, and the weekly leaderboard claim by wall clock, so a session that stays online across UTC midnight or the ISO week boundary is reset without relogging.
-func (w *World) stepCycleRollover() {
-	now := w.now()
-	for _, id := range w.sortedPeerIDs() {
-		p := w.players[id]
-		if p == nil || p.isBot || p.profile == nil {
-			continue
-		}
-		daily, weekly := p.profile.EnsureQuestCycles(now)
-		instance := p.profile.EnsureInstanceCycle(now)
-		rank := p.profile.EnsureRealmWeeklyCycle(now)
-		if !daily && !weekly && !instance && !rank {
-			continue
-		}
-		w.persistProfile(p)
-		notice := "新的一天：每日任务与每日奖励已刷新"
-		if weekly || instance || rank {
-			notice = "新的一周：周常任务、团本锁定、周宝库与排行榜奖励已重置"
-		}
-		w.markProfileDirty(p.peerID, notice)
-	}
-}
-
 // trackEncounterParticipation runs once per active boss-fight tick: it records who was seated and alive for reward eligibility and announces an expired keystone timer.
 func (w *World) trackEncounterParticipation() {
 	for _, p := range w.sortedPlayers {

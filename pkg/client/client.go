@@ -61,6 +61,22 @@ type Session struct {
 	interp interpBuffer
 	// clock is the session's time source; tests replace it to simulate network latency deterministically.
 	clock func() time.Time
+	// serverOffset is the server clock minus the local clock, measured when the last Welcome carrying protocol.ExtTagServerTime arrived (hasServerTime).
+	serverOffset  time.Duration
+	hasServerTime bool
+}
+
+// ServerOffset returns the server clock minus the local clock, measured from the last Welcome's protocol.ExtTagServerTime; ok is false before such a Welcome (an older server), when the offset is 0.
+func (s *Session) ServerOffset() (offset time.Duration, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.serverOffset, s.hasServerTime
+}
+
+// ServerNow is the local clock shifted by ServerOffset: the server's UTC clock as best known, which reset and expiry timers count against. Before a Welcome with the server time it is the local clock in UTC.
+func (s *Session) ServerNow() time.Time {
+	off, _ := s.ServerOffset()
+	return s.now().Add(off).UTC()
 }
 
 func (s *Session) now() time.Time {
@@ -178,6 +194,10 @@ func (s *Session) Poll() {
 				s.hasWelcome = true
 				s.hasReject = false
 				s.moving = false
+				if ms, ok := protocol.WelcomeServerTime(w); ok {
+					s.serverOffset = time.UnixMilli(ms).Sub(now)
+					s.hasServerTime = true
+				}
 				s.mu.Unlock()
 			}
 		case protocol.MsgZoneTransfer:

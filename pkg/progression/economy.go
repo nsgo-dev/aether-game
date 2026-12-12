@@ -179,31 +179,97 @@ type AuctionRecord struct {
 	IsMine        bool   `json:"isMine,omitempty"`
 }
 
+// MaxMailAttachments is the most item stacks one letter carries (protocol.MaxMailAttachments on the wire).
+const MaxMailAttachments = protocol.MaxMailAttachments
+
+// MailExpiry is how long a letter stays in the mailbox after it was delivered. An expired player letter that still carries attachments goes back to its sender as a returned letter (ReturnedMail); an expired system letter, a returned letter, or a letter with nothing left to claim is deleted. Returned letters are never returned again.
+const MailExpiry = 30 * 24 * time.Hour
+
+// MailItem is one item stack attached to a letter. Bound marks a soulbound stack (e.g. an overflowed BoP reward); claiming re-applies the bind.
+type MailItem struct {
+	ItemID string `json:"itemId"`
+	Count  uint16 `json:"count"`
+	Bound  bool   `json:"bound,omitempty"`
+}
+
 // MailRecord is one persisted mailbox letter with optional currency/item/COD attachments.
 type MailRecord struct {
-	ID        uint16 `json:"id"`
-	Sender    string `json:"sender"`
-	Date      string `json:"date"`
-	Subject   string `json:"subject"`
-	Body      string `json:"body"`
-	Gold      uint32 `json:"gold,omitempty"`
-	Crystals  uint16 `json:"crystals,omitempty"`
+	ID       uint16 `json:"id"`
+	Sender   string `json:"sender"`
+	Date     string `json:"date"`
+	Subject  string `json:"subject"`
+	Body     string `json:"body"`
+	Gold     uint32 `json:"gold,omitempty"`
+	Crystals uint16 `json:"crystals,omitempty"`
+	// ItemID, ItemCount and ItemBound are the single item attachment of letters built or saved before multi-item mail; PushMail and the v7 snapshot migration fold them into Items, and Attachments reads both.
 	ItemID    string `json:"itemId,omitempty"`
 	ItemCount uint16 `json:"itemCount,omitempty"`
 	CODGold   uint32 `json:"codGold,omitempty"`
-	// ItemBound marks a soulbound item attachment (e.g. an overflowed BoP reward); claiming re-applies the bind.
-	ItemBound bool `json:"itemBound,omitempty"`
-	// SenderName is the sending character's name for player mail, used to pay COD proceeds and return unpaid COD items. Empty for system/NPC mail.
+	ItemBound bool   `json:"itemBound,omitempty"`
+	// Items are the letter's item attachments, at most MaxMailAttachments stacks.
+	Items []MailItem `json:"items,omitempty"`
+	// SenderName is the sending character's name for player mail, used to pay COD proceeds and return unpaid COD items or expired letters. Empty for system/NPC mail, which is never returned.
 	SenderName string `json:"senderName,omitempty"`
 	Read       bool   `json:"read,omitempty"`
 	Claimed    bool   `json:"claimed,omitempty"`
+	// Returned marks a letter that came back to its sender after expiring unclaimed; it is deleted instead of returned when it expires in turn.
+	Returned bool `json:"returned,omitempty"`
+	// SentAt is when the letter reached this mailbox, in Unix seconds on the server clock; it expires MailExpiry later. 0 on letters saved before expiry existed until the migration stamps them.
+	SentAt int64 `json:"sentAt,omitempty"`
 	// Ref identifies a letter that may be delivered more than once (an Auction House letter is "ah:<letterID>"). PushMail accepts each non-empty Ref once per character, remembered in EconomyState.DeliveredRefs, so a redelivery after a crash cannot duplicate the attachment.
 	Ref string `json:"ref,omitempty"`
 }
 
+// Attachments returns every item stack of m: the legacy single attachment (if any) followed by Items.
+func (m MailRecord) Attachments() []MailItem {
+	if m.ItemID == "" || m.ItemCount == 0 {
+		return m.Items
+	}
+	out := make([]MailItem, 0, 1+len(m.Items))
+	out = append(out, MailItem{ItemID: m.ItemID, Count: m.ItemCount, Bound: m.ItemBound})
+	return append(out, m.Items...)
+}
+
+// AttachedItemCount is the total item quantity attached to m.
+func (m MailRecord) AttachedItemCount() int {
+	n := 0
+	for _, it := range m.Attachments() {
+		n += int(it.Count)
+	}
+	return n
+}
+
+// normalized returns m with the legacy single attachment folded into Items and empty stacks dropped.
+func (m MailRecord) normalized() MailRecord {
+	all := m.Attachments()
+	items := make([]MailItem, 0, len(all))
+	for _, it := range all {
+		if it.ItemID != "" && it.Count > 0 {
+			items = append(items, it)
+		}
+	}
+	if len(items) == 0 {
+		items = nil
+	}
+	m.Items = items
+	m.ItemID, m.ItemCount, m.ItemBound = "", 0, false
+	return m
+}
+
+// IsSystemMail reports whether m came from the game rather than a player; system mail is never returned.
+func (m MailRecord) IsSystemMail() bool { return m.SenderName == "" }
+
+// ExpiresAt is when m expires (SentAt + MailExpiry); the zero time when m was never stamped.
+func (m MailRecord) ExpiresAt() time.Time {
+	if m.SentAt == 0 {
+		return time.Time{}
+	}
+	return time.Unix(m.SentAt, 0).UTC().Add(MailExpiry)
+}
+
 // hasAttachment reports whether m still carries unclaimed currency or items.
 func (m MailRecord) hasAttachment() bool {
-	return !m.Claimed && (m.Gold > 0 || m.Crystals > 0 || (m.ItemID != "" && m.ItemCount > 0))
+	return !m.Claimed && (m.Gold > 0 || m.Crystals > 0 || len(m.Attachments()) > 0)
 }
 
 // EconomyState persists multi-currency balances, Auction House market state, and Mailbox.
@@ -307,20 +373,45 @@ func cloneEconomyState(src EconomyState) EconomyState {
 	} else {
 		dst.Auctions = nil
 	}
-	if len(src.Mails) > 0 {
-		dst.Mails = make([]MailRecord, len(src.Mails))
-		copy(dst.Mails, src.Mails)
-	} else {
-		dst.Mails = nil
-	}
-	if len(src.MailOverflow) > 0 {
-		dst.MailOverflow = make([]MailRecord, len(src.MailOverflow))
-		copy(dst.MailOverflow, src.MailOverflow)
-	} else {
-		dst.MailOverflow = nil
-	}
+	dst.Mails = cloneMails(src.Mails)
+	dst.MailOverflow = cloneMails(src.MailOverflow)
 	dst.DeliveredRefs = slices.Clone(src.DeliveredRefs)
 	return dst
+}
+
+// cloneMails deep-copies letters, including each letter's attachment list; nil for none.
+func cloneMails(src []MailRecord) []MailRecord {
+	if len(src) == 0 {
+		return nil
+	}
+	dst := make([]MailRecord, len(src))
+	copy(dst, src)
+	for i := range dst {
+		dst[i].Items = slices.Clone(src[i].Items)
+	}
+	return dst
+}
+
+// migrateMailV7 folds every letter's legacy single attachment into Items (snapshot v7).
+func migrateMailV7(ec *EconomyState) {
+	ec.Mails = cloneMails(ec.Mails)
+	ec.MailOverflow = cloneMails(ec.MailOverflow)
+	for _, list := range [][]MailRecord{ec.Mails, ec.MailOverflow} {
+		for i := range list {
+			list[i] = list[i].normalized()
+		}
+	}
+}
+
+// stampMailSentAt gives letters without a delivery time (saved before expiry existed) the time now, so their MailExpiry starts at the migration instead of expiring them at once.
+func (p *Profile) stampMailSentAt(now time.Time) {
+	for _, list := range [][]MailRecord{p.Economy.Mails, p.Economy.MailOverflow} {
+		for i := range list {
+			if list[i].SentAt == 0 {
+				list[i].SentAt = now.Unix()
+			}
+		}
+	}
 }
 
 // ItemMarketValue computes a fair Auction House / Player Trade baseline value in Gold.
@@ -719,9 +810,13 @@ func (p *Profile) pushMail(m MailRecord, force bool) error {
 	if m.ID == 0 || p.mailIDInUse(m.ID) {
 		m.ID = p.nextFreeMailID()
 	}
+	m = m.normalized()
+	now := p.Now()
 	if m.Date == "" {
-		m.Date = time.Now().Format("01/02")
+		m.Date = now.Format("01/02")
 	}
+	// The MailExpiry clock starts when the letter reaches this mailbox; a returned letter starts a fresh 30 days at its sender.
+	m.SentAt = now.Unix()
 	p.Economy.MailOverflow = append(p.Economy.MailOverflow, m)
 	p.refillMailbox()
 	return nil
@@ -926,15 +1021,51 @@ func (p *Profile) PrepareClaimMail(idx int) (MailRecord, error) {
 	if !p.CreditFits(CurrencyCrystals, int(m.Crystals)) {
 		return m, fmt.Errorf("星辉结晶将超过上限 %d，暂时无法领取", MaxCrystals)
 	}
-	if m.ItemID != "" && m.ItemCount > 0 {
-		if _, known := p.bundle.Items.Item(m.ItemID); !known {
-			return m, fmt.Errorf("progression: unknown mail item %q", m.ItemID)
-		}
-		if p.boundRoom(p.Bag, &p.BagBound, m.ItemID, m.ItemBound) < int(m.ItemCount) {
-			return m, fmt.Errorf("行囊已满，请先整理背包再领取物品附件")
+	items := m.Attachments()
+	for _, it := range items {
+		if _, known := p.bundle.Items.Item(it.ItemID); !known {
+			return m, fmt.Errorf("progression: unknown mail item %q", it.ItemID)
 		}
 	}
+	if !p.mailItemsFit(items) {
+		return m, fmt.Errorf("行囊空间不足以容纳全部 %d 组附件，请先整理背包再领取", len(items))
+	}
 	return m, nil
+}
+
+// mailItemsFit reports, without changing anything, whether every stack of items fits the Bag at once (each with its own bind state), by adding them all to the Bag and rolling the Bag back.
+func (p *Profile) mailItemsFit(items []MailItem) bool {
+	if len(items) == 0 {
+		return true
+	}
+	if p.Bag == nil {
+		return false
+	}
+	saved, savedBound := p.Bag.Snapshot(), p.BagBound
+	err := p.addMailItems(items)
+	if rerr := p.Bag.Restore(saved); rerr != nil {
+		panic(fmt.Sprintf("progression: roll back bag after mail fit check: %v", rerr))
+	}
+	p.BagBound = savedBound
+	return err == nil
+}
+
+// addMailItems adds every stack of items to the Bag, all or nothing: when one stack does not fit, the Bag is rolled back to its state before the call and the error returned.
+func (p *Profile) addMailItems(items []MailItem) error {
+	if len(items) == 0 {
+		return nil
+	}
+	saved, savedBound := p.Bag.Snapshot(), p.BagBound
+	for _, it := range items {
+		if err := p.addBagStrict(it.ItemID, int(it.Count), it.Bound); err != nil {
+			if rerr := p.Bag.Restore(saved); rerr != nil {
+				panic(fmt.Sprintf("progression: roll back bag after failed mail claim: %v", rerr))
+			}
+			p.BagBound = savedBound
+			return err
+		}
+	}
+	return nil
 }
 
 // ClaimMail collects Gold, Crystals, and Item attachments from mail idx (charging CODGold if the letter is Cash-on-Delivery). Bound item attachments stay soulbound. The returned MailClaim tells the server how much COD gold to forward to the sender.
@@ -956,15 +1087,17 @@ func (p *Profile) claimMail(idx int) (MailClaim, error) {
 		return MailClaim{}, err
 	}
 	var parts []string
-	if m.ItemID != "" && m.ItemCount > 0 {
-		if err := p.addBagStrict(m.ItemID, int(m.ItemCount), m.ItemBound); err != nil {
-			return MailClaim{}, fmt.Errorf("行囊已满，请先整理背包再领取物品附件")
-		}
-		itemName := m.ItemID
-		if def, ok := p.bundle.Items.Item(m.ItemID); ok {
+	// Every item stack lands in the Bag or none does, before any currency moves, so a claim is all-or-nothing.
+	items := m.Attachments()
+	if err := p.addMailItems(items); err != nil {
+		return MailClaim{}, fmt.Errorf("行囊空间不足以容纳全部附件，请先整理背包再领取")
+	}
+	for _, it := range items {
+		itemName := it.ItemID
+		if def, ok := p.bundle.Items.Item(it.ItemID); ok {
 			itemName = def.Name
 		}
-		parts = append(parts, fmt.Sprintf("%s ×%d", itemName, m.ItemCount))
+		parts = append(parts, fmt.Sprintf("%s ×%d", itemName, it.Count))
 	}
 	claim := MailClaim{}
 	if m.CODGold > 0 {
@@ -1005,7 +1138,7 @@ func (p *Profile) ClaimAllMails() (claimed, totalGold, totalCrystals, totalItems
 			claimed++
 			totalGold += int(m.Gold)
 			totalCrystals += int(m.Crystals)
-			totalItems += int(m.ItemCount)
+			totalItems += m.AttachedItemCount()
 		}
 	}
 	p.refillMailbox()
@@ -1031,33 +1164,40 @@ func (p *Profile) DeleteMail(idx int) error {
 
 // IsUnpaidPlayerCOD reports whether m is an unclaimed Cash-on-Delivery letter from a real player whose item must go back to the sender if refused.
 func (m MailRecord) IsUnpaidPlayerCOD() bool {
-	return m.CODGold > 0 && !m.Claimed && m.SenderName != "" && m.ItemID != "" && m.ItemCount > 0
+	return m.CODGold > 0 && !m.Claimed && m.SenderName != "" && len(m.Attachments()) > 0
 }
 
-// CODReturnMail builds the system letter that returns refused COD letter m's item to its sender.
+// CODReturnMail builds the system letter that returns refused COD letter m's items to its sender. The letter's date and expiry are stamped when it is delivered.
 func CODReturnMail(m MailRecord, refusedBy string) MailRecord {
 	return MailRecord{
-		Sender:    "跨服驿站",
-		Date:      time.Now().Format("01/02"),
-		Subject:   "付费取件被拒收退回",
-		Body:      fmt.Sprintf("%s 拒收了你的付费取件邮件，附件物品已原样退回。", refusedBy),
-		ItemID:    m.ItemID,
-		ItemCount: m.ItemCount,
-		ItemBound: m.ItemBound,
+		Sender:  "跨服驿站",
+		Subject: "付费取件被拒收退回",
+		Body:    fmt.Sprintf("%s 拒收了你的付费取件邮件，附件物品已原样退回。", refusedBy),
+		Items:   slices.Clone(m.Attachments()),
 	}
 }
 
-// SentMailRefund builds the system letter returning the postage, gold and item of sent letter m (as returned by SendMail) to its sender after delivering it to recipient failed for reason.
+// ReturnedMail builds the letter that carries expired player letter m's gold and items back to its sender (m.SenderName) after recipient left it unclaimed for MailExpiry. An unpaid Cash-on-Delivery price is dropped: nothing was paid. The returned letter is marked Returned and has no player sender, so it is deleted rather than returned again when it expires in turn.
+func ReturnedMail(m MailRecord, recipient string) MailRecord {
+	return MailRecord{
+		Sender:   "跨服驿站",
+		Subject:  fmt.Sprintf("退信：寄给 %s 的邮件逾期未领取", recipient),
+		Body:     fmt.Sprintf("你寄给 %s 的邮件 %d 天内未被领取，金币与附件已原样退回。", recipient, int(MailExpiry/(24*time.Hour))),
+		Gold:     m.Gold,
+		Crystals: m.Crystals,
+		Items:    slices.Clone(m.Attachments()),
+		Returned: true,
+	}
+}
+
+// SentMailRefund builds the system letter returning the postage, gold and items of sent letter m (as returned by SendMail) to its sender after delivering it to recipient failed for reason.
 func SentMailRefund(m MailRecord, recipient, reason string) MailRecord {
 	return MailRecord{
-		Sender:    "跨服驿站",
-		Date:      time.Now().Format("01/02"),
-		Subject:   "邮件投递失败退回",
-		Body:      fmt.Sprintf("寄给 %s 的邮件未能送达（%s），邮资与附件已退回。", recipient, reason),
-		Gold:      min(m.Gold, uint32(MaxGold)) + MailPostageGold,
-		ItemID:    m.ItemID,
-		ItemCount: m.ItemCount,
-		ItemBound: m.ItemBound,
+		Sender:  "跨服驿站",
+		Subject: "邮件投递失败退回",
+		Body:    fmt.Sprintf("寄给 %s 的邮件未能送达（%s），邮资与附件已退回。", recipient, reason),
+		Gold:    min(m.Gold, uint32(MaxGold)) + MailPostageGold,
+		Items:   slices.Clone(m.Attachments()),
 	}
 }
 
@@ -1065,7 +1205,6 @@ func SentMailRefund(m MailRecord, recipient, reason string) MailRecord {
 func CODRefundMail(gold uint32, seller, reason string) MailRecord {
 	return MailRecord{
 		Sender:  "跨服驿站",
-		Date:    time.Now().Format("01/02"),
 		Subject: fmt.Sprintf("付费取件货款退回：%d 金", gold),
 		Body:    fmt.Sprintf("付费取件货款无法送达寄件人 %s（%s），已原路退回。", seller, reason),
 		Gold:    gold,
@@ -1081,7 +1220,6 @@ func (p *Profile) RefundCOD(gold uint32) {
 func CODPaymentMail(gold uint32, paidBy string) MailRecord {
 	return MailRecord{
 		Sender:  "跨服驿站",
-		Date:    time.Now().Format("01/02"),
 		Subject: fmt.Sprintf("付费取件货款：%d 金", gold),
 		Body:    fmt.Sprintf("%s 已支付你的付费取件货款，金币见附件。", paidBy),
 		Gold:    gold,
@@ -1097,8 +1235,20 @@ func StripLocalRealm(recipient string) string {
 	return recipient
 }
 
-// SendMail deducts postage (5G), optional Gold, and optional unbound Bag item, returning the sent MailRecord payload so the server can deliver it to a live peer or generate an NPC cross-realm receipt. Gold and codGold must lie in [0, MaxGold].
+// SendMail is SendMailItems with at most one Bag slot (bagSlot < 0 attaches no item).
 func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int) (MailRecord, error) {
+	var slots []int
+	if bagSlot >= 0 {
+		slots = []int{bagSlot}
+	}
+	return p.SendMailItems(recipient, gold, slots, codGold)
+}
+
+// ErrTooManyAttachments refuses a letter with more than MaxMailAttachments item stacks.
+var ErrTooManyAttachments = fmt.Errorf("每封邮件最多附带 %d 组物品", MaxMailAttachments)
+
+// SendMailItems deducts postage (MailPostageGold), optional Gold, and the whole unbound stacks in up to MaxMailAttachments distinct Bag slots, returning the sent MailRecord payload so the server can deliver it to a live, cross-room or offline character. Every slot is validated before anything moves, so an invalid slot (empty, bound, repeated, out of range) refuses the whole letter and nothing is removed or charged. Gold and codGold must lie in [0, MaxGold]; a Cash-on-Delivery letter must carry at least one item.
+func (p *Profile) SendMailItems(recipient string, gold int, bagSlots []int, codGold int) (MailRecord, error) {
 	p.EnsureEconomyInitialized()
 	recipient = StripLocalRealm(recipient)
 	if recipient == "" {
@@ -1111,7 +1261,10 @@ func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int)
 	if gold < 0 || codGold < 0 || gold > MaxGold || codGold > MaxGold {
 		return MailRecord{}, fmt.Errorf("金额无效")
 	}
-	if codGold > 0 && bagSlot < 0 {
+	if len(bagSlots) > MaxMailAttachments {
+		return MailRecord{}, ErrTooManyAttachments
+	}
+	if codGold > 0 && len(bagSlots) == 0 {
 		return MailRecord{}, fmt.Errorf("付费取件必须附带一件背包物品")
 	}
 	// Compared as gold > Gold-postage so the check itself cannot overflow.
@@ -1119,24 +1272,31 @@ func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int)
 		return MailRecord{}, fmt.Errorf("金币不足（邮资 %d 金 + 附带 %d 金，当前持有 %d 金）", MailPostageGold, gold, p.Gold)
 	}
 	totalCost := MailPostageGold + gold
-	var itemID string
-	var itemQty uint16
-	if bagSlot >= 0 {
-		if bagSlot >= BagSize {
+	items := make([]MailItem, 0, len(bagSlots))
+	for i, slot := range bagSlots {
+		if slot < 0 || slot >= BagSize {
 			return MailRecord{}, fmt.Errorf("无效背包格子")
 		}
-		st := p.Bag.Slot(bagSlot)
-		if st.Empty() {
-			return MailRecord{}, fmt.Errorf("所选背包格为空")
+		if slices.Contains(bagSlots[:i], slot) {
+			return MailRecord{}, fmt.Errorf("同一背包格不能重复附带")
 		}
-		if p.BagBound[bagSlot] {
+		st := p.Bag.Slot(slot)
+		if st.Empty() {
+			return MailRecord{}, fmt.Errorf("所选背包格 %d 为空", slot+1)
+		}
+		if p.BagBound[slot] {
 			return MailRecord{}, fmt.Errorf("已绑定物品无法邮寄")
 		}
-		itemID = st.Item
-		itemQty = uint16(st.Count)
-		if _, err := p.Bag.RemoveAt(bagSlot, st.Count); err != nil {
-			return MailRecord{}, err
+		items = append(items, MailItem{ItemID: st.Item, Count: uint16(st.Count)})
+	}
+	// Every slot was validated above, so the removals below take exactly the stacks recorded in items.
+	for _, slot := range bagSlots {
+		if _, err := p.Bag.RemoveAt(slot, p.Bag.Slot(slot).Count); err != nil {
+			panic(fmt.Sprintf("progression: remove validated mail slot %d: %v", slot, err))
 		}
+	}
+	if len(items) == 0 {
+		items = nil
 	}
 	p.Gold -= totalCost
 	subject := fmt.Sprintf("来自 %s-%s 的信件", p.Name, LocalRealmName)
@@ -1148,12 +1308,11 @@ func (p *Profile) SendMail(recipient string, gold int, bagSlot int, codGold int)
 	return MailRecord{
 		Sender:     p.Name + "-" + LocalRealmName,
 		SenderName: p.Name,
-		Date:       time.Now().Format("01/02"),
+		Date:       p.Now().Format("01/02"),
 		Subject:    subject,
 		Body:       body,
 		Gold:       uint32(gold),
-		ItemID:     itemID,
-		ItemCount:  itemQty,
+		Items:      items,
 		CODGold:    uint32(codGold),
 	}, nil
 }
@@ -1205,7 +1364,46 @@ func (p *Profile) RefundSentMail(m MailRecord) {
 	// Gold is a uint32 bounded by SendMail; it is converted before the add (never MailPostageGold+uint32 wrapping) and credited with the MaxGold cap.
 	p.creditGold(MailPostageGold)
 	p.creditGold(int(min(m.Gold, uint32(MaxGold))))
-	if m.ItemID != "" && m.ItemCount > 0 {
-		p.AddBagItemOrMail(m.ItemID, int(m.ItemCount), "跨服驿站", "邮件投递失败退回")
+	for _, it := range m.Attachments() {
+		p.AddBagItemOrMail(it.ItemID, int(it.Count), "跨服驿站", "邮件投递失败退回")
 	}
+}
+
+// ExpiredMail is one letter an expiry sweep took out of the mailbox: Return is the letter to deliver to Recipient (the original sender), or Recipient is empty when the letter was simply deleted.
+type ExpiredMail struct {
+	Letter    MailRecord
+	Recipient string
+	Return    MailRecord
+}
+
+// SweepExpiredMail removes every visible or queued letter whose MailExpiry has passed at the profile's server clock (Now) and lets queued letters move in. An expired player letter that still carries gold or items yields a ReturnedMail for its sender; an expired system letter, a returned letter, and a letter with nothing left to claim are deleted and never returned. Unstamped letters (SentAt 0) are stamped now instead of expiring.
+func (p *Profile) SweepExpiredMail() []ExpiredMail {
+	p.EnsureEconomyInitialized()
+	now := p.Now()
+	var out []ExpiredMail
+	sweep := func(list []MailRecord) []MailRecord {
+		kept := list[:0]
+		for _, m := range list {
+			if m.SentAt == 0 {
+				m.SentAt = now.Unix()
+			}
+			if now.Before(m.ExpiresAt()) {
+				kept = append(kept, m)
+				continue
+			}
+			e := ExpiredMail{Letter: m}
+			if !m.IsSystemMail() && !m.Returned && (m.hasAttachment() || (!m.Claimed && m.CODGold > 0)) {
+				e.Recipient = m.SenderName
+				e.Return = ReturnedMail(m, p.Name)
+			}
+			out = append(out, e)
+		}
+		return kept
+	}
+	p.Economy.Mails = sweep(p.Economy.Mails)
+	p.Economy.MailOverflow = sweep(p.Economy.MailOverflow)
+	if len(out) > 0 {
+		p.refillMailbox()
+	}
+	return out
 }

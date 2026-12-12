@@ -3,7 +3,6 @@ package sim
 import (
 	"fmt"
 	"math"
-	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -118,7 +117,7 @@ func (w *World) handleProfessionAction(p *playerState, arg uint8) {
 		w.handleProfessionCraft(p, idx, times, entropy)
 
 	case arg == protocol.ProfActResetGather:
-		if err := p.profile.ResetGatherNodesDaily(time.Now()); err != nil {
+		if err := p.profile.ResetGatherNodesDaily(w.now()); err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
 		}

@@ -137,6 +137,8 @@ type PartyRegistryRecord struct {
 	Leader  string                `json:"leader"`
 	Raid    bool                  `json:"raid,omitempty"`
 	Members []PartyRegistryMember `json:"members,omitempty"`
+	// LootMode is the party's loot rule for trash drops (PartyLootPersonal or PartyLootNeedGreed), set by the leader.
+	LootMode uint8 `json:"lootMode,omitempty"`
 }
 
 // PartyRegistryMember is one real player in a PartyRegistryRecord (the leader is not listed).

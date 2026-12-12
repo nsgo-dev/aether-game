@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
-	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -141,8 +141,10 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *
 			case errors.Is(err, errMailRecipientNotFound):
 				notice = "已拒收付费取件（寄件人已不存在）"
 			default:
-				if p.profile.PushMail(progression.MailRecord{Sender: "跨服驿站", Subject: "付费取件退回失败", Body: "寄件人暂时无法接收退回的物品（" + err.Error() + "），物品已返还给你。", ItemID: ret.ItemID, ItemCount: ret.ItemCount, ItemBound: ret.ItemBound}) != nil {
-					p.profile.AddBagItemOrMail(ret.ItemID, int(ret.ItemCount), "跨服驿站", "付费取件退回失败")
+				if p.profile.PushMail(progression.MailRecord{Sender: "跨服驿站", Subject: "付费取件退回失败", Body: "寄件人暂时无法接收退回的物品（" + err.Error() + "），物品已返还给你。", Items: slices.Clone(ret.Items)}) != nil {
+					for _, it := range ret.Items {
+						p.profile.AddBagItemOrMail(it.ItemID, int(it.Count), "跨服驿站", "付费取件退回失败")
+					}
 				}
 				notice = "寄件人暂时无法接收退回的物品，物品已返还到你的邮箱"
 			}
@@ -160,7 +162,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *
 		idx := int(arg - protocol.EconActSendQuickMail0)
 		tr := CrossRealmTraders[idx%len(CrossRealmTraders)]
 		recipient := tr.Name + "-" + tr.Realm
-		giftQty, err := p.profile.SendTraderQuickMail(recipient, tr.OfferItem, time.Now())
+		giftQty, err := p.profile.SendTraderQuickMail(recipient, tr.OfferItem, w.now())
 		if err != nil {
 			w.markProfileDirty(p.peerID, err.Error())
 			return
@@ -269,7 +271,7 @@ func (w *World) returnToSelfOnFailure(owner string, letter progression.MailRecor
 		if err == nil || errors.Is(err, errMailRecipientNotFound) {
 			return
 		}
-		back := progression.MailRecord{Sender: "跨服驿站", Subject: subject, Body: "收件人暂时无法接收（" + err.Error() + "），物品已返还给你。", ItemID: letter.ItemID, ItemCount: letter.ItemCount, ItemBound: letter.ItemBound}
+		back := progression.MailRecord{Sender: "跨服驿站", Subject: subject, Body: "收件人暂时无法接收（" + err.Error() + "），物品已返还给你。", Gold: letter.Gold, Items: slices.Clone(letter.Attachments())}
 		c.returnLetter(owner, back, env, w.lostReturnAlert(owner, back))
 	}
 }
@@ -278,7 +280,11 @@ func (w *World) returnToSelfOnFailure(owner string, letter progression.MailRecor
 func (w *World) lostReturnAlert(owner string, m progression.MailRecord) func(error) {
 	ops := w.ensureOpsHub()
 	return func(err error) {
-		ops.RecordAntiCheatAlert(fmt.Sprintf("[邮件] 无法退回给 %s 的邮件（%s：%d 金 · %d 结晶 · %s ×%d）：%v", owner, m.Subject, m.Gold, m.Crystals, m.ItemID, m.ItemCount, err))
+		items := make([]string, 0, len(m.Attachments()))
+		for _, it := range m.Attachments() {
+			items = append(items, fmt.Sprintf("%s ×%d", it.ItemID, it.Count))
+		}
+		ops.RecordAntiCheatAlert(fmt.Sprintf("[邮件] 无法退回给 %s 的邮件（%s：%d 金 · %d 结晶 · %s）：%v", owner, m.Subject, m.Gold, m.Crystals, strings.Join(items, "、"), err))
 	}
 }
 
@@ -325,13 +331,44 @@ func (w *World) describeAuctionItem(itemID string) AuctionItemInfo {
 
 // appendEconomyExt adds the economy fields of p's profile update: the Auction House search result (ExtTagAuctionResult) describing the page in EconomyView.Auctions.
 func (w *World) appendEconomyExt(p *playerState, ext []protocol.ExtField) []protocol.ExtField {
-	if p == nil || p.profile == nil || p.soc.ahPages == 0 {
+	if p == nil || p.profile == nil {
+		return ext
+	}
+	if details := mailDetails(p.profile.Economy.Mails); len(details) > 0 {
+		ext = protocol.ExtSet(ext, protocol.ExtTagMailDetail, protocol.AppendMailDetails(nil, details))
+	}
+	if p.soc.ahPages == 0 {
 		return ext
 	}
 	q := auctionQueryOf(p)
 	q.Page = uint16(max(0, p.soc.ahPage))
 	res := protocol.AuctionResult{Query: q, Pages: uint16(min(p.soc.ahPages, math.MaxUint16)), Total: uint16(min(p.ahTotal, math.MaxUint16))}
 	return protocol.ExtSet(ext, protocol.ExtTagAuctionResult, protocol.AppendAuctionResult(nil, res))
+}
+
+// mailDetails is the ExtTagMailDetail entry of every visible letter (the first protocol.MaxMailItems): its expiry, whether it returns to a player sender, and its attachments past the first.
+func mailDetails(mails []progression.MailRecord) []protocol.MailDetail {
+	n := min(len(mails), protocol.MaxMailItems)
+	out := make([]protocol.MailDetail, 0, n)
+	for _, m := range mails[:n] {
+		d := protocol.MailDetail{ID: m.ID}
+		if exp := m.ExpiresAt(); !exp.IsZero() {
+			d.ExpiresAt = uint32(min(max(exp.Unix(), 0), math.MaxUint32))
+		}
+		if !m.IsSystemMail() && !m.Returned {
+			d.Flags |= protocol.MailFlagPlayer
+		}
+		if m.Returned {
+			d.Flags |= protocol.MailFlagReturned
+		}
+		if items := m.Attachments(); len(items) > 1 {
+			for _, it := range items[1:] {
+				d.Extra = append(d.Extra, protocol.MailItemView{ItemID: it.ItemID, Count: it.Count, Bound: it.Bound})
+			}
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 func (w *World) itemDisplayName(itemID string) string {
@@ -807,20 +844,23 @@ func (w *World) buildEconomyView(p *playerState) *protocol.EconomyView {
 	mails := make([]protocol.MailView, 0, min(len(ec.Mails), protocol.MaxMailItems))
 	for i := range min(len(ec.Mails), protocol.MaxMailItems) {
 		m := ec.Mails[i]
-		mails = append(mails, protocol.MailView{
-			ID:        m.ID,
-			Sender:    m.Sender,
-			Date:      m.Date,
-			Subject:   m.Subject,
-			Body:      m.Body,
-			Gold:      m.Gold,
-			Crystals:  m.Crystals,
-			ItemID:    m.ItemID,
-			ItemCount: m.ItemCount,
-			CODGold:   m.CODGold,
-			Read:      m.Read,
-			Claimed:   m.Claimed,
-		})
+		v := protocol.MailView{
+			ID:       m.ID,
+			Sender:   m.Sender,
+			Date:     m.Date,
+			Subject:  m.Subject,
+			Body:     m.Body,
+			Gold:     m.Gold,
+			Crystals: m.Crystals,
+			CODGold:  m.CODGold,
+			Read:     m.Read,
+			Claimed:  m.Claimed,
+		}
+		// The first attachment travels in the legacy fields older clients read; the rest go in ExtTagMailDetail.
+		if items := m.Attachments(); len(items) > 0 {
+			v.ItemID, v.ItemCount = items[0].ItemID, items[0].Count
+		}
+		mails = append(mails, v)
 	}
 	var tv *protocol.TradeView
 	if p.trade != nil && p.trade.active {

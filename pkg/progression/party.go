@@ -13,12 +13,45 @@ const (
 	MaxPartyCompanions = 4
 )
 
-// Party loot distribution rules.
+// Party loot rules for open-world and dungeon trash drops, chosen by the party leader. With PartyLootPersonal every credited member gets their own drops; with PartyLootNeedGreed uncommon-or-better trash drops go to a need/greed roll among the party members near the kill (pkg/sim loot_rolls.go). Boss loot is always personal.
 const (
-	PartyLootFree   uint8 = 0 // 自由拾取
-	PartyLootNeed   uint8 = 1 // 需求优先
-	PartyLootMaster uint8 = 2 // 队长分配
+	PartyLootPersonal  uint8 = 0 // 个人拾取
+	PartyLootNeedGreed uint8 = 1 // 需求/贪婪
+	// PartyLootModes is the number of loot rules.
+	PartyLootModes uint8 = 2
 )
+
+// Loot rule values older saves and listings used: free-for-all (0) and master looter (2) read as personal loot, need-before-greed (1) as need/greed. They keep the byte compatible with the old three-mode field.
+const (
+	PartyLootFree         = PartyLootPersonal
+	PartyLootNeed         = PartyLootNeedGreed
+	PartyLootMaster uint8 = 2
+)
+
+// NormalizePartyLootMode maps a stored or received loot rule byte onto PartyLootPersonal or PartyLootNeedGreed: only the old need-before-greed value means need/greed, every other value (free-for-all, master looter, unknown) means personal loot.
+func NormalizePartyLootMode(mode uint8) uint8 {
+	if mode == PartyLootNeedGreed {
+		return PartyLootNeedGreed
+	}
+	return PartyLootPersonal
+}
+
+// PartyLootModeLabel is the English label the server sends for a loot rule (the client translates it).
+func PartyLootModeLabel(mode uint8) string {
+	if NormalizePartyLootMode(mode) == PartyLootNeedGreed {
+		return "Need Before Greed"
+	}
+	return "Personal Loot"
+}
+
+// CanNeedItem reports whether the character may roll need on itemID: the item is equipment the character can wear (CanEquip: its class role and level), so need goes only to players who can use the item.
+func (p *Profile) CanNeedItem(itemID string) bool {
+	def, ok := p.bundle.Items.Item(itemID)
+	if !ok || def.Equip == "" {
+		return false
+	}
+	return p.CanEquip(itemID) == nil
+}
 
 // PartyMemberRecord is one persisted party or raid companion alongside the local hero.
 type PartyMemberRecord struct {
@@ -396,12 +429,12 @@ func (p *Profile) AutoFillPartyTrinity() int {
 	return added
 }
 
-// CyclePartyLootMode advances the party loot distribution mode.
+// CyclePartyLootMode switches the character's party loot rule between personal loot and need/greed. The server only lets the party leader change it (pkg/sim cyclePartyLootMode).
 func (p *Profile) CyclePartyLootMode() uint8 {
 	if !p.Party.Active {
 		p.CreateParty(0, 0)
 	}
-	p.Party.LootMode = (p.Party.LootMode + 1) % 3
+	p.Party.LootMode = (NormalizePartyLootMode(p.Party.LootMode) + 1) % PartyLootModes
 	return p.Party.LootMode
 }
 

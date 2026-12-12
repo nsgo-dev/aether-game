@@ -52,8 +52,9 @@ func TestPartyLifecycleTrinityResonanceAndPersistence(t *testing.T) {
 	}
 
 	// 3. Cycle loot mode, set target, ready check, and verify Snapshot/Restore persistence.
-	if mode := prof.CyclePartyLootMode(); mode != progression.PartyLootMaster {
-		t.Fatalf("CyclePartyLootMode = %d, want %d", mode, progression.PartyLootMaster)
+	// A new party starts on need/greed; the loot rule toggles between need/greed and personal loot (master looter no longer exists).
+	if mode := prof.CyclePartyLootMode(); mode != progression.PartyLootPersonal {
+		t.Fatalf("CyclePartyLootMode = %d, want %d", mode, progression.PartyLootPersonal)
 	}
 	prof.SetPartyTarget(1, 2)
 	waiting, err := prof.TriggerPartyReadyCheck()

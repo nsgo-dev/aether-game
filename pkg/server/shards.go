@@ -427,6 +427,7 @@ type snapshotSender struct {
 	tele     protocol.TelegraphFilter
 	addTgts  protocol.AddTargetFilter
 	acks     protocol.InputAckFilter
+	emotes   protocol.EmoteFilter
 	buf      []byte
 	shared   []sharedSnapshot // encodings reused by observers with the same run settings, valid while gen matches
 	gen      uint64
@@ -505,6 +506,8 @@ func (ss *snapshotSender) send(s *Server, full *protocol.Snapshot, targets []net
 				players = ss.filtered
 			}
 			peerSnap.Players = ss.capper.capFor(m, players)
+			// An emote only reaches the observers that receive the emoting player.
+			peerSnap.Ext = ss.emotes.ForObserver(peerSnap.Ext, peerSnap.Players)
 			ss.buf = protocol.EncodeSnapshotAppend(ss.buf[:0], peerSnap)
 			raw = ss.buf
 		} else {

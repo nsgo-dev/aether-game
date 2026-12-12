@@ -279,7 +279,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	if buyer.profile.Gold != 5000-int(potionBuyout) {
 		t.Fatalf("buyer gold = %d, want %d", buyer.profile.Gold, 5000-int(potionBuyout))
 	}
-	if m, ok := buyer.profile.MailAt(0); !ok || m.ItemID != "health-potion" {
+	if m, ok := buyer.profile.MailAt(0); !ok || mailItemCount(m, "health-potion") == 0 {
 		t.Fatalf("buyer did not receive the item: %+v", m)
 	}
 	w1.Step()
@@ -324,7 +324,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	}
 	got := false
 	for _, m := range buyer.profile.Economy.Mails {
-		if m.ItemID == "mana-potion" {
+		if mailItemCount(m, "mana-potion") > 0 {
 			got = true
 		}
 	}
@@ -351,7 +351,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	}
 	returned := false
 	for _, m := range snap.Economy.Mails {
-		if m.ItemID == "elixir-fury" {
+		if mailItemCount(m, "elixir-fury") > 0 {
 			returned = true
 		}
 	}

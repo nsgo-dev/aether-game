@@ -3456,7 +3456,7 @@ func (s *SocialHub) savePartyLocked(leaderKey string) {
 		s.savePendingLocked(progression.SocialPendingParty, leaderKey, nil, 0)
 		return
 	}
-	rec := progression.PartyRegistryRecord{Leader: party.Leader, Raid: party.Raid, Members: slices.Clone(party.Members)}
+	rec := progression.PartyRegistryRecord{Leader: party.Leader, Raid: party.Raid, Members: slices.Clone(party.Members), LootMode: party.LootMode}
 	s.savePendingLocked(progression.SocialPendingParty, leaderKey, rec, s.clock().Unix())
 }
 

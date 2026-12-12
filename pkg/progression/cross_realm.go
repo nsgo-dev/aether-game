@@ -169,7 +169,7 @@ var CrossRealmListings = [6]CrossRealmListingDef{
 		IsRaid:     true,
 		TargetWing: 5,
 		TargetDiff: data.DiffMythic,
-		LootMode:   PartyLootMaster,
+		LootMode:   PartyLootPersonal,
 		MinLv:      9,
 		PingMs:     29,
 		Desc:       "终极首领蚀星主宰三阶段狂暴伐木，稳定打断审判 + 速清易爆虚空珠！",
@@ -341,7 +341,7 @@ func (p *Profile) ApplyMatchedRaidSquad(bossIdx, diff uint8, isRandom bool, memb
 	d := diff % data.DifficultyCount
 	lootMode := uint8(PartyLootNeed)
 	if p.Party.Active {
-		lootMode = p.Party.LootMode % 3
+		lootMode = NormalizePartyLootMode(p.Party.LootMode)
 	}
 	prefix := "团本匹配 · "
 	if isRandom {

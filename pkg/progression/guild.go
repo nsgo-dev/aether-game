@@ -278,7 +278,7 @@ func (p *Profile) ApplyGuildRecord(g *GuildRecord, rank uint8) {
 		Funds:          g.Funds,
 		Contrib:        contrib,
 		CheckInCount:   count,
-		CheckedInToday: p.GuildCheckInDate == DailyCycleKey(time.Now()),
+		CheckedInToday: p.GuildCheckInDate == DailyCycleKey(p.Now()),
 		PerkLevels:     g.Perks,
 	}
 }
@@ -301,8 +301,8 @@ func (p *Profile) LegacyGuild() (GuildRecord, bool) {
 		XP:        p.Guild.XP,
 		Funds:     p.Guild.Funds,
 		Perks:     p.Guild.PerkLevels,
-		CreatedAt: time.Now().Unix(),
-		Members:   []GuildMember{{Name: p.Name, Rank: GuildRankLeader, JoinedAt: time.Now().Unix()}},
+		CreatedAt: p.Now().Unix(),
+		Members:   []GuildMember{{Name: p.Name, Rank: GuildRankLeader, JoinedAt: p.Now().Unix()}},
 	}, true
 }
 
@@ -323,7 +323,7 @@ func (p *Profile) GuildCheckIn() error {
 	if !p.InGuild() {
 		return fmt.Errorf("progression: not in a guild")
 	}
-	now := time.Now()
+	now := p.Now()
 	p.EnsureQuestCycles(now)
 	today := DailyCycleKey(now)
 	if p.Guild.CheckedInToday || p.GuildCheckInDate == today {

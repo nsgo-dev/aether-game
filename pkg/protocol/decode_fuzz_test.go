@@ -323,6 +323,35 @@ func fuzzSeeds() map[string][][]byte {
 			protocol.AppendInputAcks(nil, []protocol.InputAck{{PeerID: 1, Seq: 42, Speed: 6.5}, {PeerID: 9, Seq: 7, Speed: inf}}),
 			protocol.AppendInputAcks(nil, nil),
 		},
+		"FuzzDecodeServerTime": {
+			protocol.AppendServerTime(nil, 1797037350123),
+			protocol.AppendServerTime(nil, 0),
+		},
+		"FuzzDecodeMailDetails": {
+			protocol.AppendMailDetails(nil, []protocol.MailDetail{
+				{ID: 100, ExpiresAt: 1799629350, Flags: protocol.MailFlagPlayer, Extra: []protocol.MailItemView{{ItemID: "mana-potion", Count: 5}, {ItemID: "zenith-blade", Count: 1, Bound: true}}},
+				{ID: 101, ExpiresAt: 1799629351, Flags: protocol.MailFlagReturned},
+			}),
+			protocol.AppendMailDetails(nil, nil),
+		},
+		"FuzzDecodeEmotes": {
+			protocol.AppendEmotes(nil, []protocol.EmoteState{{PeerID: 1, Emote: protocol.EmoteWave, ElapsedDsc: 12}, {PeerID: 7, Emote: protocol.EmoteDance}}),
+			protocol.AppendEmotes(nil, nil),
+		},
+		"FuzzDecodeInspectRequest": {
+			protocol.AppendInspectRequest(nil, 42),
+		},
+		"FuzzDecodeInspectResult": {
+			protocol.AppendInspectResult(nil, protocol.InspectResult{PeerID: 3, Status: protocol.InspectOK, Name: "岚羽", Class: 2, Level: 30, ItemLevel: 245, Gear: [protocol.EquipSlots]protocol.InspectGear{{ItemID: "zenith-blade", Enhance: 7}, {ItemID: "knight-cuirass"}}, TalentRanks: [6]uint8{3, 2, 1}}),
+			protocol.AppendInspectResult(nil, protocol.InspectResult{PeerID: 9, Status: protocol.InspectOutOfRange}),
+		},
+		"FuzzDecodeLootRolls": {
+			protocol.AppendLootRolls(nil, protocol.LootRolls{
+				Open:    []protocol.LootRollView{{ID: 4, ItemID: "glacier-blade", Count: 1, CanNeed: true, SecondsLeft: 55}, {ID: 5, ItemID: "mana-potion", Count: 3, MyChoice: protocol.LootChoiceGreed, SecondsLeft: 10}},
+				Results: []protocol.LootRollResult{{ID: 2, ItemID: "frostweave-mantle", Count: 1, Winner: "星澜", Choice: protocol.LootChoiceNeed, Roll: 87}, {ID: 3, ItemID: "aether-shard", Count: 2, Choice: protocol.LootChoicePass}},
+			}),
+			protocol.AppendLootRolls(nil, protocol.LootRolls{}),
+		},
 		"FuzzDecodeAuctionQuery": {
 			protocol.AppendAuctionQuery(nil, protocol.AuctionQuery{Name: "风之剑", IDs: []string{"iron-sword", "aether-shard"}, Slot: "weapon", Rarity: 3, MinLevel: 10, MaxLevel: 40, Sort: protocol.AuctionSortPriceAsc, Page: 2}),
 			protocol.AppendAuctionQuery(nil, protocol.DefaultAuctionQuery()),

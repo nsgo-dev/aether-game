@@ -6,7 +6,31 @@ import "encoding/binary"
 const (
 	// ExtTagCoreLoop (ProfileUpdate) carries the local character's CoreLoopView. Payload: AppendCoreLoop.
 	ExtTagCoreLoop uint8 = ExtRangeCoreLoop + 0
+	// ExtTagServerTime (Welcome) is the server clock at the moment the Welcome was sent, in Unix milliseconds UTC, so the client can show reset timers on the server's clock. Payload: AppendServerTime.
+	ExtTagServerTime uint8 = ExtRangeCoreLoop + 1
 )
+
+// AppendServerTime appends the ExtTagServerTime payload: the server clock in Unix milliseconds as int64 little-endian.
+func AppendServerTime(buf []byte, unixMilli int64) []byte {
+	return binary.LittleEndian.AppendUint64(buf, uint64(unixMilli))
+}
+
+// DecodeServerTime parses an ExtTagServerTime payload, refusing one that is not exactly 8 bytes.
+func DecodeServerTime(p []byte) (int64, bool) {
+	if len(p) != 8 {
+		return 0, false
+	}
+	return int64(binary.LittleEndian.Uint64(p)), true
+}
+
+// WelcomeServerTime returns the server clock carried by a Welcome's ExtTagServerTime field, in Unix milliseconds; ok is false for a Welcome from an older server without it.
+func WelcomeServerTime(w Welcome) (unixMilli int64, ok bool) {
+	raw, found := ExtGet(w.Ext, ExtTagServerTime)
+	if !found {
+		return 0, false
+	}
+	return DecodeServerTime(raw)
+}
 
 // Repair sub-actions of CmdShopAction. A repair is served by a repair NPC (data/stats.yaml durability.repairNPCs) within its range.
 const (

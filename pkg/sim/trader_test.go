@@ -93,8 +93,8 @@ func heldItems(p *playerState, itemID string) int {
 		n += p.profile.Bank.Count(itemID)
 	}
 	for _, m := range append(append([]progression.MailRecord(nil), p.profile.Economy.Mails...), p.profile.Economy.MailOverflow...) {
-		if !m.Claimed && m.ItemID == itemID {
-			n += int(m.ItemCount)
+		if !m.Claimed {
+			n += mailItemCount(m, itemID)
 		}
 	}
 	return n

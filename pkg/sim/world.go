@@ -167,6 +167,12 @@ type playerState struct {
 	shard              playerShardState       // pending room move and hub difficulty choice (shards.go)
 	tut                tutorialRuntime        // progress inside the current onboarding tutorial step (tutorial.go)
 	cr                 combatRulesState       // death, crowd-control DR, respawn immunity and cast-fail state (death.go)
+
+	emote emoteState // the emote the player is playing (emotes.go)
+	// inspect is the answer to the player's latest inspect request, sent once in its next profile update (emotes.go).
+	inspect *protocol.InspectResult
+	// lootResults are the latest need/greed roll results this player took part in, newest last (loot_rolls.go).
+	lootResults []protocol.LootRollResult
 }
 
 type bossState struct {
@@ -293,6 +299,14 @@ type World struct {
 	rules           *data.CombatRules  // combat_rules.yaml: stat formulas, crowd control, reactions, death
 	vendors         []data.VendorDef   // shop.yaml vendors
 	reactionICD     map[reactionKey]uint64
+
+	// cycleResets counts the resets stepCycleRollover performed per Reset* system; affixWeek is the affix rotation week it last saw (affixWeekSet once it saw one).
+	cycleResets  map[string]int
+	affixWeek    int
+	affixWeekSet bool
+	// lootRolls are the open need/greed rolls of party loot (loot_rolls.go), oldest first.
+	lootRolls      []*lootRoll
+	nextLootRollID uint32
 }
 
 // NewWorld constructs an authoritative dungeon encounter for roomID.
@@ -739,6 +753,8 @@ func (w *World) Step() {
 	w.stepSocial()
 	w.stepPeerTrades()
 	w.stepDungeonQueue()
+	w.stepEmotes()
+	w.stepLootRolls()
 
 	dt := float32(1.0 / float64(w.tickRate))
 	peerIDs := w.sortedPeerIDs()
@@ -3155,6 +3171,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 	w.appendTelegraphExt(dst)
 	w.appendWingStageExt(dst)
 	w.appendInputAckExt(dst)
+	w.appendEmoteExt(dst)
 }
 
 // appendInputAckExt acknowledges, for every human player that has sent input, the newest input sequence this tick applied and the speed it moves at (protocol.ExtTagInputAck), so its client can reconcile its predicted position.

@@ -580,7 +580,7 @@ func (p *Profile) BuildProfessionView() *protocol.ProfessionView {
 		TotalGathered: p.Professions.TotalGathered,
 		TotalCrafted:  p.Professions.TotalCrafted,
 		// Business rule: the panel greys out the refresh button once today's single use is spent.
-		GatherResetUsed: !p.GatherResetAvailable(time.Now()),
+		GatherResetUsed: !p.GatherResetAvailable(p.Now()),
 	}
 	// ProfessionView's fixed arrays carry the first six professions; ProfessionSkills sends all of them in protocol.ExtTagProfessions.
 	copy(v.Levels[:], p.Professions.Levels[:data.ProfessionViewSlots])

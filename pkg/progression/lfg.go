@@ -196,7 +196,7 @@ func (p *Profile) ApplyMatchedSquad(wing, diff uint8, isRandom bool, members []P
 	d := diff % 4
 	lootMode := uint8(PartyLootNeed)
 	if p.Party.Active {
-		lootMode = p.Party.LootMode % 3
+		lootMode = NormalizePartyLootMode(p.Party.LootMode)
 	}
 	prefix := "跨服匹配 · "
 	if isRandom {
