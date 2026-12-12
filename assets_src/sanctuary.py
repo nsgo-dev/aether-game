@@ -121,6 +121,26 @@ def house(inn):
         for s in SIDES:
             block((a * s, y, 0), (0.13, 0.13, d * 2 + 0.81), BRONZE)
     block((0, h + 2.12, 0), (2 * (w - 1.63), 0.27, d * 2 + 0.92), GOLD)
+    # Projecting gables shield the ends of the shingle courses.
+    for s in SIDES:
+        z = s * (d + 0.414)
+        loft(
+            [
+                [(-a, y, z - 0.064), (-a, y, z + 0.064), (a, y, z + 0.064), (a, y, z - 0.064)]
+                for a, y in [(w + 0.396, h - 0.12), (w - 1.71, h + 2.13)]
+            ],
+            MARBLE,
+        )
+        block((0, h - 0.075, z), (w * 2 + 0.88, 0.205, 0.25), BARK)
+        for t in SIDES:
+            shaft((t * (w + 0.373), h - 0.115, z + s * 0.072), (t * (w - 1.705), h + 2.14, z + s * 0.072), 0.143, 0.124, BRONZE, 6)
+            block((t * 0.92, h + 0.67, z + s * 0.08), (0.121, 1.52, 0.118), BARK)
+        shaft((0, h + 0.929, z), (0, h + 0.929, z + 0.172 * s), 0.607, 0.565, TEAL if not inn else RUBY, 12)
+        hoop((0, h + 0.929, z + 0.182 * s), FRONT, 0.528, 0.054, GOLD, 16)
+        gilded((0, h + 0.929, z + 0.21 * s), 0.331, LIGHT)
+    for step in range(4):
+        block((0, -0.105 - step * 0.195, d + 0.39 + step * 0.28), (1.88 + 0.234 * step, 0.248, 0.66), SAND if step % 2 else STONE)
+    block((0, -0.39, 0), (2 * w, 0.856, d * 2), SLATE)
     block((-w * 0.48, h + 1.5, -0.89), (0.65, 2.27, 0.74), STONE)
     block((-w * 0.48, h + 2.66, -0.89), (0.84, 0.32, 0.88), BRONZE)
     if inn:
@@ -263,6 +283,21 @@ def crown(c, r, colors, start):
             1.04,
             0.09,
         )
+
+        # Tapered leaf sprays break up the rounded crown at grazing angles.
+        for j in (0, 1):
+            theta = a + (j - 0.5) * 1.06
+            span = r * (b + 0.213)
+            bx, bz = x + dc * cos(a), z + dc * sin(a)
+            blade(
+                (bx + span * 0.45 * cos(theta), yy + r * 0.18, bz + span * 0.45 * sin(theta)),
+                (bx + span * cos(theta), yy + r * (0.38 if j == 1 else -0.11), bz + span * sin(theta)),
+                r * 0.154,
+                colors[(i + j + 2) % len(colors)],
+                UP,
+                r * 0.054,
+                0.45,
+            )
 
 
 def grove():

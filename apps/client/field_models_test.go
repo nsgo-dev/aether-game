@@ -146,3 +146,43 @@ func TestSanctuaryModels(t *testing.T) {
 		}
 	}
 }
+
+func TestHouseAtlasCoverage(t *testing.T) {
+	layer := func(y float32) int {
+		if y < .5 {
+			return 0
+		}
+		if y < .875 {
+			return 1
+		}
+		return 2
+	}
+	for _, name := range []string{"world_cottage.glb", "world_tavern.glb"} {
+		raw, err := embeddedWorldFS.ReadFile("assets/models/world/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := gltf.Load(raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = houseAtlas(doc, name == "world_tavern.glb"); err != nil {
+			t.Fatal(err)
+		}
+		m := doc.Meshes[0].Primitives[0]
+		var used [3]bool
+		for i, index := range m.Indices {
+			uv := m.TexCoords0[index]
+			if !(uv.X >= 0 && uv.Y >= 0 && uv.X <= 1 && uv.Y <= 1) {
+				t.Fatalf("%s: out of bounds UV %v", name, uv)
+			}
+			if layer(uv.Y) != layer(m.TexCoords0[m.Indices[i-i%3]].Y) {
+				t.Fatalf("%s: triangle %d spans atlas regions", name, i/3)
+			}
+			used[layer(uv.Y)] = true
+		}
+		if !used[0] || !used[1] || !used[2] {
+			t.Fatalf("%s: missing roof, wood or palette material: %v", name, used)
+		}
+	}
+}

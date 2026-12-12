@@ -1175,7 +1175,7 @@ func (r *toonRenderer) setupAeloriaAssets(
 		return err
 	}
 	if r.matCloudWhite, err = makeEnv("ae.cloud", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{1.35, 1.48, 1.74, 0.85}, ShadowColor: [3]float32{0.84, 0.9, 1.0}, Emissive: 0.97, FogStrength: 0.25,
+		BaseColor: [4]float32{1.04, 1.08, 1.16, 0.72}, ShadowColor: [3]float32{0.62, 0.74, 0.98}, Emissive: 0.16, RimColor: [3]float32{0.62, 0.73, 0.96}, RimPower: 2.2, FogStrength: 0.65,
 	}); err != nil {
 		return err
 	}
@@ -1200,7 +1200,7 @@ func (r *toonRenderer) setupAeloriaAssets(
 		return err
 	}
 	if r.matWaterfall, err = makeEnv("ae.waterfall", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{0.82, 0.96, 1.0, 0.78}, ShadowColor: [3]float32{0.56, 0.82, 0.96}, Emissive: 0.55, FogStrength: 0.40,
+		BaseColor: [4]float32{0.42, 0.91, 1.0, 0.70}, ShadowColor: [3]float32{0.35, 0.65, 0.96}, Emissive: 0.22, RimColor: [3]float32{0.62, 0.87, 1.0}, RimPower: 2.8, FogStrength: 0.46,
 	}); err != nil {
 		return err
 	}
