@@ -336,12 +336,12 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		{fileName: "item_astral_greatsword.jpg", glowRGB: glowLegend, yaw: 0.28, pitch: 0.06, tiltZ: -0.68, zoomMul: 1.08, parts: loadRawWeapon("astral", [3]float32{1, 1, 1})},
 
 		// 6 Chest Armor / Dresses (matching exact 3D outfit_*.glb + palette tiers in wardrobe_catalog.go!)
-		{fileName: "item_starter_cuirass.jpg", glowRGB: glowUncommon, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[0])},  // 晨曦圣殿 (outfit_royal)
-		{fileName: "item_knight_cuirass.jpg", glowRGB: glowRare, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[1])},       // 绯红骑士 (outfit_royal crimson)
-		{fileName: "item_starweave_robe.jpg", glowRGB: glowEpic, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[4])},       // 星落礼服 (outfit_starfall)
-		{fileName: "item_frostweave_mantle.jpg", glowRGB: glowFrost, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[5])},   // 霜雪圣使 (outfit_tide ice-blue)
+		{fileName: "item_starter_cuirass.jpg", glowRGB: glowUncommon, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[0])}, // 晨曦圣殿 (outfit_royal)
+		{fileName: "item_knight_cuirass.jpg", glowRGB: glowRare, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[1])},      // 绯红骑士 (outfit_royal crimson)
+		{fileName: "item_starweave_robe.jpg", glowRGB: glowEpic, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[4])},      // 星落礼服 (outfit_starfall)
+		{fileName: "item_frostweave_mantle.jpg", glowRGB: glowFrost, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[5])}, // 霜雪圣使 (outfit_tide ice-blue)
 		{fileName: "item_aether_aegis_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[2])}, // 潮汐礼装 (outfit_tide azure)
-		{fileName: "item_astral_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[6])},       // 曜金王庭 (outfit_royal gold)
+		{fileName: "item_astral_plate.jpg", glowRGB: glowLegend, yaw: 0.20, pitch: 0.06, zoomMul: 1.06, parts: loadOutfitGarment(aeloriaOutfits[6])},      // 曜金王庭 (outfit_royal gold)
 
 		// 3 Offhand Shields & Grimoire (matching exact 3D offhand_*.glb models!)
 		{fileName: "gear_offhand.jpg", glowRGB: glowRare, yaw: 0.30, pitch: 0.08, zoomMul: 1.06, parts: loadRawOffhand("round")},

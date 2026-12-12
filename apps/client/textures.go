@@ -171,25 +171,28 @@ func mixRGB(a, b [3]float64, t float64) [3]float64 {
 	}
 }
 
-// texTreeBark paints warm smooth chestnut bark.
+// Bend the grain with periodic noise so bark wraps around the trunk without a seam.
 func texTreeBark() *image.NRGBA {
 	const size = 128
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	dark := [3]float64{0.38, 0.26, 0.19}
-	light := [3]float64{0.56, 0.40, 0.29}
+	dark := [3]float64{0.25, 0.12, 0.15}
+	light := [3]float64{0.71, 0.43, 0.24}
 	for y := range size {
 		v := float64(y) / float64(size)
 		for x := range size {
 			u := float64(x) / float64(size)
-			ridge := smoothNoise2D(u*2.0, v*0.4, 10, 1009)
-			col := mixRGB(dark, light, ridge)
+			warp := smoothNoise2D(u, v, 4, 1009) - .5
+			grain := math.Sin(2 * math.Pi * (u*13 + warp*.8))
+			strips := smoothNoise2D(u*4+warp*.14, v, 5, 1013)
+			tone := .18 + strips*.65 + grain*.12 - .22*smoothstep64(.83, 1, grain)
+			col := mixRGB(dark, light, tone)
 			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
 		}
 	}
 	return img
 }
 
-// texFoliage paints luminous painterly Genshin leaf canopy clusters.
+// Stagger the highlights along the sunlit edges of the leaf clusters.
 func texFoliage(shadowCol, midCol, hiCol [3]float64) *image.NRGBA {
 	const size = 256
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
@@ -199,7 +202,9 @@ func texFoliage(shadowCol, midCol, hiCol [3]float64) *image.NRGBA {
 			u := float64(x) / float64(size)
 			cluster := fbm2D(u, v, 6, 3, 1103)
 			leaf := smoothNoise2D(u, v, 20, 1117)
-			h := cluster*0.65 + leaf*0.35
+			edge := leaf - smoothNoise2D(u+.008, v+.014, 20, 1117)
+			h := .68*cluster + .32*leaf + edge*.42
+			h += .08 * smoothstep64(.54, .60, h)
 			col := mixRGB(shadowCol, midCol, smoothstep64(0.28, 0.56, h))
 			col = mixRGB(col, hiCol, smoothstep64(0.56, 0.82, h))
 			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
@@ -277,18 +282,19 @@ func texTelegraphRing(outerCol, innerCol [3]float64, stack bool) *image.NRGBA {
 	return img
 }
 
-// texSoftShadow paints a smooth feathered transparent contact shadow disc.
+// Combine a tight contact core with a wider cool penumbra, sampled at texel centres.
 func texSoftShadow() *image.NRGBA {
 	const size = 128
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	for y := range size {
-		ny := (float64(y)/float64(size))*2 - 1
+		ny := (float64(y)+.5)*2/size - 1
 		for x := range size {
-			nx := (float64(x)/float64(size))*2 - 1
-			r := math.Hypot(nx, ny)
-			falloff := clamp01(1.0 - r*r)
-			alpha := falloff * falloff * 0.34
-			img.SetNRGBA(x, y, rgba8(0.16, 0.20, 0.34, alpha))
+			nx := (float64(x)+.5)*2/size - 1
+			r2 := nx*nx + ny*ny
+			contact := 1 - smoothstep64(0, .16, r2)
+			skirt := clamp01(1 - r2)
+			alpha := .20*contact + .27*skirt*skirt
+			img.SetNRGBA(x, y, rgba8(0.12, 0.13, 0.30, alpha))
 		}
 	}
 	return img
