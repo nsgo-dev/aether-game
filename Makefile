@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models build-field build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -8,23 +8,28 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 # The gear_* parts are not shipped on their own: hero_accessories.assembly.yaml assembles them, skinned to the hero rig, into hero_accessories.glb.
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
-build-models: build-wardrobe
-	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_colossus.glb assets_src/boss_colossus.sculpt.yaml
-	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_frost.glb assets_src/boss_frost.sculpt.yaml
-	kiln sculpt -center -ground -smooth 3 -target-tris 1800 -unwrap-uv -o apps/client/assets/models/boss_astral.glb assets_src/boss_astral.sculpt.yaml
-	kiln sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
-	kiln sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
-	kiln sculpt -center -smooth 3 -target-tris 1000 -unwrap-uv -o apps/client/assets/models/glider.glb assets_src/glider.sculpt.yaml
+KILN ?= kiln
+WARDROBE_KILN ?= $(KILN)
+FIELD_OUT := apps/client/assets/models/field
+
+build-models: build-wardrobe build-field
+	$(KILN) sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
+	$(KILN) sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
+
+build-field:
+	KILN="$(KILN)" python3 assets_src/field.py
+	$(KILN) sculpt -smooth 2 -target-tris 480 -unwrap-uv -o $(FIELD_OUT)/cloud.glb assets_src/cloud.sculpt.yaml
+	$(KILN) sculpt -target-tris 620 -unwrap-uv -o $(FIELD_OUT)/ridge.glb assets_src/ridge.sculpt.yaml
 
 # Wardrobe weapons, offhands and the hero accessories, with the flags apps/client/assets/models/wardrobe/PROVENANCE.md records.
 build-wardrobe: $(GEAR_CAD)
 	mkdir -p $(WARDROBE_OUT) $(MODEL_TMP)
-	kiln assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
-	kiln mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
+	$(WARDROBE_KILN) assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
+	$(WARDROBE_KILN) mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
 	for f in $(WEAPON_CAD); do \
 		n=$$(basename $$f .cad.yaml); \
-		kiln cad -unwrap-uv -o $(MODEL_TMP)/$$n.glb $$f && \
-		kiln mesh -subdivide 1 -smooth 1 -o $(WARDROBE_OUT)/$$n.glb $(MODEL_TMP)/$$n.glb || exit 1; \
+		$(WARDROBE_KILN) cad -unwrap-uv -o $(MODEL_TMP)/$$n.glb $$f && \
+		$(WARDROBE_KILN) mesh -subdivide 1 -smooth 1 -o $(WARDROBE_OUT)/$$n.glb $(MODEL_TMP)/$$n.glb || exit 1; \
 	done
 
 # The Go packers under assets_src normalize third-party source models; they read files that are not in the repository, so each target takes IN=<source file> (and OUT where the destination varies). PACK_FLAGS passes extra packer flags.

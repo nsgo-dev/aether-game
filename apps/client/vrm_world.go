@@ -1175,7 +1175,7 @@ func (r *toonRenderer) setupAeloriaAssets(
 		return err
 	}
 	if r.matCloudWhite, err = makeEnv("ae.cloud", toonchar.EnvMaterialDesc{
-		BaseColor: [4]float32{1.0, 1.0, 1.0, 0.94}, ShadowColor: [3]float32{0.93, 0.96, 1.0}, Emissive: 0.72, FogStrength: 0.25,
+		BaseColor: [4]float32{1.35, 1.48, 1.74, 0.85}, ShadowColor: [3]float32{0.84, 0.9, 1.0}, Emissive: 0.97, FogStrength: 0.25,
 	}); err != nil {
 		return err
 	}

@@ -212,12 +212,9 @@ layers:
             scaleX: 21.84
             scaleY: 14.5
             scaleZ: 21.84
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_sky_citadel_meadow
             "y": 0.08
             scaleX: 12.48
@@ -295,13 +292,12 @@ layers:
             scaleX: 1.5
             scaleY: 32
             scaleZ: 0.9
-            mesh: box
+            model: assets/models/field/cascade.glb
             castShadow: "off"
             tint: '#d1f5ff'
             properties:
               blend: alpha
               mat: waterfall
-              prim: box
               waterfallToSeaY: -4.0
           - id: island_sky_citadel_mist
             x: 8.64
@@ -334,12 +330,9 @@ layers:
             scaleX: 11.284
             scaleY: 12
             scaleZ: 11.284
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_windrise_meadow
             "y": 0.08
             scaleX: 6.448
@@ -406,12 +399,9 @@ layers:
             scaleX: 8.736
             scaleY: 9.5
             scaleZ: 8.736
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_silverleaf_meadow
             "y": 0.08
             scaleX: 4.992
@@ -478,12 +468,9 @@ layers:
             scaleX: 10.01
             scaleY: 10.5
             scaleZ: 10.01
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_amber_meadow
             "y": 0.08
             scaleX: 5.72
@@ -540,13 +527,12 @@ layers:
             scaleX: 1.5
             scaleY: 22
             scaleZ: 0.9
-            mesh: box
+            model: assets/models/field/cascade.glb
             castShadow: "off"
             tint: '#d1f5ff'
             properties:
               blend: alpha
               mat: waterfall
-              prim: box
               waterfallToSeaY: -4.0
           - id: island_amber_mist
             x: 3.96
@@ -579,12 +565,9 @@ layers:
             scaleX: 13.65
             scaleY: 14
             scaleZ: 13.65
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_thunder_meadow
             "y": 0.08
             scaleX: 7.8
@@ -651,12 +634,9 @@ layers:
             scaleX: 11.83
             scaleY: 12.5
             scaleZ: 11.83
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_starfall_meadow
             "y": 0.08
             scaleX: 6.76
@@ -713,7 +693,7 @@ layers:
         scaleX: 13.775
         scaleY: 7.41
         scaleZ: 8.74
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -723,7 +703,6 @@ layers:
           driftPhase: -1.899999976158142
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_1
         x: -28
         "y": 14
@@ -731,7 +710,7 @@ layers:
         scaleX: 17.4
         scaleY: 9.36
         scaleZ: 11.04
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -741,7 +720,6 @@ layers:
           driftPhase: -1.399999976158142
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_2
         x: -18
         "y": 11
@@ -749,7 +727,7 @@ layers:
         scaleX: 12.325
         scaleY: 6.63
         scaleZ: 7.82
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -759,7 +737,6 @@ layers:
           driftPhase: -0.8999999761581421
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_3
         x: 14
         "y": 15
@@ -767,7 +744,7 @@ layers:
         scaleX: 16.675
         scaleY: 8.97
         scaleZ: 10.58
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -777,7 +754,6 @@ layers:
           driftPhase: 0.699999988079071
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_4
         x: 25
         "y": 17
@@ -785,7 +761,7 @@ layers:
         scaleX: 20.3
         scaleY: 10.92
         scaleZ: 12.88
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -795,7 +771,6 @@ layers:
           driftPhase: 1.25
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_5
         x: 36
         "y": 13
@@ -803,7 +778,7 @@ layers:
         scaleX: 14.21
         scaleY: 7.644
         scaleZ: 9.016
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -813,7 +788,6 @@ layers:
           driftPhase: 1.7999999523162842
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_6
         x: 58
         "y": 14
@@ -821,7 +795,7 @@ layers:
         scaleX: 15.95
         scaleY: 8.58
         scaleZ: 10.12
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -831,7 +805,6 @@ layers:
           driftPhase: 2.9000000953674316
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_7
         x: -62
         "y": 13
@@ -839,7 +812,7 @@ layers:
         scaleX: 15.225
         scaleY: 8.19
         scaleZ: 9.66
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -849,14 +822,13 @@ layers:
           driftPhase: -3.0999999046325684
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_8
         "y": 12
         posZ: -108
         scaleX: 21.75
         scaleY: 11.7
         scaleZ: 13.8
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -866,4 +838,3 @@ layers:
           driftPhase: 0.0
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere

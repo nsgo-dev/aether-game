@@ -5,7 +5,6 @@ import (
 	"image"
 	"log"
 	"math"
-	"slices"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -207,29 +206,26 @@ type toonRenderer struct {
 	matAltarFloor  *toonchar.EnvMaterial
 	matWaterfall   *toonchar.EnvMaterial
 
-	boxMesh         *render3d.GPUMesh
 	discMesh        *render3d.GPUMesh
 	vDiscMesh       *render3d.GPUMesh
 	mountainMesh    *render3d.GPUMesh
-	lanternMesh     *render3d.GPUMesh
 	terrainChunks   []terrainChunk
 	terrainChunkSet map[*render3d.GPUMesh]struct{}
 	terrain         *world3d.Heightmap
 	sphereMesh      *render3d.GPUMesh
 
-	// Sculpted foliage, prop, Kiln GLB, Boss & VFX meshes.
-	thinRingMesh  *render3d.GPUMesh
-	crystalMesh   *render3d.GPUMesh
-	trunkMesh     *render3d.GPUMesh
-	canopyMesh    *render3d.GPUMesh
-	fountainMesh  *render3d.GPUMesh
-	gliderMesh    *render3d.GPUMesh
-	grassTuftMesh *render3d.GPUMesh
-	coneMesh      *render3d.GPUMesh
-	bossArmorMesh *render3d.GPUMesh
-	slashMesh     *render3d.GPUMesh
+	field    map[string]*worldPropGPU
+	scenery  map[string]*render3d.GPUMesh
+	beamMesh *render3d.GPUMesh
 
-	// Kiln-sculpted boss models (assets_src/boss_*.sculpt.yaml); nil when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the procedural colossus (world boss).
+	// Sculpted foliage, prop, Kiln GLB, Boss & VFX meshes.
+	thinRingMesh *render3d.GPUMesh
+	crystalMesh  *render3d.GPUMesh
+	trunkMesh    *render3d.GPUMesh
+	canopyMesh   *render3d.GPUMesh
+	slashMesh    *render3d.GPUMesh
+
+	// Kiln boss palettes share geometry between encounters.
 	kilnBosses [kilnBossCount]kilnBossGPU
 
 	// CC0 textured world architecture, nature & Genshin-style anime slimes.
@@ -484,9 +480,6 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		return uploadMesh(label, m)
 	}
 
-	if r.boxMesh, err = uploadMesh("aether.box", unitCubeMesh()); err != nil {
-		return err
-	}
 	if r.sphereMesh, err = uploadMesh("aether.sphere", unitSphereMesh(14, 20)); err != nil {
 		return err
 	}
@@ -499,50 +492,31 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if r.thinRingMesh, err = uploadMesh("aether.ring", torusMesh(1.0, 0.032, 32, 8)); err != nil {
 		return err
 	}
-	if r.crystalMesh, err = uploadMesh("aether.crystal", crystalObeliskMesh()); err != nil {
+	if r.crystalMesh, err = uploadGLB("aether.crystal", "field/prism.glb"); err != nil {
 		return err
 	}
-	if r.trunkMesh, err = uploadMesh("aether.trunk", sculptedTreeTrunkMesh()); err != nil {
+	if r.beamMesh, err = uploadGLB("aether.beam", "field/beam.glb"); err != nil {
+		return err
+	}
+	r.scenery = make(map[string]*render3d.GPUMesh, len(fieldScenery))
+	for _, name := range fieldScenery {
+		mesh, err := uploadGLB("aether.field."+name, "field/"+name+".glb")
+		if err != nil {
+			return err
+		}
+		r.scenery[fieldPath+name+".glb"] = mesh
+	}
+	if r.trunkMesh, err = uploadGLB("aether.trunk", "field/bough.glb"); err != nil {
 		return err
 	}
 	if r.canopyMesh, err = uploadGLB("aether.canopy.glb", "tree_canopy.glb"); err != nil {
 		return err
 	}
-	if r.fountainMesh, err = uploadMesh("aether.fountain", fountainMesh()); err != nil {
-		return err
-	}
-	if r.gliderMesh, err = uploadGLB("aether.glider.glb", "glider.glb"); err != nil {
-		return err
-	}
-	if r.grassTuftMesh, err = uploadMesh("aether.tuft", grassTuftMesh()); err != nil {
-		return err
-	}
-	if r.coneMesh, err = uploadMesh("aether.cone", frustumMesh(0.55, 0.02, 1.0, 12, 1)); err != nil {
-		return err
-	}
-	if r.bossArmorMesh, err = uploadMesh("aether.boss.armor", bossColossusMesh()); err != nil {
-		return err
-	}
-	for i, kb := range kilnBossModels {
-		if j := slices.IndexFunc(kilnBossModels[:i], func(o kilnBossModel) bool { return o.file == kb.file }); j >= 0 {
-			// A recolored variant shares the mesh of the model it reuses.
-			r.kilnBosses[i].mesh = r.kilnBosses[j].mesh
-			continue
-		}
-		gm, gerr := uploadGLB("aether.boss.kiln."+kb.file, kb.file)
-		if gerr != nil {
-			log.Printf("aether: boss model %s: %v (using the fallback model)", kb.file, gerr)
-			continue
-		}
-		r.kilnBosses[i].mesh = gm
-	}
+
 	if r.slashMesh, err = uploadMesh("aether.slash", slashCrescentMesh()); err != nil {
 		return err
 	}
-	if r.mountainMesh, err = uploadMesh("aether.peak", mountainPeakMesh()); err != nil {
-		return err
-	}
-	if r.lanternMesh, err = uploadMesh("aether.lantern", lanternPostMesh()); err != nil {
+	if r.mountainMesh, err = uploadGLB("aether.peak", "field/ridge.glb"); err != nil {
 		return err
 	}
 
@@ -839,12 +813,52 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}); err != nil {
 		return err
 	}
-	for i, kb := range kilnBossModels {
-		if r.kilnBosses[i].mesh == nil {
-			continue
+	// Upload one mesh and one palette per asset, sharing both across boss variants.
+	uploadPalette := func(file string) (*render3d.GPUMesh, *render3d.GPUTexture, error) {
+		mesh, img, err := paletteModel(file)
+		if err != nil {
+			return nil, nil, err
 		}
+		gm, err := uploadMesh(file, mesh)
+		if err != nil {
+			return nil, nil, err
+		}
+		tex, err := uploadSRGB(file+".palette", img)
+		return gm, tex, err
+	}
+	r.field = make(map[string]*worldPropGPU, len(fieldProps))
+	for _, name := range fieldProps {
+		file := fieldFile(name)
+		gm, tex, err := uploadPalette(file)
+		if err != nil {
+			return err
+		}
+		mat, err := makeEnv(file, toonchar.EnvMaterialDesc{
+			BaseTexture: tex, BaseColor: [4]float32{1.16, 1.16, 1.16, 1}, ShadowColor: [3]float32{.64, .69, .81},
+			RimColor: [3]float32{.42, .51, .7}, RimPower: 3, SpecStrength: .18, FogStrength: .72,
+		})
+		if err != nil {
+			return err
+		}
+		r.field[name] = &worldPropGPU{parts: []worldPropPart{{mesh: gm, mat: mat}}}
+	}
+	type bossAsset struct {
+		mesh *render3d.GPUMesh
+		tex  *render3d.GPUTexture
+	}
+	loaded := make(map[string]bossAsset)
+	for i, kb := range kilnBossModels {
+		asset, ok := loaded[kb.file]
+		if !ok {
+			asset.mesh, asset.tex, err = uploadPalette(kb.file)
+			if err != nil {
+				return err
+			}
+			loaded[kb.file] = asset
+		}
+		r.kilnBosses[i].mesh = asset.mesh
 		if r.kilnBosses[i].mat, err = makeEnv(fmt.Sprintf("env.boss.kiln.%d.%s", i, kb.file), toonchar.EnvMaterialDesc{
-			BaseColor: kb.base, ShadowColor: kb.shadow, SpecStrength: 0.5, RimColor: kb.rim, RimPower: 2.2, FogStrength: 0.6,
+			BaseTexture: asset.tex, BaseColor: kb.base, ShadowColor: kb.shadow, SpecStrength: .27, RimColor: kb.rim, RimPower: 2.2, FogStrength: .6,
 		}); err != nil {
 			return err
 		}
@@ -903,7 +917,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err := r.setupAeloriaAssets(cx, dev, defaults, envPipe, envRampTex, animeRampTex, uploadSRGB, makeCharMat); err != nil {
 		return err
 	}
-	r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex, cpuMeshes)
+	if err := r.setupWorldProps(cx, dev, envPipe, defaults, envRampTex, cpuMeshes); err != nil {
+		return err
+	}
 	r.setupMountModels(cx, dev, charPipe, defaults, animeRampTex)
 	r.setupPetModels(cx, envPipe, defaults, envRampTex)
 	if err := r.buildStaticProps(); err != nil {
@@ -1653,15 +1669,12 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				if unlocked {
 					orbMat = r.matCrystal
 				}
-				colScaleY := float32(0.55)
-				orbH := float32(3.15)
+				base, orbH := "waypoint", float32(3.15)
 				if wp.IsStatue {
-					colScaleY = 0.92
-					orbH = 4.95
+					base, orbH = "keeper", 4.95
 				}
-				colXf := math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: colScaleY, Z: 0.56}))
 				r.addSoftShadow(wp.X, wy, wp.Z, 1.25)
-				r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, colXf, true)
+				r.drawField(base, trsYMat4(wp.X, wy, wp.Z, 0, 1, 1, 1))
 				r.envDraws = append(r.envDraws,
 					toonchar.EnvDraw{
 						Mesh:      r.crystalMesh,
@@ -1699,19 +1712,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				if !frustum.intersectsSphere(oc.X, oy, oc.Z, 1.5) {
 					continue
 				}
-				r.envDraws = append(r.envDraws,
-					toonchar.EnvDraw{
-						Mesh:      r.crystalMesh,
-						Material:  r.matHealFX,
-						Transform: trsYMat4(oc.X, oy, oc.Z, elapsedSec*2.2, 0.42, 0.56, 0.42),
-						Blend:     toonchar.EnvAdditive,
-					},
-					toonchar.EnvDraw{
-						Mesh:      r.thinRingMesh,
-						Material:  r.matCrystal,
-						Transform: trsYMat4(oc.X, oy, oc.Z, elapsedSec*1.4, 0.82, 0.82, 1),
-						Blend:     toonchar.EnvAdditive,
-					},
+				r.drawField("windseed", trsYMat4(oc.X, oy, oc.Z, elapsedSec*2.2, 1, 1, 1))
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+					Mesh:      r.thinRingMesh,
+					Material:  r.matCrystal,
+					Transform: trsYMat4(oc.X, oy, oc.Z, elapsedSec*1.4, 0.82, 0.82, 1),
+					Blend:     toonchar.EnvAdditive,
+				},
 				)
 			}
 
@@ -1758,9 +1765,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					r.envDraws = append(r.envDraws,
 						// Towering translucent sky beacon visible across Windrise Plains.
 						toonchar.EnvDraw{
-							Mesh:      r.trunkMesh,
+							Mesh:      r.beamMesh,
 							Material:  coreMat,
-							Transform: translateScaleMat4(we.X, wy+12.0, we.Z, 0.45, 24.0, 0.45),
+							Transform: translateScaleMat4(we.X, wy, we.Z, 0.45, 24.0, 0.45),
 							Blend:     toonchar.EnvAdditive,
 						},
 						// Rotating inner sacred ritual ring & outer perimeter ring.
@@ -1803,106 +1810,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				harvested := r.gatherMask&(1<<uint(i)) != 0
 				bob := 0.10 * float32(math.Sin(float64(elapsedSec*2.6+float32(i)*0.9)))
 				r.addSoftShadow(gn.X, gy, gn.Z, 0.78)
-				if harvested {
-					// Dimmed regenerating node stump / ripple.
-					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-						Mesh:      r.sphereMesh,
-						Material:  r.matStone,
-						Transform: translateScaleMat4(gn.X, gy+0.14, gn.Z, 0.42, 0.18, 0.42),
-						Blend:     toonchar.EnvOpaque,
-					})
-					continue
-				}
-				switch gn.Kind {
-				case world.GatherOre:
-					// Stariron Ore Vein: basalt rock base + twin glowing ore crystals + amber ring.
-					r.envDraws = append(r.envDraws,
-						toonchar.EnvDraw{
-							Mesh:      r.sphereMesh,
-							Material:  r.matIslandRock,
-							Transform: translateScaleMat4(gn.X, gy+0.30, gn.Z, 0.72, 0.42, 0.65),
-							Blend:     toonchar.EnvOpaque,
-						},
-						toonchar.EnvDraw{
-							Mesh:      r.crystalMesh,
-							Material:  r.matPortalAzure,
-							Transform: math3d.Translate(math3d.Vec3{X: gn.X + 0.18, Y: gy + 0.62, Z: gn.Z - 0.08}).Mul(math3d.RotateZ(-0.28)).Mul(math3d.RotateY(float32(i) * 0.7)).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.52, Z: 0.24})),
-							Blend:     toonchar.EnvOpaque,
-						},
-						toonchar.EnvDraw{
-							Mesh:      r.crystalMesh,
-							Material:  r.matGoldFX,
-							Transform: math3d.Translate(math3d.Vec3{X: gn.X - 0.20, Y: gy + 0.56, Z: gn.Z + 0.14}).Mul(math3d.RotateZ(0.32)).Mul(math3d.Scale(math3d.Vec3{X: 0.20, Y: 0.44, Z: 0.20})),
-							Blend:     toonchar.EnvAdditive,
-						},
-						toonchar.EnvDraw{
-							Mesh:      r.thinRingMesh,
-							Material:  r.matBossGold,
-							Transform: groundRingMat4(gn.X, gy+0.12, gn.Z, 0.85, elapsedSec*1.1),
-							Blend:     toonchar.EnvAdditive,
-						},
-					)
-				case world.GatherHerb:
-					// Sunleaf Herb Patch: lush bush + luminous dawn flower crystals + emerald ring.
-					bushXf := trsYMat4(gn.X, gy, gn.Z, float32(i)*1.1, 0.62, 0.62, 0.62)
-					r.envDraws = appendWorldPropDraws(r.envDraws, r.propBush, bushXf, false)
-					r.envDraws = append(r.envDraws,
-						toonchar.EnvDraw{
-							Mesh:      r.crystalMesh,
-							Material:  r.matHealFX,
-							Transform: trsYMat4(gn.X, gy+0.88+bob, gn.Z, elapsedSec*1.8, 0.22, 0.34, 0.22),
-							Blend:     toonchar.EnvAdditive,
-						},
-						toonchar.EnvDraw{
-							Mesh:      r.thinRingMesh,
-							Material:  r.matHealFX,
-							Transform: groundRingMat4(gn.X, gy+0.12, gn.Z, 0.82, -elapsedSec*1.2),
-							Blend:     toonchar.EnvAdditive,
-						},
-					)
-				case world.GatherFish:
-					// Glacial Silverfish Spot: shimmering azure water rings + orbiting silver fish flash.
-					fs, fc := math.Sincos(float64(elapsedSec*2.4 + float32(i)))
-					leapX := gn.X + 0.38*float32(fc)
-					leapZ := gn.Z + 0.38*float32(fs)
-					leapY := gy + 0.32 + float32(math.Abs(math.Sin(float64(elapsedSec*3.1+float32(i)))))*0.42
-					r.envDraws = append(r.envDraws,
-						toonchar.EnvDraw{
-							Mesh:      r.thinRingMesh,
-							Material:  r.matPortalAzure,
-							Transform: groundRingMat4(gn.X, gy+0.14, gn.Z, 0.96, elapsedSec*1.5),
-							Blend:     toonchar.EnvAdditive,
-						},
-						toonchar.EnvDraw{
-							Mesh:      r.crystalMesh,
-							Material:  r.matCrystal,
-							Transform: math3d.Translate(math3d.Vec3{X: leapX, Y: leapY, Z: leapZ}).Mul(math3d.RotateY(-elapsedSec * 2.4)).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 0.14, Y: 0.38, Z: 0.10})),
-							Blend:     toonchar.EnvAdditive,
-						},
-					)
-				default:
-					// Starlight Essence / Arcane Clockwork Ruins: hovering spire + orbiting rune ring.
-					spireMat := r.matArcaneFX
-					if gn.ItemID == "arcane-gear" {
-						spireMat = r.matGoldFX
-					} else if gn.ItemID == "wild-meat" {
-						spireMat = r.matBossCast
-					}
-					r.envDraws = append(r.envDraws,
-						toonchar.EnvDraw{
-							Mesh:      r.crystalMesh,
-							Material:  spireMat,
-							Transform: trsYMat4(gn.X, gy+0.85+bob, gn.Z, elapsedSec*2.0, 0.28, 0.56, 0.28),
-							Blend:     toonchar.EnvAdditive,
-						},
-						toonchar.EnvDraw{
-							Mesh:      r.thinRingMesh,
-							Material:  spireMat,
-							Transform: math3d.Translate(math3d.Vec3{X: gn.X, Y: gy + 0.82 + bob, Z: gn.Z}).Mul(math3d.RotateY(elapsedSec * 1.6)).Mul(math3d.RotateX(0.45)).Mul(math3d.Scale(math3d.Vec3{X: 0.72, Y: 0.72, Z: 1})),
-							Blend:     toonchar.EnvAdditive,
-						},
-					)
-				}
+				r.drawGatherNode(gn, gy, i, elapsedSec, bob, harvested)
 			}
 		} // end !isCleanVista
 
@@ -2010,7 +1918,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			break
 		}
 	}
-	// Active 3D Ground Loot Drops (rotating rarity crystal + pulsing ring + vertical loot beam).
+	// Active 3D Ground Loot Drops (rotating purse + pulsing ring + vertical loot beam).
 	for _, ld := range snap.Drops {
 		dx, dz := ld.X-focus.X, ld.Z-focus.Z
 		if dx*dx+dz*dz > 65.0*65.0 || !frustum.intersectsSphere(ld.X, ld.Y+1.0, ld.Z, 2.5) {
@@ -2035,12 +1943,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		bob := float32(math.Sin(float64(elapsedSec*3.2+float32(ld.DropID)*0.9))) * 0.10
 		spin := elapsedSec*1.9 + float32(ld.DropID)*0.7
 		r.addSoftShadow(ld.X, ld.Y, ld.Z, 0.48)
-		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-			Mesh:      r.crystalMesh,
-			Material:  dropMat,
-			Transform: trsYMat4(ld.X, ld.Y+0.42+bob, ld.Z, spin, 0.24, 0.34, 0.24),
-			Blend:     toonchar.EnvAdditive,
-		})
+		r.drawField("purse", trsYMat4(ld.X, ld.Y+.42+bob, ld.Z, spin, 1, 1, 1))
 		pulse := 0.56 + 0.08*float32(math.Sin(float64(elapsedSec*4.0+float32(ld.DropID))))
 		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 			Mesh:      r.thinRingMesh,
@@ -2048,9 +1951,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			Transform: groundRingMat4(ld.X, ld.Y+0.08, ld.Z, pulse, 0),
 			Blend:     toonchar.EnvAdditive,
 		})
-		if ld.Rarity >= 1 && r.trunkMesh != nil {
+		if ld.Rarity >= 1 {
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.trunkMesh,
+				Mesh:      r.beamMesh,
 				Material:  dropMat,
 				Transform: translateScaleMat4(ld.X, ld.Y+0.05, ld.Z, 0.055, beamH, 0.055),
 				Blend:     toonchar.EnvAdditive,
@@ -2092,71 +1995,28 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 					Blend:     toonchar.EnvAdditive,
 				},
 			)
-		case 2: // Ruin Stalker armored golem rotated along authoritative AI yaw
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
-					Mesh:      r.bossArmorMesh,
-					Material:  r.matStone,
-					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 0.56, 0.56, 0.56),
-					Blend:     toonchar.EnvOpaque,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.sphereMesh,
-					Material:  elemMat,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 1.48, Z: add.Z}).Mul(math3d.RotateY(add.Yaw)).Mul(math3d.Translate(math3d.Vec3{Z: 0.25})).Mul(math3d.Scale(math3d.Vec3{X: 0.24, Y: 0.24, Z: 0.24})),
-					Blend:     toonchar.EnvAdditive,
-				},
-			)
-		case 3: // Abyss Mage
-			hover := add.Y + 0.95 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
-					Mesh:      r.coneMesh,
-					Material:  r.matBossP2,
-					Transform: trsYMat4(add.X, hover-0.55, add.Z, add.Yaw, 1.25, 1.35, 1.25),
-					Blend:     toonchar.EnvOpaque,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.coneMesh,
-					Material:  elemMat,
-					Transform: trsYMat4(add.X, hover+0.95, add.Z, add.Yaw, 0.95, 0.72, 0.95),
-					Blend:     toonchar.EnvOpaque,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.thinRingMesh,
-					Material:  elemMat,
-					Transform: groundRingMat4(add.X, hover+0.2, add.Z, 0.95, elapsedSec*2.2),
-					Blend:     toonchar.EnvAdditive,
-				},
-			)
-		case 4: // World Boss Elite Sentinel
-			// World Bosses use their own Kiln-sculpted model; field elites (and a model that failed to load) keep the colossus mesh.
-			bodyMesh, bodyMat, bodyScale := r.bossArmorMesh, r.matBossP2, float32(0.85)
+		case 2:
+			root := trsYMat4(add.X, add.Y, add.Z, add.Yaw, 1, 1, 1)
+			r.drawField("stalker", root)
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: elemMat, Transform: root.Mul(translateScaleMat4(0, 1.31, .51, .16, .16, 1)), Blend: toonchar.EnvAdditive})
+		case 3:
+			hover := add.Y + .4 + .18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
+			r.drawField("oracle", trsYMat4(add.X, hover, add.Z, add.Yaw, 1, 1, 1))
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: elemMat, Transform: groundRingMat4(add.X, hover+.75, add.Z, .95, elapsedSec*2.2), Blend: toonchar.EnvAdditive})
+		case 4:
 			if kb := r.kilnBoss(worldBossKilnModel(add)); kb != nil {
-				bodyMesh, bodyMat, bodyScale = kb.mesh, kb.mat, 1.0
+				r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: kb.mesh, Material: kb.mat, Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, 1, 1, 1), Blend: toonchar.EnvOpaque})
+			} else {
+				r.drawField("sentinel", trsYMat4(add.X, add.Y, add.Z, add.Yaw, 1.46, 1.46, 1.46))
 			}
-			r.envDraws = append(r.envDraws,
-				toonchar.EnvDraw{
-					Mesh:      bodyMesh,
-					Material:  bodyMat,
-					Transform: trsYMat4(add.X, add.Y, add.Z, add.Yaw, bodyScale, bodyScale, bodyScale),
-					Blend:     toonchar.EnvOpaque,
-				},
-				toonchar.EnvDraw{
-					Mesh:      r.thinRingMesh,
-					Material:  r.matBossGold,
-					Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 3.25, Z: add.Z}).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1})),
-					Blend:     toonchar.EnvAdditive,
-				},
-			)
-		default: // Frost Crystal dungeon add
-			hover := add.Y + 1.45 + 0.18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.crystalMesh,
-				Material:  r.matCrystal,
-				Transform: trsYMat4(add.X, hover, add.Z, elapsedSec*1.5, 1.0, 1.32, 1.0),
-				Blend:     toonchar.EnvOpaque,
-			})
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: r.matBossGold, Transform: math3d.Translate(math3d.Vec3{X: add.X, Y: add.Y + 3.25, Z: add.Z}).Mul(math3d.RotateZ(elapsedSec * 1.1)).Mul(math3d.Scale(math3d.Vec3{X: 1.15, Y: 1.15, Z: 1})), Blend: toonchar.EnvAdditive})
+		default:
+			hover := add.Y + 1.45 + .18*float32(math.Sin(float64(elapsedSec*3.4+float32(add.EntityID))))
+			model := "frostheart"
+			if snap.EncounterIndex == 2 || snap.EncounterIndex == 5 {
+				model = "starcore"
+			}
+			r.drawField(model, trsYMat4(add.X, hover, add.Z, elapsedSec*1.5, 1, 1, 1))
 		}
 		// Monster AI Telegraph / Enrage Visual Feedback Rings!
 		if add.AIState == protocol.MobAICast {
@@ -2382,13 +2242,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			if p.MoveMode == protocol.MoveModeFly {
 				flap = float32(math.Sin(float64(elapsedSec*6.2))) * 0.14
 			}
-			wingBase := worldMat.Mul(math3d.Translate(math3d.Vec3{Y: 1.48, Z: -0.24})).Mul(math3d.RotateX(flap)).Mul(math3d.Scale(math3d.Vec3{X: 1.18, Y: 1.18, Z: 1.18}))
-			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-				Mesh:      r.gliderMesh,
-				Material:  r.matGoldFX,
-				Transform: wingBase,
-				Blend:     toonchar.EnvAdditive,
-			})
+			wingBase := worldMat.Mul(math3d.Translate(math3d.Vec3{Y: 1.34, Z: -0.24})).Mul(math3d.RotateX(flap)).Mul(math3d.Scale(math3d.Vec3{X: 1.18, Y: 1.18, Z: 1.18}))
+			r.drawField("glider", wingBase)
 			if p.MoveMode == protocol.MoveModeFly {
 				r.envDraws = append(r.envDraws, toonchar.EnvDraw{
 					Mesh:      r.thinRingMesh,
@@ -2855,29 +2710,6 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	frame.Submit()
 	r.frames++
 	return nil
-}
-
-func unitCubeMesh() render3d.Mesh {
-	var m render3d.Mesh
-	faces := []struct{ n, u, v math3d.Vec3 }{
-		{n: math3d.Vec3{X: 1}, u: math3d.Vec3{Z: -1}, v: math3d.Vec3{Y: 1}},
-		{n: math3d.Vec3{X: -1}, u: math3d.Vec3{Z: 1}, v: math3d.Vec3{Y: 1}},
-		{n: math3d.Vec3{Y: 1}, u: math3d.Vec3{X: 1}, v: math3d.Vec3{Z: -1}},
-		{n: math3d.Vec3{Y: -1}, u: math3d.Vec3{X: 1}, v: math3d.Vec3{Z: 1}},
-		{n: math3d.Vec3{Z: 1}, u: math3d.Vec3{X: 1}, v: math3d.Vec3{Y: 1}},
-		{n: math3d.Vec3{Z: -1}, u: math3d.Vec3{X: -1}, v: math3d.Vec3{Y: 1}},
-	}
-	for _, f := range faces {
-		base := uint32(len(m.Positions))
-		for _, c := range [][2]float32{{-1, -1}, {1, -1}, {1, 1}, {-1, 1}} {
-			p := f.n.Add(f.u.Scale(c[0])).Add(f.v.Scale(c[1])).Scale(0.5)
-			m.Positions = append(m.Positions, p)
-			m.Normals = append(m.Normals, f.n)
-			m.UVs = append(m.UVs, math3d.Vec2{X: (c[0] + 1) / 2, Y: (1 - c[1]) / 2})
-		}
-		m.Indices = append(m.Indices, base, base+1, base+2, base, base+2, base+3)
-	}
-	return m
 }
 
 func unitSphereMesh(stacks, slices int) render3d.Mesh {
