@@ -421,3 +421,69 @@ func TestDistrictPaving(t *testing.T) {
 		}
 	}
 }
+
+func TestDistrictMotion(t *testing.T) {
+	rotor, _, err := paletteModel(fieldFile("sail_rotor"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var radial float64
+	for _, p := range rotor.Positions {
+		radial = max(radial, math.Hypot(float64(p.X), float64(p.Y)))
+		if p.Z < -.16 || p.Z > .28 {
+			t.Fatalf("rotor leaves axle envelope at %v", p)
+		}
+	}
+	if radial < 4.5 || radial > 4.7 {
+		t.Fatalf("rotor swept radius %.4f", radial)
+	}
+	rest := composeNodeMat(17, 4, -25, 0, .58, 0, math3d.Vec3{X: .92, Y: .92, Z: .92})
+	hub := millHub(rest)
+	terrain := world.OverworldTerrain()
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		for _, obj := range world.DistrictLayouts[spot.ID] {
+			if obj.Model != "sail_mill" {
+				continue
+			}
+			x, z := spot.X+obj.X, spot.Z+obj.Z
+			size := obj.Scale
+			bearing := millHub(composeNodeMat(x, world.GroundHeight(terrain, x, z), z, 0, obj.Yaw, 0, math3d.Vec3{X: size, Y: size, Z: size}))
+			for i := -90; i <= 90; i++ {
+				a := float64(i) * math.Pi / 180
+				p := bearing.TransformPoint(math3d.Vec3{X: float32(radial * math.Sin(a)), Y: -float32(radial * math.Cos(a))})
+				if clearance := p.Y - world.GroundHeight(terrain, p.X, p.Z); clearance < 2 {
+					t.Fatalf("sail at %v has %.3fm clearance", p, clearance)
+				}
+			}
+		}
+	}
+	axis := hub.TransformDir(math3d.Vec3{Z: 1})
+	tip := math3d.Vec3{X: 4.53}
+	prev := millSails.pose(hub, 0).TransformDir(tip)
+	var low, high float32
+	for i := 1; i <= 600; i++ {
+		at := float32(i) / 30
+		m := millSails.pose(hub, at)
+		if m[12] != hub[12] || m[13] != hub[13] || m[14] != hub[14] || m.TransformDir(math3d.Vec3{Z: 1}) != axis {
+			t.Fatal("mill axle moved")
+		}
+		next := m.TransformDir(tip)
+		if prev.Cross(next).Dot(axis) <= 0 || math.Abs(float64(next.Len()-4.53*.92)) > 1e-5 {
+			t.Fatal("rotor reversed or deformed")
+		}
+		prev = next
+		boat := mooredPunt.pose(rest, at)
+		if boat[12] != rest[12] || boat[14] != rest[14] || math.Abs(float64(boat[13]-rest[13])) > .044 {
+			t.Fatal("punt left its mooring")
+		}
+		low, high = min(low, boat[13]-rest[13]), max(high, boat[13]-rest[13])
+		for _, z := range []float32{-2.53, 2.5} {
+			if math.Abs(float64(boat.TransformPoint(math3d.Vec3{Z: z}).Y-rest[13])) > .09 {
+				t.Fatal("punt pitched clear of water")
+			}
+		}
+	}
+	if low > -.025 || high < .025 {
+		t.Fatal("missing heave")
+	}
+}

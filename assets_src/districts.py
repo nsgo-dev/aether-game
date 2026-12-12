@@ -143,6 +143,8 @@ def water_town():
     jewel((0, 6.55, 0), (0, 7.59, 0), 0.27, GOLD)
     export("tea_pavilion", vertex_ao=0.78, ao_distance=0.55, ao_triangles=3200)
 
+
+def river_punt():
     # A punt with a woven barrel canopy and a timber sculling oar.
     loft(
         [
@@ -152,18 +154,33 @@ def water_town():
         BARK,
     )
     box(0, 0.3, 0, 1.23, 0.12, 3.6, OAK)
-    for i in range(9):
-        a, b = i * tau / 18, (i + 1) * tau / 18
-        for z in [-1.31, 0.29]:
-            shaft((0.69 * cos(a), 0.38 + 0.94 * sin(a), z), (0.69 * cos(b), 0.38 + 0.94 * sin(b), z), 0.047, 0.047, BARK, 5)
-        shaft((0.69 * cos(a), 0.38 + 0.94 * sin(a), -1.31), (0.69 * cos(a), 0.38 + 0.94 * sin(a), 0.29), 0.18, 0.18, HONEY, 6)
+    # Planked gunwales and brass rubbing strips follow the six corners of the hull.
+    for y, w, c in [(0.16, 0.65, RED), (0.3, 0.71, HONEY)]:
+        rail = [(-w, -1.9), (0, -2.53), (w, -1.9), (w, 1.85), (0, 2.5), (-w, 1.85)]
+        for (x, z), (u, v) in zip(rail, rail[1:] + rail[:1]):
+            shaft((x, y, z), (u, y, v), 0.044, 0.044, c, 6)
+    for side in SIDES:
+        for i in range(5):
+            box(side * 0.665, 0.42, -1.44 + i * 0.68, 0.089, 0.35, 0.092, BRONZE)
+        box(side * 0.665, 0.59, -0.13, 0.089, 0.076, 3.16, OAK)
+
+    # Curved bamboo mat with narrow laths over contrasting end hoops.
+    def arch(i, z, offset=0):
+        a = i * tau / 36
+        return ((0.69 + offset) * cos(a), 0.38 + (0.94 + offset) * sin(a), z)
+
+    for i in range(18):
+        loft([[arch(j, z, d) for j, d in [(i, 0), (i + 1, 0), (i + 1, -0.032), (i, -0.032)]] for z in (-1.31, 0.29)], (HONEY, "daad65", "f2c989")[i % 3])
+        shaft(arch(i, -1.33), arch(i, 0.31), 0.013, 0.013, OAK, 5)
+        for z in (-1.31, -0.51, 0.29):
+            shaft(arch(i, z, 0.012), arch(i + 1, z, 0.012), 0.031, 0.031, BARK, 6)
     shaft((-0.9, 1.2, 1.25), (0.84, -0.12, 2.23), 0.046, 0.066, BRONZE, 6)
     post(-0.47, 1.27, 0.22, 1.68, 0.055, BARK)
     box(-0.25, 1.88, 1.27, 0.61, 0.073, 0.074, BRONZE)
     lantern(0.01, 1.19, 1.27)
     for k in range(5):
         box(0, 0.36, 0.58 + 0.22 * k, 1.28, 0.053, 0.184, OAK)
-    export("river_punt")
+    export("river_punt", vertex_ao=0.7, ao_distance=0.27, ao_triangles=3600)
 
 
 def shrine():
@@ -455,20 +472,54 @@ def coast():
             )
         export("azure_dome" if dome else "white_villa", vertex_ao=0.78, ao_distance=0.51, ao_triangles=3750 if dome else 3200)
 
-    band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
-    band(5.8, 2.57, 2.16, 0.1, CLAY, 16)
-    box(0, 1, 2.19, 1.24, 2.11, 0.25, COBALT)
-    for i in range(10):
-        a = i * tau / 10 + 0.15
-        x, y = 4.53 * cos(a), 4.53 * sin(a)
-        shaft((0, 5.75, 2.51), (x, 5.75 + y, 2.51), 0.088, 0.047, BRONZE, 6)
-        blade((0.28 * x, 5.75 + 0.28 * y, 2.47), (x, 5.75 + y, 2.47), 0.49, SNOW, (0, 0, 1), 0.45, 0.12)
-    shaft((0, 5.75, 2.01), (0, 5.75, 2.83), 0.34, 0.19, OAK)
-    export("sail_mill", vertex_ao=0.78, ao_distance=0.62, ao_triangles=985)
-
     post(0, 0, -0.6, 3, 0.16, BARK)
     shaft((0, 1, 0), (0, 7.6, 0), 0.22, 0.04, BARK, 7)
     export("cypress")
+
+
+def windmill():
+    band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
+    band(5.8, 2.57, 2.16, 0.1, CLAY, 16)
+    box(0, 1, 2.19, 1.24, 2.11, 0.25, COBALT)
+    # Stone courses, roof flashing, door straps and an iron-banded bearing.
+    for y in (0.1, 0.39, 5.58):
+        r = 2.33 - (y + 0.82) * 0.55 / 6.78
+        band(y, 0.115, r + 0.069, r + 0.055, MARBLE, 16)
+    for i in range(6):
+        y = 5.78 + i * 0.41
+        r = 2.16 - (y - 5.8) * 2.06 / 2.57
+        band(y, 0.13, r + 0.081, r - 0.008, "90382a", 16)
+    for x in SIDES:
+        post(x * 0.696, 2.18, 0, 2.14, 0.099, MARBLE)
+        for y in (0.48, 1.61):
+            box(x * 0.43, y, 2.32, 0.38, 0.078, 0.038, INK)
+    box(0, 2.12, 2.18, 1.76, 0.16, 0.42, MARBLE)
+    shaft((0, 6.95, 0.8), (0, 6.95, 2.56), 0.39, 0.25, OAK, 12)
+    for z in (1.97, 2.35):
+        shaft((0, 6.95, z), (0, 6.95, z + 0.083), 0.354, 0.354, INK, 12)
+    export("sail_mill", vertex_ao=0.78, ao_distance=0.62, ao_triangles=1800)
+
+    # Model the moving assembly around its local axle. Each panel bows out of the rotor plane.
+    shaft((0, 0, -0.15), (0, 0, 0.18), 0.34, 0.3, BRONZE, 16)
+    shaft((0, 0, 0.18), (0, 0, 0.24), 0.24, 0.21, GOLD, 12)
+    for i in range(10):
+        a = i * tau / 10 + 0.15
+        def point(r, side, z):
+            return (r * cos(a) - side * sin(a), r * sin(a) + side * cos(a), z)
+
+        shaft(point(0.19, 0, 0), point(4.53, 0, 0), 0.084, 0.043, BRONZE, 6)
+        for radius in (0.55, 3.94):
+            shaft(point(radius, 0, 0), point(radius + 0.09, 0, 0), 0.095, 0.095, HONEY, 6)
+        for start, end, fabric in [(0.02, 0.84, SNOW), (0.84, 0.91, COBALT), (0.91, 1, WHITE)]:
+            rings = []
+            for r, chord in [(0.91, 0.08), (2.46, 0.72), (3.92, 1.37)]:
+                def cloth(t, dz):
+                    return point(r, t * chord, -0.06 + chord * (0.17 * t + 0.13 * sin(t * tau / 2)) + dz)
+                mid = (start + end) / 2
+                rings.append([cloth(t, dz) for t, dz in [(start, 0), (mid, 0), (end, 0), (end, 0.024), (mid, 0.024), (start, 0.024)]])
+            loft(rings, fabric)
+        shaft(point(3.92, 1.37, 0.18), point(3.66, 2.66, 0), 0.019, 0.019, OAK, 5)
+    export("sail_rotor", vertex_ao=0.74, ao_distance=0.32, ao_triangles=2400)
 
 
 def quayside():
@@ -838,10 +889,12 @@ def paving():
 
 if __name__ == "__main__":
     water_town()
+    river_punt()
     shrine()
     fjord()
     desert()
     coast()
+    windmill()
     quayside()
     streets()
     street_life()
