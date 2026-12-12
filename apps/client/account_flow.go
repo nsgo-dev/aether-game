@@ -15,7 +15,6 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/client"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
@@ -469,7 +468,7 @@ func (a *clientApp) passwordChangeCard() core.Node {
 	}
 }
 
-// refreshLoginNews loads the login screen's message of the day and version notes in the current locale: from the dedicated server's GET /auth/motd, or the embedded realm's own message (the local server runs sim.DefaultMOTD). It runs each time the login screen opens and when the language changes; an answer that arrives after a newer request is dropped.
+// refreshLoginNews loads the login screen's message of the day and version notes in the current locale from the dedicated server's GET /auth/motd. It runs each time the login screen opens and when the language changes; an answer that arrives after a newer request is dropped.
 func (a *clientApp) refreshLoginNews() {
 	locale := protocol.NormalizeLocale(currentLocale())
 	a.acct.newsSeq++
@@ -479,14 +478,9 @@ func (a *clientApp) refreshLoginNews() {
 		a.acct.news.Set(loginNews{locale: locale, err: tr("login.badaddr")})
 		return
 	}
-	if a.opts.transport != nil {
-		// A test transport has no account listener to ask.
+	if gu == "" || a.opts.transport != nil {
+		// The embedded local realm (or a test transport) has no account listener to ask; its server sends the message as chat on join.
 		a.acct.news.Set(loginNews{locale: locale})
-		return
-	}
-	if gu == "" {
-		text, notes := sim.DefaultMOTD().Localized(locale)
-		a.acct.news.Set(loginNews{locale: locale, text: text, notes: notes})
 		return
 	}
 	api, err := a.accountClient()

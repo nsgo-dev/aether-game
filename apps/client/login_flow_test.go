@@ -97,21 +97,14 @@ func TestLoginScreenShowsServerMOTDAndFollowsUpdates(t *testing.T) {
 	waitApp(t, app, "the refreshed message", func() bool { return newsText() == "Servers are back up" })
 }
 
-// The embedded local realm shows the message its own server sends on join (sim.DefaultMOTD), in the current language.
-func TestLoginScreenShowsLocalRealmMOTD(t *testing.T) {
+// The embedded local realm has no account listener, so the login screen shows no news card for it (its server sends the message as chat on join).
+func TestLoginScreenHasNoNewsForLocalRealm(t *testing.T) {
 	restoreGlobals(t)
-	state, app := startRemoteClient(t, "", "")
+	_, app := startRemoteClient(t, "", "")
 	app.Press("id:launcher-start-btn")
 	app.Advance(time.Second / 30)
-	want, _ := sim.DefaultMOTD().Localized(protocol.LocaleZH)
-	if v := app.Find("id:login-news-text"); v == nil || v.Text != want {
-		t.Fatalf("local realm news = %v, want %q", v, want)
-	}
-	state.setLocale(localeEn)
-	app.Advance(time.Second / 30)
-	want, _ = sim.DefaultMOTD().Localized(protocol.LocaleEN)
-	if v := app.Find("id:login-news-text"); v == nil || v.Text != want {
-		t.Fatalf("local realm English news = %v, want %q", v, want)
+	if app.Exists("id:login-news") {
+		t.Fatal("the local realm must not show a news card")
 	}
 }
 
