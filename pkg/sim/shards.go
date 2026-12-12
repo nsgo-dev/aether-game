@@ -378,7 +378,7 @@ func (w *World) resetHubRunState() {
 // setHubDifficulty stores p's difficulty choice for its next instance without touching anyone else in the hub shard.
 func (w *World) setHubDifficulty(p *playerState, diff uint8) {
 	p.shard.hubDifficulty = diff % data.DifficultyCount
-	w.markProfileDirty(p.peerID, "Difficulty: "+data.DifficultyByID(p.shard.hubDifficulty).Label)
+	w.markProfileDirty(p.peerID, protocol.Noticef("副本难度：%s", data.DifficultyByID(p.shard.hubDifficulty).Label))
 }
 
 // requestInstance is enterDungeon in a hub shard: instead of switching the whole room, it asks the server to move the acting player's party into a new instance room for wing on w.difficulty.
@@ -526,7 +526,7 @@ func (w *World) stepShardTimers() {
 		}
 		p.shard.transferTicks--
 		if p.shard.transferTicks == 0 {
-			w.markProfileDirty(p.peerID, "传送超时，请重试")
+			w.markProfileDirty(p.peerID, protocol.Noticef("传送超时，请重试"))
 		}
 	}
 }
@@ -699,7 +699,7 @@ func (w *World) EndSessionActions(peer netplay.PeerID) {
 	if p.trade.partnerPeer != 0 {
 		if other := w.players[p.trade.partnerPeer]; other != nil && other.trade != nil && other.trade.partnerPeer == p.peerID {
 			other.trade = nil
-			w.markProfileDirty(other.peerID, p.name+" 已离开，交易已取消")
+			w.markProfileDirty(other.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailPartnerLeft))
 		}
 	}
 	p.trade = nil
@@ -836,17 +836,17 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 			rest := strings.TrimSpace(text[strings.IndexByte(text, ' ')+1:])
 			sp := strings.IndexByte(rest, ' ')
 			if sp <= 0 {
-				return privateSystemReply(p, "用法：/w <角色名> <内容>"), true
+				return privateSystemReply(p, protocol.Noticef("用法：/w <角色名> <内容>")), true
 			}
 			channel, target, body = protocol.ChatChannelWhisper, rest[:sp], rest[sp+1:]
 		case lower == "/r" || strings.HasPrefix(lower, "/r "):
 			to := w.social().ReplyTarget(p.name)
 			if to == "" {
-				return privateSystemReply(p, "还没有人密语过你，无法回复"), true
+				return privateSystemReply(p, protocol.Noticef("还没有人密语过你，无法回复")), true
 			}
 			channel, target, body = protocol.ChatChannelWhisper, to, strings.TrimPrefix(text[min(len(text), 2):], " ")
 			if strings.TrimSpace(body) == "" {
-				return privateSystemReply(p, "用法：/r <内容>（回复 "+to+"）"), true
+				return privateSystemReply(p, protocol.Noticef("用法：/r <内容>（回复 %s）", to)), true
 			}
 		case tag == ChatTagYell:
 		default:
@@ -869,12 +869,12 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 		return protocol.ChatMessage{}, true
 	case protocol.ChatChannelParty:
 		if len(w.PartyRoster(p.peerID)) <= 1 {
-			return privateSystemReply(p, "你不在队伍中"), true
+			return privateSystemReply(p, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotInParty)), true
 		}
 		out := protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelParty}
 		if tag == ChatTagRaid {
 			if !w.social().PartyIsRaid(p.name) && (p.profile == nil || !p.profile.Party.IsRaid) {
-				return privateSystemReply(p, "你不在团队中"), true
+				return privateSystemReply(p, protocol.Noticef("你不在团队中")), true
 			}
 			out.Target = ChatTagRaid
 		}
@@ -883,7 +883,7 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 		// World and trade chat reach every player on the server, so each player may post there at most once per worldChatCooldownSec.
 		cooldown := uint64(w.secToTicks(worldChatCooldownSec))
 		if p.shard.worldChatTick != 0 && w.tick-(p.shard.worldChatTick-1) < cooldown {
-			return privateSystemReply(p, "世界频道发言过于频繁，请稍后再试"), true
+			return privateSystemReply(p, protocol.Noticef("世界频道发言过于频繁，请稍后再试")), true
 		}
 		p.shard.worldChatTick = w.tick + 1
 		out := protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWorld}
@@ -893,13 +893,13 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 		return out, true
 	case protocol.ChatChannelWhisper:
 		if target == "" {
-			return privateSystemReply(p, "用法：/w <角色名> <内容>"), true
+			return privateSystemReply(p, protocol.Noticef("用法：/w <角色名> <内容>")), true
 		}
 		if progression.CanonicalName(target) == progression.CanonicalName(p.name) {
-			return privateSystemReply(p, "不能密语自己"), true
+			return privateSystemReply(p, protocol.Noticef("不能密语自己")), true
 		}
 		if !w.allowWhisperTo(p, target) {
-			return privateSystemReply(p, "对同一玩家的密语过于频繁，请稍后再试"), true
+			return privateSystemReply(p, protocol.Noticef("对同一玩家的密语过于频繁，请稍后再试")), true
 		}
 		// The hub knows every online character on the server: an offline or blocked target is refused here, and the target's /r answers p.
 		name, err := w.social().CheckWhisper(p.name, target)
@@ -908,7 +908,7 @@ func (w *World) routeChannelChat(p *playerState, msg protocol.ChatMessage, text,
 			name, err = target, nil
 		}
 		if err != nil {
-			return privateSystemReply(p, "密语失败：「"+target+"」"+err.Error()), true
+			return privateSystemReply(p, protocol.Noticef("密语失败：「%s」%s", target, err.Error())), true
 		}
 		return protocol.ChatMessage{Sender: p.name, Text: body, Channel: protocol.ChatChannelWhisper, Target: name}, true
 	}

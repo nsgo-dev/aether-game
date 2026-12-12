@@ -332,7 +332,10 @@ func TestWhisperToOfflinePlayerGetsPrivateNotice(t *testing.T) {
 	_ = a.SendChat("/p anyone?")
 	stepUntil(t, "offline notice", func() bool {
 		return hasChat(a, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "Nobody") }) &&
-			hasChat(a, func(m protocol.ChatMessage) bool { return m.System && strings.Contains(m.Text, "队伍") })
+			hasChat(a, func(m protocol.ChatMessage) bool {
+				r, ok := protocol.ReasonOf(m.Text)
+				return m.System && ok && r.Domain == protocol.ReasonDomainParty && r.Code == protocol.PartyFailNotInParty
+			})
 	}, a, b)
 	// A say-channel sentinel sent after both lines reaches b on the same ordered channel, so once b has it, any broadcast of the private replies would already have arrived.
 	_ = a.SendChat("sentinel after private replies")

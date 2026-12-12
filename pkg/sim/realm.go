@@ -63,7 +63,7 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 	case arg <= protocol.RealmActDuelDecline || arg == protocol.RealmActArena2v2Queue:
 		// Arena / Battleground queues, practice matches and duels are real fights (pvp.go).
 		if other := w.duelCounterpart(p, arg); other != "" && w.social().Blocked(p.name, other) {
-			w.markProfileDirty(p.peerID, "无法与 "+other+" 切磋："+errBlocked.Error())
+			w.markProfileDirty(p.peerID, protocol.Noticef("无法与 %s 切磋：对方拒绝与你互动", other))
 			return
 		}
 		w.handlePvPAction(p, arg)
@@ -118,7 +118,7 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 	case arg == protocol.RealmActHomeHarvest:
 		gold, shards, essence := prof.HarvestHomestead()
 		if gold == 0 && shards == 0 && essence == 0 {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("今日庄园收获次数已达上限（%d/%d）", progression.MaxDailyHomesteadHarvests, progression.MaxDailyHomesteadHarvests))
+			w.markProfileDirty(p.peerID, protocol.Noticef("今日庄园收获次数已达上限（%d/%d）", progression.MaxDailyHomesteadHarvests, progression.MaxDailyHomesteadHarvests))
 			return
 		}
 		notice = fmt.Sprintf("星穹庄园收获：+%d 金币、+%d 以太碎片", gold, shards)
@@ -156,7 +156,7 @@ func (w *World) handleRealmAction(p *playerState, arg uint8) {
 			}
 		}
 		if best == 0 {
-			w.markProfileDirty(p.peerID, "尚未进入任何全服排行榜，排行榜每分钟根据全服角色存档刷新")
+			w.markProfileDirty(p.peerID, protocol.Noticef("尚未进入任何全服排行榜，排行榜每分钟根据全服角色存档刷新"))
 			return
 		}
 		crystals, gold, err := prof.ClaimWeeklyLeaderboardReward(best)

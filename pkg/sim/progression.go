@@ -436,14 +436,13 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				}
 				w.applyProfileStats(p, false)
 				w.persistProfile(p)
-				notice := protocol.Noticef("镶嵌 %s → 槽位 #%d", g.Name, eqSlot+1)
-				w.markProfileDirty(p.peerID, notice)
+				w.markProfileDirty(p.peerID, protocol.Noticef("镶嵌 %s → 槽位 #%d", g.Name, eqSlot+1))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventLootDrop,
 					SourcePeer: uint32(p.peerID),
 					ToX:        p.x,
 					ToZ:        p.z,
-					Label:      notice,
+					Label:      g.Name,
 				})
 				return
 			}

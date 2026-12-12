@@ -24,7 +24,7 @@ func chatsTo(w *World, peer netplay.PeerID) []string {
 	var out []string
 	for _, c := range w.DrainDirectChats() {
 		if c.Peer == peer {
-			out = append(out, c.Msg.Text)
+			out = append(out, rendered(c.Msg.Text))
 		}
 	}
 	return out

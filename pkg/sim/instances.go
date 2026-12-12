@@ -804,7 +804,8 @@ func (w *World) awardMiniBossRewards(mb *data.WingBossDef, idx int) {
 			ToX:        w.boss.x,
 			ToZ:        w.boss.z,
 			Value:      int32(res.XPGained),
-			Label:      notice,
+			// The floating label stays plain text within protocol.MaxEventLabelLen; the coded notice goes to the profile.
+			Label: mb.Name,
 		})
 	}
 }

@@ -343,7 +343,7 @@ func (w *World) resolveLootRoll(i int) {
 		if e.choice == protocol.LootChoicePass {
 			parts = append(parts, protocol.Noticef("%s 放弃", e.name))
 		} else {
-			parts = append(parts, protocol.Noticef("%s %s %d", e.name, lootChoiceNotice(e.choice), e.roll))
+			parts = append(parts, protocol.Noticef("%s %s %d 点", e.name, lootChoiceNotice(e.choice), e.roll))
 		}
 	}
 	line = protocol.JoinNotices(parts...)

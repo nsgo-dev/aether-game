@@ -141,7 +141,7 @@ func (w *World) absorbHunterBeastDamage(p *playerState, incomingDmg float64, fro
 	})
 	if p.pets.beastHP <= 0 {
 		p.pets.beastHP = 0
-		w.markProfileDirty(p.peerID, fmt.Sprintf("战兽「%s」已力竭倒下，点击【治疗战兽】可立即复苏！", def.Name))
+		w.markProfileDirty(p.peerID, protocol.Noticef("战兽「%s」已力竭倒下，点击【治疗战兽】可立即复苏！", def.Name))
 	} else {
 		w.markProfileDirty(p.peerID, "")
 	}
@@ -308,7 +308,7 @@ func (w *World) handlePetAction(p *playerState, arg uint8) {
 
 	case arg == protocol.PetActBeastCmdAttack:
 		if p.profile.Pets.ActiveBeast == 0 {
-			w.markProfileDirty(p.peerID, "请先召唤猎人战兽")
+			w.markProfileDirty(p.peerID, protocol.Noticef("请先召唤猎人战兽"))
 			return
 		}
 		p.pets.beastOrder = 1
@@ -317,7 +317,7 @@ func (w *World) handlePetAction(p *playerState, arg uint8) {
 
 	case arg == protocol.PetActBeastCmdFollow:
 		if p.profile.Pets.ActiveBeast == 0 {
-			w.markProfileDirty(p.peerID, "请先召唤猎人战兽")
+			w.markProfileDirty(p.peerID, protocol.Noticef("请先召唤猎人战兽"))
 			return
 		}
 		p.pets.beastOrder = 2
@@ -330,7 +330,7 @@ func (w *World) handlePetAction(p *playerState, arg uint8) {
 
 	case arg == protocol.PetActBeastMend:
 		if p.profile.Pets.ActiveBeast == 0 {
-			w.markProfileDirty(p.peerID, "请先召唤猎人战兽")
+			w.markProfileDirty(p.peerID, protocol.Noticef("请先召唤猎人战兽"))
 			return
 		}
 		def := progression.HunterBeastCatalog[p.profile.Pets.ActiveBeast-1]
@@ -460,12 +460,12 @@ func (w *World) stepPetDuelTurn(p *playerState, move uint8) {
 
 func (w *World) triggerHunterBeastSpecial(p *playerState) {
 	if p.profile.Pets.ActiveBeast == 0 || p.pets.beastHP <= 0 {
-		w.markProfileDirty(p.peerID, "请先召唤存活的猎人战兽（倒下时点【治疗战兽】复苏）")
+		w.markProfileDirty(p.peerID, protocol.Noticef("请先召唤存活的猎人战兽（倒下时点【治疗战兽】复苏）"))
 		return
 	}
 	if p.pets.beastSpecCDTicks > 0 {
 		sec := (p.pets.beastSpecCDTicks + w.tickRate - 1) / max(1, w.tickRate)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("战兽特技冷却中（剩余 %ds）", sec))
+		w.markProfileDirty(p.peerID, protocol.Noticef("战兽特技冷却中（剩余 %ds）", sec))
 		return
 	}
 	def := progression.HunterBeastCatalog[p.profile.Pets.ActiveBeast-1]
@@ -508,7 +508,7 @@ func (w *World) triggerHunterBeastSpecial(p *playerState) {
 	tx, tz, hit := w.applyPetDamageToTarget(p, p.targetID, dmg, def.SpecialName, p.pets.beastX, p.pets.beastZ, elem)
 	if hit {
 		p.pets.beastYaw = float32(math.Atan2(float64(tx-p.pets.beastX), float64(tz-p.pets.beastZ)))
-		w.markProfileDirty(p.peerID, fmt.Sprintf("%s 施放【%s】造成 %d 伤害！", def.Name, def.SpecialName, dmg))
+		w.markProfileDirty(p.peerID, protocol.Noticef("%s 施放【%s】造成 %d 伤害！", def.Name, def.SpecialName, dmg))
 	} else {
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventPhaseChange,
@@ -517,7 +517,7 @@ func (w *World) triggerHunterBeastSpecial(p *playerState) {
 			ToZ:        p.pets.beastZ,
 			Label:      def.SpecialName,
 		})
-		w.markProfileDirty(p.peerID, fmt.Sprintf("%s 施放了【%s】！", def.Name, def.SpecialName))
+		w.markProfileDirty(p.peerID, protocol.Noticef("%s 施放了【%s】！", def.Name, def.SpecialName))
 	}
 }
 
@@ -527,7 +527,7 @@ func (w *World) castCombatSummon(p *playerState, idx uint8) {
 	}
 	if p.pets.summonCDTicks[idx] > 0 {
 		sec := (p.pets.summonCDTicks[idx] + w.tickRate - 1) / max(1, w.tickRate)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("召唤冷却中（剩余 %ds）", sec))
+		w.markProfileDirty(p.peerID, protocol.Noticef("召唤冷却中（剩余 %ds）", sec))
 		return
 	}
 	def := progression.CombatSummonCatalog[idx]
@@ -568,7 +568,7 @@ func (w *World) castCombatSummon(p *playerState, idx uint8) {
 		ToZ:        sz,
 		Label:      "召唤 " + def.Name,
 	})
-	w.markProfileDirty(p.peerID, fmt.Sprintf("已召唤【%s】（持续 %ds · %s）", def.Name, def.DurationSec, def.Role))
+	w.markProfileDirty(p.peerID, protocol.Noticef("已召唤【%s】（持续 %ds · %s）", def.Name, def.DurationSec, def.Role))
 }
 
 func (w *World) applyPetDamageToTarget(owner *playerState, prefTarget uint32, dmg int32, label string, fromX, fromZ float32, elem uint8) (tx, tz float32, hit bool) {

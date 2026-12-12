@@ -212,7 +212,7 @@ func (w *World) flushGuildContribution(p *playerState) {
 	}
 	if w.social().ContributeGuild(p.name, xp, funds) {
 		if g, _, ok := w.social().GuildOf(p.name); ok {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("公会「%s」升至 Lv.%d！", g.Name, g.Level))
+			w.markProfileDirty(p.peerID, protocol.Noticef("公会「%s」升至 Lv.%d！", g.Name, g.Level))
 		}
 	}
 }
@@ -255,7 +255,7 @@ func (w *World) stepSocial() {
 	w.pumpAuctionLetters()
 	for _, name := range hub.StepPvP() {
 		if p := w.humanByName(name); p != nil {
-			w.markProfileDirty(p.peerID, "PvP 队列暂未凑齐真实玩家，可在 PvP 面板开始「AI 陪练赛」（真实战斗，不计积分）")
+			w.markProfileDirty(p.peerID, protocol.Noticef("PvP 队列暂未凑齐真实玩家，可在 PvP 面板开始「AI 陪练赛」（真实战斗，不计积分）"))
 		}
 	}
 	w.startReadyPvPMatches()
@@ -424,7 +424,7 @@ func (w *World) handleGuildAction(p *playerState, arg uint8) {
 		return
 	}
 	if err != nil {
-		w.markProfileDirty(p.peerID, "公会操作失败："+err.Error())
+		w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainGuild, protocol.GuildFailRefused, err))
 		return
 	}
 	w.flushGuildContribution(p)
@@ -1309,7 +1309,7 @@ func (w *World) handleSocialChat(p *playerState, text, lower string) (reply stri
 		if err := p.profile.InviteOnlinePlayer(pres.Name, pres.Class, pres.Level); err == nil {
 			w.syncBots()
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "已加入 "+inviter+" 的队伍")
+			w.markProfileDirty(p.peerID, protocol.Noticef("已加入 %s 的队伍", inviter))
 		}
 		return "已加入 " + inviter + " 的队伍", true
 	case strings.HasPrefix(text, "@"):

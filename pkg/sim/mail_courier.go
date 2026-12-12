@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
 var (
@@ -265,7 +266,7 @@ func (w *World) deliverPendingMail() {
 			w.persistProfileSoon(d.p)
 		}
 		reportDelivered(delivered)
-		w.markProfileDirty(d.p.peerID, fmt.Sprintf("收到 %d 封新邮件", len(delivered)))
+		w.markProfileDirty(d.p.peerID, protocol.Noticef("收到 %d 封新邮件", len(delivered)))
 	}
 }
 
@@ -323,7 +324,7 @@ func (w *World) routeMail(recipient string, m progression.MailRecord, d mailDeli
 		} else {
 			w.persistProfileSoon(other)
 		}
-		w.markProfileDirty(other.peerID, "收到一封新邮件："+m.Subject)
+		w.markProfileDirty(other.peerID, protocol.Noticef("收到一封新邮件：%s", m.Subject))
 		return false, nil
 	}
 

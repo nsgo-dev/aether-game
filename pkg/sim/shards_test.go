@@ -676,7 +676,7 @@ func TestEndSessionActionsCancelsTheLiveTrade(t *testing.T) {
 	if a.profile.Gold != 500 || b.profile.Gold != 100 {
 		t.Fatalf("cancelling moved gold: %d / %d", a.profile.Gold, b.profile.Gold)
 	}
-	if !strings.Contains(w.dirtyProfiles[2], "交易已取消") {
+	if !hasReason(w.dirtyProfiles[2], protocol.ReasonDomainTrade, protocol.TradeFailPartnerLeft) {
 		t.Fatalf("partner notice = %q", w.dirtyProfiles[2])
 	}
 }

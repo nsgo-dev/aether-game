@@ -57,7 +57,7 @@ func (w *World) handleAchievementAction(p *playerState, arg uint8) {
 	case arg == protocol.AchActClaimAll:
 		cnt, gold, shards := p.profile.ClaimAllAchievements()
 		if cnt == 0 {
-			w.markProfileDirty(p.peerID, "当前没有待领取的成就奖励")
+			w.markProfileDirty(p.peerID, protocol.Noticef("当前没有待领取的成就奖励"))
 			return
 		}
 		notice = fmt.Sprintf("一键领取 %d 项成就奖励：+%d 金 · +%d 星辉", cnt, gold, shards)

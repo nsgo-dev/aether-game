@@ -388,7 +388,7 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if strings.Contains(state.hud.Get().chatLine, "掷出了 ") && strings.Contains(state.hud.Get().chatLine, "(1-100)") {
+		if strings.Contains(state.hud.Get().chatLine, "掷出 ") && strings.Contains(state.hud.Get().chatLine, "（1-100）") {
 			gotRoll = true
 			break
 		}
@@ -407,7 +407,7 @@ func TestClientLobbyClassSelectChatRollAndCraft(t *testing.T) {
 	deadline = time.Now().Add(3 * time.Second)
 	for time.Now().Before(deadline) {
 		app.Advance(step)
-		if prof, ok := state.session.Profile(); ok && strings.Contains(prof.LastNotice, "Aether Shards") {
+		if prof, ok := state.session.Profile(); ok && strings.Contains(protocol.RenderNotice(prof.LastNotice), "以太碎片") {
 			gotNotice = true
 			break
 		}
@@ -1200,8 +1200,8 @@ func TestHUDDisplaysHPBarsXPBarTargetFrameAndMobPlates(t *testing.T) {
 	sawUseNotice := false
 	for range 60 {
 		app.Advance(time.Second / 30)
-		n := state.profileSig.Get().LastNotice
-		if n == "Health is already full" || n == "Used Health Potion" {
+		n := protocol.RenderNotice(state.profileSig.Get().LastNotice)
+		if n == "生命值已满，无需使用" || n == "饮用了生命药剂" {
 			sawUseNotice = true
 			break
 		}
@@ -2844,7 +2844,7 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 	app.Press("id:quest-daily-accept-all")
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p != nil && strings.Contains(p.LastNotice, "附近的任务发布人")
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "附近的任务发布人")
 	}, "batch daily accept refused away from the Quest Keeper")
 	if _, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatDaily); active != 0 {
 		t.Fatalf("%d dailies accepted out of the giver's range", active)
@@ -2852,7 +2852,7 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 	app.Press("id:quest-daily-refresh")
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p != nil && strings.Contains(p.LastNotice, "服务器时间")
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "服务器时间")
 	}, "daily refresh reporting the server-clock reset")
 
 	// 5. Weekly Challenges (cat 4) and 6. World Quests (cat 5): batch accepts are refused out of range the same way.
@@ -2861,14 +2861,14 @@ func TestQuestSystemAllFiveCategoriesUI(t *testing.T) {
 	app.Press("id:quest-weekly-accept-all")
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p != nil && strings.Contains(p.LastNotice, "周常挑战")
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "周常挑战")
 	}, "batch weekly accept answered")
 	app.Press("id:quest-cat-5")
 	app.Advance(time.Second / 30)
 	app.Press("id:quest-world-accept-all")
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p != nil && strings.Contains(p.LastNotice, "世界悬赏")
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "世界悬赏")
 	}, "batch world accept answered")
 	if _, _, active, _ := questCategoryStats(state.profileSig.Get(), data.QuestCatWorld); active != 0 {
 		t.Fatalf("%d world quests accepted out of the giver's range", active)
@@ -3246,7 +3246,7 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 	app.Press("id:gather-btn-0")
 	waitFor(func() bool {
 		up := state.profileSig.Get()
-		return up != nil && strings.Contains(up.LastNotice, "太远")
+		return up != nil && strings.Contains(protocol.RenderNotice(up.LastNotice), "太远")
 	}, "remote gather on Ore Vein node 0 refused")
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
 	waitFor(func() bool {
@@ -4090,10 +4090,10 @@ func TestServerNoticeShowsInSystemChatAndToast(t *testing.T) {
 		t.Fatalf("auction page unexpectedly full (%d rows)", bad)
 	}
 	state.sendEconomyCmd(protocol.EconActBuyoutBase + bad)
-	waitFor(func() bool { return localSysChatContains(state, "无效拍品编号") }, "the refused buyout in system chat")
+	waitFor(func() bool { return localSysChatContains(state, "无效的拍卖条目") }, "the refused buyout in system chat")
 	waitFor(func() bool {
 		v := app.Find("id:notice-toast-text")
-		return v != nil && strings.Contains(v.Text, "无效拍品编号")
+		return v != nil && strings.Contains(v.Text, "无效的拍卖条目")
 	}, "the refused buyout as a HUD toast")
 	state.noticeToastUntil = time.Now().Add(-time.Second)
 	waitFor(func() bool { return !app.Exists("id:notice-toast") }, "the notice toast timing out")

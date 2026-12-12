@@ -1,8 +1,6 @@
 package sim
 
 import (
-	"fmt"
-
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
@@ -36,18 +34,18 @@ func (w *World) mountPlayer(p *playerState, mountID uint8) {
 		return
 	}
 	if w.zone != protocol.ZoneHub || w.shard.role == RoleInstance {
-		w.markProfileDirty(p.peerID, "Mounts cannot be summoned inside dungeons")
+		w.markProfileDirty(p.peerID, protocol.Noticef("副本内无法召唤坐骑"))
 		return
 	}
 	if p.sheet.Value("health") <= 0 {
 		return
 	}
 	if p.combatTicks > 0 {
-		w.markProfileDirty(p.peerID, "战斗中无法召唤坐骑")
+		w.markProfileDirty(p.peerID, protocol.Noticef("战斗中无法召唤坐骑"))
 		return
 	}
 	if !p.profile.IsMountUnlocked(mountID) {
-		w.markProfileDirty(p.peerID, "Mount is not unlocked yet")
+		w.markProfileDirty(p.peerID, protocol.Noticef("该坐骑尚未解锁"))
 		return
 	}
 	m, ok := progression.MountByID(mountID)
@@ -61,14 +59,14 @@ func (w *World) mountPlayer(p *playerState, mountID uint8) {
 		p.y += 0.75
 	} else if !m.IsHover && p.swimming {
 		p.mountedID = 0
-		w.markProfileDirty(p.peerID, "深水中无法召唤地面坐骑，请游回岸边或使用飞行坐骑")
+		w.markProfileDirty(p.peerID, protocol.Noticef("深水中无法召唤地面坐骑，请游回岸边或使用飞行坐骑"))
 		return
 	}
 	if !m.IsHover {
 		p.flying = false
 	}
 	p.caster.Cancel()
-	w.markProfileDirty(p.peerID, fmt.Sprintf("Summoned mount: %s (+%d%% speed)", m.Name, m.SpeedPct))
+	w.markProfileDirty(p.peerID, protocol.Noticef("已召唤坐骑：%s（移速 +%d%%）", m.Name, m.SpeedPct))
 	w.emitEvent(protocol.CombatEvent{
 		Kind:       protocol.EventHeal,
 		SourcePeer: uint32(p.peerID),
@@ -105,7 +103,7 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 			p.mountedID = m.ID
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("Selected mount: %s", m.Name))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已选择坐骑：%s", m.Name))
 
 	case arg > protocol.MountActUnlockBase && arg <= protocol.MountActUnlockBase+mountCatalogSize:
 		mountID := arg - protocol.MountActUnlockBase
@@ -115,7 +113,7 @@ func (w *World) handleMountAction(p *playerState, arg uint8) {
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("Unlocked mount: %s", m.Name))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已解锁坐骑：%s", m.Name))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),

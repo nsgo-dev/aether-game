@@ -2,8 +2,6 @@ package sim
 
 import (
 	"errors"
-	"fmt"
-	"strings"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -67,20 +65,20 @@ func (w *World) handleQuestAction(p *playerState, arg uint8, ref uint16) {
 		}
 		meta := data.MetaForQuest(def.ID)
 		if !w.npcInRange(p, meta.GiverNPC) {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("请前往【%s】身边接取任务：%s", npcDisplayName(meta.GiverNPC), def.Title))
+			w.markProfileDirty(p.peerID, protocol.Noticef("请前往【%s】身边接取任务：%s", npcDisplayName(meta.GiverNPC), def.Title))
 			return
 		}
 		title, err := p.profile.AcceptQuest(idx)
 		if err != nil {
 			if errors.Is(err, progression.ErrQuestLogFull) {
-				w.markProfileDirty(p.peerID, fmt.Sprintf("任务日志已满（上限 %d 项），请先交付或放弃任务", data.MaxActiveQuests))
+				w.markProfileDirty(p.peerID, protocol.Noticef("任务日志已满（上限 %d 项），请先交付或放弃任务", data.MaxActiveQuests))
 				return
 			}
-			w.markProfileDirty(p.peerID, "无法接取该任务："+title)
+			w.markProfileDirty(p.peerID, protocol.Noticef("无法接取该任务：%s", title))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "已接取任务："+title)
+		w.markProfileDirty(p.peerID, protocol.Noticef("已接取任务：%s", title))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventHeal,
 			SourcePeer: uint32(p.peerID),
@@ -94,11 +92,11 @@ func (w *World) handleQuestAction(p *playerState, arg uint8, ref uint16) {
 		idx := questCommandIndex(arg, protocol.QuestActAbandonBase, ref)
 		title, err := p.profile.AbandonQuest(idx)
 		if err != nil {
-			w.markProfileDirty(p.peerID, "该任务未在进行中，无法放弃")
+			w.markProfileDirty(p.peerID, protocol.Noticef("该任务未在进行中，无法放弃"))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "已放弃任务："+title+"（可回到任务发布人处重新接取）")
+		w.markProfileDirty(p.peerID, protocol.Noticef("已放弃任务：%s（可回到任务发布人处重新接取）", title))
 
 	case arg >= protocol.QuestActClaimBase && arg < protocol.QuestActClaimBase+protocol.MaxQuests:
 		idx := questCommandIndex(arg, protocol.QuestActClaimBase, ref)
@@ -108,33 +106,23 @@ func (w *World) handleQuestAction(p *playerState, arg uint8, ref uint16) {
 		}
 		meta := data.MetaForQuest(def.ID)
 		if p.profile.QuestStateOf(def.ID) != protocol.QuestStateReadyClaim {
-			w.markProfileDirty(p.peerID, "任务目标尚未完成，暂无法交付")
+			w.markProfileDirty(p.peerID, protocol.Noticef("任务目标尚未完成，暂无法交付"))
 			return
 		}
 		if !w.npcInRange(p, meta.TurnInNPC) {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("请前往【%s】身边交付任务：%s", npcDisplayName(meta.TurnInNPC), def.Title))
+			w.markProfileDirty(p.peerID, protocol.Noticef("请前往【%s】身边交付任务：%s", npcDisplayName(meta.TurnInNPC), def.Title))
 			return
 		}
 		title, gold, xp, items, leveled, err := p.profile.ClaimQuest(idx)
 		if err != nil {
-			w.markProfileDirty(p.peerID, "任务目标尚未完成，暂无法交付")
+			w.markProfileDirty(p.peerID, protocol.Noticef("任务目标尚未完成，暂无法交付"))
 			return
 		}
 		w.applyProfileStats(p, leveled)
 		w.persistProfile(p)
-		var parts []string
-		if gold > 0 {
-			parts = append(parts, fmt.Sprintf("+%dG", gold))
-		}
-		if xp > 0 {
-			parts = append(parts, fmt.Sprintf("+%dXP", xp))
-		}
-		if len(items) > 0 {
-			parts = append(parts, strings.Join(items, " "))
-		}
-		notice := fmt.Sprintf("完成「%s」：%s", title, strings.Join(parts, " "))
+		notice := protocol.Noticef("完成「%s」：+%d 金币 +%d 经验 · %d 件物品", title, gold, xp, len(items))
 		if leveled {
-			notice = fmt.Sprintf("升级 Lv.%d! %s", p.profile.Level, notice)
+			notice = protocol.Noticef("升级 Lv.%d! %s", p.profile.Level, notice)
 		}
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
@@ -154,9 +142,9 @@ func (w *World) handleQuestAction(p *playerState, arg uint8, ref uint16) {
 		}
 		w.persistProfile(p)
 		if tracked {
-			w.markProfileDirty(p.peerID, "已追踪任务："+title)
+			w.markProfileDirty(p.peerID, protocol.Noticef("已追踪任务：%s", title))
 		} else {
-			w.markProfileDirty(p.peerID, "已取消追踪："+title)
+			w.markProfileDirty(p.peerID, protocol.Noticef("已取消追踪：%s", title))
 		}
 
 	case arg >= protocol.QuestActTalkNPCBase && arg < protocol.QuestActTalkNPCBase+16:
@@ -171,7 +159,7 @@ func (w *World) handleQuestAction(p *playerState, arg uint8, ref uint16) {
 		completed := p.profile.OnTalkNPC(npc.YarnNode)
 		w.persistProfile(p)
 		if len(completed) > 0 {
-			w.markProfileDirty(p.peerID, "对话任务目标已达成 · 请前往交付人处交付")
+			w.markProfileDirty(p.peerID, protocol.Noticef("对话任务目标已达成 · 请前往交付人处交付"))
 		} else {
 			w.markProfileDirty(p.peerID, "")
 		}
@@ -180,58 +168,58 @@ func (w *World) handleQuestAction(p *playerState, arg uint8, ref uint16) {
 		n := p.profile.AcceptAllByCategory(data.QuestCatDaily, w.giverInRange(p))
 		w.persistProfile(p)
 		if n > 0 {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("已一键接取 %d 项日常委托", n))
+			w.markProfileDirty(p.peerID, protocol.Noticef("已一键接取 %d 项日常委托", n))
 		} else {
-			w.markProfileDirty(p.peerID, "附近的任务发布人没有可接取的日常委托")
+			w.markProfileDirty(p.peerID, protocol.Noticef("附近的任务发布人没有可接取的日常委托"))
 		}
 
 	case arg == protocol.QuestActAcceptAllWeekly:
 		n := p.profile.AcceptAllByCategory(data.QuestCatWeekly, w.giverInRange(p))
 		w.persistProfile(p)
 		if n > 0 {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("已一键接取 %d 项周常挑战", n))
+			w.markProfileDirty(p.peerID, protocol.Noticef("已一键接取 %d 项周常挑战", n))
 		} else {
-			w.markProfileDirty(p.peerID, "附近的任务发布人没有可接取的周常挑战")
+			w.markProfileDirty(p.peerID, protocol.Noticef("附近的任务发布人没有可接取的周常挑战"))
 		}
 
 	case arg == protocol.QuestActAcceptAllWorld:
 		n := p.profile.AcceptAllByCategory(data.QuestCatWorld, w.giverInRange(p))
 		w.persistProfile(p)
 		if n > 0 {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("已接取 %d 项大陆世界悬赏", n))
+			w.markProfileDirty(p.peerID, protocol.Noticef("已接取 %d 项大陆世界悬赏", n))
 		} else {
-			w.markProfileDirty(p.peerID, "附近的任务发布人没有可接取的世界悬赏")
+			w.markProfileDirty(p.peerID, protocol.Noticef("附近的任务发布人没有可接取的世界悬赏"))
 		}
 
 	case arg == protocol.QuestActRefreshDaily:
 		n := p.profile.RefreshDailyQuests(w.now())
 		if n > 0 {
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, fmt.Sprintf("新的一天：已刷新 %d 项日常委托", n))
+			w.markProfileDirty(p.peerID, protocol.Noticef("新的一天：已刷新 %d 项日常委托", n))
 		} else {
-			w.markProfileDirty(p.peerID, "日常委托每日 0:00 (UTC) 按服务器时间刷新")
+			w.markProfileDirty(p.peerID, protocol.Noticef("日常委托每日 0:00 (UTC) 按服务器时间刷新"))
 		}
 
 	case arg == protocol.QuestActRefreshWeekly:
 		n := p.profile.RefreshWeeklyQuests(w.now())
 		if n > 0 {
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, fmt.Sprintf("新的一周：已刷新 %d 项周常挑战", n))
+			w.markProfileDirty(p.peerID, protocol.Noticef("新的一周：已刷新 %d 项周常挑战", n))
 		} else {
-			w.markProfileDirty(p.peerID, "周常挑战每周一 0:00 (UTC) 按服务器时间刷新")
+			w.markProfileDirty(p.peerID, protocol.Noticef("周常挑战每周一 0:00 (UTC) 按服务器时间刷新"))
 		}
 
 	case arg == protocol.QuestActClaimDailyBonus:
 		gold, xp, shards, leveled, err := p.profile.ClaimDailyCommissionBonus()
 		if err != nil {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("请先交付 %d 项日常委托", progression.DailyBonusRequired))
+			w.markProfileDirty(p.peerID, protocol.Noticef("请先交付 %d 项日常委托", progression.DailyBonusRequired))
 			return
 		}
 		w.applyProfileStats(p, leveled)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("每日委托宝箱：+%dG +%dXP +%d碎片 +1星辰钻", gold, xp, shards)
+		notice := protocol.Noticef("每日委托宝箱：+%dG +%dXP +%d碎片 +1星辰钻", gold, xp, shards)
 		if leveled {
-			notice = fmt.Sprintf("升级 Lv.%d! %s", p.profile.Level, notice)
+			notice = protocol.Noticef("升级 Lv.%d! %s", p.profile.Level, notice)
 		}
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
@@ -281,7 +269,7 @@ func (w *World) stepQuestLocations(p *playerState) {
 	w.persistProfile(p)
 	notice := ""
 	if len(completed) > 0 {
-		notice = "探索任务目标已达成 · 请前往交付人处交付"
+		notice = protocol.Noticef("探索任务目标已达成 · 请前往交付人处交付")
 	}
 	w.markProfileDirty(p.peerID, notice)
 }

@@ -246,11 +246,11 @@ func TestEveryQuestCompletesThroughSimHooksAndPaysItsRewards(t *testing.T) {
 			if st := p.profile.QuestStateOf(def.ID); st != protocol.QuestStateClaimed {
 				t.Fatalf("turn-in at %s: state %d, notice %q", meta.TurnInNPC, st, w.dirtyProfiles[p.peerID])
 			}
-			notice := w.dirtyProfiles[p.peerID]
-			if gold > 0 && (p.profile.Gold < goldBefore+gold || !strings.Contains(notice, fmt.Sprintf("+%dG", gold))) {
+			notice := rendered(w.dirtyProfiles[p.peerID])
+			if gold > 0 && (p.profile.Gold < goldBefore+gold || !strings.Contains(notice, fmt.Sprintf("+%d 金币", gold))) {
 				t.Errorf("gold reward %d not paid: %d -> %d (notice %q)", gold, goldBefore, p.profile.Gold, notice)
 			}
-			if xp > 0 && !strings.Contains(notice, fmt.Sprintf("+%dXP", xp)) {
+			if xp > 0 && !strings.Contains(notice, fmt.Sprintf("+%d 经验", xp)) {
 				t.Errorf("xp reward %d not paid (notice %q)", xp, notice)
 			}
 			for id, n := range items {
