@@ -212,6 +212,21 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if name == "white_villa" || name == "canal_house" || name == "hill_pagoda" || name == "timber_hall" || name == "sun_gate" {
+			if len(painted.LinearColors) != len(painted.Positions) {
+				t.Fatalf("missing vertex AO on %s", name)
+			}
+			lo, hi := float32(1), float32(0)
+			for i, c := range painted.LinearColors {
+				lo, hi = min(lo, c.X), max(hi, c.X)
+				if c.X != c.Y || c.Y != c.Z || c.W != 1 || math.Abs(float64(craftNormal(painted.Normals[i], c.X).Len()-c.X)) > .001 {
+					t.Fatalf("lost occlusion on %s vertex %d: %v", name, i, c)
+				}
+			}
+			if hi < .95 || lo > .7 {
+				t.Fatalf("missing exposed or occluded vertices on %s: %v..%v", name, lo, hi)
+			}
+		}
 		if len(painted.Indices) != len(m.Indices) {
 			t.Fatalf("lost geometry in %s", name)
 		}
@@ -225,6 +240,9 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 	}
 	for _, name := range []string{"copse", "willow", "grassland", "scrub", "snow_spruce", "flower_cherry", "date_palm", "white_villa", "cypress", "bougainvillea", "oats", "lupine", "petals"} {
 		m := botanicalMesh(name)
+		if len(m.Indices)/3 > 1800 {
+			t.Fatalf("%s exceeds the foliage budget: %d triangles", name, len(m.Indices)/3)
+		}
 		if len(m.Positions) == 0 || len(m.UVs) != len(m.Positions) || len(m.Normals) != len(m.Positions) || len(m.Indices)%3 != 0 {
 			t.Fatalf("bad foliage streams for %s", name)
 		}

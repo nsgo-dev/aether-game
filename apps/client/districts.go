@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/nsgo/base"
@@ -14,6 +15,17 @@ import (
 func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 	add := func(p staticProp) { *dst = append(*dst, p) }
 	for _, s := range world.FastTravelSpots[world.FirstDistrict:] {
+		for _, obj := range streetDetails[s.ID] {
+			x, z := s.X+obj.X, s.Z+obj.Z
+			y := world.GroundHeight(r.terrain, x, z)
+			if obj.Model == "lantern_rope" && s.ID == "canal" && obj.X == 0 {
+				y = world.GroundHeight(r.terrain, x+6, z)
+			}
+			size := obj.Scale
+			xf := composeNodeMat(x, y, z, 0, obj.Yaw, 0, math3d.Vec3{X: size, Y: size, Z: size})
+			addStaticWorldProp(add, r.field[obj.Model], x, y, z, 6*size, 72, xf, true)
+			r.groundContact(add, obj.Model, x, y, z, obj.Yaw, size)
+		}
 		for _, obj := range world.DistrictLayouts[s.ID] {
 			x, z := s.X+obj.X, s.Z+obj.Z
 			y := world.GroundHeight(r.terrain, x, z)
@@ -42,11 +54,78 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 				radius, reach = 4*size, 62
 			}
 			addStaticWorldProp(add, r.field[obj.Model], x, y, z, radius, reach, xf, !path)
+			r.groundContact(add, obj.Model, x, y, z, obj.Yaw, size)
 			if obj.Model == "flower_cherry" {
 				r.hubSakuraAnchors = append(r.hubSakuraAnchors, math3d.Vec3{X: x, Y: y + 5*size, Z: z})
 			}
 		}
 	}
+}
+
+// Small street furnishings are visual only. All walking surfaces and building walls stay in the shared world layout.
+var streetDetails = map[string][]world.DistrictProp{
+	"canal": {
+		{Model: "tea_stand", X: -6.79, Z: 1.97, Yaw: .65, Scale: 1.08},
+		{Model: "tea_stand", X: 8.69, Z: -9.44, Yaw: -1.04, Scale: .82},
+		{Model: "lantern_rope", X: -5.53, Z: -5.27, Yaw: math.Pi / 2, Scale: .89},
+		{Model: "lantern_rope", X: 5.53, Z: -6.34, Yaw: math.Pi / 2, Scale: .93},
+		// Keep the cross-canal span clear of the camera orbit on the bridge deck.
+		{Model: "lantern_rope", Z: -13.22, Scale: 1.79},
+	},
+	"shrine": {
+		{Model: "ema_rack", X: -4.11, Z: .14, Yaw: .63, Scale: 1.03},
+		{Model: "ema_rack", X: 4.06, Z: -8.59, Yaw: -1.01, Scale: .89},
+		{Model: "ema_rack", X: -4.85, Z: -17.21, Yaw: .75, Scale: .92},
+		{Model: "lantern_rope", X: -3.92, Z: -4.91, Yaw: 1.57, Scale: .99},
+		{Model: "lantern_rope", X: 4.08, Z: -3.69, Yaw: 1.57, Scale: .91},
+	},
+	"fjord": {
+		{Model: "firewood_sled", X: -3.49, Z: .74, Yaw: -.36, Scale: 1.09},
+		{Model: "firewood_sled", X: 4.58, Z: -9.46, Yaw: 1.15, Scale: .93},
+		{Model: "firewood_sled", X: -5.87, Z: -22, Yaw: .36, Scale: .87},
+	},
+	"sun": {
+		{Model: "amphorae", X: -4.36, Z: -1.41, Yaw: .32, Scale: 1.32},
+		{Model: "amphorae", X: 3.62, Z: -4.14, Yaw: -.82, Scale: 1.14},
+		{Model: "amphorae", X: 5.06, Z: -4.27, Yaw: -.31, Scale: .73},
+		{Model: "amphorae", X: -4.59, Z: -13, Yaw: .77, Scale: 1.09},
+		{Model: "souk", X: 7.68, Z: 2.18, Yaw: -1.67, Scale: 1.07},
+	},
+	"azure": {
+		{Model: "pergola", X: -3.59, Z: -4.13, Yaw: 1.28, Scale: .9},
+		{Model: "amphorae", X: -3.11, Z: -1.88, Yaw: .14, Scale: .92},
+		{Model: "amphorae", X: 2.08, Z: -1.77, Yaw: -.41, Scale: .87},
+		{Model: "amphorae", X: -3.62, Z: -13.7, Yaw: .57, Scale: 1.19},
+	},
+}
+
+// A soft occlusion footprint anchors contact points even outside the directional shadow cascade.
+func (r *toonRenderer) groundContact(add func(staticProp), model string, x, y, z, yaw, scale float32) {
+	var w, d float32
+	switch model {
+	case "canal_house", "red_cabin", "white_villa", "azure_dome", "sail_mill", "tea_pavilion":
+		w, d = 5, 4.45
+	case "timber_hall", "hill_pagoda":
+		w, d = 6.3, 6.91
+	case "snow_spruce", "flower_cherry", "date_palm", "cypress":
+		w, d = 2.89, 2.89
+	case "stone_light", "lotus_column", "lantern", "amphorae":
+		w, d = 1.51, 1.34
+	case "tea_stand", "firewood_sled", "ema_rack", "pergola", "souk":
+		w, d = 2.79, 1.55
+	default:
+		return
+	}
+	w *= scale
+	d *= scale
+	sn, cs := math.Sincos(float64(yaw))
+	gradient := func(u, v float32) float32 {
+		dx, dz := float32(cs)*u+float32(sn)*v, float32(cs)*v-float32(sn)*u
+		rise := world.GroundHeight(r.terrain, x+dx, z+dz) - world.GroundHeight(r.terrain, x-dx, z-dz)
+		return float32(math.Atan2(float64(rise), 2*math.Hypot(float64(u), float64(v))))
+	}
+	xf := math3d.Translate(math3d.Vec3{X: x, Y: y + .052, Z: z}).Mul(math3d.RotateY(yaw)).Mul(math3d.RotateZ(gradient(w*.45, 0))).Mul(math3d.RotateX(-gradient(0, d*.45))).Mul(math3d.Scale(math3d.Vec3{X: w, Y: 1, Z: d}))
+	add(makeStaticProp(x, y, z, max(w, d), 69, r.discMesh, r.matShadowSoft, xf, toonchar.EnvAlpha, false))
 }
 
 // Map silhouettes use the same local coordinates as the road and building meshes.

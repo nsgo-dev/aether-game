@@ -64,6 +64,9 @@ func paletteModel(name string) (render3d.Mesh, image.Image, error) {
 		return render3d.Mesh{}, nil, fmt.Errorf("%s: decode palette: %w", name, err)
 	}
 	mesh, err := modelMesh(name, doc)
+	if err == nil {
+		mesh.LinearColors = doc.Meshes[0].Primitives[0].Colors0
+	}
 	return mesh, img, err
 }
 

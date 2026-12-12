@@ -107,6 +107,8 @@ const (
 // AnimState describes the per-frame locomotion and combat animation inputs.
 type AnimState struct {
 	Speed     float32       // smoothed horizontal movement speed in m/s
+	OnTerrain bool          // Enable terrain sampling only for overworld actors.
+	Slope     float32       // Ground rise per metre in the rendered forward direction.
 	YawVel    float32       // angular turn velocity in rad/s (drives hair/skirt whip)
 	Airborne  bool          // mid-air jump / gliding state
 	Swimming  bool          // water surface swimming state

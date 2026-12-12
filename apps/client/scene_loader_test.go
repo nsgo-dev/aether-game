@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image/png"
 	"io/fs"
+	"math"
 	"os"
 	"path"
 	"path/filepath"
@@ -93,6 +94,8 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	var curZone uint8 = protocol.ZoneHub
 	var curWing uint8 = 0
 	var view string
+	gaitFrame := -1
+	bridgeWalk := os.Getenv("AETHER_AUDIT_GAIT") == "bridge"
 	step := 0
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -204,11 +207,33 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					}
 					distance = 10.8
 				}
+				stamp := time.Duration(step) * 100 * time.Millisecond
+				if gaitFrame >= 0 {
+					// Fixed 24 fps timeline, independent of GPU readback and extra redraws.
+					stamp = time.Duration(gaitFrame+1) * time.Second / 24
+					hero := &snap.Players[0]
+					t := float32(gaitFrame) / 24
+					hero.X = -5 + 1.8*min(max(t-.25, 0), 1) + 5.6*min(max(t-1.25, 0), .75)
+					hero.Z = 8 - 5.6*min(max(t-2, 0), 1.42)
+					hero.Yaw = math.Pi / 2
+					if t >= 2 {
+						hero.Yaw = math.Pi
+					}
+					flight := min(max((t-2.45)/.75, 0), 1)
+					hero.Y = 5.6 * flight * (1 - flight)
+					distance, pitch, yaw = 3.45, .08, -.43
+					if bridgeWalk {
+						hero.X, hero.Z = -69.65+2.3*min(max(t-.54, 0), 3.05), 190
+						hero.Yaw = math.Pi / 2
+						hero.Y = renderer.supportHeight(hero.X, hero.Z)
+						distance, pitch, yaw = 3.72, .52, -.28
+					}
+				}
 				renderErr = renderer.draw(
 					frame, snap, netplay.PeerID(1), 0,
 					yaw, pitch, distance,
 					0, 0, 0, nil,
-					renderer.startTime.Add(time.Duration(step)*100*time.Millisecond),
+					renderer.startTime.Add(stamp),
 					false, 0, false,
 				)
 			},
@@ -240,12 +265,23 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
 		shots = append(shots, shot{name: spot.ID, zone: protocol.ZoneHub}, shot{name: spot.ID + "_vista", zone: protocol.ZoneHub}, shot{name: spot.ID + "_street", zone: protocol.ZoneHub})
 	}
-	for _, sh := range shots {
+	gaitStart := len(shots)
+	if os.Getenv("AETHER_AUDIT_GAIT") != "" {
+		for i := range 96 {
+			shots = append(shots, shot{name: fmt.Sprintf("gait_%03d", i), zone: protocol.ZoneHub})
+		}
+	}
+	for idx, sh := range shots {
+		if idx >= gaitStart {
+			gaitFrame = idx - gaitStart
+		}
 		view = sh.name
 		curZone = sh.zone
 		curWing = sh.wing
 		app.Advance(32)
-		app.Advance(32)
+		if gaitFrame < 0 {
+			app.Advance(32)
+		}
 		if setupErr != nil {
 			t.Fatalf("setup: %v", setupErr)
 		}

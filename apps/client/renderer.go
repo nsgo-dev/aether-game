@@ -137,7 +137,9 @@ type peerAnimState struct {
 	prevX          float32
 	prevY          float32
 	prevZ          float32
-	prevYaw        float32
+	facing         float32
+	sampleSpeed    float32
+	lastZone       uint8
 	lastSimMoveSec float32
 	smoothSpeed    float32
 	smoothYawVel   float32
@@ -146,6 +148,55 @@ type peerAnimState struct {
 	lodSeed        uint64
 	lastJoints     []math3d.Mat4
 	lodAccumDT     time.Duration
+}
+
+func (r *toonRenderer) supportHeight(x, z float32) float32 {
+	h := world.GroundHeight(r.terrain, x, z)
+	if roof, ok := world.DistrictRoof(r.terrain, x, z); ok {
+		return max(h, roof)
+	}
+	return h
+}
+
+// Sample speed only on position updates. Integrate the filter every render frame, even when multiple frames share a snapshot.
+func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, dt float32) float32 {
+	dx, dz := p.X-a.prevX, p.Z-a.prevZ
+	d2 := dx*dx + dz*dz
+	if !a.hasPrev || a.lastZone != zone || d2 > 9 || math.Abs(float64(p.Y-a.prevY)) > 3 {
+		a.hasPrev = true
+		a.lastZone = zone
+		a.prevX, a.prevY, a.prevZ = p.X, p.Y, p.Z
+		a.facing, a.lastSimMoveSec = p.Yaw, now
+		a.sampleSpeed, a.smoothSpeed, a.smoothYawVel = 0, 0, 0
+		a.vrmAnim = nil
+		a.paletteReady = false
+		a.lodAccumDT = 0
+		return p.Yaw
+	}
+	dt = max(dt, .001)
+	if d2 > 0.0005*0.0005 {
+		elapsed := now - a.lastSimMoveSec
+		if elapsed > .16 || elapsed <= 0 {
+			elapsed = max(dt, .05)
+		}
+		a.sampleSpeed = min(12, float32(math.Sqrt(float64(d2)))/elapsed)
+		a.lastSimMoveSec = now
+		a.prevX, a.prevZ = p.X, p.Z
+	} else if now-a.lastSimMoveSec > .075 {
+		a.sampleSpeed = 0
+	}
+	a.prevY = p.Y
+	response := float32(1 - math.Exp(-20*float64(dt)))
+	a.smoothSpeed += (a.sampleSpeed - a.smoothSpeed) * response
+	if a.smoothSpeed < .03 {
+		a.smoothSpeed = 0
+	}
+	// Lead with the gaze and limit body rotation, including across the +/-pi seam.
+	delta := float32(math.Remainder(float64(p.Yaw-a.facing), 2*math.Pi))
+	turn := clampF32Local(delta*float32(1-math.Exp(-16*float64(dt))), -12*dt, 12*dt)
+	a.facing = float32(math.Remainder(float64(a.facing+turn), 2*math.Pi))
+	a.smoothYawVel += (turn/dt - a.smoothYawVel) * response
+	return a.facing
 }
 
 type appearanceKey struct {
@@ -898,6 +949,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		if err != nil {
 			return err
 		}
+		for i, c := range painted.LinearColors {
+			painted.Normals[i] = craftNormal(painted.Normals[i], c.X)
+		}
 		gm, err := uploadMesh(name, painted)
 		if err != nil {
 			return err
@@ -920,7 +974,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return err
 	}
-	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{.82, .87, .8, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .15, AlphaCutoff: .36, WindSway: .035})
+	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{.82, .87, .8, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .12, AlphaCutoff: .36, WindSway: .067, LeafAtlas: true})
 	if err != nil {
 		return err
 	}
@@ -1168,6 +1222,9 @@ func bakeStaticProps(cx *core.Scope, dev *gpu.Device, props []staticProp, cpuMes
 				n := math3d.Vec3Up()
 				if vi < len(cm.Normals) {
 					n = nrmMat.TransformDir(cm.Normals[vi]).Norm()
+					if len(cm.LinearColors) != 0 {
+						n = craftNormal(n, cm.LinearColors[vi].X)
+					}
 				}
 				merged.Normals = append(merged.Normals, n)
 				if vi < len(cm.UVs) {
@@ -2293,58 +2350,12 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 			return sceneFrame{}, err
 		}
 
-		// Smooth 20Hz sim-tick velocity into 60fps render frames without dropping to 0 between ticks!
-		dtSec := float32(dt.Seconds())
-		if dtSec <= 0 {
-			dtSec = 1.0 / 60.0
-		}
-		if animState.hasPrev {
-			mdx, mdz := p.X-animState.prevX, p.Z-animState.prevZ
-			distSq := mdx*mdx + mdz*mdz
-			if distSq > 0.0005*0.0005 {
-				dist := float32(math.Sqrt(float64(distSq)))
-				simDT := elapsedSec - animState.lastSimMoveSec
-				if simDT < 0.012 {
-					simDT = 0.012
-				}
-				if simDT > 0.16 {
-					simDT = dtSec
-				}
-				instSpeed := dist / simDT
-				if instSpeed > 12.0 {
-					instSpeed = 12.0
-				}
-				animState.smoothSpeed += (instSpeed - animState.smoothSpeed) * min(float32(1), dtSec*14)
-				animState.lastSimMoveSec = elapsedSec
-				animState.prevX, animState.prevY, animState.prevZ = p.X, p.Y, p.Z
-			} else if elapsedSec-animState.lastSimMoveSec > 0.095 {
-				// No movement for >95ms (~2 sim ticks): decay smoothly back to idle!
-				animState.smoothSpeed += (0 - animState.smoothSpeed) * min(float32(1), dtSec*12)
-				if animState.smoothSpeed < 0.04 {
-					animState.smoothSpeed = 0
-				}
-			}
-			// Angular turn velocity (wrapped shortest angle) drives hair & skirt whip on turns.
-			dYaw := p.Yaw - animState.prevYaw
-			const twoPi = 2 * math.Pi
-			if dYaw > math.Pi || dYaw < -math.Pi {
-				dYaw -= twoPi * float32(math.Floor(float64(dYaw+math.Pi)/twoPi))
-			}
-			instYawVel := dYaw / dtSec
-			animState.smoothYawVel += (instYawVel - animState.smoothYawVel) * min(float32(1), dtSec*10)
-			animState.prevYaw = p.Yaw
-		} else {
-			animState.prevX, animState.prevY, animState.prevZ = p.X, p.Y, p.Z
-			animState.prevYaw = p.Yaw
-			animState.lastSimMoveSec = elapsedSec
-			animState.hasPrev = true
-		}
-		speed := animState.smoothSpeed
-		yawVel := animState.smoothYawVel
-
+		// p is a snapshot copy. Keep authoritative movement and targeting unchanged.
+		p.Yaw = animState.trackMotion(p, snap.Zone, elapsedSec, float32(dt.Seconds()))
+		speed, yawVel := animState.smoothSpeed, animState.smoothYawVel
 		groundY := float32(0)
 		if snap.Zone == protocol.ZoneHub {
-			groundY = world.GroundHeight(r.terrain, p.X, p.Z)
+			groundY = r.supportHeight(p.X, p.Z)
 		}
 		swimming := p.MoveMode == protocol.MoveModeSwim
 		flying := p.MoveMode == protocol.MoveModeFly || p.MoveMode == protocol.MoveModeMountFly
@@ -2392,6 +2403,12 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 		emote, hasEmote := protocol.EmoteOf(snap.Ext, uint32(p.PeerID))
 		charState, charStateSec := animState.act.observe(&p, emote, hasEmote, r.anims.peerHit(p.PeerID), speed, airborne, elapsedSec)
 		animInput = playerAnimState(animInput, charState, charStateSec, emote.Emote)
+		if snap.Zone == protocol.ZoneHub && !airborne && !swimming && !flying && mountPose == toonchar.MountPoseNone {
+			sn, cs := math.Sincos(float64(p.Yaw))
+			dx, dz := .36*float32(sn), .36*float32(cs)
+			animInput.OnTerrain = true
+			animInput.Slope = clampF32Local((r.supportHeight(p.X+dx, p.Z+dz)-r.supportHeight(p.X-dx, p.Z-dz))/.72, -.65, .65)
+		}
 		animState.trail.Update(dt)
 		if p.Flags&(protocol.PlayerFlagDashing|protocol.PlayerFlagGliding) != 0 || flying || speed > 5.5 || (p.MountID > 0 && speed > 2.2) {
 			trailY := p.Y + 1.05

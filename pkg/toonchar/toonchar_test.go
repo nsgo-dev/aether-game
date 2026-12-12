@@ -650,3 +650,122 @@ func BenchmarkLoadVRMAvatarBytes(b *testing.B) {
 		}
 	}
 }
+
+func TestJumpStartsFromTakeoffAndRecovers(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jump := func(delay int) (math3d.Mat4, float32, float32) {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		step := func(air bool) { a.Update(time.Second/60, math3d.Mat4Identity(), toonchar.AnimState{Airborne: air}) }
+		for range delay {
+			step(false)
+		}
+		for range 35 {
+			step(true)
+		}
+		knee := a.JointWorld(toonchar.VRMLeftLowerLeg)
+		for range 7 {
+			step(false)
+		}
+		landing := a.JointWorld(toonchar.VRMHips)[13]
+		for range 29 {
+			step(false)
+		}
+		return knee, landing, a.JointWorld(toonchar.VRMHips)[13]
+	}
+	first, low, rest := jump(30)
+	other, _, _ := jump(100)
+	if diff := matDiff(first, other); diff > .005 {
+		t.Fatalf("airborne pose depends on idle duration: %v", diff)
+	}
+	if rest-low < .035 {
+		t.Fatalf("missing landing compression and recovery: %f, %f", low, rest)
+	}
+}
+
+func TestVRMFeetOnTerrain(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	makeAnimator := func() *toonchar.VRMAnimator {
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(lib)
+		return a
+	}
+	const s float32 = 1.17
+	root := math3d.Translate(math3d.Vec3{X: 20, Y: 3, Z: 40}).Mul(math3d.RotateY(1.2)).Mul(math3d.Scale(math3d.Vec3{X: s, Y: s, Z: s}))
+	ground := func(x, z float32) float32 { return 3 + .29*(x-20) - .17*(z-40) }
+	for _, fps := range []int{30, 60, 120} {
+		a := makeAnimator()
+		for range fps {
+			a.UpdateOnGround(time.Second/time.Duration(fps), root, toonchar.AnimState{}, ground)
+		}
+		for _, joint := range []int{toonchar.VRMLeftFoot, toonchar.VRMRightFoot} {
+			foot := a.JointWorld(joint)
+			err := foot[13] - ground(foot[12], foot[14]) - s*avatar.Rig.RestWorld[joint][13]
+			if math.Abs(float64(err)) > .006 {
+				t.Errorf("%d fps ankle %d clearance error %.4f", fps, joint, err)
+			}
+		}
+	}
+	for _, st := range []toonchar.AnimState{{Airborne: true}, {Swimming: true}, {Flying: true}, {Down: true}, {MountPose: toonchar.MountPoseStraddle}} {
+		a := makeAnimator()
+		a.UpdateOnGround(time.Second/60, root, st, func(float32, float32) float32 { t.Fatal("sampled terrain for excluded pose"); return 0 })
+	}
+	// A discontinuity under one foot must not pull the character onto a neighbouring roof.
+	a, b := makeAnimator(), makeAnimator()
+	for range 30 {
+		a.UpdateOnGround(time.Second/60, root, toonchar.AnimState{}, func(x, z float32) float32 { return 12 })
+		b.Update(time.Second/60, root, toonchar.AnimState{})
+	}
+	if matDiff(a.JointWorld(toonchar.VRMLeftFoot), b.JointWorld(toonchar.VRMLeftFoot)) > 1e-5 {
+		t.Fatal("snapped to a distant surface")
+	}
+	// Compare the same contact window on the unmodified clip and the grounded clip.
+	a, b = makeAnimator(), makeAnimator()
+	var start, rawStart float32
+	for i := 0; i <= 148; i++ {
+		walk := toonchar.AnimState{Speed: 1.65}
+		transform := math3d.Translate(math3d.Vec3{Z: float32(i) * walk.Speed / 60})
+		a.UpdateOnGround(time.Second/60, transform, walk, func(float32, float32) float32 { return 0 })
+		b.Update(time.Second/60, transform, walk)
+		if i == 138 {
+			start = a.JointWorld(toonchar.VRMLeftFoot)[14]
+			rawStart = b.JointWorld(toonchar.VRMLeftFoot)[14]
+		}
+	}
+	slip := math.Abs(float64(a.JointWorld(toonchar.VRMLeftFoot)[14] - start))
+	rawSlip := math.Abs(float64(b.JointWorld(toonchar.VRMLeftFoot)[14] - rawStart))
+	t.Logf("stance drift before %.5f m, after %.5f m", rawSlip, slip)
+	if slip > .008 || slip >= rawSlip {
+		t.Errorf("stance drift %.5f vs raw %.5f", slip, rawSlip)
+	}
+}

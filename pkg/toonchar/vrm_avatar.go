@@ -874,17 +874,25 @@ func luminanceLiftRGBA(src *image.RGBA, gain float32) *image.RGBA {
 // VRMAnimator evaluates studio CC0 motion-capture locomotion & combat animations
 // layered with 2nd-order SpringBone secondary physics for long hair and skirt flaps.
 type VRMAnimator struct {
-	bundle    *RigBundle
-	mocap     *VRMMocapLibrary
-	idleTime  float32
-	locoPhase float32 // normalized [0, 1) synchronized stride cycle across walk/jog/sprint
-	moveBlend float32 // 0 = idle, 1 = moving
-	speedFilt float32 // smoothed horizontal speed (m/s)
-	castBlend float32
-	castTime  float32
-	airBlend  float32
-	downBlend float32
-	downTime  float32
+	contacts      [2]footContact
+	pelvisDrop    float32
+	bundle        *RigBundle
+	mocap         *VRMMocapLibrary
+	idleTime      float32
+	locoPhase     float32 // normalized [0, 1) synchronized stride cycle across walk/jog/sprint
+	moveBlend     float32 // 0 = idle, 1 = moving
+	speedFilt     float32 // smoothed horizontal speed (m/s)
+	castBlend     float32
+	castTime      float32
+	airBlend      float32
+	airTime       float32
+	wasAirborne   bool
+	landingTime   float32
+	landingWeight float32
+	acceleration  float32
+	slope         float32
+	downBlend     float32
+	downTime      float32
 
 	// Smoothly blended upper-body weapon & offhand stance offsets (bones VRMSpine..VRMRightHand).
 	stanceInit        bool
@@ -971,6 +979,11 @@ func (a *VRMAnimator) SetMocap(lib *VRMMocapLibrary) {
 
 // Update advances locomotion, combat, and hair/skirt spring physics and returns world-space skinning matrices.
 func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimState) []math3d.Mat4 {
+	return a.UpdateOnGround(dt, rootWorld, st, nil)
+}
+
+// UpdateOnGround fits the near player's legs to a world-space height sampler. The renderer supplies a translation, yaw and uniform scale in rootWorld.
+func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st AnimState, height func(x, z float32) float32) []math3d.Mat4 {
 	dtSec := float32(dt.Seconds())
 	if dtSec < 0 {
 		dtSec = 0
@@ -983,9 +996,12 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	}
 
 	// Smooth speed and state blends so transitions never pop or twitch.
-	a.speedFilt += (st.Speed - a.speedFilt) * clamp01(dtSec*12)
+	response := float32(1 - math.Exp(-18*float64(dtSec)))
+	a.acceleration += (clampRange((st.Speed-a.speedFilt)*.55, -1, 1) - a.acceleration) * response
+	a.slope += (st.Slope - a.slope) * response
+	a.speedFilt += (st.Speed - a.speedFilt) * response
 	targetMove := clamp01((a.speedFilt - 0.12) / 0.55)
-	a.moveBlend += (targetMove - a.moveBlend) * clamp01(dtSec*10)
+	a.moveBlend += (targetMove - a.moveBlend) * response
 
 	targetCast := float32(0)
 	if st.Casting {
@@ -997,10 +1013,22 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	a.castBlend += (targetCast - a.castBlend) * clamp01(dtSec*14)
 
 	targetAir := float32(0)
-	if st.Airborne {
+	if st.Airborne && !st.Down && !st.Swimming && !st.Flying && st.MountPose == MountPoseNone {
 		targetAir = 1
+		if !a.wasAirborne {
+			a.airTime = 0
+		}
+		a.airTime += dtSec
+		a.landingWeight = 0
+	} else {
+		if a.wasAirborne {
+			a.landingWeight = clamp01(a.airTime / .34)
+			a.landingTime = 0
+		}
+		a.landingTime += dtSec
 	}
-	a.airBlend += (targetAir - a.airBlend) * clamp01(dtSec*12)
+	a.wasAirborne = targetAir > 0
+	a.airBlend += (targetAir - a.airBlend) * response
 
 	targetSwim := float32(0)
 	if st.Swimming && !st.Down {
@@ -1062,22 +1090,14 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 
 	a.idleTime += dtSec
 
-	// Compute synchronized stride frequency matching real travel speed (eliminates foot skating!).
-	if a.moveBlend > 0.01 {
-		cycleDur := float32(1.30) // Walk_Loop natural duration at ~1.8 m/s
-		if a.speedFilt > 1.8 {
-			tJog := clamp01((a.speedFilt - 1.8) / 2.6)
-			cycleDur = 1.30*(1-tJog) + 0.88*tJog
-		}
-		if a.speedFilt > 4.4 {
-			tSpr := clamp01((a.speedFilt - 4.4) / 2.4)
-			cycleDur = 0.88*(1-tSpr) + 0.64*tSpr
-		}
-		speedScale := clampRange(a.speedFilt/1.8, 0.55, 1.85)
-		if a.speedFilt > 1.8 {
-			speedScale = clampRange(a.speedFilt/3.8, 0.72, 1.45)
-		}
-		a.locoPhase += (dtSec / cycleDur) * (0.65 + 0.35*speedScale)
+	// Measured ankle sweeps during support in the bundled walk, jog and sprint clips, in metres per cycle.
+	if a.moveBlend > .005 {
+		jog := clamp01((a.speedFilt - 1.65) / 2.55)
+		sprint := clamp01((a.speedFilt - 4.2) / 2.35)
+		cadence := min(2.32, a.speedFilt/1.32)
+		cadence += (a.speedFilt/3.72 - cadence) * jog
+		cadence += (a.speedFilt/3.27 - cadence) * sprint
+		a.locoPhase += dtSec * min(2.36, cadence)
 		a.locoPhase -= float32(math.Floor(float64(a.locoPhase)))
 	}
 
@@ -1103,17 +1123,13 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 			pose = idleBase
 		}
 		if a.moveBlend > 0.005 && walkClip != nil {
-			// Continuous 3-tier mocap blendspace: Walk (0..2.4 m/s) -> Jog (2.4..5.0 m/s) -> Sprint (5.0+ m/s)
-			var locoPose VRMMocapFrame
-			switch {
-			case a.speedFilt <= 2.4 || jogClip == nil:
-				locoPose = walkClip.SampleNorm(a.locoPhase)
-			case a.speedFilt <= 5.0 || sprintClip == nil:
-				wJog := clamp01((a.speedFilt - 2.4) / 2.6)
-				locoPose = blendMocapFrames(walkClip.SampleNorm(a.locoPhase), jogClip.SampleNorm(a.locoPhase), wJog)
-			default:
-				wSpr := clamp01((a.speedFilt - 5.0) / 2.2)
-				locoPose = blendMocapFrames(jogClip.SampleNorm(a.locoPhase), sprintClip.SampleNorm(a.locoPhase), wSpr)
+			// Mid-stance occurs later in the walk cycle than in either running clip.
+			locoPose := walkClip.SampleNorm(a.locoPhase + .19)
+			if jogClip != nil && a.speedFilt > 1.65 {
+				locoPose = blendMocapFrames(locoPose, jogClip.SampleNorm(a.locoPhase+.10), clamp01((a.speedFilt-1.65)/2.55))
+			}
+			if sprintClip != nil && a.speedFilt > 4.2 {
+				locoPose = blendMocapFrames(locoPose, sprintClip.SampleNorm(a.locoPhase+.11), clamp01((a.speedFilt-4.2)/2.35))
 			}
 			if a.moveBlend >= 0.995 {
 				pose = locoPose
@@ -1121,12 +1137,13 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 				pose = blendMocapFrames(pose, locoPose, a.moveBlend)
 			}
 		}
-		airClip := a.mocap.clipJump
-		if st.State == CharGlide && a.mocap.clipGlide != nil {
-			airClip = a.mocap.clipGlide
-		}
-		if a.airBlend > 0.005 && airClip != nil {
-			pose = blendMocapFrames(pose, airClip.SampleTime(a.idleTime), a.airBlend)
+		if a.airBlend > 0.005 {
+			// A glide loops its own clip; a jump plays its clip once from take-off and holds near the apex.
+			if st.State == CharGlide && a.mocap.clipGlide != nil {
+				pose = blendMocapFrames(pose, a.mocap.clipGlide.SampleTime(a.idleTime), a.airBlend)
+			} else if a.mocap.clipJump != nil {
+				pose = blendMocapFrames(pose, a.mocap.clipJump.SampleNorm(min(.82, a.airTime*.96)), a.airBlend)
+			}
 		}
 		if a.dashBlend > 0.005 && a.mocap.clipDash != nil {
 			pose = blendMocapFrames(pose, a.mocap.clipDash.SampleTime(a.dashTime), a.dashBlend)
@@ -1199,6 +1216,7 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 		for b := range 18 {
 			a.poseBuf.Joints[b].Rot = pose.Rots[b]
 		}
+		a.balance(st, height != nil)
 		// Estimate signed thigh forward swing (positive when leg swings forward +Z) for skirt collision!
 		lDir := pose.Rots[VRMLeftUpperLeg].RotateVec3(math3d.Vec3{Y: -1})
 		rDir := pose.Rots[VRMRightUpperLeg].RotateVec3(math3d.Vec3{Y: -1})
@@ -1282,6 +1300,13 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	a.poseBuf.Joints[VRMSkirtBack].Rot = quatXZ(a.skirtSpring[1].x, a.skirtSpring[1].z)
 	a.poseBuf.Joints[VRMSkirtLeft].Rot = quatZX(a.skirtSpring[2].z, a.skirtSpring[2].x)
 	a.poseBuf.Joints[VRMSkirtRight].Rot = quatZX(a.skirtSpring[3].z, a.skirtSpring[3].x)
+
+	if height != nil && !st.Airborne && !st.Flying && !st.Swimming && !st.Down && st.MountPose == MountPoseNone && a.mountBlend+a.swimBlend+a.flyBlend+a.downBlend < .01 {
+		a.fitFeet(rootWorld, height, dtSec, st.YawVel)
+	} else {
+		a.contacts = [2]footContact{}
+		a.pelvisDrop = 0
+	}
 
 	// Fuse world-matrix propagation and skinning-matrix evaluation in a single L1-warm pass
 	// using cached integer parent indices (zero cross-package rig.Parent calls).
@@ -1381,6 +1406,58 @@ func (a *VRMAnimator) JointWorld(idx int) math3d.Mat4 {
 		return math3d.Mat4Identity()
 	}
 	return a.worldBuf[idx]
+}
+
+// Distribute turns along the spine, lower the centre of mass on impact and counter-rotate the ankles as the knees flex.
+func (a *VRMAnimator) balance(st AnimState, fitFeet bool) {
+	weight := (1 - a.mountBlend) * (1 - a.swimBlend) * (1 - a.flyBlend) * (1 - a.downBlend) * (1 - a.castBlend)
+	if weight < .001 {
+		return
+	}
+	ground := weight * (1 - a.airBlend)
+	speed := clamp01(a.speedFilt / 6)
+	turn := clampRange(st.YawVel/7, -1, 1) * ground
+	bank := turn * speed
+	impact := float32(0)
+	if a.landingTime < .32 {
+		u := a.landingTime / .32
+		impact = ground * a.landingWeight * 6.75 * u * (1 - u) * (1 - u)
+	}
+	// Relaxed breathing remains visible through the idle hold.
+	breath := float32(math.Sin(float64(a.idleTime)*2.17)) * (1 - a.moveBlend) * ground
+	lean := ground*(.105*a.acceleration+.085*speed+.17*a.slope) + .18*impact
+	joints := a.poseBuf.Joints
+	rotate := func(i int, x, y, z float32) {
+		joints[i].Rot = stanceAxisQ(x, y, z).Mul(joints[i].Rot).Norm()
+	}
+	phase := float64(a.locoPhase) * 2 * math.Pi
+	sway := float32(math.Cos(phase)) * a.moveBlend * ground
+	joints[VRMHips].Pos.Y += .006*breath - .081*impact
+	joints[VRMHips].Pos.X += .016*sway + .035*bank
+	rotate(VRMSpine, lean*.59, .13*turn, -.14*bank)
+	rotate(VRMChest, lean*.41-.018*breath, .11*turn+.046*sway, -.09*bank)
+	rotate(VRMNeck, -.56*lean, .18*turn-.025*sway, .12*bank)
+	rotate(VRMHead, -.22*lean+.009*breath, .10*turn, .044*bank)
+	slope := a.slope
+	if fitFeet {
+		slope = 0
+	}
+	for i, leg := range []int{VRMLeftUpperLeg, VRMRightUpperLeg} {
+		side := float32(1 - 2*i)
+		rise := max(0, -side*float32(math.Sin(phase))*slope) * a.moveBlend * ground
+		bend := .39*impact + .36*rise
+		rotate(leg, -bend, 0, 0)
+		rotate(leg+1, 2*bend, 0, 0)
+		rotate(leg+2, -bend-.55*slope*ground, 0, 0)
+	}
+	// The source jump is a looped hold. Extend the legs toward the ground after the initial tuck.
+	if a.airBlend > .001 {
+		t := clamp01((a.airTime-.16)/.47) * a.airBlend * weight
+		rotate(VRMLeftUpperLeg, .37*t, 0, 0)
+		rotate(VRMLeftLowerLeg, -.38*t, 0, 0)
+		rotate(VRMRightUpperLeg, -.14*t, 0, 0)
+		rotate(VRMSpine, .12*t, 0, 0)
+	}
 }
 
 // stanceAxisQ composes a quaternion from explicit character/bone-space X, Y, Z rotations (radians).

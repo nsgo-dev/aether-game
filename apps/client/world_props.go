@@ -28,6 +28,7 @@ var fieldProps = append([]string{
 }, districtProps...)
 
 var districtProps = []string{
+	"tea_stand", "ema_rack", "lantern_rope", "firewood_sled", "amphorae", "pergola",
 	"moon_bridge", "embankment", "snow_fence", "sea_wall", "granite", "sandstone", "drift", "souk",
 	"timber_quay", "bougainvillea", "canal_house", "tea_pavilion", "river_punt", "vermilion_gate", "hill_pagoda", "flower_cherry", "stone_light",
 	"timber_hall", "red_cabin", "snow_spruce", "sun_pyramid", "sun_gate", "lotus_column", "date_palm",
