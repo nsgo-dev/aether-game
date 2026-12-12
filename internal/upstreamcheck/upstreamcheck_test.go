@@ -45,11 +45,6 @@ var exemptions = []exemption{
 		phrase: "via upstream FloatingWindow OnPan",
 		reason: "names the framework widget that handles dragging; nothing is bypassed",
 	},
-	{
-		path:   "apps/client/renderer.go",
-		phrase: "(nsgo-dev/nsgo#3572)",
-		reason: "pending: the file belongs to the models-animation work stream this wave; its comment must become https://github.com/nsgo-dev/nsgo/issues/3572 and this entry be deleted",
-	},
 }
 
 // group is one comment block: consecutive comment lines of a file.

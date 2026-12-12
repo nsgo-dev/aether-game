@@ -440,8 +440,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	shadowOpts.Label = "aether.shadow"
 	shadowOpts.Resolution = 512
 	shadowOpts.PCFKernel = render3d.ShadowFilterPCF3x3
-	// Keep shadow casters bounded to nearby major structures/trees/bosses to avoid
-	// per-caster WriteBuffer MTLBuffer churn on macOS Metal (nsgo-dev/nsgo#3572).
+	// Keep shadow casters bounded to nearby major structures/trees/bosses to avoid per-caster WriteBuffer MTLBuffer churn on macOS Metal (https://github.com/nsgo-dev/nsgo/issues/3572).
 	shadowOpts.MaxCasters = 64
 	shadowOpts.Retained = true
 	shadowMap, err := render3d.NewDirectionalShadowMap(cx, dev, shadowOpts)
