@@ -206,6 +206,16 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if strings.HasSuffix(name, "_walk") {
+			paintedStone, detail := false, false
+			for _, uv := range painted.UVs {
+				paintedStone = paintedStone || uv.X > 1
+				detail = detail || uv.X <= 1
+			}
+			if !paintedStone || !detail {
+				t.Fatalf("%s lost its surface texture or inlay", name)
+			}
+		}
 		switch name {
 		case "canal_house", "tea_pavilion", "lantern_rope", "vermilion_gate", "hill_pagoda", "timber_hall", "red_cabin", "sun_gate", "white_villa", "azure_dome", "sail_mill", "pergola":
 			if len(painted.LinearColors) != len(painted.Positions) {
@@ -344,6 +354,70 @@ func TestDistrictEntryClearance(t *testing.T) {
 					}
 				}
 			}
+		}
+	}
+}
+
+func TestDistrictPaving(t *testing.T) {
+	terrain := world.OverworldTerrain()
+	seen := map[string]string{}
+	for _, s := range world.FastTravelSpots[world.FirstDistrict:] {
+		road := ""
+		for _, obj := range world.DistrictLayouts[s.ID] {
+			if !strings.HasSuffix(obj.Model, "_walk") {
+				continue
+			}
+			if other := seen[obj.Model]; other != "" && other != s.ID {
+				t.Fatalf("%s shares %s with %s", s.ID, obj.Model, other)
+			}
+			if road == "" {
+				road = obj.Model
+				seen[road] = s.ID
+				mesh, _, err := paletteModel(fieldFile(road))
+				if err != nil {
+					t.Fatal(err)
+				}
+				var halfWidth, halfLength float32
+				for _, p := range mesh.Positions {
+					halfWidth = max(halfWidth, p.X, -p.X)
+					halfLength = max(halfLength, p.Z, -p.Z)
+				}
+				if halfWidth != pavingHalfWidth(road) || halfLength != 2.5 {
+					t.Errorf("%s footprint %.3f x %.3f", road, 2*halfWidth, 2*halfLength)
+				}
+				if len(mesh.Indices)/3 > 1800 {
+					t.Errorf("%s exceeds 1800 triangles", road)
+				}
+			}
+			if obj.Yaw != 0 || obj.Scale != 1 {
+				t.Fatalf("unexpected paving transform %+v", obj)
+			}
+			x, z := s.X+obj.X, s.Z+obj.Z
+			width := pavingHalfWidth(obj.Model)
+			last := z - 2.5
+			for _, xf := range pavingTransforms(terrain, x, z, width) {
+				if math.Abs(float64(xf.TransformPoint(math3d.Vec3{Z: -2.5}).Z-last)) > .001 {
+					t.Fatal("gap between paving sections")
+				}
+				for i := 0; i <= 10; i++ {
+					for j := -4; j <= 4; j++ {
+						p := xf.TransformPoint(math3d.Vec3{X: width * float32(j) / 4, Z: float32(i)*.5 - 2.5})
+						if diff := p.Y - world.GroundHeight(terrain, p.X, p.Z); diff < -.007 || diff > .035 {
+							t.Fatalf("%s at %.2f %.2f deviates from terrain by %.4f", obj.Model, p.X, p.Z, diff)
+						}
+						if _, _, wet := world.WaterSurfaceAt(terrain, p.X, p.Z); wet {
+							t.Fatalf("submerged road %s", obj.Model)
+						}
+						last = p.Z
+					}
+				}
+			}
+			if math.Abs(float64(last-z-2.5)) > .001 {
+				t.Fatal("short paving section")
+			}
+		}
+		if road == "" {
+			t.Fatalf("no paving in %s", s.ID)
 		}
 	}
 }
