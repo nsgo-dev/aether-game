@@ -81,3 +81,4 @@ keys:
   addons: {keys: ["f7"], fixed: false}
   ops: {keys: ["f8"], fixed: false}
   realm: {keys: ["f9"], fixed: false}
+  help: {keys: ["f10"], fixed: false}

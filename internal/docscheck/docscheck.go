@@ -226,7 +226,7 @@ var KeyNames = map[string]string{
 	"minimap": "World map", "meter": "Damage meter", "combat_log": "Combat log", "social": "Friends", "party": "Party", "guild": "Guild",
 	"auction": "Auction House", "lfg": "Group Finder", "shop": "Shop", "professions": "Professions", "pets": "Companions & summons",
 	"achievements": "Achievements & titles", "events": "Events & season", "addons": "UI add-ons & keybinds", "ops": "Operations & safety",
-	"realm": "Hall of Glory (PvP, reputation, homestead, leaderboards, codex)",
+	"realm": "Hall of Glory (PvP, reputation, homestead, leaderboards, codex)", "help": "Help & guides",
 }
 
 // keyCap renders one key as Markdown code.

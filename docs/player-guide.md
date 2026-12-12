@@ -13,7 +13,7 @@ Aether is a cel-shaded action MMORPG: you fight in real time with a 6-slot skill
 - Click a skill on the action bar to cast it; `Esc` closes the open panel or opens the menu.
 - Each default key drives exactly one action. Everything except movement, targeting, jump, dash, chat and `Esc` can be rebound in the UI Add-ons panel, which also has a compact preset for small keyboards.
 
-The 55 default key bindings, generated from the client's keymap:
+The 56 default key bindings, generated from the client's keymap:
 
 <!-- generated:keys begin (internal/docscheck) -->
 | Key | Action | Rebindable |
@@ -73,6 +73,7 @@ The 55 default key bindings, generated from the client's keymap:
 | `F7` | UI add-ons & keybinds | yes |
 | `F8` | Operations & safety | yes |
 | `F9` | Hall of Glory (PvP, reputation, homestead, leaderboards, codex) | yes |
+| `F10` | Help & guides | yes |
 <!-- generated:keys end -->
 
 Chat (`Enter`) understands slash commands such as `/roll`, `/roll <max>`, `/ready`, `/help` and `/friend add <name>`.
@@ -92,8 +93,10 @@ Standard layout (Xbox naming; PlayStation buttons map to the same positions):
 | `B` (Circle) | Dodge-dash |
 | `Y` (Triangle) | Interact / talk / gather |
 | D-pad | Potions, cycle target, pick up loot |
-| `Start` | Menu |
+| `Start` | Command menu (every action without its own button) |
 | `Back` | World map |
+
+With a window open, the D-pad or left stick moves the highlighted control inside it, `A` presses it, `B` closes the window and `LB` / `RB` switch its tabs. While you play with a controller, every key hint shows your controller's buttons (Xbox, PlayStation, Nintendo or Steam Deck); the help panel (`F10`, or Help in the command menu) lists them next to the keyboard keys.
 
 ### Touch screens
 

@@ -42,7 +42,7 @@ Controls (the [player guide](docs/player-guide.md) covers every input device, cl
 - Touch screens (iOS, Android, mobile web): floating move stick on the left, attack / jump / dash / interact / skill 2–6 / potion / target buttons on the right, one-finger drag on the world to orbit the camera. The controls appear on the first touch and hide again when a keyboard or controller is used.
 - Saves: native builds keep characters in SQLite under the OS config directory; the web build keeps them in the browser's local storage. If neither can be opened, the lobby shows a warning that progress only lives in memory.
 
-The keyboard has 55 default key bindings. Each key drives exactly one action; everything except movement, targeting, jump, dash, chat and `Esc` can be rebound in the UI Add-ons panel. The table is generated from `apps/client/ui_addons.go`:
+The keyboard has 56 default key bindings. Each key drives exactly one action; everything except movement, targeting, jump, dash, chat and `Esc` can be rebound in the UI Add-ons panel. The table is generated from `apps/client/ui_addons.go`:
 
 <details>
 <summary>Default keyboard bindings</summary>
@@ -105,6 +105,7 @@ The keyboard has 55 default key bindings. Each key drives exactly one action; ev
 | `F7` | UI add-ons & keybinds | yes |
 | `F8` | Operations & safety | yes |
 | `F9` | Hall of Glory (PvP, reputation, homestead, leaderboards, codex) | yes |
+| `F10` | Help & guides | yes |
 <!-- generated:keys end -->
 
 </details>
