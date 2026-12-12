@@ -12,13 +12,37 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
+// sharedQueues maps each raw store a test hands to several worlds to the one write-behind queue they all use.
+var sharedQueues sync.Map // progression.Store -> *progression.SaveQueue
+
+// sharedSaveQueue wraps store in a single SaveQueue per store, as pkg/server does for every room. SetStore on a raw store gives each World its own queue, so a character leaving one World could still have its last save queued when another World's queue loaded it from the store underneath.
+func sharedSaveQueue(t *testing.T, store progression.Store) progression.Store {
+	t.Helper()
+	if store == nil {
+		return nil
+	}
+	if q, ok := store.(*progression.SaveQueue); ok {
+		return q
+	}
+	if q, ok := sharedQueues.Load(store); ok {
+		return q.(*progression.SaveQueue)
+	}
+	q := progression.NewSaveQueue(store)
+	sharedQueues.Store(store, q)
+	t.Cleanup(func() {
+		sharedQueues.Delete(store)
+		_ = q.Close()
+	})
+	return q
+}
+
 func newSharedWorld(t *testing.T, roomID uint64, store progression.Store, hub *LiveOpsHub) *World {
 	t.Helper()
 	w, err := NewWorld(roomID, DefaultTickRate)
 	if err != nil {
 		t.Fatalf("NewWorld: %v", err)
 	}
-	w.SetStore(store)
+	w.SetStore(sharedSaveQueue(t, store))
 	w.SetLiveOpsHub(hub)
 	w.SetStartInHub(true)
 	return w
