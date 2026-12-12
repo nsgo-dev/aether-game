@@ -189,6 +189,7 @@ func buildMinimapSnapshotInto(dst *minimapSnapshot, snap protocol.Snapshot, loca
 }
 
 func (a *clientApp) minimapWidget() core.Node {
+	a.bindWeatherClock()
 	return core.View{
 		TestID: "minimap-widget",
 		Style: core.Style{
@@ -252,6 +253,30 @@ func (a *clientApp) minimapWidget() core.Node {
 						gMask = pv.GatheredMask
 					}
 					drawMinimap(d, float32(size.Width), float32(size.Height), *ms, false, gMask, a.minimapZoom.Get(), a.minimapRotate.Get(), a.minimapFilters.Get())
+					if o, _, _, ok := a.activeObjective(); ok {
+						drawMinimapObjective(d, float32(size.Width), float32(size.Height), ms, a.minimapZoom.Get(), a.minimapRotate.Get(), o.area)
+					}
+				},
+			},
+			core.Show{
+				When: func() bool {
+					_ = a.minimap.Get()
+					_, _, _, ok := a.activeObjective()
+					return ok
+				},
+				Then: func(cx *core.Scope) core.Node {
+					return core.Text{
+						TestID: "minimap-objective",
+						ContentFunc: func() string {
+							_ = a.minimap.Get()
+							o, px, pz, ok := a.activeObjective()
+							if !ok {
+								return ""
+							}
+							return objectiveCompassLine(o, px, pz)
+						},
+						Style: core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightSemibold, MaxWidth: core.Pt(164)},
+					}
 				},
 			},
 			// Compact Minimap Control Bar: Live (X, Z) coords + Zoom (-/+) + Rotate (北/转) + Layer Filter
@@ -582,24 +607,24 @@ func gatherNodeMapColor(kind world.GatherKind) core.Color {
 	}
 }
 
-func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded bool, gatheredMask uint16, zoom float32, rotate bool, filters uint8) {
-	if w <= 8 || h <= 8 {
-		return
-	}
+// minimapProjection maps world positions onto a minimap of w x h points: centered on the local player in the open world (on the arena center in a dungeon), scaled by zoom, and turned with the camera when rotate is set.
+type minimapProjection struct {
+	cx, cy, radius, scale float32
+	originX, originZ      float32
+	rotate                bool
+	cosR, sinR            float32
+}
+
+func newMinimapProjection(w, h float32, ms *minimapSnapshot, expanded bool, zoom float32, rotate bool) minimapProjection {
 	if zoom < 0.5 || zoom > 2.0 {
 		zoom = 1.0
 	}
-	if filters == 0 {
-		filters = mmFilterAll
-	}
-	cx := w * 0.5
-	cy := h * 0.5
-	radius := float32(math.Min(float64(w), float64(h)))*0.5 - 4
+	pr := minimapProjection{cx: w * 0.5, cy: h * 0.5, rotate: rotate}
+	pr.radius = float32(math.Min(float64(w), float64(h)))*0.5 - 4
 	worldSpan := sim.DefaultArenaRadius + 3.0
 	if !expanded {
 		worldSpan = sim.DefaultArenaRadius + 2.0
 	}
-	originX, originZ := float32(0), float32(0)
 	if ms.zone == protocol.ZoneHub {
 		worldSpan = 46.0
 		if expanded {
@@ -607,29 +632,104 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 		}
 		for _, p := range ms.players {
 			if p.isLocal {
-				originX, originZ = p.x, p.z
+				pr.originX, pr.originZ = p.x, p.z
 				break
 			}
 		}
 	}
-	scale := ((radius - 4) / worldSpan) * zoom
-
+	pr.scale = ((pr.radius - 4) / worldSpan) * zoom
 	rotAngle := float64(0)
 	if rotate {
 		// Rotate map so camera forward (-sin(camYaw), -cos(camYaw)) points straight UP (0, -1).
 		rotAngle = -float64(ms.camYaw)
 	}
-	cosR, sinR := float32(math.Cos(rotAngle)), float32(math.Sin(rotAngle))
-	toMap := func(wx, wz float32) (float32, float32) {
-		dx := (wx - originX) * scale
-		dz := (wz - originZ) * scale
-		if rotate {
-			rx := dx*cosR - dz*sinR
-			rz := dx*sinR + dz*cosR
-			return cx + rx, cy + rz
-		}
-		return cx + dx, cy + dz
+	pr.cosR, pr.sinR = float32(math.Cos(rotAngle)), float32(math.Sin(rotAngle))
+	return pr
+}
+
+func (pr *minimapProjection) toMap(wx, wz float32) (float32, float32) {
+	dx := (wx - pr.originX) * pr.scale
+	dz := (wz - pr.originZ) * pr.scale
+	if pr.rotate {
+		rx := dx*pr.cosR - dz*pr.sinR
+		rz := dx*pr.sinR + dz*pr.cosR
+		return pr.cx + rx, pr.cy + rz
 	}
+	return pr.cx + dx, pr.cy + dz
+}
+
+// activeObjective returns the quest objective the minimap points to (activeQuestObjective over the profile's objective areas, from the local player's position) and that player's position; ok is false outside the open world or without an objective.
+func (a *clientApp) activeObjective() (o worldMapObjective, px, pz float32, ok bool) {
+	players, _, px, pz := a.localOverworldPlayers()
+	prof := a.profileSig.Get()
+	if players == nil || prof == nil {
+		return o, 0, 0, false
+	}
+	areas, has := protocol.ProfileQuestObjectives(*prof)
+	if !has {
+		return o, 0, 0, false
+	}
+	i, ok := activeQuestObjective(areas, px, pz)
+	if !ok {
+		return o, 0, 0, false
+	}
+	return worldMapObjective{area: areas[i], label: a.worldMapQuestTitle(int(areas[i].QuestIndex))}, px, pz, true
+}
+
+// objectiveCompassLine is the compass line under the minimap: the active objective's quest, direction and distance from the player.
+func objectiveCompassLine(o worldMapObjective, px, pz float32) string {
+	dx, dz := o.area.X-px, o.area.Z-pz
+	dist := float32(math.Hypot(float64(dx), float64(dz)))
+	label := o.label
+	if label == "" {
+		label = "任务目标"
+	}
+	if o.area.Objective == protocol.QuestObjectiveTurnIn {
+		label += "（交付）"
+	}
+	if dist <= max(o.area.Radius, 1) {
+		return fmt.Sprintf("◆ %s · 已到达", label)
+	}
+	return fmt.Sprintf("◆ %s · %s %.0f 米", label, cardinalFromVector(dx, dz), dist)
+}
+
+// drawMinimapObjective points the minimap at the active quest objective: its area when it is in range, else a gold arrow on the rim in its direction.
+func drawMinimapObjective(d *core.Drawing, w, h float32, ms *minimapSnapshot, zoom float32, rotate bool, o protocol.QuestObjectiveArea) {
+	if w <= 8 || h <= 8 || ms.zone != protocol.ZoneHub {
+		return
+	}
+	pr := newMinimapProjection(w, h, ms, false, zoom, rotate)
+	x, y := pr.toMap(o.X, o.Z)
+	dx, dy := x-pr.cx, y-pr.cy
+	dist := float32(math.Hypot(float64(dx), float64(dy)))
+	gold, ink := core.RGB(0xfde047), core.RGB(0x0f172a)
+	rim := pr.radius - 9
+	if dist <= rim {
+		r := max(4, o.Radius*pr.scale)
+		d.BeginPath().Arc(x, y, r, 0, float32(2*math.Pi), false).ClosePath()
+		d.SetFillColor(core.RGBA(0xfbbf24, 0.18)).Fill()
+		d.SetStrokeColor(gold).SetLineWidth(1.6).Stroke()
+		drawDiamond(d, x, y, 4.2, gold)
+		return
+	}
+	ux, uy := dx/dist, dy/dist
+	tipX, tipY := pr.cx+ux*(rim+6), pr.cy+uy*(rim+6)
+	baseX, baseY := pr.cx+ux*(rim-4), pr.cy+uy*(rim-4)
+	d.BeginPath().MoveTo(tipX, tipY).LineTo(baseX-uy*5.5, baseY+ux*5.5).LineTo(baseX+uy*5.5, baseY-ux*5.5).ClosePath()
+	d.SetFillColor(gold).Fill()
+	d.SetStrokeColor(ink).SetLineWidth(1.2).Stroke()
+}
+
+func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded bool, gatheredMask uint16, zoom float32, rotate bool, filters uint8) {
+	if w <= 8 || h <= 8 {
+		return
+	}
+	if filters == 0 {
+		filters = mmFilterAll
+	}
+	pr := newMinimapProjection(w, h, &ms, expanded, zoom, rotate)
+	cx, cy, radius, scale := pr.cx, pr.cy, pr.radius, pr.scale
+	toMap := pr.toMap
 
 	const twoPiF = float32(2 * math.Pi)
 	rClip := radius - 3
