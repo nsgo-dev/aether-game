@@ -840,6 +840,8 @@ func (a *clientApp) lfgModal() core.Node {
 				CornerRadius: 9,
 				Padding:      core.Symmetric(5, 7),
 				Gap:          6,
+				// Keeps the badge art's natural size out of the scroll content width.
+				Overflow: core.Hidden,
 			},
 			Children: []core.Node{
 				core.Image{

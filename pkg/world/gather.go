@@ -66,7 +66,7 @@ var GatherNodes = [16]GatherNodeDef{
 
 	// Amber Canyon (琥珀峡谷)
 	{ID: "node-ore-amber", Name: "赤岩矿壁 · 琥珀星铁", ZoneName: "琥珀峡谷", Kind: GatherOre, Skill: GatherSkillMining, X: 150.0, Z: -80.0, ItemID: "iron-ore", BonusItem: "aether-shard", MinQty: 4, MaxQty: 7, ReqSkill: 25, SkillXP: 60, RespawnSec: 240},
-	{ID: "node-gear-amber", Name: "古岩工坊 · 远古齿轮", ZoneName: "琥珀峡谷", Kind: GatherEssence, Skill: GatherSkillMining, X: 190.0, Z: -30.0, ItemID: "arcane-gear", BonusItem: "starlight-essence", MinQty: 3, MaxQty: 5, ReqSkill: 35, SkillXP: 70, RespawnSec: 270},
+	{ID: "node-gear-amber", Name: "古岩工坊 · 远古齿轮", ZoneName: "琥珀峡谷", Kind: GatherEssence, Skill: GatherSkillMining, X: 180.0, Z: -30.0, ItemID: "arcane-gear", BonusItem: "starlight-essence", MinQty: 3, MaxQty: 5, ReqSkill: 35, SkillXP: 70, RespawnSec: 270},
 
 	// Outer rims: the highest-skill node of each outer biome.
 	{ID: "node-herb-snowlotus", Name: "极寒峰顶 · 雪莲草", ZoneName: "龙脊雪原", Kind: GatherHerb, Skill: GatherSkillHerbalism, X: -170.0, Z: -195.0, ItemID: "sunleaf-herb", BonusItem: "starlight-essence", MinQty: 5, MaxQty: 8, ReqSkill: 60, SkillXP: 96, RespawnSec: 420},

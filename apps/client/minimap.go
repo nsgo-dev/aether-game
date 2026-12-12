@@ -749,7 +749,7 @@ func drawMinimap(d *core.Drawing, w, h float32, ms minimapSnapshot, expanded boo
 
 	// Bright lush meadow island / rune arena circle.
 	arenaR := sim.DefaultArenaRadius * scale
-	if idx := world.DistrictAt(originX, originZ); ms.zone == protocol.ZoneHub && idx >= 0 {
+	if idx := world.DistrictAt(pr.originX, pr.originZ); ms.zone == protocol.ZoneHub && idx >= 0 {
 		spot := world.FastTravelSpots[idx]
 		land := uint32(0x85bc91)
 		switch spot.ID {

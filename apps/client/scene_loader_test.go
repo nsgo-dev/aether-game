@@ -166,8 +166,8 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					snap.Players = nil
 					distance = 8.5
 					snap.Adds = []protocol.AddSnapshot{
-						{EntityID: 1, Kind: 2, X: -5.15, Element: protocol.ElementPyro},
-						{EntityID: 2, Kind: 3, X: -3.43, Element: protocol.ElementCryo},
+						{EntityID: 1, Kind: 2, X: -5.15, Element: protocol.ElementEmber},
+						{EntityID: 2, Kind: 3, X: -3.43, Element: protocol.ElementFrost},
 						{EntityID: 3, Kind: 4, X: -0.35},
 						{EntityID: 4, Kind: 0, X: 1.85},
 					}
@@ -199,8 +199,8 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 				case "bosses":
 					snap.Players = nil
 					snap.Adds = []protocol.AddSnapshot{
-						{EntityID: 6, Name: "【世界首领】龙脊霜龙守卫", Kind: 4, X: -4.5, Element: protocol.ElementCryo},
-						{EntityID: 7, Name: "【世界首领】琥珀古岩巨像", Kind: 4, X: .8, Element: protocol.ElementPyro},
+						{EntityID: 6, Name: "【世界首领】龙脊霜龙守卫", Kind: 4, X: -4.5, Element: protocol.ElementFrost},
+						{EntityID: 7, Name: "【世界首领】琥珀古岩巨像", Kind: 4, X: .8, Element: protocol.ElementEmber},
 					}
 					distance = 10.8
 				}

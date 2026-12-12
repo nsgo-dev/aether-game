@@ -201,7 +201,7 @@ var MonsterCamps = []MonsterCampDef{
 	{ID: "mob-frost-mage", Name: "龙脊虚渊霜术士", Kind: 3, Element: 2, Level: 22, MaxLevel: 24, X: -145, Z: -150, MaxHP: 900, Damage: 44, Gold: 98, XP: 284, Shards: 4},
 	{ID: "mob-frost-guard", Name: "霜晶遗迹重机", Kind: 2, Element: 2, Level: 22, MaxLevel: 24, X: -60, Z: -195, MaxHP: 940, Damage: 43, Gold: 98, XP: 284, Shards: 4},
 	{ID: "mob-frost-wyrmling", Name: "霜鳞幼龙", Kind: 2, Element: 2, Level: 23, MaxLevel: 25, X: -110, Z: -182, MaxHP: 970, Damage: 45, Gold: 102, XP: 296, Shards: 4},
-	{ID: "mob-frost-oracle", Name: "冰穹先知", Kind: 3, Element: 2, Level: 26, MaxLevel: 28, X: -205, Z: -120, MaxHP: 1060, Damage: 50, Gold: 114, XP: 332, Shards: 5},
+	{ID: "mob-frost-oracle", Name: "冰穹先知", Kind: 3, Element: 2, Level: 26, MaxLevel: 28, X: -195, Z: -95, MaxHP: 1060, Damage: 50, Gold: 114, XP: 332, Shards: 5},
 	{ID: "worldboss-frost", Name: "【世界首领】龙脊霜龙守卫", Kind: 4, Element: 2, Level: 30, MaxLevel: 30, X: -178, Z: -182, MaxHP: 6200, Damage: 62, Gold: 420, XP: 900, Shards: 16},
 
 	// Amber Canyon (NE / East terracotta mesas)
@@ -210,12 +210,12 @@ var MonsterCamps = []MonsterCampDef{
 	{ID: "mob-amber-stalker1", Name: "赤岩古迹哨卫", Kind: 2, Element: 3, Level: 21, MaxLevel: 23, X: 198, Z: 38, MaxHP: 860, Damage: 42, Gold: 94, XP: 272, Shards: 4},
 	{ID: "mob-amber-stalker2", Name: "丹霞雷霆哨兵", Kind: 2, Element: 3, Level: 26, MaxLevel: 28, X: 225, Z: 62, MaxHP: 1050, Damage: 50, Gold: 114, XP: 332, Shards: 5},
 	{ID: "mob-amber-scorpion", Name: "赤砂巨蝎", Kind: 2, Element: 1, Level: 23, MaxLevel: 25, X: 150, Z: -150, MaxHP: 970, Damage: 45, Gold: 102, XP: 296, Shards: 4},
-	{ID: "mob-amber-sentinel", Name: "丹崖石卫", Kind: 4, Element: 3, Level: 27, MaxLevel: 29, X: 245, Z: -20, MaxHP: 1700, Damage: 54, Gold: 150, XP: 420, Shards: 7},
+	{ID: "mob-amber-sentinel", Name: "丹崖石卫", Kind: 4, Element: 3, Level: 27, MaxLevel: 29, X: 250, Z: 0, MaxHP: 1700, Damage: 54, Gold: 150, XP: 420, Shards: 7},
 	{ID: "worldboss-amber", Name: "【世界首领】琥珀古岩巨像", Kind: 4, Element: 1, Level: 30, MaxLevel: 30, X: 202, Z: -142, MaxHP: 6400, Damage: 64, Gold: 440, XP: 920, Shards: 16},
 
 	// Emerald Wetlands & Sunken Temple (South / SW)
 	{ID: "mob-wet-slime1", Name: "泽地雷史莱姆", Kind: 1, Element: 3, Level: 14, MaxLevel: 16, X: -45, Z: 128, MaxHP: 580, Damage: 30, Gold: 65, XP: 186, Shards: 2},
-	{ID: "mob-wet-stalker", Name: "湖畔遗迹巡行者", Kind: 2, Element: 4, Level: 19, MaxLevel: 21, X: -72, Z: 168, MaxHP: 790, Damage: 39, Gold: 86, XP: 248, Shards: 3},
+	{ID: "mob-wet-stalker", Name: "湖畔遗迹巡行者", Kind: 2, Element: 4, Level: 19, MaxLevel: 21, X: -72, Z: 160, MaxHP: 790, Damage: 39, Gold: 86, XP: 248, Shards: 3},
 	{ID: "mob-wet-mage", Name: "沉没神庙祭司", Kind: 3, Element: 3, Level: 21, MaxLevel: 23, X: 82, Z: 178, MaxHP: 860, Damage: 42, Gold: 94, XP: 272, Shards: 4},
 	{ID: "mob-wet-elite", Name: "神庙潮汐精英", Kind: 4, Element: 2, Level: 26, MaxLevel: 28, X: 112, Z: 208, MaxHP: 1650, Damage: 52, Gold: 145, XP: 400, Shards: 7},
 	{ID: "mob-wet-reedstalker", Name: "苇荡伏猎者", Kind: 2, Element: 4, Level: 15, MaxLevel: 17, X: 20, Z: 135, MaxHP: 630, Damage: 32, Gold: 70, XP: 200, Shards: 2},

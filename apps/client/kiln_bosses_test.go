@@ -75,9 +75,16 @@ func TestEveryBossHasItsOwnKilnModel(t *testing.T) {
 			t.Fatalf("model file %s is used twice", m.file)
 		}
 		files[m.file] = true
-		src := filepath.Join("..", "..", "assets_src", strings.TrimSuffix(m.file, ".glb")+".sculpt.yaml")
-		if _, err := os.Stat(src); err != nil {
-			t.Fatalf("%s has no Kiln sculpt source: %v", m.file, err)
+		// The three field bosses come from the field.py CAD generator; the raid bosses each have a sculpt source.
+		if scripts := generatorFor(m.file); scripts != nil {
+			if !generatorNamesModel(t, scripts, m.file) {
+				t.Fatalf("%s is not written by %v", m.file, scripts)
+			}
+		} else {
+			src := filepath.Join("..", "..", "assets_src", strings.TrimSuffix(m.file, ".glb")+".sculpt.yaml")
+			if _, err := os.Stat(src); err != nil {
+				t.Fatalf("%s has no Kiln source: %v", m.file, err)
+			}
 		}
 		raw, err := readModelAsset(m.file)
 		if err != nil {

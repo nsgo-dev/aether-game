@@ -571,7 +571,9 @@ const (
 	biomePropScatterRadius = 140
 	// biomePropClearance keeps props off waypoints, chests, camps, gather nodes, skyseeds and fast-travel spots so they never hide or block gameplay.
 	biomePropClearance = 8
-	biomePropMaxDist   = 195
+	// biomePropMaxSink is the deepest a land prop's base may sink below the ground at its centre to reach the lowest point of its footprint.
+	biomePropMaxSink = 1.5
+	biomePropMaxDist = 195
 )
 
 // biomePropPlacements scatters every biome's signature props deterministically (the same layout on every client and every run): each instance lands inside its own biome, on the terrain (or on a lake surface for floating props), clear of gameplay points and spaced from the other props.
@@ -604,6 +606,10 @@ func biomePropPlacements(hm *world3d.Heightmap) []biomePropPlacement {
 				}
 				// Sink the base to the lowest ground under the footprint so a prop on a slope never floats.
 				y = biomePropFootprintGround(hm, x, z, s.radius*0.5)
+				// A cliff that would bury the base this deep is too steep to stand a prop on.
+				if world.GroundHeight(hm, x, z)-y > biomePropMaxSink {
+					continue
+				}
 			}
 			spaced := true
 			for _, o := range out {

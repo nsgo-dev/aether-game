@@ -253,21 +253,30 @@ func TestCameraScriptedPathHubAndDungeon(t *testing.T) {
 	if len(town) < 6 {
 		t.Fatalf("only %d clear town waypoints beside the plaza props", len(town))
 	}
-	// Hill leg: up to the highest point within 220 m and down its far slope.
+	// Hill leg: up to the highest point within 220 m whose climb and far slope are walkable (no prop on the way) and down that slope.
+	hillLeg := func(peak math3d.Vec3) []math3d.Vec3 {
+		return []math3d.Vec3{{X: peak.X * 0.8, Z: peak.Z * 0.8}, {X: peak.X, Z: peak.Z}, {X: peak.X * 1.15, Z: peak.Z * 1.15}}
+	}
+	legClear := func(pts []math3d.Vec3) bool {
+		for i := 1; i < len(pts); i++ {
+			if !segmentClear(hub, pts[i-1], pts[i]) {
+				return false
+			}
+		}
+		return true
+	}
 	var peak math3d.Vec3
 	for x := float32(-220); x <= 220; x += 8 {
 		for z := float32(-220); z <= 220; z += 8 {
-			if g := world.GroundHeight(hub.terrain, x, z); g > peak.Y {
+			if g := world.GroundHeight(hub.terrain, x, z); g > peak.Y && legClear(hillLeg(math3d.Vec3{X: x, Z: z})) {
 				peak = math3d.Vec3{X: x, Y: g, Z: z}
 			}
 		}
 	}
-	hills := []math3d.Vec3{{X: peak.X * 0.8, Z: peak.Z * 0.8}, {X: peak.X, Z: peak.Z}, {X: peak.X * 1.15, Z: peak.Z * 1.15}}
-	for i := 1; i < len(hills); i++ {
-		if !segmentClear(hub, hills[i-1], hills[i]) {
-			t.Fatalf("hill leg %v -> %v crosses a prop", hills[i-1], hills[i])
-		}
+	if peak.Y < 10 {
+		t.Fatalf("the highest walkable hill peaks at only %.1f m", peak.Y)
 	}
+	hills := hillLeg(peak)
 
 	pulled, framesInside := 0, 0
 	runPath := func(label string, cw *cameraWorld, space uint16, pts []math3d.Vec3, want float32) {

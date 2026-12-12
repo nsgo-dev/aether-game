@@ -238,6 +238,8 @@ func (a *clientApp) professionsModal() core.Node {
 				CornerRadius: 9,
 				Padding:      core.Symmetric(4, 7),
 				Gap:          5,
+				// Keeps the painted icon's natural size out of the scroll content width.
+				Overflow: core.Hidden,
 			},
 			Children: []core.Node{
 				core.Image{
