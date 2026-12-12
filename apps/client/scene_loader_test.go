@@ -335,6 +335,9 @@ func TestEveryCodeReferencedModelIsEmbeddedOrInAZone(t *testing.T) {
 			if name == ".glb" {
 				continue // a suffix concatenated onto a computed name, covered by the tables above
 			}
+			if strings.HasPrefix(name, "aether.") {
+				continue // a GPU resource label ("aether.canopy.glb" in renderer.go's uploadGLB), not a model file name
+			}
 			checked++
 			if strings.Contains(name, "/") {
 				if !known[name] {
