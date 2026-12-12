@@ -70,10 +70,15 @@ fi
 
 if [ "$ONLY" = all ] || [ "$ONLY" = client ]; then
 	profile="$out/client.out"
+	# A few headless UI flows wait on wall-clock deadlines that coverage counters can push past on a loaded runner; one rerun keeps a timing flake from hiding the coverage figure. Correctness is still gated by the plain client test run of the test-and-vet job, and a second failure fails here.
 	if ! go test -count=1 -timeout 30m -coverprofile="$profile" ./apps/client/ >"$out/client.log" 2>&1; then
-		cat "$out/client.log"
-		echo "coverage-check: tests of apps/client failed" >&2
-		exit 1
+		grep -E '^(--- FAIL|FAIL)' "$out/client.log" >&2 || true
+		echo "coverage-check: apps/client tests failed under coverage; running them once more" >&2
+		if ! go test -count=1 -timeout 30m -coverprofile="$profile" ./apps/client/ >"$out/client.log" 2>&1; then
+			cat "$out/client.log"
+			echo "coverage-check: tests of apps/client failed" >&2
+			exit 1
+		fi
 	fi
 	exclude="$(IFS=,; echo "${CLIENT_RENDER_FILES[*]}")"
 	pct="$(awk -v verbose="${COVERAGE_VERBOSE:-0}" -v exclude="$exclude" '
