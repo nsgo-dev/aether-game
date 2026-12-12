@@ -269,6 +269,43 @@ func TestAvatarTerrainPalette(t *testing.T) {
 			}
 		}
 	}
+	// Cross a step in rig space with a yawed, scaled root and shuffled skin indices.
+	for _, fps := range []int{30, 60, 120} {
+		p := makePlayer()
+		inv, ok := root.Inverse()
+		if !ok {
+			t.Fatal("singular test root")
+		}
+		step := func(x, z float32) float32 {
+			if inv.TransformPoint(math3d.Vec3{X: x, Z: z}).Z > .045 {
+				return 3 + .09*scale
+			}
+			return 3
+		}
+		var out []math3d.Mat4
+		for range fps {
+			out = p.TerrainPalette(base, AnimState{OnTerrain: true}, time.Second/time.Duration(fps), root, step)
+		}
+		for _, index := range []int{3, 7} {
+			ankle := doc.Nodes[index].WorldMatrix.TransformPoint(math3d.Vec3{})
+			sole := root.Mul(out[index]).TransformPoint(ankle.Add(math3d.Vec3{Y: -.08, Z: .065}))
+			if gap := sole.Y - step(sole.X, sole.Z); gap < -.002 || gap > .002 {
+				t.Fatalf("%d Hz foot %d ball clearance %.5f", fps, index, gap)
+			}
+		}
+		flat := func(float32, float32) float32 { return 3 }
+		before := out[3][13]
+		out = p.TerrainPalette(base, AnimState{OnTerrain: true}, time.Second/time.Duration(fps), root, flat)
+		if out[3][13] <= .001 || out[3][13] >= before {
+			t.Fatalf("abrupt support release: %g to %g", before, out[3][13])
+		}
+		for range fps {
+			out = p.TerrainPalette(base, AnimState{OnTerrain: true}, time.Second/time.Duration(fps), root, flat)
+		}
+		if math.Abs(float64(out[3][13])) > .002 {
+			t.Fatal("retained support on flat ground")
+		}
+	}
 	doc.Nodes[3].Parent = 0
 	if makePlayer().terrain != nil {
 		t.Fatal("accepted broken chain")
