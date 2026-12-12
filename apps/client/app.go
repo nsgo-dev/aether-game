@@ -1492,6 +1492,9 @@ func (a *clientApp) finishStep() {
 		return
 	}
 
+	for _, notice := range a.session.DrainNotices() {
+		a.showServerNotice(notice, now)
+	}
 	if prof, ok := a.session.Profile(); ok {
 		a.renderer.localWeaponEnhance = prof.Enhance[0]
 		a.renderer.localWeaponEnchant = prof.Enchants[0]
@@ -1536,10 +1539,6 @@ func (a *clientApp) finishStep() {
 			}
 		}
 		if !a.hasLastProfile || !profilesEqual(&a.lastProfile, &prof) {
-			// The server attaches LastNotice only to the update that produced it, so a changed profile carrying a notice is a new result to surface (refusals included).
-			if prof.LastNotice != "" {
-				a.showServerNotice(prof.LastNotice, now)
-			}
 			a.lastProfile = cloneProfile(prof)
 			a.hasLastProfile = true
 			var indexed [48]protocol.BagItemView
