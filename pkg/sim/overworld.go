@@ -19,7 +19,7 @@ const (
 	wildMobRespawnSec          = 45.0
 	wildEliteRespawnSec        = 120.0 // Kind-4 field elites
 	worldBossRespawnSec        = 300.0 // World Bosses (camp IDs prefixed "worldboss-")
-	wildKillCreditRange        = 60.0  // tagged players and their party members must be this close to the kill to share credit
+	wildKillCreditRange        = 60.0  // players who tagged the monster must be this close to the kill for credit; their untagged party members must be within PartyCreditRange
 	wildMobAggroRange          = 10.5
 	wildMobLeashRange          = 18.0
 	wildMobMeleeRange          = 2.6
@@ -644,14 +644,17 @@ func partyLinked(a, b *playerState) bool {
 	return has(a, b.name) && has(b, a.name)
 }
 
-// wildKillRecipients returns every human who earns credit for killing m: each player who tagged it (damaged or taunted it, tracked in its threat table, plus the final hitter) and their party members, as long as they are in the room and within wildKillCreditRange of the kill. Sorted by PeerID for deterministic rewards.
+// wildKillRecipients returns every human who earns credit for killing m: each player who tagged it (damaged or taunted it, tracked in its threat table, plus the final hitter) within wildKillCreditRange of the kill, and the party members of those taggers who did not tag it themselves within PartyCreditRange of the kill. Everyone must be in the room. Sorted by PeerID for deterministic rewards.
 func (w *World) wildKillRecipients(m *wildMobState) []*playerState {
-	inRange := func(p *playerState) bool {
+	within := func(p *playerState, r float64) bool {
 		dx, dz := float64(p.x-m.x), float64(p.z-m.z)
-		return dx*dx+dz*dz <= wildKillCreditRange*wildKillCreditRange
+		return dx*dx+dz*dz <= r*r
+	}
+	human := func(p *playerState) bool {
+		return p != nil && !p.isBot && p.profile != nil
 	}
 	eligible := func(p *playerState) bool {
-		return p != nil && !p.isBot && p.profile != nil && inRange(p)
+		return human(p) && within(p, wildKillCreditRange)
 	}
 	chosen := make(map[netplay.PeerID]bool, len(m.threat)+1)
 	var taggers []*playerState
@@ -667,7 +670,7 @@ func (w *World) wildKillRecipients(m *wildMobState) []*playerState {
 	addTagger(m.lastAttacker)
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
-		if chosen[id] || !eligible(p) {
+		if chosen[id] || !human(p) || !within(p, PartyCreditRange) {
 			continue
 		}
 		for _, t := range taggers {
