@@ -57,7 +57,7 @@ func (r *toonRenderer) setupPetModels(
 	zoneLoader.attach(cx.ReadAsset)
 }
 
-// syncZoneModels runs every world frame: it makes sure the world zone is downloading (a resumed session can enter the world without the loading screen that requests it) and, after a zone finishes, uploads the enemy models that were still pending at renderer setup.
+// syncZoneModels runs every world frame: it makes sure the world zone is downloading (a resumed session can enter the world without the loading screen that requests it) and, after a zone finishes, uploads the enemy and boss models that were still pending at renderer setup.
 func (r *toonRenderer) syncZoneModels(dev *gpu.Device) {
 	pm := r.petModels
 	if pm == nil {
@@ -83,6 +83,9 @@ func (r *toonRenderer) syncZoneModels(dev *gpu.Device) {
 	}
 	if err := r.loadEnemyModels(uploadMesh, makeEnv); err != nil {
 		log.Printf("aether: enemy models after zone download: %v", err)
+	}
+	if r.loadKilnBosses != nil {
+		r.loadKilnBosses()
 	}
 }
 

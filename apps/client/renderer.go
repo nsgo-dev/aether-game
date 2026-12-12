@@ -278,8 +278,10 @@ type toonRenderer struct {
 	canopyMesh   *render3d.GPUMesh
 	slashMesh    *render3d.GPUMesh
 
-	// Kiln boss models (kilnBossModels), skinned to their boss rigs; nil when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the field sentinel model (world boss).
+	// Kiln boss models (kilnBossModels), skinned to their boss rigs; nil while the world zone is downloading or when a model failed to load, in which case the boss falls back to the VRM (dungeon) or the field sentinel model (world boss).
 	kilnBosses [kilnBossCount]*kilnBossGPU
+	// loadKilnBosses uploads the boss models not uploaded yet; setupKilnBosses sets it and syncZoneModels calls it again after a zone download.
+	loadKilnBosses func()
 	// bossInstances animates the one live boss of each model.
 	bossInstances [kilnBossCount]*kilnBossInstance
 	// anims turns snapshots into the animation states of players, bosses and monsters.

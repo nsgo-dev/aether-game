@@ -613,7 +613,10 @@ func TestReadModelAssetPendingUntilDownloaded(t *testing.T) {
 	if _, err := loadEmbeddedGLBMesh(enemyModelFile(world.EnemyTypes[0].ID)); !errors.Is(err, errZoneAssetPending) {
 		t.Errorf("undownloaded enemy mesh: err = %v, want errZoneAssetPending", err)
 	}
-	if data, err := readModelAsset("boss_frost.glb"); err != nil || len(data) == 0 {
+	if _, err := loadKilnBossCPU(0); !errors.Is(err, errZoneAssetPending) {
+		t.Errorf("undownloaded boss model: err = %v, want errZoneAssetPending", err)
+	}
+	if data, err := readModelAsset("glider.glb"); err != nil || len(data) == 0 {
 		t.Errorf("embedded model: %d bytes, err %v", len(data), err)
 	}
 	if _, err := readModelAsset("pets/no_such_pet.glb"); !errors.Is(err, fs.ErrNotExist) {

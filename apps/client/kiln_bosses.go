@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -290,16 +291,25 @@ type kilnBossInstance struct {
 	palette *render3d.GPUSkinPalette
 }
 
-// setupKilnBosses uploads every boss model skinned to its rig. A model that fails to load is logged and left nil: a dungeon boss then falls back to the VRM character, a World Boss to the procedural colossus mesh.
+// setupKilnBosses uploads every boss model skinned to its rig. The models download with the world zone, so those still pending here are uploaded by syncZoneModels once it arrives. A model that fails to load is logged and left nil: a dungeon boss then falls back to the VRM character, a World Boss to the procedural colossus mesh.
 func (r *toonRenderer) setupKilnBosses(cx *core.Scope, dev *gpu.Device, charPipe *toonchar.Renderer, defaults *render3d.MaterialDefaults, animeRampTex *render3d.GPUTexture) {
-	for idx := range kilnBossCount {
-		kb, err := uploadKilnBoss(cx, dev, charPipe, defaults, animeRampTex, idx)
-		if err != nil {
-			log.Printf("aether: boss model %s: %v (using the fallback model)", kilnBossModels[idx].file, err)
-			continue
+	r.loadKilnBosses = func() {
+		for idx := range kilnBossCount {
+			if r.kilnBosses[idx] != nil {
+				continue
+			}
+			kb, err := uploadKilnBoss(cx, dev, charPipe, defaults, animeRampTex, idx)
+			if errors.Is(err, errZoneAssetPending) {
+				continue
+			}
+			if err != nil {
+				log.Printf("aether: boss model %s: %v (using the fallback model)", kilnBossModels[idx].file, err)
+				continue
+			}
+			r.kilnBosses[idx] = kb
 		}
-		r.kilnBosses[idx] = kb
 	}
+	r.loadKilnBosses()
 }
 
 func uploadKilnBoss(cx *core.Scope, dev *gpu.Device, charPipe *toonchar.Renderer, defaults *render3d.MaterialDefaults, animeRampTex *render3d.GPUTexture, idx int) (*kilnBossGPU, error) {

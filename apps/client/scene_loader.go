@@ -633,9 +633,13 @@ func lazyAssetZones() []assetZone {
 	for _, key := range outfitModelKeys {
 		lobby.files = append(lobby.files, outfitModelFile(key))
 	}
-	wild := assetZone{id: zoneWorld, label: "野外怪物、伙伴与图标"}
+	wild := assetZone{id: zoneWorld, label: "怪物、首领、伙伴与图标"}
 	for _, et := range world.EnemyTypes {
 		wild.files = append(wild.files, enemyModelFile(et.ID))
+	}
+	// Dungeon, raid and World Bosses only appear in the world, so their models download here instead of growing the login download.
+	for _, spec := range kilnBossModels {
+		wild.files = append(wild.files, spec.file)
 	}
 	for _, f := range petModelFiles {
 		wild.files = append(wild.files, "pets/"+f)

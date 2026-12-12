@@ -158,7 +158,7 @@ func TestVRMToonRenderOnSoftwareGPU(t *testing.T) {
 }
 
 func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {
-	av, err := toonchar.LoadCustomAvatarGLB("../../apps/client/assets/models/boss_colossus.glb")
+	av, err := toonchar.LoadCustomAvatarGLB("../../apps/client/resources/zones/world/boss_colossus.glb")
 	if err != nil {
 		t.Fatalf("LoadCustomAvatarGLB: %v", err)
 	}
