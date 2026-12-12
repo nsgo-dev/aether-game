@@ -249,12 +249,19 @@ var vrmHumanBoneKinds = map[string]avatarBoneKind{
 	"rightUpperLeg": boneLeg, "rightLowerLeg": boneLeg, "rightFoot": boneLeg, "rightToes": boneLeg,
 }
 
-// vrmHumanoidNodes returns node index -> body region from the VRMC_vrm (1.0) or VRM (0.x) extension.
-func vrmHumanoidNodes(doc *gltf.Document) map[int]avatarBoneKind {
+// vrmHumanoidNodes returns body regions and left/right foot indices from the VRMC_vrm (1.0) or VRM (0.x) extension.
+func vrmHumanoidNodes(doc *gltf.Document) (map[int]avatarBoneKind, [2]int) {
+	feet := [2]int{-1, -1}
 	out := map[int]avatarBoneKind{}
 	add := func(name string, node int) {
 		if k, ok := vrmHumanBoneKinds[name]; ok && node >= 0 && node < len(doc.Nodes) {
 			out[node] = k
+			switch name {
+			case "leftFoot":
+				feet[0] = node
+			case "rightFoot":
+				feet[1] = node
+			}
 		}
 	}
 	if raw, ok := doc.Extensions["VRMC_vrm"]; ok {
@@ -286,7 +293,7 @@ func vrmHumanoidNodes(doc *gltf.Document) map[int]avatarBoneKind {
 			}
 		}
 	}
-	return out
+	return out, feet
 }
 
 // classifyBoneName infers the body region and the side the name claims (-1 left, +1 right, 0 none) for Mixamo ("mixamorig:LeftForeArm"), VRoid ("J_Bip_L_UpperArm"), 3ds Max Biped ("Bip01 L Thigh"), Rigify ("DEF-upper_arm.L") and generic names.
@@ -345,7 +352,7 @@ func classifyBoneName(name string) (avatarBoneKind, int) {
 //
 // Body regions come from VRM humanBones first, then bone-name heuristics. Paired limbs pick their side from the bone's world X relative to the model center: the rig's *L joints sit at -X, so binding by position keeps every vertex on a pivot on its own side whatever facing convention the model uses; the name's side is only a tiebreak for bones on the center line. Nodes with no region inherit their nearest mapped ancestor's joint, and roots fall back to the hips.
 func mapAvatarSkeleton(doc *gltf.Document, centerX, sideEps float32) ([]uint16, bool) {
-	human := vrmHumanoidNodes(doc)
+	human, _ := vrmHumanoidNodes(doc)
 	joint := make([]int, len(doc.Nodes))
 	for i := range joint {
 		joint[i] = -1

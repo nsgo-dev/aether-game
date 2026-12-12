@@ -155,3 +155,60 @@ func TestAvatarStrideClock(t *testing.T) {
 	p, _ = newAvatarClips(doc, []uint16{0}, math3d.Mat4Identity())
 	check(AnimState{Speed: 2}, 250*time.Millisecond, "walk", .25)
 }
+
+func TestAvatarInPlaceClock(t *testing.T) {
+	for _, scenario := range []string{"walk", "vrm", "opposite", "stamp", "together", "ambiguous", "seam", "missing"} {
+		t.Run(scenario, func(t *testing.T) {
+			node := gltf.Node{Name: "Hips", Scale: math3d.Vec3{X: 1, Y: 1, Z: 1}, Rotation: math3d.QuatIdentity(), WorldMatrix: math3d.Mat4Identity()}
+			doc := &gltf.Document{Nodes: []gltf.Node{node, node, node}, Skins: []gltf.Skin{{Joints: []int{0, 1, 2}}}}
+			doc.Nodes[1].Name = "foot_l"
+			doc.Nodes[2].Name = "mixamorig:RightFoot"
+			switch scenario {
+			case "vrm":
+				doc.Nodes[1].Name, doc.Nodes[2].Name = "a", "b"
+				doc.Extensions = map[string]json.RawMessage{"VRMC_vrm": json.RawMessage(`{"humanoid":{"humanBones":{"leftFoot":{"node":1},"rightFoot":{"node":2}}}}`)}
+			case "ambiguous":
+				doc.Nodes = append(doc.Nodes, doc.Nodes[1])
+				doc.Skins[0].Joints = append(doc.Skins[0].Joints, 3)
+			case "missing":
+				doc.Nodes[1].Name = "LeftToe"
+			}
+			clip := gltf.Animation{Name: "walk", Duration: 1}
+			for i := 0; i < 2; i++ {
+				ch := gltf.AnimationChannel{TargetNode: i + 1, Path: gltf.PathTranslation, Times: []float32{0, .25, .5, .75, 1}, Stride: 3, Interpolation: gltf.InterpolationLinear}
+				for k := 0; k <= 4; k++ {
+					phase := k % 4
+					if i == 1 && scenario != "together" {
+						phase = (phase + 2) % 4
+					}
+					z := [4]float32{.25, 0, -.25, 0}[phase]
+					if scenario == "opposite" && i == 1 {
+						z = -z
+					}
+					if scenario == "stamp" {
+						z = 0
+					}
+					if scenario == "seam" && k == 4 {
+						z += .1
+					}
+					y := float32(0)
+					if phase == 3 {
+						y = .1
+					}
+					ch.Values = append(ch.Values, 0, y, z)
+				}
+				clip.Channels = append(clip.Channels, ch)
+			}
+			doc.Animations = []gltf.Animation{clip}
+			p, _ := newAvatarClips(doc, make([]uint16, len(doc.Nodes)), math3d.Scale(math3d.Vec3{X: 2, Y: 2, Z: 2}))
+			got := p.Palette([]math3d.Mat4{math3d.Mat4Identity()}, AnimState{Speed: 1.1, BodyScale: 1.1}, 500*time.Millisecond)
+			want := .5
+			if scenario == "walk" || scenario == "vrm" {
+				want = .25
+			}
+			if math.Abs(float64(p.elapsed)-want) > 1e-5 || got[0][14] != 0 || p.travel.Len() != 0 {
+				t.Fatalf("elapsed %v, want %v, root %v travel %v", p.elapsed, want, got[0], p.travel)
+			}
+		})
+	}
+}
