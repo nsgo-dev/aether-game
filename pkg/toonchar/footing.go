@@ -12,14 +12,29 @@ type footContact struct {
 	planted         bool
 }
 
-// fitFeet works in rig space. Only a planted foot has a world-space anchor, so a swinging leg retains the recorded arc.
+type footSolver struct {
+	contacts   [2]footContact
+	pelvisDrop float32
+}
+
 func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) float32, dt, yawSpeed float32) {
+	joints := a.poseBuf.Joints
+	var chains [2][]math3d.Transform
+	var soles [2]float32
+	for i, base := range [2]int{VRMLeftUpperLeg, VRMRightUpperLeg} {
+		chains[i] = joints[base : base+3]
+		soles[i] = a.bundle.RestWorld[base+2][13]
+	}
+	a.feet.fit(&joints[VRMHips], chains, soles, root, height, dt, yawSpeed, a.speedFilt, a.airBlend)
+}
+
+// fit works in rig space. Only a planted foot has a world-space anchor, so a swinging leg retains the recorded arc.
+func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, soles [2]float32, root math3d.Mat4, height func(float32, float32) float32, dt, yawSpeed, speed, airBlend float32) {
 	scale := root[5]
 	if scale <= 0 {
 		return
 	}
-	joints := a.poseBuf.Joints
-	hips := &joints[VRMHips]
+
 	type legPose struct {
 		thigh, knee, ankle  math3d.Transform
 		target              math3d.Vec3
@@ -27,23 +42,23 @@ func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) fl
 	}
 	var legs [2]legPose
 	var drop float32
-	for i, base := range [2]int{VRMLeftUpperLeg, VRMRightUpperLeg} {
+	for i, joints := range chains {
 		l := &legs[i]
-		l.thigh = hips.Mul(joints[base])
-		l.knee = l.thigh.Mul(joints[base+1])
-		l.ankle = l.knee.Mul(joints[base+2])
-		sole := a.bundle.RestWorld[base+2][13]
+		l.thigh = hips.Mul(joints[0])
+		l.knee = l.thigh.Mul(joints[1])
+		l.ankle = l.knee.Mul(joints[2])
+		sole := soles[i]
 		lift := l.ankle.Pos.Y - sole
 		contact := &a.contacts[i]
 		// Roll off smoothly from flat support to a free toe. Avoid pulling the knees down during the flight phase of a run.
 		w := clamp01((.103 - lift) / .078)
-		l.weight = w * w * (3 - 2*w) * (1 - a.airBlend)
+		l.weight = w * w * (3 - 2*w) * (1 - airBlend)
 		if l.weight < .001 {
 			*contact = footContact{}
 			continue
 		}
 		foot := root.TransformPoint(l.ankle.Pos)
-		if l.weight < .72 || a.speedFilt > 3 || math.Abs(float64(yawSpeed)) > 1.2 {
+		if l.weight < .72 || speed > 3 || math.Abs(float64(yawSpeed)) > 1.2 {
 			contact.planted = false
 		} else if !contact.planted && l.weight > .93 {
 			contact.planted = true
@@ -93,7 +108,7 @@ func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) fl
 	// Lower the shared pelvis enough for the downhill leg, then ease back up when the step ends.
 	a.pelvisDrop += (min(.135, drop) - a.pelvisDrop) * float32(1-math.Exp(-24*float64(dt)))
 	hips.Pos.Y -= a.pelvisDrop
-	for i, base := range [2]int{VRMLeftUpperLeg, VRMRightUpperLeg} {
+	for i, joints := range chains {
 		l := legs[i]
 		if l.weight < .001 {
 			continue
@@ -108,7 +123,7 @@ func (a *VRMAnimator) fitFeet(root math3d.Mat4, height func(float32, float32) fl
 		shinRot := flex.Mul(swing).Mul(l.knee.Rot)
 		footRot := stanceAxisQ(clampRange(l.pitch, -.54, .54), 0, clampRange(l.roll, -.39, .39)).Mul(l.ankle.Rot)
 		for j, rotation := range [3]math3d.Quat{hips.Rot.Inverse().Mul(thighRot), thighRot.Inverse().Mul(shinRot), shinRot.Inverse().Mul(footRot)} {
-			joint := &joints[base+j]
+			joint := &joints[j]
 			joint.Rot = joint.Rot.Slerp(rotation.Norm(), l.weight)
 		}
 	}
