@@ -16,5 +16,14 @@ Every model in this directory is original to this repository: each `world_<name>
 | `world_tree_green.glb` | `world_tree_green.sculpt.yaml` | Broadleaf tree; the `leaves` material enables the client's alpha cut and wind sway |
 | `world_tree_sakura.glb` | `world_tree_sakura.sculpt.yaml` | Blossom tree; the `blossom` material enables the client's alpha cut and wind sway |
 | `world_bush.glb` | `world_bush.sculpt.yaml` | Flowering shrub (`bush` material) |
+| `world_frost_spire.glb` | `world_frost_spire.sculpt.yaml` | Dragonfrost prop: tapering ice crystals leaning out of a snow-capped boulder |
+| `world_frost_pine.glb` | `world_frost_pine.sculpt.yaml` | Dragonfrost prop: snow-laden conifer; the `leaves` material enables the client's wind sway |
+| `world_frost_cairn.glb` | `world_frost_cairn.sculpt.yaml` | Dragonfrost prop: stacked waymarker cairn with a rune tablet and icicles |
+| `world_amber_hoodoo.glb` | `world_amber_hoodoo.sculpt.yaml` | Amber Canyon prop: banded sandstone hoodoo with a capstone |
+| `world_amber_shrub.glb` | `world_amber_shrub.sculpt.yaml` | Amber Canyon prop: dry desert shrub; the `bush` material enables the client's wind sway |
+| `world_amber_obelisk.glb` | `world_amber_obelisk.sculpt.yaml` | Amber Canyon prop: weathered carved obelisk on a stepped plinth |
+| `world_wet_reeds.glb` | `world_wet_reeds.sculpt.yaml` | Emerald Wetlands prop: reed and cattail clump; the `bush` material enables the client's wind sway |
+| `world_wet_lilypad.glb` | `world_wet_lilypad.sculpt.yaml` | Emerald Wetlands prop: floating lily pads with a flower, placed on water surfaces |
+| `world_wet_stilt_hut.glb` | `world_wet_stilt_hut.sculpt.yaml` | Emerald Wetlands prop: reed-walled stilt hut with a thatch roof, deck and ladder |
 
 `apps/client/model_provenance_test.go` fails when a model here has no sculpt source, or a sculpt source has no model.

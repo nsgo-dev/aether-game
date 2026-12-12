@@ -1,0 +1,24 @@
+# kiln-flags: -center -ground -smooth 2 -target-tris 1600 -color-texture 256
+# Snow pine: a straight dark trunk under four stacked conical tiers of blue-green needles, each tier's upper face crusted with snow, about 3.6 x 7.2 x 3.6 m. The needle material is named leaves so the client sways it in the wind.
+version: 1
+name: world_frost_pine
+resolution: 96
+smoothness: 0.06
+color: '#2f5a52'
+roughness: 0.85
+materials:
+  - {name: bark, color: '#4a3426'}
+  - {name: leaves, color: '#2f5a52', roughness: 0.9}
+  - {name: snow, color: '#f2f7fb', roughness: 0.9}
+groups:
+  - {name: tiers, k: 0.12}
+primitives:
+  - {name: trunk, shape: capsule, a: [0, 0, 0], b: [0, 6.4, 0], radius: 0.26, radiusB: 0.1, material: bark, k: 0.05}
+  - {name: tier_low, shape: tube, section: ellipse, from: [0, 1.2, 0], to: [0, 3.2, 0], radius: [[0, 1.8], [1, 0.35]], material: leaves, group: tiers}
+  - {name: tier_mid, shape: tube, section: ellipse, from: [0, 2.6, 0], to: [0, 4.5, 0], radius: [[0, 1.45], [1, 0.28]], material: leaves, group: tiers}
+  - {name: tier_high, shape: tube, section: ellipse, from: [0, 3.9, 0], to: [0, 5.7, 0], radius: [[0, 1.1], [1, 0.2]], material: leaves, group: tiers}
+  - {name: tier_top, shape: tube, section: ellipse, from: [0, 5.1, 0], to: [0, 7.2, 0], radius: [[0, 0.75], [1, 0.0]], material: leaves, group: tiers}
+  - {name: snow_low, shape: ellipsoid, pos: [0, 2.35, 0], radii: [1.35, 0.4, 1.35], op: paint, material: snow}
+  - {name: snow_mid, shape: tube, section: ellipse, from: [0, 3.1, 0], to: [0, 4.6, 0], radius: [[0, 1.2], [1, 0.15]], op: paint, material: snow}
+  - {name: snow_high, shape: tube, section: ellipse, from: [0, 4.35, 0], to: [0, 5.8, 0], radius: [[0, 0.9], [1, 0.1]], op: paint, material: snow}
+  - {name: snow_top, shape: tube, section: ellipse, from: [0, 6.3, 0], to: [0, 7.3, 0], radius: [[0, 0.45], [1, 0.0]], op: paint, material: snow}

@@ -424,6 +424,7 @@ func (r *toonRenderer) loadWorldScenes() error {
 			}
 		}
 	}
+	hubStatic = r.appendBiomeProps(hubStatic)
 	r.hubStaticProps = hubStatic
 	r.hubFountainProps = hubFountain
 	r.hubBackdrop = hubBackdrop

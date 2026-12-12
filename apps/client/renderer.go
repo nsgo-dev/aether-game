@@ -256,6 +256,9 @@ type toonRenderer struct {
 	matSlimeEmber  *toonchar.EnvMaterial
 	matSlimeFrost  *toonchar.EnvMaterial
 
+	// biomeProps holds each biome's signature props by model name (biomePropSpecs in world_props.go).
+	biomeProps map[string]*worldPropGPU
+
 	lastViewProj math3d.Mat4
 	hasViewProj  bool
 

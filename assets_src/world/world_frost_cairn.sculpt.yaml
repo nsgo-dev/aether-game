@@ -1,0 +1,27 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 1000 -color-texture 256
+# Frozen waymarker cairn: five flat fieldstones stacked into a leaning column on a snowdrift, a carved slate tablet propped against it with a pale blue rune inlay, and icicles hanging from the top stone, about 2.2 x 2.6 x 2.0 m.
+version: 1
+name: world_frost_cairn
+resolution: 88
+smoothness: 0.03
+color: '#8a8f98'
+roughness: 0.85
+materials:
+  - {name: stone, color: '#8a8f98'}
+  - {name: stone_dark, color: '#5d626b'}
+  - {name: snow, color: '#f3f7fb', roughness: 0.9}
+  - {name: rune, color: '#8fdcff', roughness: 0.3}
+  - {name: ice, color: '#b9e6f7', roughness: 0.15}
+primitives:
+  - {name: drift, shape: ellipsoid, pos: [0, 0.12, 0], radii: [1.1, 0.3, 1.0], material: snow, k: 0.05}
+  - {name: stone_a, shape: ellipsoid, pos: [0, 0.42, 0], radii: [0.75, 0.24, 0.65], material: stone_dark, k: 0.02}
+  - {name: stone_b, shape: ellipsoid, pos: [0.06, 0.82, 0.02], radii: [0.62, 0.22, 0.55], rot: [0, 0.6, 0.06], material: stone, k: 0.02}
+  - {name: stone_c, shape: ellipsoid, pos: [0.1, 1.2, -0.02], radii: [0.5, 0.2, 0.46], rot: [0, 1.3, -0.05], material: stone_dark, k: 0.02}
+  - {name: stone_d, shape: ellipsoid, pos: [0.16, 1.55, 0.03], radii: [0.4, 0.18, 0.36], rot: [0, 0.2, 0.08], material: stone, k: 0.02}
+  - {name: stone_e, shape: ellipsoid, pos: [0.2, 1.85, 0.0], radii: [0.3, 0.17, 0.28], rot: [0, 0.9, 0], material: stone_dark, k: 0.02}
+  - {name: cap_snow, shape: ellipsoid, pos: [0.2, 2.0, 0.0], radii: [0.28, 0.1, 0.26], material: snow, k: 0.06}
+  - {name: icicle_a, shape: tube, section: ellipse, from: [0.45, 1.58, 0.1], to: [0.48, 1.15, 0.12], radius: [[0, 0.06], [1, 0.0]], material: ice, k: 0.01}
+  - {name: icicle_b, shape: tube, section: ellipse, from: [-0.15, 1.5, 0.3], to: [-0.17, 1.18, 0.33], radius: [[0, 0.05], [1, 0.0]], material: ice, k: 0.01}
+  - {name: tablet, shape: box, pos: [0.0, 0.85, 0.85], size: [0.9, 1.3, 0.16], rot: [-0.25, 0, 0], round: 0.05, material: stone_dark, k: 0.02}
+  - {name: rune_bar, shape: box, pos: [0.0, 1.066, 0.888], size: [0.5, 0.08, 0.07], rot: [-0.25, 0, 0], material: rune, k: 0}
+  - {name: rune_stroke, shape: box, pos: [0.0, 0.824, 0.949], size: [0.08, 0.6, 0.07], rot: [-0.25, 0, 0], material: rune, k: 0}

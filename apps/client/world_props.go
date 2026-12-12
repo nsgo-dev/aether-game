@@ -10,9 +10,11 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
+	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
@@ -356,6 +358,12 @@ func (r *toonRenderer) setupWorldProps(
 	r.propTreeGreen = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_green.glb", 0.08, cpuMeshes)
 	r.propTreeSakura = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_sakura.glb", 0.09, cpuMeshes)
 	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06, cpuMeshes)
+	r.biomeProps = make(map[string]*worldPropGPU, len(biomePropSpecs))
+	for _, s := range biomePropSpecs {
+		if _, ok := r.biomeProps[s.model]; !ok {
+			r.biomeProps[s.model] = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, s.model+".glb", s.sway, cpuMeshes)
+		}
+	}
 
 	// The Kiln-sculpted slime.glb is the slime body; the procedural teardrop is the fallback when it cannot be loaded.
 	slimeMesh := buildToonSlimeMesh()
@@ -445,4 +453,257 @@ func (r *toonRenderer) toonSlimeMaterial(elem uint8) *toonchar.EnvMaterial {
 		}
 	}
 	return r.elementMaterial(elem)
+}
+
+// biomePropSpec says how one biome's signature prop is scattered over that biome (biomeIdentities lists the same models per biome).
+type biomePropSpec struct {
+	model string
+	biome world.BiomeID
+	count int
+	// spacing is the minimum distance to every other scattered prop.
+	spacing            float32
+	scaleMin, scaleMax float32
+	// radius is the prop's culling radius at scale 1; height is how far above the base its bounds centre sits.
+	radius, height float32
+	sway           float32
+	shadow         bool
+	// onWater floats the prop on a lake surface inside the biome instead of standing it on dry ground.
+	onWater bool
+}
+
+var biomePropSpecs = []biomePropSpec{
+	{model: "world_frost_spire", biome: world.BiomeDragonfrost, count: 12, spacing: 9, scaleMin: 0.8, scaleMax: 1.35, radius: 2.8, height: 2.2, shadow: true},
+	{model: "world_frost_pine", biome: world.BiomeDragonfrost, count: 26, spacing: 6, scaleMin: 0.8, scaleMax: 1.25, radius: 3.6, height: 3.6, sway: 0.08, shadow: true},
+	{model: "world_frost_cairn", biome: world.BiomeDragonfrost, count: 6, spacing: 14, scaleMin: 0.9, scaleMax: 1.1, radius: 1.8, height: 1.3, shadow: true},
+	{model: "world_amber_hoodoo", biome: world.BiomeAmberCanyon, count: 14, spacing: 9, scaleMin: 0.8, scaleMax: 1.4, radius: 3.4, height: 3.2, shadow: true},
+	{model: "world_amber_shrub", biome: world.BiomeAmberCanyon, count: 26, spacing: 5, scaleMin: 0.8, scaleMax: 1.3, radius: 1.6, height: 0.8, sway: 0.06},
+	{model: "world_amber_obelisk", biome: world.BiomeAmberCanyon, count: 5, spacing: 18, scaleMin: 0.95, scaleMax: 1.1, radius: 3.0, height: 2.8, shadow: true},
+	{model: "world_wet_reeds", biome: world.BiomeWetlands, count: 28, spacing: 4, scaleMin: 0.8, scaleMax: 1.3, radius: 1.6, height: 1.2, sway: 0.06},
+	{model: "world_wet_lilypad", biome: world.BiomeWetlands, count: 16, spacing: 5, scaleMin: 0.8, scaleMax: 1.3, radius: 1.5, height: 0.2, onWater: true},
+	{model: "world_wet_stilt_hut", biome: world.BiomeWetlands, count: 4, spacing: 22, scaleMin: 0.95, scaleMax: 1.05, radius: 3.8, height: 3.0, shadow: true},
+}
+
+// biomePropPlacement is one scattered biome prop instance; y is the height its base stands at.
+type biomePropPlacement struct {
+	spec          int
+	x, y, z       float32
+	yaw, scale    float32
+	biome         world.BiomeID
+	model         string
+	cullRadius    float32
+	cullCentreOff float32
+}
+
+const (
+	// biomePropMinWeight keeps the scatter inside the biome proper, out of the blended borders.
+	biomePropMinWeight = 0.85
+	// biomePropScatterRadius is how far from a biome's centre props may land.
+	biomePropScatterRadius = 140
+	// biomePropClearance keeps props off waypoints, chests, camps, gather nodes, skyseeds and fast-travel spots so they never hide or block gameplay.
+	biomePropClearance = 8
+	biomePropMaxDist   = 195
+)
+
+// biomePropPlacements scatters every biome's signature props deterministically (the same layout on every client and every run): each instance lands inside its own biome, on the terrain (or on a lake surface for floating props), clear of gameplay points and spaced from the other props.
+func biomePropPlacements(hm *world3d.Heightmap) []biomePropPlacement {
+	if hm == nil {
+		return nil
+	}
+	var out []biomePropPlacement
+	for si, s := range biomePropSpecs {
+		rng := newBiomePropRand(s.model)
+		placed := 0
+		for attempt := 0; attempt < s.count*120 && placed < s.count; attempt++ {
+			x, z, ok := biomePropCandidate(&rng, s)
+			if !ok || !biomePropClear(x, z) {
+				continue
+			}
+			if world.BiomeWeights(x, z)[s.biome] < biomePropMinWeight {
+				continue
+			}
+			surface, depth, wet := world.WaterSurfaceAt(hm, x, z)
+			var y float32
+			if s.onWater {
+				if !wet || depth < 0.35 {
+					continue
+				}
+				y = surface + 0.02
+			} else {
+				if wet || biomePropNearWater(x, z, s.radius) {
+					continue
+				}
+				// Sink the base to the lowest ground under the footprint so a prop on a slope never floats.
+				y = biomePropFootprintGround(hm, x, z, s.radius*0.5)
+			}
+			spaced := true
+			for _, o := range out {
+				dx, dz := o.x-x, o.z-z
+				gap := max(s.spacing, biomePropSpecs[o.spec].spacing)
+				if dx*dx+dz*dz < gap*gap {
+					spaced = false
+					break
+				}
+			}
+			if !spaced {
+				continue
+			}
+			scale := s.scaleMin + (s.scaleMax-s.scaleMin)*rng.float()
+			out = append(out, biomePropPlacement{
+				spec: si, x: x, y: y, z: z,
+				yaw:           rng.float() * 2 * math.Pi,
+				scale:         scale,
+				biome:         s.biome,
+				model:         s.model,
+				cullRadius:    s.radius * scale,
+				cullCentreOff: s.height * scale,
+			})
+			placed++
+		}
+	}
+	return out
+}
+
+func biomePropCandidate(rng *biomePropRand, s biomePropSpec) (x, z float32, ok bool) {
+	if s.onWater {
+		// Pick a lake whose centre lies in the biome, then a point inside it.
+		var lakes []world.WaterBodyDef
+		for _, wb := range world.WaterBodies {
+			if world.BiomeAt(wb.X, wb.Z).ID == s.biome {
+				lakes = append(lakes, wb)
+			}
+		}
+		if len(lakes) == 0 {
+			return 0, 0, false
+		}
+		wb := lakes[int(rng.next()%uint64(len(lakes)))]
+		r := wb.Radius * 0.92 * float32(math.Sqrt(float64(rng.float())))
+		a := rng.float() * 2 * math.Pi
+		return wb.X + r*float32(math.Cos(float64(a))), wb.Z + r*float32(math.Sin(float64(a))), true
+	}
+	b := world.Biomes[s.biome]
+	r := biomePropScatterRadius * float32(math.Sqrt(float64(rng.float())))
+	a := rng.float() * 2 * math.Pi
+	x = b.CenterX + r*float32(math.Cos(float64(a)))
+	z = b.CenterZ + r*float32(math.Sin(float64(a)))
+	const edge = 300
+	if x < -edge || x > edge || z < -edge || z > edge {
+		return 0, 0, false
+	}
+	return x, z, true
+}
+
+// biomePropClear reports whether (x, z) is clear of every gameplay point a prop could hide or block.
+func biomePropClear(x, z float32) bool {
+	near := func(px, pz, r float32) bool {
+		dx, dz := px-x, pz-z
+		return dx*dx+dz*dz < r*r
+	}
+	for _, w := range world.Waypoints {
+		if near(w.X, w.Z, biomePropClearance) {
+			return false
+		}
+	}
+	for _, c := range world.Chests {
+		if near(c.X, c.Z, biomePropClearance) {
+			return false
+		}
+	}
+	for _, c := range world.MonsterCamps {
+		if near(c.X, c.Z, biomePropClearance+4) {
+			return false
+		}
+	}
+	for _, g := range world.GatherNodes {
+		if near(g.X, g.Z, biomePropClearance) {
+			return false
+		}
+	}
+	for _, s := range world.Skyseeds {
+		if near(s.X, s.Z, biomePropClearance) {
+			return false
+		}
+	}
+	for _, f := range world.FastTravelSpots {
+		if near(f.X, f.Z, biomePropClearance) {
+			return false
+		}
+	}
+	for _, w := range world.WindCurrents {
+		if near(w.X, w.Z, w.Radius+biomePropClearance) {
+			return false
+		}
+	}
+	return true
+}
+
+// biomePropNearWater keeps dry-ground props off lake shores, where half the footprint would stand in the water.
+func biomePropNearWater(x, z, radius float32) bool {
+	for _, wb := range world.WaterBodies {
+		dx, dz := wb.X-x, wb.Z-z
+		r := wb.Radius + radius + 1
+		if dx*dx+dz*dz < r*r {
+			return true
+		}
+	}
+	return false
+}
+
+func biomePropFootprintGround(hm *world3d.Heightmap, x, z, r float32) float32 {
+	y := world.GroundHeight(hm, x, z)
+	for _, o := range [4][2]float32{{r, 0}, {-r, 0}, {0, r}, {0, -r}} {
+		y = min(y, world.GroundHeight(hm, x+o[0], z+o[1]))
+	}
+	return y
+}
+
+// biomePropRand is a small splitmix64 stream seeded from the model name, so each prop's layout is stable even when other specs change.
+type biomePropRand struct{ state uint64 }
+
+func newBiomePropRand(seed string) biomePropRand {
+	h := uint64(14695981039346656037)
+	for i := 0; i < len(seed); i++ {
+		h ^= uint64(seed[i])
+		h *= 1099511628211
+	}
+	return biomePropRand{state: h}
+}
+
+func (r *biomePropRand) next() uint64 {
+	r.state += 0x9e3779b97f4a7c15
+	z := r.state
+	z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+	z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+	return z ^ (z >> 31)
+}
+
+func (r *biomePropRand) float() float32 {
+	return float32(r.next()>>40) / float32(1<<24)
+}
+
+// appendBiomeProps adds the scattered biome props to the overworld's static props, skipping any spot already taken by a hand-placed scene prop.
+func (r *toonRenderer) appendBiomeProps(dst []staticProp) []staticProp {
+	if r.terrain == nil || len(r.biomeProps) == 0 {
+		return dst
+	}
+	scene := dst
+	add := func(p staticProp) { dst = append(dst, p) }
+	for _, pl := range biomePropPlacements(r.terrain) {
+		prop := r.biomeProps[pl.model]
+		if !prop.valid() || staticPropNear(scene, pl.x, pl.z, pl.cullRadius+1.5) {
+			continue
+		}
+		xf := trsYMat4(pl.x, pl.y, pl.z, pl.yaw, pl.scale, pl.scale, pl.scale)
+		addStaticWorldProp(add, prop, pl.x, pl.y+pl.cullCentreOff*0.5, pl.z, max(pl.cullRadius, pl.cullCentreOff), biomePropMaxDist, xf, biomePropSpecs[pl.spec].shadow)
+	}
+	return dst
+}
+
+func staticPropNear(props []staticProp, x, z, r float32) bool {
+	for i := range props {
+		dx, dz := props[i].x-x, props[i].z-z
+		if dx*dx+dz*dz < r*r {
+			return true
+		}
+	}
+	return false
 }
