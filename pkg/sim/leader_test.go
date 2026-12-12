@@ -9,8 +9,6 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
-const leaderTestNotice = "仅队长可开启或推进副本"
-
 func newLeaderTestWorld(t *testing.T, peers ...netplay.PeerID) *World {
 	t.Helper()
 	w, err := NewWorld(700, DefaultTickRate)
@@ -37,13 +35,13 @@ func TestNonLeaderCannotTriggerRoomWideInstanceActions(t *testing.T) {
 		if w.Zone() != protocol.ZoneHub {
 			t.Fatalf("non-leader instance action %d moved the room into zone %d", arg, w.Zone())
 		}
-		if got := w.dirtyProfiles[member]; got != leaderTestNotice {
-			t.Fatalf("instance action %d notice = %q, want %q", arg, got, leaderTestNotice)
+		if got := w.dirtyProfiles[member]; !hasReason(got, protocol.ReasonDomainParty, protocol.PartyFailNotLeader) {
+			t.Fatalf("instance action %d notice = %q, want the party not-leader reason", arg, got)
 		}
 	}
 	// Personal instance actions (keystone selection) stay available to everyone.
 	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActSelectKeyBase + 5})
-	if got := w.dirtyProfiles[member]; got == leaderTestNotice {
+	if got := w.dirtyProfiles[member]; hasReason(got, protocol.ReasonDomainParty, protocol.PartyFailNotLeader) {
 		t.Fatal("keystone selection is personal and must not require the leader")
 	}
 
@@ -96,8 +94,8 @@ func TestNonLeaderCannotTriggerRoomWideInstanceActions(t *testing.T) {
 		t.Fatalf("non-leader homestone: zone=%d item=%q, want dungeon and stone kept", w.Zone(), m.profile.Bag.Slot(slot).Item)
 	}
 	w.ApplyCommand(member, protocol.Command{Kind: protocol.CmdInstanceAction, Arg: protocol.InstanceActNextBoss})
-	if got := w.dirtyProfiles[member]; got != leaderTestNotice {
-		t.Fatalf("non-leader NextBoss notice = %q, want %q", got, leaderTestNotice)
+	if got := w.dirtyProfiles[member]; !hasReason(got, protocol.ReasonDomainParty, protocol.PartyFailNotLeader) {
+		t.Fatalf("non-leader NextBoss notice = %q, want the party not-leader reason", got)
 	}
 
 	w.ApplyCommand(leader, protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActRecall})

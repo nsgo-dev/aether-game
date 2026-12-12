@@ -2406,7 +2406,7 @@ func (s *SocialHub) PostAuction(seller, itemID string, count uint16, buyout, dep
 		}
 	}
 	if mine >= maxAuctionsPerSeller {
-		return 0, fmt.Errorf("寄售数量已达上限（%d 件）", maxAuctionsPerSeller)
+		return 0, protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailSellerLimit, maxAuctionsPerSeller)
 	}
 	a := &progression.AuctionListing{
 		ID: s.nextAuctionID, ItemID: itemID, Count: count, Seller: seller,
@@ -2463,11 +2463,11 @@ func (s *SocialHub) BuyoutAuction(buyer string, id uint32, itemName func(string)
 		idx := int(id - vendorAuctionIDBase)
 		v, ok := vendorPrice(idx)
 		if !ok {
-			return 0, fmt.Errorf("拍品已下架")
+			return 0, protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailGone)
 		}
 		s.rollVendorDayLocked(s.clock())
 		if s.vendorSold[idx] >= vendorDailyStock {
-			return 0, fmt.Errorf("今日 NPC 补给已售罄，明日再来")
+			return 0, protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailVendorSoldOut)
 		}
 		if err := charge(v.Buyout); err != nil {
 			return 0, err
@@ -2479,10 +2479,10 @@ func (s *SocialHub) BuyoutAuction(buyer string, id uint32, itemName func(string)
 	}
 	a := s.auctions[id]
 	if a == nil {
-		return 0, fmt.Errorf("拍品已售出或下架")
+		return 0, protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailGone)
 	}
 	if progression.CanonicalName(a.Seller) == bk {
-		return 0, fmt.Errorf("无法购买自己寄售的商品")
+		return 0, protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailOwnListing)
 	}
 	cost := a.Buyout
 	ownBid := progression.CanonicalName(a.HighBidder) == bk
@@ -2505,14 +2505,14 @@ func (s *SocialHub) BidAuction(bidder string, id uint32, itemName func(string) s
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if id >= vendorAuctionIDBase {
-		return 0, false, fmt.Errorf("NPC 补给仅支持一口价")
+		return 0, false, protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailVendorBid)
 	}
 	a := s.auctions[id]
 	if a == nil {
-		return 0, false, fmt.Errorf("拍品已售出或下架")
+		return 0, false, protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailGone)
 	}
 	if progression.CanonicalName(a.Seller) == bk {
-		return 0, false, fmt.Errorf("无法对自己寄售的商品出价")
+		return 0, false, protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailOwnListing)
 	}
 	newBid := a.Bid
 	if a.HighBidder != "" {
@@ -2557,10 +2557,10 @@ func (s *SocialHub) CancelAuction(seller string, id uint32, itemName func(string
 	defer s.mu.Unlock()
 	a := s.auctions[id]
 	if a == nil || progression.CanonicalName(a.Seller) != sk {
-		return fmt.Errorf("只能下架自己的寄售商品")
+		return protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailNotSeller)
 	}
 	if a.HighBidder != "" {
-		return fmt.Errorf("已有玩家出价，无法下架")
+		return protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailHasBids)
 	}
 	s.queueLetterLocked(a.Seller, s.itemLetter(fmt.Sprintf("已下架退回：%s ×%d", itemName(a.ItemID), a.Count), "你取消了该件拍品的寄售，原物品已退回（上架押金不退）。", a.ItemID, a.Count))
 	s.dropAuctionLocked(id)

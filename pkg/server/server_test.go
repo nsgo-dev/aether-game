@@ -344,7 +344,7 @@ func TestLoopbackTwoPlayerDungeonSync(t *testing.T) {
 				if m.Sender == "Tank" && m.Text == "Pulling boss now!" && !m.System {
 					hasSay = true
 				}
-				if m.System && strings.Contains(m.Text, "Mage rolls ") && strings.Contains(m.Text, "(1-100)") {
+				if text := protocol.RenderNotice(m.Text); m.System && strings.Contains(text, "Mage 掷出 ") && strings.Contains(text, "（1-100）") {
 					hasRoll = true
 				}
 			}

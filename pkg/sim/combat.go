@@ -1,7 +1,6 @@
 package sim
 
 import (
-	"fmt"
 	"math"
 	"strings"
 
@@ -131,7 +130,7 @@ func (w *World) wearFromCombatHit(p *playerState) {
 func (w *World) onDurabilityChanged(p *playerState, broke []int, lowBefore int) {
 	if len(broke) == 0 {
 		if len(p.profile.LowDurabilitySlots()) > lowBefore {
-			w.markProfileNotice(p.peerID, "装备耐久度过低，请尽快到铁匠或商人处修理")
+			w.markProfileNotice(p.peerID, protocol.Noticef("装备耐久度过低，请尽快到铁匠或商人处修理"))
 			return
 		}
 		w.markProfileNotice(p.peerID, "")
@@ -143,7 +142,7 @@ func (w *World) onDurabilityChanged(p *playerState, broke []int, lowBefore int) 
 	for _, i := range broke {
 		names = append(names, progression.EquipmentSlotNames[i])
 	}
-	w.markProfileDirty(p.peerID, fmt.Sprintf("装备已损坏（%s），失去全部属性，请到铁匠或商人处修理", strings.Join(names, "、")))
+	w.markProfileDirty(p.peerID, protocol.Noticef("装备已损坏（%s），失去全部属性，请到铁匠或商人处修理", strings.Join(names, "、")))
 }
 
 func (w *World) grantShield(p *playerState, amount float64, durSec float64) {
@@ -516,11 +515,11 @@ func (w *World) computePlayerThreatPct(p *playerState) (pct uint8, hasAggro, hig
 // skillUpgradeFailNotice explains why upgrading skill slot (0-based) was refused: an unknown slot, a skill already at MaxSkillRank, or the exact Gold and Aether Shards still missing for the next rank.
 func skillUpgradeFailNotice(prof *progression.Profile, slot int, label string, rank int) string {
 	if label == "" {
-		return fmt.Sprintf("技能槽位 %d 不存在", slot+1)
+		return protocol.Noticef("技能槽位 %d 不存在", slot+1)
 	}
 	if rank >= progression.MaxSkillRank {
-		return fmt.Sprintf("%s 已达最高等级 Lv.%d", label, progression.MaxSkillRank)
+		return protocol.Noticef("%s 已达最高等级 Lv.%d", label, progression.MaxSkillRank)
 	}
 	gold, shards := prof.SkillUpgradeCost(slot)
-	return fmt.Sprintf("升级 %s 至 Lv.%d 需要 %d 金币与 %d 以太碎片（当前 %d 金币 / %d 碎片）", label, rank+1, gold, shards, prof.Gold, prof.Bag.Count("aether-shard"))
+	return protocol.Noticef("升级 %s 至 Lv.%d 需要 %d 金币与 %d 以太碎片（当前 %d 金币 / %d 碎片）", label, rank+1, gold, shards, prof.Gold, prof.Bag.Count("aether-shard"))
 }

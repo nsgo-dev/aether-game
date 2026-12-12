@@ -16,6 +16,44 @@ var reasonConstPrefixes = map[string]string{
 	"CastFail":      ReasonDomainCast,
 	"JoinReject":    ReasonDomainJoin,
 	"InstanceQueue": ReasonDomainInstanceQueue,
+	"TradeFail":     ReasonDomainTrade,
+	"AuctionFail":   ReasonDomainAuction,
+	"MailFail":      ReasonDomainMail,
+	"LootRollFail":  ReasonDomainLootRoll,
+	"PartyFail":     ReasonDomainParty,
+	"GuildFail":     ReasonDomainGuild,
+	"VendorFail":    ReasonDomainVendor,
+	"CraftFail":     ReasonDomainCraft,
+}
+
+// Reason notices carry the domain and code on the wire and nest another reason as an argument.
+func TestReasonNoticeRoundTrip(t *testing.T) {
+	inner := ReasonNotice(ReasonDomainTrade, TradeFailTooFar, "Calder", 10)
+	outer := ReasonNotice(ReasonDomainTrade, TradeFailCancelled, inner)
+	r, ok := ReasonOf(outer)
+	if !ok || r.Domain != ReasonDomainTrade || r.Code != TradeFailCancelled {
+		t.Fatalf("ReasonOf(%q) = %+v, %v", outer, r, ok)
+	}
+	parts, ok := DecodeNotice(outer)
+	if !ok || len(parts) != 1 || len(parts[0].Args) != 1 {
+		t.Fatalf("DecodeNotice(%q) = %+v, %v", outer, parts, ok)
+	}
+	nested, ok := ReasonOf(parts[0].Args[0])
+	if !ok || nested.Code != TradeFailTooFar {
+		t.Fatalf("nested reason %q = %+v, %v", parts[0].Args[0], nested, ok)
+	}
+	np, _ := DecodeNotice(parts[0].Args[0])
+	if got := np[0].Args; len(got) != 2 || got[0] != "Calder" || got[1] != "10" {
+		t.Fatalf("nested args = %q", got)
+	}
+	if err := ReasonError(ReasonDomainMail, MailFailGone); !IsNoticeError(err) {
+		t.Fatal("ReasonError must carry a coded notice")
+	} else if r, ok := ReasonOf(err.Error()); !ok || r.Key() != "reason.mail.gone" {
+		t.Fatalf("ReasonError key = %+v, %v", r, ok)
+	}
+	if _, ok := ParseReasonCode("r.trade.250"); ok {
+		t.Fatal("an unregistered reason code must not parse")
+	}
 }
 
 // reasonLike matches constant names that read as a reason, rejection or failure code; any such constant outside a known family must be added to the registry under a new domain (and to reasonConstPrefixes).

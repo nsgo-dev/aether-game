@@ -127,7 +127,7 @@ func (w *World) releaseSpirit(p *playerState) bool {
 			def := world.Waypoints[wp]
 			w.placeRespawned(p, def.X, def.Z)
 			if !p.isBot {
-				w.markProfileDirty(p.peerID, "已在"+def.Name+"复活")
+				w.markProfileDirty(p.peerID, protocol.Noticef("已在%s复活", def.Name))
 			}
 		} else {
 			w.reviveAtGraveyard(p)
@@ -135,7 +135,7 @@ func (w *World) releaseSpirit(p *playerState) bool {
 	default:
 		if w.bossFightInProgress() {
 			if !p.isBot {
-				w.markProfileDirty(p.peerID, "首领战斗进行中，暂时无法释放灵魂")
+				w.markProfileDirty(p.peerID, protocol.Noticef("首领战斗进行中，暂时无法释放灵魂"))
 			}
 			return false
 		}
@@ -144,7 +144,7 @@ func (w *World) releaseSpirit(p *playerState) bool {
 		x, z := spawnPosForIndex(max(0, idx))
 		w.placeRespawned(p, x, z)
 		if !p.isBot {
-			w.markProfileDirty(p.peerID, "已在副本入口复活")
+			w.markProfileDirty(p.peerID, protocol.Noticef("已在副本入口复活"))
 		}
 	}
 	w.applyDeathCost(p)
@@ -255,7 +255,7 @@ func (w *World) resurrectAlly(p *playerState) bool {
 		Label:      res.Label,
 	})
 	if !target.isBot {
-		w.markProfileDirty(target.peerID, p.name+" 将你复活")
+		w.markProfileDirty(target.peerID, protocol.Noticef("%s 将你复活", p.name))
 	}
 	if !p.isBot {
 		w.markProfileNotice(p.peerID, "") // ships the resurrection cooldown in the death state
@@ -286,7 +286,7 @@ func (w *World) interceptCombatRulesCommand(p *playerState, cmd protocol.Command
 		return true
 	}
 	if p.isDead() && deadBlockedCommand(cmd.Kind) {
-		w.markProfileDirty(p.peerID, "阵亡状态下无法进行此操作")
+		w.markProfileDirty(p.peerID, protocol.Noticef("阵亡状态下无法进行此操作"))
 		return true
 	}
 	if cmd.Kind == protocol.CmdBuyItem && p.profile != nil && !w.requireVendor(p, w.shopItemID(int(cmd.Arg))) {

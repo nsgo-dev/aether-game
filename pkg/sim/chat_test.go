@@ -81,10 +81,10 @@ func TestMutedNoticeAndBroadcastCommandsStayPrivate(t *testing.T) {
 	for _, line := range []string{"hello", "/ready", "/roll", "/leader Bennett", "/duel Bennett", "/p hi", "/world hi"} {
 		stepSecond(w)
 		out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: line})
-		if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "禁言") {
+		if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "禁言") {
 			t.Fatalf("muted %q must get a private mute notice, got %+v ok=%v", line, out, ok)
 		}
-		if line == "hello" && !strings.Contains(out.Text, "刷屏") {
+		if line == "hello" && !strings.Contains(rendered(out.Text), "刷屏") {
 			t.Fatalf("the mute notice should tell the muted player the reason, got %q", out.Text)
 		}
 	}
@@ -94,7 +94,7 @@ func TestMutedNoticeAndBroadcastCommandsStayPrivate(t *testing.T) {
 	// Purely private commands still work while muted.
 	stepSecond(w)
 	out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/help"})
-	if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "/roll") {
+	if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "/roll") {
 		t.Fatalf("muted /help = %+v ok=%v, want the private command list", out, ok)
 	}
 }
@@ -102,7 +102,7 @@ func TestMutedNoticeAndBroadcastCommandsStayPrivate(t *testing.T) {
 func TestRollAndReadyGoToThePartyWhenGrouped(t *testing.T) {
 	w, _ := newChatTestWorld(t)
 	out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/roll"})
-	if !ok || out.Channel != protocol.ChatChannelSay || !strings.Contains(out.Text, "rolls") {
+	if !ok || out.Channel != protocol.ChatChannelSay || !strings.Contains(rendered(out.Text), "掷出") {
 		t.Fatalf("solo /roll = %+v ok=%v, want a room line", out, ok)
 	}
 	if _, err := w.players[chatAmber].profile.InvitePartyMember("Bennett", 0, 10); err != nil {
@@ -126,7 +126,7 @@ func TestChatFloodLimitMutesForThirtySeconds(t *testing.T) {
 		}
 	}
 	out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "spam"})
-	if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "禁言") {
+	if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "禁言") {
 		t.Fatalf("sixth line inside 5 s = %+v ok=%v, want a private mute notice", out, ok)
 	}
 	// Another player's limit is independent.
@@ -139,7 +139,7 @@ func TestChatFloodLimitMutesForThirtySeconds(t *testing.T) {
 			continue
 		}
 		for _, line := range []string{"still here", "/roll", "/ready"} {
-			if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: line}); !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "禁言") {
+			if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: line}); !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "禁言") {
 				t.Fatalf("%q %d s into the mute = %+v, want the private mute notice", line, sec, out)
 			}
 		}
@@ -167,14 +167,14 @@ func TestChatFloodWindowSlides(t *testing.T) {
 func TestChatRejectsOverlongAndControlCharacters(t *testing.T) {
 	w, _ := newChatTestWorld(t)
 	long := strings.Repeat("a", chatMaxRunes+1)
-	if out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: long}); !ok || !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "255") {
+	if out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: long}); !ok || !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "255") {
 		t.Fatalf("256-rune line = %+v ok=%v, want a private refusal", out, ok)
 	}
 	if problem := chatTextProblem(strings.Repeat("字", chatMaxRunes)); problem != "" {
 		t.Fatalf("255 runes must be allowed, got %q", problem)
 	}
 	for _, bad := range []string{"bell\a", "new\nline", "tab\there", "esc\x1b[31m", "rtl" + string(rune(0x202E)) + "override", "iso" + string(rune(0x2066)) + "late"} {
-		if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: bad}); !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "控制字符") {
+		if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: bad}); !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "控制字符") {
 			t.Fatalf("%q = %+v, want a control character refusal", bad, out)
 		}
 		stepSecond(w)
@@ -184,7 +184,7 @@ func TestChatRejectsOverlongAndControlCharacters(t *testing.T) {
 func TestChatMasksProfanity(t *testing.T) {
 	w, _ := newChatTestWorld(t)
 	out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "you shit 傻逼"})
-	if strings.Contains(out.Text, "shit") || strings.Contains(out.Text, "傻逼") || !strings.Contains(out.Text, "****") || !strings.Contains(out.Text, "you") {
+	if strings.Contains(rendered(out.Text), "shit") || strings.Contains(rendered(out.Text), "傻逼") || !strings.Contains(rendered(out.Text), "****") || !strings.Contains(rendered(out.Text), "you") {
 		t.Fatalf("say line = %q, want the profanity masked", out.Text)
 	}
 	out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/world 傻逼"})
@@ -200,11 +200,11 @@ func TestWhisperPerTargetCooldown(t *testing.T) {
 		t.Fatalf("first whisper = %+v", out)
 	}
 	out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/w bennett two"})
-	if !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "频繁") {
+	if !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "频繁") {
 		t.Fatalf("second whisper to the same target inside the cooldown = %+v, want a private refusal", out)
 	}
 	out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "@Bennett three"})
-	if !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "频繁") {
+	if !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "频繁") {
 		t.Fatalf("@whisper shares the per-target cooldown, got %+v", out)
 	}
 	stepSecond(w)
@@ -313,7 +313,7 @@ func TestChatChannelRoutingTagsTradeRaidAndGuild(t *testing.T) {
 
 func TestWhisperReplyAndOfflineError(t *testing.T) {
 	w, _ := newChatTestWorld(t)
-	if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/r hi"}); !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "无法回复") {
+	if out, _ := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/r hi"}); !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "无法回复") {
 		t.Fatalf("/r with nobody to answer = %+v", out)
 	}
 	if out, _ := w.HandleChat(chatBennett, protocol.ChatMessage{Text: "/w Amber need a healer?"}); out.Channel != protocol.ChatChannelWhisper || out.Target != "Amber" || out.Sender != "Bennett" {
@@ -325,13 +325,13 @@ func TestWhisperReplyAndOfflineError(t *testing.T) {
 	}
 	stepSecond(w)
 	out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/w Nobody hello"})
-	if !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "密语失败") {
+	if !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "密语失败") {
 		t.Fatalf("whisper to an offline player = %+v, want a private error", out)
 	}
 	stepSecond(w)
 	w.RemovePlayer(chatBennett)
 	stepSecond(w)
-	if out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/r still there?"}); !isPrivateTo(out, "Amber") || !strings.Contains(out.Text, "密语失败") {
+	if out, _ = w.HandleChat(chatAmber, protocol.ChatMessage{Text: "/r still there?"}); !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "密语失败") {
 		t.Fatalf("/r to a player who logged off = %+v, want a private error", out)
 	}
 }

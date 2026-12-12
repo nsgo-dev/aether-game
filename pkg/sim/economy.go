@@ -47,6 +47,18 @@ type tradeSessionState struct {
 	partnerItems  []protocol.TradeItemView
 }
 
+// refusalNotice turns an error from a refused request into the notice the player sees: an error that already carries a coded notice (protocol.NoticeError, protocol.ReasonError) is sent as is; any other error becomes the domain's refused reason code with the error text as its detail, so the client always shows a localized refusal and never drops it.
+func refusalNotice(domain string, refused uint8, err error) string {
+	if err == nil {
+		return ""
+	}
+	msg := err.Error()
+	if protocol.IsCodedNotice(msg) {
+		return msg
+	}
+	return protocol.ReasonNotice(domain, refused, msg)
+}
+
 func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *[]protocol.ExtField) {
 	if p == nil || p.profile == nil || p.isBot {
 		return
@@ -56,7 +68,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *
 	switch {
 	case arg == protocol.EconActPrevAH:
 		p.soc.ahPage--
-		w.markProfileDirty(p.peerID, "拍卖行翻页")
+		w.markProfileDirty(p.peerID, protocol.Noticef("拍卖行翻页"))
 		return
 
 	case arg == protocol.EconActSearchAH:
@@ -65,7 +77,7 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *
 			if raw, ok := protocol.ExtGet(*ext, protocol.ExtTagAuctionQuery); ok {
 				parsed, err := protocol.DecodeAuctionQuery(raw)
 				if err != nil {
-					w.markProfileDirty(p.peerID, "拍卖行搜索条件无效")
+					w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainAuction, protocol.AuctionFailBadQuery))
 					return
 				}
 				q = parsed
@@ -91,29 +103,29 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *
 		}
 		idx, ok := resolveMailRef(p.profile, int(arg-base), ref)
 		if !ok {
-			w.markProfileDirty(p.peerID, "该邮件已不存在")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainMail, protocol.MailFailGone))
 			return
 		}
 		m, err := p.profile.PrepareClaimMail(idx)
 		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainMail, protocol.MailFailRefused, err))
 			return
 		}
 		if m.CODGold > 0 && !payCOD {
 			// A plain claim never spends gold: paying Cash-on-Delivery needs the explicit pay action.
-			w.markProfileDirty(p.peerID, fmt.Sprintf("这是付费取件邮件，需支付 %d 金，请点击「支付并领取」", m.CODGold))
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainMail, protocol.MailFailCODNeedsPay, m.CODGold))
 			return
 		}
 		if m.CODGold > 0 && m.SenderName != "" && !w.mailRoutable(m.SenderName) {
-			w.markProfileDirty(p.peerID, "付费取件失败：货款无法送达寄件人（"+errMailRecipientNotFound.Error()+"）")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainMail, protocol.MailFailCODUnroutable))
 			return
 		}
 		claim, err := p.profile.ClaimMail(idx)
 		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainMail, protocol.MailFailRefused, err))
 			return
 		}
-		notice = claim.Notice
+		notice = mailClaimNotice(m)
 		if claim.CODPaid > 0 && claim.CODSender != "" {
 			notice = w.forwardCODPayment(p, claim, notice)
 		}
@@ -121,15 +133,15 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *
 	case arg >= protocol.EconActDeleteMailBase && arg < protocol.EconActDeleteMailBase+16:
 		idx, ok := resolveMailRef(p.profile, int(arg-protocol.EconActDeleteMailBase), ref)
 		if !ok {
-			w.markProfileDirty(p.peerID, "该邮件已不存在")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainMail, protocol.MailFailGone))
 			return
 		}
 		m, _ := p.profile.MailAt(idx)
 		if err := p.profile.DeleteMail(idx); err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainMail, protocol.MailFailRefused, err))
 			return
 		}
-		notice = "已删除该封邮件"
+		notice = protocol.Noticef("已删除该封邮件")
 		if m.IsUnpaidPlayerCOD() {
 			// Refused COD: the item goes back to the sender. A sender whose character no longer exists forfeits it; any other failure mails it back to the refuser.
 			ret := progression.CODReturnMail(m, p.name)
@@ -137,26 +149,26 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *
 			err := w.deliverMailWith(m.SenderName, ret, mailDelivery{sender: p, force: true, onOffline: back})
 			switch {
 			case err == nil:
-				notice = "已拒收付费取件，物品已退回寄件人"
+				notice = protocol.Noticef("已拒收付费取件，物品已退回寄件人")
 			case errors.Is(err, errMailRecipientNotFound):
-				notice = "已拒收付费取件（寄件人已不存在）"
+				notice = protocol.Noticef("已拒收付费取件（寄件人已不存在）")
 			default:
 				if p.profile.PushMail(progression.MailRecord{Sender: "跨服驿站", Subject: "付费取件退回失败", Body: "寄件人暂时无法接收退回的物品（" + err.Error() + "），物品已返还给你。", Items: slices.Clone(ret.Items)}) != nil {
 					for _, it := range ret.Items {
 						p.profile.AddBagItemOrMail(it.ItemID, int(it.Count), "跨服驿站", "付费取件退回失败")
 					}
 				}
-				notice = "寄件人暂时无法接收退回的物品，物品已返还到你的邮箱"
+				notice = protocol.Noticef("寄件人暂时无法接收退回的物品，物品已返还到你的邮箱")
 			}
 		}
 
 	case arg == protocol.EconActClaimAllMail:
 		n, g, c, ic := p.profile.ClaimAllMails()
 		if n == 0 {
-			w.markProfileDirty(p.peerID, "暂无可一键领取的非付费附件邮件")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainMail, protocol.MailFailNothingToClaim))
 			return
 		}
-		notice = fmt.Sprintf("已领取 %d 封邮件：+%d 金 · +%d 结晶 · %d 件物品", n, g, c, ic)
+		notice = protocol.Noticef("已领取 %d 封邮件：+%d 金 · +%d 结晶 · %d 件物品", n, g, c, ic)
 
 	case arg >= protocol.EconActSendQuickMail0 && arg < protocol.EconActSendQuickMail0+4:
 		idx := int(arg - protocol.EconActSendQuickMail0)
@@ -164,39 +176,39 @@ func (w *World) handleEconomyAction(p *playerState, arg uint8, ref uint16, ext *
 		recipient := tr.Name + "-" + tr.Realm
 		giftQty, err := p.profile.SendTraderQuickMail(recipient, tr.OfferItem, w.now())
 		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainMail, protocol.MailFailRefused, err))
 			return
 		}
-		notice = fmt.Sprintf("已向 %s 寄出 %d 金（邮资 %d 金），对方已寄回谢信", recipient, progression.QuickMailGold, progression.MailPostageGold)
+		notice = protocol.Noticef("已向 %s 寄出 %d 金（邮资 %d 金），对方已寄回谢信", recipient, progression.QuickMailGold, progression.MailPostageGold)
 		if giftQty > 0 {
-			notice = fmt.Sprintf("已向 %s 寄出 %d 金（邮资 %d 金），对方回赠 %s ×%d", recipient, progression.QuickMailGold, progression.MailPostageGold, w.itemDisplayName(tr.OfferItem), giftQty)
+			notice = protocol.Noticef("已向 %s 寄出 %d 金（邮资 %d 金），对方回赠 %s ×%d", recipient, progression.QuickMailGold, progression.MailPostageGold, tr.OfferItem, giftQty)
 		}
 
 	case arg >= protocol.EconActExchangeBase && arg < protocol.EconActExchangeBase+10:
 		msg, err := p.profile.ExchangeCurrency(int(arg - protocol.EconActExchangeBase))
 		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainVendor, protocol.VendorFailRefused, err))
 			return
 		}
-		notice = msg
+		notice = protocol.Noticef("兑换完成：%s", msg)
 
 	case arg == protocol.EconActSpendCrystals160:
 		res, err := p.profile.PullWish(1)
 		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainVendor, protocol.VendorFailRefused, err))
 			return
 		}
 		recordWishResult(p, res)
-		notice = fmt.Sprintf("星光单抽获得 %d★【%s】（保底 %d/%d）", res.BestStars, res.BestName, res.Pity5, data.Gacha().HardPity5)
+		notice = protocol.Noticef("星光单抽获得 %d★【%s】（保底 %d/%d）", res.BestStars, res.BestName, res.Pity5, data.Gacha().HardPity5)
 
 	case arg == protocol.EconActSpendCrystals1600:
 		res, err := p.profile.PullWish(10)
 		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainVendor, protocol.VendorFailRefused, err))
 			return
 		}
 		recordWishResult(p, res)
-		notice = fmt.Sprintf("星光十连获得最高 %d★【%s】（保底 %d/%d）", res.BestStars, res.BestName, res.Pity5, data.Gacha().HardPity5)
+		notice = protocol.Noticef("星光十连获得最高 %d★【%s】（保底 %d/%d）", res.BestStars, res.BestName, res.Pity5, data.Gacha().HardPity5)
 
 	default:
 		return
@@ -248,9 +260,21 @@ func (w *World) forwardCODPayment(p *playerState, claim progression.MailClaim, n
 	}
 	if err := w.deliverMailWith(seller, pay, mailDelivery{sender: p, force: true, onOffline: onOffline}); err != nil {
 		p.profile.RefundCOD(gold)
-		return notice + "（货款无法送达寄件人，已退回：" + err.Error() + "）"
+		return protocol.JoinNotices(notice, protocol.Noticef("货款无法送达寄件人，已退回 %d 金", gold))
 	}
 	return notice
+}
+
+// mailClaimNotice words a claimed letter from what it carried: the Cash-on-Delivery price paid, gold, crystals and the number of items.
+func mailClaimNotice(m progression.MailRecord) string {
+	items := 0
+	for _, it := range m.Attachments() {
+		items += int(it.Count)
+	}
+	if m.CODGold > 0 {
+		return protocol.Noticef("付费取件成功（-%d 金）：+%d 金 · +%d 星辉结晶 · %d 件物品", m.CODGold, m.Gold, m.Crystals, items)
+	}
+	return protocol.Noticef("已领取邮件附件：+%d 金 · +%d 星辉结晶 · %d 件物品", m.Gold, m.Crystals, items)
 }
 
 // mailRefundOnFailure returns the callback that mails the postage, gold and item of sent back to sender when its offline delivery to recipient fails.
@@ -441,7 +465,7 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 				partnerRealm: tr.Realm,
 			}
 			w.recomputeTraderCounterOffer(p)
-			notice = fmt.Sprintf("已向 %s-%s 发起面对面交易", tr.Name, tr.Realm)
+			notice = protocol.Noticef("已向 %s-%s 发起面对面交易", tr.Name, tr.Realm)
 		} else {
 			// Open live peer trade with another human in the same room.
 			var target *playerState
@@ -459,7 +483,7 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 				seen++
 			}
 			if target == nil {
-				w.markProfileDirty(p.peerID, "当前房间没有其他在线玩家可交易")
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoPlayers))
 				return
 			}
 			var ok bool
@@ -471,26 +495,27 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 
 	case arg >= protocol.TradeActAddBagSlotBase && arg < protocol.TradeActAddBagSlotBase+progression.BagSize:
 		if p.trade == nil || !p.trade.active {
-			w.markProfileDirty(p.peerID, "请先选择交易对象")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoSession))
 			return
 		}
 		bagSlot := uint8(arg - protocol.TradeActAddBagSlotBase)
 		st := p.profile.Bag.Slot(int(bagSlot))
 		if st.Empty() {
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailEmptySlot))
 			return
 		}
 		if p.profile.BagBound[bagSlot] {
-			w.markProfileDirty(p.peerID, "已绑定物品无法交易")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailBoundItem))
 			return
 		}
 		for _, ex := range p.trade.myItems {
 			if ex.BagSlot == bagSlot {
-				w.markProfileDirty(p.peerID, "该物品已在交易栏中")
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailAlreadyOffered))
 				return
 			}
 		}
 		if len(p.trade.myItems) >= protocol.MaxTradeItems {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("交易栏最多放置 %d 件物品", protocol.MaxTradeItems))
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailOfferFull, protocol.MaxTradeItems))
 			return
 		}
 		p.trade.myItems = append(p.trade.myItems, protocol.TradeItemView{
@@ -502,14 +527,16 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		p.trade.partnerLocked = false
 		w.syncLivePeerTrade(p)
 		w.recomputeTraderCounterOffer(p)
-		notice = fmt.Sprintf("已放入交易栏：%s ×%d", w.itemDisplayName(st.Item), st.Count)
+		notice = protocol.Noticef("已放入交易栏：%s ×%d", st.Item, st.Count)
 
 	case arg >= protocol.TradeActRemoveOfferBase && arg < protocol.TradeActRemoveOfferBase+protocol.MaxTradeItems:
 		if p.trade == nil || !p.trade.active {
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoTrade))
 			return
 		}
 		slot := int(arg - protocol.TradeActRemoveOfferBase)
 		if slot < 0 || slot >= len(p.trade.myItems) {
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoOfferSlot))
 			return
 		}
 		p.trade.myItems = append(p.trade.myItems[:slot], p.trade.myItems[slot+1:]...)
@@ -517,11 +544,11 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		p.trade.partnerLocked = false
 		w.syncLivePeerTrade(p)
 		w.recomputeTraderCounterOffer(p)
-		notice = "已从交易栏移除该物品"
+		notice = protocol.Noticef("已从交易栏移除该物品")
 
 	case arg == protocol.TradeActAddGold50 || arg == protocol.TradeActAddGold200:
 		if p.trade == nil || !p.trade.active {
-			w.markProfileDirty(p.peerID, "请先选择交易对象")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoSession))
 			return
 		}
 		delta := uint32(50)
@@ -530,7 +557,7 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		}
 		if int(p.trade.myGold+delta) > p.profile.Gold {
 			if p.profile.Gold <= int(p.trade.myGold) {
-				w.markProfileDirty(p.peerID, "金币不足，无法继续追加交易金币")
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoGold))
 				return
 			}
 			p.trade.myGold = uint32(p.profile.Gold)
@@ -541,10 +568,11 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		p.trade.partnerLocked = false
 		w.syncLivePeerTrade(p)
 		w.recomputeTraderCounterOffer(p)
-		notice = fmt.Sprintf("当前交易栏金币：%d 金", p.trade.myGold)
+		notice = protocol.Noticef("当前交易栏金币：%d 金", p.trade.myGold)
 
 	case arg == protocol.TradeActClearGold:
 		if p.trade == nil || !p.trade.active {
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoTrade))
 			return
 		}
 		p.trade.myGold = 0
@@ -552,48 +580,50 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 		p.trade.partnerLocked = false
 		w.syncLivePeerTrade(p)
 		w.recomputeTraderCounterOffer(p)
-		notice = "已清空交易栏金币"
+		notice = protocol.Noticef("已清空交易栏金币")
 
 	case arg == protocol.TradeActLock:
 		if p.trade == nil || !p.trade.active {
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoTrade))
 			return
 		}
 		if p.trade.myGold == 0 && len(p.trade.myItems) == 0 && p.trade.partnerGold == 0 && len(p.trade.partnerItems) == 0 {
-			w.markProfileDirty(p.peerID, "请先放入交易物品或金币")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailEmptyOffer))
 			return
 		}
 		if p.trade.partnerIdx >= 0 && !p.trade.myLocked && p.trade.partnerGold == 0 && len(p.trade.partnerItems) == 0 {
-			w.markProfileDirty(p.peerID, "出价不足，商人没有可交换的货品")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailTraderDeclines))
 			return
 		}
 		p.trade.myLocked = !p.trade.myLocked
 		if p.trade.partnerIdx >= 0 {
 			if p.trade.myLocked && (p.trade.myGold > 0 || len(p.trade.myItems) > 0) {
 				p.trade.partnerLocked = true
-				notice = "双方已锁定筹码，点击「确认交易」完成交换"
+				notice = protocol.Noticef("双方已锁定筹码，点击「确认交易」完成交换")
 			} else {
 				p.trade.partnerLocked = false
-				notice = "已解锁交易筹码"
+				notice = protocol.Noticef("已解锁交易筹码")
 			}
 		} else {
 			w.syncLivePeerTrade(p)
 			if p.trade.myLocked {
-				notice = "你已锁定交易筹码，等待对方锁定"
+				notice = protocol.Noticef("你已锁定交易筹码，等待对方锁定")
 			} else {
-				notice = "已解锁交易筹码"
+				notice = protocol.Noticef("已解锁交易筹码")
 			}
 		}
 
 	case arg == protocol.TradeActConfirm:
 		if p.trade == nil || !p.trade.active {
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoTrade))
 			return
 		}
 		if !p.trade.myLocked || !p.trade.partnerLocked {
-			w.markProfileDirty(p.peerID, "需双方均锁定筹码后才能确认交易")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNotLocked))
 			return
 		}
 		if err := w.executeAtomicTrade(p); err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainTrade, protocol.TradeFailGeneric, err))
 			return
 		}
 		return
@@ -601,23 +631,24 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 	case arg == protocol.TradeActCancel:
 		if p.trade != nil && p.trade.requested {
 			if other := w.players[p.trade.partnerPeer]; other != nil {
-				w.markProfileDirty(other.peerID, fmt.Sprintf("%s 撤回了交易请求", p.name))
+				w.markProfileDirty(other.peerID, protocol.Noticef("%s 撤回了交易请求", p.name))
 			}
 			p.trade = nil
-			w.markProfileDirty(p.peerID, "已撤回交易请求")
+			w.markProfileDirty(p.peerID, protocol.Noticef("已撤回交易请求"))
 			return
 		}
 		if p.trade == nil || !p.trade.active {
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailNoTrade))
 			return
 		}
 		if p.trade.partnerPeer != 0 {
 			if other := w.players[p.trade.partnerPeer]; other != nil && other.trade != nil && other.trade.partnerPeer == p.peerID {
 				other.trade = nil
-				w.markProfileDirty(other.peerID, fmt.Sprintf("%s 取消了交易", p.name))
+				w.markProfileDirty(other.peerID, protocol.Noticef("%s 取消了交易", p.name))
 			}
 		}
 		p.trade = nil
-		notice = "已取消交易"
+		notice = protocol.Noticef("已取消交易")
 
 	default:
 		return
@@ -628,49 +659,49 @@ func (w *World) handleTradeAction(p *playerState, arg uint8) {
 // openPeerTrade handles p opening a trade with another live player. Opening is a request: the target accepts by opening a trade with p in turn (the trade panel or /trade <name>), and only then do both sessions start. A target already trading with someone else is refused and keeps its session. It returns the notice for p and whether the request or the trade went through.
 func (w *World) openPeerTrade(p, target *playerState) (string, bool) {
 	if w.social().Blocked(p.name, target.name) {
-		return "无法与 " + target.name + " 交易：" + errBlocked.Error(), false
+		return protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailBlocked, target.name), false
 	}
 	if reason := w.peerTradeBlock(p, target); reason != "" {
 		return reason, false
 	}
 	if t := target.trade; t != nil && t.active {
 		if t.partnerPeer == p.peerID && p.trade != nil && p.trade.active && p.trade.partnerPeer == target.peerID {
-			return fmt.Sprintf("已在与玩家 %s 交易中", target.name), false
+			return protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailAlreadyTrading, target.name), false
 		}
-		return fmt.Sprintf("玩家 %s 正在与其他人交易，请稍后再试", target.name), false
+		return protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailPartnerBusy, target.name), false
 	}
 	if t := target.trade; t != nil && t.requested && t.partnerPeer == p.peerID {
 		// target asked p first: p's open accepts that request and starts both sessions.
 		w.cancelPeerTrade(p)
 		p.trade = &tradeSessionState{active: true, partnerIdx: -1, partnerPeer: target.peerID, partnerName: target.name, partnerRealm: progression.LocalRealmName}
 		target.trade = &tradeSessionState{active: true, partnerIdx: -1, partnerPeer: p.peerID, partnerName: p.name, partnerRealm: progression.LocalRealmName}
-		w.markProfileDirty(target.peerID, fmt.Sprintf("%s 接受了你的交易请求，交易开始", p.name))
-		return fmt.Sprintf("已接受玩家 %s 的交易请求，交易开始", target.name), true
+		w.markProfileDirty(target.peerID, protocol.Noticef("%s 接受了你的交易请求，交易开始", p.name))
+		return protocol.Noticef("已接受玩家 %s 的交易请求，交易开始", target.name), true
 	}
 	w.cancelPeerTrade(p)
 	p.trade = &tradeSessionState{requested: true, partnerIdx: -1, partnerPeer: target.peerID, partnerName: target.name, partnerRealm: progression.LocalRealmName}
-	w.markProfileDirty(target.peerID, fmt.Sprintf("%s 请求与你交易：输入 /trade %s 或在交易面板选择对方即可接受", p.name, p.name))
-	return fmt.Sprintf("已向玩家 %s 发送交易请求，等待对方接受", target.name), true
+	w.markProfileDirty(target.peerID, protocol.Noticef("%s 请求与你交易：输入 /trade %s 或在交易面板选择对方即可接受", p.name, p.name))
+	return protocol.Noticef("已向玩家 %s 发送交易请求，等待对方接受", target.name), true
 }
 
 // tradeMaxDistance is how far apart (meters, in 3D) two players may stand while they trade; a trade request or an open trade between players farther apart is refused or cancelled.
 const tradeMaxDistance = 10.0
 
-// peerTradeBlock returns why p and other cannot trade right now, or "": a trade needs both players alive, out of combat and within tradeMaxDistance of each other.
+// peerTradeBlock returns why p and other cannot trade right now as a trade reason notice, or "": a trade needs both players alive, out of combat and within tradeMaxDistance of each other.
 func (w *World) peerTradeBlock(p, other *playerState) string {
 	switch {
 	case p.isDead():
-		return "你已阵亡，无法交易"
+		return protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailSelfDead)
 	case other.isDead():
-		return fmt.Sprintf("%s 已阵亡，无法交易", other.name)
+		return protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailPartnerDead, other.name)
 	case p.combatTicks > 0:
-		return "战斗中无法交易"
+		return protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailSelfCombat)
 	case other.combatTicks > 0:
-		return fmt.Sprintf("%s 正在战斗中，无法交易", other.name)
+		return protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailPartnerCombat, other.name)
 	}
 	dx, dy, dz := float64(p.x-other.x), float64(p.y-other.y), float64(p.z-other.z)
 	if math.Sqrt(dx*dx+dy*dy+dz*dz) > tradeMaxDistance {
-		return fmt.Sprintf("与 %s 的距离超过 %.0f 米，无法交易", other.name, tradeMaxDistance)
+		return protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailTooFar, other.name, int(tradeMaxDistance))
 	}
 	return ""
 }
@@ -685,7 +716,7 @@ func (w *World) stepPeerTrades() {
 		other := w.players[t.partnerPeer]
 		if other == nil || other.isBot || other.profile == nil {
 			p.trade = nil
-			w.markProfileDirty(p.peerID, "交易对象已离开，交易已取消")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailCancelled, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailPartnerLeft)))
 			continue
 		}
 		reason := w.peerTradeBlock(p, other)
@@ -694,10 +725,10 @@ func (w *World) stepPeerTrades() {
 		}
 		if ot := other.trade; ot != nil && ot.partnerPeer == p.peerID {
 			other.trade = nil
-			w.markProfileDirty(other.peerID, "交易已取消："+w.peerTradeBlock(other, p))
+			w.markProfileDirty(other.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailCancelled, w.peerTradeBlock(other, p)))
 		}
 		p.trade = nil
-		w.markProfileDirty(p.peerID, "交易已取消："+reason)
+		w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailCancelled, reason))
 	}
 }
 
@@ -708,7 +739,7 @@ func (w *World) cancelPeerTrade(p *playerState) {
 	}
 	if other := w.players[p.trade.partnerPeer]; other != nil && other.trade != nil && other.trade.partnerPeer == p.peerID {
 		other.trade = nil
-		w.markProfileDirty(other.peerID, fmt.Sprintf("%s 取消了交易", p.name))
+		w.markProfileDirty(other.peerID, protocol.Noticef("%s 取消了交易", p.name))
 	}
 	p.trade = nil
 }
@@ -744,12 +775,12 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 	tr := p.trade
 	// Validate player's gold & items still exist and are unbound.
 	if p.profile.Gold < int(tr.myGold) {
-		return fmt.Errorf("金币不足，交易已中止")
+		return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailNoGold)
 	}
 	for _, it := range tr.myItems {
 		st := p.profile.Bag.Slot(int(it.BagSlot))
 		if st.Empty() || st.Item != it.ItemID || st.Count < int(it.Count) || p.profile.BagBound[it.BagSlot] {
-			return fmt.Errorf("交易物品状态已变化，请重新放入")
+			return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailItemsChanged)
 		}
 	}
 
@@ -758,33 +789,33 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 		other := w.players[tr.partnerPeer]
 		if other == nil || other.profile == nil || other.trade == nil || other.trade.partnerPeer != p.peerID {
 			p.trade = nil
-			return fmt.Errorf("对方已离开，交易取消")
+			return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailPartnerLeft)
 		}
 		if other.profile.Gold < int(other.trade.myGold) {
-			return fmt.Errorf("对方金币不足，交易已中止")
+			return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailPartnerNoGold)
 		}
 		for _, it := range other.trade.myItems {
 			st := other.profile.Bag.Slot(int(it.BagSlot))
 			if st.Empty() || st.Item != it.ItemID || st.Count < int(it.Count) || other.profile.BagBound[it.BagSlot] {
-				return fmt.Errorf("对方交易物品状态已变化，交易已中止")
+				return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailPartnerItemsChanged)
 			}
 		}
 		// A trade whose result would carry either side past MaxGold is refused, never capped: capping would destroy gold one side handed over.
 		if !p.profile.GoldFits(int(tr.myGold), int(other.trade.myGold)) {
-			return fmt.Errorf("交易后你的金币将超过上限 %d，请先存入仓库，交易已中止", progression.MaxGold)
+			return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailGoldCap, progression.MaxGold)
 		}
 		if !other.profile.GoldFits(int(other.trade.myGold), int(tr.myGold)) {
-			return fmt.Errorf("交易后对方的金币将超过上限 %d，交易已中止", progression.MaxGold)
+			return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailPartnerGoldCap, progression.MaxGold)
 		}
 		if reason := w.peerTradeBlock(p, other); reason != "" {
-			return fmt.Errorf("%s，交易已中止", reason)
+			return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailCancelled, reason)
 		}
 		// Each side's incoming items must fit its bag (counting the stacks it hands over) or its mail queue, or the swap is refused before anything moves.
 		if !p.profile.CanDeliverItems(tradeItemQty(other.trade.myItems), len(tr.myItems)) {
-			return fmt.Errorf("你的行囊与邮箱都放不下对方的物品，交易已中止")
+			return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailNoRoom)
 		}
 		if !other.profile.CanDeliverItems(tradeItemQty(tr.myItems), len(other.trade.myItems)) {
-			return fmt.Errorf("对方的行囊与邮箱都放不下你的物品，交易已中止")
+			return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailPartnerNoRoom)
 		}
 		// Remove both sides' items & transfer Gold.
 		for _, it := range tr.myItems {
@@ -806,31 +837,28 @@ func (w *World) executeAtomicTrade(p *playerState) error {
 		other.trade = nil
 		// Both sides move value to each other: queue them as one group so the store writes both or neither.
 		w.persistProfilesAtomic(p, other)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("与玩家 %s 的交易已完成！", oName))
-		w.markProfileDirty(other.peerID, fmt.Sprintf("与玩家 %s 的交易已完成！", pName))
+		w.markProfileDirty(p.peerID, protocol.Noticef("与玩家 %s 的交易已完成！", oName))
+		w.markProfileDirty(other.peerID, protocol.Noticef("与玩家 %s 的交易已完成！", pName))
 		return nil
 	}
 
 	// Case 2: Cross-Realm Sanctuary Trader atomic trade!
 	if !p.profile.GoldFits(int(tr.myGold), int(tr.partnerGold)) {
-		return fmt.Errorf("交易后你的金币将超过上限 %d，请先存入仓库，交易已中止", progression.MaxGold)
+		return protocol.ReasonError(protocol.ReasonDomainTrade, protocol.TradeFailGoldCap, progression.MaxGold)
 	}
 	for _, it := range tr.myItems {
 		_, _ = p.profile.Bag.RemoveAt(int(it.BagSlot), int(it.Count))
 	}
 	p.profile.Gold = p.profile.Gold - int(tr.myGold) + int(tr.partnerGold)
-	var gained []string
-	if tr.partnerGold > 0 {
-		gained = append(gained, fmt.Sprintf("+%d 金", tr.partnerGold))
-	}
+	items := 0
 	for _, it := range tr.partnerItems {
 		p.profile.AddBagItemOrMail(it.ItemID, int(it.Count), tr.partnerName+"-"+tr.partnerRealm, "交易物品补发")
-		gained = append(gained, fmt.Sprintf("%s ×%d", w.itemDisplayName(it.ItemID), it.Count))
+		items += int(it.Count)
 	}
 	partnerFull := tr.partnerName + "-" + tr.partnerRealm
 	p.trade = nil
 	w.persistProfileSoon(p)
-	w.markProfileDirty(p.peerID, fmt.Sprintf("与 %s 交易完成！获得：%s", partnerFull, strings.Join(gained, " · ")))
+	w.markProfileDirty(p.peerID, protocol.Noticef("与 %s 交易完成！获得：+%d 金 · %d 件物品", partnerFull, tr.partnerGold, items))
 	return nil
 }
 

@@ -213,6 +213,13 @@ func fuzzSeeds() map[string][][]byte {
 			protocol.EncodeProfile(oversizeBag),
 			protocol.EncodeProfile(protocol.ProfileUpdate{}),
 		},
+		"FuzzDecodeNotice": {
+			// Literal wire forms (a coded notice, a joined pair with a nested reason, malformed separators, free text) so the committed corpus does not depend on template hashes.
+			[]byte("@1x2y3z\x1faether-shard\x1f3"),
+			[]byte("@1x2y3z\x1f2\x1e@r.trade.27\x1f@r.trade.19"),
+			[]byte("@\x1f\x1e@zz\x1d\x1f"),
+			[]byte("plain text"),
+		},
 		"FuzzDecodeChat": {
 			protocol.EncodeChat(protocol.ChatMessage{Sender: "Vanguard", Text: "/roll"}),
 			protocol.EncodeChat(protocol.ChatMessage{Sender: longName, Text: longName, System: true, Channel: 2, Target: "Cleric"}),
@@ -527,6 +534,22 @@ func FuzzDecodeChat(f *testing.F) {
 		assertMaxLen(t, "chat text", len(v.Text), protocol.MaxChatLen)
 		assertMaxLen(t, "chat target", len(v.Target), protocol.MaxNameLen)
 		roundTrip(t, v, protocol.EncodeChat, protocol.DecodeChat)
+	})
+}
+
+func FuzzDecodeNotice(f *testing.F) {
+	addSeeds(f, "FuzzDecodeNotice")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		s := string(data)
+		parts, ok := protocol.DecodeNotice(s)
+		if ok != protocol.IsCodedNotice(s) {
+			t.Fatalf("DecodeNotice ok=%v for IsCodedNotice=%v: %q", ok, protocol.IsCodedNotice(s), s)
+		}
+		if ok && len(parts) == 0 {
+			t.Fatalf("coded notice %q decoded to no parts", s)
+		}
+		// Rendering arbitrary input must not panic.
+		_ = protocol.RenderNotice(s)
 	})
 }
 

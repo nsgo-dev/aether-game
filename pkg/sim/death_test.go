@@ -168,7 +168,7 @@ func TestDeadPlayersCannotActOnTheWorld(t *testing.T) {
 		w.DrainProfileUpdates()
 		w.ApplyCommand(p.peerID, cmd)
 		upd := w.DrainProfileUpdates()[p.peerID]
-		if upd.LastNotice != "阵亡状态下无法进行此操作" {
+		if rendered(upd.LastNotice) != "阵亡状态下无法进行此操作" {
 			t.Fatalf("command %d while dead: notice %q", cmd.Kind, upd.LastNotice)
 		}
 	}

@@ -478,7 +478,7 @@ func TestPartyLootModeIsLeaderOnly(t *testing.T) {
 		t.Fatal("personal loot must not open a roll")
 	}
 	w.ApplyCommand(2, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActCycleLoot})
-	if w.partyLootModeOf(w.players[1]) != progression.PartyLootPersonal || !strings.Contains(w.dirtyProfiles[2], "只有队长") {
+	if w.partyLootModeOf(w.players[1]) != progression.PartyLootPersonal || !hasReason(w.dirtyProfiles[2], protocol.ReasonDomainParty, protocol.PartyFailNotLeader) {
 		t.Fatalf("a member changed the loot mode (notice %q)", w.dirtyProfiles[2])
 	}
 	w.ApplyCommand(1, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActCycleLoot})
@@ -536,7 +536,7 @@ func TestNeedGreedRollEligibilityBroadcastAndTimeout(t *testing.T) {
 	}
 	heard := map[netplay.PeerID]bool{}
 	for _, c := range w.DrainDirectChats() {
-		if c.Msg.Channel == protocol.ChatChannelParty && strings.Contains(c.Msg.Text, "Mage") && strings.Contains(c.Msg.Text, "赢得") {
+		if c.Msg.Channel == protocol.ChatChannelParty && strings.Contains(rendered(c.Msg.Text), "Mage") && strings.Contains(rendered(c.Msg.Text), "赢得") {
 			heard[c.Peer] = true
 		}
 	}

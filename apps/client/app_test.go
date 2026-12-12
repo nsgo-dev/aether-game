@@ -2934,7 +2934,7 @@ func TestInstanceSystemDungeonsRaidDifficultiesAndProgressUI(t *testing.T) {
 	}
 	waitFor(func() bool {
 		p := state.profileSig.Get()
-		return p != nil && strings.Contains(p.LastNotice, "尚未持有史诗钥石")
+		return p != nil && strings.Contains(protocol.RenderNotice(p.LastNotice), "尚未持有秘境钥石")
 	}, "server refusing keystone selection without an owned keystone")
 	if p := state.profileSig.Get(); p.InstanceProgress == nil || p.InstanceProgress.SelectedKeyLevel != 0 || p.InstanceProgress.OwnedKeyLevel != 0 {
 		t.Fatalf("keystone selection without a keystone must not change the key, got %+v", p.InstanceProgress)

@@ -51,7 +51,7 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 		t.Fatalf("PendingSaveRetries = %d after failed save, want 1", w.PendingSaveRetries())
 	}
 	ups := w.DrainProfileUpdates()
-	if up, ok := ups[peer]; !ok || !strings.Contains(up.LastNotice, "存档写入失败") {
+	if up, ok := ups[peer]; !ok || !strings.Contains(protocol.RenderNotice(up.LastNotice), "存档写入失败") {
 		t.Fatalf("expected save-failure notice, got %+v", ups[peer].LastNotice)
 	}
 	if _, _, _, alerts := hub.Snapshot(); len(alerts) != 0 {
@@ -73,7 +73,7 @@ func TestFailedSaveIsRetriedWithBackoffWithoutAntiCheatAlerts(t *testing.T) {
 	for range flushIntervalTicks {
 		w.Step()
 	}
-	if ups := w.DrainProfileUpdates(); strings.Contains(ups[peer].LastNotice, "存档写入失败") {
+	if ups := w.DrainProfileUpdates(); strings.Contains(protocol.RenderNotice(ups[peer].LastNotice), "存档写入失败") {
 		t.Fatal("save-failure notice must be sent once per outage, not on every retry")
 	}
 

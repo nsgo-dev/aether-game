@@ -23,7 +23,7 @@ func TestRestoreNoticeCountsNumericCorrectionsApartFromItems(t *testing.T) {
 		{[]progression.ItemRestoreChange{{Container: progression.RestoreChangeNumeric, Slot: progression.RestoreFieldGoldToVault, From: "100", To: "400", Count: 1}}, "携带金币超出上限 2000000000，超出的 300 金已存入仓库"},
 	}
 	for _, c := range cases {
-		if got := restoreNotice(c.changes); got != c.want {
+		if got := rendered(restoreNotice(c.changes)); got != c.want {
 			t.Fatalf("restoreNotice(%d changes) = %q, want %q", len(c.changes), got, c.want)
 		}
 	}
@@ -112,7 +112,7 @@ func TestJoinAppearanceFallsBackWhenSavedOutfitIsLocked(t *testing.T) {
 func TestPartyAutoFillNoticeNamesAICompanions(t *testing.T) {
 	w, _ := newChatTestWorld(t)
 	w.ApplyCommand(chatAmber, protocol.Command{Kind: protocol.CmdPartyAction, Arg: protocol.PartyActXRealmFill})
-	notice := w.dirtyProfiles[chatAmber]
+	notice := rendered(w.dirtyProfiles[chatAmber])
 	if !strings.Contains(notice, "AI") || strings.Contains(notice, "跨服冒险者") {
 		t.Fatalf("auto-fill notice = %q, want it to name AI companions", notice)
 	}

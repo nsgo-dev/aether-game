@@ -26,7 +26,7 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 		(arg >= protocol.InstanceActEnterRaidBase && arg < protocol.InstanceActEnterRaidBase+12) ||
 		(arg >= protocol.InstanceActEnterRaidResumeBase && arg < protocol.InstanceActEnterRaidResumeBase+4) ||
 		arg == protocol.InstanceActNextBoss
-	if roomWide && !w.requireRoomLeader(p, "仅队长可开启或推进副本") {
+	if roomWide && !w.requireRoomLeader(p, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotLeader)) {
 		return
 	}
 	switch {
@@ -46,9 +46,9 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 			return
 		}
 		diffDef := data.DifficultyByID(diff)
-		notice := fmt.Sprintf("进入 5 人地下城 · %s", diffDef.Label)
+		notice := protocol.Noticef("进入 5 人地下城 · %s", diffDef.Label)
 		if w.keystoneLevel > 0 {
-			notice = fmt.Sprintf("进入 5 人史诗秘境 +%d", w.keystoneLevel)
+			notice = protocol.Noticef("进入 5 人史诗秘境 +%d", w.keystoneLevel)
 		}
 		w.markProfileDirty(p.peerID, notice)
 
@@ -69,7 +69,7 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 			return
 		}
 		meta := data.RaidBosses[bossIdx]
-		w.markProfileDirty(p.peerID, fmt.Sprintf("进入 10 人团本：%s（%d/3 · %s）", meta.Name, bossIdx+1, data.DifficultyByID(diff).Label))
+		w.markProfileDirty(p.peerID, protocol.Noticef("进入 10 人团本：%s（%d/3 · %s）", meta.Name, bossIdx+1, data.DifficultyByID(diff).Label))
 
 	case arg >= protocol.InstanceActEnterRaidResumeBase && arg < protocol.InstanceActEnterRaidResumeBase+4:
 		diff := arg - protocol.InstanceActEnterRaidResumeBase
@@ -84,7 +84,7 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 			return
 		}
 		meta := data.RaidBosses[bossIdx]
-		w.markProfileDirty(p.peerID, fmt.Sprintf("继续团本进度：%s（%d/3 · %s）", meta.Name, bossIdx+1, data.DifficultyByID(diff).Label))
+		w.markProfileDirty(p.peerID, protocol.Noticef("继续团本进度：%s（%d/3 · %s）", meta.Name, bossIdx+1, data.DifficultyByID(diff).Label))
 
 	case arg == protocol.InstanceActNextBoss:
 		if w.zone != protocol.ZoneDungeon {
@@ -92,7 +92,7 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 		}
 		enc := w.currentEncounter()
 		if !enc.IsRaid || enc.RaidBossIdx+1 >= data.RaidBossCount {
-			w.markProfileDirty(p.peerID, "当前已是团本最终首领")
+			w.markProfileDirty(p.peerID, protocol.Noticef("当前已是团本最终首领"))
 			return
 		}
 		nextBoss := uint8(enc.RaidBossIdx + 1)
@@ -104,28 +104,28 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 			return
 		}
 		meta := data.RaidBosses[nextBoss]
-		w.markProfileDirty(p.peerID, fmt.Sprintf("推进至下一首领：%s（%d/3）", meta.Name, nextBoss+1))
+		w.markProfileDirty(p.peerID, protocol.Noticef("推进至下一首领：%s（%d/3）", meta.Name, nextBoss+1))
 
 	case arg == protocol.InstanceActResetRaid:
 		newID, err := p.profile.ResetRaidLockout()
 		if err != nil {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("团本进度重置每周限 %d 次、需 %d 金币且至少击败 1 名首领", progression.MaxRaidResetsPerWeek, progression.RaidLockoutResetCost))
+			w.markProfileDirty(p.peerID, protocol.Noticef("团本进度重置每周限 %d 次、需 %d 金币且至少击败 1 名首领", progression.MaxRaidResetsPerWeek, progression.RaidLockoutResetCost))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("已花费 %d 金币重置本周团本进度（进度 ID #%d）", progression.RaidLockoutResetCost, newID))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已花费 %d 金币重置本周团本进度（进度 ID #%d）", progression.RaidLockoutResetCost, newID))
 
 	case arg == protocol.InstanceActClaimRaidChest:
 		gold, xp, shards, leveled, err := p.profile.ClaimRaidWeeklyChest()
 		if err != nil {
-			w.markProfileDirty(p.peerID, "需在任意难度全通 3/3 团本首领方可领取宝库")
+			w.markProfileDirty(p.peerID, protocol.Noticef("需在任意难度全通 3/3 团本首领方可领取宝库"))
 			return
 		}
 		w.applyProfileStats(p, leveled)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("团队副本每周宝库：+%dG +%dXP +%d碎片 +1星辰钻", gold, xp, shards)
+		notice := protocol.Noticef("团队副本每周宝库：+%dG +%dXP +%d碎片 +1星辰钻", gold, xp, shards)
 		if leveled {
-			notice = fmt.Sprintf("升级 Lv.%d! %s", p.profile.Level, notice)
+			notice = protocol.Noticef("升级 Lv.%d! %s", p.profile.Level, notice)
 		}
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
@@ -140,14 +140,14 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 	case arg == protocol.InstanceActClaimDungeonVault:
 		gold, xp, shards, leveled, err := p.profile.ClaimDungeonWeeklyVault()
 		if err != nil {
-			w.markProfileDirty(p.peerID, "本周完成 3 次副本通关即可领取秘境周常宝箱")
+			w.markProfileDirty(p.peerID, protocol.Noticef("本周完成 3 次副本通关即可领取秘境周常宝箱"))
 			return
 		}
 		w.applyProfileStats(p, leveled)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("每周秘境进度宝箱：+%dG +%dXP +%d碎片 +1虚空紫晶", gold, xp, shards)
+		notice := protocol.Noticef("每周秘境进度宝箱：+%dG +%dXP +%d碎片 +1虚空紫晶", gold, xp, shards)
 		if leveled {
-			notice = fmt.Sprintf("升级 Lv.%d! %s", p.profile.Level, notice)
+			notice = protocol.Noticef("升级 Lv.%d! %s", p.profile.Level, notice)
 		}
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
@@ -163,11 +163,11 @@ func (w *World) handleInstanceAction(p *playerState, arg uint8) {
 		lvl := arg - protocol.InstanceActSelectKeyBase
 		chosen := p.profile.SetKeystoneLevel(lvl)
 		if chosen == 0 {
-			w.markProfileDirty(p.peerID, "尚未持有史诗钥石：通关史诗难度 5 人地下城即可获得")
+			w.markProfileDirty(p.peerID, protocol.Noticef("尚未持有秘境钥石：通关史诗难度 5 人地下城即可获得"))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("史诗钥石将以 +%d 层开启（持有 +%d）", chosen, p.profile.Instance.KeystoneLevel))
+		w.markProfileDirty(p.peerID, protocol.Noticef("秘境钥石将以 +%d 层开启（持有 +%d）", chosen, p.profile.Instance.KeystoneLevel))
 	}
 }
 
@@ -214,7 +214,7 @@ func (w *World) spawnExplosiveOrb() {
 		return
 	}
 	orbHP := math.Round(150.0 * w.difficultyHPScale())
-	if w.affixMask&data.AffixFortified != 0 {
+	if w.affixMask&data.AffixHardened != 0 {
 		orbHP = math.Round(orbHP * 1.25)
 	}
 	sh, err := newCombatSheet(orbHP, 0, 1)
@@ -584,7 +584,7 @@ func wingPackSlot(route *data.WingRoute, stageIdx, i int) uint8 {
 func (w *World) spawnWingPack(route *data.WingRoute, stageIdx int) {
 	pack := route.Packs[route.Stages[stageIdx].Index]
 	hp := math.Round(pack.HP * w.difficultyHPScale())
-	if w.affixMask&data.AffixFortified != 0 {
+	if w.affixMask&data.AffixHardened != 0 {
 		hp = math.Round(hp * 1.35)
 	}
 	elem := skillElement(data.SkillSlotDef{Element: pack.Element})
@@ -774,7 +774,7 @@ func (w *World) awardMiniBossRewards(mb *data.WingBossDef, idx int) {
 			continue
 		}
 		if repeat {
-			w.markProfileDirty(p.peerID, "击败 "+mb.Name+" · 本次副本已领取该首领奖励")
+			w.markProfileDirty(p.peerID, protocol.Noticef("击败 %s · 本次副本已领取该首领奖励", mb.Name))
 			continue
 		}
 		if ok, reason := w.rewardEligible(p); !ok {
@@ -782,23 +782,21 @@ func (w *World) awardMiniBossRewards(mb *data.WingBossDef, idx int) {
 			continue
 		}
 		if p.profile.BossLootLocked(enc, w.difficulty) {
-			w.markProfileDirty(p.peerID, "击败 "+mb.Name+" · 本周已获得该副本奖励")
+			w.markProfileDirty(p.peerID, protocol.Noticef("击败 %s · 本周已获得该副本奖励", mb.Name))
 			continue
 		}
 		res, err := p.profile.OnMiniBossDefeated(mb.ID, mb.LootTable, w.difficulty)
 		if err != nil {
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainLootRoll, protocol.LootRollFailGeneric, err))
 			continue
 		}
 		w.applyProfileStats(p, res.LeveledUp)
 		w.persistProfile(p)
-		names := make([]string, 0, len(res.Drops))
+		parts := []string{protocol.Noticef("击败 %s · +%dXP +%dG", mb.Name, res.XPGained, res.GoldGained)}
 		for _, d := range res.Drops {
-			names = append(names, fmt.Sprintf("%s×%d", w.itemName(d.Item), d.Count))
+			parts = append(parts, protocol.Noticef("战利品：%s ×%d", d.Item, d.Count))
 		}
-		notice := fmt.Sprintf("击败 %s · +%dXP +%dG", mb.Name, res.XPGained, res.GoldGained)
-		if len(names) > 0 {
-			notice += " · 战利品：" + strings.Join(names, "、")
-		}
+		notice := protocol.JoinNotices(parts...)
 		w.markProfileDirty(p.peerID, notice)
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,

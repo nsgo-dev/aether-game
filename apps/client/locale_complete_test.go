@@ -241,7 +241,6 @@ func TestEnglishServerNoticesAreTranslatedForChinese(t *testing.T) {
 			return true
 		})
 	}
-	if checked < 20 {
-		t.Fatalf("only %d English notices found; the scan is broken", checked)
-	}
+	// Most notices are now coded (protocol.Noticef, checked by TestEveryServerNoticeHasBothLocales), so only the remaining free-text English literals are counted here.
+	t.Logf("%d free-text English notices checked", checked)
 }

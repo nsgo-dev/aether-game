@@ -150,7 +150,7 @@ func TestGracefulShutdownCountsDownRefusesJoinsAndFlushesDirtyProfiles(t *testin
 	}
 	stepSessions(t, "hair color applied", 10*time.Second, func() bool {
 		prof, ok := keeper.Profile()
-		return ok && prof.LastNotice == "Updated hair color"
+		return ok && protocol.RenderNotice(prof.LastNotice) == "已更换发色"
 	}, keeper)
 
 	cancel() // what SIGTERM does through signal.NotifyContext

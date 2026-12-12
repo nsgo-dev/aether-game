@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"slices"
-	"strings"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -63,7 +62,7 @@ func (s *SocialHub) PartyLootMode(name string) (mode uint8, inParty bool) {
 }
 
 // errNotPartyLeader refuses a loot rule change by a member who does not lead the party.
-var errNotPartyLeader = fmt.Errorf("只有队长可以更改拾取方式")
+var errNotPartyLeader = protocol.ReasonError(protocol.ReasonDomainParty, protocol.PartyFailNotLeader)
 
 // SetPartyLootMode sets the loot rule of the party leader leads, persists it and resyncs every member. Only the leader may change it.
 func (s *SocialHub) SetPartyLootMode(leader string, mode uint8) error {
@@ -72,7 +71,7 @@ func (s *SocialHub) SetPartyLootMode(leader string, mode uint8) error {
 	defer s.mu.Unlock()
 	lk, ok := s.partyOf[key]
 	if !ok || s.parties[lk] == nil {
-		return fmt.Errorf("你不在队伍中")
+		return protocol.ReasonError(protocol.ReasonDomainParty, protocol.PartyFailNotInParty)
 	}
 	if lk != key {
 		return errNotPartyLeader
@@ -97,29 +96,28 @@ func (w *World) cyclePartyLootMode(p *playerState) string {
 	cur, inParty := w.social().PartyLootMode(p.name)
 	if !inParty {
 		mode := p.profile.CyclePartyLootMode()
-		return "Loot mode: " + progression.PartyLootModeLabel(mode)
+		return protocol.Noticef("拾取模式：%s", lootModeNotice(mode))
 	}
 	next := (cur + 1) % progression.PartyLootModes
 	if err := w.social().SetPartyLootMode(p.name, next); err != nil {
-		return err.Error()
+		return refusalNotice(protocol.ReasonDomainParty, protocol.PartyFailRefused, err)
 	}
 	p.profile.Party.LootMode = next
-	label := progression.PartyLootModeLabel(next)
 	for _, q := range w.lootPartyHere(p) {
 		if q != p {
-			w.pushDirectChat(q.peerID, protocol.ChatMessage{Sender: "System", Channel: protocol.ChatChannelParty, System: true, Text: fmt.Sprintf("%s 将队伍拾取方式改为：%s", p.name, lootModeZh(next))})
-			w.markProfileDirty(q.peerID, "Loot mode: "+label)
+			w.pushDirectChat(q.peerID, protocol.ChatMessage{Sender: "System", Channel: protocol.ChatChannelParty, System: true, Text: protocol.Noticef("%s 将队伍拾取方式改为：%s", p.name, lootModeNotice(next))})
+			w.markProfileDirty(q.peerID, protocol.Noticef("拾取模式：%s", lootModeNotice(next)))
 		}
 	}
-	return "Loot mode: " + label
+	return protocol.Noticef("拾取模式：%s", lootModeNotice(next))
 }
 
-// lootModeZh is the Chinese name of a loot rule for party chat lines.
-func lootModeZh(mode uint8) string {
+// lootModeNotice names a loot rule (a nested notice the client localizes).
+func lootModeNotice(mode uint8) string {
 	if progression.NormalizePartyLootMode(mode) == progression.PartyLootNeedGreed {
-		return "需求优先（需求/贪婪/放弃掷骰）"
+		return protocol.Noticef("需求优先（需求/贪婪/放弃掷骰）")
 	}
-	return "个人拾取"
+	return protocol.Noticef("个人拾取")
 }
 
 // lootPartyHere returns p and the human members of p's party seated in this room, in PeerID order.
@@ -207,7 +205,7 @@ func (w *World) offerPartyLoot(owner *playerState, itemID string, count int, x, 
 		members:  members,
 	}
 	w.lootRolls = append(w.lootRolls, r)
-	line := fmt.Sprintf("战利品掷骰：%s ×%d（%d 秒内选择需求/贪婪/放弃）", w.itemName(itemID), count, protocol.LootRollTimeoutSec)
+	line := protocol.Noticef("战利品掷骰：%s ×%d（%d 秒内选择需求/贪婪/放弃）", itemID, count, protocol.LootRollTimeoutSec)
 	for _, m := range members {
 		w.pushDirectChat(m.peer, protocol.ChatMessage{Sender: "System", Channel: protocol.ChatChannelParty, System: true, Text: line})
 		w.markProfileNotice(m.peer, line)
@@ -220,32 +218,32 @@ func (w *World) offerPartyLoot(owner *playerState, itemID string, count int, x, 
 // handleLootRollCommand records p's choice (Arg) on the open roll Ref.
 func (w *World) handleLootRollCommand(p *playerState, cmd protocol.Command) {
 	if err := w.AnswerLootRoll(p.peerID, cmd.Ref, cmd.Arg); err != nil {
-		w.markProfileDirty(p.peerID, err.Error())
+		w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainLootRoll, protocol.LootRollFailGeneric, err))
 		return
 	}
 	w.markProfileDirty(p.peerID, "")
 }
 
-// AnswerLootRoll records peer's need/greed/pass choice on open roll id. Need on an item peer cannot use is refused, as is a second answer. The roll resolves at once when every member answered.
+// AnswerLootRoll records peer's need/greed/pass choice on open roll id. Need on an item peer cannot use is refused, as is a second answer. The roll resolves at once when every member answered. Refusals are loot roll reason errors (protocol.ReasonDomainLootRoll).
 func (w *World) AnswerLootRoll(peer netplay.PeerID, id uint16, choice uint8) error {
 	if choice == protocol.LootChoiceNone || choice >= protocol.LootChoiceCount {
-		return fmt.Errorf("无效的掷骰选择")
+		return protocol.ReasonError(protocol.ReasonDomainLootRoll, protocol.LootRollFailBadChoice)
 	}
 	i := slices.IndexFunc(w.lootRolls, func(r *lootRoll) bool { return r.id == id })
 	if i < 0 {
-		return fmt.Errorf("该战利品掷骰已结束")
+		return protocol.ReasonError(protocol.ReasonDomainLootRoll, protocol.LootRollFailEnded)
 	}
 	r := w.lootRolls[i]
 	mi := slices.IndexFunc(r.members, func(m lootRollMember) bool { return m.peer == peer })
 	if mi < 0 {
-		return fmt.Errorf("你不在这次战利品掷骰中")
+		return protocol.ReasonError(protocol.ReasonDomainLootRoll, protocol.LootRollFailNotMember)
 	}
 	m := &r.members[mi]
 	if m.choice != protocol.LootChoiceNone {
-		return fmt.Errorf("你已经做出选择")
+		return protocol.ReasonError(protocol.ReasonDomainLootRoll, protocol.LootRollFailAnswered)
 	}
 	if choice == protocol.LootChoiceNeed && !m.canNeed {
-		return fmt.Errorf("只能对自己职业可用的装备选择需求，请选择贪婪或放弃")
+		return protocol.ReasonError(protocol.ReasonDomainLootRoll, protocol.LootRollFailNeedClass)
 	}
 	m.choice = choice
 	for _, mm := range r.members {
@@ -327,36 +325,34 @@ func (w *World) resolveLootRoll(i int) {
 		entries = append(entries, e)
 	}
 	win := pickLootWinner(entries, func() int { return w.nextRoll(100) })
-	item := w.itemName(r.itemID)
 	res := protocol.LootRollResult{ID: r.id, ItemID: r.itemID, Count: uint16(min(r.count, math.MaxUint16)), Choice: protocol.LootChoicePass}
 	var line string
 	if win < 0 {
 		// Everyone passed: the item drops for anyone to pick up.
 		w.SpawnLootDrop(r.x, r.z, r.itemID, res.Count, 0, 0)
-		line = fmt.Sprintf("所有人放弃了 %s ×%d，物品已掉落在地面，任何人均可拾取", item, r.count)
+		line = protocol.Noticef("所有人放弃了 %s ×%d，物品已掉落在地面，任何人均可拾取", r.itemID, r.count)
 	} else {
 		e := entries[win]
 		res.Winner, res.Choice, res.Roll = e.name, e.choice, uint8(e.roll)
 		w.deliverRolledLoot(e.peer, e.name, r.itemID, r.count)
-		line = fmt.Sprintf("%s 以%s %d 点赢得 %s ×%d", e.name, lootChoiceZh(e.choice), e.roll, item, r.count)
+		line = protocol.Noticef("%s 以%s %d 点赢得 %s ×%d", e.name, lootChoiceNotice(e.choice), e.roll, r.itemID, r.count)
 	}
-	var detail []string
+	// Each member's own answer follows as far as the line has room; the loot roll panel lists every roll in full (LootRollResult).
+	parts := []string{line}
 	for _, e := range entries {
 		if e.choice == protocol.LootChoicePass {
-			detail = append(detail, e.name+" 放弃")
+			parts = append(parts, protocol.Noticef("%s 放弃", e.name))
 		} else {
-			detail = append(detail, fmt.Sprintf("%s %s %d", e.name, lootChoiceZh(e.choice), e.roll))
+			parts = append(parts, protocol.Noticef("%s %s %d", e.name, lootChoiceNotice(e.choice), e.roll))
 		}
 	}
-	if len(detail) > 0 {
-		line += "（" + strings.Join(detail, "，") + "）"
-	}
+	line = protocol.JoinNotices(parts...)
 	for _, m := range r.members {
 		q := w.players[m.peer]
 		if q == nil {
 			continue
 		}
-		w.pushDirectChat(m.peer, protocol.ChatMessage{Sender: "System", Channel: protocol.ChatChannelParty, System: true, Text: clampChatBytes(line)})
+		w.pushDirectChat(m.peer, protocol.ChatMessage{Sender: "System", Channel: protocol.ChatChannelParty, System: true, Text: line})
 		q.lootResults = append(q.lootResults, res)
 		if n := len(q.lootResults); n > protocol.MaxLootRollResults {
 			q.lootResults = slices.Delete(q.lootResults, 0, n-protocol.MaxLootRollResults)
@@ -384,15 +380,15 @@ func (w *World) deliverRolledLoot(peer netplay.PeerID, name, itemID string, coun
 	}
 }
 
-// lootChoiceZh names a roll choice in party chat.
-func lootChoiceZh(choice uint8) string {
+// lootChoiceNotice names a roll choice in party chat (a nested notice the client localizes).
+func lootChoiceNotice(choice uint8) string {
 	switch choice {
 	case protocol.LootChoiceNeed:
-		return "需求"
+		return protocol.Noticef("需求")
 	case protocol.LootChoiceGreed:
-		return "贪婪"
+		return protocol.Noticef("贪婪")
 	default:
-		return "放弃"
+		return protocol.Noticef("放弃")
 	}
 }
 

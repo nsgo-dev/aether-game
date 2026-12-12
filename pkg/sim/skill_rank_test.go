@@ -12,7 +12,7 @@ import (
 
 func upgradeSkill(w *World, p *playerState, slot uint8) string {
 	w.ApplyCommand(p.peerID, protocol.Command{Kind: protocol.CmdUpgradeSkill, Arg: slot})
-	return w.dirtyProfiles[p.peerID]
+	return rendered(w.dirtyProfiles[p.peerID])
 }
 
 func fundSkills(p *playerState, gold, shards int) {

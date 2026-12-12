@@ -578,10 +578,10 @@ func (w *World) auctionCharge(p *playerState) func(uint32) error {
 	return func(cost uint32) error {
 		// The bought item (or a later bid refund) arrives by mail, so refuse before any gold moves when the buyer's mail queue is already full.
 		if !p.profile.CanQueueMail(1) {
-			return fmt.Errorf("邮箱已满，请先领取邮件后再购买")
+			return protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailMailboxFull)
 		}
 		if p.profile.Gold < int(cost) {
-			return fmt.Errorf("金币不足（需要 %d 金，当前持有 %d 金）", cost, p.profile.Gold)
+			return protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailNoGold, cost, p.profile.Gold)
 		}
 		p.profile.Gold -= int(cost)
 		return nil
@@ -604,7 +604,7 @@ func (w *World) handleAuctionAction(p *playerState, arg uint8) {
 	case arg < protocol.EconActBuyoutBase+protocol.MaxAuctionListings:
 		id, ok := w.auctionIDAt(p, int(arg-protocol.EconActBuyoutBase))
 		if !ok {
-			err = fmt.Errorf("无效拍品编号")
+			err = protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailBadListing)
 			break
 		}
 		vendor := func(i int) (progression.AuctionRecord, bool) {
@@ -616,38 +616,38 @@ func (w *World) handleAuctionAction(p *playerState, arg uint8) {
 		}
 		var price uint32
 		if price, err = hub.BuyoutAuction(p.name, id, w.itemDisplayName, vendor, w.auctionCharge(p)); err == nil {
-			notice = fmt.Sprintf("一口价成交（-%d 金），物品已寄至邮箱", price)
+			notice = protocol.Noticef("一口价成交（-%d 金），物品已寄至邮箱", price)
 		}
 	case arg >= protocol.EconActBidBase && arg < protocol.EconActBidBase+protocol.MaxAuctionListings:
 		id, ok := w.auctionIDAt(p, int(arg-protocol.EconActBidBase))
 		if !ok {
-			err = fmt.Errorf("无效拍品编号")
+			err = protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailBadListing)
 			break
 		}
 		var bid uint32
 		var won bool
 		if bid, won, err = hub.BidAuction(p.name, id, w.itemDisplayName, w.auctionCharge(p)); err == nil {
-			notice = fmt.Sprintf("出价领先：当前竞价 %d 金（被超过时全额退回邮箱）", bid)
+			notice = protocol.Noticef("出价领先：当前竞价 %d 金（被超过时全额退回邮箱）", bid)
 			if won {
-				notice = fmt.Sprintf("出价达到一口价 %d 金，物品已寄至邮箱", bid)
+				notice = protocol.Noticef("出价达到一口价 %d 金，物品已寄至邮箱", bid)
 			}
 		}
 	case arg >= protocol.EconActCancelAHBase && arg < protocol.EconActCancelAHBase+protocol.MaxAuctionListings:
 		id, ok := w.auctionIDAt(p, int(arg-protocol.EconActCancelAHBase))
 		if !ok {
-			err = fmt.Errorf("无效拍品编号")
+			err = protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailBadListing)
 			break
 		}
 		if err = hub.CancelAuction(p.name, id, w.itemDisplayName); err == nil {
-			notice = "已下架，原物品已退回邮箱（押金不退）"
+			notice = protocol.Noticef("已下架，原物品已退回邮箱（押金不退）")
 		}
 	case arg >= protocol.EconActSettleAHBase && arg < protocol.EconActSettleAHBase+protocol.MaxAuctionListings:
-		notice = "寄售由真实玩家买下或到期结算：有人出价则到期成交，无人出价则物品退回邮箱"
+		notice = protocol.Noticef("寄售由真实玩家买下或到期结算：有人出价则到期成交，无人出价则物品退回邮箱")
 	case arg >= protocol.EconActPostBagBase && arg < protocol.EconActPostBagBase+progression.BagSize:
 		slot := int(arg - protocol.EconActPostBagBase)
 		st := p.profile.Bag.Slot(slot)
 		if st.Empty() {
-			err = fmt.Errorf("该背包格为空")
+			err = protocol.ReasonError(protocol.ReasonDomainAuction, protocol.AuctionFailEmptySlot)
 			break
 		}
 		buyout := p.profile.DefaultAuctionBuyout(st.Item, st.Count)
@@ -661,15 +661,15 @@ func (w *World) handleAuctionAction(p *playerState, arg uint8) {
 			err = e
 			break
 		}
-		notice = fmt.Sprintf("已上架全服拍卖行：%s ×%d（一口价 %d 金，押金 %d 金不退）", w.itemDisplayName(itemID), qty, buyout, deposit)
+		notice = protocol.Noticef("已上架全服拍卖行：%s ×%d（一口价 %d 金，押金 %d 金不退）", itemID, qty, buyout, deposit)
 	case arg == protocol.EconActRefreshAH:
 		p.soc.ahPage++
-		notice = "拍卖行翻页"
+		notice = protocol.Noticef("拍卖行翻页")
 	default:
 		return
 	}
 	if err != nil {
-		w.markProfileDirty(p.peerID, err.Error())
+		w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainAuction, protocol.AuctionFailRefused, err))
 		return
 	}
 	w.pumpAuctionLetters()

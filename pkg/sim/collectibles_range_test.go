@@ -36,7 +36,7 @@ func TestChestOpensOnlyWithinFiveMetresAndOnlyOnce(t *testing.T) {
 	chest := world.Chests[idx]
 	open := func() string {
 		w.ApplyCommand(p.peerID, protocol.Command{Kind: protocol.CmdOpenChest, Arg: idx})
-		return w.dirtyProfiles[p.peerID]
+		return rendered(w.dirtyProfiles[p.peerID])
 	}
 
 	p.x, p.z = chest.X+5.5, chest.Z
@@ -86,7 +86,7 @@ func TestWaypointUnlocksOnlyWithinFiveMetres(t *testing.T) {
 		t.Fatalf("%s unlocked from 5.4 m", wp.Name)
 	}
 	w.ApplyCommand(p.peerID, protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: uint8(idx)})
-	if notice := w.dirtyProfiles[p.peerID]; notice != "Waypoint not yet unlocked" {
+	if notice := rendered(w.dirtyProfiles[p.peerID]); notice != "尚未解锁该传送点" {
 		t.Fatalf("teleport to a locked waypoint: notice %q", notice)
 	}
 

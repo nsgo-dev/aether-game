@@ -96,9 +96,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		upgraded := p.profile.AutoEquipUpgrades()
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
-		notice := "Gear already optimal"
+		notice := protocol.Noticef("当前装备已是最佳")
 		if upgraded > 0 {
-			notice = fmt.Sprintf("Equipped %d upgrade(s)", upgraded)
+			notice = protocol.Noticef("已自动换装 %d 件提升装备", upgraded)
 		}
 		w.markProfileDirty(p.peerID, notice)
 
@@ -115,7 +115,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Equipped "+name)
+		w.markProfileDirty(p.peerID, protocol.Noticef("已穿戴 %s", name))
 
 	case protocol.CmdUnequipSlot:
 		if p.profile == nil {
@@ -123,12 +123,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		name, err := p.profile.UnequipSlot(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "Bag is full")
+			w.markProfileDirty(p.peerID, protocol.Noticef("背包已满，无法卸下装备"))
 			return
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Unequipped "+name)
+		w.markProfileDirty(p.peerID, protocol.Noticef("已卸下 %s", name))
 
 	case protocol.CmdUseBagSlot:
 		if p.profile == nil {
@@ -150,7 +150,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if name, err := p.profile.EquipBagSlot(slot); err == nil {
 				w.applyProfileStats(p, false)
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "Equipped "+name)
+				w.markProfileDirty(p.peerID, protocol.Noticef("已穿戴 %s", name))
 			} else if notice := equipRestrictionNotice(err); notice != "" {
 				w.markProfileDirty(p.peerID, notice)
 			}
@@ -165,11 +165,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.useReviveItem(p, slot)
 		case "health-potion":
 			if p.potionCDTicks > 0 {
-				w.markProfileDirty(p.peerID, fmt.Sprintf("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
+				w.markProfileDirty(p.peerID, protocol.Noticef("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
 				return
 			}
 			if p.sheet.Value("health") >= p.maxHealth {
-				w.markProfileDirty(p.peerID, "Health is already full")
+				w.markProfileDirty(p.peerID, protocol.Noticef("生命值已满，无需使用"))
 				return
 			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
@@ -177,7 +177,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				heal := math.Round(p.maxHealth * 0.45)
 				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, p.sheet.Value("health")+heal))
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "Used Health Potion")
+				w.markProfileDirty(p.peerID, protocol.Noticef("饮用了生命药剂"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -190,11 +190,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			}
 		case "mana-potion":
 			if p.potionCDTicks > 0 {
-				w.markProfileDirty(p.peerID, fmt.Sprintf("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
+				w.markProfileDirty(p.peerID, protocol.Noticef("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
 				return
 			}
 			if p.sheet.Value("mana") >= p.maxMana {
-				w.markProfileDirty(p.peerID, "Mana is already full")
+				w.markProfileDirty(p.peerID, protocol.Noticef("法力值已满，无需使用"))
 				return
 			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
@@ -202,11 +202,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				gain := math.Round(p.maxMana * 0.50)
 				_ = p.sheet.SetBase("mana", math.Min(p.maxMana, p.sheet.Value("mana")+gain))
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "Used Mana Potion")
+				w.markProfileDirty(p.peerID, protocol.Noticef("饮用了法力药剂"))
 			}
 		case "potion-purify":
 			if p.potionCDTicks > 0 {
-				w.markProfileDirty(p.peerID, fmt.Sprintf("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
+				w.markProfileDirty(p.peerID, protocol.Noticef("药水冷却中 (%.1fs)", float64(p.potionCDTicks)/float64(w.tickRate)))
 				return
 			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
@@ -221,9 +221,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				_ = p.sheet.SetBase("mana", math.Min(p.maxMana, p.sheet.Value("mana")+mpGain))
 				p.stamina = min(p.maxStamina(), p.stamina+30)
 				w.persistProfile(p)
-				notice := "使用星露净化药水（+20% 生命/法力）"
+				notice := protocol.Noticef("使用星露净化药水（+20%% 生命/法力）")
 				if removed > 0 {
-					notice = fmt.Sprintf("星露净化驱散 %d 个减益并恢复生命法力", removed)
+					notice = protocol.Noticef("星露净化驱散 %d 个减益并恢复生命法力", removed)
 				}
 				w.markProfileDirty(p.peerID, notice)
 				w.emitEvent(protocol.CombatEvent{
@@ -240,7 +240,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:scroll-haste", "scroll-haste-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "使用疾风迅捷卷轴（+25% 移速 · -10% 冷却）")
+				w.markProfileDirty(p.peerID, protocol.Noticef("使用疾风迅捷卷轴（+25%% 移速 · -10%% 冷却）"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -252,7 +252,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			}
 		case "crystal-hearth":
 			// Checked before consuming the stone: using it inside an instance pulls the whole room back to the hub.
-			if !w.allowRoomWideHubReturn(p, "副本中仅队长可使用归途石带全队回城") {
+			if !w.allowRoomWideHubReturn(p, protocol.Noticef("副本中仅队长可使用归途石带全队回城")) {
 				return
 			}
 			if _, used := p.profile.UseConsumableAt(slot); used {
@@ -274,7 +274,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				_ = p.sheet.SetBase("mana", p.maxMana)
 				p.stamina = p.maxStamina()
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "圣殿归途石：已传送回晨曦港并恢复全满状态")
+				w.markProfileDirty(p.peerID, protocol.Noticef("圣殿归途石：已传送回晨曦港并恢复全满状态"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -288,7 +288,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:elixir-fury", "elixir-fury-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "Activated buff: 狂战合剂 (+18% 伤害, +8% 暴击)")
+				w.markProfileDirty(p.peerID, protocol.Noticef("已激活增益：狂战合剂（+18%% 伤害，+8%% 暴击）"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -302,7 +302,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:elixir-aegis", "elixir-aegis-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "Activated buff: 磐石合剂 (-15% 承伤, +12% 移速)")
+				w.markProfileDirty(p.peerID, protocol.Noticef("已激活增益：磐石合剂（-15%% 承伤，+12%% 移速）"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -319,7 +319,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
 				p.stamina = min(p.maxStamina(), p.stamina+30)
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, fmt.Sprintf("享用秘制冰川银鱼：恢复 %.0f 生命与 30 体力", heal))
+				w.markProfileDirty(p.peerID, protocol.Noticef("享用秘制冰川银鱼：恢复 %.0f 生命与 30 体力", heal))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -337,7 +337,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
 				w.applyNamedBuff(p, "item:cooked-roast", "feast-starlight-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, fmt.Sprintf("享用蜂蜜霜原烤肉：恢复 %.0f 生命并激活战意增益", heal))
+				w.markProfileDirty(p.peerID, protocol.Noticef("享用蜂蜜霜原烤肉：恢复 %.0f 生命并激活战意增益", heal))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -355,7 +355,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				_ = p.sheet.SetBase("health", math.Min(p.maxHealth, cur+heal))
 				w.applyNamedBuff(p, "item:cooked-skewers", "cooked-skewers-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, fmt.Sprintf("享用星焰风味烤串：恢复 %.0f 生命，暴击 +6%% · 移速 +10%%", heal))
+				w.markProfileDirty(p.peerID, protocol.Noticef("享用星焰风味烤串：恢复 %.0f 生命，暴击 +6%% · 移速 +10%%", heal))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -372,7 +372,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:flask-arcane", "flask-arcane-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "饮用星穹奥能合剂（回蓝 +5/s · 冷却 -10% · 元素反应 +15%）")
+				w.markProfileDirty(p.peerID, protocol.Noticef("饮用星穹奥能合剂（回蓝 +5/s · 冷却 -10%% · 元素反应 +15%%）"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -386,7 +386,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:whetstone-star", "whetstone-star-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "涂抹星铁磨刀石（武器伤害 +12% · 暴击 +6%）")
+				w.markProfileDirty(p.peerID, protocol.Noticef("涂抹星铁磨刀石（武器伤害 +12%% · 暴击 +6%%）"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -401,7 +401,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				p.stamina = min(p.maxStamina(), p.stamina+50)
 				w.applyNamedBuff(p, "item:rocket-boots", "rocket-boots-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "启动疾风喷射推进器（12秒移速 +55% · 恢复 50 体力）")
+				w.markProfileDirty(p.peerID, protocol.Noticef("启动疾风喷射推进器（12秒移速 +55%% · 恢复 50 体力）"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -417,7 +417,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if _, used := p.profile.UseConsumableAt(slot); used {
 				w.applyNamedBuff(p, "item:feast-starlight", "feast-starlight-buff")
 				w.persistProfile(p)
-				w.markProfileDirty(p.peerID, "Activated buff: 星辉盛宴 (+8/s 回血, +10% 攻疗)")
+				w.markProfileDirty(p.peerID, protocol.Noticef("已激活增益：星辉盛宴（+8/s 回血，+10%% 攻疗）"))
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventHeal,
 					SourcePeer: uint32(p.peerID),
@@ -431,12 +431,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if def.HasTag("gem") {
 				g, eqSlot, err := p.profile.QuickSocketBagGem(slot)
 				if err != nil {
-					w.markProfileDirty(p.peerID, "打开角色锻造页选择部位镶嵌宝石")
+					w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainCraft, protocol.CraftFailNoSocket))
 					return
 				}
 				w.applyProfileStats(p, false)
 				w.persistProfile(p)
-				notice := fmt.Sprintf("镶嵌 %s → 槽位 #%d", g.Name, eqSlot+1)
+				notice := protocol.Noticef("镶嵌 %s → 槽位 #%d", g.Name, eqSlot+1)
 				w.markProfileDirty(p.peerID, notice)
 				w.emitEvent(protocol.CombatEvent{
 					Kind:       protocol.EventLootDrop,
@@ -447,7 +447,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 				})
 				return
 			}
-			w.markProfileDirty(p.peerID, "Open Forge tab to craft")
+			w.markProfileDirty(p.peerID, protocol.Noticef("请在「锻造」页使用以太碎片"))
 		}
 
 	case protocol.CmdSetOutfit:
@@ -459,12 +459,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			p.appearance = p.appearance.Normalize()
 			p.profile.Appearance = p.appearance
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "Outfit follows equipped armor")
+			w.markProfileDirty(p.peerID, protocol.Noticef("服装外观已恢复为跟随当前装备"))
 			return
 		}
 		outfitIdx := cmd.Arg % 12
 		if p.profile.UnlockedOutfits&(1<<outfitIdx) == 0 {
-			w.markProfileDirty(p.peerID, "Unlock this outfit in Shop or Wardrobe first")
+			w.markProfileDirty(p.peerID, protocol.Noticef("请先在商城或衣橱解锁该时装"))
 			return
 		}
 		p.appearance.OutfitColor = outfitIdx
@@ -472,7 +472,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		p.appearance = p.appearance.Normalize()
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Changed outfit")
+		w.markProfileDirty(p.peerID, protocol.Noticef("已切换时装幻化"))
 
 	case protocol.CmdSetHairColor:
 		if p.profile == nil {
@@ -482,7 +482,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		p.appearance = p.appearance.Normalize()
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Updated hair color")
+		w.markProfileDirty(p.peerID, protocol.Noticef("已更换发色"))
 
 	case protocol.CmdSetEyeColor:
 		if p.profile == nil {
@@ -492,7 +492,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		p.appearance = p.appearance.Normalize()
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Updated eye color")
+		w.markProfileDirty(p.peerID, protocol.Noticef("已更换瞳色"))
 
 	case protocol.CmdToggleCosmetic:
 		if p.profile == nil {
@@ -503,7 +503,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		p.appearance = p.appearance.Normalize()
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Updated cosmetic visibility")
+		w.markProfileDirty(p.peerID, protocol.Noticef("已更新外观显示设置"))
 
 	case protocol.CmdSetWeaponSkin:
 		if p.profile == nil {
@@ -513,7 +513,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		p.appearance = p.appearance.Normalize()
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Updated weapon transmog")
+		w.markProfileDirty(p.peerID, protocol.Noticef("已切换武器幻化"))
 
 	case protocol.CmdUnlockOutfit:
 		if p.profile == nil {
@@ -522,7 +522,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		outfitIdx := cmd.Arg % 12
 		cost, err := p.profile.UnlockOutfit(outfitIdx)
 		if err != nil {
-			w.markProfileDirty(p.peerID, err.Error())
+			w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainVendor, protocol.VendorFailRefused, err))
 			return
 		}
 		p.appearance.OutfitColor = outfitIdx
@@ -531,9 +531,9 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		p.profile.Appearance = p.appearance
 		w.persistProfile(p)
 		if cost > 0 {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("消耗 %d 星辉结晶解锁并穿戴新外观", cost))
+			w.markProfileDirty(p.peerID, protocol.Noticef("消耗 %d 星辉结晶解锁并穿戴新外观", cost))
 		} else {
-			w.markProfileDirty(p.peerID, "已穿戴外观")
+			w.markProfileDirty(p.peerID, protocol.Noticef("已穿戴外观"))
 		}
 
 	case protocol.CmdSortBag:
@@ -542,7 +542,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		p.profile.SortBag()
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Sorted bag")
+		w.markProfileDirty(p.peerID, protocol.Noticef("背包已按品质与部位整理"))
 
 	case protocol.CmdSalvageJunk:
 		if p.profile == nil {
@@ -550,11 +550,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		n, gold, shards := p.profile.SalvageJunk()
 		if n == 0 {
-			w.markProfileDirty(p.peerID, "No junk gear to salvage")
+			w.markProfileDirty(p.peerID, protocol.Noticef("背包里没有可清理的重复或低级装备"))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("Salvaged %d gear (+%dg, +%d shards)", n, gold, shards))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已分解 %d 件装备（+%d 金币，+%d 以太碎片）", n, gold, shards))
 
 	case protocol.CmdSalvageBagSlot:
 		if p.profile == nil {
@@ -562,15 +562,15 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		name, gold, shards, err := p.profile.SalvageBagSlot(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "Only equippable gear can be salvaged")
+			w.markProfileDirty(p.peerID, protocol.Noticef("仅装备类物品可分解"))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("Salvaged %s (+%dg, +%d shards)", name, gold, shards))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已分解 %s（+%d 金币，+%d 以太碎片）", name, gold, shards))
 
 	case protocol.CmdEnterDungeon:
 		if !w.isRoomLeader(p) {
-			w.markProfileDirty(p.peerID, "仅队长可开启副本")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotLeader))
 			return
 		}
 		w.enterDungeon(cmd.Arg)
@@ -578,7 +578,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 	case protocol.CmdReturnHub:
 		if w.zone == protocol.ZoneDungeon {
 			if !w.isRoomLeader(p) {
-				w.markProfileDirty(p.peerID, "仅队长可将队伍传回主城")
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotLeader))
 				return
 			}
 			w.returnToHub()
@@ -598,12 +598,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			name, err = p.profile.CraftByIndex(int(cmd.Arg))
 		}
 		if err != nil {
-			w.markProfileDirty(p.peerID, "Need 10+ Aether Shards to forge")
+			w.markProfileDirty(p.peerID, protocol.Noticef("以太碎片不足或配方不可用，无法锻造"))
 			return
 		}
 		w.persistProfile(p)
 		notice := "Forged " + name
-		w.markProfileDirty(p.peerID, notice)
+		w.markProfileDirty(p.peerID, protocol.Noticef("锻造完成：%s", name))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
@@ -618,13 +618,13 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		lvl, err := p.profile.EnhanceSlot(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "Need more Gold or Aether Shards to enhance")
+			w.markProfileDirty(p.peerID, protocol.Noticef("金币或以太碎片不足，或该部位已达强化上限"))
 			return
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
 		notice := fmt.Sprintf("Enhanced slot +%d", lvl)
-		w.markProfileDirty(p.peerID, notice)
+		w.markProfileDirty(p.peerID, protocol.Noticef("强化成功：部位 +%d", lvl))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
@@ -643,13 +643,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		e, err := p.profile.EnchantSlot(int(slotIdx), enchID)
 		if err != nil {
-			w.markProfileDirty(p.peerID, "金币或星辉碎片不足，无法附魔")
+			w.markProfileDirty(p.peerID, protocol.Noticef("金币或星辉碎片不足，无法附魔"))
 			return
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("附魔成功：%s（%s）", e.Name, e.Desc)
-		w.markProfileDirty(p.peerID, notice)
+		w.markProfileDirty(p.peerID, protocol.Noticef("附魔成功：%s（%s）", e.Name, e.Desc))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
@@ -668,13 +667,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		g, _, err := p.profile.SocketGem(int(slotIdx), gemID)
 		if err != nil {
-			w.markProfileDirty(p.peerID, "缺少宝石或金币/碎片，无法镶嵌")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainCraft, protocol.CraftFailNoGem))
 			return
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("镶嵌成功：%s（%s）", g.Name, g.Desc)
-		w.markProfileDirty(p.peerID, notice)
+		w.markProfileDirty(p.peerID, protocol.Noticef("镶嵌成功：%s（%s）", g.Name, g.Desc))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
@@ -689,13 +687,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		g, err := p.profile.UnsocketGem(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "该部位未镶嵌宝石或背包已满")
+			w.markProfileDirty(p.peerID, protocol.Noticef("该部位未镶嵌宝石或背包已满"))
 			return
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
-		notice := fmt.Sprintf("已拆解 %s 放回背包", g.Name)
-		w.markProfileDirty(p.peerID, notice)
+		w.markProfileDirty(p.peerID, protocol.Noticef("已拆解 %s 放回背包", g.Name))
 
 	case protocol.CmdDepositBagSlot:
 		if p.profile == nil {
@@ -703,11 +700,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		name, moved, err := p.profile.DepositBagSlotToBank(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "仓库已满或槽位为空")
+			w.markProfileDirty(p.peerID, protocol.Noticef("仓库已满或槽位为空"))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("存入仓库：%s ×%d", name, moved))
+		w.markProfileDirty(p.peerID, protocol.Noticef("存入仓库：%s ×%d", name, moved))
 
 	case protocol.CmdWithdrawBankSlot:
 		if p.profile == nil {
@@ -715,11 +712,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		name, moved, err := p.profile.WithdrawBankSlotToBag(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "背包已满或仓库槽位为空")
+			w.markProfileDirty(p.peerID, protocol.Noticef("背包已满或仓库槽位为空"))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("取出仓库：%s ×%d", name, moved))
+		w.markProfileDirty(p.peerID, protocol.Noticef("取出仓库：%s ×%d", name, moved))
 
 	case protocol.CmdSplitBagSlot:
 		if p.profile == nil {
@@ -727,11 +724,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		_, splitCnt, err := p.profile.SplitBagSlot(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "数量不足或背包无空位，无法拆分")
+			w.markProfileDirty(p.peerID, protocol.Noticef("数量不足或背包无空位，无法拆分"))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("已拆分堆叠 ×%d", splitCnt))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已拆分堆叠 ×%d", splitCnt))
 
 	case protocol.CmdSplitBankSlot:
 		if p.profile == nil {
@@ -739,11 +736,11 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		_, splitCnt, err := p.profile.SplitBankSlot(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "数量不足或仓库无空位，无法拆分")
+			w.markProfileDirty(p.peerID, protocol.Noticef("数量不足或仓库无空位，无法拆分"))
 			return
 		}
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, fmt.Sprintf("已拆分仓库堆叠 ×%d", splitCnt))
+		w.markProfileDirty(p.peerID, protocol.Noticef("已拆分仓库堆叠 ×%d", splitCnt))
 
 	case protocol.CmdBankAction:
 		if p.profile == nil {
@@ -753,39 +750,40 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		case cmd.Arg == protocol.BankActSort:
 			p.profile.SortBank()
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, "已整理仓库")
+			w.markProfileDirty(p.peerID, protocol.Noticef("已整理仓库"))
 		case cmd.Arg == protocol.BankActDepositMaterials:
 			stacks, items := p.profile.DepositAllMaterialsToBank()
 			if stacks == 0 {
-				w.markProfileDirty(p.peerID, "背包中没有可存入的材料或宝石")
+				w.markProfileDirty(p.peerID, protocol.Noticef("背包中没有可存入的材料或宝石"))
 				return
 			}
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, fmt.Sprintf("一键存入 %d 组材料/宝石（共 %d 件）", stacks, items))
+			w.markProfileDirty(p.peerID, protocol.Noticef("一键存入 %d 组材料/宝石（共 %d 件）", stacks, items))
 		case cmd.Arg == protocol.BankActDepositGold100:
 			moved, err := p.profile.DepositGoldToBank(100)
 			if err != nil {
-				w.markProfileDirty(p.peerID, "随身金币不足")
+				w.markProfileDirty(p.peerID, protocol.Noticef("随身金币不足"))
 				return
 			}
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, fmt.Sprintf("已存入仓库金库 %d G", moved))
+			w.markProfileDirty(p.peerID, protocol.Noticef("已存入仓库金库 %d G", moved))
 		case cmd.Arg == protocol.BankActWithdrawGold100:
 			moved, err := p.profile.WithdrawGoldFromBank(100)
 			if err != nil {
-				w.markProfileDirty(p.peerID, "仓库金库余额不足")
+				w.markProfileDirty(p.peerID, protocol.Noticef("仓库金库余额不足"))
 				return
 			}
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, fmt.Sprintf("已从仓库取出 %d G", moved))
+			w.markProfileDirty(p.peerID, protocol.Noticef("已从仓库取出 %d G", moved))
 		case cmd.Arg >= protocol.BankActDiscardBagBase && cmd.Arg < protocol.BankActDiscardBagBase+progression.BagSize:
 			slot := int(cmd.Arg - protocol.BankActDiscardBagBase)
 			name, cnt, err := p.profile.DiscardBagSlot(slot)
 			if err != nil {
+				w.markProfileDirty(p.peerID, protocol.Noticef("该背包格为空，无法丢弃"))
 				return
 			}
 			w.persistProfile(p)
-			w.markProfileDirty(p.peerID, fmt.Sprintf("已丢弃 %s ×%d", name, cnt))
+			w.markProfileDirty(p.peerID, protocol.Noticef("已丢弃 %s ×%d", name, cnt))
 		}
 
 	case protocol.CmdPickupLoot:
@@ -810,12 +808,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		name, err := p.profile.InvestTalent(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "No available talent points")
+			w.markProfileDirty(p.peerID, protocol.Noticef("没有可用的天赋点，或该天赋已达上限"))
 			return
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
-		w.markProfileDirty(p.peerID, "Learned "+name)
+		w.markProfileDirty(p.peerID, protocol.Noticef("已学习天赋：%s", name))
 
 	case protocol.CmdBuyItem:
 		if p.profile == nil {
@@ -823,12 +821,12 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		name, err := p.profile.BuyShopIndex(int(cmd.Arg))
 		if err != nil {
-			w.markProfileDirty(p.peerID, "Not enough Gold")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainVendor, protocol.VendorFailNoGold))
 			return
 		}
 		w.persistProfile(p)
 		notice := "Purchased " + name
-		w.markProfileDirty(p.peerID, notice)
+		w.markProfileDirty(p.peerID, protocol.Noticef("已购买 %s", name))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
@@ -847,18 +845,18 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		chest := world.Chests[idx]
 		if math.Hypot(float64(p.x-chest.X), float64(p.z-chest.Z)) > 5.0 {
-			w.markProfileDirty(p.peerID, "距离宝箱太远，请走到 5 米以内再开启")
+			w.markProfileDirty(p.peerID, protocol.Noticef("距离宝箱太远，请走到 5 米以内再开启"))
 			return
 		}
 		opened, err := p.profile.OpenChest(idx)
 		if err != nil {
-			w.markProfileDirty(p.peerID, "这个宝箱已经开启过了")
+			w.markProfileDirty(p.peerID, protocol.Noticef("这个宝箱已经开启过了"))
 			return
 		}
 		w.applyProfileStats(p, false)
 		w.persistProfile(p)
 		notice := fmt.Sprintf("Chest: +%dG +%d Shards", opened.Gold, opened.Shards)
-		w.markProfileDirty(p.peerID, notice)
+		w.markProfileDirty(p.peerID, protocol.Noticef("开启宝箱：+%d 金币 +%d 以太碎片", opened.Gold, opened.Shards))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
@@ -878,18 +876,18 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		wp := world.Waypoints[idx]
 		if !p.profile.UnlockedWaypoints[wp.ID] {
-			w.markProfileDirty(p.peerID, "Waypoint not yet unlocked")
+			w.markProfileDirty(p.peerID, protocol.Noticef("尚未解锁该传送点"))
 			return
 		}
 		if p.combatTicks > 0 {
-			w.markProfileDirty(p.peerID, "战斗中无法传送")
+			w.markProfileDirty(p.peerID, protocol.Noticef("战斗中无法传送"))
 			return
 		}
 		if p.profile.Gold < WaypointTeleportGold {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("传送需要 %d 金币", WaypointTeleportGold))
+			w.markProfileDirty(p.peerID, protocol.Noticef("传送需要 %d 金币", WaypointTeleportGold))
 			return
 		}
-		if !w.allowRoomWideHubReturn(p, "副本中仅队长可全队传送回主城") {
+		if !w.allowRoomWideHubReturn(p, protocol.Noticef("副本中仅队长可全队传送回主城")) {
 			return
 		}
 		p.profile.Gold -= WaypointTeleportGold
@@ -898,7 +896,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 
 	case protocol.CmdSetDifficulty:
 		if !w.isRoomLeader(p) {
-			w.markProfileDirty(p.peerID, "仅队长可切换副本难度")
+			w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotLeader))
 			return
 		}
 		if cmd.Arg >= data.DifficultyCount {
@@ -920,13 +918,13 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		} else {
 			w.difficulty = cmd.Arg
 			w.keystoneLevel = 0
-			if w.difficulty == data.DiffMythicPlus && p.profile != nil {
+			if w.difficulty == data.DiffAscent && p.profile != nil {
 				w.keystoneLevel = p.profile.ActiveKeystoneLevel()
 			}
 			w.affixMask = w.runAffixes(w.difficulty, w.keystoneLevel)
 		}
 		diffLabel := data.DifficultyByID(w.difficulty).Label
-		w.markProfileDirty(p.peerID, "Difficulty: "+diffLabel)
+		w.markProfileDirty(p.peerID, protocol.Noticef("副本难度：%s", diffLabel))
 
 	case protocol.CmdLootRoll:
 		w.handleLootRollCommand(p, cmd)
@@ -945,7 +943,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		}
 		w.persistProfile(p)
 		notice := fmt.Sprintf("Upgraded %s to Lv.%d", label, rank)
-		w.markProfileDirty(p.peerID, notice)
+		w.markProfileDirty(p.peerID, protocol.Noticef("技能 %s 已升至 Lv.%d", label, rank))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
@@ -970,34 +968,36 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			p.profile.CreateParty(w.encounterIdx, w.difficulty)
 			w.social().LeavePlayerParty(p.name)
 			w.applyProfileStats(p, false)
-			notice = "Created party " + p.profile.Party.Name
+			notice = protocol.Noticef("已创建队伍：%s", p.profile.Party.Name)
 		case cmd.Arg >= protocol.PartyActJoinPublic0 && cmd.Arg < protocol.PartyActJoinPublic0+3:
 			idx := int(cmd.Arg - protocol.PartyActJoinPublic0)
 			title, err := p.profile.JoinPublicParty(idx)
 			if err != nil {
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailGeneric))
 				return
 			}
 			w.social().LeavePlayerParty(p.name)
 			w.applyProfileStats(p, false)
 			w.syncBots()
-			notice = "Joined party " + title
+			notice = protocol.Noticef("已加入队伍：%s", title)
 		case cmd.Arg == protocol.PartyActLeave:
 			if err := p.profile.LeaveParty(); err != nil {
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotInParty))
 				return
 			}
 			w.social().LeavePlayerParty(p.name)
 			p.soc.partyMirror = nil
 			w.applyProfileStats(p, false)
 			w.syncBots()
-			notice = "Left party"
+			notice = protocol.Noticef("已离开队伍")
 		case cmd.Arg == protocol.PartyActAutoFill:
 			added := p.profile.AutoFillPartyTrinity()
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			if added > 0 {
-				notice = fmt.Sprintf("Recruited %d Trinity companion(s)", added)
+				notice = protocol.Noticef("已招募 %d 名铁三角同伴", added)
 			} else {
-				notice = "Party Trinity already complete"
+				notice = protocol.Noticef("队伍铁三角已齐全")
 			}
 		case cmd.Arg == protocol.PartyActCycleLoot:
 			notice = w.cyclePartyLootMode(p)
@@ -1005,26 +1005,28 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			if w.social().PartyLeaderName(p.name) != "" {
 				waiting, err := w.social().StartPartyReadyCheck(p.name)
 				if err != nil {
-					w.markProfileDirty(p.peerID, err.Error())
+					w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainParty, protocol.PartyFailRefused, err))
 					return
 				}
 				if _, err := p.profile.TriggerPartyReadyCheck(); err != nil {
+					w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotInParty))
 					return
 				}
-				notice = fmt.Sprintf("就位确认已发起，等待 %d 名队员响应（%d 秒）", waiting, int(partyReadyCheckTime/time.Second))
+				notice = protocol.Noticef("就位确认已发起，等待 %d 名队员响应（%d 秒）", waiting, int(partyReadyCheckTime/time.Second))
 				break
 			}
 			waiting, err := p.profile.TriggerPartyReadyCheck()
 			if err != nil {
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotInParty))
 				return
 			}
 			if waiting == 0 {
-				notice = "Ready check complete: all members ready!"
+				notice = protocol.Noticef("就位确认完成：全员已就位！")
 			} else {
-				notice = fmt.Sprintf("就位确认已发起，等待 %d 名队员响应", waiting)
+				notice = protocol.Noticef("就位确认已发起，等待 %d 名队员响应", waiting)
 			}
 		case cmd.Arg == protocol.PartyActLaunch:
-			if !w.requireRoomLeader(p, "仅队长可带队出发进入副本") {
+			if !w.requireRoomLeader(p, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailNotLeader)) {
 				return
 			}
 			if !p.profile.InParty() {
@@ -1045,47 +1047,49 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			idx := int(cmd.Arg - protocol.PartyActRecruitBase)
 			name, err := p.profile.RecruitPartyCompanion(idx)
 			if err != nil {
-				w.markProfileDirty(p.peerID, "Party full or member already joined")
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailFull))
 				return
 			}
 			w.applyProfileStats(p, false)
 			w.syncBots()
-			notice = "Recruited " + name + " into party"
+			notice = protocol.Noticef("已招募 %s 加入队伍", name)
 		case cmd.Arg >= protocol.PartyActKickBase && cmd.Arg < protocol.PartyActKickBase+9:
 			idx := int(cmd.Arg - protocol.PartyActKickBase)
 			name, err := p.profile.KickPartyMember(idx)
 			if err != nil {
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailGeneric))
 				return
 			}
 			w.social().KickFromParty(p.name, name)
 			w.applyProfileStats(p, false)
 			w.syncBots()
-			notice = "Removed " + name + " from party"
+			notice = protocol.Noticef("已将 %s 移出队伍", name)
 		case cmd.Arg >= protocol.PartyActSetWingBase && cmd.Arg < protocol.PartyActSetWingBase+3:
 			wing := cmd.Arg - protocol.PartyActSetWingBase
 			p.profile.SetPartyTarget(wing, p.profile.Party.TargetDiff)
-			notice = "Updated party target wing"
+			notice = protocol.Noticef("已更新队伍目标副本")
 		case cmd.Arg >= protocol.PartyActSetDiffBase && cmd.Arg < protocol.PartyActSetDiffBase+4:
 			diff := cmd.Arg - protocol.PartyActSetDiffBase
 			p.profile.SetPartyTarget(p.profile.Party.TargetWing, diff)
-			notice = "Updated party difficulty"
+			notice = protocol.Noticef("已更新队伍目标难度")
 		case cmd.Arg >= protocol.PartyActJoinXRealm0 && cmd.Arg < protocol.PartyActJoinXRealm0+8:
 			idx := int(cmd.Arg - protocol.PartyActJoinXRealm0)
 			listing, err := p.profile.JoinCrossRealmListing(idx)
 			if err != nil {
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainParty, protocol.PartyFailGeneric))
 				return
 			}
 			w.applyProfileStats(p, false)
 			w.syncBots()
-			notice = fmt.Sprintf("已加入 AI 练习队「%s」", listing.Title)
+			notice = protocol.Noticef("已加入 AI 练习队「%s」", listing.Title)
 		case cmd.Arg == protocol.PartyActToggleXList:
 			// The flag only marks the party as recruiting in its own panel: there is no cross-realm directory that other players could browse.
 			listed := p.profile.ToggleCrossRealmListing()
 			w.applyProfileStats(p, false)
 			if listed {
-				notice = "已将队伍标记为招募中"
+				notice = protocol.Noticef("已将队伍标记为招募中")
 			} else {
-				notice = "已取消队伍的招募标记"
+				notice = protocol.Noticef("已取消队伍的招募标记")
 			}
 		case cmd.Arg == protocol.PartyActXRealmFill:
 			entropy := w.tick ^ (uint64(p.peerID) * 0x9e3779b97f4a7c15)
@@ -1093,15 +1097,15 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			if added > 0 {
-				notice = fmt.Sprintf("自动补员：已补入 %d 名 AI 冒险同伴", added)
+				notice = protocol.Noticef("自动补员：已补入 %d 名 AI 冒险同伴", added)
 			} else {
-				notice = "当前队伍人数已满"
+				notice = protocol.Noticef("当前队伍人数已满")
 			}
 		case cmd.Arg == protocol.PartyActToggleRaid:
 			if w.social().PartyLeaderName(p.name) != "" {
 				// A real player party switches in the shared registry first, so every member's mirror follows.
 				if err := w.social().SetPartyRaid(p.name, !w.social().PartyIsRaid(p.name)); err != nil {
-					w.markProfileDirty(p.peerID, err.Error())
+					w.markProfileDirty(p.peerID, refusalNotice(protocol.ReasonDomainParty, protocol.PartyFailRefused, err))
 					return
 				}
 			}
@@ -1109,14 +1113,14 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 			w.applyProfileStats(p, false)
 			w.syncBots()
 			if isRaid {
-				notice = "已转为 10 人团队模式（2坦/2奶/6攻）"
+				notice = protocol.Noticef("已转为 10 人团队模式（2坦/2奶/6攻）")
 			} else {
-				notice = "已转为 5 人地下城小队模式"
+				notice = protocol.Noticef("已转为 5 人地下城小队模式")
 			}
 		case cmd.Arg >= protocol.PartyActSetTarget0 && cmd.Arg < protocol.PartyActSetTarget0+data.TotalEncounterCount:
 			wing := cmd.Arg - protocol.PartyActSetTarget0
 			p.profile.SetPartyTarget(wing, p.profile.Party.TargetDiff)
-			notice = "已更新队伍目标副本"
+			notice = protocol.Noticef("已更新队伍目标副本")
 		default:
 			return
 		}
@@ -1145,7 +1149,7 @@ func (w *World) ApplyCommand(peer netplay.PeerID, cmd protocol.Command) {
 		if cmd.Arg < 8 && int(cmd.Arg) >= len(CrossRealmTraders) {
 			// Opening a trade with a live player: a block in either direction refuses it.
 			if target := w.liveTradeTarget(p, int(cmd.Arg)-len(CrossRealmTraders)); target != nil && w.social().Blocked(p.name, target.name) {
-				w.markProfileDirty(p.peerID, "无法与 "+target.name+" 交易："+errBlocked.Error())
+				w.markProfileDirty(p.peerID, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailBlocked, target.name))
 				return
 			}
 		}
@@ -1198,10 +1202,10 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 	lower := strings.ToLower(text)
 	left := w.chatMuteLeft(p)
 	if left > 0 && !chatCommandAllowedWhileMuted(lower) {
-		return privateSystemReply(p, fmt.Sprintf("发言过于频繁，已被禁言，%d 秒后恢复", left)), true
+		return privateSystemReply(p, protocol.Noticef("发言过于频繁，已被禁言，%d 秒后恢复", left)), true
 	}
 	if left == 0 && !w.takeChatToken(p) {
-		return privateSystemReply(p, fmt.Sprintf("发言过于频繁（%d 秒内最多 %d 条），已被禁言 %d 秒", int(chatFloodWindowSec), chatFloodLines, w.chatMuteLeft(p))), true
+		return privateSystemReply(p, protocol.Noticef("发言过于频繁（%d 秒内最多 %d 条），已被禁言 %d 秒", int(chatFloodWindowSec), chatFloodLines, w.chatMuteLeft(p))), true
 	}
 	out, ok := w.handleChatLine(p, msg, text, lower)
 	if left == 0 && ok && isPrivateReplyTo(out, p) {
@@ -1225,7 +1229,7 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 	}
 	if reason, muted := w.ensureOpsHub().IsMuted(p.name); muted && !chatCommandAllowedWhileMuted(lower) {
 		// The mute reason is the player's own business, so the notice goes to the muted player only.
-		return privateSystemReply(p, fmt.Sprintf("您当前处于禁言状态（%s），无法发送消息", reason)), true
+		return privateSystemReply(p, protocol.Noticef("您当前处于禁言状态（%s），无法发送消息", reason)), true
 	}
 	if lower == "/leader" || strings.HasPrefix(lower, "/leader ") {
 		return w.handleLeaderChat(p, text), true
@@ -1240,22 +1244,25 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 		ready := lower == "/ready"
 		if err := w.social().AnswerPartyReadyCheck(p.name, ready); err == nil {
 			// The answer is announced to the party by the ready check itself (a refusal at once, the result when every member answered).
-			return privateSystemReply(p, map[bool]string{true: "你已确认就位", false: "你已标记为未就位"}[ready]), true
+			if ready {
+				return privateSystemReply(p, protocol.Noticef("你已确认就位")), true
+			}
+			return privateSystemReply(p, protocol.Noticef("你已标记为未就位")), true
 		}
 		if !ready {
-			return privateSystemReply(p, "当前没有进行中的就位确认"), true
+			return privateSystemReply(p, protocol.Noticef("当前没有进行中的就位确认")), true
 		}
-		return w.groupSystemLine(p, fmt.Sprintf("%s is ready for combat!", p.name)), true
+		return w.groupSystemLine(p, protocol.Noticef("%s 已准备好战斗！", p.name)), true
 	}
 	if lower == "/readycheck" {
 		waiting, err := w.social().StartPartyReadyCheck(p.name)
 		if err != nil {
-			return privateSystemReply(p, "就位确认："+err.Error()), true
+			return privateSystemReply(p, refusalNotice(protocol.ReasonDomainParty, protocol.PartyFailRefused, err)), true
 		}
 		if p.profile != nil {
 			_, _ = p.profile.TriggerPartyReadyCheck()
 		}
-		return privateSystemReply(p, fmt.Sprintf("就位确认已发起，等待 %d 名队员响应", waiting)), true
+		return privateSystemReply(p, protocol.Noticef("就位确认已发起，等待 %d 名队员响应", waiting)), true
 	}
 	if outMsg, handled := w.handleOpsChatCommand(p, text, lower); handled {
 		return outMsg, true
@@ -1266,7 +1273,7 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 	if strings.HasPrefix(text, "@") {
 		// "@<name> <msg>" whispers through the SocialHub; it shares the per-target whisper cooldown of "/w".
 		if sp := strings.IndexByte(text, ' '); sp > 1 && !w.allowWhisperTo(p, strings.TrimSpace(text[1:sp])) {
-			return privateSystemReply(p, "对同一玩家的密语过于频繁，请稍后再试"), true
+			return privateSystemReply(p, protocol.Noticef("对同一玩家的密语过于频繁，请稍后再试")), true
 		}
 	}
 	if outMsg, handled := w.routeChannelChat(p, msg, text, lower); handled {
@@ -1291,12 +1298,12 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 		}
 		target := strings.TrimSpace(text[len("/trade "):])
 		if target == "" {
-			return privateSystemReply(p, "用法：/trade <玩家名>"), true
+			return privateSystemReply(p, protocol.Noticef("用法：/trade <玩家名>")), true
 		}
 		for i, tr := range CrossRealmTraders {
 			if strings.EqualFold(tr.Name, target) || strings.HasPrefix(target, tr.Name+"-") {
 				w.handleTradeAction(p, protocol.TradeActOpenPartnerBase+uint8(i))
-				return privateSystemReply(p, fmt.Sprintf("已向 %s-%s 发起面对面交易，按 Y 切至「玩家交易」查看", tr.Name, tr.Realm)), true
+				return privateSystemReply(p, protocol.Noticef("已向 %s-%s 发起面对面交易，按 Y 切至「玩家交易」查看", tr.Name, tr.Realm)), true
 			}
 		}
 		// Match live human peer in same room.
@@ -1308,19 +1315,19 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 			}
 			if strings.EqualFold(other.name, target) {
 				if w.social().Blocked(p.name, other.name) {
-					return privateSystemReply(p, "无法与 "+other.name+" 交易："+errBlocked.Error()), true
+					return privateSystemReply(p, protocol.ReasonNotice(protocol.ReasonDomainTrade, protocol.TradeFailBlocked, other.name)), true
 				}
 				w.handleTradeAction(p, protocol.TradeActOpenPartnerBase+uint8(len(CrossRealmTraders)+otherIdx))
 				// Opening a trade with a live player is a request, an accept, or a refusal; echo the trade layer's own notice so the chat reply never claims a trade started when it did not.
 				reply := w.dirtyProfiles[p.peerID]
 				if reply == "" {
-					reply = fmt.Sprintf("已向玩家 %s 发送交易请求，等待对方接受", other.name)
+					reply = protocol.Noticef("已向玩家 %s 发送交易请求，等待对方接受", other.name)
 				}
 				return privateSystemReply(p, reply), true
 			}
 			otherIdx++
 		}
-		return privateSystemReply(p, "未找到交易对象："+target), true
+		return privateSystemReply(p, protocol.Noticef("未找到交易对象：%s", target)), true
 	}
 	if strings.HasPrefix(lower, "/mail ") {
 		if p.profile == nil {
@@ -1328,47 +1335,48 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 		}
 		args := strings.Fields(strings.TrimSpace(text[len("/mail "):]))
 		if len(args) < 2 {
-			return privateSystemReply(p, fmt.Sprintf("用法：/mail <收件人> <金币> [背包格,背包格,…（最多 %d 个）] [付费取件金]", progression.MaxMailAttachments)), true
+			return privateSystemReply(p, protocol.Noticef("用法：/mail <收件人> <金币> [背包格,背包格,…（最多 %d 个）] [付费取件金]", progression.MaxMailAttachments)), true
 		}
 		recipient := args[0]
 		if w.social().Blocked(p.name, progression.StripLocalRealm(recipient)) {
-			return privateSystemReply(p, "寄信失败："+errBlocked.Error()), true
+			return privateSystemReply(p, protocol.ReasonNotice(protocol.ReasonDomainMail, protocol.MailFailRefused, errBlocked.Error())), true
 		}
 		gold, ok := parseMailGold(args[1])
 		if !ok {
-			return privateSystemReply(p, "邮寄金币数量无效"), true
+			return privateSystemReply(p, protocol.Noticef("邮寄金币数量无效")), true
 		}
 		var bagSlots []int
 		codGold := 0
 		if len(args) >= 3 {
 			slots, ok := parseMailSlots(args[2])
 			if !ok {
-				return privateSystemReply(p, fmt.Sprintf("背包格无效：最多 %d 个以逗号分隔的格子编号（-1 表示不附物品）", progression.MaxMailAttachments)), true
+				return privateSystemReply(p, protocol.Noticef("背包格无效：最多 %d 个以逗号分隔的格子编号（-1 表示不附物品）", progression.MaxMailAttachments)), true
 			}
 			bagSlots = slots
 		}
 		if len(args) >= 4 {
 			c, ok := parseMailGold(args[3])
 			if !ok {
-				return privateSystemReply(p, "付费取件金数量无效"), true
+				return privateSystemReply(p, protocol.Noticef("付费取件金数量无效")), true
 			}
 			codGold = c
 		}
 		sent, err := p.profile.SendMailItems(recipient, gold, bagSlots, codGold)
 		if err != nil {
-			return privateSystemReply(p, "寄信失败："+err.Error()), true
+			return privateSystemReply(p, refusalNotice(protocol.ReasonDomainMail, protocol.MailFailRefused, err)), true
 		}
 		// Deliver to the live, queued, or offline recipient; on an immediate failure undo the postage, gold, and item deduction. An offline delivery that fails later (unknown character, full mailbox, storage error) mails the refund back (see mailRefundOnFailure).
 		if err := w.deliverMailWith(recipient, sent, mailDelivery{requireRoom: true, sender: p, onOffline: w.mailRefundOnFailure(p.name, recipient, sent)}); err != nil {
 			p.profile.RefundSentMail(sent)
 			w.persistProfileSoon(p)
-			w.markProfileDirty(p.peerID, "寄信失败："+err.Error())
-			return privateSystemReply(p, fmt.Sprintf("寄信失败：%v（邮资与附件已退回）", err)), true
+			refusal := refusalNotice(protocol.ReasonDomainMail, protocol.MailFailRefused, err)
+			w.markProfileDirty(p.peerID, refusal)
+			return privateSystemReply(p, protocol.JoinNotices(refusal, protocol.Noticef("邮资与附件已退回"))), true
 		}
 		w.persistProfileSoon(p)
 		// The private chat reply below already confirms the letter; a notice too would show the same news twice in system chat.
 		w.markProfileDirty(p.peerID, "")
-		return privateSystemReply(p, fmt.Sprintf("邮件已寄出至「%s」（金币 %d · 附件 %d 组 · 邮资 %d 金）", recipient, gold, len(sent.Attachments()), progression.MailPostageGold)), true
+		return privateSystemReply(p, protocol.Noticef("邮件已寄出至「%s」（金币 %d · 附件 %d 组 · 邮资 %d 金）", recipient, gold, len(sent.Attachments()), progression.MailPostageGold)), true
 	}
 	if lower == "/roll" || strings.HasPrefix(lower, "/roll ") {
 		maxVal := 100
@@ -1384,7 +1392,7 @@ func (w *World) handleChatLine(p *playerState, msg protocol.ChatMessage, text, l
 			}
 		}
 		roll := w.nextRoll(maxVal)
-		return w.groupSystemLine(p, fmt.Sprintf("%s rolls %d (1-%d)", p.name, roll, maxVal)), true
+		return w.groupSystemLine(p, protocol.Noticef("%s 掷出 %d 点（1-%d）", p.name, roll, maxVal)), true
 	}
 
 	return w.sayLine(p, progression.MaskChat(text))
@@ -1517,12 +1525,12 @@ func (w *World) enterDungeon(wing uint8) bool {
 		res := p.profile.OnEnterDungeon()
 		w.applyProfileStats(p, true)
 		w.persistProfile(p)
-		notice := "Entered " + enc.Name
+		notice := protocol.Noticef("进入 %s", enc.Name)
 		if r := w.rewards.run; r.active {
-			notice = fmt.Sprintf("秘境钥石 +%d %s：限时 %d 秒", r.level, enc.Name, int(r.limitSec))
+			notice = protocol.Noticef("秘境钥石 +%d %s：限时 %d 秒", r.level, enc.Name, int(r.limitSec))
 		}
 		if len(res.CompletedQuests) > 0 {
-			notice = "Quest complete: " + res.CompletedQuests[0]
+			notice = protocol.Noticef("任务完成：%s", res.CompletedQuests[0])
 		}
 		w.markProfileDirty(p.peerID, notice)
 	}
@@ -1564,7 +1572,7 @@ func (w *World) returnToHub() {
 		p.respawnTicks = 0
 		w.applyProfileStats(p, true)
 		if !p.isBot {
-			w.markProfileDirty(p.peerID, "Returned to Sanctuary Hub")
+			w.markProfileDirty(p.peerID, protocol.Noticef("已返回圣所主城"))
 		}
 	}
 }
@@ -1700,14 +1708,14 @@ func (w *World) initPlayerProfile(p *playerState, preloaded *progression.Profile
 	if w.zone == protocol.ZoneDungeon {
 		res := prof.OnEnterDungeon()
 		if len(res.CompletedQuests) > 0 {
-			notice = "Quest complete: " + res.CompletedQuests[0]
+			notice = protocol.Noticef("任务完成：%s", res.CompletedQuests[0])
 		}
 	}
 	w.applyProfileStats(p, true)
 	w.onSocialLogin(p)
 	// Letters that expired while the character was offline go back to their senders at login.
 	if n := w.expireMail(p); n > 0 && notice == "" {
-		notice = fmt.Sprintf("%d 封邮件已过期：玩家来信已退回寄件人", n)
+		notice = protocol.Noticef("%d 封邮件已过期：玩家来信已退回寄件人", n)
 	}
 	w.markProfileDirty(p.peerID, notice)
 	w.persistProfile(p)
@@ -1732,18 +1740,18 @@ func restoreNotice(changes []progression.ItemRestoreChange) string {
 	var notice string
 	switch {
 	case items > 0 && numbers > 0:
-		notice = fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移，%d 项超出范围的数值已修正", items, numbers)
+		notice = protocol.Noticef("存档中有 %d 件已下架或改名的物品已自动迁移，%d 项超出范围的数值已修正", items, numbers)
 	case items > 0:
-		notice = fmt.Sprintf("存档中有 %d 件已下架或改名的物品已自动迁移", items)
+		notice = protocol.Noticef("存档中有 %d 件已下架或改名的物品已自动迁移", items)
 	case numbers > 0:
-		notice = fmt.Sprintf("存档中有 %d 项超出范围的数值已修正", numbers)
+		notice = protocol.Noticef("存档中有 %d 项超出范围的数值已修正", numbers)
 	}
 	if vaulted > 0 {
-		vault := fmt.Sprintf("携带金币超出上限 %d，超出的 %d 金已存入仓库", progression.MaxGold, vaulted)
+		vault := protocol.Noticef("携带金币超出上限 %d，超出的 %d 金已存入仓库", progression.MaxGold, vaulted)
 		if notice == "" {
 			return vault
 		}
-		return notice + "；" + vault
+		return protocol.JoinNotices(notice, vault)
 	}
 	return notice
 }
@@ -1873,7 +1881,7 @@ func (w *World) refreshSaveHealth() {
 		}
 		failing, _ := w.saves.Failing(p.name)
 		if failing && !p.saveFailed {
-			w.markProfileNotice(p.peerID, "警告：存档写入失败，将自动重试；请联系管理员检查存储服务")
+			w.markProfileNotice(p.peerID, protocol.Noticef("警告：存档写入失败，将自动重试；请联系管理员检查存储服务"))
 		}
 		p.saveFailed = failing
 	}
@@ -1929,7 +1937,7 @@ func (w *World) awardVictoryRewards() {
 		clearSec = 1
 	}
 	// A 5-player Mythic Ascent kill only pays out as the completion of a live keystone run; re-killing the boss after the run finished (Retry) or without a run pays the locked token.
-	mplusDungeon := w.difficulty == data.DiffMythicPlus && !enc.IsRaid
+	mplusDungeon := w.difficulty == data.DiffAscent && !enc.IsRaid
 	keyOut := w.settleKeystoneRun()
 	for _, id := range w.sortedPeerIDs() {
 		p := w.players[id]
@@ -1955,14 +1963,11 @@ func (w *World) awardVictoryRewards() {
 			p.lastClear = &locked
 			w.applyProfileStats(p, res.LeveledUp)
 			w.persistProfile(p)
-			notice := fmt.Sprintf("本周已获得该首领奖励：仅获得 %d 枚以太碎片", progression.LockedBossTokenShards)
+			notice := protocol.Noticef("本周已获得该首领奖励：仅获得 %d 枚以太碎片", progression.LockedBossTokenShards)
 			if mplusDungeon && !keyOut.valid {
-				notice = fmt.Sprintf("没有进行中的钥石挑战：仅获得 %d 枚以太碎片", progression.LockedBossTokenShards)
+				notice = protocol.Noticef("没有进行中的钥石挑战：仅获得 %d 枚以太碎片", progression.LockedBossTokenShards)
 			}
-			if keyNotice != "" {
-				notice = keyNotice + " · " + notice
-			}
-			w.markProfileDirty(p.peerID, notice)
+			w.markProfileDirty(p.peerID, protocol.JoinNotices(keyNotice, notice))
 			continue
 		}
 		res, err := p.profile.OnBossDefeatedWithDifficulty(enc.BossID, enc.LootTable, w.difficulty)
@@ -1985,14 +1990,10 @@ func (w *World) awardVictoryRewards() {
 			timedKey = keyOut.level
 		}
 		isNewBest, _ := p.profile.RecordInstanceClear(enc, w.difficulty, timedKey, clearSec)
-		if !enc.IsRaid && (w.difficulty == data.DiffMythic || w.difficulty == data.DiffMythicPlus) && !p.profile.HasKeystone() {
+		if !enc.IsRaid && (w.difficulty == data.DiffMythic || w.difficulty == data.DiffAscent) && !p.profile.HasKeystone() {
 			p.profile.GrantKeystone(progression.MinKeystoneLevel, w.rollKeystoneWing())
-			got := fmt.Sprintf("获得秘境钥石 +%d %s", progression.MinKeystoneLevel, w.bundle.EncounterByIndex(p.profile.Instance.KeystoneWing).Name)
-			if keyNotice != "" {
-				keyNotice += " · " + got
-			} else {
-				keyNotice = got
-			}
+			got := protocol.Noticef("获得秘境钥石 +%d %s", progression.MinKeystoneLevel, w.bundle.EncounterByIndex(p.profile.Instance.KeystoneWing).Name)
+			keyNotice = protocol.JoinNotices(keyNotice, got)
 		}
 		_, _ = p.profile.GrantDungeonCurrencies(w.difficulty, enc.IsRaid)
 		w.onRealmBossClear(p, w.encounterIdx)
@@ -2049,6 +2050,10 @@ func (w *World) awardVictoryRewards() {
 		w.persistProfile(p)
 
 		var parts []string
+		lootParts := []string{keyNotice}
+		if len(res.CompletedQuests) > 0 {
+			lootParts = append(lootParts, protocol.Noticef("任务完成：%s", res.CompletedQuests[0]))
+		}
 		for _, d := range res.Drops {
 			name := d.Item
 			if def, ok := w.bundle.Items.Item(d.Item); ok {
@@ -2059,22 +2064,18 @@ func (w *World) awardVictoryRewards() {
 			} else {
 				parts = append(parts, name)
 			}
+			lootParts = append(lootParts, protocol.Noticef("战利品：%s ×%d", d.Item, max(1, d.Count)))
 		}
-		notice := "Loot: " + strings.Join(parts, ", ")
-		if len(res.CompletedQuests) > 0 {
-			notice = "Quest done + " + notice
-		}
-		if keyNotice != "" {
-			notice = keyNotice + " · " + notice
-		}
-		w.markProfileDirty(p.peerID, notice)
+		// The floating combat label stays the short item-name list; the profile notice is coded so the client renders it in the active locale.
+		label := "Loot: " + strings.Join(parts, ", ")
+		w.markProfileDirty(p.peerID, protocol.JoinNotices(lootParts...))
 		w.emitEvent(protocol.CombatEvent{
 			Kind:       protocol.EventLootDrop,
 			SourcePeer: uint32(p.peerID),
 			ToX:        w.boss.x,
 			ToZ:        w.boss.z,
 			Value:      int32(res.XPGained),
-			Label:      notice,
+			Label:      label,
 		})
 	}
 }
@@ -2141,7 +2142,7 @@ func (w *World) reportLostGrants() {
 		for _, l := range lost {
 			w.ensureOpsHub().RecordAntiCheatAlert(fmt.Sprintf("[邮件系统] %s 邮箱队列已满，奖励无法投递：%s", p.name, l))
 		}
-		w.markProfileDirty(p.peerID, fmt.Sprintf("警告：行囊、仓库与邮箱均已满，%d 份奖励无法投递（%s）；请立即清理邮箱", len(lost), lost[0]))
+		w.markProfileDirty(p.peerID, protocol.Noticef("警告：行囊、仓库与邮箱均已满，%d 份奖励无法投递（%s）；请立即清理邮箱", len(lost), lost[0]))
 	}
 }
 
@@ -2158,7 +2159,12 @@ func (w *World) reportCapNotices() {
 		}
 		msg := strings.Join(notices, "；")
 		if pending := w.dirtyProfiles[p.peerID]; pending != "" {
-			msg = pending + "；" + msg
+			if protocol.IsCodedNotice(pending) {
+				// The cap text comes from pkg/progression as plain Chinese; it travels as an uncoded part after the coded reward notice.
+				msg = protocol.JoinNotices(pending, msg)
+			} else {
+				msg = pending + "；" + msg
+			}
 		}
 		w.markProfileDirty(p.peerID, msg)
 	}

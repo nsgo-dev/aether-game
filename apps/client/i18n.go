@@ -703,8 +703,11 @@ func zhNoticePattern(raw string) (string, bool) {
 	return "", false
 }
 
-// noticeText is a server notice in the UI language. The server still sends free text, mostly Chinese plus some English: zh-CN translates the English ones (zhNotice); en shows English notices as sent, and Chinese ones as sent because there is no code to translate them from.
+// noticeText is a server notice in the UI language. Coded notices (protocol.Noticef, protocol.ReasonNotice) render from the srvnotice and reason locale tables of the active language. Free text comes only from older servers: zh-CN translates their English notices (zhNotice), en shows them as sent.
 func noticeText(raw string) string {
+	if s, ok := renderCodedNotice(raw); ok {
+		return s
+	}
 	if currentLocale() == localeEn && !hasHan(raw) {
 		return raw
 	}
@@ -714,6 +717,9 @@ func noticeText(raw string) string {
 func zhNotice(raw string) string {
 	if raw == "" {
 		return ""
+	}
+	if s, ok := renderCodedNotice(raw); ok {
+		return s
 	}
 	if s, ok := lookupLocale("notice", raw); ok {
 		return s
@@ -854,6 +860,9 @@ func zhChatText(text string, system bool) string {
 	if !system {
 		return text
 	}
+	if s, ok := renderCodedNotice(text); ok {
+		return s
+	}
 	if idx := strings.Index(text, " rolls "); idx > 0 {
 		who := text[:idx]
 		rest := text[idx+len(" rolls "):]
@@ -890,7 +899,7 @@ func zhDifficultyByID(d uint8) string {
 	case 2:
 		return "史诗"
 	case 3:
-		return "史诗 M+"
+		return "史诗秘境"
 	default:
 		return "普通"
 	}

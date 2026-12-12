@@ -469,7 +469,7 @@ func TestBoundTradeAndEquipRestrictions(t *testing.T) {
 	if id, _ := p.profile.Equip.Equipped("armor"); id == "knight-cuirass" {
 		t.Fatal("equipping another role's armor must be refused")
 	}
-	if notice := w.dirtyProfiles[p.peerID]; notice != "你的职业定位无法装备该物品" {
+	if notice := rendered(w.dirtyProfiles[p.peerID]); notice != "你的职业定位无法装备该物品" {
 		t.Fatalf("role refusal notice = %q", notice)
 	}
 }

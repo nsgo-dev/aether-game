@@ -2,7 +2,6 @@ package sim
 
 import (
 	"errors"
-	"fmt"
 	"math"
 	"slices"
 
@@ -31,7 +30,7 @@ func (w *World) consumableAllowed(p *playerState, itemID string) bool {
 	def, ok := rules.Item(itemID)
 	if !ok {
 		if p.isDead() {
-			w.markProfileDirty(p.peerID, "阵亡状态下无法使用物品")
+			w.markProfileDirty(p.peerID, protocol.Noticef("阵亡状态下无法使用物品"))
 			return false
 		}
 		return true
@@ -39,20 +38,20 @@ func (w *World) consumableAllowed(p *playerState, itemID string) bool {
 	cat, _ := rules.Category(def.Category)
 	switch {
 	case p.isDead() && !def.Revive:
-		w.markProfileDirty(p.peerID, "阵亡状态下无法使用物品")
+		w.markProfileDirty(p.peerID, protocol.Noticef("阵亡状态下无法使用物品"))
 		return false
 	case !p.isDead() && def.Revive:
-		w.markProfileDirty(p.peerID, "只能在阵亡时使用")
+		w.markProfileDirty(p.peerID, protocol.Noticef("只能在阵亡时使用"))
 		return false
 	case cat.BlockedInCombat && p.combatTicks > 0:
-		w.markProfileDirty(p.peerID, "战斗中无法进食")
+		w.markProfileDirty(p.peerID, protocol.Noticef("战斗中无法进食"))
 		return false
 	}
 	if left := w.consumableCooldownTicks(p, cat.ID); left > 0 {
 		if cat.ID == potionCategory {
 			w.emitCastFail(p, protocol.CastFailPotionCooldown)
 		}
-		w.markProfileDirty(p.peerID, fmt.Sprintf("同类物品冷却中 (%.1fs)", float64(left)/float64(max(1, w.tickRate))))
+		w.markProfileDirty(p.peerID, protocol.Noticef("同类物品冷却中 (%.1fs)", float64(left)/float64(max(1, w.tickRate))))
 		return false
 	}
 	return true
@@ -108,7 +107,7 @@ func (w *World) useReviveItem(p *playerState, slot int) {
 	w.placeRespawned(p, p.x, p.z)
 	w.grantRespawnProtection(p)
 	w.persistProfile(p)
-	w.markProfileDirty(p.peerID, "复燃余烬：已原地复活")
+	w.markProfileDirty(p.peerID, protocol.Noticef("复燃余烬：已原地复活"))
 	w.emitEvent(protocol.CombatEvent{
 		Kind:       protocol.EventHeal,
 		SourcePeer: uint32(p.peerID),
@@ -128,15 +127,15 @@ func (w *World) respecTalents(p *playerState) {
 	cost, refunded, err := p.profile.RespecTalents()
 	if err != nil {
 		if p.profile.TalentPointsSpent() == 0 {
-			w.markProfileDirty(p.peerID, "没有已分配的天赋点")
+			w.markProfileDirty(p.peerID, protocol.Noticef("没有已分配的天赋点"))
 		} else {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("重置天赋需要 %d 金币", cost))
+			w.markProfileDirty(p.peerID, protocol.Noticef("重置天赋需要 %d 金币", cost))
 		}
 		return
 	}
 	w.applyProfileStats(p, false)
 	w.persistProfile(p)
-	w.markProfileDirty(p.peerID, fmt.Sprintf("已重置天赋：返还 %d 点，花费 %d 金币", refunded, cost))
+	w.markProfileDirty(p.peerID, protocol.Noticef("已重置天赋：返还 %d 点，花费 %d 金币", refunded, cost))
 }
 
 // repairNPCInRange returns the repair NPC (data/stats.yaml durability.repairNPCs) p stands within repairRange of, and the nearest repair NPC otherwise (nil outside the hub).
@@ -166,9 +165,9 @@ func (w *World) repairGear(p *playerState, slot int) {
 	npc, ok := w.repairNPCInRange(p)
 	if !ok {
 		if npc == nil {
-			w.markProfileDirty(p.peerID, "附近没有可以修理装备的工匠")
+			w.markProfileDirty(p.peerID, protocol.Noticef("附近没有可以修理装备的工匠"))
 		} else {
-			w.markProfileDirty(p.peerID, fmt.Sprintf("距离%s太远（需在 %.0f 米内）", npc.def.Name, data.CoreLoop().Durability.RepairRange))
+			w.markProfileDirty(p.peerID, protocol.Noticef("距离%s太远（需在 %.0f 米内）", npc.def.Name, data.CoreLoop().Durability.RepairRange))
 		}
 		return
 	}
@@ -187,27 +186,27 @@ func (w *World) repairGear(p *playerState, slot int) {
 	}
 	w.applyProfileStats(p, false)
 	w.persistProfile(p)
-	w.markProfileDirty(p.peerID, fmt.Sprintf("装备修理完成，花费 %d 金币", cost))
+	w.markProfileDirty(p.peerID, protocol.Noticef("装备修理完成，花费 %d 金币", cost))
 }
 
 // repairErrorNotice is the player-facing text of a failed repair.
 func repairErrorNotice(err error) string {
 	switch err {
 	case progression.ErrNothingToRepair:
-		return "装备无需修理"
+		return protocol.Noticef("装备无需修理")
 	case progression.ErrRepairGold:
-		return "金币不足，无法修理"
+		return protocol.Noticef("金币不足，无法修理")
 	}
-	return "无法修理该部位"
+	return protocol.Noticef("无法修理该部位")
 }
 
 // equipRestrictionNotice is the player-facing text of an equip refused by the item's level or role requirement, "" for other failures.
 func equipRestrictionNotice(err error) string {
 	switch {
 	case errors.Is(err, progression.ErrEquipLevel):
-		return "等级不足，无法装备该物品"
+		return protocol.Noticef("等级不足，无法装备该物品")
 	case errors.Is(err, progression.ErrEquipRole):
-		return "你的职业定位无法装备该物品"
+		return protocol.Noticef("你的职业定位无法装备该物品")
 	}
 	return ""
 }
@@ -225,7 +224,7 @@ func (w *World) grantEndgamePiece(p *playerState, enc data.EncounterDef, keyOut 
 		id, err = p.profile.GrantRaidEndgamePiece(enc, w.difficulty)
 	} else {
 		var key uint8
-		if w.difficulty == data.DiffMythicPlus && keyOut.valid {
+		if w.difficulty == data.DiffAscent && keyOut.valid {
 			key = keyOut.level
 		}
 		id, err = p.profile.GrantDungeonEndgamePiece(w.difficulty, key)

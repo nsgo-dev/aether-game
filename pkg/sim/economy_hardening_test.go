@@ -292,7 +292,7 @@ func TestMailChatRejectsOversizedGoldAndCOD(t *testing.T) {
 	} {
 		stepSecond(w)
 		out, ok := w.HandleChat(1, protocol.ChatMessage{Text: line})
-		if !ok || !isPrivateTo(out, "星澜") || !strings.Contains(out.Text, "无效") {
+		if !ok || !isPrivateTo(out, "星澜") || !strings.Contains(rendered(out.Text), "无效") {
 			t.Fatalf("%q = %+v ok=%v, want a private invalid-amount reply", line, out, ok)
 		}
 		if sender.profile.Gold != 500 || sender.profile.Bag.Count("health-potion") != potions {

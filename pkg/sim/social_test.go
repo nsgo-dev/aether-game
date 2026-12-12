@@ -1017,7 +1017,7 @@ func TestBlockStopsWhispersInvitesTradesDuelsAndMail(t *testing.T) {
 	if bennett.trade != nil && bennett.trade.active || amber.trade != nil && amber.trade.active {
 		t.Fatal("a trade must not open between blocked players")
 	}
-	if out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/trade Aster"}); !strings.Contains(out.Text, "屏蔽") {
+	if out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/trade Aster"}); !hasReason(out.Text, protocol.ReasonDomainTrade, protocol.TradeFailBlocked) {
 		t.Fatalf("/trade = %+v, want the block refusal", out)
 	}
 	stepSecond(w)
@@ -1244,7 +1244,7 @@ func TestReadyCheckAndRollThroughChat(t *testing.T) {
 	}
 	w.HandleChat(2, protocol.ChatMessage{Text: "/accept"})
 	stepSecond(w)
-	if out, _ := w.HandleChat(1, protocol.ChatMessage{Text: "/readycheck"}); !strings.Contains(out.Text, "等待 1 名") {
+	if out, _ := w.HandleChat(1, protocol.ChatMessage{Text: "/readycheck"}); !strings.Contains(rendered(out.Text), "等待 1 名") {
 		t.Fatalf("/readycheck = %+v", out)
 	}
 	if out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/ready"}); !isPrivateTo(out, "Bram") {
@@ -1254,7 +1254,7 @@ func TestReadyCheckAndRollThroughChat(t *testing.T) {
 		t.Fatal("the last answer must end the check")
 	}
 	out, _ := w.HandleChat(2, protocol.ChatMessage{Text: "/roll 50"})
-	if out.Channel != protocol.ChatChannelParty || !strings.Contains(out.Text, "rolls") || !strings.Contains(out.Text, "(1-50)") {
+	if out.Channel != protocol.ChatChannelParty || !strings.Contains(rendered(out.Text), "掷出") || !strings.Contains(rendered(out.Text), "（1-50）") {
 		t.Fatalf("/roll = %+v", out)
 	}
 	_ = amber
@@ -1556,7 +1556,7 @@ func TestLeaderboardsOrderTiesPagesAndPersist(t *testing.T) {
 		snap := progression.ProfileSnapshot{Name: name, Level: level}
 		snap.Realm.ArenaRating = rating
 		if mythicSec > 0 {
-			snap.DungeonBestSec = map[string]float32{fmt.Sprintf("spire:%d", data.DiffMythicPlus): mythicSec}
+			snap.DungeonBestSec = map[string]float32{fmt.Sprintf("spire:%d", data.DiffAscent): mythicSec}
 		}
 		if err := store.Save(snap); err != nil {
 			t.Fatal(err)

@@ -95,7 +95,7 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 			wing = data.RaidWingStart + (q.wing % data.RaidBossCount)
 		}
 		if block := w.runEntryBlock(p, wing, diff); block != "" {
-			w.markProfileDirty(p.peerID, block+"，已退出匹配队列")
+			w.markProfileDirty(p.peerID, protocol.JoinNotices(block, protocol.Noticef("已退出匹配队列")))
 			return
 		}
 		w.difficulty = diff
@@ -127,7 +127,7 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 
 	diff = diff % data.DifficultyCount
 	isRandom := (!isRaid && target == protocol.QueueWingRandom) || (isRaid && target == protocol.QueueRaidRandom)
-	if !isRaid && diff == data.DiffMythicPlus {
+	if !isRaid && diff == data.DiffAscent {
 		// Mythic Ascent runs the queuer's own keystone: refuse up front instead of failing at the ready check.
 		checkWing := target
 		if _, kw, ok := p.profile.Keystone(); ok && isRandom {
@@ -256,7 +256,7 @@ func (w *World) handleQueueAction(p *playerState, arg uint8) {
 
 // dropFinderCompanions removes AI companion fill from a raid or Mythic Ascent finder group: companions sit those out (World.companionsDisabled), so the finder groups only real players there instead of promising teammates who would never arrive.
 func dropFinderCompanions(isRaid bool, diff uint8, matched []progression.PartyMemberRecord) []progression.PartyMemberRecord {
-	if !isRaid && diff != data.DiffMythicPlus {
+	if !isRaid && diff != data.DiffAscent {
 		return matched
 	}
 	return slices.DeleteFunc(matched, func(m progression.PartyMemberRecord) bool {
@@ -298,7 +298,7 @@ func difficultyName(diff uint8) string {
 		return "Heroic"
 	case data.DiffMythic:
 		return "Mythic"
-	case data.DiffMythicPlus:
+	case data.DiffAscent:
 		return "Mythic Ascent"
 	default:
 		return "Normal"
@@ -375,7 +375,7 @@ func (w *World) promoteQueueToReady(p *playerState) {
 	if q.random {
 		if q.isRaid {
 			q.wing = p.profile.RollRandomRaidBoss(q.diff, entropy)
-		} else if _, kw, ok := p.profile.Keystone(); ok && q.diff == data.DiffMythicPlus {
+		} else if _, kw, ok := p.profile.Keystone(); ok && q.diff == data.DiffAscent {
 			// A random Mythic Ascent match runs the queuer's own keystone, so it lands in the keystone's dungeon.
 			q.wing = kw
 		} else {
@@ -545,7 +545,7 @@ func (s *SocialHub) RoleQueueJoin(name string, class uint8, level uint16, roles,
 		return fmt.Errorf("请至少选择一个职责（坦克 / 治疗 / 输出）")
 	case wing >= data.FivePlayerWingCount && wing != protocol.QueueWingRandom:
 		return fmt.Errorf("无效的副本")
-	case diff >= data.DifficultyCount || diff == data.DiffMythicPlus:
+	case diff >= data.DifficultyCount || diff == data.DiffAscent:
 		return fmt.Errorf("秘境挑战需使用自己的钥石组队，不能通过真人匹配排队")
 	}
 	s.mu.Lock()
