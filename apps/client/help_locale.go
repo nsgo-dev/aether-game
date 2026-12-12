@@ -21,14 +21,14 @@ func init() {
 
 		"help.combat.1": "%s 是普攻：连按三次打出三段连击，第三段为强力终结技。",
 		"help.combat.2": "%s 与 %s 是核心战技和奥义爆发；奥义需要元素能量攒满 100 点，命中敌人会充能。",
-		"help.combat.3": "不同元素先后命中同一目标会触发反应：火冰「融化」、火雷「超载」、冰雷「超导」、风元素「扩散」。",
+		"help.combat.3": "不同元素先后命中同一目标会触发反应：火 + 冰「蒸爆」、火 + 雷「闪燃」、冰 + 雷「脆雷」、风 + 任意元素「风散」。",
 		"help.combat.4": "首领读条时用 %s 打断；地面出现红色预警圈时按 %s 闪避，闪避期间无敌但消耗体力。",
 		"help.combat.5": "%s 切换目标，%s 设为焦点目标；生命与法力药水分别是 %s 和 %s。",
 		"help.combat.6": "倒地后可等待队友复活，或点击「释放灵魂」在最近的已解锁传送锚点复活。",
 
 		"help.dungeons.1": "晨曦港的三座传送门通往以太尖塔、寒霜圣殿与星陨圣殿，走近按 %s 打开秘境面板。",
 		"help.dungeons.2": "用 %s 打开队伍查找器，选择职责（坦克 / 治疗 / 输出）自动匹配五人地下城或十人团队副本。",
-		"help.dungeons.3": "难度分普通、英雄与史诗；史诗钥石（M+）每周轮换词缀，限时通关可升级钥石。",
+		"help.dungeons.3": "难度分普通、英雄与史诗；史诗秘境用秘境钥石开启，词缀每周轮换，限时通关可升级钥石。",
 		"help.dungeons.4": "团队副本每位首领每周只能获得一次战利品，进度锁在每周重置时间刷新，副本进度页显示倒计时。",
 		"help.dungeons.5": "首领掉落的装备由队伍掷骰分配：职业可用时选「需求」，否则「贪婪」或「放弃」。",
 		"help.dungeons.6": "全队阵亡后按 %s 重新挑战当前首领。",
@@ -70,14 +70,14 @@ func init() {
 
 		"help.combat.1": "%s is your basic attack: press it three times for a three-hit combo whose third hit is a heavy finisher.",
 		"help.combat.2": "%s and %s are your core skill and your burst; the burst needs 100 elemental energy, which your hits build up.",
-		"help.combat.3": "Two different elements on one target trigger a reaction: fire + ice Melt, fire + lightning Overload, ice + lightning Superconduct, wind Swirl.",
+		"help.combat.3": "Two different elements on one target trigger a reaction: Ember + Frost Steamburst, Ember + Storm Flashfire, Frost + Storm Brittlecharge, Gale + any element Galespread.",
 		"help.combat.4": "Interrupt a boss cast with %s; when a red warning circle appears, dodge with %s, which makes you invulnerable for a moment and costs stamina.",
 		"help.combat.5": "%s cycles targets and %s sets a focus target; health and mana potions are %s and %s.",
 		"help.combat.6": "When you fall, wait for a party member to revive you or press Release Spirit to return at the nearest unlocked waypoint.",
 
 		"help.dungeons.1": "The three portals in Sanctuary Town lead to the Aether Spire, the Frostspire Sanctum and the Astral Citadel; walk up and press %s to open the dungeon panel.",
 		"help.dungeons.2": "Press %s for the Group Finder: pick your roles (tank, healer, damage) to be matched into a five-player dungeon or a ten-player raid.",
-		"help.dungeons.3": "Difficulties are Normal, Heroic and Mythic; Mythic+ keystones rotate their affixes every week, and a timed clear upgrades the key.",
+		"help.dungeons.3": "Difficulties are Normal, Heroic and Mythic; Mythic Ascent dungeons open with a keystone, their affixes rotate every week, and a timed clear upgrades the key.",
 		"help.dungeons.4": "Each raid boss gives loot once per week; lockouts refresh at the weekly reset, counted down on the Instance Progress tab.",
 		"help.dungeons.5": "Boss gear is shared out by party rolls: choose Need when your class can use it, otherwise Greed or Pass.",
 		"help.dungeons.6": "After a wipe, press %s to retry the boss.",
