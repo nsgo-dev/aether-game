@@ -429,6 +429,18 @@ type Bundle struct {
 	itemBindings   map[string]string
 }
 
+var (
+	sharedOnce   sync.Once
+	sharedBundle *Bundle
+	sharedErr    error
+)
+
+// Shared returns one Bundle parsed by Load on first use and shared by every caller after that. Parsing every table costs about 30 ms and 9 MB per call, and gameserver.Host builds each room's match on its packet-routing goroutine, so a burst of dungeon instances re-parsing the data stalled every player on the server (https://github.com/nsgo-dev/nsgo-game/issues/3937). The Bundle and everything reachable from it must be treated as read-only; callers that need to change it must use Load.
+func Shared() (*Bundle, error) {
+	sharedOnce.Do(func() { sharedBundle, sharedErr = Load() })
+	return sharedBundle, sharedErr
+}
+
 // Load parses and cross-validates all embedded YAML game data files.
 func Load() (*Bundle, error) {
 	statsRaw, err := embeddedFS.ReadFile("stats.yaml")

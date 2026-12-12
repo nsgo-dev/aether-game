@@ -321,7 +321,8 @@ func NewWorld(roomID uint64, tickRate int) (*World, error) {
 	if tickRate <= 0 {
 		tickRate = DefaultTickRate
 	}
-	bundle, err := data.Load()
+	// Shared, not Load: every room reads the same immutable tables, and this runs on the server's routing goroutine for each new room.
+	bundle, err := data.Shared()
 	if err != nil {
 		return nil, err
 	}
