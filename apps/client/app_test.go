@@ -2355,8 +2355,15 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 	}, "setting Frostspire Heroic target and ready check")
 
 	app.Press("id:party-launch-btn")
+	var last string
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("last launch state: %s", last)
+		}
+	})
 	waitFor(func() bool {
 		vm := state.hud.Get()
+		last = fmt.Sprintf("zone %d encounter %d difficulty %d members %d notice %q", vm.zone, vm.encounterIdx, vm.difficulty, len(vm.partyMembers), state.profileSig.Get().LastNotice)
 		return vm.zone == protocol.ZoneDungeon && vm.encounterIdx == 1 && vm.difficulty == 1 && len(vm.partyMembers) == 4
 	}, "launching 4-member custom party into Frostspire Heroic dungeon")
 }
