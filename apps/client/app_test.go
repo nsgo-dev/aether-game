@@ -718,6 +718,11 @@ func TestWorldMapZoomPinAndSkillBookModal(t *testing.T) {
 	if len(continentMapSource().Data) < 8000 {
 		t.Fatalf("expected rich baked 512x512 topographic continent PNG, got %d bytes", len(continentMapSource().Data))
 	}
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		if app.Find("id:worldmap-travel-"+spot.ID) == nil {
+			t.Fatalf("missing map destination %s", spot.ID)
+		}
+	}
 	// Test zooming & pin placement.
 	app.Press("id:worldmap-zoom-in")
 	app.Advance(time.Second / 30)
@@ -736,6 +741,52 @@ func TestWorldMapZoomPinAndSkillBookModal(t *testing.T) {
 	app.Advance(time.Second / 30)
 	if app.Find("id:skill-modal") == nil || app.Find("id:skill-card-5") == nil || app.Find("id:skill-btn-6") == nil {
 		t.Fatalf("expected 6-slot skill book modal and 6-slot action bar to mount cleanly")
+	}
+}
+
+func TestDistrictMapTravel(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: "district-travel", name: "旅行者", startInHub: true, ephemeralSave: true})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+	wait := func(desc string, ready func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if ready() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+	wait("initial snapshot", func() bool { return state.hasSnap && state.session != nil })
+	for i := world.FirstDistrict; i < len(world.FastTravelSpots); i++ {
+		spot := world.FastTravelSpots[i]
+		app.KeyDown("m")
+		app.Advance(time.Second / 30)
+		app.KeyUp("m")
+		wait("world map", func() bool { return app.Exists("id:worldmap-travel-" + spot.ID) })
+		if i%2 == 0 {
+			app.Press("id:worldmap-travel-" + spot.ID)
+		} else {
+			sx, sy := state.worldToMapScreen(spot.X, spot.Z, worldMapViewportW, worldMapViewportH)
+			state.handleWorldMapClick(sx, sy)
+		}
+		wait(spot.Name, func() bool {
+			if state.worldMapOpen.Get() {
+				return false
+			}
+			for _, pl := range state.lastSnap.Players {
+				if pl.PeerID == state.session.PeerID() && math.Hypot(float64(pl.X-spot.X), float64(pl.Z-spot.Z)) < .1 {
+					return true
+				}
+			}
+			return false
+		})
 	}
 }
 

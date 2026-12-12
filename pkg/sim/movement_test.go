@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
@@ -131,4 +132,67 @@ func TestMovementAllModesWalkJumpSwimFlyMountTeleport(t *testing.T) {
 	if math.Hypot(float64(p.x), float64(p.z-4.5)) > 0.5 || p.recallCDTicks <= 0 {
 		t.Fatalf("expected Sanctuary Recall to (0,4.5) with CD: pos=(%.1f,%.1f) cd=%d", p.x, p.z, p.recallCDTicks)
 	}
+}
+
+func TestScenicDistrictTravel(t *testing.T) {
+	w, err := NewWorld(909, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(97)
+	if err := w.AddPlayer(peer, "Traveller", 0); err != nil {
+		t.Fatal(err)
+	}
+	for i, spot := range world.FastTravelSpots {
+		if i < world.FirstDistrict {
+			continue
+		}
+		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActFastTravelBase + uint8(i)})
+		w.Step()
+		p := w.players[peer]
+		if p.x != spot.X || p.z != spot.Z || p.swimming || math.Abs(float64(p.y-world.GroundHeight(w.terrain, p.x, p.z))) > .01 {
+			t.Fatalf("%s landed at (%f,%f,%f), swim=%v", spot.ID, p.x, p.y, p.z, p.swimming)
+		}
+	}
+}
+
+func TestDistrictWallsAndFlight(t *testing.T) {
+	w, err := NewWorld(910, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(75)
+	if err := w.AddPlayer(peer, "Walker", 0); err != nil {
+		t.Fatal(err)
+	}
+	p := w.players[peer]
+	for i, spot := range world.FastTravelSpots {
+		if spot.ID != "fjord" {
+			continue
+		}
+		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActFastTravelBase + uint8(i)})
+		for range 130 {
+			w.ApplyInput(peer, protocol.Input{MoveZ: -1})
+			w.Step()
+		}
+		if dz := p.z - spot.Z; dz < -22.1 || dz > -21.5 {
+			t.Fatalf("expected to stop at the hall wall, z offset %.3f", dz)
+		}
+		w.ApplyCommand(peer, protocol.Command{Kind: protocol.CmdMovementAction, Arg: protocol.MoveActToggleFly})
+		for range 46 {
+			w.ApplyInput(peer, protocol.Input{Flags: protocol.InputFlagJump})
+			w.Step()
+		}
+		for range 16 {
+			w.ApplyInput(peer, protocol.Input{MoveZ: -1})
+			w.Step()
+		}
+		if p.z >= spot.Z-24 || !p.flying {
+			t.Fatalf("failed to fly over the hall at z=%.2f, y=%.2f", p.z, p.y)
+		}
+		return
+	}
+	t.Fatal("missing fjord")
 }

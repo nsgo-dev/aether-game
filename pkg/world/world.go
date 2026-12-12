@@ -355,6 +355,59 @@ func evalOverworldHeight(x, z float32) float32 {
 	if h < -2.6 {
 		h = -2.6
 	}
+	return districtTerrain(x, z, h)
+}
+
+// DistrictAt returns the travel index for the local place name, or -1 outside a district.
+func DistrictAt(x, z float32) int {
+	for i := FirstDistrict; i < len(FastTravelSpots); i++ {
+		s := FastTravelSpots[i]
+		if x >= s.X-29 && x <= s.X+29 && z >= s.Z-38 && z <= s.Z+11 {
+			return i
+		}
+	}
+	return -1
+}
+
+// Shape the same five-metre grid for physics, the atlas and building foundations. Blend each terrace back into its surrounding biome.
+func districtTerrain(x, z, h float32) float32 {
+	for i := FirstDistrict; i < len(FastTravelSpots); i++ {
+		s := FastTravelSpots[i]
+		dx, dz := x-s.X, z-s.Z
+		if dx < -45 || dx > 45 || dz < -55 || dz > 30 {
+			continue
+		}
+		edge := max(-dx-25, dx-25, -dz-35, dz-10)
+		pad := float32(0)
+		switch s.ID {
+		case "canal":
+			// A north-facing inlet cut into the south shore. Both banks meet at the arrival quay.
+			pad = .34
+			if dz <= -30 {
+				continue
+			}
+			if dx == 0 {
+				pad -= 2.74 * smoothstep(0, -10, dz)
+			}
+			edge = max(edge, -2*(dz+20))
+		case "shrine":
+			pad = 16 + 3*smoothstep(-5, -15, dz)
+		case "fjord":
+			pad = 14
+		case "sun":
+			pad = 6
+		case "azure":
+			pad = 3.2 + 2.5*smoothstep(-5, -15, dx)
+		default:
+			continue
+		}
+		h += (pad - h) * (1 - smoothstep(0, 20, edge))
+	}
+	r := float32(math.Hypot(float64(x-azureBay.X), float64(z-azureBay.Z)))
+	if r < azureBay.Radius+4 {
+		coast := smoothstep(azureBay.Radius-9, azureBay.Radius+4, r)
+		h = -2.5 + (h+2.5)*coast
+	}
 	return h
 }
 

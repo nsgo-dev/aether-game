@@ -140,6 +140,9 @@ func (w *World) handleMovementAction(p *playerState, arg uint8) {
 			}
 		}
 		groundY := world.GroundHeight(w.terrain, p.x, p.z)
+		if roof, ok := world.DistrictRoof(w.terrain, p.x, p.z); ok {
+			groundY = max(groundY, roof)
+		}
 		minTakeoffY := groundY + 2.6
 		if waterY, _, inWater := world.WaterSurfaceAt(w.terrain, p.x, p.z); inWater && waterY+2.8 > minTakeoffY {
 			minTakeoffY = waterY + 2.8

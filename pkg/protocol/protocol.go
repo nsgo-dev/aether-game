@@ -356,7 +356,7 @@ const (
 const (
 	MoveActToggleFly      uint8 = 0  // toggle 3D free flight (wings on foot, or flying mount)
 	MoveActRecall         uint8 = 1  // Sanctuary Recall teleport back to Dawnport Fountain
-	MoveActFastTravelBase uint8 = 10 // 10..13 -> fast-travel to continent scenic hub 0..3
+	MoveActFastTravelBase uint8 = 10 // add the destination index from world.FastTravelSpots
 )
 
 // Authoritative locomotion modes replicated in PlayerSnapshot.MoveMode.
