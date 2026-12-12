@@ -801,7 +801,7 @@ layers:
           cullRadius: 8.5
       - id: plaza_lantern_0
         x: 14.2
-        mesh: cylinder
+        model: assets/models/field/lantern.glb
         castShadow: "off"
         visibilityRange:
           end: 90
@@ -809,8 +809,6 @@ layers:
         properties:
           cullOffsetY: 1.6
           cullRadius: 2.5
-          mat: treeTrunk
-          prim: lantern
         children:
           - id: plaza_lantern_orb_0
             x: 0.48
@@ -818,7 +816,7 @@ layers:
             scaleX: 0.16
             scaleY: 0.22
             scaleZ: 0.16
-            mesh: sphere
+            model: assets/models/field/glass.glb
             castShadow: "off"
             visibilityRange:
               end: 90
@@ -827,13 +825,12 @@ layers:
               blend: additive
               cullRadius: 1.0
               mat: bossGold
-              prim: sphere
       - id: plaza_lantern_1
         x: 7.1
         "y": 0.022
         posZ: 12.298
         rotY: -1.047
-        mesh: cylinder
+        model: assets/models/field/lantern.glb
         castShadow: "off"
         visibilityRange:
           end: 90
@@ -841,8 +838,6 @@ layers:
         properties:
           cullOffsetY: 1.6
           cullRadius: 2.5
-          mat: treeTrunk
-          prim: lantern
         children:
           - id: plaza_lantern_orb_1
             x: 0.48
@@ -850,7 +845,7 @@ layers:
             scaleX: 0.16
             scaleY: 0.22
             scaleZ: 0.16
-            mesh: sphere
+            model: assets/models/field/glass.glb
             castShadow: "off"
             visibilityRange:
               end: 90
@@ -859,13 +854,12 @@ layers:
               blend: additive
               cullRadius: 1.0
               mat: bossGold
-              prim: sphere
       - id: plaza_lantern_2
         x: -7.1
         "y": -0.07
         posZ: 12.298
         rotY: -2.094
-        mesh: cylinder
+        model: assets/models/field/lantern.glb
         castShadow: "off"
         visibilityRange:
           end: 90
@@ -873,8 +867,6 @@ layers:
         properties:
           cullOffsetY: 1.6
           cullRadius: 2.5
-          mat: treeTrunk
-          prim: lantern
         children:
           - id: plaza_lantern_orb_2
             x: 0.48
@@ -882,7 +874,7 @@ layers:
             scaleX: 0.16
             scaleY: 0.22
             scaleZ: 0.16
-            mesh: sphere
+            model: assets/models/field/glass.glb
             castShadow: "off"
             visibilityRange:
               end: 90
@@ -891,11 +883,10 @@ layers:
               blend: additive
               cullRadius: 1.0
               mat: bossGold
-              prim: sphere
       - id: plaza_lantern_3
         x: -14.2
         rotY: -3.142
-        mesh: cylinder
+        model: assets/models/field/lantern.glb
         castShadow: "off"
         visibilityRange:
           end: 90
@@ -903,8 +894,6 @@ layers:
         properties:
           cullOffsetY: 1.6
           cullRadius: 2.5
-          mat: treeTrunk
-          prim: lantern
         children:
           - id: plaza_lantern_orb_3
             x: 0.48
@@ -912,7 +901,7 @@ layers:
             scaleX: 0.16
             scaleY: 0.22
             scaleZ: 0.16
-            mesh: sphere
+            model: assets/models/field/glass.glb
             castShadow: "off"
             visibilityRange:
               end: 90
@@ -921,13 +910,12 @@ layers:
               blend: additive
               cullRadius: 1.0
               mat: bossGold
-              prim: sphere
       - id: plaza_lantern_4
         x: -7.1
         "y": -0.005
         posZ: -12.298
         rotY: 2.094
-        mesh: cylinder
+        model: assets/models/field/lantern.glb
         castShadow: "off"
         visibilityRange:
           end: 90
@@ -935,8 +923,6 @@ layers:
         properties:
           cullOffsetY: 1.6
           cullRadius: 2.5
-          mat: treeTrunk
-          prim: lantern
         children:
           - id: plaza_lantern_orb_4
             x: 0.48
@@ -944,7 +930,7 @@ layers:
             scaleX: 0.16
             scaleY: 0.22
             scaleZ: 0.16
-            mesh: sphere
+            model: assets/models/field/glass.glb
             castShadow: "off"
             visibilityRange:
               end: 90
@@ -953,13 +939,12 @@ layers:
               blend: additive
               cullRadius: 1.0
               mat: bossGold
-              prim: sphere
       - id: plaza_lantern_5
         x: 7.1
         "y": -0.016
         posZ: -12.298
         rotY: 1.047
-        mesh: cylinder
+        model: assets/models/field/lantern.glb
         castShadow: "off"
         visibilityRange:
           end: 90
@@ -967,8 +952,6 @@ layers:
         properties:
           cullOffsetY: 1.6
           cullRadius: 2.5
-          mat: treeTrunk
-          prim: lantern
         children:
           - id: plaza_lantern_orb_5
             x: 0.48
@@ -976,7 +959,7 @@ layers:
             scaleX: 0.16
             scaleY: 0.22
             scaleZ: 0.16
-            mesh: sphere
+            model: assets/models/field/glass.glb
             castShadow: "off"
             visibilityRange:
               end: 90
@@ -985,7 +968,6 @@ layers:
               blend: additive
               cullRadius: 1.0
               mat: bossGold
-              prim: sphere
       - id: emerald_pier_deck
         x: -16
         "y": 0.24
@@ -993,21 +975,19 @@ layers:
         scaleX: 2.5
         scaleY: 0.22
         scaleZ: 7.4
-        mesh: box
+        model: assets/models/field/pier.glb
         castShadow: "off"
         visibilityRange:
           end: 120
         tint: '#6e4e36'
         properties:
           cullRadius: 8.0
-          mat: treeTrunk
-          prim: box
       - id: emerald_pier_lantern
         x: -14.9
         "y": 0.29
         posZ: 34.8
         rotY: -3.142
-        mesh: cylinder
+        model: assets/models/field/lantern.glb
         castShadow: "off"
         visibilityRange:
           end: 110
@@ -1015,8 +995,6 @@ layers:
         properties:
           cullOffsetY: 1.6
           cullRadius: 2.5
-          mat: treeTrunk
-          prim: lantern
         children:
           - id: emerald_pier_lantern_orb
             x: 0.48
@@ -1024,7 +1002,7 @@ layers:
             scaleX: 0.16
             scaleY: 0.22
             scaleZ: 0.16
-            mesh: sphere
+            model: assets/models/field/glass.glb
             castShadow: "off"
             visibilityRange:
               end: 110
@@ -1033,7 +1011,6 @@ layers:
               blend: additive
               cullRadius: 1.0
               mat: bossGold
-              prim: sphere
       - id: emerald_pier_post_0
         x: -17.15
         "y": -0.31
@@ -1041,15 +1018,13 @@ layers:
         scaleX: 0.26
         scaleY: 1.55
         scaleZ: 0.26
-        mesh: box
+        model: assets/models/field/bollard.glb
         castShadow: "off"
         visibilityRange:
           end: 100
         tint: '#6e4e36'
         properties:
           cullRadius: 2.0
-          mat: treeTrunk
-          prim: box
       - id: emerald_pier_post_1
         x: -14.85
         "y": -0.31
@@ -1057,15 +1032,13 @@ layers:
         scaleX: 0.26
         scaleY: 1.55
         scaleZ: 0.26
-        mesh: box
+        model: assets/models/field/bollard.glb
         castShadow: "off"
         visibilityRange:
           end: 100
         tint: '#6e4e36'
         properties:
           cullRadius: 2.0
-          mat: treeTrunk
-          prim: box
       - id: emerald_pier_post_2
         x: -17.15
         "y": -0.31
@@ -1073,15 +1046,13 @@ layers:
         scaleX: 0.26
         scaleY: 1.55
         scaleZ: 0.26
-        mesh: box
+        model: assets/models/field/bollard.glb
         castShadow: "off"
         visibilityRange:
           end: 100
         tint: '#6e4e36'
         properties:
           cullRadius: 2.0
-          mat: treeTrunk
-          prim: box
       - id: emerald_pier_post_3
         x: -14.85
         "y": -0.31
@@ -1089,15 +1060,13 @@ layers:
         scaleX: 0.26
         scaleY: 1.55
         scaleZ: 0.26
-        mesh: box
+        model: assets/models/field/bollard.glb
         castShadow: "off"
         visibilityRange:
           end: 100
         tint: '#6e4e36'
         properties:
           cullRadius: 2.0
-          mat: treeTrunk
-          prim: box
       - id: emerald_pier_post_4
         x: -17.15
         "y": -0.31
@@ -1105,15 +1074,13 @@ layers:
         scaleX: 0.26
         scaleY: 1.55
         scaleZ: 0.26
-        mesh: box
+        model: assets/models/field/bollard.glb
         castShadow: "off"
         visibilityRange:
           end: 100
         tint: '#6e4e36'
         properties:
           cullRadius: 2.0
-          mat: treeTrunk
-          prim: box
       - id: emerald_pier_post_5
         x: -14.85
         "y": -0.31
@@ -1121,15 +1088,13 @@ layers:
         scaleX: 0.26
         scaleY: 1.55
         scaleZ: 0.26
-        mesh: box
+        model: assets/models/field/bollard.glb
         castShadow: "off"
         visibilityRange:
           end: 100
         tint: '#6e4e36'
         properties:
           cullRadius: 2.0
-          mat: treeTrunk
-          prim: box
       - id: dragonfrost_crystal_0
         x: -140
         "y": 25.554
@@ -1137,7 +1102,7 @@ layers:
         scaleX: 1.6
         scaleY: 3.8
         scaleZ: 1.6
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         castShadow: "off"
         visibilityRange:
           end: 195
@@ -1145,7 +1110,6 @@ layers:
         properties:
           cullRadius: 5.0
           mat: crystal
-          prim: crystal
       - id: dragonfrost_tree_1
         x: -145.272
         "y": 20.388
@@ -1168,7 +1132,7 @@ layers:
         scaleX: 1.6
         scaleY: 3.8
         scaleZ: 1.6
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         castShadow: "off"
         visibilityRange:
           end: 195
@@ -1176,7 +1140,6 @@ layers:
         properties:
           cullRadius: 5.0
           mat: crystal
-          prim: crystal
       - id: dragonfrost_tree_3
         x: -170.728
         "y": 20.643
@@ -1199,7 +1162,7 @@ layers:
         scaleX: 1.6
         scaleY: 3.8
         scaleZ: 1.6
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         castShadow: "off"
         visibilityRange:
           end: 195
@@ -1207,7 +1170,6 @@ layers:
         properties:
           cullRadius: 5.0
           mat: crystal
-          prim: crystal
       - id: dragonfrost_tree_5
         x: -170.728
         "y": 27.407
@@ -1230,7 +1192,7 @@ layers:
         scaleX: 1.6
         scaleY: 3.8
         scaleZ: 1.6
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         castShadow: "off"
         visibilityRange:
           end: 195
@@ -1238,7 +1200,6 @@ layers:
         properties:
           cullRadius: 5.0
           mat: crystal
-          prim: crystal
       - id: dragonfrost_tree_7
         x: -145.272
         "y": 26.188
@@ -1508,15 +1469,13 @@ layers:
       - id: hub_fountain_basin
         "y": 0.02
         posZ: -3.8
-        mesh: cylinder
+        model: assets/models/field/fountain.glb
         visibilityRange:
           end: 130
         tint: '#d4cfc4'
         properties:
           cullOffsetY: 1.5
           cullRadius: 4.0
-          mat: stone
-          prim: fountain
           softShadowDist: 100.0
           softShadowRadius: 3.1
       - id: hub_fountain_water
@@ -1936,7 +1895,7 @@ layers:
         scaleX: 0.85
         scaleY: 0.85
         scaleZ: 0.85
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -1945,7 +1904,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ab
         x: -15.485
         "y": -1.15
@@ -1954,7 +1912,7 @@ layers:
         scaleX: 0.995
         scaleY: 0.995
         scaleZ: 0.995
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -1963,7 +1921,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ac
         x: 2.031
         "y": -1.341
@@ -1972,7 +1929,7 @@ layers:
         scaleX: 1.14
         scaleY: 1.14
         scaleZ: 1.14
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -1981,7 +1938,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ad
         x: 15.183
         "y": 4.472
@@ -1990,7 +1946,7 @@ layers:
         scaleX: 1.285
         scaleY: 1.285
         scaleZ: 1.285
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -1999,7 +1955,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ae
         x: -25.996
         "y": -1.141
@@ -2008,7 +1963,7 @@ layers:
         scaleX: 0.93
         scaleY: 0.93
         scaleZ: 0.93
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2017,7 +1972,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_af
         x: 23.35
         "y": 2.579
@@ -2026,7 +1980,7 @@ layers:
         scaleX: 1.075
         scaleY: 1.075
         scaleZ: 1.075
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2035,7 +1989,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ag
         x: -7.483
         "y": 0.399
@@ -2044,7 +1997,7 @@ layers:
         scaleX: 1.22
         scaleY: 1.22
         scaleZ: 1.22
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2053,7 +2006,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ah
         x: -13.776
         "y": 1.851
@@ -2062,7 +2014,7 @@ layers:
         scaleX: 0.865
         scaleY: 0.865
         scaleZ: 0.865
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2071,7 +2023,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ai
         x: 29
         "y": 5.344
@@ -2080,7 +2031,7 @@ layers:
         scaleX: 1.01
         scaleY: 1.01
         scaleZ: 1.01
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2089,7 +2040,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_aj
         x: -29.394
         "y": -2.6
@@ -2098,7 +2048,7 @@ layers:
         scaleX: 1.155
         scaleY: 1.155
         scaleZ: 1.155
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2107,7 +2057,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ak
         x: 13.849
         "y": -0.848
@@ -2116,7 +2065,7 @@ layers:
         scaleX: 1.3
         scaleY: 1.3
         scaleZ: 1.3
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2125,7 +2074,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_al
         x: 10.03
         "y": 0.904
@@ -2134,7 +2082,7 @@ layers:
         scaleX: 0.945
         scaleY: 0.945
         scaleZ: 0.945
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2143,7 +2091,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_am
         x: -29.683
         "y": 4.777
@@ -2152,7 +2099,7 @@ layers:
         scaleX: 1.09
         scaleY: 1.09
         scaleZ: 1.09
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2161,7 +2108,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_an
         x: 34.252
         "y": 4.79
@@ -2170,7 +2116,7 @@ layers:
         scaleX: 1.235
         scaleY: 1.235
         scaleZ: 1.235
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2179,7 +2125,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ap
         x: -4.694
         "y": -0.261
@@ -2188,7 +2133,7 @@ layers:
         scaleX: 1.025
         scaleY: 1.025
         scaleZ: 1.025
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2197,7 +2142,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_aq
         x: 28.446
         "y": 4.697
@@ -2206,7 +2150,7 @@ layers:
         scaleX: 1.17
         scaleY: 1.17
         scaleZ: 1.17
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2215,7 +2159,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ar
         x: -37.832
         "y": -1.408
@@ -2224,7 +2167,7 @@ layers:
         scaleX: 1.315
         scaleY: 1.315
         scaleZ: 1.315
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2233,7 +2176,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_as
         x: 27.296
         "y": 1.688
@@ -2242,7 +2184,7 @@ layers:
         scaleX: 0.96
         scaleY: 0.96
         scaleZ: 0.96
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2251,7 +2193,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_at
         x: -1.805
         "y": 0.206
@@ -2260,7 +2201,7 @@ layers:
         scaleX: 1.105
         scaleY: 1.105
         scaleZ: 1.105
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2269,7 +2210,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_au
         x: -25.47
         "y": 6.573
@@ -2278,7 +2218,7 @@ layers:
         scaleX: 1.25
         scaleY: 1.25
         scaleZ: 1.25
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2287,7 +2227,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_av
         x: 39.986
         "y": 4.309
@@ -2296,7 +2235,7 @@ layers:
         scaleX: 0.895
         scaleY: 0.895
         scaleZ: 0.895
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2305,7 +2244,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_aw
         x: -33.595
         "y": -1.703
@@ -2314,7 +2252,7 @@ layers:
         scaleX: 1.04
         scaleY: 1.04
         scaleZ: 1.04
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2323,7 +2261,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ax
         x: 9.105
         "y": -0.737
@@ -2332,7 +2269,7 @@ layers:
         scaleX: 1.185
         scaleY: 1.185
         scaleZ: 1.185
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2341,7 +2278,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ay
         x: 20.912
         "y": 0.676
@@ -2350,7 +2286,7 @@ layers:
         scaleX: 1.33
         scaleY: 1.33
         scaleZ: 1.33
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2359,7 +2295,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_az
         x: -40.586
         "y": 3.722
@@ -2368,7 +2303,7 @@ layers:
         scaleX: 0.975
         scaleY: 0.975
         scaleZ: 0.975
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2377,7 +2312,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ba
         x: 39.156
         "y": 4.384
@@ -2386,7 +2320,7 @@ layers:
         scaleX: 1.12
         scaleY: 1.12
         scaleZ: 1.12
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2395,7 +2329,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bc
         x: -14.955
         "y": 2.433
@@ -2404,7 +2337,7 @@ layers:
         scaleX: 0.91
         scaleY: 0.91
         scaleZ: 0.91
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2413,7 +2346,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bd
         x: 39.552
         "y": 3.983
@@ -2422,7 +2354,7 @@ layers:
         scaleX: 1.055
         scaleY: 1.055
         scaleZ: 1.055
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2431,7 +2363,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_be
         x: -43.684
         "y": -1.82
@@ -2440,7 +2371,7 @@ layers:
         scaleX: 1.2
         scaleY: 1.2
         scaleZ: 1.2
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2449,7 +2380,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bf
         x: 24.694
         "y": -0.801
@@ -2458,7 +2388,7 @@ layers:
         scaleX: 1.345
         scaleY: 1.345
         scaleZ: 1.345
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2467,7 +2397,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bg
         x: 7.821
         "y": -1.341
@@ -2476,7 +2405,7 @@ layers:
         scaleX: 0.99
         scaleY: 0.99
         scaleZ: 0.99
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2485,7 +2414,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bh
         x: -36.862
         "y": 7.934
@@ -2494,7 +2422,7 @@ layers:
         scaleX: 1.135
         scaleY: 1.135
         scaleZ: 1.135
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2503,7 +2431,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bi
         x: 46.926
         "y": 4.032
@@ -2512,7 +2439,7 @@ layers:
         scaleX: 1.28
         scaleY: 1.28
         scaleZ: 1.28
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2521,7 +2448,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bj
         x: -32.284
         "y": -0.032
@@ -2530,7 +2456,7 @@ layers:
         scaleX: 0.925
         scaleY: 0.925
         scaleZ: 0.925
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2539,7 +2465,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bk
         x: 0.229
         "y": 1.06
@@ -2548,7 +2473,7 @@ layers:
         scaleX: 1.07
         scaleY: 1.07
         scaleZ: 1.07
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2557,7 +2482,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bl
         x: 32.555
         "y": 2.393
@@ -2566,7 +2490,7 @@ layers:
         scaleX: 1.215
         scaleY: 1.215
         scaleZ: 1.215
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2575,7 +2499,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bm
         x: -48.68
         "y": 1.712
@@ -2584,7 +2507,7 @@ layers:
         scaleX: 0.86
         scaleY: 0.86
         scaleZ: 0.86
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2593,7 +2516,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bn
         x: 39.285
         "y": 1.994
@@ -2602,7 +2524,7 @@ layers:
         scaleX: 1.005
         scaleY: 1.005
         scaleZ: 1.005
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2611,7 +2533,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bp
         x: -26.73
         "y": 5.021
@@ -2620,7 +2541,7 @@ layers:
         scaleX: 1.295
         scaleY: 1.295
         scaleZ: 1.295
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2629,7 +2550,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bq
         x: 48.798
         "y": 2.81
@@ -2638,7 +2558,7 @@ layers:
         scaleX: 0.94
         scaleY: 0.94
         scaleZ: 0.94
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2647,7 +2567,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_br
         x: -45.38
         "y": -2.454
@@ -2656,7 +2575,7 @@ layers:
         scaleX: 1.085
         scaleY: 1.085
         scaleZ: 1.085
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2665,7 +2584,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bs
         x: 17.867
         "y": -1.678
@@ -2674,7 +2592,7 @@ layers:
         scaleX: 1.23
         scaleY: 1.23
         scaleZ: 1.23
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2683,7 +2601,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bt
         x: 19.547
         "y": -2.173
@@ -2692,7 +2609,7 @@ layers:
         scaleX: 0.875
         scaleY: 0.875
         scaleZ: 0.875
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2701,7 +2618,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bu
         x: -47.196
         "y": 5.22
@@ -2710,7 +2626,7 @@ layers:
         scaleX: 1.02
         scaleY: 1.02
         scaleZ: 1.02
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2719,7 +2635,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bv
         x: 50.283
         "y": 3.274
@@ -2728,7 +2643,7 @@ layers:
         scaleX: 1.165
         scaleY: 1.165
         scaleZ: 1.165
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2737,7 +2652,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bx
         x: -11.22
         "y": 2.569
@@ -2746,7 +2660,7 @@ layers:
         scaleX: 0.955
         scaleY: 0.955
         scaleZ: 0.955
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2755,7 +2669,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_by
         x: 43.852
         "y": 3.055
@@ -2764,7 +2677,7 @@ layers:
         scaleX: 1.1
         scaleY: 1.1
         scaleZ: 1.1
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2773,7 +2686,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_bz
         x: -53.747
         "y": 0.197
@@ -2782,7 +2694,7 @@ layers:
         scaleX: 1.245
         scaleY: 1.245
         scaleZ: 1.245
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2791,7 +2703,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_ca
         x: 35.344
         "y": -1.506
@@ -2800,7 +2711,7 @@ layers:
         scaleX: 0.89
         scaleY: 0.89
         scaleZ: 0.89
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2809,7 +2720,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_cb
         x: 2.011
         "y": -0.78
@@ -2818,7 +2728,7 @@ layers:
         scaleX: 1.035
         scaleY: 1.035
         scaleZ: 1.035
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2827,7 +2737,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_cc
         x: -38.81
         "y": 6.334
@@ -2836,7 +2745,7 @@ layers:
         scaleX: 1.18
         scaleY: 1.18
         scaleZ: 1.18
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2845,7 +2754,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
       - id: grass_tuft_cd
         x: 55.575
         "y": 2.25
@@ -2854,7 +2762,7 @@ layers:
         scaleX: 1.325
         scaleY: 1.325
         scaleZ: 1.325
-        mesh: plane
+        model: assets/models/field/grass.glb
         castShadow: "off"
         visibilityRange:
           end: 55
@@ -2863,7 +2771,6 @@ layers:
           cullOffsetY: 0.5
           cullRadius: 1.5
           mat: grassTuft
-          prim: grassTuft
   - name: sky_backdrop
     objects:
       - id: ocean_sea
@@ -2894,12 +2801,9 @@ layers:
             scaleX: 21.84
             scaleY: 14.5
             scaleZ: 21.84
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_sky_citadel_meadow
             "y": 0.08
             scaleX: 12.48
@@ -2977,13 +2881,12 @@ layers:
             scaleX: 1.5
             scaleY: 31.2
             scaleZ: 0.9
-            mesh: box
+            model: assets/models/field/cascade.glb
             castShadow: "off"
             tint: '#d1f5ff'
             properties:
               blend: alpha
               mat: waterfall
-              prim: box
               waterfallToSeaY: -3.200000047683716
           - id: island_sky_citadel_mist
             x: 8.64
@@ -3016,12 +2919,9 @@ layers:
             scaleX: 11.284
             scaleY: 12
             scaleZ: 11.284
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_windrise_meadow
             "y": 0.08
             scaleX: 6.448
@@ -3088,12 +2988,9 @@ layers:
             scaleX: 8.736
             scaleY: 9.5
             scaleZ: 8.736
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_silverleaf_meadow
             "y": 0.08
             scaleX: 4.992
@@ -3160,12 +3057,9 @@ layers:
             scaleX: 10.01
             scaleY: 10.5
             scaleZ: 10.01
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_amber_meadow
             "y": 0.08
             scaleX: 5.72
@@ -3222,13 +3116,12 @@ layers:
             scaleX: 1.5
             scaleY: 21.2
             scaleZ: 0.9
-            mesh: box
+            model: assets/models/field/cascade.glb
             castShadow: "off"
             tint: '#d1f5ff'
             properties:
               blend: alpha
               mat: waterfall
-              prim: box
               waterfallToSeaY: -3.200000047683716
           - id: island_amber_mist
             x: 3.96
@@ -3261,12 +3154,9 @@ layers:
             scaleX: 13.65
             scaleY: 14
             scaleZ: 13.65
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_thunder_meadow
             "y": 0.08
             scaleX: 7.8
@@ -3333,12 +3223,9 @@ layers:
             scaleX: 11.83
             scaleY: 12.5
             scaleZ: 11.83
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#7a8594'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: island_starfall_meadow
             "y": 0.08
             scaleX: 6.76
@@ -3493,7 +3380,7 @@ layers:
         scaleX: 13.775
         scaleY: 7.41
         scaleZ: 8.74
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3503,7 +3390,6 @@ layers:
           driftPhase: -1.899999976158142
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_1
         x: -28
         "y": 14
@@ -3511,7 +3397,7 @@ layers:
         scaleX: 17.4
         scaleY: 9.36
         scaleZ: 11.04
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3521,7 +3407,6 @@ layers:
           driftPhase: -1.399999976158142
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_2
         x: -18
         "y": 11
@@ -3529,7 +3414,7 @@ layers:
         scaleX: 12.325
         scaleY: 6.63
         scaleZ: 7.82
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3539,7 +3424,6 @@ layers:
           driftPhase: -0.8999999761581421
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_3
         x: 14
         "y": 15
@@ -3547,7 +3431,7 @@ layers:
         scaleX: 16.675
         scaleY: 8.97
         scaleZ: 10.58
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3557,7 +3441,6 @@ layers:
           driftPhase: 0.699999988079071
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_4
         x: 25
         "y": 17
@@ -3565,7 +3448,7 @@ layers:
         scaleX: 20.3
         scaleY: 10.92
         scaleZ: 12.88
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3575,7 +3458,6 @@ layers:
           driftPhase: 1.25
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_5
         x: 36
         "y": 13
@@ -3583,7 +3465,7 @@ layers:
         scaleX: 14.21
         scaleY: 7.644
         scaleZ: 9.016
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3593,7 +3475,6 @@ layers:
           driftPhase: 1.7999999523162842
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_6
         x: 58
         "y": 14
@@ -3601,7 +3482,7 @@ layers:
         scaleX: 15.95
         scaleY: 8.58
         scaleZ: 10.12
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3611,7 +3492,6 @@ layers:
           driftPhase: 2.9000000953674316
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_7
         x: -62
         "y": 13
@@ -3619,7 +3499,7 @@ layers:
         scaleX: 15.225
         scaleY: 8.19
         scaleZ: 9.66
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3629,14 +3509,13 @@ layers:
           driftPhase: -3.0999999046325684
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: cloud_8
         "y": 12
         posZ: -108
         scaleX: 21.75
         scaleY: 11.7
         scaleZ: 13.8
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f7fbff'
         properties:
@@ -3646,4 +3525,3 @@ layers:
           driftPhase: 0.0
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere

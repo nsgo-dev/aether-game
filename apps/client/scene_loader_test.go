@@ -51,6 +51,7 @@ func TestWorldScenesYAMLValidAndBuild(t *testing.T) {
 		layerSeen := make(map[string]bool, len(doc.Layers))
 		for _, l := range doc.Layers {
 			layerSeen[l.Name] = true
+			checkFieldObjects(t, l.Objects)
 		}
 		for _, wl := range tc.wantLayers {
 			if !layerSeen[wl] {
@@ -125,7 +126,9 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					},
 				}
 				distance := float32(12.5)
-				if view == "actors" {
+				renderer.sceneMode = sceneWorld
+				switch view {
+				case "actors":
 					snap.Players = nil
 					distance = 8.5
 					snap.Adds = []protocol.AddSnapshot{
@@ -136,10 +139,28 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					}
 					snap.Pets = []protocol.PetSnapshot{{EntityID: 5, Kind: protocol.PetKindSummon, ModelID: 4, X: -1.95, Z: 1.5}}
 					snap.Drops = []protocol.LootDropSnapshot{{DropID: 1, X: -4.2, Z: 1.6, Rarity: 2}}
-				}
-				if view == "ore" {
+				case "ore":
 					snap.Players[0].X, snap.Players[0].Z = 11, 5.1
 					distance = 3.6
+				case "beasts":
+					snap.Players = nil
+					distance = 5.7
+					for i := range 3 {
+						snap.Pets = append(snap.Pets, protocol.PetSnapshot{EntityID: uint32(i + 1), Kind: protocol.PetKindHunterBeast, ModelID: uint8(i + 1), X: float32(i)*2.15 - 3.32, Yaw: .65})
+					}
+				case "glider":
+					snap.Players[0].Flags |= protocol.PlayerFlagGliding
+					snap.Players[0].Y = 4
+					distance = 6.3
+				case "vista":
+					renderer.sceneMode = sceneVistaLauncher
+				case "bosses":
+					snap.Players = nil
+					snap.Adds = []protocol.AddSnapshot{
+						{EntityID: 6, Name: "【世界首领】龙脊霜龙守卫", Kind: 4, X: -4.5, Element: protocol.ElementCryo},
+						{EntityID: 7, Name: "【世界首领】琥珀古岩巨像", Kind: 4, X: .8, Element: protocol.ElementPyro},
+					}
+					distance = 10.8
 				}
 				renderErr = renderer.draw(
 					frame, snap, netplay.PeerID(1), 0,
@@ -163,6 +184,13 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		{name: "dungeon_0", zone: protocol.ZoneDungeon, wing: 0},
 		{name: "dungeon_1", zone: protocol.ZoneDungeon, wing: 1},
 		{name: "dungeon_2", zone: protocol.ZoneDungeon, wing: 2},
+		{name: "dungeon_3", zone: protocol.ZoneDungeon, wing: 3},
+		{name: "dungeon_4", zone: protocol.ZoneDungeon, wing: 4},
+		{name: "dungeon_5", zone: protocol.ZoneDungeon, wing: 5},
+		{name: "beasts", zone: protocol.ZoneHub},
+		{name: "glider", zone: protocol.ZoneHub},
+		{name: "vista", zone: protocol.ZoneHub},
+		{name: "bosses", zone: protocol.ZoneHub},
 	}
 	for _, sh := range shots {
 		view = sh.name
@@ -203,6 +231,6 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		}
 		f.Close()
 		t.Logf("rendered %s scene audit: %s (wing=%d dungStatic=%d dungBackdrop=%d)",
-			sh.name, outPath, sh.wing, len(renderer.dungeonStaticProps[sh.wing]), len(renderer.dungeonBackdrop[sh.wing]))
+			sh.name, outPath, sh.wing, len(renderer.dungeonStaticProps[sh.wing%3]), len(renderer.dungeonBackdrop[sh.wing%3]))
 	}
 }

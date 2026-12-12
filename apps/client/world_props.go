@@ -10,12 +10,31 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/gpu"
 )
+
+// The palette assets export one opaque primitive each. Scene meshes using a shared animated material are uploaded separately.
+var fieldProps = []string{
+	"island", "glider", "stalker", "oracle", "sentinel", "frostheart", "starcore", "seraph", "pinions",
+	"windseed", "purse", "ore", "quarry", "sunleaf", "sprout", "silverfish", "lilies",
+	"gear", "essence", "provisions", "waypoint", "keeper", "fountain", "lantern", "pier", "bollard", "dais",
+}
+
+var fieldScenery = []string{"cloud", "cascade", "spire", "grass", "glass"}
+
+const fieldPath = "assets/models/field/"
+
+func fieldFile(name string) string {
+	if name == "glider" {
+		return "glider.glb"
+	}
+	return "field/" + name + ".glb"
+}
 
 //go:embed assets/models/world/*.glb
 var embeddedWorldFS embed.FS
@@ -208,54 +227,8 @@ func addStaticWorldProp(addFn func(staticProp), prop *worldPropGPU, x, y, z, rad
 	}
 }
 
-// buildGenshinSlimeMesh creates a smooth bouncy Genshin-style teardrop slime dome
-// grounded at Y=0 with clean spherical UV mapping (U=0.5 facing +Z front for the face!).
-// genshinSlimeRadius is the widest horizontal radius of the procedural slime body (buildGenshinSlimeMesh); the Kiln slime model is scaled to the same footprint.
+// Match the horizontal radius used by the bounce animation.
 const genshinSlimeRadius = 0.66
-
-func buildGenshinSlimeMesh() render3d.Mesh {
-	const rings = 20
-	const slices = 28
-	var m render3d.Mesh
-	for iy := 0; iy <= rings; iy++ {
-		v := float64(iy) / float64(rings) // 0 = bottom, 1 = top apex
-		// Squished plump teardrop profile: flat resting base, plump lower belly, cute soft dome top
-		theta := v * math.Pi
-		sinT := math.Sin(theta)
-		cosT := math.Cos(theta)
-		y := (1.0 - cosT) * 0.44
-		// Flatten bottom slightly so slime rests naturally on the plaza stones
-		if v < 0.25 {
-			y *= 0.68
-		}
-		rad := sinT * (0.58 + 0.14*(1.0-v))
-		for ix := 0; ix <= slices; ix++ {
-			u := float64(ix) / float64(slices)
-			// Angle 0 at -Z, pi at +Z -> U=0.5 faces directly +Z (front face of slime!)
-			phi := (u - 0.5) * 2.0 * math.Pi
-			nx := math.Sin(phi) * sinT
-			ny := -cosT
-			nz := math.Cos(phi) * sinT
-			n := math3d.Vec3{X: float32(nx), Y: float32(ny), Z: float32(nz)}.Norm()
-			m.Positions = append(m.Positions, math3d.Vec3{
-				X: float32(math.Sin(phi) * rad),
-				Y: float32(y),
-				Z: float32(math.Cos(phi) * rad),
-			})
-			m.Normals = append(m.Normals, n)
-			m.UVs = append(m.UVs, math3d.Vec2{X: float32(u), Y: float32(1.0 - v)})
-		}
-	}
-	stride := uint32(slices + 1)
-	for iy := uint32(0); iy < uint32(rings); iy++ {
-		for ix := uint32(0); ix < uint32(slices); ix++ {
-			a := iy*stride + ix
-			b := a + stride
-			m.Indices = append(m.Indices, a, a+1, b, a+1, b+1, b)
-		}
-	}
-	return m
-}
 
 // buildGenshinSlimeTexture paints a glossy Genshin-style elemental slime surface
 // with vertical translucent jelly gradient, cute expressive almond anime eyes with
@@ -343,7 +316,7 @@ func (r *toonRenderer) setupWorldProps(
 	defaults *render3d.MaterialDefaults,
 	envRampTex *render3d.GPUTexture,
 	cpuMeshes map[*render3d.GPUMesh]render3d.Mesh,
-) {
+) error {
 	r.propCastle = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_castle.glb", 0, cpuMeshes)
 	r.propCottage = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_cottage.glb", 0, cpuMeshes)
 	r.propTavern = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tavern.glb", 0, cpuMeshes)
@@ -357,16 +330,13 @@ func (r *toonRenderer) setupWorldProps(
 	r.propTreeSakura = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_sakura.glb", 0.09, cpuMeshes)
 	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06, cpuMeshes)
 
-	// The Kiln-sculpted slime.glb is the slime body; the procedural teardrop is the fallback when it cannot be loaded.
-	slimeMesh := buildGenshinSlimeMesh()
-	if kiln, err := loadEmbeddedGLBMesh("slime.glb"); err == nil {
-		slimeMesh = prepareKilnSlimeMesh(kiln, genshinSlimeRadius)
+	slime, err := loadEmbeddedGLBMesh("slime.glb")
+	if err != nil {
+		return err
 	}
-	if gm, err := render3d.UploadMesh(cx, dev, slimeMesh, render3d.MeshUpload{
-		Label:    "world.genshin_slime",
-		Retained: true,
-	}); err == nil {
-		r.genshinSlimeMesh = gm
+	r.genshinSlimeMesh, err = render3d.UploadMesh(cx, dev, prepareKilnSlimeMesh(slime, genshinSlimeRadius), render3d.MeshUpload{Label: "world.genshin_slime", Retained: true})
+	if err != nil {
+		return err
 	}
 	makeSlimeMat := func(label string, top, mid, bot color.NRGBA, shadow, rim [3]float32) *toonchar.EnvMaterial {
 		texImg := buildGenshinSlimeTexture(top, mid, bot)
@@ -419,6 +389,7 @@ func (r *toonRenderer) setupWorldProps(
 		color.NRGBA{R: 120, G: 216, B: 248, A: 255},
 		color.NRGBA{R: 68, G: 154, B: 218, A: 255},
 		[3]float32{0.50, 0.70, 0.90}, [3]float32{0.84, 0.98, 1.0})
+	return nil
 }
 
 func (r *toonRenderer) genshinSlimeMaterial(elem uint8) *toonchar.EnvMaterial {
@@ -445,4 +416,77 @@ func (r *toonRenderer) genshinSlimeMaterial(elem uint8) *toonchar.EnvMaterial {
 		}
 	}
 	return r.elementMaterial(elem)
+}
+
+func (r *toonRenderer) drawField(name string, xf math3d.Mat4) {
+	r.envDraws = appendWorldPropDraws(r.envDraws, r.field[name], xf, true)
+}
+
+func gatherModel(gn world.GatherNodeDef, harvested bool) string {
+	switch gn.Kind {
+	case world.GatherOre:
+		if harvested {
+			return "quarry"
+		}
+		return "ore"
+	case world.GatherHerb:
+		if harvested {
+			return "sprout"
+		}
+		return "sunleaf"
+	case world.GatherFish:
+		if harvested {
+			return "lilies"
+		}
+		return "silverfish"
+	default:
+		if harvested {
+			return "quarry"
+		}
+		switch gn.ItemID {
+		case "arcane-gear":
+			return "gear"
+		case "wild-meat":
+			return "provisions"
+		default:
+			return "essence"
+		}
+	}
+}
+
+func (r *toonRenderer) drawGatherNode(gn world.GatherNodeDef, gy float32, i int, t, bob float32, harvested bool) {
+	model := gatherModel(gn, harvested)
+	if harvested {
+		r.drawField(model, trsYMat4(gn.X, gy, gn.Z, float32(i), .72, .72, .72))
+		return
+	}
+	x, y, z, yaw := gn.X, gy, gn.Z, float32(i)
+	radius, spin, mat := float32(.96), t*1.5, r.matBossGold
+	switch gn.Kind {
+	case world.GatherHerb:
+		radius, spin, mat = .82, -t*1.2, r.matHealFX
+	case world.GatherFish:
+		phase := t*2.4 + float32(i)
+		fs, fc := math.Sincos(float64(phase))
+		x += .38 * float32(fc)
+		z += .38 * float32(fs)
+		y += .32 + .42*float32(math.Abs(math.Sin(float64(t*3.1+float32(i)))))
+		yaw, mat = -phase, r.matPortalAzure
+	case world.GatherEssence:
+		y += .85 + bob
+		yaw = t * 2
+		mat = r.matArcaneFX
+		switch model {
+		case "gear":
+			mat = r.matGoldFX
+		case "provisions":
+			mat = r.matBossCast
+		}
+	}
+	r.drawField(model, trsYMat4(x, y, z, yaw, 1, 1, 1))
+	ring := groundRingMat4(gn.X, gy+.12, gn.Z, radius, spin)
+	if gn.Kind == world.GatherEssence {
+		ring = math3d.Translate(math3d.Vec3{X: x, Y: y - .03, Z: z}).Mul(math3d.RotateY(t * 1.6)).Mul(math3d.RotateX(.45)).Mul(math3d.Scale(math3d.Vec3{X: .72, Y: .72, Z: 1}))
+	}
+	r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: mat, Transform: ring, Blend: toonchar.EnvAdditive})
 }

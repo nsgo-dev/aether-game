@@ -235,7 +235,7 @@ layers:
         scaleX: 1.1
         scaleY: 3.4
         scaleZ: 1.1
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#ffd670'
         properties:
           bobAmp: 0.55
@@ -243,7 +243,6 @@ layers:
           bobSpeed: 0.9
           cullRadius: 5.0
           mat: goldFX
-          prim: crystal
       - id: astral_obelisk_ne
         x: 10.5
         "y": 5.8
@@ -251,7 +250,7 @@ layers:
         scaleX: 1.1
         scaleY: 3.4
         scaleZ: 1.1
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#ffd670'
         properties:
           bobAmp: 0.55
@@ -259,7 +258,6 @@ layers:
           bobSpeed: 0.9
           cullRadius: 5.0
           mat: goldFX
-          prim: crystal
       - id: astral_obelisk_sw
         x: -10.5
         "y": 4.8
@@ -267,7 +265,7 @@ layers:
         scaleX: 1.0
         scaleY: 2.9
         scaleZ: 1.0
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#c084ff'
         properties:
           bobAmp: 0.45
@@ -275,7 +273,6 @@ layers:
           bobSpeed: 0.85
           cullRadius: 5.0
           mat: arcaneFX
-          prim: crystal
       - id: astral_obelisk_se
         x: 10.5
         "y": 4.8
@@ -283,7 +280,7 @@ layers:
         scaleX: 1.0
         scaleY: 2.9
         scaleZ: 1.0
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#c084ff'
         properties:
           bobAmp: 0.45
@@ -291,7 +288,6 @@ layers:
           bobSpeed: 0.85
           cullRadius: 5.0
           mat: arcaneFX
-          prim: crystal
   - name: sky_backdrop
     objects:
       - id: astral_void_sea
@@ -322,12 +318,9 @@ layers:
             scaleX: 21.0
             scaleY: 14.0
             scaleZ: 21.0
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#564b80'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: astral_citadel_keep
             "y": 0.12
             scaleX: 0.95
@@ -354,7 +347,7 @@ layers:
         scaleX: 19.0
         scaleY: 8.5
         scaleZ: 11.5
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#d9c6ff'
         properties:
@@ -364,7 +357,6 @@ layers:
           driftPhase: 0.5
           driftSpeed: 0.07
           mat: cloudWhite
-          prim: sphere
       - id: astral_cloud_1
         x: 42
         "y": 16
@@ -372,7 +364,7 @@ layers:
         scaleX: 18.0
         scaleY: 8.2
         scaleZ: 11.0
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#d9c6ff'
         properties:
@@ -382,4 +374,3 @@ layers:
           driftPhase: 2.1
           driftSpeed: 0.07
           mat: cloudWhite
-          prim: sphere

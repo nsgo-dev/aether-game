@@ -95,9 +95,9 @@ func (r *toonRenderer) getHunterBeastModel(dev *gpu.Device, id uint8) *worldProp
 		sp  petLoadSpec
 	}{
 		{},
-		{"beast_wolf", petLoadSpec{fsys: embeddedMountsFS, path: "assets/models/mounts/mount_wolf.glb", tint: [3]float32{1.85, 2.00, 2.20}, rim: [3]float32{0.56, 0.88, 1.00}, shadow: [3]float32{0.50, 0.62, 0.80}}},
-		{"beast_bear", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/pet_cub.glb", tint: [3]float32{0.56, 0.38, 0.25}, rim: [3]float32{0.96, 0.76, 0.34}, shadow: [3]float32{0.44, 0.34, 0.26}}},
-		{"beast_falcon", petLoadSpec{fsys: embeddedMountsFS, path: "assets/models/mounts/mount_phoenix.glb", tint: [3]float32{0.72, 1.18, 0.96}, rim: [3]float32{0.52, 0.98, 0.82}, shadow: [3]float32{0.44, 0.68, 0.66}}},
+		{"beast_wolf", petLoadSpec{fsys: embeddedModelsFS, path: fieldPath + "frostwolf.glb", tint: [3]float32{1, 1, 1}, rim: [3]float32{0.56, 0.88, 1.00}, shadow: [3]float32{0.50, 0.62, 0.80}}},
+		{"beast_bear", petLoadSpec{fsys: embeddedModelsFS, path: fieldPath + "rockbear.glb", tint: [3]float32{1, 1, 1}, rim: [3]float32{0.96, 0.76, 0.34}, shadow: [3]float32{0.44, 0.34, 0.26}}},
+		{"beast_falcon", petLoadSpec{fsys: embeddedModelsFS, path: fieldPath + "falcon.glb", tint: [3]float32{1, 1, 1}, rim: [3]float32{0.52, 0.98, 0.82}, shadow: [3]float32{0.44, 0.68, 0.66}}},
 		{"beast_panther", petLoadSpec{fsys: embeddedPetsFS, path: "assets/models/pets/beast_panther.glb", tint: [3]float32{0.88, 0.72, 1.18}, rim: [3]float32{0.78, 0.56, 1.00}, shadow: [3]float32{0.38, 0.30, 0.62}}},
 	}
 	pm.beast[id] = loadPetGLBGPU(pm.cx, dev, pm.envPipe, pm.defaults, pm.envRampTex, specs[id].tag, specs[id].sp)
@@ -369,12 +369,12 @@ func (r *toonRenderer) drawHunterBeast3D(dev *gpu.Device, pe protocol.PetSnapsho
 	auraMat := r.matPortalFrost
 	shadowR := float32(0.82)
 	switch pe.ModelID {
-	case 1: // 霜牙战狼 (Alpha Wolf mount scaled to sleek combat hound)
+	case 1: // 霜牙战狼
 		scale = 0.72
 		auraMat = r.matPortalFrost
 		shadowR = 0.84
 	case 2: // 岩甲巨熊 (Massive armored grizzly bear)
-		scale = 1.65
+		scale = 1.1
 		auraMat = r.matGoldFX
 		shadowR = 0.98
 	case 3: // 风翼猎隼 (Soaring winged falcon)
@@ -509,25 +509,15 @@ func (r *toonRenderer) drawCombatSummon3D(dev *gpu.Device, pe protocol.PetSnapsh
 	default: // 4: 暗影女武神: celestial armored guardian + spread astral wings + golden halo
 		hover := 0.38 + float32(math.Sin(float64(phase*0.85)))*0.14
 		vRoot := math3d.Translate(math3d.Vec3{X: pe.X, Y: pe.Y + hover, Z: pe.Z}).Mul(math3d.RotateY(pe.Yaw))
-		r.envDraws = append(r.envDraws,
-			toonchar.EnvDraw{
-				Mesh:      r.bossArmorMesh,
-				Material:  r.matBossP2,
-				Transform: vRoot.Mul(math3d.Scale(math3d.Vec3{X: 0.42, Y: 0.42, Z: 0.42})),
-				Blend:     toonchar.EnvOpaque,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.gliderMesh,
-				Material:  r.matArcaneFX,
-				Transform: vRoot.Mul(math3d.Translate(math3d.Vec3{Y: 0.96, Z: -0.18})).Mul(math3d.RotateX(0.35 + float32(math.Sin(float64(t*5.0)))*0.14)).Mul(math3d.Scale(math3d.Vec3{X: 0.76, Y: 0.76, Z: 0.76})),
-				Blend:     toonchar.EnvAdditive,
-			},
-			toonchar.EnvDraw{
-				Mesh:      r.thinRingMesh,
-				Material:  r.matPortalGold,
-				Transform: vRoot.Mul(math3d.Translate(math3d.Vec3{Y: 1.62})).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 0.36 * pulse, Y: 0.36 * pulse, Z: 1})),
-				Blend:     toonchar.EnvAdditive,
-			},
+		r.drawField("seraph", vRoot)
+		wings := vRoot.Mul(math3d.Translate(math3d.Vec3{Y: .96, Z: -.18})).Mul(math3d.RotateX(.35 + float32(math.Sin(float64(t*5)))*.14))
+		r.drawField("pinions", wings)
+		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+			Mesh:      r.thinRingMesh,
+			Material:  r.matPortalGold,
+			Transform: vRoot.Mul(math3d.Translate(math3d.Vec3{Y: 1.62})).Mul(math3d.RotateX(math.Pi / 2)).Mul(math3d.Scale(math3d.Vec3{X: 0.36 * pulse, Y: 0.36 * pulse, Z: 1})),
+			Blend:     toonchar.EnvAdditive,
+		},
 		)
 	}
 }

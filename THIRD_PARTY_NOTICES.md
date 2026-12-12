@@ -18,8 +18,6 @@ These models were obtained via Objaverse (dataset under ODC-By 1.0) from Sketchf
 | `mount_sword.glb` | "Fantasy Greatsword pbr" | MarcHoogkamp (https://sketchfab.com/MarcHoogkamp) | `objaverse:4cbd365f08054b8eb25ea667963abb23` |
 | `mount_phoenix.glb` | "phoenix bird" | NORBERTO-3D (https://sketchfab.com/norberto3d) | `objaverse:844ba0cf144a413ea92c779f18912042` |
 
-`mount_wolf.glb` and `mount_phoenix.glb` are also reused, tinted, as hunter beasts.
-
 ### Pets, hunter beasts and summons (`apps/client/assets/models/pets/`)
 
 | File | Work | Author | Source |
@@ -47,7 +45,7 @@ No attribution is required; credited as a courtesy.
 
 ## Original to this project
 
-- Kiln-sculpted models compiled from `assets_src/*.sculpt.yaml` (`boss_*.glb`, `slime.glb`, `glider.glb`, `tree_canopy.glb`) and the weapons, offhands and accessories under `apps/client/assets/models/wardrobe/` authored in `assets_src/wardrobe/`.
+- Kiln CAD models authored in `assets_src/field.py` (bosses, glider and field models), Kiln sculpts in `assets_src/*.sculpt.yaml` (slime, tree canopy, cloud and mountain ridge), and the weapons, offhands and accessories under `apps/client/assets/models/wardrobe/` authored in `assets_src/wardrobe/`.
 - All sound effects and music, synthesized at runtime by `pkg/sfx`.
 
 ## Provenance unknown

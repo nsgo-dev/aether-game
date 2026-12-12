@@ -20,7 +20,7 @@ const (
 	kilnBossCount
 )
 
-// kilnBossModel names an embedded boss .glb and the toon colors of its material (the sculpt colors of assets_src/boss_*.sculpt.yaml).
+// kilnBossModel names an embedded boss .glb and the toon multipliers for its palette.
 type kilnBossModel struct {
 	file   string
 	base   [4]float32
@@ -29,10 +29,10 @@ type kilnBossModel struct {
 }
 
 var kilnBossModels = [kilnBossCount]kilnBossModel{
-	kilnBossFrost:    {file: "boss_frost.glb", base: [4]float32{0.23, 0.71, 0.90, 1}, shadow: [3]float32{0.14, 0.40, 0.66}, rim: [3]float32{0.70, 0.95, 1.0}},
-	kilnBossColossus: {file: "boss_colossus.glb", base: [4]float32{0.62, 0.16, 0.23, 1}, shadow: [3]float32{0.34, 0.10, 0.18}, rim: [3]float32{1.0, 0.62, 0.42}},
-	kilnBossAstral:   {file: "boss_astral.glb", base: [4]float32{0.90, 0.72, 0.30, 1}, shadow: [3]float32{0.52, 0.36, 0.22}, rim: [3]float32{1.0, 0.92, 0.62}},
-	kilnBossAbyssal:  {file: "boss_colossus.glb", base: [4]float32{0.40, 0.20, 0.62, 1}, shadow: [3]float32{0.20, 0.09, 0.36}, rim: [3]float32{0.78, 0.52, 1.0}},
+	kilnBossFrost:    {file: "boss_frost.glb", base: [4]float32{1.0, 1.19, 1.3, 1}, shadow: [3]float32{0.14, 0.40, 0.66}, rim: [3]float32{0.70, 0.95, 1.0}},
+	kilnBossColossus: {file: "boss_colossus.glb", base: [4]float32{1.27, 1.0, 0.84, 1}, shadow: [3]float32{0.34, 0.10, 0.18}, rim: [3]float32{1.0, 0.62, 0.42}},
+	kilnBossAstral:   {file: "boss_astral.glb", base: [4]float32{1.2, 1.08, 1.23, 1}, shadow: [3]float32{0.52, 0.36, 0.22}, rim: [3]float32{1.0, 0.92, 0.62}},
+	kilnBossAbyssal:  {file: "boss_colossus.glb", base: [4]float32{0.85, 0.59, 1.52, 1}, shadow: [3]float32{0.20, 0.09, 0.36}, rim: [3]float32{0.78, 0.52, 1.0}},
 }
 
 // encounterKilnBosses maps each encounter index of data/encounters.yaml to its boss model; -1 keeps the VRM character. Raid encounters reuse the dungeon sculpts in their own materials.
