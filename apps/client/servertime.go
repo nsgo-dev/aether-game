@@ -20,6 +20,17 @@ func (a *clientApp) tickServerClock() {
 	}
 }
 
+// serverTick is the server clock at its last whole second. Reading it inside a ContentFunc subscribes that view to the once-a-second serverSec tick, so reset and expiry countdowns redraw every second instead of only when some other signal changes. Before the first tick it falls back to serverNow.
+func (a *clientApp) serverTick() time.Time {
+	if a == nil || a.serverSec == nil {
+		return a.serverNow()
+	}
+	if sec := a.serverSec.Get(); sec > 0 {
+		return time.Unix(sec, 0).UTC()
+	}
+	return a.serverNow()
+}
+
 // formatTimeLeft words the time left until deadline on the server clock now: "N 天 H 小时", "H 小时 M 分", "M 分" or "不足 1 分"; "已到期" once deadline passed.
 func formatTimeLeft(deadline, now time.Time) string {
 	left := deadline.Sub(now)

@@ -55,22 +55,26 @@ func TestFestivalCountdownTextReadsTheServerWindow(t *testing.T) {
 	now := time.Date(2027, 2, 27, 22, 0, 0, 0, time.UTC)
 	end := time.Date(2027, 3, 1, 0, 0, 0, 0, time.UTC)
 	prof := &protocol.ProfileUpdate{}
-	if got := festivalCountdownText(prof); got != "" {
+	if got := festivalCountdownText(prof, now); got != "" {
 		t.Fatalf("no window field: %q", got)
 	}
 	prof.Ext = protocol.ExtSet(nil, protocol.ExtTagEventWindow, protocol.AppendEventWindow(nil, protocol.EventWindow{ServerNow: now.Unix(), Start: end.AddDate(0, -3, 0).Unix(), End: end.Unix(), Festival: 2, Active: true}))
-	if got := festivalCountdownText(prof); !strings.Contains(got, "03-01") || !strings.Contains(got, "1 天 2 小时") {
+	if got := festivalCountdownText(prof, now); !strings.Contains(got, "03-01") || !strings.Contains(got, "1 天 2 小时") {
 		t.Fatalf("open window text %q", got)
 	}
 	prof.Ext = protocol.ExtSet(nil, protocol.ExtTagEventWindow, protocol.AppendEventWindow(nil, protocol.EventWindow{ServerNow: now.Unix(), Start: now.Add(90 * time.Minute).Unix(), End: end.Unix(), Festival: 1}))
-	if got := festivalCountdownText(prof); !strings.Contains(got, progression.FestivalCatalog[1].Name) || !strings.Contains(got, "1 小时 30 分") {
+	if got := festivalCountdownText(prof, now); !strings.Contains(got, progression.FestivalCatalog[1].Name) || !strings.Contains(got, "1 小时 30 分") {
 		t.Fatalf("next window text %q", got)
+	}
+	// The countdown keeps ticking on the server clock between profile updates: an hour later on that clock it reads 30 minutes, whatever the stale window stamp says.
+	if got := festivalCountdownText(prof, now.Add(time.Hour)); !strings.Contains(got, "0 小时 30 分") {
+		t.Fatalf("an hour later on the server clock the text is %q", got)
 	}
 	defer setCurrentLocale(localeZhCN)
 	if !setCurrentLocale(localeEn) {
 		t.Fatal("en locale missing")
 	}
-	if got := festivalCountdownText(prof); !strings.Contains(got, "Next:") || !strings.Contains(got, "1h 30m") {
+	if got := festivalCountdownText(prof, now); !strings.Contains(got, "Next:") || !strings.Contains(got, "1h 30m") {
 		t.Fatalf("en next window text %q", got)
 	}
 }

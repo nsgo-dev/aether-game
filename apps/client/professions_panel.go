@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -85,6 +86,12 @@ func init() {
 }
 
 // gatherResetUsed reports whether the server says today's (UTC) gathering node refresh is already spent.
+// nextDailyReset is the next UTC midnight after now, when the server rolls progression.DailyCycleKey and the daily node refresh comes back.
+func nextDailyReset(now time.Time) time.Time {
+	day := now.UTC().Truncate(24 * time.Hour)
+	return day.Add(24 * time.Hour)
+}
+
 func (a *clientApp) gatherResetUsed() bool {
 	pv := a.activeProfessions()
 	return pv != nil && pv.GatherResetUsed
@@ -428,7 +435,8 @@ func (a *clientApp) professionsModal() core.Node {
 											core.Text{
 												ContentFunc: func() string {
 													if a.gatherResetUsed() {
-														return "今日已刷新（UTC 0 点重置）"
+														now := a.serverTick()
+														return "今日已刷新 · " + formatTimeLeft(nextDailyReset(now), now) + "后重置"
 													}
 													return "巡回刷新资源点（今日 1 次）"
 												},

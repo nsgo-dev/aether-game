@@ -191,7 +191,7 @@ func (a *clientApp) realmModal() core.Node {
 		}
 		arenaRows := []core.Node{
 			core.Text{TestID: "realm-pvp-queue-status", Content: queueStatus, Style: core.Style{Color: aeNavy, FontSize: 11.5, FontWeight: core.FontWeightSemibold}},
-			core.Text{TestID: "realm-pvp-season", Content: pvpSeasonLine(time.Now()), Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}},
+			core.Text{TestID: "realm-pvp-season", ContentFunc: func() string { return pvpSeasonLine(a.serverTick()) }, Style: core.Style{Color: aeTextMutedOnCr, FontSize: 11}},
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{

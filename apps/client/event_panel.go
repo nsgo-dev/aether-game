@@ -26,8 +26,8 @@ func (a *clientApp) sendEventCmd(arg uint8) {
 	_ = a.session.SendCommand(protocol.Command{Kind: protocol.CmdEventAction, Arg: arg})
 }
 
-// festivalCountdownText renders the server's festival window (ExtTagEventWindow) as the time left in the open festival or until the next one; it is empty when the server sent no window.
-func festivalCountdownText(prof *protocol.ProfileUpdate) string {
+// festivalCountdownText renders the server's festival window (ExtTagEventWindow) as the time left at now, on the server clock (clientApp.serverTick), in the open festival or until the next one; it is empty when the server sent no window. Counting from now rather than the window's ServerNow stamp keeps the countdown ticking between profile updates.
+func festivalCountdownText(prof *protocol.ProfileUpdate, now time.Time) string {
 	if prof == nil {
 		return ""
 	}
@@ -47,14 +47,15 @@ func festivalCountdownText(prof *protocol.ProfileUpdate) string {
 		return tr("festival.hours", sec/3600, sec%3600/60)
 	}
 	date := func(unix int64) string { return time.Unix(unix, 0).UTC().Format("01-02") }
+	at := now.Unix()
 	if win.Active {
-		return tr("festival.ends", date(win.End), span(win.End-win.ServerNow))
+		return tr("festival.ends", date(win.End), span(win.End-at))
 	}
 	name := ""
 	if int(win.Festival) < len(progression.FestivalCatalog) {
 		name = progression.FestivalCatalog[win.Festival].Name
 	}
-	return tr("festival.next", name, date(win.Start), span(win.Start-win.ServerNow))
+	return tr("festival.next", name, date(win.Start), span(win.Start-at))
 }
 
 func (a *clientApp) readyEventRewardCount() int {
@@ -219,7 +220,7 @@ func (a *clientApp) eventModal() core.Node {
 	themeBtns := make([]core.Node, 0, len(schedule)+1)
 	themeBtns = append(themeBtns, core.Text{
 		TestID:      "event-fest-window",
-		ContentFunc: func() string { return festivalCountdownText(a.profileSig.Get()) },
+		ContentFunc: func() string { return festivalCountdownText(a.profileSig.Get(), a.serverTick()) },
 		Style:       core.Style{Color: aeTextSubOnCr, FontSize: 10, FontWeight: core.FontWeightSemibold},
 	})
 	for _, win := range schedule {
