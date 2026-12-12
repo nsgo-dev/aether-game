@@ -206,6 +206,11 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if name == "moon_bridge" || name == "embankment" {
+			if !slices.ContainsFunc(painted.UVs, func(uv math3d.Vec2) bool { return int(uv.X/64) == 9 }) {
+				t.Fatalf("%s lost its slate finish", name)
+			}
+		}
 		if strings.HasSuffix(name, "_walk") {
 			paintedStone, detail := false, false
 			for _, uv := range painted.UVs {
@@ -217,7 +222,7 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 			}
 		}
 		switch name {
-		case "canal_house", "tea_pavilion", "lantern_rope", "vermilion_gate", "hill_pagoda", "timber_hall", "red_cabin", "sun_gate", "white_villa", "azure_dome", "sail_mill", "pergola":
+		case "moon_bridge", "embankment", "canal_house", "tea_pavilion", "lantern_rope", "vermilion_gate", "hill_pagoda", "timber_hall", "red_cabin", "sun_gate", "white_villa", "azure_dome", "sail_mill", "pergola":
 			if len(painted.LinearColors) != len(painted.Positions) {
 				t.Fatalf("missing vertex AO on %s", name)
 			}
@@ -485,5 +490,61 @@ func TestDistrictMotion(t *testing.T) {
 	}
 	if low > -.025 || high < .025 {
 		t.Fatal("missing heave")
+	}
+}
+
+// Check the rendered deck against the server surface, including the top of each abutment.
+func TestMoonBridgeDeckContact(t *testing.T) {
+	m, _, err := paletteModel(fieldFile("moon_bridge"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	terrain := world.OverworldTerrain()
+	var cx, cz float32
+	for _, spot := range world.FastTravelSpots {
+		if spot.ID == "canal" {
+			for _, prop := range world.DistrictLayouts[spot.ID] {
+				if prop.Model == "moon_bridge" {
+					cx, cz = spot.X+prop.X, spot.Z+prop.Z
+				}
+			}
+		}
+	}
+	base := world.GroundHeight(terrain, cx+6, cz)
+	for i := range 191 {
+		x := float32(i)*.0625 - 5.9375
+		for _, z := range []float32{-.91, 0, .91} {
+			want, ok := world.DistrictRoof(terrain, cx+x, cz+z)
+			if !ok {
+				t.Fatalf("missing walkable surface at %.3f, %.3f", x, z)
+			}
+			ray := math3d.Ray{Origin: math3d.Vec3{X: x, Y: 5, Z: z}, Dir: math3d.Vec3{Y: -1}}
+			var top float32 = -5
+			for j := 0; j < len(m.Indices); j += 3 {
+				a, b, c := m.Positions[m.Indices[j]], m.Positions[m.Indices[j+1]], m.Positions[m.Indices[j+2]]
+				if d, _, _, hit := ray.IntersectTriangle(a, b, c); hit {
+					top = max(top, ray.Origin.Y-d)
+				}
+			}
+			if math.Abs(float64(top+base-want)) > .008 {
+				t.Fatalf("bridge at %.3f, %.3f: visible deck %.3f m, walkable surface %.3f m", x, z, top+base, want)
+			}
+		}
+	}
+	t.Logf("deck checked at 573 points, %d triangles", len(m.Indices)/3)
+}
+
+func TestCanalBankSpan(t *testing.T) {
+	m, _, err := paletteModel(fieldFile("embankment"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The six runs in DistrictLayouts join every five metres after rotating the model by a quarter turn.
+	var left, right float32
+	for _, v := range m.Positions {
+		left, right = min(left, v.X), max(right, v.X)
+	}
+	if left != -2.5 || right != 2.5 {
+		t.Fatalf("bank spans %.4f..%.4f, want -2.5..2.5", left, right)
 	}
 }
