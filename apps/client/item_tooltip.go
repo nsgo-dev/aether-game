@@ -470,9 +470,7 @@ func (a *clientApp) tooltipPosition(cursor core.Point, tipW, tipH core.Points) (
 	return core.Points(math.Round(float64(x))), core.Points(math.Round(float64(y)))
 }
 
-// itemTooltipOverlay renders a single shared WoW-style obsidian item tooltip
-// inside the game viewport right beside the mouse cursor (never spawning an
-// off-window OS panel).
+// itemTooltipOverlay renders a single shared obsidian item tooltip inside the game viewport right beside the mouse cursor (never spawning an off-window OS panel).
 func (a *clientApp) itemTooltipOverlay() core.Node {
 	return core.Show{
 		When: func() bool {
@@ -701,7 +699,7 @@ func (a *clientApp) itemTooltipOverlay() core.Node {
 						},
 					},
 
-					// Stats block (one line per stat, green WoW stat styling)
+					// Stats block (one line per stat, in the green stat color)
 					core.Show{
 						When: func() bool {
 							info, ok := a.resolveHoveredItem()

@@ -97,10 +97,6 @@ var TemporaryAllowlist = map[string][]string{
 	"pkg/server/shards_test.go": {"diluc", "kaeya", "chongyun"},
 	"pkg/sim/shards_test.go":    {"chongyun"},
 	"pkg/sim/shards.go":         {"hearthstone"},
-	// Client quality stream: bag, tooltip and touch-control wording.
-	"apps/client/bag_panel.go":     {"world of warcraft", "bagnon", "wow"},
-	"apps/client/item_tooltip.go":  {"wow"},
-	"apps/client/input_devices.go": {"元素爆发"},
 }
 
 var binaryExt = map[string]bool{

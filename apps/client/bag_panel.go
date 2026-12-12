@@ -337,10 +337,7 @@ func (a *clientApp) itemStatsLine(itemID string) string {
 	return out
 }
 
-// bagModal renders a classic World of Warcraft Bagnon-style All-in-One Bag:
-// draggable header ("<Hero>的背包" + red/gold X), dense 8x6 square icon grid with
-// rarity borders & bottom-right stack counts, slim selected-item tooltip/equip strip,
-// toggleable bottom bag pouch bar, and WoW Gold/Silver/Copper currency footer. An equipment column beside the grid takes drag-and-drop from bag cells (equip) and drags back onto the grid (unequip).
+// bagWindow renders the combined all-in-one bag: a draggable header ("<Hero>的背包" with a close button), a dense 8x6 square icon grid with rarity borders and bottom-right stack counts, a slim selected-item tooltip and equip strip, a toggleable bottom pouch bar, and a gold/silver/copper currency footer. An equipment column beside the grid takes drag-and-drop from bag cells (equip) and drags back onto the grid (unequip).
 func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 	fill := core.Style{
 		Position: core.Absolute,
