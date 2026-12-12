@@ -111,7 +111,7 @@ func (p *AvatarClips) selectClip(st AnimState) (*gltf.Animation, bool) {
 		return p.clips["jump"], false
 	case st.Speed <= .35:
 		return p.clips["idle"], true
-	case st.Speed >= 4 && p.clips["run"] != nil:
+	case p.clips["run"] != nil && (st.Speed >= 4 || (p.active == p.clips["run"] && st.Speed >= 3.7)):
 		return p.clips["run"], true
 	case p.clips["walk"] != nil:
 		return p.clips["walk"], true
@@ -124,6 +124,10 @@ func (p *AvatarClips) sample(clip *gltf.Animation, t float32) bool {
 	copy(p.pose.Nodes, p.rest)
 	clip.Apply(&p.pose, t)
 	return p.pose.ComputeWorldMatrices() == nil
+}
+
+func (p *AvatarClips) gait(clip *gltf.Animation) bool {
+	return clip != nil && (clip == p.clips["walk"] || clip == p.clips["run"])
 }
 
 // Palette retains the source joint order even when an action falls back to the procedural rig.
@@ -142,7 +146,16 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 			p.fade = 1
 		}
 		p.initialized = true
+		phase := float32(0)
+		if p.gait(clip) && p.gait(p.active) {
+			phase = p.elapsed / p.active.Duration
+		}
 		p.active = clip
+		p.elapsed = 0
+		p.travel = math3d.Vec3{}
+		if clip != nil {
+			p.elapsed = phase * clip.Duration
+		}
 		if clip != nil && p.sample(clip, 0) {
 			start := p.pose.Nodes[p.hips].WorldMatrix
 			if p.sample(clip, clip.Duration) {
@@ -150,11 +163,22 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 				p.travel = math3d.Vec3{X: end[12] - start[12], Z: end[14] - start[14]}
 			}
 		}
-		p.elapsed = 0
 	}
 	seconds := float32(max(0, dt.Seconds()))
 	normalize := p.normalize
-	p.elapsed += seconds
+	// Net horizontal travel is removed below. Match its normalized distance to the speed of the rendered body, ignoring small loop seams on in-place clips.
+	advance := seconds
+	if p.gait(clip) {
+		scale := st.BodyScale
+		if scale <= 0 {
+			scale = 1
+		}
+		distance := p.normalize.TransformDir(p.travel).Len() * scale
+		if distance >= .1 {
+			advance *= min(3, st.Speed*clip.Duration/distance)
+		}
+	}
+	p.elapsed += advance
 	p.fade = min(1, p.fade+seconds/.15)
 	if clip != nil {
 		if loop {

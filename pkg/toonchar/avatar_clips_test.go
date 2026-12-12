@@ -41,7 +41,8 @@ func TestAvatarClipsKeepOriginalJoints(t *testing.T) {
 	}
 	var got []math3d.Mat4
 	for range 30 {
-		got = clips.Palette(fallback, AnimState{Speed: 6}, time.Second/60)
+		// Normalization doubles the source clip's four metres of travel.
+		got = clips.Palette(fallback, AnimState{Speed: 8}, time.Second/60)
 	}
 	if len(got) != 2 || math.Abs(float64(got[0][14])) > 1e-5 || math.Abs(float64(got[0][13]-.2)) > 1e-5 || math.Abs(float64(got[1][12]-.2)) > 1e-5 {
 		t.Fatalf("expected local bob and independent skirt without forward travel: %v", got)
@@ -117,4 +118,40 @@ func TestAvatarMorphUpdate(t *testing.T) {
 	if _, data := p.MorphUpdate(); len(data) > 0 || doc.Nodes[0].Weights[0] != .25 || mesh.Positions[1].X != 0 {
 		t.Fatal("changed rest shape or uploaded an unchanged frame")
 	}
+}
+
+func TestAvatarStrideClock(t *testing.T) {
+	hips := gltf.Node{Name: "Hips", Rotation: math3d.QuatIdentity(), Scale: math3d.Vec3{X: 1, Y: 1, Z: 1}, WorldMatrix: math3d.Mat4Identity()}
+	motion := func(name string, duration, distance float32) gltf.Animation {
+		return gltf.Animation{Name: name, Duration: duration, Channels: []gltf.AnimationChannel{{TargetNode: 0, Path: gltf.PathTranslation, Times: []float32{0, duration}, Values: []float32{0, 0, 0, distance, 0, 0}, Stride: 3, Interpolation: gltf.InterpolationLinear}}}
+	}
+	doc := &gltf.Document{Nodes: []gltf.Node{hips}, Skins: []gltf.Skin{{Joints: []int{0}}}, Animations: []gltf.Animation{motion("walk", 1, 1), motion("run", .5, 1.5), motion("idle", 1, .001), motion("swim", 1, 2)}}
+	p, _ := newAvatarClips(doc, []uint16{0}, math3d.Scale(math3d.Vec3{X: 2, Y: 2, Z: 2}))
+	fallback := []math3d.Mat4{math3d.Mat4Identity()}
+	check := func(st AnimState, dt time.Duration, name string, phase float32) {
+		t.Helper()
+		got := p.Palette(fallback, st, dt)
+		if p.active != p.clips[name] || math.Abs(float64(p.elapsed/p.active.Duration-phase)) > 1e-5 {
+			t.Fatalf("got %v at %g seconds, want %s phase %g", p.active, p.elapsed, name, phase)
+		}
+		if math.Abs(float64(got[0][12])) > 1e-5 {
+			t.Fatal("root motion applied twice")
+		}
+	}
+	check(AnimState{Speed: 1.08, BodyScale: 1.08}, 500*time.Millisecond, "walk", .25)
+	check(AnimState{Speed: 6}, 125*time.Millisecond, "run", .5)
+	check(AnimState{Speed: 3.95}, 0, "run", .5)
+	check(AnimState{Speed: 2}, 250*time.Millisecond, "walk", .75)
+	check(AnimState{Speed: 2}, 250*time.Millisecond, "walk", 0)
+	check(AnimState{Swimming: true, Speed: 6}, 250*time.Millisecond, "swim", .25)
+	check(AnimState{}, 500*time.Millisecond, "idle", .5)
+	for _, fps := range []int{20, 60, 120} {
+		p, _ = newAvatarClips(doc, []uint16{0}, math3d.Mat4Identity())
+		for i := 1; i <= fps; i++ {
+			check(AnimState{Speed: .75}, time.Second/time.Duration(fps), "walk", .75*float32(i)/float32(fps))
+		}
+	}
+	doc.Animations[0] = motion("walk", 1, .001)
+	p, _ = newAvatarClips(doc, []uint16{0}, math3d.Mat4Identity())
+	check(AnimState{Speed: 2}, 250*time.Millisecond, "walk", .25)
 }
