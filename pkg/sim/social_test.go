@@ -2,6 +2,7 @@ package sim
 
 import (
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -206,7 +207,10 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	store := progression.NewMemoryStore()
 	hub := NewLiveOpsHub()
 	now := time.Date(2026, 12, 11, 10, 0, 0, 0, time.UTC)
-	hub.Social().SetClock(func() time.Time { return now })
+	// The leaderboard refresh reads the clock on a background goroutine, so the test advances it under clockMu.
+	var clockMu sync.Mutex
+	hub.Social().SetClock(func() time.Time { clockMu.Lock(); defer clockMu.Unlock(); return now })
+	advance := func(d time.Duration) { clockMu.Lock(); now = now.Add(d); clockMu.Unlock() }
 	w1 := newSharedWorld(t, 821, store, hub)
 	w2 := newSharedWorld(t, 822, store, hub)
 	if err := w1.AddPlayer(1, "Seller", 0); err != nil {
@@ -306,7 +310,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	if _, still := social.auctions[manaID]; !still {
 		t.Fatal("a listing with bids must not be cancellable")
 	}
-	now = now.Add(25 * time.Hour)
+	advance(25 * time.Hour)
 	stepSecond(w2)
 	if _, still := social.auctions[manaID]; still {
 		t.Fatal("expired listing must settle")
@@ -327,7 +331,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 	if err := w1.saves.Flush(); err != nil {
 		t.Fatalf("flush seller logout save: %v", err)
 	}
-	now = now.Add(25 * time.Hour)
+	advance(25 * time.Hour)
 	stepSecond(w2)
 	if _, still := social.auctions[elixirID]; still {
 		t.Fatal("expired listing without bids must be removed")
@@ -389,7 +393,7 @@ func TestAuctionHouseSharedEscrowBidBuyoutExpiryAndVendorStock(t *testing.T) {
 		w2.ApplyCommand(2, protocol.Command{Kind: protocol.CmdEconomyAction, Arg: protocol.EconActBuyoutBase + uint8(row)})
 	}
 	// The next UTC day restocks.
-	now = now.Add(24 * time.Hour)
+	advance(24 * time.Hour)
 	w2.buildAuctionViews(buyer)
 	found := false
 	for _, id := range buyer.soc.ahIDs {
