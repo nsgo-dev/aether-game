@@ -209,7 +209,8 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if name == "white_villa" || name == "canal_house" || name == "hill_pagoda" || name == "timber_hall" || name == "sun_gate" {
+		switch name {
+		case "canal_house", "tea_pavilion", "lantern_rope", "vermilion_gate", "hill_pagoda", "timber_hall", "red_cabin", "sun_gate", "white_villa", "azure_dome", "sail_mill", "pergola":
 			if len(painted.LinearColors) != len(painted.Positions) {
 				t.Fatalf("missing vertex AO on %s", name)
 			}

@@ -116,7 +116,7 @@ def block(c, size, color):
     )
 
 
-def export(name, folder=None, *, vertex_ao=0):
+def export(name, folder=None, *, vertex_ao=0, ao_distance=0, ao_triangles=0):
     materials = {}
     for part in parts:
         key = part["material"]
@@ -133,6 +133,10 @@ def export(name, folder=None, *, vertex_ao=0):
         destination = ROOT / "apps/client/resources/zones/world/pets"
     destination.mkdir(exist_ok=True, parents=True)
     shading = ["-vertex-ao", str(vertex_ao)] if vertex_ao else []
+    if ao_distance:
+        shading.extend(["-ao-distance", str(ao_distance)])
+    if ao_triangles:
+        shading.extend(["-ao-triangles", str(ao_triangles)])
     subprocess.run([KILN, "cad", "-palette-atlas", *shading, "-o", destination / (name + ".glb"), path], check=True)
     parts.clear()
 
