@@ -117,6 +117,10 @@ type AnimState struct {
 	Weapon    WeaponStance  // equipped main-hand weapon posture
 	Offhand   OffhandStance // equipped offhand shield/grimoire posture
 	MountPose MountPose     // active mount riding posture
+	// State is the clip state the player's snapshot selects (apps/client/anim_states.go); StateTime is how long it has lasted in seconds, so one-shot clips (combo swings, hit, emotes) play from their start.
+	State     CharAnimState
+	StateTime float32
+	Emote     string // EmoteNames entry while State is CharEmote
 }
 
 // Animator evaluates poses layered with anim3d.SpringBones for optional -avatar GLBs.
@@ -126,10 +130,14 @@ type Animator struct {
 	walkPhase float32
 	runBlend  float32
 	castBlend float32
-	restPose  anim3d.Pose
-	poseBuf   anim3d.Pose
-	worldBuf  []math3d.Mat4
-	skinBuf   []math3d.Mat4
+	// The action clip (jump, glide, dash, combo swing, channel, hit, mount or emote) retargeted from the VRM clip library, and how far it is blended in.
+	actionClip  *VRMMocapClip
+	actionT     float32
+	actionBlend float32
+	restPose    anim3d.Pose
+	poseBuf     anim3d.Pose
+	worldBuf    []math3d.Mat4
+	skinBuf     []math3d.Mat4
 }
 
 // NewAnimeRig constructs the 16-bone humanoid skeleton with hair and cape chains.
@@ -293,6 +301,15 @@ func (a *Animator) Evaluate(st AnimState, worldMat math3d.Mat4, dt time.Duration
 		}
 	}
 
+	targetAction := float32(0)
+	if clip := animeActionClip(st); clip != nil {
+		a.actionClip, a.actionT, targetAction = clip, clipTime(clip, st.StateTime), 1
+	}
+	a.actionBlend += (targetAction - a.actionBlend) * blendRate
+	if a.actionBlend > 0.01 && a.actionClip != nil {
+		retargetToAnimeRig(a.actionClip.SampleTime(a.actionT), pose, a.actionBlend)
+	}
+
 	a.springs.SetWind(math3d.Vec3{
 		X: 0.7 + 0.45*float32(math.Sin(float64(st.Time*1.7))),
 		Y: 0.05,
@@ -309,6 +326,18 @@ func (a *Animator) Evaluate(st AnimState, worldMat math3d.Mat4, dt time.Duration
 	headForward = headWorld.TransformDir(math3d.Vec3{Z: 1}).Norm()
 	headRight = headWorld.TransformDir(math3d.Vec3{X: 1}).Norm()
 	return a.skinBuf, headForward, headRight
+}
+
+// animeActionClip is the VRM clip the 16-bone rig retargets for st: the states its own procedural idle, walk, run, cast and defeat poses do not cover. Nil keeps the procedural pose.
+func animeActionClip(st AnimState) *VRMMocapClip {
+	if st.Down {
+		return nil
+	}
+	switch st.State {
+	case CharJump, CharGlide, CharDash, CharAttack1, CharAttack2, CharAttack3, CharChannel, CharHit, CharMount, CharEmote:
+		return DefaultVRMMocap().ClipFor(st.State, st.Emote)
+	}
+	return nil
 }
 
 // mulAffineInto writes a * b into dst for affine 3x4 matrices whose bottom row

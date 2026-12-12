@@ -902,6 +902,19 @@ type VRMAnimator struct {
 	swimBlend         float32
 	flyBlend          float32
 
+	// Action layers selected by AnimState.State: the dash, hit and emote clips, and the combat clip (cast, channel or combo swing) the cast blend fades out with.
+	dashBlend   float32
+	dashTime    float32
+	hitBlend    float32
+	hitTime     float32
+	emoteBlend  float32
+	emoteTime   float32
+	emoteName   string
+	emoteClip   *VRMMocapClip
+	combatClip  *VRMMocapClip
+	combatTime  float32
+	combatNoBow bool
+
 	// Secondary damped spring chains for 3-segment hair and 4-flap skirt.
 	hairSpring  [3]spring2D
 	skirtSpring [4]spring2D
@@ -1010,6 +1023,28 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 	}
 	a.downBlend += (targetDown - a.downBlend) * clamp01(dtSec*8)
 
+	targetDash := float32(0)
+	if st.State == CharDash && !st.Down {
+		targetDash = 1
+		a.dashTime = st.StateTime
+	}
+	a.dashBlend += (targetDash - a.dashBlend) * clamp01(dtSec*18)
+	targetHit := float32(0)
+	if st.State == CharHit && !st.Down {
+		targetHit = 1
+		a.hitTime = st.StateTime
+	}
+	a.hitBlend += (targetHit - a.hitBlend) * clamp01(dtSec*20)
+	targetEmote := float32(0)
+	if st.State == CharEmote && !st.Down && st.Emote != "" {
+		targetEmote = 1
+		a.emoteTime = st.StateTime
+		if st.Emote != a.emoteName || a.emoteClip == nil {
+			a.emoteName, a.emoteClip = st.Emote, a.mocap.ClipFor(CharEmote, st.Emote)
+		}
+	}
+	a.emoteBlend += (targetEmote - a.emoteBlend) * clamp01(dtSec*8)
+
 	targetMount := float32(0)
 	if st.MountPose != MountPoseNone && !st.Down {
 		targetMount = 1
@@ -1086,9 +1121,15 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 				pose = blendMocapFrames(pose, locoPose, a.moveBlend)
 			}
 		}
-		if a.airBlend > 0.005 && a.mocap.clipJump != nil {
-			jumpPose := a.mocap.clipJump.SampleTime(a.idleTime)
-			pose = blendMocapFrames(pose, jumpPose, a.airBlend)
+		airClip := a.mocap.clipJump
+		if st.State == CharGlide && a.mocap.clipGlide != nil {
+			airClip = a.mocap.clipGlide
+		}
+		if a.airBlend > 0.005 && airClip != nil {
+			pose = blendMocapFrames(pose, airClip.SampleTime(a.idleTime), a.airBlend)
+		}
+		if a.dashBlend > 0.005 && a.mocap.clipDash != nil {
+			pose = blendMocapFrames(pose, a.mocap.clipDash.SampleTime(a.dashTime), a.dashBlend)
 		}
 		// Layer weapon & offhand upper-body stance before combat overrides so idle and
 		// running carry distinct silhouettes per weapon without disturbing footwork.
@@ -1103,7 +1144,11 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 			a.applyWeaponStance(&pose, st.Weapon, st.Offhand, a.moveBlend, 0, stanceMask*(1-a.castBlend*0.85), dtSec)
 		}
 		if a.mountBlend > 0.005 && a.lastMount != MountPoseNone {
-			mountFrame := buildMountMocapFrame(idleBase, pose, a.lastMount, st.Weapon, st.Offhand, a.moveBlend, st.YawVel, st.Time)
+			mountBase := idleBase
+			if a.mocap.clipMount != nil {
+				mountBase = a.mocap.clipMount.SampleTime(a.idleTime)
+			}
+			mountFrame := buildMountMocapFrame(mountBase, pose, a.lastMount, st.Weapon, st.Offhand, a.moveBlend, st.YawVel, st.Time)
 			pose = blendMocapFrames(pose, mountFrame, a.mountBlend)
 		}
 		if a.swimBlend > 0.005 {
@@ -1114,17 +1159,36 @@ func (a *VRMAnimator) Update(dt time.Duration, rootWorld math3d.Mat4, st AnimSta
 			flyFrame := buildFlyMocapFrame(pose, a.moveBlend, st.YawVel, st.Time)
 			pose = blendMocapFrames(pose, flyFrame, a.flyBlend)
 		}
-		if a.castBlend > 0.005 {
-			combatClip := a.mocap.clipCast
+		if st.Casting {
+			// Pick the combat clip while the action lasts and keep it while the cast blend fades out, so a finished swing does not snap to another clip.
+			a.combatClip, a.combatTime = a.mocap.clipCast, a.castTime
 			if (st.Weapon == WeaponStanceOneHand || st.Weapon == WeaponStanceTwoHand || st.Weapon == WeaponStanceDagger) && a.mocap.clipAttack != nil {
-				combatClip = a.mocap.clipAttack
+				a.combatClip = a.mocap.clipAttack
 			}
-			if combatClip != nil && st.Weapon != WeaponStanceBow && st.Weapon != WeaponStanceCrossbow {
-				combatPose := combatClip.SampleTime(a.castTime)
-				for b := VRMSpine; b <= VRMRightHand; b++ {
-					pose.Rots[b] = quatSlerpShortest(pose.Rots[b], combatPose.Rots[b], a.castBlend)
-				}
+			a.combatNoBow = st.Weapon != WeaponStanceBow && st.Weapon != WeaponStanceCrossbow
+			switch {
+			case st.State.IsAttack() && a.mocap.clipCombo[st.State-CharAttack1] != nil:
+				a.combatClip = a.mocap.clipCombo[st.State-CharAttack1]
+				a.combatTime, a.combatNoBow = clipTime(a.combatClip, st.StateTime), true
+			case st.State == CharChannel && a.mocap.clipChannel != nil:
+				a.combatClip, a.combatTime, a.combatNoBow = a.mocap.clipChannel, st.StateTime, true
 			}
+		}
+		if a.castBlend > 0.005 && a.combatClip != nil && a.combatNoBow {
+			combatPose := a.combatClip.SampleTime(a.combatTime)
+			for b := VRMSpine; b <= VRMRightHand; b++ {
+				pose.Rots[b] = quatSlerpShortest(pose.Rots[b], combatPose.Rots[b], a.castBlend)
+			}
+		}
+		if a.hitBlend > 0.005 && a.mocap.clipHit != nil {
+			hitPose := a.mocap.clipHit.SampleTime(clipTime(a.mocap.clipHit, a.hitTime))
+			for b := VRMHips; b <= VRMRightHand; b++ {
+				pose.Rots[b] = quatSlerpShortest(pose.Rots[b], hitPose.Rots[b], a.hitBlend)
+			}
+			pose.HipsDelta = pose.HipsDelta.Add(hitPose.HipsDelta.Scale(a.hitBlend))
+		}
+		if a.emoteBlend > 0.005 && a.emoteClip != nil {
+			pose = blendMocapFrames(pose, a.emoteClip.SampleTime(clipTime(a.emoteClip, a.emoteTime)), a.emoteBlend)
 		}
 		if a.downBlend > 0.005 && a.mocap.clipDeath != nil {
 			deathPose := a.mocap.clipDeath.SampleTime(a.downTime)
