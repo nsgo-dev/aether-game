@@ -9,7 +9,7 @@ import (
 
 const sampleRate = 22050
 
-// CueKind identifies one procedural combat or progression sound effect.
+// CueKind identifies one procedural sound effect.
 type CueKind uint8
 
 const (
@@ -27,6 +27,12 @@ const (
 	CueHoTTick
 	CueDoTTick
 	CueAbsorb
+	CueStepGrass
+	CueStepStone
+	CueStepWood
+	CueStepSnow
+	CueStepSand
+	CueStepWater
 	cueCount
 )
 
@@ -47,6 +53,7 @@ func AllCues() []CueKind {
 		CueHoTTick,
 		CueDoTTick,
 		CueAbsorb,
+		CueStepGrass, CueStepStone, CueStepWood, CueStepSnow, CueStepSand, CueStepWater,
 	}
 }
 
@@ -83,6 +90,8 @@ func cueSamples(cue CueKind) []float64 {
 		s = synthHoTTick()
 	case CueDoTTick:
 		s = synthDoTTick()
+	case CueStepGrass, CueStepStone, CueStepWood, CueStepSnow, CueStepSand, CueStepWater:
+		s = synthFootstep(cue)
 	case CueAbsorb:
 		s = synthAbsorb()
 	default:
@@ -101,6 +110,41 @@ func fadeEdges(s []float64, in, out int) {
 	for i := 0; i < out && i < n; i++ {
 		s[n-1-i] *= float64(i) / float64(out)
 	}
+}
+
+// A low heel impact precedes the sole scuff. Hard surfaces ring briefly, loose surfaces yield under the toe.
+func synthFootstep(cue CueKind) []float64 {
+	out := make([]float64, sampleRate*175/1000)
+	var seed uint32 = 0x71a4bc25
+	var low, mid float64
+	for i := range out {
+		t := float64(i) / sampleRate
+		seed = seed*1664525 + 1013904223
+		n := float64(int32(seed)) / (1 << 31)
+		low += .09 * (n - low)
+		mid += .46 * (n - mid)
+		hit := math.Exp(-48 * t)
+		toe := max(0, t-.024)
+		scuff := toe * 68 * math.Exp(-33*toe)
+		tau := 2 * math.Pi * t
+		s := .31 * hit * math.Sin(tau*(104+53*hit))
+		switch cue {
+		case CueStepStone:
+			s += math.Exp(-95*t)*(.33*(n-mid)+.15*math.Sin(tau*1260)) + .10*mid*scuff
+		case CueStepWood:
+			s += hit*(.27*math.Sin(tau*223)+.13*math.Sin(tau*489)+.17*mid) + .08*low*scuff
+		case CueStepGrass:
+			s += .39*low*hit + .31*(mid-low)*scuff*(.7+.3*math.Sin(tau*71))
+		case CueStepSnow:
+			s += .46*low*scuff + .29*(mid-low)*scuff*(.5+.5*math.Sin(tau*(77+460*t)))
+		case CueStepSand:
+			s += .28*mid*hit + .16*(n-mid)*scuff
+		case CueStepWater:
+			s += .32*mid*scuff + .15*math.Sin(tau*(365+1650*t))*scuff + .09*math.Sin(tau*(810+2100*t))*hit
+		}
+		out[i] = s
+	}
+	return out
 }
 
 func synthHit() []float64 {

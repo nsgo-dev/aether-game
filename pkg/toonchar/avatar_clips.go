@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nsgo-dev/game/pkg/anim3d"
 	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
@@ -23,6 +24,10 @@ type AvatarClips struct {
 	hips                       int
 	travel                     math3d.Vec3
 	stride                     map[*gltf.Animation]float32
+	steps                      map[*gltf.Animation][]anim3d.ClipEvent
+	step                       string
+	stepPoint                  math3d.Vec3
+	stepPlaced                 bool
 	normalize                  math3d.Mat4
 	inverse, palette, previous []math3d.Mat4
 	fallback                   []uint16
@@ -78,6 +83,24 @@ func newAvatarClips(doc *gltf.Document, mapped []uint16, normalize math3d.Mat4) 
 		clip := *a
 		clip.Channels = slices.DeleteFunc(slices.Clone(a.Channels), func(ch gltf.AnimationChannel) bool { return ch.Path == gltf.PathWeights })
 		p.clips[name] = &clip
+		if name == "walk" || name == "run" {
+			if p.steps == nil {
+				p.steps = make(map[*gltf.Animation][]anim3d.ClipEvent)
+			}
+			if len(a.Extras) > 0 {
+				if source, err := anim3d.ClipFromGLTF(doc, i); err == nil {
+					for _, e := range source.Events {
+						if e.Name == "footstep" && e.Time >= 0 && e.Time <= clip.Duration {
+							p.steps[&clip] = append(p.steps[&clip], e)
+						}
+					}
+				}
+			}
+			if len(p.steps[&clip]) == 0 {
+				// Unmarked cycles conventionally start on the left foot.
+				p.steps[&clip] = []anim3d.ClipEvent{{Payload: "left"}, {Time: clip.Duration / 2, Payload: "right"}}
+			}
+		}
 		for _, ch := range a.Channels {
 			if ch.Path == gltf.PathWeights {
 				if p.weights == nil {
@@ -218,6 +241,14 @@ func (p *AvatarClips) gait(clip *gltf.Animation) bool {
 	return clip != nil && (clip == p.clips["walk"] || clip == p.clips["run"])
 }
 
+// Footstep returns the latest strike and whether the baked gait owns the footstep clock.
+func (p *AvatarClips) Footstep() (string, bool) {
+	if p == nil || !p.gait(p.active) {
+		return "", false
+	}
+	return p.step, true
+}
+
 // Palette retains the source joint order even when an action falls back to the procedural rig.
 func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Duration) []math3d.Mat4 {
 	if p == nil {
@@ -267,6 +298,18 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 		}
 		if distance >= .1 {
 			advance *= min(3, st.Speed*clip.Duration/distance)
+		}
+	}
+	p.step = ""
+	p.stepPlaced = false
+	if p.gait(clip) && advance > 0 {
+		// Bound catch-up work for unusually short user clips. Only one strike can sound per draw.
+		events := anim3d.CollectClipEvents(p.steps[clip], p.elapsed, p.elapsed+min(advance, clip.Duration), clip.Duration, true)
+		if len(events) > 0 {
+			p.step = events[len(events)-1].Payload
+			if p.step == "" {
+				p.step = "both"
+			}
 		}
 	}
 	p.elapsed += advance
