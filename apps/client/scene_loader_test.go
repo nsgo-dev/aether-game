@@ -90,7 +90,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	var curWing uint8 = 0
 	var view string
 	gaitFrame := -1
-	bridgeWalk := os.Getenv("AETHER_AUDIT_GAIT") == "bridge"
+	mode := os.Getenv("AETHER_AUDIT_GAIT")
 	step := 0
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -242,7 +242,18 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					flight := min(max((t-2.45)/.75, 0), 1)
 					hero.Y = 5.6 * flight * (1 - flight)
 					distance, pitch, yaw = 3.45, .08, -.43
-					if bridgeWalk {
+					if mode == "transitions" && gaitFrame >= 96 {
+						snap.Tick = uint64(gaitFrame)
+						hero.X, hero.Z, hero.Yaw = -13, 35+5.2*min(max(t-5.25, 0), 1.3), 0
+						surface, depth, ok := world.WaterSurfaceAt(renderer.terrain, hero.X, hero.Z)
+						if !ok || depth < .55 {
+							renderErr = fmt.Errorf("swim path outside pond at %.2f, %.2f", hero.X, hero.Z)
+							return
+						}
+						hero.MoveMode = protocol.MoveModeSwim
+						hero.Y = surface - .55
+						distance, pitch, yaw = 3.2, .21, 1.04
+					} else if mode == "bridge" {
 						hero.X, hero.Z = -69.65+2.3*min(max(t-.54, 0), 3.05), 190
 						hero.Yaw = math.Pi / 2
 						hero.Y = renderer.supportHeight(hero.X, hero.Z)
@@ -286,8 +297,12 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		shots = append(shots, shot{name: spot.ID, zone: protocol.ZoneHub}, shot{name: spot.ID + "_vista", zone: protocol.ZoneHub}, shot{name: spot.ID + "_street", zone: protocol.ZoneHub}, shot{name: spot.ID + "_detail", zone: protocol.ZoneHub})
 	}
 	gaitStart := len(shots)
-	if os.Getenv("AETHER_AUDIT_GAIT") != "" {
-		for i := range 96 {
+	if mode != "" {
+		frames := 96
+		if mode == "transitions" {
+			frames += 96
+		}
+		for i := range frames {
 			shots = append(shots, shot{name: fmt.Sprintf("gait_%03d", i), zone: protocol.ZoneHub})
 		}
 	}
