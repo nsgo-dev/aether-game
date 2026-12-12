@@ -196,3 +196,29 @@ func TestDistrictWallsAndFlight(t *testing.T) {
 	}
 	t.Fatal("missing fjord")
 }
+
+func TestCanalCrossingOnFoot(t *testing.T) {
+	w, err := NewWorld(912, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.SetStartInHub(true)
+	peer := netplay.PeerID(78)
+	if err := w.AddPlayer(peer, "Walker", 0); err != nil {
+		t.Fatal(err)
+	}
+	p := w.players[peer]
+	p.x, p.z = -72, 190
+	p.y = world.GroundHeight(w.terrain, p.x, p.z)
+	for range 120 {
+		w.ApplyInput(peer, protocol.Input{MoveX: 1})
+		w.Step()
+		if p.swimming || p.y < .24 {
+			t.Fatalf("fell through deck at x=%.2f y=%.2f swimming=%v", p.x, p.y, p.swimming)
+		}
+		if p.x >= -58 {
+			return
+		}
+	}
+	t.Fatalf("blocked on bridge at x=%.2f", p.x)
+}

@@ -57,6 +57,10 @@ func WaterSurfaceAt(hm *world3d.Heightmap, x, z float32) (surfaceY float32, dept
 		if float32(math.Hypot(float64(x-wb.X), float64(z-wb.Z))) <= wb.Radius {
 			d := wb.Surface - groundY
 			if d > 0.05 {
+				// A solid crossing supersedes the water below it for movement and map sampling.
+				if deck, hit := DistrictRoof(hm, x, z); hit && deck >= wb.Surface {
+					return 0, 0, false
+				}
 				return wb.Surface, d, true
 			}
 		}

@@ -532,7 +532,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 			tm := terrain.BuildMesh(cxIdx*chunkCells, cz*chunkCells, chunkCells, chunkCells)
 			tiledUVs := make([]math3d.Vec2, len(tm.Positions))
 			for i, pos := range tm.Positions {
-				tiledUVs[i] = math3d.Vec2{X: pos.X / 8.5, Y: pos.Z / 8.5}
+				tiledUVs[i] = math3d.Vec2{X: roadWeight(pos.X, pos.Z)}
 			}
 			gm, err := render3d.UploadMesh(cx, dev, render3d.Mesh{
 				Positions: tm.Positions,
@@ -734,7 +734,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	}
 	if r.matWater, err = makeEnv("env.water", toonchar.EnvMaterialDesc{
 		BaseColor: [4]float32{1, 1, 1, 0.92}, BaseTexture: texLake, ShadowColor: [3]float32{0.44, 0.68, 0.84},
-		FogStrength: 0.85, SpecStrength: 0.42, RimColor: [3]float32{0.45, 0.82, 0.98}, RimPower: 3.0, UVScroll: [2]float32{0.018, 0.012},
+		FogStrength: .88, SpecStrength: .16, Lake: true, RimColor: [3]float32{.23, .51, .78}, RimPower: 3,
 	}); err != nil {
 		return err
 	}
@@ -870,7 +870,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	if err != nil {
 		return err
 	}
-	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{1.12, 1.12, 1.12, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .15, AlphaCutoff: .36, WindSway: .035})
+	leafMat, err := makeEnv("boughs", toonchar.EnvMaterialDesc{BaseTexture: leafTex, BaseColor: [4]float32{.82, .87, .8, 1}, ShadowColor: [3]float32{.58, .67, .8}, FogStrength: 1, Emissive: .15, AlphaCutoff: .36, WindSway: .035})
 	if err != nil {
 		return err
 	}
@@ -910,6 +910,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 			return err
 		}
 		r.field[name] = &worldPropGPU{parts: []worldPropPart{{mesh: gm, mat: mat}}}
+	}
+	for _, name := range []string{"willow", "copse"} {
+		r.field[name].parts = append(r.field[name].parts, r.field["flower_cherry"].parts[0])
 	}
 	type bossAsset struct {
 		mesh *render3d.GPUMesh
@@ -1030,23 +1033,19 @@ func bakeStaticProps(cx *core.Scope, dev *gpu.Device, props []staticProp, cpuMes
 		mat         *toonchar.EnvMaterial
 		blend       toonchar.EnvBlendMode
 		castsShadow bool
-		region      uint8
+		region      int
 	}
-	regionOf := func(x, z float32) uint8 {
-		if x*x+z*z < 90.0*90.0 {
+	regionOf := func(x, z float32) int {
+		if x*x+z*z < 50*50 {
 			return 0
 		}
-		if idx := world.DistrictAt(x, z); idx >= 0 {
-			return uint8(8 + idx)
+		for i, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+			dx, dz := x-spot.X, z-spot.Z
+			if dx >= -49 && dx <= 49 && dz >= -54 && dz <= 34 {
+				return i + 1
+			}
 		}
-		var q uint8 = 1
-		if x < 0 {
-			q |= 2
-		}
-		if z < 0 {
-			q |= 4
-		}
-		return q
+		return 100 + int(x+400)/80 + 16*(int(z+400)/80)
 	}
 	buckets := make(map[batchKey][]int, 24)
 	order := make([]batchKey, 0, 24)
@@ -1490,30 +1489,29 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	const shadowHalfBox = float32(36.0)
 
 	// Sculpted individual Dragonspine-inspired misty mountain peaks framing the horizon sky around the player.
-	peakRing := float32(138.0)
-	if snap.Zone == protocol.ZoneHub {
-		peakRing = 250.0
-	}
-	for i := range 9 {
-		ang := float64(i)*(2*math.Pi/9.0) + 0.25
-		dist := peakRing + float32(i%3)*22.0
-		mx := focus.X*0.35 + float32(math.Cos(ang))*dist
-		mz := focus.Z*0.35 + float32(math.Sin(ang))*dist
-		if !frustum.intersectsSphere(mx, 18.0, mz, 95.0) {
-			continue
-		}
-		sc := float32(0.88 + float64(i%4)*0.22)
-		if snap.Zone == protocol.ZoneHub {
-			sc *= 1.45
-		}
-		r.envDraws = append(r.envDraws, toonchar.EnvDraw{
-			Mesh:      r.mountainMesh,
-			Material:  r.matMountain,
-			Transform: math3d.Translate(math3d.Vec3{X: mx, Y: -6.0, Z: mz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: sc * 1.1, Y: sc * 0.9, Z: sc * 1.1})),
-			Blend:     toonchar.EnvOpaque,
-		})
-	}
+	if snap.Zone != protocol.ZoneHub {
+		peakRing := float32(138.0)
 
+		for i := range 9 {
+
+			ang := float64(i)*(2*math.Pi/9.0) + 0.25
+			dist := peakRing + float32(i%3)*22.0
+			mx := focus.X*0.35 + float32(math.Cos(ang))*dist
+			mz := focus.Z*0.35 + float32(math.Sin(ang))*dist
+			if !frustum.intersectsSphere(mx, 18.0, mz, 95.0) {
+				continue
+			}
+			sc := float32(0.88 + float64(i%4)*0.22)
+
+			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
+				Mesh:      r.mountainMesh,
+				Material:  r.matMountain,
+				Transform: math3d.Translate(math3d.Vec3{X: mx, Y: -6.0, Z: mz}).Mul(math3d.RotateY(float32(ang))).Mul(math3d.Scale(math3d.Vec3{X: sc * 1.1, Y: sc * 0.9, Z: sc * 1.1})),
+				Blend:     toonchar.EnvOpaque,
+			})
+		}
+
+	}
 	emitStaticProps := func(props []staticProp, matOverride *toonchar.EnvMaterial) {
 		for i := range props {
 			p := &props[i]
@@ -1548,7 +1546,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		for _, ch := range r.terrainChunks {
 			dx := ch.cx - focus.X
 			dz := ch.cz - focus.Z
-			if dx*dx+dz*dz > terrainMaxDistSq || !frustum.intersectsSphere(ch.cx, 0, ch.cz, 64.0) {
+			if dx*dx+dz*dz > terrainMaxDistSq || !frustum.intersectsSphere(ch.cx, 30, ch.cz, 84.0) {
 				continue
 			}
 			r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -2597,6 +2595,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 	sunDir := wb.sunDir
 	atmo := toonchar.EnvSceneAtmosphere{
+		Focus:         focus,
 		SunDirection:  sunDir,
 		SunColor:      addFlash3(wb.sunColor, flash*0.85),
 		SunIntensity:  wb.sunIntensity + flash*1.15,

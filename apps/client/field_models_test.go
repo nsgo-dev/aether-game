@@ -186,3 +186,46 @@ func TestHouseAtlasCoverage(t *testing.T) {
 		}
 	}
 }
+
+func TestPaintedDistrictMeshes(t *testing.T) {
+	ground, err := decodeArt("assets/landscape/ground.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newLandscapeAtlas(ground)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range districtProps {
+		m, pal, err := paletteModel(fieldFile(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		painted, err := a.project(name, m, pal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(painted.Indices) != len(m.Indices) {
+			t.Fatalf("lost geometry in %s", name)
+		}
+		for i, index := range painted.Indices {
+			uv := painted.UVs[index]
+			first := painted.UVs[painted.Indices[i-i%3]]
+			if uv.X > 1 != (first.X > 1) || int(uv.X/64) != int(first.X/64) || uv.X < 0 || uv.X >= 15*64 {
+				t.Fatalf("material seam on %s face %d: %v and %v", name, i/3, first, uv)
+			}
+		}
+	}
+	for _, name := range []string{"copse", "willow", "grassland", "scrub", "snow_spruce", "flower_cherry", "date_palm", "white_villa", "cypress", "bougainvillea", "oats", "lupine", "petals"} {
+		m := botanicalMesh(name)
+		if len(m.Positions) == 0 || len(m.UVs) != len(m.Positions) || len(m.Normals) != len(m.Positions) || len(m.Indices)%3 != 0 {
+			t.Fatalf("bad foliage streams for %s", name)
+		}
+		for _, idx := range m.Indices {
+			uv := m.UVs[idx]
+			if !(uv.X > 0 && uv.X < 1 && uv.Y > 0 && uv.Y < 1) {
+				t.Fatalf("%s foliage UV %v", name, uv)
+			}
+		}
+	}
+}

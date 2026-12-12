@@ -12,7 +12,6 @@ from field import (
     MARBLE,
     OAK,
     PEARL,
-    PINE,
     SEA,
     SIDES,
     SLATE,
@@ -380,7 +379,7 @@ def coast():
     export("sail_mill")
 
     post(0, 0, -0.6, 3, 0.16, BARK)
-    profile((0, 1.21, 0), (0, 7.85, 0), [(0, 0.26), (0.12, 0.73), (0.42, 0.83), (0.84, 0.42), (1, 0.014)], PINE, 8)
+    shaft((0, 1, 0), (0, 7.6, 0), 0.22, 0.04, BARK, 7)
     export("cypress")
 
 
@@ -401,6 +400,99 @@ def quayside():
         box(x, 0.21, 0, 0.34, 0.48, 0.72, WHITE)
         box(x, 0.49, 0, 0.36, 0.12, 0.82, MARBLE)
     export("bougainvillea")
+
+
+def streets():
+    # Stone voussoirs follow the same parabola as the walkable deck.
+    def arch(x):
+        return 2.25 * (1 - (x / 6) ** 2)
+
+    for i in range(24):
+        x = i * 0.5 - 6
+        loft([[(u, arch(u) + y, z) for y, z in [(0, -1.45), (-0.55, -1.45), (-0.55, 1.45), (0, 1.45)]] for u in (x, x + 0.5)], STONE)
+        for sign in SIDES:
+            z = 1.32 * sign
+            for h, r, c in [(0.25, 0.046, RED), (0.84, 0.084, BARK)]:
+                shaft((x, h + arch(x), z), (x + 0.5, h + arch(x + 0.5), z), r, r, c, 6)
+            if i % 2 == 0:
+                post(x, z, arch(x) - 0.06, 1.05, 0.095, RED)
+                band(arch(x) + 0.99, 0.15, 0.135, 0.044, GOLD, 8, x=x, z=z)
+    for sign in SIDES:
+        box(sign * 5.23, -0.39, 0, 1.62, 1.77, 2.88, STONE)
+        lantern(4.07 * sign, 1.76, 1.61)
+    export("moon_bridge")
+    for i in range(10):
+        x = -2.25 + i * 0.5
+        box(x, -0.39, 0, 0.492, 1.33, 0.71, STONE)
+        box(x, 0.27, 0, 0.498, 0.12, 0.86, SLATE)
+    for side in SIDES:
+        post(side * 2.14, 0, 0.23, 0.77, 0.091, RED)
+    box(0, 1, 0, 5, 0.11, 0.11, BARK)
+    export("embankment")
+    for s in SIDES:
+        post(2.18 * s, 0, -0.43, 1.73, 0.11, BARK)
+        box(s * 2.18, 1.33, 0, 0.32, 0.18, 0.34, FROST)
+    for y in (0.43, 1.03):
+        box(0, y, 0, 4.57, 0.16, 0.15, OAK)
+        box(0, y + 0.09, 0, 4.54, 0.058, 0.19, FROST)
+    for j in range(9):
+        x = -1.92 + 0.48 * j
+        box(x, 0.77, 0, 0.135, 1.12, 0.14, BARK)
+    export("snow_fence")
+    for s in SIDES:
+        post(s * 2.35, 0, -0.41, 1.79, 0.18, WHITE)
+        post(s * 2.35, 0, 1.35, 0.12, 0.23, COBALT)
+    box(0, 0.21, 0, 4.75, 1.31, 0.29, WHITE)
+    box(0, 0.91, 0, 4.77, 0.12, 0.41, COBALT)
+    export("sea_wall")
+    # Broken rock strata form an irregular outcrop, with a smaller shoulder on either side.
+    for name, c in [("granite", "828383"), ("sandstone", "c67a41"), ("drift", "828383")]:
+        for j, (x, z, r, h) in enumerate(
+            [
+                (0, 0, 1.53, 1.45),
+                (1.47, 0.28, 0.91, 0.77),
+                (-0.84, 0.92, 0.74, 0.48),
+                (-1.35, -0.44, 0.71, 0.89),
+                (0.58, 1.46, 0.37, 0.29),
+            ]
+        ):
+            rings = []
+            for k, (t, w) in enumerate([(-0.62, 0.85), (0.16, 1), (0.71, 0.83), (0.92, 0.63), (1, 0.31)]):
+                ring = []
+                for i in range(11):
+                    a = i * tau / 11
+                    d = r * w * (1 + 0.12 * sin(2 * a + j) + 0.09 * cos(a * 5 + j) + 0.05 * sin(i * 13 + k))
+                    ring.append(
+                        (x + d * cos(a) + t * 0.27, h * (t + 0.074 * sin(a * 3 + j) + 0.025 * cos(a * 2 + k)), z - d * sin(a) * 0.83)
+                    )
+                rings.append(ring)
+            loft(rings, c)
+            if name == "drift":
+                loft([[(u, y + 0.087, v) for u, y, v in ring] for ring in rings[2:]], FROST)
+        export(name)
+
+    # Awnings, linen folds, amphorae and a stack of patterned crates.
+    for s in SIDES:
+        for j in SIDES:
+            post(1.98 * s, 1.19 * j, -0.52, 3.49 - j * 0.34, 0.073, BARK)
+    for i in range(13):
+        x = (i - 6) * 0.35
+        c = CLAY if i % 2 else SNOW
+        loft(
+            [
+                [(x + u, y + v, z) for u, v in [(-0.18, -0.032), (0.18, -0.032), (0.18, 0.032), (-0.18, 0.032)]]
+                for y, z in [(3.39, -1.38), (2.86, 0), (2.57, 1.54)]
+            ],
+            c,
+        )
+        tiers(x, 1.54, [(2.29, 0.083, 0.035), (2.38, 0.173, 0.035), (2.58, 0.173, 0.035)], c)
+    box(0, 0.52, 0.9, 3.96, 1.17, 0.69, OAK)
+    for j in range(9):
+        x = 0.42 * j - 1.7
+        h = 0.54 + 0.21 * sin(j * 2.2)
+        profile((x, 1.1, 0.88), (x, 1.1 + h, 0.88), [(0, 0.12), (0.61, 0.18), (0.89, 0.075), (1, 0.096)], CLAY if j % 2 else SEA, 9)
+        post(x, 0.88, 1.1 + h, 0.061, 0.112, GOLD)
+    export("souk")
 
 
 def paving():
@@ -426,4 +518,5 @@ if __name__ == "__main__":
     desert()
     coast()
     quayside()
+    streets()
     paving()

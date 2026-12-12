@@ -5,8 +5,10 @@ import (
 	"image"
 	"image/draw"
 	"math"
+	"math/rand/v2"
 	"strings"
 
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
@@ -61,7 +63,7 @@ func finish(name string, col uint32) (tile int, meters float32) {
 		return 1, 2.8
 	case 0xfffcee:
 		if name == "white_villa" || name == "azure_dome" || name == "sail_mill" {
-			return 10, 9
+			return 2, 6
 		}
 		return 2, 5
 	case 0xa3332d, 0xd63423:
@@ -164,19 +166,24 @@ func botanicalMesh(name string) render3d.Mesh {
 		side := vec(math.Cos(angle), 0, -math.Sin(angle))
 		along := vec(math.Sin(angle), 0, math.Cos(angle))
 		root := uint32(len(m.Positions))
-		for row := range 4 {
-			t := float64(row) / 3
+		rows, cols := 4, 3
+		if tile >= 6 || name == "scrub" || name == "petals" {
+			rows, cols = 2, 2
+		}
+		for row := range rows {
+			t := float64(row) / float64(rows-1)
 			center := base.Add(along.Scale(float32(reach * t))).Add(vec(0, t*height+4*arch*t*(1-t), 0))
-			for j := range 3 {
-				k := float64(j - 1)
+			for j := range cols {
+				k := 2*float64(j)/float64(cols-1) - 1
 				normal := along.Scale(.48).Add(side.Scale(float32(k * .4))).Add(vec(0, .85-t*.3, 0)).Norm()
 				pos := center.Add(side.Scale(float32(width * k * .5))).Add(normal.Scale(float32(-.08 * k * k * width)))
 				m.Positions = append(m.Positions, pos)
 				m.Normals = append(m.Normals, normal)
-				m.UVs = append(m.UVs, math3d.Vec2{X: (float32(tile%3) + .01 + .49*float32(j)) / 3, Y: (float32(tile/3) + .99 - .98*float32(t)) / 3})
+				m.UVs = append(m.UVs, math3d.Vec2{X: (float32(tile%3) + .01 + .49*float32(k+1)) / 3, Y: (float32(tile/3) + .99 - .98*float32(t)) / 3})
 				if row > 0 && j > 0 {
-					n := root + uint32(row*3+j)
-					m.Indices = append(m.Indices, n-4, n-3, n, n-4, n, n-1)
+					n := root + uint32(row*cols+j)
+					prev := n - uint32(cols)
+					m.Indices = append(m.Indices, prev-1, prev, n, prev-1, n, n-1)
 				}
 			}
 		}
@@ -236,4 +243,121 @@ func botanicalMesh(name string) render3d.Mesh {
 		}
 	}
 	return m
+}
+
+// Populate slopes and street edges in local metres, keeping the walkable approaches clear. Only decorative, pass-through geometry belongs here.
+func (r *toonRenderer) plantLandscape(dst *[]staticProp) {
+	add := func(p staticProp) { *dst = append(*dst, p) }
+	for index, s := range world.FastTravelSpots {
+		if index != 0 && index < world.FirstDistrict {
+			continue
+		}
+		rng := rand.New(rand.NewPCG(1847, uint64(index+1)))
+		unit := rng.Float32
+		plant := func(name string, u, v, size float32) {
+			x, z := s.X+u, s.Z+v
+			y := world.GroundHeight(r.terrain, x, z)
+			if _, _, wet := world.WaterSurfaceAt(r.terrain, x, z); wet {
+				return
+			}
+			if roof, hit := world.DistrictRoof(r.terrain, x, z); hit && roof > y+.24 {
+				return
+			}
+			xf := composeNodeMat(x, y, z, 0, unit()*6.28, 0, math3d.Vec3{X: size, Y: size, Z: size})
+			addStaticWorldProp(add, r.field[name], x, y, z, 6*size, 91, xf, size > .72)
+		}
+		bed := func(name string, u, v, width, depth, size float32, count int) {
+			for range count {
+				plant(name, u+width*(unit()-.5), v+depth*(unit()-.5), size*(.61+.71*unit()))
+			}
+		}
+		switch s.ID {
+		case "canal":
+			plant("willow", 7.2, 1.5, 1.23)
+			plant("willow", -8, -15.7, .91)
+			plant("willow", 13, -22, 1.42)
+			plant("willow", -21, 2, 1.38)
+			for _, side := range []float32{-1, 1} {
+				bed("grassland", side*7.8, 4, 8, 5, 1.08, 38)
+				bed("lupine", side*5.7, 3, 4.8, 3, .79, 24)
+				bed("scrub", side*10, -13, 2, 9, 1.27, 14)
+				bed("granite", side*15, -22, 14, 3, 1.15, 9)
+				bed("grassland", side*4.54, -10, .57, 15, .55, 27)
+			}
+			bed("grassland", 0, 5, 7, 4, .36, 10)
+			bed("copse", 1, -45, 34, 8, 1.09, 9)
+		case "shrine":
+			for _, side := range []float32{-1, 1} {
+				bed("granite", side*8, -10, 7.8, 25, .9, 17)
+				bed("scrub", side*6, -8, 6, 24, 1.21, 53)
+				bed("grassland", side*4, -8, 3.8, 26, .93, 67)
+				bed("lupine", side*3.7, -8, 3.2, 26, .93, 43)
+				bed("petals", side*6, 2, 6, 10, .91, 13)
+				bed("copse", side*23, -17, 10, 40, 1.39, 12)
+			}
+			bed("flower_cherry", 1, -36, 36, 5, 1.06, 9)
+		case "fjord":
+			bed("snow_spruce", -3, -39, 46, 9, 1.42, 19)
+			bed("snow_spruce", 24, -17, 9, 49, 1.39, 15)
+			bed("snow_spruce", -25, -13, 8, 47, 1.31, 16)
+			for _, side := range []float32{-1, 1} {
+				bed("drift", side*6.1, -10, 5, 27, .78, 22)
+				bed("drift", side*19, -15, 11, 37, 2.22, 12)
+				bed("oats", side*5, -8, 4, 23, .52, 37)
+			}
+		case "sun":
+			bed("sandstone", 17, -12, 9, 21, 1.68, 13)
+			bed("sandstone", -22, -3, 9, 25, 2.41, 11)
+			bed("sandstone", -4, -5, 3, 20, .49, 14)
+			bed("oats", -5, -5, 4, 18, .85, 32)
+			bed("oats", 9, -6, 8, 22, 1.12, 46)
+			bed("scrub", 8, -1, 4, 6, .87, 16)
+			bed("sandstone", 6.6, 2, 6, 6, .61, 14)
+			plant("date_palm", -8, -8, 1.34)
+		case "azure":
+			bed("granite", -15, -14, 4, 34, 1.61, 14)
+			bed("granite", 6, -12, 3, 30, .83, 11)
+			bed("granite", -5.4, -4, .72, 13, .39, 8)
+			bed("lupine", -5, -9, 2, 25, .83, 28)
+			bed("grassland", 3, 2, 5, 8, .76, 29)
+			bed("scrub", -6, -12, 1.7, 26, 1.23, 26)
+			bed("copse", -22, -10, 6, 38, 1.21, 7)
+			bed("copse", -5, -34, 26, 7, 1.2, 6)
+			bed("lupine", 2.21, -5, 1.2, 13, .83, 20)
+		case "ft-sanctuary":
+			for i := range 35 {
+				a := float64(i) * 2.4
+				sn, cs := math.Sincos(a)
+				radius := 16 + unit()*8
+				u, v := float32(sn)*radius, float32(cs)*radius-4.5
+				if math.Abs(sn) < .17 || math.Abs(cs) < .14 {
+					continue
+				}
+				if v < -16 && (u < -19 || u > 19) {
+					continue
+				}
+				bed("grassland", u, v, 6, 6, .89, 14)
+				bed("lupine", u, v, 5, 5, .93, 9)
+				bed("scrub", u, v, 6, 6, 1.4, 8)
+				if i%3 == 1 {
+					plant("granite", u, v, 1.31)
+				}
+				if i%4 == 1 {
+					plant("copse", u, v, 1.13)
+				}
+			}
+			bed("copse", -1, -42, 78, 13, 1.41, 18)
+			for _, house := range world.SanctuaryHouses {
+				x, z, yaw, k := house.X, house.Z, house.Yaw, house.Scale
+				y := world.GroundHeight(r.terrain, x, z)
+				prop := r.propCottage
+				if house.Model == "tavern" {
+					prop = r.propTavern
+				}
+				xf := composeNodeMat(x, y, z, 0, yaw, 0, math3d.Vec3{X: k, Y: k, Z: k})
+				addStaticWorldProp(add, prop, x, y, z, 10, 130, xf, true)
+				bed("scrub", x, z-4, 12, 4, 1.59, 17)
+			}
+		}
+	}
 }
