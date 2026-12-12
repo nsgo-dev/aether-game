@@ -112,6 +112,7 @@ type staticProp struct {
 	x, y, z   float32
 	radius    float32
 	maxDistSq float32
+	motion    districtMotion
 	detail    *detailRange
 	draw      toonchar.EnvDraw
 }
@@ -1149,7 +1150,7 @@ func bakeStaticProps(cx *core.Scope, dev *gpu.Device, props []staticProp, cpuMes
 		if p.draw.Mesh == nil || p.draw.Material == nil {
 			continue
 		}
-		if _, ok := cpuMeshes[p.draw.Mesh]; !ok || p.detail != nil {
+		if _, ok := cpuMeshes[p.draw.Mesh]; !ok || p.detail != nil || p.motion != 0 {
 			unbatched = append(unbatched, p)
 			continue
 		}
@@ -1618,9 +1619,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 			dx := p.x - focus.X
 			dz := p.z - focus.Z
+			xf := p.draw.Transform
+			if p.motion != 0 {
+				xf = p.motion.pose(xf, elapsedSec)
+			}
 			shBox := shadowHalfBox + p.radius
 			if p.draw.CastsShadow && dx >= -shBox && dx <= shBox && dz >= -shBox && dz <= shBox && len(r.shadowCasters) < 64 {
-				r.shadowCasters = append(r.shadowCasters, shadowCaster{mesh: p.draw.Mesh, transform: p.draw.Transform})
+				r.shadowCasters = append(r.shadowCasters, shadowCaster{mesh: p.draw.Mesh, transform: xf})
 			}
 			if p.maxDistSq > 0 && dx*dx+dz*dz > p.maxDistSq {
 				continue
@@ -1629,6 +1634,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				continue
 			}
 			d := p.draw
+			if p.motion != 0 {
+				d.Transform = xf
+				d.Normal = toonchar.NormalMatrixOf(xf)
+			}
 			if matOverride != nil {
 				d.Material = matOverride
 			}

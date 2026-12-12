@@ -31,7 +31,7 @@ var districtProps = []string{
 	"moon_bridge", "embankment", "snow_fence", "sea_wall", "granite", "sandstone", "drift", "souk",
 	"timber_quay", "bougainvillea", "canal_house", "tea_pavilion", "river_punt", "vermilion_gate", "hill_pagoda", "flower_cherry", "stone_light",
 	"timber_hall", "red_cabin", "snow_spruce", "sun_pyramid", "sun_gate", "lotus_column", "date_palm",
-	"azure_dome", "white_villa", "sail_mill", "cypress", "slate_walk", "shrine_walk", "tile_walk", "wood_walk", "gold_walk",
+	"azure_dome", "white_villa", "sail_mill", "sail_rotor", "cypress", "slate_walk", "shrine_walk", "tile_walk", "wood_walk", "gold_walk",
 }
 
 var fieldScenery = []string{"cloud", "cascade", "spire", "grass", "glass"}

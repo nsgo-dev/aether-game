@@ -36,6 +36,35 @@ func pavingTransforms(terrain *world3d.Heightmap, x, z, halfWidth float32) []mat
 	return []math3d.Mat4{segment(z-1.25, 2.5, a, m), segment(z+1.25, 2.5, m, b)}
 }
 
+type districtMotion uint8
+
+const (
+	millSails districtMotion = iota + 1
+	mooredPunt
+)
+
+// Evaluate from the rest transform so culling, camera switches and frame rate cannot change the phase.
+func (motion districtMotion) pose(rest math3d.Mat4, seconds float32) math3d.Mat4 {
+	t := float64(seconds)
+	phase := float64(rest[12])*.37 + float64(rest[14])*.23
+	switch motion {
+	case millSails:
+		// An integrated gust changes angular velocity without reversing the sails.
+		angle := phase + .48*t + .13*math.Sin(.8*t+phase)
+		return rest.Mul(math3d.RotateZ(float32(math.Remainder(angle, 2*math.Pi))))
+	case mooredPunt:
+		swell := t*1.65 + phase
+		ripple := t*2.31 - phase
+		rest[13] += float32(.034*math.Sin(swell) + .009*math.Sin(ripple))
+		return rest.Mul(math3d.RotateX(float32(.015 * math.Cos(swell)))).Mul(math3d.RotateZ(float32(.031 * math.Sin(ripple))))
+	}
+	return rest
+}
+
+func millHub(tower math3d.Mat4) math3d.Mat4 {
+	return tower.Mul(math3d.Translate(math3d.Vec3{Y: 6.95, Z: 2.62}))
+}
+
 func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 	add := func(p staticProp) { *dst = append(*dst, p) }
 	for _, s := range world.FastTravelSpots[world.FirstDistrict:] {
@@ -75,7 +104,16 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 			case "stone_light", "lantern", "river_punt":
 				radius, reach = 4*size, 62
 			}
-			addStaticWorldProp(add, r.field[obj.Model], x, y, z, radius, reach, xf, true)
+			if obj.Model == "sail_mill" {
+				// The rotor GLB has its origin on the tower bearing in local coordinates.
+				hub := millHub(xf)
+				addStaticWorldProp(func(p staticProp) { p.motion = millSails; add(p) }, r.field["sail_rotor"], hub[12], hub[13], hub[14], 4.7*size, reach, hub, true)
+			}
+			emit := add
+			if obj.Model == "river_punt" {
+				emit = func(p staticProp) { p.motion = mooredPunt; add(p) }
+			}
+			addStaticWorldProp(emit, r.field[obj.Model], x, y, z, radius, reach, xf, true)
 			r.groundContact(add, obj.Model, x, y, z, obj.Yaw, size)
 			if obj.Model == "flower_cherry" {
 				r.hubSakuraAnchors = append(r.hubSakuraAnchors, math3d.Vec3{X: x, Y: y + 5*size, Z: z})
