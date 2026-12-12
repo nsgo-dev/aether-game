@@ -1106,6 +1106,19 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 		}
 		if a.airBlend > 0.005 && a.mocap.clipJump != nil {
 			jumpPose := a.mocap.clipJump.SampleNorm(min(.82, a.airTime*.96))
+			// Counterbalance the lifted knee, then bring both arms down as the legs extend.
+			if a.mocap.clipTakeoff != nil {
+				reach := smoothstep01(.10, .32, a.airTime)
+				fall := smoothstep01(.32, .76, a.airTime)
+				swing := reach * (1 - .65*fall)
+				rotate := func(bone int, y, z float32) {
+					jumpPose.Rots[bone] = stanceAxisQ(0, y, z).Mul(jumpPose.Rots[bone]).Norm()
+				}
+				rotate(VRMLeftUpperArm, -.35*swing, -.55*reach-.19*fall)
+				rotate(VRMRightUpperArm, -.25*swing, .18*reach+.44*fall)
+				rotate(VRMLeftLowerArm, -.36*swing, 0)
+				rotate(VRMRightLowerArm, .19*swing, 0)
+			}
 			if start := a.mocap.clipTakeoff; start != nil && a.airTime < .36 {
 				// Avoid replaying the full anticipatory squat once the server has lifted the root.
 				rise := start.SampleNorm(.05 + .95*a.airTime/.36)

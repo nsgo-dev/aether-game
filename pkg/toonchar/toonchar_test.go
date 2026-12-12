@@ -749,6 +749,12 @@ func TestVRMTransitionClips(t *testing.T) {
 		play(toonchar.AnimState{}, fps)
 		ts := play(toonchar.AnimState{Airborne: true}, fps/10)
 		play(toonchar.AnimState{Airborne: true}, fps*4/10)
+		if l == lib {
+			left, right := a.JointWorld(toonchar.VRMLeftHand), a.JointWorld(toonchar.VRMRightHand)
+			if math.Abs(float64(left[14]-right[14])) < .18 || math.Abs(float64(left[13]-right[13])) < .06 {
+				t.Errorf("airborne arms locked in a horizontal pose at %d Hz: dy %.3f dz %.3f", fps, left[13]-right[13], left[14]-right[14])
+			}
+		}
 		land := play(toonchar.AnimState{}, fps/10)
 		play(toonchar.AnimState{}, fps)
 		var water [2]math3d.Mat4
