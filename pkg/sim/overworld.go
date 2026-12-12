@@ -723,6 +723,7 @@ func (w *World) awardWildMobKill(m *wildMobState) {
 			}
 			w.SpawnLootDrop(dx, dz, d.Item, uint16(max(1, d.Count)), goldDrop, p.peerID)
 		}
+		w.ensureTutorialLoot(p, m.x, m.z, m.camp.Gold, len(drops))
 		w.applyProfileStats(p, res.LeveledUp)
 		w.persistProfile(p)
 		notice := fmt.Sprintf("+%dXP +%dG", res.XPGained, m.camp.Gold)

@@ -9,12 +9,16 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/world"
 )
 
-// Onboarding tutorial (protocol.TutorialStep*): the server advances a character's step only when it observes the step's action itself, in order: walking tutorialMoveMeters on its own (teleports and knockbacks above tutorialMaxStepMeters per tick do not count), turning the camera by tutorialTurnRad, landing a normal attack (skill slot 1), casting any other class skill, picking up a ground loot drop, equipping an item, and accepting a quest within tutorialNPCRange of a Sanctuary Town NPC. The step lives on the profile (progression.TutorialState), so it survives relogs and room moves, and a finished or skipped tutorial never comes back.
+// Onboarding tutorial (protocol.TutorialStep*): the server advances a character's step only when it observes the step's action itself, in order: walking tutorialMoveMeters on its own (teleports and knockbacks above tutorialMaxStepMeters per tick do not count), turning the camera by tutorialTurnRad, landing a normal attack (skill slot 1), casting any other class skill, picking up a ground loot drop (every overworld kill credited while at that step leaves one, see ensureTutorialLoot), equipping an item, and accepting a quest within tutorialNPCRange of a Sanctuary Town NPC. The step lives on the profile (progression.TutorialState), so it survives relogs and room moves, and a finished or skipped tutorial never comes back.
 const (
 	tutorialMoveMeters    = 6.0
 	tutorialMaxStepMeters = 2.0
 	tutorialTurnRad       = 1.0
 	tutorialNPCRange      = 6.0
+	// tutorialLootItem is the item a guaranteed tutorial drop holds (see ensureTutorialLoot).
+	tutorialLootItem = "health-potion"
+	// tutorialLootMinGold is the least gold a guaranteed tutorial drop carries, so picking it up always counts even when the bag is full.
+	tutorialLootMinGold = 5
 	// zoneTrackEveryTicks is how often LastZone is refreshed from a player's position.
 	zoneTrackEveryTicks = 15
 )
@@ -149,6 +153,22 @@ func (w *World) tutorialCommandObserver(p *playerState, cmd protocol.Command) fu
 		}
 	}
 	return func() {}
+}
+
+// ensureTutorialLoot guarantees the loot step something to pick up: when p's tutorial is at the loot step and the overworld kill p was just credited for at (x, z) left no ground drop for p (an empty roll, or a pack follower, which never rolls loot), it drops one tutorialLootItem plus campGold/2 gold (at least tutorialLootMinGold) next to the corpse, owned by p. It returns the drop ID, or 0 when no drop was needed.
+func (w *World) ensureTutorialLoot(p *playerState, x, z float32, campGold, dropped int) uint32 {
+	if dropped > 0 || !tutorialActive(p) || p.profile.Tutorial.Step != protocol.TutorialStepLoot {
+		return 0
+	}
+	item := tutorialLootItem
+	if _, ok := w.bundle.Items.Item(item); !ok {
+		item = ""
+	}
+	count := uint16(0)
+	if item != "" {
+		count = 1
+	}
+	return w.SpawnLootDrop(x+0.6, z, item, count, uint16(max(tutorialLootMinGold, campGold/2)), p.peerID)
 }
 
 // lootOnGround sums the items and gold still lying on the ground in this room.

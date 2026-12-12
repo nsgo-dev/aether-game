@@ -1,11 +1,13 @@
 package sim
 
 import (
+	"math"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
 // tutorialDriver sends input frames for one player with fresh sequence numbers and checks its tutorial step.
@@ -202,6 +204,84 @@ func TestTutorialResumesAfterRelogAndNeverReturnsOnceSkipped(t *testing.T) {
 	}
 	if p.profile.Tutorial.Active() || !p.profile.Tutorial.Skipped {
 		t.Fatalf("a skipped tutorial must never come back, got %+v", p.profile.Tutorial)
+	}
+}
+
+// TestTutorialLootStepKillAlwaysLeavesAPickup covers the loot step's guarantee: any overworld kill credited to a player at that step, even a pack follower's (which never rolls loot), leaves a ground drop owned by that player next to the corpse, and picking it up completes the step. Players past or before the step get no extra drop.
+func TestTutorialLootStepKillAlwaysLeavesAPickup(t *testing.T) {
+	w, ps := newOpenWorldTestWorld(t, 2)
+	p, other := ps[0], ps[1]
+	var follower *wildMobState
+	for _, m := range w.wildMobs {
+		if m.packFollower && !isWorldBossCamp(m.camp) {
+			follower = m
+			break
+		}
+	}
+	if follower == nil {
+		t.Fatal("no pack follower in the open world")
+	}
+	kill := func(m *wildMobState, who *playerState) {
+		t.Helper()
+		who.x, who.z = m.x+2, m.z+2
+		m.threat = map[netplay.PeerID]float64{who.peerID: 10}
+		m.lastAttacker = who.peerID
+		w.awardWildMobKill(m)
+	}
+	ownedDrops := func(who *playerState) []worldLootDrop {
+		var out []worldLootDrop
+		for _, d := range w.lootDrops {
+			if d.ownerPeer == who.peerID {
+				out = append(out, d)
+			}
+		}
+		return out
+	}
+
+	// A player still at the move step gets nothing from a follower kill.
+	if other.profile.Tutorial.Step != protocol.TutorialStepMove {
+		t.Fatalf("a new character starts at step %d", other.profile.Tutorial.Step)
+	}
+	kill(follower, other)
+	if got := ownedDrops(other); len(got) != 0 {
+		t.Fatalf("a follower kill before the loot step dropped %+v", got)
+	}
+
+	// At the loot step the same kill leaves one pickup next to the corpse.
+	p.profile.Tutorial = progression.TutorialState{Step: protocol.TutorialStepLoot}
+	kill(follower, p)
+	got := ownedDrops(p)
+	if len(got) != 1 {
+		t.Fatalf("a follower kill at the loot step left %d drops for the player, want 1: %+v", len(got), got)
+	}
+	d := got[0]
+	if d.itemID != tutorialLootItem || d.count != 1 || d.gold < tutorialLootMinGold {
+		t.Fatalf("tutorial drop is %+v, want one %s and at least %d gold", d, tutorialLootItem, tutorialLootMinGold)
+	}
+	if dist := math.Hypot(float64(d.x-follower.x), float64(d.z-follower.z)); dist > lootPickupRange/2 {
+		t.Fatalf("tutorial drop lies %.1f m from the corpse", dist)
+	}
+	found := false
+	for _, s := range w.snapshotLootDropsInto(nil) {
+		found = found || s.DropID == d.dropID
+	}
+	if !found {
+		t.Fatal("the tutorial drop is not in the room snapshot")
+	}
+	potions := p.profile.Bag.Count(tutorialLootItem)
+	p.x, p.z = d.x, d.z
+	w.ApplyCommand(p.peerID, protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255})
+	if p.profile.Tutorial.Step != protocol.TutorialStepEquip {
+		t.Fatalf("picking up the tutorial drop left the tutorial at step %d", p.profile.Tutorial.Step)
+	}
+	if p.profile.Bag.Count(tutorialLootItem) != potions+1 {
+		t.Fatalf("pickup did not deliver the %s", tutorialLootItem)
+	}
+
+	// Past the loot step, follower kills are back to paying no loot.
+	kill(follower, p)
+	if got := ownedDrops(p); len(got) != 0 {
+		t.Fatalf("a follower kill after the loot step dropped %+v", got)
 	}
 }
 

@@ -341,20 +341,44 @@ func TestE2ENewPlayerToFirstDungeonClear(t *testing.T) {
 		t.Fatal("no mob-slime-e1 camp")
 	}
 	p.moveTo("the wind slime camp", slime.X, slime.Z, 12)
-	var killedAt [2]float32
 	resting := false
-	p.drive("a slime kill with ground loot", 25*time.Second, func() (protocol.Input, bool) {
+	sawLootStep := false
+	var lastPickup time.Time
+	// One loop fights slimes until the tutorial reaches the loot step, then walks to the nearest drop by the camp and picks it up. The server guarantees every kill credited at the loot step leaves a drop, so if a drop expires or the hero dies on the way, the next kill brings a new one.
+	p.drive("a slime kill with picked-up ground loot", 35*time.Second, func() (protocol.Input, bool) {
+		step := p.tutorial().Step
+		if step > protocol.TutorialStepLoot {
+			return protocol.Input{}, true
+		}
 		snap, me, ok := p.snapshot()
 		if !ok || me.HP <= 0 {
 			// Dead heroes are released to a waypoint by the server; wait for it.
 			return protocol.Input{}, false
 		}
-		if p.tutorial().Step >= protocol.TutorialStepLoot {
-			for _, d := range snap.Drops {
-				if math.Hypot(float64(d.X-me.X), float64(d.Z-me.Z)) < 30 {
-					killedAt = [2]float32{d.X, d.Z}
-					return protocol.Input{}, true
+		if step == protocol.TutorialStepLoot {
+			sawLootStep = true
+			var drop *protocol.LootDropSnapshot
+			bestD := math.MaxFloat64
+			for i := range snap.Drops {
+				d := &snap.Drops[i]
+				if math.Hypot(float64(d.X-slime.X), float64(d.Z-slime.Z)) > 25 {
+					continue
 				}
+				if dist := math.Hypot(float64(d.X-me.X), float64(d.Z-me.Z)); dist < bestD {
+					drop, bestD = d, dist
+				}
+			}
+			if drop != nil {
+				if bestD > 1.5 {
+					return protocol.Input{MoveX: (drop.X - me.X) / float32(bestD), MoveZ: (drop.Z - me.Z) / float32(bestD)}, false
+				}
+				if time.Since(lastPickup) > 250*time.Millisecond {
+					lastPickup = time.Now()
+					if err := p.sess.SendCommand(protocol.Command{Kind: protocol.CmdPickupLoot, Arg: 255}); err != nil {
+						t.Fatalf("SendCommand(pickup): %v", err)
+					}
+				}
+				return protocol.Input{}, false
 			}
 		}
 		// Low on health: fall back into the town safe plaza and regenerate before the next pull.
@@ -400,12 +424,9 @@ func TestE2ENewPlayerToFirstDungeonClear(t *testing.T) {
 		}
 		return p.attackInput(me, target.EntityID, target.X, target.Z), false
 	})
-	if step := p.tutorial().Step; step != protocol.TutorialStepLoot {
-		t.Fatalf("after attacking and casting a skill the tutorial is at step %d, want the loot step", step)
+	if !sawLootStep || p.tutorial().Step != protocol.TutorialStepEquip {
+		t.Fatalf("the tutorial must pass the loot step on to the equip step, got step %d (saw the loot step: %v)", p.tutorial().Step, sawLootStep)
 	}
-	p.moveTo("the slime's loot", killedAt[0], killedAt[1], 0.8)
-	p.command(protocol.CmdPickupLoot, 255, 0)
-	p.waitFor("the loot step", 3*time.Second, func() bool { return p.tutorial().Step == protocol.TutorialStepEquip })
 
 	// Tutorial 6: take a piece of starter gear off and put it back on from the bag.
 	prof := p.profile()
