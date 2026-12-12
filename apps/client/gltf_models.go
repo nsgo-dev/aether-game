@@ -11,7 +11,7 @@ import (
 	"github.com/nsgo-dev/game/pkg/render3d"
 )
 
-//go:embed assets/models/*.glb assets/models/field/*.glb assets/models/wardrobe/*.glb assets/anims/*.bin
+//go:embed assets/models/*.glb assets/models/field/*.glb assets/models/relief/*.glb assets/models/wardrobe/*.glb assets/anims/*.bin
 var embeddedModelsFS embed.FS
 
 func init() {

@@ -52,11 +52,13 @@ type worldPropPart struct {
 	mesh      *render3d.GPUMesh
 	mat       *toonchar.EnvMaterial
 	isFoliage bool
+	reach     float32
 }
 
 // worldPropGPU stores the draw data for textured scenery and companions.
 type worldPropGPU struct {
-	parts []worldPropPart
+	parts  []worldPropPart
+	relief []worldPropPart
 }
 
 func (p *worldPropGPU) valid() bool {
@@ -315,6 +317,9 @@ func appendWorldPropDraws(dst []toonchar.EnvDraw, prop *worldPropGPU, xf math3d.
 func addStaticWorldProp(addFn func(staticProp), prop *worldPropGPU, x, y, z, radius, maxDist float32, xf math3d.Mat4, castsShadow bool) {
 	if prop == nil {
 		return
+	}
+	for _, layer := range prop.relief {
+		addRelief(addFn, layer, xf)
 	}
 	for _, p := range prop.parts {
 		addFn(makeStaticProp(x, y, z, radius, maxDist, p.mesh, p.mat, xf, toonchar.EnvOpaque, castsShadow && !p.isFoliage))

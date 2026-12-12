@@ -47,6 +47,7 @@ type Session struct {
 	currTime    time.Time
 	profile     protocol.ProfileUpdate
 	hasProfile  bool
+	notices     []string
 	chatLog     []protocol.ChatMessage
 	chatVer     uint64
 	rooms       []protocol.RoomSummary
@@ -154,6 +155,12 @@ func (s *Session) Poll() {
 		case protocol.MsgProfile:
 			if prof, err := protocol.DecodeProfile(pkt.Payload); err == nil {
 				s.mu.Lock()
+				if prof.LastNotice != "" {
+					s.notices = append(s.notices, prof.LastNotice)
+					if len(s.notices) > 32 {
+						s.notices = s.notices[len(s.notices)-32:]
+					}
+				}
 				s.profile = prof
 				s.hasProfile = true
 				s.mu.Unlock()
@@ -301,6 +308,15 @@ func (s *Session) ChatVersion() uint64 {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.chatVer
+}
+
+// DrainNotices delivers the last 32 pending profile notices once in arrival order. Poll can advance through several profiles before a frame is drawn.
+func (s *Session) DrainNotices() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.notices
+	s.notices = nil
+	return out
 }
 
 // Profile returns the most recent authoritative character ProfileUpdate.

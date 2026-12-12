@@ -3328,8 +3328,7 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 	// 2. Tab 0 (野外采集): the server only harvests nodes within reach, so a remote press on Ore Vein (0) is refused; teleport to the Sanctuary statue next to Herb Patch (1), harvest it, then spend today's single node refresh.
 	app.Press("id:gather-btn-0")
 	waitFor(func() bool {
-		up := state.profileSig.Get()
-		return up != nil && strings.Contains(up.LastNotice, "太远")
+		return localSysChatContains(state, "太远")
 	}, "remote gather on Ore Vein node 0 refused")
 	_ = state.session.SendCommand(protocol.Command{Kind: protocol.CmdTeleportWaypoint, Arg: 0})
 	waitFor(func() bool {

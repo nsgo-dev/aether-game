@@ -9,6 +9,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/math3d"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
 
@@ -244,6 +245,104 @@ func TestPaintedDistrictMeshes(t *testing.T) {
 			uv := m.UVs[idx]
 			if !(uv.X > 0 && uv.X < 1 && uv.Y > 0 && uv.Y < 1) {
 				t.Fatalf("%s foliage UV %v", name, uv)
+			}
+		}
+	}
+}
+
+func TestDistrictDetailDistance(t *testing.T) {
+	p := staticProp{x: 3, y: 6, z: 9, detail: &detailRange{enterSq: 100, exitSq: 121}}
+	for _, tc := range []struct {
+		distance float32
+		want     bool
+	}{
+		{11, false}, {10, true}, {10.5, true}, {11, true}, {11.1, false}, {10.5, false}, {9, true},
+	} {
+		if got := p.visibleDetail(math3d.Vec3{X: 3, Y: 6 + tc.distance, Z: 9}); got != tc.want {
+			t.Fatalf("distance %v: visibility %v, want %v", tc.distance, got, tc.want)
+		}
+	}
+}
+
+func TestDistrictRelief(t *testing.T) {
+	ground, err := decodeArt("assets/landscape/ground.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	atlas, err := newLandscapeAtlas(ground)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files, err := embeddedModelsFS.ReadDir("assets/models/relief")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		m, _, err := paletteModel("relief/" + file.Name())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Positions) > 10000 || len(m.Indices) > 15000 {
+			t.Fatalf("relief %s exceeds the mobile source budget", file.Name())
+		}
+	}
+	for _, name := range []string{"canal_house", "vermilion_gate", "red_cabin", "timber_hall", "lotus_column", "white_villa", "azure_dome"} {
+		t.Run(name, func(t *testing.T) {
+			kit := buildingRelief(name)
+			if kit.near <= 0 || kit.mid <= kit.near*1.1 || len(kit.transforms) == 0 {
+				t.Fatal("invalid detail ranges")
+			}
+			base, _, err := paletteModel(fieldFile(name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			total := len(base.Indices) / 3
+			for i, limit := range []int{30000, 150000} {
+				mesh, err := kit.mesh(atlas, i == 1)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := mesh.Validate(); err != nil {
+					t.Fatal(err)
+				}
+				total += len(mesh.Indices) / 3
+				if total > limit {
+					t.Fatalf("tier %d: %d triangles exceed %d", i, total, limit)
+				}
+				t.Logf("tier %d: %d triangles including the base", i, total)
+				low, high := float32(1), float32(0)
+				for _, n := range mesh.Normals {
+					low, high = min(low, n.Len()), max(high, n.Len())
+				}
+				if low < .299 || low > .96 || high < .99 || high > 1.001 {
+					t.Fatalf("invalid ambient visibility %f..%f", low, high)
+				}
+			}
+		})
+	}
+}
+
+func TestDistrictEntryClearance(t *testing.T) {
+	rotated := []world.DistrictProp{{Model: "red_cabin", X: 5, Z: 10, Yaw: math.Pi / 2, Scale: 2}}
+	if !blocksEntrance(rotated, 13, 10, 0) || !blocksEntrance(rotated, 13, 14, 1) || blocksEntrance(rotated, 13, 14, .5) || blocksEntrance(rotated, -3, 10, 1) {
+		t.Fatal("entrance clearance must follow the scaled porch and the radius of the decoration")
+	}
+	for id, layout := range world.DistrictLayouts {
+		for _, prop := range layout {
+			switch prop.Model {
+			case "snow_fence", "cypress":
+				span := float32(0)
+				if prop.Model == "snow_fence" {
+					span = 2.28 * prop.Scale
+				}
+				sn, cs := math.Sincos(float64(prop.Yaw))
+				for i := -10; i <= 10; i++ {
+					offset := float32(i) * span / 10
+					if blocksEntrance(layout, prop.X+float32(cs)*offset, prop.Z-float32(sn)*offset, .18*prop.Scale) {
+						t.Errorf("%s: %s at (%v,%v) blocks a doorway", id, prop.Model, prop.X, prop.Z)
+						break
+					}
+				}
 			}
 		}
 	}

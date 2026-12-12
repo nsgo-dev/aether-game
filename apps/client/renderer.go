@@ -112,6 +112,7 @@ type staticProp struct {
 	x, y, z   float32
 	radius    float32
 	maxDistSq float32
+	detail    *detailRange
 	draw      toonchar.EnvDraw
 }
 
@@ -906,7 +907,22 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		if err != nil {
 			return err
 		}
-		r.field[name] = &worldPropGPU{parts: []worldPropPart{{mesh: gm}}}
+		obj := &worldPropGPU{parts: []worldPropPart{{mesh: gm}}}
+		r.field[name] = obj
+		kit := buildingRelief(name)
+		if kit.kit != "" {
+			for level, reach := range []float32{kit.mid, kit.near} {
+				detail, err := kit.mesh(atlas, level == 1)
+				if err != nil {
+					return fmt.Errorf("building %s: %w", name, err)
+				}
+				mesh, err := render3d.UploadMesh(cx, dev, detail, render3d.MeshUpload{Label: fmt.Sprintf("%s.relief.%d", name, level), Retained: true})
+				if err != nil {
+					return err
+				}
+				obj.relief = append(obj.relief, worldPropPart{mesh: mesh, reach: reach})
+			}
+		}
 	}
 	craftTex, err := uploadSRGB("landscape", atlas.image)
 	if err != nil {
@@ -931,6 +947,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	for _, name := range districtProps {
 		obj := r.field[name]
 		obj.parts[0].mat = craftMat
+		for j := range obj.relief {
+			obj.relief[j].mat = craftMat
+		}
 		mesh := botanicalMesh(name)
 		if len(mesh.Indices) > 0 {
 			gm, err := uploadMesh(name+".leaves", mesh)
@@ -1108,7 +1127,7 @@ func bakeStaticProps(cx *core.Scope, dev *gpu.Device, props []staticProp, cpuMes
 		if p.draw.Mesh == nil || p.draw.Material == nil {
 			continue
 		}
-		if _, ok := cpuMeshes[p.draw.Mesh]; !ok {
+		if _, ok := cpuMeshes[p.draw.Mesh]; !ok || p.detail != nil {
 			unbatched = append(unbatched, p)
 			continue
 		}
@@ -1572,6 +1591,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	emitStaticProps := func(props []staticProp, matOverride *toonchar.EnvMaterial) {
 		for i := range props {
 			p := &props[i]
+			if !p.visibleDetail(cam.Pos) {
+				continue
+			}
 			dx := p.x - focus.X
 			dz := p.z - focus.Z
 			shBox := shadowHalfBox + p.radius
