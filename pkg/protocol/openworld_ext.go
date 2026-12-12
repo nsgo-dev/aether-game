@@ -351,3 +351,264 @@ func ProfessionCraftFromArg(arg uint8) (idx, times int, ok bool) {
 	}
 	return 0, 0, false
 }
+
+// Open-world state tags allocated after the first three.
+const (
+	// ExtTagExplored (ProfileUpdate) carries the character's explored-cell bitmask (pkg/world exploration grid), persisted server-side per character. Payload: AppendExplored. The server sends it in the first update of a connection to a room and whenever ExtTagExploredAdd cannot describe the change; an update without it (or ExtTagExploredAdd) leaves the cells the client knows unchanged.
+	ExtTagExplored uint8 = ExtRangeOpenWorld + 3
+	// ExtTagWorldClock (Welcome and Snapshot) carries the server's day/night phase, the day length and the weather the server chose for every biome, so every client in a shard shows the same time of day and the same weather. Payload: AppendWorldClock. Snapshots restate it only when it changes or periodically; clients advance the phase on their own clock in between.
+	ExtTagWorldClock uint8 = ExtRangeOpenWorld + 4
+	// ExtTagQuestObjectives (ProfileUpdate) lists where the character's tracked and main-story quests send it next: the area of every unfinished objective that has an overworld location, and the turn-in NPC of quests ready to hand in. Payload: AppendQuestObjectives. Sent when the list changes; an update without it keeps the last list.
+	ExtTagQuestObjectives uint8 = ExtRangeOpenWorld + 5
+	// ExtTagExploredAdd (ProfileUpdate) lists cells explored since the last ExtTagExplored or ExtTagExploredAdd the client received, to be added to its mask. Payload: AppendExploredAdd.
+	ExtTagExploredAdd uint8 = ExtRangeOpenWorld + 6
+)
+
+// ExploredCellCount is the number of exploration cells (world.ExploreCellCount).
+const ExploredCellCount = ExploredMaskBytes * 8
+
+// MaxExploredAdd is the most cells one ExtTagExploredAdd lists; a larger change is sent as a whole ExtTagExplored mask.
+const MaxExploredAdd = 48
+
+// AppendExploredAdd appends the ExtTagExploredAdd payload: count uint8, then each cell index as a little-endian uint16. Indices past ExploredCellCount and cells past MaxExploredAdd are dropped.
+func AppendExploredAdd(buf []byte, cells []uint16) []byte {
+	countAt := len(buf)
+	buf = append(buf, 0)
+	n := 0
+	for _, c := range cells {
+		if n == MaxExploredAdd {
+			break
+		}
+		if int(c) >= ExploredCellCount {
+			continue
+		}
+		buf = binary.LittleEndian.AppendUint16(buf, c)
+		n++
+	}
+	buf[countAt] = uint8(n)
+	return buf
+}
+
+// DecodeExploredAdd reads an ExtTagExploredAdd payload, refusing one whose length does not match its count or that names a cell past ExploredCellCount.
+func DecodeExploredAdd(payload []byte) ([]uint16, bool) {
+	if len(payload) < 1 {
+		return nil, false
+	}
+	n := int(payload[0])
+	if n > MaxExploredAdd || len(payload) != 1+2*n {
+		return nil, false
+	}
+	out := make([]uint16, n)
+	for i := range out {
+		c := binary.LittleEndian.Uint16(payload[1+2*i:])
+		if int(c) >= ExploredCellCount {
+			return nil, false
+		}
+		out[i] = c
+	}
+	return out, true
+}
+
+// MergeExplored folds the exploration fields of a ProfileUpdate into the mask the client already knows (prev, valid when hadPrev): a whole ExtTagExplored replaces it, an ExtTagExploredAdd adds its cells, and an update with neither keeps it. ok reports whether the result is known.
+func MergeExplored(prev [ExploredMaskBytes]byte, hadPrev bool, ext []ExtField) (mask [ExploredMaskBytes]byte, ok bool) {
+	mask, ok = prev, hadPrev
+	if raw, found := ExtGet(ext, ExtTagExplored); found {
+		if full, valid := DecodeExplored(raw); valid {
+			mask, ok = full, true
+		}
+	}
+	if raw, found := ExtGet(ext, ExtTagExploredAdd); found && ok {
+		if cells, valid := DecodeExploredAdd(raw); valid {
+			for _, c := range cells {
+				mask[c>>3] |= 1 << (c & 7)
+			}
+		}
+	}
+	return mask, ok
+}
+
+// ExploredMaskBytes is the size of an ExtTagExplored payload: one bit per exploration cell (world.ExploreMaskBytes).
+const ExploredMaskBytes = 128
+
+// AppendExplored appends the ExtTagExplored payload: the ExploredMaskBytes bitmask, cell index cz*32+cx, least significant bit first. A shorter mask is zero-padded and a longer one truncated.
+func AppendExplored(buf []byte, mask []byte) []byte {
+	n := min(len(mask), ExploredMaskBytes)
+	buf = append(buf, mask[:n]...)
+	for range ExploredMaskBytes - n {
+		buf = append(buf, 0)
+	}
+	return buf
+}
+
+// DecodeExplored reads an ExtTagExplored payload; one of the wrong size reports false.
+func DecodeExplored(payload []byte) ([ExploredMaskBytes]byte, bool) {
+	var out [ExploredMaskBytes]byte
+	if len(payload) != ExploredMaskBytes {
+		return out, false
+	}
+	copy(out[:], payload)
+	return out, true
+}
+
+// ProfileExplored returns the explored-cell bitmask a ProfileUpdate carries; ok is false for an update from a server without exploration.
+func ProfileExplored(p ProfileUpdate) ([ExploredMaskBytes]byte, bool) {
+	raw, ok := ExtGet(p.Ext, ExtTagExplored)
+	if !ok {
+		return [ExploredMaskBytes]byte{}, false
+	}
+	return DecodeExplored(raw)
+}
+
+// Weather states the server schedules per biome (ExtTagWorldClock). The client renders each with its own preset.
+const (
+	WeatherClear  uint8 = 0
+	WeatherCloudy uint8 = 1
+	WeatherRain   uint8 = 2
+	WeatherStorm  uint8 = 3
+	WeatherSnow   uint8 = 4
+	// WeatherKinds is the number of weather states.
+	WeatherKinds = 5
+)
+
+// MaxWorldClockBiomes caps the per-biome weather list of an ExtTagWorldClock payload.
+const MaxWorldClockBiomes = 16
+
+// WorldClockView is the server's time of day and weather.
+type WorldClockView struct {
+	// DayLengthSec is how many real seconds one full day/night cycle lasts (at least 1).
+	DayLengthSec uint16
+	// Phase is the time of day as a fraction of the cycle scaled to 65536: 0 is midnight, 16384 is 06:00, 32768 is noon.
+	Phase uint16
+	// Weather is the weather state (Weather*) the server chose for each biome, in world.BiomeID order.
+	Weather []uint8
+}
+
+// DayFraction returns the time of day in [0, 1): 0 is midnight, 0.5 is noon.
+func (v WorldClockView) DayFraction() float32 { return float32(v.Phase) / 65536 }
+
+// BiomeWeather returns the weather the server chose for biome, or WeatherClear when the view does not list it.
+func (v WorldClockView) BiomeWeather(biome uint8) uint8 {
+	if int(biome) < len(v.Weather) {
+		return v.Weather[biome]
+	}
+	return WeatherClear
+}
+
+// AppendWorldClock appends the ExtTagWorldClock payload: DayLengthSec uint16, Phase uint16 (little-endian), count uint8, then one weather byte per biome. Weather past MaxWorldClockBiomes is dropped and unknown states are sent as WeatherClear.
+func AppendWorldClock(buf []byte, v WorldClockView) []byte {
+	buf = binary.LittleEndian.AppendUint16(buf, max(v.DayLengthSec, 1))
+	buf = binary.LittleEndian.AppendUint16(buf, v.Phase)
+	n := min(len(v.Weather), MaxWorldClockBiomes)
+	buf = append(buf, uint8(n))
+	for _, k := range v.Weather[:n] {
+		if k >= WeatherKinds {
+			k = WeatherClear
+		}
+		buf = append(buf, k)
+	}
+	return buf
+}
+
+// DecodeWorldClock reads an ExtTagWorldClock payload, refusing one whose length does not match its count, whose day length is 0, or which names an unknown weather state.
+func DecodeWorldClock(payload []byte) (WorldClockView, bool) {
+	if len(payload) < 5 {
+		return WorldClockView{}, false
+	}
+	n := int(payload[4])
+	if n > MaxWorldClockBiomes || len(payload) != 5+n {
+		return WorldClockView{}, false
+	}
+	v := WorldClockView{
+		DayLengthSec: binary.LittleEndian.Uint16(payload),
+		Phase:        binary.LittleEndian.Uint16(payload[2:]),
+		Weather:      make([]uint8, n),
+	}
+	if v.DayLengthSec == 0 {
+		return WorldClockView{}, false
+	}
+	for i, k := range payload[5:] {
+		if k >= WeatherKinds {
+			return WorldClockView{}, false
+		}
+		v.Weather[i] = k
+	}
+	return v, true
+}
+
+// WorldClockFromExt returns the world clock carried by an extension block (a Welcome's or a Snapshot's); ok is false when the field is missing or malformed.
+func WorldClockFromExt(ext []ExtField) (WorldClockView, bool) {
+	raw, ok := ExtGet(ext, ExtTagWorldClock)
+	if !ok {
+		return WorldClockView{}, false
+	}
+	return DecodeWorldClock(raw)
+}
+
+// QuestObjectiveTurnIn is the QuestObjectiveArea.Objective of a quest's turn-in NPC (the quest is ready to hand in).
+const QuestObjectiveTurnIn uint8 = 0xFF
+
+// MaxQuestObjectiveAreas caps one ExtTagQuestObjectives payload (10 bytes per entry).
+const MaxQuestObjectiveAreas = 48
+
+// QuestObjectiveArea is one place a quest sends the character: the area of an unfinished objective, or the quest's turn-in NPC. On the wire X and Z are rounded to 0.1 m and Radius to 0.1 m.
+type QuestObjectiveArea struct {
+	QuestIndex uint16 // catalog index in data/quests.yaml order
+	Objective  uint8  // objective index in definition order, or QuestObjectiveTurnIn
+	Tracked    bool   // the quest is pinned on the HUD tracker (main-story quests are listed untracked unless pinned)
+	X, Z       float32
+	Radius     float32
+}
+
+// AppendQuestObjectives appends the ExtTagQuestObjectives payload: count uint8, then per entry QuestIndex uint16, Objective uint8, flags uint8 (bit 0 = Tracked), X and Z int16 decimeters, Radius uint16 decimeters (little-endian). Entries past MaxQuestObjectiveAreas are dropped.
+func AppendQuestObjectives(buf []byte, areas []QuestObjectiveArea) []byte {
+	n := min(len(areas), MaxQuestObjectiveAreas)
+	buf = append(buf, uint8(n))
+	for _, a := range areas[:n] {
+		buf = binary.LittleEndian.AppendUint16(buf, a.QuestIndex)
+		flags := uint8(0)
+		if a.Tracked {
+			flags |= 1
+		}
+		buf = append(buf, a.Objective, flags)
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(decimeters(a.X)))
+		buf = binary.LittleEndian.AppendUint16(buf, uint16(decimeters(a.Z)))
+		buf = binary.LittleEndian.AppendUint16(buf, udecimeters(a.Radius))
+	}
+	return buf
+}
+
+// DecodeQuestObjectives reads an ExtTagQuestObjectives payload, refusing one whose length does not match its count or that sets unknown flags.
+func DecodeQuestObjectives(payload []byte) ([]QuestObjectiveArea, bool) {
+	if len(payload) < 1 {
+		return nil, false
+	}
+	n := int(payload[0])
+	if n > MaxQuestObjectiveAreas || len(payload) != 1+10*n {
+		return nil, false
+	}
+	out := make([]QuestObjectiveArea, 0, n)
+	for i := range n {
+		e := payload[1+10*i : 11+10*i]
+		if e[3]&^1 != 0 {
+			return nil, false
+		}
+		out = append(out, QuestObjectiveArea{
+			QuestIndex: binary.LittleEndian.Uint16(e),
+			Objective:  e[2],
+			Tracked:    e[3]&1 != 0,
+			X:          float32(int16(binary.LittleEndian.Uint16(e[4:]))) / telegraphDecimeters,
+			Z:          float32(int16(binary.LittleEndian.Uint16(e[6:]))) / telegraphDecimeters,
+			Radius:     float32(binary.LittleEndian.Uint16(e[8:])) / telegraphDecimeters,
+		})
+	}
+	return out, true
+}
+
+// ProfileQuestObjectives returns the quest objective areas a ProfileUpdate carries; ok is false for an update from a server without them.
+func ProfileQuestObjectives(p ProfileUpdate) ([]QuestObjectiveArea, bool) {
+	raw, ok := ExtGet(p.Ext, ExtTagQuestObjectives)
+	if !ok {
+		return nil, false
+	}
+	return DecodeQuestObjectives(raw)
+}

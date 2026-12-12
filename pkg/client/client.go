@@ -64,6 +64,15 @@ type Session struct {
 	// serverOffset is the server clock minus the local clock, measured when the last Welcome carrying protocol.ExtTagServerTime arrived (hasServerTime).
 	serverOffset  time.Duration
 	hasServerTime bool
+	// worldClock is the latest time of day and weather the server announced (Welcome or snapshot, protocol.ExtTagWorldClock), received at worldClockAt on the local clock (worldclock.go).
+	worldClock    protocol.WorldClockView
+	worldClockAt  time.Time
+	hasWorldClock bool
+	// explored and objectives are the world map state the server sends only when it changes (worldstate.go); every profile the session hands out carries the latest of both.
+	explored      [protocol.ExploredMaskBytes]byte
+	hasExplored   bool
+	objectives    []byte
+	hasObjectives bool
 }
 
 // ServerOffset returns the server clock minus the local clock, measured from the last Welcome's protocol.ExtTagServerTime; ok is false before such a Welcome (an older server), when the offset is 0.
@@ -198,6 +207,7 @@ func (s *Session) Poll() {
 					s.serverOffset = time.UnixMilli(ms).Sub(now)
 					s.hasServerTime = true
 				}
+				s.noteWorldClock(w.Ext, now)
 				s.mu.Unlock()
 			}
 		case protocol.MsgZoneTransfer:
@@ -264,6 +274,7 @@ func (s *Session) Poll() {
 				if fresh {
 					s.interp.record(dst, now, s.tickDur())
 					s.reconcileOwn(dst, now)
+					s.noteWorldClock(dst.Ext, now)
 				}
 				switch {
 				case staleRoom:
@@ -284,6 +295,7 @@ func (s *Session) Poll() {
 			if prof, err := protocol.DecodeProfile(pkt.Payload); err == nil {
 				mergeQuestExt(&prof)
 				s.mu.Lock()
+				s.mergeWorldMapState(&prof)
 				s.profile = prof
 				s.hasProfile = true
 				s.mu.Unlock()

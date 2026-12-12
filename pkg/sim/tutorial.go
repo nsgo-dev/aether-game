@@ -238,7 +238,7 @@ func (w *World) stepInstanceZoneTracking() {
 	}
 }
 
-// withOpenWorldProfileExt adds the tutorial state and every profession's skill to a ProfileUpdate's extension block.
+// withOpenWorldProfileExt adds the tutorial state, every profession's skill, the world map's explored cells and the quest objective areas to a ProfileUpdate's extension block.
 func (w *World) withOpenWorldProfileExt(p *playerState, upd protocol.ProfileUpdate) protocol.ProfileUpdate {
 	prof := p.profile
 	if prof == nil {
@@ -246,5 +246,5 @@ func (w *World) withOpenWorldProfileExt(p *playerState, upd protocol.ProfileUpda
 	}
 	upd.Ext = protocol.ExtSet(upd.Ext, protocol.ExtTagTutorial, protocol.AppendTutorial(nil, prof.Tutorial.View()))
 	upd.Ext = protocol.ExtSet(upd.Ext, protocol.ExtTagProfessions, protocol.AppendProfessionSkills(nil, prof.ProfessionSkills()))
-	return upd
+	return w.withWorldMapExt(p, upd)
 }

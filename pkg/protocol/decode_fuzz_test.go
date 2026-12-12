@@ -255,6 +255,25 @@ func fuzzSeeds() map[string][][]byte {
 			protocol.AppendTutorial(nil, protocol.TutorialView{Step: 2, Flags: 0}),
 			protocol.AppendTutorial(nil, protocol.TutorialView{Step: 255, Flags: 255}),
 		},
+		"FuzzDecodeExplored": {
+			protocol.AppendExplored(nil, nil),
+			protocol.AppendExplored(nil, bytes.Repeat([]byte{0xA5}, protocol.ExploredMaskBytes)),
+		},
+		"FuzzDecodeExploredAdd": {
+			protocol.AppendExploredAdd(nil, []uint16{0, 33, 1023}),
+			protocol.AppendExploredAdd(nil, nil),
+		},
+		"FuzzDecodeWorldClock": {
+			protocol.AppendWorldClock(nil, protocol.WorldClockView{DayLengthSec: 2880, Phase: 32768, Weather: []uint8{protocol.WeatherRain, protocol.WeatherSnow, protocol.WeatherClear, protocol.WeatherStorm}}),
+			protocol.AppendWorldClock(nil, protocol.WorldClockView{DayLengthSec: 60}),
+		},
+		"FuzzDecodeQuestObjectives": {
+			protocol.AppendQuestObjectives(nil, []protocol.QuestObjectiveArea{
+				{QuestIndex: 3, Objective: 1, Tracked: true, X: 120.5, Z: -88, Radius: 8},
+				{QuestIndex: 9, Objective: protocol.QuestObjectiveTurnIn, X: -4, Z: 6.5, Radius: 5},
+			}),
+			protocol.AppendQuestObjectives(nil, nil),
+		},
 		"FuzzDecodeTelegraphs": {
 			protocol.AppendTelegraphs(nil, []protocol.Telegraph{
 				{EntityID: 7, Shape: protocol.TelegraphAvoid, X: 12.5, Z: -3, Radius: 6, ImpactTick: 900, TotalSec: 2.5},
@@ -662,6 +681,55 @@ func FuzzDecodeTutorial(f *testing.F) {
 			return
 		}
 		roundTrip(t, v, appendOnly(protocol.AppendTutorial), okDecoder(protocol.DecodeTutorial))
+	})
+}
+
+func FuzzDecodeExplored(f *testing.F) {
+	addSeeds(f, "FuzzDecodeExplored")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, ok := protocol.DecodeExplored(data)
+		if !ok {
+			return
+		}
+		enc := func(m [protocol.ExploredMaskBytes]byte) []byte { return protocol.AppendExplored(nil, m[:]) }
+		roundTrip(t, v, enc, okDecoder(protocol.DecodeExplored))
+	})
+}
+
+func FuzzDecodeExploredAdd(f *testing.F) {
+	addSeeds(f, "FuzzDecodeExploredAdd")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, ok := protocol.DecodeExploredAdd(data)
+		if !ok {
+			return
+		}
+		assertMaxLen(t, "added cells", len(v), protocol.MaxExploredAdd)
+		roundTrip(t, v, appendOnly(protocol.AppendExploredAdd), okDecoder(protocol.DecodeExploredAdd))
+	})
+}
+
+func FuzzDecodeWorldClock(f *testing.F) {
+	addSeeds(f, "FuzzDecodeWorldClock")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, ok := protocol.DecodeWorldClock(data)
+		if !ok {
+			return
+		}
+		assertMaxLen(t, "weather", len(v.Weather), protocol.MaxWorldClockBiomes)
+		roundTrip(t, v, appendOnly(protocol.AppendWorldClock), okDecoder(protocol.DecodeWorldClock))
+	})
+}
+
+func FuzzDecodeQuestObjectives(f *testing.F) {
+	addSeeds(f, "FuzzDecodeQuestObjectives")
+	f.Fuzz(func(t *testing.T, data []byte) {
+		v, ok := protocol.DecodeQuestObjectives(data)
+		if !ok {
+			return
+		}
+		assertFinite(t, v)
+		assertMaxLen(t, "objectives", len(v), protocol.MaxQuestObjectiveAreas)
+		roundTrip(t, v, appendOnly(protocol.AppendQuestObjectives), okDecoder(protocol.DecodeQuestObjectives))
 	})
 }
 

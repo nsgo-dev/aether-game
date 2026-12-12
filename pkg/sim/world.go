@@ -173,6 +173,8 @@ type playerState struct {
 	inspect *protocol.InspectResult
 	// lootResults are the latest need/greed roll results this player took part in, newest last (loot_rolls.go).
 	lootResults []protocol.LootRollResult
+	// explore tracks when the player's newly explored map cells were last sent (exploration.go).
+	explore exploreRuntime
 }
 
 type bossState struct {
@@ -240,6 +242,11 @@ type timedEvent struct {
 
 // World is one authoritative dungeon encounter instance stepped at a fixed rate.
 type World struct {
+	// dayCycle configures the day/night cycle and weather schedule announced in every snapshot (daycycle.go).
+	dayCycle DayCycle
+	// clockAnnounce is the world clock last put into a snapshot (appendWorldClockExt).
+	clockAnnounce worldClockAnnounce
+
 	roomID          uint64
 	tickRate        int
 	arenaRadius     float32
@@ -3169,6 +3176,7 @@ func (w *World) FillSnapshot(dst *protocol.Snapshot) {
 		dst.Ext = protocol.ExtSet(dst.Ext, protocol.ExtTagAddTargets, protocol.AppendAddTargets(nil, addTargets))
 	}
 	w.appendTelegraphExt(dst)
+	w.appendWorldClockExt(dst)
 	w.appendWingStageExt(dst)
 	w.appendInputAckExt(dst)
 	w.appendEmoteExt(dst)

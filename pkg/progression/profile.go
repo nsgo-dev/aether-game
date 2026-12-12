@@ -28,8 +28,8 @@ const (
 	MaxEnhanceLevel = 10
 	// MaxSkillRank is the cap for individual active skill upgrades (Lv.1..Lv.5).
 	MaxSkillRank = 5
-	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write. Version 5 adds the onboarding tutorial, LastZone and the Herbalism and Fishing gathering professions. Version 6 adds equipment slot durability and the weekly endgame reward ledger. Version 7 adds multi-item mail attachments (MailRecord.Items) and mail expiry (MailRecord.SentAt, Returned).
-	SnapshotVersion = 7
+	// SnapshotVersion is the persisted profile schema version. Version 4 covers the fields added after v3 (pets, achievements, events, daily counters, bank, bag/bank soulbound flags) so an older binary refuses a newer save instead of silently dropping those fields on its next write. Version 5 adds the onboarding tutorial, LastZone and the Herbalism and Fishing gathering professions. Version 6 adds equipment slot durability and the weekly endgame reward ledger. Version 7 adds multi-item mail attachments (MailRecord.Items) and mail expiry (MailRecord.SentAt, Returned). Version 8 adds the explored-cell bitmask of the world map (Explored).
+	SnapshotVersion = 8
 )
 
 // EquipmentSlotNames lists all 18 typed paperdoll equipment slots in protocol order.
@@ -177,6 +177,8 @@ type ProfileSnapshot struct {
 	// DurabilityLoss is the durability each equipment slot has lost (0 = fully repaired); Endgame is the weekly endgame reward ledger.
 	DurabilityLoss [protocol.EquipSlots]uint8 `json:"durabilityLoss,omitzero"`
 	Endgame        EndgameState               `json:"endgame,omitzero"`
+	// Explored is the world map's explored-cell bitmask (world.ExploreMask, world.ExploreMaskBytes bytes); empty when nothing is explored.
+	Explored []byte `json:"explored,omitempty"`
 }
 
 // TutorialState is the persisted onboarding tutorial progress. Step is the index of the current step (protocol.TutorialStep*); the server advances it only when it observes the step's action, so a relog resumes at the same step.
@@ -324,8 +326,10 @@ type Profile struct {
 	// DurabilityLoss is how many durability points each equipment slot has lost (durability.go); Endgame tracks the weekly endgame rewards (endgame.go).
 	DurabilityLoss [protocol.EquipSlots]uint8
 	Endgame        EndgameState
-	Loot           *loot.Roller
-	stream         *random.Stream
+	// Explored is the world map's explored cells (exploration.go): the server reveals the cells around the character as it moves, and the client fogs every other cell.
+	Explored world.ExploreMask
+	Loot     *loot.Roller
+	stream   *random.Stream
 	// wishStream is the Starlight Wish gacha RNG, seeded from crypto/rand on first use and deliberately not persisted.
 	wishStream *random.Stream
 
@@ -1602,6 +1606,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		LastZone:                p.LastZone,
 		DurabilityLoss:          p.DurabilityLoss,
 		Endgame:                 p.Endgame,
+		Explored:                p.ExploredSnapshot(),
 	}
 }
 
@@ -1652,6 +1657,11 @@ func MigrateSnapshot(snap ProfileSnapshot) (ProfileSnapshot, error) {
 		// v7 lets a letter carry up to MaxMailAttachments item stacks and expire: the single legacy attachment moves into Items, and Restore stamps unstamped letters with the server clock so their MailExpiry starts now.
 		migrateMailV7(&snap.Economy)
 		snap.Version = 7
+	}
+	if snap.Version < 8 {
+		// v8 adds the world map's explored cells: a character saved before it is credited with the surroundings of Sanctuary Town and of every waypoint it unlocked, since it has stood at each of them.
+		snap.Explored = seedExploredV8(snap)
+		snap.Version = 8
 	}
 	return snap, nil
 }
@@ -1829,6 +1839,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	p.LastZone = snap.LastZone
 	p.DurabilityLoss = clampDurabilityLoss(snap.DurabilityLoss)
 	p.Endgame = snap.Endgame
+	p.restoreExplored(snap.Explored)
 	p.EnsureQuestCycles(p.Now())
 	p.Quests.StartReady()
 	return nil

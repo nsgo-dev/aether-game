@@ -157,15 +157,15 @@ func TestRestoreStillRejectsCorruptSnapshots(t *testing.T) {
 	}
 }
 
-// The schema is at v7 since multi-item mail with expiry landed; older saves migrate forward and newer ones are refused.
+// The schema is at v8 since the world map's explored cells landed; older saves migrate forward and newer ones are refused.
 func TestSnapshotVersionV3MigratesToCurrent(t *testing.T) {
 	_, p := newRestoreProfile(t)
-	if progression.SnapshotVersion != 7 {
-		t.Fatalf("SnapshotVersion = %d, want 7", progression.SnapshotVersion)
+	if progression.SnapshotVersion != 8 {
+		t.Fatalf("SnapshotVersion = %d, want 8", progression.SnapshotVersion)
 	}
 	snap := p.Snapshot()
-	if snap.Version != 7 {
-		t.Fatalf("new snapshots must be written as v7, got %d", snap.Version)
+	if snap.Version != 8 {
+		t.Fatalf("new snapshots must be written as v8, got %d", snap.Version)
 	}
 	v3 := snap
 	v3.Version = 3
@@ -173,12 +173,12 @@ func TestSnapshotVersionV3MigratesToCurrent(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MigrateSnapshot(v3): %v", err)
 	}
-	if mig.Version != 7 {
-		t.Fatalf("v3 migrated to %d, want 7", mig.Version)
+	if mig.Version != 8 {
+		t.Fatalf("v3 migrated to %d, want 8", mig.Version)
 	}
-	v8 := snap
-	v8.Version = 8
-	if _, err := progression.MigrateSnapshot(v8); err == nil {
-		t.Fatal("a v8 save from a newer binary must be rejected")
+	v9 := snap
+	v9.Version = 9
+	if _, err := progression.MigrateSnapshot(v9); err == nil {
+		t.Fatal("a v9 save from a newer binary must be rejected")
 	}
 }

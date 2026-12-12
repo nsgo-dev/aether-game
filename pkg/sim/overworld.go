@@ -409,6 +409,7 @@ func (w *World) stepOverworld(peerIDs []netplay.PeerID, dt float32) {
 	// Step roaming wild monsters outside Sanctuary Town safe zone.
 	w.stepWildMobs(peerIDs, dt)
 	w.stepHubZoneTracking()
+	w.stepExploration()
 
 	if enteredWing >= 0 {
 		w.enterDungeon(uint8(enteredWing))

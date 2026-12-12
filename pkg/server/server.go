@@ -70,6 +70,8 @@ type Config struct {
 	SeatHold time.Duration
 	// Now is the server clock: every room's resets (daily, weekly, lockouts, festival events, PvP seasons, affix rotation, mail expiry), the shared ops and social hubs, the time announced to clients in the Welcome (protocol.ExtTagServerTime), and the instance grace period, seat holds and carried state. nil uses time.Now; it is always read in UTC.
 	Now func() time.Time
+	// DayCycle configures the day/night cycle length and the per-biome weather schedule every room derives from Now (the zero value uses sim.DefaultDayLength and sim.DefaultWeatherPeriod). All rooms of the server share it, so every shard shows the same time of day and weather; it is announced in the Welcome and every snapshot (protocol.ExtTagWorldClock).
+	DayCycle sim.DayCycle
 	// BeforeStep, when set, runs on a room's match goroutine right before every world step with the room's ID and world. It is an instrumentation hook (and the fault-injection point of the room panic tests); a panic in it is handled like a panic in the step.
 	BeforeStep func(roomID uint64, world *sim.World)
 	// Logf receives room panic reports (room ID, recovered value and stack); nil uses log.Printf.
@@ -513,13 +515,17 @@ func (s *Server) markSeated(peer netplay.PeerID, roomID uint64) {
 }
 
 func (s *Server) sendWelcome(peer netplay.PeerID, roomID uint64) {
+	now := s.now().UTC()
 	welcome := protocol.EncodeWelcome(protocol.Welcome{
 		RoomID:      roomID,
 		PeerID:      peer,
 		TickRate:    uint16(s.cfg.TickRate),
 		ArenaRadius: sim.DefaultArenaRadius,
-		// The server clock every reset runs on (Config.Now), so the client shows reset and expiry timers on it rather than on its own clock.
-		Ext: []protocol.ExtField{{Tag: protocol.ExtTagServerTime, Data: protocol.AppendServerTime(nil, s.now().UTC().UnixMilli())}},
+		// The server clock every reset runs on (Config.Now), so the client shows reset and expiry timers on it rather than on its own clock; and the time of day and weather derived from it (Config.DayCycle), so the first frame already shows the shard's sky.
+		Ext: []protocol.ExtField{
+			{Tag: protocol.ExtTagServerTime, Data: protocol.AppendServerTime(nil, now.UnixMilli())},
+			{Tag: protocol.ExtTagWorldClock, Data: protocol.AppendWorldClock(nil, sim.WorldClockAt(now, s.cfg.DayCycle))},
+		},
 	})
 	if err := sendControl(s.Host.Transport, peer, welcome); err == nil {
 		s.bytesOut.Add(uint64(len(welcome)))
@@ -1320,6 +1326,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 		// One server clock drives every reset (daily, weekly, lockouts, events, seasons, affixes, mail expiry) as well as instance grace and seat holds.
 		world.SetRoomClock(s.cfg.Now)
 	}
+	world.SetDayCycle(s.cfg.DayCycle)
 	s.mu.Lock()
 	kind := s.roomKind[roomID]
 	spec := s.instanceSpecs[roomID]
