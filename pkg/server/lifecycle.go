@@ -273,7 +273,7 @@ func (h *latencyHistogram) cumulative(bounds []time.Duration) ([]uint64, uint64)
 	return counts, total
 }
 
-// OpsCollector returns a collector for gameserver.Health.AddCollector that exports, summed over servers: players online (aether_players_online), snapshot bytes sent (aether_snapshot_bytes_sent_total), the room tick duration histogram (aether_room_tick_duration_seconds), parties waiting for an instance room (aether_instance_queue_waiting), and from hub the anti-cheat violations flagged (aether_anticheat_flags_total) and the gold held by online characters (aether_gold_in_circulation). It writes the Prometheus text format directly for the reason given on SaveQueueCollector.
+// OpsCollector returns a collector for gameserver.Health.AddCollector that exports, summed over servers: players online (aether_players_online), snapshot bytes sent (aether_snapshot_bytes_sent_total), the room tick duration histogram (aether_room_tick_duration_seconds), parties waiting for an instance room (aether_instance_queue_waiting), and from hub the anti-cheat violations flagged (aether_anticheat_flags_total) and the gold held by online characters (aether_gold_in_circulation). It writes the Prometheus text format directly for the reason given on SaveQueueCollector (https://github.com/nsgo-dev/nsgo-game/issues/3901).
 func OpsCollector(hub *sim.LiveOpsHub, servers ...*Server) func(io.Writer) {
 	return func(w io.Writer) {
 		players, queued := 0, 0

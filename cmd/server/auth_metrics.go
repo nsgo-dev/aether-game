@@ -38,7 +38,7 @@ func (c *authFailureCounter) total() uint64 {
 	return n
 }
 
-// collector exports the counts as aether_auth_failures_total{kind=...} for gameserver.Health.AddCollector.
+// collector exports the counts as aether_auth_failures_total{kind=...} for gameserver.Health.AddCollector. It writes the Prometheus text format by hand because gameserver offers no API for games to publish custom counters on /metrics (https://github.com/nsgo-dev/nsgo-game/issues/3901); switch to that registry once it exists.
 func (c *authFailureCounter) collector() func(io.Writer) {
 	return func(w io.Writer) {
 		fmt.Fprintf(w, "# HELP aether_auth_failures_total Refused credentials: join tokens, account logins and password changes.\n# TYPE aether_auth_failures_total counter\n")

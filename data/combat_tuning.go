@@ -30,7 +30,7 @@ func finitePositive(v float64) bool {
 	return v > 0 && !math.IsInf(v, 0)
 }
 
-// validateSkillTuning checks one class skill's combat coefficients and records whether its ability already applies Power or Heal to the target through an instant effect, refusing values that disagree with that effect.
+// validateSkillTuning checks one class skill's combat coefficients and records whether its ability already applies Power or Heal to the target through an instant effect, refusing values that disagree with that effect. The coefficients sit on SkillSlotDef in classes.yaml instead of on the ability because ability.Parse decodes with KnownFields and rejects game-specific numeric params on ability.Def (https://github.com/nsgo-dev/nsgo-game/issues/3908); move them onto the ability and drop this cross-check once that lands.
 func validateSkillTuning(sk *SkillSlotDef, slot int, def ability.Def, effects map[string]stats.Effect) error {
 	for _, v := range []float64{sk.Power, sk.Heal, sk.ShieldPct, sk.ShieldSec, sk.ComboFinisherMult, sk.ComboFinisherEnergy, sk.ComboWindowSec} {
 		if !finiteNonNegative(v) {

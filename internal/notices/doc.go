@@ -1,2 +1,2 @@
-// Package notices keeps THIRD_PARTY_NOTICES.md honest: its tests compare the "Go modules" table against every requirement in go.mod and check each declared license against the module's own license file.
+// Package notices keeps THIRD_PARTY_NOTICES.md honest: its tests compare the "Go modules" table against every requirement in go.mod and check each declared license against the module's own license file. The asset sections of that file are kept by hand because nsgo.yaml cannot declare third-party notices for non-Go assets, so the THIRD_PARTY_NOTICES.txt that nsgo build bundles lists Go modules only (https://github.com/nsgo-dev/nsgo/issues/4159).
 package notices
