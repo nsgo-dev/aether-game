@@ -612,7 +612,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 		}
 	}
 
-	potionSlot := func(testID, keyLabel, iconArt, itemID string, hoverIdx int, onPress func()) core.Node {
+	potionSlot := func(testID, keyLabel, itemID string, hoverIdx int, onPress func()) core.Node {
 		return core.View{
 			TestID: testID,
 			Role:   core.RoleButton,
@@ -638,7 +638,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 			},
 			Children: []core.Node{
 				core.Image{
-					Source: artImageSource(iconArt),
+					Source: itemIconSource(itemID),
 					Style:  iconFill,
 				},
 				core.View{
@@ -3666,10 +3666,10 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											skillSlot(1),
 											skillSlot(2),
 											skillSlot(3),
-											potionSlot("potion-hp-btn", "Q", "icon_potion_hp.jpg", "health-potion", 6, func() {
+											potionSlot("potion-hp-btn", "Q", "health-potion", 6, func() {
 												a.pendingUseHP = true
 											}),
-											potionSlot("potion-mp-btn", "7", "icon_potion_mp.jpg", "mana-potion", 7, func() {
+											potionSlot("potion-mp-btn", "7", "mana-potion", 7, func() {
 												a.pendingUseMP = true
 											}),
 											// Action Bar Page Switcher (1/2) & Lock Micro-Column

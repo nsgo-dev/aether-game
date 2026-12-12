@@ -59,9 +59,6 @@ func packDamaged(s protocol.Snapshot) bool {
 func TestProceduralGearIconsAreDistinct(t *testing.T) {
 	seen := make(map[string]string, len(proceduralGearIcons))
 	for id := range proceduralGearIcons {
-		if fn := itemIconFiles[id]; fn != proceduralGearIconPrefix+id {
-			t.Fatalf("itemIconFiles[%q] = %q, want the procedural entry", id, fn)
-		}
 		src := itemIconSource(id)
 		img := src.Pixels
 		if img == nil || img.Bounds() != image.Rect(0, 0, 64, 64) {

@@ -8,7 +8,6 @@ import (
 	"image/draw"
 	_ "image/jpeg"
 	"math"
-	"strings"
 	"sync"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
@@ -44,6 +43,9 @@ func decodeEmbeddedArtImage(name string) (*image.RGBA, error) {
 // (where NSGo's decodedImageCache skips ImageSource.Data), and preserves
 // pointer identity for ImageSource.Same across repeated SourceFunc calls.
 func artImageSource(name string) core.ImageSource {
+	if shape, ok := emptySlotGlyphs[name]; ok {
+		return emptySlotGlyphSource(name, shape)
+	}
 	artSourceMu.RLock()
 	if src, ok := artSourceCache[name]; ok {
 		artSourceMu.RUnlock()
@@ -87,123 +89,26 @@ func classPortraitSourceForGender(classIdx, gender uint8) core.ImageSource {
 	}
 }
 
+// skillIconSource is the action-bar icon of class classIdx's skill in slot slotIdx (0..5): the procedural icon of that skill's ability from data/classes.yaml, drawn by icons_gen.go.
 func skillIconSource(classIdx uint8, slotIdx int) core.ImageSource {
-	if slotIdx < 0 {
-		slotIdx = 0
-	}
-	if slotIdx > 5 {
-		slotIdx = 5
-	}
-	return artImageSource(fmt.Sprintf("skill_c%d_%d.jpg", classIdx%3, slotIdx))
+	slotIdx = max(0, min(slotIdx, 5))
+	return skillIcon(classSkillID(classIdx, slotIdx))
 }
 
-var itemIconFiles = map[string]string{
-	// Consumables & Currency
-	"health-potion":   "icon_potion_hp.jpg",
-	"mana-potion":     "icon_potion_mp.jpg",
-	"elixir-fury":     "icon_potion_hp.jpg",
-	"elixir-aegis":    "icon_potion_mp.jpg",
-	"feast-starlight": "icon_shard.jpg",
-	"scroll-haste":    "gear_cloak.jpg",
-	"potion-purify":   "icon_potion_mp.jpg",
-	"crystal-hearth":  "icon_shard.jpg",
-	"aether-shard":    "icon_shard.jpg",
-
-	// Weapons (10 unique)
-	"starter-blade":       "item_starter_blade.jpg",
-	"zenith-blade":        "item_zenith_blade.jpg",
-	"celestial-staff":     "item_celestial_staff.jpg",
-	"glacier-blade":       "item_glacier_blade.jpg",
-	"aether-relic-blade":  "item_aether_relic_blade.jpg",
-	"astral-greatsword":   "item_astral_greatsword.jpg",
-	"starlight-wand":      "item_starlight_wand.jpg",
-	"windcleaver-axe":     "item_windcleaver_axe.jpg",
-	"silverwing-crossbow": "item_silverwing_crossbow.jpg",
-	"gleam-handbow":       "item_gleam_handbow.jpg",
-
-	// Chest Armor & Robes (9 unique)
-	"starter-cuirass":       "item_starter_cuirass.jpg",
-	"knight-cuirass":        "item_knight_cuirass.jpg",
-	"starweave-robe":        "item_starweave_robe.jpg",
-	"aether-aegis-plate":    "item_aether_aegis_plate.jpg",
-	"astral-plate":          "item_astral_plate.jpg",
-	"sakura-kimono":         "item_sakura_kimono.jpg",
-	"academy-sailor-dress":  "item_academy_sailor_dress.jpg",
-	"rose-witch-gown":       "item_rose_witch_gown.jpg",
-	"azure-academy-uniform": "item_azure_academy_uniform.jpg",
-
-	// Cloaks & Backpieces (5 unique)
-	"windwing-cloak":    "gear_cloak.jpg",
-	"frostweave-mantle": "item_frostweave_mantle.jpg",
-	"seraphim-mantle":   "item_seraphim_mantle.jpg",
-	"seraph-wings":      "item_seraph_wings.jpg",
-	"ribbon-cape":       "item_ribbon_cape.jpg",
-
-	// Head Accessories (6 unique)
-	"starlight-helm":    "gear_helm.jpg",
-	"crown-of-eternity": "item_crown_of_eternity.jpg",
-	"valkyrie-diadem":   "item_valkyrie_diadem.jpg",
-	"astral-crown":      "item_astral_crown.jpg",
-	"sakura-bow":        "item_sakura_bow.jpg",
-	"cat-ear-band":      "item_cat_ear_band.jpg",
-
-	// Neck (2 unique)
-	"crescent-pendant": "gear_neck.jpg",
-	"zephyr-amulet":    "item_zephyr_amulet.jpg",
-
-	// Shoulders (2 unique)
-	"lionheart-pauldrons": "gear_shoulder.jpg",
-	"frostfang-pauldrons": "item_frostfang_pauldrons.jpg",
-
-	// Shirt & Tabard (2 unique)
-	"moonsilk-shirt":      "gear_shirt.jpg",
-	"aether-order-tabard": "gear_tabard.jpg",
-
-	// Wrists (2 unique)
-	"mithril-bracers": "gear_wrist.jpg",
-	"runic-vambraces": "item_runic_vambraces.jpg",
-
-	// Hands (2 unique)
-	"dragonscale-gauntlets": "gear_hands.jpg",
-	"starforged-gauntlets":  "item_starforged_gauntlets.jpg",
-
-	// Waist (2 unique)
-	"obsidian-belt":    "gear_waist.jpg",
-	"celestial-girdle": "item_celestial_girdle.jpg",
-
-	// Legs (3 unique)
-	"sanctum-greaves": "gear_legs.jpg",
-	"glacial-cuisses": "item_glacial_cuisses.jpg",
-	"astral-greaves":  "item_astral_greaves.jpg",
-
-	// Feet (2 unique)
-	"silverwing-boots":  "gear_feet.jpg",
-	"windstrider-boots": "item_windstrider_boots.jpg",
-
-	// Rings (5 unique)
-	"crimson-signet":  "gear_ring1.jpg",
-	"amethyst-band":   "gear_ring2.jpg",
-	"windsong-signet": "item_windsong_signet.jpg",
-	"sunfire-band":    "item_sunfire_band.jpg",
-	"lunaria-signet":  "item_lunaria_signet.jpg",
-
-	// Trinkets (5 unique)
-	"starter-charm":       "gear_trinket1.jpg",
-	"phoenix-ember-charm": "gear_trinket2.jpg",
-	"dawn-emblem":         "item_dawn_emblem.jpg",
-	"sovereign-sigil":     "item_sovereign_sigil.jpg",
-	"starlight-chalice":   "item_starlight_chalice.jpg",
-
-	// Offhands (7 unique)
-	"astral-aegis-shield": "gear_offhand.jpg",
-	"radiant-aegis":       "item_radiant_aegis.jpg",
-	"aether-grimoire":     "item_aether_grimoire.jpg",
-	"windwood-buckler":    "item_windwood_buckler.jpg",
-	"thorned-bulwark":     "item_thorned_bulwark.jpg",
-	"celestial-codex":     "item_celestial_codex.jpg",
-	"royal-tower-shield":  "item_royal_tower_shield.jpg",
+// classSkillID is the ability id of class classIdx's skill in slot slotIdx, or "" when the catalog does not define it.
+func classSkillID(classIdx uint8, slotIdx int) string {
+	b, err := iconBundle()
+	if err != nil || len(b.Classes.Classes) == 0 {
+		return ""
+	}
+	skills := b.Classes.Classes[int(classIdx)%len(b.Classes.Classes)].Skills
+	if slotIdx < 0 || slotIdx >= len(skills) {
+		return ""
+	}
+	return skills[slotIdx].ID
 }
 
+// itemIconSource is the one icon lookup every UI surface uses for an item. Every icon is drawn by committed Go code: gems by gemIconSource, gathered and crafted profession goods by professionItemIconSource, the itemization-ladder gear in gear_icons.go by proceduralGearIconSource, and every other item (and any unknown id) by the generator in icons_gen.go.
 func itemIconSource(itemID string) core.ImageSource {
 	if g, ok := progression.GemByItemID(itemID); ok {
 		return gemIconSource(g)
@@ -211,13 +116,32 @@ func itemIconSource(itemID string) core.ImageSource {
 	if src, ok := professionItemIconSource(itemID); ok {
 		return src
 	}
-	if fn, ok := itemIconFiles[itemID]; ok {
-		if id, drawn := strings.CutPrefix(fn, proceduralGearIconPrefix); drawn {
-			return proceduralGearIconSource(id)
-		}
-		return artImageSource(fn)
+	if _, ok := proceduralGearIcons[itemID]; ok {
+		return proceduralGearIconSource(itemID)
 	}
-	return artImageSource("icon_weapon.jpg")
+	return itemIcon(itemID)
+}
+
+// emptySlotGlyphs maps the names the paperdoll and forge panels pass to artImageSource for an empty equipment slot to the silhouette drawn for that slot; the glyphs are generated in code (emptySlotGlyphSource), not loaded from files.
+var emptySlotGlyphs = map[string]string{
+	"icon_weapon.jpg":   "sword",
+	"gear_helm.jpg":     "helm",
+	"gear_neck.jpg":     "pendant",
+	"gear_shoulder.jpg": "pauldron",
+	"gear_cloak.jpg":    "cloak",
+	"gear_chest.jpg":    "armor",
+	"gear_shirt.jpg":    "robe",
+	"gear_tabard.jpg":   "tabard",
+	"gear_wrist.jpg":    "bracer",
+	"gear_hands.jpg":    "glove",
+	"gear_waist.jpg":    "belt",
+	"gear_legs.jpg":     "legs",
+	"gear_feet.jpg":     "boot",
+	"gear_ring1.jpg":    "ring",
+	"gear_ring2.jpg":    "ring",
+	"gear_trinket1.jpg": "charm",
+	"gear_trinket2.jpg": "chalice",
+	"gear_offhand.jpg":  "shield",
 }
 
 // gemIconSource synthesizes and caches a crisp 64x64 faceted RPG jewel icon

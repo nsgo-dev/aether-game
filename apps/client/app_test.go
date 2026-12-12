@@ -541,27 +541,6 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"portrait_vanguard_m.jpg",
 		"portrait_cleric_m.jpg",
 		"portrait_arcanist_m.jpg",
-		"icon_weapon.jpg",
-		"icon_shard.jpg",
-		"icon_potion_hp.jpg",
-		"icon_potion_mp.jpg",
-		"gear_helm.jpg",
-		"gear_neck.jpg",
-		"gear_shoulder.jpg",
-		"gear_cloak.jpg",
-		"gear_chest.jpg",
-		"gear_shirt.jpg",
-		"gear_tabard.jpg",
-		"gear_wrist.jpg",
-		"gear_hands.jpg",
-		"gear_waist.jpg",
-		"gear_legs.jpg",
-		"gear_feet.jpg",
-		"gear_ring1.jpg",
-		"gear_ring2.jpg",
-		"gear_trinket1.jpg",
-		"gear_trinket2.jpg",
-		"gear_offhand.jpg",
 		"dungeon_0.jpg",
 		"dungeon_1.jpg",
 		"dungeon_2.jpg",
@@ -593,18 +572,7 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	seenGearIcons := make(map[string]string, len(bundle.Items.Items()))
 	for _, it := range bundle.Items.Items() {
-		if it.Equip != "" {
-			fn, ok := itemIconFiles[it.ID]
-			if !ok {
-				t.Fatalf("equippable item %q missing explicit entry in itemIconFiles", it.ID)
-			}
-			if prev, dup := seenGearIcons[fn]; dup {
-				t.Fatalf("duplicate gear icon %q shared by %q and %q", fn, prev, it.ID)
-			}
-			seenGearIcons[fn] = it.ID
-		}
 		src := itemIconSource(it.ID)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 || src.Pixels.Bounds().Dy() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)

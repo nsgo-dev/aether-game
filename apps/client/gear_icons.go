@@ -7,7 +7,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// proceduralGearIconPrefix marks an itemIconFiles entry whose icon is drawn in code by proceduralGearIconSource instead of loaded from assets/art.
+// proceduralGearIconPrefix keys the cached proceduralGearIconSource images in artSourceCache.
 const proceduralGearIconPrefix = "proc-gear:"
 
 // gearIconSpec describes one procedurally drawn equipment icon: a slot silhouette, its main material color and an accent color (gem, trim, buckle or emblem).
@@ -60,12 +60,6 @@ var proceduralGearIcons = map[string]gearIconSpec{
 	"frostlight-tome":  {shape: "tome", pri: 0x1e3a8a, sec: 0x7dd3fc},
 }
 
-func init() {
-	for id := range proceduralGearIcons {
-		itemIconFiles[id] = proceduralGearIconPrefix + id
-	}
-}
-
 // proceduralGearIconSource draws (once, then caches) the 64x64 icon of a proceduralGearIcons item: a shaded slot silhouette with a dark outline and accent details on a vignetted backdrop tinted by the accent color.
 func proceduralGearIconSource(itemID string) core.ImageSource {
 	key := proceduralGearIconPrefix + itemID
@@ -78,7 +72,7 @@ func proceduralGearIconSource(itemID string) core.ImageSource {
 
 	sp, ok := proceduralGearIcons[itemID]
 	if !ok {
-		return artImageSource("icon_weapon.jpg")
+		return itemIcon(itemID)
 	}
 	const sz = 64
 	img := image.NewRGBA(image.Rect(0, 0, sz, sz))

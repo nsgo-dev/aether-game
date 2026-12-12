@@ -31,6 +31,41 @@ func skillIcon(id string) core.ImageSource {
 	return cachedGenIcon("skill:"+id, func() *image.RGBA { return renderSkillIcon(id) })
 }
 
+// emptySlotGlyphSource is the faint silver silhouette an empty equipment slot shows (cached under key name).
+func emptySlotGlyphSource(name, shape string) core.ImageSource {
+	return cachedGenIcon("slot:"+name, func() *image.RGBA { return drawSlotGlyph(iconShapes[shape]) })
+}
+
+// drawSlotGlyph renders shape as a muted engraving on a dark tile, so an empty slot reads as "nothing equipped" next to the saturated item icons.
+func drawSlotGlyph(shape iconShape) *image.RGBA {
+	if shape == nil {
+		shape = iconShapes["shard"]
+	}
+	img := image.NewRGBA(image.Rect(0, 0, genIconSize, genIconSize))
+	const px = genIconSize / 2.0
+	for y := range genIconSize {
+		for x := range genIconSize {
+			p := iv2{(float64(x)+0.5)/px - 1, (float64(y)+0.5)/px - 1}
+			r := 16 + 8*(1-p.y)
+			g := 18 + 8*(1-p.y)
+			b := 26 + 10*(1-p.y)
+			q := iv2{p.x / 0.82, p.y / 0.82}
+			d := shape(q) * 0.82
+			if cover := smooth01(0.5 - d*px); cover > 0 {
+				edge := smooth01(0.5 - math.Abs(d*px+1.2))
+				fill := 58 + 26*edge
+				r, g, b = r*(1-cover)+fill*cover, g*(1-cover)+(fill+4)*cover, b*(1-cover)+(fill+14)*cover
+			}
+			off := y*img.Stride + x*4
+			img.Pix[off+0] = uint8(math.Min(255, r))
+			img.Pix[off+1] = uint8(math.Min(255, g))
+			img.Pix[off+2] = uint8(math.Min(255, b))
+			img.Pix[off+3] = 255
+		}
+	}
+	return img
+}
+
 func cachedGenIcon(key string, render func() *image.RGBA) core.ImageSource {
 	genIconMu.Lock()
 	defer genIconMu.Unlock()
