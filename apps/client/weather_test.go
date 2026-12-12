@@ -233,6 +233,10 @@ func TestComposedWeatherDarkensAtNight(t *testing.T) {
 	if lum(night.skyAmbient) >= lum(day.skyAmbient) || lum(night.fogColor) >= lum(day.fogColor) {
 		t.Fatal("night ambient and fog must be darker than at noon")
 	}
+	// Night must stay readable: the town and its distant scenery were swallowed by near-black fog when the night ambient and fog fell to about a tenth of noon.
+	if lum(night.skyAmbient) < 0.3*lum(day.skyAmbient) || lum(night.groundAmbient) < 0.5*lum(day.groundAmbient) || lum(night.fogColor) < 0.4*lum(day.fogColor) {
+		t.Fatalf("night too dark: sky ambient %.3f vs %.3f, ground %.3f vs %.3f, fog %.3f vs %.3f", lum(night.skyAmbient), lum(day.skyAmbient), lum(night.groundAmbient), lum(day.groundAmbient), lum(night.fogColor), lum(day.fogColor))
+	}
 	if day.sunDir != dayLighting(0.5).lightDir {
 		t.Fatal("the sun direction must follow the time of day")
 	}

@@ -11,6 +11,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -319,11 +320,27 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	}
 }
 
+// testResourceRoot is where the app's resources/ tree lives for this test process. Headless go test runs in the package directory, so it is resources/ there. Under 'nsgo test -target', the tests run inside a packaged app whose resources sit where NSGo's ReadAsset looks for them: Contents/Resources of the macOS bundle, the executable's directory elsewhere.
+func testResourceRoot() string {
+	if st, err := os.Stat("resources"); err == nil && st.IsDir() {
+		return "resources"
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return "resources"
+	}
+	if runtime.GOOS == "darwin" {
+		return filepath.Join(filepath.Dir(exe), "..", "Resources")
+	}
+	return filepath.Dir(exe)
+}
+
 // preloadZoneAssetsFromDisk fills store with every zone file from resources/zones, as if each zone had finished downloading. TestMain runs it on the client's store.
 func preloadZoneAssetsFromDisk(store *zoneAssetStore) error {
+	root := testResourceRoot()
 	for _, z := range lazyAssetZones() {
 		for _, f := range z.files {
-			data, err := os.ReadFile(filepath.Join("resources", "zones", z.id, filepath.FromSlash(f)))
+			data, err := os.ReadFile(filepath.Join(root, "zones", z.id, filepath.FromSlash(f)))
 			if err != nil {
 				return err
 			}

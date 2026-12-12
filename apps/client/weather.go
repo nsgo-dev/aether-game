@@ -499,13 +499,14 @@ func dayLighting(phase float32) dayLight {
 		return [3]float32{a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t}
 	}
 	moonTint := [3]float32{0.62, 0.72, 1.00}
-	nightSky := [3]float32{0.14, 0.18, 0.36}
+	// Night stays a readable blue rather than black: the sky ambient and the fog are multiplied by this tint, and a darker one swallowed the town and distant scenery in near-black fog.
+	nightSky := [3]float32{0.46, 0.54, 0.80}
 	white := [3]float32{1, 1, 1}
 	return dayLight{
 		lightDir:     src.Norm().Scale(-1),
 		daylight:     d,
 		keyScale:     0.22 + 0.78*d,
-		ambientScale: 0.42 + 0.58*d,
+		ambientScale: 0.66 + 0.34*d,
 		keyTint:      mix3(mix3(moonTint, white, d), [3]float32{1.00, 0.66, 0.42}, twilight*0.55),
 		skyTint:      mix3(mix3(nightSky, white, d), [3]float32{1.00, 0.72, 0.56}, twilight*0.40),
 		skyExposure:  0.30 + 0.70*d,
