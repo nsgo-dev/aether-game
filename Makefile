@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-field build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -9,12 +9,14 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
 KILN ?= kiln
-WARDROBE_KILN ?= $(KILN)
 FIELD_OUT := apps/client/assets/models/field
 
-build-models: build-wardrobe build-field
+build-models: build-wardrobe build-field build-sanctuary
 	$(KILN) sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
 	$(KILN) sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
+
+build-sanctuary:
+	KILN="$(KILN)" python3 -B assets_src/sanctuary.py
 
 build-field:
 	KILN="$(KILN)" python3 assets_src/field.py
@@ -24,12 +26,12 @@ build-field:
 # Wardrobe weapons, offhands and the hero accessories, with the flags apps/client/assets/models/wardrobe/PROVENANCE.md records.
 build-wardrobe: $(GEAR_CAD)
 	mkdir -p $(WARDROBE_OUT) $(MODEL_TMP)
-	$(WARDROBE_KILN) assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
-	$(WARDROBE_KILN) mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
+	$(KILN) assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
+	$(KILN) mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
 	for f in $(WEAPON_CAD); do \
 		n=$$(basename $$f .cad.yaml); \
-		$(WARDROBE_KILN) cad -unwrap-uv -o $(MODEL_TMP)/$$n.glb $$f && \
-		$(WARDROBE_KILN) mesh -subdivide 1 -smooth 1 -o $(WARDROBE_OUT)/$$n.glb $(MODEL_TMP)/$$n.glb || exit 1; \
+		$(KILN) cad -unwrap-uv -o $(MODEL_TMP)/$$n.glb $$f && \
+		$(KILN) mesh -subdivide 1 -smooth 1 -o $(WARDROBE_OUT)/$$n.glb $(MODEL_TMP)/$$n.glb || exit 1; \
 	done
 
 # The Go packers under assets_src normalize third-party source models; they read files that are not in the repository, so each target takes IN=<source file> (and OUT where the destination varies). PACK_FLAGS passes extra packer flags.

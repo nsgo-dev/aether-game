@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"math"
 	"strings"
 
@@ -45,14 +46,77 @@ type worldPropPart struct {
 	isFoliage bool
 }
 
-// worldPropGPU holds a multi-primitive textured CC0 architecture or nature prop
-// (KayKit Medieval / Dungeon Remastered / Quaternius Stylized Nature MegaKit).
+// worldPropGPU stores the draw data for textured scenery and companions.
 type worldPropGPU struct {
 	parts []worldPropPart
 }
 
 func (p *worldPropGPU) valid() bool {
 	return p != nil && len(p.parts) > 0
+}
+
+// Project the shingles and timber over the cottage and inn while keeping Kiln's other swatches in the same draw. The lowest strip holds the original colour atlas.
+func houseAtlas(doc *gltf.Document, inn bool) (image.Image, error) {
+	if len(doc.Meshes) != 1 || len(doc.Meshes[0].Primitives) != 1 || len(doc.Materials) != 1 || doc.Materials[0].BaseColorTexture == nil {
+		return nil, fmt.Errorf("expected a single building palette")
+	}
+	p := &doc.Meshes[0].Primitives[0]
+	base := doc.Materials[0].BaseColorTexture
+	if base.TextureIndex < 0 || base.TextureIndex >= len(doc.Textures) {
+		return nil, fmt.Errorf("invalid building texture index %d", base.TextureIndex)
+	}
+	palette, err := doc.DecodeImage(doc.Textures[base.TextureIndex].Source)
+	if err != nil {
+		return nil, err
+	}
+	roof, err := decodeEmbeddedArtImage("tex_roof.jpg")
+	if err != nil {
+		return nil, err
+	}
+	timber, err := decodeEmbeddedArtImage("tex_timber.jpg")
+	if err != nil {
+		return nil, err
+	}
+	if palette.Bounds().Dy() > 128 || palette.Bounds().Dx() > 512 || len(p.TexCoords0) != len(p.Positions) {
+		return nil, fmt.Errorf("incompatible building palette")
+	}
+	atlas := image.NewRGBA(image.Rect(0, 0, 512, 1024))
+	draw.Draw(atlas, image.Rect(0, 0, 512, 512), roof, image.Point{}, draw.Src)
+	draw.Draw(atlas, image.Rect(0, 512, 512, 896), timber, image.Point{}, draw.Src)
+	draw.Draw(atlas, image.Rect(0, 896, 512, 1024), palette, image.Point{}, draw.Src)
+	if inn {
+		// Warm clay glaze, preserving the same dark grout and edge highlights.
+		for y := 0; y < 512; y++ {
+			for x := 0; x < 512; x++ {
+				c := atlas.RGBAAt(x, y)
+				atlas.SetRGBA(x, y, color.RGBA{R: uint8(min(255, int(c.G)*3/2)), G: uint8((int(c.G) + int(c.R)) / 2), B: c.B / 2, A: 255})
+			}
+		}
+	}
+	eaves, depth := float32(3.9), float32(2.84)
+	if inn {
+		eaves, depth = 4.76, 3.43
+	}
+	for i, uv := range p.TexCoords0 {
+		x, y := uv.X*float32(palette.Bounds().Dx()), uv.Y*float32(palette.Bounds().Dy())
+		r, g, b, _ := palette.At(int(x), int(y)).RGBA()
+		y += 896
+		pos := p.Positions[i]
+		// Match the sRGB materials in sanctuary.house by colour rather than by part order.
+		switch (r>>8)<<16 | (g>>8)<<8 | b>>8 {
+		case 0x197682, 0x276578, 0xac3152, 0xc66542:
+			// The projecting gable medallions share the roof colours but sit beyond the shingle ends.
+			if pos.Y >= eaves-.01 && pos.Z >= -depth-.01 && pos.Z <= depth+.01 {
+				x = 256 + 242*pos.Z/depth
+				y = 492 - 465*(pos.Y-eaves)/2.35
+			}
+		case 0xaa6241:
+			x = 256 + 68*pos.X
+			y = 880 - 350*pos.Y/(eaves+.12)
+		}
+		p.TexCoords0[i] = math3d.Vec2{X: x / 512, Y: y / 1024}
+	}
+	return atlas, nil
 }
 
 func loadWorldPropGPU(
@@ -74,6 +138,13 @@ func loadWorldPropGPU(
 		return nil
 	}
 
+	var building image.Image
+	if fileName == "world_cottage.glb" || fileName == "world_tavern.glb" {
+		building, err = houseAtlas(doc, fileName == "world_tavern.glb")
+		if err != nil {
+			return nil
+		}
+	}
 	imgCache := map[int]*render3d.GPUTexture{}
 	getTex := func(matIdx int) *render3d.GPUTexture {
 		if matIdx < 0 || matIdx >= len(doc.Materials) {
@@ -94,9 +165,13 @@ func loadWorldPropGPU(
 		if cached, ok := imgCache[src]; ok {
 			return cached
 		}
-		dec, err := doc.DecodeImage(src)
-		if err != nil || dec == nil {
-			return nil
+		dec := building
+		if dec == nil {
+			decoded, err := doc.DecodeImage(src)
+			if err != nil || decoded == nil {
+				return nil
+			}
+			dec = decoded
 		}
 		rgba := toonchar.ImageToRGBAInPlace(dec)
 		gtex, err := render3d.UploadTexture(cx, dev, rgba, render3d.TextureUpload{
@@ -164,11 +239,10 @@ func loadWorldPropGPU(
 					alphaCut = 0.42
 				}
 			}
-			sway := float32(0)
+			sway := windSway
 			shadowCol := [3]float32{0.62, 0.67, 0.80}
 			rimCol := [3]float32{0.26, 0.34, 0.48}
-			if alphaCut > 0 {
-				sway = windSway
+			if alphaCut > 0 || windSway > 0 {
 				shadowCol = [3]float32{0.58, 0.70, 0.72}
 				rimCol = [3]float32{0.55, 0.82, 0.46}
 				if strings.Contains(fileName, "sakura") {
@@ -265,7 +339,14 @@ func buildGenshinSlimeTexture(topCol, midCol, botCol color.NRGBA) *image.NRGBA {
 		for x := range size {
 			u := float64(x) / float64(size-1) // 0.5 = front center (+Z)
 			c := base
-			// Glossy translucent anime jelly crown highlight near upper dome
+			// Opaline crest with an eight-pointed glint.
+			dx, dy := math.Abs(u-.5)*12, math.Abs(v-.35)*6
+			if dx+dy < .48 {
+				r := math.Hypot(dx, dy)
+				edge := .18 + .11*math.Pow(math.Cos(4*math.Atan2(dy, dx)), 4)
+				c = lerpC(c, white, .81*(1-smoothstep64(edge-.025, edge+.025, r)))
+			}
+			// Crown reflection
 			if v > 0.14 && v < 0.30 {
 				hd := math.Hypot((u-0.44)*3.2, (v-0.21)*7.5)
 				if hd < 1.0 {

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/game/pkg/scene3d"
 	"github.com/nsgo-dev/game/pkg/scenemodel"
@@ -125,7 +126,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 						MaxHP: 10000,
 					},
 				}
-				distance := float32(12.5)
+				distance, pitch, yaw := float32(12.5), float32(.28), float32(0)
 				renderer.sceneMode = sceneWorld
 				switch view {
 				case "actors":
@@ -139,6 +140,14 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					}
 					snap.Pets = []protocol.PetSnapshot{{EntityID: 5, Kind: protocol.PetKindSummon, ModelID: 4, X: -1.95, Z: 1.5}}
 					snap.Drops = []protocol.LootDropSnapshot{{DropID: 1, X: -4.2, Z: 1.6, Rarity: 2}}
+				case "cottage", "inn":
+					x := float32(-21.1)
+					distance, pitch, yaw = 12.2, .05, .56
+					if view == "inn" {
+						x = 24.5
+						distance, pitch, yaw = 13, .24, 0
+					}
+					snap.Players[0].X, snap.Players[0].Y, snap.Players[0].Z = x, world.GroundHeight(world.OverworldTerrain(), x, -13), -13
 				case "ore":
 					snap.Players[0].X, snap.Players[0].Z = 11, 5.1
 					distance = 3.6
@@ -164,7 +173,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 				}
 				renderErr = renderer.draw(
 					frame, snap, netplay.PeerID(1), 0,
-					0, 0.28, distance,
+					yaw, pitch, distance,
 					0, 0, 0, nil,
 					renderer.startTime.Add(time.Duration(step)*100*time.Millisecond),
 					false, 0, false,
@@ -191,6 +200,8 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		{name: "glider", zone: protocol.ZoneHub},
 		{name: "vista", zone: protocol.ZoneHub},
 		{name: "bosses", zone: protocol.ZoneHub},
+		{name: "cottage", zone: protocol.ZoneHub},
+		{name: "inn", zone: protocol.ZoneHub},
 	}
 	for _, sh := range shots {
 		view = sh.name

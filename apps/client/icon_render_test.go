@@ -25,13 +25,10 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-// TestGenerate3DItemIcons renders studio-lit 3D thumbnail icons directly from the
-// actual embedded wardrobe outfit_*.glb and weapon_*.glb models so inventory and
-// paperdoll icons match the equipped 3D gear 1-to-1.
-// Run with: AETHER_GEN_3D_ICONS=1 go test -v -run TestGenerate3DItemIcons ./apps/client/
+// TestGenerate3DItemIcons renders references for painted inventory artwork. Run headless with AETHER_GEN_3D_ICONS=1.
 func TestGenerate3DItemIcons(t *testing.T) {
 	if os.Getenv("AETHER_GEN_3D_ICONS") == "" {
-		t.Skip("set AETHER_GEN_3D_ICONS=1 to regenerate 3D-matched item icons")
+		t.Skip("set AETHER_GEN_3D_ICONS=1 to render equipped item references in bin/item-reference")
 	}
 
 	vrm, err := cachedVRMAvatarCPU()
@@ -381,7 +378,10 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		{fileName: "item_ribbon_cape.jpg", glowRGB: glowEpic, yaw: 3.14, pitch: 0.10, zoomMul: 1.06, parts: loadBackpiece("backbow", 0xff7ca4, 0xf4d68c, 0xffe678)},
 	}
 
-	outDir := filepath.Join("assets", "art")
+	outDir := filepath.Join("..", "..", "bin", "item-reference")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	var activeJob *iconJob
 	var renderErr error
@@ -516,7 +516,7 @@ func TestGenerate3DItemIcons(t *testing.T) {
 					maxSpan = 1.0
 				}
 				fov := float32(0.46)
-				dist := (maxSpan * 0.5 / float32(math.Tan(float64(fov*0.5)))) * 1.18 * activeJob.zoomMul + extZ*0.5
+				dist := (maxSpan*0.5/float32(math.Tan(float64(fov*0.5))))*1.18*activeJob.zoomMul + extZ*0.5
 
 				studioCam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, fov, float32(w)/float32(h), 0.05, 50.0)
 				orbit := scene3d.NewOrbitController(oCenter, dist)
@@ -660,7 +660,7 @@ func compositeStudioIcon(fg *image.RGBA, glowRGB [3]float64, outSize int) *image
 			bgG := 33.0*(1.0-d) + 15.0*d
 			bgB := 52.0*(1.0-d) + 27.0*d
 			// Soft studio rim halo behind the item
-			halo := math.Exp(-d * d * 4.8) * 0.42
+			halo := math.Exp(-d*d*4.8) * 0.42
 			bgR = min(255.0, bgR+glowRGB[0]*halo)
 			bgG = min(255.0, bgG+glowRGB[1]*halo)
 			bgB = min(255.0, bgB+glowRGB[2]*halo)

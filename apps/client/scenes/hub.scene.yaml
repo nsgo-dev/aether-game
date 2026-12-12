@@ -1645,9 +1645,9 @@ layers:
           softShadowDist: 75.0
           softShadowRadius: 2.2990000247955322
       - id: hub_tree_i
-        x: -21.77
-        "y": 4.025
-        posZ: -20.642
+        x: -31.5
+        "y": 3.621
+        posZ: -14
         rotY: 2.917
         scaleX: 1.149
         scaleY: 1.149
@@ -1709,9 +1709,9 @@ layers:
           softShadowDist: 75.0
           softShadowRadius: 1.9789999723434448
       - id: hub_tree_m
-        x: 24.968
-        "y": 2.787
-        posZ: -16.631
+        x: 32
+        "y": 4.317
+        posZ: -13.7
         rotY: 1.234
         scaleX: 1.003
         scaleY: 1.003

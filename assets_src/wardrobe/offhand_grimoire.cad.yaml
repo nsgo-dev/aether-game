@@ -3,19 +3,19 @@ name: offhand_grimoire
 units: m
 materials:
   cover_violet:
-    color: '#4e2e6e'
+    color: '#633882'
     roughness: 0.42
     metallic: 0.20
   page_parchment:
-    color: '#f8f0dc'
+    color: '#fff1bf'
     roughness: 0.65
     metallic: 0.02
   trim_gold:
-    color: '#f4d67c'
+    color: '#ffc154'
     roughness: 0.22
     metallic: 0.88
   gem_core:
-    color: '#c87cff'
+    color: '#42e2ea'
     roughness: 0.10
     metallic: 0.12
 parts:

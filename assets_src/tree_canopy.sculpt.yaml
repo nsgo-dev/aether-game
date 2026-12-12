@@ -1,31 +1,38 @@
 version: 1
 name: tree_canopy
-resolution: 44
-smoothness: 0.42
+resolution: 68
+smoothness: 0.19
 mirror: x
 color: '#469e4a'
 roughness: 0.72
 primitives:
-  # Lush smooth-blended Genshin painterly anime foliage crown (zero sphere seams)
+  # Tiered, wind-swept crown with a low lateral branch and a small tilted apex.
   - shape: ellipsoid
-    pos: [0, 4.35, 0]
-    radii: [1.85, 1.42, 1.85]
+    pos: [0, 4.08, 0]
+    radii: [1.59, 1.32, 1.42]
     mirror: false
   - shape: ellipsoid
-    pos: [1.22, 3.72, 0.45]
-    radii: [1.32, 1.05, 1.28]
-    k: 0.48
+    pos: [1.31, 3.96, 0.58]
+    radii: [1.15, 0.84, 1.08]
   - shape: ellipsoid
-    pos: [0.95, 3.85, -0.95]
-    radii: [1.25, 1.02, 1.25]
-    k: 0.48
+    pos: [1.19, 3.64, -0.93]
+    radii: [1.01, 0.72, 1.13]
   - shape: ellipsoid
-    pos: [0, 3.75, 1.25]
-    radii: [1.28, 1.04, 1.22]
+    pos: [-0.61, 3.46, 1.29]
+    radii: [1.28, 0.73, 1.14]
     mirror: false
-    k: 0.48
   - shape: ellipsoid
-    pos: [0, 5.25, -0.08]
-    radii: [1.18, 0.92, 1.15]
+    pos: [-1.79, 3.31, 1.3]
+    radii: [0.99, 0.49, 0.79]
     mirror: false
-    k: 0.45
+  - shape: ellipsoid
+    pos: [0.92, 4.86, -0.14]
+    radii: [1.13, 0.86, 1.23]
+  - shape: ellipsoid
+    pos: [0.36, 5.44, 0.17]
+    radii: [1.19, 0.8, 1.14]
+    mirror: false
+  - shape: ellipsoid
+    pos: [1.23, 5.44, 0.54]
+    radii: [0.74, 0.49, 0.69]
+    mirror: false

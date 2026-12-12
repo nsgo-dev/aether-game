@@ -5,6 +5,8 @@ All 3D wardrobe outfits, celestial accessories, and fantasy weapons in this dire
 ## Heroine Character Model (`../aeloria_hero.glb`)
 - **`aeloria_hero.glb`** — High-craft studio anime head, sparkling jewel eyes, sculpted eyelashes, blush, and layered blonde-to-rose hair with emerald bow converted from **Victoria Rubin** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed) via `assets_src/wardrobe/pack_hero.go` (25-bone rig with SpringBone hair/skirt chains, 16 merged draw calls).
 
+The new iris and embroidered dress artwork uses the original UVs and opacity masks. The source skeleton, expression bindings and joint weights are unchanged.
+
 ## Fantasy Outfits (`outfit_*.glb`)
 Assembled and fitted to `aeloria_hero.glb`'s 25-bone VRoid humanoid rig using `kiln assemble` (`hideMaterials`, `-exclude`) and `assets_src/wardrobe/pack_outfit.go`:
 
@@ -14,6 +16,8 @@ Assembled and fitted to `aeloria_hero.glb`'s 25-bone VRoid humanoid rig using `k
 - **`outfit_verdant.glb`** — Clothing & forest ranger apron dress + laced boots extracted from **Vivi** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).
 - **`outfit_sakura.glb`** — Clothing & pastel academy cardigan-skirt dress extracted from **Sendagaya Shibu** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).
 - **`outfit_shino.glb`** — Clothing & academy sailor ribbon dress extracted from **Sendagaya Shino** (official Pixiv VRoid Project sample model, license: **CC0 1.0 Universal / Public Domain**, commercial use allowed).
+
+Aether repaints the outfit UVs with cobalt and ivory compass embroidery, emerald vine borders, plum moonflowers, teal filigree, red blossoms and a winged academy star. The original clothing silhouettes and alpha masks are retained.
 
 ## Fantasy Weapons & Offhands (`weapon_*.glb`, `offhand_*.glb`)
 Original high-craft multi-material Genshin-style 3D RPG weapons, ornate enameled shields, and illuminated grimoires authored in `assets_src/wardrobe/` and compiled with UV unwrapping + Loop subdivision & Taubin smoothing via `kiln cad -unwrap-uv` and `kiln mesh -subdivide 1 -smooth 1`:

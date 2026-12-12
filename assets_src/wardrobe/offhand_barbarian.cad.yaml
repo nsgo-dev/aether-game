@@ -3,15 +3,15 @@ name: offhand_barbarian
 units: m
 materials:
   shield_emerald:
-    color: '#2e7c58'
+    color: '#16957a'
     roughness: 0.36
     metallic: 0.35
   trim_gold:
-    color: '#e6cf8e'
+    color: '#ffc154'
     roughness: 0.24
     metallic: 0.85
   gem_core:
-    color: '#6cf4b8'
+    color: '#42e2ea'
     roughness: 0.10
     metallic: 0.12
 parts:
@@ -34,6 +34,7 @@ parts:
       - [ 0.009,  0.012]
       - [-0.009,  0.012]
       - [-0.013,  0.000]
+    closed: true
     path:
       - [ 0.000,  0.155, 0.000]
       - [ 0.078,  0.134, 0.000]
@@ -47,7 +48,6 @@ parts:
       - [-0.155,  0.000, 0.000]
       - [-0.134,  0.078, 0.000]
       - [-0.078,  0.134, 0.000]
-      - [ 0.000,  0.155, 0.000]
   # Flowing woodland gold leaf filigree arcs
   - name: guard_vine_r
     material: trim_gold

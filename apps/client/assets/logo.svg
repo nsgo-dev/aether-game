@@ -1,83 +1,29 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
   <defs>
-    <linearGradient id="bgSky" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#0b1530"/>
-      <stop offset="52%" stop-color="#173364"/>
-      <stop offset="100%" stop-color="#1d4d82"/>
+    <linearGradient id="night" x1="0%" y1="0%" x2="38%" y2="100%">
+      <stop offset="0%" stop-color="#234795"/>
+      <stop offset="60%" stop-color="#101e54"/>
+      <stop offset="100%" stop-color="#080e31"/>
     </linearGradient>
-    <radialGradient id="coreGlow" cx="50%" cy="48%" r="48%">
-      <stop offset="0%" stop-color="#6ee7f7" stop-opacity="0.45"/>
-      <stop offset="55%" stop-color="#38bdf8" stop-opacity="0.14"/>
-      <stop offset="100%" stop-color="#0b1530" stop-opacity="0"/>
-    </radialGradient>
-    <linearGradient id="goldFrame" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fef3c7"/>
-      <stop offset="45%" stop-color="#f4c45d"/>
-      <stop offset="100%" stop-color="#b57c24"/>
+    <linearGradient id="brass" x1="10%" y1="0%" x2="60%" y2="100%">
+      <stop offset="0%" stop-color="#fffbdc"/>
+      <stop offset="45%" stop-color="#ffd982"/>
+      <stop offset="80%" stop-color="#d38736"/>
+      <stop offset="100%" stop-color="#fff0a8"/>
     </linearGradient>
-    <linearGradient id="wingGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#e0f7ff"/>
-      <stop offset="50%" stop-color="#60d5ff"/>
-      <stop offset="100%" stop-color="#2563eb"/>
-    </linearGradient>
-    <linearGradient id="starLight" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#fffbeb"/>
-      <stop offset="55%" stop-color="#fde068"/>
-      <stop offset="100%" stop-color="#d99226"/>
-    </linearGradient>
-    <linearGradient id="starShade" x1="100%" y1="0%" x2="0%" y2="100%">
-      <stop offset="0%" stop-color="#f5b841"/>
-      <stop offset="100%" stop-color="#9a6118"/>
-    </linearGradient>
-    <linearGradient id="gemGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#ffffff"/>
-      <stop offset="45%" stop-color="#7dd3fc"/>
-      <stop offset="100%" stop-color="#0284c7"/>
+    <linearGradient id="flight" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#e2fcff"/>
+      <stop offset="55%" stop-color="#55e5ea"/>
+      <stop offset="100%" stop-color="#0985bb"/>
     </linearGradient>
   </defs>
-
-  <!-- Rounded icon tile -->
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#bgSky)"/>
-  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#coreGlow)"/>
-  <rect x="9" y="9" width="110" height="110" rx="23" fill="none" stroke="url(#goldFrame)" stroke-width="1.8" stroke-opacity="0.72"/>
-
-  <!-- Celestial astrolabe rings -->
-  <circle cx="64" cy="64" r="44" fill="none" stroke="url(#goldFrame)" stroke-width="1.4" stroke-opacity="0.55"/>
-  <circle cx="64" cy="64" r="36" fill="none" stroke="#93c5fd" stroke-width="0.9" stroke-opacity="0.38"/>
-
-  <!-- Cardinal diamond markers on outer ring -->
-  <polygon points="64,16 67,20 64,24 61,20" fill="url(#goldFrame)"/>
-  <polygon points="64,104 67,108 64,112 61,108" fill="url(#goldFrame)"/>
-  <polygon points="16,64 20,61 24,64 20,67" fill="url(#goldFrame)"/>
-  <polygon points="104,64 108,61 112,64 108,67" fill="url(#goldFrame)"/>
-
-  <!-- Sweeping stylized Aether wings (left & right) -->
-  <path d="M58 64 C44 62 32 52 24 38 C32 45 43 49 54 50 C41 44 33 36 28 26 C38 35 50 43 60 47 Z" fill="url(#wingGrad)" fill-opacity="0.92"/>
-  <path d="M56 68 C43 70 33 77 27 88 C36 81 46 77 57 76 Z" fill="url(#wingGrad)" fill-opacity="0.65"/>
-  <path d="M70 64 C84 62 96 52 104 38 C96 45 85 49 74 50 C87 44 95 36 100 26 C90 35 78 43 68 47 Z" fill="url(#wingGrad)" fill-opacity="0.92"/>
-  <path d="M72 68 C85 70 95 77 101 88 C92 81 82 77 71 76 Z" fill="url(#wingGrad)" fill-opacity="0.65"/>
-
-  <!-- Diagonal gold rays behind the main 4-point star -->
-  <polygon points="64,64 46,46 60,55" fill="url(#goldFrame)" fill-opacity="0.72"/>
-  <polygon points="64,64 82,46 68,55" fill="url(#goldFrame)" fill-opacity="0.72"/>
-  <polygon points="64,64 46,82 55,68" fill="url(#goldFrame)" fill-opacity="0.72"/>
-  <polygon points="64,64 82,82 73,68" fill="url(#goldFrame)" fill-opacity="0.72"/>
-
-  <!-- Central 4-point Astral Spire Star (faceted light & shadow) -->
-  <polygon points="64,22 72,56 64,64 56,56" fill="url(#starLight)"/>
-  <polygon points="64,22 72,56 64,64" fill="url(#starShade)" fill-opacity="0.35"/>
-  <polygon points="64,106 56,72 64,64 72,72" fill="url(#starShade)"/>
-  <polygon points="64,106 56,72 64,64" fill="url(#starLight)" fill-opacity="0.55"/>
-  <polygon points="24,64 56,56 64,64 56,72" fill="url(#starLight)"/>
-  <polygon points="104,64 72,72 64,64 72,56" fill="url(#starShade)"/>
-  <polygon points="104,64 72,56 64,64" fill="url(#starLight)" fill-opacity="0.65"/>
-
-  <!-- Central crystalline gem -->
-  <polygon points="64,53 75,64 64,75 53,64" fill="#0b1530" fill-opacity="0.75"/>
-  <polygon points="64,55 73,64 64,73 55,64" fill="url(#gemGrad)"/>
-  <polygon points="64,57 69,62 64,64 59,62" fill="#ffffff" fill-opacity="0.9"/>
-
-  <!-- Floating starlight sparkles -->
-  <polygon points="36,96 37.5,99.5 41,101 37.5,102.5 36,106 34.5,102.5 31,101 34.5,99.5" fill="#fef3c7" fill-opacity="0.85"/>
-  <polygon points="94,94 95,96.5 97.5,97.5 95,98.5 94,101 93,98.5 90.5,97.5 93,96.5" fill="#bae6fd" fill-opacity="0.85"/>
+  <rect width="128" height="128" rx="26" fill="url(#night)"/>
+  <circle cx="64" cy="64" r="45" fill="none" stroke="url(#brass)" stroke-width="3"/>
+  <circle cx="64" cy="64" r="37" fill="none" stroke="#5599c4" stroke-width="1"/>
+  <path fill="url(#flight)" stroke="#132759" stroke-width="2" d="M5 34 L49 56 55 90 Q23 85 18 69 L35 73 Q12 67 10 54 L30 60 Q9 51 5 34 Z M123 34 L79 56 73 90 Q105 85 110 69 L93 73 Q116 67 118 54 L98 60 Q119 51 123 34 Z"/>
+  <path fill="url(#brass)" stroke="#101e54" stroke-width="2" d="M64 5 L76 51 104 63 76 73 64 123 52 73 24 63 52 51 Z"/>
+  <path fill="#fffde3" d="M64 11 L64 63 53 52 Z M64 63 L97 63 75 52 Z M64 63 L64 115 75 72 Z M64 63 L31 63 53 72 Z"/>
+  <path fill="#0b4078" d="M64 40 L79 63 64 86 49 63 Z"/>
+  <path fill="url(#flight)" d="M64 46 L74 63 64 80 54 63 Z"/>
+  <path fill="#ffffff" d="M64 46 L65 61 54 63 Z M37 22 L39 28 45 30 39 32 37 38 35 32 29 30 35 28 Z M91 22 L93 28 99 30 93 32 91 38 89 32 83 30 89 28 Z"/>
 </svg>

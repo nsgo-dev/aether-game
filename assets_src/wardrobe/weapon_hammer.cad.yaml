@@ -3,18 +3,18 @@ name: weapon_hammer
 units: m
 materials:
   blade_steel:
-    color: '#7a8fb8'
+    color: '#9bc9fa'
     roughness: 0.24
     metallic: 0.80
   trim_gold:
-    color: '#e6cf8e'
+    color: '#ffc154'
     roughness: 0.24
     metallic: 0.90
   haft_wrap:
-    color: '#463759'
+    color: '#252f61'
     roughness: 0.65
   gem_core:
-    color: '#8eeeff'
+    color: '#c570ff'
     roughness: 0.10
     metallic: 0.10
 parts:

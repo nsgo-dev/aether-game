@@ -13,9 +13,9 @@ type proceduralTextureSet struct {
 	sky         *render3d.Cubemap
 	skyWeathers [weatherCount]*render3d.Cubemap
 	grass       image.Image
-	plaza       *image.NRGBA
-	frost       *image.NRGBA
-	astral      *image.NRGBA
+	plaza       image.Image
+	frost       image.Image
+	astral      image.Image
 	masonry     image.Image
 	bark        *image.NRGBA
 	leafGreen   *image.NRGBA
@@ -43,7 +43,7 @@ func cachedProceduralTextures() (*proceduralTextureSet, error) {
 			texCacheErr = err
 			return
 		}
-		texCache.sky, texCacheErr = render3d.CubemapFromEquirectangular(skyImg, 128, false)
+		texCache.sky, texCacheErr = render3d.CubemapFromEquirectangular(skyImg, 256, false)
 		if texCacheErr != nil {
 			return
 		}
@@ -58,15 +58,22 @@ func cachedProceduralTextures() (*proceduralTextureSet, error) {
 			return
 		}
 		texCache.grass = grassImg
-		texCache.plaza = texCobblePlaza()
-		texCache.frost = texFrostPlaza()
-		texCache.astral = texAstralPlaza()
-		stoneImg, err := decodeEmbeddedArtImage("tex_stone.jpg")
-		if err != nil {
-			texCacheErr = err
-			return
+		for _, floor := range []struct {
+			file string
+			dest *image.Image
+		}{
+			{"floor_plaza.jpg", &texCache.plaza},
+			{"floor_frost.jpg", &texCache.frost},
+			{"floor_astral.jpg", &texCache.astral},
+			{"tex_stone.jpg", &texCache.masonry},
+		} {
+			img, err := decodeEmbeddedArtImage(floor.file)
+			if err != nil {
+				texCacheErr = err
+				return
+			}
+			*floor.dest = img
 		}
-		texCache.masonry = stoneImg
 		texCache.bark = texTreeBark()
 		texCache.leafGreen = texFoliage(
 			[3]float64{0.22, 0.56, 0.42},
@@ -74,8 +81,8 @@ func cachedProceduralTextures() (*proceduralTextureSet, error) {
 			[3]float64{0.62, 0.88, 0.38},
 		)
 		texCache.water = texWater()
-		texCache.avoid = texTelegraphRing([3]float64{0.96, 0.26, 0.28}, [3]float64{0.86, 0.18, 0.24})
-		texCache.stack = texTelegraphRing([3]float64{0.98, 0.84, 0.34}, [3]float64{0.94, 0.74, 0.22})
+		texCache.avoid = texTelegraphRing([3]float64{0.96, 0.26, 0.28}, [3]float64{0.86, 0.18, 0.24}, false)
+		texCache.stack = texTelegraphRing([3]float64{0.98, 0.84, 0.34}, [3]float64{0.94, 0.74, 0.22}, true)
 		texCache.shadow = texSoftShadow()
 		texCache.portalAzure = texPortalVeil([3]float64{0.32, 0.78, 0.98}, [3]float64{0.88, 0.96, 1.00})
 		texCache.portalFrost = texPortalVeil([3]float64{0.46, 0.88, 0.98}, [3]float64{0.82, 0.94, 1.00})
@@ -164,143 +171,28 @@ func mixRGB(a, b [3]float64, t float64) [3]float64 {
 	}
 }
 
-// texCobblePlaza paints a smooth, high-resolution 512x512 pale Mondstadt
-// ivory-limestone sanctuary plaza with whisper-soft mortar joints and refined
-// champagne-gold compass inlay (NO dark pixelated brown brick blocks).
-func texCobblePlaza() *image.NRGBA {
-	const size = 512
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	ivoryWarm := [3]float64{0.92, 0.89, 0.82}
-	ivoryCool := [3]float64{0.84, 0.82, 0.77}
-	softSeam := [3]float64{0.71, 0.68, 0.63}
-	goldInlay := [3]float64{0.88, 0.76, 0.44}
-	azureInlay := [3]float64{0.54, 0.78, 0.90}
-
-	for y := range size {
-		ny := (float64(y)/float64(size))*2 - 1
-		v := float64(y) / float64(size)
-		for x := range size {
-			nx := (float64(x)/float64(size))*2 - 1
-			u := float64(x) / float64(size)
-			r := math.Hypot(nx, ny)
-			ang := math.Atan2(ny, nx)
-			if ang < 0 {
-				ang += 2 * math.Pi
-			}
-
-			grain := fbm2D(u, v, 6, 3, 501)
-			// Fine, clean radial limestone rings (16 rings -> delicate architectural scale).
-			ringF := r * 16.0
-			ringIdx := int(ringF)
-			ringDist := math.Min(ringF-float64(ringIdx), 1.0-(ringF-float64(ringIdx)))
-
-			segCount := max(12, (ringIdx+1)*6)
-			angF := (ang / (2 * math.Pi)) * float64(segCount)
-			segIdx := int(angF)
-			segDist := math.Min(angF-float64(segIdx), 1.0-(angF-float64(segIdx)))
-
-			tint := hash2D(segIdx, ringIdx, 96, 523)
-			col := mixRGB(ivoryCool, ivoryWarm, 0.35+0.65*tint)
-			col = mixRGB(col, ivoryCool, grain*0.20)
-
-			// Smooth antialiased hairline stone joints (soft low-contrast seam).
-			seamW := 1.0 - smoothstep64(0.012, 0.042, math.Min(ringDist, segDist*0.75))
-			col = mixRGB(col, softSeam, seamW*0.65)
-
-			// Refined thin champagne-gold compass circles.
-			goldRing := 0.0
-			for _, gr := range [3]float64{0.94, 0.64, 0.30} {
-				d := math.Abs(r - gr)
-				goldRing = math.Max(goldRing, 1.0-smoothstep64(0.004, 0.011, d))
-			}
-			col = mixRGB(col, goldInlay, goldRing*0.88)
-
-			// Delicate pastel-azure & gold central Mondstadt star crest medallion.
-			if r < 0.295 {
-				starAngle := math.Mod(ang, math.Pi/4) - math.Pi/8
-				starEdge := 0.25 * math.Cos(math.Pi/8) / math.Cos(starAngle)
-				starFill := 1.0 - smoothstep64(starEdge*0.72, starEdge*0.76, r)
-				medallion := mixRGB(azureInlay, goldInlay, clamp01(1.0-r/0.24)*0.55)
-				col = mixRGB(col, medallion, starFill*0.62)
-			}
-
-			// Soft feather fade at outer circle edge so stone meets meadow grass organically.
-			alpha := 1.0 - smoothstep64(0.96, 1.00, r)
-			img.SetNRGBA(x, y, rgba8(col[0], col[1], col[2], alpha))
-		}
-	}
-	return img
-}
-
-// texFrostPlaza paints a luminous pale-sapphire glacier marble arena floor.
-func texFrostPlaza() *image.NRGBA {
-	const size = 256
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	iceLight := [3]float64{0.84, 0.92, 0.98}
-	iceMid := [3]float64{0.62, 0.78, 0.92}
-	runeCyan := [3]float64{0.46, 0.88, 0.98}
-
-	for y := range size {
-		ny := (float64(y)/float64(size))*2 - 1
-		v := float64(y) / float64(size)
-		for x := range size {
-			nx := (float64(x)/float64(size))*2 - 1
-			u := float64(x) / float64(size)
-			r := math.Hypot(nx, ny)
-			n := fbm2D(u, v, 5, 3, 601)
-			col := mixRGB(iceMid, iceLight, n)
-			ring := math.Max(1.0-smoothstep64(0.006, 0.016, math.Abs(r-0.88)), 1.0-smoothstep64(0.006, 0.016, math.Abs(r-0.52)))
-			col = mixRGB(col, runeCyan, ring*0.85)
-			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
-		}
-	}
-	return img
-}
-
-// texAstralPlaza paints an elegant twilight-indigo & champagne-gold celestial marble floor.
-func texAstralPlaza() *image.NRGBA {
-	const size = 256
-	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	marbleDark := [3]float64{0.26, 0.25, 0.44}
-	marbleMid := [3]float64{0.38, 0.36, 0.58}
-	gold := [3]float64{0.92, 0.80, 0.46}
-
-	for y := range size {
-		ny := (float64(y)/float64(size))*2 - 1
-		v := float64(y) / float64(size)
-		for x := range size {
-			nx := (float64(x)/float64(size))*2 - 1
-			u := float64(x) / float64(size)
-			r := math.Hypot(nx, ny)
-			n := fbm2D(u, v, 5, 3, 701)
-			col := mixRGB(marbleDark, marbleMid, n)
-			ring := math.Max(1.0-smoothstep64(0.006, 0.015, math.Abs(r-0.90)), 1.0-smoothstep64(0.006, 0.015, math.Abs(r-0.56)))
-			col = mixRGB(col, gold, ring*0.9)
-			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
-		}
-	}
-	return img
-}
-
-// texTreeBark paints warm smooth chestnut bark.
+// Bend the grain with periodic noise so bark wraps around the trunk without a seam.
 func texTreeBark() *image.NRGBA {
 	const size = 128
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	dark := [3]float64{0.38, 0.26, 0.19}
-	light := [3]float64{0.56, 0.40, 0.29}
+	dark := [3]float64{0.25, 0.12, 0.15}
+	light := [3]float64{0.71, 0.43, 0.24}
 	for y := range size {
 		v := float64(y) / float64(size)
 		for x := range size {
 			u := float64(x) / float64(size)
-			ridge := smoothNoise2D(u*2.0, v*0.4, 10, 1009)
-			col := mixRGB(dark, light, ridge)
+			warp := smoothNoise2D(u, v, 4, 1009) - .5
+			grain := math.Sin(2 * math.Pi * (u*13 + warp*.8))
+			strips := smoothNoise2D(u*4+warp*.14, v, 5, 1013)
+			tone := .18 + strips*.65 + grain*.12 - .22*smoothstep64(.83, 1, grain)
+			col := mixRGB(dark, light, tone)
 			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
 		}
 	}
 	return img
 }
 
-// texFoliage paints luminous painterly Genshin leaf canopy clusters.
+// Stagger the highlights along the sunlit edges of the leaf clusters.
 func texFoliage(shadowCol, midCol, hiCol [3]float64) *image.NRGBA {
 	const size = 256
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
@@ -310,7 +202,9 @@ func texFoliage(shadowCol, midCol, hiCol [3]float64) *image.NRGBA {
 			u := float64(x) / float64(size)
 			cluster := fbm2D(u, v, 6, 3, 1103)
 			leaf := smoothNoise2D(u, v, 20, 1117)
-			h := cluster*0.65 + leaf*0.35
+			edge := leaf - smoothNoise2D(u+.008, v+.014, 20, 1117)
+			h := .68*cluster + .32*leaf + edge*.42
+			h += .08 * smoothstep64(.54, .60, h)
 			col := mixRGB(shadowCol, midCol, smoothstep64(0.28, 0.56, h))
 			col = mixRGB(col, hiCol, smoothstep64(0.56, 0.82, h))
 			img.SetNRGBA(x, y, rgb8(col[0], col[1], col[2]))
@@ -323,8 +217,8 @@ func texFoliage(shadowCol, midCol, hiCol [3]float64) *image.NRGBA {
 func texWater() *image.NRGBA {
 	const size = 256
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
-	deep := [3]float64{0.20, 0.62, 0.86}
-	mid := [3]float64{0.34, 0.78, 0.94}
+	deep := [3]float64{0.06, 0.43, 0.69}
+	mid := [3]float64{0.28, 0.83, 0.82}
 	foam := [3]float64{0.88, 0.98, 1.00}
 
 	for y := range size {
@@ -339,7 +233,8 @@ func texWater() *image.NRGBA {
 			col := mixRGB(deep, mid, clamp01(n1*1.3))
 			caustic := 1.0 - smoothstep64(0.015, 0.06, math.Abs(n2-0.52))
 			col = mixRGB(col, foam, caustic*0.58)
-			shore := smoothstep64(0.84, 0.96, r)
+			shore := smoothstep64(0.82, 0.97, r+.06*(n1-.5))
+			shore += .42 * (1 - smoothstep64(.004, .018, math.Abs(r-.75-.085*n1)))
 			col = mixRGB(col, foam, shore*0.85)
 			alpha := 0.84 * (1.0 - smoothstep64(0.95, 1.0, r))
 			img.SetNRGBA(x, y, rgba8(col[0], col[1], col[2], alpha))
@@ -350,7 +245,7 @@ func texWater() *image.NRGBA {
 
 // texTelegraphRing paints a crisp translucent WoW/Genshin boss floor rune circle
 // so players see the plaza stone right through the interior hazard zone.
-func texTelegraphRing(outerCol, innerCol [3]float64) *image.NRGBA {
+func texTelegraphRing(outerCol, innerCol [3]float64, stack bool) *image.NRGBA {
 	const size = 256
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	for y := range size {
@@ -364,9 +259,21 @@ func texTelegraphRing(outerCol, innerCol [3]float64) *image.NRGBA {
 				continue
 			}
 			border := smoothstep64(0.86, 0.93, r) * (1.0 - smoothstep64(0.96, 1.0, r))
-			ticks := (1.0 - smoothstep64(0.01, 0.025, math.Abs(r-0.78))) * smoothstep64(0.1, 0.5, math.Sin(ang*16))
-			coreRing := 1.0 - smoothstep64(0.12, 0.16, r)
-			accent := math.Max(border, math.Max(ticks*0.85, coreRing*0.7))
+			// The outer circle stays at the simulation radius. The six chevrons point towards safety.
+			phase := math.Remainder(ang, math.Pi/3)
+			offset := .72 - r
+			if stack {
+				offset = -offset
+			}
+			chevrons := (1 - smoothstep64(.025, .048, math.Abs(offset+.13-.88*math.Abs(phase)))) * (1 - smoothstep64(.19, .24, math.Abs(phase)))
+			inner := 1 - smoothstep64(.008, .024, math.Abs(r-.47))
+			center := math.Max(math.Abs(nx), math.Abs(ny))
+			accent := max(border, chevrons, inner*.68)
+			if stack {
+				accent = max(accent, 1-smoothstep64(.12, .16, math.Abs(nx)+math.Abs(ny)))
+			} else if center < .18 {
+				accent = max(accent, 1-smoothstep64(.035, .06, math.Abs(math.Abs(nx)-math.Abs(ny))))
+			}
 			col := mixRGB(innerCol, outerCol, accent)
 			alpha := 0.22 + 0.68*accent
 			img.SetNRGBA(x, y, rgba8(col[0], col[1], col[2], alpha))
@@ -375,18 +282,19 @@ func texTelegraphRing(outerCol, innerCol [3]float64) *image.NRGBA {
 	return img
 }
 
-// texSoftShadow paints a smooth feathered transparent contact shadow disc.
+// Combine a tight contact core with a wider cool penumbra, sampled at texel centres.
 func texSoftShadow() *image.NRGBA {
 	const size = 128
 	img := image.NewNRGBA(image.Rect(0, 0, size, size))
 	for y := range size {
-		ny := (float64(y)/float64(size))*2 - 1
+		ny := (float64(y)+.5)*2/size - 1
 		for x := range size {
-			nx := (float64(x)/float64(size))*2 - 1
-			r := math.Hypot(nx, ny)
-			falloff := clamp01(1.0 - r*r)
-			alpha := falloff * falloff * 0.34
-			img.SetNRGBA(x, y, rgba8(0.16, 0.20, 0.34, alpha))
+			nx := (float64(x)+.5)*2/size - 1
+			r2 := nx*nx + ny*ny
+			contact := 1 - smoothstep64(0, .16, r2)
+			skirt := clamp01(1 - r2)
+			alpha := .20*contact + .27*skirt*skirt
+			img.SetNRGBA(x, y, rgba8(0.12, 0.13, 0.30, alpha))
 		}
 	}
 	return img
@@ -409,12 +317,15 @@ func texPortalVeil(tint, bright [3]float64) *image.NRGBA {
 				continue
 			}
 			ang := math.Atan2(ny, nx)
-			swirl := 0.5 + 0.5*math.Sin(ang*3.0+r*7.0)
+			swirl := math.Pow(.5+.5*math.Sin(ang*5+r*12), 3)
+			star := 1 - smoothstep64(.016, .032, math.Abs(r-.54-.115*math.Cos(ang*8)))
+			dial := (1 - smoothstep64(.009, .019, math.Abs(r-.74))) * smoothstep64(-.8, -.5, math.Cos(ang*16))
 			mist := fbm2D(u, v, 5, 3, 1409)
 			edgeFade := 1.0 - smoothstep64(0.76, 1.0, r)
 			rimGlow := smoothstep64(0.58, 0.82, r) * edgeFade
 			col := mixRGB(tint, bright, clamp01(swirl*0.45+mist*0.35+rimGlow*0.75+(1.0-r)*0.35))
-			alpha := edgeFade * (0.36 + 0.42*swirl*mist + 0.32*rimGlow)
+			alpha := edgeFade*(0.36+0.42*swirl*mist+0.32*rimGlow) + .58*star + .5*dial
+			col = mixRGB(col, [3]float64{1, .94, .71}, .92*max(star, dial))
 			img.SetNRGBA(x, y, rgba8(col[0], col[1], col[2], alpha))
 		}
 	}
@@ -430,7 +341,7 @@ func texGlowOrb() *image.NRGBA {
 		for x := range size {
 			nx := (float64(x)/float64(size))*2 - 1
 			r := math.Hypot(nx, ny)
-			glow := math.Pow(clamp01(1.0-r), 2.2)
+			glow := math.Pow(clamp01(1-r), 3) + .78*math.Exp(-145*math.Abs(nx*ny))*clamp01(1-r)
 			img.SetNRGBA(x, y, rgba8(1.0, 0.98, 0.90, glow))
 		}
 	}
@@ -447,7 +358,8 @@ func texRainStreak() *image.NRGBA {
 		for x := range w {
 			nx := (float64(x)/float64(w-1))*2 - 1
 			hFade := math.Pow(clamp01(1.0-math.Abs(nx)), 1.8)
-			alpha := vFade * hFade * 0.78
+			head := math.Exp(-65 * (nx*nx + math.Pow(v-.83, 2)))
+			alpha := vFade*hFade*(.32+.5*v) + .36*head
 			img.SetNRGBA(x, y, rgba8(0.82, 0.92, 1.0, alpha))
 		}
 	}

@@ -531,6 +531,25 @@ func TestEmbeddedPetGLBModelsLoadCleanly(t *testing.T) {
 	}
 }
 
+func TestContactShadowFadesToTransparentEdges(t *testing.T) {
+	img := texSoftShadow()
+	n := img.Bounds().Dx()
+	if n != img.Bounds().Dy() || n == 0 || img.NRGBAAt(n/2, n/2).A == 0 {
+		t.Fatal("expected a square shadow with a visible core")
+	}
+	for y := range n {
+		for x := range n / 2 {
+			a := img.NRGBAAt(x, y).A
+			if a != img.NRGBAAt(n-1-x, y).A || a != img.NRGBAAt(y, x).A {
+				t.Fatalf("off-centre shadow at %d,%d", x, y)
+			}
+			if (x == 0 && a != 0) || a > img.NRGBAAt(x+1, y).A {
+				t.Fatalf("shadow does not fade to zero at %d,%d", x, y)
+			}
+		}
+	}
+}
+
 func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	artFiles := []string{
 		"sky_mondstadt.jpg",
@@ -538,6 +557,7 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"tex_stone.jpg",
 		"tex_timber.jpg",
 		"tex_roof.jpg",
+		"floor_plaza.jpg", "floor_frost.jpg", "floor_astral.jpg",
 		"portrait_vanguard.jpg",
 		"portrait_cleric.jpg",
 		"portrait_arcanist.jpg",
@@ -596,18 +616,16 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	seenGearIcons := make(map[string]string, len(bundle.Items.Items()))
+	seenIcons := make(map[string]string, len(bundle.Items.Items()))
 	for _, it := range bundle.Items.Items() {
-		if it.Equip != "" {
-			fn, ok := itemIconFiles[it.ID]
-			if !ok {
-				t.Fatalf("equippable item %q missing explicit entry in itemIconFiles", it.ID)
-			}
-			if prev, dup := seenGearIcons[fn]; dup {
-				t.Fatalf("duplicate gear icon %q shared by %q and %q", fn, prev, it.ID)
-			}
-			seenGearIcons[fn] = it.ID
+		fn, ok := itemIconFiles[it.ID]
+		if !ok {
+			t.Fatalf("item %q missing explicit artwork", it.ID)
 		}
+		if prev, dup := seenIcons[fn]; dup {
+			t.Fatalf("duplicate icon %q shared by %q and %q", fn, prev, it.ID)
+		}
+		seenIcons[fn] = it.ID
 		src := itemIconSource(it.ID)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 || src.Pixels.Bounds().Dy() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)
@@ -3358,11 +3376,11 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 		t.Fatal("expected gather-track-0 to activate world map exploration pin")
 	}
 
-	// Verify all 6 new signature profession item icons synthesize valid RGBA pixels.
+	// Verify the profession artwork resolves to the registered item image.
 	for _, id := range []string{"flask-arcane", "whetstone-star", "arcane-bomb", "rocket-boots", "cooked-skewers", "feast-royal"} {
-		src, ok := professionItemIconSource(id)
-		if !ok || src.Pixels == nil {
-			t.Fatalf("expected synthesized icon for %q", id)
+		src := itemIconSource(id)
+		if src.Pixels == nil || src.Pixels != artImageSource(itemIconFiles[id]).Pixels {
+			t.Fatalf("expected dedicated artwork for %q", id)
 		}
 	}
 }
