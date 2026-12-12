@@ -57,6 +57,7 @@ type paperdollRenderer struct {
 	pedestalPalette *render3d.GPUSkinPalette
 
 	// Optional -avatar override resources (allocated lazily when avatarPath != "").
+	avatarClips      *toonchar.AvatarClips
 	animator         *toonchar.Animator
 	palette          *render3d.GPUSkinPalette
 	customAvatarMesh *render3d.GPUSkinnedMesh
@@ -324,6 +325,7 @@ func (r *paperdollRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath st
 		if r.customAvatarMat, err = r.makeCharMat(dev, "paperdoll.custom.avatar.mat", [3]float32{1, 1, 1}, avTex, 0.0016); err != nil {
 			return fmt.Errorf("paperdoll custom avatar mat: %w", err)
 		}
+		r.avatarClips = customAv.Clips
 		r.animator = toonchar.NewAnimator(rigBundle)
 		r.palette = pal
 	}
@@ -487,7 +489,9 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 
 	var draws []toonchar.Draw
 	if r.customAvatarMesh != nil && r.customAvatarMat != nil {
-		joints, _, _ := r.animator.Evaluate(toonchar.AnimState{Time: elapsedSec}, worldMat, dt)
+		state := toonchar.AnimState{Time: elapsedSec}
+		joints, _, _ := r.animator.Evaluate(state, worldMat, dt)
+		joints = r.avatarClips.Palette(joints, state, dt)
 		if err := r.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 			return err
 		}

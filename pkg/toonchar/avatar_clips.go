@@ -1,0 +1,181 @@
+package toonchar
+
+import (
+	"math"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/render3d"
+)
+
+// AvatarClips samples one local avatar's baked animation in the same grounded coordinates as its mesh. A nil player uses the procedural palette.
+type AvatarClips struct {
+	rest                       []gltf.Node
+	pose                       gltf.Document
+	clips                      map[string]*gltf.Animation
+	joints                     []int
+	hips                       int
+	travel                     math3d.Vec3
+	normalize                  math3d.Mat4
+	inverse, palette, previous []math3d.Mat4
+	fallback                   []uint16
+	active                     *gltf.Animation
+	elapsed, fade              float32
+	initialized                bool
+}
+
+func newAvatarClips(doc *gltf.Document, mapped []uint16, normalize math3d.Mat4) (*AvatarClips, []uint16) {
+	if len(doc.Skins) != 1 || len(doc.Animations) == 0 {
+		return nil, nil
+	}
+	joints := doc.Skins[0].Joints
+	if len(joints) == 0 || len(joints) > render3d.MaxSkinJoints {
+		return nil, nil
+	}
+	p := &AvatarClips{normalize: normalize, hips: -1, joints: joints, clips: make(map[string]*gltf.Animation)}
+	humanoid := vrmHumanoidNodes(doc)
+	indices := make([]uint16, len(doc.Nodes))
+	for i, j := range joints {
+		if j < 0 || j >= len(doc.Nodes) {
+			return nil, nil
+		}
+		inv, ok := normalize.Mul(doc.Nodes[j].WorldMatrix).Inverse()
+		if !ok {
+			return nil, nil
+		}
+		p.inverse = append(p.inverse, inv)
+		p.fallback = append(p.fallback, mapped[j])
+		indices[j] = uint16(i)
+		kind, _ := classifyBoneName(doc.Nodes[j].Name)
+		if humanoid[j] == boneHips || (p.hips < 0 && kind == boneHips) {
+			p.hips = j
+		}
+	}
+	if p.hips < 0 {
+		return nil, nil
+	}
+	for i := range doc.Animations {
+		a := &doc.Animations[i]
+		name := strings.ToLower(strings.TrimSpace(a.Name))
+		switch name {
+		case "idle", "walk", "run", "swim", "jump", "cast", "down", "fly":
+		default:
+			continue
+		}
+		if a.Duration <= 0 || math.IsNaN(float64(a.Duration)) || math.IsInf(float64(a.Duration), 0) || !slices.ContainsFunc(a.Channels, func(ch gltf.AnimationChannel) bool {
+			return ch.Path != gltf.PathWeights && slices.Contains(joints, ch.TargetNode)
+		}) {
+			continue
+		}
+		// Keep only transform tracks. glTF morph channels write into the node weights shared with the bind pose.
+		clip := *a
+		clip.Channels = slices.DeleteFunc(slices.Clone(a.Channels), func(ch gltf.AnimationChannel) bool { return ch.Path == gltf.PathWeights })
+		p.clips[name] = &clip
+	}
+	if len(p.clips) == 0 {
+		return nil, nil
+	}
+	p.rest = doc.Nodes
+	p.pose.Nodes = slices.Clone(doc.Nodes)
+	p.palette = make([]math3d.Mat4, len(joints))
+	p.previous = make([]math3d.Mat4, len(joints))
+	return p, indices
+}
+
+func (p *AvatarClips) selectClip(st AnimState) (*gltf.Animation, bool) {
+	switch {
+	case st.Down:
+		return p.clips["down"], false
+	case st.Casting:
+		return p.clips["cast"], false
+	case st.MountPose != MountPoseNone:
+		return nil, false
+	case st.Swimming:
+		return p.clips["swim"], true
+	case st.Flying:
+		return p.clips["fly"], true
+	case st.Airborne:
+		return p.clips["jump"], false
+	case st.Speed <= .35:
+		return p.clips["idle"], true
+	case st.Speed >= 4 && p.clips["run"] != nil:
+		return p.clips["run"], true
+	case p.clips["walk"] != nil:
+		return p.clips["walk"], true
+	default:
+		return p.clips["run"], true
+	}
+}
+
+func (p *AvatarClips) sample(clip *gltf.Animation, t float32) bool {
+	copy(p.pose.Nodes, p.rest)
+	clip.Apply(&p.pose, t)
+	return p.pose.ComputeWorldMatrices() == nil
+}
+
+// Palette retains the source joint order even when an action falls back to the procedural rig.
+func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Duration) []math3d.Mat4 {
+	if p == nil {
+		return procedural
+	}
+	clip, loop := p.selectClip(st)
+	if !p.initialized || p.active != clip {
+		copy(p.previous, p.palette)
+		p.fade = 0
+		if !p.initialized {
+			p.fade = 1
+		}
+		p.initialized = true
+		p.active = clip
+		if clip != nil && p.sample(clip, 0) {
+			start := p.pose.Nodes[p.hips].WorldMatrix
+			if p.sample(clip, clip.Duration) {
+				end := p.pose.Nodes[p.hips].WorldMatrix
+				p.travel = math3d.Vec3{X: end[12] - start[12], Z: end[14] - start[14]}
+			}
+		}
+		p.elapsed = 0
+	}
+	seconds := float32(max(0, dt.Seconds()))
+	normalize := p.normalize
+	p.elapsed += seconds
+	p.fade = min(1, p.fade+seconds/.15)
+	if clip != nil {
+		if loop {
+			p.elapsed = float32(math.Mod(float64(p.elapsed), float64(clip.Duration)))
+		} else {
+			p.elapsed = min(p.elapsed, clip.Duration)
+		}
+		if !p.sample(clip, p.elapsed) {
+			clip = nil
+		} else {
+			// The server moves the avatar. Remove net ground travel in model space, including animated ancestors, but keep cyclic sway.
+			offset := p.travel.Scale(-p.elapsed / clip.Duration)
+			if clip == p.clips["jump"] {
+				// Keep the crouch, but the simulation already supplies the airborne arc.
+				offset.Y = min(0, p.rest[p.hips].WorldMatrix[13]-p.pose.Nodes[p.hips].WorldMatrix[13])
+			}
+			normalize = normalize.Mul(math3d.Translate(offset))
+		}
+	}
+	for i, j := range p.joints {
+		m := procedural[p.fallback[i]]
+		if clip != nil {
+			m = normalize.Mul(p.pose.Nodes[j].WorldMatrix).Mul(p.inverse[i])
+		}
+		if p.fade < 1 {
+			a, ra, sa, okA := p.previous[i].Decompose()
+			b, rb, sb, okB := m.Decompose()
+			if okA && okB {
+				from := math3d.Transform{Pos: a, Rot: ra, Scale: sa}
+				to := math3d.Transform{Pos: b, Rot: rb, Scale: sb}
+				m = from.Lerp(to, p.fade).ToMat4()
+			}
+		}
+		p.palette[i] = m
+	}
+	return p.palette
+}
