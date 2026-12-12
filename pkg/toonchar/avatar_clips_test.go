@@ -212,3 +212,65 @@ func TestAvatarInPlaceClock(t *testing.T) {
 		})
 	}
 }
+
+func TestAvatarTerrainPalette(t *testing.T) {
+	doc := &gltf.Document{Skins: []gltf.Skin{{Joints: []int{0, 5, 2, 3, 4, 1, 6, 7, 8}}}}
+	add := func(name string, x, y, z float32, children ...int) {
+		doc.Nodes = append(doc.Nodes, gltf.Node{Name: name, Children: children, Translation: math3d.Vec3{X: x, Y: y, Z: z}, Scale: math3d.Vec3{X: 1, Y: 1, Z: 1}, Rotation: math3d.QuatIdentity()})
+	}
+	add("pelvis", 0, 1, 0, 1, 5)
+	for i, s := range []string{"_l", "_r"} {
+		add("thigh"+s, float32(2*i-1)*.12, -.06, 0, 2+i*4)
+		add("shin"+s, 0, -.43, .035, 3+i*4)
+		add("foot"+s, 0, -.43, -.035, 4+i*4)
+		add("toe"+s, 0, -.04, .12)
+	}
+	doc.Nodes[3].Rotation = stanceAxisQ(0, .7, 0)
+	if err := doc.ComputeWorldMatrices(); err != nil {
+		t.Fatal(err)
+	}
+	doc.Animations = []gltf.Animation{{Name: "idle", Duration: 1, Channels: []gltf.AnimationChannel{{TargetNode: 0, Path: gltf.PathTranslation, Times: []float32{0, 1}, Values: []float32{0, 1, 0, 0, 1, 0}, Stride: 3, Interpolation: gltf.InterpolationLinear}}}}
+	makePlayer := func() *AvatarClips {
+		p, _ := newAvatarClips(doc, make([]uint16, len(doc.Nodes)), math3d.Mat4Identity())
+		return p
+	}
+	const scale float32 = 1.17
+	root := math3d.Translate(math3d.Vec3{X: 20, Y: 3, Z: 40}).Mul(math3d.RotateY(1.2)).Mul(math3d.Scale(math3d.Vec3{X: scale, Y: scale, Z: scale}))
+	height := func(x, z float32) float32 { return 3 + .29*(x-20) - .17*(z-40) }
+	base := []math3d.Mat4{math3d.Mat4Identity()}
+	for _, fps := range []int{30, 60, 120} {
+		p := makePlayer()
+		var out []math3d.Mat4
+		for range fps {
+			out = p.TerrainPalette(base, AnimState{OnTerrain: true}, time.Second/time.Duration(fps), root, height)
+		}
+		for i, ankle := range []int{3, 7} {
+			point := func(index int) math3d.Vec3 {
+				return root.Mul(out[index]).Mul(doc.Nodes[index].WorldMatrix).TransformPoint(math3d.Vec3{})
+			}
+			foot := point(ankle)
+			if diff := foot.Y - height(foot.X, foot.Z) - .08*scale; math.Abs(float64(diff)) > .002 {
+				t.Fatalf("ankle %d at %d fps missed by %.5f", i, fps, diff)
+			}
+			if math.Abs(float64(point(ankle+1).Sub(foot).Len()/scale)-math.Hypot(.12, .04)) > 1e-5 {
+				t.Fatal("detached toe")
+			}
+			if math.Abs(float64(point(ankle-1).Sub(foot).Len()/scale)-math.Hypot(.43, .035)) > 1e-5 {
+				t.Fatal("stretched lower leg")
+			}
+			if math.Abs(float64(p.palette[ankle][13])) > 1e-5 {
+				t.Fatal("modified source pose")
+			}
+		}
+		for _, st := range []AnimState{{}, {OnTerrain: true, Airborne: true}, {OnTerrain: true, Swimming: true}, {OnTerrain: true, Flying: true}, {OnTerrain: true, Down: true}, {OnTerrain: true, MountPose: MountPoseStraddle}} {
+			p.TerrainPalette(base, st, 0, root, func(x, z float32) float32 { t.Fatal("sampled excluded pose"); return 0 })
+			if p.terrain.solver != (footSolver{}) {
+				t.Fatal("retained planted contact")
+			}
+		}
+	}
+	doc.Nodes[3].Parent = 0
+	if makePlayer().terrain != nil {
+		t.Fatal("accepted broken chain")
+	}
+}

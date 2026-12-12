@@ -14,6 +14,7 @@ import (
 // AvatarClips samples one local avatar's baked animation in the same grounded coordinates as its mesh. A nil player uses the procedural palette.
 type AvatarClips struct {
 	rest                       []gltf.Node
+	terrain                    *avatarFooting
 	morphs                     avatarMorphs
 	weights                    map[*gltf.Animation][]gltf.AnimationChannel
 	pose                       gltf.Document
@@ -151,6 +152,7 @@ func (p *AvatarClips) measureStrides(feet [2]int) {
 			return
 		}
 	}
+	p.terrain = p.bindFooting(feet)
 	p.stride = make(map[*gltf.Animation]float32)
 	for _, clip := range []*gltf.Animation{p.clips["walk"], p.clips["run"]} {
 		if clip == nil || len(clip.Channels) > 1024 || !p.sample(clip, 0) {

@@ -874,8 +874,7 @@ func luminanceLiftRGBA(src *image.RGBA, gain float32) *image.RGBA {
 // VRMAnimator evaluates studio CC0 motion-capture locomotion & combat animations
 // layered with 2nd-order SpringBone secondary physics for long hair and skirt flaps.
 type VRMAnimator struct {
-	contacts      [2]footContact
-	pelvisDrop    float32
+	feet          footSolver
 	bundle        *RigBundle
 	mocap         *VRMMocapLibrary
 	idleTime      float32
@@ -1286,8 +1285,7 @@ func (a *VRMAnimator) UpdateOnGround(dt time.Duration, rootWorld math3d.Mat4, st
 	if height != nil && !st.Airborne && !st.Flying && !st.Swimming && !st.Down && st.MountPose == MountPoseNone && a.mountBlend+a.swimBlend+a.flyBlend+a.downBlend < .01 {
 		a.fitFeet(rootWorld, height, dtSec, st.YawVel)
 	} else {
-		a.contacts = [2]footContact{}
-		a.pelvisDrop = 0
+		a.feet = footSolver{}
 	}
 
 	// Fuse world-matrix propagation and skinning-matrix evaluation in a single L1-warm pass

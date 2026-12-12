@@ -2326,7 +2326,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				r.particles.SpawnSwimSplash(p.X, p.Y, p.Z)
 			}
 			joints, _, _ := animState.animator.Evaluate(animInput, worldMat, dt)
-			joints = r.avatarClips.Palette(joints, animInput, dt)
+			joints = r.avatarClips.TerrainPalette(joints, animInput, dt, worldMat, r.supportHeight)
 			if offset, data := r.avatarClips.MorphUpdate(); len(data) > 0 {
 				dev.WriteBuffer(r.customAvatarMesh.VertexBuffer(), offset, data)
 			}
