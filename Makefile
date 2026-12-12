@@ -9,7 +9,6 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
 KILN ?= kiln
-WARDROBE_KILN ?= $(KILN)
 FIELD_OUT := apps/client/assets/models/field
 
 build-models: build-wardrobe build-field build-sanctuary
@@ -27,12 +26,12 @@ build-field:
 # Wardrobe weapons, offhands and the hero accessories, with the flags apps/client/assets/models/wardrobe/PROVENANCE.md records.
 build-wardrobe: $(GEAR_CAD)
 	mkdir -p $(WARDROBE_OUT) $(MODEL_TMP)
-	$(WARDROBE_KILN) assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
-	$(WARDROBE_KILN) mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
+	$(KILN) assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
+	$(KILN) mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
 	for f in $(WEAPON_CAD); do \
 		n=$$(basename $$f .cad.yaml); \
-		$(WARDROBE_KILN) cad -unwrap-uv -o $(MODEL_TMP)/$$n.glb $$f && \
-		$(WARDROBE_KILN) mesh -subdivide 1 -smooth 1 -o $(WARDROBE_OUT)/$$n.glb $(MODEL_TMP)/$$n.glb || exit 1; \
+		$(KILN) cad -unwrap-uv -o $(MODEL_TMP)/$$n.glb $$f && \
+		$(KILN) mesh -subdivide 1 -smooth 1 -o $(WARDROBE_OUT)/$$n.glb $(MODEL_TMP)/$$n.glb || exit 1; \
 	done
 
 # The Go packers under assets_src normalize third-party source models; they read files that are not in the repository, so each target takes IN=<source file> (and OUT where the destination varies). PACK_FLAGS passes extra packer flags.

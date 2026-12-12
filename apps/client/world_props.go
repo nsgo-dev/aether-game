@@ -263,7 +263,14 @@ func buildGenshinSlimeTexture(topCol, midCol, botCol color.NRGBA) *image.NRGBA {
 		for x := range size {
 			u := float64(x) / float64(size-1) // 0.5 = front center (+Z)
 			c := base
-			// Glossy translucent anime jelly crown highlight near upper dome
+			// Opaline crest with an eight-pointed glint.
+			dx, dy := math.Abs(u-.5)*12, math.Abs(v-.35)*6
+			if dx+dy < .48 {
+				r := math.Hypot(dx, dy)
+				edge := .18 + .11*math.Pow(math.Cos(4*math.Atan2(dy, dx)), 4)
+				c = lerpC(c, white, .81*(1-smoothstep64(edge-.025, edge+.025, r)))
+			}
+			// Crown reflection
 			if v > 0.14 && v < 0.30 {
 				hd := math.Hypot((u-0.44)*3.2, (v-0.21)*7.5)
 				if hd < 1.0 {

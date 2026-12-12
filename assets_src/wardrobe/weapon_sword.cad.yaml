@@ -3,18 +3,18 @@ name: weapon_sword
 units: m
 materials:
   blade_steel:
-    color: '#dce5f2'
+    color: '#9bc9fa'
     roughness: 0.22
     metallic: 0.85
   trim_gold:
-    color: '#dfca8f'
+    color: '#ffc154'
     roughness: 0.28
     metallic: 0.86
   grip_leather:
-    color: '#4c383a'
+    color: '#442a36'
     roughness: 0.74
   gem_core:
-    color: '#8ee6ff'
+    color: '#42e2ea'
     roughness: 0.12
     metallic: 0.10
 parts:

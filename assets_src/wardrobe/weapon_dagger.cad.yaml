@@ -3,15 +3,15 @@ name: weapon_dagger
 units: m
 materials:
   blade_shadow:
-    color: '#9b8cd6'
+    color: '#d0ceed'
     roughness: 0.22
     metallic: 0.82
   trim_gold:
-    color: '#dfd0a0'
+    color: '#ffc154'
     roughness: 0.28
     metallic: 0.85
   grip_dark:
-    color: '#342c44'
+    color: '#262245'
     roughness: 0.72
 parts:
   - name: grip
