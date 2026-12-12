@@ -40,8 +40,10 @@ type ReportRecord struct {
 type ReportStore interface {
 	// SaveReport inserts r, or replaces the stored report with the same ID.
 	SaveReport(r ReportRecord) error
-	// ListReports returns up to limit reports, newest (highest ID) first, skipping offset, and the total count.
-	ListReports(offset, limit int) ([]ReportRecord, int, error)
+	// ListReports returns up to limit reports with the given status (every report when status is ""), newest (highest ID) first, skipping offset, and how many reports have that status.
+	ListReports(status string, offset, limit int) ([]ReportRecord, int, error)
+	// LoadReport returns the stored report id, and whether it exists.
+	LoadReport(id uint32) (ReportRecord, bool, error)
 }
 
 // SettingsStore persists small named server settings (JSON values) such as the message of the day.

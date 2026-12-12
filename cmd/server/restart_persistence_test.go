@@ -92,7 +92,7 @@ func captureSocialState(t *testing.T, hub *sim.LiveOpsHub, store progression.Sto
 		return strings.Compare(a.Target+string(rune('0'+a.Kind)), b.Target+string(rune('0'+b.Kind)))
 	})
 	var err error
-	if st.Reports, _, err = hub.ListReports(0, 50); err != nil {
+	if st.Reports, _, err = hub.ListReports("", 0, 50); err != nil {
 		t.Fatal(err)
 	}
 	cato, ok, err := store.Load("Cato")

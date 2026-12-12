@@ -141,7 +141,7 @@ var PublicParties = [3]PublicPartyDef{
 		TargetWing: 2,
 		TargetDiff: 2,
 		LootMode:   PartyLootMaster,
-		Desc:       "冲击星陨圣殿史诗 M+ S 评级，来强力队友！",
+		Desc:       "冲击星陨圣殿史诗难度 S 评级，来强力队友！",
 		Members: []PartyMemberRecord{
 			{Name: "薇洛", Class: 0, Level: 14, Ready: true},
 			{Name: "白芷", Class: 1, Level: 13, Ready: true},

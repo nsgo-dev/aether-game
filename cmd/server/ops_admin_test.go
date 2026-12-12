@@ -17,6 +17,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 )
 
@@ -178,6 +179,8 @@ func TestOpsFlagsValidateAndMOTDFile(t *testing.T) {
 		"kick before default": {afkKickAfter: time.Minute},
 		"negative strikes":    {cheatStrikes: -1},
 		"future min version":  {minClientVersion: int(protocol.ProtocolVersion) + 1},
+		"tick rate too low":   {serverCfg: server.Config{TickRate: minTickRate - 1}},
+		"tick rate too high":  {serverCfg: server.Config{TickRate: maxTickRate + 1}},
 	} {
 		if err := validateOps(rc); err == nil {
 			t.Errorf("%s: accepted", name)

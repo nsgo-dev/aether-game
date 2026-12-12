@@ -2,6 +2,7 @@ package sim
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -432,6 +433,12 @@ func newLootParty(t *testing.T) *World {
 	if err != nil {
 		t.Fatal(err)
 	}
+	return seatLootParty(t, w)
+}
+
+// seatLootParty seats the newLootParty leader and member in w and forms their party.
+func seatLootParty(t *testing.T, w *World) *World {
+	t.Helper()
 	w.SetFillBots(false)
 	w.SetRole(RoleHub)
 	if err := w.AddPlayer(1, "Leader", 0); err != nil {
@@ -571,5 +578,90 @@ func TestNeedGreedRollEligibilityBroadcastAndTimeout(t *testing.T) {
 	}
 	if lead.profile.Bag.Count(item)+lead.profile.Bank.Count(item) != before+1 {
 		t.Fatal("need must win over greed")
+	}
+}
+
+// storedMailCount counts itemID across name's stored mailbox and mail queue.
+func storedMailCount(t *testing.T, store progression.Store, name, itemID string) int {
+	t.Helper()
+	snap, ok, err := store.Load(name)
+	if err != nil || !ok {
+		t.Fatalf("load %s: ok=%v err=%v", name, ok, err)
+	}
+	n := 0
+	for _, m := range append(slices.Clone(snap.Economy.Mails), snap.Economy.MailOverflow...) {
+		n += mailItemCount(m, itemID)
+	}
+	return n
+}
+
+// TestNeedGreedAnswerSurvivesLeavingTheRoom keeps a need answer of a member who leaves before the roll resolves: it still wins and gets the item by mail, instead of being forced to pass.
+func TestNeedGreedAnswerSurvivesLeavingTheRoom(t *testing.T) {
+	store := progression.NewMemoryStore()
+	w := seatLootParty(t, newSharedWorld(t, 987, store, NewLiveOpsHub()))
+	if err := w.social().SetPartyLootMode("Leader", progression.PartyLootNeedGreed); err != nil {
+		t.Fatal(err)
+	}
+	item := leaderOnlyItem(t, w)
+	if !w.offerPartyLoot(w.players[1], item, 1, 10, 10) {
+		t.Fatal("need/greed must open a roll")
+	}
+	id := w.LootRollsFor(1).Open[0].ID
+	if err := w.AnswerLootRoll(1, id, protocol.LootChoiceNeed); err != nil {
+		t.Fatal(err)
+	}
+	w.RemovePlayer(1)
+	if len(w.lootRolls) != 1 {
+		t.Fatal("the roll stays open while the Mage can still answer")
+	}
+	if err := w.AnswerLootRoll(2, id, protocol.LootChoiceGreed); err != nil {
+		t.Fatal(err)
+	}
+	if len(w.lootRolls) != 0 {
+		t.Fatal("the roll resolves once every member answered")
+	}
+	if err := w.FlushSaves(); err != nil {
+		t.Fatalf("FlushSaves: %v", err)
+	}
+	if n := storedMailCount(t, store, "Leader", item); n != 1 {
+		t.Fatalf("the need roller who left must get the item by mail, got %d", n)
+	}
+	res := w.LootRollsFor(2).Results
+	if len(res) != 1 || res[0].Winner != "Leader" || res[0].Choice != protocol.LootChoiceNeed {
+		t.Fatalf("the member still in the room must see the leader win: %+v", res)
+	}
+}
+
+// TestNeedGreedRollResolvesWhenTheRoomEmpties settles an open roll when its last member leaves (a room closing removes every player), so an answered need is delivered by mail instead of vanishing with the room.
+func TestNeedGreedRollResolvesWhenTheRoomEmpties(t *testing.T) {
+	store := progression.NewMemoryStore()
+	w := seatLootParty(t, newSharedWorld(t, 988, store, NewLiveOpsHub()))
+	if err := w.social().SetPartyLootMode("Leader", progression.PartyLootNeedGreed); err != nil {
+		t.Fatal(err)
+	}
+	item := leaderOnlyItem(t, w)
+	if !w.offerPartyLoot(w.players[1], item, 1, 10, 10) {
+		t.Fatal("need/greed must open a roll")
+	}
+	id := w.LootRollsFor(1).Open[0].ID
+	if err := w.AnswerLootRoll(1, id, protocol.LootChoiceNeed); err != nil {
+		t.Fatal(err)
+	}
+	w.RemovePlayer(1)
+	if len(w.lootRolls) != 1 {
+		t.Fatal("the roll stays open while a member is still in the room")
+	}
+	w.RemovePlayer(2)
+	if len(w.lootRolls) != 0 {
+		t.Fatal("the roll must resolve when its last member leaves")
+	}
+	if err := w.FlushSaves(); err != nil {
+		t.Fatalf("FlushSaves: %v", err)
+	}
+	if n := storedMailCount(t, store, "Leader", item); n != 1 {
+		t.Fatalf("the need roller must get the item by mail when the room empties, got %d", n)
+	}
+	if n := storedMailCount(t, store, "Mage", item); n != 0 {
+		t.Fatalf("the member who never answered must not get it, got %d", n)
 	}
 }

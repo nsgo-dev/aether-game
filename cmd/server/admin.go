@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 	"unicode/utf8"
@@ -65,6 +66,24 @@ type adminAPI struct {
 	logger  *slog.Logger
 	started time.Time
 	now     func() time.Time
+	// authFails counts refused admin tokens per remote address (adminAuthFailLimit per adminAuthFailWindow); nil until the first refusal.
+	authFails     *auth.RateLimiter
+	authFailsOnce sync.Once
+}
+
+// A remote address that sends adminAuthFailLimit bad admin tokens inside adminAuthFailWindow gets 429 without its token being checked (or logged) until the oldest failure ages out, so the token cannot be guessed online and a flood of bad tokens does not flood the log.
+const (
+	adminAuthFailLimit  = 10
+	adminAuthFailWindow = time.Minute
+)
+
+func (a *adminAPI) failures() *auth.RateLimiter {
+	a.authFailsOnce.Do(func() {
+		if a.authFails == nil {
+			a.authFails = auth.NewRateLimiter(adminAuthFailLimit, adminAuthFailWindow)
+		}
+	})
+	return a.authFails
 }
 
 // adminError is the JSON body of every admin error.
@@ -113,8 +132,15 @@ func (a *adminAPI) authorized(r *http.Request) bool {
 func (a *adminAPI) route(mux *http.ServeMux, path, methods string, h http.HandlerFunc) {
 	allowed := strings.Fields(methods)
 	mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) {
+		remote := remoteHost(r)
+		if a.failures().Blocked(remote, a.clock()) {
+			w.Header().Set("Retry-After", strconv.Itoa(int(adminAuthFailWindow/time.Second)))
+			adminFail(w, http.StatusTooManyRequests, "too_many_failures", "too many invalid admin tokens from this address; try again later")
+			return
+		}
 		if !a.authorized(r) {
-			a.log().Warn("admin request refused: bad or missing token", "event", "admin.unauthorized", "path", path, "remote", remoteHost(r))
+			a.failures().Allow(remote, a.clock())
+			a.log().Warn("admin request refused: bad or missing token", "event", "admin.unauthorized", "path", path, "remote", remote)
 			adminFail(w, http.StatusUnauthorized, "unauthorized", "missing or invalid admin token")
 			return
 		}
@@ -835,7 +861,10 @@ func (a *adminAPI) handleCharacterRestore(w http.ResponseWriter, r *http.Request
 		adminFail(w, http.StatusNotFound, "not_in_backup", name+" is not in "+file)
 		return
 	}
-	// Anything queued for the character (its last logout save) reaches the store first, so it cannot land on top of the restored save afterwards.
+	// Offline mail (player letters, Auction House settlements, /admin/mail) must not read the pre-restore save and queue it back over the restored row: deliveries already writing finish first, later ones wait and land on the restored save when the pause ends.
+	resume := a.hub.PauseOfflineMail(name)
+	defer resume()
+	// Anything queued for the character (its last logout save, or a mail delivery that just finished) reaches the store first, so it cannot land on top of the restored save afterwards.
 	if a.saves != nil {
 		if err := a.saves.FlushNames(name); err != nil {
 			adminFail(w, http.StatusInternalServerError, "store_error", "the character's queued save could not be written: "+err.Error())

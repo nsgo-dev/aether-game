@@ -285,6 +285,64 @@ func TestBoundItemsCannotBeMailedOrAuctioned(t *testing.T) {
 	}
 }
 
+// TestRepairPriceSurvivesUnequipping wears a high item level weapon down, then takes it off: the slot's repair price stays at the weapon's item level (it does not drop to the empty slot's level 1), survives a save, and resets after the repair.
+func TestRepairPriceSurvivesUnequipping(t *testing.T) {
+	bundle, p := coreLoopProfile(t, 0)
+	p.Level = progression.LevelCap()
+	weapon := 0 // EquipmentSlotNames[0] == "weapon"
+	best, bestIlvl := "", 0
+	for _, def := range bundle.Items.Items() {
+		m, ok := bundle.ItemMeta(def.ID)
+		if def.Equip != "weapon" || !ok || m.ItemLevel <= bestIlvl || p.CanEquip(def.ID) != nil {
+			continue
+		}
+		best, bestIlvl = def.ID, m.ItemLevel
+	}
+	if bestIlvl < 20 {
+		t.Fatalf("no high item level weapon the Vanguard can wear (best %q at %d)", best, bestIlvl)
+	}
+	if err := p.AddBagItemStrict(best, 1); err != nil {
+		t.Fatal(err)
+	}
+	slot := -1
+	for i := range p.Bag.Len() {
+		if st := p.Bag.Slot(i); !st.Empty() && st.Item == best {
+			slot = i
+		}
+	}
+	if _, err := p.EquipBagSlot(slot); err != nil {
+		t.Fatalf("equip %s: %v", best, err)
+	}
+	for range 40 {
+		p.WearFromUse()
+	}
+	worn := p.SlotRepairCost(weapon)
+	if worn < 40*bestIlvl/100 {
+		t.Fatalf("repair price of the worn ilvl-%d weapon = %d", bestIlvl, worn)
+	}
+	if _, err := p.UnequipSlot(weapon); err != nil {
+		t.Fatal(err)
+	}
+	if got := p.SlotRepairCost(weapon); got != worn {
+		t.Fatalf("unequipping the weapon changed the slot's repair price %d -> %d", worn, got)
+	}
+	snap := p.Snapshot()
+	_, restored := coreLoopProfile(t, 0)
+	if err := restored.Restore(snap); err != nil {
+		t.Fatal(err)
+	}
+	if got := restored.SlotRepairCost(weapon); got != worn {
+		t.Fatalf("the repair price must survive a save: %d -> %d", worn, got)
+	}
+	p.Gold = worn
+	if cost, err := p.RepairSlot(weapon); err != nil || cost != worn {
+		t.Fatalf("RepairSlot = %d %v, want %d", cost, err, worn)
+	}
+	if p.DurabilityIlvl[weapon] != 0 {
+		t.Fatal("a repair must reset the slot's recorded item level")
+	}
+}
+
 // Death and use wear equipped durable gear, broken gear grants no stats, and repairs cost gold scaled by item level and missing durability.
 func TestDurabilityLossBreakAndRepairCost(t *testing.T) {
 	bundle, p := coreLoopProfile(t, 0)

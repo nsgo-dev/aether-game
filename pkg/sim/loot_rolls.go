@@ -266,6 +266,21 @@ func (w *World) stepLootRolls() {
 	}
 }
 
+// resolveAbandonedLootRolls resolves at once every open roll none of whose members is still seated in this room: nobody is left to answer it, and the room may be torn down before its deadline. RemovePlayer calls it after a player leaves, so the last member leaving (including every player leaving when the room stops) settles the roll and a member who answered need or greed gets its item by mail.
+func (w *World) resolveAbandonedLootRolls() {
+	for i := 0; i < len(w.lootRolls); {
+		present := slices.ContainsFunc(w.lootRolls[i].members, func(m lootRollMember) bool {
+			q := w.players[m.peer]
+			return q != nil && q.name == m.name
+		})
+		if present {
+			i++
+			continue
+		}
+		w.resolveLootRoll(i)
+	}
+}
+
 // pickLootWinner returns the index in entries of the roll's winner, or -1 when everyone passed. Need beats greed; among the players who chose the best choice the highest roll wins. Tied players re-roll with reroll (each gets a fresh d100 through it) up to lootRollMaxRerolls times, after which the lowest PeerID among them wins. It updates the winning entry's roll to the roll that decided it.
 func pickLootWinner(entries []lootRollEntry, reroll func() int) int {
 	best := protocol.LootChoicePass
@@ -315,8 +330,8 @@ func (w *World) resolveLootRoll(i int) {
 	entries := make([]lootRollEntry, 0, len(r.members))
 	for _, m := range r.members {
 		e := lootRollEntry{peer: m.peer, name: m.name, choice: m.choice}
-		if q := w.players[m.peer]; q == nil || e.choice == protocol.LootChoiceNone {
-			// A member who left the room or did not answer in time passes.
+		if e.choice == protocol.LootChoiceNone {
+			// A member who did not answer in time passes. A member who answered need or greed and then left the room keeps its answer: if it wins, deliverRolledLoot mails the item to it.
 			e.choice = protocol.LootChoicePass
 		}
 		if e.choice != protocol.LootChoicePass {
@@ -363,7 +378,7 @@ func (w *World) resolveLootRoll(i int) {
 
 // deliverRolledLoot gives the roll's item to the winner: into its bag (warehouse, mailbox) when it is still in this room, by mail wherever it is otherwise.
 func (w *World) deliverRolledLoot(peer netplay.PeerID, name, itemID string, count int) {
-	if q := w.players[peer]; q != nil && q.profile != nil {
+	if q := w.players[peer]; q != nil && q.profile != nil && q.name == name {
 		q.profile.GrantRolledLoot(itemID, count)
 		w.applyProfileStats(q, false)
 		w.persistProfileSoon(q)

@@ -322,8 +322,11 @@ const (
 	tidalPulseRadius  = 5.0
 )
 
-// beginWildMobCast starts special cast kind against target with windupSec (at least wildMinWindupSec) and locks its telegraph.
+// beginWildMobCast starts special cast kind against target with windupSec (at least wildMinWindupSec) and locks its telegraph. A silenced monster (enemyCastBlocked) starts nothing; its caller still spends the cooldown, so the silence costs it that cast.
 func (w *World) beginWildMobCast(m *wildMobState, kind uint8, windupSec float64, target *playerState) {
+	if w.enemyCastBlocked(m.sheet) {
+		return
+	}
 	m.aiState = protocol.MobAICast
 	m.castKind = kind
 	m.castTicks = 0
@@ -482,6 +485,9 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 		} else {
 			m.aiState = protocol.MobAIPatrol
 			m.patrolYawIdx = -1
+			m.castKind = mobCastNone
+			m.castTicks = 0
+			m.castTotal = 0
 			clear(m.threat)
 		}
 		return
@@ -568,7 +574,17 @@ func (w *World) stepWildMobAI(m *wildMobState, peerIDs []netplay.PeerID, dt floa
 		})
 	}
 
-	// State: Cast — winding up interruptible archetype special attack.
+	// State: Cast — winding up interruptible archetype special attack. A silence landing mid-windup cancels the cast.
+	if m.aiState == protocol.MobAICast && w.enemyCastBlocked(m.sheet) {
+		m.castKind = mobCastNone
+		m.castTicks = 0
+		m.castTotal = 0
+		if m.enraged {
+			m.aiState = protocol.MobAIEnrage
+		} else {
+			m.aiState = protocol.MobAIChase
+		}
+	}
 	if m.aiState == protocol.MobAICast {
 		m.castTicks++
 		if m.castTicks >= m.castTotal {

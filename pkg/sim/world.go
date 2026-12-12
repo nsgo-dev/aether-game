@@ -357,7 +357,7 @@ func NewWorld(roomID uint64, tickRate int) (*World, error) {
 
 func (w *World) difficultyHPScale() float64 {
 	mult := data.DifficultyByID(w.difficulty).HPMult
-	if w.difficulty == data.DiffMythicPlus && w.keystoneLevel > 2 {
+	if w.difficulty == data.DiffAscent && w.keystoneLevel > 2 {
 		mult *= 1.0 + float64(w.keystoneLevel-2)*0.08
 	}
 	return mult
@@ -369,12 +369,12 @@ func (w *World) difficultyDamageScale() float64 {
 		return 1.0
 	}
 	mult := data.DifficultyByID(w.difficulty).DamageMult
-	if w.difficulty == data.DiffMythicPlus && w.keystoneLevel > 2 {
+	if w.difficulty == data.DiffAscent && w.keystoneLevel > 2 {
 		mult *= 1.0 + float64(w.keystoneLevel-2)*0.05
 	}
 	if w.boss.enraged {
 		mult *= 2.0
-	} else if w.boss.phase >= 3 && w.affixMask&data.AffixEnrage != 0 {
+	} else if w.boss.phase >= 3 && w.affixMask&data.AffixFrenzied != 0 {
 		mult *= 1.30
 	}
 	return mult
@@ -701,6 +701,7 @@ func (w *World) RemovePlayer(peer netplay.PeerID) {
 	}
 	delete(w.players, peer)
 	w.peersDirty = true
+	w.resolveAbandonedLootRolls()
 	if w.leaderPeer == peer {
 		// Succession follows join order (longest-seated human first), not the lowest PeerID.
 		w.leaderPeer = 0
@@ -2202,7 +2203,7 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 	if w.boss.phase == 2 && hp <= w.bossScaledMaxHP()*t.Phase3Pct && w.hardMechanicsActive() {
 		w.boss.phase = 3
 		p3Label := "阶段三：终焉爆发！"
-		if w.affixMask&data.AffixEnrage != 0 {
+		if w.affixMask&data.AffixFrenzied != 0 {
 			p3Label = "阶段三 · 词缀【狂暴】激活！"
 		}
 		w.emitEvent(protocol.CombatEvent{
@@ -2213,14 +2214,14 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 			Value:    3,
 			Label:    p3Label,
 		})
-		if w.difficulty >= data.DiffMythic || w.affixMask&data.AffixExplosive != 0 || t.ExplosiveOrbs {
+		if w.difficulty >= data.DiffMythic || w.affixMask&data.AffixVolatile != 0 || t.ExplosiveOrbs {
 			w.spawnExplosiveOrb()
 			w.boss.explosiveCD = w.secToTicks(11.0)
 		}
 	}
 
-	// Periodic void orbs on the Mythic Ascent orb affix (data.AffixExplosive), Mythic P3, or bosses with explosiveOrbs (Raid Final Boss) from P2.
-	if w.boss.phase >= 2 && (w.affixMask&data.AffixExplosive != 0 || t.ExplosiveOrbs || (w.difficulty >= data.DiffMythic && w.boss.phase >= 3)) {
+	// Periodic void orbs on the Mythic Ascent orb affix (data.AffixVolatile), Mythic P3, or bosses with explosiveOrbs (Raid Final Boss) from P2.
+	if w.boss.phase >= 2 && (w.affixMask&data.AffixVolatile != 0 || t.ExplosiveOrbs || (w.difficulty >= data.DiffMythic && w.boss.phase >= 3)) {
 		if w.boss.explosiveCD > 0 {
 			w.boss.explosiveCD--
 		} else {
@@ -2262,7 +2263,7 @@ func (w *World) stepBoss(peerIDs []netplay.PeerID, dt float32) {
 			} else if w.boss.phase >= 3 {
 				cdSec = t.AbilityP2Sec * t.AbilityP3Mult
 			}
-			if w.affixMask&data.AffixFortified != 0 {
+			if w.affixMask&data.AffixHardened != 0 {
 				cdSec *= 0.88
 			}
 			w.boss.abilityCooldown = w.secToTicks(cdSec)
@@ -2618,7 +2619,7 @@ func (w *World) spawnMechanicHelpers(m *data.BossMechanic) {
 		return
 	}
 	hp := math.Round(m.AddHP * w.difficultyHPScale())
-	if w.affixMask&data.AffixFortified != 0 {
+	if w.affixMask&data.AffixHardened != 0 {
 		hp = math.Round(hp * 1.25)
 	}
 	isOrb := m.Kind == data.MechOrbs
@@ -3240,7 +3241,7 @@ func (w *World) spawnVanguardAdds() {
 		baseHP = 300.0
 	}
 	scaledHP := math.Round(baseHP * w.difficultyHPScale())
-	if w.affixMask&data.AffixFortified != 0 {
+	if w.affixMask&data.AffixHardened != 0 {
 		scaledHP = math.Round(scaledHP * 1.35)
 	}
 	positions := [2][2]float32{{-5.6, -2.6}, {5.6, -2.6}}
@@ -3279,7 +3280,7 @@ func (w *World) spawnEncounterAdds(enc data.EncounterDef) {
 		count = 2
 	}
 	scaledAddHP := math.Round(enc.AddMaxHP * w.difficultyHPScale())
-	if w.affixMask&data.AffixFortified != 0 {
+	if w.affixMask&data.AffixHardened != 0 {
 		scaledAddHP = math.Round(scaledAddHP * 1.35)
 	}
 	lvl := uint8(4 + w.encounterIdx*2)

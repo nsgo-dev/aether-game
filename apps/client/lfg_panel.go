@@ -76,7 +76,7 @@ var dungeonDiffMetas = [4]dungeonDiffMeta{
 	{diff: 0, label: "普通", tag: "1.0×", hpMult: 1.0, rewMult: 1.0, accent: aeGreen700},
 	{diff: 1, label: "英雄", tag: "1.5×", hpMult: 1.5, rewMult: 1.55, accent: aeBlue700},
 	{diff: 2, label: "史诗", tag: "2.2×", hpMult: 2.2, rewMult: 2.25, accent: aePurple700},
-	{diff: 3, label: "史诗 M+", tag: "2.8×+", hpMult: 2.8, rewMult: 3.10, accent: aeAmber700},
+	{diff: 3, label: "史诗秘境", tag: "2.8×+", hpMult: 2.8, rewMult: 3.10, accent: aeAmber700},
 }
 
 func formatClearTime(sec uint16) string {

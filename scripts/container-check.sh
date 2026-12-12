@@ -37,9 +37,12 @@ if ! docker image inspect -f '{{json .Config.Volumes}}' "$IMAGE" | grep -q '"/da
 fi
 
 # The metrics listener is bound inside the container's network namespace, so /healthz is probed from a published port.
-docker run -d --name "$NAME" -p 127.0.0.1:18081:8081 "$IMAGE" \
-	-auth-secret container-check-secret -allowed-origins http://localhost -behind-proxy \
-	-metrics :8081 -admin-token container-check-token -shutdown-countdown 2s >/dev/null
+# The secrets go through the environment, as in deploy/; a public listener needs each to be at least 32 bytes.
+docker run -d --name "$NAME" -p 127.0.0.1:18081:8081 \
+	-e AETHER_AUTH_SECRET=container-check-secret-0123456789abcdef \
+	-e AETHER_ADMIN_TOKEN=container-check-token-0123456789abcdef "$IMAGE" \
+	-allowed-origins http://localhost -behind-proxy \
+	-metrics :8081 -shutdown-countdown 2s >/dev/null
 
 healthy=""
 for _ in $(seq 1 60); do

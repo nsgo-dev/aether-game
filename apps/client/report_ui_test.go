@@ -70,7 +70,7 @@ func TestReportPlayerFromFriendRowMenu(t *testing.T) {
 	app.Press("id:friend-0-report-chat")
 	var rep progression.ReportRecord
 	waitFor(func() bool {
-		list, _, _ := ops.ListReports(0, 5)
+		list, _, _ := ops.ListReports("", 0, 5)
 		if len(list) == 1 {
 			rep = list[0]
 			return true

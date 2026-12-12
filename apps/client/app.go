@@ -305,6 +305,7 @@ type clientApp struct {
 	mailGoldDraft      *core.Signal[int]
 	mailAttachSlots    *core.Signal[[]int] // bag slots attached to the letter being composed (economy_tabs.go)
 	serverSec          *core.Signal[int64] // server clock in Unix seconds, ticking once a second for countdowns (servertime.go)
+	chatMuteUntil      time.Time           // server time the flood mute of the last ExtTagChatState ends (zero when not muted); chatInputHint counts it down
 	inspectSig         *core.Signal[*protocol.InspectResult]
 	help               *helpUI // in-game help panel (help_panel.go)
 	pad                *padUI  // controller device tracking, glyphs and panel focus navigation (gamepad_focus.go, glyphs.go)
@@ -1654,6 +1655,7 @@ func (a *clientApp) finishStep() {
 			a.hasCachedGear = true
 			pCopy := a.lastProfile
 			a.profileVer++
+			a.chatMuteUntil = chatMuteDeadline(pCopy.Ext, a.serverNow())
 			a.profileSig.Set(&pCopy)
 			a.lootRollSig.Set(nextLootRollState(a.lootRollSig.Get(), pCopy.Ext, a.serverNow()))
 			a.absorbInspectResult(pCopy.Ext)

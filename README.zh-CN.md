@@ -23,7 +23,7 @@
 - **MMO 社交层**：所有房间共享的服务端 `SocialHub` 提供在线状态、公会（职阶、天赋、商店、公会频道）、好友（申请、赠礼、黑名单）、私聊、跨房间队伍查找与 PvP 匹配、排行榜、上架物品托管至售出或退回的拍卖行，以及能把信件送达任意房间或离线角色的邮件投递。运营功能（公告、举报、持久化的封禁与禁言、反作弊告警）由 `LiveOpsHub` 与需要令牌的 `/admin/*` HTTP 接口提供。
 - **账号系统**：`pkg/auth` 实现账号注册与登录（bcrypt 密码哈希、HMAC 签名会话令牌、按 IP 限流并支持可信反向代理、每个账号最多 8 个角色），并签发游戏服校验的入场令牌。连接专用服时客户端显示登录界面；`-auth-url` 可覆盖账号接口地址（默认是服务器主机的 8445 端口），`-auth-token` 可用预先签发的令牌直接进入。
 - **完整图形化中文 MMO 界面**：雷达小地图 + 大地图（`M`）、角色与装备（`C`）、48 格背包/强化/锻造（`B`）、任务日志（`L`）、DPS/HPS 统计（`P`）、好友（`O`）、队伍（`[`）、公会（`]`）、拍卖行（`Y`）、队伍查找器（`I`）、专业工坊（`K`），支持斜杠命令的聊天频道（`/roll`、`/ready`、`/help`、`/friend add`）、服务端房间列表（`MsgRoomList`）、覆盖所有战斗事件的程序化音效与无缝循环的主城/副本/首领 BGM（`pkg/sfx`；副本首领进入战斗时客户端切换到首领战曲）、默认最大化启动、星翼徽章 Logo 与本地自动存档。
-- **卡通渲染管线 + 手绘美术与自定义 `.glb` 角色**：实时 **3×3 PCF 太阳方向阴影**、空气透视雾、草木顶点风摆、内嵌手绘天空全景、草地与石砖贴图、职业立绘与装备图标（`apps/client/assets/art/`）、半分辨率泛光 + FXAA 后处理（`PostStack3D`，SSAO 关闭）、6 部件 16 骨骼二次元角色（`pkg/toonchar`）配合 `anim3d.SpringBones` 发丝/披风物理、支持 **`-avatar <model.glb>`** 导入自定义 glTF/VRM 角色、左键普攻 + 命中震屏 + 12 粒子元素迸发与首领阶段/元素反应横幅。
+- **卡通渲染管线 + 手绘美术与自定义 `.glb` 角色**：实时 **3×3 PCF 太阳方向阴影**、空气透视雾、草木顶点风摆、内嵌天空全景、草地/石砖/屋瓦/木构贴图、职业立绘、副本横幅与背包图（`apps/client/assets/art/`），物品与技能图标由 Go 代码绘制为矢量图（`apps/client/icons_gen.go`）、半分辨率泛光 + FXAA 后处理（`PostStack3D`，SSAO 关闭）、6 部件 16 骨骼二次元角色（`pkg/toonchar`）配合 `anim3d.SpringBones` 发丝/披风物理、支持 **`-avatar <model.glb>`** 导入自定义 glTF/VRM 角色、左键普攻 + 命中震屏 + 12 粒子元素迸发与首领阶段/元素反应横幅。
 - **无头联机压测 CLI**：`cmd/loadtest` 通过 WebSocket 模拟多房间并发玩家。
 
 ## 快速开始
@@ -139,14 +139,16 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 <!-- generated:server-flags begin (internal/docscheck) -->
 | Flag | Default | Purpose |
 |---|---|---|
-| `-admin-token` | `""` | required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback) |
+| `-admin-token` | `""` | required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback, then at least 32 bytes). Prefer -admin-token-file or AETHER_ADMIN_TOKEN: command-line arguments are visible to every local user |
+| `-admin-token-file` | `""` | read -admin-token from this file (surrounding whitespace trimmed) |
 | `-afk-kick-after` | `0s` | save and disconnect a player idle this long (0: 5 minutes after -afk-timeout) |
 | `-afk-timeout` | `15m0s` | flag a player idle this long as AFK: out of the group finders, no World Boss or PvP credit |
 | `-allow-anonymous` | `false` | development only: allow joining without accounts on non-loopback addresses when -auth-secret is empty |
 | `-allow-any-origin` | `false` | development only: accept WebSockets from any web page on a public authenticated -ws without -allowed-origins |
 | `-allowed-origins` | `""` | comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API cross-origin; required for a public authenticated -ws unless -allow-any-origin |
 | `-auth-addr` | `":8445"` | HTTP listen address for the account API: POST /auth/register, /auth/login, /auth/password, GET/POST /auth/characters, POST /auth/characters/delete and /auth/characters/restore (empty disables) |
-| `-auth-secret` | `""` | HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous |
+| `-auth-secret` | `""` | HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous, then at least 32 bytes. Prefer -auth-secret-file or AETHER_AUTH_SECRET: command-line arguments are visible to every local user |
+| `-auth-secret-file` | `""` | read -auth-secret from this file (surrounding whitespace trimmed) |
 | `-backup-dir` | `""` | directory for online SQLite backups taken by -backup-interval and POST /admin/backup (empty disables backups) |
 | `-backup-interval` | `0s` | take a scheduled backup into -backup-dir this often (0 disables the schedule) |
 | `-backup-keep` | `14` | number of newest backups to keep in -backup-dir |
@@ -170,7 +172,7 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 | `-metrics` | `"127.0.0.1:8081"` | HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables) |
 | `-min-client-version` | `2` | oldest client protocol version accepted (this server speaks v3; clients without a version field count as v2) |
 | `-motd-file` | `""` | JSON file with the login message and version notes ({"text":{"zh-CN":…,"en":…},"notes":{…},"version":…}), applied at startup; POST /admin/motd edits it live |
-| `-rate` | `30` | fixed authoritative simulation tick rate in Hz |
+| `-rate` | `30` | fixed authoritative simulation tick rate in Hz (10..120) |
 | `-register-limit` | `20` | account registrations allowed per client IP per hour |
 | `-room-size` | `5` | maximum players per tagged (private lobby) room |
 | `-save-dir` | `"./saves"` | directory for default SQLite DB (empty uses in-memory store unless -db is set) |
@@ -205,12 +207,13 @@ cd apps/client && go tool nsgo dev -- -ws ws://127.0.0.1:8443 -room spire-01 -na
 代理在 10.0.0.2 时的典型启动方式：
 
 ```sh
-aether-server -behind-proxy -auth-secret "$AETHER_AUTH_SECRET" -admin-token "$AETHER_ADMIN_TOKEN" \
+# AETHER_AUTH_SECRET 与 AETHER_ADMIN_TOKEN（各至少 32 字节随机值）从环境变量读取；也可用 -auth-secret-file / -admin-token-file 从文件读取。
+aether-server -behind-proxy \
   -allowed-origins https://play.example.com -trusted-proxies 10.0.0.2 \
   -ws 10.0.0.5:8443 -auth-addr 10.0.0.5:8445 -save-dir /var/lib/aether
 ```
 
-客户端用 `-ws wss://play.example.com` 连接，账号接口默认在同一主机的 8445 端口，可用 `-auth-url https://play.example.com` 覆盖。
+客户端用 `-ws wss://play.example.com` 连接，账号接口默认在同一主机的 8445 端口，可用 `-auth-url https://play.example.com` 覆盖。代理在 443 端口上提供账号接口时（如上面的布局和 `deploy/Caddyfile`），要加 `-auth-url https://play.example.com`。
 
 ### Docker、Compose 与 systemd
 
@@ -219,14 +222,14 @@ aether-server -behind-proxy -auth-secret "$AETHER_AUTH_SECRET" -admin-token "$AE
 ```sh
 docker build -t aether-server .
 docker run --stop-timeout 60 -p 8443:8443 -p 8444:8444/udp -p 8445:8445 \
-  -v aether-data:/data -v /etc/aether/tls:/tls:ro aether-server \
+  -e AETHER_AUTH_SECRET -v aether-data:/data -v /etc/aether/tls:/tls:ro aether-server \
   -tls-cert /tls/fullchain.pem -tls-key /tls/privkey.pem \
-  -auth-secret "$AETHER_AUTH_SECRET" -allowed-origins https://play.example.com
+  -allowed-origins https://play.example.com
 ```
 
 `deploy/` 下提交了两套完整部署：
 
-- `deploy/docker-compose.yml` 加 `deploy/Caddyfile`：Caddy 自动申请证书并终止 TLS，把 `/auth/*` 与 WebSocket 转发给只在 compose 网络内监听、带 `-behind-proxy` 运行的服务端；只有 UDP `8444` 直接对外。在 `deploy/.env` 里设置 `AETHER_DOMAIN`、`AETHER_AUTH_SECRET` 与 `AETHER_ADMIN_TOKEN`，然后 `docker compose -f deploy/docker-compose.yml up -d`。
+- `deploy/docker-compose.yml` 加 `deploy/Caddyfile`：Caddy 自动申请证书并终止 TLS，把 `/auth/*` 与所有 WebSocket 升级请求转发给只在 compose 网络内监听、带 `-behind-proxy` 运行的服务端；只有 UDP `8444` 直接对外，metrics/管理接口只发布在宿主机回环地址（`127.0.0.1:8081`）上。在 `deploy/.env` 里设置 `AETHER_DOMAIN`、`AETHER_AUTH_SECRET` 与 `AETHER_ADMIN_TOKEN`，然后 `docker compose -f deploy/docker-compose.yml up -d`。客户端用 `-ws wss://<域名> -auth-url https://<域名>` 连接。服务设置了 40 秒的 `stop_grace_period`，足够走完默认倒计时并写完最后的存档。
 - `deploy/aether-server.service`：适用于物理机或虚拟机、前面同机部署 nginx 或 Caddy 的加固版 systemd 单元。以 `aether` 用户运行，存档在 `/var/lib/aether`，密钥读自 `/etc/aether/aether.env`，WebSocket、账号接口与 metrics 都只监听回环地址，每 6 小时备份一次，停止时发送 `SIGTERM` 并倒计时 30 秒。
 
 ### 备份

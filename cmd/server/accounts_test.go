@@ -137,7 +137,7 @@ func TestRunRefusesAnonymousNonLoopbackUnlessAllowed(t *testing.T) {
 	if err := run(ctx, runConfig{wsAddr: ":0", allowAnonymous: true, behindProxy: true}, discardLogger()); err != nil {
 		t.Fatalf("-allow-anonymous must start the dev server: %v", err)
 	}
-	if err := run(ctx, runConfig{wsAddr: ":0", authSecret: "s3cret", behindProxy: true, allowedOrigins: []string{"https://play.example.com"}}, discardLogger()); err != nil {
+	if err := run(ctx, runConfig{wsAddr: ":0", authSecret: "s3cret-at-least-thirty-two-bytes-long", behindProxy: true, allowedOrigins: []string{"https://play.example.com"}}, discardLogger()); err != nil {
 		t.Fatalf("an authenticated server may listen publicly: %v", err)
 	}
 }

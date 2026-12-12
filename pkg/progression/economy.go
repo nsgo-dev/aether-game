@@ -875,6 +875,8 @@ func (p *Profile) refillMailbox() {
 		}
 		next := p.Economy.MailOverflow[0]
 		p.Economy.MailOverflow = p.Economy.MailOverflow[1:]
+		// The MailExpiry clock runs only while the player can see the letter: a letter that waited in the queue starts its 30 days when it becomes visible.
+		next.SentAt = p.Now().Unix()
 		p.Economy.Mails = append([]MailRecord{next}, p.Economy.Mails...)
 	}
 	p.Economy.MailOverflow = nil
@@ -1376,7 +1378,7 @@ type ExpiredMail struct {
 	Return    MailRecord
 }
 
-// SweepExpiredMail removes every visible or queued letter whose MailExpiry has passed at the profile's server clock (Now) and lets queued letters move in. An expired player letter that still carries gold or items yields a ReturnedMail for its sender; an expired system letter, a returned letter, and a letter with nothing left to claim are deleted and never returned. Unstamped letters (SentAt 0) are stamped now instead of expiring.
+// SweepExpiredMail removes every visible letter whose MailExpiry has passed at the profile's server clock (Now) and lets queued letters move in. Queued (MailOverflow) letters never expire: the player has not seen them yet, and refillMailbox restarts their clock when they become visible. An expired player letter that still carries gold or items yields a ReturnedMail for its sender; an expired system letter, a returned letter, and a letter with nothing left to claim are deleted and never returned. Unstamped letters (SentAt 0) are stamped now instead of expiring.
 func (p *Profile) SweepExpiredMail() []ExpiredMail {
 	p.EnsureEconomyInitialized()
 	now := p.Now()
@@ -1401,7 +1403,6 @@ func (p *Profile) SweepExpiredMail() []ExpiredMail {
 		return kept
 	}
 	p.Economy.Mails = sweep(p.Economy.Mails)
-	p.Economy.MailOverflow = sweep(p.Economy.MailOverflow)
 	if len(out) > 0 {
 		p.refillMailbox()
 	}

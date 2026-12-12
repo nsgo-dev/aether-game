@@ -38,18 +38,6 @@ const (
 	AffixCount = 4
 )
 
-// Former Go names of the tier and affix constants, kept only while files owned by other work streams (pkg/sim/world.go, apps/client/hud.go and the UI panels) still spell them; they are the same values. New code uses DiffAscent and the Affix* names above.
-const (
-	// Deprecated: use DiffAscent.
-	DiffMythicPlus = DiffAscent
-	// Deprecated: use AffixFrenzied.
-	AffixEnrage = AffixFrenzied
-	// Deprecated: use AffixVolatile.
-	AffixExplosive = AffixVolatile
-	// Deprecated: use AffixHardened.
-	AffixFortified = AffixHardened
-)
-
 // Tempest affix tuning: the gust period in seconds and the share of each player's max health it deals (before difficulty scaling and damage taken).
 const (
 	TempestPulseSec = 15.0

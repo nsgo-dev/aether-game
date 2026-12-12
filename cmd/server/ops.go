@@ -24,6 +24,12 @@ const (
 	defaultHeartbeatTimeout = 15 * time.Second
 )
 
+// -rate bounds: below 10 Hz movement and combat timing (cast bars, telegraphs, dodge windows) become too coarse, and above 120 Hz one room's step no longer fits the tick budget. Clients always send at sim.DefaultTickRate; the server's input limit follows the faster of the two rates (pkg/server inputSendRate).
+const (
+	minTickRate = 10
+	maxTickRate = 120
+)
+
 // validateOps checks the ops flags (heartbeat, AFK policy, anti-cheat escalation, client version).
 func validateOps(rc runConfig) error {
 	if hb := rc.heartbeatTimeout; hb != 0 && (hb < minHeartbeatTimeout || hb > maxHeartbeatTimeout) {
@@ -42,6 +48,9 @@ func validateOps(rc runConfig) error {
 	}
 	if rc.cheatStrikes < 0 || rc.cheatWindow < 0 || rc.cheatLockout < 0 {
 		return errors.New("-cheat-strikes, -cheat-window and -cheat-lockout must not be negative")
+	}
+	if r := rc.serverCfg.TickRate; r != 0 && (r < minTickRate || r > maxTickRate) {
+		return fmt.Errorf("-rate %d must lie within %d..%d Hz", r, minTickRate, maxTickRate)
 	}
 	if rc.minClientVersion > int(protocol.ProtocolVersion) || rc.minClientVersion < 0 {
 		return fmt.Errorf("-min-client-version must lie within 0..%d (this server speaks protocol v%d)", protocol.ProtocolVersion, protocol.ProtocolVersion)
@@ -193,18 +202,16 @@ func (a *adminAPI) handleReports(w http.ResponseWriter, r *http.Request) {
 		adminFail(w, http.StatusBadRequest, "invalid_status", "status must be open, upheld or dismissed")
 		return
 	}
-	list, total, err := a.hub.ListReports((page-1)*size, size)
+	// The filter applies before paging, and total counts the reports with that status.
+	list, total, err := a.hub.ListReports(status, (page-1)*size, size)
 	if err != nil {
 		adminFail(w, http.StatusInternalServerError, "store_error", err.Error())
 		return
 	}
-	out := make([]progression.ReportRecord, 0, len(list))
-	for _, rep := range list {
-		if status == "" || rep.Status == status {
-			out = append(out, rep)
-		}
+	if list == nil {
+		list = []progression.ReportRecord{}
 	}
-	adminJSON(w, http.StatusOK, map[string]any{"page": page, "size": size, "total": total, "count": len(out), "open": a.hub.OpenReports(), "reports": out})
+	adminJSON(w, http.StatusOK, map[string]any{"page": page, "size": size, "total": total, "count": len(list), "open": a.hub.OpenReports(), "reports": list})
 }
 
 // handleResolveReport closes one report: {"id":7,"action":"uphold"|"dismiss","note":"…","banMinutes":1440}. Upholding bans the reported character (default one day).
@@ -243,10 +250,17 @@ func (a *adminAPI) handleResolveReport(w http.ResponseWriter, r *http.Request) {
 	rec, err := a.hub.ResolveReport(req.ID, upheld, actor(r), note, ban)
 	switch {
 	case errors.Is(err, sim.ErrReportNotFound):
-		adminFail(w, http.StatusNotFound, "not_found", fmt.Sprintf("no report %d among the newest %d", req.ID, sim.MaxReportsInMemory))
+		adminFail(w, http.StatusNotFound, "not_found", fmt.Sprintf("no report %d", req.ID))
 		return
 	case errors.Is(err, sim.ErrReportResolved):
 		adminFail(w, http.StatusConflict, "already_resolved", fmt.Sprintf("report %d is already %s", req.ID, rec.Status))
+		return
+	case errors.Is(err, sim.ErrReportBanNotSaved):
+		// The report is closed and the ban applies, but its store write failed (it keeps being retried): audit what happened and say so.
+		if !a.record(w, r, "report."+req.Action, rec.Target, map[string]any{"id": rec.ID, "note": note, "banMinutes": req.BanMinutes, "banSaveError": err.Error()}) {
+			return
+		}
+		adminFail(w, http.StatusInternalServerError, "ban_not_saved", err.Error())
 		return
 	case err != nil:
 		adminFail(w, http.StatusInternalServerError, "resolve_failed", err.Error())

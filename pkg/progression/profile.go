@@ -176,7 +176,9 @@ type ProfileSnapshot struct {
 	LastZone                string                   `json:"lastZone,omitempty"`
 	// DurabilityLoss is the durability each equipment slot has lost (0 = fully repaired); Endgame is the weekly endgame reward ledger.
 	DurabilityLoss [protocol.EquipSlots]uint8 `json:"durabilityLoss,omitzero"`
-	Endgame        EndgameState               `json:"endgame,omitzero"`
+	// DurabilityIlvl is the highest item level each slot wore while losing durability since its last repair (durability.go repair pricing); zero in older saves.
+	DurabilityIlvl [protocol.EquipSlots]uint16 `json:"durabilityIlvl,omitzero"`
+	Endgame        EndgameState                `json:"endgame,omitzero"`
 	// Explored is the world map's explored-cell bitmask (world.ExploreMask, world.ExploreMaskBytes bytes); empty when nothing is explored.
 	Explored []byte `json:"explored,omitempty"`
 }
@@ -325,6 +327,8 @@ type Profile struct {
 	LastZone string
 	// DurabilityLoss is how many durability points each equipment slot has lost (durability.go); Endgame tracks the weekly endgame rewards (endgame.go).
 	DurabilityLoss [protocol.EquipSlots]uint8
+	// DurabilityIlvl is the highest item level each slot wore while it lost durability since its last repair: repairs are priced on it, so taking the gear off before repairing does not make the repair cheap.
+	DurabilityIlvl [protocol.EquipSlots]uint16
 	Endgame        EndgameState
 	// Explored is the world map's explored cells (exploration.go): the server reveals the cells around the character as it moves, and the client fogs every other cell.
 	Explored world.ExploreMask
@@ -1605,6 +1609,7 @@ func (p *Profile) Snapshot() ProfileSnapshot {
 		Tutorial:                p.Tutorial,
 		LastZone:                p.LastZone,
 		DurabilityLoss:          p.DurabilityLoss,
+		DurabilityIlvl:          p.DurabilityIlvl,
 		Endgame:                 p.Endgame,
 		Explored:                p.ExploredSnapshot(),
 	}
@@ -1838,6 +1843,7 @@ func (p *Profile) Restore(snap ProfileSnapshot) error {
 	}
 	p.LastZone = snap.LastZone
 	p.DurabilityLoss = clampDurabilityLoss(snap.DurabilityLoss)
+	p.DurabilityIlvl = clampDurabilityIlvl(snap.DurabilityIlvl, p.DurabilityLoss)
 	p.Endgame = snap.Endgame
 	p.restoreExplored(snap.Explored)
 	p.EnsureQuestCycles(p.Now())

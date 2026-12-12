@@ -310,7 +310,7 @@ func OpsCollector(hub *sim.LiveOpsHub, servers ...*Server) func(io.Writer) {
 		fmt.Fprintf(w, "aether_room_tick_duration_seconds_sum %g\naether_room_tick_duration_seconds_count %d\n", time.Duration(tickSum).Seconds(), tickTotal)
 		fmt.Fprintf(w, "# HELP aether_instance_queue_waiting Parties waiting for a free dungeon/raid instance room (-max-instance-rooms).\n")
 		fmt.Fprintf(w, "# TYPE aether_instance_queue_waiting gauge\naether_instance_queue_waiting %d\n", queued)
-		fmt.Fprintf(w, "# HELP aether_input_packets_dropped_total Input packets dropped by the per-connection rate limit (more than %d x the tick rate).\n", InputRateFactor)
+		fmt.Fprintf(w, "# HELP aether_input_packets_dropped_total Input packets dropped by the per-connection rate limit (more than %d x the input send rate).\n", InputRateFactor)
 		fmt.Fprintf(w, "# TYPE aether_input_packets_dropped_total counter\naether_input_packets_dropped_total %d\n", inputDrops)
 		fmt.Fprintf(w, "# HELP aether_command_packets_dropped_total Command packets dropped by the per-command-kind flood limits.\n")
 		fmt.Fprintf(w, "# TYPE aether_command_packets_dropped_total counter\naether_command_packets_dropped_total %d\n", cmdDrops)

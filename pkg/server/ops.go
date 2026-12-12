@@ -9,14 +9,39 @@ import (
 	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
-// InputRateFactor is the per-connection input packet limit as a multiple of the tick rate: a client sends one Input per tick, so anything past twice the tick rate (sustained) is dropped and counted.
+// InputRateFactor is the per-connection input packet limit as a multiple of the input send rate: a client sends one Input per tick, so anything past twice that rate is dropped and counted.
 const InputRateFactor = 2
 
-// rateBucket is a token bucket holding at most rate tokens and refilling rate tokens per second; strikeAt throttles anti-cheat strikes to one per second per bucket.
+// InputStrikeAfterSeconds is how many consecutive wall-clock seconds an input flood must drop packets in before it becomes an anti-cheat strike. A one-off burst, such as the inputs a TCP (WebSocket) connection delivers all at once after a network stall, drops packets within one second and never strikes; a client that keeps sending faster than the limit does.
+const InputStrikeAfterSeconds = 3
+
+// inputSendRate is how many Inputs per wall-clock second a client legitimately sends: one per room step (TickRate × SimSpeed), but never less than the client's own fixed loop rate (sim.DefaultTickRate; apps/client runs gameloop.Loop at that rate whatever the server's -rate), so a server started with a lower -rate does not drop and strike every client.
+func inputSendRate(tickRate, simSpeed int) int {
+	return max(max(1, tickRate)*max(1, simSpeed), sim.DefaultTickRate)
+}
+
+// rateBucket is a token bucket holding at most rate tokens and refilling rate tokens per second; strikeAt throttles anti-cheat strikes to one per second per bucket, and dropSec/dropRun track the run of consecutive seconds with drops (sustainedDrop).
 type rateBucket struct {
 	tokens   float64
 	last     time.Time
 	strikeAt time.Time
+	dropSec  int64
+	dropRun  int
+}
+
+// sustainedDrop records a drop at now and reports whether it should become a strike: the first drop of a second that ends a run of InputStrikeAfterSeconds consecutive seconds with drops. At most one strike per second.
+func (b *rateBucket) sustainedDrop(now time.Time) bool {
+	sec := now.Unix()
+	switch {
+	case b.dropRun > 0 && sec == b.dropSec:
+		return false
+	case b.dropRun > 0 && sec == b.dropSec+1:
+		b.dropRun++
+	default:
+		b.dropRun = 1
+	}
+	b.dropSec = sec
+	return b.dropRun >= InputStrikeAfterSeconds
 }
 
 // take spends one token at now and reports whether one was available.
@@ -74,18 +99,18 @@ func (s *Server) strikePeer(peer netplay.PeerID, detector, detail string) {
 	s.Ops.ReportViolation(name, detector, detail)
 }
 
-// allowInput spends one token of peer's input bucket and reports whether the packet may pass. A dropped packet is counted, and the first drop in each second reports an input-rate strike for the peer's character to the anti-cheat escalation. It runs on the Host goroutine only.
+// allowInput spends one token of peer's input bucket and reports whether the packet may pass. A dropped packet is counted; once drops have continued for InputStrikeAfterSeconds consecutive seconds, the first drop in each further second reports an input-rate strike for the peer's character to the anti-cheat escalation. It runs on the Host goroutine only.
 func (s *Server) allowInput(peer netplay.PeerID) bool {
 	now := s.now()
-	// The limit follows the wall-clock tick rate: with SimSpeed a room steps TickRate×SimSpeed times per real second, and a client keeping up sends one Input per step.
-	rate := float64(InputRateFactor * max(1, s.cfg.TickRate) * max(1, s.cfg.SimSpeed))
+	// The limit follows the wall-clock input rate (inputSendRate): with SimSpeed a room steps TickRate×SimSpeed times per real second, and a client keeping up sends one Input per step.
+	rate := float64(InputRateFactor * inputSendRate(s.cfg.TickRate, s.cfg.SimSpeed))
 	b := &s.limitsOf(peer).input
 	if b.take(now, rate) {
 		return true
 	}
 	s.inputDropped.Add(1)
-	if b.strikeDue(now) {
-		s.strikePeer(peer, sim.DetectorInputRate, fmt.Sprintf("输入包超过每秒 %d 个（tick 速率的 %d 倍），超出部分已丢弃", int(rate), InputRateFactor))
+	if b.sustainedDrop(now) {
+		s.strikePeer(peer, sim.DetectorInputRate, fmt.Sprintf("输入包持续 %d 秒超过每秒 %d 个（发送速率的 %d 倍），超出部分已丢弃", InputStrikeAfterSeconds, int(rate), InputRateFactor))
 	}
 	return false
 }

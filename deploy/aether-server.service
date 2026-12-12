@@ -5,7 +5,9 @@
 #   sudo install -m 0755 bin/aether-server /usr/local/bin/aether-server      # make build-server
 #   sudo install -m 0644 deploy/aether-server.service /etc/systemd/system/
 #   sudo install -d -m 0750 -o root -g aether /etc/aether
-#   sudoedit /etc/aether/aether.env   # AETHER_AUTH_SECRET=..., AETHER_ADMIN_TOKEN=..., AETHER_ORIGIN=https://play.example.com
+#   sudoedit /etc/aether/aether.env   # AETHER_AUTH_SECRET=..., AETHER_ADMIN_TOKEN=... (each at least 32 random bytes), AETHER_ORIGIN=https://play.example.com
+#
+# The server reads AETHER_AUTH_SECRET and AETHER_ADMIN_TOKEN from its environment, so they are not passed as arguments: command lines are readable by every local user (ps, /proc/<pid>/cmdline), the process environment only by the aether user and root.
 #   sudo systemctl daemon-reload && sudo systemctl enable --now aether-server
 #
 # systemctl stop sends SIGTERM: the server refuses new logins, counts down to online players (-shutdown-countdown), flushes every save and exits 0. TimeoutStopSec leaves room for the countdown plus the flush.
@@ -30,8 +32,6 @@ ExecStart=/usr/local/bin/aether-server \
 	-udp :8444 \
 	-auth-addr 127.0.0.1:8445 \
 	-metrics 127.0.0.1:8081 \
-	-auth-secret ${AETHER_AUTH_SECRET} \
-	-admin-token ${AETHER_ADMIN_TOKEN} \
 	-allowed-origins ${AETHER_ORIGIN} \
 	-trusted-proxies 127.0.0.1 \
 	-save-dir /var/lib/aether \

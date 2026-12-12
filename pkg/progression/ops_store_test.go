@@ -45,7 +45,7 @@ func TestSQLReportsAndSettingsSurviveReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer st.Close()
-	list, total, err := st.ListReports(0, 10)
+	list, total, err := st.ListReports("", 0, 10)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,8 +59,21 @@ func TestSQLReportsAndSettingsSurviveReopen(t *testing.T) {
 	if got.Reporter != "Alice" || got.Note != "spam" || len(got.ChatLog) != 1 || got.ChatLog[0].Text != "buy gold" || !got.CreatedAt.Equal(at) {
 		t.Fatalf("report = %+v", got)
 	}
-	if page, _, _ := st.ListReports(1, 1); len(page) != 1 || page[0].ID != 1 {
+	if page, _, _ := st.ListReports("", 1, 1); len(page) != 1 || page[0].ID != 1 {
 		t.Fatalf("second page = %+v", page)
+	}
+	// The status filter runs before paging: the newest report is upheld, so the first page of open reports still holds the older open one, and the total counts open reports only.
+	if page, n, err := st.ListReports(progression.ReportOpen, 0, 1); err != nil || n != 1 || len(page) != 1 || page[0].ID != 1 {
+		t.Fatalf("open reports = %d %+v %v", n, page, err)
+	}
+	if page, n, _ := st.ListReports(progression.ReportDismissed, 0, 10); n != 0 || len(page) != 0 {
+		t.Fatalf("dismissed reports = %d %+v", n, page)
+	}
+	if r, ok, err := st.LoadReport(2); err != nil || !ok || r.Status != progression.ReportUpheld {
+		t.Fatalf("LoadReport(2) = %+v %v %v", r, ok, err)
+	}
+	if _, ok, err := st.LoadReport(99); err != nil || ok {
+		t.Fatalf("LoadReport(99) = %v %v", ok, err)
 	}
 	v, ok, err := st.LoadSetting("motd")
 	if err != nil || !ok || string(v) != `{"text":{"en":"hi"}}` {

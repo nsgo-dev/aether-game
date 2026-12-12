@@ -1204,6 +1204,8 @@ func (w *World) HandleChat(peer netplay.PeerID, msg protocol.ChatMessage) (proto
 		return privateSystemReply(p, protocol.Noticef("发言过于频繁，已被禁言，%d 秒后恢复", left)), true
 	}
 	if left == 0 && !w.takeChatToken(p) {
+		// The next profile update carries the mute countdown (ExtTagChatState), which the chat box shows until it runs out.
+		w.markProfileDirty(p.peerID, "")
 		return privateSystemReply(p, protocol.Noticef("发言过于频繁（%d 秒内最多 %d 条），已被禁言 %d 秒", int(chatFloodWindowSec), chatFloodLines, w.chatMuteLeft(p))), true
 	}
 	out, ok := w.handleChatLine(p, msg, text, lower)

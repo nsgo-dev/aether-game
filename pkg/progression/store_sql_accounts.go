@@ -275,7 +275,15 @@ func (s *SQLStore) RemoveTrashed(name string) error {
 	return nil
 }
 
-// AppendAudit implements AuditStore. The id is allocated inside the insert transaction, so concurrent appends never share one.
+// auditLockSQL returns the statement that serializes audit id allocation for dialect, or "" when the transaction already does. SQLite opens write transactions with _txlock=immediate, which takes the database write lock before MAX(id) is read. PostgreSQL's default READ COMMITTED lets two transactions read the same MAX(id), so the table is locked in a mode that conflicts with itself (other appends wait) but not with readers.
+func auditLockSQL(d SQLDialect) string {
+	if d == DialectPostgres {
+		return `LOCK TABLE admin_audit IN SHARE ROW EXCLUSIVE MODE`
+	}
+	return ""
+}
+
+// AppendAudit implements AuditStore. The id is allocated inside the insert transaction under auditLockSQL, so concurrent appends never share one.
 func (s *SQLStore) AppendAudit(e AuditEntry) (AuditEntry, error) {
 	e, err := normalizeAudit(e)
 	if err != nil {
@@ -284,6 +292,12 @@ func (s *SQLStore) AppendAudit(e AuditEntry) (AuditEntry, error) {
 	tx, err := s.db.Begin()
 	if err != nil {
 		return AuditEntry{}, fmt.Errorf("progression: append audit: %w", err)
+	}
+	if lock := auditLockSQL(s.dialect); lock != "" {
+		if _, err := tx.Exec(lock); err != nil {
+			_ = tx.Rollback()
+			return AuditEntry{}, fmt.Errorf("progression: append audit: lock: %w", err)
+		}
 	}
 	var maxID sql.NullInt64
 	if err := tx.QueryRow(`SELECT MAX(id) FROM admin_audit`).Scan(&maxID); err != nil {

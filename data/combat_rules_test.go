@@ -1,6 +1,8 @@
 package data
 
 import (
+	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -92,6 +94,40 @@ func TestCombatRulesEveryElementPairHasOneReaction(t *testing.T) {
 				t.Errorf("%s + %s triggers %s; same-element hits must only refresh the aura", el, el, r.ID)
 			}
 		}
+	}
+}
+
+// TestSkillTooltipsQuoteReactionDamage keeps skill descriptions honest about elemental reactions: a "<reaction>（额外 +N% 伤害）" mention must quote the reaction's damageMult from combat_rules.yaml, and no description may promise an "N×" reaction multiplier.
+func TestSkillTooltipsQuoteReactionDamage(t *testing.T) {
+	b, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	names := map[string]string{"steamburst": "蒸爆", "flashfire": "闪燃", "brittlecharge": "脆雷", "galespread": "风散"}
+	quoted := 0
+	for _, r := range CombatRulesData().Reactions {
+		name, ok := names[r.ID]
+		if !ok {
+			t.Fatalf("reaction %s has no tooltip name in this test", r.ID)
+		}
+		multRe := regexp.MustCompile(`\d+(\.\d+)?\s*[×x]\s*` + name)
+		bonusRe := regexp.MustCompile(name + `（额外 \+(\d+)% 伤害）`)
+		for _, c := range b.Classes.Classes {
+			for _, sk := range c.Skills {
+				if multRe.MatchString(sk.Description) {
+					t.Errorf("%s/%s promises a multiplier for %s: %q", c.ID, sk.ID, name, sk.Description)
+				}
+				for _, m := range bonusRe.FindAllStringSubmatch(sk.Description, -1) {
+					quoted++
+					if want := fmt.Sprintf("%.0f", r.DamageMult*100); m[1] != want {
+						t.Errorf("%s/%s quotes %s at +%s%%, combat_rules.yaml says +%s%%", c.ID, sk.ID, name, m[1], want)
+					}
+				}
+			}
+		}
+	}
+	if quoted == 0 {
+		t.Fatal("no skill quotes a reaction bonus; the Counterspell tooltip should")
 	}
 }
 

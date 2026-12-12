@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"log/slog"
 	"strings"
 	"sync"
@@ -16,6 +17,47 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 )
+
+// TestResolveSecretSources reads a secret from its flag, its file (trimmed) or its environment variable, in that order, and refuses a flag and a file together or an empty file.
+func TestResolveSecretSources(t *testing.T) {
+	env := func(k string) string {
+		if k == envAuthSecret {
+			return " from-env "
+		}
+		return ""
+	}
+	files := func(p string) ([]byte, error) {
+		switch p {
+		case "/run/secrets/auth":
+			return []byte("from-file\n"), nil
+		case "/run/secrets/empty":
+			return []byte("\n"), nil
+		}
+		return nil, errors.New("no such file")
+	}
+	cases := []struct {
+		value, path, want, err string
+	}{
+		{value: "from-flag", want: "from-flag"},
+		{path: "/run/secrets/auth", want: "from-file"},
+		{want: "from-env"},
+		{value: "from-flag", path: "/run/secrets/auth", err: "both set"},
+		{path: "/run/secrets/empty", err: "is empty"},
+		{path: "/missing", err: "no such file"},
+	}
+	for _, tc := range cases {
+		got, err := resolveSecret("-auth-secret", tc.value, tc.path, envAuthSecret, env, files)
+		if tc.err != "" {
+			if err == nil || !strings.Contains(err.Error(), tc.err) {
+				t.Errorf("%+v: want error %q, got %q %v", tc, tc.err, got, err)
+			}
+			continue
+		}
+		if err != nil || got != tc.want {
+			t.Errorf("%+v: got %q %v, want %q", tc, got, err, tc.want)
+		}
+	}
+}
 
 func TestDedicatedServerGracefulStartAndStop(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
@@ -79,7 +121,7 @@ func TestOpenOriginsRefusedOnPublicAuthenticatedWebSocket(t *testing.T) {
 func TestRunRefusesOpenOriginsWithAuthSecret(t *testing.T) {
 	err := run(context.Background(), runConfig{
 		wsAddr:      "0.0.0.0:0",
-		authSecret:  "test-secret-0123456789abcdef",
+		authSecret:  "test-secret-0123456789abcdef-0123456789",
 		behindProxy: true,
 		serverCfg:   server.Config{RoomCapacity: 5, TickRate: sim.DefaultTickRate, HostStep: 2 * time.Millisecond},
 	}, discardLogger())
@@ -91,7 +133,7 @@ func TestRunRefusesOpenOriginsWithAuthSecret(t *testing.T) {
 	cancel()
 	if err := run(ctx, runConfig{
 		wsAddr:         "0.0.0.0:0",
-		authSecret:     "test-secret-0123456789abcdef",
+		authSecret:     "test-secret-0123456789abcdef-0123456789",
 		behindProxy:    true,
 		allowAnyOrigin: true,
 		serverCfg:      server.Config{RoomCapacity: 5, TickRate: sim.DefaultTickRate, HostStep: 2 * time.Millisecond},
@@ -102,7 +144,8 @@ func TestRunRefusesOpenOriginsWithAuthSecret(t *testing.T) {
 
 // Every unsafe public configuration is refused before anything listens, each with an error naming the fix.
 func TestValidateConfigRefusesUnsafePublicConfigs(t *testing.T) {
-	const secret = "a-long-enough-test-secret"
+	const secret = "a-long-enough-test-secret-of-32-bytes-or-more"
+	const token = "an-admin-token-of-at-least-32-bytes-long"
 	cases := []struct {
 		name string
 		rc   runConfig
@@ -121,6 +164,8 @@ func TestValidateConfigRefusesUnsafePublicConfigs(t *testing.T) {
 		{"gm users without auth", runConfig{wsAddr: "127.0.0.1:8443", gmUsers: []string{"GM"}}, "-gm-users requires -auth-secret"},
 		{"weak bcrypt", runConfig{wsAddr: "127.0.0.1:8443", authSecret: secret, bcryptCost: 4}, "-bcrypt-cost"},
 		{"backup schedule without dir", runConfig{wsAddr: "127.0.0.1:8443", backupInterval: time.Hour}, "-backup-dir"},
+		{"short auth secret on a public listener", runConfig{udpAddr: ":8444", authSecret: "short-secret"}, "-auth-secret is 12 bytes"},
+		{"short admin token on public metrics", runConfig{wsAddr: "127.0.0.1:8443", metricsAddr: ":8081", adminToken: "t0ken", behindProxy: true}, "-admin-token is 5 bytes"},
 	}
 	for _, tc := range cases {
 		err := validateConfig(tc.rc)
@@ -134,7 +179,7 @@ func TestValidateConfigRefusesUnsafePublicConfigs(t *testing.T) {
 		rc   runConfig
 	}{
 		{"loopback dev", runConfig{wsAddr: "127.0.0.1:8443", udpAddr: "127.0.0.1:8444", authAddr: "127.0.0.1:8445", metricsAddr: "127.0.0.1:8081"}},
-		{"public behind a proxy", runConfig{wsAddr: ":8443", udpAddr: ":8444", authAddr: ":8445", metricsAddr: ":8081", adminToken: "t0ken", authSecret: secret, behindProxy: true, allowedOrigins: []string{"https://play.example.com"}}},
+		{"public behind a proxy", runConfig{wsAddr: ":8443", udpAddr: ":8444", authAddr: ":8445", metricsAddr: ":8081", adminToken: token, authSecret: secret, behindProxy: true, allowedOrigins: []string{"https://play.example.com"}}},
 		{"public with TLS", runConfig{wsAddr: ":8443", authAddr: ":8445", authSecret: secret, tlsCert: "cert.pem", tlsKey: "key.pem", allowedOrigins: []string{"https://play.example.com"}}},
 		{"public udp only", runConfig{udpAddr: ":8444", authSecret: secret}},
 	}

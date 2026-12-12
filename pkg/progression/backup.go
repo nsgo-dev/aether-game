@@ -76,6 +76,8 @@ func (s *SQLStore) BackupToDir(ctx context.Context, dir string, keep int, now ti
 		return "", errors.New("progression: empty backup directory")
 	}
 	path := filepath.Join(dir, BackupFileName(now))
+	// Best effort: a leftover temp file must not block a new backup.
+	_ = RemoveStaleBackupTemps(dir, now)
 	if err := s.BackupTo(ctx, path); err != nil {
 		return "", err
 	}
@@ -109,6 +111,40 @@ func ListBackups(dir string) ([]BackupInfo, error) {
 	}
 	slices.SortFunc(out, func(a, b BackupInfo) int { return strings.Compare(a.Name, b.Name) })
 	return out, nil
+}
+
+// staleBackupTempAge is how long a backup temp file must go unmodified before RemoveStaleBackupTemps treats it as abandoned. A running VACUUM INTO keeps writing its temp file, so a live backup is never this old.
+const staleBackupTempAge = time.Hour
+
+// isBackupTempName reports whether name is a temp file BackupTo writes next to a backup (BackupFileName + ".tmp-<nanos>").
+func isBackupTempName(name string) bool {
+	i := strings.LastIndex(name, ".tmp-")
+	return i > 0 && IsBackupFileName(name[:i]) && name == filepath.Base(name)
+}
+
+// RemoveStaleBackupTemps deletes backup temp files in dir that were last modified more than staleBackupTempAge before now. BackupTo removes its temp file itself, but a process killed mid-backup (SIGKILL after the stop grace period) leaves it behind, and ListBackups/PruneBackups never see it because it lacks the .db suffix.
+func RemoveStaleBackupTemps(dir string, now time.Time) error {
+	entries, err := os.ReadDir(dir)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("progression: list backup temps: %w", err)
+	}
+	var errs []error
+	for _, e := range entries {
+		if e.IsDir() || !isBackupTempName(e.Name()) {
+			continue
+		}
+		info, err := e.Info()
+		if err != nil || now.Sub(info.ModTime()) < staleBackupTempAge {
+			continue
+		}
+		if err := os.Remove(filepath.Join(dir, e.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+			errs = append(errs, fmt.Errorf("progression: remove stale backup temp %s: %w", e.Name(), err))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // PruneBackups deletes the oldest backups in dir until at most keep remain.

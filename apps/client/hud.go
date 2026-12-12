@@ -1725,7 +1725,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 														ContentFunc: func() string {
 															vm := a.hud.Get()
 															diffTag := zhDifficultyByID(vm.difficulty)
-															if vm.difficulty == data.DiffMythicPlus && vm.keystoneLevel > 0 {
+															if vm.difficulty == data.DiffAscent && vm.keystoneLevel > 0 {
 																diffTag = fmt.Sprintf("M+%d", vm.keystoneLevel)
 																if vm.keystoneRun {
 																	diffTag += " " + keystoneTimerLabel(vm.keystoneLimit, vm.keystoneElapse)
@@ -2636,6 +2636,17 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									chatRowNode(3),
 									chatRowNode(4),
 									chatRowNode(5),
+								},
+							},
+							// Flood-mute countdown or /r reply target (ExtTagChatState), right above the input.
+							core.Show{
+								When: func() bool { return a.chatInputHint() != "" },
+								Then: func(*core.Scope) core.Node {
+									return core.Text{
+										TestID:      "chat-input-hint",
+										ContentFunc: a.chatInputHint,
+										Style:       core.Style{Width: core.Pt(276), Color: aeGoldText, FontSize: 10, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+									}
 								},
 							},
 							// Docked Chat Input Row (live Input when chatOpen, clean click-to-chat bar when idle)
@@ -4085,14 +4096,14 @@ func (a *clientApp) dungeonVictoryOverlay() core.Node {
 		// Mythic Ascent only opens the owned keystone's dungeon, so the M+ suggestion follows the keystone and is skipped without one.
 		prof := a.profileSig.Get()
 		keyLevel := ownedKeystoneFromProfile(prof)
-		if diff+1 < data.DiffMythicPlus {
+		if diff+1 < data.DiffAscent {
 			nextWing = wing
 			nextDiff = diff + 1
 			label = fmt.Sprintf("挑战%s难度", dungeonDifficultyLabel(nextDiff))
 			return
 		}
 		if keyLevel > 0 {
-			return prof.InstanceProgress.KeystoneWing, data.DiffMythicPlus, fmt.Sprintf("开启钥石 +%d · %s", selectedKeystoneFromProfile(prof), dungeonWingDisplayName(prof.InstanceProgress.KeystoneWing))
+			return prof.InstanceProgress.KeystoneWing, data.DiffAscent, fmt.Sprintf("开启钥石 +%d · %s", selectedKeystoneFromProfile(prof), dungeonWingDisplayName(prof.InstanceProgress.KeystoneWing))
 		}
 		if wing < 2 {
 			nextWing = wing + 1

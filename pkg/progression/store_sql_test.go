@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -510,6 +511,49 @@ func TestBackupToDirKeepsTheNewestN(t *testing.T) {
 	pg := &SQLStore{dialect: DialectPostgres}
 	if err := pg.BackupTo(context.Background(), filepath.Join(dir, "pg.db")); !errors.Is(err, ErrBackupUnsupported) {
 		t.Fatalf("a PostgreSQL store must report ErrBackupUnsupported, got %v", err)
+	}
+}
+
+// TestBackupToDirRemovesStaleTempFiles cleans up the temp file a backup killed mid-write leaves behind, while a temp file that is still being written (recently modified) and unrelated files stay.
+func TestBackupToDirRemovesStaleTempFiles(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenSQLiteStore(filepath.Join(dir, "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	backups := filepath.Join(dir, "backups")
+	if err := os.MkdirAll(backups, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	stale := filepath.Join(backups, BackupFileName(now.Add(-2*time.Hour))+".tmp-123")
+	live := filepath.Join(backups, BackupFileName(now.Add(-time.Minute))+".tmp-456")
+	other := filepath.Join(backups, "notes.tmp-1")
+	for _, p := range []string{stale, live, other} {
+		if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(stale, now.Add(-2*time.Hour), now.Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(live, now.Add(-time.Minute), now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(other, now.Add(-48*time.Hour), now.Add(-48*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.BackupToDir(context.Background(), backups, 3, now); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(stale); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a stale backup temp file must be removed: %v", err)
+	}
+	for _, p := range []string{live, other} {
+		if _, err := os.Stat(p); err != nil {
+			t.Fatalf("%s must stay: %v", filepath.Base(p), err)
+		}
 	}
 }
 

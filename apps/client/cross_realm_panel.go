@@ -41,7 +41,7 @@ func listingRoleCounts(l progression.CrossRealmListingDef) (tanks, healers, dps 
 
 // crossRealmTabView renders Tab 2 of the Matchmaking Hub: the AI practice squads. The listings are fixed AI-companion groups (progression.CrossRealmListings) and there is no real cross-realm directory, so the tab shows no realm, ping, or recruitment claims.
 func (a *clientApp) crossRealmTabView() core.Node {
-	catLabels := [4]string{"全部队伍", "五人地下城", "史诗 M+", "十人团本"}
+	catLabels := [4]string{"全部队伍", "五人地下城", "史诗秘境", "十人团本"}
 	catPills := make([]core.Node, len(catLabels))
 	for i, lbl := range catLabels {
 		idx := i
@@ -90,8 +90,8 @@ func (a *clientApp) crossRealmTabView() core.Node {
 			capSize = 10
 		}
 		diffTag := dungeonDifficultyLabel(item.TargetDiff)
-		if item.TargetDiff == data.DiffMythicPlus && item.KeyLevel >= progression.MinKeystoneLevel {
-			diffTag = fmt.Sprintf("史诗 M+%d", item.KeyLevel)
+		if item.TargetDiff == data.DiffAscent && item.KeyLevel >= progression.MinKeystoneLevel {
+			diffTag = fmt.Sprintf("史诗秘境 +%d", item.KeyLevel)
 		}
 		diffAccent := core.RGB(data.DifficultyByID(item.TargetDiff).AccentRGB)
 

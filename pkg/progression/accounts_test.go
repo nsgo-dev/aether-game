@@ -222,3 +222,43 @@ func TestSQLiteStoreOpsContract(t *testing.T) {
 	defer store.Close()
 	opsStoreContract(t, store)
 }
+
+// TestAppendAuditConcurrentIDsAreUnique appends audit rows from many goroutines at once: every append succeeds with its own id. On PostgreSQL the allocation is serialized by a table lock that SQLite does not need.
+func TestAppendAuditConcurrentIDsAreUnique(t *testing.T) {
+	if auditLockSQL(DialectPostgres) == "" || auditLockSQL(DialectSQLite) != "" {
+		t.Fatal("PostgreSQL must lock admin_audit around MAX(id); SQLite's immediate transactions already serialize it")
+	}
+	store, err := OpenSQLiteStore(filepath.Join(t.TempDir(), "aether.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	const n = 24
+	ids := make(chan int64, n)
+	errs := make(chan error, n)
+	for range n {
+		go func() {
+			e, err := store.AppendAudit(AuditEntry{Actor: "ops", Action: "ban", Target: "T"})
+			if err != nil {
+				errs <- err
+				return
+			}
+			ids <- e.ID
+		}()
+	}
+	seen := map[int64]bool{}
+	for range n {
+		select {
+		case err := <-errs:
+			t.Fatalf("concurrent AppendAudit: %v", err)
+		case id := <-ids:
+			if seen[id] {
+				t.Fatalf("audit id %d handed out twice", id)
+			}
+			seen[id] = true
+		}
+	}
+	if _, total, err := store.ListAudit(0, 1); err != nil || total != n {
+		t.Fatalf("audit rows = %d, %v; want %d", total, err, n)
+	}
+}

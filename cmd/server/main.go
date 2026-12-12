@@ -38,9 +38,11 @@ func main() {
 	udpAddr := flag.String("udp", ":8444", "UDP listen address (empty disables UDP; UDP sessions are always encrypted)")
 	authAddr := flag.String("auth-addr", ":"+auth.DefaultHTTPPort, "HTTP listen address for the account API: POST /auth/register, /auth/login, /auth/password, GET/POST /auth/characters, POST /auth/characters/delete and /auth/characters/restore (empty disables)")
 	metricsAddr := flag.String("metrics", "127.0.0.1:8081", "HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables)")
-	adminToken := flag.String("admin-token", "", "required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback)")
+	adminToken := flag.String("admin-token", "", "required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback, then at least 32 bytes). Prefer -admin-token-file or "+envAdminToken+": command-line arguments are visible to every local user")
+	adminTokenFile := flag.String("admin-token-file", "", "read -admin-token from this file (surrounding whitespace trimmed)")
 	gmUsers := flag.String("gm-users", "", "comma-separated list of authorized GM character names (default: none)")
-	authSecret := flag.String("auth-secret", "", "HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous")
+	authSecret := flag.String("auth-secret", "", "HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous, then at least 32 bytes. Prefer -auth-secret-file or "+envAuthSecret+": command-line arguments are visible to every local user")
+	authSecretFile := flag.String("auth-secret-file", "", "read -auth-secret from this file (surrounding whitespace trimmed)")
 	allowAnonymous := flag.Bool("allow-anonymous", false, "development only: allow joining without accounts on non-loopback addresses when -auth-secret is empty")
 	tlsCert := flag.String("tls-cert", "", "PEM certificate for wss:// and https:// on the WebSocket, account and non-loopback metrics listeners (requires -tls-key)")
 	tlsKey := flag.String("tls-key", "", "PEM private key matching -tls-cert")
@@ -57,7 +59,7 @@ func main() {
 	maxRooms := flag.Int("max-rooms", 64, "maximum concurrent active rooms (DoS protection)")
 	maxInstanceRooms := flag.Int("max-instance-rooms", 0, "maximum concurrent dungeon/raid instance rooms, counted separately from -max-rooms; parties entering while it is reached wait in a queue (0: instances are limited by -max-rooms only)")
 	shutdownCountdown := flag.Duration("shutdown-countdown", defaultShutdownCountdown, "on SIGTERM/SIGINT, refuse new logins and broadcast a shutdown countdown to online players for this long before the rooms stop and every save is flushed")
-	rate := flag.Int("rate", sim.DefaultTickRate, "fixed authoritative simulation tick rate in Hz")
+	rate := flag.Int("rate", sim.DefaultTickRate, fmt.Sprintf("fixed authoritative simulation tick rate in Hz (%d..%d)", minTickRate, maxTickRate))
 	fillBots := flag.Bool("bots", true, "fill missing Tank/Healer/DPS roles with AI party companions")
 	startHub := flag.Bool("hub", true, "quick-join large open-world hub shards and run every dungeon in its own per-party instance room (false: legacy dungeon-only rooms)")
 	saveDir := flag.String("save-dir", "./saves", "directory for default SQLite DB (empty uses in-memory store unless -db is set)")
@@ -84,6 +86,14 @@ func main() {
 		os.Exit(2)
 	}
 	logger := newLogger(os.Stderr, level, *logJSON).With("service", "aether-server")
+	if *authSecret, err = resolveSecret("-auth-secret", *authSecret, *authSecretFile, envAuthSecret, os.Getenv, os.ReadFile); err != nil {
+		fmt.Fprintln(os.Stderr, "aether-server:", err)
+		os.Exit(2)
+	}
+	if *adminToken, err = resolveSecret("-admin-token", *adminToken, *adminTokenFile, envAdminToken, os.Getenv, os.ReadFile); err != nil {
+		fmt.Fprintln(os.Stderr, "aether-server:", err)
+		os.Exit(2)
+	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
@@ -328,7 +338,56 @@ func validateConfig(rc runConfig) error {
 	if strings.TrimSpace(rc.backupDir) != "" && rc.backupKeep < 1 {
 		return errors.New("-backup-keep must be at least 1")
 	}
+	if err := weakSecretRefusal(rc); err != nil {
+		return err
+	}
 	return validateOps(rc)
+}
+
+// Secrets can come from a flag, a file or an environment variable; the environment variable is used only when neither the flag nor the file is given.
+const (
+	envAuthSecret = "AETHER_AUTH_SECRET"
+	envAdminToken = "AETHER_ADMIN_TOKEN"
+	// minPublicSecretLen is the shortest -auth-secret (when a game or account listener is public) and -admin-token (when -metrics is public) the server accepts: 32 bytes, the size of the HMAC-SHA256 key, so neither can be guessed.
+	minPublicSecretLen = 32
+)
+
+// resolveSecret returns the secret named flagName from its flag value, the file at path (trimmed), or the environment variable env, in that order. Giving both the flag and the file is refused as ambiguous.
+func resolveSecret(flagName, value, path, env string, getenv func(string) string, readFile func(string) ([]byte, error)) (string, error) {
+	value, path = strings.TrimSpace(value), strings.TrimSpace(path)
+	switch {
+	case value != "" && path != "":
+		return "", fmt.Errorf("%s and %s-file are both set; use one", flagName, flagName)
+	case path != "":
+		raw, err := readFile(path)
+		if err != nil {
+			return "", fmt.Errorf("%s-file: %w", flagName, err)
+		}
+		s := strings.TrimSpace(string(raw))
+		if s == "" {
+			return "", fmt.Errorf("%s-file %s is empty", flagName, path)
+		}
+		return s, nil
+	case value != "":
+		return value, nil
+	default:
+		return strings.TrimSpace(getenv(env)), nil
+	}
+}
+
+// weakSecretRefusal refuses a short -auth-secret when a game or account listener is public, and a short -admin-token when -metrics is public: a short secret there can be guessed online.
+func weakSecretRefusal(rc runConfig) error {
+	if secret := strings.TrimSpace(rc.authSecret); secret != "" && len(secret) < minPublicSecretLen {
+		for _, addr := range []string{rc.wsAddr, rc.udpAddr, rc.authAddr} {
+			if addr != "" && !isLoopbackAddr(addr) {
+				return fmt.Errorf("refusing to start: -auth-secret is %d bytes but %q is public; use at least %d random bytes (for example `openssl rand -base64 48`)", len(secret), addr, minPublicSecretLen)
+			}
+		}
+	}
+	if token := strings.TrimSpace(rc.adminToken); token != "" && len(token) < minPublicSecretLen && rc.metricsAddr != "" && !isLoopbackAddr(rc.metricsAddr) {
+		return fmt.Errorf("refusing to start: -admin-token is %d bytes but -metrics %q is public; use at least %d random bytes", len(token), rc.metricsAddr, minPublicSecretLen)
+	}
+	return nil
 }
 
 func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
@@ -434,6 +493,10 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 	}
 	// The hub seeds a sample report for the offline demo; a dedicated server's moderation queue starts empty.
 	opsHub.ResetReports()
+	// Letters (auction proceeds, refunds) for a soft-deleted character go into its deletion record, so a restore brings them back.
+	if trash, ok := accounts.(progression.CharacterTrash); ok {
+		opsHub.AttachCharacterTrash(trash)
+	}
 	if sanctions, ok := rawStore.(progression.SanctionStore); ok {
 		if err := opsHub.AttachSanctionStore(sanctions); err != nil {
 			return fmt.Errorf("load persisted bans: %w", err)
@@ -565,6 +628,7 @@ func run(ctx context.Context, rc runConfig, logger *slog.Logger) error {
 			Now:            rc.now,
 			// A deleted character leaves its guild (handing leadership over), friend lists, invites and the leaderboards.
 			OnCharacterDeleted: social.ForgetCharacter,
+			PauseMail:          opsHub.PauseOfflineMail,
 		}
 		if rc.registerLimit > 0 {
 			svc.RegisterLimiter = auth.NewRateLimiter(rc.registerLimit, auth.DefaultRegisterWindow)

@@ -79,6 +79,7 @@ func (p *Profile) wearSlots(points int) (broke []int) {
 		}
 		after := min(maxDur, before+points)
 		p.DurabilityLoss[i] = uint8(after)
+		p.DurabilityIlvl[i] = uint16(min(max(int(p.DurabilityIlvl[i]), p.slotItemLevel(i)), math.MaxUint16))
 		if after >= maxDur {
 			broke = append(broke, i)
 		}
@@ -108,7 +109,12 @@ func (p *Profile) slotItemLevel(i int) int {
 	return 1
 }
 
-// SlotRepairCost returns the gold price of fully repairing slot i: ceil(missing points x item level x repairGoldPerPointIlvl), at least 1 gold when anything is missing.
+// repairItemLevel is the item level slot i's repair is priced at: the higher of the item worn now and the highest item level the slot wore while losing durability since its last repair (DurabilityIlvl). Durability belongs to the slot, so without the recorded level a player could unequip raid gear (or slot in a level-1 item) and repair the slot for almost nothing before putting the raid gear back on.
+func (p *Profile) repairItemLevel(i int) int {
+	return max(p.slotItemLevel(i), int(p.DurabilityIlvl[i]))
+}
+
+// SlotRepairCost returns the gold price of fully repairing slot i: ceil(missing points x repairItemLevel x repairGoldPerPointIlvl), at least 1 gold when anything is missing.
 func (p *Profile) SlotRepairCost(i int) int {
 	if !slotDurable(i) {
 		return 0
@@ -117,7 +123,7 @@ func (p *Profile) SlotRepairCost(i int) int {
 	if missing <= 0 {
 		return 0
 	}
-	cost := int(math.Ceil(float64(missing) * float64(p.slotItemLevel(i)) * durabilityRules().RepairGoldPerPointIlvl))
+	cost := int(math.Ceil(float64(missing) * float64(p.repairItemLevel(i)) * durabilityRules().RepairGoldPerPointIlvl))
 	return max(1, cost)
 }
 
@@ -150,6 +156,7 @@ func (p *Profile) RepairSlot(i int) (int, error) {
 	}
 	p.Gold -= cost
 	p.DurabilityLoss[i] = 0
+	p.DurabilityIlvl[i] = 0
 	p.equipCacheValid = false
 	return cost, nil
 }
@@ -165,8 +172,21 @@ func (p *Profile) RepairAll() (int, error) {
 	}
 	p.Gold -= cost
 	p.DurabilityLoss = [protocol.EquipSlots]uint8{}
+	p.DurabilityIlvl = [protocol.EquipSlots]uint16{}
 	p.equipCacheValid = false
 	return cost, nil
+}
+
+// clampDurabilityIlvl bounds restored repair item levels to data.MaxItemLevel and clears them on slots with nothing to repair.
+func clampDurabilityIlvl(ilvl [protocol.EquipSlots]uint16, loss [protocol.EquipSlots]uint8) [protocol.EquipSlots]uint16 {
+	for i := range ilvl {
+		if loss[i] == 0 {
+			ilvl[i] = 0
+			continue
+		}
+		ilvl[i] = uint16(min(int(ilvl[i]), data.MaxItemLevel))
+	}
+	return ilvl
 }
 
 // clampDurabilityLoss bounds restored durability loss to the rules' maximum and clears it on slots without durability.

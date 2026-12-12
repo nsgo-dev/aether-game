@@ -102,7 +102,7 @@ classes:
         energyGain: 14
         threat: 35
         range: 16.0
-        description: "三段连击普攻：发射圣光风矢攻击敌人，第 3 段造成 1.45× 风散伤害并额外恢复元素充能。"
+        description: "三段连击普攻：发射圣光风矢攻击敌人，第 3 段造成 1.45× 风元素伤害并额外恢复元素充能。"
       - id: holy-mend
         label: Holy Mend
         heal: 74
@@ -206,7 +206,7 @@ classes:
         energyGain: 20
         threat: 40
         range: 16.5
-        description: "寒霜反制：远程打断首领读条并造成破防易伤，附着冰元素可配合火技触发 2.0× 蒸爆；使非首领目标沉默 2 秒。"
+        description: "寒霜反制：远程打断首领读条并造成破防易伤，附着冰元素可配合火技触发蒸爆（额外 +80% 伤害）；使非首领目标沉默 2 秒。"
       - id: starfall-burst
         label: Starfall
         power: 76

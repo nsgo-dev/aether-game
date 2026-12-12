@@ -13,7 +13,9 @@ One process serves four listeners:
 | Account API | `-auth-addr` (`:8445`) | `/auth/register`, `/auth/login`, `/auth/password`, `/auth/characters` (+ `/delete`, `/restore`), `/auth/info`, and `GET /auth/motd` (login message) |
 | Metrics and admin | `-metrics` (`127.0.0.1:8081`) | `/healthz`, `/readyz`, `/metrics`, `/admin/*` |
 
-The server refuses to start with an unsafe public setup: a non-loopback WebSocket, account or metrics listener without TLS (`-tls-cert`/`-tls-key`) or `-behind-proxy`; an authenticated public WebSocket without `-allowed-origins`; a non-loopback metrics listener without `-admin-token`; a non-loopback game listener without `-auth-secret` (unless `-allow-anonymous`).
+The server refuses to start with an unsafe public setup: a non-loopback WebSocket, account or metrics listener without TLS (`-tls-cert`/`-tls-key`) or `-behind-proxy`; an authenticated public WebSocket without `-allowed-origins`; a non-loopback metrics listener without `-admin-token`; a non-loopback game listener without `-auth-secret` (unless `-allow-anonymous`); an `-auth-secret` shorter than 32 bytes on a public game or account listener, or an `-admin-token` shorter than 32 bytes on a public metrics listener.
+
+Pass the secrets through the environment (`AETHER_AUTH_SECRET`, `AETHER_ADMIN_TOKEN`) or files (`-auth-secret-file`, `-admin-token-file`), not as `-auth-secret`/`-admin-token` arguments: every local user can read a process's command line. An address that sends 10 bad admin tokens within a minute gets `429` until the oldest failure is a minute old.
 
 ## Deploy
 
@@ -21,10 +23,9 @@ The server refuses to start with an unsafe public setup: a non-loopback WebSocke
 
 ```sh
 make build-server                     # CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server
+export AETHER_AUTH_SECRET AETHER_ADMIN_TOKEN   # 32+ random bytes each, e.g. from a secrets manager
 ./bin/aether-server \
   -save-dir /var/lib/aether \
-  -auth-secret "$AETHER_AUTH_SECRET" \
-  -admin-token "$AETHER_ADMIN_TOKEN" \
   -tls-cert /etc/aether/tls/fullchain.pem -tls-key /etc/aether/tls/privkey.pem \
   -allowed-origins https://play.example.com \
   -backup-dir /var/lib/aether/backups -backup-interval 6h -backup-keep 28 \
@@ -41,9 +42,9 @@ The `Dockerfile` builds a distroless image that runs as a non-root user and keep
 
 ```sh
 docker build -t aether-server .
-docker run -d --name aether -p 8443:8443 -p 8444:8444/udp -p 8445:8445 \
-  -v aether-data:/data -v /etc/aether/tls:/tls:ro aether-server \
-  -auth-secret "$AETHER_AUTH_SECRET" -tls-cert /tls/fullchain.pem -tls-key /tls/privkey.pem \
+docker run -d --name aether --stop-timeout 40 -p 8443:8443 -p 8444:8444/udp -p 8445:8445 \
+  -e AETHER_AUTH_SECRET -v aether-data:/data -v /etc/aether/tls:/tls:ro aether-server \
+  -tls-cert /tls/fullchain.pem -tls-key /tls/privkey.pem \
   -allowed-origins https://play.example.com
 ```
 
@@ -51,7 +52,7 @@ The image entrypoint already sets `-save-dir=/data -ws=:8443 -udp=:8444 -auth-ad
 
 ### Reverse proxy and TLS
 
-`deploy/docker-compose.yml` with `deploy/Caddyfile` is the reference production layout. Caddy obtains and renews certificates automatically and proxies `/auth/*` to the account API and `/ws*` to the game WebSocket; `/admin/*` answers 404 publicly. The server runs with `-behind-proxy -trusted-proxies=172.16.0.0/12` so it accepts plaintext from the proxy and takes the client address for login throttling from `X-Forwarded-For` only when the request comes from the proxy.
+`deploy/docker-compose.yml` with `deploy/Caddyfile` is the reference production layout. Caddy obtains and renews certificates automatically and proxies `/auth/*` to the account API and every WebSocket upgrade (on `/`, `/ws` or any other path) to the game WebSocket; `/admin/*` answers 404 publicly. Both the WebSocket and the account API are on port 443 there, so clients connect with `-ws wss://play.example.com -auth-url https://play.example.com` (without `-auth-url` the client looks for the account API on port 8445, which this layout does not publish). The compose file gives the server a 40 s `stop_grace_period`, so `docker compose down` or `restart` lets the countdown finish and every save flush before Docker sends `SIGKILL`. The server runs with `-behind-proxy -trusted-proxies=172.16.0.0/12` so it accepts plaintext from the proxy and takes the client address for login throttling from `X-Forwarded-For` only when the request comes from the proxy.
 
 ```sh
 cd deploy
@@ -63,7 +64,7 @@ EOF
 docker compose up -d
 ```
 
-UDP is published directly (`8444/udp`) because the proxy does not carry it; it needs no TLS. To use another proxy (nginx, HAProxy), forward WebSocket upgrades for the game path, set `X-Forwarded-For`, keep idle timeouts above `-heartbeat-timeout`, and never route `/admin/*` or `/metrics` publicly. Reach the admin API through `docker compose exec`, an SSH tunnel (`ssh -L 8081:127.0.0.1:8081 host`), or a private network.
+UDP is published directly (`8444/udp`) because the proxy does not carry it; it needs no TLS. To use another proxy (nginx, HAProxy), forward WebSocket upgrades for the game path, set `X-Forwarded-For`, keep idle timeouts above `-heartbeat-timeout`, and never route `/admin/*` or `/metrics` publicly. The compose file publishes the metrics and admin listener on the host's loopback only (`127.0.0.1:8081`): call it from the host (`curl -H "Authorization: Bearer $AETHER_ADMIN_TOKEN" http://127.0.0.1:8081/admin/ops`) or through an SSH tunnel (`ssh -L 8081:127.0.0.1:8081 host`). The image is distroless and has no shell or curl, so `docker compose exec` cannot reach it.
 
 Without a proxy, pass `-tls-cert` and `-tls-key`: the WebSocket, account and non-loopback metrics listeners then serve `wss://` and `https://`. Reload a renewed certificate by restarting the server.
 

@@ -302,14 +302,18 @@ ON CONFLICT(id) DO UPDATE SET status = excluded.status, payload = excluded.paylo
 	return nil
 }
 
-// ListReports implements ReportStore.
-func (s *SQLStore) ListReports(offset, limit int) ([]ReportRecord, int, error) {
+// ListReports implements ReportStore. The status filter runs in the query, before paging, so a filtered page is never emptied by reports of another status.
+func (s *SQLStore) ListReports(status string, offset, limit int) ([]ReportRecord, int, error) {
 	offset, limit = max(0, offset), min(max(1, limit), maxReportPage)
+	where, args := "", []any{}
+	if status != "" {
+		where, args = ` WHERE status = ?`, append(args, status)
+	}
 	var total int
-	if err := s.db.QueryRow(`SELECT COUNT(*) FROM player_reports`).Scan(&total); err != nil {
+	if err := s.db.QueryRow(s.dialect.rebind(`SELECT COUNT(*) FROM player_reports`+where), args...).Scan(&total); err != nil {
 		return nil, 0, fmt.Errorf("progression: count reports: %w", err)
 	}
-	rows, err := s.db.Query(s.dialect.rebind(`SELECT payload FROM player_reports ORDER BY id DESC LIMIT ? OFFSET ?`), limit, offset)
+	rows, err := s.db.Query(s.dialect.rebind(`SELECT payload FROM player_reports`+where+` ORDER BY id DESC LIMIT ? OFFSET ?`), append(args, limit, offset)...)
 	if err != nil {
 		return nil, 0, fmt.Errorf("progression: list reports: %w", err)
 	}
@@ -330,6 +334,23 @@ func (s *SQLStore) ListReports(offset, limit int) ([]ReportRecord, int, error) {
 		return nil, 0, fmt.Errorf("progression: list reports: %w", err)
 	}
 	return out, total, nil
+}
+
+// LoadReport implements ReportStore.
+func (s *SQLStore) LoadReport(id uint32) (ReportRecord, bool, error) {
+	var raw []byte
+	err := s.db.QueryRow(s.dialect.rebind(`SELECT payload FROM player_reports WHERE id = ?`), int64(id)).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return ReportRecord{}, false, nil
+	}
+	if err != nil {
+		return ReportRecord{}, false, fmt.Errorf("progression: load report %d: %w", id, err)
+	}
+	var r ReportRecord
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return ReportRecord{}, false, fmt.Errorf("progression: decode report %d: %w", id, err)
+	}
+	return r, true, nil
 }
 
 var _ ReportStore = (*SQLStore)(nil)

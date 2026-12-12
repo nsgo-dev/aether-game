@@ -150,6 +150,8 @@ type Service struct {
 	IsBanned func(name string) (string, bool)
 	// OnCharacterDeleted runs after a character's save was deleted, so the game server can drop it from the shared registries (guild roster, friends, invites, leaderboards). Nil skips it.
 	OnCharacterDeleted func(name string)
+	// PauseMail stops the game server's background mail deliveries into a character's save (or its deletion record) until the returned resume runs; deletion and restore hold it while they move the save, so a letter written meanwhile is neither lost nor written back over the move. Nil skips it.
+	PauseMail func(name string) (resume func())
 	// AllowedOrigins lists browser Origins allowed to call the API cross-origin (CORS). Empty sends no CORS headers at all, so only same-origin pages (and non-browser clients) can use the API.
 	AllowedOrigins []string
 	// Logger receives account events (registrations, logins, failed logins, throttling, password changes, deletions). Passwords and tokens are never logged. Nil discards.
@@ -989,6 +991,8 @@ func (s *Service) handleDeleteCharacter(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusConflict, "online", "角色在线中，请先下线再删除")
 		return
 	}
+	resume := s.pauseMail(name)
+	defer resume()
 	// Soft delete: the save moves to the account's deleted characters, restorable for CharacterDeletionRetention.
 	trash, soft := s.Accounts.(progression.CharacterTrash)
 	if soft {
@@ -1063,6 +1067,14 @@ func (s *Service) RestoreDeletedCharacter(name string) (Character, string, error
 	return ch, d.Account, err
 }
 
+// pauseMail holds PauseMail for name, returning its resume (a no-op without the hook).
+func (s *Service) pauseMail(name string) (resume func()) {
+	if s.PauseMail == nil {
+		return func() {}
+	}
+	return s.PauseMail(name)
+}
+
 // restore moves a soft-deleted character of account back to its roster: the name is rebound from the tombstone, the save is written back and the deletion record dropped.
 func (s *Service) restore(name, account string) (Character, error) {
 	trash, ok := s.Accounts.(progression.CharacterTrash)
@@ -1071,6 +1083,8 @@ func (s *Service) restore(name, account string) (Character, error) {
 	}
 	s.createMu.Lock()
 	defer s.createMu.Unlock()
+	resume := s.pauseMail(name)
+	defer resume()
 	d, found, err := trash.TrashedCharacter(name)
 	if err != nil {
 		return Character{}, err

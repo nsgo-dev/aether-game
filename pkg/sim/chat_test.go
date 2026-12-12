@@ -125,9 +125,19 @@ func TestChatFloodLimitMutesForThirtySeconds(t *testing.T) {
 			t.Fatalf("line %d inside the window = %+v ok=%v", i+1, out, ok)
 		}
 	}
+	_ = w.DrainProfileUpdates()
 	out, ok := w.HandleChat(chatAmber, protocol.ChatMessage{Text: "spam"})
 	if !ok || !isPrivateTo(out, "Amber") || !strings.Contains(rendered(out.Text), "禁言") {
 		t.Fatalf("sixth line inside 5 s = %+v ok=%v, want a private mute notice", out, ok)
+	}
+	// The mute is pushed in the next profile update, so the chat box can count it down.
+	upd, sent := w.DrainProfileUpdates()[chatAmber]
+	raw, hasChat := protocol.ExtGet(upd.Ext, protocol.ExtTagChatState)
+	if !sent || !hasChat {
+		t.Fatalf("the mute must trigger a profile update with the chat state (sent %v)", sent)
+	}
+	if st, err := protocol.DecodeChatState(raw); err != nil || st.MutedSec != uint16(chatFloodMuteSec) {
+		t.Fatalf("chat state = %+v %v, want %d s muted", st, err, int(chatFloodMuteSec))
 	}
 	// Another player's limit is independent.
 	if out, _ := w.HandleChat(chatBennett, protocol.ChatMessage{Text: "hi"}); out.System {

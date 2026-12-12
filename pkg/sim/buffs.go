@@ -174,6 +174,19 @@ func (w *World) enemyCC(sheet *stats.Sheet, x, z *float32) (stop bool, restore f
 	return false, nil
 }
 
+// enemyCastBlocked reports whether a cast-blocking crowd control effect (silence, stun: combat_rules.yaml blocksCast) is on an enemy's sheet, so its AI may neither start nor finish a special cast.
+func (w *World) enemyCastBlocked(sheet *stats.Sheet) bool {
+	if sheet == nil {
+		return false
+	}
+	for _, k := range w.rules.CrowdControl.Kinds {
+		if k.BlocksCast && sheet.HasTag(k.Tag) {
+			return true
+		}
+	}
+	return false
+}
+
 // ccCastBlock returns the cast failure reason a crowd control effect imposes on p (stunned before silenced), or 0 when p may cast.
 func (w *World) ccCastBlock(p *playerState) uint8 {
 	if w.ccTagActive(p.sheet, "stun") {

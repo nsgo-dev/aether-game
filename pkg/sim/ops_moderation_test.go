@@ -319,12 +319,12 @@ func (m *memReportStore) SaveReport(r progression.ReportRecord) error {
 	return nil
 }
 
-func (m *memReportStore) ListReports(offset, limit int) ([]progression.ReportRecord, int, error) {
+func (m *memReportStore) ListReports(status string, offset, limit int) ([]progression.ReportRecord, int, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var all []progression.ReportRecord
 	for id := uint32(len(m.reports) + 1000); id > 0; id-- {
-		if r, ok := m.reports[id]; ok {
+		if r, ok := m.reports[id]; ok && (status == "" || r.Status == status) {
 			all = append(all, r)
 		}
 	}
@@ -332,6 +332,13 @@ func (m *memReportStore) ListReports(offset, limit int) ([]progression.ReportRec
 		return nil, len(all), nil
 	}
 	return all[offset:min(len(all), offset+limit)], len(all), nil
+}
+
+func (m *memReportStore) LoadReport(id uint32) (progression.ReportRecord, bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	r, ok := m.reports[id]
+	return r, ok, nil
 }
 
 func (m *memReportStore) LoadSetting(name string) ([]byte, bool, error) {
@@ -392,7 +399,7 @@ func TestReportCapturesChatPersistsAndIsRateLimited(t *testing.T) {
 	if _, err := hub.SubmitReport("Bob", "Mallory", protocol.ReportCategoryCheating, ""); err != nil {
 		t.Fatalf("the limit is per reporter: %v", err)
 	}
-	list, total, err := hub.ListReports(0, 10)
+	list, total, err := hub.ListReports("", 0, 10)
 	if err != nil || total != 6 || len(list) != 6 {
 		t.Fatalf("ListReports = %d/%d %v", len(list), total, err)
 	}
@@ -444,6 +451,61 @@ func TestReportCapturesChatPersistsAndIsRateLimited(t *testing.T) {
 	}
 }
 
+// brokenSanctionStore loads no sanctions and fails every sanction write.
+type brokenSanctionStore struct{ progression.MemoryStore }
+
+func (*brokenSanctionStore) SaveSanction(progression.Sanction) error { return errors.New("disk full") }
+
+// TestReportListFilterAndResolveBeyondMemory filters reports by status before paging, resolves a stored report older than the in-memory queue, and surfaces a failed ban write of an upheld report.
+func TestReportListFilterAndResolveBeyondMemory(t *testing.T) {
+	store := newMemReportStore()
+	at := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	const n = MaxReportsInMemory + 5
+	for id := uint32(1); id <= n; id++ {
+		status := progression.ReportOpen
+		if id > n-3 {
+			status = progression.ReportUpheld
+		}
+		_ = store.SaveReport(progression.ReportRecord{ID: id, CreatedAt: at, Reporter: fmt.Sprintf("R%d", id), Target: "Mallory", Category: "chat", Status: status, ChatLog: []progression.ReportChatLine{}})
+	}
+	hub := NewLiveOpsHub()
+	if err := hub.AttachReportStore(store); err != nil {
+		t.Fatal(err)
+	}
+	open, total, err := hub.ListReports(progression.ReportOpen, 0, 2)
+	if err != nil || total != n-3 || len(open) != 2 || open[0].ID != n-3 || open[1].ID != n-4 {
+		t.Fatalf("open page = %d %+v %v; the newest upheld reports must not empty it", total, open, err)
+	}
+	// Report 1 is past the newest MaxReportsInMemory but still in the store.
+	got, err := hub.ResolveReport(1, false, "gm", "old", 0)
+	if err != nil || got.Status != progression.ReportDismissed || got.Resolution != "old" {
+		t.Fatalf("resolving a stored report = %+v %v", got, err)
+	}
+	if err := hub.FlushSanctions(); err != nil {
+		t.Fatal(err)
+	}
+	if r, _, _ := store.LoadReport(1); r.Status != progression.ReportDismissed {
+		t.Fatalf("stored report 1 = %+v", r)
+	}
+	if _, err := hub.ResolveReport(1, true, "gm", "", 0); !errors.Is(err, ErrReportResolved) {
+		t.Fatalf("resolving it again: %v", err)
+	}
+	if _, err := hub.ResolveReport(n+50, true, "gm", "", 0); !errors.Is(err, ErrReportNotFound) {
+		t.Fatalf("an unknown report: %v", err)
+	}
+	// A ban that cannot be saved is reported, not hidden.
+	if err := hub.AttachSanctionStore(&brokenSanctionStore{}); err != nil {
+		t.Fatal(err)
+	}
+	got, err = hub.ResolveReport(2, true, "gm", "", time.Hour)
+	if !errors.Is(err, ErrReportBanNotSaved) || got.Status != progression.ReportUpheld {
+		t.Fatalf("upheld with a failing sanction store = %+v %v", got, err)
+	}
+	if _, banned := hub.IsBanned("Mallory"); !banned {
+		t.Fatal("the ban still applies in memory while its write is retried")
+	}
+}
+
 // Players file reports through the social command (the context menu) and the /report chat command; guild chat is captured as evidence.
 func TestPlayersReportThroughCommandAndChat(t *testing.T) {
 	w, _, hub, _ := opsTestWorld(t, "Reporter")
@@ -453,7 +515,7 @@ func TestPlayersReportThroughCommandAndChat(t *testing.T) {
 	hub.ResetReports() // drop the offline sample report
 	hub.LogChat("Offender", "world", "", "rude words")
 	w.ApplyCommand(1, protocol.SocialCommand(protocol.CmdFriendAction, protocol.SocialCmd{Op: protocol.SocialOpReport, A: uint32(protocol.ReportCategoryChat), Name: "Offender", Text: "insults"}))
-	list, _, err := hub.ListReports(0, 5)
+	list, _, err := hub.ListReports("", 0, 5)
 	if err != nil || len(list) != 1 {
 		t.Fatalf("reports = %+v %v", list, err)
 	}
@@ -465,7 +527,7 @@ func TestPlayersReportThroughCommandAndChat(t *testing.T) {
 	if !strings.Contains(out.Text, "Offender") {
 		t.Fatalf("/report reply = %+v", out)
 	}
-	list, _, _ = hub.ListReports(0, 5)
+	list, _, _ = hub.ListReports("", 0, 5)
 	if len(list) != 2 || list[0].Category != "name" || list[0].Note != "offensive name" {
 		t.Fatalf("after /report: %+v", list)
 	}

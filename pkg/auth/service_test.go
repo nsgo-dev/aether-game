@@ -2,8 +2,10 @@ package auth_test
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 
@@ -60,6 +62,61 @@ func TestServiceDeleteRunsOnCharacterDeletedHook(t *testing.T) {
 	defer mu.Unlock()
 	if len(deleted) != 1 || deleted[0] != "Leader" {
 		t.Fatalf("hook calls = %v, want [Leader]", deleted)
+	}
+}
+
+// TestDeleteAndRestoreHoldTheMailPause checks that deleting and restoring a character each hold PauseMail while the save moves, so the game server's background mail cannot write the old save back or drop a letter in between.
+func TestDeleteAndRestoreHoldTheMailPause(t *testing.T) {
+	store := progression.NewMemoryStore()
+	var mu sync.Mutex
+	var events []string
+	svc := &auth.Service{
+		Secret: "svc-secret", Accounts: store, Profiles: store, BcryptCost: bcrypt.MinCost,
+		PauseMail: func(name string) func() {
+			mu.Lock()
+			defer mu.Unlock()
+			_, saved, _ := store.Load(name)
+			_, trashed, _ := store.TrashedCharacter(name)
+			events = append(events, fmt.Sprintf("pause %s saved=%v trashed=%v", name, saved, trashed))
+			return func() {
+				mu.Lock()
+				defer mu.Unlock()
+				_, saved, _ := store.Load(name)
+				_, trashed, _ := store.TrashedCharacter(name)
+				events = append(events, fmt.Sprintf("resume %s saved=%v trashed=%v", name, saved, trashed))
+			}
+		},
+	}
+	srv := httptest.NewServer(svc.Handler())
+	defer srv.Close()
+	api := auth.NewClient(srv.URL)
+	ctx := context.Background()
+	login, err := api.Register(ctx, "paused", "password1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := api.CreateCharacter(ctx, login.Session, auth.CreateCharacterRequest{Name: "Courier"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Save(progression.ProfileSnapshot{Name: "Courier", Level: 3}); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.DeleteCharacter(ctx, login.Session, "Courier"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	if _, err := api.RestoreCharacter(ctx, login.Session, "Courier"); err != nil {
+		t.Fatalf("restore: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	want := []string{
+		"pause Courier saved=true trashed=false",
+		"resume Courier saved=false trashed=true",
+		"pause Courier saved=false trashed=true",
+		"resume Courier saved=true trashed=false",
+	}
+	if !slices.Equal(events, want) {
+		t.Fatalf("mail pause events = %q, want %q", events, want)
 	}
 }
 

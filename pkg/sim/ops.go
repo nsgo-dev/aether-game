@@ -641,7 +641,7 @@ func (h *LiveOpsHub) AttachReportStore(store progression.ReportStore) error {
 	if store == nil {
 		return nil
 	}
-	list, _, err := store.ListReports(0, MaxReportsInMemory)
+	list, _, err := store.ListReports("", 0, MaxReportsInMemory)
 	if err != nil {
 		return fmt.Errorf("load reports: %w", err)
 	}
@@ -749,8 +749,8 @@ func (h *LiveOpsHub) OpenReports() int {
 	return n
 }
 
-// ListReports returns up to limit reports, newest first, after skipping offset, and the total count: from the report store when one is attached (after the queued writes reached it), otherwise from memory.
-func (h *LiveOpsHub) ListReports(offset, limit int) ([]progression.ReportRecord, int, error) {
+// ListReports returns up to limit reports with the given status (every report when status is ""), newest first, after skipping offset, and how many reports have that status: from the report store when one is attached (after the queued writes reached it), otherwise from memory. The status filter applies before paging.
+func (h *LiveOpsHub) ListReports(status string, offset, limit int) ([]progression.ReportRecord, int, error) {
 	offset, limit = max(0, offset), max(1, limit)
 	h.mu.RLock()
 	store := h.reportStore
@@ -759,26 +759,61 @@ func (h *LiveOpsHub) ListReports(offset, limit int) ([]progression.ReportRecord,
 		if err := h.FlushSanctions(); err != nil {
 			return nil, 0, err
 		}
-		return store.ListReports(offset, limit)
+		return store.ListReports(status, offset, limit)
 	}
 	h.mu.RLock()
 	defer h.mu.RUnlock()
-	total := len(h.reports)
+	matching := h.reports
+	if status != "" {
+		matching = nil
+		for _, r := range h.reports {
+			if r.Status == status {
+				matching = append(matching, r)
+			}
+		}
+	}
+	total := len(matching)
 	if offset >= total {
 		return nil, total, nil
 	}
-	return slices.Clone(h.reports[offset:min(total, offset+limit)]), total, nil
+	return slices.Clone(matching[offset:min(total, offset+limit)]), total, nil
 }
 
-// ResolveReport closes the open report id: upheld bans its target for banFor (0 means a day), otherwise it is dismissed. actor names the moderator; note is the resolution comment.
+// ErrReportBanNotSaved reports that an upheld report's ban applies in memory but its first write to the sanction store failed (the write keeps being retried).
+var ErrReportBanNotSaved = errors.New("report upheld and its ban applied, but the ban could not be saved yet")
+
+// ResolveReport closes the open report id: upheld bans its target for banFor (0 means a day), otherwise it is dismissed. actor names the moderator; note is the resolution comment. A report older than the in-memory queue is loaded from the report store. It waits for the ban's first write and returns ErrReportBanNotSaved (with the resolved report) when that write failed.
 func (h *LiveOpsHub) ResolveReport(id uint32, upheld bool, actor, note string, banFor time.Duration) (progression.ReportRecord, error) {
-	h.mu.Lock()
-	idx := slices.IndexFunc(h.reports, func(r progression.ReportRecord) bool { return r.ID == id })
-	if idx < 0 {
-		h.mu.Unlock()
+	return h.resolveReport(id, upheld, actor, note, banFor, true)
+}
+
+func (h *LiveOpsHub) resolveReport(id uint32, upheld bool, actor, note string, banFor time.Duration, waitBan bool) (progression.ReportRecord, error) {
+	h.mu.RLock()
+	inMemory := slices.ContainsFunc(h.reports, func(r progression.ReportRecord) bool { return r.ID == id })
+	store := h.reportStore
+	h.mu.RUnlock()
+	var stored progression.ReportRecord
+	if !inMemory && store != nil {
+		// Older than the newest MaxReportsInMemory: the store has it (after the queued report writes reached it).
+		if err := h.FlushSanctions(); err != nil {
+			return progression.ReportRecord{}, err
+		}
+		rec, ok, err := store.LoadReport(id)
+		if err != nil {
+			return progression.ReportRecord{}, err
+		}
+		if !ok {
+			return progression.ReportRecord{}, ErrReportNotFound
+		}
+		stored = rec
+	} else if !inMemory {
 		return progression.ReportRecord{}, ErrReportNotFound
 	}
-	rec := &h.reports[idx]
+	h.mu.Lock()
+	rec := &stored
+	if idx := slices.IndexFunc(h.reports, func(r progression.ReportRecord) bool { return r.ID == id }); idx >= 0 {
+		rec = &h.reports[idx]
+	}
 	if rec.Status != progression.ReportOpen {
 		h.mu.Unlock()
 		return *rec, ErrReportResolved
@@ -797,7 +832,9 @@ func (h *LiveOpsHub) ResolveReport(id uint32, upheld bool, actor, note string, b
 		if banFor <= 0 {
 			banFor = 24 * time.Hour
 		}
-		_, _ = h.sanction(0, out.Target, "举报核实："+reportCategoryLabel(out.Category), banFor, false)
+		if _, err := h.sanction(0, out.Target, "举报核实："+reportCategoryLabel(out.Category), banFor, waitBan); err != nil {
+			return out, fmt.Errorf("%w: %v", ErrReportBanNotSaved, err)
+		}
 	}
 	return out, nil
 }
@@ -812,7 +849,8 @@ func (h *LiveOpsHub) ReviewReport(idx int, ban bool) (protocol.PlayerReportView,
 	id := h.reports[idx].ID
 	h.mu.RUnlock()
 	// Re-reviewing a closed report (ErrReportResolved) changes nothing and only reports its state again.
-	rec, err := h.ResolveReport(id, ban, "GM", "", 24*time.Hour)
+	// The in-game panel runs on a room goroutine, so it does not wait for the ban's store write (which keeps being retried).
+	rec, err := h.resolveReport(id, ban, "GM", "", 24*time.Hour, false)
 	if err != nil && !errors.Is(err, ErrReportResolved) {
 		return protocol.PlayerReportView{}, false
 	}

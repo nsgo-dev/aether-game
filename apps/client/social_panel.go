@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
@@ -149,6 +150,35 @@ func (a *clientApp) extChatState() (protocol.ChatState, bool) {
 	}
 	c, err := protocol.DecodeChatState(raw)
 	return c, err == nil
+}
+
+// chatMuteDeadline returns the server time the flood mute announced in ext (ExtTagChatState MutedSec) ends, counted from now (when the profile update arrived), or the zero time when not muted.
+func chatMuteDeadline(ext []protocol.ExtField, now time.Time) time.Time {
+	raw, ok := protocol.ExtGet(ext, protocol.ExtTagChatState)
+	if !ok {
+		return time.Time{}
+	}
+	c, err := protocol.DecodeChatState(raw)
+	if err != nil || c.MutedSec == 0 {
+		return time.Time{}
+	}
+	return now.Add(time.Duration(c.MutedSec) * time.Second)
+}
+
+// chatInputHint is the line above the chat input: the flood-mute countdown while the server keeps this player muted, otherwise who /r answers (the last whisper partner), or "" for neither.
+func (a *clientApp) chatInputHint() string {
+	now := time.Unix(a.serverSec.Get(), 0)
+	st, ok := a.extChatState()
+	if !ok {
+		return ""
+	}
+	if left := a.chatMuteUntil.Sub(now); left > 0 {
+		return a.tr("social.chat.muted", int((left+time.Second-1)/time.Second))
+	}
+	if st.ReplyTo != "" {
+		return a.tr("social.chat.reply", st.ReplyTo)
+	}
+	return ""
 }
 
 // pageCount is the number of pages of total rows at per rows a page (at least one).

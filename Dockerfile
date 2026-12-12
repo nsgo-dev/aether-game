@@ -1,7 +1,7 @@
 # Minimal multi-stage image for the Aether dedicated server (cmd/server).
 # Build: docker build -t aether-server .
 # Run with TLS terminated by the server (certificate and key mounted read-only):
-#   docker run -p 8443:8443 -p 8444:8444/udp -p 8445:8445 -v aether-data:/data -v /etc/aether/tls:/tls:ro aether-server -auth-secret "$AETHER_AUTH_SECRET" -tls-cert /tls/fullchain.pem -tls-key /tls/privkey.pem -allowed-origins https://play.example.com
+#   docker run --stop-timeout 40 -p 8443:8443 -p 8444:8444/udp -p 8445:8445 -e AETHER_AUTH_SECRET -v aether-data:/data -v /etc/aether/tls:/tls:ro aether-server -tls-cert /tls/fullchain.pem -tls-key /tls/privkey.pem -allowed-origins https://play.example.com
 # Run behind a TLS-terminating reverse proxy (see deploy/): add -behind-proxy -trusted-proxies <proxy CIDR> instead of the -tls-* flags.
 # The server refuses to start with plaintext public listeners, an empty -allowed-origins on an authenticated public WebSocket, or a public admin listener without -admin-token.
 

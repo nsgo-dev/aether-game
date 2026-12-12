@@ -23,7 +23,7 @@ A cel-shaded 3D dungeon MMORPG built in pure Go on [NSGo](https://github.com/nsg
 - **MMO Social Layer**: A server-wide `SocialHub` shared by every room provides online presence, guilds (ranks, perks, shop, guild chat), friends (requests, gifts, block list), whispers, cross-room LFG and PvP queues, leaderboards, an Auction House whose listed items are held in escrow until sold or returned, and a mail courier that delivers letters to characters in any room or offline. Live operations (announcements, player reports, bans and mutes persisted in the store, anti-cheat alerts) run through the `LiveOpsHub` and the token-protected `/admin/*` HTTP API.
 - **Accounts**: `pkg/auth` implements account registration and login (bcrypt password hashes, HMAC-signed session tokens, per-IP login throttling with trusted-proxy support, up to 8 characters per account) and signs the join tokens the game server verifies. The client shows a login screen when connecting to a dedicated server; `-auth-url` overrides the account API address (default: the server host on port 8445) and `-auth-token` joins directly with a pre-issued token.
 - **Complete Graphical MMO UI**: Real-time radar minimap + World Map (`M`), Character / Equipment panel (`C`), 48-slot Bag, Enhancement & Forge (`B`), Quest Log (`L`), Combat DPS/HPS Meter (`P`), Friends (`O`), Party (`[`), Guild (`]`), Auction House (`Y`), Group Finder (`I`), Professions (`K`), chat channels with slash commands (`/roll`, `/ready`, `/help`, `/friend add`), Server Room Browser (`MsgRoomList`), procedural SFX for every combat event kind and seamless looping hub, dungeon, and boss BGM (`pkg/sfx`; the client plays the boss theme while a dungeon boss is engaged), maximized Chinese GUI, custom Aether crest logo, and automatic local save persistence.
-- **Cel-Shaded 3D Renderer + Hand-Painted Art & Custom `.glb` Avatars**: Real-time **3×3 PCF directional shadow mapping**, aerial perspective distance fog, vertex wind sway, embedded hand-painted sky panorama, grass and stone textures, anime class portraits, and RPG item icons (`apps/client/assets/art/`), half-resolution Bloom + FXAA post-processing (`PostStack3D` with SSAO disabled), 6-part sculpted 16-bone anime heroes (`pkg/toonchar`) with `anim3d.SpringBones` hair/cape physics, optional **`-avatar <model.glb>`** custom glTF/VRM hero import, LMB quick-attack + hit camera shake + 12-particle elemental bursts, and Boss Phase/Reaction banners.
+- **Cel-Shaded 3D Renderer + Hand-Painted Art & Custom `.glb` Avatars**: Real-time **3×3 PCF directional shadow mapping**, aerial perspective distance fog, vertex wind sway, an embedded sky panorama, grass, stone, roof and timber textures, class portraits, dungeon banners and bag art (`apps/client/assets/art/`), item and skill icons drawn as vector art by Go code (`apps/client/icons_gen.go`), half-resolution Bloom + FXAA post-processing (`PostStack3D` with SSAO disabled), 6-part sculpted 16-bone anime heroes (`pkg/toonchar`) with `anim3d.SpringBones` hair/cape physics, optional **`-avatar <model.glb>`** custom glTF/VRM hero import, LMB quick-attack + hit camera shake + 12-particle elemental bursts, and Boss Phase/Reaction banners.
 - **Headless Load Testing**: Run `cmd/loadtest` to drive concurrent simulated players across multiple rooms over WebSocket.
 
 ## Quick Start
@@ -139,14 +139,16 @@ Every flag of `aether-server` (this table is generated from `aether-server -h`, 
 <!-- generated:server-flags begin (internal/docscheck) -->
 | Flag | Default | Purpose |
 |---|---|---|
-| `-admin-token` | `""` | required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback) |
+| `-admin-token` | `""` | required bearer/X-Admin-Token for /admin/* endpoints (empty denies all /admin/* requests; required when -metrics is not loopback, then at least 32 bytes). Prefer -admin-token-file or AETHER_ADMIN_TOKEN: command-line arguments are visible to every local user |
+| `-admin-token-file` | `""` | read -admin-token from this file (surrounding whitespace trimmed) |
 | `-afk-kick-after` | `0s` | save and disconnect a player idle this long (0: 5 minutes after -afk-timeout) |
 | `-afk-timeout` | `15m0s` | flag a player idle this long as AFK: out of the group finders, no World Boss or PvP credit |
 | `-allow-anonymous` | `false` | development only: allow joining without accounts on non-loopback addresses when -auth-secret is empty |
 | `-allow-any-origin` | `false` | development only: accept WebSockets from any web page on a public authenticated -ws without -allowed-origins |
 | `-allowed-origins` | `""` | comma-separated browser Origins (scheme://host) allowed to open WebSockets and call the account API cross-origin; required for a public authenticated -ws unless -allow-any-origin |
 | `-auth-addr` | `":8445"` | HTTP listen address for the account API: POST /auth/register, /auth/login, /auth/password, GET/POST /auth/characters, POST /auth/characters/delete and /auth/characters/restore (empty disables) |
-| `-auth-secret` | `""` | HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous |
+| `-auth-secret` | `""` | HMAC-SHA256 secret for account sessions and signed MsgJoin tokens; required on non-loopback addresses unless -allow-anonymous, then at least 32 bytes. Prefer -auth-secret-file or AETHER_AUTH_SECRET: command-line arguments are visible to every local user |
+| `-auth-secret-file` | `""` | read -auth-secret from this file (surrounding whitespace trimmed) |
 | `-backup-dir` | `""` | directory for online SQLite backups taken by -backup-interval and POST /admin/backup (empty disables backups) |
 | `-backup-interval` | `0s` | take a scheduled backup into -backup-dir this often (0 disables the schedule) |
 | `-backup-keep` | `14` | number of newest backups to keep in -backup-dir |
@@ -170,7 +172,7 @@ Every flag of `aether-server` (this table is generated from `aether-server -h`, 
 | `-metrics` | `"127.0.0.1:8081"` | HTTP listen address for /healthz, /readyz, /metrics, and /admin/* (empty disables) |
 | `-min-client-version` | `2` | oldest client protocol version accepted (this server speaks v3; clients without a version field count as v2) |
 | `-motd-file` | `""` | JSON file with the login message and version notes ({"text":{"zh-CN":…,"en":…},"notes":{…},"version":…}), applied at startup; POST /admin/motd edits it live |
-| `-rate` | `30` | fixed authoritative simulation tick rate in Hz |
+| `-rate` | `30` | fixed authoritative simulation tick rate in Hz (10..120) |
 | `-register-limit` | `20` | account registrations allowed per client IP per hour |
 | `-room-size` | `5` | maximum players per tagged (private lobby) room |
 | `-save-dir` | `"./saves"` | directory for default SQLite DB (empty uses in-memory store unless -db is set) |
@@ -205,12 +207,13 @@ Either terminate TLS in the server with `-tls-cert`/`-tls-key`, or run it on pri
 A typical public start behind a proxy at 10.0.0.2:
 
 ```sh
-aether-server -behind-proxy -auth-secret "$AETHER_AUTH_SECRET" -admin-token "$AETHER_ADMIN_TOKEN" \
+# AETHER_AUTH_SECRET and AETHER_ADMIN_TOKEN (32+ random bytes each) are read from the environment; -auth-secret-file / -admin-token-file read them from files.
+aether-server -behind-proxy \
   -allowed-origins https://play.example.com -trusted-proxies 10.0.0.2 \
   -ws 10.0.0.5:8443 -auth-addr 10.0.0.5:8445 -save-dir /var/lib/aether
 ```
 
-Clients connect with `-ws wss://play.example.com` and find the account API on the same host at port 8445 unless `-auth-url https://play.example.com` says otherwise.
+Clients connect with `-ws wss://play.example.com` and find the account API on the same host at port 8445 unless `-auth-url https://play.example.com` says otherwise. When the proxy serves the account API on 443 (as in the layout above and `deploy/Caddyfile`), pass `-auth-url https://play.example.com`.
 
 ### Docker, Compose and systemd
 
@@ -219,14 +222,14 @@ The root `Dockerfile` is a multi-stage build: a `golang` stage compiles the stat
 ```sh
 docker build -t aether-server .
 docker run --stop-timeout 60 -p 8443:8443 -p 8444:8444/udp -p 8445:8445 \
-  -v aether-data:/data -v /etc/aether/tls:/tls:ro aether-server \
+  -e AETHER_AUTH_SECRET -v aether-data:/data -v /etc/aether/tls:/tls:ro aether-server \
   -tls-cert /tls/fullchain.pem -tls-key /tls/privkey.pem \
-  -auth-secret "$AETHER_AUTH_SECRET" -allowed-origins https://play.example.com
+  -allowed-origins https://play.example.com
 ```
 
 Two complete deployments are committed under `deploy/`:
 
-- `deploy/docker-compose.yml` with `deploy/Caddyfile`: Caddy terminates TLS with automatic certificates and proxies `/auth/*` and the WebSocket to the server, which runs with `-behind-proxy` on the compose network; only UDP `8444` is published directly. Set `AETHER_DOMAIN`, `AETHER_AUTH_SECRET` and `AETHER_ADMIN_TOKEN` in `deploy/.env`, then `docker compose -f deploy/docker-compose.yml up -d`.
+- `deploy/docker-compose.yml` with `deploy/Caddyfile`: Caddy terminates TLS with automatic certificates and proxies `/auth/*` and every WebSocket upgrade to the server, which runs with `-behind-proxy` on the compose network; only UDP `8444` is published directly, and the metrics/admin listener only on the host's loopback (`127.0.0.1:8081`). Set `AETHER_DOMAIN`, `AETHER_AUTH_SECRET` and `AETHER_ADMIN_TOKEN` in `deploy/.env`, then `docker compose -f deploy/docker-compose.yml up -d`. Clients connect with `-ws wss://<domain> -auth-url https://<domain>`. The service has a 40 s `stop_grace_period`, enough for the default countdown and the final save flush.
 - `deploy/aether-server.service`: a hardened systemd unit for a bare-metal or VM install behind nginx or Caddy on the same host. It runs as the `aether` user with saves in `/var/lib/aether`, reads secrets from `/etc/aether/aether.env`, keeps the WebSocket, account and metrics listeners on loopback, takes a backup every 6 hours, and stops with `SIGTERM` and a 30 s countdown.
 
 ### Backups

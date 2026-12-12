@@ -7,6 +7,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/data"
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 )
 
 // snapshotTelegraphs returns the telegraphs in the room's snapshot as a client decodes them, with the snapshot's tick.
@@ -246,6 +247,47 @@ func TestEveryWildMonsterCastTelegraphsBeforeImpact(t *testing.T) {
 	for _, k := range []uint8{mobCastSlimeLeap, mobCastHeavyCleave, mobCastElemBolt, mobCastArcaneNova, mobCastSeismicSlam, mobCastElemBarrage} {
 		if !seen[k] {
 			t.Errorf("wild cast kind %d was never observed", k)
+		}
+	}
+}
+
+// TestSilencedWildMobCannotCast checks Counterspell's silence on a monster: a silenced caster starts no special cast, and a silence landing mid-windup cancels the cast before it resolves.
+func TestSilencedWildMobCannotCast(t *testing.T) {
+	w, ps := newOpenWorldTestWorld(t, 1)
+	p := ps[0]
+	m := wildMobByCamp(t, w, "mob-mage-e1")
+	w.TeleportPlayerForTest(p.peerID, m.x+6, m.z)
+	if !w.applyEnemyEffect(p.caster.Source, "cc-silence", m.sheet, nil, false) {
+		t.Fatal("silence did not land on the monster")
+	}
+	w.beginWildMobCast(m, mobCastArcaneNova, 1.35, p)
+	if m.aiState == protocol.MobAICast || m.castKind != mobCastNone {
+		t.Fatalf("a silenced monster started cast %d (state %d)", m.castKind, m.aiState)
+	}
+
+	w2, ps2 := newOpenWorldTestWorld(t, 1)
+	w, p = w2, ps2[0]
+	m2 := wildMobByCamp(t, w, "mob-mage-e1")
+	w.TeleportPlayerForTest(p.peerID, m2.x+6, m2.z)
+	if m2.threat == nil {
+		m2.threat = make(map[netplay.PeerID]float64)
+	}
+	m2.threat[p.peerID] = 100
+	w.beginWildMobCast(m2, mobCastArcaneNova, 1.35, p)
+	if m2.aiState != protocol.MobAICast {
+		t.Fatal("an unsilenced monster must start its cast")
+	}
+	if !w.applyEnemyEffect(p.caster.Source, "cc-silence", m2.sheet, nil, false) {
+		t.Fatal("silence did not land mid-windup")
+	}
+	w.stepWildMobAI(m2, w.sortedPeerIDs(), 1/float32(w.tickRate))
+	if m2.aiState == protocol.MobAICast || m2.castKind != mobCastNone {
+		t.Fatalf("a silence mid-windup must cancel the cast (kind %d, state %d)", m2.castKind, m2.aiState)
+	}
+	for range w.secToTicks(1.5) {
+		w.stepWildMobAI(m2, w.sortedPeerIDs(), 1/float32(w.tickRate))
+		if m2.aiState == protocol.MobAICast {
+			t.Fatal("a silenced monster must not start another cast")
 		}
 	}
 }

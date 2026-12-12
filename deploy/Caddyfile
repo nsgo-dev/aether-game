@@ -3,7 +3,14 @@
 	handle /auth/* {
 		reverse_proxy aether:8445
 	}
-	# Game WebSocket.
+	# Game WebSocket: any WebSocket upgrade, whatever its path, so clients can use either wss://<domain> or wss://<domain>/ws.
+	@websocket {
+		header Connection *Upgrade*
+		header Upgrade websocket
+	}
+	handle @websocket {
+		reverse_proxy aether:8443
+	}
 	handle /ws* {
 		reverse_proxy aether:8443
 	}

@@ -2,10 +2,12 @@ package progression
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/data"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 )
 
 // mailTestItems are six distinct stackable items used as attachments.
@@ -194,6 +196,51 @@ func TestMailExpiryReturnsPlayerMailOnlyOnce(t *testing.T) {
 	back := s.SweepExpiredMail()
 	if len(back) != 1 || back[0].Recipient != "" {
 		t.Fatalf("an expired returned letter must be deleted, got %+v", back)
+	}
+}
+
+// TestQueuedMailExpiresOnlyAfterItBecomesVisible keeps a settlement letter that waits in the mail queue behind a mailbox full of unclaimed attachments: it never expires while queued, and its 30 days start when it reaches the visible mailbox.
+func TestQueuedMailExpiresOnlyAfterItBecomesVisible(t *testing.T) {
+	b, err := data.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	r, err := NewProfileWithClock(b, "Reader", 0, func() time.Time { return now })
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Economy.Mails = nil
+	for i := range protocol.MaxMailItems {
+		if err := r.PushMail(MailRecord{Sender: "系统", Subject: fmt.Sprintf("补发 %d", i), Items: []MailItem{{ItemID: "health-potion", Count: 1}}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The visible letters expire later than the queued one would if its clock had started at queue time.
+	now = now.Add(time.Hour)
+	r.PushSettlementMail(MailRecord{Sender: "拍卖行", Subject: "寄售成交", Gold: 30000})
+	if len(r.Economy.MailOverflow) != 1 {
+		t.Fatalf("the settlement letter must wait in the queue, overflow = %d", len(r.Economy.MailOverflow))
+	}
+	// 40 days on: the visible letters expired, the queued one must not have.
+	now = now.Add(40 * 24 * time.Hour)
+	out := r.SweepExpiredMail()
+	for _, e := range out {
+		if e.Letter.Gold == 30000 {
+			t.Fatal("a queued letter the player never saw must not expire")
+		}
+	}
+	var proceeds *MailRecord
+	for i := range r.Economy.Mails {
+		if r.Economy.Mails[i].Gold == 30000 {
+			proceeds = &r.Economy.Mails[i]
+		}
+	}
+	if proceeds == nil {
+		t.Fatalf("the queued letter must move into the mailbox once room frees up: mails %d overflow %d", len(r.Economy.Mails), len(r.Economy.MailOverflow))
+	}
+	if !proceeds.ExpiresAt().Equal(now.Add(MailExpiry)) {
+		t.Fatalf("the letter's expiry must start when it became visible: %v, want %v", proceeds.ExpiresAt(), now.Add(MailExpiry))
 	}
 }
 

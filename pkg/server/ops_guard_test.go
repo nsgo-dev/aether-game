@@ -53,7 +53,35 @@ func joinOn(t *testing.T, lb *server.LoopbackTransport, opts client.Options) (*c
 	return sess, tr
 }
 
-// Input packets past twice the tick rate are dropped and counted; the first drop in each second is a strike, and repeated strikes escalate to a temporary kick with its own reject code, listed as an alert.
+// A server started with a -rate below the client's fixed 30 Hz send loop keeps the input limit at twice the client's rate: a client sending 30 inputs every second is never dropped or struck.
+func TestInputRateLimitFloorsAtTheClientSendRate(t *testing.T) {
+	clk := &manualClock{now: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
+	ops := sim.NewLiveOpsHub()
+	ops.SetClock(clk.Now)
+	srv, lb := startTestServer(t, server.Config{Ops: ops, Now: clk.Now, TickRate: 10})
+	_, tr := joinOn(t, lb, client.Options{Room: "slow", Name: "Steady"})
+	time.Sleep(100 * time.Millisecond)
+	base := srv.InputPacketsDropped()
+	raw := protocol.EncodeInput(protocol.Input{})
+	for range 6 {
+		clk.Advance(time.Second)
+		for range sim.DefaultTickRate {
+			if err := tr.Send(lb.LocalID(), netplay.ChannelUnreliable, raw); err != nil {
+				t.Fatalf("send input: %v", err)
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if got := srv.InputPacketsDropped() - base; got != 0 {
+		t.Fatalf("a 30 Hz client on a 10 Hz server dropped %d inputs", got)
+	}
+	if n := cheatAlerts(ops, sim.DetectorInputRate, sim.CheatActionStrike); n != 0 {
+		t.Fatalf("a 30 Hz client must not be struck on a 10 Hz server, got %d strikes", n)
+	}
+}
+
+// Input packets past twice the input send rate are dropped and counted. A one-off burst (a TCP connection catching up after a stall) only drops; drops sustained over InputStrikeAfterSeconds consecutive seconds become strikes (one per second), and repeated strikes escalate to a temporary kick with its own reject code, listed as an alert.
 func TestInputRateLimitDropsCountsAndEscalates(t *testing.T) {
 	clk := &manualClock{now: time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)}
 	ops := sim.NewLiveOpsHub()
@@ -87,14 +115,31 @@ func TestInputRateLimitDropsCountsAndEscalates(t *testing.T) {
 	if got := srv.InputPacketsDropped() - base; got != 30 {
 		t.Fatalf("dropped %d of %d inputs, want 30", got, rate+30)
 	}
+	if n := cheatAlerts(ops, sim.DetectorInputRate, sim.CheatActionStrike); n != 0 {
+		t.Fatalf("a one-off burst must only drop, got %d strikes", n)
+	}
+	// Keep flooding one burst per (simulated) second. The real-time sleep keeps the transport's own per-second packet guard (DefaultGuard) out of the picture.
+	floodSecond := func() {
+		time.Sleep(1100 * time.Millisecond)
+		clk.Advance(time.Second)
+		burst(rate + 30)
+		deadline := time.Now().Add(3 * time.Second)
+		want := srv.InputPacketsDropped() + 30
+		for srv.InputPacketsDropped() < want && time.Now().Before(deadline) {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	// The first burst was flooded second 1; the strike comes with second InputStrikeAfterSeconds.
+	for range server.InputStrikeAfterSeconds - 1 {
+		floodSecond()
+	}
 	if n := cheatAlerts(ops, sim.DetectorInputRate, sim.CheatActionStrike); n != 1 {
-		t.Fatalf("input-rate strikes = %d, want 1 per second", n)
+		t.Fatalf("input-rate strikes after %d flooded seconds = %d, want 1", server.InputStrikeAfterSeconds, n)
 	}
 	if !slices.Contains(srv.Host.Transport.Peers(), peer) {
 		t.Fatal("one strike must not kick")
 	}
-	clk.Advance(2 * time.Second)
-	burst(rate + 30)
+	floodSecond()
 	waitUntil(t, "the flooding peer to be kicked", func() bool { return !slices.Contains(srv.Host.Transport.Peers(), peer) })
 	if got := srv.InputPacketsDropped() - base; got < 31 {
 		t.Fatalf("dropped %d inputs after the second burst", got)
@@ -314,7 +359,7 @@ func TestReportCapturesServerLoggedChat(t *testing.T) {
 	var rep progression.ReportRecord
 	waitUntil(t, "report filed", func() bool {
 		_ = good.Step(protocol.Input{})
-		list, _, _ := ops.ListReports(0, 5)
+		list, _, _ := ops.ListReports("", 0, 5)
 		if len(list) == 1 {
 			rep = list[0]
 			return true

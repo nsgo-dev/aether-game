@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -136,6 +137,8 @@ func TestAdminRoutesDenyWithoutToken(t *testing.T) {
 	f := newAdminFixture(t)
 	empty := http.NewServeMux()
 	registerAdminRoutes(empty, &adminAPI{token: "   ", hub: f.hub, store: f.saves, audit: f.store})
+	// Each refused request comes from its own address, so the per-address failure throttle (TestAdminBadTokensAreThrottledPerAddress) does not turn these 401s into 429s.
+	remotes := 0
 	for _, rt := range adminRoutes() {
 		for name, setup := range map[string]func(*http.Request){
 			"no token":    func(*http.Request) {},
@@ -143,6 +146,8 @@ func TestAdminRoutesDenyWithoutToken(t *testing.T) {
 			"bad header":  func(r *http.Request) { r.Header.Set("X-Admin-Token", adminTestToken+"x") },
 		} {
 			req := httptest.NewRequest(rt.method, rt.path, strings.NewReader(`{"target":"X","reason":"r"}`))
+			remotes++
+			req.RemoteAddr = fmt.Sprintf("10.1.%d.%d:4000", remotes/250, remotes%250)
 			setup(req)
 			rec := httptest.NewRecorder()
 			f.mux.ServeHTTP(rec, req)
@@ -151,6 +156,8 @@ func TestAdminRoutesDenyWithoutToken(t *testing.T) {
 			}
 		}
 		req := httptest.NewRequest(rt.method, rt.path, nil)
+		remotes++
+		req.RemoteAddr = fmt.Sprintf("10.1.%d.%d:4000", remotes/250, remotes%250)
 		req.Header.Set("X-Admin-Token", "   ")
 		rec := httptest.NewRecorder()
 		empty.ServeHTTP(rec, req)
@@ -171,6 +178,39 @@ func TestAdminRoutesDenyWithoutToken(t *testing.T) {
 	f.mux.ServeHTTP(rec, req)
 	if rec.Code != http.StatusMethodNotAllowed || !strings.Contains(rec.Body.String(), "method_not_allowed") {
 		t.Fatalf("GET /admin/ban = %d %s", rec.Code, rec.Body)
+	}
+}
+
+// TestAdminBadTokensAreThrottledPerAddress refuses an address that sent too many bad admin tokens with 429 (even with the right token) until the window passes, without affecting other addresses.
+func TestAdminBadTokensAreThrottledPerAddress(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	mux := http.NewServeMux()
+	registerAdminRoutes(mux, &adminAPI{token: "secret-token", hub: sim.NewLiveOpsHub(), store: progression.NewMemoryStore(), now: func() time.Time { return now }})
+	get := func(remote, token string) int {
+		req := httptest.NewRequest(http.MethodGet, "/admin/ops", nil)
+		req.RemoteAddr = remote
+		req.Header.Set("X-Admin-Token", token)
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, req)
+		return rec.Code
+	}
+	for i := range adminAuthFailLimit {
+		if code := get("203.0.113.7:5000", fmt.Sprintf("guess-%d", i)); code != http.StatusUnauthorized {
+			t.Fatalf("guess %d = %d, want 401", i, code)
+		}
+	}
+	if code := get("203.0.113.7:5001", "guess-x"); code != http.StatusTooManyRequests {
+		t.Fatalf("past the limit a bad token = %d, want 429", code)
+	}
+	if code := get("203.0.113.7:5002", "secret-token"); code != http.StatusTooManyRequests {
+		t.Fatalf("a throttled address must not get its token checked, got %d", code)
+	}
+	if code := get("198.51.100.2:5000", "secret-token"); code != http.StatusOK {
+		t.Fatalf("another address must not be throttled, got %d", code)
+	}
+	now = now.Add(adminAuthFailWindow)
+	if code := get("203.0.113.7:5003", "secret-token"); code != http.StatusOK {
+		t.Fatalf("after the window the address must be let back in, got %d", code)
 	}
 }
 

@@ -20,7 +20,7 @@ func wingClearStats(prof *protocol.ProfileUpdate, wingIdx, diff int) (clears, be
 	if diff >= 0 && diff < 3 {
 		return prof.WingClears[wingIdx][diff], prof.WingBestSec[wingIdx][diff]
 	}
-	if diff == int(data.DiffMythicPlus) && prof.InstanceProgress != nil {
+	if diff == int(data.DiffAscent) && prof.InstanceProgress != nil {
 		return prof.InstanceProgress.WingClearsMPlus[wingIdx], prof.InstanceProgress.WingBestMPlus[wingIdx]
 	}
 	return 0, 0
@@ -91,7 +91,7 @@ func keystoneTimerLabel(limitSec, elapsedSec uint16) string {
 }
 
 // mythicPlusKeyBar renders the compact M+ Keystone level selector (+2..+15) and
-// live weekly affix badges when Difficulty == DiffMythicPlus.
+// live weekly affix badges when Difficulty == DiffAscent.
 func (a *clientApp) mythicPlusKeyBar() core.Node {
 	stepBtn := func(testID, label string, delta int) core.Node {
 		return base.Button{
@@ -134,7 +134,7 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 	}
 
 	return core.Show{
-		When: func() bool { return a.lfgDifficulty.Get() == data.DiffMythicPlus },
+		When: func() bool { return a.lfgDifficulty.Get() == data.DiffAscent },
 		Then: func(*core.Scope) core.Node {
 			return core.View{
 				TestID: "lfg-mplus-bar",
@@ -182,7 +182,7 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 							if kl < progression.MinKeystoneLevel {
 								kl = selectedKeystoneFromProfile(a.profileSig.Get())
 							}
-							labels := data.AffixLabels(data.ActiveAffixesForRun(data.DiffMythicPlus, kl, data.AffixWeekIndex(a.serverTick())))
+							labels := data.AffixLabels(data.ActiveAffixesForRun(data.DiffAscent, kl, data.AffixWeekIndex(a.serverTick())))
 							return "本周词缀：" + strings.Join(labels, " · ")
 						},
 						Style: core.Style{Color: aeAmber800, FontSize: 10.5, FontWeight: core.FontWeightBold},
@@ -907,7 +907,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 					core.Text{Content: "普通", Style: core.Style{FlexGrow: 1, Color: aeGreen700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
 					core.Text{Content: "英雄", Style: core.Style{FlexGrow: 1, Color: aeBlue700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
 					core.Text{Content: "史诗", Style: core.Style{FlexGrow: 1, Color: aePurple700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
-					core.Text{Content: "史诗 M+", Style: core.Style{FlexGrow: 1, Color: aeAmber700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
+					core.Text{Content: "史诗秘境", Style: core.Style{FlexGrow: 1, Color: aeAmber700, FontSize: 11, FontWeight: core.FontWeightBold, TextAlign: core.TextAlignCenter}},
 				},
 			},
 			wingMatrixRow(0),
