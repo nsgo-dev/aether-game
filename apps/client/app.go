@@ -3370,6 +3370,8 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					bossFlash := now.Before(a.bossHitFlashUntil)
 					if err := a.renderer.draw(frame, snap, peerID, a.allyTarget, a.camYaw, a.camPitch, a.camDist, chestMask, wpMask, oculiMask, a.vfx, now, false, shakeAmt, bossFlash); err != nil {
 						a.gpuStatus.Set(fmt.Sprintf("GPU draw failed: %v", err))
+					} else if step := a.renderer.stepSound; step.Volume > 0 {
+						a.sfx.Play(step.Cue, step.Volume, step.Rate)
 					}
 				},
 				OnError: func(err gpu.Error) {

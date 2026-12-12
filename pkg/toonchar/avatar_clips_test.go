@@ -238,6 +238,19 @@ func TestAvatarTerrainPalette(t *testing.T) {
 	root := math3d.Translate(math3d.Vec3{X: 20, Y: 3, Z: 40}).Mul(math3d.RotateY(1.2)).Mul(math3d.Scale(math3d.Vec3{X: scale, Y: scale, Z: scale}))
 	height := func(x, z float32) float32 { return 3 + .29*(x-20) - .17*(z-40) }
 	base := []math3d.Mat4{math3d.Mat4Identity()}
+	walk := doc.Animations[0]
+	walk.Name = "walk"
+	doc.Animations = append(doc.Animations, walk)
+	walker := makePlayer()
+	palette := walker.TerrainPalette(base, AnimState{Speed: 1, OnTerrain: true}, time.Second/60, root, height)
+	want := root.Mul(palette[3]).Mul(doc.Nodes[3].WorldMatrix).TransformPoint(math3d.Vec3{})
+	if foot, ok := walker.FootstepPosition(); !ok || foot.Sub(want).Len() > .0001 {
+		t.Fatalf("footstep at %v, want %v", foot, want)
+	}
+	walker.TerrainPalette(base, AnimState{Speed: 1, OnTerrain: true}, time.Second/60, root, height)
+	if _, ok := walker.FootstepPosition(); ok {
+		t.Fatal("stale ankle location")
+	}
 	for _, fps := range []int{30, 60, 120} {
 		p := makePlayer()
 		var out []math3d.Mat4
@@ -309,5 +322,28 @@ func TestAvatarTerrainPalette(t *testing.T) {
 	doc.Nodes[3].Parent = 0
 	if makePlayer().terrain != nil {
 		t.Fatal("accepted broken chain")
+	}
+}
+
+func TestAvatarFootstepClock(t *testing.T) {
+	doc := &gltf.Document{
+		Nodes: []gltf.Node{{Name: "Hips", Rotation: math3d.QuatIdentity(), Scale: math3d.Vec3{X: 1, Y: 1, Z: 1}}},
+		Skins: []gltf.Skin{{Joints: []int{0}}},
+		Animations: []gltf.Animation{{Name: "walk", Duration: 1, Extras: json.RawMessage(`{"events":[{"time":0,"name":"footstep","payload":"right"},{"time":0.25,"name":"footstep","payload":"left"},{"time":0.5,"name":"other"}]}`),
+			Channels: []gltf.AnimationChannel{{TargetNode: 0, Path: gltf.PathTranslation, Times: []float32{0, 1}, Values: []float32{0, 1, 0, 0, 1, 1}, Stride: 3, Interpolation: gltf.InterpolationLinear}}}},
+	}
+	if err := doc.ComputeWorldMatrices(); err != nil {
+		t.Fatal(err)
+	}
+	p, _ := newAvatarClips(doc, []uint16{0}, math3d.Mat4Identity())
+	for i, want := range []string{"right", "left", "", "", "", "", "", "", "right", "left"} {
+		p.Palette([]math3d.Mat4{math3d.Mat4Identity()}, AnimState{Speed: 2}, time.Second/16)
+		if got, ok := p.Footstep(); !ok || got != want {
+			t.Fatalf("frame %d strike %q, want %q", i, got, want)
+		}
+	}
+	p.Palette([]math3d.Mat4{math3d.Mat4Identity()}, AnimState{}, time.Second/16)
+	if got, ok := p.Footstep(); ok || got != "" {
+		t.Fatal("idle repeated the last footstep")
 	}
 }

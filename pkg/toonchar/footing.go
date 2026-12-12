@@ -155,3 +155,20 @@ func (a *footSolver) fit(hips *math3d.Transform, chains [2][]math3d.Transform, s
 		}
 	}
 }
+
+// StepPhase aligns the bundled motion captures to left contact at zero and right contact at half a cycle.
+func (a *VRMAnimator) StepPhase() float32 {
+	strike := float32(.75)
+	if a.mocap != nil && a.mocap.clipWalk != nil {
+		// Ankle descent reaches the ground later in the jog and sprint cycles.
+		strike = .72 + .18*clamp01((a.speedFilt-1.65)/2.55)
+	}
+	phase := a.locoPhase + 1 - strike
+	return phase - float32(math.Floor(float64(phase)))
+}
+
+// StepPhase aligns the procedural leg swing to the low points of the hip bounce.
+func (a *Animator) StepPhase() float32 {
+	phase := a.walkPhase/(2*math.Pi) + .25
+	return phase - float32(math.Floor(float64(phase)))
+}

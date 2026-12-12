@@ -106,5 +106,22 @@ func (p *AvatarClips) TerrainPalette(procedural []math3d.Mat4, st AnimState, dt 
 	for k, m := range raw {
 		f.palette[k] = corrections[f.segment[k]].Mul(m)
 	}
+	if p.step == "left" || p.step == "right" {
+		i := 0
+		if p.step == "right" {
+			i = 1
+		}
+		ankle := f.indices[i][2]
+		p.stepPoint = root.TransformPoint(f.palette[ankle].TransformPoint(f.bind[i][2]))
+		p.stepPlaced = true
+	}
 	return f.palette
+}
+
+// FootstepPosition reports the terrain-corrected ankle of a sided strike in world coordinates.
+func (p *AvatarClips) FootstepPosition() (math3d.Vec3, bool) {
+	if p == nil {
+		return math3d.Vec3{}, false
+	}
+	return p.stepPoint, p.stepPlaced
 }
