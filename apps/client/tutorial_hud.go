@@ -106,12 +106,12 @@ func (a *clientApp) tutorialHUD() core.Node {
 				idx := uint8(i)
 				dots[i] = core.View{
 					StyleFunc: func() core.Style {
-						col := core.RGBA(0xfff6e3, 0.22)
+						col := aeIvory.Faded(0.22)
 						switch cur := step(); {
 						case idx < cur:
 							col = aeGoldText
 						case idx == cur:
-							col = core.RGB(0x7dd3fc)
+							col = aeSky300
 						}
 						return core.Style{FlexGrow: 1, Height: core.Pt(4), CornerRadius: 2, Background: col}
 					},
@@ -123,7 +123,7 @@ func (a *clientApp) tutorialHUD() core.Node {
 					Width:        core.Pt(226),
 					Background:   aeHudDarkLite,
 					BorderWidth:  1,
-					BorderColor:  core.RGBA(0x7dd3fc, 0.55),
+					BorderColor:  aeSky300.Faded(0.55),
 					CornerRadius: 14,
 					Padding:      core.Symmetric(9, 12),
 					Gap:          5,
@@ -136,7 +136,7 @@ func (a *clientApp) tutorialHUD() core.Node {
 								ContentFunc: func() string {
 									return a.tr("tutorial.header", int(step())+1, int(protocol.TutorialStepCount))
 								},
-								Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 10, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeSky300, FontSize: 10, FontWeight: core.FontWeightBold},
 							},
 							base.Button{
 								TestID: "tutorial-skip-btn",

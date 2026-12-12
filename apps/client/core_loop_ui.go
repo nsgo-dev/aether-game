@@ -65,9 +65,9 @@ type tooltipCoreLine struct {
 }
 
 var (
-	coreLineOK   = core.RGB(0xcbd5e1)
-	coreLineWarn = core.RGB(0xfb923c)
-	coreLineBad  = core.RGB(0xf87171)
+	coreLineOK   = aeSlate300
+	coreLineWarn = aeOrange400
+	coreLineBad  = aeRed400
 )
 
 // coreLoopTooltipLines returns the core-loop lines of itemID's tooltip for the local character described by prof (class index classIdx): the durability of the equipment slot it is worn in (equipIdx, -1 when not worn) with the low and broken warnings, the level and role requirements of gear, and the shared cooldown category of consumables with its remaining time.

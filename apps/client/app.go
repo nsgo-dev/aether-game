@@ -1542,7 +1542,7 @@ func (a *clientApp) finishStep() {
 	a.trackShopOpening()
 	a.tickServerClock()
 	if prof, ok := a.session.Profile(); ok {
-		a.ingestCombatRulesExt(prof.Ext, now)
+		a.ingestCombatRulesExt(prof.Ext, a.serverNow())
 		a.renderer.localWeaponEnhance = prof.Enhance[0]
 		a.renderer.localWeaponEnchant = prof.Enchants[0]
 		if a.paperdoll != nil {

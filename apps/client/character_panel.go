@@ -173,7 +173,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	})
 
-	const colEnchant = 0x2e8b57
+	colEnchant := aeSeaGreen
 
 	// realEquipCard binds every one of the 18 paperdoll slots directly to prof.Equipped[slotIdx].
 	// Clicking an equipped card unequips the item into the 48-slot Bag (CmdUnequipSlot); clicking
@@ -302,11 +302,11 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							col := aeTextSubOnCr
 							if prof.Equipped[slotIdx] != "" {
 								if prof.Enchants[slotIdx] != 0 {
-									col = core.RGB(colEnchant)
+									col = colEnchant
 								} else if g, ok := progression.GemByID(prof.Gems[slotIdx]); ok {
 									col = core.RGB(g.ColorRGB)
 								} else {
-									col = core.RGB(colEnchant)
+									col = colEnchant
 								}
 							}
 							return core.Style{
@@ -1337,7 +1337,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								return core.Style{Color: aeGreen400, FontSize: 8, FontWeight: core.FontWeightSemibold}
 							}
 							if bagItemCount(prof, gd.ItemID) > 0 {
-								return core.Style{Color: core.RGB(colEnchant), FontSize: 8, FontWeight: core.FontWeightSemibold}
+								return core.Style{Color: colEnchant, FontSize: 8, FontWeight: core.FontWeightSemibold}
 							}
 							return core.Style{Color: aeGoldDarkText, FontSize: 8}
 						},
@@ -1374,7 +1374,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					StyleFunc: func() core.Style {
 						col := aeTextSubOnCr
 						if countWorn() >= tb.Pieces {
-							col = core.RGB(colEnchant)
+							col = colEnchant
 						}
 						return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightMedium}
 					},
@@ -1406,7 +1406,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 									w := countWorn()
 									col := aeTextSubOnCr
 									if w >= 4 {
-										col = core.RGB(colEnchant)
+										col = colEnchant
 									} else if w >= 2 {
 										col = aeGoldDarkText
 									}
@@ -1656,7 +1656,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 																}
 																return "未附魔"
 															},
-															Style: core.Style{Color: core.RGB(colEnchant), FontSize: 8.5, FontWeight: core.FontWeightBold},
+															Style: core.Style{Color: colEnchant, FontSize: 8.5, FontWeight: core.FontWeightBold},
 														},
 													},
 												},

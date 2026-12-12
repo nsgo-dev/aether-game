@@ -43,7 +43,7 @@ func (a *clientApp) localDead() bool {
 	return false
 }
 
-// countdownLeft is how many whole seconds of a server countdown of sec seconds, received at at, remain at now.
+// countdownLeft is how many whole seconds of a server countdown of sec seconds, received at at, remain at now; at and now are both read from the server clock (clientApp.serverNow).
 func countdownLeft(sec uint16, at, now time.Time) int {
 	left := float64(sec) - now.Sub(at).Seconds()
 	if left <= 0 {
@@ -95,9 +95,9 @@ func (a *clientApp) deathPrompt() core.Node {
 	}
 	panel := core.Style{
 		Width:        core.Pt(360),
-		Background:   core.RGBA(0x0f172a, 0.92),
+		Background:   aeSlate900.Faded(0.92),
 		BorderWidth:  1.4,
-		BorderColor:  core.RGBA(0xf87171, 0.8),
+		BorderColor:  aeRed400.Faded(0.8),
 		CornerRadius: 12,
 		Padding:      core.Symmetric(14, 18),
 		Gap:          8,
@@ -118,7 +118,7 @@ func (a *clientApp) deathPrompt() core.Node {
 						Children: []core.Node{
 							core.Text{
 								ContentFunc: func() string { return a.tr("death.title") },
-								Style:       core.Style{Color: core.RGB(0xfca5a5), FontSize: 16, FontWeight: core.FontWeightBold},
+								Style:       core.Style{Color: aeRed300, FontSize: 16, FontWeight: core.FontWeightBold},
 							},
 							core.Text{
 								TestID: "death-detail",
@@ -128,12 +128,12 @@ func (a *clientApp) deathPrompt() core.Node {
 									if a.lastSnap.Zone == protocol.ZoneDungeon {
 										return a.tr("death.dungeon")
 									}
-									if left := countdownLeft(ds.AutoReleaseSec, a.combatUI.deathAt, time.Now()); ds.Dead && left > 0 {
+									if left := countdownLeft(ds.AutoReleaseSec, a.combatUI.deathAt, a.serverNow()); ds.Dead && left > 0 {
 										return a.tr("death.auto", left)
 									}
 									return a.tr("death.world")
 								},
-								Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 12},
+								Style: core.Style{Color: aeSlate200, FontSize: 12},
 							},
 							btn("death-release", "death.release", func() { a.sendCombatAction(protocol.CombatActRelease) }),
 						},
@@ -144,7 +144,7 @@ func (a *clientApp) deathPrompt() core.Node {
 				When: func() bool { _ = a.hud.Get(); return a.deadAllyName() != "" },
 				Then: func(*core.Scope) core.Node {
 					st := panel
-					st.BorderColor = core.RGBA(0xfde68a, 0.8)
+					st.BorderColor = aeAmber200.Faded(0.8)
 					return core.View{
 						TestID: "resurrect-prompt",
 						Style:  st,
@@ -153,12 +153,12 @@ func (a *clientApp) deathPrompt() core.Node {
 								ContentFunc: func() string {
 									_ = a.hud.Get()
 									ds := a.combatUI.death.Get()
-									if left := countdownLeft(ds.ResurrectCDSec, a.combatUI.deathAt, time.Now()); left > 0 {
+									if left := countdownLeft(ds.ResurrectCDSec, a.combatUI.deathAt, a.serverNow()); left > 0 {
 										return a.tr("death.res.cd", a.deadAllyName(), left)
 									}
 									return a.tr("death.res.ready", a.deadAllyName())
 								},
-								Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 13, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeAmber200, FontSize: 13, FontWeight: core.FontWeightBold},
 							},
 							btn("death-resurrect", "death.resurrect", func() { a.sendCombatAction(protocol.CombatActResurrect) }),
 						},

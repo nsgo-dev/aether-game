@@ -29,16 +29,16 @@ type uiAddonDef struct {
 	version string
 	desc    string
 	defOn   bool
-	color   uint32
+	color   core.Color
 }
 
 var uiAddonCatalog = []uiAddonDef{
-	{id: AddonExtraBar, name: "ExtraBar · 扩展副动作条", tag: "动作条", version: "v1.4", desc: "在主动作条上方增加 6 格快捷消耗品与工程道具栏，一键使用合剂/料理/磨刀石/推进器", defOn: false, color: 0xd97706},
-	{id: AddonMiniDPS, name: "MiniDPS · 迷你战斗统计", tag: "战斗", version: "v1.2", desc: "在左侧小队框架下方常驻显示精简实时 DPS、HPS、暴击率与仇恨监控条", defOn: false, color: 0xdc2626},
-	{id: AddonSysMonitor, name: "SysMonitor · 性能与坐标条", tag: "信息", version: "v1.1", desc: "显示实时帧率、帧耗时、网络模式与角色三维坐标 (X, Y, Z)", defOn: false, color: 0x0284c7},
-	{id: AddonBossMods, name: "BossMods · 首领机制预警", tag: "副本", version: "v2.0", desc: "强化副本首领读条打断提醒、阶段预警与大世界事件倒计时提示条", defOn: true, color: 0x7c3aed},
-	{id: AddonAutoAssist, name: "AutoAssist · 智能自动拾取", tag: "效率", version: "v1.3", desc: "靠近地面战利品 3.5 米内自动触发一键拾取，减少刷怪操作负担", defOn: true, color: 0x16a34a},
-	{id: AddonCleanUI, name: "CleanUI · 沉浸极简界面", tag: "布局", version: "v1.0", desc: "隐藏右侧任务追踪与网络状态等非核心外框，保留血条、小地图与动作条便于看景", defOn: false, color: 0x0d9488},
+	{id: AddonExtraBar, name: "ExtraBar · 扩展副动作条", tag: "动作条", version: "v1.4", desc: "在主动作条上方增加 6 格快捷消耗品与工程道具栏，一键使用合剂/料理/磨刀石/推进器", defOn: false, color: aeAmber600},
+	{id: AddonMiniDPS, name: "MiniDPS · 迷你战斗统计", tag: "战斗", version: "v1.2", desc: "在左侧小队框架下方常驻显示精简实时 DPS、HPS、暴击率与仇恨监控条", defOn: false, color: aeRed600},
+	{id: AddonSysMonitor, name: "SysMonitor · 性能与坐标条", tag: "信息", version: "v1.1", desc: "显示实时帧率、帧耗时、网络模式与角色三维坐标 (X, Y, Z)", defOn: false, color: aeSky600},
+	{id: AddonBossMods, name: "BossMods · 首领机制预警", tag: "副本", version: "v2.0", desc: "强化副本首领读条打断提醒、阶段预警与大世界事件倒计时提示条", defOn: true, color: aeViolet600},
+	{id: AddonAutoAssist, name: "AutoAssist · 智能自动拾取", tag: "效率", version: "v1.3", desc: "靠近地面战利品 3.5 米内自动触发一键拾取，减少刷怪操作负担", defOn: true, color: aeGreen600},
+	{id: AddonCleanUI, name: "CleanUI · 沉浸极简界面", tag: "布局", version: "v1.0", desc: "隐藏右侧任务追踪与网络状态等非核心外框，保留血条、小地图与动作条便于看景", defOn: false, color: aeTeal600},
 }
 
 type keybindSlotDef struct {
@@ -562,7 +562,7 @@ func (a *clientApp) addonModal() core.Node {
 	addonCards := make([]core.Node, len(uiAddonCatalog))
 	for i := range uiAddonCatalog {
 		ad := uiAddonCatalog[i]
-		col := core.RGB(ad.color)
+		col := ad.color
 		addonCards[i] = core.View{
 			TestID: fmt.Sprintf("addon-card-%s", ad.id),
 			StyleFunc: func() core.Style {
@@ -571,7 +571,7 @@ func (a *clientApp) addonModal() core.Node {
 				bdr := aeCreamBorder
 				bw := core.Points(1)
 				if on {
-					bg = core.RGB(0xfef9e7)
+					bg = aeIvoryCream
 					bdr = col
 					bw = 1.5
 				}
@@ -597,7 +597,7 @@ func (a *clientApp) addonModal() core.Node {
 								core.View{
 									Style: core.Style{Background: col, CornerRadius: 999, Padding: core.Symmetric(1, 6)},
 									Children: []core.Node{
-										core.Text{Content: ad.tag, Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9, FontWeight: core.FontWeightBold}},
+										core.Text{Content: ad.tag, Style: core.Style{Color: aeWhite, FontSize: 9, FontWeight: core.FontWeightBold}},
 									},
 								},
 							},
@@ -608,7 +608,7 @@ func (a *clientApp) addonModal() core.Node {
 							StyleFunc: func() core.Style {
 								bg := aeCreamAlt
 								if a.addonEnabled(ad.id) {
-									bg = core.RGB(0x16a34a)
+									bg = aeGreen600
 								}
 								return core.Style{Background: bg, CornerRadius: 999, Padding: core.Symmetric(4, 12)}
 							},
@@ -623,7 +623,7 @@ func (a *clientApp) addonModal() core.Node {
 									StyleFunc: func() core.Style {
 										c := aeTextSubOnCr
 										if a.addonEnabled(ad.id) {
-											c = core.RGB(0xffffff)
+											c = aeWhite
 										}
 										return core.Style{Color: c, FontSize: 10, FontWeight: core.FontWeightBold}
 									},
@@ -684,7 +684,7 @@ func (a *clientApp) addonModal() core.Node {
 							a.uiAddonVer.Set(a.uiAddonVer.Get() + 1)
 							a.saveUIConfig()
 						},
-						Style: core.Style{Background: core.RGBA(0xffffff, 0.14), CornerRadius: 999, Padding: core.Symmetric(4, 11)},
+						Style: core.Style{Background: aeWhite.Faded(0.14), CornerRadius: 999, Padding: core.Symmetric(4, 11)},
 						Children: []core.Node{
 							core.Text{Content: "恢复默认", Style: core.Style{Color: aeIvory, FontSize: 10, FontWeight: core.FontWeightBold}},
 						},
@@ -730,7 +730,7 @@ func (a *clientApp) addonModal() core.Node {
 				StyleFunc: func() core.Style {
 					col := aeNavy
 					if a.capturingKeyAction.Get() != "" {
-						col = core.RGB(0xdc2626)
+						col = aeRed600
 					}
 					return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
 				},
@@ -802,8 +802,8 @@ func (a *clientApp) addonModal() core.Node {
 						bg := aeNavy
 						bdr := aeGoldBorder
 						if capAct {
-							bg = core.RGB(0xdc2626)
-							bdr = core.RGB(0xfef08a)
+							bg = aeRed600
+							bdr = aeYellow200
 						}
 						return core.Style{
 							MinWidth:       core.Pt(56),

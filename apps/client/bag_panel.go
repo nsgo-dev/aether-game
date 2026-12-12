@@ -950,7 +950,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 		return recipeRows
 	}
 
-	pouchSlot := func(artName string, borderHex uint32) core.Node {
+	pouchSlot := func(artName string, border core.Color) core.Node {
 		return core.Image{
 			Source: artImageSource(artName),
 			Style: core.Style{
@@ -958,19 +958,19 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 				Height:       core.Pt(38),
 				CornerRadius: 2,
 				BorderWidth:  1.2,
-				BorderColor:  core.RGB(borderHex),
+				BorderColor:  border,
 				Overflow:     core.Hidden,
 			},
 		}
 	}
 
-	coinDot := func(hex uint32) core.Node {
+	coinDot := func(fill core.Color) core.Node {
 		return core.View{
 			Style: core.Style{
 				Width:        core.Pt(10),
 				Height:       core.Pt(10),
 				CornerRadius: 5,
-				Background:   core.RGB(hex),
+				Background:   fill,
 				BorderWidth:  0.8,
 				BorderColor:  aeBlack.Faded(0.55),
 			},
@@ -1497,12 +1497,12 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 							return core.View{
 								Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6, Padding: core.Edges{Top: 2}},
 								Children: []core.Node{
-									pouchSlot("bag_pouch_0.jpg", 0xb8a070),
-									pouchSlot("bag_pouch_0.jpg", 0xb8a070),
-									pouchSlot("bag_pouch_1.jpg", 0x3b82f6),
-									pouchSlot("bag_pouch_2.jpg", 0x7c3aed),
-									pouchSlot("bag_pouch_2.jpg", 0x7c3aed),
-									pouchSlot("bag_pouch_3.jpg", 0x64748b),
+									pouchSlot("bag_pouch_0.jpg", aeLeather),
+									pouchSlot("bag_pouch_0.jpg", aeLeather),
+									pouchSlot("bag_pouch_1.jpg", aeBlue500),
+									pouchSlot("bag_pouch_2.jpg", aeViolet600),
+									pouchSlot("bag_pouch_2.jpg", aeViolet600),
+									pouchSlot("bag_pouch_3.jpg", aeSlate500),
 								},
 							}
 						},
@@ -1568,7 +1568,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 												},
 												Style: core.Style{Color: aeGoldDarkText, FontSize: 12, FontWeight: core.FontWeightBold},
 											},
-											coinDot(0xeab308),
+											coinDot(aeYellow500),
 										},
 									},
 								},

@@ -12,8 +12,8 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// colorLiteral matches a hard-coded color in Go source: core.RGB / core.RGBA / core.Color over a numeric literal, or an image/color struct literal.
-var colorLiteral = regexp.MustCompile(`core\.(?:RGBA?|Color)\(\s*(?:0[xX][0-9a-fA-F]+|[0-9]+)|color\.N?RGBA(?:64)?\{`)
+// colorLiteral matches a hard-coded color in Go source: core.RGB / core.RGBA / core.Color over a numeric literal, an image/color struct literal, or a bare 0xRRGGBB literal handed to a helper that builds the color later.
+var colorLiteral = regexp.MustCompile(`core\.(?:RGBA?|Color)\(\s*(?:0[xX][0-9a-fA-F]+|[0-9]+)|color\.N?RGBA(?:64)?\{|\b0[xX][0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?\b`)
 
 // themeModule is the one file allowed to spell out colors; every panel takes its colors from the tokens declared there.
 const themeModule = "aeloria_theme.go"
@@ -22,7 +22,7 @@ const themeModule = "aeloria_theme.go"
 func panelSourceFiles(t *testing.T) []string {
 	t.Helper()
 	var files []string
-	for _, pat := range []string{"*_panel.go", "*_tabs.go", "help_locale.go", "gamepad_focus.go", "glyphs.go"} {
+	for _, pat := range []string{"*_panel.go", "*_tabs.go", "ui_addons.go", "death_prompt.go", "tutorial_hud.go", "core_loop_ui.go", "help_locale.go", "gamepad_focus.go", "glyphs.go"} {
 		m, err := filepath.Glob(pat)
 		if err != nil {
 			t.Fatal(err)
@@ -66,6 +66,8 @@ func TestColorLiteralScannerCatchesEverySpelling(t *testing.T) {
 		"c := core.RGB(16777215)",
 		"img.Set(0, 0, color.RGBA{1, 2, 3, 255})",
 		"img.Set(0, 0, color.NRGBA{1, 2, 3, 255})",
+		`pouchSlot("bag_pouch_0.jpg", 0xb8a070),`,
+		"{id: AddonCleanUI, color: 0x0d9488},",
 	} {
 		if !colorLiteral.MatchString(bad) {
 			t.Errorf("scanner misses %q", bad)
