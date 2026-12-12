@@ -96,6 +96,8 @@ func TestSoakChurnReturnsToBaseline(t *testing.T) {
 			case <-residentStop:
 				return
 			case <-tick.C:
+				// The per-connection input limit refills from the server clock; moving it with the resident's real-time pace keeps the long-lived resident under the limit instead of starving it once its burst is spent.
+				clock.Advance(soakStepRate)
 				_ = resident.Step(protocol.Input{})
 			}
 		}
@@ -129,6 +131,9 @@ func TestSoakChurnReturnsToBaseline(t *testing.T) {
 	}
 	if stats.instanceRuns.Load() == 0 || stats.returns.Load() == 0 || stats.droppedInInstance.Load() == 0 || stats.hubOnly.Load() == 0 {
 		t.Fatal("the soak did not exercise every join/leave/room-change path")
+	}
+	if alerts := srv.Ops.CheatAlerts(); len(alerts) != 0 {
+		t.Fatalf("legitimate soak play raised %d anti-cheat alerts; first: %+v", len(alerts), alerts[0])
 	}
 	if srv.RoomPanics() != 0 {
 		t.Fatalf("%d room panics during the soak", srv.RoomPanics())
