@@ -397,6 +397,7 @@ func (a *clientApp) playerBuffBar() core.Node {
 							},
 							Children: []core.Node{
 								core.Text{
+									TestID: fmt.Sprintf("hud-buff-timer-%d", idx),
 									ContentFunc: func() string {
 										bf, ok := getBuff()
 										if !ok {
@@ -507,6 +508,7 @@ func (a *clientApp) bossDebuffBar() core.Node {
 							},
 						},
 						core.Text{
+							TestID: fmt.Sprintf("boss-buff-text-%d", idx),
 							ContentFunc: func() string {
 								bf, ok := getBuff()
 								if !ok {

@@ -2,10 +2,12 @@ package main
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/game/pkg/online/netplay"
 	"github.com/nsgo-dev/nsgo/core"
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
@@ -119,5 +121,178 @@ func TestHUDCoreRendersFromFixtureSnapshot(t *testing.T) {
 	snap.Ext = nil
 	if vm3 := state.buildHUDModel(snap); vm3.totName != "" {
 		t.Fatalf("no add-target field must leave the target-of-target empty, got %q", vm3.totName)
+	}
+
+	assertCombatHUDFromFixture(t, app, state, self)
+}
+
+// hudText returns the text of the element with test id id, failing the test when it did not render.
+func hudText(t *testing.T, app *nsgotest.App, id string) string {
+	t.Helper()
+	v := app.Find("id:" + id)
+	if v == nil {
+		t.Fatalf("HUD element %q did not render from the fixture snapshot", id)
+	}
+	return v.Text
+}
+
+// assertCombatHUDFromFixture drives the combat HUD from fixture snapshots through buildHUDModel: party frames, the player's cast bar, buffs and debuffs with timers, the action bar's cooldown sweep and resources, and (inside a dungeon) the boss frame with an interruptible cast and its debuff timers.
+func assertCombatHUDFromFixture(t *testing.T, app *nsgotest.App, state *clientApp, self netplay.PeerID) {
+	t.Helper()
+	cls := state.bundle.ClassByIndex(0)
+	manaSlot := -1
+	for i := range 4 {
+		if cls.Skills[i].ManaCost > 0 {
+			manaSlot = i
+			break
+		}
+	}
+	const cdSlot = 1 // action slot 2
+	hero := func(cdLeft float32) protocol.PlayerSnapshot {
+		p := protocol.PlayerSnapshot{
+			PeerID: self, Name: "FixtureHero", HP: 800, MaxHP: 1000, Mana: 0, MaxMana: 400, MaxStamina: 100, Stamina: 100, Energy: 64,
+			CastingSlot: 3, CastProgress: 0.4,
+			Buffs: []protocol.BuffView{
+				{Kind: protocol.BuffArcaneSurge, Stacks: 1, RemainingSec: 75},
+				{Kind: protocol.BuffAbyssalCurse, Stacks: 2, Flags: protocol.BuffFlagDebuff, RemainingSec: 7},
+			},
+		}
+		p.Cooldowns[cdSlot] = cdLeft
+		return p
+	}
+	party := []protocol.PlayerSnapshot{
+		{PeerID: self + 1, Name: "Wingmate", Class: 1, X: 3, Z: 2, HP: 450, MaxHP: 900, MaxStamina: 100, Stamina: 100},
+		{PeerID: self + 2, Name: "Emberwright", Class: 2, X: -2, Z: 1, HP: 700, MaxHP: 700, MaxStamina: 100, Stamina: 100},
+	}
+	show := func(snap protocol.Snapshot) *hudViewModel {
+		vm := state.buildHUDModel(snap)
+		state.hud.Set(&vm)
+		app.Settle()
+		return &vm
+	}
+
+	// Overworld: party frames, cast bar, buffs/debuffs with timers, action bar.
+	baseCD := state.slotBaseCooldown(cdSlot)
+	start := max(baseCD, 6)
+	vm := show(protocol.Snapshot{Zone: protocol.ZoneHub, Players: append([]protocol.PlayerSnapshot{hero(start)}, party...)})
+	for i, name := range []string{"FixtureHero", "Wingmate", "Emberwright"} {
+		row := app.Find(fmt.Sprintf("id:party-member-%d", i))
+		if row == nil {
+			t.Fatalf("party frame %d did not render", i)
+		}
+		if !strings.Contains(strings.Join(viewTexts(row), " "), name) {
+			t.Errorf("party frame %d texts %v do not name %s", i, viewTexts(row), name)
+		}
+	}
+	if got := hudText(t, app, "hud-cast-text"); !strings.Contains(got, "40%") || !strings.Contains(got, vm.skillLabels[2]) {
+		t.Errorf("cast bar text %q must name slot 3 at 40%%", got)
+	}
+	if bar, fill := app.Find("id:hud-cast-bar"), app.Find("id:hud-cast-fill"); bar == nil || fill == nil || fill.Frame.Size.Width < 100 || fill.Frame.Size.Width > 108 {
+		t.Errorf("cast bar fill must cover 40%% of the 260pt bar")
+	}
+	if got := hudText(t, app, "hud-buff-timer-0"); got != "2m" {
+		t.Errorf("buff timer = %q, want 2m for 75 s", got)
+	}
+	if got := hudText(t, app, "hud-buff-timer-1"); got != "7s" {
+		t.Errorf("debuff timer = %q, want 7s", got)
+	}
+	if got := hudText(t, app, "skill-energy"); got != "64%" {
+		t.Errorf("burst energy = %q, want 64%%", got)
+	}
+	if manaSlot >= 0 && app.Find(fmt.Sprintf("id:skill-nomana-%d", manaSlot+1)) == nil {
+		t.Errorf("slot %d costs mana and must show the out-of-mana state at 0 mana", manaSlot+1)
+	}
+	slot := app.Find(fmt.Sprintf("id:skill-btn-%d", cdSlot+1))
+	sweep := app.Find(fmt.Sprintf("id:skill-cd-sweep-%d", cdSlot+1))
+	if slot == nil || sweep == nil {
+		t.Fatalf("slot %d on cooldown must draw a cooldown sweep", cdSlot+1)
+	}
+	full := sweep.Frame.Size.Height
+	if full < slot.Frame.Size.Height*0.9 {
+		t.Errorf("a cooldown that just started must sweep the whole slot: sweep %v of slot %v", full, slot.Frame.Size.Height)
+	}
+	if got := hudText(t, app, fmt.Sprintf("skill-%d", cdSlot+1)); got == "" {
+		t.Error("the cooldown timer must show the remaining seconds")
+	}
+	show(protocol.Snapshot{Zone: protocol.ZoneHub, Players: append([]protocol.PlayerSnapshot{hero(start / 2)}, party...)})
+	if half := app.Find(fmt.Sprintf("id:skill-cd-sweep-%d", cdSlot+1)).Frame.Size.Height; half < full*0.4 || half > full*0.6 {
+		t.Errorf("half the cooldown left must sweep half the slot: %v of %v", half, full)
+	}
+	show(protocol.Snapshot{Zone: protocol.ZoneHub, Players: append([]protocol.PlayerSnapshot{hero(0)}, party...)})
+	if app.Exists(fmt.Sprintf("id:skill-cd-sweep-%d", cdSlot+1)) {
+		t.Error("a finished cooldown must clear the sweep")
+	}
+
+	// Dungeon: boss frame with HP, an interruptible cast and boss debuff timers, plus the instance party frames.
+	boss := protocol.BossSnapshot{
+		HP: 6000, MaxHP: 10000, Phase: 2, CastName: "Tidal Lance", CastProgress: 0.5, Flags: protocol.BossFlagInterruptible,
+		Buffs: []protocol.BuffView{{Kind: protocol.BuffBossExposed, Stacks: 1, Flags: protocol.BuffFlagDebuff, RemainingSec: 4}},
+	}
+	dungeon := protocol.Snapshot{Zone: protocol.ZoneDungeon, Boss: boss, Players: append([]protocol.PlayerSnapshot{hero(0)}, party...)}
+	show(dungeon)
+	for _, id := range []string{"boss-frame", "boss-hp-bar", "boss-cast-bar", "boss-cast-fill", "hud-boss-debuffs", "raid-10man-frames"} {
+		if app.Find("id:"+id) == nil {
+			t.Errorf("boss HUD element %q did not render from the fixture snapshot", id)
+		}
+	}
+	if got := hudText(t, app, "boss-cast-text"); !strings.Contains(got, "50%") || !strings.Contains(got, "可打断") {
+		t.Errorf("interruptible boss cast text = %q", got)
+	}
+	if track, fill := app.Find("id:boss-cast-track"), app.Find("id:boss-cast-fill"); track != nil && fill != nil {
+		if r := fill.Frame.Size.Width / track.Frame.Size.Width; r < 0.45 || r > 0.55 {
+			t.Errorf("boss cast fill covers %.2f of the bar, want 0.5", r)
+		}
+	}
+	if got := hudText(t, app, "boss-buff-text-0"); !strings.HasSuffix(got, "4s") {
+		t.Errorf("boss debuff timer = %q, want it to end in 4s", got)
+	}
+	dungeon.Boss.Flags = 0
+	show(dungeon)
+	if got := hudText(t, app, "boss-cast-text"); strings.Contains(got, "可打断") {
+		t.Errorf("a cast that cannot be interrupted must not be marked interruptible: %q", got)
+	}
+	if bossCastColor(true) == bossCastColor(false) {
+		t.Error("interruptible and uninterruptible casts must use different bar colors")
+	}
+}
+
+// viewTexts collects the text of v and its descendants.
+func viewTexts(v *nsgotest.View) []string {
+	var out []string
+	if v.Text != "" {
+		out = append(out, v.Text)
+	}
+	for _, c := range v.Children {
+		out = append(out, viewTexts(c)...)
+	}
+	return out
+}
+
+func TestCooldownSweepTrackerDrainsFromFull(t *testing.T) {
+	var tk cooldownSweepTracker
+	if f := tk.fraction(0, 0, 8); f != 0 {
+		t.Fatalf("no cooldown = %v", f)
+	}
+	// First sight of a cooldown shorter than the table's base (cooldown reduction) uses the base.
+	if f := tk.fraction(0, 6, 8); f != 0.75 {
+		t.Fatalf("first sight = %v, want 0.75", f)
+	}
+	if f := tk.fraction(0, 3, 8); f != 0.375 {
+		t.Fatalf("draining = %v, want 0.375", f)
+	}
+	// A restart is seen as the remaining time jumping up and becomes the new full length.
+	if f := tk.fraction(0, 5, 8); f != 1 {
+		t.Fatalf("restart = %v, want 1", f)
+	}
+	if f := tk.fraction(0, 2.5, 8); f != 0.5 {
+		t.Fatalf("after restart = %v, want 0.5", f)
+	}
+	// Longer than the base (a debuff extended it): never more than full.
+	var tr2 cooldownSweepTracker
+	if f := tr2.fraction(1, 12, 8); f != 1 {
+		t.Fatalf("extended = %v, want 1", f)
+	}
+	if f := tk.fraction(protocol.AbilitySlots, 3, 8); f != 0 {
+		t.Fatalf("out-of-range slot = %v", f)
 	}
 }

@@ -61,6 +61,62 @@ func fillPercent(cur, maxVal int32) float32 {
 	return p
 }
 
+// bossCastColor fills the boss cast bar: bright yellow while the cast can be interrupted, orange while it cannot.
+func bossCastColor(interruptible bool) core.Color {
+	if interruptible {
+		return core.RGB(0xfacc15)
+	}
+	return core.RGB(0xf97316)
+}
+
+// cooldownSweepTracker turns the snapshot's remaining cooldown per action slot into the sweep fraction the action bar draws. The full length of a running cooldown is the remaining time seen when it started (talents, ranks and haste change it, and the server reports the result), so the sweep starts full and drains to empty; before a start is seen it falls back to the ability table's base cooldown.
+type cooldownSweepTracker struct {
+	total [protocol.AbilitySlots]float32
+	last  [protocol.AbilitySlots]float32
+}
+
+// fraction returns how much of slot's cooldown is still to run, 0..1, given the snapshot's remaining seconds and the ability's base cooldown.
+func (t *cooldownSweepTracker) fraction(slot int, remaining, base float32) float32 {
+	if slot < 0 || slot >= protocol.AbilitySlots || remaining <= 0 {
+		if slot >= 0 && slot < protocol.AbilitySlots {
+			t.total[slot], t.last[slot] = 0, 0
+		}
+		return 0
+	}
+	if t.total[slot] == 0 {
+		// First sight of this cooldown: the base length when it is longer, else what is left now.
+		t.total[slot] = max(base, remaining)
+	} else if remaining > t.last[slot]+0.05 {
+		// The cooldown restarted (or was extended) since the last snapshot.
+		t.total[slot] = remaining
+	}
+	t.last[slot] = remaining
+	return min(1, remaining/t.total[slot])
+}
+
+// slotBaseCooldown is the active class's base cooldown of action slot idx in seconds (0 when it has none).
+func (a *clientApp) slotBaseCooldown(idx int) float32 {
+	if idx < 0 || idx >= protocol.AbilitySlots {
+		return 0
+	}
+	sk := a.bundle.ClassByIndex(a.activeClassIdx()).Skills[idx]
+	for _, ab := range a.bundle.Abilities.Abilities {
+		if ab.ID == sk.ID {
+			return float32(ab.Cooldown.Seconds())
+		}
+	}
+	return 0
+}
+
+// slotLacksMana reports whether the player's mana in the snapshot is below the mana cost of action slot idx.
+func (a *clientApp) slotLacksMana(idx int, vm *hudViewModel) bool {
+	if vm == nil || !vm.connected || idx < 0 || idx >= protocol.AbilitySlots || vm.selfMaxMP <= 0 {
+		return false
+	}
+	cost := a.bundle.ClassByIndex(a.activeClassIdx()).Skills[idx].ManaCost
+	return cost > 0 && float64(vm.selfMana) < cost
+}
+
 // targetOfTargetFrame shows, inside the target frame, which player the target is attacking and that player's health; it turns red when the target is attacking the local player.
 func (a *clientApp) targetOfTargetFrame() core.Node {
 	return core.Show{
@@ -239,6 +295,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 	}
 
 	const actionBtnSize = core.Points(46)
+	cdSweep := &cooldownSweepTracker{}
 
 	skillSlot := func(idx int) core.Node {
 		isOrbE := idx == 4
@@ -307,6 +364,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								},
 								Else: func(*core.Scope) core.Node {
 									return core.Text{
+										TestID: "skill-energy",
 										ContentFunc: func() string {
 											vm := a.hud.Get()
 											if vm.selfEnergy >= 99.5 {
@@ -335,11 +393,25 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											Right:          core.Pt(0),
 											Bottom:         core.Pt(0),
 											Left:           core.Pt(0),
-											Background:     core.RGBA(0x04030a, 0.72),
+											Background:     core.RGBA(0x04030a, 0.18),
 											JustifyContent: core.JustifyCenter,
 											AlignItems:     core.AlignCenter,
 										},
 										Children: []core.Node{
+											core.View{
+												TestID: fmt.Sprintf("skill-cd-sweep-%d", idx+1),
+												StyleFunc: func() core.Style {
+													frac := cdSweep.fraction(idx, a.hud.Get().cooldowns[idx], a.slotBaseCooldown(idx))
+													return core.Style{
+														Position:   core.Absolute,
+														Left:       core.Pt(0),
+														Right:      core.Pt(0),
+														Bottom:     core.Pt(0),
+														Height:     core.Pct(frac * 100),
+														Background: core.RGBA(0x04030a, 0.62),
+													}
+												},
+											},
 											core.Text{
 												TestID: fmt.Sprintf("skill-%d", idx+1),
 												ContentFunc: func() string {
@@ -453,7 +525,25 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 						}
 					},
 				},
-				// Cooldown / GCD dark veil + bold center timer
+				// Not enough mana for the skill: a blue wash over the icon, driven by the snapshot's mana.
+				core.Show{
+					When: func() bool { return a.slotLacksMana(idx, a.hud.Get()) },
+					Then: func(*core.Scope) core.Node {
+						return core.View{
+							TestID:        fmt.Sprintf("skill-nomana-%d", idx+1),
+							PointerEvents: core.PointerEventsNone,
+							Style: core.Style{
+								Position:   core.Absolute,
+								Top:        core.Pt(0),
+								Right:      core.Pt(0),
+								Bottom:     core.Pt(0),
+								Left:       core.Pt(0),
+								Background: core.RGBA(0x1d4ed8, 0.45),
+							},
+						}
+					},
+				},
+				// Cooldown / GCD veil: a light veil for the global cooldown, and a dark sweep whose height is the part of the skill's cooldown still to run, with a bold center timer.
 				core.Show{
 					When: func() bool {
 						vm := a.hud.Get()
@@ -464,7 +554,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 							PointerEvents: core.PointerEventsNone,
 							StyleFunc: func() core.Style {
 								vm := a.hud.Get()
-								alpha := float32(0.72)
+								alpha := float32(0.18)
 								if vm.cooldowns[idx] <= 0.05 {
 									alpha = 0.42
 								}
@@ -480,6 +570,25 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								}
 							},
 							Children: []core.Node{
+								core.Show{
+									When: func() bool { return a.hud.Get().cooldowns[idx] > 0.05 },
+									Then: func(*core.Scope) core.Node {
+										return core.View{
+											TestID: fmt.Sprintf("skill-cd-sweep-%d", idx+1),
+											StyleFunc: func() core.Style {
+												frac := cdSweep.fraction(idx, a.hud.Get().cooldowns[idx], a.slotBaseCooldown(idx))
+												return core.Style{
+													Position:   core.Absolute,
+													Left:       core.Pt(0),
+													Right:      core.Pt(0),
+													Bottom:     core.Pt(0),
+													Height:     core.Pct(frac * 100),
+													Background: core.RGBA(0x04030a, 0.62),
+												}
+											},
+										}
+									},
+								},
 								core.Text{
 									TestID: fmt.Sprintf("skill-%d", idx+1),
 									ContentFunc: func() string {
@@ -1697,9 +1806,11 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												When: func() bool { return a.hud.Get().bossCast != "" },
 												Then: func(*core.Scope) core.Node {
 													return core.View{
-														Style: core.Style{Gap: 3},
+														TestID: "boss-cast-bar",
+														Style:  core.Style{Gap: 3},
 														Children: []core.Node{
 															core.Text{
+																TestID: "boss-cast-text",
 																ContentFunc: func() string {
 																	vm := a.hud.Get()
 																	tag := ""
@@ -1722,6 +1833,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																Style: textStyle(11, core.RGB(0xfde047)),
 															},
 															core.View{
+																TestID: "boss-cast-track",
 																Style: core.Style{
 																	Height:       core.Pt(6),
 																	Background:   core.RGBA(0x1e293b, 0.95),
@@ -1730,12 +1842,10 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 																},
 																Children: []core.Node{
 																	core.View{
+																		TestID: "boss-cast-fill",
 																		StyleFunc: func() core.Style {
 																			vm := a.hud.Get()
-																			col := core.RGB(0xf97316)
-																			if vm.bossInterruptible {
-																				col = core.RGB(0xfacc15)
-																			}
+																			col := bossCastColor(vm.bossInterruptible)
 																			return core.Style{
 																				Width:      core.Pct(vm.bossProg * 100),
 																				Height:     core.Pt(6),
@@ -2664,6 +2774,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 								When: func() bool { return a.hud.Get().castSlot > 0 },
 								Then: func(*core.Scope) core.Node {
 									return core.View{
+										TestID:        "hud-cast-bar",
 										PointerEvents: core.PointerEventsNone,
 										Style: core.Style{
 											Width:          core.Pt(260),
@@ -2678,6 +2789,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 										},
 										Children: []core.Node{
 											core.View{
+												TestID: "hud-cast-fill",
 												StyleFunc: func() core.Style {
 													prog := a.hud.Get().castProg
 													if prog < 0 {
@@ -2697,6 +2809,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												},
 											},
 											core.Text{
+												TestID: "hud-cast-text",
 												ContentFunc: func() string {
 													vm := a.hud.Get()
 													if vm.castSlot > 0 && int(vm.castSlot) <= len(vm.skillLabels) {
