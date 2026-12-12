@@ -126,7 +126,7 @@ def water_town():
             post(sign * 1.22, 3.1, 2.648 + k * 0.087, 0.018, 0.354 - 0.011 * (k - 3) ** 2, "ffb43b", 12)
     for j in range(3):
         box(0, 0.15 - j * 0.065, 2.93 + j * 0.205, 2.14 + j * 0.17, 0.12, 0.28, STONE)
-    export("canal_house", vertex_ao=0.78)
+    export("canal_house", vertex_ao=0.78, ao_distance=0.47, ao_triangles=4250)
 
     box(0, 0.12, 0, 6, 0.38, 5.1, STONE)
     for x in (-2.39, 0, 2.39):
@@ -141,7 +141,7 @@ def water_town():
     roof(0, 3.86, 0, 3.6, 3.28, 1.57, SEA, TILE)
     roof(0, 5.02, 0, 2.56, 2.28, 1.61, SEA, GOLD)
     jewel((0, 6.55, 0), (0, 7.59, 0), 0.27, GOLD)
-    export("tea_pavilion", vertex_ao=0.78)
+    export("tea_pavilion", vertex_ao=0.78, ao_distance=0.55, ao_triangles=3200)
 
     # A punt with a woven barrel canopy and a timber sculling oar.
     loft(
@@ -191,7 +191,7 @@ def shrine():
             for j in range(3):
                 u = x + 0.13 * (j % 2)
                 shaft((u, y - j * 0.19, 0.21), (x + 0.13 * (1 - j % 2), y - (j + 1) * 0.19, 0.21), 0.097, 0.082, SNOW, 4, 0.34)
-    export("vermilion_gate", vertex_ao=0.78)
+    export("vermilion_gate", vertex_ao=0.78, ao_distance=0.56, ao_triangles=1820)
 
     for i in range(4):
         y, w = i * 2.66, 3.1 - i * 0.38
@@ -210,7 +210,7 @@ def shrine():
     for i in range(7):
         band(12.03 + i * 0.36, 0.16, 0.58 - 0.053 * i, 0.44 - 0.053 * i, GOLD)
     jewel((0, 14.97, 0), (0, 16, 0), 0.3, GOLD)
-    export("hill_pagoda", vertex_ao=0.78)
+    export("hill_pagoda", vertex_ao=0.78, ao_distance=0.73, ao_triangles=3450)
 
     for i in range(9):
         a = i * 2.4
@@ -303,7 +303,7 @@ def fjord():
             for k in range(7):
                 y = 0.45 + 0.37 * k
                 box(side * 0.417, y, d + 0.258, 0.087, 0.098, 0.057, GOLD)
-        export("timber_hall" if large else "red_cabin", vertex_ao=0.78)
+        export("timber_hall" if large else "red_cabin", vertex_ao=0.78, ao_distance=0.57, ao_triangles=3550 if large else 3250)
 
     shaft((0, -0.6, 0), (0, 8.81, 0), 0.34, 0.052, BARK, 10)
     for i in range(63):
@@ -346,11 +346,25 @@ def desert():
             box(x - 2.79 + 0.46 * j, 8.72, 1.99, 0.24, 0.47, 0.18, SEA if j % 2 else LAPIS)
     box(0, 5.76, 0, 5.67, 1.28, 3.18, SHADE)
     box(0, 6.4, 0, 6, 0.25, 3.51, LAPIS)
-    shaft((0, 6.06, 1.62), (0, 6.06, 1.9), 0.89, 0.89, GOLD, 20)
+    # A stepped sun disk with two fans of chased feathers above the opening.
+    profile((0, 6.06, 1.54), (0, 6.06, 2.01), [(0, 0.82), (0.53, 0.94), (0.9, 0.91), (1, 0.86)], GOLD, 24)
+    shaft((0, 6.06, 1.98), (0, 6.06, 2.05), 0.73, 0.69, LAPIS, 24)
+    profile((0, 6.06, 2.03), (0, 6.06, 2.28), [(0, 0.55), (0.64, 0.48), (1, 0.23)], "ff7a29", 20)
+    for i in range(12):
+        a = i * tau / 12
+        shaft((0.53 * cos(a), 6.06 + 0.53 * sin(a), 2.066), (0.83 * cos(a), 6.06 + 0.83 * sin(a), 2.055), 0.065, 0.018, GOLD, 5)
     for s in SIDES:
         for i in range(5):
             box(s * (1.04 + 0.36 * i), 5.98, 1.7, 0.3, 1.06 - 0.14 * i, 0.16, SEA if i % 2 else LAPIS)
-    export("sun_gate", vertex_ao=0.78)
+            blade(
+                (s * (0.73 + 0.29 * i), 6.29, 1.83),
+                (s * (1.38 + 0.37 * i), 5.37 + 0.127 * i, 1.88),
+                0.165,
+                JADE if i % 2 else GOLD,
+                curve=s * 0.079,
+            )
+        sweep(GOLD, [(s * 0.72, 6.36, 1.85), (s * 1.51, 6.35, 1.86), (s * 2.88, 6.46, 1.84)], radius=0.08, segments=6)
+    export("sun_gate", vertex_ao=0.78, ao_distance=0.64, ao_triangles=3480)
 
     profile((0, -0.27, 0), (0, 6.22, 0), [(0, 0.89), (0.09, 0.89), (0.12, 0.59), (0.76, 0.51), (0.91, 1), (1, 1.04)], HONEY, 12)
     for y, r, c in [(0.31, 0.9, SHADE), (1, 0.62, LAPIS), (1.26, 0.61, JADE), (4.38, 0.56, CLAY), (5.54, 1, LAPIS), (5.88, 1.05, GOLD)]:
@@ -439,7 +453,7 @@ def coast():
                 ],
                 WHITE if j % 2 else MARBLE,
             )
-        export("azure_dome" if dome else "white_villa", vertex_ao=0.78)
+        export("azure_dome" if dome else "white_villa", vertex_ao=0.78, ao_distance=0.51, ao_triangles=3750 if dome else 3200)
 
     band(-0.82, 6.78, 2.33, 1.78, WHITE, 16)
     band(5.8, 2.57, 2.16, 0.1, CLAY, 16)
@@ -450,7 +464,7 @@ def coast():
         shaft((0, 5.75, 2.51), (x, 5.75 + y, 2.51), 0.088, 0.047, BRONZE, 6)
         blade((0.28 * x, 5.75 + 0.28 * y, 2.47), (x, 5.75 + y, 2.47), 0.49, SNOW, (0, 0, 1), 0.45, 0.12)
     shaft((0, 5.75, 2.01), (0, 5.75, 2.83), 0.34, 0.19, OAK)
-    export("sail_mill", vertex_ao=0.78)
+    export("sail_mill", vertex_ao=0.78, ao_distance=0.62, ao_triangles=985)
 
     post(0, 0, -0.6, 3, 0.16, BARK)
     shaft((0, 1, 0), (0, 7.6, 0), 0.22, 0.04, BARK, 7)
@@ -681,8 +695,18 @@ def street_life():
 
     for sign in SIDES:
         for z in SIDES:
-            post(sign * 1.81, z, -0.59, 3.66, 0.096, WHITE)
-            post(sign * 1.81, z, 2.78, 0.129, 0.17, COBALT)
+            x = sign * 1.81
+            tiers(x, z, [(-0.59, 0.215, 0.215), (0.18, 0.215, 0.215), (0.29, 0.165, 0.165)], MARBLE)
+            profile((x, 0.24, z), (x, 2.98, z), [(0, 0.177), (0.06, 0.138), (0.89, 0.104), (0.97, 0.189), (1, 0.195)], WHITE, 12)
+            for y, r in [(0.31, 0.18), (2.67, 0.139), (2.89, 0.195)]:
+                post(x, z, y, 0.069, r, COBALT, 12)
+            for v in [(sign, 0), (0, z)]:
+                sweep(
+                    COBALT,
+                    [(x - v[0] * d, y, z - v[1] * d) for d, y in [(0.06, 2.34), (0.15, 2.59), (0.38, 2.82), (0.73, 3.01)]],
+                    radius=0.061,
+                    segments=6,
+                )
         box(0, 3.05, sign, 4.27, 0.164, 0.18, COBALT)
         box(sign * 1.81, 3.08, 0, 0.21, 0.19, 2.39, WHITE)
     for i in range(13):
@@ -702,7 +726,10 @@ def street_life():
             box(1.28 * sign, 0.56, -0.68 + j * 0.31, 0.713, 0.097, 0.29, OAK)
         for x in SIDES:
             box(sign * 1.28, 0.27, x * 0.58, 0.61, 0.59, 0.128, WHITE)
-    export("pergola", vertex_ao=0.78)
+        for j in range(7):
+            box(1.59 * sign, 0.83, -0.71 + j * 0.238, 0.074, 0.63, 0.18, OAK)
+        box(1.59 * sign, 1.17, 0, 0.133, 0.095, 1.72, COBALT)
+    export("pergola", vertex_ao=0.78, ao_distance=0.38, ao_triangles=3200)
 
     # Bowed garland of paper lanterns suspended along a full six-metre span.
     for side in SIDES:
@@ -722,10 +749,16 @@ def street_life():
             "ff6232" if j % 2 else LIGHT,
             10,
         )
-        for dy, r in [(-0.83, 0.133), (-0.51, 0.244), (-0.25, 0.154)]:
-            post(x, 0, y + dy, 0.037, r, GOLD, 10)
-        post(x, 0, y - 1.05, 0.23, 0.033, RED)
-    export("lantern_rope")
+        for dy, r in [(-0.84, 0.146), (-0.26, 0.152)]:
+            post(x, 0, y + dy, 0.047, r, BRONZE, 10)
+        for k, r in enumerate((0.2, 0.231, 0.245, 0.229, 0.197)):
+            post(x, 0, y - 0.727 + 0.101 * k, 0.013, r, GOLD if j % 2 else "cc6130", 10)
+        for side in SIDES:
+            jewel((x, y - 0.615, 0.245 * side), (x, y - 0.416, 0.245 * side), 0.071, LIGHT if j % 2 else RED, 4, 0.36)
+        jewel((x, y - 0.94, 0), (x, y - 0.82, 0), 0.047, GOLD, 6)
+        for k in (-1, 0, 1):
+            shaft((x + 0.016 * k, y - 0.902, 0), (x + 0.051 * k + 0.021, y - 1.106 + 0.021 * abs(k), 0), 0.011, 0.023, RED, 5)
+    export("lantern_rope", vertex_ao=0.61, ao_distance=0.09, ao_triangles=4620)
 
 
 def paving():
