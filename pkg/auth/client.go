@@ -196,6 +196,25 @@ func (c *Client) RestoreCharacter(ctx context.Context, session, name string) (Ch
 	return out, err
 }
 
+// MOTDResponse is the dedicated server's GET /auth/motd answer: the message of the day and the running version's notes in the requested locale, for the login screen. The operator edits them live through POST /admin/motd.
+type MOTDResponse struct {
+	Locale    string    `json:"locale"`
+	Text      string    `json:"text"`
+	Notes     string    `json:"notes"`
+	Version   string    `json:"version,omitempty"`
+	UpdatedAt time.Time `json:"updatedAt,omitzero"`
+	// ProtocolVersion and MinClientVersion let the login screen tell an outdated client to update before it tries to join.
+	ProtocolVersion  uint16 `json:"protocolVersion"`
+	MinClientVersion uint16 `json:"minClientVersion"`
+}
+
+// MOTD fetches the message of the day and version notes in locale (protocol.LocaleZH or protocol.LocaleEN); no account is needed.
+func (c *Client) MOTD(ctx context.Context, locale string) (MOTDResponse, error) {
+	var out MOTDResponse
+	err := c.do(ctx, http.MethodGet, "/auth/motd?locale="+url.QueryEscape(locale), "", nil, &out)
+	return out, err
+}
+
 // ChangePassword changes the account's password. Every session and join token issued before the change stops working; the response carries a new session and roster.
 func (c *Client) ChangePassword(ctx context.Context, session, oldPassword, newPassword string) (LoginResponse, error) {
 	var out LoginResponse

@@ -3,10 +3,117 @@
 package main
 
 import (
+	"encoding/json"
+	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/nsgo-dev/aether-game/pkg/auth"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
 )
+
+// motdMux serves GET /auth/motd from hub next to the account API, the way cmd/server's account listener does, and counts the requests per locale.
+func motdMux(hub *sim.LiveOpsHub, hits map[string]*atomic.Int32) func(http.Handler) http.Handler {
+	return func(account http.Handler) http.Handler {
+		mux := http.NewServeMux()
+		mux.Handle("/", account)
+		mux.HandleFunc("/auth/motd", func(w http.ResponseWriter, r *http.Request) {
+			locale := protocol.NormalizeLocale(r.URL.Query().Get("locale"))
+			if c := hits[locale]; c != nil {
+				c.Add(1)
+			}
+			m := hub.MOTD()
+			text, notes := m.Localized(locale)
+			w.Header().Set("Content-Type", "application/json")
+			_ = json.NewEncoder(w).Encode(auth.MOTDResponse{Locale: locale, Text: text, Notes: notes, Version: m.Version, UpdatedAt: m.UpdatedAt, ProtocolVersion: protocol.ProtocolVersion})
+		})
+		return mux
+	}
+}
+
+// The login screen shows the server's message of the day and version notes in the current language, fetched again on every visit, so an operator's live edit (POST /admin/motd sets the hub's MOTD) appears the next time a player opens it.
+func TestLoginScreenShowsServerMOTDAndFollowsUpdates(t *testing.T) {
+	restoreGlobals(t)
+	hub := sim.NewLiveOpsHub()
+	if _, err := hub.SetMOTD(sim.MOTD{
+		Text:    map[string]string{protocol.LocaleZH: "今晚 22:00 维护一小时", protocol.LocaleEN: "Maintenance tonight at 22:00 for one hour"},
+		Notes:   map[string]string{protocol.LocaleZH: "新增寒霜圣殿困难难度", protocol.LocaleEN: "Frostspire Sanctum gains a Heroic mode"},
+		Version: "0.2.1",
+	}, "test"); err != nil {
+		t.Fatalf("SetMOTD: %v", err)
+	}
+	hits := map[string]*atomic.Int32{protocol.LocaleZH: {}, protocol.LocaleEN: {}}
+	wsURL, authURL, _ := startAccountServerWith(t, motdMux(hub, hits))
+	state, app := startRemoteClient(t, wsURL, authURL)
+	step := func() { app.Advance(time.Second / 30) }
+	newsText := func() string {
+		if v := app.Find("id:login-news-text"); v != nil {
+			return v.Text
+		}
+		return ""
+	}
+
+	app.Press("id:launcher-start-btn")
+	waitApp(t, app, "the Chinese message of the day", func() bool { return newsText() == "今晚 22:00 维护一小时" })
+	if got := app.Find("id:login-news-notes").Text; got != "版本说明 0.2.1：新增寒霜圣殿困难难度" {
+		t.Fatalf("Chinese release notes = %q", got)
+	}
+	if hits[protocol.LocaleZH].Load() != 1 {
+		t.Fatalf("opening the login screen must fetch the zh-CN message once, got %d", hits[protocol.LocaleZH].Load())
+	}
+
+	// An operator edits the message live; the open screen keeps what it fetched, and the next visit shows the new text.
+	if _, err := hub.SetMOTD(sim.MOTD{
+		Text:  map[string]string{protocol.LocaleZH: "维护已延后到 23:00", protocol.LocaleEN: "Maintenance moved to 23:00"},
+		Notes: map[string]string{},
+	}, "gm"); err != nil {
+		t.Fatalf("SetMOTD: %v", err)
+	}
+	app.Press("id:login-back-launcher")
+	step()
+	app.Press("id:launcher-start-btn")
+	waitApp(t, app, "the updated message", func() bool { return newsText() == "维护已延后到 23:00" })
+	if app.Exists("id:login-news-notes") {
+		t.Fatal("cleared version notes must not leave a stale notes line")
+	}
+
+	// Switching to English refetches in English.
+	if !state.setLocale(localeEn) {
+		t.Fatal("English locale must be registered")
+	}
+	waitApp(t, app, "the English message", func() bool { return newsText() == "Maintenance moved to 23:00" })
+	if hits[protocol.LocaleEN].Load() == 0 {
+		t.Fatal("the English message must be requested with locale=en")
+	}
+
+	// The megaphone button refreshes in place.
+	if _, err := hub.SetMOTD(sim.MOTD{Text: map[string]string{protocol.LocaleEN: "Servers are back up"}}, "gm"); err != nil {
+		t.Fatalf("SetMOTD: %v", err)
+	}
+	app.Press("id:login-notice-btn")
+	waitApp(t, app, "the refreshed message", func() bool { return newsText() == "Servers are back up" })
+}
+
+// The embedded local realm shows the message its own server sends on join (sim.DefaultMOTD), in the current language.
+func TestLoginScreenShowsLocalRealmMOTD(t *testing.T) {
+	restoreGlobals(t)
+	state, app := startRemoteClient(t, "", "")
+	app.Press("id:launcher-start-btn")
+	app.Advance(time.Second / 30)
+	want, _ := sim.DefaultMOTD().Localized(protocol.LocaleZH)
+	if v := app.Find("id:login-news-text"); v == nil || v.Text != want {
+		t.Fatalf("local realm news = %v, want %q", v, want)
+	}
+	state.setLocale(localeEn)
+	app.Advance(time.Second / 30)
+	want, _ = sim.DefaultMOTD().Localized(protocol.LocaleEN)
+	if v := app.Find("id:login-news-text"); v == nil || v.Text != want {
+		t.Fatalf("local realm English news = %v, want %q", v, want)
+	}
+}
 
 // The whole entry flow against a real account server, driven through the UI: inline validation of a bad login, registration, creating two characters with appearance options, the roster showing class, level and zone, and deleting one with a confirming second press.
 func TestLoginRegisterCreateSelectAndDeleteFlow(t *testing.T) {

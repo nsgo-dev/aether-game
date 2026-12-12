@@ -83,7 +83,14 @@ func (a *clientApp) entryStageScreens() core.Node {
 					},
 					core.Show{
 						When: func() bool { return a.entryStage.Get() == entryLogin },
-						Then: func(*core.Scope) core.Node { return a.loginScreen() },
+						Then: func(cx *core.Scope) core.Node {
+							// Every visit to the login screen, and every language switch while it is open, reloads the server's message of the day.
+							cx.Effect(func() {
+								_ = a.locale.Get()
+								cx.Untrack(a.refreshLoginNews)
+							})
+							return a.loginScreen()
+						},
 					},
 					core.Show{
 						When: func() bool { return a.entryStage.Get() == entryServers },
@@ -312,10 +319,11 @@ func (a *clientApp) loginScreen() core.Node {
 							},
 						},
 					},
+					a.loginNewsCard(),
 					core.View{
 						Style: core.Style{Direction: core.Row, Gap: 12},
 						Children: []core.Node{
-							roundBtn("login-notice-btn", lucide.Megaphone(), nil),
+							roundBtn("login-notice-btn", lucide.Megaphone(), a.refreshLoginNews),
 							roundBtn("login-repair-btn", lucide.Wrench(), nil),
 							roundBtn("login-back-launcher", lucide.Power(), func() { a.entryStage.Set(entryLauncher) }),
 						},
@@ -598,6 +606,58 @@ func (a *clientApp) loginScreen() core.Node {
 					core.Text{TestID: "login-version", Content: clientVersionLabel(), Style: core.Style{Color: core.RGB(0xdce6f5), FontSize: 11.5}},
 				},
 			},
+		},
+	}
+}
+
+// loginNewsCard shows the server's message of the day and version notes (refreshLoginNews) on the login screen, in the current language.
+func (a *clientApp) loginNewsCard() core.Node {
+	lines := func() (string, string) {
+		_ = a.locale.Get()
+		return loginNewsLines(a.acct.news.Get())
+	}
+	return core.Show{
+		When: func() bool {
+			text, _ := lines()
+			return text != ""
+		},
+		Then: func(*core.Scope) core.Node {
+			return core.View{
+				TestID: "login-news",
+				Style: core.Style{
+					MaxWidth:     core.Pt(420),
+					Background:   core.RGBA(0x0e152c, 0.62),
+					BorderWidth:  1,
+					BorderColor:  core.RGBA(0xf3d48a, 0.45),
+					CornerRadius: 14,
+					Padding:      core.Symmetric(12, 16),
+					Gap:          6,
+				},
+				Children: []core.Node{
+					core.View{
+						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+						Children: []core.Node{
+							core.Icon{SVG: lucide.Megaphone(), Style: core.Style{Width: core.Pt(15), Height: core.Pt(15), Color: aeGoldText}},
+							core.Text{ContentFunc: func() string { return a.tr("login.news.title") }, Style: core.Style{Color: aeGoldText, FontSize: 13, FontWeight: core.FontWeightBold}},
+						},
+					},
+					core.Text{
+						TestID:      "login-news-text",
+						ContentFunc: func() string { text, _ := lines(); return text },
+						Style:       core.Style{Color: aeIvory, FontSize: 12.5},
+					},
+					core.Show{
+						When: func() bool { _, notes := lines(); return notes != "" },
+						Then: func(*core.Scope) core.Node {
+							return core.Text{
+								TestID:      "login-news-notes",
+								ContentFunc: func() string { _, notes := lines(); return notes },
+								Style:       core.Style{Color: aeSoft, FontSize: 11.5},
+							}
+						},
+					},
+				},
+			}
 		},
 	}
 }

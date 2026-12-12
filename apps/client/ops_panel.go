@@ -865,6 +865,8 @@ func (a *clientApp) opsModal() core.Node {
 			return buildAntiCheatAndBansTab()
 		case 3:
 			return buildGMConsoleTab()
+		case 4:
+			return a.passwordChangeCard()
 		default:
 			return buildAnnounceAndGiftsTab()
 		}
@@ -891,6 +893,7 @@ func (a *clientApp) opsModal() core.Node {
 			{testID: "ops-tab-1", label: "玩家举报", active: func() bool { return a.opsTab.Get() == 1 }, onTap: func() { a.opsTab.Set(1) }},
 			{testID: "ops-tab-2", label: "反作弊与封禁", active: func() bool { return a.opsTab.Get() == 2 }, onTap: func() { a.opsTab.Set(2) }},
 			{testID: "ops-tab-3", label: "GM 控制台", active: func() bool { return a.opsTab.Get() == 3 }, onTap: func() { a.opsTab.Set(3) }},
+			{testID: "ops-tab-4", labelFunc: func() string { return a.tr("account.pw.tab") }, active: func() bool { return a.opsTab.Get() == 4 }, onTap: func() { a.opsTab.Set(4) }},
 		},
 		860, 580, core.Point{},
 		func() { a.opsOpen.Set(false) },
