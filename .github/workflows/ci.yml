@@ -15,9 +15,29 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-    runs-on: ${{ matrix.os }}
+    # The repository variables LINUX_RUNNER=cirun-linux and WINDOWS_RUNNER=cirun-windows move the Linux and Windows legs to GCP Spot VMs defined in nsgo-dev/.cirun, outside the organization's shared hosted runners; fork pull requests get no repository variables and keep matrix.os.
+    runs-on: ${{ matrix.os == 'ubuntu-latest' && vars.LINUX_RUNNER && format('{0}--{1}', vars.LINUX_RUNNER, github.run_id) || matrix.os == 'windows-latest' && vars.WINDOWS_RUNNER && format('{0}--{1}', vars.WINDOWS_RUNNER, github.run_id) || matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # go test -race needs cgo and a C compiler: GitHub's Windows image ships MinGW gcc, Cirun's Windows image (nsgo-dev/.cirun) has none, so one is installed only where gcc is missing. It runs before setup-go so that both of setup-go's cache steps see the same PATH: MinGW brings zstd, which changes the cache's compression and with it the key's version.
+      - name: Find a C compiler
+        id: cc
+        if: runner.os == 'Windows'
+        shell: bash
+        run: echo "found=$(command -v gcc >/dev/null && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - uses: msys2/setup-msys2@v2
+        id: msys2
+        if: steps.cc.outputs.found == 'false'
+        with:
+          msystem: UCRT64
+          install: mingw-w64-ucrt-x86_64-gcc
+          path-type: inherit
+      - name: Put MinGW gcc on PATH
+        if: steps.cc.outputs.found == 'false'
+        shell: bash
+        run: |
+          printf '%s\n' '${{ steps.msys2.outputs.msys2-location }}\ucrt64\bin' >> "$GITHUB_PATH"
+          echo CGO_ENABLED=1 >> "$GITHUB_ENV"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
