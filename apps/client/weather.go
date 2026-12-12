@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
-	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -239,9 +238,10 @@ type weatherSystem struct {
 	// now is the local clock (time.Now outside tests); source returns the session whose world clock the system follows (nil before one exists).
 	now    func() time.Time
 	source func() worldClockSource
-	// fallback is the schedule used before the server has announced its world clock (an older server, or the first frames): the same function and defaults the server uses, on the server clock as far as it is known.
-	fallback sim.DayCycle
 }
+
+// unsyncedWorldClock is what the weather shows before the server has announced its world clock (an older server, or the first frames): a fixed clear noon. The client never derives the time of day or the weather schedule itself, because both belong to the authoritative simulation (internal/archcheck TestClientReadsSimOnly).
+var unsyncedWorldClock = protocol.WorldClockView{Phase: 1 << 15}
 
 func newWeatherSystem() *weatherSystem {
 	ws := &weatherSystem{
@@ -255,7 +255,7 @@ func newWeatherSystem() *weatherSystem {
 	return ws
 }
 
-// worldClock returns the world clock the weather follows at local time now: the server's announced view with its phase advanced to now, or the default schedule on the best known server clock when the server has not announced one (synced false).
+// worldClock returns the world clock the weather follows at local time now: the server's announced view with its phase advanced to now, or unsyncedWorldClock when the server has not announced one (synced false).
 func (ws *weatherSystem) worldClock(now time.Time) (view protocol.WorldClockView, phase float32, synced bool) {
 	var src worldClockSource
 	if ws.source != nil {
@@ -267,10 +267,8 @@ func (ws *weatherSystem) worldClock(now time.Time) (view protocol.WorldClockView
 				return v, f, true
 			}
 		}
-		now = src.ServerNow()
 	}
-	v := sim.WorldClockAt(now, ws.fallback)
-	return v, v.DayFraction(), false
+	return unsyncedWorldClock, unsyncedWorldClock.DayFraction(), false
 }
 
 // regionWeather is the weather the server schedule gives the player's region: the biome's own weather in the open world; in a dungeon, the wing's fixed climate (Frostspire snows, the Astral Citadel is clear) or, in the Aether Spire, rain whenever Windrise has rain or storms outside and overcast otherwise.

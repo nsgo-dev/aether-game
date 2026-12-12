@@ -53,16 +53,15 @@ func TestEncounterBossModels(t *testing.T) {
 	}
 }
 
-// Two clients that have not heard the server's world clock yet, at the same instant in the same biome, show the same clock and weather (the server's default schedule on the shared clock), while a manual override stays local.
+// Two clients that heard the server's world clock (the default schedule) at the same server instant show the same clock and weather in every biome, whatever their local time zone, the hour advances with the default day length, the weather changes as the server announces new periods, and a manual override stays local.
 func TestWeatherAndClockFollowWallTime(t *testing.T) {
 	at := time.Date(2026, 12, 12, 9, 41, 7, 0, time.UTC)
-	newAt := func() *weatherSystem {
-		ws := newWeatherSystem()
-		ws.now = func() time.Time { return at }
-		return ws
+	// following returns a client that received the server's default-schedule announcement for server time server at local time local, now showing local time *now.
+	following := func(server, local time.Time, now *time.Time) *weatherSystem {
+		return weatherOn(&fakeWorldClock{view: sim.WorldClockAt(server, sim.DayCycle{}), at: local, server: server}, now)
 	}
 	for _, biome := range []world.BiomeID{world.BiomeWindrise, world.BiomeDragonfrost, world.BiomeAmberCanyon, world.BiomeWetlands} {
-		a, b := newAt(), newAt()
+		a, b := following(at, at, &at), following(at, at, &at)
 		a.Step(0.05, protocol.ZoneHub, 0, biome)
 		b.Step(0.05, protocol.ZoneHub, 0, biome)
 		b.Step(0.05, protocol.ZoneHub, 0, biome)
@@ -71,16 +70,16 @@ func TestWeatherAndClockFollowWallTime(t *testing.T) {
 		}
 	}
 	// The same instant seen from another time zone is the same world time.
-	a, b := newAt(), newWeatherSystem()
-	b.now = func() time.Time { return at.In(time.FixedZone("UTC+9", 9*3600)) }
+	tokyo := at.In(time.FixedZone("UTC+9", 9*3600))
+	a, b := following(at, at, &at), following(at, tokyo, &tokyo)
 	a.Step(0.05, protocol.ZoneHub, 0, world.BiomeWetlands)
 	b.Step(0.05, protocol.ZoneHub, 0, world.BiomeWetlands)
 	if a.ClockString() != b.ClockString() || a.target != b.target {
 		t.Fatal("the world clock must not depend on the local time zone")
 	}
 	// The clock follows the server's default day: sim.DefaultDayLength (48 real minutes) per in-game day, so 4 real minutes are 2 in-game hours.
-	later := newWeatherSystem()
-	later.now = func() time.Time { return at.Add(4 * time.Minute) }
+	fourLater := at.Add(4 * time.Minute)
+	later := following(at, at, &fourLater)
 	later.Step(0.05, protocol.ZoneHub, 0, world.BiomeWindrise)
 	a.Step(0.05, protocol.ZoneHub, 0, world.BiomeWindrise)
 	d := later.gameClockMin - a.gameClockMin
@@ -97,12 +96,11 @@ func TestWeatherAndClockFollowWallTime(t *testing.T) {
 	if b.target != WeatherSnow {
 		t.Fatalf("manual weather = %d, want Snow", b.target)
 	}
-	// The scheduled weather changes from one weather period to the next.
+	// The weather the server announces changes from one weather period to the next, and the client follows it.
 	seen := map[WeatherKind]bool{}
 	for i := range 24 {
-		ws := newWeatherSystem()
 		ts := at.Add(time.Duration(i) * sim.DefaultWeatherPeriod)
-		ws.now = func() time.Time { return ts }
+		ws := following(ts, ts, &ts)
 		ws.Step(0.05, protocol.ZoneHub, 0, world.BiomeWindrise)
 		seen[ws.target] = true
 	}

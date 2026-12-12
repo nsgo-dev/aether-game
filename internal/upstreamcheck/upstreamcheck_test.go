@@ -45,6 +45,11 @@ var exemptions = []exemption{
 		phrase: "via upstream FloatingWindow OnPan",
 		reason: "names the framework widget that handles dragging; nothing is bypassed",
 	},
+	{
+		path:   "apps/client/gamepad_focus.go",
+		phrase: "Upstream gap: core/focus.go MoveFocus / focusStops",
+		reason: "pending: the NSGo issue for scoping focus navigation to a non-modal subtree is not filed yet; once it is, the comment must link it and this entry be deleted",
+	},
 }
 
 // group is one comment block: consecutive comment lines of a file.

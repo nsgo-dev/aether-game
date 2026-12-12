@@ -135,22 +135,22 @@ func TestClientsOnOneWorldClockRenderTheSameSky(t *testing.T) {
 	}
 }
 
-// Before the server announces a clock (an older server, the first frames) the weather follows the server's own default schedule on the best known server time, so it already matches what an up-to-date server would announce.
-func TestWeatherFallsBackToTheDefaultServerSchedule(t *testing.T) {
-	at := time.Date(2026, 12, 12, 9, 41, 7, 0, time.UTC)
-	want := sim.WorldClockAt(at, sim.DayCycle{})
-	for _, biome := range []world.BiomeID{world.BiomeWindrise, world.BiomeDragonfrost, world.BiomeAmberCanyon, world.BiomeWetlands} {
-		ws := newWeatherSystem()
-		ws.now = func() time.Time { return at.In(time.FixedZone("UTC+9", 9*3600)) }
-		ws.Step(0.05, protocol.ZoneHub, 0, biome)
-		if ws.ServerSynced() {
-			t.Fatal("without a session the weather is not server-synced")
-		}
-		if ws.target != WeatherKind(want.Weather[biome]) {
-			t.Fatalf("biome %d: weather %d, want the default schedule's %d", biome, ws.target, want.Weather[biome])
-		}
-		if d := math.Abs(float64(ws.DayPhase() - want.DayFraction())); d > 1e-4 {
-			t.Fatalf("biome %d: day phase %.5f, want %.5f", biome, ws.DayPhase(), want.DayFraction())
+// Before the server announces a clock (an older server, the first frames) the client does not compute the server's schedule itself; it shows a fixed clear noon whatever the local time and biome, and reports that it is not synced.
+func TestWeatherShowsClearNoonBeforeTheServerAnnouncesAClock(t *testing.T) {
+	for _, at := range []time.Time{time.Date(2026, 12, 12, 9, 41, 7, 0, time.UTC), time.Date(2026, 12, 12, 23, 5, 0, 0, time.UTC)} {
+		for _, biome := range []world.BiomeID{world.BiomeWindrise, world.BiomeDragonfrost, world.BiomeAmberCanyon, world.BiomeWetlands} {
+			ws := newWeatherSystem()
+			ws.now = func() time.Time { return at }
+			ws.Step(0.05, protocol.ZoneHub, 0, biome)
+			if ws.ServerSynced() {
+				t.Fatal("without a session the weather is not server-synced")
+			}
+			if ws.target != WeatherClear {
+				t.Fatalf("biome %d at %s: weather %d, want clear", biome, at, ws.target)
+			}
+			if d := math.Abs(float64(ws.DayPhase() - 0.5)); d > 1e-4 {
+				t.Fatalf("biome %d at %s: day phase %.5f, want noon", biome, at, ws.DayPhase())
+			}
 		}
 	}
 }
