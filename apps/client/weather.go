@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
@@ -208,31 +209,39 @@ type weatherBlend struct {
 	snowIntensity    float32
 	windStrength     float32
 	stormFlash       float32
+	// skyExposure scales the skybox panorama: 1 at full day, darker at night (dayLighting).
+	skyExposure float32
 }
 
-// weatherSystem manages automatic biome/zone/time-driven weather cycling, manual override selection, smooth parameter interpolation, lightning timing, and the in-game world clock. The clock and the automatic weather are derived from UTC wall time, so every client in the same place shows the same hour and the same weather; a manual override stays local to this client.
+// worldClockSource is where the weather system reads the server's time of day and weather: the live client.Session.
+type worldClockSource interface {
+	WorldClock() (protocol.WorldClockView, bool)
+	DayFraction(now time.Time) (float32, bool)
+	ServerNow() time.Time
+}
+
+// weatherSystem follows the server's day/night cycle and per-biome weather (protocol.ExtTagWorldClock), blends the weather presets smoothly, tints them with the current biome's atmosphere (biomeIdentities), lights them by the time of day (dayLighting), and times storm lightning. The server picks the weather and the hour for every biome, so every client in a shard shows the same sky. The player may lock a weather preset in the settings; that override is a local display choice only and never changes what the server schedules.
 type weatherSystem struct {
-	auto           bool
-	target         WeatherKind
-	current        weatherBlend
+	auto   bool
+	target WeatherKind
+	// base is the weather preset blend before the biome atmosphere and the time of day; current is what the renderer draws.
+	base    weatherBlend
+	current weatherBlend
+	// atmo is the biome atmosphere tint, blended toward the current biome's.
+	atmo           biomeAtmosphere
 	hasContext     bool
-	flashTimer     float32          // seconds until next storm lightning bolt
-	flashPhase     float32          // active bolt animation phase (0 = inactive)
-	gameClockMin   float32          // in-game minutes since 00:00, derived from now
-	transitionText string           // brief notice set when auto weather changes
-	now            func() time.Time // wall clock the world clock and the auto weather follow (time.Now outside tests)
+	flashTimer     float32 // seconds until next storm lightning bolt
+	flashPhase     float32 // active bolt animation phase (0 = inactive)
+	dayPhase       float32 // time of day in [0, 1): 0 = midnight, 0.5 = noon
+	gameClockMin   float32 // in-game minutes since 00:00 (dayPhase * 1440)
+	serverSynced   bool    // the time of day and weather came from the server's world clock
+	transitionText string  // brief notice set when the scheduled weather changes
+	// now is the local clock (time.Now outside tests); source returns the session whose world clock the system follows (nil before one exists).
+	now    func() time.Time
+	source func() worldClockSource
+	// fallback is the schedule used before the server has announced its world clock (an older server, or the first frames): the same function and defaults the server uses, on the server clock as far as it is known.
+	fallback sim.DayCycle
 }
-
-const (
-	// weatherCyclePeriodSec is how long one automatic weather cycle lasts in real seconds.
-	weatherCyclePeriodSec = 72
-	// weatherStartMin is the in-game time at the Unix epoch (14:32 afternoon).
-	weatherStartMin = 14*60 + 32
-	// weatherRealSecPerGameMin is how many real seconds one in-game minute lasts.
-	weatherRealSecPerGameMin = 4.0
-	// weatherBiomeOffset staggers the cycle of each biome (and dungeon wing), so neighboring regions do not all change weather in the same instant.
-	weatherBiomeOffset = 5
-)
 
 func newWeatherSystem() *weatherSystem {
 	ws := &weatherSystem{
@@ -240,40 +249,56 @@ func newWeatherSystem() *weatherSystem {
 		target:     WeatherClear,
 		flashTimer: 4.5,
 		now:        time.Now,
+		atmo:       neutralAtmosphere,
 	}
-	ws.gameClockMin = gameClockMinAt(ws.now())
 	ws.snapTo(WeatherClear)
 	return ws
 }
 
-// gameClockMinAt returns the in-game minute of the day at wall time t: one in-game minute per weatherRealSecPerGameMin real seconds, counted from weatherStartMin at the Unix epoch.
-func gameClockMinAt(t time.Time) float32 {
-	sec := float64(t.UTC().UnixMilli()) / 1000
-	m := math.Mod(sec/weatherRealSecPerGameMin+weatherStartMin, 24*60)
-	if m < 0 {
-		m += 24 * 60
+// worldClock returns the world clock the weather follows at local time now: the server's announced view with its phase advanced to now, or the default schedule on the best known server clock when the server has not announced one (synced false).
+func (ws *weatherSystem) worldClock(now time.Time) (view protocol.WorldClockView, phase float32, synced bool) {
+	var src worldClockSource
+	if ws.source != nil {
+		src = ws.source()
 	}
-	return float32(m)
+	if src != nil {
+		if v, ok := src.WorldClock(); ok {
+			if f, ok := src.DayFraction(now); ok {
+				return v, f, true
+			}
+		}
+		now = src.ServerNow()
+	}
+	v := sim.WorldClockAt(now, ws.fallback)
+	return v, v.DayFraction(), false
 }
 
-// autoWeatherStep returns the automatic weather cycle index at wall time t for a region: the number of whole weatherCyclePeriodSec periods since the Unix epoch, offset by the biome (in the open world) or the dungeon wing.
-func autoWeatherStep(t time.Time, zone, wing uint8, biome world.BiomeID) uint32 {
-	region := uint32(biome)
+// regionWeather is the weather the server schedule gives the player's region: the biome's own weather in the open world; in a dungeon, the wing's fixed climate (Frostspire snows, the Astral Citadel is clear) or, in the Aether Spire, rain whenever Windrise has rain or storms outside and overcast otherwise.
+func regionWeather(v protocol.WorldClockView, zone, wing uint8, biome world.BiomeID) WeatherKind {
 	if zone == protocol.ZoneDungeon {
-		region = uint32(wing)
+		switch wing % 3 {
+		case 1: // Frostspire Sanctum (and the Abyssal Sanctum - Frostfire Twins raid wing)
+			return WeatherSnow
+		case 2: // Astral Citadel (and the Abyssal Sanctum - Eclipse Emperor raid wing)
+			return WeatherClear
+		default: // Aether Spire (and the Abyssal Sanctum - Warden raid wing)
+			if k := v.BiomeWeather(uint8(world.BiomeWindrise)); k == protocol.WeatherRain || k == protocol.WeatherStorm {
+				return WeatherRain
+			}
+			return WeatherCloudy
+		}
 	}
-	sec := t.UTC().Unix()
-	period := sec / weatherCyclePeriodSec
-	if sec < 0 && sec%weatherCyclePeriodSec != 0 {
-		period--
+	k := WeatherKind(v.BiomeWeather(uint8(biome)))
+	if int(k) >= weatherCount {
+		return WeatherClear
 	}
-	return uint32(period) + region*weatherBiomeOffset
+	return k
 }
 
 func (ws *weatherSystem) snapTo(k WeatherKind) {
 	p := weatherPresetFor(k)
 	ws.target = k
-	ws.current = weatherBlend{
+	ws.base = weatherBlend{
 		activeSkyKind:    k,
 		sunDir:           p.sunDir,
 		sunColor:         p.sunColor,
@@ -293,10 +318,12 @@ func (ws *weatherSystem) snapTo(k WeatherKind) {
 		rainIntensity:    p.rainIntensity,
 		snowIntensity:    p.snowIntensity,
 		windStrength:     p.windStrength,
+		skyExposure:      1,
 	}
+	ws.current = composeAtmosphere(ws.base, ws.atmo, dayLighting(ws.dayPhase))
 }
 
-// SetManual locks the weather to k and disables auto adjustment.
+// SetManual locks the displayed weather to k on this client only (a local cosmetic choice: the server keeps scheduling the shard's weather, and switching back to auto follows it again).
 func (ws *weatherSystem) SetManual(k WeatherKind) {
 	if int(k) >= weatherCount {
 		k = WeatherClear
@@ -306,12 +333,13 @@ func (ws *weatherSystem) SetManual(k WeatherKind) {
 	ws.transitionText = ""
 }
 
-// SetAuto toggles automatic biome/zone/time weather adjustment.
+// SetAuto switches between following the server's scheduled weather (enabled) and keeping the current preset locked locally.
 func (ws *weatherSystem) SetAuto(enabled bool, zone, wing uint8, biome world.BiomeID) {
 	ws.auto = enabled
 	if enabled {
 		ws.hasContext = true
-		ws.target = ws.pickAutoWeather(zone, wing, biome, autoWeatherStep(ws.now(), zone, wing, biome))
+		v, _, _ := ws.worldClock(ws.now())
+		ws.target = regionWeather(v, zone, wing, biome)
 	}
 }
 
@@ -331,38 +359,7 @@ func (ws *weatherSystem) DrainNotice() string {
 	return n
 }
 
-// pickAutoWeather chooses a biome- and zone-appropriate weather kind for cycle step. Consecutive steps walk a per-biome table without repeating a kind back to back, unless a biome strongly defines one signature climate (such as Dragonfrost snow).
-func (ws *weatherSystem) pickAutoWeather(zone, wing uint8, biome world.BiomeID, step uint32) WeatherKind {
-	if zone == protocol.ZoneDungeon {
-		switch wing % 3 {
-		case 1: // Frostspire Sanctum (and the Abyssal Sanctum - Frostfire Twins raid wing)
-			return WeatherSnow
-		case 2: // Astral Citadel (and the Abyssal Sanctum - Eclipse Emperor raid wing)
-			return WeatherClear
-		default: // Aether Spire (and the Abyssal Sanctum - Warden raid wing)
-			if step%2 == 0 {
-				return WeatherRain
-			}
-			return WeatherCloudy
-		}
-	}
-
-	var table []WeatherKind
-	switch biome {
-	case world.BiomeDragonfrost:
-		table = []WeatherKind{WeatherSnow, WeatherSnow, WeatherCloudy, WeatherSnow}
-	case world.BiomeWetlands:
-		table = []WeatherKind{WeatherRain, WeatherStorm, WeatherCloudy, WeatherRain}
-	case world.BiomeAmberCanyon:
-		table = []WeatherKind{WeatherClear, WeatherCloudy, WeatherClear, WeatherStorm}
-	default: // BiomeWindrise (Sanctuary Hub & Windrise meadow)
-		table = []WeatherKind{WeatherClear, WeatherCloudy, WeatherRain, WeatherClear, WeatherStorm, WeatherClear, WeatherSnow}
-	}
-	return table[int(step)%len(table)]
-}
-
-// Step advances the world clock, automatic weather scheduler, smooth visual
-// interpolation, and thunderstorm lightning flash envelope.
+// Step advances the time of day and the weather to the server's world clock, blends the presets and the biome atmosphere smoothly toward their targets, lights the result by the time of day, and runs the thunderstorm lightning envelope.
 func (ws *weatherSystem) Step(dt float32, zone, wing uint8, biome world.BiomeID) {
 	if dt <= 0 {
 		return
@@ -370,18 +367,19 @@ func (ws *weatherSystem) Step(dt float32, zone, wing uint8, biome world.BiomeID)
 	if dt > 0.25 {
 		dt = 0.25
 	}
-	// The world clock (~1 in-game minute per 4 real seconds) and the automatic weather both follow UTC wall time, so they agree across clients.
-	t := ws.now()
-	ws.gameClockMin = gameClockMinAt(t)
+	view, phase, synced := ws.worldClock(ws.now())
+	ws.dayPhase = phase
+	ws.serverSynced = synced
+	ws.gameClockMin = phase * 24 * 60
 
 	if ws.auto {
-		next := ws.pickAutoWeather(zone, wing, biome, autoWeatherStep(t, zone, wing, biome))
+		next := regionWeather(view, zone, wing, biome)
 		if !ws.hasContext {
 			ws.hasContext = true
 			ws.target = next
 		} else if next != ws.target {
 			ws.target = next
-			ws.transitionText = fmt.Sprintf("天气自动切换：%s", weatherPresetFor(next).name)
+			ws.transitionText = fmt.Sprintf("天气变化：%s", weatherPresetFor(next).name)
 		}
 	}
 
@@ -396,8 +394,7 @@ func (ws *weatherSystem) Step(dt float32, zone, wing uint8, biome world.BiomeID)
 			a[2] + (b[2]-a[2])*alpha,
 		}
 	}
-
-	c := &ws.current
+	c := &ws.base
 	c.sunDir = math3d.Vec3{
 		X: lerpF(c.sunDir.X, tgt.sunDir.X),
 		Y: lerpF(c.sunDir.Y, tgt.sunDir.Y),
@@ -448,14 +445,117 @@ func (ws *weatherSystem) Step(dt float32, zone, wing uint8, biome world.BiomeID)
 			ws.flashTimer -= dt
 			if ws.flashTimer <= 0 {
 				ws.flashPhase = 0.36
-				ws.flashTimer = 6.5 + float32((autoWeatherStep(t, zone, wing, biome)*37+uint32(ws.gameClockMin))%7)
+				ws.flashTimer = 6.5 + float32((uint32(zone)*37+uint32(wing)*11+uint32(biome)*5+uint32(ws.gameClockMin*60))%7)
 			}
 		}
 	} else {
 		ws.flashPhase = 0
 		c.stormFlash = lerpF(c.stormFlash, 0)
 	}
+
+	// The biome atmosphere follows the player across biome borders with the same smoothing; dungeons keep their own neutral air.
+	atmoTarget := neutralAtmosphere
+	if zone == protocol.ZoneHub && int(biome) < len(biomeIdentities) {
+		atmoTarget = biomeIdentities[biome].atmo
+	}
+	ws.atmo = biomeAtmosphere{
+		fogTint:     lerp3(ws.atmo.fogTint, atmoTarget.fogTint),
+		skyTint:     lerp3(ws.atmo.skyTint, atmoTarget.skyTint),
+		ambientTint: lerp3(ws.atmo.ambientTint, atmoTarget.ambientTint),
+		fogDensity:  lerpF(ws.atmo.fogDensity, atmoTarget.fogDensity),
+	}
+	ws.current = composeAtmosphere(ws.base, ws.atmo, dayLighting(ws.dayPhase))
 }
+
+// dayLight is what the time of day does to a weather preset's lighting.
+type dayLight struct {
+	// lightDir is the direction the key light travels: from the sun by day, from the moon by night, blended through dawn and dusk so it never jumps.
+	lightDir math3d.Vec3
+	// daylight is 0 in the deep night and 1 in full day.
+	daylight float32
+	// keyScale scales the sun (or moon) and the character key light; ambientScale the sky, ground and character ambient light.
+	keyScale     float32
+	ambientScale float32
+	// keyTint colors the key light: neutral by day, warm at dawn and dusk, cool moonlight at night. skyTint colors the sky background and the fog the same way.
+	keyTint [3]float32
+	skyTint [3]float32
+	// skyExposure is the brightness of the skybox panorama.
+	skyExposure float32
+}
+
+// dayLighting is the lighting curve of the day/night cycle at time of day phase (0 = midnight, 0.5 = noon). The sun rises in the east (+X) at 0.25, culminates in the south at 0.5 and sets in the west at 0.75; every brightness term grows monotonically from midnight to noon, falls back symmetrically, and is continuous across midnight.
+func dayLighting(phase float32) dayLight {
+	phase -= float32(math.Floor(float64(phase)))
+	theta := 2 * math.Pi * float64(phase)
+	sunX, sunY := float32(math.Sin(theta)), float32(-math.Cos(theta))
+	const southTilt = 0.35
+	sun := math3d.Vec3{X: sunX, Y: sunY, Z: southTilt}.Norm()
+	moon := math3d.Vec3{X: -sunX, Y: -sunY, Z: southTilt}.Norm()
+	d := smoothstepF(-0.20, 0.30, sunY)
+	// The key light hands over from the moon to the sun (and back) over a wider window than the brightness, passing high over the south, so shadows swing round at dawn and dusk instead of flipping.
+	hand := smoothstepF(-0.35, 0.35, sunY)
+	src := sun.Scale(hand).Add(moon.Scale(1 - hand))
+	src.Y = max(src.Y, 0.35)
+	twilight := float32(math.Exp(-float64(sunY*sunY) / (0.25 * 0.25)))
+	mix3 := func(a, b [3]float32, t float32) [3]float32 {
+		return [3]float32{a[0] + (b[0]-a[0])*t, a[1] + (b[1]-a[1])*t, a[2] + (b[2]-a[2])*t}
+	}
+	moonTint := [3]float32{0.62, 0.72, 1.00}
+	nightSky := [3]float32{0.14, 0.18, 0.36}
+	white := [3]float32{1, 1, 1}
+	return dayLight{
+		lightDir:     src.Norm().Scale(-1),
+		daylight:     d,
+		keyScale:     0.22 + 0.78*d,
+		ambientScale: 0.42 + 0.58*d,
+		keyTint:      mix3(mix3(moonTint, white, d), [3]float32{1.00, 0.66, 0.42}, twilight*0.55),
+		skyTint:      mix3(mix3(nightSky, white, d), [3]float32{1.00, 0.72, 0.56}, twilight*0.40),
+		skyExposure:  0.30 + 0.70*d,
+	}
+}
+
+func smoothstepF(e0, e1, x float32) float32 {
+	t := min(max((x-e0)/(e1-e0), 0), 1)
+	return t * t * (3 - 2*t)
+}
+
+// composeAtmosphere applies a biome atmosphere and the time of day to a weather blend: the result is what the renderer draws.
+func composeAtmosphere(base weatherBlend, atmo biomeAtmosphere, dl dayLight) weatherBlend {
+	mul := func(a, b [3]float32) [3]float32 { return [3]float32{a[0] * b[0], a[1] * b[1], a[2] * b[2]} }
+	scale := func(a [3]float32, s float32) [3]float32 { return [3]float32{a[0] * s, a[1] * s, a[2] * s} }
+	out := base
+	out.sunDir = dl.lightDir
+	out.sunColor = mul(base.sunColor, dl.keyTint)
+	out.sunIntensity = base.sunIntensity * dl.keyScale
+	out.skyAmbient = mul(scale(mul(base.skyAmbient, atmo.ambientTint), dl.ambientScale), dl.skyTint)
+	out.groundAmbient = scale(mul(base.groundAmbient, atmo.ambientTint), dl.ambientScale)
+	out.fogColor = mul(mul(base.fogColor, atmo.fogTint), dl.skyTint)
+	out.fogSunColor = mul(base.fogSunColor, dl.keyTint)
+	out.fogDensity = base.fogDensity * atmo.fogDensity
+	out.charKeyColor = mul(base.charKeyColor, dl.keyTint)
+	out.charKeyIntensity = base.charKeyIntensity * dl.keyScale
+	// Characters keep a floor of ambient light so heroes stay readable at night.
+	out.charAmbIntensity = base.charAmbIntensity * max(dl.ambientScale, 0.6)
+	out.shadowStrength = base.shadowStrength * (0.5 + 0.5*dl.daylight)
+	out.skyClearColor = scaleCoreColor(base.skyClearColor, mul(atmo.skyTint, dl.skyTint))
+	out.skyExposure = max(base.skyExposure, 0.0001) * dl.skyExposure
+	return out
+}
+
+// scaleCoreColor multiplies the RGB channels of c by m (clamped to 0..255), keeping its alpha.
+func scaleCoreColor(c core.Color, m [3]float32) core.Color {
+	ch := func(shift uint, f float32) uint32 {
+		v := float32((uint32(c)>>shift)&0xff) * f
+		return uint32(min(max(math.Round(float64(v)), 0), 255))
+	}
+	return core.Color(ch(24, m[0])<<24 | ch(16, m[1])<<16 | ch(8, m[2])<<8 | uint32(c)&0xff)
+}
+
+// DayPhase returns the time of day in [0, 1) the weather currently follows (0 = midnight, 0.5 = noon).
+func (ws *weatherSystem) DayPhase() float32 { return ws.dayPhase }
+
+// ServerSynced reports whether the time of day and weather come from the server's world clock rather than the fallback schedule.
+func (ws *weatherSystem) ServerSynced() bool { return ws.serverSynced }
 
 func lerpCoreColor(a, b core.Color, t float32) core.Color {
 	ar := float32((uint32(a) >> 24) & 0xff)
@@ -612,10 +712,24 @@ func (a *clientApp) currentWeatherContext() (zone, wing uint8, biome world.Biome
 	return zone, wing, biome
 }
 
+// bindWeatherClock points the weather system at the live session's world clock (it reads a.session on every frame, so reconnects and room changes are followed). It runs when the in-game HUD mounts the minimap and on every weather setting change; until then the weather follows the same default schedule the server uses.
+func (a *clientApp) bindWeatherClock() {
+	if a.weather == nil || a.weather.source != nil {
+		return
+	}
+	a.weather.source = func() worldClockSource {
+		if a.session == nil {
+			return nil
+		}
+		return a.session
+	}
+}
+
 func (a *clientApp) setWeatherAuto(enabled bool) {
 	if a.weather == nil {
 		return
 	}
+	a.bindWeatherClock()
 	zone, wing, biome := a.currentWeatherContext()
 	a.weather.SetAuto(enabled, zone, wing, biome)
 	a.weatherAutoSig.Set(enabled)
@@ -631,6 +745,7 @@ func (a *clientApp) setWeatherManual(k WeatherKind) {
 	if a.weather == nil {
 		return
 	}
+	a.bindWeatherClock()
 	a.weather.SetManual(k)
 	a.weatherAutoSig.Set(false)
 	a.weatherKindSig.Set(a.weather.target)

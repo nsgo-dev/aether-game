@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/protocol"
+	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 )
 
@@ -58,7 +59,7 @@ func TestEncounterBossModels(t *testing.T) {
 	}
 }
 
-// Two clients at the same wall time in the same biome show the same clock and the same automatic weather, while a manual override stays local.
+// Two clients that have not heard the server's world clock yet, at the same instant in the same biome, show the same clock and weather (the server's default schedule on the shared clock), while a manual override stays local.
 func TestWeatherAndClockFollowWallTime(t *testing.T) {
 	at := time.Date(2026, 12, 12, 9, 41, 7, 0, time.UTC)
 	newAt := func() *weatherSystem {
@@ -83,7 +84,7 @@ func TestWeatherAndClockFollowWallTime(t *testing.T) {
 	if a.ClockString() != b.ClockString() || a.target != b.target {
 		t.Fatal("the world clock must not depend on the local time zone")
 	}
-	// The clock runs at one in-game minute per four real seconds.
+	// The clock follows the server's default day: sim.DefaultDayLength (48 real minutes) per in-game day, so 4 real minutes are 2 in-game hours.
 	later := newWeatherSystem()
 	later.now = func() time.Time { return at.Add(4 * time.Minute) }
 	later.Step(0.05, protocol.ZoneHub, 0, world.BiomeWindrise)
@@ -92,8 +93,9 @@ func TestWeatherAndClockFollowWallTime(t *testing.T) {
 	if d < 0 {
 		d += 24 * 60
 	}
-	if d < 59.9 || d > 60.1 {
-		t.Fatalf("4 real minutes advanced the world clock by %.2f in-game minutes, want 60", d)
+	want := float32(4*time.Minute) / float32(sim.DefaultDayLength) * 24 * 60
+	if d < want-0.1 || d > want+0.1 {
+		t.Fatalf("4 real minutes advanced the world clock by %.2f in-game minutes, want %.2f", d, want)
 	}
 	// A manual override is local and is not replaced by the shared schedule.
 	b.SetManual(WeatherSnow)
@@ -101,16 +103,16 @@ func TestWeatherAndClockFollowWallTime(t *testing.T) {
 	if b.target != WeatherSnow {
 		t.Fatalf("manual weather = %d, want Snow", b.target)
 	}
-	// The auto schedule changes with the cycle.
+	// The scheduled weather changes from one weather period to the next.
 	seen := map[WeatherKind]bool{}
-	for i := range 7 {
+	for i := range 24 {
 		ws := newWeatherSystem()
-		ts := at.Add(time.Duration(i*weatherCyclePeriodSec) * time.Second)
+		ts := at.Add(time.Duration(i) * sim.DefaultWeatherPeriod)
 		ws.now = func() time.Time { return ts }
 		ws.Step(0.05, protocol.ZoneHub, 0, world.BiomeWindrise)
 		seen[ws.target] = true
 	}
 	if len(seen) < 3 {
-		t.Fatalf("a full Windrise cycle showed only %d weather kinds", len(seen))
+		t.Fatalf("24 Windrise weather periods showed only %d weather kinds", len(seen))
 	}
 }

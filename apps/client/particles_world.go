@@ -1062,39 +1062,10 @@ func (ps *particleSystem3D) UpdateAtmosphere(zone uint8, biome world.BiomeID, wb
 				},
 				Seed: ps.allocSeed(),
 			})
-		default: // Clear / Cloudy: biome-specific sunlit dandelion motes / ice dust / sandstone gold / lake fireflies
-			c0, c1 := uint32(0xfef9c3), uint32(0x6ee7b7) // BiomeWindrise emerald-gold dandelion pollen
-			switch biome {
-			case world.BiomeDragonfrost:
-				c0, c1 = 0xffffff, 0x7dd3fc
-			case world.BiomeAmberCanyon:
-				c0, c1 = 0xfef08a, 0xf59e0b
-			case world.BiomeWetlands:
-				c0, c1 = 0xe0f2fe, 0x38bdf8
-			}
-			ps.atmoAdd = particles.NewEmitter3D(particles.Emitter3DConfig{
-				Direction:    math3d.Vec3{X: 0.25, Y: 0.35, Z: 0.15},
-				Shape:        particles.Box(22, 6, 22),
-				Blend:        particles.BlendAdditive,
-				Rate:         14,
-				MaxParticles: 56,
-				LifetimeMin:  2400 * time.Millisecond,
-				LifetimeMax:  4200 * time.Millisecond,
-				SpeedMin:     0.18,
-				SpeedMax:     0.55,
-				Spread:       0.95,
-				Turbulence:   particles.Turbulence3D{Strength: 0.75, Scale: 0.35, Speed: 0.5, Seed: ps.allocSeed()},
-				SizeMin:      0.06,
-				SizeMax:      0.14,
-				SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.2}, {T: 0.3, Value: 1.0}, {T: 0.8, Value: 0.8}, {T: 1, Value: 0.0}},
-				ColorCurve: particles.ColorCurve{
-					{T: 0.0, Color: core.RGBA(c0, 0.0)},
-					{T: 0.25, Color: core.RGBA(c0, 0.78)},
-					{T: 0.78, Color: core.RGBA(c1, 0.55)},
-					{T: 1.0, Color: core.RGBA(c1, 0.0)},
-				},
-				Seed: ps.allocSeed(),
-			})
+			// The biome's own ambient particles keep drifting through the rain, thinned out.
+			ps.atmoAdd = ps.newBiomeAmbientEmitter(biomeIdentityFor(biome).ambient, 0.5)
+		default: // Clear / Cloudy: the biome's own ambient particles (biomeIdentities): dandelion fluff, ice dust, blowing sand, lake fireflies
+			ps.atmoAdd = ps.newBiomeAmbientEmitter(biomeIdentityFor(biome).ambient, 1)
 		}
 	}
 
@@ -1126,6 +1097,39 @@ func (ps *particleSystem3D) UpdateAtmosphere(zone uint8, biome world.BiomeID, wb
 		ps.addOneShot(em, true, 32)
 	}
 	ps.prevStormFlash = wb.stormFlash
+}
+
+// biomeAmbientConfig is the emitter of a biome's camera-following ambient particles; density scales the spawn rate (rain thins them out).
+func biomeAmbientConfig(am biomeAmbient, density float32, turbSeed, seed uint64) particles.Emitter3DConfig {
+	rate := max(am.rate*density, 1)
+	return particles.Emitter3DConfig{
+		Direction:    am.dir,
+		Shape:        particles.Box(22, 6, 22),
+		Blend:        particles.BlendAdditive,
+		Rate:         rate,
+		MaxParticles: int(rate*4) + 8,
+		LifetimeMin:  2400 * time.Millisecond,
+		LifetimeMax:  4200 * time.Millisecond,
+		SpeedMin:     am.speedMin,
+		SpeedMax:     am.speedMax,
+		Spread:       0.95,
+		Turbulence:   particles.Turbulence3D{Strength: am.turbulence, Scale: 0.35, Speed: 0.5, Seed: turbSeed},
+		SizeMin:      am.sizeMin,
+		SizeMax:      am.sizeMax,
+		SizeCurve:    particles.FloatCurve{{T: 0, Value: 0.2}, {T: 0.3, Value: 1.0}, {T: 0.8, Value: 0.8}, {T: 1, Value: 0.0}},
+		ColorCurve: particles.ColorCurve{
+			{T: 0.0, Color: core.RGBA(am.c0, 0.0)},
+			{T: 0.25, Color: core.RGBA(am.c0, 0.78)},
+			{T: 0.78, Color: core.RGBA(am.c1, 0.55)},
+			{T: 1.0, Color: core.RGBA(am.c1, 0.0)},
+		},
+		Seed: seed,
+	}
+}
+
+func (ps *particleSystem3D) newBiomeAmbientEmitter(am biomeAmbient, density float32) *particles.Emitter3D {
+	turb := ps.allocSeed()
+	return particles.NewEmitter3D(biomeAmbientConfig(am, density, turb, ps.allocSeed()))
 }
 
 // StepAndUploadPedestalOnly steps and uploads ONLY the Character Select / Create

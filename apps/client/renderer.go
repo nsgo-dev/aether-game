@@ -1484,7 +1484,12 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 	r.hasViewProj = true
 	frustum := extractFrustum(r.lastViewProj)
 	r.camera.WriteCamera(cam)
-	r.skyPipe.WriteCamera(cam)
+	// The sky panorama darkens with the time of day (weatherBlend.skyExposure, dayLighting).
+	skyU := render3d.NewSkyboxUniform(cam)
+	if r.hasWeather && r.weather.skyExposure > 0 {
+		skyU.Exposure = r.weather.skyExposure
+	}
+	r.skyPipe.Write(skyU)
 
 	r.envDraws = r.envDraws[:0]
 	r.charDraws = r.charDraws[:0]
