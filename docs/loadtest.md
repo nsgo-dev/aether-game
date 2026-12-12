@@ -4,7 +4,7 @@
 
 ## Running it
 
-Against an in-process server (memory character store behind the same write-behind save queue `cmd/server` uses, room cap sized for the bots):
+Against an in-process server and account service, wired as `cmd/server -auth-secret` wires them (memory character and account store behind the same write-behind save queue `cmd/server` uses, a random join-token secret, room cap sized for the bots). Every bot registers its own account, creates its character and joins with that character's join token; anonymous joins are refused:
 
 ```sh
 go run ./cmd/loadtest -local -hub -clients 200 -duration 120s
@@ -18,21 +18,24 @@ go run ./cmd/loadtest -ws ws://host:8443 -hub -clients 200 -duration 120s -metri
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `-local` | off | Start an in-process server instead of dialing `-ws` |
+| `-local` | off | Start an in-process server and account service instead of dialing `-ws`; every bot logs in through the account API |
+| `-bcrypt-cost` | production minimum | With `-local`, the account service's bcrypt cost (logins finish before the measured window) |
 | `-hub` | off | Quick-join every bot into the open-world hub shards; without it bots spread over `-rooms` tagged rooms |
 | `-dungeon-share` | 0.3 | With `-hub`, the fraction of bots that leave the hub for their own dungeon instance once seated |
 | `-clients`, `-duration`, `-rate` | 12, 10s, 30 | Bots, run length, input rate per bot (Hz) |
 | `-metrics-url` | none | Remote `/metrics` to read tick quantiles, room counts and save-queue gauges from |
 | `-max-tick-p99` | 20ms | Fail when the room tick p99 exceeds it (0 disables) |
+| `-max-snapshot-p99` | 250ms | Fail when the snapshot latency p99 exceeds it (0 disables) |
 | `-max-disconnects` | 0 | Fail when more seated bots than this disconnect unexpectedly |
 | `-stall-after` | 5s | A seated bot that hears nothing from the server for this long counts as disconnected |
-| `-auth-url`, `-account-prefix`, `-password` | none | Log every bot into its own account on a server with `-auth-secret` (remote only) |
+| `-auth-url`, `-account-prefix`, `-password` | none, `loadbot`, `loadbot-password` | Log every bot into its own account on a remote server with `-auth-secret` (`-local` uses its own account service and the prefix and password) |
 
-Every bot walks in circles and casts at its target. Dungeon bots send `CmdEnterDungeon` once seated in the hub (repeating every 3 s until they are moved) and fight the boss for the rest of the run. Hub bots that walk into a plaza portal start a run of their own too, so the number of bots in instances can exceed the dungeon share.
+All logins finish before the run starts. A bot the server answers with "login busy" (`JoinRejectRateLimited`, the server verifies a burst of joins a few at a time) retries its Join after a backoff of 250 ms doubling up to 4 s, at most 10 times, as the game client does; any other refusal counts the bot as not connected and is printed with its reason. Every bot walks in circles and casts at its target. Dungeon bots send `CmdEnterDungeon` once seated in the hub (repeating every 3 s until they are moved) and fight the boss for the rest of the run. Hub bots that walk into a plaza portal start a run of their own too, so the number of bots in instances can exceed the dungeon share.
 
 ## What it reports and checks
 
-- **Snapshots**: count, bytes, how many arrived delta-compressed, and the inter-arrival time between new snapshots per bot (p50/p95/p99/max). It is sampled at the bot's input rate, so the resolution is about 33 ms. Crowded hub shards send at 10 Hz (100 ms) and instances at 30 Hz.
+- **Snapshot latency** p50/p95/p99/max: for every Input a bot sends inside the measured window, the wall time from sending it to the arrival of the first snapshot whose input acknowledgement (`ExtTagInputAck`, the sequence number of the newest input the server applied before the snapshot) covers it. It is the end-to-end delay a player sees between pressing a key and the server's answer: the trip to the server, the wait for the next room tick and for the room's next snapshot send, and the trip back. Inputs sent while the bot is being moved between rooms, or in a room that does not acknowledge it (more players than `MaxInputAcks`), are not counted. Bots send inputs at `-rate` and drain their connection every 5 ms in between, so arrivals are timed to 5 ms.
+- **Snapshots**: count, bytes, how many arrived delta-compressed, and the inter-arrival time between new snapshots per bot (p50/p95/p99/max), timed to the same 5 ms poll. Crowded hub shards send at 10 Hz (100 ms) and instances at 30 Hz.
 - **Server room tick** p50/p95/p99/max and snapshot fan-out p99. With `-local` these cover exactly the measured window (the first 5 s, or a quarter of a shorter run, are warm-up). With `-metrics-url` they cover the server's lifetime.
 - **Unexpected disconnects**: a seated bot whose send fails, or which hears nothing from the server for `-stall-after`.
 - **Save queue**: peak pending characters, failed writes, and (with `-local`) whether the queue drains within 10 s after the bots leave. The queue holds at most one entry per character, so it cannot grow without bound; more pending characters than bots, failed writes, or a queue that does not drain are breaches.
@@ -40,23 +43,25 @@ Every bot walks in circles and casts at its target. Dungeon bots send `CmdEnterD
 
 Breaches are printed as `BREACH:` lines.
 
-## Reference run: 200 bots for 120 s
+## Reference run: 200 authenticated bots for 120 s
 
-`go run ./cmd/loadtest -local -hub -dungeon-share 0.3 -clients 200 -duration 120s` on blackmac (AMD Ryzen 9 3900X, 12 cores / 24 threads, 32 GB, macOS 26 x86_64, Go 1.27.5, no `-race`). Server and bots share the machine.
+`go run ./cmd/loadtest -local -hub -dungeon-share 0.3 -clients 200 -duration 120s` on blackmac (AMD Ryzen 9 3900X, 12 cores / 24 threads, 32 GB, macOS 26 x86_64, Go 1.27.5, no `-race`), run on 2026-12-12. Server, account service and bots share the machine. Every bot registered its account at the production bcrypt cost, created its character and joined with its join token.
 
 | Measure | Result |
 |---|---|
-| Bots connected / errors / unexpected disconnects | 200 / 0 / 0 |
-| Rooms at the end | 4 hub shards, 99 instances (60 dungeon bots plus hub bots that walked into a portal) |
-| Room tick p50 / p95 / p99 / max | 35 µs / 81 µs / 1.30 ms / 3.7 ms (355,140 ticks) |
-| Snapshot fan-out p99 | 1.24 ms |
-| Snapshot inter-arrival p50 / p95 / p99 / max | 33 ms / 100 ms / 100 ms / 167 ms |
-| Snapshots / delta-compressed | 474,157 / 473,062 |
-| Average snapshot size, downstream per bot | 371 B, about 7.3 KB/s |
+| Bots logged in through the account API / connected / errors / unexpected disconnects | 200 / 200 / 0 / 0 |
+| Join refusals / "login busy" retries | 0 / 0 (an earlier run of the same command needed 1 retry) |
+| Rooms at the end | 4 hub shards, 102 instances (60 dungeon bots plus hub bots that walked into a portal) |
+| Room tick p50 / p95 / p99 / max | 70 µs / 194 µs / 1.92 ms / 25.6 ms (364,128 ticks) |
+| Snapshot fan-out p99 | 1.75 ms |
+| Snapshot latency p50 / p95 / p99 / max | 30 ms / 95 ms / 106 ms / 3.04 s (689,730 inputs) |
+| Snapshot inter-arrival p50 / p95 / p99 / max | 35 ms / 100 ms / 105 ms / 210 ms |
+| Snapshots / delta-compressed | 478,236 / 472,982 |
+| Average snapshot size, downstream per bot | 402 B, about 8 KB/s |
 | Save queue | peak 0 pending, 0 failures, drained after the bots left |
 
-The p99 tick is 6% of the 20 ms budget. The 100 ms inter-arrival is the deliberate 10 Hz cadence of crowded hub shards; bots in instances receive 30 Hz.
+The p99 tick is under 10% of the 20 ms budget. The snapshot latency p99 of about 105 ms is set by the 10 Hz snapshot cadence of crowded hub shards (an input waits up to 100 ms for the next hub snapshot); bots in instances get 30 Hz snapshots. The maximum is a single outlier beyond the 99.9th percentile that appeared in every 120 s run; its cause is not known yet.
 
 ## CI gate
 
-`TestLoadtestCapacity50BotsMixedRooms` (`cmd/loadtest/main_test.go`) runs 50 bots for 20 s against an in-process server, 30% of them in dungeon instances, and requires no breach: room tick p99 at most 20 ms, no unexpected disconnect, a healthy save queue, at least 15 instances next to a populated hub, mostly delta-compressed snapshots, a snapshot inter-arrival p99 under 1 s and no gap longer than 5 s. CI runs the suite under `-race`, which slows the snapshot fan-out tail most (1.2 ms p99 without it, 31 to 38 ms with it on the same host), so under `-race` the tick limit is scaled 4× and only gross regressions fail. The 20 ms target itself is checked by running the test without `-race`. It is skipped with `-short`.
+`TestLoadtestCapacity50BotsMixedRooms` (`cmd/loadtest/main_test.go`) runs 50 bots for 20 s against an in-process server and account service (every bot registers, creates its character and joins with its join token; the test uses the minimum bcrypt cost to keep account creation fast), 30% of them in dungeon instances, and requires no breach: room tick p99 at most 20 ms, snapshot latency p99 at most 250 ms, no unexpected disconnect, a healthy save queue, at least 15 instances next to a populated hub, mostly delta-compressed snapshots, a snapshot inter-arrival p99 under 1 s and no gap longer than 5 s. CI runs the suite under `-race`, which slows the snapshot fan-out tail most (1.2 ms p99 without it, 31 to 38 ms with it on the same host), so under `-race` the tick and snapshot latency limits are scaled 4× and only gross regressions fail. The 20 ms and 250 ms targets themselves are checked by running the test without `-race`; on blackmac that run measured tick p99 1.83 ms and snapshot latency p50 / p95 / p99 30 / 90 / 90 ms. It is skipped with `-short`.

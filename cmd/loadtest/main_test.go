@@ -12,6 +12,7 @@ import (
 
 	"github.com/nsgo-dev/aether-game/pkg/auth"
 	"github.com/nsgo-dev/aether-game/pkg/progression"
+	"github.com/nsgo-dev/aether-game/pkg/protocol"
 	"github.com/nsgo-dev/aether-game/pkg/server"
 	"github.com/nsgo-dev/aether-game/pkg/sim"
 	"github.com/nsgo-dev/game/pkg/online/netplay"
@@ -67,7 +68,7 @@ func TestMultiRoomConcurrentWebSocketLoadtest(t *testing.T) {
 	}
 }
 
-// The capacity gate run by CI: 50 bots for 20 s against an in-process server, 70% in the open-world hub and 30% fighting in their own dungeon instances, must keep the room tick p99 within 20 ms with no unexpected disconnect, a healthy save queue and snapshots flowing (mostly delta-compressed) to every bot.
+// The capacity gate run by CI: 50 bots that each register an account, create a character and join with its join token, run for 20 s against an in-process server and account service, 70% in the open-world hub and 30% fighting in their own dungeon instances. The run must keep the room tick p99 within 20 ms and the snapshot latency p99 within 250 ms with no unexpected disconnect, a healthy save queue and snapshots flowing (mostly delta-compressed) to every bot.
 func TestLoadtestCapacity50BotsMixedRooms(t *testing.T) {
 	if testing.Short() {
 		t.Skip("20 s capacity run skipped in -short mode")
@@ -76,8 +77,9 @@ func TestLoadtestCapacity50BotsMixedRooms(t *testing.T) {
 	defer cancel()
 	limits := defaultLimits
 	if raceEnabled() {
-		// The race detector slows the fan-out tail most (measured 1.2 ms p99 without it, 38 ms with it on the same host), so the -race CI run only catches gross regressions; the 20 ms target is checked by the non-race run documented in docs/loadtest.md.
+		// The race detector slows the fan-out tail most (measured 1.2 ms p99 without it, 38 ms with it on the same host), so the -race CI run only catches gross regressions; the 20 ms and 250 ms targets are checked by the non-race run documented in docs/loadtest.md.
 		limits.maxTickP99 *= raceTickSlowdown
+		limits.maxSnapshotP99 *= raceTickSlowdown
 	}
 	cfg := loadConfig{
 		clients:      50,
@@ -86,21 +88,26 @@ func TestLoadtestCapacity50BotsMixedRooms(t *testing.T) {
 		hub:          true,
 		dungeonShare: 0.3,
 		limits:       limits,
+		// bcrypt.MinCost: account creation happens before the measured window, and the production cost would only slow the -race run down.
+		bcryptCost: 4,
 	}
 	rep, err := runLocal(ctx, cfg)
 	if err != nil {
 		t.Fatalf("runLocal: %v", err)
 	}
-	t.Logf("connected=%d snapshots=%d deltas=%d gaps p50/p95/p99=%v/%v/%v tick p50/p95/p99/max=%v/%v/%v/%v fanout p99=%v rooms=%+v instance bots=%d save peak=%d disconnects=%d",
-		rep.ClientsConnected, rep.TotalSnapshots, rep.DeltaSnapshots, rep.SnapshotGaps.P50, rep.SnapshotGaps.P95, rep.SnapshotGaps.P99, rep.Tick.P50, rep.Tick.P95, rep.Tick.P99, rep.Tick.Max, rep.Fanout.P99, rep.Rooms, rep.InstanceBots, rep.SavePeak, rep.Disconnects)
+	t.Logf("connected=%d authenticated=%d snapshots=%d deltas=%d latency p50/p95/p99/max=%v/%v/%v/%v gaps p50/p95/p99=%v/%v/%v tick p50/p95/p99/max=%v/%v/%v/%v fanout p99=%v rooms=%+v instance bots=%d save peak=%d disconnects=%d",
+		rep.ClientsConnected, rep.AuthenticatedBots, rep.TotalSnapshots, rep.DeltaSnapshots, rep.SnapshotLatency.P50, rep.SnapshotLatency.P95, rep.SnapshotLatency.P99, rep.SnapshotLatency.Max, rep.SnapshotGaps.P50, rep.SnapshotGaps.P95, rep.SnapshotGaps.P99, rep.Tick.P50, rep.Tick.P95, rep.Tick.P99, rep.Tick.Max, rep.Fanout.P99, rep.Rooms, rep.InstanceBots, rep.SavePeak, rep.Disconnects)
 	for _, b := range rep.Breaches {
 		t.Errorf("capacity breach: %s", b)
 	}
 	if rep.Errors != 0 || rep.ClientsConnected != cfg.clients {
 		t.Fatalf("errors=%d connected=%d, want 0 and %d", rep.Errors, rep.ClientsConnected, cfg.clients)
 	}
-	if rep.TickSource != "in-process" || rep.Tick.Count == 0 || rep.SnapshotGaps.Count == 0 {
-		t.Fatalf("window not measured: tick source %q, %d ticks, %d snapshot gaps", rep.TickSource, rep.Tick.Count, rep.SnapshotGaps.Count)
+	if rep.AuthenticatedBots != cfg.clients {
+		t.Fatalf("%d of %d bots logged in through the account API", rep.AuthenticatedBots, cfg.clients)
+	}
+	if rep.TickSource != "in-process" || rep.Tick.Count == 0 || rep.SnapshotGaps.Count == 0 || rep.SnapshotLatency.Count == 0 {
+		t.Fatalf("window not measured: tick source %q, %d ticks, %d snapshot gaps, %d latency samples", rep.TickSource, rep.Tick.Count, rep.SnapshotGaps.Count, rep.SnapshotLatency.Count)
 	}
 	// Hub bots walking their circles can also step into the Spire Portal and start a run of their own, so 15 is a floor.
 	if rep.Rooms.Instance < 15 || rep.Rooms.Hub < 1 || rep.InstanceBots < 15 || rep.InstanceBots >= cfg.clients {
@@ -138,14 +145,106 @@ func raceEnabled() bool {
 
 func TestCheckLimitsFlagsEveryBreach(t *testing.T) {
 	cfg := loadConfig{clients: 10, hub: true, dungeonShare: 0.3, limits: defaultLimits, srv: &server.Server{}}
-	rep := loadReport{TickSource: "in-process", Tick: latencySummary{P99: 25 * time.Millisecond}, Disconnects: 1, SaveAvailable: true, SaveFailures: 2, SavePeak: 11, InstanceBots: 2}
+	rep := loadReport{TickSource: "in-process", Tick: latencySummary{P99: 25 * time.Millisecond}, SnapshotLatency: latencySummary{Count: 9, P99: 400 * time.Millisecond}, Disconnects: 1, SaveAvailable: true, SaveFailures: 2, SavePeak: 11, InstanceBots: 2}
 	got := checkLimits(rep, cfg)
-	if len(got) != 6 {
-		t.Fatalf("breaches = %q, want tick, disconnect, save failure, undrained queue, queue peak and missing dungeon bots", got)
+	if len(got) != 7 {
+		t.Fatalf("breaches = %q, want tick, snapshot latency, disconnect, save failure, undrained queue, queue peak and missing dungeon bots", got)
 	}
-	rep = loadReport{TickSource: "in-process", Tick: latencySummary{P99: 5 * time.Millisecond}, SaveAvailable: true, SaveDrained: true, SavePeak: 4, InstanceBots: 3}
+	rep = loadReport{TickSource: "in-process", Tick: latencySummary{P99: 5 * time.Millisecond}, SnapshotLatency: latencySummary{Count: 9, P99: 120 * time.Millisecond}, SaveAvailable: true, SaveDrained: true, SavePeak: 4, InstanceBots: 3}
 	if got := checkLimits(rep, cfg); len(got) != 0 {
 		t.Fatalf("healthy run flagged %q", got)
+	}
+}
+
+// sendSink is a transport whose Send always succeeds; only Send is used.
+type sendSink struct{ netplay.Transport }
+
+func (sendSink) Send(netplay.PeerID, netplay.Channel, []byte) error { return nil }
+
+// The snapshot latency of an input is the time from sending it to the first snapshot whose acknowledgement covers its sequence number: one ack covers every older pending input, inputs sent before the measured window give no sample, a room move forgets what the old room never acknowledged, and only Input packets are tracked.
+func TestAckLatencyMeasuresInputToAcknowledgingSnapshot(t *testing.T) {
+	t0 := time.Unix(1000, 0)
+	ms := func(n int) time.Time { return t0.Add(time.Duration(n) * time.Millisecond) }
+	a := &ackLatency{from: ms(10)}
+	a.sent(1, ms(0)) // before the window
+	a.sent(2, ms(10))
+	a.sent(3, ms(40))
+	a.sent(3, ms(45)) // a repeated sequence number is ignored
+	a.acked(2, ms(60))
+	a.acked(2, ms(70)) // an ack already seen adds nothing
+	a.acked(3, ms(100))
+	got := a.result()
+	want := []time.Duration{50 * time.Millisecond, 60 * time.Millisecond}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Fatalf("samples = %v, want %v", got, want)
+	}
+
+	a.sent(4, ms(110))
+	a.sent(5, ms(120))
+	a.forget()
+	a.sent(6, ms(130))
+	a.acked(6, ms(150))
+	if got := a.result(); len(got) != 3 || got[2] != 20*time.Millisecond {
+		t.Fatalf("after a room move samples = %v, want only input 6 (20ms) added", got)
+	}
+
+	// Nobody acknowledges: pending inputs stay bounded.
+	for i := range 2 * maxPendingInputs {
+		a.sent(uint32(100+i), ms(200+i))
+	}
+	if len(a.pending) != maxPendingInputs {
+		t.Fatalf("%d pending inputs, want the cap %d", len(a.pending), maxPendingInputs)
+	}
+
+	// The transport wrapper notes only Input packets, by their own sequence number.
+	tr := &countingTransport{Transport: sendSink{}, inputs: &ackLatency{}}
+	if err := tr.Send(1, netplay.ChannelUnreliable, protocol.EncodeInput(protocol.Input{Seq: 42})); err != nil {
+		t.Fatal(err)
+	}
+	if err := tr.Send(1, netplay.ChannelReliableOrdered, protocol.EncodeCommand(protocol.Command{Kind: protocol.CmdPickupLoot})); err != nil {
+		t.Fatal(err)
+	}
+	if p := tr.inputs.pending; len(p) != 1 || p[0].seq != 42 {
+		t.Fatalf("tracked inputs = %+v, want only seq 42", p)
+	}
+	s := summarize([]time.Duration{30 * time.Millisecond, 10 * time.Millisecond, 20 * time.Millisecond, 40 * time.Millisecond})
+	if s.Count != 4 || s.P50 != 20*time.Millisecond || s.P99 != 40*time.Millisecond || s.Max != 40*time.Millisecond {
+		t.Fatalf("summarize = %+v", s)
+	}
+}
+
+// -local starts a server that requires join tokens next to its own account service: anonymous bots are refused, and bots that register, create their characters and join with their tokens are seated and measured.
+func TestLocalServerRequiresAccountLogin(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	local, err := newLocalServer(ctx, 4, true, 4)
+	if err != nil {
+		t.Fatalf("newLocalServer: %v", err)
+	}
+	defer func() {
+		if err := local.stop(); err != nil {
+			t.Errorf("stop: %v", err)
+		}
+	}()
+	cfg := loadConfig{wsURL: local.wsURL, clients: 4, duration: 1500 * time.Millisecond, rate: sim.DefaultTickRate, hub: true, srv: local.srv}
+	rep, err := runLoadtest(ctx, cfg)
+	if err != nil || rep.ClientsConnected != 0 || rep.AuthenticatedBots != 0 {
+		t.Fatalf("anonymous bots: err=%v connected=%d authenticated=%d, want nobody seated", err, rep.ClientsConnected, rep.AuthenticatedBots)
+	}
+	cfg.authURL, cfg.accountPrefix, cfg.password = local.authURL, "localbot", "localbot-password"
+	cfg.duration = 4 * time.Second
+	rep, err = runLoadtest(ctx, cfg)
+	if err != nil {
+		t.Fatalf("runLoadtest: %v", err)
+	}
+	if rep.Errors != 0 || rep.ClientsConnected != 4 || rep.AuthenticatedBots != 4 || rep.TotalProfiles != 4 {
+		t.Fatalf("authenticated bots: errors=%d connected=%d authenticated=%d profiles=%d, want 0/4/4/4", rep.Errors, rep.ClientsConnected, rep.AuthenticatedBots, rep.TotalProfiles)
+	}
+	if rep.SnapshotLatency.Count == 0 || rep.SnapshotLatency.P50 <= 0 {
+		t.Fatalf("no snapshot latency measured: %+v", rep.SnapshotLatency)
+	}
+	if _, err := runLocal(ctx, loadConfig{authURL: "http://127.0.0.1:1"}); err == nil {
+		t.Fatal("-local with -auth-url must be refused")
 	}
 }
 
