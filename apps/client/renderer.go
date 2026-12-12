@@ -326,11 +326,45 @@ type toonRenderer struct {
 	lastShadowFocusZ       float32
 	shadowTick             int
 	frames                 int
+
+	// dev is the device the renderer was set up on.
+	dev *gpu.Device
+	// camRig smooths and collides the third-person world camera (camera.go); camHub and camDungeon are the collision spaces it keeps clear of.
+	camRig     cameraRig
+	camHub     cameraWorld
+	camDungeon [3]cameraWorld
+	// stats describes the most recent drawn frame (frame_budget_test.go and the settings overlay read it).
+	stats frameStats
+}
+
+// frameStats records the CPU cost and the GPU draw calls of one frame.
+type frameStats struct {
+	// build is the CPU time from the start of draw until the draw lists are complete, before any render pass is encoded.
+	build time.Duration
+	draws drawCallCounts
+}
+
+// drawCallCounts is the number of draw calls a frame submits, by pass.
+type drawCallCounts struct {
+	shadow    int // shadow-map casters (only on frames that re-render the shadow map)
+	opaque    int
+	character int
+	sky       int
+	alpha     int
+	additive  int
+	particles int // instanced particle batches
+	trails    int
+	post      int // post stack and present passes
+}
+
+func (d drawCallCounts) total() int {
+	return d.shadow + d.opaque + d.character + d.sky + d.alpha + d.additive + d.particles + d.trails + d.post
 }
 
 func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string) error {
 	*r = toonRenderer{
 		cx:        cx,
+		dev:       dev,
 		peerAnims: make(map[netplay.PeerID]*peerAnimState),
 		startTime: time.Now(),
 	}
@@ -934,6 +968,8 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 		gatherNodeY:   r.gatherNodeY,
 	})
 	r.particles = particleSys
+	// Camera collision bounds come from the unbaked props: baking merges props into region-sized meshes whose bounds would be far too loose.
+	r.buildCameraWorlds(cpuMeshes)
 	r.hubStaticProps = bakeStaticProps(cx, dev, r.hubStaticProps, cpuMeshes, "aether.hub.batch")
 	r.hubFountainProps = bakeStaticProps(cx, dev, r.hubFountainProps, cpuMeshes, "aether.fountain.batch")
 	for wing := range r.dungeonStaticProps {
@@ -1319,11 +1355,33 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	if !r.ready() || r.skipDraw {
 		return nil
 	}
-	dev := frame.Device()
 	w, h := frame.Size()
 	if w <= 0 || h <= 0 {
 		return nil
 	}
+	sf, err := r.buildScene(frame.Device(), w, h, snap, localPeer, allyTarget, camYaw, camPitch, camDist, chestMask, waypointMask, skyseedMask, vfx, now, lobbyPreview, shakeAmt, bossFlash)
+	if err != nil {
+		return err
+	}
+	return r.encodeScene(frame, sf)
+}
+
+// sceneFrame is what buildScene hands to encodeScene: the camera, the lighting and the flags of the finished draw lists (r.envDraws, r.charDraws, r.shadowCasters, the trails and the particles).
+type sceneFrame struct {
+	rs            renderSettings
+	cam           *scene3d.Camera
+	focus         math3d.Vec3
+	zone, wing    uint8
+	wb            weatherBlend
+	atmo          toonchar.EnvSceneAtmosphere
+	charLight     render3d.ToonLight
+	hasTrails     bool
+	showParticles bool
+}
+
+// buildScene does all the CPU work of a frame: it places the camera, culls and fills the draw lists, animates the characters and steps the particles, uploading per-frame buffers to dev without recording any render pass. Its duration is r.stats.build.
+func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snapshot, localPeer netplay.PeerID, allyTarget netplay.PeerID, camYaw, camPitch, camDist float32, chestMask, waypointMask, skyseedMask uint16, vfx []activeVFX, now time.Time, lobbyPreview bool, shakeAmt float32, bossFlash bool) (sceneFrame, error) {
+	buildStart := time.Now()
 	rs := activeRenderSettings()
 
 	dt := time.Second / 60
@@ -1403,16 +1461,25 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if camPitch <= 0 {
 			camPitch = cameraPitch
 		}
-		if shakeAmt > 0.001 {
-			focus.X += float32(math.Sin(float64(elapsedSec*65))) * shakeAmt
-			focus.Y += float32(math.Cos(float64(elapsedSec*78))) * shakeAmt * 0.7
-		}
 	}
 
-	orbit := scene3d.NewOrbitController(focus, camDist)
-	orbit.SetAngles(camYaw, camPitch)
 	cam := scene3d.NewPerspectiveCamera(math3d.Vec3{}, cameraFOV, float32(w)/float32(h), cameraNear, min(float32(cameraFar), rs.ViewDistance))
-	orbit.Apply(cam)
+	if mode == sceneWorld && !lobbyPreview {
+		// Gameplay camera: zoom limits, terrain and prop collision, tighter in dungeons, critically damped follow (camera.go). The shake only moves the look-at point, so it can never push the eye into geometry.
+		cw, space := r.cameraWorldFor(snap.Zone, snap.EncounterIndex)
+		eye, look := r.camRig.step(focus, camYaw, camPitch, camDist, cw, space, float32(dt.Seconds()))
+		if shakeAmt > 0.001 {
+			look.X += float32(math.Sin(float64(elapsedSec*65))) * shakeAmt
+			look.Y += float32(math.Cos(float64(elapsedSec*78))) * shakeAmt * 0.7
+		}
+		cam.Pos = eye
+		cam.Rot = math3d.LookRotation(look.Sub(eye), math3d.Vec3Up())
+	} else {
+		r.camRig.reset()
+		orbit := scene3d.NewOrbitController(focus, camDist)
+		orbit.SetAngles(camYaw, camPitch)
+		orbit.Apply(cam)
+	}
 	r.lastViewProj = cam.ViewProj()
 	r.hasViewProj = true
 	frustum := extractFrustum(r.lastViewProj)
@@ -1689,13 +1756,11 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				if unlocked {
 					orbMat = r.matCrystal
 				}
-				colScaleY := float32(0.55)
 				orbH := float32(3.15)
 				if wp.IsStatue {
-					colScaleY = 0.92
 					orbH = 4.95
 				}
-				colXf := math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: colScaleY, Z: 0.56}))
+				colXf := waypointColumnXf(wp, wy)
 				r.addSoftShadow(wp.X, wy, wp.Z, 1.25)
 				r.envDraws = appendWorldPropDraws(r.envDraws, r.propPillar, colXf, true)
 				r.envDraws = append(r.envDraws,
@@ -1763,7 +1828,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				}
 				opened := chestMask&(1<<uint(i)) != 0
 				r.addSoftShadow(ch.X, cy, ch.Z, 0.95)
-				chestXf := trsYMat4(ch.X, cy, ch.Z, float32(i)*0.7, 1, 1, 1)
+				chestXf := chestPropXf(i, ch.X, cy, ch.Z)
 				r.envDraws = appendWorldPropDraws(r.envDraws, r.propChest, chestXf, true)
 				if !opened {
 					r.envDraws = append(r.envDraws, toonchar.EnvDraw{
@@ -2275,7 +2340,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 		animState, err := r.getPeerAnim(dev, p.PeerID)
 		if err != nil {
-			return err
+			return sceneFrame{}, err
 		}
 
 		// Smooth 20Hz sim-tick velocity into 60fps render frames without dropping to 0 between ticks!
@@ -2389,7 +2454,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		if r.customAvatarMesh != nil && r.customAvatarMat != nil && p.PeerID == localPeer {
 			joints, _, _ := animState.animator.Evaluate(animInput, worldMat, dt)
 			if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
-				return err
+				return sceneFrame{}, err
 			}
 			avMat := r.customAvatarMat
 			if p.Flags&protocol.PlayerFlagShielded != 0 {
@@ -2767,6 +2832,29 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		},
 	}
 
+	// The draw lists are complete: everything after this only encodes them into render passes.
+	r.stats = frameStats{build: time.Since(buildStart)}
+	return sceneFrame{
+		rs:            rs,
+		cam:           cam,
+		focus:         focus,
+		zone:          snap.Zone,
+		wing:          snap.EncounterIndex,
+		wb:            wb,
+		atmo:          atmo,
+		charLight:     charLight,
+		hasTrails:     hasTrails,
+		showParticles: showParticles,
+	}, nil
+}
+
+// encodeScene records the shadow, scene, post and present passes of the draw lists buildScene filled, submits the frame and fills r.stats.draws.
+func (r *toonRenderer) encodeScene(frame *gpu.Frame, sf sceneFrame) error {
+	dev := frame.Device()
+	w, h := frame.Size()
+	rs, cam, focus, wb, atmo, charLight, hasTrails, showParticles := sf.rs, sf.cam, sf.focus, sf.wb, sf.atmo, sf.charLight, sf.hasTrails, sf.showParticles
+	sunDir := wb.sunDir
+
 	// Player graphics settings (ui_config_settings.go): bloom/SSAO stages and the render scale. A scaled scene only renders when the FXAA present pass upsamples it to the window; the direct swapchain path keeps full size.
 	_ = r.postStack.SetBloom(rs.Bloom, render3d.BloomConfig{})
 	_ = r.postStack.SetSSAO(rs.SSAO, render3d.SSAOConfig{})
@@ -2797,9 +2885,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	// on macOS Metal (https://github.com/nsgo-dev/nsgo/issues/3572).
 	r.shadowTick++
 	movedDistSq := (focus.X-r.lastShadowFocusX)*(focus.X-r.lastShadowFocusX) + (focus.Z-r.lastShadowFocusZ)*(focus.Z-r.lastShadowFocusZ)
-	needShadowPass := !r.shadowValid || r.lastShadowZone != snap.Zone || (snap.Zone == protocol.ZoneDungeon && r.lastShadowWing != snap.EncounterIndex) || r.prevShadOff != r.shadowsOff || (!r.shadowsOff && movedDistSq > 4.0)
+	needShadowPass := !r.shadowValid || r.lastShadowZone != sf.zone || (sf.zone == protocol.ZoneDungeon && r.lastShadowWing != sf.wing) || r.prevShadOff != r.shadowsOff || (!r.shadowsOff && movedDistSq > 4.0)
 	if !needShadowPass && !r.shadowsOff {
-		if snap.Zone == protocol.ZoneDungeon {
+		if sf.zone == protocol.ZoneDungeon {
 			needShadowPass = r.shadowTick%2 == 0
 		} else if movedDistSq > 0.12 && r.shadowTick%2 == 0 {
 			needShadowPass = true
@@ -2828,12 +2916,13 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			for _, sc := range r.shadowCasters {
 				r.shadowMap.DrawCaster(shadowPass, sc.mesh, sc.transform)
 			}
+			r.stats.draws.shadow = len(r.shadowCasters)
 		}
 		shadowPass.End()
 		r.shadowValid = true
 		r.prevShadOff = r.shadowsOff
-		r.lastShadowZone = snap.Zone
-		r.lastShadowWing = snap.EncounterIndex
+		r.lastShadowZone = sf.zone
+		r.lastShadowWing = sf.wing
 		r.lastShadowFocusX = focus.X
 		r.lastShadowFocusZ = focus.Z
 	}
@@ -2846,8 +2935,8 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	if activeSky == 0 {
 		activeSky = skyColor
 	}
-	if snap.Zone == protocol.ZoneDungeon {
-		wing := int(snap.EncounterIndex) % len(r.dungeonSkyColors)
+	if sf.zone == protocol.ZoneDungeon {
+		wing := int(sf.wing) % len(r.dungeonSkyColors)
 		if r.dungeonSkyColors[wing] != 0 {
 			activeSky = r.dungeonSkyColors[wing]
 		}
@@ -2893,7 +2982,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	}
 	pass.End()
 
-	if r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid() {
+	useFXAA := r.fxaaTarget != nil && r.fxaaPass != nil && r.fxaaPass.Valid()
+	r.stats.draws = sceneDrawCalls(r.envDraws, len(r.charDraws), r.stats.draws.shadow, !r.vfxOff, hasTrails, showParticles, r.particles, rs, useFXAA)
+
+	if useFXAA {
 		if err := r.postStack.ApplyScene(dev, frame, r.fxaaTarget.Texture()); err != nil {
 			return err
 		}
@@ -2918,6 +3010,54 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 	frame.Submit()
 	r.frames++
 	return nil
+}
+
+// countEnvDraws is the number of draws toonchar.EnvRenderer.Draw issues for blend mode: one per entry of that mode with a valid mesh and material.
+func countEnvDraws(draws []toonchar.EnvDraw, mode toonchar.EnvBlendMode) int {
+	n := 0
+	for i := range draws {
+		d := &draws[i]
+		if d.Blend == mode && d.Mesh != nil && d.Mesh.Valid() && d.Material != nil && d.Material.Valid() {
+			n++
+		}
+	}
+	return n
+}
+
+// sceneDrawCalls counts the draw calls of one frame from its finished draw lists: the shadow casters drawn this frame, the environment draws per blend pass (the additive pass only with VFX on), the character draws, the skybox, the instanced particle batches, the ribbon trails, and one full-screen draw per post stage (composite, bloom, SSAO, FXAA present). A post stage that issues several internal passes is still counted once, so the figure is a lower bound.
+func sceneDrawCalls(env []toonchar.EnvDraw, chars, shadow int, vfx, trails, showParticles bool, ps *particleSystem3D, rs renderSettings, fxaa bool) drawCallCounts {
+	d := drawCallCounts{
+		shadow:    shadow,
+		opaque:    countEnvDraws(env, toonchar.EnvOpaque),
+		character: chars,
+		sky:       1,
+		alpha:     countEnvDraws(env, toonchar.EnvAlpha),
+		post:      1,
+	}
+	if vfx {
+		d.additive = countEnvDraws(env, toonchar.EnvAdditive)
+		if trails {
+			d.trails = 1
+		}
+	}
+	if showParticles && ps != nil {
+		if ps.alphaCount > 0 {
+			d.particles++
+		}
+		if vfx && ps.addCount > 0 {
+			d.particles++
+		}
+	}
+	if rs.Bloom {
+		d.post++
+	}
+	if rs.SSAO {
+		d.post++
+	}
+	if fxaa {
+		d.post++
+	}
+	return d
 }
 
 func unitCubeMesh() render3d.Mesh {
