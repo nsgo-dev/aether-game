@@ -54,6 +54,46 @@ jobs:
         shell: bash
         run: CGO_ENABLED=0 go build -o bin/aether-server ./cmd/server
 
+  # Statement coverage floors (scripts/coverage-check.sh): 75% for pkg/sim, pkg/protocol, pkg/server, pkg/progression and pkg/auth, 50% for the apps/client logic files. The numbers are printed in the log and in the job summary; any package below its floor fails the job.
+  coverage:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Coverage floors
+        shell: bash
+        run: |
+          set -o pipefail
+          COVERAGE_DIR=coverage COVERAGE_VERBOSE=1 scripts/coverage-check.sh | tee coverage-summary.txt
+      - name: Coverage summary
+        if: always()
+        shell: bash
+        run: |
+          if [ -f coverage-summary.txt ]; then
+            { echo '### Coverage'; echo '```'; cat coverage-summary.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: coverage-profiles
+          path: coverage
+          if-no-files-found: ignore
+
+  # The release web client (GOOS=js GOARCH=wasm, go tool nsgo build -target web) must stay within 25 MiB gzip for everything the browser downloads before the login screen (scripts/web-size-check.sh).
+  web-size:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Web client download budget
+        run: scripts/web-size-check.sh
+
   # Cross-target vet from one host: every desktop GOOS plus WebAssembly, all with cgo off (the repository is pure Go).
   vet-cross:
     strategy:
