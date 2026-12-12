@@ -1,12 +1,14 @@
 package main
 
 import (
+	"embed"
 	"math"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/gltf"
 	"github.com/nsgo-dev/game/pkg/sceneformat"
 )
 
@@ -100,5 +102,47 @@ func checkFieldObjects(t *testing.T, objects []sceneformat.ObjectDoc) {
 			}
 		}
 		checkFieldObjects(t, o.Children)
+	}
+}
+
+func TestSanctuaryModels(t *testing.T) {
+	for _, group := range []struct {
+		dir   string
+		fs    embed.FS
+		count int
+	}{
+		{"pets", embeddedPetsFS, 10},
+		{"mounts", embeddedMountsFS, 5},
+		{"world", embeddedWorldFS, 12},
+	} {
+		dir := "assets/models/" + group.dir
+		entries, err := group.fs.ReadDir(dir)
+		if err != nil || len(entries) != group.count {
+			t.Fatalf("%s: %d embedded assets, expected %d: %v", dir, len(entries), group.count, err)
+		}
+		for _, entry := range entries {
+			t.Run(entry.Name(), func(t *testing.T) {
+				raw, err := group.fs.ReadFile(dir + "/" + entry.Name())
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc, err := gltf.Load(raw, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(doc.Meshes) != 1 || len(doc.Meshes[0].Primitives) != 1 || len(doc.Materials) != 1 || doc.Materials[0].BaseColorTexture == nil || doc.Materials[0].MetallicRoughnessTexture == nil {
+					t.Fatal("expected one textured palette primitive")
+				}
+				mesh := doc.Meshes[0].Primitives[0]
+				if len(mesh.Indices) == 0 || len(mesh.Indices) > 15000 || len(mesh.Positions) != len(mesh.Normals) || len(mesh.Positions) != len(mesh.TexCoords0) {
+					t.Fatalf("invalid vertex streams or triangle budget (%d triangles)", len(mesh.Indices)/3)
+				}
+				for i := range doc.Images {
+					if _, err := doc.DecodeImage(i); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
 	}
 }

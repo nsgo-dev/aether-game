@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-field build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -12,9 +12,12 @@ KILN ?= kiln
 WARDROBE_KILN ?= $(KILN)
 FIELD_OUT := apps/client/assets/models/field
 
-build-models: build-wardrobe build-field
+build-models: build-wardrobe build-field build-sanctuary
 	$(KILN) sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
 	$(KILN) sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
+
+build-sanctuary:
+	KILN="$(KILN)" python3 -B assets_src/sanctuary.py
 
 build-field:
 	KILN="$(KILN)" python3 assets_src/field.py

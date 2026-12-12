@@ -116,7 +116,7 @@ def block(c, size, color):
     )
 
 
-def export(name):
+def export(name, folder=None):
     materials = {}
     for part in parts:
         key = part["material"]
@@ -125,7 +125,10 @@ def export(name):
     doc = dict(version=1, name=name, units="m", materials=materials, parts=parts)
     path = SOURCE / (name + ".cad.yaml")
     path.write_text(json.dumps(doc, allow_nan=False))
-    destination = OUT.parent if name.startswith("boss_") or name == "glider" else OUT
+    destination = OUT.parent / folder if folder else OUT
+    if name.startswith("boss_") or name == "glider":
+        destination = OUT.parent
+    destination.mkdir(exist_ok=True, parents=True)
     subprocess.run([KILN, "cad", "-palette-atlas", "-o", destination / (name + ".glb"), path], check=True)
     parts.clear()
 

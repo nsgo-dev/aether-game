@@ -59,7 +59,7 @@ var mountVisualSpecs = [6]mountVisualSpec{
 		seatZ:        -0.14,
 		pose:         toonchar.MountPoseStraddle,
 		shadowRadius: 1.24,
-		brightBoost:  1.95,
+		brightBoost:  1.08,
 	},
 	{ // 2: Frostmane Alpha Wolf (极寒霜狼)
 		fileName:     "mount_wolf.glb",
@@ -70,7 +70,7 @@ var mountVisualSpecs = [6]mountVisualSpec{
 		seatZ:        0.10,
 		pose:         toonchar.MountPoseStraddle,
 		shadowRadius: 1.22,
-		brightBoost:  2.05,
+		brightBoost:  1.08,
 	},
 	{ // 3: Starlight Broom (星辉飞帚)
 		fileName:     "mount_broom.glb",

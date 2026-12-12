@@ -45,8 +45,7 @@ type worldPropPart struct {
 	isFoliage bool
 }
 
-// worldPropGPU holds a multi-primitive textured CC0 architecture or nature prop
-// (KayKit Medieval / Dungeon Remastered / Quaternius Stylized Nature MegaKit).
+// worldPropGPU stores the draw data for textured scenery and companions.
 type worldPropGPU struct {
 	parts []worldPropPart
 }
@@ -164,11 +163,10 @@ func loadWorldPropGPU(
 					alphaCut = 0.42
 				}
 			}
-			sway := float32(0)
+			sway := windSway
 			shadowCol := [3]float32{0.62, 0.67, 0.80}
 			rimCol := [3]float32{0.26, 0.34, 0.48}
-			if alphaCut > 0 {
-				sway = windSway
+			if alphaCut > 0 || windSway > 0 {
 				shadowCol = [3]float32{0.58, 0.70, 0.72}
 				rimCol = [3]float32{0.55, 0.82, 0.46}
 				if strings.Contains(fileName, "sakura") {
