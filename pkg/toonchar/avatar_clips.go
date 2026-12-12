@@ -21,6 +21,7 @@ type AvatarClips struct {
 	joints                     []int
 	hips                       int
 	travel                     math3d.Vec3
+	stride                     map[*gltf.Animation]float32
 	normalize                  math3d.Mat4
 	inverse, palette, previous []math3d.Mat4
 	fallback                   []uint16
@@ -38,7 +39,7 @@ func newAvatarClips(doc *gltf.Document, mapped []uint16, normalize math3d.Mat4) 
 		return nil, nil
 	}
 	p := &AvatarClips{normalize: normalize, hips: -1, joints: joints, clips: make(map[string]*gltf.Animation)}
-	humanoid := vrmHumanoidNodes(doc)
+	humanoid, feet := vrmHumanoidNodes(doc)
 	indices := make([]uint16, len(doc.Nodes))
 	for i, j := range joints {
 		if j < 0 || j >= len(doc.Nodes) {
@@ -90,6 +91,7 @@ func newAvatarClips(doc *gltf.Document, mapped []uint16, normalize math3d.Mat4) 
 	}
 	p.rest = doc.Nodes
 	p.pose.Nodes = slices.Clone(doc.Nodes)
+	p.measureStrides(feet)
 	p.palette = make([]math3d.Mat4, len(joints))
 	p.previous = make([]math3d.Mat4, len(joints))
 	return p, indices
@@ -124,6 +126,90 @@ func (p *AvatarClips) sample(clip *gltf.Animation, t float32) bool {
 	copy(p.pose.Nodes, p.rest)
 	clip.Apply(&p.pose, t)
 	return p.pose.ComputeWorldMatrices() == nil
+}
+
+func (p *AvatarClips) measureStrides(feet [2]int) {
+	if len(p.rest) > 4096 {
+		return
+	}
+	for i, foot := range feet {
+		if foot >= 0 {
+			continue
+		}
+		for _, j := range p.joints {
+			name := strings.ToLower(p.rest[j].Name)
+			kind, side := classifyBoneName(name)
+			if kind != boneLeg || side != 2*i-1 || strings.Contains(name, "toe") || strings.Contains(name, "ik") || !(strings.Contains(name, "foot") || strings.Contains(name, "ankle")) {
+				continue
+			}
+			if feet[i] >= 0 {
+				return
+			}
+			feet[i] = j
+		}
+		if feet[i] < 0 {
+			return
+		}
+	}
+	p.stride = make(map[*gltf.Animation]float32)
+	for _, clip := range []*gltf.Animation{p.clips["walk"], p.clips["run"]} {
+		if clip == nil || len(clip.Channels) > 1024 || !p.sample(clip, 0) {
+			continue
+		}
+		start := p.pose.Nodes[p.hips].WorldMatrix
+		if !p.sample(clip, clip.Duration) {
+			continue
+		}
+		end := p.pose.Nodes[p.hips].WorldMatrix
+		if p.normalize.TransformDir(math3d.Vec3{X: end[12] - start[12], Z: end[14] - start[14]}).Len() >= .1 {
+			continue
+		}
+		p.stride[clip] = p.contactStride(clip, feet)
+	}
+}
+
+// Estimate metres per cycle from the median horizontal velocity during alternate low ankle passes. Reject disagreements between feet and discontinuous loops.
+func (p *AvatarClips) contactStride(clip *gltf.Animation, feet [2]int) float32 {
+	const steps = 60
+	var paths [2][steps + 1]math3d.Vec3
+	low := [2]float32{math.MaxFloat32, math.MaxFloat32}
+	for k := 0; k <= steps; k++ {
+		if !p.sample(clip, clip.Duration*(float32(k)/steps)) {
+			return 0
+		}
+		for i, j := range feet {
+			v := p.normalize.Mul(p.pose.Nodes[j].WorldMatrix).TransformPoint(math3d.Vec3{})
+			paths[i][k] = v
+			low[i] = min(low[i], v.Y)
+		}
+	}
+	var stride [2]math3d.Vec3
+	for i, path := range paths {
+		if path[steps].Sub(path[0]).Len() > .05 {
+			return 0
+		}
+		var x, z []float32
+		for k := 1; k <= steps; k++ {
+			a, b := path[k-1], path[k]
+			if max(a.Y, b.Y) > low[i]+.015 || paths[1-i][k].Y < low[1-i]+.025 {
+				continue
+			}
+			d := b.Sub(a).Scale(steps)
+			x = append(x, d.X)
+			z = append(z, d.Z)
+		}
+		if len(x) < 5 {
+			return 0
+		}
+		slices.Sort(x)
+		slices.Sort(z)
+		stride[i] = math3d.Vec3{X: x[len(x)/2], Z: z[len(z)/2]}
+	}
+	distance := stride[0].Add(stride[1]).Len() / 2
+	if distance >= .1 && distance <= 5 && stride[0].Sub(stride[1]).Len() <= .25*distance {
+		return distance
+	}
+	return 0
 }
 
 func (p *AvatarClips) gait(clip *gltf.Animation) bool {
@@ -166,7 +252,7 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 	}
 	seconds := float32(max(0, dt.Seconds()))
 	normalize := p.normalize
-	// Net horizontal travel is removed below. Match its normalized distance to the speed of the rendered body, ignoring small loop seams on in-place clips.
+	// Only measured hip travel is removed below. Inferred stride affects the clock alone.
 	advance := seconds
 	if p.gait(clip) {
 		scale := st.BodyScale
@@ -174,6 +260,9 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 			scale = 1
 		}
 		distance := p.normalize.TransformDir(p.travel).Len() * scale
+		if distance < .1 {
+			distance = p.stride[clip] * scale
+		}
 		if distance >= .1 {
 			advance *= min(3, st.Speed*clip.Duration/distance)
 		}
