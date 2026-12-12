@@ -11,7 +11,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// Procedural item and skill icons. Every icon is drawn here from committed code: a signed-distance silhouette picked from the item's equipment kind, tags and name (or the skill's kind), tinted by its element or theme, framed by rarity, and marked with a small rune derived from a hash of its id so no two catalog entries share pixels.
+// Procedural item icons for the items without a painted illustration under assets/art/ (itemIconFiles). Every icon is drawn here from committed code: a signed-distance silhouette picked from the item's equipment kind, tags and name, tinted by its theme, framed by rarity, and marked with a small rune derived from a hash of its id so no two catalog entries share pixels.
 
 const genIconSize = 64
 
@@ -24,46 +24,6 @@ var (
 // itemIcon returns the procedural icon of item id (cached). Unknown ids still get a deterministic generic icon.
 func itemIcon(id string) core.ImageSource {
 	return cachedGenIcon("item:"+id, func() *image.RGBA { return renderItemIcon(id) })
-}
-
-// skillIcon returns the procedural icon of the class skill whose ability id is id (cached).
-func skillIcon(id string) core.ImageSource {
-	return cachedGenIcon("skill:"+id, func() *image.RGBA { return renderSkillIcon(id) })
-}
-
-// emptySlotGlyphSource is the faint silver silhouette an empty equipment slot shows (cached under key name).
-func emptySlotGlyphSource(name, shape string) core.ImageSource {
-	return cachedGenIcon("slot:"+name, func() *image.RGBA { return drawSlotGlyph(iconShapes[shape]) })
-}
-
-// drawSlotGlyph renders shape as a muted engraving on a dark tile, so an empty slot reads as "nothing equipped" next to the saturated item icons.
-func drawSlotGlyph(shape iconShape) *image.RGBA {
-	if shape == nil {
-		shape = iconShapes["shard"]
-	}
-	img := image.NewRGBA(image.Rect(0, 0, genIconSize, genIconSize))
-	const px = genIconSize / 2.0
-	for y := range genIconSize {
-		for x := range genIconSize {
-			p := iv2{(float64(x)+0.5)/px - 1, (float64(y)+0.5)/px - 1}
-			r := 16 + 8*(1-p.y)
-			g := 18 + 8*(1-p.y)
-			b := 26 + 10*(1-p.y)
-			q := iv2{p.x / 0.82, p.y / 0.82}
-			d := shape(q) * 0.82
-			if cover := smooth01(0.5 - d*px); cover > 0 {
-				edge := smooth01(0.5 - math.Abs(d*px+1.2))
-				fill := 58 + 26*edge
-				r, g, b = r*(1-cover)+fill*cover, g*(1-cover)+(fill+4)*cover, b*(1-cover)+(fill+14)*cover
-			}
-			off := y*img.Stride + x*4
-			img.Pix[off+0] = uint8(math.Min(255, r))
-			img.Pix[off+1] = uint8(math.Min(255, g))
-			img.Pix[off+2] = uint8(math.Min(255, b))
-			img.Pix[off+3] = 255
-		}
-	}
-	return img
 }
 
 func cachedGenIcon(key string, render func() *image.RGBA) core.ImageSource {
@@ -523,64 +483,6 @@ func renderItemIcon(id string) *image.RGBA {
 	}
 	hue += float64(int(seed>>9%41) - 20)
 	return drawGenIcon(iconShapes[itemIconShapeName(def)], hue, iconRarityFrame(def.tags), seed)
-}
-
-type skillIconDef struct {
-	id, element string
-	kind        data.SkillKind
-	classIdx    int
-}
-
-func lookupSkillIconDef(id string) skillIconDef {
-	out := skillIconDef{id: id, classIdx: -1}
-	if b, err := iconBundle(); err == nil {
-		for ci, cls := range b.Classes.Classes {
-			for _, sk := range cls.Skills {
-				if sk.ID == id {
-					out.element, out.kind, out.classIdx = sk.Element, sk.Kind, ci
-					return out
-				}
-			}
-		}
-	}
-	return out
-}
-
-func skillIconShapeName(kind data.SkillKind) string {
-	switch kind {
-	case data.SkillTaunt:
-		return "roar"
-	case data.SkillSelfBuff:
-		return "ward"
-	case data.SkillInterrupt:
-		return "bolt"
-	case data.SkillHealAlly:
-		return "cross"
-	case data.SkillDispel:
-		return "cleanse"
-	case data.SkillPartyBuff:
-		return "rally"
-	case data.SkillAoE:
-		return "burst"
-	case data.SkillBurst:
-		return "nova"
-	}
-	return "slash"
-}
-
-func renderSkillIcon(id string) *image.RGBA {
-	def := lookupSkillIconDef(id)
-	seed := iconHash("skill:" + id)
-	hue := map[string]float64{"ember": 18, "frost": 192, "storm": 278, "gale": 152}[def.element]
-	if def.element == "" {
-		hue = float64(seed % 360)
-	}
-	hue += float64(int(seed>>9%31) - 15)
-	frame := []uint32{0x60a5fa, 0xfbbf24, 0xc084fc}[max(def.classIdx, 0)%3]
-	if def.kind == data.SkillBurst {
-		frame = 0xf59e0b
-	}
-	return drawGenIcon(iconShapes[skillIconShapeName(def.kind)], hue, frame, seed)
 }
 
 func hsvRGB(h, s, v float64) (r, g, b float64) {

@@ -24,6 +24,7 @@ const (
 )
 
 var (
+	mapTerrain       = world.OverworldTerrain()
 	continentMapOnce sync.Once
 	continentMapPNG  []byte
 )
@@ -39,7 +40,7 @@ func continentMapSource() core.ImageSource {
 
 func bakeContinentMapPNG() []byte {
 	const sz = 512
-	hm := world.OverworldTerrain()
+	hm := mapTerrain
 	img := image.NewRGBA(image.Rect(0, 0, sz, sz))
 
 	const worldMin = -320.0
@@ -70,9 +71,13 @@ func bakeContinentMapPNG() []byte {
 			g := bw[0]*168 + bw[1]*236 + bw[2]*142 + bw[3]*156
 			b := bw[0]*96 + bw[1]*248 + bw[2]*88 + bw[3]*128
 
+			garden := clampF32Local(1-(wx*wx+(wz+231)*(wz+231))/1800, 0, 1)
+			r = r*(1-garden) + 247*garden
+			g = g*(1-garden) + 165*garden
+			b = b*(1-garden) + 188*garden
 			// Highlight alpine snow ridges & steep canyon cliff faces.
 			if h > 11.0 {
-				snowT := clampF32Local((h-11.0)/10.0, 0, 1) * (0.35 + 0.65*bw[1])
+				snowT := clampF32Local((h-11.0)/10.0, 0, 1) * bw[1] * (1 - garden)
 				r = r*(1-snowT) + 242*snowT
 				g = g*(1-snowT) + 247*snowT
 				b = b*(1-snowT) + 255*snowT
@@ -89,19 +94,26 @@ func bakeContinentMapPNG() []byte {
 				b = b*(1-rockT) + rb*rockT
 			}
 
-			// Sanctuary Lake (-16, 40) and Giant Emerald Wetlands Lake (-65, 170).
-			slx, slz := wx+16, wz-40
-			inSmallLake := slx*slx+slz*slz < 12.6*12.6
-			blx, blz := wx+65, wz-170
-			bigLakeD2 := blx*blx + blz*blz
-			inBigLake := bigLakeD2 < 50.0*50.0 && h < -0.15
-			if inSmallLake || inBigLake {
+			// Follow the swimmable contour, including the channels between the quays.
+			var water, shore bool
+			for _, body := range world.WaterBodies {
+				dx, dz := wx-body.X, wz-body.Z
+				if dx*dx+dz*dz > body.Radius*body.Radius {
+					continue
+				}
+				_, _, water = world.WaterSurfaceAt(hm, wx, wz)
+				shore = !water && h < body.Surface+1.1
+				if water {
+					break
+				}
+			}
+			if water {
 				depth := clampF32Local((-h)*0.45+0.25, 0.1, 1.0)
 				r = 46*(1-depth) + 20*depth
 				g = 176*(1-depth) + 122*depth
 				b = 208*(1-depth) + 178*depth
 				shade = 0.96
-			} else if bigLakeD2 < 56.0*56.0 && h < 0.75 {
+			} else if shore {
 				// Warm sandy shoreline ring.
 				r, g, b = 216, 204, 152
 			}
@@ -115,20 +127,24 @@ func bakeContinentMapPNG() []byte {
 				}
 			}
 
-			// Main continent limestone roads connecting Sanctuary Town to all 3 outer Statues.
-			if !inBigLake && !inSmallLake && dTownSq >= 15.5*15.5 {
-				if distToSegmentSq(wx, wz, 0, 0, -158, -145) < 2.6*2.6 ||
-					distToSegmentSq(wx, wz, 0, 0, 175, -115) < 2.6*2.6 ||
-					distToSegmentSq(wx, wz, 0, 0, 95, 188) < 2.6*2.6 ||
-					distToSegmentSq(wx, wz, 0, 0, -55, 135) < 2.4*2.4 {
-					r = r*0.35 + 216*0.65
-					g = g*0.35 + 204*0.65
-					b = b*0.35 + 172*0.65
+			if !water {
+				u, v := float64(px)/sz, float64(py)/sz
+				grain := float32(.17*(smoothNoise2D(u, v, 79, 83)-.5) + .1*(smoothNoise2D(u, v, 249, 321)-.5))
+				shade += grain
+				if dTownSq >= 15.5*15.5 {
+					path := roadWeight(wx, wz)
+					if path > .4 {
+						r = r*.16 + 203
+						g = g*.16 + 177
+						b = b*.16 + 111
+					} else if path > 0 {
+						shade *= .78
+					}
 				}
 			}
 
 			// Crisp topographic elevation contour lines every 3.5m.
-			if !inBigLake && !inSmallLake && dTownSq >= 16.0*16.0 {
+			if !water && dTownSq >= 16.0*16.0 {
 				modH := math.Mod(math.Abs(float64(h)), 3.5)
 				if modH < 0.18 || modH > 3.32 {
 					shade *= 0.87
@@ -153,6 +169,31 @@ func bakeContinentMapPNG() []byte {
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, img)
 	return buf.Bytes()
+}
+
+// Both the relief map and terrain vertices sample these centre lines in world metres.
+var roads = [][][2]float32{
+	{{0, 0}, {-19, -17}, {-59, -25}, {-97, -68}, {-108, -108}, {-158, -145}, {-191, -125}, {-216, -96}, {-234, -102}, {-235, -115}},
+	{{0, 0}, {16, -14}, {39, -32}, {68, -28}, {106, -62}, {119, -88}, {175, -115}},
+	{{106, -62}, {139, -48}, {163, -25}, {201, -18}, {220, -35}, {220, -48}},
+	{{39, -32}, {48, -73}, {31, -111}, {3, -148}, {-9, -187}, {0, -218}},
+	{{0, 0}, {22, 19}, {41, 82}, {69, 105}, {90, 155}, {95, 188}},
+	{{41, 82}, {-8, 111}, {-55, 135}},
+	{{-8, 111}, {4, 151}, {-4, 188}, {-43, 217}, {-65, 210}, {-91, 228}, {-132, 251}, {-168, 247}, {-190, 230}},
+}
+
+func roadWeight(x, z float32) float32 {
+	best := float32(16)
+	for _, road := range roads {
+		a := road[0]
+		for _, b := range road[1:] {
+			if x >= min(a[0], b[0])-4 && x <= max(a[0], b[0])+4 && z >= min(a[1], b[1])-4 && z <= max(a[1], b[1])+4 {
+				best = min(best, distToSegmentSq(x, z, a[0], a[1], b[0], b[1]))
+			}
+			a = b
+		}
+	}
+	return 1 - best/16
 }
 
 func distToSegmentSq(px, pz, ax, az, bx, bz float32) float32 {
@@ -383,6 +424,14 @@ func (a *clientApp) worldMapModal() core.Node {
 	// A viewport narrower than the map plus its side panel (a phone) stacks them in a scroll view; the layout is chosen when the map opens.
 	narrow := a.viewportSize.Width > 0 && a.viewportSize.Width < worldMapWideMinW
 
+	section := func(title string) core.Node {
+		return core.Text{Content: title, Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 8, Bottom: 2}}}
+	}
+	travelList := append(a.districtButtons(), section("以太方尖碑与传送锚点"))
+	travelList = append(travelList, wpButtons...)
+	travelList = append(travelList, section("艾洛利亚 · 七大浮空领"))
+	travelList = append(travelList, regionChips...)
+
 	// Full-viewport Aeloria v3 World Map matching 10_map.png
 	return core.View{
 		TestID: "worldmap-modal",
@@ -425,7 +474,7 @@ func (a *clientApp) worldMapModal() core.Node {
 								Children: []core.Node{
 									core.Icon{SVG: lucide.Map(), Style: core.Style{Width: core.Pt(16), Height: core.Pt(16), Color: aeGoldText}},
 									core.Text{Content: "艾洛利亚 · 世界地图", Style: core.Style{Color: aeIvory, FontSize: 14, FontWeight: core.FontWeightBold}},
-									core.Text{Content: "风鸣群岛七大浮空领", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
+									core.Text{Content: "五境游历", Style: core.Style{Color: aeMuted, FontSize: 11.5}},
 								},
 							},
 							core.View{
@@ -443,7 +492,7 @@ func (a *clientApp) worldMapModal() core.Node {
 									core.Icon{SVG: lucide.Compass(), Style: core.Style{Width: core.Pt(14), Height: core.Pt(14), Color: aeGoldText}},
 									core.Text{
 										ContentFunc: func() string {
-											return fmt.Sprintf("拖拽平移 · 滚轮缩放 (%.1f×) · 点击已解锁神像直传", a.mapZoom.Get())
+											return fmt.Sprintf("拖拽平移 · 滚轮缩放 (%.1f×) · 点击地标直传", a.mapZoom.Get())
 										},
 										Style: core.Style{Color: aeMuted, FontSize: 11},
 									},
@@ -660,7 +709,7 @@ func (a *clientApp) worldMapModal() core.Node {
 									Gap:          4,
 								},
 								Children: []core.Node{
-									core.Text{Content: "浮空群岛探索总览", Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "大陆探索总览", Style: core.Style{Color: aeGoldText, FontSize: 13.5, FontWeight: core.FontWeightBold}},
 									core.Text{
 										TestID: "worldmap-progress",
 										ContentFunc: func() string {
@@ -687,7 +736,7 @@ func (a *clientApp) worldMapModal() core.Node {
 									},
 								},
 							},
-							core.Text{Content: "以太方尖碑与传送锚点（点击直传）", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
+							core.Text{Content: "异域风景 · 快速传送", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
 							core.Scroll{
 								Style: worldMapNarrow(narrow, core.Style{FlexGrow: 1}, func(s *core.Style) {
 									s.FlexGrow = 0
@@ -695,10 +744,8 @@ func (a *clientApp) worldMapModal() core.Node {
 								}),
 								Children: []core.Node{
 									core.View{
-										Style: core.Style{Gap: 5},
-										Children: append(wpButtons, append([]core.Node{
-											core.Text{Content: "艾洛利亚 · 七大浮空领", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold, Padding: core.Edges{Top: 8, Bottom: 2}}},
-										}, regionChips...)...),
+										Style:    core.Style{Gap: 5},
+										Children: travelList,
 									},
 								},
 							},
@@ -742,6 +789,14 @@ func (a *clientApp) handleWorldMapClick(sx, sy float32) {
 	var wpMask uint16
 	if prof != nil {
 		wpMask = prof.WaypointMask
+	}
+	for i := world.FirstDistrict; i < len(world.FastTravelSpots); i++ {
+		spot := world.FastTravelSpots[i]
+		px, py := a.worldToMapScreen(spot.X, spot.Z, worldMapViewportW, worldMapViewportH)
+		if math.Hypot(float64(sx-px), float64(sy-py)) <= 14 {
+			a.travelToDistrict(i)
+			return
+		}
 	}
 	// Check if click landed near any unlocked Statue/Waypoint -> instant teleport!
 	for i, wp := range world.Waypoints {
@@ -810,10 +865,23 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 				continue
 			}
 			bx, by := toPt(b.CenterX, b.CenterZ)
-			fogR := float32(142.0) * sc
-			d.BeginPath().Arc(bx, by, fogR, 0, float32(2*math.Pi), false).ClosePath()
-			d.SetFillColor(core.RGBA(0x0f172a, 0.56)).Fill()
-			d.SetStrokeColor(core.RGBA(0x94a3b8, 0.35)).SetLineWidth(1.5).Stroke()
+			for layer := range 6 {
+				d.BeginPath()
+				for i := range 80 {
+					angle := 2 * math.Pi * float64(i) / 80
+					sn, cs := math.Sincos(angle)
+					wx, wz := b.CenterX+float32(cs)*106, b.CenterZ+float32(sn)*106
+					ridge := world.GroundHeight(mapTerrain, wx, wz)
+					r := (142 - float32(layer*13) + ridge*.62 + float32(12*math.Sin(5*angle)+7*math.Cos(9*angle))) * sc
+					x, y := bx+r*float32(cs), by+r*float32(sn)
+					if i == 0 {
+						d.MoveTo(x, y)
+					} else {
+						d.LineTo(x, y)
+					}
+				}
+				d.ClosePath().SetFillColor(core.RGBA(0x253858, .081)).Fill()
+			}
 		}
 	}
 
@@ -951,6 +1019,14 @@ func (a *clientApp) drawWorldMapOverlay(d *core.Drawing, w, h float32, ms *minim
 			}
 			drawDiamond(d, px, py, 6.8, col)
 		}
+	}
+
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		x, y := toPt(spot.X, spot.Z)
+		if zoom >= 1.35 {
+			drawDistrictPlan(d, spot, sc, toPt)
+		}
+		drawDistrictBadge(d, x, y, spot.ID)
 	}
 
 	// Live Overworld World Event pulsing beacon & zone ring.

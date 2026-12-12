@@ -169,6 +169,54 @@ var wantClips = []clipSpec{
 	{"death", "Death01", false},
 }
 
+// Layer the character's poses over the retargeted take without moving the root or changing foot contacts. Angles are local radians. Periodic curves join at the loop seam, while one-shot envelopes have zero slope at both ends.
+func stylePose(clip string, phase float64, pose *[18]quat) {
+	turn := func(bone, axis int, angle float64) {
+		q := quat{0, 0, 0, math.Cos(angle / 2)}
+		q[axis] = math.Sin(angle / 2)
+		pose[bone] = qNorm(qMul(pose[bone], q))
+	}
+	t := phase * 2 * math.Pi
+	breath := .5 - .5*math.Cos(t)
+	switch clip {
+	case "idle":
+		turn(2, 0, -.045*breath)
+		turn(5, 1, .105*math.Sin(t))
+		turn(5, 2, .049*math.Sin(t-.5))
+		turn(6, 2, .055+.025*breath)
+		turn(9, 2, -.055-.025*breath)
+	case "walk", "jog", "sprint":
+		lean, swing := .022, .056
+		if clip == "jog" {
+			lean, swing = .058, .085
+		}
+		if clip == "sprint" {
+			lean, swing = .102, .118
+		}
+		turn(1, 0, lean)
+		turn(3, 1, swing*math.Sin(t))
+		turn(5, 0, -lean*.8)
+		turn(5, 1, -swing*.7*math.Sin(t))
+		turn(7, 0, -swing*(1+.42*math.Sin(t-.37)))
+		turn(10, 0, -swing*(1-.42*math.Sin(t-.37)))
+	case "jump":
+		turn(6, 2, .14+.06*breath)
+		turn(9, 2, -.14-.06*breath)
+		turn(3, 0, -.057*breath)
+	case "cast":
+		turn(2, 0, -.106*math.Sin(t)*breath)
+		turn(6, 2, .26*breath)
+		turn(8, 1, -.37*breath)
+		turn(5, 0, -.085*breath)
+	case "attack":
+		turn(3, 1, .136*math.Sin(t)*breath)
+		turn(5, 1, -.092*math.Sin(t)*breath)
+	case "death":
+		turn(5, 2, .134*breath)
+		turn(2, 0, .058*breath)
+	}
+}
+
 func main() {
 	inGLTF := flag.String("in", "", "path to ual.gltf (with ual.bin alongside)")
 	outBin := flag.String("out", "", "output binary mocap bundle path")
@@ -400,6 +448,7 @@ func main() {
 				}
 			}
 
+			stylePose(spec.outName, float64(fi)/float64(frames-1), &localRot)
 			hp := wPos[hipsIdx]
 			hDelta := [3]float32{
 				float32((hp[0] - refHipsPos[0]) * hipsScale),

@@ -534,6 +534,25 @@ func TestEmbeddedPetGLBModelsLoadCleanly(t *testing.T) {
 	}
 }
 
+func TestContactShadowFadesToTransparentEdges(t *testing.T) {
+	img := texSoftShadow()
+	n := img.Bounds().Dx()
+	if n != img.Bounds().Dy() || n == 0 || img.NRGBAAt(n/2, n/2).A == 0 {
+		t.Fatal("expected a square shadow with a visible core")
+	}
+	for y := range n {
+		for x := range n / 2 {
+			a := img.NRGBAAt(x, y).A
+			if a != img.NRGBAAt(n-1-x, y).A || a != img.NRGBAAt(y, x).A {
+				t.Fatalf("off-centre shadow at %d,%d", x, y)
+			}
+			if (x == 0 && a != 0) || a > img.NRGBAAt(x+1, y).A {
+				t.Fatalf("shadow does not fade to zero at %d,%d", x, y)
+			}
+		}
+	}
+}
+
 func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	artFiles := []string{
 		"sky_windrise.jpg",
@@ -541,6 +560,7 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"tex_stone.jpg",
 		"tex_timber.jpg",
 		"tex_roof.jpg",
+		"floor_plaza.jpg", "floor_frost.jpg", "floor_astral.jpg",
 		"portrait_vanguard.jpg",
 		"portrait_cleric.jpg",
 		"portrait_arcanist.jpg",
@@ -578,7 +598,15 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
+	seenIcons := make(map[string]string, len(bundle.Items.Items()))
 	for _, it := range bundle.Items.Items() {
+		// Items without painted artwork get a procedural icon (icons_gen_test.go covers those).
+		if fn, ok := itemIconFiles[it.ID]; ok {
+			if prev, dup := seenIcons[fn]; dup {
+				t.Fatalf("duplicate icon %q shared by %q and %q", fn, prev, it.ID)
+			}
+			seenIcons[fn] = it.ID
+		}
 		src := itemIconSource(it.ID)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 || src.Pixels.Bounds().Dy() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)
@@ -671,6 +699,11 @@ func TestWorldMapZoomPinAndSkillBookModal(t *testing.T) {
 	if len(continentMapSource().Data) < 8000 {
 		t.Fatalf("expected rich baked 512x512 topographic continent PNG, got %d bytes", len(continentMapSource().Data))
 	}
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		if app.Find("id:worldmap-travel-"+spot.ID) == nil {
+			t.Fatalf("missing map destination %s", spot.ID)
+		}
+	}
 	// Test zooming & pin placement.
 	app.Press("id:worldmap-zoom-in")
 	app.Advance(time.Second / 30)
@@ -689,6 +722,52 @@ func TestWorldMapZoomPinAndSkillBookModal(t *testing.T) {
 	app.Advance(time.Second / 30)
 	if app.Find("id:skill-modal") == nil || app.Find("id:skill-card-5") == nil || app.Find("id:skill-btn-6") == nil {
 		t.Fatalf("expected 6-slot skill book modal and 6-slot action bar to mount cleanly")
+	}
+}
+
+func TestDistrictMapTravel(t *testing.T) {
+	var state *clientApp
+	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
+		var node core.Node
+		state, node = newApp(cx, appOptions{room: "district-travel", name: "旅行者", startInHub: true, ephemeralSave: true})
+		return node
+	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+	wait := func(desc string, ready func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			app.Advance(time.Second / 30)
+			if ready() {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatalf("timed out waiting for %s", desc)
+	}
+	wait("initial snapshot", func() bool { return state.hasSnap && state.session != nil })
+	for i := world.FirstDistrict; i < len(world.FastTravelSpots); i++ {
+		spot := world.FastTravelSpots[i]
+		app.KeyDown("m")
+		app.Advance(time.Second / 30)
+		app.KeyUp("m")
+		wait("world map", func() bool { return app.Exists("id:worldmap-travel-" + spot.ID) })
+		if i%2 == 0 {
+			app.Press("id:worldmap-travel-" + spot.ID)
+		} else {
+			sx, sy := state.worldToMapScreen(spot.X, spot.Z, worldMapViewportW, worldMapViewportH)
+			state.handleWorldMapClick(sx, sy)
+		}
+		wait(spot.Name, func() bool {
+			if state.worldMapOpen.Get() {
+				return false
+			}
+			for _, pl := range state.lastSnap.Players {
+				if pl.PeerID == state.session.PeerID() && math.Hypot(float64(pl.X-spot.X), float64(pl.Z-spot.Z)) < .1 {
+					return true
+				}
+			}
+			return false
+		})
 	}
 }
 
@@ -2250,6 +2329,14 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 		})
 		return node
 	}, nsgotest.Size(1280, 760), nsgotest.NoGPU())
+	// PartyHero must join before the second character: the first human in a room becomes its leader, and only the leader may launch the party into a dungeon. Dialing the peer right away lets it win the join on a slow runner.
+	for deadline := time.Now().Add(6 * time.Second); !state.hasSnap; {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for PartyHero to join the room")
+		}
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
 	peer := dialTestPeer(t, lb, "party-sys-room", "岚雀", 1)
 
 	waitFor := func(cond func() bool, msg string) {
@@ -3344,11 +3431,11 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 		t.Fatal("expected gather-track-0 to activate world map exploration pin")
 	}
 
-	// Verify all 6 new signature profession item icons synthesize valid RGBA pixels.
+	// Verify the profession artwork resolves to the registered item image.
 	for _, id := range []string{"flask-arcane", "whetstone-star", "arcane-bomb", "rocket-boots", "cooked-skewers", "feast-royal"} {
-		src, ok := professionItemIconSource(id)
-		if !ok || src.Pixels == nil {
-			t.Fatalf("expected synthesized icon for %q", id)
+		src := itemIconSource(id)
+		if src.Pixels == nil || src.Pixels != artImageSource(itemIconFiles[id]).Pixels {
+			t.Fatalf("expected dedicated artwork for %q", id)
 		}
 	}
 }

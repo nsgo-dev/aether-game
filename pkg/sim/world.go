@@ -1193,6 +1193,9 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	var inWater bool
 	if w.zone == protocol.ZoneHub {
 		groundY = world.GroundHeight(w.terrain, p.x, p.z)
+		if roof, ok := world.DistrictRoof(w.terrain, p.x, p.z); ok {
+			groundY = max(groundY, roof)
+		}
 		waterY, waterDepth, inWater = world.WaterSurfaceAt(w.terrain, p.x, p.z)
 	}
 	if p.flying && w.zone != protocol.ZoneHub {
@@ -1306,6 +1309,16 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 		if w.zone == protocol.ZoneHub {
 			p.x = clampF32(p.x, -world.OverworldHalfExtent, world.OverworldHalfExtent)
 			p.z = clampF32(p.z, -world.OverworldHalfExtent, world.OverworldHalfExtent)
+			// Reject a wall crossing while allowing movement along the free axis and flight over the roof.
+			if roof, ok := world.DistrictRoof(w.terrain, p.x, p.z); ok && roof > p.y+.45 {
+				if edge, hit := world.DistrictRoof(w.terrain, p.x, fromZ); !hit || edge <= p.y+.45 {
+					p.z = fromZ
+				} else if edge, hit := world.DistrictRoof(w.terrain, fromX, p.z); !hit || edge <= p.y+.45 {
+					p.x = fromX
+				} else {
+					p.x, p.z = fromX, fromZ
+				}
+			}
 		} else {
 			p.x, p.z = clampArena(p.x, p.z, w.arenaRadius-0.8)
 		}
@@ -1326,6 +1339,9 @@ func (w *World) stepPlayer(p *playerState, peerIDs []netplay.PeerID, dt float32)
 	newGroundY := float32(0)
 	if w.zone == protocol.ZoneHub {
 		newGroundY = world.GroundHeight(w.terrain, p.x, p.z)
+		if roof, ok := world.DistrictRoof(w.terrain, p.x, p.z); ok {
+			newGroundY = max(newGroundY, roof)
+		}
 		waterY, waterDepth, inWater = world.WaterSurfaceAt(w.terrain, p.x, p.z)
 	}
 	maxStam := p.maxStamina()

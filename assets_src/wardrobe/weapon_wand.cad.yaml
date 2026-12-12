@@ -3,19 +3,19 @@ name: weapon_wand
 units: m
 materials:
   trim_gold:
-    color: '#f2d88e'
+    color: '#ffc154'
     roughness: 0.22
     metallic: 0.88
   shaft_pearl:
-    color: '#ffe6f2'
+    color: '#fff1ca'
     roughness: 0.34
     metallic: 0.18
   gem_core:
-    color: '#ff7ec4'
+    color: '#ff80b7'
     roughness: 0.10
     metallic: 0.12
   wing_pearl:
-    color: '#fff6fc'
+    color: '#fff4da'
     roughness: 0.28
     metallic: 0.25
 parts:

@@ -3,18 +3,18 @@ name: weapon_axe1h
 units: m
 materials:
   blade_emerald:
-    color: '#88d8c8'
+    color: '#18aa86'
     roughness: 0.20
     metallic: 0.78
   trim_gold:
-    color: '#ebd28a'
+    color: '#ffc154'
     roughness: 0.24
     metallic: 0.88
   grip_leather:
-    color: '#3c3248'
+    color: '#442a36'
     roughness: 0.68
   gem_core:
-    color: '#56f2c8'
+    color: '#92ffba'
     roughness: 0.10
     metallic: 0.12
 parts:

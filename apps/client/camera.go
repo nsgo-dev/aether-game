@@ -236,13 +236,13 @@ func propCollisionBoxes(dst []math3d.AABB, props []staticProp, cpuMeshes map[*re
 	return dst
 }
 
-// waypointColumnXf places a waypoint's stone column (a taller one under a statue) on the ground at wy.
-func waypointColumnXf(wp world.WaypointDef, wy float32) math3d.Mat4 {
-	colScaleY := float32(0.55)
+// waypointModel returns the field model a waypoint stands on (the keeper statue under a statue waypoint) and its transform on the ground at wy.
+func waypointModel(wp world.WaypointDef, wy float32) (string, math3d.Mat4) {
+	name := "waypoint"
 	if wp.IsStatue {
-		colScaleY = 0.92
+		name = "keeper"
 	}
-	return math3d.Translate(math3d.Vec3{X: wp.X, Y: wy, Z: wp.Z}).Mul(math3d.Scale(math3d.Vec3{X: 0.56, Y: colScaleY, Z: 0.56}))
+	return name, trsYMat4(wp.X, wy, wp.Z, 0, 1, 1, 1)
 }
 
 // chestPropXf places treasure chest i on the ground at (x, y, z).
@@ -256,7 +256,8 @@ func (r *toonRenderer) buildCameraWorlds(cpuMeshes map[*render3d.GPUMesh]render3
 	boxes = propCollisionBoxes(boxes, r.hubFountainProps, cpuMeshes)
 	for i, wp := range world.Waypoints {
 		if i < len(r.waypointY) {
-			boxes = worldPropBoxes(boxes, r.propPillar, waypointColumnXf(wp, r.waypointY[i]), cpuMeshes)
+			name, xf := waypointModel(wp, r.waypointY[i])
+			boxes = worldPropBoxes(boxes, r.field[name], xf, cpuMeshes)
 		}
 	}
 	for i, ch := range world.Chests {

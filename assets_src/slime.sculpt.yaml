@@ -1,7 +1,7 @@
 # kiln-flags: -center -ground -smooth 3 -target-tris 900 -unwrap-uv
 version: 1
 name: slime
-resolution: 44
+resolution: 64
 smoothness: 0.12
 mirror: x
 color: '#f58442'
@@ -17,16 +17,21 @@ primitives:
     radii: [0.54, 0.42, 0.52]
     mirror: false
     k: 0.18
-  # Cute twin elemental horn/antenna buds on crown
+  # Twin swept fins and a crown droplet.
   - shape: capsule
-    a: [0.22, 0.96, 0.05]
-    b: [0.42, 1.30, -0.06]
-    radius: 0.12
-    radiusB: 0.04
-    k: 0.09
-  # Subtle cute anime eye indentations facing +Z
-  - shape: sphere
-    pos: [0.24, 0.56, 0.72]
-    radius: 0.10
-    op: subtract
-    k: 0.03
+    a: [0.42, 0.82, -0.06]
+    b: [0.61, 1.12, -0.23]
+    radius: 0.149
+    radiusB: 0.032
+    k: 0.07
+  - shape: capsule
+    a: [0, 1.002, -0.07]
+    b: [0, 1.224, -0.134]
+    radius: 0.116
+    radiusB: 0.078
+    mirror: false
+    k: 0.08
+  - shape: ellipsoid
+    pos: [0.52, 0.25, 0.22]
+    radii: [0.244, 0.202, 0.392]
+    k: 0.086

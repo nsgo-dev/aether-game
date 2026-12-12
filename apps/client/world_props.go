@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"image/draw"
 	"math"
 	"strings"
 
@@ -19,6 +20,31 @@ import (
 	"github.com/nsgo-dev/nsgo/gpu"
 )
 
+// The palette assets export one opaque primitive each. Scene meshes using a shared animated material are uploaded separately.
+var fieldProps = append([]string{
+	"island", "glider", "stalker", "oracle", "sentinel", "frostheart", "starcore", "seraph", "pinions",
+	"windseed", "purse", "ore", "quarry", "sunleaf", "sprout", "silverfish", "lilies",
+	"gear", "essence", "provisions", "waypoint", "keeper", "fountain", "lantern", "pier", "bollard", "dais",
+}, districtProps...)
+
+var districtProps = []string{
+	"moon_bridge", "embankment", "snow_fence", "sea_wall", "granite", "sandstone", "drift", "souk",
+	"timber_quay", "bougainvillea", "canal_house", "tea_pavilion", "river_punt", "vermilion_gate", "hill_pagoda", "flower_cherry", "stone_light",
+	"timber_hall", "red_cabin", "snow_spruce", "sun_pyramid", "sun_gate", "lotus_column", "date_palm",
+	"azure_dome", "white_villa", "sail_mill", "cypress", "slate_walk", "tile_walk", "wood_walk", "gold_walk",
+}
+
+var fieldScenery = []string{"cloud", "cascade", "spire", "grass", "glass"}
+
+const fieldPath = "assets/models/field/"
+
+func fieldFile(name string) string {
+	if name == "glider" {
+		return "glider.glb"
+	}
+	return "field/" + name + ".glb"
+}
+
 //go:embed assets/models/world/*.glb
 var embeddedWorldFS embed.FS
 
@@ -28,14 +54,89 @@ type worldPropPart struct {
 	isFoliage bool
 }
 
-// worldPropGPU holds a multi-primitive textured CC0 architecture or nature prop
-// (KayKit Medieval / Dungeon Remastered / Quaternius Stylized Nature MegaKit).
+// worldPropGPU stores the draw data for textured scenery and companions.
 type worldPropGPU struct {
 	parts []worldPropPart
 }
 
 func (p *worldPropGPU) valid() bool {
 	return p != nil && len(p.parts) > 0
+}
+
+// Project the shingles and timber over the cottage and inn while keeping Kiln's other swatches in the same draw. The lowest strip holds the original colour atlas.
+func houseAtlas(doc *gltf.Document, inn bool) (image.Image, error) {
+	if len(doc.Meshes) != 1 || len(doc.Meshes[0].Primitives) != 1 || len(doc.Materials) != 1 || doc.Materials[0].BaseColorTexture == nil {
+		return nil, fmt.Errorf("expected a single building palette")
+	}
+	p := &doc.Meshes[0].Primitives[0]
+	base := doc.Materials[0].BaseColorTexture
+	if base.TextureIndex < 0 || base.TextureIndex >= len(doc.Textures) {
+		return nil, fmt.Errorf("invalid building texture index %d", base.TextureIndex)
+	}
+	palette, err := doc.DecodeImage(doc.Textures[base.TextureIndex].Source)
+	if err != nil {
+		return nil, err
+	}
+	roof, err := decodeEmbeddedArtImage("tex_roof.jpg")
+	if err != nil {
+		return nil, err
+	}
+	timber, err := decodeEmbeddedArtImage("tex_timber.jpg")
+	if err != nil {
+		return nil, err
+	}
+	if palette.Bounds().Dy() > 128 || palette.Bounds().Dx() > 512 || len(p.TexCoords0) != len(p.Positions) {
+		return nil, fmt.Errorf("incompatible building palette")
+	}
+	craft, err := decodeArt("assets/landscape/craft.jpg")
+	if err != nil {
+		return nil, err
+	}
+	atlas := image.NewRGBA(image.Rect(0, 0, 1024, 1024))
+	draw.Draw(atlas, image.Rect(512, 0, 912, 400), craft, image.Pt(845, 9), draw.Src)
+	draw.Draw(atlas, image.Rect(512, 512, 912, 912), craft, image.Pt(427, 427), draw.Src)
+	draw.Draw(atlas, image.Rect(0, 0, 512, 512), roof, image.Point{}, draw.Src)
+	draw.Draw(atlas, image.Rect(0, 512, 512, 896), timber, image.Point{}, draw.Src)
+	draw.Draw(atlas, image.Rect(0, 896, 512, 1024), palette, image.Point{}, draw.Src)
+	if inn {
+		// Warm clay glaze, preserving the same dark grout and edge highlights.
+		for y := 0; y < 512; y++ {
+			for x := 0; x < 512; x++ {
+				c := atlas.RGBAAt(x, y)
+				atlas.SetRGBA(x, y, color.RGBA{R: uint8(min(255, int(c.G)*3/2)), G: uint8((int(c.G) + int(c.R)) / 2), B: c.B / 2, A: 255})
+			}
+		}
+	}
+	eaves, depth := float32(3.9), float32(2.84)
+	if inn {
+		eaves, depth = 4.76, 3.43
+	}
+	for i, uv := range p.TexCoords0 {
+		x, y := uv.X*float32(palette.Bounds().Dx()), uv.Y*float32(palette.Bounds().Dy())
+		r, g, b, _ := palette.At(int(x), int(y)).RGBA()
+		y += 896
+		pos := p.Positions[i]
+		// Match the sRGB materials in sanctuary.house by colour rather than by part order.
+		switch (r>>8)<<16 | (g>>8)<<8 | b>>8 {
+		case 0x197682, 0x276578, 0xac3152, 0xc66542:
+			// The projecting gable medallions share the roof colours but sit beyond the shingle ends.
+			if pos.Y >= eaves-.01 && pos.Z >= -depth-.01 && pos.Z <= depth+.01 {
+				x = 256 + 242*pos.Z/depth
+				y = 492 - 465*(pos.Y-eaves)/2.35
+			}
+		case 0xece1c6:
+			x = 712 + pos.X*50 + pos.Z*4
+			y = 380 - pos.Y*48
+		case 0x7487a6, 0x7889ad, 0xc3ac86:
+			x = 712 + pos.X*51 + pos.Z*5
+			y = 821 - pos.Y*37
+		case 0xaa6241, 0x512d2c, 0x885039:
+			x = 256 + 66*pos.X
+			y = 841 - 310*pos.Y/(eaves+3)
+		}
+		p.TexCoords0[i] = math3d.Vec2{X: x / 1024, Y: y / 1024}
+	}
+	return atlas, nil
 }
 
 func loadWorldPropGPU(
@@ -57,6 +158,13 @@ func loadWorldPropGPU(
 		return nil
 	}
 
+	var building image.Image
+	if fileName == "world_cottage.glb" || fileName == "world_tavern.glb" {
+		building, err = houseAtlas(doc, fileName == "world_tavern.glb")
+		if err != nil {
+			return nil
+		}
+	}
 	imgCache := map[int]*render3d.GPUTexture{}
 	getTex := func(matIdx int) *render3d.GPUTexture {
 		if matIdx < 0 || matIdx >= len(doc.Materials) {
@@ -77,9 +185,13 @@ func loadWorldPropGPU(
 		if cached, ok := imgCache[src]; ok {
 			return cached
 		}
-		dec, err := doc.DecodeImage(src)
-		if err != nil || dec == nil {
-			return nil
+		dec := building
+		if dec == nil {
+			decoded, err := doc.DecodeImage(src)
+			if err != nil || decoded == nil {
+				return nil
+			}
+			dec = decoded
 		}
 		rgba := toonchar.ImageToRGBAInPlace(dec)
 		gtex, err := render3d.UploadTexture(cx, dev, rgba, render3d.TextureUpload{
@@ -147,11 +259,10 @@ func loadWorldPropGPU(
 					alphaCut = 0.42
 				}
 			}
-			sway := float32(0)
+			sway := windSway
 			shadowCol := [3]float32{0.62, 0.67, 0.80}
 			rimCol := [3]float32{0.26, 0.34, 0.48}
-			if alphaCut > 0 {
-				sway = windSway
+			if alphaCut > 0 || windSway > 0 {
 				shadowCol = [3]float32{0.58, 0.70, 0.72}
 				rimCol = [3]float32{0.55, 0.82, 0.46}
 				if strings.Contains(fileName, "sakura") {
@@ -210,54 +321,8 @@ func addStaticWorldProp(addFn func(staticProp), prop *worldPropGPU, x, y, z, rad
 	}
 }
 
-// buildToonSlimeMesh creates a smooth bouncy cel-shaded teardrop slime dome
-// grounded at Y=0 with clean spherical UV mapping (U=0.5 facing +Z front for the face!).
-// toonSlimeRadius is the widest horizontal radius of the procedural slime body (buildToonSlimeMesh); the Kiln slime model is scaled to the same footprint.
+// Match the horizontal radius used by the bounce animation.
 const toonSlimeRadius = 0.66
-
-func buildToonSlimeMesh() render3d.Mesh {
-	const rings = 20
-	const slices = 28
-	var m render3d.Mesh
-	for iy := 0; iy <= rings; iy++ {
-		v := float64(iy) / float64(rings) // 0 = bottom, 1 = top apex
-		// Squished plump teardrop profile: flat resting base, plump lower belly, cute soft dome top
-		theta := v * math.Pi
-		sinT := math.Sin(theta)
-		cosT := math.Cos(theta)
-		y := (1.0 - cosT) * 0.44
-		// Flatten bottom slightly so slime rests naturally on the plaza stones
-		if v < 0.25 {
-			y *= 0.68
-		}
-		rad := sinT * (0.58 + 0.14*(1.0-v))
-		for ix := 0; ix <= slices; ix++ {
-			u := float64(ix) / float64(slices)
-			// Angle 0 at -Z, pi at +Z -> U=0.5 faces directly +Z (front face of slime!)
-			phi := (u - 0.5) * 2.0 * math.Pi
-			nx := math.Sin(phi) * sinT
-			ny := -cosT
-			nz := math.Cos(phi) * sinT
-			n := math3d.Vec3{X: float32(nx), Y: float32(ny), Z: float32(nz)}.Norm()
-			m.Positions = append(m.Positions, math3d.Vec3{
-				X: float32(math.Sin(phi) * rad),
-				Y: float32(y),
-				Z: float32(math.Cos(phi) * rad),
-			})
-			m.Normals = append(m.Normals, n)
-			m.UVs = append(m.UVs, math3d.Vec2{X: float32(u), Y: float32(1.0 - v)})
-		}
-	}
-	stride := uint32(slices + 1)
-	for iy := uint32(0); iy < uint32(rings); iy++ {
-		for ix := uint32(0); ix < uint32(slices); ix++ {
-			a := iy*stride + ix
-			b := a + stride
-			m.Indices = append(m.Indices, a, a+1, b, a+1, b+1, b)
-		}
-	}
-	return m
-}
 
 // buildToonSlimeTexture paints a glossy cel-shaded elemental slime surface
 // with vertical translucent jelly gradient, cute expressive almond anime eyes with
@@ -294,7 +359,14 @@ func buildToonSlimeTexture(topCol, midCol, botCol color.NRGBA) *image.NRGBA {
 		for x := range size {
 			u := float64(x) / float64(size-1) // 0.5 = front center (+Z)
 			c := base
-			// Glossy translucent anime jelly crown highlight near upper dome
+			// Opaline crest with an eight-pointed glint.
+			dx, dy := math.Abs(u-.5)*12, math.Abs(v-.35)*6
+			if dx+dy < .48 {
+				r := math.Hypot(dx, dy)
+				edge := .18 + .11*math.Pow(math.Cos(4*math.Atan2(dy, dx)), 4)
+				c = lerpC(c, white, .81*(1-smoothstep64(edge-.025, edge+.025, r)))
+			}
+			// Crown reflection
 			if v > 0.14 && v < 0.30 {
 				hd := math.Hypot((u-0.44)*3.2, (v-0.21)*7.5)
 				if hd < 1.0 {
@@ -345,7 +417,7 @@ func (r *toonRenderer) setupWorldProps(
 	defaults *render3d.MaterialDefaults,
 	envRampTex *render3d.GPUTexture,
 	cpuMeshes map[*render3d.GPUMesh]render3d.Mesh,
-) {
+) error {
 	r.propCastle = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_castle.glb", 0, cpuMeshes)
 	r.propCottage = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_cottage.glb", 0, cpuMeshes)
 	r.propTavern = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tavern.glb", 0, cpuMeshes)
@@ -355,9 +427,9 @@ func (r *toonRenderer) setupWorldProps(
 	r.propArch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_arch.glb", 0, cpuMeshes)
 	r.propTorch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_torch.glb", 0, cpuMeshes)
 	r.propChest = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_chest.glb", 0, cpuMeshes)
-	r.propTreeGreen = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_green.glb", 0.08, cpuMeshes)
-	r.propTreeSakura = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_sakura.glb", 0.09, cpuMeshes)
-	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06, cpuMeshes)
+	r.propTreeGreen = r.field["copse"]
+	r.propTreeSakura = r.field["flower_cherry"]
+	r.propBush = r.field["scrub"]
 	r.biomeProps = make(map[string]*worldPropGPU, len(biomePropSpecs))
 	for _, s := range biomePropSpecs {
 		if _, ok := r.biomeProps[s.model]; !ok {
@@ -365,16 +437,13 @@ func (r *toonRenderer) setupWorldProps(
 		}
 	}
 
-	// The Kiln-sculpted slime.glb is the slime body; the procedural teardrop is the fallback when it cannot be loaded.
-	slimeMesh := buildToonSlimeMesh()
-	if kiln, err := loadEmbeddedGLBMesh("slime.glb"); err == nil {
-		slimeMesh = prepareKilnSlimeMesh(kiln, toonSlimeRadius)
+	slime, err := loadEmbeddedGLBMesh("slime.glb")
+	if err != nil {
+		return err
 	}
-	if gm, err := render3d.UploadMesh(cx, dev, slimeMesh, render3d.MeshUpload{
-		Label:    "world.toon_slime",
-		Retained: true,
-	}); err == nil {
-		r.toonSlimeMesh = gm
+	r.toonSlimeMesh, err = render3d.UploadMesh(cx, dev, prepareKilnSlimeMesh(slime, toonSlimeRadius), render3d.MeshUpload{Label: "world.toon_slime", Retained: true})
+	if err != nil {
+		return err
 	}
 	makeSlimeMat := func(label string, top, mid, bot color.NRGBA, shadow, rim [3]float32) *toonchar.EnvMaterial {
 		texImg := buildToonSlimeTexture(top, mid, bot)
@@ -427,6 +496,7 @@ func (r *toonRenderer) setupWorldProps(
 		color.NRGBA{R: 120, G: 216, B: 248, A: 255},
 		color.NRGBA{R: 68, G: 154, B: 218, A: 255},
 		[3]float32{0.50, 0.70, 0.90}, [3]float32{0.84, 0.98, 1.0})
+	return nil
 }
 
 func (r *toonRenderer) toonSlimeMaterial(elem uint8) *toonchar.EnvMaterial {
@@ -633,6 +703,12 @@ func biomePropClear(x, z float32) bool {
 			return false
 		}
 	}
+	// The walled travel districts own their ground: no scatter inside a district or within the clearance of its edge.
+	for _, o := range [...][2]float32{{0, 0}, {-biomePropClearance, 0}, {biomePropClearance, 0}, {0, -biomePropClearance}, {0, biomePropClearance}} {
+		if world.DistrictAt(x+o[0], z+o[1]) >= 0 {
+			return false
+		}
+	}
 	return true
 }
 
@@ -706,4 +782,77 @@ func staticPropNear(props []staticProp, x, z, r float32) bool {
 		}
 	}
 	return false
+}
+
+func (r *toonRenderer) drawField(name string, xf math3d.Mat4) {
+	r.envDraws = appendWorldPropDraws(r.envDraws, r.field[name], xf, true)
+}
+
+func gatherModel(gn world.GatherNodeDef, harvested bool) string {
+	switch gn.Kind {
+	case world.GatherOre:
+		if harvested {
+			return "quarry"
+		}
+		return "ore"
+	case world.GatherHerb:
+		if harvested {
+			return "sprout"
+		}
+		return "sunleaf"
+	case world.GatherFish:
+		if harvested {
+			return "lilies"
+		}
+		return "silverfish"
+	default:
+		if harvested {
+			return "quarry"
+		}
+		switch gn.ItemID {
+		case "arcane-gear":
+			return "gear"
+		case "wild-meat":
+			return "provisions"
+		default:
+			return "essence"
+		}
+	}
+}
+
+func (r *toonRenderer) drawGatherNode(gn world.GatherNodeDef, gy float32, i int, t, bob float32, harvested bool) {
+	model := gatherModel(gn, harvested)
+	if harvested {
+		r.drawField(model, trsYMat4(gn.X, gy, gn.Z, float32(i), .72, .72, .72))
+		return
+	}
+	x, y, z, yaw := gn.X, gy, gn.Z, float32(i)
+	radius, spin, mat := float32(.96), t*1.5, r.matBossGold
+	switch gn.Kind {
+	case world.GatherHerb:
+		radius, spin, mat = .82, -t*1.2, r.matHealFX
+	case world.GatherFish:
+		phase := t*2.4 + float32(i)
+		fs, fc := math.Sincos(float64(phase))
+		x += .38 * float32(fc)
+		z += .38 * float32(fs)
+		y += .32 + .42*float32(math.Abs(math.Sin(float64(t*3.1+float32(i)))))
+		yaw, mat = -phase, r.matPortalAzure
+	case world.GatherEssence:
+		y += .85 + bob
+		yaw = t * 2
+		mat = r.matArcaneFX
+		switch model {
+		case "gear":
+			mat = r.matGoldFX
+		case "provisions":
+			mat = r.matBossCast
+		}
+	}
+	r.drawField(model, trsYMat4(x, y, z, yaw, 1, 1, 1))
+	ring := groundRingMat4(gn.X, gy+.12, gn.Z, radius, spin)
+	if gn.Kind == world.GatherEssence {
+		ring = math3d.Translate(math3d.Vec3{X: x, Y: y - .03, Z: z}).Mul(math3d.RotateY(t * 1.6)).Mul(math3d.RotateX(.45)).Mul(math3d.Scale(math3d.Vec3{X: .72, Y: .72, Z: 1}))
+	}
+	r.envDraws = append(r.envDraws, toonchar.EnvDraw{Mesh: r.thinRingMesh, Material: mat, Transform: ring, Blend: toonchar.EnvAdditive})
 }

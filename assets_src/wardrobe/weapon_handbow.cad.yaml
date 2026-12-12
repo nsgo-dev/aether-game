@@ -3,15 +3,15 @@ name: weapon_handbow
 units: m
 materials:
   stock_dark:
-    color: '#3f3554'
+    color: '#391f4f'
     roughness: 0.55
     metallic: 0.25
   trim_gold:
-    color: '#f2d488'
+    color: '#ffc154'
     roughness: 0.24
     metallic: 0.88
   string_glow:
-    color: '#8ef4ff'
+    color: '#a8faff'
     roughness: 0.12
     metallic: 0.12
 parts:

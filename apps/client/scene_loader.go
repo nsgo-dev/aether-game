@@ -131,6 +131,9 @@ func sceneBlendMode(m map[string]any) toonchar.EnvBlendMode {
 }
 
 func (r *toonRenderer) resolveSceneModel(modelPath string) *worldPropGPU {
+	if strings.HasPrefix(modelPath, fieldPath) {
+		return r.field[strings.TrimSuffix(strings.TrimPrefix(modelPath, fieldPath), ".glb")]
+	}
 	switch modelPath {
 	case "assets/models/world/world_pillar.glb":
 		return r.propPillar
@@ -163,20 +166,6 @@ func (r *toonRenderer) resolveScenePrim(prim string) *render3d.GPUMesh {
 	switch prim {
 	case "disc":
 		return r.discMesh
-	case "cone":
-		return r.coneMesh
-	case "box":
-		return r.boxMesh
-	case "sphere":
-		return r.sphereMesh
-	case "fountain":
-		return r.fountainMesh
-	case "lantern":
-		return r.lanternMesh
-	case "grassTuft":
-		return r.grassTuftMesh
-	case "crystal":
-		return r.crystalMesh
 	case "thinRing":
 		return r.thinRingMesh
 	default:
@@ -280,7 +269,10 @@ func (r *toonRenderer) compileBackdropNode(o *sceneformat.ObjectDoc) sceneBackdr
 	n.waterfallSeaY, n.hasWaterfallSeaY = scenePropFloat(o.Properties, "waterfallToSeaY", 0)
 	n.pinSeaY, n.hasPinSeaY = scenePropFloat(o.Properties, "pinToSeaY", 0)
 
-	if o.Model != "" {
+	if mesh := r.scenery[o.Model]; mesh != nil {
+		n.mesh = mesh
+		n.mat = r.resolveSceneMat(scenePropString(o.Properties, "mat"))
+	} else if o.Model != "" {
 		n.prop = r.resolveSceneModel(o.Model)
 	} else {
 		n.prim = scenePropString(o.Properties, "prim")
@@ -339,7 +331,7 @@ func (r *toonRenderer) appendStaticSceneLayer(dst *[]staticProp, animatedDst *[]
 					castShadow := o.CastShadow != sceneformat.CastShadowOff
 					blend := sceneBlendMode(o.Properties)
 
-					if o.Model != "" {
+					if o.Model != "" && r.scenery[o.Model] == nil {
 						if prop := r.resolveSceneModel(o.Model); prop.valid() {
 							addStaticWorldProp(addProp, prop, wp.X, wp.Y+cullOffY, wp.Z, cullRad, maxDist, xf, castShadow)
 						}
@@ -355,10 +347,17 @@ func (r *toonRenderer) appendStaticSceneLayer(dst *[]staticProp, animatedDst *[]
 								r.hubSakuraAnchors = append(r.hubSakuraAnchors, math3d.Vec3{X: wp.X, Y: wp.Y + canopyY, Z: wp.Z})
 							}
 						}
-					} else if prim := scenePropString(o.Properties, "prim"); prim != "" {
-						if mesh := r.resolveScenePrim(prim); mesh != nil {
+					} else {
+						mesh := r.scenery[o.Model]
+						if mesh == nil {
+							mesh = r.resolveScenePrim(scenePropString(o.Properties, "prim"))
+						}
+						if mesh != nil {
 							mat := r.resolveSceneMat(scenePropString(o.Properties, "mat"))
 							addProp(makeStaticProp(wp.X, wp.Y+cullOffY, wp.Z, cullRad, maxDist, mesh, mat, xf, blend, castShadow))
+							if strings.HasSuffix(o.ID, "_altar_floor") || strings.HasSuffix(o.ID, "_dais") {
+								addStaticWorldProp(addProp, r.field["dais"], wp.X, wp.Y, wp.Z, cullRad, maxDist, xf, castShadow)
+							}
 						}
 						if collectHubAnchors {
 							if strings.HasPrefix(o.ID, "plaza_lantern_orb_") || o.ID == "emerald_pier_lantern_orb" {
@@ -425,6 +424,8 @@ func (r *toonRenderer) loadWorldScenes() error {
 		}
 	}
 	hubStatic = r.appendBiomeProps(hubStatic)
+	r.appendDistricts(&hubStatic)
+	r.plantLandscape(&hubStatic)
 	r.hubStaticProps = hubStatic
 	r.hubFountainProps = hubFountain
 	r.hubBackdrop = hubBackdrop

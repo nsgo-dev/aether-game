@@ -3,18 +3,18 @@ name: weapon_frost
 units: m
 materials:
   blade_frost:
-    color: '#b4e4fa'
+    color: '#70daf9'
     roughness: 0.16
     metallic: 0.65
   trim_silver:
-    color: '#e2ebf4'
+    color: '#bddef6'
     roughness: 0.24
     metallic: 0.86
   grip_blue:
-    color: '#344c6e'
+    color: '#234a88'
     roughness: 0.72
   gem_core:
-    color: '#a8f2ff'
+    color: '#42e2ea'
     roughness: 0.10
     metallic: 0.10
 parts:

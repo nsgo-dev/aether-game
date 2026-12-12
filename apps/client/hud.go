@@ -2948,7 +2948,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									}
 								},
 							},
-							// Quick-Teleport Popover (4 Continent Scenic Anchors + Unlocked Waypoints)
+							// Quick travel to the original hubs and the five scenic districts.
 							core.Show{
 								When: func() bool { return a.teleportOpen.Get() },
 								Then: func(*core.Scope) core.Node {
@@ -2968,12 +2968,12 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												a.teleportOpen.Set(false)
 											},
 											Style: core.Style{
-												Width:        core.Pt(162),
+												Width:        core.Pt(132),
 												Background:   aeCreamAlt,
 												BorderWidth:  1,
 												BorderColor:  aeGoldBorder,
 												CornerRadius: 9,
-												Padding:      core.Symmetric(6, 9),
+												Padding:      core.Symmetric(3, 7),
 												Gap:          1,
 											},
 											Children: []core.Node{
@@ -2985,7 +2985,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 									return core.View{
 										TestID: "teleport-popover",
 										Style: core.Style{
-											Width:        core.Pt(354),
+											Width:        core.Pt(436),
 											Background:   aeCreamBg,
 											BorderWidth:  1.6,
 											BorderColor:  aeGoldBorder,
@@ -2997,7 +2997,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 											core.View{
 												Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 												Children: []core.Node{
-													core.Text{Content: "大陆快速传送 · 锚点与景观", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "大陆快速传送", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
 													base.Button{
 														TestID:  "teleport-close",
 														OnPress: func(core.PressEvent) { a.teleportOpen.Set(false) },
@@ -3009,7 +3009,7 @@ func (a *clientApp) hudOverlay(cx *core.Scope) core.Node {
 												},
 											},
 											core.View{
-												Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 6},
+												Style:    core.Style{Direction: core.Row, Wrap: core.Wrap, Gap: 5},
 												Children: ftButtons,
 											},
 										},

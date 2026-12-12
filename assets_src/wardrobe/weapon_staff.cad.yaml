@@ -3,14 +3,14 @@ name: weapon_staff
 units: m
 materials:
   trim_gold:
-    color: '#e2ce92'
+    color: '#ffc154'
     roughness: 0.28
     metallic: 0.85
   shaft_wood:
-    color: '#4e4466'
+    color: '#9c5732'
     roughness: 0.62
   gem_core:
-    color: '#96ecff'
+    color: '#4396ff'
     roughness: 0.10
     metallic: 0.12
 parts:

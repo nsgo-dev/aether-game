@@ -422,7 +422,7 @@ type clientApp struct {
 	mapDragMoved bool
 	mapDragStart core.Point
 	mapLastMouse core.Point
-	lastBiomeID  int
+	lastRegionID int
 
 	dlgRunner   *dialogue.Runner
 	dlgState    *core.Signal[*dialogueViewState]
@@ -772,7 +772,7 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		mapPinActive:      core.NewSignal(cx, false),
 		mapPinX:           core.NewSignal(cx, float32(0)),
 		mapPinZ:           core.NewSignal(cx, float32(0)),
-		lastBiomeID:       -1,
+		lastRegionID:      -1,
 		dlgState:          core.NewSignal(cx, &dialogueViewState{}),
 		dlgAutoPlay:       core.NewSignal(cx, false),
 		chatOpen:          core.NewSignal(cx, false),
@@ -2911,18 +2911,24 @@ func (a *clientApp) buildHUDModel(snap protocol.Snapshot) hudViewModel {
 			nowHUD := time.Now()
 			if snap.Zone == protocol.ZoneHub {
 				biome := world.BiomeAt(p.X, p.Z)
+				regionID := int(biome.ID)
+				if i := world.DistrictAt(p.X, p.Z); i >= 0 {
+					spot := world.FastTravelSpots[i]
+					biome.Name, biome.Subtitle = spot.Name, spot.Subtitle
+					regionID = len(world.Biomes) + i
+				}
 				vm.biomeName = biome.Name
-				if a.lastBiomeID >= 0 && int(biome.ID) != a.lastBiomeID {
+				if a.lastRegionID >= 0 && regionID != a.lastRegionID {
 					a.phaseBannerText = fmt.Sprintf("踏入区域 · %s（%s）", biome.Name, biome.Subtitle)
 					a.phaseBannerUntil = nowHUD.Add(2600 * time.Millisecond)
 				}
-				a.lastBiomeID = int(biome.ID)
+				a.lastRegionID = regionID
 				heading := cardinalLabel(a.camYaw)
 				pinActive := a.mapPinActive.Get()
 				rx := int32(math.Round(float64(p.X)))
 				rz := int32(math.Round(float64(p.Z)))
 				var cKey [5]int32
-				cKey[0] = int32(biome.ID)
+				cKey[0] = int32(regionID)
 				var pinDir string
 				if pinActive {
 					dx := a.mapPinX.Get() - p.X

@@ -20,36 +20,41 @@ parts:
   # so both angel hair-wings frame the hero's face cleanly around her left-side ponytail.
 
   # Right side (-X): 3 layered feathers + gold spine + aquamarine temple gem
-  # Each feather is a flat lens-section blade swept along its centre line and tapering to the tip; a sweep keeps every cross-section perpendicular to the path, so the thin blade cannot pass through itself the way the earlier free-standing loft sections did.
   - name: headwing_r_upper
     material: wing_feather
     primitive: sweep
-    endScale: 0.35
-    profile: [[-0.0080, 0.0], [-0.0040, -0.0024], [0.0040, -0.0024], [0.0080, 0.0], [0.0040, 0.0024], [-0.0040, 0.0024]]
+    radius: 1
+    segments: 6
+    profileAxis: [0, 1, 0]
+    pathScales: [[0.006, 0.0021], [0.014, 0.0049], [0.013, 0.00455], [0.002, 0.0007]]
     path:
-      - [-0.1125, 1.5225,  0.0365]
-      - [-0.1480, 1.5495,  0.0065]
-      - [-0.1850, 1.5875, -0.0270]
-      - [-0.2115, 1.6180, -0.0515]
+      - [-0.1125, 1.5225, 0.0365]
+      - [-0.148, 1.5495, 0.0065]
+      - [-0.185, 1.5875, -0.027]
+      - [-0.2115, 1.618, -0.0515]
   - name: headwing_r_mid
     material: wing_feather
     primitive: sweep
-    endScale: 0.35
-    profile: [[-0.0070, 0.0], [-0.0035, -0.0022], [0.0035, -0.0022], [0.0070, 0.0], [0.0035, 0.0022], [-0.0035, 0.0022]]
+    radius: 1
+    segments: 6
+    profileAxis: [0, 1, 0]
+    pathScales: [[0.006, 0.0021], [0.014, 0.0049], [0.013, 0.00455], [0.002, 0.0007]]
     path:
-      - [-0.1120, 1.5075,  0.0315]
-      - [-0.1440, 1.5215,  0.0030]
-      - [-0.1765, 1.5425, -0.0270]
-      - [-0.1950, 1.5575, -0.0460]
+      - [-0.112, 1.5075, 0.0315]
+      - [-0.144, 1.5215, 0.003]
+      - [-0.1765, 1.5425, -0.027]
+      - [-0.195, 1.5575, -0.046]
   - name: headwing_r_lower
     material: wing_feather
     primitive: sweep
-    endScale: 0.4
-    profile: [[-0.0060, 0.0], [-0.0030, -0.0020], [0.0030, -0.0020], [0.0060, 0.0], [0.0030, 0.0020], [-0.0030, 0.0020]]
+    radius: 1
+    segments: 6
+    profileAxis: [0, 1, 0]
+    pathScales: [[0.005, 0.00175], [0.011, 0.00385], [0.002, 0.0007]]
     path:
-      - [-0.1115, 1.4940,  0.0290]
-      - [-0.1385, 1.4965,  0.0045]
-      - [-0.1635, 1.5055, -0.0210]
+      - [-0.1115, 1.494, 0.029]
+      - [-0.1385, 1.4965, 0.0045]
+      - [-0.1635, 1.5055, -0.021]
   - name: headwing_r_trim
     material: trim_gold
     primitive: sweep
@@ -78,32 +83,38 @@ parts:
   - name: headwing_l_upper
     material: wing_feather
     primitive: sweep
-    endScale: 0.35
-    profile: [[-0.0080, 0.0], [-0.0040, -0.0024], [0.0040, -0.0024], [0.0080, 0.0], [0.0040, 0.0024], [-0.0040, 0.0024]]
+    radius: 1
+    segments: 6
+    profileAxis: [0, 1, 0]
+    pathScales: [[0.006, 0.0021], [0.014, 0.0049], [0.013, 0.00455], [0.002, 0.0007]]
     path:
-      - [ 0.1245, 1.5225,  0.0525]
-      - [ 0.1620, 1.5495,  0.0245]
-      - [ 0.1990, 1.5875, -0.0070]
-      - [ 0.2255, 1.6180, -0.0295]
+      - [0.1245, 1.5225, 0.0525]
+      - [0.162, 1.5495, 0.0245]
+      - [0.199, 1.5875, -0.007]
+      - [0.2255, 1.618, -0.0295]
   - name: headwing_l_mid
     material: wing_feather
     primitive: sweep
-    endScale: 0.35
-    profile: [[-0.0070, 0.0], [-0.0035, -0.0022], [0.0035, -0.0022], [0.0070, 0.0], [0.0035, 0.0022], [-0.0035, 0.0022]]
+    radius: 1
+    segments: 6
+    profileAxis: [0, 1, 0]
+    pathScales: [[0.006, 0.0021], [0.014, 0.0049], [0.013, 0.00455], [0.002, 0.0007]]
     path:
-      - [ 0.1240, 1.5075,  0.0475]
-      - [ 0.1580, 1.5215,  0.0210]
-      - [ 0.1905, 1.5425, -0.0070]
-      - [ 0.2090, 1.5575, -0.0260]
+      - [0.124, 1.5075, 0.0475]
+      - [0.158, 1.5215, 0.021]
+      - [0.1905, 1.5425, -0.007]
+      - [0.209, 1.5575, -0.026]
   - name: headwing_l_lower
     material: wing_feather
     primitive: sweep
-    endScale: 0.4
-    profile: [[-0.0060, 0.0], [-0.0030, -0.0020], [0.0030, -0.0020], [0.0060, 0.0], [0.0030, 0.0020], [-0.0030, 0.0020]]
+    radius: 1
+    segments: 6
+    profileAxis: [0, 1, 0]
+    pathScales: [[0.005, 0.00175], [0.011, 0.00385], [0.002, 0.0007]]
     path:
-      - [ 0.1235, 1.4940,  0.0450]
-      - [ 0.1525, 1.4965,  0.0225]
-      - [ 0.1775, 1.5055, -0.0010]
+      - [0.1235, 1.494, 0.045]
+      - [0.1525, 1.4965, 0.0225]
+      - [0.1775, 1.5055, -0.001]
   - name: headwing_l_trim
     material: trim_gold
     primitive: sweep

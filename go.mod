@@ -8,10 +8,10 @@ tool (
 )
 
 require (
-	github.com/nsgo-dev/game v0.5.1-0.20261209143352-228011a1ac6d
-	github.com/nsgo-dev/nsgo v0.5.1-nightly.20261208.0.20261209142258-e23d9d421399
+	github.com/nsgo-dev/game v0.5.4
+	github.com/nsgo-dev/nsgo v0.6.0
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/crypto v0.59.0
+	golang.org/x/crypto v0.60.0
 	golang.org/x/text v0.44.0
 	modernc.org/sqlite v1.64.0
 )
@@ -42,6 +42,7 @@ require (
 	github.com/mattn/go-isatty v0.0.24 // indirect
 	github.com/modelcontextprotocol/go-sdk v1.9.0 // indirect
 	github.com/ncruces/go-strftime v1.1.0 // indirect
+	github.com/nsgo-dev/game/pkg/launcher/launcherassets v0.0.0-20261209232507-3ba4ed21c954 // indirect
 	github.com/nsgo-dev/nsgo-tsx v0.0.0-20261209112431-ae58df1c4950 // indirect
 	github.com/quic-go/qpack v0.6.0 // indirect
 	github.com/quic-go/quic-go v0.66.0 // indirect
@@ -61,7 +62,7 @@ require (
 	github.com/yuin/goldmark v1.8.7 // indirect
 	golang.org/x/image v0.48.0 // indirect
 	golang.org/x/mod v0.43.0 // indirect
-	golang.org/x/net v0.63.0 // indirect
+	golang.org/x/net v0.64.0 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect

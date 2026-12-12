@@ -3,15 +3,15 @@ name: offhand_spikes
 units: m
 materials:
   shield_crimson:
-    color: '#9c283e'
+    color: '#b72f52'
     roughness: 0.30
     metallic: 0.50
   blade_steel:
-    color: '#c4d2e4'
+    color: '#9bc9fa'
     roughness: 0.22
     metallic: 0.86
   gem_core:
-    color: '#ff4e72'
+    color: '#42e2ea'
     roughness: 0.10
     metallic: 0.12
 parts:
@@ -34,6 +34,7 @@ parts:
       - [ 0.009,  0.012]
       - [-0.009,  0.012]
       - [-0.013,  0.000]
+    closed: true
     path:
       - [ 0.000,  0.178,  0.016]
       - [ 0.128,  0.162, -0.004]
@@ -43,7 +44,6 @@ parts:
       - [-0.112, -0.075,  0.000]
       - [-0.146,  0.045,  0.000]
       - [-0.128,  0.162, -0.004]
-    closed: true
   # 4 sculpted steel vanguard spikes projecting cleanly from the shield face
   - name: blade_spike_top
     material: blade_steel

@@ -25,13 +25,10 @@ import (
 	"github.com/nsgo-dev/nsgo/nsgotest"
 )
 
-// TestGenerate3DItemIcons renders studio-lit 3D thumbnail icons directly from the
-// actual embedded wardrobe outfit_*.glb and weapon_*.glb models so inventory and
-// paperdoll icons match the equipped 3D gear 1-to-1.
-// Run with: AETHER_GEN_3D_ICONS=1 go test -v -run TestGenerate3DItemIcons ./apps/client/
+// TestGenerate3DItemIcons renders references for painted inventory artwork. Run headless with AETHER_GEN_3D_ICONS=1.
 func TestGenerate3DItemIcons(t *testing.T) {
 	if os.Getenv("AETHER_GEN_3D_ICONS") == "" {
-		t.Skip("set AETHER_GEN_3D_ICONS=1 to regenerate 3D-matched item icons")
+		t.Skip("set AETHER_GEN_3D_ICONS=1 to render equipped item references in bin/item-reference")
 	}
 
 	vrm, err := cachedVRMAvatarCPU()
@@ -381,7 +378,10 @@ func TestGenerate3DItemIcons(t *testing.T) {
 		{fileName: "item_ribbon_cape.jpg", glowRGB: glowEpic, yaw: 3.14, pitch: 0.10, zoomMul: 1.06, parts: loadBackpiece("backbow", 0xff7ca4, 0xf4d68c, 0xffe678)},
 	}
 
-	outDir := filepath.Join("assets", "art")
+	outDir := filepath.Join("..", "..", "bin", "item-reference")
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
 
 	var activeJob *iconJob
 	var renderErr error

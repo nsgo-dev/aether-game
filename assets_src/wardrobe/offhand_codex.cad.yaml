@@ -3,19 +3,19 @@ name: offhand_codex
 units: m
 materials:
   cover_crimson:
-    color: '#7c1e3a'
+    color: '#a82354'
     roughness: 0.38
     metallic: 0.22
   page_parchment:
-    color: '#f4ead2'
+    color: '#fff1bf'
     roughness: 0.65
     metallic: 0.02
   trim_gold:
-    color: '#f4d67c'
+    color: '#ffc154'
     roughness: 0.22
     metallic: 0.88
   gem_core:
-    color: '#72e8ff'
+    color: '#42e2ea'
     roughness: 0.10
     metallic: 0.12
 parts:
@@ -41,12 +41,12 @@ parts:
       - [ 0.006, -0.006]
       - [ 0.006,  0.006]
       - [-0.006,  0.006]
+    closed: true
     path:
       - [-0.078,  0.110, 0.030]
       - [ 0.078,  0.110, 0.030]
       - [ 0.078, -0.110, 0.030]
       - [-0.078, -0.110, 0.030]
-    closed: true
   - name: guard_clasp_top
     material: trim_gold
     primitive: sweep

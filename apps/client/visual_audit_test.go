@@ -1055,6 +1055,14 @@ func TestCapturePartySystemAudit(t *testing.T) {
 		})
 		return node
 	}, nsgotest.Size(1280, 760))
+	// 星澜 must join before the second character: the first human in a room becomes its leader, and only the leader may launch the party into a dungeon. Dialing the peer right away lets it win the join on a slow runner.
+	for deadline := time.Now().Add(8 * time.Second); !state.hasSnap; {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for 星澜 to join the room")
+		}
+		app.Advance(time.Second / 30)
+		time.Sleep(2 * time.Millisecond)
+	}
 	peer := dialTestPeer(t, lb, "party-audit-room", "岚雀", 1)
 
 	waitFor := func(cond func() bool, msg string) {
@@ -2263,7 +2271,7 @@ func TestCaptureMovementSystemAudit(t *testing.T) {
 		return state.hasSnap && state.hasLastProfile && state.session != nil
 	}, "initial hub sync")
 
-	// 1. Toggle Walk mode & open Quick-Teleport Popover showing all 4 continent destinations!
+	// 1. Show the quick travel menu with both the original hubs and the scenic districts.
 	app.Press("id:move-toggle-walk")
 	stepFrames(4)
 	app.Press("id:move-open-teleport")

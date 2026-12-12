@@ -190,12 +190,11 @@ layers:
         scaleX: 1.45
         scaleY: 4.6
         scaleZ: 1.45
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#9ce6ff'
         properties:
           cullRadius: 6.0
           mat: crystal
-          prim: crystal
       - id: frost_spire_1
         x: 10.46
         "y": 2.6
@@ -205,12 +204,11 @@ layers:
         scaleX: 1.5
         scaleY: 5.0
         scaleZ: 1.5
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#9ce6ff'
         properties:
           cullRadius: 6.5
           mat: crystal
-          prim: crystal
       - id: frost_spire_2_e
         x: 7.4
         "y": 2.2
@@ -220,12 +218,11 @@ layers:
         scaleX: 1.25
         scaleY: 4.0
         scaleZ: 1.25
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#9ce6ff'
         properties:
           cullRadius: 6.0
           mat: crystal
-          prim: crystal
       - id: frost_spire_2_w
         x: -7.4
         "y": 2.2
@@ -235,12 +232,11 @@ layers:
         scaleX: 1.25
         scaleY: 4.0
         scaleZ: 1.25
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#9ce6ff'
         properties:
           cullRadius: 6.0
           mat: crystal
-          prim: crystal
       - id: frost_spire_3
         x: -10.46
         "y": 2.6
@@ -250,12 +246,11 @@ layers:
         scaleX: 1.5
         scaleY: 5.0
         scaleZ: 1.5
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#9ce6ff'
         properties:
           cullRadius: 6.5
           mat: crystal
-          prim: crystal
       - id: frost_spire_4
         x: -14.8
         "y": 2.4
@@ -264,12 +259,11 @@ layers:
         scaleX: 1.45
         scaleY: 4.6
         scaleZ: 1.45
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#9ce6ff'
         properties:
           cullRadius: 6.0
           mat: crystal
-          prim: crystal
       - id: frost_spire_5
         x: -10.46
         "y": 3.0
@@ -279,12 +273,11 @@ layers:
         scaleX: 1.7
         scaleY: 5.8
         scaleZ: 1.7
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#b8f2ff'
         properties:
           cullRadius: 7.0
           mat: crystal
-          prim: crystal
       - id: frost_spire_6
         x: 0.0
         "y": 3.4
@@ -293,12 +286,11 @@ layers:
         scaleX: 1.8
         scaleY: 6.4
         scaleZ: 1.8
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#c4f4ff'
         properties:
           cullRadius: 7.5
           mat: crystal
-          prim: crystal
       - id: frost_spire_7
         x: 10.46
         "y": 3.0
@@ -308,12 +300,11 @@ layers:
         scaleX: 1.7
         scaleY: 5.8
         scaleZ: 1.7
-        mesh: cylinder
+        model: assets/models/field/spire.glb
         tint: '#b8f2ff'
         properties:
           cullRadius: 7.0
           mat: crystal
-          prim: crystal
       - id: frost_arch_north
         x: 0.0
         posZ: -14.6
@@ -354,12 +345,9 @@ layers:
             scaleX: 19.0
             scaleY: 13.5
             scaleZ: 19.0
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#8fa9c2'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: glacier_island_west_cap
             "y": 0.1
             scaleX: 11.4
@@ -375,12 +363,11 @@ layers:
             scaleX: 2.8
             scaleY: 11.0
             scaleZ: 2.8
-            mesh: cylinder
+            model: assets/models/field/spire.glb
             castShadow: "off"
             tint: '#a6ebff'
             properties:
               mat: crystal
-              prim: crystal
       - id: glacier_island_east
         groups:
           - floating_island
@@ -398,12 +385,9 @@ layers:
             scaleX: 16.0
             scaleY: 12.0
             scaleZ: 16.0
-            mesh: cylinder
+            model: assets/models/field/island.glb
             castShadow: "off"
             tint: '#8fa9c2'
-            properties:
-              mat: islandRock
-              prim: cone
           - id: glacier_island_east_cap
             "y": 0.1
             scaleX: 9.8
@@ -419,12 +403,11 @@ layers:
             scaleX: 2.2
             scaleY: 8.8
             scaleZ: 2.2
-            mesh: cylinder
+            model: assets/models/field/spire.glb
             castShadow: "off"
             tint: '#a6ebff'
             properties:
               mat: crystal
-              prim: crystal
       - id: frost_cloud_0
         x: -44
         "y": 15
@@ -432,7 +415,7 @@ layers:
         scaleX: 18.0
         scaleY: 8.5
         scaleZ: 11.5
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f2faff'
         properties:
@@ -442,7 +425,6 @@ layers:
           driftPhase: 0.4
           driftSpeed: 0.09
           mat: cloudWhite
-          prim: sphere
       - id: frost_cloud_1
         x: 24
         "y": 17
@@ -450,7 +432,7 @@ layers:
         scaleX: 21.0
         scaleY: 10.0
         scaleZ: 13.0
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f2faff'
         properties:
@@ -460,7 +442,6 @@ layers:
           driftPhase: 1.7
           driftSpeed: 0.08
           mat: cloudWhite
-          prim: sphere
       - id: frost_cloud_2
         x: 56
         "y": 13
@@ -468,7 +449,7 @@ layers:
         scaleX: 16.0
         scaleY: 8.0
         scaleZ: 10.5
-        mesh: sphere
+        model: assets/models/field/cloud.glb
         castShadow: "off"
         tint: '#f2faff'
         properties:
@@ -478,4 +459,3 @@ layers:
           driftPhase: -2.1
           driftSpeed: 0.07
           mat: cloudWhite
-          prim: sphere

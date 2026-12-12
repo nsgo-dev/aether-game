@@ -10,10 +10,10 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 
 | Module | Version | License |
 |---|---|---|
-| `github.com/nsgo-dev/game` | `v0.5.1-0.20261209143352-228011a1ac6d` | Apache-2.0 |
-| `github.com/nsgo-dev/nsgo` | `v0.5.1-nightly.20261208.0.20261209142258-e23d9d421399` | Apache-2.0 |
+| `github.com/nsgo-dev/game` | `v0.5.4` | Apache-2.0 |
+| `github.com/nsgo-dev/nsgo` | `v0.6.0` | Apache-2.0 |
 | `go.yaml.in/yaml/v3` | `v3.0.6` | MIT AND Apache-2.0 |
-| `golang.org/x/crypto` | `v0.59.0` | BSD-3-Clause |
+| `golang.org/x/crypto` | `v0.60.0` | BSD-3-Clause |
 | `golang.org/x/text` | `v0.44.0` | BSD-3-Clause |
 | `modernc.org/sqlite` | `v1.64.0` | BSD-3-Clause |
 | `cloud.google.com/go/compute/metadata` | `v0.10.0` | Apache-2.0 |
@@ -41,6 +41,7 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `github.com/mattn/go-isatty` | `v0.0.24` | MIT |
 | `github.com/modelcontextprotocol/go-sdk` | `v1.9.0` | Apache-2.0 AND MIT |
 | `github.com/ncruces/go-strftime` | `v1.1.0` | MIT |
+| `github.com/nsgo-dev/game/pkg/launcher/launcherassets` | `v0.0.0-20261209232507-3ba4ed21c954` | Apache-2.0 |
 | `github.com/nsgo-dev/nsgo-tsx` | `v0.0.0-20261209112431-ae58df1c4950` | Apache-2.0 |
 | `github.com/quic-go/qpack` | `v0.6.0` | MIT |
 | `github.com/quic-go/quic-go` | `v0.66.0` | MIT |
@@ -60,7 +61,7 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 | `github.com/yuin/goldmark` | `v1.8.7` | MIT |
 | `golang.org/x/image` | `v0.48.0` | BSD-3-Clause |
 | `golang.org/x/mod` | `v0.43.0` | BSD-3-Clause |
-| `golang.org/x/net` | `v0.63.0` | BSD-3-Clause |
+| `golang.org/x/net` | `v0.64.0` | BSD-3-Clause |
 | `golang.org/x/oauth2` | `v0.38.0` | BSD-3-Clause |
 | `golang.org/x/sync` | `v0.25.0` | BSD-3-Clause |
 | `golang.org/x/sys` | `v0.50.0` | BSD-3-Clause |
@@ -74,18 +75,6 @@ Every module that `go.mod` requires, direct and indirect, with the license (SPDX
 
 Notes: `go.yaml.in/yaml/v3` keeps its original MIT-licensed files alongside the Apache-2.0 remainder; `github.com/modelcontextprotocol/go-sdk` is mid-way through relicensing from MIT to Apache-2.0, so both apply; `modernc.org/sqlite` is a translation of SQLite, which is in the public domain; `modernc.org/libc` lists the third-party code it carries in its `LICENSE-3RD-PARTY.md`.
 
-## Creative Commons Attribution 4.0 (CC BY 4.0)
-
-License text: https://creativecommons.org/licenses/by/4.0/
-
-This model was obtained via Objaverse (dataset under ODC-By 1.0) from Sketchfab. It was modified for Aether: reoriented to +Z, grounded and centered, decimated, baseColor texture downscaled, and tinted in-engine (`assets_src/mounts/pack_mount.go`). Its use here does not imply endorsement by the author.
-
-### Summons (`apps/client/resources/zones/world/pets/`)
-
-| File | Work | Author | Source |
-|---|---|---|---|
-| `summon_totem.glb` | "Highmountain Tauren Shaman Totem" | Batuhan13 (https://sketchfab.com/Batuhan13) | `objaverse:2c2d163a385b479b97d09f8daf0bf564` |
-
 ## CC0 1.0 Universal (public domain dedication)
 
 No attribution is required; credited as a courtesy.
@@ -95,11 +84,13 @@ No attribution is required; credited as a courtesy.
 
 ## Original to this project
 
-- Kiln-sculpted models compiled from `assets_src/**/*.sculpt.yaml` by `make build-models`: the bosses, slime, glider and tree canopy under `apps/client/assets/models/`, the world props (`apps/client/assets/models/world/`), the mounts (`apps/client/assets/models/mounts/`), and the enemies, pets, hunter beasts and summons except `summon_totem.glb` (`apps/client/resources/zones/world/`). `pet_dragon.glb` is also drawn, recolored and scaled up, as the Dragonfrost World Boss.
-- The weapons, offhands and accessories under `apps/client/assets/models/wardrobe/`, authored in `assets_src/wardrobe/`.
-- Every item, gear, skill and empty-slot icon, drawn in Go at run time (`apps/client/icons_gen.go`, `apps/client/gear_icons.go`).
+- The buildings, trees, mounts, pets, hunter panther and summons in the world, mounts and pets directories (`apps/client/assets/models/world/`, `apps/client/assets/models/mounts/`, `apps/client/resources/zones/world/pets/`) are original Kiln models authored in `assets_src/sanctuary.py`. The former third-party meshes have been replaced. Attribution for earlier versions remains in their respective Git revisions.
+- Kiln CAD models authored in `assets_src/field.py` and `assets_src/districts.py` (the original bosses, glider, field and district models), Kiln sculpts compiled from `assets_src/**/*.sculpt.yaml` by `make build-models` (slime, tree canopy, cloud, mountain ridge, the dungeon, raid and world bosses, the Frostwing Skyray mount, the biome signature props under `apps/client/assets/models/world/`, and the enemies under `apps/client/resources/zones/world/enemies/`), and the weapons, offhands and accessories under `apps/client/assets/models/wardrobe/` authored in `assets_src/wardrobe/`.
+- The icons of items, gear and skills that have no illustration under `apps/client/assets/art/`, drawn in Go at run time (`apps/client/icons_gen.go`, `apps/client/gear_icons.go`).
 - All sound effects and music, synthesized at runtime by `pkg/sfx`.
 
-## Provenance unknown
+## Illustration and interface artwork
 
-The 23 JPEG images in `apps/client/assets/art/` (sky and terrain textures, class portraits, dungeon art, bag icons) were added without any recorded source, author or license (first added in commit `5503db7`, expanded through `a855d51`). Until their provenance is established they must be treated as unlicensed for redistribution; replace or document them before any public release.
+The current 139 JPEGs under `apps/client/assets/art/` are new illustrations for Aether. They comprise 93 inventory objects, 18 skill emblems, six class portraits, eight challenge medallions, four bags, the default equipment symbol, four terrain and building materials, three floor mosaics and a sky panorama. The item illustrations reference the game's equipment designs. The earlier JPEGs of undocumented origin from `5503db7` through `a855d51` are not included in this set.
+
+The winged compass crest is drawn in `apps/client/assets/logo.svg`. The launcher icon is rasterized from the same vector source.

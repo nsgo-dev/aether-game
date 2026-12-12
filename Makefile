@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
+.PHONY: build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web package-macos package-windows package-linux package-desktop vet-android vet-ios vet-mobile test test-headless vet-all gofmt-check docs-check fuzz-protocol loadtest-smoke web-size container-check tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -8,31 +8,45 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 # The gear_* parts are not shipped on their own: hero_accessories.assembly.yaml assembles them, skinned to the hero rig, into hero_accessories.glb.
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
-# Every assets_src/<dir>/<name>.sculpt.yaml compiles with the flags on its first line ("# kiln-flags: ..."), so a new sculpt needs no Makefile edit. Models the login screen needs go to apps/client/assets/models/<dir>/<name>.glb, embedded into the binary; enemies and pets go to apps/client/resources/zones/world/<dir>/<name>.glb, which the client downloads after login (apps/client/scene_loader.go lists each zone's files). kiln sculpt is deterministic: rerunning this target leaves every .glb byte-identical (apps/client/model_provenance_test.go checks the source/model pairing).
-SCULPT_SRC := $(sort $(shell find assets_src -name '*.sculpt.yaml'))
+KILN ?= kiln
+FIELD_OUT := apps/client/assets/models/field
+# The cloud and mountain ridge sculpts compile into the field scenery set (build-field), not by the generic loop below.
+FIELD_SCULPT := assets_src/cloud.sculpt.yaml assets_src/ridge.sculpt.yaml
+
+# Every other assets_src/<dir>/<name>.sculpt.yaml compiles with the flags on its first line ("# kiln-flags: ..."), so a new sculpt needs no Makefile edit. Models the login screen needs go to apps/client/assets/models/<dir>/<name>.glb, embedded into the binary; enemies go to apps/client/resources/zones/world/<dir>/<name>.glb, which the client downloads after login (apps/client/scene_loader.go lists each zone's files). The Python generators (field.py, districts.py, sanctuary.py) build the bosses, glider, field scenery, Sanctuary buildings, mounts and pets with kiln cad; sanctuary.py writes the pets into the world zone too. kiln is deterministic: rerunning this target leaves every .glb byte-identical (apps/client/model_provenance_test.go checks the source/model pairing).
+SCULPT_SRC := $(filter-out $(FIELD_SCULPT),$(sort $(shell find assets_src -name '*.sculpt.yaml')))
 MODEL_OUT := apps/client/assets/models
 WORLD_ZONE_OUT := apps/client/resources/zones/world
 
-build-models: build-wardrobe
+build-models: build-wardrobe build-field build-sanctuary
 	@for f in $(SCULPT_SRC); do \
 		rel=$${f#assets_src/}; out=$(MODEL_OUT)/$${rel%.sculpt.yaml}.glb; \
-		case $$rel in enemies/* | pets/*) out=$(WORLD_ZONE_OUT)/$${rel%.sculpt.yaml}.glb ;; esac; \
+		case $$rel in enemies/*) out=$(WORLD_ZONE_OUT)/$${rel%.sculpt.yaml}.glb ;; esac; \
 		flags=$$(sed -n 's/^# kiln-flags: //p' $$f); \
 		test -n "$$flags" || { echo "$$f: missing '# kiln-flags:' header"; exit 1; }; \
 		mkdir -p $$(dirname $$out); \
-		echo "kiln sculpt $$flags -o $$out $$f"; \
-		kiln sculpt $$flags -o $$out $$f >/dev/null || exit 1; \
+		echo "$(KILN) sculpt $$flags -o $$out $$f"; \
+		$(KILN) sculpt $$flags -o $$out $$f >/dev/null || exit 1; \
 	done
+
+build-sanctuary:
+	KILN="$(KILN)" python3 -B assets_src/sanctuary.py
+
+build-field:
+	KILN="$(KILN)" python3 assets_src/field.py
+	KILN="$(KILN)" python3 -B assets_src/districts.py
+	$(KILN) sculpt -smooth 2 -target-tris 480 -unwrap-uv -o $(FIELD_OUT)/cloud.glb assets_src/cloud.sculpt.yaml
+	$(KILN) sculpt -target-tris 620 -unwrap-uv -o $(FIELD_OUT)/ridge.glb assets_src/ridge.sculpt.yaml
 
 # Wardrobe weapons, offhands and the hero accessories, with the flags apps/client/assets/models/wardrobe/PROVENANCE.md records.
 build-wardrobe: $(GEAR_CAD)
 	mkdir -p $(WARDROBE_OUT) $(MODEL_TMP)
-	kiln assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
-	kiln mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
+	$(KILN) assemble -o $(MODEL_TMP)/hero_accessories.glb $(WARDROBE_SRC)/hero_accessories.assembly.yaml
+	$(KILN) mesh -subdivide 1 -smooth 2 -unwrap-uv -o $(WARDROBE_OUT)/hero_accessories.glb $(MODEL_TMP)/hero_accessories.glb
 	for f in $(WEAPON_CAD); do \
 		n=$$(basename $$f .cad.yaml); \
-		kiln cad -unwrap-uv -o $(MODEL_TMP)/$$n.glb $$f && \
-		kiln mesh -subdivide 1 -smooth 1 -o $(WARDROBE_OUT)/$$n.glb $(MODEL_TMP)/$$n.glb || exit 1; \
+		$(KILN) cad -unwrap-uv -o $(MODEL_TMP)/$$n.glb $$f && \
+		$(KILN) mesh -subdivide 1 -smooth 1 -o $(WARDROBE_OUT)/$$n.glb $(MODEL_TMP)/$$n.glb || exit 1; \
 	done
 
 # The Go packers under assets_src normalize third-party source models; they read files that are not in the repository, so each target takes IN=<source file> (and OUT where the destination varies). PACK_FLAGS passes extra packer flags.

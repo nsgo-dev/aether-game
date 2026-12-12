@@ -3,15 +3,15 @@ name: offhand_square
 units: m
 materials:
   shield_royal:
-    color: '#284282'
+    color: '#224797'
     roughness: 0.28
     metallic: 0.55
   trim_gold:
-    color: '#f6d878'
+    color: '#ffc154'
     roughness: 0.22
     metallic: 0.90
   gem_core:
-    color: '#6ce4ff'
+    color: '#42e2ea'
     roughness: 0.10
     metallic: 0.12
 parts:
@@ -34,6 +34,7 @@ parts:
       - [ 0.009,  0.012]
       - [-0.009,  0.012]
       - [-0.013,  0.000]
+    closed: true
     path:
       - [ 0.000,  0.214,  0.024]
       - [ 0.128,  0.198, -0.006]
@@ -45,7 +46,6 @@ parts:
       - [-0.134, -0.080, -0.004]
       - [-0.140,  0.080, -0.004]
       - [-0.128,  0.198, -0.006]
-    closed: true
   - name: guard_cross_v
     material: trim_gold
     primitive: sweep

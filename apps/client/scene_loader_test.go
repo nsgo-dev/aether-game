@@ -59,6 +59,7 @@ func TestWorldScenesYAMLValidAndBuild(t *testing.T) {
 		layerSeen := make(map[string]bool, len(doc.Layers))
 		for _, l := range doc.Layers {
 			layerSeen[l.Name] = true
+			checkFieldObjects(t, l.Objects)
 		}
 		for _, wl := range tc.wantLayers {
 			if !layerSeen[wl] {
@@ -91,7 +92,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	var setupErr, renderErr error
 	var curZone uint8 = protocol.ZoneHub
 	var curWing uint8 = 0
-	baseNow := time.Now()
+	var view string
 	step := 0
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -132,28 +133,115 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 						MaxHP: 10000,
 					},
 				}
+				distance, pitch, yaw := float32(12.5), float32(.28), float32(0)
+				renderer.sceneMode = sceneWorld
+				switch view {
+				default:
+					for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+						if view == spot.ID || view == spot.ID+"_vista" || view == spot.ID+"_street" {
+							snap.Players[0].X, snap.Players[0].Z = spot.X, spot.Z
+							snap.Players[0].Y = world.GroundHeight(renderer.terrain, spot.X, spot.Z)
+							distance, pitch = 16, .21
+							if view == spot.ID+"_street" {
+								x, z := spot.X, spot.Z-8
+								switch spot.ID {
+								case "canal":
+									x -= 6.8
+								case "azure":
+									x -= 3
+								}
+								snap.Players[0].X, snap.Players[0].Z = x, z
+								snap.Players[0].Y = world.GroundHeight(renderer.terrain, x, z)
+								distance, pitch, yaw = 6, .095, .46
+							} else if view != spot.ID {
+								distance, pitch, yaw = 34, .55, -.37
+								snap.Players[0].Z -= 10
+								snap.Players[0].Y += 3
+								snap.Players[0].Flags |= protocol.PlayerFlagGliding
+							}
+							break
+						}
+					}
+				case "actors":
+					snap.Players = nil
+					distance = 8.5
+					snap.Adds = []protocol.AddSnapshot{
+						{EntityID: 1, Kind: 2, X: -5.15, Element: protocol.ElementPyro},
+						{EntityID: 2, Kind: 3, X: -3.43, Element: protocol.ElementCryo},
+						{EntityID: 3, Kind: 4, X: -0.35},
+						{EntityID: 4, Kind: 0, X: 1.85},
+					}
+					snap.Pets = []protocol.PetSnapshot{{EntityID: 5, Kind: protocol.PetKindSummon, ModelID: 4, X: -1.95, Z: 1.5}}
+					snap.Drops = []protocol.LootDropSnapshot{{DropID: 1, X: -4.2, Z: 1.6, Rarity: 2}}
+				case "cottage", "inn":
+					x := float32(-21.1)
+					distance, pitch, yaw = 12.2, .05, .56
+					if view == "inn" {
+						x = 24.5
+						distance, pitch, yaw = 13, .24, 0
+					}
+					snap.Players[0].X, snap.Players[0].Y, snap.Players[0].Z = x, world.GroundHeight(world.OverworldTerrain(), x, -13), -13
+				case "ore":
+					snap.Players[0].X, snap.Players[0].Z = 11, 5.1
+					distance = 3.6
+				case "beasts":
+					snap.Players = nil
+					distance = 5.7
+					for i := range 3 {
+						snap.Pets = append(snap.Pets, protocol.PetSnapshot{EntityID: uint32(i + 1), Kind: protocol.PetKindHunterBeast, ModelID: uint8(i + 1), X: float32(i)*2.15 - 3.32, Yaw: .65})
+					}
+				case "glider":
+					snap.Players[0].Flags |= protocol.PlayerFlagGliding
+					snap.Players[0].Y = 4
+					distance = 6.3
+				case "vista":
+					renderer.sceneMode = sceneVistaLauncher
+				case "bosses":
+					snap.Players = nil
+					snap.Adds = []protocol.AddSnapshot{
+						{EntityID: 6, Name: "【世界首领】龙脊霜龙守卫", Kind: 4, X: -4.5, Element: protocol.ElementCryo},
+						{EntityID: 7, Name: "【世界首领】琥珀古岩巨像", Kind: 4, X: .8, Element: protocol.ElementPyro},
+					}
+					distance = 10.8
+				}
 				renderErr = renderer.draw(
 					frame, snap, netplay.PeerID(1), 0,
-					0, 0.28, 12.5,
+					yaw, pitch, distance,
 					0, 0, 0, nil,
-					baseNow.Add(time.Duration(step)*100*time.Millisecond),
+					renderer.startTime.Add(time.Duration(step)*100*time.Millisecond),
 					false, 0, false,
 				)
 			},
 		})
 	})
 
-	shots := []struct {
+	type shot struct {
 		name string
 		zone uint8
 		wing uint8
-	}{
+	}
+	shots := []shot{
+		{name: "ore", zone: protocol.ZoneHub},
+		{name: "actors", zone: protocol.ZoneHub},
 		{name: "hub", zone: protocol.ZoneHub, wing: 0},
 		{name: "dungeon_0", zone: protocol.ZoneDungeon, wing: 0},
 		{name: "dungeon_1", zone: protocol.ZoneDungeon, wing: 1},
 		{name: "dungeon_2", zone: protocol.ZoneDungeon, wing: 2},
+		{name: "dungeon_3", zone: protocol.ZoneDungeon, wing: 3},
+		{name: "dungeon_4", zone: protocol.ZoneDungeon, wing: 4},
+		{name: "dungeon_5", zone: protocol.ZoneDungeon, wing: 5},
+		{name: "beasts", zone: protocol.ZoneHub},
+		{name: "glider", zone: protocol.ZoneHub},
+		{name: "vista", zone: protocol.ZoneHub},
+		{name: "bosses", zone: protocol.ZoneHub},
+		{name: "cottage", zone: protocol.ZoneHub},
+		{name: "inn", zone: protocol.ZoneHub},
+	}
+	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
+		shots = append(shots, shot{name: spot.ID, zone: protocol.ZoneHub}, shot{name: spot.ID + "_vista", zone: protocol.ZoneHub}, shot{name: spot.ID + "_street", zone: protocol.ZoneHub})
 	}
 	for _, sh := range shots {
+		view = sh.name
 		curZone = sh.zone
 		curWing = sh.wing
 		app.Advance(32)
@@ -176,7 +264,11 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read pixels %s: %v", sh.name, err)
 		}
-		outPath := filepath.Join("/tmp", "audit_scene_"+sh.name+".png")
+		outDir := os.Getenv("AETHER_CAPTURE_DIR")
+		if outDir == "" {
+			outDir = os.TempDir()
+		}
+		outPath := filepath.Join(outDir, "audit_scene_"+sh.name+".png")
 		f, err := os.Create(outPath)
 		if err != nil {
 			t.Fatalf("create %s: %v", outPath, err)
@@ -187,7 +279,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		}
 		f.Close()
 		t.Logf("rendered %s scene audit: %s (wing=%d dungStatic=%d dungBackdrop=%d)",
-			sh.name, outPath, sh.wing, len(renderer.dungeonStaticProps[sh.wing]), len(renderer.dungeonBackdrop[sh.wing]))
+			sh.name, outPath, sh.wing, len(renderer.dungeonStaticProps[sh.wing%3]), len(renderer.dungeonBackdrop[sh.wing%3]))
 	}
 }
 

@@ -37,6 +37,8 @@ type kilnBossModel struct {
 	base   [4]float32
 	shadow [3]float32
 	rim    [3]float32
+	// tint multiplies a painted color texture (the Kiln palette atlas of the assets_src/field.py bosses); zero means untinted.
+	tint [4]float32
 	// height is the drawn height in metres; the model is scaled uniformly to it.
 	height float32
 	rig    toonchar.BossRigDesc
@@ -64,7 +66,7 @@ var kilnBossModels = [kilnBossCount]kilnBossModel{
 		}},
 	},
 	kilnBossFrost: {
-		file: "boss_frost.glb", base: [4]float32{0.23, 0.71, 0.90, 1}, shadow: [3]float32{0.14, 0.40, 0.66}, rim: [3]float32{0.70, 0.95, 1.0}, height: 8.2,
+		file: "boss_frost.glb", base: [4]float32{0.23, 0.71, 0.90, 1}, shadow: [3]float32{0.14, 0.40, 0.66}, rim: [3]float32{0.70, 0.95, 1.0}, tint: [4]float32{1.0, 1.19, 1.3, 1}, height: 8.2,
 		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.7), Parts: []toonchar.BossPartDesc{
 			bossPart(toonchar.BossPartHead, nv(0.35, 0.71, 0), nv(0.65, 1, 1), 0.05, nv(0.5, 0.70, 0.5)),
 			bossPart(toonchar.BossPartArmL, nv(0.76, 0.36, 0.35), nv(1, 0.6, 1), 0.05, nv(0.77, 0.62, 0.5)),
@@ -75,7 +77,7 @@ var kilnBossModels = [kilnBossCount]kilnBossModel{
 		}},
 	},
 	kilnBossAstral: {
-		file: "boss_astral.glb", base: [4]float32{0.90, 0.72, 0.30, 1}, shadow: [3]float32{0.52, 0.36, 0.22}, rim: [3]float32{1.0, 0.92, 0.62}, height: 7.6,
+		file: "boss_astral.glb", base: [4]float32{0.90, 0.72, 0.30, 1}, shadow: [3]float32{0.52, 0.36, 0.22}, rim: [3]float32{1.0, 0.92, 0.62}, tint: [4]float32{1.2, 1.08, 1.23, 1}, height: 7.6,
 		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.7), Parts: []toonchar.BossPartDesc{
 			bossPart(toonchar.BossPartHead, nv(0.41, 0.67, 0.4), nv(0.59, 1, 1), 0.04, nv(0.5, 0.67, 0.55)),
 			bossPart(toonchar.BossPartArmL, nv(0.64, 0.42, 0.5), nv(0.85, 0.68, 1), 0.04, nv(0.65, 0.6, 0.55)),
@@ -127,7 +129,7 @@ var kilnBossModels = [kilnBossCount]kilnBossModel{
 		}},
 	},
 	kilnBossColossus: {
-		file: "boss_colossus.glb", base: [4]float32{0.82, 0.56, 0.28, 1}, shadow: [3]float32{0.46, 0.28, 0.16}, rim: [3]float32{1.0, 0.85, 0.55}, height: 4.9,
+		file: "boss_colossus.glb", base: [4]float32{0.82, 0.56, 0.28, 1}, shadow: [3]float32{0.46, 0.28, 0.16}, rim: [3]float32{1.0, 0.85, 0.55}, tint: [4]float32{1.27, 1.0, 0.84, 1}, height: 4.9,
 		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.75), Parts: []toonchar.BossPartDesc{
 			bossPart(toonchar.BossPartHead, nv(0.3, 0.73, 0), nv(0.7, 1, 1), 0.05, nv(0.5, 0.72, 0.5)),
 			bossPart(toonchar.BossPartArmL, nv(0.76, 0.2, 0.3), nv(1, 0.62, 1), 0.05, nv(0.78, 0.64, 0.5)),
@@ -347,8 +349,11 @@ func uploadKilnBoss(cx *core.Scope, dev *gpu.Device, charPipe *toonchar.Renderer
 		tm.BaseColorTexture = texOf(prim.material)
 		tm.BaseColorFactor = spec.base
 		if tm.BaseColorTexture != nil {
-			// The painted texture carries the colors.
+			// The painted texture carries the colors, optionally tinted.
 			tm.BaseColorFactor = [4]float32{1, 1, 1, 1}
+			if spec.tint != ([4]float32{}) {
+				tm.BaseColorFactor = spec.tint
+			}
 		}
 		tm.ShadowColor = spec.shadow
 		tm.RampTexture = animeRampTex

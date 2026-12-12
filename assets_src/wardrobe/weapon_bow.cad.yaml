@@ -3,15 +3,15 @@ name: weapon_bow
 units: m
 materials:
   limb_emerald:
-    color: '#3f8a68'
+    color: '#138f92'
     roughness: 0.34
     metallic: 0.45
   trim_gold:
-    color: '#e8d290'
+    color: '#ffc154'
     roughness: 0.24
     metallic: 0.88
   string_glow:
-    color: '#b8f4ff'
+    color: '#a8faff'
     roughness: 0.14
     metallic: 0.10
 parts:

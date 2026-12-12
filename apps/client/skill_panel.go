@@ -81,7 +81,7 @@ func (a *clientApp) skillModal() core.Node {
 							Children: []core.Node{
 								core.Image{
 									TestID: fmt.Sprintf("skill-icon-%d", slotIdx),
-									Source: skillIcon(sk.ID),
+									Source: skillIconSource(a.activeClassIdx(), slotIdx),
 									Style:  core.Style{Width: core.Pt(30), Height: core.Pt(30)},
 								},
 								core.Text{

@@ -1,0 +1,238 @@
+package main
+
+import (
+	"math"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/nsgo-dev/aether-game/pkg/world"
+	"github.com/nsgo-dev/game/pkg/gltf"
+	"github.com/nsgo-dev/game/pkg/sceneformat"
+)
+
+func TestFieldModelCatalog(t *testing.T) {
+	// The full catalog includes lazy pet draws, scenery with animated material overrides and the original root-level boss slots.
+	files := make(map[string]bool)
+	for _, kb := range kilnBossModels {
+		// The dungeon, raid and world bosses sculpted with kiln sculpt are not palette models; model_provenance_test.go covers them.
+		if fieldPyModels[kb.file] {
+			files[kb.file] = true
+		}
+	}
+	for _, name := range fieldProps {
+		files[fieldFile(name)] = true
+	}
+	for _, name := range fieldScenery {
+		files["field/"+name+".glb"] = name != "cloud"
+	}
+	for _, name := range []string{"frostwolf", "rockbear", "falcon", "bough", "prism", "beam", "ridge"} {
+		files["field/"+name+".glb"] = name != "ridge"
+	}
+	entries, err := embeddedModelsFS.ReadDir("assets/models/field")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if _, ok := files["field/"+entry.Name()]; !ok {
+			t.Errorf("unregistered field asset %q", entry.Name())
+		}
+	}
+	for file, palette := range files {
+		t.Run(file, func(t *testing.T) {
+			doc, err := embeddedGLB(file)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(doc.Meshes) != 1 || len(doc.Meshes[0].Primitives) != 1 {
+				t.Fatal("expected one primitive")
+			}
+			p := doc.Meshes[0].Primitives[0]
+			if len(p.Positions) == 0 || len(p.Positions) > 10000 || len(p.Normals) != len(p.Positions) || len(p.TexCoords0) != len(p.Positions) || len(p.Indices) == 0 || len(p.Indices)%3 != 0 || len(p.Indices) > 15000 {
+				t.Fatalf("unexpected mesh streams: %d vertices, %d indices", len(p.Positions), len(p.Indices))
+			}
+			for _, idx := range p.Indices {
+				if int(idx) >= len(p.Positions) {
+					t.Fatalf("bad index %d", idx)
+				}
+			}
+			for i, v := range p.Positions {
+				n, uv := p.Normals[i], p.TexCoords0[i]
+				sum := float64(v.X + v.Y + v.Z + n.X + n.Y + n.Z + uv.X + uv.Y)
+				if math.IsNaN(sum) || math.IsInf(sum, 0) || uv.X < 0 || uv.X > 1 || uv.Y < 0 || uv.Y > 1 {
+					t.Fatalf("invalid vertex %d or UV %v", i, uv)
+				}
+			}
+			if palette {
+				_, img, err := paletteModel(file)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if img.Bounds().Empty() || doc.Materials[0].MetallicRoughnessTexture == nil {
+					t.Fatal("missing palette maps")
+				}
+			}
+		})
+	}
+}
+
+func TestGatherModels(t *testing.T) {
+	want := map[string]string{"iron-ore": "ore", "sunleaf-herb": "sunleaf", "frost-fish": "silverfish", "arcane-gear": "gear", "wild-meat": "provisions", "starlight-essence": "essence"}
+	for _, node := range world.GatherNodes {
+		full, spent := gatherModel(node, false), gatherModel(node, true)
+		if full != want[node.ItemID] || full == spent || !slices.Contains(fieldProps, full) || !slices.Contains(fieldProps, spent) {
+			t.Errorf("%s: %s / %s", node.ID, full, spent)
+		}
+	}
+}
+
+func checkFieldObjects(t *testing.T, objects []sceneformat.ObjectDoc) {
+	t.Helper()
+	for _, o := range objects {
+		switch prim := scenePropString(o.Properties, "prim"); prim {
+		case "", "thinRing", "disc", "stylizedTree":
+		default:
+			t.Errorf("%s: unexpected scene primitive %q", o.ID, prim)
+		}
+		if strings.HasPrefix(o.Model, fieldPath) {
+			name := strings.TrimSuffix(strings.TrimPrefix(o.Model, fieldPath), ".glb")
+			if !slices.Contains(fieldProps, name) && !slices.Contains(fieldScenery, name) {
+				t.Errorf("%s: %q has no GPU model binding", o.ID, o.Model)
+			}
+			if slices.Contains(fieldScenery, name) && scenePropString(o.Properties, "mat") == "" {
+				t.Errorf("%s: shared material missing", o.ID)
+			}
+		}
+		checkFieldObjects(t, o.Children)
+	}
+}
+
+// TestSanctuaryModels checks the models assets_src/sanctuary.py builds: the pets download with the world zone, the mounts and world props are embedded next to the Kiln sculpts that share their directories.
+func TestSanctuaryModels(t *testing.T) {
+	for _, group := range []struct {
+		dir   string
+		count int
+	}{
+		{"pets", 10},
+		{"mounts", 5},
+		{"world", 12},
+	} {
+		var names []string
+		for _, m := range shippedModels(t) {
+			dir, name, _ := strings.Cut(m, "/")
+			if dir == group.dir && sanctuaryModels[m] {
+				names = append(names, name)
+			}
+		}
+		if len(names) != group.count {
+			t.Fatalf("%s: %d sanctuary.py models shipped, expected %d", group.dir, len(names), group.count)
+		}
+		for _, name := range names {
+			t.Run(name, func(t *testing.T) {
+				raw, err := readModelFile(group.dir + "/" + name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				doc, err := gltf.Load(raw, nil)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(doc.Meshes) != 1 || len(doc.Meshes[0].Primitives) != 1 || len(doc.Materials) != 1 || doc.Materials[0].BaseColorTexture == nil || doc.Materials[0].MetallicRoughnessTexture == nil {
+					t.Fatal("expected one textured palette primitive")
+				}
+				mesh := doc.Meshes[0].Primitives[0]
+				if len(mesh.Indices) == 0 || len(mesh.Indices) > 15000 || len(mesh.Positions) != len(mesh.Normals) || len(mesh.Positions) != len(mesh.TexCoords0) {
+					t.Fatalf("invalid vertex streams or triangle budget (%d triangles)", len(mesh.Indices)/3)
+				}
+				for i := range doc.Images {
+					if _, err := doc.DecodeImage(i); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestHouseAtlasCoverage(t *testing.T) {
+	layer := func(y float32) int {
+		if y < .5 {
+			return 0
+		}
+		if y < .875 {
+			return 1
+		}
+		return 2
+	}
+	for _, name := range []string{"world_cottage.glb", "world_tavern.glb"} {
+		raw, err := embeddedWorldFS.ReadFile("assets/models/world/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := gltf.Load(raw, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = houseAtlas(doc, name == "world_tavern.glb"); err != nil {
+			t.Fatal(err)
+		}
+		m := doc.Meshes[0].Primitives[0]
+		var used [3]bool
+		for i, index := range m.Indices {
+			uv := m.TexCoords0[index]
+			if !(uv.X >= 0 && uv.Y >= 0 && uv.X <= 1 && uv.Y <= 1) {
+				t.Fatalf("%s: out of bounds UV %v", name, uv)
+			}
+			if layer(uv.Y) != layer(m.TexCoords0[m.Indices[i-i%3]].Y) {
+				t.Fatalf("%s: triangle %d spans atlas regions", name, i/3)
+			}
+			used[layer(uv.Y)] = true
+		}
+		if !used[0] || !used[1] || !used[2] {
+			t.Fatalf("%s: missing roof, wood or palette material: %v", name, used)
+		}
+	}
+}
+
+func TestPaintedDistrictMeshes(t *testing.T) {
+	ground, err := decodeArt("assets/landscape/ground.jpg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newLandscapeAtlas(ground)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range districtProps {
+		m, pal, err := paletteModel(fieldFile(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		painted, err := a.project(name, m, pal)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(painted.Indices) != len(m.Indices) {
+			t.Fatalf("lost geometry in %s", name)
+		}
+		for i, index := range painted.Indices {
+			uv := painted.UVs[index]
+			first := painted.UVs[painted.Indices[i-i%3]]
+			if uv.X > 1 != (first.X > 1) || int(uv.X/64) != int(first.X/64) || uv.X < 0 || uv.X >= 15*64 {
+				t.Fatalf("material seam on %s face %d: %v and %v", name, i/3, first, uv)
+			}
+		}
+	}
+	for _, name := range []string{"copse", "willow", "grassland", "scrub", "snow_spruce", "flower_cherry", "date_palm", "white_villa", "cypress", "bougainvillea", "oats", "lupine", "petals"} {
+		m := botanicalMesh(name)
+		if len(m.Positions) == 0 || len(m.UVs) != len(m.Positions) || len(m.Normals) != len(m.Positions) || len(m.Indices)%3 != 0 {
+			t.Fatalf("bad foliage streams for %s", name)
+		}
+		for _, idx := range m.Indices {
+			uv := m.UVs[idx]
+			if !(uv.X > 0 && uv.X < 1 && uv.Y > 0 && uv.Y < 1) {
+				t.Fatalf("%s foliage UV %v", name, uv)
+			}
+		}
+	}
+}
