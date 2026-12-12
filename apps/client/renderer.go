@@ -28,7 +28,7 @@ func loadOptionalAvatar(path string) (*toonchar.CustomAvatar, error) {
 	if path == "" {
 		return nil, nil
 	}
-	av, err := toonchar.LoadCustomAvatarGLB(path)
+	av, err := toonchar.LoadAnimatedAvatarGLB(path)
 	if err != nil {
 		return nil, err
 	}
@@ -253,6 +253,7 @@ type toonRenderer struct {
 	localWeaponEnchant uint8
 	gatherMask         uint16
 	animeRampTex       *render3d.GPUTexture
+	avatarClips        *toonchar.AvatarClips
 	customAvatarMesh   *render3d.GPUSkinnedMesh
 	customAvatarMat    *render3d.GPUToonMaterial
 	peerAnims          map[netplay.PeerID]*peerAnimState
@@ -1075,6 +1076,9 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 	r.camera = cam
 	r.defaults = defaults
 	r.rigBundle = customRig
+	if av != nil {
+		r.avatarClips = av.Clips
+	}
 	r.animeRampTex = animeRampTex
 	r.terrain = terrain
 	if err := r.setupAeloriaAssets(cx, dev, defaults, envPipe, envRampTex, animeRampTex, uploadSRGB, makeCharMat); err != nil {
@@ -2321,6 +2325,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				r.particles.SpawnSwimSplash(p.X, p.Y, p.Z)
 			}
 			joints, _, _ := animState.animator.Evaluate(animInput, worldMat, dt)
+			joints = r.avatarClips.Palette(joints, animInput, dt)
 			if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 				return err
 			}

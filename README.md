@@ -39,7 +39,7 @@ Controls:
 - Left mouse click: Basic attack · Left mouse drag: Orbit & pitch camera · Mouse wheel: Zoom camera
 - `Space`: Jump / deploy Wind Glider mid-air (soar higher inside Anemo Wind Currents) · `Shift`: Dodge-Dash with i-frames
 - `1`–`6` (or click the 6-slot action bar): `1`/LMB 3-hit combo, `2`–`4` core skills, `5` Elemental AoE, `6` 100-energy Elemental Burst · `V`: Skill Book & Upgrades · `Q` / `7`: Health / Mana Potions · `Tab`: Cycle Boss / Adds · `F1`–`F3`: Select ally
-- Optional custom hero model: `cd apps/client && go tool nsgo dev -- -avatar /path/to/hero.glb`
+- Optional custom hero model: `cd apps/client && go tool nsgo dev -- -avatar /path/to/hero.glb`. A single skin with a recognizable hip joint and up to 128 joints can play baked skeletal clips named `idle`, `walk`, `run`, `jump`, `swim`, `fly`, `cast` and `down`. Use baked hair and skirt animation for secondary motion. Missing actions use the procedural rig. The server controls travel and jump height.
 - `C`: Character & Equipment · `B`: 48-slot Bag, Enhancement & Forge · `L`: Quest Log · `M`: World Map · `K`: Professions · `O`: Friends · `[` / `]`: Party / Guild · `Y`: Auction House · `I`: Group Finder
 - `E`: Interact with Town NPCs and gathering nodes · `F`: Pick up loot · `Z`: Mount · `G`: Fly toggle (hold `X` to descend) · `T`: Teleport waypoints · `8`: Auto-equip · `9`: Quick forge · `` ` ``: Auto-run
 - `Enter`: Chat (supports `/roll` and `/roll <max>`) · `H`: Hub / Dungeon toggle · `J`: Cycle dungeon wings · `R`: Restart encounter

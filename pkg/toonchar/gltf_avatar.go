@@ -20,6 +20,8 @@ type CustomAvatar struct {
 	Albedo *image.RGBA
 	// Mapping describes how the model's skeleton was bound to the 16-bone rig: "vrm-humanoid", "bone-names", or "rigid" (no skin, everything on the hips).
 	Mapping string
+	// Clips keeps the source palette when a playable animation was requested and found.
+	Clips *AvatarClips
 }
 
 // LoadCustomAvatarGLB reads a binary .glb file from disk via NSGo Game's pure-Go
@@ -27,15 +29,28 @@ type CustomAvatar struct {
 // maps its skin joints onto the 16-bone rig (or binds rigidly to JointHips when static),
 // and decodes the first embedded base-color image when present.
 func LoadCustomAvatarGLB(path string) (*CustomAvatar, error) {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return nil, fmt.Errorf("toonchar: read avatar %s: %w", path, err)
-	}
-	return LoadCustomAvatarBytes(raw)
+	return loadAvatarFile(path, false)
 }
 
 // LoadCustomAvatarBytes decodes a .glb byte slice into a CustomAvatar.
 func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
+	return loadAvatarBytes(raw, false)
+}
+
+// LoadAnimatedAvatarGLB keeps the original palette for supported baked actions and falls back to the standard avatar binding otherwise.
+func LoadAnimatedAvatarGLB(path string) (*CustomAvatar, error) {
+	return loadAvatarFile(path, true)
+}
+
+func loadAvatarFile(path string, animated bool) (*CustomAvatar, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, fmt.Errorf("toonchar: read avatar %s: %w", path, err)
+	}
+	return loadAvatarBytes(raw, animated)
+}
+
+func loadAvatarBytes(raw []byte, animated bool) (*CustomAvatar, error) {
 	doc, err := gltf.Load(raw, nil)
 	if err != nil {
 		return nil, fmt.Errorf("toonchar: parse avatar glb: %w", err)
@@ -163,10 +178,22 @@ func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
 			mapping = "vrm-humanoid"
 		}
 	}
+	var clips *AvatarClips
+	if animated && skinned {
+		normalize := math3d.Scale(math3d.Vec3{X: sc, Y: sc, Z: sc}).Mul(math3d.Translate(math3d.Vec3{X: -cx, Y: -lo.Y, Z: -cz}))
+		if player, indices := newAvatarClips(doc, nodeJoint, normalize); player != nil {
+			clips = player
+			nodeJoint = indices
+			out.JointCount = len(player.joints)
+		}
+	}
 	out.Joints = make([][4]uint16, len(out.Positions))
 	for i, infl := range nodeInfl {
 		if infl == [4]int{-1, -1, -1, -1} {
 			out.Joints[i] = [4]uint16{JointHips, 0, 0, 0}
+			if clips != nil {
+				out.Joints[i][0] = nodeJoint[clips.hips]
+			}
 			out.Weights[i] = math3d.Vec4{X: 1}
 			continue
 		}
@@ -184,7 +211,7 @@ func LoadCustomAvatarBytes(raw []byte) (*CustomAvatar, error) {
 			break
 		}
 	}
-	return &CustomAvatar{Mesh: out, Albedo: albedo, Mapping: mapping}, nil
+	return &CustomAvatar{Mesh: out, Albedo: albedo, Mapping: mapping, Clips: clips}, nil
 }
 
 // avatarBoneKind is the body region a source bone drives.
