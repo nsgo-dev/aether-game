@@ -1,0 +1,34 @@
+# kiln-flags: -center -ground -smooth 2 -target-tris 2200 -color-texture 256
+# Starlight flying broom along +Z: a polished wooden haft with a gilt star cap and ribbon at the front, a bound straw brush at the back, about 0.5 x 0.55 x 2.4 m.
+# pkg/toonchar/mount_rig.go sways the front tip (z > 0.84, below 0.36 m) and the brush (z < -0.44).
+version: 1
+name: mount_broom
+resolution: 96
+smoothness: 0.03
+mirror: x
+color: '#7a4d2c'
+roughness: 0.45
+materials:
+  - {name: wood, color: '#7a4d2c'}
+  - {name: straw, color: '#e2c071', roughness: 0.85}
+  - {name: gold, color: '#e8bd55', roughness: 0.3, metallic: 0.6}
+  - {name: ribbon, color: '#8e5bd6'}
+primitives:
+  - {name: haft, shape: capsule, a: [0, 0.3, -0.5], b: [0, 0.32, 1.08], radius: 0.04, mirror: false, material: wood, k: 0.01}
+  - {name: tip_curl, shape: capsule, a: [0, 0.32, 1.08], b: [0, 0.4, 1.18], radius: 0.035, mirror: false, material: wood, k: 0.02}
+  - {name: star_cap, shape: sphere, pos: [0, 0.42, 1.18], radius: 0.06, mirror: false, material: gold, k: 0.01}
+  - {name: grip_ring, shape: torus, pos: [0, 0.31, 0.55], radius: 0.045, tubeRadius: 0.018, rot: [1.5708, 0, 0], mirror: false, material: gold, k: 0.005}
+  - {name: ribbon_tail, shape: capsule, a: [0.02, 0.31, 0.9], b: [0.1, 0.18, 0.78], radius: 0.022, material: ribbon, k: 0.01}
+  - {name: binding, shape: torus, pos: [0, 0.3, -0.52], radius: 0.07, tubeRadius: 0.025, rot: [1.5708, 0, 0], mirror: false, material: gold, k: 0.01}
+  - name: brush
+    shape: tube
+    from: [0, 0.3, -0.5]
+    to: [0, 0.27, -1.2]
+    radius: [[0, 0.08], [0.6, 0.2], [1, 0.24]]
+    section: ellipse
+    mirror: false
+    material: straw
+    k: 0.02
+    detail:
+      - {type: stripes, amplitude: 0.012, scale: 0.05, dir: [1, 0, 0]}
+  - {name: brush_bind, shape: torus, pos: [0, 0.29, -0.72], radius: 0.13, tubeRadius: 0.02, rot: [1.5708, 0, 0], mirror: false, material: ribbon, k: 0.01}

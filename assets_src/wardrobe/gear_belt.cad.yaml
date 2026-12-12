@@ -69,7 +69,7 @@ parts:
       - [ 0.024, 1.058, 0.150]
       - [ 0.000, 1.036, 0.152]
       - [-0.024, 1.058, 0.150]
-      - [ 0.000, 1.080, 0.150]
+    closed: true
   # Central waist starstone crystal seated inside the buckle
   - name: belt_gem
     material: gem_core

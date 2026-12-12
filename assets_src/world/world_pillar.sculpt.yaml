@@ -1,0 +1,31 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 760 -color-texture 256
+# Ruin colonnade pillar: a stepped plinth, a fluted column with a gilt band and a carved capital block, about 2.5 x 4.6 x 2 m.
+version: 1
+name: world_pillar
+resolution: 80
+smoothness: 0.03
+mirror: x
+color: '#d8d0c0'
+roughness: 0.8
+materials:
+  - {name: stone, color: '#d8d0c0'}
+  - {name: dark, color: '#a69c8a'}
+  - {name: gilt, color: '#d6ad52', roughness: 0.4, metallic: 0.4}
+primitives:
+  - {name: plinth, shape: box, pos: [0, 0.25, 0], size: [2.5, 0.5, 1.9], round: 0.05, mirror: false, material: dark, sharp: true, k: 0}
+  - {name: plinth_step, shape: box, pos: [0, 0.65, 0], size: [1.7, 0.3, 1.5], round: 0.04, mirror: false, material: stone, sharp: true, k: 0}
+  - name: shaft
+    shape: tube
+    from: [0, 0.75, 0]
+    to: [0, 3.85, 0]
+    radius: [[0, 0.6], [1, 0.52]]
+    section: ellipse
+    mirror: false
+    material: stone
+    k: 0.02
+    detail:
+      - {type: stripes, amplitude: 0.03, scale: 0.22, dir: [1, 0, 0]}
+  - {name: band, shape: torus, pos: [0, 1.15, 0], radius: 0.6, tubeRadius: 0.08, mirror: false, material: gilt, k: 0.01}
+  - {name: neck, shape: torus, pos: [0, 3.8, 0], radius: 0.56, tubeRadius: 0.1, mirror: false, material: gilt, k: 0.01}
+  - {name: capital, shape: box, pos: [0, 4.2, 0], size: [1.7, 0.75, 1.5], round: 0.06, mirror: false, material: stone, sharp: true, k: 0}
+  - {name: volute, shape: capsule, a: [0.8, 4.12, -0.6], b: [0.8, 4.12, 0.6], radius: 0.2, material: dark, k: 0.02}

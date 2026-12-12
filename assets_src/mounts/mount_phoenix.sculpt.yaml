@@ -1,0 +1,46 @@
+# kiln-flags: -center -ground -smooth 2 -target-tris 3000 -color-texture 512
+# Astral firebird in glide facing +Z: a sleek body with an arched neck and crested head, two broad swept wings and a long three-streamer tail, about 3.2 x 1.05 x 3 m.
+# pkg/toonchar/mount_rig.go flaps the wings (|x| > 0.18 in front of z -0.75), sways the tail (z < -0.34) and bobs the head (z > 0.68).
+version: 1
+name: mount_phoenix
+resolution: 110
+smoothness: 0.06
+mirror: x
+color: '#e0603a'
+roughness: 0.5
+materials:
+  - {name: plumage, color: '#e0603a'}
+  - {name: flame, color: '#ffc24a'}
+  - {name: violet, color: '#8a4fd8'}
+  - {name: beak, color: '#f3dc8a', roughness: 0.35}
+  - {name: eye, color: '#1b1430'}
+primitives:
+  - {name: body, shape: ellipsoid, pos: [0, 0.38, 0.05], radii: [0.22, 0.2, 0.6], mirror: false, material: plumage}
+  - {name: breast, shape: ellipsoid, pos: [0, 0.36, 0.48], radii: [0.2, 0.2, 0.22], mirror: false, material: flame, k: 0.1}
+  - {name: neck, shape: capsule, a: [0, 0.42, 0.6], b: [0, 0.86, 1.08], radius: 0.11, radiusB: 0.08, mirror: false, material: plumage, k: 0.08}
+  - {name: head, shape: ellipsoid, pos: [0, 0.92, 1.16], radii: [0.1, 0.1, 0.14], mirror: false, material: plumage, k: 0.05}
+  - {name: beak, shape: capsule, a: [0, 0.9, 1.26], b: [0, 0.85, 1.42], radius: 0.045, radiusB: 0.02, mirror: false, material: beak, k: 0.02}
+  - {name: crest, shape: capsule, a: [0, 0.98, 1.1], b: [0, 1.05, 0.86], radius: 0.035, radiusB: 0.01, mirror: false, material: flame, k: 0.03}
+  - {name: crest_b, shape: capsule, a: [0.03, 0.97, 1.06], b: [0.07, 1.0, 0.84], radius: 0.025, radiusB: 0.008, material: flame, k: 0.03}
+  - {name: eye, shape: sphere, pos: [0.07, 0.94, 1.22], radius: 0.022, op: paint, material: eye}
+  # Wings: a leading arm and a broad feather sail swept back, tipped in violet
+  - {name: wing_arm, shape: capsule, a: [0.18, 0.46, 0.2], b: [1.55, 0.6, -0.1], radius: 0.09, radiusB: 0.04, material: plumage, k: 0.08}
+  - name: wing_sail
+    shape: tube
+    from: [0.2, 0.44, -0.1]
+    to: [1.5, 0.56, -0.45]
+    radius: 0.04
+    width: [[0, 0.32], [0.6, 0.3], [1, 0.08]]
+    section: lens
+    up: [0, 1, 0]
+    material: flame
+    k: 0.06
+  - {name: wing_tip, shape: sphere, pos: [1.45, 0.58, -0.3], radius: 0.24, op: paint, material: violet}
+  - {name: wing_feather, shape: capsule, a: [0.9, 0.5, -0.36], b: [1.1, 0.46, -0.66], radius: 0.05, radiusB: 0.015, material: flame, k: 0.04}
+  # Tail streamers
+  - {name: tail_root, shape: ellipsoid, pos: [0, 0.4, -0.5], radii: [0.14, 0.1, 0.2], mirror: false, material: plumage, k: 0.08}
+  - {name: tail_mid, shape: capsule, a: [0, 0.4, -0.55], b: [0, 0.5, -1.45], radius: 0.06, radiusB: 0.03, mirror: false, material: flame, k: 0.04}
+  - {name: tail_side, shape: capsule, a: [0.04, 0.4, -0.55], b: [0.32, 0.36, -1.35], radius: 0.05, radiusB: 0.02, material: violet, k: 0.04}
+  - {name: tail_plume, shape: sphere, pos: [0, 0.5, -1.45], radius: 0.07, mirror: false, material: violet, k: 0.03}
+  # Tucked feet
+  - {name: foot, shape: capsule, a: [0.08, 0.22, 0.0], b: [0.09, 0.06, -0.12], radius: 0.03, material: beak, k: 0.03}

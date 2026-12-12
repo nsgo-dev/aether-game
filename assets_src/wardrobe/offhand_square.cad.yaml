@@ -45,7 +45,7 @@ parts:
       - [-0.134, -0.080, -0.004]
       - [-0.140,  0.080, -0.004]
       - [-0.128,  0.198, -0.006]
-      - [ 0.000,  0.214,  0.024]
+    closed: true
   - name: guard_cross_v
     material: trim_gold
     primitive: sweep

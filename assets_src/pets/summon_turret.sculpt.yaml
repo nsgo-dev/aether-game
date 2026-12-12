@@ -1,0 +1,28 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 2800 -color-texture 512
+# Arcane sentry turret: a tripod base, a rotating drum housing with an arcane lens, and a long twin-barrel cannon pointing +Z, about 1.1 x 1.5 x 2.6 m.
+version: 1
+name: summon_turret
+resolution: 104
+smoothness: 0.03
+mirror: x
+color: '#8d939c'
+roughness: 0.4
+materials:
+  - {name: steel, color: '#8d939c', metallic: 0.6}
+  - {name: plate, color: '#3d4a66', metallic: 0.3}
+  - {name: brass, color: '#c99a45', roughness: 0.35, metallic: 0.6}
+  - {name: lens, color: '#7ef0ff', roughness: 0.1}
+primitives:
+  - {name: leg_front, shape: capsule, a: [0, 0.62, 0], b: [0, 0.04, 0.55], radius: 0.06, mirror: false, material: steel, k: 0.02}
+  - {name: leg_side, shape: capsule, a: [0, 0.62, 0], b: [0.48, 0.04, -0.3], radius: 0.06, material: steel, k: 0.02}
+  - {name: foot, shape: ellipsoid, pos: [0.48, 0.04, -0.3], radii: [0.1, 0.04, 0.1], material: steel, k: 0.02}
+  - {name: foot_front, shape: ellipsoid, pos: [0, 0.04, 0.55], radii: [0.1, 0.04, 0.1], mirror: false, material: steel, k: 0.02}
+  - {name: pivot, shape: tube, from: [0, 0.55, 0], to: [0, 0.8, 0], radius: 0.14, section: ellipse, mirror: false, material: brass, k: 0.02}
+  - {name: drum, shape: capsule, a: [-0.32, 1.0, -0.05], b: [0.32, 1.0, -0.05], radius: 0.3, mirror: false, material: plate, k: 0.02}
+  - {name: drum_band, shape: torus, pos: [0.26, 1.0, -0.05], radius: 0.3, tubeRadius: 0.035, rot: [0, 0, 1.5708], material: brass, k: 0.01}
+  - {name: lens, shape: sphere, pos: [0, 1.15, 0.22], radius: 0.09, mirror: false, material: lens, k: 0.01}
+  - {name: hood, shape: box, pos: [0, 1.32, -0.05], size: [0.5, 0.08, 0.6], round: 0.03, mirror: false, material: steel, k: 0.02}
+  - {name: barrel, shape: capsule, a: [0.1, 0.96, 0.15], b: [0.1, 0.96, 1.25], radius: 0.06, material: steel, k: 0.02}
+  - {name: muzzle, shape: torus, pos: [0.1, 0.96, 1.22], radius: 0.07, tubeRadius: 0.025, rot: [1.5708, 0, 0], material: brass, k: 0.01}
+  - {name: ammo_box, shape: box, pos: [0, 0.92, -0.42], size: [0.36, 0.3, 0.26], round: 0.03, mirror: false, material: plate, k: 0.02}
+  - {name: antenna, shape: capsule, a: [-0.2, 1.36, -0.25], b: [-0.24, 1.5, -0.3], radius: 0.015, mirror: false, material: brass, k: 0.01}

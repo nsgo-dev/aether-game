@@ -46,7 +46,7 @@ parts:
       - [ 0.078,  0.110, 0.030]
       - [ 0.078, -0.110, 0.030]
       - [-0.078, -0.110, 0.030]
-      - [-0.078,  0.110, 0.030]
+    closed: true
   - name: guard_clasp_top
     material: trim_gold
     primitive: sweep

@@ -1,0 +1,45 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 2600 -color-texture 512
+# Hillside windmill: a tapered stone tower with a cap roof, a balcony ring and four lattice sails facing +Z, about 9.7 x 12.5 x 7 m.
+version: 1
+name: world_windmill
+resolution: 120
+smoothness: 0.04
+color: '#ddd3bf'
+roughness: 0.75
+materials:
+  - {name: stone, color: '#ddd3bf'}
+  - {name: base, color: '#9a9184'}
+  - {name: cap, color: '#b4553c', roughness: 0.6}
+  - {name: wood, color: '#6a4529'}
+  - {name: sailcloth, color: '#f4efe2'}
+  - {name: glass, color: '#2e4466', roughness: 0.2}
+primitives:
+  - {name: footing, shape: tube, from: [0, 0, -1.0], to: [0, 1.0, -1.0], radius: 2.5, section: ellipse, material: base, k: 0}
+  - name: tower
+    shape: tube
+    from: [0, 0.8, -1.0]
+    to: [0, 8.2, -1.0]
+    radius: [[0, 2.2], [1, 1.5]]
+    section: ellipse
+    material: stone
+    k: 0.04
+  - {name: balcony, shape: torus, pos: [0, 4.6, -1.0], radius: 2.05, tubeRadius: 0.18, material: wood, k: 0.02}
+  - name: cap
+    shape: tube
+    from: [0, 8.1, -1.0]
+    to: [0, 10.6, -1.0]
+    radius: [[0, 1.9], [0.6, 1.2], [1, 0.08]]
+    section: ellipse
+    material: cap
+    k: 0.03
+  - {name: door, shape: box, pos: [0, 1.9, 1.05], size: [1.0, 1.8, 0.3], round: 0.08, material: wood, k: 0}
+  - {name: window, shape: sphere, pos: [0, 6.4, 0.55], radius: 0.34, op: paint, material: glass}
+  # Hub and four sails turned 45 degrees
+  - {name: axle, shape: capsule, a: [0, 8.6, 0.2], b: [0, 8.6, 1.45], radius: 0.24, material: wood, k: 0.02}
+  - {name: hub, shape: sphere, pos: [0, 8.6, 1.5], radius: 0.4, material: wood, k: 0.03}
+  - {name: spar_a, shape: box, pos: [0, 8.6, 1.6], size: [9.4, 0.34, 0.34], rot: [0, 0, 0.785], material: wood, k: 0.01}
+  - {name: spar_b, shape: box, pos: [0, 8.6, 1.6], size: [9.4, 0.34, 0.34], rot: [0, 0, -0.785], material: wood, k: 0.01}
+  - {name: sail_ne, shape: box, pos: [1.95, 10.55, 1.72], size: [0.9, 3.4, 0.34], rot: [0, 0, -0.785], material: sailcloth, k: 0.01}
+  - {name: sail_nw, shape: box, pos: [-1.95, 10.55, 1.72], size: [0.9, 3.4, 0.34], rot: [0, 0, 0.785], material: sailcloth, k: 0.01}
+  - {name: sail_se, shape: box, pos: [1.95, 6.65, 1.72], size: [0.9, 3.4, 0.34], rot: [0, 0, 0.785], material: sailcloth, k: 0.01}
+  - {name: sail_sw, shape: box, pos: [-1.95, 6.65, 1.72], size: [0.9, 3.4, 0.34], rot: [0, 0, -0.785], material: sailcloth, k: 0.01}

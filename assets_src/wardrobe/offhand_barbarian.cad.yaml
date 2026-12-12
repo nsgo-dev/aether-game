@@ -47,7 +47,7 @@ parts:
       - [-0.155,  0.000, 0.000]
       - [-0.134,  0.078, 0.000]
       - [-0.078,  0.134, 0.000]
-      - [ 0.000,  0.155, 0.000]
+    closed: true
   # Flowing woodland gold leaf filigree arcs
   - name: guard_vine_r
     material: trim_gold

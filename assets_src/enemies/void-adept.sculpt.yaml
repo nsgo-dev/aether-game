@@ -1,3 +1,4 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 1100 -unwrap-uv
 version: 1
 name: void-adept
 resolution: 50

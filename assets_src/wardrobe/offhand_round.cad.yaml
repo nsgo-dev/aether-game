@@ -48,7 +48,7 @@ parts:
       - [-0.158,  0.000, 0.000]
       - [-0.136,  0.080, 0.000]
       - [-0.080,  0.136, 0.000]
-      - [ 0.000,  0.158, 0.000]
+    closed: true
   # Raised golden starlight cross filigree rays
   - name: guard_cross_v
     material: trim_gold

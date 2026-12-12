@@ -1,3 +1,4 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 1600 -unwrap-uv
 version: 1
 name: boss_frost
 resolution: 56

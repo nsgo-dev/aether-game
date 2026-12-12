@@ -1,0 +1,35 @@
+# kiln-flags: -center -ground -smooth 1 -target-tris 1800 -color-texture 256
+# Flying greatsword lying flat along +Z for sword-surfing: a broad fullered blade pointing forward, a winged gilt crossguard, a wrapped grip and a gem pommel, about 1.2 x 0.13 x 2.7 m.
+version: 1
+name: mount_sword
+resolution: 128
+smoothness: 0.015
+mirror: x
+color: '#c9d6e6'
+roughness: 0.25
+materials:
+  - {name: steel, color: '#c9d6e6', metallic: 0.8}
+  - {name: fuller, color: '#7fa6d6', metallic: 0.6}
+  - {name: gold, color: '#e3b54f', roughness: 0.3, metallic: 0.7}
+  - {name: grip, color: '#3a2a5a'}
+  - {name: gem, color: '#5fe0ff', roughness: 0.1}
+primitives:
+  - name: blade
+    shape: tube
+    from: [0, 0.06, -0.62]
+    to: [0, 0.06, 1.33]
+    radius: 0.06
+    width: [[0, 0.24], [0.85, 0.2], [1, 0.0]]
+    section: lens
+    up: [0, 1, 0]
+    mirror: false
+    material: steel
+    k: 0
+  - {name: fuller, shape: box, pos: [0, 0.07, 0.3], size: [0.08, 0.2, 1.5], mirror: false, op: paint, material: fuller}
+  - {name: guard, shape: capsule, a: [0, 0.06, -0.64], b: [0.5, 0.07, -0.74], radius: 0.06, radiusB: 0.03, material: gold, k: 0.02}
+  - {name: guard_wing, shape: capsule, a: [0.32, 0.07, -0.7], b: [0.6, 0.07, -0.56], radius: 0.035, radiusB: 0.012, material: gold, k: 0.02}
+  - {name: guard_core, shape: ellipsoid, pos: [0, 0.06, -0.66], radii: [0.12, 0.06, 0.08], mirror: false, material: gold, k: 0.02}
+  - {name: grip, shape: capsule, a: [0, 0.06, -0.7], b: [0, 0.06, -1.18], radius: 0.045, mirror: false, material: grip, k: 0.01}
+  - {name: pommel, shape: sphere, pos: [0, 0.06, -1.24], radius: 0.065, mirror: false, material: gold, k: 0.01}
+  - {name: pommel_gem, shape: sphere, pos: [0, 0.06, -1.3], radius: 0.035, mirror: false, material: gem, k: 0.005}
+  - {name: guard_gem, shape: sphere, pos: [0, 0.11, -0.66], radius: 0.04, mirror: false, material: gem, k: 0.005}

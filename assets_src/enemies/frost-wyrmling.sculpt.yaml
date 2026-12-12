@@ -1,3 +1,4 @@
+# kiln-flags: -center -ground -smooth 3 -target-tris 1300 -unwrap-uv
 version: 1
 name: frost-wyrmling
 resolution: 56

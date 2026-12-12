@@ -1,0 +1,37 @@
+# kiln-flags: -center -ground -smooth 2 -target-tris 3200 -color-texture 512
+# Frostmane alpha wolf facing +Z: a long-legged grey wolf with a thick ruff, raised head and a brushed tail, about 0.6 x 1.24 x 3.3 m.
+# The colours are authored at about half brightness: the client lifts the mount by brightBoost and the hunter-beast copy by a frost tint, and pkg/toonchar/mount_rig.go bends the legs below 0.76 m, the neck and head in front of z 0.78 and the tail behind z -0.76.
+version: 1
+name: mount_wolf
+resolution: 96
+smoothness: 0.07
+mirror: x
+color: '#6e7480'
+roughness: 0.7
+materials:
+  - {name: fur, color: '#6e7480'}
+  - {name: belly, color: '#8c919b'}
+  - {name: dark, color: '#2d3038'}
+  - {name: eye, color: '#7fd6ff', roughness: 0.2}
+primitives:
+  - {name: chest, shape: ellipsoid, pos: [0, 0.86, 0.42], radii: [0.24, 0.3, 0.34], mirror: false, material: fur}
+  - {name: body, shape: ellipsoid, pos: [0, 0.84, -0.18], radii: [0.21, 0.24, 0.6], mirror: false, material: fur, k: 0.14}
+  - {name: haunch, shape: ellipsoid, pos: [0, 0.8, -0.62], radii: [0.2, 0.24, 0.22], mirror: false, material: fur, k: 0.1}
+  - {name: ruff, shape: ellipsoid, pos: [0, 1.0, 0.62], radii: [0.25, 0.26, 0.24], mirror: false, material: belly, k: 0.12, detail: [{type: ridged, amplitude: 0.025, scale: 0.12, seed: 2}]}
+  # Legs
+  - {name: foreleg, shape: capsule, a: [0.12, 0.72, 0.5], b: [0.13, 0.1, 0.56], radius: 0.065, radiusB: 0.045, material: fur, k: 0.06}
+  - {name: fore_paw, shape: ellipsoid, pos: [0.13, 0.05, 0.6], radii: [0.06, 0.05, 0.09], material: dark, k: 0.02}
+  - {name: hind_thigh, shape: capsule, a: [0.13, 0.82, -0.6], b: [0.13, 0.42, -0.5], radius: 0.09, radiusB: 0.055, material: fur, k: 0.06}
+  - {name: hind_shin, shape: capsule, a: [0.13, 0.42, -0.5], b: [0.13, 0.08, -0.62], radius: 0.05, radiusB: 0.045, material: fur, k: 0.04}
+  - {name: hind_paw, shape: ellipsoid, pos: [0.13, 0.05, -0.58], radii: [0.06, 0.05, 0.09], material: dark, k: 0.02}
+  # Neck and head with muzzle and ears
+  - {name: neck, shape: capsule, a: [0, 0.98, 0.7], b: [0, 1.1, 1.0], radius: 0.15, radiusB: 0.12, mirror: false, material: fur, k: 0.1}
+  - {name: skull, shape: ellipsoid, pos: [0, 1.12, 1.12], radii: [0.13, 0.12, 0.15], mirror: false, material: fur, k: 0.06}
+  - {name: muzzle, shape: capsule, a: [0, 1.08, 1.2], b: [0, 1.02, 1.6], radius: 0.075, radiusB: 0.045, mirror: false, material: fur, k: 0.05}
+  - {name: nose, shape: sphere, pos: [0, 1.04, 1.62], radius: 0.035, mirror: false, material: dark, k: 0.01}
+  - {name: ear, shape: capsule, a: [0.07, 1.2, 1.08], b: [0.09, 1.24, 1.04], radius: 0.045, radiusB: 0.01, material: dark, k: 0.03}
+  - {name: eye, shape: sphere, pos: [0.08, 1.14, 1.24], radius: 0.022, op: paint, material: eye}
+  # Tail
+  - {name: tail, shape: capsule, a: [0, 0.86, -0.8], b: [0, 0.62, -1.62], radius: 0.09, radiusB: 0.05, mirror: false, material: fur, k: 0.06}
+  - {name: tail_tip, shape: sphere, pos: [0, 0.62, -1.6], radius: 0.07, mirror: false, op: paint, material: belly}
+  - {name: belly_shade, shape: ellipsoid, pos: [0, 0.62, -0.1], radii: [0.24, 0.12, 0.62], mirror: false, op: paint, material: belly}

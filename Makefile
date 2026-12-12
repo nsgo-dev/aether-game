@@ -8,14 +8,19 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 # The gear_* parts are not shipped on their own: hero_accessories.assembly.yaml assembles them, skinned to the hero rig, into hero_accessories.glb.
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
+# Every assets_src/<dir>/<name>.sculpt.yaml compiles to apps/client/assets/models/<dir>/<name>.glb with the flags on its first line ("# kiln-flags: ..."), so a new sculpt needs no Makefile edit. kiln sculpt is deterministic: rerunning this target leaves every .glb byte-identical (apps/client/model_provenance_test.go checks the source/model pairing).
+SCULPT_SRC := $(sort $(shell find assets_src -name '*.sculpt.yaml'))
+MODEL_OUT := apps/client/assets/models
+
 build-models: build-wardrobe
-	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_colossus.glb assets_src/boss_colossus.sculpt.yaml
-	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_frost.glb assets_src/boss_frost.sculpt.yaml
-	kiln sculpt -center -ground -smooth 3 -target-tris 1800 -unwrap-uv -o apps/client/assets/models/boss_astral.glb assets_src/boss_astral.sculpt.yaml
-	kiln sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml
-	kiln sculpt -smooth 3 -target-tris 1100 -unwrap-uv -o apps/client/assets/models/tree_canopy.glb assets_src/tree_canopy.sculpt.yaml
-	kiln sculpt -center -smooth 3 -target-tris 1000 -unwrap-uv -o apps/client/assets/models/glider.glb assets_src/glider.sculpt.yaml
-	kiln sculpt -center -ground -smooth 3 -target-tris 1400 -unwrap-uv -o apps/client/assets/models/mounts/mount_skyray.glb assets_src/mounts/mount_skyray.sculpt.yaml
+	@for f in $(SCULPT_SRC); do \
+		rel=$${f#assets_src/}; out=$(MODEL_OUT)/$${rel%.sculpt.yaml}.glb; \
+		flags=$$(sed -n 's/^# kiln-flags: //p' $$f); \
+		test -n "$$flags" || { echo "$$f: missing '# kiln-flags:' header"; exit 1; }; \
+		mkdir -p $$(dirname $$out); \
+		echo "kiln sculpt $$flags -o $$out $$f"; \
+		kiln sculpt $$flags -o $$out $$f >/dev/null || exit 1; \
+	done
 
 # Wardrobe weapons, offhands and the hero accessories, with the flags apps/client/assets/models/wardrobe/PROVENANCE.md records.
 build-wardrobe: $(GEAR_CAD)
