@@ -2291,6 +2291,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 		animInput := toonchar.AnimState{
 			Speed:     speed,
+			BodyScale: bodyScale,
 			YawVel:    yawVel,
 			Airborne:  airborne,
 			Swimming:  swimming,

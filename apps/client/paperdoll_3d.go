@@ -492,6 +492,9 @@ func (r *paperdollRenderer) draw(frame *gpu.Frame, classIdx, gender uint8, ap pr
 		state := toonchar.AnimState{Time: elapsedSec}
 		joints, _, _ := r.animator.Evaluate(state, worldMat, dt)
 		joints = r.avatarClips.Palette(joints, state, dt)
+		if offset, data := r.avatarClips.MorphUpdate(); len(data) > 0 {
+			dev.WriteBuffer(r.customAvatarMesh.VertexBuffer(), offset, data)
+		}
 		if err := r.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 			return err
 		}
