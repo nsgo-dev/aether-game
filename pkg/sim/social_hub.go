@@ -290,10 +290,11 @@ type socialWriter struct {
 	failing  bool
 }
 
-// socialOp is one queued registry write; desc names it in logs and alerts.
+// A socialOp is either a store write or a flush barrier acknowledged after dequeue.
 type socialOp struct {
-	desc string
-	run  func(progression.SocialStore) error
+	desc    string
+	run     func(progression.SocialStore) error
+	barrier chan struct{}
 }
 
 const (
@@ -330,6 +331,12 @@ func (w *socialWriter) enqueue(op socialOp) {
 	w.wake.Signal()
 }
 
+func (w *socialWriter) flushBarrier() <-chan struct{} {
+	done := make(chan struct{})
+	w.enqueue(socialOp{barrier: done})
+	return done
+}
+
 func (w *socialWriter) run() {
 	attempts := 0
 	for {
@@ -338,12 +345,18 @@ func (w *socialWriter) run() {
 			w.wake.Wait()
 		}
 		op := w.queue[0]
-		w.mu.Unlock()
-		err := op.run(w.store)
-		w.mu.Lock()
+		var err error
+		if op.barrier == nil {
+			w.mu.Unlock()
+			err = op.run(w.store)
+			w.mu.Lock()
+		}
 		if err == nil {
 			w.queue[0] = socialOp{}
 			w.queue = w.queue[1:]
+			if op.barrier != nil {
+				close(op.barrier)
+			}
 			recovered := w.failing
 			w.failing = false
 			w.mu.Unlock()
@@ -409,8 +422,7 @@ func (s *SocialHub) Flush() error {
 	if w == nil {
 		return nil
 	}
-	done := make(chan struct{})
-	w.enqueue(socialOp{desc: "flush", run: func(progression.SocialStore) error { close(done); return nil }})
+	done := w.flushBarrier()
 	select {
 	case <-done:
 		return nil
