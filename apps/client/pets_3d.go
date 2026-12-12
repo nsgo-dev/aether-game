@@ -53,6 +53,7 @@ func (r *toonRenderer) setupPetModels(
 		envRampTex: envRampTex,
 		zoneGen:    zoneLoader.generation(),
 	}
+	// Attached from this long-lived renderer scope because ReadAsset drops callbacks of disposed owners and reports no byte progress: https://github.com/nsgo-dev/nsgo/issues/4241
 	zoneLoader.attach(cx.ReadAsset)
 }
 

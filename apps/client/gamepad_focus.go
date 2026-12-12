@@ -37,7 +37,8 @@ type padRing struct {
 
 // padUI is the controller state of the client: the last-used device (for glyphs), the command menu, the focus scopes panels register and the d-pad repeat state.
 type padUI struct {
-	cx          *core.Scope
+	cx *core.Scope
+	// devices misses keyboard use while no view holds focus (normal world play): https://github.com/nsgo-dev/nsgo-game/issues/3934
 	devices     *input.DeviceTracker
 	lastPadKind *core.Signal[input.DeviceKind]
 	menuOpen    *core.Signal[bool]
@@ -365,7 +366,7 @@ func (a *clientApp) keepPadFocusIn(scope *core.Ref) {
 			}
 		}
 	}
-	// NSGo's core.MoveFocus only confines the walk to a KindModal, and the game's floating panels are not modal (the world stays live under them), so without an entry the walk goes through the HUD's stops until it lands in the panel. Upstream gap: core/focus.go MoveFocus / focusStops cannot scope focus navigation to a non-modal subtree.
+	// NSGo's core.MoveFocus only confines the walk to a KindModal, and the game's floating panels are not modal (the world stays live under them), so without an entry the walk goes through the HUD's stops until it lands in the panel. Upstream gap: core/focus.go MoveFocus / focusStops cannot scope focus navigation to a non-modal subtree (https://github.com/nsgo-dev/nsgo/issues/4240).
 	if p.focusTries <= padFocusHops {
 		core.MoveFocus(p.cx, core.FocusDirNext, true)
 	}

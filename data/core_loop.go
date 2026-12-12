@@ -9,7 +9,7 @@ import (
 	"go.yaml.in/yaml/v3"
 )
 
-// statsExtensionKeys are the top-level sections of stats.yaml that hold Aether core-loop rules instead of stat definitions. pkg/stats parses its file strictly and has no extension field, so these sections are removed before stats.Parse sees the file (StatsSheetYAML) and parsed here instead.
+// statsExtensionKeys are the top-level sections of stats.yaml that hold Aether core-loop rules instead of stat definitions. pkg/stats parses its file strictly and has no extension field (https://github.com/nsgo-dev/nsgo-game/issues/3908), so these sections are removed before stats.Parse sees the file (StatsSheetYAML) and parsed here instead.
 var statsExtensionKeys = []string{"leveling", "consumables", "durability"}
 
 // StatsSheetYAML returns stats.yaml without the Aether core-loop sections (statsExtensionKeys), ready for stats.Parse. A file without those sections is returned unchanged.

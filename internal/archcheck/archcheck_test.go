@@ -88,7 +88,7 @@ var uiGPUTrees = []string{
 	gameMod + "/pkg/text",
 }
 
-// frameworkEdges are the only imports of a denied package that the headless graph may contain from a package that is not itself denied. Every one of them is an NSGo Game data/simulation package that couples to NSGo's UI core, GPU or audio packages for helper types, so the headless roots reach them only through NSGo Game, never through code in this repository. No package of this module may appear here. An entry that the graph no longer contains fails the test, so the list shrinks as soon as NSGo Game drops the coupling.
+// frameworkEdges are the only imports of a denied package that the headless graph may contain from a package that is not itself denied. Every one of them is an NSGo Game data/simulation package that couples to NSGo's UI core, GPU or audio packages for helper types, so the headless roots reach them only through NSGo Game, never through code in this repository. No package of this module may appear here. An entry that the graph no longer contains fails the test, so the list shrinks as soon as NSGo Game drops the coupling (https://github.com/nsgo-dev/nsgo-game/issues/3932).
 var frameworkEdges = map[string][]string{
 	// world3d's heightmaps pull in quality's device classification, which takes a *gpu.Device and *core.Env (quality/device.go).
 	gameMod + "/pkg/quality": {nsgoMod + "/core", nsgoMod + "/gpu"},

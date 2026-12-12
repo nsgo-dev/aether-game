@@ -59,7 +59,7 @@ func applyStackingEffect(sheet *stats.Sheet, source string, eff stats.Effect) bo
 			if ae.Name != eff.Name || (bySource && ae.Source != source) || ae.Stacks < st.Limit {
 				continue
 			}
-			// stats.Sheet.Apply refuses a reapply once the stack limit is reached (RefuseStackLimit, nsgo-dev/game pkg/stats/effect.go:544) instead of refreshing the duration as onReapply: refresh asks; rebuild the instance at the limit with a full duration.
+			// stats.Sheet.Apply refuses a reapply once the stack limit is reached (RefuseStackLimit, nsgo-dev/game pkg/stats/effect.go:544) instead of refreshing the duration as onReapply: refresh asks; rebuild the instance at the limit with a full duration. https://github.com/nsgo-dev/nsgo-game/issues/3935
 			src := ae.Source
 			if bySource {
 				src = source

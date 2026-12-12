@@ -13,7 +13,7 @@ import (
 
 var yarnJump = regexp.MustCompile(`<<jump\s+([A-Za-z0-9_]+)\s*>>`)
 
-// yarnJumps maps each node title of a Yarn source to the nodes it jumps to. pkg/dialogue does not expose jump targets, so the source is scanned.
+// yarnJumps maps each node title of a Yarn source to the nodes it jumps to. pkg/dialogue does not expose jump targets (https://github.com/nsgo-dev/nsgo-game/issues/3936), so the source is scanned.
 func yarnJumps(t *testing.T, src string) map[string][]string {
 	t.Helper()
 	out := map[string][]string{}

@@ -1037,7 +1037,7 @@ func (s *Server) joinQuickLocked(peer netplay.PeerID) (*gameserver.Room, error) 
 	return join.Room, nil
 }
 
-// Room creation limits. Live rooms (with members, not ended) are capped at MaxRooms; empty rooms whose match still runs (and holds its world) while they wait for EmptyTimeout count toward a hard cap of maxTotalRoomsFactor×MaxRooms so join/leave churn cannot pile up unbounded worlds. Ended rooms (a torn-down instance, a room stopped after a panic) have stopped their match and saved and dropped their players, so they are left out, otherwise instance churn would fill the hard cap with dead rooms for EmptyTimeout and refuse every new dungeon run. Each peer may create at most roomCreateBurst rooms per roomCreateWindow.
+// Room creation limits. Live rooms (with members, not ended) are capped at MaxRooms; empty rooms whose match still runs (and holds its world) while they wait for EmptyTimeout count toward a hard cap of maxTotalRoomsFactor×MaxRooms so join/leave churn cannot pile up unbounded worlds. Ended rooms (a torn-down instance, a room stopped after a panic) have stopped their match and saved and dropped their players, so they are left out, otherwise instance churn would fill the hard cap with dead rooms for EmptyTimeout and refuse every new dungeon run (gameserver.Rooms cannot close one ended room at once: https://github.com/nsgo-dev/nsgo-game/issues/3933). Each peer may create at most roomCreateBurst rooms per roomCreateWindow.
 const (
 	maxTotalRoomsFactor = 2
 	roomCreateBurst     = 6
