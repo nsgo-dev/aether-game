@@ -48,6 +48,8 @@ No attribution is required; credited as a courtesy.
 - Kiln CAD models authored in `assets_src/field.py` (bosses, glider and field models), Kiln sculpts in `assets_src/*.sculpt.yaml` (slime, tree canopy, cloud and mountain ridge), and the weapons, offhands and accessories under `apps/client/assets/models/wardrobe/` authored in `assets_src/wardrobe/`.
 - All sound effects and music, synthesized at runtime by `pkg/sfx`.
 
-## Provenance unknown
+## Illustration and interface artwork
 
-The 110 JPEG images in `apps/client/assets/art/` (sky and terrain textures, class portraits, dungeon art, equipment and item icons, bag icons) were added without any recorded source, author or license (first added in commit `5503db7`, expanded through `a855d51`). Until their provenance is established they must be treated as unlicensed for redistribution; replace or document them before any public release.
+The current 139 JPEGs under `apps/client/assets/art/` are new illustrations for Aether. They comprise 93 inventory objects, 18 skill emblems, six class portraits, eight challenge medallions, four bags, the default equipment symbol, four terrain and building materials, three floor mosaics and a sky panorama. The item illustrations reference the game's equipment designs. The earlier JPEGs of undocumented origin from `5503db7` through `a855d51` are not included in this set.
+
+The winged compass crest is drawn in `apps/client/assets/logo.svg`. The launcher icon is rasterized from the same vector source.

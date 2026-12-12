@@ -538,6 +538,7 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 		"tex_stone.jpg",
 		"tex_timber.jpg",
 		"tex_roof.jpg",
+		"floor_plaza.jpg", "floor_frost.jpg", "floor_astral.jpg",
 		"portrait_vanguard.jpg",
 		"portrait_cleric.jpg",
 		"portrait_arcanist.jpg",
@@ -596,18 +597,16 @@ func TestEmbeddedArtAssetsAndIconsDecodeCleanly(t *testing.T) {
 	if err != nil {
 		t.Fatalf("data.Load: %v", err)
 	}
-	seenGearIcons := make(map[string]string, len(bundle.Items.Items()))
+	seenIcons := make(map[string]string, len(bundle.Items.Items()))
 	for _, it := range bundle.Items.Items() {
-		if it.Equip != "" {
-			fn, ok := itemIconFiles[it.ID]
-			if !ok {
-				t.Fatalf("equippable item %q missing explicit entry in itemIconFiles", it.ID)
-			}
-			if prev, dup := seenGearIcons[fn]; dup {
-				t.Fatalf("duplicate gear icon %q shared by %q and %q", fn, prev, it.ID)
-			}
-			seenGearIcons[fn] = it.ID
+		fn, ok := itemIconFiles[it.ID]
+		if !ok {
+			t.Fatalf("item %q missing explicit artwork", it.ID)
 		}
+		if prev, dup := seenIcons[fn]; dup {
+			t.Fatalf("duplicate icon %q shared by %q and %q", fn, prev, it.ID)
+		}
+		seenIcons[fn] = it.ID
 		src := itemIconSource(it.ID)
 		if src.Pixels == nil || src.Pixels.Bounds().Dx() < 64 || src.Pixels.Bounds().Dy() < 64 {
 			t.Fatalf("itemIconSource(%s) returned invalid pixels", it.ID)
@@ -3358,11 +3357,11 @@ func TestProfessionsGatheringAlchemyBlacksmithEngineeringCookingUI(t *testing.T)
 		t.Fatal("expected gather-track-0 to activate world map exploration pin")
 	}
 
-	// Verify all 6 new signature profession item icons synthesize valid RGBA pixels.
+	// Verify the profession artwork resolves to the registered item image.
 	for _, id := range []string{"flask-arcane", "whetstone-star", "arcane-bomb", "rocket-boots", "cooked-skewers", "feast-royal"} {
-		src, ok := professionItemIconSource(id)
-		if !ok || src.Pixels == nil {
-			t.Fatalf("expected synthesized icon for %q", id)
+		src := itemIconSource(id)
+		if src.Pixels == nil || src.Pixels != artImageSource(itemIconFiles[id]).Pixels {
+			t.Fatalf("expected dedicated artwork for %q", id)
 		}
 	}
 }
@@ -4123,21 +4122,21 @@ func TestServerNoticeShowsInSystemChatAndToast(t *testing.T) {
 
 func TestZhNoticeTranslatesRemainingServerNotices(t *testing.T) {
 	cases := map[string]string{
-		"Unlocked mount: 风语狼":                                  "已解锁坐骑：风语狼",
-		"Unlocked 风起地":                                         "已解锁传送锚点：风起地",
-		"Unlocked and equipped new outfit":                     "已解锁并穿戴新时装",
-		"Selected mount: 风语狼":                                  "已选择坐骑：风语狼",
-		"Summoned mount: 风语狼 (+60% speed)":                     "已召唤坐骑：风语狼（移速 +60%）",
-		"Collected 风神瞳 (+10 Max Stamina)":                       "已收集 风神瞳（最大体力 +10）",
+		"Unlocked mount: 风语狼":                                     "已解锁坐骑：风语狼",
+		"Unlocked 风起地":                                            "已解锁传送锚点：风起地",
+		"Unlocked and equipped new outfit":                        "已解锁并穿戴新时装",
+		"Selected mount: 风语狼":                                     "已选择坐骑：风语狼",
+		"Summoned mount: 风语狼 (+60% speed)":                        "已召唤坐骑：风语狼（移速 +60%）",
+		"Collected 风神瞳 (+10 Max Stamina)":                         "已收集 风神瞳（最大体力 +10）",
 		"Queued for Random 10-Player Raid (Cross-Realm) (Heroic)": "已加入匹配队列：随机 10 人团队副本（英雄）",
-		"Queued for Dungeon (Mythic+)":                           "已加入匹配队列：地下城（史诗 M+）",
-		"Cancelled buff: 狂战合剂":                                  "已取消增益：狂战合剂",
-		"Salvaged 3 gear (+30g, +6 shards)":                      "已分解 3 件装备（+30 金币，+6 以太碎片）",
-		"Chest: +50G +3 Shards":                                  "开启宝箱：+50 金币，+3 以太碎片",
-		"Recruited 2 Trinity companion(s)":                       "已招募 2 名铁三角同伴",
-		"Loot mode: Need Before Greed":                           "拾取模式：需求优先",
-		"Left dungeon matchmaking queue":                         "已退出地下城匹配队列",
-		"Mounts cannot be summoned inside dungeons":              "副本内无法召唤坐骑",
+		"Queued for Dungeon (Mythic+)":                            "已加入匹配队列：地下城（史诗 M+）",
+		"Cancelled buff: 狂战合剂":                                    "已取消增益：狂战合剂",
+		"Salvaged 3 gear (+30g, +6 shards)":                       "已分解 3 件装备（+30 金币，+6 以太碎片）",
+		"Chest: +50G +3 Shards":                                   "开启宝箱：+50 金币，+3 以太碎片",
+		"Recruited 2 Trinity companion(s)":                        "已招募 2 名铁三角同伴",
+		"Loot mode: Need Before Greed":                            "拾取模式：需求优先",
+		"Left dungeon matchmaking queue":                          "已退出地下城匹配队列",
+		"Mounts cannot be summoned inside dungeons":               "副本内无法召唤坐骑",
 	}
 	for raw, want := range cases {
 		if got := zhNotice(raw); got != want {
