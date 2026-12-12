@@ -1,0 +1,12 @@
+version: 1
+name: ridge
+resolution: 68
+smoothness: 1.65
+color: '#677eac'
+primitives:
+  - {shape: capsule, a: [0, -4, 0], b: [2, 27, -1], radius: 17, radiusB: 0.52}
+  - {shape: capsule, a: [-15, -2, 3], b: [-9, 19, 4], radius: 11, radiusB: 0.45}
+  - {shape: capsule, a: [12, -3, -4], b: [14, 16, -5], radius: 13, radiusB: 0.55}
+  - {shape: capsule, a: [19, -5, -7], b: [21, 12, -8], radius: 10, radiusB: 0.48}
+  - {shape: capsule, a: [3, -3, 12], b: [1, 19, 4], radius: 9, radiusB: 0.75}
+  - {shape: capsule, a: [-16, -5, -5], b: [-22, 11, -7], radius: 11, radiusB: 0.4}

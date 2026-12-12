@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
+.PHONY: build-server build-loadtest build-models build-field build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -8,7 +8,15 @@ WEAPON_CAD := $(wildcard $(WARDROBE_SRC)/weapon_*.cad.yaml) $(wildcard $(WARDROB
 # The gear_* parts are not shipped on their own: hero_accessories.assembly.yaml assembles them, skinned to the hero rig, into hero_accessories.glb.
 GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
-build-models: build-wardrobe
+KILN ?= kiln
+FIELD_OUT := apps/client/assets/models/field
+
+build-field:
+	KILN="$(KILN)" python3 assets_src/field.py
+	$(KILN) sculpt -smooth 2 -target-tris 480 -unwrap-uv -o $(FIELD_OUT)/cloud.glb assets_src/cloud.sculpt.yaml
+	$(KILN) sculpt -target-tris 620 -unwrap-uv -o $(FIELD_OUT)/ridge.glb assets_src/ridge.sculpt.yaml
+
+build-models: build-wardrobe build-field
 	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_colossus.glb assets_src/boss_colossus.sculpt.yaml
 	kiln sculpt -center -ground -smooth 3 -target-tris 1600 -unwrap-uv -o apps/client/assets/models/boss_frost.glb assets_src/boss_frost.sculpt.yaml
 	kiln sculpt -center -ground -smooth 3 -target-tris 1800 -unwrap-uv -o apps/client/assets/models/boss_astral.glb assets_src/boss_astral.sculpt.yaml

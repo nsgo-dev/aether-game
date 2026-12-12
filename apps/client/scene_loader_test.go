@@ -19,9 +19,9 @@ import (
 func TestWorldScenesYAMLValidAndBuild(t *testing.T) {
 	assets := scenemodel.NewAssets(os.DirFS("."))
 	for _, tc := range []struct {
-		rel           string
-		wantLayers    []string
-		minDrawables  int
+		rel          string
+		wantLayers   []string
+		minDrawables int
 	}{
 		{
 			rel:          "scenes/hub.scene.yaml",
@@ -83,7 +83,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	var setupErr, renderErr error
 	var curZone uint8 = protocol.ZoneHub
 	var curWing uint8 = 0
-	baseNow := time.Now()
+	var view string
 	step := 0
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -124,11 +124,28 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 						MaxHP: 10000,
 					},
 				}
+				distance := float32(12.5)
+				if view == "actors" {
+					snap.Players = nil
+					distance = 8.5
+					snap.Adds = []protocol.AddSnapshot{
+						{EntityID: 1, Kind: 2, X: -5.15, Element: protocol.ElementPyro},
+						{EntityID: 2, Kind: 3, X: -3.43, Element: protocol.ElementCryo},
+						{EntityID: 3, Kind: 4, X: -0.35},
+						{EntityID: 4, Kind: 0, X: 1.85},
+					}
+					snap.Pets = []protocol.PetSnapshot{{EntityID: 5, Kind: protocol.PetKindSummon, ModelID: 4, X: -1.95, Z: 1.5}}
+					snap.Drops = []protocol.LootDropSnapshot{{DropID: 1, X: -4.2, Z: 1.6, Rarity: 2}}
+				}
+				if view == "ore" {
+					snap.Players[0].X, snap.Players[0].Z = 11, 5.1
+					distance = 3.6
+				}
 				renderErr = renderer.draw(
 					frame, snap, netplay.PeerID(1), 0,
-					0, 0.28, 12.5,
+					0, 0.28, distance,
 					0, 0, 0, nil,
-					baseNow.Add(time.Duration(step)*100*time.Millisecond),
+					renderer.startTime.Add(time.Duration(step)*100*time.Millisecond),
 					false, 0, false,
 				)
 			},
@@ -140,12 +157,15 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		zone uint8
 		wing uint8
 	}{
+		{name: "ore", zone: protocol.ZoneHub},
+		{name: "actors", zone: protocol.ZoneHub},
 		{name: "hub", zone: protocol.ZoneHub, wing: 0},
 		{name: "dungeon_0", zone: protocol.ZoneDungeon, wing: 0},
 		{name: "dungeon_1", zone: protocol.ZoneDungeon, wing: 1},
 		{name: "dungeon_2", zone: protocol.ZoneDungeon, wing: 2},
 	}
 	for _, sh := range shots {
+		view = sh.name
 		curZone = sh.zone
 		curWing = sh.wing
 		app.Advance(32)
@@ -168,7 +188,11 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read pixels %s: %v", sh.name, err)
 		}
-		outPath := filepath.Join("/tmp", "audit_scene_"+sh.name+".png")
+		outDir := os.Getenv("AETHER_CAPTURE_DIR")
+		if outDir == "" {
+			outDir = os.TempDir()
+		}
+		outPath := filepath.Join(outDir, "audit_scene_"+sh.name+".png")
 		f, err := os.Create(outPath)
 		if err != nil {
 			t.Fatalf("create %s: %v", outPath, err)
