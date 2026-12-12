@@ -81,6 +81,11 @@ func TestLoadtestCapacity50BotsMixedRooms(t *testing.T) {
 		limits.maxTickP99 *= raceTickSlowdown
 		limits.maxSnapshotP99 *= raceTickSlowdown
 	}
+	poll := time.Duration(0)
+	if raceEnabled() {
+		// Under -race, with every package's tests sharing the CI host, polling 50 connections every 5 ms starves the server under test; poll at the input rate instead (snapshot timing then has the input interval's resolution).
+		poll = time.Second / sim.DefaultTickRate
+	}
 	cfg := loadConfig{
 		clients:      50,
 		duration:     20 * time.Second,
@@ -90,6 +95,7 @@ func TestLoadtestCapacity50BotsMixedRooms(t *testing.T) {
 		limits:       limits,
 		// bcrypt.MinCost: account creation happens before the measured window, and the production cost would only slow the -race run down.
 		bcryptCost: 4,
+		poll:       poll,
 	}
 	rep, err := runLocal(ctx, cfg)
 	if err != nil {

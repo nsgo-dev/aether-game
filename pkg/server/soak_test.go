@@ -116,10 +116,11 @@ func TestSoakChurnReturnsToBaseline(t *testing.T) {
 	}
 
 	var stats soakStats
-	runChurn(url, clock, soakWarmup, &stats)
+	// The warm-up plays every slot through all of its characters twice, so the saved characters and per-character server state the churn keeps reusing already exist when the baseline is taken; growth after that is what the soak measures.
+	runChurn(url, clock, soakWarmup, 2*soakCharacters, &stats)
 	base := settleSoak(t, srv, clock, "baseline")
 
-	runChurn(url, clock, churn, &stats)
+	runChurn(url, clock, churn, 0, &stats)
 	end := settleSoak(t, srv, clock, "after soak")
 
 	t.Logf("soak %v: %d sessions (%d hub-only, %d instance runs, %d returned to the hub, %d dropped inside an instance, %d chats)", churn, stats.sessions.Load(), stats.hubOnly.Load(), stats.instanceRuns.Load(), stats.returns.Load(), stats.droppedInInstance.Load(), stats.chats.Load())
@@ -160,8 +161,8 @@ func dialSoak(t testing.TB, url, name string, class uint8) *client.Session {
 	return client.NewSession(conn, 1, client.Options{Name: name, Class: class})
 }
 
-// runChurn runs soakSlots bots for d, each repeatedly joining the hub and then either leaving from the hub, chatting, running a dungeon instance and returning, or dropping its connection inside the instance; meanwhile the server clock runs soakClockX times faster than wall time.
-func runChurn(url string, clock *testClock, d time.Duration, stats *soakStats) {
+// runChurn runs soakSlots bots for d, each repeatedly joining the hub and then either leaving from the hub, chatting, running a dungeon instance and returning, or dropping its connection inside the instance; meanwhile the server clock runs soakClockX times faster than wall time. Each slot keeps going past d until it has played at least minCycles sessions.
+func runChurn(url string, clock *testClock, d time.Duration, minCycles int, stats *soakStats) {
 	stopAt := time.Now().Add(d)
 	var wg sync.WaitGroup
 	clockStop := make(chan struct{})
@@ -181,7 +182,7 @@ func runChurn(url string, clock *testClock, d time.Duration, stats *soakStats) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			for cycle := 0; time.Now().Before(stopAt); cycle++ {
+			for cycle := 0; cycle < minCycles || time.Now().Before(stopAt); cycle++ {
 				soakSession(url, slot, cycle, stats)
 				time.Sleep(time.Duration(50+slot*20) * time.Millisecond)
 			}

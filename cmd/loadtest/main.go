@@ -43,6 +43,8 @@ type loadConfig struct {
 	password      string
 	// bcryptCost is the password hashing cost of the account service -local starts; zero uses auth.MinProductionBcryptCost.
 	bcryptCost int
+	// poll is how often each bot drains its connection between inputs (zero uses defaultPoll); it is the timing resolution of the snapshot latency and inter-arrival measures.
+	poll time.Duration
 
 	// srv is the in-process server under test (-local); its tick and snapshot fan-out histograms and save queue are read directly.
 	srv *server.Server
@@ -65,9 +67,15 @@ type capacityLimits struct {
 // The 250 ms snapshot latency target leaves room for a crowded hub shard's 10 Hz snapshot cadence (up to 100 ms waiting for the next snapshot, plus a tick) on top of the round trip.
 var defaultLimits = capacityLimits{maxTickP99: 20 * time.Millisecond, maxSnapshotP99: 250 * time.Millisecond, maxDisconnects: 0, stallAfter: 5 * time.Second, saveDrain: 10 * time.Second}
 
-// pollEvery is how often a bot drains its connection between the inputs it sends every stepDur.
-func pollEvery(stepDur time.Duration) time.Duration {
-	return min(stepDur, 5*time.Millisecond)
+// defaultPoll is how often a bot drains its connection between the inputs it sends.
+const defaultPoll = 5 * time.Millisecond
+
+// pollEvery is how often a bot drains its connection between the inputs it sends every stepDur: poll (defaultPoll when zero), never less often than it sends.
+func pollEvery(stepDur, poll time.Duration) time.Duration {
+	if poll <= 0 {
+		poll = defaultPoll
+	}
+	return min(stepDur, poll)
 }
 
 // latencySummary is a percentile summary of a set of durations.
@@ -487,7 +495,7 @@ func runLoadtest(ctx context.Context, cfg loadConfig) (loadReport, error) {
 			defer sess.Close()
 
 			// The bot sends an Input every stepDur and drains the connection every pollEvery in between, so snapshot arrival (inter-arrival gaps and the input-to-acknowledging-snapshot latency) is timed to pollEvery rather than to the input rate.
-			ticker := time.NewTicker(pollEvery(stepDur))
+			ticker := time.NewTicker(pollEvery(stepDur, cfg.poll))
 			defer ticker.Stop()
 
 			var (

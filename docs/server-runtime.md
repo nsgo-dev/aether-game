@@ -90,7 +90,7 @@ The hub tick ceiling stays under the 3 ms budget of one 50-player shard tick. `T
 
 ## Soak
 
-`TestSoakChurnReturnsToBaseline` (`pkg/server/soak_test.go`) runs 12 bot slots over real WebSockets. Each slot repeatedly joins the hub and then leaves from the hub, chats, runs a dungeon instance and returns, or drops its connection inside the instance. One resident player keeps the hub alive. The server clock runs 10× faster so grace periods and seat holds expire during the run. After a 15 s warm-up and again after the churn, it waits until every instance has ended and closed, collects garbage, and requires the heap and goroutine count to be within 10% of the warm-up baseline and the live rooms to be back to the single hub.
+`TestSoakChurnReturnsToBaseline` (`pkg/server/soak_test.go`) runs 12 bot slots over real WebSockets. Each slot repeatedly joins the hub and then leaves from the hub, chats, runs a dungeon instance and returns, or drops its connection inside the instance. One resident player keeps the hub alive. The server clock runs 10× faster so grace periods and seat holds expire during the run. After a warm-up of at least 15 s in which every bot slot plays each of its characters twice, and again after the churn, it waits until every instance has ended and closed, collects garbage, and requires the heap and goroutine count to be within 10% of the warm-up baseline and the live rooms to be back to the single hub.
 
 It churns for 3 minutes by default (the CI variant, run by the `-race` test job) and is skipped with `-short`. Run the full soak with `go test -run Soak -timeout 40m ./pkg/server -args -soak 30m`.
 
