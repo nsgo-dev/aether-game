@@ -22,10 +22,10 @@ import (
 )
 
 // soakDuration overrides the churn phase of TestSoakChurnReturnsToBaseline, for example go test -run Soak -soak 30m ./pkg/server (see docs/server-runtime.md).
-var soakDuration = flag.Duration("soak", 0, "churn duration of TestSoakChurnReturnsToBaseline (default 75s; the 30-minute soak is -soak 30m)")
+var soakDuration = flag.Duration("soak", 0, "churn duration of TestSoakChurnReturnsToBaseline (default 3m, the CI variant; the 30-minute soak is -soak 30m)")
 
 const (
-	soakDefault  = 75 * time.Second
+	soakDefault  = 3 * time.Minute
 	soakWarmup   = 15 * time.Second
 	soakSlots    = 12
 	soakClockX   = 10 // the server clock runs this many times faster than wall time, so instance grace periods and seat holds expire during the soak
