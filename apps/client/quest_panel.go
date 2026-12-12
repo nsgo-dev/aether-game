@@ -30,13 +30,13 @@ func questCategoryColors(cat data.QuestCategory) (bg, fg core.Color) {
 	case data.QuestCatMain:
 		return aeGold, aeGoldBtnText
 	case data.QuestCatSide:
-		return core.RGB(0x2f855a), core.RGB(0xf0fdf4)
+		return aeMossGreen, aeGreen50
 	case data.QuestCatDaily:
-		return core.RGB(0x0ea5e9), core.RGB(0xf0f9ff)
+		return aeSky500, aeSky50
 	case data.QuestCatWeekly:
-		return core.RGB(0x7c3aed), core.RGB(0xf5f3ff)
+		return aeViolet600, aeViolet50
 	case data.QuestCatWorld:
-		return core.RGB(0xd97706), core.RGB(0xfffbeb)
+		return aeAmber600, aeAmber50
 	default:
 		return aeCreamPillBg, aeNavy
 	}
@@ -279,7 +279,7 @@ func (a *clientApp) questModal() core.Node {
 						if found {
 							switch qv.State {
 							case protocol.QuestStateReadyClaim:
-								bg = core.RGB(0xfef9e7)
+								bg = aeIvoryCream
 								border = aeGold
 								bw = 1.8
 							case protocol.QuestStateActive:
@@ -317,7 +317,7 @@ func (a *clientApp) questModal() core.Node {
 												qv, found := findQuestViewByID(a.profileSig.Get(), q.ID, q.Title)
 												col := aeNavy
 												if found && qv.State == protocol.QuestStateClaimed {
-													col = core.RGB(0x2f7d4f)
+													col = aeFernGreen
 												} else if found && (qv.State == protocol.QuestStateActive || qv.State == protocol.QuestStateReadyClaim) {
 													col = aeGoldDarkText
 												}
@@ -359,13 +359,13 @@ func (a *clientApp) questModal() core.Node {
 										if found {
 											switch qv.State {
 											case protocol.QuestStateReadyClaim:
-												col = core.RGB(0xb45309)
+												col = aeAmber700
 											case protocol.QuestStateClaimed:
-												col = core.RGB(0x2f7d4f)
+												col = aeFernGreen
 											case protocol.QuestStateActive:
 												col = aeGoldDarkText
 											case protocol.QuestStateAvailable:
-												col = core.RGB(0x0369a1)
+												col = aeSky700
 											}
 										}
 										return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
@@ -397,7 +397,7 @@ func (a *clientApp) questModal() core.Node {
 										},
 										core.Text{
 											Content: "奖励：" + rewardsText,
-											Style:   core.Style{Color: core.RGB(0x2f7d4f), FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+											Style:   core.Style{Color: aeFernGreen, FontSize: 10.5, FontWeight: core.FontWeightBold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 										},
 									},
 								},
@@ -428,7 +428,7 @@ func (a *clientApp) questModal() core.Node {
 											Then: func(*core.Scope) core.Node {
 												return actionBtn(
 													"quest-accept-"+q.ID, "接取",
-													core.RGB(0x0284c7), core.RGB(0xffffff), core.RGB(0x0369a1),
+													aeSky600, aeWhite, aeSky700,
 													func() { a.sendQuestRef(protocol.QuestActAcceptBase, idx) },
 												)
 											},
@@ -479,7 +479,7 @@ func (a *clientApp) questModal() core.Node {
 													spot := meta.FastTravelIdx
 													btns = append(btns, actionBtn(
 														"quest-go-"+q.ID, "前往区域",
-														core.RGB(0xd97706), core.RGB(0xffffff), core.RGB(0xb45309),
+														aeAmber600, aeWhite, aeAmber700,
 														func() {
 															if a.session != nil {
 																_ = a.session.SendCommand(protocol.Command{
@@ -493,7 +493,7 @@ func (a *clientApp) questModal() core.Node {
 												}
 												btns = append(btns, actionBtn(
 													"quest-abandon-"+q.ID, "放弃",
-													core.RGB(0xfee2e2), core.RGB(0x991b1b), core.RGB(0xfca5a5),
+													aeRed100, aeRed800, aeRed300,
 													func() { a.sendQuestRef(protocol.QuestActAbandonBase, idx) },
 												))
 												return core.View{
@@ -662,7 +662,7 @@ func (a *clientApp) questModal() core.Node {
 					return core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
-							barBtn("quest-daily-accept-all", "一键接取日常", core.RGB(0x0284c7), core.RGB(0xffffff), core.RGB(0x0369a1), func() {
+							barBtn("quest-daily-accept-all", "一键接取日常", aeSky600, aeWhite, aeSky700, func() {
 								a.sendQuestAction(protocol.QuestActAcceptAllDaily)
 							}),
 							base.Button{
@@ -677,8 +677,8 @@ func (a *clientApp) questModal() core.Node {
 									bg := aeCreamCard
 									bd := aeCreamBorder
 									if claimed {
-										bg = core.RGB(0xdcfce7)
-										bd = core.RGB(0x86efac)
+										bg = aeGreen100
+										bd = aeGreen300
 									} else if tot > 0 && d >= tot {
 										bg = aeGold
 										bd = aeGoldBorder
@@ -704,7 +704,7 @@ func (a *clientApp) questModal() core.Node {
 											prof := a.profileSig.Get()
 											col := aeTextSubOnCr
 											if prof != nil && prof.DailyBonusClaimed {
-												col = core.RGB(0x166534)
+												col = aeGreen800
 											} else {
 												d, _, _, tot := questCategoryStats(prof, data.QuestCatDaily)
 												if tot > 0 && d >= tot {
@@ -730,7 +730,7 @@ func (a *clientApp) questModal() core.Node {
 					return core.View{
 						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 						Children: []core.Node{
-							barBtn("quest-weekly-accept-all", "一键接取周常", core.RGB(0x7c3aed), core.RGB(0xffffff), core.RGB(0x6d28d9), func() {
+							barBtn("quest-weekly-accept-all", "一键接取周常", aeViolet600, aeWhite, aeViolet700, func() {
 								a.sendQuestAction(protocol.QuestActAcceptAllWeekly)
 							}),
 							barBtn("quest-weekly-refresh", "刷新周常", aeCreamPillBg, aeNavy, aeCreamBorder, func() {
@@ -744,7 +744,7 @@ func (a *clientApp) questModal() core.Node {
 			core.Show{
 				When: func() bool { return a.questCatFilter.Get() == 5 },
 				Then: func(*core.Scope) core.Node {
-					return barBtn("quest-world-accept-all", "一键接取世界", core.RGB(0xd97706), core.RGB(0xffffff), core.RGB(0xb45309), func() {
+					return barBtn("quest-world-accept-all", "一键接取世界", aeAmber600, aeWhite, aeAmber700, func() {
 						a.sendQuestAction(protocol.QuestActAcceptAllWorld)
 					})
 				},
@@ -753,7 +753,7 @@ func (a *clientApp) questModal() core.Node {
 			core.Show{
 				When: func() bool { return a.questCatFilter.Get() == 0 },
 				Then: func(*core.Scope) core.Node {
-					return barBtn("quest-all-accept-daily", "一键接取日常", core.RGB(0x0284c7), core.RGB(0xffffff), core.RGB(0x0369a1), func() {
+					return barBtn("quest-all-accept-daily", "一键接取日常", aeSky600, aeWhite, aeSky700, func() {
 						a.sendQuestAction(protocol.QuestActAcceptAllDaily)
 					})
 				},
@@ -839,7 +839,7 @@ func (a *clientApp) questModal() core.Node {
 										_ = a.achVer.Get()
 										list := a.achievementList()
 										pct := float32(0)
-										col := core.RGB(0x7fb8e8)
+										col := aeFrostBlue
 										if idx < len(list) && list[idx].target > 0 {
 											pct = float32(list[idx].cur) / float32(list[idx].target) * 100
 											if pct > 100 {
@@ -883,7 +883,7 @@ func (a *clientApp) questModal() core.Node {
 					StyleFunc: func() core.Style {
 						_ = a.achVer.Get()
 						list := a.achievementList()
-						col := core.RGB(0x9aa0b2)
+						col := aeOffline
 						if idx < len(list) && list[idx].cur >= list[idx].target {
 							col = aeGoldDarkText
 						}

@@ -121,7 +121,7 @@ func (a *clientApp) realmModal() core.Node {
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
 							Children: []core.Node{
 								core.View{
-									Style: core.Style{Background: core.RGB(0xb91c1c), CornerRadius: 999, Padding: core.Symmetric(2, 10)},
+									Style: core.Style{Background: aeRed700, CornerRadius: 999, Padding: core.Symmetric(2, 10)},
 									Children: []core.Node{
 										core.Text{TestID: "realm-pvp-rank", Content: "军阶 · " + rankName, Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
@@ -139,7 +139,7 @@ func (a *clientApp) realmModal() core.Node {
 								base.Button{
 									TestID:  "realm-pvp-bg",
 									OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActBattleground) },
-									Style:   core.Style{Background: core.RGB(0x7c3aed), CornerRadius: 999, Padding: core.Symmetric(5, 11)},
+									Style:   core.Style{Background: aeViolet600, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 									Children: []core.Node{
 										core.Text{Content: "2v2 战场排队", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
@@ -195,10 +195,10 @@ func (a *clientApp) realmModal() core.Node {
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{
-					pvpBtn("realm-arena-queue", "1v1 排位排队", core.RGB(0xdc2626), protocol.RealmActArenaQueue),
-					pvpBtn("realm-arena2v2-queue", "2v2 排位排队", core.RGB(0xb91c1c), protocol.RealmActArena2v2Queue),
-					pvpBtn("realm-arena-practice", "AI 陪练竞技场", core.RGB(0x64748b), protocol.RealmActArenaPractice),
-					pvpBtn("realm-bg-practice", "AI 陪练战场", core.RGB(0x64748b), protocol.RealmActBGPractice),
+					pvpBtn("realm-arena-queue", "1v1 排位排队", aeRed600, protocol.RealmActArenaQueue),
+					pvpBtn("realm-arena2v2-queue", "2v2 排位排队", aeRed700, protocol.RealmActArena2v2Queue),
+					pvpBtn("realm-arena-practice", "AI 陪练竞技场", aeSlate500, protocol.RealmActArenaPractice),
+					pvpBtn("realm-bg-practice", "AI 陪练战场", aeSlate500, protocol.RealmActBGPractice),
 				},
 			},
 		}
@@ -207,8 +207,8 @@ func (a *clientApp) realmModal() core.Node {
 				Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8, Background: aeCreamSelBg, CornerRadius: 11, Padding: core.Symmetric(7, 11)},
 				Children: []core.Node{
 					core.Text{Content: sv.DuelFrom + " 向你发起切磋", Style: core.Style{FlexGrow: 1, Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
-					pvpBtn("realm-duel-accept", "接受", core.RGB(0x15803d), protocol.RealmActDuelAccept),
-					pvpBtn("realm-duel-decline", "拒绝", core.RGB(0x64748b), protocol.RealmActDuelDecline),
+					pvpBtn("realm-duel-accept", "接受", aeGreen700, protocol.RealmActDuelAccept),
+					pvpBtn("realm-duel-decline", "拒绝", aeSlate500, protocol.RealmActDuelDecline),
 				},
 			})
 		}
@@ -475,7 +475,7 @@ func (a *clientApp) realmModal() core.Node {
 						base.Button{
 							TestID:  "realm-home-rest",
 							OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActHomeRestBuff) },
-							Style:   core.Style{Background: core.RGB(0x0f766e), CornerRadius: 999, Padding: core.Symmetric(5, 11)},
+							Style:   core.Style{Background: aeTeal700, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 							Children: []core.Node{
 								core.Text{Content: "激活休憩赐福", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 							},
@@ -556,7 +556,7 @@ func (a *clientApp) realmModal() core.Node {
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
 							Children: []core.Node{
-								core.Text{Content: fmt.Sprintf("%s · +%d 繁荣", fd.YieldLabel, fd.Prosperity), Style: core.Style{Color: core.RGB(0x0f766e), FontSize: 10, FontWeight: core.FontWeightBold}},
+								core.Text{Content: fmt.Sprintf("%s · +%d 繁荣", fd.YieldLabel, fd.Prosperity), Style: core.Style{Color: aeTeal700, FontSize: 10, FontWeight: core.FontWeightBold}},
 								base.Button{
 									TestID:  fmt.Sprintf("realm-home-build-%d", idx),
 									OnPress: func(core.PressEvent) { a.sendRealmCmd(protocol.RealmActHomeBuildBase + uint8(idx)) },
@@ -711,20 +711,20 @@ func (a *clientApp) realmModal() core.Node {
 			rankCol := aeNavy
 			switch e.Rank {
 			case 1:
-				rankBg = core.RGB(0xd97706)
+				rankBg = aeAmber600
 				rankCol = aeIvory
 			case 2:
-				rankBg = core.RGB(0x64748b)
+				rankBg = aeSlate500
 				rankCol = aeIvory
 			case 3:
-				rankBg = core.RGB(0xb45309)
+				rankBg = aeAmber700
 				rankCol = aeIvory
 			}
 			cardBg := aeCreamCard
 			cardBdr := aeCreamBorder
 			cardBW := core.Points(1)
 			if e.IsSelf {
-				cardBg = core.RGB(0xfef9e7)
+				cardBg = aeIvoryCream
 				cardBdr = aeGold
 				cardBW = 1.6
 			}
@@ -830,11 +830,11 @@ func (a *clientApp) realmModal() core.Node {
 				bit := uint16(1 << uint(idx))
 				unlocked := unlockMask&bit != 0
 				claimed := claimMask&bit != 0
-				catCol := core.RGB(0x0f766e)
+				catCol := aeTeal700
 				if ce.Category == "秘境首领" || ce.Category == "世界首领" {
-					catCol = core.RGB(0xb91c1c)
+					catCol = aeRed700
 				} else if ce.Category == "野外精英" {
-					catCol = core.RGB(0xd97706)
+					catCol = aeAmber600
 				}
 				btnBg := aeGold
 				btnCol := aeGoldBtnText
@@ -878,7 +878,7 @@ func (a *clientApp) realmModal() core.Node {
 								core.Text{Content: fmt.Sprintf("击杀 %d", kills[idx]), Style: core.Style{Color: aeTextMutedOnCr, FontSize: 10.5}},
 							},
 						},
-						core.Text{Content: fmt.Sprintf("%s · 元素：%s · 弱点：%s", ce.Zone, ce.Element, ce.Weakness), Style: core.Style{Color: core.RGB(0x0284c7), FontSize: 10}},
+						core.Text{Content: fmt.Sprintf("%s · 元素：%s · 弱点：%s", ce.Zone, ce.Element, ce.Weakness), Style: core.Style{Color: aeSky600, FontSize: 10}},
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
 							Children: []core.Node{

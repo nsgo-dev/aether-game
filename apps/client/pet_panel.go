@@ -73,11 +73,11 @@ func beastStanceLabel(st uint8) string {
 func petRarityColor(r string) (bg, bdr, fg core.Color, label string) {
 	switch r {
 	case "legendary":
-		return core.RGB(0xfef3c7), core.RGB(0xd97706), core.RGB(0x92400e), "传说"
+		return aeAmber100, aeAmber600, aeAmber800, "传说"
 	case "epic":
-		return core.RGB(0xf3e8ff), core.RGB(0x9333ea), core.RGB(0x6b21a8), "史诗"
+		return aePurple100, aePurple600, aePurple800, "史诗"
 	default:
-		return core.RGB(0xe0f2fe), core.RGB(0x0284c7), core.RGB(0x075985), "稀有"
+		return aeSky100, aeSky600, aeSky800, "稀有"
 	}
 }
 
@@ -197,7 +197,7 @@ func (a *clientApp) petModal() core.Node {
 	duelArenaActive := core.View{
 		TestID: "pet-duel-arena",
 		Style: core.Style{
-			Background:   core.RGB(0x1e1b2e),
+			Background:   aeDuskPlum,
 			BorderWidth:  1.4,
 			BorderColor:  aeGoldBorder,
 			CornerRadius: 11,
@@ -225,10 +225,10 @@ func (a *clientApp) petModal() core.Node {
 									}
 									return fmt.Sprintf("我方 · %s  HP %d/%d", name, pv.Duel.MyHP, pv.Duel.MyMaxHP)
 								},
-								Style: core.Style{Color: core.RGB(0x86efac), FontSize: 11, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeGreen300, FontSize: 11, FontWeight: core.FontWeightBold},
 							},
 							core.View{
-								Style: core.Style{Height: core.Pt(7), Background: core.RGBA(0xffffff, 0.14), CornerRadius: 4},
+								Style: core.Style{Height: core.Pt(7), Background: aeWhite.Faded(0.14), CornerRadius: 4},
 								Children: []core.Node{
 									core.View{
 										StyleFunc: func() core.Style {
@@ -236,7 +236,7 @@ func (a *clientApp) petModal() core.Node {
 											if pv := a.activePetView(); pv != nil && pv.Duel != nil && pv.Duel.MyMaxHP > 0 {
 												pct = float32(pv.Duel.MyHP) * 100 / float32(pv.Duel.MyMaxHP)
 											}
-											return core.Style{Width: core.Pct(pct), Height: core.Pt(7), Background: core.RGB(0x22c55e), CornerRadius: 4}
+											return core.Style{Width: core.Pct(pct), Height: core.Pt(7), Background: aeGreen500, CornerRadius: 4}
 										},
 									},
 								},
@@ -250,7 +250,7 @@ func (a *clientApp) petModal() core.Node {
 							}
 							return "VS"
 						},
-						Style: core.Style{Color: core.RGB(0xfde047), FontSize: 11.5, FontWeight: core.FontWeightBold},
+						Style: core.Style{Color: aeYellow300, FontSize: 11.5, FontWeight: core.FontWeightBold},
 					},
 					// Wild Opponent side
 					core.View{
@@ -265,10 +265,10 @@ func (a *clientApp) petModal() core.Node {
 									}
 									return fmt.Sprintf("野生 · %s Lv.%d  HP %d/%d", pv.Duel.WildName, pv.Duel.WildLevel, pv.Duel.WildHP, pv.Duel.WildMaxHP)
 								},
-								Style: core.Style{Color: core.RGB(0xfca5a5), FontSize: 11, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeRed300, FontSize: 11, FontWeight: core.FontWeightBold},
 							},
 							core.View{
-								Style: core.Style{Height: core.Pt(7), Background: core.RGBA(0xffffff, 0.14), CornerRadius: 4},
+								Style: core.Style{Height: core.Pt(7), Background: aeWhite.Faded(0.14), CornerRadius: 4},
 								Children: []core.Node{
 									core.View{
 										StyleFunc: func() core.Style {
@@ -276,7 +276,7 @@ func (a *clientApp) petModal() core.Node {
 											if pv := a.activePetView(); pv != nil && pv.Duel != nil && pv.Duel.WildMaxHP > 0 {
 												pct = float32(pv.Duel.WildHP) * 100 / float32(pv.Duel.WildMaxHP)
 											}
-											return core.Style{Width: core.Pct(pct), Height: core.Pt(7), Background: core.RGB(0xef4444), CornerRadius: 4}
+											return core.Style{Width: core.Pct(pct), Height: core.Pt(7), Background: aeRed500, CornerRadius: 4}
 										},
 									},
 								},
@@ -296,7 +296,7 @@ func (a *clientApp) petModal() core.Node {
 							}
 							return ""
 						},
-						Style: core.Style{FlexGrow: 1, Color: core.RGB(0xfef3c7), FontSize: 10, FontWeight: core.FontWeightSemibold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+						Style: core.Style{FlexGrow: 1, Color: aeAmber100, FontSize: 10, FontWeight: core.FontWeightSemibold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 					},
 					core.View{
 						Style: core.Style{Direction: core.Row, Gap: 5},
@@ -304,31 +304,31 @@ func (a *clientApp) petModal() core.Node {
 							base.Button{
 								TestID:  "pet-duel-move-0",
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActDuelMoveBase + 0) },
-								Style:   core.Style{Background: core.RGB(0x2563eb), CornerRadius: 999, Padding: core.Symmetric(4, 9)},
+								Style:   core.Style{Background: aeBlue600, CornerRadius: 999, Padding: core.Symmetric(4, 9)},
 								Children: []core.Node{
-									core.Text{Content: "爪击·蓄力", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "爪击·蓄力", Style: core.Style{Color: aeWhite, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{
 								TestID:  "pet-duel-move-1",
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActDuelMoveBase + 1) },
-								Style:   core.Style{Background: core.RGB(0xd97706), CornerRadius: 999, Padding: core.Symmetric(4, 9)},
+								Style:   core.Style{Background: aeAmber600, CornerRadius: 999, Padding: core.Symmetric(4, 9)},
 								Children: []core.Node{
-									core.Text{Content: "元素吐息", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "元素吐息", Style: core.Style{Color: aeWhite, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{
 								TestID:  "pet-duel-move-2",
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActDuelMoveBase + 2) },
-								Style:   core.Style{Background: core.RGB(0x16a34a), CornerRadius: 999, Padding: core.Symmetric(4, 9)},
+								Style:   core.Style{Background: aeGreen600, CornerRadius: 999, Padding: core.Symmetric(4, 9)},
 								Children: []core.Node{
-									core.Text{Content: "星光治愈", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "星光治愈", Style: core.Style{Color: aeWhite, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{
 								TestID:  "pet-duel-flee",
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActDuelFlee) },
-								Style:   core.Style{Background: core.RGB(0x475569), CornerRadius: 999, Padding: core.Symmetric(4, 8)},
+								Style:   core.Style{Background: aeSlate600, CornerRadius: 999, Padding: core.Symmetric(4, 8)},
 								Children: []core.Node{
 									core.Text{
 										ContentFunc: func() string {
@@ -337,7 +337,7 @@ func (a *clientApp) petModal() core.Node {
 											}
 											return "脱离"
 										},
-										Style: core.Style{Color: core.RGB(0xf1f5f9), FontSize: 9.5, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeSlate100, FontSize: 9.5, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -434,7 +434,7 @@ func (a *clientApp) petModal() core.Node {
 											mhp, atk := progression.BattlePetDuelStats(def, lv)
 											return fmt.Sprintf("HP %d / 攻 %d · %d%%", mhp, atk, xp)
 										},
-										Style: core.Style{Color: core.RGB(0x15803d), FontSize: 9.5, FontWeight: core.FontWeightSemibold, NumberOfLines: 1},
+										Style: core.Style{Color: aeGreen700, FontSize: 9.5, FontWeight: core.FontWeightSemibold, NumberOfLines: 1},
 									},
 									core.View{
 										Style: core.Style{Width: core.Pt(52), Height: core.Pt(5), Background: aeCreamPillBg, CornerRadius: 3, Overflow: core.Hidden},
@@ -445,7 +445,7 @@ func (a *clientApp) petModal() core.Node {
 													if pv := a.activePetView(); pv != nil {
 														xp = pv.BattleXPs[idx]
 													}
-													return core.Style{Width: core.Pct(float32(min(uint8(100), xp))), Height: core.Pt(5), Background: core.RGB(0x16a34a)}
+													return core.Style{Width: core.Pct(float32(min(uint8(100), xp))), Height: core.Pt(5), Background: aeGreen600}
 												},
 											},
 										},
@@ -487,7 +487,7 @@ func (a *clientApp) petModal() core.Node {
 												active = pv.ActiveBattlePet == def.ID
 											}
 											if active {
-												return core.Style{Background: core.RGB(0x16a34a), CornerRadius: 999, Padding: core.Symmetric(3.5, 10)}
+												return core.Style{Background: aeGreen600, CornerRadius: 999, Padding: core.Symmetric(3.5, 10)}
 											}
 											return core.Style{Background: aeGold, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(3.5, 10)}
 										},
@@ -502,7 +502,7 @@ func (a *clientApp) petModal() core.Node {
 												StyleFunc: func() core.Style {
 													col := aeGoldBtnText
 													if pv := a.activePetView(); pv != nil && pv.ActiveBattlePet == def.ID {
-														col = core.RGB(0xffffff)
+														col = aeWhite
 													}
 													return core.Style{Color: col, FontSize: 9.5, FontWeight: core.FontWeightBold}
 												},
@@ -531,7 +531,7 @@ func (a *clientApp) petModal() core.Node {
 												OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActFeedTreatBase + def.ID) },
 												StyleFunc: func() core.Style {
 													if a.availablePetTreatCount() > 0 {
-														return core.Style{Background: core.RGB(0xd97706), CornerRadius: 999, Padding: core.Symmetric(2.5, 7)}
+														return core.Style{Background: aeAmber600, CornerRadius: 999, Padding: core.Symmetric(2.5, 7)}
 													}
 													return core.Style{Background: aeCreamPillBg, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(2.5, 7)}
 												},
@@ -541,7 +541,7 @@ func (a *clientApp) petModal() core.Node {
 														StyleFunc: func() core.Style {
 															col := aeTextSubOnCr
 															if a.availablePetTreatCount() > 0 {
-																col = core.RGB(0xffffff)
+																col = aeWhite
 															}
 															return core.Style{Color: col, FontSize: 9, FontWeight: core.FontWeightBold}
 														},
@@ -558,12 +558,12 @@ func (a *clientApp) petModal() core.Node {
 								TestID:  fmt.Sprintf("pet-bp-unlock-%d", def.ID),
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActUnlockBattleBase + def.ID) },
 								Style: core.Style{
-									Background:   core.RGB(0x7c3aed),
+									Background:   aeViolet600,
 									CornerRadius: 999,
 									Padding:      core.Symmetric(5, 11),
 								},
 								Children: []core.Node{
-									core.Text{Content: fmt.Sprintf("领养 %dG", def.PriceGold), Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10, FontWeight: core.FontWeightBold}},
+									core.Text{Content: fmt.Sprintf("领养 %dG", def.PriceGold), Style: core.Style{Color: aeWhite, FontSize: 10, FontWeight: core.FontWeightBold}},
 								},
 							}
 						},
@@ -594,7 +594,7 @@ func (a *clientApp) petModal() core.Node {
 					active = pv.BeastStance == st
 				}
 				if active {
-					return core.Style{Background: core.RGB(0x0284c7), CornerRadius: 999, Padding: core.Symmetric(4, 10)}
+					return core.Style{Background: aeSky600, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
 				}
 				return core.Style{Background: aeCreamPillBg, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(4, 10)}
 			},
@@ -604,7 +604,7 @@ func (a *clientApp) petModal() core.Node {
 					StyleFunc: func() core.Style {
 						col := aeNavy
 						if pv := a.activePetView(); pv != nil && pv.BeastStance == st {
-							col = core.RGB(0xffffff)
+							col = aeWhite
 						}
 						return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightBold}
 					},
@@ -659,13 +659,13 @@ func (a *clientApp) petModal() core.Node {
 									core.View{
 										StyleFunc: func() core.Style {
 											pct := float32(0)
-											col := core.RGB(0x16a34a)
+											col := aeGreen600
 											if pv := a.activePetView(); pv != nil && pv.ActiveBeast > 0 && pv.BeastMaxHP > 0 {
 												pct = float32(pv.BeastHP) * 100 / float32(pv.BeastMaxHP)
 												if pct < 35 {
-													col = core.RGB(0xdc2626)
+													col = aeRed600
 												} else if pct < 65 {
-													col = core.RGB(0xd97706)
+													col = aeAmber600
 												}
 											}
 											return core.Style{Width: core.Pct(pct), Height: core.Pt(6), Background: col}
@@ -690,17 +690,17 @@ func (a *clientApp) petModal() core.Node {
 							base.Button{
 								TestID:  "pet-cmd-attack",
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActBeastCmdAttack) },
-								Style:   core.Style{Background: core.RGB(0xdc2626), CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+								Style:   core.Style{Background: aeRed600, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 								Children: []core.Node{
-									core.Text{Content: "指令：攻击目标", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "指令：攻击目标", Style: core.Style{Color: aeWhite, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{
 								TestID:  "pet-cmd-follow",
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActBeastCmdFollow) },
-								Style:   core.Style{Background: core.RGB(0x0284c7), CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+								Style:   core.Style{Background: aeSky600, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 								Children: []core.Node{
-									core.Text{Content: "指令：跟随主人", Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "指令：跟随主人", Style: core.Style{Color: aeWhite, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 							base.Button{
@@ -733,7 +733,7 @@ func (a *clientApp) petModal() core.Node {
 							base.Button{
 								TestID:  "pet-cmd-mend",
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActBeastMend) },
-								Style:   core.Style{Background: core.RGB(0x16a34a), CornerRadius: 999, Padding: core.Symmetric(5, 12)},
+								Style:   core.Style{Background: aeGreen600, CornerRadius: 999, Padding: core.Symmetric(5, 12)},
 								Children: []core.Node{
 									core.Text{
 										ContentFunc: func() string {
@@ -742,7 +742,7 @@ func (a *clientApp) petModal() core.Node {
 											}
 											return "治疗战兽"
 										},
-										Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10.5, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeWhite, FontSize: 10.5, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -803,9 +803,9 @@ func (a *clientApp) petModal() core.Node {
 								Children: []core.Node{
 									core.Text{Content: def.Name, Style: core.Style{Color: aeNavy, FontSize: 12.5, FontWeight: core.FontWeightBold}},
 									core.View{
-										Style: core.Style{Background: core.RGB(0xdcfce7), BorderWidth: 1, BorderColor: core.RGB(0x16a34a), CornerRadius: 999, Padding: core.Symmetric(1, 6)},
+										Style: core.Style{Background: aeGreen100, BorderWidth: 1, BorderColor: aeGreen600, CornerRadius: 999, Padding: core.Symmetric(1, 6)},
 										Children: []core.Node{
-											core.Text{Content: def.Family, Style: core.Style{Color: core.RGB(0x166534), FontSize: 9, FontWeight: core.FontWeightBold}},
+											core.Text{Content: def.Family, Style: core.Style{Color: aeGreen800, FontSize: 9, FontWeight: core.FontWeightBold}},
 										},
 									},
 								},
@@ -821,7 +821,7 @@ func (a *clientApp) petModal() core.Node {
 									sAtk := def.AttackDmg + int32(math.Round(float64(pow)*0.40))
 									return fmt.Sprintf("生命 %d · 攻击 %d · %s", sHP, sAtk, guardLabel)
 								},
-								Style: core.Style{Color: core.RGB(0x0369a1), FontSize: 10, FontWeight: core.FontWeightSemibold},
+								Style: core.Style{Color: aeSky700, FontSize: 10, FontWeight: core.FontWeightSemibold},
 							},
 							core.Text{
 								Content: fmt.Sprintf("特技【%s】：%s", def.SpecialName, def.SpecialDesc),
@@ -840,7 +840,7 @@ func (a *clientApp) petModal() core.Node {
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActSummonBeastBase + def.ID) },
 								StyleFunc: func() core.Style {
 									if pv := a.activePetView(); pv != nil && pv.ActiveBeast == def.ID {
-										return core.Style{Background: core.RGB(0x16a34a), CornerRadius: 999, Padding: core.Symmetric(6, 13)}
+										return core.Style{Background: aeGreen600, CornerRadius: 999, Padding: core.Symmetric(6, 13)}
 									}
 									return core.Style{Background: aeGold, BorderWidth: 1, BorderColor: aeGoldBorder, CornerRadius: 999, Padding: core.Symmetric(6, 13)}
 								},
@@ -855,7 +855,7 @@ func (a *clientApp) petModal() core.Node {
 										StyleFunc: func() core.Style {
 											col := aeGoldBtnText
 											if pv := a.activePetView(); pv != nil && pv.ActiveBeast == def.ID {
-												col = core.RGB(0xffffff)
+												col = aeWhite
 											}
 											return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 										},
@@ -867,9 +867,9 @@ func (a *clientApp) petModal() core.Node {
 							return base.Button{
 								TestID:  fmt.Sprintf("pet-beast-tame-%d", def.ID),
 								OnPress: func(core.PressEvent) { a.sendPetCmd(protocol.PetActTameBeastBase + def.ID) },
-								Style:   core.Style{Background: core.RGB(0xb45309), CornerRadius: 999, Padding: core.Symmetric(6, 12)},
+								Style:   core.Style{Background: aeAmber700, CornerRadius: 999, Padding: core.Symmetric(6, 12)},
 								Children: []core.Node{
-									core.Text{Content: fmt.Sprintf("驯服 %dG", def.TameCost), Style: core.Style{Color: core.RGB(0xffffff), FontSize: 10.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: fmt.Sprintf("驯服 %dG", def.TameCost), Style: core.Style{Color: aeWhite, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 								},
 							}
 						},
@@ -937,11 +937,11 @@ func (a *clientApp) petModal() core.Node {
 		for col := range 2 {
 			idx := row*2 + col
 			def := progression.CombatSummonCatalog[idx]
-			badgeBg := core.RGB(0xe0f2fe)
-			badgeFg := core.RGB(0x0369a1)
+			badgeBg := aeSky100
+			badgeFg := aeSky700
 			if def.IsHealer {
-				badgeBg = core.RGB(0xdcfce7)
-				badgeFg = core.RGB(0x166534)
+				badgeBg = aeGreen100
+				badgeFg = aeGreen800
 			}
 			pair[col] = core.View{
 				TestID: fmt.Sprintf("pet-summon-card-%d", idx),
@@ -989,7 +989,7 @@ func (a *clientApp) petModal() core.Node {
 									}
 									return fmt.Sprintf("持续 %ds · 冷却 %ds · 实战效能 %d%s", def.DurationSec, def.CooldownSec, int(math.Round(val)), engTag)
 								},
-								Style: core.Style{Color: core.RGB(0x7c3aed), FontSize: 10, FontWeight: core.FontWeightSemibold},
+								Style: core.Style{Color: aeViolet600, FontSize: 10, FontWeight: core.FontWeightSemibold},
 							},
 							core.Text{
 								Content: def.Desc,
@@ -1008,7 +1008,7 @@ func (a *clientApp) petModal() core.Node {
 							if cd > 0 {
 								return core.Style{Background: aeCreamPillBg, BorderWidth: 1, BorderColor: aeCreamBorder, CornerRadius: 999, Padding: core.Symmetric(6, 12)}
 							}
-							return core.Style{Background: core.RGB(0x7c3aed), CornerRadius: 999, Padding: core.Symmetric(6, 13)}
+							return core.Style{Background: aeViolet600, CornerRadius: 999, Padding: core.Symmetric(6, 13)}
 						},
 						Children: []core.Node{
 							core.Text{
@@ -1019,7 +1019,7 @@ func (a *clientApp) petModal() core.Node {
 									return "召唤"
 								},
 								StyleFunc: func() core.Style {
-									col := core.RGB(0xffffff)
+									col := aeWhite
 									if pv := a.activePetView(); pv != nil && pv.SummonCDs[idx] > 0 {
 										col = aeTextSubOnCr
 									}

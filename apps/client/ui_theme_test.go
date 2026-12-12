@@ -5,76 +5,102 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-// colorLiteral matches a hard-coded color in Go source.
-var colorLiteral = regexp.MustCompile(`core\.RGBA?\(0x[0-9a-fA-F]{6}`)
+// colorLiteral matches a hard-coded color in Go source: core.RGB / core.RGBA / core.Color over a numeric literal, or an image/color struct literal.
+var colorLiteral = regexp.MustCompile(`core\.(?:RGBA?|Color)\(\s*(?:0[xX][0-9a-fA-F]+|[0-9]+)|color\.N?RGBA(?:64)?\{`)
 
-// legacyPanelColorLiterals is the remaining count of hard-coded colors per panel file from before the shared theme (aeloria_theme.go) was enforced. The counts may only go down: a panel must take its colors from the theme tokens, so new literals fail TestPanelFilesTakeColorsFromTheTheme, and a file that drops below its count must lower it here.
-var legacyPanelColorLiterals = map[string]int{
-	"achievement_panel.go": 56,
-	"auction_panel.go":     2,
-	"bag_panel.go":         21,
-	"character_panel.go":   33,
-	"cross_realm_panel.go": 16,
-	"customize_panel.go":   15,
-	"event_panel.go":       42,
-	"lfg_panel.go":         42,
-	"meter_panel.go":       20,
-	"mount_panel.go":       29,
-	"ops_panel.go":         26,
-	"party_panel.go":       20,
-	"pet_panel.go":         60,
-	"professions_panel.go": 19,
-	"quest_panel.go":       40,
-	"realm_panel.go":       18,
-	"shop_panel.go":        14,
-	"skill_panel.go":       27,
-	"social_panel.go":      11,
-	"trainer_panel.go":     2,
-	"economy_tabs.go":      22,
-	"instance_tabs.go":     42,
-}
+// themeModule is the one file allowed to spell out colors; every panel takes its colors from the tokens declared there.
+const themeModule = "aeloria_theme.go"
 
-func TestPanelFilesTakeColorsFromTheTheme(t *testing.T) {
+// panelSourceFiles lists the panel and tab files the theme rule covers: every *_panel.go and *_tabs.go plus the panel-chrome files that are not named that way.
+func panelSourceFiles(t *testing.T) []string {
+	t.Helper()
 	var files []string
-	for _, pat := range []string{"*_panel.go", "*_tabs.go"} {
+	for _, pat := range []string{"*_panel.go", "*_tabs.go", "help_locale.go", "gamepad_focus.go", "glyphs.go"} {
 		m, err := filepath.Glob(pat)
 		if err != nil {
 			t.Fatal(err)
 		}
-		files = append(files, m...)
+		for _, f := range m {
+			if !strings.HasSuffix(f, "_test.go") {
+				files = append(files, f)
+			}
+		}
 	}
 	sort.Strings(files)
-	if len(files) < 20 {
+	return files
+}
+
+// No panel file hard-codes a color: all of them draw from the theme tokens in aeloria_theme.go, so a new literal anywhere in a panel fails here.
+func TestPanelFilesTakeColorsFromTheTheme(t *testing.T) {
+	files := panelSourceFiles(t)
+	if len(files) < 25 {
 		t.Fatalf("found only %d panel files; is the test running in apps/client?", len(files))
 	}
-	total := 0
 	for _, f := range files {
 		src, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
-		n := len(colorLiteral.FindAll(src, -1))
-		total += n
-		budget := legacyPanelColorLiterals[f]
-		switch {
-		case n > budget:
-			t.Errorf("%s has %d hard-coded colors (allowed %d): use the theme tokens in aeloria_theme.go", f, n, budget)
-		case n < budget:
-			t.Errorf("%s now has %d hard-coded colors; lower its legacyPanelColorLiterals entry from %d", f, n, budget)
+		for i, line := range strings.Split(string(src), "\n") {
+			if colorLiteral.MatchString(line) {
+				t.Errorf("%s:%d hard-codes a color (%s): add or reuse a token in %s", f, i+1, strings.TrimSpace(line), themeModule)
+			}
 		}
 	}
-	for f := range legacyPanelColorLiterals {
-		if _, err := os.Stat(f); err != nil {
-			t.Errorf("legacyPanelColorLiterals lists %s, which no longer exists", f)
+}
+
+// The literal scanner catches every spelling of a hard-coded color and leaves theme token uses alone, so TestPanelFilesTakeColorsFromTheTheme cannot pass by a change of spelling.
+func TestColorLiteralScannerCatchesEverySpelling(t *testing.T) {
+	for _, bad := range []string{
+		"Background: core.RGB(0x7c3aed),",
+		"BorderColor: core.RGBA(0xffffff, 0.14),",
+		"c := core.RGBA( 0x0f172a, 0.9)",
+		"c := core.Color(0x112233ff)",
+		"c := core.RGB(16777215)",
+		"img.Set(0, 0, color.RGBA{1, 2, 3, 255})",
+		"img.Set(0, 0, color.NRGBA{1, 2, 3, 255})",
+	} {
+		if !colorLiteral.MatchString(bad) {
+			t.Errorf("scanner misses %q", bad)
 		}
 	}
-	t.Logf("%d legacy hard-coded colors left in %d panel files", total, len(files))
+	for _, good := range []string{
+		"Background: aeViolet600,",
+		"BorderColor: aeWhite.Faded(0.14),",
+		"col := core.RGB(progression.FestivalCatalog[fID].ColorRGB)",
+		"Color: creamRarityColor(rar),",
+	} {
+		if colorLiteral.MatchString(good) {
+			t.Errorf("scanner flags the token use %q", good)
+		}
+	}
+}
+
+// The theme module itself declares the semantic roles panels and the controller focus ring use, each distinct from its neighbours.
+func TestThemeDeclaresSemanticRoles(t *testing.T) {
+	roles := map[string]core.Color{
+		"success": aeStatusSuccess, "warning": aeStatusWarning, "danger": aeStatusDanger, "info": aeStatusInfo,
+		"health": aeResourceHealth, "mana": aeResourceMana, "xp": aeResourceXP,
+		"legendary": aeRarityLegendary, "epic": aeRarityEpic, "rare": aeRarityRare, "uncommon": aeRarityUncommon, "common": aeRarityCommon,
+		"focus": aeFocusRing,
+	}
+	seen := map[core.Color]string{}
+	for name, c := range roles {
+		if c == (core.Color(0)) {
+			t.Errorf("role %s is unset", name)
+		}
+		if prev, dup := seen[c]; dup && !(name == "focus" || prev == "focus") {
+			t.Errorf("roles %s and %s share one color", prev, name)
+		}
+		seen[c] = name
+	}
 }
 
 // Every panel opens as a window with a close button and closes on Esc.

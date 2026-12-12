@@ -518,14 +518,14 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 								Position:     core.Absolute,
 								Left:         core.Pt(2),
 								Top:          core.Pt(2),
-								Background:   core.RGBA(0x0b0e1a, 0.82),
+								Background:   aeNightSlate.Faded(0.82),
 								BorderWidth:  0.8,
-								BorderColor:  core.RGB(0xfbbf24),
+								BorderColor:  aeAmber400,
 								CornerRadius: 3,
 								Padding:      core.Symmetric(0, 3),
 							},
 							Children: []core.Node{
-								core.Text{Content: "绑", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 8, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "绑", Style: core.Style{Color: aeAmber200, FontSize: 8, FontWeight: core.FontWeightBold}},
 							},
 						}
 					},
@@ -543,7 +543,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 								Position:     core.Absolute,
 								Right:        core.Pt(1),
 								Bottom:       core.Pt(1),
-								Background:   core.RGBA(0x05040a, 0.78),
+								Background:   aeVoidInk.Faded(0.78),
 								CornerRadius: 2,
 								Padding:      core.Symmetric(1, 4),
 							},
@@ -556,7 +556,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 										}
 										return fmt.Sprintf("%d", bi.Count)
 									},
-									Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeWhite, FontSize: 11.5, FontWeight: core.FontWeightBold},
 								},
 							},
 						}
@@ -684,7 +684,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 								Position:     core.Absolute,
 								Right:        core.Pt(1),
 								Bottom:       core.Pt(1),
-								Background:   core.RGBA(0x05040a, 0.78),
+								Background:   aeVoidInk.Faded(0.78),
 								CornerRadius: 2,
 								Padding:      core.Symmetric(1, 4),
 							},
@@ -694,7 +694,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 										_, enh := equippedAt(slot)
 										return fmt.Sprintf("+%d", enh)
 									},
-									Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 10.5, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeAmber200, FontSize: 10.5, FontWeight: core.FontWeightBold},
 								},
 							},
 						}
@@ -785,14 +785,14 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 								Position:     core.Absolute,
 								Left:         core.Pt(2),
 								Top:          core.Pt(2),
-								Background:   core.RGBA(0x0b0e1a, 0.82),
+								Background:   aeNightSlate.Faded(0.82),
 								BorderWidth:  0.8,
-								BorderColor:  core.RGB(0xfbbf24),
+								BorderColor:  aeAmber400,
 								CornerRadius: 3,
 								Padding:      core.Symmetric(0, 3),
 							},
 							Children: []core.Node{
-								core.Text{Content: "绑", Style: core.Style{Color: core.RGB(0xfde68a), FontSize: 8, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "绑", Style: core.Style{Color: aeAmber200, FontSize: 8, FontWeight: core.FontWeightBold}},
 							},
 						}
 					},
@@ -809,7 +809,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 								Position:     core.Absolute,
 								Right:        core.Pt(1),
 								Bottom:       core.Pt(1),
-								Background:   core.RGBA(0x05040a, 0.78),
+								Background:   aeVoidInk.Faded(0.78),
 								CornerRadius: 2,
 								Padding:      core.Symmetric(1, 4),
 							},
@@ -822,7 +822,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 										}
 										return fmt.Sprintf("%d", bi.Count)
 									},
-									Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeWhite, FontSize: 11.5, FontWeight: core.FontWeightBold},
 								},
 							},
 						}
@@ -972,7 +972,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 				CornerRadius: 5,
 				Background:   core.RGB(hex),
 				BorderWidth:  0.8,
-				BorderColor:  core.RGBA(0x000000, 0.55),
+				BorderColor:  aeBlack.Faded(0.55),
 			},
 		}
 	}
@@ -1054,9 +1054,9 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 					bg = aeNavy
 					fg = aeGoldText
 				} else if danger {
-					bg = core.RGB(0xfef2f2)
-					border = core.RGB(0xfca5a5)
-					fg = core.RGB(0xb91c1c)
+					bg = aeRed50
+					border = aeRed300
+					fg = aeRed700
 				}
 				return base.Button{
 					TestID:  testID,
@@ -1537,7 +1537,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 										ContentFunc: func() string {
 											return fmt.Sprintf("碎片 %d", shardCountInProfile(a.profileSig.Get()))
 										},
-										Style: core.Style{Color: core.RGB(0x0f766e), FontSize: 11, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeTeal700, FontSize: 11, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										TestID: "bag-valor-count",
@@ -1547,7 +1547,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 											}
 											return ""
 										},
-										Style: core.Style{Color: core.RGB(0x1d4ed8), FontSize: 11, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeBlue700, FontSize: 11, FontWeight: core.FontWeightBold},
 									},
 									core.Text{
 										TestID: "bag-crystal-count",
@@ -1557,7 +1557,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 											}
 											return fmt.Sprintf("结晶 %d", a.crystals.Get())
 										},
-										Style: core.Style{Color: core.RGB(0x6d28d9), FontSize: 11, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeViolet700, FontSize: 11, FontWeight: core.FontWeightBold},
 									},
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 3},
@@ -1589,7 +1589,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 									Right:          core.Pt(-12),
 									Bottom:         core.Pt(-11),
 									Left:           core.Pt(-12),
-									Background:     core.RGBA(0x0b0e1a, 0.55),
+									Background:     aeNightSlate.Faded(0.55),
 									CornerRadius:   16,
 									JustifyContent: core.JustifyCenter,
 									AlignItems:     core.AlignCenter,
@@ -1601,7 +1601,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 											Width:        core.Pt(320),
 											Background:   aeCreamBg,
 											BorderWidth:  1.6,
-											BorderColor:  core.RGB(0xa855f7),
+											BorderColor:  aePurple500,
 											CornerRadius: 12,
 											Padding:      core.All(14),
 											Gap:          10,

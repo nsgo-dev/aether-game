@@ -219,7 +219,7 @@ func (a *clientApp) trainerModal() core.Node {
 				bg := aeCreamCard
 				if active {
 					border = aeGold
-					bg = core.RGB(0xfef7e4)
+					bg = aeParchmentWarm
 				}
 				return core.Style{
 					FlexGrow:     1,
@@ -391,7 +391,7 @@ func (a *clientApp) trainerModal() core.Node {
 									Direction:      core.Row,
 									JustifyContent: core.JustifySpaceBetween,
 									AlignItems:     core.AlignCenter,
-									Background:     core.RGB(0x1e3a5f),
+									Background:     aeDeepSea,
 									BorderWidth:    1.2,
 									BorderColor:    aeGold,
 									CornerRadius:   13,

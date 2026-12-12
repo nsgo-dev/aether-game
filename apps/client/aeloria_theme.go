@@ -54,6 +54,176 @@ var (
 	aeGoldWash      = core.RGBA(0xf2c14e, 0.16)
 )
 
+// The shared color scale every panel, tab and HUD file draws from: panels name a token (optionally faded with Color.Faded for a translucent wash) and never write a hex literal, which TestPanelFilesTakeColorsFromTheTheme enforces. Hue scales run from 50 (palest wash) to 950 (deepest ink).
+var (
+	aeBlack = core.RGB(0x000000)
+
+	// Slate: neutral text, dividers and dark glass.
+	aeSlate50  = core.RGB(0xf8fafc)
+	aeSlate100 = core.RGB(0xf1f5f9)
+	aeSlate200 = core.RGB(0xe2e8f0)
+	aeSlate300 = core.RGB(0xcbd5e1)
+	aeSlate400 = core.RGB(0x94a3b8)
+	aeSlate500 = core.RGB(0x64748b)
+	aeSlate600 = core.RGB(0x475569)
+	aeSlate700 = core.RGB(0x334155)
+	aeSlate800 = core.RGB(0x1e293b)
+	aeSlate900 = core.RGB(0x0f172a)
+
+	// Red: danger, health, hostile.
+	aeRed50  = core.RGB(0xfef2f2)
+	aeRed100 = core.RGB(0xfee2e2)
+	aeRed300 = core.RGB(0xfca5a5)
+	aeRed500 = core.RGB(0xef4444)
+	aeRed600 = core.RGB(0xdc2626)
+	aeRed700 = core.RGB(0xb91c1c)
+	aeRed800 = core.RGB(0x991b1b)
+
+	// Rose and pink: festival and social accents.
+	aeRose100 = core.RGB(0xffe4e6)
+	aeRose800 = core.RGB(0x9f1239)
+	aePink100 = core.RGB(0xfce7f3)
+	aePink800 = core.RGB(0x9d174d)
+
+	// Orange.
+	aeOrange400 = core.RGB(0xfb923c)
+	aeOrange500 = core.RGB(0xf97316)
+	aeOrange700 = core.RGB(0xc2410c)
+
+	// Amber: warnings, gold rewards, legendary.
+	aeAmber50  = core.RGB(0xfffbeb)
+	aeAmber100 = core.RGB(0xfef3c7)
+	aeAmber200 = core.RGB(0xfde68a)
+	aeAmber300 = core.RGB(0xfcd34d)
+	aeAmber400 = core.RGB(0xfbbf24)
+	aeAmber500 = core.RGB(0xf59e0b)
+	aeAmber600 = core.RGB(0xd97706)
+	aeAmber700 = core.RGB(0xb45309)
+	aeAmber800 = core.RGB(0x92400e)
+
+	// Yellow.
+	aeYellow50  = core.RGB(0xfefce8)
+	aeYellow200 = core.RGB(0xfef08a)
+	aeYellow300 = core.RGB(0xfde047)
+	aeYellow400 = core.RGB(0xfacc15)
+	aeYellow500 = core.RGB(0xeab308)
+
+	// Green: success, healing, completed.
+	aeGreen50  = core.RGB(0xf0fdf4)
+	aeGreen100 = core.RGB(0xdcfce7)
+	aeGreen300 = core.RGB(0x86efac)
+	aeGreen400 = core.RGB(0x4ade80)
+	aeGreen500 = core.RGB(0x22c55e)
+	aeGreen600 = core.RGB(0x16a34a)
+	aeGreen700 = core.RGB(0x15803d)
+	aeGreen800 = core.RGB(0x166534)
+	aeGreen900 = core.RGB(0x14532d)
+
+	// Emerald and teal: nature, gathering, uncommon.
+	aeEmerald100 = core.RGB(0xd1fae5)
+	aeEmerald400 = core.RGB(0x34d399)
+	aeEmerald600 = core.RGB(0x059669)
+	aeEmerald700 = core.RGB(0x047857)
+	aeEmerald800 = core.RGB(0x065f46)
+	aeTeal50     = core.RGB(0xf0fdfa)
+	aeTeal500    = core.RGB(0x14b8a6)
+	aeTeal600    = core.RGB(0x0d9488)
+	aeTeal700    = core.RGB(0x0f766e)
+
+	// Cyan and sky: information, mana, frost.
+	aeCyan50  = core.RGB(0xecfeff)
+	aeCyan300 = core.RGB(0x67e8f9)
+	aeCyan600 = core.RGB(0x0891b2)
+	aeCyan800 = core.RGB(0x155e75)
+	aeSky50   = core.RGB(0xf0f9ff)
+	aeSky100  = core.RGB(0xe0f2fe)
+	aeSky300  = core.RGB(0x7dd3fc)
+	aeSky400  = core.RGB(0x38bdf8)
+	aeSky500  = core.RGB(0x0ea5e9)
+	aeSky600  = core.RGB(0x0284c7)
+	aeSky700  = core.RGB(0x0369a1)
+	aeSky800  = core.RGB(0x075985)
+
+	// Blue: rare, links, selection.
+	aeBlue300 = core.RGB(0x93c5fd)
+	aeBlue500 = core.RGB(0x3b82f6)
+	aeBlue600 = core.RGB(0x2563eb)
+	aeBlue700 = core.RGB(0x1d4ed8)
+
+	// Violet and purple: epic, arcane, seasons.
+	aeViolet50  = core.RGB(0xf5f3ff)
+	aeViolet100 = core.RGB(0xede9fe)
+	aeViolet300 = core.RGB(0xc4b5fd)
+	aeViolet500 = core.RGB(0x8b5cf6)
+	aeViolet600 = core.RGB(0x7c3aed)
+	aeViolet700 = core.RGB(0x6d28d9)
+	aeViolet800 = core.RGB(0x5b21b6)
+	aeViolet900 = core.RGB(0x4c1d95)
+	aeViolet950 = core.RGB(0x2e1065)
+	aePurple100 = core.RGB(0xf3e8ff)
+	aePurple400 = core.RGB(0xc084fc)
+	aePurple500 = core.RGB(0xa855f7)
+	aePurple600 = core.RGB(0x9333ea)
+	aePurple700 = core.RGB(0x7e22ce)
+	aePurple800 = core.RGB(0x6b21a8)
+
+	// Aeloria signature tones: night inks for dark glass, parchment creams, and the gold, frost and twilight accents of the art direction.
+	aeVoidInk       = core.RGB(0x05040a)
+	aeVoidInkDeep   = core.RGB(0x06040c)
+	aeVoidPlum      = core.RGB(0x0a0812)
+	aeNightInk      = core.RGB(0x080c1e)
+	aeNightNavy     = core.RGB(0x0a1024)
+	aeNightSlate    = core.RGB(0x0b0e1a)
+	aeHudInk        = core.RGB(0x0e152c)
+	aeMidnight      = core.RGB(0x162040)
+	aeDuskPlum      = core.RGB(0x1e1b2e)
+	aeDeepSea       = core.RGB(0x1e3a5f)
+	aeTideBlue      = core.RGB(0x1f5a86)
+	aeTwilight      = core.RGB(0x352b52)
+	aeTwilightDeep  = core.RGB(0x3a2a5c)
+	aeAmethyst      = core.RGB(0x6e54b5)
+	aeLavender      = core.RGB(0x8e74c8)
+	aeLilac         = core.RGB(0xb48cf2)
+	aeSkyMist       = core.RGB(0x5da0de)
+	aeFrostBlue     = core.RGB(0x7fb8e8)
+	aeIceGlow       = core.RGB(0x9be6f2)
+	aeIceMist       = core.RGB(0xbff2f8)
+	aeSeaGreen      = core.RGB(0x2e8b57)
+	aeFernGreen     = core.RGB(0x2f7d4f)
+	aeMossGreen     = core.RGB(0x2f855a)
+	aeBronzeDark    = core.RGB(0x523914)
+	aeOchre         = core.RGB(0x9a5b00)
+	aeGoldLeaf      = core.RGB(0xd4a94d)
+	aeGoldBright    = core.RGB(0xf4c45d)
+	aeCreamLine     = core.RGB(0xcdbf9f)
+	aeParchment     = core.RGB(0xfdf7e7)
+	aeParchmentWarm = core.RGB(0xfef7e4)
+	aeLemonCream    = core.RGB(0xfef9c7)
+	aeIvoryCream    = core.RGB(0xfef9e7)
+	aeCreamSun      = core.RGB(0xfff7e2)
+)
+
+// Semantic roles over the scale, for new UI: status messages, resource bars, item rarity on cream cards and the controller focus highlight.
+var (
+	aeStatusSuccess = aeGreen700
+	aeStatusWarning = aeAmber700
+	aeStatusDanger  = aeRed700
+	aeStatusInfo    = aeSky700
+
+	aeResourceHealth = aeRed600
+	aeResourceMana   = aeBlue600
+	aeResourceXP     = aeViolet600
+
+	aeRarityLegendary = core.RGB(0xa85f1c)
+	aeRarityEpic      = core.RGB(0x6a46a6)
+	aeRarityRare      = core.RGB(0x2f66a0)
+	aeRarityUncommon  = core.RGB(0x3f7d54)
+	aeRarityCommon    = core.RGB(0x5f6577)
+
+	aeFocusRing = aeGold
+	aeFocusGlow = aeGold.Faded(0.18)
+)
+
 type creamTabSpec struct {
 	testID    string
 	label     string
@@ -94,7 +264,7 @@ func (a *clientApp) creamPanelWindowFunc(
 			TestID:  spec.testID,
 			OnPress: func(core.PressEvent) { spec.onTap() },
 			StyleFunc: func() core.Style {
-				bg := core.RGBA(0x000000, 0)
+				bg := aeBlack.Faded(0)
 				if spec.active() {
 					bg = aeNavy
 				}
@@ -138,7 +308,7 @@ func (a *clientApp) creamPanelWindowFunc(
 			Width:        core.Pt(w),
 			Background:   aeCreamBg,
 			BorderWidth:  1.2,
-			BorderColor:  core.RGBA(0xc9a24b, 0.65),
+			BorderColor:  aeGoldBorder.Faded(0.65),
 			CornerRadius: 18,
 			Padding:      core.All(8),
 		}),
@@ -266,7 +436,7 @@ func navyPillBtn(testID, label string, onPress func()) core.Node {
 		Style: core.Style{
 			Background:   aeNavy,
 			BorderWidth:  1,
-			BorderColor:  core.RGBA(0xf2c14e, 0.45),
+			BorderColor:  aeGold.Faded(0.45),
 			CornerRadius: 999,
 			Padding:      core.Symmetric(8, 18),
 			AlignItems:   core.AlignCenter,
@@ -300,7 +470,7 @@ func creamLinePillBtn(testID, label string, onPress func()) core.Node {
 		Style: core.Style{
 			Background:   aeCreamCard,
 			BorderWidth:  1,
-			BorderColor:  core.RGB(0xcdbf9f),
+			BorderColor:  aeCreamLine,
 			CornerRadius: 999,
 			Padding:      core.Symmetric(8, 16),
 			AlignItems:   core.AlignCenter,
@@ -329,15 +499,15 @@ func creamRarityColor(rar string) core.Color {
 	}
 	switch rar {
 	case "传说":
-		return core.RGB(0xa85f1c)
+		return aeRarityLegendary
 	case "史诗":
-		return core.RGB(0x6a46a6)
+		return aeRarityEpic
 	case "稀有":
-		return core.RGB(0x2f66a0)
+		return aeRarityRare
 	case "优秀":
-		return core.RGB(0x3f7d54)
+		return aeRarityUncommon
 	default:
-		return core.RGB(0x5f6577)
+		return aeRarityCommon
 	}
 }
 

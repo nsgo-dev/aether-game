@@ -205,13 +205,13 @@ func (a *clientApp) professionPassiveSummaryText() string {
 func gatherKindBadge(kind world.GatherKind) (label string, bg, bdr, fg core.Color) {
 	switch kind {
 	case world.GatherOre:
-		return "采矿", core.RGB(0xfef3c7), core.RGB(0xd97706), core.RGB(0x92400e)
+		return "采矿", aeAmber100, aeAmber600, aeAmber800
 	case world.GatherHerb:
-		return "采药", core.RGB(0xdcfce7), core.RGB(0x16a34a), core.RGB(0x166534)
+		return "采药", aeGreen100, aeGreen600, aeGreen800
 	case world.GatherFish:
-		return "垂钓", core.RGB(0xe0f2fe), core.RGB(0x0284c7), core.RGB(0x075985)
+		return "垂钓", aeSky100, aeSky600, aeSky800
 	default:
-		return "灵材", core.RGB(0xf3e8ff), core.RGB(0x7c3aed), core.RGB(0x5b21b6)
+		return "灵材", aePurple100, aeViolet600, aeViolet800
 	}
 }
 
@@ -393,7 +393,7 @@ func (a *clientApp) professionsModal() core.Node {
 									}
 									return fmt.Sprintf("专业被动「%s」：%s", meta.PassiveName, meta.PassiveDesc)
 								},
-								Style: core.Style{Color: core.RGB(0x15803d), FontSize: 10, FontWeight: core.FontWeightSemibold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
+								Style: core.Style{Color: aeGreen700, FontSize: 10, FontWeight: core.FontWeightSemibold, NumberOfLines: 1, TextOverflow: core.EllipsizeTail},
 							},
 						},
 					},
@@ -608,7 +608,7 @@ func (a *clientApp) professionsModal() core.Node {
 													StyleFunc: func() core.Style {
 														col := aeTextMutedOnCr
 														if lv, _, _ := a.professionSkill(int(nodeProf)); lv < node.ReqSkill {
-															col = core.RGB(0xb45309)
+															col = aeAmber700
 														}
 														return core.Style{Color: col, FontSize: 10}
 													},
@@ -848,9 +848,9 @@ func (a *clientApp) professionsModal() core.Node {
 												return fmt.Sprintf("材料：%s · 费用 %s", strings.Join(parts, " + "), goldTxt)
 											},
 											StyleFunc: func() core.Style {
-												col := core.RGB(0x15803d)
+												col := aeGreen700
 												if !canCraftRecipe(rec, 1) {
-													col = core.RGB(0xb45309)
+													col = aeAmber700
 												}
 												return core.Style{Color: col, FontSize: 10, FontWeight: core.FontWeightSemibold}
 											},
@@ -917,8 +917,8 @@ func (a *clientApp) professionsModal() core.Node {
 										bg := aeCreamPillBg
 										bdr := aeCreamBorder
 										if canCraftRecipe(rec, 5) {
-											bg = core.RGB(0x0f766e)
-											bdr = core.RGB(0x14b8a6)
+											bg = aeTeal700
+											bdr = aeTeal500
 										}
 										return core.Style{Background: bg, BorderWidth: 1, BorderColor: bdr, CornerRadius: 999, Padding: core.Symmetric(5, 9)}
 									},
@@ -928,7 +928,7 @@ func (a *clientApp) professionsModal() core.Node {
 											StyleFunc: func() core.Style {
 												col := aeTextSubOnCr
 												if canCraftRecipe(rec, 5) {
-													col = core.RGB(0xf0fdfa)
+													col = aeTeal50
 												}
 												return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 											},

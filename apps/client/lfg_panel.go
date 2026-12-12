@@ -36,7 +36,7 @@ var dungeonWingMetas = [3]dungeonWingMeta{
 		bossTitle: "潮汐女妖 · 艾瑟琳",
 		req:       "推荐 Lv.1+",
 		art:       "dungeon_0.jpg",
-		accent:    core.RGB(0x0284c7),
+		accent:    aeSky600,
 		mechanics: "P1 奥术洪流需打断 · 躲避虚空裂隙 · P2 分摊圣殿星阵",
 	},
 	{
@@ -47,7 +47,7 @@ var dungeonWingMetas = [3]dungeonWingMeta{
 		bossTitle: "极寒主宰 · 冰霜女王",
 		req:       "推荐 Lv.3+",
 		art:       "dungeon_1.jpg",
-		accent:    core.RGB(0x0891b2),
+		accent:    aeCyan600,
 		mechanics: "优先转火冰霜晶柱 · 驱散霜蚀诅咒 · P2 极寒冰环爆发",
 	},
 	{
@@ -58,7 +58,7 @@ var dungeonWingMetas = [3]dungeonWingMeta{
 		bossTitle: "星穹裁决者",
 		req:       "推荐 Lv.5+",
 		art:       "dungeon_3.jpg",
-		accent:    core.RGB(0x7c3aed),
+		accent:    aeViolet600,
 		mechanics: "击破星陨法球 · 打断星穹审判 · 高频分摊与大范围躲避",
 	},
 }
@@ -73,10 +73,10 @@ type dungeonDiffMeta struct {
 }
 
 var dungeonDiffMetas = [4]dungeonDiffMeta{
-	{diff: 0, label: "普通", tag: "1.0×", hpMult: 1.0, rewMult: 1.0, accent: core.RGB(0x15803d)},
-	{diff: 1, label: "英雄", tag: "1.5×", hpMult: 1.5, rewMult: 1.55, accent: core.RGB(0x1d4ed8)},
-	{diff: 2, label: "史诗", tag: "2.2×", hpMult: 2.2, rewMult: 2.25, accent: core.RGB(0x7e22ce)},
-	{diff: 3, label: "史诗 M+", tag: "2.8×+", hpMult: 2.8, rewMult: 3.10, accent: core.RGB(0xb45309)},
+	{diff: 0, label: "普通", tag: "1.0×", hpMult: 1.0, rewMult: 1.0, accent: aeGreen700},
+	{diff: 1, label: "英雄", tag: "1.5×", hpMult: 1.5, rewMult: 1.55, accent: aeBlue700},
+	{diff: 2, label: "史诗", tag: "2.2×", hpMult: 2.2, rewMult: 2.25, accent: aePurple700},
+	{diff: 3, label: "史诗 M+", tag: "2.8×+", hpMult: 2.8, rewMult: 3.10, accent: aeAmber700},
 }
 
 func formatClearTime(sec uint16) string {
@@ -362,14 +362,14 @@ func (a *clientApp) lfgModal() core.Node {
 					Then: func(*core.Scope) core.Node {
 						return core.View{
 							Style: core.Style{
-								Background:   core.RGB(0xfef3c7),
+								Background:   aeAmber100,
 								BorderWidth:  1,
-								BorderColor:  core.RGB(0xd97706),
+								BorderColor:  aeAmber600,
 								CornerRadius: 999,
 								Padding:      core.Symmetric(1, 5),
 							},
 							Children: []core.Node{
-								core.Text{Content: "+补给", Style: core.Style{Color: core.RGB(0x92400e), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "+补给", Style: core.Style{Color: aeAmber800, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 							},
 						}
 					},
@@ -435,12 +435,12 @@ func (a *clientApp) lfgModal() core.Node {
 		OnPress: func(core.PressEvent) { a.lfgSelected.Set(lfgSelectRandom) },
 		StyleFunc: func() core.Style {
 			sel := a.lfgSelected.Get() == lfgSelectRandom
-			bg := core.RGB(0xfdf7e7)
-			border := core.RGB(0xd97706)
+			bg := aeParchment
+			border := aeAmber600
 			bw := core.Points(1.2)
 			if sel {
 				bg = aeCreamSelBg
-				border = core.RGB(0x7c3aed)
+				border = aeViolet600
 				bw = 2.0
 			}
 			return core.Style{
@@ -462,7 +462,7 @@ func (a *clientApp) lfgModal() core.Node {
 					CornerRadius:   9,
 					BorderWidth:    1.4,
 					BorderColor:    aeGold,
-					Background:     core.RGB(0x2e1065),
+					Background:     aeViolet950,
 					JustifyContent: core.JustifyCenter,
 					AlignItems:     core.AlignCenter,
 				},
@@ -479,7 +479,7 @@ func (a *clientApp) lfgModal() core.Node {
 							core.Text{
 								Content: "随机秘境",
 								StyleFunc: func() core.Style {
-									col := core.RGB(0x5b21b6)
+									col := aeViolet800
 									if a.lfgSelected.Get() == lfgSelectRandom {
 										col = aeGoldDarkText
 									}
@@ -490,9 +490,9 @@ func (a *clientApp) lfgModal() core.Node {
 								StyleFunc: func() core.Style {
 									prof := a.profileSig.Get()
 									claimed := prof != nil && prof.DailyRandomClaimed
-									bg := core.RGB(0x7c3aed)
+									bg := aeViolet600
 									if claimed {
-										bg = core.RGB(0x15803d)
+										bg = aeGreen700
 									}
 									return core.Style{
 										Background:   bg,
@@ -509,7 +509,7 @@ func (a *clientApp) lfgModal() core.Node {
 											}
 											return "首胜 1.5×"
 										},
-										Style: core.Style{Color: core.RGB(0xffffff), FontSize: 9.5, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeWhite, FontSize: 9.5, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -528,7 +528,7 @@ func (a *clientApp) lfgModal() core.Node {
 							}
 							return fmt.Sprintf("随机通关 %d 次 · 坦/奶享紧缺补给", rc)
 						},
-						Style: core.Style{Color: core.RGB(0x7c3aed), FontSize: 10.5, FontWeight: core.FontWeightSemibold},
+						Style: core.Style{Color: aeViolet600, FontSize: 10.5, FontWeight: core.FontWeightSemibold},
 					},
 				},
 			},
@@ -628,11 +628,11 @@ func (a *clientApp) lfgModal() core.Node {
 				if q != nil {
 					cur, maxV = filledFn(q)
 				}
-				bg := core.RGBA(0x1e293b, 0.9)
-				border := core.RGBA(0x64748b, 0.6)
+				bg := aeSlate800.Faded(0.9)
+				border := aeSlate500.Faded(0.6)
 				if cur >= maxV {
-					bg = core.RGBA(0x14532d, 0.92)
-					border = core.RGB(0x4ade80)
+					bg = aeGreen900.Faded(0.92)
+					border = aeGreen400
 				}
 				return core.Style{
 					FlexGrow:       1,
@@ -872,9 +872,9 @@ func (a *clientApp) lfgModal() core.Node {
 								},
 								StyleFunc: func() core.Style {
 									prof := a.profileSig.Get()
-									col := core.RGB(0x7c3aed)
+									col := aeViolet600
 									if prof != nil && prof.DailyRandomClaimed {
-										col = core.RGB(0x15803d)
+										col = aeGreen700
 									}
 									return core.Style{Color: col, FontSize: 11, FontWeight: core.FontWeightBold}
 								},
@@ -926,7 +926,7 @@ func (a *clientApp) lfgModal() core.Node {
 							}
 							return "优先匹配在线好友与圣殿冒险者，成队进本即激活 5 人铁三角共鸣加成。"
 						},
-						Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11, FontWeight: core.FontWeightSemibold},
+						Style: core.Style{Color: aeGreen700, FontSize: 11, FontWeight: core.FontWeightSemibold},
 					},
 				},
 			},
@@ -964,7 +964,7 @@ func (a *clientApp) lfgModal() core.Node {
 									hp := int(math.Round(enc.BossMaxHP * dungeonDiffMetas[diff].hpMult))
 									return fmt.Sprintf("首领生命 %d", hp)
 								},
-								Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 11.5, FontWeight: core.FontWeightBold},
+								Style: core.Style{Color: aeRed700, FontSize: 11.5, FontWeight: core.FontWeightBold},
 							},
 						},
 					},
@@ -1220,9 +1220,9 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 				Direction:      core.Row,
 				JustifyContent: core.JustifySpaceBetween,
 				AlignItems:     core.AlignCenter,
-				Background:     core.RGBA(0x162040, 0.85),
+				Background:     aeMidnight.Faded(0.85),
 				BorderWidth:    1,
-				BorderColor:    core.RGBA(0x64748b, 0.35),
+				BorderColor:    aeSlate500.Faded(0.35),
 				CornerRadius:   9,
 				Padding:        pad,
 				Gap:            6,
@@ -1302,7 +1302,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 								}
 								return ""
 							},
-							Style: core.Style{Color: core.RGB(0x7dd3fc), FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+							Style: core.Style{Color: aeSky300, FontSize: 9.5, FontWeight: core.FontWeightSemibold},
 						},
 					},
 				},
@@ -1317,7 +1317,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 						if idx == 0 {
 							return core.Style{Color: aeGoldText, FontSize: 10.5, FontWeight: core.FontWeightBold}
 						}
-						return core.Style{Color: core.RGB(0x4ade80), FontSize: 10.5, FontWeight: core.FontWeightBold}
+						return core.Style{Color: aeGreen400, FontSize: 10.5, FontWeight: core.FontWeightBold}
 					},
 				},
 			},
@@ -1344,7 +1344,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 			Right:          core.Pt(0),
 			Bottom:         core.Pt(0),
 			Left:           core.Pt(0),
-			Background:     core.RGBA(0x080c1e, 0.52),
+			Background:     aeNightInk.Faded(0.52),
 			JustifyContent: core.JustifyCenter,
 			AlignItems:     core.AlignCenter,
 		},
@@ -1357,9 +1357,9 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 					}
 					return core.Style{
 						Width:        core.Pt(w),
-						Background:   core.RGBA(0x0e152c, 0.96),
+						Background:   aeHudInk.Faded(0.96),
 						BorderWidth:  1.6,
-						BorderColor:  core.RGBA(0xf3d48a, 0.78),
+						BorderColor:  aeGoldText.Faded(0.78),
 						CornerRadius: 18,
 						Padding:      core.All(20),
 						AlignItems:   core.AlignCenter,
@@ -1388,7 +1388,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 											}
 											return "秘境小队已就绪"
 										},
-										Style: core.Style{Color: core.RGB(0xfef3c7), FontSize: 19, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeAmber100, FontSize: 19, FontWeight: core.FontWeightBold},
 									},
 									core.Show{
 										When: func() bool {
@@ -1398,14 +1398,14 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 										Then: func(*core.Scope) core.Node {
 											return core.View{
 												Style: core.Style{
-													Background:   core.RGB(0x0369a1),
+													Background:   aeSky700,
 													BorderWidth:  1,
-													BorderColor:  core.RGB(0x38bdf8),
+													BorderColor:  aeSky400,
 													CornerRadius: 999,
 													Padding:      core.Symmetric(2, 8),
 												},
 												Children: []core.Node{
-													core.Text{Content: "跨服互联", Style: core.Style{Color: core.RGB(0xe0f2fe), FontSize: 10, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "跨服互联", Style: core.Style{Color: aeSky100, FontSize: 10, FontWeight: core.FontWeightBold}},
 												},
 											}
 										},
@@ -1414,7 +1414,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 							},
 							core.View{
 								Style: core.Style{
-									Background:   core.RGB(0x7c3aed),
+									Background:   aeViolet600,
 									CornerRadius: 999,
 									Padding:      core.Symmetric(3, 10),
 								},
@@ -1427,7 +1427,7 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 											}
 											return ""
 										},
-										Style: core.Style{Color: core.RGB(0xffffff), FontSize: 11.5, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeWhite, FontSize: 11.5, FontWeight: core.FontWeightBold},
 									},
 								},
 							},
@@ -1439,9 +1439,9 @@ func (a *clientApp) readyCheckOverlay() core.Node {
 							Width:        core.Pct(100),
 							Direction:    core.Row,
 							AlignItems:   core.AlignCenter,
-							Background:   core.RGBA(0x162040, 0.92),
+							Background:   aeMidnight.Faded(0.92),
 							BorderWidth:  1,
-							BorderColor:  core.RGBA(0xf3d48a, 0.4),
+							BorderColor:  aeGoldText.Faded(0.4),
 							CornerRadius: 12,
 							Padding:      core.Symmetric(9, 11),
 							Gap:          11,

@@ -36,24 +36,24 @@ func (a *clientApp) latestAnnouncement() (protocol.AnnouncementView, bool) {
 func opsAnnKindBadge(kind uint8) (string, core.Color) {
 	switch kind {
 	case 0:
-		return "活动", core.RGB(0x0284c7)
+		return "活动", aeSky600
 	case 1:
-		return "维护", core.RGB(0x7c3aed)
+		return "维护", aeViolet600
 	case 2:
-		return "紧急", core.RGB(0xdc2626)
+		return "紧急", aeRed600
 	default:
-		return "安全", core.RGB(0x0d9488)
+		return "安全", aeTeal600
 	}
 }
 
 func opsReportStatusBadge(status uint8) (string, core.Color) {
 	switch status {
 	case 1:
-		return "已核实封禁", core.RGB(0xdc2626)
+		return "已核实封禁", aeRed600
 	case 2:
-		return "已驳回", core.RGB(0x64748b)
+		return "已驳回", aeSlate500
 	default:
-		return "待审理", core.RGB(0xd97706)
+		return "待审理", aeAmber600
 	}
 }
 
@@ -223,7 +223,7 @@ func (a *clientApp) opsModal() core.Node {
 									Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 6},
 									Children: []core.Node{
 										core.View{
-											Style: core.Style{Background: core.RGB(0x0f766e), CornerRadius: 6, Padding: core.Symmetric(1, 6)},
+											Style: core.Style{Background: aeTeal700, CornerRadius: 6, Padding: core.Symmetric(1, 6)},
 											Children: []core.Node{
 												core.Text{Content: gc.Code, Style: core.Style{Color: aeIvory, FontSize: 10, FontWeight: core.FontWeightBold}},
 											},
@@ -319,7 +319,7 @@ func (a *clientApp) opsModal() core.Node {
 				bg := aeCreamAlt
 				col := aeNavy
 				if active {
-					bg = core.RGB(0xb91c1c)
+					bg = aeRed700
 					col = aeIvory
 				}
 				pair = append(pair, base.Button{
@@ -375,7 +375,7 @@ func (a *clientApp) opsModal() core.Node {
 								arg := protocol.OpsActReportBase + uint8(selTarget*4+selReason)
 								a.sendOpsCmd(arg)
 							},
-							Style: core.Style{Background: core.RGB(0xdc2626), CornerRadius: 999, Padding: core.Symmetric(6, 16)},
+							Style: core.Style{Background: aeRed600, CornerRadius: 999, Padding: core.Symmetric(6, 16)},
 							Children: []core.Node{
 								core.Text{Content: "提交举报工单", Style: core.Style{Color: aeIvory, FontSize: 11.5, FontWeight: core.FontWeightBold}},
 							},
@@ -459,20 +459,20 @@ func (a *clientApp) opsModal() core.Node {
 		}
 
 		shieldLabel := "安全盾运行正常"
-		shieldCol := core.RGB(0x15803d)
+		shieldCol := aeGreen700
 		if score >= 60 || flags&protocol.AntiCheatFlagFlagged != 0 {
 			shieldLabel = "高危异常已标记"
-			shieldCol = core.RGB(0xdc2626)
+			shieldCol = aeRed600
 		} else if score >= 20 {
 			shieldLabel = "检测到异常波动"
-			shieldCol = core.RGB(0xd97706)
+			shieldCol = aeAmber600
 		}
 
 		flagBadge := func(label string, active bool) core.Node {
 			bg := aeCreamAlt
 			col := aeTextMutedOnCr
 			if active {
-				bg = core.RGB(0xdc2626)
+				bg = aeRed600
 				col = aeIvory
 			}
 			return core.View{
@@ -487,7 +487,7 @@ func (a *clientApp) opsModal() core.Node {
 		for i := range min(len(alerts), 3) {
 			alertLines = append(alertLines, core.Text{
 				Content: "• " + alerts[i],
-				Style:   core.Style{Color: core.RGB(0x991b1b), FontSize: 11},
+				Style:   core.Style{Color: aeRed800, FontSize: 11},
 			})
 		}
 		if len(alertLines) == 0 {
@@ -533,7 +533,7 @@ func (a *clientApp) opsModal() core.Node {
 									base.Button{
 										TestID:  "ops-ac-probe",
 										OnPress: func(core.PressEvent) { a.sendOpsCmd(protocol.OpsActGMSimulateCheat) },
-										Style:   core.Style{Background: core.RGB(0xd97706), CornerRadius: 999, Padding: core.Symmetric(5, 11)},
+										Style:   core.Style{Background: aeAmber600, CornerRadius: 999, Padding: core.Symmetric(5, 11)},
 										Children: []core.Node{
 											core.Text{Content: "异常检测探针", Style: core.Style{Color: aeIvory, FontSize: 11, FontWeight: core.FontWeightBold}},
 										},
@@ -573,25 +573,25 @@ func (a *clientApp) opsModal() core.Node {
 				target := sim.PresetOpsTargets[j]
 				banned, muted, reason := opsFindBanState(ops, target)
 				statusText := "状态正常"
-				statusCol := core.RGB(0x15803d)
+				statusCol := aeGreen700
 				if banned {
 					statusText = "已封禁"
-					statusCol = core.RGB(0xdc2626)
+					statusCol = aeRed600
 				} else if muted {
 					statusText = "禁言中"
-					statusCol = core.RGB(0xd97706)
+					statusCol = aeAmber600
 				}
 				if reason == "" {
 					reason = "当前无违规处罚记录"
 				}
 				banBtnLabel := "封禁"
-				banBtnBg := core.RGB(0xdc2626)
+				banBtnBg := aeRed600
 				if banned {
 					banBtnLabel = "解封"
-					banBtnBg = core.RGB(0x0f766e)
+					banBtnBg = aeTeal700
 				}
 				muteBtnLabel := "禁言"
-				muteBtnBg := core.RGB(0xd97706)
+				muteBtnBg := aeAmber600
 				if muted {
 					muteBtnLabel = "解禁"
 					muteBtnBg = aeNavy
@@ -708,9 +708,9 @@ func (a *clientApp) opsModal() core.Node {
 			Style: core.Style{Direction: core.Row, Gap: 8},
 			Children: []core.Node{
 				gmBtn("ops-gm-gold", "+500 金币", "实时发放入包", aeGold, aeGoldBtnText, protocol.OpsActGMGold500),
-				gmBtn("ops-gm-crystals", "+500 星辉结晶", "用于商城与祈愿", core.RGB(0x0284c7), aeIvory, protocol.OpsActGMCrystals500),
-				gmBtn("ops-gm-level", "直升 +1 级", "同步属性回满", core.RGB(0x7c3aed), aeIvory, protocol.OpsActGMLevelUp),
-				gmBtn("ops-gm-heal", "满血满蓝满能", "GM 战斗调试", core.RGB(0x0f766e), aeIvory, protocol.OpsActGMFullHeal),
+				gmBtn("ops-gm-crystals", "+500 星辉结晶", "用于商城与祈愿", aeSky600, aeIvory, protocol.OpsActGMCrystals500),
+				gmBtn("ops-gm-level", "直升 +1 级", "同步属性回满", aeViolet600, aeIvory, protocol.OpsActGMLevelUp),
+				gmBtn("ops-gm-heal", "满血满蓝满能", "GM 战斗调试", aeTeal700, aeIvory, protocol.OpsActGMFullHeal),
 			},
 		}
 
@@ -808,7 +808,7 @@ func (a *clientApp) opsModal() core.Node {
 								base.Button{
 									TestID:  fmt.Sprintf("ops-gm-rep-ban-%d", idx),
 									OnPress: func(core.PressEvent) { a.sendOpsCmd(protocol.OpsActGMReportBan0 + uint8(idx)) },
-									Style:   core.Style{Background: core.RGB(0xdc2626), CornerRadius: 999, Padding: core.Symmetric(4, 10)},
+									Style:   core.Style{Background: aeRed600, CornerRadius: 999, Padding: core.Symmetric(4, 10)},
 									Children: []core.Node{
 										core.Text{Content: "核实封禁", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 									},

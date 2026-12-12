@@ -189,7 +189,7 @@ func (a *clientApp) auctionModal() core.Node {
 			StyleFunc: func() core.Style {
 				active := a.auctionCat.Get() == cat
 				bg := aeCreamCard
-				border := core.RGB(0xcdbf9f)
+				border := aeCreamLine
 				bw := core.Points(1)
 				if active {
 					bg = aeNavy
@@ -275,7 +275,7 @@ func (a *clientApp) auctionModal() core.Node {
 						bg := aeCreamCard
 						bdr := aeCreamBorder
 						if _, it, ok := getItem(); ok && it.IsMine {
-							bg = core.RGB(0xfefce8)
+							bg = aeYellow50
 							bdr = aeGoldBorder
 						}
 						return core.Style{

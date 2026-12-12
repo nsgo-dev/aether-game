@@ -37,11 +37,11 @@ func (a *clientApp) respondPartyInvite(accept bool) {
 func zhPartyRole(classIdx uint8) (label string, bg, border, fg core.Color) {
 	switch classIdx % 3 {
 	case 0:
-		return "坦克", core.RGB(0xfef3c7), core.RGB(0xd97706), core.RGB(0x92400e)
+		return "坦克", aeAmber100, aeAmber600, aeAmber800
 	case 1:
-		return "治疗", core.RGB(0xdcfce7), core.RGB(0x16a34a), core.RGB(0x166534)
+		return "治疗", aeGreen100, aeGreen600, aeGreen800
 	default:
-		return "输出", core.RGB(0xede9fe), core.RGB(0x7c3aed), core.RGB(0x5b21b6)
+		return "输出", aeViolet100, aeViolet600, aeViolet800
 	}
 }
 
@@ -78,7 +78,7 @@ func (a *clientApp) hubPartyCompanionRow(idx int) core.Node {
 				},
 				Style: core.Style{
 					Width:        core.Pt(218),
-					Background:   core.RGBA(0x0f172a, 0.82),
+					Background:   aeSlate900.Faded(0.82),
 					BorderWidth:  1,
 					BorderColor:  aeHudGoldBorder,
 					CornerRadius: 8,
@@ -113,7 +113,7 @@ func (a *clientApp) hubPartyCompanionRow(idx int) core.Node {
 									m := pv.Members[idx]
 									return fmt.Sprintf("Lv.%d · 就绪", m.Level)
 								},
-								Style: core.Style{Color: core.RGB(0x4ade80), FontSize: 9.5, FontWeight: core.FontWeightSemibold},
+								Style: core.Style{Color: aeGreen400, FontSize: 9.5, FontWeight: core.FontWeightSemibold},
 							},
 						},
 					},
@@ -334,7 +334,7 @@ func (a *clientApp) partyModal() core.Node {
 						},
 						Children: []core.Node{
 							core.Text{Content: "队伍共鸣加成", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
-							core.Text{Content: "· 每名队友：+15 最大生命 · +3 攻击", Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11, FontWeight: core.FontWeightSemibold}},
+							core.Text{Content: "· 每名队友：+15 最大生命 · +3 攻击", Style: core.Style{Color: aeGreen700, FontSize: 11, FontWeight: core.FontWeightSemibold}},
 							core.Text{Content: "· 铁三角（坦+奶+输）：额外 +40 生命 +10 攻击 +3% 暴击", Style: core.Style{Color: aeGoldDarkText, FontSize: 11, FontWeight: core.FontWeightSemibold}},
 						},
 					},
@@ -432,7 +432,7 @@ func (a *clientApp) partyModal() core.Node {
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9},
 							Children: []core.Node{
-								core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: core.RGB(0x2f9e5b)}},
+								core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: aeOnline}},
 								core.Text{
 									ContentFunc: func() string {
 										if m, ok := getMem(); ok {
@@ -521,7 +521,7 @@ func (a *clientApp) partyModal() core.Node {
 										}
 										return "待确认"
 									},
-									Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11.5, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeGreen700, FontSize: 11.5, FontWeight: core.FontWeightBold},
 								},
 								base.Button{
 									TestID: fmt.Sprintf("party-kick-%d", idx),
@@ -531,12 +531,12 @@ func (a *clientApp) partyModal() core.Node {
 									Style: core.Style{
 										Background:   aeCreamBg,
 										BorderWidth:  1,
-										BorderColor:  core.RGB(0xfca5a5),
+										BorderColor:  aeRed300,
 										CornerRadius: 999,
 										Padding:      core.Symmetric(4, 10),
 									},
 									Children: []core.Node{
-										core.Text{Content: "移出", Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 11, FontWeight: core.FontWeightBold}},
+										core.Text{Content: "移出", Style: core.Style{Color: aeRed700, FontSize: 11, FontWeight: core.FontWeightBold}},
 									},
 								},
 							},
@@ -649,7 +649,7 @@ func (a *clientApp) partyModal() core.Node {
 									}
 									return fmt.Sprintf("小队共鸣 +%d生命 +%d攻击", hp, pwr)
 								},
-								Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11.5, FontWeight: core.FontWeightBold, Padding: core.Edges{Left: 4}},
+								Style: core.Style{Color: aeGreen700, FontSize: 11.5, FontWeight: core.FontWeightBold, Padding: core.Edges{Left: 4}},
 							},
 						},
 					},
@@ -703,7 +703,7 @@ func (a *clientApp) partyModal() core.Node {
 									core.View{
 										Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 9},
 										Children: []core.Node{
-											core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: core.RGB(0x2f9e5b)}},
+											core.View{Style: core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: aeOnline}},
 											core.Text{
 												ContentFunc: func() string { return a.activeHeroName() },
 												Style:       core.Style{Width: core.Pt(92), Color: aeNavy, FontSize: 13, FontWeight: core.FontWeightBold},
@@ -729,7 +729,7 @@ func (a *clientApp) partyModal() core.Node {
 											},
 										},
 									},
-									core.Text{Content: "已就绪 ✓", Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+									core.Text{Content: "已就绪 ✓", Style: core.Style{Color: aeGreen700, FontSize: 11.5, FontWeight: core.FontWeightBold}},
 								},
 							},
 							memberRow(0),
@@ -923,7 +923,7 @@ func (a *clientApp) partyModal() core.Node {
 						core.View{
 							Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 7},
 							Children: []core.Node{
-								core.View{Style: core.Style{Width: core.Pt(7), Height: core.Pt(7), CornerRadius: 4, Background: core.RGB(0x2f9e5b)}},
+								core.View{Style: core.Style{Width: core.Pt(7), Height: core.Pt(7), CornerRadius: 4, Background: aeOnline}},
 								core.Text{
 									ContentFunc: func() string {
 										if f, ok := getF(); ok {

@@ -129,13 +129,13 @@ func (a *clientApp) currencyTabView() core.Node {
 					currencyCard("cur-gold-val", "随身金币", "交易 / 拍卖行 / 商店通用", aeGoldDarkText, func() string {
 						return fmt.Sprintf("%d 金", a.totalGold())
 					}, vaultQuickBtns),
-					currencyCard("cur-bankgold-val", "仓库金库", "跨城安全金库存储", core.RGB(0x92400e), func() string {
+					currencyCard("cur-bankgold-val", "仓库金库", "跨城安全金库存储", aeAmber800, func() string {
 						if prof := a.profileSig.Get(); prof != nil {
 							return fmt.Sprintf("%d 金", prof.BankGold)
 						}
 						return "0 金"
 					}, nil),
-					currencyCard("cur-crystals-val", "星辉结晶", "祈愿 / 外观 / 货币兑换", core.RGB(0x7c3aed), func() string {
+					currencyCard("cur-crystals-val", "星辉结晶", "祈愿 / 外观 / 货币兑换", aeViolet600, func() string {
 						if ec := a.activeEconomy(); ec != nil {
 							return fmt.Sprintf("%d 枚", ec.Crystals)
 						}
@@ -146,19 +146,19 @@ func (a *clientApp) currencyTabView() core.Node {
 			core.View{
 				Style: core.Style{Direction: core.Row, Gap: 8},
 				Children: []core.Node{
-					currencyCard("cur-valor-val", "勇气点数", "五人地下城 / M+ / 团本通关获取", core.RGB(0x1d4ed8), func() string {
+					currencyCard("cur-valor-val", "勇气点数", "五人地下城 / M+ / 团本通关获取", aeBlue700, func() string {
 						if ec := a.activeEconomy(); ec != nil {
 							return fmt.Sprintf("%d 点", ec.Valor)
 						}
 						return "0 点"
 					}, nil),
-					currencyCard("cur-honor-val", "荣誉徽章", "世界精英 / 团本首领击败获取", core.RGB(0xb91c1c), func() string {
+					currencyCard("cur-honor-val", "荣誉徽章", "世界精英 / 团本首领击败获取", aeRed700, func() string {
 						if ec := a.activeEconomy(); ec != nil {
 							return fmt.Sprintf("%d 枚", ec.Honor)
 						}
 						return "0 枚"
 					}, nil),
-					currencyCard("cur-shards-val", "以太碎片", "装备强化 / 锻造升级核心材料", core.RGB(0x0f766e), func() string {
+					currencyCard("cur-shards-val", "以太碎片", "装备强化 / 锻造升级核心材料", aeTeal700, func() string {
 						return fmt.Sprintf("%d 个", a.bagItemCount("aether-shard"))
 					}, nil),
 				},
@@ -265,9 +265,9 @@ func (a *clientApp) tradeTabView() core.Node {
 						base.Button{
 							TestID:  fmt.Sprintf("trade-remove-item-%d", slot),
 							OnPress: func(core.PressEvent) { a.sendTradeCmd(protocol.TradeActRemoveOfferBase + uint8(slot)) },
-							Style:   core.Style{Background: aeCreamCard, BorderWidth: 1, BorderColor: core.RGB(0xfca5a5), CornerRadius: 999, Padding: core.Symmetric(2, 8)},
+							Style:   core.Style{Background: aeCreamCard, BorderWidth: 1, BorderColor: aeRed300, CornerRadius: 999, Padding: core.Symmetric(2, 8)},
 							Children: []core.Node{
-								core.Text{Content: "移出", Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 9.5, FontWeight: core.FontWeightBold}},
+								core.Text{Content: "移出", Style: core.Style{Color: aeRed700, FontSize: 9.5, FontWeight: core.FontWeightBold}},
 							},
 						},
 					},
@@ -421,8 +421,8 @@ func (a *clientApp) tradeTabView() core.Node {
 											bdr := aeCreamBorder
 											bg := aeCreamCard
 											if tr := a.activeTrade(); tr != nil && tr.MyLocked {
-												bdr = core.RGB(0x16a34a)
-												bg = core.RGB(0xf0fdf4)
+												bdr = aeGreen600
+												bg = aeGreen50
 											}
 											return core.Style{
 												FlexGrow:     1,
@@ -453,7 +453,7 @@ func (a *clientApp) tradeTabView() core.Node {
 														StyleFunc: func() core.Style {
 															col := aeTextMutedOnCr
 															if tr := a.activeTrade(); tr != nil && tr.MyLocked {
-																col = core.RGB(0x15803d)
+																col = aeGreen700
 															}
 															return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 														},
@@ -516,8 +516,8 @@ func (a *clientApp) tradeTabView() core.Node {
 											bdr := aeCreamBorder
 											bg := aeCreamCard
 											if tr := a.activeTrade(); tr != nil && tr.PartnerLocked {
-												bdr = core.RGB(0x16a34a)
-												bg = core.RGB(0xf0fdf4)
+												bdr = aeGreen600
+												bg = aeGreen50
 											}
 											return core.Style{
 												FlexGrow:     1,
@@ -553,7 +553,7 @@ func (a *clientApp) tradeTabView() core.Node {
 														StyleFunc: func() core.Style {
 															col := aeTextMutedOnCr
 															if tr := a.activeTrade(); tr != nil && tr.PartnerLocked {
-																col = core.RGB(0x15803d)
+																col = aeGreen700
 															}
 															return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 														},
@@ -1002,7 +1002,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 										if idx < len(ms) {
 											m := ms[idx]
 											if !m.Claimed && m.CODGold > 0 {
-												col = core.RGB(0xb45309)
+												col = aeAmber700
 											} else if !m.Claimed && (m.Gold > 0 || m.Crystals > 0 || m.ItemID != "") {
 												col = aeGoldDarkText
 											}
@@ -1134,7 +1134,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 									return core.Text{
 										TestID:      idPrefix + "mail-to-error",
 										ContentFunc: func() string { return mailComposeError(a.mailToDraft.Get()) },
-										Style:       core.Style{Color: core.RGB(0xb91c1c), FontSize: 10, FontWeight: core.FontWeightSemibold},
+										Style:       core.Style{Color: aeRed700, FontSize: 10, FontWeight: core.FontWeightSemibold},
 									}
 								},
 							},
@@ -1194,7 +1194,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 										},
 										Then: func(*core.Scope) core.Node {
 											return core.View{
-												Style: core.Style{Background: core.RGB(0xfef3c7), BorderWidth: 1, BorderColor: core.RGB(0xd97706), CornerRadius: 999, Padding: core.Symmetric(2, 9)},
+												Style: core.Style{Background: aeAmber100, BorderWidth: 1, BorderColor: aeAmber600, CornerRadius: 999, Padding: core.Symmetric(2, 9)},
 												Children: []core.Node{
 													core.Text{
 														ContentFunc: func() string {
@@ -1203,7 +1203,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 															}
 															return ""
 														},
-														Style: core.Style{Color: core.RGB(0x92400e), FontSize: 10.5, FontWeight: core.FontWeightBold},
+														Style: core.Style{Color: aeAmber800, FontSize: 10.5, FontWeight: core.FontWeightBold},
 													},
 												},
 											}
@@ -1304,7 +1304,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 																a.sendEconomyRefCmd(protocol.EconActPayCODMailBase+uint8(idx), m.ID)
 															}
 														},
-														Style: core.Style{Background: core.RGB(0xb45309), CornerRadius: 999, Padding: core.Symmetric(6, 15)},
+														Style: core.Style{Background: aeAmber700, CornerRadius: 999, Padding: core.Symmetric(6, 15)},
 														Children: []core.Node{
 															core.Text{
 																ContentFunc: func() string {
@@ -1344,7 +1344,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 																StyleFunc: func() core.Style {
 																	col := aeNavyIvory
 																	if _, m, ok := selectedMailView(); ok && m.Claimed {
-																		col = core.RGB(0x2f7d4f)
+																		col = aeFernGreen
 																	}
 																	return core.Style{Color: col, FontSize: 11.5, FontWeight: core.FontWeightBold}
 																},
@@ -1374,7 +1374,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 											}
 											a.mailDeleteArmVer.Set(a.mailDeleteArmVer.Get() + 1)
 										},
-										Style: core.Style{Background: aeCreamPillBg, BorderWidth: 1, BorderColor: core.RGB(0xfca5a5), CornerRadius: 999, Padding: core.Symmetric(4, 12)},
+										Style: core.Style{Background: aeCreamPillBg, BorderWidth: 1, BorderColor: aeRed300, CornerRadius: 999, Padding: core.Symmetric(4, 12)},
 										Children: []core.Node{
 											core.Text{
 												ContentFunc: func() string {
@@ -1382,7 +1382,7 @@ func (a *clientApp) mailTabView(idPrefix string) core.Node {
 													_, m, ok := selectedMailView()
 													return mailDeleteLabel(m, ok && a.mailDeleteArm.armed(fmt.Sprint(m.ID), time.Now()))
 												},
-												Style: core.Style{Color: core.RGB(0xb91c1c), FontSize: 10.5, FontWeight: core.FontWeightBold},
+												Style: core.Style{Color: aeRed700, FontSize: 10.5, FontWeight: core.FontWeightBold},
 											},
 										},
 									},

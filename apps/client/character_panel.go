@@ -499,25 +499,25 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						}, aeGoldDarkText),
 						statLine("char-stat-hp", "生命值上限", func() string {
 							return fmt.Sprintf("%d (+%d)", a.hud.Get().selfMaxHP, a.profileSig.Get().BonusHP)
-						}, core.RGB(0x2e8b57)),
+						}, aeSeaGreen),
 						statLine("char-stat-mp", "法力值上限", func() string {
 							return fmt.Sprintf("%d", a.hud.Get().selfMaxMP)
-						}, core.RGB(0x2563eb)),
+						}, aeBlue600),
 						statLine("char-stat-power", "攻击强度加成", func() string {
 							return fmt.Sprintf("+%d", a.profileSig.Get().BonusPower)
-						}, core.RGB(0xb45309)),
+						}, aeAmber700),
 						serverStat("char-stat-crit", "charstat.crit", func(s protocol.CombatStatsView) string {
 							return fmt.Sprintf("%.1f%%", s.CritChance*100)
-						}, core.RGB(0xdc2626)),
+						}, aeRed600),
 						serverStat("char-stat-critdmg", "charstat.critdmg", func(s protocol.CombatStatsView) string {
 							return fmt.Sprintf("×%.2f", s.CritDamage)
-						}, core.RGB(0xdc2626)),
+						}, aeRed600),
 						serverStat("char-stat-attack", "charstat.attack", func(s protocol.CombatStatsView) string {
 							return fmt.Sprintf("%.0f", s.Attack)
-						}, core.RGB(0xb45309)),
+						}, aeAmber700),
 						serverStat("char-stat-healing", "charstat.healing", func(s protocol.CombatStatsView) string {
 							return fmt.Sprintf("%.0f", s.Healing)
-						}, core.RGB(0x2e8b57)),
+						}, aeSeaGreen),
 						serverStat("char-stat-defense", "charstat.defense", func(s protocol.CombatStatsView) string {
 							return a.tr("charstat.defense.value", s.Defense, s.Mitigation*100)
 						}, aeNavy),
@@ -526,16 +526,16 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						}, aeNavy),
 						serverStat("char-stat-haste", "charstat.haste", func(s protocol.CombatStatsView) string {
 							return fmt.Sprintf("%.1f%%", s.Haste*100)
-						}, core.RGB(0x0284c7)),
+						}, aeSky600),
 						serverStat("char-stat-mastery", "charstat.mastery", func(s protocol.CombatStatsView) string {
 							return fmt.Sprintf("×%.2f", s.ElementalMastery)
-						}, core.RGB(0x7c3aed)),
+						}, aeViolet600),
 						statLine("char-stat-cdr", "冷却缩减", func() string {
 							return fmt.Sprintf("%d%%", a.profileSig.Get().BonusCDRPct)
-						}, core.RGB(0x0284c7)),
+						}, aeSky600),
 						statLine("char-stat-react", "元素反应增幅", func() string {
 							return fmt.Sprintf("+%d%%", a.profileSig.Get().BonusReactionPct)
-						}, core.RGB(0x7c3aed)),
+						}, aeViolet600),
 						statLine("char-stat-speed", "移动速度加成", func() string {
 							return fmt.Sprintf("+%.1f", a.profileSig.Get().BonusSpeed)
 						}, aeNavy),
@@ -550,7 +550,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								}
 							}
 							return fmt.Sprintf("%d 项效果", activeTiers)
-						}, core.RGB(0x2e8b57)),
+						}, aeSeaGreen),
 						core.View{
 							Style: core.Style{Direction: core.Row, Gap: 6, Padding: core.Edges{Top: 4}},
 							Children: []core.Node{
@@ -766,8 +766,8 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								return bits.OnesCount8(ac.VisitedBiomeMask & 0x0f)
 							}
 							return 1
-						}, len(world.Biomes), core.RGB(0x0d9488)),
-						repCard("大世界秘境宝箱", "浮空群岛野外宝箱收集", func() int { return bits.OnesCount16(a.profileSig.Get().OpenedChestMask) }, len(world.Chests), core.RGB(0xb45309)),
+						}, len(world.Biomes), aeTeal600),
+						repCard("大世界秘境宝箱", "浮空群岛野外宝箱收集", func() int { return bits.OnesCount16(a.profileSig.Get().OpenedChestMask) }, len(world.Chests), aeAmber700),
 					},
 				},
 			},
@@ -808,9 +808,9 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 					Children: []core.Node{
 						core.Text{Content: "角色货币与消耗品", Style: core.Style{Color: aeNavy, FontSize: 12, FontWeight: core.FontWeightBold}},
 						statLine("char-cur-gold", "金币", func() string { return fmt.Sprintf("%d G", a.profileSig.Get().Gold) }, aeGoldDarkText),
-						statLine("char-cur-shards", "星辉结晶", func() string { return fmt.Sprintf("%d 枚", shardCountInProfile(a.profileSig.Get())) }, core.RGB(0x6d28d9)),
-						statLine("char-cur-hppot", "生命药水 (Q)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "health-potion")) }, core.RGB(0xc2410c)),
-						statLine("char-cur-mppot", "法力药水 (7)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "mana-potion")) }, core.RGB(0x2563eb)),
+						statLine("char-cur-shards", "星辉结晶", func() string { return fmt.Sprintf("%d 枚", shardCountInProfile(a.profileSig.Get())) }, aeViolet700),
+						statLine("char-cur-hppot", "生命药水 (Q)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "health-potion")) }, aeOrange700),
+						statLine("char-cur-mppot", "法力药水 (7)", func() string { return fmt.Sprintf("%d 瓶", bagItemCount(a.profileSig.Get(), "mana-potion")) }, aeBlue600),
 					},
 				},
 				navBtn("char-jump-talent", "打开天赋树 (N)", func() { a.closeAllModals(); a.talentOpen.Set(true) }),
@@ -973,7 +973,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 							transmog := ap.CosmeticFlags&protocol.CosmeticOutfitTransmog != 0
 							col := aeGoldDarkText
 							if transmog && ap.OutfitColor == idx {
-								col = core.RGB(0x2e8b57)
+								col = aeSeaGreen
 							} else if !transmog && gearOutfitIndex(a.activeGearVisual()) == idx {
 								col = aeNavy
 							}
@@ -1222,7 +1222,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 											prof := a.profileSig.Get()
 											col := aeGoldDarkText
 											if prof != nil && prof.Enchants[a.forgeSlot.Get()] == ed.ID {
-												col = core.RGB(0x4ade80)
+												col = aeGreen400
 											}
 											return core.Style{Color: col, FontSize: 8.5, FontWeight: core.FontWeightSemibold}
 										},
@@ -1334,7 +1334,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						StyleFunc: func() core.Style {
 							prof := a.profileSig.Get()
 							if prof != nil && prof.Gems[a.forgeSlot.Get()] == gd.ID {
-								return core.Style{Color: core.RGB(0x4ade80), FontSize: 8, FontWeight: core.FontWeightSemibold}
+								return core.Style{Color: aeGreen400, FontSize: 8, FontWeight: core.FontWeightSemibold}
 							}
 							if bagItemCount(prof, gd.ItemID) > 0 {
 								return core.Style{Color: core.RGB(colEnchant), FontSize: 8, FontWeight: core.FontWeightSemibold}
@@ -1768,7 +1768,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 			Style: core.Style{
 				Background:   aeHudDarkLite,
 				BorderWidth:  1,
-				BorderColor:  core.RGBA(0xffffff, 0.18),
+				BorderColor:  aeWhite.Faded(0.18),
 				CornerRadius: 999,
 				Padding:      core.Symmetric(2, 8),
 			},
@@ -1810,7 +1810,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		Style: core.Style{
 			Width:          core.Pt(charWinMidW),
 			Height:         core.Pt(charWinMidH),
-			Background:     core.RGB(0x5da0de),
+			Background:     aeSkyMist,
 			BorderWidth:    1.4,
 			BorderColor:    aeGoldBorder,
 			CornerRadius:   12,
@@ -1877,7 +1877,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 						Width:          core.Pt(28),
 						Height:         core.Pt(28),
 						BorderWidth:    1,
-						BorderColor:    core.RGB(0x352b52),
+						BorderColor:    aeTwilight,
 						CornerRadius:   2,
 						Overflow:       core.Hidden,
 						JustifyContent: core.JustifyCenter,
@@ -1895,7 +1895,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 								Right:          core.Pt(0),
 								Bottom:         core.Pt(0),
 								Left:           core.Pt(0),
-								Background:     core.RGBA(0x06040c, 0.36),
+								Background:     aeVoidInkDeep.Faded(0.36),
 								JustifyContent: core.JustifyCenter,
 								AlignItems:     core.AlignCenter,
 							},
@@ -2070,7 +2070,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 															core.Text{
 																TestID:      "char-mythic-rating",
 																ContentFunc: func() string { return fmt.Sprintf("%d", a.mythicRatingScore(a.profileSig.Get())) },
-																Style:       core.Style{Color: core.RGB(0xb45309), FontSize: 14.5, FontWeight: core.FontWeightBold},
+																Style:       core.Style{Color: aeAmber700, FontSize: 14.5, FontWeight: core.FontWeightBold},
 															},
 														},
 													},
@@ -2162,7 +2162,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												}
 												best := minNonZeroU16(p.WingBestSec[0][0], p.WingBestSec[0][1], p.WingBestSec[0][2])
 												return formatClearTime(best)
-											}, core.RGB(0xfacc15)),
+											}, aeYellow400),
 											dungeonMedallion("dungeon_1.jpg", "寒霜", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
@@ -2176,14 +2176,14 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												}
 												best := minNonZeroU16(p.WingBestSec[1][0], p.WingBestSec[1][1], p.WingBestSec[1][2])
 												return formatClearTime(best)
-											}, core.RGB(0x38bdf8)),
+											}, aeSky400),
 											dungeonMedallion("dungeon_2.jpg", "传送", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", bits.OnesCount16(p.WaypointMask))
-											}, func() string { return "锚点" }, core.RGB(0x4ade80)),
+											}, func() string { return "锚点" }, aeGreen400),
 											dungeonMedallion("dungeon_3.jpg", "星陨", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
@@ -2197,35 +2197,35 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 												}
 												best := minNonZeroU16(p.WingBestSec[2][0], p.WingBestSec[2][1], p.WingBestSec[2][2])
 												return formatClearTime(best)
-											}, core.RGB(0xc084fc)),
+											}, aePurple400),
 											dungeonMedallion("dungeon_4.jpg", "宝箱", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", bits.OnesCount16(p.OpenedChestMask))
-											}, func() string { return "探索" }, core.RGB(0xfb923c)),
+											}, func() string { return "探索" }, aeOrange400),
 											dungeonMedallion("dungeon_5.jpg", "神瞳", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", bits.OnesCount16(p.SkyseedMask))
-											}, func() string { return "收集" }, core.RGB(0x67e8f9)),
+											}, func() string { return "收集" }, aeCyan300),
 											dungeonMedallion("dungeon_6.jpg", "英雄", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", int(p.WingClears[0][1])+int(p.WingClears[1][1])+int(p.WingClears[2][1]))
-											}, func() string { return "通关" }, core.RGB(0xfde047)),
+											}, func() string { return "通关" }, aeYellow300),
 											dungeonMedallion("dungeon_7.jpg", "史诗", func() string {
 												p := a.profileSig.Get()
 												if p == nil {
 													return "0"
 												}
 												return fmt.Sprintf("%d", int(p.WingClears[0][2])+int(p.WingClears[1][2])+int(p.WingClears[2][2]))
-											}, func() string { return "M+" }, core.RGB(0x34d399)),
+											}, func() string { return "M+" }, aeEmerald400),
 										},
 									},
 									core.View{

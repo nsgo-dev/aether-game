@@ -91,30 +91,30 @@ type mountThemeMeta struct {
 func mountThemeFor(id uint8) mountThemeMeta {
 	switch id {
 	case 1:
-		return mountThemeMeta{icon: lucide.Wind, accent: core.RGB(0x0284c7), tintBg: core.RGBA(0x0284c7, 0.12), tag: "陆行骏骑"}
+		return mountThemeMeta{icon: lucide.Wind, accent: aeSky600, tintBg: aeSky600.Faded(0.12), tag: "陆行骏骑"}
 	case 2:
-		return mountThemeMeta{icon: lucide.Snowflake, accent: core.RGB(0x0891b2), tintBg: core.RGBA(0x0891b2, 0.12), tag: "霜原战狼"}
+		return mountThemeMeta{icon: lucide.Snowflake, accent: aeCyan600, tintBg: aeCyan600.Faded(0.12), tag: "霜原战狼"}
 	case 3:
-		return mountThemeMeta{icon: lucide.Sparkles, accent: core.RGB(0x7c3aed), tintBg: core.RGBA(0x7c3aed, 0.12), tag: "浮空魔具"}
+		return mountThemeMeta{icon: lucide.Sparkles, accent: aeViolet600, tintBg: aeViolet600.Faded(0.12), tag: "浮空魔具"}
 	case 4:
-		return mountThemeMeta{icon: lucide.Sword, accent: core.RGB(0x2563eb), tintBg: core.RGBA(0x2563eb, 0.12), tag: "御剑踏空"}
+		return mountThemeMeta{icon: lucide.Sword, accent: aeBlue600, tintBg: aeBlue600.Faded(0.12), tag: "御剑踏空"}
 	case 5:
-		return mountThemeMeta{icon: lucide.Flame, accent: core.RGB(0xd97706), tintBg: core.RGBA(0xd97706, 0.14), tag: "天穹神兽"}
+		return mountThemeMeta{icon: lucide.Flame, accent: aeAmber600, tintBg: aeAmber600.Faded(0.14), tag: "天穹神兽"}
 	case 6:
-		return mountThemeMeta{icon: lucide.Fish, accent: core.RGB(0x0ea5e9), tintBg: core.RGBA(0x0ea5e9, 0.13), tag: "冰穹灵鳐"}
+		return mountThemeMeta{icon: lucide.Fish, accent: aeSky500, tintBg: aeSky500.Faded(0.13), tag: "冰穹灵鳐"}
 	default:
-		return mountThemeMeta{icon: lucide.Compass, accent: aeGoldDarkText, tintBg: core.RGBA(0xd4a94d, 0.12), tag: "坐骑"}
+		return mountThemeMeta{icon: lucide.Compass, accent: aeGoldDarkText, tintBg: aeGoldLeaf.Faded(0.12), tag: "坐骑"}
 	}
 }
 
 func mountRarityMeta(rarity string) (label string, text, bg, border core.Color) {
 	switch rarity {
 	case "legendary", "传说":
-		return "传说", core.RGB(0x9a5b00), core.RGBA(0xf59e0b, 0.18), core.RGB(0xd97706)
+		return "传说", aeOchre, aeAmber500.Faded(0.18), aeAmber600
 	case "epic", "史诗":
-		return "史诗", core.RGB(0x6d28d9), core.RGBA(0x8b5cf6, 0.16), core.RGB(0x7c3aed)
+		return "史诗", aeViolet700, aeViolet500.Faded(0.16), aeViolet600
 	default:
-		return "精良", core.RGB(0x1d4ed8), core.RGBA(0x3b82f6, 0.15), core.RGB(0x2563eb)
+		return "精良", aeBlue700, aeBlue500.Faded(0.15), aeBlue600
 	}
 }
 
@@ -175,7 +175,7 @@ func (a *clientApp) mountModal() core.Node {
 				bdr := aeCreamBorder
 				bw := core.Points(1)
 				if selected {
-					bg = core.RGB(0xfff7e2)
+					bg = aeCreamSun
 					bdr = aeGold
 					bw = 1.8
 				} else if riding {
@@ -250,13 +250,13 @@ func (a *clientApp) mountModal() core.Node {
 						unlocked := isMountUnlockedMask(a.mountUnlockedMask(), def.ID)
 						riding := a.hud.Get().mountedID == def.ID
 						isDef := a.mountSelectedDefaultID() == def.ID
-						bg := core.RGBA(0x64748b, 0.14)
+						bg := aeSlate500.Faded(0.14)
 						if riding {
-							bg = core.RGBA(0x16a34a, 0.16)
+							bg = aeGreen600.Faded(0.16)
 						} else if isDef && unlocked {
-							bg = core.RGBA(0xd4a94d, 0.22)
+							bg = aeGoldLeaf.Faded(0.22)
 						} else if unlocked {
-							bg = core.RGBA(0x0284c7, 0.12)
+							bg = aeSky600.Faded(0.12)
 						}
 						return core.Style{
 							Background:   bg,
@@ -284,13 +284,13 @@ func (a *clientApp) mountModal() core.Node {
 							StyleFunc: func() core.Style {
 								col := aeTextMutedOnCr
 								if a.hud.Get().mountedID == def.ID {
-									col = core.RGB(0x15803d)
+									col = aeGreen700
 								} else if !isMountUnlockedMask(a.mountUnlockedMask(), def.ID) {
 									col = aeGoldDarkText
 								} else if a.mountSelectedDefaultID() == def.ID {
 									col = aeGoldDarkText
 								} else {
-									col = core.RGB(0x0369a1)
+									col = aeSky700
 								}
 								return core.Style{Color: col, FontSize: 10.5, FontWeight: core.FontWeightBold}
 							},

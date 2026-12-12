@@ -46,10 +46,10 @@ func (a *clientApp) customizePanel() core.Node {
 					onSelect(idx)
 				},
 				StyleFunc: func() core.Style {
-					border := core.RGBA(0x94a3b8, 0.45)
+					border := aeSlate400.Faded(0.45)
 					bw := core.Points(1.2)
 					if selected() == idx {
-						border = core.RGB(0xfef08a)
+						border = aeYellow200
 						bw = 2.2
 					}
 					return core.Style{
@@ -76,10 +76,10 @@ func (a *clientApp) customizePanel() core.Node {
 				onPress()
 			},
 			StyleFunc: func() core.Style {
-				bg := core.RGBA(0x0a1024, 0.62)
-				border := core.RGBA(0xffffff, 0.14)
+				bg := aeNightNavy.Faded(0.62)
+				border := aeWhite.Faded(0.14)
 				if activeFn() {
-					bg = core.RGBA(0xf3d48a, 0.18)
+					bg = aeGoldText.Faded(0.18)
 					border = aeGoldText
 				}
 				return core.Style{
@@ -117,29 +117,29 @@ func (a *clientApp) customizePanel() core.Node {
 				Style: core.Style{
 					Width:          core.Pt(26),
 					Height:         core.Pt(22),
-					Background:     core.RGBA(0x1e293b, 0.92),
+					Background:     aeSlate800.Faded(0.92),
 					BorderWidth:    1,
-					BorderColor:    core.RGBA(0x64748b, 0.6),
+					BorderColor:    aeSlate500.Faded(0.6),
 					CornerRadius:   6,
 					AlignItems:     core.AlignCenter,
 					JustifyContent: core.JustifyCenter,
 				},
 				Children: []core.Node{
-					core.Text{Content: txt, Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightBold}},
+					core.Text{Content: txt, Style: core.Style{Color: aeSlate50, FontSize: 12, FontWeight: core.FontWeightBold}},
 				},
 			}
 		}
 		return core.View{
 			Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
 			Children: []core.Node{
-				core.Text{Content: label, Style: core.Style{Color: core.RGB(0xe2e8f0), FontSize: 11, FontWeight: core.FontWeightSemibold}},
+				core.Text{Content: label, Style: core.Style{Color: aeSlate200, FontSize: 11, FontWeight: core.FontWeightSemibold}},
 				core.View{
 					Style: core.Style{Direction: core.Row, Gap: 8, AlignItems: core.AlignCenter},
 					Children: []core.Node{
 						stepBtn(decID, "-", onDec),
 						core.Text{
 							ContentFunc: valueText,
-							Style:       core.Style{Color: core.RGB(0x7dd3fc), FontSize: 11, FontWeight: core.FontWeightBold, MinWidth: core.Pt(46)},
+							Style:       core.Style{Color: aeSky300, FontSize: 11, FontWeight: core.FontWeightBold, MinWidth: core.Pt(46)},
 						},
 						stepBtn(incID, "+", onInc),
 					},
@@ -172,15 +172,15 @@ func (a *clientApp) customizePanel() core.Node {
 				updateAp(func(ap *protocol.Appearance) { ap.OutfitColor = id })
 			},
 			StyleFunc: func() core.Style {
-				border := core.RGBA(0xffffff, 0.14)
+				border := aeWhite.Faded(0.14)
 				if a.lobbyAppearance.Get().OutfitColor == id {
-					border = core.RGB(0xfef08a)
+					border = aeYellow200
 				}
 				return core.Style{
 					Direction:    core.Row,
 					AlignItems:   core.AlignCenter,
 					Gap:          5,
-					Background:   core.RGBA(0x0a1024, 0.62),
+					Background:   aeNightNavy.Faded(0.62),
 					BorderWidth:  1.2,
 					BorderColor:  border,
 					CornerRadius: 999,
@@ -317,7 +317,7 @@ func (a *clientApp) customizePanel() core.Node {
 			// Fine-tuning sliders: Eye Size & Body Height
 			core.View{
 				Style: core.Style{
-					Background:   core.RGBA(0x1e293b, 0.70),
+					Background:   aeSlate800.Faded(0.70),
 					CornerRadius: 9,
 					Padding:      core.Symmetric(8, 10),
 					Gap:          6,
@@ -376,7 +376,7 @@ func (a *clientApp) customizePanel() core.Node {
 						OnPress: func(core.PressEvent) { a.lobbyCustomizeOpen.Set(false) },
 						Style: core.Style{
 							Height:         core.Pt(38),
-							Background:     core.RGBA(0x0e152c, 0.72),
+							Background:     aeHudInk.Faded(0.72),
 							BorderWidth:    1,
 							BorderColor:    aeHudGoldBorder,
 							CornerRadius:   999,

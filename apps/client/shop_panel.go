@@ -135,7 +135,7 @@ func (a *clientApp) wishPoolBadges() []core.Node {
 		out = append(out, creamPillBadge("5★ "+zhItemByID(a.bundle, id), aeGold, aeGoldBtnText))
 	}
 	for _, id := range progression.WishPoolItemIDs(4) {
-		out = append(out, creamPillBadge("4★ "+zhItemByID(a.bundle, id), core.RGB(0x8e74c8), core.RGB(0xffffff)))
+		out = append(out, creamPillBadge("4★ "+zhItemByID(a.bundle, id), aeLavender, aeWhite))
 	}
 	return out
 }
@@ -708,16 +708,16 @@ func (a *clientApp) shopModal() core.Node {
 					TestID: fmt.Sprintf("gacha-card-%d", idx),
 					StyleFunc: func() core.Style {
 						_ = a.gachaVer.Get()
-						bg := core.RGB(0x2a3150)
-						border := core.RGB(0x7fb8e8)
+						bg := aeNavyDark
+						border := aeFrostBlue
 						if idx < len(a.gacha.last) {
 							switch a.gacha.last[idx].stars {
 							case 5:
-								bg = core.RGB(0x523914)
+								bg = aeBronzeDark
 								border = aeGold
 							case 4:
-								bg = core.RGB(0x3a2a5c)
-								border = core.RGB(0xb48cf2)
+								bg = aeTwilightDeep
+								border = aeLilac
 							}
 						}
 						return core.Style{
@@ -742,7 +742,7 @@ func (a *clientApp) shopModal() core.Node {
 							},
 							StyleFunc: func() core.Style {
 								_ = a.gachaVer.Get()
-								col := core.RGB(0x9be6f2)
+								col := aeIceGlow
 								if idx < len(a.gacha.last) {
 									switch a.gacha.last[idx].stars {
 									case 5:
@@ -912,7 +912,7 @@ func (a *clientApp) shopModal() core.Node {
 											Direction:      core.Row,
 											JustifyContent: core.JustifySpaceBetween,
 											AlignItems:     core.AlignCenter,
-											Background:     core.RGB(0x1f5a86),
+											Background:     aeTideBlue,
 											BorderWidth:    1,
 											BorderColor:    aeGoldBorder,
 											CornerRadius:   14,
@@ -924,7 +924,7 @@ func (a *clientApp) shopModal() core.Node {
 											core.View{
 												Style: core.Style{FlexGrow: 1, FlexShrink: core.Shrink(1), Gap: 6},
 												Children: []core.Node{
-													core.Text{Content: "常驻祈愿", Style: core.Style{Color: core.RGB(0xbff2f8), FontSize: 11.5, FontWeight: core.FontWeightBold}},
+													core.Text{Content: "常驻祈愿", Style: core.Style{Color: aeIceMist, FontSize: 11.5, FontWeight: core.FontWeightBold}},
 													core.Text{Content: "星辉祈愿", Style: core.Style{Color: aeIvory, FontSize: 28, FontWeight: core.FontWeightBold}},
 													core.Text{TestID: "gacha-rates", Content: gachaRateText(data.Gacha()), Style: core.Style{Color: aeIvory, FontSize: 12}},
 													core.View{
@@ -987,7 +987,7 @@ func (a *clientApp) shopModal() core.Node {
 															FlexGrow:     1,
 															Background:   aeCreamCard,
 															BorderWidth:  1,
-															BorderColor:  core.RGB(0xcdbf9f),
+															BorderColor:  aeCreamLine,
 															CornerRadius: 999,
 															Padding:      core.Symmetric(8, 10),
 															AlignItems:   core.AlignCenter,
@@ -1003,7 +1003,7 @@ func (a *clientApp) shopModal() core.Node {
 															FlexGrow:     1,
 															Background:   aeNavy,
 															BorderWidth:  1,
-															BorderColor:  core.RGBA(0xf2c14e, 0.45),
+															BorderColor:  aeGold.Faded(0.45),
 															CornerRadius: 999,
 															Padding:      core.Symmetric(8, 10),
 															AlignItems:   core.AlignCenter,
@@ -1219,7 +1219,7 @@ func (a *clientApp) shopModal() core.Node {
 										core.View{
 											Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, JustifyContent: core.JustifySpaceBetween, Gap: 6},
 											Children: []core.Node{
-												core.Text{Content: "每角色限购 1 次", Style: core.Style{Color: core.RGB(0x0f766e), FontSize: 10, FontWeight: core.FontWeightBold}},
+												core.Text{Content: "每角色限购 1 次", Style: core.Style{Color: aeTeal700, FontSize: 10, FontWeight: core.FontWeightBold}},
 												base.Button{
 													TestID:  fmt.Sprintf("mall-pack-buy-%d", idx),
 													OnPress: func(core.PressEvent) { a.sendOpsCmd(protocol.OpsActMallBuyPackBase + uint8(idx)) },
@@ -1263,7 +1263,7 @@ func (a *clientApp) shopModal() core.Node {
 								a.closeAllModals()
 								a.opsOpen.Set(true)
 							},
-							Style: core.Style{Background: core.RGB(0x0f766e), CornerRadius: 999, Padding: core.Symmetric(4, 10)},
+							Style: core.Style{Background: aeTeal700, CornerRadius: 999, Padding: core.Symmetric(4, 10)},
 							Children: []core.Node{
 								core.Text{Content: "运营公告 (F8)", Style: core.Style{Color: aeIvory, FontSize: 10.5, FontWeight: core.FontWeightBold}},
 							},

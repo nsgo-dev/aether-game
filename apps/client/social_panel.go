@@ -194,7 +194,7 @@ func (a *clientApp) friendPageList() core.Node {
 			name := f.Name
 			status, statusCol := a.tr("social.friend.offline"), aeTextMutedOnCr
 			if f.Online {
-				status, statusCol = a.tr("social.friend.online", f.Zone), core.RGB(0x15803d)
+				status, statusCol = a.tr("social.friend.online", f.Zone), aeGreen700
 			}
 			rows = append(rows, core.View{
 				TestID: fmt.Sprintf("friend-page-row-%d", i),
@@ -650,9 +650,9 @@ func (a *clientApp) socialModal() core.Node {
 							Children: []core.Node{
 								core.View{
 									StyleFunc: func() core.Style {
-										col := core.RGB(0x9aa0b2)
+										col := aeOffline
 										if f, ok := getFriend(); ok && f.Online {
-											col = core.RGB(0x2f9e5b)
+											col = aeOnline
 										}
 										return core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}
 									},
@@ -680,8 +680,8 @@ func (a *clientApp) socialModal() core.Node {
 												bg = aeCreamSelBg
 												border = aeGoldBorder
 											case 2:
-												bg = core.RGB(0xe0f2fe)
-												border = core.RGB(0x7dd3fc)
+												bg = aeSky100
+												border = aeSky300
 											}
 										}
 										return core.Style{
@@ -794,7 +794,7 @@ func (a *clientApp) socialModal() core.Node {
 								compactActionBtn(fmt.Sprintf("friend-block-%d", idx), "拉黑", aeCreamBg, aeTextSubOnCr, aeCreamBorder, func() {
 									a.sendFriendCmd(protocol.FriendActToggleBlockBase + uint8(idx))
 								}),
-								compactActionBtn(fmt.Sprintf("friend-del-%d", idx), "删除", aeCreamBg, core.RGB(0xb91c1c), core.RGB(0xfca5a5), func() {
+								compactActionBtn(fmt.Sprintf("friend-del-%d", idx), "删除", aeCreamBg, aeRed700, aeRed300, func() {
 									a.sendFriendCmd(protocol.FriendActRemoveBase + uint8(idx))
 								}),
 							},
@@ -1029,9 +1029,9 @@ func (a *clientApp) socialModal() core.Node {
 							Children: []core.Node{
 								core.View{
 									StyleFunc: func() core.Style {
-										col := core.RGB(0x9aa0b2)
+										col := aeOffline
 										if idx < len(a.realGuildMembers()) && a.realGuildMembers()[idx].online {
-											col = core.RGB(0x2f9e5b)
+											col = aeOnline
 										}
 										return core.Style{Width: core.Pt(8), Height: core.Pt(8), CornerRadius: 4, Background: col}
 									},
@@ -1139,7 +1139,7 @@ func (a *clientApp) socialModal() core.Node {
 															tiers := min(uint32(6), tot/100)
 															return fmt.Sprintf("羁绊祝福 +%d生命 +%d攻击", tiers*10, tiers*2)
 														},
-														Style: core.Style{Color: core.RGB(0x15803d), FontSize: 11.5, FontWeight: core.FontWeightBold},
+														Style: core.Style{Color: aeGreen700, FontSize: 11.5, FontWeight: core.FontWeightBold},
 													},
 												},
 											},
@@ -1329,7 +1329,7 @@ func (a *clientApp) socialModal() core.Node {
 											}
 											return fmt.Sprintf("我的公会贡献：%d 点", a.guildContrib)
 										},
-										Style: core.Style{Color: core.RGB(0x2f7d4f), FontSize: 12, FontWeight: core.FontWeightBold},
+										Style: core.Style{Color: aeFernGreen, FontSize: 12, FontWeight: core.FontWeightBold},
 									},
 									navyPillBtn("guild-donate-btn", "公会捐献 · 50 金", func() {
 										if a.activeGuild() != nil {

@@ -13,15 +13,15 @@ import (
 func skillElementTag(elem string) (string, core.Color) {
 	switch elem {
 	case "ember":
-		return "火元素", core.RGB(0xfb923c)
+		return "火元素", aeOrange400
 	case "frost":
-		return "冰元素", core.RGB(0x67e8f9)
+		return "冰元素", aeCyan300
 	case "storm":
-		return "雷元素", core.RGB(0xc084fc)
+		return "雷元素", aePurple400
 	case "gale":
-		return "风元素", core.RGB(0x34d399)
+		return "风元素", aeEmerald400
 	default:
-		return "物理", core.RGB(0x94a3b8)
+		return "物理", aeSlate400
 	}
 }
 
@@ -65,9 +65,9 @@ func (a *clientApp) skillModal() core.Node {
 			Style: core.Style{
 				FlexGrow:     1,
 				FlexBasis:    core.Pct(48),
-				Background:   core.RGBA(0x1e293b, 0.86),
+				Background:   aeSlate800.Faded(0.86),
 				BorderWidth:  1.2,
-				BorderColor:  core.RGBA(0x475569, 0.65),
+				BorderColor:  aeSlate600.Faded(0.65),
 				CornerRadius: 12,
 				Padding:      core.All(11),
 				Gap:          6,
@@ -86,7 +86,7 @@ func (a *clientApp) skillModal() core.Node {
 								},
 								core.Text{
 									Content: zhSkill(sk),
-									Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 14, FontWeight: core.FontWeightBold},
+									Style:   core.Style{Color: aeSlate50, FontSize: 14, FontWeight: core.FontWeightBold},
 								},
 								core.Text{
 									Content: "[" + elemText + "]",
@@ -104,17 +104,17 @@ func (a *clientApp) skillModal() core.Node {
 								}
 								return fmt.Sprintf("Lv.%d / %d", r, progression.MaxSkillRank)
 							},
-							Style: core.Style{Color: core.RGB(0xfde047), FontSize: 12, FontWeight: core.FontWeightBold},
+							Style: core.Style{Color: aeYellow300, FontSize: 12, FontWeight: core.FontWeightBold},
 						},
 					},
 				},
 				core.Text{
 					Content: slotTag,
-					Style:   core.Style{Color: core.RGB(0x7dd3fc), FontSize: 10, FontWeight: core.FontWeightSemibold},
+					Style:   core.Style{Color: aeSky300, FontSize: 10, FontWeight: core.FontWeightSemibold},
 				},
 				core.Text{
 					Content: sk.Description,
-					Style:   core.Style{Color: core.RGB(0xcbd5e1), FontSize: 11},
+					Style:   core.Style{Color: aeSlate300, FontSize: 11},
 				},
 				core.View{
 					Style: core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter},
@@ -136,7 +136,7 @@ func (a *clientApp) skillModal() core.Node {
 								}
 								return fmt.Sprintf("%s · 射程 %.1fm · 威力 +%d%%", costStr, sk.Range, bonusPct)
 							},
-							Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 10},
+							Style: core.Style{Color: aeSlate400, FontSize: 10},
 						},
 						base.Button{
 							TestID: fmt.Sprintf("skill-upgrade-%d", slotIdx),
@@ -151,11 +151,11 @@ func (a *clientApp) skillModal() core.Node {
 								if prof != nil && prof.SkillRanks[slotIdx] > 0 {
 									r = int(prof.SkillRanks[slotIdx])
 								}
-								bg := core.RGBA(0x0369a1, 0.90)
-								border := core.RGB(0x38bdf8)
+								bg := aeSky700.Faded(0.90)
+								border := aeSky400
 								if r >= progression.MaxSkillRank {
-									bg = core.RGBA(0x334155, 0.70)
-									border = core.RGBA(0x64748b, 0.50)
+									bg = aeSlate700.Faded(0.70)
+									border = aeSlate500.Faded(0.50)
 								}
 								return core.Style{
 									Background:   bg,
@@ -180,7 +180,7 @@ func (a *clientApp) skillModal() core.Node {
 										shardCost := 1 + (r - 1)
 										return fmt.Sprintf("升级 (%dG + %d碎)", goldCost, shardCost)
 									},
-									Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 10, FontWeight: core.FontWeightBold},
+									Style: core.Style{Color: aeSlate50, FontSize: 10, FontWeight: core.FontWeightBold},
 								},
 							},
 						},
@@ -199,9 +199,9 @@ func (a *clientApp) skillModal() core.Node {
 		DefaultSize: core.Size{Width: 860, Height: 520},
 		Style: core.Style{
 			Width:        core.Pt(860),
-			Background:   core.RGB(0x0a0812),
+			Background:   aeVoidPlum,
 			BorderWidth:  1.5,
-			BorderColor:  core.RGB(0x6e54b5),
+			BorderColor:  aeAmethyst,
 			CornerRadius: 5,
 			Padding:      core.All(16),
 		},
@@ -228,7 +228,7 @@ func (a *clientApp) skillModal() core.Node {
 											Height:       core.Pt(42),
 											CornerRadius: 21,
 											BorderWidth:  1.4,
-											BorderColor:  core.RGB(0xfcd34d),
+											BorderColor:  aeAmber300,
 											Overflow:     core.Hidden,
 										},
 									},
@@ -237,7 +237,7 @@ func (a *clientApp) skillModal() core.Node {
 										Children: []core.Node{
 											core.Text{
 												Content: fmt.Sprintf("%s · 职业技能书与强化（6 槽连击 + 奥义爆发）", zhClass(cls)),
-												Style:   core.Style{Color: core.RGB(0xf8fafc), FontSize: 16, FontWeight: core.FontWeightBold},
+												Style:   core.Style{Color: aeSlate50, FontSize: 16, FontWeight: core.FontWeightBold},
 											},
 											core.Text{
 												ContentFunc: func() string {
@@ -249,7 +249,7 @@ func (a *clientApp) skillModal() core.Node {
 													}
 													return fmt.Sprintf("金币 %d · 以太碎片 %d · 普攻与战技积攒元素充能，满 100 释放 6/T 奥义爆发", gold, shards)
 												},
-												Style: core.Style{Color: core.RGB(0x94a3b8), FontSize: 11},
+												Style: core.Style{Color: aeSlate400, FontSize: 11},
 											},
 										},
 									},
@@ -260,9 +260,9 @@ func (a *clientApp) skillModal() core.Node {
 								OnPress: func(core.PressEvent) {
 									a.skillOpen.Set(false)
 								},
-								Style: core.Style{Background: core.RGBA(0x334155, 0.90), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
+								Style: core.Style{Background: aeSlate700.Faded(0.90), CornerRadius: 8, Padding: core.Symmetric(6, 12)},
 								Children: []core.Node{
-									core.Text{Content: "关闭 (V)", Style: core.Style{Color: core.RGB(0xf8fafc), FontSize: 12, FontWeight: core.FontWeightSemibold}},
+									core.Text{Content: "关闭 (V)", Style: core.Style{Color: aeSlate50, FontSize: 12, FontWeight: core.FontWeightSemibold}},
 								},
 							},
 						},
@@ -283,16 +283,16 @@ func (a *clientApp) skillModal() core.Node {
 					// Elemental Reaction Quick Reference Strip.
 					core.View{
 						Style: core.Style{
-							Background:   core.RGBA(0x1e293b, 0.78),
+							Background:   aeSlate800.Faded(0.78),
 							BorderWidth:  1,
-							BorderColor:  core.RGBA(0xf4c45d, 0.35),
+							BorderColor:  aeGoldBright.Faded(0.35),
 							CornerRadius: 10,
 							Padding:      core.Symmetric(8, 12),
 						},
 						Children: []core.Node{
 							core.Text{
 								Content: "元素反应连携：蒸爆（火+冰）+80% 爆发伤害  ·  闪燃（火+雷）+65% 爆破伤害  ·  脆雷（冰+雷）+45% 伤害并施加破防易伤  ·  风散（风+任意）+50% 连锁反应",
-								Style:   core.Style{Color: core.RGB(0xfef3c7), FontSize: 11, FontWeight: core.FontWeightSemibold},
+								Style:   core.Style{Color: aeAmber100, FontSize: 11, FontWeight: core.FontWeightSemibold},
 							},
 						},
 					},

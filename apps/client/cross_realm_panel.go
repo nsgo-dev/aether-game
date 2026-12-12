@@ -13,13 +13,13 @@ import (
 func realmAccentColor(realm string) (bg, border, fg core.Color) {
 	switch realm {
 	case "风鸣群岛":
-		return core.RGB(0xe0f2fe), core.RGB(0x0284c7), core.RGB(0x075985)
+		return aeSky100, aeSky600, aeSky800
 	case "龙脊雪域":
-		return core.RGB(0xecfeff), core.RGB(0x0891b2), core.RGB(0x155e75)
+		return aeCyan50, aeCyan600, aeCyan800
 	case "星陨之巅":
-		return core.RGB(0xf3e8ff), core.RGB(0x7c3aed), core.RGB(0x5b21b6)
+		return aePurple100, aeViolet600, aeViolet800
 	case "翡翠圣域":
-		return core.RGB(0xdcfce7), core.RGB(0x16a34a), core.RGB(0x166534)
+		return aeGreen100, aeGreen600, aeGreen800
 	default:
 		return aeCreamSelBg, aeGoldBorder, aeGoldDarkText
 	}
@@ -115,8 +115,8 @@ func (a *clientApp) crossRealmTabView() core.Node {
 						bdr := aeCreamBorder
 						bw := core.Points(1)
 						if joined {
-							bg = core.RGB(0xf0fdf4)
-							bdr = core.RGB(0x16a34a)
+							bg = aeGreen50
+							bdr = aeGreen600
 							bw = 1.5
 						}
 						return core.Style{
@@ -181,8 +181,8 @@ func (a *clientApp) crossRealmTabView() core.Node {
 								bg := aeNavy
 								bdr := aeNavy
 								if joined {
-									bg = core.RGB(0x15803d)
-									bdr = core.RGB(0x166534)
+									bg = aeGreen700
+									bdr = aeGreen800
 								}
 								return core.Style{
 									Background:   bg,
