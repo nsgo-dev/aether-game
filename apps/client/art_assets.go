@@ -12,7 +12,7 @@ import (
 	"github.com/nsgo-dev/nsgo/core"
 )
 
-//go:embed assets/art/*.jpg
+//go:embed assets/art/*.jpg assets/landscape/*
 var embeddedArtFS embed.FS
 
 var (
@@ -21,7 +21,11 @@ var (
 )
 
 func decodeEmbeddedArtImage(name string) (*image.RGBA, error) {
-	raw, err := embeddedArtFS.ReadFile("assets/art/" + name)
+	return decodeArt("assets/art/" + name)
+}
+
+func decodeArt(name string) (*image.RGBA, error) {
+	raw, err := embeddedArtFS.ReadFile(name)
 	if err != nil {
 		return nil, fmt.Errorf("read art %s: %w", name, err)
 	}

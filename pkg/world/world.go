@@ -21,9 +21,9 @@ const (
 	// TownSafeRadius is the Sanctuary Town safe plaza radius around (0, 0).
 	TownSafeRadius float32 = 16.5
 
-	gridCols = 129
-	gridRows = 129
-	cellSize = float32(5.0) // 128 * 5.0 = 640m
+	gridCols = 257
+	gridRows = 257
+	cellSize = float32(2.5) // 256 * 2.5 = 640m
 )
 
 // BiomeID identifies one of the four seamless continent biomes.
@@ -355,21 +355,53 @@ func evalOverworldHeight(x, z float32) float32 {
 	if h < -2.6 {
 		h = -2.6
 	}
-	return districtTerrain(x, z, h)
+	return districtTerrain(x, z, h+ridgeHeight(x, z))
+}
+
+// Local relief is part of the playable surface, including the stepped sandstone mesas and the saddle above the fjord.
+var ridges = [...]struct{ x, z, rx, rz, height float32 }{
+	{-121, 154, 29, 34, 26}, {-94, 126, 18, 23, 34}, {-67, 113, 18, 26, 18}, {-39, 124, 20, 27, 31}, {-22, 141, 12, 25, 18},
+	{-39, -255, 24, 41, 24}, {-21, -282, 23, 28, 42}, {11, -276, 23, 19, 28}, {35, -250, 19, 33, 23},
+	{-278, -155, 28, 38, 45}, {-249, -177, 24, 33, 55}, {-220, -184, 27, 28, 36}, {-197, -161, 19, 34, 48}, {-267, -109, 14, 20, 18},
+	{178, -62, 20, 31, 19}, {194, -93, 17, 24, 37}, {235, -110, 27, 25, 22}, {263, -74, 23, 44, 29}, {249, -31, 13, 24, 21},
+	{-226, 218, 16, 34, 21}, {-211, 181, 25, 19, 28}, {-174, 171, 24, 23, 15}, {-133, 199, 12, 21, 12},
+	{-65, -60, 23, 27, 20}, {-18, -95, 31, 29, 31}, {26, -69, 21, 26, 18}, {78, -55, 26, 46, 22},
+}
+
+func ridgeHeight(x, z float32) float32 {
+	var high float32
+	for _, p := range ridges {
+		u, v := (x-p.x)/p.rx, (z-p.z)/p.rz
+		if u*u+v*v >= 1 {
+			continue
+		}
+		noise := float32(.12*math.Sin(.82*float64(x)+.25*float64(z)) + .09*math.Cos(.72*float64(z)-.38*float64(x)))
+		radius := float32(math.Sqrt(float64(u*u + v*v)))
+		mass := (1 - radius) * (1 + noise)
+		if p.x > 150 {
+			mass = smoothstep(0, .6, mass)*.88 + mass*.12
+		}
+		high = max(high, p.height*mass)
+	}
+	return high
 }
 
 // DistrictAt returns the travel index for the local place name, or -1 outside a district.
 func DistrictAt(x, z float32) int {
 	for i := FirstDistrict; i < len(FastTravelSpots); i++ {
 		s := FastTravelSpots[i]
-		if x >= s.X-29 && x <= s.X+29 && z >= s.Z-38 && z <= s.Z+11 {
+		north := float32(38)
+		if s.ID == "sun" {
+			north = 50
+		}
+		if x >= s.X-29 && x <= s.X+29 && z >= s.Z-north && z <= s.Z+11 {
 			return i
 		}
 	}
 	return -1
 }
 
-// Shape the same five-metre grid for physics, the atlas and building foundations. Blend each terrace back into its surrounding biome.
+// Shape the same height field for physics, the atlas and building foundations. Blend each terrace back into its surrounding biome.
 func districtTerrain(x, z, h float32) float32 {
 	for i := FirstDistrict; i < len(FastTravelSpots); i++ {
 		s := FastTravelSpots[i]
@@ -386,18 +418,19 @@ func districtTerrain(x, z, h float32) float32 {
 			if dz <= -30 {
 				continue
 			}
-			if dx == 0 {
-				pad -= 2.74 * smoothstep(0, -10, dz)
-			}
+			bank := float32(math.Abs(float64(dx)))
+			pad -= 2.74 * smoothstep(-2.5, -7.5, dz) * smoothstep(5, 2.4, bank)
 			edge = max(edge, -2*(dz+20))
 		case "shrine":
-			pad = 16 + 3*smoothstep(-5, -15, dz)
+			pad = 16 + 3*smoothstep(-5, -15, dz) + 4*smoothstep(-20, -27, dz)
+			pad += 6*smoothstep(7, 21, dx) + 2*smoothstep(-10, -20, dx)
 		case "fjord":
-			pad = 14
+			pad = 14 + 4*smoothstep(-13, -24, dx) + 2*smoothstep(17, 26, dx) + 5*smoothstep(-32, -44, dz)
+			pad += .39 * float32(math.Sin(.39*float64(dx))*math.Sin(.26*float64(dz))) * smoothstep(4, 9, float32(math.Abs(float64(dx))))
 		case "sun":
-			pad = 6
+			pad = 6 + 1.7*smoothstep(10, 23, dx)*smoothstep(-22, -11, dz)
 		case "azure":
-			pad = 3.2 + 2.5*smoothstep(-5, -15, dx)
+			pad = 3.2 + 2*smoothstep(-4, -7.5, dx) + 3*smoothstep(-14, -16, dx) + 1.4*smoothstep(-24, -26, dz)
 		default:
 			continue
 		}

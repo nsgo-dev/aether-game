@@ -27,6 +27,9 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 				pitch = float32(math.Atan2(float64(dy), 5))
 				scale.Z = float32(math.Hypot(5, float64(dy)) / 5)
 			}
+			if obj.Model == "moon_bridge" {
+				y = world.GroundHeight(r.terrain, x+6, z)
+			}
 			if obj.Model == "river_punt" {
 				y, _, _ = world.WaterSurfaceAt(r.terrain, x, z)
 			}
@@ -71,6 +74,10 @@ func drawDistrictPlan(d *core.Drawing, spot world.FastTravelSpot, scale float32,
 			color = 0x3369bc
 		case "lotus_column", "river_punt":
 			w, h = 1, 1
+		case "moon_bridge":
+			w, h, color = 6, 1.45, 0x967563
+		case "snow_fence", "sea_wall", "embankment":
+			w, h = 2.5*obj.Scale, .3
 		case "timber_quay":
 			w, h, color = 5, 2, 0xe8ba78
 		case "wood_walk", "slate_walk", "gold_walk", "tile_walk":
@@ -162,7 +169,7 @@ type shorelineSpan struct{ left, right, z float32 }
 
 var districtShorelines = func() map[string][]shorelineSpan {
 	result := make(map[string][]shorelineSpan)
-	terrain := world.OverworldTerrain()
+	terrain := mapTerrain
 	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
 		for _, body := range world.WaterBodies {
 			if math.Hypot(float64(body.X-spot.X), float64(body.Z-spot.Z)) > float64(body.Radius)+135 {

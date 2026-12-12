@@ -87,3 +87,24 @@ func TestDistrictAccess(t *testing.T) {
 		}
 	}
 }
+
+func TestMoonBridgeCrossing(t *testing.T) {
+	hm := world.OverworldTerrain()
+	var last float32
+	for i := range 49 {
+		x := -71 + float32(i)*.25
+		y, ok := world.DistrictRoof(hm, x, 190)
+		if !ok || i > 0 && (y-last > .2 || last-y > .2) {
+			t.Fatalf("broken bridge at %.2f, height %.2f, previous %.2f", x, y, last)
+		}
+		if _, _, wet := world.WaterSurfaceAt(hm, x, 190); wet {
+			t.Fatalf("swimming on bridge at %.2f", x)
+		}
+		last = y
+	}
+	for _, z := range []float32{187, 193} {
+		if _, _, wet := world.WaterSurfaceAt(hm, -65, z); !wet {
+			t.Errorf("canal closed at %.2f", z)
+		}
+	}
+}

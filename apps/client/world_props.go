@@ -20,10 +20,14 @@ import (
 )
 
 // The palette assets export one opaque primitive each. Scene meshes using a shared animated material are uploaded separately.
-var fieldProps = []string{
+var fieldProps = append([]string{
 	"island", "glider", "stalker", "oracle", "sentinel", "frostheart", "starcore", "seraph", "pinions",
 	"windseed", "purse", "ore", "quarry", "sunleaf", "sprout", "silverfish", "lilies",
 	"gear", "essence", "provisions", "waypoint", "keeper", "fountain", "lantern", "pier", "bollard", "dais",
+}, districtProps...)
+
+var districtProps = []string{
+	"moon_bridge", "embankment", "snow_fence", "sea_wall", "granite", "sandstone", "drift", "souk",
 	"timber_quay", "bougainvillea", "canal_house", "tea_pavilion", "river_punt", "vermilion_gate", "hill_pagoda", "flower_cherry", "stone_light",
 	"timber_hall", "red_cabin", "snow_spruce", "sun_pyramid", "sun_gate", "lotus_column", "date_palm",
 	"azure_dome", "white_villa", "sail_mill", "cypress", "slate_walk", "tile_walk", "wood_walk", "gold_walk",
@@ -83,7 +87,13 @@ func houseAtlas(doc *gltf.Document, inn bool) (image.Image, error) {
 	if palette.Bounds().Dy() > 128 || palette.Bounds().Dx() > 512 || len(p.TexCoords0) != len(p.Positions) {
 		return nil, fmt.Errorf("incompatible building palette")
 	}
-	atlas := image.NewRGBA(image.Rect(0, 0, 512, 1024))
+	craft, err := decodeArt("assets/landscape/craft.jpg")
+	if err != nil {
+		return nil, err
+	}
+	atlas := image.NewRGBA(image.Rect(0, 0, 1024, 1024))
+	draw.Draw(atlas, image.Rect(512, 0, 912, 400), craft, image.Pt(845, 9), draw.Src)
+	draw.Draw(atlas, image.Rect(512, 512, 912, 912), craft, image.Pt(427, 427), draw.Src)
 	draw.Draw(atlas, image.Rect(0, 0, 512, 512), roof, image.Point{}, draw.Src)
 	draw.Draw(atlas, image.Rect(0, 512, 512, 896), timber, image.Point{}, draw.Src)
 	draw.Draw(atlas, image.Rect(0, 896, 512, 1024), palette, image.Point{}, draw.Src)
@@ -113,11 +123,17 @@ func houseAtlas(doc *gltf.Document, inn bool) (image.Image, error) {
 				x = 256 + 242*pos.Z/depth
 				y = 492 - 465*(pos.Y-eaves)/2.35
 			}
-		case 0xaa6241:
-			x = 256 + 68*pos.X
-			y = 880 - 350*pos.Y/(eaves+.12)
+		case 0xece1c6:
+			x = 712 + pos.X*50 + pos.Z*4
+			y = 380 - pos.Y*48
+		case 0x7487a6, 0x7889ad, 0xc3ac86:
+			x = 712 + pos.X*51 + pos.Z*5
+			y = 821 - pos.Y*37
+		case 0xaa6241, 0x512d2c, 0x885039:
+			x = 256 + 66*pos.X
+			y = 841 - 310*pos.Y/(eaves+3)
 		}
-		p.TexCoords0[i] = math3d.Vec2{X: x / 512, Y: y / 1024}
+		p.TexCoords0[i] = math3d.Vec2{X: x / 1024, Y: y / 1024}
 	}
 	return atlas, nil
 }
@@ -410,9 +426,9 @@ func (r *toonRenderer) setupWorldProps(
 	r.propArch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_arch.glb", 0, cpuMeshes)
 	r.propTorch = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_torch.glb", 0, cpuMeshes)
 	r.propChest = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_chest.glb", 0, cpuMeshes)
-	r.propTreeGreen = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_green.glb", 0.08, cpuMeshes)
-	r.propTreeSakura = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_tree_sakura.glb", 0.09, cpuMeshes)
-	r.propBush = loadWorldPropGPU(cx, dev, envPipe, defaults, envRampTex, "world_bush.glb", 0.06, cpuMeshes)
+	r.propTreeGreen = r.field["copse"]
+	r.propTreeSakura = r.field["flower_cherry"]
+	r.propBush = r.field["scrub"]
 
 	slime, err := loadEmbeddedGLBMesh("slime.glb")
 	if err != nil {

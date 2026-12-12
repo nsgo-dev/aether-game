@@ -33,93 +33,136 @@ func buildDistrictLayout(id string) []DistrictProp {
 	switch id {
 	case "canal":
 		put("timber_quay", 0, 0, 0, 1)
-		put("river_punt", .15, -9, -.23, 1)
-		put("river_punt", -1.2, -16, .27, .8)
-		for _, s := range []float32{-1, 1} {
-			walk("slate_walk", s*7, -2.5, 4)
-			put("tea_pavilion", s*8, -19, -s*.43, .94)
-			put("canal_house", s*12, -3, -s*1.15, 1)
-			put("canal_house", s*12, -10, -s*1.16, 1.06)
-			put("canal_house", s*19, -16, -s*.57, 1.24)
-			put("canal_house", s*19, -6, -s*.57, .89)
-			put("flower_cherry", s*19, 3, .45, .88)
-			put("flower_cherry", s*15, -16, 0, .77)
-			for i := range 4 {
-				put("stone_light", s*4.85, -2-float32(i)*4.5, 0, .72)
+		put("moon_bridge", 0, -20, 0, 1)
+		for _, side := range []float32{-1, 1} {
+			for j := range 3 {
+				put("embankment", side*4.95, -4.5-float32(j)*5, math.Pi/2, 1)
 			}
+		}
+		put("river_punt", 1.2, -8, -.31, .92)
+		put("river_punt", -1.4, -16, .2, .83)
+		walk("slate_walk", -7, -2.5, 5)
+		walk("slate_walk", 7, -2.5, 3)
+		put("tea_pavilion", 8.8, -16, -.62, 1.22)
+		put("tea_pavilion", -8.2, -23, .26, .86)
+		put("hill_pagoda", -17.8, -20, .52, 1.09)
+		put("canal_house", -12.8, -2.2, 1.49, 1.24)
+		put("canal_house", -12, -10.54, 1.26, 1.09)
+		put("canal_house", -19.4, -10, .45, 1)
+		put("canal_house", 13, -6.8, -1.31, 1.39)
+		put("canal_house", 19, -17, -.87, 1.29)
+		put("canal_house", 21, -7, -.39, .92)
+		put("canal_house", 17, 3, -1.73, 1.17)
+		put("flower_cherry", -10, 4, .45, 1.04)
+		put("flower_cherry", 14, -14, .75, .87)
+		for _, x := range []float32{-4.92, 4.92} {
+			put("stone_light", x*1.4, -1, 0, .77)
+			put("stone_light", x, -11, 0, .75)
 		}
 	case "shrine":
 		walk("slate_walk", 0, 2.5, 5)
-		put("hill_pagoda", -6.8, -28, .32, .84)
-		put("tea_pavilion", 2, -24, 0, 1.08)
-		put("tea_pavilion", 13, -22, -.46, 1.12)
-		put("vermilion_gate", 0, -6, 0, 1.14)
-		put("vermilion_gate", 0, -17, 0, .83)
-		put("vermilion_gate", 10, -14, -.63, .72)
-		for _, s := range []float32{-1, 1} {
-			for i := range 6 {
-				put("stone_light", s*3.54, -2.5-3.5*float32(i), 0, .86)
-				put("flower_cherry", s*(8+float32(i%2)*2.2), 2-4.3*float32(i), .7*float32(i), .62+.12*float32(i%3))
-				put("cypress", s*(16+float32(i%3)*2.6), -5.6*float32(i), 0, 1.28)
+		put("hill_pagoda", -6.8, -30, .32, 1.08)
+		put("tea_pavilion", 2.3, -30, -.12, 1.28)
+		put("tea_pavilion", 17, -17, -.86, .87)
+		put("vermilion_gate", 0, -5.5, 0, 1.11)
+		put("vermilion_gate", 0, -14, 0, .92)
+		put("vermilion_gate", 0, -18, 0, .82)
+		put("vermilion_gate", 10.5, -10, -.81, .76)
+		for i := range 7 {
+			z := -1.7 - 3.31*float32(i)
+			put("stone_light", -3.3, z, 0, .83)
+			if i != 2 && i != 3 {
+				put("stone_light", 3.3, z-.74, 0, .83)
 			}
+		}
+		for i, pt := range [][3]float32{{-7.4, 1, 1.21}, {-8, -9, .93}, {-11, -17, 1.35}, {6, -3, .95}, {9, -15, 1.15}, {5, -23, .82}, {17, -27, 1.28}, {-16, -2, 1.28}} {
+			put("flower_cherry", pt[0], pt[1], float32(i)*.79, pt[2])
 		}
 	case "fjord":
-		walk("wood_walk", 0, 2.5, 5)
 		put("timber_hall", 0, -26, 0, .96)
-		for _, s := range []float32{-1, 1} {
-			for i := range 3 {
-				put("red_cabin", s*(9.8+float32(i)*1.9), -5-9*float32(i), -s*(.72-.21*float32(i)), .94+.06*s)
-			}
-			for i := range 9 {
-				put("snow_spruce", s*(18.4+float32(i%3)*2.2), 5-4.4*float32(i), float32(i), .79+.14*float32(i%4))
-			}
-			for i := range 4 {
-				put("snow_spruce", s*(5.7+float32(i%2)*2.26), 2-9*float32(i), .21, .69+.11*float32(i))
-				put("lantern", s*2.72, -5-5*float32(i), 0, .95)
-			}
+		put("snow_fence", -6.2, -1.4, .42, .94)
+		put("snow_fence", -6.4, -11, -.61, 1)
+		put("snow_fence", 6.7, -8.6, -.43, 1.06)
+		put("snow_fence", 7, -16, .8, .89)
+		put("red_cabin", -10, -6, .84, 1.17)
+		put("red_cabin", -19.5, -15, .65, .9)
+		put("red_cabin", 10.8, -13, -.66, 1.21)
+		put("red_cabin", 14, -25, -.25, .81)
+		put("red_cabin", -12, -26, .41, .94)
+		put("red_cabin", 16, 1, -1.22, .91)
+		for i := range 4 {
+			z := -3 - 5*float32(i)
+			put("lantern", 3.2+float32(math.Sin(float64(i))), z, 0, 1.11)
+			put("lantern", -4, z-2, 0, .89)
+		}
+		walk("wood_walk", 0, -18.5, 1)
+		for i, pt := range [][3]float32{{6, 1, 1.4}, {8, -5, .76}, {-5, -14, .89}, {-7, -18, 1.31}, {6, -20, .8}, {-7, 3, .78}, {-13, 4, 1.11}, {20, -17, 1.33}} {
+			put("snow_spruce", pt[0], pt[1], float32(i)*.79, pt[2])
 		}
 	case "sun":
-		walk("gold_walk", 0, 2.5, 7)
-		put("sun_gate", 0, -19, 0, 1.12)
-		put("sun_pyramid", -14, -33, 0, .94)
-		put("sun_pyramid", 14, -32, .26, .79)
-		for _, s := range []float32{-1, 1} {
-			for i := range 4 {
-				put("lotus_column", s*4.65, -2-4.2*float32(i), 0, .93)
-				put("date_palm", s*(10+float32(i%2)*3), 1-5*float32(i), float32(i), 1+.23*float32(i%2))
+		put("sun_gate", 0, -17, 0, 1.03)
+		put("souk", 10.9, -9, -1.16, 1.18)
+		put("souk", 12.3, -2, -1.6, 1.23)
+		put("souk", -16, -13, 1.4, 1.17)
+		put("sun_pyramid", -13, -35, .07, 1.27)
+		put("sun_pyramid", 15, -31, -.27, .91)
+		walk("gold_walk", 0, -12.5, 4)
+		for i := range 4 {
+			put("lotus_column", -5.7, -1-4*float32(i), 0, .92)
+			if i > 1 {
+				put("lotus_column", 6.4, -4*float32(i), 0, 1.12)
 			}
+			put("lotus_column", -10.7, -4*float32(i), 0, .72)
+		}
+		for i, pt := range [][3]float32{{-11, 4, 1.37}, {-15, -6, .97}, {-17, -9, 1.13}, {7, -2, 1.23}, {10, -5, .94}, {15, -13, 1.28}, {18, -7, 1.13}, {-22, -14, 1.44}} {
+			put("date_palm", pt[0], pt[1], float32(i)*1.13, pt[2])
 		}
 	case "azure":
-		walk("tile_walk", -2.5, 2.5, 4)
-		put("azure_dome", -4, -24, 0, 1.27)
-		put("sail_mill", 1.8, -12, 0, .84)
-		put("sail_mill", -19, -29, .16, 1.15)
-		for i := range 4 {
-			z := -3 - float32(i)*7.9
-			put("white_villa", -10, z, .51, .96)
-			put("cypress", -6.5, z+3.5, 0, .74)
-			put("bougainvillea", -5.36, z, .5*math.Pi, .91)
-			if i < 3 {
-				put("white_villa", -19, z, .62, 1.12)
-			}
-		}
-		put("azure_dome", -22, 6, .54, 1.03)
-		put("cypress", 3.3, -3, 0, .65)
-		put("bougainvillea", 1.5, -2, 0, .73)
+		put("sea_wall", 3.45, -3.4, 1.23, 1)
+		put("sea_wall", 2.19, -8.45, 1.42, 1.09)
+		put("azure_dome", -4.4, -28, .24, 1.21)
+		put("sail_mill", 1.6, -16, -.16, .92)
+		put("sail_mill", -20, -29, .16, 1.14)
+		put("white_villa", -10.55, -3, .71, 1.21)
+		put("white_villa", -11.25, -12, .34, .91)
+		put("white_villa", -10.7, -21, .92, 1.29)
+		put("white_villa", -19.54, -6, .22, 1.16)
+		put("white_villa", -20, -18, .57, .98)
+		put("azure_dome", -19, 4, .54, 1.09)
+		put("cypress", -6.8, 2, .33, .83)
+		put("cypress", -5.4, -9, .75, .65)
+		put("cypress", -14, -15, .31, 1.07)
+		put("cypress", -4, -18, .4, .98)
+		put("bougainvillea", -5.45, -4, 1.39, .95)
+		put("bougainvillea", 2.4, -4, .99, .81)
+		put("bougainvillea", 1.1, -7.7, 1.43, 1)
+		put("bougainvillea", -6.2, -12, 1.32, .91)
 	}
 	return layout
 }
 
+// SanctuaryHouses places the outer residential street outside the portal plaza.
+var SanctuaryHouses = []DistrictProp{
+	{"cottage", -15, -29, .26, 1.13}, {"cottage", -6, -35, .12, .99},
+	{"tavern", 10, -32, -.41, 1.19}, {"tavern", 22, -33, -.55, 1.01},
+	{"tavern", 35, -7, -1.2, 1.1}, {"cottage", -35, -9, 1.26, 1.16},
+}
+
 // DistrictRoof returns the walkable envelope of a closed building. Open pavilions and the centre of the temple gate remain passable.
 func DistrictRoof(hm *world3d.Heightmap, x, z float32) (float32, bool) {
-	i := DistrictAt(x, z)
-	if i < 0 {
+	var spot FastTravelSpot
+	var props []DistrictProp
+	if i := DistrictAt(x, z); i >= 0 {
+		spot = FastTravelSpots[i]
+		props = DistrictLayouts[spot.ID]
+	} else if x >= -41 && x <= 41 && z >= -41 && z <= -1 {
+		props = SanctuaryHouses
+	} else {
 		return 0, false
 	}
-	spot := FastTravelSpots[i]
 	var top float32
 	found := false
-	for _, b := range DistrictLayouts[spot.ID] {
+	for _, b := range props {
 		dx, dz := (x-spot.X-b.X)/b.Scale, (z-spot.Z-b.Z)/b.Scale
 		if dx < -15 || dx > 15 || dz < -15 || dz > 15 {
 			continue
@@ -129,6 +172,19 @@ func DistrictRoof(hm *world3d.Heightmap, x, z float32) (float32, bool) {
 		v := float32(math.Abs(float64(dx)*sn + float64(dz)*cs))
 		var h float32
 		switch b.Model {
+		case "cottage":
+			if u <= 2.48 && v <= 2.49 {
+				h = 6.25 - max(0, u-.85)
+			}
+		case "tavern":
+			if u <= 2.94 && v <= 3.08 {
+				h = 7.11 - max(0, u-1.31)
+			}
+		case "moon_bridge":
+			if u <= 6 && v <= 1.45 {
+				top = max(top, GroundHeight(hm, spot.X+b.X+6, spot.Z+b.Z)+b.Scale*2.25*(1-u*u/36))
+				found = true
+			}
 		case "canal_house":
 			if u <= 3.1 && v <= 2.56 {
 				h = 5.1 - max(.21*u, .43*v)

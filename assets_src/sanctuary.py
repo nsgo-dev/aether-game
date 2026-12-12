@@ -148,6 +148,37 @@ def house(inn):
         for i in range(7):
             block(((i - 3) * 0.56, h * 0.46, 3.78), (0.56, 0.39, 0.21), RUBY if i % 2 else SNOW)
         gilded((0, 4, 3.31), 0.61, ROSE)
+    # Projecting bay windows, cross braces, corbels and a sheltered landing.
+    for side in SIDES:
+        for t in SIDES:
+            x = side * (w + 0.14)
+            z = t * d * 0.5
+            block((x, h * 0.66, z), (0.09, 0.061, 1.18), BARK)
+            block((x, h * 0.66, z), (0.09, 1.37, 0.074), BARK)
+            for j in SIDES:
+                block((x, h * 0.66, z + 0.62 * j), (0.16, 1.49, 0.22), roof)
+                shaft((x, 0.55, z + j * 0.74), (x, h * 0.42, z), 0.084, 0.112, BARK, 5)
+        for i in range(9):
+            z = 1.98 * d * (i / 8 - 0.5)
+            block((side * (w + 0.13), h - 0.34, z), (0.56, 0.17, 0.12), BARK)
+        for j in range(3):
+            x = w * (j - 1) * 0.62
+            block((x, h * 0.75, side * (d + 0.15)), (0.78, 0.07, 0.088), OAK)
+            for t in SIDES:
+                block((x + t * 0.517, h * 0.75, side * (d + 0.13)), (0.16, 1.24, 0.13), roof)
+        block((side * 0.99, 1.14, d + 1.16), (0.13, 2.48, 0.13), BARK)
+        shaft((side * 0.99, 1.76, d + 1.16), (side * 0.99, 2.33, d + 0.47), 0.079, 0.071, OAK, 6)
+    for j in range(11):
+        x = (j - 5) * 0.24
+        col = SNOW if j % 2 else roof
+        loft(
+            [
+                [(x + dx, y + dy, z) for dx, dy in [(-0.12, -0.04), (0.12, -0.04), (0.12, 0.04), (-0.12, 0.04)]]
+                for y, z in [(2.55, d + 0.11), (2.26, d + 1.43)]
+            ],
+            col,
+        )
+        block((x, 2.16, d + 1.43), (0.24, 0.22, 0.093), col)
     export("world_tavern" if inn else "world_cottage", "world")
 
 
@@ -227,6 +258,21 @@ def shrines():
     for z in SIDES:
         sweep(GOLD, [(1.75 * cos(i * pi / 20), 3.49 + 1.19 * sin(i * pi / 20), z * 0.417) for i in range(21)], radius=0.075, segments=6)
         gilded((0, 4.69, 0.48 * z), 0.44)
+    for side in SIDES:
+        x = side * 2.01
+        for j in SIDES:
+            for u in SIDES:
+                shaft((x + u * 0.36, 0.58, j * 0.47), (x + u * 0.36, 3.29, j * 0.47), 0.066, 0.057, GOLD, 6)
+                jewel((x + u * 0.36, 3.24, j * 0.47), (x + u * 0.36, 3.45, j * 0.47), 0.119, ICE, 5)
+            for i in range(4):
+                y = 0.85 + i * 0.32
+                jewel((x, y - 0.116, j * 0.54), (x, y + 0.116, j * 0.54), 0.071, JADE, 4)
+        band(3.7, 0.29, 0.51, 0.29, BLUE, 8, x=x)
+        jewel((x, 3.93, 0), (x, 4.68, 0), 0.198, ICE, 6)
+    for i in range(1, 12):
+        t = i * pi / 12
+        x, y = 2.39 * cos(t), 3.49 + 1.62 * sin(t)
+        jewel((x, y - 0.16, 0.24), (x + 0.38 * cos(t), y + 0.48 * sin(t), 0.24), 0.138, GOLD if i % 2 else TEAL, 5)
     export("world_arch", "world")
     for h, dh, r, a, col in [
         (0, 0.39, 1.13, 0.98, SLATE),

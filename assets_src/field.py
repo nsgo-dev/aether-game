@@ -434,6 +434,20 @@ def sanctuary():
         if i % 2:
             blade(radial(a, 0.295, 2.246), radial(a, 0.536, 3.191), 0.157, GOLD, radial(a, 1, 0), 0.134)
     hoop((0, 0.743, 0), (0, 1, 0), 2.427, 0.092, MARBLE, 36)
+    for i in range(8):
+        a = tau * i / 8
+        # Fluted ribs and short arcing streams spill from the upper bowl.
+        blade(radial(a, 0.62, 0.79), radial(a + 0.26, 0.48, 1.69), 0.135, GOLD, radial(a, 1, 0), 0.18)
+        sweep(
+            ICE,
+            [radial(a, 1.24 + 0.84 * t, 2.18 + 0.59 * t - 2.08 * t * t) for t in [0, 0.16, 0.32, 0.51, 0.72, 0.89, 1]],
+            radius=0.042,
+            segments=5,
+        )
+        jewel(radial(a, 2.08, 0.7), radial(a, 2.08, 0.95), 0.11, FOAM, 5)
+        blade(radial(a, 0.15, 2.73), radial(a + 0.29, 0.67, 3.46), 0.16, JADE, radial(a, 1, 0), 0.14)
+    jewel((0, 2.77, 0), (0, 4.13, 0), 0.38, ICE, 8)
+    hoop((0, 3.43, 0), (0, 0, 1), 0.83, 0.043, GOLD, 24, 5)
     export("fountain")
     for y, h, r, s, col in [
         (0, 0.23, 0.286, 0.19, STONE),

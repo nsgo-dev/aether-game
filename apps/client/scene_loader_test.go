@@ -131,11 +131,22 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 				switch view {
 				default:
 					for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
-						if view == spot.ID || view == spot.ID+"_vista" {
+						if view == spot.ID || view == spot.ID+"_vista" || view == spot.ID+"_street" {
 							snap.Players[0].X, snap.Players[0].Z = spot.X, spot.Z
 							snap.Players[0].Y = world.GroundHeight(renderer.terrain, spot.X, spot.Z)
 							distance, pitch = 16, .21
-							if view != spot.ID {
+							if view == spot.ID+"_street" {
+								x, z := spot.X, spot.Z-8
+								switch spot.ID {
+								case "canal":
+									x -= 6.8
+								case "azure":
+									x -= 3
+								}
+								snap.Players[0].X, snap.Players[0].Z = x, z
+								snap.Players[0].Y = world.GroundHeight(renderer.terrain, x, z)
+								distance, pitch, yaw = 6, .095, .46
+							} else if view != spot.ID {
 								distance, pitch, yaw = 34, .55, -.37
 								snap.Players[0].Z -= 10
 								snap.Players[0].Y += 3
@@ -220,7 +231,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		{name: "inn", zone: protocol.ZoneHub},
 	}
 	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
-		shots = append(shots, shot{name: spot.ID, zone: protocol.ZoneHub}, shot{name: spot.ID + "_vista", zone: protocol.ZoneHub})
+		shots = append(shots, shot{name: spot.ID, zone: protocol.ZoneHub}, shot{name: spot.ID + "_vista", zone: protocol.ZoneHub}, shot{name: spot.ID + "_street", zone: protocol.ZoneHub})
 	}
 	for _, sh := range shots {
 		view = sh.name
