@@ -24,18 +24,22 @@ type VRMMocapClip struct {
 	Frames   []VRMMocapFrame
 }
 
-// VRMMocapLibrary stores named retargeted VRM humanoid clips (idle, walk, jog, sprint, jump, cast, attack, death).
+// VRMMocapLibrary stores named retargeted VRM humanoid clips. Transition and swimming clips are optional.
 type VRMMocapLibrary struct {
-	Clips      map[string]*VRMMocapClip
-	clipIdle   *VRMMocapClip
-	clipWalk   *VRMMocapClip
-	clipJog    *VRMMocapClip
-	clipSprint *VRMMocapClip
-	clipJump   *VRMMocapClip
-	clipCast   *VRMMocapClip
-	clipAttack *VRMMocapClip
-	clipDeath  *VRMMocapClip
-	indexed    bool
+	Clips       map[string]*VRMMocapClip
+	clipIdle    *VRMMocapClip
+	clipWalk    *VRMMocapClip
+	clipJog     *VRMMocapClip
+	clipSprint  *VRMMocapClip
+	clipJump    *VRMMocapClip
+	clipTakeoff *VRMMocapClip
+	clipLand    *VRMMocapClip
+	clipTread   *VRMMocapClip
+	clipSwim    *VRMMocapClip
+	clipCast    *VRMMocapClip
+	clipAttack  *VRMMocapClip
+	clipDeath   *VRMMocapClip
+	indexed     bool
 }
 
 func (l *VRMMocapLibrary) ensureIndex() {
@@ -47,6 +51,10 @@ func (l *VRMMocapLibrary) ensureIndex() {
 	l.clipJog = l.Clips["jog"]
 	l.clipSprint = l.Clips["sprint"]
 	l.clipJump = l.Clips["jump"]
+	l.clipTakeoff = l.Clips["takeoff"]
+	l.clipLand = l.Clips["land"]
+	l.clipTread = l.Clips["tread"]
+	l.clipSwim = l.Clips["swim"]
 	l.clipCast = l.Clips["cast"]
 	l.clipAttack = l.Clips["attack"]
 	l.clipDeath = l.Clips["death"]

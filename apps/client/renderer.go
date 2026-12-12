@@ -148,6 +148,8 @@ type peerAnimState struct {
 	lodSeed        uint64
 	lastJoints     []math3d.Mat4
 	lodAccumDT     time.Duration
+	handClear      [2]bool
+	lastSplashTick uint64
 }
 
 func (r *toonRenderer) supportHeight(x, z float32) float32 {
@@ -158,11 +160,27 @@ func (r *toonRenderer) supportHeight(x, z float32) float32 {
 	return h
 }
 
+// Hysteresis rejects tiny waterline oscillations and repeated draws of a single pose.
+func (a *peerAnimState) handEnteredWater(side int, gap float32) bool {
+	if gap > .015 {
+		a.handClear[side] = true
+	} else if gap < -.015 && a.handClear[side] {
+		a.handClear[side] = false
+		return true
+	}
+	return false
+}
+
 // Sample speed only on position updates. Integrate the filter every render frame, even when multiple frames share a snapshot.
 func (a *peerAnimState) trackMotion(p protocol.PlayerSnapshot, zone uint8, now, dt float32) float32 {
 	dx, dz := p.X-a.prevX, p.Z-a.prevZ
 	d2 := dx*dx + dz*dz
-	if !a.hasPrev || a.lastZone != zone || d2 > 9 || math.Abs(float64(p.Y-a.prevY)) > 3 {
+	reset := !a.hasPrev || a.lastZone != zone || d2 > 9 || math.Abs(float64(p.Y-a.prevY)) > 3
+	if reset || p.MoveMode != protocol.MoveModeSwim {
+		a.handClear = [2]bool{}
+		a.lastSplashTick = 0
+	}
+	if reset {
 		a.hasPrev = true
 		a.lastZone = zone
 		a.prevX, a.prevY, a.prevZ = p.X, p.Y, p.Z
@@ -2263,9 +2281,7 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 		if r.particles != nil {
 			r.particles.UpdatePeer(p.PeerID, math3d.Vec3{X: p.X, Y: p.Y, Z: p.Z}, groundY, p.Yaw, speed, p.Flags, p.MountID, p.Buffs)
-			if swimming && (snap.Tick%4 == 0) {
-				r.particles.SpawnSwimSplash(p.X, p.Y, p.Z)
-			} else if flying && (snap.Tick%3 == 0) {
+			if flying && (snap.Tick%3 == 0) {
 				r.particles.SpawnFlightWindMotes(p.X, p.Y, p.Z)
 			}
 		}
@@ -2300,6 +2316,10 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 		}
 
 		if r.customAvatarMesh != nil && r.customAvatarMat != nil && p.PeerID == localPeer {
+			if swimming && r.particles != nil && snap.Tick%4 == 0 && animState.lastSplashTick != snap.Tick {
+				animState.lastSplashTick = snap.Tick
+				r.particles.SpawnSwimSplash(p.X, p.Y, p.Z)
+			}
 			joints, _, _ := animState.animator.Evaluate(animInput, worldMat, dt)
 			if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 				return err
@@ -2334,6 +2354,15 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 				p.Flags&protocol.PlayerFlagShielded != 0,
 				!isLocal && peerDistSq > 24.0*24.0,
 			)
+			if swimming && r.particles != nil && animState.vrmAnim != nil && len(joints) > 0 {
+				surface := p.Y + .55
+				for side, bone := range []int{toonchar.VRMLeftHand, toonchar.VRMRightHand} {
+					hand := animState.vrmAnim.JointWorld(bone)
+					if animState.handEnteredWater(side, hand[13]-surface) {
+						r.particles.spawnWaterDroplets(hand[12], surface, hand[14], .09, 5)
+					}
+				}
+			}
 			if r.particles != nil && r.vrmWardrobe != nil && len(joints) > 0 {
 				var enh, ench uint8
 				if p.PeerID == localPeer {

@@ -364,7 +364,7 @@ func TestVRMMocapLibraryAndSpringBones(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LoadVRMMocapBytes: %v", err)
 	}
-	for _, clipName := range []string{"idle", "walk", "jog", "sprint", "jump", "cast", "attack", "death"} {
+	for _, clipName := range []string{"idle", "walk", "jog", "sprint", "jump", "cast", "attack", "death", "takeoff", "land", "tread", "swim"} {
 		cl := lib.Clips[clipName]
 		if cl == nil || len(cl.Frames) < 2 || cl.Duration <= 0 {
 			t.Fatalf("mocap clip %q missing or degenerate", clipName)
@@ -695,6 +695,101 @@ func TestJumpStartsFromTakeoffAndRecovers(t *testing.T) {
 	}
 	if rest-low < .035 {
 		t.Fatalf("missing landing compression and recovery: %f, %f", low, rest)
+	}
+}
+
+func TestVRMTransitionClips(t *testing.T) {
+	raw, err := os.ReadFile("../../apps/client/assets/models/aeloria_hero.glb")
+	if err != nil {
+		t.Fatal(err)
+	}
+	avatar, err := toonchar.LoadVRMAvatarBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = os.ReadFile("../../apps/client/assets/anims/vrm_mocap.bin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	lib, err := toonchar.LoadVRMMocapBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	legacy := &toonchar.VRMMocapLibrary{Clips: map[string]*toonchar.VRMMocapClip{}}
+	for name, clip := range lib.Clips {
+		switch name {
+		case "takeoff", "land", "tread", "swim":
+			if clip.Loop != (name == "swim" || name == "tread") {
+				t.Errorf("incorrect loop mode for %s", name)
+			}
+		default:
+			legacy.Clips[name] = clip
+		}
+	}
+	// Compare both paths at the same elapsed time, including the waterline in the server's root space.
+	sample := func(l *toonchar.VRMMocapLibrary, fps int, scale float32) [4]math3d.Mat4 {
+		root := math3d.Scale(math3d.Vec3{X: scale, Y: scale, Z: scale})
+		elapsed := 0
+		a := toonchar.NewVRMAnimator(avatar.Rig)
+		a.SetMocap(l)
+		play := func(st toonchar.AnimState, frames int) math3d.Mat4 {
+			prev := a.JointWorld(toonchar.VRMHips)[13]
+			for i := range frames {
+				elapsed++
+				st.Time = float32(elapsed) / float32(fps)
+				a.Update(time.Second/time.Duration(fps), root, st)
+				hip := a.JointWorld(toonchar.VRMHips)[13]
+				if math.IsNaN(float64(hip)) || (prev > 0 && math.Abs(float64(hip-prev))*float64(fps) > 6) {
+					t.Fatalf("hip discontinuity at %d Hz frame %d: %.3f to %.3f", fps, i, prev, hip)
+				}
+				prev = hip
+			}
+			return a.JointWorld(toonchar.VRMLeftHand)
+		}
+		play(toonchar.AnimState{}, fps)
+		ts := play(toonchar.AnimState{Airborne: true}, fps/10)
+		play(toonchar.AnimState{Airborne: true}, fps*4/10)
+		land := play(toonchar.AnimState{}, fps/10)
+		play(toonchar.AnimState{}, fps)
+		var water [2]math3d.Mat4
+		for i, speed := range []float32{0, 5.2} {
+			st := toonchar.AnimState{Swimming: true, Speed: speed}
+			play(st, fps)
+			var high, low [2]bool
+			for range 2 * fps {
+				water[i] = play(st, 1)
+				for side, bone := range []int{toonchar.VRMLeftHand, toonchar.VRMRightHand} {
+					y := a.JointWorld(bone)[13]
+					high[side] = high[side] || y > .57
+					low[side] = low[side] || y < .53
+				}
+				if l == lib {
+					hip, head := a.JointWorld(toonchar.VRMHips)[13], a.JointWorld(toonchar.VRMHead)[13]
+					if hip > .64 || hip < .2 || head < .55 {
+						t.Fatalf("waterline mismatch at %.1f m/s: hips %.3f head %.3f", speed, hip, head)
+					}
+				}
+			}
+			if l == lib && speed > 0 && (high != [2]bool{true, true} || low != [2]bool{true, true}) {
+				t.Errorf("missing stroke contact at scale %.2f: high %v, low %v", scale, high, low)
+			}
+		}
+		return [4]math3d.Mat4{ts, land, water[0], water[1]}
+	}
+	old, reference := sample(legacy, 60, 1), sample(lib, 60, 1)
+	sample(lib, 60, toonchar.BodyScaleFactor(0))
+	sample(lib, 60, toonchar.BodyScaleFactor(4))
+	for i, name := range []string{"takeoff", "land", "tread", "swim"} {
+		if matDiff(old[i], reference[i]) < .01 {
+			t.Errorf("%s unchanged from legacy fallback", name)
+		}
+	}
+	for _, fps := range []int{30, 120} {
+		for i, m := range sample(lib, fps, 1) {
+			if d := matDiff(m, reference[i]); d > .15 {
+				t.Errorf("phase %d differs at %d Hz by %.3f", i, fps, d)
+			}
+		}
 	}
 }
 

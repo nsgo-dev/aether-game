@@ -1593,10 +1593,14 @@ func (ps *particleSystem3D) SpawnVictoryFireworks(bossX, bossZ, heroX, heroY, he
 
 // SpawnSwimSplash emits crisp turquoise water droplets around a swimming character.
 func (ps *particleSystem3D) SpawnSwimSplash(x, y, z float32) {
+	ps.spawnWaterDroplets(x, y+.52, z, .55, 8)
+}
+
+func (ps *particleSystem3D) spawnWaterDroplets(x, y, z, radius float32, count int) {
 	em := particles.NewEmitter3D(particles.Emitter3DConfig{
-		Position:     math3d.Vec3{X: x, Y: y + 0.52, Z: z},
+		Position:     math3d.Vec3{X: x, Y: y, Z: z},
 		Direction:    math3d.Vec3{Y: 1},
-		Shape:        particles.Ring3D(0.55),
+		Shape:        particles.Ring3D(radius),
 		Blend:        particles.BlendAdditive,
 		MaxParticles: 16,
 		LifetimeMin:  360 * time.Millisecond,
@@ -1615,7 +1619,7 @@ func (ps *particleSystem3D) SpawnSwimSplash(x, y, z float32) {
 		},
 		Seed: ps.allocSeed(),
 	})
-	ps.addOneShot(em, true, 8)
+	ps.addOneShot(em, true, count)
 }
 
 // SpawnFlightWindMotes emits golden-cyan celestial wind streaks behind a flying character.

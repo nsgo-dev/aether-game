@@ -43,6 +43,38 @@ func TestMotionAcrossRenderRates(t *testing.T) {
 	}
 }
 
+func TestSwimContactAcrossRenderRates(t *testing.T) {
+	for _, fps := range []int{20, 30, 60, 120} {
+		var a peerAnimState
+		hits := [2]int{}
+		for frame := 0; frame < fps*3; frame++ {
+			for side := range hits {
+				phase := float64(frame)*2*math.Pi/float64(fps) + float64(side)*math.Pi
+				gap := float32(.08 * math.Sin(phase))
+				if a.handEnteredWater(side, gap) {
+					hits[side]++
+				}
+				if a.handEnteredWater(side, gap) {
+					t.Fatal("repeated draw emitted another splash")
+				}
+			}
+		}
+		if hits != [2]int{3, 2} {
+			t.Fatalf("%d fps produced %v splashes", fps, hits)
+		}
+		a.handEnteredWater(0, .1)
+		a.trackMotion(protocol.PlayerSnapshot{X: 200, MoveMode: protocol.MoveModeSwim}, protocol.ZoneHub, 5, .05)
+		if a.handEnteredWater(0, -.1) {
+			t.Fatal("teleport carried over a stroke")
+		}
+		a.handEnteredWater(1, .1)
+		a.trackMotion(protocol.PlayerSnapshot{X: 200}, protocol.ZoneHub, 5.1, .05)
+		if a.handEnteredWater(1, -.1) {
+			t.Fatal("leaving water carried over a stroke")
+		}
+	}
+}
+
 func TestAnimationSupportOnBridge(t *testing.T) {
 	r := toonRenderer{terrain: world.OverworldTerrain()}
 	for i := range 25 {
