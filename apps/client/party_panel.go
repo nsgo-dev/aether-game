@@ -46,14 +46,10 @@ func zhPartyRole(classIdx uint8) (label string, bg, border, fg core.Color) {
 }
 
 func zhPartyLootMode(mode uint8) string {
-	switch mode % 3 {
-	case progression.PartyLootFree:
-		return "自由拾取"
-	case progression.PartyLootMaster:
-		return "队长分配"
-	default:
+	if progression.NormalizePartyLootMode(mode) == progression.PartyLootNeedGreed {
 		return "需求优先"
 	}
+	return "个人拾取"
 }
 
 func (a *clientApp) activeParty() *protocol.PartyView {

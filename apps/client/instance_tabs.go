@@ -182,7 +182,7 @@ func (a *clientApp) mythicPlusKeyBar() core.Node {
 							if kl < progression.MinKeystoneLevel {
 								kl = selectedKeystoneFromProfile(a.profileSig.Get())
 							}
-							labels := data.AffixLabels(data.ActiveAffixesForRun(data.DiffMythicPlus, kl, data.AffixWeekIndex(time.Now())))
+							labels := data.AffixLabels(data.ActiveAffixesForRun(data.DiffMythicPlus, kl, data.AffixWeekIndex(a.serverNow())))
 							return "本周词缀：" + strings.Join(labels, " · ")
 						},
 						Style: core.Style{Color: core.RGB(0x92400e), FontSize: 10.5, FontWeight: core.FontWeightBold},
@@ -748,7 +748,7 @@ func (a *clientApp) instanceProgressTabView() core.Node {
 										ContentFunc: func() string {
 											// Subscribing to the HUD model re-evaluates the countdown whenever a new snapshot changes the HUD, so it stays current while the panel is open.
 											_ = a.hud.Get()
-											reset := lockoutResetCountdown(time.Now())
+											reset := lockoutResetCountdown(a.serverNow())
 											if prof := a.profileSig.Get(); prof != nil && prof.InstanceProgress != nil {
 												return fmt.Sprintf("进度 ID #%d · %s", prof.InstanceProgress.RaidLockoutID, reset)
 											}

@@ -303,6 +303,10 @@ type clientApp struct {
 	auctionMsg         *core.Signal[string]
 	mailToDraft        *core.Signal[string]
 	mailGoldDraft      *core.Signal[int]
+	mailAttachSlots    *core.Signal[[]int] // bag slots attached to the letter being composed (economy_tabs.go)
+	serverSec          *core.Signal[int64] // server clock in Unix seconds, ticking once a second for countdowns (servertime.go)
+	inspectSig         *core.Signal[*protocol.InspectResult]
+	lootRollSig        *core.Signal[*lootRollState]
 	profOpen           *core.Signal[bool]
 	profTab            *core.Signal[int]  // 0=采集, 1=炼金, 2=锻造, 3=工程, 4=烹饪, 5=魔导制造
 	profGatherFilter   *core.Signal[int]  // -1=全部, 0=采矿, 1=采药, 2=垂钓, 3=灵材
@@ -672,6 +676,10 @@ func newApp(cx *core.Scope, opts appOptions) (*clientApp, core.Node) {
 		auctionMsg:         core.NewSignal(cx, ""),
 		mailToDraft:        core.NewSignal(cx, ""),
 		mailGoldDraft:      core.NewSignal(cx, 50),
+		mailAttachSlots:    core.NewSignalFunc[[]int](cx, nil, slices.Equal[[]int]),
+		serverSec:          core.NewSignal(cx, time.Now().Unix()),
+		inspectSig:         core.NewSignal[*protocol.InspectResult](cx, nil),
+		lootRollSig:        core.NewSignal[*lootRollState](cx, nil),
 		profOpen:           core.NewSignal(cx, false),
 		profTab:            core.NewSignal(cx, 0),
 		profGatherFilter:   core.NewSignal(cx, -1),
@@ -1532,6 +1540,7 @@ func (a *clientApp) finishStep() {
 	}
 
 	a.trackShopOpening()
+	a.tickServerClock()
 	if prof, ok := a.session.Profile(); ok {
 		a.ingestCombatRulesExt(prof.Ext, now)
 		a.renderer.localWeaponEnhance = prof.Enhance[0]
@@ -1607,6 +1616,8 @@ func (a *clientApp) finishStep() {
 			pCopy := a.lastProfile
 			a.profileVer++
 			a.profileSig.Set(&pCopy)
+			a.lootRollSig.Set(nextLootRollState(a.lootRollSig.Get(), pCopy.Ext, a.serverNow()))
+			a.absorbInspectResult(pCopy.Ext)
 			if pCopy.Economy != nil {
 				a.crystals.Set(int(pCopy.Economy.Crystals))
 				a.applyWishView(pCopy.Economy.Wish, pCopy.LastNotice)
@@ -1787,12 +1798,14 @@ func (a *clientApp) finishStep() {
 		if we := a.lastSnap.WorldEvent; we != nil && we.Active {
 			petSig = petSig*1315423911 ^ (uint64(we.EventIdx)<<24 | uint64(we.Progress)<<12 | uint64(we.TimeLeftSec))
 		}
+		petSig = petSig*1315423911 ^ emoteSignature(&a.lastSnap)
 		petsChanged := petSig != a.lastFloatPetSig
 		if hasFloats || petsChanged || (a.hasLastFloat && !viewProjEqual(a.lastFloat.viewProj, a.renderer.lastViewProj)) {
 			floatInterval = 50 * time.Millisecond
 		}
 		if !a.hasLastFloat || hasFloats || petsChanged || now.Sub(a.lastFloatPushAt) >= floatInterval {
 			a.platesScratch = buildWorldPlatesInto(a.platesScratch, a.lastSnap, a.session.PeerID(), a.terrain)
+			a.platesScratch = appendEmotePlates(a.platesScratch, &a.lastSnap)
 			cand := floatingFrame{
 				items:    a.floats,
 				plates:   a.platesScratch,
@@ -3562,6 +3575,15 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					}
 				},
 			},
+			// HUD-level party loot rolls and the inspect shortcut for the selected player sit under every modal window.
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.lootRollPanelVisible() },
+				Then: func(*core.Scope) core.Node { return a.lootRollPanel() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() },
+				Then: func(*core.Scope) core.Node { return a.inspectTargetButton() },
+			},
 			// Press shields under the visible touch controls, so a tap on a control does not also press the HUD element beneath it (e.g. the raid meter under the attack button).
 			a.touchShieldLayer(),
 			// On-screen touch controls: drawn above the HUD but transparent to hit tests; the root view routes touches to them.
@@ -3711,6 +3733,10 @@ func (a *clientApp) view(cx *core.Scope) core.Node {
 					return q != nil && q.State == protocol.QueueStateReady
 				},
 				Then: func(*core.Scope) core.Node { return a.readyCheckOverlay() },
+			},
+			core.Show{
+				When: func() bool { return !a.inLobby.Get() && a.inspectSig.Get() != nil },
+				Then: func(*core.Scope) core.Node { return a.inspectPanel() },
 			},
 			core.Show{
 				When: func() bool {

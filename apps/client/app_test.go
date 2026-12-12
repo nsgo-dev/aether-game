@@ -2354,6 +2354,14 @@ func TestPartySystemCreateRecruitTrinityReadyAndLaunchDungeon(t *testing.T) {
 		return pv != nil && pv.TargetWing == 1 && pv.TargetDiff == 1 && pv.ReadyCheck
 	}, "setting Frostspire Heroic target and ready check")
 
+	// The room leader is whichever character joined the room first, which races between the two connections; launching is a room-wide action, so make sure the party's creator leads the room (a no-op when it already does).
+	_ = peer.SendChat("/leader PartyHero")
+	for range 15 {
+		app.Advance(time.Second / 30)
+		_ = peer.Step(protocol.Input{})
+		time.Sleep(2 * time.Millisecond)
+	}
+
 	app.Press("id:party-launch-btn")
 	var last string
 	t.Cleanup(func() {

@@ -603,6 +603,7 @@ var (
 		"10-Player Raid Finder (Cross-Realm)": "10 人团队查找器",
 	}
 	zhLootModes = map[string]string{
+		"Personal Loot":     "个人拾取",
 		"Free-for-All":      "自由拾取",
 		"Need Before Greed": "需求优先",
 		"Master Looter":     "队长分配",
