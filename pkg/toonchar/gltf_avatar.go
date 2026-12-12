@@ -60,6 +60,7 @@ func loadAvatarBytes(raw []byte, animated bool) (*CustomAvatar, error) {
 	}
 
 	var out render3d.SkinnedMesh
+	var morphs avatarMorphs
 	out.JointCount = JointCount
 	// Skin influences as glTF node indices (-1 = unused) until the rig mapping is known.
 	var nodeInfl [][4]int
@@ -140,6 +141,9 @@ func loadAvatarBytes(raw []byte, animated bool) (*CustomAvatar, error) {
 				out.Weights = append(out.Weights, w)
 				nodeInfl = append(nodeInfl, infl)
 			}
+			if animated && len(prim.Targets) > 0 {
+				morphs.bind(doc, ni, prim, int(base), bindMats, out.Weights[base:])
+			}
 			if len(prim.Indices) > 0 {
 				for _, idx := range prim.Indices {
 					out.Indices = append(out.Indices, base+idx)
@@ -204,6 +208,10 @@ func loadAvatarBytes(raw []byte, animated bool) (*CustomAvatar, error) {
 		}
 	}
 
+	if clips != nil && len(morphs.nodes) > 0 {
+		morphs.init(out, sc)
+		clips.morphs = morphs
+	}
 	var albedo *image.RGBA
 	for idx := range doc.Images {
 		if decoded, err := doc.DecodeImage(idx); err == nil && decoded != nil {

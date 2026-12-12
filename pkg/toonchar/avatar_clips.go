@@ -14,6 +14,8 @@ import (
 // AvatarClips samples one local avatar's baked animation in the same grounded coordinates as its mesh. A nil player uses the procedural palette.
 type AvatarClips struct {
 	rest                       []gltf.Node
+	morphs                     avatarMorphs
+	weights                    map[*gltf.Animation][]gltf.AnimationChannel
 	pose                       gltf.Document
 	clips                      map[string]*gltf.Animation
 	joints                     []int
@@ -74,6 +76,14 @@ func newAvatarClips(doc *gltf.Document, mapped []uint16, normalize math3d.Mat4) 
 		clip := *a
 		clip.Channels = slices.DeleteFunc(slices.Clone(a.Channels), func(ch gltf.AnimationChannel) bool { return ch.Path == gltf.PathWeights })
 		p.clips[name] = &clip
+		for _, ch := range a.Channels {
+			if ch.Path == gltf.PathWeights {
+				if p.weights == nil {
+					p.weights = make(map[*gltf.Animation][]gltf.AnimationChannel)
+				}
+				p.weights[&clip] = append(p.weights[&clip], ch)
+			}
+		}
 	}
 	if len(p.clips) == 0 {
 		return nil, nil
@@ -124,6 +134,9 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 	clip, loop := p.selectClip(st)
 	if !p.initialized || p.active != clip {
 		copy(p.previous, p.palette)
+		for _, m := range p.morphs.nodes {
+			copy(m.previous, m.current)
+		}
 		p.fade = 0
 		if !p.initialized {
 			p.fade = 1
@@ -161,6 +174,7 @@ func (p *AvatarClips) Palette(procedural []math3d.Mat4, st AnimState, dt time.Du
 			normalize = normalize.Mul(math3d.Translate(offset))
 		}
 	}
+	p.morphs.sample(p.weights[clip], p.elapsed, p.fade)
 	for i, j := range p.joints {
 		m := procedural[p.fallback[i]]
 		if clip != nil {

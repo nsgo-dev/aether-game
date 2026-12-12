@@ -1,6 +1,7 @@
 package toonchar
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"math"
 	"testing"
@@ -77,5 +78,43 @@ func TestAvatarClipsKeepOriginalJoints(t *testing.T) {
 	doc.Skins[0].Joints = make([]int, render3d.MaxSkinJoints+1)
 	if p, _ := newAvatarClips(doc, []uint16{0, 0}, norm); p != nil {
 		t.Fatal("oversized palette accepted")
+	}
+}
+
+func TestAvatarMorphUpdate(t *testing.T) {
+	prim := gltf.Primitive{Positions: make([]math3d.Vec3, 3), Joints0: make([][4]uint16, 3), Targets: []gltf.MorphTarget{{Positions: []math3d.Vec3{{}, {X: 1}, {}}, Normals: []math3d.Vec3{{}, {X: 1}, {}}}}}
+	doc := &gltf.Document{Nodes: []gltf.Node{{Name: "Hips", Mesh: 0, Weights: []float32{.25}, WorldMatrix: math3d.Mat4Identity()}}, Meshes: []gltf.Mesh{{Primitives: []gltf.Primitive{prim}}}, Skins: []gltf.Skin{{Joints: []int{0}}}}
+	doc.Animations = []gltf.Animation{{Name: "idle", Duration: 1, Channels: []gltf.AnimationChannel{
+		{TargetNode: 0, Path: gltf.PathTranslation, Times: []float32{0, 1}, Values: []float32{0, 0, 0, 0, 0, 0}, Stride: 3, Interpolation: gltf.InterpolationLinear},
+		{TargetNode: 0, Path: gltf.PathWeights, Times: []float32{0, 1}, Values: []float32{0, 1}, Stride: 1, Interpolation: gltf.InterpolationLinear},
+	}}}
+	p, _ := newAvatarClips(doc, []uint16{0}, math3d.Mat4Identity())
+	if p == nil {
+		t.Fatal("missing clip")
+	}
+	mesh := render3d.SkinnedMesh{Positions: prim.Positions, Normals: []math3d.Vec3{{}, {Y: 1}, {}}, UVs: make([]math3d.Vec2, 3), Weights: []math3d.Vec4{{X: 1}, {X: 1}, {X: 1}}, Joints: prim.Joints0, JointCount: 1}
+	bind := math3d.Translate(math3d.Vec3{X: 10}).Mul(math3d.Scale(math3d.Vec3{X: 2, Y: 2, Z: 2}))
+	p.morphs.bind(doc, 0, prim, 0, []math3d.Mat4{bind}, mesh.Weights)
+	p.morphs.init(mesh, 3)
+	sample := func(state AnimState, dt time.Duration, want float32) {
+		t.Helper()
+		p.Palette([]math3d.Mat4{math3d.Mat4Identity()}, state, dt)
+		offset, data := p.MorphUpdate()
+		if offset != render3d.SkinnedVertexStride || len(data) != render3d.SkinnedVertexStride {
+			t.Fatalf("offset %d, size %d", offset, len(data))
+		}
+		if got := math.Float32frombits(binary.LittleEndian.Uint32(data[render3d.SkinnedPositionOffset:])); math.Abs(float64(got-want)) > 1e-5 {
+			t.Fatalf("packed x %g, want %g", got, want)
+		}
+		if _, again := p.MorphUpdate(); len(again) > 0 {
+			t.Fatal("stale upload")
+		}
+	}
+	sample(AnimState{}, 500*time.Millisecond, 3)
+	sample(AnimState{Down: true}, 75*time.Millisecond, 2.25)
+	sample(AnimState{Down: true}, 75*time.Millisecond, 1.5)
+	p.Palette([]math3d.Mat4{math3d.Mat4Identity()}, AnimState{Down: true}, time.Second)
+	if _, data := p.MorphUpdate(); len(data) > 0 || doc.Nodes[0].Weights[0] != .25 || mesh.Positions[1].X != 0 {
+		t.Fatal("changed rest shape or uploaded an unchanged frame")
 	}
 }
