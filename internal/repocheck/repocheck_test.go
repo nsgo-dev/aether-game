@@ -22,6 +22,8 @@ func TestDeniedTermsMatchesWordsAndIdentifiers(t *testing.T) {
 		{`8 Statues of The Seven`, []string{"statues of the seven"}},
 		{`收集风神瞳并在七天神像前祈祷`, []string{"风神瞳", "七天神像"}},
 		{`"技能槽 6（元素爆发）"`, []string{"元素爆发"}},
+		{`- id: winter-veil`, []string{"winter-veil"}},
+		{`Name: "冬幕雪祭", Token: "风花徽章"`, []string{"冬幕", "风花"}},
 	}
 	for _, c := range cases {
 		got := DeniedTerms(c.line)

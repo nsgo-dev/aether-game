@@ -187,26 +187,26 @@ func dungeonSnap(tick uint64) protocol.Snapshot {
 func TestBossAnimStatesComeFromTheSnapshot(t *testing.T) {
 	w := newAnimWorld()
 	s := dungeonSnap(1)
-	w.observe(&s, 1, 0, 0)
+	w.observe(&s, 1)
 	if w.bossState != toonchar.BossAnimIdle {
 		t.Fatalf("idle boss: %s", w.bossState)
 	}
 	s = dungeonSnap(2)
 	s.Boss.CastName = "Frost Nova"
-	w.observe(&s, 1.1, 0, 0)
+	w.observe(&s, 1.1)
 	if w.bossState != toonchar.BossAnimCast {
 		t.Fatalf("casting boss: %s", w.bossState)
 	}
 	s = dungeonSnap(3)
 	s.Boss.Phase = 2
-	w.observe(&s, 1.2, 0, 0)
+	w.observe(&s, 1.2)
 	if w.bossState != toonchar.BossAnimPhase || w.bossSince != 0 {
 		t.Fatalf("phase change: %s at %.2f", w.bossState, w.bossSince)
 	}
 	s = dungeonSnap(4)
 	s.Boss.Phase = 2
 	s.Events = []protocol.CombatEvent{{ID: 9, Kind: protocol.EventPlayerHit, TargetID: 7, FromX: 0.3, FromZ: 9.8}}
-	w.observe(&s, 4, 0, 0)
+	w.observe(&s, 4)
 	if w.bossState != toonchar.BossAnimAttack {
 		t.Fatalf("boss blow: %s", w.bossState)
 	}
@@ -215,23 +215,23 @@ func TestBossAnimStatesComeFromTheSnapshot(t *testing.T) {
 	}
 	// The same event repeated in the next snapshot plays once.
 	s.Tick = 5
-	w.observe(&s, 6, 0, 0)
+	w.observe(&s, 6)
 	if w.bossState != toonchar.BossAnimIdle {
 		t.Fatalf("a repeated event replays the blow: %s", w.bossState)
 	}
 	s = dungeonSnap(6)
 	s.Boss.HP = 0
-	w.observe(&s, 7, 0, 0)
+	w.observe(&s, 7)
 	if w.bossState != toonchar.BossAnimDeath || bossCorpseGone(w.bossState, w.bossSince) {
 		t.Fatalf("dying boss: %s", w.bossState)
 	}
-	w.observe(&s, 7+toonchar.BossClips()[toonchar.BossAnimDeath].Duration+bossCorpseSec+0.1, 0, 0)
+	w.observe(&s, 7+toonchar.BossClips()[toonchar.BossAnimDeath].Duration+bossCorpseSec+0.1)
 	if !bossCorpseGone(w.bossState, w.bossSince) {
 		t.Fatal("the corpse goes away after it has lain")
 	}
 	// A boss already dead when the client arrives does not die again.
 	fresh := newAnimWorld()
-	fresh.observe(&s, 100, 0, 0)
+	fresh.observe(&s, 100)
 	if !bossCorpseGone(fresh.bossState, fresh.bossSince) {
 		t.Fatal("a boss seen dead first stays down")
 	}
@@ -257,53 +257,66 @@ func TestMonsterAnimStatesComeFromTheSnapshot(t *testing.T) {
 		return st
 	}
 	s := hubSnap(1, a)
-	w.observe(&s, 1, 0, 0)
+	w.observe(&s, 1)
 	if state(1) != toonchar.MonsterIdle {
 		t.Fatalf("standing monster: %s", state(1))
 	}
 	a.X += 0.4
 	s = hubSnap(2, a)
-	w.observe(&s, 1.05, 0, 0)
+	w.observe(&s, 1.05)
 	if state(1.05) != toonchar.MonsterMove {
 		t.Fatalf("moving monster: %s", state(1.05))
 	}
 	a.HP = 70
 	s = hubSnap(3, a)
-	w.observe(&s, 2, 0, 0)
+	w.observe(&s, 2)
 	if state(2) != toonchar.MonsterHit {
 		t.Fatalf("damaged monster: %s", state(2))
 	}
 	s = hubSnap(4, a)
 	s.Events = []protocol.CombatEvent{{ID: 3, Kind: protocol.EventPlayerHit, TargetID: 2, FromX: a.X, FromZ: a.Z}}
-	w.observe(&s, 3, 0, 0)
+	w.observe(&s, 3)
 	if state(3) != toonchar.MonsterAttack {
 		t.Fatalf("striking monster: %s", state(3))
 	}
 	a.AIState = protocol.MobAICast
 	s = hubSnap(5, a)
-	w.observe(&s, 5, 0, 0)
+	w.observe(&s, 5)
 	if state(5) != toonchar.MonsterAttack {
 		t.Fatalf("casting monster: %s", state(5))
 	}
-	// It dies: the server drops it from the snapshot.
+	// It dies: the server announces the kill (EventKill) and drops it from the snapshot.
 	s = hubSnap(6)
-	w.observe(&s, 6, 0, 0)
+	s.Events = []protocol.CombatEvent{{ID: 4, Kind: protocol.EventKill, TargetID: 41, ToX: a.X, ToZ: a.Z}}
+	w.observe(&s, 6)
 	if w.mob(41) == nil || state(6) != toonchar.MonsterDeath || len(w.drawAdds) != 1 || w.drawAdds[0].HP != 0 {
-		t.Fatalf("a damaged monster that vanished nearby is a corpse: %+v", w.drawAdds)
+		t.Fatalf("a killed monster that left the snapshot is a corpse: %+v", w.drawAdds)
 	}
 	s = hubSnap(7)
-	w.observe(&s, 6+toonchar.MonsterClipFor(w.mob(41).family, toonchar.MonsterDeath).Duration+corpseLingerSec+0.1, 0, 0)
+	w.observe(&s, 6+toonchar.MonsterClipFor(w.mob(41).family, toonchar.MonsterDeath).Duration+corpseLingerSec+0.1)
 	if w.mob(41) != nil || len(w.drawAdds) != 0 {
 		t.Fatal("the corpse goes away after its death clip")
 	}
 	// An unhurt monster that leaves the snapshot walked out of view.
 	b := protocol.AddSnapshot{EntityID: 42, Kind: camp.Kind, Name: camp.Name, X: 5, Z: 5, HP: 100, MaxHP: 100}
 	s = hubSnap(8, b)
-	w.observe(&s, 20, 0, 0)
+	w.observe(&s, 20)
 	s = hubSnap(9)
-	w.observe(&s, 20.1, 0, 0)
+	w.observe(&s, 20.1)
 	if w.mob(42) != nil {
 		t.Fatal("an unhurt monster leaving the snapshot is no corpse")
+	}
+	// A wounded monster that leaves the snapshot without a kill (it fled out of view or the server despawned it) is no corpse either, however close it was.
+	c := protocol.AddSnapshot{EntityID: 43, Kind: camp.Kind, Name: camp.Name, X: 1, Z: 1, HP: 100, MaxHP: 100}
+	s = hubSnap(10, c)
+	w.observe(&s, 21)
+	c.HP = 15
+	s = hubSnap(11, c)
+	w.observe(&s, 21.1)
+	s = hubSnap(12)
+	w.observe(&s, 21.2)
+	if w.mob(43) != nil || len(w.drawAdds) != 0 {
+		t.Fatal("a wounded monster that left the snapshot without EventKill is no corpse")
 	}
 
 	// A World Boss plays boss clips: enraging is its phase transition.
@@ -315,37 +328,38 @@ func TestMonsterAnimStatesComeFromTheSnapshot(t *testing.T) {
 	}
 	wb := protocol.AddSnapshot{EntityID: 90, Kind: 4, Name: boss.Name, HP: 1000, MaxHP: 1000}
 	s = hubSnap(10, wb)
-	w.observe(&s, 30, 0, 0)
+	w.observe(&s, 30)
 	if m := w.mob(90); m == nil || m.bossModel != kilnBossColossus || m.bossState != toonchar.BossAnimIdle {
 		t.Fatalf("world boss: %+v", w.mob(90))
 	}
 	wb.AIState = protocol.MobAIEnrage
 	s = hubSnap(11, wb)
-	w.observe(&s, 31, 0, 0)
+	w.observe(&s, 31)
 	if w.mob(90).bossState != toonchar.BossAnimPhase {
 		t.Fatalf("enraging world boss: %s", w.mob(90).bossState)
 	}
 	wb.AIState = protocol.MobAICast
 	s = hubSnap(12, wb)
-	w.observe(&s, 40, 0, 0)
+	w.observe(&s, 40)
 	if w.mob(90).bossState != toonchar.BossAnimCast {
 		t.Fatalf("casting world boss: %s", w.mob(90).bossState)
 	}
 	wb.AIState, wb.HP = protocol.MobAIChase, 10
 	s = hubSnap(13, wb)
 	s.Events = []protocol.CombatEvent{{ID: 4, Kind: protocol.EventPlayerHit, TargetID: 2, FromX: wb.X, FromZ: wb.Z}}
-	w.observe(&s, 41, 0, 0)
+	w.observe(&s, 41)
 	if w.mob(90).bossState != toonchar.BossAnimAttack {
 		t.Fatalf("world boss blow: %s", w.mob(90).bossState)
 	}
 	s = hubSnap(14)
-	w.observe(&s, 45, 0, 0)
+	s.Events = []protocol.CombatEvent{{ID: 5, Kind: protocol.EventKill, TargetID: 90, ToX: wb.X, ToZ: wb.Z}}
+	w.observe(&s, 45)
 	if w.mob(90) == nil || w.mob(90).bossState != toonchar.BossAnimDeath {
 		t.Fatal("a slain world boss plays its death clip")
 	}
 	// Changing zone forgets everything.
 	d := dungeonSnap(1)
-	w.observe(&d, 46, 0, 0)
+	w.observe(&d, 46)
 	if len(w.mobs) != 0 {
 		t.Fatal("a zone change clears the monsters")
 	}

@@ -90,7 +90,7 @@ func TestExtendedAchievementsTrackClaimAndGrantCosmeticsOnTheServer(t *testing.T
 	}
 }
 
-// TestFestivalClaimsUseTheInjectedServerClock checks that festival commands read the world clock: a check-in on the last hour of 冬幕雪祭 pays, the festival quest it readied lapses once the clock passes the window end, and the profile update reports the new window.
+// TestFestivalClaimsUseTheInjectedServerClock checks that festival commands read the world clock: a check-in on the last hour of 星灯雪祭 pays, the festival quest it readied lapses once the clock passes the window end, and the profile update reports the new window.
 func TestFestivalClaimsUseTheInjectedServerClock(t *testing.T) {
 	w, p := newCollectorWorld(t, progression.NewMemoryStore(), 982)
 	end := time.Date(2031, 3, 1, 0, 0, 0, 0, time.UTC)

@@ -48,7 +48,7 @@ func TestEventSystemFestivalWorldEventsSeasonPassAndSnapshotRestore(t *testing.T
 		t.Fatalf("unexpected shop exchange: cryst=%d->%d tokens=%d", crystPreShop, p.Economy.Crystals, p.Events.FestivalTokens)
 	}
 
-	// 3. The celebrated festival follows the schedule (2026-12-11 is inside 冬幕雪祭), so asking for another theme is refused; then complete World Event #0, and claim World Event chest + Season Pass + Season Challenge.
+	// 3. The celebrated festival follows the schedule (2026-12-11 is inside 星灯雪祭), so asking for another theme is refused; then complete World Event #0, and claim World Event chest + Season Pass + Season Challenge.
 	if _, err := p.SwitchFestivalTheme(now, 1); err == nil || p.Events.FestivalID != 2 {
 		t.Fatalf("SwitchFestivalTheme(1) outside its window: id=%d err=%v", p.Events.FestivalID, err)
 	}
@@ -84,7 +84,7 @@ func TestEventSystemFestivalWorldEventsSeasonPassAndSnapshotRestore(t *testing.T
 	}
 }
 
-// TestFestivalRewardsFollowTheScheduleWindow drives festival claims with an injected clock across the 冬幕雪祭 -> 风花庆典 boundary of data/events.yaml: inside the window every festival reward pays; once the window closes its unclaimed rewards lapse, the theme switches, and a fresh 7-day track starts.
+// TestFestivalRewardsFollowTheScheduleWindow drives festival claims with an injected clock across the 星灯雪祭 -> 花潮庆典 boundary of data/events.yaml: inside the window every festival reward pays; once the window closes its unclaimed rewards lapse, the theme switches, and a fresh 7-day track starts.
 func TestFestivalRewardsFollowTheScheduleWindow(t *testing.T) {
 	b, err := data.Load()
 	if err != nil {
@@ -108,7 +108,7 @@ func TestFestivalRewardsFollowTheScheduleWindow(t *testing.T) {
 		t.Fatalf("blessing inside the window: %v", err)
 	}
 	if p.Events.FestivalID != 2 || p.Events.CheckInDays != 1 {
-		t.Fatalf("inside 冬幕雪祭: festival %d check-ins %d", p.Events.FestivalID, p.Events.CheckInDays)
+		t.Fatalf("inside 星灯雪祭: festival %d check-ins %d", p.Events.FestivalID, p.Events.CheckInDays)
 	}
 
 	// Quest #0 is ready (checked in) but left unclaimed when the window closes.

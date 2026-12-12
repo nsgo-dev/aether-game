@@ -1,10 +1,10 @@
-# Festival schedule. Each window recurs every year on the server clock (UTC): it opens at 00:00 on `start` and closes at 00:00 on `end` (exclusive). A window whose end comes before its start in the calendar wraps across New Year. `festival` indexes progression.FestivalCatalog (0 星落之夜, 1 风花庆典, 2 冬幕雪祭). Festival check-ins, festival quests and the festival blessing only pay out while their window is open; when a window closes its unclaimed rewards lapse and the next window starts a fresh 7-day track.
+# Festival schedule. Each window recurs every year on the server clock (UTC): it opens at 00:00 on `start` and closes at 00:00 on `end` (exclusive). A window whose end comes before its start in the calendar wraps across New Year. `festival` indexes progression.FestivalCatalog (0 星落之夜, 1 花潮庆典, 2 星灯雪祭). Festival check-ins, festival quests and the festival blessing only pay out while their window is open; when a window closes its unclaimed rewards lapse and the next window starts a fresh 7-day track.
 festivals:
-  - id: winter-veil
+  - id: lantern-snow
     festival: 2
     start: "12-01"
     end: "03-01"
-  - id: windflower
+  - id: bloomtide
     festival: 1
     start: "03-01"
     end: "08-01"

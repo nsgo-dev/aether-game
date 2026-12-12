@@ -33,8 +33,8 @@ type FestivalDef struct {
 // FestivalCatalog lists the 3 seasonal Festival themes.
 var FestivalCatalog = [3]FestivalDef{
 	{ID: 0, Name: "星落之夜", Subtitle: "流星雨祈福盛典 · 登录即领 300 星辉结晶", Token: "星落徽章", Blessing: "星落赐福", ColorRGB: 0x7c3aed},
-	{ID: 1, Name: "风花庆典", Subtitle: "风起草原花海巡游与风琴诗会", Token: "风花徽章", Blessing: "风花赐福", ColorRGB: 0x16a34a},
-	{ID: 2, Name: "冬幕雪祭", Subtitle: "龙脊星灯暖炉盛宴与雪原寻礼", Token: "雪祭徽章", Blessing: "冬幕赐福", ColorRGB: 0x0284c7},
+	{ID: 1, Name: "花潮庆典", Subtitle: "风起草原花海巡游与风琴诗会", Token: "花潮徽章", Blessing: "花潮赐福", ColorRGB: 0x16a34a},
+	{ID: 2, Name: "星灯雪祭", Subtitle: "龙脊星灯暖炉盛宴与雪原寻礼", Token: "雪祭徽章", Blessing: "雪祭赐福", ColorRGB: 0x0284c7},
 }
 
 // FestivalCheckInDay describes one day of the 7-day Festival check-in track.

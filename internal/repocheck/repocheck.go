@@ -22,11 +22,11 @@ type Hit struct {
 }
 
 // deniedWords are matched case-insensitively on word boundaries after identifiers are split into words (camelCase and snake_case), so ElementPyro and item_skyward_blade are caught while words such as "pyrotechnic" are not.
-var deniedWords = regexp.MustCompile(`(?i)\b(?:genshin|teyvat|mondstadt|mora|katheryne|paimon|liyue|inazuma|sumeru|fontaine|natlan|snezhnaya|anemo\w*|pyro|cryo|electro|hydro|geo|dendro|\w*ocul(?:us|i)|statues? of the seven|skyward|superconduct\w*|favonius|hearthstones?|abyss ?mages?|ruin guards?|keqing|chiori|diluc|kaeya|chongyun|venti|windblume|wow|world of warcraft|warcraft|azeroth|bagnon|dragonflight)\b|\bmythic ?\+`)
+var deniedWords = regexp.MustCompile(`(?i)\b(?:genshin|teyvat|mondstadt|mora|katheryne|paimon|liyue|inazuma|sumeru|fontaine|natlan|snezhnaya|anemo\w*|pyro|cryo|electro|hydro|geo|dendro|\w*ocul(?:us|i)|statues? of the seven|skyward|superconduct\w*|favonius|hearthstones?|abyss ?mages?|ruin guards?|keqing|chiori|diluc|kaeya|chongyun|venti|windblume|winter[- ]?veil|wow|world of warcraft|warcraft|azeroth|bagnon|dragonflight)\b|\bmythic ?\+`)
 
 // deniedCJK are matched as plain substrings because \b does not apply between CJK characters.
 var deniedCJK = []string{
-	"原神", "提瓦特", "蒙德", "摩拉", "凯瑟琳", "派蒙", "风神瞳", "七天神像", "神之眼", "风之翼", "元素爆发", "元素战技", "天空之刃", "大秘境", "史诗钥石", "魔兽", "炉石", "诺艾尔", "芭芭拉", "莫娜", "刻晴", "千织", "迪卢克", "凯亚", "·琴", "深渊法师", "遗迹守卫", "圣遗物", "瓦格纳", "西风骑士", "风花节",
+	"原神", "提瓦特", "蒙德", "摩拉", "凯瑟琳", "派蒙", "风神瞳", "七天神像", "神之眼", "风之翼", "元素爆发", "元素战技", "天空之刃", "大秘境", "史诗钥石", "魔兽", "炉石", "诺艾尔", "芭芭拉", "莫娜", "刻晴", "千织", "迪卢克", "凯亚", "·琴", "深渊法师", "遗迹守卫", "圣遗物", "瓦格纳", "西风骑士", "风花节", "风花", "冬幕",
 }
 
 var (
@@ -42,7 +42,7 @@ func splitIdentifiers(line string) string {
 }
 
 // deniedStems is a cheap substring prefilter: a line runs through the deniedWords regexp only when its lowercase form contains one of these stems. Every deniedWords alternative must contain one of them.
-var deniedStems = []string{"genshin", "teyvat", "mondstadt", "mora", "katheryne", "paimon", "liyue", "inazuma", "sumeru", "fontaine", "natlan", "snezhnaya", "anemo", "pyro", "cryo", "electro", "hydro", "geo", "dendro", "ocul", "statue", "skyward", "superconduct", "favonius", "hearthstone", "abyss", "ruin", "keqing", "chiori", "diluc", "kaeya", "chongyun", "venti", "windblume", "wow", "warcraft", "azeroth", "bagnon", "dragonflight", "mythic"}
+var deniedStems = []string{"genshin", "teyvat", "mondstadt", "mora", "katheryne", "paimon", "liyue", "inazuma", "sumeru", "fontaine", "natlan", "snezhnaya", "anemo", "pyro", "cryo", "electro", "hydro", "geo", "dendro", "ocul", "statue", "skyward", "superconduct", "favonius", "hearthstone", "abyss", "ruin", "keqing", "chiori", "diluc", "kaeya", "chongyun", "venti", "windblume", "veil", "wow", "warcraft", "azeroth", "bagnon", "dragonflight", "mythic"}
 
 func hasDeniedStem(line string) bool {
 	lower := strings.ToLower(line)

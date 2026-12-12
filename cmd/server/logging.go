@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net/url"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nsgo-dev/aether-game/pkg/server"
@@ -77,6 +79,90 @@ func newLogger(w io.Writer, level slog.Level, jsonOut bool) *slog.Logger {
 		return slog.New(slog.NewJSONHandler(w, opts))
 	}
 	return slog.New(slog.NewTextHandler(w, opts))
+}
+
+// logQueueSize is how many log records the server buffers between the goroutines that log (the Host, room and HTTP goroutines) and the one that writes them.
+const logQueueSize = 4096
+
+// asyncLogQueue moves log records off the goroutines that produce them: a stalled log sink (a full pipe, a slow terminal or collector) would otherwise block the Host goroutine inside a connection or join log call and stall every room behind it. When the queue is full a record is dropped and counted, and the writer reports the count with its next record.
+type asyncLogQueue struct {
+	mu      sync.RWMutex
+	closed  bool
+	ch      chan asyncLogEntry
+	dropped atomic.Uint64
+	done    chan struct{}
+}
+
+type asyncLogEntry struct {
+	h slog.Handler
+	r slog.Record
+}
+
+// asyncLogHandler is the slog.Handler side of an asyncLogQueue: each derived handler (With, WithGroup) keeps its own inner handler and shares the queue.
+type asyncLogHandler struct {
+	inner slog.Handler
+	q     *asyncLogQueue
+}
+
+// newAsyncLogHandler wraps inner so logging never blocks on its writer. flush stops the writer after it wrote every queued record; records logged after flush are written synchronously.
+func newAsyncLogHandler(inner slog.Handler, size int) (h slog.Handler, flush func()) {
+	q := &asyncLogQueue{ch: make(chan asyncLogEntry, max(1, size)), done: make(chan struct{})}
+	go q.run()
+	var once sync.Once
+	return &asyncLogHandler{inner: inner, q: q}, func() {
+		once.Do(func() {
+			q.mu.Lock()
+			q.closed = true
+			close(q.ch)
+			q.mu.Unlock()
+			<-q.done
+		})
+	}
+}
+
+func (q *asyncLogQueue) run() {
+	defer close(q.done)
+	for e := range q.ch {
+		q.reportDropped(e.h)
+		_ = e.h.Handle(context.Background(), e.r)
+	}
+}
+
+// reportDropped writes how many records were dropped since the last report through h.
+func (q *asyncLogQueue) reportDropped(h slog.Handler) {
+	n := q.dropped.Swap(0)
+	if n == 0 {
+		return
+	}
+	r := slog.NewRecord(time.Now(), slog.LevelWarn, "log records dropped: the log writer fell behind", 0)
+	r.AddAttrs(slog.String("event", "log.dropped"), slog.Uint64("count", n))
+	_ = h.Handle(context.Background(), r)
+}
+
+func (h *asyncLogHandler) Enabled(ctx context.Context, l slog.Level) bool {
+	return h.inner.Enabled(ctx, l)
+}
+
+func (h *asyncLogHandler) Handle(ctx context.Context, r slog.Record) error {
+	h.q.mu.RLock()
+	defer h.q.mu.RUnlock()
+	if h.q.closed {
+		return h.inner.Handle(ctx, r)
+	}
+	select {
+	case h.q.ch <- asyncLogEntry{h: h.inner, r: r.Clone()}:
+	default:
+		h.q.dropped.Add(1)
+	}
+	return nil
+}
+
+func (h *asyncLogHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &asyncLogHandler{inner: h.inner.WithAttrs(attrs), q: h.q}
+}
+
+func (h *asyncLogHandler) WithGroup(name string) slog.Handler {
+	return &asyncLogHandler{inner: h.inner.WithGroup(name), q: h.q}
 }
 
 // discardLogger drops everything.

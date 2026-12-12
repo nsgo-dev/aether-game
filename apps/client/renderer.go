@@ -1484,7 +1484,7 @@ func (r *toonRenderer) buildScene(dev *gpu.Device, w, h int, snap protocol.Snaps
 	if r.anims == nil {
 		r.anims = newAnimWorld()
 	}
-	r.anims.observe(&snap, elapsedSec, focus.X, focus.Z)
+	r.anims.observe(&snap, elapsedSec)
 
 	isFrost := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 1
 	isAstral := snap.Zone == protocol.ZoneDungeon && snap.EncounterIndex == 2

@@ -25,8 +25,6 @@ const (
 	mobStrikeRadius = 1.6
 	// bossStrikeRadius (m) attributes a player hit to the dungeon boss.
 	bossStrikeRadius = 2.5
-	// corpseViewRadius (m): a damaged monster that leaves the snapshot within it died there (the server only drops monsters at zero health or beyond its 96 m view radius).
-	corpseViewRadius = 80
 	// corpseLingerSec is how long a monster corpse stays after its death clip; World Bosses and dungeon bosses lie for bossCorpseSec.
 	corpseLingerSec = 1.0
 	bossCorpseSec   = 6.0
@@ -384,15 +382,17 @@ type animWorld struct {
 	seenEvents map[uint32]float32
 	peerHitSec map[netplay.PeerID]float32
 	mobs       map[uint32]*mobAnim
-	boss       bossAnimTracker
-	bossState  toonchar.BossAnimState
-	bossSince  float32
+	// killed holds when the server's EventKill for an enemy entity arrived; a monster that leaves the snapshot is a corpse only if it is here, never because it merely went out of view, evaded or despawned.
+	killed    map[uint32]float32
+	boss      bossAnimTracker
+	bossState toonchar.BossAnimState
+	bossSince float32
 	// drawAdds is the snapshot's monsters followed by the corpses still dying.
 	drawAdds []protocol.AddSnapshot
 }
 
 func newAnimWorld() *animWorld {
-	return &animWorld{seenEvents: map[uint32]float32{}, peerHitSec: map[netplay.PeerID]float32{}, mobs: map[uint32]*mobAnim{}}
+	return &animWorld{seenEvents: map[uint32]float32{}, peerHitSec: map[netplay.PeerID]float32{}, mobs: map[uint32]*mobAnim{}, killed: map[uint32]float32{}}
 }
 
 func (w *animWorld) reset(snap *protocol.Snapshot) {
@@ -400,11 +400,12 @@ func (w *animWorld) reset(snap *protocol.Snapshot) {
 	clear(w.seenEvents)
 	clear(w.peerHitSec)
 	clear(w.mobs)
+	clear(w.killed)
 	w.boss.reset()
 }
 
-// observe ingests snap at nowSec (seconds on the renderer clock); focusX/focusZ is where the camera looks. It is called every frame: transitions are read once per new snapshot tick, timers advance every frame.
-func (w *animWorld) observe(snap *protocol.Snapshot, nowSec, focusX, focusZ float32) {
+// observe ingests snap at nowSec (seconds on the renderer clock). It is called every frame: transitions are read once per new snapshot tick, timers advance every frame.
+func (w *animWorld) observe(snap *protocol.Snapshot, nowSec float32) {
 	if !w.started || snap.Zone != w.zone || snap.EncounterIndex != w.encounter {
 		w.reset(snap)
 	}
@@ -418,11 +419,20 @@ func (w *animWorld) observe(snap *protocol.Snapshot, nowSec, focusX, focusZ floa
 				delete(w.seenEvents, id)
 			}
 		}
+		for id, at := range w.killed {
+			if nowSec-at > seenEventTTL {
+				delete(w.killed, id)
+			}
+		}
 		for _, ev := range snap.Events {
 			if _, seen := w.seenEvents[ev.ID]; seen {
 				continue
 			}
 			w.seenEvents[ev.ID] = nowSec
+			if ev.Kind == protocol.EventKill {
+				w.killed[ev.TargetID] = nowSec
+				continue
+			}
 			if ev.Kind != protocol.EventPlayerHit {
 				continue
 			}
@@ -474,7 +484,8 @@ func (w *animWorld) observe(snap *protocol.Snapshot, nowSec, focusX, focusZ floa
 			if m.seenTick == snap.Tick || m.dead {
 				continue
 			}
-			if m.add.HP < m.add.MaxHP && dist2(m.add.X, m.add.Z, focusX, focusZ) < corpseViewRadius*corpseViewRadius {
+			if _, killed := w.killed[id]; killed {
+				delete(w.killed, id)
 				m.dead, m.deadAt = true, nowSec
 				m.add.HP, m.add.AIState, m.add.CastProgress = 0, protocol.MobAIPatrol, 0
 				continue

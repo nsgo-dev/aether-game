@@ -85,7 +85,9 @@ func main() {
 		fmt.Fprintln(os.Stderr, "aether-server:", err)
 		os.Exit(2)
 	}
-	logger := newLogger(os.Stderr, level, *logJSON).With("service", "aether-server")
+	logHandler, flushLogs := newAsyncLogHandler(newLogger(os.Stderr, level, *logJSON).Handler(), logQueueSize)
+	defer flushLogs()
+	logger := slog.New(logHandler).With("service", "aether-server")
 	if *authSecret, err = resolveSecret("-auth-secret", *authSecret, *authSecretFile, envAuthSecret, os.Getenv, os.ReadFile); err != nil {
 		fmt.Fprintln(os.Stderr, "aether-server:", err)
 		os.Exit(2)
@@ -107,6 +109,7 @@ func main() {
 		sqlStore, err := progression.OpenStore(dsn)
 		if err != nil {
 			logger.Error("cannot open the character store", "event", "store.open.error", "dsn", safeDSN(dsn), "err", err)
+			flushLogs()
 			os.Exit(1)
 		}
 		defer func() { _ = sqlStore.Close() }()
@@ -158,6 +161,7 @@ func main() {
 	}, logger)
 	if err != nil {
 		logger.Error("exit", "event", "server.exit", "err", err)
+		flushLogs()
 		os.Exit(1)
 	}
 }
