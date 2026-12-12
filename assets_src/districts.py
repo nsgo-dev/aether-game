@@ -762,19 +762,78 @@ def street_life():
 
 
 def paving():
-    for name, dark, light, edge in [
-        ("slate_walk", SLATE, PEARL, INK),
-        ("gold_walk", "d1995c", HONEY, LAPIS),
-        ("tile_walk", "99b7ca", WHITE, COBALT),
-        ("wood_walk", BRONZE, OAK, BARK),
-    ]:
-        box(0, -0.046, 0, 4, 0.12, 5, dark)
-        for i in range(6):
+    # The dark bedding shows between stones. Keep the walking faces within 4 cm of the terrain.
+    def bed(width, color):
+        box(0, -0.052, 0, width, 0.12, 5, color)
+
+    def slab(x, z, w, d, color):
+        tiers(x, z, [(0.005, w / 2, d / 2), (0.024, w / 2, d / 2), (0.036, w / 2 - 0.012, d / 2 - 0.012)], color)
+
+    # Jiangnan running bond with paired pebble borders.
+    bed(4, "414856")
+    for i in range(10):
+        z = (i - 4.5) / 2
+        cuts = [-1.6, -0.8, 0.8, 1.6] if i % 2 else [-1.6, 0, 1.6]
+        for a, b in zip(cuts, cuts[1:]):
+            slab((a + b) / 2, z, b - a - 0.022, 0.478, SLATE)
+        for side in SIDES:
+            slab(side * 1.93, z, 0.125, 0.48, "78838b")
             for j in SIDES:
-                box(j * 0.88, 0.017, i * 5 / 6 - 25 / 12, 1.72, 0.036, 0.78, light if (i + j) % 3 else dark)
-        for j in SIDES:
-            box(j * 1.89, 0.023, 0, 0.12, 0.031, 5, edge)
-        export(name)
+                post(side * 1.73, z + j * 0.125, 0.007, 0.024, 0.105, "afb6aa" if i % 2 else "737e78", 6)
+    export("slate_walk")
+
+    # Broad granite flags and a darker central course on the shrine approach.
+    bed(4, "4a4847")
+    for i in range(6):
+        z = (i - 2.5) * 5 / 6
+        slab(0, z, 1.36, 0.807, STONE)
+        for side in SIDES:
+            slab(side * 1.23, z, 1.05, 0.807, PEARL)
+            slab(side * 1.89, z, 0.21, 0.807, "949188")
+    export("shrine_walk")
+
+    # Cross-laid timber with recessed seams and iron fasteners.
+    bed(4, "482f29")
+    for i in range(16):
+        z = (i - 7.5) * 5 / 16
+        slab(0, z, 3.62, 0.294, OAK)
+        for side in SIDES:
+            post(side * 1.61, z, 0.035, 0.005, 0.035, "36404b", 6)
+    for side in SIDES:
+        slab(side * 1.91, 0, 0.16, 4.99, "966341")
+        # Windblown snow gathers against each edge, leaving most of the fasteners exposed.
+        ridge = []
+        for i in range(25):
+            z = i * 5 / 24 - 2.5
+            wave = 0.5 + 0.32 * sin(tau * i / 12 + side) + 0.18 * cos(tau * i / 8)
+            section = [(1.76 - 0.25 * wave, 0.025), (1.84, 0.05 + 0.045 * wave), (1.99, 0.052), (1.99, 0.021)]
+            ridge.append([(side * x, y, z) for x, y in (section if side > 0 else reversed(section))])
+        loft(ridge, FROST)
+    export("wood_walk")
+
+    # Sandstone processional way edged with lapis and gold lozenges.
+    bed(4, "92623b")
+    for side in SIDES:
+        for i in range(5):
+            slab(side * 0.79, i - 2, 1.55, 0.974, HONEY)
+        slab(side * 1.8, 0, 0.39, 4.99, LAPIS)
+        for i in range(10):
+            post(side * 1.8, (i - 4.5) / 2, 0.035, 0.005, 0.15, GOLD, 4)
+    export("gold_walk")
+
+    # Narrow lime-jointed coastal lane with a cobalt meander on each edge.
+    bed(2.5, WHITE)
+    for i in range(10):
+        z = (i - 4.5) / 2
+        seam = 0.18 * sin(i * 2.4)
+        for side in SIDES:
+            slab((side * 0.91 + seam) / 2, z, 0.87 - side * seam, 0.46, "99b7ca")
+            box(side * 1.08, 0.019, z, 0.3, 0.033, 0.48, WHITE)
+            box(side * 1.08, 0.037, z, 0.22, 0.005, 0.05, COBALT)
+            for direction in SIDES:
+                x = side * (1.08 + direction * (-1) ** i * 0.085)
+                box(x, 0.037, z + direction * 0.1375, 0.05, 0.005, 0.225, COBALT)
+    export("tile_walk")
 
 
 if __name__ == "__main__":

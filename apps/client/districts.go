@@ -8,9 +8,33 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/toonchar"
 	"github.com/nsgo-dev/aether-game/pkg/world"
 	"github.com/nsgo-dev/game/pkg/math3d"
+	"github.com/nsgo-dev/game/pkg/world3d"
 	"github.com/nsgo-dev/nsgo/base"
 	"github.com/nsgo-dev/nsgo/core"
 )
+
+func pavingHalfWidth(model string) float32 {
+	if model == "tile_walk" {
+		return 1.25
+	}
+	return 2
+}
+
+// Each five-metre run follows two heightmap cells. Split only at grade changes so flat streets keep one draw per run.
+func pavingTransforms(terrain *world3d.Heightmap, x, z, halfWidth float32) []math3d.Mat4 {
+	height := func(at float32) float32 {
+		return max(world.GroundHeight(terrain, x-halfWidth, at), world.GroundHeight(terrain, x, at), world.GroundHeight(terrain, x+halfWidth, at))
+	}
+	a, m, b := height(z-2.5), height(z), height(z+2.5)
+	segment := func(center, length, lo, hi float32) math3d.Mat4 {
+		dy := lo - hi
+		return composeNodeMat(x, (lo+hi)*.5, center, float32(math.Atan2(float64(dy), float64(length))), 0, 0, math3d.Vec3{X: 1, Y: 1, Z: float32(math.Hypot(float64(length), float64(dy))) / 5})
+	}
+	if math.Abs(float64(m-(a+b)*.5)) < .002 {
+		return []math3d.Mat4{segment(z, 5, a, b)}
+	}
+	return []math3d.Mat4{segment(z-1.25, 2.5, a, m), segment(z+1.25, 2.5, m, b)}
+}
 
 func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 	add := func(p staticProp) { *dst = append(*dst, p) }
@@ -31,13 +55,11 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 			y := world.GroundHeight(r.terrain, x, z)
 			size := obj.Scale
 			scale := math3d.Vec3{X: size, Y: size, Z: size}
-			pitch := float32(0)
-			path := strings.HasSuffix(obj.Model, "_walk")
-			if path {
-				// Each tile spans one grid cell along the road, including the two sloping shrine approaches.
-				dy := world.GroundHeight(r.terrain, x, z-2.5) - world.GroundHeight(r.terrain, x, z+2.5)
-				pitch = float32(math.Atan2(float64(dy), 5))
-				scale.Z = float32(math.Hypot(5, float64(dy)) / 5)
+			if strings.HasSuffix(obj.Model, "_walk") {
+				for _, xf := range pavingTransforms(r.terrain, x, z, pavingHalfWidth(obj.Model)) {
+					addStaticWorldProp(add, r.field[obj.Model], x, xf[13], xf[14], 6, 96, xf, false)
+				}
+				continue
 			}
 			if obj.Model == "moon_bridge" {
 				y = world.GroundHeight(r.terrain, x+6, z)
@@ -45,7 +67,7 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 			if obj.Model == "river_punt" {
 				y, _, _ = world.WaterSurfaceAt(r.terrain, x, z)
 			}
-			xf := composeNodeMat(x, y, z, pitch, obj.Yaw, 0, scale)
+			xf := composeNodeMat(x, y, z, 0, obj.Yaw, 0, scale)
 			radius, reach := float32(10)*size, float32(96)
 			switch obj.Model {
 			case "sun_pyramid", "hill_pagoda", "timber_hall", "azure_dome", "sail_mill", "sun_gate":
@@ -53,7 +75,7 @@ func (r *toonRenderer) appendDistricts(dst *[]staticProp) {
 			case "stone_light", "lantern", "river_punt":
 				radius, reach = 4*size, 62
 			}
-			addStaticWorldProp(add, r.field[obj.Model], x, y, z, radius, reach, xf, !path)
+			addStaticWorldProp(add, r.field[obj.Model], x, y, z, radius, reach, xf, true)
 			r.groundContact(add, obj.Model, x, y, z, obj.Yaw, size)
 			if obj.Model == "flower_cherry" {
 				r.hubSakuraAnchors = append(r.hubSakuraAnchors, math3d.Vec3{X: x, Y: y + 5*size, Z: z})
@@ -159,8 +181,8 @@ func drawDistrictPlan(d *core.Drawing, spot world.FastTravelSpot, scale float32,
 			w, h = 2.5*obj.Scale, .3
 		case "timber_quay":
 			w, h, color = 5, 2, 0xe8ba78
-		case "wood_walk", "slate_walk", "gold_walk", "tile_walk":
-			w, h, color = 2, 2.5, 0xffe6af
+		case "tile_walk", "wood_walk", "slate_walk", "shrine_walk", "gold_walk":
+			w, h, color = pavingHalfWidth(obj.Model), 2.5, 0xffe6af
 		}
 		sn, cs := math.Sincos(float64(obj.Yaw))
 		d.BeginPath()
