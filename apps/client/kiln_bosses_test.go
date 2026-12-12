@@ -114,7 +114,17 @@ func TestBossModelsSkinAndPlayEveryState(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", spec.file, err)
 		}
-		if got, want := m.rig.JointCount(), len(spec.rig.Parts)+1; got != want || want < 5 {
+		// Regions with the same role, pivot and swing are one part.
+		type partKey struct {
+			role  toonchar.BossPartRole
+			pivot math3d.Vec3
+			swing float32
+		}
+		distinct := map[partKey]bool{}
+		for _, p := range spec.rig.Parts {
+			distinct[partKey{p.Role, p.Pivot, p.Swing}] = true
+		}
+		if got, want := m.rig.JointCount(), len(distinct)+1; got != want || want < 5 {
 			t.Fatalf("%s: rig has %d joints, want %d (at least 4 moving parts)", spec.file, got, want)
 		}
 		// Each part bone fully owns some vertices; the body bone owns the rest.
@@ -165,6 +175,57 @@ func TestBossModelsSkinAndPlayEveryState(t *testing.T) {
 		}
 		if spec.rig.FallSideways != (m.rig.ClipFor(toonchar.BossAnimDeath).Name == "boss_death_side") {
 			t.Fatalf("%s: death clip %s does not match its rig", spec.file, m.rig.ClipFor(toonchar.BossAnimDeath).Name)
+		}
+	}
+}
+
+// bossTearCap is the most any triangle edge of a boss model may stretch while it plays a clip (skinned length over rest length). A piece that turns rigidly with one bone (the CAD bosses) never stretches; a sculpted joint that bends shows its outer side stretched by up to about half across the blend band, and a cap of 1.6 holds that while a region cut through a limb or a halo split between two bones (3.7 to 13.4 before the rigs were fitted to their meshes) fails at once.
+const bossTearCap = 1.6
+
+// Every boss plays every state, death included, without tearing its mesh: no edge longer than 1% of the model's height stretches beyond bossTearCap at any moment of any clip.
+func TestBossSkinningDoesNotTear(t *testing.T) {
+	for idx, spec := range kilnBossModels {
+		m, err := loadKilnBossCPU(idx)
+		if err != nil {
+			t.Fatalf("%s: %v", spec.file, err)
+		}
+		minEdge := m.rig.Height() * 0.01
+		for st := range toonchar.BossAnimStateCount {
+			clip := m.rig.ClipFor(st)
+			worst, worstAt := float32(0), float32(0)
+			const steps = 48
+			for i := range steps + 1 {
+				at := clip.Duration * float32(i) / steps
+				pose := m.rig.SkinMatrices(clip, at)
+				for _, p := range m.prims {
+					skinned := make([]math3d.Vec3, len(p.mesh.Positions))
+					for vi, pos := range p.mesh.Positions {
+						j, w := p.mesh.Joints[vi], p.mesh.Weights[vi]
+						ws := [4]float32{w.X, w.Y, w.Z, w.W}
+						for k := range 4 {
+							if ws[k] > 0 {
+								skinned[vi] = skinned[vi].Add(pose[j[k]].TransformPoint(pos).Scale(ws[k]))
+							}
+						}
+					}
+					for e := 0; e+2 < len(p.mesh.Indices); e += 3 {
+						tri := p.mesh.Indices[e : e+3]
+						for k := range 3 {
+							a, b := tri[k], tri[(k+1)%3]
+							rest := p.mesh.Positions[a].Dist(p.mesh.Positions[b])
+							if rest < minEdge {
+								continue
+							}
+							if r := skinned[a].Dist(skinned[b]) / rest; r > worst {
+								worst, worstAt = r, at
+							}
+						}
+					}
+				}
+			}
+			if worst > bossTearCap {
+				t.Errorf("%s: %s stretches an edge %.2fx at %.2fs (cap %.1f)", spec.file, clip.Name, worst, worstAt, bossTearCap)
+			}
 		}
 	}
 }

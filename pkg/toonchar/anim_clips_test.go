@@ -237,7 +237,7 @@ func TestBossRigSkinsPartsAndPlaysEveryState(t *testing.T) {
 		},
 	}
 	pts := testBossBlock()
-	rig, joints, weights := toonchar.NewBossRig(desc, pts)
+	rig, joints, weights := toonchar.NewBossRig(desc, pts, nil)
 	if rig.JointCount() != 4 || len(joints) != len(pts) || len(weights) != len(pts) {
 		t.Fatalf("rig has %d joints for %d parts; %d joint and %d weight entries for %d vertices", rig.JointCount(), len(desc.Parts), len(joints), len(weights), len(pts))
 	}
@@ -310,7 +310,7 @@ func TestBossRigSkinsPartsAndPlaysEveryState(t *testing.T) {
 
 	side := desc
 	side.FallSideways = true
-	sideRig, _, _ := toonchar.NewBossRig(side, pts)
+	sideRig, _, _ := toonchar.NewBossRig(side, pts, nil)
 	if sideRig.ClipFor(toonchar.BossAnimDeath) == death {
 		t.Fatal("a rig that falls sideways needs its own death clip")
 	}
@@ -325,6 +325,77 @@ func TestBossRigSkinsPartsAndPlaysEveryState(t *testing.T) {
 	}
 	if anim.Clip() != rig.ClipFor(toonchar.BossAnimCast) {
 		t.Fatal("the animator must report the clip it plays")
+	}
+}
+
+// A RigidPieces rig binds every connected piece wholly to one bone, regions sharing a role and pivot drive one bone, and Blend spreads a sculpted joint's weight along the surface.
+func TestBossRigPiecesRegionsAndBlend(t *testing.T) {
+	// Two separate quads (two triangles each) side by side along X, and a tall strip of quads up Y.
+	quad := func(x0, y0, x1, y1 float32) []math3d.Vec3 {
+		return []math3d.Vec3{{X: x0, Y: y0}, {X: x1, Y: y0}, {X: x1, Y: y1}, {X: x0, Y: y1}}
+	}
+	var pts []math3d.Vec3
+	var idx []uint32
+	addQuad := func(q []math3d.Vec3) {
+		o := uint32(len(pts))
+		pts = append(pts, q...)
+		idx = append(idx, o, o+1, o+2, o, o+2, o+3)
+	}
+	addQuad(quad(0, 0, 1, 1)) // piece A: x 0..1
+	addQuad(quad(2, 0, 4, 1)) // piece B: x 2..4
+	boneOf := func(joints [][4]uint16, weights []math3d.Vec4, vi int) (uint16, float32) {
+		return joints[vi][0], weights[vi].X
+	}
+	desc := toonchar.BossRigDesc{RigidPieces: true, Parts: []toonchar.BossPartDesc{
+		// Holds piece B whole; cuts through piece A, which therefore stays with the body.
+		{Role: toonchar.BossPartArmL, Min: math3d.Vec3{X: 0.1}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1}, Pivot: math3d.Vec3{X: 0.5}},
+	}}
+	_, joints, weights := toonchar.NewBossRig(desc, pts, idx)
+	for vi := range pts {
+		bone, w := boneOf(joints, weights, vi)
+		if inA := vi < 4; (inA && w > 0) || (!inA && (bone != 1 || w < 0.999)) {
+			t.Fatalf("vertex %d at %v binds bone %d with weight %.2f; piece A belongs to the body, piece B wholly to the part", vi, pts[vi], bone, w)
+		}
+	}
+
+	// Two regions with one role and pivot are one bone.
+	two := toonchar.BossRigDesc{Parts: []toonchar.BossPartDesc{
+		{Role: toonchar.BossPartArmL, Min: math3d.Vec3{}, Max: math3d.Vec3{X: 0.2, Y: 1, Z: 1}, Pivot: math3d.Vec3{X: 0.5}},
+		{Role: toonchar.BossPartArmL, Min: math3d.Vec3{X: 0.8}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1}, Pivot: math3d.Vec3{X: 0.5}},
+		{Role: toonchar.BossPartHead, Min: math3d.Vec3{X: 0.4}, Max: math3d.Vec3{X: 0.6, Y: 1, Z: 1}, Pivot: math3d.Vec3{X: 0.5}},
+	}}
+	rig, _, _ := toonchar.NewBossRig(two, pts, idx)
+	if rig.JointCount() != 3 {
+		t.Fatalf("two regions of one part and a head give %d joints, want 3", rig.JointCount())
+	}
+
+	// A strip of 20 unit quads up Y, one surface: the part above y=10 blends into the body over ±2 along the surface.
+	pts, idx = nil, nil
+	for i := range 21 {
+		pts = append(pts, math3d.Vec3{X: 0, Y: float32(i)}, math3d.Vec3{X: 1, Y: float32(i)})
+	}
+	for i := range 20 {
+		o := uint32(2 * i)
+		idx = append(idx, o, o+1, o+3, o, o+3, o+2)
+	}
+	strip := toonchar.BossRigDesc{Blend: 0.1, Parts: []toonchar.BossPartDesc{
+		{Role: toonchar.BossPartHead, Min: math3d.Vec3{Y: 0.5}, Max: math3d.Vec3{X: 1, Y: 1, Z: 1}, Pivot: math3d.Vec3{X: 0.5, Y: 0.5}},
+	}}
+	_, joints, weights = toonchar.NewBossRig(strip, pts, idx)
+	prev := float32(-1)
+	for i := range 21 {
+		_, w := boneOf(joints, weights, 2*i)
+		y := float32(i)
+		switch {
+		case y <= 7.5 && w > 1e-3, y >= 12.5 && w < 0.999:
+			t.Fatalf("at y=%v the head weight is %.3f outside the blend band", y, w)
+		case w < prev:
+			t.Fatalf("the head weight falls from %.3f to %.3f at y=%v", prev, w, y)
+		}
+		prev = w
+	}
+	if _, w := boneOf(joints, weights, 2*10); w < 0.3 || w > 0.7 {
+		t.Fatalf("at the region's boundary the head weight is %.3f, want about half", w)
 	}
 }
 

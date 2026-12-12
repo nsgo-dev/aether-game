@@ -53,89 +53,106 @@ func bossPart(role toonchar.BossPartRole, lo, hi math3d.Vec3, feather float32, p
 	return toonchar.BossPartDesc{Role: role, Min: lo, Max: hi, Feather: feather, Pivot: pivot}
 }
 
+// swung scales how far the clips move part (BossPartDesc.Swing).
+func swung(swing float32, part toonchar.BossPartDesc) toonchar.BossPartDesc {
+	part.Swing = swing
+	return part
+}
+
 // kilnBossModels describes every boss model. Rig regions are normalized to each model's bounds (X right, Y up, Z front) and were fitted to the sculpts: limbs, heads, wings, tails and pedestals move, the rest follows the body.
 var kilnBossModels = [kilnBossCount]kilnBossModel{
 	kilnBossSentinel: {
 		file: "boss_aether_sentinel.glb", base: [4]float32{0.86, 0.84, 0.78, 1}, shadow: [3]float32{0.44, 0.50, 0.58}, rim: [3]float32{0.62, 1.0, 0.90}, height: 7.4,
-		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.5), Parts: []toonchar.BossPartDesc{
-			bossPart(toonchar.BossPartHead, nv(0.34, 0.66, 0.3), nv(0.66, 1, 1), 0.05, nv(0.5, 0.64, 0.5)),
-			bossPart(toonchar.BossPartArmL, nv(0.77, 0.1, 0.42), nv(1, 0.6, 1), 0.05, nv(0.745, 0.6, 0.5)),
-			bossPart(toonchar.BossPartArmR, nv(0, 0.1, 0.42), nv(0.23, 0.6, 1), 0.05, nv(0.255, 0.6, 0.5)),
-			bossPart(toonchar.BossPartWingL, nv(0.6, 0.55, 0), nv(1, 0.82, 0.4), 0.05, nv(0.62, 0.6, 0.3)),
-			bossPart(toonchar.BossPartWingR, nv(0, 0.55, 0), nv(0.4, 0.82, 0.4), 0.05, nv(0.38, 0.6, 0.3)),
-			bossPart(toonchar.BossPartSpire, nv(0.3, 0, 0.2), nv(0.7, 0.28, 0.8), 0.05, nv(0.5, 0.33, 0.5)),
+		// One sculpted surface: the head turns at the neck, the arms at the top of the upper arm below the shoulder ball, the vanes at their mount behind the shoulders, and the spire sways under the waist ring. The spire cannot spin: it is fused to the torso.
+		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.5), Blend: 0.08, Parts: []toonchar.BossPartDesc{
+			bossPart(toonchar.BossPartHead, nv(0.34, 0.649, 0), nv(0.66, 1, 1), 0.02, nv(0.5, 0.649, 0.5)),
+			swung(0.7, bossPart(toonchar.BossPartArmL, nv(0.723, 0, 0.3), nv(1, 0.561, 1), 0.02, nv(0.773, 0.572, 0.5))),
+			swung(0.7, bossPart(toonchar.BossPartArmR, nv(0, 0, 0.3), nv(0.277, 0.561, 1), 0.02, nv(0.227, 0.572, 0.5))),
+			swung(0.6, bossPart(toonchar.BossPartWingL, nv(0.66, 0.572, 0), nv(1, 0.8, 0.4), 0.02, nv(0.678, 0.616, 0.264))),
+			swung(0.6, bossPart(toonchar.BossPartWingR, nv(0, 0.572, 0), nv(0.34, 0.8, 0.4), 0.02, nv(0.322, 0.616, 0.264))),
+			bossPart(toonchar.BossPartBase, nv(0.32, 0, 0.15), nv(0.68, 0.312, 0.85), 0.02, nv(0.5, 0.33, 0.5)),
 		}},
 	},
 	kilnBossFrost: {
 		file: "boss_frost.glb", base: [4]float32{0.23, 0.71, 0.90, 1}, shadow: [3]float32{0.14, 0.40, 0.66}, rim: [3]float32{0.70, 0.95, 1.0}, tint: [4]float32{1.0, 1.19, 1.3, 1}, height: 8.2,
-		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.7), Parts: []toonchar.BossPartDesc{
-			bossPart(toonchar.BossPartHead, nv(0.35, 0.71, 0), nv(0.65, 1, 1), 0.05, nv(0.5, 0.70, 0.5)),
-			bossPart(toonchar.BossPartArmL, nv(0.76, 0.36, 0.35), nv(1, 0.6, 1), 0.05, nv(0.77, 0.62, 0.5)),
-			bossPart(toonchar.BossPartArmR, nv(0, 0.36, 0.35), nv(0.24, 0.6, 1), 0.05, nv(0.23, 0.62, 0.5)),
-			bossPart(toonchar.BossPartWingL, nv(0.7, 0.64, 0), nv(1, 0.86, 0.5), 0.05, nv(0.72, 0.66, 0.45)),
-			bossPart(toonchar.BossPartWingR, nv(0, 0.64, 0), nv(0.3, 0.86, 0.5), 0.05, nv(0.28, 0.66, 0.45)),
-			bossPart(toonchar.BossPartBase, nv(0, 0, 0), nv(1, 0.25, 1), 0.06, nv(0.5, 0.3, 0.5)),
+		// field.py assembly: the hood with its eyes and crown spikes, each arm (shoulder blade, upper arm, forearm, orb hand, crystal) and the three back fins on each side are separate pieces, each region holding them whole; the robe, chest plates and the skirt shards stay with the body.
+		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.7), RigidPieces: true, Parts: []toonchar.BossPartDesc{
+			bossPart(toonchar.BossPartHead, nv(0.3, 0.6, 0.3), nv(0.7, 1, 0.8), 0, nv(0.5, 0.64, 0.5)),
+			bossPart(toonchar.BossPartArmL, nv(0.57, 0.4, 0.3), nv(1, 0.93, 0.7), 0, nv(0.64, 0.66, 0.45)),
+			bossPart(toonchar.BossPartArmR, nv(0, 0.4, 0.3), nv(0.43, 0.93, 0.7), 0, nv(0.36, 0.66, 0.45)),
+			bossPart(toonchar.BossPartWingL, nv(0.7, 0.05, 0.12), nv(1, 0.55, 0.33), 0, nv(0.72, 0.5, 0.24)),
+			bossPart(toonchar.BossPartWingR, nv(0, 0.05, 0.12), nv(0.3, 0.55, 0.33), 0, nv(0.28, 0.5, 0.24)),
 		}},
 	},
 	kilnBossAstral: {
 		file: "boss_astral.glb", base: [4]float32{0.90, 0.72, 0.30, 1}, shadow: [3]float32{0.52, 0.36, 0.22}, rim: [3]float32{1.0, 0.92, 0.62}, tint: [4]float32{1.2, 1.08, 1.23, 1}, height: 7.6,
-		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.7), Parts: []toonchar.BossPartDesc{
-			bossPart(toonchar.BossPartHead, nv(0.41, 0.67, 0.4), nv(0.59, 1, 1), 0.04, nv(0.5, 0.67, 0.55)),
-			bossPart(toonchar.BossPartArmL, nv(0.64, 0.42, 0.5), nv(0.85, 0.68, 1), 0.04, nv(0.65, 0.6, 0.55)),
-			bossPart(toonchar.BossPartArmR, nv(0.15, 0.42, 0.5), nv(0.36, 0.68, 1), 0.04, nv(0.35, 0.6, 0.55)),
-			bossPart(toonchar.BossPartWingL, nv(0.58, 0.3, 0), nv(1, 1, 0.42), 0.05, nv(0.59, 0.62, 0.35)),
-			bossPart(toonchar.BossPartWingR, nv(0, 0.3, 0), nv(0.42, 1, 0.42), 0.05, nv(0.41, 0.62, 0.35)),
-			bossPart(toonchar.BossPartBase, nv(0.3, 0, 0), nv(0.7, 0.28, 1), 0.06, nv(0.5, 0.3, 0.5)),
+		// field.py assembly: the hood, each arm, the two gold blades behind the shoulders and the halo ring with its twelve star points are separate pieces, each region holding them whole; the halo turns about its own centre. The robe, skirt shards and the tilted orbit ring stay with the body.
+		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.7), RigidPieces: true, Parts: []toonchar.BossPartDesc{
+			bossPart(toonchar.BossPartHead, nv(0.3, 0.55, 0.33), nv(0.7, 1, 0.8), 0, nv(0.5, 0.58, 0.5)),
+			bossPart(toonchar.BossPartArmL, nv(0.57, 0.36, 0.33), nv(1, 0.86, 0.75), 0, nv(0.62, 0.62, 0.45)),
+			bossPart(toonchar.BossPartArmR, nv(0, 0.36, 0.33), nv(0.43, 0.86, 0.75), 0, nv(0.38, 0.62, 0.45)),
+			bossPart(toonchar.BossPartWingL, nv(0.52, 0.25, 0.28), nv(0.82, 0.76, 0.42), 0, nv(0.56, 0.62, 0.35)),
+			bossPart(toonchar.BossPartWingR, nv(0.18, 0.25, 0.28), nv(0.48, 0.76, 0.42), 0, nv(0.44, 0.62, 0.35)),
+			bossPart(toonchar.BossPartHalo, nv(0, 0, 0.24), nv(1, 1, 0.35), 0, nv(0.5, 0.545, 0.295)),
 		}},
 	},
 	kilnBossWarden: {
 		file: "boss_abyssal_warden.glb", base: [4]float32{0.40, 0.20, 0.62, 1}, shadow: [3]float32{0.20, 0.09, 0.36}, rim: [3]float32{0.78, 0.52, 1.0}, height: 7.8,
-		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.55), Parts: []toonchar.BossPartDesc{
-			bossPart(toonchar.BossPartHead, nv(0.38, 0.69, 0.45), nv(0.65, 1, 1), 0.05, nv(0.5, 0.72, 0.55)),
-			bossPart(toonchar.BossPartArmL, nv(0.78, 0.15, 0), nv(1, 0.68, 1), 0.05, nv(0.8, 0.7, 0.5)),
-			bossPart(toonchar.BossPartArmR, nv(0, 0.05, 0), nv(0.22, 0.68, 1), 0.05, nv(0.21, 0.7, 0.5)),
-			bossPart(toonchar.BossPartLegL, nv(0.54, 0, 0), nv(0.76, 0.33, 1), 0.04, nv(0.62, 0.37, 0.48)),
-			bossPart(toonchar.BossPartLegR, nv(0.26, 0, 0), nv(0.48, 0.33, 1), 0.04, nv(0.39, 0.37, 0.48)),
+		// One sculpted surface: the hood (two regions: the hood between the pauldrons and its horns above them) turns where it sits on the hump, the shield arm and the flail arm below the pauldrons, the legs under the hips.
+		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.55), Blend: 0.1, Parts: []toonchar.BossPartDesc{
+			swung(0.7, bossPart(toonchar.BossPartHead, nv(0.38, 0.758, 0.42), nv(0.63, 1, 1), 0.02, nv(0.507, 0.758, 0.59))),
+			swung(0.7, bossPart(toonchar.BossPartHead, nv(0.3, 0.9, 0.3), nv(0.72, 1, 1), 0.02, nv(0.507, 0.758, 0.59))),
+			swung(0.5, bossPart(toonchar.BossPartArmL, nv(0.765, 0, 0), nv(1, 0.685, 1), 0.02, nv(0.7925, 0.697, 0.461))),
+			swung(0.5, bossPart(toonchar.BossPartArmR, nv(0, 0, 0), nv(0.25, 0.685, 1), 0.02, nv(0.222, 0.697, 0.461))),
+			swung(0.7, bossPart(toonchar.BossPartLegL, nv(0.5, 0, 0), nv(0.75, 0.307, 1), 0.02, nv(0.619, 0.327, 0.5))),
+			swung(0.7, bossPart(toonchar.BossPartLegR, nv(0.25, 0, 0), nv(0.5, 0.307, 1), 0.02, nv(0.396, 0.327, 0.5))),
 		}},
 	},
 	kilnBossTwins: {
 		file: "boss_frostfire_twins.glb", base: [4]float32{0.80, 0.62, 0.70, 1}, shadow: [3]float32{0.36, 0.30, 0.48}, rim: [3]float32{1.0, 0.80, 0.70}, height: 7.4,
-		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.5), Parts: []toonchar.BossPartDesc{
-			bossPart(toonchar.BossPartHead, nv(0.12, 0.66, 0.1), nv(0.45, 0.95, 1), 0.04, nv(0.29, 0.66, 0.5)),
-			bossPart(toonchar.BossPartHead, nv(0.5, 0.66, 0.1), nv(0.8, 0.95, 1), 0.04, nv(0.62, 0.66, 0.5)),
-			bossPart(toonchar.BossPartArmR, nv(0, 0.45, 0), nv(0.17, 1, 1), 0.04, nv(0.2, 0.61, 0.5)),
-			bossPart(toonchar.BossPartArmL, nv(0.76, 0.4, 0), nv(1, 0.7, 1), 0.04, nv(0.75, 0.61, 0.5)),
-			bossPart(toonchar.BossPartBase, nv(0, 0, 0), nv(1, 0.16, 1), 0.05, nv(0.5, 0.17, 0.5)),
+		// One sculpted surface: each twin's head turns at her neck, the ice twin's arm with her staff (two regions: the raised arm and the staff column beside the crown) and the fire twin's arm with her orb at the shoulder, and the pedestal sways under both skirts.
+		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.5), Blend: 0.1, Parts: []toonchar.BossPartDesc{
+			swung(0.8, bossPart(toonchar.BossPartHead, nv(0.15, 0.666, 0), nv(0.419, 1, 1), 0.02, nv(0.297, 0.666, 0.5))),
+			swung(0.8, bossPart(toonchar.BossPartHead, nv(0.486, 0.666, 0), nv(0.79, 1, 1), 0.02, nv(0.609, 0.666, 0.5))),
+			swung(0.7, bossPart(toonchar.BossPartArmR, nv(0, 0.46, 0), nv(0.164, 0.74, 1), 0.02, nv(0.2034, 0.609, 0.5))),
+			swung(0.7, bossPart(toonchar.BossPartArmR, nv(0, 0.46, 0), nv(0.097, 1, 1), 0.02, nv(0.2034, 0.609, 0.5))),
+			swung(0.7, bossPart(toonchar.BossPartArmL, nv(0.741, 0.4, 0), nv(1, 0.7, 1), 0.02, nv(0.7356, 0.609, 0.5))),
+			bossPart(toonchar.BossPartBase, nv(0, 0, 0), nv(1, 0.145, 1), 0.02, nv(0.453, 0.153, 0.5)),
 		}},
 	},
 	kilnBossEmperor: {
 		file: "boss_eclipse_emperor.glb", base: [4]float32{0.30, 0.22, 0.42, 1}, shadow: [3]float32{0.14, 0.10, 0.26}, rim: [3]float32{1.0, 0.82, 0.46}, height: 8.4,
-		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.6), Parts: []toonchar.BossPartDesc{
-			bossPart(toonchar.BossPartHead, nv(0.36, 0.68, 0.5), nv(0.64, 1, 1), 0.04, nv(0.5, 0.67, 0.58)),
-			bossPart(toonchar.BossPartHalo, nv(0.2, 0.66, 0), nv(0.8, 1, 0.40), 0.04, nv(0.5, 0.79, 0.35)),
-			bossPart(toonchar.BossPartArmL, nv(0.8, 0.25, 0.4), nv(1, 0.6, 1), 0.04, nv(0.8, 0.6, 0.5)),
-			bossPart(toonchar.BossPartArmR, nv(0, 0.1, 0.4), nv(0.2, 0.85, 1), 0.04, nv(0.2, 0.6, 0.5)),
-			bossPart(toonchar.BossPartBase, nv(0, 0, 0), nv(1, 0.18, 1), 0.05, nv(0.5, 0.2, 0.5)),
+		// One sculpted surface: the head turns at the neck, each arm below its shoulder pad (the -X arm with its scepter, a second region for the scepter shaft below the hand) and the robe hem sways. The eclipse disc stays with the body: it is fused to the back by its strut, so it cannot spin.
+		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.6), Blend: 0.08, Parts: []toonchar.BossPartDesc{
+			bossPart(toonchar.BossPartHead, nv(0.379, 0.721, 0.475), nv(0.621, 1, 1), 0.02, nv(0.5, 0.717, 0.621)),
+			swung(0.6, bossPart(toonchar.BossPartArmL, nv(0.803, 0.292, 0), nv(1, 0.614, 1), 0.02, nv(0.8295, 0.624, 0.632))),
+			swung(0.6, bossPart(toonchar.BossPartArmR, nv(0, 0.292, 0), nv(0.197, 0.614, 1), 0.02, nv(0.1705, 0.624, 0.632))),
+			swung(0.6, bossPart(toonchar.BossPartArmR, nv(0, 0, 0.75), nv(0.13, 1, 0.88), 0.02, nv(0.1705, 0.624, 0.632))),
+			swung(0.6, bossPart(toonchar.BossPartArmR, nv(0, 0.7, 0.74), nv(0.24, 1, 1), 0.02, nv(0.1705, 0.624, 0.632))),
+			bossPart(toonchar.BossPartBase, nv(0.14, 0, 0), nv(0.86, 0.234, 1), 0.02, nv(0.5, 0.273, 0.613)),
 		}},
 	},
 	kilnBossDrake: {
 		file: "boss_frost_drake.glb", base: [4]float32{0.50, 0.71, 0.91, 1}, shadow: [3]float32{0.22, 0.36, 0.60}, rim: [3]float32{0.84, 0.96, 1.0}, height: 4.2,
-		rig: toonchar.BossRigDesc{RootPivot: nv(0.8, 0, 0.5), FallSideways: true, Parts: []toonchar.BossPartDesc{
-			bossPart(toonchar.BossPartHead, nv(0, 0.5, 0.72), nv(1, 1, 1), 0.04, nv(0.5, 0.56, 0.71)),
-			bossPart(toonchar.BossPartTail, nv(0, 0, 0), nv(1, 0.7, 0.31), 0.04, nv(0.5, 0.42, 0.33)),
-			bossPart(toonchar.BossPartWingL, nv(0.68, 0.52, 0.4), nv(1, 0.9, 0.68), 0.04, nv(0.72, 0.6, 0.53)),
-			bossPart(toonchar.BossPartWingR, nv(0, 0.52, 0.4), nv(0.32, 0.9, 0.68), 0.04, nv(0.28, 0.6, 0.53)),
-			bossPart(toonchar.BossPartLegL, nv(0.62, 0, 0.25), nv(1, 0.3, 0.75), 0.04, nv(0.84, 0.36, 0.5)),
-			bossPart(toonchar.BossPartLegR, nv(0, 0, 0.25), nv(0.38, 0.3, 0.75), 0.04, nv(0.16, 0.36, 0.5)),
+		// One sculpted surface: the neck turns where it leaves the chest, the tail behind the haunches, and each of the four legs at its own hip (fore and hind legs on one side share a role but not a pivot). The back fins stay with the body.
+		rig: toonchar.BossRigDesc{RootPivot: nv(0.8, 0, 0.5), FallSideways: true, Blend: 0.1, Parts: []toonchar.BossPartDesc{
+			swung(0.8, bossPart(toonchar.BossPartHead, nv(0, 0.545, 0.734), nv(1, 1, 1), 0.02, nv(0.5, 0.576, 0.726))),
+			swung(0.8, bossPart(toonchar.BossPartTail, nv(0, 0, 0), nv(1, 1, 0.325), 0.02, nv(0.5, 0.42, 0.341))),
+			swung(0.7, bossPart(toonchar.BossPartLegL, nv(0.72, 0, 0.63), nv(1, 0.28, 1), 0.02, nv(0.833, 0.342, 0.686))),
+			swung(0.7, bossPart(toonchar.BossPartLegR, nv(0, 0, 0.63), nv(0.28, 0.28, 1), 0.02, nv(0.167, 0.342, 0.686))),
+			swung(0.7, bossPart(toonchar.BossPartLegL, nv(0.72, 0, 0.33), nv(1, 0.28, 0.51), 0.02, nv(0.833, 0.342, 0.421))),
+			swung(0.7, bossPart(toonchar.BossPartLegR, nv(0, 0, 0.33), nv(0.28, 0.28, 0.51), 0.02, nv(0.167, 0.342, 0.421))),
 		}},
 	},
 	kilnBossColossus: {
 		file: "boss_colossus.glb", base: [4]float32{0.82, 0.56, 0.28, 1}, shadow: [3]float32{0.46, 0.28, 0.16}, rim: [3]float32{1.0, 0.85, 0.55}, tint: [4]float32{1.27, 1.0, 0.84, 1}, height: 4.9,
-		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.75), Parts: []toonchar.BossPartDesc{
-			bossPart(toonchar.BossPartHead, nv(0.3, 0.73, 0), nv(0.7, 1, 1), 0.05, nv(0.5, 0.72, 0.5)),
-			bossPart(toonchar.BossPartArmL, nv(0.76, 0.2, 0.3), nv(1, 0.62, 1), 0.05, nv(0.78, 0.64, 0.5)),
-			bossPart(toonchar.BossPartArmR, nv(0, 0.2, 0.3), nv(0.24, 0.62, 1), 0.05, nv(0.22, 0.64, 0.5)),
-			bossPart(toonchar.BossPartBase, nv(0.2, 0, 0), nv(0.8, 0.28, 1), 0.06, nv(0.5, 0.3, 0.5)),
+		// field.py assembly: the head with its horn, eyes and brows, each arm (pauldron, its spikes and gem, the stacked arm blocks, fist and claws) and each leg (blocks, knee crystal, foot plate) are separate pieces, each region holding them whole; the torso, waist belt and chest ring stay with the body.
+		rig: toonchar.BossRigDesc{RootPivot: nv(0.5, 0, 0.75), RigidPieces: true, Parts: []toonchar.BossPartDesc{
+			bossPart(toonchar.BossPartHead, nv(0.3, 0.7, 0.25), nv(0.7, 1, 1), 0, nv(0.5, 0.74, 0.48)),
+			bossPart(toonchar.BossPartArmL, nv(0.64, 0.12, 0.1), nv(1, 1, 0.85), 0, nv(0.8, 0.72, 0.43)),
+			bossPart(toonchar.BossPartArmR, nv(0, 0.12, 0.1), nv(0.36, 1, 0.85), 0, nv(0.2, 0.72, 0.43)),
+			bossPart(toonchar.BossPartLegL, nv(0.5, 0, 0.1), nv(0.81, 0.37, 0.8), 0, nv(0.66, 0.36, 0.44)),
+			bossPart(toonchar.BossPartLegR, nv(0.19, 0, 0.1), nv(0.5, 0.37, 0.8), 0, nv(0.34, 0.36, 0.44)),
 		}},
 	},
 }
@@ -222,6 +239,7 @@ func loadKilnBossCPU(idx int) (*kilnBossCPU, error) {
 	}
 	out := &kilnBossCPU{doc: doc}
 	var all []math3d.Vec3
+	var allIdx []uint32
 	for _, mesh := range doc.Meshes {
 		for _, prim := range mesh.Primitives {
 			if len(prim.Positions) == 0 {
@@ -250,6 +268,9 @@ func loadKilnBossCPU(idx int) (*kilnBossCPU, error) {
 					sm.Indices[i] = uint32(i)
 				}
 			}
+			for _, i := range sm.Indices {
+				allIdx = append(allIdx, uint32(len(all))+i)
+			}
 			all = append(all, sm.Positions...)
 			out.prims = append(out.prims, kilnBossPrim{mesh: sm, material: prim.Material})
 		}
@@ -257,7 +278,7 @@ func loadKilnBossCPU(idx int) (*kilnBossCPU, error) {
 	if len(out.prims) == 0 {
 		return nil, fmt.Errorf("%s contains no triangle geometry", spec.file)
 	}
-	rig, joints, weights := toonchar.NewBossRig(spec.rig, all)
+	rig, joints, weights := toonchar.NewBossRig(spec.rig, all, allIdx)
 	out.rig = rig
 	off := 0
 	for i := range out.prims {

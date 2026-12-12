@@ -57,30 +57,38 @@ const (
 // BossPartDesc is one movable part of a boss model. Region and Pivot are in coordinates normalized to the model's bounds: 0 is the minimum and 1 the maximum of the mesh on each axis (X right, Y up, Z front), so a descriptor survives the -center and -ground recentering of `kiln sculpt`.
 type BossPartDesc struct {
 	Role BossPartRole
-	// Vertices inside [Min, Max] follow the part fully; the weight falls to zero over Feather (normalized) outside it.
+	// Vertices inside [Min, Max] follow the part fully; the weight falls to zero over Feather (normalized) outside it. In a BossRigDesc.RigidPieces rig the region instead takes the connected pieces of the mesh that lie wholly inside it.
 	Min, Max math3d.Vec3
 	Feather  float32
 	// Pivot is the joint the part turns about.
 	Pivot math3d.Vec3
+	// Swing scales how far the clips move the part (rotation and offset); zero means 1. A part fused into the body's surface by a narrow joint swings less so the joint bends instead of tearing. Leave it at 1 for a spire or halo: their looping clips spin whole turns.
+	Swing float32
 }
 
 // BossRigDesc describes how a boss model moves: its parts and the point it topples about when it dies.
 type BossRigDesc struct {
+	// Parts lists the moving parts; parts with the same Role, Pivot and Swing are regions of one part and drive one bone.
 	Parts []BossPartDesc
 	// RootPivot (normalized) is where the whole body turns about; the death collapse rotates about it.
 	RootPivot math3d.Vec3
 	// FallSideways makes the death clip roll the body onto its side instead of toppling it forward, for long four-legged bodies.
 	FallSideways bool
+	// RigidPieces skins every connected piece of the mesh wholly to the first part whose region holds the whole piece, or to the body: for models assembled from separate closed pieces (Kiln CAD), where no triangle should ever straddle two bones.
+	RigidPieces bool
+	// Blend is the half-width, as a fraction of the model's height and measured along the surface, of the band where a part's weight blends into the body across its region's boundary: vertices farther inside follow the part fully, those farther outside not at all. On a model sculpted as one surface it spreads each joint's bend over the joint instead of over the one ring of triangles the boundary cuts, without bleeding into nearby geometry the way a wider Feather does.
+	Blend float32
 }
 
 // BossMaxParts caps the parts of one boss rig; with the body bone the skin palette holds BossMaxParts+1 joints.
 const BossMaxParts = 8
 
-// BossRig is a boss model's skeleton: bone 0 is the body, bone i+1 is Parts[i]. Pivots are in mesh coordinates.
+// BossRig is a boss model's skeleton: bone 0 is the body, then one bone per distinct part (parts sharing role, pivot and swing share a bone), in the order they first appear in Parts. Pivots are in mesh coordinates.
 type BossRig struct {
 	Desc      BossRigDesc
 	pivots    []math3d.Vec3
 	roles     []BossPartRole
+	swings    []float32
 	rootPivot math3d.Vec3
 	height    float32
 }
@@ -112,8 +120,10 @@ func (r *BossRig) ClipFor(state BossAnimState) *BossClip {
 	return bossClips[BossAnimIdle]
 }
 
-// NewBossRig builds the rig of desc for a model whose vertices are positions and returns it with the per-vertex skin joints and weights (four influences, the body last).
-func NewBossRig(desc BossRigDesc, positions []math3d.Vec3) (*BossRig, [][4]uint16, []math3d.Vec4) {
+// NewBossRig builds the rig of desc for a model whose vertices are positions, drawn as the triangle list indices (nil for a point cloud), and returns it with the per-vertex skin joints and weights (four influences, the body last).
+//
+// Kiln CAD models are assemblies of separate closed pieces (a shard, a ring, an arm plate): with desc.RigidPieces each piece turns rigidly with one bone, so no piece is ever pulled apart. Sculpted models are one welded surface; there the region weights blend across each joint over desc.Blend along the surface.
+func NewBossRig(desc BossRigDesc, positions []math3d.Vec3, indices []uint32) (*BossRig, [][4]uint16, []math3d.Vec4) {
 	if len(desc.Parts) > BossMaxParts {
 		desc.Parts = desc.Parts[:BossMaxParts]
 	}
@@ -130,23 +140,173 @@ func NewBossRig(desc BossRigDesc, positions []math3d.Vec3) (*BossRig, [][4]uint1
 	denorm := func(n math3d.Vec3) math3d.Vec3 { return lo.Add(n.Mul(size)) }
 
 	rig := &BossRig{Desc: desc, rootPivot: denorm(desc.RootPivot), height: size.Y}
-	for _, p := range desc.Parts {
+	// partBone is the bone (0-based, before the body) each part drives. Parts with the same role, pivot and swing are one bone: an odd-shaped part (an arm and the staff it holds) is listed as several regions.
+	partBone := make([]int, len(desc.Parts))
+	var firstPart []int
+	for pi, p := range desc.Parts {
+		partBone[pi] = -1
+		for b, fp := range firstPart {
+			if q := desc.Parts[fp]; q.Role == p.Role && q.Pivot == p.Pivot && q.Swing == p.Swing {
+				partBone[pi] = b
+				break
+			}
+		}
+		if partBone[pi] >= 0 {
+			continue
+		}
+		partBone[pi] = len(firstPart)
+		firstPart = append(firstPart, pi)
 		rig.pivots = append(rig.pivots, denorm(p.Pivot))
 		rig.roles = append(rig.roles, p.Role)
+		swing := p.Swing
+		if swing == 0 {
+			swing = 1
+		}
+		rig.swings = append(rig.swings, swing)
+	}
+
+	// Weld the vertices material and UV seams split (same position, one surface point), then join the welded vertices of every triangle into pieces.
+	weld := make([]int32, len(positions))
+	firstAt := make(map[math3d.Vec3]int32, len(positions))
+	for vi, p := range positions {
+		w, ok := firstAt[p]
+		if !ok {
+			w = int32(vi)
+			firstAt[p] = w
+		}
+		weld[vi] = w
+	}
+	piece := make([]int32, len(positions))
+	for i := range piece {
+		piece[i] = int32(i)
+	}
+	root := func(x int32) int32 {
+		for piece[x] != x {
+			piece[x] = piece[piece[x]]
+			x = piece[x]
+		}
+		return x
+	}
+	var tris [][3]int32
+	for t := 0; t+2 < len(indices); t += 3 {
+		a, b, c := indices[t], indices[t+1], indices[t+2]
+		if int(max(a, b, c)) >= len(positions) {
+			continue
+		}
+		tri := [3]int32{weld[a], weld[b], weld[c]}
+		tris = append(tris, tri)
+		ra := root(tri[0])
+		piece[root(tri[1])] = ra
+		piece[root(tri[2])] = ra
+	}
+	norm := func(vi int) math3d.Vec3 { return positions[vi].Sub(lo).Div(size) }
+	// rigidPart maps a piece (its root vertex) to the first part whose region holds the whole piece; pieces no region holds stay with the body.
+	rigidPart := map[int32]int{}
+	if desc.RigidPieces {
+		pieceLo, pieceHi := map[int32]math3d.Vec3{}, map[int32]math3d.Vec3{}
+		for vi := range positions {
+			r, n := root(weld[vi]), norm(vi)
+			if l, ok := pieceLo[r]; ok {
+				pieceLo[r], pieceHi[r] = l.Min(n), pieceHi[r].Max(n)
+			} else {
+				pieceLo[r], pieceHi[r] = n, n
+			}
+		}
+		for r, l := range pieceLo {
+			h := pieceHi[r]
+			for pi, part := range desc.Parts {
+				if l.X >= part.Min.X && l.Y >= part.Min.Y && l.Z >= part.Min.Z && h.X <= part.Max.X && h.Y <= part.Max.Y && h.Z <= part.Max.Z {
+					rigidPart[r] = pi
+					break
+				}
+			}
+		}
+	}
+
+	// Bone weights of every welded vertex (a bone takes the strongest of its regions), then blended along the surface across each region's boundary (desc.Blend).
+	np := len(firstPart)
+	pw := make([]float32, len(positions)*np)
+	for vi := range positions {
+		if weld[vi] != int32(vi) {
+			continue
+		}
+		if desc.RigidPieces {
+			if pi, ok := rigidPart[root(int32(vi))]; ok {
+				pw[vi*np+partBone[pi]] = 1
+			}
+			continue
+		}
+		n := norm(vi)
+		for pi, part := range desc.Parts {
+			k := vi*np + partBone[pi]
+			pw[k] = max(pw[k], boxFalloff(n, part.Min, part.Max, part.Feather))
+		}
+	}
+	if half := desc.Blend * size.Y; half > 0 && np > 0 && len(tris) > 0 {
+		type edge struct {
+			a, b int32
+			l    float32
+		}
+		edges := make([]edge, 0, 3*len(tris))
+		for _, tri := range tris {
+			for e := range 3 {
+				a, b := tri[e], tri[(e+1)%3]
+				edges = append(edges, edge{a, b, positions[a].Dist(positions[b])})
+			}
+		}
+		dist := make([]float32, len(positions))
+		inside := make([]bool, len(positions))
+		for b := range np {
+			// dist is the distance along the surface to the region's boundary, which crosses every edge between an inside and an outside vertex half way, measured out to the band's half-width on both sides.
+			for v := range dist {
+				dist[v] = half
+				inside[v] = pw[v*np+b] >= 0.5
+			}
+			for _, e := range edges {
+				if inside[e.a] != inside[e.b] {
+					dist[e.a] = min(dist[e.a], e.l/2)
+					dist[e.b] = min(dist[e.b], e.l/2)
+				}
+			}
+			for changed := true; changed; {
+				changed = false
+				for _, e := range edges {
+					if inside[e.a] != inside[e.b] {
+						continue
+					}
+					if d := dist[e.a] + e.l; d < dist[e.b] {
+						dist[e.b], changed = d, true
+					} else if d := dist[e.b] + e.l; d < dist[e.a] {
+						dist[e.a], changed = d, true
+					}
+				}
+			}
+			// Across the band the weight rises evenly from none half a band outside the boundary to full half a band inside it.
+			for v := range dist {
+				if dist[v] >= half {
+					continue
+				}
+				s := dist[v]
+				if !inside[v] {
+					s = -s
+				}
+				pw[v*np+b] = smoothstep01(-half, half, s)
+			}
+		}
 	}
 
 	joints := make([][4]uint16, len(positions))
 	weights := make([]math3d.Vec4, len(positions))
-	for vi, p := range positions {
-		n := p.Sub(lo).Div(size)
-		// The three strongest parts share the vertex with the body.
+	for vi := range positions {
+		src := int(weld[vi]) * np
+		// The three strongest bones share the vertex with the body.
 		var top [3]struct {
 			bone uint16
 			w    float32
 		}
-		for pi, part := range desc.Parts {
-			w := boxFalloff(n, part.Min, part.Max, part.Feather)
-			if w <= 0 {
+		for pi := range np {
+			w := pw[src+pi]
+			if w <= 1e-3 {
 				continue
 			}
 			for k := range top {
@@ -321,7 +481,12 @@ func (r *BossRig) skinMatrices(p bossPose, world math3d.Mat4, dst []math3d.Mat4)
 	body := world.Mul(jointMat(p.root, r.rootPivot, r.height))
 	dst[0] = body
 	for i, role := range r.roles {
-		dst[i+1] = body.Mul(jointMat(p.parts[role], r.pivots[i], r.height))
+		k := p.parts[role]
+		for a := range 3 {
+			k.Rot[a] *= r.swings[i]
+			k.Pos[a] *= r.swings[i]
+		}
+		dst[i+1] = body.Mul(jointMat(k, r.pivots[i], r.height))
 	}
 }
 
