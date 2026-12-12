@@ -2326,6 +2326,9 @@ func (r *toonRenderer) draw(frame *gpu.Frame, snap protocol.Snapshot, localPeer 
 			}
 			joints, _, _ := animState.animator.Evaluate(animInput, worldMat, dt)
 			joints = r.avatarClips.Palette(joints, animInput, dt)
+			if offset, data := r.avatarClips.MorphUpdate(); len(data) > 0 {
+				dev.WriteBuffer(r.customAvatarMesh.VertexBuffer(), offset, data)
+			}
 			if err := animState.palette.UpdateWithTransform(dev, worldMat, joints); err != nil {
 				return err
 			}
