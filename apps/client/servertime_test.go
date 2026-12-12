@@ -61,9 +61,16 @@ func TestResetCountdownsFollowTheServerClockNotTheLocalOne(t *testing.T) {
 
 	state.lfgOpen.Set(true)
 	state.lfgTab.Set(3)
+	textOf := func(id string) (string, bool) {
+		vs := app.Query("id:" + id)
+		if len(vs) != 1 {
+			return "", false
+		}
+		return vs[0].Text, true
+	}
 	waitFor(func() bool {
-		n := app.Find("id:raid-lockout-reset")
-		return n != nil && strings.HasSuffix(n.Text, lockoutResetCountdown(state.serverTick()))
+		s, ok := textOf("raid-lockout-reset")
+		return ok && strings.HasSuffix(s, lockoutResetCountdown(state.serverTick()))
 	}, "the raid lockout countdown must follow the server clock")
 	if n := app.Find("id:raid-lockout-reset"); strings.HasSuffix(n.Text, lockoutResetCountdown(time.Now())) {
 		t.Fatalf("the raid lockout countdown %q still follows the local clock", n.Text)
@@ -73,8 +80,8 @@ func TestResetCountdownsFollowTheServerClockNotTheLocalOne(t *testing.T) {
 	state.realmOpen.Set(true)
 	state.realmTab.Set(0)
 	waitFor(func() bool {
-		n := app.Find("id:realm-pvp-season")
-		return n != nil && n.Text == pvpSeasonLine(state.serverTick())
+		s, ok := textOf("realm-pvp-season")
+		return ok && s == pvpSeasonLine(state.serverTick())
 	}, "the PvP season line must follow the server clock")
 	state.realmOpen.Set(false)
 
