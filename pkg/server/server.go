@@ -238,6 +238,11 @@ func New(transport gameserver.Transport, cfg Config) *Server {
 	if len(cfg.GMNames) > 0 {
 		opsHub.SetGMNames(cfg.GMNames...)
 	}
+	if cfg.Now != nil {
+		// The hubs are shared by every room, so their clock is set once here, before any room runs; newMatch only sets each World's own clock.
+		opsHub.SetClock(cfg.Now)
+		opsHub.Social().SetClock(cfg.Now)
+	}
 
 	s := &Server{
 		Rooms:         rooms,
@@ -1313,7 +1318,7 @@ func (s *Server) newMatch(room *gameserver.Room) *gameserver.Match {
 	world.SetLiveOpsHub(s.Ops)
 	if s.cfg.Now != nil {
 		// One server clock drives every reset (daily, weekly, lockouts, events, seasons, affixes, mail expiry) as well as instance grace and seat holds.
-		world.SetClock(s.cfg.Now)
+		world.SetRoomClock(s.cfg.Now)
 	}
 	s.mu.Lock()
 	kind := s.roomKind[roomID]

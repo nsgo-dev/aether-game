@@ -8,7 +8,7 @@ import (
 	"github.com/nsgo-dev/aether-game/pkg/progression"
 )
 
-// Reset systems counted by CycleResets. Each one resets on its own boundary of the World's server clock: the UTC day, the ISO week (weekly quests and the leaderboard claim), the weekly lockout reset (data.LockoutResetWeekday at data.LockoutResetHourUTC, which also rotates the Mythic+ affixes), the opening of a festival window (data/events.yaml) and the start of a PvP season (data.PvPSeasonID).
+// Reset systems counted by CycleResets. Each one resets on its own boundary of the World's server clock: the UTC day, the ISO week (weekly quests and the leaderboard claim), the weekly lockout reset (data.LockoutResetWeekday at data.LockoutResetHourUTC, which also rotates the dungeon affixes), the opening of a festival window (data/events.yaml) and the start of a PvP season (data.PvPSeasonID).
 const (
 	ResetDaily   = "daily"
 	ResetWeekly  = "weekly"
@@ -20,10 +20,15 @@ const (
 
 // SetClock injects the server clock every reset of this World reads: daily and weekly cycles, lockouts, festival windows, PvP seasons, the affix rotation, mail expiry, and the shared LiveOpsHub and SocialHub (sanctions, guild bank days, vendor restocks, friend gifts). Profiles seated in the World read it too (progression.Profile.SetClock). nil restores the wall clock. The clock is always read in UTC.
 func (w *World) SetClock(now func() time.Time) {
-	w.rewards.clock = now
+	w.SetRoomClock(now)
 	hub := w.ensureOpsHub()
 	hub.SetClock(now)
 	hub.Social().SetClock(now)
+}
+
+// SetRoomClock injects the server clock into this World's own resets and seated profiles only, leaving the LiveOpsHub and SocialHub untouched. A server whose hubs are shared by many concurrently running Worlds sets the hub clocks once at startup and calls this per room, so a new room never writes the hub clock while other rooms read it.
+func (w *World) SetRoomClock(now func() time.Time) {
+	w.rewards.clock = now
 	for _, p := range w.players {
 		if p != nil && p.profile != nil {
 			p.profile.SetClock(w.clockFunc())
