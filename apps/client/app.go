@@ -1581,6 +1581,20 @@ func (a *clientApp) finishStep() {
 
 	a.trackShopOpening()
 	a.tickServerClock()
+	notices := a.session.DrainNotices()
+	queued := ""
+	if prof, ok := a.session.Profile(); ok && len(notices) > 0 && notices[len(notices)-1] == prof.LastNotice {
+		// A party waiting for a free instance room gets the queue reason and position in the player's language from the structured trailer rather than the server's Chinese notice text, which is the newest profile's notice.
+		if q := instanceQueueNotice(prof.Ext); q != "" {
+			notices, queued = notices[:len(notices)-1], q
+		}
+	}
+	for _, notice := range notices {
+		a.showServerNotice(notice, now)
+	}
+	if queued != "" {
+		a.showLocalNotice(queued, now)
+	}
 	if prof, ok := a.session.Profile(); ok {
 		a.ingestCombatRulesExt(prof.Ext, a.serverNow())
 		a.renderer.localWeaponEnhance = prof.Enhance[0]
@@ -1626,15 +1640,6 @@ func (a *clientApp) finishStep() {
 			}
 		}
 		if !a.hasLastProfile || !profilesEqual(&a.lastProfile, &prof) {
-			// The server attaches LastNotice only to the update that produced it, so a changed profile carrying a notice is a new result to surface (refusals included).
-			if prof.LastNotice != "" {
-				// A party waiting for a free instance room gets the queue reason and position in the player's language from the structured trailer rather than the server's Chinese notice text.
-				if q := instanceQueueNotice(prof.Ext); q != "" {
-					a.showLocalNotice(q, now)
-				} else {
-					a.showServerNotice(prof.LastNotice, now)
-				}
-			}
 			a.lastProfile = cloneProfile(prof)
 			a.hasLastProfile = true
 			var indexed [48]protocol.BagItemView

@@ -400,8 +400,7 @@ func (h *LiveOpsHub) FlushSanctions() error {
 	if w == nil {
 		return nil
 	}
-	done := make(chan struct{})
-	w.enqueue(socialOp{desc: "flush sanctions", run: func(progression.SocialStore) error { close(done); return nil }})
+	done := w.flushBarrier()
 	select {
 	case <-done:
 		return nil

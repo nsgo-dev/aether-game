@@ -24,17 +24,21 @@ type VRMMocapClip struct {
 	Frames   []VRMMocapFrame
 }
 
-// VRMMocapLibrary stores named retargeted VRM humanoid clips (idle, walk, jog, sprint, jump, cast, attack, death); ClipFor adds the procedural clips of char_clips.go for the other animation states.
+// VRMMocapLibrary stores named retargeted VRM humanoid clips (idle, walk, jog, sprint, jump, cast, attack, death); transition and swimming clips are optional, and ClipFor adds the procedural clips of char_clips.go for the other animation states.
 type VRMMocapLibrary struct {
-	Clips      map[string]*VRMMocapClip
-	clipIdle   *VRMMocapClip
-	clipWalk   *VRMMocapClip
-	clipJog    *VRMMocapClip
-	clipSprint *VRMMocapClip
-	clipJump   *VRMMocapClip
-	clipCast   *VRMMocapClip
-	clipAttack *VRMMocapClip
-	clipDeath  *VRMMocapClip
+	Clips       map[string]*VRMMocapClip
+	clipIdle    *VRMMocapClip
+	clipWalk    *VRMMocapClip
+	clipJog     *VRMMocapClip
+	clipSprint  *VRMMocapClip
+	clipJump    *VRMMocapClip
+	clipTakeoff *VRMMocapClip
+	clipLand    *VRMMocapClip
+	clipTread   *VRMMocapClip
+	clipSwim    *VRMMocapClip
+	clipCast    *VRMMocapClip
+	clipAttack  *VRMMocapClip
+	clipDeath   *VRMMocapClip
 	// The procedural clips of char_clips.go (unless the bundle carries clips of the same names).
 	clipGlide   *VRMMocapClip
 	clipDash    *VRMMocapClip
@@ -54,6 +58,10 @@ func (l *VRMMocapLibrary) ensureIndex() {
 	l.clipJog = l.Clips["jog"]
 	l.clipSprint = l.Clips["sprint"]
 	l.clipJump = l.Clips["jump"]
+	l.clipTakeoff = l.Clips["takeoff"]
+	l.clipLand = l.Clips["land"]
+	l.clipTread = l.Clips["tread"]
+	l.clipSwim = l.Clips["swim"]
 	l.clipCast = l.Clips["cast"]
 	l.clipAttack = l.Clips["attack"]
 	l.clipDeath = l.Clips["death"]

@@ -35,6 +35,7 @@ build-sanctuary:
 build-field:
 	KILN="$(KILN)" python3 assets_src/field.py
 	KILN="$(KILN)" python3 -B assets_src/districts.py
+	KILN="$(KILN)" python3 -B assets_src/architecture.py
 	$(KILN) sculpt -smooth 2 -target-tris 480 -unwrap-uv -o $(FIELD_OUT)/cloud.glb assets_src/cloud.sculpt.yaml
 	$(KILN) sculpt -target-tris 620 -unwrap-uv -o $(FIELD_OUT)/ridge.glb assets_src/ridge.sculpt.yaml
 

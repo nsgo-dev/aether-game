@@ -51,6 +51,8 @@ func generatorFor(model string) []string {
 		return []string{"sanctuary.py"}
 	case strings.HasPrefix(model, "field/") && !slices.Contains(slices.Collect(maps.Values(fieldSculpts)), model):
 		return []string{"field.py", "districts.py"}
+	case strings.HasPrefix(model, "relief/"):
+		return []string{"architecture.py"}
 	}
 	return nil
 }

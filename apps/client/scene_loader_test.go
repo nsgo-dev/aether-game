@@ -96,7 +96,7 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 	var curWing uint8 = 0
 	var view string
 	gaitFrame := -1
-	bridgeWalk := os.Getenv("AETHER_AUDIT_GAIT") == "bridge"
+	mode := os.Getenv("AETHER_AUDIT_GAIT")
 	step := 0
 
 	app := nsgotest.Start(t, func(cx *core.Scope) core.Node {
@@ -142,11 +142,36 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 				switch view {
 				default:
 					for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
-						if view == spot.ID || view == spot.ID+"_vista" || view == spot.ID+"_street" {
+						if view == spot.ID || view == spot.ID+"_vista" || view == spot.ID+"_street" || view == spot.ID+"_detail" {
 							snap.Players[0].X, snap.Players[0].Z = spot.X, spot.Z
 							snap.Players[0].Y = world.GroundHeight(renderer.terrain, spot.X, spot.Z)
 							distance, pitch = 16, .21
-							if view == spot.ID+"_street" {
+							if view == spot.ID+"_detail" {
+								// Use the placed building's local frontage so the audit follows edits to a district layout.
+								model, front, rangeM := "canal_house", float32(4), float32(5.9)
+								switch spot.ID {
+								case "shrine":
+									model, front, rangeM = "vermilion_gate", 1.8, 9.7
+								case "fjord":
+									model, front, rangeM = "red_cabin", 4.93, 3.82
+								case "sun":
+									model, front, rangeM = "lotus_column", 1.76, 3.74
+								case "azure":
+									model, front, rangeM = "white_villa", 3.68, 3.94
+								}
+								for _, prop := range world.DistrictLayouts[spot.ID] {
+									if prop.Model != model {
+										continue
+									}
+									sn, cs := math.Sincos(float64(prop.Yaw))
+									hero := &snap.Players[0]
+									hero.X = spot.X + prop.X + float32(sn)*front*prop.Scale
+									hero.Z = spot.Z + prop.Z + float32(cs)*front*prop.Scale
+									hero.Y = world.GroundHeight(renderer.terrain, hero.X, hero.Z)
+									distance, pitch, yaw = rangeM*prop.Scale, .065, prop.Yaw+.12
+									break
+								}
+							} else if view == spot.ID+"_street" {
 								x, z := spot.X, spot.Z-8
 								switch spot.ID {
 								case "canal":
@@ -223,7 +248,18 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 					flight := min(max((t-2.45)/.75, 0), 1)
 					hero.Y = 5.6 * flight * (1 - flight)
 					distance, pitch, yaw = 3.45, .08, -.43
-					if bridgeWalk {
+					if mode == "transitions" && gaitFrame >= 96 {
+						snap.Tick = uint64(gaitFrame)
+						hero.X, hero.Z, hero.Yaw = -13, 35+5.2*min(max(t-5.25, 0), 1.3), 0
+						surface, depth, ok := world.WaterSurfaceAt(renderer.terrain, hero.X, hero.Z)
+						if !ok || depth < .55 {
+							renderErr = fmt.Errorf("swim path outside pond at %.2f, %.2f", hero.X, hero.Z)
+							return
+						}
+						hero.MoveMode = protocol.MoveModeSwim
+						hero.Y = surface - .55
+						distance, pitch, yaw = 3.2, .21, 1.04
+					} else if mode == "bridge" {
 						hero.X, hero.Z = -69.65+2.3*min(max(t-.54, 0), 3.05), 190
 						hero.Yaw = math.Pi / 2
 						hero.Y = renderer.supportHeight(hero.X, hero.Z)
@@ -264,11 +300,15 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 		{name: "inn", zone: protocol.ZoneHub},
 	}
 	for _, spot := range world.FastTravelSpots[world.FirstDistrict:] {
-		shots = append(shots, shot{name: spot.ID, zone: protocol.ZoneHub}, shot{name: spot.ID + "_vista", zone: protocol.ZoneHub}, shot{name: spot.ID + "_street", zone: protocol.ZoneHub})
+		shots = append(shots, shot{name: spot.ID, zone: protocol.ZoneHub}, shot{name: spot.ID + "_vista", zone: protocol.ZoneHub}, shot{name: spot.ID + "_street", zone: protocol.ZoneHub}, shot{name: spot.ID + "_detail", zone: protocol.ZoneHub})
 	}
 	gaitStart := len(shots)
-	if os.Getenv("AETHER_AUDIT_GAIT") != "" {
-		for i := range 96 {
+	if mode != "" {
+		frames := 96
+		if mode == "transitions" {
+			frames += 96
+		}
+		for i := range frames {
 			shots = append(shots, shot{name: fmt.Sprintf("gait_%03d", i), zone: protocol.ZoneHub})
 		}
 	}
@@ -296,6 +336,29 @@ func TestAuditScenesRenderGPU(t *testing.T) {
 			if len(renderer.dungeonStaticProps[w]) == 0 || len(renderer.dungeonBackdrop[w]) == 0 {
 				t.Fatalf("dungeon wing %d failed to load: static=%d backdrop=%d", w, len(renderer.dungeonStaticProps[w]), len(renderer.dungeonBackdrop[w]))
 			}
+		}
+		// Check the submitted meshes after batching and culling, including the distant view where no fine layers should survive.
+		if strings.HasSuffix(view, "_detail") || strings.HasSuffix(view, "_vista") {
+			var fine, mid, triangles int
+			for _, d := range renderer.envDraws {
+				for _, name := range districtProps {
+					for level, part := range renderer.field[name].relief {
+						if part.mesh != d.Mesh {
+							continue
+						}
+						if level == 0 {
+							mid++
+						} else {
+							fine++
+						}
+						triangles += int(d.Mesh.IndexCount() / 3)
+					}
+				}
+			}
+			if strings.HasSuffix(view, "_detail") && (fine == 0 || mid == 0) || strings.HasSuffix(view, "_vista") && fine != 0 {
+				t.Fatalf("%s: unexpected relief draws mid=%d fine=%d", view, mid, fine)
+			}
+			t.Logf("%s: relief draws mid=%d fine=%d triangles=%d", view, mid, fine, triangles)
 		}
 		img, err := app.GPUReadPixels("id:scene-audit-gpu")
 		if err != nil {

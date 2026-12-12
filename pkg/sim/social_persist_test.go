@@ -80,6 +80,28 @@ func online(s *SocialHub, names ...string) {
 	}
 }
 
+func TestFlushRemovesBarrierBeforeAcknowledgement(t *testing.T) {
+	w := newSocialWriter(progression.NewMemoryStore(), nil, time.Millisecond, time.Millisecond)
+	social := &SocialHub{writer: w}
+	ops := &LiveOpsHub{sanctionWriter: w}
+	for _, tc := range []struct {
+		name  string
+		flush func() error
+	}{{"registry", social.Flush}, {"sanctions", ops.FlushSanctions}} {
+		t.Run(tc.name, func(t *testing.T) {
+			// With no concurrent producer, returning from Flush must imply that its own queue entry is gone.
+			for i := range 256 {
+				if err := tc.flush(); err != nil {
+					t.Fatal(err)
+				}
+				if stats := w.stats(); stats.Pending != 0 {
+					t.Fatalf("flush %d returned with %d pending", i, stats.Pending)
+				}
+			}
+		})
+	}
+}
+
 // TestSocialWriterRetriesFailedWrites retries a failing registry write until it lands, in order, and counts each failed attempt.
 func TestSocialWriterRetriesFailedWrites(t *testing.T) {
 	store := newFlakyStore()

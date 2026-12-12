@@ -115,3 +115,26 @@ func BenchmarkSessionInterpolatedSnapshotInto(b *testing.B) {
 		}
 	}
 }
+
+func TestProfileNoticesSurviveCoalescedUpdates(t *testing.T) {
+	hub := netplay.NewLoopbackHub(netplay.LoopbackConfig{})
+	server := hub.AddPeer(1)
+	s := client.NewSession(hub.AddPeer(2), 1, client.Options{})
+	defer s.Close()
+	for _, notice := range []string{"gather refused", "gather refused", "teleported", ""} {
+		if err := server.Send(2, netplay.ChannelReliableOrdered, protocol.EncodeProfile(protocol.ProfileUpdate{LastNotice: notice})); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.Poll()
+	if p, ok := s.Profile(); !ok || p.LastNotice != "" {
+		t.Fatal("latest profile must match the last packet")
+	}
+	got := s.DrainNotices()
+	if len(got) != 3 || got[0] != "gather refused" || got[1] != got[0] || got[2] != "teleported" {
+		t.Fatalf("notices lost or reordered: %q", got)
+	}
+	if dup := s.DrainNotices(); len(dup) > 0 {
+		t.Fatalf("replayed notices: %q", dup)
+	}
+}
