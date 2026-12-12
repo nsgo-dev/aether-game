@@ -134,20 +134,22 @@ func (a *clientApp) creamPanelWindowFunc(
 		OnClose:       onClose,
 		InitialOffset: initialOffset,
 		DefaultSize:   core.Size{Width: w, Height: h},
-		Style: core.Style{
+		Style: panelFitStyle(core.Style{
 			Width:        core.Pt(w),
 			Background:   aeCreamBg,
 			BorderWidth:  1.2,
 			BorderColor:  core.RGBA(0xc9a24b, 0.65),
 			CornerRadius: 18,
 			Padding:      core.All(8),
-		},
+		}),
 		Content: func(handle base.FloatingWindowHandle) core.Node {
 			headerRight := make([]core.Node, 0, 2)
 			if len(tabNodes) > 0 {
 				headerRight = append(headerRight, core.View{
 					Style: core.Style{
 						Direction:    core.Row,
+						Wrap:         core.Wrap,
+						FlexShrink:   core.Shrink(1),
 						Background:   aeCreamPillBg,
 						CornerRadius: 999,
 						Padding:      core.All(3),
@@ -186,11 +188,11 @@ func (a *clientApp) creamPanelWindowFunc(
 						TestID:        titlebarID,
 						PanActivation: handle.PanActivation,
 						OnPan:         handle.OnPan,
-						Style:         core.Style{Direction: core.Row, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 12},
+						Style:         core.Style{Direction: core.Row, Wrap: core.Wrap, JustifyContent: core.JustifySpaceBetween, AlignItems: core.AlignCenter, Gap: 12},
 						Children: []core.Node{
 							core.View{
 								PointerEvents: core.PointerEventsNone,
-								Style:         core.Style{Gap: 2},
+								Style:         core.Style{Gap: 2, FlexShrink: core.Shrink(1)},
 								Children: []core.Node{
 									core.Text{ContentFunc: titleFunc, Style: core.Style{Color: aeNavy, FontSize: 21, FontWeight: core.FontWeightBold}},
 									core.Text{
@@ -200,14 +202,48 @@ func (a *clientApp) creamPanelWindowFunc(
 								},
 							},
 							core.View{
-								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 10},
+								Style:    core.Style{Direction: core.Row, AlignItems: core.AlignCenter, FlexShrink: core.Shrink(1), Gap: 10},
 								Children: headerRight,
 							},
 						},
 					},
-					body,
+					panelScrollBody(w-creamPanelChrome, body),
 				},
 			}
+		},
+	}
+}
+
+// creamPanelChrome is the horizontal space the cream panel's borders and paddings take from its width: the outer shell (1.2 border, 8 padding) and the gold inner frame (1 border, 20 padding) on both sides.
+const creamPanelChrome core.Points = 2 * (1.2 + 8 + 1 + 20)
+
+// panelFitStyle caps a floating panel's frame at its viewport, so a panel designed for a desktop window never runs off a phone screen (360x640 dp); content that no longer fits scrolls inside panelScrollBody instead of being clipped.
+func panelFitStyle(s core.Style) core.Style {
+	s.MaxWidth = core.Pct(100)
+	s.MaxHeight = core.Pct(100)
+	return s
+}
+
+// fitPanelWindow makes a floating panel window phone-safe: its frame is capped at the viewport (panelFitStyle) and its content, contentW points wide by design, scrolls inside it (panelScrollBody).
+func fitPanelWindow(contentW core.Points, w base.FloatingWindow) base.FloatingWindow {
+	w.Style = panelFitStyle(w.Style)
+	if content := w.Content; content != nil {
+		w.Content = func(h base.FloatingWindowHandle) core.Node { return panelScrollBody(contentW, content(h)) }
+	}
+	return w
+}
+
+// panelScrollBody holds a panel's body at its designed width contentW inside a vertical scroll view and a horizontal one. Where the panel has room (desktop) both are exactly the content's size and never move; on a narrow or short viewport (panelFitStyle) the body scrolls on either axis rather than being clipped.
+func panelScrollBody(contentW core.Points, body core.Node) core.Node {
+	return core.Scroll{
+		TestID: "panel-scroll",
+		Children: []core.Node{
+			core.Scroll{
+				Horizontal: true,
+				Children: []core.Node{
+					core.View{Style: core.Style{Width: core.Pt(contentW)}, Children: []core.Node{body}},
+				},
+			},
 		},
 	}
 }

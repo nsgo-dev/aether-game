@@ -1067,7 +1067,8 @@ func (a *clientApp) partyModal() core.Node {
 			{testID: "party-tab-0", label: "我的队伍", active: func() bool { return a.partyTab.Get() == 0 }, onTap: func() { a.partyTab.Set(0) }},
 			{testID: "party-tab-1", label: "招募队友", active: func() bool { return a.partyTab.Get() == 1 }, onTap: func() { a.partyTab.Set(1) }},
 		},
-		790, 530, core.Point{},
+		// 744 points of content (the widest rows) plus creamPanelChrome.
+		805, 530, core.Point{},
 		func() { a.partyOpen.Set(false) },
 		body,
 	)

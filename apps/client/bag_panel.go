@@ -21,7 +21,9 @@ const (
 	bagEquipCols = 3
 	bagEquipW    = bagEquipCols*bagCellSize + (bagEquipCols-1)*bagCellGap // 164
 	bagEquipGap  = 10
-	bagWinWidth  = bagGridW + bagEquipGap + bagEquipW + 24 // 642
+	// bagContentW is the grid and the equipment column side by side; the window adds a 1.6 border and 12 padding on each side.
+	bagContentW = bagGridW + bagEquipGap + bagEquipW // 618
+	bagWinWidth = bagContentW + 2*(1.6+12)           // 645.2
 )
 
 // bagEquipLayout orders the 18 equipment slots in the bag's 3-column equipment column, head to feet, then jewellery and weapons.
@@ -975,7 +977,7 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 		}
 	}
 
-	return base.FloatingWindow{
+	return fitPanelWindow(bagContentW, base.FloatingWindow{
 		ID:            "bag",
 		TestID:        "bag-modal",
 		Stack:         a.winStack,
@@ -1641,5 +1643,5 @@ func (a *clientApp) bagWindow(ux *bagUX) core.Node {
 				},
 			}
 		},
-	}
+	})
 }

@@ -190,7 +190,8 @@ func (a *clientApp) skillModal() core.Node {
 		}
 	}
 
-	return base.FloatingWindow{
+	// The frame is 860 wide with a 1.5 border and 16 padding on each side.
+	return fitPanelWindow(860-2*(1.5+16), base.FloatingWindow{
 		ID:          "skill",
 		TestID:      "skill-modal",
 		Stack:       a.winStack,
@@ -298,5 +299,5 @@ func (a *clientApp) skillModal() core.Node {
 				},
 			}
 		},
-	}
+	})
 }

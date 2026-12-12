@@ -1136,7 +1136,8 @@ func (a *clientApp) guildModal() core.Node {
 			{testID: "guild-tab-3", label: "商店", active: func() bool { return a.guildTab.Get() == 3 }, onTap: func() { a.guildTab.Set(3) }},
 			{testID: "guild-tab-4", label: tr("social.guild.tab"), active: func() bool { return a.guildTab.Get() == 4 }, onTap: func() { a.guildTab.Set(4) }},
 		},
-		790, 520, core.Point{},
+		// 744 points of content (two fixed columns) plus creamPanelChrome.
+		805, 520, core.Point{},
 		func() { a.guildOpen.Set(false) },
 		body,
 	)

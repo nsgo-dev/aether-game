@@ -1954,7 +1954,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 		}
 	}
 
-	return base.FloatingWindow{
+	return fitPanelWindow(charWinTotalW, base.FloatingWindow{
 		ID:            "character",
 		TestID:        "character-modal",
 		Stack:         a.winStack,
@@ -2274,7 +2274,7 @@ func (a *clientApp) characterModal(cx *core.Scope) core.Node {
 				},
 			}
 		},
-	}
+	})
 }
 
 func init() {

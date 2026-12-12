@@ -379,6 +379,9 @@ func (a *clientApp) worldMapModal() core.Node {
 		}
 	}
 
+	// A viewport narrower than the map plus its side panel (a phone) stacks them in a scroll view; the layout is chosen when the map opens.
+	narrow := a.viewportSize.Width > 0 && a.viewportSize.Width < worldMapWideMinW
+
 	// Full-viewport Aeloria v3 World Map matching 10_map.png
 	return core.View{
 		TestID: "worldmap-modal",
@@ -398,12 +401,14 @@ func (a *clientApp) worldMapModal() core.Node {
 				TestID: "worldmap-titlebar",
 				Style: core.Style{
 					Direction:      core.Row,
+					Wrap:           core.Wrap,
 					JustifyContent: core.JustifySpaceBetween,
 					AlignItems:     core.AlignCenter,
+					Gap:            8,
 				},
 				Children: []core.Node{
 					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 12},
+						Style: core.Style{Direction: core.Row, Wrap: core.Wrap, FlexShrink: core.Shrink(1), AlignItems: core.AlignCenter, Gap: 12},
 						Children: []core.Node{
 							core.View{
 								Style: core.Style{
@@ -446,7 +451,7 @@ func (a *clientApp) worldMapModal() core.Node {
 						},
 					},
 					core.View{
-						Style: core.Style{Direction: core.Row, AlignItems: core.AlignCenter, Gap: 8},
+						Style: core.Style{Direction: core.Row, Wrap: core.Wrap, FlexShrink: core.Shrink(1), AlignItems: core.AlignCenter, Gap: 8},
 						Children: []core.Node{
 							ctrlBtn("worldmap-zoom-in", "放大 +", func() {
 								a.mapZoom.Set(clampF32Local(a.mapZoom.Get()*1.25, 0.8, 3.0))
@@ -471,7 +476,7 @@ func (a *clientApp) worldMapModal() core.Node {
 			},
 
 			// Main Split: Left Large Interactive Topographic & Island Map | Right Floating Dark Detail Panel
-			core.View{
+			worldMapSplit(narrow, core.View{
 				Style: core.Style{
 					FlexGrow:   1,
 					Direction:  core.Row,
@@ -490,8 +495,10 @@ func (a *clientApp) worldMapModal() core.Node {
 							core.View{
 								TestID: "worldmap-viewport",
 								Style: core.Style{
-									Width:        core.Pt(core.Points(worldMapViewportW)),
-									Height:       core.Pt(core.Points(worldMapViewportH)),
+									Width:  core.Pt(core.Points(worldMapViewportW)),
+									Height: core.Pt(core.Points(worldMapViewportH)),
+									// A window narrower than the map shows less of it; the map pans and zooms.
+									MaxWidth:     core.Pct(100),
 									Background:   core.RGB(0x4b93c8),
 									BorderWidth:  2,
 									BorderColor:  aeGoldBorder,
@@ -619,15 +626,15 @@ func (a *clientApp) worldMapModal() core.Node {
 
 					// Right Floating .dark Exploration & Fast-Travel Panel (matches 10_map.png right drawer)
 					core.View{
-						Style: core.Style{
-							Width:        core.Pt(320),
+						Style: worldMapNarrow(narrow, core.Style{
+							Width:        core.Pt(worldMapPanelW),
 							Background:   aeHudDark,
 							BorderWidth:  1,
 							BorderColor:  core.RGBA(0xffffff, 0.16),
 							CornerRadius: 18,
 							Padding:      core.All(16),
 							Gap:          10,
-						},
+						}, func(s *core.Style) { s.Width = core.Length{} }),
 						Children: []core.Node{
 							core.View{
 								Style: core.Style{
@@ -661,7 +668,10 @@ func (a *clientApp) worldMapModal() core.Node {
 							},
 							core.Text{Content: "以太方尖碑与传送锚点（点击直传）", Style: core.Style{Color: aeGoldText, FontSize: 12, FontWeight: core.FontWeightBold}},
 							core.Scroll{
-								Style: core.Style{FlexGrow: 1},
+								Style: worldMapNarrow(narrow, core.Style{FlexGrow: 1}, func(s *core.Style) {
+									s.FlexGrow = 0
+									s.Height = core.Pt(worldMapNarrowListH)
+								}),
 								Children: []core.Node{
 									core.View{
 										Style: core.Style{Gap: 5},
@@ -674,9 +684,36 @@ func (a *clientApp) worldMapModal() core.Node {
 						},
 					},
 				},
-			},
+			}),
 		},
 	}
+}
+
+// worldMapWideMinW is the narrowest viewport that holds the map viewport and the side panel next to each other (map, gap, panel and the modal's side padding).
+const worldMapWideMinW = core.Points(worldMapViewportW) + 16 + worldMapPanelW + 44
+
+// worldMapPanelW is the width of the world map's side panel; on a narrow viewport it takes the full width instead.
+const worldMapPanelW core.Points = 320
+
+// worldMapNarrowListH is the height of the side panel's waypoint list when the panel is stacked under the map and cannot stretch to the map's height.
+const worldMapNarrowListH core.Points = 260
+
+// worldMapSplit lays out the map and its side panel: side by side as designed, or on a narrow viewport stacked in a vertical scroll view (the map is then capped at the viewport width, worldMapNarrow, and the panel takes the full width).
+func worldMapSplit(narrow bool, split core.View) core.Node {
+	if !narrow {
+		return split
+	}
+	split.Style.Direction = core.Column
+	split.Style.FlexGrow = 0
+	return core.Scroll{TestID: "worldmap-scroll", Style: core.Style{FlexGrow: 1}, Children: []core.Node{split}}
+}
+
+// worldMapNarrow returns the designed style s, or on a narrow viewport s after adjust changed its sizing for the stacked layout.
+func worldMapNarrow(narrow bool, s core.Style, adjust func(*core.Style)) core.Style {
+	if narrow {
+		adjust(&s)
+	}
+	return s
 }
 
 func (a *clientApp) handleWorldMapClick(sx, sy float32) {

@@ -220,7 +220,8 @@ func (a *clientApp) recordCombatLog(ev protocol.CombatEvent, n combatNames, loca
 func (a *clientApp) combatLogModal() core.Node {
 	const w, h = 560, 420
 	closeLog := func() { a.combatUI.logOpen.Set(false) }
-	return base.FloatingWindow{
+	// The frame has a 1.5 border and 14 padding on each side.
+	return fitPanelWindow(w-2*(1.5+14), base.FloatingWindow{
 		ID:            "combatlog",
 		TestID:        "combat-log-modal",
 		Stack:         a.winStack,
@@ -304,7 +305,7 @@ func (a *clientApp) combatLogModal() core.Node {
 				},
 			}
 		},
-	}
+	})
 }
 
 // combatLogColor tints a line by what happened.
