@@ -1,4 +1,4 @@
-.PHONY: build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
+.PHONY: preview-hub build-server build-loadtest build-models build-field build-sanctuary build-wardrobe pack-hero pack-outfit pack-mount pack-world-prop bake-mocap run-server dev-client dev-web build-web test test-headless vet-all tidy clean
 
 WARDROBE_SRC := assets_src/wardrobe
 WARDROBE_OUT := apps/client/assets/models/wardrobe
@@ -10,6 +10,9 @@ GEAR_CAD := $(wildcard $(WARDROBE_SRC)/gear_*.cad.yaml)
 
 KILN ?= kiln
 FIELD_OUT := apps/client/assets/models/field
+
+preview-hub:
+	go run ./cmd/kilnhub -kiln "$(KILN)" -o bin/hub.png
 
 build-models: build-wardrobe build-field build-sanctuary
 	$(KILN) sculpt -center -ground -smooth 3 -target-tris 900 -unwrap-uv -o apps/client/assets/models/slime.glb assets_src/slime.sculpt.yaml

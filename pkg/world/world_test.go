@@ -91,3 +91,12 @@ func BenchmarkBiomeAtTown(b *testing.B) {
 		_ = world.BiomeAt(12.5, -8.3)
 	}
 }
+
+func TestRoadWeight(t *testing.T) {
+	for _, c := range []struct{ x, z, w float32 }{{0, 0, 1}, {-19, -17, 1}, {-39, -21, 1}, {16, -14, 1}, {-190, 230, 1}, {0, 45, 0}, {-39, -19, 0.7596154}} {
+		got := world.RoadWeight(c.x, c.z)
+		if d := got - c.w; d > 1e-5 || d < -1e-5 {
+			t.Errorf("road (%v,%v) = %v, want %v", c.x, c.z, got, c.w)
+		}
+	}
+}

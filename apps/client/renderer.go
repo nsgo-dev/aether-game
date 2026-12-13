@@ -37,7 +37,7 @@ func loadOptionalAvatar(path string) (*toonchar.CustomAvatar, error) {
 }
 
 const (
-	plazaRadius    = 14.8
+	plazaRadius    = world.PlazaRadius
 	cameraFOV      = 0.86
 	cameraNear     = 0.15
 	cameraFar      = 380.0
@@ -609,7 +609,7 @@ func (r *toonRenderer) setup(cx *core.Scope, dev *gpu.Device, avatarPath string)
 			tm := terrain.BuildMesh(cxIdx*chunkCells, cz*chunkCells, chunkCells, chunkCells)
 			tiledUVs := make([]math3d.Vec2, len(tm.Positions))
 			for i, pos := range tm.Positions {
-				tiledUVs[i] = math3d.Vec2{X: roadWeight(pos.X, pos.Z)}
+				tiledUVs[i] = math3d.Vec2{X: world.RoadWeight(pos.X, pos.Z)}
 			}
 			gm, err := render3d.UploadMesh(cx, dev, render3d.Mesh{
 				Positions: tm.Positions,
