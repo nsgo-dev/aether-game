@@ -131,7 +131,7 @@ func bakeContinentMapPNG() []byte {
 				grain := float32(.17*(smoothNoise2D(u, v, 79, 83)-.5) + .1*(smoothNoise2D(u, v, 249, 321)-.5))
 				shade += grain
 				if dTownSq >= 15.5*15.5 {
-					path := roadWeight(wx, wz)
+					path := world.RoadWeight(wx, wz)
 					if path > .4 {
 						r = r*.16 + 203
 						g = g*.16 + 177
@@ -168,43 +168,6 @@ func bakeContinentMapPNG() []byte {
 	var buf bytes.Buffer
 	_ = png.Encode(&buf, img)
 	return buf.Bytes()
-}
-
-// Both the relief map and terrain vertices sample these centre lines in world metres.
-var roads = [][][2]float32{
-	{{0, 0}, {-19, -17}, {-59, -25}, {-97, -68}, {-108, -108}, {-158, -145}, {-191, -125}, {-216, -96}, {-234, -102}, {-235, -115}},
-	{{0, 0}, {16, -14}, {39, -32}, {68, -28}, {106, -62}, {119, -88}, {175, -115}},
-	{{106, -62}, {139, -48}, {163, -25}, {201, -18}, {220, -35}, {220, -48}},
-	{{39, -32}, {48, -73}, {31, -111}, {3, -148}, {-9, -187}, {0, -218}},
-	{{0, 0}, {22, 19}, {41, 82}, {69, 105}, {90, 155}, {95, 188}},
-	{{41, 82}, {-8, 111}, {-55, 135}},
-	{{-8, 111}, {4, 151}, {-4, 188}, {-43, 217}, {-65, 210}, {-91, 228}, {-132, 251}, {-168, 247}, {-190, 230}},
-}
-
-func roadWeight(x, z float32) float32 {
-	best := float32(16)
-	for _, road := range roads {
-		a := road[0]
-		for _, b := range road[1:] {
-			if x >= min(a[0], b[0])-4 && x <= max(a[0], b[0])+4 && z >= min(a[1], b[1])-4 && z <= max(a[1], b[1])+4 {
-				best = min(best, distToSegmentSq(x, z, a[0], a[1], b[0], b[1]))
-			}
-			a = b
-		}
-	}
-	return 1 - best/16
-}
-
-func distToSegmentSq(px, pz, ax, az, bx, bz float32) float32 {
-	abx, abz := bx-ax, bz-az
-	abLenSq := abx*abx + abz*abz
-	if abLenSq <= 1e-6 {
-		dx, dz := px-ax, pz-az
-		return dx*dx + dz*dz
-	}
-	t := clampF32Local(((px-ax)*abx+(pz-az)*abz)/abLenSq, 0, 1)
-	dx, dz := px-(ax+abx*t), pz-(az+abz*t)
-	return dx*dx + dz*dz
 }
 
 func clampF32Local(v, lo, hi float32) float32 {
