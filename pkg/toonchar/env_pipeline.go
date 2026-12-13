@@ -139,13 +139,6 @@ struct VertexOut {
 	@location(3) visibility: f32,
 }
 
-fn soft_filmic(x: vec3<f32>) -> vec3<f32> {
-	// Gentle shoulder keeping sunlit pastel anime tones bright without harsh white clipping.
-	let a = x * (x + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
-	let b = x * (0.983729 * x + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
-	return clamp(a / b, vec3<f32>(0.0), vec3<f32>(1.0));
-}
-
 @vertex
 fn vs_main(in: VertexIn) -> VertexOut {
 	var out: VertexOut;
@@ -451,7 +444,7 @@ func NewEnvRenderer(cx *core.Scope, dev *gpu.Device, opts EnvRendererOptions) (*
 		return nil, fmt.Errorf("toonchar.env: ramp sampler: %w", err)
 	}
 
-	mod, err := gpu.CompileWGSL(envWGSL)
+	mod, err := gpu.CompileWGSL(filmicWGSL(colorFmt) + envWGSL)
 	if err != nil {
 		return nil, fmt.Errorf("toonchar.env: compile WGSL: %w", err)
 	}
