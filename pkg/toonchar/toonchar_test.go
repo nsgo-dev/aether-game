@@ -45,8 +45,28 @@ func TestAnimeRigAndSpringBonesRespondToMotion(t *testing.T) {
 }
 
 func TestVRMToonRenderOnSoftwareGPU(t *testing.T) {
+	front, side := renderToonLighting(t, gpu.FormatRGBA8Unorm)
+	srgb, _ := renderToonLighting(t, gpu.FormatRGBA8UnormSRGB)
+	if diffPixels(front, side) < 10 {
+		t.Fatalf("expected cel shading to change between front and side light (diff=%d)", diffPixels(front, side))
+	}
+	// Compare only light-responsive pixels, excluding the clear color and outline.
+	for i := 0; i < len(front); i += 4 {
+		if front[i] == side[i] && front[i+1] == side[i+1] && front[i+2] == side[i+2] {
+			continue
+		}
+		for c := i; c < i+4; c++ {
+			if delta := int(front[c]) - int(srgb[c]); delta < -1 || delta > 1 {
+				t.Fatalf("pixel %d differs between UNORM %v and sRGB %v", i/4, front[i:i+4], srgb[i:i+4])
+			}
+		}
+	}
+}
+
+func renderToonLighting(t *testing.T, format gpu.TextureFormat) ([]byte, []byte) {
+	t.Helper()
 	const w, h = 96, 96
-	sr := gpu.NewSoftwareRenderer(w, h, gpu.FormatDepth24Plus)
+	sr := gpu.NewSoftwareRendererWithConfig(w, h, format, gpu.FormatDepth24Plus, 1)
 	defer sr.Close()
 	dev := sr.Device()
 
@@ -152,9 +172,7 @@ func TestVRMToonRenderOnSoftwareGPU(t *testing.T) {
 
 	frontLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 0, Y: -0.2, Z: -1})
 	sideLit := renderPose(toonchar.AnimState{Time: 0.1}, math3d.Vec3{X: 1, Y: -0.2, Z: 0})
-	if diffPixels(frontLit, sideLit) < 10 {
-		t.Fatalf("expected cel shading to change between front and side light (diff=%d)", diffPixels(frontLit, sideLit))
-	}
+	return frontLit, sideLit
 }
 
 func TestLoadCustomAvatarGLBNormalizesHeightAndGrounds(t *testing.T) {

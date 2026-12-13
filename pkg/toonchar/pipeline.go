@@ -93,10 +93,44 @@ fn skin_normal(normal: vec3<f32>, joints: vec4<u32>, weights: vec4<f32>) -> vec3
 }
 `
 
-// SkinnedToonWGSL shades skinned meshes with cel bands, 1D ramp textures,
-// stepped Blinn-Phong specular, Fresnel rim lighting, and optional anime face
-// SDF shadow mapping (when scene.face_params.x > 0.5).
-const SkinnedToonWGSL = skinnedHeaderWGSL + `
+// Plain 8-bit targets store display bytes directly. sRGB attachments encode on write and floating-point targets retain linear values.
+func filmicWGSL(format gpu.TextureFormat) string {
+	switch format {
+	case gpu.FormatRGBA8Unorm, gpu.FormatBGRA8Unorm:
+		return srgbChannelWGSL + filmicHeadWGSL + `return vec3<f32>(toon_srgb(mapped.r), toon_srgb(mapped.g), toon_srgb(mapped.b));
+}
+`
+	default:
+		return linearFilmicWGSL
+	}
+}
+
+// Match render3d.LinearToSRGBChannel without importing LightWGSL's group 1 bindings.
+const srgbChannelWGSL = `
+fn toon_srgb(c: f32) -> f32 {
+	if (c <= 0.0031308) {
+		return 12.92 * c;
+	}
+	return 1.055 * pow(c, 1.0 / 2.4) - 0.055;
+}
+`
+
+const filmicHeadWGSL = `
+fn soft_filmic(x: vec3<f32>) -> vec3<f32> {
+	// Gentle shoulder keeping sunlit pastel anime tones bright without harsh white clipping.
+	let a = x * (x + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
+	let b = x * (0.983729 * x + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
+	let mapped = clamp(a / b, vec3<f32>(0.0), vec3<f32>(1.0));
+`
+
+const linearFilmicWGSL = filmicHeadWGSL + `return mapped;
+}
+`
+
+// SkinnedToonWGSL shades skinned meshes with cel bands, stepped specular, Fresnel rim lighting and optional face shadows for linear output.
+const SkinnedToonWGSL = linearFilmicWGSL + skinnedBodyWGSL
+
+const skinnedBodyWGSL = skinnedHeaderWGSL + `
 struct SkinnedToonOut {
 	@builtin(position) clip: vec4<f32>,
 	@location(0) world_pos: vec3<f32>,
@@ -249,10 +283,7 @@ fn fs_main(in: SkinnedToonOut) -> @location(0) vec4<f32> {
 	let lit_rim = material.rim_outline.xyz * rim_factor;
 
 	let raw = max(lit_diffuse + lit_spec + lit_rim, vec3<f32>(0.0));
-	let fa = raw * (raw + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
-	let fb = raw * (0.983729 * raw + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
-	let rgb = clamp(fa / fb, vec3<f32>(0.0, 0.0, 0.0), vec3<f32>(1.0, 1.0, 1.0));
-	return vec4<f32>(rgb, albedo.a);
+	return vec4<f32>(soft_filmic(raw), albedo.a);
 }
 `
 
@@ -399,7 +430,7 @@ func NewRenderer(cx *core.Scope, dev *gpu.Device, opts RendererOptions) (*Render
 		return nil, fmt.Errorf("toonchar: skin layout: %w", err)
 	}
 
-	toonMod, err := gpu.CompileWGSL(SkinnedToonWGSL)
+	toonMod, err := gpu.CompileWGSL(filmicWGSL(colorFmt) + skinnedBodyWGSL)
 	if err != nil {
 		return nil, fmt.Errorf("toonchar: compile SkinnedToonWGSL: %w", err)
 	}
